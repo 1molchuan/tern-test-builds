@@ -338,9 +338,9 @@ pub(super) struct Bar {
 
 /// Builds the bar's fixed parts under picker element `root` (`tap`: on a
 /// phone).
-pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, tap: bool) -> Bar {
+pub(super) fn build(ui: &mut Document, root: NodeId, tap: bool) -> Bar {
 	let bar = el(ui, root, Tag::Div, "pk-sbar");
-	let layer = |ui: &mut Ui<A>, class: &str| {
+	let layer = |ui: &mut Document, class: &str| {
 		let e = el(ui, bar, Tag::Span, class);
 		ui.set_attr(e, "aria-hidden", "true");
 		e
@@ -399,7 +399,7 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, tap: bool) -> Bar 
 impl Bar {
 	/// Puts the bar by the sheet's rise `rise`: at its left edge, as wide,
 	/// on the edge the sheet then clears. True when that moved it.
-	pub(super) fn moor<A: 'static>(&mut self, ui: &mut Ui<A>, rise: Option<Rise>) -> bool {
+	pub(super) fn moor(&mut self, ui: &mut Document, rise: Option<Rise>) -> bool {
 		if rise == self.moored {
 			return false;
 		}
@@ -415,7 +415,7 @@ impl Bar {
 
 	/// Puts the picker's search line `search` in the pill, between its lead
 	/// and its count.
-	pub(super) fn adopt<A: 'static>(&mut self, ui: &mut Ui<A>, search: NodeId) {
+	pub(super) fn adopt(&mut self, ui: &mut Document, search: NodeId) {
 		ui.insert_before(self.pill, search, Some(self.count));
 		self.search = Some(search);
 	}
@@ -423,7 +423,7 @@ impl Bar {
 	/// Completes the query with the bar's item at the end of the search line
 	/// and shows its icon and fact ([`Shown`]); its completion fades in when
 	/// the item changed. Call again whenever the search line was redrawn.
-	pub(super) fn complete<A: 'static>(&mut self, ui: &mut Ui<A>, shown: Shown) {
+	pub(super) fn complete(&mut self, ui: &mut Document, shown: Shown) {
 		let Shown { id, ghost, icon, fact } = shown;
 		let new = self.item.is_some() && id != self.item;
 		self.item = id;
@@ -456,14 +456,14 @@ impl Bar {
 
 	/// The pill's leading icon: the active scope's, else the selected item's,
 	/// else the search glyph.
-	fn show_lead<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn show_lead(&self, ui: &mut Document) {
 		let scope = self.active.and_then(|i| self.scopes[i].icon);
 		chips::set_icon(ui, self.lead, Some(scope.or(self.item_ic).unwrap_or(Icon::Search)));
 	}
 
 	/// Shows the selected item's fact at the pill's end, else the active
 	/// scope's count.
-	fn show_n<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn show_n(&self, ui: &mut Document) {
 		let n = self.fact.as_deref().unwrap_or(&self.scope_n);
 		if ui.text_content(self.count) != n {
 			ui.set_text(self.count, n);
@@ -482,12 +482,7 @@ impl Bar {
 	/// Draws `scopes` and the `active` one: a button per scope (its icon,
 	/// else its label's initial; its `dot`; its label and count as tooltip),
 	/// the active one's icon and count in the pill, its hue on the bar.
-	pub(super) fn draw<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		scopes: &[Value],
-		active: Option<&str>,
-	) {
+	pub(super) fn draw(&mut self, ui: &mut Document, scopes: &[Value], active: Option<&str>) {
 		let scopes: Vec<Props<'_>> = scopes
 			.iter()
 			.filter_map(|s| s.as_object().map(Props))
@@ -506,18 +501,30 @@ impl Bar {
 			let icon = s.str("icon").and_then(icons::named);
 			let count = s.count("count").map(|n| n as u64);
 			let b = scope.button;
-			ui.clear_children(b);
-			match icon {
-				Some(icon) => {
-					chips::append_icon(ui, b, icon);
+			let dot = tone(s.get("dot"));
+			let parts = std::iter::once(("glyph", icon)).chain(dot.as_ref().map(|_| ("dot", None)));
+			let rows = view::keyed_rows(
+				ui,
+				b,
+				parts.map(|(kind, glyph)| ((kind, glyph.is_some()), (kind, glyph))),
+				|doc, &(kind, glyph)| {
+					if let Some(ic) = glyph {
+						chips::append_icon(doc, b, ic)
+					} else {
+						el(doc, b, Tag::Span, if kind == "dot" { "pk-dot" } else { "pk-sb-l" })
+					}
 				},
-				None => {
-					text_el(ui, b, "pk-sb-l", &label.chars().take(1).collect::<String>());
-				},
-			}
-			if let Some(dot) = tone(s.get("dot")) {
-				let d = el(ui, b, Tag::Span, "pk-dot");
-				ui.set_attr(d, "data-tone", dot);
+			);
+			for (node, (kind, glyph)) in rows {
+				if let Some(ic) = glyph {
+					chips::patch_icon_node(ui, node, ic);
+				} else if kind == "dot" {
+					if let Some(tone) = &dot {
+						ui.set_attr(node, "data-tone", tone.clone());
+					}
+				} else {
+					ui.set_text(node, &label.chars().take(1).collect::<String>());
+				}
 			}
 			set_attr_opt(ui, b, "data-icon", icon.map(Icon::name));
 			ui.set_attr(b, "aria-label", label.clone());
@@ -568,7 +575,7 @@ impl Bar {
 	/// Replaces the buttons with one per entry of `scopes`. A scope that
 	/// stays keeps its blob where it is; a new one starts inside the pill's
 	/// end.
-	fn rebuild<A: 'static>(&mut self, ui: &mut Ui<A>, scopes: &[Props<'_>]) {
+	fn rebuild(&mut self, ui: &mut Document, scopes: &[Props<'_>]) {
 		let body = self.now(ui);
 		self.stop(ui);
 		let d = self
@@ -578,14 +585,22 @@ impl Bar {
 		let end = Blob { x: Spring::at(body.pill.x - d / 2.0), s: Spring::at(PARKED) };
 		let active = self.active.map(|i| self.scopes[i].id.clone());
 		let old = std::mem::take(&mut self.scopes);
-		ui.clear_children(self.row);
 		let mut blobs = Vec::with_capacity(scopes.len());
-		for s in scopes {
-			let id = s.str("id").unwrap_or_default();
-			let b = el(ui, self.row, Tag::Button, "pk-sb off");
+		let ids = scopes
+			.iter()
+			.filter_map(|s| s.str("id"))
+			.map(|id| (id.to_owned(), id));
+		let buttons = view::keyed_rows(ui, self.row, ids, |ui, &id| {
+			let b = ui.create(Tag::Button);
+			for c in ["pk-sb", "off"] {
+				ui.add_class(b, c);
+			}
 			ui.set_attr(b, "role", "tab");
 			ui.set_attr(b, "data-pk", "scope");
 			ui.set_attr(b, "data-v", id.to_owned());
+			b
+		});
+		for (b, id) in buttons {
 			let was = old.iter().position(|o| o.id == id);
 			blobs.push(was.and_then(|i| body.blobs.get(i)).copied().unwrap_or(end));
 			self.scopes.push(Scope {
@@ -605,7 +620,7 @@ impl Bar {
 
 	/// The body as it is now: mid-flight at the running flow's keyframe,
 	/// else settled.
-	fn now<A: 'static>(&self, ui: &Ui<A>) -> Body {
+	fn now(&self, ui: &Document) -> Body {
 		let flying = self.motion.as_ref().and_then(|m| {
 			let ms = ui.anim_current_time(*m.anims.first()?)?;
 			#[expect(
@@ -622,7 +637,7 @@ impl Bar {
 	}
 
 	/// Ends the running flow where it is.
-	fn stop<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn stop(&mut self, ui: &mut Document) {
 		for anim in self.motion.take().into_iter().flat_map(|m| m.anims) {
 			ui.anim_cancel(anim);
 		}
@@ -631,7 +646,7 @@ impl Bar {
 	/// Writes the resting look of `rest`: the pill's width, each button's
 	/// place (`.off` while its scope waits in the pill), and the body's
 	/// layers' and the ring's shapes.
-	fn place<A: 'static>(&self, ui: &mut Ui<A>, rest: &Rest) {
+	fn place(&self, ui: &mut Document, rest: &Rest) {
 		ui.style(self.pill).text(P::Width, &px(rest.pill));
 		ui.style(self.hot).text(P::Width, &px(rest.pill));
 		for (scope, &(x, shown)) in self.scopes.iter().zip(&rest.blobs) {
@@ -661,7 +676,7 @@ impl Bar {
 
 	/// Flows the body from where it is to `to` on springs ([`plan`]), as
 	/// keyframes of the shapes and the buttons.
-	fn flow<A: 'static>(&mut self, ui: &mut Ui<A>, to: &Rest) {
+	fn flow(&mut self, ui: &mut Document, to: &Rest) {
 		let Some(shape) = self.shape else { return };
 		let mut body = self.now(ui);
 		self.stop(ui);
@@ -783,7 +798,7 @@ impl Bar {
 /// Lays bar `bar` out in its box (`zoom`: the region's) and moves its body
 /// there: flowing when it opens and when the scopes or the active one
 /// changed, at once when only its box did.
-pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, zoom: f32) {
+pub(super) fn fit(ui: &mut Document, bar: &mut Bar, zoom: f32) {
 	let size = ui.box_size(bar.root);
 	let (w, d) = (f64::from(size.w / zoom), f64::from(size.h / zoom));
 	if w <= 0.0 || d <= 0.0 {

@@ -27,9 +27,7 @@ use stencil_i18n::tr;
 use stencil_kit::{Dialog, DialogHandle, DialogSize};
 use stencil_platform::Permission;
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Component, DragData, DragOps, DropOp, Event, EventKind, NodeId, PointerButton, Ui, ui,
-};
+use stencil_ui::{Document, DragData, DragOps, DropOp, EventKind, NodeId, PointerButton, ui};
 use stencil_window::grammar::Grammar;
 
 use super::Tern;
@@ -38,6 +36,14 @@ use crate::session::Launch;
 /// The file in the state directory recording that the guide opened by
 /// itself on this Mac ([`offer`]).
 const OFFERED: &str = "permissions-offered";
+
+/// The guide's stylesheet (`styles/permissions.css`): the kit card
+/// (`.mdl.tn-perm-card`), its tile, rows and status chips.
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
+	"permissions.css",
+	"../../styles/permissions.css",
+	tokens = "styles/sheets.tokens"
+);
 
 /// A permission the guide walks through.
 struct Row {
@@ -73,18 +79,11 @@ const ROWS: [Row; 3] = [
 	},
 ];
 
-/// Whether Tern holds each row's permission (`None`: macOS doesn't say).
-type Answers = [Option<bool>; ROWS.len()];
-
-/// The guide's state and nodes.
+/// The guide's state.
 #[derive(Default)]
 pub struct View {
 	/// The open dialog.
 	dialog:  Option<DialogHandle>,
-	/// Each row's status slot.
-	slots:   Vec<NodeId>,
-	/// What the slots show.
-	shown:   Option<Answers>,
 	/// The tab running `spctl`: the guide comes back once it ends.
 	spctl:   Option<u64>,
 	/// This window decided whether the guide opens by itself ([`offer`]).
@@ -102,12 +101,12 @@ pub fn open(app: &mut Tern) {
 		.icon(Icon::Shield)
 		.size(DialogSize::Md)
 		.cancel(tr!("stage.permissions.done"))
-		.on_close(closed)
+		.on_close(|doc| super::defer(doc, closed))
 		.open(&mut app.ui, scope);
 	app.ui.add_class(dialog.card, "tn-perm-card");
-	app.desktop.permissions.slots = build(&mut app.ui, dialog.body);
+	app.ui
+		.attach_component_sheets(dialog.card, "tn-perm", &[SHEET]);
 	app.desktop.permissions.dialog = Some(dialog);
-	app.desktop.permissions.shown = None;
 	show(app);
 	// No row's action comes first: focus starts on Done, as on a default
 	// button.
@@ -135,27 +134,7 @@ fn close(app: &mut Tern) {
 
 /// The guide closed: its nodes go.
 fn closed(app: &mut Tern) {
-	let view = &mut app.desktop.permissions;
-	view.dialog = None;
-	view.slots.clear();
-	view.shown = None;
-}
-
-/// Fills the dialog's `body`: Tern's tile, then the rows. Returns each
-/// row's status slot.
-fn build(ui: &mut Ui<Tern>, body: NodeId) -> Vec<NodeId> {
-	let r = ui!(ui, body =>
-		<div class="tn-perm">
-			<div ref=apps class="tn-perm-apps">
-				<p class="tn-perm-drag">{tr!("stage.permissions.drag_into_a_list_in_system_settings")}</p>
-			</div>
-			<div ref=rows class="tn-perm-rows"/>
-		</div>
-	);
-	let hint = ui.children(r.apps).first().copied();
-	let tile = tile(ui, r.apps, bundle());
-	ui.insert_before(r.apps, tile, hint);
-	ROWS.iter().map(|row| row_view(ui, r.rows, row)).collect()
+	app.desktop.permissions.dialog = None;
 }
 
 /// Tern's bundle; `None` outside one (a development build, headless).
@@ -165,34 +144,35 @@ fn bundle() -> Option<PathBuf> {
 
 /// Tern's tile in `parent`, which drags its bundle at `path` out of the
 /// window. Returns it.
-fn tile(ui: &mut Ui<Tern>, parent: NodeId, path: Option<PathBuf>) -> NodeId {
+fn tile(ui: &mut Document, parent: NodeId, path: Option<PathBuf>) -> NodeId {
 	let title = if path.is_some() {
 		tr!("stage.permissions.drag_installed")
 	} else {
 		tr!("stage.permissions.drag_missing")
 	};
-	let r = ui!(ui, parent =>
+	let root = ui!(retain ui, parent =>
 		<div class="tn-perm-app" title={title} aria-label="Tern">
-			<span ref=icon class="tn-perm-ic" aria-hidden="true"/>
+			<span class="tn-perm-ic" aria-hidden="true"><i:tile-shell/></span>
 			<span class="tn-perm-name">"Tern"</span>
 		</div>
 	);
-	Component::<Tern>::mount(Icon::TileShell, ui, r.icon);
 	if let Some(path) = path {
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			drag(app, &path, ev);
+		ui.on_event(root, EventKind::PointerDown, move |doc, ev| {
+			let button = ev.button;
+			let path = path.clone();
+			super::defer(doc, move |app| drag(app, &path, button));
 		});
 	} else {
-		ui.add_class(r.root, "off");
+		ui.add_class(root, "off");
 	}
-	r.root
+	root
 }
 
 /// Drags the bundle at `path` out of the window from a primary press: what
 /// System Settings' lists take. It may be copied or linked, never moved
 /// out of where it is installed.
-fn drag(app: &mut Tern, path: &Path, ev: &Event) {
-	if ev.button != PointerButton::Primary {
+fn drag(app: &mut Tern, path: &Path, button: PointerButton) {
+	if button != PointerButton::Primary {
 		return;
 	}
 	let data = DragData {
@@ -204,88 +184,72 @@ fn drag(app: &mut Tern, path: &Path, ev: &Event) {
 		.start_drag(data, None, DragOps::COPY.with(DropOp::Link));
 }
 
-/// Row `row` in `parent`. Returns its status slot.
-fn row_view(ui: &mut Ui<Tern>, parent: NodeId, row: &Row) -> NodeId {
-	let permission = row.permission;
-	let r = ui!(ui, parent =>
-		<section class="tn-perm-row" aria-label={tr!(row.title)}>
-			<div class="tn-perm-text">
-				<div class="tn-perm-head">
-					<h3 class="tn-perm-t">{tr!(row.title)}</h3>
-					<span ref=status class="tn-perm-st"/>
-				</div>
-				<p class="tn-perm-why">{tr!(row.why)}</p>
-				<p class="tn-perm-how">{tr!(row.how)}</p>
-			</div>
-			<div ref=acts class="tn-perm-acts"/>
-		</section>
-	);
-	match permission {
-		Permission::LocalNetwork => {
-			ui!(ui, r.acts =>
-				<button class="btn sm quiet" title={tr!("stage.permissions.have_macos_ask_tern_again")}
-					on:click={|app: &mut Tern, _| ask_again(app)}>{tr!("stage.permissions.ask_again")}</button>
-			);
-		},
-		Permission::DeveloperTools => {
-			ui!(ui, r.acts =>
-				<button class="btn sm quiet"
-					title={tr!("stage.permissions.runs_sudo_spctl_developer_mode_enable_terminal")}
-					on:click={|app: &mut Tern, _| show_developer_tools(app)}>{tr!("stage.permissions.show_pane")}</button>
-			);
-		},
-		_ => {},
-	}
-	let title = tr!("stage.permissions.open_settings_pane", permission = tr!(row.title));
-	ui!(ui, r.acts =>
-		<button class="btn sm" title={title}
-			on:click={move |app: &mut Tern, _| open_pane(app, permission)}>{tr!("stage.permissions.open")}</button>
-	);
-	r.status
-}
-
-/// Brings the status slots to the answers now; rows whose answers macOS
-/// doesn't give show none.
+/// Keep the draggable tile and each permission's controls while refreshing
+/// the status chips. macOS doesn't report a status for every permission.
 fn show(app: &mut Tern) {
-	if !is_open(app) {
+	let Some(dialog) = app
+		.desktop
+		.permissions
+		.dialog
+		.filter(|d| d.is_open(&app.ui))
+	else {
 		return;
-	}
+	};
 	let now = ROWS
 		.each_ref()
 		.map(|row| app.system.permission(row.permission));
-	if app.desktop.permissions.shown == Some(now) {
-		return;
-	}
-	for ((row, slot), granted) in ROWS
-		.iter()
-		.zip(app.desktop.permissions.slots.clone())
-		.zip(now)
-	{
-		app.ui.clear_children(slot);
-		let Some(on) = granted else {
-			continue;
-		};
-		let (label, title) = if on {
-			(
-				tr!("stage.permissions.granted"),
-				tr!("stage.permissions.granted_detail", permission = tr!(row.title),),
-			)
-		} else {
-			(
-				tr!("stage.permissions.not_yet"),
-				tr!("stage.permissions.not_granted_detail", permission = tr!(row.title),),
-			)
-		};
-		let ui = &mut app.ui;
-		let chip = ui!(ui, slot =>
-			<span class="tn-perm-chip" title={title}>
-				<span class="tn-perm-dot" aria-hidden="true"/>{label}
-			</span>
-		)
-		.root;
-		ui.add_class(chip, if on { "on" } else { "off" });
-	}
-	app.desktop.permissions.shown = Some(now);
+	let ui = &mut app.ui;
+	ui!(retain ui, dialog.body =>
+		<div class="tn-perm">
+			<div class="tn-perm-apps" memo={true}>
+				{|doc, parent| tile(doc, parent, bundle())}
+				<p class="tn-perm-drag">{tr!("stage.permissions.drag_into_a_list_in_system_settings")}</p>
+			</div>
+			<div class="tn-perm-rows" memo={now}>
+				for (row, granted) in ROWS.into_iter().zip(now), key = row.title {
+					<section class="tn-perm-row" aria-label={tr!(row.title)}>
+						<div class="tn-perm-text">
+							<div class="tn-perm-head">
+								<h3 class="tn-perm-t">{tr!(row.title)}</h3>
+								<span class="tn-perm-st">
+									if let Some(on) = granted {
+										<span class="tn-perm-chip" class:on={on} class:off={!on}
+											title={if on {
+												tr!("stage.permissions.granted_detail", permission = tr!(row.title))
+											} else {
+												tr!("stage.permissions.not_granted_detail", permission = tr!(row.title))
+											}}>
+											<span class="tn-perm-dot" aria-hidden="true"/>
+											{if on { tr!("stage.permissions.granted") } else { tr!("stage.permissions.not_yet") }}
+										</span>
+									}
+								</span>
+							</div>
+							<p class="tn-perm-why">{tr!(row.why)}</p>
+							<p class="tn-perm-how">{tr!(row.how)}</p>
+						</div>
+						<div class="tn-perm-acts">
+							match row.permission {
+								Permission::LocalNetwork => {
+									<button class="btn sm quiet" title={tr!("stage.permissions.have_macos_ask_tern_again")}
+										on:click={|doc, _| super::defer(doc, ask_again)}>{tr!("stage.permissions.ask_again")}</button>
+								},
+								Permission::DeveloperTools => {
+									<button class="btn sm quiet" title={tr!("stage.permissions.runs_sudo_spctl_developer_mode_enable_terminal")}
+										on:click={|doc, _| super::defer(doc, show_developer_tools)}>{tr!("stage.permissions.show_pane")}</button>
+								},
+								_ => {},
+							}
+							<button class="btn sm" title={tr!("stage.permissions.open_settings_pane", permission = tr!(row.title))}
+								on:click={move |doc, _| super::defer(doc, move |app| open_pane(app, row.permission))}>
+								{tr!("stage.permissions.open")}
+							</button>
+						</div>
+					</section>
+				}
+			</div>
+		</div>
+	);
 }
 
 /// The window came back to the front, perhaps from System Settings: the

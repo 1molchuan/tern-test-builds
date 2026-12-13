@@ -9,18 +9,38 @@
 //! once (a deliberate change cross-fades the whole window from a capture,
 //! [`Tern::show_theme`]).
 
-use stencil_color::Rgba;
+use stencil_color::{Rgb8, Rgba};
 use stencil_i18n::tr;
 use stencil_kit::{
-	AttachedPopover, Empty, Kbd, Listbox, ListboxHandle, ListboxQuery, ListboxReveal, ListboxRow,
-	Popover, PopoverDismiss,
+	AttachedPopover, Empty, Kbd, Listbox, ListboxAction, ListboxHandle, ListboxQuery, ListboxReveal,
+	ListboxRow, Popover, PopoverDismiss,
 };
 use stencil_tern_icons::Icon;
-use stencil_textbuf::fuzzy::fuzzy;
-use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, SheetOrigin, css::Property as P, ui};
+use stencil_ui::{Document, Event, InlineStyle, Key, NodeId, SheetOrigin, css::Property as P, ui};
 
 use super::{Tern, palette};
 use crate::themes::Variant;
+
+/// The query input owns its list and the catalog entries in source order.
+/// Filtering only changes which of these entries the list shows.
+struct PickerBox {
+	handle: ListboxHandle,
+	rows:   Vec<Choice>,
+}
+
+#[derive(Clone, Copy)]
+struct Choice {
+	index:      usize,
+	background: Rgb8,
+	foreground: Rgb8,
+	swatches:   [Rgb8; 7],
+	other:      Option<bool>,
+	current:    bool,
+}
+
+fn choices(doc: &Document, input: NodeId) -> &PickerBox {
+	doc.state::<PickerBox>(input).expect("mounted theme picker")
+}
 
 /// The mounted picker and its state.
 #[derive(Default)]
@@ -33,17 +53,10 @@ pub struct ThemePicker {
 	top:        NodeId,
 	/// The filter field.
 	input:      NodeId,
-	/// The scrolling list.
-	list:       NodeId,
-	/// The appearance whose theme the picker chooses.
-	mode:       NodeId,
 	/// Showing.
 	open:       bool,
 	/// Where focus was before it opened ([`super::stage::return_focus`]).
 	restore:    Option<NodeId>,
-	/// Mounted list and its source catalog indices.
-	box_handle: Option<ListboxHandle<Tern>>,
-	rows:       Vec<usize>,
 	/// Registered dismissal layer.
 	popover:    Option<AttachedPopover>,
 	/// The theme shown while open (the selected row's).
@@ -56,20 +69,15 @@ pub struct ThemePicker {
 
 /// Mounts the hidden picker into `<body>`.
 pub fn mount(app: &mut Tern) {
+	let dark = app.dark_slot();
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
+	let (mut card, mut top, mut slot) = (NodeId::default(), NodeId::default(), NodeId::default());
+	let root = ui!(retain ui, body =>
 		<div id="thm" class="tn-thm-layer" hidden>
-			<div ref=card class="cmdk tn-thm" role="dialog" aria-label={tr!("stage.theme_picker.themes")}>
-				<div ref=top class="ck-top">
-					<i:sun/>
-					<input ref=input autocomplete="off" spellcheck="false" placeholder={tr!("stage.theme_picker.filter_themes")}
-						aria-label={tr!("stage.theme_picker.filter_themes_2")}
-						on:input={|app: &mut Tern, _| { list(app); preview_selected(app); }}
-						on:keydown={keydown}/>
-					<span ref=mode class="tn-thm-mode"/>
-				</div>
-				<div ref=list></div>
+			<div ref={&mut card} class="cmdk tn-thm" role="dialog" aria-label={tr!("stage.theme_picker.themes")}>
+				<div ref={&mut top} class="ck-top"/>
+				<div ref={&mut slot}/>
 				<div class="ck-foot">
 					<span><Kbd key="↑"/><Kbd key="↓"/>{tr!("stage.theme_picker.preview")}</span>
 					<span><Kbd key="↵"/>{tr!("stage.theme_picker.apply")}</span>
@@ -78,15 +86,50 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</div>
 	);
-	app.theme_picker = ThemePicker {
-		root: r.root,
-		card: r.card,
-		top: r.top,
-		input: r.input,
-		list: r.list,
-		mode: r.mode,
-		..ThemePicker::default()
-	};
+	let input = query_row(ui, top, dark);
+	let list = ui!(retain ui, slot =>
+		<Listbox props={theme_list(input)}
+			on:action={move |doc, _, action: &ListboxAction| {
+				let (ListboxAction::Select(source) | ListboxAction::Activate(source, _)) = *action;
+				let theme = choices(doc, input).rows[source].index;
+				let keep = matches!(action, ListboxAction::Activate(..));
+				super::defer(doc, move |app| {
+					if !app.theme_picker.open {
+						return;
+					}
+					if keep {
+						app.theme_picker.preview = Some(theme);
+						close(app, true);
+					} else {
+						preview(app, theme);
+					}
+				});
+				true
+			}}/>
+	);
+	ui.add_class(list, "ck-list");
+	ui.set_attr(list, "aria-label", tr!("stage.theme_picker.themes"));
+	let handle = *ui
+		.component_state::<Listbox>(list)
+		.expect("mounted theme list");
+	ui.set_state(input, PickerBox { handle, rows: Vec::new() });
+	app.theme_picker = ThemePicker { root, card, top, input, ..ThemePicker::default() };
+}
+
+/// The dock moves this row between the card and the layer. Patch the row
+/// itself, never its parent, so a change of appearance keeps the live input.
+fn query_row(ui: &mut Document, top: NodeId, dark: bool) -> NodeId {
+	let mut input = NodeId::default();
+	ui!(patch ui, top =>
+		<div class="ck-top">
+			<i:sun/>
+			<input ref={&mut input} autocomplete="off" spellcheck="false" placeholder={tr!("stage.theme_picker.filter_themes")}
+				aria-label={tr!("stage.theme_picker.filter_themes_2")}
+				on:input={|doc, ev| filter(doc, ev)} on:keydown={|doc, ev| keydown(doc, ev)}/>
+			<span class="tn-thm-mode">{if dark { tr!("stage.theme_picker.dark") } else { tr!("stage.theme_picker.light") }}</span>
+		</div>
+	);
+	input
 }
 
 /// The catalog index of the theme the window shows: the preview while
@@ -131,21 +174,20 @@ pub fn open(app: &mut Tern) {
 	p.restore = restore;
 	p.preview = Some(current);
 	p.drawn = None;
-	stencil_kit::motion::stay(&mut app.ui, root);
+	app.ui.cancel_exit(root);
 	app.ui.remove_attr(root, "hidden");
 	app.ui.set_input_value(input, "");
 	let top = app.theme_picker.top;
 	let popover = Popover::new()
 		.dismiss(PopoverDismiss::Light { invoker: Some(top) })
-		.on_close(|app: &mut Tern| close(app, false))
-		.attach(&mut app.ui, app.theme_picker.card);
+		.attach_with(&mut app.ui, app.theme_picker.card, |doc| {
+			super::defer(doc, |app| close(app, false));
+		});
+	app.ui
+		.set_layer_key_scope(app.theme_picker.card, stencil_ui::top_layer::KeyScope::Local);
 	app.theme_picker.popover = Some(popover);
 	list(app);
-	if let Some(handle) = app.theme_picker.box_handle
-		&& let Some(index) = app.theme_picker.rows.iter().position(|&t| t == current)
-	{
-		handle.select_source(app, index, ListboxReveal::Nearest);
-	}
+	highlight(app, current);
 	app.ui.focus(input);
 }
 
@@ -186,13 +228,13 @@ pub fn preview_named(app: &mut Tern, name: &str) -> bool {
 
 /// Highlights the row of catalog theme `index`; `false` when no row shows it.
 fn highlight(app: &mut Tern, index: usize) -> bool {
-	let Some(source) = app.theme_picker.rows.iter().position(|&t| t == index) else {
+	let list = choices(&app.ui, app.theme_picker.input);
+	let Some(source) = list.rows.iter().position(|row| row.index == index) else {
 		return false;
 	};
-	let Some(handle) = app.theme_picker.box_handle else {
-		return false;
-	};
-	handle.select_source(app, source, ListboxReveal::Nearest)
+	list
+		.handle
+		.select_source(&mut app.ui, source, ListboxReveal::Nearest)
 }
 
 /// The previewed theme's name while open (automation state).
@@ -219,11 +261,7 @@ pub fn catalog(app: &mut Tern) {
 		let current = saved(app);
 		app.theme_picker.preview = Some(current);
 		list(app);
-		if let Some(handle) = app.theme_picker.box_handle
-			&& let Some(index) = app.theme_picker.rows.iter().position(|&t| t == current)
-		{
-			handle.select_source(app, index, ListboxReveal::Nearest);
-		}
+		highlight(app, current);
 	}
 	super::prefs::catalog_changed(app);
 }
@@ -267,71 +305,84 @@ pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>) {
 	}
 }
 
-/// Rebuilds the rows for the filter: every theme whose name matches, best
-/// first (without a query: the current appearance's themes, then the
-/// others, each by name), each with its swatch strip.
+/// Supply the catalog once per opening, appearance or catalog change. A
+/// blank query follows source order: current appearance first, then name.
 fn list(app: &mut Tern) {
-	let query = app.ui.input_value(app.theme_picker.input).trim().to_owned();
 	let dark = app.dark_slot();
-	let themes = &app.session.themes;
-	let mut hits: Vec<_> = themes
-		.iter()
-		.enumerate()
-		.filter_map(|(i, t)| fuzzy(&query, &t.name).map(|m| (i, m.hits, m.score)))
-		.collect();
-	let other = |i: usize| themes.get(i).is_some_and(|t| t.dark != dark);
-	if query.is_empty() {
-		hits.sort_by_key(|h| (other(h.0), h.0));
-	} else {
-		hits.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
-	}
 	let current = saved(app);
-	let mut indices = Vec::with_capacity(hits.len());
-	let mut decorations = Vec::with_capacity(hits.len());
-	let mut rows = Vec::with_capacity(hits.len());
-	for (index, marks, _) in hits {
-		if let Some(theme) = themes.get(index) {
-			indices.push(index);
-			decorations.push((theme.variant, theme.dark, index == current));
+	let themes = &app.session.themes;
+	let input = app.theme_picker.input;
+	app.theme_picker.drawn = Some(dark);
+	query_row(&mut app.ui, app.theme_picker.top, dark);
+	let list = app
+		.ui
+		.state_mut::<PickerBox>(input)
+		.expect("mounted theme picker");
+	list.rows.clear();
+	let mut rows = Vec::with_capacity(themes.iter().len());
+	for appearance in [dark, !dark] {
+		for (index, theme) in themes
+			.iter()
+			.enumerate()
+			.filter(|(_, t)| t.dark == appearance)
+		{
+			let choice = Choice {
+				index,
+				background: theme.variant.background,
+				foreground: theme.variant.foreground,
+				swatches: theme.variant.swatch(),
+				other: (theme.dark != dark).then_some(theme.dark),
+				current: index == current,
+			};
 			rows.push(ListboxRow {
 				label: theme.name.clone(),
-				marks: Some(marks),
-				score: Some(0.0),
+				key: Some(index as u64),
+				revision: stencil_hash::hash((themes.generation(), dark, choice.current)),
 				..ListboxRow::default()
 			});
+			list.rows.push(choice);
 		}
 	}
-	let host = app.theme_picker.list;
-	app.theme_picker.drawn = Some(dark);
-	app.ui.set_text(
-		app.theme_picker.mode,
-		&if dark {
-			tr!("stage.theme_picker.dark")
-		} else {
-			tr!("stage.theme_picker.light")
-		},
-	);
-	app.ui.clear_children(host);
-	let handle = Listbox::new(rows)
-		.input(app.theme_picker.input)
+	let handle = list.handle;
+	let query = app.ui.input_value(input).trim().to_owned();
+	handle.set_rows(&mut app.ui, rows, &query);
+}
+
+/// The kit retains options by catalog key across changes of query. A fresh
+/// query previews its highest-scoring result, not the previous highlight.
+fn filter(doc: &mut Document, ev: &mut Event) {
+	let handle = choices(doc, ev.current).handle;
+	let query = doc.input_value(ev.current).trim().to_owned();
+	handle.filter(doc, &query);
+	handle.select(doc, Some(0), ListboxReveal::Nearest);
+	super::defer(doc, preview_selected);
+}
+
+fn theme_list(input: NodeId) -> Listbox {
+	Listbox::default()
+		.input(input)
 		.class("tn-thm-list")
 		.row_class("tn-thm-row")
-		.on_select(|app: &mut Tern, index| {
-			if let Some(&theme) = app.theme_picker.rows.get(*index)
-				&& app.theme_picker.preview != Some(theme)
-			{
-				app.theme_picker.preview = Some(theme);
-				app.render();
+		.matcher(|query, rows| {
+			let mut matches: Vec<_> = rows
+				.iter()
+				.enumerate()
+				.filter_map(|(i, row)| row.matches(query).map(|m| (i, m)))
+				.collect();
+			if !query.is_empty() {
+				matches.sort_by(|(a, x), (b, y)| {
+					y.score
+						.total_cmp(&x.score)
+						.then(rows[*a].key.cmp(&rows[*b].key))
+				});
 			}
+			matches
 		})
-		.on_activate(|app: &mut Tern, _, _| close(app, true))
-		.empty(move |ui, parent| {
+		.empty(move |doc, parent| {
+			let query = doc.input_value(input).trim();
 			let empty = Empty::default()
 				.icon(Icon::Search)
-				.title(tr!(
-					"stage.theme_picker.no_theme_matches",
-					query = AsRef::<str>::as_ref(&query),
-				))
+				.title(tr!("stage.theme_picker.no_theme_matches", query = query,))
 				.body(tr!("stage.theme_picker.try_a_name_like_nord_dracula_or"))
 				.skin(stencil_kit::EmptySkin {
 					root: "tn-pl-empty",
@@ -340,27 +391,31 @@ fn list(app: &mut Tern) {
 					body: "tn-pl-empty-s",
 					..Default::default()
 				})
-				.mount(ui, parent);
-			ui.add_class(empty.root, "ck-empty");
+				.mount(doc, parent);
+			doc.add_class(empty.root, "ck-empty");
 		})
 		.row_slot(move |ui, root, index| {
-			let (variant, theme_dark, current) = decorations[index];
-			let label = ui.children(root).get(1).copied();
-			let strip = ui!(ui, root => <span class="tn-sw" aria-hidden="true"/>).root;
-			ui.insert_before(root, strip, label);
+			let choice = choices(ui, input).rows[index];
+			let first = ui.children(root).first().copied();
+			let strip = ui!(retain ui, root =>
+				<span class="tn-sw" aria-hidden="true">
+					<span class="tn-sw-fg">"Aa"</span>
+					for (i, color) in choice.swatches.iter().enumerate(), key = i {
+						<span class="tn-sw-dot" style={format!("background-color:{color}")}/>
+					}
+				</span>
+			);
 			ui.set_style(
 				strip,
 				InlineStyle::new()
-					.with_text(P::Background, &variant.background.to_string())
-					.with(P::Color, Rgba::from(variant.foreground)),
+					.with(P::BackgroundColor, Rgba::from(choice.background))
+					.with(P::Color, Rgba::from(choice.foreground)),
 			);
-			ui!(ui, strip => <span class="tn-sw-fg">"Aa"</span>);
-			for color in variant.swatch() {
-				let dot = ui!(ui, strip => <span class="tn-sw-dot"/>).root;
-				ui.set_style(dot, InlineStyle::new().with_text(P::Background, &color.to_string()));
+			if first != Some(strip) {
+				ui.insert_before(root, strip, first);
 			}
-			if theme_dark != dark {
-				ui.add_class(root, "other");
+			ui.toggle_class(root, "other", choice.other.is_some());
+			if let Some(theme_dark) = choice.other {
 				ui.set_attr(
 					root,
 					"title",
@@ -370,67 +425,62 @@ fn list(app: &mut Tern) {
 						tr!("stage.theme_picker.light_theme")
 					},
 				);
+			} else {
+				ui.remove_attr(root, "title");
 			}
-			if current {
-				ui!(ui, root => <span class="tn-thm-cur" title={tr!("stage.theme_picker.saved_theme")}><i:check/></span>);
+			if choice.current {
+				ui!(retain ui, root =>
+					<span class="tn-thm-cur" title={tr!("stage.theme_picker.saved_theme")}><i:check/></span>
+				);
 			}
 		})
-		.mount(&mut app.ui, host);
-	app.ui.add_class(handle.root, "ck-list");
-	app.ui
-		.set_attr(handle.root, "aria-label", tr!("stage.theme_picker.themes"));
-	app.theme_picker.rows = indices;
-	app.theme_picker.box_handle = Some(handle);
 }
 
 /// Shows the selected row's theme across the window.
 fn preview_selected(app: &mut Tern) {
-	let Some(handle) = app.theme_picker.box_handle else {
-		return;
-	};
-	if let Some(index) = handle.selected_source(&app.ui)
-		&& let Some(&theme) = app.theme_picker.rows.get(index)
-		&& app.theme_picker.preview != Some(theme)
-	{
+	let list = choices(&app.ui, app.theme_picker.input);
+	if let Some(index) = list.handle.selected_source(&app.ui) {
+		let theme = list.rows[index].index;
+		preview(app, theme);
+	}
+}
+
+fn preview(app: &mut Tern, theme: usize) {
+	if app.theme_picker.preview != Some(theme) {
 		app.theme_picker.preview = Some(theme);
 		app.render();
 	}
 }
 
 /// Handles list navigation, preview, dismissal and the focus trap.
-fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(handle) = app.theme_picker.box_handle else {
-		return;
-	};
-	let query = if app.ui.input_value(app.theme_picker.input).is_empty() {
+fn keydown(doc: &mut Document, ev: &mut Event) {
+	let handle = choices(doc, ev.current).handle;
+	let query = if doc.input_value(ev.current).is_empty() {
 		ListboxQuery::Empty
 	} else {
 		ListboxQuery::NonEmpty
 	};
-	if handle.key(app, ev, query) {
+	if handle.key(doc, ev, query) {
 		ev.prevent();
 		ev.stop();
 		return;
 	}
-	if stencil_kit::focus::trap(&mut app.ui, app.theme_picker.root, ev) {
-		return;
-	}
 	match ev.key {
 		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => {
-			let len = handle.len(&app.ui);
+			let len = handle.len(doc);
 			if len > 0 {
-				let next = (handle.selected(&app.ui).unwrap_or(0) + 1) % len;
-				handle.select(app, Some(next), ListboxReveal::Nearest);
+				let next = (handle.selected(doc).unwrap_or(0) + 1) % len;
+				handle.select(doc, Some(next), ListboxReveal::Nearest);
 			}
 		},
 		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => {
-			let len = handle.len(&app.ui);
+			let len = handle.len(doc);
 			if len > 0 {
-				let next = (handle.selected(&app.ui).unwrap_or(0) + len - 1) % len;
-				handle.select(app, Some(next), ListboxReveal::Nearest);
+				let next = (handle.selected(doc).unwrap_or(0) + len - 1) % len;
+				handle.select(doc, Some(next), ListboxReveal::Nearest);
 			}
 		},
-		Some(Key::Escape) => close(app, false),
+		Some(Key::Escape) => super::defer(doc, |app| close(app, false)),
 		_ => return,
 	}
 	ev.prevent();

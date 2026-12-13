@@ -4,8 +4,11 @@
    behind the gate). One chip per chrome: #tabbar (before the inbox
    bell), and the vertical tab column where rail has no tab bar. */
 
-.tn-up {
-	position: relative;
+@layer defaults;
+
+@scope (.tn-up) {
+	:scope {
+		position: relative;
 	display: none;
 	flex: none;
 	align-items: center;
@@ -80,6 +83,7 @@
 			animation: tnUpSay 0.7s linear 0.12s both;
 		}
 	}
+	}
 }
 @keyframes tnUpIn {
 	from {
@@ -109,13 +113,16 @@
 	}
 }
 @media (prefers-contrast: more) {
-	.tn-up .tn-up-fx {
-		display: none;
+	@scope (.tn-up) {
+		:scope .tn-up-fx {
+			display: none;
+		}
 	}
 }
 
 /* ---------- where each chrome keeps it */
-#tabbar .tn-up {
+@scope (#tabbar) {
+	:scope .tn-up {
 	margin: 0 4px;
 	html.lay-rail & {
 		align-self: flex-start;
@@ -128,10 +135,12 @@
 	html.lay-studio & {
 		margin: 0 2px 0 6px;
 	}
+	}
 }
 /* the vertical tab column's foot: rail and studio, whose tab bar shrinks
    to the column's head row with vertical tabs, too narrow for it */
-html.tn-update {
+@scope (html.tn-update) {
+	:scope {
 	#sidebar .tn-up {
 		display: none;
 	}
@@ -145,23 +154,26 @@ html.tn-update {
 			margin: 8px 0 0 4px;
 		}
 	}
+	}
 }
 
 /* ---------- Settings › General › Updates: the status line; an error
    stays whole and copyable */
-.tn-up-line .tn-up-say {
-	min-width: 0;
-	user-select: text;
-}
+@scope (.tn-up-line, .pf-ctl) {
+	:scope.tn-up-line .tn-up-say {
+		min-width: 0;
+		user-select: text;
+	}
 
-/* a download's progress: a slim meter after the words; the button is the busy indicator meanwhile */
-.tn-up-line .kit-meter {
-	flex: 0 1 120px;
-	min-width: 60px;
-	margin-left: auto;
-}
-.pf-ctl .btn.busy {
-	opacity: 1;
-	color: var(--t3);
-	cursor: progress;
+	/* a download's progress: a slim meter after the words; the button is the busy indicator meanwhile */
+	:scope.tn-up-line .kit-meter {
+		flex: 0 1 120px;
+		min-width: 60px;
+		margin-left: auto;
+	}
+	:scope.pf-ctl .btn.busy {
+		opacity: 1;
+		color: var(--t3);
+		cursor: progress;
+	}
 }

@@ -651,7 +651,12 @@ mod tests {
 		app.plugins
 			.registry
 			.plugins
-			.push(super::super::WindowPlugin { vm: plugin, dir: dir.0.clone(), handlers });
+			.push(super::super::WindowPlugin {
+				vm: plugin,
+				dir: dir.0.clone(),
+				handlers,
+				ui: Vec::new(),
+			});
 		app.plugins.registry.live = true;
 		Harness { app, vm, dir }
 	}
@@ -974,7 +979,12 @@ mod tests {
 			})
 			.unwrap();
 			assert!(crate::view::carly::is_open(&h.app));
-			assert_eq!(h.app.carly.history.last().map(String::as_str), Some(hook));
+			assert_eq!(
+				crate::view::carly::history(&h.app.ui)
+					.last()
+					.map(String::as_str),
+				Some(hook)
+			);
 		}
 		with(&mut h.app, false, |window, app| {
 			let p = &window.registry.plugins[0];
@@ -987,7 +997,12 @@ mod tests {
 				.unwrap();
 		});
 		assert!(crate::view::carly::is_open(&h.app));
-		assert_eq!(h.app.carly.history.last().map(String::as_str), Some("a user question"));
+		assert_eq!(
+			crate::view::carly::history(&h.app.ui)
+				.last()
+				.map(String::as_str),
+			Some("a user question")
+		);
 		assert_eq!(
 			crate::view::carly::state(&h.app)["field"],
 			"",

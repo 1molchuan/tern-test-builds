@@ -7,14 +7,13 @@ use std::cell::RefCell;
 
 use smallvec::SmallVec;
 use stencil_textbuf::Selections;
+use stencil_ui::NodeId;
 
 /// Where a kill leaves its view: the next kill appends when it starts
 /// there.
 pub struct Spot {
-	/// The block.
-	pub id:      u64,
-	/// The view in it.
-	pub slot:    u32,
+	/// The view's root node.
+	pub root:    NodeId,
 	/// The document's version.
 	pub version: u64,
 	/// The view's selections.
@@ -24,10 +23,7 @@ pub struct Spot {
 impl Spot {
 	/// Whether `other` is the same place (selection goals aside).
 	fn same(&self, other: &Self) -> bool {
-		self.id == other.id
-			&& self.slot == other.slot
-			&& self.version == other.version
-			&& self.sels.same_ranges(&other.sels)
+		self.root == other.root && self.version == other.version && self.sels.same_ranges(&other.sels)
 	}
 }
 

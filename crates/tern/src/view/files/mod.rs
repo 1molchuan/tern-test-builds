@@ -59,10 +59,7 @@ pub mod phone;
 pub mod rows;
 mod switch;
 
-use std::{
-	collections::HashMap,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use stencil_files::{
 	model::{Load, NodeIx},
@@ -75,26 +72,54 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Items, NodeId, PointerButton, Retention, ScrollBlock, Tag, TimerId,
+	Document, NodeId, PointerButton, RetainedComponent, ScrollBlock, Sheet, Tag, TimerId,
 	anim::{AnimId, Fill},
 	css::{Length, Property as P},
 	gfx::Rect,
-	ui,
+	sheet, ui,
 };
 
-use super::{Tern, file, zoom};
+use super::{
+	Tern, file,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+	zoom,
+};
 use crate::{
 	filetree::{self, Effect, FilesTab, RootKey},
 	session::{file::FileRef, hosts},
 	settings::{DEFAULT_TREE_WIDTH, MAX_TREE_WIDTH, MIN_TREE_WIDTH},
 };
 
+pub(in crate::view) const FILES: Sheet =
+	sheet!("files.css", "../../../styles/files.css", tokens = "styles/sheets.tokens");
+const LAYOUT: Sheet =
+	sheet!("files-layout.css", "../../../styles/files-layout.css", tokens = "styles/sheets.tokens");
+
+/// The stage owns delivery while switching between desktop and phone.
+/// Folder I/O still starts only on first show.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	stencil_kit::add_sheets(&mut app.ui, &[LAYOUT]);
+	let bar = super::tabbar::bar(app);
+	app.ui.attach_component_sheets(bar, "tn-tabbar", &[FILES]);
+	reactive::install::<FilesPane>(&mut app.ui, owner, ());
+	app.subscribe(owner, &[Capability::FileTree], poll);
+}
+
+impl Reaction for FilesPane {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
+
 /// Below this stage width (px) the pane overlays the stage instead of
 /// pushing it.
 const NARROW: f32 = 480.0;
-/// Below this pane width (px) the header's pin, which the More menu also
-/// holds, hides, so the name keeps room beside More and Hide.
-const NARROW_HEAD: u16 = 182;
 /// How long the pane's slide takes (ms): the stage's panes give way or grow
 /// back over it too.
 const SLIDE_MS: f64 = 280.0;
@@ -112,11 +137,15 @@ struct Slide {
 	out:  bool,
 }
 
-/// What the header last showed.
+/// The current folder and selection shown by [`FilesPane`].
 #[derive(Clone, Debug, Default, PartialEq)]
-struct HeadKey {
-	/// Root name.
+struct HeadProps {
+	/// A root is open.
+	has_root:   bool,
+	/// Root name (or resolving folder name when pending).
 	name:       String,
+	/// Resolving a root directory.
+	pending:    bool,
 	/// Remote host's name.
 	host:       String,
 	/// Pinned.
@@ -129,111 +158,290 @@ struct HeadKey {
 	offline:    bool,
 	/// The block doesn't report its directory.
 	unreported: bool,
+	/// Plugin header buttons.
+	plugins:    Vec<crate::plugins::FilesButton>,
+	/// Active tab.
+	tab:        FilesTab,
+	/// Whether the pane follows a git checkout.
+	in_repo:    bool,
 }
 
-/// What the rows last showed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct RowsKey {
-	/// Which root (index into the roots' identity).
-	root:    usize,
-	/// The tree's generation.
-	tree:    u64,
-	/// The rows' generation.
-	flat:    u64,
-	/// Selection hash.
-	sel:     u64,
-	/// Filtering, and its generation.
-	filter:  Option<u32>,
-	/// The tree has focus.
-	focused: bool,
-	/// The marker, open files and cut paths.
-	marks:   u64,
-	/// Status repaints.
-	repaint: u64,
+/// The state card shown over the body.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum CardProps {
+	#[default]
+	None,
+	Loading,
+	Empty,
+	Nothing,
+	NoMatch(String),
 }
 
-/// The pane's refs and view state.
+/// Retained props for [`FilesPane`].
+#[derive(Clone, PartialEq)]
+struct PaneProps {
+	head:         HeadProps,
+	filter_on:    bool,
+	filter_count: String,
+	filter_clear: bool,
+	ta_text:      String,
+	ta_miss:      bool,
+	renaming:     bool,
+	card:         CardProps,
+}
+
+/// Actions emitted from [`FilesPane`] and its timers/observers to [`Tern`].
+#[derive(Clone)]
+pub(super) enum TreeAction {
+	SwitchToggle,
+	ChooseTab(FilesTab),
+	TogglePin,
+	MoreMenu(NodeId),
+	ToggleOpen,
+	Plugin { plugin: String, id: String },
+	NewFile,
+	OpenFolder,
+	GripDown { current: NodeId, x: f32 },
+	GripMove(f32),
+	GripUp(NodeId),
+	ResetWidth,
+	FlushStore,
+	SlideEnd,
+	SyncCard,
+	Scrolled,
+	Rows,
+	RevealDone { row: usize, focus: bool },
+	Prefetch(NodeIx),
+	EndTypeAhead(f64),
+	Spring(NodeIx),
+}
+
+/// The desktop Files pane's retained component.
+struct FilesPane;
+
+impl RetainedComponent for FilesPane {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PaneProps;
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-files", &FILES));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: PaneProps) -> (NodeId, ()) {
+		let root = doc.create(Tag::Nav);
+		doc.append(parent, root);
+		Self::patch(doc, root, &mut (), props);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, (): &mut (), props: PaneProps) {
+		let head = &props.head;
+		let tail = head.has_root.then(|| name_tail(&head.name)).flatten();
+		let display_name = if head.has_root || head.pending {
+			head.name.clone()
+		} else {
+			stencil_i18n::tr!("files_carly.files_mod.no_folder").into_owned()
+		};
+		let pin_title = if head.pinned {
+			"Follow the focused block"
+		} else if head.unreported {
+			"Pin this folder · this block doesn't report its directory"
+		} else {
+			"Pin this folder"
+		};
+		let body_aria = if head.has_root {
+			stencil_i18n::tr!("files_carly.files_mod.files_name", name = head.name.as_str())
+		} else {
+			stencil_i18n::tr!("files_carly.files_mod.files").into_owned()
+		};
+		let meta_text = if !head.has_root {
+			String::new()
+		} else if head.selected > 1 {
+			stencil_i18n::tr!(
+				"files_carly.files_mod.count_selected",
+				count = stencil_i18n::Arg::display(&head.selected)
+			)
+		} else if !head.live {
+			stencil_i18n::tr!("files_carly.files_mod.not_live").into_owned()
+		} else {
+			String::new()
+		};
+		let retention = if props.renaming {
+			stencil_ui::Retention::NONE
+		} else {
+			stencil_ui::Retention::FRAGMENT
+		};
+		let mut input = NodeId::default();
+		ui!(patch doc, root =>
+			<nav class="ft"
+				class:offline={head.offline}
+				class:t-changes={head.tab == FilesTab::Changes}
+				class:t-refs={head.tab == FilesTab::Refs}
+				aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}>
+				<header class="ft-head" class:pinned={head.pinned}
+					style={format!("--ft-pb:{}", head.plugins.len())}>
+					<button class="ft-title" type="button" disabled={(!head.in_repo).then_some(true)}
+						title={head.has_root.then_some(head.name.as_str())}
+						on:click={TreeAction::SwitchToggle}>
+						<span class="ft-gl" aria-hidden="true"><i:folder/></span>
+						<span class="ft-name" class:mid={tail.is_some()} class:none={!head.has_root && !head.pending}>
+							if let Some(at) = tail {
+								<span class="h">{&head.name[..at]}</span>
+								<span class="t">{&head.name[at..]}</span>
+							} else {
+								{display_name.as_str()}
+							}
+						</span>
+						<span class="ft-host" class:on={!head.host.is_empty()} class:off={head.offline}
+							title={(!head.host.is_empty()).then_some(head.host.as_str())}>
+							{head.host.as_str()}
+						</span>
+						<span class="ft-tc" aria-hidden="true"><i:chev/></span>
+					</button>
+					<div class="ft-tools">
+						<button class="icon-btn ft-hb ft-rv ft-opt" class:on={head.pinned}
+							aria-pressed={if head.pinned { "true" } else { "false" }}
+							title={pin_title}
+							aria-label={stencil_i18n::tr!("files_carly.files_mod.pin_folder")}
+							on:click={TreeAction::TogglePin}><i:pin/></button>
+						<span class="ft-plugins" class:on={!head.plugins.is_empty()}>
+							for b in &head.plugins, key = (b.plugin.clone(), b.id.clone()) {
+								<button class="icon-btn ft-hb ft-rv ft-plugin"
+									data-plugin={b.plugin.as_str()}
+									data-id={b.id.as_str()}
+									title={b.title.as_str()}
+									aria-label={b.title.as_str()}
+									on:click={TreeAction::Plugin { plugin: b.plugin.clone(), id: b.id.clone() }}>
+									<Icon props={stencil_surface::icons::named(&b.icon).unwrap_or(Icon::Puzzle)}/>
+								</button>
+							}
+						</span>
+						<button class="icon-btn ft-hb ft-rv"
+							title={stencil_i18n::tr!("files_carly.files_mod.more")}
+							aria-label={stencil_i18n::tr!("files_carly.files_mod.more")}
+							on:click={|doc, ev| { doc.emit(ev.current, TreeAction::MoreMenu(ev.current)); }}>
+							<i:more/>
+						</button>
+						<button class="icon-btn ft-hb ft-hide"
+							title={toggle_title(true)}
+							aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}
+							on:click={TreeAction::ToggleOpen}><i:sidebar/></button>
+					</div>
+					<div class="ft-views" role="tablist"
+						aria-label={stencil_i18n::tr!("files_carly.files_mod.files_pane")}>
+						<button class="ft-view" class:on={head.tab == FilesTab::Files}
+							role="tab" aria-selected={if head.tab == FilesTab::Files { "true" } else { "false" }}
+							style="--i:0" on:click={TreeAction::ChooseTab(FilesTab::Files)}>
+							<i:files/><span>{stencil_i18n::tr!("files_carly.files_mod.files")}</span>
+						</button>
+						<button class="ft-view" class:on={head.tab == FilesTab::Changes}
+							role="tab" aria-selected={if head.tab == FilesTab::Changes { "true" } else { "false" }}
+							style="--i:1" on:click={TreeAction::ChooseTab(FilesTab::Changes)}>
+							<i:diff/><span>{stencil_i18n::tr!("files_carly.files_mod.changes")}</span>
+						</button>
+						<button class="ft-view" class:on={head.tab == FilesTab::Refs}
+							role="tab" aria-selected={if head.tab == FilesTab::Refs { "true" } else { "false" }}
+							style="--i:2" on:click={TreeAction::ChooseTab(FilesTab::Refs)}>
+							<i:branch/><span>{stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")}</span>
+						</button>
+					</div>
+				</header>
+				<div class="ft-filter" hidden={!props.filter_on}>
+					<i:funnel/>
+					<input ref={&mut input} type="text"
+						placeholder={stencil_i18n::tr!("files_carly.files_mod.filter_files")}
+						spellcheck="false"
+						aria-label={stencil_i18n::tr!("files_carly.files_mod.filter_files")}/>
+					<span class="ft-count">{props.filter_count.as_str()}</span>
+				</div>
+				<div class="ft-main" retain={retention}>
+					<div class="ft-body" role="tree"
+						aria-multiselectable="true" aria-label={body_aria}>
+						<div class="rows" style="position:relative;flex:none;width:100%"/>
+					</div>
+					<div class="ft-path" aria-hidden="true"/>
+					<div class="ft-ta" class:on={!props.ta_text.is_empty()} class:miss={props.ta_miss}
+						aria-hidden="true">{props.ta_text.as_str()}</div>
+					<div class="ft-state" class:on={!matches!(props.card, CardProps::None)}>
+						match &props.card {
+							CardProps::None => {},
+							CardProps::Loading => {
+								for (idx, w) in [46.0f32, 62.0, 38.0, 55.0, 70.0, 42.0].into_iter().enumerate(), key = idx {
+									<div class="ft-skel" style={format!("--w:{w}%")}>
+										<span class="sk-ic"/><span class="sk-l"/>
+									</div>
+								}
+							},
+							CardProps::Empty => {
+								<div class="ft-calm">
+									<div class="ft-calm-t">{stencil_i18n::tr!("files_carly.files_mod.this_folder_is_empty")}</div>
+									<button class="btn sm" on:click={TreeAction::NewFile}>
+										<i:file-plus/>{stencil_i18n::tr!("files_carly.files_mod.new_file")}
+									</button>
+								</div>
+							},
+							CardProps::Nothing => {
+								<div class="ft-calm">
+									<div class="ft-calm-t">{stencil_i18n::tr!("files_carly.files_mod.no_folder")}</div>
+									<button class="btn sm" on:click={TreeAction::OpenFolder}>
+										<i:folder-go/>{stencil_i18n::tr!("files_carly.files_mod.open_folder")}
+									</button>
+								</div>
+							},
+							CardProps::NoMatch(q) => {
+								<div class="ft-nomatch">
+									<div class="ft-nomatch-t">{stencil_i18n::tr!("files_carly.files_mod.no_files_match")}<em>{q.as_str()}</em></div>
+									<div class="ft-nomatch-h"><Kbd key="esc"/>{stencil_i18n::tr!("files_carly.files_mod.clears_the_filter")}</div>
+								</div>
+							},
+						}
+					</div>
+					<div class="ft-tab changes" role="tabpanel"
+						aria-label={stencil_i18n::tr!("files_carly.files_mod.changes")} tabindex="-1"/>
+					<div class="ft-tab refs" role="tabpanel"
+						aria-label={stencil_i18n::tr!("files_carly.files_mod.refs")} tabindex="-1"/>
+				</div>
+				<footer class="ft-foot" class:on={!meta_text.is_empty()}>
+					<span class="ft-meta">{meta_text.as_str()}</span>
+				</footer>
+				<div class="ft-grip" role="separator" aria-orientation="vertical"
+					aria-description={stencil_i18n::tr!("files_carly.files_mod.drag_to_resize_double_click_for_the_default_width")}
+					on:pointerdown={|doc, ev| {
+						if ev.button != PointerButton::Primary {
+							return;
+						}
+						ev.stop();
+						ev.prevent();
+						doc.emit(ev.current, TreeAction::GripDown { current: ev.current, x: ev.x });
+					}}
+					on:pointermove={|doc, ev| {
+						doc.emit(ev.current, TreeAction::GripMove(ev.x));
+					}}
+					on:pointerup={|doc, ev| {
+						doc.emit(ev.current, TreeAction::GripUp(ev.current));
+					}}
+					on:dblclick={TreeAction::ResetWidth}/>
+			</nav>
+		);
+		if props.filter_clear && !doc.input_value(input).is_empty() {
+			doc.set_input_value(input, "");
+		}
+	}
+}
+
+/// State of the Files pane, shared with the phone presentation.
 #[derive(Default)]
 pub struct TreeView {
-	/// Mounted yet.
-	mounted:      bool,
-	/// `nav.ft`.
+	/// The mounted pane. Its component owns its slots.
 	pub root:     NodeId,
-	/// The header's folder glyph.
-	glyph:        NodeId,
-	/// The views' column under the title (`role=tablist`).
-	tabs:         NodeId,
-	/// Its Files, Changes and Refs rows.
-	tab_buttons:  [NodeId; 3],
-	/// The header's title (glyph, name, host chip), the views' door.
-	title:        NodeId,
-	/// The Changes tab's body.
-	changes:      NodeId,
-	/// The Refs tab's body.
-	refs:         NodeId,
-	/// The tab shown and whether the pane offers its views, as last drawn.
-	tab_shown:    Option<(FilesTab, bool)>,
-	/// The header (`.pinned` while the pin shows at rest).
-	header:       NodeId,
-	/// The root's name.
-	name:         NodeId,
-	/// The host chip.
-	host:         NodeId,
-	/// The status footer.
-	foot:         NodeId,
-	/// Meta text ("3 selected", "Not live").
-	meta:         NodeId,
-	/// The pin button.
-	pin:          NodeId,
-	/// The plugins' header buttons' host (`.ft-plugins`, before More).
-	plugins:      NodeId,
-	/// The plugins' header buttons as last drawn.
-	plugin_btns:  Vec<crate::plugins::FilesButton>,
-	/// The filter row.
-	filter:       NodeId,
-	/// Its input.
-	pub input:    NodeId,
-	/// Its count.
-	count:        NodeId,
-	/// The scroller.
-	pub body:     NodeId,
-	/// The path line.
-	path:         NodeId,
-	/// The type-ahead chip.
-	ta:           NodeId,
-	/// The state card.
-	state:        NodeId,
-	/// `div.ft-main`: the tree, its path line, the cards and the git tabs'
-	/// bodies.
-	main:         NodeId,
-	/// Whether `main` paints into a fragment of its own
-	/// ([`sync_retention`]).
-	retained:     bool,
 	/// The zoom the rows were last filled at (0 before the first fill).
 	zoom:         f32,
 	/// The body's scroll offset at the last fill, in the sheet's px: a new
 	/// zoom keeps it (layouts at the new zoom may clamp the offset first).
 	top:          f32,
-	/// The rows' virtual container (in `body`).
-	pub items:    Option<NodeId>,
-	/// Each mounted row's caches, by row element.
-	slots:        HashMap<NodeId, rows::Slot>,
-	/// How the rows moved, for the next fill to play.
-	motion:       Option<rows::Motion>,
-	/// The folders the path line names.
-	segs:         Vec<rows::Seg>,
 	/// Rows' places among their siblings.
 	sets:         rows::Sets,
-	/// The open state the toggles last showed.
-	toggles:      Option<bool>,
-	/// What the header shows.
-	head:         Option<HeadKey>,
-	/// What the rows show.
-	shown:        Option<RowsKey>,
-	/// The state card shown.
-	card:         Option<(u8, String)>,
 	/// Document time (ms) the loading card went up; a skeleton that showed
-	/// stays at least [`SKELETON_HOLD_MS`] ([`sync_card`]).
+	/// stays at least [`SKELETON_HOLD_MS`] ([`card_props`]).
 	loading_at:   Option<f64>,
 	/// The stage's `margin-left` set (px) and whether overlaid.
 	width:        Option<(u16, bool)>,
@@ -252,6 +460,8 @@ pub struct TreeView {
 	grip:         Option<(f32, f32)>,
 	/// Type-to-select.
 	pub ta_buf:   TypeAhead,
+	/// Whether the type-ahead buffer missed.
+	ta_miss:      bool,
 	/// The last root shown (for scroll save/restore).
 	last_root:    Option<RootKey>,
 	/// A pointer rests on a closed folder since (ms): prefetch after 250.
@@ -288,9 +498,65 @@ pub struct TreeView {
 	pub phone:    phone::Page,
 }
 
+/// Walks only direct children along `path` (fixed slots of [`FilesPane`]),
+/// never scanning the virtualized rows or git tab bodies.
+fn part(doc: &Document, root: NodeId, path: &[&str]) -> Option<NodeId> {
+	if !doc.contains(root) {
+		return None;
+	}
+	path.iter().try_fold(root, |parent, class| {
+		doc.children(parent)
+			.iter()
+			.copied()
+			.find(|&n| doc.has_class(n, class))
+	})
+}
+
+fn mounted(app: &Tern) -> bool {
+	app.ui.component_state::<FilesPane>(app.tree.root).is_some()
+}
+
+pub(super) fn body(app: &Tern) -> NodeId {
+	part(&app.ui, app.tree.root, &["ft-main", "ft-body"]).unwrap_or_default()
+}
+
+pub(super) fn input_node(app: &Tern) -> NodeId {
+	part(&app.ui, app.tree.root, &["ft-filter"])
+		.and_then(|filter| {
+			app.ui
+				.children(filter)
+				.iter()
+				.copied()
+				.find(|&n| app.ui.node(n).tag() == Some(Tag::Input))
+		})
+		.unwrap_or_default()
+}
+
+pub(super) fn items(app: &Tern) -> Option<NodeId> {
+	part(&app.ui, app.tree.root, &["ft-main", "ft-body", "rows"])
+}
+
+impl TreeView {
+	/// The `div.ft-path` node inside the mounted pane.
+	pub(super) fn path_node(&self, doc: &Document) -> NodeId {
+		part(doc, self.root, &["ft-main", "ft-path"]).unwrap_or_default()
+	}
+}
+
+/// The switcher's `(title, tabs, tab_buttons)` nodes for [`switch`].
+pub(super) fn switch_nodes(app: &Tern) -> Option<(NodeId, NodeId, [NodeId; 3])> {
+	let head = part(&app.ui, app.tree.root, &["ft-head"])?;
+	let title = part(&app.ui, head, &["ft-title"])?;
+	let tabs = part(&app.ui, head, &["ft-views"])?;
+	let &[b0, b1, b2] = app.ui.children(tabs) else {
+		return None;
+	};
+	Some((title, tabs, [b0, b1, b2]))
+}
+
 /// Whether the tree (or its filter) has keyboard focus.
 pub fn has_focus(app: &Tern) -> bool {
-	app.tree.mounted
+	mounted(app)
 		&& app
 			.ui
 			.focused()
@@ -318,9 +584,6 @@ pub fn shows(app: &Tern) -> bool {
 	is_open(app) && !unreadable(app)
 }
 
-/// The pane's tabs in strip order.
-const TABS: [FilesTab; 3] = [FilesTab::Files, FilesTab::Changes, FilesTab::Refs];
-
 /// Whether the pane follows a git checkout (its Changes and Refs tabs
 /// show).
 fn in_repo(app: &Tern) -> bool {
@@ -340,11 +603,22 @@ pub fn tab(app: &Tern) -> FilesTab {
 
 /// Where `tab`'s body mounts: the tree's scroller for Files, else the
 /// tab's host over it (`NodeId::default()` until the pane mounts).
-pub const fn tab_body(app: &Tern, tab: FilesTab) -> NodeId {
-	match tab {
-		FilesTab::Files => app.tree.body,
-		FilesTab::Changes => app.tree.changes,
-		FilesTab::Refs => app.tree.refs,
+pub fn tab_body(app: &Tern, tab: FilesTab) -> NodeId {
+	let class = match tab {
+		FilesTab::Files => "ft-body",
+		FilesTab::Changes => "changes",
+		FilesTab::Refs => "refs",
+	};
+	part(&app.ui, app.tree.root, &["ft-main", class]).unwrap_or_default()
+}
+
+/// Schedules a debounced flush of the filetree store on `app.tree.root`.
+fn schedule_flush(app: &mut Tern) {
+	let root = app.tree.root;
+	if root != NodeId::default() {
+		app.ui.debounce(root, 2100.0, move |doc| {
+			doc.emit(root, TreeAction::FlushStore);
+		});
 	}
 }
 
@@ -354,8 +628,7 @@ pub fn show_tab(app: &mut Tern, tab: FilesTab) {
 	if app.session.files.tab != tab {
 		filetree::set_tab(&mut app.session, tab);
 		if !app.session.files.headless {
-			app.ui
-				.after(2100.0, |app: &mut Tern| app.session.files.store.flush_due(false));
+			schedule_flush(app);
 		}
 	}
 	app.render();
@@ -365,23 +638,16 @@ pub fn show_tab(app: &mut Tern, tab: FilesTab) {
 fn sync_tabs(app: &mut Tern) {
 	let repo = in_repo(app);
 	let shown = (tab(app), repo);
-	if app.tree.tab_shown == Some(shown) {
+	let Some((_, tabs, _)) = switch_nodes(app) else {
+		return;
+	};
+	let had_focus = has_focus(app);
+	if !app.ui.memo::<FilesTab, _>(tabs, shown, |doc, tabs| {
+		stencil_kit::focus::rove(doc, tabs);
+	}) {
 		return;
 	}
-	let had_focus = has_focus(app);
-	app.tree.tab_shown = Some(shown);
-	let t = &app.tree;
-	let (root, tabs, buttons) = (t.root, t.tabs, t.tab_buttons);
 	switch::offer(app, repo);
-	let ui = &mut app.ui;
-	for (button, of) in buttons.into_iter().zip(TABS) {
-		let on = of == shown.0;
-		ui.toggle_class(button, "on", on);
-		ui.set_attr(button, "aria-selected", if on { "true" } else { "false" });
-	}
-	stencil_kit::focus::rove(ui, tabs);
-	ui.toggle_class(root, "t-changes", shown.0 == FilesTab::Changes);
-	ui.toggle_class(root, "t-refs", shown.0 == FilesTab::Refs);
 	// Focus stays in the pane, on the tab now shown (on the views while
 	// their arrows move through them).
 	let on_views = app
@@ -405,92 +671,66 @@ fn focus_tab(app: &mut Tern) {
 	}
 }
 
+/// Dispatches [`TreeAction`]s emitted by [`FilesPane`] and its
+/// timers/observers.
+fn on_tree_action(app: &mut Tern, action: &TreeAction) -> bool {
+	match action {
+		TreeAction::SwitchToggle => switch::toggle(app),
+		TreeAction::ChooseTab(tab) => switch::choose(app, *tab),
+		TreeAction::TogglePin => toggle_pin(app),
+		TreeAction::MoreMenu(node) => menu::more(app, *node),
+		TreeAction::ToggleOpen => toggle(app),
+		TreeAction::Plugin { plugin, id } => {
+			let files = plugin_input(app);
+			crate::plugins::files_button(app, plugin, id, &files);
+		},
+		TreeAction::NewFile => ops::new_entry(app, false),
+		TreeAction::OpenFolder => open_folder(app),
+		TreeAction::GripDown { current, x } => grip_down(app, *current, *x),
+		TreeAction::GripMove(x) => grip_move(app, *x),
+		TreeAction::GripUp(current) => grip_up(app, *current),
+		TreeAction::ResetWidth => set_width(app, DEFAULT_TREE_WIDTH),
+		TreeAction::FlushStore => app.session.files.store.flush_due(false),
+		TreeAction::SlideEnd => end_slide(app),
+		TreeAction::SyncCard => sync(app),
+		TreeAction::Scrolled => rows::scrolled(app),
+		TreeAction::Rows => rows::demand(app),
+		TreeAction::RevealDone { row, focus } => reveal_done(app, *row, *focus),
+		TreeAction::Prefetch(node) => prefetch(app, *node),
+		TreeAction::EndTypeAhead(deadline) => {
+			if app.tree.ta_buf.deadline() == Some(*deadline) {
+				input::end_type_ahead(app);
+			}
+		},
+		TreeAction::Spring(node) => drag::spring_open(app, *node),
+	}
+	true
+}
+
 /// Mounts the pane beside the stage (first show only).
 fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let stride = rows::stride(app);
-	let ui = &mut app.ui;
-	let r = ui!(ui, stage =>
-		<nav class="ft" aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}>
-			<header ref=head class="ft-head">
-				<button ref=title class="ft-title" type="button" disabled="true"
-					on:click={|app: &mut Tern, _| switch::toggle(app)}>
-					<span ref=glyph class="ft-gl" aria-hidden="true"><i:folder/></span>
-					<span ref=name class="ft-name"/>
-					<span ref=host class="ft-host"/>
-					<span class="ft-tc" aria-hidden="true"><i:chev/></span>
-				</button>
-				<div class="ft-tools">
-					<button ref=pin class="icon-btn ft-hb ft-rv ft-opt" aria-pressed="false" title={stencil_i18n::tr!("files_carly.files_mod.pin_this_folder")} aria-label={stencil_i18n::tr!("files_carly.files_mod.pin_folder")}
-						on:click={|app: &mut Tern, _| toggle_pin(app)}><i:pin/></button>
-					<span ref=plugins class="ft-plugins"/>
-					<button class="icon-btn ft-hb ft-rv" title={stencil_i18n::tr!("files_carly.files_mod.more")} aria-label={stencil_i18n::tr!("files_carly.files_mod.more")}
-						on:click={|app: &mut Tern, ev| menu::more(app, ev.current)}><i:more/></button>
-					<button class="icon-btn ft-hb ft-hide" title={toggle_title(true)} aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}
-						on:click={|app: &mut Tern, _| toggle(app)}><i:sidebar/></button>
-				</div>
-				<div ref=tabs class="ft-views" role="tablist" aria-label={stencil_i18n::tr!("files_carly.files_mod.files_pane")}>
-					<button ref=t_files class="ft-view" role="tab" aria-selected="true" style="--i:0"
-						on:click={|app: &mut Tern, _| switch::choose(app, FilesTab::Files)}><i:files/><span>{stencil_i18n::tr!("files_carly.files_mod.files")}</span></button>
-					<button ref=t_changes class="ft-view" role="tab" aria-selected="false" style="--i:1"
-						on:click={|app: &mut Tern, _| switch::choose(app, FilesTab::Changes)}><i:diff/><span>{stencil_i18n::tr!("files_carly.files_mod.changes")}</span></button>
-					<button ref=t_refs class="ft-view" role="tab" aria-selected="false" style="--i:2"
-						on:click={|app: &mut Tern, _| switch::choose(app, FilesTab::Refs)}><i:branch/><span>{stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")}</span></button>
-				</div>
-			</header>
-			<div ref=filter class="ft-filter" hidden="true">
-				<i:funnel/>
-				<input ref=input type="text" placeholder={stencil_i18n::tr!("files_carly.files_mod.filter_files")} spellcheck="false" aria-label={stencil_i18n::tr!("files_carly.files_mod.filter_files")}/>
-				<span ref=count class="ft-count"/>
-			</div>
-			<div ref=main class="ft-main">
-				<div ref=body class="ft-body" role="tree" aria-multiselectable="true" aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}/>
-				<div ref=path class="ft-path" aria-hidden="true"/>
-				<div ref=ta class="ft-ta" aria-hidden="true"/>
-				<div ref=state class="ft-state"/>
-				<div ref=changes class="ft-tab changes" role="tabpanel" aria-label={stencil_i18n::tr!("files_carly.files_mod.changes")} tabindex="-1"/>
-				<div ref=refs class="ft-tab refs" role="tabpanel" aria-label={stencil_i18n::tr!("files_carly.files_mod.refs")} tabindex="-1"/>
-			</div>
-			<footer ref=foot class="ft-foot">
-				<span ref=meta class="ft-meta"/>
-			</footer>
-			<div class="ft-grip" role="separator" aria-orientation="vertical"
-				aria-description={stencil_i18n::tr!("files_carly.files_mod.drag_to_resize_double_click_for_the_default_width")}
-				on:pointerdown={grip_down} on:pointermove={grip_move} on:pointerup={grip_up}
-				on:dblclick={|app: &mut Tern, _| set_width(app, DEFAULT_TREE_WIDTH)}/>
-		</nav>
-	);
-	let items = vrows::container(ui, r.body, 0, stride);
-	ui.set_items(items, Items {
-		mount:   Box::new(rows::mount),
-		unmount: Box::new(|app: &mut Tern, _, node| rows::unmount(app, node)),
+	let props = pane_props(app, in_repo(app));
+	let root = app.ui.mount_component::<FilesPane>(stage, props);
+	app.tree.root = root;
+	let tabs = part(&app.ui, root, &["ft-head", "ft-views"]).expect("mounted Files pane tabs");
+	let items = items(app).expect("mounted Files pane items");
+	app.ui
+		.set_uniform_items(items, stencil_ui::ItemSelection::Widget, 0, stride);
+	app.ui.on_item_demand(items, |doc, items| {
+		if doc.items_pending(items) {
+			doc.emit(items, TreeAction::Rows);
+		}
 	});
-	let t = &mut app.tree;
-	t.mounted = true;
-	t.root = r.root;
-	t.header = r.head;
-	t.glyph = r.glyph;
-	t.tabs = r.tabs;
-	t.tab_buttons = [r.t_files, r.t_changes, r.t_refs];
-	t.title = r.title;
-	t.changes = r.changes;
-	t.refs = r.refs;
-	t.name = r.name;
-	t.host = r.host;
-	t.foot = r.foot;
-	t.meta = r.meta;
-	t.pin = r.pin;
-	t.plugins = r.plugins;
-	t.filter = r.filter;
-	t.input = r.input;
-	t.count = r.count;
-	t.body = r.body;
-	t.path = r.path;
-	t.ta = r.ta;
-	t.state = r.state;
-	t.main = r.main;
-	t.items = Some(items);
-	stencil_kit::focus::roving(&mut app.ui, r.tabs, stencil_kit::focus::Axis::Column);
+	app.ui.on_action::<TreeAction>(root, |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| {
+			on_tree_action(app, &action);
+		});
+		true
+	});
+	stencil_kit::focus::roving(&mut app.ui, tabs, stencil_kit::focus::Axis::Column);
 	switch::attach(app);
 	input::attach(app);
 	drag::attach(app);
@@ -517,17 +757,23 @@ pub fn toggle_title(open: bool) -> String {
 	format!("{}  {}", toggle_label(open), super::commands::Command::Files.shortcut())
 }
 
-/// Brings every Files toggle (toolbar, tab bar, rail buttons and the View
-/// menu item) to the pane's state: pressed and "Hide Files" while it
-/// shows. Toolbars mounted later read the state themselves.
+/// The tab bar owns both Files toggles, including the vertical rail's.
 fn sync_toggles(app: &mut Tern, open: bool) {
-	app.tree.toggles = Some(open);
-	app.bar.set_bar(super::window::menu_bar(app));
-	let title = toggle_title(open);
-	for button in app.ui.query_all(".tn-files-t").unwrap_or_default() {
-		app.ui
-			.set_attr(button, "aria-pressed", if open { "true" } else { "false" });
-		app.ui.set_attr(button, "title", title.clone());
+	let bar = super::tabbar::bar(app);
+	if app
+		.ui
+		.memo::<FilesPane, _>(bar, (open, stencil_i18n::revision()), |doc, bar| {
+			let title = toggle_title(open);
+			for button in doc
+				.query_all_in(bar, ".tn-files-t")
+				.expect("Files toggle selector")
+			{
+				ui!(patch doc, button =>
+					<button aria-pressed={if open { "true" } else { "false" }} title={title.as_str()}/>
+				);
+			}
+		}) {
+		app.bar.set_bar(super::window::menu_bar(app));
 	}
 }
 
@@ -588,12 +834,12 @@ pub fn enter(app: &mut Tern) {
 /// Gives the cursor row (or the you-are-here folder, or the first row)
 /// keyboard focus.
 pub fn focus_rows(app: &mut Tern) {
-	if !app.tree.mounted {
+	if !mounted(app) {
 		return;
 	}
 	let cursor = {
 		let Some(root) = app.session.files.root() else {
-			let body = app.tree.body;
+			let body = body(app);
 			app.ui.focus(body);
 			return;
 		};
@@ -613,17 +859,16 @@ pub fn focus_rows(app: &mut Tern) {
 			}
 		}
 		sync(app);
-		scroll_to(app, i, false);
-		stencil_ui::settle_items(app);
-		if let Some(node) = app
-			.tree
-			.items
-			.and_then(|items| app.ui.item_element(items, i))
-		{
+		if let Some(node) = items(app).and_then(|items| app.ui.item_element(items, i)) {
 			app.ui.focus(node);
+			scroll_to_focus(app, i, false, false);
+		} else {
+			let body = body(app);
+			app.ui.focus(body);
+			scroll_to_focus(app, i, false, true);
 		}
 	} else {
-		let body = app.tree.body;
+		let body = body(app);
 		app.ui.focus(body);
 	}
 	sync(app);
@@ -652,11 +897,12 @@ pub fn sync(app: &mut Tern) {
 	}
 	if on_phone {
 		// The phone's page stands in for the pane, which stays out of sight.
-		if app.tree.mounted && app.tree.open {
+		if mounted(app) && app.tree.open {
 			sync_width(app, false);
 			let root = app.tree.root;
 			app.ui.toggle_class(root, "on", false);
 		}
+		drag::sync_meta(app);
 		if phone::is_open(app) {
 			sync_view(app);
 		} else {
@@ -665,20 +911,20 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	let open = is_open(app);
-	if app.tree.toggles != Some(open) {
-		sync_toggles(app, open);
-	}
-	if !open && !app.tree.mounted {
-		return;
-	}
-	if !app.tree.mounted {
+	sync_toggles(app, open);
+	filetree::set_shown(&mut app.session, open);
+	if !mounted(app) {
+		if !open {
+			drag::sync_meta(app);
+			return;
+		}
 		mount(app);
 	}
-	filetree::set_shown(&mut app.session, open);
 	if open {
 		// First: the root it follows decides whether the pane shows.
 		filetree::follow(&mut app.session);
 	}
+	drag::sync_meta(app);
 	let shows = open && !unreadable(app);
 	sync_width(app, shows);
 	let root = app.tree.root;
@@ -695,22 +941,18 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	sync_view(app);
-	let rezoomed = rezoom(app);
+	rezoom(app);
 	auto_reveal(app);
 	remember_scroll(app);
-	sync_head(app);
-	sync_plugin_buttons(app);
-	sync_tabs(app);
-	sync_filter(app);
 	// A pending scroll (a filter's best match, a reveal) goes first, over
 	// the new row count, so the rows fill once, where they land.
 	if let Some(i) = app.session.files.pending_scroll.take() {
 		set_rows_len(app);
-		bring_into_view(app, i, true);
+		scroll_to(app, i, true);
 	}
-	sync_rows(app, rezoomed);
-	sync_card(app);
-	sync_retention(app);
+	sync_rows(app);
+	sync_props(app);
+	sync_tabs(app);
 	// Expansion, scroll and selection go to `files.json` (the store writes
 	// 2 s after the last change, off the UI thread).
 	let generation = app.session.files.generation;
@@ -719,77 +961,57 @@ pub fn sync(app: &mut Tern) {
 		&& now - app.tree.saved.1 > 2000.0
 		&& !app.session.files.headless
 	{
-		let body = app.tree.body;
+		let body = body(app);
 		let scroll = app.ui.node(body).scroll[1] / zoom::factor(app);
 		if let Some(root) = app.session.files.root_mut() {
 			root.scroll = scroll;
 		}
 		filetree::save_state(&mut app.session);
 		app.tree.saved = (generation, now);
-		app.ui
-			.after(2100.0, |app: &mut Tern| app.session.files.store.flush_due(false));
+		schedule_flush(app);
 	}
 }
 
-/// Paints `div.ft-main` into a retained fragment of its own: a hovered or
-/// selected row, a scroll, the pinned stack and the git tabs' lists then
-/// record it alone, not the window around the pane. Nothing on it keeps the
-/// fragment from standing alone (no opacity, filter, mask, clip or transform
-/// of its own; its zoom is in its lengths), and the pane's grip, which
-/// paints past the pane's edge, lies outside it.
-///
-/// A fragment clips its content to its box, so while the inline rename
-/// field floats in it ([`ops`]: from the first row its ring reaches over
-/// what is above the tree, from the last its message over what is below) it
-/// paints with the window again.
-fn sync_retention(app: &mut Tern) {
-	let main = app.tree.main;
-	let ui = &app.ui;
-	let renaming = ui
-		.children(main)
-		.iter()
-		.any(|&child| ui.has_class(child, "ft-rename-msg"));
-	if app.tree.retained == renaming {
-		let retention = if renaming {
-			Retention::NONE
-		} else {
-			Retention::FRAGMENT
-		};
-		app.ui.set_retention(main, retention);
-		app.tree.retained = !renaming;
-	}
+/// Patches [`FilesPane`] with the current props.
+fn sync_props(app: &mut Tern) {
+	let root = app.tree.root;
+	let props = pane_props(app, in_repo(app));
+	app.ui.patch_component::<FilesPane>(root, props);
 }
 
-/// Rebuilds the rows when a view setting changed (hidden, ignored, compact,
-/// searching ignored files).
-fn sync_view(app: &mut Tern) {
-	let settings = &app.session.settings.file_tree;
-	let wanted = (filetree::view_of(settings), settings.search_ignored);
-	if app.tree.view_key.is_some_and(|k| k != wanted) {
-		filetree::rebuild_rows(&mut app.session);
-		app.tree.shown = None;
+/// Builds the full [`PaneProps`] snapshot for [`FilesPane`].
+fn pane_props(app: &mut Tern, in_repo: bool) -> PaneProps {
+	let (filter_on, filter_count, filter_clear) = filter_props(app);
+	PaneProps {
+		head: head_props(app, in_repo),
+		filter_on,
+		filter_count,
+		filter_clear,
+		ta_text: app.tree.ta_buf.buffer().to_owned(),
+		ta_miss: app.tree.ta_miss,
+		renaming: app.tree.ops.is_renaming(),
+		card: card_props(app),
 	}
-	app.tree.view_key = Some(wanted);
 }
 
 /// A new font size (or the first show): the pinned stack reads
-/// the scroller over the zoom styled last, so this styles and lays out the
-/// new one first and keeps the top row where it was. Returns whether the
-/// rows must all refill.
-fn rezoom(app: &mut Tern) -> bool {
+/// the scroller over the zoom styled last, so this lays out the
+/// new one first and restores the scroll offset after layout.
+fn rezoom(app: &mut Tern) {
 	let z = zoom::factor(app);
 	let was = app.tree.zoom;
 	if was == z {
-		return false;
+		return;
 	}
-	let (body, top) = (app.tree.body, app.tree.top);
+	let (body, top) = (body(app), app.tree.top);
 	app.tree.zoom = z;
 	set_rows_len(app);
-	app.ui.flush();
 	if was > 0.0 {
-		app.ui.set_scroll(body, 0.0, top * z);
+		app.ui.after_layout(body, move |doc| {
+			doc.set_scroll(body, 0.0, top * z);
+			doc.emit(body, TreeAction::Scrolled);
+		});
 	}
-	true
 }
 
 /// Gives the rows' virtual container the shown row count at the zoom's
@@ -802,8 +1024,9 @@ fn set_rows_len(app: &mut Tern) {
 		.root()
 		.map_or_default(|r| r.shown().1.len());
 	let stride = rows::stride(app);
-	if let Some(items) = app.tree.items {
-		app.ui.set_uniform_items(items, len, stride);
+	if let Some(items) = items(app) {
+		app.ui
+			.set_uniform_items(items, stencil_ui::ItemSelection::Widget, len, stride);
 	}
 }
 
@@ -814,7 +1037,7 @@ fn remember_scroll(app: &mut Tern) {
 	if key == app.tree.last_root {
 		return;
 	}
-	let body = app.tree.body;
+	let body = body(app);
 	let z = zoom::factor(app);
 	let scroll = app.ui.node(body).scroll[1] / z;
 	if let Some(old) = &app.tree.last_root
@@ -823,12 +1046,27 @@ fn remember_scroll(app: &mut Tern) {
 		r.scroll = scroll;
 	}
 	app.tree.last_root = key;
-	let to = app.session.files.root().map_or_default(|r| r.scroll);
+	// Edits accumulated while a different root was on screen have no
+	// previous positions in this viewport.
+	let to = app.session.files.root_mut().map_or_default(|r| {
+		r.moved.clear();
+		r.scroll
+	});
 	app.ui.set_scroll(body, 0.0, to * z);
-	app.tree.shown = None;
-	app.tree.head = None;
+	app.tree.sets = rows::Sets::default();
 	// Its node indexes the old root's tree.
 	app.tree.hover = None;
+}
+
+/// Rebuilds the rows when a view setting changed (hidden, ignored, compact,
+/// searching ignored files).
+fn sync_view(app: &mut Tern) {
+	let settings = &app.session.settings.file_tree;
+	let wanted = (filetree::view_of(settings), settings.search_ignored);
+	if app.tree.view_key.is_some_and(|k| k != wanted) {
+		filetree::rebuild_rows(&mut app.session);
+	}
+	app.tree.view_key = Some(wanted);
 }
 
 /// Sets the stage's `margin-left`: the pane's width while shown (0 when it
@@ -847,9 +1085,6 @@ fn sync_width(app: &mut Tern, open: bool) {
 	app.ui
 		.style(root)
 		.var("--ft-w", Length::Px(f32::from(width)));
-	// The head's tools grow with the font, the width doesn't.
-	let narrow = f32::from(width) < f32::from(NARROW_HEAD) * zoom::factor(app);
-	app.ui.toggle_class(app.tree.root, "narrow", narrow);
 	if app.tree.width == Some(want) && app.tree.open == open {
 		return;
 	}
@@ -860,12 +1095,12 @@ fn sync_width(app: &mut Tern, open: bool) {
 	app.tree.open = open;
 	app.tree.width = Some(want);
 	let shown = stop_slide(app);
-	let was = app.ui.rect(app.stage.root());
+	let was = app.ui.rect(app.stage.root()).raw();
 	let hides = !open && was_open && !away;
 	// Where the pane leaves from: where it shows, else its place before the
 	// stage takes its room back (or before it stops floating).
 	let from = if hides {
-		Some(shown.unwrap_or_else(|| app.ui.rect(app.tree.root)))
+		Some(shown.unwrap_or_else(|| app.ui.rect(app.tree.root).raw()))
 	} else {
 		None
 	};
@@ -923,8 +1158,8 @@ fn slide_in(app: &mut Tern, was: Rect, shown: Option<Rect>) {
 	let node = app.tree.root;
 	// Laid out where it lands ([`sync`] keeps it on).
 	app.ui.add_class(node, "on");
-	let to = app.ui.rect(node);
-	let dx = app.ui.rect(app.stage.root()).x - was.x;
+	let to = app.ui.rect(node).raw();
+	let dx = app.ui.rect(app.stage.root()).raw().x - was.x;
 	let from = shown.unwrap_or_else(|| {
 		if dx.abs() < 0.5 {
 			Rect::new(-to.w, to.y, to.w, to.h)
@@ -946,7 +1181,7 @@ fn slide_in(app: &mut Tern, was: Rect, shown: Option<Rect>) {
 /// all twice).
 fn slide_out(app: &mut Tern, was: Rect, from: Rect) {
 	let node = app.tree.root;
-	let to = app.ui.rect(node);
+	let to = app.ui.rect(node).raw();
 	app.ui.add_class(node, "leave");
 	app.ui.set_attr(node, "inert", true);
 	super::stage::resize_from(app, was, SLIDE_MS);
@@ -963,14 +1198,20 @@ fn ride(app: &mut Tern, from: Rect, to: Rect, out: bool) {
 		flip_spring(&mut app.ui, node, from, to, super::stage::glide_spring(SLIDE_MS), Fill::None);
 	let ms = travel.map_or(0.0, |(_, ms)| ms);
 	let ms = if out { ms } else { ms.max(ENTER_MS) };
-	let end = app.ui.after(ms, move |app: &mut Tern| {
-		app.tree.slide = None;
-		app.ui.remove_class(node, "enter");
-		app.ui.remove_class(node, "leave");
-		app.ui.remove_attr(node, "inert");
-		glide(app, false);
+	let end = app.ui.after_for(node, ms, move |doc| {
+		doc.emit(node, TreeAction::SlideEnd);
 	});
 	app.tree.slide = Some(Slide { anim: travel.map(|(anim, _)| anim), end, out });
+}
+
+/// Ends the active slide once its timer fires.
+fn end_slide(app: &mut Tern) {
+	app.tree.slide = None;
+	let node = app.tree.root;
+	app.ui.remove_class(node, "enter");
+	app.ui.remove_class(node, "leave");
+	app.ui.remove_attr(node, "inert");
+	glide(app, false);
 }
 
 /// Stops the slide under way where the pane shows, returning that place
@@ -979,7 +1220,7 @@ fn stop_slide(app: &mut Tern) -> Option<Rect> {
 	let slide = app.tree.slide.take()?;
 	let node = app.tree.root;
 	let shown = presented(&app.ui, node).map(|p| p.rect);
-	app.ui.cancel_timer(slide.end);
+	app.ui.cancel_timer_for(node, slide.end);
 	if let Some(anim) = slide.anim {
 		app.ui.anim_cancel(anim);
 	}
@@ -996,7 +1237,7 @@ fn stop_slide(app: &mut Tern) -> Option<Rect> {
 /// ([`clamp_width`]): the pane pushes the stage or floats over it, at once.
 /// A change of room resizes the stage again, which then finds it in place.
 pub fn stage_resized(app: &mut Tern) {
-	if app.tree.mounted && !super::phone::on(app) {
+	if mounted(app) && !super::phone::on(app) {
 		let open = shows(app);
 		sync_width(app, open);
 	}
@@ -1020,7 +1261,7 @@ pub fn depart(app: &mut Tern) -> Option<NodeId> {
 		app.ui.add_class(node, "away");
 		return None;
 	}
-	if !app.tree.mounted || !app.tree.open || app.tree.slide.as_ref().is_some_and(|s| s.out) {
+	if !mounted(app) || !app.tree.open || app.tree.slide.as_ref().is_some_and(|s| s.out) {
 		return None;
 	}
 	stop_slide(app);
@@ -1035,7 +1276,7 @@ pub fn depart(app: &mut Tern) -> Option<NodeId> {
 /// into its room from the window's edge.
 pub fn land(app: &mut Tern) {
 	if come_back(app) {
-		let was = app.ui.rect(app.stage.root());
+		let was = app.ui.rect(app.stage.root()).raw();
 		slide_in(app, was, None);
 	}
 }
@@ -1070,22 +1311,17 @@ fn set_width(app: &mut Tern, width: u16) {
 }
 
 /// Starts dragging the pane's edge.
-fn grip_down(app: &mut Tern, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	ev.stop();
-	ev.prevent();
-	app.ui.add_class(ev.current, "dragging");
-	app.tree.grip = Some((ev.x, f32::from(app.session.settings.file_tree.width)));
+fn grip_down(app: &mut Tern, current: NodeId, x: f32) {
+	app.ui.add_class(current, "dragging");
+	app.tree.grip = Some((x, f32::from(app.session.settings.file_tree.width)));
 }
 
 /// Follows the pointer with the pane's edge.
-fn grip_move(app: &mut Tern, ev: &mut Event) {
+fn grip_move(app: &mut Tern, x: f32) {
 	let Some((x0, w0)) = app.tree.grip else {
 		return;
 	};
-	let raw = w0 + ev.x - x0;
+	let raw = w0 + x - x0;
 	// Past half the minimum the edge lets go (Finder, VS Code): the pane
 	// dims at its minimum and hides on release; dragging back keeps it.
 	let collapsing = raw < f32::from(MIN_TREE_WIDTH) / 2.0;
@@ -1097,11 +1333,11 @@ fn grip_move(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Ends the drag and keeps the width.
-fn grip_up(app: &mut Tern, ev: &mut Event) {
+fn grip_up(app: &mut Tern, current: NodeId) {
 	let Some((_, w0)) = app.tree.grip.take() else {
 		return;
 	};
-	app.ui.remove_class(ev.current, "dragging");
+	app.ui.remove_class(current, "dragging");
 	let root = app.tree.root;
 	if app.ui.has_class(root, "collapsing") {
 		app.ui.remove_class(root, "collapsing");
@@ -1114,125 +1350,55 @@ fn grip_up(app: &mut Tern, ev: &mut Event) {
 	app.render();
 }
 
-/// The header (root name, host chip, pin) and the footer (git part or
-/// selection count, "Not live").
-fn sync_head(app: &mut Tern) {
-	let key = {
-		let files = &app.session.files;
-		let Some(root) = files.root() else {
-			let pending = files.resolving_dir().map(|d| {
-				d.file_name()
-					.map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned())
-			});
-			// "No folder" (dim, files.css) until a root shows; the folder's
-			// name while its project is on its way.
-			let name = app.tree.name;
-			match pending.as_deref() {
-				Some(p) => app.ui.set_text(name, p),
-				None => app
-					.ui
-					.set_text(name, &stencil_i18n::tr!("files_carly.files_mod.no_folder")),
-			}
-			app.ui.toggle_class(name, "none", pending.is_none());
-			if app.tree.head.is_some() {
-				app.tree.head = None;
-				let t = &app.tree;
-				let (foot, meta, host) = (t.foot, t.meta, t.host);
-				app.ui.set_attr(
-					app.tree.body,
-					"aria-label",
-					stencil_i18n::tr!("files_carly.files_mod.files"),
-				);
-				app.ui.set_text(meta, "");
-				app.ui.remove_class(foot, "on");
-				app.ui.set_text(host, "");
-				app.ui.remove_attr(host, "title");
-			}
-			return;
+/// The header (root name, host chip, pin) and footer props.
+fn head_props(app: &Tern, in_repo: bool) -> HeadProps {
+	let files = &app.session.files;
+	let plugins = app.plugins.files_buttons().to_vec();
+	let tab = tab(app);
+	let Some(root) = files.root() else {
+		let pending = files.resolving_dir().map(|d| {
+			d.file_name()
+				.map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned())
+		});
+		return HeadProps {
+			has_root: false,
+			name: pending.clone().unwrap_or_default(),
+			pending: pending.is_some(),
+			plugins,
+			tab,
+			in_repo,
+			..HeadProps::default()
 		};
-		let host = app.session.host(root.key.host);
-		let pinned = app
+	};
+	let host = app.session.host(root.key.host);
+	let pinned = app
+		.session
+		.tab()
+		.is_some_and(|t| files.pins.contains_key(&t.id));
+	HeadProps {
+		has_root: true,
+		name: root
+			.key
+			.path
+			.file_name()
+			.map_or_else(|| root.key.path.display().to_string(), |n| n.to_string_lossy().into_owned()),
+		pending: false,
+		host: host
+			.filter(|h| !h.is_local())
+			.map_or_default(|h| h.name.clone()),
+		pinned,
+		selected: root.shown().2.len(),
+		live: root.live,
+		offline: host
+			.is_some_and(|h| !matches!(h.link.state, crate::session::hosts::HostState::Connected)),
+		unreported: app
 			.session
-			.tab()
-			.is_some_and(|t| files.pins.contains_key(&t.id));
-		HeadKey {
-			name: root.key.path.file_name().map_or_else(
-				|| root.key.path.display().to_string(),
-				|n| n.to_string_lossy().into_owned(),
-			),
-			host: host
-				.filter(|h| !h.is_local())
-				.map_or_default(|h| h.name.clone()),
-			pinned,
-			selected: root.shown().2.len(),
-			live: root.live,
-			offline: host
-				.is_some_and(|h| !matches!(h.link.state, crate::session::hosts::HostState::Connected)),
-			unreported: app
-				.session
-				.focused()
-				.is_some_and(|p| p.body.is_program() && !p.dir.reported),
-		}
-	};
-	if app.tree.head.as_ref() == Some(&key) {
-		return;
+			.focused()
+			.is_some_and(|p| p.body.is_program() && !p.dir.reported),
+		plugins,
+		tab,
+		in_repo,
 	}
-	let t = &app.tree;
-	let (title, name, host) = (t.title, t.name, t.host);
-	let (foot, meta, pin, root) = (t.foot, t.meta, t.pin, t.root);
-	let ui = &mut app.ui;
-	// A long name gives way in its middle (`.mid`): the head ends in the
-	// ellipsis, the tail stays whole; the title's `title` holds all of it.
-	let tail = name_tail(&key.name);
-	ui.toggle_class(name, "mid", tail.is_some());
-	ui.remove_class(name, "none");
-	if let Some(at) = tail {
-		ui.clear_children(name);
-		for (class, part) in [("h", &key.name[..at]), ("t", &key.name[at..])] {
-			let span = ui.create(Tag::Span);
-			ui.add_class(span, class);
-			ui.append_text(span, part);
-			ui.append(name, span);
-		}
-	} else {
-		ui.set_text(name, &key.name);
-	}
-	ui.set_attr(title, "title", key.name.clone());
-	// "Files · stencil": the tree says whose files it holds.
-	ui.set_attr(
-		t.body,
-		"aria-label",
-		stencil_i18n::tr!("files_carly.files_mod.files_name", name = key.name.as_str()),
-	);
-	ui.set_text(host, &key.host);
-	ui.set_attr(host, "title", key.host.clone());
-	ui.toggle_class(host, "on", !key.host.is_empty());
-	ui.toggle_class(host, "off", key.offline);
-	let meta_text = if key.selected > 1 {
-		stencil_i18n::tr!(
-			"files_carly.files_mod.count_selected",
-			count = stencil_i18n::Arg::display(&key.selected)
-		)
-	} else if !key.live {
-		stencil_i18n::tr!("files_carly.files_mod.not_live").into_owned()
-	} else {
-		String::new()
-	};
-	ui.set_text(meta, &meta_text);
-	ui.toggle_class(foot, "on", !meta_text.is_empty());
-	ui.set_attr(pin, "aria-pressed", if key.pinned { "true" } else { "false" });
-	ui.toggle_class(pin, "on", key.pinned);
-	ui.toggle_class(t.header, "pinned", key.pinned);
-	let pin_title = if key.pinned {
-		"Follow the focused block"
-	} else if key.unreported {
-		"Pin this folder · this block doesn't report its directory"
-	} else {
-		"Pin this folder"
-	};
-	ui.set_attr(pin, "title", pin_title);
-	ui.toggle_class(root, "offline", key.offline);
-	app.tree.head = Some(key);
 }
 
 /// Where root name `name`'s tail starts, the part the header keeps whole
@@ -1248,37 +1414,6 @@ fn name_tail(name: &str) -> Option<usize> {
 		.rfind(['-', '_', '.', ' '])
 		.filter(|&at| (3..=10).contains(&name[at..].chars().count()));
 	word.or_else(|| name.char_indices().nth(chars - 6).map(|(at, _)| at))
-}
-
-/// Rebuilds the plugins' header buttons (`tern.files.button`) when they
-/// changed: `.ft-plugin` buttons before More, shown with the other tools,
-/// a click running the plugin's handler with the pane ([`plugin_input`]).
-/// `--ft-pb` on the header counts them, for the name's fade.
-fn sync_plugin_buttons(app: &mut Tern) {
-	if app.tree.plugin_btns.as_slice() == app.plugins.files_buttons() {
-		return;
-	}
-	let buttons = app.plugins.files_buttons().to_vec();
-	let (host, header) = (app.tree.plugins, app.tree.header);
-	let ui = &mut app.ui;
-	ui.clear_children(host);
-	for b in &buttons {
-		let icon = stencil_surface::icons::named(&b.icon).unwrap_or(stencil_tern_icons::Icon::Puzzle);
-		let button = ui!(ui, host =>
-			<button class="icon-btn ft-hb ft-rv ft-plugin" data-plugin={b.plugin.clone()}
-				data-id={b.id.clone()} title={b.title.clone()}
-				aria-label={b.title.clone()}>{icon}</button>
-		)
-		.root;
-		let (plugin, id) = (b.plugin.clone(), b.id.clone());
-		ui.on(button, EventKind::Click, move |app: &mut Tern, _| {
-			let files = plugin_input(app);
-			crate::plugins::files_button(app, &plugin, &id, &files);
-		});
-	}
-	ui.toggle_class(host, "on", !buttons.is_empty());
-	ui.style(header).var("--ft-pb", buttons.len());
-	app.tree.plugin_btns = buttons;
 }
 
 /// The pane as a plugin's header button sees it: the folder shown and its
@@ -1304,17 +1439,16 @@ fn plugin_input(app: &Tern) -> crate::plugins::FilesInput {
 	}
 }
 
-/// The filter row: shown while typed in or focused; the count on its
-/// right (`Indexing 212k` while the index builds, then the matches).
-fn sync_filter(app: &mut Tern) {
-	let (filter, input, count) = (app.tree.filter, app.tree.input, app.tree.count);
+/// The filter row state: `(shown, count_text, clear_input)`.
+fn filter_props(app: &Tern) -> (bool, String, bool) {
+	let input = input_node(app);
 	let info = app
 		.session
 		.files
 		.root()
 		.and_then(|r| r.filter.as_ref())
 		.map(|f| {
-			let text = if !f.done && f.indexed > 0 {
+			if !f.done && f.indexed > 0 {
 				stencil_i18n::tr!(
 					"files_carly.files_mod.indexing_count",
 					count = compact_count(f.indexed)
@@ -1323,21 +1457,12 @@ fn sync_filter(app: &mut Tern) {
 				f.total.to_string()
 			} else {
 				String::new()
-			};
-			(f.query.clone(), text)
+			}
 		});
 	let focused = app.ui.focused() == Some(input);
 	let on = focused || info.is_some() || app.tree.filter_on;
-	if on {
-		app.ui.remove_attr(filter, "hidden");
-	} else {
-		app.ui.set_attr(filter, "hidden", true);
-	}
-	let text = info.as_ref().map_or_default(|(_, t)| t.as_str());
-	app.ui.set_text(count, text);
-	if info.is_none() && !focused && !app.ui.input_value(input).is_empty() {
-		app.ui.set_input_value(input, "");
-	}
+	let clear = info.is_none() && !focused;
+	(on, info.unwrap_or_default(), clear)
 }
 
 /// `212k` for 212 345.
@@ -1351,75 +1476,19 @@ fn compact_count(n: u32) -> String {
 	}
 }
 
-/// Fills the rows again when anything they show changed (`all`: every row).
-pub fn sync_rows(app: &mut Tern, all: bool) {
-	let _span = tracing::trace_span!("file_rows", all).entered();
-	// How the rows moved plays with the fill that shows it or not at all.
-	let moved = app
-		.session
-		.files
-		.root_mut()
-		.map_or_default(|r| std::mem::take(&mut r.moved));
-	let Some(key) = rows_key(app) else {
-		return;
-	};
-	let changed = app.tree.shown != Some(key);
-	if !changed && !all {
-		return;
-	}
-	let layout_changed = app
-		.tree
-		.shown
-		.is_none_or(|s| s.flat != key.flat || s.root != key.root || s.filter != key.filter);
-	// Only the same rows changing move: not a root switch or the filter
-	// coming or going.
-	let same = app
-		.tree
-		.shown
-		.is_some_and(|s| s.root == key.root && s.filter == key.filter && key.filter.is_none());
-	// Nor a fold a key made: keys never animate.
-	app.tree.motion = (same && layout_changed && !app.tree.keyed)
-		.then(|| rows::Motion::new(moved))
-		.flatten();
-	app.tree.shown = Some(key);
-	rows::fill(app, all || changed, layout_changed);
-}
-
-/// Everything the rows show, as a comparable key.
-fn rows_key(app: &Tern) -> Option<RowsKey> {
-	let files = &app.session.files;
-	let root = files.root()?;
-	let (tree, flat, sel) = root.shown();
-	let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-	let mut mix = |v: u64| {
-		hash ^= v;
-		hash = hash.wrapping_mul(0x100_0000_01b3);
-	};
-	for row in flat.rows() {
-		if sel.contains(&row.tail) {
-			mix(u64::from(row.tail.0));
+/// Reconcile the viewport and pinned cursor, never the entire tree.
+fn sync_rows(app: &mut Tern) {
+	let _span = tracing::trace_span!("file_rows").entered();
+	let keyed = app.tree.keyed;
+	let motion = app.session.files.root_mut().and_then(|root| {
+		let moved = std::mem::take(&mut root.moved);
+		if keyed || root.filtering() {
+			None
+		} else {
+			rows::Motion::new(moved)
 		}
-	}
-	mix(sel.cursor().map_or(u64::MAX, |c| u64::from(c.0)));
-	let mut marks: u64 = here(app).map_or_default(|n| u64::from(n.0) + 1);
-	marks = marks.wrapping_mul(31).wrapping_add(app.session.version);
-	marks = marks
-		.wrapping_mul(31)
-		.wrapping_add(files.cut.as_ref().map_or_default(|(_, c)| c.len() as u64));
-	Some(RowsKey {
-		root: files.roots.len(),
-		tree: tree.generation(),
-		flat: flat.generation(),
-		sel: hash,
-		filter: root
-			.filter
-			.as_ref()
-			.filter(|f| f.answered)
-			.map(|f| f.generation),
-		focused: has_focus(app),
-		marks,
-		repaint: root.repaint,
-	})
+	});
+	rows::fill(app, motion);
 }
 
 /// The least time (ms) skeleton rows stay once they show.
@@ -1427,40 +1496,34 @@ const SKELETON_HOLD_MS: f64 = 300.0;
 
 /// The state card over the body: loading skeleton, empty, nothing to
 /// follow, no match.
-fn sync_card(app: &mut Tern) {
+fn card_props(app: &mut Tern) -> CardProps {
 	/// The skeleton rows' delay (files.css `.ft-skel`), so a quick listing
 	/// never flashes them.
 	const SKELETON_DELAY_MS: f64 = 120.0;
-	/// Card kinds.
-	const NONE: u8 = 0;
-	const LOADING: u8 = 1;
-	const EMPTY: u8 = 2;
-	const NOTHING: u8 = 3;
-	const NO_MATCH: u8 = 4;
 	let files = &app.session.files;
 	let card = match files.root() {
 		// A folder is chosen and its project is on its way: loading, not
 		// "No folder".
-		None if files.resolving_dir().is_some() => (LOADING, String::new()),
-		None => (NOTHING, String::new()),
+		None if files.resolving_dir().is_some() => CardProps::Loading,
+		None => CardProps::Nothing,
 		// The pane slides away from it on the Files tab ([`unreadable`]);
 		// the git tabs cover the card.
-		Some(r) if r.failed() => (NONE, String::new()),
-		Some(r) if !r.loaded() => (LOADING, String::new()),
+		Some(r) if r.failed() => CardProps::None,
+		Some(r) if !r.loaded() => CardProps::Loading,
 		Some(r)
 			if r
 				.filter
 				.as_ref()
 				.is_some_and(|f| f.answered && f.total == 0 && f.done) =>
 		{
-			(NO_MATCH, r.filter.as_ref().map_or_default(|f| f.query.clone()))
+			CardProps::NoMatch(r.filter.as_ref().map_or_default(|f| f.query.clone()))
 		},
-		Some(r) if r.flat.is_empty() && !r.filtering() => (EMPTY, String::new()),
-		Some(_) => (NONE, String::new()),
+		Some(r) if r.flat.is_empty() && !r.filtering() => CardProps::Empty,
+		Some(_) => CardProps::None,
 	};
 	let now = app.ui.now;
-	let was_loading = app.tree.card.as_ref().is_some_and(|c| c.0 == LOADING);
-	if was_loading && card.0 != LOADING {
+	let was_loading = app.tree.loading_at.is_some();
+	if was_loading && !matches!(card, CardProps::Loading) {
 		// A skeleton that has shown stays long enough to read as a state,
 		// not a flicker; a sync after the hold swaps it.
 		let shown = app
@@ -1468,86 +1531,65 @@ fn sync_card(app: &mut Tern) {
 			.loading_at
 			.map_or(f64::MAX, |at| now - at - SKELETON_DELAY_MS);
 		if shown > 0.0 && shown < SKELETON_HOLD_MS {
-			app.ui.after(SKELETON_HOLD_MS - shown, |app: &mut Tern| {
-				sync_card(app);
-				app.render();
+			let root = app.tree.root;
+			app.ui.debounce(root, SKELETON_HOLD_MS - shown, move |doc| {
+				doc.emit(root, TreeAction::SyncCard);
 			});
-			return;
+			return CardProps::Loading;
 		}
 	}
-	if app.tree.card.as_ref() == Some(&card) {
-		return;
+	if matches!(card, CardProps::Loading) {
+		if !was_loading {
+			app.tree.loading_at = Some(now);
+		}
+	} else {
+		app.tree.loading_at = None;
 	}
-	app.tree.loading_at = (card.0 == LOADING).then_some(now);
-	let state = app.tree.state;
-	let ui = &mut app.ui;
-	ui.clear_children(state);
-	ui.toggle_class(state, "on", card.0 != NONE);
-	match card.0 {
-		LOADING => {
-			// Irregular widths, as names are (an even ramp reads generated).
-			for w in [46.0, 62.0, 38.0, 55.0, 70.0, 42.0] {
-				let row = ui!(ui, state => <div class="ft-skel"><span class="sk-ic"/><span class="sk-l"/></div>).root;
-				ui.style(row).var("--w", Length::Percent(w));
-			}
-		},
-		EMPTY => {
-			ui!(ui, state =>
-				<div class="ft-calm">
-					<div class="ft-calm-t">{stencil_i18n::tr!("files_carly.files_mod.this_folder_is_empty")}</div>
-					<button class="btn sm" on:click={|app: &mut Tern, _| ops::new_entry(app, false)}><i:file-plus/>{stencil_i18n::tr!("files_carly.files_mod.new_file")}</button>
-				</div>
-			);
-		},
-		NOTHING => {
-			ui!(ui, state =>
-				<div class="ft-calm">
-					<div class="ft-calm-t">{stencil_i18n::tr!("files_carly.files_mod.no_folder")}</div>
-					<button class="btn sm" on:click={|app: &mut Tern, _| open_folder(app)}><i:folder-go/>{stencil_i18n::tr!("files_carly.files_mod.open_folder")}</button>
-				</div>
-			);
-		},
-		NO_MATCH => {
-			let q = card.1.clone();
-			ui!(ui, state =>
-				<div class="ft-nomatch">
-					<div class="ft-nomatch-t">{stencil_i18n::tr!("files_carly.files_mod.no_files_match")}<em>{q}</em></div>
-					<div class="ft-nomatch-h"><Kbd key="esc"/>{stencil_i18n::tr!("files_carly.files_mod.clears_the_filter")}</div>
-				</div>
-			);
-		},
-		_ => {},
-	}
-	app.tree.card = Some(card);
+	card
 }
 
 /// Scrolls row `i` into view (centered when it is more than a page away).
 pub fn scroll_to(app: &mut Tern, i: usize, center: bool) {
-	bring_into_view(app, i, center);
-	// The body moved without a scroll event: the pinned stack follows
-	// now, not a frame late.
-	rows::scrolled(app);
+	scroll_to_focus(app, i, center, false);
 }
 
-/// Scrolls the body so row `i` shows (centered when it is more than a page
-/// away and `center`), clear of the pinned stack; the rows follow on the
-/// next fill.
-fn bring_into_view(app: &mut Tern, i: usize, center: bool) {
-	let Tern { ui, tree, .. } = app;
-	if let Some(items) = tree.items
-		&& i < ui.items_len(items)
-	{
-		ui.flush();
-		let v = vrows::visible(ui, items, tree.body);
+/// Scrolls row `i` into view after layout, optionally moving keyboard focus
+/// onto its row element.
+pub(super) fn scroll_to_focus(app: &mut Tern, i: usize, center: bool, focus: bool) {
+	let Some(items) = items(app) else {
+		return;
+	};
+	if i >= app.ui.items_len(items) {
+		return;
+	}
+	let body = body(app);
+	app.ui.after_layout(items, move |doc| {
+		if !doc.contains(items) || i >= doc.items_len(items) {
+			return;
+		}
+		let v = vrows::visible(doc, items, body);
 		let far = i + v.len() < v.start || i > v.end + v.len();
 		let block = if center && far {
 			ScrollBlock::Center
 		} else {
 			ScrollBlock::Nearest
 		};
-		ui.reveal_item(items, i, block);
-	}
+		doc.reveal_item(items, i, block);
+		doc.emit(items, TreeAction::RevealDone { row: i, focus });
+	});
+}
+
+/// Finishes a layout-deferred scroll: clears the pinned path line, updates it,
+/// and optionally moves focus to the revealed row.
+fn reveal_done(app: &mut Tern, i: usize, focus: bool) {
 	clear_path(app, i);
+	rows::scrolled(app);
+	if focus {
+		app.ui.settle_items();
+		if let Some(node) = items(app).and_then(|items| app.ui.item_element(items, i)) {
+			app.ui.focus(node);
+		}
+	}
 }
 
 /// Rows under the path line are hidden: brings row `i` out below it,
@@ -1558,7 +1600,7 @@ fn clear_path(app: &mut Tern, i: usize) {
 		return;
 	};
 	let flat = root.shown().1;
-	let body = app.tree.body;
+	let body = body(app);
 	let row_h = stencil_kit::TREE_ROW;
 	let top = i as f32 * row_h;
 	let z = zoom::factor(app);
@@ -1811,9 +1853,10 @@ pub fn poll(app: &mut Tern) {
 			},
 			Effect::Scroll(i) => app.session.files.pending_scroll = Some(i),
 			Effect::Restored => {
-				let to = app.session.files.root().map_or_default(|r| r.scroll) * zoom::factor(app);
-				let body = app.tree.body;
-				app.ui.set_scroll(body, 0.0, to);
+				if let Some(body) = part(&app.ui, app.tree.root, &["ft-main", "ft-body"]) {
+					let to = app.session.files.root().map_or_default(|r| r.scroll) * zoom::factor(app);
+					app.ui.set_scroll(body, 0.0, to);
+				}
 			},
 			Effect::Moved(host, from, to) => {
 				file::moved(app, &FileRef { host, path: from }, &FileRef { host, path: to });
@@ -1832,7 +1875,7 @@ pub fn poll(app: &mut Tern) {
 	}
 	if render {
 		app.render();
-	} else if (app.tree.mounted && is_open(app)) || phone::is_open(app) {
+	} else if (mounted(app) && is_open(app)) || phone::is_open(app) {
 		sync(app);
 	}
 	if let Some(now) = answer(app)

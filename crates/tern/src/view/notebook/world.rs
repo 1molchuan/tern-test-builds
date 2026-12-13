@@ -315,7 +315,10 @@ impl Script {
 		match self {
 			Self::Fixture(_) | Self::New | Self::Open(_) | Self::Wait | Self::Disk(_) => {},
 			Self::Select(n) => {
-				let view = app.stage.notebook_mut(id).ok_or_else(not_loaded)?;
+				let view = app
+					.stage
+					.registered_mut::<crate::view::notebook::NotebookView>(id)
+					.ok_or_else(not_loaded)?;
 				let model = view.model.as_mut().ok_or_else(not_loaded)?;
 				if *n >= model.cells.len() {
 					return Err(CommandError::Failed(format!(
@@ -344,7 +347,7 @@ impl Script {
 			Self::RunCell(n) => {
 				let key = app
 					.stage
-					.notebook(id)
+					.registered::<crate::view::notebook::NotebookView>(id)
 					.and_then(|v| v.model.as_ref())
 					.and_then(|m| m.cells.get(*n))
 					.map(|c| c.key)
@@ -398,7 +401,11 @@ impl Script {
 				return Ok(Settle::Await { on: assisting, then: SETTLE_MS });
 			},
 			Self::Accept => {
-				if app.stage.notebook(id).is_none_or(|v| !v.complete.is_open()) {
+				if app
+					.stage
+					.registered::<crate::view::notebook::NotebookView>(id)
+					.is_none_or(|v| !v.complete.is_open())
+				{
 					return Err(CommandError::Failed(
 						tr!("blocks.notebook.no_completion_list_is_open").into_owned(),
 					));
@@ -430,7 +437,10 @@ impl Script {
 /// and help request (background work), then the Help sheet's pause after a
 /// caret move (the app's clock).
 fn assisting(app: &Tern) -> Awaiting {
-	let views = || app.stage.notebook_views_ref();
+	let views = || {
+		app.stage
+			.registered_views::<crate::view::notebook::NotebookView>()
+	};
 	if !super::settled(app)
 		|| views().any(|v| v.complete.asking() || v.tip.asking() || v.help.asking())
 	{
@@ -457,21 +467,23 @@ fn not_loaded() -> CommandError {
 fn type_text(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 	let key = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.editing(&app.ui))
 		.ok_or_else(|| {
 			CommandError::Failed(
 				tr!("blocks.notebook.no_cell_is_being_edited_notebook_edit").into_owned(),
 			)
 		})?;
-	let code = super::code_id(id, key);
-	let tx = {
-		let stencil_code::CodeMut { ui, view, mut doc } =
-			super::code(app, code).ok_or_else(not_loaded)?;
-		view.insert_text(ui, &mut doc, text)
-	};
+	let handle = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.views.get(key)?.code)
+		.ok_or_else(not_loaded)?;
+	let tx = handle
+		.with(&mut app.ui, |ui, view, doc| view.insert_text(ui, doc, text))
+		.flatten();
 	if let Some(tx) = tx {
-		<Tern as stencil_code::CodeHost>::edited(app, code, &tx);
+		super::edited(app, super::code_id(id, key), &tx);
 	}
 	app.render();
 	Ok(())

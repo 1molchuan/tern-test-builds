@@ -129,8 +129,11 @@ pub(super) fn tick(app: &mut Tern, visible: &[u64]) {
 		let entries: Vec<BlameEntry> = reply.lines.into_iter().map(to_code_entry).collect();
 		let Tern { ui, stage, files, .. } = app;
 		for shown in files.blocks.iter().filter(|s| s.doc == doc_id) {
-			if let Some(view) = stage.file_mut(shown.id) {
-				view.set_blame(ui, entries.clone());
+			if let Some(handle) = stage
+				.registered::<stencil_editor::FileHandle>(shown.id)
+				.copied()
+			{
+				handle.with_view(ui, |ui, view| view.set_blame(ui, entries.clone()));
 			}
 		}
 		files.blame.loaded.insert(doc_id, Loaded {

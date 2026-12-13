@@ -14,9 +14,10 @@ const DOC: &str = "Read [the docs](https://a.example/x) now.\n\nMore text below.
 
 /// The viewport point over the link's text.
 fn over_link(app: &mut App) -> Vec2 {
-	let (md, ui, _) = app.parts();
-	let r = md.editor.coords_at_pos(ui, 9, 1).expect("laid out");
-	Vec2::new(r.x + 1.0, r.y + r.h / 2.0)
+	app.with(|md, ui, _| {
+		let r = md.editor.coords_at_pos(ui, 9, 1).expect("laid out");
+		Vec2::new(r.x + 1.0, r.y + r.h / 2.0)
+	})
 }
 
 /// Moves the pointer to (`x`, `y`).
@@ -49,18 +50,24 @@ fn hover_shows_the_card_after_the_delay_and_leaving_hides_it() {
 	frame(&mut app, 100.0 + HOVER_MS + 1.0);
 	assert!(card_open(&mut app), "after the delay");
 	// The card sits under the link, inside the pane.
-	let (md, ui, _) = app.parts();
-	let pop = md.chrome.card.pop().expect("open");
-	let r = ui.rect_now(pop);
-	let pane = crate::markdown::chrome::place::pane(ui, md.root);
-	assert!(
-		r.y >= y && r.bottom() <= pane.bottom() && r.right() <= pane.right(),
-		"{r:?} in {pane:?}"
-	);
-	// Off the link (onto plain text): it hides once the grace has passed.
-	let (md, ui, _) = app.parts();
-	let below = md.editor.coords_at_pos(ui, 25, 1).expect("laid out");
-	move_to(&mut app, below.x + 2.0, below.y + below.h / 2.0);
+	app.with(|md, ui, _| {
+		let pop = md.chrome.card.pop().expect("open");
+		let r = ui.rect_now(pop).raw();
+		let pane = crate::markdown::chrome::place::pane(ui, md.root);
+		assert!(
+			r.y >= y && r.bottom() <= pane.bottom() && r.right() <= pane.right(),
+			"{r:?} in {pane:?}"
+		);
+	});
+	// Move onto “Read” before the link. The card covers part of the next
+	// paragraph, and moving onto the card must not start the hide delay.
+	let plain = app.with(|md, ui, _| {
+		let pos = md
+			.editor
+			.pos_of(DOC.find("ead").expect("plain text before link"));
+		md.editor.coords_at_pos(ui, pos, 1).expect("laid out")
+	});
+	move_to(&mut app, plain.x + 1.0, plain.y + plain.h / 2.0);
 	let t = app.ui.now;
 	frame(&mut app, t + AWAY_MS / 2.0);
 	assert!(card_open(&mut app), "the grace to reach the card");
@@ -77,24 +84,25 @@ fn in_a_narrow_scrolling_pane_the_card_keeps_off_the_scrollbar() {
 		let _ = write!(text, "\nFiller paragraph {k}.\n");
 	}
 	let mut app = app(&text);
-	{
-		let (md, ui, _) = app.parts();
-		ui.set_style(md.root, "flex:none;width:380px");
-	}
+	// Narrow the pane, keeping the editor flexed to its scrolling viewport.
+	app.ui
+		.style(app.host)
+		.set(stencil_ui::css::Property::Width, 380.0);
 	show_card(&mut app);
-	let (md, ui, _) = app.parts();
-	let pane = crate::markdown::chrome::place::pane(ui, md.root);
-	let whole = ui.rect_now(md.root);
-	assert!(pane.w < whole.w, "the scrollbar's strip is left out: {pane:?} of {whole:?}");
-	let r = ui.rect_now(md.chrome.card.pop().expect("open"));
-	assert!(r.x >= pane.x && r.right() <= pane.right() + 0.5, "{r:?} in {pane:?}");
+	app.with(|md, ui, _| {
+		let pane = crate::markdown::chrome::place::pane(ui, md.root);
+		let whole = ui.rect_now(md.root).raw();
+		assert!(pane.w < whole.w, "the scrollbar's strip is left out: {pane:?} of {whole:?}");
+		let r = ui.rect_now(md.chrome.card.pop().expect("open")).raw();
+		assert!(r.x >= pane.x && r.right() <= pane.right() + 0.5, "{r:?} in {pane:?}");
+	});
 }
 
 #[test]
 fn editing_the_link_rewrites_only_its_href() {
 	let mut app = app(DOC);
 	show_card(&mut app);
-	button(&mut app, 1, Act::Edit);
+	button(&mut app.ui, app.md.root(), Act::Edit);
 	let input = {
 		let md = app.md();
 		assert!(md.chrome.card.is_editing());
@@ -112,7 +120,7 @@ fn editing_the_link_rewrites_only_its_href() {
 	assert!(!card_open(&mut app));
 	// An empty field unlinks.
 	show_card(&mut app);
-	button(&mut app, 1, Act::Edit);
+	button(&mut app.ui, app.md.root(), Act::Edit);
 	let input = app
 		.md()
 		.chrome
@@ -130,23 +138,26 @@ fn editing_the_link_rewrites_only_its_href() {
 fn open_asks_the_host_and_copy_copies() {
 	let mut app = app(DOC);
 	show_card(&mut app);
-	button(&mut app, 1, Act::Open);
-	assert_eq!(app.opened, vec![OpenTarget::Url("https://a.example/x".to_owned())]);
+	button(&mut app.ui, app.md.root(), Act::Open);
+	assert_eq!(app.opened(), vec![OpenTarget::Url("https://a.example/x".to_owned())]);
 	assert!(!card_open(&mut app));
 	show_card(&mut app);
-	button(&mut app, 1, Act::Copy);
+	button(&mut app.ui, app.md.root(), Act::Copy);
 	assert_eq!(app.ui.copied(), Some("https://a.example/x"));
 }
 
 #[test]
 fn the_link_chord_opens_the_field_for_the_selection() {
 	let mut app = app(DOC);
-	{
-		let (md, ui, doc) = app.parts();
+	app.with(|md, ui, doc| {
 		md.select(ui, 0, 4);
 		md.show(ui, doc);
-	}
-	let ran = crate::markdown::input::run_chord(&mut app, 1, crate::markdown::keys::Chord::Link);
+	});
+	let ran = crate::markdown::input::run_chord(
+		&mut app.ui,
+		app.md.root(),
+		crate::markdown::keys::Chord::Link,
+	);
 	assert!(ran);
 	assert!(app.md().chrome.card.is_editing());
 	let input = app

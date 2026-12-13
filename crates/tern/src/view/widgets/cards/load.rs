@@ -23,25 +23,17 @@
 //! bar takes anyway; the card samples nothing itself. Where the OS keeps no
 //! load average (Windows) it says so.
 
-use std::fmt::Write as _;
+use std::rc::Rc;
 
 use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::{Tasks, Vitals};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	EventKind, NodeId, Ui,
-	css::{Length, Property},
-	ui,
-};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{Card, glyph_into};
+use super::Card;
 use crate::{
-	view::widgets::{
-		Tern,
-		draw::{Glyph, SPAN},
-		face::Cx,
-	},
+	view::widgets::{draw::SPAN, face::Cx},
 	widgets::Builtin,
 };
 
@@ -59,10 +51,9 @@ pub fn card() -> Box<dyn Card> {
 }
 
 /// What the card shows.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(PartialEq)]
 enum Model {
 	/// No sample yet.
-	#[default]
 	Waiting,
 	/// The OS keeps no load average.
 	Unsupported,
@@ -71,14 +62,14 @@ enum Model {
 }
 
 /// The load and what goes with it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 struct Ready {
 	/// Logical CPUs (at least 1).
 	cores:   usize,
 	/// The 1, 5 and 15-minute averages now.
 	load:    [f64; 3],
 	/// The 1-minute average of each sample the bar keeps, oldest first.
-	history: Vec<f64>,
+	history: Rc<[f64]>,
 	/// Seconds those samples span.
 	span:    u64,
 	/// CPU use now, 0–100.
@@ -89,17 +80,20 @@ struct Ready {
 
 impl Model {
 	/// What the samples `history` (oldest first) say.
-	fn of(history: &std::collections::VecDeque<Vitals>) -> Self {
+	fn of(history: &std::collections::VecDeque<Vitals>, previous: Option<&Self>) -> Self {
 		let Some(now) = history.back() else {
 			return Self::Waiting;
 		};
 		let Some(load) = now.load else {
 			return Self::Unsupported;
 		};
-		let history: Vec<f64> = history
-			.iter()
-			.filter_map(|v| v.load.map(|[one, ..]| one))
-			.collect();
+		let samples = history.iter().filter_map(|v| v.load.map(|[one, ..]| one));
+		let history = match previous {
+			Some(Self::Ready(r)) if r.history.iter().copied().eq(samples.clone()) => {
+				Rc::clone(&r.history)
+			},
+			_ => samples.collect(),
+		};
 		let every = super::super::feeds::EVERY.as_secs();
 		Self::Ready(Ready {
 			cores: now.cores.max(1),
@@ -110,23 +104,6 @@ impl Model {
 			tasks: now.tasks,
 		})
 	}
-
-	/// Which skeleton the model draws in.
-	const fn shape(&self) -> Shape {
-		match self {
-			Self::Waiting | Self::Unsupported => Shape::Empty,
-			Self::Ready(_) => Shape::Ready,
-		}
-	}
-}
-
-/// Which part of the card is mounted.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shape {
-	/// A sentence: no sample yet, or no load average here.
-	Empty,
-	/// The whole card.
-	Ready,
 }
 
 /// Where the load heads: the last minute against the last 15.
@@ -271,326 +248,168 @@ fn graph(history: &[f64], cores: usize) -> (String, String, f64) {
 	(line, area, (1.0 - y(cores as f64)) * h)
 }
 
-/// The Load average widget's card.
+/// The last load sample and its history, shared by the card's sections.
 #[derive(Default)]
 struct LoadCard {
-	/// What it read last.
-	model:   Model,
-	/// What it mounted, and what that shows.
-	mounted: Option<Mounted>,
-}
-
-/// The skeleton mounted, and what it last showed.
-struct Mounted {
-	/// Which one.
-	shape: Shape,
-	/// The head's meta (the cores).
-	meta:  NodeId,
-	/// The sentence of an empty card.
-	empty: Option<NodeId>,
-	/// The whole card's parts.
-	parts: Option<Parts>,
-	/// The trend its icon shows.
-	trend: Option<Trend>,
-}
-
-/// The whole card's parts.
-struct Parts {
-	/// The hero's 1-minute figure.
-	num:      NodeId,
-	/// The trend chip, its icon's slot and its word.
-	trend:    NodeId,
-	t_ico:    NodeId,
-	t_word:   NodeId,
-	/// The share of capacity beside the hero.
-	cap:      NodeId,
-	/// The sentence: its word, then the rest.
-	say_w:    NodeId,
-	say_t:    NodeId,
-	/// The seconds the graph spans.
-	span:     NodeId,
-	/// The graph's box (`data-level`), its area and line paths, the dashed
-	/// all-cores line and its label.
-	graph:    NodeId,
-	area:     NodeId,
-	line:     NodeId,
-	full:     NodeId,
-	full_l:   NodeId,
-	/// Where the gauges fill (the cores).
-	fills_at: NodeId,
-	/// Per average: its column, figure, fill and share.
-	avgs:     [(NodeId, NodeId, NodeId, NodeId); 3],
-	/// The processor's use.
-	cpu:      NodeId,
-	/// Per count (processes, threads, running): its row and value.
-	counts:   [(NodeId, NodeId); 3],
+	model: Option<Model>,
 }
 
 impl Card for LoadCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
-		let model = Model::of(&cx.app.widgets.feeds.vitals);
-		let changed = self.mounted.is_none() || model != self.model;
-		self.model = model;
-		changed
+		let model = Model::of(&cx.app.widgets.feeds.vitals, self.model.as_ref());
+		if self.model.as_ref() == Some(&model) {
+			return false;
+		}
+		self.model = Some(model);
+		true
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let shape = self.model.shape();
-		if self.mounted.as_ref().is_none_or(|m| m.shape != shape) {
-			ui.clear_children(body);
-			self.mounted = Some(mount(ui, body, shape));
-		}
-		let Some(m) = self.mounted.as_mut() else {
-			return;
-		};
-		match &self.model {
-			Model::Waiting => {
-				ui.set_text(m.meta, "");
-				if let Some(empty) = m.empty {
-					ui.set_text(empty, &tr!("widgets.cards_load.taking_the_first_sample"));
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let Some(model) = &self.model else { return };
+		let every = super::super::feeds::EVERY.as_secs();
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:{Builtin::Load.icon()}/></span>
+					<span class="wgc-title">{tr!("widgets.cards_load.load_average")}</span>
+					<span class="wgc-meta">
+						if let Model::Ready(r) = model {
+							{if r.cores == 1 {
+								tr!("widgets.cards_load.label_1_core").into_owned()
+							} else {
+								tr!("widgets.cards_load.cores", value = stencil_i18n::Arg::display(&r.cores))
+							}}
+						}
+					</span>
+				</div>
+				if let Model::Ready(r) = model {
+					{|doc, parent| hero(doc, parent, r)}
+					<div class="wgc-sec wgc-load-hist" memo={(Rc::clone(&r.history), r.cores)}>
+						<div class="wgc-sh">
+							<span>{tr!("widgets.cards_load.last_minute_s_load")}</span>
+							<span class="wgc-load-span">{tr!("widgets.cards_load.s", value = stencil_i18n::Arg::display(&r.span))}</span>
+						</div>
+						{|doc, parent| history(doc, parent, r)}
+					</div>
+					<div class="wgc-sec" memo={(r.load, r.cores)}>
+						<div class="wgc-sh">
+							<span>{tr!("widgets.cards_load.averages")}</span>
+							<span class="wgc-load-span">{tr!("widgets.cards_load.full_at", value = stencil_i18n::Arg::display(&r.cores))}</span>
+						</div>
+						<div class="wgc-load-avgs">
+							for (label, load) in ["1 min", "5 min", "15 min"].into_iter().zip(r.load), key = label {
+								<div class="wgc-load-avg" data-level={level(load / r.cores as f64)}>
+									<span class="wgc-load-al">{label}</span>
+									<span class="wgc-load-an">{figure(load)}</span>
+									<span class="wgc-meter">
+										<span class="wgc-fill" style={format!("--v: {}", (load / r.cores as f64).min(1.0))}/>
+									</span>
+									<span class="wgc-load-ap">{format!("{:.0}%", load / r.cores as f64 * 100.0)}</span>
+								</div>
+							}
+						</div>
+					</div>
+					<div class="wgc-sec" memo={(r.cpu, r.tasks, r.cores)}>
+						<div class="wgc-sh"><span>{tr!("widgets.cards_load.right_now")}</span></div>
+						<div class="wgc-row">
+							<span class="wgc-k">{tr!("widgets.cards_load.processor_in_use")}</span>
+							<span class="wgc-v">{format!("{:.0}%", r.cpu.clamp(0.0, 100.0))}</span>
+						</div>
+						if let Some(tasks) = r.tasks {
+							if let Some(n) = tasks.processes {
+								<div class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_load.processes")}</span><span class="wgc-v">{grouped(n)}</span></div>
+							}
+							<div class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_load.threads")}</span><span class="wgc-v">{grouped(tasks.threads)}</span></div>
+							if let Some(n) = tasks.running {
+								<div class="wgc-row" title={tr!("widgets.cards_load.threads_on_a_core_or_ready_for_one_this_instant")}>
+									<span class="wgc-k">{tr!("widgets.cards_load.running_or_ready")}</span>
+									<span class="wgc-v">{format!("{} of {}", grouped(n), r.cores)}</span>
+								</div>
+							}
+						}
+					</div>
+					<div class="wgc-foot">
+						<span class="wgc-hint">{tr!("widgets.cards_load.sampled_every_s", every = stencil_i18n::Arg::display(&every))}</span>
+						<button class="wgc-btn" title={tr!("widgets.cards_load.open_a_task_manager_sorted_by_cpu")}
+							on:click={|doc, ev| {
+								ev.stop();
+								crate::view::defer(doc, |app| {
+									super::close(app);
+									if !crate::view::procs::focused(app) {
+										crate::view::procs::open(app);
+									}
+								});
+							}}>
+							<i:activity/>"Show processes"
+						</button>
+					</div>
+				} else {
+					<div class="wgc-empty">{if matches!(model, Model::Waiting) {
+						tr!("widgets.cards_load.taking_the_first_sample")
+					} else {
+						"This system keeps no load average. The CPU widget shows how busy the processor is.".into()
+					}}</div>
 				}
-			},
-			Model::Unsupported => {
-				ui.set_text(m.meta, "");
-				if let Some(empty) = m.empty {
-					ui.set_text(
-						empty,
-						"This system keeps no load average. The CPU widget shows how busy the processor \
-						 is.",
-					);
-				}
-			},
-			Model::Ready(r) => {
-				if let Some(p) = &m.parts {
-					let trend = Trend::of(r.load[0], r.load[2], r.cores);
-					if m.trend != Some(trend) {
-						ui.clear_children(p.t_ico);
-						let icon = match trend {
-							Trend::Steady => Icon::ArrowRight,
-							Trend::Rising | Trend::Falling => Icon::ArrowDiag,
-						};
-						glyph_into(ui, p.t_ico, &Glyph::Icon(icon));
-						m.trend = Some(trend);
-					}
-					fill(ui, m.meta, p, r, trend);
-				}
-			},
-		}
-	}
-}
-
-/// Mounts the card's skeleton for `shape` into `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId, shape: Shape) -> Mounted {
-	let h = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">{tr!("widgets.cards_load.load_average")}</span>
-			<span ref=meta class="wgc-meta"/>
-		</div>
-	);
-	glyph_into(ui, h.ico, &Glyph::Icon(Builtin::Load.icon()));
-	if shape == Shape::Empty {
-		let empty = ui!(ui, body => <div class="wgc-empty"/>).root;
-		return Mounted { shape, meta: h.meta, empty: Some(empty), parts: None, trend: None };
-	}
-	let DSize { w, h: gh } = GRAPH;
-	let viewbox = format!("0 0 {w} {gh}");
-	let top = ui!(ui, body =>
-		<div class="wgc-load-top">
-			<div class="wgc-hero">
-				<span ref=num class="wgc-num"/>
-				<span ref=trend class="wgc-load-trend">
-					<span ref=t_ico class="wgc-load-tico" aria-hidden="true"/>
-					<span ref=t_word/>
-				</span>
-				<span ref=cap class="wgc-cap"/>
-			</div>
-			<p class="wgc-load-say"><span ref=say_w class="wgc-load-word"/>" "<span ref=say_t/></p>
-		</div>
-	);
-	let g = ui!(ui, body =>
-		<div class="wgc-sec wgc-load-hist">
-			<div class="wgc-sh"><span>{tr!("widgets.cards_load.last_minute_s_load")}</span><span ref=span class="wgc-load-span"/></div>
-			<div ref=graph class="wgc-load-graph">
-				<svg class="wgc-spark" viewBox={viewbox} aria-hidden="true">
-					<line ref=full class="wgc-load-full" x1="0" x2={format!("{w}")} y1="0" y2="0"
-						stroke="currentColor" stroke-width="1" stroke-dasharray="2 3"/>
-					<path ref=area class="wgc-load-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
-					<path ref=line class="wgc-load-line" fill="none" stroke="currentColor" stroke-width="1.4"
-						stroke-linecap="round" stroke-linejoin="round"/>
-				</svg>
-				<span ref=full_l class="wgc-load-fl">{tr!("widgets.cards_load.all_cores_busy")}</span>
-			</div>
-		</div>
-	);
-	let a = ui!(ui, body =>
-		<div class="wgc-sec">
-			<div class="wgc-sh"><span>{tr!("widgets.cards_load.averages")}</span><span ref=fills_at class="wgc-load-span"/></div>
-			<div ref=cols class="wgc-load-avgs"/>
-		</div>
-	);
-	let avgs = ["1 min", "5 min", "15 min"].map(|label| {
-		let c = ui!(ui, a.cols =>
-			<div class="wgc-load-avg">
-				<span class="wgc-load-al">{label.to_owned()}</span>
-				<span ref=num class="wgc-load-an"/>
-				<span class="wgc-meter"><span ref=fill class="wgc-fill"/></span>
-				<span ref=pct class="wgc-load-ap"/>
 			</div>
 		);
-		(c.root, c.num, c.fill, c.pct)
-	});
-	let n = ui!(ui, body =>
-		<div class="wgc-sec">
-			<div class="wgc-sh"><span>{tr!("widgets.cards_load.right_now")}</span></div>
-			<div class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_load.processor_in_use")}</span><span ref=cpu class="wgc-v"/></div>
-			<div ref=pr class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_load.processes")}</span><span ref=pv class="wgc-v"/></div>
-			<div ref=tr class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_load.threads")}</span><span ref=tv class="wgc-v"/></div>
-			<div ref=rr class="wgc-row" title={tr!("widgets.cards_load.threads_on_a_core_or_ready_for_one_this_instant")}><span class="wgc-k">{tr!("widgets.cards_load.running_or_ready")}</span><span ref=rv class="wgc-v"/></div>
-		</div>
-	);
-	let f = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span ref=every class="wgc-hint"/>
-			<button ref=open class="wgc-btn" title={tr!("widgets.cards_load.open_a_task_manager_sorted_by_cpu")}>
-				<i:activity/>"Show processes"
-			</button>
-		</div>
-	);
-	let every = super::super::feeds::EVERY.as_secs();
-	ui.set_text(
-		f.every,
-		&tr!("widgets.cards_load.sampled_every_s", every = stencil_i18n::Arg::display(&every),),
-	);
-	ui.on(f.open, EventKind::Click, |app: &mut Tern, ev| {
-		ev.stop();
-		super::close(app);
-		if !crate::view::procs::focused(app) {
-			crate::view::procs::open(app);
-		}
-	});
-	Mounted {
-		shape,
-		meta: h.meta,
-		empty: None,
-		parts: Some(Parts {
-			num: top.num,
-			trend: top.trend,
-			t_ico: top.t_ico,
-			t_word: top.t_word,
-			cap: top.cap,
-			say_w: top.say_w,
-			say_t: top.say_t,
-			span: g.span,
-			graph: g.graph,
-			area: g.area,
-			line: g.line,
-			full: g.full,
-			full_l: g.full_l,
-			fills_at: a.fills_at,
-			avgs,
-			cpu: n.cpu,
-			counts: [(n.pr, n.pv), (n.tr, n.tv), (n.rr, n.rv)],
-		}),
-		trend: None,
 	}
 }
 
-/// Shows `r` in the parts `p` (and the head's `meta`), its trend `trend`.
-fn fill(ui: &mut Ui<Tern>, meta: NodeId, p: &Parts, r: &Ready, trend: Trend) {
-	let cores = r.cores as f64;
-	let share = |load: f64| load / cores;
-	let set_level = |ui: &mut Ui<Tern>, node: NodeId, level: Option<&'static str>| match level {
-		Some(level) => ui.set_attr(node, "data-level", level),
-		None => ui.remove_attr(node, "data-level"),
-	};
-
-	let cores_text = if r.cores == 1 {
-		tr!("widgets.cards_load.label_1_core").into_owned()
-	} else {
-		tr!("widgets.cards_load.cores", value = stencil_i18n::Arg::display(&r.cores))
-	};
-	ui.set_text(meta, &cores_text);
-
+fn hero(doc: &mut Document, parent: NodeId, r: &Ready) -> NodeId {
 	let [one, _, fifteen] = r.load;
-	ui.set_text(p.num, &figure(one));
-	ui.set_attr(p.trend, "data-trend", trend.code());
-	set_level(
-		ui,
-		p.trend,
-		if trend == Trend::Rising {
-			level(share(one))
-		} else {
-			None
-		},
-	);
-	ui.set_text(p.t_word, &trend.word());
+	let share = one / r.cores as f64;
+	let trend = Trend::of(one, fifteen, r.cores);
 	let relation = match trend {
 		Trend::Rising => tr!("widgets.cards_load.above"),
 		Trend::Falling => tr!("widgets.cards_load.below"),
 		Trend::Steady => tr!("widgets.cards_load.close_to"),
 	};
-	ui.set_attr(
-		p.trend,
-		"title",
-		tr!(
-			"widgets.cards_load.the_last_minute_averages_the_last_15_minutes",
-			value1 = stencil_i18n::Arg::display(&(figure(one))),
-			relation = stencil_i18n::Arg::display(&relation),
-			value2 = stencil_i18n::Arg::display(&(figure(fifteen))),
-		),
-	);
-	ui.set_text(
-		p.cap,
-		&tr!("widgets.cards_load.of_capacity", value = format!("{:.0}", share(one) * 100.0),),
-	);
+	let icon = match trend {
+		Trend::Steady => Icon::ArrowRight,
+		Trend::Rising | Trend::Falling => Icon::ArrowDiag,
+	};
 	let (word, sentence) = verdict(one, r.cores);
-	ui.set_text(p.say_w, &word);
-	ui.set_text(p.say_t, &sentence);
+	let num = figure(one);
+	let title = tr!(
+		"widgets.cards_load.the_last_minute_averages_the_last_15_minutes",
+		value1 = stencil_i18n::Arg::display(&num),
+		relation = stencil_i18n::Arg::display(&relation),
+		value2 = stencil_i18n::Arg::display(&(figure(fifteen))),
+	);
+	ui!(retain doc, parent =>
+		<div class="wgc-load-top">
+			<div class="wgc-hero">
+				<span class="wgc-num">{num}</span>
+				<span class="wgc-load-trend" data-trend={trend.code()} title={title}
+					data-level={if trend == Trend::Rising { level(share) } else { None }}>
+					<span class="wgc-load-tico" aria-hidden="true"><i:{icon}/></span>
+					<span>{trend.word()}</span>
+				</span>
+				<span class="wgc-cap">{tr!("widgets.cards_load.of_capacity", value = format!("{:.0}", share * 100.0))}</span>
+			</div>
+			<p class="wgc-load-say"><span class="wgc-load-word">{word}</span>" "<span>{sentence}</span></p>
+		</div>
+	)
+}
 
-	ui.set_text(p.span, &tr!("widgets.cards_load.s", value = stencil_i18n::Arg::display(&r.span)));
+fn history(doc: &mut Document, parent: NodeId, r: &Ready) -> NodeId {
+	let DSize { w, h } = GRAPH;
 	let (line, area, full) = graph(&r.history, r.cores);
-	ui.set_attr(p.line, "d", line);
-	ui.set_attr(p.area, "d", area);
 	let y = format!("{:.1}", full.round() + 0.5);
-	ui.set_attr(p.full, "y1", y.clone());
-	ui.set_attr(p.full, "y2", y);
 	// The label sits under the line near the top, over it lower down.
 	let label = if full < 14.0 { full + 3.0 } else { full - 14.0 };
-	ui.style(p.full_l)
-		.set(Property::Top, Length::Px(label as f32));
-	set_level(ui, p.graph, level(share(one)));
-
-	ui.set_text(
-		p.fills_at,
-		&tr!("widgets.cards_load.full_at", value = stencil_i18n::Arg::display(&r.cores),),
-	);
-	for (&(col, num, bar, pct), load) in p.avgs.iter().zip(r.load) {
-		let s = share(load);
-		ui.set_text(num, &figure(load));
-		#[expect(clippy::cast_possible_truncation, reason = "a share to draw")]
-		ui.style(bar).var("--v", s.min(1.0) as f32);
-		ui.set_text(pct, &format!("{:.0}%", s * 100.0));
-		set_level(ui, col, level(s));
-	}
-
-	ui.set_text(p.cpu, &format!("{:.0}%", r.cpu.clamp(0.0, 100.0)));
-	let counts = [
-		r.tasks.and_then(|t| t.processes),
-		r.tasks.map(|t| t.threads),
-		r.tasks.and_then(|t| t.running),
-	];
-	for (i, (&(row, value), count)) in p.counts.iter().zip(counts).enumerate() {
-		ui.toggle_class(row, "wgc-load-off", count.is_none());
-		if let Some(n) = count {
-			let mut text = grouped(n);
-			// Running threads read against the cores they share.
-			if i == 2 {
-				let _ = write!(text, " of {}", r.cores);
-			}
-			ui.set_text(value, &text);
-		}
-	}
+	ui!(retain doc, parent =>
+		<div class="wgc-load-graph" data-level={level(r.load[0] / r.cores as f64)}>
+			<svg class="wgc-spark" viewBox={format!("0 0 {w} {h}")} aria-hidden="true">
+				<line class="wgc-load-full" x1="0" x2={format!("{w}")} y1={&y} y2={y}
+					stroke="currentColor" stroke-width="1" stroke-dasharray="2 3"/>
+				<path class="wgc-load-area" d={area} fill="currentColor" fill-opacity="0.14" stroke="none"/>
+				<path class="wgc-load-line" d={line} fill="none" stroke="currentColor" stroke-width="1.4"
+					stroke-linecap="round" stroke-linejoin="round"/>
+			</svg>
+			<span class="wgc-load-fl" style={format!("top: {label}px")}>{tr!("widgets.cards_load.all_cores_busy")}</span>
+		</div>
+	)
 }
 
 #[cfg(test)]

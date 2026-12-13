@@ -7,6 +7,7 @@
    (transitions retarget mid-flight), and its stacking order changes at once, so the card coming forward
    passes in front of the one sinking back. The cards out take the front card's box, clipped; inside them
    the pointer reaches only the card itself. The app gives the cards their faces. */
+@scope (.kit-stack) {
 .kit-stack {
 	position: relative;
 	> .kit-stack-card {
@@ -42,4 +43,5 @@
 		pointer-events: auto;
 		cursor: pointer;
 	}
+}
 }

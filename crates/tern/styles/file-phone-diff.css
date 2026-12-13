@@ -8,7 +8,10 @@
    a card (Ours in the accent, Theirs in --live) and the pill counts what is
    left, ending in Stage Resolved, lit at 0. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	.ed.touch {
 		/* ---------- changed / deleted on disk */
 		.ed-disk-card {
@@ -448,6 +451,7 @@ html.tn-phone {
 				animation: edMgPulse 0.6s var(--out);
 			}
 		}
+	}
 	}
 }
 

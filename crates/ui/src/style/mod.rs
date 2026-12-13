@@ -45,6 +45,7 @@
 //! ancestors' inherited declarations) for devtools' Styles pane.
 
 mod cascade;
+mod conditions;
 mod groups;
 mod inline;
 mod matching;
@@ -209,6 +210,7 @@ struct NodeCache {
 	retime:              bool,
 	/// Matched rules (element and pseudo-elements), ascending priority.
 	matched:             Vec<Matched>,
+	has_starting:        bool,
 	/// Inputs of the last match.
 	sig:                 MatchSig,
 	/// Inline declarations were present at the last cascade.
@@ -550,9 +552,19 @@ impl ComputedStyle {
 
 	/// Whether `contain` turns on containment type `k` (`size`,
 	/// `inline-size`, `layout`, `style` or `paint`), `strict` and `content`
-	/// expanded; `size` implies `inline-size`.
+	/// expanded; `size` implies `inline-size`. A size `container-type` adds
+	/// style and size (or inline-size) containment but not layout
+	/// containment: a query container is neither a stacking context nor the
+	/// containing block of its absolute descendants (CSSWG, 2024).
 	pub fn contains(&self, k: Keyword) -> bool {
 		use Keyword as K;
+		if matches!(k, K::Style | K::InlineSize | K::Size) {
+			match self.keyword(Property::ContainerType) {
+				Some(K::Size) => return true,
+				Some(K::InlineSize) if k != K::Size => return true,
+				_ => {},
+			}
+		}
 		match self.get(Property::Contain) {
 			Value::Keyword(K::Strict) => true,
 			Value::Keyword(K::Content) => matches!(k, K::Layout | K::Style | K::Paint),
@@ -729,6 +741,11 @@ pub struct Styles {
 	/// Sheets in cascade order (the user-agent sheet first), each with the
 	/// rules and keyframes it filed so it can be dropped.
 	sheets: Vec<SheetRecord>,
+	container_sizes: RefCell<conditions::Containers>,
+	uses_containers: bool,
+	component_sheets: HashSet<(&'static str, &'static str)>,
+	/// A developer's source override for sheets first mounted after reload.
+	sheet_reader: Option<sheet::SheetReader>,
 	/// What selectors test, for invalidation.
 	deps: AncestorDeps,
 	/// Longhands some rule sets to `inherit` explicitly (a compiled sheet's
@@ -804,6 +821,10 @@ impl Default for Styles {
 			keyframes: HashMap::default(),
 			keyframe_properties: [0; WORDS],
 			sheets: Vec::new(),
+			container_sizes: RefCell::default(),
+			uses_containers: false,
+			component_sheets: HashSet::default(),
+			sheet_reader: None,
 			deps: AncestorDeps::default(),
 			explicit_inherit: Cell::new([0; WORDS]),
 			uses_position: false,
@@ -929,6 +950,9 @@ impl Styles {
 	fn forget(&mut self, removed: &[SheetRecord]) {
 		if removed.is_empty() {
 			return;
+		}
+		for key in removed.iter().filter_map(SheetRecord::component_key) {
+			self.component_sheets.remove(&key);
 		}
 		let rules: Vec<Rc<Rule>> = removed
 			.iter()
@@ -1071,6 +1095,8 @@ const ADOPTABLE: [Property; 5] = [
 struct Change {
 	/// `computed` was replaced.
 	changed: bool,
+	/// Container selection, local CSS units or an observed query result changed.
+	query:   bool,
 	/// Its custom properties that changed ([`Pass::vars`] of the children).
 	vars:    VarMask,
 	/// Children must recompute inherited values.
@@ -1092,6 +1118,7 @@ impl Change {
 		}
 		Self {
 			changed: true,
+			query:   self.query || later.query,
 			vars:    VarMask(self.vars.0 | later.vars.0),
 			inherit: self.inherit || later.inherit,
 			prune:   self
@@ -1718,6 +1745,7 @@ fn drop_root(styles: &mut Styles, node: NodeId) {
 
 /// Drops a freed node from the hidden boundaries.
 pub(crate) fn freed(styles: &mut Styles, node: NodeId) {
+	styles.container_sizes.get_mut().forget(node);
 	if !styles.hidden_roots.is_empty() {
 		drop_root(styles, node);
 	}
@@ -2257,6 +2285,43 @@ fn lengths(doc: &Document, on_root: bool) -> Lengths<'_> {
 	}
 }
 
+impl NodeStyle {
+	pub(crate) fn has_starting(&self) -> bool {
+		self.cache.has_starting
+	}
+}
+
+/// The synthetic before-change style for first presentation. Never stored as
+/// the base style: inheritance, selection and subsequent transitions see the
+/// ordinary cascade.
+pub(crate) fn starting_style(doc: &Document, node: NodeId) -> Option<ComputedStyle> {
+	let n = &doc.nodes[node];
+	if !n.style.has_starting() {
+		return None;
+	}
+	let root = node == doc.root();
+	let parent = n.parent.map(|p| &doc.nodes[p]);
+	let host = if n.pseudo.is_some() { parent? } else { n };
+	let parent = parent.map(|n| &*n.style.computed);
+	let hints = presentational_hints(n);
+	Some(cascade(&CascadeInput {
+		starting: true,
+		matched: &host.style.cache.matched,
+		pseudo: n.pseudo,
+		inline: n.inline.as_deref(),
+		hints: &hints,
+		parent,
+		initial: &doc.styles.initial,
+		lengths: lengths(doc, root),
+		blockify: root
+			|| n.pseudo != Some(PseudoElement::Marker) && parent.is_some_and(is_flex_or_grid),
+		svg_content: n.pseudo.is_none() && doc.is_svg_content(node),
+		old_vars: None,
+		old_values: None,
+		reads_reset: Cell::new(false),
+	}))
+}
+
 /// Computes an SVG node's style in its actual viewport, under the parent
 /// used by the evaluator. Selectors match the original DOM even for a use
 /// instance.
@@ -2270,6 +2335,7 @@ pub(crate) fn svg_instance_style<'a>(
 	let n = doc.node(node);
 	let hints = presentational_hints(n);
 	let mut style = cascade(&CascadeInput {
+		starting:    false,
 		matched:     &n.style.cache.matched,
 		pseudo:      None,
 		inline:      n.inline.as_deref(),
@@ -2658,7 +2724,7 @@ pub(crate) fn children_changed(doc: &mut Document, parent: NodeId, index: usize)
 }
 
 /// Every child of `parent` but its generated ones was taken out at once
-/// ([`Document::clear_children`]): the ones left moved down the list.
+/// (`clear_children`): the ones left moved down the list.
 pub(crate) fn children_cleared(nodes: &mut Nodes, parent: NodeId) {
 	let cache = &mut nodes[parent].style.cache;
 	cache.dirty_from = 0;
@@ -2946,6 +3012,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let n = &mut doc.nodes[node];
 		let cache = &mut n.style.cache;
 		if rules_changed {
+			cache.has_starting = matched
+				.iter()
+				.any(|m| m.pseudo.is_none() && m.rule.starting);
 			cache.matched.clone_from(&matched);
 		}
 		cache.sig.parent = n.parent;
@@ -3028,6 +3097,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				SmallVec::new()
 			};
 			let input = CascadeInput {
+				starting: false,
 				matched: &n.style.cache.matched,
 				pseudo: None,
 				inline: n.inline.as_deref(),
@@ -3107,6 +3177,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let animated = animated || retimed;
 	let old_root = (node == doc.root()).then(|| Rc::clone(&doc.nodes[node].style.computed));
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
+	rematch_children |= change.query;
 	if change.changed
 		&& let Some(old) = old_root
 	{
@@ -3982,7 +4053,20 @@ fn finalize(
 	}
 	doc.restyle_fragments(node, &old, &computed);
 	doc.anim.value_slots.invalidate_transform(node);
-	if !doc.anim.linked.is_empty()
+	let mut query = doc.styles.uses_containers
+		&& invalidation == Invalidation::Layout
+		&& (old.get(Property::ContainerType) != computed.get(Property::ContainerType)
+			|| (matches!(
+				computed.keyword(Property::ContainerType),
+				Some(Keyword::Size | Keyword::InlineSize)
+			) && (old.get(Property::ContainerName) != computed.get(Property::ContainerName)
+				|| old.get(Property::Display) != computed.get(Property::Display)
+				|| old.get(Property::WritingMode) != computed.get(Property::WritingMode)
+				|| old.zoom() != computed.zoom())));
+	if query {
+		doc.container_geometry_changed(node);
+	}
+	if doc.anim.has_scroll_linked()
 		&& (old.keyword(Property::OverflowX) != computed.keyword(Property::OverflowX)
 			|| old.keyword(Property::OverflowY) != computed.keyword(Property::OverflowY)
 			|| old.keyword(Property::Display) != computed.keyword(Property::Display))
@@ -3999,7 +4083,18 @@ fn finalize(
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;
-	Change { changed: true, vars, inherit, prune }
+	if doc.styles.uses_containers
+		&& !first
+		&& matches!(
+			style.computed.keyword(Property::ContainerType),
+			Some(Keyword::Size | Keyword::InlineSize)
+		) {
+		let scheme_changed = old.scheme() != style.computed.scheme();
+		if !vars.is_empty() || scheme_changed {
+			query |= doc.container_variables_changed(node, vars, scheme_changed);
+		}
+	}
+	Change { changed: true, query, vars, inherit, prune }
 }
 
 /// Whether every animated longhand in `candidates` is confined to painting
@@ -4308,6 +4403,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		});
 	let vars = if has_own_custom {
 		let input = CascadeInput {
+			starting:    false,
 			matched:     &n.style.cache.matched,
 			pseudo:      None,
 			inline:      n.inline.as_deref(),
@@ -4385,7 +4481,9 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let n = &doc.nodes[node];
 	let host = Rc::clone(&n.style.computed);
 	let matched = n.style.cache.matched.as_slice();
-	let has_pseudo_rules = matched.iter().any(|m| m.pseudo.is_some());
+	let has_pseudo_rules = matched
+		.iter()
+		.any(|m| m.pseudo.is_some() && !m.rule.starting);
 	let list_marker = !host.is(Property::Display, Keyword::None)
 		&& host.is(Property::Display, Keyword::ListItem)
 		&& !host.is(Property::ListStyleType, Keyword::None);
@@ -4412,6 +4510,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let run =
 		|kind: PseudoElement, parent: &ComputedStyle, blockify: bool, old_values: Option<&Values>| {
 			cascade(&CascadeInput {
+				starting: false,
 				matched,
 				pseudo: Some(kind),
 				inline: None,
@@ -4487,6 +4586,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	if field {
 		for m in matched {
 			if let Some(kind @ PseudoElement::Highlight(name)) = m.pseudo
+				&& !m.rule.starting
 				&& !highlights.iter().any(|(h, _)| *h == name)
 			{
 				let old = n
@@ -4634,6 +4734,12 @@ fn sync_generated(doc: &mut Document, host: NodeId) {
 			},
 			None => create_generated(doc, host, kind),
 		};
+		doc.nodes[id].style.cache.has_starting = doc.nodes[host]
+			.style
+			.cache
+			.matched
+			.iter()
+			.any(|m| m.pseudo == Some(kind) && m.rule.starting);
 		// Marker text depends on the ordinal, which the parent's walk sets
 		// ([`renumber_marker`]).
 		if kind != PseudoElement::Marker {
@@ -4645,7 +4751,9 @@ fn sync_generated(doc: &mut Document, host: NodeId) {
 
 /// The matched rules styling pseudo-element `kind`.
 fn rules_for(matched: &[Matched], kind: PseudoElement) -> impl Iterator<Item = &Matched> {
-	matched.iter().filter(move |m| m.pseudo == Some(kind))
+	matched
+		.iter()
+		.filter(move |m| m.pseudo == Some(kind) && !m.rule.starting)
 }
 
 /// The generated child of `host` for `kind`, if any.
@@ -5235,9 +5343,11 @@ pub(crate) fn viewport_changed(doc: &mut Document, old: gfx::Size) {
 			continue;
 		}
 		// A selector's subject is the host for pseudo-element rules.
-		let flips = flipped
-			.iter()
-			.any(|r| r.selectors.iter().any(|s| s.matches(doc, node)));
+		let flips = flipped.iter().any(|r| {
+			r.selectors
+				.iter()
+				.any(|s| r.proximity(doc, node, s, false, false).is_some())
+		});
 		if flips {
 			doc.mark_style(node);
 			continue;

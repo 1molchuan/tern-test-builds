@@ -6,7 +6,7 @@ use std::{cell::Cell, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_surface::Output;
-use stencil_ui::{EventKind, Key, NodeId, Ui};
+use stencil_ui::{EventKind, Key, NodeId};
 
 use crate::support::Pane;
 
@@ -265,7 +265,7 @@ fn tick(p: &mut Pane, now: u64, ms: f64) -> u64 {
 	p.app.ui.take_flush_times();
 	p.sync();
 	let restyled = p.app.ui.flush_times().restyled;
-	Ui::dispatch_pending(&mut p.app);
+	p.app.ui.dispatch_pending();
 	restyled
 }
 
@@ -275,8 +275,8 @@ fn misplaced(p: &mut Pane, el: NodeId, t0: u64, now: u64) -> f32 {
 	let ui = &mut p.app.ui;
 	let strip = ui.parent(el).expect("in its strip");
 	let track = ui.parent(strip).expect("in its track");
-	let track = ui.rect(track);
-	let x = ui.rect(el).x - track.x;
+	let track = ui.rect(track).raw();
+	let x = ui.rect(el).raw().x - track.x;
 	(x - track.w * (t0 as f32 / now as f32)).abs()
 }
 

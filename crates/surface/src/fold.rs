@@ -75,7 +75,7 @@
 //! [`Spot`]), always shown, and a click on it runs the first note's click
 //! action. The head shows the sum for the whole run, whether its steps are
 //! folded or shown.
-//! Which steps show ([`Head::plan`]):
+//! Which steps show ([`Projection::update`]):
 //! - a run shows its last [`RECENT`] + 1 steps, working or not, holding the
 //!   ones before them only when two or more (else they show); a thought reading
 //!   inline counts a step per step of its rail ([`Body`]), so the head holds
@@ -97,26 +97,28 @@
 //!   preview keeps it, as outside the run, its button opening the rest. A
 //!   second click folds it back, closing what opened.
 //!
-//! The view owns the head, its pictures, the steps it holds and the lines:
-//! `div.sf-deco` elements in `main` right before the first block of the step
-//! they stand for (in the reply, before thoughts closing an answer,
-//! [`slot`]), the head first (`place` leaves
-//! `.sf-deco` children alone), taken out while that block isn't mounted
-//! (virtualized away). A run's blocks carry `sf-work`,
+//! The incremental document scan projects a run into one [`ProjectedItem`]
+//! per step. The prefix of its keyed anchor contains the head, pictures,
+//! held-steps count and line as needed. The engine reconciles that group
+//! and its extent together, including nested anchors for closing thoughts.
+//! A run's blocks carry `sf-work`,
 //! those not shown `sf-folded` (`omp-transcript.css` hides them). A folded
 //! block has no box, so `main`'s virtual container takes it as no room
 //! ([`stencil_ui::Extents::record_none`]), and stands in so before it
 //! mounts ([`State::fold_block`]): a view first showing folded work finds
 //! its window in one layout, not one per screenful of estimated blocks.
-//! The decorations are no items of
-//! it, and the engine counts them toward the item they precede, as it does
-//! every child between two items, so a line is its step's extent.
+//! A projected line and its anchor share a source index, so find, copy and
+//! scroll use the same positions whether a step is open or folded.
 //!
-//! What folds closes rather than vanishing ([`Motion`]): a block that
+//! What folds closes rather than vanishing ([`close_el`]): a block that
 //! showed, or a line that goes, keeps its look while it gives back the room
-//! it took (its height going, its bottom margin taking the rest,
-//! [`shrink`]), fading and cut off from the bottom up as what follows rises,
-//! then folds or goes ([`tick`]).
+//! it took (its height going, its bottom margin taking the rest, [`room`]),
+//! fading and cut off from the bottom up as what follows rises. The engine
+//! owns the closing ([`stencil_ui::ExitTransition::class`]): the stylesheet
+//! plays it, the element stays inert until it has, then folds or leaves
+//! its block's prefix, and the view applies the run again ([`finish`]). A
+//! closing is never timed by the view, so a fit, sync, resize or paced
+//! mount meanwhile neither ends it early nor shows the element whole.
 //! A head or line seated as a step closes grows in where it stands
 //! ([`grow`]), so a step shown whole squishes into its line, and a block
 //! leaving a run eases from the margin the run gave it. What the user
@@ -128,6 +130,7 @@
 //! [`Env::expand_thoughts`]: crate::Env::expand_thoughts
 
 use std::{
+	cell::RefCell,
 	cmp::Reverse,
 	hash::{Hash, Hasher},
 	rc::Rc,
@@ -138,13 +141,16 @@ use stencil_i18n::tr;
 use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_term::{
 	Document, Kind, Node,
-	surface::part::{self, Chat},
+	surface::{
+		Derived,
+		part::{self, Chat},
+	},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, Key, NodeId, Tag, Ui,
-	anim::{AnimId, Fill},
-	css::{Keyword, Property},
+	Document as UiDocument, EventKind, ExitTransition, InlineStyle, Key, NodeId, Tag,
+	anim::Fill,
+	css::{Keyword, Length, Property},
 };
 
 use crate::{
@@ -161,8 +167,9 @@ use crate::{
 /// Steps a run shows above its last before the head holds the rest.
 const RECENT: usize = 4;
 
-/// How long the fold's motion runs (ms): what folds closing, and what takes
-/// its place growing in.
+/// How long the fold's own motion runs (ms): what takes a closing's place
+/// growing in ([`grow`]), and the rails easing with it. The closing itself is
+/// the stylesheet's ([`CLOSING`], the same duration).
 pub(crate) const MOTION_MS: f64 = 260.0;
 
 /// A run's head, keyed in [`Transcript::folds`](crate::view::Transcript::folds)
@@ -187,6 +194,8 @@ pub struct Head {
 	shots:       Shots,
 	/// The run's steps, first to last.
 	steps:       Vec<Step>,
+	/// The current item presentation, independent of mounted rows.
+	projection:  Projection,
 	/// The timing, state and stat drawn on the head, once drawn.
 	header:      Option<Header>,
 	/// The agent still works on the run ([`Header::working`]): its last step
@@ -211,12 +220,23 @@ pub struct Head {
 	/// The lines drawn (for the steps mounted), by their step's first block
 	/// id.
 	lines:       HashMap<String, Line>,
+	/// The user's hand changed what the run shows ([`flip`], [`toggle`]),
+	/// or an [`apply`] began a closing: the next [`place`] grows in what it
+	/// seats, and an [`apply`] by the user's hand the blocks it unfolds.
+	moving:      bool,
+	/// An element of the run was closing as last applied and placed
+	/// ([`close_el`]): every sync applies the run again until none is, so a
+	/// block released mid-close still folds in the item model.
+	closing:     bool,
+	/// Steps opened while their blocks were stubs, by first block id,
+	/// waiting for hydration before opening their disclosures.
+	pending:     HashSet<String>,
 }
 
 impl Head {
 	/// Takes the head, its pictures, the steps it holds and its lines out of
 	/// the DOM.
-	pub fn remove<A: 'static>(self, ui: &mut Ui<A>, st: &mut State) {
+	pub fn remove(self, ui: &mut UiDocument, st: &mut State) {
 		st.chrome.hover.forget(self.counter);
 		for &b in &self.shots.boxes {
 			st.chrome.hover.forget(b);
@@ -244,7 +264,7 @@ impl Head {
 	}
 
 	/// Refreshes the head and its accessible label.
-	fn draw_header<A: 'static>(&mut self, ui: &mut Ui<A>, header: Header, spot_changed: bool) {
+	fn draw_header(&mut self, ui: &mut UiDocument, header: Header, spot_changed: bool) {
 		if self.header == Some(header) && !spot_changed {
 			return;
 		}
@@ -284,44 +304,112 @@ impl Head {
 		let mut stamp = stencil_hash::hasher();
 		for id in self.calls() {
 			id.hash(&mut stamp);
-			doc.get(id).map(Node::subtree).hash(&mut stamp);
+			doc.get(id).map(|n| doc.subtree_epoch(n)).hash(&mut stamp);
 		}
 		stamp.finish()
 	}
 
 	/// Draws the shallowest 12 tree entries, in path order, with per-file
 	/// totals; paths below `dir` relative to it.
-	pub(crate) fn preview<A: 'static>(&self, ui: &mut Ui<A>, el: NodeId, doc: &Document, dir: &str) {
+	pub(crate) fn preview(&self, ui: &mut UiDocument, el: NodeId, doc: &Document, dir: &str) {
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		enum PreviewKey {
+			Empty,
+			Row(usize),
+			Omitted,
+		}
+		enum PreviewVal<'a> {
+			Empty,
+			Row { depth: usize, file: Option<Stat>, name: &'a str },
+			Omitted(usize),
+		}
 		let changes = Changes::summary(doc, self.calls(), dir);
 		let (rows, omitted) = changes.tree(12);
-		ui.clear_children(el);
+		let mut items = Vec::new();
 		if changes.files.is_empty() {
-			ui.append_text(el, &tr!("work_review.no_files"));
-			return;
-		}
-		for row in rows {
-			let line = el_in(ui, el, Tag::Div, "sf-work-path");
-			ui.style(line).var("--depth", row.depth);
-			chips::append_icon(
-				ui,
-				line,
-				if row.file.is_some() {
-					Icon::File
-				} else {
-					Icon::Folder
-				},
-			);
-			let name = el_in(ui, line, Tag::Span, "sf-work-name");
-			ui.append_text(name, row.name);
-			if let Some(file) = row.file {
-				let spans = Stat::mount(ui, line);
-				Stat { added: file.added, removed: file.removed }.draw(ui, spans);
+			items.push((el, PreviewKey::Empty, PreviewVal::Empty));
+		} else {
+			for (i, row) in rows.iter().enumerate() {
+				items.push((el, PreviewKey::Row(i), PreviewVal::Row {
+					depth: row.depth,
+					file:  row
+						.file
+						.map(|f| Stat { added: f.added, removed: f.removed }),
+					name:  row.name,
+				}));
+			}
+			if omitted > 0 {
+				items.push((el, PreviewKey::Omitted, PreviewVal::Omitted(omitted)));
 			}
 		}
-		if omitted > 0 {
-			let more = el_in(ui, el, Tag::Div, "sf-work-omitted");
-			ui.append_text(more, &tr!("fold.more_files", count = omitted));
-		}
+		ui.reconcile_children(
+			el,
+			items,
+			|ui, parent, _, val| match val {
+				PreviewVal::Empty => {
+					let empty = el_in(ui, parent, Tag::Span, "sf-work-empty");
+					ui.append_text(empty, &tr!("work_review.no_files"));
+					empty
+				},
+				PreviewVal::Row { depth, file, name } => {
+					let line = el_in(ui, parent, Tag::Div, "sf-work-path");
+					ui.style(line).var("--depth", *depth);
+					chips::append_icon(
+						ui,
+						line,
+						if file.is_some() {
+							Icon::File
+						} else {
+							Icon::Folder
+						},
+					);
+					let label = el_in(ui, line, Tag::Span, "sf-work-name");
+					ui.append_text(label, name);
+					let spans = Stat::mount(ui, line);
+					if let Some(stat) = file {
+						stat.draw(ui, spans);
+					} else {
+						for s in spans {
+							ui.toggle_class(s, "sf-hidden", true);
+						}
+					}
+					line
+				},
+				PreviewVal::Omitted(count) => {
+					let more = el_in(ui, parent, Tag::Div, "sf-work-omitted");
+					ui.append_text(more, &tr!("fold.more_files", count = *count));
+					more
+				},
+			},
+			|ui, node, _, val| match val {
+				PreviewVal::Empty => ui.set_text(node, &tr!("work_review.no_files")),
+				PreviewVal::Row { depth, file, name } => {
+					ui.style(node).var("--depth", *depth);
+					let kids = ui.children(node);
+					let (icon_el, name_el, add_el, del_el) = (kids[0], kids[1], kids[2], kids[3]);
+					chips::patch_icon_node(
+						ui,
+						icon_el,
+						if file.is_some() {
+							Icon::File
+						} else {
+							Icon::Folder
+						},
+					);
+					ui.set_text(name_el, name);
+					if let Some(stat) = file {
+						stat.draw(ui, [add_el, del_el]);
+					} else {
+						for s in [add_el, del_el] {
+							ui.toggle_class(s, "sf-hidden", true);
+						}
+					}
+				},
+				PreviewVal::Omitted(count) => {
+					ui.set_text(node, &tr!("fold.more_files", count = *count));
+				},
+			},
+		);
 	}
 
 	/// Whether it shows every step, as the user chose from the head.
@@ -335,54 +423,15 @@ impl Head {
 		self.all = all;
 	}
 
-	/// What each step shows, and how many steps the head holds in all.
-	///
-	/// A step counts one, a thought reading inline one per step of its rail
-	/// ([`Step::units`]): the run shows its last [`RECENT`] + 1 and the head
-	/// holds those before, the first steps of a thought's rail when it holds
-	/// only part of it.
-	fn plan(&self) -> (Vec<Plan>, usize) {
-		let last = self.steps.len() - 1;
-		// The growing step, or a thought still streaming.
-		let now = |i: usize| (self.working && i == last) || self.steps[i].live;
-		let inline = |i: usize| self.inline && matches!(self.steps[i].act, Act::Thoughts);
-		let units = |i: usize| {
-			if inline(i) && !now(i) {
-				self.steps[i].units()
-			} else {
-				1
-			}
-		};
-		let total: usize = (0..=last).map(units).sum();
-		// Held only two or more at once: the row holding them takes a line,
-		// so holding one saves nothing.
-		let mut left = match total.saturating_sub(RECENT + 1) {
-			n if n >= 2 && !self.all() => n,
-			_ => 0,
-		};
-		let mut held = 0;
-		let plan = (0..=last)
-			.map(|i| {
-				if now(i) {
-					return Plan { show: Show::Now, held: 0 };
-				}
-				let n = units(i);
-				let take = left.min(n);
-				left -= take;
-				held += take;
-				let show = if take == n {
-					Show::Gone
-				} else if inline(i) {
-					Show::Inline
-				} else if self.opened.contains(&self.steps[i].ids[0]) {
-					Show::Open
-				} else {
-					Show::Line
-				};
-				Plan { show, held: take }
-			})
-			.collect();
-		(plan, held)
+	fn project(&mut self, gallery: bool) {
+		self.projection.update(
+			&self.steps,
+			self.working,
+			self.inline,
+			self.all,
+			&self.opened,
+			gallery,
+		);
 	}
 }
 
@@ -411,7 +460,8 @@ impl Shot {
 		format!("{}#fold", self.id)
 	}
 
-	/// Pictures from a tool body or a read gallery carried by the run, never an answer.
+	/// Pictures from a tool body or a read gallery carried by the run, never an
+	/// answer.
 	pub(crate) fn of(doc: &Document, node: &Node) -> Vec<Self> {
 		let mut shots = Vec::new();
 		if node.kind() == Kind::Tool || part::omp_tool(node).is_some() {
@@ -424,7 +474,8 @@ impl Shot {
 		shots
 	}
 
-	/// Collects pictures in display order, even when the fold never mounts the tool body.
+	/// Collects pictures in display order, even when the fold never mounts the
+	/// tool body.
 	fn collect(doc: &Document, node: &Node, shots: &mut Vec<Self>) {
 		let p = Props(node.props());
 		if p.flag("hidden") {
@@ -447,7 +498,7 @@ impl Shot {
 }
 
 impl Shots {
-	fn build<A: 'static>(ui: &mut Ui<A>) -> Self {
+	fn build(ui: &mut UiDocument) -> Self {
 		let el = ui.create(Tag::Div);
 		ui.add_class(el, "sf-deco");
 		ui.add_class(el, "sf-work-shots");
@@ -459,7 +510,7 @@ impl Shots {
 /// changed: a box each, its thumbnail, its name for a tooltip, its `image`
 /// node's hover card (omp's peek), when it has one, and a click that zooms
 /// the picture.
-fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
+fn draw_shots(cx: &mut Cx<'_>, key: &str, shots: Vec<Shot>) {
 	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
 		return;
 	};
@@ -505,12 +556,10 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 /// [`More::ICONS`], and their count ("+12"); a click lines them up, as one
 /// on the head does. A thought step held reads a brain.
 struct More {
-	el:        NodeId,
-	icons:     [NodeId; Self::ICONS],
-	shown:     [Option<Icon>; Self::ICONS],
-	count:     NodeId,
-	/// It holds steps while others show: [`place`] seats it.
-	shown_row: bool,
+	el:    NodeId,
+	icons: [NodeId; Self::ICONS],
+	shown: [Option<Icon>; Self::ICONS],
+	count: NodeId,
 }
 
 impl More {
@@ -518,7 +567,7 @@ impl More {
 	const ICONS: usize = 4;
 
 	/// Mounts it for the run starting at `key`, with its toggle handlers.
-	fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Self {
+	fn build(cx: &mut Cx<'_>, key: &str) -> Self {
 		let ui = &mut *cx.ui;
 		let el = deco(ui, "sf-work-more");
 		ui.set_attr(el, "title", tr!("fold.show_the_work"));
@@ -529,15 +578,12 @@ impl More {
 		});
 		let count = el_in(ui, el, Tag::Span, "sf-work-more-count");
 		on_flip(cx, el, key);
-		Self { el, icons, shown: [None; Self::ICONS], count, shown_row: false }
+		Self { el, icons, shown: [None; Self::ICONS], count }
 	}
 
-	/// Shows the `held` steps `plan` holds of `steps` ([`Head::plan`]); none
-	/// held, or nothing else showing, it keeps what it showed for [`place`]
-	/// to take it out.
-	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, steps: &[Step], plan: &[Plan], held: usize) {
-		self.shown_row = held > 0 && plan.iter().any(|p| p.show != Show::Gone);
-		if !self.shown_row {
+	/// Shows the `held` steps while their count is in the projection.
+	fn draw(&mut self, ui: &mut UiDocument, steps: &[Step], plan: &[ProjectedItem], held: usize) {
+		if plan.first().is_none_or(|item| !item.more) {
 			return;
 		}
 		let mut kinds: Vec<Option<Icon>> = Vec::with_capacity(Self::ICONS);
@@ -566,9 +612,83 @@ impl More {
 /// [`Show::Gone`], the first ones of a thought's rail when
 /// [`Show::Inline`], else none.
 #[derive(Clone, Copy)]
-struct Plan {
-	show: Show,
-	held: usize,
+struct ProjectedItem {
+	show:    Show,
+	held:    usize,
+	head:    bool,
+	gallery: bool,
+	more:    bool,
+}
+
+/// Presentation of the document steps and local disclosure state. Does not
+/// consult the DOM, viewport or animation clock. Offscreen anchors therefore
+/// have exactly the same presentation as mounted ones. Reuse unchanged runs
+/// and retain this vector's allocation when the incremental scan revisits one.
+#[derive(Default)]
+struct Projection {
+	items: Vec<ProjectedItem>,
+	held:  usize,
+}
+
+impl Projection {
+	fn update(
+		&mut self,
+		steps: &[Step],
+		working: bool,
+		inline: bool,
+		all: bool,
+		opened: &HashSet<String>,
+		gallery: bool,
+	) {
+		let now = |i: usize| (working && i + 1 == steps.len()) || steps[i].live;
+		let inline = |i: usize| inline && matches!(steps[i].act, Act::Thoughts);
+		let units = |i| {
+			if inline(i) && !now(i) {
+				steps[i].units()
+			} else {
+				1
+			}
+		};
+		// Holding a single unit under a new count row would save no space.
+		let extra = if all {
+			0
+		} else {
+			(0..steps.len())
+				.map(units)
+				.sum::<usize>()
+				.saturating_sub(RECENT + 1)
+		};
+		let mut left = if extra >= 2 { extra } else { 0 };
+		self.items.clear();
+		self.held = 0;
+		for i in 0..steps.len() {
+			let n = units(i);
+			let held = if now(i) { 0 } else { left.min(n) };
+			left -= held;
+			self.held += held;
+			let show = if now(i) {
+				Show::Now
+			} else if held == n {
+				Show::Gone
+			} else if inline(i) {
+				Show::Inline
+			} else if opened.contains(&steps[i].ids[0]) {
+				Show::Open
+			} else {
+				Show::Line
+			};
+			self.items.push(ProjectedItem {
+				show,
+				held,
+				head: i == 0,
+				gallery: i == 0 && gallery,
+				more: false,
+			});
+		}
+		if self.held > 0 && self.items.iter().any(|item| item.show != Show::Gone) {
+			self.items[0].more = true;
+		}
+	}
 }
 
 /// What a step shows.
@@ -770,7 +890,7 @@ impl Stat {
 	}
 
 	/// Mounts its `span.sf-work-stat.add` and `.del` in `parent`.
-	fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> [NodeId; 2] {
+	fn mount(ui: &mut UiDocument, parent: NodeId) -> [NodeId; 2] {
 		["add", "del"].map(|sign| {
 			let s = el_in(ui, parent, Tag::Span, "sf-work-stat");
 			ui.add_class(s, sign);
@@ -780,7 +900,7 @@ impl Stat {
 
 	/// Writes it into `spans` (from [`Stat::mount`]), a zero hidden; the
 	/// text shown ("+8 −1"), for a label.
-	fn draw<A: 'static>(self, ui: &mut Ui<A>, spans: [NodeId; 2]) -> String {
+	fn draw(self, ui: &mut UiDocument, spans: [NodeId; 2]) -> String {
 		let mut shown = Vec::new();
 		for (el, n, sign) in [(spans[0], self.added, '+'), (spans[1], self.removed, '\u{2212}')] {
 			let text = format!("{sign}{n}");
@@ -829,11 +949,11 @@ struct Step {
 	/// The Spotlight note on it, as its line shows it.
 	spot:   Option<Spot>,
 	/// A thought still streaming: it shows whole, folding into no line until
-	/// it ends ([`Head::plan`]).
+	/// it ends ([`Projection::update`]).
 	live:   bool,
 	/// A thought's bodies: what the head counts it by and holds of it while
-	/// thoughts read inline ([`Head::plan`]), and the rails it seats as one
-	/// ([`Seat`]).
+	/// thoughts read inline ([`Projection::update`]), and the rails it seats as
+	/// one ([`Seat`]).
 	bodies: Vec<Body>,
 }
 
@@ -948,7 +1068,7 @@ struct SpotFigure {
 }
 
 impl SpotFigure {
-	fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> Self {
+	fn mount(ui: &mut UiDocument, parent: NodeId) -> Self {
 		let el = el_in(ui, parent, Tag::Span, "sf-work-spot");
 		ui.add_class(el, "sf-hidden");
 		let icon = el_in(ui, el, Tag::Span, "sf-work-spot-icon");
@@ -959,7 +1079,7 @@ impl SpotFigure {
 
 	/// Shows "★ 2.2k" saved, "★ +340" spent, or nothing without a figure.
 	/// Reports a change to the accessible count.
-	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, figure: Option<(&Spot, f64)>) -> bool {
+	fn draw(&mut self, ui: &mut UiDocument, figure: Option<(&Spot, f64)>) -> bool {
 		let tone = figure.and_then(|(spot, _)| spot.tone.as_ref());
 		match tone {
 			Some(tone) => ui.set_attr(self.el, "data-tone", tone.clone()),
@@ -983,7 +1103,7 @@ impl SpotFigure {
 
 	/// Keeps the twinkle in phase as the count changes. Only a tier change
 	/// swaps between on-screen stars and plays the arrival on their wrapper.
-	fn draw_star<A: 'static>(&mut self, ui: &mut Ui<A>, star: Option<&Span>, saved: f64) {
+	fn draw_star(&mut self, ui: &mut UiDocument, star: Option<&Span>, saved: f64) {
 		let known = |s: &Span| matches!(s.t.as_str(), SPOTLIGHT_STAR | SPOTLIGHT_SHOOTING_STAR);
 		let shooting = saved > SPOTLIGHT_SHOOTING_TOKENS && star.is_some_and(known);
 		if self.star.as_ref() == star && self.shooting == shooting {
@@ -1009,7 +1129,7 @@ impl SpotFigure {
 				}
 			},
 			Some(s) => text::render(ui, self.icon, std::slice::from_ref(s)),
-			None => ui.clear_children(self.icon),
+			None => text::render(ui, self.icon, &[]),
 		}
 		if swaps && !ui.reduced_motion {
 			let from = if shooting {
@@ -1341,12 +1461,12 @@ struct LineBody {
 /// ([`State::fold_block`]) and mounts as a stub, so a first view of a long
 /// folded transcript fills in one layout. [`sync`] then draws the runs'
 /// heads and lines once the blocks are placed.
-pub fn rescan<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
+pub fn rescan(cx: &mut Cx<'_>, main: &Node) {
 	rescan_runs(cx, main);
 	let keys = std::mem::take(&mut cx.st.transcript.fold_touched);
 	for key in &keys {
 		if cx.st.transcript.folds.contains_key(key) {
-			let _ = apply(cx.ui, cx.st, key, true);
+			apply(cx.ui, cx.st, key, true);
 		}
 	}
 	cx.st.transcript.fold_touched = keys;
@@ -1409,17 +1529,18 @@ impl Index {
 
 /// Updates the folds affected by rescan, `main`'s block placement, or motion.
 /// `unfolded` and a forced look pass refresh every head.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, region: NodeId, changed: &[String], unfolded: bool) {
+pub fn sync(cx: &mut Cx<'_>, region: NodeId, changed: &[String], unfolded: bool) {
 	let doc = cx.doc();
 	let transcript = &mut cx.st.transcript;
 	let mut keys = std::mem::take(&mut transcript.fold_touched);
 	transcript.fold_index.refresh(&transcript.folds, &keys);
 	keys.retain(|key| transcript.folds.contains_key(key));
-	let motion = &mut transcript.fold_motion;
 	let force = cx.st.look.force;
 	if force {
 		// Redrawn heads no longer have an open queued by their old lines.
-		motion.clear_pending();
+		for head in transcript.folds.values_mut() {
+			head.pending.clear();
+		}
 	}
 	let mut include = |key: &str| {
 		if !keys.contains(key) {
@@ -1446,15 +1567,17 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, region: NodeId, changed: &[String], un
 				}
 			}
 		}
-		for key in motion.moving.iter().chain(motion.pending_open.keys()) {
-			include(key);
+		for (key, head) in &transcript.folds {
+			if head.moving || !head.pending.is_empty() {
+				include(key);
+			}
 		}
 	}
 	let mut closing = HashSet::default();
-	for c in motion.closing.values() {
-		include(&c.key);
-		if !closing.contains(c.key.as_str()) {
-			closing.insert(c.key.clone());
+	for (key, head) in &transcript.folds {
+		if head.closing {
+			include(key);
+			closing.insert(key.clone());
 		}
 	}
 	for key in &keys {
@@ -1462,46 +1585,29 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, region: NodeId, changed: &[String], un
 		mount_lines(cx, key, region);
 		// A block virtualized away mid-close still needs to finish folding
 		// in the item model; other runs already have their virtual marks.
-		let plan = apply(cx.ui, cx.st, key, closing.contains(key));
-		place(cx.ui, cx.st, key, region, &plan);
+		apply(cx.ui, cx.st, key, closing.contains(key));
+		place(cx.ui, cx.st, key, region);
 	}
 }
 
 /// Finds runs again from the last safe boundary and updates only changed heads.
-fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
+fn rescan_runs(cx: &mut Cx<'_>, main: &Node) {
 	let fold = cx.st.look.fold_work;
 	let force = cx.st.look.force;
-	let blocks = &mut cx.st.transcript.blocks;
-	let stale = blocks.stale_from.take();
-	let dirty = blocks.dirty_from.take().map_or(0, |dirty| {
-		// A full scan also reads changes that don't trigger it, such as a
-		// streaming call's command. Keep those changes in the suffix.
-		stale.map_or(dirty, |stale| stale.min(dirty))
-	});
+	let dirty = cx.st.transcript.blocks.dirty_from.take().unwrap_or(0);
 	let mut scan = std::mem::take(&mut cx.st.transcript.fold_scan);
 	let (kept, resume) = if fold && !force {
 		scan.restart(dirty)
 	} else {
 		(0, Resume::default())
 	};
-	let (mut runs, waiting) = if fold {
+	let (runs, waiting) = if fold {
 		let archived = cx.surface.role() == Some("omp.session.archive");
-		runs(cx.doc(), main, kept, resume, archived)
+		project_suffix(cx.doc(), main, kept, resume, archived, &mut cx.st.transcript.rail_lens)
 	} else {
 		(Vec::new(), 0)
 	};
 	cx.st.transcript.fold_touched.clear();
-	// Thoughts read inline count by their rails' steps, and a step's rails
-	// read as one, inline or opened from its line ([`Seat`]).
-	let doc = cx.doc();
-	let lens = &mut cx.st.transcript.rail_lens;
-	for step in runs
-		.iter_mut()
-		.flat_map(|r| &mut r.steps)
-		.filter(|s| matches!(s.act, Act::Thoughts))
-	{
-		step.bodies = bodies(doc, &step.ids, lens);
-	}
 
 	let stale = forget_tail(cx, &scan.runs[kept..], &runs, force);
 	// The runs waiting at the boundary all go on at the same later signal.
@@ -1509,10 +1615,17 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 	let done = resume.waiting < waiting;
 	if done != (resume.waiting < scan.waiting) {
 		for entry in &scan.runs[resume.waiting..kept] {
-			let head = cx.st.transcript.folds.get_mut(&entry.key).unwrap();
-			let mut header = head.header.unwrap();
+			// A kept checkpoint names a drawn head; one never drawn has
+			// nothing to restate.
+			let Some(head) = cx.st.transcript.folds.get_mut(&entry.key) else {
+				continue;
+			};
+			let Some(mut header) = head.header else {
+				continue;
+			};
 			header.done = done;
 			head.draw_header(cx.ui, header, false);
+			head.project(!head.shots.drawn.is_empty());
 			cx.st.transcript.fold_touched.insert(entry.key.clone());
 		}
 	}
@@ -1532,12 +1645,7 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 
 /// Removes gone heads and collects the rails to show whole again. Only the
 /// rescanned suffix can lose blocks or rail bodies: each belongs to one run.
-fn forget_tail<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	old: &[Checkpoint],
-	runs: &[Run],
-	force: bool,
-) -> Vec<String> {
+fn forget_tail(cx: &mut Cx<'_>, old: &[Checkpoint], runs: &[Run], force: bool) -> Vec<String> {
 	if old.is_empty() {
 		return Vec::new();
 	}
@@ -1559,7 +1667,9 @@ fn forget_tail<A: HasUi>(
 	let mut stale = Vec::new();
 	for Checkpoint { key, .. } in old {
 		let next = keep.get(key.as_str()).copied();
-		let head = &cx.st.transcript.folds[key];
+		let Some(head) = cx.st.transcript.folds.get(key) else {
+			continue;
+		};
 		if !force && next.is_some_and(|run| head.draws(run, cx.st.look.expand_thoughts)) {
 			continue;
 		}
@@ -1586,14 +1696,25 @@ fn forget_tail<A: HasUi>(
 			);
 		}
 		if next.is_none() {
-			let head = cx.st.transcript.folds.remove(key).unwrap();
-			cx.st.transcript.fold_motion.drop_run(cx.ui, key);
+			let Some(head) = cx.st.transcript.folds.remove(key) else {
+				continue;
+			};
+			// Its blocks stop closing with it; its own elements go with it.
+			for step in &head.steps {
+				for id in &step.ids {
+					if let Some(el) = cx.st.nodes.get(id).map(|m| m.el) {
+						stay(cx.ui, el);
+					}
+				}
+			}
 			head.remove(cx.ui, cx.st);
 			cx.st.transcript.fold_touched.insert(key.clone());
 		} else if force {
 			// A detached head or line would come back in the old look's
 			// styles. Rebuild it, keeping what the user chose.
-			let mut old = cx.st.transcript.folds.remove(key).unwrap();
+			let Some(mut old) = cx.st.transcript.folds.remove(key) else {
+				continue;
+			};
 			let mut head = build(cx, key);
 			head.all = old.all;
 			head.opened = std::mem::take(&mut old.opened);
@@ -1608,7 +1729,7 @@ fn forget_tail<A: HasUi>(
 
 /// Releases blocks no longer held in the suffix, leaving retained marks
 /// alone so their arrival does not restart.
-fn unmark<A: HasUi>(cx: &mut Cx<'_, A>, marked: &[String]) {
+fn unmark(cx: &mut Cx<'_>, marked: &[String]) {
 	if marked.is_empty() {
 		return;
 	}
@@ -1616,7 +1737,7 @@ fn unmark<A: HasUi>(cx: &mut Cx<'_, A>, marked: &[String]) {
 	let zoom = cx.st.zoom;
 	for id in marked {
 		if let Some(el) = cx.st.nodes.get(id).map(|m| m.el) {
-			cx.st.transcript.fold_motion.stay(cx.ui, el);
+			stay(cx.ui, el);
 			// One that showed eases from where the run's marks held it.
 			let top = ms
 				.filter(|_| shown(cx.ui, el))
@@ -1640,12 +1761,14 @@ fn unmark<A: HasUi>(cx: &mut Cx<'_, A>, marked: &[String]) {
 }
 
 /// Keeps an unchanged head and its lines, or draws the new run in place.
-fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
+fn draw_run(cx: &mut Cx<'_>, key: &str, run: Run) {
 	if !cx.st.transcript.folds.contains_key(key) {
 		let head = build(cx, key);
 		cx.st.transcript.folds.insert(key.to_owned(), head);
 	}
-	let head = cx.st.transcript.folds.get_mut(key).unwrap();
+	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
+		return;
+	};
 	let inline = cx.st.look.expand_thoughts;
 	if head.draws(&run, inline) {
 		return;
@@ -1671,6 +1794,7 @@ fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
 		}
 	}
 	head.draw_header(cx.ui, run.header, spot_changed);
+	head.project(!run.shots.is_empty());
 	draw_shots(cx, key, run.shots);
 	cx.st.transcript.fold_touched.insert(key.to_owned());
 }
@@ -1678,7 +1802,7 @@ fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
 /// The bodies of thought step blocks `ids` (thought-only replies, or the
 /// thought sections opening an answer), their rails' steps counted
 /// ([`kinds::md::rail_len`], remembered in `lens`).
-fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, (u64, usize)>) -> Vec<Body> {
+fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, Derived<usize>>) -> Vec<Body> {
 	let mut out = Vec::new();
 	for (block, id) in ids.iter().enumerate() {
 		let Some(node) = doc.get(id) else {
@@ -1691,7 +1815,7 @@ fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, (u64, usize
 		for section in sections {
 			let live = part::live(section);
 			for md in doc.children(section).filter(|k| k.kind() == Kind::Md) {
-				let steps = kinds::md::rail_len(lens, md);
+				let steps = kinds::md::rail_len(lens, doc, md);
 				out.push(Body { md: md.id().to_owned(), block, steps, live });
 			}
 		}
@@ -1700,7 +1824,7 @@ fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, (u64, usize
 }
 
 /// Mounts a head for the run starting at `key`, with its toggle handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
+fn build(cx: &mut Cx<'_>, key: &str) -> Head {
 	let ui = &mut *cx.ui;
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-deco");
@@ -1750,6 +1874,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		more,
 		shots,
 		steps: Vec::new(),
+		projection: Projection::default(),
 		header: None,
 		working: false,
 		inline: false,
@@ -1758,11 +1883,14 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		opens: HashMap::default(),
 		painted_all: None,
 		lines: HashMap::default(),
+		moving: false,
+		closing: false,
+		pending: HashSet::default(),
 	}
 }
 
 /// Freezes the requested run's changes when its review opens.
-pub(crate) fn review<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn review(cx: &mut Cx<'_>) -> bool {
 	let Some(key) = cx.st.chrome.review_request.take() else {
 		return false;
 	};
@@ -1777,7 +1905,7 @@ pub(crate) fn review<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// Makes a click on `el`, or Enter or Space on it, show every step of the
 /// run at `key` or fold them back ([`flip`]).
-fn on_flip<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, key: &str) {
+fn on_flip(cx: &mut Cx<'_>, el: NodeId, key: &str) {
 	let id = key.to_owned();
 	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
 		ev.stop();
@@ -1796,8 +1924,8 @@ fn on_flip<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, key: &str) {
 
 /// Registers the line targets of mounted steps, so a flip can show them
 /// synchronously. A target gets its contents when the plan seats its line.
-fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
-	let missing = |cx: &Cx<'_, A>, head: &Head, step: &Step| {
+fn mount_lines(cx: &mut Cx<'_>, key: &str, region: NodeId) {
+	let missing = |cx: &Cx<'_>, head: &Head, step: &Step| {
 		// A thought reading inline has no line.
 		!(head.inline && matches!(step.act, Act::Thoughts))
 			&& cx
@@ -1815,7 +1943,9 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 	};
 	// Line handlers need the whole context to register. Take the head out
 	// while creating them instead of collecting the missing steps first.
-	let (key, mut head) = cx.st.transcript.folds.remove_entry(key).expect("looked up");
+	let Some((key, mut head)) = cx.st.transcript.folds.remove_entry(key) else {
+		return;
+	};
 	for i in first..head.steps.len() {
 		let step = &head.steps[i];
 		if i == first || missing(cx, &head, step) {
@@ -1831,7 +1961,7 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 
 /// Mounts the line of step `step` (its first block id) of the run at `run`,
 /// with its open handlers.
-fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
+fn line(cx: &mut Cx<'_>, run: &str, step: &str) -> Line {
 	let el = deco(cx.ui, "sf-work-line");
 	let (key, id) = (run.to_owned(), step.to_owned());
 	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
@@ -1864,7 +1994,7 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 
 /// Builds the row only once a mounted step has a line to show. The many
 /// boxless steps under a closed head need no labels, icons or figures.
-fn line_body<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> LineBody {
+fn line_body(ui: &mut UiDocument, el: NodeId) -> LineBody {
 	let row = el_in(ui, el, Tag::Div, "sf-work-row");
 	let ic = el_in(ui, row, Tag::Span, "sf-work-ic");
 	ui.set_attr(ic, "aria-hidden", "true");
@@ -1880,7 +2010,7 @@ fn line_body<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> LineBody {
 }
 
 /// Writes `step` into its line.
-fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, line: &mut LineBody, step: &Step) {
+fn draw(ui: &mut UiDocument, el: NodeId, line: &mut LineBody, step: &Step) {
 	// A thought's label says how long it took.
 	let time = match &step.act {
 		Act::Call(_) => step
@@ -1969,23 +2099,23 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, line: &mut LineBody, step: &Step
 }
 
 /// The user shows every step of the run at `key`, or folds them back.
-fn flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+fn flip(ui: &mut UiDocument, st: &mut State, key: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
 	let all = !head.all();
 	head.show_all(all);
-	st.transcript.fold_motion.moving.insert(key.to_owned());
+	head.moving = true;
 	refold(ui, st, key);
 }
 
 /// The user clicks the line of step `step` (its first block id) of the run
 /// at `key`: it opens ([`open_step`]), or folds back when open.
-fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
+fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
-	st.transcript.fold_motion.moving.insert(key.to_owned());
+	head.moving = true;
 	if !head.opened.insert(step.to_owned()) {
 		fold_back(ui, st, key, step);
 		return;
@@ -1999,12 +2129,7 @@ fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 		.iter()
 		.any(|id| st.nodes.get(id).is_some_and(|m| m.folded_stub));
 	if has_stub {
-		st.transcript
-			.fold_motion
-			.pending_open
-			.entry(key.to_owned())
-			.or_default()
-			.insert(step.to_owned());
+		head.pending.insert(step.to_owned());
 	} else {
 		let opened = open_step(ui, st, &ids);
 		// With those a fold back still waits to close ([`apply`]).
@@ -2021,8 +2146,14 @@ fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 
 /// Opens disclosures of steps whose blocks were stubs when clicked, now that
 /// `mount_main` has hydrated them.
-fn open_pending<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
-	let Some(pending) = st.transcript.fold_motion.pending_open.remove(key) else {
+fn open_pending(ui: &mut UiDocument, st: &mut State, key: &str) {
+	let Some(pending) = st
+		.transcript
+		.folds
+		.get_mut(key)
+		.map(|head| std::mem::take(&mut head.pending))
+		.filter(|pending| !pending.is_empty())
+	else {
 		return;
 	};
 	for step in pending {
@@ -2049,7 +2180,7 @@ fn open_pending<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 /// ([`kinds::previews`]) keeps it, so the step reads as it does outside the
 /// run, and the preview's button opens the rest. Returns every one found
 /// collapsed, for the fold back to close ([`apply`]).
-fn open_step<A: 'static>(ui: &mut Ui<A>, st: &mut State, ids: &[String]) -> Vec<String> {
+fn open_step(ui: &mut UiDocument, st: &mut State, ids: &[String]) -> Vec<String> {
 	let collapsed: Vec<String> = ids
 		.iter()
 		.filter_map(|id| disclosure(st, id))
@@ -2070,18 +2201,12 @@ fn open_step<A: 'static>(ui: &mut Ui<A>, st: &mut State, ids: &[String]) -> Vec<
 
 /// Folds step `step` of the run at `key` back to its line; the disclosures
 /// opening it opened close once its blocks have folded ([`apply`]).
-fn fold_back<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
+fn fold_back(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
 	head.opened.remove(step);
-	let pending = &mut st.transcript.fold_motion.pending_open;
-	if let Some(steps) = pending.get_mut(key) {
-		steps.remove(step);
-		if steps.is_empty() {
-			pending.remove(key);
-		}
-	}
+	head.pending.remove(step);
 	refold(ui, st, key);
 }
 
@@ -2101,11 +2226,14 @@ fn disclosure(st: &State, id: &str) -> Option<String> {
 
 /// Shows the run at `key` as its head says, then measures `main` again
 /// (its blocks' heights changed).
-fn refold<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+fn refold(ui: &mut UiDocument, st: &mut State, key: &str) {
 	st.transcript.fold_index.changed();
-	let plan = apply(ui, st, key, true);
+	if let Some(head) = st.transcript.folds.get_mut(key) {
+		head.project(!head.shots.drawn.is_empty());
+	}
+	apply(ui, st, key, true);
 	let region = st.regions[0];
-	place(ui, st, key, region, &plan);
+	place(ui, st, key, region);
 	st.refit.push(String::from("main"));
 	st.dirty = true;
 }
@@ -2115,7 +2243,7 @@ fn refold<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 /// The host's find shows a match in it ([`crate::find`]), and a `reveal` the
 /// node it scrolls to: `chain` is the node and its ancestors under `main`.
 /// A step the head held lines up every step.
-pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool {
+pub fn open(ui: &mut UiDocument, st: &mut State, chain: &[&str]) -> bool {
 	let Some((key, i)) = st.transcript.folds.iter().find_map(|(key, head)| {
 		let i = head
 			.steps
@@ -2128,7 +2256,11 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 	let Some(head) = st.transcript.folds.get_mut(&key) else {
 		return false;
 	};
-	let Plan { show, held } = head.plan().0[i];
+	// The projection follows the steps it was drawn with; a head between
+	// the two has nothing to show yet.
+	let Some(&ProjectedItem { show, held, .. }) = head.projection.items.get(i) else {
+		return false;
+	};
 	if show.blocks() && held == 0 {
 		return false;
 	}
@@ -2142,26 +2274,28 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 
 /// Marks the blocks of the run at `key` as its head shows them, and its
 /// head and lines. A block that showed closes before it folds
-/// ([`Motion::closes`]), keeping its look meanwhile; one the user unfolds
+/// ([`close_el`]), keeping its look meanwhile; one the user unfolds
 /// grows in once laid out ([`settle`]). Updates virtual marks when
-/// `model` is set and returns the plan for placement.
-fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> Vec<Plan> {
+/// `model` is set. Both this and placement consume the same projection.
+fn apply(ui: &mut UiDocument, st: &mut State, key: &str, model: bool) {
 	let ms = motion_ms(ui, st);
 	let zoom = st.zoom;
 	let Some(head) = st.transcript.folds.get_mut(key) else {
-		return Vec::new();
+		return;
 	};
-	let (plan, held) = head.plan();
+	let plan = &head.projection.items;
 	let main = st.regions[0];
-	let motion = &mut st.transcript.fold_motion;
+	let closed = &st.transcript.fold_closed;
+	let arriving = &mut st.transcript.fold_arriving;
 	let expanded = |all: bool| if all { "true" } else { "false" };
-	if st
-		.nodes
-		.get(&head.steps[0].at)
+	if head
+		.steps
+		.first()
+		.and_then(|step| st.nodes.get(&step.at))
 		.is_some_and(|m| slot(ui, m.el, main).is_some())
 	{
 		if model || ui.parent(head.el).is_none() {
-			head.more.draw(ui, &head.steps, &plan, held);
+			head.more.draw(ui, &head.steps, plan, head.projection.held);
 		}
 		let all = head.all();
 		if head.painted_all != Some(all) {
@@ -2180,14 +2314,16 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 		}
 	}
 	let mut started = false;
+	// Any block of the run still closing once this pass is over.
+	let mut exiting = false;
 	// The user changed what the run shows.
-	let hand = ms.is_some() && motion.moving.contains(key);
+	let hand = ms.is_some() && head.moving;
 	// Steps whose disclosures their opening opened close now.
 	let mut shut: Vec<&str> = Vec::new();
 	// The rails whose seats change: the first steps the head holds, and the
 	// rails of a step that read on from one another.
 	let mut seats: Vec<(String, Seat)> = Vec::new();
-	for (step, &Plan { show, held }) in head.steps.iter().zip(&plan) {
+	for (step, &ProjectedItem { show, held, .. }) in head.steps.iter().zip(plan) {
 		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
 		// A thought reading inline, also as the growing run's last step: its
 		// head gives way to its steps once it ends.
@@ -2244,17 +2380,19 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 			let (mut was, mut closes) = (false, false);
 			if let Some(el) = el {
 				if folded {
-					was = motion.closing.contains_key(&el);
-					closes = motion.closes(ui, key, el, shown(ui, el), ms, zoom);
+					was = ui.is_exiting(el);
+					let showed = shown(ui, el);
+					closes = close_el(ui, el, showed, ms, zoom, folds_when_closed(el, key, closed));
 					started |= closes && !was;
 				} else {
-					motion.stay(ui, el);
+					stay(ui, el);
 					if hand && ui.has_class(el, "sf-folded") {
-						motion.arriving.push(el);
+						arriving.push(el);
 					}
 				}
 			}
 			closing |= closes;
+			exiting |= closes;
 			if model || was || closes {
 				st.transcript
 					.blocks
@@ -2306,8 +2444,9 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 		}
 	}
 	if started {
-		motion.moving.insert(key.to_owned());
+		head.moving = true;
 	}
+	head.closing = exiting;
 	let shut: Vec<String> = shut
 		.into_iter()
 		.flat_map(|step| head.opens.remove(step).unwrap_or_default())
@@ -2320,7 +2459,6 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 	for (md, seat) in seats {
 		kinds::md::seat(ui, st, &md, seat);
 	}
-	plan
 }
 
 /// Seats the head and lines of the run at `key` right before the first
@@ -2328,63 +2466,63 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 /// aren't mounted (virtualized away) or they don't show. Before the first
 /// step's block go the head, the run's pictures, the steps the head holds
 /// ([`More`]) and its line, in that order. A line or the steps the head
-/// holds that go close first, where they stand ([`Motion::closes`]); what
+/// holds that go close first, where they stand ([`close_el`]); what
 /// this seats as the user changed the run, or a closing began, grows in
 /// once laid out ([`settle`]).
-fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId, plan: &[Plan]) {
+fn place(ui: &mut UiDocument, st: &mut State, key: &str, region: NodeId) {
 	let ms = motion_ms(ui, st);
 	let zoom = st.zoom;
-	let Some(head) = st.transcript.folds.get(key) else {
+	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
-	let motion = &mut st.transcript.fold_motion;
-	let moving = motion.moving.remove(key) && ms.is_some();
-	for (i, (step, &Plan { show, .. })) in head.steps.iter().zip(plan).enumerate() {
+	let closed = &st.transcript.fold_closed;
+	let arriving = &mut st.transcript.fold_arriving;
+	let moving = std::mem::take(&mut head.moving) && ms.is_some();
+	// What closes here (a line, the steps it holds) is the run's too.
+	let mut exiting = false;
+	for (step, item) in head.steps.iter().zip(&head.projection.items) {
 		let block = st
 			.nodes
 			.get(&step.at)
 			.and_then(|m| Some((m.el, slot(ui, m.el, region)?)));
 		let line = head.lines.get(&step.ids[0]).map(|l| l.el);
 		let Some((block, slot)) = block else {
-			let first = (i == 0).then_some([head.el, head.shots.el, head.more.el]);
-			for el in line.into_iter().chain(first.into_iter().flatten()) {
-				if ui.parent(el).is_some() {
-					ui.detach(el);
-				}
-			}
-			// Its block virtualized away, so the line and more row close no more.
-			for el in line.into_iter().chain((i == 0).then_some(head.more.el)) {
-				motion.stay(ui, el);
+			// The engine released this keyed prefix with its block.
+			for el in line.into_iter().chain(item.head.then_some(head.more.el)) {
+				stay(ui, el);
 			}
 			continue;
 		};
 		let lined = line.is_some_and(|line| {
-			if show.line() {
-				motion.stay(ui, line);
+			if item.show.line() {
+				stay(ui, line);
 				return true;
 			}
 			let showed = ui.parent(line) == Some(slot) && shown(ui, line);
-			motion.closes(ui, key, line, showed, ms, zoom)
+			let closes = close_el(ui, line, showed, ms, zoom, leaves_when_closed(line, key, closed));
+			exiting |= closes;
+			closes
 		});
 		// The first step's: its head, the run's pictures, the steps it holds,
 		// then its line.
-		let shots = i == 0 && !head.shots.drawn.is_empty();
-		let more = i == 0 && {
+		let more = item.head && {
 			let el = head.more.el;
-			if head.more.shown_row {
-				motion.stay(ui, el);
+			if item.more {
+				stay(ui, el);
 				true
 			} else {
 				let showed = ui.parent(el) == Some(slot) && shown(ui, el);
-				motion.closes(ui, key, el, showed, ms, zoom)
+				let closes = close_el(ui, el, showed, ms, zoom, leaves_when_closed(el, key, closed));
+				exiting |= closes;
+				closes
 			}
 		};
 		let mut decos = [head.el; 4];
 		let mut n = 0;
-		if i == 0 {
+		if item.head {
 			n += 1;
 		}
-		if shots {
+		if item.gallery {
 			decos[n] = head.shots.el;
 			n += 1;
 		}
@@ -2396,206 +2534,152 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId, 
 			decos[n] = line;
 			n += 1;
 		}
-		if i == 0 && !shots && ui.parent(head.shots.el).is_some() {
-			ui.detach(head.shots.el);
-		}
-		if i == 0 && !more && ui.parent(head.more.el).is_some() {
-			ui.detach(head.more.el);
-		}
 		if moving {
 			let new = decos[..n]
 				.iter()
 				.copied()
 				.filter(|&d| ui.parent(d).is_none());
-			motion.arriving.extend(new);
+			arriving.extend(new);
 		}
-		if n != 0 {
-			seat(ui, slot, &decos[..n], block);
-		}
-		if let Some(line) = line.filter(|_| !lined)
-			&& ui.parent(line).is_some()
-		{
-			ui.detach(line);
-		}
-		// Taken out (its block virtualized away), it closes no more.
-		let more = (i == 0).then_some(head.more.el);
+		ui.set_projected_item_prefix(slot, block, &decos[..n]);
+		// No longer in the prefix, it closes no more.
+		let more = item.head.then_some(head.more.el);
 		for el in line.into_iter().chain(more) {
 			if ui.parent(el).is_none() {
-				motion.stay(ui, el);
+				stay(ui, el);
 			}
 		}
 	}
+	head.closing |= exiting;
 }
 
 /// The element step block `el` sits in, where its decorations go before it:
 /// `region`, or a reply in it whose closing thoughts open a run
 /// ([`Thoughts::closing`]); `None` while `el` isn't mounted there.
-fn slot<A: 'static>(ui: &Ui<A>, el: NodeId, region: NodeId) -> Option<NodeId> {
+fn slot(ui: &UiDocument, el: NodeId, region: NodeId) -> Option<NodeId> {
 	let parent = ui.parent(el)?;
 	(parent == region || ui.parent(parent) == Some(region)).then_some(parent)
 }
 
-/// Puts `decos`, in order, right before `block` in `slot`, moving them
-/// only when they aren't there already.
-fn seat<A: 'static>(ui: &mut Ui<A>, slot: NodeId, decos: &[NodeId], block: NodeId) {
-	let kids = ui.children(slot);
-	let Some(at) = kids.iter().position(|&c| c == block) else {
-		return;
-	};
-	if at
-		.checked_sub(decos.len())
-		.is_some_and(|from| kids[from..at] == *decos)
-	{
-		return;
+/// The runs whose closings the engine finished, by key, for the view's next
+/// tick to apply again ([`finish`]): shared with each closing's completion,
+/// which runs inside the engine with no access to the view's state.
+pub(crate) type Closed = Rc<RefCell<Vec<String>>>;
+
+/// The class the stylesheet draws a fold's closing with
+/// (`omp-transcript.css`): the element gives back its room (`--sf-room`, its
+/// laid-out height, and `--sf-give`, the bottom margin giving back the
+/// rest, both CSS px: [`room`]), fading and cut off from the bottom up
+/// ([`CUT`]), as what follows rises. The engine keeps it, inert, until that
+/// animation has played ([`ExitTransition::class`]).
+pub(crate) const CLOSING: &str = "sf-closing";
+
+/// Starts `el` closing ([`CLOSING`]): a block of a step that folds, or a
+/// line or the steps a head holds that go. `done` runs once the stylesheet
+/// has played it. True while it closes: it already did, or it `showed` and
+/// `ms` lets it close now; out of sight, under reduced motion or never shown
+/// it goes at once (false, and `done` runs only if the engine ran it).
+fn close_el(
+	ui: &mut UiDocument,
+	el: NodeId,
+	showed: bool,
+	ms: Option<f64>,
+	zoom: f32,
+	done: impl FnOnce(&mut stencil_ui::Document) + 'static,
+) -> bool {
+	if ui.is_exiting(el) {
+		return true;
 	}
-	for &d in decos {
-		ui.insert_before(slot, d, Some(block));
+	if ms.is_none() || !showed {
+		return false;
+	}
+	let (height, give) = room(ui, el, zoom);
+	ui.style(el)
+		.var("--sf-room", Length::Px(height))
+		.var("--sf-give", Length::Px(give));
+	ui.exit_then(el, ExitTransition::class(CLOSING), done);
+	ui.is_exiting(el)
+}
+
+/// `style` with closing `el`'s room ([`close_el`]) carried over: a props
+/// pass replacing a closing block's inline style keeps what the
+/// stylesheet's closing reads, so the closing neither restarts nor jumps.
+pub(crate) fn keep_room(ui: &UiDocument, el: NodeId, mut style: InlineStyle) -> InlineStyle {
+	let computed = &ui.node(el).style().computed;
+	for name in ["--sf-room", "--sf-give"] {
+		if let Some(value) = computed.var(name) {
+			style = style.with_var(name, value);
+		}
+	}
+	style
+}
+
+/// Ends `el`'s closing, if any: it shows as laid out again.
+fn stay(ui: &mut UiDocument, el: NodeId) {
+	if ui.cancel_exit(el) {
+		ui.style(el).clear_var("--sf-room").clear_var("--sf-give");
 	}
 }
 
-/// The work fold's motion across `main`'s runs
-/// ([`Transcript::fold_motion`](crate::view::Transcript::fold_motion)): what
-/// folds closes before it goes, and what takes its place grows in.
-#[derive(Default)]
-pub struct Motion {
-	/// The elements closing ([`shrink`]): blocks of steps that fold, and
-	/// lines and the steps a head holds ([`More`]) that go.
-	closing:      HashMap<NodeId, Closing>,
-	/// The runs the user's hand changed ([`flip`], [`toggle`]), or whose
-	/// [`apply`] began a closing, by key: their next [`place`] grows in
-	/// what it seats, and an [`apply`] by the user's hand the blocks it
-	/// unfolds.
-	moving:       HashSet<String>,
-	/// Steps opened while their blocks were stubs, keyed by run and first
-	/// step block, waiting for hydration before opening their disclosures.
-	pending_open: HashMap<String, HashSet<String>>,
-	/// Heads, lines and blocks seated or unfolded as a run moves, growing in
-	/// once laid out ([`settle`]).
-	arriving:     Vec<NodeId>,
-}
-
-/// An element closing: still drawn, its look kept, while it gives its room
-/// back.
-struct Closing {
-	/// The run it closes in, by key.
-	key:   String,
-	anim:  AnimId,
-	/// When it is over (document ms).
-	until: f64,
-	/// [`tick`] found it over: the next [`apply`] or [`place`] ends it.
-	over:  bool,
-}
-
-impl Motion {
-	/// Forgets opens queued by lines whose heads are being replaced.
-	pub(crate) fn clear_pending(&mut self) {
-		self.pending_open.clear();
-	}
-
-	/// Whether `el`, which goes, still shows while it closes: it closes and
-	/// is not over, or it `showed` and `ms` lets it close now ([`shrink`]).
-	/// A closing that is over ends here, and `el` goes at once.
-	fn closes<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		key: &str,
-		el: NodeId,
-		showed: bool,
-		ms: Option<f64>,
-		zoom: f32,
-	) -> bool {
-		if let Some(c) = self.closing.get(&el) {
-			if !c.over && c.until > ui.now {
-				return true;
-			}
-			self.stay(ui, el);
-			return false;
-		}
-		let Some(ms) = ms.filter(|_| showed) else {
-			return false;
-		};
-		let anim = shrink(ui, el, ms, zoom);
-		let until = ui.now + ms;
-		self
-			.closing
-			.insert(el, Closing { key: key.to_owned(), anim, until, over: false });
-		true
-	}
-
-	/// Ends `el`'s closing, if any: it shows as laid out again.
-	fn stay<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
-		if let Some(c) = self.closing.remove(&el)
-			&& ui.contains(el)
-		{
-			ui.anim_cancel(c.anim);
-			ui.remove_attr(el, "inert");
-		}
-	}
-
-	/// Ends the motion of the run at `key`, which is gone.
-	fn drop_run<A: 'static>(&mut self, ui: &mut Ui<A>, key: &str) {
-		self.moving.remove(key);
-		self.pending_open.remove(key);
-		for (el, c) in self.closing.extract_if(|_, c| c.key == key) {
-			if ui.contains(el) {
-				ui.anim_cancel(c.anim);
-				ui.remove_attr(el, "inert");
-			}
-		}
+/// The completion of step block `el` closing in the run at `key`: it folds
+/// at once, before a layout could show it whole again, and the run is
+/// applied again ([`finish`]).
+fn folds_when_closed(
+	el: NodeId,
+	key: &str,
+	closed: &Closed,
+) -> impl FnOnce(&mut stencil_ui::Document) + 'static {
+	let (key, closed) = (key.to_owned(), Rc::clone(closed));
+	move |doc| {
+		doc.add_class(el, "sf-folded");
+		closed.borrow_mut().push(key);
+		let now = doc.now;
+		doc.wake_at(now);
 	}
 }
 
-/// Ends the closings that are over: their blocks fold and their lines go
-/// ([`refold`]). Returns when the next is due (document ms).
-pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
-	let motion = &mut st.transcript.fold_motion;
-	if motion.closing.is_empty() {
-		return None;
-	}
-	let mut next: Option<f64> = None;
-	let mut over: Vec<String> = Vec::new();
-	// Gone with its block or its head: nothing is left to close.
-	motion.closing.retain(|&el, c| {
-		if !ui.contains(el) {
-			return false;
+/// The completion of `el`, a line or the steps a head holds, closing in the
+/// run at `key`: it leaves its block's prefix, and the run is applied again
+/// ([`finish`]).
+fn leaves_when_closed(
+	el: NodeId,
+	key: &str,
+	closed: &Closed,
+) -> impl FnOnce(&mut stencil_ui::Document) + 'static {
+	let (key, closed) = (key.to_owned(), Rc::clone(closed));
+	move |doc| {
+		if doc.parent(el).is_some() {
+			doc.detach(el);
 		}
-		if now < c.until {
-			next = Some(next.map_or(c.until, |n| n.min(c.until)));
-		} else if !c.over {
-			c.over = true;
-			if !over.contains(&c.key) {
-				over.push(c.key.clone());
-			}
+		closed.borrow_mut().push(key);
+		let now = doc.now;
+		doc.wake_at(now);
+	}
+}
+
+/// Applies again the runs whose closings the engine finished
+/// ([`Closed`]): their blocks fold in the item model, their lines leave,
+/// and the disclosures their steps' openings opened close ([`refold`]).
+/// The view's tick calls it, before its refits.
+pub fn finish(ui: &mut UiDocument, st: &mut State) {
+	let keys = std::mem::take(&mut *st.transcript.fold_closed.borrow_mut());
+	let mut done: HashSet<String> = HashSet::default();
+	for key in keys {
+		if st.transcript.folds.contains_key(&key) && done.insert(key.clone()) {
+			refold(ui, st, &key);
 		}
-		true
-	});
-	for key in &over {
-		refold(ui, st, key);
 	}
-	// What no run took up (its run gone, its step changed meanwhile) shows
-	// as laid out.
-	let motion = &mut st.transcript.fold_motion;
-	let left: Vec<NodeId> = motion
-		.closing
-		.iter()
-		.filter(|(_, c)| c.over)
-		.map(|(&el, _)| el)
-		.collect();
-	for el in left {
-		motion.stay(ui, el);
-	}
-	next
 }
 
 /// Grows in the heads and lines seated as a closing began, now laid out
 /// ([`grow`]). The view's fit calls it.
-pub fn settle<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
-	if st.transcript.fold_motion.arriving.is_empty() {
+pub fn settle(ui: &mut UiDocument, st: &mut State) {
+	if st.transcript.fold_arriving.is_empty() {
 		return;
 	}
 	let ms = motion_ms(ui, st);
 	let zoom = st.zoom;
-	for el in std::mem::take(&mut st.transcript.fold_motion.arriving) {
+	for el in std::mem::take(&mut st.transcript.fold_arriving) {
 		if let Some(ms) = ms
 			&& ui.contains(el)
 			&& ui.node(el).layout().has_box
@@ -2607,18 +2691,18 @@ pub fn settle<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
 
 /// How long the fold's motion runs (ms); `None` where it plays none: under
 /// reduced motion, or out of sight ([`State::out_of_sight`]).
-pub(crate) fn motion_ms<A: 'static>(ui: &Ui<A>, st: &State) -> Option<f64> {
+pub(crate) fn motion_ms(ui: &UiDocument, st: &State) -> Option<f64> {
 	(!ui.reduced_motion && !st.out_of_sight()).then_some(MOTION_MS)
 }
 
 /// Whether `el` showed in the last layout, no fold hiding it.
-fn shown<A: 'static>(ui: &Ui<A>, el: NodeId) -> bool {
+fn shown(ui: &UiDocument, el: NodeId) -> bool {
 	ui.contains(el) && ui.node(el).layout().has_box && !ui.has_class(el, "sf-folded")
 }
 
 /// `el`'s top margin, in its region's CSS px (layout px are `zoom` times
 /// those).
-fn top_margin<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> f32 {
+fn top_margin(ui: &UiDocument, el: NodeId, zoom: f32) -> f32 {
 	let width = ui
 		.parent(el)
 		.map_or(0.0, |p| ui.node(p).layout().width / zoom);
@@ -2629,7 +2713,7 @@ fn top_margin<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> f32 {
 /// px, [`top_margin`]): its `height` as laid out, and the bottom margin
 /// that, that height gone, gives back the rest (the gap before it, its top
 /// margin, paddings and borders).
-fn room<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> (f32, f32) {
+fn room(ui: &UiDocument, el: NodeId, zoom: f32) -> (f32, f32) {
 	let gap = ui
 		.parent(el)
 		.map_or(0.0, |p| ui.node(p).style().computed.px(Property::RowGap, 0.0));
@@ -2650,36 +2734,10 @@ fn room<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> (f32, f32) {
 /// cut.
 pub(crate) const CUT: &str = "inset(-40px -40px 0px -40px)";
 
-/// Starts `el` closing over `ms`: its height goes and its bottom margin
-/// gives back the rest of its [`room`], so what follows rises as it fades,
-/// cut off from the bottom up; inert meanwhile. Its box resizing, `main`'s
-/// virtual container measures it again each frame (a margin alone moves no
-/// box it would see).
-fn shrink<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) -> AnimId {
-	let (height, bottom) = room(ui, el, zoom);
-	ui.set_attr(el, "inert", true);
-	ui.animate(
-		el,
-		frames([
-			Frame::new()
-				.set(Property::Height, format!("{height}px"))
-				.set(Property::MinHeight, "0px")
-				.set(Property::ClipPath, CUT),
-			Frame::new()
-				.set(Property::Height, "0px")
-				.set(Property::MinHeight, "0px")
-				.set(Property::MarginBottom, format!("{bottom}px"))
-				.set(Property::ClipPath, CUT)
-				.set(Property::Opacity, "0"),
-		]),
-		timing(ms, OUT, Fill::Forwards),
-	)
-}
-
 /// Has `el`, seated as a closing began and now laid out, take its [`room`]
 /// over `ms`: it grows from nothing where it stands, fading in and revealed
 /// from the top, while what follows it moves down from where it showed.
-fn grow<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) {
+fn grow(ui: &mut UiDocument, el: NodeId, ms: f64, zoom: f32) {
 	let (height, bottom) = room(ui, el, zoom);
 	ui.animate(
 		el,
@@ -2701,12 +2759,32 @@ fn grow<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) {
 
 /// Eases `el`'s top margin from `from` (CSS px, as it showed) to what its
 /// marks give it now, over `ms`.
-fn ease_top<A: 'static>(ui: &mut Ui<A>, el: NodeId, from: f32, ms: f64) {
+fn ease_top(ui: &mut UiDocument, el: NodeId, from: f32, ms: f64) {
 	ui.animate(
 		el,
 		frames([Frame::new().set(Property::MarginTop, format!("{from}px")), Frame::new()]),
 		timing(ms, OUT, Fill::None),
 	);
+}
+
+/// Projects only the document suffix invalidated since the previous scan.
+/// Rail lengths are memoized inputs, not measurements: this produces the
+/// same model whether no window has mounted or every step has one.
+fn project_suffix(
+	doc: &Document,
+	main: &Node,
+	kept: usize,
+	resume: Resume,
+	archived: bool,
+	lens: &mut HashMap<String, Derived<usize>>,
+) -> (Vec<Run>, usize) {
+	let (mut suffix, waiting) = runs(doc, main, kept, resume, archived);
+	for step in suffix.iter_mut().flat_map(|run| &mut run.steps) {
+		if matches!(step.act, Act::Thoughts) {
+			step.bodies = bodies(doc, &step.ids, lens);
+		}
+	}
+	(suffix, waiting)
 }
 
 /// Scans `main`'s suffix and returns its runs and the first run waiting at
@@ -2930,8 +3008,8 @@ impl Step {
 		Self { ids: t.ids, live: t.live, ..Self::new(&at, t.took, Act::Thoughts) }
 	}
 
-	/// What the head counts it as ([`Head::plan`]): its bodies' rail steps,
-	/// at least one.
+	/// What the head counts it as ([`Projection::update`]): its bodies' rail
+	/// steps, at least one.
 	fn units(&self) -> usize {
 		self.bodies.iter().map(|b| b.steps).sum::<usize>().max(1)
 	}
@@ -3273,7 +3351,7 @@ fn one_line(s: &str) -> String {
 }
 
 /// Creates a `div.sf-deco` with `class`, a button for the keyboard.
-fn deco<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
+fn deco(ui: &mut UiDocument, class: &str) -> NodeId {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-deco");
 	ui.add_class(el, class);
@@ -3283,7 +3361,7 @@ fn deco<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
 }
 
 /// Creates a `tag` element with `class` under `parent`.
-fn el_in<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el_in(ui: &mut UiDocument, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	ui.add_class(el, class);
 	ui.append(parent, el);

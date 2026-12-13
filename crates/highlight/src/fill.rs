@@ -8,9 +8,9 @@
 use std::rc::Weak;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, Tag};
 
-use super::{Grammar, Job, Spans};
+use super::{Grammar, Job, Spans, Token};
 #[cfg(native)]
 use super::{job, syntax::generation, tracker};
 
@@ -25,7 +25,7 @@ impl Fill {
 	/// Highlights `lines` as one text, restoring cached colors immediately.
 	/// Each target already shows its plain text; removed targets are skipped.
 	/// Changing the grammar discards the cache.
-	pub fn set<A: HasUi>(&mut self, ui: &mut Ui<A>, grammar: Grammar, lines: Vec<(NodeId, String)>) {
+	pub fn set(&mut self, doc: &mut Document, grammar: Grammar, lines: Vec<(NodeId, String)>) {
 		let mut s = self.state.borrow_mut();
 		let same_grammar = s.grammar.as_ref() == Some(&grammar);
 		let changed = !same_grammar
@@ -59,11 +59,7 @@ impl Fill {
 			}
 			let same_target = s.targets.get(i) == Some(target);
 			if !same_target || !same_text || !same_grammar {
-				if !s.spans[i].is_empty() {
-					apply(ui, *target, text, &s.spans[i]);
-				} else if same_target && ui.contains(*target) {
-					ui.set_text(*target, text);
-				}
+				apply(doc, *target, text, &s.spans[i]);
 			}
 		}
 		s.targets.clear();
@@ -73,14 +69,14 @@ impl Fill {
 			s.grammar = Some(grammar.clone());
 		}
 		if s.job.is_none() && !s.finished && !s.lines.is_empty() {
-			start(ui, &self.state, &mut s, grammar);
+			start(doc, &self.state, &mut s, grammar);
 		}
 	}
 }
 
 /// Starts the job highlighting `s`'s lines with `grammar` (`state` is `s`'s
 /// cell), replacing any job running; their colors stay until new ones land.
-fn start<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>, s: &mut State, grammar: Grammar) {
+fn start(doc: &mut Document, state: &Rc<RefCell<State>>, s: &mut State, grammar: Grammar) {
 	#[cfg(native)]
 	{
 		s.generation = generation();
@@ -98,7 +94,7 @@ fn start<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>, s: &mut State, gr
 	s.finished = false;
 	s.next = 0;
 	s.epoch = s.epoch.wrapping_add(1);
-	schedule(ui, Rc::clone(state), s.epoch);
+	schedule(doc, Rc::clone(state), s.epoch);
 }
 
 #[cfg(native)]
@@ -118,7 +114,7 @@ thread_local! {
 /// after [`super::generation`] moved. Jobs a view runs directly ([`Job`])
 /// keep their spans until the view's next job.
 #[cfg(native)]
-pub fn refresh<A: HasUi>(ui: &mut Ui<A>) {
+pub fn refresh(doc: &mut Document) {
 	let _span = tracing::debug_span!("refresh_highlights").entered();
 	tracker::refresh();
 	let now = generation();
@@ -132,7 +128,7 @@ pub fn refresh<A: HasUi>(ui: &mut Ui<A>) {
 			continue;
 		}
 		if let Some(grammar) = s.grammar.clone() {
-			start(ui, &state, &mut s, grammar);
+			start(doc, &state, &mut s, grammar);
 		}
 	}
 }
@@ -143,11 +139,11 @@ pub fn refresh<A: HasUi>(ui: &mut Ui<A>) {
 ///
 /// # Example
 /// ```ignore
-/// let line = ui!(ui, pre => <code>{text.clone()}</code>).root;
-/// highlight::fill(ui, Grammar::Path(path), vec![(line, text)]);
+/// let line = ui!(retain doc, pre => <code>{text.clone()}</code>);
+/// highlight::fill(doc, Grammar::Path(path), vec![(line, text)]);
 /// ```
-pub fn fill<A: HasUi>(ui: &mut Ui<A>, grammar: Grammar, lines: Vec<(NodeId, String)>) {
-	Fill::default().set(ui, grammar, lines);
+pub fn fill(doc: &mut Document, grammar: Grammar, lines: Vec<(NodeId, String)>) {
+	Fill::default().set(doc, grammar, lines);
 }
 
 /// Waits for this thread's highlight jobs; whether owners still need to
@@ -200,17 +196,18 @@ struct State {
 }
 
 /// Polls only the generation this callback was scheduled for.
-fn schedule<A: HasUi>(ui: &mut Ui<A>, state: Rc<RefCell<State>>, epoch: u64) {
-	ui.after(0.0, move |app: &mut A| {
-		if step(app.ui(), &mut state.borrow_mut(), epoch) {
-			schedule(app.ui(), state, epoch);
+fn schedule(doc: &mut Document, state: Rc<RefCell<State>>, epoch: u64) {
+	let owner = doc.root();
+	doc.after_for(owner, 0.0, move |doc: &mut Document| {
+		if step(doc, &mut state.borrow_mut(), epoch) {
+			schedule(doc, state, epoch);
 		}
 	});
 }
 
 /// Applies new colors without repainting unchanged spans; drops finished
 /// jobs and jobs whose targets disappeared.
-fn step<A: HasUi>(ui: &mut Ui<A>, s: &mut State, epoch: u64) -> bool {
+fn step(doc: &mut Document, s: &mut State, epoch: u64) -> bool {
 	if s.epoch != epoch {
 		return false;
 	}
@@ -223,13 +220,13 @@ fn step<A: HasUi>(ui: &mut Ui<A>, s: &mut State, epoch: u64) -> bool {
 	job.sync();
 	while let Some(spans) = job.spans(0, s.next) {
 		if s.spans[s.next] != *spans {
-			apply(ui, s.targets[s.next], &s.lines[s.next], spans);
+			apply(doc, s.targets[s.next], &s.lines[s.next], spans);
 			s.spans[s.next].clone_from(spans);
 		}
 		s.next += 1;
 	}
 	s.finished = !pending || s.next == s.lines.len();
-	if s.finished || !s.targets[s.next..].iter().any(|&node| ui.contains(node)) {
+	if s.finished || !s.targets[s.next..].iter().any(|&node| doc.contains(node)) {
 		s.job = None;
 		return false;
 	}
@@ -238,27 +235,101 @@ fn step<A: HasUi>(ui: &mut Ui<A>, s: &mut State, epoch: u64) -> bool {
 
 /// Replaces a line with plain and token runs, including a return to plain
 /// text when a grammar or an earlier line changed its syntax context.
-fn apply<A: HasUi>(ui: &mut Ui<A>, node: NodeId, line: &str, spans: &Spans) {
-	if !ui.contains(node) {
+///
+/// The runs reconcile by position and token class: an unchanged run keeps its
+/// text node or `<span>`, a run whose text changed is patched in place, and
+/// one that appears, disappears or changes class is (re)mounted. The plain
+/// text a node was mounted with before its first reconciliation is dropped,
+/// so no child of the line outlives the runs.
+fn apply(doc: &mut Document, node: NodeId, line: &str, spans: &Spans) {
+	if !doc.contains(node) {
 		return;
 	}
-	if spans.is_empty() {
-		ui.set_text(node, line);
-		return;
+	let mut count = 0;
+	let rows = runs(line, spans).map(|run| {
+		let key = RunKey(count, run.token());
+		count += 1;
+		(node, key, run)
+	});
+	doc.reconcile_children(
+		node,
+		rows,
+		|doc, _, _, run| run.mount(doc),
+		|doc, child, _, run| run.patch(doc, child),
+	);
+	// Managed runs precede any unkeyed text the line was mounted with.
+	// Leave generated ::before and ::after content alone.
+	let end = doc.patch_cursor(node) + count;
+	while let Some(&child) = doc.children(node).get(end)
+		&& doc.node(child).pseudo.is_none()
+	{
+		doc.remove(child);
 	}
-	ui.clear_children(node);
+}
+
+/// The child runs of `line`, in order: the plain text between tokens and each
+/// token's run over its byte range.
+fn runs<'a>(line: &'a str, spans: &Spans) -> impl Iterator<Item = Run<'a>> {
+	let mut spans = spans.iter().peekable();
 	let mut at = 0;
-	for (token, range) in spans {
-		if range.start > at {
-			ui.append_text(node, &line[at..range.start]);
+	std::iter::from_fn(move || {
+		let start = spans.peek().map_or(line.len(), |(_, range)| range.start);
+		if at < start {
+			let plain = &line[at..start];
+			at = start;
+			return Some(Run::Plain(plain));
 		}
-		let span = ui.create(Tag::Span);
-		ui.add_class(span, token.class());
-		ui.append_text(span, &line[range.clone()]);
-		ui.append(node, span);
+		let (token, range) = spans.next()?;
 		at = range.end;
+		Some(Run::Token(*token, &line[range.clone()]))
+	})
+}
+
+/// A run's reconciliation key: its position and, for a token run, its class,
+/// so a run that changes kind or class remounts while its text is patched.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct RunKey(usize, Option<Token>);
+
+/// One child run of a highlighted line.
+#[derive(Clone, Copy)]
+enum Run<'a> {
+	/// Plain text, a bare text node.
+	Plain(&'a str),
+	/// A token's text, a `<span>` carrying the token's class.
+	Token(Token, &'a str),
+}
+
+impl<'a> Run<'a> {
+	/// The token this run paints, `None` for plain text.
+	fn token(self) -> Option<Token> {
+		match self {
+			Self::Plain(_) => None,
+			Self::Token(token, _) => Some(token),
+		}
 	}
-	if at < line.len() {
-		ui.append_text(node, &line[at..]);
+
+	/// The run's text.
+	fn text(self) -> &'a str {
+		match self {
+			Self::Plain(text) | Self::Token(_, text) => text,
+		}
+	}
+
+	/// Mounts the run: a text node, or a `<span>` with its class around one.
+	fn mount(self, doc: &mut Document) -> NodeId {
+		match self {
+			Self::Plain(text) => doc.create_text(text),
+			Self::Token(token, text) => {
+				let span = doc.create(Tag::Span);
+				doc.add_class(span, token.class());
+				doc.append_text(span, text);
+				span
+			},
+		}
+	}
+
+	/// Patches a mounted run's text in place; its class is part of its key.
+	fn patch(self, doc: &mut Document, child: NodeId) {
+		doc.set_text(child, self.text());
 	}
 }

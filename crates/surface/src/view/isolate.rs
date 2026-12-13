@@ -16,18 +16,27 @@ pub fn isolating() -> bool {
 }
 
 /// Runs `f` with the view state and the DOM once document time has
-/// advanced `ms` past now (a kind's deadline, [`Ui::after`]), unless the
-/// view failed meanwhile; a panic in it fails the view, as one in a
-/// handler does ([`Cx::on`]). The kind cancels the timer it gets back when
-/// the node goes ([`Ui::cancel_timer`]).
-pub fn after<A: HasUi>(
-	ui: &mut Ui<A>,
+/// advanced `ms` past now (a kind's deadline,
+/// [`stencil_ui::Document::after_for`]), unless the view failed meanwhile; a
+/// panic in it fails the view, as one in a handler does ([`Cx::on`]). Removing
+/// `owner` cancels the deadline.
+pub fn after(
+	doc: &mut stencil_ui::Document,
+	owner: NodeId,
 	rc: &Rc<RefCell<State>>,
 	ms: f64,
-	f: impl FnOnce(&mut State, &mut Ui<A>) + 'static,
+	f: impl FnOnce(&mut State, &mut stencil_ui::Document) + 'static,
 ) -> stencil_ui::TimerId {
+	doc.after_for(owner, ms, isolated_task(rc, f))
+}
+
+/// Keeps deferred view work inside the same fault boundary as event handlers.
+pub(crate) fn isolated_task(
+	rc: &Rc<RefCell<State>>,
+	f: impl FnOnce(&mut State, &mut stencil_ui::Document) + 'static,
+) -> impl FnOnce(&mut stencil_ui::Document) + 'static {
 	let rc = Rc::clone(rc);
-	ui.after(ms, move |app: &mut A| {
+	move |doc| {
 		let Ok(mut st) = rc.try_borrow_mut() else {
 			return;
 		};
@@ -35,13 +44,12 @@ pub fn after<A: HasUi>(
 			return;
 		}
 		// The view fails at its next entry point, which a frame runs.
-		if let Err(why) = catch(|| f(&mut st, app.ui())) {
+		if let Err(why) = catch(|| f(&mut st, doc)) {
 			st.fault = Fault::Pending(why);
-			let ui = app.ui();
-			let now = ui.now;
-			ui.wake_at(now);
+			let now = doc.now;
+			doc.wake_at(now);
 		}
-	})
+	}
 }
 
 /// Runs `f`, counted by [`isolating`]; `Err` with the panic's message.

@@ -13,19 +13,11 @@
    .ps-foot with one solid accent .ps-primary. Then the pane & tab sheet's own parts (phone_actions.rs)
    and the Undo toast over the key row or composer. */
 
-html.tn-phone {
-	/* one inset for everything inside it: the header's sides, section
-	   headings, rows' content, the search field and tiles share two edges */
-	--ps-card-in: 12px;
-	/* the foot's inset: its pill lands on the floating bar's island (38pt off
-	   the screen's sides and foot, clear of the home indicator), concentric
-	   with the screen like every foot bar */
-	--ps-foot-pad: max(12px, var(--ph-bar-inset));
-	--ps-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
+@layer defaults;
 
+@scope (html.tn-phone) {
 	.ps-scrim {
 		position: fixed;
-		z-index: 88;
 		inset: 0;
 		background: var(--modal-dim);
 		backdrop-filter: var(--modal-dim-filter);
@@ -35,8 +27,9 @@ html.tn-phone {
 		}
 	}
 	.ps-sheet {
+		container-type: inline-size;
+		container-name: phone-sheet;
 		position: fixed;
-		z-index: 89;
 		top: calc(var(--ph-top) + 6px);
 		left: 0;
 		right: 0;
@@ -618,7 +611,6 @@ html.tn-phone {
 			}
 		}
 	}
-}
 @keyframes psContentIn {
 	from {
 		opacity: 0;
@@ -634,7 +626,30 @@ html.tn-phone {
    insets her pill; the floating bar's island margin would inset it twice */
 html.tn-phone .ps-foot #carly.tn-carly .cy-pill {
 	margin: 0;
-	.cy-input {
+	.cy-editor .fld-area::part(input) {
 		text-overflow: ellipsis;
 	}
+}
+/* a task-manager block's quit sheet (view/procs `confirm_quit`): the
+   consequence over its Quit and Force Quit rows */
+html.tn-phone .pr-quit .pr-qmsg {
+	margin: 4px 28px 16px;
+	font: 400 var(--tp-text, 15px) / 21px var(--sans);
+	color: var(--t2);
+	text-align: center;
+	text-wrap: pretty;
+}
+@container phone-sheet (width < 360px) {
+	.ps-head {
+		padding: 0 8px 8px;
+		column-gap: 6px;
+	}
+	.ps-row {
+		gap: 10px;
+		padding: 0 18px 0 20px;
+	}
+	.ps-val {
+		max-width: 38%;
+	}
+}
 }

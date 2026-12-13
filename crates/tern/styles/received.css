@@ -2,7 +2,10 @@
    as a dialog where the phone shell doesn't show (an iPad): the chats as the
    kit's listbox rows, each led by its program's icon. The phone shell lists
    them as switcher rows in a phone sheet (phone.css .pw-row). */
-.rc-dialog {
+@layer defaults;
+
+@scope (.rc-dialog) {
+	:scope {
 	.rc-list {
 		max-height: min(360px, 50vh);
 		overflow: auto;
@@ -18,5 +21,6 @@
 	.rc-none {
 		margin: 4px 0;
 		color: var(--t3);
+	}
 	}
 }

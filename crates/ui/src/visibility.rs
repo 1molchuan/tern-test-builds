@@ -11,9 +11,9 @@
 //! generate no paint, hit-test or accessibility nodes, and focus navigation
 //! passes them by. `content-visibility: hidden` skips its contents always.
 //!
-//! [`check`] runs after every layout in [`Document::flush`] and after scroll
-//! offsets or the viewport moved: it brings relevance up to date and then
-//! the windows of engine virtual containers ([`crate::items`]); a change
+//! [`check`] runs after each layout during [`Document::update`] and after
+//! scroll offsets or the viewport moved: it brings relevance up to date and
+//! then the windows of engine virtual containers ([`crate::items`]); a change
 //! lays out again in the same flush. It looks only inside the boxes that
 //! moved, resized or scrolled since the last check ([`VisibilityState::moved`])
 //! and at the containers whose items changed, unless what changed reaches
@@ -137,6 +137,9 @@ pub struct VisibilityState {
 	/// Virtual containers whose items or window changed since the last
 	/// [`check`].
 	pub touched: Vec<NodeId>,
+	/// A host-bound virtual window changed and needs new rows. Unlike a
+	/// layout revision, this also moves on a scroll that resized nothing.
+	pub demand:  u64,
 	/// Whether relevance follows the clip viewport ([`Document::set_lazy`]).
 	pub lazy:    bool,
 	/// First measurements opted into frame pacing; not geometry work due in
@@ -194,6 +197,7 @@ impl Default for VisibilityState {
 			moved:     Vec::new(),
 			moves:     1,
 			touched:   Vec::new(),
+			demand:    0,
 			lazy:      true,
 			waiting:   VecDeque::new(),
 			probing:   Vec::new(),
@@ -1023,7 +1027,7 @@ impl Document {
 	/// The vertical part `[top, bottom]` of `node`'s border box its clip
 	/// viewport shows, in px from the border-box top (empty when scrolled or
 	/// clipped away, `None` without a box). Reads the layout as it stands
-	/// (call after [`Self::flush`]); ignores transforms. Painters that draw
+	/// (call after [`Self::update`]); ignores transforms. Painters that draw
 	/// only their visible rows read it.
 	pub fn visible_part(&self, node: NodeId) -> Option<[f32; 2]> {
 		let l = &self.nodes[node].layout;
@@ -1047,7 +1051,7 @@ impl Document {
 	/// `auto` while not relevant to the user): its descendants have no
 	/// boxes, though they show once it is relevant
 	/// ([`Self::focus`] or [`Self::scroll_into_view`] on one makes it so).
-	/// Reads the layout as it stands (call after [`Self::flush`]).
+	/// Reads the layout as it stands (call after [`Self::update`]).
 	pub fn skips_contents(&self, node: NodeId) -> bool {
 		skips(&self.nodes[node])
 	}
@@ -1268,7 +1272,7 @@ mod tests {
 		let body = d.body();
 		let port = el(&mut d, body, "port");
 		let list = el(&mut d, port, "");
-		d.sync_items(list, [(0, 0)], |_, _| 400.0);
+		d.sync_items(list, crate::ItemSelection::Mount, [(0, 0)], |_, _| 400.0);
 		let item = el(&mut d, list, "");
 		d.pace_item_measurements(item, true);
 		let first = el(&mut d, item, "row");

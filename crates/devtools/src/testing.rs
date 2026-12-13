@@ -6,7 +6,7 @@ use serde_json::{Value as Json, json};
 use stencil_math::Vec2;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui, gfx::Size,
+	Document, EventKind, InputEvent, Modifiers, NodeId, Pointer, PointerButton, gfx::Size,
 };
 use stencil_window::{Driver, Emulation, GpuMemory, Lent, Opening, Synced, Timeline};
 
@@ -15,18 +15,14 @@ use crate::{Front, Inspector, Request};
 /// An inspected app: a bare document with handlers of its own.
 pub struct App {
 	/// Its document.
-	pub ui:  Ui<Self>,
-	/// What tests' handlers logged.
-	pub log: Vec<String>,
+	pub ui: Document,
 }
 
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl stencil_window::Doc for App {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl stencil_window::Doc for App {}
 
 /// A [`Driver`] over an [`App`], recording what the agent asked of it.
 pub struct Fake {
@@ -59,10 +55,10 @@ pub struct Fake {
 
 impl Default for Fake {
 	fn default() -> Self {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.set_viewport(1024.0, 768.0, 1.0);
 		Self {
-			app:      App { ui, log: Vec::new() },
+			app:      App { ui },
 			viewport: (Size::new(1024.0, 768.0), 1.0),
 			media:    Emulation::default(),
 			clock:    None,
@@ -108,11 +104,11 @@ impl Driver for Fake {
 	}
 
 	fn input(&mut self, event: InputEvent) -> bool {
-		Ui::handle_input(&mut self.app, event)
+		self.app.ui.handle_input(event)
 	}
 
 	fn click(&mut self, node: NodeId) -> bool {
-		Ui::click(&mut self.app, node)
+		self.app.ui.click(node)
 	}
 
 	fn state(&mut self) -> Json {
@@ -232,7 +228,7 @@ impl Pair {
 			InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods },
 			InputEvent::PointerUp { x, y, button, pointer, mods },
 		] {
-			Ui::handle_input(&mut self.front, event);
+			self.front.ui.handle_input(event);
 		}
 		self.settle();
 	}
@@ -242,8 +238,11 @@ impl Pair {
 	pub fn menus(&mut self) -> Vec<Vec2> {
 		let ui = &mut self.front.ui;
 		let mut menus = ui.query_all("body > .pop").unwrap_or_default();
-		menus.retain(|&m| !stencil_kit::motion::leaving(ui, m));
-		menus.into_iter().map(|m| ui.rect(m).origin()).collect()
+		menus.retain(|&m| !ui.is_exiting(m));
+		menus
+			.into_iter()
+			.map(|m| ui.rect(m).raw().origin())
+			.collect()
 	}
 
 	/// One round trip: the inspected document updates a frame later, the
@@ -256,7 +255,7 @@ impl Pair {
 		self.target.update(self.now);
 		self.front.refresh();
 		// The window's frame mounts the panels' virtual rows (`run_callbacks`).
-		stencil_ui::settle_items(&mut self.front);
+		self.front.ui.settle_items();
 		self.front.ui.update(self.now);
 	}
 }

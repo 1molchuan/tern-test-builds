@@ -36,7 +36,7 @@ use std::sync::{
 	atomic::{AtomicBool, Ordering},
 };
 
-use stencil_code::find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget};
+use stencil_code::find::{FindAction, FindBar, FindDirection, FindSkin};
 use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_surface::find::{self as surface_find, Query};
@@ -44,15 +44,16 @@ use stencil_term::Marker;
 use stencil_termview::{Align, Target};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId,
+	Document, Event, EventKind, InlineStyle, Key, NodeId,
 	css::{Calc, Length, Property as P, TransformFn},
 	gfx, ui,
 };
 
 #[cfg(native)]
-use super::woken::Source;
+use super::services::Capability;
 use super::{
 	Tern, phone,
+	reactive::{self, Change, Phase, Reaction},
 	surface::NodeHit,
 	touch::{self, Haptic},
 };
@@ -96,7 +97,7 @@ struct SearchCache {
 	screen_version: u64,
 }
 
-/// Completed off-thread scrollback search handed back via [`Source::Find`].
+/// Completed off-thread scrollback search handed back via [`Capability::Find`].
 #[cfg(native)]
 struct SearchDone {
 	generation:     u64,
@@ -109,12 +110,8 @@ struct SearchDone {
 /// The mounted find bar and its state.
 #[derive(Default)]
 pub struct Find {
-	/// `.tn-find`; `[hidden]` while closed.
-	root:       NodeId,
-	/// The query field.
-	input:      NodeId,
-	/// The live match count.
-	count:      NodeId,
+	/// Owns the query, its clear control and the live match count.
+	bar:        Option<FindBar>,
 	/// The pane searched, while open.
 	pane:       Option<u64>,
 	/// The query searched, when not empty.
@@ -144,33 +141,53 @@ pub struct Find {
 	pending_rx: Option<flume::Receiver<SearchDone>>,
 }
 
-#[derive(Clone, Copy)]
-struct Scrollback;
-
-impl FindTarget<Tern> for Scrollback {
-	type Id = ();
-
-	fn changed(self, app: &mut Tern, (): ()) {
-		apply(app);
-	}
-
-	fn toggle(self, _: &mut Tern, (): (), _: FindOption) {}
-
-	fn step(self, app: &mut Tern, (): (), direction: FindDirection) {
-		step(app, direction == FindDirection::Next);
-	}
-
-	fn close(self, app: &mut Tern, (): ()) {
-		close(app);
+impl Find {
+	fn bar(&self) -> &FindBar {
+		self.bar.as_ref().expect("mounted find bar")
 	}
 }
+
+const TERM_FIND: stencil_ui::Sheet = stencil_ui::sheet!(
+	"term-find.css",
+	"../../styles/term-find.css",
+	tokens = "styles/sheets.tokens"
+);
+const OVERLAY_LAYOUT: stencil_ui::Sheet = stencil_ui::sheet!(
+	"term-overlay-layout.css",
+	"../../styles/term-overlay-layout.css",
+	tokens = "styles/sheets.tokens"
+);
+
+impl Reaction for Find {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+	const SCREENS: bool = true;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-find", &TERM_FIND));
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let root = app.find.bar().nodes().root;
+	stencil_kit::add_sheets(&mut app.ui, &[OVERLAY_LAYOUT]);
+	reactive::install::<Find>(&mut app.ui, root, ());
+	#[cfg(native)]
+	app.subscribe_tracked(root, &[Capability::Find], super::services::find_results);
+}
+
+#[cfg(native)]
+#[derive(Clone, Copy)]
+struct AsyncSearchAction(u64);
 
 /// Mounts the hidden bar into the stage (its panes' coordinates, whatever
 /// the layout keeps above them).
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
-	let bar = FindBar::mount(ui, stage, (), Scrollback, FindSkin::EDITOR);
+	let bar = FindBar::mount(ui, stage, FindSkin::EDITOR, false);
 	let nodes = bar.nodes();
 	ui.add_class(nodes.root, "tn-find");
 	ui.add_class(nodes.root, "on");
@@ -185,23 +202,54 @@ pub fn mount(app: &mut Tern) {
 	}
 	// The phone's own controls (shown by `term-find.css` only there): ↑
 	// steps up the scrollback to older matches, ↓ down to newer ones.
-	ui!(ui, nodes.row =>
+	ui!(retain ui, nodes.row =>
 		<span class="tn-find-ph">
 			<button class="tn-find-step tp-press tp-btn" aria-label={tr!("stage.find.previous_match")}
-				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-up/></button>
+				 on:click={FindAction::Step(FindDirection::Next)}><i:chev-up/></button>
 			<button class="tn-find-step down tp-press tp-btn" aria-label={tr!("stage.find.next_match")}
-				on:click={|app: &mut Tern, _| step(app, false)}><i:chev-up/></button>
+				 on:click={FindAction::Step(FindDirection::Previous)}><i:chev-up/></button>
 			<button class="tn-find-done tp-press tp-btn"
-				on:click={|app: &mut Tern, _| close(app)}>{tr!("stage.find.done")}</button>
+				 on:click={FindAction::Close}>{tr!("stage.find.done")}</button>
 		</span>
 	);
 	ui.on(nodes.root, EventKind::KeyDown, bar_keydown);
-	ui.on(nodes.root, EventKind::PointerEnter, |app: &mut Tern, _| app.find.hovered = true);
-	ui.on(nodes.root, EventKind::PointerLeave, |app: &mut Tern, _| {
-		app.find.hovered = false;
-		follow(app);
+	// Tab and ⇧Tab cycle the bar's field and buttons, never into a grid.
+	ui.set_focus_boundary(nodes.root, true);
+	ui.on(nodes.root, EventKind::PointerEnter, |doc, _| {
+		crate::view::defer(doc, |app| app.find.hovered = true);
 	});
-	app.find = Find { root: nodes.root, input: nodes.query, count: nodes.count, ..Find::default() };
+	ui.on(nodes.root, EventKind::PointerLeave, |doc, _| {
+		crate::view::defer(doc, |app| {
+			app.find.hovered = false;
+			follow(app);
+		});
+	});
+	ui.on_action::<FindAction>(nodes.root, |doc, act| match act {
+		FindAction::Changed => {
+			crate::view::defer(doc, apply);
+			true
+		},
+		FindAction::Step(direction) => {
+			let back = *direction == FindDirection::Next;
+			crate::view::defer(doc, move |app| step(app, back));
+			true
+		},
+		FindAction::Close => {
+			crate::view::defer(doc, close);
+			true
+		},
+		FindAction::Toggle(_)
+		| FindAction::Replace(_)
+		| FindAction::SubmitGoto
+		| FindAction::OpenReplace => false,
+	});
+	#[cfg(native)]
+	ui.on_action::<AsyncSearchAction>(nodes.root, |doc, act| {
+		let generation = act.0;
+		crate::view::defer(doc, move |app| start_async_search(app, generation));
+		true
+	});
+	app.find.bar = Some(bar);
 }
 
 /// Opens the bar on the focused pane (moves it there when open on
@@ -216,8 +264,16 @@ pub fn open(app: &mut Tern) {
 		unmark(app, old);
 	}
 	app.find.pane = Some(id);
-	let (root, input) = (app.find.root, app.find.input);
+	let nodes = app.find.bar().nodes();
+	let (root, input) = (nodes.root, nodes.query);
 	app.ui.remove_attr(root, "hidden");
+	app.ui.show_top_layer(
+		root,
+		stencil_ui::top_layer::LayerTier::StageOverlay,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	app.ui
+		.on_layer_dismiss(root, |doc| crate::view::defer(doc, close));
 	let on_phone = phone::on(app);
 	docked(app, on_phone);
 	sync(app);
@@ -233,11 +289,12 @@ pub fn close(app: &mut Tern) {
 	};
 	unmark(app, id);
 	docked(app, false);
-	let root = app.find.root;
+	let root = app.find.bar().nodes().root;
 	let inside = app
 		.ui
 		.focused()
 		.is_some_and(|f| app.ui.inclusive_ancestors(f).any(|n| n == root));
+	app.ui.hide_top_layer(root);
 	app.ui.set_attr(root, "hidden", true);
 	if inside {
 		// Focus never stays on the hidden bar: back to the pane searched.
@@ -260,27 +317,24 @@ pub const fn is_open(app: &Tern) -> bool {
 
 /// Whether the bar (its query field or a button) has keyboard focus.
 pub fn has_focus(app: &Tern) -> bool {
-	let root = app.find.root;
 	is_open(app)
-		&& app
-			.ui
-			.focused()
-			.is_some_and(|f| app.ui.inclusive_ancestors(f).any(|n| n == root))
+		&& app.ui.focused().is_some_and(|f| {
+			let root = app.find.bar().nodes().root;
+			app.ui.inclusive_ancestors(f).any(|n| n == root)
+		})
 }
 
 /// The query, match count, current match (1-based) and how far the bar
 /// moved out of its way (automation state).
 pub fn state(app: &Tern) -> Option<(String, usize, Option<usize>, f32)> {
 	let f = &app.find;
-	f.pane.map(|_| {
-		(app.ui.input_value(f.input).to_owned(), f.hits.len(), f.current.map(|i| i + 1), f.nudge)
-	})
+	f.pane
+		.map(|_| (f.bar().query(&app.ui).to_owned(), f.hits.len(), f.current.map(|i| i + 1), f.nudge))
 }
 
 /// Types `query` into the open bar (automation).
 pub fn set_query(app: &mut Tern, query: &str) {
-	let input = app.find.input;
-	app.ui.set_input_value(input, query);
+	app.find.bar().set_query(&mut app.ui, query);
 	apply_sync(app);
 }
 
@@ -304,7 +358,7 @@ pub fn sync(app: &mut Tern) {
 				.map(|(_, r)| r)
 		})
 	});
-	let root = app.find.root;
+	let root = app.find.bar().nodes().root;
 	let Some(r) = rect else {
 		app.find.pane = None;
 		unmark(app, id);
@@ -325,7 +379,8 @@ pub fn sync(app: &mut Tern) {
 /// nudge (window px, written over the bar's zoom: `super::zoom`). The
 /// phone's docked bar has its place in `term-find.css`.
 fn place(app: &mut Tern) {
-	let Find { root, nudge, place: Vec2 { x: right, y: top }, .. } = app.find;
+	let root = app.find.bar().nodes().root;
+	let Find { nudge, place: Vec2 { x: right, y: top }, .. } = app.find;
 	if phone::on(app) {
 		app.ui.set_style(root, "");
 		return;
@@ -357,11 +412,15 @@ pub fn follow(app: &mut Tern) {
 		&& let Some(Hit::Node(n)) = &current
 	{
 		let Tern { ui, session, stage, find, .. } = &mut *app;
-		if let (Some(term), Some((grid, views))) =
-			(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.surfaces_mut(id))
-			&& let Some((top, h)) = views.hit_offset(n.key)
+		if let Some((top, h)) = stage.surfaces(id).and_then(|views| views.hit_offset(n.key))
+			&& let (Some(term), Some(handle)) =
+				(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_handle(id))
 		{
-			grid.reveal(ui, term, Target::Block { key: n.key, top, h }, Align::Third);
+			handle.with_term(ui, Some(term), |grid, ui, term| {
+				if let Some(term) = term {
+					grid.reveal(ui, term, Target::Block { key: n.key, top, h }, Align::Third);
+				}
+			});
 			find.pending = false;
 		}
 	}
@@ -371,17 +430,20 @@ pub fn follow(app: &mut Tern) {
 	let Tern { ui, stage, find, .. } = app;
 	let hit: Option<gfx::Rect> = match current {
 		Some(Hit::Node(n)) => stage
-			.surfaces_mut(id)
-			.and_then(|(_, views)| views.hit_rect(ui, n.key)),
-		_ => stage.grid(id).and_then(|g| g.hit_rect(ui)),
+			.surfaces(id)
+			.and_then(|views| views.hit_rect(ui, n.key)),
+		_ => stage
+			.grid_handle(id)
+			.and_then(|h| h.with_grid(ui, |g, ui| g.hit_rect(ui)))
+			.flatten(),
 	};
-	let bar = ui.rect(find.root);
+	let bar = ui.rect(find.bar().nodes().root).raw();
 	// The bar where it sits without the nudge.
 	let top = bar.y - find.nudge;
 	// Where the stage ends: a match too tall to step past (a whole block
 	// running to the foot) keeps the bar home instead of sending it out of
 	// the window.
-	let bounds = ui.rect(stage.root());
+	let bounds = ui.rect(stage.root()).raw();
 	let foot = bounds.y + bounds.h;
 	let wanted = hit.map_or_default(|h| {
 		let across = h.x < bar.x + bar.w && h.x + h.w > bar.x;
@@ -395,7 +457,8 @@ pub fn follow(app: &mut Tern) {
 	});
 	if (wanted - app.find.nudge).abs() >= 0.5 {
 		app.find.nudge = wanted;
-		app.ui.toggle_class(app.find.root, "dodged", wanted > 0.0);
+		app.ui
+			.toggle_class(app.find.bar().nodes().root, "dodged", wanted > 0.0);
 		place(app);
 	}
 }
@@ -419,12 +482,14 @@ fn unmark(app: &mut Tern, id: u64) {
 	app.find.current = None;
 	app.find.pending = false;
 	app.find.nudge = 0.0;
-	app.ui.remove_class(app.find.root, "dodged");
+	app.ui.remove_class(app.find.bar().nodes().root, "dodged");
 	let Tern { ui, session, stage, .. } = app;
 	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
 		term.screen_mut().set_marker(None);
-		if let Some((grid, views)) = stage.surfaces_mut(id) {
-			grid.set_hit(ui, term, None);
+		if let Some(handle) = stage.grid_handle(id) {
+			handle.with_grid(ui, |grid, ui| grid.set_hit(ui, term, None));
+		}
+		if let Some(views) = stage.surfaces_only_mut(id) {
 			views.set_hit(ui, None);
 		}
 	}
@@ -435,7 +500,7 @@ fn unmark(app: &mut Tern, id: u64) {
 fn search(app: &mut Tern, id: u64) -> bool {
 	let _span = tracing::trace_span!("pane_find", id).entered();
 	cancel_search(app);
-	let text = app.ui.input_value(app.find.input).to_owned();
+	let text = app.find.bar().query(&app.ui).to_owned();
 	let marker = (!text.is_empty())
 		.then(|| Marker::itext(&text, 1).ok())
 		.flatten();
@@ -479,7 +544,7 @@ fn apply_sync(app: &mut Tern) {
 	};
 	search(app, id);
 	// Matching nothing now (the bar not yet saying so) warns.
-	let root = app.find.root;
+	let root = app.find.bar().nodes().root;
 	if app.find.query.is_some() && app.find.hits.is_empty() && !app.ui.has_class(root, "none") {
 		touch::haptic(app, Haptic::Warning);
 	}
@@ -498,7 +563,7 @@ fn apply(app: &mut Tern) {
 	let _ = id;
 	#[cfg(native)]
 	{
-		let text = app.ui.input_value(app.find.input).to_owned();
+		let text = app.find.bar().query(&app.ui).to_owned();
 		let history_len = app
 			.session
 			.pane(id)
@@ -513,8 +578,9 @@ fn apply(app: &mut Tern) {
 				term.screen_mut().set_marker(marker);
 			}
 			let generation = app.find.generation;
-			app.ui.after(SEARCH_DEBOUNCE_MS, move |app: &mut Tern| {
-				start_async_search(app, generation);
+			let root = app.find.bar().nodes().root;
+			app.ui.debounce(root, SEARCH_DEBOUNCE_MS, move |doc| {
+				doc.emit(root, AsyncSearchAction(generation));
 			});
 			return;
 		}
@@ -532,7 +598,7 @@ fn start_async_search(app: &mut Tern, generation: u64) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
-	let text = app.ui.input_value(app.find.input).to_owned();
+	let text = app.find.bar().query(&app.ui).to_owned();
 	if text.is_empty() {
 		apply_sync(app);
 		return;
@@ -552,11 +618,7 @@ fn start_async_search(app: &mut Tern, generation: u64) {
 	app.find.cancel = Arc::clone(&cancel);
 	let (tx, rx) = flume::bounded(1);
 	app.find.pending_rx = Some(rx);
-	let wake = app
-		.wakes
-		.woken
-		.as_ref()
-		.map_or_else(|| app.session.waker_for(Source::Find), |woken| woken.tagged(Source::Find));
+	let wake = app.service_wake(Capability::Find);
 	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
 		if let Some(hits) = snap.find_hits(&marker, &cancel) {
 			let _ = tx.send(SearchDone { generation, pane: id, screen_version, query: text, hits });
@@ -565,7 +627,8 @@ fn start_async_search(app: &mut Tern, generation: u64) {
 	});
 }
 
-/// Applies completed background scrollback search results ([`Source::Find`]).
+/// Applies completed background scrollback search results
+/// ([`Capability::Find`]).
 #[cfg_attr(
 	wasm,
 	expect(clippy::missing_const_for_fn, reason = "native takes the worker's results")
@@ -617,7 +680,7 @@ pub fn poll(app: &mut Tern) -> bool {
 			query:          done.query,
 			screen_version: done.screen_version,
 		});
-		let root = app.find.root;
+		let root = app.find.bar().nodes().root;
 		if app.find.query.is_some() && app.find.hits.is_empty() && !app.ui.has_class(root, "none") {
 			touch::haptic(app, Haptic::Warning);
 		}
@@ -634,7 +697,7 @@ pub fn step(app: &mut Tern, back: bool) {
 		return;
 	};
 	let was = app.find.current.and_then(|i| app.find.hits.get(i).cloned());
-	let text = app.ui.input_value(app.find.input);
+	let text = app.find.bar().query(&app.ui);
 	let screen_version = app
 		.session
 		.pane(id)
@@ -678,7 +741,7 @@ pub fn step(app: &mut Tern, back: bool) {
 
 /// Shows the count, scrolls the current match into view and emphasises it.
 fn show(app: &mut Tern, id: u64) {
-	let query_empty = app.ui.input_value(app.find.input).is_empty();
+	let query_empty = app.find.bar().query(&app.ui).is_empty();
 	let (n, current) = (app.find.hits.len(), app.find.current);
 	let (at_text, of_text) = match (query_empty, n, current) {
 		(true, ..) => (String::new(), String::new()),
@@ -686,26 +749,33 @@ fn show(app: &mut Tern, id: u64) {
 		(false, n, Some(i)) => ((i + 1).to_string(), tr!("stage.find.of_total", count = n)),
 		(false, n, None) => (String::new(), tr!("stage.find.matches", count = n)),
 	};
-	let root = app.find.root;
-	app.ui
-		.set_text(app.find.count, &format!("{at_text}{of_text}"));
+	let root = app.find.bar().nodes().root;
+	app.find
+		.bar
+		.as_mut()
+		.expect("mounted find bar")
+		.set_count(&mut app.ui, &format!("{at_text}{of_text}"));
 	app.ui.toggle_class(root, "none", !query_empty && n == 0);
 	let hit = current.and_then(|i| app.find.hits.get(i).cloned());
 	let Tern { ui, session, stage, find, .. } = app;
-	let (Some(term), Some((grid, views))) =
-		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.surfaces_mut(id))
-	else {
+	let (Some(term), Some(handle), Some(views)) = (
+		session.pane_mut(id).and_then(|p| p.term.as_mut()),
+		stage.grid_handle(id),
+		stage.surfaces_only_mut(id),
+	) else {
 		return;
 	};
 	find.pending = false;
 	match hit {
 		Some(Hit::Cells(row, col, cols)) => {
 			views.set_hit(ui, None);
-			grid.set_hit(ui, term, Some((row, col, cols)));
-			grid.reveal(ui, term, Target::Row(row), Align::Third);
+			handle.with_grid(ui, |grid, ui| {
+				grid.set_hit(ui, term, Some((row, col, cols)));
+				grid.reveal(ui, term, Target::Row(row), Align::Third);
+			});
 		},
 		Some(Hit::Node(n)) => {
-			grid.set_hit(ui, term, None);
+			handle.with_grid(ui, |grid, ui| grid.set_hit(ui, term, None));
 			let hit = surface_find::Hit {
 				id:         n.id.clone(),
 				occurrence: n
@@ -722,13 +792,13 @@ fn show(app: &mut Tern, id: u64) {
 					Some((top, h)) => Target::Block { key: n.key, top, h },
 					None => Target::Row(n.row),
 				};
-				grid.reveal(ui, term, target, Align::Third);
+				handle.with_grid(ui, |grid, ui| grid.reveal(ui, term, target, Align::Third));
 			}
 			find.pending = true;
 		},
 		None => {
 			views.set_hit(ui, None);
-			grid.set_hit(ui, term, None);
+			handle.with_grid(ui, |grid, ui| grid.set_hit(ui, term, None));
 		},
 	}
 	follow(app);
@@ -736,15 +806,11 @@ fn show(app: &mut Tern, id: u64) {
 
 /// The whole bar's keys: Tab / ⇧Tab cycle its field and buttons (never into
 /// a grid), Esc closes from any of them.
-fn bar_keydown(app: &mut Tern, ev: &mut Event) {
-	let root = app.find.root;
-	if stencil_kit::focus::trap(&mut app.ui, root, ev) {
-		return;
-	}
+fn bar_keydown(doc: &mut Document, ev: &mut Event) {
 	if ev.key == Some(Key::Escape) {
-		close(app);
 		ev.prevent();
 		ev.stop();
+		crate::view::defer(doc, close);
 	}
 }
 
@@ -755,7 +821,7 @@ mod tests {
 
 	/// The query, selected (anchor, caret) in the bar's field.
 	fn selection(app: &Tern) -> (usize, usize) {
-		let input = app.ui.node(app.find.input).input();
+		let input = app.ui.node(app.find.bar().nodes().query).input();
 		(input.anchor(), input.caret())
 	}
 
@@ -772,19 +838,18 @@ mod tests {
 		assert_eq!(selection(&app), (6, 6));
 		open(&mut app);
 		assert!(is_open(&app));
-		assert_eq!(app.ui.input_value(app.find.input), "needle");
+		assert_eq!(app.ui.input_value(app.find.bar().nodes().query), "needle");
 		assert_eq!(selection(&app), (0, 6));
 		close(&mut app);
 		open(&mut app);
 		assert_eq!(selection(&app), (0, 6));
 	}
 
-	/// Renders, lays out and fits a frame.
+	/// Run the window's layout rounds: a lens measures its match after the
+	/// layout effects for its newly mounted rows have run.
 	fn frame(app: &mut Tern) {
 		app.render();
-		app.ui.update(0.0);
-		stencil_window::Doc::fit(app, 0.0);
-		app.ui.update(0.0);
+		stencil_window::update(app, 0.0);
 	}
 
 	/// A far end that takes nothing.

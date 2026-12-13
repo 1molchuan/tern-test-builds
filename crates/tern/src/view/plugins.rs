@@ -13,7 +13,6 @@
 
 use stencil_kit::ToastLevel;
 use stencil_plugins::{catalog::Status, effect::Effect};
-use stencil_termview::TermHost;
 use stencil_ui::Modifiers;
 
 use super::Tern;
@@ -52,16 +51,20 @@ pub fn sync_css(app: &mut Tern) {
 		.iter()
 		.filter(|h| h.id != LOCAL || !RUNTIME_OWNS_LOCAL)
 	{
-		let styled = host
-			.plugins
-			.catalog
-			.plugins
-			.iter()
-			.filter(|e| e.status == Status::Ready && !e.css.is_empty());
+		let styled = host.plugins.catalog.plugins.iter().filter(|e| {
+			e.status == Status::Ready
+				&& (!e.css.is_empty() || e.ui.iter().any(|b| !b.styles.is_empty()))
+		});
 		for entry in styled {
 			let name = format!("plugin:{}:{}:styles", host.id, entry.id);
+			// The package's sheets, then each UI entry's, confined to its
+			// mounts (`[data-ui=<name>]`) and covered by its identity.
+			let mut sheet = entry.css.clone();
+			for bundle in &entry.ui {
+				sheet.push_str(&bundle.styles);
+			}
 			// Their files are on their host: only `data:` URLs load.
-			let css = crate::plugins::css::resolve_urls(&entry.css, &entry.id, None);
+			let css = crate::plugins::css::resolve_urls(&sheet, &entry.id, None);
 			let errors = app.ui.replace_sheet(&name, &css);
 			if !errors.is_empty() {
 				tracing::warn!(sheet = name, errors = ?errors, "plugin style sheet has errors");
@@ -93,12 +96,29 @@ pub fn effects(app: &mut Tern) {
 				stencil_kit::toast_level(&mut app.ui, level, &text, sub.as_deref().unwrap_or_default());
 			},
 			Effect::Copy(text) => app.ui.copy(text),
+			// A browser's plugin UI changed one of this window's own
+			// settings (approved, under a gesture there): only the keys a
+			// lease may change, through the settings' own validation.
+			Effect::Setting { key, value } => {
+				if !stencil_plugins::replica::cap::SETTINGS.contains(&key.as_str()) {
+					tracing::warn!(key, "plugin setting refused");
+					continue;
+				}
+				let Ok(value) = serde_json::from_str::<serde_json::Value>(&value) else {
+					continue;
+				};
+				let mut changes = serde_json::Map::new();
+				changes.insert(key, value);
+				if let Err(error) = crate::plugins::ops::settings::set_many(app, &changes) {
+					tracing::warn!(%error, "plugin setting not applied");
+				}
+			},
 			Effect::Open(target) => {
 				let from = pane
 					.filter(|&id| app.session.pane(id).is_some())
 					.or_else(|| app.session.focus_id())
 					.unwrap_or_default();
-				app.open_url(from, &target, Modifiers::default());
+				super::open_url(app, from, &target, Modifiers::default());
 			},
 		}
 	}

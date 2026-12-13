@@ -39,8 +39,9 @@ use stencil_term::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui,
+	Document as UiDocument, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag,
 	css::{Length, Property},
+	ui,
 };
 
 use crate::{
@@ -99,20 +100,20 @@ struct Row {
 }
 
 /// Listens on `main` for the long presses the menu answers (once, at mount).
-pub fn listen<A: HasUi>(ui: &mut Ui<A>, rc: &std::rc::Rc<std::cell::RefCell<State>>, main: NodeId) {
+pub fn listen(ui: &mut UiDocument, rc: &std::rc::Rc<std::cell::RefCell<State>>, main: NodeId) {
 	let rc = std::rc::Rc::clone(rc);
-	ui.on(main, EventKind::PointerDown, move |app: &mut A, ev| {
+	ui.on_event(main, EventKind::PointerDown, move |ui, ev| {
 		let Ok(mut st) = rc.try_borrow_mut() else {
 			return;
 		};
-		press(&mut st, app.ui(), ev);
+		press(&mut st, ui, ev);
 	});
 }
 
 /// A secondary press in `main` (a finger's long press) on the phone: takes it
 /// for the menu, to open on the next sync, when it landed in a node that may
 /// have one ([`holds`]); anywhere else it goes on to the host's menu.
-fn press<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
+fn press(st: &mut State, ui: &UiDocument, ev: &mut Event) {
 	if !st.host.phone || ev.button != PointerButton::Secondary || st.chrome.hold.is_some() {
 		return;
 	}
@@ -136,7 +137,7 @@ fn press<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
 
 /// Opens the menu a [`press`] asked for, now that the document is at hand.
 /// Returns whether the DOM changed.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub fn sync(cx: &mut Cx<'_>) -> bool {
 	let Some(press) = cx.st.chrome.press.take() else {
 		return false;
 	};
@@ -233,7 +234,7 @@ fn holds(st: &State, ids: &[String]) -> bool {
 	!ids.is_empty()
 }
 
-fn menu<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, press: &Press) -> Option<Menu> {
+fn menu(cx: &Cx<'_>, doc: &Document, press: &Press) -> Option<Menu> {
 	for id in &press.ids {
 		let Some(node) = doc.get(id) else {
 			continue;
@@ -311,7 +312,7 @@ struct CodeAt {
 /// The code block (`div.code > div.code-head + pre`) that `el` is in,
 /// inside markdown element `md`: a fence at the text's top level or in a
 /// list item alike.
-fn code_at<A: 'static>(ui: &Ui<A>, el: NodeId, md: NodeId) -> Option<CodeAt> {
+fn code_at(ui: &UiDocument, el: NodeId, md: NodeId) -> Option<CodeAt> {
 	let card = ui
 		.inclusive_ancestors(el)
 		.take_while(|&n| n != md)
@@ -362,7 +363,7 @@ fn row(icon: Icon, label: &str, value: Option<String>, choice: Choice) -> Row {
 /// element `el` draws (the children of its `div.md` chunks, a list item
 /// each), so they read as drawn and the held one is found ([`held_block`]);
 /// while it draws nothing, its paragraphs with markdown's marks dropped.
-fn md_blocks<A: 'static>(ui: &Ui<A>, el: Option<NodeId>, node: &Node, out: &mut Vec<Block>) {
+fn md_blocks(ui: &UiDocument, el: Option<NodeId>, node: &Node, out: &mut Vec<Block>) {
 	let chunks: Vec<NodeId> = el.map_or_default(|el| {
 		ui.children(el)
 			.iter()
@@ -427,7 +428,7 @@ fn md_blocks<A: 'static>(ui: &Ui<A>, el: Option<NodeId>, node: &Node, out: &mut 
 
 /// The rows of table `el` (`tr` anywhere under it), their cells two spaces
 /// apart.
-fn table_rows<A: 'static>(ui: &Ui<A>, el: NodeId, out: &mut Vec<String>) {
+fn table_rows(ui: &UiDocument, el: NodeId, out: &mut Vec<String>) {
 	for &n in ui.children(el) {
 		if ui.node(n).tag() == Some(Tag::Tr) {
 			let cells: Vec<String> = ui
@@ -444,7 +445,7 @@ fn table_rows<A: 'static>(ui: &Ui<A>, el: NodeId, out: &mut Vec<String>) {
 
 /// The block of a markdown text that `el` is in, as [`md_blocks`] copies
 /// it: the `div.md` child holding it, or the list item.
-fn held_block<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<NodeId> {
+fn held_block(ui: &UiDocument, el: NodeId) -> Option<NodeId> {
 	// The two elements under the one visited, innermost last.
 	let mut below = [None, None];
 	for n in ui.inclusive_ancestors(el) {
@@ -464,7 +465,7 @@ fn held_block<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<NodeId> {
 
 /// A prompt's or reply's menu. Its preview is the turn's markdown text, its
 /// thoughts left out.
-fn turn<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node, user: bool) -> Menu {
+fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 	let (n, of) = turn_number(doc, node);
 	// The turn's own list for a long press, else (an omp before it) its
 	// hover toolbar's icons.
@@ -558,7 +559,7 @@ fn turn_number(doc: &Document, node: &Node) -> (usize, usize) {
 }
 
 /// A tool card's menu.
-fn tool<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node) -> Menu {
+fn tool(cx: &Cx<'_>, doc: &Document, node: &Node) -> Menu {
 	let p = Props(node.props());
 	let command = p.str("command").map(str::to_owned).or_else(|| {
 		(p.str("targetKind") == Some("command"))
@@ -663,8 +664,8 @@ fn walk<'d>(doc: &'d Document, node: &'d Node, f: &mut impl FnMut(&'d Node) -> b
 /// place: its top where `held` shows, the copy of the block the finger was on
 /// (`src`, [`held_block`]) where that block was, the rest of a long text a
 /// scroll away.
-fn open<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn open(
+	cx: &mut Cx<'_>,
 	held: NodeId,
 	src: Option<NodeId>,
 	lift: &Lift,
@@ -674,18 +675,14 @@ fn open<A: HasUi>(
 ) {
 	let layer = cx.st.regions[2];
 	let ui = &mut *cx.ui;
-	let at = ui.rect(held);
-	let pane = ui.rect(layer);
+	let at = ui.rect_now(held).raw();
+	let pane = ui.rect_now(layer).raw();
 	let root = el(ui, layer, Tag::Div, "sf-hold");
 	ui.set_attr(root, "role", "dialog".to_owned());
 	ui.set_attr(root, "aria-label", tr!("hold.actions"));
 	let scrim = el(ui, root, Tag::Div, "sf-hold-scrim");
 	let card = el(ui, root, Tag::Div, "sf-hold-card");
-	if let Some(head) = head {
-		let h = el(ui, card, Tag::Div, "sf-hold-head");
-		ui.append_text(h, head);
-	}
-	let preview = el(ui, card, Tag::Div, "sf-hold-lift");
+	let (preview, menu) = card_content(ui, card, head, None);
 	if let Some(class) = lift.class {
 		ui.add_class(preview, class);
 	}
@@ -700,8 +697,6 @@ fn open<A: HasUi>(
 			copy = Some(e);
 		}
 	}
-	let menu = el(ui, card, Tag::Div, "sf-hold-menu");
-	ui.set_attr(menu, "role", "menu".to_owned());
 	let n = rows.len();
 	let mut choices = Vec::with_capacity(n);
 	for (i, r) in rows.into_iter().enumerate() {
@@ -717,12 +712,12 @@ fn open<A: HasUi>(
 		}
 		choices.push(r.choice);
 		let rc = cx.rc.clone();
-		ui.on(b, EventKind::Click, move |app: &mut A, ev| {
+		ui.on_event(b, EventKind::Click, move |ui, ev| {
 			let Ok(mut st) = rc.try_borrow_mut() else {
 				return;
 			};
 			ev.stop();
-			choose(&mut st, app.ui(), i);
+			choose(&mut st, ui, i);
 		});
 	}
 	if let Some(foot) = foot.filter(|f| !f.is_empty()) {
@@ -734,50 +729,56 @@ fn open<A: HasUi>(
 	// thing shows, kept on the pane.
 	let zoom = cx.st.zoom.max(0.01);
 	let margin = MARGIN * zoom;
-	let place = |top: f32| {
+	let place = move |top: f32| {
 		InlineStyle::new()
 			.with(Property::Top, Length::Px(top / zoom))
 			.with(Property::MaxHeight, Length::Px((pane.h - 2.0 * margin) / zoom))
 	};
 	ui.set_style(card, place(margin));
-	ui.flush();
-	let tall = ui.box_size(card).h;
-	let lift_y = ui.offset_in(preview, card).y;
-	let top = (at.y.max(pane.y) - pane.y - lift_y)
-		.min(pane.h - margin - tall)
-		.max(margin);
-	ui.set_style(card, place(top));
-	if let (Some(src), Some(copy)) = (src, copy) {
-		// Where the block was, moved up as far as it takes to show whole.
-		let shown = ui.client_size(preview).h;
-		let want = (ui.rect_now(src).y - (pane.y + top + lift_y))
-			.min(shown - ui.box_size(copy).h)
-			.max(0.0);
-		let room = ui.scroll_size(preview).h - shown;
-		let y = (ui.offset_in(copy, preview).y - want).clamp(0.0, room.max(0.0));
-		ui.set_scroll(preview, 0.0, y);
-	}
+	// The original row can leave the virtual window before layout. Keep
+	// where it was pressed, and let replacing the preview cancel placement.
+	let block = src
+		.zip(copy)
+		.map(|(src, copy)| (ui.rect_now(src).raw().y, copy));
+	ui.after_layout(preview, move |ui| {
+		let tall = ui.box_size(card).h;
+		let lift_y = ui.offset_in(preview, card).y;
+		let top = (at.y.max(pane.y) - pane.y - lift_y)
+			.min(pane.h - margin - tall)
+			.max(margin);
+		ui.set_style(card, place(top));
+		if let Some((source_y, copy)) = block {
+			// Where the block was, moved up as far as it takes to show whole.
+			let shown = ui.client_size(preview).h;
+			let want = (source_y - (pane.y + top + lift_y))
+				.min(shown - ui.box_size(copy).h)
+				.max(0.0);
+			let room = ui.scroll_size(preview).h - shown;
+			let y = (ui.offset_in(copy, preview).y - want).clamp(0.0, room.max(0.0));
+			ui.set_scroll(preview, 0.0, y);
+		}
+	});
 	// A hold in the menu is no hold on what lies under it.
-	ui.on(root, EventKind::PointerDown, |_: &mut A, ev| {
+	ui.on_event(root, EventKind::PointerDown, |_, ev| {
 		if ev.button == PointerButton::Secondary {
 			ev.prevent();
 			ev.stop();
 		}
 	});
 	let rc = cx.rc.clone();
-	ui.on(scrim, EventKind::Click, move |app: &mut A, ev| {
+	ui.on_event(scrim, EventKind::Click, move |ui, ev| {
 		let Ok(mut st) = rc.try_borrow_mut() else {
 			return;
 		};
 		ev.stop();
-		close(&mut st, app.ui());
+		close(&mut st, ui);
 	});
 	cx.st.chrome.hold =
 		Some(Hold { root, choices, card, text: lift.text(), rc: std::rc::Rc::downgrade(cx.rc) });
 	cx.st.out.push(Output::Haptic(Haptic::Medium));
 }
 
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut UiDocument, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	ui.append(parent, e);
@@ -785,7 +786,7 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 }
 
 /// Row `i` chosen.
-fn choose<A: HasUi>(st: &mut State, ui: &mut Ui<A>, i: usize) {
+fn choose(st: &mut State, ui: &mut UiDocument, i: usize) {
 	let Some(choice) = st
 		.chrome
 		.hold
@@ -839,19 +840,39 @@ fn choose<A: HasUi>(st: &mut State, ui: &mut Ui<A>, i: usize) {
 	close(st, ui);
 }
 
+/// Keep the lifted card and its position while switching its contents.
+fn card_content(
+	ui: &mut UiDocument,
+	card: NodeId,
+	head: Option<&str>,
+	text: Option<&str>,
+) -> (NodeId, NodeId) {
+	let (mut preview, mut menu) = (NodeId::default(), NodeId::default());
+	ui!(patch ui, card =>
+		<div class="sf-hold-card">
+			if let Some(text) = text {
+				<div class="sf-hold-text">{text}</div>
+			} else {
+				if let Some(head) = head { <div class="sf-hold-head">{head}</div> }
+				<div ref={&mut preview} class="sf-hold-lift"/>
+				<div ref={&mut menu} class="sf-hold-menu" role="menu"/>
+			}
+		</div>
+	);
+	(preview, menu)
+}
+
 /// Select text…: the menu gives way to the held text, selectable.
-fn select<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn select(st: &mut State, ui: &mut UiDocument) {
 	let Some(hold) = &st.chrome.hold else {
 		return;
 	};
-	ui.clear_children(hold.card);
-	let t = el(ui, hold.card, Tag::Div, "sf-hold-text");
-	ui.append_text(t, hold.text.trim());
+	card_content(ui, hold.card, None, Some(hold.text.trim()));
 	st.dirty = true;
 }
 
 /// Closes the menu with its exit fade.
-pub fn close<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+pub fn close(st: &mut State, ui: &mut UiDocument) -> bool {
 	let Some(hold) = st.chrome.hold.take() else {
 		return false;
 	};

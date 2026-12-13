@@ -42,7 +42,7 @@ impl GridLook {
 
 impl Painted for GridLook {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let origin = cx.content;
+		let origin = cx.content.raw();
 		for (index, cell) in self.cells.iter().enumerate() {
 			let index = i32::try_from(index).unwrap_or(i32::MAX);
 			let (x, y) = (index % self.columns.max(1), index / self.columns.max(1));

@@ -21,7 +21,8 @@ use stencil_code::{
 };
 use stencil_hash::HashMap;
 use stencil_kit::{
-	Completion as CompletionView, ListboxReveal, ListboxRow, MenuItem, ToastLevel, toast_level,
+	Completion as CompletionView, ListboxAction, ListboxReveal, ListboxRow, MenuItem, ToastLevel,
+	toast_level,
 };
 use stencil_lsp::{
 	ServerStatus,
@@ -36,13 +37,18 @@ use stencil_lsp::{
 	uri::uri_to_path,
 };
 use stencil_textbuf::{EditKind, fuzzy, segment::identifier_at};
-use stencil_ui::{Key, KeyPress, Modifiers, NodeId, css::Property as P, gfx, ui};
+use stencil_ui::{
+	Document, Key, KeyPress, Modifiers, NodeId, RetainedComponent, Tag, css::Property as P, gfx, ui,
+};
 
 use super::*;
 use crate::{
 	files::wire::{LspDiagnostic, LspInlay},
 	view::commands::Command,
 };
+
+const LSP: Sheet = sheet!("lsp.css", "../../../styles/lsp.css", tokens = "styles/sheets.tokens");
+const POPUP_SHEET: Option<(&str, &Sheet)> = Some(("tn-lsp", &LSP));
 
 /// Maximum completion candidates rendered in the autocomplete list.
 const MAX_COMPLETIONS: usize = 40;
@@ -136,10 +142,8 @@ impl CompletionSite {
 						!doc.read_only() && doc.version == self.version
 					})
 			})
-			&& app
-				.stage
-				.file(self.block)
-				.and_then(|v| v.code())
+			&& views::code_handle(app, self.block)
+				.and_then(|c| c.view(&app.ui))
 				.is_some_and(|v| {
 					v.focused(&app.ui)
 						&& v.selections().len() == 1
@@ -161,36 +165,12 @@ struct CompletionPopup {
 	resolving: Option<(u64, usize)>,
 	accepting: bool,
 	items:     Vec<CompletionCandidate>,
-	view:      CompletionView<Tern>,
+	view:      CompletionView,
 }
 
 struct CompletionCandidate {
 	item:     CompletionItem,
 	resolved: bool,
-}
-
-/// Open references or code-actions list popup.
-enum ListKind {
-	References { host: HostId, items: Vec<Location>, beside: bool },
-	CodeActions { host: HostId, items: Vec<CodeActionOrCommand> },
-}
-
-struct ListPopup {
-	block:    u64,
-	kind:     ListKind,
-	selected: usize,
-	root:     NodeId,
-	body:     NodeId,
-}
-
-/// Open inline rename box.
-struct RenamePopup {
-	block: u64,
-	doc:   u64,
-	host:  HostId,
-	byte:  usize,
-	root:  NodeId,
-	input: NodeId,
 }
 
 /// All window-side LSP state stored in [`Files`].
@@ -210,21 +190,12 @@ pub(super) struct LspState {
 	servers:          HashMap<u64, RunningServer>,
 	/// Cached LSP diagnostics per open document id.
 	diagnostics:      HashMap<u64, Vec<LspDiagnostic>>,
-	/// Last `(doc_version, visible_start, visible_end)` queried for inlay hints
-	/// per block.
-	inlay_synced:     HashMap<u64, (u64, usize, usize)>,
 	/// Newest autocomplete query (may be waiting for the hub to catch up).
 	completion_query: Option<CompletionQuery>,
 	/// Active autocomplete popup.
 	completion:       Option<CompletionPopup>,
 	/// Pointer dwell, outstanding request and interactive documentation card.
 	hover:            hover::State,
-	/// Active signature help bar `(block, root)`.
-	signature:        Option<(u64, NodeId)>,
-	/// Active references / code-actions list popup.
-	list:             Option<ListPopup>,
-	/// Active inline rename input box.
-	rename:           Option<RenamePopup>,
 }
 
 /// Sends changed preferences to file hosts before binding their documents.
@@ -249,7 +220,7 @@ pub(super) fn sync_config(app: &mut Tern) {
 			return;
 		}
 		if inlays_off {
-			clear_inlays(app);
+			clear_annotations(app, false);
 		}
 		if hover_off || inlays_off {
 			hover::close(app);
@@ -320,31 +291,23 @@ fn clear_all(app: &mut Tern) {
 	app.files.lsp.landing = None;
 	app.files.lsp.servers.clear();
 	app.files.lsp.diagnostics.clear();
-	app.files.lsp.inlay_synced.clear();
-	let blocks: Vec<(u64, u64)> = app.files.blocks.iter().map(|s| (s.id, s.doc)).collect();
-	for (block_id, doc_id) in blocks {
-		let text = app.files.doc(doc_id).and_then(|d| d.text.clone());
-		if let (Some(text), Some(view)) =
-			(text, app.stage.file_mut(block_id).and_then(|v| v.code_mut()))
-		{
-			let doc = text.borrow();
-			view.set_diagnostics(&mut app.ui, &doc, Vec::new());
-			view.set_inlay_hints(&mut app.ui, &doc, Vec::new());
-		}
-	}
+	clear_annotations(app, true);
 }
 
-/// Clears inlay hints from all open code views when the inlay-hints toggle is
-/// turned off.
-fn clear_inlays(app: &mut Tern) {
-	app.files.lsp.inlay_synced.clear();
-	let blocks: Vec<(u64, u64)> = app.files.blocks.iter().map(|s| (s.id, s.doc)).collect();
-	for (block_id, doc_id) in blocks {
-		let text = app.files.doc(doc_id).and_then(|d| d.text.clone());
-		if let (Some(text), Some(view)) =
-			(text, app.stage.file_mut(block_id).and_then(|v| v.code_mut()))
-		{
-			view.set_inlay_hints(&mut app.ui, &text.borrow(), Vec::new());
+fn clear_annotations(app: &mut Tern, diagnostics: bool) {
+	for block in &app.files.blocks {
+		let Some(code) = views::code_handle(app, block.id) else {
+			continue;
+		};
+		let _ = app.ui.take_state::<InlayRange>(code.root());
+		if let Some(text) = app.files.doc(block.doc).and_then(|d| d.text.as_ref()) {
+			code.with_view(&mut app.ui, |ui, view| {
+				let doc = text.borrow();
+				if diagnostics {
+					view.set_diagnostics(ui, &doc, Vec::new());
+				}
+				view.set_inlay_hints(ui, &doc, Vec::new());
+			});
 		}
 	}
 }
@@ -486,20 +449,23 @@ pub(super) fn on_diagnostics(app: &mut Tern, doc_id: u64, diagnostics: Vec<LspDi
 	} else {
 		app.files.lsp.diagnostics.insert(doc_id, diagnostics);
 	}
-	let blocks: Vec<u64> = app
-		.files
-		.blocks
-		.iter()
-		.filter(|s| s.doc == doc_id)
-		.map(|s| s.id)
-		.collect();
-	let text = app.files.doc(doc_id).and_then(|d| d.text.clone());
-	if let Some(text) = text {
+	if let Some(text) = app.files.doc(doc_id).and_then(|d| d.text.as_ref()) {
 		let borrowed = text.borrow();
-		for block_id in blocks {
-			if let Some(view) = app.stage.file_mut(block_id).and_then(|v| v.code_mut()) {
-				view.set_diagnostics(&mut app.ui, &borrowed, code_diags.clone());
+		let mut views = app
+			.files
+			.blocks
+			.iter()
+			.filter(|s| s.doc == doc_id)
+			.filter_map(|s| app.stage.registered::<FileHandle>(s.id))
+			.filter_map(|h| h.view(&app.ui).and_then(FileView::code));
+		if let Some(first) = views.next() {
+			let rest: Vec<_> = views.collect();
+			for code in rest {
+				code.with_view(&mut app.ui, |ui, view| {
+					view.set_diagnostics(ui, &borrowed, code_diags.clone());
+				});
 			}
+			first.with_view(&mut app.ui, |ui, view| view.set_diagnostics(ui, &borrowed, code_diags));
 		}
 	}
 	true
@@ -528,7 +494,9 @@ pub(super) fn on_status(
 	});
 	if ready && app.session.settings.lsp.inlay_hints {
 		for block in app.files.blocks.iter().filter(|b| b.doc == doc) {
-			app.files.lsp.inlay_synced.remove(&block.id);
+			if let Some(code) = views::code_handle(app, block.id) {
+				let _ = app.ui.take_state::<InlayRange>(code.root());
+			}
 		}
 		request_visible_inlays(app);
 	}
@@ -550,6 +518,7 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 		match pending {
 			Pending::Completion => {
 				app.files.lsp.completion_query = None;
+				publish_requests(app);
 			},
 			Pending::Hover => {
 				hover::close(app);
@@ -578,7 +547,9 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 	}
 	match pending {
 		Pending::Completion => {
-			if let Some(query) = app.files.lsp.completion_query.take()
+			let query = app.files.lsp.completion_query.take();
+			publish_requests(app);
+			if let Some(query) = query
 				&& query.site.current(app)
 				&& let Ok(list) = serde_json::from_str::<CompletionList>(&payload_json)
 			{
@@ -591,7 +562,7 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 				cmp.resolving = None;
 				if let Ok(item) = serde_json::from_str::<CompletionItem>(&payload_json) {
 					if let Some(detail) = &item.detail
-						&& let Some(node) = cmp.view.row(index).and_then(|r| r.detail)
+						&& let Some(node) = cmp.view.row(&app.ui, index).and_then(|r| r.detail)
 					{
 						app.ui.set_text(node, detail);
 					}
@@ -696,9 +667,10 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 				&& text.borrow().version == version
 				&& let Ok(edits) = serde_json::from_str::<Vec<TextEdit>>(&payload_json)
 				&& !edits.is_empty()
+				&& let Some(code) = views::code_handle(app, block)
 			{
 				let changes = text_edits_to_changeset(&text.borrow().text, &edits);
-				stencil_code::apply_changes(app, block, 0, changes, EditKind::Replace);
+				code.apply_changes(&mut app.ui, changes, EditKind::Replace);
 				return true;
 			}
 		},
@@ -724,15 +696,15 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 			}
 			if let Ok(items) = serde_json::from_str::<Vec<LspInlay>>(&payload_json) {
 				let text = app.files.doc(doc).and_then(|d| d.text.clone());
-				if let (Some(text), Some(view)) =
-					(text, app.stage.file_mut(block).and_then(|v| v.code_mut()))
-				{
+				if let (Some(text), Some(code)) = (text, views::code_handle(app, block)) {
 					let borrowed = text.borrow();
 					if borrowed.version != version {
 						return false;
 					}
 					let hints = items.into_iter().map(code_inlay).collect();
-					view.set_inlay_hints(&mut app.ui, &borrowed, hints);
+					code.with_view(&mut app.ui, |ui, view| {
+						view.set_inlay_hints(ui, &borrowed, hints);
+					});
 					return true;
 				}
 			}
@@ -756,9 +728,8 @@ pub(super) fn on_response(app: &mut Tern, ticket: u64, ok: bool, payload_json: S
 pub(in crate::view) fn supports(app: &Tern, block: u64, cmd: Command) -> bool {
 	let settings = &app.session.settings.lsp;
 	if !settings.enabled
-		|| !app
-			.stage
-			.file(block)
+		|| !views::file_handle(app, block)
+			.and_then(|h| h.view(&app.ui))
 			.is_some_and(|view| view.mode().is_code())
 	{
 		return false;
@@ -792,7 +763,7 @@ pub(super) fn append_symbol_actions(
 	block: u64,
 	x: f32,
 	y: f32,
-	items: &mut Vec<MenuItem<Tern>>,
+	items: &mut Vec<MenuItem>,
 ) {
 	let Some(id) = app.files.doc_of_block(block).map(|d| d.id) else {
 		return;
@@ -800,10 +771,20 @@ pub(super) fn append_symbol_actions(
 	if app.files.lsp.capabilities(id).is_none() {
 		return;
 	}
-	let Some((at, symbol, version)) = app.code(block, 0).and_then(|code| {
-		let byte = code.view.offset_at(code.ui, &code.doc, x, y)?;
-		Some((byte, identifier_at(&code.doc.text, byte).is_some(), code.doc.version))
-	}) else {
+	let Some(text) = app.files.doc(id).and_then(|d| d.text.as_ref()) else {
+		return;
+	};
+	let Some(code) = views::code_handle(app, block) else {
+		return;
+	};
+	let Some((at, symbol, version)) = code
+		.with_view(&mut app.ui, |ui, view| {
+			let doc = text.borrow();
+			let byte = view.offset_at(ui, &doc, x, y)?;
+			Some((byte, identifier_at(&doc.text, byte).is_some(), doc.version))
+		})
+		.flatten()
+	else {
 		return;
 	};
 	let start = items.len();
@@ -827,24 +808,37 @@ pub(super) fn append_symbol_actions(
 		} else {
 			crate::view::menus::item(cmd)
 		};
-		items.push(row.on_click(move |app: &mut Tern| {
-			if !current_source(app, block, id) {
-				return;
-			}
-			let Some(code) = app.code(block, 0) else {
-				return;
-			};
-			if code.doc.version != version {
-				return;
-			}
-			code.view.set_caret(code.ui, &code.doc, at);
-			drop(code);
-			CodeHost::selection_changed(app, block);
-			if beside {
-				request_goto(app, "definition", true);
-			} else {
-				run_command(app, cmd);
-			}
+		items.push(row.on_click(move |doc| {
+			crate::view::defer(doc, move |app| {
+				if !current_source(app, block, id) {
+					return;
+				}
+				let Some(text) = app.files.doc(id).and_then(|d| d.text.clone()) else {
+					return;
+				};
+				let Some(code) = views::code_handle(app, block) else {
+					return;
+				};
+				let matched = code
+					.with_view(&mut app.ui, |ui, view| {
+						let text = text.borrow();
+						if text.version != version {
+							return false;
+						}
+						view.set_caret(ui, &text, at);
+						true
+					})
+					.unwrap_or(false);
+				if !matched {
+					return;
+				}
+				super::code_host::selection_changed(app, block);
+				if beside {
+					request_goto(app, "definition", true);
+				} else {
+					run_command(app, cmd);
+				}
+			});
 		}));
 	}
 	if items.len() != start {
@@ -868,9 +862,9 @@ pub(super) fn run_command(app: &mut Tern, cmd: Command) {
 		Command::LspHover => hover::at_caret(app),
 		Command::LspTriggerCompletion => {
 			if let Some(id) = focused(app)
-				&& let Some(view) = app.stage.file_mut(id).and_then(|v| v.code_mut())
+				&& let Some(code) = views::code_handle(app, id)
 			{
-				view.focus(&mut app.ui);
+				code.focus(&mut app.ui);
 				trigger_completion(app, id, CompletionTriggerKind::Invoked, None);
 			}
 		},
@@ -935,8 +929,11 @@ fn step_diagnostic(app: &mut Tern, backward: bool) {
 	let Some(text) = text else {
 		return;
 	};
-	if let Some(view) = app.stage.file_mut(id).and_then(|v| v.code_mut()) {
-		if !view.step_diagnostic(&mut app.ui, &text.borrow(), backward) {
+	if let Some(code) = views::code_handle(app, id) {
+		if !code
+			.with_view(&mut app.ui, |ui, view| view.step_diagnostic(ui, &text.borrow(), backward))
+			.unwrap_or(true)
+		{
 			toast_level(&mut app.ui, ToastLevel::Info, "Diagnostics", "No diagnostics in this file");
 		}
 	}
@@ -945,7 +942,9 @@ fn step_diagnostic(app: &mut Tern, backward: bool) {
 fn focused_code_context(app: &Tern) -> Option<(u64, u64, HostId, usize)> {
 	let block = focused(app)?;
 	let doc = app.files.doc_of_block(block)?;
-	let head = app.stage.file(block)?.code()?.primary_head();
+	let head = views::code_handle(app, block)?
+		.view(&app.ui)?
+		.primary_head();
 	Some((block, doc.id, doc.file.host, head))
 }
 
@@ -970,7 +969,7 @@ fn missing_target(
 		stat(app, &file, move |app, result| {
 			if current_source(app, block, doc) {
 				if result.is_ok_and(|entry| entry.kind == wire::EntryKind::File) {
-					CodeHost::open(app, block, &target, mods);
+					super::code_host::open(app, block, &target, mods);
 				} else {
 					toast_level(&mut app.ui, ToastLevel::Info, "Language Server", reason);
 				}
@@ -1172,11 +1171,17 @@ fn code_inlay(hint: LspInlay) -> CodeInlay {
 	}
 }
 
-/// Requests inlay hints for every visible code block whose version or visible
-/// range changed since the last query.
+/// A query covers one code renderer's viewport, not every document or
+/// replacement renderer that ever occupied its pane.
+#[derive(PartialEq, Eq)]
+struct InlayRange {
+	version: u64,
+	bytes:   std::ops::Range<usize>,
+}
+
 fn request_visible_inlays(app: &mut Tern) {
-	let blocks: Vec<(u64, u64)> = app.files.blocks.iter().map(|s| (s.id, s.doc)).collect();
-	for (block_id, doc_id) in blocks {
+	for block in &app.files.blocks {
+		let (block_id, doc_id) = (block.id, block.doc);
 		let Some(doc) = app.files.doc(doc_id) else {
 			continue;
 		};
@@ -1186,15 +1191,6 @@ fn request_visible_inlays(app: &mut Tern) {
 		let Some(text) = &doc.text else {
 			continue;
 		};
-		let Some(view) = app.stage.file(block_id).and_then(|v| v.code()) else {
-			continue;
-		};
-		let borrowed = text.borrow();
-		let vis = view.visible_byte_range(&borrowed);
-		let key = (borrowed.version, vis.start, vis.end);
-		if app.files.lsp.inlay_synced.get(&block_id) == Some(&key) {
-			continue;
-		}
 		if !app
 			.files
 			.lsp
@@ -1203,9 +1199,20 @@ fn request_visible_inlays(app: &mut Tern) {
 		{
 			continue;
 		}
+		let Some(code) = views::code_handle(app, block_id) else {
+			continue;
+		};
+		let Some(view) = code.view(&app.ui) else {
+			continue;
+		};
+		let borrowed = text.borrow();
 		let version = borrowed.version;
+		let key = InlayRange { version, bytes: view.visible_byte_range(&borrowed) };
 		drop(borrowed);
-		let params = json!({ "startByte": vis.start, "endByte": vis.end }).to_string();
+		if app.ui.state::<InlayRange>(code.root()) == Some(&key) {
+			continue;
+		}
+		let params = json!({ "startByte": key.bytes.start, "endByte": key.bytes.end }).to_string();
 		if let Some(ticket) = app.files.client.lsp_request(doc_id, "inlayHint", params) {
 			// A slow reply for a previous viewport must not erase the hints
 			// already shown for the current one, even at the same version.
@@ -1215,7 +1222,7 @@ fn request_visible_inlays(app: &mut Tern) {
 				) {
 				app.files.client.lsp_cancel(stale);
 			}
-			app.files.lsp.inlay_synced.insert(block_id, key);
+			app.ui.set_state(code.root(), key);
 			app.files.lsp.pending.insert(ticket, Pending::InlayHints {
 				block: block_id,
 				doc: doc_id,
@@ -1225,7 +1232,46 @@ fn request_visible_inlays(app: &mut Tern) {
 	}
 }
 
-// ---- CodeHost interactive hooks ----
+// ---- CodePolicy / CodeAction interactive hooks ----
+
+/// The synchronous code policy needs the service's pending keyboard
+/// targets as well as the mounted popups. Publish once for the stage;
+/// new and reparented editors inherit the same request ownership.
+#[derive(PartialEq, Eq)]
+struct Requests {
+	query:      Option<u64>,
+	completion: Option<u64>,
+	hover:      bool,
+}
+
+fn publish_requests(app: &mut Tern) {
+	let lsp = &app.files.lsp;
+	app.ui.provide(app.stage.root(), Requests {
+		query:      lsp.completion_query.as_ref().map(|q| q.site.block),
+		completion: lsp.completion.as_ref().map(|c| c.site.block),
+		hover:      lsp.hover.has_active(),
+	});
+}
+
+pub(super) fn takes_key(doc: &Document, root: NodeId, block: u64, press: &KeyPress) -> bool {
+	if !matches!(press.key, Key::Escape | Key::Down | Key::Up | Key::Enter | Key::Tab) {
+		return false;
+	}
+	let requests = doc.context::<Requests>(root);
+	let completion = requests.is_some_and(|r| r.completion == Some(block));
+	let list = doc
+		.get_element_by_id("tn-lsp-list")
+		.and_then(|node| doc.component_state::<LspListPopup>(node))
+		.is_some_and(|s| s.block == block);
+	if press.key == Key::Escape {
+		return completion
+			|| list
+			|| requests.is_some_and(|r| r.hover || r.query == Some(block))
+			|| doc.get_element_by_id("tn-lsp-signature").is_some()
+			|| doc.get_element_by_id("tn-lsp-rename").is_some();
+	}
+	(completion && press.mods == Modifiers::default()) || (list && press.key != Key::Tab)
+}
 
 /// Intercepts keys when an LSP overlay is open on `block`.
 pub(super) fn on_key(app: &mut Tern, block: u64, press: &KeyPress) -> bool {
@@ -1248,7 +1294,7 @@ pub(super) fn on_key(app: &mut Tern, block: u64, press: &KeyPress) -> bool {
 			Key::Down | Key::Up => {
 				let next = cmp
 					.view
-					.step_to(if press.key == Key::Down { 1 } else { -1 });
+					.step_to(&app.ui, if press.key == Key::Down { 1 } else { -1 });
 				select_completion(app, next, ListboxReveal::Nearest);
 				return true;
 			},
@@ -1263,30 +1309,25 @@ pub(super) fn on_key(app: &mut Tern, block: u64, press: &KeyPress) -> bool {
 			_ => {},
 		}
 	}
-	if let Some(list) = app.files.lsp.list.as_mut()
+	if let Some(root) = app.ui.get_element_by_id("tn-lsp-list")
+		&& let Some(list) = app.ui.component_state::<LspListPopup>(root)
 		&& list.block == block
 	{
-		let len = match &list.kind {
-			ListKind::References { items, .. } => items.len(),
-			ListKind::CodeActions { items, .. } => items.len(),
-		};
 		match &press.key {
-			Key::Down => {
-				if len > 0 {
-					list.selected = (list.selected + 1) % len;
-					render_list_rows(app);
-				}
-				return true;
-			},
-			Key::Up => {
-				if len > 0 {
-					list.selected = list.selected.checked_sub(1).unwrap_or(len - 1);
-					render_list_rows(app);
-				}
+			Key::Down | Key::Up => {
+				app.ui.update_component::<LspListPopup, _>(root, |_, list| {
+					let len = list.rows.len();
+					list.selected = if press.key == Key::Down {
+						(list.selected + 1) % len
+					} else {
+						list.selected.checked_sub(1).unwrap_or(len - 1)
+					};
+				});
 				return true;
 			},
 			Key::Enter => {
-				accept_list_item(app);
+				let selected = list.selected;
+				accept_list_item(app, root, selected);
 				return true;
 			},
 			Key::Escape => {
@@ -1297,8 +1338,9 @@ pub(super) fn on_key(app: &mut Tern, block: u64, press: &KeyPress) -> bool {
 		}
 	}
 	if press.key == Key::Escape {
-		let had_any =
-			hover::close(app) || app.files.lsp.signature.is_some() || app.files.lsp.rename.is_some();
+		let had_any = hover::close(app)
+			|| app.ui.get_element_by_id("tn-lsp-signature").is_some()
+			|| app.ui.get_element_by_id("tn-lsp-rename").is_some();
 		if had_any {
 			close_signature(app);
 			close_rename(app);
@@ -1346,14 +1388,16 @@ pub(super) fn on_cmd_click(
 	// Jump history returns to the clicked symbol, not the caret the pointer left
 	// behind.
 	if let Some(text) = &doc.text
-		&& let Some(view) = app.stage.file_mut(block).and_then(|v| v.code_mut())
+		&& let Some(code) = views::code_handle(app, block)
 	{
-		view.set_caret(&mut app.ui, &text.borrow(), byte);
+		code.with_view(&mut app.ui, |ui, view| {
+			view.set_caret(ui, &text.borrow(), byte);
+		});
 	}
 	if focused(app) != Some(block) {
 		app.session.focus(block);
 	}
-	CodeHost::selection_changed(app, block);
+	super::code_host::selection_changed(app, block);
 	navigate(app, block, byte, method, mods.alt, fallback.cloned().map(|t| (t, mods)))
 }
 
@@ -1373,10 +1417,9 @@ pub(super) fn on_typed(app: &mut Tern, block: u64, inserted: &str) {
 		let mut buf = [0; char::MAX_LEN_UTF8];
 		let ch = last_ch.encode_utf8(&mut buf);
 		let retrigger = app
-			.files
-			.lsp
-			.signature
-			.as_ref()
+			.ui
+			.get_element_by_id("tn-lsp-signature")
+			.and_then(|root| app.ui.component_state::<SignaturePopup>(root))
 			.is_some_and(|(id, _)| *id == block);
 		let trigger = app
 			.files
@@ -1425,11 +1468,13 @@ fn trigger_completion(
 	let Some(d) = app.files.doc_of_block(block) else {
 		return;
 	};
-	let Some(view) = app.stage.file(block).and_then(|v| v.code()) else {
+	let Some(head) = views::code_handle(app, block)
+		.and_then(|c| c.view(&app.ui))
+		.map(|v| v.primary_head())
+	else {
 		return;
 	};
 	let Some(text) = &d.text else { return };
-	let head = view.primary_head();
 	let doc = text.borrow();
 	let site = CompletionSite {
 		block,
@@ -1445,6 +1490,7 @@ fn trigger_completion(
 		ticket: None,
 	});
 	sync_completion(app);
+	publish_requests(app);
 }
 
 /// Wait for local OT edits to reach the hub before sending byte positions.
@@ -1482,10 +1528,8 @@ fn trigger_signature_help(app: &mut Tern, block: u64) {
 		return;
 	};
 	let doc_id = doc.id;
-	let Some(head) = app
-		.stage
-		.file(block)
-		.and_then(|v| v.code())
+	let Some(head) = views::code_handle(app, block)
+		.and_then(|c| c.view(&app.ui))
 		.map(|c| c.primary_head())
 	else {
 		return;
@@ -1545,16 +1589,24 @@ fn show_completion(app: &mut Tern, site: CompletionSite, items: Vec<CompletionIt
 		&rows,
 		anchor,
 		MAX_COMPLETIONS,
-		|app, index| {
-			select_completion(app, index, ListboxReveal::None);
-			accept_completion(app);
-		},
-		|app, index| select_completion(app, index, ListboxReveal::None),
 	);
+	app.ui
+		.on_action(view.root(), |doc, action: &ListboxAction| {
+			let action = *action;
+			crate::view::defer(doc, move |app| match action {
+				ListboxAction::Select(_) => completion_selected(app),
+				ListboxAction::Activate(index, _) => {
+					select_completion(app, index, ListboxReveal::None);
+					accept_completion(app);
+				},
+			});
+			true
+		});
 	app.files.lsp.completion =
 		Some(CompletionPopup { site, items, view, resolving: None, accepting: false });
 	update_completion_doc(app);
 	resolve_selected_completion(app);
+	publish_requests(app);
 }
 
 fn completion_matches(
@@ -1623,19 +1675,28 @@ mod completion_tests {
 	}
 }
 
+/// Highlights row `index`; the list's Select brings its documentation and
+/// resolve ([`completion_selected`]).
 fn select_completion(app: &mut Tern, index: usize, reveal: ListboxReveal) {
-	if let Some(cmp) = &mut app.files.lsp.completion
-		&& cmp.view.select(&mut app.ui, index, reveal)
-	{
-		cmp.accepting = false;
-		update_completion_doc(app);
-		resolve_selected_completion(app);
+	if let Some(cmp) = &app.files.lsp.completion {
+		cmp.view.select(&mut app.ui, index, reveal);
 	}
+}
+
+/// The highlight moved (keys or pointer): a pending accept is off, and the
+/// row's documentation shows and resolves.
+fn completion_selected(app: &mut Tern) {
+	let Some(cmp) = &mut app.files.lsp.completion else {
+		return;
+	};
+	cmp.accepting = false;
+	update_completion_doc(app);
+	resolve_selected_completion(app);
 }
 
 fn update_completion_doc(app: &mut Tern) {
 	if let Some(cmp) = &app.files.lsp.completion {
-		let item = &cmp.items[cmp.view.sel()].item;
+		let item = &cmp.items[cmp.view.sel(&app.ui)].item;
 		cmp.view
 			.set_doc(&mut app.ui, item.documentation.as_ref().map(|d| d.as_str()));
 	}
@@ -1645,7 +1706,7 @@ fn resolve_selected_completion(app: &mut Tern) {
 	let Some(cmp) = &mut app.files.lsp.completion else {
 		return;
 	};
-	let index = cmp.view.sel();
+	let index = cmp.view.sel(&app.ui);
 	if let Some((ticket, prev)) = cmp.resolving {
 		if prev == index {
 			return;
@@ -1696,8 +1757,9 @@ fn accept_completion(app: &mut Tern) {
 	let Some(mut cmp) = app.files.lsp.completion.take() else {
 		return;
 	};
-	let item = cmp.items.swap_remove(cmp.view.sel()).item;
+	let item = cmp.items.swap_remove(cmp.view.sel(&app.ui)).item;
 	cmp.view.remove(&mut app.ui);
+	publish_requests(app);
 	let Some(d) = app.files.doc(site.doc) else {
 		return;
 	};
@@ -1738,14 +1800,18 @@ fn accept_completion(app: &mut Tern) {
 			String::new(),
 		)
 	});
-	let Some(view) = app.stage.file_mut(site.block).and_then(|v| v.code_mut()) else {
+	let Some(code) = views::code_handle(app, site.block) else {
 		return;
 	};
-	let tx = view.replace_completion(&mut app.ui, &mut doc, range, &body, env.as_ref(), other);
+	let tx = code
+		.with_view(&mut app.ui, |ui, view| {
+			view.replace_completion(ui, &mut doc, range, &body, env.as_ref(), other)
+		})
+		.flatten();
 	drop(doc);
 	if let Some(tx) = tx {
-		CodeHost::edited(app, site.block, &tx);
-		CodeHost::selection_changed(app, site.block);
+		super::code_host::edited(app, site.block, &tx);
+		super::code_host::selection_changed(app, site.block);
 	} else {
 		toast_level(
 			&mut app.ui,
@@ -1784,16 +1850,61 @@ fn close_completion(app: &mut Tern) {
 		app.files.client.lsp_cancel(ticket);
 		app.files.lsp.pending.remove(&ticket);
 	}
+	publish_requests(app);
 }
 
 // ---- Signature Help Bar ----
 
+/// Rendered content of [`SignaturePopup`].
+enum SignatureContent {
+	Highlighted { before: String, active: String, after: String },
+	Plain(String),
+}
+
+/// Retained LSP signature help bar anchored near the caret.
+struct SignaturePopup;
+
+impl RetainedComponent for SignaturePopup {
+	type Action = std::convert::Infallible;
+	type Props<'a> = (u64, SignatureContent);
+	type State = (u64, SignatureContent);
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = POPUP_SHEET;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::State) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_: &mut Document, _: NodeId, state: &mut Self::State, props: Self::State) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, (_, content): &mut Self::State) {
+		ui!(patch doc, root =>
+			<div id="tn-lsp-signature" class="lsp-pop lsp-sig">
+				match content {
+					SignatureContent::Highlighted { before, active, after } => {
+						<span class="lsp-sig-row">
+							<span>{before.as_str()}</span>
+							<span class="lsp-sig-active">{active.as_str()}</span>
+							<span>{after.as_str()}</span>
+						</span>
+					},
+					SignatureContent::Plain(label) => {
+						<span>{label.as_str()}</span>
+					},
+				}
+			</div>
+		);
+	}
+}
+
 fn show_signature(app: &mut Tern, block: u64, sig: &SignatureHelp) {
-	close_signature(app);
-	let Some(doc_id) = app.files.doc_of_block(block).map(|d| d.id) else {
-		return;
-	};
-	let Some(anchor) = caret_rect_of(app, block, doc_id) else {
+	let doc = app.files.doc_of_block(block).map(|d| d.id);
+	let Some(anchor) = doc.and_then(|doc| caret_rect_of(app, block, doc)) else {
+		close_signature(app);
 		return;
 	};
 	let active_sig = sig.active_signature.unwrap_or(0) as usize;
@@ -1805,10 +1916,10 @@ fn show_signature(app: &mut Tern, block: u64, sig: &SignatureHelp) {
 		return;
 	};
 	let active_param = info.active_parameter.or(sig.active_parameter).unwrap_or(0) as usize;
-	let parent = app.ui.root();
-	let r = ui!(&mut app.ui, parent => <div class="lsp-pop lsp-sig"/>);
-	if let Some(param) = info.parameters.get(active_param) {
-		let span_range = match &param.label {
+	let span_range = info
+		.parameters
+		.get(active_param)
+		.and_then(|param| match &param.label {
 			stencil_lsp::types::ParameterLabel::Simple(s) => info
 				.label
 				.find(s.as_str())
@@ -1818,28 +1929,25 @@ fn show_signature(app: &mut Tern, block: u64, sig: &SignatureHelp) {
 				let b = (*b as usize).clamp(a, info.label.len());
 				(info.label.is_char_boundary(a) && info.label.is_char_boundary(b)).then_some(a..b)
 			},
-		};
-		if let Some(range) = span_range {
-			let before = info.label[..range.start].to_owned();
-			let active = info.label[range.clone()].to_owned();
-			let after = info.label[range.end..].to_owned();
-			ui!(&mut app.ui, r.root =>
-				<span class="lsp-sig-row">
-					<span>{before}</span>
-					<span class="lsp-sig-active">{active}</span>
-					<span>{after}</span>
-				</span>
-			);
-		} else {
-			let label = info.label.clone();
-			ui!(&mut app.ui, r.root => <span>{label}</span>);
-		}
+		});
+	let content = match span_range {
+		Some(range) => SignatureContent::Highlighted {
+			before: info.label[..range.start].to_owned(),
+			active: info.label[range.clone()].to_owned(),
+			after:  info.label[range.end..].to_owned(),
+		},
+		None => SignatureContent::Plain(info.label.clone()),
+	};
+	let root = if let Some(root) = app.ui.get_element_by_id("tn-lsp-signature") {
+		app.ui
+			.patch_component::<SignaturePopup>(root, (block, content));
+		root
 	} else {
-		let label = info.label.clone();
-		ui!(&mut app.ui, r.root => <span>{label}</span>);
-	}
-	place_popup(&mut app.ui, r.root, anchor, 440.0, 36.0, true);
-	app.files.lsp.signature = Some((block, r.root));
+		let parent = app.ui.root();
+		app.ui
+			.mount_component::<SignaturePopup>(parent, (block, content))
+	};
+	place_popup(&mut app.ui, root, anchor, 440.0, 36.0, true);
 }
 
 fn close_signature(app: &mut Tern) {
@@ -1847,12 +1955,94 @@ fn close_signature(app: &mut Tern) {
 		.lsp
 		.pending
 		.retain(|_, req| !matches!(req, Pending::SignatureHelp { .. }));
-	if let Some((_, node)) = app.files.lsp.signature.take() {
+	if let Some(node) = app.ui.get_element_by_id("tn-lsp-signature") {
 		app.ui.remove(node);
 	}
 }
 
 // ---- References & Code Actions Popups ----
+
+/// A result owns both its presentation and the operation it represents.
+enum ListTarget {
+	Reference { location: Location, beside: bool },
+	Fix(Option<WorkspaceEdit>),
+}
+
+struct ListRowData {
+	title:  String,
+	meta:   String,
+	target: ListTarget,
+}
+
+/// Inputs and state for [`LspListPopup`].
+struct ListProps {
+	block:    u64,
+	host:     HostId,
+	heading:  String,
+	hint:     &'static str,
+	rows:     Vec<ListRowData>,
+	selected: usize,
+}
+
+/// Actions emitted by [`LspListPopup`] rows.
+#[derive(Clone, Copy)]
+enum ListAction {
+	Pick(usize),
+}
+
+/// Retained references / code-actions popup list.
+struct LspListPopup;
+
+impl RetainedComponent for LspListPopup {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ListProps;
+	type State = ListProps;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = POPUP_SHEET;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: ListProps) -> (NodeId, ListProps) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut ListProps, props: ListProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut ListProps) {
+		let selected = state.selected;
+		ui!(patch doc, root =>
+			<div id="tn-lsp-list" class="lsp-pop lsp-list-pop">
+				<div class="lsp-list-head">
+					<span>{state.heading.as_str()}</span>
+					<span class="lsp-list-meta">{state.hint}</span>
+				</div>
+				<div class="lsp-list-body">
+					for (idx, row) in state.rows.iter().enumerate(), key = idx {
+						<button class="lsp-list-row" class:sel={idx == selected}
+							on:pointerdown={|_, ev| ev.stop()}
+							on:click={ListAction::Pick(idx)}>
+							<span class="lsp-list-title">{row.title.as_str()}</span>
+							<span class="lsp-list-meta">{row.meta.as_str()}</span>
+						</button>
+					}
+				</div>
+			</div>
+		);
+	}
+}
+
+fn open_list(app: &mut Tern, props: ListProps, anchor: gfx::Rect, est_w: f32, est_h: f32) {
+	let parent = app.ui.root();
+	let root = app.ui.mount_component::<LspListPopup>(parent, props);
+	app.ui
+		.on_action::<ListAction>(root, move |doc, &ListAction::Pick(idx)| {
+			crate::view::defer(doc, move |app| accept_list_item(app, root, idx));
+			true
+		});
+	place_popup(&mut app.ui, root, anchor, est_w, est_h, false);
+}
 
 fn show_references(
 	app: &mut Tern,
@@ -1869,25 +2059,20 @@ fn show_references(
 	let anchor =
 		caret_rect_of(app, block, doc_id).unwrap_or_else(|| gfx::Rect::new(100.0, 100.0, 8.0, 16.0));
 	let heading = format!("{title} ({})", items.len());
-	let parent = app.ui.root();
-	let r = ui!(&mut app.ui, parent =>
-		<div class="lsp-pop lsp-list-pop">
-			<div class="lsp-list-head">
-				<span>{heading}</span>
-				<span class="lsp-list-meta">"↑↓ · ⏎ · Esc"</span>
-			</div>
-			<div ref=body class="lsp-list-body"/>
-		</div>
-	);
-	place_popup(&mut app.ui, r.root, anchor, 420.0, 280.0, false);
-	app.files.lsp.list = Some(ListPopup {
-		block,
-		kind: ListKind::References { host, items, beside },
-		selected: 0,
-		root: r.root,
-		body: r.body,
-	});
-	render_list_rows(app);
+	let rows = items
+		.into_iter()
+		.map(|location| {
+			let title = uri_to_path(&location.uri)
+				.ok()
+				.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+				.unwrap_or_else(|| location.uri.clone());
+			let start = location.range.start;
+			let meta = format!("Ln {}, Col {}", start.line + 1, start.character + 1);
+			ListRowData { title, meta, target: ListTarget::Reference { location, beside } }
+		})
+		.collect();
+	let props = ListProps { block, host, heading, rows, hint: "↑↓ · ⏎ · Esc", selected: 0 };
+	open_list(app, props, anchor, 420.0, 280.0);
 }
 
 fn show_code_actions(app: &mut Tern, block: u64, host: HostId, items: Vec<CodeActionOrCommand>) {
@@ -1898,117 +2083,138 @@ fn show_code_actions(app: &mut Tern, block: u64, host: HostId, items: Vec<CodeAc
 	let anchor =
 		caret_rect_of(app, block, doc_id).unwrap_or_else(|| gfx::Rect::new(100.0, 100.0, 8.0, 16.0));
 	let heading = format!("Code Actions ({})", items.len());
-	let parent = app.ui.root();
-	let r = ui!(&mut app.ui, parent =>
-		<div class="lsp-pop lsp-list-pop">
-			<div class="lsp-list-head">
-				<span>{heading}</span>
-				<span class="lsp-list-meta">"⏎ Apply · Esc"</span>
-			</div>
-			<div ref=body class="lsp-list-body"/>
-		</div>
-	);
-	place_popup(&mut app.ui, r.root, anchor, 380.0, 240.0, false);
-	app.files.lsp.list = Some(ListPopup {
-		block,
-		kind: ListKind::CodeActions { host, items },
-		selected: 0,
-		root: r.root,
-		body: r.body,
-	});
-	render_list_rows(app);
-}
-
-fn render_list_rows(app: &mut Tern) {
-	let Some(list) = app.files.lsp.list.as_ref() else {
-		return;
-	};
-	let body = list.body;
-	let selected = list.selected;
-	let rows: Vec<(usize, String, String)> = match &list.kind {
-		ListKind::References { items, .. } => items
-			.iter()
-			.enumerate()
-			.map(|(i, loc)| {
-				let name = uri_to_path(&loc.uri)
-					.ok()
-					.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-					.unwrap_or_else(|| loc.uri.clone());
-				let pos =
-					format!("Ln {}, Col {}", loc.range.start.line + 1, loc.range.start.character + 1);
-				(i, name, pos)
-			})
-			.collect(),
-		ListKind::CodeActions { items, .. } => items
-			.iter()
-			.enumerate()
-			.map(|(i, item)| match item {
-				CodeActionOrCommand::CodeAction(a) => {
-					let badge = if a.is_preferred == Some(true) {
-						String::from("★ quickfix")
-					} else {
-						a.kind.clone().unwrap_or_default()
-					};
-					(i, a.title.clone(), badge)
-				},
-				CodeActionOrCommand::Command(c) => (i, c.title.clone(), String::from("cmd")),
-			})
-			.collect(),
-	};
-	app.ui.clear_children(body);
-	for (idx, title, meta) in rows {
-		let is_sel = idx == selected;
-		ui!(&mut app.ui, body =>
-			<button class="lsp-list-row" class:sel={is_sel}
-				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-				on:click={move |app: &mut Tern, _| {
-					if let Some(list) = app.files.lsp.list.as_mut() {
-						list.selected = idx;
-					}
-					accept_list_item(app);
-				}}>
-				<span class="lsp-list-title">{title}</span>
-				<span class="lsp-list-meta">{meta}</span>
-			</button>
-		);
-	}
-}
-
-fn accept_list_item(app: &mut Tern) {
-	let Some(list) = app.files.lsp.list.take() else {
-		return;
-	};
-	app.ui.remove(list.root);
-	match list.kind {
-		ListKind::References { host, items, beside } => {
-			if let Some(loc) = items.get(list.selected) {
-				jump_to_location(app, list.block, host, loc, beside);
-			}
-		},
-		ListKind::CodeActions { host, items } => {
-			if let Some(CodeActionOrCommand::CodeAction(action)) = items.get(list.selected) {
-				if let Some(edit) = &action.edit {
-					apply_workspace_edit(app, host, edit, &action.title);
+	let rows = items
+		.into_iter()
+		.map(|item| match item {
+			CodeActionOrCommand::CodeAction(a) => ListRowData {
+				title:  a.title,
+				meta:   if a.is_preferred == Some(true) {
+					String::from("★ quickfix")
 				} else {
-					toast_level(
-						&mut app.ui,
-						ToastLevel::Info,
-						&action.title,
-						"Action has no direct workspace edit",
-					);
-				}
-			}
+					a.kind.unwrap_or_default()
+				},
+				target: ListTarget::Fix(a.edit),
+			},
+			CodeActionOrCommand::Command(c) => ListRowData {
+				title:  c.title,
+				meta:   String::from("cmd"),
+				target: ListTarget::Fix(None),
+			},
+		})
+		.collect();
+	let props = ListProps { block, host, heading, rows, hint: "⏎ Apply · Esc", selected: 0 };
+	open_list(app, props, anchor, 380.0, 240.0);
+}
+
+fn accept_list_item(app: &mut Tern, root: NodeId, index: usize) {
+	let Some((block, host, row)) = app.ui.update_component::<LspListPopup, _>(root, |_, list| {
+		(list.block, list.host, list.rows.swap_remove(index))
+	}) else {
+		return;
+	};
+	app.ui.remove(root);
+	match row.target {
+		ListTarget::Reference { location, beside } => {
+			jump_to_location(app, block, host, &location, beside);
+		},
+		ListTarget::Fix(Some(edit)) => apply_workspace_edit(app, host, &edit, &row.title),
+		ListTarget::Fix(None) => {
+			toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				&row.title,
+				"Action has no direct workspace edit",
+			);
 		},
 	}
 }
 
 fn close_list(app: &mut Tern) {
-	if let Some(list) = app.files.lsp.list.take() {
-		app.ui.remove(list.root);
+	if let Some(root) = app.ui.get_element_by_id("tn-lsp-list") {
+		app.ui.remove(root);
 	}
 }
 
 // ---- Inline Rename Input ----
+
+#[derive(Clone, Copy)]
+struct RenameTarget {
+	block: u64,
+	doc:   u64,
+	host:  HostId,
+	byte:  usize,
+}
+
+/// Actions emitted by [`RenameBox`].
+#[derive(Clone)]
+enum RenameAction {
+	Submit(String),
+	Cancel,
+}
+
+/// Retained inline symbol rename popover.
+struct RenameBox;
+
+impl RetainedComponent for RenameBox {
+	type Action = std::convert::Infallible;
+	type Props<'a> = (RenameTarget, &'a str);
+	type State = RenameTarget;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = POPUP_SHEET;
+
+	fn mount(
+		doc: &mut Document,
+		parent: NodeId,
+		(target, current): Self::Props<'_>,
+	) -> (NodeId, RenameTarget) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		Self::present(doc, root, current);
+		(root, target)
+	}
+
+	fn patch(
+		doc: &mut Document,
+		root: NodeId,
+		state: &mut RenameTarget,
+		(target, current): Self::Props<'_>,
+	) {
+		*state = target;
+		Self::present(doc, root, current);
+	}
+}
+
+impl RenameBox {
+	fn present(doc: &mut Document, root: NodeId, current: &str) {
+		let mut input = NodeId::default();
+		ui!(patch doc, root =>
+			<div id="tn-lsp-rename" class="lsp-pop lsp-rename">
+				<div class="lsp-rename-head">"Rename Symbol (⏎ to apply, Esc to cancel)"</div>
+				<input ref={&mut input} class="lsp-rename-in" type="text"
+					on:keydown={|doc, ev| {
+						let Some(press) = ev.key_press() else { return };
+						match press.key {
+							Key::Enter => {
+								ev.prevent();
+								ev.stop();
+								let new_name = doc.input_value(ev.target).trim().to_owned();
+								doc.emit(ev.current, RenameAction::Submit(new_name));
+							},
+							Key::Escape => {
+								ev.prevent();
+								ev.stop();
+								doc.emit(ev.current, RenameAction::Cancel);
+							},
+							_ => {},
+						}
+					}}/>
+			</div>
+		);
+		doc.set_input_value(input, current);
+		doc.focus(input);
+		doc.select_input(input);
+	}
+}
 
 fn show_rename(app: &mut Tern, block: u64, doc: u64, byte: usize, current: &str) {
 	close_rename(app);
@@ -2018,63 +2224,41 @@ fn show_rename(app: &mut Tern, block: u64, doc: u64, byte: usize, current: &str)
 	let anchor =
 		caret_rect_of(app, block, doc).unwrap_or_else(|| gfx::Rect::new(120.0, 120.0, 8.0, 16.0));
 	let parent = app.ui.root();
-	let r = ui!(&mut app.ui, parent =>
-		<div class="lsp-pop lsp-rename">
-			<div class="lsp-rename-head">"Rename Symbol (⏎ to apply, Esc to cancel)"</div>
-			<input ref=input class="lsp-rename-in" type="text"
-				on:keydown={|app: &mut Tern, ev| {
-					let Some(press) = ev.key_press() else { return };
-					match press.key {
-						Key::Enter => {
-							ev.prevent();
-							ev.stop();
-							submit_rename(app);
-						},
-						Key::Escape => {
-							ev.prevent();
-							ev.stop();
-							close_rename(app);
-						},
-						_ => {},
-					}
-				}}/>
-		</div>
-	);
-	app.ui.set_input_value(r.input, current);
-	app.ui.focus(r.input);
-	app.ui.select_input(r.input);
-	place_popup(&mut app.ui, r.root, anchor, 280.0, 68.0, false);
-	app.files.lsp.rename =
-		Some(RenamePopup { block, doc, host, byte, root: r.root, input: r.input });
-}
-
-fn submit_rename(app: &mut Tern) {
-	let Some(ren) = app.files.lsp.rename.take() else {
-		return;
-	};
-	let new_name = app.ui.input_value(ren.input).trim().to_owned();
-	app.ui.remove(ren.root);
-	if new_name.is_empty() {
-		return;
-	}
-	let params = json!({ "byte": ren.byte, "newName": new_name }).to_string();
-	if let Some(ticket) = app.files.client.lsp_request(ren.doc, "rename", params) {
-		app.files
-			.lsp
-			.pending
-			.insert(ticket, Pending::Rename { host: ren.host });
-	}
-	// Return focus to the code view.
-	if let Some(view) = app.stage.file_mut(ren.block).and_then(|v| v.code_mut()) {
-		view.focus(&mut app.ui);
-	}
+	let target = RenameTarget { block, doc, host, byte };
+	let root = app
+		.ui
+		.mount_component::<RenameBox>(parent, (target, current));
+	app.ui.on_action::<RenameAction>(root, move |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| {
+			let Some(target) = app.ui.component_state::<RenameBox>(root).copied() else {
+				return;
+			};
+			close_rename(app);
+			if let RenameAction::Submit(new_name) = action
+				&& !new_name.is_empty()
+			{
+				let params = json!({ "byte": target.byte, "newName": new_name }).to_string();
+				if let Some(ticket) = app.files.client.lsp_request(target.doc, "rename", params) {
+					app.files
+						.lsp
+						.pending
+						.insert(ticket, Pending::Rename { host: target.host });
+				}
+			}
+		});
+		true
+	});
+	place_popup(&mut app.ui, root, anchor, 280.0, 68.0, false);
 }
 
 fn close_rename(app: &mut Tern) {
-	if let Some(ren) = app.files.lsp.rename.take() {
-		app.ui.remove(ren.root);
-		if let Some(view) = app.stage.file_mut(ren.block).and_then(|v| v.code_mut()) {
-			view.focus(&mut app.ui);
+	if let Some(root) = app.ui.get_element_by_id("tn-lsp-rename")
+		&& let Some(target) = app.ui.component_state::<RenameBox>(root).copied()
+	{
+		app.ui.remove(root);
+		if let Some(code) = views::code_handle(app, target.block) {
+			code.focus(&mut app.ui);
 		}
 	}
 }
@@ -2119,10 +2303,11 @@ pub(super) fn jump_to_location(
 		};
 		id
 	};
-	if let Some(shown) = app.files.block_mut(id) {
-		shown.first = FirstChange::Off;
-		shown.placed = true;
-		app.files.lsp.landing = Some((id, shown.doc, loc.range.start));
+	if let Some(doc) = app.files.block(id).map(|binding| binding.doc) {
+		if let Some(handle) = views::file_handle(app, id) {
+			app.ui.set_state(handle.root(), FirstChange::Off);
+		}
+		app.files.lsp.landing = Some((id, doc, loc.range.start));
 		finish_landing(app);
 	}
 }
@@ -2142,15 +2327,14 @@ fn finish_landing(app: &mut Tern) {
 		return;
 	}
 	if let Some(text) = &target.text
-		&& let Some(view) = app.stage.file_mut(block).and_then(|v| v.code_mut())
+		&& let Some(code) = views::code_handle(app, block)
 	{
 		let doc = text.borrow();
-		view.goto_byte(
-			&mut app.ui,
-			&doc,
-			stencil_lsp::position::position_to_byte(&doc.text, position),
-		);
-		view.focus(&mut app.ui);
+		let byte = stencil_lsp::position::position_to_byte(&doc.text, position);
+		code.with_view(&mut app.ui, |ui, view| {
+			view.goto_byte(ui, &doc, byte);
+			view.focus(ui);
+		});
 	}
 	app.files.lsp.landing = None;
 }
@@ -2178,14 +2362,14 @@ fn current_word(app: &Tern, doc_id: u64, byte: usize) -> Option<String> {
 
 fn caret_rect_of(app: &mut Tern, block: u64, doc_id: u64) -> Option<gfx::Rect> {
 	let text = app.files.doc(doc_id)?.text.clone()?;
-	let view = app.stage.file_mut(block)?.code_mut()?;
-	view.caret_rect(&mut app.ui, &text.borrow())
+	let code = views::code_handle(app, block)?;
+	code.with_view(&mut app.ui, |ui, view| view.caret_rect(ui, &text.borrow()))?
 }
 
 /// Positions a fixed glass popup near `anchor`, flipping above or below to stay
 /// inside the window viewport.
-fn place_popup<A: 'static>(
-	ui: &mut Ui<A>,
+fn place_popup(
+	ui: &mut Document,
 	node: NodeId,
 	anchor: gfx::Rect,
 	est_w: f32,
@@ -2193,7 +2377,7 @@ fn place_popup<A: 'static>(
 	prefer_above: bool,
 ) {
 	let root = ui.root();
-	let vp = ui.rect(root);
+	let vp = ui.rect(root).raw();
 	let vw = if vp.w > 0.0 { vp.w } else { 1280.0 };
 	let vh = if vp.h > 0.0 { vp.h } else { 800.0 };
 	let below = anchor.y + anchor.h + 4.0;

@@ -18,6 +18,7 @@
 pub(crate) mod blob_cache;
 pub(crate) mod doc;
 pub mod part;
+pub use wire::Frame;
 #[cfg(test)]
 mod tests;
 pub(crate) mod wire;
@@ -33,7 +34,9 @@ use std::{
 use stencil_encoding::hex;
 use stencil_filetype::FileType;
 
-pub use self::doc::{Document, Kind, Node, Reveal, RevealAt, ScrollBy, ScrollRequest};
+pub use self::doc::{
+	Derived, Document, EpochId, InstanceUid, Kind, Node, Reveal, RevealAt, ScrollBy, ScrollRequest,
+};
 
 /// A screen-mode surface drawn in place of the live inline surface it
 /// covers ([`Surfaces::stand_in`]).

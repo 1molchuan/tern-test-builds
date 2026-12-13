@@ -97,6 +97,8 @@ pub(super) struct CompiledCompound {
 /// A compiled pseudo-class.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum CompiledPseudo {
+	Scope,
+	Host,
 	/// `:hover`, `:active`, `:focus`, `:focus-visible`, `:focus-within`.
 	State(ElementState),
 	/// `:first-child`.
@@ -1263,7 +1265,7 @@ impl HasArgs {
 	/// The groups with a compound some element below `node` matches; every
 	/// group when there are more than [`HAS_BELOW`] elements there.
 	fn below(&self, doc: &Document, node: NodeId) -> u32 {
-		let cx = MatchCx { doc };
+		let cx = MatchCx::new(doc);
 		let mut stack: SmallVec<[NodeId; 16]> = SmallVec::new();
 		stack.extend_from_slice(&doc.nodes[node].children);
 		let mut groups = 0;
@@ -1585,7 +1587,7 @@ impl AncestorDeps {
 			n.attr(name)
 				.is_some_and(|value| *value != AttrValue::Bool(false))
 		};
-		let cx = MatchCx { doc };
+		let cx = MatchCx::new(doc);
 		let mut hasher = stencil_hash::hasher();
 		for (index, entry) in self.descendant_has.iter().enumerate() {
 			if !entry.filter.matches(n.tag(), n.classes.as_slice(), &has) {
@@ -1657,7 +1659,7 @@ impl AncestorDeps {
 		if args.generation == 0 {
 			return (0, 0);
 		}
-		(args.generation, args.groups(&MatchCx { doc }, node))
+		(args.generation, args.groups(&MatchCx::new(doc), node))
 	}
 
 	/// Whether `change` at element `node` may flip `anchor`'s `:has()`:
@@ -1723,7 +1725,7 @@ impl AncestorDeps {
 			return;
 		}
 		let nodes = &doc.nodes;
-		let cx = MatchCx { doc };
+		let cx = MatchCx::new(doc);
 		// Such a context may stand anywhere above or before the elements it
 		// lets match, so their anchors may be anywhere below its parent (and
 		// above it: every `:has()` with one has no depth).
@@ -1979,7 +1981,7 @@ impl AncestorDeps {
 		}
 		let mut own = false;
 		let mut below = false;
-		let cx = MatchCx { doc };
+		let cx = MatchCx::new(doc);
 		self.prefixes.each(&doc.nodes, &doc.nodes[node], |list| {
 			if own && below {
 				return;
@@ -2153,7 +2155,29 @@ impl CompiledSelector {
 
 	/// Matches an indexed candidate, reusing any subject proof.
 	pub(super) fn matches_candidate(&self, doc: &Document, id: NodeId, proven: bool) -> bool {
-		SelectorMatcher(MatchCx { doc }).matches(&self.parts, id, SelectorScope::Document, proven)
+		SelectorMatcher(MatchCx::new(doc)).matches(&self.parts, id, SelectorScope::Document, proven)
+	}
+
+	pub(super) fn exposes_part(&self) -> bool {
+		self
+			.parts
+			.last()
+			.is_some_and(|(link, _)| *link == Combinator::Part)
+	}
+
+	pub(super) fn matches_in_scope(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		scope: Option<NodeId>,
+		host: Option<NodeId>,
+	) -> bool {
+		SelectorMatcher(MatchCx { doc, scope, host }).matches(
+			&self.parts,
+			node,
+			SelectorScope::Document,
+			false,
+		)
 	}
 
 	/// Whether element `node` matches.
@@ -2863,6 +2887,8 @@ impl CompiledPseudo {
 			PseudoClass::NthOfType(nth) => Self::NthOfType { nth: *nth, last: false },
 			PseudoClass::NthLastOfType(nth) => Self::NthOfType { nth: *nth, last: true },
 			PseudoClass::Root => Self::Root,
+			PseudoClass::Scope => Self::Scope,
+			PseudoClass::Host => Self::Host,
 			PseudoClass::Empty => Self::Empty,
 			PseudoClass::Not(list) => Self::Not(list.iter().map(Alternative::new).collect()),
 			// Specificity is the selector's, settled at parse; matching is
@@ -2891,26 +2917,47 @@ impl CompiledPseudo {
 /// Borrows the native document, keeping interned names and state in place.
 #[derive(Clone, Copy)]
 pub(super) struct MatchCx<'a> {
-	doc: &'a Document,
+	doc:   &'a Document,
+	scope: Option<NodeId>,
+	host:  Option<NodeId>,
+}
+
+impl<'a> MatchCx<'a> {
+	fn new(doc: &'a Document) -> Self {
+		Self { doc, scope: None, host: None }
+	}
 }
 
 impl SelectorTree for MatchCx<'_> {
 	type Element = NodeId;
 
 	fn parent(&self, id: NodeId) -> Option<NodeId> {
+		// A sheet's subject is confined by conditions::context, not its
+		// ancestor tests: `html.compact :host` can observe the layout.
 		self.doc.nodes[id].parent
 	}
 
+	fn is_component_host(&self, id: NodeId) -> bool {
+		self.doc.nodes[id]
+			.attr(super::conditions::host_attribute())
+			.is_some()
+	}
+
 	fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+		let visible = self.host.is_none() || self.host == Some(id) || !self.is_component_host(id);
 		self.doc.nodes[id]
 			.children
 			.iter()
 			.copied()
-			.filter(|&c| is_element_sibling(&self.doc.nodes[c]))
+			.filter(move |&c| visible && is_element_sibling(&self.doc.nodes[c]))
 	}
 
 	fn preceding(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
-		let (before, _) = sibling_ranges(self.doc, id);
+		let before = if self.host == Some(id) {
+			&[][..]
+		} else {
+			sibling_ranges(self.doc, id).0
+		};
 		before
 			.iter()
 			.rev()
@@ -2919,7 +2966,11 @@ impl SelectorTree for MatchCx<'_> {
 	}
 
 	fn following(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
-		let (_, after) = sibling_ranges(self.doc, id);
+		let after = if self.host == Some(id) {
+			&[][..]
+		} else {
+			sibling_ranges(self.doc, id).1
+		};
 		after
 			.iter()
 			.copied()
@@ -3048,10 +3099,10 @@ impl<'doc> SelectorCompound<MatchCx<'doc>> for CompiledCompound {
 
 	fn pseudos<'a>(
 		&'a self,
-		_: &'a MatchCx<'doc>,
-		_: NodeId,
+		cx: &'a MatchCx<'doc>,
+		node: NodeId,
 	) -> impl Iterator<Item = SelectorPseudo<'a, Self, Alternative, Relative>> {
-		self.pseudo.iter().map(|pseudo| match pseudo {
+		self.pseudo.iter().map(move |pseudo| match pseudo {
 			CompiledPseudo::State(_) => SelectorPseudo::Local,
 			CompiledPseudo::FirstChild => SelectorPseudo::FirstChild,
 			CompiledPseudo::LastChild => SelectorPseudo::LastChild,
@@ -3061,6 +3112,10 @@ impl<'doc> SelectorCompound<MatchCx<'doc>> for CompiledCompound {
 			},
 			CompiledPseudo::NthOfType { nth, last } => SelectorPseudo::NthOfType(*nth, *last),
 			CompiledPseudo::Root => SelectorPseudo::Root,
+			CompiledPseudo::Scope => {
+				SelectorPseudo::State(node == cx.scope.unwrap_or_else(|| cx.doc.root()))
+			},
+			CompiledPseudo::Host => SelectorPseudo::State(Some(node) == cx.host),
 			CompiledPseudo::Empty => SelectorPseudo::Empty,
 			CompiledPseudo::Not(list) => SelectorPseudo::Not(list),
 			CompiledPseudo::Is(list) => SelectorPseudo::Is(list),
@@ -3137,7 +3192,7 @@ fn sibling_ranges(doc: &Document, id: NodeId) -> (&[NodeId], &[NodeId]) {
 }
 
 fn next_element_sibling(doc: &Document, id: NodeId) -> Option<NodeId> {
-	MatchCx { doc }.following(id).next()
+	MatchCx::new(doc).following(id).next()
 }
 
 /// The first and last element children of `parent` (ignoring generated
@@ -3161,7 +3216,7 @@ pub(super) fn push_subject(out: &mut Vec<(Subject, NodeId)>, subject: &Subject, 
 /// Whether element `node` matches one of `subjects` (the active ones of
 /// descendant invalidation sets).
 pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, NodeId)]) -> bool {
-	let matcher = SelectorMatcher(MatchCx { doc });
+	let matcher = SelectorMatcher(MatchCx::new(doc));
 	subjects
 		.iter()
 		.any(|(parts, root)| matcher.matches(parts, node, SelectorScope::Subject(*root), false))
@@ -3348,7 +3403,10 @@ impl Document {
 		let Ok(compiled) = compiled_list(selectors) else {
 			return false;
 		};
-		self.nodes[node].tag().is_some() && compiled.iter().any(|s| s.matches(self, node))
+		self.nodes[node].tag().is_some()
+			&& compiled
+				.iter()
+				.any(|s| s.matches_in_scope(self, node, Some(node), None))
 	}
 
 	/// Every element matching the selector list, in document order (DOM
@@ -3357,7 +3415,7 @@ impl Document {
 	/// # Errors
 	/// The selector list does not parse.
 	pub fn query_all(&self, selectors: &str) -> Result<Vec<NodeId>, css::ParseError> {
-		self.select(vec![self.root()], selectors)
+		self.select(vec![self.root()], selectors, None)
 	}
 
 	/// Every element below `scope` matching the selector list, in document
@@ -3372,7 +3430,11 @@ impl Document {
 		scope: NodeId,
 		selectors: &str,
 	) -> Result<Vec<NodeId>, css::ParseError> {
-		self.select(self.nodes[scope].children.iter().rev().copied().collect(), selectors)
+		self.select(
+			self.nodes[scope].children.iter().rev().copied().collect(),
+			selectors,
+			Some(scope),
+		)
 	}
 
 	/// The elements in the subtrees of `stack` (popped from the end, so last
@@ -3381,6 +3443,7 @@ impl Document {
 		&self,
 		mut stack: Vec<NodeId>,
 		selectors: &str,
+		scope: Option<NodeId>,
 	) -> Result<Vec<NodeId>, css::ParseError> {
 		let compiled = compiled_list(selectors)?;
 		let mut found = Vec::new();
@@ -3389,7 +3452,10 @@ impl Document {
 			if n.tag().is_none() || n.pseudo.is_some() {
 				continue;
 			}
-			if compiled.iter().any(|s| s.matches(self, node)) {
+			if compiled.iter().any(|s| match scope {
+				None => s.matches(self, node),
+				Some(root) => s.matches_in_scope(self, node, Some(root), None),
+			}) {
 				found.push(node);
 			}
 			stack.extend(n.children.iter().rev().copied());
@@ -3401,9 +3467,12 @@ impl Document {
 	/// list (DOM `Element.closest`); none once `node` is removed.
 	pub fn closest(&self, node: NodeId, selectors: &str) -> Option<NodeId> {
 		let compiled = compiled_list(selectors).ok()?;
-		self
-			.inclusive_ancestors(node)
-			.find(|&n| self.nodes[n].tag().is_some() && compiled.iter().any(|s| s.matches(self, n)))
+		self.inclusive_ancestors(node).find(|&n| {
+			self.nodes[n].tag().is_some()
+				&& compiled
+					.iter()
+					.any(|s| s.matches_in_scope(self, n, Some(node), None))
+		})
 	}
 }
 
@@ -3440,7 +3509,9 @@ fn compile_list(list: &[Selector]) -> Vec<CompiledSelector> {
 	let mut deps = AncestorDeps::default();
 	list
 		.iter()
-		.filter(|s| s.pseudo_element.is_none())
+		.filter(|s| {
+			s.pseudo_element.is_none() && !s.parts.iter().any(|(link, _)| *link == Combinator::Part)
+		})
 		.map(|s| CompiledSelector::new(s, &mut deps))
 		.collect()
 }

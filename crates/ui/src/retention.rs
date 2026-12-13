@@ -61,7 +61,8 @@ pub enum Recording {
 	/// its new place. Without clips around it in its layer, or with a layer
 	/// of its own (opacity, filters, a transform beyond a translation), it
 	/// records all of its border box. A window shows nothing past itself, so
-	/// [`crate::Ui::record_fragment_then`] on such a root yields what showed.
+	/// [`crate::Document::record_fragment_then`] on such a root yields what
+	/// showed.
 	Windowed,
 }
 

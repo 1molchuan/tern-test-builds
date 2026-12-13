@@ -78,7 +78,7 @@ use std::{borrow::Cow, ops::Range, rc::Rc, sync::Arc};
 use stencil_math::{Corners, Mat4};
 pub use stencil_platform::WebNeeds;
 use stencil_ui::{
-	Document, Event, HasUi, ImageKey, NativeHole, NativeLayer, NativeView, NodeId, Ui,
+	Document, Event, ImageKey, NativeHole, NativeLayer, NativeView, NodeId,
 	gfx::{Rect, Size},
 };
 
@@ -215,6 +215,8 @@ pub struct WebLayer {
 	/// drawn `zoom` times as large at `rect` (never reflowed, still
 	/// interactive).
 	pub zoom:        f32,
+	/// Compositor texels per page-box px; offstage pages use the host scale.
+	pub density:     Option<f32>,
 	/// A running animation or transition on the element or one of its
 	/// ancestors moves or scales it ([`NativeLayer::moving`]): the page is
 	/// in motion this frame.
@@ -353,92 +355,96 @@ impl std::fmt::Debug for WebAddresses {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebSlot {
 	/// The element whose box the page fills.
-	pub node:          NodeId,
+	pub node: NodeId,
 	/// The address the page shows or is to load (empty: nothing yet, no web
 	/// view).
-	pub url:           String,
+	pub url: String,
 	/// The title the page reported last.
-	pub title:         String,
+	pub title: String,
 	/// The app hides the page ([`WebDocument::set_web_hidden`]).
-	pub hidden:        bool,
+	pub hidden: bool,
 	/// The document draws a still of the page in its place
 	/// ([`WebDocument::set_web_frozen`]): the native view does not show.
-	pub frozen:        bool,
+	pub frozen: bool,
 	/// The driver shows a still of the page in its place because the host
 	/// cannot show the native view as the element shows (transformed, where
 	/// web views cannot be): it hides the view and delivers fresh stills
 	/// ([`WebEvent::Snapshot`]) while this lasts.
-	pub stand_in:      bool,
+	pub stand_in: bool,
 	/// The driver covers the page with its still, blurred, because something
 	/// the document paints above it overlaps it ([`WebLayer::occluders`]),
 	/// which the native view would hide: the view stays live out of sight
 	/// meanwhile. Without a still the element's own content shows.
-	pub covered:       bool,
+	pub covered: bool,
 	/// The page shows in the document itself: its engine draws it offscreen
 	/// and the element's screen draws its latest frame ([`Self::frame`]),
 	/// so it stacks, clips, fades and transforms like any content and is
 	/// never covered; its native view only takes input where nothing paints
 	/// over it. Set by the window's driver, on hosts whose engine allows it.
-	pub in_scene:      bool,
+	pub in_scene: bool,
 	/// The latest frame of a page that shows in the document
 	/// ([`Self::in_scene`]): its image and device pixel size. The slot owns
 	/// it.
-	pub frame:         Option<(ImageKey, [u32; 2])>,
+	pub frame: Option<(ImageKey, [u32; 2])>,
+	/// When a frame is present, whether it is an engine buffer rather
+	/// than a bitmap owned by the page element.
+	#[cfg(target_os = "macos")]
+	pub(crate) external_frame: bool,
 	/// Its native view takes stills of the page: [`WebDocument::web_snapshot`]
 	/// answers, unless the capture fails (set by the window's driver as it
 	/// makes the view, on hosts that take them; never headless or on the
 	/// web).
-	pub stills:        bool,
+	pub stills: bool,
 	/// The latest still of the page ([`WebEvent::Snapshot`]): its image and
 	/// device pixel size. The slot owns it: the next still, removing the
 	/// slot or [`WebDocument::release_web_still`] removes the image.
-	pub still:         Option<(ImageKey, [u32; 2])>,
+	pub still: Option<(ImageKey, [u32; 2])>,
 	/// The page has keyboard focus: as last asked
 	/// ([`WebDocument::web_focus`]) or reported ([`WebEvent::Focus`]).
-	pub focused:       bool,
+	pub focused: bool,
 	/// Where the page keeps its cookies and storage
 	/// ([`WebDocument::set_web_profile`]).
-	pub profile:       WebProfile,
+	pub profile: WebProfile,
 	/// The proxy the page loads through ([`WebDocument::set_web_proxy`];
 	/// `None`: directly).
-	pub proxy:         Option<WebProxy>,
+	pub proxy: Option<WebProxy>,
 	/// What its addresses load as ([`WebDocument::set_web_addresses`];
 	/// `None`: as written).
-	pub addresses:     Option<WebAddresses>,
+	pub addresses: Option<WebAddresses>,
 	/// What the page needs of the engine that draws it
 	/// ([`WebDocument::set_web_needs`]).
-	pub needs:         WebNeeds,
+	pub needs: WebNeeds,
 	/// The page zoom asked for ([`WebDocument::set_web_page_zoom`]; 1:
 	/// none).
-	pub page_zoom:     f32,
+	pub page_zoom: f32,
 	/// The page is isolated ([`WebDocument::set_web_isolated`]).
-	pub isolated:      bool,
+	pub isolated: bool,
 	/// A plain Escape is the app's before the page's
 	/// ([`WebDocument::set_web_escapes`]).
-	pub escapes:       bool,
+	pub escapes: bool,
 	/// While the element does not show, the size (CSS px) its page stays
 	/// live at out of sight ([`WebDocument::set_web_offstage`]); `None`: it
 	/// hides.
-	pub offstage:      Option<Size>,
+	pub offstage: Option<Size>,
 	/// Set while `url` changed since the driver last took the slot's
 	/// requests (a load owed): the address the page showed before it. A
 	/// report of that address meanwhile is the replaced page's, late
 	/// ([`take_in`]).
-	load:              Option<String>,
+	load: Option<String>,
 	/// History and loading commands for the driver.
-	navs:              Vec<WebNav>,
+	navs: Vec<WebNav>,
 	/// A keyboard focus change for the driver.
-	focus:             Option<bool>,
+	focus: Option<bool>,
 	/// A still was asked for and not taken by the driver yet.
-	snapshot:          bool,
+	snapshot: bool,
 	/// The Web Inspector was asked for and not opened by the driver yet.
-	inspect:           bool,
+	inspect: bool,
 	/// The next still's pixels are kept for the app as this address's
 	/// ([`WebDocument::web_capture`]).
-	capture:           Option<String>,
+	capture: Option<String>,
 	/// The pixels kept, until the app takes them
 	/// ([`WebDocument::take_web_capture`]).
-	captured:          Option<WebCapture>,
+	captured: Option<WebCapture>,
 	/// The element's screen ([`crate::screen`]), once the driver made it,
 	/// and whether it is styled blurred.
 	pub(crate) screen: Option<(NodeId, bool)>,
@@ -477,6 +483,8 @@ impl WebSlot {
 			covered: false,
 			in_scene: false,
 			frame: None,
+			#[cfg(target_os = "macos")]
+			external_frame: false,
 			stills: false,
 			still: None,
 			focused: false,
@@ -523,8 +531,12 @@ impl NativeView for WebSlot {
 		vec![("url", self.url.clone()), ("title", self.title.clone())]
 	}
 
+	#[cfg(target_os = "macos")]
 	fn removed(self: Box<Self>, doc: &mut Document) {
-		for (key, _) in self.still.into_iter().chain(self.frame) {
+		// The element already released its still and any bitmap frame.
+		if self.external_frame
+			&& let Some((key, _)) = self.frame
+		{
 			doc.remove_image(key);
 		}
 	}
@@ -656,10 +668,9 @@ pub trait WebDocument {
 
 	/// Hands element `node`'s still ([`WebSlot::still`]) over: its image
 	/// and device pixel size. The slot forgets it, so it outlives the web
-	/// view ([`WebDocument::unembed_web`]), and whoever took it removes the
-	/// image ([`Document::remove_image`]). Not from inside the handler of
-	/// the [`WebEvent::Snapshot`] that brought it: the driver takes a still
-	/// its slot let go of there for one nobody kept.
+	/// view ([`WebDocument::unembed_web`]). The element still owns the
+	/// image until it goes or the taker calls [`Document::release_image_for`]
+	/// with `node` and the key.
 	fn take_web_still(&mut self, node: NodeId) -> Option<(ImageKey, [u32; 2])>;
 
 	/// Moves element `node`'s web view through its history, reloads or stops
@@ -849,13 +860,15 @@ impl WebDocument for Document {
 	}
 
 	fn release_web_still(&mut self, node: NodeId) {
-		if let Some((key, _)) = slot_mut(self, node).and_then(|s| s.still.take()) {
-			self.remove_image(key);
+		if let Some((key, _)) = self.take_web_still(node) {
+			self.release_image_for(node, key);
 		}
 	}
 
 	fn take_web_still(&mut self, node: NodeId) -> Option<(ImageKey, [u32; 2])> {
-		slot_mut(self, node).and_then(|s| s.still.take())
+		let still = slot_mut(self, node)?.still.take()?;
+		crate::screen::repaint(self, node);
+		Some(still)
 	}
 
 	fn web_nav(&mut self, node: NodeId, nav: WebNav) {
@@ -966,6 +979,7 @@ impl WebDocument for Document {
 					offstage:    false,
 					transform:   layer.transform,
 					zoom:        layer.zoom,
+					density:     Some(layer.density),
 					moving:      layer.moving,
 					page_zoom:   slot.page_zoom,
 					radius:      layer.radius,
@@ -1021,6 +1035,7 @@ const fn hidden(slot: &WebSlot) -> WebLayer {
 		size,
 		transform: None,
 		zoom: 1.0,
+		density: None,
 		moving: false,
 		page_zoom: slot.page_zoom,
 		radius: Corners::ZERO,
@@ -1135,7 +1150,11 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 		WebEvent::Url(url) if !url.is_empty() => url.clone_into(&mut slot.url),
 		WebEvent::Focus(focused) => slot.focused = *focused,
 		WebEvent::Snapshot { key, size } => {
-			replaced = slot.still.replace((*key, *size)).map(|(old, _)| old);
+			replaced = slot
+				.still
+				.replace((*key, *size))
+				.map(|(old, _)| old)
+				.filter(|old| old != key);
 		},
 		_ => {},
 	}
@@ -1143,7 +1162,7 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 		sync_keyboard(doc, node);
 	}
 	if let Some(old) = replaced {
-		doc.remove_image(old);
+		doc.release_image_for(node, old);
 	}
 	if matches!(event, WebEvent::Snapshot { .. }) {
 		crate::screen::repaint(doc, node);
@@ -1158,33 +1177,21 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 ///
 /// Returns whether a handler ran; `false` when `node` has no web view or
 /// the report is a replaced page's late one ([`take_in`]).
-pub fn deliver<A: HasUi>(app: &mut A, node: NodeId, event: WebEvent) -> bool {
-	let event = shown(app.ui(), node, event);
-	if !take_in(app.ui(), node, &event) {
+pub fn deliver(doc: &mut Document, node: NodeId, event: WebEvent) -> bool {
+	let event = shown(doc, node, event);
+	if !take_in(doc, node, &event) {
 		return false;
 	}
-	Ui::native_event(app, node, Rc::new(event))
+	doc.native_event(node, Rc::new(event))
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{EventKind, HasUi, Tag};
+	use std::cell::RefCell;
+
+	use stencil_ui::{EventKind, Tag};
 
 	use super::*;
-
-	/// An app logging the web events its root sees.
-	struct App {
-		/// The UI.
-		ui:  Ui<Self>,
-		/// Web events as the body sees them.
-		log: Vec<WebEvent>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
 
 	#[test]
 	fn slots_load_when_repointed_and_go_with_their_element() {
@@ -1284,7 +1291,7 @@ mod tests {
 	fn a_still_handed_over_outlives_its_web_view() {
 		let (mut doc, _, page) = scene("width:100px;height:100px");
 		let image = |doc: &mut Document| {
-			doc.add_image(stencil_ui::gfx::ImageData {
+			doc.add_image_for(page, stencil_ui::gfx::ImageData {
 				width:  1,
 				height: 1,
 				format: stencil_ui::gfx::ImageFormat::Rgba8Premul,
@@ -1299,8 +1306,10 @@ mod tests {
 		assert!(take_in(&mut doc, page, &WebEvent::Snapshot { key: dropped, size: [1, 1] }));
 		doc.unembed_web(page);
 		let live = |doc: &Document, key| doc.images.get(&key).is_some_and(|e| e.size != [0, 0]);
-		assert!(live(&doc, kept), "the taker's to remove");
+		assert!(live(&doc, kept), "the page keeps the handed-over still");
 		assert!(!live(&doc, dropped), "a still left with the slot goes with it");
+		doc.remove(page);
+		assert!(!live(&doc, kept), "the handed-over still goes with the page");
 	}
 
 	#[test]
@@ -1339,24 +1348,26 @@ mod tests {
 
 	#[test]
 	fn reports_update_the_slot_and_bubble_to_handlers() {
-		let mut app = App { ui: Ui::new(), log: Vec::new() };
-		let page = app.ui.create(Tag::Div);
-		let body = app.ui.body();
-		app.ui.append(body, page);
-		app.ui.on(body, EventKind::Native, |app: &mut App, ev| {
-			app.log.extend(WebEvent::of(ev).cloned());
+		let mut doc = Document::new();
+		let log: Rc<RefCell<Vec<WebEvent>>> = Rc::default();
+		let page = doc.create(Tag::Div);
+		let body = doc.body();
+		doc.append(body, page);
+		let sink = Rc::clone(&log);
+		doc.on(body, EventKind::Native, move |_, ev| {
+			sink.borrow_mut().extend(WebEvent::of(ev).cloned());
 		});
 		let url = WebEvent::Url(String::from("https://example.com/next"));
-		assert!(!deliver(&mut app, page, url.clone()), "no web view yet");
-		app.ui.embed_web(page, "https://example.com/");
-		app.ui.take_web_requests(page);
-		assert!(deliver(&mut app, page, url.clone()));
+		assert!(!deliver(&mut doc, page, url.clone()), "no web view yet");
+		doc.embed_web(page, "https://example.com/");
+		doc.take_web_requests(page);
+		assert!(deliver(&mut doc, page, url.clone()));
 		let title = WebEvent::Title(String::from("Next"));
-		assert!(deliver(&mut app, page, title.clone()));
-		assert_eq!(app.log, [url, title]);
-		let slot = app.ui.web_slot(page).expect("the slot");
+		assert!(deliver(&mut doc, page, title.clone()));
+		assert_eq!(&*log.borrow(), &[url, title]);
+		let slot = doc.web_slot(page).expect("the slot");
 		assert_eq!((slot.url.as_str(), slot.title.as_str()), ("https://example.com/next", "Next"));
-		assert!(!app.ui.take_web_requests(page).load, "the page is already there");
+		assert!(!doc.take_web_requests(page).load, "the page is already there");
 	}
 
 	/// Loads `file:///…` as `http://host.test/…` and back.
@@ -1382,32 +1393,34 @@ mod tests {
 	/// alone loads as written.
 	#[test]
 	fn a_routed_page_loads_mapped_and_reports_as_the_app_writes_it() {
-		let mut app = App { ui: Ui::new(), log: Vec::new() };
-		let page = app.ui.create(Tag::Div);
-		let body = app.ui.body();
-		app.ui.append(body, page);
-		app.ui.on(body, EventKind::Native, |app: &mut App, ev| {
-			app.log.extend(WebEvent::of(ev).cloned());
+		let mut doc = Document::new();
+		let log: Rc<RefCell<Vec<WebEvent>>> = Rc::default();
+		let page = doc.create(Tag::Div);
+		let body = doc.body();
+		doc.append(body, page);
+		let sink = Rc::clone(&log);
+		doc.on(body, EventKind::Native, move |_, ev| {
+			sink.borrow_mut().extend(WebEvent::of(ev).cloned());
 		});
 		let route = WebAddresses(Arc::new(Files));
-		app.ui.set_web_addresses(page, Some(&route));
-		app.ui.embed_web(page, "file:///srv/a.html");
-		let slot = app.ui.web_slot(page).expect("the slot");
+		doc.set_web_addresses(page, Some(&route));
+		doc.embed_web(page, "file:///srv/a.html");
+		let slot = doc.web_slot(page).expect("the slot");
 		assert_eq!(slot.load_url(), "http://host.test/srv/a.html");
-		app.ui.take_web_requests(page);
+		doc.take_web_requests(page);
 		let moved = WebEvent::Url(String::from("http://host.test/srv/b.html"));
-		assert!(deliver(&mut app, page, moved));
+		assert!(deliver(&mut doc, page, moved));
 		let opened = WebEvent::NewWindow(String::from("http://host.test/srv/c.html"));
-		assert!(deliver(&mut app, page, opened));
-		assert_eq!(app.log, [
+		assert!(deliver(&mut doc, page, opened));
+		assert_eq!(&*log.borrow(), &[
 			WebEvent::Url(String::from("file:///srv/b.html")),
 			WebEvent::NewWindow(String::from("file:///srv/c.html")),
 		]);
-		let slot = app.ui.web_slot(page).expect("the slot");
+		let slot = doc.web_slot(page).expect("the slot");
 		assert_eq!(slot.url, "file:///srv/b.html");
-		assert!(!app.ui.take_web_requests(page).load, "the page is already there");
-		app.ui.embed_web(page, "https://example.com/");
-		let slot = app.ui.web_slot(page).expect("the slot");
+		assert!(!doc.take_web_requests(page).load, "the page is already there");
+		doc.embed_web(page, "https://example.com/");
+		let slot = doc.web_slot(page).expect("the slot");
 		assert_eq!(slot.load_url(), "https://example.com/");
 	}
 }

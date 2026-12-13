@@ -39,9 +39,12 @@ static LAST: Mutex<Option<(gfx::Rect, Vec<String>)>> = Mutex::new(None);
 /// Fills its tile red.
 fn red(cx: &mut PaintCx<'_>, args: &[Value]) {
 	CALLS.fetch_add(1, Ordering::Relaxed);
-	*LAST.lock() = Some((cx.content, args.iter().map(ToString::to_string).collect()));
-	cx.scene
-		.fill(cx.content, gfx::Radii::ZERO, &gfx::Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)));
+	*LAST.lock() = Some((cx.content.raw(), args.iter().map(ToString::to_string).collect()));
+	cx.scene.fill(
+		cx.content.raw(),
+		gfx::Radii::ZERO,
+		&gfx::Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+	);
 }
 
 fn element(doc: &mut Document, class: &str) -> NodeId {
@@ -62,7 +65,6 @@ fn render(
 ) -> gfx::Image {
 	doc.set_viewport(width as f32, height as f32, 1.0);
 	doc.update(0.0);
-	doc.flush();
 	let scene = doc.scene(gpu, renderer).clone();
 	renderer.render_to_image(gpu, &scene, &mut doc.fonts, width, height, 1.0, Rgba::WHITE)
 }
@@ -133,7 +135,7 @@ fn functions_and_kinds_registered_after_a_document_exists_paint_in_later_sheets(
 	});
 	register_paint_source("test-late-red", |cx, _| {
 		cx.scene.fill(
-			cx.content,
+			cx.content.raw(),
 			gfx::Radii::ZERO,
 			&gfx::Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
 		);
@@ -281,7 +283,6 @@ fn registered_filters_convert_and_paint_sources_run_only_where_used() {
 	element(&mut doc, "painted");
 	element(&mut doc, "plain");
 	doc.update(0.0);
-	doc.flush();
 	let scene = doc.scene(&gpu, &mut renderer).clone();
 	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 160, 60, 1.0, Rgba::WHITE);
 

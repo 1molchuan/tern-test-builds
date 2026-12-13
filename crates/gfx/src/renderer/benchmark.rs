@@ -28,7 +28,7 @@ impl GlyphSource for NoGlyphs {
 
 /// One retained window scene, with a changing tile beneath the first pane.
 fn scene(tint: Rgba, glass: bool) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for x in (0..240).step_by(12) {
 		scene.fill(
 			Rect::new(x as f32, 0.0, 4.0, 120.0),

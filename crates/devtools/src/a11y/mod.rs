@@ -198,13 +198,12 @@ struct Built {
 /// folded and the selected element's node; with `reveal`, unfolds the
 /// selected node's ancestors first.
 fn build(
-	doc: &mut Document,
+	doc: &Document,
 	title: &str,
 	closed: &mut HashSet<u64>,
 	selected: Option<NodeId>,
 	reveal: bool,
 ) -> Built {
-	doc.flush();
 	let tree = doc.accessibility_tree(Some(title));
 	let root = tree.tree.as_ref().map_or(a11y::WINDOW, |info| info.root);
 	let nodes: HashMap<accesskit::NodeId, &Node> =
@@ -215,7 +214,6 @@ fn build(
 			parents.insert(*child, *id);
 		}
 	}
-	let doc = &*doc;
 	// The selected element's node, else its nearest exposed ancestor's.
 	let target = selected.and_then(|sel| {
 		doc.inclusive_ancestors(sel)
@@ -276,7 +274,7 @@ fn build(
 				name: name(n),
 			})
 			.collect();
-		let rect = doc.rect_now(sel);
+		let rect = doc.rect_now(sel).raw();
 		let bounds = Some(rect);
 		match nodes.get(&a11y::node_id(sel)) {
 			Some(n) => Detail {

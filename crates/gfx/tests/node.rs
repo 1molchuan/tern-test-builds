@@ -64,7 +64,7 @@ fn a_node_is_drawn_once_and_reused_while_its_version_and_size_hold() {
 		px:       parking_lot::Mutex::new([0; 2]),
 	});
 	let node: Arc<dyn RenderNode> = flat.clone();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.node(Rect::new(4.0, 4.0, 16.0, 8.0), Radii::ZERO, &node);
 	let mut render = |scale: f32| {
 		let side = (32.0 * scale) as u32;

@@ -2,34 +2,38 @@
 //! Image, PNG export, the agent's canvas shots, the image viewer's color
 //! readout), never for something drawn every frame.
 //!
-//! [`Ui::picture`] queues a [`Picture`]. Natively the next frame
+//! [`Document::picture_for`] queues a [`Picture`] for a live node. Natively
+//! the next frame
 //! ([`crate::Document::scene`], or [`crate::Document::render_pictures`] when
 //! the window is hidden) draws the document through its retained GPU
 //! drawing (`stencil-svg-gfx`, the drawing the screen shows) into offscreen
 //! tiles no larger than the device allows and reads them back
-//! ([`render`]); the app's callback gets the pixels in a later
-//! [`run_callbacks`](crate::run_callbacks). The browser cannot read the GPU
-//! back, so there the page rasterizes the document's standalone SVG with its
-//! own renderer, through the hook the web host installs
+//! ([`render`]); the node's callback gets the pixels in a later
+//! [`Document::drain_work`] unless the node was removed. The browser cannot
+//! read the GPU back, so there the page rasterizes the document's standalone
+//! SVG with its own renderer, through the hook the web host installs
 //! ([`set_web_rasterizer`]).
 //!
 //! ```ignore
 //! let picture = Picture::at_scale(svg, 2.0).expect("a drawable size");
-//! app.ui.picture(picture, |app, pixels| {
+//! doc.picture_for(owner, picture, move |doc, pixels| {
 //! 	if let Some(bitmap) = pixels {
-//! 		app.copy_image(bitmap.unpremultiply());
+//! 		doc.emit(owner, bitmap.unpremultiply());
 //! 	}
 //! });
 //! ```
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+	cell::RefCell,
+	rc::{Rc, Weak},
+};
 
 use stencil_color::{Rgb8, Rgba8};
 pub use stencil_image::{PixelRect, PremulBitmap};
 use stencil_media::Svg;
 use stencil_thread::Wake;
 
-use crate::{ClipboardData, HasUi, Ui};
+use crate::{ClipboardData, Document, NodeId};
 
 /// Most pixels one picture reads back (1 GiB of RGBA): larger requests
 /// answer `None` instead of exhausting memory.
@@ -104,7 +108,7 @@ impl Picture {
 #[cfg(native)]
 #[derive(Default)]
 pub(crate) struct PictureState {
-	/// Queued by [`Ui::picture`], rendered at the next paint.
+	/// Queued by [`Document::picture_for`], rendered at the next paint.
 	pending: Vec<Job>,
 }
 
@@ -128,46 +132,58 @@ enum Slot {
 /// Where a picture's pixels go: the slot its callback polls, and the wake
 /// that runs that callback.
 struct Answer {
-	slot: Rc<RefCell<Slot>>,
+	slot: Weak<RefCell<Slot>>,
 	wake: Wake,
 }
 
 impl Answer {
+	#[cfg(native)]
+	fn is_canceled(&self) -> bool {
+		self.slot.strong_count() == 0
+	}
+
 	fn send(self, pixels: Option<PremulBitmap>) {
-		*self.slot.borrow_mut() = Slot::Done(pixels);
-		self.wake.wake();
+		if let Some(slot) = self.slot.upgrade() {
+			*slot.borrow_mut() = Slot::Done(pixels);
+			self.wake.wake();
+		}
 	}
 }
 
-impl<A: 'static> Ui<A> {
+impl Document {
 	/// Renders `picture` once and runs `then` with its premultiplied pixels
 	/// (`None` when it cannot be drawn: an empty or oversized grid, a lost
 	/// GPU, a browser that cannot load it) in a later
-	/// [`run_callbacks`](crate::run_callbacks). Natively the next paint draws
+	/// [`Document::drain_work`] / [`Document::run_callbacks`],
+	/// canceled if `owner` is removed first. Natively the next paint draws
 	/// it on the GPU; in the browser the page rasterizes it.
-	pub fn picture(
+	pub fn picture_for(
 		&mut self,
+		owner: NodeId,
 		picture: Picture,
-		then: impl FnOnce(&mut A, Option<PremulBitmap>) + 'static,
+		then: impl FnOnce(&mut Document, Option<PremulBitmap>) + 'static,
 	) {
+		if !self.contains(owner) {
+			return;
+		}
 		let slot = Rc::new(RefCell::new(Slot::Waiting));
-		let answer = Answer { slot: Rc::clone(&slot), wake: self.work_wake() };
+		let answer = Answer { slot: Rc::downgrade(&slot), wake: self.work_wake() };
 		// Natively the wake asks for the frame that renders it, even with
 		// nothing else to paint; the browser answers on its own.
 		#[cfg(native)]
 		{
 			answer.wake.wake();
-			self.doc.pictures.pending.push(Job { picture, answer });
+			self.pictures.pending.push(Job { picture, answer });
 		}
 		#[cfg(wasm)]
 		web::rasterize(&picture, answer);
 		let mut then = Some(then);
-		self.after_work(move |app| {
+		self.after_work_for(owner, move |doc| {
 			let Slot::Done(pixels) = slot.take() else {
 				return false;
 			};
 			if let Some(then) = then.take() {
-				then(app, pixels);
+				then(doc, pixels);
 			}
 			true
 		});
@@ -175,26 +191,29 @@ impl<A: 'static> Ui<A> {
 }
 
 /// Puts `picture` on the clipboard beside `data`'s other flavors.
+/// `owner` is the node responsible for the write, not a transient menu
+/// item. Removing it before delivery cancels the write.
 ///
 /// `put` gets the data to write, its image `scale` pixels per point (`None`
 /// when the picture could not be drawn). The picture's [`Picture::region`]
 /// must be `None`.
 ///
-/// Natively the image is the picture rendered on the GPU ([`Ui::picture`]),
-/// so `put` runs after the next paint. In the browser `put` runs at once
-/// with the picture's standalone SVG as [`ClipboardData::svg_image`]: the
-/// page draws it inside the copy's user gesture, where a later clipboard
-/// write could be refused.
-pub fn copy<A: HasUi>(
-	app: &mut A,
+/// Natively the image is the picture rendered on the GPU
+/// ([`Document::picture_for`]), so `put` runs after the next paint. In the
+/// browser `put` runs at once with the picture's standalone SVG as
+/// [`ClipboardData::svg_image`]: the page draws it inside the copy's user
+/// gesture, where a later clipboard write could be refused.
+pub fn copy(
+	doc: &mut Document,
+	owner: NodeId,
 	picture: Picture,
 	scale: f64,
 	data: ClipboardData,
-	put: impl FnOnce(&mut A, Option<ClipboardData>) + 'static,
+	put: impl FnOnce(&mut Document, Option<ClipboardData>) + 'static,
 ) {
 	debug_assert!(picture.region.is_none(), "a clipboard image is the whole picture");
 	#[cfg(native)]
-	app.ui().picture(picture, move |app, pixels| {
+	doc.picture_for(owner, picture, move |doc, pixels| {
 		let data = pixels.map(|bitmap| {
 			let bitmap = bitmap.unpremultiply();
 			let image = stencil_input::Image {
@@ -206,19 +225,19 @@ pub fn copy<A: HasUi>(
 			};
 			ClipboardData { image: Some(image), ..data }
 		});
-		put(app, data);
+		put(doc, data);
 	});
 	#[cfg(wasm)]
-	{
+	if doc.contains(owner) {
 		let [width, height] = picture.size;
 		let svg = web::standalone(&picture);
 		let svg_image = Some(stencil_input::SvgImage { svg, width, height, scale });
-		put(app, Some(ClipboardData { svg_image, ..data }));
+		put(doc, Some(ClipboardData { svg_image, ..data }));
 	}
 }
 
 impl crate::Document {
-	/// Whether a picture waits for the next paint ([`Ui::picture`]).
+	/// Whether a picture waits for the next paint ([`Document::picture_for`]).
 	#[cfg_attr(
 		wasm,
 		expect(clippy::unused_self, reason = "the page answers pictures without a paint")
@@ -233,14 +252,18 @@ impl crate::Document {
 
 #[cfg(native)]
 impl crate::Document {
-	/// Renders the pictures queued since the last paint ([`Ui::picture`]).
-	/// [`Self::scene`] does it with every paint; a driver that skips painting
-	/// (a hidden window) calls it so exports still answer.
+	/// Renders the pictures queued since the last paint
+	/// ([`Document::picture_for`]). [`Self::scene`] does it with every paint; a
+	/// driver that skips painting (a hidden window) calls it so exports still
+	/// answer.
 	pub fn render_pictures(&mut self, gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) {
 		if self.pictures.pending.is_empty() {
 			return;
 		}
 		for Job { picture, answer } in std::mem::take(&mut self.pictures.pending) {
+			if answer.is_canceled() {
+				continue;
+			}
 			answer.send(render(gpu, renderer, &mut self.fonts, &picture));
 		}
 		renderer.release_side_canvases();
@@ -252,9 +275,9 @@ impl crate::Document {
 /// Offscreen tiles of at most 4096 px a side (and the device's largest
 /// texture) are each drawn through the document's retained drawing and
 /// copied into the result.
-/// Blocks on the GPU, so only for one-off exports ([`Ui::picture`]), tools
-/// and tests. `None` when the region holds more than [`MAX_PIXELS`] or the
-/// GPU fails to draw or read a tile.
+/// Blocks on the GPU, so only for one-off exports ([`Document::picture_for`]),
+/// tools and tests. `None` when the region holds more than [`MAX_PIXELS`] or
+/// the GPU fails to draw or read a tile.
 #[cfg(native)]
 pub fn render(
 	gpu: &stencil_gfx::Gpu,
@@ -297,7 +320,7 @@ fn render_tiled(
 		Look { current: Rgba::from(picture.current_color.with_alpha(255)), ..Look::default() };
 	let drawing = picture.svg.drawing();
 	let mut draw = |x: u32, y: u32, size: [u32; 2]| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let rect = Rect::new(-(x as f32), -(y as f32), grid_w as f32, grid_h as f32);
 		drawing.draw(&mut scene, rect, &look);
 		renderer.render_to_premul_rgba(gpu, &scene, glyphs, size, 1.0, clear)
@@ -322,8 +345,8 @@ fn render_tiled(
 	Some(PremulBitmap { width, height, pixels })
 }
 
-/// Installs the page's SVG rasterizer, which every [`Ui::picture`] in the
-/// browser goes through: the web host's (`stencil-window`), before the app
+/// Installs the page's SVG rasterizer, which every [`Document::picture_for`] in
+/// the browser goes through: the web host's (`stencil-window`), before the app
 /// runs.
 #[cfg(wasm)]
 pub fn set_web_rasterizer(rasterize: impl Fn(WebJob) + 'static) {
@@ -403,23 +426,13 @@ mod web {
 
 #[cfg(all(test, native))]
 mod tests {
+	use std::{cell::RefCell, rc::Rc};
+
 	use stencil_color::{PremulRgba8, Rgb8, Rgba8};
 	use stencil_media::Svg;
 
 	use super::{Picture, PixelRect, PremulBitmap, render, render_tiled};
-	use crate::{HasUi, Ui, gfx, text::FontSystem};
-
-	struct App {
-		ui:  Ui<Self>,
-		/// The answers delivered, in order.
-		got: Vec<Option<PremulBitmap>>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
+	use crate::{Document, gfx, text::FontSystem};
 
 	/// Red on the left half; `currentColor` on the lower right quarter.
 	const HALVES: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="6"><rect width="6" height="6" fill="#ff0000"/><rect x="6" y="3" width="6" height="3" fill="currentColor"/></svg>"##;
@@ -430,7 +443,8 @@ mod tests {
 			return;
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut app = App { ui: Ui::new(), got: Vec::new() };
+		let mut doc = Document::new();
+		let got: Rc<RefCell<Vec<Option<PremulBitmap>>>> = Rc::new(RefCell::new(Vec::new()));
 		let svg = Svg::parse(HALVES, None).expect("parses");
 		let blue = Rgba8([0, 0, 255, 255]);
 		let picture = Picture {
@@ -439,13 +453,17 @@ mod tests {
 			current_color: Rgb8([0, 255, 0]),
 			..Picture::new(svg, [48, 24])
 		};
-		app.ui.picture(picture, |app, pixels| app.got.push(pixels));
-		assert!(app.got.is_empty(), "nothing before a paint");
-		app.ui.update(0.0);
-		app.ui.scene(&gpu, &mut renderer);
-		crate::run_callbacks(&mut app);
-		let [Some(bitmap)] = app.got.as_slice() else {
-			panic!("one drawn answer, got {}", app.got.len());
+		let owner = doc.create(crate::Tag::Div);
+		doc.append(doc.body(), owner);
+		let out = got.clone();
+		doc.picture_for(owner, picture, move |_, pixels| out.borrow_mut().push(pixels));
+		assert!(got.borrow().is_empty(), "nothing before a paint");
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		doc.run_callbacks();
+		let got = got.borrow();
+		let [Some(bitmap)] = got.as_slice() else {
+			panic!("one drawn answer, got {}", got.len());
 		};
 		// The grid is the document at 4x; the region starts at grid (8, 2).
 		assert_eq!((bitmap.width, bitmap.height), (32, 20));

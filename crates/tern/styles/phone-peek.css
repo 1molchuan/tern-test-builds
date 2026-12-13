@@ -5,7 +5,10 @@
    more) over a frame holding the peeked pane's own live .tn-pane, and whose
    foot copies or quotes its last output. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	/* a pane pill's status: settled, or live while it runs a command */
 	.pe-dot {
 		flex: none;
@@ -158,5 +161,6 @@ html.tn-phone {
 				color: currentColor;
 			}
 		}
+	}
 	}
 }

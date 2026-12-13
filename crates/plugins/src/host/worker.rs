@@ -164,6 +164,8 @@ enum Cmd {
 
 /// What the host API's Lua callbacks share with the worker.
 struct HostState {
+	/// Blocks publish a service model, not terminal output.
+	direct:          bool,
 	/// Block ids `plugin.toml` declares.
 	declared_blocks: Vec<String>,
 	/// Lens ids `plugin.toml` declares.
@@ -231,7 +233,10 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 					id = format!("{id:?}")
 				)));
 			}
-			require_functions("tern.block.define", &id, &def, &["init", "view"])?;
+			require_functions("tern.block.define", &id, &def, &[
+				"init",
+				if h.direct { "model" } else { "view" },
+			])?;
 			block_options(&id, &def)?;
 			h.blocks.borrow_mut().insert(id, def);
 			Ok(())
@@ -444,6 +449,9 @@ fn block_font(id: &str, def: &Table) -> mlua::Result<Option<&'static str>> {
 
 /// A `cx` whose `toast`/`open`/`copy` reach windows.
 trait Effects {
+	fn live(&self) -> mlua::Result<()> {
+		Ok(())
+	}
 	/// Which windows.
 	fn target(&self) -> Target;
 	/// Where requests queue.
@@ -471,12 +479,14 @@ trait Effects {
 /// `cx:toast(level, text, sub?)`, `cx:open(target)`, `cx:copy(text)`.
 fn effect_methods<T: Effects + 'static, M: UserDataMethods<T>>(methods: &mut M) {
 	methods.add_method("toast", |_, this, (level, text, sub): (String, String, Option<String>)| {
+		this.live()?;
 		this
 			.host()
 			.push(Cmd::Effect(this.target(), Effect::Toast { level, text, sub }));
 		Ok(())
 	});
 	methods.add_method("open", |_, this, (target, opts): (String, Option<Table>)| {
+		this.live()?;
 		let window = match opts {
 			Some(opts) => opts.get::<Option<String>>("window")?,
 			None => None,
@@ -487,6 +497,7 @@ fn effect_methods<T: Effects + 'static, M: UserDataMethods<T>>(methods: &mut M) 
 		Ok(())
 	});
 	methods.add_method("copy", |_, this, text: String| {
+		this.live()?;
 		this
 			.host()
 			.push(Cmd::Effect(this.target(), Effect::Copy(text)));
@@ -521,6 +532,7 @@ impl UserData for EffectCx {
 /// The `cx` of a plugin block (valid for the block's life, so timer, process
 /// and fetch callbacks may keep it).
 struct BlockCx {
+	live: Rc<Cell<bool>>,
 	/// The pane.
 	pane: u64,
 	/// Its working directory.
@@ -532,6 +544,14 @@ struct BlockCx {
 }
 
 impl Effects for BlockCx {
+	fn live(&self) -> mlua::Result<()> {
+		if self.live.get() {
+			Ok(())
+		} else {
+			Err(mlua::Error::runtime("plugin pane instance was unmounted"))
+		}
+	}
+
 	fn target(&self) -> Target {
 		Target::Pane(self.pane)
 	}
@@ -552,18 +572,27 @@ impl UserData for BlockCx {
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		effect_methods(methods);
 		methods.add_method("render", |_, this, ()| {
+			this.live()?;
 			this.host.push(Cmd::Render(this.pane));
 			Ok(())
 		});
 		methods.add_method("save", |_, this, ()| {
+			this.live()?;
 			this.host.push(Cmd::Save(this.pane));
 			Ok(())
 		});
 		methods.add_method("exit", |_, this, code: Option<i32>| {
+			this.live()?;
 			this.host.push(Cmd::Exit(this.pane, code.unwrap_or(0)));
 			Ok(())
 		});
 		methods.add_method("frame", |_, this, ops: Value| {
+			this.live()?;
+			if this.host.direct {
+				return Err(mlua::Error::runtime(
+					"direct pane UI is changed by its UI program, not TSP frames",
+				));
+			}
 			let Json::Array(ops) = to_json(&ops)? else {
 				return Err(mlua::Error::runtime(tr!("host_api.frame_list")));
 			};
@@ -571,6 +600,10 @@ impl UserData for BlockCx {
 			Ok(())
 		});
 		methods.add_method("blob", |_, this, (bytes, mime): (LuaString, String)| {
+			this.live()?;
+			if this.host.direct {
+				return Err(mlua::Error::runtime("TSP blobs require a surface block"));
+			}
 			let data = bytes.as_bytes().to_vec();
 			let id = block::blob_id(&data);
 			this
@@ -579,6 +612,7 @@ impl UserData for BlockCx {
 			Ok(id)
 		});
 		methods.add_method("status", |_, this, (state, opts): (Option<String>, Option<Table>)| {
+			this.live()?;
 			let status = match state {
 				Some(state) => Some(block_status(&state, opts.as_ref())?),
 				None => None,
@@ -649,9 +683,131 @@ fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status
 }
 
 /// A running block.
+struct Direct {
+	epoch:   u64,
+	clients: HashMap<u64, Client>,
+	data:    Option<Json>,
+}
+type Browser = crate::replica::Hosted;
+
+/// One browser connection's private VM and its capability lease.
+struct Client {
+	vm:     Browser,
+	grants: Grants,
+}
+
+/// What a browser VM's capabilities hold: the lease (revoked when the
+/// client goes: its connection left, its pane closed, the worker reloaded),
+/// the broker's pump and whether a provider poked or published.
+#[derive(Default)]
+struct Grants {
+	lease: Option<Rc<crate::replica::cap::Access>>,
+	pump:  Option<Rc<dyn Fn()>>,
+	news:  Arc<std::sync::atomic::AtomicBool>,
+	stale: Rc<Cell<bool>>,
+	wake:  Option<Rc<crate::replica::cap::Wake>>,
+}
+impl Drop for Grants {
+	fn drop(&mut self) {
+		if let Some(lease) = &self.lease {
+			lease.revoke();
+		}
+	}
+}
+impl Grants {
+	/// A VM for `bundle` reaching what the user approved of its declared
+	/// capabilities, leased for `conn` and `pane` from the owner's broker
+	/// (the native window's authorization, on the daemon's providers). The
+	/// previous lease ends first.
+	fn script(
+		&mut self,
+		shared: &Shared,
+		wake: &Wake,
+		plugin: &str,
+		(pane, conn): (u64, u64),
+		bundle: &crate::catalog::UiBundle,
+	) -> Result<crate::replica::Script, String> {
+		use crate::replica::cap::{Access, approval_key, authorize};
+		if let Some(old) = self.lease.take() {
+			old.revoke();
+		}
+		self.pump = None;
+		self.wake = None;
+		let approved = shared
+			.approvals
+			.read()
+			.get(&approval_key(plugin, &bundle.name))
+			.cloned()
+			.unwrap_or_default();
+		let names = authorize(&bundle.capabilities, &approved);
+		let broker = shared.broker.read().clone();
+		let Some(broker) = broker.filter(|_| !names.is_empty()) else {
+			return crate::replica::Script::new(bundle);
+		};
+		let access = Access::new(plugin, bundle.name.clone(), conn, Some(pane), names);
+		let (news, poke_wake) = (self.news.clone(), wake.clone());
+		let out = shared.clone();
+		let settings = shared.clone();
+		let grant = broker(&access, super::BrokerCx {
+			poke:  Arc::new(move || {
+				news.store(true, std::sync::atomic::Ordering::Relaxed);
+				poke_wake.wake();
+			}),
+			panes: Arc::clone(&shared.panes),
+			copy:  Rc::new(move |text| out.push(vec![Out::Copy { conn, text }])),
+			// No pane: a connection that left gets nothing, and no other
+			// window of the pane does instead.
+			set:   Rc::new(move |key, value: Json| {
+				settings.push(vec![Out::Effects {
+					to:      super::Target::Client { pane: None, conn },
+					effects: vec![Effect::Setting { key, value: value.to_string() }],
+				}]);
+			}),
+		});
+		let vm = crate::replica::Script::with_caps(bundle, grant.caps.lease(access.clone()))?;
+		let stale = self.stale.clone();
+		let listen: Rc<crate::replica::cap::Wake> =
+			Rc::new(move |_: Option<&mut stencil_ui::Document>| stale.set(true));
+		vm.listen(listen.clone());
+		self.wake = Some(listen);
+		self.pump = grant.pump;
+		self.lease = Some(access);
+		Ok(vm)
+	}
+}
+
+/// The UI entry block `b` of the worker's plugin draws with.
+fn block_bundle<'a>(
+	claims: &'a Catalog,
+	b: Option<&Block>,
+) -> Option<&'a crate::catalog::UiBundle> {
+	let b = b?;
+	let entry = claims.plugins.first()?;
+	entry.block_ui(entry.blocks.iter().find(|t| t.id == b.id)?)
+}
+/// Why a browser's private VM runs.
+#[derive(Clone, Copy)]
+enum Trigger<'a> {
+	/// A connection asked for the pane's image.
+	Subscribe,
+	/// The service published a model.
+	Model,
+	/// The browser's replica heard an event.
+	Input(&'a crate::replica::UiEvent),
+	/// The VM's timers came due.
+	Tick,
+	/// Its capabilities published (answered calls, subscribed revisions).
+	Refresh,
+	/// Its approvals or broker changed: lease anew and redraw from scratch.
+	Regrant,
+}
+
 struct Block {
+	live:    Rc<Cell<bool>>,
 	/// Its id within the plugin.
 	id:      String,
+	/// Headless restricted replica for clients without Luau.
+	direct:  Option<Direct>,
 	/// Its `tern.block.define` table.
 	def:     Table,
 	/// Its Lua state.
@@ -724,13 +880,17 @@ struct Worker {
 	/// Whether it told the runtime its widgets yet (once after loading,
 	/// even with none, so a reload's are what this version registered).
 	told:    bool,
+	/// Wakes the worker from any thread (capability pokes).
+	wake:    Wake,
 	/// The VM (dropped last).
 	vm:      Vm,
 }
 
 impl Drop for Worker {
 	fn drop(&mut self) {
-		self.blocks.clear();
+		for pane in self.blocks.keys().copied().collect::<Vec<_>>() {
+			self.take_block(pane);
+		}
 		self.lenses.clear();
 		self.host.clear();
 	}
@@ -755,13 +915,14 @@ impl Worker {
 			owner: Owner::from(package),
 			profile: Profile::Plugin,
 			data,
-			wake,
+			wake: wake.clone(),
 			clock: shared.clock.clone(),
 		})?;
 		vm.set_locale(active_locale());
 		vm.join(children);
 		let manifest = &package.manifest;
 		let host = Rc::new(HostState {
+			direct: !package.ui.is_empty(),
 			declared_blocks: manifest.blocks.iter().map(|b| b.id.clone()).collect(),
 			declared_lenses: manifest.lenses.iter().map(|l| l.id.clone()).collect(),
 			blocks: RefCell::default(),
@@ -789,11 +950,36 @@ impl Worker {
 			member,
 			serial,
 			told: false,
+			wake,
 			vm,
 		};
 		install(worker.vm.lua(), &worker.vm.api(), &worker.host).map_err(|e| e.to_string())?;
-		let entry = manifest.host.as_deref().unwrap_or_default();
-		worker.vm.run(&package.path(entry))?;
+		if let Some(entry) = manifest.host.as_deref() {
+			worker.vm.run(&package.path(entry))?;
+		} else {
+			// A service-less pane receives its declared kind and launch arguments.
+			// No service code runs.
+			for id in &worker.host.declared_blocks {
+				let lua = worker.vm.lua();
+				let kind = format!("{}.{}", package.id(), id);
+				let def = (|| -> mlua::Result<Table> {
+					let def = lua.create_table()?;
+					def.set(
+						"init",
+						lua.create_function(move |lua, (_, args, _): (Value, Value, Value)| {
+							let data = lua.create_table()?;
+							data.set("kind", kind.as_str())?;
+							data.set("args", args)?;
+							Ok(data)
+						})?,
+					)?;
+					def.set("model", lua.create_function(|_, (state, _): (Value, Value)| Ok(state))?)?;
+					Ok(def)
+				})()
+				.map_err(|e| e.to_string())?;
+				worker.host.blocks.borrow_mut().insert(id.clone(), def);
+			}
+		}
 		for id in &worker.host.declared_blocks {
 			if !worker.host.blocks.borrow().contains_key(id) {
 				return Err(tr!("host.missing_block", id = id.as_str()));
@@ -820,7 +1006,7 @@ impl Worker {
 				break;
 			}
 			self.publish_pauses();
-			let due = [self.vm.next_deadline(), self.lens_deadline()]
+			let due = [self.vm.next_deadline(), self.lens_deadline(), self.ui_deadline()]
 				.into_iter()
 				.flatten()
 				.min();
@@ -858,7 +1044,9 @@ impl Worker {
 		match msg {
 			Ok(Msg::Retire(ack)) => {
 				self.retired = true;
-				self.blocks.clear();
+				for pane in self.blocks.keys().copied().collect::<Vec<_>>() {
+					self.take_block(pane);
+				}
 				self.host.queue.borrow_mut().clear();
 				self.unload();
 				self.flush();
@@ -869,6 +1057,7 @@ impl Worker {
 			Ok(Msg::Sync(ack)) => synced = Some(ack),
 			_ => {},
 		}
+		self.tick_ui();
 		for ready in self.vm.ready() {
 			let Some(ready) = self.vm.unpaused(ready) else {
 				continue;
@@ -992,6 +1181,15 @@ impl Worker {
 		args: impl IntoLuaMulti,
 	) -> Option<R> {
 		let budget = self.vm.context().budget();
+		let scoped;
+		let hook = if self.host.direct
+			&& let Target::Pane(pane) = &target
+		{
+			scoped = format!("{hook}#{pane}");
+			scoped.as_str()
+		} else {
+			hook
+		};
 		match self.vm.call(hook, budget, |_| f.call::<R>(args)) {
 			Ok(r) => Some(r),
 			Err(failure) => {
@@ -1037,6 +1235,45 @@ impl Worker {
 	/// Handles one request.
 	fn handle(&mut self, input: In) {
 		match input {
+			In::UiSubscribe { pane, conn } => self.browser_frame(pane, conn, Trigger::Subscribe),
+			In::UiInput { pane, input, origin } => {
+				if self
+					.blocks
+					.get(&pane)
+					.and_then(|b| b.direct.as_ref())
+					.is_some_and(|d| d.epoch == input.epoch)
+				{
+					let conn = origin.as_ref().map(|o| o.conn);
+					self.host.origin.replace(origin);
+					if input.headless {
+						if let Some(conn) = conn {
+							self.browser_frame(pane, conn, Trigger::Input(&input.event));
+						}
+					} else {
+						self.service_event(pane, &input.event);
+					}
+					self.host.origin.replace(None);
+				}
+			},
+			In::UiDisconnect(conn) => {
+				// Dropping a client revokes its lease.
+				for b in self.blocks.values_mut() {
+					if let Some(d) = &mut b.direct {
+						d.clients.remove(&conn);
+					}
+				}
+			},
+			In::UiRegrant => {
+				let all: Vec<(u64, u64)> = self
+					.blocks
+					.iter()
+					.filter_map(|(&pane, b)| Some((pane, b.direct.as_ref()?)))
+					.flat_map(|(pane, d)| d.clients.keys().map(move |&conn| (pane, conn)))
+					.collect();
+				for (pane, conn) in all {
+					self.browser_frame(pane, conn, Trigger::Regrant);
+				}
+			},
 			In::BlockStart { pane, kind, args, state, cwd, cols, rows } => {
 				self.start_block(pane, &kind, &args, state.as_deref(), cwd, (cols, rows));
 			},
@@ -1078,7 +1315,7 @@ impl Worker {
 			},
 			In::BlockClear { pane } => self.clear_block(pane),
 			In::BlockStop { pane } => {
-				self.blocks.remove(&pane);
+				self.take_block(pane);
 			},
 			In::LensOpen { pane, block, run } => self.lens_open(pane, block, &run),
 			In::LensLine { pane, block, line } => self.lens_line(pane, block, &line),
@@ -1112,7 +1349,7 @@ impl Worker {
 		cwd: Option<String>,
 		dims: (u16, u16),
 	) {
-		self.blocks.remove(&pane);
+		self.take_block(pane);
 		let id = kind.split_once('.').map_or(kind, |(_, id)| id).to_owned();
 		let ty = self.claims.plugins[0].blocks.iter().find(|ty| ty.id == id);
 		let title = ty.map_or(id.as_str(), crate::catalog::BlockType::localized_title);
@@ -1123,17 +1360,25 @@ impl Worker {
 			.as_ref()
 			.and_then(|def| block_options(&id, def).ok())
 			.unwrap_or_default();
-		let bytes =
-			block::start(&block::Start { plugin: &self.plugin, block: &id, title, options: &options });
-		self.out.push(Out::PaneBytes { pane, bytes });
+		if !self.host.direct {
+			let bytes = block::start(&block::Start {
+				plugin: &self.plugin,
+				block: &id,
+				title,
+				options: &options,
+			});
+			self.out.push(Out::PaneBytes { pane, bytes });
+		}
 		let Some(def) = def else {
 			self.end_block(pane, 1, Some(&tr!("host.no_block", kind = kind)));
 			return;
 		};
 		let lua = self.vm.lua();
 		let dims = Rc::new(Cell::new(dims));
+		let live = Rc::new(Cell::new(true));
 		let made = (|| {
 			let cx = lua.create_userdata(BlockCx {
+				live: live.clone(),
 				pane,
 				cwd,
 				dims: Rc::clone(&dims),
@@ -1155,7 +1400,11 @@ impl Worker {
 				return;
 			},
 		};
-		let hook = format!("{id}.init");
+		let hook = if self.host.direct {
+			format!("{id}.{pane}.init")
+		} else {
+			format!("{id}.init")
+		};
 		let budget = self.vm.context().budget();
 		let state = match self
 			.vm
@@ -1163,17 +1412,24 @@ impl Worker {
 		{
 			Ok(state) => state,
 			Err(failure) => {
+				live.set(false);
 				self.fail(&failure, Target::Pane(pane));
 				self.end_block(pane, 1, Some(&failure.message));
 				return;
 			},
 		};
 		self.blocks.insert(pane, Block {
+			live,
 			id,
 			def,
 			state,
 			cx,
 			dims,
+			direct: self.host.direct.then(|| Direct {
+				epoch:   self.shared.generation(),
+				clients: Default::default(),
+				data:    None,
+			}),
 			view: Doc::default(),
 			seq: 0,
 			title: None,
@@ -1190,6 +1446,10 @@ impl Worker {
 		let Some(b) = self.blocks.get_mut(&pane) else {
 			return;
 		};
+		if b.direct.is_some() {
+			self.render(pane);
+			return;
+		}
 		if !b.options.inline() {
 			self
 				.out
@@ -1216,7 +1476,7 @@ impl Worker {
 	/// Ends block `pane` with `status`, printing `error` first.
 	fn end_block(&mut self, pane: u64, status: i32, error: Option<&str>) {
 		let mut bytes = Vec::new();
-		let ended = self.blocks.remove(&pane);
+		let ended = self.take_block(pane);
 		// Its record goes as a program's does when it exits; `done` and
 		// `error` stay to be seen. The pane's own exit drops it too, but
 		// these bytes may reach the pane after the exit does.
@@ -1225,7 +1485,11 @@ impl Worker {
 		}
 		// An inline surface stays as the dead pane's transcript, as a
 		// program's does when it exits.
-		block::close(&mut bytes, error, ended.is_some_and(|b| b.options.inline()));
+		if !self.host.direct {
+			block::close(&mut bytes, error, ended.is_some_and(|b| b.options.inline()));
+		} else if let Some(error) = error {
+			bytes.extend_from_slice(error.as_bytes());
+		}
 		self.out.push(Out::PaneBytes { pane, bytes });
 		self.out.push(Out::PaneExit { pane, status });
 		self.shared.router.block_exited(pane, status);
@@ -1258,7 +1522,7 @@ impl Worker {
 			return;
 		};
 		let sends = || name == "send" && b.options.features.contains(&"send");
-		if !(USER_EVENTS.contains(&name) || sends()) {
+		if b.direct.is_some() || !(USER_EVENTS.contains(&name) || sends()) {
 			return;
 		}
 		let Ok(f) = b.def.get::<Function>("event") else {
@@ -1298,6 +1562,30 @@ impl Worker {
 		};
 		let (id, def, state, cx) = (b.id.clone(), b.def.clone(), b.state.clone(), b.cx.clone());
 		let target = Target::Pane(pane);
+		if self.host.direct {
+			let hook = format!("{id}.{pane}.model");
+			if let Ok(f) = def.get::<Function>("model")
+				&& let Some(data) =
+					self.call::<Value>(&hook, target.clone(), &f, (state.clone(), cx.clone()))
+			{
+				match to_json(&data) {
+					Ok(data) => self.render_direct(pane, data),
+					Err(error) => self.bad_value(&hook, &error.to_string(), target.clone()),
+				}
+			}
+			if let Ok(f) = def.get::<Function>("title")
+				&& let Some(Some(title)) =
+					self.call::<Option<String>>(&format!("{id}.{pane}.title"), target, &f, state)
+				&& let Some(b) = self.blocks.get_mut(&pane)
+				&& b.title.as_ref() != Some(&title)
+			{
+				let mut bytes = Vec::new();
+				block::title(&mut bytes, &title);
+				b.title = Some(title);
+				self.out.push(Out::PaneBytes { pane, bytes });
+			}
+			return;
+		}
 		let Ok(view_fn) = def.get::<Function>("view") else {
 			return;
 		};
@@ -1325,20 +1613,217 @@ impl Worker {
 		let Some(b) = self.blocks.get_mut(&pane) else {
 			return;
 		};
-		let mut bytes = Vec::new();
 		let ops = b.view.ops(&next, block::SURFACE);
 		if !ops.is_empty() {
 			b.seq += 1;
-			block::frame(&mut bytes, b.seq, ops);
+			self
+				.out
+				.push(Out::SurfaceFrame { pane, frame: block::frame(b.seq, ops) });
 		}
 		b.view = next;
 		if title.is_some() && title != b.title {
+			let mut bytes = Vec::new();
 			block::title(&mut bytes, title.as_deref().unwrap_or_default());
 			b.title = title;
-		}
-		if !bytes.is_empty() {
 			self.out.push(Out::PaneBytes { pane, bytes });
 		}
+	}
+
+	fn render_direct(&mut self, pane: u64, data: Json) {
+		let Some(bundle) = block_bundle(&self.claims, self.blocks.get(&pane)) else {
+			return;
+		};
+		let Some(b) = self.blocks.get_mut(&pane) else {
+			return;
+		};
+		let Some(d) = b.direct.as_mut() else { return };
+		if d.data.as_ref() == Some(&data) {
+			return;
+		}
+		d.data = Some(data.clone());
+		let frame = crate::replica::Frame {
+			headless: false,
+			plugin: self.plugin.clone(),
+			bundle: bundle.hash.clone(),
+			epoch: d.epoch,
+			base: b.seq,
+			revision: self.shared.generation(),
+			data,
+			ops: Vec::new(),
+		};
+		b.seq = frame.revision;
+		if let Some(record) = self.shared.router.0.blocks.lock().get_mut(&pane) {
+			record.checkpoint = Some(crate::replica::Frame { base: 0, ..frame.clone() });
+		}
+		self.out.push(Out::UiFrame { pane, frame });
+		// Native-only panes allocate no headless VM and never compute a second
+		// UI.
+		for conn in d.clients.keys().copied().collect::<Vec<_>>() {
+			self.browser_frame(pane, conn, Trigger::Model);
+		}
+	}
+
+	/// Run a browser connection's private VM and send it what changed. Only
+	/// a subscription creates the VM; it lives until the connection leaves.
+	fn browser_frame(&mut self, pane: u64, conn: u64, why: Trigger<'_>) {
+		let Some(bundle) = block_bundle(&self.claims, self.blocks.get(&pane)) else {
+			return;
+		};
+		let Some(d) = self.blocks.get_mut(&pane).and_then(|b| b.direct.as_mut()) else {
+			return;
+		};
+		let Some(data) = d.data.as_ref() else { return };
+		if !matches!(why, Trigger::Subscribe) && !d.clients.contains_key(&conn) {
+			return;
+		}
+		let clock = self.vm.clock();
+		let Client { vm: b, grants } = d.clients.entry(conn).or_insert_with(|| Client {
+			vm:     Browser::new(clock.clone()),
+			grants: Grants::default(),
+		});
+		let (shared, wake, plugin) = (&self.shared, &self.wake, self.plugin.as_str());
+		let make = || grants.script(shared, wake, plugin, (pane, conn), bundle);
+		let step = match why {
+			_ if b.revision() == 0 => b.open(make, data),
+			Trigger::Regrant => b.open(make, data),
+			Trigger::Subscribe => b.resync(),
+			Trigger::Model => b.model(data),
+			Trigger::Input(ev) => b.input(ev, make, data),
+			Trigger::Tick => b.tick(),
+			Trigger::Refresh => b.refresh(),
+		};
+		if step.reset || matches!(why, Trigger::Model) || !step.ops.is_empty() {
+			let revision = self.shared.generation();
+			let base = b.commit(step.reset, revision);
+			self.out.push(Out::UiReplica {
+				pane,
+				conn,
+				frame: crate::replica::Frame {
+					headless: true,
+					plugin: self.plugin.clone(),
+					bundle: bundle.hash.clone(),
+					epoch: d.epoch,
+					base,
+					revision,
+					data: data.clone(),
+					ops: step.ops,
+				},
+			});
+		}
+		for ev in step.sent {
+			self.service_event(pane, &ev);
+		}
+	}
+
+	/// The earliest timer of any browser's private VM.
+	fn ui_deadline(&self) -> Option<Instant> {
+		self
+			.blocks
+			.values()
+			.filter_map(|b| b.direct.as_ref())
+			.flat_map(|d| d.clients.values())
+			.filter_map(|c| c.vm.due())
+			.min()
+	}
+
+	/// Run the browser VMs whose timers came due on the VM's clock.
+	fn tick_ui(&mut self) {
+		let due: Vec<(u64, u64)> = self
+			.blocks
+			.iter()
+			.filter_map(|(&pane, b)| Some((pane, b.direct.as_ref()?)))
+			.flat_map(|(pane, d)| {
+				d.clients
+					.iter()
+					.filter(|(_, c)| c.vm.is_due())
+					.map(move |(&conn, _)| (pane, conn))
+			})
+			.collect();
+		for (pane, conn) in due {
+			self.browser_frame(pane, conn, Trigger::Tick);
+		}
+		// Providers poked from their threads publish here, on the VM's own;
+		// what they published is read on the turn after.
+		let mut pumps: Vec<Rc<dyn Fn()>> = Vec::new();
+		let mut stale: Vec<(u64, u64)> = Vec::new();
+		for d in self.blocks.values().filter_map(|b| b.direct.as_ref()) {
+			for c in d.clients.values() {
+				if c
+					.grants
+					.news
+					.swap(false, std::sync::atomic::Ordering::Relaxed)
+					&& let Some(pump) = &c.grants.pump
+				{
+					pumps.push(pump.clone());
+				}
+			}
+		}
+		for pump in pumps {
+			pump();
+		}
+		for (&pane, b) in &self.blocks {
+			let Some(d) = &b.direct else { continue };
+			stale.extend(
+				d.clients
+					.iter()
+					.filter(|(_, c)| c.grants.stale.replace(false))
+					.map(|(&conn, _)| (pane, conn)),
+			);
+		}
+		for (pane, conn) in stale {
+			self.browser_frame(pane, conn, Trigger::Refresh);
+		}
+	}
+
+	fn service_event(&mut self, pane: u64, ev: &crate::replica::UiEvent) {
+		let Some(b) = self.blocks.get(&pane) else {
+			return;
+		};
+		let Ok(f) = b.def.get::<Function>("event") else {
+			return;
+		};
+		let lua = self.vm.lua();
+		let made = (|| -> mlua::Result<Table> {
+			let t = ev.table(lua)?;
+			if let Some(o) = self.host.origin.borrow().as_ref() {
+				// The table is frozen for the script; the host adds the
+				// sender before handing it over.
+				t.set_readonly(false);
+				t.raw_set("window", o.window.as_str())?;
+				t.set_readonly(true);
+			}
+			Ok(t)
+		})();
+		let (id, state, cx) = (b.id.clone(), b.state.clone(), b.cx.clone());
+		let ev = match made {
+			Ok(ev) => ev,
+			Err(error) => {
+				self.bad_value("event", &error.to_string(), Target::Pane(pane));
+				return;
+			},
+		};
+		let _: Option<()> =
+			self.call(&format!("{id}.event"), Target::Pane(pane), &f, (state, ev, cx));
+		self.after(pane);
+	}
+
+	/// End both halves' resources before recycling the pane or unloading its
+	/// package.
+	fn take_block(&mut self, pane: u64) -> Option<Block> {
+		let mut b = self.blocks.remove(&pane)?;
+		if let Some(d) = &mut b.direct {
+			d.clients.clear();
+		}
+		if let Ok(f) = b.def.get::<Function>("unmount") {
+			let _: Option<()> = self.call(
+				&format!("{}.{pane}.unmount", b.id),
+				Target::Pane(pane),
+				&f,
+				(b.state.clone(), b.cx.clone()),
+			);
+		}
+		b.live.set(false);
+		Some(b)
 	}
 
 	/// Runs block `pane`'s `save`; sends the state when it changed.
@@ -1775,9 +2260,9 @@ impl Worker {
 			Cmd::Frame(pane, ops) => {
 				if let Some(b) = self.blocks.get_mut(&pane) {
 					b.seq += 1;
-					let mut bytes = Vec::new();
-					block::frame(&mut bytes, b.seq, ops);
-					self.out.push(Out::PaneBytes { pane, bytes });
+					self
+						.out
+						.push(Out::SurfaceFrame { pane, frame: block::raw_frame(b.seq, ops) });
 				}
 			},
 			Cmd::Blob { pane, id, mime, data } => {

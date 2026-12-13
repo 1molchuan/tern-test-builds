@@ -19,7 +19,6 @@ use stencil_textbuf::{
 	segment::is_word_char,
 };
 use stencil_thread::Wake;
-use stencil_ui::Ui;
 
 use super::{CodeView, Layout};
 use crate::{Document, find, limits, work::Handle};
@@ -195,7 +194,7 @@ impl Occur {
 impl CodeView {
 	/// Brings the occurrences up to the selection, the document and find
 	/// (starting over when any changed); true when they started over.
-	fn refresh_occur<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
+	fn refresh_occur(&mut self, ui: &mut stencil_ui::Document, doc: &Document) -> bool {
 		let key = Key {
 			version: doc.version,
 			range:   self.sels.primary().range(),
@@ -219,9 +218,9 @@ impl CodeView {
 
 	/// Finds the occurrences in `span` (the rows' bytes), first catching up
 	/// with the selection and the document.
-	pub(super) fn scan_occur<A: 'static>(
+	pub(super) fn scan_occur(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		span: Range<usize>,
 	) {
@@ -231,7 +230,7 @@ impl CodeView {
 
 	/// Catches a change no layout saw, starts the count once the selection
 	/// has rested and puts a finished count on the scrollbar.
-	pub(super) fn step_occur<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) {
+	pub(super) fn step_occur(&mut self, ui: &mut stencil_ui::Document, doc: &Document, now: f64) {
 		if self.refresh_occur(ui, doc) {
 			self.layout(ui, doc);
 		}

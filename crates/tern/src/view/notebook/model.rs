@@ -11,8 +11,10 @@
 //! shape, so undo and redo are one function.
 
 use std::{
+	cell::RefCell,
 	collections::{BTreeMap, VecDeque},
 	ops::{Deref, DerefMut, Range},
+	rc::Rc,
 	time::Duration,
 };
 
@@ -128,7 +130,7 @@ pub struct Cell {
 	/// Code, markdown or raw.
 	pub kind:        CellKind,
 	/// Its source.
-	pub doc:         Document,
+	pub doc:         Rc<RefCell<Document>>,
 	/// Cell metadata, verbatim.
 	pub metadata:    Map<String, Value>,
 	/// Markdown and raw cells' attachments.
@@ -301,7 +303,7 @@ pub fn split_text(text: &str, at: &[usize]) -> Vec<String> {
 impl Cell {
 	/// The source.
 	pub fn source(&self) -> String {
-		self.doc.text.to_string()
+		self.doc.borrow().text.to_string()
 	}
 
 	/// The cell as the file keeps it.
@@ -331,8 +333,8 @@ impl Cell {
 	}
 
 	/// Whether its text changed since it was saved or loaded.
-	pub const fn edited(&self) -> bool {
-		self.doc.version != self.saved
+	pub fn edited(&self) -> bool {
+		self.doc.borrow().version != self.saved
 	}
 
 	/// Whether its input is collapsed (`jupyter.source_hidden`).
@@ -496,7 +498,7 @@ impl Model {
 			key,
 			id: cell.id,
 			kind: cell.kind,
-			doc,
+			doc: Rc::new(RefCell::new(doc)),
 			metadata: cell.metadata,
 			attachments: cell.attachments,
 			count: cell.execution_count,
@@ -588,7 +590,7 @@ impl Model {
 	pub fn mark_saved(&mut self) {
 		self.changed = false;
 		for cell in &mut self.cells {
-			cell.saved = cell.doc.version;
+			cell.saved = cell.doc.borrow().version;
 		}
 	}
 
@@ -650,7 +652,9 @@ impl Model {
 						// A cell whose text and kind stay keeps its document
 						// (its history, its editor) and its run.
 						let same = old.iter().position(|c| {
-							c.key == s.key && c.kind == s.cell.kind && c.doc.text == s.cell.source.as_str()
+							c.key == s.key
+								&& c.kind == s.cell.kind
+								&& c.doc.borrow().text == s.cell.source.as_str()
 						});
 						match same {
 							Some(i) => {

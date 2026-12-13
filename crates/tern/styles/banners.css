@@ -6,7 +6,10 @@
    left (faded, or slid off: swiped or timed out), so the cards below
    glide. Sizes follow the font size (zoom). */
 
-#banners.tn-bn-stack {
+@layer defaults;
+
+@scope (#banners.tn-bn-stack) {
+	:scope {
 	position: fixed;
 	z-index: 94;
 	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px);
@@ -146,24 +149,32 @@
 	}
 }
 
+}
+
 /* the pane's app icon (a one-card Deck: its tile is 74% of --dk, 27px
    centered in the slot as a macOS icon body sits in its 32pt canvas)
    wearing the alert's badge (banners.rs icon); the Notification Center's
    cards wear it too (inbox.css) */
-.tn-bn-ic {
+@scope (.tn-bn-ic) {
+:scope {
 	position: relative;
 	z-index: 2;
 	flex: none;
 	width: 32px;
 	height: 32px;
-	> .tn-dk {
+	> .tn-bn-deck {
+		display: contents;
+	}
+	.tn-dk {
 		--dk: 36px;
 		position: absolute;
 		left: -2px;
 		top: -2px;
 	}
 }
-.tn-bn-k {
+}
+@scope (.tn-bn-k) {
+:scope {
 	position: absolute;
 	right: -3px;
 	bottom: -3px;
@@ -200,6 +211,9 @@
 	}
 }
 
+}
+
+@scope (#banners.tn-bn-stack) {
 .tn-bn-tx {
 	position: relative;
 	z-index: 2;
@@ -247,7 +261,7 @@
 	line-height: 17px;
 	letter-spacing: -0.003em;
 	color: var(--t1);
-	/* a machine line in parts (inbox.rs machine_line) keeps to one line:
+	/* a machine line in parts (inbox.rs detail) keeps to one line:
 	   its longest part (the command, a path) gives way, the facts beside
 	   it (`exit 1`, `1m 24s`) stay whole */
 	&:has(> span) {
@@ -349,9 +363,10 @@
 	letter-spacing: -0.003em;
 	color: var(--t2);
 }
-.tn-renew-do {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-	margin-top: 10px;
+	.tn-renew-do {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 10px;
+	}
 }

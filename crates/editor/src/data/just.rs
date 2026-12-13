@@ -23,13 +23,13 @@ use stencil_code::Feel;
 use stencil_deps::just::{self, Justfile, Recipe};
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_thread::Wake;
-use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, ScrollBlock, Tag, ui};
 
 use self::model::{Asks, Layout};
-use super::{ScriptState, Show};
-use crate::{EditorHost, EditorMut};
+use super::{ScriptState, Show, replace_children};
+use crate::host::{EditorAction, with_state};
 
 /// How often a running recipe's elapsed time ticks once past a minute
 /// (ms); every second before.
@@ -65,9 +65,44 @@ struct StateEl {
 	state: NodeId,
 }
 
+/// A mounted [`JustView`]: the `Copy` handle apps use to reach its state on
+/// its `.ed-dj` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct JustHandle {
+	root: NodeId,
+}
+
+impl JustHandle {
+	/// Wraps an already-mounted `.ed-dj` root node as a [`JustHandle`].
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-dj` root element.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// The recipe list view, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &Document) -> Option<&JustView> {
+		doc.state::<JustView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and recipe list view.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut JustView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// A justfile's recipe list (see the module docs).
 pub struct JustView {
-	id:           u64,
 	root:         NodeId,
 	/// The head's file name, count and setting chips.
 	info:         NodeId,
@@ -112,31 +147,33 @@ pub struct JustView {
 }
 
 impl JustView {
-	/// Mounts block `id`'s recipe list under `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
+	/// Mounts the recipe list under `parent`.
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> JustHandle {
 		let _ = waker;
-		let r = ui!(ui, parent =>
-			<div class="ed-dj" tabindex="0" role="region" aria-label={tr!("data_just.region")}
-				on:keydown={move |app: &mut A, ev| key(app, id, ev)}>
+		let (mut info, mut find, mut filter, mut list) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
+			<div class="ed-dj" tabindex="0" role="region" aria-label={tr!("data_just.region")}>
 				<div class="ed-dj-head">
-					<div ref=info class="ed-dj-info"/>
-					<div class="ed-dj-find">
-						<i:search/>
-						<input ref=filter class="ed-dj-filter" type="search" autocomplete="off" spellcheck="false"
-							placeholder={tr!("data_just.filter")} aria-label={tr!("data_just.filter")}
-							on:input={move |app: &mut A, _| filtered(app, id)}
-							on:keydown={move |app: &mut A, ev| filter_key(app, id, ev)}/>
+					<div ref={&mut info} class="ed-dj-info"/>
+					<div ref={&mut find} class="ed-dj-find">
+						<input ref={&mut filter} class="ed-dj-filter" type="search" autocomplete="off" spellcheck="false"
+							placeholder={tr!("data_just.filter")} aria-label={tr!("data_just.filter")}/>
 					</div>
 				</div>
-				<div ref=list class="ed-dj-list" role="list"/>
+				<div ref={&mut list} class="ed-dj-list" role="list"/>
 			</div>
 		);
-		Self {
-			id,
-			root: r.root,
-			info: r.info,
-			filter: r.filter,
-			list: r.list,
+		let search = IconHandle::mount(Icon::Search, doc, find).root;
+		doc.insert_before(find, search, Some(filter));
+		doc.on(root, EventKind::KeyDown, move |doc, ev| key(doc, root, ev));
+		doc.on(filter, EventKind::Input, move |doc, _| filtered(doc, root));
+		doc.on(filter, EventKind::KeyDown, move |doc, ev| filter_key(doc, root, ev));
+		let view = Self {
+			root,
+			info,
+			filter,
+			list,
 			version: None,
 			path: String::new(),
 			dir: PathBuf::new(),
@@ -155,7 +192,9 @@ impl JustView {
 			ticking: false,
 			asking: None,
 			ask: None,
-		}
+		};
+		doc.set_state(root, view);
+		JustHandle { root }
 	}
 
 	/// The root element.
@@ -163,15 +202,15 @@ impl JustView {
 		self.root
 	}
 
+	/// The `Copy` handle for this view.
+	#[must_use]
+	pub const fn handle(&self) -> JustHandle {
+		JustHandle { root: self.root }
+	}
+
 	/// Shows the justfile `text` at document `version`; cheap when `version`
 	/// is the one shown.
-	pub fn show<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		text: &str,
-		version: u64,
-		show: &Show<'_>,
-	) {
+	pub fn show(&mut self, doc: &mut Document, text: &str, version: u64, show: &Show<'_>) {
 		if self.version == Some(version) && self.path == show.path {
 			return;
 		}
@@ -211,12 +250,12 @@ impl JustView {
 		{
 			self.asking = None;
 		}
-		self.render(ui);
+		self.render(doc);
 	}
 
 	/// Applies finished background work; true when anything changed.
-	pub const fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
-		let _ = ui;
+	pub const fn refresh(&mut self, doc: &mut Document) -> bool {
+		let _ = doc;
 		false
 	}
 
@@ -226,8 +265,8 @@ impl JustView {
 	}
 
 	/// Gives the list the keyboard.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(self.root);
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(self.root);
 	}
 
 	/// The selected recipe's name: the toolbar's crumb.
@@ -249,7 +288,7 @@ impl JustView {
 	}
 
 	/// Selects the recipe holding byte `offset` (⌘E from Source).
-	pub fn reveal<A: EditorHost>(&mut self, ui: &mut Ui<A>, offset: usize) {
+	pub fn reveal(&mut self, doc: &mut Document, offset: usize) {
 		let Some(r) = self
 			.file
 			.recipes
@@ -267,29 +306,29 @@ impl JustView {
 			.any(|&i| self.file.recipes[i].name == name);
 		if !listed {
 			self.query.clear();
-			ui.set_input_value(self.filter, "");
+			doc.set_input_value(self.filter, "");
 			self.layout = Layout::of(&self.file, "");
 		}
 		self.private_open |= private;
 		self.sel = Some(Sel::Recipe(name));
-		self.render(ui);
-		self.reveal_sel(ui);
+		self.render(doc);
+		self.reveal_sel(doc);
 	}
 
 	/// Opens the recipe filter (⌘F).
-	pub fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		ui.focus(self.filter);
-		ui.select_input(self.filter);
+	pub fn open_find(&mut self, doc: &mut Document) {
+		doc.focus(self.filter);
+		doc.select_input(self.filter);
 	}
 
 	/// Shows recipe `name`'s run state.
-	pub fn set_script<A: EditorHost>(&mut self, ui: &mut Ui<A>, name: &str, state: ScriptState) {
+	pub fn set_script(&mut self, doc: &mut Document, name: &str, state: ScriptState) {
 		if self.scripts.get(name) == Some(&state) {
 			return;
 		}
 		self.scripts.insert(name.to_owned(), state);
-		self.paint_states(ui);
-		self.tick(ui);
+		self.paint_states(doc);
+		self.tick(doc);
 	}
 
 	/// Recipe `name`.
@@ -298,7 +337,7 @@ impl JustView {
 	}
 
 	/// Keeps running recipes' elapsed time ticking while the list shows.
-	fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn tick(&mut self, doc: &mut Document) {
 		let since = self
 			.scripts
 			.values()
@@ -312,18 +351,18 @@ impl JustView {
 			return;
 		}
 		self.ticking = true;
-		let every = if ui.now - since < 60_000.0 {
+		let every = if doc.now - since < 60_000.0 {
 			1000.0
 		} else {
 			TICK
 		};
-		let id = self.id;
-		ui.after(every, move |app: &mut A| {
-			with(app, id, |ui, j| {
+		let root = self.root;
+		doc.after_for(root, every, move |doc| {
+			with(doc, root, |doc, j| {
 				j.ticking = false;
-				if ui.rect(j.root).w > 0.0 {
-					j.paint_states(ui);
-					j.tick(ui);
+				if doc.rect(j.root).raw().w > 0.0 {
+					j.paint_states(doc);
+					j.tick(doc);
 				}
 			});
 		});
@@ -331,72 +370,90 @@ impl JustView {
 
 	/// Rebuilds the head and the list (an open popover keeps what was
 	/// typed).
-	fn render<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn render(&mut self, doc: &mut Document) {
 		let typed = self.ask.take().map(|a| {
 			a.inputs
 				.iter()
-				.map(|&n| ui.input_value(n).to_owned())
+				.map(|&n| doc.input_value(n).to_owned())
 				.collect()
 		});
-		self.render_head(ui);
-		ui.clear_children(self.list);
+		self.render_head(doc);
 		self.marks.clear();
 		self.states.clear();
-		let list = self.list;
-		self.render_errors(ui);
-		if self.file.recipes.is_empty() {
-			ui!(ui, list => <div class="ed-dj-empty">{tr!("data_just.empty")}</div>);
-		} else if self.layout.is_empty() {
-			ui!(ui, list => <div class="ed-dj-empty">{tr!("data_just.no_match")}</div>);
-		}
-		let groups = self.layout.groups.clone();
-		for (group, recipes) in &groups {
-			let sec = ui!(ui, list => <div class="ed-dj-group" role="group"/>).root;
-			if let Some(g) = group {
-				let count = recipes.len().to_string();
-				ui!(ui, sec =>
-					<div class="ed-dj-gh"><span class="ed-dj-gt">{g.clone()}</span><span class="ed-dj-gn">{count}</span></div>
-				);
-				ui.set_attr(sec, "aria-label", g.clone());
+		let list_el = self.list;
+		replace_children(doc, list_el, |doc, list| {
+			self.render_errors(doc, list);
+			if self.file.recipes.is_empty() {
+				let empty = doc.create(Tag::Div);
+				doc.append(list, empty);
+				ui!(patch doc, empty => <div class="ed-dj-empty">{tr!("data_just.empty")}</div>);
+			} else if self.layout.is_empty() {
+				let empty = doc.create(Tag::Div);
+				doc.append(list, empty);
+				ui!(patch doc, empty => <div class="ed-dj-empty">{tr!("data_just.no_match")}</div>);
 			}
-			for &i in recipes {
-				self.render_recipe(ui, sec, i);
+			let groups = self.layout.groups.clone();
+			for (group, recipes) in &groups {
+				let sec = doc.create(Tag::Div);
+				doc.append(list, sec);
+				ui!(patch doc, sec => <div class="ed-dj-group" role="group"/>);
+				if let Some(g) = group {
+					let count = recipes.len().to_string();
+					let gh = doc.create(Tag::Div);
+					doc.append(sec, gh);
+					ui!(patch doc, gh =>
+						<div class="ed-dj-gh"><span class="ed-dj-gt">{g.clone()}</span><span class="ed-dj-gn">{count}</span></div>
+					);
+					doc.set_attr(sec, "aria-label", g.clone());
+				}
+				for &i in recipes {
+					self.render_recipe(doc, sec, i);
+				}
 			}
-		}
-		if !self.layout.private.is_empty() {
-			self.render_private(ui);
-		}
-		if !self.file.variables.is_empty() {
-			self.render_vars(ui);
-		}
-		if !self.file.imports.is_empty() {
-			self.render_imports(ui);
-		}
-		self.paint_sel(ui);
-		self.paint_states(ui);
-		self.render_ask(ui, typed);
+			if !self.layout.private.is_empty() {
+				self.render_private(doc, list);
+			}
+			if !self.file.variables.is_empty() {
+				self.render_vars(doc, list);
+			}
+			if !self.file.imports.is_empty() {
+				self.render_imports(doc, list);
+			}
+		});
+		self.paint_sel(doc);
+		self.paint_states(doc);
+		self.render_ask(doc, typed);
 	}
 
 	/// The head: file name, recipe count, setting chips.
-	fn render_head<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		let info = self.info;
-		ui.clear_children(info);
-		let count = tr!("data_just.count", count = self.file.recipes.len());
-		ui!(ui, info =>
-			<span class="ed-dj-file"><i:terminal/><span class="ed-dj-fname">{self.name.clone()}</span></span>
-		);
-		ui!(ui, info => <span class="ed-dj-count">{count}</span>);
-		let settings = &self.file.settings;
-		for (i, s) in settings.iter().enumerate() {
-			// The last `set` of a name wins.
-			if settings[i + 1..].iter().any(|t| t.name == s.name) {
-				continue;
+	fn render_head(&self, doc: &mut Document) {
+		replace_children(doc, self.info, |doc, info| {
+			let count = tr!("data_just.count", count = self.file.recipes.len());
+			let file = doc.create(Tag::Span);
+			doc.append(info, file);
+			let mut name = NodeId::default();
+			ui!(patch doc, file =>
+				<span class="ed-dj-file"><span ref={&mut name} class="ed-dj-fname">{self.name.clone()}</span></span>
+			);
+			let ico = IconHandle::mount(Icon::Terminal, doc, file).root;
+			doc.insert_before(file, ico, Some(name));
+			let count_el = doc.create(Tag::Span);
+			doc.append(info, count_el);
+			ui!(patch doc, count_el => <span class="ed-dj-count">{count}</span>);
+			let settings = &self.file.settings;
+			for (i, s) in settings.iter().enumerate() {
+				// The last `set` of a name wins.
+				if settings[i + 1..].iter().any(|t| t.name == s.name) {
+					continue;
+				}
+				if let Some(label) = s.label() {
+					let full = Self::text_of_setting(s);
+					let chip = doc.create(Tag::Span);
+					doc.append(info, chip);
+					ui!(patch doc, chip => <span class="ed-dj-chip mono" title={full}>{label}</span>);
+				}
 			}
-			if let Some(label) = s.label() {
-				let full = Self::text_of_setting(s);
-				ui!(ui, info => <span class="ed-dj-chip mono" title={full}>{label}</span>);
-			}
-		}
+		});
 	}
 
 	/// A setting as written, for its chip's tooltip.
@@ -408,16 +465,22 @@ impl JustView {
 	}
 
 	/// The lines the parser could not read.
-	fn render_errors<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn render_errors(&self, doc: &mut Document, list: NodeId) {
 		if self.file.errors.is_empty() {
 			return;
 		}
-		let list = self.list;
-		let box_ = ui!(ui, list => <div class="ed-dj-errs" role="note"/>).root;
+		let box_ = doc.create(Tag::Div);
+		doc.append(list, box_);
+		ui!(patch doc, box_ => <div class="ed-dj-errs" role="note"/>);
 		for (range, why) in &self.file.errors {
 			let line = self.line_of(range.start);
 			let text = tr!("data_just.error_line", line = line, why = why.as_str());
-			ui!(ui, box_ => <div class="ed-dj-err"><i:warn-x/><span>{text}</span></div>);
+			let row = doc.create(Tag::Div);
+			doc.append(box_, row);
+			let mut txt = NodeId::default();
+			ui!(patch doc, row => <div class="ed-dj-err"><span ref={&mut txt}>{text}</span></div>);
+			let ico = IconHandle::mount(Icon::WarnX, doc, row).root;
+			doc.insert_before(row, ico, Some(txt));
 		}
 	}
 
@@ -427,8 +490,8 @@ impl JustView {
 	}
 
 	/// One recipe's row under `parent`.
-	fn render_recipe<A: EditorHost>(&mut self, ui: &mut Ui<A>, parent: NodeId, i: usize) {
-		let id = self.id;
+	fn render_recipe(&mut self, doc: &mut Document, parent: NodeId, i: usize) {
+		let root = self.root;
 		let r = &self.file.recipes[i];
 		let name = r.name.clone();
 		let open = self.open.contains(&name);
@@ -436,33 +499,45 @@ impl JustView {
 		let preview = r.preview().unwrap_or_default();
 		let run_label = tr!("data_just.run", name = name.as_str());
 		let (n1, n2) = (name.clone(), name.clone());
-		let row = ui!(ui, parent =>
+		let item = doc.create(Tag::Div);
+		doc.append(parent, item);
+		let (mut line, mut run_btn, mut params, mut tags, mut state) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		ui!(patch doc, item =>
 			<div class="ed-dj-item" class:open={open} class:priv={r.private()} class:documented={r.doc.is_some()} role="listitem">
-				<div ref=line class="ed-dj-row" on:click={move |app: &mut A, _| clicked(app, id, &n1)}>
-					<button class="ed-dj-run" type="button" aria-label={run_label.clone()} title={run_label}
-						on:click={move |app: &mut A, ev| {
+				<div ref={&mut line} class="ed-dj-row" on:click={move |doc, _| clicked(doc, root, &n1)}>
+					<button ref={&mut run_btn} class="ed-dj-run" type="button" aria-label={run_label.clone()} title={run_label}
+						on:click={move |doc, ev| {
 							ev.stop();
-							run(app, id, &n2);
-						}}>
-						<i:play/>
-					</button>
+							run(doc, root, &n2);
+						}}/>
 					<span class="ed-dj-name mono">{name.clone()}</span>
-					<span ref=params class="ed-dj-params"/>
+					<span ref={&mut params} class="ed-dj-params"/>
 					<span class="ed-dj-prev mono">{preview}</span>
-					<span ref=tags class="ed-dj-tags"/>
-					<span ref=state class="ed-dj-state"/>
+					<span ref={&mut tags} class="ed-dj-tags"/>
+					<span ref={&mut state} class="ed-dj-state"/>
 				</div>
 			</div>
 		);
+		IconHandle::mount(Icon::Play, doc, run_btn);
 		for p in &r.params {
 			let label = p.label();
-			ui!(ui, row.params => <span class="ed-dj-param mono" class:req={p.required()}>{label}</span>);
+			let param = doc.create(Tag::Span);
+			doc.append(params, param);
+			ui!(patch doc, param => <span class="ed-dj-param mono" class:req={p.required()}>{label}</span>);
 		}
 		for (deps, label) in [(&r.deps, tr!("data_just.needs")), (&r.after, tr!("data_just.then"))] {
 			if deps.is_empty() {
 				continue;
 			}
-			let group = ui!(ui, row.tags => <span class="ed-dj-deps"><span class="ed-dj-lbl">{label}</span></span>).root;
+			let group = doc.create(Tag::Span);
+			doc.append(tags, group);
+			ui!(patch doc, group => <span class="ed-dj-deps"><span class="ed-dj-lbl">{label}</span></span>);
 			for d in deps {
 				let target = d.name.clone();
 				let text = if d.args.is_empty() {
@@ -471,11 +546,13 @@ impl JustView {
 					format!("{} {}", d.name, d.args.join(" "))
 				};
 				let title = tr!("data_just.go", name = d.name.as_str());
-				ui!(ui, group =>
+				let dep_btn = doc.create(Tag::Button);
+				doc.append(group, dep_btn);
+				ui!(patch doc, dep_btn =>
 					<button class="ed-dj-dep mono" type="button" title={title}
-						on:click={move |app: &mut A, ev| {
+						on:click={move |doc, ev| {
 							ev.stop();
-							go_to(app, id, &target);
+							go_to(doc, root, &target);
 						}}>{text}</button>
 				);
 			}
@@ -483,10 +560,14 @@ impl JustView {
 		if let Some(q) = r.confirm() {
 			let title =
 				q.map_or_else(|| tr!("data_just.confirm_default", name = name.as_str()), str::to_owned);
-			ui!(ui, row.tags => <span class="ed-dj-attr warn" title={title}>{tr!("data_just.confirm")}</span>);
+			let attr = doc.create(Tag::Span);
+			doc.append(tags, attr);
+			ui!(patch doc, attr => <span class="ed-dj-attr warn" title={title}>{tr!("data_just.confirm")}</span>);
 		}
 		for os in r.os() {
-			ui!(ui, row.tags => <span class="ed-dj-attr">{os_label(os)}</span>);
+			let attr = doc.create(Tag::Span);
+			doc.append(tags, attr);
+			ui!(patch doc, attr => <span class="ed-dj-attr">{os_label(os)}</span>);
 		}
 		for a in &r.attributes {
 			if matches!(a.name.as_str(), "group" | "private" | "doc" | "confirm")
@@ -499,105 +580,127 @@ impl JustView {
 			} else {
 				format!("{}({})", a.name, a.args.join(", "))
 			};
-			ui!(ui, row.tags => <span class="ed-dj-attr">{text}</span>);
+			let attr = doc.create(Tag::Span);
+			doc.append(tags, attr);
+			ui!(patch doc, attr => <span class="ed-dj-attr">{text}</span>);
 		}
 		for alias in &r.aliases {
 			let text = tr!("data_just.alias", name = alias.as_str());
-			ui!(ui, row.tags => <span class="ed-dj-alias mono">{text}</span>);
+			let alias_el = doc.create(Tag::Span);
+			doc.append(tags, alias_el);
+			ui!(patch doc, alias_el => <span class="ed-dj-alias mono">{text}</span>);
 		}
-		if let Some(doc) = &r.doc {
-			ui!(ui, row.root => <div class="ed-dj-doc">{doc.clone()}</div>);
+		if let Some(d) = &r.doc {
+			let doc_el = doc.create(Tag::Div);
+			doc.append(item, doc_el);
+			ui!(patch doc, doc_el => <div class="ed-dj-doc">{d.clone()}</div>);
 		}
 		if open && has_body {
-			let body = ui!(ui, row.root => <div class="ed-dj-body mono"/>).root;
+			let body = doc.create(Tag::Div);
+			doc.append(item, body);
+			ui!(patch doc, body => <div class="ed-dj-body mono"/>);
 			for l in &r.body {
 				let l = if l.is_empty() {
 					" ".to_owned()
 				} else {
 					l.clone()
 				};
-				ui!(ui, body => <div class="ed-dj-bl">{l}</div>);
+				let line_el = doc.create(Tag::Div);
+				doc.append(body, line_el);
+				ui!(patch doc, line_el => <div class="ed-dj-bl">{l}</div>);
 			}
 		}
 		if has_body {
-			ui.set_attr(row.line, "aria-expanded", if open { "true" } else { "false" });
+			doc.set_attr(line, "aria-expanded", if open { "true" } else { "false" });
 		}
-		self.marks.push((Sel::Recipe(name.clone()), row.root));
-		self
-			.states
-			.push(StateEl { name, item: row.root, state: row.state });
+		self.marks.push((Sel::Recipe(name.clone()), item));
+		self.states.push(StateEl { name, item, state });
 	}
 
 	/// The "N private" row and, unfolded, the private recipes.
-	fn render_private<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let list = self.list;
+	fn render_private(&mut self, doc: &mut Document, list: NodeId) {
+		let root = self.root;
 		let open = self.private_open || !self.query.is_empty();
 		let label = tr!("data_just.private", count = self.layout.private.len());
-		let sec = ui!(ui, list => <div class="ed-dj-group ed-dj-privs" role="group"/>).root;
-		let head = ui!(ui, sec =>
+		let sec = doc.create(Tag::Div);
+		doc.append(list, sec);
+		ui!(patch doc, sec => <div class="ed-dj-group ed-dj-privs" role="group"/>);
+		let head = doc.create(Tag::Div);
+		doc.append(sec, head);
+		let mut chev = NodeId::default();
+		ui!(patch doc, head =>
 			<div class="ed-dj-fold" class:open={open} role="button"
-				on:click={move |app: &mut A, _| {
-					fold(app, id, Sel::Fold, None);
+				on:click={move |doc, _| {
+					fold(doc, root, Sel::Fold, None);
 				}}>
-				<span class="ed-dj-chev"><i:chev-r/></span>
+				<span ref={&mut chev} class="ed-dj-chev"/>
 				<span>{label}</span>
 			</div>
-		)
-		.root;
-		ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
+		);
+		IconHandle::mount(Icon::ChevR, doc, chev);
+		doc.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
 		self.marks.push((Sel::Fold, head));
 		if open {
 			for i in self.layout.private.clone() {
-				self.render_recipe(ui, sec, i);
+				self.render_recipe(doc, sec, i);
 			}
 		}
 	}
 
 	/// The variables: a head, unfolded `name := value` rows.
-	fn render_vars<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let list = self.list;
+	fn render_vars(&mut self, doc: &mut Document, list: NodeId) {
+		let root = self.root;
 		let open = self.vars_open;
 		let count = self.file.variables.len().to_string();
-		let sec = ui!(ui, list => <div class="ed-dj-sec"/>).root;
-		let head = ui!(ui, sec =>
+		let sec = doc.create(Tag::Div);
+		doc.append(list, sec);
+		ui!(patch doc, sec => <div class="ed-dj-sec"/>);
+		let head = doc.create(Tag::Div);
+		doc.append(sec, head);
+		let mut chev = NodeId::default();
+		ui!(patch doc, head =>
 			<div class="ed-dj-sh ed-dj-fold" class:open={open} role="button"
-				on:click={move |app: &mut A, _| {
-					fold(app, id, Sel::Vars, None);
+				on:click={move |doc, _| {
+					fold(doc, root, Sel::Vars, None);
 				}}>
-				<span class="ed-dj-chev"><i:chev-r/></span>
+				<span ref={&mut chev} class="ed-dj-chev"/>
 				<span class="ed-dj-st">{tr!("data_just.variables")}</span>
 				<span class="ed-dj-gn">{count}</span>
 			</div>
-		)
-		.root;
-		ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
+		);
+		IconHandle::mount(Icon::ChevR, doc, chev);
+		doc.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
 		self.marks.push((Sel::Vars, head));
 		if !open {
 			return;
 		}
 		for v in &self.file.variables {
-			let row = ui!(ui, sec =>
+			let row = doc.create(Tag::Div);
+			doc.append(sec, row);
+			ui!(patch doc, row =>
 				<div class="ed-dj-var mono">
 					<span class="ed-dj-vn">{v.name.clone()}</span>
 					<span class="ed-dj-op">{":="}</span>
 					<span class="ed-dj-vv" title={v.value.clone()}>{one_line(&v.value)}</span>
 				</div>
-			)
-			.root;
+			);
 			if v.export {
-				ui!(ui, row => <span class="ed-dj-attr">{tr!("data_just.export")}</span>);
+				let attr = doc.create(Tag::Span);
+				doc.append(row, attr);
+				ui!(patch doc, attr => <span class="ed-dj-attr">{tr!("data_just.export")}</span>);
 			}
 		}
 	}
 
 	/// The imports and modules, each opening beside.
-	fn render_imports<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let list = self.list;
-		let sec = ui!(ui, list => <div class="ed-dj-sec"/>).root;
-		ui!(ui, sec => <div class="ed-dj-sh"><span class="ed-dj-st">{tr!("data_just.imports")}</span></div>);
+	fn render_imports(&mut self, doc: &mut Document, list: NodeId) {
+		let root = self.root;
+		let sec = doc.create(Tag::Div);
+		doc.append(list, sec);
+		ui!(patch doc, sec => <div class="ed-dj-sec"/>);
+		let sh = doc.create(Tag::Div);
+		doc.append(sec, sh);
+		ui!(patch doc, sh => <div class="ed-dj-sh"><span class="ed-dj-st">{tr!("data_just.imports")}</span></div>);
 		for (i, imp) in self.file.imports.iter().enumerate() {
 			let q = if imp.optional { "?" } else { "" };
 			let text = match (&imp.module, &imp.path) {
@@ -606,76 +709,86 @@ impl JustView {
 				(None, p) => format!("import{q} '{}'", p.as_deref().unwrap_or("")),
 			};
 			let open_label = tr!("data_just.open_beside");
-			let row = ui!(ui, sec =>
-				<div class="ed-dj-imp" role="button" on:click={move |app: &mut A, _| open_import(app, id, i)}>
-					<i:file-code/>
-					<span class="ed-dj-it mono">{text}</span>
-					<span ref=extra class="ed-dj-tags"/>
-					<span class="ed-dj-open" title={open_label.clone()} aria-label={open_label}><i:split/></span>
+			let row = doc.create(Tag::Div);
+			doc.append(sec, row);
+			let (mut it, mut extra, mut open) =
+				(NodeId::default(), NodeId::default(), NodeId::default());
+			ui!(patch doc, row =>
+				<div class="ed-dj-imp" role="button" on:click={move |doc, _| open_import(doc, root, i)}>
+					<span ref={&mut it} class="ed-dj-it mono">{text}</span>
+					<span ref={&mut extra} class="ed-dj-tags"/>
+					<span ref={&mut open} class="ed-dj-open" title={open_label.clone()} aria-label={open_label}/>
 				</div>
 			);
+			let file_ico = IconHandle::mount(Icon::FileCode, doc, row).root;
+			doc.insert_before(row, file_ico, Some(it));
+			IconHandle::mount(Icon::Split, doc, open);
 			if imp.optional {
-				ui!(ui, row.extra => <span class="ed-dj-attr">{tr!("data_just.optional")}</span>);
+				let attr = doc.create(Tag::Span);
+				doc.append(extra, attr);
+				ui!(patch doc, attr => <span class="ed-dj-attr">{tr!("data_just.optional")}</span>);
 			}
-			if let Some(doc) = &imp.doc {
-				ui!(ui, row.extra => <span class="ed-dj-idoc">{doc.clone()}</span>);
+			if let Some(d) = &imp.doc {
+				let idoc = doc.create(Tag::Span);
+				doc.append(extra, idoc);
+				ui!(patch doc, idoc => <span class="ed-dj-idoc">{d.clone()}</span>);
 			}
-			self.marks.push((Sel::Import(i), row.root));
+			self.marks.push((Sel::Import(i), row));
 		}
 	}
 
 	/// Marks the selected row.
-	fn paint_sel<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn paint_sel(&self, doc: &mut Document) {
 		for (sel, node) in &self.marks {
-			ui.toggle_class(*node, "sel", Some(sel) == self.sel.as_ref());
+			doc.toggle_class(*node, "sel", Some(sel) == self.sel.as_ref());
 		}
 	}
 
 	/// Writes every recipe row's run state.
-	fn paint_states<A: 'static>(&self, ui: &mut Ui<A>) {
-		let now = ui.now;
+	fn paint_states(&self, doc: &mut Document) {
+		let now = doc.now;
 		for s in &self.states {
 			let state = self
 				.scripts
 				.get(&s.name)
 				.copied()
 				.unwrap_or(ScriptState::Idle);
-			ui.toggle_class(s.item, "running", matches!(state, ScriptState::Running { .. }));
-			ui.toggle_class(s.state, "ok", matches!(state, ScriptState::Passed { .. }));
-			ui.toggle_class(s.state, "bad", matches!(state, ScriptState::Failed { .. }));
-			ui.toggle_class(s.state, "live", matches!(state, ScriptState::Running { .. }));
+			doc.toggle_class(s.item, "running", matches!(state, ScriptState::Running { .. }));
+			doc.toggle_class(s.state, "ok", matches!(state, ScriptState::Passed { .. }));
+			doc.toggle_class(s.state, "bad", matches!(state, ScriptState::Failed { .. }));
+			doc.toggle_class(s.state, "live", matches!(state, ScriptState::Running { .. }));
 			let text = match state {
 				ScriptState::Idle => String::new(),
 				ScriptState::Running { since } => tr!("data_just.running", time = short(now - since)),
 				ScriptState::Passed { at } => tr!("data_just.passed", time = short(now - at)),
 				ScriptState::Failed { at } => tr!("data_just.failed", time = short(now - at)),
 			};
-			ui.set_text(s.state, &text);
+			doc.set_text(s.state, &text);
 		}
 	}
 
 	/// Scrolls the selected row into view.
-	fn reveal_sel<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn reveal_sel(&self, doc: &mut Document) {
 		if let Some((_, node)) = self
 			.marks
 			.iter()
 			.find(|(s, _)| Some(s) == self.sel.as_ref())
 		{
-			ui.scroll_into_view(*node, ScrollBlock::Nearest);
+			doc.scroll_into_view(*node, ScrollBlock::Nearest);
 		}
 	}
 
 	/// Moves the selection to `sel`.
-	fn set_sel<A: 'static>(&mut self, ui: &mut Ui<A>, sel: Option<Sel>) {
+	fn set_sel(&mut self, doc: &mut Document, sel: Option<Sel>) {
 		if self.sel != sel {
 			self.sel = sel;
-			self.paint_sel(ui);
+			self.paint_sel(doc);
 		}
 	}
 
 	/// The popover asking before a run, under its recipe's row; `typed`:
 	/// what its fields held before the list was rebuilt.
-	fn render_ask<A: EditorHost>(&mut self, ui: &mut Ui<A>, typed: Option<Vec<String>>) {
+	fn render_ask(&mut self, doc: &mut Document, typed: Option<Vec<String>>) {
 		let Some(name) = self.asking.clone() else {
 			return;
 		};
@@ -687,19 +800,23 @@ impl JustView {
 			self.asking = None;
 			return;
 		};
-		let id = self.id;
+		let root = self.root;
 		let asks = Asks::of(&r);
-		let pop = ui!(ui, item =>
+		let pop = doc.create(Tag::Div);
+		doc.append(item, pop);
+		let (mut fields, mut preview, mut go) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
+		ui!(patch doc, pop =>
 			<div class="ed-dj-ask" role="dialog" aria-label={tr!("data_just.run", name = name.as_str())}
-				on:keydown={move |app: &mut A, ev| ask_key(app, id, ev)}
-				on:click={|_app: &mut A, ev| ev.stop()}>
-				<div ref=fields class="ed-dj-fields"/>
+				on:keydown={move |doc, ev| ask_key(doc, root, ev)}
+				on:click={|_, ev| ev.stop()}>
+				<div ref={&mut fields} class="ed-dj-fields"/>
 				<div class="ed-dj-ask-foot">
-					<span ref=preview class="ed-dj-cmd mono"/>
-					<button class="btn sm" type="button" on:click={move |app: &mut A, _| cancel(app, id)}>
+					<span ref={&mut preview} class="ed-dj-cmd mono"/>
+					<button class="btn sm" type="button" on:click={move |doc, _| cancel(doc, root)}>
 						{tr!("data_just.cancel")}
 					</button>
-					<button ref=go class="btn sm accent" type="button" on:click={move |app: &mut A, _| submit(app, id)}>
+					<button ref={&mut go} class="btn sm accent" type="button" on:click={move |doc, _| submit(doc, root)}>
 						{tr!("data_just.ask_run")}
 					</button>
 				</div>
@@ -708,7 +825,9 @@ impl JustView {
 		if let Some(q) = r.confirm() {
 			let q =
 				q.map_or_else(|| tr!("data_just.confirm_default", name = name.as_str()), str::to_owned);
-			ui!(ui, pop.fields => <div class="ed-dj-q">{q}</div>);
+			let q_el = doc.create(Tag::Div);
+			doc.append(fields, q_el);
+			ui!(patch doc, q_el => <div class="ed-dj-q">{q}</div>);
 		}
 		let mut inputs = Vec::new();
 		if asks.args {
@@ -719,101 +838,102 @@ impl JustView {
 					_ if p.variadic.is_some() => tr!("data_just.values").into_owned(),
 					_ => String::new(),
 				};
-				let f = ui!(ui, pop.fields =>
+				let f = doc.create(Tag::Label);
+				doc.append(fields, f);
+				let mut input = NodeId::default();
+				ui!(patch doc, f =>
 					<label class="ed-dj-field">
 						<span class="ed-dj-fl mono">{label.clone()}</span>
-						<input ref=input class="ed-dj-in mono" type="text" autocomplete="off" spellcheck="false"
+						<input ref={&mut input} class="ed-dj-in mono" type="text" autocomplete="off" spellcheck="false"
 							placeholder={placeholder} aria-label={label}
-							on:input={move |app: &mut A, _| asked(app, id)}/>
+							on:input={move |doc, _| asked(doc, root)}/>
 					</label>
 				);
 				let value = typed
 					.as_ref()
 					.and_then(|t| t.get(inputs.len()).cloned())
 					.unwrap_or_else(|| model::prefill(p));
-				ui.set_input_value(f.input, &value);
-				inputs.push(f.input);
+				doc.set_input_value(input, &value);
+				inputs.push(input);
 			}
 		}
-		let first = inputs.first().copied().unwrap_or(pop.go);
-		self.ask = Some(Ask { el: pop.root, inputs, preview: pop.preview });
-		self.paint_ask(ui);
+		let first = inputs.first().copied().unwrap_or(go);
+		self.ask = Some(Ask { el: pop, inputs, preview });
+		self.paint_ask(doc);
 		if typed.is_none() {
-			ui.focus(first);
-			ui.scroll_into_view(pop.root, ScrollBlock::Nearest);
+			doc.focus(first);
+			doc.scroll_into_view(pop, ScrollBlock::Nearest);
 		}
 	}
 
 	/// The fields' values.
-	fn ask_values<A: 'static>(&self, ui: &Ui<A>) -> Vec<String> {
+	fn ask_values(&self, doc: &Document) -> Vec<String> {
 		self.ask.as_ref().map_or_else(Vec::new, |a| {
 			a.inputs
 				.iter()
-				.map(|&n| ui.input_value(n).to_owned())
+				.map(|&n| doc.input_value(n).to_owned())
 				.collect()
 		})
 	}
 
 	/// What the popover would run: the command, or the field missing.
-	fn ask_command<A: 'static>(&self, ui: &Ui<A>) -> Option<Result<String, usize>> {
+	fn ask_command(&self, doc: &Document) -> Option<Result<String, usize>> {
 		let a = self.ask.as_ref()?;
 		let r = self.recipe(self.asking.as_deref()?)?;
 		let args = if a.inputs.is_empty() {
 			Ok(Vec::new())
 		} else {
-			model::args_for(&r.params, &self.ask_values(ui))
+			model::args_for(&r.params, &self.ask_values(doc))
 		};
 		Some(args.map(|args| just::command_in(&self.name, &r.name, &args)))
 	}
 
 	/// Writes the popover's command line and marks no field.
-	fn paint_ask<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn paint_ask(&self, doc: &mut Document) {
 		let (Some(a), Some(name)) = (&self.ask, &self.asking) else {
 			return;
 		};
-		let text = match self.ask_command(ui) {
+		let text = match self.ask_command(doc) {
 			Some(Ok(cmd)) => cmd,
 			_ => format!("{} …", just::command_in(&self.name, name, &[])),
 		};
-		ui.set_text(a.preview, &text);
+		doc.set_text(a.preview, &text);
 		for &n in &a.inputs {
-			ui.remove_class(n, "bad");
+			doc.remove_class(n, "bad");
 		}
 	}
 
 	/// Closes the popover.
-	fn close_ask<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn close_ask(&mut self, doc: &mut Document) {
 		self.asking = None;
 		if let Some(a) = self.ask.take() {
-			ui.remove(a.el);
+			doc.remove(a.el);
 		}
 	}
 }
 
-/// Runs `f` on block `id`'s recipe list.
-fn with<A: EditorHost, R>(
-	app: &mut A,
-	id: u64,
-	f: impl FnOnce(&mut Ui<A>, &mut JustView) -> R,
+/// Runs `f` on the mounted recipe list at `root`.
+fn with<R>(
+	doc: &mut Document,
+	root: NodeId,
+	f: impl FnOnce(&mut Document, &mut JustView) -> R,
 ) -> Option<R> {
-	let EditorMut { ui, view, .. } = app.editor(id)?;
-	let j = view.data_mut()?.just_mut()?;
-	Some(f(ui, j))
+	with_state(doc, root, f)
 }
 
 /// The list's keys (the filter and the popover handle their own).
-fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(key) = ev.key else { return };
 	let mods = ev.mods;
 	let handled = match key.lowercase() {
 		Key::Up | Key::Down if !mods.primary && !mods.alt => {
-			step(app, id, if key == Key::Up { -1 } else { 1 });
+			step(doc, root, if key == Key::Up { -1 } else { 1 });
 			true
 		},
 		Key::Home | Key::End => {
 			step(
-				app,
-				id,
+				doc,
+				root,
 				if key == Key::Home {
 					isize::MIN
 				} else {
@@ -823,40 +943,40 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			true
 		},
 		Key::Right | Key::Left if !mods.primary => {
-			let sel = with(app, id, |_, j| j.sel.clone()).flatten();
-			sel.is_some_and(|sel| fold(app, id, sel, Some(key == Key::Right)))
+			let sel = with(doc, root, |_, j| j.sel.clone()).flatten();
+			sel.is_some_and(|sel| fold(doc, root, sel, Some(key == Key::Right)))
 		},
 		Key::Enter if mods.primary => {
-			let sel = with(app, id, |_, j| j.sel.clone()).flatten();
+			let sel = with(doc, root, |_, j| j.sel.clone()).flatten();
 			match sel {
 				Some(Sel::Recipe(name)) => {
-					run(app, id, &name);
+					run(doc, root, &name);
 					true
 				},
 				_ => false,
 			}
 		},
 		Key::Enter => {
-			let sel = with(app, id, |_, j| j.sel.clone()).flatten();
+			let sel = with(doc, root, |_, j| j.sel.clone()).flatten();
 			match sel {
 				Some(Sel::Import(i)) => {
-					open_import(app, id, i);
+					open_import(doc, root, i);
 					true
 				},
-				Some(sel) => fold(app, id, sel, None),
+				Some(sel) => fold(doc, root, sel, None),
 				None => false,
 			}
 		},
-		Key::Escape => with(app, id, |ui, j| {
+		Key::Escape => with(doc, root, |doc, j| {
 			if j.query.is_empty() {
 				let had = j.sel.is_some();
-				j.set_sel(ui, None);
+				j.set_sel(doc, None);
 				had
 			} else {
-				ui.set_input_value(j.filter, "");
+				doc.set_input_value(j.filter, "");
 				j.query.clear();
 				j.layout = Layout::of(&j.file, "");
-				j.render(ui);
+				j.render(doc);
 				true
 			}
 		})
@@ -870,8 +990,8 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Moves the selection by `by` rows (`isize::MIN`/`MAX`: to the ends).
-fn step<A: EditorHost>(app: &mut A, id: u64, by: isize) {
-	let moved = with(app, id, |ui, j| {
+fn step(doc: &mut Document, root: NodeId, by: isize) {
+	let moved = with(doc, root, |doc, j| {
 		let mut order: Vec<Sel> = Vec::new();
 		for (s, _) in &j.marks {
 			if !order.contains(s) {
@@ -895,20 +1015,20 @@ fn step<A: EditorHost>(app: &mut A, id: u64, by: isize) {
 		};
 		let sel = order[next as usize].clone();
 		let moved = j.sel.as_ref() != Some(&sel);
-		j.set_sel(ui, Some(sel));
-		j.reveal_sel(ui);
+		j.set_sel(doc, Some(sel));
+		j.reveal_sel(doc);
 		moved
 	});
 	if moved == Some(true) {
-		app.feel(Feel::Selection);
+		doc.emit(root, EditorAction::Feel(Feel::Selection));
 	}
 }
 
 /// Unfolds (`Some(true)`), folds (`Some(false)`) or toggles (`None`)
 /// `sel`: a recipe's body, the private recipes, the variables. False when
 /// there is nothing to fold.
-fn fold<A: EditorHost>(app: &mut A, id: u64, sel: Sel, to: Option<bool>) -> bool {
-	with(app, id, |ui, j| {
+fn fold(doc: &mut Document, root: NodeId, sel: Sel, to: Option<bool>) -> bool {
+	with(doc, root, |doc, j| {
 		let was = match &sel {
 			Sel::Recipe(name) => {
 				if j.recipe(name).is_none_or(|r| r.body.is_empty()) {
@@ -936,92 +1056,92 @@ fn fold<A: EditorHost>(app: &mut A, id: u64, sel: Sel, to: Option<bool>) -> bool
 			Sel::Import(_) => {},
 		}
 		j.sel = Some(sel);
-		j.render(ui);
-		j.reveal_sel(ui);
+		j.render(doc);
+		j.reveal_sel(doc);
 		true
 	})
 	.unwrap_or(false)
 }
 
 /// A click on a recipe's row: selects it and shows or hides its body.
-fn clicked<A: EditorHost>(app: &mut A, id: u64, name: &str) {
+fn clicked(doc: &mut Document, root: NodeId, name: &str) {
 	let sel = Sel::Recipe(name.to_owned());
-	if !fold(app, id, sel.clone(), None) {
-		with(app, id, |ui, j| j.set_sel(ui, Some(sel)));
+	if !fold(doc, root, sel.clone(), None) {
+		with(doc, root, |doc, j| j.set_sel(doc, Some(sel)));
 	}
-	with(app, id, |ui, j| j.focus(ui));
+	with(doc, root, |doc, j| j.focus(doc));
 }
 
 /// A dependency chip: selects recipe `name` (unfolding the private ones
 /// when it is one, clearing a filter that hides it).
-fn go_to<A: EditorHost>(app: &mut A, id: u64, name: &str) {
-	let found = with(app, id, |ui, j| {
+fn go_to(doc: &mut Document, root: NodeId, name: &str) {
+	let found = with(doc, root, |doc, j| {
 		let Some(r) = j.file.recipe(name) else {
 			return false;
 		};
 		let offset = r.span.start;
-		j.reveal(ui, offset);
-		j.focus(ui);
+		j.reveal(doc, offset);
+		j.focus(doc);
 		true
 	});
 	if found == Some(true) {
-		app.feel(Feel::Selection);
+		doc.emit(root, EditorAction::Feel(Feel::Selection));
 	}
 }
 
 /// Runs recipe `name`: at once, or through the popover when it asks for
 /// arguments or confirmation.
-fn run<A: EditorHost>(app: &mut A, id: u64, name: &str) {
-	let Some(asks) = with(app, id, |_, j| j.recipe(name).map(Asks::of)).flatten() else {
+fn run(doc: &mut Document, root: NodeId, name: &str) {
+	let Some(asks) = with(doc, root, |_, j| j.recipe(name).map(Asks::of)).flatten() else {
 		return;
 	};
 	if asks.nothing() {
-		start(app, id, name, &[]);
+		start(doc, root, name, &[]);
 		return;
 	}
-	with(app, id, |ui, j| {
-		j.close_ask(ui);
+	with(doc, root, |doc, j| {
+		j.close_ask(doc);
 		j.sel = Some(Sel::Recipe(name.to_owned()));
-		j.paint_sel(ui);
+		j.paint_sel(doc);
 		j.asking = Some(name.to_owned());
-		j.render_ask(ui, None);
+		j.render_ask(doc, None);
 	});
 }
 
 /// Starts recipe `name` with `args` in a pane beside.
-fn start<A: EditorHost>(app: &mut A, id: u64, name: &str, args: &[String]) {
-	let Some((command, dir)) =
-		with(app, id, |_, j| (just::command_in(&j.name, name, args), j.dir.clone()))
+fn start(doc: &mut Document, root: NodeId, name: &str, args: &[String]) {
+	let Some((command, cwd)) =
+		with(doc, root, |_, j| (just::command_in(&j.name, name, args), j.dir.clone()))
 	else {
 		return;
 	};
 	tracing::debug!(recipe = name, command = command.as_str(), "recipe run");
-	app.run_script(id, name, &command, &dir);
-	app.feel(Feel::Light);
+	doc.emit(root, EditorAction::RunScript { script: name.to_owned(), command, cwd });
+	doc.emit(root, EditorAction::Feel(Feel::Light));
 }
 
 /// The popover's ⏎: runs with the fields' arguments, or points at the
 /// field still missing one.
-fn submit<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(out) = with(app, id, |ui, j| {
+fn submit(doc: &mut Document, root: NodeId) {
+	let Some(out) = with(doc, root, |doc, j| {
 		let name = j.asking.clone()?;
-		match j.ask_command(ui)? {
+		match j.ask_command(doc)? {
 			Ok(_) => {
 				let r = j.recipe(&name)?;
 				let inputs = !j.ask.as_ref()?.inputs.is_empty();
 				let args = if inputs {
-					model::args_for(&r.params, &j.ask_values(ui)).ok()?
+					model::args_for(&r.params, &j.ask_values(doc)).ok()?
 				} else {
 					Vec::new()
 				};
-				j.close_ask(ui);
-				j.focus(ui);
+				j.close_ask(doc);
+				j.focus(doc);
 				Some(Ok((name, args)))
 			},
 			Err(i) => {
 				let input = *j.ask.as_ref()?.inputs.get(i)?;
-				ui.add_class(input, "bad");
-				ui.focus(input);
+				doc.add_class(input, "bad");
+				doc.focus(input);
 				Some(Err(()))
 			},
 		}
@@ -1030,24 +1150,26 @@ fn submit<A: EditorHost>(app: &mut A, id: u64) {
 		return;
 	};
 	match out {
-		Ok((name, args)) => start(app, id, &name, &args),
-		Err(()) => app.feel(Feel::Error),
+		Ok((name, args)) => start(doc, root, &name, &args),
+		Err(()) => {
+			doc.emit(root, EditorAction::Feel(Feel::Error));
+		},
 	}
 }
 
 /// Closes the popover without running.
-fn cancel<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, j| {
-		j.close_ask(ui);
-		j.focus(ui);
+fn cancel(doc: &mut Document, root: NodeId) {
+	with(doc, root, |doc, j| {
+		j.close_ask(doc);
+		j.focus(doc);
 	});
 }
 
 /// The popover's keys: ⏎ runs, Esc closes.
-fn ask_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn ask_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	match ev.key {
-		Some(Key::Enter) => submit(app, id),
-		Some(Key::Escape) => cancel(app, id),
+		Some(Key::Enter) => submit(doc, root),
+		Some(Key::Escape) => cancel(doc, root),
 		_ => return,
 	}
 	ev.prevent();
@@ -1055,14 +1177,14 @@ fn ask_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// A field of the popover changed.
-fn asked<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, j| j.paint_ask(ui));
+fn asked(doc: &mut Document, root: NodeId) {
+	with(doc, root, |doc, j| j.paint_ask(doc));
 }
 
 /// The filter changed.
-fn filtered<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, j| {
-		let query = ui.input_value(j.filter).to_owned();
+fn filtered(doc: &mut Document, root: NodeId) {
+	with(doc, root, |doc, j| {
+		let query = doc.input_value(j.filter).to_owned();
 		if query == j.query {
 			return;
 		}
@@ -1075,32 +1197,32 @@ fn filtered<A: EditorHost>(app: &mut A, id: u64) {
 				.first()
 				.map(|&i| Sel::Recipe(j.file.recipes[i].name.clone()));
 		}
-		j.render(ui);
+		j.render(doc);
 	});
 }
 
 /// The filter's keys: ↓ and ⏎ go to the list, ⌘⏎ runs the first hit, Esc
 /// clears it.
-fn filter_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn filter_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let handled = match ev.key {
 		Some(Key::Enter) if ev.mods.primary => {
-			let sel = with(app, id, |_, j| j.sel.clone()).flatten();
+			let sel = with(doc, root, |_, j| j.sel.clone()).flatten();
 			if let Some(Sel::Recipe(name)) = sel {
-				run(app, id, &name);
+				run(doc, root, &name);
 			}
 			true
 		},
-		Some(Key::Down | Key::Enter) => with(app, id, |ui, j| {
-			j.focus(ui);
-			j.reveal_sel(ui);
+		Some(Key::Down | Key::Enter) => with(doc, root, |doc, j| {
+			j.focus(doc);
+			j.reveal_sel(doc);
 		})
 		.is_some(),
-		Some(Key::Escape) => with(app, id, |ui, j| {
-			ui.set_input_value(j.filter, "");
+		Some(Key::Escape) => with(doc, root, |doc, j| {
+			doc.set_input_value(j.filter, "");
 			j.query.clear();
 			j.layout = Layout::of(&j.file, "");
-			j.render(ui);
-			j.focus(ui);
+			j.render(doc);
+			j.focus(doc);
 		})
 		.is_some(),
 		_ => false,
@@ -1112,19 +1234,19 @@ fn filter_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Opens import `i` beside.
-fn open_import<A: EditorHost>(app: &mut A, id: u64, i: usize) {
-	let Some(path) = with(app, id, |ui, j| {
-		j.set_sel(ui, Some(Sel::Import(i)));
+fn open_import(doc: &mut Document, root: NodeId, i: usize) {
+	let Some(path) = with(doc, root, |doc, j| {
+		j.set_sel(doc, Some(Sel::Import(i)));
 		j.file
 			.imports
 			.get(i)
 			.and_then(|imp| model::resolve(&j.dir, imp))
 	})
 	.flatten() else {
-		app.feel(Feel::Error);
+		doc.emit(root, EditorAction::Feel(Feel::Error));
 		return;
 	};
-	app.open_beside(id, &path, &[]);
+	doc.emit(root, EditorAction::OpenBeside { path, key: Vec::new() });
 }
 
 /// A value on one line: line breaks as `⏎`.

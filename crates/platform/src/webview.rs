@@ -498,6 +498,9 @@ pub struct WebViewLook {
 	/// the app gives (a scaled-down page keeps its layout, text sizes
 	/// included, and stays interactive).
 	pub zoom:        f64,
+	/// Texels per page-box pixel on the compositor's raster grid. A window
+	/// hosting a standalone inspector instead uses its own backing scale.
+	pub density:     Option<f64>,
 	/// A running animation or transition on the page's element or one of
 	/// its ancestors moves or scales it: while `true`, a look that changes
 	/// only the device scale keeps the page's current layout scale, so a
@@ -547,6 +550,7 @@ impl Default for WebViewLook {
 			size:        crate::Size::default(),
 			transform:   None,
 			zoom:        1.0,
+			density:     None,
 			moving:      false,
 			page_zoom:   1.0,
 			clip:        None,

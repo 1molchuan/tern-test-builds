@@ -26,12 +26,14 @@
 //! [`Session::tmux_select`]: crate::session::Session::tmux_select
 //! [`Session::tmux_window`]: crate::session::Session::tmux_window
 
+use std::rc::Rc;
+
 use stencil_i18n::tr;
 use stencil_math::{Rect, Size, Vec2};
-use stencil_termview::{Grid, Options};
+use stencil_termview::{Grid, GridHandle, Options, TermSource};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, InlineStyle, NodeId, Ui,
+	Document, EventKind, NodeId, Tag,
 	css::{Length, Property},
 	ui,
 };
@@ -40,7 +42,10 @@ use super::{
 	Tern,
 	surface::{self, Ask, Cx, PaneCx, Views},
 };
-use crate::{daemon::wire::TmuxWindow, session::Pane};
+use crate::{daemon::wire::TmuxView, session::Pane};
+
+const TMUX: stencil_ui::Sheet =
+	stencil_ui::sheet!("tmux.css", "../../styles/tmux.css", tokens = "styles/sheets.tokens");
 
 /// Slack added to an overlay's box (px), so the whole cells its grid fits
 /// ([`Grid::fit`]) are the tmux pane's however the cell's width rounds.
@@ -56,7 +61,7 @@ pub struct Layer {
 	/// One per overlay the view lists.
 	overlays: Vec<Overlay>,
 	/// The native status line, mounted once it first shows.
-	status:   Option<Status>,
+	status:   Option<NodeId>,
 }
 
 /// One overlay: a mirror's grid over the host grid's cells.
@@ -66,30 +71,14 @@ struct Overlay {
 	/// `.tn-tmux-ov`, the positioned box the grid fills.
 	root:     NodeId,
 	/// The mirror's grid.
-	grid:     Grid,
+	grid:     GridHandle,
+	/// The mirror's terminal while it is lent to the grid's own handlers
+	/// ([`Layer::lend_terms`]).
+	slot:     super::stage::TermSlot,
 	/// Its surfaces' views.
 	surfaces: Views,
 	/// It shows.
 	shown:    bool,
-	/// Where it was last placed in the host's body (left, top, width,
-	/// height; px).
-	at:       Option<Rect>,
-}
-
-/// The native status line.
-struct Status {
-	/// `.tn-tmux-st`.
-	root:  NodeId,
-	/// The session's name.
-	name:  NodeId,
-	/// The window buttons' row.
-	list:  NodeId,
-	/// What it shows: the session's name and windows.
-	shown: Option<(String, Vec<TmuxWindow>)>,
-	/// Where it was last placed in the host's body.
-	at:    Option<Rect>,
-	/// It shows.
-	on:    bool,
 }
 
 impl Layer {
@@ -104,13 +93,13 @@ impl Layer {
 	}
 
 	/// Overlay `id`'s grid.
-	pub(super) fn grid(&self, id: u64) -> Option<&Grid> {
-		self.overlay(id).map(|o| &o.grid)
+	pub(super) fn grid<'a>(&self, doc: &'a Document, id: u64) -> Option<&'a Grid> {
+		self.overlay(id).and_then(|o| o.grid.get(doc))
 	}
 
-	/// Overlay `id`'s grid, mutably.
-	pub(super) fn grid_mut(&mut self, id: u64) -> Option<&mut Grid> {
-		self.overlay_mut(id).map(|o| &mut o.grid)
+	/// Overlay `id`'s grid handle.
+	pub(super) fn grid_handle(&self, id: u64) -> Option<GridHandle> {
+		self.overlay(id).map(|o| o.grid)
 	}
 
 	/// Overlay `id`'s surface views.
@@ -118,34 +107,76 @@ impl Layer {
 		self.overlay(id).map(|o| &o.surfaces)
 	}
 
-	/// Overlay `id`'s grid with its surface views.
-	pub(super) fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut Views)> {
-		self.overlay_mut(id).map(|o| (&mut o.grid, &mut o.surfaces))
+	/// Overlay `id`'s surface views, mutably, without borrowing `Document`.
+	pub(super) fn surfaces_only_mut(&mut self, id: u64) -> Option<&mut Views> {
+		self.overlay_mut(id).map(|o| &mut o.surfaces)
+	}
+
+	/// Lends host pane `host`'s mirror terminals to their overlay grids, so
+	/// the grids' own handlers (the wheel, presses, selection) reach them
+	/// while the document dispatches, as a pane's grid does
+	/// (`Stage::lend_terms`).
+	pub(super) fn lend_terms(&self, host: &mut Pane) {
+		let Some(tmux) = host.tmux.as_mut() else {
+			return;
+		};
+		for overlay in &self.overlays {
+			if overlay.slot.borrow().is_none()
+				&& let Some(term) = tmux.mirror_mut(overlay.id).and_then(|m| m.term.take())
+			{
+				*overlay.slot.borrow_mut() = Some(term);
+			}
+		}
+	}
+
+	/// Whether `f` holds for an overlay's slot ([`Self::lend_terms`]).
+	pub(super) fn lent_any(&self, f: impl Fn(&super::stage::TermSlot) -> bool) -> bool {
+		self.overlays.iter().any(|overlay| f(&overlay.slot))
+	}
+
+	/// Returns the mirror terminals [`Self::lend_terms`] lent to host pane
+	/// `host`.
+	pub(super) fn reclaim_terms(&self, host: &mut Pane) {
+		let Some(tmux) = host.tmux.as_mut() else {
+			return;
+		};
+		for overlay in &self.overlays {
+			if let Some(term) = overlay.slot.borrow_mut().take()
+				&& let Some(mirror) = tmux.mirror_mut(overlay.id)
+			{
+				mirror.term = Some(term);
+			}
+		}
 	}
 
 	/// Removes every overlay and the status line.
-	fn clear(&mut self, ui: &mut Ui<Tern>) {
+	fn clear(&mut self, ui: &mut Document) {
 		for overlay in self.overlays.drain(..) {
 			ui.remove(overlay.root);
 		}
 		if let Some(status) = self.status.take() {
-			ui.remove(status.root);
+			ui.remove(status);
 		}
 	}
 }
 
 /// Mounts overlay `id` of host pane `host` into the host's `body`, hidden.
-fn mount_overlay(ui: &mut Ui<Tern>, body: NodeId, host: u64, id: u64) -> Overlay {
-	let root = ui!(ui, body => <div class="tn-tmux-ov off"/>).root;
-	let mut grid = Grid::mount(ui, root, id);
-	grid.set_keyless(true);
+fn mount_overlay(ui: &mut Document, body: NodeId, host: u64, id: u64) -> Overlay {
+	let root = ui.create(Tag::Div);
+	ui.add_class(root, "tn-tmux-ov");
+	ui.add_class(root, "off");
+	ui.append(body, root);
+	ui.attach_component_sheets(root, "tn-tmux", &[TMUX, super::stage::STAGE]);
+	let slot = super::stage::TermSlot::default();
+	let grid = GridHandle::mount(ui, root, Rc::clone(&slot) as TermSource);
+	grid.with_grid(ui, |g, _| g.set_keyless(true));
 	// After the grid's own handlers (bubbling): its press already went to
 	// the surfaces or the mirror's cells.
-	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+	ui.on_event(root, EventKind::PointerDown, move |doc, ev| {
 		ev.keep_focus();
-		press(app, host, id);
+		super::defer(doc, move |app| press(app, host, id));
 	});
-	Overlay { id, root, grid, surfaces: Views::default(), shown: false, at: None }
+	Overlay { id, root, grid, slot, surfaces: Views::default(), shown: false }
 }
 
 /// A press into overlay `id` of host pane `host`: the keyboard goes to the
@@ -154,9 +185,9 @@ fn mount_overlay(ui: &mut Ui<Tern>, body: NodeId, host: u64, id: u64) -> Overlay
 fn press(app: &mut Tern, host: u64, id: u64) {
 	let Tern { ui, session, stage, .. } = app;
 	if session.focus_id() == Some(host)
-		&& let Some(grid) = stage.grid_mut(host)
+		&& let Some(handle) = stage.grid_handle(host)
 	{
-		grid.focus(ui);
+		handle.focus(ui);
 	}
 	let active = session
 		.pane(host)
@@ -167,71 +198,48 @@ fn press(app: &mut Tern, host: u64, id: u64) {
 	}
 }
 
-/// Mounts the status line into the host pane `host`'s `body`, hidden.
-fn mount_status(ui: &mut Ui<Tern>, body: NodeId) -> Status {
-	let r = ui!(ui, body =>
-		<div class="tn-tmux-st off" role="toolbar" aria-label={tr!("stage.tmux.tmux_windows")}
-			on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
-			<span class="tn-tmux-sess" title={tr!("stage.tmux.tmux_session")}>
-				<i:terminal/><span ref=name class="tn-tmux-name"/>
-			</span>
-			<div ref=list class="tn-tmux-wins"/>
-		</div>
-	);
-	Status { root: r.root, name: r.name, list: r.list, shown: None, at: None, on: false }
-}
-
-/// What tmux's window flags say beyond current and last (which the
-/// strip's highlight says): zoomed, bell, activity, silence, marked.
-fn marks(flags: &str) -> String {
-	flags.chars().filter(|c| !matches!(c, '*' | '-')).collect()
-}
-
-/// Fills the status line's window row with `windows` of host pane `host`.
-fn fill_windows(ui: &mut Ui<Tern>, list: NodeId, host: u64, windows: &[TmuxWindow]) {
-	ui.clear_children(list);
-	for w in windows {
-		let window = w.id;
-		let label = format!("{}:{}", w.index, w.name);
+/// Reordering windows keeps the focused button and its current press.
+fn status_line(ui: &mut Document, body: NodeId, host: u64, view: &TmuxView) -> NodeId {
+	let windows = view.windows.iter().map(|w| {
 		let title =
-			tr!("stage.tmux.window", w_index = w.index, w_name = AsRef::<str>::as_ref(&w.name),);
-		let extra = marks(&w.flags);
-		let unmarked = extra.is_empty();
-		let super::tabrow::Row::Tmux { root, title: label_node, meta } =
-			super::tabrow::mount(ui, list, super::tabrow::Layout::Tmux)
-		else {
-			unreachable!()
-		};
-		ui.set_attr(root, "title", title.clone());
-		ui.set_attr(root, "aria-label", title);
-		ui.set_text(label_node, &label);
-		ui.set_text(meta, &extra);
-		ui.on(root, EventKind::Click, move |app: &mut Tern, _| {
-			app.session.tmux_window(host, window);
-		});
-		ui.toggle_class(root, "on", w.active);
-		ui.toggle_class(root, "bell", w.flags.contains('!'));
-		ui.toggle_class(root, "act", w.flags.contains(['#', '~']));
-		ui.toggle_class(root, "zoom", w.flags.contains('Z'));
-		ui.toggle_class(meta, "none", unmarked);
-	}
+			tr!("stage.tmux.window", w_index = w.index, w_name = AsRef::<str>::as_ref(&w.name));
+		// Current and last already show in the strip's highlight.
+		let marks: String = w
+			.flags
+			.chars()
+			.filter(|c| !matches!(c, '*' | '-'))
+			.collect();
+		(w.id, w, title, marks)
+	});
+	ui!(retain ui, body =>
+		<div class="tn-tmux-st off" class:top={view.status_top}
+			role="toolbar" aria-label={tr!("stage.tmux.tmux_windows")}
+			on:pointerdown={|_, ev| ev.keep_focus()}>
+			<span class="tn-tmux-sess" title={tr!("stage.tmux.tmux_session")}>
+				<i:terminal/><span class="tn-tmux-name">{view.session.as_str()}</span>
+			</span>
+			<div class="tn-tmux-wins">
+				for (window, w, title, marks) in windows, key = window {
+					<button class="tn-tmux-win" class:on={w.active} class:bell={w.flags.contains('!')}
+						class:act={w.flags.contains(['#', '~'])} class:zoom={w.flags.contains('Z')}
+						title={AsRef::<str>::as_ref(&title)} aria-label={AsRef::<str>::as_ref(&title)}
+						on:click={move |doc, _| super::defer(doc, move |app| app.session.tmux_window(host, window))}>
+						<span class="tn-tmux-lbl">{format!("{}:{}", w.index, w.name)}</span>
+						<span class="tn-tmux-fl" class:none={marks.is_empty()}>{marks}</span>
+					</button>
+				}
+			</div>
+		</div>
+	)
 }
 
-/// Places `node` at `at` (left, top, width, height in the host's body)
-/// unless it is there already (`was`).
-fn place(ui: &mut Ui<Tern>, node: NodeId, at: Rect, was: &mut Option<Rect>) {
-	if *was == Some(at) {
-		return;
-	}
-	*was = Some(at);
-	ui.set_style(
-		node,
-		InlineStyle::new()
-			.with(Property::Left, Length::Px(at.x))
-			.with(Property::Top, Length::Px(at.y))
-			.with(Property::Width, Length::Px(at.w))
-			.with(Property::Height, Length::Px(at.h)),
-	);
+/// Positions a native layer over its cells, relative to the pane body.
+fn place(ui: &mut Document, node: NodeId, at: Rect) {
+	ui.style(node)
+		.set(Property::Left, Length::Px(at.x))
+		.set(Property::Top, Length::Px(at.y))
+		.set(Property::Width, Length::Px(at.w))
+		.set(Property::Height, Length::Px(at.h));
 }
 
 /// The writes of host pane `pane`'s frame, its view mounted in `body`:
@@ -242,7 +250,7 @@ fn place(ui: &mut Ui<Tern>, node: NodeId, at: Rect, was: &mut Option<Rect>) {
 /// pane) and fills the status line. Where they go is [`fit`]'s.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
 pub(super) fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	layer: &mut Layer,
 	body: NodeId,
 	pane: &mut Pane,
@@ -253,11 +261,12 @@ pub(super) fn sync(
 	cx: &Cx,
 ) {
 	let host = pane.id;
-	let caption = pane.label();
-	let Some(tmux) = pane.tmux.as_mut() else {
+	if pane.tmux.is_none() {
 		layer.clear(ui);
 		return;
-	};
+	}
+	let caption = pane.label();
+	let tmux = pane.tmux.as_mut().expect("tmux client");
 	layer.overlays.retain(|o| {
 		let keep = tmux.overlay(o.id).is_some();
 		if !keep {
@@ -272,10 +281,12 @@ pub(super) fn sync(
 	}
 	let options = Options { padding: Vec2::ZERO, ..options };
 	for overlay in &mut layer.overlays {
-		overlay.grid.set_options(ui, options);
-		overlay.grid.set_font(ui, font);
 		let active = tmux.overlay(overlay.id).is_some_and(|o| o.active);
 		let Some(term) = tmux.mirror_mut(overlay.id).and_then(|m| m.term.as_mut()) else {
+			overlay.grid.with_grid(ui, |grid, ui| {
+				grid.set_options(ui, options);
+				grid.set_font(ui, font);
+			});
 			continue;
 		};
 		let me = PaneCx {
@@ -291,31 +302,26 @@ pub(super) fn sync(
 			git:      None,
 			checkout: false,
 		};
-		surface::sync(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx);
+		overlay.grid.with_grid(ui, |grid, ui| {
+			grid.set_options(ui, options);
+			grid.set_font(ui, font);
+			surface::sync(ui, grid, &mut overlay.surfaces, term, &me, cx);
+		});
 	}
 	let view = &tmux.view;
 	if !status_on || view.status_rows == 0 {
-		// Nothing for [`fit`] to show until it is filled again.
-		if let Some(status) = layer.status.as_mut() {
-			status.shown = None;
-			if status.on {
-				status.on = false;
-				ui.add_class(status.root, "off");
-			}
+		if let Some(status) = layer.status {
+			ui.set_attr(status, "hidden", true);
+			ui.add_class(status, "off");
 		}
 		return;
 	}
-	let status = layer.status.get_or_insert_with(|| mount_status(ui, body));
-	let same = status
-		.shown
-		.as_ref()
-		.is_some_and(|(name, windows)| *name == view.session && *windows == view.windows);
-	if !same {
-		ui.set_text(status.name, &view.session);
-		fill_windows(ui, status.list, host, &view.windows);
-		status.shown = Some((view.session.clone(), view.windows.clone()));
+	let status = status_line(ui, body, host, view);
+	if layer.status.is_none() {
+		ui.attach_component_sheets(status, "tn-tmux", &[TMUX]);
+		layer.status = Some(status);
 	}
-	ui.toggle_class(status.root, "top", view.status_top);
+	ui.remove_attr(status, "hidden");
 }
 
 /// The fits of host pane `pane`'s frame once it is laid out, after its own
@@ -327,7 +333,7 @@ pub(super) fn sync(
 /// tmux's status rows while it shows. Asks for the window go to `asks`.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
 pub(super) fn fit(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	layer: &mut Layer,
 	body: NodeId,
 	host: &Grid,
@@ -351,9 +357,11 @@ pub(super) fn fit(
 		(s.cols(), s.rows()) == (view.cols, view.rows) && s.display_offset() == 0
 	}) && !ui.has_class(host.root(), "scrolled");
 	let cell_h = host.cell().map(|c| c.size().h).filter(|_| lined);
-	let origin = ui.rect(body);
+	let origin = ui.rect(body).raw();
 	// The status line first: overlays never sit on its rows.
-	if let Some(status) = layer.status.as_mut() {
+	if let Some(status) = layer.status
+		&& ui.attr(status, "hidden").is_none()
+	{
 		let rows = view.status_rows;
 		let row = if view.status_top {
 			0
@@ -361,25 +369,15 @@ pub(super) fn fit(
 			view.rows.saturating_sub(rows)
 		};
 		let rect = cell_h
-			.filter(|_| rows > 0 && status.shown.is_some())
+			.filter(|_| rows > 0)
 			.and_then(|h| Some((h, host.cell_rect(ui, row, 0, view.cols)?)));
-		match rect {
-			Some((h, r)) => {
-				let at = Rect::from_origin_size(
-					r.origin() - origin.origin(),
-					Size::new(r.w + BLEED, f32::from(rows) * h),
-				);
-				place(ui, status.root, at, &mut status.at);
-				if !status.on {
-					status.on = true;
-					ui.remove_class(status.root, "off");
-				}
-			},
-			None if status.on => {
-				status.on = false;
-				ui.add_class(status.root, "off");
-			},
-			None => {},
+		ui.toggle_class(status, "off", rect.is_none());
+		if let Some((h, r)) = rect {
+			let at = Rect::from_origin_size(
+				r.origin() - origin.origin(),
+				Size::new(r.w + BLEED, f32::from(rows) * h),
+			);
+			place(ui, status, at);
 		}
 	}
 	for overlay in &mut layer.overlays {
@@ -415,7 +413,7 @@ pub(super) fn fit(
 			r.origin() - origin.origin(),
 			Size::new(r.w + SLACK, f32::from(spot.rows) * h + SLACK),
 		);
-		place(ui, overlay.root, at, &mut overlay.at);
+		place(ui, overlay.root, at);
 		if !overlay.shown {
 			overlay.shown = true;
 			ui.remove_class(overlay.root, "off");
@@ -433,7 +431,9 @@ pub(super) fn fit(
 			git:      None,
 			checkout: false,
 		};
-		surface::fit(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx, true, asks);
+		overlay.grid.with_grid(ui, |grid, ui| {
+			surface::fit(ui, grid, &mut overlay.surfaces, term, &me, cx, true, asks);
+		});
 	}
 }
 
@@ -441,7 +441,7 @@ pub(super) fn fit(
 /// grids (`window`: the window has key focus) and diffs their surfaces'
 /// views; returns whether frames are needed.
 pub(super) fn tick(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	layer: &mut Layer,
 	pane: &mut Pane,
 	focused: bool,
@@ -463,7 +463,6 @@ pub(super) fn tick(
 		let Some(term) = tmux.mirror_mut(overlay.id).and_then(|m| m.term.as_mut()) else {
 			continue;
 		};
-		frames |= overlay.grid.tick(ui, Some(&mut *term), window);
 		let me = PaneCx {
 			id:       overlay.id,
 			dir:      pane.dir.path.clone(),
@@ -477,7 +476,14 @@ pub(super) fn tick(
 			git:      None,
 			checkout: false,
 		};
-		frames |= surface::tick(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx);
+		frames |= overlay
+			.grid
+			.with_grid(ui, |grid, ui| {
+				let mut f = grid.tick(ui, Some(&mut *term), window);
+				f |= surface::tick(ui, grid, &mut overlay.surfaces, term, &me, cx);
+				f
+			})
+			.unwrap_or(false);
 	}
 	frames
 }

@@ -20,21 +20,27 @@ mod grid;
 mod model;
 mod thumbs;
 
-use std::{cell::Cell, fs, rc::Rc, sync::Arc};
+use std::{
+	cell::{Cell, RefCell},
+	fs,
+	rc::Rc,
+	sync::Arc,
+};
 
 use jiff::Timestamp;
 use stencil_i18n::tr;
 use stencil_kit::{
-	Button, ButtonHandle, Checkbox, CheckboxHandle, ColorWell, ColorWellHandle, FieldHandle,
-	Segmented, SegmentedHandle, TextField,
+	Button, ButtonHandle, CheckAction, Checkbox, CheckboxHandle, ColorWell, ColorWellAction,
+	ColorWellHandle, FieldAction, FieldHandle, Segmented, SegmentedAction, SegmentedHandle,
+	TextField,
 };
 use stencil_system::{
 	DialogResult, FileFilter, HasSystem, MessageBox, MessageKind, OpenDialog, SaveDialog, System,
 	SystemEvent,
 };
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
-	Ui, css::Property as P, gfx::RenderOptions, sheet,
+	Document, EventKind, Handle, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
+	css::Property as P, gfx::RenderOptions, sheet,
 };
 use stencil_window::{Chrome, Doc, GpuPolicy, Shared, Size, WindowOptions};
 
@@ -49,13 +55,17 @@ use crate::{
 };
 
 /// The editor's stylesheet.
-const SHEET: Sheet = sheet!("editor.css", "../../styles/editor.css");
+const SHEET: Sheet =
+	sheet!("editor.css", "../../styles/editor.css", tokens = "styles/sheets.tokens");
 /// Longest preset name the name field accepts, in characters.
 const MAX_NAME: usize = 60;
 /// How long a stroke's changes wait before the pet shows them, in ms.
 const PREVIEW_DELAY_MS: f64 = 16.0;
 /// The pinned clock of headless sessions (2026-01-01T00:00:00Z).
 const HEADLESS_EPOCH_S: i64 = 1_767_225_600;
+
+/// Deferred editor callbacks queued from DOM / kit listeners.
+type Actions<T> = Rc<RefCell<Vec<Box<dyn FnOnce(&mut T)>>>>;
 
 /// A dialog waiting for its answer.
 #[derive(Debug)]
@@ -153,17 +163,17 @@ struct PresetRow {
 }
 
 impl PresetRow {
-	fn localize(&self, ui: &mut Ui<PatternEditor>, preset: &PatternPreset) {
+	fn localize(&self, doc: &mut Document, preset: &PatternPreset) {
 		let name = preset.display_name();
 		let (kind, label) = if preset.built_in {
 			(tr!("editor.preset.built-in"), tr!("editor.preset.built-in-label", name = &name))
 		} else {
 			(tr!("editor.preset.custom"), tr!("editor.preset.custom-label", name = &name))
 		};
-		ui.set_attr(self.button, "aria-label", label);
-		ui.set_text(self.name, &name);
-		ui.set_attr(self.button, "title", name.into_owned());
-		ui.set_text(self.caption, &kind);
+		doc.set_attr(self.button, "aria-label", label);
+		doc.set_text(self.name, &name);
+		doc.set_attr(self.button, "title", name.into_owned());
+		doc.set_text(self.caption, &kind);
 	}
 }
 
@@ -201,13 +211,13 @@ struct Refs {
 	/// The part picker.
 	part:                SegmentedHandle,
 	/// The coat color wells, in [`ColorSlot::ALL`] order.
-	wells:               Vec<(ColorWellHandle<PatternEditor>, NodeId)>,
+	wells:               Vec<(ColorWellHandle<()>, NodeId)>,
 	/// The odd-eye toggle.
 	odd_eye:             CheckboxHandle,
 	/// The per-eye colors' row.
 	odd_row:             NodeId,
 	/// The brush color well.
-	brush_color:         ColorWellHandle<PatternEditor>,
+	brush_color:         ColorWellHandle<()>,
 	/// The brush size picker.
 	brush:               SegmentedHandle,
 	/// The erase toggle.
@@ -221,7 +231,7 @@ struct Refs {
 /// The pattern editor document.
 pub struct PatternEditor {
 	/// The document.
-	pub ui:     Ui<Self>,
+	pub ui:     Document,
 	/// Pattern and presets, shared with the pet.
 	shared:     Shared<Data>,
 	/// Live rendering settings when opened from the pet.
@@ -252,12 +262,8 @@ pub struct PatternEditor {
 	preview_at: Option<f64>,
 	/// New presets' time stamps and ids.
 	clock:      Clock,
-}
-
-impl HasUi for PatternEditor {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	/// Callbacks queued from UI/kit handlers.
+	actions:    Actions<Self>,
 }
 
 impl PatternEditor {
@@ -286,10 +292,11 @@ impl PatternEditor {
 		} else {
 			Clock::Pinned { seed: 0x00c1_a3d1 }
 		};
-		let mut ui = Ui::<Self>::new();
+		let mut ui = Document::new();
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
-		let refs = mount(&mut ui);
+		let actions = Actions::default();
+		let refs = mount(&mut ui, &actions);
 		let mut editor = Self {
 			ui,
 			shared,
@@ -307,10 +314,23 @@ impl PatternEditor {
 			stroke: None,
 			preview_at: None,
 			clock,
+			actions,
 		};
 		editor.localize();
 		editor.render();
 		editor
+	}
+
+	fn drain_actions(&mut self) {
+		loop {
+			let pending = std::mem::take(&mut *self.actions.borrow_mut());
+			if pending.is_empty() {
+				break;
+			}
+			for action in pending {
+				action(self);
+			}
+		}
 	}
 
 	/// Shares the host's live rendering settings with the pet.
@@ -450,11 +470,15 @@ impl PatternEditor {
 		if self.shown_list == Some(revision) {
 			return;
 		}
-		self.ui.clear_children(self.refs.list);
-		self.rows.clear();
+		for row in self.rows.drain(..) {
+			self.ui.remove(row.button);
+		}
+		let actions = Rc::clone(&self.actions);
 		for preset in presets.all() {
 			let thumb = self.thumbs.get(preset);
-			let button = Button::default().mount(&mut self.ui, self.refs.list).root;
+			let button = self
+				.ui
+				.mount_component::<Button>(self.refs.list, Button::default());
 			self.ui.add_class(button, "ed-pre");
 			let image = self.ui.create(Tag::Span);
 			self.ui.add_class(image, "ed-thumb");
@@ -471,9 +495,12 @@ impl PatternEditor {
 			self.ui.append(text, caption);
 			self.ui.append(button, text);
 			let id = preset.id.clone();
-			self
-				.ui
-				.on(button, EventKind::Click, move |app: &mut Self, _| app.apply_preset(&id));
+			let q = Rc::clone(&actions);
+			self.ui.on(button, EventKind::Click, move |_, _| {
+				let id = id.clone();
+				q.borrow_mut()
+					.push(Box::new(move |app: &mut Self| app.apply_preset(&id)));
+			});
 			let row = PresetRow { id: preset.id.clone(), button, name, caption };
 			row.localize(&mut self.ui, preset);
 			self.rows.push(row);
@@ -553,7 +580,7 @@ impl PatternEditor {
 			return;
 		};
 		let (columns, rows) = crate::pattern::silhouettes::dimensions(self.model.part);
-		let at = self.ui.rect(self.refs.grid);
+		let at = self.ui.rect(self.refs.grid).raw();
 		let Some(cell) = grid::cell_at(x - at.x, y - at.y, columns, rows) else {
 			return;
 		};
@@ -850,56 +877,61 @@ fn json_filter() -> FileFilter {
 }
 
 /// Sets or clears the `hidden` attribute.
-fn set_hidden(ui: &mut Ui<PatternEditor>, node: NodeId, hidden: bool) {
+fn set_hidden(doc: &mut Document, node: NodeId, hidden: bool) {
 	if hidden {
-		ui.set_attr(node, "hidden", true);
+		doc.set_attr(node, "hidden", true);
 	} else {
-		ui.remove_attr(node, "hidden");
+		doc.remove_attr(node, "hidden");
 	}
 }
 
 /// Enables or disables a button (dimmed, not focusable, clicks ignored).
-fn set_enabled(ui: &mut Ui<PatternEditor>, node: NodeId, enabled: bool) {
+fn set_enabled(doc: &mut Document, node: NodeId, enabled: bool) {
 	if enabled {
-		ui.remove_attr(node, "disabled");
+		doc.remove_attr(node, "disabled");
 	} else {
-		ui.set_attr(node, "disabled", true);
+		doc.set_attr(node, "disabled", true);
 	}
-	ui.toggle_class(node, "dis", !enabled);
+	doc.toggle_class(node, "dis", !enabled);
 }
 
 /// Appends a `<div class="…">` to `parent`.
-fn div(ui: &mut Ui<PatternEditor>, parent: NodeId, class: &str) -> NodeId {
-	let node = ui.create(Tag::Div);
-	ui.add_class(node, class);
-	ui.append(parent, node);
+fn div(doc: &mut Document, parent: NodeId, class: &str) -> NodeId {
+	let node = doc.create(Tag::Div);
+	doc.add_class(node, class);
+	doc.append(parent, node);
 	node
 }
 
 /// Appends a text `<span class="…">` to `parent`.
-fn text(ui: &mut Ui<PatternEditor>, parent: NodeId, class: &str, text: &str) -> NodeId {
-	let node = ui.create(Tag::Span);
-	ui.add_class(node, class);
-	ui.append_text(node, text);
-	ui.append(parent, node);
+fn text(doc: &mut Document, parent: NodeId, class: &str, text: &str) -> NodeId {
+	let node = doc.create(Tag::Span);
+	doc.add_class(node, class);
+	doc.append_text(node, text);
+	doc.append(parent, node);
 	node
 }
 
 /// Appends a small button `#id` running `action` on click (unless
 /// disabled).
 fn button(
-	ui: &mut Ui<PatternEditor>,
+	ui: &mut Document,
+	actions: &Actions<PatternEditor>,
 	parent: NodeId,
 	id: &str,
 	label: &str,
 	action: impl Fn(&mut PatternEditor) + 'static,
 ) -> ButtonHandle {
-	let handle = Component::mount(Button::default().label(label).sm(true), ui, parent);
-	let node = handle.root;
+	let node = ui.create(Tag::Button);
+	ui.append(parent, node);
+	let handle = Button::default().label(label).sm(true).mount_into(ui, node);
 	ui.set_attr(node, "id", id.to_owned());
-	ui.on(node, EventKind::Click, move |app: &mut PatternEditor, _| {
-		if app.ui.attr(node, "disabled").is_none() {
-			action(app);
+	let q = Rc::clone(actions);
+	let action: Rc<dyn Fn(&mut PatternEditor)> = Rc::new(action);
+	ui.on(node, EventKind::Click, move |doc, _| {
+		if doc.attr(node, "disabled").is_none() {
+			let action = Rc::clone(&action);
+			q.borrow_mut().push(Box::new(move |app| action(app)));
 		}
 	});
 	handle
@@ -907,18 +939,30 @@ fn button(
 
 /// A labeled color well for `slot`.
 fn well(
-	ui: &mut Ui<PatternEditor>,
+	ui: &mut Document,
+	actions: &Actions<PatternEditor>,
 	parent: NodeId,
 	on_change: impl Fn(&mut PatternEditor, &Option<String>) + 'static,
-) -> (ColorWellHandle<PatternEditor>, NodeId) {
+) -> (ColorWellHandle<()>, NodeId) {
 	let field = div(ui, parent, "ed-color");
 	let caption = text(ui, field, "ed-lbl", "");
 	ui.set_attr(caption, "aria-hidden", "true");
-	(Component::mount(ColorWell::default().on_change(on_change), ui, field), caption)
+	let root = ui.mount_component::<ColorWell<()>>(field, ColorWell::default());
+	let q = Rc::clone(actions);
+	let on_change = Rc::new(on_change);
+	ui.on_action::<ColorWellAction>(root, move |_, action| {
+		let ColorWellAction::Change(color) = action;
+		let color = color.clone();
+		let on_change = Rc::clone(&on_change);
+		q.borrow_mut()
+			.push(Box::new(move |app| on_change(app, &color)));
+		true
+	});
+	(ColorWellHandle::from_root(root), caption)
 }
 
 /// Mounts the editor's chrome and controls.
-fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
+fn mount(ui: &mut Document, actions: &Actions<PatternEditor>) -> Refs {
 	let body = ui.body();
 	let shell = div(ui, body, "ed");
 	ui.set_attr(shell, "id", "root");
@@ -936,13 +980,13 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	ui.set_attr(list, "role", "group");
 	let acts = div(ui, side, "ed-acts");
 	let row = div(ui, acts, "ed-act-row");
-	let save = button(ui, row, "ed-save", "", |app| {
+	let save = button(ui, actions, row, "ed-save", "", |app| {
 		let name = app.model.save_name(app.shared.borrow().presets());
 		app.open_naming(Naming::Save, &name);
 	});
-	let import = button(ui, row, "ed-import", "", PatternEditor::ask_import);
+	let import = button(ui, actions, row, "ed-import", "", PatternEditor::ask_import);
 	let row = div(ui, acts, "ed-act-row");
-	let rename = button(ui, row, "ed-rename", "", |app| {
+	let rename = button(ui, actions, row, "ed-rename", "", |app| {
 		let data = app.shared.borrow();
 		let Some(preset) = app
 			.model
@@ -955,34 +999,39 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 		drop(data);
 		app.open_naming(Naming::Rename(id), &name);
 	});
-	let delete = button(ui, row, "ed-delete", "", PatternEditor::ask_delete);
+	let delete = button(ui, actions, row, "ed-delete", "", PatternEditor::ask_delete);
 	let row = div(ui, acts, "ed-act-row");
-	let export = button(ui, row, "ed-export", "", PatternEditor::ask_export);
+	let export = button(ui, actions, row, "ed-export", "", PatternEditor::ask_export);
 	let row = div(ui, acts, "ed-act-row");
-	let clear_all = button(ui, row, "ed-clear-all", "", |app| {
+	let clear_all = button(ui, actions, row, "ed-clear-all", "", |app| {
 		app.confirm(tr!("editor.dialog.clear-all").into_owned(), Confirm::ClearAll);
 	});
 
 	let name_form = div(ui, side, "ed-name");
 	let name_title = text(ui, name_form, "ed-name-t", "");
-	let name_field = Component::mount(
-		TextField::default()
-			.sm(true)
-			.on_commit(|app: &mut PatternEditor, _| app.finish_naming()),
-		ui,
-		name_form,
-	);
-	ui.on(name_field.input, EventKind::KeyDown, |app: &mut PatternEditor, ev: &mut Event| {
+	let name_field = TextField::<()>::default()
+		.sm(true)
+		.claim_submit(true)
+		.render(ui, name_form);
+	let q = Rc::clone(actions);
+	ui.on_action::<FieldAction>(name_field.root, move |_, action| {
+		if matches!(action, FieldAction::Submit(_)) {
+			q.borrow_mut().push(Box::new(PatternEditor::finish_naming));
+		}
+		true
+	});
+	let q = Rc::clone(actions);
+	ui.on(name_field.input, EventKind::KeyDown, move |_, ev| {
 		if ev.key == Some(Key::Escape) {
 			ev.prevent();
 			ev.stop();
-			app.close_naming();
+			q.borrow_mut().push(Box::new(PatternEditor::close_naming));
 		}
 	});
 	let row = div(ui, name_form, "ed-act-row");
-	let name_ok = button(ui, row, "ed-name-ok", "", PatternEditor::finish_naming);
+	let name_ok = button(ui, actions, row, "ed-name-ok", "", PatternEditor::finish_naming);
 	ui.add_class(name_ok.root, "accent");
-	let name_cancel = button(ui, row, "ed-name-cancel", "", PatternEditor::close_naming);
+	let name_cancel = button(ui, actions, row, "ed-name-cancel", "", PatternEditor::close_naming);
 
 	let status = text(ui, side, "ed-status", "");
 	ui.set_attr(status, "role", "status");
@@ -992,47 +1041,58 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 
 	// Editor.
 	let main = div(ui, panel, "ed-main");
-	let mut parts = Segmented::default().on_change(|app: &mut PatternEditor, id: &str| {
-		if let Some(part) = PatternPart::ALL.into_iter().find(|part| part.id() == id) {
-			app.model.part = part;
-			app.render();
-		}
-	});
+	let mut parts = Segmented::<()>::default();
 	for part in PatternPart::ALL {
 		parts = parts.option(part.id(), "");
 	}
-	let part = Component::mount(parts, ui, main);
+	let root = ui.mount_component::<Segmented<()>>(main, parts);
+	let thumb = ui.children(root)[0];
+	let part = SegmentedHandle { root, thumb };
+	let q = Rc::clone(actions);
+	ui.on_action::<SegmentedAction>(part.root, move |_, action| {
+		let SegmentedAction::Select(id) = action;
+		let id = id.clone();
+		q.borrow_mut()
+			.push(Box::new(move |app: &mut PatternEditor| {
+				if let Some(part) = PatternPart::ALL.into_iter().find(|part| part.id() == id) {
+					app.model.part = part;
+					app.render();
+				}
+			}));
+		true
+	});
 	ui.add_class(part.root, "mode-seg");
 	ui.add_class(part.root, "ed-parts");
 
 	let colors = div(ui, main, "ed-row");
 	let mut wells = Vec::new();
 	for slot in [ColorSlot::Base, ColorSlot::Eyes, ColorSlot::EyeBg, ColorSlot::Outline] {
-		wells.push(well(ui, colors, move |app, color| {
+		wells.push(well(ui, actions, colors, move |app, color| {
 			app.set_color(slot, color.as_deref());
 		}));
 	}
-	let odd_eye = Component::mount(
-		Checkbox::default()
-			.label("")
-			.on_change(|app: &mut PatternEditor, &on| {
+	let odd_eye = Checkbox::<()>::default().label("").render(ui, colors);
+	let q = Rc::clone(actions);
+	ui.on_action::<CheckAction>(odd_eye.root, move |_, action| {
+		let CheckAction::Changed(on) = *action;
+		q.borrow_mut()
+			.push(Box::new(move |app: &mut PatternEditor| {
 				app.model.set_odd_eye(on);
 				app.commit();
 				app.render();
-			}),
-		ui,
-		colors,
-	);
+			}));
+		true
+	});
 	ui.set_attr(odd_eye.root, "id", "ed-odd-eye");
 	let odd_row = div(ui, main, "ed-row");
 	for slot in [ColorSlot::EyeLeft, ColorSlot::EyeRight] {
-		wells.push(well(ui, odd_row, move |app, color| {
+		wells.push(well(ui, actions, odd_row, move |app, color| {
 			app.set_color(slot, color.as_deref());
 		}));
 	}
 
 	let brushes = div(ui, main, "ed-row");
-	let (brush_color, brush_color_caption) = well(ui, brushes, |app, color| {
+	let (brush_color, brush_color_caption) = well(ui, actions, brushes, |app, color| {
 		if let Some(hex) = color.as_deref().and_then(normalize_hex) {
 			app.model.brush_color = hex;
 		}
@@ -1041,30 +1101,41 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let brush_field = div(ui, brushes, "ed-color");
 	let brush_caption = text(ui, brush_field, "ed-lbl", "");
 	ui.set_attr(brush_caption, "aria-hidden", "true");
-	let mut sizes = Segmented::default().on_change(|app: &mut PatternEditor, size: &str| {
-		if let Ok(size) = size.parse() {
-			app.model.brush = size;
-			app.render();
-		}
-	});
+	let mut sizes = Segmented::<()>::default();
 	for size in BRUSH_SIZES {
 		sizes = sizes.option(size.to_string(), size.to_string());
 	}
-	let brush = Component::mount(sizes, ui, brush_field);
+	let root = ui.mount_component::<Segmented<()>>(brush_field, sizes);
+	let thumb = ui.children(root)[0];
+	let brush = SegmentedHandle { root, thumb };
+	let q = Rc::clone(actions);
+	ui.on_action::<SegmentedAction>(brush.root, move |_, action| {
+		let SegmentedAction::Select(size) = action;
+		let size = size.clone();
+		q.borrow_mut()
+			.push(Box::new(move |app: &mut PatternEditor| {
+				if let Ok(size) = size.parse() {
+					app.model.brush = size;
+					app.render();
+				}
+			}));
+		true
+	});
 	ui.add_class(brush.root, "mode-seg");
 	ui.add_class(brush.root, "ed-sizes");
-	let erase = Component::mount(
-		Checkbox::default()
-			.label("")
-			.on_change(|app: &mut PatternEditor, &on| {
+	let erase = Checkbox::<()>::default().label("").render(ui, brushes);
+	let q = Rc::clone(actions);
+	ui.on_action::<CheckAction>(erase.root, move |_, action| {
+		let CheckAction::Changed(on) = *action;
+		q.borrow_mut()
+			.push(Box::new(move |app: &mut PatternEditor| {
 				app.model.erasing = on;
 				app.render();
-			}),
-		ui,
-		brushes,
-	);
+			}));
+		true
+	});
 	ui.set_attr(erase.root, "id", "ed-erase");
-	let clear_part = button(ui, brushes, "ed-clear-part", "", |app| {
+	let clear_part = button(ui, actions, brushes, "ed-clear-part", "", |app| {
 		let part = app.model.part;
 		app.confirm(
 			tr!("editor.dialog.clear-part", part = part_title(part)),
@@ -1075,21 +1146,35 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let scroller = div(ui, main, "ed-grid-wrap");
 	let grid = div(ui, scroller, "ed-grid");
 	ui.set_attr(grid, "role", "img");
-	ui.on(grid, EventKind::PointerDown, move |app: &mut PatternEditor, ev: &mut Event| {
+	let q = Rc::clone(actions);
+	ui.on(grid, EventKind::PointerDown, move |doc, ev| {
 		if ev.button != PointerButton::Primary {
 			return;
 		}
 		// The press takes focus like any other (an open color picker or the
 		// name field lets go of it).
-		app.ui.set_pointer_capture(grid);
-		app.stroke = Some(Stroke::default());
-		app.stroke_at(ev.x, ev.y);
+		doc.set_pointer_capture(grid);
+		let (x, y) = (ev.x, ev.y);
+		q.borrow_mut()
+			.push(Box::new(move |app: &mut PatternEditor| {
+				app.stroke = Some(Stroke::default());
+				app.stroke_at(x, y);
+			}));
 	});
-	ui.on(grid, EventKind::PointerMove, |app: &mut PatternEditor, ev: &mut Event| {
-		app.stroke_at(ev.x, ev.y);
+	let q = Rc::clone(actions);
+	ui.on(grid, EventKind::PointerMove, move |_, ev| {
+		let (x, y) = (ev.x, ev.y);
+		q.borrow_mut()
+			.push(Box::new(move |app: &mut PatternEditor| app.stroke_at(x, y)));
 	});
-	ui.on(grid, EventKind::PointerUp, |app: &mut PatternEditor, _| app.end_stroke());
-	ui.on(grid, EventKind::PointerCancel, |app: &mut PatternEditor, _| app.end_stroke());
+	let q = Rc::clone(actions);
+	ui.on(grid, EventKind::PointerUp, move |_, _| {
+		q.borrow_mut().push(Box::new(PatternEditor::end_stroke));
+	});
+	let q = Rc::clone(actions);
+	ui.on(grid, EventKind::PointerCancel, move |_, _| {
+		q.borrow_mut().push(Box::new(PatternEditor::end_stroke));
+	});
 
 	let palette = div(ui, main, "ed-palette");
 	let swatch_heading = text(ui, palette, "ed-lbl", "");
@@ -1100,13 +1185,17 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let swatches = SWATCHES
 		.iter()
 		.map(|&hex| {
-			let node = Button::default().mount(ui, swatch_grid).root;
+			let node = ui.mount_component::<Button>(swatch_grid, Button::default());
 			ui.add_class(node, "ed-sw");
 			ui.style(node).var("--c", hex);
 			ui.set_attr(node, "title", hex);
-			ui.on(node, EventKind::Click, move |app: &mut PatternEditor, _| {
-				app.model.pick_swatch(hex);
-				app.render();
+			let q = Rc::clone(actions);
+			ui.on(node, EventKind::Click, move |_, _| {
+				q.borrow_mut()
+					.push(Box::new(move |app: &mut PatternEditor| {
+						app.model.pick_swatch(hex);
+						app.render();
+					}));
 			});
 			(node, hex)
 		})
@@ -1166,12 +1255,21 @@ impl GpuPolicy for PatternEditor {
 impl Doc for PatternEditor {
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
 
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
 	fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
 		Some(self)
 	}
 
+	fn app_frame_pending(&self) -> bool {
+		!self.actions.borrow().is_empty()
+	}
+
 	/// Shows a stroke's pending changes on the pet once they are due.
 	fn tick(&mut self, _now_ms: f64) -> bool {
+		self.drain_actions();
 		if let Some(due) = self.preview_at {
 			if self.ui.now >= due {
 				self.preview_at = None;
@@ -1186,6 +1284,7 @@ impl Doc for PatternEditor {
 
 	/// Scrolls a newly selected preset into view.
 	fn fit(&mut self, _now_ms: f64) -> bool {
+		self.drain_actions();
 		if !std::mem::take(&mut self.reveal) {
 			return false;
 		}
@@ -1224,6 +1323,7 @@ impl Doc for PatternEditor {
 
 impl HasSystem for PatternEditor {
 	fn system(&mut self) -> &mut System {
+		self.drain_actions();
 		&mut self.system
 	}
 

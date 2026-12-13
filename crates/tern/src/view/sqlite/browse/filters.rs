@@ -17,9 +17,9 @@ use stencil_db::sqlite::{
 	filter::{self, CellFilter},
 };
 use stencil_i18n::tr;
-use stencil_kit::{FieldHandle, MenuItem, SearchField, TextField};
+use stencil_kit::{FieldAction, FieldHandle, MenuItem, SearchField, TextField};
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, css::Property as P, ui,
+	Document, EventKind, Key, NodeId, PointerButton, TimerId, css::Property as P, ui,
 };
 
 use super::super::SqliteView;
@@ -50,22 +50,59 @@ pub struct Filters {
 /// The global filter's timer key.
 const GLOBAL: usize = usize::MAX;
 
+#[derive(Clone)]
+enum FilterAct {
+	Apply { col: usize, text: String },
+	CloseHelp,
+}
+
 impl Filters {
 	/// Mounts the global filter field into `tools` for block `id`.
-	pub fn mount(ui: &mut Ui<Tern>, tools: NodeId, id: u64) -> Self {
-		let global = SearchField::<Tern>::default()
+	pub fn mount(ui: &mut Document, tools: NodeId, id: u64) -> Self {
+		let global = SearchField::<()>::default()
+			.claim_empty_escape(true)
+			.claim_submit(true)
 			.sm(true)
 			.placeholder(tr!("sqlite.browse_filters.filter_in_any_column"))
 			.label(tr!("sqlite.browse_filters.filter_in_any_column"))
 			.keys("⇧⌘F")
-			.on_input(move |app: &mut Tern, text: &str| delay(app, id, GLOBAL, text))
-			.on_commit(move |app: &mut Tern, text: &str| set_global(app, id, text))
-			.on_escape(move |app: &mut Tern| super::focus_grid(app, id))
-			.mount(ui, tools);
+			.render(ui, tools);
 		ui.add_class(global.root, "sq-gfilter");
 		ui.set_attr(global.input, "spellcheck", "false");
 		let input = global.input;
-		ui.on(input, EventKind::Focus, move |app: &mut Tern, _| guard_focus(app, id, input));
+		ui.on_action::<FieldAction>(global.root, move |doc, act| {
+			match act {
+				FieldAction::Input(text) => {
+					let text = text.clone();
+					crate::view::defer(doc, move |app| delay(app, id, GLOBAL, &text));
+				},
+				FieldAction::Submit(text) => {
+					let text = text.clone();
+					crate::view::defer(doc, move |app| set_global(app, id, &text));
+				},
+				FieldAction::Escape => {
+					crate::view::defer(doc, move |app| super::focus_grid(app, id));
+				},
+			}
+			true
+		});
+		ui.on(input, EventKind::Focus, move |doc, _| {
+			crate::view::defer(doc, move |app| guard_focus(app, id, input));
+		});
+		ui.on_action(global.root, move |doc, act: &FilterAct| {
+			let act = act.clone();
+			crate::view::defer(doc, move |app| match act {
+				FilterAct::Apply { col, text } => {
+					if col == GLOBAL {
+						set_global(app, id, &text);
+					} else {
+						set_filter(app, id, col, &text);
+					}
+				},
+				FilterAct::CloseHelp => close_help(app, id),
+			});
+			true
+		});
 		Self { fields: Vec::new(), global, timers: Vec::new(), help: None }
 	}
 
@@ -90,35 +127,40 @@ impl Filters {
 ///
 /// The fields show the table's filters (DB4S `generateFilters`): one per
 /// data column, and one for the rowid column while it shows; the global
-/// field shows the global terms. A field being typed in keeps its text.
+/// field shows the global terms. An unchanged model preserves the draft.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	id: u64,
 	filters: &std::collections::BTreeMap<String, String>,
 	global: &[String],
 ) {
-	let Some(tab) = super::tab(view) else { return };
-	let (_, cols) = tab.grid.shape();
-	let rowid_name = match tab.query.rowid.as_slice() {
-		[one] if !tab.grid.is_hidden(0) => Some(one.clone()),
-		_ => None,
+	let Some((uid, names, slots)) = super::tab(view).and_then(|tab| {
+		let grid = tab.grid.get(ui)?;
+		let (_, cols) = grid.shape();
+		let rowid_name = match tab.query.rowid.as_slice() {
+			[one] if !grid.is_hidden(0) => Some(one.clone()),
+			_ => None,
+		};
+		let names: Vec<Option<String>> = (0..cols)
+			.map(|c| {
+				if c == 0 {
+					rowid_name.clone()
+				} else {
+					tab.query.columns.get(c - 1).cloned()
+				}
+			})
+			.collect();
+		let slots: Vec<Option<NodeId>> = (0..cols).map(|c| grid.extra_slot(c)).collect();
+		Some((u64::from(tab.uid), names, slots))
+	}) else {
+		return;
 	};
-	let names: Vec<Option<String>> = (0..cols)
-		.map(|c| {
-			if c == 0 {
-				rowid_name.clone()
-			} else {
-				tab.query.columns.get(c - 1).cloned()
-			}
-		})
-		.collect();
-	let slots: Vec<Option<NodeId>> = (0..cols).map(|c| tab.grid.filter_slot(c)).collect();
+	let cols = names.len();
 	let state = &mut view.browse.columns.filters;
 	state
 		.fields
 		.retain(|f| f.col < cols && slots[f.col] == Some(f.slot) && names[f.col].is_some());
-	let focused = ui.focused();
 	for (col, (name, slot)) in names.iter().zip(&slots).enumerate() {
 		let (Some(name), Some(slot)) = (name, slot) else {
 			if let Some(slot) = slot {
@@ -139,22 +181,16 @@ pub fn sync(
 			continue;
 		};
 		let text = filters.get(name).map_or_default(String::as_str);
-		if focused != Some(field.handle.input) && field.handle.value(ui) != text {
-			field.handle.set_value(ui, text);
-		}
+		field.handle.sync_value(ui, name, text);
 		mark(ui, field.handle, text);
 	}
-	let joined = global.join(" ");
-	let g = state.global;
-	if focused != Some(g.input) && g.value(ui) != joined {
-		g.set_value(ui, &joined);
-	}
+	state.global.sync_value(ui, uid, &global.join(" "));
 }
 
 /// Marks a field whose `/regex/` does not compile (it would fail the
 /// query) invalid, titled with why, and one holding a filter `has-text`
 /// (it keeps its box at rest, sqlite-columns.css).
-fn mark(ui: &mut Ui<Tern>, field: FieldHandle, text: &str) {
+fn mark(ui: &mut Document, field: FieldHandle, text: &str) {
 	let error = invalid(text);
 	field.set_invalid(ui, error.is_some());
 	ui.toggle_class(field.root, "has-text", !text.is_empty());
@@ -205,41 +241,60 @@ const fn pattern_error(_pattern: &str) -> Option<String> {
 }
 
 /// Mounts the filter field of grid column `col` (`name`) into `slot`.
-fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str) -> FieldHandle {
-	let field = TextField::<Tern>::default()
+fn mount_field(ui: &mut Document, slot: NodeId, id: u64, col: usize, name: &str) -> FieldHandle {
+	let field = TextField::<()>::default()
+		.claim_submit(true)
 		.sm(true)
 		.placeholder(tr!("sqlite.browse_filters.filter"))
-		.label(tr!("sqlite.browse_filters.filter_name", name = stencil_i18n::Arg::display(&(name))))
-		.on_input(move |app: &mut Tern, text: &str| delay(app, id, col, text))
-		.on_commit(move |app: &mut Tern, text: &str| set_filter(app, id, col, text));
+		.label(tr!("sqlite.browse_filters.filter_name", name = stencil_i18n::Arg::display(&(name))));
 	let handle = stencil_kit::grid::table::filter_field_with(ui, slot, field);
 	ui.add_class(handle.root, "sq-filter");
 	ui.set_attr(handle.input, "spellcheck", "false");
+	ui.on_action::<FieldAction>(handle.root, move |doc, act| {
+		match act {
+			FieldAction::Input(text) => {
+				let text = text.clone();
+				crate::view::defer(doc, move |app| delay(app, id, col, &text));
+			},
+			FieldAction::Submit(text) => {
+				let text = text.clone();
+				crate::view::defer(doc, move |app| set_filter(app, id, col, &text));
+			},
+			FieldAction::Escape => {},
+		}
+		true
+	});
 	let input = handle.input;
-	ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(input, EventKind::KeyDown, move |doc, ev| {
 		if ev.key == Some(Key::Tab) && !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt {
 			ev.prevent();
 			ev.stop();
-			let text = app.ui.input_value(input).to_owned();
-			set_filter(app, id, col, &text);
-			cycle(app, id, col, ev.mods.shift);
+			let text = doc.input_value(input).to_owned();
+			let shift = ev.mods.shift;
+			crate::view::defer(doc, move |app| {
+				set_filter(app, id, col, &text);
+				cycle(app, id, col, shift);
+			});
 		}
 	});
-	ui.on(input, EventKind::Blur, move |app: &mut Tern, _| {
-		let text = app.ui.input_value(input).to_owned();
-		set_filter(app, id, col, &text);
+	ui.on(input, EventKind::Blur, move |doc, _| {
+		let text = doc.input_value(input).to_owned();
+		crate::view::defer(doc, move |app| set_filter(app, id, col, &text));
 	});
-	ui.on(input, EventKind::Focus, move |app: &mut Tern, _| guard_focus(app, id, input));
-	ui.on(input, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(input, EventKind::Focus, move |doc, _| {
+		crate::view::defer(doc, move |app| guard_focus(app, id, input));
+	});
+	ui.on(input, EventKind::PointerDown, move |doc, ev| {
 		let secondary =
 			ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
 		if secondary {
 			ev.prevent();
 			ev.stop();
-			menu(app, id, Some(col), ev.x, ev.y);
+			let (x, y) = (ev.x, ev.y);
+			crate::view::defer(doc, move |app| menu(app, id, Some(col), x, y));
 		}
 	});
-	ui.on(handle.root, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
+	ui.on(handle.root, EventKind::PointerDown, |_, ev| ev.stop());
 	handle
 }
 
@@ -257,7 +312,7 @@ fn guard_focus(app: &mut Tern, id: u64, input: NodeId) {
 /// Tab (or ⇧Tab) out of column `col`'s filter: the next (previous) one,
 /// past the last the grid (DB4S `FilterLineEdit::keyPressEvent`).
 fn cycle(app: &mut Tern, id: u64, col: usize, back: bool) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let inputs = view.browse.columns.filters.inputs();
@@ -281,43 +336,53 @@ fn cycle(app: &mut Tern, id: u64, col: usize, back: bool) {
 /// applies `text`.
 fn delay(app: &mut Tern, id: u64, col: usize, text: &str) {
 	let ms = f64::from(app.session.settings.sqlite.filter_delay_ms);
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
+	let owner = view.browse.columns.filters.global.root;
 	let timers = &mut view.browse.columns.filters.timers;
 	if let Some(at) = timers.iter().position(|(c, _)| *c == col) {
 		let (_, timer) = timers.remove(at);
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(owner, timer);
 	}
 	let text = text.to_owned();
-	let timer = app.ui.after(ms, move |app: &mut Tern| {
-		if col == GLOBAL {
-			set_global(app, id, &text);
-		} else {
-			set_filter(app, id, col, &text);
-		}
+	let timer = app.ui.after_for(owner, ms, move |doc| {
+		doc.emit(owner, FilterAct::Apply { col, text });
 	});
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.browse.columns.filters.timers.push((col, timer));
 	}
 }
 
 /// Drops the pending delay of `col`.
 fn settle(app: &mut Tern, id: u64, col: usize) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
+	let owner = view.browse.columns.filters.global.root;
 	let timers = &mut view.browse.columns.filters.timers;
 	if let Some(at) = timers.iter().position(|(c, _)| *c == col) {
 		let (_, timer) = timers.remove(at);
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(owner, timer);
 	}
 }
 
 /// The column name of grid column `col` in block `id`'s current tab (the
 /// rowid's for column 0).
 pub fn column_name(app: &Tern, id: u64, col: usize) -> Option<String> {
-	let tab = super::tab(app.stage.sqlite(id)?)?;
+	let tab = super::tab(
+		app.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)?,
+	)?;
 	if col == 0 {
 		match tab.query.rowid.as_slice() {
 			[one] => Some(one.clone()),
@@ -353,7 +418,12 @@ fn filter_change(
 	text: &str,
 ) -> Option<(stencil_db::sqlite::ObjectId, String)> {
 	let name = column_name(app, id, col)?;
-	let table = super::tab(app.stage.sqlite(id)?)?.table.clone();
+	let table = super::tab(
+		app.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)?,
+	)?
+	.table
+	.clone();
 	let current = super::super::block_of(&app.session, id)
 		.and_then(|b| b.project.settings(&table))
 		.and_then(|s| s.filters.get(&name).cloned())
@@ -399,7 +469,12 @@ fn global_change(
 	id: u64,
 	text: &str,
 ) -> Option<(stencil_db::sqlite::ObjectId, Vec<String>)> {
-	let table = super::tab(app.stage.sqlite(id)?)?.table.clone();
+	let table = super::tab(
+		app.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)?,
+	)?
+	.table
+	.clone();
 	let terms = filter::global_terms(text);
 	let current = super::super::block_of(&app.session, id)
 		.and_then(|b| b.project.settings(&table))
@@ -425,7 +500,7 @@ fn apply_global(app: &mut Tern, id: u64, text: &str) {
 pub fn clear(app: &mut Tern, id: u64) {
 	let Some(table) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
 		.map(|t| t.table.clone())
 	else {
@@ -468,13 +543,16 @@ pub fn use_as_filter(app: &mut Tern, id: u64, column: usize, filter: CellFilter,
 		v => filter.text(Some(&v.text()), esc),
 	};
 	set_filter(app, id, column, &text);
-	if let Some(input) = app.stage.sqlite(id).and_then(|v| {
-		v.browse
-			.columns
-			.filters
-			.field(column)
-			.map(|f| f.handle.input)
-	}) {
+	if let Some(input) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| {
+			v.browse
+				.columns
+				.filters
+				.field(column)
+				.map(|f| f.handle.input)
+		}) {
 		app.ui.set_input_value(input, &text);
 		if filter == CellFilter::Range {
 			app.ui.focus(input);
@@ -486,7 +564,7 @@ pub fn use_as_filter(app: &mut Tern, id: u64, column: usize, filter: CellFilter,
 
 /// Focuses grid column `col`'s filter field (⌃⇧F on the current column).
 pub fn focus(app: &mut Tern, id: u64, col: usize) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let filters = &view.browse.columns.filters;
@@ -504,7 +582,7 @@ pub fn focus(app: &mut Tern, id: u64, col: usize) -> bool {
 pub fn focus_global(app: &mut Tern, id: u64) {
 	let Some(input) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.map(|v| v.browse.columns.filters.global.input)
 	else {
 		return;
@@ -519,7 +597,7 @@ pub fn focus_global(app: &mut Tern, id: u64) {
 fn put(app: &mut Tern, id: u64, col: usize, template: &filter::Template) {
 	let Some(input) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.filters.field(col).map(|f| f.handle.input))
 	else {
 		return;
@@ -542,7 +620,7 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 	let text = col
 		.and_then(|c| {
 			app.stage
-				.sqlite(id)?
+				.registered::<crate::view::sqlite::SqliteView>(id)?
 				.browse
 				.columns
 				.filters
@@ -550,10 +628,10 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 				.map(|f| f.handle)
 		})
 		.map_or_default(|h| h.value(&app.ui));
-	let mut expr = vec![
-		MenuItem::new(tr!("sqlite.browse_filters.what_s_this"))
-			.on_click(move |app: &mut Tern| help(app, id, x, y)),
-	];
+	let mut expr =
+		vec![MenuItem::new(tr!("sqlite.browse_filters.what_s_this")).on_click(
+			move |doc: &mut Document| crate::view::defer(doc, move |app| help(app, id, x, y)),
+		)];
 	if let Some(col) = col {
 		expr.push(MenuItem::separator());
 		for t in filter::PRESETS.iter().chain(&filter::HELPERS) {
@@ -561,7 +639,9 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 				expr.push(MenuItem::separator());
 			}
 			let t = *t;
-			expr.push(MenuItem::new(t.label()).on_click(move |app: &mut Tern| put(app, id, col, &t)));
+			expr.push(MenuItem::new(t.label()).on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| put(app, id, col, &t));
+			}));
 		}
 	}
 	let mut items =
@@ -570,15 +650,23 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 		items.push(MenuItem::separator());
 		if text.is_empty() {
 			items.push(
-				MenuItem::new(tr!("sqlite.browse_filters.clear_all_conditional_formats"))
-					.on_click(move |app: &mut Tern| super::condformats::clear_column(app, id, col)),
+				MenuItem::new(tr!("sqlite.browse_filters.clear_all_conditional_formats")).on_click(
+					move |doc: &mut Document| {
+						crate::view::defer(doc, move |app| {
+							super::condformats::clear_column(app, id, col)
+						});
+					},
+				),
 			);
 		} else {
 			let t = text;
 			items.push(
 				MenuItem::new(tr!("sqlite.browse_filters.use_for_conditional_format")).on_click(
-					move |app: &mut Tern| {
-						super::condformats::add_from_filter(app, id, col, &t);
+					move |doc: &mut Document| {
+						let t = t.clone();
+						crate::view::defer(doc, move |app| {
+							super::condformats::add_from_filter(app, id, col, &t);
+						});
 					},
 				),
 			);
@@ -586,7 +674,9 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 		items.push(
 			MenuItem::new(tr!("sqlite.browse_filters.edit_conditional_formats"))
 				.sub(super::columns::caps(Chord::EditCondFormats))
-				.on_click(move |app: &mut Tern| super::condformats::open(app, id, col)),
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| super::condformats::open(app, id, col));
+				}),
 		);
 	}
 	menus::open_at(app, x, y, items);
@@ -596,49 +686,75 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 /// viewport (`x`, `y`); Esc, a click or leaving it closes it.
 pub fn help(app: &mut Tern, id: u64, x: f32, y: f32) {
 	close_help(app, id);
-	let Some(root) = app.stage.sqlite(id).map(|v| v.root) else {
+	let Some((root, owner)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| (v.root, v.browse.columns.filters.global.root))
+	else {
 		return;
 	};
-	let r = app.ui.rect(root);
+	let r = app.ui.rect(root).raw();
 	let grammar = filter::help();
 	let mut lines = grammar.lines();
 	let lead = lines.next().unwrap_or_default().to_owned();
+	enum HelpRow {
+		Op(String, String),
+		Note(String),
+	}
+	let items: Vec<HelpRow> = lines
+		.filter_map(|line| {
+			let line = line.trim();
+			if line.is_empty() {
+				return None;
+			}
+			Some(match line.split_once('\t') {
+				Some((op, what)) => HelpRow::Op(op.to_owned(), what.trim().to_owned()),
+				None => HelpRow::Note(line.to_owned()),
+			})
+		})
+		.collect();
 	let ui = &mut app.ui;
-	let pop = ui!(ui, root =>
+	let pop_root = ui!(retain ui, root =>
 		<div class="sq-help" role="dialog" aria-label={tr!("sqlite.browse_filters.filter_expressions")} tabindex="-1"
-			on:keydown={move |app: &mut Tern, ev| if ev.key == Some(Key::Escape) { ev.prevent(); ev.stop(); close_help(app, id) }}
-			on:pointerdown={move |app: &mut Tern, ev| { ev.stop(); close_help(app, id) }}
-			on:blur={move |app: &mut Tern, _| close_help(app, id)}>
+			on:keydown={move |doc, ev| {
+				if ev.key == Some(Key::Escape) {
+					ev.prevent();
+					ev.stop();
+					doc.emit(owner, FilterAct::CloseHelp);
+				}
+			}}
+			on:pointerdown={move |doc, ev| {
+				ev.stop();
+				doc.emit(owner, FilterAct::CloseHelp);
+			}}
+			on:blur={move |doc, _| doc.emit(owner, FilterAct::CloseHelp)}>
 			<div class="sq-help-t">{tr!("sqlite.browse_filters.filter_expressions")}</div>
 			<p class="sq-help-s">{lead}</p>
-			<div ref=rows class="sq-help-rows"/>
+			<div class="sq-help-rows">
+				for (i, item) in items.iter().enumerate(), key = i {
+					<div class:sq-help-row={matches!(item, HelpRow::Op(..))}
+						class:sq-help-s={matches!(item, HelpRow::Note(_))}>
+						match item {
+							HelpRow::Op(op, what) => { <code>{op}</code><span>{what}</span> },
+							HelpRow::Note(line) => { {line} },
+						}
+					</div>
+				}
+			</div>
 		</div>
 	);
-	for line in lines {
-		let line = line.trim();
-		if line.is_empty() {
-			continue;
-		}
-		match line.split_once('\t') {
-			Some((op, what)) => {
-				ui!(ui, pop.rows =>
-					<div class="sq-help-row"><code>{op.to_owned()}</code><span>{what.trim().to_owned()}</span></div>
-				);
-			},
-			_ => {
-				ui!(ui, pop.rows => <p class="sq-help-s">{line.to_owned()}</p>);
-			},
-		}
-	}
 	// In the popover's px: it follows the font size, so window px over its
 	// zoom.
-	let z = ui.zoom_of(pop.root);
+	let z = ui.zoom_of(pop_root);
 	let left = z.local(x - r.x).clamp(8.0, (z.local(r.w) - 340.0).max(8.0));
 	let top = (z.local(y - r.y) + 8.0).clamp(8.0, (z.local(r.h) - 300.0).max(8.0));
-	ui.style(pop.root).set(P::Left, left).set(P::Top, top);
-	ui.focus(pop.root);
-	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.browse.columns.filters.help = Some(pop.root);
+	ui.style(pop_root).set(P::Left, left).set(P::Top, top);
+	ui.focus(pop_root);
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
+		view.browse.columns.filters.help = Some(pop_root);
 	}
 }
 
@@ -646,7 +762,7 @@ pub fn help(app: &mut Tern, id: u64, x: f32, y: f32) {
 fn close_help(app: &mut Tern, id: u64) {
 	let Some(node) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.filters.help.take())
 	else {
 		return;

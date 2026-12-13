@@ -350,12 +350,13 @@ impl Win {
 			return false;
 		};
 		let server = &self.shared.server;
+		let callback = crate::window_commands::Callback::enter();
 		let drag = self.shared.drop.begin(&event);
 		let consumed = client.app.event(&mut client.host, event);
 		if drag {
 			server.drop_answered(self, self.shared.drop.end());
 		}
-		self.restore_client(client);
+		self.restore_client(client, callback);
 		server.start_pending_drag(self);
 		consumed
 	}
@@ -364,14 +365,16 @@ impl Win {
 	/// `None` when a callback is already running.
 	fn with_client<R>(&self, f: impl FnOnce(&mut dyn App, &mut Host) -> R) -> Option<R> {
 		let mut client = self.client.borrow_mut().take()?;
+		let callback = crate::window_commands::Callback::enter();
 		let result = f(client.app.as_mut(), &mut client.host);
-		self.restore_client(client);
+		self.restore_client(client, callback);
 		Some(result)
 	}
 
 	/// Puts the client back and drains queued work.
-	fn restore_client(&self, client: Client) {
+	fn restore_client(&self, client: Client, callback: crate::window_commands::Callback) {
 		self.client.replace(Some(client));
+		drop(callback);
 		loop {
 			let queued = mem::take(&mut *self.queued.borrow_mut());
 			if queued.is_empty() {
@@ -811,6 +814,11 @@ impl Win {
 	pub fn set_frame(&self, frame: DRect) {
 		let at = frame.origin();
 		self.request_geometry(Some(at), DSize { w: frame.w, h: frame.h });
+	}
+
+	/// Moves the content's top-left corner without requesting a size.
+	pub fn set_position(&self, at: DVec2) {
+		native!(&self.native, part => part.request_geometry(self, Some(at), None));
 	}
 
 	/// Gives the window the keyboard.

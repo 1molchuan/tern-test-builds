@@ -27,7 +27,7 @@
 use std::ops::Range;
 
 use stencil_code::find::{
-	FindBar, FindDirection, FindOption, FindSkin, FindTarget, ReplaceScope, thousands,
+	FindAction, FindBar, FindDirection, FindOption, FindSkin, ReplaceScope, thousands,
 };
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
@@ -37,7 +37,7 @@ use stencil_textbuf::{
 	Rope, Selection, Selections,
 	search::{Matcher, Query},
 };
-use stencil_ui::{NodeId, ScrollBehavior, ScrollBlock, Ui, ui};
+use stencil_ui::{Document, NodeId, ScrollBehavior, ScrollBlock, ui};
 
 use super::{
 	Caret, Focus, NotebookView, contents,
@@ -174,34 +174,16 @@ fn stamp(model: &Model, outputs: bool) -> Stamp {
 		} else {
 			0
 		};
-		mix(mix(acc, c.doc.version), outs)
+		mix(mix(acc, c.doc.borrow().version), outs)
 	});
 	(model.cells.rev(), digest)
-}
-
-/// The bar's nodes.
-struct Bar {
-	/// The shared controls.
-	find:    FindBar,
-	/// `.nb-find`.
-	root:    NodeId,
-	/// The query field.
-	query:   NodeId,
-	/// The count.
-	count:   NodeId,
-	/// The replace field.
-	replace: NodeId,
-	/// The replace row's chevron.
-	more:    NodeId,
-	/// The regex error.
-	err:     NodeId,
 }
 
 /// A block's find & replace.
 #[derive(Default)]
 pub struct Find {
 	/// The bar, once opened.
-	bar:       Option<Bar>,
+	bar:       Option<FindBar>,
 	/// Open.
 	open:      bool,
 	/// The replace row shows.
@@ -289,12 +271,16 @@ impl Find {
 					.then(|| Rope::from(c.outputs.text()))
 			})
 			.collect();
+		let docs: Vec<_> = model
+			.cells
+			.iter()
+			.map(|c| (c.key, c.doc.borrow()))
+			.collect();
 		self.hits = collect(
-			model
-				.cells
+			docs
 				.iter()
 				.zip(&outputs)
-				.map(|(c, o)| (c.key, &c.doc.text, o.as_ref())),
+				.map(|((key, doc), o)| (*key, &doc.text, o.as_ref())),
 			matcher,
 		);
 		// Hits come in notebook order: a cell's source hits are adjacent.
@@ -321,19 +307,29 @@ impl Find {
 /// Opens block `id`'s bar (`replacing`: with the replace row), the query
 /// selected; an editor's one-line selection seeds it.
 pub fn open(app: &mut Tern, id: u64, replacing: bool) {
-	let seed = app.stage.notebook(id).and_then(|view| {
-		let key = view.editing(&app.ui)?;
-		let doc = &view.model.as_ref()?.get(key)?.doc;
-		let sel = view.views.get(key)?.code.as_ref()?.selections().primary();
-		let text = doc.text.text(sel.range()).into_owned();
-		(!text.is_empty() && !text.contains('\n') && text.len() < 256).then_some(text)
-	});
+	let seed = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|view| {
+			let key = view.editing(&app.ui)?;
+			let doc = view.model.as_ref()?.get(key)?.doc.borrow();
+			let sel = view
+				.views
+				.get(key)?
+				.code?
+				.view(&app.ui)?
+				.selections()
+				.primary();
+			let text = doc.text.text(sel.range()).into_owned();
+			(!text.is_empty() && !text.contains('\n') && text.len() < 256).then_some(text)
+		});
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	if view.find.bar.is_none() {
-		let Some(main) = ui.parent(view.scroll) else {
+		let scroll = view.scroll(ui);
+		let Some(main) = ui.parent(scroll) else {
 			return;
 		};
 		view.find.bar = Some(mount(ui, main, id));
@@ -345,19 +341,18 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 	let was_open = find.open;
 	find.open = true;
 	find.replacing |= replacing;
-	ui.add_class(bar.root, "on");
-	ui.toggle_class(bar.root, "rep", find.replacing);
-	ui.set_attr(bar.more, "aria-expanded", if find.replacing { "true" } else { "false" });
+	find.patch_bar(ui);
 	if let Some(seed) = &seed {
-		bar.find.set_query(ui, seed);
+		bar.set_query(ui, seed);
 	}
-	if replacing && was_open {
-		ui.focus(bar.replace);
-		ui.select_input(bar.replace);
+	let nodes = bar.nodes();
+	let field = if replacing && was_open {
+		nodes.replace
 	} else {
-		ui.focus(bar.query);
-		ui.select_input(bar.query);
-	}
+		nodes.query
+	};
+	ui.focus(field);
+	ui.select_input(field);
 	if seed.is_some() || !was_open {
 		let model = view.model.as_ref();
 		// The search starts at the active cell.
@@ -372,17 +367,17 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 pub fn script(app: &mut Tern, id: u64, text: &str, with: Option<&str>) {
 	open(app, id, with.is_some());
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let Some(bar) = &view.find.bar else {
 		return;
 	};
-	bar.find.set_query(ui, text);
+	bar.set_query(ui, text);
 	if let Some(with) = with {
-		ui.set_input_value(bar.replace, with);
+		ui.set_input_value(bar.nodes().replace, with);
 	}
-	ui.focus(bar.query);
+	ui.focus(bar.nodes().query);
 	view.find.current = None;
 	view.find.resume = view
 		.model
@@ -392,79 +387,83 @@ pub fn script(app: &mut Tern, id: u64, text: &str, with: Option<&str>) {
 	app.render();
 }
 
-/// The notebook's search target.
-#[derive(Clone, Copy)]
-struct Target;
-
-impl FindTarget<Tern> for Target {
-	type Id = u64;
-
-	fn changed(self, app: &mut Tern, id: u64) {
-		changed(app, id);
-	}
-
-	fn toggle(self, app: &mut Tern, id: u64, option: FindOption) {
-		let index = match option {
-			FindOption::Case => 0,
-			FindOption::Word => 1,
-			FindOption::Regex => 2,
-			FindOption::Within => 3,
+impl Find {
+	/// The shared renderer owns both live inputs. Patch only notebook chrome.
+	fn patch_bar(&self, doc: &mut Document) {
+		let Some(bar) = &self.bar else {
+			return;
 		};
-		toggle(app, id, index);
-	}
-
-	fn step(self, app: &mut Tern, id: u64, direction: FindDirection) {
-		step(app, id, direction == FindDirection::Previous);
-	}
-
-	fn close(self, app: &mut Tern, id: u64) {
-		close(app, id);
-	}
-
-	fn replace(self, app: &mut Tern, id: u64, scope: ReplaceScope) {
-		replace(app, id, scope == ReplaceScope::All);
-	}
-
-	fn open_replace(self, app: &mut Tern, id: u64) {
-		toggle_replace(app, id);
+		let nodes = bar.nodes();
+		let error = self.error.as_deref();
+		ui!(patch doc, nodes.root =>
+			<div class="nb-find" class:on={self.open} class:rep={self.replacing}
+				class:erred={error.is_some()} aria-label={tr!("blocks.notebook.find_in_notebook")}>
+				{nodes.row}
+				{nodes.replace_row}
+				<div class="nb-find-err" role="alert">{error.unwrap_or_default()}</div>
+			</div>
+		);
+		ui!(patch doc, nodes.row =>
+			<div>
+				<button class="ed-fb nb-find-more"
+					title={tr!("blocks.notebook.toggle_replace_f")} aria-label={tr!("blocks.notebook.toggle_replace")}
+					aria-expanded={if self.replacing { "true" } else { "false" }}
+					on:click={FindAction::OpenReplace}><i:chev-r/></button>
+			</div>
+		);
+		ui!(patch doc, nodes.count =>
+			<span class:none={self.matcher.is_some() && self.hits.is_empty()}>{self.label()}</span>
+		);
+		ui!(patch doc, nodes.query =>
+			<input class:bad={error.is_some()} placeholder={tr!("blocks.notebook.find_in_notebook")}
+				aria-label={tr!("blocks.notebook.find_in_notebook")}/>
+		);
+		for (option, on) in [
+			(FindOption::Case, self.opts.case),
+			(FindOption::Word, self.opts.word),
+			(FindOption::Regex, self.opts.regex),
+			(FindOption::Within, self.opts.outputs),
+		] {
+			bar.set_toggle(doc, option, on);
+		}
 	}
 }
 
 /// Mounts the (closed) bar into `parent`.
-fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Bar {
-	let find = FindBar::mount(ui, parent, id, Target, FindSkin::EDITOR);
+fn mount(doc: &mut Document, parent: NodeId, id: u64) -> FindBar {
+	let find = FindBar::mount(doc, parent, FindSkin::EDITOR, true);
 	let nodes = find.nodes();
-	ui.add_class(nodes.root, "nb-find");
-	ui.set_attr(nodes.root, "aria-label", tr!("blocks.notebook.find_in_notebook"));
-	ui.set_attr(nodes.query, "placeholder", tr!("blocks.notebook.find_in_notebook"));
-	ui.set_attr(nodes.query, "aria-label", tr!("blocks.notebook.find_in_notebook"));
-	ui.remove_attr(nodes.within, "disabled");
-	ui.set_attr(nodes.within, "title", tr!("blocks.notebook.search_outputs_too"));
-	ui.set_text(nodes.within, &tr!("blocks.notebook.out"));
-	let first = ui.children(nodes.row).first().copied();
-	let more = ui!(ui, nodes.row =>
-		<button class="ed-fb nb-find-more" title={tr!("blocks.notebook.toggle_replace_f")} aria-label={tr!("blocks.notebook.toggle_replace")}
-			aria-expanded="false"
-			on:click={move |app: &mut Tern, _| toggle_replace(app, id)}><i:chev-r/></button>
-	)
-	.root;
-	ui.insert_before(nodes.row, more, first);
-	let err = ui!(ui, nodes.root => <div class="nb-find-err" role="alert"/>).root;
-	Bar {
-		find,
-		root: nodes.root,
-		query: nodes.query,
-		count: nodes.count,
-		replace: nodes.replace,
-		more,
-		err,
-	}
+	doc.remove_attr(nodes.within, "disabled");
+	doc.set_attr(nodes.within, "title", tr!("blocks.notebook.search_outputs_too"));
+	doc.set_text(nodes.within, &tr!("blocks.notebook.out"));
+	doc.on_action::<FindAction>(nodes.root, move |doc, action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| match action {
+			FindAction::Changed => changed(app, id),
+			FindAction::Toggle(option) => {
+				let index = match option {
+					FindOption::Case => 0,
+					FindOption::Word => 1,
+					FindOption::Regex => 2,
+					FindOption::Within => 3,
+				};
+				toggle(app, id, index);
+			},
+			FindAction::Step(direction) => step(app, id, direction == FindDirection::Previous),
+			FindAction::Close => close(app, id),
+			FindAction::Replace(scope) => replace(app, id, scope == ReplaceScope::All),
+			FindAction::SubmitGoto => {},
+			FindAction::OpenReplace => toggle_replace(app, id),
+		});
+		true
+	});
+	find
 }
 
 /// The query or the options changed: a new matcher, the matches again.
 fn changed(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.notebook_mut(id) {
+	if let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) {
 		changed_in(ui, view);
 	}
 	app.render();
@@ -472,16 +471,16 @@ fn changed(app: &mut Tern, id: u64) {
 
 /// [`changed`] on `view`: the current match becomes the first from where
 /// the last one was (incremental search), revealed.
-fn changed_in(ui: &Ui<Tern>, view: &mut NotebookView) {
+fn changed_in(doc: &Document, view: &mut NotebookView) {
 	let find = &mut view.find;
 	let Some(bar) = &find.bar else {
 		return;
 	};
-	let pattern = ui.input_value(bar.query).to_owned();
+	let pattern = bar.query(doc);
 	find.rev += 1;
-	match compile(&pattern, find.opts) {
+	match compile(pattern, find.opts) {
 		Ok(matcher) => {
-			find.query = matcher.as_ref().map(|_| query(&pattern, find.opts));
+			find.query = matcher.as_ref().map(|_| query(pattern, find.opts));
 			find.matcher = matcher;
 			find.error = None;
 		},
@@ -508,7 +507,7 @@ fn changed_in(ui: &Ui<Tern>, view: &mut NotebookView) {
 /// Flips toggle `i` (case, word, regex, outputs) and searches again.
 pub fn toggle(app: &mut Tern, id: u64, i: usize) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let o = &mut view.find.opts;
@@ -519,16 +518,6 @@ pub fn toggle(app: &mut Tern, id: u64, i: usize) {
 		_ => &mut o.outputs,
 	};
 	*flag = !*flag;
-	let on = *flag;
-	if let Some(bar) = &view.find.bar {
-		let option = match i {
-			0 => FindOption::Case,
-			1 => FindOption::Word,
-			2 => FindOption::Regex,
-			_ => FindOption::Within,
-		};
-		bar.find.set_toggle(ui, option, on);
-	}
 	changed_in(ui, view);
 	app.render();
 }
@@ -536,25 +525,28 @@ pub fn toggle(app: &mut Tern, id: u64, i: usize) {
 /// Shows or hides the replace row.
 fn toggle_replace(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let find = &mut view.find;
 	find.replacing = !find.replacing;
+	find.patch_bar(ui);
 	if let Some(bar) = &find.bar {
-		ui.toggle_class(bar.root, "rep", find.replacing);
-		ui.set_attr(bar.more, "aria-expanded", if find.replacing { "true" } else { "false" });
+		let nodes = bar.nodes();
 		ui.focus(if find.replacing {
-			bar.replace
+			nodes.replace
 		} else {
-			bar.query
+			nodes.query
 		});
 	}
 }
 
 /// The next (`back`: previous) match becomes current, wrapping.
 pub fn step(app: &mut Tern, id: u64, back: bool) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let NotebookView { find, model: Some(model), .. } = view else {
@@ -584,7 +576,7 @@ pub fn step(app: &mut Tern, id: u64, back: bool) {
 /// renders again, focus goes back to the current match's cell.
 pub fn close(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let NotebookView { find, model, views, refocus, .. } = view;
@@ -592,9 +584,7 @@ pub fn close(app: &mut Tern, id: u64) {
 		return;
 	}
 	find.open = false;
-	if let Some(bar) = &find.bar {
-		ui.remove_class(bar.root, "on");
-	}
+	find.patch_bar(ui);
 	let editing = views.values().find(|v| v.editing(ui)).map(|v| v.key);
 	let current = find.current.and_then(|i| find.hits.get(i)).cloned();
 	if let Some(model) = model {
@@ -608,9 +598,10 @@ pub fn close(app: &mut Tern, id: u64) {
 		for (cv, mark) in views.marked_mut() {
 			if mark.take().is_some()
 				&& let Some(cell) = model.get(cv.key)
-				&& let Some(code) = &mut cv.code
+				&& let Some(code) = cv.code
 			{
-				code.mark_matches(ui, &cell.doc, None, None);
+				let cell_doc = cell.doc.borrow();
+				code.with_view(ui, |ui, v| v.mark_matches(ui, &cell_doc, None, None));
 			}
 		}
 		for cv in views.values() {
@@ -635,7 +626,7 @@ pub fn close(app: &mut Tern, id: u64) {
 /// source match: one undoable cell operation.
 pub fn replace(app: &mut Tern, id: u64, all: bool) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let NotebookView { find, model: Some(model), .. } = view else {
@@ -644,7 +635,7 @@ pub fn replace(app: &mut Tern, id: u64, all: bool) {
 	let Some(bar) = &find.bar else {
 		return;
 	};
-	let template = ui.input_value(bar.replace).to_owned();
+	let template = bar.replacement(ui).to_owned();
 	find.refresh(model);
 	let Some(matcher) = &find.matcher else {
 		return;
@@ -662,7 +653,10 @@ pub fn replace(app: &mut Tern, id: u64, all: bool) {
 		};
 		let sources: HashMap<u32, String> = keys
 			.iter()
-			.filter_map(|&k| Some((k, replaced(&model.get(k)?.doc.text, matcher, &template, None))))
+			.filter_map(|&k| {
+				let doc = model.get(k)?.doc.borrow();
+				Some((k, replaced(&doc.text, matcher, &template, None)))
+			})
 			.collect();
 		model.rewrite(lo..hi + 1, |key, cell| {
 			if let Some(source) = sources.get(&key) {
@@ -694,9 +688,12 @@ pub fn replace(app: &mut Tern, id: u64, all: bool) {
 		let Some(index) = model.index(hit.cell) else {
 			return;
 		};
-		let text = &model.cells[index].doc.text;
-		let source = replaced(text, matcher, &template, Some(&hit.range));
-		let grown = source.len() + hit.range.end - text.len();
+		let (source, grown) = {
+			let text = &model.cells[index].doc.borrow().text;
+			let source = replaced(text, matcher, &template, Some(&hit.range));
+			let grown = source.len() + hit.range.end - text.len();
+			(source, grown)
+		};
 		model.rewrite(index..index + 1, |_, cell| cell.source.clone_from(&source));
 		// The next match is the first after the replacement.
 		find.resume = Some((index, Place::Source, grown.max(hit.range.start + 1)));
@@ -711,7 +708,10 @@ pub fn replace(app: &mut Tern, id: u64, all: bool) {
 /// expanded) and markdown or raw cells holding matches showing their
 /// source.
 pub fn prepare(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let NotebookView { find, model: Some(model), .. } = view else {
@@ -745,48 +745,41 @@ pub fn prepare(app: &mut Tern, id: u64) {
 /// editor's marks, and the current match revealed.
 pub fn sync(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
-	let NotebookView { find, model: Some(model), views, scroll, synced, .. } = view else {
+	let scroll = view.scroll(ui);
+	let NotebookView { find, model: Some(model), views, .. } = view else {
 		return;
 	};
 	if !find.open {
 		return;
 	}
-	let label = find.label();
-	if let Some(bar) = &mut find.bar {
-		bar.find.set_count(ui, &label);
-		ui.toggle_class(bar.count, "none", find.matcher.is_some() && find.hits.is_empty());
-		ui.toggle_class(bar.query, "bad", find.error.is_some());
-		ui.toggle_class(bar.root, "erred", find.error.is_some());
-		ui.set_text(bar.err, find.error.as_deref().unwrap_or_default());
-	}
+	find.patch_bar(ui);
 	let current = find.current.and_then(|i| find.hits.get(i)).cloned();
 	let rev = find.rev;
-	// The views pair with the cells once the block's sync has run.
-	if *synced == model.cells.rev() {
-		for (cell, (cv, mark)) in model.cells.iter().zip(views.marked_mut()) {
-			ui.toggle_class(
-				cv.root,
-				"nb-found",
-				current
-					.as_ref()
-					.is_some_and(|h| h.cell == cell.key && h.place == Place::Output),
-			);
-			let Some(code) = &mut cv.code else {
-				*mark = None;
-				continue;
-			};
-			let here = current
+	// The provider reconciles the keyed rows before projecting search marks.
+	for (cell, (cv, mark)) in model.cells.iter().zip(views.marked_mut()) {
+		ui.toggle_class(
+			cv.root,
+			"nb-found",
+			current
 				.as_ref()
-				.filter(|h| h.cell == cell.key && h.place == Place::Source)
-				.map(|h| h.range.clone());
-			let want = (code.root(), rev, here.clone());
-			if mark.as_ref() != Some(&want) {
-				code.mark_matches(ui, &cell.doc, find.query.as_ref(), here);
-				*mark = Some(want);
-			}
+				.is_some_and(|h| h.cell == cell.key && h.place == Place::Output),
+		);
+		let Some(code) = cv.code else {
+			*mark = None;
+			continue;
+		};
+		let here = current
+			.as_ref()
+			.filter(|h| h.cell == cell.key && h.place == Place::Source)
+			.map(|h| h.range.clone());
+		let want = (code.root(), rev, here.clone());
+		if mark.as_ref() != Some(&want) {
+			let cell_doc = cell.doc.borrow();
+			code.with_view(ui, |ui, v| v.mark_matches(ui, &cell_doc, find.query.as_ref(), here));
+			*mark = Some(want);
 		}
 	}
 	if !std::mem::take(&mut find.reveal) {
@@ -799,28 +792,34 @@ pub fn sync(app: &mut Tern, id: u64) {
 	if let Some(was) = find
 		.selected
 		.filter(|&k| k != hit.cell || hit.place != Place::Source)
-		&& let (Some(cell), Some(code)) =
-			(model.get(was), views.get_mut(was).and_then(|v| v.code.as_mut()))
+		&& let (Some(cell), Some(code)) = (model.get(was), views.get_mut(was).and_then(|v| v.code))
 	{
-		let at = code.selections().primary().start();
-		code.set_selections(ui, &cell.doc, Selections::single(Selection::new(at, at)));
-		code.layout(ui, &cell.doc);
+		let cell_doc = cell.doc.borrow();
+		code.with_view(ui, |ui, v| {
+			let at = v.selections().primary().start();
+			v.set_selections(ui, &cell_doc, Selections::single(Selection::new(at, at)));
+			v.layout(ui, &cell_doc);
+		});
 	}
 	find.selected = (hit.place == Place::Source).then_some(hit.cell);
 	let (Some(cell), Some(cv)) = (model.get(hit.cell), views.get_mut(hit.cell)) else {
 		return;
 	};
-	let port = ui.rect(*scroll);
-	let top = ui.node(*scroll).scroll[1];
-	let cell_top = ui.rect(cv.root).y - port.y + top;
-	let at = match (&hit.place, &mut cv.code) {
+	let port = ui.rect(scroll).raw();
+	let top = ui.node(scroll).scroll[1];
+	let cell_top = ui.rect(cv.root).raw().y - port.y + top;
+	let at = match (&hit.place, cv.code) {
 		(Place::Source, Some(code)) => {
 			let r = hit.range.clone();
-			code.set_selections(ui, &cell.doc, Selections::single(Selection::new(r.start, r.end)));
-			code.layout(ui, &cell.doc);
-			code
-				.caret_box(ui, &cell.doc)
-				.map(|b| (b.y - ui.rect(cv.root).y + cell_top, b.h))
+			let cell_doc = cell.doc.borrow();
+			let box_rect = code
+				.with_view(ui, |ui, v| {
+					v.set_selections(ui, &cell_doc, Selections::single(Selection::new(r.start, r.end)));
+					v.layout(ui, &cell_doc);
+					v.caret_box(ui, &cell_doc)
+				})
+				.flatten();
+			box_rect.map(|b| (b.y - ui.rect(cv.root).raw().y + cell_top, b.h))
 		},
 		_ => None,
 	};
@@ -828,7 +827,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		Some((y, h)) => {
 			let margin = (port.h * 0.2).min(80.0);
 			if y < top + margin || y + h > top + port.h - margin {
-				ui.scroll_to(*scroll, 0.0, y - port.h / 3.0, ScrollBehavior::Instant);
+				ui.scroll_to(scroll, 0.0, y - port.h / 3.0, ScrollBehavior::Instant);
 			}
 		},
 		None => ui.scroll_into_view(cv.root, ScrollBlock::Nearest),

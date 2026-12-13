@@ -370,7 +370,7 @@ impl Painted for CursorSprite {
 			return;
 		};
 		let ink = cx.style.color(P::Color);
-		let (rect, scale) = (cx.content, cx.scale);
+		let (rect, scale) = (cx.content.raw(), cx.scale);
 		sprite.draw(cx, rect, scale, ink);
 	}
 }
@@ -558,13 +558,16 @@ impl Frame {
 
 impl Painted for Frame {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let window_y = cx.content.y;
+		let window_y = cx.content.raw().y;
 		paint(self, cx, window_y);
 	}
 
 	/// Rows (unclipped without [`Frame::clip_h`]) and kitty pictures may lie
 	/// past the element's box: never culled.
-	fn ink(&self, _: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -580,7 +583,7 @@ const CELLS_KEY: u64 = 0;
 /// selection washed by its height in the window ([`Inks::sel_grad`])
 /// records again where the rows move in it. Unclipped frames paint inline.
 pub fn paint_retained(frame: &mut Frame, cx: &mut PaintCx<'_>) {
-	let window_y = cx.content.y;
+	let window_y = cx.content.raw().y;
 	let Some(h) = frame.clip_h else {
 		return paint(frame, cx, window_y);
 	};
@@ -590,8 +593,11 @@ pub fn paint_retained(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		cx.generation(),
 		washed.then(|| (window_y.to_bits(), cx.doc.viewport.h.to_bits())),
 	));
-	let bounds = gfx::Rect::new(cx.content.x, cx.content.y, cx.content.w, h);
-	cx.retained(CELLS_KEY, version, bounds, |cx| paint(frame, cx, window_y));
+	let content = cx.content.raw();
+	let bounds = gfx::Rect::new(content.x, content.y, content.w, h);
+	cx.retained(CELLS_KEY, version, stencil_ui::PxRect::new(bounds), |cx| {
+		paint(frame, cx, window_y)
+	});
 }
 
 /// Paints `frame` into the content box of `cx`, whose top lies at
@@ -619,10 +625,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 	};
 	let smoothing = font_smoothing(style);
 	let snapping = text_snap(style);
-	let (ox, oy) = (cx.content.x, cx.content.y);
+	let (ox, oy) = (cx.content.raw().x, cx.content.raw().y);
 	if let Some(h) = frame.clip_h {
-		cx.scene
-			.push_clip(gfx::Rect::new(cx.content.x, cx.content.y, cx.content.w, h), gfx::Radii::ZERO);
+		cx.scene.push_clip(
+			gfx::Rect::new(cx.content.raw().x, cx.content.raw().y, cx.content.raw().w, h),
+			gfx::Radii::ZERO,
+		);
 	}
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
@@ -1563,9 +1571,9 @@ mod tests {
 
 	#[test]
 	fn font_selection_and_features_drop_stale_row_shaping() {
-		use stencil_ui::{Tag, Ui};
+		use stencil_ui::{Document, Tag};
 		<stencil_kit::Kit as stencil_ui::Plugin>::register();
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		assert!(ui.add_compiled(&crate::SHEET).is_empty());
 		let body = ui.body();
 		let mini = ui.create(Tag::Div);
@@ -1582,7 +1590,7 @@ mod tests {
 			}
 		};
 		let shaped = |frame: &Frame| frame.rows.iter().filter(|row| row.shaped.is_some()).count();
-		ui.flush();
+		ui.update(ui.now);
 		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		shape(&mut frame);
 		// Painted again unchanged: the rows keep their shaping.
@@ -1591,14 +1599,14 @@ mod tests {
 		// The host's Font weight on an ancestor (Tern's stage) after rows
 		// were painted: they shape again in it.
 		ui.style(body).var("--tv-weight", 600u32);
-		ui.flush();
+		ui.update(ui.now);
 		assert_eq!(ui.node(rows).style().computed.number(P::FontWeight), Some(600.0));
 		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 0);
 		// So does a new family.
 		shape(&mut frame);
 		ui.style(body).var("--tv-font", "monospace");
-		ui.flush();
+		ui.update(ui.now);
 		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 0);
 		for css in [
@@ -1609,7 +1617,7 @@ mod tests {
 		] {
 			shape(&mut frame);
 			ui.set_style(rows, css);
-			ui.flush();
+			ui.update(ui.now);
 			frame.sync_faces(&ui.node(rows).style().computed, 0);
 			assert_eq!(shaped(&frame), 0, "{css}");
 		}
@@ -1620,7 +1628,7 @@ mod tests {
 			 font-optical-sizing:none;font-variation-settings:'wdth' 90, 'opsz' 12;			\
 			 font-variant-numeric:tabular-nums",
 		);
-		ui.flush();
+		ui.update(ui.now);
 		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 0);
 		// And a face registered for characters the rows drew as boxes.

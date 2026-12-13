@@ -11,10 +11,10 @@
 //! line's leading spaces deletes back to the previous indent stop, and a `)`
 //! `]` `}` typed after nothing but blanks takes its opener's indentation. The
 //! chords below have no text-system command, so the view takes them from
-//! the key press itself (`CodeHost::chord`, by default
+//! the key press itself (`CodePolicy::chord`, by default
 //! [`chord`] over [`DEFAULTS`]; a host that rebinds keys names chords by
 //! [`Chord::id`]); the host sees every key first and keeps its own chords
-//! (`CodeHost::keeps`).
+//! (`CodePolicy::keeps`).
 //!
 //! | Keys | Code view | Hex view |
 //! |---|---|---|

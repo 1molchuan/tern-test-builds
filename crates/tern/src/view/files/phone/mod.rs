@@ -35,6 +35,7 @@ mod rows;
 mod search;
 
 use std::{
+	borrow::Cow,
 	fmt::Write as _,
 	path::{Path, PathBuf},
 };
@@ -45,9 +46,11 @@ use stencil_files::{
 };
 use stencil_git::repos::{Opening, Place};
 use stencil_hash::HashMap;
-use stencil_kit::{Segmented, SegmentedHandle, rows as vrows};
+use stencil_kit::{Segmented, SegmentedAction};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Items, Key, NodeId, ui};
+use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, ui};
+
+type SegmentedBar = Segmented<()>;
 
 use super::Tern;
 use crate::{
@@ -125,16 +128,6 @@ pub struct Page {
 	draft:              Option<acts::Draft>,
 	/// The folder's entries as last listed.
 	list:               Vec<rows::Entry>,
-	/// What `list` was built from.
-	built:              Option<u64>,
-	/// What the chrome last showed.
-	chrome:             Option<u64>,
-	/// What the list host last showed (Changed, results, Branches).
-	listed:             Option<u64>,
-	/// The rows' mounted elements and their indexes.
-	slots:              HashMap<NodeId, usize>,
-	/// What each mounted row stands for, for its gestures.
-	targets:            HashMap<NodeId, gesture::Target>,
 	/// A press, swipe or open swipe.
 	pub(super) gesture: gesture::State,
 	/// Searching.
@@ -149,53 +142,557 @@ pub struct Page {
 	picker:             Option<acts::Picker>,
 	/// The Branches page's filter.
 	refs_q:             String,
-	/// Mounted parts.
-	dom:                Dom,
+	/// Mounted `<PhonePage>` root (`section#tn-files`).
+	pub(super) root:    NodeId,
 }
 
-/// The page's mounted parts.
-#[derive(Clone, Copy, Default)]
-struct Dom {
-	/// `section#tn-files`.
-	root:   NodeId,
-	/// Back.
-	back:   NodeId,
-	/// Back's label.
-	to:     NodeId,
-	/// Select All, in Back's place while selecting.
-	all:    NodeId,
-	/// The title button.
-	title:  NodeId,
-	/// Its text.
-	name:   NodeId,
-	/// Its chevron.
-	chev:   NodeId,
-	/// ⋯.
-	more:   NodeId,
-	/// Done (selecting, renaming).
-	done:   NodeId,
-	/// The location line.
-	loc:    NodeId,
-	/// The git strip.
-	strip:  NodeId,
-	/// The branch pill.
-	branch: NodeId,
-	/// Its name.
-	br:     NodeId,
-	/// Its ahead/behind.
-	ab:     NodeId,
-	/// All | Changed.
-	seg:    Option<SegmentedHandle>,
-	/// The search scopes.
-	chips:  NodeId,
-	/// The scroller.
-	body:   NodeId,
-	/// The folder's virtual rows.
-	items:  NodeId,
-	/// The other lists' host.
-	list:   NodeId,
-	/// The thumb zone.
-	bar:    NodeId,
+/// Actions emitted by [`PhonePage`] and its children/timers up to [`Tern`].
+#[derive(Clone)]
+pub(super) enum PhoneAction {
+	Back,
+	BackHold(NodeId),
+	SelectAll,
+	TitleMenu(NodeId),
+	FolderMenu(NodeId),
+	Done,
+	OpenBranches,
+	SetScope(Scope),
+	PopCrumbs(usize),
+	PickChip(search::SearchChipKind),
+	StageGroup { place: Place, staged: bool, paths: Vec<String> },
+	SearchStart,
+	SearchInput(String),
+	SearchEnter,
+	SearchCancel,
+	RefsInput(String),
+	NewBranch,
+	CommitChanged,
+	PlusMenu(NodeId),
+	PickAct(acts::PickAct),
+	Rename(stencil_kit::InlineEditAction),
+	OpenFreshFile(Vec<u8>),
+	Rows,
+	FlashRow(Vec<u8>),
+	Trash { host: hosts::HostId, paths: Vec<PathBuf>, rows: Vec<NodeId> },
+	Escape,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LocProps {
+	Empty,
+	Root { host: Option<String>, path: String },
+	Crumbs { long: bool, items: Vec<(String, Option<usize>)> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ListMode {
+	Hidden,
+	Changed(changed::ChangedView),
+	Search(search::SearchView),
+	Branches(branches::BranchesView),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BarMode {
+	Hidden,
+	Select { count: usize },
+	Search { query: String },
+	Branches { query: String },
+	Folder { here: String, staged: Option<usize> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PhoneProps {
+	open:          bool,
+	back:          String,
+	title:         String,
+	folder:        bool,
+	selecting:     bool,
+	renaming:      Option<bool>,
+	searching:     bool,
+	in_repo:       bool,
+	branch_name:   String,
+	branch_ab:     String,
+	changed_count: usize,
+	scope:         Scope,
+	loc:           LocProps,
+	chips:         Vec<search::SearchChip>,
+	show_folder:   bool,
+	list:          ListMode,
+	bar:           BarMode,
+}
+
+#[derive(Default)]
+struct PhonePageState {
+	loc:          NodeId,
+	body:         NodeId,
+	items:        NodeId,
+	bar:          NodeId,
+	search_input: NodeId,
+}
+
+struct PhonePage;
+
+impl RetainedComponent for PhonePage {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PhoneProps;
+	type State = PhonePageState;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-files", &super::FILES));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: PhoneProps) -> (NodeId, PhonePageState) {
+		let root = doc.create(Tag::Section);
+		doc.append(parent, root);
+		let mut state = PhonePageState::default();
+		Self::patch(doc, root, &mut state, props);
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut PhonePageState, props: PhoneProps) {
+		let show_folder = props.show_folder;
+		state.search_input = NodeId::default();
+		let changed_label = if props.changed_count > 0 {
+			stencil_i18n::tr!(
+				"files_carly.files_phone_mod.changed_changed",
+				changed = stencil_i18n::Arg::display(&props.changed_count)
+			)
+		} else {
+			stencil_i18n::tr!("files_carly.files_phone_mod.changed").into_owned()
+		};
+		let seg = SegmentedBar::default()
+			.option("all", stencil_i18n::tr!("files_carly.files_phone_mod.all"))
+			.option("changed", changed_label)
+			.value(if props.scope == Scope::Changed {
+				"changed"
+			} else {
+				"all"
+			});
+		ui!(patch doc, root =>
+			<section id="tn-files" class="fb"
+				aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.files")}
+				hidden={(!props.open).then_some(true)}
+				on:keydown={|doc, ev| {
+					if ev.key == Some(Key::Escape) {
+						ev.prevent();
+						doc.emit(ev.current, PhoneAction::Escape);
+					}
+				}}>
+				<header class="fb-nav">
+					<span class="fb-lead">
+						<button class="fb-back tp-press tp-btn" type="button"
+							hidden={props.selecting.then_some(true)}
+							aria-label={stencil_i18n::tr!(
+								"files_carly.files_phone_mod.back_to_back",
+								back = stencil_i18n::Arg::display(&props.back)
+							)}
+							title={stencil_i18n::tr!(
+								"files_carly.files_phone_mod.back_to_back_hold_for_every_level",
+								back = stencil_i18n::Arg::display(&props.back)
+							)}
+							on:click={PhoneAction::Back}
+							on:pointerdown={|doc, ev| {
+								if ev.button == PointerButton::Secondary {
+									ev.prevent();
+									ev.stop();
+									doc.emit(ev.current, PhoneAction::BackHold(ev.current));
+								}
+							}}>
+							<i:back/><span class="fb-to">{props.back.as_str()}</span>
+						</button>
+						<button class="fb-tb tp-press tp-btn" type="button"
+							hidden={(!props.selecting).then_some(true)}
+							on:click={PhoneAction::SelectAll}>
+							{stencil_i18n::tr!("files_carly.files_phone_mod.select_all")}
+						</button>
+					</span>
+					<button class="fb-title tp-press tp-btn"
+						class:static={!props.folder || props.selecting}
+						type="button" aria-haspopup="menu"
+						aria-label={stencil_i18n::tr!(
+							"files_carly.files_phone_mod.title_view_options",
+							title = stencil_i18n::Arg::display(&props.title)
+						)}
+						on:click={|doc, ev| doc.emit(ev.current, PhoneAction::TitleMenu(ev.current))}>
+						<span class="fb-tt">{props.title.as_str()}</span>
+						<span class="fb-tc" hidden={(!props.folder || props.selecting).then_some(true)}
+							aria-hidden="true"><i:chev/></span>
+					</button>
+					<span class="fb-trail">
+						<button class="fb-ib tp-press tp-btn" type="button"
+							hidden={(!props.folder || props.selecting || props.renaming.is_some()).then_some(true)}
+							aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.folder_actions")}
+							title={stencil_i18n::tr!("files_carly.files_phone_mod.folder_actions")}
+							aria-haspopup="menu"
+							on:click={|doc, ev| doc.emit(ev.current, PhoneAction::FolderMenu(ev.current))}>
+							<i:more/>
+						</button>
+						<button class="fb-tb pri tp-press tp-btn"
+							class:off={props.renaming == Some(false)}
+							type="button"
+							hidden={(!props.selecting && props.renaming.is_none()).then_some(true)}
+							aria-disabled={(props.renaming == Some(false)).then_some("true")}
+							on:click={PhoneAction::Done}>
+							{stencil_i18n::tr!("files_carly.files_phone_mod.done")}
+						</button>
+					</span>
+				</header>
+				<div ref={&mut state.loc} class="fb-loc"
+					class:crumbs={matches!(props.loc, LocProps::Crumbs { .. })}
+					class:long={matches!(props.loc, LocProps::Crumbs { long: true, .. })}>
+					match &props.loc {
+						LocProps::Empty => {},
+						LocProps::Root { host, path } => {
+							if let Some(name) = host {
+								<span class="fb-host">{name.as_str()}</span>
+							}
+							<span class="fb-path">
+								<span>
+									if !split_path(path).0.is_empty() {
+										<span class="dim">{split_path(path).0}</span>
+									}
+									if !split_path(path).1.is_empty() {
+										<span class="leaf">{split_path(path).1}</span>
+									}
+								</span>
+							</span>
+						},
+						LocProps::Crumbs { items, .. } => {
+							<span class="fb-crumbs">
+								for (i, (name, up)) in items.iter().enumerate(), key = i {
+									<span class="fb-c-part">
+										if i > 0 {
+											<span class="fb-sep" aria-hidden="true">"/"</span>
+										}
+										if let Some(n) = up {
+											<button class="fb-c tp-press" type="button"
+												aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.up_to_name", name = stencil_i18n::Arg::display(name))}
+												on:click={PhoneAction::PopCrumbs(*n)}>{name.as_str()}</button>
+										} else {
+											<span class="fb-c cur" aria-current="page">{name.as_str()}</span>
+										}
+									</span>
+								}
+							</span>
+						},
+					}
+				</div>
+				<div class="fb-strip"
+					hidden={(!(props.in_repo && props.folder) || props.searching).then_some(true)}>
+					<button class="fb-bpill tp-press tp-btn" type="button"
+						aria-label={stencil_i18n::tr!(
+							"files_carly.files_phone_mod.branch_name_branches",
+							name = stencil_i18n::Arg::display(&props.branch_name)
+						)}
+						on:click={PhoneAction::OpenBranches}>
+						<i:branch/>
+						<span class="fb-br">{props.branch_name.as_str()}</span>
+						<span class="fb-ab" hidden={props.branch_ab.is_empty().then_some(true)}>
+							{props.branch_ab.as_str()}
+						</span>
+						<span class="fb-bc" aria-hidden="true"><i:chev-r/></span>
+					</button>
+					<SegmentedBar class:mode-seg={true} class:fb-seg={true} props={seg}
+						on:action={|doc, node, act: &SegmentedAction| {
+							let SegmentedAction::Select(value) = act;
+							let scope = if value == "changed" {
+								Scope::Changed
+							} else {
+								Scope::All
+							};
+							doc.emit(node, PhoneAction::SetScope(scope));
+							true
+						}}/>
+				</div>
+				<div class="fb-chips" role="radiogroup"
+					aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.search_in")}
+					hidden={(!props.searching).then_some(true)}>
+					for chip in &props.chips, key = chip.kind as u8 {
+						<button class="fb-chip tp-press tp-btn" class:on={chip.on}
+							type="button" role="radio"
+							aria-checked={if chip.on { "true" } else { "false" }}
+							on:click={PhoneAction::PickChip(chip.kind)}>
+							{chip.label.as_str()}
+						</button>
+					}
+				</div>
+				<div ref={&mut state.body} class="fb-body">
+					<div ref={&mut state.items} class="rows fb-rows" role="list"
+						style="position:relative;flex:none;width:100%"
+						aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.files")}
+						hidden={(!show_folder).then_some(true)}/>
+					<div class="fb-list" hidden={show_folder.then_some(true)}>
+						match &props.list {
+							ListMode::Hidden => {},
+							ListMode::Changed(changed::ChangedView::Calm(text)) => {
+								<div class="fb-calm">{text.as_str()}</div>
+							},
+							ListMode::Changed(changed::ChangedView::Groups { place, groups }) => {
+								for group in groups, key = group.title.clone() {
+									<div class="fb-sect-wrap">
+										<div class="fb-sect">
+											<span class="fb-sect-t">{group.title.as_str()}</span>
+											<span class="fb-sect-n">{group.rows.len().to_string()}</span>
+											if let Some((label, staged, paths)) = &group.action {
+												<button class="fb-sect-a tp-press" type="button"
+													on:click={PhoneAction::StageGroup {
+														place:  place.clone(),
+														staged: *staged,
+														paths:  paths.clone(),
+													}}>{label.as_str()}</button>
+											}
+										</div>
+										<div class="fb-grp" role="list" aria-label={group.title.as_str()}>
+											for row in &group.rows, key = row.target.clone() {
+												<rows::PhoneListRow props={row}/>
+											}
+										</div>
+									</div>
+								}
+								<p class="fb-hint">{stencil_i18n::tr!("files_carly.files_phone_changed.tap_a_file_for_its_diff_hold_it_for_stage_discard_open")}</p>
+							},
+							ListMode::Search(search::SearchView::Hint(text)) => {
+								<p class="fb-hint">{text.as_str()}</p>
+							},
+							ListMode::Search(search::SearchView::Results { title, count, rows }) => {
+								<div class="fb-sect-wrap">
+									<div class="fb-sect">
+										<span class="fb-sect-t">{title.as_str()}</span>
+										<span class="fb-sect-n">{count.to_string()}</span>
+									</div>
+									<div class="fb-grp" role="list"
+										aria-label={stencil_i18n::tr!("files_carly.files_phone_search.results")}>
+										for row in rows, key = row.target.clone() {
+											<rows::PhoneListRow props={row}/>
+										}
+									</div>
+								</div>
+							},
+							ListMode::Branches(v) => {
+								for sect in &v.sections, key = sect.title.clone() {
+									<div class="fb-sect-wrap">
+										<div class="fb-sect">
+											<span class="fb-sect-t">{sect.title.as_str()}</span>
+											<span class="fb-sect-n">{sect.rows.len().to_string()}</span>
+										</div>
+										<div class="fb-grp" role="list" aria-label={sect.title.as_str()}>
+											for row in &sect.rows, key = row.target.clone() {
+												<rows::PhoneListRow props={row}/>
+											}
+										</div>
+									</div>
+								}
+								if !v.tags.is_empty() {
+									<div class="fb-sect-wrap">
+										<div class="fb-sect">
+											<span class="fb-sect-t">{stencil_i18n::tr!("files_carly.files_phone_branches.tags")}</span>
+											<span class="fb-sect-n">{v.tags.len().to_string()}</span>
+										</div>
+										<div class="fb-tags" role="list"
+											aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.tags")}>
+											for (k, tag) in v.tags.iter().enumerate(), key = tag.clone() {
+												<branches::PhoneTag props={branches::TagChipProps { name: tag.clone(), new: k == 0 }}/>
+											}
+										</div>
+									</div>
+								}
+								if !v.stashes.is_empty() {
+									<div class="fb-sect-wrap">
+										<div class="fb-sect">
+											<span class="fb-sect-t">{stencil_i18n::tr!("files_carly.files_phone_branches.stashes")}</span>
+											<span class="fb-sect-n">{v.stashes.len().to_string()}</span>
+										</div>
+										<div class="fb-grp" role="list"
+											aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.stashes")}>
+											for row in &v.stashes, key = row.target.clone() {
+												<rows::PhoneListRow props={row}/>
+											}
+										</div>
+									</div>
+								}
+								if let Some(hint) = &v.hint {
+									<p class="fb-hint">{hint.as_str()}</p>
+								}
+							},
+						}
+					</div>
+				</div>
+				<div ref={&mut state.bar} class="fb-bar"
+					class:sel={matches!(props.bar, BarMode::Select { .. })}
+					class:find={matches!(props.bar, BarMode::Search { .. })}
+					class:refs={matches!(props.bar, BarMode::Branches { .. })}
+					hidden={matches!(props.bar, BarMode::Hidden).then_some(true)}>
+					match &props.bar {
+						BarMode::Hidden => {},
+						BarMode::Select { count } => {
+							<div class="fb-selbar" role="toolbar"
+								aria-label={stencil_i18n::tr!("files_carly.files_phone_acts.selection")}>
+								for (idx, (label, icon, act)) in select_acts().into_iter().enumerate(), key = idx {
+									<button class="fb-sa tp-press tp-btn"
+										class:bad={matches!(act, acts::PickAct::Delete)}
+										type="button"
+										disabled={(*count == 0).then_some(true)}
+										on:click={PhoneAction::PickAct(act)}>
+										<span class="fb-sa-i" aria-hidden="true">
+											<Icon props={icon}/>
+										</span>
+										<span class="fb-sa-l">{label}</span>
+									</button>
+								}
+							</div>
+						},
+						BarMode::Search { query } => {
+							<label class="fb-spill field">
+								<i:search/>
+								<input ref={&mut state.search_input} class="fb-sin" type="search"
+									value:sync={query.as_str()}
+									placeholder={stencil_i18n::tr!("files_carly.files_phone_search.search")}
+									aria-label={stencil_i18n::tr!("files_carly.files_phone_search.search_files")}
+									spellcheck="false" autocapitalize="off" enterkeyhint="open"
+									on:input={|doc, ev| {
+										let q = doc.input_value(ev.current).to_owned();
+										doc.emit(ev.current, PhoneAction::SearchInput(q));
+									}}
+									on:keydown={|doc, ev| {
+										if ev.key == Some(Key::Enter) {
+											ev.prevent();
+											doc.emit(ev.current, PhoneAction::SearchEnter);
+										}
+									}}/>
+							</label>
+							<button class="fb-cancel tp-press tp-btn" type="button"
+								on:click={PhoneAction::SearchCancel}>
+								{stencil_i18n::tr!("files_carly.files_phone_search.cancel")}
+							</button>
+						},
+						BarMode::Branches { query } => {
+							<label class="fb-spill field">
+								<i:search/>
+								<input class="fb-sin" type="search"
+									value:sync={query.as_str()}
+									placeholder={stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs")}
+									aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs")}
+									spellcheck="false" autocapitalize="off"
+									on:input={|doc, ev| {
+										let q = doc.input_value(ev.current).to_owned();
+										doc.emit(ev.current, PhoneAction::RefsInput(q));
+									}}/>
+							</label>
+							<button class="fb-fab tp-press tp-btn" type="button"
+								aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.new_branch")}
+								title={stencil_i18n::tr!("files_carly.files_phone_branches.new_branch")}
+								on:click={PhoneAction::NewBranch}>
+								<i:plus/>
+							</button>
+						},
+						BarMode::Folder { here, staged } => {
+							<button class="fb-spill tp-press" type="button"
+								aria-label={stencil_i18n::tr!(
+									"files_carly.files_phone_acts.search_here",
+									here = stencil_i18n::Arg::display(here)
+								)}
+								on:click={PhoneAction::SearchStart}>
+								<i:search/>
+								<span class="fb-sq">{stencil_i18n::tr!(
+									"files_carly.files_phone_acts.search_here",
+									here = stencil_i18n::Arg::display(here)
+								)}</span>
+							</button>
+							if let Some(n) = staged {
+								<button class="fb-fab pri tp-press tp-btn"
+									class:off={*n == 0}
+									type="button"
+									aria-disabled={(*n == 0).then_some("true")}
+									on:click={PhoneAction::CommitChanged}>
+									if *n > 0 {
+										{format!("Commit {}…", rows::count(*n, "file", "files"))}
+									} else {
+										{stencil_i18n::tr!("files_carly.files_phone_acts.stage_to_commit")}
+									}
+								</button>
+							} else {
+								<button class="fb-fab tp-press tp-btn" type="button"
+									aria-label={stencil_i18n::tr!("files_carly.files_phone_acts.new")}
+									title={stencil_i18n::tr!("files_carly.files_phone_acts.new_file_folder_or_paste")}
+									aria-haspopup="menu"
+									on:click={|doc, ev| doc.emit(ev.current, PhoneAction::PlusMenu(ev.current))}>
+									<i:plus/>
+								</button>
+							}
+						},
+					}
+				</div>
+			</section>
+		);
+	}
+}
+
+fn select_acts() -> [(Cow<'static, str>, Icon, acts::PickAct); 5] {
+	[
+		(
+			stencil_i18n::tr!("files_carly.files_phone_acts.insert"),
+			Icon::PathInsert,
+			acts::PickAct::Insert,
+		),
+		(
+			stencil_i18n::tr!("files_carly.files_phone_acts.copy_paths"),
+			Icon::Copy,
+			acts::PickAct::CopyPaths,
+		),
+		(
+			stencil_i18n::tr!("files_carly.files_phone_acts.share_2"),
+			Icon::Share,
+			acts::PickAct::Share,
+		),
+		(
+			stencil_i18n::tr!("files_carly.files_phone_acts.move_2"),
+			Icon::FolderGo,
+			acts::PickAct::Move,
+		),
+		(
+			stencil_i18n::tr!("files_carly.files_phone_acts.delete"),
+			Icon::Trash,
+			acts::PickAct::Delete,
+		),
+	]
+}
+
+fn split_path(path: &str) -> (&str, &str) {
+	if path.is_empty() {
+		("", "")
+	} else {
+		match path.rfind('/') {
+			Some(i) if i + 1 < path.len() => path.split_at(i + 1),
+			_ => ("", path),
+		}
+	}
+}
+
+fn page_state(app: &Tern) -> Option<&PhonePageState> {
+	let root = app.tree.phone.root;
+	(root != NodeId::default())
+		.then(|| app.ui.component_state::<PhonePage>(root))
+		.flatten()
+}
+
+pub(super) fn body_node(app: &Tern) -> NodeId {
+	page_state(app).map_or_default(|s| s.body)
+}
+
+pub(super) fn loc_node(app: &Tern) -> NodeId {
+	page_state(app).map_or_default(|s| s.loc)
+}
+
+pub(super) fn items_node(app: &Tern) -> NodeId {
+	page_state(app).map_or_default(|s| s.items)
+}
+
+pub(super) fn bar_node(app: &Tern) -> NodeId {
+	page_state(app).map_or_default(|s| s.bar)
+}
+
+pub(super) fn search_input_node(app: &Tern) -> NodeId {
+	page_state(app).map_or_default(|s| s.search_input)
 }
 
 /// Whether the page shows.
@@ -285,7 +782,7 @@ pub fn open_at(app: &mut Tern, host: hosts::HostId, path: &Path) {
 	filetree::set_shown(&mut app.session, true);
 	app.render();
 	if fresh {
-		let root = app.tree.phone.dom.root;
+		let root = app.tree.phone.root;
 		push_in(app, root);
 	}
 }
@@ -309,7 +806,7 @@ pub fn back_to(app: &Tern) -> (String, BackTo) {
 		.key
 		.clone()
 		.map(|key| (key.host, key.path.join(path_of(&p.dir))));
-	let scroll = app.ui.node(p.dom.body).scroll[1];
+	let scroll = app.ui.node(body_node(app)).scroll[1];
 	let dir = p.dir.clone();
 	(
 		label,
@@ -317,7 +814,7 @@ pub fn back_to(app: &Tern) -> (String, BackTo) {
 			if let Some((host, path)) = back {
 				open_at(app, host, &path);
 				app.tree.phone.scrolls.insert(dir, scroll);
-				let body = app.tree.phone.dom.body;
+				let body = body_node(app);
 				app.ui.set_scroll(body, 0.0, scroll);
 			}
 		}),
@@ -349,7 +846,7 @@ fn shut(app: &mut Tern) -> bool {
 	gesture::reset(app);
 	let html = app.ui.root();
 	app.ui.remove_class(html, "fb-on");
-	let root = app.tree.phone.dom.root;
+	let root = app.tree.phone.root;
 	if root != NodeId::default() {
 		app.ui.set_attr(root, "hidden", true);
 	}
@@ -435,9 +932,9 @@ pub(super) fn push(app: &mut Tern, rel: Vec<u8>) {
 	p.flash = None;
 	restore_scroll(app);
 	app.render();
-	let body = app.tree.phone.dom.body;
+	let body = body_node(app);
 	push_in(app, body);
-	let loc = app.tree.phone.dom.loc;
+	let loc = loc_node(app);
 	push_in(app, loc);
 }
 
@@ -447,8 +944,7 @@ pub(super) fn push_over(app: &mut Tern, over: Over) {
 	end_modes(app);
 	gesture::reset(app);
 	app.tree.phone.over = over;
-	app.tree.phone.listed = None;
-	let body = app.tree.phone.dom.body;
+	let body = body_node(app);
 	app.ui.set_scroll(body, 0.0, 0.0);
 	app.render();
 	push_in(app, body);
@@ -459,10 +955,12 @@ fn push_in(app: &mut Tern, node: NodeId) {
 	if node == NodeId::default() {
 		return;
 	}
-	let ui = &mut app.ui;
-	ui.remove_class(node, "fb-in");
-	ui.flush();
-	ui.add_class(node, "fb-in");
+	app.ui.remove_class(node, "fb-in");
+	app.ui.after_layout(node, move |doc| {
+		if doc.contains(node) {
+			doc.add_class(node, "fb-in");
+		}
+	});
 }
 
 /// Keeps the shown folder's scroll offset.
@@ -471,7 +969,7 @@ fn keep_scroll(app: &mut Tern) {
 	if p.over != Over::Folder || p.scope != Scope::All {
 		return;
 	}
-	let at = app.ui.node(p.dom.body).scroll[1];
+	let at = app.ui.node(body_node(app)).scroll[1];
 	let dir = p.dir.clone();
 	app.tree.phone.scrolls.insert(dir, at);
 }
@@ -480,8 +978,7 @@ fn keep_scroll(app: &mut Tern) {
 fn restore_scroll(app: &mut Tern) {
 	let p = &app.tree.phone;
 	let at = p.scrolls.get(&p.dir).copied().unwrap_or_default();
-	let body = p.dom.body;
-	app.tree.phone.built = None;
+	let body = body_node(app);
 	app.ui.set_scroll(body, 0.0, at);
 }
 
@@ -579,7 +1076,7 @@ fn repo_prefix(app: &Tern, repo: &Place) -> Option<String> {
 /// Brings the page up to date (from [`super::sync`] on the phone).
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("files_phone_sync").entered();
-	if !app.tree.phone.dom.mounted() {
+	if app.tree.phone.root == NodeId::default() {
 		if !app.tree.phone.open {
 			return;
 		}
@@ -597,9 +1094,9 @@ pub fn sync(app: &mut Tern) {
 	let open = app.tree.phone.open;
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "fb-on", open);
-	let root = app.tree.phone.dom.root;
-	app.ui.set_attr(root, "hidden", !open);
+	let root = app.tree.phone.root;
 	if !open {
+		app.ui.set_attr(root, "hidden", true);
 		gesture::reset(app);
 		return;
 	}
@@ -609,13 +1106,8 @@ pub fn sync(app: &mut Tern) {
 	walk(app);
 	let repo = repo(app);
 	rows::sync(app, repo.as_ref());
-	sync_chrome(app, repo.as_ref());
-	match (&app.tree.phone.over, app.tree.phone.scope, app.tree.phone.search.is_some()) {
-		(_, _, true) => search::sync(app),
-		(Over::Branches(_), ..) => branches::sync(app, repo.as_ref()),
-		(Over::Folder, Scope::Changed, _) => changed::sync(app, repo.as_ref()),
-		_ => {},
-	}
+	let props = phone_props(app, repo.as_ref());
+	app.ui.patch_component::<PhonePage>(root, props);
 	acts::sync(app);
 }
 
@@ -636,7 +1128,6 @@ fn land(app: &mut Tern) {
 		// Another root: its top.
 		p.dir.clear();
 		p.scrolls.clear();
-		p.built = None;
 		return;
 	};
 	let Some(rel) = (host == key.host)
@@ -650,7 +1141,6 @@ fn land(app: &mut Tern) {
 		return;
 	};
 	p.dir = rel;
-	p.built = None;
 	// A file: its folder, the row marked, once listed ([`walk`]).
 	p.mark = None;
 	walk(app);
@@ -678,7 +1168,6 @@ fn walk(app: &mut Tern) {
 		let p = &mut app.tree.phone;
 		p.mark = Some(dir);
 		p.dir = up;
-		p.built = None;
 		return;
 	}
 	match load {
@@ -687,7 +1176,6 @@ fn walk(app: &mut Tern) {
 			// The folder isn't there: its nearest folder.
 			let rel = tree.rel(node);
 			app.tree.phone.dir = rel;
-			app.tree.phone.built = None;
 		},
 		_ => {},
 	}
@@ -714,119 +1202,98 @@ fn prefetch(app: &mut Tern) {
 	}
 }
 
-impl Dom {
-	/// Whether the page was mounted.
-	fn mounted(&self) -> bool {
-		self.root != NodeId::default()
-	}
-}
-
 /// Mounts the page into `#panel` (hidden until it shows).
 fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
-	let ui = &mut app.ui;
-	let r = ui!(ui, panel =>
-		<section id="tn-files" class="fb" aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.files")} hidden on:keydown={key}>
-			<header class="fb-nav">
-				<span class="fb-lead">
-					<button ref=back class="fb-back tp-press tp-btn" type="button"
-						on:click={|app: &mut Tern, _| {
-							crate::view::phone_nav::back(app);
-						}}
-						on:pointerdown={crate::view::phone_nav::back_press}>
-						<i:back/><span ref=to class="fb-to"/>
-					</button>
-					<button ref=all class="fb-tb tp-press tp-btn" type="button" hidden
-						on:click={|app: &mut Tern, _| acts::select_all(app)}>{stencil_i18n::tr!("files_carly.files_phone_mod.select_all")}</button>
-				</span>
-				<button ref=title class="fb-title tp-press tp-btn" type="button" aria-haspopup="menu"
-					on:click={|app: &mut Tern, ev| acts::title_menu(app, ev.current)}>
-					<span ref=name class="fb-tt"/><span ref=chev class="fb-tc" aria-hidden="true"><i:chev/></span>
-				</button>
-				<span class="fb-trail">
-					<button ref=more class="fb-ib tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.folder_actions")}
-						title={stencil_i18n::tr!("files_carly.files_phone_mod.folder_actions")} aria-haspopup="menu"
-						on:click={|app: &mut Tern, ev| acts::folder_menu(app, ev.current)}><i:more/></button>
-					<button ref=done class="fb-tb pri tp-press tp-btn" type="button" hidden
-						on:click={|app: &mut Tern, _| acts::done(app)}>{stencil_i18n::tr!("files_carly.files_phone_mod.done")}</button>
-				</span>
-			</header>
-			<div ref=loc class="fb-loc"/>
-			<div ref=strip class="fb-strip" hidden>
-				<button ref=branch class="fb-bpill tp-press tp-btn" type="button"
-					on:click={|app: &mut Tern, _| push_over(app, Over::Branches(None))}>
-					<i:branch/><span ref=br class="fb-br"/><span ref=ab class="fb-ab"/>
-					<span class="fb-bc" aria-hidden="true"><i:chev-r/></span>
-				</button>
-			</div>
-			<div ref=chips class="fb-chips" role="radiogroup" aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.search_in")} hidden/>
-			<div ref=body class="fb-body"/>
-			<div ref=bar class="fb-bar"/>
-		</section>
-	);
-	let seg = Segmented::default()
-		.option("all", stencil_i18n::tr!("files_carly.files_phone_mod.all"))
-		.option("changed", stencil_i18n::tr!("files_carly.files_phone_mod.changed"))
-		.value("all")
-		.on_change(|app: &mut Tern, value: &str| {
-			let scope = if value == "changed" {
-				Scope::Changed
-			} else {
-				Scope::All
-			};
-			set_scope(app, scope);
-		})
-		.mount(ui, r.strip);
-	ui.add_class(seg.root, "mode-seg");
-	ui.add_class(seg.root, "fb-seg");
-	let items = vrows::container(ui, r.body, 0, ROW);
-	ui.add_class(items, "fb-rows");
-	ui.set_attr(items, "role", "list");
-	ui.set_attr(items, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.files"));
-	ui.set_items(items, Items {
-		mount:   Box::new(rows::mount),
-		unmount: Box::new(|app: &mut Tern, _, node| rows::unmount(app, node)),
+	let props = phone_props(app, None);
+	let root = app.ui.mount_component::<PhonePage>(panel, props);
+	let (loc, body, items) = app
+		.ui
+		.component_state::<PhonePage>(root)
+		.map(|s| (s.loc, s.body, s.items))
+		.expect("mounted Files page");
+	app.ui
+		.set_uniform_items_css(items, stencil_ui::ItemSelection::Widget, 0, ROW);
+	app.ui.on_item_demand(items, |doc, items| {
+		if doc.items_pending(items) {
+			doc.emit(items, PhoneAction::Rows);
+		}
 	});
-	let list = ui!(ui, r.body => <div class="fb-list" hidden/>).root;
-	app.tree.phone.dom = Dom {
-		root: r.root,
-		back: r.back,
-		to: r.to,
-		all: r.all,
-		title: r.title,
-		name: r.name,
-		chev: r.chev,
-		more: r.more,
-		done: r.done,
-		loc: r.loc,
-		strip: r.strip,
-		branch: r.branch,
-		br: r.br,
-		ab: r.ab,
-		seg: Some(seg),
-		chips: r.chips,
-		body: r.body,
-		items,
-		list,
-		bar: r.bar,
-	};
-	for node in [r.body, r.loc] {
-		app.ui
-			.on(node, EventKind::AnimationEnd, |app: &mut Tern, ev: &mut Event| {
-				if ev.animation.as_deref() == Some("fbPushIn") {
-					app.ui.remove_class(ev.target, "fb-in");
-				}
-			});
+	app.tree.phone.root = root;
+	app.ui.on_action::<PhoneAction>(root, |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| {
+			on_phone_action(app, &action);
+		});
+		true
+	});
+	let doc = &mut app.ui;
+	for node in [body, loc] {
+		doc.on_event(node, EventKind::AnimationEnd, move |doc, ev| {
+			if ev.animation.as_deref() == Some("fbPushIn") {
+				doc.remove_class(ev.target, "fb-in");
+			}
+		});
 	}
-	gesture::attach(app);
+	gesture::attach(app, root, body);
 }
 
-/// The page's keys: Esc leaves search, selection or rename, else goes up.
-fn key(app: &mut Tern, ev: &mut Event) {
-	if ev.key != Some(Key::Escape) {
-		return;
+/// Dispatches [`PhoneAction`]s emitted from [`PhonePage`] and its children.
+fn on_phone_action(app: &mut Tern, action: &PhoneAction) -> bool {
+	match action {
+		PhoneAction::Back => {
+			crate::view::phone_nav::back(app);
+		},
+		PhoneAction::BackHold(node) => crate::view::phone_nav::hold(app, *node),
+		PhoneAction::SelectAll => acts::select_all(app),
+		PhoneAction::TitleMenu(node) => acts::title_menu(app, *node),
+		PhoneAction::FolderMenu(node) => acts::folder_menu(app, *node),
+		PhoneAction::Done => acts::done(app),
+		PhoneAction::OpenBranches => push_over(app, Over::Branches(None)),
+		PhoneAction::SetScope(scope) => set_scope(app, *scope),
+		PhoneAction::PopCrumbs(up) => {
+			let pane = app.tree.phone.pane;
+			crate::view::phone_nav::pop(app, pane, *up);
+			app.render();
+		},
+		PhoneAction::PickChip(kind) => search::pick_chip(app, *kind),
+		PhoneAction::StageGroup { place, staged, paths } => {
+			changed::stage_group(app, place, *staged, paths.clone());
+		},
+		PhoneAction::SearchStart => search::start(app),
+		PhoneAction::SearchInput(q) => search::set_query(app, q),
+		PhoneAction::SearchEnter => search::open_top(app),
+		PhoneAction::SearchCancel => search::cancel(app),
+		PhoneAction::RefsInput(q) => {
+			q.clone_into(&mut app.tree.phone.refs_q);
+			app.render();
+		},
+		PhoneAction::NewBranch => branches::new_branch(app),
+		PhoneAction::CommitChanged => changed::commit(app),
+		PhoneAction::PlusMenu(node) => acts::plus_menu(app, *node),
+		PhoneAction::PickAct(act) => acts::run_pick_act(app, *act),
+		PhoneAction::Rename(act) => acts::on_rename_action(app, act),
+		PhoneAction::OpenFreshFile(rel) => {
+			if is_open(app) {
+				acts::open_file(app, rel);
+			}
+		},
+		PhoneAction::Rows => {
+			if app.ui.items_pending(items_node(app)) {
+				rows::refill(app);
+			}
+		},
+		PhoneAction::FlashRow(rel) => rows::trigger_flash(app, rel),
+		PhoneAction::Trash { host, paths, rows } => {
+			acts::finish_trash(app, *host, paths.clone(), rows.clone());
+		},
+		PhoneAction::Escape => escape_pressed(app),
 	}
-	ev.prevent();
+	true
+}
+
+/// The page's Escape key: leaves search, selection or rename, else goes up.
+fn escape_pressed(app: &mut Tern) {
 	let p = &app.tree.phone;
 	if p.lift.is_some() || p.rename.is_some() {
 		acts::dismiss(app);
@@ -850,122 +1317,42 @@ fn set_scope(app: &mut Tern, scope: Scope) {
 	crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
 	let p = &mut app.tree.phone;
 	p.scope = scope;
-	p.listed = None;
 	p.picked = None;
-	let body = p.dom.body;
+	let body = body_node(app);
 	if scope == Scope::All {
 		restore_scroll(app);
 	} else {
 		app.ui.set_scroll(body, 0.0, 0.0);
 	}
 	app.render();
-	let body = app.tree.phone.dom.body;
-	let ui = &mut app.ui;
-	ui.remove_class(body, "fb-fade");
-	ui.flush();
-	ui.add_class(body, "fb-fade");
+	let body = body_node(app);
+	app.ui.remove_class(body, "fb-fade");
+	app.ui.after_layout(body, move |doc| {
+		if doc.contains(body) {
+			doc.add_class(body, "fb-fade");
+		}
+	});
 }
 
-/// A cheap fingerprint of what the chrome shows.
-fn chrome_key(app: &Tern, repo: Option<&Place>) -> u64 {
-	use std::hash::{Hash, Hasher};
-	let mut h = stencil_hash::hasher();
-	let p = &app.tree.phone;
-	p.dir.hash(&mut h);
-	p.over.hash(&mut h);
-	(p.scope == Scope::Changed).hash(&mut h);
-	p.picked.as_ref().map(Vec::len).hash(&mut h);
-	p.search.is_some().hash(&mut h);
-	p.rename.as_ref().map(|r| r.ok).hash(&mut h);
-	tabbar::active_title(app).hash(&mut h);
-	if let Some(root) = app.session.files.root() {
-		root.key.hash(&mut h);
-		root
-			.summary
-			.as_ref()
-			.map(|s| (&s.branch, s.ahead, s.behind))
-			.hash(&mut h);
-	}
-	repo.hash(&mut h);
-	if let Some(repo) = repo {
-		changed::counts(app, repo).hash(&mut h);
-	}
-	h.finish()
-}
-
-/// Brings the nav bar, location line, git strip and thumb zone to the
-/// page's state.
-fn sync_chrome(app: &mut Tern, repo: Option<&Place>) {
-	let key = chrome_key(app, repo);
-	if app.tree.phone.chrome == Some(key) {
-		return;
-	}
-	app.tree.phone.chrome = Some(key);
+/// Builds the full [`PhoneProps`] snapshot for [`PhonePage`].
+fn phone_props(app: &Tern, repo: Option<&Place>) -> PhoneProps {
 	let crumbs = phone_crumbs(app, 0);
-	let title = title(app);
 	let p = &app.tree.phone;
-	let d = p.dom;
+	let open = p.open;
 	let selecting = p.picked.is_some();
-	let renaming = p.rename.as_ref().map(|r| r.ok);
+	let renaming = p.rename.as_ref().map(acts::Rename::is_ok);
 	let folder = p.over == Over::Folder;
 	let searching = p.search.is_some();
 	let scope = p.scope;
-	let ui = &mut app.ui;
-	// Nav.
 	let back = crumbs.last().map_or_default(|c| c.label.clone());
-	ui.set_text(d.to, &back);
-	ui.set_attr(
-		d.back,
-		"aria-label",
-		stencil_i18n::tr!(
-			"files_carly.files_phone_mod.back_to_back",
-			back = stencil_i18n::Arg::display(&back)
-		),
-	);
-	ui.set_attr(
-		d.back,
-		"title",
-		stencil_i18n::tr!(
-			"files_carly.files_phone_mod.back_to_back_hold_for_every_level",
-			back = stencil_i18n::Arg::display(&back)
-		),
-	);
-	ui.set_attr(d.back, "hidden", selecting);
-	ui.set_attr(d.all, "hidden", !selecting);
-	ui.set_text(d.name, &title);
-	ui.set_attr(d.chev, "hidden", !folder || selecting);
-	ui.set_attr(
-		d.title,
-		"aria-label",
-		stencil_i18n::tr!(
-			"files_carly.files_phone_mod.title_view_options",
-			title = stencil_i18n::Arg::display(&title)
-		),
-	);
-	ui.toggle_class(d.title, "static", !folder || selecting);
-	ui.set_attr(d.more, "hidden", !folder || selecting || renaming.is_some());
-	ui.set_attr(d.done, "hidden", !selecting && renaming.is_none());
-	ui.toggle_class(d.done, "off", renaming == Some(false));
-	if renaming == Some(false) {
-		ui.set_attr(d.done, "aria-disabled", "true");
-	} else {
-		ui.remove_attr(d.done, "aria-disabled");
-	}
-	// The git strip, in a checkout's folder.
 	let summary = app.session.files.root().and_then(|r| r.summary.clone());
 	let in_repo = repo.is_some() || summary.is_some();
-	let ui = &mut app.ui;
-	ui.set_attr(d.strip, "hidden", !(in_repo && folder) || searching);
-	if !searching {
-		ui.set_attr(d.chips, "hidden", true);
-	}
-	if let Some(s) = &summary {
+	let (branch_name, branch_ab) = if let Some(s) = &summary {
 		let name = s.branch.clone().unwrap_or_else(|| {
 			s.commit
 				.as_deref()
 				.map_or_else(|| String::from("HEAD"), |c| c.chars().take(7).collect())
 		});
-		ui.set_text(d.br, &name);
 		let mut ab = String::new();
 		if s.ahead > 0 {
 			let _ = write!(ab, "↑{}", s.ahead);
@@ -976,107 +1363,98 @@ fn sync_chrome(app: &mut Tern, repo: Option<&Place>) {
 			}
 			let _ = write!(ab, "↓{}", s.behind);
 		}
-		ui.set_text(d.ab, &ab);
-		ui.set_attr(d.ab, "hidden", ab.is_empty());
-		ui.set_attr(
-			d.branch,
-			"aria-label",
-			stencil_i18n::tr!(
-				"files_carly.files_phone_mod.branch_name_branches",
-				name = stencil_i18n::Arg::display(&name)
-			),
-		);
+		(name, ab)
+	} else {
+		(String::new(), String::new())
+	};
+	let (changed_count, staged) = repo.map_or((0, 0), |r| changed::counts(app, r));
+	let loc = loc_props(app);
+	let chips = if searching {
+		search::chips(app)
+	} else {
+		Vec::new()
+	};
+	let show_folder = folder && scope == Scope::All && !searching;
+	let list = if searching {
+		ListMode::Search(search::view(app))
+	} else if matches!(p.over, Over::Branches(_)) {
+		ListMode::Branches(branches::view(app, repo))
+	} else if folder && scope == Scope::Changed {
+		ListMode::Changed(changed::view(app, repo))
+	} else {
+		ListMode::Hidden
+	};
+	let bar = if searching {
+		BarMode::Search { query: search::query(app) }
+	} else if renaming.is_some() {
+		BarMode::Hidden
+	} else if let Some(picked) = &p.picked {
+		BarMode::Select { count: picked.len() }
+	} else if matches!(p.over, Over::Branches(_)) {
+		BarMode::Branches { query: p.refs_q.clone() }
+	} else {
+		let here = leaf(app, &p.dir);
+		BarMode::Folder { here, staged: (scope == Scope::Changed).then_some(staged) }
+	};
+	PhoneProps {
+		open,
+		back,
+		title: title(app),
+		folder,
+		selecting,
+		renaming,
+		searching,
+		in_repo,
+		branch_name,
+		branch_ab,
+		changed_count,
+		scope,
+		loc,
+		chips,
+		show_folder,
+		list,
+		bar,
 	}
-	let changed = repo.map_or(0, |r| changed::counts(app, r).0);
-	if let Some(seg) = app.tree.phone.dom.seg {
-		let label = if changed > 0 {
-			stencil_i18n::tr!(
-				"files_carly.files_phone_mod.changed_changed",
-				changed = stencil_i18n::Arg::display(&changed)
-			)
-		} else {
-			stencil_i18n::tr!("files_carly.files_phone_mod.changed").into_owned()
-		};
-		let ui = &mut app.ui;
-		if let Some(&button) = ui.children(seg.root).get(2) {
-			ui.set_text(button, &label);
-		}
-		seg.set_value(
-			ui,
-			if scope == Scope::Changed {
-				"changed"
-			} else {
-				"all"
-			},
-		);
-	}
-	sync_loc(app);
-	acts::sync_bar(app, repo);
 }
 
-/// The location line: the host chip and path at the root, else crumbs, each
-/// popping straight to its level.
-fn sync_loc(app: &mut Tern) {
+/// Builds the location line's props: host + path at the root, else crumbs.
+fn loc_props(app: &Tern) -> LocProps {
 	let p = &app.tree.phone;
-	let loc = p.dom.loc;
-	let dir = p.dir.clone();
-	let over = p.over.clone();
 	let Some((host, path)) = app
 		.session
 		.files
 		.root()
 		.map(|r| (r.key.host, r.key.path.clone()))
 	else {
-		app.ui.clear_children(loc);
-		return;
+		return LocProps::Empty;
 	};
-	let host_name = app.session.host(host).map(|h| h.name.clone());
+	let host_name = app
+		.session
+		.host(host)
+		.map(|h| h.name.clone())
+		.filter(|n| !n.is_empty());
 	let root = root_name(app);
-	let ui = &mut app.ui;
-	ui.clear_children(loc);
-	ui.toggle_class(loc, "crumbs", !dir.is_empty() || over != Over::Folder);
-	if dir.is_empty() && over == Over::Folder {
-		if let Some(name) = host_name.filter(|n| !n.is_empty()) {
-			ui!(ui, loc => <span class="fb-host">{name}</span>);
-		}
-		let at = ui!(ui, loc => <span class="fb-path"/>).root;
-		crate::view::place::path(ui, at, &tilde(&path));
-		return;
+	if p.dir.is_empty() && p.over == Over::Folder {
+		return LocProps::Root { host: host_name, path: tilde(&path) };
 	}
 	let names: Vec<String> = std::iter::once(root)
-		.chain(parts(&dir).into_iter().map(str::to_owned))
+		.chain(parts(&p.dir).into_iter().map(str::to_owned))
 		.collect();
 	let deep = names.len();
-	// A path wider than the line keeps its end: the start fades out.
 	let long = names.iter().map(|n| n.chars().count() + 3).sum::<usize>() > 44;
-	ui.toggle_class(loc, "long", long);
-	let strip = ui!(ui, loc => <span class="fb-crumbs"/>).root;
-	for (k, name) in names.into_iter().enumerate() {
-		if k > 0 {
-			ui!(ui, strip => <span class="fb-sep" aria-hidden="true">"/"</span>);
-		}
-		if k + 1 == deep && over == Over::Folder {
-			ui!(ui, strip => <span class="fb-c cur" aria-current="page">{name}</span>);
-			continue;
-		}
-		let c =
-			ui!(ui, strip => <button class="fb-c tp-press" type="button">{name.clone()}</button>).root;
-		// Up to folder `k`: the levels between it and here.
-		let up = deep - 1 - k + usize::from(over != Over::Folder);
-		ui.set_attr(
-			c,
-			"aria-label",
-			stencil_i18n::tr!(
-				"files_carly.files_phone_mod.up_to_name",
-				name = stencil_i18n::Arg::display(&name)
-			),
-		);
-		ui.on(c, EventKind::Click, move |app: &mut Tern, _| {
-			let pane = app.tree.phone.pane;
-			crate::view::phone_nav::pop(app, pane, up);
-			app.render();
-		});
-	}
+	let items = names
+		.into_iter()
+		.enumerate()
+		.map(|(k, name)| {
+			let up = if k + 1 == deep && p.over == Over::Folder {
+				None
+			} else {
+				Some(deep - 1 - k + usize::from(p.over != Over::Folder))
+			};
+			(name, up)
+		})
+		.collect();
+	LocProps::Crumbs { long, items }
 }
 
 /// The page as `state` reports it (scenarios and tests).

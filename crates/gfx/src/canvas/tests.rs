@@ -21,7 +21,7 @@ fn repeat_ink_changes_what_an_immutable_pane_actually_composites() {
 		fill(scene, Rect::from_origin_size(at, Size::new(4.0, 4.0)), Rgba::WHITE);
 	}));
 	let pane = |id, version, with_ink| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		if with_ink {
 			scene.repeatable(Vec2::ONE, &ink);
 		}
@@ -31,7 +31,7 @@ fn repeat_ink_changes_what_an_immutable_pane_actually_composites() {
 	};
 	let a = pane(FragmentId::next(), 1, true);
 	let b = pane(FragmentId::next(), 1, false);
-	let mut root = Scene::new();
+	let mut root = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	root.fragment(Rect::new(0.0, 0.0, 8.0, 8.0), &a);
 	root.fragment(Rect::new(8.0, 0.0, 8.0, 8.0), &b);
 	let gpu = Gpu::new().unwrap();
@@ -91,7 +91,7 @@ fn graph_tiles_a_disjoint_input_and_keeps_source_alpha_available() {
 			output,
 		),
 	];
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(region);
 	layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
 		region,
@@ -137,7 +137,7 @@ fn rotated_backdrop_graph_flood_respects_its_local_subregion() {
 		}],
 		FilterInput::Node(0),
 	))));
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_layer(pane);
 	fill(&mut scene, shape, Rgba::TRANSPARENT);
 	scene.pop_layer();
@@ -167,7 +167,7 @@ fn graph_reads_new_retained_fragment_pixels_in_the_same_recording() {
 	let region = Rect::new(0.0, 0.0, 8.0, 8.0);
 	let id = FragmentId::next();
 	let fragment = |version, color| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		fill(&mut scene, region, color);
 		Arc::new(Fragment { id, version, size: region.size(), origin: Vec2::ZERO, scene })
 	};
@@ -184,7 +184,7 @@ fn graph_reads_new_retained_fragment_pixels_in_the_same_recording() {
 		}],
 		FilterInput::Node(0),
 	))));
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_layer(layer);
 	scene.pop_layer();
 
@@ -214,7 +214,7 @@ fn content(scene: &mut Scene) {
 }
 
 fn fragment(version: u64, id: FragmentId) -> Arc<Fragment> {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut scene);
 	if version > 1 {
 		fill(&mut scene, Rect::new(0.0, 24.0, 8.0, 6.0), Rgba::WHITE);
@@ -235,7 +235,7 @@ fn partial_redraws_issue_only_the_draws_their_damage_reaches() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tiles = |hot: Rgba| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		for i in 0..8 {
 			let x = i as f32 * 128.0 + 32.0;
 			fill(&mut scene, Rect::new(x, 32.0, 24.0, 24.0), if i == 3 { hot } else { Rgba::WHITE });
@@ -266,7 +266,7 @@ fn damage_of_most_of_a_frame_redraws_all_of_it() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tiles = |hot: usize| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		for i in 0..16 {
 			let (x, y) = ((i % 4) as f32 * 128.0 + 32.0, (i / 4) as f32 * 128.0 + 32.0);
 			let color = if i < hot {
@@ -312,7 +312,7 @@ fn draws_reach_only_rects_their_bounds_touch() {
 fn window_frames_that_draw_nothing_keep_the_frame_version() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut scene, Rect::new(4.0, 4.0, 20.0, 20.0), Rgba::WHITE);
 	let t = frame(&mut renderer, &gpu, &scene);
 	assert_eq!(t.passes, 2, "the root pass and the copy");
@@ -336,7 +336,7 @@ fn window_frames_that_draw_nothing_keep_the_frame_version() {
 fn side_renders_leave_the_root_canvas_alone() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut scene, Rect::new(4.0, 4.0, 20.0, 20.0), Rgba::WHITE);
 	assert!(frame(&mut renderer, &gpu, &scene).full_redraw, "the first frame draws in full");
 	assert!(!frame(&mut renderer, &gpu, &scene).full_redraw);
@@ -360,10 +360,10 @@ fn fragments_draw_like_their_inline_layer() {
 	let backdrop = |scene: &mut Scene| {
 		fill(scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.3, 0.3, 0.3, 1.0));
 	};
-	let mut referenced = Scene::new();
+	let mut referenced = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	backdrop(&mut referenced);
 	referenced.fragment(rect, &fragment(1, FragmentId::next()));
-	let mut inline = Scene::new();
+	let mut inline = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	backdrop(&mut inline);
 	let local = Rect::new(0.0, 0.0, 40.0, 30.0);
 	let mut layer = Layer::new(local);
@@ -404,10 +404,10 @@ fn dirty_fragment_canvases_plan_on_the_planners_like_inline_content() {
 			size,
 		)
 	};
-	let mut referenced = Scene::new();
-	let mut inline = Scene::new();
+	let mut referenced = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	let mut inline = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for i in 0..4 {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		dots(&mut scene, Vec2::ZERO);
 		let frag =
 			Arc::new(Fragment { id: FragmentId::next(), version: 1, size, origin: Vec2::ZERO, scene });
@@ -445,7 +445,7 @@ fn dirty_fragment_canvases_plan_on_the_planners_like_inline_content() {
 #[test]
 fn serial_fragment_canvases_share_one_recorder() {
 	let gpu = Gpu::new().unwrap();
-	let mut outer = Scene::new();
+	let mut outer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut outer);
 	outer.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &fragment(1, FragmentId::next()));
 	let outer = Arc::new(Fragment {
@@ -455,7 +455,7 @@ fn serial_fragment_canvases_share_one_recorder() {
 		origin:  Vec2::ZERO,
 		scene:   outer,
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
 	scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &outer);
 	let mut renderer = Renderer::new(&gpu);
@@ -474,7 +474,7 @@ fn views_kept_while_rendering_match_a_fresh_listing() {
 	let gpu = Gpu::new().unwrap();
 	let ids = [FragmentId::next(), FragmentId::next(), FragmentId::next()];
 	let scene_of = |version: u64| {
-		let mut outer = Scene::new();
+		let mut outer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		content(&mut outer);
 		outer.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &fragment(version, ids[0]));
 		let outer = Arc::new(Fragment {
@@ -484,7 +484,7 @@ fn views_kept_while_rendering_match_a_fresh_listing() {
 			origin: Vec2::ZERO,
 			scene: outer,
 		});
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, ids[2]));
 		scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &outer);
 		scene
@@ -527,7 +527,7 @@ fn schedules_reuse_allocations_without_leaking_frames() {
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(0.0, 0.0, 64.0, 64.0);
 	let inner = fragment(1, FragmentId::next());
-	let mut outer = Scene::new();
+	let mut outer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut outer);
 	outer.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &inner);
 	let outer = Arc::new(Fragment {
@@ -537,7 +537,7 @@ fn schedules_reuse_allocations_without_leaking_frames() {
 		origin:  Vec2::ZERO,
 		scene:   outer,
 	});
-	let mut nested = Scene::new();
+	let mut nested = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	nested.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &outer);
 	let first =
 		renderer
@@ -549,7 +549,7 @@ fn schedules_reuse_allocations_without_leaking_frames() {
 	renderer.fragments.recycle(first);
 	assert_eq!(Arc::strong_count(&inner), held - 1, "taken back, it holds no recording");
 	let lone = fragment(1, FragmentId::next());
-	let mut flat = Scene::new();
+	let mut flat = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	flat.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &lone);
 	let second =
 		renderer
@@ -577,7 +577,7 @@ fn window_schedule_checks_only_the_published_leaf_and_matches_a_full_walk() {
 		fill(s, Rect::new(0.0, 0.0, 4.0, 4.0), Rgba::WHITE);
 	});
 	let root = |y| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(4.0, y, 48.0, 36.0), &parent);
 		scene.fragment(Rect::new(18.0, 34.0, 40.0, 30.0), &sibling);
 		scene
@@ -622,7 +622,7 @@ fn side_renders_draw_what_window_frames_changed_under_them() {
 	let outer = recording(Size::new(48.0, 36.0), |s| {
 		s.fragment(Rect::new(4.0, 2.0, 40.0, 30.0), &fragment(1, id));
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(8.0, 8.0, 48.0, 36.0), &outer);
 	let side = |renderer: &mut Renderer| {
 		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK)
@@ -660,7 +660,7 @@ fn a_raster_held_through_a_zoom_settles_on_the_next_frame() {
 	let leaf = fragment(1, id);
 	// Drawn at `k` times its size: its reference wants `k` texels per px.
 	let scene_at = |k: f32| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(4.0, 4.0, 40.0 * k, 30.0 * k), &leaf);
 		scene
 	};
@@ -689,7 +689,7 @@ fn a_magnified_fragment_rasters_at_the_scale_it_shows_up_to_twice_the_device() {
 	let id = FragmentId::next();
 	let leaf = fragment(1, id);
 	let scene_at = |k: f32| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(4.0, 4.0, 40.0 * k, 30.0 * k), &leaf);
 		scene
 	};
@@ -706,7 +706,7 @@ fn a_magnified_fragment_rasters_at_the_scale_it_shows_up_to_twice_the_device() {
 
 /// A recording of `size` drawing what `record` records.
 fn recording(size: Size, record: impl FnOnce(&mut Scene)) -> Arc<Fragment> {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	record(&mut scene);
 	Arc::new(Fragment { id: FragmentId::next(), version: 1, size, origin: Vec2::ZERO, scene })
 }
@@ -748,7 +748,7 @@ fn references_with_nothing_painted_over_them_are_hoisted() {
 		fill(s, Rect::new(0.0, 0.0, 40.0, 20.0), Rgba::WHITE);
 		s.fragment(Rect::new(4.0, 4.0, 20.0, 10.0), &leaf);
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut scene, Rect::new(0.0, 0.0, 100.0, 100.0), Rgba::BLACK);
 	scene.fragment(Rect::new(10.0, 10.0, 30.0, 30.0), &placer);
 	scene.fragment(Rect::new(50.0, 60.0, 40.0, 20.0), &framed);
@@ -774,7 +774,7 @@ fn references_that_need_compositing_are_not_hoisted() {
 	let leaf = recording(Size::new(20.0, 10.0), content);
 	let reference = |s: &mut Scene| s.fragment(Rect::new(2.0, 3.0, 20.0, 10.0), &leaf);
 	let refused = |record: &dyn Fn(&mut Scene)| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		record(&mut scene);
 		hoisted(&scene, 1.0).is_none()
 	};
@@ -800,7 +800,7 @@ fn references_that_need_compositing_are_not_hoisted() {
 		reference(s);
 		fill(s, Rect::new(0.0, 0.0, 5.0, 5.0), Rgba::WHITE);
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(10.0, 10.0, 30.0, 30.0), &covered);
 	let (pieces, hoists) = hoisted(&scene, 1.0).expect("the scene itself only references");
 	assert_eq!(pieces, [Piece { id: covered.id, at: [10, 10], clip: [0, 0, 100, 100] }]);
@@ -820,7 +820,7 @@ fn a_faded_out_layer_after_the_references_leaves_them_hoisted() {
 		layer
 	};
 	let scene_of = |layer: Layer| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(2.0, 3.0, 20.0, 10.0), &leaf);
 		scene.push_layer(layer);
 		fill(&mut scene, Rect::new(0.0, 0.0, 50.0, 50.0), Rgba::WHITE);
@@ -861,7 +861,7 @@ fn fragments_drawn_by_the_copy_match_the_root_canvas_compositing_them() {
 		s.fragment(Rect::new(6.0, 5.0, 20.0, 10.0), &small);
 	});
 	let scene_of = |sealed: bool| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		fill(&mut scene, Rect::new(0.0, 0.0, 96.0, 80.0), Rgba::new(0.1, 0.1, 0.3, 1.0));
 		scene.fragment(Rect::new(8.0, 6.0, 60.0, 50.0), &placer);
 		scene.fragment(Rect::new(60.0, 56.0, 30.0, 20.0), &framed);
@@ -904,7 +904,7 @@ fn a_blank_root_canvas_shows_as_the_windows_color_under_its_pieces() {
 	let gpu = Gpu::new().unwrap();
 	let leaf = recording(Size::new(40.0, 30.0), content);
 	let scene_of = |sealed: bool| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(8.0, 6.0, 40.0, 30.0), &leaf);
 		// Painted after the reference, which the root canvas then
 		// composites, and painting nothing.
@@ -941,14 +941,14 @@ fn fragments_that_drew_nothing_are_not_composited() {
 	let id = FragmentId::next();
 	// Empty but for version 2, which holds a square.
 	let hollow = |version: u64| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		if version == 2 {
 			fill(&mut scene, Rect::new(4.0, 4.0, 16.0, 16.0), Rgba::WHITE);
 		}
 		Arc::new(Fragment { id, version, size: Size::new(40.0, 30.0), origin: Vec2::ZERO, scene })
 	};
 	let scene_of = |version: Option<u64>| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		fill(&mut scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.1, 0.1, 0.3, 1.0));
 		if let Some(version) = version {
 			scene.fragment(Rect::new(8.0, 6.0, 40.0, 30.0), &hollow(version));
@@ -981,7 +981,7 @@ fn pieces_drawn_by_the_copy_advance_the_frame_version() {
 	let mut renderer = Renderer::new(&gpu);
 	let id = FragmentId::next();
 	let scene_of = |version: u64, x: f32| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(x, 4.0, 40.0, 30.0), &fragment(version, id));
 		scene
 	};
@@ -1004,11 +1004,19 @@ fn pieces_drawn_by_the_copy_advance_the_frame_version() {
 #[test]
 fn passes_submitted_ahead_draw_like_passes_submitted_here() {
 	let gpu = Gpu::new().unwrap();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
 	scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &fragment(2, FragmentId::next()));
 	let mut renderer = Renderer::new(&gpu);
-	renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+	renderer.render_offscreen(
+		&gpu,
+		&Scene::new(stencil_color::Rgba8::TRANSPARENT),
+		&mut NoGlyphs,
+		64,
+		64,
+		1.0,
+		Rgba::BLACK,
+	);
 	let (mut rendered, _) =
 		renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
 	assert_eq!(rendered.planned.len(), 2);
@@ -1035,11 +1043,19 @@ fn passes_submitted_ahead_draw_like_passes_submitted_here() {
 #[test]
 fn a_frame_shown_ahead_ends_before_the_next_render() {
 	let gpu = Gpu::new().unwrap();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
 	scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &fragment(2, FragmentId::next()));
 	let mut renderer = Renderer::new(&gpu);
-	renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+	renderer.render_offscreen(
+		&gpu,
+		&Scene::new(stencil_color::Rgba8::TRANSPARENT),
+		&mut NoGlyphs,
+		64,
+		64,
+		1.0,
+		Rgba::BLACK,
+	);
 	let (mut rendered, _) =
 		renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
 	let commands = rendered.take_commands(&gpu.device);
@@ -1127,7 +1143,9 @@ fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
 #[test]
 fn offload_spreads_costly_canvases_over_the_workers() {
 	assert_eq!(offload(&[1.0, 1.0], 4, HANDOFF_MS).as_slice(), &[1]);
-	assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4, HANDOFF_MS).as_slice(), &[1, 2]);
+	// Idle workers each take a canvas; the caller keeps the last (no batch
+	// above half of what remains).
+	assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4, HANDOFF_MS).as_slice(), &[1, 2, 3]);
 	assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1, HANDOFF_MS).as_slice(), &[1]);
 	assert_eq!(offload(&[HANDOFF_MS / 2.0; 9], 2, HANDOFF_MS).as_slice(), &[3, 6]);
 }
@@ -1187,7 +1205,7 @@ fn edge_bands_blur_straight_from_the_canvas() {
 		fill(scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.3, 0.3, 0.3, 1.0));
 	};
 	let id = FragmentId::next();
-	let mut referenced = Scene::new();
+	let mut referenced = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	backdrop(&mut referenced);
 	let mut layer = Layer::new(rect);
 	layer.filters.push(blur(
@@ -1213,7 +1231,7 @@ fn edge_bands_blur_straight_from_the_canvas() {
 		"no pass copies the band out of the canvas"
 	);
 	let a = renderer.render_to_image(&gpu, &referenced, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
-	let mut inline = Scene::new();
+	let mut inline = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	backdrop(&mut inline);
 	let local = Rect::new(0.0, 0.0, 40.0, 30.0);
 	let mut layer = Layer::new(local);
@@ -1239,16 +1257,16 @@ fn unchanged_fragments_replan_nothing() {
 	let mut renderer = Renderer::new(&gpu);
 	let id = FragmentId::next();
 	let rect = Rect::new(8.0, 8.0, 40.0, 30.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(rect, &fragment(1, id));
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
 	let t = frame(&mut renderer, &gpu, &scene);
 	assert_eq!((t.canvases, t.full_redraw), (0, false), "an unchanged version replans nothing");
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(rect, &fragment(2, id));
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new version replans");
 	// A reference that cannot show plans nothing and keeps the canvas.
-	let mut hidden = Scene::new();
+	let mut hidden = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 64.0, 64.0));
 	layer.opacity = 0.0;
 	hidden.push_layer(layer);
@@ -1264,7 +1282,7 @@ fn unchanged_fragments_replan_nothing() {
 		(0, 0),
 		"shown again unchanged, it replans nothing and needs no target"
 	);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(rect, &fragment(3, id));
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new version replans");
 }
@@ -1278,7 +1296,7 @@ fn reset_caches_replans_unchanged_fragments_in_full() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let id = FragmentId::next();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &fragment(1, id));
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "unchanged, it replans nothing");
@@ -1297,14 +1315,14 @@ fn hidden_canvases_age_without_frames_and_removed_ones_go_at_once() {
 	let mut renderer = Renderer::new(&gpu);
 	let (kept, removed) = (FragmentId::next(), FragmentId::next());
 	let rect = Rect::new(8.0, 8.0, 40.0, 30.0);
-	let mut both = Scene::new();
+	let mut both = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	both.fragment(rect, &fragment(1, kept));
 	both.fragment(Rect::new(8.0, 40.0, 40.0, 20.0), &fragment(1, removed));
 	assert_eq!(frame(&mut renderer, &gpu, &both).canvases, 2);
 	renderer.remove_fragment(removed);
 	assert!(renderer.fragments.get(removed).is_none(), "a removed fragment's canvas goes");
 	assert!(renderer.fragments.get(kept).is_some());
-	frame(&mut renderer, &gpu, &Scene::new());
+	frame(&mut renderer, &gpu, &Scene::new(stencil_color::Rgba8::TRANSPARENT));
 	let now = Instant::now();
 	let age = RenderOptions::default().fragment_retain_age;
 	let due = renderer.fragments.trim(&renderer.sh, now);
@@ -1328,7 +1346,7 @@ fn a_screen_switched_away_from_stays_warm_within_a_screenful() {
 	let (a, b) = (FragmentId::next(), FragmentId::next());
 	let rect = Rect::new(8.0, 8.0, 40.0, 30.0);
 	let screen = |id| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(rect, &fragment(1, id));
 		scene
 	};
@@ -1338,7 +1356,7 @@ fn a_screen_switched_away_from_stays_warm_within_a_screenful() {
 	let t = frame(&mut renderer, &gpu, &screen(a));
 	assert_eq!((t.canvases, t.created), (0, 0), "switched back, it is warm");
 	assert!(renderer.fragments.get(b).is_some());
-	frame(&mut renderer, &gpu, &Scene::new());
+	frame(&mut renderer, &gpu, &Scene::new(stencil_color::Rgba8::TRANSPARENT));
 	assert!(
 		renderer.fragments.get(a).is_none() && renderer.fragments.get(b).is_none(),
 		"with nothing shown, the fixed budget holds"
@@ -1359,7 +1377,7 @@ fn canvases_trimmed_under_the_window_graph_are_scheduled_again() {
 		// Drawing above its child makes the parent composite it.
 		fill(s, Rect::new(0.0, 0.0, 4.0, 4.0), Rgba::WHITE);
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(4.0, 4.0, 48.0, 36.0), &parent);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 2);
 	for id in [leaf.id, parent.id] {
@@ -1413,7 +1431,7 @@ fn glyph_effect_changes_reuse_atlas_placement() {
 	let sh = shared_mut(&mut renderer.sh);
 	let mut canvas = Canvas::new(&gpu.device);
 	let scene = |x, opacity, color| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.glyphs_effects(
 			&[crate::GlyphInstance { key: crate::GlyphKey(17), x, y: 5.0 }],
 			&[crate::GlyphEffect { opacity, ..Default::default() }],
@@ -1487,7 +1505,7 @@ fn images_rewritten_in_place_damage_unchanged_recordings() {
 		bytes:  vec![255; 16],
 	});
 	let id = FragmentId::next();
-	let mut content = Scene::new();
+	let mut content = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let at = Rect::new(4.0, 4.0, 16.0, 16.0);
 	content.image(at, Radii::ZERO, image, 1.0, crate::Sampling::Nearest);
 	let recording = Arc::new(Fragment {
@@ -1497,7 +1515,7 @@ fn images_rewritten_in_place_damage_unchanged_recordings() {
 		origin: Vec2::ZERO,
 		scene: content,
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &recording);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "unchanged, nothing replans");
@@ -1542,7 +1560,7 @@ fn parents_replan_only_when_children_show_something_new() {
 		})
 	};
 	let first = kid(1, 1);
-	let mut inner = Scene::new();
+	let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
 	inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &first);
 	// Painted over the child: only the parent's own canvas can composite
@@ -1558,7 +1576,7 @@ fn parents_replan_only_when_children_show_something_new() {
 	// The window draws the parent and, below it, the child's newest
 	// version (which the parent's reference shows too).
 	let window = |newest: &Arc<Fragment>| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(0.0, 0.0, 60.0, 40.0), &host);
 		scene.fragment(Rect::new(10.0, 42.0, 40.0, 30.0), newest);
 		scene
@@ -1578,7 +1596,7 @@ fn parents_replan_only_when_children_show_something_new() {
 	let mut renderer = Renderer::new(&gpu);
 	let (parent, child) = (FragmentId::next(), FragmentId::next());
 	let kid = |version: u64| fragment(version, child);
-	let mut inner = Scene::new();
+	let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
 	inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &kid(1));
 	let host = Arc::new(Fragment {
@@ -1589,7 +1607,7 @@ fn parents_replan_only_when_children_show_something_new() {
 		scene:   inner,
 	});
 	let window = |newest: &Arc<Fragment>| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(0.0, 0.0, 60.0, 40.0), &host);
 		scene.fragment(Rect::new(10.0, 42.0, 40.0, 30.0), newest);
 		scene
@@ -1611,7 +1629,7 @@ fn waiting_parents_replay_their_plan_like_a_fresh_one() {
 	let gpu = Gpu::new().unwrap();
 	let (parent, child) = (FragmentId::next(), FragmentId::next());
 	let kid = |version: u64, shade: f32| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		content(&mut scene);
 		fill(&mut scene, Rect::new(0.0, 24.0, 8.0, 6.0), Rgba::new(shade, shade, shade, 1.0));
 		Arc::new(Fragment {
@@ -1623,7 +1641,7 @@ fn waiting_parents_replay_their_plan_like_a_fresh_one() {
 		})
 	};
 	let first = kid(1, 1.0);
-	let mut inner = Scene::new();
+	let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
 	inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &first);
 	fill(&mut inner, Rect::new(30.0, 20.0, 20.0, 15.0), Rgba::new(0.9, 0.9, 0.9, 0.5));
@@ -1635,7 +1653,7 @@ fn waiting_parents_replay_their_plan_like_a_fresh_one() {
 		scene:   inner,
 	});
 	let window = |newest: &Arc<Fragment>| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(0.0, 0.0, 60.0, 40.0), &host);
 		scene.fragment(Rect::new(10.0, 42.0, 40.0, 30.0), newest);
 		scene
@@ -1667,7 +1685,7 @@ fn slot_opacity_ticks_replay_the_plan_compositing_the_layer() {
 	let mut renderer = Renderer::new(&gpu);
 	let id = FragmentId::next();
 	let slot = crate::SlotId::next();
-	let mut inner = Scene::new();
+	let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut inner, Rect::new(0.0, 0.0, 48.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 40.0, 30.0));
 	layer.transform = Mat4::from_translation(Vec3::new(4.0, 4.0, 0.0));
@@ -1682,7 +1700,7 @@ fn slot_opacity_ticks_replay_the_plan_compositing_the_layer() {
 		origin: Vec2::ZERO,
 		scene: inner,
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(8.0, 8.0, 48.0, 40.0), &recording);
 	let value = |opacity| crate::SlotValue { opacity: Some(opacity), transform: None };
 	renderer.set_slot(slot, value(0.6));
@@ -1717,7 +1735,7 @@ fn rerecorded_fragments_plan_only_what_their_damage_reaches() {
 	let gpu = Gpu::new().unwrap();
 	let id = FragmentId::next();
 	let tiles = |version: u64, hot: Rgba| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		for i in 0..8 {
 			let x = i as f32 * 128.0 + 32.0;
 			let color = if i == 3 { hot } else { Rgba::WHITE };
@@ -1732,7 +1750,7 @@ fn rerecorded_fragments_plan_only_what_their_damage_reaches() {
 		Arc::new(Fragment { id, version, size: Size::new(1024.0, 128.0), origin: Vec2::ZERO, scene })
 	};
 	let window = |frag: &Arc<Fragment>| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(Rect::new(0.0, 0.0, 1024.0, 128.0), frag);
 		scene
 	};
@@ -1868,7 +1886,7 @@ fn a_long_lived_cache_raster_returns_to_the_pool_alive() {
 fn small_resizes_keep_the_frame_target() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut scene, Rect::new(4.0, 4.0, 20.0, 20.0), Rgba::WHITE);
 	let mut draw = |w: u32, h: u32| {
 		renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, w, h, 1.0, Rgba::BLACK);
@@ -1966,17 +1984,17 @@ fn tall_fragments_raster_only_a_window_around_what_shows() {
 		}
 	};
 	let id = FragmentId::next();
-	let mut recording = Scene::new();
+	let mut recording = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	stripes(&mut recording, Vec2::ZERO);
 	let frag = Arc::new(Fragment { id, version: 1, size, origin: Vec2::ZERO, scene: recording });
 	let rect = |y: f32| Rect::from_origin_size(Vec2::new(10.0, -y), size);
 	let referenced = |y: f32| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(rect(y), &frag);
 		scene
 	};
 	let check = |renderer: &mut Renderer, y: f32| {
-		let mut inline = Scene::new();
+		let mut inline = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		inline.push_clip(rect(y), Radii::ZERO);
 		stripes(&mut inline, Vec2::new(10.0, -y));
 		inline.pop_clip();
@@ -2040,7 +2058,7 @@ fn slot_values_replan_canvases_without_new_versions() {
 	let mut renderer = Renderer::new(&gpu);
 	let id = FragmentId::next();
 	let slot = crate::SlotId::next();
-	let mut inner = Scene::new();
+	let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 40.0, 30.0));
 	layer.slot = Some(slot);
 	inner.push_layer(layer);
@@ -2053,7 +2071,7 @@ fn slot_values_replan_canvases_without_new_versions() {
 		origin: Vec2::ZERO,
 		scene: inner,
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &recording);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "unchanged");
@@ -2076,7 +2094,7 @@ fn nested_fragment_slots_invalidate_window_visibility() {
 	let slot = crate::SlotId::next();
 	let leaf = fragment(1, FragmentId::next());
 	let rect = Rect::new(0.0, 0.0, 40.0, 30.0);
-	let mut inner = Scene::new();
+	let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	inner.push_layer(Layer { slot: Some(slot), opacity: 0.0, ..Layer::new(rect) });
 	inner.fragment(rect, &leaf);
 	inner.pop_layer();
@@ -2087,7 +2105,7 @@ fn nested_fragment_slots_invalidate_window_visibility() {
 		origin:  Vec2::ZERO,
 		scene:   inner,
 	});
-	let mut root = Scene::new();
+	let mut root = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	root.fragment(rect, &parent);
 	frame(&mut renderer, &gpu, &root);
 	assert!(renderer.fragments.views().get(leaf.id).is_none());
@@ -2104,7 +2122,7 @@ fn slotted_root_layer_damages_only_its_tiles() {
 	let mut renderer = Renderer::new(&gpu);
 	let slot = crate::SlotId::next();
 	let bounds = Rect::new(300.0, 300.0, 40.0, 40.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	fill(&mut scene, Rect::new(0.0, 0.0, 512.0, 512.0), Rgba::new(0.9, 0.9, 0.9, 1.0));
 	let mut layer = Layer::new(bounds);
 	layer.slot = Some(slot);
@@ -2166,7 +2184,7 @@ fn persistent_views_track_publish_update_overwrite_and_eviction() {
 	};
 
 	let (a, b, c) = (FragmentId::next(), FragmentId::next(), FragmentId::next());
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &fragment(1, a));
 	scene.fragment(Rect::new(20.0, 0.0, 20.0, 15.0), &fragment(1, b));
 	scene.fragment(Rect::new(0.0, 20.0, 20.0, 15.0), &fragment(1, c));

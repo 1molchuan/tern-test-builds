@@ -45,7 +45,7 @@ pub fn quick_look(
 		return false;
 	}
 	touch::haptic(app, Haptic::Medium);
-	let under = quicklook::card(app).map_or(from, |card| app.ui.rect(card));
+	let under = quicklook::card(app).map_or(from, |card| app.ui.rect(card).raw());
 	let path = file.path.to_string_lossy().into_owned();
 	let back = std::rc::Rc::new(std::cell::RefCell::new(back));
 	let (open, shown, shared, copied, added) =
@@ -53,40 +53,55 @@ pub fn quick_look(
 	let items = vec![
 		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.open"))
 			.lead(Icon::Open)
-			.on_click(move |app: &mut Tern| {
-				quicklook::close(app);
-				touch::haptic(app, Haptic::Selection);
-				open_page(app, open.clone(), line, plugins::Origin::Link, back.borrow_mut().take());
+			.on_click(move |doc| {
+				let open = open.clone();
+				let back = std::rc::Rc::clone(&back);
+				crate::view::defer(doc, move |app| {
+					quicklook::close(app);
+					touch::haptic(app, Haptic::Selection);
+					open_page(app, open, line, plugins::Origin::Link, back.borrow_mut().take());
+				});
 			}),
 		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.show_in_files"))
 			.lead(Icon::Folder)
-			.on_click(move |app: &mut Tern| {
-				quicklook::close(app);
-				touch::haptic(app, Haptic::Selection);
-				show_in_files(app, &shown);
+			.on_click(move |doc| {
+				let shown = shown.clone();
+				crate::view::defer(doc, move |app| {
+					quicklook::close(app);
+					touch::haptic(app, Haptic::Selection);
+					show_in_files(app, &shown);
+				});
 			}),
 		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.add_to_message"))
 			.lead(Icon::PathInsert)
-			.on_click(move |app: &mut Tern| {
-				quicklook::close(app);
-				touch::haptic(app, Haptic::Selection);
-				app.paste_into(owner, &format!("@{added} "), Vec::new());
+			.on_click(move |doc| {
+				let added = added.clone();
+				crate::view::defer(doc, move |app| {
+					quicklook::close(app);
+					touch::haptic(app, Haptic::Selection);
+					app.paste_into(owner, &format!("@{added} "), Vec::new());
+				});
 			}),
 		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.copy_path"))
 			.lead(Icon::Copy)
 			.sub(line.map_or_default(|l| format!(":{l}")))
-			.on_click(move |app: &mut Tern| {
-				quicklook::close(app);
-				touch::haptic(app, Haptic::Selection);
+			.on_click(move |doc| {
 				let text = line.map_or_else(|| copied.clone(), |l| format!("{copied}:{l}"));
-				super::copy_text(app, &text);
+				crate::view::defer(doc, move |app| {
+					quicklook::close(app);
+					touch::haptic(app, Haptic::Selection);
+					super::copy_text(app, &text);
+				});
 			}),
 		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.share"))
 			.lead(Icon::Share)
-			.on_click(move |app: &mut Tern| {
-				quicklook::close(app);
-				touch::haptic(app, Haptic::Selection);
-				share(app, &shared, under);
+			.on_click(move |doc| {
+				let shared = shared.clone();
+				crate::view::defer(doc, move |app| {
+					quicklook::close(app);
+					touch::haptic(app, Haptic::Selection);
+					share(app, &shared, under);
+				});
 			}),
 	];
 	menus::open_at(app, under.x, under.y + under.h + MENU_GAP, items);

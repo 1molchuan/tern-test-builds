@@ -85,19 +85,22 @@ use stencil_db::sqlite::{
 	schema::Schema,
 };
 use stencil_i18n::tr;
-use stencil_kit::{Chip, Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, Toolbar};
+use stencil_kit::{
+	Chip, Kbds, MenuChild, MenuItem, Segmented, SegmentedAction, ToastLevel, Toolbar,
+};
 use stencil_math::Vec2;
 use stencil_system::{
 	Contents, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
+use stencil_ui::{Document, Key, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui};
 
 use super::{
 	Tern, guard,
 	keymap::{SqliteChord, sqlite::tools::Key as ToolsKey},
 	menus,
 	pathask::{self, PathAsk, PathKind},
+	services::{self, Capability},
 };
 use crate::{
 	daemon::client::SqliteSession,
@@ -111,14 +114,6 @@ use crate::{
 	},
 	settings::sqlite::{self as prefs, SqliteSettings},
 };
-
-/// Below this width (px at the default font size: the toolbar follows the
-/// font size) the header drops its labels (`narrow`).
-const NARROW: f32 = 720.0;
-
-/// Below this width the header drops the file name too (`tight`): it
-/// would show a few letters or a bare ellipsis, and the tab names it.
-const TIGHT: f32 = 680.0;
 
 /// The window's side of every SQLite block: the wake new connections
 /// report through and how many native dialogs wait for answers.
@@ -239,17 +234,14 @@ const READ_HOLD_MS: f64 = 400.0;
 /// The toolbar chip saying the block's data file is being read whole
 /// ([`Op::Loaded`]): a bar and a percentage, shown once the read outlasts
 /// [`READ_SHOW_MS`] and then for at least [`READ_HOLD_MS`].
+#[derive(Default)]
 struct ReadChip {
-	/// `.sq-read`.
-	root:   NodeId,
-	/// The bar's fill.
-	fill:   NodeId,
-	/// The percentage.
-	count:  NodeId,
 	/// The [`Op::Loaded`] waiting for the read, while it goes on.
-	ticket: Option<Ticket>,
+	ticket:   Option<Ticket>,
 	/// When the chip showed (document ms), while it shows.
-	shown:  Option<f64>,
+	shown:    Option<f64>,
+	/// Progress permille (`0..=1000`).
+	permille: u64,
 }
 
 /// A lifecycle or area job in flight.
@@ -340,56 +332,14 @@ impl Inbox {
 }
 
 /// One SQLite block's mounted view.
+/// Mounted per-pane state for one `SqliteBlock`.
 pub struct SqliteView {
 	/// The block.
 	pub id:           u64,
-	/// `.tn-sql`, in the pane body.
+	/// `SqlitePane` root (`.tn-sql`) mounted inside `.tn-body`.
 	pub root:         NodeId,
-	/// `.sq-bar`, the block's toolbar (its body's top row).
-	pub bar:          NodeId,
-	/// The location (`dir/` + name).
-	loc:              NodeId,
-	/// The directory part.
-	dir:              NodeId,
-	/// The name part.
-	name:             NodeId,
-	/// The unwritten-changes dot.
-	dirty_dot:        NodeId,
-	/// The read-only chip.
-	ro_chip:          NodeId,
-	/// The in-memory chip.
-	mem_chip:         NodeId,
 	/// The chip following the data file's read.
 	read:             ReadChip,
-	/// The area switch.
-	modes:            SegmentedHandle,
-	/// The Table / Text switch, mounted once the host confirms a data file.
-	view_host:        NodeId,
-	view_switch:      Option<SegmentedHandle>,
-	/// Undo, Revert, Write Changes.
-	undo:             NodeId,
-	/// Revert.
-	revert:           NodeId,
-	/// Write Changes.
-	write:            NodeId,
-	/// The sheet toggles, by [`Sheet::ALL`].
-	sheet_toggles:    [NodeId; 3],
-	/// The log toggle.
-	log_toggle:       NodeId,
-	/// The areas' container.
-	pub areas:        NodeId,
-	/// `.sq-sheet`.
-	pub sheet:        NodeId,
-	/// The sheet's switch.
-	sheet_modes:      SegmentedHandle,
-	/// The sheet's body.
-	pub sheet_body:   NodeId,
-	/// `.sq-drawer`.
-	pub drawer:       NodeId,
-	/// The drawer's body (the log).
-	pub drawer_body:  NodeId,
-	/// The state card.
-	state_card:       NodeId,
 	/// The connection, once a database opened (or is opening).
 	pub db:           Option<Box<dyn Engine>>,
 	/// The daemon session [`SqliteView::db`] is, on another host: kept on
@@ -471,33 +421,10 @@ pub struct SqliteView {
 	/// Where focus was before the keyboard opened the sheet or log (it
 	/// returns there when they close).
 	panel_return:     Option<NodeId>,
-	/// What the chrome last showed.
-	shown:            Option<Shown>,
-	/// The width the header last fitted (px).
-	width:            f32,
+	/// Whether [`start`] has run for this mounted view.
+	started:          bool,
 	/// The sheet grip's drag: pointer x and width at the press.
 	grip:             Option<Vec2>,
-}
-
-/// What the chrome shows, to skip unchanged syncs.
-#[derive(Clone, Debug, PartialEq)]
-struct Shown {
-	/// The target.
-	target: Target,
-	/// The area.
-	area:   Area,
-	/// The sheet.
-	sheet:  Option<Sheet>,
-	/// Its width.
-	width:  u16,
-	/// The log.
-	log:    bool,
-	/// The phase.
-	phase:  Phase,
-	/// The status.
-	status: Status,
-	/// Jobs running.
-	busy:   bool,
 }
 
 impl Drop for SqliteView {
@@ -511,16 +438,13 @@ impl Drop for SqliteView {
 
 impl SqliteView {
 	/// Whether keyboard focus is inside the block (its body or its bar).
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
-		ui.focused().is_some_and(|f| {
-			[self.root, self.bar]
-				.iter()
-				.any(|&r| f == r || ui.ancestors(f).any(|a| a == r))
-		})
+	pub fn holds_focus(&self, ui: &Document) -> bool {
+		ui.focused()
+			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
 	/// Gives the shown area keyboard focus.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
+	pub fn focus(&self, ui: &mut Document) {
 		ui.focus(self.root);
 	}
 
@@ -545,6 +469,26 @@ impl SqliteView {
 	/// Whether its database may change (open, not read-only).
 	pub fn writable(&self) -> bool {
 		self.is_open() && !self.status.read_only
+	}
+
+	/// Moves to `phase`; the grids' sources decide edits and drops with
+	/// the access it leaves from now on.
+	pub(crate) fn set_phase(&mut self, phase: Phase) {
+		self.phase = phase;
+		self.note_access();
+	}
+
+	/// Takes the connection's `status`; the grids' sources decide edits
+	/// and drops with the access it gives from now on.
+	pub(crate) fn set_status(&mut self, status: Status) {
+		self.status = status;
+		self.note_access();
+	}
+
+	/// Shares [`Self::writable`] with the grids' sources the moment it
+	/// may have changed.
+	fn note_access(&self) {
+		self.browse.look.borrow_mut().writable = self.writable();
 	}
 
 	/// Sends `op` (one answered with [`Reply::Landed`]) to the engine.
@@ -646,172 +590,623 @@ fn conn_target(block: &SqliteBlock) -> stencil_db::sqlite::conn::Target {
 	}
 }
 
-/// Mounts SQLite block `id`'s view into its pane body: its toolbar, then
-/// the areas, the sheet, the log drawer and the state card.
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> SqliteView {
-	let bar = ui!(ui, body =>
-		<div class="sq-bar" role="toolbar" aria-label={tr!("sqlite.database.database")}>
-			<span class="sq-ic" aria-hidden="true"><i:database/></span>
-			<span ref=loc class="sq-loc"><span ref=dir class="sq-dir"/><span ref=name class="sq-name"/></span>
-			<span ref=dot class="sq-dot" role="img" aria-label={tr!("sqlite.database.unwritten_changes")} title={tr!("sqlite.database.unwritten_changes_s")}/>
-			<span ref=ro/>
-			<span ref=mem/>
-			<span ref=modes class="sq-modes" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
-			<span class="sq-sp"/>
-			<span ref=read class="sq-chip sq-read" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-				aria-valuenow="0" aria-label={tr!("sqlite.database.reading")}
-				title={tr!("sqlite.database.reading_the_whole_file")}>
-				<span class="sq-read-t">{tr!("sqlite.database.reading")}</span>
-				<span class="sq-read-bar"><span ref=read_fill class="sq-read-fill"/></span>
-				<span ref=read_n class="sq-read-n"/>
-			</span>
-			<span class="sq-acts sq-hbs" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-				<button ref=undo class="icon-btn sq-hb sq-undo" aria-label={tr!("sqlite.database.undo_last_change")}
-					on:click={move |app: &mut Tern, _| undo(app, id)}><i:undo/></button>
-				<button ref=revert class="icon-btn sq-hb sq-revert" aria-label={tr!("sqlite.database.revert_changes")}
-					on:click={move |app: &mut Tern, _| ask_revert(app, id)}><i:revert/></button>
-				<button ref=write class="btn sm sq-write"
-					on:click={move |app: &mut Tern, _| write(app, id)}>
-					<span class="lbl">{tr!("sqlite.database.write_changes")}</span><Kbds keys={&["⌘", "S"]}/>
-				</button>
-				<span class="sq-div"/>
-				<button ref=cell class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Cell)}><i:pen/></button>
-				<button ref=plot class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Plot)}><i:chart/></button>
-				<button ref=schema class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Schema)}><i:tree/></button>
-				<button ref=log class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_log(app, id)}><i:history/></button>
-				<span ref=view class="sq-view"/>
-				<button class="icon-btn sq-hb" aria-label={tr!("sqlite.database.database_menu")} title={tr!("sqlite.database.database")}
-					on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
-			</span>
-		</div>
-	);
-	Toolbar::attach(ui, bar.root);
-	let ro = Chip::default()
-		.class("sq-chip")
-		.label(tr!("sqlite.database.read_only"))
-		.title(tr!("sqlite.database.opened_read_only_changes_can_t_be"))
-		.mount(ui, bar.root)
-		.root;
-	ui.add_class(ro, "ro");
-	ui.insert_before(bar.root, ro, Some(bar.ro));
-	ui.remove(bar.ro);
-	let mem = Chip::default()
-		.class("sq-chip")
-		.label(tr!("sqlite.database.in_memory"))
-		.title(tr!("sqlite.database.an_in_memory_database_closing_it_loses"))
-		.mount(ui, bar.root)
-		.root;
-	ui.add_class(mem, "mem");
-	ui.insert_before(bar.root, mem, Some(bar.mem));
-	ui.remove(bar.mem);
-	for (node, chord) in [
-		(bar.undo, SqliteChord::Undo),
-		(bar.revert, SqliteChord::Revert),
-		(bar.write, SqliteChord::Write),
-		(bar.cell, SqliteChord::Sheet(Sheet::Cell)),
-		(bar.plot, SqliteChord::Sheet(Sheet::Plot)),
-		(bar.schema, SqliteChord::Sheet(Sheet::Schema)),
-		(bar.log, SqliteChord::Log),
-	] {
-		ui.set_attr(node, "title", chord_title(chord));
-		if ui.attr(node, "aria-label").is_none() {
-			ui.set_attr(node, "aria-label", chord.label());
+pub(super) const SHEET: stencil_ui::Sheet =
+	stencil_ui::sheet!("sqlite.css", "../../../styles/sqlite.css", tokens = "styles/sheets.tokens");
+const BROWSE: stencil_ui::Sheet = stencil_ui::sheet!(
+	"sqlite-browse.css",
+	"../../../styles/sqlite-browse.css",
+	tokens = "styles/sheets.tokens"
+);
+const CELL: stencil_ui::Sheet = stencil_ui::sheet!(
+	"sqlite-cell.css",
+	"../../../styles/sqlite-cell.css",
+	tokens = "styles/sheets.tokens"
+);
+const COLUMNS: stencil_ui::Sheet = stencil_ui::sheet!(
+	"sqlite-columns.css",
+	"../../../styles/sqlite-columns.css",
+	tokens = "styles/sheets.tokens"
+);
+const DIALOGS: stencil_ui::Sheet = stencil_ui::sheet!(
+	"sqlite-dialogs.css",
+	"../../../styles/sqlite-dialogs.css",
+	tokens = "styles/sheets.tokens"
+);
+const EXECUTE: stencil_ui::Sheet = stencil_ui::sheet!(
+	"sqlite-execute.css",
+	"../../../styles/sqlite-execute.css",
+	tokens = "styles/sheets.tokens"
+);
+const PHONE: stencil_ui::Sheet = stencil_ui::sheet!(
+	"sqlite-phone.css",
+	"../../../styles/sqlite-phone.css",
+	tokens = "styles/sheets.tokens"
+);
+const QUERY: stencil_ui::Sheet = stencil_ui::sheet!(
+	"sqlite-phone-query.css",
+	"../../../styles/sqlite-phone-query.css",
+	tokens = "styles/sheets.tokens"
+);
+
+pub(super) const SKINS: &[stencil_ui::Sheet] = &[
+	BROWSE,
+	CELL,
+	stencil_ui::sheet!(
+		"sqlite-plot.css",
+		"../../../styles/sqlite-plot.css",
+		tokens = "styles/sheets.tokens"
+	),
+	COLUMNS,
+	DIALOGS,
+	EXECUTE,
+	stencil_ui::sheet!(
+		"sqlite-structure.css",
+		"../../../styles/sqlite-structure.css",
+		tokens = "styles/sheets.tokens"
+	),
+	super::block_pill::BLOCK_PILL,
+	PHONE,
+	QUERY,
+];
+
+const PHONE_SKINS: &[stencil_ui::Sheet] = &[CELL, COLUMNS, DIALOGS, PHONE, QUERY];
+
+/// Split owns its panes; the editor and results each keep their own skin
+/// when reparented to a new split or the phone's results sheet.
+fn attach_execution(doc: &mut Document, root: NodeId) {
+	doc.attach_component_sheets(root, "tn-sql-execute", [&SHEET, &EXECUTE, &QUERY]);
+}
+
+fn skin_dialog(doc: &mut Document, handle: stencil_kit::DialogHandle) {
+	doc.add_class(handle.card, "sq-dlg");
+	doc.attach_component_sheets(handle.layer, stencil_kit::DIALOG_HOST, [
+		&SHEET,
+		&COLUMNS,
+		&DIALOGS,
+		&super::block_pill::BLOCK_PILL,
+		&QUERY,
+	]);
+}
+
+#[derive(Clone, Default)]
+enum StateCardKind {
+	#[default]
+	None,
+	Opening {
+		verb: &'static str,
+		name: String,
+	},
+	Closed {
+		name: String,
+		path: String,
+	},
+	Failed {
+		name:         String,
+		message:      String,
+		hide_another: bool,
+	},
+	Unhosted {
+		title:  String,
+		detail: String,
+	},
+}
+
+#[derive(Clone, Default)]
+struct SqlitePaneProps {
+	dir:              String,
+	name:             String,
+	loc_title:        String,
+	root_aria:        String,
+	dirty_dot_on:     bool,
+	ro_on:            bool,
+	mem_on:           bool,
+	data_file:        bool,
+	offered_areas:    &'static [Area],
+	area:             Area,
+	read_on:          bool,
+	read_share:       f64,
+	read_pct:         u64,
+	can_undo:         bool,
+	can_revert:       bool,
+	can_write:        bool,
+	write_busy:       bool,
+	sheet:            Option<Sheet>,
+	sheet_width:      u16,
+	log_open:         bool,
+	show_view_switch: bool,
+	state_card:       StateCardKind,
+}
+
+#[derive(Default)]
+struct SqlitePaneState {
+	props:       SqlitePaneProps,
+	areas:       NodeId,
+	sheet:       NodeId,
+	sheet_body:  NodeId,
+	drawer:      NodeId,
+	drawer_body: NodeId,
+}
+
+#[derive(Clone)]
+enum SqliteAct {
+	ShowArea(Area),
+	ShowText,
+	Undo,
+	AskRevert,
+	Write,
+	ToggleSheet(Sheet),
+	SetSheet(Sheet),
+	CloseSheet,
+	ToggleLog,
+	MoreMenu(NodeId),
+	OpenDialog,
+	Reopen,
+	Pressed { x: f32, y: f32 },
+	PanelKey { log: bool },
+	GripDown { node: NodeId, x: f32 },
+	GripMove(f32),
+	GripUp(NodeId),
+	ShowReadChip(Ticket),
+	HideReadChip,
+}
+
+impl SqliteView {
+	fn pane<'a>(&self, doc: &'a Document) -> &'a SqlitePaneState {
+		doc.component_state::<SqlitePane>(self.root)
+			.expect("mounted SQLite pane")
+	}
+
+	fn in_sheet(&self, doc: &Document) -> bool {
+		doc.focused_within(self.pane(doc).sheet).is_some()
+	}
+}
+
+/// Subscribe at the page, so a detached page stops following this pane.
+/// In particular the phone moves Edit Cell into its own presentation.
+fn follow_page<T: PartialEq + 'static>(doc: &mut Document, root: NodeId, page: T) {
+	doc.watch_context::<T>(root, move |doc, node| {
+		if let Some(current) = doc.context::<T>(node) {
+			doc.toggle_class(node, "on", *current == page);
+		}
+	});
+}
+
+struct SqlitePane;
+
+impl RetainedComponent for SqlitePane {
+	type Action = SqliteAct;
+	type Props<'a> = SqlitePaneProps;
+	type State = SqlitePaneState;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-sql", &SHEET));
+	const SKINS: &'static [stencil_ui::Sheet] = SKINS;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "tn-sql");
+		doc.append(parent, root);
+		(root, SqlitePaneState { props, ..Default::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let p = &state.props;
+		doc.provide(root, p.area);
+		doc.provide(root, p.sheet);
+		let fresh = state.areas == NodeId::default();
+		let mut bar = NodeId::default();
+		let bool_str = |b: bool| if b { "true" } else { "false" };
+		let modes_seg = Segmented::default()
+			.options(
+				p.offered_areas
+					.iter()
+					.map(|a| (a.code().to_owned(), a.label().to_owned()))
+					.collect(),
+			)
+			.value(p.area.code())
+			.class("mode-seg");
+		let sheet_seg = Segmented::default()
+			.options(
+				Sheet::ALL
+					.iter()
+					.map(|s| (s.code().to_owned(), s.label().to_owned()))
+					.collect(),
+			)
+			.value(p.sheet.unwrap_or(Sheet::Cell).code())
+			.class("mode-seg");
+		let view_seg = Segmented::default()
+			.icon_option("table", Icon::Table, "Table")
+			.icon_option("text", Icon::Code, "Text")
+			.value("table")
+			.class("mode-seg");
+
+		let ro_chip = Chip::default()
+			.class("sq-chip ro")
+			.label(tr!("sqlite.database.read_only"))
+			.title(tr!("sqlite.database.opened_read_only_changes_can_t_be"));
+		let mem_chip = Chip::default()
+			.class("sq-chip mem")
+			.label(tr!("sqlite.database.in_memory"))
+			.title(tr!("sqlite.database.an_in_memory_database_closing_it_loses"));
+		let write_kbds = Kbds::default().keys(&["⌘", "S"]);
+
+		let noted = !matches!(p.state_card, StateCardKind::None);
+		let sheet_style = format!("--sq-sheet-w: {}px;", p.sheet_width);
+		let read_fill_style = format!("--v: {};", p.read_share);
+		let dir = p.dir.as_str();
+		let name = p.name.as_str();
+		let loc_title = p.loc_title.as_str();
+		let root_aria = p.root_aria.as_str();
+		let dirty_dot_on = p.dirty_dot_on;
+		let ro_on = p.ro_on;
+		let mem_on = p.mem_on;
+		let data_file = p.data_file;
+		let read_on = p.read_on;
+		let read_pct_str = p.read_pct.to_string();
+		let read_pct_lbl = format!("{}%", p.read_pct);
+		let can_undo = p.can_undo;
+		let can_revert = p.can_revert;
+		let can_write = p.can_write;
+		let write_busy = p.write_busy;
+		let cur_sheet = p.sheet;
+		let log_open = p.log_open;
+		let show_view_switch = p.show_view_switch;
+		let state_card = &p.state_card;
+
+		ui!(patch doc, root =>
+			<div class="tn-sql"
+				class:sheeted={cur_sheet.is_some()}
+				class:logged={log_open}
+				class:ro={ro_on}
+				class:noted={noted}
+				role="region"
+				aria-label={root_aria}
+				style={sheet_style}
+				tabindex="-1"
+				on:pointerdown={move |doc, ev| {
+					let secondary = ev.button == PointerButton::Secondary
+						|| (cfg!(target_os = "macos") && ev.mods.secondary);
+					if secondary && doc.closest(ev.target, "input,textarea").is_none() {
+						ev.prevent();
+						ev.stop();
+						doc.emit(root, SqliteAct::Pressed { x: ev.x, y: ev.y });
+					}
+				}}>
+				<div ref={&mut bar} class="sq-bar" class:data={data_file}
+					role="toolbar" aria-label={tr!("sqlite.database.database").into_owned()}>
+					<span class="sq-ic" aria-hidden="true"><i:database/></span>
+					<span class="sq-loc" title={loc_title}>
+						<span class="sq-dir">{dir}</span>
+						<span class="sq-name">{name}</span>
+					</span>
+					<span class="sq-dot" class:on={dirty_dot_on} role="img"
+						aria-label={tr!("sqlite.database.unwritten_changes").into_owned()}
+						title={tr!("sqlite.database.unwritten_changes_s").into_owned()}/>
+					<Chip props={ro_chip} class:on={ro_on}/>
+					<Chip props={mem_chip} class:on={mem_on}/>
+					<span class="sq-modes" on:pointerdown={|_, ev| ev.stop()}>
+						<Segmented props={modes_seg}
+							aria-label={tr!("sqlite.database.area").into_owned()}
+							on:action={move |doc, _, act: &SegmentedAction| {
+								let SegmentedAction::Select(value) = act;
+								if let Some(area) = Area::from_code(value) {
+									doc.emit(root, SqliteAct::ShowArea(area));
+								}
+								true
+							}}/>
+					</span>
+					<span class="sq-sp"/>
+					<span class="sq-chip sq-read" class:on={read_on} role="progressbar"
+						aria-valuemin="0" aria-valuemax="100"
+						aria-valuenow={read_pct_str}
+						aria-label={tr!("sqlite.database.reading").into_owned()}
+						title={tr!("sqlite.database.reading_the_whole_file").into_owned()}>
+						<span class="sq-read-t">{tr!("sqlite.database.reading")}</span>
+						<span class="sq-read-bar"><span class="sq-read-fill" style={read_fill_style}/></span>
+						<span class="sq-read-n">{read_pct_lbl}</span>
+					</span>
+					<span class="sq-acts sq-hbs" on:pointerdown={|_, ev| ev.stop()}>
+						<button class="icon-btn sq-hb sq-undo"
+							class:dis={!can_undo}
+							disabled={(!can_undo).then_some("")}
+							aria-disabled={(!can_undo).then_some("true")}
+							title={chord_title(SqliteChord::Undo)}
+							aria-label={tr!("sqlite.database.undo_last_change").into_owned()}
+							on:click={SqliteAct::Undo}><i:undo/></button>
+						<button class="icon-btn sq-hb sq-revert"
+							class:dis={!can_revert}
+							disabled={(!can_revert).then_some("")}
+							aria-disabled={(!can_revert).then_some("true")}
+							title={chord_title(SqliteChord::Revert)}
+							aria-label={tr!("sqlite.database.revert_changes").into_owned()}
+							on:click={SqliteAct::AskRevert}><i:revert/></button>
+						<button class="btn sm sq-write"
+							class:dis={!can_write}
+							class:busy={write_busy}
+							disabled={(!can_write).then_some("")}
+							aria-disabled={(!can_write).then_some("true")}
+							title={chord_title(SqliteChord::Write)}
+							aria-label={SqliteChord::Write.label().into_owned()}
+							on:click={SqliteAct::Write}>
+							<span class="lbl">{tr!("sqlite.database.write_changes")}</span>
+							<Kbds props={write_kbds}/>
+						</button>
+						<span class="sq-div"/>
+						<button class="icon-btn sq-hb sq-tg"
+							class:on={cur_sheet == Some(Sheet::Cell)}
+							aria-pressed={bool_str(cur_sheet == Some(Sheet::Cell))}
+							title={chord_title(SqliteChord::Sheet(Sheet::Cell))}
+							aria-label={SqliteChord::Sheet(Sheet::Cell).label().into_owned()}
+							on:click={SqliteAct::ToggleSheet(Sheet::Cell)}><i:pen/></button>
+						<button class="icon-btn sq-hb sq-tg"
+							class:on={cur_sheet == Some(Sheet::Plot)}
+							aria-pressed={bool_str(cur_sheet == Some(Sheet::Plot))}
+							title={chord_title(SqliteChord::Sheet(Sheet::Plot))}
+							aria-label={SqliteChord::Sheet(Sheet::Plot).label().into_owned()}
+							on:click={SqliteAct::ToggleSheet(Sheet::Plot)}><i:chart/></button>
+						<button class="icon-btn sq-hb sq-tg"
+							class:on={cur_sheet == Some(Sheet::Schema)}
+							aria-pressed={bool_str(cur_sheet == Some(Sheet::Schema))}
+							title={chord_title(SqliteChord::Sheet(Sheet::Schema))}
+							aria-label={SqliteChord::Sheet(Sheet::Schema).label().into_owned()}
+							on:click={SqliteAct::ToggleSheet(Sheet::Schema)}><i:tree/></button>
+						<button class="icon-btn sq-hb sq-tg"
+							class:on={log_open}
+							aria-pressed={bool_str(log_open)}
+							title={chord_title(SqliteChord::Log)}
+							aria-label={SqliteChord::Log.label().into_owned()}
+							on:click={SqliteAct::ToggleLog}><i:history/></button>
+						<span class="sq-view">
+							if show_view_switch {
+								<Segmented props={view_seg}
+									aria-label={tr!("sqlite.database.view").into_owned()}
+									on:action={move |doc, _, act: &SegmentedAction| {
+										let SegmentedAction::Select(v) = act;
+										if v == "text" {
+											doc.emit(root, SqliteAct::ShowText);
+										}
+										true
+									}}/>
+							}
+						</span>
+						<button class="icon-btn sq-hb"
+							aria-label={tr!("sqlite.database.database_menu").into_owned()}
+							title={tr!("sqlite.database.database").into_owned()}
+							on:click={move |doc, ev| doc.emit(ev.current, SqliteAct::MoreMenu(ev.current))}><i:more/></button>
+					</span>
+				</div>
+				<div class="sq-main">
+					<div ref={&mut state.areas} class="sq-areas"/>
+					<aside ref={&mut state.sheet} class="sq-sheet"
+						aria-label={tr!("sqlite.database.sheet").into_owned()}
+						on:keydown={move |doc, ev| {
+							let m = ev.mods;
+							let held = m.primary || m.secondary || m.alt || m.shift;
+							if ev.key == Some(Key::Escape) && !ev.is_prevented() && !held {
+								ev.prevent();
+								ev.stop();
+								doc.emit(root, SqliteAct::PanelKey { log: false });
+							}
+						}}>
+						<div class="sq-grip" title={tr!("sqlite.database.drag_to_resize").into_owned()}
+							on:pointerdown={move |doc, ev| {
+								if ev.button != PointerButton::Primary {
+									return;
+								}
+								ev.stop();
+								ev.prevent();
+								doc.add_class(ev.current, "dragging");
+								doc.emit(root, SqliteAct::GripDown { node: ev.current, x: ev.x });
+							}}
+							on:pointermove={move |doc, ev| doc.emit(root, SqliteAct::GripMove(ev.x))}
+							on:pointerup={move |doc, ev| {
+								doc.remove_class(ev.current, "dragging");
+								doc.emit(root, SqliteAct::GripUp(ev.current));
+							}}
+							on:pointercancel={move |doc, ev| {
+								doc.remove_class(ev.current, "dragging");
+								doc.emit(root, SqliteAct::GripUp(ev.current));
+							}}
+							on:lostpointercapture={move |doc, ev| {
+								doc.remove_class(ev.current, "dragging");
+								doc.emit(root, SqliteAct::GripUp(ev.current));
+							}}/>
+						<div class="sq-sheet-head">
+							<span class="sq-sheet-modes">
+								<Segmented props={sheet_seg}
+									aria-label={tr!("sqlite.database.sheet").into_owned()}
+									on:action={move |doc, _, act: &SegmentedAction| {
+										let SegmentedAction::Select(v) = act;
+										if let Some(sheet) = Sheet::from_code(v) {
+											doc.emit(root, SqliteAct::SetSheet(sheet));
+										}
+										true
+									}}/>
+							</span>
+							<span class="sq-sp"/>
+							<button class="icon-btn sq-hb" aria-label={tr!("sqlite.database.close_sheet").into_owned()}
+								on:click={SqliteAct::CloseSheet}><i:x/></button>
+						</div>
+						<div ref={&mut state.sheet_body} class="sq-sheet-body"/>
+					</aside>
+				</div>
+				<section ref={&mut state.drawer} class="sq-drawer"
+					aria-label={tr!("sqlite.database.sql_log").into_owned()}
+					on:keydown={move |doc, ev| {
+						let m = ev.mods;
+						let held = m.primary || m.secondary || m.alt || m.shift;
+						if ev.key == Some(Key::Escape) && !ev.is_prevented() && !held {
+							ev.prevent();
+							ev.stop();
+							doc.emit(root, SqliteAct::PanelKey { log: true });
+						}
+					}}>
+					<div ref={&mut state.drawer_body} class="sq-drawer-body"/>
+				</section>
+				<div class="sq-state">
+					match state_card {
+						StateCardKind::None => {},
+						StateCardKind::Opening { verb, name } => {
+							<div class="sq-card loading" role="status">
+								<span class="sq-ring"><i:database/></span>
+								<div class="sq-card-t">{format!("{verb} {name}…")}</div>
+								<div class="sq-skel"><i/><i/><i/></div>
+							</div>
+						},
+						StateCardKind::Closed { name, path } => {
+							<div class="sq-card">
+								<span class="sq-ring"><i:database/></span>
+								<div class="sq-card-t">{name.as_str()}</div>
+								<div class="sq-card-s">{path.as_str()}</div>
+								<button class="btn accent" on:click={SqliteAct::Reopen}>
+									<i:open/>{tr!("sqlite.database.open_database")}
+								</button>
+							</div>
+						},
+						StateCardKind::Failed { name, message, hide_another } => {
+							<div class="sq-card error" role="alert">
+								<span class="sq-ring bad"><i:warn/></span>
+								<div class="sq-card-t">{tr!("sqlite.database.couldn_t_open_name", name = stencil_i18n::Arg::display(&(name)))}</div>
+								<pre class="sq-card-err">{message.as_str()}</pre>
+								<div class="sq-card-acts">
+									<button class="btn" on:click={SqliteAct::Reopen}>
+										<i:repeat/>{tr!("sqlite.database.try_again")}
+									</button>
+									<button class="btn quiet" hidden={hide_another.then_some("")}
+										on:click={SqliteAct::OpenDialog}>
+										{tr!("sqlite.database.open_another")}
+									</button>
+								</div>
+							</div>
+						},
+						StateCardKind::Unhosted { title, detail } => {
+							<div class="sq-card" role="status">
+								<span class="sq-ring"><i:database/></span>
+								<div class="sq-card-t">{title.as_str()}</div>
+								<div class="sq-card-s">{detail.as_str()}</div>
+							</div>
+						},
+					}
+				</div>
+			</div>
+		);
+
+		if fresh {
+			Toolbar::attach(doc, bar);
 		}
 	}
-	let modes = mount_modes(ui, bar.modes, id, &Area::ALL, block.area);
-	let r = ui!(ui, body =>
-		<div class="tn-sql" role="region" aria-label={tr!("sqlite.database.sqlite_database")} tabindex="-1"
-			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
-			<div ref=main class="sq-main">
-				<div ref=areas class="sq-areas"/>
-				<aside ref=sheet class="sq-sheet" aria-label={tr!("sqlite.database.sheet")}
-					on:keydown={move |app: &mut Tern, ev| panel_key(app, id, ev, false)}>
-					<div class="sq-grip" title={tr!("sqlite.database.drag_to_resize")}
-						on:pointerdown={move |app: &mut Tern, ev| grip_down(app, id, ev)}
-						on:pointermove={move |app: &mut Tern, ev| grip_move(app, id, ev)}
-						on:pointerup={move |app: &mut Tern, ev| grip_up(app, id, ev)}/>
-					<div class="sq-sheet-head">
-						<span ref=sheet_modes class="sq-sheet-modes"/>
-						<span class="sq-sp"/>
-						<button class="icon-btn sq-hb" aria-label={tr!("sqlite.database.close_sheet")}
-							on:click={move |app: &mut Tern, _| close_sheet(app, id)}><i:x/></button>
-					</div>
-					<div ref=sheet_body class="sq-sheet-body"/>
-				</aside>
-			</div>
-			<section ref=drawer class="sq-drawer" aria-label={tr!("sqlite.database.sql_log")}
-				on:keydown={move |app: &mut Tern, ev| panel_key(app, id, ev, true)}>
-				<div ref=drawer_body class="sq-drawer-body"/>
-			</section>
-			<div ref=state class="sq-state"/>
-		</div>
-	);
-	// The toolbar is the block's top row (block chrome, like a git or file
-	// block's), over the areas.
-	ui.insert_before(r.root, bar.root, Some(r.main));
-	let sheet_modes = Segmented::default()
-		.options(
-			Sheet::ALL
-				.iter()
-				.map(|s| (s.code().to_owned(), s.label().to_owned()))
-				.collect(),
-		)
-		.value(block.sheet.unwrap_or(Sheet::Cell).code())
-		.on_change(move |app: &mut Tern, value| {
-			if let Some(sheet) = Sheet::from_code(value) {
-				set_sheet(app, id, Some(sheet));
+}
+
+fn handle_action(app: &mut Tern, id: u64, act: &SqliteAct) {
+	match act {
+		SqliteAct::ShowArea(area) => show_area(app, id, *area),
+		SqliteAct::ShowText => {
+			show_text(app, id);
+			app.render();
+		},
+		SqliteAct::Undo => undo(app, id),
+		SqliteAct::AskRevert => ask_revert(app, id),
+		SqliteAct::Write => write(app, id),
+		SqliteAct::ToggleSheet(sheet) => toggle_sheet(app, id, *sheet),
+		SqliteAct::SetSheet(sheet) => set_sheet(app, id, Some(*sheet)),
+		SqliteAct::CloseSheet => close_sheet(app, id),
+		SqliteAct::ToggleLog => toggle_log(app, id),
+		SqliteAct::MoreMenu(node) => {
+			app.session.focus(id);
+			let items = database_items(app, id);
+			menus::toggle_below(app, *node, items);
+		},
+		SqliteAct::OpenDialog => open_dialog(app, false),
+		SqliteAct::Reopen => reopen(app, id),
+		SqliteAct::Pressed { x, y } => {
+			menus::pane_menu(app, id, stencil_termview::GridMenu {
+				x: *x,
+				y: *y,
+				..Default::default()
+			});
+		},
+		SqliteAct::PanelKey { log } => {
+			if *log {
+				toggle_log(app, id);
+			} else {
+				close_sheet(app, id);
 			}
-		})
-		.mount(ui, r.sheet_modes);
-	ui.add_class(sheet_modes.root, "mode-seg");
-	ui.set_attr(sheet_modes.root, "aria-label", tr!("sqlite.database.sheet"));
-	let structure = structure::mount(ui, r.areas, id);
-	let browse = browse::mount(ui, r.areas, id);
-	let execute = execute::mount(ui, r.areas, id);
-	let pragmas = pragmas::mount(ui, r.areas, id);
-	let cell = cell::mount(ui, r.sheet_body, id);
-	let plot = plot::mount(ui, r.sheet_body, id);
-	let schema_tree = structure::mount_sheet(ui, r.sheet_body, id);
-	let log = execute::mount_log(ui, r.drawer_body, id);
-	let dialogs = dialogs::mount(ui, r.root, id);
+		},
+		SqliteAct::GripDown { node, x } => grip_down(app, id, *node, *x),
+		SqliteAct::GripMove(x) => grip_move(app, id, *x),
+		SqliteAct::GripUp(node) => grip_up(app, id, *node),
+		SqliteAct::ShowReadChip(ticket) => {
+			if let Some(view) = app.stage.registered_mut::<SqliteView>(id)
+				&& view.read.ticket == Some(*ticket)
+				&& view.read.shown.is_none()
+			{
+				view.read.shown = Some(app.ui.now);
+				app.render();
+			}
+		},
+		SqliteAct::HideReadChip => {
+			if let Some(view) = app.stage.registered_mut::<SqliteView>(id)
+				&& view.read.ticket.is_none()
+			{
+				view.read.shown = None;
+				app.render();
+			}
+		},
+	}
+}
+
+/// Mounts SQLite block `id`'s view into its pane body: its toolbar, then
+/// the areas, the sheet, the log drawer and the state card.
+fn mount(
+	ui: &mut Document,
+	body: NodeId,
+	id: u64,
+	block: &SqliteBlock,
+	waker: stencil_thread::Wake,
+) -> SqliteView {
+	let init_props = SqlitePaneProps {
+		offered_areas: &Area::ALL,
+		area: block.area,
+		sheet: block.sheet,
+		sheet_width: block.sheet_width,
+		log_open: block.log_open,
+		..Default::default()
+	};
+	let root = ui.mount_component::<SqlitePane>(body, init_props);
+	ui.on_action(root, move |doc, act: &SqliteAct| {
+		let act = act.clone();
+		super::defer(doc, move |app| handle_action(app, id, &act));
+		true
+	});
+
+	let slots = ui
+		.component_state::<SqlitePane>(root)
+		.expect("mounted SQLite pane");
+	let (areas, sheet_body, drawer_body) = (slots.areas, slots.sheet_body, slots.drawer_body);
+	let structure = structure::mount(ui, areas, id);
+	follow_page(ui, structure.root, Area::Structure);
+	let browse = browse::mount(ui, areas, id);
+	follow_page(ui, browse.root, Area::Browse);
+	let execute = execute::mount(ui, areas, id, waker.clone());
+	follow_page(ui, execute.root, Area::Execute);
+	let pragmas = pragmas::mount(ui, areas, id);
+	follow_page(ui, pragmas.root, Area::Pragmas);
+	let cell = cell::mount(ui, sheet_body, id, waker.clone());
+	follow_page(ui, cell.root, Some(Sheet::Cell));
+	let plot = plot::mount(ui, sheet_body, id);
+	follow_page(ui, plot.root, Some(Sheet::Plot));
+	let schema_tree = structure::mount_sheet(ui, sheet_body, id);
+	follow_page(ui, schema_tree.root, Some(Sheet::Schema));
+	let log = execute::mount_log(ui, drawer_body, id, waker);
+	let dialogs = dialogs::mount(ui, root, id);
 	let phone = phone::mount(ui, &structure, &browse, id);
-	ui.observe_size(r.root, resized);
 	SqliteView {
 		id,
-		root: r.root,
-		bar: bar.root,
-		loc: bar.loc,
-		dir: bar.dir,
-		name: bar.name,
-		dirty_dot: bar.dot,
-		ro_chip: ro,
-		mem_chip: mem,
-		read: ReadChip {
-			root:   bar.read,
-			fill:   bar.read_fill,
-			count:  bar.read_n,
-			ticket: None,
-			shown:  None,
-		},
-		modes,
-		view_host: bar.view,
-		view_switch: None,
-		undo: bar.undo,
-		revert: bar.revert,
-		write: bar.write,
-		sheet_toggles: [bar.cell, bar.plot, bar.schema],
-		log_toggle: bar.log,
-		areas: r.areas,
-		sheet: r.sheet,
-		sheet_modes,
-		sheet_body: r.sheet_body,
-		drawer: r.drawer,
-		drawer_body: r.drawer_body,
-		state_card: r.state,
+		root,
+		read: ReadChip::default(),
 		db: None,
 		hosted: None,
 		phase: Phase::Closed,
@@ -848,8 +1243,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		dialogs,
 		phone,
 		panel_return: None,
-		shown: None,
-		width: 0.0,
+		started: false,
 		grip: None,
 	}
 }
@@ -872,12 +1266,17 @@ fn chord_title(chord: SqliteChord) -> String {
 /// once; a restored one when the settings reopen restored blocks (else it
 /// waits for Open). Called once the view mounted.
 pub fn start(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.registered_mut::<SqliteView>(id) {
+		view.started = true;
+	}
 	let Some(block) = app.session.pane(id).and_then(Pane::sqlite).cloned() else {
 		return;
 	};
 	let project = app.sqlite.projects.remove(&id);
 	if let Some((path, xml)) = &project
-		&& let Some(view) = app.stage.sqlite_mut(id)
+		&& let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
 	{
 		view.project_disk = Some((path.clone(), xml.clone()));
 	}
@@ -891,7 +1290,10 @@ pub fn start(app: &mut Tern, id: u64) {
 		app.session.sqlite_started(id);
 		return;
 	}
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.project = project;
 		view.fresh = block.start != Start::Restored;
 	}
@@ -923,7 +1325,10 @@ pub(crate) fn project_read(app: &mut Tern, id: u64, path: &Path, read: Result<St
 				app.session
 					.set_sqlite_target(id, Target::File { path: head.db, read_only });
 			}
-			if let Some(view) = app.stage.sqlite_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
 				view.project = Some((path.to_path_buf(), xml));
 			}
 		},
@@ -936,11 +1341,14 @@ pub(crate) fn project_read(app: &mut Tern, id: u64, path: &Path, read: Result<St
 				&e,
 			);
 			if placeholder {
-				if let Some(view) = app.stage.sqlite_mut(id) {
-					view.phase = Phase::Failed(tr!(
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
+					view.set_phase(Phase::Failed(tr!(
 						"sqlite.database.couldn_t_read_the_project_e",
 						e = stencil_i18n::Arg::display(&(e))
-					));
+					)));
 				}
 				return;
 			}
@@ -966,7 +1374,10 @@ fn begin_open(app: &mut Tern, id: u64) {
 		options.extensions.clear();
 		warn_extensions(app, host);
 	}
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(db) = &view.db else {
@@ -982,7 +1393,7 @@ fn begin_open(app: &mut Tern, id: u64) {
 	);
 	let quotes = app.session.settings.sqlite.quotes;
 	view.opening = Some(db.submit(Op::Open { target, options, quotes, project }));
-	view.phase = Phase::Opening;
+	view.set_phase(Phase::Opening);
 	view.settled = false;
 }
 
@@ -992,7 +1403,7 @@ fn begin_open(app: &mut Tern, id: u64) {
 /// why; whether the block has an engine.
 fn connect(app: &mut Tern, id: u64) -> bool {
 	let host = hosts::host_of(id);
-	match app.stage.sqlite(id) {
+	match app.stage.registered::<crate::view::sqlite::SqliteView>(id) {
 		Some(view) if view.db.is_some() => return true,
 		Some(_) => {},
 		None => return false,
@@ -1000,13 +1411,16 @@ fn connect(app: &mut Tern, id: u64) -> bool {
 	#[cfg(native)]
 	if hosts::on_this_machine(host) {
 		let db = Db::spawn(app.sqlite.wake());
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.db = Some(Box::new(db));
 		}
 		return true;
 	}
 	let Tern { session, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let name = session.host(host).map_or_else(
@@ -1023,7 +1437,7 @@ fn connect(app: &mut Tern, id: u64) -> bool {
 		},
 		Some(_) => {
 			let old = super::hosts::too_old(&name, &tr!("sqlite.database.open_databases_there"));
-			view.phase = Phase::Unhosted(old.title, old.detail);
+			view.set_phase(Phase::Unhosted(old.title, old.detail));
 			false
 		},
 		None => {
@@ -1031,14 +1445,14 @@ fn connect(app: &mut Tern, id: u64) -> bool {
 				|| tr!("sqlite.database.not_connected").into_owned(),
 				|h| h.link.state.describe(),
 			);
-			view.phase = Phase::Unhosted(
+			view.set_phase(Phase::Unhosted(
 				tr!("sqlite.database.name_isn_t_connected", name = stencil_i18n::Arg::display(&(name))),
 				tr!(
 					"sqlite.database.state_the_database_opens_once_name_is",
 					state = stencil_i18n::Arg::display(&(state)),
 					name = stencil_i18n::Arg::display(&(name))
 				),
-			);
+			));
 			false
 		},
 	}
@@ -1086,39 +1500,43 @@ fn sync_quotes(app: &mut Tern) {
 	if first {
 		return;
 	}
-	for view in app.stage.sqlite_views() {
+	for view in app
+		.stage
+		.registered_views_mut::<crate::view::sqlite::SqliteView>()
+	{
 		if let Some(db) = &view.db {
 			db.submit(Op::Configure { quotes });
 		}
 	}
 }
 
-/// Applies what landed since the last poll (the connections' wake): opens,
-/// jobs and the areas' own results; re-renders when anything did.
-pub fn poll(app: &mut Tern) {
-	let ids: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
-	let mut landed = false;
-	for id in ids {
-		if let Some(view) = app.stage.sqlite_mut(id)
-			&& let Some(db) = view.db.as_deref()
-		{
-			view.inbox.fill(db);
-		}
-		landed |= project::poll(app, id);
-		landed |= poll_startup(app, id);
-		landed |= poll_open(app, id);
-		landed |= poll_jobs(app, id);
-		landed |= poll_read(app, id);
-		landed |= area_poll(app, id);
-		landed |= dialogs::poll(app, id);
-		landed |= cell::poll(app, id);
-		landed |= poll_file(app, id);
-		ask_collation(app, id);
-		if let Some(view) = app.stage.sqlite_mut(id) {
-			view.inbox.clear();
-		}
-		landed |= poll_host(app, id);
+/// Apply the connection's replies and the file hub's results after its
+/// producer has updated the files this block reads.
+fn receive_results(app: &mut Tern, id: u64, owner: NodeId) {
+	let Some(view) = app
+		.stage
+		.registered_mut::<SqliteView>(id)
+		.filter(|v| v.root == owner)
+	else {
+		return;
+	};
+	if let Some(db) = view.db.as_deref() {
+		view.inbox.fill(db);
 	}
+	let mut landed = project::poll(app, id);
+	landed |= poll_startup(app, id);
+	landed |= poll_open(app, id);
+	landed |= poll_jobs(app, id);
+	landed |= poll_read(app, id);
+	landed |= area_poll(app, id);
+	landed |= dialogs::poll(app, id);
+	landed |= cell::poll(app, id);
+	landed |= poll_file(app, id);
+	ask_collation(app, id);
+	if let Some(view) = app.stage.registered_mut::<SqliteView>(id) {
+		view.inbox.clear();
+	}
+	landed |= poll_host(app, id);
 	if landed {
 		app.render();
 	}
@@ -1128,7 +1546,10 @@ pub fn poll(app: &mut Tern) {
 /// `client` (the reconnect path, `view::reconnect`), so their sessions talk
 /// over the live connection.
 pub(crate) fn reattach(app: &Tern, host: hosts::HostId, client: &crate::daemon::client::Client) {
-	for view in app.stage.sqlite_views_ref() {
+	for view in app
+		.stage
+		.registered_views::<crate::view::sqlite::SqliteView>()
+	{
 		if hosts::host_of(view.id) == host
 			&& let Some(hosted) = &view.hosted
 		{
@@ -1143,7 +1564,7 @@ pub(crate) fn reattach(app: &Tern, host: hosts::HostId, client: &crate::daemon::
 fn poll_host(app: &mut Tern, id: u64) -> bool {
 	let host = hosts::host_of(id);
 	let client = app.session.screen_client(host);
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let Some(hosted) = &view.hosted else {
@@ -1175,7 +1596,10 @@ fn poll_host(app: &mut Tern, id: u64) -> bool {
 /// read-only database another program writes, DB4S's watcher): the
 /// schema again and every shown row; whether it did.
 fn poll_file(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let on_host = view.hosted.as_ref().is_some_and(|h| h.take_changed());
@@ -1199,7 +1623,7 @@ fn sync_watches(app: &mut Tern) {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	let wake = app.sqlite.wake();
 	let Tern { session, stage, .. } = app;
-	for view in stage.sqlite_views() {
+	for view in stage.registered_views_mut::<crate::view::sqlite::SqliteView>() {
 		let want = on && view.is_open() && view.status.read_only;
 		if let Some(hosted) = &view.hosted {
 			hosted.watch(want);
@@ -1256,7 +1680,10 @@ const WATCH_LATENCY: std::time::Duration = std::time::Duration::from_millis(250)
 /// to ask: then the stand-in is allowed for every collation at once.
 fn ask_collation(app: &mut Tern, id: u64) {
 	let dont_ask = app.session.settings.sqlite.dont_ask_collation;
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	// Asked already, or a job (an allowed stand-in) may still answer it.
@@ -1318,7 +1745,10 @@ fn answer_collation(app: &mut Tern, id: u64, name: String, button: usize) {
 		app.session.settings.sqlite.dont_ask_collation = true;
 		app.session.save_settings();
 	}
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	view.asking_collation = false;
@@ -1342,7 +1772,10 @@ fn run_startup(app: &mut Tern, id: u64) {
 		return;
 	};
 	tracing::debug!(id, sql = startup.sql.len(), csv = startup.import_csv.len(), "startup");
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.startup = Some((startup, None));
 	}
 	poll_startup(app, id);
@@ -1353,7 +1786,11 @@ fn run_startup(app: &mut Tern, id: u64) {
 fn poll_startup(app: &mut Tern, id: u64) -> bool {
 	let mut moved = false;
 	loop {
-		let Some((startup, reading)) = app.stage.sqlite_mut(id).and_then(|v| v.startup.take()) else {
+		let Some((startup, reading)) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			.and_then(|v| v.startup.take())
+		else {
 			return moved;
 		};
 		let Some(path) = startup.sql.first().cloned() else {
@@ -1369,7 +1806,10 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 		let Some(handle) = reading else {
 			let file = FileRef { host: hosts::host_of(id), path };
 			let handle = super::file::open_document(app, id, &file, false);
-			if let Some(view) = app.stage.sqlite_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
 				view.startup = Some((startup, Some(handle)));
 			}
 			moved = true;
@@ -1379,7 +1819,10 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 			None => Err(tr!("sqlite.database.the_file_closed").into_owned()),
 			Some(state) => match (&state.load, &state.text) {
 				(stencil_editor::Load::Opening | stencil_editor::Load::Loading { .. }, _) => {
-					if let Some(view) = app.stage.sqlite_mut(id) {
+					if let Some(view) = app
+						.stage
+						.registered_mut::<crate::view::sqlite::SqliteView>(id)
+					{
 						view.startup = Some((startup, Some(handle)));
 					}
 					return moved;
@@ -1402,7 +1845,10 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 			.map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
 		match read {
 			Ok(sql) => {
-				if let Some(view) = app.stage.sqlite_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
 					view.submit(
 						tr!("sqlite.database.ran_name", name = stencil_i18n::Arg::display(&(name))),
 						true,
@@ -1423,7 +1869,10 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 				);
 			},
 		}
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.startup = Some((startup, None));
 		}
 		moved = true;
@@ -1445,8 +1894,11 @@ fn listen_shift(app: &mut Tern) {
 		stencil_ui::EventKind::PointerMove,
 		stencil_ui::EventKind::PointerDown,
 	] {
-		app.ui.on(root, kind, |app: &mut Tern, ev: &mut Event| {
-			app.sqlite.shift = ev.mods.shift;
+		app.ui.on(root, kind, |doc, ev| {
+			let shift = ev.mods.shift;
+			super::defer(doc, move |app| {
+				app.sqlite.shift = shift;
+			});
 		});
 	}
 }
@@ -1464,75 +1916,22 @@ const fn areas(view: &SqliteView) -> &'static [Area] {
 	}
 }
 
-/// The area switch: `areas` in `host`, `current` selected.
-fn mount_modes(
-	ui: &mut Ui<Tern>,
-	host: NodeId,
-	id: u64,
-	areas: &[Area],
-	current: Area,
-) -> SegmentedHandle {
-	let modes = Segmented::default()
-		.options(
-			areas
-				.iter()
-				.map(|a| (a.code().to_owned(), a.label().to_owned()))
-				.collect(),
-		)
-		.value(current.code())
-		.on_change(move |app: &mut Tern, value| {
-			if let Some(area) = Area::from_code(value) {
-				show_area(app, id, area);
-			}
-		})
-		.mount(ui, host);
-	ui.add_class(modes.root, "mode-seg");
-	ui.set_attr(modes.root, "aria-label", tr!("sqlite.database.area"));
-	modes
-}
-
-/// The Table / Text switch of a block on a CSV file, as a file block's
-/// mode control shows it: Text puts the file's text in the block's place
-/// ([`show_text`]).
-fn mount_view_switch(ui: &mut Ui<Tern>, host: NodeId, id: u64) -> SegmentedHandle {
-	let switch = Segmented::default()
-		.icon_option("table", Icon::Table, "Table")
-		.icon_option("text", Icon::Code, "Text")
-		.value("table")
-		.on_change(move |app: &mut Tern, value| {
-			if value != "text" {
-				return;
-			}
-			show_text(app, id);
-			// Still here: a question waits (or was cancelled) and the table
-			// shows meanwhile.
-			if let Some(switch) = app.stage.sqlite(id).and_then(|v| v.view_switch) {
-				switch.set_value(&mut app.ui, "table");
-			}
-		})
-		.mount(ui, host);
-	ui.add_class(switch.root, "mode-seg");
-	ui.set_attr(switch.root, "aria-label", tr!("sqlite.database.view"));
-	switch
-}
-
 /// Where block `id` stands once a database opened, unless a project chose
 /// its tab: a block opened just now on a database whose main schema holds
 /// one table (as a data file's does) shows that table's rows; one on an
 /// area the database doesn't offer (a data file's Structure) moves to
 /// Browse. The area switch offers what the database does.
 fn land(app: &mut Tern, id: u64, project_tab: bool) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let fresh = std::mem::take(&mut view.fresh);
 	let offered = areas(view);
 	let table = single_table(&view.schema);
 	let area = app.session.pane(id).and_then(Pane::sqlite).map(|b| b.area);
-	if let Some(host) = app.ui.parent(view.modes.root) {
-		app.ui.clear_children(host);
-		view.modes = mount_modes(&mut app.ui, host, id, offered, area.unwrap_or_default());
-	}
 	if project_tab {
 		return;
 	}
@@ -1559,38 +1958,23 @@ fn single_table(schema: &Schema) -> Option<ObjectId> {
 
 /// Follows the read of `view`'s data file under [`Op::Loaded`] `ticket`:
 /// its chip shows from 0% once the read outlasts [`READ_SHOW_MS`].
-fn start_read(ui: &mut Ui<Tern>, view: &mut SqliteView, ticket: Ticket) {
-	let read = &mut view.read;
-	read.ticket = Some(ticket);
-	set_read(ui, read, 0);
-	let id = view.id;
-	ui.after(READ_SHOW_MS, move |app: &mut Tern| {
-		let Some(view) = app.stage.sqlite_mut(id) else {
-			return;
-		};
-		if view.read.ticket == Some(ticket) && view.read.shown.is_none() {
-			view.read.shown = Some(app.ui.now);
-			app.ui.add_class(view.read.root, "on");
-			app.render();
-		}
+fn start_read(ui: &mut Document, view: &mut SqliteView, ticket: Ticket) {
+	view.read.ticket = Some(ticket);
+	view.read.permille = 0;
+	let root = view.root;
+	ui.after_for(root, READ_SHOW_MS, move |doc| {
+		doc.emit(root, SqliteAct::ShowReadChip(ticket));
 	});
-}
-
-/// Shows `permille` of the read on its chip.
-fn set_read(ui: &mut Ui<Tern>, read: &ReadChip, permille: u64) {
-	#[expect(clippy::cast_precision_loss, reason = "a permille")]
-	let share = permille as f64 / 1000.0;
-	ui.style(read.fill).var("--v", share);
-	let percent = permille / 10;
-	ui.set_text(read.count, &format!("{percent}%"));
-	ui.set_attr(read.root, "aria-valuenow", percent.to_string());
 }
 
 /// Moves block `id`'s read chip with the read's progress, and lets it go
 /// once [`Op::Loaded`] landed (after [`READ_HOLD_MS`] on screen); whether
 /// anything changed.
 fn poll_read(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let Some(ticket) = view.read.ticket else {
@@ -1600,32 +1984,28 @@ fn poll_read(app: &mut Tern, id: u64) -> bool {
 		let Some((done, total)) = view.inbox.progress(ticket) else {
 			return false;
 		};
-		set_read(&mut app.ui, &view.read, dialogs::permille(done, total));
+		view.read.permille = dialogs::permille(done, total);
 		return true;
 	}
 	view.read.ticket = None;
 	let Some(shown) = view.read.shown else {
 		return false;
 	};
-	set_read(&mut app.ui, &view.read, 1000);
+	view.read.permille = 1000;
 	let left = (shown + READ_HOLD_MS - app.ui.now).max(0.0);
-	app.ui.after(left, move |app: &mut Tern| {
-		let Some(view) = app.stage.sqlite_mut(id) else {
-			return;
-		};
-		// A read that started since keeps its chip.
-		if view.read.ticket.is_none() {
-			view.read.shown = None;
-			app.ui.remove_class(view.read.root, "on");
-			app.render();
-		}
+	let root = view.root;
+	app.ui.after_for(root, left, move |doc| {
+		doc.emit(root, SqliteAct::HideReadChip);
 	});
 	true
 }
 
 /// Takes block `id`'s open result; whether one landed.
 fn poll_open(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let Some(reply) = view.inbox.take(&mut view.opening) else {
@@ -1638,22 +2018,7 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 	match result {
 		Ok(opened) => {
 			view.phase = Phase::Open;
-			view.status = opened.status;
-			// A SQLite database called .json stays a database. Inspect the
-			// host's open result, never the path on the client's disk.
-			let text_table = view.status.data_file
-				&& app
-					.session
-					.pane(id)
-					.and_then(Pane::sqlite)
-					.and_then(|b| b.target.path())
-					.and_then(stencil_filetype::FileType::from_path)
-					.is_some_and(|ty| ty.is_text() && stencil_db::format::for_type(ty).is_some());
-			if text_table && view.view_switch.is_none() {
-				view.view_switch = Some(mount_view_switch(&mut app.ui, view.view_host, id));
-			} else if !text_table && let Some(switch) = view.view_switch.take() {
-				app.ui.remove(switch.root);
-			}
+			view.set_status(opened.status);
 			view.set_schema(opened.schema);
 			view.data_seq += 1;
 			if opened.loading {
@@ -1692,7 +2057,10 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 					.target
 					.path()
 					.map_or_else(|| String::from(":memory:"), |p| p.display().to_string());
-				if let Some(view) = app.stage.sqlite_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
 					tracing::info!(id, path = %path, read_only = view.status.read_only, "database opened");
 					view.log_path = Some(path);
 				}
@@ -1719,7 +2087,7 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 		},
 		Err(message) => {
 			tracing::warn!(id, "database didn't open");
-			view.phase = Phase::Failed(message);
+			view.set_phase(Phase::Failed(message));
 			return true;
 		},
 	}
@@ -1752,7 +2120,10 @@ fn recent_changed(app: &mut Tern) {
 
 /// Takes block `id`'s finished jobs; whether any landed.
 fn poll_jobs(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let mut toasts = Vec::new();
@@ -1774,7 +2145,7 @@ fn poll_jobs(app: &mut Tern, id: u64) -> bool {
 		};
 		let job = view.jobs.remove(i);
 		landed = true;
-		view.status = done.status;
+		view.set_status(done.status);
 		if let Some(schema) = done.schema {
 			view.set_schema(schema);
 		}
@@ -1848,7 +2219,10 @@ fn area_poll(app: &mut Tern, id: u64) -> bool {
 	let tools = tools::poll(app, id);
 	let tools = execute::poll(app, id) || tools;
 	let tools = browse::poll(app, id) || tools;
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return tools;
 	};
 	let SqliteView { pragmas, structure, schema_tree, log, db, inbox, phone, .. } = view;
@@ -1860,9 +2234,40 @@ fn area_poll(app: &mut Tern, id: u64) -> bool {
 	landed || tools
 }
 
-/// Brings every SQLite block's view up to date with its block, the
-/// settings and its connection.
-pub fn sync(app: &mut Tern) {
+/// The SQLite block's stage registration: its views sync together while one
+/// is mounted. A block like any other: its toolbar (location, area switch,
+/// actions) is the top row of its body, as a git or file block's; the pane
+/// header follows Preferences › Panes.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.sqlite().is_some(),
+	prepare: Some(|app, _| Box::new(app.service_wake(Capability::Sqlite))),
+	mount:   |mut cx| {
+		cx.chrome(Icon::Database, "sqlite");
+		let waker = cx.prepared();
+		let id = cx.pane.id;
+		let block = cx.pane.sqlite().expect("a SQLite block");
+		let view = mount(cx.ui, cx.slots.body, id, block, waker);
+		let owner = view.root;
+		services::subscribe(cx.ui, owner, &[Capability::Sqlite, Capability::Files], move |app| {
+			receive_results(app, id, owner);
+		});
+		Box::new(view)
+	},
+	sync:    Some(sync),
+	detach:  None,
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, SqliteView::holds_focus, SqliteView::focus);
+	}),
+	fit:     None,
+	head:    None,
+	phone:   None,
+};
+
+/// Apply settings and open connections before any area reads its database.
+pub(super) fn sync_provider(app: &mut Tern) {
+	if app.stage.registered_views::<SqliteView>().next().is_none() {
+		return;
+	}
 	let _span = tracing::trace_span!("sqlite_sync").entered();
 	sync_quotes(app);
 	listen_shift(app);
@@ -1870,8 +2275,8 @@ pub fn sync(app: &mut Tern) {
 	execute::prepare(app);
 	let starting: Vec<u64> = app
 		.stage
-		.sqlite_views_ref()
-		.filter(|v| v.shown.is_none())
+		.registered_views::<crate::view::sqlite::SqliteView>()
+		.filter(|v| !v.started)
 		.map(|v| v.id)
 		.collect();
 	for id in starting {
@@ -1881,7 +2286,7 @@ pub fn sync(app: &mut Tern) {
 	// database a block shows): it runs now.
 	let asked: Vec<u64> = app
 		.stage
-		.sqlite_views_ref()
+		.registered_views::<crate::view::sqlite::SqliteView>()
 		.filter(|v| v.is_open() && v.opening.is_none())
 		.filter(|v| block_of(&app.session, v.id).is_some_and(|b| b.startup.is_some()))
 		.map(|v| v.id)
@@ -1889,40 +2294,27 @@ pub fn sync(app: &mut Tern) {
 	for id in asked {
 		run_startup(app, id);
 	}
+}
+
+fn sync(app: &mut Tern, id: u64) {
 	let phone_on = super::phone::on(app);
 	let Tern { ui, session, stage, .. } = app;
-	let settings = &session.settings.sqlite;
-	for view in stage.sqlite_views() {
-		let Some(block) = session.pane(view.id).and_then(Pane::sqlite) else {
-			continue;
-		};
+	if let Some(view) = stage.registered_mut::<SqliteView>(id)
+		&& let Some(block) = session.pane(id).and_then(Pane::sqlite)
+	{
 		view.phone.on = phone_on;
-		sync_view(ui, view, block, settings);
+		sync_view(ui, view, block, &session.settings.sqlite);
 	}
 }
 
 /// Brings `view` up to date with `block`.
 fn sync_view(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
-	let busy = !view.jobs.is_empty() || view.opening.is_some();
-	let shown = Shown {
-		target: block.target.clone(),
-		area: block.area,
-		sheet: block.sheet,
-		width: block.sheet_width,
-		log: block.log_open,
-		phase: view.phase.clone(),
-		status: view.status.clone(),
-		busy,
-	};
-	if view.shown.as_ref() != Some(&shown) {
-		sync_chrome(ui, view, block, &shown);
-		view.shown = Some(shown);
-	}
+	sync_chrome(ui, view, block);
 	if view.is_open() {
 		match block.area {
 			Area::Structure => structure::sync(ui, view, block, settings),
@@ -1951,9 +2343,9 @@ fn sync_view(
 }
 
 /// The header, the containers and the state card.
-fn sync_chrome(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, shown: &Shown) {
-	// Location: dim folder, strong name; the full path on hover.
-	let (dir, name, title) = match block.target.path() {
+fn sync_chrome(ui: &mut Document, view: &SqliteView, block: &SqliteBlock) {
+	let busy = !view.jobs.is_empty() || view.opening.is_some();
+	let (dir, name, loc_title) = match block.target.path() {
 		Some(path) => {
 			let dir = path
 				.parent()
@@ -1962,164 +2354,72 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, shown:
 		},
 		None => (String::new(), String::from(MEMORY_TITLE), String::from(MEMORY_TITLE)),
 	};
-	ui.set_text(view.dir, &dir);
-	ui.set_text(view.name, &name);
-	ui.set_attr(view.loc, "title", title);
-	let open = shown.phase == Phase::Open;
-	let status = &shown.status;
-	ui.toggle_class(view.dirty_dot, "on", open && status.dirty);
-	ui.toggle_class(view.ro_chip, "on", open && status.read_only);
-	ui.toggle_class(view.mem_chip, "on", matches!(block.target, Target::Memory));
-	view.modes.set_value(ui, block.area.code());
-	let can = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
-		if on {
-			ui.remove_attr(node, "disabled");
-			ui.remove_attr(node, "aria-disabled");
-		} else {
-			ui.set_attr(node, "disabled", "");
-			ui.set_attr(node, "aria-disabled", "true");
-		}
-		ui.toggle_class(node, "dis", !on);
-	};
-	can(ui, view.write, open && status.dirty && !status.read_only && !shown.busy);
-	can(ui, view.revert, open && status.dirty && !shown.busy);
-	can(ui, view.undo, open && status.can_undo && !shown.busy);
-	ui.toggle_class(view.write, "busy", shown.busy && status.dirty);
-	// A data file is its read-only table: nothing to undo or write.
-	ui.toggle_class(view.bar, "data", status.data_file);
-	for (node, sheet) in view.sheet_toggles.iter().zip(Sheet::ALL) {
-		let on = block.sheet == Some(sheet);
-		ui.toggle_class(*node, "on", on);
-		ui.set_attr(*node, "aria-pressed", if on { "true" } else { "false" });
-	}
-	ui.toggle_class(view.log_toggle, "on", block.log_open);
-	ui.set_attr(view.log_toggle, "aria-pressed", if block.log_open { "true" } else { "false" });
-	// Containers.
-	let area_roots = [
-		(Area::Structure, view.structure.root),
-		(Area::Browse, view.browse.root),
-		(Area::Execute, view.execute.root),
-		(Area::Pragmas, view.pragmas.root),
-	];
-	for (area, root) in area_roots {
-		ui.toggle_class(root, "on", area == block.area);
-	}
-	let sheet_roots = [
-		(Sheet::Cell, view.cell.root),
-		(Sheet::Plot, view.plot.root),
-		(Sheet::Schema, view.schema_tree.root),
-	];
-	for (sheet, root) in sheet_roots {
-		ui.toggle_class(root, "on", block.sheet == Some(sheet));
-	}
-	if let Some(sheet) = block.sheet {
-		view.sheet_modes.set_value(ui, sheet.code());
-	}
-	ui.toggle_class(view.root, "sheeted", block.sheet.is_some());
-	ui.style(view.root)
-		.var("--sq-sheet-w", Length::Px(f32::from(block.sheet_width)));
-	ui.toggle_class(view.root, "logged", block.log_open);
-	ui.toggle_class(view.root, "ro", open && status.read_only);
-	ui.set_attr(
-		view.root,
-		"aria-label",
-		tr!("sqlite.database.sqlite_database_name", name = stencil_i18n::Arg::display(&(name))),
-	);
-	sync_state(ui, view, block, &shown.phase);
-}
-
-/// The card over the body while the database isn't open: opening
-/// (skeleton), closed (Open), failed (SQLite's message, Try again).
-fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: &Phase) {
-	let card = view.state_card;
-	ui.clear_children(card);
-	ui.toggle_class(view.root, "noted", *phase != Phase::Open);
-	let id = view.id;
-	let name = block.name().to_owned();
-	match phase {
-		Phase::Open => {},
-		Phase::Opening => {
-			let verb = if block.start == Start::Create {
+	let open = view.phase == Phase::Open;
+	let status = &view.status;
+	let hide_another = !hosts::on_this_machine(hosts::host_of(view.id));
+	let state_card = match &view.phase {
+		Phase::Open => StateCardKind::None,
+		Phase::Opening => StateCardKind::Opening {
+			verb: if block.start == Start::Create {
 				"Creating"
 			} else {
 				"Opening"
-			};
-			ui!(ui, card =>
-				<div class="sq-card loading" role="status">
-					<span class="sq-ring"><i:database/></span>
-					<div class="sq-card-t">{format!("{verb} {name}…")}</div>
-					<div class="sq-skel"><i/><i/><i/></div>
-				</div>
-			);
+			},
+			name: block.name().to_owned(),
 		},
-		Phase::Closed => {
-			let path = block
+		Phase::Closed => StateCardKind::Closed {
+			name: block.name().to_owned(),
+			path: block
 				.target
 				.path()
-				.map_or_default(|p| p.to_string_lossy().into_owned());
-			ui!(ui, card =>
-				<div class="sq-card">
-					<span class="sq-ring"><i:database/></span>
-					<div class="sq-card-t">{name}</div>
-					<div class="sq-card-s">{path}</div>
-					<button class="btn accent" on:click={move |app: &mut Tern, _| reopen(app, id)}>
-						<i:open/>{tr!("sqlite.database.open_database")}
-					</button>
-				</div>
-			);
+				.map_or_default(|p| p.to_string_lossy().into_owned()),
 		},
-		Phase::Failed(message) => {
-			let message = message.clone();
-			let r = ui!(ui, card =>
-				<div class="sq-card error" role="alert">
-					<span class="sq-ring bad"><i:warn/></span>
-					<div class="sq-card-t">{tr!("sqlite.database.couldn_t_open_name", name = stencil_i18n::Arg::display(&(name)))}</div>
-					<pre class="sq-card-err">{message}</pre>
-					<div class="sq-card-acts">
-						<button class="btn" on:click={move |app: &mut Tern, _| reopen(app, id)}>
-							<i:repeat/>{tr!("sqlite.database.try_again")}
-						</button>
-						<button ref=another class="btn quiet" on:click={move |app: &mut Tern, _| open_dialog(app, false)}>
-							{tr!("sqlite.database.open_another")}
-						</button>
-					</div>
-				</div>
-			);
-			// Its dialog picks this machine's files.
-			if !hosts::on_this_machine(hosts::host_of(id)) {
-				ui.set_attr(r.another, "hidden", "");
-			}
+		Phase::Failed(message) => StateCardKind::Failed {
+			name: block.name().to_owned(),
+			message: message.clone(),
+			hide_another,
 		},
 		Phase::Unhosted(title, detail) => {
-			let (title, detail) = (title.clone(), detail.clone());
-			ui!(ui, card =>
-				<div class="sq-card" role="status">
-					<span class="sq-ring"><i:database/></span>
-					<div class="sq-card-t">{title}</div>
-					<div class="sq-card-s">{detail}</div>
-				</div>
-			);
+			StateCardKind::Unhosted { title: title.clone(), detail: detail.clone() }
 		},
-	}
-}
-
-/// Fits the header of the SQLite block whose root is `root` to its width
-/// (`narrow` drops labels) as its pane resizes or the font size changes
-/// (its size observer, [`Ui::observe_size`]).
-fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
-	let zoom = super::zoom::factor(app);
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_views().find(|v| v.root == root) else {
-		return;
 	};
-	let width = size.w / zoom;
-	if width <= 0.0 || (width - view.width).abs() < 1.0 {
-		return;
-	}
-	view.width = width;
-	ui.toggle_class(view.bar, "narrow", width < NARROW);
-	ui.toggle_class(view.bar, "tight", width < TIGHT);
-	ui.toggle_class(view.root, "narrow", width < NARROW);
+	#[expect(clippy::cast_precision_loss, reason = "a permille")]
+	let read_share = view.read.permille as f64 / 1000.0;
+	let props = SqlitePaneProps {
+		dir,
+		name: name.clone(),
+		loc_title,
+		root_aria: tr!(
+			"sqlite.database.sqlite_database_name",
+			name = stencil_i18n::Arg::display(&name)
+		),
+		dirty_dot_on: open && status.dirty,
+		ro_on: open && status.read_only,
+		mem_on: matches!(block.target, Target::Memory),
+		data_file: status.data_file,
+		offered_areas: areas(view),
+		area: block.area,
+		read_on: view.read.shown.is_some(),
+		read_share,
+		read_pct: view.read.permille / 10,
+		can_undo: open && status.can_undo && !busy,
+		can_revert: open && status.dirty && !busy,
+		can_write: open && status.dirty && !status.read_only && !busy,
+		write_busy: busy && status.dirty,
+		sheet: block.sheet,
+		sheet_width: block.sheet_width,
+		log_open: block.log_open,
+		// A SQLite database named .json stays a database: trust the host's open
+		// result.
+		show_view_switch: status.data_file
+			&& block
+				.target
+				.path()
+				.and_then(stencil_filetype::FileType::from_path)
+				.is_some_and(|ty| ty.is_text() && stencil_db::format::for_type(ty).is_some()),
+		state_card,
+	};
+	ui.patch_component::<SqlitePane>(view.root, props);
 }
 
 /// The focused pane, when it is a SQLite block.
@@ -2130,36 +2430,23 @@ pub fn focused(app: &Tern) -> Option<u64> {
 		.map(|p| p.id)
 }
 
-/// A press anywhere in block `id`: the secondary button off the areas' own
-/// menus opens the pane menu.
-fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
-	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
-	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
-		ev.prevent();
-		ev.stop();
-		menus::pane_menu(app, id, stencil_termview::GridMenu {
-			x: ev.x,
-			y: ev.y,
-			..Default::default()
-		});
-	}
-}
-
 /// Shows `area` in block `id`; the project keeps it as its current main
 /// tab (DB4S `current_tab`).
 pub fn show_area(app: &mut Tern, id: u64, area: Area) {
 	if app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| !areas(v).contains(&area))
 	{
 		return;
 	}
 	// Focus in the area that hides (its grid, list or editor) moves into the
 	// shown one rather than falling to nothing.
-	let areas = app.stage.sqlite(id).map(|v| v.areas);
-	let was_in = areas.is_some_and(|a| within(&app.ui, a));
+	let areas = app
+		.stage
+		.registered::<SqliteView>(id)
+		.map(|v| v.pane(&app.ui).areas);
+	let was_in = areas.is_some_and(|a| app.ui.focused_within(a).is_some());
 	app.session.set_sqlite_area(id, area);
 	app.session
 		.update_sqlite_project(id, |p| set_main_tab(p, area));
@@ -2171,7 +2458,11 @@ pub fn show_area(app: &mut Tern, id: u64, area: Area) {
 		Area::Browse => browse::focus_grid(app, id),
 		Area::Execute => execute::focus_editor(app, id),
 		Area::Structure => {
-			if let Some(list) = app.stage.sqlite(id).map(|v| v.structure.list()) {
+			if let Some(list) = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.map(|v| v.structure.list())
+			{
 				stencil_kit::focus::focus(&mut app.ui, list);
 			}
 		},
@@ -2195,40 +2486,6 @@ pub fn set_main_tab(project: &mut Project, area: Area) {
 	project.current_main_tab = at;
 }
 
-/// The controls under `root` focus can sit on (buttons, fields, anything
-/// with a `tabindex`), in tree order.
-fn controls(ui: &Ui<Tern>, root: NodeId) -> Vec<NodeId> {
-	let mut out = Vec::new();
-	let mut stack: Vec<NodeId> = ui.children(root).iter().rev().copied().collect();
-	while let Some(n) = stack.pop() {
-		if ui.matches(n, "button,input,textarea,[tabindex]") {
-			out.push(n);
-		}
-		stack.extend(ui.children(n).iter().rev().copied());
-	}
-	out
-}
-
-/// Where focus sits among the controls of `strip` (a tab strip or list
-/// about to rebuild), if inside it.
-fn tabs_focused(ui: &Ui<Tern>, strip: NodeId) -> Option<usize> {
-	let f = ui.focused()?;
-	controls(ui, strip).iter().position(|&n| n == f)
-}
-
-/// `strip`'s items were rebuilt: its chosen tab or radio is its Tab stop
-/// (arrows move between them), and the control at the place focus had
-/// (`had_focus`, from [`tabs_focused`]) takes it back.
-fn tabs_rebuilt(ui: &mut Ui<Tern>, strip: NodeId, had_focus: Option<usize>) {
-	stencil_kit::focus::rove(ui, strip);
-	if let Some(at) = had_focus {
-		let items = controls(ui, strip);
-		if let Some(&n) = items.get(at).or_else(|| items.last()) {
-			stencil_kit::focus::focus(ui, n);
-		}
-	}
-}
-
 /// Shows `sheet` (or none) in block `id`.
 pub fn set_sheet(app: &mut Tern, id: u64, sheet: Option<Sheet>) {
 	app.session.set_sqlite_sheet(id, sheet);
@@ -2247,13 +2504,16 @@ pub fn toggle_sheet(app: &mut Tern, id: u64, sheet: Sheet) {
 		close_sheet(app, id);
 		return;
 	}
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return set_sheet(app, id, Some(sheet));
 	};
-	let (panel, drawer) = (view.sheet, view.drawer);
-	if !within(&app.ui, panel) && !within(&app.ui, drawer) {
+	let pane = view.pane(&app.ui);
+	if app.ui.focused_within(pane.sheet).is_none() && app.ui.focused_within(pane.drawer).is_none() {
 		let back = app.ui.focused();
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.panel_return = back;
 		}
 	}
@@ -2262,10 +2522,13 @@ pub fn toggle_sheet(app: &mut Tern, id: u64, sheet: Sheet) {
 		cell::focus_editor(app, id);
 	}
 	// Edit Cell with no cell loaded hides its editor: its first control.
-	if let Some(view) = app.stage.sqlite(id) {
-		let (panel, body) = (view.sheet, view.sheet_body);
+	if let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) {
+		let pane = view.pane(&app.ui);
+		let (panel, body) = (pane.sheet, pane.sheet_body);
 		let ui = &mut app.ui;
-		let shown = within(ui, panel) && ui.focused().is_some_and(|f| ui.rect(f).w > 0.0);
+		let shown = ui
+			.focused_within(panel)
+			.is_some_and(|f| ui.rect(f).raw().w > 0.0);
 		if !shown {
 			focus_first(ui, body);
 		}
@@ -2276,8 +2539,8 @@ pub fn toggle_sheet(app: &mut Tern, id: u64, sheet: Sheet) {
 fn close_sheet(app: &mut Tern, id: u64) {
 	let inside = app
 		.stage
-		.sqlite(id)
-		.is_some_and(|v| within(&app.ui, v.sheet));
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| v.in_sheet(&app.ui));
 	set_sheet(app, id, None);
 	if inside {
 		focus_back(app, id);
@@ -2292,14 +2555,18 @@ pub fn toggle_log(app: &mut Tern, id: u64) {
 		.pane(id)
 		.and_then(Pane::sqlite)
 		.is_some_and(|b| b.log_open);
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
-	let (panel, drawer, body) = (view.sheet, view.drawer, view.drawer_body);
-	let inside = within(&app.ui, drawer);
-	if !open && !inside && !within(&app.ui, panel) {
+	let pane = view.pane(&app.ui);
+	let body = pane.drawer_body;
+	let inside = app.ui.focused_within(pane.drawer).is_some();
+	if !open && !inside && app.ui.focused_within(pane.sheet).is_none() {
 		let back = app.ui.focused();
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.panel_return = back;
 		}
 	}
@@ -2312,45 +2579,27 @@ pub fn toggle_log(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Esc in block `id`'s sheet (`log` false) or log (a key their controls
-/// left alone) hides it.
-fn panel_key(app: &mut Tern, id: u64, ev: &mut Event, log: bool) {
-	let m = ev.mods;
-	let held = m.primary || m.secondary || m.alt || m.shift;
-	if ev.key != Some(Key::Escape) || ev.is_prevented() || held {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	if log {
-		toggle_log(app, id);
-	} else {
-		close_sheet(app, id);
-	}
-}
-
-/// Whether keyboard focus is inside `root`.
-fn within(ui: &Ui<Tern>, root: NodeId) -> bool {
-	ui.focused()
-		.is_some_and(|f| ui.inclusive_ancestors(f).any(|n| n == root))
-}
-
-/// Focuses the first control in `root`, if any.
-fn focus_first(ui: &mut Ui<Tern>, root: NodeId) {
-	ui.update(0.0);
-	if let Some(&first) = stencil_kit::focus::focusables(ui, root).first() {
-		stencil_kit::focus::focus(ui, first);
-	}
+/// Focuses the first control in `root`, if any, after the frame lays out.
+fn focus_first(ui: &mut Document, root: NodeId) {
+	ui.after_layout(root, move |doc| {
+		if let Some(&first) = doc.tab_stops(root).first() {
+			stencil_kit::focus::focus(doc, first);
+		}
+	});
 }
 
 /// Focus goes back to where it was before block `id`'s sheet or log
 /// took it, else to the block.
 fn focus_back(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let back = view.panel_return.take();
-	let (sheet, drawer, root) = (view.sheet, view.drawer, view.root);
+	let pane = view.pane(&app.ui);
+	let (sheet, drawer, root) = (pane.sheet, pane.drawer, view.root);
 	let ui = &mut app.ui;
 	match back {
 		Some(n)
@@ -2363,37 +2612,38 @@ fn focus_back(app: &mut Tern, id: u64) {
 }
 
 /// Starts dragging block `id`'s sheet edge.
-fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	ev.stop();
-	ev.prevent();
+fn grip_down(app: &mut Tern, id: u64, node: NodeId, x: f32) {
 	let width = app
 		.session
 		.pane(id)
 		.and_then(Pane::sqlite)
 		.map_or_default(|b| b.sheet_width);
-	app.ui.add_class(ev.current, "dragging");
-	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.grip = Some(Vec2::new(ev.x, f32::from(width)));
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
+		view.grip = Some(Vec2::new(x, f32::from(width)));
 	}
+	app.ui.set_pointer_capture(node);
 }
 
 /// Follows the pointer with block `id`'s sheet edge (dragging left widens
 /// the sheet), within the block.
-fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
+fn grip_move(app: &mut Tern, id: u64, x: f32) {
 	// The width, like the 240px the areas keep, is px at the default font
 	// size (the sheet follows the font size): window px over the zoom.
 	let zoom = super::zoom::factor(app);
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(grip) = view.grip else {
 		return;
 	};
 	let room = (app.ui.box_size(view.root).w / zoom - 240.0).max(f32::from(MIN_SHEET_WIDTH));
-	let raw = (grip.y + (grip.x - ev.x) / zoom)
+	let raw = (grip.y + (grip.x - x) / zoom)
 		.clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
 	#[expect(
 		clippy::cast_possible_truncation,
@@ -2409,9 +2659,13 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 }
 
 /// Ends block `id`'s sheet drag; the width stays with the block.
-fn grip_up(app: &mut Tern, id: u64, ev: &Event) {
-	app.ui.remove_class(ev.current, "dragging");
-	if let Some(view) = app.stage.sqlite_mut(id) {
+fn grip_up(app: &mut Tern, id: u64, node: NodeId) {
+	app.ui.remove_class(node, "dragging");
+	app.ui.release_pointer_capture();
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.grip = None;
 	}
 	app.render();
@@ -2419,7 +2673,10 @@ fn grip_up(app: &mut Tern, id: u64, ev: &Event) {
 
 /// Write Changes on block `id` (⌘S): commits every edit.
 pub fn write(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	if !view.writable() || !view.status.dirty {
@@ -2436,7 +2693,11 @@ pub fn write(app: &mut Tern, id: u64) {
 /// the copy. Refused while changes wait for Write Changes, as DB4S
 /// disables it then.
 pub fn ask_save_as(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id).filter(|v| v.is_open()) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
+	else {
 		return;
 	};
 	if view.status.dirty {
@@ -2477,7 +2738,7 @@ pub fn save_as(app: &mut Tern, id: u64, path: &Path) {
 	let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
 	let Some(view) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.is_open() && !v.status.dirty)
 	else {
 		return;
@@ -2501,7 +2762,10 @@ pub fn save_as(app: &mut Tern, id: u64, path: &Path) {
 /// `setCurrentFile`, `addToRecentFilesMenu`).
 pub fn saved_as(app: &mut Tern, id: u64, path: PathBuf) {
 	tracing::info!(id, path = %path.display(), "database saved as");
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.log_path = Some(path.display().to_string());
 	}
 	app.session
@@ -2517,7 +2781,7 @@ pub fn saved_as(app: &mut Tern, id: u64, path: PathBuf) {
 pub fn ask_revert(app: &mut Tern, id: u64) {
 	let Some(view) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.is_open() && v.status.dirty)
 	else {
 		return;
@@ -2553,7 +2817,11 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 
 /// Reverts block `id`'s changes without asking.
 pub fn revert(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.is_open()) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
+	{
 		view.submit(REVERTED, true, Op::Revert);
 	}
 	app.render();
@@ -2563,7 +2831,7 @@ pub fn revert(app: &mut Tern, id: u64) {
 pub fn undo(app: &mut Tern, id: u64) {
 	if let Some(view) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.is_open() && v.status.can_undo)
 	{
 		view.submit(UNDID, true, Op::Undo);
@@ -2580,7 +2848,11 @@ pub fn toggle_read_only(app: &mut Tern, id: u64) {
 	let Target::File { path, read_only } = block.target else {
 		return;
 	};
-	if app.stage.sqlite(id).is_some_and(|v| v.status.dirty) {
+	if app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| v.status.dirty)
+	{
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
@@ -2621,7 +2893,11 @@ pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
 
 /// [`guard_close`] for quitting: true while it asks (the answer quits).
 pub fn guard_quit(app: &mut Tern) -> bool {
-	let blocks: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
+	let blocks: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::sqlite::SqliteView>()
+		.map(|v| v.id)
+		.collect();
 	sequence(app, &blocks, Then::Quit)
 }
 
@@ -2632,7 +2908,10 @@ fn sequence(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 	let _span = tracing::debug_span!("close_sequence", blocks = blocks.len(), continuing).entered();
 	if !continuing {
 		for &id in blocks {
-			if let Some(view) = app.stage.sqlite_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
 				view.cleared = Cleared::default();
 				view.closing = None;
 				view.settled = false;
@@ -2650,7 +2929,11 @@ fn sequence(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 /// Block `id`'s steps before its database's question; whether one asks
 /// now (its answer goes on with `then`).
 fn ask_steps(app: &mut Tern, id: u64, then: Then) -> bool {
-	let Some(done) = app.stage.sqlite(id).map(|v| v.cleared) else {
+	let Some(done) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.cleared)
+	else {
 		return false;
 	};
 	// Each guard runs its `then` at once when it has nothing to ask.
@@ -2677,7 +2960,10 @@ fn ask_steps(app: &mut Tern, id: u64, then: Then) -> bool {
 			wait_on(app, id, then);
 			return true;
 		}
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.cleared.project = true;
 		}
 	}
@@ -2687,7 +2973,10 @@ fn ask_steps(app: &mut Tern, id: u64, then: Then) -> bool {
 /// Block `id`'s close sequence waits on a question toward `then`.
 fn wait_on(app: &mut Tern, id: u64, then: Then) {
 	tracing::debug!(id, "close waits on a question");
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.closing = Some(then);
 	}
 }
@@ -2695,7 +2984,10 @@ fn wait_on(app: &mut Tern, id: u64, then: Then) {
 /// Step `stage` of block `id`'s close sequence is settled (answered, or
 /// nothing to ask); a close waiting on it goes on.
 pub fn cleared(app: &mut Tern, id: u64, stage: Stage) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	match stage {
@@ -2717,7 +3009,10 @@ fn answer_project(app: &mut Tern, id: u64, button: usize) {
 		1 => cleared(app, id, Stage::Project),
 		_ => {
 			tracing::debug!(id, "close cancelled at the project");
-			if let Some(view) = app.stage.sqlite_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
 				view.closing = None;
 			}
 		},
@@ -2741,7 +3036,11 @@ fn blocks_of(app: &Tern, target: guard::Target) -> Vec<u64> {
 		guard::Target::Window => in_tabs(&|_| true),
 	};
 	ids.into_iter()
-		.filter(|id| app.stage.sqlite(*id).is_some())
+		.filter(|id| {
+			app.stage
+				.registered::<crate::view::sqlite::SqliteView>(*id)
+				.is_some()
+		})
 		.collect()
 }
 
@@ -2750,7 +3049,9 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 	let asking: Vec<(u64, String, bool)> = blocks
 		.iter()
 		.filter_map(|&id| {
-			let view = app.stage.sqlite(id)?;
+			let view = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)?;
 			let block = app.session.pane(id)?.sqlite()?;
 			needs_asking(view, block).then(|| (id, block.name().to_owned(), view.status.dirty))
 		})
@@ -2837,7 +3138,10 @@ fn answer_close(app: &mut Tern, blocks: &[u64], writes: bool, then: Then, button
 	}
 	let mut waiting = false;
 	for &id in blocks {
-		let Some(view) = app.stage.sqlite_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		else {
 			continue;
 		};
 		if write_all && view.status.dirty && view.writable() {
@@ -2849,7 +3153,11 @@ fn answer_close(app: &mut Tern, blocks: &[u64], writes: bool, then: Then, button
 	}
 	if write_all {
 		for &id in blocks {
-			if app.stage.sqlite(id).is_some_and(|v| v.then.is_some()) {
+			if app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.is_some_and(|v| v.then.is_some())
+			{
 				write(app, id);
 			}
 		}
@@ -2862,7 +3170,10 @@ fn answer_close(app: &mut Tern, blocks: &[u64], writes: bool, then: Then, button
 /// Goes on with a close once every block it waited for settled; the
 /// guard it runs again keeps the steps settled so far.
 fn continue_close(app: &mut Tern, then: Then) {
-	let waiting = app.stage.sqlite_views_ref().any(|v| v.then == Some(then));
+	let waiting = app
+		.stage
+		.registered_views::<crate::view::sqlite::SqliteView>()
+		.any(|v| v.then == Some(then));
 	if waiting {
 		return;
 	}
@@ -3139,55 +3450,61 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 /// DB4S's Open Recent: missing files left out, read-only ones marked, the first
 /// nine with their keys; Shift held while choosing one inverts its read-only
 /// mode), then Clear.
-pub fn recent_items(app: &Tern) -> Vec<MenuItem<Tern>> {
-	let mut items: Vec<MenuItem<Tern>> = app
-		.session
-		.settings
-		.sqlite
-		.recent_existing()
-		.enumerate()
-		.map(|(n, r)| {
-			let path = PathBuf::from(&r.path);
-			let read_only = r.read_only;
-			let label = path
-				.file_name()
-				.map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned());
-			let keys = u8::try_from(n).ok().filter(|_| n < 9).map_or_default(|n| {
-				super::keymap::shown_caps(&super::keymap::Action::Sqlite(SqliteChord::Tools(
-					ToolsKey::Recent(n),
-				)))
-			});
-			let dir = short_dir(&path);
-			let note = if read_only {
-				format!("{dir} · read-only")
-			} else {
-				dir
-			};
-			// The note, then the chord as the menus' keycaps.
-			let sub = stencil_ui::Fragment::new(move |ui: &mut Ui<Tern>, slot: NodeId| {
-				if !note.is_empty() {
-					ui.append_text(slot, &note);
-				}
-				super::menus::chord(&keys).mount(ui, slot);
-			});
-			MenuItem::new(label)
-				.lead(Icon::Database)
-				.sub(sub)
-				.on_click(move |app: &mut Tern| {
-					let flip = app.sqlite.shift;
-					open_recent_path(app, &path, read_only != flip);
-				})
-		})
-		.collect();
+pub fn recent_items(app: &Tern) -> Vec<MenuItem> {
+	let mut items: Vec<MenuItem> =
+		app.session
+			.settings
+			.sqlite
+			.recent_existing()
+			.enumerate()
+			.map(|(n, r)| {
+				let path = PathBuf::from(&r.path);
+				let read_only = r.read_only;
+				let label = path
+					.file_name()
+					.map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned());
+				let keys = u8::try_from(n).ok().filter(|_| n < 9).map_or_default(|n| {
+					super::keymap::shown_caps(&super::keymap::Action::Sqlite(SqliteChord::Tools(
+						ToolsKey::Recent(n),
+					)))
+				});
+				let dir = short_dir(&path);
+				let note = if read_only {
+					format!("{dir} · read-only")
+				} else {
+					dir
+				};
+				// The note, then the chord as the menus' keycaps.
+				let sub = MenuChild::new(move |doc: &mut Document, slot: NodeId| {
+					if !note.is_empty() {
+						doc.append_text(slot, &note);
+					}
+					super::menus::chord(&keys).mount(doc, slot);
+				});
+				MenuItem::new(label).lead(Icon::Database).sub(sub).on_click(
+					move |doc: &mut Document| {
+						let path = path.clone();
+						super::defer(doc, move |app| {
+							let flip = app.sqlite.shift;
+							open_recent_path(app, &path, read_only != flip);
+						});
+					},
+				)
+			})
+			.collect();
 	if items.is_empty() {
 		items.push(MenuItem::new(tr!("sqlite.database.no_recent_databases")).disabled(true));
 	} else {
 		items.push(MenuItem::separator());
-		items.push(MenuItem::new(tr!("sqlite.database.clear_list")).on_click(|app: &mut Tern| {
-			app.session.settings.sqlite.recent.clear();
-			recent_changed(app);
-			app.render();
-		}));
+		items.push(MenuItem::new(tr!("sqlite.database.clear_list")).on_click(
+			|doc: &mut Document| {
+				super::defer(doc, |app| {
+					app.session.settings.sqlite.recent.clear();
+					recent_changed(app);
+					app.render();
+				});
+			},
+		));
 	}
 	items
 }
@@ -3234,7 +3551,7 @@ fn short_dir(path: &Path) -> String {
 pub fn open_recent(app: &mut Tern) {
 	app.session.settings.sqlite.forget_missing();
 	let items = recent_items(app);
-	let stage = app.ui.rect(app.stage.root());
+	let stage = app.ui.rect(app.stage.root()).raw();
 	let z = super::zoom::factor(app);
 	menus::open_at(app, stage.center().x - 140.0 * z, stage.y + 60.0 * z, items);
 }
@@ -3297,7 +3614,11 @@ pub fn open_with(
 		app.session.set_sqlite_startup(id, startup);
 		// A block already open (reused) runs it at once; a new one once
 		// its database opened.
-		if app.stage.sqlite(id).is_some_and(SqliteView::is_open) {
+		if app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.is_some_and(SqliteView::is_open)
+		{
 			run_startup(app, id);
 		}
 	}
@@ -3352,7 +3673,10 @@ fn open_project(app: &mut Tern, path: &Path, read_only: bool, how: Where) -> Opt
 	let target = Target::File { path: head.db, read_only: head.read_only || read_only };
 	let id = app.session.new_sqlite(target.clone(), Start::Open, how);
 	let project = (path.to_path_buf(), xml);
-	match app.stage.sqlite_mut(id) {
+	match app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		// The database shows in a block already: it reopens with the
 		// project applied, unless it has changes to settle first.
 		Some(view) if view.status.dirty => {
@@ -3475,7 +3799,7 @@ fn ready(app: &Tern, chord: SqliteChord) -> bool {
 	let Some(id) = focused(app) else {
 		return false;
 	};
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let block = app.session.pane(id).and_then(Pane::sqlite);
@@ -3615,7 +3939,7 @@ pub fn find(app: &mut Tern) -> bool {
 	};
 	if app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| execute::log_focused(app, v))
 	{
 		return execute::find_log(app, id);
@@ -3630,8 +3954,8 @@ pub fn find(app: &mut Tern) -> bool {
 
 /// The pane menu's SQLite rows for block `id`: write, revert, undo, the
 /// areas, the sheets and the database menu.
-pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let Some(view) = app.stage.sqlite(id) else {
+pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
 	let block = app.session.pane(id).and_then(Pane::sqlite);
@@ -3649,7 +3973,9 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 				.sub(super::menus::chord(&super::keymap::shown_caps(&super::keymap::Action::Sqlite(
 					SqliteChord::Area(a),
 				))))
-				.on_click(move |app: &mut Tern| show_area(app, id, a)),
+				.on_click(move |doc: &mut Document| {
+					super::defer(doc, move |app| show_area(app, id, a));
+				}),
 		);
 	}
 	items.push(MenuItem::separator());
@@ -3659,19 +3985,19 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 }
 
 /// A menu item running `chord` in block `id`'s focus.
-fn chord_item(chord: SqliteChord, icon: Icon, disabled: bool) -> MenuItem<Tern> {
+fn chord_item(chord: SqliteChord, icon: Icon, disabled: bool) -> MenuItem {
 	let caps = super::keymap::shown_caps(&super::keymap::Action::Sqlite(chord));
 	MenuItem::new(chord.label())
 		.lead(icon)
 		.sub(super::menus::chord(&caps))
 		.disabled(disabled)
-		.on_click(move |app: &mut Tern| run_chord(app, chord))
+		.on_click(move |doc: &mut Document| super::defer(doc, move |app| run_chord(app, chord)))
 }
 
 /// The ⋯ Database menu's rows for block `id`: open, attach, import,
 /// export, tools, project, close.
-fn database_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let view = app.stage.sqlite(id);
+fn database_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let view = app.stage.registered::<crate::view::sqlite::SqliteView>(id);
 	let open = view.is_some_and(SqliteView::is_open);
 	let file = app
 		.session
@@ -3681,9 +4007,9 @@ fn database_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let mut items = vec![
 		MenuItem::new(tr!("sqlite.database.open_database_2"))
 			.lead(Icon::Open)
-			.on_click(|app: &mut Tern| open_dialog(app, false)),
+			.on_click(|doc: &mut Document| super::defer(doc, |app| open_dialog(app, false))),
 		MenuItem::new(tr!("sqlite.database.open_database_read_only"))
-			.on_click(|app: &mut Tern| open_dialog(app, true)),
+			.on_click(|doc: &mut Document| super::defer(doc, |app| open_dialog(app, true))),
 		MenuItem::submenu(tr!("sqlite.database.open_recent"), recent_items(app)),
 		// DB4S disables it while changes wait for Write Changes.
 		chord_item(
@@ -3700,7 +4026,9 @@ fn database_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 				"Reopen read-only"
 			})
 			.disabled(!open)
-			.on_click(move |app: &mut Tern| toggle_read_only(app, id)),
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| toggle_read_only(app, id));
+			}),
 		);
 	}
 	items.push(MenuItem::separator());
@@ -3709,24 +4037,19 @@ fn database_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items.push(
 		MenuItem::new(tr!("sqlite.database.close_database"))
 			.lead(Icon::X)
-			.on_click(move |app: &mut Tern| {
-				guard::close(app, guard::Target::Pane(id));
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					guard::close(app, guard::Target::Pane(id));
+				});
 			}),
 	);
 	items
 }
 
-/// The ⋯ button's Database menu under it.
-fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
-	app.session.focus(id);
-	let items = database_items(app, id);
-	menus::toggle_below(app, ev.current, items);
-}
-
 /// Reads one database's loaded schema and the active browse and SQL tabs.
 pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
 	use serde_json::json;
-	let Some(v) = app.stage.sqlite(id) else {
+	let Some(v) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return json!({ "phase": "opening" });
 	};
 	let Some(block) = app.session.pane(id).and_then(Pane::sqlite) else {
@@ -3789,7 +4112,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 	let schema: Vec<_> = objects.take(caps.rows).collect();
 	value["schema_more"] = json!(total.saturating_sub(schema.len()));
 	value["schema"] = json!(schema);
-	if let Some(tab) = v.browse.tabs.get(v.browse.current) {
+	if let Some(tab) = v.browse.tab() {
 		let mut browse = read_query(&tab.model, caps);
 		browse["table"] = json!(tab.table.to_string());
 		let sql = tab.query.select_sql(true);
@@ -3798,8 +4121,9 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 		browse["sql_chars_clipped"] = json!(prefix.len() < sql.len());
 		browse["selection"] = json!(
 			tab.grid
-				.selection()
-				.ranges()
+				.get(&app.ui)
+				.map(|g| g.selection().ranges())
+				.unwrap_or_default()
 				.iter()
 				.map(|r| {
 					json!({ "rows": [r.rows.start, r.rows.end], "cols": [r.cols.start, r.cols.end] })
@@ -3886,7 +4210,7 @@ fn read_query(model: &browse::model::QueryModel, caps: &super::read::Caps) -> se
 pub fn state(app: &Tern) -> serde_json::Value {
 	let blocks: Vec<serde_json::Value> = app
 		.stage
-		.sqlite_views_ref()
+		.registered_views::<crate::view::sqlite::SqliteView>()
 		.filter_map(|v| {
 			let block = app.session.pane(v.id)?.sqlite()?;
 			let phase = match &v.phase {
@@ -3919,10 +4243,10 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"collations": v.status.collations,
 				"startup": block.startup.is_some(),
 				"structure": structure::state(v),
-				"browse": browse::state(v, block),
-				"execute": execute::state(v),
+				"browse": browse::state(&app.ui, v, block),
+				"execute": execute::state(v, &app.ui),
 				"pragmas": pragmas::state(v),
-				"cell": cell::state(v),
+				"cell": cell::state(&app.ui, v),
 				"plot": plot::state(v),
 				"dialogs": dialogs::state(v),
 			}))
@@ -3944,7 +4268,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 /// for it).
 pub fn settled(app: &Tern) -> bool {
 	app.stage
-		.sqlite_views_ref()
+		.registered_views::<crate::view::sqlite::SqliteView>()
 		.all(|v| !v.busy() && !v.cell.picture_pending(&app.ui))
 }
 
@@ -3984,56 +4308,6 @@ pub fn code_of(id: u64) -> Option<(u64, u32)> {
 	Some((crate::view::editor_block(id & ((1 << CODE_BLOCK_BITS) - 1))?, slot))
 }
 
-/// The code view editor id `id` names, with its document
-/// (`CodeHost::code` for SQLite editors).
-pub fn code(app: &mut Tern, id: u64) -> Option<stencil_code::CodeMut<'_, Tern>> {
-	let (block, slot) = code_of(id)?;
-	if slot == cell::SLOT {
-		return cell::code(app, block);
-	}
-	execute::code(app, block, slot)
-}
-
-/// An edit in SQLite editor `id` (`CodeHost::edited`).
-pub fn edited(app: &mut Tern, id: u64, tx: &stencil_textbuf::Transaction) {
-	if let Some((block, slot)) = code_of(id) {
-		if slot == cell::SLOT {
-			return cell::edited(app, block, tx);
-		}
-		execute::edited(app, block, slot, tx);
-	}
-}
-
-/// The carets moved in SQLite editor `id`.
-pub fn selection_changed(app: &mut Tern, id: u64) {
-	if let Some((block, slot)) = code_of(id) {
-		if slot == cell::SLOT {
-			return cell::selection_changed(app, block);
-		}
-		execute::selection_changed(app, block, slot);
-	}
-}
-
-/// SQLite editor `id` refused an edit (read-only).
-pub fn refused(app: &mut Tern, id: u64) {
-	if let Some((block, slot)) = code_of(id) {
-		if slot == cell::SLOT {
-			return cell::refused(app, block);
-		}
-		execute::refused(app, block, slot);
-	}
-}
-
-/// SQLite editor `id`'s context menu at viewport (`x`, `y`).
-pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::MenuContext) {
-	if let Some((block, slot)) = code_of(id) {
-		if slot == cell::SLOT {
-			return cell::menu(app, block, x, y, at);
-		}
-		execute::menu(app, block, slot, x, y, at);
-	}
-}
-
 /// CSS px of a SQLite text size in points (DB4S's settings; 0: the
 /// default 10pt), read at 96 dpi. Sizes at the default font size: the
 /// block follows the font size (`--tn-zoom`) beyond them.
@@ -4053,20 +4327,6 @@ pub fn code_font_px(points: u8) -> u16 {
 	px
 }
 
-/// SQLite editor `id` asked for text size `px` (pinch, the editor's own
-/// keys): its area's zoom.
-pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
-	if let Some((block, _)) = code_of(id) {
-		execute::set_font_size(app, block, px);
-	}
-}
-
-/// Whether the focused SQLite block keeps key `press` from its editor
-/// (`CodeHost::keeps`: the completion list's keys).
-pub fn keeps(app: &Tern, press: &stencil_ui::KeyPress) -> bool {
-	execute::keeps(app, press)
-}
-
 /// Whether keyboard focus is in a SQLite block's SQL editor (the editor
 /// chords apply there).
 pub fn editor_focused(app: &Tern) -> bool {
@@ -4077,20 +4337,16 @@ pub fn editor_focused(app: &Tern) -> bool {
 /// whether frames are still needed.
 pub fn tick(app: &mut Tern, window: bool) -> bool {
 	let mut frames = execute::tick(app, window);
-	let ids: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
+	let ids: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::sqlite::SqliteView>()
+		.map(|v| v.id)
+		.collect();
 	for id in ids {
 		frames |= cell::tick(app, id, window);
 		frames |= plot::tick(app, id);
 	}
 	frames
-}
-
-/// The image view SQLite editor `id` names (`EditorHost::image`: the Edit
-/// Cell sheet's).
-pub fn image(app: &mut Tern, id: u64) -> Option<stencil_editor::ImageMut<'_, Tern>> {
-	let (block, slot) = code_of(id)?;
-	(slot == cell::SLOT).then_some(())?;
-	cell::image(app, block)
 }
 
 /// An in-process engine on a memory database after `sql` ran (tests).
@@ -4118,6 +4374,42 @@ pub fn memory_db(sql: &str) -> Db {
 		}
 	}
 	db
+}
+
+#[cfg(test)]
+mod access_tests {
+	use super::{Phase, SqliteView, Status};
+	use crate::{
+		session::{
+			Session,
+			file::Where,
+			sqlite::{Start, Target},
+		},
+		settings::Settings,
+		view::Tern,
+	};
+
+	/// The grids' sources decide an edit or a drop with the access the
+	/// connection has from the moment it changes, not as of the last render.
+	#[test]
+	fn the_grids_decide_with_the_access_of_the_latest_status() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let id = app
+			.session
+			.new_sqlite(Target::Memory, Start::Open, Where::Beside);
+		app.render();
+		let view = app.stage.registered_mut::<SqliteView>(id).unwrap();
+		view.set_phase(Phase::Open);
+		view.set_status(Status::default());
+		assert!(view.browse.look.borrow().writable);
+		view.set_status(Status { read_only: true, ..Status::default() });
+		assert!(!view.browse.look.borrow().writable, "read-only before any render");
+		view.set_status(Status::default());
+		view.set_phase(Phase::Failed(String::from("gone")));
+		assert!(!view.browse.look.borrow().writable, "nothing to write once it failed");
+	}
 }
 
 #[cfg(all(test, desktop))]
@@ -4203,11 +4495,16 @@ mod host_tests {
 		let id = super::open_path(&mut app, &file, false, Where::Default).expect("the block opens");
 		app.render();
 		until(&mut app, "the project's database to open", |app| {
-			app.stage.sqlite(id).is_some_and(super::SqliteView::is_open)
+			app.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.is_some_and(super::SqliteView::is_open)
 		});
 		let block = super::block_of(&app.session, id).expect("the block");
 		assert_eq!(block.target.path(), Some(db.as_path()), "the project named the database");
-		let view = app.stage.sqlite(id).expect("the view");
+		let view = app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.expect("the view");
 		assert!(view.hosted.is_some(), "the host's engine runs it");
 		// The open took the project it applied ([`SqliteView::project`]);
 		// the block keeps its file.
@@ -4219,14 +4516,19 @@ mod host_tests {
 		// The engine builds the XML first (a tools job), then the block's
 		// document writes it; the open's read already set `project_disk`.
 		until(&mut app, "the project to save", |app| {
-			app.stage.sqlite(id).is_some_and(|v| {
-				!v.structure.tools.busy() && v.project_io.is_none() && v.project_disk.is_some()
-			})
+			app.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.is_some_and(|v| {
+					!v.structure.tools.busy() && v.project_io.is_none() && v.project_disk.is_some()
+				})
 		});
 		let written = std::fs::read_to_string(&file).expect("the project was written on the host");
 		let head = sqbpro::head(&written, &file).expect("a project");
 		assert_eq!(head.db, db);
-		let view = app.stage.sqlite(id).expect("the view");
+		let view = app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.expect("the view");
 		assert_eq!(view.project_disk.as_ref().map(|(_, xml)| xml.as_str()), Some(written.as_str()));
 		assert_eq!(
 			super::block_of(&app.session, id).and_then(|b| b.project_file.clone()),
@@ -4257,7 +4559,10 @@ mod host_tests {
 			.host(host)
 			.map(|h| h.name.clone())
 			.expect("the host");
-		let view = app.stage.sqlite(id).expect("the view mounts");
+		let view = app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.expect("the view mounts");
 		assert!(view.db.is_none(), "no engine on a host that can't run one");
 		let Phase::Unhosted(title, detail) = &view.phase else {
 			panic!("no too-old card");

@@ -63,22 +63,23 @@ use stencil_files::sort::natural_cmp;
 use stencil_i18n::tr;
 use stencil_icons::Entry;
 use stencil_kit::{
-	Completion, CompletionPointer, KeyOutcome, ListboxReveal, ListboxRow, mark_hits,
+	Completion, CompletionHover, CompletionPointer, KeyOutcome, ListboxAction, ListboxReveal,
+	ListboxRow,
 };
-use stencil_math::Size;
 use stencil_term::completion::{self, Found, Item, ItemKind, Request};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
-	Component, Event, Held, InlineStyle, Key, NodeId,
+	Document, Event, EventKind, Held, InlineStyle, Key, NodeId,
 	css::Property as P,
-	gfx::Rect,
-	placement::{Side, place},
+	placement::Side,
+	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
 	ui,
 };
 
 use super::{
 	Tern, phone,
+	reactive::{self, Change, Phase, Reaction},
 	touch::{self, Haptic},
 };
 use crate::session::Completing;
@@ -116,21 +117,40 @@ const SINK_MS: f64 = 250.0;
 pub struct Complete {
 	/// `#cmp`, the glass card; `[hidden]` while closed.
 	root:   NodeId,
-	/// The word being completed, before the filter.
-	prefix: NodeId,
-	/// The filter field.
+	/// The filter field; it keeps focus across changes of the shell's list.
 	input:  NodeId,
-	/// How many candidates match (rolls as the filter narrows or widens).
-	found:  NodeId,
-	/// ` of 48` after `found` while a filter narrows them, else empty.
-	of:     NodeId,
 	/// The mounted completion list.
-	list:   Option<Completion<Tern>>,
+	list:   Option<Completion>,
 	/// The open request (`None`: closed).
 	open:   Option<Open>,
 	/// The pane whose body the phone sheet lifts clear of the cursor's row
 	/// (`.tn-pane.cmp-lift`).
 	lifted: Option<u64>,
+}
+
+const COMPLETE: stencil_ui::Sheet =
+	stencil_ui::sheet!("complete.css", "../../styles/complete.css", tokens = "styles/sheets.tokens");
+
+impl Reaction for Complete {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Effects;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-complete", &COMPLETE));
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Complete>(&mut app.ui, app.complete.root, ());
+	let list = app.complete.list.expect("mounted completion list");
+	app.ui
+		.attach_component_sheets(list.root(), stencil_kit::COMPLETION_HOST, &[COMPLETE]);
+	// The rows are the nested listbox's: its scope needs the sheet too.
+	app.ui
+		.attach_component_sheets(list.list().root, "listbox", &[COMPLETE]);
 }
 
 /// An open popover.
@@ -166,6 +186,8 @@ struct Hit {
 /// What a key does while the popover is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
+	/// Re-rank the list for the filter.
+	Filter,
 	/// Move the selection this many rows (wrapping).
 	Move(isize),
 	/// Pick the selected candidate.
@@ -179,37 +201,82 @@ enum Act {
 	Clear,
 }
 
+#[derive(Clone, Copy)]
+struct HidePopup;
+
 /// Mounts the hidden popover into `<body>`.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div id="cmp" class="tn-cmp" role="dialog" aria-label={tr!("stage.complete.completions")} hidden
-			on:pointerdown={keep_focus}>
+	let root = ui!(retain ui, body =>
+		<div id="cmp" class="tn-cmp" role="dialog" aria-label={tr!("stage.complete.completions")} hidden>
 			<div class="tn-cmp-grab" aria-hidden="true"/>
-			<div class="tn-cmp-q">
-				<i:search/>
-				<span class="tn-cmp-title">{tr!("stage.complete.complete")}</span>
-				<span ref=prefix class="tn-cmp-pre"/>
-				<input ref=input autocomplete="off" spellcheck="false" aria-label={tr!("stage.complete.filter_completions")}
-					on:input={|app: &mut Tern, _| narrow(app)}
-					on:keydown={keydown}/>
-				<span class="tn-cmp-n"><span class="tn-cmp-dot" aria-hidden="true">"·"</span><span ref=found/><span ref=of/></span>
-				<button class="tn-cmp-done tp-press tp-btn"
-					on:click={|app: &mut Tern, _| dismiss(app)}>{tr!("stage.complete.done")}</button>
-			</div>
 		</div>
 	);
-	app.complete = Complete {
-		root:   r.root,
-		prefix: r.prefix,
-		input:  r.input,
-		found:  r.found,
-		of:     r.of,
-		list:   None,
-		open:   None,
-		lifted: None,
-	};
+	let input = header(ui, root, "", 0, "", false);
+	let list = Completion::mount_in(
+		ui,
+		root,
+		"tn-cmp-completion",
+		&tr!("stage.complete.completions"),
+		&[],
+		LIMIT,
+		CompletionPointer::Host,
+		CompletionHover::Select,
+	);
+	list.list().set_anchor(ui, None);
+	ui.on(root, EventKind::PointerDown, move |doc, ev| keep_focus(doc, ev, input));
+	ui.on(input, EventKind::KeyDown, move |doc, ev| keydown(doc, ev, list, input));
+	ui.on_action::<Act>(root, |doc, &action| {
+		super::defer(doc, move |app| run(app, action));
+		true
+	});
+	ui.on_action::<ListboxAction>(list.root(), |doc, action| {
+		if let ListboxAction::Activate(i, _) = *action {
+			super::defer(doc, move |app| accept(app, i));
+		}
+		true
+	});
+	ui.on_action::<HidePopup>(root, |doc, _| {
+		super::defer(doc, |app| {
+			if app.complete.open.is_none() {
+				hide(app);
+			}
+		});
+		true
+	});
+	app.complete = Complete { root, input, list: Some(list), ..Complete::default() };
+}
+
+/// Keep the editable field and the numeric-effect slots across refinements.
+fn header(
+	ui: &mut Document,
+	root: NodeId,
+	prefix: &str,
+	count: usize,
+	rest: &str,
+	fresh: bool,
+) -> NodeId {
+	let (mut input, mut found, mut of) = (None, None, None);
+	ui!(retain ui, root =>
+		<div class="tn-cmp-q">
+			<i:search/>
+			<span class="tn-cmp-title">{tr!("stage.complete.complete")}</span>
+			<span class="tn-cmp-pre">{prefix}</span>
+			<input ref={&mut input} autocomplete="off" spellcheck="false"
+				aria-label={tr!("stage.complete.filter_completions")} on:input={Act::Filter}/>
+			<span class="tn-cmp-n">
+				<span class="tn-cmp-dot" aria-hidden="true">"·"</span>
+				<span ref={&mut found}>{count}</span><span ref={&mut of}>{rest}</span>
+			</span>
+			<button class="tn-cmp-done tp-press tp-btn" on:click={Act::Dismiss}>{tr!("stage.complete.done")}</button>
+		</div>
+	);
+	if fresh {
+		ui.clear_glyph_effects(found.expect("match count"));
+		ui.clear_glyph_effects(of.expect("total count"));
+	}
+	input.expect("completion filter")
 }
 
 /// Whether the popover shows.
@@ -263,9 +330,11 @@ pub fn sync(app: &mut Tern) {
 /// widget asked again, so it waits no more). Input outside it dismisses it.
 fn open(app: &mut Tern, pane: u64, request: Request) {
 	let c = &app.complete;
-	let (root, prefix, input) = (c.root, c.prefix, c.input);
+	let (root, input) = (c.root, c.input);
 	let ui = &mut app.ui;
-	ui.set_text(prefix, &request.prefix);
+	c.list
+		.expect("mounted completion list")
+		.attach_anchor(ui, input);
 	ui.set_input_value(input, "");
 	ui.set_style(root, "");
 	ui.remove_attr(root, "hidden");
@@ -276,7 +345,16 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 		.then(|| app.ui.query_all("#tn-ph-keys").ok())
 		.flatten()
 		.and_then(|n| n.first().copied());
-	app.ui.light_dismiss(root, keys, dismiss);
+	app.ui.show_top_layer(
+		root,
+		stencil_ui::top_layer::LayerTier::Popover,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	app.ui
+		.set_layer_key_scope(root, stencil_ui::top_layer::KeyScope::Local);
+	app.ui
+		.on_layer_dismiss(root, |doc| crate::view::defer(doc, dismiss));
+	app.ui.set_layer_light_dismiss(root, keys);
 	app.complete.open = Some(Open {
 		pane,
 		total: request.items.len(),
@@ -285,11 +363,7 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 		finding: false,
 		hits: Vec::new(),
 	});
-	render(app);
-	// A new popover's count shows at once; the filter's changes roll.
-	let (found, of) = (app.complete.found, app.complete.of);
-	app.ui.clear_glyph_effects(found);
-	app.ui.clear_glyph_effects(of);
+	render(app, true);
 	position(app);
 	if phone::on(app) {
 		app.ui.add_class(root, "rise");
@@ -324,6 +398,7 @@ fn stagger(app: &mut Tern) {
 /// window px measured here are written divided by it.
 fn position(app: &mut Tern) {
 	if phone::on(app) {
+		app.ui.set_layer_anchor(app.complete.root, None);
 		dock(app);
 		return;
 	}
@@ -333,80 +408,89 @@ fn position(app: &mut Tern) {
 	let (pane, back) = (o.pane, o.request.prefix.chars().count());
 	let Tern { ui, stage, session, complete, .. } = app;
 	let root = complete.root;
-	let z = ui.zoom_of(root);
 	let cell = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
 		.and_then(|t| t.screen().cursor_cell());
 	let anchor = cell.and_then(|(row, col)| {
 		let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
-		stage.grid(pane)?.cell_rect(ui, row, start, 1)
+		let (node, rect) = stage.grid(ui, pane)?.cell_anchor(ui, row, start, 1)?;
+		Some(Anchor::Local { node, rect, offset: [-WORD_INSET, 0.0].into() })
 	});
-	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
-	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-	let bounds = Rect::new(0.0, 0.0, vw, vh);
-	let missing = anchor.is_none();
-	let anchor = anchor.map_or_else(
-		|| Rect::new((vw - w) / 2.0, vh * 0.2, 0.0, 0.0),
-		|mut r| {
-			r.x -= z.window(WORD_INSET);
-			r
-		},
+	let (anchor, sizing, gap) = anchor
+		.map_or((Anchor::Viewport([0.5, 0.2].into()), AnchorSizing::CenterFit, 0.0), |a| {
+			(a, AnchorSizing::Fit, GAP * ui.node(root).style().computed.zoom())
+		});
+	ui.observe_layer_anchor(root, |doc, node, p| {
+		doc.toggle_class(node, "up", p.side == Side::Above);
+		doc.style(node).set(P::MinWidth, p.bounds.w / p.zoom);
+	});
+	ui.set_layer_anchor_sizing(
+		root,
+		Some(AnchorPlacement { anchor, prefer: Side::Below, gap, margin: EDGE }),
+		sizing,
 	);
-	let p = place(
-		anchor,
-		Size::new(w, h),
-		bounds,
-		if missing { 0.0 } else { z.window(GAP) },
-		EDGE,
-		Side::Below,
-	);
-	ui.toggle_class(root, "up", p.side == Side::Above);
-	let style = InlineStyle::new()
-		.with(P::Left, z.local(p.x))
-		.with(P::MinWidth, z.local(w))
-		.with(P::MaxHeight, z.local(p.max_h));
-	let style = if p.side == Side::Above {
-		style.with(P::Bottom, z.local(vh - (p.y + h.min(p.max_h))))
-	} else {
-		style.with(P::Top, z.local(p.y))
-	};
-	ui.set_style(root, style);
 }
 
 /// Docks the phone sheet on the key row (over the home indicator without
 /// one), full width, at most [`SHEET_ROWS`] rows tall and never past the
 /// top of the pane, then lifts the pane's body (`.tn-pane.cmp-lift`) as far
 /// as the sheet would cover the cursor's row.
-fn dock(app: &mut Tern) {
-	let Some(pane) = app.complete.open.as_ref().map(|o| o.pane) else {
-		return;
-	};
-	let Tern { ui, stage, session, complete, regions, home_indicator, .. } = app;
-	let root = complete.root;
-	// The filter is as wide as what it holds, the count right after it.
-	let typed = ui.input_value(complete.input).chars().count().max(1);
-	ui.style(complete.input)
-		.text(P::Width, &format!("{typed}ch"));
+fn sheet_metrics(app: &mut Tern, pane: u64) -> (f32, f32, f32, Option<stencil_math::Rect>) {
+	let Tern { ui, stage, session, regions, home_indicator, .. } = app;
 	let vh = ui.viewport.h;
-	let panel = ui.rect(regions.panel);
+	let panel = ui.rect(regions.panel).raw();
 	let bottom = (vh - (panel.y + panel.h)).max(*home_indicator as f32);
 	let cell = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
 		.and_then(|t| t.screen().cursor_cell())
-		.and_then(|(row, col)| stage.grid(pane)?.cell_rect(ui, row, col, 1));
+		.and_then(|(row, col)| {
+			let (node, rect) = stage.grid(ui, pane)?.cell_anchor(ui, row, col, 1)?;
+			Some(ui.map_box_rect(node, rect).raw())
+		});
 	let row_h = cell.map_or(touch::ROW / 2.0, |c| c.h);
 	// The cursor's row stays in sight under the top of the pane.
 	let room = vh - bottom - panel.y - row_h - SHEET_GAP;
 	let max_h = SHEET_HEAD.max(room.min(SHEET_HEAD + SHEET_ROWS * touch::ROW));
-	ui.set_style(
+	(vh, bottom, max_h, cell)
+}
+
+fn dock(app: &mut Tern) {
+	let Some(pane) = app.complete.open.as_ref().map(|o| o.pane) else {
+		return;
+	};
+	let typed = app
+		.ui
+		.input_value(app.complete.input)
+		.chars()
+		.count()
+		.max(1);
+	app.ui
+		.style(app.complete.input)
+		.text(P::Width, &format!("{typed}ch"));
+	let (_, bottom, max_h, _) = sheet_metrics(app, pane);
+	let root = app.complete.root;
+	app.ui.set_style(
 		root,
 		InlineStyle::new()
 			.with(P::Bottom, bottom)
 			.with(P::MaxHeight, max_h),
 	);
-	let top = vh - bottom - ui.rect(root).h.min(max_h);
+	dock_lift(app);
+	app.ui
+		.after_layout(root, |doc| super::defer(doc, dock_lift));
+}
+
+/// Lifts the pane body once the phone sheet and cursor cell have laid out.
+fn dock_lift(app: &mut Tern) {
+	let Some(pane) = app.complete.open.as_ref().map(|o| o.pane) else {
+		return;
+	};
+	let (vh, bottom, max_h, cell) = sheet_metrics(app, pane);
+	let Tern { ui, stage, complete, .. } = app;
+	let root = complete.root;
+	let top = vh - bottom - ui.rect(root).raw().h.min(max_h);
 	let body = stage.pane_root(pane).and_then(|p| {
 		let body = ui
 			.children(p)
@@ -419,7 +503,7 @@ fn dock(app: &mut Tern) {
 		(Some(cell), Some((p, body))) => {
 			// Where the cursor's row is with the body unlifted: its layout
 			// offset in the pane less where it shows now.
-			let shown = ui.rect(body).y - ui.rect(p).y;
+			let shown = ui.rect(body).raw().y - ui.rect(p).raw().y;
 			let laid = ui.offset_in(body, p)[1];
 			(cell.y + cell.h + (laid - shown) + SHEET_GAP - top).max(0.0)
 		},
@@ -438,7 +522,7 @@ fn dock(app: &mut Tern) {
 
 /// Puts pane `pane`'s body back where it was before the phone sheet lifted
 /// it.
-fn unlift(ui: &mut stencil_ui::Ui<Tern>, stage: &super::stage::Stage, pane: u64) {
+fn unlift(ui: &mut Document, stage: &super::stage::Stage, pane: u64) {
 	if let Some(p) = stage.pane_root(pane) {
 		ui.remove_class(p, "cmp-lift");
 		ui.style(p).clear_var("--cmp-lift");
@@ -452,15 +536,14 @@ fn close(app: &mut Tern) {
 		return;
 	}
 	let root = app.complete.root;
+	app.ui.hide_top_layer(root);
 	if let Some(pane) = app.complete.lifted.take() {
 		unlift(&mut app.ui, &app.stage, pane);
 	}
 	if phone::on(app) {
 		app.ui.add_class(root, "out");
-		app.ui.after(SINK_MS, |app: &mut Tern| {
-			if app.complete.open.is_none() {
-				hide(app);
-			}
+		app.ui.debounce(root, SINK_MS, move |doc| {
+			doc.emit(root, HidePopup);
 		});
 	} else {
 		hide(app);
@@ -469,11 +552,11 @@ fn close(app: &mut Tern) {
 	super::stage::focus_grid(app);
 }
 
-/// Unmounts the rows and hides the closed popover.
+/// Releases this request's rows; the next request reuses the controller.
 fn hide(app: &mut Tern) {
-	if let Some(list) = app.complete.list.take() {
-		list.remove(&mut app.ui);
-	}
+	let list = app.complete.list.expect("mounted completion list").list();
+	list.set_anchor(&mut app.ui, None);
+	list.set_rows(&mut app.ui, Vec::new(), "");
 	let (root, input) = (app.complete.root, app.complete.input);
 	app.ui.remove_class(root, "out");
 	app.ui.set_attr(root, "hidden", true);
@@ -527,7 +610,7 @@ fn accept(app: &mut Tern, i: usize) {
 /// phone sheet docks again for their height).
 fn narrow(app: &mut Tern) {
 	refine(app);
-	render(app);
+	render(app, false);
 	if phone::on(app) {
 		let root = app.complete.root;
 		app.ui.remove_class(root, "rise");
@@ -577,17 +660,17 @@ fn fill(app: &mut Tern, pane: u64, found: Found) {
 	narrow(app);
 }
 
-/// Rebuilds the rows for the filter; the selection goes to the first.
-fn render(app: &mut Tern) {
+/// Patch the filter's options by candidate identity; select the first.
+fn render(app: &mut Tern, fresh: bool) {
 	let _span = tracing::trace_span!("completion_render").entered();
-	let filter = app.ui.input_value(app.complete.input).to_owned();
+	let filter = app.ui.input_value(app.complete.input);
 	let on_phone = phone::on(app);
 	let c = &mut app.complete;
 	let Some(o) = &mut c.open else {
 		return;
 	};
 	let cut = shared(&o.request);
-	let mut hits = rank(&o.request, cut, &filter);
+	let mut hits = rank(&o.request, cut, filter);
 	if on_phone {
 		// The phone tints the typed prefix too, not only the filter's hits.
 		let prefix = &o.request.prefix[cut..];
@@ -597,12 +680,13 @@ fn render(app: &mut Tern) {
 	}
 	let found = hits.len();
 	hits.truncate(LIMIT);
-	let groups = {
-		let mut seen: Vec<Option<usize>> =
-			hits.iter().map(|h| o.request.items[h.item].group).collect();
-		seen.dedup();
-		seen.len() > 1
-	};
+	let groups = hits.first().is_some_and(|first| {
+		let group = o.request.items[first.item].group;
+		hits
+			.iter()
+			.skip(1)
+			.any(|h| o.request.items[h.item].group != group)
+	});
 	let rows: Vec<ListboxRow> = hits
 		.iter()
 		.map(|hit| {
@@ -619,127 +703,114 @@ fn render(app: &mut Tern) {
 				String::new()
 			};
 			let group = if on_phone { capitalized(&group) } else { group };
+			let word = &item.word[cut..];
+			let name = if is_path(item.kind) {
+				last_part(word)
+			} else {
+				word
+			};
+			let split = word[..word.len() - name.len()].chars().count();
 			ListboxRow {
 				group,
-				label: item.word[cut..].to_owned(),
-				detail: item.desc.clone().unwrap_or_default(),
-				marks: Some(hit.word.clone()),
+				key: Some(stencil_hash::hash((&item.word, item.kind, item.group))),
+				revision: stencil_hash::hash((&hit.desc, &hit.word, &item.desc, cut, on_phone)),
+				icon: Some(stencil_icons::IconSet::any(icon(item))),
+				label: name.to_owned(),
+				detail: if hit.desc.is_empty() {
+					item.desc.clone().unwrap_or_default()
+				} else {
+					String::new()
+				},
+				marks: Some(
+					hit.word
+						.iter()
+						.filter_map(|h| h.checked_sub(split))
+						.collect(),
+				),
 				..Default::default()
 			}
 		})
 		.collect();
 	let total = o.total;
-	let finding = o.finding;
-	let more = o.request.more;
-	let ui = &mut app.ui;
-	if let Some(list) = c.list.take() {
-		list.remove(ui);
-	}
 	let (n, rest) = if filter.is_empty() {
 		(total, String::new())
 	} else {
 		(found, tr!("stage.complete.of_total", total = total))
 	};
-	ui.set_text(c.found, n.format_into(&mut std::fmt::NumBuffer::new()));
-	ui.set_text(c.of, &rest);
-	let mut list = Completion::mount_with_pointer(
-		ui,
-		"tn-cmp-completion",
-		&tr!("stage.complete.completions"),
-		&rows,
-		Rect::new(0.0, 0.0, 0.0, 0.0),
-		LIMIT,
-		accept,
-		|app, i| select(app, i, ListboxReveal::None),
-		CompletionPointer::Host,
-	);
-	ui.append(c.root, list.root());
-	ui.set_style(list.root(), "");
-	list.attach_anchor(ui, c.input);
-	for (i, hit) in hits.iter().enumerate() {
+	let ui = &mut app.ui;
+	header(ui, c.root, &o.request.prefix, n, &rest, fresh);
+	let list = c.list.expect("mounted completion list").list();
+	list.clear_selection(ui);
+	ui.set_scroll(list.root, 0.0, 0.0);
+	list.set_rows(ui, rows, "");
+	for (i, row) in list.shown_nodes(ui) {
+		let hit = &hits[i];
 		let item = &o.request.items[hit.item];
-		let Some(parts) = list.row(i) else {
-			continue;
-		};
-		if on_phone {
-			ui.add_class(parts.root, "tp-press");
+		ui.toggle_class(row, "tp-press", on_phone);
+		if is_path(item.kind) {
+			let word = &item.word[cut..];
+			let parent = &word[..word.len() - last_part(word).len()];
+			if !parent.is_empty() {
+				let label = ui.children(row)[1];
+				let before = ui.children(label).first().copied();
+				let dim = ui!(retain ui, label => <span class="dim"/>);
+				super::picker::patch_hits(ui, dim, parent, &hit.word, 0);
+				if before != Some(dim) {
+					ui.insert_before(label, dim, before);
+				}
+			}
 		}
-		if let Some(lead) = list.lead_slot(ui, i) {
-			Component::<Tern>::mount(icon(item), ui, lead);
-		}
-		let (label, detail) = (parts.label, parts.detail);
-		ui.clear_children(label);
-		let word = &item.word[cut..];
-		let split = if is_path(item.kind) {
-			parent_len(word)
-		} else {
-			0
-		};
-		let (parent, name) = word
-			.char_indices()
-			.nth(split)
-			.map_or((word, ""), |(at, _)| word.split_at(at));
-		let (dim_hits, name_hits): (Vec<usize>, Vec<usize>) =
-			hit.word.iter().partition(|&&h| h < split);
-		if !parent.is_empty() {
-			let dim = ui!(ui, label => <span class="dim"/>).root;
-			mark_hits(ui, dim, parent, &dim_hits);
-		}
-		let name_hits: Vec<usize> = name_hits.into_iter().map(|h| h - split).collect();
-		mark_hits(ui, label, name, &name_hits);
-		if let (Some(detail), Some(desc)) = (detail, item.desc.as_deref()) {
-			ui.clear_children(detail);
-			mark_hits(ui, detail, desc, &hit.desc);
+		if !hit.desc.is_empty()
+			&& let Some(desc) = &item.desc
+		{
+			let detail = ui!(retain ui, row => <span class="ck-sub"/>);
+			super::picker::patch_hits(ui, detail, desc, &hit.desc, 0);
 		}
 	}
-	let slot = list.status_slot();
-	if hits.is_empty() {
-		let empty = if finding {
-			tr!("stage.complete.searching")
-		} else {
-			tr!("stage.complete.no_matches")
-		};
-		ui!(ui, slot => <div class="tn-cmp-empty">{empty}</div>);
-	} else if found > hits.len() || more {
-		let message = if found > hits.len() {
-			tr!("stage.complete.more_type_to_narrow", count = found - hits.len())
-		} else {
-			tr!("stage.complete.the_shell_sent_the_first_ones_type").into_owned()
-		};
-		ui!(ui, slot => <div class="cmpl-more">{message}</div>);
-	}
+	let empty = hits.is_empty();
+	let message: std::borrow::Cow<'_, str> = if empty && o.finding {
+		tr!("stage.complete.searching")
+	} else if empty {
+		tr!("stage.complete.no_matches")
+	} else if found > hits.len() {
+		tr!("stage.complete.more_type_to_narrow", count = found - hits.len()).into()
+	} else if o.request.more {
+		tr!("stage.complete.the_shell_sent_the_first_ones_type")
+	} else {
+		"".into()
+	};
+	let status = ui!(retain ui, list.root =>
+		<div class:tn-cmp-empty={empty} class:cmpl-more={!empty} hidden={message.is_empty()}>{message}</div>
+	);
+	ui.append(list.root, status);
 	o.hits = hits;
-	c.list = Some(list);
 }
 
 /// Selects an option through the completion controller.
 fn select(app: &mut Tern, i: usize, reveal: ListboxReveal) {
-	if let Some(list) = &mut app.complete.list {
+	if let Some(list) = app.complete.list {
 		list.select(&mut app.ui, i, reveal);
 	}
 }
 
 /// The filter's keys (see the module docs); the rest edit it.
-fn keydown(app: &mut Tern, ev: &mut Event) {
-	if phone::on(app) && ev.key == Some(Key::Tab) {
-		let held = ev.mods.physical(app.session.settings.keyboard().keymap());
+fn keydown(doc: &mut Document, ev: &mut Event, list: Completion, input: NodeId) {
+	if doc.has_class(doc.root(), "tn-phone") && ev.key == Some(Key::Tab) {
+		let held = ev.mods.physical(super::keymap::keyboard().keymap());
 		if !(held.ctrl || held.meta || held.alt) {
 			// The phone sheet's ⇥ moves, as ↓ does: ↵ or a tap inserts.
 			ev.prevent();
 			ev.stop();
-			run(app, Act::Move(if held.shift { -1 } else { 1 }));
+			let by = if held.shift { -1 } else { 1 };
+			doc.emit(input, Act::Move(by));
 			return;
 		}
 	}
-	let outcome = app
-		.complete
-		.list
-		.as_ref()
-		.map_or(KeyOutcome::Ignored, |list| list.key(ev));
+	let outcome = list.key(doc, ev);
 	if outcome != KeyOutcome::Ignored {
 		ev.prevent();
 		ev.stop();
-		match outcome {
+		crate::view::defer(doc, move |app| match outcome {
 			KeyOutcome::Select(i) => {
 				touch::haptic(app, Haptic::Selection);
 				select(app, i, ListboxReveal::Nearest);
@@ -747,34 +818,35 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			KeyOutcome::Accept(i) => accept(app, i),
 			KeyOutcome::Dismiss => dismiss(app),
 			KeyOutcome::Ignored => {},
-		}
+		});
 		return;
 	}
 	let Some(key) = ev.key else {
 		return;
 	};
-	let empty = app.ui.input_value(app.complete.input).is_empty();
-	let held = ev.mods.physical(app.session.settings.keyboard().keymap());
+	let empty = doc.input_value(input).is_empty();
+	let held = ev.mods.physical(super::keymap::keyboard().keymap());
 	let Some(act) = act(key, held, empty) else {
 		return;
 	};
 	ev.prevent();
 	ev.stop();
-	run(app, act);
+	doc.emit(input, act);
 }
 
 /// Does what a key asked for.
 fn run(app: &mut Tern, act: Act) {
 	match act {
+		Act::Filter => narrow(app),
 		Act::Move(by) => {
-			if let Some(list) = &app.complete.list {
-				let to = list.step_to(by);
+			if let Some(list) = app.complete.list {
+				let to = list.step_to(&app.ui, by);
 				touch::haptic(app, Haptic::Selection);
 				select(app, to, ListboxReveal::Nearest);
 			}
 		},
 		Act::Accept => {
-			let sel = app.complete.list.as_ref().map_or(0, Completion::sel);
+			let sel = app.complete.list.map_or(0, |list| list.sel(&app.ui));
 			accept(app, sel);
 		},
 		Act::Dismiss => dismiss(app),
@@ -797,13 +869,13 @@ fn run(app: &mut Tern, act: Act) {
 /// (rows still click); a finger's (or a pen's that touches as one) is left
 /// alone, so it pans the list, keeping focus too on the phone, so the
 /// keyboard stays up under the sheet.
-fn keep_focus(app: &mut Tern, ev: &mut Event) {
-	if ev.target == app.complete.input {
+fn keep_focus(doc: &mut Document, ev: &mut Event, input: NodeId) {
+	if ev.target == input {
 		return;
 	}
-	if !app.ui.direct(ev.pointer) {
+	if !doc.direct(ev.pointer) {
 		ev.prevent();
-	} else if phone::on(app) {
+	} else if doc.has_class(doc.root(), "tn-phone") {
 		ev.keep_focus();
 	}
 }
@@ -995,11 +1067,6 @@ fn starts_with(word: &str, start: &str) -> bool {
 fn last_part(word: &str) -> &str {
 	let body = word.strip_suffix('/').unwrap_or(word);
 	body.rfind('/').map_or(word, |at| &word[at + 1..])
-}
-
-/// How many chars of `word` are its parent directory (`src/view/` → 4).
-fn parent_len(word: &str) -> usize {
-	word[..word.len() - last_part(word).len()].chars().count()
 }
 
 /// Whether words of `kind` are paths.

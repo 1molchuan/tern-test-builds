@@ -24,9 +24,9 @@
 //! `omp-phone-pickers.css`.
 
 use stencil_i18n::tr;
-use stencil_term::{Document, Kind, Node, surface::part};
+use stencil_term::{Document as TermDoc, Kind, Node, surface::part};
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, PointerButton, SvgElement, Tag, Ui,
+	Document, Event, EventKind, NodeId, PointerButton, SvgElement, Tag,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value},
 };
@@ -80,7 +80,7 @@ pub(crate) fn set_act(level: &str) -> String {
 /// The composer's effort chip and the session's thinking level: the node
 /// whose actions run it (the composer's `effort` part, or the `effort` glyph
 /// folded into its `model` part) and its `level`; `None` without one.
-pub(crate) fn session(st: &State, doc: &Document) -> Option<Session> {
+pub(crate) fn session(st: &State, doc: &TermDoc) -> Option<Session> {
 	let bar = view::composer_bar(st, doc)?;
 	for chip in doc.children(bar) {
 		let Some(part @ ("effort" | "model")) = part::composer(chip) else {
@@ -172,10 +172,7 @@ fn rung(level: &str) -> Option<(usize, &'static str)> {
 }
 
 /// Builds or patches an `effort` glyph.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let p = Props(node.props());
 	let level = p.str("level").unwrap_or_default();
 	if p.str("aria").is_none() {
@@ -200,7 +197,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// On a phone, hooks the level pull-down to the composer's effort chip this
 /// glyph sits in (once).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	if !cx.env.phone || m.get::<Glyph>().is_some_and(|g| g.pull.is_some()) {
 		return;
 	}
@@ -272,7 +269,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	};
 	update_menu(ui, &mut pull, Props(node.props()));
 	glyph.pull = Some(pull);
-	let id = node.id().to_owned();
 	for kind in [
 		EventKind::PointerDown,
 		EventKind::PointerMove,
@@ -280,19 +276,13 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		EventKind::PointerCancel,
 		EventKind::Click,
 	] {
-		let rc = std::rc::Rc::clone(cx.rc);
-		let id = id.clone();
-		cx.ui.on_capture(chip, kind, move |app: &mut A, ev| {
-			let Ok(mut st) = rc.try_borrow_mut() else {
-				return;
-			};
-			press(&mut st, app.ui(), ev, &id);
-		});
+		let id = node.id().to_owned();
+		cx.on_capture(chip, kind, move |st, ui, ev| press(st, ui, ev, &id));
 	}
 }
 
 /// The pull-down stays mounted as the session switches models.
-fn update_menu<A: 'static>(ui: &mut Ui<A>, pull: &mut Pull, p: Props<'_>) {
+fn update_menu(ui: &mut Document, pull: &mut Pull, p: Props<'_>) {
 	for (i, (&o, show)) in pull
 		.opts
 		.iter()
@@ -309,7 +299,7 @@ fn update_menu<A: 'static>(ui: &mut Ui<A>, pull: &mut Pull, p: Props<'_>) {
 }
 
 /// Checks `level`'s option.
-fn mark<A: 'static>(ui: &mut Ui<A>, pull: &Pull, level: &str) {
+fn mark(ui: &mut Document, pull: &Pull, level: &str) {
 	for &o in &pull.opts {
 		let on = ui
 			.attr(o, "data-v")
@@ -323,7 +313,7 @@ fn mark<A: 'static>(ui: &mut Ui<A>, pull: &Pull, level: &str) {
 /// The pointer on the effort chip (phone): a press opens the pull-down, a
 /// drag across it lights each level (a selection haptic each), a release or
 /// tap over one sets it; a tap outside closes it.
-fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+fn press(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -331,12 +321,12 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 	let Some(pull) = &mut glyph.pull else {
 		return;
 	};
-	let at = |ui: &mut Ui<A>, pull: &Pull, ev: &Event| {
+	let at = |ui: &mut Document, pull: &Pull, ev: &Event| {
 		pull.opts.iter().position(|&o| {
 			if ui.has_class(o, "sf-hidden") {
 				return false;
 			}
-			let r = ui.rect(o);
+			let r = ui.rect(o).raw();
 			ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h
 		})
 	};
@@ -350,7 +340,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 			if !pull.open {
 				pull.open = true;
 				pull.fresh = true;
-				let r = ui.rect(pull.chip);
+				let r = ui.rect(pull.chip).raw();
 				let vh = ui.viewport.h;
 				let mut s = ui.style(pull.root);
 				s.var("--eff-x", Length::Px(r.x));
@@ -410,13 +400,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 
 /// Draws glyph `el` at `level` (built on the first call, `st` keeping what
 /// it drew): the arc sweeps in from empty on its first show unless `still`.
-pub(crate) fn paint<A: 'static>(
-	ui: &mut Ui<A>,
-	el: NodeId,
-	st: &mut Glyph,
-	level: &str,
-	still: bool,
-) {
+pub(crate) fn paint(ui: &mut Document, el: NodeId, st: &mut Glyph, level: &str, still: bool) {
 	if st.level.as_deref() == Some(level) {
 		return;
 	}
@@ -472,7 +456,7 @@ pub(crate) fn paint<A: 'static>(
 	}
 }
 
-fn glyph_svg<A: 'static>(ui: &mut Ui<A>) -> NodeId {
+fn glyph_svg(ui: &mut Document) -> NodeId {
 	let svg = ui.create(Tag::Svg);
 	ui.add_class(svg, "sf-eff");
 	ui.set_attr(svg, "viewBox", "0 0 16 16");
@@ -481,7 +465,7 @@ fn glyph_svg<A: 'static>(ui: &mut Ui<A>) -> NodeId {
 }
 
 /// Builds the ring into `el`; returns its SVG and level arc.
-fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> (NodeId, NodeId) {
+fn build(ui: &mut Document, el: NodeId) -> (NodeId, NodeId) {
 	let svg = glyph_svg(ui);
 	let defs = ui.create(Tag::SvgElement(SvgElement::Defs));
 	let grad = ui.create(Tag::SvgElement(SvgElement::LinearGradient));
@@ -516,7 +500,7 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> (NodeId, NodeId) {
 }
 
 /// A ring circle of class `class`.
-fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
+fn circle(ui: &mut Document, class: &str) -> NodeId {
 	let c = ui.create(Tag::SvgElement(SvgElement::Circle));
 	ui.add_class(c, class);
 	ui.set_attr(c, "cx", 8.0);
@@ -526,7 +510,7 @@ fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
 }
 
 /// A path of class `class` drawing `d`, filled with the fire.
-fn path<A: 'static>(ui: &mut Ui<A>, class: &str, d: &'static str) -> NodeId {
+fn path(ui: &mut Document, class: &str, d: &'static str) -> NodeId {
 	let p = ui.create(Tag::SvgElement(SvgElement::Path));
 	ui.add_class(p, class);
 	ui.set_attr(p, "d", d);

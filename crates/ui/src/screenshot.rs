@@ -1,5 +1,5 @@
 //! Screenshots: the document as it shows, rendered offscreen and laid out by
-//! the app ([`Ui::screenshot`](crate::Ui::screenshot)).
+//! the app ([`Document::screenshot`](crate::Document::screenshot)).
 //!
 //! Behind the `capture` feature (on by default). Like a screen transition's
 //! capture, the request is honored at the next paint ([`Document::scene`],
@@ -8,7 +8,7 @@
 //! [`Capture`]), the request's [`Compose`] lays that texture into a scene of
 //! its own ([`Capture::plain`]: the viewport alone), and the renderer reads
 //! that scene back. The app's callback gets the pixels in the next
-//! [`run_callbacks`](crate::callbacks::run_callbacks), so drivers need
+//! [`Document::run_callbacks`], so drivers need
 //! nothing new. Native only: the readback blocks on the GPU, which the
 //! browser cannot do.
 
@@ -34,7 +34,7 @@ impl Capture {
 	pub fn plain(self) -> Composed {
 		let gfx::Size { w, h } = self.viewport;
 		let bounds = gfx::Rect::new(0.0, 0.0, w, h);
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.image(bounds, gfx::Radii::ZERO, self.page, 1.0, gfx::Sampling::Linear);
 		Composed { scene, size: gfx::Size::new(w, h), clear: Rgba::TRANSPARENT }
 	}
@@ -66,7 +66,8 @@ pub struct ScreenshotState {
 impl Document {
 	/// Asks the next paint for a screenshot laid out by `compose` (a later
 	/// request before that paint replaces it);
-	/// [`Ui::screenshot`](crate::Ui::screenshot) also hands it to the app.
+	/// [`Document::screenshot`](crate::Document::screenshot) also hands it to
+	/// the app.
 	pub fn request_screenshot(&mut self, compose: impl FnOnce(Capture) -> Composed + 'static) {
 		self.screenshot.pending = Some(Box::new(compose));
 	}

@@ -24,7 +24,7 @@ impl Grid {
 	/// one the glide passes. A tick moves only once it lands on another
 	/// device pixel, so the sub-pixel drift of blocks re-measured while
 	/// scrolling leaves it where it is drawn.
-	fn sync_ticks<A: 'static>(&mut self, ui: &mut Ui<A>, track: f32, total: f64) {
+	fn sync_ticks(&mut self, ui: &mut Document, track: f32, total: f64) {
 		let lead = self.view.view_h.mul_add(READING, self.view.scroll);
 		let scale = ui.scale;
 		let device = |y: f32| (y * scale).round();
@@ -86,9 +86,9 @@ impl Grid {
 	/// as last laid out, with the dock it was laid out for (`docked`,
 	/// [`Dock::docked`]), even before the bar shows, so placing the ticks
 	/// needs no layout pass.
-	pub(super) fn sync_bar<A: 'static>(
+	pub(super) fn sync_bar(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		screen: &stencil_term::Screen,
 		docked: Option<Docked>,
 	) {
@@ -130,7 +130,7 @@ impl Grid {
 		}
 		// The track stays laid out while invisible. A dock this draw moved
 		// moves its end by the same amount, through the pane's transforms.
-		let r = ui.rect_now(self.track.bar);
+		let r = ui.rect_now(self.track.bar).raw();
 		let scale = match ui.box_size(self.track.bar).h {
 			h if h > 0.0 => r.h / h,
 			_ => 1.0,
@@ -142,7 +142,7 @@ impl Grid {
 
 	/// Shows the scrollbar for a moment (it fades [`BAR_HOLD_MS`] after the
 	/// last call).
-	pub(super) fn show_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn show_bar(&mut self, ui: &mut Document) {
 		self.track.bar_until = ui.now + BAR_HOLD_MS;
 		ui.add_class(self.track.bar, "on");
 	}
@@ -155,96 +155,96 @@ impl Grid {
 /// reaches the grid (no selection, no focus change). Only the press's height
 /// counts, so a host passes it a press beside the bar too (between the bar
 /// and the window's edge); a held thumb takes the pointer's capture.
-pub fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+pub fn bar_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
-	if rail::down(app, id, ev) {
+	if rail::down(doc, root, ev) {
 		return;
 	}
-	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
-		return;
-	};
-	let at = match overview::press(ui, grid.track.bar, ev) {
-		Some(Hit::Mark(i)) => {
-			if let Some(&Tick { key, index, .. }) = grid.track.tick_at.get(i) {
-				grid.glide_to(ui, term, key, index, false);
-			}
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
 			return;
-		},
-		Some(Hit::Track(at)) => Some(at),
-		Some(Hit::Thumb) => None,
-		None => return,
-	};
-	grid.scrolling.glide = None;
-	grid.scrolling.motion.clear();
-	grid.show_bar(ui);
-	// The rail measures in content px: a press above the thumb lies above
-	// the scroll position.
-	if let Some(at) = at {
-		let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
-		grid.scroll_by(ui, term, if at < grid.view.scroll { page } else { -page });
-	}
+		};
+		let at = match overview::press(ui, grid.track.bar, ev) {
+			Some(Hit::Mark(i)) => {
+				if let Some(&Tick { key, index, .. }) = grid.track.tick_at.get(i) {
+					grid.glide_to(ui, term, key, index, false);
+				}
+				return;
+			},
+			Some(Hit::Track(at)) => Some(at),
+			Some(Hit::Thumb) => None,
+			None => return,
+		};
+		grid.scrolling.glide = None;
+		grid.scrolling.motion.clear();
+		grid.show_bar(ui);
+		// The rail measures in content px: a press above the thumb lies above
+		// the scroll position.
+		if let Some(at) = at {
+			let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
+			grid.scroll_by(ui, term, if at < grid.view.scroll { page } else { -page });
+		}
+	});
 }
 
 /// A move over the scrollbar: drags the held thumb to the line under it
 /// ([`overview::drag`]), or follows the pointer over the ticks
 /// ([`overview::hover`]: the one under it lengthens and names its mark).
-pub fn bar_move<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+pub fn bar_move(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	if rail::moved(app, id, ev) {
+	if rail::moved(doc, root, ev) {
 		return;
 	}
-	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-		return;
-	};
-	if !overview::held(ui, grid.track.bar) {
-		overview::hover(ui, grid.track.bar, Some(ev.y));
-		return;
-	}
-	let Some(term) = term else {
-		return;
-	};
-	// The rail measures in content px: the thumb's offset is the scroll
-	// position.
-	let Some(Drag::Thumb(offset)) = overview::drag(ui, grid.track.bar, ev) else {
-		return;
-	};
-	let back = grid.view.layout.max_scroll(grid.view.view_h) - offset;
-	if grid.view.layout.segmented() || grid.view.pixels {
-		let (s, _) = grid.view.layout.snap(offset);
-		if (s - grid.view.scroll).abs() >= 0.5 {
-			grid.scroll_to(ui, term, s);
+	lend(doc, root, |grid, ui, term| {
+		if !overview::held(ui, grid.track.bar) {
+			overview::hover(ui, grid.track.bar, Some(ev.y));
+			return;
 		}
-	} else {
-		let screen = term.screen();
-		let to = whole_rows((back / grid.view.layout.row_h - 0.5).max(0.0));
-		let (to, from) = (i64::try_from(to), i64::try_from(screen.display_offset()));
-		if let (Ok(to), Ok(from)) = (to, from)
-			&& let Ok(delta) = i32::try_from(to - from)
-			&& delta != 0
-		{
-			term.scroll(delta);
-			grid.draw(ui, term);
+		let Some(term) = term else {
+			return;
+		};
+		// The rail measures in content px: the thumb's offset is the scroll
+		// position.
+		let Some(Drag::Thumb(offset)) = overview::drag(ui, grid.track.bar, ev) else {
+			return;
+		};
+		let back = grid.view.layout.max_scroll(grid.view.view_h) - offset;
+		if grid.view.layout.segmented() || grid.view.pixels {
+			let (s, _) = grid.view.layout.snap(offset);
+			if (s - grid.view.scroll).abs() >= 0.5 {
+				grid.scroll_to(ui, term, s);
+			}
+		} else {
+			let screen = term.screen();
+			let to = whole_rows((back / grid.view.layout.row_h - 0.5).max(0.0));
+			let (to, from) = (i64::try_from(to), i64::try_from(screen.display_offset()));
+			if let (Ok(to), Ok(from)) = (to, from)
+				&& let Ok(delta) = i32::try_from(to - from)
+				&& delta != 0
+			{
+				term.scroll(delta);
+				grid.draw(ui, term);
+			}
 		}
-	}
-	grid.show_bar(ui);
+		grid.show_bar(ui);
+	});
 }
 
 /// Release of the scrollbar ([`overview::release`]): a click on a tick
 /// under the thumb glides to its mark; the bar fades after the usual pause.
-pub fn bar_up<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+pub fn bar_up(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	if rail::up(app, id, ev) {
+	if rail::up(doc, root, ev) {
 		return;
 	}
-	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-		return;
-	};
-	if let Some(i) = overview::release(ui, grid.track.bar)
-		&& let Some(term) = term
-		&& let Some(&Tick { key, index, .. }) = grid.track.tick_at.get(i)
-	{
-		grid.glide_to(ui, term, key, index, false);
-	}
-	grid.show_bar(ui);
+	lend(doc, root, |grid, ui, term| {
+		if let Some(i) = overview::release(ui, grid.track.bar)
+			&& let Some(term) = term
+			&& let Some(&Tick { key, index, .. }) = grid.track.tick_at.get(i)
+		{
+			grid.glide_to(ui, term, key, index, false);
+		}
+		grid.show_bar(ui);
+	});
 }

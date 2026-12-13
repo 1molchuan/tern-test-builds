@@ -24,15 +24,15 @@
 use std::ops::Range;
 
 use smallvec::SmallVec;
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_textbuf::{ChangeSet, EditKind, Selection, Selections, Transaction};
 use stencil_ui::{
-	Event, Key, NodeId, Ui,
+	Event, EventKind, Key, NodeId, Tag,
 	css::{Length, Property as P},
 	ui,
 };
 
-use crate::{CodeHost, CodeMut, CodeView, Document, Layout, eol_str, git};
+use crate::{CodeAction, CodeView, Document, Layout, eol_str, git, host};
 
 /// Maximum context bytes gathered before the selected range.
 const PREFIX_CONTEXT_BYTES: usize = 3_000;
@@ -49,7 +49,7 @@ const NOTE_H: f64 = 22.0;
 /// The per-change Reject/Accept bar's height (`.ed-hunk`, CSS px).
 const HUNK_BAR_H: f64 = 24.0;
 
-/// Request handed to [`CodeHost::inline_ai_submit`] when the user submits or
+/// Request handed to [`CodeAction::InlineAiSubmit`] when the user submits or
 /// refines an inline edit prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InlineAiRequest {
@@ -525,11 +525,20 @@ fn reach(old: &[u64], new: &[u64]) -> usize {
 			let x = if d == 0 {
 				0
 			} else {
-				// From k + 1 by a new line (y + 1), from k - 1 by a deleted one (x + 1).
+				// From k + 1 by a new line (y + 1), from k - 1 by a deleted one (x
+				// + 1).
 				let down = if k < d { v[(k + 1 + off) as usize] } else { -1 };
-				let right = if k > -d { v[(k - 1 + off) as usize] } else { -1 };
+				let right = if k > -d {
+					v[(k - 1 + off) as usize]
+				} else {
+					-1
+				};
 				let down = if down >= 0 && down - k <= m { down } else { -1 };
-				let right = if right >= 0 && right < n { right + 1 } else { -1 };
+				let right = if right >= 0 && right < n {
+					right + 1
+				} else {
+					-1
+				};
 				down.max(right)
 			};
 			let x = if x < 0 { -1 } else { snake(x, k) };
@@ -673,9 +682,9 @@ impl CodeView {
 	/// Opens the Inline AI prompt block above the lines of the primary
 	/// selection (or the caret's line), dismissing any ghost text, and
 	/// scrolls it into view.
-	pub fn open_inline_ai<A: CodeHost>(
+	pub fn open_inline_ai(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		provider_label: &str,
 	) {
@@ -704,7 +713,7 @@ impl CodeView {
 			doc.version,
 			provider_label,
 		);
-		let nodes = mount_bar(ui, self.nodes.root, self.id, self.slot, provider_label, verb);
+		let nodes = mount_bar(ui, self.nodes.root, provider_label, verb);
 		let input = nodes.input;
 		session.nodes = Some(nodes);
 		self.inline_ai = Some(session);
@@ -724,7 +733,7 @@ impl CodeView {
 	}
 
 	/// Updates the model label shown in the prompt block.
-	pub fn set_inline_ai_provider<A: 'static>(&mut self, ui: &mut Ui<A>, label: &str) {
+	pub fn set_inline_ai_provider(&mut self, ui: &mut stencil_ui::Document, label: &str) {
 		let Some(session) = self.inline_ai.as_mut() else {
 			return;
 		};
@@ -736,7 +745,7 @@ impl CodeView {
 
 	/// Closes the inline AI session and removes its prompt block, its room and
 	/// the diff previews, returning focus to the editor.
-	pub fn close_inline_ai<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn close_inline_ai(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let Some(session) = self.inline_ai.take() else {
 			return;
 		};
@@ -750,9 +759,9 @@ impl CodeView {
 	/// Submits `prompt` for the active inline AI session (shown in its prompt
 	/// field), returning the constructed [`InlineAiRequest`] for the host to
 	/// dispatch.
-	pub fn submit_inline_ai<A: CodeHost>(
+	pub fn submit_inline_ai(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		prompt: &str,
 	) -> Option<InlineAiRequest> {
@@ -810,9 +819,9 @@ impl CodeView {
 	}
 
 	/// Appends a streamed response chunk and updates inline diff hunks live.
-	pub fn push_inline_ai_chunk<A: CodeHost>(
+	pub fn push_inline_ai_chunk(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		chunk: &str,
 	) {
@@ -827,7 +836,7 @@ impl CodeView {
 	}
 
 	/// Marks streaming complete and transitions to [`InlineAiStatus::Review`].
-	pub fn finish_inline_ai<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn finish_inline_ai(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let Some(session) = self.inline_ai.as_mut() else {
 			return;
 		};
@@ -839,7 +848,7 @@ impl CodeView {
 	/// Stops the streaming answer where it is ([`InlineAiStatus::Review`]):
 	/// its changes so far stay for review, and the lines it had not reached
 	/// stay as they are.
-	pub fn stop_inline_ai<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn stop_inline_ai(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let Some(session) = self.inline_ai.as_mut() else {
 			return;
 		};
@@ -852,7 +861,7 @@ impl CodeView {
 
 	/// Marks the active request as failed with `error`, dropping what it
 	/// streamed: the range shows as it was, the error under the prompt.
-	pub fn fail_inline_ai<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, error: &str) {
+	pub fn fail_inline_ai(&mut self, ui: &mut stencil_ui::Document, doc: &Document, error: &str) {
 		let Some(session) = self.inline_ai.as_mut() else {
 			return;
 		};
@@ -867,9 +876,9 @@ impl CodeView {
 	/// Accepts a single hunk `hunk_id`. When no pending hunks remain, commits
 	/// all accepted hunks in one clean undoable [`Transaction`] and closes the
 	/// session.
-	pub fn accept_inline_ai_hunk<A: CodeHost>(
+	pub fn accept_inline_ai_hunk(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		hunk_id: usize,
 	) -> Option<Transaction> {
@@ -889,9 +898,9 @@ impl CodeView {
 
 	/// Rejects a single hunk `hunk_id`. When no pending hunks remain, commits
 	/// any previously accepted hunks (if any) and closes the session.
-	pub fn reject_inline_ai_hunk<A: CodeHost>(
+	pub fn reject_inline_ai_hunk(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		hunk_id: usize,
 	) -> Option<Transaction> {
@@ -915,9 +924,9 @@ impl CodeView {
 
 	/// Accepts all pending and accepted hunks in one clean undoable
 	/// [`Transaction`] and closes the session.
-	pub fn accept_all_inline_ai<A: CodeHost>(
+	pub fn accept_all_inline_ai(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 	) -> Option<Transaction> {
 		self.commit_inline_ai(ui, doc, true)
@@ -925,15 +934,15 @@ impl CodeView {
 
 	/// Rejects all hunks and closes the inline AI session without modifying
 	/// the document.
-	pub fn reject_all_inline_ai<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn reject_all_inline_ai(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		self.close_inline_ai(ui, doc);
 	}
 
 	/// Applies accepted (and optionally pending) hunks as one undoable
 	/// [`Transaction`], closes the prompt block, and returns the transaction.
-	fn commit_inline_ai<A: 'static>(
+	fn commit_inline_ai(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		accept_pending: bool,
 	) -> Option<Transaction> {
@@ -960,7 +969,7 @@ impl CodeView {
 
 	/// Sizes the prompt block's room for its state, refills the rows the
 	/// previews touch and brings the block up to date.
-	fn refresh_inline_ai_diff<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn refresh_inline_ai_diff(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		self.size_inline_ai(ui);
 		self.invalidate_inline_ai_rows();
 		self.sync_phantoms(true);
@@ -979,7 +988,7 @@ impl CodeView {
 
 	/// Sizes the prompt block's room: its row, and the failure under it, in
 	/// whole rows of code.
-	fn size_inline_ai<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn size_inline_ai(&mut self, ui: &mut stencil_ui::Document) {
 		let Some(m) = self.font.metrics else {
 			return;
 		};
@@ -1000,8 +1009,7 @@ impl CodeView {
 
 	/// Brings the prompt block's state classes, failure note and per-change
 	/// bars up to date.
-	fn sync_inline_ai_ui<A: CodeHost>(&mut self, ui: &mut Ui<A>) {
-		let (id, slot) = (self.id, self.slot);
+	fn sync_inline_ai_ui(&mut self, ui: &mut stencil_ui::Document) {
 		let root = self.nodes.root;
 		let Some(session) = self.inline_ai.as_mut() else {
 			return;
@@ -1013,7 +1021,8 @@ impl CodeView {
 			InlineAiStatus::Error(_) => "error",
 		};
 		let reviewing = session.status == InlineAiStatus::Review;
-		// One change needs no bar of its own: the block's Accept and Close are it.
+		// One change needs no bar of its own: the block's Accept and Close are
+		// it.
 		let bars: Vec<usize> = if reviewing && session.hunks.len() > 1 {
 			session
 				.hunks
@@ -1041,24 +1050,26 @@ impl CodeView {
 			ui.remove(node);
 		}
 		for hid in bars {
-			let bar = ui!(ui, root =>
-				<div class="ed-hunk ed-ai-hunk" role="toolbar" aria-label="AI change"
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}>
-					<button class="ed-hb quiet" title="Reject this change"
-						on:click={move |app: &mut A, _| hunk_reject(app, id, slot, hid)}>"Reject"</button>
-					<button class="ed-hb" title="Accept this change"
-						on:click={move |app: &mut A, _| hunk_accept(app, id, slot, hid)}>"Accept"</button>
+			let (mut reject, mut accept) = (NodeId::default(), NodeId::default());
+			let hunk_root = ui.create(Tag::Div);
+			ui.append(root, hunk_root);
+			ui!(patch ui, hunk_root =>
+				<div class="ed-hunk ed-ai-hunk" role="toolbar" aria-label="AI change">
+					<button ref={&mut reject} class="ed-hb quiet" title="Reject this change">"Reject"</button>
+					<button ref={&mut accept} class="ed-hb" title="Accept this change">"Accept"</button>
 				</div>
-			)
-			.root;
-			nodes.hunks.push((hid, bar));
+			);
+			ui.on_event(hunk_root, EventKind::PointerDown, |_, ev| ev.stop());
+			ui.on_event(reject, EventKind::Click, move |ui, _| hunk_reject(ui, root, hid));
+			ui.on_event(accept, EventKind::Click, move |ui, _| hunk_accept(ui, root, hid));
+			nodes.hunks.push((hid, hunk_root));
 		}
 	}
 
 	/// Lays the prompt block over its room above the range, across the text's
 	/// width with its gutter cell as wide as the gutter, and each per-change
 	/// bar at its change's first row.
-	pub(crate) fn place_inline_ai<A: 'static>(&self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn place_inline_ai(&self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let Some(m) = self.font.metrics else {
 			return;
 		};
@@ -1101,7 +1112,7 @@ impl CodeView {
 	}
 
 	/// Scrolls the prompt block into view, a row clear of the edge.
-	fn reveal_inline_ai<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn reveal_inline_ai(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		if self.layout != Layout::Block {
 			return;
 		}
@@ -1128,11 +1139,9 @@ impl CodeView {
 
 /// Mounts the prompt block into `parent`; `verb` names what it does
 /// (Transform, or Generate on blank lines).
-fn mount_bar<A: CodeHost>(
-	ui: &mut Ui<A>,
+fn mount_bar(
+	ui: &mut stencil_ui::Document,
 	parent: NodeId,
-	id: u64,
-	slot: u32,
 	provider_label: &str,
 	verb: &str,
 ) -> BarNodes {
@@ -1141,57 +1150,69 @@ fn mount_bar<A: CodeHost>(
 	let stop = format!("Interrupt {verb}: the changes so far stay");
 	let restart = format!("Restart {verb} (⏎)");
 	let accept = format!("Accept {verb} (⌘⏎)");
-	let r = ui!(ui, parent =>
-		<div class="ed-ai-bar idle" role="dialog" aria-label="Inline AI Edit"
-			on:pointerdown={|_app: &mut A, ev| ev.stop()}>
+	let (mut gutter, mut close, mut input, mut provider, mut go, mut go_label) = (
+		NodeId::default(),
+		NodeId::default(),
+		NodeId::default(),
+		NodeId::default(),
+		NodeId::default(),
+		NodeId::default(),
+	);
+	let (mut stop_btn, mut restart_btn, mut accept_btn, mut note) =
+		(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+	let bar_root = ui.create(Tag::Div);
+	ui.append(parent, bar_root);
+	ui!(patch ui, bar_root =>
+		<div class="ed-ai-bar idle" role="dialog" aria-label="Inline AI Edit">
 			<div class="ed-ai-row">
-				<div class="ed-ai-gutter">
-					<button class="ed-ai-btn" title="Close (Esc)" aria-label="Close"
-						on:click={move |app: &mut A, _| bar_cancel(app, id, slot)}>
-						<i:x class="ed-ai-ico"/>
-					</button>
-					<i:x-circle class="ed-ai-err"/>
+				<div ref={&mut gutter} class="ed-ai-gutter">
+					<button ref={&mut close} class="ed-ai-btn" title="Close (Esc)" aria-label="Close"/>
 				</div>
-				<input ref=input class="ed-ai-in"
+				<input ref={&mut input} class="ed-ai-in"
 					placeholder={placeholder}
 					aria-label="Inline AI prompt"
 					spellcheck="false"
-					autocomplete="off"
-					on:keydown={move |app: &mut A, ev| bar_keydown(app, id, slot, ev)}
-					on:input={move |app: &mut A, _| bar_input(app, id, slot)}/>
+					autocomplete="off"/>
 				<span class="ed-ai-status">"No changes"</span>
-				<span ref=provider class="ed-ai-model">{provider_label}</span>
-				<button class="ed-ai-go" title={start}
-					on:click={move |app: &mut A, _| bar_enter(app, id, slot)}>
-					<span>{verb}</span><i:corner-down-left class="ed-ai-ico"/>
+				<span ref={&mut provider} class="ed-ai-model"/>
+				<button ref={&mut go} class="ed-ai-go" title={start}>
+					<span ref={&mut go_label}/>
 				</button>
-				<button class="ed-ai-btn stop" title={stop} aria-label="Stop"
-					on:click={move |app: &mut A, _| bar_stop(app, id, slot)}>
-					<i:stop class="ed-ai-ico"/>
-				</button>
-				<button class="ed-ai-btn restart" title={restart} aria-label="Restart"
-					on:click={move |app: &mut A, _| bar_enter(app, id, slot)}>
-					<i:refresh class="ed-ai-ico"/>
-				</button>
-				<button class="ed-ai-btn accept" title={accept} aria-label="Accept"
-					on:click={move |app: &mut A, _| bar_accept_all(app, id, slot)}>
-					<i:check class="ed-ai-ico"/>
-				</button>
+				<button ref={&mut stop_btn} class="ed-ai-btn stop" title={stop} aria-label="Stop"/>
+				<button ref={&mut restart_btn} class="ed-ai-btn restart" title={restart} aria-label="Restart"/>
+				<button ref={&mut accept_btn} class="ed-ai-btn accept" title={accept} aria-label="Accept"/>
 			</div>
-			<div ref=note class="ed-ai-note"/>
+			<div ref={&mut note} class="ed-ai-note"/>
 		</div>
 	);
-	BarNodes {
-		root:     r.root,
-		input:    r.input,
-		provider: r.provider,
-		note:     r.note,
-		hunks:    Vec::new(),
-	}
+	let close_ico = IconHandle::mount(Icon::X, ui, close).root;
+	ui.add_class(close_ico, "ed-ai-ico");
+	let err_ico = IconHandle::mount(Icon::XCircle, ui, gutter).root;
+	ui.add_class(err_ico, "ed-ai-err");
+	ui.append_text(provider, provider_label);
+	ui.append_text(go_label, verb);
+	let go_ico = IconHandle::mount(Icon::CornerDownLeft, ui, go).root;
+	ui.add_class(go_ico, "ed-ai-ico");
+	let stop_ico = IconHandle::mount(Icon::Stop, ui, stop_btn).root;
+	ui.add_class(stop_ico, "ed-ai-ico");
+	let restart_ico = IconHandle::mount(Icon::Refresh, ui, restart_btn).root;
+	ui.add_class(restart_ico, "ed-ai-ico");
+	let accept_ico = IconHandle::mount(Icon::Check, ui, accept_btn).root;
+	ui.add_class(accept_ico, "ed-ai-ico");
+
+	ui.on_event(bar_root, EventKind::PointerDown, |_, ev| ev.stop());
+	ui.on_event(close, EventKind::Click, move |ui, _| bar_cancel(ui, parent));
+	ui.on_event(input, EventKind::KeyDown, move |ui, ev| bar_keydown(ui, parent, ev));
+	ui.on_event(input, EventKind::Input, move |ui, _| bar_input(ui, parent));
+	ui.on_event(go, EventKind::Click, move |ui, _| bar_enter(ui, parent));
+	ui.on_event(stop_btn, EventKind::Click, move |ui, _| bar_stop(ui, parent));
+	ui.on_event(restart_btn, EventKind::Click, move |ui, _| bar_enter(ui, parent));
+	ui.on_event(accept_btn, EventKind::Click, move |ui, _| bar_accept_all(ui, parent));
+	BarNodes { root: bar_root, input, provider, note, hunks: Vec::new() }
 }
 
 /// Unmounts the prompt block and any per-change bars.
-fn unmount_bar<A: 'static>(ui: &mut Ui<A>, nodes: Option<BarNodes>) {
+fn unmount_bar(ui: &mut stencil_ui::Document, nodes: Option<BarNodes>) {
 	let Some(nodes) = nodes else {
 		return;
 	};
@@ -1203,14 +1224,14 @@ fn unmount_bar<A: 'static>(ui: &mut Ui<A>, nodes: Option<BarNodes>) {
 
 /// Marks the block `.edited` while its prompt differs from the one answered:
 /// its Accept becomes Restart.
-fn sync_edited<A: 'static>(ui: &mut Ui<A>, nodes: &BarNodes, prompt: &str) {
+fn sync_edited(ui: &mut stencil_ui::Document, nodes: &BarNodes, prompt: &str) {
 	let edited = ui.input_value(nodes.input).trim() != prompt;
 	ui.toggle_class(nodes.root, "edited", edited);
 }
 
 /// Key handling inside the prompt: ⏎ as [`bar_enter`], ⌘⏎ accepts while
 /// reviewing, Esc closes and discards.
-fn bar_keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn bar_keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -1218,52 +1239,51 @@ fn bar_keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		Key::Escape => {
 			ev.prevent();
 			ev.stop();
-			bar_cancel(app, id, slot);
+			bar_cancel(ui, root);
 		},
 		Key::Enter if press.mods.primary => {
 			ev.prevent();
 			ev.stop();
-			let reviewing = app
-				.code(id, slot)
-				.and_then(|c| c.view.inline_ai.as_ref())
+			let reviewing = ui
+				.state::<host::CodeNode>(root)
+				.and_then(|n| n.view.inline_ai.as_ref())
 				.is_some_and(|s| s.status == InlineAiStatus::Review);
 			if reviewing {
-				bar_accept_all(app, id, slot);
+				bar_accept_all(ui, root);
 			} else {
-				bar_enter(app, id, slot);
+				bar_enter(ui, root);
 			}
 		},
 		Key::Enter if !press.mods.shift => {
 			ev.prevent();
 			ev.stop();
-			bar_enter(app, id, slot);
+			bar_enter(ui, root);
 		},
 		_ => {},
 	}
 }
 
 /// Typing in the prompt: see [`sync_edited`].
-fn bar_input<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
-		return;
-	};
-	if let Some(session) = view.inline_ai.as_ref()
-		&& let Some(nodes) = &session.nodes
-	{
-		sync_edited(ui, nodes, &session.prompt);
-	}
+fn bar_input(ui: &mut stencil_ui::Document, root: NodeId) {
+	host::run_view(ui, root, |ui, view, _| {
+		if let Some(session) = view.inline_ai.as_ref()
+			&& let Some(nodes) = &session.nodes
+		{
+			sync_edited(ui, nodes, &session.prompt);
+		}
+	});
 }
 
 /// ⏎ and the Transform and Restart buttons: starts from the prompt while
 /// open or failed; while reviewing, accepts the answer to an unchanged
 /// prompt and asks again with a changed one (a follow-up). Nothing while
 /// streaming.
-fn bar_enter<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
+fn bar_enter(ui: &mut stencil_ui::Document, root: NodeId) {
 	let (prompt, accept) = {
-		let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
+		let Some(node) = ui.state::<host::CodeNode>(root) else {
 			return;
 		};
-		let Some(session) = view.inline_ai.as_ref() else {
+		let Some(session) = node.view.inline_ai.as_ref() else {
 			return;
 		};
 		if session.status == InlineAiStatus::Streaming {
@@ -1277,85 +1297,69 @@ fn bar_enter<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 		(text, accept)
 	};
 	if accept {
-		bar_accept_all(app, id, slot);
+		bar_accept_all(ui, root);
 	} else {
-		bar_submit(app, id, slot, &prompt);
+		bar_submit(ui, root, &prompt);
 	}
 }
 
-/// Submits `prompt` and notifies [`CodeHost::inline_ai_submit`].
-fn bar_submit<A: CodeHost>(app: &mut A, id: u64, slot: u32, prompt: &str) {
-	let req = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
-		view.submit_inline_ai(ui, &doc, prompt)
-	};
-	if let Some(req) = req {
-		app.inline_ai_submit(id, slot, req);
-	}
+/// Submits `prompt` and emits [`CodeAction::InlineAiSubmit`].
+fn bar_submit(ui: &mut stencil_ui::Document, root: NodeId, prompt: &str) {
+	host::run(ui, root, |ui, view, doc, out| {
+		if let Some(req) = view.submit_inline_ai(ui, doc, prompt) {
+			out.push(CodeAction::InlineAiSubmit(req));
+		}
+	});
 }
 
 /// The Stop button: interrupts the answer, keeping what came for review.
-fn bar_stop<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	app.inline_ai_cancel(id, slot);
-	if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-		view.stop_inline_ai(ui, &doc);
-	}
+fn bar_stop(ui: &mut stencil_ui::Document, root: NodeId) {
+	ui.emit(root, CodeAction::InlineAiCancel);
+	host::lend(ui, root, |ui, view, doc| {
+		view.stop_inline_ai(ui, doc);
+	});
 }
 
 /// Cancels streaming or rejects all and closes the prompt block.
-fn bar_cancel<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	let was_streaming = app
-		.code(id, slot)
-		.and_then(|c| c.view.inline_ai.as_ref())
+fn bar_cancel(ui: &mut stencil_ui::Document, root: NodeId) {
+	let was_streaming = ui
+		.state::<host::CodeNode>(root)
+		.and_then(|n| n.view.inline_ai.as_ref())
 		.is_some_and(|s| matches!(s.status, InlineAiStatus::Streaming));
 	if was_streaming {
-		app.inline_ai_cancel(id, slot);
+		ui.emit(root, CodeAction::InlineAiCancel);
 	}
-	if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-		view.close_inline_ai(ui, &doc);
-	}
+	host::lend(ui, root, |ui, view, doc| {
+		view.close_inline_ai(ui, doc);
+	});
 }
 
-/// Accepts all hunks, commits as one undoable transaction, and notifies host.
-fn bar_accept_all<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	let tx = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
-		view.accept_all_inline_ai(ui, &mut doc)
-	};
-	if let Some(tx) = tx {
-		app.edited(id, &tx);
-		app.selection_changed(id);
-	}
+/// Accepts all hunks, commits as one undoable transaction, and emits actions.
+fn bar_accept_all(ui: &mut stencil_ui::Document, root: NodeId) {
+	host::run(ui, root, |ui, view, doc, out| {
+		if let Some(tx) = view.accept_all_inline_ai(ui, doc) {
+			out.push(CodeAction::Edited(tx));
+			out.push(CodeAction::SelectionChanged);
+		}
+	});
 }
 
 /// Accepts one change from its bar.
-fn hunk_accept<A: CodeHost>(app: &mut A, id: u64, slot: u32, hunk_id: usize) {
-	let tx = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
-		view.accept_inline_ai_hunk(ui, &mut doc, hunk_id)
-	};
-	if let Some(tx) = tx {
-		app.edited(id, &tx);
-		app.selection_changed(id);
-	}
+fn hunk_accept(ui: &mut stencil_ui::Document, root: NodeId, hunk_id: usize) {
+	host::run(ui, root, |ui, view, doc, out| {
+		if let Some(tx) = view.accept_inline_ai_hunk(ui, doc, hunk_id) {
+			out.push(CodeAction::Edited(tx));
+			out.push(CodeAction::SelectionChanged);
+		}
+	});
 }
 
 /// Rejects one change from its bar.
-fn hunk_reject<A: CodeHost>(app: &mut A, id: u64, slot: u32, hunk_id: usize) {
-	let tx = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
-		view.reject_inline_ai_hunk(ui, &mut doc, hunk_id)
-	};
-	if let Some(tx) = tx {
-		app.edited(id, &tx);
-		app.selection_changed(id);
-	}
+fn hunk_reject(ui: &mut stencil_ui::Document, root: NodeId, hunk_id: usize) {
+	host::run(ui, root, |ui, view, doc, out| {
+		if let Some(tx) = view.reject_inline_ai_hunk(ui, doc, hunk_id) {
+			out.push(CodeAction::Edited(tx));
+			out.push(CodeAction::SelectionChanged);
+		}
+	});
 }

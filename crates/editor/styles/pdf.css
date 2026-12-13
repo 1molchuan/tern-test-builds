@@ -4,7 +4,8 @@
    unlock card for encrypted PDFs. */
 
 /* ---------- root & layout */
-.ed-pdf {
+@scope (.ed-pdf) {
+:scope {
 	position: relative;
 	flex: 1;
 	display: flex;
@@ -137,7 +138,9 @@
 }
 
 /* ---------- toolbar controls (mounted in `.ed-tools`) */
-.ed-pdf-tools {
+}
+@scope (.ed-pdf-tools) {
+:scope {
 	display: flex;
 	align-items: center;
 	gap: 2px;
@@ -220,6 +223,8 @@
 }
 
 /* ---------- encrypted PDF password overlay & error state */
+}
+@scope (.ed-pdf) {
 .ed-pdf-overlay {
 	position: absolute;
 	inset: 0;
@@ -308,7 +313,10 @@
 		display: none;
 	}
 }
+}
 
-.ed[data-mode='hex'] .ed-pdf {
+@scope (.ed[data-mode='hex']) {
+:scope .ed-pdf {
 	display: none;
+}
 }

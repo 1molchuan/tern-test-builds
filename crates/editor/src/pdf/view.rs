@@ -17,8 +17,8 @@ use std::{
 };
 
 use stencil_code::{
-	MenuContext, OpenTarget,
-	find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget, Mode as FindMode},
+	CodePolicy, MenuContext, OpenTarget,
+	find::{FindAction, FindBar, FindDirection, FindSkin, Mode as FindMode},
 	keys::Chord,
 	work::{self, Budget, Handle, Task},
 };
@@ -33,14 +33,14 @@ use stencil_pdf::{
 use stencil_pdf_gfx::{PageCache, PdfDrawing, PdfFonts};
 use stencil_thread::Wake;
 use stencil_ui::{
-	BeforeInput, Component as _, Cursor, EditCommand, EditContext, Event, EventKind, Key, Modifiers,
-	NodeId, PointerButton, ScrollBehavior, TimerId, Ui,
+	BeforeInput, Cursor, Document, EditCommand, EditContext, Event, EventKind, Key, Modifiers,
+	NodeId, PointerButton, ScrollBehavior, Tag, TimerId,
 	css::{Length, Property as P},
 	ui,
 };
 
 use super::paint::{LiveZoom, PageHighlight, PageSlot, PdfScene, PdfStagePainted, Shared};
-use crate::{EditorHost, PdfMut};
+use crate::host::{EditorAction, with_state};
 
 /// Vertical gap between consecutive PDF pages (CSS px).
 const PAGE_GAP: f32 = 16.0;
@@ -299,10 +299,40 @@ struct ZoomAnchor {
 	view:     Vec2,
 }
 
+/// Handle to a mounted [`PdfView`], identifying its root [`NodeId`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PdfHandle {
+	root: NodeId,
+}
+
+impl PdfHandle {
+	/// Wraps the root node of a mounted [`PdfView`].
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-pdf` root element.
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Borrows the mounted [`PdfView`], if still present.
+	pub fn get(self, doc: &Document) -> Option<&PdfView> {
+		doc.state::<PdfView>(self.root)
+	}
+
+	/// Mutably accesses the mounted [`PdfView`], returning `None` if removed.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut PdfView) -> R,
+	) -> Option<R> {
+		with_state::<PdfView, R>(doc, self.root, f)
+	}
+}
+
 /// Native GPU PDF viewer (see the module docs).
 pub struct PdfView {
-	/// Owning file block id.
-	id:              u64,
 	/// `.ed-pdf` root container.
 	root:            NodeId,
 	/// `.ed-pdf-outline` collapsible sidebar.
@@ -419,162 +449,187 @@ pub struct PdfView {
 	next_disabled:   bool,
 	/// Last cursor set on `.ed-pdf-canvas` to avoid redundant cursor writes.
 	last_cursor:     Option<Cursor>,
+	/// Monotonic key for `.ed-pdf-overlay` reconciliation.
+	overlay_gen:     u64,
 }
 
 impl PdfView {
-	/// Mounts a PDF viewer of block `id` into `parent` and its toolbar controls
-	/// into `tools`.
-	pub fn mount<A: EditorHost>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		tools: NodeId,
-		id: u64,
-		waker: &Wake,
-	) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts a PDF viewer into `parent` and its toolbar controls into `tools`.
+	pub fn mount(ui: &mut Document, parent: NodeId, tools: NodeId, waker: &Wake) -> PdfHandle {
+		let (mut sidebar, mut outline_list, mut scroll, mut canvas, mut overlay, mut find_host) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let root = ui!(retain ui, parent =>
 			<div class="ed-pdf" tabindex="0" role="document" aria-label="PDF document">
 				<div class="ed-pdf-shell">
-					<aside ref=sidebar class="ed-pdf-outline ed-off" aria-label="Document outline">
+					<aside ref={&mut sidebar} class="ed-pdf-outline ed-off" aria-label="Document outline">
 						<div class="ed-pdf-outline-head">
 							<span class="ed-pdf-outline-title">"Outline"</span>
 						</div>
-						<div ref=outline_list class="ed-pdf-outline-list" role="tree"/>
+						<div ref={&mut outline_list} class="ed-pdf-outline-list" role="tree"/>
 					</aside>
-					<div ref=scroll class="ed-pdf-scroll">
-						<div ref=canvas class="ed-pdf-canvas"/>
+					<div ref={&mut scroll} class="ed-pdf-scroll">
+						<div ref={&mut canvas} class="ed-pdf-canvas"/>
 					</div>
 				</div>
-				<div ref=overlay class="ed-pdf-overlay ed-off"/>
-				<div ref=find_host class="ed-findhost"/>
+				<div ref={&mut overlay} class="ed-pdf-overlay ed-off"/>
+				<div ref={&mut find_host} class="ed-findhost"/>
 			</div>
 		);
 
-		let t = ui!(ui, tools =>
+		let (
+			mut outline_slot,
+			mut outline_sep,
+			mut prev_slot,
+			mut page_readout,
+			mut next_slot,
+			mut zoom_out_slot,
+			mut zoom_readout,
+			mut zoom_in_slot,
+			mut rotate_slot,
+		) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let tools_root = ui!(retain ui, tools =>
 			<span class="ed-pdf-tools">
-				<span ref=outline_slot/>
-				<span ref=outline_sep class="ed-pdf-sep ed-off" aria-hidden="true"/>
-				<span ref=prev_slot/>
-				<span ref=page_readout class="ed-pdf-page">"—"</span>
-				<span ref=next_slot/>
+				<span ref={&mut outline_slot}/>
+				<span ref={&mut outline_sep} class="ed-pdf-sep ed-off" aria-hidden="true"/>
+				<span ref={&mut prev_slot}/>
+				<span ref={&mut page_readout} class="ed-pdf-page">"—"</span>
+				<span ref={&mut next_slot}/>
 				<span class="ed-pdf-sep" aria-hidden="true"/>
-				<span ref=zoom_out_slot/>
-				<button ref=zoom_btn class="ed-pdf-zoom-btn" title="Cycle Fit Width / Fit Page / 100%" aria-label="Zoom"
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| {
-						if let Some(PdfMut { ui, view }) = app.pdf(id) {
+				<span ref={&mut zoom_out_slot}/>
+				<button class="ed-pdf-zoom-btn" title="Cycle Fit Width / Fit Page / 100%" aria-label="Zoom"
+					on:pointerdown={|_, ev| ev.stop()}
+					on:click={move |ui, _| {
+						PdfHandle::from_root(root).with(ui, |ui, view| {
 							view.cycle_zoom(ui);
-						}
+						});
 					}}>
-					<span ref=zoom_readout class="ed-pdf-zoom-t">"Fit"</span>
+					<span ref={&mut zoom_readout} class="ed-pdf-zoom-t">"Fit"</span>
 				</button>
-				<span ref=zoom_in_slot/>
+				<span ref={&mut zoom_in_slot}/>
 				<span class="ed-pdf-sep" aria-hidden="true"/>
-				<span ref=rotate_slot/>
+				<span ref={&mut rotate_slot}/>
 			</span>
 		);
 
 		let outline_btn = IconButton::default()
 			.icon(Icon::Sidebar)
 			.title("Toggle outline")
-			.mount(ui, t.outline_slot);
+			.mount_in(ui, outline_slot);
 		ui.add_class(outline_btn, "ed-pdf-btn");
 		ui.add_class(outline_btn, "ed-off");
 		ui.set_attr(outline_btn, "aria-pressed", "false");
-		ui.on(outline_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(outline_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		ui.on_event(outline_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(outline_btn, EventKind::Click, move |ui, _| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				view.toggle_outline(ui);
-			}
+			});
 		});
 
 		let prev_btn = IconButton::default()
 			.icon(Icon::ChevUp)
 			.title("Previous page")
-			.mount(ui, t.prev_slot);
+			.mount_in(ui, prev_slot);
 		ui.add_class(prev_btn, "ed-pdf-btn");
 		ui.set_attr(prev_btn, "disabled", true);
-		ui.on(prev_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(prev_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		ui.on_event(prev_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(prev_btn, EventKind::Click, move |ui, _| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				let target = view.current_page.saturating_sub(1);
 				view.go_to_page(ui, target);
-			}
+			});
 		});
 
 		let next_btn = IconButton::default()
 			.icon(Icon::Chev)
 			.title("Next page")
-			.mount(ui, t.next_slot);
+			.mount_in(ui, next_slot);
 		ui.add_class(next_btn, "ed-pdf-btn");
 		ui.set_attr(next_btn, "disabled", true);
-		ui.on(next_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(next_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		ui.on_event(next_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(next_btn, EventKind::Click, move |ui, _| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				let target = view.current_page.saturating_add(1);
 				view.go_to_page(ui, target);
-			}
+			});
 		});
 
 		let zoom_out_btn = IconButton::default()
 			.icon(Icon::ZoomOut)
 			.title("Zoom out")
-			.mount(ui, t.zoom_out_slot);
+			.mount_in(ui, zoom_out_slot);
 		ui.add_class(zoom_out_btn, "ed-pdf-btn");
-		ui.on(zoom_out_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(zoom_out_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		ui.on_event(zoom_out_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(zoom_out_btn, EventKind::Click, move |ui, _| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				view.zoom_out(ui);
-			}
+			});
 		});
 
 		let zoom_in_btn = IconButton::default()
 			.icon(Icon::ZoomIn)
 			.title("Zoom in")
-			.mount(ui, t.zoom_in_slot);
+			.mount_in(ui, zoom_in_slot);
 		ui.add_class(zoom_in_btn, "ed-pdf-btn");
-		ui.on(zoom_in_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(zoom_in_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		ui.on_event(zoom_in_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(zoom_in_btn, EventKind::Click, move |ui, _| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				view.zoom_in(ui);
-			}
+			});
 		});
 
 		let rotate_btn = IconButton::default()
 			.icon(Icon::Refresh)
 			.title("Rotate clockwise")
-			.mount(ui, t.rotate_slot);
+			.mount_in(ui, rotate_slot);
 		ui.add_class(rotate_btn, "ed-pdf-btn");
-		ui.on(rotate_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(rotate_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		ui.on_event(rotate_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(rotate_btn, EventKind::Click, move |ui, _| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				view.rotate_cw(ui);
-			}
+			});
 		});
 
 		// Read-only edit context so standard Copy / SelectAll commands reach the
 		// view.
-		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: true }));
-		ui.on(r.root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, ev));
-		ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
-		ui.on(r.scroll, EventKind::Wheel, move |app: &mut A, ev| wheel(app, id, ev));
-		ui.on(r.scroll, EventKind::Magnify, move |app: &mut A, ev| magnify(app, id, ev));
-		ui.on(r.canvas, EventKind::PointerDown, move |app: &mut A, ev| pointer_down(app, id, ev));
-		ui.on(r.canvas, EventKind::PointerMove, move |app: &mut A, ev| pointer_move(app, id, ev));
-		ui.on(r.canvas, EventKind::PointerUp, move |app: &mut A, ev| pointer_up(app, id, ev));
-		ui.on(r.canvas, EventKind::PointerLeave, move |app: &mut A, _| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		ui.set_edit_context(root, Some(EditContext { multiline: true, read_only: true }));
+		ui.on_event(root, EventKind::BeforeInput, move |ui, ev| before_input(ui, root, ev));
+		ui.on_event(root, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
+		ui.on_event(scroll, EventKind::Wheel, move |ui, ev| wheel(ui, root, ev));
+		ui.on_event(scroll, EventKind::Magnify, move |ui, ev| magnify(ui, root, ev));
+		ui.on_event(canvas, EventKind::PointerDown, move |ui, ev| pointer_down(ui, root, ev));
+		ui.on_event(canvas, EventKind::PointerMove, move |ui, ev| pointer_move(ui, root, ev));
+		ui.on_event(canvas, EventKind::PointerUp, move |ui, ev| pointer_up(ui, root, ev));
+		ui.on_event(canvas, EventKind::PointerLeave, move |ui, _| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				view.set_canvas_cursor(ui, None);
-			}
+			});
 		});
+		ui.receive_action::<FindAction>(root, on_find_action);
 
 		let scene: Shared = Rc::new(RefCell::new(PdfScene {
-			scroll_node: Some(r.scroll),
+			scroll_node: Some(scroll),
 			scale: 1.0,
 			..PdfScene::default()
 		}));
-		ui.set_painted(r.canvas, PdfStagePainted::new(&scene));
+		ui.set_painted(canvas, PdfStagePainted::new(&scene));
 
-		let find = FindBar::mount(ui, r.find_host, id, PdfFind, FindSkin::EDITOR);
+		let find = FindBar::mount(ui, find_host, FindSkin::EDITOR, false);
 		let nodes = find.nodes();
 		ui.set_attr(nodes.word, "hidden", true);
 		ui.set_attr(nodes.regex, "hidden", true);
@@ -582,22 +637,21 @@ impl PdfView {
 
 		let fonts = PdfFonts::of(&mut ui.fonts);
 
-		Self {
-			id,
-			root: r.root,
-			sidebar: r.sidebar,
-			outline_list: r.outline_list,
-			scroll: r.scroll,
-			canvas: r.canvas,
-			overlay: r.overlay,
+		let view = Self {
+			root,
+			sidebar,
+			outline_list,
+			scroll,
+			canvas,
+			overlay,
 			pw_input: None,
-			tools: t.root,
+			tools: tools_root,
 			outline_btn,
-			outline_sep: t.outline_sep,
+			outline_sep,
 			prev_btn,
-			page_readout: t.page_readout,
+			page_readout,
 			next_btn,
-			zoom_readout: t.zoom_readout,
+			zoom_readout,
 			scene,
 			fonts,
 			cache: PageCache::new(CACHE_BUDGET_BYTES),
@@ -641,7 +695,10 @@ impl PdfView {
 			prev_disabled: true,
 			next_disabled: true,
 			last_cursor: None,
-		}
+			overlay_gen: 0,
+		};
+		ui.set_state(root, view);
+		PdfHandle::from_root(root)
 	}
 
 	/// `.ed-pdf` root node.
@@ -655,7 +712,7 @@ impl PdfView {
 	}
 
 	/// Gives the PDF view keyboard focus.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn focus(&self, ui: &mut Document) {
 		if let Some(pw) = self.pw_input {
 			ui.focus(pw);
 		} else if ui.focused() != Some(self.root) {
@@ -665,7 +722,7 @@ impl PdfView {
 
 	/// Shows PDF `bytes`, opening asynchronously on a worker thread. Cheap when
 	/// `bytes` is the same buffer already shown.
-	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, waker: &Wake) {
+	pub fn show(&mut self, ui: &mut Document, bytes: &Arc<[u8]>, waker: &Wake) {
 		if self.bytes.as_ref().is_some_and(|b| Arc::ptr_eq(b, bytes)) {
 			return;
 		}
@@ -678,9 +735,9 @@ impl PdfView {
 	}
 
 	/// Releases cached drawings and background tasks before unmounting.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, ui: &mut Document) {
 		if let Some(timer) = self.live_zoom_timer.take() {
-			ui.cancel_timer(timer);
+			ui.cancel_timer_for(self.root, timer);
 		}
 		self.live_zoom = None;
 		self.pages_dirty = false;
@@ -790,7 +847,7 @@ impl PdfView {
 	/// Per-frame update: drains document open, page renders, and cross-page
 	/// search results, settles live GPU zoom gestures, tracks viewport/scroll
 	/// changes, and queues visible pages when dirty.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
+	pub fn tick(&mut self, ui: &mut Document, now: f64) -> bool {
 		let mut busy = false;
 
 		// 0. Settle live GPU preview zoom once its debounce window elapses.
@@ -944,14 +1001,14 @@ impl PdfView {
 
 	/// Post-layout hook called by `FileView::fit`: keeps `FitWidth` / `FitPage`
 	/// layout synchronized with the pane's laid-out viewport size.
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn fit(&mut self, ui: &mut Document) {
 		if self.doc.is_some() {
 			self.sync_viewport_and_pages(ui);
 		}
 	}
 
 	/// Scrolls smoothly to 0-based `page_index`.
-	pub fn go_to_page<A: 'static>(&mut self, ui: &mut Ui<A>, page_index: usize) {
+	pub fn go_to_page(&mut self, ui: &mut Document, page_index: usize) {
 		if self.live_zoom.is_some() {
 			self.commit_live_zoom(ui);
 		}
@@ -975,7 +1032,7 @@ impl PdfView {
 	}
 
 	/// Navigates to an internal PDF [`Destination`].
-	pub fn go_to_destination<A: 'static>(&mut self, ui: &mut Ui<A>, dest: &Destination) {
+	pub fn go_to_destination(&mut self, ui: &mut Document, dest: &Destination) {
 		if self.live_zoom.is_some() {
 			self.commit_live_zoom(ui);
 		}
@@ -1040,14 +1097,14 @@ impl PdfView {
 
 	/// Sets the zoom mode and re-lays out the page stack while preserving the
 	/// current reading position (anchored around the viewport center).
-	pub fn set_zoom<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: PdfZoom) {
+	pub fn set_zoom(&mut self, ui: &mut Document, zoom: PdfZoom) {
 		let zoom = match zoom {
 			PdfZoom::Percent(p) => PdfZoom::Percent(p.clamp(MIN_ZOOM_PCT, MAX_ZOOM_PCT)),
 			other => other,
 		};
 		let live = self.live_zoom.take();
 		if let Some(timer) = self.live_zoom_timer.take() {
-			ui.cancel_timer(timer);
+			ui.cancel_timer_for(self.root, timer);
 		}
 		if live.is_some() {
 			self.scene.borrow_mut().live_zoom = None;
@@ -1074,13 +1131,7 @@ impl PdfView {
 	/// Updates live GPU preview zoom around viewport pointer `(ev_x, ev_y)`
 	/// without DOM relayout or retained fragment invalidation, scheduling a
 	/// debounced settle commit after [`LIVE_ZOOM_SETTLE_MS`].
-	fn zoom_live_at<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		target_scale: f32,
-		ev_x: f32,
-		ev_y: f32,
-	) {
+	fn zoom_live_at(&mut self, ui: &mut Document, target_scale: f32, ev_x: f32, ev_y: f32) {
 		if self.num_pages() == 0 {
 			return;
 		}
@@ -1110,14 +1161,14 @@ impl PdfView {
 		}
 
 		if let Some(timer) = self.live_zoom_timer.take() {
-			ui.cancel_timer(timer);
+			ui.cancel_timer_for(self.root, timer);
 		}
-		let id = self.id;
-		self.live_zoom_timer = Some(ui.after(LIVE_ZOOM_SETTLE_MS, move |app: &mut A| {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+		let root = self.root;
+		self.live_zoom_timer = Some(ui.after_for(root, LIVE_ZOOM_SETTLE_MS, move |ui| {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				view.live_zoom_timer = None;
 				view.commit_live_zoom(ui);
-			}
+			});
 		}));
 
 		ui.mark_paint(self.canvas);
@@ -1125,9 +1176,9 @@ impl PdfView {
 
 	/// Commits an active live GPU preview zoom into DOM layout, crisp vector
 	/// fragments, and exact cursor-anchored scroll coordinates.
-	fn commit_live_zoom<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn commit_live_zoom(&mut self, ui: &mut Document) {
 		if let Some(timer) = self.live_zoom_timer.take() {
-			ui.cancel_timer(timer);
+			ui.cancel_timer_for(self.root, timer);
 		}
 		let Some(live) = self.live_zoom.take() else {
 			return;
@@ -1148,7 +1199,7 @@ impl PdfView {
 	}
 
 	/// Steps zoom up to the next discrete percentage.
-	pub fn zoom_in<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn zoom_in(&mut self, ui: &mut Document) {
 		let cur = self.effective_scale() * 100.0;
 		let next = ZOOM_STEPS
 			.iter()
@@ -1159,7 +1210,7 @@ impl PdfView {
 	}
 
 	/// Steps zoom down to the previous discrete percentage.
-	pub fn zoom_out<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn zoom_out(&mut self, ui: &mut Document) {
 		let cur = self.effective_scale() * 100.0;
 		let prev = ZOOM_STEPS
 			.iter()
@@ -1171,7 +1222,7 @@ impl PdfView {
 	}
 
 	/// Cycles zoom readout button: `FitWidth -> FitPage -> 100% -> FitWidth`.
-	pub fn cycle_zoom<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn cycle_zoom(&mut self, ui: &mut Document) {
 		let next = match self.zoom {
 			PdfZoom::FitWidth => PdfZoom::FitPage,
 			PdfZoom::FitPage => PdfZoom::Percent(100.0),
@@ -1181,7 +1232,7 @@ impl PdfView {
 	}
 
 	/// Rotates all pages 90° clockwise.
-	pub fn rotate_cw<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn rotate_cw(&mut self, ui: &mut Document) {
 		if self.live_zoom.is_some() {
 			self.commit_live_zoom(ui);
 		}
@@ -1197,7 +1248,7 @@ impl PdfView {
 	}
 
 	/// Toggles the document outline / bookmarks sidebar.
-	pub fn toggle_outline<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn toggle_outline(&mut self, ui: &mut Document) {
 		if self.outline.is_empty() {
 			return;
 		}
@@ -1212,7 +1263,7 @@ impl PdfView {
 	}
 
 	/// Opens the cross-page find bar (`Cmd/Ctrl+F`).
-	pub fn open_find<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn open_find(&mut self, ui: &mut Document) {
 		let seed = self
 			.copy_selection()
 			.filter(|s| !s.is_empty() && !s.contains('\n') && s.len() <= 200);
@@ -1221,19 +1272,19 @@ impl PdfView {
 	}
 
 	/// Seeds the find bar from the current text selection and opens it.
-	pub fn use_selection_for_find<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn use_selection_for_find(&mut self, ui: &mut Document) {
 		self.open_find(ui);
 	}
 
 	/// Opens the go-to-page bar (`Ctrl+G`).
-	pub fn open_goto<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn open_goto(&mut self, ui: &mut Document) {
 		self.find.show(ui, FindMode::Goto, false, None);
 		let hint = format!("Go to page (1–{})", self.num_pages().max(1));
 		self.find.set_goto_hint(ui, hint);
 	}
 
 	/// Closes the find bar and returns focus to the PDF view.
-	pub fn close_find<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn close_find(&mut self, ui: &mut Document) {
 		self.searching = None;
 		self.find.hide(ui);
 		self.focus(ui);
@@ -1328,14 +1379,14 @@ impl PdfView {
 	}
 
 	/// Copies the current text selection to the system clipboard.
-	pub fn copy<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn copy(&self, ui: &mut Document) {
 		if let Some(text) = self.copy_selection() {
 			ui.copy(text);
 		}
 	}
 
 	/// Selects all extracted text in the document.
-	pub fn select_all<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn select_all(&mut self, ui: &mut Document) {
 		let count = self.num_pages();
 		if count == 0 {
 			return;
@@ -1378,7 +1429,7 @@ impl PdfView {
 	}
 
 	/// Clears the active text selection.
-	pub fn clear_selection<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn clear_selection(&mut self, ui: &mut Document) {
 		if self.selection.take().is_some() {
 			self.scene.borrow_mut().selection_rects.clear();
 			ui.mark_paint(self.canvas);
@@ -1386,7 +1437,7 @@ impl PdfView {
 	}
 
 	/// Restarts the cross-page search from the current query and options.
-	fn find_changed<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn find_changed(&mut self, ui: &mut Document) {
 		if self.find.mode() != FindMode::Find {
 			return;
 		}
@@ -1420,7 +1471,7 @@ impl PdfView {
 	}
 
 	/// Advances (`back`: retreats) to the next search hit with wraparound.
-	fn find_step<A: 'static>(&mut self, ui: &mut Ui<A>, back: bool) {
+	fn find_step(&mut self, ui: &mut Document, back: bool) {
 		let total = self.search_hits.len();
 		if total == 0 {
 			return;
@@ -1435,7 +1486,7 @@ impl PdfView {
 	}
 
 	/// Syncs `FindBar`'s `Hits` metadata after a search batch lands.
-	fn sync_find_hits<A: 'static>(&mut self, ui: &mut Ui<A>, added: bool) {
+	fn sync_find_hits(&mut self, ui: &mut Document, added: bool) {
 		let total = self.search_hits.len();
 		self.find.hits.starts = (0..total).collect();
 		self.find.hits.done = self.searching.is_none();
@@ -1463,7 +1514,7 @@ impl PdfView {
 	}
 
 	/// Makes `hit_index` the active search match and smoothly scrolls to it.
-	fn select_search_hit<A: 'static>(&mut self, ui: &mut Ui<A>, hit_index: usize) {
+	fn select_search_hit(&mut self, ui: &mut Document, hit_index: usize) {
 		if hit_index >= self.search_hits.len() {
 			return;
 		}
@@ -1509,9 +1560,9 @@ impl PdfView {
 	}
 
 	/// Resets state for a new document.
-	fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear(&mut self, ui: &mut Document) {
 		if let Some(timer) = self.live_zoom_timer.take() {
-			ui.cancel_timer(timer);
+			ui.cancel_timer_for(self.root, timer);
 		}
 		self.live_zoom = None;
 		self.canvas_size = Size::ZERO;
@@ -1552,8 +1603,8 @@ impl PdfView {
 			scene.a11y_gen = scene.a11y_gen.wrapping_add(1);
 		}
 
-		ui.clear_children(self.outline_list);
-		ui.clear_children(self.overlay);
+		clear_outline(ui, self.outline_list);
+		clear_overlay(ui, self.overlay);
 		ui.add_class(self.overlay, "ed-off");
 		ui.add_class(self.sidebar, "ed-off");
 		ui.add_class(self.outline_btn, "ed-off");
@@ -1576,9 +1627,9 @@ impl PdfView {
 
 	/// Installs a successfully opened document, builds its page stack and
 	/// outline sidebar, and queues the initial visible pages.
-	fn finish_open<A: EditorHost>(&mut self, ui: &mut Ui<A>, opened: OpenedDoc) {
+	fn finish_open(&mut self, ui: &mut Document, opened: OpenedDoc) {
 		ui.remove_class(self.root, "loading");
-		ui.clear_children(self.overlay);
+		clear_overlay(ui, self.overlay);
 		ui.add_class(self.overlay, "ed-off");
 		self.pw_input = None;
 		self.locked = false;
@@ -1630,69 +1681,145 @@ impl PdfView {
 	}
 
 	/// Renders the outline items into `.ed-pdf-outline-list`.
-	fn populate_outline<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		ui.clear_children(self.outline_list);
-		let id = self.id;
-		let items = self.outline.clone();
-		mount_outline_items(ui, self.outline_list, id, &items, 0);
+	fn populate_outline(&self, ui: &mut Document) {
+		let mut flat = Vec::new();
+		flatten_outline(&self.outline, 0, &mut flat);
+		let list = self.outline_list;
+		let root = self.root;
+		let doc_id = self.doc_id;
+		ui.reconcile_children(
+			list,
+			flat
+				.into_iter()
+				.enumerate()
+				.map(|(i, (item, depth))| (list, (doc_id, i), (item, depth))),
+			|ui, parent, _key, (item, depth)| {
+				let title = item.title.clone();
+				let dest = item.dest.clone();
+				let url = item.url.clone();
+				let btn = ui.create(Tag::Button);
+				ui.append(parent, btn);
+				ui!(patch ui, btn =>
+					<button class="ed-pdf-ol-item" role="treeitem" title={title.clone()}
+						on:click={move |ui, ev| {
+							if let Some(dest) = &dest {
+								PdfHandle::from_root(root).with(ui, |ui, view| {
+									view.go_to_destination(ui, dest);
+								});
+							} else if let Some(url) = &url {
+								ui.emit(
+									root,
+									EditorAction::Open {
+										target: OpenTarget::Url(url.clone()),
+										mods:   ev.mods,
+									},
+								);
+							}
+						}}>
+						<span class="ed-pdf-ol-t">{title}</span>
+					</button>
+				);
+				if item.bold {
+					ui.add_class(btn, "bold");
+				}
+				if item.italic {
+					ui.add_class(btn, "italic");
+				}
+				let indent = (10 + (*depth).min(8) * 14) as f32;
+				ui.style(btn).set(P::PaddingLeft, Length::Px(indent));
+				btn
+			},
+			|_, _, _, _| {},
+		);
 	}
 
 	/// Shows an inline password unlock form inside `.ed-pdf-overlay`.
-	fn show_password_prompt<A: EditorHost>(&mut self, ui: &mut Ui<A>, invalid: bool) {
+	fn show_password_prompt(&mut self, ui: &mut Document, invalid: bool) {
 		ui.remove_class(self.root, "loading");
 		self.locked = true;
 		self.error = None;
-		ui.clear_children(self.overlay);
 		ui.remove_class(self.overlay, "ed-off");
 
-		let id = self.id;
-		let r = ui!(ui, self.overlay =>
-			<div class="ed-pdf-lock" role="dialog" aria-label="Unlock encrypted PDF">
-				<span class="ed-pdf-lock-ic"><i:lock/></span>
-				<div class="ed-pdf-lock-t">"This PDF is password protected"</div>
-				<div class="ed-pdf-lock-s">"Enter the password to view this document."</div>
-				<div class="ed-pdf-lock-row">
-					<input ref=pw class="ed-pdf-pw" type="password" placeholder="Password" autocomplete="off"
-						aria-label="PDF password"
-						on:keydown={move |app: &mut A, ev| {
-							if ev.key == Some(Key::Enter) {
-								ev.prevent();
-								ev.stop();
-								submit_password(app, id);
-							}
-						}}/>
-					<button class="btn sm" on:click={move |app: &mut A, _| submit_password(app, id)}>"Unlock"</button>
-				</div>
-				<div ref=err class="ed-pdf-lock-err" role="alert"/>
-			</div>
+		self.overlay_gen = self.overlay_gen.wrapping_add(1);
+		let key = self.overlay_gen;
+		let overlay = self.overlay;
+		let root = self.root;
+		let mut pw_node = None;
+		let mut err_node = None;
+		ui.reconcile_children(
+			overlay,
+			std::iter::once((overlay, key, invalid)),
+			|ui, parent, _, _| {
+				let (mut pw, mut err) = (NodeId::default(), NodeId::default());
+				let lock = ui.create(Tag::Div);
+				ui.append(parent, lock);
+				ui!(patch ui, lock =>
+					<div class="ed-pdf-lock" role="dialog" aria-label="Unlock encrypted PDF">
+						<span class="ed-pdf-lock-ic"><i:lock/></span>
+						<div class="ed-pdf-lock-t">"This PDF is password protected"</div>
+						<div class="ed-pdf-lock-s">"Enter the password to view this document."</div>
+						<div class="ed-pdf-lock-row">
+							<input ref={&mut pw} class="ed-pdf-pw" type="password" placeholder="Password" autocomplete="off"
+								aria-label="PDF password"
+								on:keydown={move |ui, ev| {
+									if ev.key == Some(Key::Enter) {
+										ev.prevent();
+										ev.stop();
+										submit_password(ui, root);
+									}
+								}}/>
+							<button class="btn sm" on:click={move |ui, _| submit_password(ui, root)}>"Unlock"</button>
+						</div>
+						<div ref={&mut err} class="ed-pdf-lock-err" role="alert"/>
+					</div>
+				);
+				pw_node = Some(pw);
+				err_node = Some(err);
+				lock
+			},
+			|_, _, _, _| {},
 		);
-		if invalid {
-			ui.set_text(r.err, "Incorrect password. Please try again.");
+		if invalid && let Some(err) = err_node {
+			ui.set_text(err, "Incorrect password. Please try again.");
 		}
-		self.pw_input = Some(r.pw);
-		ui.focus(r.pw);
+		self.pw_input = pw_node;
+		if let Some(pw) = pw_node {
+			ui.focus(pw);
+		}
 	}
 
 	/// Shows an error card inside `.ed-pdf-overlay`.
-	fn show_error<A: 'static>(&mut self, ui: &mut Ui<A>, message: &str) {
+	fn show_error(&mut self, ui: &mut Document, message: &str) {
 		tracing::warn!(error = message, "failed to open PDF");
 		ui.remove_class(self.root, "loading");
 		self.locked = false;
 		self.error = Some(message.to_owned());
 		self.pw_input = None;
-		ui.clear_children(self.overlay);
 		ui.remove_class(self.overlay, "ed-off");
-		ui!(ui, self.overlay =>
-			<div class="ed-err" role="alert">
-				<span class="ed-err-ic"><i:file-pdf/></span>
-				<div class="ed-err-t">"Unable to open PDF"</div>
-				<div class="ed-err-s">{message.to_owned()}</div>
-			</div>
+		self.overlay_gen = self.overlay_gen.wrapping_add(1);
+		let key = self.overlay_gen;
+		let overlay = self.overlay;
+		ui.reconcile_children(
+			overlay,
+			std::iter::once((overlay, key, message.to_owned())),
+			|ui, parent, _, msg| {
+				let err = ui.create(Tag::Div);
+				ui.append(parent, err);
+				ui!(patch ui, err =>
+					<div class="ed-err" role="alert">
+						<span class="ed-err-ic"><i:file-pdf/></span>
+						<div class="ed-err-t">"Unable to open PDF"</div>
+						<div class="ed-err-s">{msg.clone()}</div>
+					</div>
+				);
+				err
+			},
+			|_, _, _, _| {},
 		);
 	}
 
 	/// Reads the CSS px viewport size of `.ed-pdf-scroll`.
-	fn read_viewport_size<A: 'static>(&self, ui: &Ui<A>) -> Size {
+	fn read_viewport_size(&self, ui: &Document) -> Size {
 		let z = ui.node(self.scroll).style().computed.zoom().max(0.01);
 		let raw = ui.box_size(self.scroll);
 		Size::new(raw.w / z, raw.h / z)
@@ -1700,7 +1827,7 @@ impl PdfView {
 
 	/// Computes the effective scale factor and positions every page in the
 	/// continuous vertical stack, updating `.ed-pdf-canvas`'s CSS size.
-	fn relayout_pages<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn relayout_pages(&mut self, ui: &mut Document) {
 		let mut scene = self.scene.borrow_mut();
 		if scene.pages.is_empty() {
 			return;
@@ -1776,7 +1903,7 @@ impl PdfView {
 
 	/// Checks for viewport resize or scroll movement, updates `current_page`,
 	/// and queues visible + lookahead pages when dirty (zero work when idle).
-	fn sync_viewport_and_pages<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn sync_viewport_and_pages(&mut self, ui: &mut Document) {
 		let vp = self.read_viewport_size(ui);
 		let resized = (vp.w - self.viewport.w).abs() > 0.5 || (vp.h - self.viewport.h).abs() > 0.5;
 		if resized && vp.w > 1.0 && vp.h > 1.0 {
@@ -1815,7 +1942,7 @@ impl PdfView {
 
 	/// Updates `current_page` to the page intersecting the vertical midpoint of
 	/// the scroll viewport.
-	fn update_current_page_from_scroll<A: 'static>(&mut self, ui: &mut Ui<A>, scroll_y: f32) {
+	fn update_current_page_from_scroll(&mut self, ui: &mut Document, scroll_y: f32) {
 		let mid_y = scroll_y + self.viewport.h * 0.4;
 		let idx = {
 			let scene = self.scene.borrow();
@@ -1833,7 +1960,7 @@ impl PdfView {
 
 	/// Updates `current_page` and synchronizes toolbar readouts & accessibility
 	/// only when the page actually changed.
-	fn set_current_page<A: 'static>(&mut self, ui: &mut Ui<A>, idx: usize) {
+	fn set_current_page(&mut self, ui: &mut Document, idx: usize) {
 		if idx != self.current_page {
 			self.current_page = idx;
 			{
@@ -1961,14 +2088,14 @@ impl PdfView {
 
 	/// Converts window pointer coordinates `(x, y)` into `.ed-pdf-scroll`
 	/// viewport local CSS px.
-	fn viewport_point<A: 'static>(&self, ui: &Ui<A>, x: f32, y: f32) -> Vec2 {
+	fn viewport_point(&self, ui: &Document, x: f32, y: f32) -> Vec2 {
 		let z = ui.node(self.scroll).style().computed.zoom().max(0.01);
-		let rect = ui.rect_now(self.scroll);
+		let rect = ui.rect_now(self.scroll).raw();
 		Vec2::new((x - rect.x) / z, (y - rect.y) / z)
 	}
 
 	/// Captures the page-relative anchor under scroll-viewport point `view_pt`.
-	fn capture_zoom_anchor<A: 'static>(&self, ui: &Ui<A>, view_pt: Vec2) -> Option<ZoomAnchor> {
+	fn capture_zoom_anchor(&self, ui: &Document, view_pt: Vec2) -> Option<ZoomAnchor> {
 		let scroll = ui.node(self.scroll).scroll;
 		let doc_pt = Vec2::new(scroll.x + view_pt.x, scroll.y + view_pt.y);
 		self.anchor_for_doc_point(doc_pt, view_pt)
@@ -2001,7 +2128,7 @@ impl PdfView {
 
 	/// Restores both X and Y scroll coordinates so `anchor`'s document point
 	/// lands back at `anchor.view` in the scroll viewport.
-	fn restore_zoom_anchor<A: 'static>(&mut self, ui: &mut Ui<A>, anchor: Option<ZoomAnchor>) {
+	fn restore_zoom_anchor(&mut self, ui: &mut Document, anchor: Option<ZoomAnchor>) {
 		let Some(anchor) = anchor else {
 			return;
 		};
@@ -2034,7 +2161,7 @@ impl PdfView {
 
 	/// Updates the toolbar page readout, cached prev/next disabled flags, and
 	/// zoom label.
-	fn sync_toolbar_readouts<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn sync_toolbar_readouts(&mut self, ui: &mut Document) {
 		let count = self.num_pages();
 		let page_text = if count == 0 {
 			String::from("—")
@@ -2077,7 +2204,7 @@ impl PdfView {
 	}
 
 	/// Updates the cursor on `.ed-pdf-canvas` only when it actually changes.
-	fn set_canvas_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, cursor: Option<Cursor>) {
+	fn set_canvas_cursor(&mut self, ui: &mut Document, cursor: Option<Cursor>) {
 		if cursor != self.last_cursor {
 			self.last_cursor = cursor;
 			ui.set_cursor(self.canvas, cursor);
@@ -2086,9 +2213,9 @@ impl PdfView {
 
 	/// Converts viewport pointer coordinates `(vx, vy)` to `.ed-pdf-canvas`
 	/// local CSS px.
-	fn canvas_point<A: 'static>(&self, ui: &Ui<A>, vx: f32, vy: f32) -> (f32, f32) {
+	fn canvas_point(&self, ui: &Document, vx: f32, vy: f32) -> (f32, f32) {
 		let z = ui.node(self.canvas).style().computed.zoom().max(0.01);
-		let rect = ui.rect_now(self.canvas);
+		let rect = ui.rect_now(self.canvas).raw();
 		((vx - rect.x) / z, (vy - rect.y) / z)
 	}
 
@@ -2301,129 +2428,100 @@ impl PdfView {
 	}
 }
 
-/// Recursively mounts outline items into the bookmarks sidebar.
-fn mount_outline_items<A: EditorHost>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	id: u64,
-	items: &[OutlineItem],
-	depth: usize,
-) {
+/// Unmounts all outline rows in `.ed-pdf-outline-list`.
+fn clear_outline(ui: &mut Document, outline_list: NodeId) {
+	ui.reconcile_children(
+		outline_list,
+		std::iter::empty::<(NodeId, (u64, usize), (OutlineItem, usize))>(),
+		|_, _, _, _| unreachable!(),
+		|_, _, _, _| {},
+	);
+}
+
+/// Unmounts the current overlay card in `.ed-pdf-overlay`.
+fn clear_overlay(ui: &mut Document, overlay: NodeId) {
+	ui.reconcile_children(
+		overlay,
+		std::iter::empty::<(NodeId, u64, String)>(),
+		|_, _, _, _| unreachable!(),
+		|_, _, _, _| {},
+	);
+}
+
+/// Flattens nested outline items with their indentation depth.
+fn flatten_outline(items: &[OutlineItem], depth: usize, out: &mut Vec<(OutlineItem, usize)>) {
 	for item in items {
-		let title = item.title.clone();
-		let dest = item.dest.clone();
-		let url = item.url.clone();
-		let btn = ui!(ui, parent =>
-			<button class="ed-pdf-ol-item" role="treeitem" title={title.clone()}
-				on:click={move |app: &mut A, ev| {
-					if let Some(dest) = &dest {
-						if let Some(PdfMut { ui, view }) = app.pdf(id) {
-							view.go_to_destination(ui, dest);
-						}
-					} else if let Some(url) = &url {
-						app.open(id, &OpenTarget::Url(url.clone()), ev.mods);
-					}
-				}}>
-				<span class="ed-pdf-ol-t">{title}</span>
-			</button>
-		)
-		.root;
-		if item.bold {
-			ui.add_class(btn, "bold");
-		}
-		if item.italic {
-			ui.add_class(btn, "italic");
-		}
-		let indent = (10 + depth.min(8) * 14) as f32;
-		ui.style(btn).set(P::PaddingLeft, Length::Px(indent));
+		out.push((item.clone(), depth));
 		if !item.items.is_empty() {
-			mount_outline_items(ui, parent, id, &item.items, depth + 1);
+			flatten_outline(&item.items, depth + 1, out);
 		}
 	}
 }
 
 /// Submits the password typed in the inline unlock prompt.
-fn submit_password<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(PdfMut { ui, view }) = app.pdf(id) else {
-		return;
-	};
-	let Some(pw_node) = view.pw_input else {
-		return;
-	};
-	let pw = ui.input_value(pw_node).to_owned();
-	ui.add_class(view.root, "loading");
-	view.spawn_open(Some(pw));
+fn submit_password(ui: &mut Document, root: NodeId) {
+	PdfHandle::from_root(root).with(ui, |ui, view| {
+		let Some(pw_node) = view.pw_input else {
+			return;
+		};
+		let pw = ui.input_value(pw_node).to_owned();
+		ui.add_class(view.root, "loading");
+		view.spawn_open(Some(pw));
+	});
 }
 
-/// `FindTarget` adapter connecting [`FindBar`] to [`PdfView`].
-#[derive(Clone, Copy, Debug)]
-struct PdfFind;
-
-impl<A: EditorHost> FindTarget<A> for PdfFind {
-	type Id = u64;
-
-	fn changed(self, app: &mut A, id: u64) {
-		if let Some(PdfMut { ui, view }) = app.pdf(id) {
-			view.find_changed(ui);
-		}
-	}
-
-	fn toggle(self, app: &mut A, id: u64, option: FindOption) {
-		if let Some(PdfMut { ui, view }) = app.pdf(id) {
-			view.find.flip(ui, option);
-			view.find_changed(ui);
-		}
-	}
-
-	fn step(self, app: &mut A, id: u64, direction: FindDirection) {
-		if let Some(PdfMut { ui, view }) = app.pdf(id) {
-			view.find_step(ui, direction == FindDirection::Previous);
-		}
-	}
-
-	fn close(self, app: &mut A, id: u64) {
-		if let Some(PdfMut { ui, view }) = app.pdf(id) {
-			view.close_find(ui);
-		}
-	}
-
-	fn is_goto(self, app: &mut A, id: u64) -> bool {
-		app.pdf(id)
-			.is_some_and(|p| p.view.find.mode() == FindMode::Goto)
-	}
-
-	fn submit_goto(self, app: &mut A, id: u64) {
-		if let Some(PdfMut { ui, view }) = app.pdf(id) {
-			let raw = view.find.query(ui).trim().to_owned();
-			if let Ok(page_num) = raw.parse::<usize>()
-				&& page_num >= 1
-			{
+/// Handles [`FindAction`] emitted by the PDF viewer's [`FindBar`].
+fn on_find_action(ui: &mut Document, root: NodeId, action: &FindAction) -> bool {
+	PdfHandle::from_root(root)
+		.with(ui, |ui, view| match *action {
+			FindAction::Changed => {
+				view.find_changed(ui);
+				true
+			},
+			FindAction::Toggle(option) => {
+				view.find.flip(ui, option);
+				view.find_changed(ui);
+				true
+			},
+			FindAction::Step(direction) => {
+				view.find_step(ui, direction == FindDirection::Previous);
+				true
+			},
+			FindAction::Close => {
 				view.close_find(ui);
-				view.go_to_page(ui, page_num - 1);
-			} else if let Some(labels) = &view.page_labels
-				&& let Some(idx) = labels.iter().position(|l| l.eq_ignore_ascii_case(&raw))
-			{
-				view.close_find(ui);
-				view.go_to_page(ui, idx);
-			}
-		}
-	}
+				true
+			},
+			FindAction::SubmitGoto => {
+				let raw = view.find.query(ui).trim().to_owned();
+				if let Ok(page_num) = raw.parse::<usize>()
+					&& page_num >= 1
+				{
+					view.close_find(ui);
+					view.go_to_page(ui, page_num - 1);
+				} else if let Some(labels) = &view.page_labels
+					&& let Some(idx) = labels.iter().position(|l| l.eq_ignore_ascii_case(&raw))
+				{
+					view.close_find(ui);
+					view.go_to_page(ui, idx);
+				}
+				true
+			},
+			FindAction::Replace(_) | FindAction::OpenReplace => false,
+		})
+		.unwrap_or(false)
 }
 
 /// Handles read-only edit commands (`Copy`, `SelectAll`, `Cancel`).
-fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn before_input(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(input) = ev.before_input.clone() else {
 		return;
 	};
-	if app.ui().closest(ev.target, "input,textarea").is_some() {
+	if ui.closest(ev.target, "input,textarea").is_some() {
 		return;
 	}
 	ev.prevent();
-	let Some(PdfMut { ui, view }) = app.pdf(id) else {
-		return;
-	};
 	if let BeforeInput::Command(cmd) = input {
-		match cmd {
+		PdfHandle::from_root(root).with(ui, |ui, view| match cmd {
 			EditCommand::Copy | EditCommand::Cut => view.copy(ui),
 			EditCommand::SelectAll => view.select_all(ui),
 			EditCommand::Cancel => {
@@ -2434,140 +2532,138 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 				}
 			},
 			_ => {},
-		}
+		});
 	}
 }
 
 /// Handles keyboard shortcuts for navigation, zoom, find, and copy.
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.keeps(&press) || app.ui().closest(ev.target, "input,textarea").is_some() {
+	let policy = ui.context::<CodePolicy>(root);
+	if policy
+		.as_ref()
+		.and_then(|p| p.keeps.as_ref())
+		.is_some_and(|f| f(ui, root, &press))
+		|| ui.closest(ev.target, "input,textarea").is_some()
+	{
 		return;
 	}
-	let chord = app.chord(&press);
+	let chord = policy
+		.as_ref()
+		.map_or_else(|| stencil_code::keys::chord(&press), |p| (p.chord)(ui, root, &press));
 	let (key, mods) = (press.latin_key(), press.mods);
 	let cmd = mods.primary || mods.secondary;
 	let plain = !mods.primary && !mods.secondary && !mods.alt;
 
-	let Some(PdfMut { ui, view }) = app.pdf(id) else {
-		return;
-	};
+	let handled = PdfHandle::from_root(root)
+		.with(ui, |ui, view| {
+			match chord {
+				Some(Chord::Find(_)) => {
+					view.open_find(ui);
+					return true;
+				},
+				Some(Chord::Goto) => {
+					view.open_goto(ui);
+					return true;
+				},
+				Some(Chord::FindStep(back)) => {
+					view.find_step(ui, back);
+					return true;
+				},
+				Some(Chord::Escape) => {
+					if view.find.is_open() {
+						view.close_find(ui);
+						return true;
+					}
+					if view.selection.is_some() {
+						view.clear_selection(ui);
+						return true;
+					}
+				},
+				_ => {},
+			}
 
-	match chord {
-		Some(Chord::Find(_)) => {
-			view.open_find(ui);
-			ev.prevent();
-			ev.stop();
-			return;
-		},
-		Some(Chord::Goto) => {
-			view.open_goto(ui);
-			ev.prevent();
-			ev.stop();
-			return;
-		},
-		Some(Chord::FindStep(back)) => {
-			view.find_step(ui, back);
-			ev.prevent();
-			ev.stop();
-			return;
-		},
-		Some(Chord::Escape) => {
-			if view.find.is_open() {
-				view.close_find(ui);
-				ev.prevent();
-				ev.stop();
-				return;
+			match key {
+				Key::Char('=' | '+') if cmd || plain => {
+					view.zoom_in(ui);
+					true
+				},
+				Key::Char('-') if cmd || plain => {
+					view.zoom_out(ui);
+					true
+				},
+				Key::Char('0') if cmd || plain => {
+					view.set_zoom(ui, PdfZoom::FitWidth);
+					true
+				},
+				Key::PageDown if plain => {
+					if view.zoom == PdfZoom::FitPage {
+						let target = view.current_page.saturating_add(1);
+						view.go_to_page(ui, target);
+					} else {
+						let s = ui.node(view.scroll).scroll;
+						let step = (view.viewport.h * 0.9).max(100.0);
+						ui.scroll_to(view.scroll, s.x, s.y + step, ScrollBehavior::Smooth);
+					}
+					true
+				},
+				Key::PageUp if plain => {
+					if view.zoom == PdfZoom::FitPage {
+						let target = view.current_page.saturating_sub(1);
+						view.go_to_page(ui, target);
+					} else {
+						let s = ui.node(view.scroll).scroll;
+						let step = (view.viewport.h * 0.9).max(100.0);
+						ui.scroll_to(view.scroll, s.x, (s.y - step).max(0.0), ScrollBehavior::Smooth);
+					}
+					true
+				},
+				Key::Home if plain => {
+					view.go_to_page(ui, 0);
+					true
+				},
+				Key::End if plain => {
+					let last = view.num_pages().saturating_sub(1);
+					view.go_to_page(ui, last);
+					true
+				},
+				Key::Down if plain => {
+					let s = ui.node(view.scroll).scroll;
+					ui.set_scroll(view.scroll, s.x, s.y + ARROW_SCROLL_PX);
+					true
+				},
+				Key::Up if plain => {
+					let s = ui.node(view.scroll).scroll;
+					ui.set_scroll(view.scroll, s.x, (s.y - ARROW_SCROLL_PX).max(0.0));
+					true
+				},
+				Key::Right if plain => {
+					let s = ui.node(view.scroll).scroll;
+					let max_x = (ui.scroll_size(view.scroll).w - view.viewport.w).max(0.0);
+					if max_x > 2.0 && s.x < max_x - 1.0 {
+						ui.set_scroll(view.scroll, (s.x + ARROW_SCROLL_PX).min(max_x), s.y);
+					} else {
+						let target = view.current_page.saturating_add(1);
+						view.go_to_page(ui, target);
+					}
+					true
+				},
+				Key::Left if plain => {
+					let s = ui.node(view.scroll).scroll;
+					if s.x > 1.0 {
+						ui.set_scroll(view.scroll, (s.x - ARROW_SCROLL_PX).max(0.0), s.y);
+					} else {
+						let target = view.current_page.saturating_sub(1);
+						view.go_to_page(ui, target);
+					}
+					true
+				},
+				_ => false,
 			}
-			if view.selection.is_some() {
-				view.clear_selection(ui);
-				ev.prevent();
-				ev.stop();
-				return;
-			}
-		},
-		_ => {},
-	}
-
-	let handled = match key {
-		Key::Char('=' | '+') if cmd || plain => {
-			view.zoom_in(ui);
-			true
-		},
-		Key::Char('-') if cmd || plain => {
-			view.zoom_out(ui);
-			true
-		},
-		Key::Char('0') if cmd || plain => {
-			view.set_zoom(ui, PdfZoom::FitWidth);
-			true
-		},
-		Key::PageDown if plain => {
-			if view.zoom == PdfZoom::FitPage {
-				let target = view.current_page.saturating_add(1);
-				view.go_to_page(ui, target);
-			} else {
-				let s = ui.node(view.scroll).scroll;
-				let step = (view.viewport.h * 0.9).max(100.0);
-				ui.scroll_to(view.scroll, s.x, s.y + step, ScrollBehavior::Smooth);
-			}
-			true
-		},
-		Key::PageUp if plain => {
-			if view.zoom == PdfZoom::FitPage {
-				let target = view.current_page.saturating_sub(1);
-				view.go_to_page(ui, target);
-			} else {
-				let s = ui.node(view.scroll).scroll;
-				let step = (view.viewport.h * 0.9).max(100.0);
-				ui.scroll_to(view.scroll, s.x, (s.y - step).max(0.0), ScrollBehavior::Smooth);
-			}
-			true
-		},
-		Key::Home if plain => {
-			view.go_to_page(ui, 0);
-			true
-		},
-		Key::End if plain => {
-			let last = view.num_pages().saturating_sub(1);
-			view.go_to_page(ui, last);
-			true
-		},
-		Key::Down if plain => {
-			let s = ui.node(view.scroll).scroll;
-			ui.set_scroll(view.scroll, s.x, s.y + ARROW_SCROLL_PX);
-			true
-		},
-		Key::Up if plain => {
-			let s = ui.node(view.scroll).scroll;
-			ui.set_scroll(view.scroll, s.x, (s.y - ARROW_SCROLL_PX).max(0.0));
-			true
-		},
-		Key::Right if plain => {
-			let s = ui.node(view.scroll).scroll;
-			let max_x = (ui.scroll_size(view.scroll).w - view.viewport.w).max(0.0);
-			if max_x > 2.0 && s.x < max_x - 1.0 {
-				ui.set_scroll(view.scroll, (s.x + ARROW_SCROLL_PX).min(max_x), s.y);
-			} else {
-				let target = view.current_page.saturating_add(1);
-				view.go_to_page(ui, target);
-			}
-			true
-		},
-		Key::Left if plain => {
-			let s = ui.node(view.scroll).scroll;
-			if s.x > 1.0 {
-				ui.set_scroll(view.scroll, (s.x - ARROW_SCROLL_PX).max(0.0), s.y);
-			} else {
-				let target = view.current_page.saturating_sub(1);
-				view.go_to_page(ui, target);
-			}
-			true
-		},
-		_ => false,
-	};
+		})
+		.unwrap_or(false);
 
 	if handled {
 		ev.prevent();
@@ -2578,7 +2674,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 /// Handles `Ctrl/Cmd+Wheel` zoom on the scroll container using live GPU preview
 /// anchored at the pointer; normal wheel events pass through to native
 /// scrolling.
-fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn wheel(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	if !(ev.mods.primary || ev.mods.secondary) {
 		return;
 	}
@@ -2586,60 +2682,55 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if dy.abs() < 1e-4 {
 		return;
 	}
-	let Some(PdfMut { ui, view }) = app.pdf(id) else {
-		return;
-	};
-	ev.prevent();
-	ev.stop();
-	let next_scale = if ev.precise {
-		let factor = (-dy * 0.004).exp();
-		view.effective_scale() * factor
-	} else {
-		let cur = view.effective_scale() * 100.0;
-		let pct = if dy < 0.0 {
-			ZOOM_STEPS
-				.iter()
-				.copied()
-				.find(|&step| step > cur + 1.0)
-				.unwrap_or(MAX_ZOOM_PCT)
+	PdfHandle::from_root(root).with(ui, |ui, view| {
+		ev.prevent();
+		ev.stop();
+		let next_scale = if ev.precise {
+			let factor = (-dy * 0.004).exp();
+			view.effective_scale() * factor
 		} else {
-			ZOOM_STEPS
-				.iter()
-				.rev()
-				.copied()
-				.find(|&step| step < cur - 1.0)
-				.unwrap_or(MIN_ZOOM_PCT)
+			let cur = view.effective_scale() * 100.0;
+			let pct = if dy < 0.0 {
+				ZOOM_STEPS
+					.iter()
+					.copied()
+					.find(|&step| step > cur + 1.0)
+					.unwrap_or(MAX_ZOOM_PCT)
+			} else {
+				ZOOM_STEPS
+					.iter()
+					.rev()
+					.copied()
+					.find(|&step| step < cur - 1.0)
+					.unwrap_or(MIN_ZOOM_PCT)
+			};
+			pct / 100.0
 		};
-		pct / 100.0
-	};
-	view.zoom_live_at(ui, next_scale, ev.x, ev.y);
+		view.zoom_live_at(ui, next_scale, ev.x, ev.y);
+	});
 }
 
 /// Handles trackpad pinch-to-zoom gestures using live GPU preview anchored at
 /// the pointer.
-fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn magnify(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	if !ev.scale.is_finite() || ev.scale <= 0.0 {
 		return;
 	}
-	let Some(PdfMut { ui, view }) = app.pdf(id) else {
-		return;
-	};
-	ev.prevent();
-	ev.stop();
-	let next_scale = view.effective_scale() * ev.scale;
-	view.zoom_live_at(ui, next_scale, ev.x, ev.y);
+	PdfHandle::from_root(root).with(ui, |ui, view| {
+		ev.prevent();
+		ev.stop();
+		let next_scale = view.effective_scale() * ev.scale;
+		view.zoom_live_at(ui, next_scale, ev.x, ev.y);
+	});
 }
 
 /// Handles pointer down on `.ed-pdf-canvas`: opens the right-click context
 /// menu (preserving selection and reporting link targets), or starts text
 /// selection, double-click word selection, triple-click line selection, or a
 /// link click.
-fn pointer_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn pointer_down(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.button == PointerButton::Secondary {
-		let menu = {
-			let Some(PdfMut { ui, view }) = app.pdf(id) else {
-				return;
-			};
+		let menu = PdfHandle::from_root(root).with(ui, |ui, view| {
 			if view.live_zoom.is_some() {
 				view.commit_live_zoom(ui);
 			}
@@ -2659,169 +2750,168 @@ fn pointer_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			};
 			let selection = view.has_selected_text();
 			MenuContext::Text { selection, target, read_only: true, block: false, diagram: false }
-		};
-		ev.prevent();
-		ev.stop();
-		app.menu(id, ev.x, ev.y, menu);
+		});
+		if let Some(menu) = menu {
+			ev.prevent();
+			ev.stop();
+			ui.emit(root, EditorAction::Menu { x: ev.x, y: ev.y, at: menu });
+		}
 		return;
 	}
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(PdfMut { ui, view }) = app.pdf(id) else {
-		return;
-	};
-	if view.live_zoom.is_some() {
-		view.commit_live_zoom(ui);
-	}
-	view.focus(ui);
-	let (cx, cy) = view.canvas_point(ui, ev.x, ev.y);
-	let on_link = view.hit_link(cx, cy).is_some();
+	PdfHandle::from_root(root).with(ui, |ui, view| {
+		if view.live_zoom.is_some() {
+			view.commit_live_zoom(ui);
+		}
+		view.focus(ui);
+		let (cx, cy) = view.canvas_point(ui, ev.x, ev.y);
+		let on_link = view.hit_link(cx, cy).is_some();
 
-	if ev.clicks >= 3 {
-		if let Some(pos) = view.hit_text(cx, cy, true) {
-			view.selection = Some(view.expand_line(pos));
+		if ev.clicks >= 3 {
+			if let Some(pos) = view.hit_text(cx, cy, true) {
+				view.selection = Some(view.expand_line(pos));
+				view.rebuild_selection_rects();
+				ui.mark_paint(view.canvas);
+			}
+			view.drag = None;
+			ev.prevent();
+			return;
+		}
+		if ev.clicks == 2 {
+			if let Some(pos) = view.hit_text(cx, cy, true) {
+				view.selection = Some(view.expand_word(pos));
+				view.rebuild_selection_rects();
+				ui.mark_paint(view.canvas);
+			}
+			view.drag = None;
+			ev.prevent();
+			return;
+		}
+
+		if ev.mods.shift
+			&& let Some((anchor, _)) = view.selection
+			&& let Some(head) = view.hit_text(cx, cy, false)
+		{
+			view.selection = Some((anchor, head));
 			view.rebuild_selection_rects();
 			ui.mark_paint(view.canvas);
+			view.drag = Some(DragState { start_x: cx, start_y: cy, moved: true, link: false });
+			ev.prevent();
+			return;
 		}
-		view.drag = None;
-		ev.prevent();
-		return;
-	}
-	if ev.clicks == 2 {
-		if let Some(pos) = view.hit_text(cx, cy, true) {
-			view.selection = Some(view.expand_word(pos));
-			view.rebuild_selection_rects();
+
+		if !on_link {
+			if let Some(pos) = view.hit_text(cx, cy, true) {
+				view.selection = Some((pos, pos));
+				view.rebuild_selection_rects();
+			} else {
+				view.clear_selection(ui);
+			}
 			ui.mark_paint(view.canvas);
 		}
-		view.drag = None;
-		ev.prevent();
-		return;
-	}
-
-	if ev.mods.shift
-		&& let Some((anchor, _)) = view.selection
-		&& let Some(head) = view.hit_text(cx, cy, false)
-	{
-		view.selection = Some((anchor, head));
-		view.rebuild_selection_rects();
-		ui.mark_paint(view.canvas);
-		view.drag = Some(DragState { start_x: cx, start_y: cy, moved: true, link: false });
-		ev.prevent();
-		return;
-	}
-
-	if !on_link {
-		if let Some(pos) = view.hit_text(cx, cy, true) {
-			view.selection = Some((pos, pos));
-			view.rebuild_selection_rects();
-		} else {
-			view.clear_selection(ui);
-		}
-		ui.mark_paint(view.canvas);
-	}
-	view.drag = Some(DragState { start_x: cx, start_y: cy, moved: false, link: on_link });
+		view.drag = Some(DragState { start_x: cx, start_y: cy, moved: false, link: on_link });
+	});
 }
 
 /// Handles pointer move on `.ed-pdf-canvas`: extends drag selection or updates
 /// hover cursor over links and selectable text.
-fn pointer_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	let Some(PdfMut { ui, view }) = app.pdf(id) else {
-		return;
-	};
-	let (cx, cy) = view.canvas_point(ui, ev.x, ev.y);
+fn pointer_move(ui: &mut Document, root: NodeId, ev: &Event) {
+	PdfHandle::from_root(root).with(ui, |ui, view| {
+		let (cx, cy) = view.canvas_point(ui, ev.x, ev.y);
 
-	if let Some(mut drag) = view.drag {
-		let dist = (cx - drag.start_x).hypot(cy - drag.start_y);
-		if dist > CLICK_SLOP_PX {
-			drag.moved = true;
-			view.drag = Some(drag);
-			if let Some(head) = view.hit_text(cx, cy, false) {
-				let anchor = view.selection.map_or(head, |(a, _)| a);
-				view.selection = Some((anchor, head));
-				view.rebuild_selection_rects();
-				ui.mark_paint(view.canvas);
+		if let Some(mut drag) = view.drag {
+			let dist = (cx - drag.start_x).hypot(cy - drag.start_y);
+			if dist > CLICK_SLOP_PX {
+				drag.moved = true;
+				view.drag = Some(drag);
+				if let Some(head) = view.hit_text(cx, cy, false) {
+					let anchor = view.selection.map_or(head, |(a, _)| a);
+					view.selection = Some((anchor, head));
+					view.rebuild_selection_rects();
+					ui.mark_paint(view.canvas);
+				}
 			}
+			return;
 		}
-		return;
-	}
 
-	let cursor = if view.hit_link(cx, cy).is_some() {
-		Some(Cursor::Pointer)
-	} else if view.hit_text(cx, cy, true).is_some() {
-		Some(Cursor::Text)
-	} else {
-		None
-	};
-	view.set_canvas_cursor(ui, cursor);
+		let cursor = if view.hit_link(cx, cy).is_some() {
+			Some(Cursor::Pointer)
+		} else if view.hit_text(cx, cy, true).is_some() {
+			Some(Cursor::Text)
+		} else {
+			None
+		};
+		view.set_canvas_cursor(ui, cursor);
+	});
 }
 
 /// Handles pointer release on `.ed-pdf-canvas`: finishes drag selection or
 /// activates a clicked link annotation.
-fn pointer_up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn pointer_up(ui: &mut Document, root: NodeId, ev: &Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let action = {
-		let Some(PdfMut { ui, view }) = app.pdf(id) else {
-			return;
-		};
-		let Some(drag) = view.drag.take() else {
-			return;
-		};
-		let (cx, cy) = view.canvas_point(ui, ev.x, ev.y);
-		if !drag.moved && drag.link {
-			view.hit_link(cx, cy)
-		} else {
-			if !drag.moved
-				&& let Some((a, b)) = view.selection
-				&& a == b
-			{
-				view.clear_selection(ui);
+	let action = PdfHandle::from_root(root)
+		.with(ui, |ui, view| {
+			let drag = view.drag.take()?;
+			let (cx, cy) = view.canvas_point(ui, ev.x, ev.y);
+			if !drag.moved && drag.link {
+				view.hit_link(cx, cy)
+			} else {
+				if !drag.moved
+					&& let Some((a, b)) = view.selection
+					&& a == b
+				{
+					view.clear_selection(ui);
+				}
+				None
 			}
-			None
-		}
-	};
+		})
+		.flatten();
 
 	let Some(action) = action else {
 		return;
 	};
 	match action {
 		AnnotationAction::GoTo(dest) => {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
+			PdfHandle::from_root(root).with(ui, |ui, view| {
 				view.go_to_destination(ui, &dest);
-			}
+			});
 		},
 		AnnotationAction::Uri(url) => {
-			app.open(id, &OpenTarget::Url(url), ev.mods);
+			ui.emit(root, EditorAction::Open { target: OpenTarget::Url(url), mods: ev.mods });
 		},
 		AnnotationAction::Named(name) => {
-			if let Some(PdfMut { ui, view }) = app.pdf(id) {
-				match name.as_str() {
-					"NextPage" => {
-						let target = view.current_page.saturating_add(1);
-						view.go_to_page(ui, target);
-					},
-					"PrevPage" => {
-						let target = view.current_page.saturating_sub(1);
-						view.go_to_page(ui, target);
-					},
-					"FirstPage" => view.go_to_page(ui, 0),
-					"LastPage" => {
-						let last = view.num_pages().saturating_sub(1);
-						view.go_to_page(ui, last);
-					},
-					_ => {},
-				}
-			}
+			PdfHandle::from_root(root).with(ui, |ui, view| match name.as_str() {
+				"NextPage" => {
+					let target = view.current_page.saturating_add(1);
+					view.go_to_page(ui, target);
+				},
+				"PrevPage" => {
+					let target = view.current_page.saturating_sub(1);
+					view.go_to_page(ui, target);
+				},
+				"FirstPage" => view.go_to_page(ui, 0),
+				"LastPage" => {
+					let last = view.num_pages().saturating_sub(1);
+					view.go_to_page(ui, last);
+				},
+				_ => {},
+			});
 		},
 		AnnotationAction::GoToRemote { file, .. } => {
 			if !file.is_empty() {
-				app.open(
-					id,
-					&OpenTarget::Path { path: file, line: None, col: None, fragment: None },
-					Modifiers::default(),
-				);
+				ui.emit(root, EditorAction::Open {
+					target: OpenTarget::Path {
+						path:     file,
+						line:     None,
+						col:      None,
+						fragment: None,
+					},
+					mods:   Modifiers::default(),
+				});
 			}
 		},
 	}
@@ -2831,55 +2921,29 @@ fn pointer_up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 mod tests {
 	use std::time::Duration;
 
-	use stencil_code::{CodeHost, CodeMut, Kind, Mode};
-	use stencil_textbuf::Transaction;
+	use stencil_code::{Kind, Mode};
 	use stencil_ui::{
-		HasUi, HostRequest, InputEvent, Pointer, ScrollPhase,
+		HostRequest, InputEvent, Pointer, ScrollPhase,
 		css::{Keyword as K, Property as P},
 	};
 
 	use super::*;
-	use crate::{ContextCommand, EditorMut, FileAction, FileView, SaveRequest, context_command};
+	use crate::{ContextCommand, EditorSource, FileHandle, FileView, context_command};
 
-	struct App {
-		ui:    Ui<Self>,
-		file:  Option<FileView>,
-		menus: Vec<(u64, f32, f32, MenuContext)>,
+	type Menus = Vec<(f32, f32, MenuContext)>;
+
+	struct Harness {
+		doc:  Document,
+		file: FileHandle,
 	}
 
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl CodeHost for App {
-		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-			None
+	impl Harness {
+		fn pdf(&self) -> Option<PdfHandle> {
+			self.file.view(&self.doc)?.pdf()
 		}
 
-		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-		fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
-			self.menus.push((id, x, y, at));
-		}
-	}
-
-	impl EditorHost for App {
-		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-			Some(EditorMut { ui: &mut self.ui, view: self.file.as_mut()?, doc: None })
-		}
-
-		fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-		fn mode(&mut self, _id: u64, _mode: Mode) {}
-
-		fn action(&mut self, _id: u64, _action: FileAction) {}
-
-		fn waker(&self) -> Wake {
-			Wake::Noop
+		fn menus(&self) -> &Menus {
+			self.doc.state::<Menus>(self.file.root()).unwrap()
 		}
 	}
 
@@ -2953,32 +3017,56 @@ mod tests {
 		Arc::from(buf)
 	}
 
-	fn mount_pdf(bytes: Arc<[u8]>) -> App {
-		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
-		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
-		ui.set_viewport(900.0, 700.0, 1.0);
-		let body = ui.body();
-		ui.style(body)
+	fn mount_pdf(bytes: Arc<[u8]>) -> Harness {
+		let mut doc = Document::new();
+		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+		stencil_kit::add_sheets(&mut doc, crate::SHEETS);
+		doc.set_viewport(900.0, 700.0, 1.0);
+		let body = doc.body();
+		doc.style(body)
 			.set(P::Display, K::Flex)
 			.set(P::Height, 700.0);
-		let mut file = FileView::mount(&mut ui, body, 1, Kind::Pdf, Mode::Pdf, false, Wake::Noop);
-		file.show_bytes(&mut ui, &bytes);
-		let mut app = App { ui, file: Some(file), menus: Vec::new() };
+		let source: EditorSource = Rc::new(RefCell::new(None));
+		let file = FileView::mount(&mut doc, body, Kind::Pdf, Mode::Pdf, false, source);
+		doc.set_state(file.root(), Menus::new());
+		doc.receive_action::<EditorAction>(file.root(), |doc, root, action| {
+			if let EditorAction::Menu { x, y, at } = action {
+				doc.state_mut::<Menus>(root)
+					.unwrap()
+					.push((*x, *y, at.clone()));
+				return true;
+			}
+			false
+		});
+		file.with_view(&mut doc, |doc, view| view.show_bytes(doc, &bytes));
+		let mut app = Harness { doc, file };
 		settle(&mut app);
 		app
 	}
 
-	fn settle(app: &mut App) {
-		let base = app.ui.now;
+	fn frame(app: &mut Harness, now: f64) -> bool {
+		app.doc.set_time(now);
+		app.doc.run_callbacks();
+		let busy = app.file.tick(&mut app.doc, now, true);
+		app.doc.begin_layout_batch();
+		app.doc.update(now);
+		app.doc.finish_layout(|doc| {
+			app.file
+				.with(doc, |doc, view, data| view.fit(doc, data.as_deref()));
+		});
+		busy
+	}
+
+	fn settle(app: &mut Harness) {
+		let base = app.doc.now;
 		for step in 0..400 {
 			let now = base + f64::from(step) * 16.0;
-			app.ui.update(now);
-			let file = app.file.as_mut().expect("mounted");
-			let busy = file.tick(&mut app.ui, None, now, true);
-			file.fit(&mut app.ui, None);
-			app.ui.update(now);
-			if file.media_settled() && !busy {
+			let busy = frame(app, now);
+			let settled = app
+				.file
+				.view(&app.doc)
+				.is_some_and(|v| v.media_settled(&app.doc));
+			if settled && !busy {
 				return;
 			}
 			std::thread::sleep(Duration::from_millis(5));
@@ -2989,55 +3077,56 @@ mod tests {
 	#[test]
 	fn opens_renders_navigates_selects_and_searches_pdf() {
 		let mut app = mount_pdf(sample_pdf());
-		let file = app.file.as_ref().expect("file");
-		assert!(file.media_settled());
-		let facts = file.pdf_facts().expect("pdf facts");
-		assert_eq!(facts.num_pages, 2);
-		assert_eq!(facts.current_page, 1);
-		assert_eq!(facts.version, "1.7");
-		assert_eq!(file.summary(), "2 pages · 612 × 792 pt · PDF 1.7");
+		{
+			let file = app.file.view(&app.doc).expect("file");
+			assert!(file.media_settled(&app.doc));
+			let facts = file.pdf_facts(&app.doc).expect("pdf facts");
+			assert_eq!(facts.num_pages, 2);
+			assert_eq!(facts.current_page, 1);
+			assert_eq!(facts.version, "1.7");
+			assert_eq!(file.summary(&app.doc), "2 pages · 612 × 792 pt · PDF 1.7");
+		}
+
+		let pdf_h = app.pdf().unwrap();
 
 		// Zoom & rotation swap dimensions cleanly.
-		let (w0, h0) = {
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
-			pdf.set_zoom(&mut app.ui, PdfZoom::Percent(100.0));
-			let r = pdf.scene.borrow().pages[0].rect;
-			(r.w, r.h)
-		};
+		let (w0, h0) = pdf_h
+			.with(&mut app.doc, |doc, pdf| {
+				pdf.set_zoom(doc, PdfZoom::Percent(100.0));
+				let r = pdf.scene.borrow().pages[0].rect;
+				(r.w, r.h)
+			})
+			.unwrap();
 		assert!((w0 - 612.0).abs() < 1.5 && (h0 - 792.0).abs() < 1.5);
-		{
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
-			pdf.rotate_cw(&mut app.ui);
+		pdf_h.with(&mut app.doc, |doc, pdf| {
+			pdf.rotate_cw(doc);
 			let r = pdf.scene.borrow().pages[0].rect;
 			assert!((r.w - 792.0).abs() < 1.5 && (r.h - 612.0).abs() < 1.5);
-		}
+		});
 
 		// Outline sidebar toggles.
-		{
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
+		pdf_h.with(&mut app.doc, |doc, pdf| {
 			assert!(!pdf.outline_open);
-			pdf.toggle_outline(&mut app.ui);
+			pdf.toggle_outline(doc);
 			assert!(pdf.outline_open);
-		}
+		});
 
 		// Select All & Copy extracts text across pages.
-		{
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
-			pdf.select_all(&mut app.ui);
+		pdf_h.with(&mut app.doc, |doc, pdf| {
+			pdf.select_all(doc);
 			let copied = pdf.copy_selection().expect("selection text");
 			assert!(copied.contains("Hello PDF World"), "got: {copied}");
 			assert!(copied.contains("Second Page Text"), "got: {copied}");
-		}
+		});
 
 		// Cross-page search finds text on page 2.
-		{
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
-			pdf.open_find(&mut app.ui);
-			pdf.find.set_query(&mut app.ui, "Second Page");
-			pdf.find_changed(&mut app.ui);
-		}
+		pdf_h.with(&mut app.doc, |doc, pdf| {
+			pdf.open_find(doc);
+			pdf.find.set_query(doc, "Second Page");
+			pdf.find_changed(doc);
+		});
 		settle(&mut app);
-		let pdf = app.file.as_ref().unwrap().pdf().unwrap();
+		let pdf = pdf_h.get(&app.doc).unwrap();
 		assert_eq!(pdf.search_hits.len(), 1);
 		assert_eq!(pdf.search_hits[0].page, 1);
 		assert_eq!(pdf.current_page(), 2);
@@ -3047,9 +3136,10 @@ mod tests {
 	#[test]
 	fn right_click_context_menu_preserves_selection_and_detects_links() {
 		let mut app = mount_pdf(sample_pdf());
+		let pdf_h = app.pdf().unwrap();
 		let (text_pt, link_pt) = {
-			let pdf = app.file.as_ref().unwrap().pdf().unwrap();
-			let canvas_rect = app.ui.rect_now(pdf.canvas);
+			let pdf = pdf_h.get(&app.doc).unwrap();
+			let canvas_rect = app.doc.rect_now(pdf.canvas).raw();
 			let scene = pdf.scene.borrow();
 			let vp = scene.pages[0].viewport(pdf.scale, pdf.rotation);
 			let tp = vp.convert_to_viewport_point(100.0, 725.0);
@@ -3061,7 +3151,7 @@ mod tests {
 		};
 
 		// 1. Right-click without selection over plain text.
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
+		app.doc.handle_input(InputEvent::PointerDown {
 			x:       text_pt.0,
 			y:       text_pt.1,
 			button:  PointerButton::Secondary,
@@ -3069,21 +3159,21 @@ mod tests {
 			pointer: Pointer::MOUSE,
 			mods:    Modifiers::default(),
 		});
-		assert_eq!(app.menus.len(), 1);
-		assert_eq!(app.menus[0].3, MenuContext::Text {
-			selection: false,
-			target:    None,
-			read_only: true,
-			block:     false,
-			diagram:   false,
-		});
+		{
+			let menus = app.menus();
+			assert_eq!(menus.len(), 1);
+			assert_eq!(menus[0].2, MenuContext::Text {
+				selection: false,
+				target:    None,
+				read_only: true,
+				block:     false,
+				diagram:   false,
+			});
+		}
 
 		// 2. Select text, then right-click over text: selection must stay intact.
-		{
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
-			pdf.select_all(&mut app.ui);
-		}
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
+		pdf_h.with(&mut app.doc, |doc, pdf| pdf.select_all(doc));
+		app.doc.handle_input(InputEvent::PointerDown {
 			x:       text_pt.0,
 			y:       text_pt.1,
 			button:  PointerButton::Secondary,
@@ -3091,26 +3181,26 @@ mod tests {
 			pointer: Pointer::MOUSE,
 			mods:    Modifiers::default(),
 		});
-		assert_eq!(app.menus.len(), 2);
-		assert_eq!(app.menus[1].3, MenuContext::Text {
-			selection: true,
-			target:    None,
-			read_only: true,
-			block:     false,
-			diagram:   false,
-		});
-		let kept = app
-			.file
-			.as_ref()
-			.unwrap()
-			.pdf()
+		{
+			let menus = app.menus();
+			assert_eq!(menus.len(), 2);
+			assert_eq!(menus[1].2, MenuContext::Text {
+				selection: true,
+				target:    None,
+				read_only: true,
+				block:     false,
+				diagram:   false,
+			});
+		}
+		let kept = pdf_h
+			.get(&app.doc)
 			.unwrap()
 			.copy_selection()
 			.expect("selection preserved on right-click");
 		assert!(kept.contains("Hello PDF World"));
 
 		// 3. Right-click over URI link annotation while text is selected.
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
+		app.doc.handle_input(InputEvent::PointerDown {
 			x:       link_pt.0,
 			y:       link_pt.1,
 			button:  PointerButton::Secondary,
@@ -3118,29 +3208,27 @@ mod tests {
 			pointer: Pointer::MOUSE,
 			mods:    Modifiers::default(),
 		});
-		assert_eq!(app.menus.len(), 3);
-		assert_eq!(app.menus[2].3, MenuContext::Text {
-			selection: true,
-			target:    Some(OpenTarget::Url(String::from("https://stencil.so"))),
-			read_only: true,
-			block:     false,
-			diagram:   false,
-		});
+		{
+			let menus = app.menus();
+			assert_eq!(menus.len(), 3);
+			assert_eq!(menus[2].2, MenuContext::Text {
+				selection: true,
+				target:    Some(OpenTarget::Url(String::from("https://stencil.so"))),
+				read_only: true,
+				block:     false,
+				diagram:   false,
+			});
+		}
 		assert!(
-			app.file
-				.as_ref()
-				.unwrap()
-				.pdf()
-				.unwrap()
-				.has_selected_text(),
+			pdf_h.get(&app.doc).unwrap().has_selected_text(),
 			"selection must remain intact after right-clicking a link"
 		);
 
 		// 4. Context menu commands (Copy, SelectAll, FindSelection) work in
 		//    Mode::Pdf.
-		context_command(&mut app, 1, ContextCommand::Copy);
+		context_command(&mut app.doc, app.file.root(), ContextCommand::Copy);
 		let mut reqs = Vec::new();
-		app.ui.drain_host_requests(&mut reqs);
+		app.doc.drain_host_requests(&mut reqs);
 		let copied = reqs
 			.into_iter()
 			.find_map(|r| match r {
@@ -3152,23 +3240,20 @@ mod tests {
 
 		// Narrow selection to a single line on page 1 so FindSelection seeds
 		// FindBar.
-		{
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
+		pdf_h.with(&mut app.doc, |_, pdf| {
 			let pos = TextPos { page: 0, item: 0, ch: 0 };
 			pdf.selection = Some(pdf.expand_word(pos));
-		}
-		context_command(&mut app, 1, ContextCommand::FindSelection);
+		});
+		context_command(&mut app.doc, app.file.root(), ContextCommand::FindSelection);
 		{
-			let pdf = app.file.as_ref().unwrap().pdf().unwrap();
+			let pdf = pdf_h.get(&app.doc).unwrap();
 			assert!(pdf.find.is_open());
-			assert_eq!(pdf.find.query(&app.ui), "Hello");
+			assert_eq!(pdf.find.query(&app.doc), "Hello");
 		}
-		context_command(&mut app, 1, ContextCommand::SelectAll);
+		context_command(&mut app.doc, app.file.root(), ContextCommand::SelectAll);
 		assert!(
-			app.file
-				.as_ref()
-				.unwrap()
-				.pdf()
+			pdf_h
+				.get(&app.doc)
 				.unwrap()
 				.copy_selection()
 				.unwrap()
@@ -3179,28 +3264,25 @@ mod tests {
 	#[test]
 	fn live_zoom_defers_relayout_and_anchors_cursor_xy() {
 		let mut app = mount_pdf(sample_pdf());
+		let pdf_h = app.pdf().unwrap();
 		// Zoom to 200% so horizontal & vertical scrolling are both possible.
-		{
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
-			pdf.set_zoom(&mut app.ui, PdfZoom::Percent(200.0));
-		}
+		pdf_h.with(&mut app.doc, |doc, pdf| pdf.set_zoom(doc, PdfZoom::Percent(200.0)));
 		settle(&mut app);
 
-		let (scroll_rect, initial_scale, anchor_before, pointer_win) = {
-			let pdf = app.file.as_mut().unwrap().pdf_mut().unwrap();
-			app.ui.set_scroll(pdf.scroll, 180.0, 220.0);
-			pdf.last_scroll = (180.0, 220.0);
-			let sr = app.ui.rect_now(pdf.scroll);
-			let view_pt = Vec2::new(320.0, 240.0);
-			let win = (sr.x + view_pt.x, sr.y + view_pt.y);
-			let anchor = pdf
-				.capture_zoom_anchor(&app.ui, view_pt)
-				.expect("zoom anchor");
-			(sr, pdf.scale, anchor, win)
-		};
+		let (scroll_rect, initial_scale, anchor_before, pointer_win) = pdf_h
+			.with(&mut app.doc, |doc, pdf| {
+				doc.set_scroll(pdf.scroll, 180.0, 220.0);
+				pdf.last_scroll = (180.0, 220.0);
+				let sr = doc.rect_now(pdf.scroll).raw();
+				let view_pt = Vec2::new(320.0, 240.0);
+				let win = (sr.x + view_pt.x, sr.y + view_pt.y);
+				let anchor = pdf.capture_zoom_anchor(doc, view_pt).expect("zoom anchor");
+				(sr, pdf.scale, anchor, win)
+			})
+			.unwrap();
 
 		// Trigger a live pinch zoom (Magnify) at `pointer_win`.
-		Ui::handle_input(&mut app, InputEvent::Magnify {
+		app.doc.handle_input(InputEvent::Magnify {
 			x:     pointer_win.0,
 			y:     pointer_win.1,
 			scale: 1.5,
@@ -3210,9 +3292,9 @@ mod tests {
 		// During live gesture: committed layout scale is untouched and view is
 		// unsettled.
 		{
-			let file = app.file.as_ref().unwrap();
-			assert!(!file.media_settled(), "live zoom must keep view unsettled until commit");
-			let pdf = file.pdf().unwrap();
+			let file = app.file.view(&app.doc).unwrap();
+			assert!(!file.media_settled(&app.doc), "live zoom must keep view unsettled until commit");
+			let pdf = pdf_h.get(&app.doc).unwrap();
 			assert!(pdf.live_zoom.is_some());
 			assert!(pdf.scene.borrow().live_zoom.is_some());
 			assert!(
@@ -3224,12 +3306,12 @@ mod tests {
 		// Settle waits past LIVE_ZOOM_SETTLE_MS and commits layout +
 		// cursor-anchored X & Y.
 		settle(&mut app);
-		let pdf = app.file.as_ref().unwrap().pdf().unwrap();
+		let pdf = pdf_h.get(&app.doc).unwrap();
 		assert!(pdf.live_zoom.is_none());
 		assert!(pdf.scene.borrow().live_zoom.is_none());
 		assert!((pdf.scale - initial_scale * 1.5).abs() < 0.02);
 
-		let scroll_after = app.ui.node(pdf.scroll).scroll;
+		let scroll_after = app.doc.node(pdf.scroll).scroll;
 		assert!(scroll_after.x > 1.0, "zoom must not slam scroll_x to 0 (got {})", scroll_after.x);
 
 		let page_after = pdf.scene.borrow().pages[anchor_before.page_idx].rect;
@@ -3254,21 +3336,18 @@ mod tests {
 
 		// Idle tick + fit must do no work and keep `pages_dirty == false`.
 		assert!(!pdf.pages_dirty);
-		let now = app.ui.now + 16.0;
-		let file = app.file.as_mut().unwrap();
-		let busy = file.tick(&mut app.ui, None, now, true);
-		file.fit(&mut app.ui, None);
-		assert!(!busy);
-		assert!(!file.pdf().unwrap().pages_dirty);
+		let now = app.doc.now + 16.0;
+		assert!(!frame(&mut app, now));
+		assert!(!pdf_h.get(&app.doc).unwrap().pages_dirty);
 	}
 
 	#[test]
 	fn invalid_pdf_settles_with_error_card() {
 		let app = mount_pdf(Arc::from(&b"%PDF-1.7\nnot a valid pdf"[..]));
-		let file = app.file.as_ref().expect("file");
-		assert!(file.media_settled());
-		let pdf = file.pdf().expect("pdf");
+		let file = app.file.view(&app.doc).expect("file");
+		assert!(file.media_settled(&app.doc));
+		let pdf = file.pdf().unwrap().get(&app.doc).expect("pdf");
 		assert!(pdf.error.is_some());
-		assert!(!app.ui.has_class(pdf.overlay, "ed-off"));
+		assert!(!app.doc.has_class(pdf.overlay, "ed-off"));
 	}
 }

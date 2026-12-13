@@ -15,6 +15,7 @@ pub mod view;
 
 use std::sync::Arc;
 
+use stencil_hash::HashSet;
 use stencil_i18n::tr;
 
 use crate::{
@@ -203,7 +204,14 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	let force = std::mem::take(&mut state.force);
 	state.edits_seen = Some(edits);
 	let doc: &stencil_ui::Document = cx.target.document();
-	let sheets = doc.sheets();
+	// Component hosts carry bound copies of their sheets; edits replace
+	// every sheet of a name, so the navigator lists each name once.
+	let mut names = HashSet::default();
+	let sheets: Vec<_> = doc
+		.sheets()
+		.into_iter()
+		.filter(|s| names.insert(s.name))
+		.collect();
 	let kit = doc
 		.ext_ref::<stencil_kit::Installed>()
 		.map_or(&[][..], |installed| &installed.sheets[..]);

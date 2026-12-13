@@ -12,12 +12,12 @@
 //! Delta (`Alt+K`), and Force Call Type.
 
 use stencil_disasm::{
-	DataKind, DisasmOp, EvalExprResult, ExportKind, LocalVarInfo, OperandRepr, SearchHit,
-	SearchKind, StaticSnapshot, TypeKind, TypeSummary, XrefEntry, static_eval_expr,
+	DataKind, DisasmOp, EvalExprResult, ExportKind, LocalVarInfo, OperandRepr, SearchKind,
+	StaticSnapshot, TypeKind, TypeSummary, XrefEntry, static_eval_expr,
 };
-use stencil_hash::HashSet;
+use stencil_hash::{HashMap, HashSet};
 use stencil_kit::ToastLevel;
-use stencil_ui::{AttrValue, Event, EventKind, Key, KeyPress, NodeId, Ui, ui};
+use stencil_ui::{Document, Key, KeyPress, NodeId, RetainedComponent, Tag, ui};
 
 use super::{ActiveModal, BackendPhase, DisasmView, PendingKind};
 use crate::{
@@ -53,71 +53,621 @@ const EXPORT_KINDS: [(ExportKind, &str, &str); 6] = [
 	(ExportKind::PatchedExe, "patched_exe", "Patched Exe"),
 ];
 
-/// Synchronizes `view.modal_host` against `view.modal` without dropping input
-/// focus when updating results or toggle state inside an already-open modal.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
-	if matches!(view.modal, ActiveModal::None) {
-		if !ui.children(view.modal_host).is_empty() {
-			ui.clear_children(view.modal_host);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+	Plain,
+	Xref,
+	Hit,
+}
+
+#[derive(Clone)]
+struct ModalRow {
+	key:   (u64, usize),
+	cells: Vec<(&'static str, String)>,
+}
+
+#[derive(Clone)]
+struct ModalList {
+	row_kind: RowKind,
+	selected: usize,
+	empty:    Option<String>,
+	rows:     Vec<ModalRow>,
+}
+
+#[derive(Clone)]
+struct StatusMsg {
+	text:         String,
+	is_ok:        bool,
+	is_err:       bool,
+	patch_status: bool,
+	mono:         bool,
+}
+
+#[derive(Clone)]
+enum CalcGrid {
+	Empty,
+	Error(String),
+	Rows(Vec<(&'static str, String, String)>),
+}
+
+#[derive(Clone)]
+enum HeadExtra {
+	None,
+	Xrefs { to_n: usize, from_n: usize, show_from: bool },
+	Comment { badge: &'static str, show_toggle: bool, repeatable: bool },
+	Search { kind: SearchKind, backward: bool },
+}
+
+#[derive(Clone)]
+enum ModalBody {
+	FilterList {
+		ph:   &'static str,
+		mono: bool,
+		list: ModalList,
+	},
+	FilterDeltaList {
+		ph:          &'static str,
+		delta_ph:    &'static str,
+		delta_title: &'static str,
+		list:        ModalList,
+	},
+	ListOnly {
+		list: ModalList,
+	},
+	Search {
+		ph:     &'static str,
+		status: String,
+		list:   ModalList,
+	},
+	Calculator {
+		ph:   &'static str,
+		grid: CalcGrid,
+	},
+	TextArea {
+		ph:   &'static str,
+		rows: &'static str,
+	},
+	EditFunc {
+		noreturn: bool,
+		library:  bool,
+		thunk:    bool,
+	},
+	EditSeg,
+	ExportFile {
+		kind: ExportKind,
+	},
+	SingleInput {
+		label:      Option<&'static str>,
+		ph:         &'static str,
+		mono:       bool,
+		spellcheck: bool,
+		status:     Option<StatusMsg>,
+	},
+	TwoInputs {
+		label1: &'static str,
+		ph1:    &'static str,
+		label2: &'static str,
+		ph2:    &'static str,
+	},
+}
+
+#[derive(Clone)]
+struct ModalFoot {
+	hint:         Option<&'static str>,
+	cancel_label: &'static str,
+	preview_btn:  bool,
+	apply_label:  &'static str,
+	jump_calc:    bool,
+	apply_hidden: bool,
+}
+
+#[derive(Clone)]
+struct ModalSpec {
+	key:             String,
+	wide:            bool,
+	title:           String,
+	sub:             Option<String>,
+	kbd:             Option<&'static str>,
+	head_extra:      HeadExtra,
+	warn:            Option<&'static str>,
+	info:            Option<String>,
+	body:            ModalBody,
+	foot:            Option<ModalFoot>,
+	init_primary:    String,
+	init_secondary:  String,
+	init_tertiary:   String,
+	focus_secondary: bool,
+	input_sync_seq:  u64,
+}
+
+#[derive(Clone, Copy)]
+enum FuncFlag {
+	NoReturn,
+	Library,
+	Thunk,
+}
+
+#[derive(Clone)]
+enum ModalAct {
+	Close,
+	Submit,
+	PrimaryInput(String),
+	SecondaryInput(String),
+	TertiaryInput(String),
+	PickRow(usize),
+	XrefDir(bool),
+	ToggleCommentRepeatable,
+	SearchKind(SearchKind),
+	SearchDir(bool),
+	ExecuteSearch,
+	EvalCalc,
+	CopyCalc { text: String, label: String },
+	JumpCalc,
+	ToggleFuncFlag(FuncFlag),
+	SetSegClass(&'static str),
+	SetSegPerms(&'static str),
+	AssemblePreview,
+	SetExportKind(ExportKind),
+}
+
+struct ModalCardState {
+	spec:      ModalSpec,
+	input_seq: Option<u64>,
+}
+
+struct ModalCard;
+
+impl RetainedComponent for ModalCard {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ModalSpec;
+	type State = ModalCardState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let scrim = doc.create(Tag::Div);
+		doc.add_class(scrim, "da-modal-scrim");
+		doc.append(parent, scrim);
+		(scrim, ModalCardState { spec: props, input_seq: None })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, p: Self::Props<'_>) {
+		state.spec = p;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let spec = &state.spec;
+		let (mut primary, mut secondary, mut tertiary) = (None, None, None);
+		ui!(patch doc, root =>
+			<div class="da-modal-scrim"
+				on:click={move |doc, ev| {
+					if ev.target == ev.current {
+						ev.stop();
+						doc.emit(ev.current, ModalAct::Close);
+					}
+				}}>
+				<div class="da-modal" class:wide={spec.wide} data-modal={spec.key.clone()} role="dialog"
+					on:click={|_, ev| ev.stop()}>
+				<div class="da-modal-body">
+					<div class="da-modal-head">
+						<span class="da-modal-title">{spec.title.clone()}</span>
+						if let Some(sub) = &spec.sub {
+							<span class="da-modal-sub mono">{sub.clone()}</span>
+						}
+						if let Some(kbd) = spec.kbd {
+							<span class="da-modal-kbd">{kbd}</span>
+						}
+						match &spec.head_extra {
+							HeadExtra::None => {},
+							HeadExtra::Xrefs { to_n, from_n, show_from } => {
+								<div class="da-modal-seg">
+									<button class="da-modal-seg-btn" class:on={!*show_from}
+										on:click={ModalAct::XrefDir(false)}>{format!("To ({to_n})")}</button>
+									<button class="da-modal-seg-btn" class:on={*show_from}
+										on:click={ModalAct::XrefDir(true)}>{format!("From ({from_n})")}</button>
+								</div>
+							},
+							HeadExtra::Comment { badge, show_toggle, repeatable } => {
+								<div class="da-modal-toggles">
+									<span class="da-modal-tag">{*badge}</span>
+									if *show_toggle {
+										<button class="btn sm da-modal-toggle" class:on={*repeatable}
+											on:click={ModalAct::ToggleCommentRepeatable}>{"Repeatable"}</button>
+									}
+								</div>
+							},
+							HeadExtra::Search { kind, backward } => {
+								<div class="da-modal-toggles">
+									<div class="da-modal-seg">
+										<button class="da-modal-seg-btn" class:on={*kind == SearchKind::Text}
+											on:click={ModalAct::SearchKind(SearchKind::Text)}>{"Text"}</button>
+										<button class="da-modal-seg-btn" class:on={*kind == SearchKind::Bytes}
+											on:click={ModalAct::SearchKind(SearchKind::Bytes)}>{"Bytes"}</button>
+										<button class="da-modal-seg-btn" class:on={*kind == SearchKind::Immediate}
+											on:click={ModalAct::SearchKind(SearchKind::Immediate)}>{"Immediate"}</button>
+									</div>
+									<div class="da-modal-seg">
+										<button class="da-modal-seg-btn" class:on={!*backward} title="Search downward (forward)"
+											on:click={ModalAct::SearchDir(false)}>{"↓ Down"}</button>
+										<button class="da-modal-seg-btn" class:on={*backward} title="Search upward (backward)"
+											on:click={ModalAct::SearchDir(true)}>{"↑ Up"}</button>
+									</div>
+								</div>
+							},
+						}
+					</div>
+					if let Some(warn) = spec.warn {
+						<div class="da-modal-warn">{warn}</div>
+					}
+					if let Some(info) = &spec.info {
+						<div class="da-modal-status">{info.clone()}</div>
+					}
+					match &spec.body {
+						ModalBody::FilterList { ph, mono, list } => {
+							<div class="da-modal-field">
+								<input ref={&mut primary} class="da-modal-in" class:mono={*mono}
+									placeholder={*ph} autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+							</div>
+							<div class="da-modal-list">
+								if list.rows.is_empty() {
+									if let Some(msg) = &list.empty {
+										<div class="da-modal-empty">{msg.clone()}</div>
+									}
+								} else {
+									for (i, row) in list.rows.iter().enumerate(), key = row.key {
+										<div class="da-modal-row"
+											class:da-xref-row={list.row_kind == RowKind::Xref}
+											class:da-hit-row={list.row_kind == RowKind::Hit}
+											class:on={i == list.selected}
+											on:click={ModalAct::PickRow(i)}>
+											for (ci, (cls, txt)) in row.cells.iter().enumerate(), key = ci {
+												<span class={*cls}>{txt.clone()}</span>
+											}
+										</div>
+									}
+								}
+							</div>
+						},
+						ModalBody::FilterDeltaList { ph, delta_ph, delta_title, list } => {
+							<div class="da-modal-field row">
+								<input ref={&mut primary} class="da-modal-in mono"
+									placeholder={*ph} autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+								<input ref={&mut secondary} class="da-modal-in da-modal-in-sm mono"
+									placeholder={*delta_ph} title={*delta_title} autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::SecondaryInput(v));
+									}}/>
+							</div>
+							<div class="da-modal-list">
+								if list.rows.is_empty() {
+									if let Some(msg) = &list.empty {
+										<div class="da-modal-empty">{msg.clone()}</div>
+									}
+								} else {
+									for (i, row) in list.rows.iter().enumerate(), key = row.key {
+										<div class="da-modal-row" class:on={i == list.selected}
+											on:click={ModalAct::PickRow(i)}>
+											for (ci, (cls, txt)) in row.cells.iter().enumerate(), key = ci {
+												<span class={*cls}>{txt.clone()}</span>
+											}
+										</div>
+									}
+								}
+							</div>
+						},
+						ModalBody::ListOnly { list } => {
+							<div class="da-modal-list">
+								if list.rows.is_empty() {
+									if let Some(msg) = &list.empty {
+										<div class="da-modal-empty">{msg.clone()}</div>
+									}
+								} else {
+									for (i, row) in list.rows.iter().enumerate(), key = row.key {
+										<div class="da-modal-row" class:on={i == list.selected}
+											on:click={ModalAct::PickRow(i)}>
+											for (ci, (cls, txt)) in row.cells.iter().enumerate(), key = ci {
+												<span class={*cls}>{txt.clone()}</span>
+											}
+										</div>
+									}
+								}
+							</div>
+						},
+						ModalBody::Search { ph, status, list } => {
+							<div class="da-modal-field row">
+								<input ref={&mut primary} class="da-modal-in mono"
+									placeholder={*ph} autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+								<button class="btn sm accent" on:click={ModalAct::ExecuteSearch}>{"Find"}</button>
+							</div>
+							<div class="da-modal-status">{status.clone()}</div>
+							<div class="da-modal-list">
+								if list.rows.is_empty() {
+									if let Some(msg) = &list.empty {
+										<div class="da-modal-empty">{msg.clone()}</div>
+									}
+								} else {
+									for (i, row) in list.rows.iter().enumerate(), key = row.key {
+										<div class="da-modal-row da-hit-row" class:on={i == list.selected}
+											on:click={ModalAct::PickRow(i)}>
+											for (ci, (cls, txt)) in row.cells.iter().enumerate(), key = ci {
+												<span class={*cls}>{txt.clone()}</span>
+											}
+										</div>
+									}
+								}
+							</div>
+						},
+						ModalBody::Calculator { ph, grid } => {
+							<div class="da-modal-field row">
+								<input ref={&mut primary} class="da-modal-in mono"
+									placeholder={*ph} autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+								<button class="btn sm" on:click={ModalAct::EvalCalc}>{"Eval"}</button>
+							</div>
+							<div class="da-calc-grid">
+								match grid {
+									CalcGrid::Empty => {
+										<div class="da-modal-empty">{"Enter an expression using hex, decimal, binary, operators, $, or symbols"}</div>
+									},
+									CalcGrid::Error(err) => {
+										<div class="da-modal-status is-err">{err.clone()}</div>
+									},
+									CalcGrid::Rows(rows) => {
+										for (label, display, copy) in rows.iter(), key = *label {
+											<div class="da-calc-row" title="Click to copy"
+												on:click={ModalAct::CopyCalc { text: copy.clone(), label: (*label).to_owned() }}>
+												<span class="da-calc-k">{*label}</span>
+												<span class="da-calc-v mono">{display.clone()}</span>
+											</div>
+										}
+									},
+								}
+							</div>
+						},
+						ModalBody::TextArea { ph, rows } => {
+							<div class="da-modal-field">
+								<textarea ref={&mut primary} class="da-modal-area mono"
+									rows={*rows} placeholder={*ph} spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+							</div>
+						},
+						ModalBody::EditFunc { noreturn, library, thunk } => {
+							<div class="da-modal-field row">
+								<span class="da-modal-lbl">{"Start EA"}</span>
+								<input ref={&mut primary} class="da-modal-in mono"
+									placeholder="0x401000" autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+								<span class="da-modal-lbl">{"End EA"}</span>
+								<input ref={&mut secondary} class="da-modal-in mono"
+									placeholder="0x401100" autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::SecondaryInput(v));
+									}}/>
+							</div>
+							<div class="da-modal-field">
+								<div class="da-modal-toggles">
+									<button class="btn sm da-modal-toggle" class:on={*noreturn}
+										on:click={ModalAct::ToggleFuncFlag(FuncFlag::NoReturn)}>{"No Return"}</button>
+									<button class="btn sm da-modal-toggle" class:on={*library}
+										on:click={ModalAct::ToggleFuncFlag(FuncFlag::Library)}>{"Library"}</button>
+									<button class="btn sm da-modal-toggle" class:on={*thunk}
+										on:click={ModalAct::ToggleFuncFlag(FuncFlag::Thunk)}>{"Thunk"}</button>
+								</div>
+							</div>
+						},
+						ModalBody::EditSeg => {
+							<div class="da-modal-field row">
+								<span class="da-modal-lbl">{"Name"}</span>
+								<input ref={&mut primary} class="da-modal-in mono"
+									placeholder=".text, __TEXT…" autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+							</div>
+							<div class="da-modal-field row">
+								<span class="da-modal-lbl">{"Class"}</span>
+								<input ref={&mut secondary} class="da-modal-in mono"
+									placeholder="CODE, DATA, BSS, CONST" autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::SecondaryInput(v));
+									}}/>
+							</div>
+							<div class="da-modal-preset-row">
+								for p in ["CODE", "DATA", "BSS", "CONST"], key = p {
+									<button class="btn sm quiet" on:click={move |doc, ev| {
+										ev.stop();
+										if let Some(n) = secondary {
+											doc.set_input_value(n, p);
+										}
+										doc.emit(ev.current, ModalAct::SetSegClass(p));
+									}}>{p}</button>
+								}
+							</div>
+							<div class="da-modal-field row">
+								<span class="da-modal-lbl">{"Perms"}</span>
+								<input ref={&mut tertiary} class="da-modal-in mono"
+									placeholder="r-x, rw-, r--" autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::TertiaryInput(v));
+									}}/>
+							</div>
+							<div class="da-modal-preset-row">
+								for p in ["r-x", "rw-", "r--", "rwx"], key = p {
+									<button class="btn sm quiet mono" on:click={move |doc, ev| {
+										ev.stop();
+										if let Some(n) = tertiary {
+											doc.set_input_value(n, p);
+										}
+										doc.emit(ev.current, ModalAct::SetSegPerms(p));
+									}}>{p}</button>
+								}
+							</div>
+						},
+						ModalBody::ExportFile { kind } => {
+							<div class="da-modal-field">
+								<div class="da-modal-toggles">
+									for (ek, code, label) in EXPORT_KINDS.iter(), key = *code {
+										<button class="btn sm da-modal-toggle" class:on={*ek == *kind}
+											on:click={ModalAct::SetExportKind(*ek)}>{*label}</button>
+									}
+								</div>
+							</div>
+							<div class="da-modal-field row">
+								<span class="da-modal-lbl">{"Output"}</span>
+								<input ref={&mut primary} class="da-modal-in mono"
+									placeholder="/path/to/output.c" autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+							</div>
+						},
+						ModalBody::SingleInput { label, ph, mono, spellcheck, status } => {
+							<div class="da-modal-field" class:row={label.is_some()}>
+								if let Some(lbl) = label {
+									<span class="da-modal-lbl">{*lbl}</span>
+								}
+								<input ref={&mut primary} class="da-modal-in" class:mono={*mono}
+									placeholder={*ph} autocomplete="off"
+									spellcheck={if *spellcheck { None } else { Some("false") }}
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+							</div>
+							if let Some(st) = status {
+								<div class="da-modal-status"
+									class:da-patch-status={st.patch_status}
+									class:mono={st.mono}
+									class:is-ok={st.is_ok}
+									class:is-err={st.is_err}>{st.text.clone()}</div>
+							}
+						},
+						ModalBody::TwoInputs { label1, ph1, label2, ph2 } => {
+							<div class="da-modal-field row">
+								<span class="da-modal-lbl">{*label1}</span>
+								<input ref={&mut primary} class="da-modal-in mono"
+									placeholder={*ph1} autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::PrimaryInput(v));
+									}}/>
+							</div>
+							<div class="da-modal-field row">
+								<span class="da-modal-lbl">{*label2}</span>
+								<input ref={&mut secondary} class="da-modal-in mono"
+									placeholder={*ph2} autocomplete="off" spellcheck="false"
+									on:input={move |doc, ev| {
+										let v = doc.input_value(ev.target).to_owned();
+										doc.emit(ev.current, ModalAct::SecondaryInput(v));
+									}}/>
+							</div>
+						},
+					}
+					if let Some(foot) = &spec.foot {
+						<div class="da-modal-foot">
+							if let Some(hint) = foot.hint {
+								<span class="da-modal-hint">{hint}</span>
+								<span class="da-modal-sp"/>
+							}
+							<button class="btn sm quiet" on:click={ModalAct::Close}>{foot.cancel_label}</button>
+							if foot.preview_btn {
+								<button class="btn sm" on:click={ModalAct::AssemblePreview}>{"Preview"}</button>
+							}
+							<button class="btn sm accent" class:hidden={foot.apply_hidden}
+								on:click={if foot.jump_calc { ModalAct::JumpCalc } else { ModalAct::Submit }}>
+								{foot.apply_label}
+							</button>
+						</div>
+					}
+				</div>
+			</div>
+			</div>
+		);
+
+		let previous = state.input_seq.replace(spec.input_sync_seq);
+		if previous != Some(spec.input_sync_seq)
+			&& let Some(n) = primary
+		{
+			doc.set_input_value(n, &spec.init_primary);
 		}
-		view.modal_rendered = view.modal_rev;
-		return;
+		if previous.is_none() {
+			if let Some(n) = secondary {
+				doc.set_input_value(n, &spec.init_secondary);
+			}
+			if let Some(n) = tertiary {
+				doc.set_input_value(n, &spec.init_tertiary);
+			}
+			if let Some(n) = if spec.focus_secondary {
+				secondary.or(primary)
+			} else {
+				primary
+			} {
+				doc.focus(n);
+			}
+		}
 	}
+}
 
-	let key = modal_key(&view.modal);
-	let existing_card = first_modal_card(ui, view.modal_host);
-	let same_modal = existing_card.is_some_and(|c| attr_eq(ui, c, "data-modal", &key));
+/// Actions bubble to the pane's stable modal slot across dialog changes.
+pub fn mount(ui: &mut Document, root: NodeId, id: u64) {
+	ui.on_action(root, move |doc, act: &ModalAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| handle_action(app, id, &act));
+		true
+	});
+}
 
-	// Async lists that arrive from background worker replies outside
-	// `modal_rev`.
-	let xref_rev = view.inspector.rev.to_string();
-	let xrefs_stale = matches!(view.modal, ActiveModal::Xrefs { .. })
-		&& existing_card
-			.and_then(|c| find_slot(ui, c, "list"))
-			.is_none_or(|n| !attr_eq(ui, n, "data-xref-rev", &xref_rev));
-
-	let side_rev = view.sidebar.rev.to_string();
-	let types_stale = matches!(
-		view.modal,
-		ActiveModal::StructOffset { .. }
-			| ActiveModal::DeclareStruct { .. }
-			| ActiveModal::EnumPicker { .. }
-			| ActiveModal::JumpBookmark { .. }
-	) && existing_card
-		.and_then(|c| find_slot(ui, c, "list"))
-		.is_none_or(|n| !attr_eq(ui, n, "data-side-rev", &side_rev));
-
-	let pseudo_rev = view.pseudo.rev.to_string();
-	let lvars_stale = matches!(view.modal, ActiveModal::MapLvar { .. })
-		&& existing_card
-			.and_then(|c| find_slot(ui, c, "list"))
-			.is_none_or(|n| !attr_eq(ui, n, "data-pseudo-rev", &pseudo_rev));
-
-	if same_modal
-		&& view.modal_rendered == view.modal_rev
-		&& !xrefs_stale
-		&& !types_stale
-		&& !lvars_stale
-	{
-		return;
-	}
-
-	view.modal_rendered = view.modal_rev;
-	let id = view.id;
-
-	if !same_modal {
-		ui.clear_children(view.modal_host);
-		mount_modal(ui, view, block, id, &key);
-	} else if let Some(card) = existing_card {
-		patch_modal(ui, view, block, id, card);
-	}
+/// Key the card by dialog identity, not query or selection, so input focus and
+/// composition survive list updates. Construct results only inside the memo.
+pub fn sync(ui: &mut Document, view: &DisasmView, block: &DisasmBlock) {
+	let slot = super::modal_slot(ui, view.root);
+	let open = !matches!(view.modal, ActiveModal::None);
+	let revision = open.then_some((
+		view.modal_rev,
+		view.modal_input_seq,
+		view.inspector.rev,
+		view.sidebar.rev,
+		view.pseudo.rev,
+	));
+	ui!(retain ui, slot =>
+		<div class="da-modal-host" memo={revision}>
+			for key in open.then(|| modal_key(&view.modal)).into_iter(), key = key.clone() {
+				<ModalCard props={build_modal_spec(view, block, key)}/>
+			}
+		</div>
+	);
 }
 
 /// Handles keyboard navigation and submission for the active modal.
 ///
 /// Returns `true` when the key press was consumed by the modal.
 pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
-	let modal = match app.stage.disasm(id) {
+	let modal = match app.stage.registered::<crate::view::disasm::DisasmView>(id) {
 		Some(v) if !matches!(v.modal, ActiveModal::None) => v.modal.clone(),
 		_ => return false,
 	};
@@ -168,6 +718,329 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			},
 		},
 		_ => false,
+	}
+}
+
+fn handle_action(app: &mut Tern, id: u64, act: &ModalAct) {
+	match act {
+		ModalAct::Close => super::close_modal(app, id),
+		ModalAct::Submit => submit_active(app, id),
+		ModalAct::PrimaryInput(val) => {
+			enum Follow {
+				None,
+				Render,
+				Calc(String),
+			}
+			let follow = if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				let mut f = Follow::None;
+				match &mut v.modal {
+					ActiveModal::Jump { query, selected } => {
+						*query = val.clone();
+						*selected = 0;
+						v.modal_rev = v.modal_rev.wrapping_add(1);
+						f = Follow::Render;
+					},
+					ActiveModal::Xrefs { filter, selected, .. } => {
+						*filter = val.clone();
+						*selected = 0;
+						v.modal_rev = v.modal_rev.wrapping_add(1);
+						f = Follow::Render;
+					},
+					ActiveModal::Rename { value, .. } => *value = val.clone(),
+					ActiveModal::SetType { value, .. } => *value = val.clone(),
+					ActiveModal::Comment { value, .. } => *value = val.clone(),
+					ActiveModal::Search { query, hits, selected, searching, .. } => {
+						*query = val.clone();
+						if !hits.is_empty() || *searching {
+							hits.clear();
+							*selected = 0;
+							*searching = false;
+							v.modal_rev = v.modal_rev.wrapping_add(1);
+							f = Follow::Render;
+						}
+					},
+					ActiveModal::PatchBytes { hex_input, .. } => {
+						*hex_input = val.clone();
+						v.modal_rev = v.modal_rev.wrapping_add(1);
+						f = Follow::Render;
+					},
+					ActiveModal::Calculator { expr } => {
+						*expr = val.clone();
+						v.modal_rev = v.modal_rev.wrapping_add(1);
+						f = Follow::Calc(val.clone());
+					},
+					ActiveModal::StructOffset { query, selected, .. }
+					| ActiveModal::DeclareStruct { query, selected, .. }
+					| ActiveModal::EnumPicker { query, selected, .. }
+					| ActiveModal::JumpBookmark { query, selected } => {
+						*query = val.clone();
+						*selected = 0;
+						v.modal_rev = v.modal_rev.wrapping_add(1);
+						f = Follow::Render;
+					},
+					ActiveModal::EditFunction { start_hex, .. } => *start_hex = val.clone(),
+					ActiveModal::EditSegment { name, .. } => *name = val.clone(),
+					ActiveModal::RebaseProgram { delta_hex } => {
+						*delta_hex = val.clone();
+						v.modal_rev = v.modal_rev.wrapping_add(1);
+						f = Follow::Render;
+					},
+					ActiveModal::Assemble { text, .. } => *text = val.clone(),
+					ActiveModal::MakeArray { count_str, .. } => *count_str = val.clone(),
+					ActiveModal::ManualOperand { text, .. } => *text = val.clone(),
+					ActiveModal::ExportFile { path, .. }
+					| ActiveModal::LoadHeader { path }
+					| ActiveModal::RunScript { path } => *path = val.clone(),
+					ActiveModal::BookmarkNote { note, .. } => *note = val.clone(),
+					ActiveModal::SetLvarType { decl, .. }
+					| ActiveModal::SetStackVarType { decl, .. }
+					| ActiveModal::ForceCallType { decl, .. } => *decl = val.clone(),
+					ActiveModal::SetLvarComment { text, .. } => *text = val.clone(),
+					ActiveModal::RenameStackVar { name, .. } => *name = val.clone(),
+					ActiveModal::RenameRegister { reg, .. } => *reg = val.clone(),
+					ActiveModal::SetSpDelta { delta_str, .. } => *delta_str = val.clone(),
+					ActiveModal::None | ActiveModal::MapLvar { .. } => {},
+				}
+				f
+			} else {
+				Follow::None
+			};
+			match follow {
+				Follow::None => {},
+				Follow::Render => app.render(),
+				Follow::Calc(expr) => run_calculator_eval(app, id, expr),
+			}
+		},
+		ModalAct::SecondaryInput(val) => {
+			let mut need_render = false;
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				match &mut v.modal {
+					ActiveModal::StructOffset { delta, .. } => {
+						*delta = parse_signed_i64(val).unwrap_or(0);
+						v.modal_rev = v.modal_rev.wrapping_add(1);
+						need_render = true;
+					},
+					ActiveModal::EditFunction { end_hex, .. } => *end_hex = val.clone(),
+					ActiveModal::EditSegment { class, .. } => *class = val.clone(),
+					ActiveModal::RenameRegister { name, .. } => *name = val.clone(),
+					_ => {},
+				}
+			}
+			if need_render {
+				app.render();
+			}
+		},
+		ModalAct::TertiaryInput(val) => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id)
+				&& let ActiveModal::EditSegment { perms, .. } = &mut v.modal
+			{
+				*perms = val.clone();
+			}
+		},
+		ModalAct::PickRow(ix) => pick_modal_row(app, id, *ix),
+		ModalAct::XrefDir(from) => set_xref_dir(app, id, *from),
+		ModalAct::ToggleCommentRepeatable => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id)
+				&& let ActiveModal::Comment { repeatable, kind, .. } = &mut v.modal
+			{
+				*repeatable = !*repeatable;
+				*kind = Some(String::from(if *repeatable { "repeatable" } else { "regular" }));
+				v.modal_rev = v.modal_rev.wrapping_add(1);
+			}
+			app.render();
+		},
+		ModalAct::SearchKind(next_kind) => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id)
+				&& let ActiveModal::Search { kind, hits, selected, searching, .. } = &mut v.modal
+			{
+				*kind = *next_kind;
+				hits.clear();
+				*selected = 0;
+				*searching = false;
+				v.modal_rev = v.modal_rev.wrapping_add(1);
+			}
+			app.render();
+		},
+		ModalAct::SearchDir(backward) => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				v.search_backward = *backward;
+				v.modal_rev = v.modal_rev.wrapping_add(1);
+			}
+			app.render();
+		},
+		ModalAct::ExecuteSearch => execute_search(app, id),
+		ModalAct::EvalCalc => {
+			let expr = app
+				.stage
+				.registered::<DisasmView>(id)
+				.and_then(|v| match &v.modal {
+					ActiveModal::Calculator { expr } => Some(expr.clone()),
+					_ => None,
+				})
+				.unwrap_or_default();
+			run_calculator_eval(app, id, expr);
+		},
+		ModalAct::CopyCalc { text, label } => {
+			if !text.is_empty() {
+				super::menus::copy_text(app, text, label);
+			}
+		},
+		ModalAct::JumpCalc => jump_calculator_result(app, id),
+		ModalAct::ToggleFuncFlag(flag) => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id)
+				&& let ActiveModal::EditFunction { noreturn, library, thunk, .. } = &mut v.modal
+			{
+				match flag {
+					FuncFlag::NoReturn => *noreturn = !*noreturn,
+					FuncFlag::Library => *library = !*library,
+					FuncFlag::Thunk => *thunk = !*thunk,
+				}
+				v.modal_rev = v.modal_rev.wrapping_add(1);
+			}
+			app.render();
+		},
+		ModalAct::SetSegClass(preset) => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id)
+				&& let ActiveModal::EditSegment { class, .. } = &mut v.modal
+			{
+				*class = (*preset).to_owned();
+			}
+		},
+		ModalAct::SetSegPerms(preset) => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id)
+				&& let ActiveModal::EditSegment { perms, .. } = &mut v.modal
+			{
+				*perms = (*preset).to_owned();
+			}
+		},
+		ModalAct::AssemblePreview => {
+			let Some((target_ea, insn)) =
+				app.stage
+					.registered::<DisasmView>(id)
+					.and_then(|v| match &v.modal {
+						ActiveModal::Assemble { ea, text } => Some((*ea, text.trim().to_owned())),
+						_ => None,
+					})
+			else {
+				return;
+			};
+			if insn.is_empty() {
+				return;
+			}
+			super::submit_op(
+				app,
+				id,
+				DisasmOp::Assemble { ea: target_ea, text: insn, patch: false },
+				PendingKind::Assemble { ea: target_ea, patch: false },
+			);
+		},
+		ModalAct::SetExportKind(ek) => {
+			let next_path = super::default_export_path(app, id, *ek);
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id)
+				&& let ActiveModal::ExportFile { kind, path } = &mut v.modal
+			{
+				*kind = *ek;
+				*path = next_path;
+				v.modal_rev = v.modal_rev.wrapping_add(1);
+				v.modal_input_seq = v.modal_input_seq.wrapping_add(1);
+			}
+			app.render();
+		},
+	}
+}
+
+fn pick_modal_row(app: &mut Tern, id: u64, ix: usize) {
+	enum Picked {
+		None,
+		Jump(u64),
+		Op(DisasmOp),
+	}
+	let block = app.session.pane(id).and_then(Pane::disasm).cloned();
+	let picked = {
+		let Some(view) = app.stage.registered::<DisasmView>(id) else {
+			return;
+		};
+		match &view.modal {
+			ActiveModal::Jump { query, .. } => block
+				.as_ref()
+				.and_then(|b| {
+					jump_candidates(view, b, query)
+						.get(ix)
+						.map(|it| Picked::Jump(it.ea))
+				})
+				.unwrap_or(Picked::None),
+			ActiveModal::Xrefs { ea, show_from, filter, .. } => {
+				filtered_xrefs(view, *ea, *show_from, filter)
+					.get(ix)
+					.map_or(Picked::None, |e| Picked::Jump(e.ea))
+			},
+			ActiveModal::Search { hits, .. } => {
+				hits.get(ix).map_or(Picked::None, |h| Picked::Jump(h.ea))
+			},
+			ActiveModal::StructOffset { ea, op_index, query, delta, .. } => {
+				filtered_struct_types(view, query)
+					.get(ix)
+					.map_or(Picked::None, |ty| {
+						Picked::Op(DisasmOp::SetOperandReprEx {
+							ea:       *ea,
+							op_index: *op_index,
+							repr:     OperandRepr::StructOffset,
+							target:   Some(ty.name.clone()),
+							delta:    Some(*delta),
+						})
+					})
+			},
+			ActiveModal::DeclareStruct { ea, query, .. } => filtered_struct_types(view, query)
+				.get(ix)
+				.map_or(Picked::None, |ty| {
+					Picked::Op(DisasmOp::MakeDataEx {
+						ea:          *ea,
+						kind:        DataKind::Struct,
+						struct_name: Some(ty.name.clone()),
+						count:       None,
+					})
+				}),
+			ActiveModal::EnumPicker { ea, op_index, query, .. } => filtered_enum_types(view, query)
+				.get(ix)
+				.map_or(Picked::None, |ty| {
+					Picked::Op(DisasmOp::SetOperandReprEx {
+						ea:       *ea,
+						op_index: *op_index,
+						repr:     OperandRepr::Enum,
+						target:   Some(ty.name.clone()),
+						delta:    None,
+					})
+				}),
+			ActiveModal::MapLvar { func_ea, src_name, .. } => map_lvar_candidates(view, src_name)
+				.get(ix)
+				.map_or(Picked::None, |lv| {
+					Picked::Op(DisasmOp::MapLvar {
+						func_ea:  *func_ea,
+						src_name: src_name.clone(),
+						dst_name: lv.name.clone(),
+					})
+				}),
+			ActiveModal::JumpBookmark { query, .. } => block
+				.as_ref()
+				.and_then(|b| {
+					filtered_bookmarks(view, b, query)
+						.get(ix)
+						.map(|m| Picked::Jump(m.ea))
+				})
+				.unwrap_or(Picked::None),
+			_ => Picked::None,
+		}
+	};
+	match picked {
+		Picked::None => {},
+		Picked::Jump(ea) => {
+			super::jump_to(app, id, ea);
+			super::close_modal(app, id);
+		},
+		Picked::Op(op) => {
+			super::submit_op(app, id, op, PendingKind::Mutation);
+			super::close_modal(app, id);
+		},
 	}
 }
 
@@ -229,369 +1102,1115 @@ fn modal_key(modal: &ActiveModal) -> String {
 	}
 }
 
-/// Returns the `.da-modal` card node inside `modal_host`, if mounted.
-fn first_modal_card(ui: &Ui<Tern>, host: NodeId) -> Option<NodeId> {
-	let scrim = ui.children(host).first().copied()?;
-	ui.children(scrim).first().copied()
+fn make_list(
+	raw: Vec<(u64, Vec<(&'static str, String)>)>,
+	selected: usize,
+	row_kind: RowKind,
+	empty: Option<String>,
+) -> ModalList {
+	let sel = selected.min(raw.len().saturating_sub(1));
+	let mut seen: HashMap<u64, usize> = HashMap::default();
+	let rows = raw
+		.into_iter()
+		.map(|(base, cells)| {
+			let occ = seen.entry(base).or_default();
+			let key = (base, *occ);
+			*occ += 1;
+			ModalRow { key, cells }
+		})
+		.collect();
+	ModalList { row_kind, selected: sel, empty, rows }
 }
 
-/// Compares a node's string attribute `name` against `expected`.
-fn attr_eq(ui: &Ui<Tern>, node: NodeId, name: &str, expected: &str) -> bool {
-	ui.attr(node, name)
-		.and_then(AttrValue::text)
-		.is_some_and(|v| v.as_ref() == expected)
-}
-
-/// Recursively locates a descendant tagged with `data-slot={slot}`.
-fn find_slot(ui: &Ui<Tern>, node: NodeId, slot: &str) -> Option<NodeId> {
-	for &child in ui.children(node) {
-		if attr_eq(ui, child, "data-slot", slot) {
-			return Some(child);
-		}
-		if !attr_eq(ui, child, "data-slot", "list")
-			&& let Some(found) = find_slot(ui, child, slot)
-		{
-			return Some(found);
-		}
-	}
-	None
-}
-
-/// Mounts the backdrop scrim and floating glass card for `view.modal`.
-fn mount_modal(ui: &mut Ui<Tern>, view: &DisasmView, block: &DisasmBlock, id: u64, key: &str) {
-	let wide = matches!(
-		view.modal,
-		ActiveModal::Jump { .. }
-			| ActiveModal::Xrefs { .. }
-			| ActiveModal::Search { .. }
-			| ActiveModal::SetType { is_local_type: true, .. }
-			| ActiveModal::Calculator { .. }
-			| ActiveModal::StructOffset { .. }
-			| ActiveModal::DeclareStruct { .. }
-			| ActiveModal::EnumPicker { .. }
-			| ActiveModal::EditFunction { .. }
-			| ActiveModal::ExportFile { .. }
-			| ActiveModal::JumpBookmark { .. }
-	);
-	let shell = ui!(ui, view.modal_host =>
-		<div ref=scrim class="da-modal-scrim">
-			<div ref=card class="da-modal" class:wide={wide} data-modal={key.to_owned()} role="dialog"/>
-		</div>
-	);
-
-	let scrim = shell.scrim;
-	ui.on(scrim, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		if ev.target == scrim {
-			ev.stop();
-			super::close_modal(app, id);
-		}
-	});
-	ui.on(shell.card, EventKind::Click, |_, ev: &mut Event| {
-		ev.stop();
-	});
-
+fn build_modal_spec(view: &DisasmView, block: &DisasmBlock, key: String) -> ModalSpec {
+	let sync_seq = view.modal_input_seq;
 	match &view.modal {
-		ActiveModal::None => {},
 		ActiveModal::Jump { query, selected } => {
-			mount_jump(ui, shell.card, view, block, id, query, *selected);
+			let items = jump_candidates(view, block, query);
+			let rows = items
+				.iter()
+				.map(|item| {
+					let mut cells = vec![
+						("da-modal-tag", item.kind.to_owned()),
+						("da-modal-row-lbl", item.label.clone()),
+					];
+					if !item.detail.is_empty() {
+						cells.push(("da-modal-row-sub", item.detail.clone()));
+					}
+					cells.push(("da-modal-row-ea mono", view.fmt_ea(item.ea)));
+					(item.ea, cells)
+				})
+				.collect();
+			ModalSpec {
+				key,
+				wide: true,
+				title: String::from("Jump anywhere"),
+				sub: None,
+				kbd: Some("G"),
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::FilterList {
+					ph:   "0x401000, main+0x10, off:0x100, symbol, string, segment…",
+					mono: true,
+					list: make_list(
+						rows,
+						*selected,
+						RowKind::Plain,
+						Some(String::from("No matching addresses or symbols")),
+					),
+				},
+				foot: None,
+				init_primary: query.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::Xrefs { ea, show_from, filter, selected } => {
-			mount_xrefs(ui, shell.card, view, id, *ea, *show_from, filter, *selected);
+			let (to_n, from_n) = view
+				.inspector
+				.xrefs
+				.as_ref()
+				.filter(|x| x.ea == *ea || x.ea == 0)
+				.map_or((0, 0), |x| (x.to.len(), x.from.len()));
+			let entries = filtered_xrefs(view, *ea, *show_from, filter);
+			let empty_msg = if view.inspector.xrefs.as_ref().is_none_or(|x| x.ea != *ea) {
+				"Loading cross-references…"
+			} else if *show_from {
+				"No outgoing references"
+			} else {
+				"No incoming references"
+			};
+			let rows = entries
+				.iter()
+				.map(|entry| {
+					let func = entry.func.clone().unwrap_or_else(|| String::from("—"));
+					let kind = if entry.kind.is_empty() {
+						String::from("ref")
+					} else {
+						entry.kind.clone()
+					};
+					let cells = vec![
+						("da-modal-row-ea mono", view.fmt_ea(entry.ea)),
+						("da-xref-func", func),
+						("da-modal-tag", kind),
+						("da-xref-prev mono", entry.preview.clone()),
+					];
+					(entry.ea, cells)
+				})
+				.collect();
+			ModalSpec {
+				key,
+				wide: true,
+				title: format!("Cross-references · {}", view.fmt_ea(*ea)),
+				sub: None,
+				kbd: None,
+				head_extra: HeadExtra::Xrefs { to_n, from_n, show_from: *show_from },
+				warn: None,
+				info: None,
+				body: ModalBody::FilterList {
+					ph:   "Filter by address, function, kind, or preview…",
+					mono: false,
+					list: make_list(rows, *selected, RowKind::Xref, Some(String::from(empty_msg))),
+				},
+				foot: None,
+				init_primary: filter.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::Rename { target, lvar_func, old_name, value } => {
-			mount_rename(ui, shell.card, id, target, *lvar_func, old_name, value);
+			let initial = if value.is_empty() { old_name } else { value };
+			let sub = if old_name.is_empty() {
+				target
+			} else {
+				old_name
+			};
+			ModalSpec {
+				key,
+				wide: false,
+				title: String::from(if lvar_func.is_some() {
+					"Rename variable"
+				} else {
+					"Rename symbol"
+				}),
+				sub: Some(sub.to_owned()),
+				kbd: None,
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::SingleInput {
+					label:      None,
+					ph:         "New symbol name…",
+					mono:       true,
+					spellcheck: false,
+					status:     None,
+				},
+				foot: Some(ModalFoot {
+					hint:         None,
+					cancel_label: "Cancel",
+					preview_btn:  false,
+					apply_label:  "Rename",
+					jump_calc:    false,
+					apply_hidden: false,
+				}),
+				init_primary: initial.to_owned(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
-		ActiveModal::SetType { target, is_local_type, value } => {
-			mount_set_type(ui, shell.card, id, target, *is_local_type, value);
+		ActiveModal::SetType { target, is_local_type, value } => ModalSpec {
+			key,
+			wide: *is_local_type,
+			title: String::from(if *is_local_type {
+				"Edit local type"
+			} else {
+				"Set C declaration"
+			}),
+			sub: (!target.is_empty()).then(|| target.clone()),
+			kbd: None,
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::TextArea {
+				ph:   if *is_local_type {
+					"struct Foo {\n    uint64_t a;\n    uint32_t b;\n};"
+				} else {
+					"int __fastcall foo(const char *s, size_t n);"
+				},
+				rows: if *is_local_type { "6" } else { "3" },
+			},
+			foot: Some(ModalFoot {
+				hint:         Some(if *is_local_type {
+					"⌘⏎ apply"
+				} else {
+					"⏎ apply"
+				}),
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: value.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::Comment { ea, repeatable, kind, value } => {
-			mount_comment(ui, shell.card, view, id, *ea, *repeatable, kind.as_deref(), value);
+		ActiveModal::Comment { ea, repeatable, kind, value } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Comment · {}", view.fmt_ea(*ea)),
+			sub: None,
+			kbd: None,
+			head_extra: HeadExtra::Comment {
+				badge:       comment_slot_label(kind.as_deref(), *repeatable),
+				show_toggle: !matches!(kind.as_deref(), Some("anterior" | "posterior" | "pseudo")),
+				repeatable:  *repeatable,
+			},
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "Comment text (leave empty to clear)…",
+				mono:       false,
+				spellcheck: true,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Save",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: value.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
 		ActiveModal::Search { kind, query, hits, selected, searching } => {
-			mount_search(ui, shell.card, view, id, *kind, query, hits, *selected, *searching);
+			let rows = if *searching {
+				Vec::new()
+			} else {
+				hits
+					.iter()
+					.map(|hit| {
+						let mut cells = vec![("da-modal-row-ea mono", view.fmt_ea(hit.ea))];
+						if !hit.context.is_empty() {
+							cells.push(("da-xref-func", hit.context.clone()));
+						}
+						cells.push(("da-xref-prev mono", hit.preview.clone()));
+						(hit.ea, cells)
+					})
+					.collect()
+			};
+			let empty = searching.then(|| String::from("Searching binary…"));
+			ModalSpec {
+				key,
+				wide: true,
+				title: String::from("Search binary"),
+				sub: None,
+				kbd: None,
+				head_extra: HeadExtra::Search { kind: *kind, backward: view.search_backward },
+				warn: None,
+				info: None,
+				body: ModalBody::Search {
+					ph:     search_placeholder(*kind),
+					status: search_status_text(*searching, hits.len()),
+					list:   make_list(rows, *selected, RowKind::Hit, empty),
+				},
+				foot: None,
+				init_primary: query.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::PatchBytes { ea, hex_input } => {
-			mount_patch_bytes(ui, shell.card, view, id, *ea, hex_input);
+			let (text, is_err) = patch_preview_text(hex_input);
+			let is_ok = !is_err && !hex_input.trim().is_empty();
+			ModalSpec {
+				key,
+				wide: false,
+				title: format!("Patch bytes · {}", view.fmt_ea(*ea)),
+				sub: None,
+				kbd: None,
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::SingleInput {
+					label:      None,
+					ph:         "90 90 90 (hex bytes)",
+					mono:       true,
+					spellcheck: false,
+					status:     Some(StatusMsg { text, is_ok, is_err, patch_status: true, mono: false }),
+				},
+				foot: Some(ModalFoot {
+					hint:         None,
+					cancel_label: "Cancel",
+					preview_btn:  false,
+					apply_label:  "Patch",
+					jump_calc:    false,
+					apply_hidden: false,
+				}),
+				init_primary: hex_input.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::Calculator { expr } => {
-			mount_calculator(ui, shell.card, view, id, expr);
+			let res = active_calc_result(view, expr);
+			let has_val = res.as_ref().is_some_and(|r| r.ok && r.value.is_some());
+			let grid = match res {
+				None => CalcGrid::Empty,
+				Some(r) if !r.ok => CalcGrid::Error(
+					r.error
+						.unwrap_or_else(|| String::from("Invalid expression")),
+				),
+				Some(r) => {
+					let dec_display = match r.signed {
+						Some(s) if s < 0 => format!("{}  (signed: {s})", r.dec),
+						_ => r.dec.clone(),
+					};
+					let ascii_display = if r.ascii.is_empty() {
+						String::from("—")
+					} else {
+						format!("\"{}\"", r.ascii)
+					};
+					let sym_display = r.symbol.clone().unwrap_or_else(|| String::from("—"));
+					CalcGrid::Rows(vec![
+						("Hex", r.hex.clone(), r.hex),
+						("Dec", dec_display, r.dec),
+						("Oct", r.oct.clone(), r.oct),
+						("Bin", r.bin.clone(), r.bin),
+						("ASCII", ascii_display, r.ascii),
+						("Symbol", sym_display, r.symbol.unwrap_or_default()),
+					])
+				},
+			};
+			ModalSpec {
+				key,
+				wide: true,
+				title: String::from("Expression calculator"),
+				sub: None,
+				kbd: Some("?"),
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::Calculator {
+					ph: "0x401000 + 0x20, main + 16, $ - base, ~0xff…",
+					grid,
+				},
+				foot: Some(ModalFoot {
+					hint:         Some("Click any value to copy · ⌘⏎ jump"),
+					cancel_label: "Close",
+					preview_btn:  false,
+					apply_label:  "Jump to Result",
+					jump_calc:    true,
+					apply_hidden: !has_val,
+				}),
+				init_primary: expr.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::StructOffset { ea, op_index, query, selected, delta } => {
-			mount_struct_offset(ui, shell.card, view, id, *ea, *op_index, query, *selected, *delta);
+			let rows = filtered_struct_types(view, query)
+				.iter()
+				.map(|ty| {
+					let tag = match ty.kind {
+						TypeKind::Union => "union",
+						_ => "struct",
+					};
+					let cells = vec![
+						("da-modal-tag", tag.to_owned()),
+						("da-modal-row-lbl mono", ty.name.clone()),
+						("da-modal-row-sub", format!("{} fields · {} B", ty.member_count, ty.size)),
+					];
+					(stencil_hash::hash(&ty.name), cells)
+				})
+				.collect();
+			ModalSpec {
+				key,
+				wide: true,
+				title: format!("Structure offset · {} (op {op_index})", view.fmt_ea(*ea)),
+				sub: None,
+				kbd: Some("T"),
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::FilterDeltaList {
+					ph:          "Filter struct / union types…",
+					delta_ph:    "Delta (0)",
+					delta_title: "Signed byte delta (e.g. 0, -8, 0x10)",
+					list:        make_list(
+						rows,
+						*selected,
+						RowKind::Plain,
+						Some(String::from("No matching struct or union types")),
+					),
+				},
+				foot: None,
+				init_primary: query.clone(),
+				init_secondary: if *delta != 0 {
+					delta.to_string()
+				} else {
+					String::new()
+				},
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::DeclareStruct { ea, query, selected } => {
-			mount_declare_struct(ui, shell.card, view, id, *ea, query, *selected);
+			let rows = filtered_struct_types(view, query)
+				.iter()
+				.map(|ty| {
+					let tag = match ty.kind {
+						TypeKind::Union => "union",
+						_ => "struct",
+					};
+					let cells = vec![
+						("da-modal-tag", tag.to_owned()),
+						("da-modal-row-lbl mono", ty.name.clone()),
+						("da-modal-row-sub", format!("{} fields · {} B", ty.member_count, ty.size)),
+					];
+					(stencil_hash::hash(&ty.name), cells)
+				})
+				.collect();
+			ModalSpec {
+				key,
+				wide: true,
+				title: format!("Declare struct variable · {}", view.fmt_ea(*ea)),
+				sub: None,
+				kbd: Some("⌥Q"),
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::FilterList {
+					ph:   "Filter struct / union types…",
+					mono: true,
+					list: make_list(
+						rows,
+						*selected,
+						RowKind::Plain,
+						Some(String::from("No matching struct or union types")),
+					),
+				},
+				foot: None,
+				init_primary: query.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::EnumPicker { ea, op_index, query, selected } => {
-			mount_enum_picker(ui, shell.card, view, id, *ea, *op_index, query, *selected);
+			let rows = filtered_enum_types(view, query)
+				.iter()
+				.map(|ty| {
+					let cells = vec![
+						("da-modal-tag", String::from("enum")),
+						("da-modal-row-lbl mono", ty.name.clone()),
+						("da-modal-row-sub", format!("{} values", ty.member_count)),
+					];
+					(stencil_hash::hash(&ty.name), cells)
+				})
+				.collect();
+			ModalSpec {
+				key,
+				wide: true,
+				title: format!("Symbolic enum constant · {} (op {op_index})", view.fmt_ea(*ea)),
+				sub: None,
+				kbd: Some("M"),
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::FilterList {
+					ph:   "Filter enum types…",
+					mono: true,
+					list: make_list(
+						rows,
+						*selected,
+						RowKind::Plain,
+						Some(String::from("No matching enum types")),
+					),
+				},
+				foot: None,
+				init_primary: query.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
-		ActiveModal::EditFunction { ea, start_hex, end_hex, noreturn, library, thunk } => {
-			mount_edit_function(
-				ui, shell.card, view, id, *ea, start_hex, end_hex, *noreturn, *library, *thunk,
-			);
+		ActiveModal::EditFunction { ea, start_hex, end_hex, noreturn, library, thunk } => ModalSpec {
+			key,
+			wide: true,
+			title: format!("Edit function · {}", view.fmt_ea(*ea)),
+			sub: None,
+			kbd: Some("⌥P"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::EditFunc { noreturn: *noreturn, library: *library, thunk: *thunk },
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: start_hex.clone(),
+			init_secondary: end_hex.clone(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::EditSegment { ea, name, class, perms } => {
-			mount_edit_segment(ui, shell.card, view, id, *ea, name, class, perms);
+		ActiveModal::EditSegment { ea, name, class, perms } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Edit segment · {}", view.fmt_ea(*ea)),
+			sub: None,
+			kbd: None,
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::EditSeg,
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: name.clone(),
+			init_secondary: class.clone(),
+			init_tertiary: perms.clone(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
 		ActiveModal::RebaseProgram { delta_hex } => {
-			mount_rebase_program(ui, shell.card, view, id, delta_hex);
+			let (text, is_ok, is_err) = rebase_preview_text(view, delta_hex);
+			ModalSpec {
+				key,
+				wide: false,
+				title: String::from("Rebase program"),
+				sub: Some(format!("base {}", view.fmt_ea(view.meta.base_ea))),
+				kbd: None,
+				head_extra: HeadExtra::None,
+				warn: Some(
+					"Rebasing shifts all segments, functions, symbols, and cross-references by the \
+					 signed delta below. Save your database before rebasing.",
+				),
+				info: None,
+				body: ModalBody::SingleInput {
+					label:      Some("Delta"),
+					ph:         "+0x10000, -0x400000, or decimal",
+					mono:       true,
+					spellcheck: false,
+					status:     Some(StatusMsg {
+						text,
+						is_ok,
+						is_err,
+						patch_status: false,
+						mono: false,
+					}),
+				},
+				foot: Some(ModalFoot {
+					hint:         None,
+					cancel_label: "Cancel",
+					preview_btn:  false,
+					apply_label:  "Rebase",
+					jump_calc:    false,
+					apply_hidden: false,
+				}),
+				init_primary: delta_hex.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
 		ActiveModal::Assemble { ea, text } => {
-			mount_assemble(ui, shell.card, view, id, *ea, text);
+			let (st, is_ok, is_err) = assemble_preview_text(view, *ea);
+			ModalSpec {
+				key,
+				wide: false,
+				title: format!("Assemble instruction · {}", view.fmt_ea(*ea)),
+				sub: Some(view.meta.arch.clone()),
+				kbd: None,
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::SingleInput {
+					label:      None,
+					ph:         "nop, xor eax, eax, mov rax, 0x1…",
+					mono:       true,
+					spellcheck: false,
+					status:     Some(StatusMsg {
+						text: st,
+						is_ok,
+						is_err,
+						patch_status: false,
+						mono: true,
+					}),
+				},
+				foot: Some(ModalFoot {
+					hint:         None,
+					cancel_label: "Cancel",
+					preview_btn:  true,
+					apply_label:  "Patch Instruction",
+					jump_calc:    false,
+					apply_hidden: false,
+				}),
+				init_primary: text.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
-		ActiveModal::MakeArray { ea, count_str } => {
-			mount_make_array(ui, shell.card, view, id, *ea, count_str);
+		ActiveModal::MakeArray { ea, count_str } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Make array · {}", view.fmt_ea(*ea)),
+			sub: None,
+			kbd: Some("*"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      Some("Elements"),
+				ph:         "Element count (e.g. 16 or 0x20)",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Create Array",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: count_str.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
 		ActiveModal::MapLvar { func_ea, src_name, selected } => {
-			mount_map_lvar(ui, shell.card, view, id, *func_ea, src_name, *selected);
+			let rows = map_lvar_candidates(view, src_name)
+				.iter()
+				.map(|lv| {
+					let tag = if lv.is_arg { "arg" } else { "var" };
+					let detail = if lv.location.is_empty() {
+						lv.ty.clone()
+					} else {
+						format!("{} · {}", lv.ty, lv.location)
+					};
+					let cells = vec![
+						("da-modal-tag", tag.to_owned()),
+						("da-modal-row-lbl mono", lv.name.clone()),
+						("da-modal-row-sub mono", detail),
+					];
+					(stencil_hash::hash(&lv.name), cells)
+				})
+				.collect();
+			ModalSpec {
+				key,
+				wide: false,
+				title: format!("Map local variable · {src_name}"),
+				sub: None,
+				kbd: Some("="),
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: Some(format!(
+					"Select destination variable in {} to merge `{src_name}` into:",
+					view.fmt_ea(*func_ea)
+				)),
+				body: ModalBody::ListOnly {
+					list: make_list(
+						rows,
+						*selected,
+						RowKind::Plain,
+						Some(String::from("No other local variables in this function")),
+					),
+				},
+				foot: Some(ModalFoot {
+					hint:         None,
+					cancel_label: "Cancel",
+					preview_btn:  false,
+					apply_label:  "Map Variable",
+					jump_calc:    false,
+					apply_hidden: false,
+				}),
+				init_primary: String::new(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
+			}
 		},
-		ActiveModal::ManualOperand { ea, op_index, text } => {
-			mount_manual_operand(ui, shell.card, view, id, *ea, *op_index, text);
+		ActiveModal::ManualOperand { ea, op_index, text } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Manual operand · {} (op {op_index})", view.fmt_ea(*ea)),
+			sub: None,
+			kbd: Some("⌥F1"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "Custom operand text (leave empty to reset)…",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: text.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::ExportFile { kind, path } => {
-			mount_export_file(ui, shell.card, id, *kind, path);
+		ActiveModal::ExportFile { kind, path } => ModalSpec {
+			key,
+			wide: true,
+			title: String::from("Produce / Export file"),
+			sub: None,
+			kbd: Some("⇧E"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::ExportFile { kind: *kind },
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Export",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: path.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::LoadHeader { path } => {
-			mount_load_header(ui, shell.card, id, path);
+		ActiveModal::LoadHeader { path } => ModalSpec {
+			key,
+			wide: false,
+			title: String::from("Load C header file"),
+			sub: None,
+			kbd: Some("⌃F9"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "/path/to/types.h",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Import Header",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: path.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::RunScript { path } => {
-			mount_run_script(ui, shell.card, id, path);
+		ActiveModal::RunScript { path } => ModalSpec {
+			key,
+			wide: false,
+			title: String::from("Run script file"),
+			sub: None,
+			kbd: Some("⌥F7"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "/path/to/script.py",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Run Script",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: path.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::BookmarkNote { ea, note } => {
-			mount_bookmark_note(ui, shell.card, view, id, *ea, note);
+		ActiveModal::BookmarkNote { ea, note } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Bookmark · {}", view.fmt_ea(*ea)),
+			sub: None,
+			kbd: Some("⌥M"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "Bookmark description…",
+				mono:       false,
+				spellcheck: true,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Save Bookmark",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: note.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
 		ActiveModal::JumpBookmark { query, selected } => {
-			mount_jump_bookmark(ui, shell.card, view, block, id, query, *selected);
-		},
-		ActiveModal::SetLvarType { func_ea, name, decl } => {
-			mount_set_lvar_type(ui, shell.card, view, id, *func_ea, name, decl);
-		},
-		ActiveModal::SetLvarComment { func_ea, name, text } => {
-			mount_set_lvar_comment(ui, shell.card, view, id, *func_ea, name, text);
-		},
-		ActiveModal::RenameStackVar { func_ea, offset, name } => {
-			mount_rename_stack_var(ui, shell.card, view, id, *func_ea, *offset, name);
-		},
-		ActiveModal::SetStackVarType { func_ea, offset, decl } => {
-			mount_set_stack_var_type(ui, shell.card, view, id, *func_ea, *offset, decl);
-		},
-		ActiveModal::RenameRegister { func_ea, reg, name } => {
-			mount_rename_register(ui, shell.card, view, id, *func_ea, reg, name);
-		},
-		ActiveModal::SetSpDelta { func_ea, ea, delta_str } => {
-			mount_set_sp_delta(ui, shell.card, view, id, *func_ea, *ea, delta_str);
-		},
-		ActiveModal::ForceCallType { func_ea, call_ea, decl } => {
-			mount_force_call_type(ui, shell.card, view, id, *func_ea, *call_ea, decl);
-		},
-	}
-}
-
-/// Updates dynamic parts of an already-mounted modal without recreating inputs.
-fn patch_modal(ui: &mut Ui<Tern>, view: &DisasmView, block: &DisasmBlock, id: u64, card: NodeId) {
-	match &view.modal {
-		ActiveModal::Jump { query, selected } => {
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_jump_list(ui, list, view, block, id, query, *selected);
+			let items = filtered_bookmarks(view, block, query);
+			let empty_msg = if block.bookmarks.is_empty() {
+				"No bookmarks saved (press Alt+M to mark an address)"
+			} else {
+				"No matching bookmarks"
+			};
+			let rows = items
+				.iter()
+				.map(|mark| {
+					let ea_str = view.fmt_ea(mark.ea);
+					let label = if mark.note.is_empty() {
+						view.symbol_at(mark.ea).unwrap_or_else(|| ea_str.clone())
+					} else {
+						mark.note.clone()
+					};
+					let cells = vec![
+						("da-modal-tag", String::from("Mark")),
+						("da-modal-row-lbl", label),
+						("da-modal-row-ea mono", ea_str),
+					];
+					(mark.ea, cells)
+				})
+				.collect();
+			ModalSpec {
+				key,
+				wide: true,
+				title: String::from("Jump to bookmark"),
+				sub: None,
+				kbd: Some("⌃M"),
+				head_extra: HeadExtra::None,
+				warn: None,
+				info: None,
+				body: ModalBody::FilterList {
+					ph:   "Filter bookmarks by description or address…",
+					mono: false,
+					list: make_list(rows, *selected, RowKind::Plain, Some(String::from(empty_msg))),
+				},
+				foot: None,
+				init_primary: query.clone(),
+				init_secondary: String::new(),
+				init_tertiary: String::new(),
+				focus_secondary: false,
+				input_sync_seq: sync_seq,
 			}
 		},
-		ActiveModal::Xrefs { ea, show_from, filter, selected } => {
-			if let Some(seg) = find_slot(ui, card, "seg") {
-				sync_xref_tabs(ui, seg, view, *ea, *show_from);
-			}
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_xref_list(ui, list, view, id, *ea, *show_from, filter, *selected);
-			}
+		ActiveModal::SetLvarType { func_ea, name, decl } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Set variable type · {name}"),
+			sub: Some(view.fmt_ea(*func_ea)),
+			kbd: None,
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "uint64_t, const char *, struct Foo *…",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: decl.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::Comment { repeatable, kind, .. } => {
-			if let Some(tog) = find_slot(ui, card, "toggle") {
-				ui.toggle_class(tog, "on", *repeatable);
-			}
-			if let Some(badge) = find_slot(ui, card, "badge") {
-				ui.set_text(badge, comment_slot_label(kind.as_deref(), *repeatable));
-			}
+		ActiveModal::SetLvarComment { func_ea, name, text } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Variable comment · {name}"),
+			sub: Some(view.fmt_ea(*func_ea)),
+			kbd: None,
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "Comment text (leave empty to clear)…",
+				mono:       false,
+				spellcheck: true,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Save",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: text.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::Search { kind, hits, selected, searching, .. } => {
-			if let Some(seg) = find_slot(ui, card, "seg") {
-				sync_search_tabs(ui, seg, *kind);
-			}
-			if let Some(dir) = find_slot(ui, card, "dir") {
-				sync_search_dir(ui, dir, view.search_backward);
-			}
-			if let Some(status) = find_slot(ui, card, "status") {
-				ui.set_text(status, &search_status_text(*searching, hits.len()));
-			}
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_search_list(ui, list, view, id, hits, *selected, *searching);
-			}
+		ActiveModal::RenameStackVar { func_ea, offset, name } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Rename stack variable · {}", fmt_signed_hex(*offset)),
+			sub: Some(view.fmt_ea(*func_ea)),
+			kbd: None,
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "New stack variable name…",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Rename",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: name.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::PatchBytes { hex_input, .. } => {
-			if let Some(status) = find_slot(ui, card, "status") {
-				let (msg, is_err) = patch_preview_text(hex_input);
-				let is_ok = !is_err && !hex_input.trim().is_empty();
-				ui.set_text(status, &msg);
-				ui.toggle_class(status, "is-err", is_err);
-				ui.toggle_class(status, "is-ok", is_ok);
-			}
+		ActiveModal::SetStackVarType { func_ea, offset, decl } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Set stack variable type · {}", fmt_signed_hex(*offset)),
+			sub: Some(view.fmt_ea(*func_ea)),
+			kbd: None,
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "char[32], uint64_t, struct Header…",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: decl.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::Calculator { expr } => {
-			if let Some(grid) = find_slot(ui, card, "calc") {
-				fill_calculator_results(ui, grid, view, expr);
-			}
-			if let Some(jmp) = find_slot(ui, card, "jump_btn") {
-				let has_val = active_calc_result(view, expr).is_some_and(|r| r.ok && r.value.is_some());
-				ui.toggle_class(jmp, "hidden", !has_val);
-			}
+		ActiveModal::RenameRegister { func_ea, reg, name } => ModalSpec {
+			key,
+			wide: false,
+			title: String::from("Rename register"),
+			sub: Some(view.fmt_ea(*func_ea)),
+			kbd: Some("V"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::TwoInputs {
+				label1: "Register",
+				ph1:    "rax, rbx, x0…",
+				label2: "Alias",
+				ph2:    "Alias name (leave empty to clear)…",
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Rename",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: reg.clone(),
+			init_secondary: name.clone(),
+			init_tertiary: String::new(),
+			focus_secondary: !reg.trim().is_empty(),
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::StructOffset { ea, op_index, query, selected, delta } => {
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_struct_offset_list(ui, list, view, id, *ea, *op_index, query, *selected, *delta);
-			}
+		ActiveModal::SetSpDelta { func_ea, ea, delta_str } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Change SP delta · {}", view.fmt_ea(*ea)),
+			sub: Some(view.fmt_ea(*func_ea)),
+			kbd: Some("⌥K"),
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      Some("Delta"),
+				ph:         "-0x20, 0x10, or decimal bytes",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: delta_str.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::DeclareStruct { ea, query, selected } => {
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_declare_struct_list(ui, list, view, id, *ea, query, *selected);
-			}
+		ActiveModal::ForceCallType { func_ea, call_ea, decl } => ModalSpec {
+			key,
+			wide: false,
+			title: format!("Force call type · {}", view.fmt_ea(*call_ea)),
+			sub: Some(view.fmt_ea(*func_ea)),
+			kbd: None,
+			head_extra: HeadExtra::None,
+			warn: None,
+			info: None,
+			body: ModalBody::SingleInput {
+				label:      None,
+				ph:         "int __fastcall(const char *, size_t) — leave empty to clear",
+				mono:       true,
+				spellcheck: false,
+				status:     None,
+			},
+			foot: Some(ModalFoot {
+				hint:         None,
+				cancel_label: "Cancel",
+				preview_btn:  false,
+				apply_label:  "Apply",
+				jump_calc:    false,
+				apply_hidden: false,
+			}),
+			init_primary: decl.clone(),
+			init_secondary: String::new(),
+			init_tertiary: String::new(),
+			focus_secondary: false,
+			input_sync_seq: sync_seq,
 		},
-		ActiveModal::EnumPicker { ea, op_index, query, selected } => {
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_enum_picker_list(ui, list, view, id, *ea, *op_index, query, *selected);
-			}
-		},
-		ActiveModal::EditFunction { noreturn, library, thunk, .. } => {
-			if let Some(toggles) = find_slot(ui, card, "toggles") {
-				sync_func_toggles(ui, toggles, *noreturn, *library, *thunk);
-			}
-		},
-		ActiveModal::RebaseProgram { delta_hex } => {
-			if let Some(status) = find_slot(ui, card, "status") {
-				let (msg, is_ok, is_err) = rebase_preview_text(view, delta_hex);
-				ui.set_text(status, &msg);
-				ui.toggle_class(status, "is-ok", is_ok);
-				ui.toggle_class(status, "is-err", is_err);
-			}
-		},
-		ActiveModal::Assemble { ea, .. } => {
-			if let Some(status) = find_slot(ui, card, "status") {
-				let (msg, is_ok, is_err) = assemble_preview_text(view, *ea);
-				ui.set_text(status, &msg);
-				ui.toggle_class(status, "is-ok", is_ok);
-				ui.toggle_class(status, "is-err", is_err);
-			}
-		},
-		ActiveModal::MapLvar { func_ea, src_name, selected } => {
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_map_lvar_list(ui, list, view, id, *func_ea, src_name, *selected);
-			}
-		},
-		ActiveModal::ExportFile { kind, .. } => {
-			if let Some(kinds) = find_slot(ui, card, "kinds") {
-				sync_export_kinds(ui, kinds, *kind);
-			}
-		},
-		ActiveModal::JumpBookmark { query, selected } => {
-			if let Some(list) = find_slot(ui, card, "list") {
-				fill_bookmark_list(ui, list, view, block, id, query, *selected);
-			}
-		},
-		ActiveModal::None
-		| ActiveModal::Rename { .. }
-		| ActiveModal::SetType { .. }
-		| ActiveModal::EditSegment { .. }
-		| ActiveModal::MakeArray { .. }
-		| ActiveModal::ManualOperand { .. }
-		| ActiveModal::LoadHeader { .. }
-		| ActiveModal::RunScript { .. }
-		| ActiveModal::BookmarkNote { .. }
-		| ActiveModal::SetLvarType { .. }
-		| ActiveModal::SetLvarComment { .. }
-		| ActiveModal::RenameStackVar { .. }
-		| ActiveModal::SetStackVarType { .. }
-		| ActiveModal::RenameRegister { .. }
-		| ActiveModal::SetSpDelta { .. }
-		| ActiveModal::ForceCallType { .. } => {},
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 1. Jump Anywhere (`G`)
-// ---------------------------------------------------------------------------
-
-fn mount_jump(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	block: &DisasmBlock,
-	id: u64,
-	query: &str,
-	selected: usize,
-) {
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Jump anywhere"}</span>
-				<span class="da-modal-kbd">{"G"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="0x401000, main+0x10, off:0x100, symbol, string, segment…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-		</div>
-	);
-
-	ui.set_input_value(r.input, query);
-	ui.focus(r.input);
-	fill_jump_list(ui, r.list, view, block, id, query, selected);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let q = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::Jump { query, selected } = &mut v.modal
-		{
-			*query = q;
-			*selected = 0;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-}
-
-fn fill_jump_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	block: &DisasmBlock,
-	id: u64,
-	query: &str,
-	selected: usize,
-) {
-	ui.clear_children(list);
-	let items = jump_candidates(view, block, query);
-	if items.is_empty() {
-		ui!(ui, list => <div class="da-modal-empty">{"No matching addresses or symbols"}</div>);
-		return;
-	}
-	let sel = selected.min(items.len().saturating_sub(1));
-	for (idx, item) in items.into_iter().enumerate() {
-		let is_sel = idx == sel;
-		let ea_str = view.fmt_ea(item.ea);
-		let row = ui!(ui, list =>
-			<div class="da-modal-row" class:on={is_sel}>
-				<span class="da-modal-tag">{item.kind}</span>
-				<span class="da-modal-row-lbl">{item.label}</span>
-				if !item.detail.is_empty() {
-					<span class="da-modal-row-sub">{item.detail}</span>
-				}
-				<span class="da-modal-row-ea mono">{ea_str}</span>
-			</div>
-		)
-		.root;
-		let ea = item.ea;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::jump_to(app, id, ea);
-			super::close_modal(app, id);
-		});
+		ActiveModal::None => unreachable!(),
 	}
 }
 
@@ -749,132 +2368,6 @@ fn jump_candidates(view: &DisasmView, block: &DisasmBlock, raw_query: &str) -> V
 // 2. Cross-References (`X` / `Ctrl+X`)
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
-fn mount_xrefs(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	show_from: bool,
-	filter: &str,
-	selected: usize,
-) {
-	let title = format!("Cross-references · {}", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<div ref=seg class="da-modal-seg" data-slot="seg">
-					<button ref=btn_to class="da-modal-seg-btn" data-dir="to">{"To"}</button>
-					<button ref=btn_from class="da-modal-seg-btn" data-dir="from">{"From"}</button>
-				</div>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in" placeholder="Filter by address, function, kind, or preview…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-		</div>
-	);
-
-	ui.set_input_value(r.input, filter);
-	ui.focus(r.input);
-	sync_xref_tabs(ui, r.seg, view, ea, show_from);
-	fill_xref_list(ui, r.list, view, id, ea, show_from, filter, selected);
-
-	ui.on(r.btn_to, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		set_xref_dir(app, id, false);
-	});
-	ui.on(r.btn_from, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		set_xref_dir(app, id, true);
-	});
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let q = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::Xrefs { filter, selected, .. } = &mut v.modal
-		{
-			*filter = q;
-			*selected = 0;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-}
-
-fn sync_xref_tabs(ui: &mut Ui<Tern>, seg: NodeId, view: &DisasmView, ea: u64, show_from: bool) {
-	let (to_n, from_n) = view
-		.inspector
-		.xrefs
-		.as_ref()
-		.filter(|x| x.ea == ea || x.ea == 0)
-		.map_or((0, 0), |x| (x.to.len(), x.from.len()));
-	for child in ui.children(seg).to_vec() {
-		if attr_eq(ui, child, "data-dir", "to") {
-			ui.set_text(child, &format!("To ({to_n})"));
-			ui.toggle_class(child, "on", !show_from);
-		} else if attr_eq(ui, child, "data-dir", "from") {
-			ui.set_text(child, &format!("From ({from_n})"));
-			ui.toggle_class(child, "on", show_from);
-		}
-	}
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fill_xref_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	show_from: bool,
-	filter: &str,
-	selected: usize,
-) {
-	ui.set_attr(list, "data-xref-rev", view.inspector.rev.to_string());
-	ui.clear_children(list);
-	let entries = filtered_xrefs(view, ea, show_from, filter);
-	if entries.is_empty() {
-		let msg = if view.inspector.xrefs.as_ref().is_none_or(|x| x.ea != ea) {
-			"Loading cross-references…"
-		} else if show_from {
-			"No outgoing references"
-		} else {
-			"No incoming references"
-		};
-		ui!(ui, list => <div class="da-modal-empty">{msg}</div>);
-		return;
-	}
-	let sel = selected.min(entries.len().saturating_sub(1));
-	for (idx, entry) in entries.into_iter().enumerate() {
-		let is_sel = idx == sel;
-		let ea_str = view.fmt_ea(entry.ea);
-		let func = entry.func.unwrap_or_else(|| String::from("—"));
-		let kind = if entry.kind.is_empty() {
-			String::from("ref")
-		} else {
-			entry.kind
-		};
-		let preview = entry.preview;
-		let row = ui!(ui, list =>
-			<div class="da-modal-row da-xref-row" class:on={is_sel}>
-				<span class="da-modal-row-ea mono">{ea_str}</span>
-				<span class="da-xref-func">{func}</span>
-				<span class="da-modal-tag">{kind}</span>
-				<span class="da-xref-prev mono">{preview}</span>
-			</div>
-		)
-		.root;
-		let target_ea = entry.ea;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::jump_to(app, id, target_ea);
-			super::close_modal(app, id);
-		});
-	}
-}
-
 fn filtered_xrefs(view: &DisasmView, ea: u64, show_from: bool, filter: &str) -> Vec<XrefEntry> {
 	let Some(xr) = view
 		.inspector
@@ -904,7 +2397,9 @@ fn filtered_xrefs(view: &DisasmView, ea: u64, show_from: bool, filter: &str) -> 
 }
 
 fn set_xref_dir(app: &mut Tern, id: u64, from: bool) {
-	if let Some(v) = app.stage.disasm_mut(id)
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
 		&& let ActiveModal::Xrefs { show_from, selected, .. } = &mut v.modal
 	{
 		*show_from = from;
@@ -915,7 +2410,9 @@ fn set_xref_dir(app: &mut Tern, id: u64, from: bool) {
 }
 
 fn toggle_xref_dir(app: &mut Tern, id: u64) {
-	if let Some(v) = app.stage.disasm_mut(id)
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
 		&& let ActiveModal::Xrefs { show_from, selected, .. } = &mut v.modal
 	{
 		*show_from = !*show_from;
@@ -923,125 +2420,6 @@ fn toggle_xref_dir(app: &mut Tern, id: u64) {
 		v.modal_rev = v.modal_rev.wrapping_add(1);
 	}
 	app.render();
-}
-
-// ---------------------------------------------------------------------------
-// 3. Rename (`N`)
-// ---------------------------------------------------------------------------
-
-fn mount_rename(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	id: u64,
-	target: &str,
-	lvar_func: Option<u64>,
-	old_name: &str,
-	value: &str,
-) {
-	let title = if lvar_func.is_some() {
-		"Rename variable"
-	} else {
-		"Rename symbol"
-	};
-	let sub = if old_name.is_empty() {
-		target.to_owned()
-	} else {
-		old_name.to_owned()
-	};
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{sub}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="New symbol name…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Rename"}</button>
-			</div>
-		</div>
-	);
-
-	let initial = if value.is_empty() { old_name } else { value };
-	ui.set_input_value(r.input, initial);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::Rename { value, .. } = &mut v.modal
-		{
-			*value = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 4. Set Type (`Y`)
-// ---------------------------------------------------------------------------
-
-fn mount_set_type(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	id: u64,
-	target: &str,
-	is_local_type: bool,
-	value: &str,
-) {
-	let title = if is_local_type {
-		"Edit local type"
-	} else {
-		"Set C declaration"
-	};
-	let ph = if is_local_type {
-		"struct Foo {\n    uint64_t a;\n    uint32_t b;\n};"
-	} else {
-		"int __fastcall foo(const char *s, size_t n);"
-	};
-	let hint = if is_local_type {
-		"⌘⏎ apply"
-	} else {
-		"⏎ apply"
-	};
-	let rows = if is_local_type { "6" } else { "3" };
-
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				if !target.is_empty() {
-					<span class="da-modal-sub mono">{target.to_owned()}</span>
-				}
-			</div>
-			<div class="da-modal-field">
-				<textarea ref=area class="da-modal-area mono" rows={rows} placeholder={ph} spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<span class="da-modal-hint">{hint}</span>
-				<span class="da-modal-sp"/>
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.area, value);
-	ui.focus(r.area);
-
-	ui.on(r.area, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::SetType { value, .. } = &mut v.modal
-		{
-			*value = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,171 +2438,9 @@ fn comment_slot_label(kind: Option<&str>, repeatable: bool) -> &'static str {
 	}
 }
 
-#[allow(clippy::too_many_arguments)]
-fn mount_comment(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	repeatable: bool,
-	kind: Option<&str>,
-	value: &str,
-) {
-	let title = format!("Comment · {}", view.fmt_ea(ea));
-	let slot_lbl = comment_slot_label(kind, repeatable);
-	let can_toggle_rpt = !matches!(kind, Some("anterior" | "posterior" | "pseudo"));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<div class="da-modal-toggles">
-					<span ref=badge class="da-modal-tag" data-slot="badge">{slot_lbl}</span>
-					if can_toggle_rpt {
-						<button ref=toggle class="btn sm da-modal-toggle" class:on={repeatable} data-slot="toggle">{"Repeatable"}</button>
-					}
-				</div>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in" placeholder="Comment text (leave empty to clear)…" autocomplete="off"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Save"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, value);
-	ui.focus(r.input);
-
-	if let Some(tog) = r.toggle {
-		ui.on(tog, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			if let Some(v) = app.stage.disasm_mut(id)
-				&& let ActiveModal::Comment { repeatable, kind, .. } = &mut v.modal
-			{
-				*repeatable = !*repeatable;
-				*kind = Some(String::from(if *repeatable { "repeatable" } else { "regular" }));
-				v.modal_rev = v.modal_rev.wrapping_add(1);
-			}
-			app.render();
-		});
-	}
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::Comment { value, .. } = &mut v.modal
-		{
-			*value = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
 // ---------------------------------------------------------------------------
 // 6. Search (`⌘F` / `Alt+T` / `Alt+B` / `Alt+I`)
 // ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn mount_search(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	kind: SearchKind,
-	query: &str,
-	hits: &[SearchHit],
-	selected: usize,
-	searching: bool,
-) {
-	let ph = search_placeholder(kind);
-	let status_txt = search_status_text(searching, hits.len());
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Search binary"}</span>
-				<div class="da-modal-toggles">
-					<div ref=seg class="da-modal-seg" data-slot="seg">
-						<button ref=btn_text class="da-modal-seg-btn" data-kind="text">{"Text"}</button>
-						<button ref=btn_bytes class="da-modal-seg-btn" data-kind="bytes">{"Bytes"}</button>
-						<button ref=btn_imm class="da-modal-seg-btn" data-kind="imm">{"Immediate"}</button>
-					</div>
-					<div ref=dir class="da-modal-seg" data-slot="dir">
-						<button ref=btn_down class="da-modal-seg-btn" data-dir="down" title="Search downward (forward)">{"↓ Down"}</button>
-						<button ref=btn_up class="da-modal-seg-btn" data-dir="up" title="Search upward (backward)">{"↑ Up"}</button>
-					</div>
-				</div>
-			</div>
-			<div class="da-modal-field row">
-				<input ref=input class="da-modal-in mono" placeholder={ph} autocomplete="off" spellcheck="false"/>
-				<button ref=go class="btn sm accent">{"Find"}</button>
-			</div>
-			<div ref=status class="da-modal-status" data-slot="status">{status_txt}</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-		</div>
-	);
-
-	ui.set_input_value(r.input, query);
-	ui.focus(r.input);
-	sync_search_tabs(ui, r.seg, kind);
-	sync_search_dir(ui, r.dir, view.search_backward);
-	fill_search_list(ui, r.list, view, id, hits, selected, searching);
-
-	let input_node = r.input;
-	for (btn, k) in [
-		(r.btn_text, SearchKind::Text),
-		(r.btn_bytes, SearchKind::Bytes),
-		(r.btn_imm, SearchKind::Immediate),
-	] {
-		ui.on(btn, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			if let Some(v) = app.stage.disasm_mut(id)
-				&& let ActiveModal::Search { kind, hits, selected, searching, .. } = &mut v.modal
-			{
-				*kind = k;
-				hits.clear();
-				*selected = 0;
-				*searching = false;
-				v.modal_rev = v.modal_rev.wrapping_add(1);
-			}
-			app.ui
-				.set_attr(input_node, "placeholder", search_placeholder(k));
-			app.render();
-		});
-	}
-
-	for (btn, backward) in [(r.btn_down, false), (r.btn_up, true)] {
-		ui.on(btn, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			if let Some(v) = app.stage.disasm_mut(id) {
-				v.search_backward = backward;
-				v.modal_rev = v.modal_rev.wrapping_add(1);
-			}
-			app.render();
-		});
-	}
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let q = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::Search { query, hits, selected, searching, .. } = &mut v.modal
-		{
-			*query = q;
-			if !hits.is_empty() || *searching {
-				hits.clear();
-				*selected = 0;
-				*searching = false;
-				v.modal_rev = v.modal_rev.wrapping_add(1);
-			}
-		}
-	});
-	ui.on(r.go, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		execute_search(app, id);
-	});
-}
 
 const fn search_placeholder(kind: SearchKind) -> &'static str {
 	match kind {
@@ -1246,88 +2462,30 @@ fn search_status_text(searching: bool, count: usize) -> String {
 	}
 }
 
-fn sync_search_tabs(ui: &mut Ui<Tern>, seg: NodeId, kind: SearchKind) {
-	let cur = match kind {
-		SearchKind::Text => "text",
-		SearchKind::Bytes => "bytes",
-		SearchKind::Immediate => "imm",
-	};
-	for child in ui.children(seg).to_vec() {
-		let on = attr_eq(ui, child, "data-kind", cur);
-		ui.toggle_class(child, "on", on);
-	}
-}
-
-fn sync_search_dir(ui: &mut Ui<Tern>, dir: NodeId, backward: bool) {
-	let cur = if backward { "up" } else { "down" };
-	for child in ui.children(dir).to_vec() {
-		let on = attr_eq(ui, child, "data-dir", cur);
-		ui.toggle_class(child, "on", on);
-	}
-}
-
-fn fill_search_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	id: u64,
-	hits: &[SearchHit],
-	selected: usize,
-	searching: bool,
-) {
-	ui.clear_children(list);
-	if searching {
-		ui!(ui, list => <div class="da-modal-empty">{"Searching binary…"}</div>);
-		return;
-	}
-	if hits.is_empty() {
-		return;
-	}
-	let sel = selected.min(hits.len().saturating_sub(1));
-	for (idx, hit) in hits.iter().enumerate() {
-		let is_sel = idx == sel;
-		let ea_str = view.fmt_ea(hit.ea);
-		let ctx = hit.context.clone();
-		let prev = hit.preview.clone();
-		let row = ui!(ui, list =>
-			<div class="da-modal-row da-hit-row" class:on={is_sel}>
-				<span class="da-modal-row-ea mono">{ea_str}</span>
-				if !ctx.is_empty() {
-					<span class="da-xref-func">{ctx}</span>
-				}
-				<span class="da-xref-prev mono">{prev}</span>
-			</div>
-		)
-		.root;
-		let ea = hit.ea;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::jump_to(app, id, ea);
-			super::close_modal(app, id);
-		});
-	}
-}
-
 fn execute_search(app: &mut Tern, id: u64) {
-	let Some((kind, query, seq)) = app.stage.disasm_mut(id).and_then(|v| {
-		let rev = v.modal_rev.wrapping_add(1);
-		if let ActiveModal::Search { kind, query, hits, selected, searching } = &mut v.modal {
-			let q = query.trim().to_owned();
-			if q.is_empty() {
-				return None;
+	let Some((kind, query, seq)) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			let rev = v.modal_rev.wrapping_add(1);
+			if let ActiveModal::Search { kind, query, hits, selected, searching } = &mut v.modal {
+				let q = query.trim().to_owned();
+				if q.is_empty() {
+					return None;
+				}
+				let k = *kind;
+				hits.clear();
+				*selected = 0;
+				*searching = true;
+				v.last_search_kind = k;
+				v.last_search_query = q.clone();
+				v.modal_rev = rev;
+				Some((k, q, rev))
+			} else {
+				None
 			}
-			let k = *kind;
-			hits.clear();
-			*selected = 0;
-			*searching = true;
-			v.last_search_kind = k;
-			v.last_search_query = q.clone();
-			v.modal_rev = rev;
-			Some((k, q, rev))
-		} else {
-			None
-		}
-	}) else {
+		})
+	else {
 		return;
 	};
 	super::submit_op(
@@ -1340,117 +2498,16 @@ fn execute_search(app: &mut Tern, id: u64) {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Patch Bytes
-// ---------------------------------------------------------------------------
-
-fn mount_patch_bytes(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	hex_input: &str,
-) {
-	let title = format!("Patch bytes · {}", view.fmt_ea(ea));
-	let (preview, is_err) = patch_preview_text(hex_input);
-	let is_ok = !is_err && !hex_input.trim().is_empty();
-
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="90 90 90 (hex bytes)" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=status class="da-modal-status da-patch-status" class:is-err={is_err} class:is-ok={is_ok} data-slot="status">{preview}</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Patch"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, hex_input);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::PatchBytes { hex_input, .. } = &mut v.modal
-		{
-			*hex_input = val;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
 // 8. Expression Calculator (`?`)
 // ---------------------------------------------------------------------------
-
-fn mount_calculator(ui: &mut Ui<Tern>, card: NodeId, view: &DisasmView, id: u64, expr: &str) {
-	let has_val = active_calc_result(view, expr).is_some_and(|r| r.ok && r.value.is_some());
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Expression calculator"}</span>
-				<span class="da-modal-kbd">{"?"}</span>
-			</div>
-			<div class="da-modal-field row">
-				<input ref=input class="da-modal-in mono" placeholder="0x401000 + 0x20, main + 16, $ - base, ~0xff…" autocomplete="off" spellcheck="false"/>
-				<button ref=eval_btn class="btn sm">{"Eval"}</button>
-			</div>
-			<div ref=grid class="da-calc-grid" data-slot="calc"/>
-			<div class="da-modal-foot">
-				<span class="da-modal-hint">{"Click any value to copy · ⌘⏎ jump"}</span>
-				<span class="da-modal-sp"/>
-				<button ref=close_btn class="btn sm quiet">{"Close"}</button>
-				<button ref=jump_btn class="btn sm accent" class:hidden={!has_val} data-slot="jump_btn">{"Jump to Result"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, expr);
-	ui.focus(r.input);
-	fill_calculator_results(ui, r.grid, view, expr);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::Calculator { expr } = &mut v.modal
-		{
-			*expr = val.clone();
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		run_calculator_eval(app, id, val);
-	});
-	ui.on(r.eval_btn, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		let expr = app
-			.stage
-			.disasm(id)
-			.and_then(|v| match &v.modal {
-				ActiveModal::Calculator { expr } => Some(expr.clone()),
-				_ => None,
-			})
-			.unwrap_or_default();
-		run_calculator_eval(app, id, expr);
-	});
-	ui.on(r.close_btn, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.jump_btn, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		jump_calculator_result(app, id);
-	});
-}
 
 fn run_calculator_eval(app: &mut Tern, id: u64, expr: String) {
 	let trimmed = expr.trim().to_owned();
 	if trimmed.is_empty() {
-		if let Some(v) = app.stage.disasm_mut(id) {
+		if let Some(v) = app
+			.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)
+		{
 			v.calc_expr.clear();
 			v.calc_result = None;
 			v.modal_rev = v.modal_rev.wrapping_add(1);
@@ -1460,12 +2517,15 @@ fn run_calculator_eval(app: &mut Tern, id: u64, expr: String) {
 	}
 	let is_ready = app
 		.stage
-		.disasm(id)
+		.registered::<crate::view::disasm::DisasmView>(id)
 		.is_some_and(|v| v.phase == BackendPhase::Ready);
 	if is_ready {
 		super::eval_calculator(app, id, trimmed);
 	} else {
-		if let Some(v) = app.stage.disasm_mut(id) {
+		if let Some(v) = app
+			.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)
+		{
 			v.calc_expr = trimmed.clone();
 			v.calc_result = Some(eval_expr_static(v, &trimmed));
 			v.modal_rev = v.modal_rev.wrapping_add(1);
@@ -1475,13 +2535,16 @@ fn run_calculator_eval(app: &mut Tern, id: u64, expr: String) {
 }
 
 fn jump_calculator_result(app: &mut Tern, id: u64) {
-	let target = app.stage.disasm(id).and_then(|v| {
-		let expr = match &v.modal {
-			ActiveModal::Calculator { expr } => expr.as_str(),
-			_ => return None,
-		};
-		active_calc_result(v, expr).and_then(|r| if r.ok { r.value } else { None })
-	});
+	let target = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			let expr = match &v.modal {
+				ActiveModal::Calculator { expr } => expr.as_str(),
+				_ => return None,
+			};
+			active_calc_result(v, expr).and_then(|r| if r.ok { r.value } else { None })
+		});
 	if let Some(ea) = target {
 		super::jump_to(app, id, ea);
 		super::close_modal(app, id);
@@ -1499,369 +2562,6 @@ fn active_calc_result(view: &DisasmView, expr: &str) -> Option<EvalExprResult> {
 		return Some(res.clone());
 	}
 	Some(eval_expr_static(view, trimmed))
-}
-
-fn fill_calculator_results(ui: &mut Ui<Tern>, grid: NodeId, view: &DisasmView, expr: &str) {
-	ui.clear_children(grid);
-	let Some(res) = active_calc_result(view, expr) else {
-		ui!(ui, grid =>
-			<div class="da-modal-empty">{"Enter an expression using hex, decimal, binary, operators, $, or symbols"}</div>
-		);
-		return;
-	};
-	if !res.ok {
-		let err = res
-			.error
-			.unwrap_or_else(|| String::from("Invalid expression"));
-		ui!(ui, grid => <div class="da-modal-status is-err">{err}</div>);
-		return;
-	}
-
-	let dec_display = match res.signed {
-		Some(s) if s < 0 => format!("{}  (signed: {s})", res.dec),
-		_ => res.dec.clone(),
-	};
-	let ascii_display = if res.ascii.is_empty() {
-		String::from("—")
-	} else {
-		format!("\"{}\"", res.ascii)
-	};
-	let sym_display = res.symbol.clone().unwrap_or_else(|| String::from("—"));
-
-	let rows: [(&str, String, String); 6] = [
-		("Hex", res.hex.clone(), res.hex.clone()),
-		("Dec", dec_display, res.dec.clone()),
-		("Oct", res.oct.clone(), res.oct.clone()),
-		("Bin", res.bin.clone(), res.bin.clone()),
-		("ASCII", ascii_display, res.ascii.clone()),
-		("Symbol", sym_display, res.symbol.unwrap_or_default()),
-	];
-
-	for (label, display, copy_val) in rows {
-		let has_copy = !copy_val.is_empty();
-		let row = ui!(ui, grid =>
-			<div class="da-calc-row" title="Click to copy">
-				<span class="da-calc-k">{label}</span>
-				<span class="da-calc-v mono">{display}</span>
-			</div>
-		)
-		.root;
-		if has_copy {
-			let lbl = label.to_owned();
-			ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-				ev.stop();
-				super::menus::copy_text(app, &copy_val, &lbl);
-			});
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 9. Structure Offset (`T`)
-// ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn mount_struct_offset(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	op_index: u32,
-	query: &str,
-	selected: usize,
-	delta: i64,
-) {
-	let title = format!("Structure offset · {} (op {op_index})", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"T"}</span>
-			</div>
-			<div class="da-modal-field row">
-				<input ref=input class="da-modal-in mono" placeholder="Filter struct / union types…" autocomplete="off" spellcheck="false"/>
-				<input ref=delta_in class="da-modal-in da-modal-in-sm mono" placeholder="Delta (0)" title="Signed byte delta (e.g. 0, -8, 0x10)" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-		</div>
-	);
-
-	ui.set_input_value(r.input, query);
-	if delta != 0 {
-		ui.set_input_value(r.delta_in, &delta.to_string());
-	}
-	ui.focus(r.input);
-	fill_struct_offset_list(ui, r.list, view, id, ea, op_index, query, selected, delta);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let q = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::StructOffset { query, selected, .. } = &mut v.modal
-		{
-			*query = q;
-			*selected = 0;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-	ui.on(r.delta_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let raw = app.ui.input_value(ev.target).to_owned();
-		let parsed = parse_signed_i64(&raw).unwrap_or(0);
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::StructOffset { delta, .. } = &mut v.modal
-		{
-			*delta = parsed;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fill_struct_offset_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	op_index: u32,
-	query: &str,
-	selected: usize,
-	delta: i64,
-) {
-	ui.set_attr(list, "data-side-rev", view.sidebar.rev.to_string());
-	ui.clear_children(list);
-	let items = filtered_struct_types(view, query);
-	if items.is_empty() {
-		ui!(ui, list => <div class="da-modal-empty">{"No matching struct or union types"}</div>);
-		return;
-	}
-	let sel = selected.min(items.len().saturating_sub(1));
-	for (idx, ty) in items.into_iter().enumerate() {
-		let is_sel = idx == sel;
-		let tag = match ty.kind {
-			TypeKind::Union => "union",
-			_ => "struct",
-		};
-		let detail = format!("{} fields · {} B", ty.member_count, ty.size);
-		let name = ty.name.clone();
-		let row = ui!(ui, list =>
-			<div class="da-modal-row" class:on={is_sel}>
-				<span class="da-modal-tag">{tag}</span>
-				<span class="da-modal-row-lbl mono">{ty.name}</span>
-				<span class="da-modal-row-sub">{detail}</span>
-			</div>
-		)
-		.root;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::SetOperandReprEx {
-					ea,
-					op_index,
-					repr: OperandRepr::StructOffset,
-					target: Some(name.clone()),
-					delta: Some(delta),
-				},
-				PendingKind::Mutation,
-			);
-			super::close_modal(app, id);
-		});
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 10. Declare Struct Variable (`Alt+Q`)
-// ---------------------------------------------------------------------------
-
-fn mount_declare_struct(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	query: &str,
-	selected: usize,
-) {
-	let title = format!("Declare struct variable · {}", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"⌥Q"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="Filter struct / union types…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-		</div>
-	);
-
-	ui.set_input_value(r.input, query);
-	ui.focus(r.input);
-	fill_declare_struct_list(ui, r.list, view, id, ea, query, selected);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let q = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::DeclareStruct { query, selected, .. } = &mut v.modal
-		{
-			*query = q;
-			*selected = 0;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-}
-
-fn fill_declare_struct_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	query: &str,
-	selected: usize,
-) {
-	ui.set_attr(list, "data-side-rev", view.sidebar.rev.to_string());
-	ui.clear_children(list);
-	let items = filtered_struct_types(view, query);
-	if items.is_empty() {
-		ui!(ui, list => <div class="da-modal-empty">{"No matching struct or union types"}</div>);
-		return;
-	}
-	let sel = selected.min(items.len().saturating_sub(1));
-	for (idx, ty) in items.into_iter().enumerate() {
-		let is_sel = idx == sel;
-		let tag = match ty.kind {
-			TypeKind::Union => "union",
-			_ => "struct",
-		};
-		let detail = format!("{} fields · {} B", ty.member_count, ty.size);
-		let name = ty.name.clone();
-		let row = ui!(ui, list =>
-			<div class="da-modal-row" class:on={is_sel}>
-				<span class="da-modal-tag">{tag}</span>
-				<span class="da-modal-row-lbl mono">{ty.name}</span>
-				<span class="da-modal-row-sub">{detail}</span>
-			</div>
-		)
-		.root;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::MakeDataEx {
-					ea,
-					kind: DataKind::Struct,
-					struct_name: Some(name.clone()),
-					count: None,
-				},
-				PendingKind::Mutation,
-			);
-			super::close_modal(app, id);
-		});
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 11. Symbolic Enum Picker (`M`)
-// ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn mount_enum_picker(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	op_index: u32,
-	query: &str,
-	selected: usize,
-) {
-	let title = format!("Symbolic enum constant · {} (op {op_index})", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"M"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="Filter enum types…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-		</div>
-	);
-
-	ui.set_input_value(r.input, query);
-	ui.focus(r.input);
-	fill_enum_picker_list(ui, r.list, view, id, ea, op_index, query, selected);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let q = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EnumPicker { query, selected, .. } = &mut v.modal
-		{
-			*query = q;
-			*selected = 0;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fill_enum_picker_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	op_index: u32,
-	query: &str,
-	selected: usize,
-) {
-	ui.set_attr(list, "data-side-rev", view.sidebar.rev.to_string());
-	ui.clear_children(list);
-	let items = filtered_enum_types(view, query);
-	if items.is_empty() {
-		ui!(ui, list => <div class="da-modal-empty">{"No matching enum types"}</div>);
-		return;
-	}
-	let sel = selected.min(items.len().saturating_sub(1));
-	for (idx, ty) in items.into_iter().enumerate() {
-		let is_sel = idx == sel;
-		let detail = format!("{} values", ty.member_count);
-		let name = ty.name.clone();
-		let row = ui!(ui, list =>
-			<div class="da-modal-row" class:on={is_sel}>
-				<span class="da-modal-tag">{"enum"}</span>
-				<span class="da-modal-row-lbl mono">{ty.name}</span>
-				<span class="da-modal-row-sub">{detail}</span>
-			</div>
-		)
-		.root;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::SetOperandReprEx {
-					ea,
-					op_index,
-					repr: OperandRepr::Enum,
-					target: Some(name.clone()),
-					delta: None,
-				},
-				PendingKind::Mutation,
-			);
-			super::close_modal(app, id);
-		});
-	}
 }
 
 fn filtered_struct_types(view: &DisasmView, query: &str) -> Vec<TypeSummary> {
@@ -1896,281 +2596,6 @@ fn filtered_enum_types(view: &DisasmView, query: &str) -> Vec<TypeSummary> {
 		.collect()
 }
 
-// ---------------------------------------------------------------------------
-// 12. Edit Function (`Alt+P`)
-// ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn mount_edit_function(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	start_hex: &str,
-	end_hex: &str,
-	noreturn: bool,
-	library: bool,
-	thunk: bool,
-) {
-	let title = format!("Edit function · {}", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"⌥P"}</span>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Start EA"}</span>
-				<input ref=start_in class="da-modal-in mono" placeholder="0x401000" autocomplete="off" spellcheck="false"/>
-				<span class="da-modal-lbl">{"End EA"}</span>
-				<input ref=end_in class="da-modal-in mono" placeholder="0x401100" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-field">
-				<div ref=toggles class="da-modal-toggles" data-slot="toggles">
-					<button ref=btn_nr class="btn sm da-modal-toggle" data-flag="noreturn" class:on={noreturn}>{"No Return"}</button>
-					<button ref=btn_lib class="btn sm da-modal-toggle" data-flag="library" class:on={library}>{"Library"}</button>
-					<button ref=btn_thk class="btn sm da-modal-toggle" data-flag="thunk" class:on={thunk}>{"Thunk"}</button>
-				</div>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.start_in, start_hex);
-	ui.set_input_value(r.end_in, end_hex);
-	ui.focus(r.start_in);
-
-	ui.on(r.start_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditFunction { start_hex, .. } = &mut v.modal
-		{
-			*start_hex = val;
-		}
-	});
-	ui.on(r.end_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditFunction { end_hex, .. } = &mut v.modal
-		{
-			*end_hex = val;
-		}
-	});
-	ui.on(r.btn_nr, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditFunction { noreturn, .. } = &mut v.modal
-		{
-			*noreturn = !*noreturn;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-	ui.on(r.btn_lib, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditFunction { library, .. } = &mut v.modal
-		{
-			*library = !*library;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-	ui.on(r.btn_thk, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditFunction { thunk, .. } = &mut v.modal
-		{
-			*thunk = !*thunk;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-fn sync_func_toggles(
-	ui: &mut Ui<Tern>,
-	toggles: NodeId,
-	noreturn: bool,
-	library: bool,
-	thunk: bool,
-) {
-	for child in ui.children(toggles).to_vec() {
-		if attr_eq(ui, child, "data-flag", "noreturn") {
-			ui.toggle_class(child, "on", noreturn);
-		} else if attr_eq(ui, child, "data-flag", "library") {
-			ui.toggle_class(child, "on", library);
-		} else if attr_eq(ui, child, "data-flag", "thunk") {
-			ui.toggle_class(child, "on", thunk);
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 13. Edit Segment
-// ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn mount_edit_segment(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	name: &str,
-	class: &str,
-	perms: &str,
-) {
-	let title = format!("Edit segment · {}", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Name"}</span>
-				<input ref=name_in class="da-modal-in mono" placeholder=".text, __TEXT…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Class"}</span>
-				<input ref=class_in class="da-modal-in mono" placeholder="CODE, DATA, BSS, CONST" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=cls_presets class="da-modal-preset-row"/>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Perms"}</span>
-				<input ref=perms_in class="da-modal-in mono" placeholder="r-x, rw-, r--" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=perm_presets class="da-modal-preset-row"/>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.name_in, name);
-	ui.set_input_value(r.class_in, class);
-	ui.set_input_value(r.perms_in, perms);
-	ui.focus(r.name_in);
-
-	let class_in = r.class_in;
-	for preset in ["CODE", "DATA", "BSS", "CONST"] {
-		let btn = ui!(ui, r.cls_presets =>
-			<button class="btn sm quiet">{preset}</button>
-		)
-		.root;
-		ui.on(btn, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			if let Some(v) = app.stage.disasm_mut(id)
-				&& let ActiveModal::EditSegment { class, .. } = &mut v.modal
-			{
-				*class = preset.to_owned();
-			}
-			app.ui.set_input_value(class_in, preset);
-		});
-	}
-
-	let perms_in = r.perms_in;
-	for preset in ["r-x", "rw-", "r--", "rwx"] {
-		let btn = ui!(ui, r.perm_presets =>
-			<button class="btn sm quiet mono">{preset}</button>
-		)
-		.root;
-		ui.on(btn, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			if let Some(v) = app.stage.disasm_mut(id)
-				&& let ActiveModal::EditSegment { perms, .. } = &mut v.modal
-			{
-				*perms = preset.to_owned();
-			}
-			app.ui.set_input_value(perms_in, preset);
-		});
-	}
-
-	ui.on(r.name_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditSegment { name, .. } = &mut v.modal
-		{
-			*name = val;
-		}
-	});
-	ui.on(r.class_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditSegment { class, .. } = &mut v.modal
-		{
-			*class = val;
-		}
-	});
-	ui.on(r.perms_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::EditSegment { perms, .. } = &mut v.modal
-		{
-			*perms = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 14. Rebase Program
-// ---------------------------------------------------------------------------
-
-fn mount_rebase_program(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	delta_hex: &str,
-) {
-	let (status_txt, is_ok, is_err) = rebase_preview_text(view, delta_hex);
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Rebase program"}</span>
-				<span class="da-modal-sub mono">{format!("base {}", view.fmt_ea(view.meta.base_ea))}</span>
-			</div>
-			<div class="da-modal-warn">
-				{"Rebasing shifts all segments, functions, symbols, and cross-references by the signed delta below. Save your database before rebasing."}
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Delta"}</span>
-				<input ref=input class="da-modal-in mono" placeholder="+0x10000, -0x400000, or decimal" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=status class="da-modal-status" class:is-ok={is_ok} class:is-err={is_err} data-slot="status">{status_txt}</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Rebase"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, delta_hex);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::RebaseProgram { delta_hex } = &mut v.modal
-		{
-			*delta_hex = val;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
 fn rebase_preview_text(view: &DisasmView, delta_hex: &str) -> (String, bool, bool) {
 	let trimmed = delta_hex.trim();
 	if trimmed.is_empty() {
@@ -2187,71 +2612,6 @@ fn rebase_preview_text(view: &DisasmView, delta_hex: &str) -> (String, bool, boo
 		},
 		None => (String::from("Invalid signed integer (use e.g. 0x10000 or -0x400000)"), false, true),
 	}
-}
-
-// ---------------------------------------------------------------------------
-// 15. Assemble Instruction
-// ---------------------------------------------------------------------------
-
-fn mount_assemble(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	text: &str,
-) {
-	let title = format!("Assemble instruction · {}", view.fmt_ea(ea));
-	let (status_txt, is_ok, is_err) = assemble_preview_text(view, ea);
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{view.meta.arch.clone()}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="nop, xor eax, eax, mov rax, 0x1…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=status class="da-modal-status mono" class:is-ok={is_ok} class:is-err={is_err} data-slot="status">{status_txt}</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=preview class="btn sm">{"Preview"}</button>
-				<button ref=apply class="btn sm accent">{"Patch Instruction"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, text);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::Assemble { text, .. } = &mut v.modal
-		{
-			*text = val;
-		}
-	});
-	ui.on(r.preview, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		let Some((target_ea, insn)) = app.stage.disasm(id).and_then(|v| match &v.modal {
-			ActiveModal::Assemble { ea, text } => Some((*ea, text.trim().to_owned())),
-			_ => None,
-		}) else {
-			return;
-		};
-		if insn.is_empty() {
-			return;
-		}
-		super::submit_op(
-			app,
-			id,
-			DisasmOp::Assemble { ea: target_ea, text: insn, patch: false },
-			PendingKind::Assemble { ea: target_ea, patch: false },
-		);
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
 }
 
 fn assemble_preview_text(view: &DisasmView, ea: u64) -> (String, bool, bool) {
@@ -2278,86 +2638,6 @@ fn assemble_preview_text(view: &DisasmView, ea: u64) -> (String, bool, bool) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// 16. Make Array (`*`)
-// ---------------------------------------------------------------------------
-
-fn mount_make_array(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	count_str: &str,
-) {
-	let title = format!("Make array · {}", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"*"}</span>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Elements"}</span>
-				<input ref=input class="da-modal-in mono" placeholder="Element count (e.g. 16 or 0x20)" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Create Array"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, count_str);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::MakeArray { count_str, .. } = &mut v.modal
-		{
-			*count_str = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 17. Map Local Variable (`=`)
-// ---------------------------------------------------------------------------
-
-fn mount_map_lvar(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	src_name: &str,
-	selected: usize,
-) {
-	let title = format!("Map local variable · {src_name}");
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"="}</span>
-			</div>
-			<div class="da-modal-status">{format!("Select destination variable in {} to merge `{src_name}` into:", view.fmt_ea(func_ea))}</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Map Variable"}</button>
-			</div>
-		</div>
-	);
-
-	fill_map_lvar_list(ui, r.list, view, id, func_ea, src_name, selected);
-
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
 fn map_lvar_candidates(view: &DisasmView, src_name: &str) -> Vec<LocalVarInfo> {
 	let Some(func) = view.pseudo.func.as_ref() else {
 		return Vec::new();
@@ -2368,331 +2648,6 @@ fn map_lvar_candidates(view: &DisasmView, src_name: &str) -> Vec<LocalVarInfo> {
 		.filter(|lv| lv.name != src_name)
 		.cloned()
 		.collect()
-}
-
-fn fill_map_lvar_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	src_name: &str,
-	selected: usize,
-) {
-	ui.set_attr(list, "data-pseudo-rev", view.pseudo.rev.to_string());
-	ui.clear_children(list);
-	let vars = map_lvar_candidates(view, src_name);
-	if vars.is_empty() {
-		ui!(ui, list => <div class="da-modal-empty">{"No other local variables in this function"}</div>);
-		return;
-	}
-	let sel = selected.min(vars.len().saturating_sub(1));
-	for (idx, lv) in vars.into_iter().enumerate() {
-		let is_sel = idx == sel;
-		let tag = if lv.is_arg { "arg" } else { "var" };
-		let dst_name = lv.name.clone();
-		let src = src_name.to_owned();
-		let detail = if lv.location.is_empty() {
-			lv.ty.clone()
-		} else {
-			format!("{} · {}", lv.ty, lv.location)
-		};
-		let row = ui!(ui, list =>
-			<div class="da-modal-row" class:on={is_sel}>
-				<span class="da-modal-tag">{tag}</span>
-				<span class="da-modal-row-lbl mono">{lv.name}</span>
-				<span class="da-modal-row-sub mono">{detail}</span>
-			</div>
-		)
-		.root;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::MapLvar { func_ea, src_name: src.clone(), dst_name: dst_name.clone() },
-				PendingKind::Mutation,
-			);
-			super::close_modal(app, id);
-		});
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 18. Manual Operand (`Alt+F1`)
-// ---------------------------------------------------------------------------
-
-fn mount_manual_operand(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	op_index: u32,
-	text: &str,
-) {
-	let title = format!("Manual operand · {} (op {op_index})", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"⌥F1"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="Custom operand text (leave empty to reset)…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, text);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::ManualOperand { text, .. } = &mut v.modal
-		{
-			*text = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 19. Export / Produce File (`Shift+E`)
-// ---------------------------------------------------------------------------
-
-fn mount_export_file(ui: &mut Ui<Tern>, card: NodeId, id: u64, kind: ExportKind, path: &str) {
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Produce / Export file"}</span>
-				<span class="da-modal-kbd">{"⇧E"}</span>
-			</div>
-			<div class="da-modal-field">
-				<div ref=kinds class="da-modal-toggles" data-slot="kinds"/>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Output"}</span>
-				<input ref=input class="da-modal-in mono" placeholder="/path/to/output.c" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Export"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, path);
-	ui.focus(r.input);
-
-	let input_node = r.input;
-	for (ek, code, label) in EXPORT_KINDS {
-		let is_on = ek == kind;
-		let btn = ui!(ui, r.kinds =>
-			<button class="btn sm da-modal-toggle" data-kind={code} class:on={is_on}>{label}</button>
-		)
-		.root;
-		ui.on(btn, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			let next_path = super::default_export_path(app, id, ek);
-			if let Some(v) = app.stage.disasm_mut(id)
-				&& let ActiveModal::ExportFile { kind, path } = &mut v.modal
-			{
-				*kind = ek;
-				*path = next_path.clone();
-				v.modal_rev = v.modal_rev.wrapping_add(1);
-			}
-			app.ui.set_input_value(input_node, &next_path);
-			app.render();
-		});
-	}
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::ExportFile { path, .. } = &mut v.modal
-		{
-			*path = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-fn sync_export_kinds(ui: &mut Ui<Tern>, kinds: NodeId, active: ExportKind) {
-	let active_code = EXPORT_KINDS
-		.iter()
-		.find(|(k, ..)| *k == active)
-		.map_or("c", |(_, code, _)| *code);
-	for child in ui.children(kinds).to_vec() {
-		let on = attr_eq(ui, child, "data-kind", active_code);
-		ui.toggle_class(child, "on", on);
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 20. Load C Header (`Ctrl+F9`)
-// ---------------------------------------------------------------------------
-
-fn mount_load_header(ui: &mut Ui<Tern>, card: NodeId, id: u64, path: &str) {
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Load C header file"}</span>
-				<span class="da-modal-kbd">{"⌃F9"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="/path/to/types.h" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Import Header"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, path);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::LoadHeader { path } = &mut v.modal
-		{
-			*path = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 21. Run Script File (`Alt+F7`)
-// ---------------------------------------------------------------------------
-
-fn mount_run_script(ui: &mut Ui<Tern>, card: NodeId, id: u64, path: &str) {
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Run script file"}</span>
-				<span class="da-modal-kbd">{"⌥F7"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="/path/to/script.py" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Run Script"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, path);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::RunScript { path } = &mut v.modal
-		{
-			*path = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 22. Bookmark Note (`Alt+M`)
-// ---------------------------------------------------------------------------
-
-fn mount_bookmark_note(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	ea: u64,
-	note: &str,
-) {
-	let title = format!("Bookmark · {}", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-kbd">{"⌥M"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in" placeholder="Bookmark description…" autocomplete="off"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Save Bookmark"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, note);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::BookmarkNote { note, .. } = &mut v.modal
-		{
-			*note = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 23. Jump to Bookmark (`Ctrl+M`)
-// ---------------------------------------------------------------------------
-
-fn mount_jump_bookmark(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	block: &DisasmBlock,
-	id: u64,
-	query: &str,
-	selected: usize,
-) {
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Jump to bookmark"}</span>
-				<span class="da-modal-kbd">{"⌃M"}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in" placeholder="Filter bookmarks by description or address…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div ref=list class="da-modal-list" data-slot="list"/>
-		</div>
-	);
-
-	ui.set_input_value(r.input, query);
-	ui.focus(r.input);
-	fill_bookmark_list(ui, r.list, view, block, id, query, selected);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let q = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::JumpBookmark { query, selected } = &mut v.modal
-		{
-			*query = q;
-			*selected = 0;
-			v.modal_rev = v.modal_rev.wrapping_add(1);
-		}
-		app.render();
-	});
 }
 
 fn filtered_bookmarks(view: &DisasmView, block: &DisasmBlock, query: &str) -> Vec<Bookmark> {
@@ -2713,395 +2668,16 @@ fn filtered_bookmarks(view: &DisasmView, block: &DisasmBlock, query: &str) -> Ve
 	out.into_iter().map(|(_, m)| m).collect()
 }
 
-fn fill_bookmark_list(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	view: &DisasmView,
-	block: &DisasmBlock,
-	id: u64,
-	query: &str,
-	selected: usize,
-) {
-	ui.set_attr(list, "data-side-rev", view.sidebar.rev.to_string());
-	ui.clear_children(list);
-	let items = filtered_bookmarks(view, block, query);
-	if items.is_empty() {
-		let msg = if block.bookmarks.is_empty() {
-			"No bookmarks saved (press Alt+M to mark an address)"
-		} else {
-			"No matching bookmarks"
-		};
-		ui!(ui, list => <div class="da-modal-empty">{msg}</div>);
-		return;
-	}
-	let sel = selected.min(items.len().saturating_sub(1));
-	for (idx, mark) in items.into_iter().enumerate() {
-		let is_sel = idx == sel;
-		let ea_str = view.fmt_ea(mark.ea);
-		let label = if mark.note.is_empty() {
-			view.symbol_at(mark.ea).unwrap_or_else(|| ea_str.clone())
-		} else {
-			mark.note
-		};
-		let row = ui!(ui, list =>
-			<div class="da-modal-row" class:on={is_sel}>
-				<span class="da-modal-tag">{"Mark"}</span>
-				<span class="da-modal-row-lbl">{label}</span>
-				<span class="da-modal-row-ea mono">{ea_str}</span>
-			</div>
-		)
-		.root;
-		let ea = mark.ea;
-		ui.on(row, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			super::jump_to(app, id, ea);
-			super::close_modal(app, id);
-		});
-	}
-}
-
-// ---------------------------------------------------------------------------
-// 24. Set Local Variable Type (`Y` in Pseudocode)
-// ---------------------------------------------------------------------------
-
-fn mount_set_lvar_type(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	name: &str,
-	decl: &str,
-) {
-	let title = format!("Set variable type · {name}");
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{view.fmt_ea(func_ea)}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="uint64_t, const char *, struct Foo *…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, decl);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::SetLvarType { decl, .. } = &mut v.modal
-		{
-			*decl = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 25. Set Local Variable Comment
-// ---------------------------------------------------------------------------
-
-fn mount_set_lvar_comment(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	name: &str,
-	text: &str,
-) {
-	let title = format!("Variable comment · {name}");
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{view.fmt_ea(func_ea)}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in" placeholder="Comment text (leave empty to clear)…" autocomplete="off"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Save"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, text);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::SetLvarComment { text, .. } = &mut v.modal
-		{
-			*text = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 26. Rename Stack Variable
-// ---------------------------------------------------------------------------
-
-fn mount_rename_stack_var(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	offset: i64,
-	name: &str,
-) {
-	let title = format!("Rename stack variable · {}", fmt_signed_hex(offset));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{view.fmt_ea(func_ea)}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="New stack variable name…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Rename"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, name);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::RenameStackVar { name, .. } = &mut v.modal
-		{
-			*name = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 27. Set Stack Variable Type
-// ---------------------------------------------------------------------------
-
-fn mount_set_stack_var_type(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	offset: i64,
-	decl: &str,
-) {
-	let title = format!("Set stack variable type · {}", fmt_signed_hex(offset));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{view.fmt_ea(func_ea)}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="char[32], uint64_t, struct Header…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, decl);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::SetStackVarType { decl, .. } = &mut v.modal
-		{
-			*decl = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 28. Rename Register (`V`)
-// ---------------------------------------------------------------------------
-
-fn mount_rename_register(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	reg: &str,
-	name: &str,
-) {
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{"Rename register"}</span>
-				<span class="da-modal-sub mono">{view.fmt_ea(func_ea)}</span>
-				<span class="da-modal-kbd">{"V"}</span>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Register"}</span>
-				<input ref=reg_in class="da-modal-in mono" placeholder="rax, rbx, x0…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Alias"}</span>
-				<input ref=name_in class="da-modal-in mono" placeholder="Alias name (leave empty to clear)…" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Rename"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.reg_in, reg);
-	ui.set_input_value(r.name_in, name);
-	if reg.trim().is_empty() {
-		ui.focus(r.reg_in);
-	} else {
-		ui.focus(r.name_in);
-	}
-
-	ui.on(r.reg_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::RenameRegister { reg, .. } = &mut v.modal
-		{
-			*reg = val;
-		}
-	});
-	ui.on(r.name_in, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::RenameRegister { name, .. } = &mut v.modal
-		{
-			*name = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 29. Set SP Delta (`Alt+K`)
-// ---------------------------------------------------------------------------
-
-fn mount_set_sp_delta(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	ea: u64,
-	delta_str: &str,
-) {
-	let title = format!("Change SP delta · {}", view.fmt_ea(ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{view.fmt_ea(func_ea)}</span>
-				<span class="da-modal-kbd">{"⌥K"}</span>
-			</div>
-			<div class="da-modal-field row">
-				<span class="da-modal-lbl">{"Delta"}</span>
-				<input ref=input class="da-modal-in mono" placeholder="-0x20, 0x10, or decimal bytes" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, delta_str);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::SetSpDelta { delta_str, .. } = &mut v.modal
-		{
-			*delta_str = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
-// ---------------------------------------------------------------------------
-// 30. Force Call Type
-// ---------------------------------------------------------------------------
-
-fn mount_force_call_type(
-	ui: &mut Ui<Tern>,
-	card: NodeId,
-	view: &DisasmView,
-	id: u64,
-	func_ea: u64,
-	call_ea: u64,
-	decl: &str,
-) {
-	let title = format!("Force call type · {}", view.fmt_ea(call_ea));
-	let r = ui!(ui, card =>
-		<div class="da-modal-body">
-			<div class="da-modal-head">
-				<span class="da-modal-title">{title}</span>
-				<span class="da-modal-sub mono">{view.fmt_ea(func_ea)}</span>
-			</div>
-			<div class="da-modal-field">
-				<input ref=input class="da-modal-in mono" placeholder="int __fastcall(const char *, size_t) — leave empty to clear" autocomplete="off" spellcheck="false"/>
-			</div>
-			<div class="da-modal-foot">
-				<button ref=cancel class="btn sm quiet">{"Cancel"}</button>
-				<button ref=apply class="btn sm accent">{"Apply"}</button>
-			</div>
-		</div>
-	);
-
-	ui.set_input_value(r.input, decl);
-	ui.focus(r.input);
-
-	ui.on(r.input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		if let Some(v) = app.stage.disasm_mut(id)
-			&& let ActiveModal::ForceCallType { decl, .. } = &mut v.modal
-		{
-			*decl = val;
-		}
-	});
-	ui.on(r.cancel, EventKind::Click, move |app: &mut Tern, _| super::close_modal(app, id));
-	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| submit_active(app, id));
-}
-
 // ---------------------------------------------------------------------------
 // Keyboard selection & submission helpers
 // ---------------------------------------------------------------------------
 
 fn move_selection(app: &mut Tern, id: u64, delta: isize) -> bool {
 	let block = app.session.pane(id).and_then(Pane::disasm).cloned();
-	let Some(view) = app.stage.disasm_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	else {
 		return false;
 	};
 	let count = match &view.modal {
@@ -3137,33 +2713,36 @@ fn move_selection(app: &mut Tern, id: u64, delta: isize) -> bool {
 			let cur = *selected as isize;
 			let max = (count - 1) as isize;
 			*selected = (cur + delta).clamp(0, max) as usize;
-			view.modal_rev = view.modal_rev.wrapping_add(1);
 		},
 		_ => return false,
 	}
+	view.modal_rev = view.modal_rev.wrapping_add(1);
 	app.render();
 	true
 }
 
 fn submit_active(app: &mut Tern, id: u64) {
-	let modal = match app.stage.disasm(id) {
+	let modal = match app.stage.registered::<crate::view::disasm::DisasmView>(id) {
 		Some(v) => v.modal.clone(),
 		None => return,
 	};
 	match modal {
 		ActiveModal::None => {},
 		ActiveModal::Jump { query, selected } => {
-			let target = app.stage.disasm(id).and_then(|view| {
-				let block = app.session.pane(id).and_then(Pane::disasm)?;
-				let items = jump_candidates(view, block, &query);
-				items
-					.get(selected)
-					.or_else(|| items.first())
-					.map(|i| i.ea)
-					.or_else(|| parse_file_offset(&query).map(|o| file_offset_to_ea(view, o)))
-					.or_else(|| parse_hex_ea(&query))
-					.or_else(|| eval_jump_expr(view, &query))
-			});
+			let target = app
+				.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|view| {
+					let block = app.session.pane(id).and_then(Pane::disasm)?;
+					let items = jump_candidates(view, block, &query);
+					items
+						.get(selected)
+						.or_else(|| items.first())
+						.map(|i| i.ea)
+						.or_else(|| parse_file_offset(&query).map(|o| file_offset_to_ea(view, o)))
+						.or_else(|| parse_hex_ea(&query))
+						.or_else(|| eval_jump_expr(view, &query))
+				});
 			if let Some(ea) = target {
 				super::jump_to(app, id, ea);
 				super::close_modal(app, id);
@@ -3177,13 +2756,16 @@ fn submit_active(app: &mut Tern, id: u64) {
 			}
 		},
 		ActiveModal::Xrefs { ea, show_from, filter, selected } => {
-			let target = app.stage.disasm(id).and_then(|view| {
-				let entries = filtered_xrefs(view, ea, show_from, &filter);
-				entries
-					.get(selected)
-					.or_else(|| entries.first())
-					.map(|e| e.ea)
-			});
+			let target = app
+				.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|view| {
+					let entries = filtered_xrefs(view, ea, show_from, &filter);
+					entries
+						.get(selected)
+						.or_else(|| entries.first())
+						.map(|e| e.ea)
+				});
 			if let Some(dst) = target {
 				super::jump_to(app, id, dst);
 				super::close_modal(app, id);
@@ -3252,13 +2834,16 @@ fn submit_active(app: &mut Tern, id: u64) {
 			run_calculator_eval(app, id, expr);
 		},
 		ActiveModal::StructOffset { ea, op_index, query, selected, delta } => {
-			let chosen = app.stage.disasm(id).and_then(|v| {
-				let items = filtered_struct_types(v, &query);
-				items
-					.get(selected)
-					.or_else(|| items.first())
-					.map(|t| t.name.clone())
-			});
+			let chosen = app
+				.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|v| {
+					let items = filtered_struct_types(v, &query);
+					items
+						.get(selected)
+						.or_else(|| items.first())
+						.map(|t| t.name.clone())
+				});
 			if let Some(name) = chosen {
 				super::submit_op(
 					app,
@@ -3283,13 +2868,16 @@ fn submit_active(app: &mut Tern, id: u64) {
 			}
 		},
 		ActiveModal::DeclareStruct { ea, query, selected } => {
-			let chosen = app.stage.disasm(id).and_then(|v| {
-				let items = filtered_struct_types(v, &query);
-				items
-					.get(selected)
-					.or_else(|| items.first())
-					.map(|t| t.name.clone())
-			});
+			let chosen = app
+				.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|v| {
+					let items = filtered_struct_types(v, &query);
+					items
+						.get(selected)
+						.or_else(|| items.first())
+						.map(|t| t.name.clone())
+				});
 			if let Some(name) = chosen {
 				super::submit_op(
 					app,
@@ -3313,13 +2901,16 @@ fn submit_active(app: &mut Tern, id: u64) {
 			}
 		},
 		ActiveModal::EnumPicker { ea, op_index, query, selected } => {
-			let chosen = app.stage.disasm(id).and_then(|v| {
-				let items = filtered_enum_types(v, &query);
-				items
-					.get(selected)
-					.or_else(|| items.first())
-					.map(|t| t.name.clone())
-			});
+			let chosen = app
+				.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|v| {
+					let items = filtered_enum_types(v, &query);
+					items
+						.get(selected)
+						.or_else(|| items.first())
+						.map(|t| t.name.clone())
+				});
 			if let Some(name) = chosen {
 				super::submit_op(
 					app,
@@ -3437,13 +3028,16 @@ fn submit_active(app: &mut Tern, id: u64) {
 			},
 		},
 		ActiveModal::MapLvar { func_ea, src_name, selected } => {
-			let dst = app.stage.disasm(id).and_then(|v| {
-				let vars = map_lvar_candidates(v, &src_name);
-				vars
-					.get(selected)
-					.or_else(|| vars.first())
-					.map(|lv| lv.name.clone())
-			});
+			let dst = app
+				.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|v| {
+					let vars = map_lvar_candidates(v, &src_name);
+					vars
+						.get(selected)
+						.or_else(|| vars.first())
+						.map(|lv| lv.name.clone())
+				});
 			if let Some(dst_name) = dst {
 				super::submit_op(
 					app,
@@ -3488,7 +3082,9 @@ fn submit_active(app: &mut Tern, id: u64) {
 				return;
 			}
 			let func_ea = if kind == ExportKind::C {
-				app.stage.disasm(id).and_then(|v| v.current_func_ea)
+				app.stage
+					.registered::<crate::view::disasm::DisasmView>(id)
+					.and_then(|v| v.current_func_ea)
 			} else {
 				None
 			};
@@ -3531,7 +3127,7 @@ fn submit_active(app: &mut Tern, id: u64) {
 		ActiveModal::BookmarkNote { ea, note } => {
 			let fallback = app
 				.stage
-				.disasm(id)
+				.registered::<crate::view::disasm::DisasmView>(id)
 				.and_then(|v| v.symbol_at(ea).or_else(|| Some(v.fmt_ea(ea))))
 				.unwrap_or_else(|| format!("0x{ea:x}"));
 			let label = if note.trim().is_empty() {
@@ -3548,7 +3144,10 @@ fn submit_active(app: &mut Tern, id: u64) {
 					b.bookmarks.push(Bookmark { ea, note: label });
 				}
 			}
-			if let Some(v) = app.stage.disasm_mut(id) {
+			if let Some(v) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
 				v.sidebar.rev = v.sidebar.rev.wrapping_add(1);
 			}
 			stencil_kit::toast_level(
@@ -3560,11 +3159,14 @@ fn submit_active(app: &mut Tern, id: u64) {
 			super::close_modal(app, id);
 		},
 		ActiveModal::JumpBookmark { query, selected } => {
-			let target = app.stage.disasm(id).and_then(|view| {
-				let block = app.session.pane(id).and_then(Pane::disasm)?;
-				let items = filtered_bookmarks(view, block, &query);
-				items.get(selected).or_else(|| items.first()).map(|m| m.ea)
-			});
+			let target = app
+				.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|view| {
+					let block = app.session.pane(id).and_then(Pane::disasm)?;
+					let items = filtered_bookmarks(view, block, &query);
+					items.get(selected).or_else(|| items.first()).map(|m| m.ea)
+				});
 			if let Some(ea) = target {
 				super::jump_to(app, id, ea);
 				super::close_modal(app, id);

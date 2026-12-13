@@ -54,7 +54,7 @@ impl Pane {
 		ui.set_style(self.host, "height:380px".to_owned());
 		let layer = ui.children(ui.body())[2];
 		ui.set_style(layer, "position:absolute;left:0;top:0;width:390px;height:508px".to_owned());
-		ui.flush();
+		ui.update(ui.now);
 		self.sync();
 	}
 
@@ -131,7 +131,7 @@ fn the_mention_bar_docks_above_the_composer_and_a_tap_inserts() {
 	pane.keyboard_up();
 	pane.mention_bar();
 	let composer = pane.el("k").expect("composer drawn");
-	let top = pane.app.ui.rect(composer).y;
+	let top = pane.app.ui.rect(composer).raw().y;
 	let rows: Vec<NodeId> = pane
 		.all_by_class("pk-row")
 		.into_iter()
@@ -140,7 +140,7 @@ fn the_mention_bar_docks_above_the_composer_and_a_tap_inserts() {
 	assert_eq!(rows.len(), 3, "every file a row");
 	let parts = [pane.by_class("pk-sheet"), pane.by_class("pk-sbar")];
 	for el in parts.into_iter().chain(rows.iter().copied()) {
-		let r = pane.app.ui.rect(el);
+		let r = pane.app.ui.rect(el).raw();
 		assert!(r.h > 0.0, "drawn");
 		assert!(r.bottom() <= top, "{r:?} clears the composer's top {top}");
 	}

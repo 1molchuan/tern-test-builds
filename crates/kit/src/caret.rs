@@ -742,10 +742,13 @@ pub struct ShapesPainted(pub Rc<RefCell<Vec<Shape>>>);
 impl Painted for ShapesPainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let ink = cx.style.color(P::Color);
-		draw(cx.scene, &self.0.borrow(), ink, cx.content.origin());
+		draw(cx.scene, &self.0.borrow(), ink, cx.content.raw().origin());
 	}
 
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }

@@ -2,60 +2,53 @@
 //! plays on the document clock and ends by itself, and reduced motion turns
 //! it into a fade.
 
+use std::{cell::Cell, rc::Rc};
+
 use smallvec::SmallVec;
 use stencil_effects::{
 	Effects,
 	screen::{self, FilterTransition, ScreenTransition},
 };
-use stencil_ui::{HasUi, Plugin, Ui, gfx, run_callbacks};
+use stencil_ui::{Document, Plugin, gfx};
 
-struct App {
-	ui:      Ui<Self>,
-	changed: bool,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-fn app(reduced_motion: bool) -> App {
+fn app(reduced_motion: bool) -> Document {
 	Effects::register();
-	let mut ui = Ui::<App>::new();
-	ui.set_viewport(120.0, 80.0, 1.0);
-	ui.set_reduced_motion(reduced_motion);
-	App { ui, changed: false }
+	let mut doc = Document::new();
+	doc.set_viewport(120.0, 80.0, 1.0);
+	doc.set_reduced_motion(reduced_motion);
+	doc
 }
 
 /// Plays `effect` from t=0 and returns what played, checking the change ran
 /// only after the capture and the effect ended after its duration.
 fn play(
-	app: &mut App,
+	doc: &mut Document,
 	effect: ScreenTransition,
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 ) -> ScreenTransition {
-	app.ui.update(0.0);
-	screen::play_then(&mut app.ui, effect, |app: &mut App| app.changed = true);
-	assert!(app.ui.update(0.0), "a requested effect wants frames");
-	run_callbacks(app);
-	assert!(!app.changed, "the change waits for the capture");
-	app.ui.scene(gpu, renderer);
-	assert!(!screen::capture_pending(&app.ui));
-	run_callbacks(app);
-	assert!(app.changed, "the change runs once the frame is captured");
-	let (played, start) = screen::playing(&app.ui).expect("playing");
+	doc.update(0.0);
+	let changed = Rc::new(Cell::new(false));
+	let flag = Rc::clone(&changed);
+	screen::play_then(doc, effect, move |_| flag.set(true));
+	assert!(doc.update(0.0), "a requested effect wants frames");
+	doc.run_callbacks();
+	assert!(!changed.get(), "the change waits for the capture");
+	doc.scene(gpu, renderer);
+	assert!(!screen::capture_pending(doc));
+	doc.run_callbacks();
+	assert!(changed.get(), "the change runs once the frame is captured");
+	let (played, start) = screen::playing(doc).expect("playing");
 	assert_eq!(start, 0.0);
 	let half = played.duration() / 2.0;
-	assert!(app.ui.update(half));
-	app.ui.scene(gpu, renderer);
-	let (_, mid) = screen::playing(&app.ui).expect("still playing");
+	assert!(doc.update(half));
+	doc.scene(gpu, renderer);
+	let (_, mid) = screen::playing(doc).expect("still playing");
 	assert!((mid - 0.5).abs() < 1e-3, "progress follows the document clock: {mid}");
-	app.ui.update(played.duration());
-	app.ui.scene(gpu, renderer);
-	assert_eq!(screen::playing(&app.ui), None, "it ends after its duration");
-	assert!(!app.ui.update(played.duration() + 16.0), "and stops asking for frames");
+	doc.update(played.duration());
+	doc.scene(gpu, renderer);
+	assert_eq!(screen::playing(doc), None, "it ends after its duration");
+	assert!(!doc.update(played.duration() + 16.0), "and stops asking for frames");
 	played
 }
 

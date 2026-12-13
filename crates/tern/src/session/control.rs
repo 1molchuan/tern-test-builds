@@ -12,7 +12,7 @@ use super::{
 	Session,
 	hosts::{HostId, LOCAL},
 };
-use crate::{daemon::client::Client, view::woken::Source};
+use crate::daemon::client::Client;
 
 impl Session {
 	/// Takes relayed control lines from this machine's daemon, now and on
@@ -81,6 +81,11 @@ impl Session {
 			client.answer_control(call, stencil_harness::control::reply(Err(why)));
 			return;
 		}
-		self.waker_for(Source::All).wake();
+		// The harness owns the request queue, not a document consumer.
+		if let Some(bus) = &self.wakes.bus {
+			bus.wake_window();
+		} else {
+			self.wakes.wake.wake();
+		}
 	}
 }

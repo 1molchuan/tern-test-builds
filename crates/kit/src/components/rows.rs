@@ -4,29 +4,78 @@
 //! A cached row's CSS height is converted back to local pixels using the
 //! scroller's zoom.
 
-use std::ops::Range;
+use std::{convert::Infallible, ops::Range};
 
-use stencil_ui::{HasUi, InlineStyle, Items, NodeId, ScrollBlock, Tag, Ui, css::Property};
+use stencil_ui::{
+	Document, InlineStyle, Items, NodeId, RetainedComponent, ScrollBlock, Sheet, Tag, css::Property,
+	sheet,
+};
+
+/// The `data-component` identity of a [`Rows`] virtual row container.
+pub const ROWS_HOST: &str = "rows";
+
+/// The [`Rows`] component sheet (`:host`/`::part`).
+pub const ROWS_SHEET: Sheet = sheet!("kit-rows.css", "../../styles/rows.css");
+
+/// Props for mounting a uniform virtual [`Rows`] container.
+#[derive(Clone, Copy, Debug)]
+pub struct RowsProps<'a> {
+	/// Number of rows.
+	pub len:    usize,
+	/// Row height in window pixels (sheet height times zoom).
+	pub stride: f32,
+	/// CSS class for the rows container.
+	pub class:  &'a str,
+}
+
+/// Retained component host for virtual rows ([`container`], [`VirtualList`]).
+pub struct Rows;
+
+impl RetainedComponent for Rows {
+	type Action = Infallible;
+	type Props<'a> = RowsProps<'a>;
+	type State = RowsPropsState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((ROWS_HOST, &ROWS_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: RowsProps<'_>) -> (NodeId, RowsPropsState) {
+		let rows = doc.create(Tag::Div);
+		if !props.class.is_empty() {
+			doc.add_class(rows, props.class);
+		}
+		doc.set_style(rows, "position:relative;flex:none;width:100%");
+		doc.append(parent, rows);
+		doc.set_uniform_items(rows, stencil_ui::ItemSelection::Widget, props.len, props.stride);
+		(rows, RowsPropsState { stride: props.stride })
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut RowsPropsState, props: RowsProps<'_>) {
+		state.stride = props.stride;
+		doc.set_uniform_items(root, stencil_ui::ItemSelection::Widget, props.len, props.stride);
+	}
+}
+
+/// Stored stride on a retained [`Rows`] node.
+#[derive(Clone, Copy, Debug)]
+pub struct RowsPropsState {
+	stride: f32,
+}
 
 /// Appends a virtual container using the sheet's `rows` class.
-pub fn container<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, len: usize, stride: f32) -> NodeId {
-	let rows = ui.create(Tag::Div);
-	ui.add_class(rows, "rows");
-	ui.set_style(rows, "position:relative;flex:none;width:100%");
-	ui.append(scroller, rows);
-	ui.set_uniform_items(rows, len, stride);
-	rows
+pub fn container(doc: &mut Document, scroller: NodeId, len: usize, stride: f32) -> NodeId {
+	doc.mount_component::<Rows>(scroller, RowsProps { len, stride, class: "rows" })
 }
 
 /// Creates a detached row with the caller's class for an engine mount callback.
-pub fn row<A>(ui: &mut Ui<A>, class: &str) -> NodeId {
-	let node = ui.create(Tag::Div);
-	ui.add_class(node, class);
+pub fn row(doc: &mut Document, class: &str) -> NodeId {
+	let node = doc.create(Tag::Div);
+	doc.add_class(node, class);
+	doc.set_attr(node, "part", "row");
 	node
 }
 
 /// Returns the last laid out range intersecting the scroller viewport.
-pub fn visible<A>(ui: &Ui<A>, rows: NodeId, scroller: NodeId) -> Range<usize> {
+pub fn visible(ui: &Document, rows: NodeId, scroller: NodeId) -> Range<usize> {
 	let top = ui.node(scroller).scroll[1] - ui.offset_in(rows, scroller)[1];
 	let bottom = top + ui.client_size(scroller).h;
 	match (ui.item_at(rows, top), ui.item_at(rows, (bottom - 0.5).max(top))) {
@@ -35,98 +84,96 @@ pub fn visible<A>(ui: &Ui<A>, rows: NodeId, scroller: NodeId) -> Range<usize> {
 	}
 }
 
-/// Finds a cached row list in its host application.
-pub type Get<A, S> = fn(&mut A) -> &mut Rows<S>;
-/// Creates the children and cache of a row.
-pub type Create<A, S> = fn(&mut Ui<A>, NodeId) -> S;
+/// Rendering cache lives with the row, not in an app-owned parallel slot array.
+struct Cache<S>(Option<S>);
 /// Updates a cached row to show an item.
-pub type Fill<A, S> = fn(&mut A, NodeId, &mut S, usize);
+pub type Fill<S> = fn(&mut Document, NodeId, &mut S, usize);
 
-/// A virtualized list of uniform rows with app-owned rendering caches.
-pub struct Rows<S> {
+/// A virtual list handle. Row state and measurement lifetime belong to its
+/// document.
+#[derive(Clone, Copy)]
+pub struct VirtualList {
 	/// The virtual container.
 	pub el: NodeId,
 	stride: f32,
-	slots:  Vec<(NodeId, S)>,
 }
 
-impl<S: 'static> Rows<S> {
+impl VirtualList {
 	/// Appends a cached list; `stride` is in window pixels, including zoom.
-	pub fn mount<A: HasUi>(
-		ui: &mut Ui<A>,
+	pub fn mount<S: 'static>(
+		doc: &mut Document,
 		scroller: NodeId,
 		stride: f32,
 		class: &str,
 		row_class: &str,
-		get: Get<A, S>,
-		create: impl Fn(&mut Ui<A>, NodeId) -> S + 'static,
-		fill: Fill<A, S>,
+		create: impl Fn(&mut Document, NodeId) -> S + 'static,
+		fill: Fill<S>,
 	) -> Self {
-		let el = ui.create(Tag::Div);
-		ui.add_class(el, class);
-		ui.set_style(el, "position:relative;flex:none;width:100%");
-		ui.append(scroller, el);
-		let height = ui.zoom_of(scroller).at_least(f32::EPSILON).local(stride);
+		let el = doc.mount_component::<Rows>(scroller, RowsProps { len: 0, stride, class });
+		let height = doc.zoom_of(scroller).at_least(f32::EPSILON).local(stride);
 		let row_class = row_class.to_owned();
-		ui.set_uniform_items(el, 0, stride);
-		ui.set_items(el, Items {
-			mount:   Box::new(move |app: &mut A, i| {
-				let node = row(app.ui(), &row_class);
-				app.ui()
-					.set_style(node, InlineStyle::from("flex:none").with(Property::Height, height));
-				let mut slot = create(app.ui(), node);
-				fill(app, node, &mut slot, i);
-				get(app).slots.push((node, slot));
+		doc.set_items(el, Items {
+			mount:   Box::new(move |doc: &mut Document, i| {
+				let node = row(doc, &row_class);
+				doc.set_style(node, InlineStyle::from("flex:none").with(Property::Height, height));
+				let mut slot = create(doc, node);
+				fill(doc, node, &mut slot, i);
+				doc.set_state(node, Cache(Some(slot)));
 				node
 			}),
-			unmount: Box::new(move |app: &mut A, _, node| {
-				get(app).slots.retain(|(n, _)| *n != node);
-				app.ui().remove(node);
+			unmount: Box::new(move |doc: &mut Document, _, node| {
+				doc.remove(node);
 			}),
 		});
-		Self { el, stride, slots: Vec::new() }
+		Self { el, stride }
 	}
 
 	/// Updates the item count for the next settle.
-	pub fn set_len<A: 'static>(&self, ui: &mut Ui<A>, len: usize) {
-		ui.set_uniform_items(self.el, len, self.stride);
+	pub fn set_len(&self, ui: &mut Document, len: usize) {
+		ui.set_uniform_items(self.el, stencil_ui::ItemSelection::Widget, len, self.stride);
 	}
 
 	/// Returns the index containing a mounted node.
-	pub fn row_at<A>(&self, ui: &Ui<A>, node: NodeId) -> Option<usize> {
+	pub fn row_at(&self, ui: &Document, node: NodeId) -> Option<usize> {
 		ui.item_index(self.el, node)
 	}
 
 	/// Returns the mounted node for an item, if any.
-	pub fn node<A>(&self, ui: &Ui<A>, i: usize) -> Option<NodeId> {
+	pub fn node(&self, ui: &Document, i: usize) -> Option<NodeId> {
 		ui.item_element(self.el, i)
 	}
 
 	/// Reveals an item in the nearest scroller.
-	pub fn reveal<A: 'static>(&self, ui: &mut Ui<A>, i: usize, block: ScrollBlock) {
+	pub fn reveal(&self, ui: &mut Document, i: usize, block: ScrollBlock) {
 		ui.reveal_item(self.el, i, block);
 	}
 
 	/// Keeps an item mounted outside the viewport.
-	pub fn pin<A: 'static>(&self, ui: &mut Ui<A>, i: Option<usize>) {
+	pub fn pin(&self, ui: &mut Document, i: Option<usize>) {
 		ui.pin_item(self.el, i);
 	}
 
 	/// Returns the number of rows that fit in the viewport.
-	pub fn page<A>(&self, ui: &Ui<A>, scroller: NodeId) -> usize {
+	pub fn page(&self, ui: &Document, scroller: NodeId) -> usize {
 		(ui.client_size(scroller).h / self.stride).ceil() as usize
 	}
 
-	/// Refills each mounted row after the app's data changes.
-	pub fn refill<A: HasUi>(app: &mut A, get: Get<A, S>, fill: Fill<A, S>) {
-		let list = get(app);
-		let el = list.el;
-		let mut slots = std::mem::take(&mut list.slots);
-		for (node, slot) in &mut slots {
-			if let Some(i) = app.ui().item_index(el, *node) {
-				fill(app, *node, slot, i);
+	/// Refills each mounted row after the data changes.
+	pub fn refill<S: 'static>(self, doc: &mut Document, fill: Fill<S>) {
+		for at in 0..doc.children(self.el).len() {
+			let Some(&node) = doc.children(self.el).get(at) else {
+				break;
+			};
+			let Some(i) = doc.item_index(self.el, node) else {
+				continue;
+			};
+			let Some(mut slot) = doc.state_mut::<Cache<S>>(node).and_then(|s| s.0.take()) else {
+				continue;
+			};
+			fill(doc, node, &mut slot, i);
+			if let Some(s) = doc.state_mut::<Cache<S>>(node) {
+				s.0 = Some(slot);
 			}
 		}
-		get(app).slots = slots;
 	}
 }

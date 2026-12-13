@@ -79,7 +79,7 @@ impl Job {
 	}
 
 	/// Takes a result: `None` while pending, `Some(None)` on decode failure.
-	/// wasm calls this only from the deferred `ui.after(0)` callback.
+	/// wasm calls this only from the view's deferred decode callback.
 	#[expect(clippy::option_option, reason = "outer: finished; inner: decode succeeded")]
 	pub(super) fn take(&self) -> Option<Option<Raster>> {
 		#[cfg(wasm)]

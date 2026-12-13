@@ -17,28 +17,28 @@
 //!   data stands in for scenarios.
 //! - Task manager opens a task-manager block sorted by memory.
 //!
-//! Every figure comes from the bar's own samples ([`Vitals`]) except the
-//! apps; [`MemoryCard::read`] turns them into the strings it shows and
-//! [`MemoryCard::paint`] updates the nodes it mounted once.
+//! The meter history and the process totals arrive independently. Retain the
+//! graph across process samples and the app rows across meter samples.
 
 #[cfg(desktop)]
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 #[cfg(desktop)]
 use stencil_procs::Proc;
-use stencil_procs::{MemoryParts, Pressure, Vitals};
+use stencil_procs::{MemoryParts, Pressure};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{super::draw::SPAN, Card, glyph_into};
+use super::{super::draw::SPAN, Card};
 use crate::{
 	session::procs::Column,
 	view::{
 		Tern,
 		widgets::{
-			draw::{Face, Glyph},
+			draw::Face,
 			face::{self, Cx},
 		},
 	},
@@ -46,6 +46,7 @@ use crate::{
 };
 
 /// How many apps the card lists.
+#[cfg(desktop)]
 const TOP: usize = 5;
 /// Seconds between the bar's samples (`feeds::EVERY`), for the graph's span.
 const EVERY_S: usize = 2;
@@ -61,76 +62,35 @@ pub fn card() -> Box<dyn Card> {
 	Box::new(MemoryCard::default())
 }
 
-/// The Memory card: what it read, what it painted, the nodes it paints
-/// into and the process sampler behind its apps.
 #[derive(Default)]
 struct MemoryCard {
-	/// What the last read took.
-	model:   Model,
-	/// What the last paint drew (`None` before the first).
-	painted: Option<Model>,
-	/// The nodes mounted on the first paint.
-	parts:   Option<Parts>,
-	/// The process sampler, started at the first read (not under fixed data).
+	now:     Option<Memory>,
+	series:  Rc<[f32]>,
+	apps:    Option<Rc<Apps>>,
 	#[cfg(desktop)]
 	monitor: Option<super::super::feeds::ProcFeed>,
-	/// The sample the apps were last summed from.
+	/// Process sample the app totals came from.
 	#[cfg(desktop)]
 	seq:     u64,
 }
 
-/// What the card shows, as text and shares ready to paint.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Model {
-	/// The figures, once the bar has a sample.
-	now:    Option<Now>,
-	/// The used share of each sample (0–1, oldest first).
-	series: Vec<f32>,
-	/// The apps holding the most memory.
-	apps:   Apps,
-}
-
-/// The newest sample's figures, written out.
-#[derive(Clone, Debug, PartialEq)]
-struct Now {
-	/// Memory pressure, where the OS tells.
+/// Memory figures from the meter's newest reading and its history.
+#[derive(Clone, Copy, PartialEq)]
+struct Memory {
 	pressure: Option<Pressure>,
-	/// Used memory's number (`25.9`).
-	num:      String,
-	/// Its unit and the installed memory (`GB of 36 GB`).
-	unit:     String,
-	/// What is left (`10.1 GB available`).
-	cap:      String,
-	/// `data-level` of the used share (`warn`, `bad`).
+	used:     u64,
+	total:    u64,
+	parts:    Option<MemoryParts>,
+	swap:     (u64, u64),
 	level:    Option<&'static str>,
-	/// The bar's segments and the legend's entries.
-	keys:     Vec<Key>,
-	/// The graph's span (`Last 80 s`).
-	span:     String,
-	/// The graph's peak (`Peak 25.9 GB`).
-	peak:     String,
-	/// Swap in use (`1.2 GB of 2 GB`), or that there is none.
-	swap:     String,
-}
-
-/// One part of memory: a segment of the bar and an entry of the legend.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Key {
-	/// `data-part`: `app`, `wired`, `compressed`, `cached`, `used`.
-	part:  &'static str,
-	/// What the legend calls it.
-	label: std::borrow::Cow<'static, str>,
-	/// Its amount (`12.1 GB`).
-	value: String,
-	/// Its share of installed memory, in tenths of a percent.
-	share: u16,
+	peak:     u64,
 }
 
 /// The apps holding the most memory.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(PartialEq)]
 enum Apps {
 	/// The first process sample hasn't landed.
-	#[default]
+	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop sampler measures"))]
 	Waiting,
 	/// No processes to read (this platform, or the host's out of reach).
 	Off,
@@ -151,104 +111,163 @@ struct App {
 	share: u16,
 }
 
-/// The nodes the card updates.
-struct Parts {
-	/// The pressure badge (`data-p`).
-	press:   NodeId,
-	/// Its word.
-	word:    NodeId,
-	/// What shows before the first sample.
-	wait:    NodeId,
-	/// Everything else.
-	main:    NodeId,
-	/// The headline's number, unit and caption.
-	num:     NodeId,
-	/// See [`Parts::num`].
-	unit:    NodeId,
-	/// See [`Parts::num`].
-	cap:     NodeId,
-	/// The bar and its legend (`data-level`).
-	split:   NodeId,
-	/// Its segments.
-	segs:    [NodeId; 4],
-	/// The legend's entries: the entry, its swatch, label and value.
-	keys:    [[NodeId; 4]; 4],
-	/// The graph's span and peak.
-	span:    NodeId,
-	/// See [`Parts::span`].
-	peak:    NodeId,
-	/// The graph (`data-level`), its area and line.
-	spark:   NodeId,
-	/// See [`Parts::spark`].
-	area:    NodeId,
-	/// See [`Parts::spark`].
-	line:    NodeId,
-	/// Swap's value.
-	swap:    NodeId,
-	/// The apps' section, its process count and waiting line.
-	apps:    NodeId,
-	/// See [`Parts::apps`].
-	procs:   NodeId,
-	/// See [`Parts::apps`].
-	pending: NodeId,
-	/// The app rows: the row, name, count, gauge fill and value.
-	rows:    Vec<[NodeId; 5]>,
-}
-
 impl Card for MemoryCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let feeds = &cx.app.widgets.feeds;
-		let level = match face::builtin(cx, Builtin::Memory, Style::Bar) {
-			Face::Meter(m, _) => m.level,
-			_ => None,
+		let mut changed = self.series.iter().copied().ne(
+			feeds
+				.vitals
+				.iter()
+				.map(|v| share(v.memory_used, v.memory_total)),
+		);
+		let level = if changed {
+			let (series, level) = match face::builtin(cx, Builtin::Memory, Style::Bar) {
+				Face::Meter(m, _) => (m.series, m.level),
+				_ => (Vec::new(), None),
+			};
+			self.series = series.into();
+			level
+		} else {
+			self.now.and_then(|m| m.level)
 		};
-		let now = feeds.latest().map(|v| now(v, &feeds.vitals, level));
-		let series = feeds
-			.vitals
-			.iter()
-			.map(|v| share(v.memory_used, v.memory_total))
-			.collect();
+		let now = feeds.latest().map(|v| Memory {
+			pressure: v.pressure,
+			used: v.memory_used,
+			total: v.memory_total,
+			parts: v.memory_parts,
+			swap: (v.swap_used, v.swap_total),
+			level,
+			peak: feeds
+				.vitals
+				.iter()
+				.map(|s| s.memory_used)
+				.max()
+				.unwrap_or(v.memory_used),
+		});
+		changed |= self.now != now;
+		self.now = now;
 		let apps = if feeds.fixed() {
 			#[cfg(desktop)]
 			{
 				self.monitor = None;
 			}
-			fixture()
+			Some(fixture())
 		} else {
 			self.apps(cx)
 		};
-		let model = Model { now, series, apps };
-		let changed = self.painted.as_ref() != Some(&model);
-		self.model = model;
+		if let Some(apps) = apps
+			&& self.apps.as_deref() != Some(&apps)
+		{
+			self.apps = Some(Rc::new(apps));
+			changed = true;
+		}
 		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let parts = self.parts.get_or_insert_with(|| mount(ui, body));
-		let was = self.painted.as_ref();
-		let m = &self.model;
-		match &m.now {
-			None => {
-				ui.remove_attr(parts.wait, "hidden");
-				ui.set_attr(parts.main, "hidden", "");
-				ui.set_attr(parts.press, "hidden", "");
-			},
-			Some(now) => {
-				ui.set_attr(parts.wait, "hidden", "");
-				ui.remove_attr(parts.main, "hidden");
-				let old = was.and_then(|w| w.now.as_ref());
-				paint_now(ui, parts, old, now);
-			},
-		}
-		if was.is_none_or(|w| w.series != m.series) {
-			let (line, area) = spark(&m.series);
-			ui.set_attr(parts.area, "d", area);
-			ui.set_attr(parts.line, "d", line);
-		}
-		if was.is_none_or(|w| w.apps != m.apps) {
-			paint_apps(ui, parts, &m.apps);
-		}
-		self.painted = Some(self.model.clone());
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let pressure = self.now.and_then(|m| m.pressure).map(|p| match p {
+			Pressure::Normal => ("normal", tr!("widgets.cards_memory.normal")),
+			Pressure::Elevated => ("elevated", tr!("widgets.cards_memory.elevated")),
+			Pressure::Critical => ("critical", tr!("widgets.cards_memory.critical")),
+		});
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:{Builtin::Memory.icon()}/></span>
+					<span class="wgc-title">{tr!("widgets.cards_memory.memory")}</span>
+					if let Some((attr, word)) = pressure {
+						<span class="wgc-memory-press" data-p={attr} title={tr!(
+							"widgets.cards_memory.memory_pressure",
+							value = stencil_i18n::Arg::display(&(word.to_lowercase())),
+						)}>
+							<span class="wgc-memory-dot" aria-hidden="true"/>
+							<span>{word}</span>
+						</span>
+					}
+				</div>
+				if let Some(m) = self.now {
+					<div class="wgc-memory-main">
+						{|doc, parent| hero(doc, parent, m)}
+						<div class="wgc-memory-split" data-level={m.level} memo={(m.used, m.total, m.parts, m.level)}>
+							<div class="wgc-memory-bar" aria-hidden="true">
+								for (part, start, end) in segments(m), key = part {
+									<span class="wgc-memory-seg" data-part={part} style={format!("--a: {start}; --b: {end}")}/>
+								}
+							</div>
+							<div class="wgc-memory-keys">
+								for (part, bytes) in parts(m), key = part {
+									<div class="wgc-memory-key">
+										<span class="wgc-memory-swatch" aria-hidden="true" data-part={part}/>
+										<span class="wgc-memory-label">{label(part)}</span>
+										<span class="wgc-memory-value">{size(bytes)}</span>
+									</div>
+								}
+							</div>
+						</div>
+						<div class="wgc-sec">
+							<div class="wgc-sh">
+								<span>{tr!("widgets.cards_memory.last_s", value = stencil_i18n::Arg::display(&(self.series.len() * EVERY_S)))}</span>
+								<span class="wgc-memory-peak">{tr!("widgets.cards_memory.peak", value = stencil_i18n::Arg::display(&(size(m.peak))))}</span>
+							</div>
+							{|doc, parent| spark(doc, parent, &self.series, m.level)}
+							<div class="wgc-row" memo={m.swap}>
+								<span class="wgc-k">{tr!("widgets.cards_memory.swap_used")}</span>
+								<span class="wgc-v">{if m.swap.1 == 0 {
+									tr!("widgets.cards_memory.not_in_use").into_owned()
+								} else {
+									tr!(
+										"widgets.cards_memory.of",
+										value1 = stencil_i18n::Arg::display(&(size(m.swap.0))),
+										value2 = stencil_i18n::Arg::display(&(round(m.swap.1))),
+									)
+								}}</span>
+							</div>
+						</div>
+						if let Some(apps) = &self.apps && !matches!(**apps, Apps::Off) {
+							<div class="wgc-sec wgc-memory-apps" memo={Rc::clone(apps)}>
+								<div class="wgc-sh">
+									<span>{tr!("widgets.cards_memory.top_apps")}</span>
+									<span class="wgc-memory-procs">
+										if let Apps::Top(_, procs) = &**apps {
+											{tr!("widgets.cards_memory.processes", procs = stencil_i18n::Arg::display(procs))}
+										}
+									</span>
+								</div>
+								if let Apps::Top(list, _) = &**apps {
+									for app in list, key = app.name.clone() {
+										<div class="wgc-row wgc-memory-app" title={app.title()}>
+											<span class="wgc-memory-name">{&app.name}</span>
+											<span class="wgc-memory-count">
+												if app.count > 1 {
+													{format!("×{}", app.count)}
+												}
+											</span>
+											<span class="wgc-memory-gauge" aria-hidden="true">
+												<span class="wgc-memory-fill" style={format!("--v: {}", f32::from(app.share.max(40)) / 1000.0)}/>
+											</span>
+											<span class="wgc-v">{&app.value}</span>
+										</div>
+									}
+								} else {
+									<div class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_memory.reading_processes")}</span></div>
+								}
+							</div>
+						}
+						<div class="wgc-foot">
+							<span class="wgc-hint">{tr!("widgets.cards_memory.updated_every_2_s")}</span>
+							if stencil_procs::SUPPORTED {
+								<button class="wgc-btn" title={tr!("widgets.cards_memory.open_a_task_manager_sorted_by_memory")}
+									on:click={|doc, ev| { ev.stop(); crate::view::defer(doc, task_manager); }}>
+									<i:activity/><span>{tr!("widgets.cards_memory.task_manager")}</span>
+								</button>
+							}
+						</div>
+					</div>
+				} else {
+					<div class="wgc-empty">{tr!("widgets.cards_memory.waiting_for_the_first_reading")}</div>
+				}
+			</div>
+		);
 	}
 }
 
@@ -256,22 +275,22 @@ impl MemoryCard {
 	/// The apps from the process sampler, starting it on the first call;
 	/// summed again only when a new sample landed.
 	#[cfg(desktop)]
-	fn apps(&mut self, cx: &Cx<'_>) -> Apps {
+	fn apps(&mut self, cx: &Cx<'_>) -> Option<Apps> {
 		use super::super::feeds::ProcFeed;
 		if self.monitor.as_ref().is_none_or(|m| !m.follows(cx.app)) {
 			self.seq = 0;
 			self.monitor = ProcFeed::start(cx.app, std::time::Duration::from_secs(EVERY_S as u64));
 		}
 		let Some(monitor) = &self.monitor else {
-			return Apps::Off;
+			return Some(Apps::Off);
 		};
 		match monitor.latest() {
 			Some(snap) if snap.seq != self.seq => {
 				self.seq = snap.seq;
-				top(&snap.procs)
+				Some(top(&snap.procs))
 			},
-			Some(_) => self.model.apps.clone(),
-			None => Apps::Waiting,
+			Some(_) => None,
+			None => Some(Apps::Waiting),
 		}
 	}
 
@@ -283,301 +302,79 @@ impl MemoryCard {
 		clippy::missing_const_for_fn,
 		reason = "the desktop sampler's signature"
 	)]
-	fn apps(&mut self, _: &Cx<'_>) -> Apps {
-		Apps::Off
+	fn apps(&mut self, _: &Cx<'_>) -> Option<Apps> {
+		Some(Apps::Off)
 	}
 }
 
-/// The figures of `v`, the newest of `history`; `level` the used share's.
-fn now(
-	v: &Vitals,
-	history: &std::collections::VecDeque<Vitals>,
-	level: Option<&'static str>,
-) -> Now {
-	let (num, unit) = split(v.memory_used);
-	let keys = match v.memory_parts {
-		Some(p) => parts(p, v.memory_total),
-		None => vec![
-			key("used", "Used".into(), v.memory_used, v.memory_total),
-			key("free", "Free".into(), v.memory_total.saturating_sub(v.memory_used), v.memory_total),
-		],
-	};
-	let peak = history
-		.iter()
-		.map(|s| s.memory_used)
-		.max()
-		.unwrap_or(v.memory_used);
-	Now {
-		pressure: v.pressure,
-		num,
-		unit: tr!(
-			"widgets.cards_memory.of_2",
-			unit = stencil_i18n::Arg::display(&unit),
-			value = stencil_i18n::Arg::display(&(round(v.memory_total))),
-		),
-		cap: tr!(
-			"widgets.cards_memory.available",
-			value = stencil_i18n::Arg::display(&(size(v.memory_total.saturating_sub(v.memory_used)))),
-		),
-		level,
-		keys,
-		span: tr!(
-			"widgets.cards_memory.last_s",
-			value = stencil_i18n::Arg::display(&(history.len() * EVERY_S)),
-		),
-		peak: tr!("widgets.cards_memory.peak", value = stencil_i18n::Arg::display(&(size(peak)))),
-		swap: if v.swap_total == 0 {
-			tr!("widgets.cards_memory.not_in_use").into_owned()
+impl App {
+	fn title(&self) -> String {
+		let procs = if self.count == 1 {
+			"process"
 		} else {
-			tr!(
-				"widgets.cards_memory.of",
-				value1 = stencil_i18n::Arg::display(&(size(v.swap_used))),
-				value2 = stencil_i18n::Arg::display(&(round(v.swap_total))),
-			)
-		},
+			"processes"
+		};
+		tr!(
+			"widgets.cards_memory.in",
+			value1 = stencil_i18n::Arg::display(&self.name),
+			value2 = stencil_i18n::Arg::display(&self.value),
+			value3 = stencil_i18n::Arg::display(&self.count),
+			procs = stencil_i18n::Arg::display(&procs),
+		)
 	}
 }
 
-/// The bar's segments and legend for `p` of `total` installed.
-fn parts(p: MemoryParts, total: u64) -> Vec<Key> {
-	vec![
-		key("app", tr!("widgets.cards_memory.app"), p.app, total),
-		key("wired", tr!("widgets.cards_memory.wired"), p.wired, total),
-		key("compressed", tr!("widgets.cards_memory.compressed"), p.compressed, total),
-		key("cached", tr!("widgets.cards_memory.cached_files"), p.cached, total),
-	]
-}
-
-/// A [`Key`] for `bytes` of `total`.
-fn key(part: &'static str, label: std::borrow::Cow<'static, str>, bytes: u64, total: u64) -> Key {
-	Key { part, label, value: size(bytes), share: permille(bytes, total) }
-}
-
-/// Paints the newest figures `now` (`old`: what was painted).
-fn paint_now(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Now>, now: &Now) {
-	match now.pressure {
-		Some(pressure) => {
-			let (attr, word) = match pressure {
-				Pressure::Normal => ("normal", tr!("widgets.cards_memory.normal")),
-				Pressure::Elevated => ("elevated", tr!("widgets.cards_memory.elevated")),
-				Pressure::Critical => ("critical", tr!("widgets.cards_memory.critical")),
-			};
-			ui.remove_attr(p.press, "hidden");
-			ui.set_attr(p.press, "data-p", attr);
-			ui.set_attr(
-				p.press,
-				"title",
-				tr!(
-					"widgets.cards_memory.memory_pressure",
-					value = stencil_i18n::Arg::display(&(word.to_lowercase())),
-				),
-			);
-			ui.set_text(p.word, &word);
-		},
-		None => ui.set_attr(p.press, "hidden", ""),
-	}
-	ui.set_text(p.num, &now.num);
-	ui.set_text(p.unit, &now.unit);
-	ui.set_text(p.cap, &now.cap);
-	for node in [p.split, p.spark] {
-		match now.level {
-			Some(level) => ui.set_attr(node, "data-level", level),
-			None => ui.remove_attr(node, "data-level"),
-		}
-	}
-	if old.is_none_or(|o| o.keys != now.keys) {
-		// Each segment spans the bar and shows only [--a, --b] (clip), so
-		// shares move without relayout.
-		let mut at = 0.0_f32;
-		for (i, (&seg, &[entry, swatch, label, value])) in p.segs.iter().zip(&p.keys).enumerate() {
-			match now.keys.get(i) {
-				Some(k) if k.part != "free" => {
-					ui.remove_attr(seg, "hidden");
-					ui.set_attr(seg, "data-part", k.part);
-					let end = (at + f32::from(k.share) / 1000.0).min(1.0);
-					ui.style(seg).var("--a", at).var("--b", end);
-					at = end;
-				},
-				_ => ui.set_attr(seg, "hidden", ""),
-			}
-			match now.keys.get(i) {
-				Some(k) => {
-					ui.remove_attr(entry, "hidden");
-					ui.set_attr(swatch, "data-part", k.part);
-					ui.set_text(label, &k.label);
-					ui.set_text(value, &k.value);
-				},
-				None => ui.set_attr(entry, "hidden", ""),
-			}
-		}
-	}
-	ui.set_text(p.span, &now.span);
-	ui.set_text(p.peak, &now.peak);
-	ui.set_text(p.swap, &now.swap);
-}
-
-/// Paints the app rows.
-fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
-	match apps {
-		Apps::Off => ui.set_attr(p.apps, "hidden", ""),
-		Apps::Waiting => {
-			ui.remove_attr(p.apps, "hidden");
-			ui.remove_attr(p.pending, "hidden");
-			ui.set_text(p.procs, "");
-			for row in &p.rows {
-				ui.set_attr(row[0], "hidden", "");
-			}
-		},
-		Apps::Top(list, procs) => {
-			ui.remove_attr(p.apps, "hidden");
-			ui.set_attr(p.pending, "hidden", "");
-			ui.set_text(
-				p.procs,
-				&tr!("widgets.cards_memory.processes", procs = stencil_i18n::Arg::display(&procs),),
-			);
-			for (i, &[row, name, count, fill, value]) in p.rows.iter().enumerate() {
-				let Some(app) = list.get(i) else {
-					ui.set_attr(row, "hidden", "");
-					continue;
-				};
-				ui.remove_attr(row, "hidden");
-				ui.set_text(name, &app.name);
-				ui.set_text(
-					count,
-					&if app.count > 1 {
-						format!("×{}", app.count)
-					} else {
-						String::new()
-					},
-				);
-				ui.set_text(value, &app.value);
-				let pct = f32::from(app.share) / 10.0;
-				ui.style(fill).var("--v", pct.max(4.0) / 100.0);
-				let procs = if app.count == 1 {
-					"process"
-				} else {
-					"processes"
-				};
-				ui.set_attr(
-					row,
-					"title",
-					tr!(
-						"widgets.cards_memory.in",
-						value1 = stencil_i18n::Arg::display(&app.name),
-						value2 = stencil_i18n::Arg::display(&app.value),
-						value3 = stencil_i18n::Arg::display(&app.count),
-						procs = stencil_i18n::Arg::display(&procs),
-					),
-				);
-			}
-		},
-	}
-}
-
-/// Mounts the card's skeleton into `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
-	let h = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">{tr!("widgets.cards_memory.memory")}</span>
-			<span ref=press class="wgc-memory-press" hidden="">
-				<span class="wgc-memory-dot" aria-hidden="true"/>
-				<span ref=word/>
-			</span>
+fn hero(doc: &mut Document, parent: NodeId, m: Memory) -> NodeId {
+	let (num, unit) = split(m.used);
+	ui!(retain doc, parent =>
+		<div class="wgc-hero">
+			<span class="wgc-num">{num}</span>
+			<span class="wgc-unit">{tr!(
+				"widgets.cards_memory.of_2",
+				unit = stencil_i18n::Arg::display(&unit),
+				value = stencil_i18n::Arg::display(&(round(m.total))),
+			)}</span>
+			<span class="wgc-cap">{tr!(
+				"widgets.cards_memory.available",
+				value = stencil_i18n::Arg::display(&(size(m.total.saturating_sub(m.used)))),
+			)}</span>
 		</div>
-	);
-	glyph_into(ui, h.ico, &Glyph::Icon(Builtin::Memory.icon()));
-	let wait = ui!(ui, body => <div class="wgc-empty">{tr!("widgets.cards_memory.waiting_for_the_first_reading")}</div>).root;
-	let r = ui!(ui, body =>
-		<div class="wgc-memory-main" hidden="">
-			<div class="wgc-hero">
-				<span ref=num class="wgc-num"/>
-				<span ref=unit class="wgc-unit"/>
-				<span ref=cap class="wgc-cap"/>
-			</div>
-			<div ref=split class="wgc-memory-split">
-				<div class="wgc-memory-bar" aria-hidden="true">
-					<span ref=s0 class="wgc-memory-seg"/>
-					<span ref=s1 class="wgc-memory-seg"/>
-					<span ref=s2 class="wgc-memory-seg"/>
-					<span ref=s3 class="wgc-memory-seg"/>
-				</div>
-				<div ref=keys class="wgc-memory-keys"/>
-			</div>
-			<div class="wgc-sec">
-				<div class="wgc-sh"><span ref=span/><span ref=peak class="wgc-memory-peak"/></div>
-				<svg ref=spark class="wgc-spark wgc-memory-spark" viewBox={format!("0 0 {} {}", SPARK.w, SPARK.h)} preserveAspectRatio="none" aria-hidden="true">
-					<path ref=area fill="currentColor" fill-opacity="0.1" stroke="none"/>
-					<path ref=line fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-				</svg>
-				<div class="wgc-row">
-					<span class="wgc-k">{tr!("widgets.cards_memory.swap_used")}</span>
-					<span ref=swap class="wgc-v"/>
-				</div>
-			</div>
-			<div ref=apps class="wgc-sec wgc-memory-apps">
-				<div class="wgc-sh"><span>{tr!("widgets.cards_memory.top_apps")}</span><span ref=procs class="wgc-memory-procs"/></div>
-				<div ref=pending class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_memory.reading_processes")}</span></div>
-			</div>
-			<div class="wgc-foot">
-				<span class="wgc-hint">{tr!("widgets.cards_memory.updated_every_2_s")}</span>
-				<button ref=open class="wgc-btn" title={tr!("widgets.cards_memory.open_a_task_manager_sorted_by_memory")}><i:activity/><span>{tr!("widgets.cards_memory.task_manager")}</span></button>
-			</div>
-		</div>
-	);
-	let keys = std::array::from_fn(|_| {
-		let k = ui!(ui, r.keys =>
-			<div class="wgc-memory-key">
-				<span ref=swatch class="wgc-memory-swatch" aria-hidden="true"/>
-				<span ref=label class="wgc-memory-label"/>
-				<span ref=value class="wgc-memory-value"/>
-			</div>
-		);
-		[k.root, k.swatch, k.label, k.value]
-	});
-	let rows = (0..TOP)
-		.map(|_| {
-			let row = ui!(ui, r.apps =>
-				<div class="wgc-row wgc-memory-app" hidden="">
-					<span ref=name class="wgc-memory-name"/>
-					<span ref=count class="wgc-memory-count"/>
-					<span class="wgc-memory-gauge" aria-hidden="true"><span ref=fill class="wgc-memory-fill"/></span>
-					<span ref=value class="wgc-v"/>
-				</div>
-			);
-			[row.root, row.name, row.count, row.fill, row.value]
+	)
+}
+
+fn parts(m: Memory) -> impl Iterator<Item = (&'static str, u64)> {
+	let parts = match m.parts {
+		Some(p) => [
+			Some(("app", p.app)),
+			Some(("wired", p.wired)),
+			Some(("compressed", p.compressed)),
+			Some(("cached", p.cached)),
+		],
+		None => [Some(("used", m.used)), Some(("free", m.total.saturating_sub(m.used))), None, None],
+	};
+	parts.into_iter().flatten()
+}
+
+fn label(part: &'static str) -> std::borrow::Cow<'static, str> {
+	match part {
+		"app" => tr!("widgets.cards_memory.app"),
+		"wired" => tr!("widgets.cards_memory.wired"),
+		"compressed" => tr!("widgets.cards_memory.compressed"),
+		"cached" => tr!("widgets.cards_memory.cached_files"),
+		"used" => "Used".into(),
+		_ => "Free".into(),
+	}
+}
+
+/// Each segment spans the bar; the clip tracks its share without relayout.
+fn segments(m: Memory) -> impl Iterator<Item = (&'static str, f32, f32)> {
+	parts(m)
+		.filter(|(part, _)| *part != "free")
+		.scan(0.0_f32, move |at, (part, bytes)| {
+			let start = *at;
+			*at = (start + f32::from(permille(bytes, m.total)) / 1000.0).min(1.0);
+			Some((part, start, *at))
 		})
-		.collect();
-	if stencil_procs::SUPPORTED {
-		ui.on(r.open, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			task_manager(app);
-		});
-	} else {
-		ui.set_attr(r.open, "hidden", "");
-	}
-	Parts {
-		press: h.press,
-		word: h.word,
-		wait,
-		main: r.root,
-		num: r.num,
-		unit: r.unit,
-		cap: r.cap,
-		split: r.split,
-		segs: [r.s0, r.s1, r.s2, r.s3],
-		keys,
-		span: r.span,
-		peak: r.peak,
-		spark: r.spark,
-		area: r.area,
-		line: r.line,
-		swap: r.swap,
-		apps: r.apps,
-		procs: r.procs,
-		pending: r.pending,
-		rows,
-	}
 }
 
 /// Closes the card and opens a task-manager block sorted by memory.
@@ -592,7 +389,30 @@ fn task_manager(app: &mut Tern) {
 /// newest sample on the right edge, [`SPAN`] samples across. The scale
 /// fits the samples with some air, at least [`SPARK_RANGE`] tall, so a
 /// slow climb shows.
-fn spark(series: &[f32]) -> (String, String) {
+fn spark(
+	doc: &mut Document,
+	parent: NodeId,
+	series: &Rc<[f32]>,
+	level: Option<&'static str>,
+) -> NodeId {
+	let root = ui!(retain doc, parent =>
+		<svg class="wgc-spark wgc-memory-spark" viewBox={format!("0 0 {} {}", SPARK.w, SPARK.h)}
+			preserveAspectRatio="none" aria-hidden="true" data-level={level}/>
+	);
+	struct Paths;
+	doc.memo::<Paths, _>(root, Rc::clone(series), |doc, root| {
+		let (line, area) = paths(series);
+		ui!(patch doc, root =>
+			<svg>
+				<path d={area} fill="currentColor" fill-opacity="0.1" stroke="none"/>
+				<path d={line} fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+			</svg>
+		);
+	});
+	root
+}
+
+fn paths(series: &[f32]) -> (String, String) {
 	let DSize { w, h } = SPARK;
 	let n = series.len().min(SPAN);
 	let shown = &series[series.len() - n..];
@@ -766,6 +586,7 @@ mod tests {
 			disk_write: 0,
 			threads:    None,
 			started:    0,
+			born:       0,
 		};
 		let helper = proc(
 			Some(

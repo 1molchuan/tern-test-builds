@@ -27,36 +27,41 @@
    while it is 0. */
 
 /* ---------- shared */
-html {
-	--rail-w: 212px;
-	--tn-home: 0px;
-	/* how far the iOS status bar reaches down into the window (window px, window.rs
-	   set_status_bar): non-zero only while the phone shell runs under it */
-	--tn-top: 0px;
-	/* how far the surface runs on past the window's right edge, under the right
-	   safe-area inset (window px, window.rs set_overscan; iPhone Duo's side bar):
-	   html is .tn-over with some */
-	--tn-over: 0px;
-	--tn-home-clear: min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px));
-	/* the pane cards of tiles and of islands (style.css, studio.css): the
-	   room each side of a card (two cards are twice it apart), in window px
-	   at the zoom, as the frame around them. --tn-inset is how far a card's
-	   edge sits inside the window's: its corners (--tn-card-r, themes.css)
-	   are the window's less it, concentric with the window; inside a zoomed
-	   element (a pane header) they are divided by the zoom */
-	--tn-tile-gap: calc(3px * var(--tn-zoom, 1));
-	--tn-island-gap: calc(4px * var(--tn-zoom, 1));
-	&.lay-tiles {
-		--tn-inset: calc(2 * var(--tn-tile-gap));
-	}
-	&.dense-islands {
-		--tn-inset: calc(2 * var(--tn-island-gap));
-	}
-	&.lay-tiles.dense-islands {
-		--tn-inset: calc(var(--tn-tile-gap) + 2 * var(--tn-island-gap));
+@layer defaults {
+	@scope (html) {
+		:scope {
+			--rail-w: 212px;
+			--tn-home: 0px;
+			/* how far the iOS status bar reaches down into the window (window px, window.rs
+			   set_status_bar): non-zero only while the phone shell runs under it */
+			--tn-top: 0px;
+			/* how far the surface runs on past the window's right edge, under the right
+			   safe-area inset (window px, window.rs set_overscan; iPhone Duo's side bar):
+			   html is .tn-over with some */
+			--tn-over: 0px;
+			--tn-home-clear: min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px));
+			/* the pane cards of tiles and of islands (style.css, studio.css): the
+			   room each side of a card (two cards are twice it apart), in window px
+			   at the zoom, as the frame around them. --tn-inset is how far a card's
+			   edge sits inside the window's: its corners (--tn-card-r, themes.css)
+			   are the window's less it, concentric with the window; inside a zoomed
+			   element (a pane header) they are divided by the zoom */
+			--tn-tile-gap: calc(3px * var(--tn-zoom, 1));
+			--tn-island-gap: calc(4px * var(--tn-zoom, 1));
+			&.lay-tiles {
+				--tn-inset: calc(2 * var(--tn-tile-gap));
+			}
+			&.dense-islands {
+				--tn-inset: calc(2 * var(--tn-island-gap));
+			}
+			&.lay-tiles.dense-islands {
+				--tn-inset: calc(var(--tn-tile-gap) + 2 * var(--tn-island-gap));
+			}
+		}
 	}
 }
 
+@scope (html) {
 #tabbar,
 #widgetbar,
 #sidebar {
@@ -516,6 +521,21 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 /* Narrow windows (the iOS client takes the phone shell instead, phone.css):
    the open tab keeps the room. The host and session names shorten, and the
    block tools stay in the palette. */
+@container tn-win (width <= 600px) {
+	html #tabbar {
+		.tb-tools,
+		.tb-in > .tb-sp {
+			display: none;
+		}
+		.tb-tabs {
+			flex: 1 1 0;
+		}
+		.tn-host-tab .nm,
+		.tn-session-tab .nm {
+			max-width: 64px;
+		}
+	}
+}
 @media (max-width: 600px) {
 	html #tabbar {
 		.tb-tools,
@@ -538,6 +558,7 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
    out; a press tints, never scales (a tab is a row, not a button). The
    open tab's fill (--tt-on, .tb-tabs) is ink a few steps past the
    pointer's tint, so it reads apart from the one under the pointer */
+@scope (.tb-tabs, .tb-view) {
 .tt {
 	position: relative;
 	gap: 7px;
@@ -622,6 +643,7 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 		display: none;
 	}
 }
+}
 
 /* motion (tabbar.rs): the active fill flowing to another tab is a
    .tb-pill laid over both tabs and shaped on its way (an animated
@@ -667,6 +689,14 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	inset: 0;
 	border-radius: inherit;
 	background: var(--tt-on);
+}
+/* the flowing fill rides a .tb-glide the layout pass lays over the tab it
+   flows to, from the .tb-view, and carries there (tabbar.rs ride): its
+   .tb-pill lies around it as far as the liquid tail reaches */
+.tb-glide {
+	position: absolute;
+	z-index: -1;
+	pointer-events: none;
 }
 .tb-view {
 	position: absolute;
@@ -1159,4 +1189,5 @@ html.lay-tiles {
 		border-radius: var(--tn-card-r);
 		background: var(--panel);
 	}
+}
 }

@@ -357,7 +357,7 @@ mod tests {
 		assert!(drawing.memory_bytes() > std::mem::size_of::<PdfDrawing>());
 
 		assert_drawing_balanced(&drawing);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		drawing.draw(&mut scene, Rect::new(10.0, 20.0, 306.0, 396.0));
 		assert!(scene.command_count() > 5, "expected multiple scene commands");
 		assert_scene_layers_balanced(&scene);
@@ -379,13 +379,13 @@ mod tests {
 
 		// draw_transparent emits one fewer command (no white paper Fill rect)
 		// than draw.
-		let mut transparent_scene = Scene::new();
+		let mut transparent_scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		drawing.draw_transparent(&mut transparent_scene, Rect::new(10.0, 20.0, 306.0, 396.0));
 		assert_scene_layers_balanced(&transparent_scene);
 		assert_eq!(scene.command_count(), transparent_scene.command_count() + 1);
 
 		// draw_with_transform emits balanced commands too.
-		let mut xform_scene = Scene::new();
+		let mut xform_scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		drawing.draw_with_transform(
 			&mut xform_scene,
 			Affine2::from_scale_angle_translation(Vec2::splat(1.5), 0.0, Vec2::new(24.0, 32.0)),
@@ -708,7 +708,7 @@ mod tests {
 
 		let drawing = PdfDrawing::from_ops(&ops, &annotations, viewport, None);
 		assert_drawing_balanced(&drawing);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		drawing.draw(&mut scene, Rect::new(0.0, 0.0, 200.0, 200.0));
 		assert_scene_layers_balanced(&scene);
 
@@ -782,7 +782,7 @@ mod tests {
 		});
 
 		let drawing = PdfDrawing::from_ops(&ops, &[], viewport, None);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		drawing.draw(&mut scene, Rect::new(0.0, 0.0, 612.0, 792.0));
 
 		let mut found_mesh = false;
@@ -869,7 +869,7 @@ mod tests {
 		assert!(drawing.isolates_backdrop, "page with Difference blend must isolate backdrop");
 		assert_drawing_balanced(&drawing);
 
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		drawing.draw(&mut scene, Rect::new(0.0, 0.0, 200.0, 200.0));
 		assert_scene_layers_balanced(&scene);
 

@@ -72,14 +72,16 @@ ignored.
 | `version` | string | yes | | Free-form |
 | `description` | string | no | `""` | Free-form, one line |
 | `icon` | string | no | `"puzzle"` | A Tern icon name; unknown names become `puzzle` |
-| `host` | string | one of `host`, `window`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
-| `window` | string | one of `host`, `window`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
+| `service` (alias `host`) | string | one of `host`, `window`, `ui`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
+| `window` | string | one of `host`, `window`, `ui`, `syntaxes` | absent | Relative path inside the package, ending `.luau` or `.lua` |
+| `ui` | table of tables (`[ui.<name>]`) | one of `host`, `window`, `ui`, `syntaxes` | `{}` | Named restricted UI entries; see [`[ui.<name>]`](#uiname) |
+| `capabilities` | array of strings | no | `[]` | What the window entry asks for (`cx.cap`): capability names and `terminal.embed`/`web.embed`; granted only once the user approves them |
 | `styles` | array of strings | no | `[]` | Each a relative path inside the package; 256 KiB in total |
-| `syntaxes` | array of strings | one of `host`, `window`, `syntaxes` | `[]` | Each a relative path inside the package: a `.sublime-syntax` file or a folder of them |
+| `syntaxes` | array of strings | one of `host`, `window`, `ui`, `syntaxes` | `[]` | Each a relative path inside the package: a `.sublime-syntax` file or a folder of them |
 | `locales` | string | no | `"locales"` if that directory exists | Relative catalog directory inside the package |
 | `default_locale` | string | no | `"en"` | Valid language tag; fallback for plugin messages |
 | `l10n` | table | no | `{}` | Localized plugin and block metadata by language tag |
-| `blocks` | array of tables (`[[blocks]]`) | no | `[]` | Requires `host` |
+| `blocks` | array of tables (`[[blocks]]`) | no | `[]` | Requires `host` or `ui` |
 | `lenses` | array of tables (`[[lenses]]`) | no | `[]` | Requires `host` |
 
 ### `schema`
@@ -138,14 +140,15 @@ is ignored, so `icon.folder` is `folder`. An unknown or absent name becomes
 
 ### `host`, `window`
 
-The two entries. At least one must be present, unless the plugin ships
-`syntaxes`. Each is a path relative to the package directory, made only of
+At least one entry must be present, unless the plugin ships `syntaxes`. `service`
+and `host` are two spellings for the same entry; specify only one. Each is a
+path relative to the package directory, made only of
 normal components and `.` (no `..`, no root, no drive), ending in `.luau` or
 `.lua`.
 
 | Manifest | Message |
 | --- | --- |
-| Neither key, and no `syntaxes` | `needs a host or window entry, or syntaxes` |
+| No entry and no `syntaxes` | `needs one of: host, window, ui, syntaxes` |
 | `host = "../h.luau"`, `host = "/abs/h.luau"`, `host = ""` | `host "../h.luau" must be a relative path inside the plugin` |
 | `window = "w.js"` | `window "w.js" must be a .luau or .lua file` |
 | The file does not exist | `missing entry host.luau` |
@@ -153,6 +156,72 @@ normal components and `.` (no `..`, no root, no drive), ending in `.luau` or
 `host` runs in the host context: the worker that owns blocks, lenses, host
 events and the `spawn` filter. `window` runs in every Tern window. See
 [Architecture](../concepts/architecture.md#the-two-halves).
+
+### `[ui.<name>]`
+
+Each restricted UI entry is a table named by its entry name
+(`^[a-z][a-z0-9-]{0,31}$`). Every entry has its own identity: its source,
+modules, messages, styles, images, slot and capability scope are hashed
+together, so changing any of them is a new bundle whose instances lease
+their capabilities anew.
+
+```toml
+[ui.main]
+entry = "ui.luau"
+styles = ["pane.css"]
+modules = ["rows.luau"]
+capabilities = ["git", "files", "terminal.embed"]
+
+[ui.side]
+entry = "side.luau"
+locales = "side-locales"
+images = ["logo.png"]
+capabilities = ["board", "board.write"]
+```
+
+| Key | Type | Required | Default | Rule |
+| --- | --- | --- | --- | --- |
+| `entry` | string | yes | | Relative path inside the package, ending `.luau` or `.lua` |
+| `slot` | string | no | `"pane.body"` | `"pane.body"` or `"pane.header.actions"`: where a block's pane mounts it |
+| `styles` | array of strings | no | `[]` | Relative CSS paths confined to this entry's mounts (`.plugin-mount[data-plugin=<id>][data-ui=<name>]`) |
+| `modules` | array of strings | no | `[]` | Relative Luau files this entry may `require` by file stem |
+| `locales` | string | no | the package's `ui.*` messages | This entry's own catalog directory |
+| `images` | array of strings | no | `[]` | Relative PNG files it may draw, by file stem; at most 32, 256 KiB each, 1 MiB in all |
+| `capabilities` | array of strings | no | `[]` | `board`, `clipboard`, `db`, `files`, `git`, `procs`, `session`, `settings`, the writes `board.write`, `files.write`, `git.write`, `settings.write`, and `terminal.embed`/`web.embed` |
+
+Earlier manifests' top-level `ui = "…"`, `slot`, `ui_styles` and
+`ui_modules` no longer load (`ui = "ui.luau"` fails with `invalid type`):
+move them into `[ui.main]` as `entry`, `slot`, `styles` and `modules`, and
+list `terminal.embed`/`web.embed` in that entry's `capabilities`. Hosts and
+windows from before the change don't exchange named entries: a plugin UI
+from an older host, or shown in an older window, fails with that reason
+instead of opening without its UI.
+
+An entry, its modules and its messages together stay within 256 KiB. See
+[Client-side UI bundles](../guides/blocks.md#client-side-ui-bundles). A block
+type mounts the entry its `[[blocks]] ui` names (`main` when absent) in its
+own pane's `pane.body` or `pane.header.actions`, never another pane's. The
+window's slots (`sidebar.panel`, `statusbar.widget`, `statusbar.popover`,
+`overlay.modal`, `context.menu`) and command lens blocks (`inline.lens`) take
+no pane: the window entry mounts any entry there with
+`tern.ui.mount(id, { ui = "<name>", slot = … })`
+([Window mounts](../guides/blocks.md#window-mounts)).
+
+Declaring a capability grants nothing. Preferences › Plugins lists what each
+entry declares, and only the names you turn on there (`plugin_grants` in
+that machine's `settings.json`, by `<plugin>/<entry>`, `window` for the
+window entry) are leased to its instances: on the connection the instance
+renders for, never another's, and revoked when the instance unmounts, its
+bundle reloads, its connection changes or you turn the name off. Reads are
+typed and bounded; `<name>.write` and `clipboard` act only inside a click,
+key press or submit in that instance. Native windows and browser tabs follow
+the same rule: a browser's instances lease on the daemon that runs them.
+
+| Manifest | Message |
+| --- | --- |
+| `[ui.side]` with `slot = "sidebar.panel"` | `slot "sidebar.panel" is not a pane's: a window entry mounts it with tern.ui.mount` |
+| `[[blocks]]` with `ui = "x"` and no `[ui.x]` | `block "b" names no UI entry "x"` |
+| `capabilities = ["shell"]` | `unknown capability "shell"` |
 
 ### `styles`
 
@@ -239,6 +308,7 @@ the palette, "Open with" menus and route decisions see on every replica.
 | `files` | array of strings | no | `[]` | File-name globs; a matching file offers "Open with *title*" |
 | `palette` | boolean | no | `true` | Whether the palette offers "New *title* block" |
 | `fullscreen` | boolean | no | `false` | Whether the block has its tab to itself |
+| `ui` | string | no | `"main"` in a package with UI entries | The [`[ui.<name>]`](#uiname) entry its panes mount; must name one |
 
 `files` globs are matched against the file's name only (not its directory),
 ignoring ASCII case: `*.yaml` matches `Deploy.YAML`. "Open with *title*"
@@ -254,7 +324,7 @@ other (named, reordered, moved to another session, closed).
 
 | Manifest | Message |
 | --- | --- |
-| `[[blocks]]` without `host` | `blocks need a host entry` |
+| `[[blocks]]` without `host` or `ui` | `blocks need a host or ui entry` |
 | `id = "Pods"` | `invalid block id "Pods"` |
 | Two tables with the same `id` | `duplicate block id "pods"` |
 | Missing `title` | ``missing field `title` `` |

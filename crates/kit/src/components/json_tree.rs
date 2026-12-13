@@ -4,8 +4,9 @@
 //! their children a page at a time ("Show 100 more"), and every row offers
 //! Copy value and Copy path (`$.items[3].name`).
 //!
-//! It owns no handlers: its host routes clicks inside [`JsonTree::root`] to
-//! [`JsonTree::click`] and applies the [`JsonAction`] it returns.
+//! A caller-owned tree leaves click routing to its host via
+//! [`JsonTree::click`]. A retained tree handles clicks and emits [`JsonAction`]
+//! from its root.
 
 use std::{
 	collections::{HashMap, HashSet},
@@ -13,7 +14,21 @@ use std::{
 };
 
 use serde_json::Value as Json;
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, sheet};
+
+/// The `data-component` identity of a [`JsonTree`] host.
+pub const JSON_TREE_HOST: &str = "json-tree";
+
+/// The [`JsonTree`] component sheet (`:host`/`::part`).
+pub const JSON_TREE_SHEET: Sheet = sheet!("kit-json-tree.css", "../../styles/kit-json-tree.css");
+
+/// Props for mounting or patching a retained [`JsonTree`].
+pub struct JsonTreeProps<'a, V: JsonValue = Json> {
+	/// Accessible label (`aria-label`).
+	pub label: &'a str,
+	/// JSON value to display.
+	pub value: &'a V,
+}
 
 /// Children a folded-open object or array shows per page.
 pub const PAGE: usize = 100;
@@ -51,15 +66,15 @@ impl JsonDisclosure {
 	}
 
 	/// Sets the disclosure state and synchronizes its accessible expanded state.
-	pub fn set_open<A: 'static>(self, ui: &mut Ui<A>, open: bool) {
-		ui.toggle_class(self.state, "open", open);
-		ui.set_attr(self.head, "aria-expanded", if open { "true" } else { "false" });
+	pub fn set_open(self, doc: &mut Document, open: bool) {
+		doc.toggle_class(self.state, "open", open);
+		doc.set_attr(self.head, "aria-expanded", if open { "true" } else { "false" });
 	}
 
 	/// Toggles the disclosure and returns whether it is now open.
-	pub fn toggle<A: 'static>(self, ui: &mut Ui<A>) -> bool {
-		let open = !ui.has_class(self.state, "open");
-		self.set_open(ui, open);
+	pub fn toggle(self, doc: &mut Document) -> bool {
+		let open = !doc.has_class(self.state, "open");
+		self.set_open(doc, open);
 		open
 	}
 }
@@ -159,8 +174,8 @@ pub struct JsonTree<V: JsonValue = Json> {
 
 impl JsonTree<Json> {
 	/// An empty JSON viewer labeled `label` under `parent`.
-	pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId, label: &str) -> Self {
-		Self::mount_value(ui, parent, label, Json::Null)
+	pub fn mount(doc: &mut Document, parent: NodeId, label: &str) -> Self {
+		Self::mount_value(doc, parent, label, Json::Null)
 	}
 
 	/// Wraps a caller-rendered nested tree whose root and children are retained
@@ -171,68 +186,80 @@ impl JsonTree<Json> {
 
 	/// Toggles a retained tree's root, using `head` as its accessible disclosure
 	/// control.
-	pub fn toggle_retained<A: 'static>(&self, ui: &mut Ui<A>, head: NodeId) -> bool {
-		JsonDisclosure::new(self.root, head).toggle(ui)
+	pub fn toggle_retained(&self, doc: &mut Document, head: NodeId) -> bool {
+		JsonDisclosure::new(self.root, head).toggle(doc)
 	}
 
 	/// Toggles a retained row and starts a lazy load if its children slot is
 	/// empty.
 	///
 	/// Returns `true` only when the host should fetch or supply the children.
-	pub fn toggle_retained_load<A: 'static, K>(
+	pub fn toggle_retained_load<K>(
 		&self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		head: NodeId,
 		children: NodeId,
 		loads: &mut JsonLoads<K>,
 		key: K,
 	) -> bool {
-		self.toggle_retained(ui, head)
-			&& ui.children(children).is_empty()
+		self.toggle_retained(doc, head)
+			&& doc.children(children).is_empty()
 			&& loads.start(children, key)
 	}
 }
 
 impl<V: JsonValue> JsonTree<V> {
-	/// Creates a viewer with an initial model.
-	pub fn mount_value<A: 'static>(ui: &mut Ui<A>, parent: NodeId, label: &str, value: V) -> Self {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "dt-json");
-		ui.add_class(root, "dt-code");
-		ui.set_attr(root, "role", "tree");
-		ui.set_attr(root, "aria-label", label.to_owned());
-		ui.append(parent, root);
+	/// Creates a caller-owned viewer whose model may borrow live data.
+	pub fn mount_value(doc: &mut Document, parent: NodeId, label: &str, value: V) -> Self {
+		let tree = Self::create(doc, parent, label, value);
+		doc.attach_component_sheets(tree.root, JSON_TREE_HOST, [&JSON_TREE_SHEET]);
+		tree
+	}
+
+	fn create(doc: &mut Document, parent: NodeId, label: &str, value: V) -> Self {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "dt-json");
+		doc.add_class(root, "dt-code");
+		doc.set_attr(root, "role", "tree");
+		doc.set_attr(root, "aria-label", label.to_owned());
+		doc.append(parent, root);
 		let mut open = HashSet::new();
 		open.insert(String::new());
 		Self { root, open, shown: HashMap::new(), value, fresh: false }
 	}
 
 	/// Shows `value` (renders only when it differs from the one shown).
-	pub fn set<A: 'static>(&mut self, ui: &mut Ui<A>, value: &V) {
-		if self.fresh && self.value == *value {
+	pub fn set(&mut self, doc: &mut Document, value: &V) {
+		if self.value != *value {
+			value.clone_into(&mut self.value);
+		} else if self.fresh {
 			return;
 		}
-		value.clone_into(&mut self.value);
-		self.render(ui);
+		self.render(doc);
 	}
 
 	/// Rebuilds the rows.
-	pub fn render<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn render(&mut self, doc: &mut Document) {
 		self.fresh = true;
-		ui.clear_children(self.root);
+		for child in doc.children(self.root).to_vec() {
+			doc.remove(child);
+		}
 		let mut rows = Vec::new();
 		flatten(&self.value, None, String::new(), 0, &self.open, &self.shown, &mut rows);
 		for row in rows {
-			row.mount(ui, self.root);
+			row.mount(doc, self.root);
 		}
 	}
 
 	/// A click on `target` inside the tree: folds, pages or copies.
-	pub fn click<A: 'static>(&mut self, ui: &Ui<A>, target: NodeId) -> Option<JsonAction> {
-		let row = ui.closest(target, "[data-ptr]")?;
-		let ptr = ui.attr(row, "data-ptr").and_then(|v| v.text())?.to_string();
-		if let Some(button) = ui.closest(target, "[data-act]") {
-			let act = ui
+	pub fn click(&mut self, doc: &Document, target: NodeId) -> Option<JsonAction> {
+		let row = doc.closest(target, "[data-ptr]")?;
+		let ptr = doc
+			.attr(row, "data-ptr")
+			.and_then(|v| v.text())?
+			.to_string();
+		if let Some(button) = doc.closest(target, "[data-act]") {
+			let act = doc
 				.attr(button, "data-act")
 				.and_then(|v| v.text())?
 				.to_string();
@@ -277,6 +304,38 @@ impl<V: JsonValue> JsonTree<V> {
 	}
 }
 
+impl<V: JsonValue + 'static> RetainedComponent for JsonTree<V> {
+	type Action = JsonAction;
+	type Props<'a> = JsonTreeProps<'a, V>;
+	type State = Self;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((JSON_TREE_HOST, &JSON_TREE_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: JsonTreeProps<'_, V>) -> (NodeId, Self) {
+		let mut tree = Self::create(doc, parent, props.label, props.value.clone());
+		tree.render(doc);
+		let root = tree.root;
+		doc.on_event(root, stencil_ui::EventKind::Click, move |doc, ev| {
+			let action = doc.update_component::<Self, _>(root, |doc, tree| {
+				let action = tree.click(doc, ev.target);
+				if matches!(action, Some(JsonAction::Render)) {
+					tree.render(doc);
+				}
+				action
+			});
+			if let Some(Some(action)) = action {
+				doc.emit(root, action);
+			}
+		});
+		(root, tree)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut Self, props: JsonTreeProps<'_, V>) {
+		doc.set_attr(root, "aria-label", props.label.to_owned());
+		state.set(doc, props.value);
+	}
+}
+
 /// One row to mount.
 enum Line {
 	/// A value: key, preview, pointer, depth, container state.
@@ -307,65 +366,69 @@ enum Line {
 
 impl Line {
 	/// Appends this row's elements to `root`.
-	fn mount<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) {
-		let row = ui.create(Tag::Div);
-		ui.add_class(row, "dt-json-row");
-		ui.set_attr(row, "role", "treeitem");
-		let span = |ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str| {
-			let s = ui.create(Tag::Span);
-			ui.add_class(s, class);
+	fn mount(self, doc: &mut Document, root: NodeId) {
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "dt-json-row");
+		doc.set_attr(row, "part", "row");
+		doc.set_attr(row, "role", "treeitem");
+		let span = |doc: &mut Document, parent: NodeId, class: &str, text: &str| {
+			let s = doc.create(Tag::Span);
+			doc.add_class(s, class);
 			if !text.is_empty() {
-				ui.append_text(s, text);
+				doc.append_text(s, text);
 			}
-			ui.append(parent, s);
+			doc.append(parent, s);
 			s
 		};
 		match self {
 			Self::Value { key, ptr, depth, text, kind, open } => {
-				ui.set_attr(row, "data-ptr", ptr);
-				ui.set_attr(row, "aria-level", (depth + 1).to_string());
-				ui.set_style(row, format!("padding-left:{}px", INDENT.mul_add(precision(depth), 4.0)));
-				let tw = span(ui, row, "dt-tw", "");
-				ui.set_attr(tw, "aria-hidden", "true");
+				doc.set_attr(row, "data-ptr", ptr);
+				doc.set_attr(row, "aria-level", (depth + 1).to_string());
+				doc.set_style(row, format!("padding-left:{}px", INDENT.mul_add(precision(depth), 4.0)));
+				let tw = span(doc, row, "dt-tw", "");
+				doc.set_attr(tw, "aria-hidden", "true");
 				if let Some(open) = open {
-					ui.add_class(tw, "kids");
-					JsonDisclosure::new(tw, row).set_open(ui, open);
+					doc.add_class(tw, "kids");
+					JsonDisclosure::new(tw, row).set_open(doc, open);
 				}
 				if let Some(key) = &key {
-					span(ui, row, "dt-json-key", key);
-					span(ui, row, "dt-json-colon", ":");
+					span(doc, row, "dt-json-key", key);
+					span(doc, row, "dt-json-colon", ":");
 				}
-				let v = span(ui, row, "dt-json-val", &text);
-				ui.add_class(v, kind);
-				span(ui, row, "dt-fill", "");
+				let v = span(doc, row, "dt-json-val", &text);
+				doc.add_class(v, kind);
+				span(doc, row, "dt-fill", "");
 				for (act, label) in [
 					("value", stencil_i18n::tr!("json_tree.copy_value")),
 					("path", stencil_i18n::tr!("json_tree.copy_path")),
 				] {
-					let b = ui.create(Tag::Button);
-					ui.add_class(b, "dt-json-act");
-					ui.set_attr(b, "data-act", act);
-					ui.set_attr(b, "title", label.clone());
-					ui.set_attr(b, "aria-label", label);
-					ui.append_text(b, if act == "value" { "{}" } else { "$" });
-					ui.append(row, b);
+					let b = doc.create(Tag::Button);
+					doc.add_class(b, "dt-json-act");
+					doc.set_attr(b, "data-act", act);
+					doc.set_attr(b, "title", label.clone());
+					doc.set_attr(b, "aria-label", label);
+					doc.append_text(b, if act == "value" { "{}" } else { "$" });
+					doc.append(row, b);
 				}
 			},
 			Self::More { ptr, depth, left } => {
-				ui.set_attr(row, "data-ptr", ptr);
-				ui.set_style(row, format!("padding-left:{}px", INDENT.mul_add(precision(depth), 20.0)));
-				let b = ui.create(Tag::Button);
-				ui.add_class(b, "dt-json-more");
-				ui.add_class(b, "dt-link");
-				ui.set_attr(b, "data-act", "more");
-				ui.append_text(
+				doc.set_attr(row, "data-ptr", ptr);
+				doc.set_style(
+					row,
+					format!("padding-left:{}px", INDENT.mul_add(precision(depth), 20.0)),
+				);
+				let b = doc.create(Tag::Button);
+				doc.add_class(b, "dt-json-more");
+				doc.add_class(b, "dt-link");
+				doc.set_attr(b, "data-act", "more");
+				doc.append_text(
 					b,
 					&stencil_i18n::tr!("json_tree.show_more", count = left.min(PAGE), left = left),
 				);
-				ui.append(row, b);
+				doc.append(row, b);
 			},
 		}
-		ui.append(root, row);
+		doc.append(root, row);
 	}
 }
 
@@ -465,31 +528,31 @@ fn flatten<V: JsonValue>(
 #[cfg(test)]
 mod tests {
 	use serde_json::json;
-	use stencil_ui::Ui;
+	use stencil_ui::Document;
 
 	use super::{JsonAction, JsonTree, PAGE, path};
 
 	#[test]
 	fn large_arrays_page_and_rows_fold_and_copy() {
-		let mut ui = Ui::<()>::new();
-		let body = ui.body();
-		let mut tree = JsonTree::mount(&mut ui, body, "State");
+		let mut doc = Document::new();
+		let body = doc.body();
+		let mut tree = JsonTree::mount(&mut doc, body, "State");
 		let items: Vec<u32> = (0..250).collect();
-		tree.set(&mut ui, &json!({ "items": items, "user": { "name": "Ada" } }));
-		let rows = |ui: &Ui<()>| ui.query_all(".dt-json-row").unwrap().len();
-		assert_eq!(rows(&ui), 3, "root open, children folded");
-		let items_row = ui.query_all("[data-ptr='/items']").unwrap()[0];
-		assert_eq!(tree.click(&ui, items_row), Some(JsonAction::Render));
-		tree.render(&mut ui);
-		assert_eq!(rows(&ui), 3 + PAGE + 1, "a page of items and a Show more row");
-		let more = ui.query_all("[data-act=more]").unwrap()[0];
-		assert_eq!(tree.click(&ui, more), Some(JsonAction::Render));
-		tree.render(&mut ui);
-		assert_eq!(rows(&ui), 3 + 2 * PAGE + 1);
-		let copy = ui
+		tree.set(&mut doc, &json!({ "items": items, "user": { "name": "Ada" } }));
+		let rows = |doc: &Document| doc.query_all(".dt-json-row").unwrap().len();
+		assert_eq!(rows(&doc), 3, "root open, children folded");
+		let items_row = doc.query_all("[data-ptr='/items']").unwrap()[0];
+		assert_eq!(tree.click(&doc, items_row), Some(JsonAction::Render));
+		tree.render(&mut doc);
+		assert_eq!(rows(&doc), 3 + PAGE + 1, "a page of items and a Show more row");
+		let more = doc.query_all("[data-act=more]").unwrap()[0];
+		assert_eq!(tree.click(&doc, more), Some(JsonAction::Render));
+		tree.render(&mut doc);
+		assert_eq!(rows(&doc), 3 + 2 * PAGE + 1);
+		let copy = doc
 			.query_all("[data-ptr='/items/7'] [data-act=path]")
 			.unwrap()[0];
-		assert_eq!(tree.click(&ui, copy), Some(JsonAction::Copy("$.items[7]".to_owned())));
+		assert_eq!(tree.click(&doc, copy), Some(JsonAction::Copy("$.items[7]".to_owned())));
 		assert_eq!(path("/user/full name"), "$.user[\"full name\"]");
 	}
 }

@@ -38,7 +38,7 @@
 //! scenarios and over a control socket.
 
 #[cfg(desktop)]
-pub mod artifacts;
+mod artifacts;
 mod bar;
 mod chrome;
 pub mod drop;
@@ -58,7 +58,7 @@ use stencil_kit::{
 };
 use stencil_math::{Rect, Size, Vec2, Vec4};
 use stencil_ui::{
-	InlineStyle, NodeId, ScrollPhase, TimerId, Ui,
+	Document, InlineStyle, NodeId, ScrollPhase, Tag, TimerId,
 	css::{
 		BgSize, FilterFn, InsetRect, Length, LengthContext, Position, Property, TransformFn,
 		Value as Css, transform_matrix,
@@ -73,6 +73,29 @@ use crate::{
 	layout::{Node, Sheet, sheet::TILE_SCALE},
 	session::{Pane, Session, Tab, WorkplaneBlock},
 };
+
+pub(in crate::view) const WORKPLANE: stencil_ui::Sheet = stencil_ui::sheet!(
+	"workplane.css",
+	"../../../styles/workplane.css",
+	tokens = "styles/sheets.tokens"
+);
+const RING: stencil_ui::Sheet = stencil_ui::sheet!(
+	"workplane-ring.css",
+	"../../../styles/workplane-ring.css",
+	tokens = "styles/sheets.tokens"
+);
+const XP: stencil_ui::Sheet = stencil_ui::sheet!(
+	"workplane-xp.css",
+	"../../../styles/workplane-xp.css",
+	tokens = "styles/sheets.tokens"
+);
+
+#[cfg(desktop)]
+pub(in crate::view) fn install(app: &mut Tern) {
+	use super::services::Capability;
+
+	app.subscribe(app.stage.root(), &[Capability::Workplane], artifacts::poll);
+}
 
 /// How long the camera flies to a sheet that came or took the focus (ms).
 const FLY_MS: f64 = 900.0;
@@ -469,80 +492,72 @@ impl Lens {
 /// One Workplane's view.
 pub struct WorkplaneView {
 	/// Its pane.
-	id:         u64,
+	id:       u64,
 	/// `.tn-wp`: the plane's surface, which takes its keys and pointer.
-	root:       NodeId,
-	/// `.tn-wp-grid`.
-	grid:       NodeId,
+	root:     NodeId,
 	/// `.tn-wp-world`: the layer in plane px the camera transforms.
-	world:      NodeId,
+	world:    NodeId,
 	/// The threads from the sheets to their tiles, in [`Self::world`].
-	threads:    threads::Threads,
-	/// `.tn-wp-hint`.
-	hint:       NodeId,
+	threads:  threads::Threads,
 	/// `.tn-wp-over`, a layer of the stage above the sheets.
-	over:       NodeId,
+	over:     NodeId,
 	/// The surface's size (its place in the window is read when needed).
-	v:          Viewport,
+	v:        Viewport,
 	/// The surface's corner on the stage (px).
-	origin:     Vec2,
+	origin:   Vec2,
 	/// The surface's corners' radius (px), where the layout draws it as a
 	/// card.
-	corner:     f32,
+	corner:   f32,
 	/// The surface was laid out since it mounted.
-	measured:   bool,
+	measured: bool,
 	/// Where the view looks.
-	cam:        Cam,
+	cam:      Cam,
 	/// A camera flight under way.
-	flight:     Option<Flight>,
+	flight:   Option<Flight>,
 	/// The view frames the sheets itself: the user has not said where it
 	/// looks, here or in the session.
-	framing:    bool,
+	framing:  bool,
 	/// A press on the plane that pans it.
-	pan:        Option<input::Pan>,
+	pan:      Option<input::Pan>,
 	/// The zoom a pinch under way asked for, before its rubber band.
-	pinch:      Option<f32>,
+	pinch:    Option<f32>,
 	/// A press on a sheet's header that moves it.
-	drag:       Option<input::Drag>,
+	drag:     Option<input::Drag>,
 	/// A press on a card's resize grip that sizes it.
-	sizing:     Option<input::Sizing>,
+	sizing:   Option<input::Sizing>,
 	/// The dispatcher, while it shows.
-	bar:        Option<bar::Open>,
-	/// Shows the hint once it comes due.
-	hint_timer: Option<TimerId>,
+	bar:      Option<bar::Open>,
+	/// Whether the empty-plane hint is waiting to appear or visible.
+	hint:     Hint,
 	/// The plane was used: it needs no hint again.
-	used:       bool,
-	/// The camera last written (translation and zoom).
-	applied:    Option<(f32, f32, f32)>,
-	/// The boxes last written to the panes on the plane.
-	written:    Vec<(u64, Placed)>,
+	used:     bool,
 	/// The sheets seen at the last sync (`None`: none yet).
-	known:      Option<Vec<u64>>,
+	known:    Option<Vec<u64>>,
 	/// The block on the plane that had the focus at the last sync.
-	focus:      Option<u64>,
+	focus:    Option<u64>,
 	/// A save of the camera is armed.
-	saving:     bool,
+	saving:   bool,
 	/// The sheet the camera last flew to frame and where that took it
 	/// ([`frame`]): while it still looks from there, what comes to hang off
 	/// the sheet is framed too ([`reframe`]).
-	framed:     Option<(u64, Cam)>,
+	framed:   Option<(u64, Cam)>,
 	/// What its sheets' agents write, hung off them.
 	#[cfg(desktop)]
-	files:      artifacts::Artifacts,
+	files:    artifacts::Artifacts,
 	/// How many tiles a `workplane tiles` command waits for.
 	#[cfg(native)]
-	awaited:    usize,
+	awaited:  usize,
 	/// The cards its sheets wear.
-	chrome:     chrome::Chrome,
+	chrome:   chrome::Chrome,
 	/// Each sheet's ring of subagents.
-	rings:      ring::Rings,
+	rings:    ring::Rings,
 	/// The surface a sheet, card or tile opened into.
-	xp:         xp::Xp,
+	xp:       xp::Xp,
 }
 
 impl WorkplaneView {
 	/// Whether the keyboard focus is on the plane or in its dispatcher.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+	pub fn holds_focus(&self, ui: &Document) -> bool {
 		ui.focused().is_some_and(|f| {
 			ui.inclusive_ancestors(f)
 				.any(|n| n == self.root || n == self.over)
@@ -550,16 +565,17 @@ impl WorkplaneView {
 	}
 
 	/// Gives the plane the keys.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
+	pub fn focus(&self, ui: &mut Document) {
 		ui.focus(self.root);
 	}
 
 	/// Takes what it mounted outside its pane away, as its pane closes: its
 	/// layer above the cards, its ring's cards and what it put on its
 	/// sheets' panes.
-	pub fn release(&self, ui: &mut Ui<Tern>) {
+	fn release(&self, ui: &mut Document, stage: &Stage) {
+		self.xp.release(ui, stage, self.id);
 		self.rings.release(ui);
-		self.chrome.release(ui);
+		self.chrome.release(ui, stage, self.id);
 		if ui.contains(self.over) {
 			ui.remove(self.over);
 		}
@@ -626,7 +642,7 @@ impl WorkplaneView {
 	/// Writes the camera to the threads' layer and the grid, when it
 	/// changed: the plane in sight, receding behind a surface opening over
 	/// it ([`xp`]).
-	fn write_camera(&mut self, ui: &mut Ui<Tern>) {
+	fn write_camera(&self, ui: &mut Document) {
 		let t = plane::translation(&self.v, &self.cam);
 		let (t, k) = match self.xp.recede() {
 			// The surface's point `p` recedes to `(to - origin)(1 - s) + p·s`.
@@ -639,21 +655,22 @@ impl WorkplaneView {
 		let round = |v: f32, to: f32| (v * to).round() / to;
 		let (tx, ty) = (round(t.x, 100.0), round(t.y, 100.0));
 		let k = round(k, 10_000.0);
-		if self.applied == Some((tx, ty, k)) {
-			return;
-		}
-		self.applied = Some((tx, ty, k));
-		ui.style(self.world)
-			.set(Property::Transform, vec![TransformFn::translate(tx, ty), TransformFn::scale(k)]);
-		let pitch = || Some(Length::Px(round(GRID * k, 100.0)));
-		ui.style(self.grid)
-			.set(Property::BackgroundSize, Css::Sizes([BgSize::Explicit(pitch(), pitch())].into()))
-			.set(
-				Property::BackgroundPosition,
-				Css::Positions(
-					[Position { x: Length::Px(round(tx, 10.0)), y: Length::Px(round(ty, 10.0)) }].into(),
-				),
-			);
+		struct Camera;
+		ui.memo::<Camera, _>(self.root, (tx, ty, k), |doc, root| {
+			doc.style(self.world)
+				.set(Property::Transform, vec![TransformFn::translate(tx, ty), TransformFn::scale(k)]);
+			let pitch = || Some(Length::Px(round(GRID * k, 100.0)));
+			let grid = grid(doc, root);
+			doc.style(grid)
+				.set(Property::BackgroundSize, Css::Sizes([BgSize::Explicit(pitch(), pitch())].into()))
+				.set(
+					Property::BackgroundPosition,
+					Css::Positions(
+						[Position { x: Length::Px(round(tx, 10.0)), y: Length::Px(round(ty, 10.0)) }]
+							.into(),
+					),
+				);
+		});
 	}
 
 	/// Starts the camera toward `to` over `ms` at time `now`: a flight, or
@@ -667,8 +684,6 @@ impl WorkplaneView {
 			},
 			Flown::Fly(flight) => Some(flight),
 		};
-		// A flight's end is written anew, on whole pixels.
-		self.applied = None;
 	}
 
 	/// Where the camera is heading: a flight's end, else where it is.
@@ -719,7 +734,7 @@ pub fn cards(stage: &Stage, session: &Session, tab: &Tab, size: Size) -> Vec<Car
 		Lens { v, origin: Vec2::ZERO, cam, rests: true, recede: None, corner: 0.0 }
 	};
 	let lens = stage
-		.workplane(id)
+		.registered::<crate::view::workplane::WorkplaneView>(id)
 		.filter(|view| view.measured)
 		.map_or_else(coming, WorkplaneView::lens);
 	lens
@@ -736,38 +751,83 @@ pub fn cards(stage: &Stage, session: &Session, tab: &Tab, size: Size) -> Vec<Car
 		.collect()
 }
 
+/// Actions emitted by a Workplane's retained subtree and scoped timers.
+#[derive(Clone, Copy)]
+pub(super) enum WorkplaneAction {
+	Measure,
+	ShowHint,
+	SaveCamera,
+	TickChrome,
+}
+
+fn grid(doc: &mut Document, root: NodeId) -> NodeId {
+	ui!(retain doc, root => <div class="tn-wp-grid" aria-hidden="true"/>)
+}
+
+enum Hint {
+	Hidden,
+	Waiting(TimerId),
+	Visible,
+}
+
+fn render_hint(doc: &mut Document, root: NodeId, visible: bool) {
+	ui!(retain doc, root =>
+		<div class="tn-wp-hint" class:on={visible} aria-hidden="true" memo={visible}>
+			<div class="tn-wp-ring"><i></i></div>
+			<div class="tn-wp-h1">{tr!("stage.workplane.hint_start")}</div>
+			<div class="tn-wp-h2"><Kbd key="N"/><span>{tr!("stage.workplane.hint_key")}</span></div>
+		</div>
+	);
+}
+
 /// Mounts Workplane `id`'s view: its surface into pane body `body`, its
 /// dispatcher's layer into `stage` above the panes. Where the session says
 /// the view looks comes back.
-pub fn mount(
-	ui: &mut Ui<Tern>,
+fn mount(
+	ui: &mut Document,
 	stage: NodeId,
 	body: NodeId,
 	id: u64,
 	block: &WorkplaneBlock,
 ) -> WorkplaneView {
-	let r = ui!(ui, body =>
-		<div class="tn-wp" tabindex="0" role="group" aria-label={tr!("stage.workplane.plane")}>
-			<div ref=grid class="tn-wp-grid" aria-hidden="true"/>
-			<div ref=world class="tn-wp-world" aria-hidden="true"/>
-			<div ref=hint class="tn-wp-hint" aria-hidden="true">
-				<div class="tn-wp-ring"><i></i></div>
-				<div class="tn-wp-h1">{tr!("stage.workplane.hint_start")}</div>
-				<div class="tn-wp-h2"><Kbd key="N"/><span>{tr!("stage.workplane.hint_key")}</span></div>
-			</div>
-		</div>
+	let root = ui!(retain ui, body =>
+		<div class="tn-wp" tabindex="0" role="group" aria-label={tr!("stage.workplane.plane")}/>
 	);
-	let over = ui!(ui, stage => <div class="tn-wp-over off"/>).root;
-	let threads = threads::Threads::mount(ui, r.world);
-	input::install(ui, r.root, id);
-	ui.observe_size(r.root, move |app: &mut Tern, _, _| measure(app, id));
+	grid(ui, root);
+	let world = ui!(retain ui, root => <div class="tn-wp-world" aria-hidden="true"/>);
+	render_hint(ui, root, false);
+	// The stage is shared by all planes. Give each plane its own layer,
+	// rather than sharing a single retained site under the stage.
+	let over = ui.create(Tag::Div);
+	ui.append(stage, over);
+	ui!(patch ui, over => <div class="tn-wp-over off"/>);
+	let threads = threads::Threads::mount(ui, world);
+	input::install(ui, root, id);
+	ui.on_action::<WorkplaneAction>(root, move |doc, action| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			WorkplaneAction::Measure => measure(app, id),
+			WorkplaneAction::ShowHint => show_hint(app, id),
+			WorkplaneAction::SaveCamera => save_camera(app, id),
+			WorkplaneAction::TickChrome => {
+				if let Some(view) = app.stage.registered_mut::<WorkplaneView>(id) {
+					view.chrome.timer = None;
+				}
+				if shown(app) == Some(id) {
+					chrome::sync(app, id);
+				}
+			},
+		});
+		true
+	});
+	ui.after_layout(root, move |doc| {
+		doc.emit(root, WorkplaneAction::Measure);
+	});
 	WorkplaneView {
 		id,
-		root: r.root,
-		grid: r.grid,
-		world: r.world,
+		root,
+		world,
 		threads,
-		hint: r.hint,
 		over,
 		v: Viewport::default(),
 		origin: Vec2::ZERO,
@@ -781,10 +841,8 @@ pub fn mount(
 		drag: None,
 		sizing: None,
 		bar: None,
-		hint_timer: None,
+		hint: Hint::Hidden,
 		used: false,
-		applied: None,
-		written: Vec::new(),
 		known: None,
 		focus: None,
 		saving: false,
@@ -801,8 +859,12 @@ pub fn mount(
 
 /// Wires what the stage hears for whichever Workplane it shows: zoom
 /// gestures anywhere over its tab ([`input::attach`]).
-pub fn attach(ui: &mut Ui<Tern>, stage: NodeId) {
+pub fn attach(ui: &mut Document, stage: NodeId) {
+	// The plane, its cards, the ring and the expanded surface are siblings
+	// on the stage, not descendants of the Workplane's pane.
+	ui.attach_component_sheets(stage, super::stage::STAGE_HOST, &[WORKPLANE, RING, XP]);
 	input::attach(ui, stage);
+	xp::attach(ui, stage);
 }
 
 /// The Workplane the session's tab holds, once its view is mounted.
@@ -810,7 +872,9 @@ pub fn shown(app: &Tern) -> Option<u64> {
 	let Node::Leaf(id) = app.session.tab()?.root else {
 		return None;
 	};
-	app.stage.workplane(id).map(|_| id)
+	app.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.map(|_| id)
 }
 
 /// Follows what the shown Workplane's blocks drew.
@@ -850,7 +914,7 @@ pub fn plan(app: &Tern, tab: Option<&Tab>) -> Plan {
 		return Plan::default();
 	};
 	app.stage
-		.workplane(id)
+		.registered::<crate::view::workplane::WorkplaneView>(id)
 		.map_or_default(|view| view.plan(tab))
 }
 
@@ -859,7 +923,7 @@ pub fn plan(app: &Tern, tab: Option<&Tab>) -> Plan {
 /// its paint scaled about its corner, then posed in depth about its center
 /// ([`Depth`]): its opacity, blur and the fog its card washes with
 /// (`--wp-fog`) with it.
-pub(super) fn write(ui: &mut Ui<Tern>, root: NodeId, p: &Placed) {
+pub(super) fn write(ui: &mut Document, root: NodeId, p: &Placed) {
 	let mut style = InlineStyle::new()
 		.with(Property::Left, Length::Px(p.x))
 		.with(Property::Top, Length::Px(p.y))
@@ -883,39 +947,31 @@ pub(super) fn write(ui: &mut Ui<Tern>, root: NodeId, p: &Placed) {
 	{
 		style = style.with(Property::ClipPath, Css::from(inset));
 	}
-	ui.set_style(root, style);
-	ui.style(root)
-		.var("--wp-fog", p.depth.map_or(0.0, |d| d.fog.clamp(0.0, 1.0)));
+	let fog = p.depth.map_or(0.0, |d| d.fog.clamp(0.0, 1.0));
+	ui.set_style(root, style.with_var("--wp-fog", fog));
 	ui.toggle_class(root, "away", p.away);
 }
 
 /// Writes Workplane `id`'s camera: the grid, the threads' layer and the
-/// boxes of the panes on its plane, each only when it changed.
+/// boxes of the panes on its plane. The stage also writes these boxes
+/// when panes leave the plane, so derive them from the current plan.
 fn apply(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, session, .. } = app;
-	let Some(view) = stage.workplane(id).filter(|v| v.measured) else {
+	let Some(view) = stage
+		.registered::<WorkplaneView>(id)
+		.filter(|v| v.measured && !ui.has_class(v.over, "off"))
+	else {
 		return;
 	};
 	let tab = session.tabs.iter().find(|t| t.root == Node::Leaf(id));
-	let placed = tab.map_or_default(|tab| view.plan(tab).0);
-	let boxes: Vec<(u64, NodeId, Placed)> = placed
-		.into_iter()
-		.filter_map(|(pane, p)| Some((pane, stage.pane_root(pane)?, p)))
-		.collect();
-	let Some(view) = stage.workplane_mut(id) else {
+	view.write_camera(ui);
+	let Some(tab) = tab else {
 		return;
 	};
-	view.write_camera(ui);
-	view
-		.written
-		.retain(|(pane, _)| boxes.iter().any(|(id, ..)| id == pane));
-	for (pane, root, p) in boxes {
-		match view.written.iter_mut().find(|(id, _)| *id == pane) {
-			Some((_, was)) if *was == p => continue,
-			Some((_, was)) => *was = p,
-			None => view.written.push((pane, p)),
+	for (pane, p) in view.plan(tab).0 {
+		if let Some(root) = stage.pane_root(pane) {
+			write(ui, root, &p);
 		}
-		write(ui, root, &p);
 	}
 }
 
@@ -923,11 +979,14 @@ fn apply(app: &mut Tern, id: u64) {
 /// and writes the camera for it; the first time, a view that frames the
 /// sheets itself frames them.
 fn measure(app: &mut Tern, id: u64) {
-	let stage = app.ui.rect_now(app.stage.root());
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let stage = app.ui.rect_now(app.stage.root()).raw();
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
-	let r = app.ui.rect_now(view.root);
+	let r = app.ui.rect_now(view.root).raw();
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return;
 	}
@@ -944,11 +1003,14 @@ fn measure(app: &mut Tern, id: u64) {
 		return;
 	}
 	let first = !std::mem::replace(&mut view.measured, true);
-	(view.v, view.origin, view.corner, view.applied) = (v, origin, corner, None);
+	(view.v, view.origin, view.corner) = (v, origin, corner);
 	let framing = first && view.framing;
 	if framing {
 		let boxes = occupied(app, id);
-		if let Some(view) = app.stage.workplane_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+		{
 			view.cam = view.framing(&boxes);
 		}
 	}
@@ -968,15 +1030,20 @@ fn occupied(app: &Tern, id: u64) -> Vec<WorldBox> {
 
 /// The surface point (px from its corner) under window point (`x`, `y`).
 fn local(app: &Tern, id: u64, x: f32, y: f32) -> Option<Vec2> {
-	let view = app.stage.workplane(id)?;
-	let r = app.ui.rect_now(view.root);
+	let view = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)?;
+	let r = app.ui.rect_now(view.root).raw();
 	Some(Vec2::new(x - r.x, y - r.y))
 }
 
 /// Flies Workplane `id`'s camera to `to` over `ms`.
 fn fly_to(app: &mut Tern, id: u64, to: Cam, ms: f64) {
 	let now = app.ui.now;
-	if let Some(view) = app.stage.workplane_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	{
 		view.fly(to, ms, now);
 	}
 	apply(app, id);
@@ -985,7 +1052,10 @@ fn fly_to(app: &mut Tern, id: u64, to: Cam, ms: f64) {
 /// Moves Workplane `id`'s camera at once, as the user's hand does: no
 /// flight goes on, and the view stops framing the sheets itself.
 fn steer(app: &mut Tern, id: u64, to: impl FnOnce(&WorkplaneView) -> Cam) {
-	if let Some(view) = app.stage.workplane_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	{
 		view.cam = to(view);
 		view.flight = None;
 		view.framing = false;
@@ -1006,7 +1076,10 @@ fn magnify(app: &mut Tern, id: u64, scale: f32, phase: ScrollPhase, at: Vec2) {
 		zoom_by(app, id, scale, at);
 		return;
 	}
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	if phase == ScrollPhase::Began {
@@ -1019,7 +1092,11 @@ fn magnify(app: &mut Tern, id: u64, scale: f32, phase: ScrollPhase, at: Vec2) {
 		view.pinch = None;
 	}
 	steer(app, id, |view| plane::zoom_to(&view.v, &view.cam, plane::rubber(raw), at.x, at.y));
-	if lifted && let Some(view) = app.stage.workplane(id) {
+	if lifted
+		&& let Some(view) = app
+			.stage
+			.registered::<crate::view::workplane::WorkplaneView>(id)
+	{
 		let inside = view.cam.k.clamp(plane::K_MIN, plane::K_MAX);
 		if inside != view.cam.k {
 			let to = plane::zoom_to(&view.v, &view.cam, inside, at.x, at.y);
@@ -1034,7 +1111,10 @@ fn magnify(app: &mut Tern, id: u64, scale: f32, phase: ScrollPhase, at: Vec2) {
 /// tap during it turns it around.
 fn smart_magnify(app: &mut Tern, id: u64, at: Vec2) {
 	let boxes = occupied(app, id);
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let (all, cam) = (view.framing(&boxes), view.heading());
@@ -1053,7 +1133,10 @@ fn smart_magnify(app: &mut Tern, id: u64, at: Vec2) {
 /// negative), `None` to 100%. From where a flight is heading, so repeated
 /// keys add up.
 fn zoom_key(app: &mut Tern, id: u64, step: Option<i32>) {
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let cam = view.heading();
@@ -1066,7 +1149,10 @@ fn zoom_key(app: &mut Tern, id: u64, step: Option<i32>) {
 /// again.
 fn frame_all(app: &mut Tern, id: u64) {
 	let boxes = occupied(app, id);
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let to = view.framing(&boxes);
@@ -1080,7 +1166,10 @@ pub fn frame(app: &mut Tern, id: u64, pane: u64) {
 	let Some((sheet, all)) = sheet.map(|s| (s.pane, world_box(s.footprint()))) else {
 		return;
 	};
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let to = view.framing(&[all]);
@@ -1096,15 +1185,18 @@ fn reframe(app: &mut Tern, id: u64, sheet: u64) {
 	let near = |a: Cam, b: Cam| {
 		(a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() < 0.5 && (a.k - b.k).abs() < 1e-3
 	};
-	let still = app.stage.workplane(id).is_some_and(|view| {
-		view.pan.is_none()
-			&& view.pinch.is_none()
-			&& view.drag.is_none()
-			&& view.sizing.is_none()
-			&& view
-				.framed
-				.is_some_and(|(pane, at)| pane == sheet && near(view.heading(), at))
-	});
+	let still = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.is_some_and(|view| {
+			view.pan.is_none()
+				&& view.pinch.is_none()
+				&& view.drag.is_none()
+				&& view.sizing.is_none()
+				&& view
+					.framed
+					.is_some_and(|(pane, at)| pane == sheet && near(view.heading(), at))
+		});
 	if still {
 		frame(app, id, sheet);
 	}
@@ -1125,7 +1217,11 @@ fn reveal(app: &mut Tern, id: u64, pane: u64) {
 			.find(|(tile, _)| *tile == pane)
 			.map(|(_, f)| f)
 	});
-	let (Some(frame), Some(view)) = (frame, app.stage.workplane(id)) else {
+	let (Some(frame), Some(view)) = (
+		frame,
+		app.stage
+			.registered::<crate::view::workplane::WorkplaneView>(id),
+	) else {
 		return;
 	};
 	let cam = view.heading();
@@ -1149,32 +1245,61 @@ fn reveal(app: &mut Tern, id: u64, pane: u64) {
 	fly_to(app, id, to, ZOOM_MS);
 }
 
-/// Shows what the session says of every Workplane.
+/// The Workplane's stage registration: its dispatcher's layer goes in the
+/// stage, above the panes.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.workplane().is_some(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(stencil_tern_icons::Icon::Diagram, "workplane");
+		let block = cx.pane.workplane().expect("a Workplane");
+		Box::new(mount(cx.ui, cx.stage, cx.slots.body, cx.pane.id, block))
+	},
+	sync:    Some(sync),
+	detach:  Some(|app, id| {
+		let Tern { ui, stage, .. } = app;
+		if let Some(plane) = stage.registered::<WorkplaneView>(id) {
+			plane.release(ui, stage);
+		}
+	}),
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, WorkplaneView::holds_focus, WorkplaneView::focus);
+	}),
+	fit:     Some(measure),
+	head:    None,
+	phone:   None,
+};
+
+/// Shows what the session says of Workplane `id`.
 ///
 /// Its dispatcher's layer shows with its tab, and the one shown gets its
 /// threads, its hint and the boxes of the panes on its plane. A sheet that
 /// came since the last sync arrives and the camera flies to it; a block of
 /// the plane that took the focus by the keys is brought into sight.
-pub fn sync(app: &mut Tern) {
-	for id in app.stage.workplanes() {
-		let showing = app
-			.stage
-			.pane_root(id)
-			.is_some_and(|root| !app.ui.has_class(root, "off"));
-		let Some(view) = app.stage.workplane(id) else {
-			continue;
-		};
-		app.ui.toggle_class(view.over, "off", !showing);
-		if showing {
-			sync_shown(app, id);
-			continue;
-		}
-		bar::close(app, id, true);
-		// Out of sight the stage lays its panes out as it likes: their
-		// boxes are written anew once it shows.
-		if let Some(view) = app.stage.workplane_mut(id) {
-			view.written.clear();
-		}
+fn sync(app: &mut Tern, id: u64) {
+	let showing = app
+		.stage
+		.pane_root(id)
+		.is_some_and(|root| !app.ui.has_class(root, "off"));
+	let Some(view) = app.stage.registered::<WorkplaneView>(id) else {
+		return;
+	};
+	app.ui.toggle_class(view.over, "off", !showing);
+	if showing {
+		sync_shown(app, id);
+		return;
+	}
+	bar::close(app, id, true);
+	let Tern { stage, session, ui, .. } = app;
+	if let Some(tab) = session.tabs.iter().find(|t| t.root == Node::Leaf(id))
+		&& let Some(view) = stage.registered_mut::<WorkplaneView>(id)
+	{
+		let mut chrome = std::mem::take(&mut view.chrome);
+		chrome.prune(ui, stage, id, tab);
+		stage
+			.registered_mut::<WorkplaneView>(id)
+			.expect("mounted plane")
+			.chrome = chrome;
 	}
 }
 
@@ -1187,7 +1312,7 @@ fn sync_shown(app: &mut Tern, id: u64) {
 	let Some(tab) = session.tabs.iter().find(|t| t.root == Node::Leaf(id)) else {
 		return;
 	};
-	let Some(view) = stage.workplane_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::workplane::WorkplaneView>(id) else {
 		return;
 	};
 	let sheets: Vec<u64> = tab.sheets.iter().map(|s| s.pane).collect();
@@ -1221,7 +1346,9 @@ fn sync_shown(app: &mut Tern, id: u64) {
 fn redraw(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, session, .. } = app;
 	let tab = session.tabs.iter().find(|t| t.root == Node::Leaf(id));
-	if let (Some(tab), Some(view)) = (tab, stage.workplane_mut(id)) {
+	if let (Some(tab), Some(view)) =
+		(tab, stage.registered_mut::<crate::view::workplane::WorkplaneView>(id))
+	{
 		let sheets = view.sheets(tab);
 		view.threads.sync(ui, &sheets, view.focus);
 	}
@@ -1234,10 +1361,8 @@ fn arrive(app: &mut Tern, pane: u64) {
 		return;
 	};
 	app.ui.add_class(root, "arrive");
-	app.ui.after(ARRIVE_MS, move |app: &mut Tern| {
-		if app.ui.contains(root) {
-			app.ui.remove_class(root, "arrive");
-		}
+	app.ui.after_for(root, ARRIVE_MS, move |doc| {
+		doc.remove_class(root, "arrive");
 	});
 }
 
@@ -1246,30 +1371,49 @@ fn arrive(app: &mut Tern, pane: u64) {
 /// dispatcher opens or it was used.
 fn hint(app: &mut Tern, id: u64) {
 	let empty = tab_of(app, id).is_some_and(|t| t.sheets.is_empty());
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let wanted = empty && !view.used && view.bar.is_none();
 	if !wanted {
-		if let Some(timer) = view.hint_timer.take() {
-			app.ui.cancel_timer(timer);
+		match std::mem::replace(&mut view.hint, Hint::Hidden) {
+			Hint::Waiting(timer) => {
+				app.ui.cancel_timer_for(view.root, timer);
+			},
+			Hint::Visible => render_hint(&mut app.ui, view.root, false),
+			Hint::Hidden => {},
 		}
-		app.ui.remove_class(view.hint, "on");
 		return;
 	}
-	if view.hint_timer.is_some() || app.ui.has_class(view.hint, "on") {
+	if !matches!(view.hint, Hint::Hidden) {
 		return;
 	}
-	view.hint_timer = Some(app.ui.after(HINT_MS, move |app: &mut Tern| {
-		let empty = tab_of(app, id).is_some_and(|t| t.sheets.is_empty());
-		let Some(view) = app.stage.workplane_mut(id) else {
-			return;
-		};
-		view.hint_timer = None;
-		if empty && !view.used && view.bar.is_none() {
-			app.ui.add_class(view.hint, "on");
-		}
+	let root = view.root;
+	view.hint = Hint::Waiting(app.ui.after_for(root, HINT_MS, move |doc| {
+		doc.emit(root, WorkplaneAction::ShowHint);
 	}));
+}
+
+fn show_hint(app: &mut Tern, id: u64) {
+	let empty = tab_of(app, id).is_some_and(|t| t.sheets.is_empty());
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
+		return;
+	};
+	if !matches!(view.hint, Hint::Waiting(_)) {
+		return;
+	}
+	view.hint = if empty && !view.used && view.bar.is_none() {
+		render_hint(&mut app.ui, view.root, true);
+		Hint::Visible
+	} else {
+		Hint::Hidden
+	};
 }
 
 /// Steps every Workplane's motion; whether anything still moves.
@@ -1280,7 +1424,10 @@ fn hint(app: &mut Tern, id: u64) {
 pub fn tick(app: &mut Tern) -> bool {
 	let now = app.ui.now;
 	let mut flying = false;
-	for id in app.stage.workplanes() {
+	for id in app
+		.stage
+		.registered_ids::<crate::view::workplane::WorkplaneView>()
+	{
 		// The camera first: the surface's recede and the rings' cards
 		// follow where it is this frame.
 		flying |= step_flight(app, id, now);
@@ -1296,7 +1443,10 @@ pub fn tick(app: &mut Tern) -> bool {
 /// It writes the boxes where the camera got to; once the camera rests
 /// where the session does not keep it, it saves it shortly.
 fn step_flight(app: &mut Tern, id: u64, now: f64) -> bool {
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return false;
 	};
 	if let Some(flight) = view.flight {
@@ -1308,7 +1458,6 @@ fn step_flight(app: &mut Tern, id: u64, now: f64) -> bool {
 			// It lands where it was sent, not a rounding away.
 			view.cam = flight.to;
 			view.flight = None;
-			view.applied = None;
 		}
 		apply(app, id);
 		return flying;
@@ -1320,20 +1469,27 @@ fn step_flight(app: &mut Tern, id: u64, now: f64) -> bool {
 		.and_then(|b| b.camera);
 	if !view.saving && !view.framing && saved != Some(view.cam) {
 		view.saving = true;
-		app.ui
-			.after(CAMERA_MS, move |app: &mut Tern| save_camera(app, id));
+		let root = view.root;
+		app.ui.after_for(root, CAMERA_MS, move |doc| {
+			doc.emit(root, WorkplaneAction::SaveCamera);
+		});
 	}
 	false
 }
 
 /// Saves where Workplane `id`'s view looks, unless it still moves.
 fn save_camera(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	if view.flight.is_some() || view.pan.is_some() || view.pinch.is_some() {
-		app.ui
-			.after(CAMERA_MS, move |app: &mut Tern| save_camera(app, id));
+		let root = view.root;
+		app.ui.after_for(root, CAMERA_MS, move |doc| {
+			doc.emit(root, WorkplaneAction::SaveCamera);
+		});
 		return;
 	}
 	view.saving = false;
@@ -1365,7 +1521,7 @@ pub fn read(app: &Tern, id: u64) -> Value {
 	});
 	let camera = app
 		.stage
-		.workplane(id)
+		.registered::<crate::view::workplane::WorkplaneView>(id)
 		.map(|v| json!({ "x": v.cam.x, "y": v.cam.y, "zoom": v.cam.k }));
 	json!({ "title": crate::session::workplane::TITLE, "sheets": sheets, "camera": camera })
 }
@@ -1374,12 +1530,16 @@ pub fn read(app: &Tern, id: u64) -> Value {
 /// it looks, whether its dispatcher and hint show, and where each pane on
 /// its plane shows on the stage.
 pub fn state(app: &Tern) -> Value {
-	let Some(view) = shown(app).and_then(|id| app.stage.workplane(id)) else {
+	let Some(view) = shown(app).and_then(|id| {
+		app.stage
+			.registered::<crate::view::workplane::WorkplaneView>(id)
+	}) else {
 		return Value::Null;
 	};
-	let placed: Vec<Value> = view
-		.written
-		.iter()
+	let placed: Vec<Value> = plan(app, app.session.tab())
+		.0
+		.into_iter()
+		.filter(|(pane, _)| view.measured && app.stage.pane_root(*pane).is_some())
 		.map(|(pane, p)| {
 			json!({
 				"pane": pane, "x": p.x, "y": p.y, "w": p.w, "h": p.h, "zoom": p.k,
@@ -1392,7 +1552,7 @@ pub fn state(app: &Tern) -> Value {
 		"camera": { "x": view.cam.x, "y": view.cam.y, "zoom": view.cam.k },
 		"flying": view.flight.is_some(),
 		"dispatcher": view.bar.is_some(),
-		"hint": app.ui.has_class(view.hint, "on"),
+		"hint": matches!(view.hint, Hint::Visible),
 		"xp": xp::state(view),
 		"placed": placed,
 		"rings": ring::state(view),
@@ -1472,7 +1632,10 @@ fn subagents_shown(app: &Tern) -> bool {
 	let Some(id) = shown(app) else {
 		return true;
 	};
-	let awaited = app.stage.workplane(id).map_or(0, |view| view.awaited);
+	let awaited = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.map_or(0, |view| view.awaited);
 	ring::cards(app, id) >= awaited
 }
 
@@ -1483,7 +1646,10 @@ fn tiles_hung(app: &Tern) -> bool {
 	let Some(id) = shown(app) else {
 		return true;
 	};
-	let awaited = app.stage.workplane(id).map_or(0, |view| view.awaited);
+	let awaited = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.map_or(0, |view| view.awaited);
 	let hung: usize =
 		tab_of(app, id).map_or(0, |tab| tab.sheets.iter().map(|s| s.tiles.len()).sum());
 	hung >= awaited
@@ -1507,7 +1673,7 @@ impl Script {
 		})?;
 		let middle = app
 			.stage
-			.workplane(id)
+			.registered::<crate::view::workplane::WorkplaneView>(id)
 			.map_or(Vec2::ZERO, |v| Vec2::new(v.v.w, v.v.h) * 0.5);
 		let offset = |dx: &i32, dy: &i32| Vec2::new(*dx as f32, *dy as f32);
 		let nth_sheet = |app: &Tern, nth: &u32| {
@@ -1528,7 +1694,7 @@ impl Script {
 			Self::Run(prompt) => {
 				let at = app
 					.stage
-					.workplane(id)
+					.registered::<crate::view::workplane::WorkplaneView>(id)
 					.map_or(Vec2::ZERO, |v| v.to_plane(middle));
 				bar::dispatch(app, id, at, prompt).map_err(CommandError::Failed)?;
 			},
@@ -1572,7 +1738,10 @@ impl Script {
 				app.render();
 			},
 			Self::Tiles(count) => {
-				if let Some(view) = app.stage.workplane_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+				{
 					view.awaited = *count as usize;
 				}
 				return Ok(Settle::Until { done: tiles_hung, then: SCRIPT_MS });
@@ -1611,7 +1780,10 @@ impl Script {
 				return Ok(Settle::Await { on: ring::turned, then: SCRIPT_MS });
 			},
 			Self::Subagents(count) => {
-				if let Some(view) = app.stage.workplane_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+				{
 					view.awaited = *count as usize;
 				}
 				return Ok(Settle::Await { on: ring::arrived, then: SCRIPT_MS });

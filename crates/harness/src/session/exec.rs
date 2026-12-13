@@ -67,7 +67,9 @@ impl<A: Harness> Session<A> {
 			Op::Click { target, clicks, opts } => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
-					ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
+					ClickTarget::Selector(selector) => {
+						dump::center_of(self.target().inspect_document(), selector)?
+					},
 				};
 				let mods = synth::with_held(opts.mods, self.held());
 				self.move_to(at, 1, mods);
@@ -85,7 +87,7 @@ impl<A: Harness> Session<A> {
 				self.frame();
 			},
 			Op::Hover(selector) => {
-				let at = dump::center_of(self.target().doc(), selector)?;
+				let at = dump::center_of(self.target().inspect_document(), selector)?;
 				self.move_to(at, 1, self.held());
 			},
 			Op::Wheel { dx, dy, opts } => {
@@ -136,7 +138,9 @@ impl<A: Harness> Session<A> {
 			Op::ForceClick(target) => {
 				let at = match target {
 					ClickTarget::At(at) => *at,
-					ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
+					ClickTarget::Selector(selector) => {
+						dump::center_of(self.target().inspect_document(), selector)?
+					},
 				};
 				let pos = self.move_to_point(at);
 				self.play(synth::force_click(pos));
@@ -282,7 +286,8 @@ impl<A: Harness> Session<A> {
 				}
 			},
 			Op::A11y { action, selector, data } => {
-				let request = dump::a11y_request(self.target().doc(), selector, *action, data)?;
+				let request =
+					dump::a11y_request(self.target().inspect_document(), selector, *action, data)?;
 				let performed = self.a11y(&request);
 				self.frame();
 				if !performed {
@@ -332,7 +337,9 @@ impl<A: Harness> Session<A> {
 		let data = &carried;
 		let at = match target {
 			ClickTarget::At(at) => *at,
-			ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
+			ClickTarget::Selector(selector) => {
+				dump::center_of(self.target().inspect_document(), selector)?
+			},
 		};
 		let pos = at;
 		for event in synth::drag_in(pos, data, only) {
@@ -395,12 +402,20 @@ impl<A: Harness> Session<A> {
 		let result = match control {
 			Control::Dump(selector) => {
 				let scenario = self.scene.name.clone();
-				dump::dump_json(self.target().doc(), A::NAME, &scenario, selector.as_deref()).map(Some)
+				dump::dump_json(
+					self.target().inspect_document(),
+					A::NAME,
+					&scenario,
+					selector.as_deref(),
+				)
+				.map(Some)
 			},
 			Control::Tree(selector) => {
-				dump::tree_json(self.target().doc(), selector.as_deref()).map(Some)
+				dump::tree_json(self.target().inspect_document(), selector.as_deref()).map(Some)
 			},
-			Control::Pick(at) => Ok(Some(dump::pick_json(self.target().doc(), at.x, at.y))),
+			Control::Pick(at) => {
+				Ok(Some(dump::pick_json(self.target().inspect_document(), at.x, at.y)))
+			},
 			Control::State => Ok(Some(self.app.state())),
 			Control::Stats => Ok(Some(self.stats())),
 			Control::Layers => {
@@ -408,13 +423,13 @@ impl<A: Harness> Session<A> {
 				// to date as the window's next paint would.
 				let (pane, slot, gpu) = self.parts(self.target);
 				if pane.doc().needs_paint() {
-					super::paint(pane.doc(), gpu, &mut slot.renderer);
+					pane.doc().scene(gpu, &mut slot.renderer);
 				}
 				Ok(Some(control::layers_json(pane.doc())))
 			},
 			Control::A11y => {
 				let (pane, slot, _) = self.parts(self.target);
-				Ok(Some(control::a11y_json(pane.doc(), Some(slot.title.as_str()))))
+				Ok(Some(control::a11y_json(pane.inspect_document(), Some(slot.title.as_str()))))
 			},
 			Control::Menus => Ok(Some(
 				self

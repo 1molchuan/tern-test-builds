@@ -22,7 +22,12 @@
 
 #[cfg(native)]
 use std::num::NonZero;
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+	cell::RefCell,
+	collections::VecDeque,
+	rc::{Rc, Weak},
+	sync::Arc,
+};
 
 use stencil_db::sqlite::{
 	import::{
@@ -33,24 +38,21 @@ use stencil_db::sqlite::{
 };
 use stencil_i18n::tr;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, ComboHandle, Dialog, DialogHandle, DialogSize, Empty,
-	FieldHandle, NumberField, NumberHandle, NumberRange, Select, SelectHandle, SelectOption,
-	TextField, ToastLevel, Toolbar, form,
-	grid::{Cell, CellKind, EditMode, Grid, GridCtx, GridEvent, GridModel, Header},
+	CheckAction, Checkbox, Combo, ComboAction, Dialog, DialogHandle, DialogSize, Empty, EmptySkin,
+	FieldAction, NumberAction, NumberField, NumberRange, Select, SelectAction, SelectOption,
+	TextField, ToastLevel, Toolbar,
+	grid::{Cell, CellKind, EditMode, GridData, GridHandle, GridModel, Header},
 };
 use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(native)]
 use stencil_window::grammar::OnOff;
 
+use super::ImportFile;
 #[cfg(native)]
 use super::Words;
-use super::{
-	super::grid::{GridArea, key as grid_key},
-	ImportFile,
-};
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
 /// The table name DB4S proposes for clipboard text: the base name of the
@@ -106,6 +108,31 @@ enum CharPick {
 	Other,
 	/// A character by its code (0: none).
 	Code,
+}
+
+impl CharPick {
+	/// Serialized option id for `Select`.
+	fn id(self) -> String {
+		match self {
+			Self::Char(c) => format!("c:{c}"),
+			Self::None => String::from("none"),
+			Self::Other => String::from("other"),
+			Self::Code => String::from("code"),
+		}
+	}
+
+	/// Parses an option id back into a [`CharPick`].
+	fn from_id(s: &str) -> Option<Self> {
+		match s {
+			"none" => Some(Self::None),
+			"other" => Some(Self::Other),
+			"code" => Some(Self::Code),
+			_ => s
+				.strip_prefix("c:")
+				.and_then(|r| r.chars().next())
+				.map(Self::Char),
+		}
+	}
 }
 
 /// A separator or quote setting: the choice, the typed character and the
@@ -350,7 +377,7 @@ enum FileState {
 	/// The user answered No to importing into the existing table.
 	Declined,
 	/// The existing table has another column count (DB4S's warning).
-	Mismatch(String),
+	Mismatch(Rc<str>),
 }
 
 impl FileState {
@@ -372,19 +399,6 @@ impl FileState {
 	}
 }
 
-/// A file's row in the list.
-#[derive(Clone, Copy, Debug)]
-struct FileRow {
-	/// `.sq-lt-row`.
-	root:  NodeId,
-	/// Import it.
-	check: CheckboxHandle,
-	/// Its table name (Separate tables).
-	table: NodeId,
-	/// Its status note.
-	note:  NodeId,
-}
-
 /// One file (or the clipboard's text) to import.
 struct Entry {
 	/// What is read, as shown (a window file's path or name).
@@ -395,17 +409,15 @@ struct Entry {
 	/// Its name (the file's, `Clipboard`).
 	label:   String,
 	/// The table it goes into with Separate tables (empty: its base name).
-	table:   String,
+	table:   Rc<str>,
 	/// Import it.
 	checked: bool,
 	/// Where it is.
 	state:   FileState,
-	/// Its list row, with several files.
-	row:     Option<FileRow>,
 }
 
 /// The separator or quote setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Which {
 	/// Field separator.
 	Separator,
@@ -413,19 +425,8 @@ enum Which {
 	Quote,
 }
 
-/// A separator or quote's controls.
-#[derive(Clone)]
-struct CharControls {
-	/// The choice.
-	select: SelectHandle<Tern, CharPick>,
-	/// Other (printable).
-	other:  FieldHandle,
-	/// Other (code).
-	code:   NumberHandle,
-}
-
 /// The on/off options, as world words name them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Grammar)]
 enum Flag {
 	/// Column names in first line.
 	#[op("header")]
@@ -451,53 +452,6 @@ enum Flag {
 	/// Replace non-alphanumeric characters in column names.
 	#[op("sanitize")]
 	Sanitize,
-}
-
-/// The dialog's controls.
-#[derive(Clone)]
-struct Controls {
-	/// `.sq-ic-files`: the file list's section (several files).
-	files:      NodeId,
-	/// The list.
-	list:       NodeId,
-	/// Select All / Deselect All.
-	toggle:     NodeId,
-	/// The Table name row.
-	name_row:   NodeId,
-	/// The Table name.
-	name:       FieldHandle,
-	/// The checkboxes, by [`Flag`].
-	flags:      Vec<(Flag, CheckboxHandle)>,
-	/// The Separate tables checkbox's holder.
-	separate:   NodeId,
-	/// Field separator.
-	separator:  CharControls,
-	/// Quote character.
-	quote:      CharControls,
-	/// Encoding.
-	encoding:   SelectHandle<Tern, &'static str>,
-	/// Other encoding.
-	enc_other:  ComboHandle<Tern>,
-	/// Conflict strategy.
-	conflict:   SelectHandle<Tern, OnConflict>,
-	/// The Advanced disclosure.
-	adv_button: NodeId,
-	/// The advanced options.
-	advanced:   NodeId,
-	/// The preview's meta line.
-	meta:       NodeId,
-	/// The preview's grid holder.
-	gridbox:    NodeId,
-	/// The preview's error/empty state.
-	empty:      NodeId,
-	/// Its text.
-	empty_text: NodeId,
-	/// The existing-table question.
-	ask:        NodeId,
-	/// Its text.
-	ask_text:   NodeId,
-	/// Its No button (focused: DB4S's default).
-	ask_no:     NodeId,
 }
 
 /// An import going through the checked files.
@@ -539,9 +493,9 @@ pub(super) struct ImportCsv {
 	/// The advanced options are shown.
 	advanced:          bool,
 	/// The Table name.
-	name:              String,
-	/// The preview shown.
-	preview:           Option<Preview>,
+	name:              Rc<str>,
+	/// The preview shown, shared with its grid.
+	preview:           Rc<RefCell<Option<Preview>>>,
 	/// Why the preview failed (the parser's or decoder's words).
 	preview_error:     Option<String>,
 	/// The preview asked for last.
@@ -555,10 +509,6 @@ pub(super) struct ImportCsv {
 	run:               Option<Run>,
 	/// The question shown: file and table.
 	question:          Option<(usize, String)>,
-	/// The controls.
-	controls:          Controls,
-	/// The preview grid.
-	grid:              Grid,
 }
 
 impl ImportCsv {
@@ -589,7 +539,15 @@ impl ImportCsv {
 	/// each file names its own, and a file to import.
 	fn can_accept(&self) -> bool {
 		let named = (self.several() && self.opts.separate_tables) || !self.name.is_empty();
-		self.run.is_none() && self.question.is_none() && named && !self.queued().is_empty()
+		self.run.is_none() && self.question.is_none() && named && self.has_selection()
+	}
+
+	fn has_selection(&self) -> bool {
+		self.files.iter().any(|e| e.checked && !e.state.done())
+	}
+
+	fn all_selected(&self) -> bool {
+		self.files.iter().all(|e| e.checked || e.state.done())
 	}
 }
 
@@ -649,19 +607,20 @@ impl GridModel for Model<'_> {
 	}
 }
 
-/// The open dialog's preview grid for the kit grid's host.
-pub(super) fn with_grid(app: &mut Tern, id: u64, f: &mut dyn FnMut(GridCtx<'_, Tern>)) {
-	super::with::<ImportCsv, _>(app, id, |ui, d| {
-		let ImportCsv { grid, preview, .. } = d;
-		let mut model = Model { preview: preview.as_ref() };
-		f(GridCtx { ui, grid, model: &mut model });
-	});
-}
+/// The preview grid's source: the dialog's preview, while it is open.
+struct Previewed(Weak<RefCell<Option<Preview>>>);
 
-/// Input on the preview grid: it is read-only and has no menus, so
-/// nothing needs deciding.
-pub(super) fn grid_event(app: &mut Tern, id: u64, event: GridEvent) {
-	let _ = (app, id, event);
+impl GridData for Previewed {
+	fn with_model(&self, f: &mut dyn FnMut(&dyn GridModel)) -> bool {
+		let Some(preview) = self.0.upgrade() else {
+			return false;
+		};
+		let Ok(preview) = preview.try_borrow() else {
+			return false;
+		};
+		f(&Model { preview: preview.as_ref() });
+		true
+	}
 }
 
 // Opening.
@@ -715,7 +674,7 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 fn writable(app: &mut Tern, id: u64) -> bool {
 	let ok = app
 		.stage
-		.sqlite(id)
+		.registered::<super::super::SqliteView>(id)
 		.is_some_and(super::super::SqliteView::writable);
 	if !ok {
 		stencil_kit::toast_level(
@@ -755,13 +714,12 @@ pub(super) fn open_files(app: &mut Tern, id: u64, files: Vec<ImportFile>) {
 			.map_or_default(|n| n.to_string_lossy().into_owned());
 		let source = Source::File(shown);
 		entries.push(Entry {
-			table: default_table(&source),
+			table: default_table(&source).into(),
 			source,
 			read,
 			label,
 			checked: true,
 			state: FileState::Waiting,
-			row: None,
 		});
 	}
 	if entries.is_empty() {
@@ -794,13 +752,12 @@ pub(super) fn open_text(app: &mut Tern, id: u64, text: String) {
 	}
 	let source = Source::Text(text);
 	let entry = Entry {
-		table: default_table(&source),
+		table: default_table(&source).into(),
 		read: source.clone(),
 		source,
 		label: tr!("sqlite.dialogs_import_csv.clipboard").into_owned(),
 		checked: true,
 		state: FileState::Waiting,
-		row: None,
 	};
 	open(app, id, vec![entry]);
 }
@@ -823,7 +780,7 @@ fn subtitle(files: &[Entry]) -> String {
 }
 
 /// Opens the dialog on `files` with the remembered options.
-fn open(app: &mut Tern, id: u64, mut files: Vec<Entry>) {
+fn open(app: &mut Tern, id: u64, files: Vec<Entry>) {
 	let opts = options_from(&app.session.settings.sqlite.dialogs, system_locale());
 	let text = matches!(files.first().map(|e| &e.source), Some(Source::Text(_)));
 	let title = if text {
@@ -831,11 +788,13 @@ fn open(app: &mut Tern, id: u64, mut files: Vec<Entry>) {
 	} else {
 		tr!("sqlite.dialogs_import_csv.import_csv_file")
 	};
-	let dialog = Dialog::<Tern>::new(title)
+	let dialog = Dialog::new(title)
 		.subtitle(subtitle(&files))
 		.icon(Icon::Download)
 		.size(DialogSize::Lg)
-		.primary(tr!("sqlite.dialogs_import_csv.import"), move |app: &mut Tern| accept(app, id))
+		.primary(tr!("sqlite.dialogs_import_csv.import"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| accept(app, id));
+		})
 		.cancel(tr!("sqlite.dialogs_import_csv.cancel"));
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
@@ -845,23 +804,12 @@ fn open(app: &mut Tern, id: u64, mut files: Vec<Entry>) {
 	let separator = CharSetting::of(opts.separator, &SEPARATORS, false);
 	let quote = CharSetting::of(opts.quote, &QUOTES, true);
 	let (enc_pick, enc_other) = encoding_pick(&opts.encoding);
-	let name = files.first().map_or_default(|e| e.table.clone());
-	let several = files.len() > 1;
-	let ui = &mut app.ui;
-	let controls =
-		build(ui, id, handle, &opts, &separator, &quote, (enc_pick, &enc_other), &name, text);
-	if several {
-		for (i, e) in files.iter_mut().enumerate() {
-			e.row = Some(file_row(ui, id, controls.list, i, e));
-		}
-	}
-	let grid = super::super::grid::mount(ui, controls.gridbox, grid_key(id, GridArea::Dialog, 0));
-	// The question sits over the footer, in view however far the body
-	// scrolled.
-	ui.insert_before(handle.card, controls.ask, Some(handle.foot));
-	// Columns fitted while the card still scales in measure short: fit
-	// again once it has arrived.
-	ui.after(ARRIVAL_MS, move |app: &mut Tern| refit(app, id));
+	let name = Rc::clone(&files[0].table);
+	app.ui.on_action(handle.card, move |doc, action: &CsvAct| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| action.apply(app, id));
+		true
+	});
 	let d = ImportCsv {
 		handle,
 		files,
@@ -873,178 +821,173 @@ fn open(app: &mut Tern, id: u64, mut files: Vec<Entry>) {
 		enc_other,
 		advanced: false,
 		name,
-		preview: None,
+		preview: Rc::new(RefCell::new(None)),
 		preview_error: None,
 		preview_seq: 0,
 		previewing: false,
 		asked: import::Asked::default(),
 		run: None,
 		question: None,
-		controls,
-		grid,
 	};
 	super::put(app, id, super::Open::Csv(Box::new(d)));
-	super::with::<ImportCsv, _>(app, id, |ui, d| {
-		layout(ui, d);
-		d.handle.focus_first(ui);
-	});
-	preview(app, id);
+	preview(app, id, Change::Open);
+	handle.focus_first(&mut app.ui);
 	app.render();
 }
 
-/// Mounts the body: the file list, the options and the preview.
-#[expect(clippy::too_many_arguments, reason = "the options' starting values")]
-fn build(
-	ui: &mut Ui<Tern>,
-	id: u64,
-	handle: DialogHandle,
-	opts: &ImportOptions,
-	separator: &CharSetting,
-	quote: &CharSetting,
-	encoding: (&'static str, &str),
-	name: &str,
-	text: bool,
-) -> Controls {
-	let r = ui!(ui, handle.body =>
-		<div class="sq-ic">
-			<section ref=files class="sq-ic-files" aria-label={tr!("sqlite.dialogs_import_csv.files")}>
-				<div ref=file_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_import_csv.files")}>
-					<span class="sq-ic-lbl">{tr!("sqlite.dialogs_import_csv.files")}</span>
-					<button ref=toggle class="btn sm quiet" on:click={move |app: &mut Tern, _| toggle_all(app, id)}>{tr!("sqlite.dialogs_import_csv.deselect_all")}</button>
-					<button class="btn sm quiet" title={tr!("sqlite.dialogs_import_csv.check_the_files_whose_columns_match_the")}
-						on:click={move |app: &mut Tern, _| match_similar(app, id)}>{tr!("sqlite.dialogs_import_csv.match_similar")}</button>
-					<span class="sq-sp"/>
-					<span ref=separate class="sq-ic-sep"/>
-				</div>
-				<div ref=list class="sq-lt sq-ic-list" role="list">
-					<div class="sq-lt-head"><span/><span>{tr!("sqlite.dialogs_import_csv.file")}</span><span class="sq-ic-tcol">{tr!("sqlite.dialogs_import_csv.table")}</span><span>{tr!("sqlite.dialogs_import_csv.status")}</span></div>
-				</div>
-			</section>
-			<div class="sq-ic-main">
-				<div ref=opts class="sq-ic-opts"/>
-				<section class="sq-ic-prev" aria-label={tr!("sqlite.dialogs_import_csv.preview")}>
-					<div class="sq-ic-prev-head">
-						<span class="sq-ic-lbl">{tr!("sqlite.dialogs_import_csv.preview")}</span>
-						<span ref=meta class="sq-ic-meta"/>
-					</div>
-					<div ref=gridbox class="sq-ic-grid"/>
-					<div ref=empty class="sq-ic-empty" hidden>
-						<i:warn/>
-						<span ref=empty_text class="sq-ic-empty-t"/>
-					</div>
-				</section>
-			</div>
-			<div ref=ask class="sq-callout sq-ic-ask" role="alertdialog" aria-label={tr!("sqlite.dialogs_import_csv.import_into_the_existing_table")} hidden>
-				<i:help/>
-				<span ref=ask_text class="sq-ic-ask-t"/>
-				<div class="acts">
-					<button class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::Yes)}>{tr!("sqlite.dialogs_import_csv.yes")}</button>
-					<button ref=ask_no class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::No)}>{tr!("sqlite.dialogs_import_csv.no")}</button>
-					<button class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::YesToAll)}>{tr!("sqlite.dialogs_import_csv.yes_to_all")}</button>
-					<button class="btn sm quiet" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::Cancel)}>{tr!("sqlite.dialogs_import_csv.cancel")}</button>
-				</div>
-			</div>
-		</div>
-	);
-	Toolbar::attach(ui, r.file_tools);
-	Empty::<Tern>::default()
-		.skin(stencil_kit::EmptySkin { root: "sq-ic-empty", ..Default::default() })
-		.mount_into(ui, r.empty);
-	let flag =
-		|ui: &mut Ui<Tern>, parent: NodeId, which: Flag, label: &str, title: &str, on: bool| {
-			let mut b = Checkbox::<Tern>::default()
-				.label(label)
-				.checked(on)
-				.on_change(move |app: &mut Tern, &on: &bool| set_flag(app, id, which, on));
-			if !title.is_empty() {
-				b = b.title(title);
-			}
-			(which, Component::mount(b, ui, parent))
-		};
-	let mut flags = Vec::new();
-	flags.push(flag(
-		ui,
-		r.separate,
-		Flag::Separate,
-		&tr!("sqlite.dialogs_import_csv.separate_tables"),
-		&tr!("sqlite.dialogs_import_csv.import_each_file_into_its_own_table"),
-		opts.separate_tables,
-	));
+#[derive(Clone)]
+enum CsvAct {
+	ToggleAll,
+	MatchSimilar,
+	Choose(usize),
+	Check(usize, bool),
+	Table(usize, Rc<str>),
+	Name(Rc<str>),
+	Flag(Flag, bool),
+	Pick(Which, CharPick),
+	Character(Which, Rc<str>),
+	Code(Which, u32),
+	Encoding(&'static str),
+	OtherEncoding(Rc<str>),
+	Conflict(OnConflict),
+	Advanced,
+	Answer(Answer),
+}
 
-	let rows = form::section(ui, r.opts, None);
-	let name_row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.table_name"));
-	let name_field = Component::mount(
-		TextField::<Tern>::default()
-			.label(tr!("sqlite.dialogs_import_csv.table_name"))
-			.value(name)
-			.on_input(move |app: &mut Tern, v: &str| set_name(app, id, v)),
-		ui,
-		name_row.control,
-	);
-	ui.set_attr(name_field.input, "spellcheck", "false");
-	let row = form::bare(ui, rows);
-	flags.push(flag(
-		ui,
-		row.control,
-		Flag::Header,
-		&tr!("sqlite.dialogs_import_csv.column_names_in_first_line"),
-		"",
-		opts.header,
-	));
-
-	let row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.field_separator"));
-	let separator = char_controls(ui, id, row.control, Which::Separator, separator);
-	let row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.quote_character"));
-	let quote = char_controls(ui, id, row.control, Which::Quote, quote);
-
-	let row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.encoding"));
-	let mut enc_options: Vec<SelectOption<&'static str>> = ENCODINGS
-		.iter()
-		.map(|e| SelectOption::new(*e, *e))
-		.collect();
-	enc_options.push(SelectOption::new(OTHER_ENCODING, tr!("sqlite.dialogs_import_csv.other")));
-	let enc_select = Select::<Tern, &'static str>::default()
-		.label(tr!("sqlite.dialogs_import_csv.encoding"))
-		.options(enc_options)
-		.value(encoding.0)
-		.disabled(text)
-		.on_change(move |app: &mut Tern, v: &&'static str| set_encoding(app, id, Some(v), None));
-	let enc_select = Component::mount(enc_select, ui, row.control);
-	let enc_other = Component::mount(
-		Combo::<Tern>::default()
-			.label(tr!("sqlite.dialogs_import_csv.other_encoding"))
-			.placeholder(tr!("sqlite.dialogs_import_csv.windows_1252"))
-			.value(encoding.1)
-			.suggestions(MORE_ENCODINGS.iter().map(|e| (*e).to_owned()).collect())
-			.on_change(move |app: &mut Tern, v: &str| set_encoding(app, id, None, Some(v))),
-		ui,
-		row.control,
-	);
-	if text {
-		ui.set_attr(
-			row.root,
-			"title",
-			tr!("sqlite.dialogs_import_csv.clipboard_text_is_read_as_it_is"),
-		);
+impl CsvAct {
+	fn apply(self, app: &mut Tern, id: u64) {
+		match self {
+			Self::ToggleAll => toggle_all(app, id),
+			Self::MatchSimilar => match_similar(app, id),
+			Self::Choose(i) => choose(app, id, i),
+			Self::Check(i, on) => set_file_checked(app, id, i, on),
+			Self::Table(i, name) => set_file_table(app, id, i, name),
+			Self::Name(name) => set_name(app, id, name),
+			Self::Flag(which, on) => set_flag(app, id, which, on),
+			Self::Pick(which, pick) => edit_char(app, id, which, |s| s.pick = pick),
+			Self::Character(which, text) => {
+				edit_char(app, id, which, |s| text.as_ref().clone_into(&mut s.other));
+			},
+			Self::Code(which, code) => edit_char(app, id, which, |s| s.code = code),
+			Self::Encoding(pick) => set_encoding(app, id, Some(pick), None),
+			Self::OtherEncoding(label) => set_encoding(app, id, None, Some(&label)),
+			Self::Conflict(strategy) => set_conflict(app, id, strategy),
+			Self::Advanced => set_advanced(app, id, None),
+			Self::Answer(answer) => answer_question(app, id, answer),
+		}
 	}
-	let row = form::bare(ui, rows);
-	flags.push(flag(
-		ui,
-		row.control,
-		Flag::Trim,
-		&tr!("sqlite.dialogs_import_csv.trim_fields"),
-		&tr!("sqlite.dialogs_import_csv.remove_spaces_around_each_field"),
-		opts.trim,
-	));
+}
 
-	let adv = ui!(ui, r.opts =>
-		<button class="sq-ic-adv" aria-expanded="false" on:click={move |app: &mut Tern, _| set_advanced(app, id, None)}>
-			<i:chev-r/>{tr!("sqlite.dialogs_import_csv.advanced")}
-		</button>
-	);
-	let advanced = form::section(ui, r.opts, None);
-	ui.add_class(advanced, "sq-ic-advanced");
-	for (which, label, title, on) in [
+fn flag(which: Flag) -> impl Fn(&mut Document, NodeId, &CheckAction) -> bool {
+	move |doc, node, &CheckAction::Changed(on)| doc.emit(node, CsvAct::Flag(which, on))
+}
+
+/// A separator or quote's select, printable character and code point share
+/// one row. The selected variant owns its input, not the dialog.
+struct Character;
+
+impl RetainedComponent for Character {
+	type Action = CsvAct;
+	type Props<'a> = (Which, &'a CharSetting);
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, ()) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		Self::patch(doc, root, &mut (), props);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, (): &mut (), (which, setting): Self::Props<'_>) {
+		let label = match which {
+			Which::Separator => tr!("sqlite.dialogs_import_csv.field_separator"),
+			Which::Quote => tr!("sqlite.dialogs_import_csv.quote_character"),
+		};
+		let label: &str = &label;
+		let mut other = None;
+		ui!(patch doc, root =>
+			<div class="fm-row">
+				<label class="fm-lbl" part="label">{label}</label>
+				<div class="fm-cell"><div class="fm-ctl" part="control">
+					<Select memo={setting.pick} label={label} options={char_options(which)}
+						value={setting.pick.id()} on:action={move |doc, node, act: &SelectAction| {
+							let SelectAction::Change(v) = act;
+							if let Some(pick) = CharPick::from_id(v) {
+								doc.emit(node, CsvAct::Pick(which, pick));
+							}
+							true
+						}}/>
+					if setting.pick == CharPick::Other {
+						<TextField ref={&mut other} class="sq-ic-char" label={format!("{label}: character")}
+							placeholder={tr!("sqlite.dialogs_import_csv.char")} value={setting.other.as_str()}
+							on:action={move |doc, node, act: &FieldAction| {
+								if let FieldAction::Input(v) = act {
+									doc.emit(node, CsvAct::Character(which, Rc::from(v.as_str())));
+								}
+								true
+							}}/>
+					}
+					if setting.pick == CharPick::Code {
+						<NumberField class="sq-ic-code" label={format!("{label}: code")}
+							number={i64::from(setting.code)} range={NumberRange { min: 0, max: 0x10_ffff, step: 1 }}
+							on:action={move |doc, node, act: &NumberAction| {
+								if let NumberAction::Int(n) = *act {
+									doc.emit(node, CsvAct::Code(which, u32::try_from(n).unwrap_or(0)));
+								}
+								true
+							}}/>
+					}
+				</div></div>
+			</div>
+		);
+		if let Some(field) = other.and_then(|node| doc.component_state::<TextField>(node)) {
+			doc.set_attr(field.field().input, "maxlength", "1");
+		}
+	}
+}
+
+fn char_options(which: Which) -> Vec<SelectOption<String>> {
+	let mut options = match which {
+		Which::Separator => vec![
+			SelectOption::new(CharPick::Char(',').id(), ",")
+				.detail(tr!("sqlite.dialogs_import_csv.comma")),
+			SelectOption::new(CharPick::Char(';').id(), ";")
+				.detail(tr!("sqlite.dialogs_import_csv.semicolon")),
+			SelectOption::new(CharPick::Char('\t').id(), tr!("sqlite.dialogs_import_csv.tab")),
+			SelectOption::new(CharPick::Char('|').id(), "|")
+				.detail(tr!("sqlite.dialogs_import_csv.pipe")),
+		],
+		Which::Quote => vec![
+			SelectOption::new(CharPick::Char('"').id(), "\"")
+				.detail(tr!("sqlite.dialogs_import_csv.double")),
+			SelectOption::new(CharPick::Char('\'').id(), "'")
+				.detail(tr!("sqlite.dialogs_import_csv.single")),
+			SelectOption::new(CharPick::None.id(), tr!("sqlite.dialogs_import_csv.none"))
+				.detail(tr!("sqlite.dialogs_import_csv.quotes_are_data")),
+		],
+	};
+	options.push(SelectOption::new(
+		CharPick::Other.id(),
+		tr!("sqlite.dialogs_import_csv.other_printable"),
+	));
+	options
+		.push(SelectOption::new(CharPick::Code.id(), tr!("sqlite.dialogs_import_csv.other_code")));
+	options
+}
+
+fn encoding_options() -> Vec<SelectOption<String>> {
+	let mut options: Vec<_> = ENCODINGS
+		.iter()
+		.map(|&e| SelectOption::new(e.to_owned(), e))
+		.collect();
+	options
+		.push(SelectOption::new(OTHER_ENCODING.to_owned(), tr!("sqlite.dialogs_import_csv.other")));
+	options
+}
+
+fn advanced(d: &ImportCsv) -> [(Flag, &'static str, &'static str, bool); 5] {
+	let opts = &d.opts;
+	[
 		(
 			Flag::NoTypes,
 			"Disable data type detection",
@@ -1078,217 +1021,152 @@ fn build(
 			"Replace non-alphanumeric characters in column name with an underscore.",
 			opts.sanitize_names,
 		),
-	] {
-		let row = form::bare(ui, advanced);
-		flags.push(flag(ui, row.control, which, label, title, on));
-	}
-	let row = form::row(ui, advanced, &tr!("sqlite.dialogs_import_csv.on_conflict"));
-	ui.set_attr(
-		row.root,
-		"title",
-		"When importing into an existing table with a primary key, unique constraints or a unique \
-		 index there is a chance for a conflict. By default the import is aborted and rolled back, \
-		 but you can also ignore conflicting rows or replace the existing row in the table.",
-	);
-	let conflict = Component::mount(
-		Select::<Tern, OnConflict>::default()
-			.label(tr!("sqlite.dialogs_import_csv.conflict_strategy"))
-			.option(OnConflict::Abort, tr!("sqlite.dialogs_import_csv.abort_import"))
-			.option(OnConflict::Ignore, tr!("sqlite.dialogs_import_csv.ignore_row"))
-			.option(OnConflict::Replace, tr!("sqlite.dialogs_import_csv.replace_existing_row"))
-			.value(opts.conflict)
-			.on_change(move |app: &mut Tern, c: &OnConflict| set_conflict(app, id, *c)),
-		ui,
-		row.control,
-	);
-	Controls {
-		files: r.files,
-		list: r.list,
-		toggle: r.toggle,
-		name_row: name_row.root,
-		name: name_field,
-		flags,
-		separate: r.separate,
-		separator,
-		quote,
-		encoding: enc_select,
-		enc_other,
-		conflict,
-		adv_button: adv.root,
-		advanced,
-		meta: r.meta,
-		gridbox: r.gridbox,
-		empty: r.empty,
-		empty_text: r.empty_text,
-		ask: r.ask,
-		ask_text: r.ask_text,
-		ask_no: r.ask_no,
-	}
+	]
 }
 
-/// A separator or quote's select, Other field and code field.
-fn char_controls(
-	ui: &mut Ui<Tern>,
-	id: u64,
-	parent: NodeId,
-	which: Which,
-	setting: &CharSetting,
-) -> CharControls {
-	let (label, mut options) = match which {
-		Which::Separator => (tr!("sqlite.dialogs_import_csv.field_separator"), vec![
-			SelectOption::new(CharPick::Char(','), ",").detail(tr!("sqlite.dialogs_import_csv.comma")),
-			SelectOption::new(CharPick::Char(';'), ";")
-				.detail(tr!("sqlite.dialogs_import_csv.semicolon")),
-			SelectOption::new(CharPick::Char('\t'), tr!("sqlite.dialogs_import_csv.tab")),
-			SelectOption::new(CharPick::Char('|'), "|").detail(tr!("sqlite.dialogs_import_csv.pipe")),
-		]),
-		Which::Quote => (tr!("sqlite.dialogs_import_csv.quote_character"), vec![
-			SelectOption::new(CharPick::Char('"'), "\"")
-				.detail(tr!("sqlite.dialogs_import_csv.double")),
-			SelectOption::new(CharPick::Char('\''), "'")
-				.detail(tr!("sqlite.dialogs_import_csv.single")),
-			SelectOption::new(CharPick::None, tr!("sqlite.dialogs_import_csv.none"))
-				.detail(tr!("sqlite.dialogs_import_csv.quotes_are_data")),
-		]),
+fn options(doc: &mut Document, root: NodeId, d: &ImportCsv) {
+	let clipboard = matches!(d.files[0].source, Source::Text(_));
+	let separate = d.several() && d.opts.separate_tables;
+	let opts = &d.opts;
+	let conflict = match opts.conflict {
+		OnConflict::Abort => "abort",
+		OnConflict::Ignore => "ignore",
+		OnConflict::Replace => "replace",
 	};
-	options
-		.push(SelectOption::new(CharPick::Other, tr!("sqlite.dialogs_import_csv.other_printable")));
-	options.push(SelectOption::new(CharPick::Code, tr!("sqlite.dialogs_import_csv.other_code")));
-	let select = Component::mount(
-		Select::<Tern, CharPick>::default()
-			.label(label.as_ref())
-			.options(options)
-			.value(setting.pick)
-			.on_change(move |app: &mut Tern, p: &CharPick| {
-				let p = *p;
-				edit_char(app, id, which, |s| s.pick = p);
-			}),
-		ui,
-		parent,
-	);
-	let other = Component::mount(
-		TextField::<Tern>::default()
-			.label(format!("{label}: character"))
-			.placeholder(tr!("sqlite.dialogs_import_csv.char"))
-			.value(setting.other.clone())
-			.on_input(move |app: &mut Tern, v: &str| {
-				let v = v.to_owned();
-				edit_char(app, id, which, |s| s.other = v);
-			}),
-		ui,
-		parent,
-	);
-	ui.set_attr(other.input, "maxlength", "1");
-	ui.set_attr(other.input, "spellcheck", "false");
-	ui.add_class(other.root, "sq-ic-char");
-	let code = Component::mount(
-		NumberField::<Tern>::default()
-			.label(format!("{label}: code"))
-			.number(i64::from(setting.code))
-			.range(NumberRange { min: 0, max: 0x10_ffff, step: 1 })
-			.on_change(move |app: &mut Tern, &n: &i64| {
-				let n = u32::try_from(n).unwrap_or(0);
-				edit_char(app, id, which, |s| s.code = n);
-			}),
-		ui,
-		parent,
-	);
-	ui.add_class(code.field.root, "sq-ic-code");
-	CharControls { select, other, code }
-}
-
-/// Mounts file `i`'s row in `list`.
-fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> FileRow {
-	let (dir, full) = match &e.source {
-		Source::File(path) => (
-			path
-				.parent()
-				.map_or_default(|p| format!("{}/", crate::session::display_path(p))),
-			path.to_string_lossy().into_owned(),
-		),
-		Source::Text(_) | Source::Staged(_) => (String::new(), e.label.clone()),
-	};
-	let r = ui!(ui, list =>
-		<div class="sq-lt-row sq-ic-file" role="listitem" on:pointerdown={move |app: &mut Tern, _| choose(app, id, i)}>
-			<span ref=check class="c"/>
-			<span class="sq-ic-fname" title={full}><span class="dim">{dir}</span><span class="leaf">{e.label.clone()}</span></span>
-			<input ref=table class="sq-in" spellcheck="false" aria-label={tr!("sqlite.dialogs_import_csv.table_name")}
-				on:input={move |app: &mut Tern, ev| {
-					let v = app.ui.input_value(ev.target).to_owned();
-					set_file_table(app, id, i, &v);
-				}}/>
-			<span ref=note class="sq-ic-note"/>
+	ui!(patch doc, root =>
+		<div class="sq-ic-opts">
+			<section class="fm-sec"><div class="fm-rows">
+				<div class="fm-row" hidden={separate.then_some("")}>
+					<label class="fm-lbl" part="label">{tr!("sqlite.dialogs_import_csv.table_name")}</label>
+					<div class="fm-cell"><div class="fm-ctl" part="control">
+						<TextField label={tr!("sqlite.dialogs_import_csv.table_name")} value={d.name.as_ref()}
+							on:action={|doc, node, act: &FieldAction| {
+								if let FieldAction::Input(v) = act {
+									doc.emit(node, CsvAct::Name(Rc::from(v.as_str())));
+								}
+								true
+							}}/>
+					</div></div>
+				</div>
+				<div class="fm-row bare">
+					<label class="fm-lbl" part="label"/>
+					<div class="fm-cell"><div class="fm-ctl" part="control">
+						<Checkbox label={tr!("sqlite.dialogs_import_csv.column_names_in_first_line")}
+							checked={opts.header} on:action={flag(Flag::Header)}/>
+					</div></div>
+				</div>
+				for (which, setting) in [(Which::Separator, &d.separator), (Which::Quote, &d.quote)], key = which {
+					<Character props={(which, setting)}/>
+				}
+				<div class="fm-row" title={clipboard.then(|| tr!("sqlite.dialogs_import_csv.clipboard_text_is_read_as_it_is"))}>
+					<label class="fm-lbl" part="label">{tr!("sqlite.dialogs_import_csv.encoding")}</label>
+					<div class="fm-cell"><div class="fm-ctl" part="control">
+						<Select memo={d.enc_pick} label={tr!("sqlite.dialogs_import_csv.encoding")}
+							options={encoding_options()} value={d.enc_pick.to_owned()} disabled={clipboard}
+							on:action={|doc, node, act: &SelectAction| {
+								let SelectAction::Change(v) = act;
+								let pick = ENCODINGS.iter().copied().find(|&e| e == v.as_str()).unwrap_or(OTHER_ENCODING);
+								doc.emit(node, CsvAct::Encoding(pick))
+							}}/>
+						if d.enc_pick == OTHER_ENCODING {
+							<Combo label={tr!("sqlite.dialogs_import_csv.other_encoding")}
+								placeholder={tr!("sqlite.dialogs_import_csv.windows_1252")}
+								value={d.enc_other.as_str()}
+								suggestions={MORE_ENCODINGS.iter().map(|s| (*s).to_owned()).collect()}
+								on:action={|doc, node, act: &ComboAction| {
+									let ComboAction::Change(v) = act;
+									doc.emit(node, CsvAct::OtherEncoding(Rc::from(v.as_str())))
+								}}/>
+						}
+					</div></div>
+				</div>
+				<div class="fm-row bare">
+					<label class="fm-lbl" part="label"/>
+					<div class="fm-cell"><div class="fm-ctl" part="control">
+						<Checkbox label={tr!("sqlite.dialogs_import_csv.trim_fields")}
+							title={tr!("sqlite.dialogs_import_csv.remove_spaces_around_each_field")}
+							checked={opts.trim} on:action={flag(Flag::Trim)}/>
+					</div></div>
+				</div>
+			</div></section>
+			<button class="sq-ic-adv" class:open={d.advanced} aria-expanded={if d.advanced { "true" } else { "false" }}
+				on:click={CsvAct::Advanced}>
+				<i:chev-r/>{tr!("sqlite.dialogs_import_csv.advanced")}
+			</button>
+			<section class="fm-sec">
+				<div class="fm-rows sq-ic-advanced" hidden={(!d.advanced).then_some("")}>
+					for (which, label, title, checked) in advanced(d), key = which {
+						<div class="fm-row bare" memo={checked}>
+							<label class="fm-lbl" part="label"/>
+							<div class="fm-cell"><div class="fm-ctl" part="control">
+								<Checkbox label={label} title={title} checked={checked} on:action={flag(which)}/>
+							</div></div>
+						</div>
+					}
+					<div class="fm-row" memo={opts.conflict}
+						title="When importing into an existing table with a primary key, unique constraints or a unique \
+						 index there is a chance for a conflict. By default the import is aborted and rolled back, \
+						 but you can also ignore conflicting rows or replace the existing row in the table.">
+						<label class="fm-lbl" part="label">{tr!("sqlite.dialogs_import_csv.on_conflict")}</label>
+						<div class="fm-cell"><div class="fm-ctl" part="control">
+							<Select label={tr!("sqlite.dialogs_import_csv.conflict_strategy")}
+								options={vec![
+									SelectOption::new("abort".into(), tr!("sqlite.dialogs_import_csv.abort_import")),
+									SelectOption::new("ignore".into(), tr!("sqlite.dialogs_import_csv.ignore_row")),
+									SelectOption::new("replace".into(), tr!("sqlite.dialogs_import_csv.replace_existing_row")),
+								]} value={conflict.to_owned()} on:action={|doc, node, act: &SelectAction| {
+									let SelectAction::Change(v) = act;
+									doc.emit(node, CsvAct::Conflict(match v.as_str() {
+										"ignore" => OnConflict::Ignore,
+										"replace" => OnConflict::Replace,
+										_ => OnConflict::Abort,
+									}))
+								}}/>
+						</div></div>
+					</div>
+				</div>
+			</section>
 		</div>
 	);
-	ui.set_input_value(r.table, &e.table);
-	ui.set_attr(r.table, "placeholder", default_table(&e.source));
-	let check = Component::mount(
-		Checkbox::<Tern>::default()
-			.aria_label(tr!(
-				"sqlite.dialogs_import_csv.import_value",
-				value = stencil_i18n::Arg::display(&(e.label))
-			))
-			.checked(e.checked)
-			.on_change(move |app: &mut Tern, &on: &bool| set_file_checked(app, id, i, on)),
-		ui,
-		r.check,
-	);
-	FileRow { root: r.root, check, table: r.table, note: r.note }
 }
 
-// Showing state.
+impl Entry {
+	fn directory(&self) -> String {
+		match &self.source {
+			Source::File(path) => path
+				.parent()
+				.map_or_default(|p| format!("{}/", crate::session::display_path(p))),
+			Source::Text(_) | Source::Staged(_) => String::new(),
+		}
+	}
 
-/// Shows or hides `node`.
-fn show(ui: &mut Ui<Tern>, node: NodeId, shown: bool) {
-	if shown {
-		ui.remove_attr(node, "hidden");
-	} else {
-		ui.set_attr(node, "hidden", true);
+	fn full_name(&self) -> std::borrow::Cow<'_, str> {
+		match &self.source {
+			Source::File(path) => path.to_string_lossy(),
+			Source::Text(_) | Source::Staged(_) => self.label.as_str().into(),
+		}
 	}
 }
 
-/// Brings every control's visibility, the file rows and Import's state up
-/// to date with the model.
-fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
-	let c = &d.controls;
-	let several = d.several();
-	let separate = several && d.opts.separate_tables;
-	show(ui, c.files, several);
-	show(ui, c.separate, several);
-	show(ui, c.name_row, !separate);
-	ui.toggle_class(c.list, "sep", separate);
-	for (pick, controls) in [(d.separator.pick, &c.separator), (d.quote.pick, &c.quote)] {
-		show(ui, controls.other.root, pick == CharPick::Other);
-		show(ui, controls.code.field.root, pick == CharPick::Code);
+/// Borrow the entry just while patching. The keyed row owns the editor's
+/// draft and the checkbox, even while the list scrolls or a preview arrives.
+struct CsvFile;
+
+impl RetainedComponent for CsvFile {
+	type Action = CsvAct;
+	type Props<'a> = (&'a ImportCsv, usize);
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, ()) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		Self::patch(doc, root, &mut (), props);
+		(root, ())
 	}
-	show(ui, c.enc_other.field().root, d.enc_pick == OTHER_ENCODING);
-	show(ui, c.advanced, d.advanced);
-	ui.set_attr(c.adv_button, "aria-expanded", if d.advanced { "true" } else { "false" });
-	ui.toggle_class(c.adv_button, "open", d.advanced);
-	let all = d
-		.files
-		.iter()
-		.filter(|e| !e.state.done())
-		.all(|e| e.checked);
-	ui.set_text(
-		c.toggle,
-		&if all {
-			tr!("sqlite.dialogs_import_csv.deselect_all")
-		} else {
-			tr!("sqlite.dialogs_import_csv.select_all")
-		},
-	);
-	for (i, e) in d.files.iter().enumerate() {
-		let Some(row) = e.row else {
-			continue;
-		};
-		ui.toggle_class(row.root, "on", i == d.selected);
-		ui.toggle_class(row.root, "done", e.state.done());
-		ui.toggle_class(row.root, "similar", e.state == FileState::Similar);
-		ui.toggle_class(row.root, "bad", matches!(e.state, FileState::Mismatch(_)));
-		row.check.set_state(ui, e.checked && !e.state.done());
-		row.check
-			.set_disabled(ui, e.state.done() || d.run.is_some());
+
+	fn patch(doc: &mut Document, root: NodeId, (): &mut (), (d, i): Self::Props<'_>) {
+		let e = &d.files[i];
+		let done = e.state.done();
 		let (note, title) = match &e.state {
 			FileState::Waiting => (String::new(), String::new()),
 			FileState::Similar => (
@@ -1311,35 +1189,146 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 				tr!("sqlite.dialogs_import_csv.not_imported_into_the_existing_table").into_owned(),
 			),
 			FileState::Mismatch(m) => {
-				(tr!("sqlite.dialogs_import_csv.columns_differ").into_owned(), m.clone())
+				(tr!("sqlite.dialogs_import_csv.columns_differ").into_owned(), m.to_string())
 			},
 		};
-		ui.set_text(row.note, &note);
-		ui.set_attr(row.note, "title", title);
-	}
-	d.handle.set_primary_enabled(ui, d.can_accept());
-	show_preview(ui, d);
-	match &d.question {
-		Some((_, table)) => {
-			ui.set_text(
-				c.ask_text,
-				&tr!(
-					"sqlite.dialogs_import_csv.there_is_already_a_table_named_table",
-					table = stencil_i18n::Arg::display(&(table))
-				),
-			);
-			show(ui, c.ask, true);
-		},
-		None => show(ui, c.ask, false),
+		ui!(patch doc, root =>
+			<div class="sq-lt-row sq-ic-file" role="listitem" class:on={i == d.selected}
+				class:done={done} class:similar={e.state == FileState::Similar}
+				class:bad={matches!(e.state, FileState::Mismatch(_))}
+				on:pointerdown={CsvAct::Choose(i)}>
+				<span class="c">
+					<Checkbox memo={(done, e.checked, d.run.is_some())}
+						aria_label={tr!("sqlite.dialogs_import_csv.import_value", value = stencil_i18n::Arg::display(&e.label))}
+						checked={e.checked && !done} disabled={done || d.run.is_some()}
+						on:action={move |doc, node, &CheckAction::Changed(on)| doc.emit(node, CsvAct::Check(i, on))}/>
+				</span>
+				<span class="sq-ic-fname" memo={()} title={e.full_name()}>
+					<span class="dim">{e.directory()}</span><span class="leaf">{e.label.as_str()}</span>
+				</span>
+				<input class="sq-in" spellcheck="false" aria-label={tr!("sqlite.dialogs_import_csv.table_name")}
+					placeholder={default_table(&e.source)} value:sync={e.table.as_ref()}
+					on:input={move |doc, ev| {
+						let name = Rc::from(doc.input_value(ev.current));
+						doc.emit(ev.current, CsvAct::Table(i, name));
+					}}/>
+				<span class="sq-ic-note" title={title}>{note}</span>
+			</div>
+		);
 	}
 }
 
-/// The preview's meta line and its error or empty state.
-fn show_preview(ui: &mut Ui<Tern>, d: &ImportCsv) {
-	let c = &d.controls;
-	ui.toggle_class(c.gridbox, "loading", d.previewing);
-	let file = d.files.get(d.selected).map_or_default(|e| e.label.as_str());
-	let (meta, problem) = match (&d.preview_error, &d.preview) {
+fn files(doc: &mut Document, root: NodeId, d: &ImportCsv, opening: bool) {
+	let mut tools = NodeId::default();
+	let separate = d.opts.separate_tables;
+	let all = d.all_selected();
+	// The input order is fixed for the dialog's life. Even two uploads with
+	// identical paths are distinct files, addressed by this ordinal throughout.
+	ui!(patch doc, root =>
+		<section class="sq-ic-files" aria-label={tr!("sqlite.dialogs_import_csv.files")}>
+			<div ref={&mut tools} class="sq-tools" aria-label={tr!("sqlite.dialogs_import_csv.files")}>
+				<span class="sq-ic-lbl">{tr!("sqlite.dialogs_import_csv.files")}</span>
+				<button class="btn sm quiet" on:click={CsvAct::ToggleAll}>
+					{if all { tr!("sqlite.dialogs_import_csv.deselect_all") } else { tr!("sqlite.dialogs_import_csv.select_all") }}
+				</button>
+				<button class="btn sm quiet" title={tr!("sqlite.dialogs_import_csv.check_the_files_whose_columns_match_the")}
+					on:click={CsvAct::MatchSimilar}>{tr!("sqlite.dialogs_import_csv.match_similar")}</button>
+				<span class="sq-sp"/>
+				<span class="sq-ic-sep">
+					<Checkbox label={tr!("sqlite.dialogs_import_csv.separate_tables")} checked={separate}
+						title={tr!("sqlite.dialogs_import_csv.import_each_file_into_its_own_table")}
+						on:action={flag(Flag::Separate)}/>
+				</span>
+			</div>
+			<div class="sq-lt sq-ic-list" class:sep={separate} role="list">
+				<div class="sq-lt-head">
+					<span/><span>{tr!("sqlite.dialogs_import_csv.file")}</span>
+					<span class="sq-ic-tcol">{tr!("sqlite.dialogs_import_csv.table")}</span>
+					<span>{tr!("sqlite.dialogs_import_csv.status")}</span>
+				</div>
+				for (i, e) in d.files.iter().enumerate(), key = i {
+					<CsvFile props={(d, i)} memo={(
+						e.checked, e.state.clone(), Rc::clone(&e.table), i == d.selected, d.run.is_some(),
+						(!separate && matches!(e.state, FileState::Imported(_))).then(|| Rc::clone(&d.name)),
+					)}/>
+				}
+			</div>
+		</section>
+	);
+	if opening {
+		Toolbar::attach(doc, tools);
+	}
+}
+
+/// Outside the scrolling body, directly above the dialog footer.
+fn question(doc: &mut Document, d: &ImportCsv, focus: bool) {
+	let mut no = NodeId::default();
+	let ask = ui!(retain doc, d.handle.card =>
+		<div class="sq-callout sq-ic-ask" role="alertdialog"
+			aria-label={tr!("sqlite.dialogs_import_csv.import_into_the_existing_table")}
+			hidden={d.question.is_none().then_some("")}>
+			<i:help/>
+			<span class="sq-ic-ask-t">
+				if let Some((_, table)) = &d.question {
+					{tr!("sqlite.dialogs_import_csv.there_is_already_a_table_named_table", table = stencil_i18n::Arg::display(table))}
+				}
+			</span>
+			<div class="acts">
+				<button class="btn sm" on:click={CsvAct::Answer(Answer::Yes)}>{tr!("sqlite.dialogs_import_csv.yes")}</button>
+				<button ref={&mut no} class="btn sm" on:click={CsvAct::Answer(Answer::No)}>{tr!("sqlite.dialogs_import_csv.no")}</button>
+				<button class="btn sm" on:click={CsvAct::Answer(Answer::YesToAll)}>{tr!("sqlite.dialogs_import_csv.yes_to_all")}</button>
+				<button class="btn sm quiet" on:click={CsvAct::Answer(Answer::Cancel)}>{tr!("sqlite.dialogs_import_csv.cancel")}</button>
+			</div>
+		</div>
+	);
+	if focus {
+		doc.insert_before(d.handle.card, ask, Some(d.handle.foot));
+		// DB4S's default answer is No.
+		doc.focus(no);
+	}
+}
+
+/// The heavyweight grid stays mounted when the preview has no rows, is
+/// loading, or fails. Only a new reply refreshes its model.
+struct PreviewPane;
+
+impl RetainedComponent for PreviewPane {
+	type Action = std::convert::Infallible;
+	type Props<'a> = (&'a ImportCsv, bool);
+	type State = GridHandle;
+
+	fn mount(doc: &mut Document, parent: NodeId, (d, _): Self::Props<'_>) -> (NodeId, GridHandle) {
+		let root = doc.create(Tag::Section);
+		doc.append(parent, root);
+		let gridbox = show_preview(doc, root, d);
+		let source = Rc::new(Previewed(Rc::downgrade(&d.preview)));
+		let grid = super::super::grid::mount(doc, gridbox, source, |_, _| {});
+		// Columns fitted while the card still scales in measure short.
+		doc.after_for(root, ARRIVAL_MS, move |doc| {
+			grid.with(doc, |grid, doc, model| {
+				grid.fit_all(doc, model);
+			});
+		});
+		(root, grid)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, grid: &mut GridHandle, (d, refit): Self::Props<'_>) {
+		show_preview(doc, root, d);
+		if !d.previewing {
+			grid.with(doc, |grid, doc, model| {
+				grid.refresh(doc, model);
+				if refit {
+					grid.fit_all(doc, model);
+				}
+			});
+		}
+	}
+}
+
+fn show_preview(ui: &mut Document, root: NodeId, d: &ImportCsv) -> NodeId {
+	let file = d.files[d.selected].label.as_str();
+	let preview = d.preview.borrow();
+	let (meta, problem) = match (&d.preview_error, &*preview) {
 		(Some(e), _) => (file.to_owned(), Some(e.clone())),
 		(None, Some(p)) if p.fields.is_empty() => (
 			file.to_owned(),
@@ -1367,26 +1356,85 @@ fn show_preview(ui: &mut Ui<Tern>, d: &ImportCsv) {
 			None,
 		),
 	};
-	ui.set_text(c.meta, &meta);
-	show(ui, c.gridbox, problem.is_none());
-	show(ui, c.empty, problem.is_some());
-	ui.toggle_class(c.empty, "err", d.preview_error.is_some());
-	ui.set_text(c.empty_text, problem.as_deref().unwrap_or_default());
+	let mut gridbox = NodeId::default();
+	ui!(patch ui, root =>
+		<section class="sq-ic-prev" aria-label={tr!("sqlite.dialogs_import_csv.preview")}>
+			<div class="sq-ic-prev-head">
+				<span class="sq-ic-lbl">{tr!("sqlite.dialogs_import_csv.preview")}</span>
+				<span class="sq-ic-meta">{meta}</span>
+			</div>
+			<div ref={&mut gridbox} class="sq-ic-grid" class:loading={d.previewing}
+				hidden={problem.is_some().then_some("")}/>
+			if let Some(problem) = problem {
+				<Empty skin={EmptySkin { root: "sq-ic-empty", ..Default::default() }} class:err={d.preview_error.is_some()}>
+					<i:warn/><span class="sq-ic-empty-t">{problem}</span>
+				</Empty>
+			}
+		</section>
+	);
+	gridbox
+}
+
+/// Each change visits just the affected view. Preview updates never walk
+/// the file list, and a table edit doesn't disturb the options' drafts.
+#[derive(Clone, Copy)]
+enum Change {
+	Open,
+	Files,
+	Options,
+	Destination,
+	Preview { refit: bool },
+}
+
+fn layout(doc: &mut Document, d: &ImportCsv, change: Change) {
+	let mut list = None;
+	let mut form = NodeId::default();
+	ui!(retain doc, d.handle.body =>
+		<div class="sq-ic">
+			if d.several() {
+				<section ref={&mut list}/>
+			}
+			<div class="sq-ic-main">
+				<div ref={&mut form}/>
+				<PreviewPane memo={(d.preview_seq, d.previewing)}
+					props={(d, matches!(change, Change::Preview { refit: true }))}/>
+			</div>
+		</div>
+	);
+	if let Some(list) = list
+		&& matches!(change, Change::Open | Change::Files | Change::Destination)
+	{
+		files(doc, list, d, matches!(change, Change::Open));
+	}
+	if matches!(change, Change::Open | Change::Options | Change::Destination) {
+		options(doc, form, d);
+	}
+	if !matches!(change, Change::Preview { .. }) {
+		d.handle.set_primary_enabled(doc, d.can_accept());
+	}
 }
 
 // Changes.
 
 /// Applies `f` to the open dialog, then shows the change and reads the
 /// preview again when `repreview`.
-fn update(app: &mut Tern, id: u64, repreview: bool, f: impl FnOnce(&mut Ui<Tern>, &mut ImportCsv)) {
+fn update(
+	app: &mut Tern,
+	id: u64,
+	change: Change,
+	repreview: bool,
+	f: impl FnOnce(&mut ImportCsv),
+) {
 	let found = super::with::<ImportCsv, _>(app, id, |ui, d| {
-		f(ui, d);
+		f(d);
 		d.handle.set_error(ui, None);
-		layout(ui, d);
+		if !repreview {
+			layout(ui, d, change);
+		}
 	});
 	if found.is_some() {
 		if repreview {
-			preview(app, id);
+			preview(app, id, change);
 		}
 		app.render();
 	}
@@ -1394,7 +1442,12 @@ fn update(app: &mut Tern, id: u64, repreview: bool, f: impl FnOnce(&mut Ui<Tern>
 
 /// An on/off option changed (a checkbox or a world command).
 fn set_flag(app: &mut Tern, id: u64, which: Flag, on: bool) {
-	update(app, id, which != Flag::Separate, |ui, d| {
+	let change = if which == Flag::Separate {
+		Change::Destination
+	} else {
+		Change::Options
+	};
+	update(app, id, change, which != Flag::Separate, |d| {
 		let o = &mut d.opts;
 		match which {
 			Flag::Header => o.header = on,
@@ -1406,27 +1459,17 @@ fn set_flag(app: &mut Tern, id: u64, which: Flag, on: bool) {
 			Flag::IgnoreDefaults => o.ignore_defaults = on,
 			Flag::Sanitize => o.sanitize_names = on,
 		}
-		if let Some((_, h)) = d.controls.flags.iter().find(|(f, _)| *f == which) {
-			h.set_state(ui, on);
-		}
 	});
 }
 
 /// The separator or quote setting changed through `f`.
 fn edit_char(app: &mut Tern, id: u64, which: Which, f: impl FnOnce(&mut CharSetting)) {
-	update(app, id, true, |ui, d| {
-		let (setting, controls) = match which {
-			Which::Separator => (&mut d.separator, &d.controls.separator),
-			Which::Quote => (&mut d.quote, &d.controls.quote),
+	update(app, id, Change::Options, true, |d| {
+		let setting = match which {
+			Which::Separator => &mut d.separator,
+			Which::Quote => &mut d.quote,
 		};
 		f(setting);
-		controls.select.set_value(ui, Some(setting.pick));
-		if controls.other.value(ui) != setting.other {
-			controls.other.set_value(ui, &setting.other);
-		}
-		if controls.code.number(ui) != Some(i64::from(setting.code)) {
-			controls.code.set_number(ui, i64::from(setting.code));
-		}
 		let value = setting.value();
 		match which {
 			Which::Separator => d.opts.separator = value,
@@ -1437,16 +1480,12 @@ fn edit_char(app: &mut Tern, id: u64, which: Which, f: impl FnOnce(&mut CharSett
 
 /// The encoding choice (`pick`) or Other's label (`other`) changed.
 fn set_encoding(app: &mut Tern, id: u64, pick: Option<&'static str>, other: Option<&str>) {
-	update(app, id, true, |ui, d| {
+	update(app, id, Change::Options, true, |d| {
 		if let Some(p) = pick {
 			d.enc_pick = p;
-			d.controls.encoding.set_value(ui, Some(p));
 		}
 		if let Some(o) = other {
 			o.clone_into(&mut d.enc_other);
-			if d.controls.enc_other.value(ui) != o {
-				d.controls.enc_other.set_value(ui, o);
-			}
 		}
 		d.opts.encoding = encoding_of(d.enc_pick, &d.enc_other);
 	});
@@ -1454,44 +1493,31 @@ fn set_encoding(app: &mut Tern, id: u64, pick: Option<&'static str>, other: Opti
 
 /// The conflict strategy changed.
 fn set_conflict(app: &mut Tern, id: u64, conflict: OnConflict) {
-	update(app, id, false, |ui, d| {
-		d.opts.conflict = conflict;
-		d.controls.conflict.set_value(ui, Some(conflict));
-	});
+	update(app, id, Change::Options, false, |d| d.opts.conflict = conflict);
 }
 
 /// Folds or unfolds the advanced options (`None` toggles).
 fn set_advanced(app: &mut Tern, id: u64, open: Option<bool>) {
-	update(app, id, false, |_, d| d.advanced = open.unwrap_or(!d.advanced));
+	update(app, id, Change::Options, false, |d| d.advanced = open.unwrap_or(!d.advanced));
 }
 
 /// The Table name changed.
-fn set_name(app: &mut Tern, id: u64, name: &str) {
-	update(app, id, false, |ui, d| {
-		name.clone_into(&mut d.name);
-		if d.controls.name.value(ui) != name {
-			d.controls.name.set_value(ui, name);
-		}
-	});
+fn set_name(app: &mut Tern, id: u64, name: Rc<str>) {
+	update(app, id, Change::Destination, false, |d| d.name = name);
 }
 
 /// File `i`'s own table name changed (Separate tables).
-fn set_file_table(app: &mut Tern, id: u64, i: usize, name: &str) {
-	update(app, id, false, |ui, d| {
+fn set_file_table(app: &mut Tern, id: u64, i: usize, name: Rc<str>) {
+	update(app, id, Change::Files, false, |d| {
 		if let Some(e) = d.files.get_mut(i) {
-			name.clone_into(&mut e.table);
-			if let Some(row) = e.row
-				&& ui.input_value(row.table) != name
-			{
-				ui.set_input_value(row.table, name);
-			}
+			e.table = name;
 		}
 	});
 }
 
 /// File `i` is checked or unchecked.
 fn set_file_checked(app: &mut Tern, id: u64, i: usize, on: bool) {
-	update(app, id, false, |_, d| {
+	update(app, id, Change::Files, false, |d| {
 		if let Some(e) = d.files.get_mut(i).filter(|e| !e.state.done()) {
 			e.checked = on;
 		}
@@ -1503,7 +1529,7 @@ fn choose(app: &mut Tern, id: u64, i: usize) {
 	if get(app, id).is_some_and(|d| d.selected == i) {
 		return;
 	}
-	update(app, id, true, |_, d| {
+	update(app, id, Change::Files, true, |d| {
 		if i < d.files.len() {
 			d.selected = i;
 		}
@@ -1512,18 +1538,13 @@ fn choose(app: &mut Tern, id: u64, i: usize) {
 
 /// Select All / Deselect All (DB4S `updateSelection`).
 fn toggle_all(app: &mut Tern, id: u64) {
-	let all = get(app, id).is_some_and(|d| {
-		d.files
-			.iter()
-			.filter(|e| !e.state.done())
-			.all(|e| e.checked)
-	});
+	let all = get(app, id).is_some_and(ImportCsv::all_selected);
 	set_all(app, id, !all);
 }
 
 /// Checks or unchecks every file left.
 fn set_all(app: &mut Tern, id: u64, on: bool) {
-	update(app, id, false, |_, d| {
+	update(app, id, Change::Files, false, |d| {
 		for e in d.files.iter_mut().filter(|e| !e.state.done()) {
 			e.checked = on;
 		}
@@ -1539,11 +1560,11 @@ fn get(app: &Tern, id: u64) -> Option<&ImportCsv> {
 
 /// Reads the selected file's preview again with the options (stale
 /// answers are dropped by sequence number).
-fn preview(app: &mut Tern, id: u64) {
+fn preview(app: &mut Tern, id: u64, change: Change) {
 	let asked = super::with::<ImportCsv, _>(app, id, |ui, d| {
 		d.preview_seq += 1;
 		d.previewing = true;
-		show_preview(ui, d);
+		layout(ui, d, change);
 		(d.preview_seq, d.files[d.selected].read.clone(), d.opts.clone())
 	});
 	let Some((seq, source, opts)) = asked else {
@@ -1561,18 +1582,6 @@ fn preview(app: &mut Tern, id: u64) {
 /// The card's arrival animation (kit `glassIn` and `mdlMove`), in ms.
 const ARRIVAL_MS: f64 = 360.0;
 
-/// Fits the preview's columns to their contents again.
-fn refit(app: &mut Tern, id: u64) {
-	let fitted = super::with::<ImportCsv, _>(app, id, |ui, d| {
-		let ImportCsv { grid, preview, .. } = d;
-		let mut model = Model { preview: preview.as_ref() };
-		grid.fit_all(ui, &mut model);
-	});
-	if fitted.is_some() {
-		app.render();
-	}
-}
-
 /// A preview landed.
 fn previewed(app: &mut Tern, id: u64, seq: u64, result: Result<Preview, String>) {
 	super::with::<ImportCsv, _>(app, id, |ui, d| {
@@ -1580,24 +1589,15 @@ fn previewed(app: &mut Tern, id: u64, seq: u64, result: Result<Preview, String>)
 			return;
 		}
 		d.previewing = false;
-		let columns = d.preview.as_ref().map(|p| p.fields.clone());
-		match result {
-			Ok(p) => {
-				d.preview = Some(p);
-				d.preview_error = None;
-			},
-			Err(e) => {
-				d.preview = None;
-				d.preview_error = Some(e);
-			},
-		}
-		show_preview(ui, d);
-		let ImportCsv { grid, preview, .. } = d;
-		let mut model = Model { preview: preview.as_ref() };
-		grid.refresh(ui, &mut model);
-		if columns != preview.as_ref().map(|p| p.fields.clone()) {
-			grid.fit_all(ui, &mut model);
-		}
+		let (preview, error) = match result {
+			Ok(p) => (Some(p), None),
+			Err(e) => (None, Some(e)),
+		};
+		let refit =
+			d.preview.borrow().as_ref().map(|p| &p.fields) != preview.as_ref().map(|p| &p.fields);
+		*d.preview.borrow_mut() = preview;
+		d.preview_error = error;
+		layout(ui, d, Change::Preview { refit });
 	});
 	app.render();
 }
@@ -1616,7 +1616,7 @@ fn match_similar(app: &mut Tern, id: u64) {
 		let ops::Reply::Csv(CsvReply::Similar(similar)) = reply else {
 			return;
 		};
-		update(app, id, false, |_, d| {
+		update(app, id, Change::Files, false, |d| {
 			for (e, same) in d.files.iter_mut().zip(similar) {
 				if e.state.done() {
 					continue;
@@ -1645,7 +1645,7 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	}
 	let handle = d.handle;
 	if !d.can_accept() {
-		let why = if d.queued().is_empty() {
+		let why = if !d.has_selection() {
 			tr!("sqlite.dialogs_import_csv.choose_a_file_to_import")
 		} else {
 			tr!("sqlite.dialogs_import_csv.please_enter_a_table_name")
@@ -1665,7 +1665,7 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 		}
 		d.run = Some(Run { queue: d.queued(), done: Vec::new() });
 		d.handle.set_busy(ui, true);
-		layout(ui, d);
+		layout(ui, d, Change::Files);
 	});
 	next(app, id);
 }
@@ -1720,17 +1720,18 @@ fn decided(app: &mut Tern, id: u64, i: usize, table: String, decision: Result<De
 				"There is already a table named '{table}' and an import into an existing table is \
 				 only possible if the number of columns match."
 			);
-			set_state(app, id, i, FileState::Mismatch(message));
+			set_state(app, id, i, FileState::Mismatch(message.into()));
 			next(app, id);
 		},
 		Ok(Decision::Ask) => {
-			update(app, id, false, |ui, d| {
+			super::with::<ImportCsv, _>(app, id, |ui, d| {
 				d.question = Some((i, table));
-				// Waiting for the answer, not working.
+				d.handle.set_error(ui, None);
 				d.handle.set_busy(ui, false);
+				d.handle.set_primary_enabled(ui, false);
+				question(ui, d, true);
 			});
-			// DB4S's default answer is No.
-			super::with::<ImportCsv, _>(app, id, |ui, d| ui.focus(d.controls.ask_no));
+			app.render();
 		},
 		Ok(Decision::Create | Decision::Append) => start(app, id, i, table),
 	}
@@ -1742,7 +1743,7 @@ fn set_state(app: &mut Tern, id: u64, i: usize, state: FileState) {
 		if let Some(e) = d.files.get_mut(i) {
 			e.state = state;
 		}
-		layout(ui, d);
+		layout(ui, d, Change::Files);
 	});
 }
 
@@ -1752,7 +1753,7 @@ fn answer_question(app: &mut Tern, id: u64, answer: Answer) {
 	let proceed = super::with::<ImportCsv, _>(app, id, |ui, d| {
 		let (i, table) = d.question.take()?;
 		let proceed = d.asked.answer(&table, answer);
-		layout(ui, d);
+		question(ui, d, false);
 		Some((i, table, proceed))
 	})
 	.flatten();
@@ -1808,7 +1809,7 @@ fn imported(app: &mut Tern, id: u64, i: usize, result: Result<Imported, Option<S
 	}
 	match result {
 		Ok(done) => {
-			super::with::<ImportCsv, _>(app, id, |_, d| {
+			super::with::<ImportCsv, _>(app, id, |ui, d| {
 				if done.created {
 					d.asked.created(&done.table);
 				}
@@ -1818,6 +1819,7 @@ fn imported(app: &mut Tern, id: u64, i: usize, result: Result<Imported, Option<S
 				if let Some(e) = d.files.get_mut(i) {
 					e.state = FileState::Imported(done.rows);
 				}
+				layout(ui, d, Change::Files);
 			});
 			next(app, id);
 		},
@@ -1873,13 +1875,15 @@ fn toast_done(app: &mut Tern, done: &[(String, u64)]) {
 fn finish(app: &mut Tern, id: u64, error: Option<String>) {
 	let Some((done, left, warning)) = super::with::<ImportCsv, _>(app, id, |ui, d| {
 		let run = d.run.take();
-		d.question = None;
+		if d.question.take().is_some() {
+			question(ui, d, false);
+		}
 		d.handle.set_busy(ui, false);
 		let warning = d.files.iter().find_map(|e| match &e.state {
-			FileState::Mismatch(m) => Some(m.clone()),
+			FileState::Mismatch(m) => Some(m.to_string()),
 			_ => None,
 		});
-		layout(ui, d);
+		layout(ui, d, Change::Files);
 		(run.map_or_default(|r| r.done), d.left(), warning)
 	}) else {
 		return;
@@ -1918,11 +1922,11 @@ pub(super) fn state(d: &ImportCsv) -> serde_json::Value {
 				"checked": e.checked,
 				"state": e.state.code(),
 				"rows": match e.state { FileState::Imported(n) => Some(n), _ => None },
-				"note": match &e.state { FileState::Mismatch(m) => Some(m.as_str()), _ => None },
+				"note": match &e.state { FileState::Mismatch(m) => Some(m.as_ref()), _ => None },
 			})
 		})
 		.collect();
-	let preview = d.preview.as_ref().map(|p| {
+	let preview = d.preview.borrow().as_ref().map(|p| {
 		serde_json::json!({
 			"fields": p.fields.iter().map(|f| serde_json::json!({ "name": f.name, "type": f.ty })).collect::<Vec<_>>(),
 			"rows": p.rows,
@@ -1931,7 +1935,7 @@ pub(super) fn state(d: &ImportCsv) -> serde_json::Value {
 	serde_json::json!({
 		"files": files,
 		"selected": d.selected,
-		"name": d.name,
+		"name": d.name.as_ref(),
 		"options": {
 			"header": d.opts.header,
 			"separator": d.opts.separator.map(String::from),
@@ -2146,13 +2150,13 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 			let per_file = get(app, id).is_some_and(|d| d.several() && d.opts.separate_tables);
 			if per_file {
 				let i = get(app, id).map_or_default(|d| d.selected);
-				set_file_table(app, id, i, &name);
+				set_file_table(app, id, i, name.into());
 			} else {
-				set_name(app, id, &name);
+				set_name(app, id, name.into());
 			}
 		},
 		Verb::File(n) => choose(app, id, super::row(n, files)?),
-		Verb::FileTable(n, name) => set_file_table(app, id, super::row(n, files)?, &name),
+		Verb::FileTable(n, name) => set_file_table(app, id, super::row(n, files)?, name.into()),
 		Verb::FileChecked(n, on) => set_file_checked(app, id, super::row(n, files)?, on.on()),
 		Verb::All(on) => set_all(app, id, on.on()),
 		Verb::MatchSimilar => match_similar(app, id),

@@ -135,7 +135,7 @@ pub fn start(app: &mut Tern, id: HostId) {
 		);
 		return;
 	};
-	let wake = app.source_wake(crate::view::woken::Source::Hosts);
+	let wake = app.service_wake(crate::view::services::Capability::Hosts);
 	let status = Status::Running(tr!("blocks.hosts.finding_the_newest_build").into_owned());
 	let run = match HostUpdate::start(spec, service.target, access, wake) {
 		Ok(engine) => Run { engine: Some(engine), status },

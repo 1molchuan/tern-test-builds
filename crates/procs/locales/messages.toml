@@ -42,3 +42,6 @@ ur = "مصنوعی پروسیس کوئی سگنل قبول نہیں کرتے"
 vi = "các tiến trình tổng hợp không nhận tín hiệu"
 zh-Hans = "合成进程不接收信号"
 zh-Hant = "合成程序不接收訊號"
+
+[signal.unconfirmed]
+en = "which process this is can't be confirmed, so it wasn't signaled"

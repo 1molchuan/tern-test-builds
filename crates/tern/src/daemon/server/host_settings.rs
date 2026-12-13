@@ -31,6 +31,11 @@ impl Daemon {
 						if before != (settings.plugins, settings.plugins_disabled.clone()) {
 							self.reload_plugins_everywhere();
 						}
+						// A changed approval re-leases every browser VM at once.
+						#[cfg(hosts)]
+						if let Some(plugins) = &self.hubs.plugins {
+							plugins.set_approvals(settings.plugin_grants.clone());
+						}
 						String::new()
 					},
 					Err(error) => {

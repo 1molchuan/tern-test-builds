@@ -15,7 +15,6 @@
 //!   dismisses it.
 
 use stencil_textbuf::{ChangeSet, EditKind, Selection, Selections, Transaction};
-use stencil_ui::Ui;
 
 use crate::{CodeView, Document, eol_str};
 
@@ -289,9 +288,9 @@ impl CodeView {
 	/// Shows `text` as inline ghost text at the primary caret (`None` or empty
 	/// clears it). Does nothing if the view has multiple selections, a non-empty
 	/// primary selection, or is read-only.
-	pub fn set_ghost_text<A: 'static>(
+	pub fn set_ghost_text(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		text: Option<&str>,
 	) {
@@ -307,9 +306,9 @@ impl CodeView {
 
 	/// Shows one or more ghost-text completion candidates at the primary caret
 	/// (the first is active; `⌥]` / `⌥[` cycles through them).
-	pub fn set_ghost_candidates<A: 'static>(
+	pub fn set_ghost_candidates(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		candidates: Vec<String>,
 	) {
@@ -345,7 +344,7 @@ impl CodeView {
 	}
 
 	/// Dismisses active ghost text; returns `true` when there was one.
-	pub fn clear_ghost_text<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
+	pub fn clear_ghost_text(&mut self, ui: &mut stencil_ui::Document, doc: &Document) -> bool {
 		let Some(old) = self.ghost.active.take() else {
 			return false;
 		};
@@ -364,9 +363,9 @@ impl CodeView {
 
 	/// Cycles through alternative ghost-text candidates (`forward`: `⌥]`,
 	/// backward: `⌥[`). Returns `true` when the active candidate changed.
-	pub fn cycle_ghost_text<A: 'static>(
+	pub fn cycle_ghost_text(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		forward: bool,
 	) -> bool {
@@ -382,10 +381,10 @@ impl CodeView {
 	}
 
 	/// Accepts the entire active ghost-text completion as one undoable
-	/// [`Transaction`], returning it for [`crate::CodeHost::edited`].
-	pub fn accept_ghost_text<A: 'static>(
+	/// [`Transaction`], returning it for [`crate::CodeAction::Edited`].
+	pub fn accept_ghost_text(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 	) -> Option<Transaction> {
 		self.catch_up(doc);
@@ -409,9 +408,9 @@ impl CodeView {
 
 	/// Accepts the next word of the active ghost-text completion as one
 	/// undoable [`Transaction`], shrinking the remaining ghost text in place.
-	pub fn accept_ghost_word<A: 'static>(
+	pub fn accept_ghost_word(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 	) -> Option<Transaction> {
 		self.catch_up(doc);
@@ -509,9 +508,9 @@ impl CodeView {
 	}
 
 	/// Invalidates affected rows, syncs display-map phantoms, and lays out.
-	pub(crate) fn refresh_ghost<A: 'static>(
+	pub(crate) fn refresh_ghost(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		old_anchor: Option<usize>,
 	) {

@@ -145,8 +145,8 @@ fn answers(app: &mut Tern) {
 				poll.next = in_progress(runs).then_some(now + POLL_MS);
 				wake = poll.next;
 			}
-			if let Some(view) = stage.file_mut(*id) {
-				view.feed(ui, feed);
+			if let Some(handle) = stage.registered::<stencil_editor::FileHandle>(*id).copied() {
+				handle.with_view(ui, |ui, view| view.feed(ui, feed));
 			}
 			false
 		},
@@ -198,8 +198,8 @@ fn run_census(app: &mut Tern, id: u64, path: &Path, now: f64) {
 					if c.repo.is_none() {
 						opened = root;
 					}
-					if let Some(view) = app.stage.file_mut(id) {
-						view.feed(&mut app.ui, Feed::Rules(facts));
+					if let Some(handle) = file_handle(app, id) {
+						handle.with_view(&mut app.ui, |ui, view| view.feed(ui, Feed::Rules(facts)));
 					}
 				}
 			},
@@ -339,17 +339,15 @@ fn poll_runs(app: &mut Tern, id: u64, path: &Path, now: f64) {
 	poll.next = None;
 	// A scenario's runs: fed once, never polled.
 	if let Some(runs) = synthetic_for(&git.synthetic, path).cloned() {
-		if let Some(view) = stage.file_mut(id) {
-			view.feed(ui, Feed::Runs(runs));
+		if let Some(handle) = stage.registered::<stencil_editor::FileHandle>(id).copied() {
+			handle.with_view(ui, |ui, view| view.feed(ui, Feed::Runs(runs)));
 		}
 		return;
 	}
-	let Some(cache) = files
-		.net
-		.as_ref()
-		.filter(|n| n.online)
-		.and_then(|n| n.cache.clone())
-	else {
+	if !data::online(&app.session) {
+		return;
+	}
+	let Some(cache) = data::cache_dir() else {
 		return;
 	};
 	poll.fetching = true;
@@ -500,7 +498,7 @@ fn spawn_check(
 /// Asks for the tags of action repository `repo` (`owner/repo`) for block
 /// `id`'s workflow, when the window may go online.
 pub(super) fn action_tags(app: &mut Tern, id: u64, repo: &str) {
-	if !app.files.net.as_ref().is_some_and(|n| n.online) {
+	if !super::data::online(&app.session) {
 		return;
 	}
 	let (tx, rx) = flume::bounded(1);

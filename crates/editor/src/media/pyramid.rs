@@ -67,7 +67,7 @@ use stencil_image::{
 use stencil_math::{Rect, Size, Vec2};
 use stencil_thread::Wake;
 use stencil_ui::{
-	HasUi, ImageKey, NodeId, Ui,
+	Document, ImageKey, NodeId,
 	gfx::{ImageData, ImageFormat},
 };
 use web_time::Instant;
@@ -588,33 +588,32 @@ impl Exact {
 /// Whether `stage` is shown: attached and laid out with a box, not skipped
 /// by `content-visibility` (a background tab's pane is `display: none`).
 /// Reads the last layout, idle frames or not.
-fn shown<A: 'static>(ui: &Ui<A>, stage: NodeId) -> bool {
-	ui.contains(stage) && ui.is_attached(stage) && ui.layout_ready(stage)
+fn shown(doc: &Document, stage: NodeId) -> bool {
+	doc.contains(stage) && doc.is_attached(stage) && doc.layout_ready(stage)
 }
 
 /// Holds `full` in `exact`, and schedules release checks unless it is small
 /// enough to keep ([`EXACT_KEEP_BYTES`]).
-fn hold<A: HasUi>(ui: &mut Ui<A>, exact: &Rc<Exact>, full: Arc<Bitmap>) {
+fn hold(doc: &mut Document, exact: &Rc<Exact>, full: Arc<Bitmap>) {
 	let large = size_of_val(full.pixels.as_slice()) > EXACT_KEEP_BYTES;
-	let due = ui.now + EXACT_IDLE_MS;
+	let due = doc.now + EXACT_IDLE_MS;
 	*exact.pixels.borrow_mut() = Some(full);
 	exact.hidden.set(None);
 	if large && !exact.armed.replace(true) {
-		check_at(ui, Rc::downgrade(exact), due);
+		check_at(doc, Rc::downgrade(exact), exact.stage, due);
 	}
 }
 
 /// At `due` (document ms), releases `exact`'s pixels when the view has been
 /// hidden since a check [`EXACT_IDLE_MS`] ago, else checks again then. A
 /// timer: it runs whether or not the view is ticked.
-fn check_at<A: HasUi>(ui: &mut Ui<A>, exact: Weak<Exact>, due: f64) {
-	ui.after(due - ui.now, move |app: &mut A| {
+fn check_at(doc: &mut Document, exact: Weak<Exact>, stage: NodeId, due: f64) {
+	doc.after_for(stage, due - doc.now, move |doc| {
 		let Some(exact) = exact.upgrade() else {
 			return;
 		};
-		let ui = app.ui();
-		let now = ui.now;
-		let since = if shown(ui, exact.stage) {
+		let now = doc.now;
+		let since = if shown(doc, exact.stage) {
 			None
 		} else {
 			Some(exact.hidden.get().unwrap_or(now))
@@ -632,8 +631,8 @@ fn check_at<A: HasUi>(ui: &mut Ui<A>, exact: Weak<Exact>, due: f64) {
 					);
 				}
 			},
-			Some(since) => check_at(ui, Rc::downgrade(&exact), since + EXACT_IDLE_MS),
-			None => check_at(ui, Rc::downgrade(&exact), now + EXACT_IDLE_MS),
+			Some(since) => check_at(doc, Rc::downgrade(&exact), stage, since + EXACT_IDLE_MS),
+			None => check_at(doc, Rc::downgrade(&exact), stage, now + EXACT_IDLE_MS),
 		}
 	});
 }
@@ -791,8 +790,8 @@ impl Pyramid {
 	}
 
 	/// The exact pixels arrived (the load's decode).
-	pub fn set_full<A: HasUi>(&mut self, ui: &mut Ui<A>, full: Arc<Bitmap>, backdrop: Backdrop) {
-		hold(ui, &self.straight, full);
+	pub fn set_full(&mut self, doc: &mut Document, full: Arc<Bitmap>, backdrop: Backdrop) {
+		hold(doc, &self.straight, full);
 		self.decoded = true;
 		self.landed = true;
 		self.backdrop = backdrop;
@@ -937,9 +936,9 @@ impl Pyramid {
 	/// view and everything else it read stay as they were ([`Rest`]): the
 	/// next ones compare the view and return, leaving `draws` alone
 	/// ([`Update::drawn`]).
-	pub fn update<A: HasUi>(
+	pub fn update(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		camera: &Camera,
 		dpr: f32,
 		wake: &Wake,
@@ -948,7 +947,7 @@ impl Pyramid {
 		// Ticked while shown: hidden for the release timer only from its
 		// next check on. Only a check that found the view hidden left
 		// anything to take back.
-		if self.straight.hidden.get().is_some() && shown(ui, self.straight.stage) {
+		if self.straight.hidden.get().is_some() && shown(doc, self.straight.stage) {
 			self.straight.hidden.set(None);
 		}
 		let view = Rest { scale: camera.pose().k * dpr, vis: camera.visible(), budget: budget() };
@@ -971,7 +970,7 @@ impl Pyramid {
 		match again {
 			Some(Ok((full, ms))) => {
 				tracing::debug!(ms, "image exact pixels decoded again");
-				hold(ui, &self.straight, full);
+				hold(doc, &self.straight, full);
 				self.landed = true;
 			},
 			Some(Err(err)) => {
@@ -1094,10 +1093,10 @@ impl Pyramid {
 		if covered {
 			self.thumb = None;
 			if let Some(key) = self.thumb_key.take() {
-				ui.remove_image(key);
+				doc.release_image_for(self.straight.stage, key);
 			}
 		} else if let Some(thumb) = self.thumb.take() {
-			self.thumb_key = Some(ui.add_image(ImageData {
+			self.thumb_key = Some(doc.add_image_for(self.straight.stage, ImageData {
 				width:  thumb.width,
 				height: thumb.height,
 				format: ImageFormat::Rgba8Premul,
@@ -1120,7 +1119,7 @@ impl Pyramid {
 				break;
 			};
 			let size = up.bitmap.pixels.len() * 4;
-			let key = ui.add_image(ImageData {
+			let key = doc.add_image_for(self.straight.stage, ImageData {
 				width:  up.bitmap.width,
 				height: up.bitmap.height,
 				format: ImageFormat::Rgba8Premul,
@@ -1130,13 +1129,13 @@ impl Pyramid {
 				.resident
 				.insert(up.cell, Resident { key, size, used: self.clock })
 			{
-				ui.remove_image(old.key);
+				doc.release_image_for(self.straight.stage, old.key);
 				self.bytes -= old.size;
 			}
 			self.bytes += size;
 			sent += size;
 		}
-		self.evict(ui, level, cover);
+		self.evict(doc, level, cover);
 		self.sharp = level == want && self.needed.iter().all(|c| self.resident.contains_key(c));
 		// Coarse to fine: the placeholder or the cover, then whatever of
 		// the levels down to the needed one is resident.
@@ -1169,7 +1168,7 @@ impl Pyramid {
 
 	/// Releases tiles: other levels once the needed one is complete, then
 	/// the least recently needed beyond the budget.
-	fn evict<A: 'static>(&mut self, ui: &mut Ui<A>, level: usize, cover: usize) {
+	fn evict(&mut self, doc: &mut Document, level: usize, cover: usize) {
 		let complete = self.needed.iter().all(|c| self.resident.contains_key(c));
 		let budget = budget();
 		if !complete && self.bytes <= budget {
@@ -1208,14 +1207,14 @@ impl Pyramid {
 		}
 		for cell in gone {
 			if let Some(res) = self.resident.remove(&cell) {
-				ui.remove_image(res.key);
+				doc.release_image_for(self.straight.stage, res.key);
 				self.bytes -= res.size;
 			}
 		}
 	}
 
 	/// Releases everything but the cover (the view is hidden).
-	pub fn park<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn park(&mut self, doc: &mut Document) {
 		let cover = self.cover();
 		self.rest = None;
 		self.crop = None;
@@ -1224,18 +1223,18 @@ impl Pyramid {
 		self.copying.clear();
 		self.queue.clear();
 		for (_, res) in self.resident.extract_if(|&(n, ..), _| n != cover) {
-			ui.remove_image(res.key);
+			doc.release_image_for(self.straight.stage, res.key);
 			self.bytes -= res.size;
 		}
 	}
 
 	/// Releases every texture.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, doc: &mut Document) {
 		for (_, res) in self.resident.drain() {
-			ui.remove_image(res.key);
+			doc.release_image_for(self.straight.stage, res.key);
 		}
 		if let Some(key) = self.thumb_key.take() {
-			ui.remove_image(key);
+			doc.release_image_for(self.straight.stage, key);
 		}
 		self.bytes = 0;
 		self.rest = None;

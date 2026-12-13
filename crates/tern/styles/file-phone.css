@@ -6,11 +6,16 @@
    the foot as one pill: the chat composer's shape and inset, concentric
    with the screen's corners (--ph-island, phone.css). */
 
-.ed .ed-ph {
-	display: none;
+@layer defaults;
+
+@scope (.ed) {
+	.ed-ph {
+		display: none;
+	}
 }
 
-html.tn-phone {
+@scope (html.tn-phone) {
+	:scope {
 	.ed.touch {
 		/* the text runs under the pill, its last lines scrolling clear */
 		--ed-pill: 48px;
@@ -120,13 +125,13 @@ html.tn-phone {
 			height: 32px;
 			padding: 0;
 			border-radius: var(--ctl-r-touch);
-			button {
+			&::part(segment) {
 				min-width: 64px;
 				height: 100%;
 				border-radius: 0;
 				font: 500 14px/1 var(--sans);
 			}
-			.mthumb {
+			&::part(thumb) {
 				border-radius: 0;
 			}
 		}
@@ -321,5 +326,6 @@ html.tn-phone {
 				background-color: var(--row-cur);
 			}
 		}
+	}
 	}
 }

@@ -25,7 +25,7 @@
 //!   idle cache so scrolling an image away and back does not decode it again.
 //!   Raster misses decode on a bounded native worker pool, showing a loading
 //!   card until a weak-view callback installs the pixels. wasm defers decoding
-//!   to a `ui.after(0)` callback. A blob arriving after its image drew (a
+//!   to the view's next timer turn. A blob arriving after its image drew (a
 //!   program may send the frame first) shows on the next sync ([`arrived`]).
 //!   `builtin` names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of
 //!   any blob. A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor)
@@ -56,7 +56,7 @@ use stencil_media::{Look, Options as SvgOptions, Svg as MediaSvg, SvgFonts};
 use stencil_term::{Blob, Kind, Node, Surfaces};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	AvailableSpace, Document, EventKind, HasUi, InlineStyle, NodeId, PaintCx, Painted, Tag, Ui,
+	AvailableSpace, Document, EventKind, InlineStyle, NodeId, PaintCx, Painted, Tag,
 	css::{Length, Property as P},
 	gfx::{self, ImageData, ImageFormat},
 	svg_mount,
@@ -90,10 +90,8 @@ const MAX_FRAMES: u32 = 1024;
 const RADIUS: f32 = 6.0;
 
 /// Builds or patches a `math` or `image` node (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+/// Builds or patches a `math` or `image` node (see the module docs).
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
 		Kind::Math => math(cx, node, m),
 		Kind::Image => {
@@ -113,7 +111,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// A click on the drawn image zooms it (see the module docs); one on its
 /// children does not.
-fn zoom_on_click<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+fn zoom_on_click(cx: &mut Cx<'_>, node: &Node, m: &Mounted) {
 	let (id, el) = (node.id().to_owned(), m.el);
 	cx.on(el, EventKind::Click, move |st, ui, ev| {
 		// `.sf-zoom` is off while the node has a click action of its own.
@@ -143,27 +141,22 @@ pub fn math_source(tex: &str, display: bool) -> String {
 }
 
 /// A drawn `math` node.
-struct MathState<A: 'static> {
+#[derive(Default)]
+struct MathState {
 	/// The markdown view.
-	view:   Option<MarkdownHandle<A>>,
+	view:   Option<MarkdownHandle>,
 	/// The source shown.
 	source: String,
 }
 
-impl<A: 'static> Default for MathState<A> {
-	fn default() -> Self {
-		Self { view: None, source: String::new() }
-	}
-}
-
 /// Draws a `math` node.
-fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn math(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let display = p.flag("display");
 	let source = math_source(p.str("text").unwrap_or_default(), display);
 	let el = m.el;
 	cx.ui.toggle_class(el, "display", display);
-	let s = m.state::<MathState<A>>();
+	let s = m.state::<MathState>();
 	if s.source == source && s.view.is_some() {
 		return;
 	}
@@ -180,6 +173,7 @@ fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				state:       Rc::downgrade(cx.rc),
 				images:      None,
 				code_icons:  false,
+				cwd:         None,
 			}));
 		},
 	}
@@ -276,7 +270,7 @@ impl Click {
 /// (the zoom-in cursor) when it zooms; `.sf-annotate` and the pen over the
 /// picture (`div.sf-img-edit`, shown on hover) when it annotates; neither
 /// for the program's own action, which keeps the hand of every click action.
-fn show_click<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut ImageState, click: Click) {
+fn show_click(ui: &mut Document, el: NodeId, s: &mut ImageState, click: Click) {
 	let drawn = s.blob_drawn();
 	let annotates = drawn && click == Click::Annotate;
 	ui.toggle_class(el, "sf-zoom", drawn && click == Click::Zoom);
@@ -424,7 +418,13 @@ impl ImageCache {
 
 	/// Publishes a result once, only for this live generation. References
 	/// disappeared in the meantime cannot create an orphan upload.
-	fn complete<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, epoch: u64) -> Option<Completed> {
+	fn complete(
+		&mut self,
+		ui: &mut Document,
+		owner: NodeId,
+		id: &str,
+		epoch: u64,
+	) -> Option<Completed> {
 		let image = self
 			.entries
 			.get_mut(id)
@@ -440,14 +440,14 @@ impl ImageCache {
 					for (pixels, delay) in frames {
 						bytes += pixels.len();
 						delays.push(delay);
-						keys.push(ui.add_mipmapped_image(ImageData {
+						keys.push(ui.add_mipmapped_image_for(owner, ImageData {
 							width,
 							height,
 							format: ImageFormat::Rgba8Premul,
 							bytes: pixels,
 						}));
 					}
-					let frames = FrameSet { keys: keys.into(), delays: delays.into(), plays };
+					let frames = FrameSet { owner, keys: keys.into(), delays: delays.into(), plays };
 					CachedData::Ready(Upload { frames: Rc::new(frames), pixels: (width, height), bytes })
 				},
 				None => CachedData::Missing(Missing::Undecodable),
@@ -478,7 +478,7 @@ impl ImageCache {
 	}
 
 	/// Returns a mounted reference; keep recent unused uploads for remounts.
-	fn release<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, node: &str) {
+	fn release(&mut self, ui: &mut Document, id: &str, node: &str) {
 		let Some(image) = self.entries.get_mut(id) else {
 			return;
 		};
@@ -496,7 +496,7 @@ impl ImageCache {
 	}
 
 	/// Evicts only unused uploads, oldest first.
-	fn trim<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: usize) {
+	fn trim(&mut self, ui: &mut Document, bytes: usize) {
 		while self.idle.weight() > bytes || self.idle.len() > IDLE_IMAGES {
 			let Some((id, ())) = self.idle.pop_lru() else {
 				break;
@@ -511,7 +511,7 @@ impl ImageCache {
 
 	/// The blob store may evict data independently of the viewport. Do not
 	/// retain its idle upload; mounted images keep their current pixels.
-	pub(crate) fn prune<A: 'static>(&mut self, ui: &mut Ui<A>, surfaces: &Surfaces) {
+	pub(crate) fn prune(&mut self, ui: &mut Document, surfaces: &Surfaces) {
 		self.idle.retain(|id, ()| {
 			if surfaces.blob(id).is_some() {
 				return true;
@@ -536,7 +536,7 @@ impl ImageCache {
 	}
 
 	/// Releases active and idle uploads when their whole view is removed.
-	pub(crate) fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn clear(&mut self, ui: &mut Document) {
 		for (_, image) in self.entries.drain() {
 			if let CachedData::Ready(upload) = image.data {
 				upload.frames.remove(ui);
@@ -602,14 +602,14 @@ pub fn natural_size(props: (Option<f32>, Option<f32>), pixels: (u32, u32)) -> Si
 }
 
 /// Draws an `image` node: its picture, then what a click on it does.
-fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn image(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	picture(cx, node, m);
 	let click = Click::of(cx.st, node.id());
 	show_click(cx.ui, m.el, m.state::<ImageState>(), click);
 }
 
 /// Draws an `image` node's picture: the frame, SVG or placeholder.
-fn picture<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn picture(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let positive = |key: &str| p.num(key).filter(|v| *v > 0.0).map(px);
 	let size = (positive("w"), positive("h"));
@@ -684,7 +684,13 @@ fn picture<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 					Acquired::Loading { epoch, start } => {
 						s.loading = Some(epoch);
 						if start {
-							poll_image(ui, Rc::downgrade(cx.rc), shown.blob.clone(), epoch);
+							poll_image(
+								ui,
+								cx.st.regions[0],
+								Rc::downgrade(cx.rc),
+								shown.blob.clone(),
+								epoch,
+							);
 						}
 						Some(Missing::Loading)
 					},
@@ -714,7 +720,7 @@ fn picture<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Draws again the mounted images whose blob was absent and is in the store
 /// now; [`crate::View::sync`] calls it when blobs came since it last did.
 /// Returns whether any did.
-pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn arrived(cx: &mut Cx<'_>) -> bool {
 	let surfaces = cx.env.surfaces;
 	let waiting: Vec<String> = cx
 		.st
@@ -744,7 +750,7 @@ pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// Applies the latest sizing/name props, whether rendered or completed.
-fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Shown) {
+fn size_image(ui: &mut Document, el: NodeId, s: &ImageState, shown: &Shown) {
 	let size = natural_size(shown.size, s.pixels);
 	if s.vector
 		&& let Some(&svg) = ui.children(el).first()
@@ -790,16 +796,15 @@ fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Sh
 }
 
 /// Polls once per frame only while this blob's generation is pending.
-/// A weak view and per-blob generation keep unmount/replacement callbacks
-/// from reviving DOM or uploads.
-fn poll_image<A: HasUi>(ui: &mut Ui<A>, rc: Weak<RefCell<State>>, id: String, epoch: u64) {
+/// The view's main region owns the poll and upload, not the first subscriber:
+/// thumbnails and virtualized images can leave while others still need them.
+fn poll_image(ui: &mut Document, owner: NodeId, rc: Weak<RefCell<State>>, id: String, epoch: u64) {
 	let delay = if cfg!(wasm) { 0.0 } else { 16.0 };
-	ui.after(delay, move |app: &mut A| {
+	ui.after_for(owner, delay, move |ui| {
 		let Some(strong) = rc.upgrade() else { return };
-		let ui = app.ui();
 		let again = match strong.try_borrow_mut() {
 			Err(_) => true,
-			Ok(mut st) => match st.resources.images.complete(ui, &id, epoch) {
+			Ok(mut st) => match st.resources.images.complete(ui, owner, &id, epoch) {
 				None => st.resources.images.pending(&id, epoch),
 				Some((result, nodes)) => {
 					land_images(ui, &mut st, &id, epoch, result, nodes);
@@ -808,14 +813,14 @@ fn poll_image<A: HasUi>(ui: &mut Ui<A>, rc: Weak<RefCell<State>>, id: String, ep
 			},
 		};
 		if again {
-			poll_image(ui, rc, id, epoch);
+			poll_image(ui, owner, rc, id, epoch);
 		}
 	});
 }
 
 /// Patches only mounted subscribers; no document/subtree replay is needed.
-fn land_images<A: 'static>(
-	ui: &mut Ui<A>,
+fn land_images(
+	ui: &mut Document,
 	st: &mut State,
 	id: &str,
 	epoch: u64,
@@ -895,7 +900,7 @@ const fn px(v: f64) -> f32 {
 
 /// Removes the drawn picture (frame, SVG or placeholder) from `el`, keeping
 /// the children's overlay and the pen.
-fn clear_picture<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState) {
+fn clear_picture(ui: &mut Document, el: NodeId, s: &ImageState) {
 	for child in ui.children(el).to_vec() {
 		if ![s.over, s.edit].contains(&Some(child)) && ui.node(child).pseudo.is_none() {
 			ui.remove(child);
@@ -909,8 +914,8 @@ fn clear_picture<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState) {
 /// animation starts at its first paint, shows the frame the document clock
 /// is on and asks for a repaint when the next one is due while in view;
 /// seeking the timeline (`motion-at`) moves its start.
-fn frame<A: 'static>(
-	ui: &mut Ui<A>,
+fn frame(
+	ui: &mut Document,
 	el: NodeId,
 	over: Option<NodeId>,
 	frames: Rc<FrameSet>,
@@ -956,7 +961,8 @@ impl Painted for Picture {
 			return;
 		};
 		let rect = cx.object_rect(*natural);
-		let shown = rect.intersect(&cx.content);
+		let shown = rect.intersect(&cx.content).raw();
+		let rect = rect.raw();
 		if shown.is_empty() {
 			return;
 		}
@@ -975,12 +981,7 @@ impl Painted for Picture {
 /// A detached `img` painting upload `frames` (decoded size `pixels`) with
 /// corners of `radius` px (see [`frame`]).
 #[expect(clippy::cast_precision_loss, reason = "decoded sides are at most MAX_SIDE px")]
-fn painted<A: 'static>(
-	ui: &mut Ui<A>,
-	frames: Rc<FrameSet>,
-	pixels: (u32, u32),
-	radius: f32,
-) -> NodeId {
+fn painted(ui: &mut Document, frames: Rc<FrameSet>, pixels: (u32, u32), radius: f32) -> NodeId {
 	let natural = Size::new(pixels.0 as f32, pixels.1 as f32);
 	// An `img` is replaced content: its intrinsic size (the decoded px,
 	// unless the caller sets another) keeps the ratio as one side follows
@@ -1003,7 +1004,7 @@ fn painted<A: 'static>(
 /// shows it ([`standalone_svg`] in the palette `el` holds), any other blob as
 /// it is. Its figure tokens and `currentColor` mean nothing away from `el`:
 /// the viewer would draw them black.
-pub(crate) fn zoomed<A: 'static>(ui: &Ui<A>, el: NodeId, blob: &Blob) -> Arc<[u8]> {
+pub(crate) fn zoomed(ui: &Document, el: NodeId, blob: &Blob) -> Arc<[u8]> {
 	let themed = || {
 		if blob.file_type() != Some(FileType::Svg) {
 			return None;
@@ -1031,8 +1032,8 @@ fn host_colored(source: &str) -> bool {
 /// element `el`, made opaque (a glass window's page is translucent): what a
 /// zoomed SVG figure ([`crate::Output::Figure`]) or host-colored SVG image
 /// ([`zoomed`]) shows. `None` without a page color or when it does not parse.
-pub(crate) fn standalone_svg<A: 'static>(
-	ui: &Ui<A>,
+pub(crate) fn standalone_svg(
+	ui: &Document,
 	el: NodeId,
 	source: &str,
 	palette: &Palette,
@@ -1053,8 +1054,8 @@ pub(crate) fn standalone_svg<A: 'static>(
 /// set on `.sf-img-svg` (`content.css`); complex SVGs paint into a div
 /// ([`SvgPicture`]).
 /// Returns the natural size, or `None` if the bytes cannot be parsed.
-fn mount_svg<A: 'static>(
-	ui: &mut Ui<A>,
+fn mount_svg(
+	ui: &mut Document,
 	el: NodeId,
 	over: Option<NodeId>,
 	bytes: &[u8],
@@ -1162,8 +1163,8 @@ impl Painted for SvgPicture {
 		let Some(svg) = &self.svg else {
 			return;
 		};
-		let scale = (cx.content.w / self.size.w).min(cx.content.h / self.size.h);
-		let dest = gfx::Rect::from_center_size(cx.content.center(), self.size * scale);
+		let scale = (cx.content.raw().w / self.size.w).min(cx.content.raw().h / self.size.h);
+		let dest = gfx::Rect::from_center_size(cx.content.raw().center(), self.size * scale);
 		let look = Look { current: cx.style.color(P::Color), ..Look::default() };
 		svg.drawing().draw(cx.scene, dest, &look);
 	}
@@ -1182,13 +1183,7 @@ impl Painted for SvgPicture {
 }
 
 /// Mounts the placeholder card into `el`, before `over`.
-fn placeholder<A: 'static>(
-	ui: &mut Ui<A>,
-	el: NodeId,
-	over: Option<NodeId>,
-	alt: &str,
-	why: Missing,
-) {
+fn placeholder(ui: &mut Document, el: NodeId, over: Option<NodeId>, alt: &str, why: Missing) {
 	let card = ui.create(Tag::Div);
 	ui.add_class(card, "sf-img-card");
 	ui.set_attr(card, "role", "img");
@@ -1233,7 +1228,7 @@ fn placeholder<A: 'static>(
 }
 
 /// Returns the image's upload reference to the view's idle cache.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
+pub fn unmount(ui: &mut Document, st: &mut State, m: &Mounted) {
 	if let Some(s) = m.get::<ImageState>()
 		&& s.raster
 		&& let Some(shown) = &s.shown
@@ -1316,11 +1311,24 @@ mod tests {
 		epoch
 	}
 
+	fn cache_view() -> (Document, NodeId, ImageCache) {
+		let mut ui = Document::new();
+		let main = ui.create(Tag::Div);
+		ui.append(ui.body(), main);
+		(ui, main, ImageCache::default())
+	}
+
 	/// Waits only in the regression: production callbacks never block.
-	fn complete(cache: &mut ImageCache, ui: &mut Ui<()>, id: &str, epoch: u64) -> Completed {
+	fn complete(
+		cache: &mut ImageCache,
+		ui: &mut Document,
+		main: NodeId,
+		id: &str,
+		epoch: u64,
+	) -> Completed {
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 		loop {
-			if let Some(completed) = cache.complete(ui, id, epoch) {
+			if let Some(completed) = cache.complete(ui, main, id, epoch) {
 				return completed;
 			}
 			assert!(std::time::Instant::now() < deadline, "decode timed out");
@@ -1331,15 +1339,14 @@ mod tests {
 	#[test]
 	fn raster_cache_queues_once_shares_pixels_and_evicts_only_idle_uploads() {
 		let png = png(1, 1);
-		let mut ui = Ui::<()>::new();
-		let mut cache = ImageCache::default();
+		let (mut ui, main, mut cache) = cache_view();
 		let epoch = queued(&mut cache, "first", "a", Arc::clone(&png));
 		assert!(ui.images.is_empty(), "a miss does not decode/upload synchronously");
 		assert!(matches!(
 			cache.acquire("first", "b", Arc::clone(&png)),
 			Acquired::Loading { epoch: shared, start: false } if shared == epoch
 		));
-		let (first, users) = complete(&mut cache, &mut ui, "first", epoch);
+		let (first, users) = complete(&mut cache, &mut ui, main, "first", epoch);
 		let first = first.expect("first upload");
 		assert_eq!(users.len(), 2);
 		assert_eq!(first.pixels, (1, 1));
@@ -1368,7 +1375,7 @@ mod tests {
 		cache.trim(&mut ui, 0);
 		assert_eq!(ui.images[&first.frames.keys[0]].size, [0, 0]);
 		let epoch = queued(&mut cache, "first", "e", png);
-		let next = complete(&mut cache, &mut ui, "first", epoch)
+		let next = complete(&mut cache, &mut ui, main, "first", epoch)
 			.0
 			.expect("new upload");
 		assert_ne!(next.frames.keys[0], first.frames.keys[0]);
@@ -1381,14 +1388,16 @@ mod tests {
 
 	#[test]
 	fn raster_failures_resolve_once_without_uploading_and_obey_limits() {
-		let mut ui = Ui::<()>::new();
-		let mut cache = ImageCache::default();
+		let (mut ui, main, mut cache) = cache_view();
 		for (id, bytes) in [
 			("invalid", Arc::<[u8]>::from(&b"\x89PNG\r\n\x1a\ninvalid"[..])),
 			("oversized", png(MAX_SIDE + 1, 1)),
 		] {
 			let epoch = queued(&mut cache, id, "node", Arc::clone(&bytes));
-			assert!(matches!(complete(&mut cache, &mut ui, id, epoch).0, Err(Missing::Undecodable)));
+			assert!(matches!(
+				complete(&mut cache, &mut ui, main, id, epoch).0,
+				Err(Missing::Undecodable)
+			));
 			assert!(matches!(
 				cache.acquire(id, "node", bytes),
 				Acquired::Missing(Missing::Undecodable)
@@ -1400,17 +1409,16 @@ mod tests {
 
 	#[test]
 	fn raster_unmount_replacement_and_clear_discard_stale_completions() {
-		let mut ui = Ui::<()>::new();
-		let mut cache = ImageCache::default();
+		let (mut ui, main, mut cache) = cache_view();
 		let bytes = png(2, 1);
 		let old = queued(&mut cache, "same", "node", Arc::clone(&bytes));
 		cache.release(&mut ui, "same", "node");
-		assert!(cache.complete(&mut ui, "same", old).is_none());
+		assert!(cache.complete(&mut ui, main, "same", old).is_none());
 		assert!(!cache.pending("same", old));
 		let new = queued(&mut cache, "same", "node", bytes);
 		assert_ne!(old, new);
-		assert!(cache.complete(&mut ui, "same", old).is_none());
-		let upload = complete(&mut cache, &mut ui, "same", new)
+		assert!(cache.complete(&mut ui, main, "same", old).is_none());
+		let upload = complete(&mut cache, &mut ui, main, "same", new)
 			.0
 			.expect("replacement");
 		assert_eq!(
@@ -1422,27 +1430,29 @@ mod tests {
 		);
 		cache.clear(&mut ui);
 		assert_eq!(ui.images[&upload.frames.keys[0]].size, [0, 0]);
-		assert!(cache.complete(&mut ui, "same", new).is_none());
+		assert!(cache.complete(&mut ui, main, "same", new).is_none());
 		let pending = queued(&mut cache, "pending", "node", png(1, 1));
 		cache.clear(&mut ui);
-		assert!(cache.complete(&mut ui, "pending", pending).is_none());
+		assert!(cache.complete(&mut ui, main, "pending", pending).is_none());
 		assert!(cache.entries.is_empty());
 	}
 
 	#[test]
 	fn raster_source_eviction_cancels_pending_pixels_and_can_retry_on_arrival() {
-		let mut ui = Ui::<()>::new();
-		let mut cache = ImageCache::default();
+		let (mut ui, main, mut cache) = cache_view();
 		let bytes = png(2, 1);
 		let epoch = queued(&mut cache, "source", "node", Arc::clone(&bytes));
 		cache.prune(&mut ui, &Surfaces::default());
-		assert!(matches!(cache.complete(&mut ui, "source", epoch), Some((Err(Missing::Absent), _))));
+		assert!(matches!(
+			cache.complete(&mut ui, main, "source", epoch),
+			Some((Err(Missing::Absent), _))
+		));
 		assert!(ui.images.is_empty());
 		cache.release(&mut ui, "source", "node");
 		let replacement = queued(&mut cache, "source", "node", bytes);
 		assert_ne!(replacement, epoch);
 		assert!(
-			complete(&mut cache, &mut ui, "source", replacement)
+			complete(&mut cache, &mut ui, main, "source", replacement)
 				.0
 				.is_ok()
 		);
@@ -1456,7 +1466,7 @@ mod tests {
 			cache.acquire("race", "new", bytes),
 			Acquired::Loading { epoch: same, start: false } if same == epoch
 		));
-		let (upload, users) = complete(&mut cache, &mut ui, "race", epoch);
+		let (upload, users) = complete(&mut cache, &mut ui, main, "race", epoch);
 		assert!(upload.is_ok());
 		assert_eq!(users.len(), 2);
 		assert_eq!(cache.decoding, 0);
@@ -1464,12 +1474,11 @@ mod tests {
 
 	#[test]
 	fn raster_idle_cache_bounds_small_image_bookkeeping_too() {
-		let mut ui = Ui::<()>::new();
-		let mut cache = ImageCache::default();
+		let (mut ui, main, mut cache) = cache_view();
 		for i in 0..=IDLE_IMAGES {
 			let id = format!("image{i}");
 			let epoch = queued(&mut cache, &id, "node", png(u32::try_from(i + 1).expect("small"), 1));
-			assert!(complete(&mut cache, &mut ui, &id, epoch).0.is_ok());
+			assert!(complete(&mut cache, &mut ui, main, &id, epoch).0.is_ok());
 			cache.release(&mut ui, &id, "node");
 		}
 		assert_eq!(cache.entries.len(), IDLE_IMAGES);
@@ -1495,7 +1504,7 @@ mod tests {
 	#[test]
 	fn live_svg_keeps_attributes_and_prefixes_ids() {
 		let src = br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:link="http://www.w3.org/1999/xlink" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" letter-spacing="1"><linearGradient id="g"><stop offset="0"/></linearGradient><path id="p" d="M0 0h1" fill="url(#g)" mask="url( '#m')" stroke="url(other.svg#g)" tabindex="0"/><svg width="8" height="4"><use link:href="#p"/></svg><text><tspan>caption</tspan></text></svg>"##;
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		let body = ui.body();
 		assert_eq!(mount_svg(&mut ui, body, None, src, "n1"), Some((64, 32)));
 		let root = ui.children(body)[0];
@@ -1543,13 +1552,13 @@ mod tests {
 	}
 
 	/// The drawing of the SVG picture painted at `node`, if any.
-	fn drawing(ui: &Ui<()>, node: NodeId) -> Option<MediaSvg> {
+	fn drawing(ui: &Document, node: NodeId) -> Option<MediaSvg> {
 		ui.painted::<SvgPicture>(node)?.svg.clone()
 	}
 
 	#[test]
 	fn external_svg_image_uses_the_retained_renderer() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		let body = ui.body();
 		let source = br#"<svg width="8" height="4"><rect width="8" height="4" fill="blue"/>
 			<image href="file:///not-a-host-asset.png" width="8" height="4"/></svg>"#;
@@ -1563,7 +1572,7 @@ mod tests {
 	#[test]
 	fn inline_svg_style_is_resolved_and_mounted_as_a_painted_image() {
 		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32" style="fill:#ff0000"/></svg>"#;
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		ui.set_viewport(20.0, 40.0, 1.0);
 		let el = ui.create(Tag::Div);
 		let root = ui.root();
@@ -1583,7 +1592,7 @@ mod tests {
 			max_h:   None,
 		};
 		size_image(&mut ui, el, &state, &shown);
-		assert_eq!(ui.rect(child).size(), Size::new(20.0, 10.0));
+		assert_eq!(ui.rect(child).raw().size(), Size::new(20.0, 10.0));
 	}
 
 	#[test]
@@ -1591,14 +1600,14 @@ mod tests {
 		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><style>rect{fill:var(--surface)}</style><rect width="8" height="4"/></svg>"#;
 		let gpu = gfx::Gpu::new().expect("GPU");
 		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		ui.set_viewport(16.0, 16.0, 1.0);
 		let el = ui.create(Tag::Div);
 		let root = ui.root();
 		ui.append(root, el);
 		assert_eq!(mount_svg(&mut ui, el, None, src, "n1"), Some((8, 4)));
 		let child = ui.children(el)[0];
-		let mut center = |ui: &mut Ui<()>, surface: &str| {
+		let mut center = |ui: &mut Document, surface: &str| {
 			ui.style(el).var("--fig-surface", surface);
 			ui.update(0.0);
 			ui.scene(&gpu, &mut renderer);

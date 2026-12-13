@@ -1,5 +1,8 @@
+@layer defaults;
+
 /* ---------- Connect from mobile (`view/pair/sheet.rs`) */
-#pairdlg {
+@scope (#pairdlg) {
+	:scope {
 	position: fixed;
 	z-index: 97;
 	padding: 14vh 16px 24px;
@@ -123,6 +126,7 @@
 	.tn-pq-note {
 		font-size: 12px;
 		color: var(--t3);
+	}
 	}
 }
 @keyframes tnPqIn {

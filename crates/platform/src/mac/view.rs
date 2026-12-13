@@ -234,8 +234,6 @@ pub struct ViewIvars {
 	/// Inside the `attach` of a window that shows once attached: its frames
 	/// draw and present as on screen ([`StencilView::opening`]).
 	opening: Cell<bool>,
-	/// Host actions to perform once the current callback returns.
-	deferred: RefCell<Vec<Deferred>>,
 	/// Events and resizes that arrived re-entrantly.
 	queued: RefCell<Vec<Queued>>,
 	/// A [`Proxy::wake`](crate::Proxy::wake) waits on the main queue; shared
@@ -271,7 +269,8 @@ pub struct ViewIvars {
 	tracking_installed: Cell<bool>,
 	/// Requested cursor.
 	cursor: Cell<Cursor>,
-	/// Cursor last pushed to AppKit (`None` after leaving view or entering a webview).
+	/// Cursor last pushed to AppKit (`None` after leaving view or entering a
+	/// webview).
 	applied_cursor: Cell<Option<Cursor>>,
 	/// The pointer is locked ([`StencilView::set_pointer_lock`]).
 	pointer_locked: Cell<bool>,
@@ -367,7 +366,6 @@ impl ViewIvars {
 			client: RefCell::new(None),
 			attached: Cell::new(false),
 			opening: Cell::new(false),
-			deferred: RefCell::new(Vec::new()),
 			queued: RefCell::new(Vec::new()),
 			wake_queued: Arc::new(AtomicBool::new(false)),
 			clock: RefCell::new(None),
@@ -1654,7 +1652,7 @@ impl StencilView {
 
 	/// Queues a host action to run after the current callback.
 	pub(crate) fn defer(&self, action: Deferred) {
-		self.ivars().deferred.borrow_mut().push(action);
+		crate::window_commands::submit(super::QueuedCommand::deferred(self.retain(), action));
 	}
 
 	/// The app's answer to the drag query being handled (no-op otherwise).
@@ -2088,13 +2086,9 @@ impl StencilView {
 	/// contents in lock-step with the window frame.
 	fn set_live_resizing(&self, on: bool) {
 		self.ivars().live_resizing.set(on);
-		// The window enables transactions after draining the courier and
-		// Metal's scheduled presents. Disabling here is safe: every present
-		// made while the flag was on ran synchronously on this thread.
+		// The presenter owns both transitions. A final refresh picks up
+		// the ordinary presentation mode even if the size did not change.
 		if !on {
-			if let Some(layer) = self.metal_layer() {
-				layer.setPresentsWithTransaction(false);
-			}
 			self.request_frame();
 		}
 	}
@@ -2269,29 +2263,26 @@ impl StencilView {
 	/// `None` when the app is already running a callback (re-entrancy).
 	fn with_client<R>(&self, f: impl FnOnce(&mut dyn App, &mut Host) -> R) -> Option<R> {
 		let mut client = self.ivars().client.borrow_mut().take()?;
+		let callback = crate::window_commands::Callback::enter();
 		let result = f(client.app.as_mut(), &mut client.host);
-		self.restore_client(client);
+		self.restore_client(client, callback);
 		Some(result)
 	}
 
 	/// Puts the client back and drains deferred actions and queued work;
 	/// drops it instead when the window closed during the callback.
-	fn restore_client(&self, client: Client) {
+	fn restore_client(&self, client: Client, callback: crate::window_commands::Callback) {
 		if !self.ivars().attached.get() {
 			drop(client);
-			self.ivars().deferred.borrow_mut().clear();
 			self.ivars().queued.borrow_mut().clear();
 			return;
 		}
 		self.ivars().client.replace(Some(client));
+		drop(callback);
 		loop {
-			let deferred = std::mem::take(&mut *self.ivars().deferred.borrow_mut());
 			let queued = std::mem::take(&mut *self.ivars().queued.borrow_mut());
-			if deferred.is_empty() && queued.is_empty() {
+			if queued.is_empty() {
 				break;
-			}
-			for action in deferred {
-				self.perform(action);
 			}
 			for work in queued {
 				match work {
@@ -2310,11 +2301,11 @@ impl StencilView {
 	}
 
 	/// Executes a deferred host action.
-	fn perform(&self, action: Deferred) {
+	pub(super) fn perform(&self, action: Deferred) {
 		match action {
 			Deferred::Drag(event) => {
 				if let Some(window) = self.window() {
-					window.performWindowDragWithEvent(&event);
+					crate::window_commands::native_loop(|| window.performWindowDragWithEvent(&event));
 				}
 			},
 			Deferred::TitlebarDoubleClick => {
@@ -2351,8 +2342,10 @@ impl StencilView {
 					window.close();
 				}
 			},
-			Deferred::Popup => self.run_popups(),
-			Deferred::StartDrag(outgoing) => self.begin_drag(outgoing),
+			Deferred::Popup => crate::window_commands::native_loop(|| self.run_popups()),
+			Deferred::StartDrag(outgoing) => {
+				crate::window_commands::native_loop(|| self.begin_drag(outgoing))
+			},
 		}
 	}
 
@@ -2384,13 +2377,14 @@ impl StencilView {
 			iv.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		let callback = crate::window_commands::Callback::enter();
 		// A page its WPE engine failed opens again, or moves to WKWebView:
 		// the app never hears of it.
 		#[cfg(feature = "webview")]
 		if let Event::WebView { id, event: crate::WebViewEvent::Failed(_) } = &event
 			&& client.host.recover_webview(*id)
 		{
-			self.restore_client(client);
+			self.restore_client(client, callback);
 			return true;
 		}
 		// A drag query's answer (`Host::set_drop_operation`) is only taken
@@ -2399,7 +2393,7 @@ impl StencilView {
 		iv.drop_target.answering(&event);
 		let consumed = client.app.event(&mut client.host, event);
 		iv.drop_target.answered();
-		self.restore_client(client);
+		self.restore_client(client, callback);
 		consumed
 	}
 

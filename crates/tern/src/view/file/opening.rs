@@ -703,7 +703,7 @@ pub fn removed(app: &mut Tern, file: &FileRef) {
 pub fn goto(app: &mut Tern, id: u64, line: u32, col: u32) {
 	nav::record_current(app);
 	let Tern { ui, stage, files, session, .. } = app;
-	let Some(view) = stage.file_mut(id) else {
+	let Some(handle) = stage.registered::<stencil_editor::FileHandle>(id).copied() else {
 		return;
 	};
 	// A text still loading may not hold the line yet: the target waits
@@ -715,7 +715,9 @@ pub fn goto(app: &mut Tern, id: u64, line: u32, col: u32) {
 		.filter(|d| d.load == Load::Ready)
 		.and_then(|d| d.text.clone());
 	match doc {
-		Some(doc) => view.goto(ui, &doc.borrow(), line, col),
+		Some(doc) => {
+			handle.with_view(ui, |ui, view| view.goto(ui, &doc.borrow(), line, col));
+		},
 		None => {
 			if let Some(block) = session.pane_mut(id).and_then(Pane::file_mut) {
 				block.goto = Some((line, col));

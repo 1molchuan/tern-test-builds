@@ -2,23 +2,21 @@
 //! tables.
 //!
 //! [`TableSource`] owns query semantics: filters and SQL never belong to the
-//! widget. [`QueryableTable`] combines these contracts with [`Grid`]; the
-//! same source and chrome helpers can be used with the read-only
-//! [`crate::table::Table`] and its application-rendered rows. Grid is suited
+//! widget. The same contracts and chrome helpers serve a [`super::Grid`]
+//! (through its [`super::GridHandle`]) and the read-only
+//! [`crate::table::Table`] with its application-rendered rows. Grid is suited
 //! to spreadsheet editing and cell selection; Table is suited to display
 //! rows with application-rendered content.
 //!
-//! The host routes grid events and submits changed queries, then refreshes
+//! The app receives grid events and submits changed queries, then refreshes
 //! the grid when results arrive. Filter fields live in Grid's extra-row slots;
 //! menus and editor content remain application-provided slots.
 
-use std::ops::{Deref, DerefMut};
-
 use stencil_math::Vec2;
-use stencil_ui::{Component, HasUi, NodeId, Ui};
+use stencil_ui::{Document, Handle as _, NodeId};
 
-use super::{Align, Grid, GridHost, GridModel, Pos};
-use crate::{FieldHandle, PageAction, Pager, PagerHandle, TextField};
+use super::{Align, Pos};
+use crate::{FieldAction, FieldHandle, PageAction, Pager, PagerHandle, TextField};
 
 /// The data kind of a queryable column.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -206,86 +204,52 @@ pub trait TableSource {
 	}
 }
 
-/// An app-owned spreadsheet grid used with queryable-table chrome.
-pub struct QueryableTable {
-	/// The cell engine, routed by the application's [`GridHost`].
-	pub grid: Grid,
-}
-
-impl QueryableTable {
-	/// Mounts a grid under `parent` with the host's routing `key`.
-	pub fn mount<A: GridHost>(ui: &mut Ui<A>, parent: NodeId, key: u128) -> Self {
-		Self { grid: Grid::mount(ui, parent, key) }
-	}
-
-	/// Re-reads the grid model after the application's query completes.
-	pub fn refresh<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) -> bool {
-		self.grid.refresh(ui, model)
-	}
-
-	/// Returns a column's filter slot after enabling and refreshing the extra
-	/// row.
-	pub fn filter_slot(&self, col: usize) -> Option<NodeId> {
-		self.grid.extra_slot(col)
-	}
-}
-
-impl Deref for QueryableTable {
-	type Target = Grid;
-
-	fn deref(&self) -> &Grid {
-		&self.grid
-	}
-}
-
-impl DerefMut for QueryableTable {
-	fn deref_mut(&mut self) -> &mut Grid {
-		&mut self.grid
-	}
-}
-
 /// Mounts a filter field in a table's extra-row slot.
-pub fn filter_field<A: HasUi>(
-	ui: &mut Ui<A>,
+pub fn filter_field(
+	doc: &mut Document,
 	slot: NodeId,
 	column: usize,
 	label: &str,
-	on_change: impl Fn(&mut A, QueryChange) + 'static,
+	on_change: impl Fn(&mut Document, QueryChange) + 'static,
 ) -> FieldHandle {
-	TextField::<A>::default()
-		.sm(true)
-		.label(label)
-		.on_input(move |app, text| {
-			on_change(app, QueryChange::Filter { col: column, text: text.to_owned() });
-		})
-		.mount(ui, slot)
+	let field = TextField::<()>::default().sm(true).label(label);
+	let handle = filter_field_with(doc, slot, field);
+	doc.on_action::<FieldAction>(handle.root(), move |doc, action| {
+		let FieldAction::Input(text) = action else {
+			return false;
+		};
+		on_change(doc, QueryChange::Filter { col: column, text: text.clone() });
+		true
+	});
+	handle
 }
 
 /// Mounts an application-configured filter field in an extra-row slot.
-pub fn filter_field_with<A: HasUi>(
-	ui: &mut Ui<A>,
-	slot: NodeId,
-	field: TextField<A>,
-) -> FieldHandle {
-	field.mount(ui, slot)
+pub fn filter_field_with(doc: &mut Document, slot: NodeId, field: TextField<()>) -> FieldHandle {
+	let root = doc.mount_component::<TextField<()>>(slot, field);
+	doc.component_state::<TextField<()>>(root)
+		.expect("mounted filter TextField")
+		.field()
 }
 
 /// Mounts an application-configured pager as the table footer.
-pub fn footer_with<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, pager: Pager<A>) -> PagerHandle {
-	pager.mount(ui, parent)
+pub fn footer_with(doc: &mut Document, parent: NodeId, pager: Pager<()>) -> PagerHandle {
+	let root = doc.mount_component::<Pager<()>>(parent, pager);
+	Pager::handle(doc, root).expect("mounted footer Pager")
 }
 
 /// Mounts the common pager, including record label, go-to and statistics slots.
-pub fn footer<A: HasUi>(
-	ui: &mut Ui<A>,
+pub fn footer(
+	doc: &mut Document,
 	parent: NodeId,
-	on_page: impl Fn(&mut A, QueryChange) + 'static,
+	on_page: impl Fn(&mut Document, QueryChange) + 'static,
 ) -> PagerHandle {
-	Pager::<A>::default()
-		.on_page(move |app, action| {
-			on_page(app, QueryChange::Page(*action));
-		})
-		.mount(ui, parent)
+	let handle = footer_with(doc, parent, Pager::<()>::default());
+	doc.on_action::<PageAction>(handle.root(), move |doc, action| {
+		on_page(doc, QueryChange::Page(*action));
+		true
+	});
+	handle
 }
 
 #[cfg(test)]

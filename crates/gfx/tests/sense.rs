@@ -27,7 +27,7 @@ fn sense(
 	blur: bool,
 ) -> Vec<Sensed> {
 	let (sink, got) = sink();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	backdrop(&mut scene);
 	let at = Rect::new(8.0, 8.0, 48.0, 48.0);
 	let mut layer = Layer::new(at);
@@ -86,7 +86,7 @@ fn only_presented_backdrops_are_sampled_and_a_deferred_final_sample_can_be_reiss
 	let sink =
 		SenseSink::paced(move |s| deliver.send(s).unwrap(), move |id| retry.send(id).unwrap());
 	let scene = |color, revision| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let at = Rect::new(0.0, 0.0, 64.0, 64.0);
 		scene.fill(at, Radii::ZERO, &Paint::Solid(color));
 		let mut layer = Layer::new(at);
@@ -187,7 +187,7 @@ type Build<'a> = dyn Fn(&mut Scene, &dyn Fn(&mut Scene)) + 'a;
 /// sink heard.
 fn sense_in(gpu: &Gpu, clear: Rgba, build: &Build<'_>) -> Vec<Sensed> {
 	let (sink, got) = sink();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let at = Rect::new(8.0, 8.0, 48.0, 20.0);
 	let chip = |scene: &mut Scene| {
 		let mut layer = Layer::new(at);
@@ -250,7 +250,7 @@ fn glyphs_on_a_white_window_read_light_through_a_backdrop_root() {
 	);
 	assert_light(
 		&sense_in(&gpu, Rgba::WHITE, &|scene, chip| {
-			let mut inner = Scene::new();
+			let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			glyphs(&mut inner);
 			chip(&mut inner);
 			let fragment = Arc::new(Fragment {
@@ -275,10 +275,10 @@ fn glyphs_in_a_fragment_read_light_on_a_window_filling_its_own_ground() {
 	let window = Rect::new(0.0, 0.0, 64.0, 64.0);
 	assert_light(
 		&sense_in(&gpu, Rgba::TRANSPARENT, &|scene, chip| {
+			scene.clear(Rgba::WHITE.to_rgba8());
 			scene.fill(window, Radii::all(8.0), &Paint::Solid(Rgba::WHITE));
-			scene.set_ground(Rgba::WHITE);
 			scene.push_clip(window, Radii::all(8.0));
-			let mut inner = Scene::new();
+			let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			glyphs(&mut inner);
 			chip(&mut inner);
 			let fragment = Arc::new(Fragment {
@@ -309,7 +309,7 @@ fn probe_glass_tone() {
 			[vec![Filter::Blur(10.0), Filter::ColorMatrix(m)], vec![Filter::ColorMatrix(m)], vec![
 				Filter::Blur(10.0),
 			]] {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fill(Rect::new(0.0, 0.0, 400.0, 200.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 			let at = Rect::new(38.0, 100.0, 314.0, 56.0);
 			let mut layer = Layer::new(at);

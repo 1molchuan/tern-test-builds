@@ -129,24 +129,40 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 		if let Err(why) = procs::request(app, host) {
 			return Err(process_error("unsupported", why, Some(pid), Some(name)));
 		}
-		let process = app
+		// The process the host's latest sample shows under that id, by its
+		// birth too: an id reused since names another and is left alone. One
+		// the sample doesn't show can't be confirmed there.
+		let Some(target) = app
 			.procs
 			.latest_snapshot(host)
-			.and_then(|s| s.procs.iter().find(|p| p.pid == pid))
-			.map_or_else(
-				|| {
-					stencil_i18n::tr!(
-						"cli.plugins_ops_procs.process",
-						pid = stencil_i18n::Arg::display(&pid),
-					)
-				},
-				|p| p.name.clone(),
-			);
-		procs::signal(app, host, vec![(pid, process)], signal);
+			.and_then(|s| s.procs.iter().find(|p| p.pid == pid).map(procs::Target::of))
+		else {
+			return Err(process_error(
+				"not_found",
+				stencil_i18n::tr!(
+					"cli.plugins_ops_procs.the_host_s_latest_sample_doesn_t_show_process",
+					pid = stencil_i18n::Arg::display(&pid),
+				),
+				Some(pid),
+				Some(name),
+			));
+		};
+		procs::signal(app, host, vec![target], signal);
 		return Ok(json!({ "pid": pid, "signal": name, "signaled": true }));
 	}
+	// A process this machine's latest sample shows is bound to the birth it
+	// shows (an id reused since is left alone; one whose birth wasn't read
+	// is refused); an id no sample holds is the caller's own to name, by id.
 	#[cfg(desktop)]
-	let result = stencil_procs::signal(pid, signal);
+	let result = match app.procs.latest_snapshot(host).and_then(|s| {
+		s.procs
+			.iter()
+			.find(|p| p.pid == pid)
+			.map(stencil_procs::Identity::of)
+	}) {
+		Some(who) => stencil_procs::signal_exact(who, signal),
+		None => stencil_procs::signal(pid, signal),
+	};
 	#[cfg(not(desktop))]
 	let result: std::io::Result<()> = {
 		let _ = signal;
@@ -160,7 +176,7 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 	};
 	match result {
 		Ok(()) => {
-			app.procs.request_snapshot();
+			crate::view::procs::Procs::request_snapshot(app);
 			Ok(json!({ "pid": pid, "signal": name, "signaled": true }))
 		},
 		Err(error) => {

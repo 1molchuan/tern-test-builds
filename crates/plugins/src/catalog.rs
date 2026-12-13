@@ -31,39 +31,218 @@ pub struct Catalog {
 	pub canvas:   bool,
 }
 
+/// The UI entry a block type renders with when it names none.
+pub const MAIN_UI: &str = "main";
+/// Most images one UI entry carries.
+pub const IMAGE_COUNT: usize = 32;
+/// Largest image, in bytes.
+pub const IMAGE_MAX: usize = 256 << 10;
+/// Largest total of one entry's images, in bytes.
+pub const IMAGES_MAX: usize = 1 << 20;
+
+impl UiBundle {
+	/// Whether its images keep to [`IMAGE_COUNT`], [`IMAGE_MAX`] and
+	/// [`IMAGES_MAX`] (measured in their base64 form, the transport's).
+	pub fn images_fit(&self) -> bool {
+		let encoded = |n: usize| n.div_ceil(3) * 4;
+		self.images.len() <= IMAGE_COUNT
+			&& self.images.values().all(|b| b.len() <= encoded(IMAGE_MAX))
+			&& self.images.values().map(String::len).sum::<usize>() <= encoded(IMAGES_MAX)
+	}
+}
+
+/// One named UI entry of a package (`[ui.<name>]`), delivered with the
+/// catalog and identified by the SHA-256 of everything it runs, shows and
+/// may reach: source, modules, messages, styles, slot and scope.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiBundle {
+	/// Content identity checked before a replica runs the bundle.
+	pub hash:             String,
+	/// The entry's name within its package (`[ui.<name>]`; empty for
+	/// Tern's built-in bundles).
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub name:             String,
+	/// Restricted Luau entry source.
+	pub source:           String,
+	/// Modules the entry may `require` by name, packaged with it.
+	#[serde(default)]
+	pub modules:          std::collections::BTreeMap<String, String>,
+	/// The package's `ui.*` messages by locale tag, for `tern.i18n.t`.
+	#[serde(default)]
+	pub messages:         UiMessages,
+	/// Where an instance of this bundle mounts relative to its owner.
+	#[serde(default)]
+	pub slot:             crate::replica::slots::Slot,
+	/// Whether Tern may offer a host-owned source picker for each resource.
+	/// A declaration is never authorization to open a pane or URL.
+	#[serde(default)]
+	pub native_resources: NativeResources,
+	/// The entry's declared capabilities: the most its instances may reach,
+	/// once the user approved them ([`crate::replica::cap::authorize`]).
+	#[serde(default)]
+	pub capabilities:     Vec<String>,
+	/// The entry's style sheets, confined to its mounts
+	/// (`.plugin-mount[data-plugin=…][data-ui=…]`).
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub styles:           String,
+	/// The entry's PNG images by file stem, base64 (standard alphabet): the
+	/// only pictures its instances draw, granted to each mount by name.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub images:           BTreeMap<String, String>,
+}
+
+/// Which resource requests a pure UI may present for explicit host
+/// authorization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NativeResources {
+	/// Request a read-only mirror of an existing terminal viewport.
+	pub terminal: bool,
+	/// Request a private view of a page already open on this connection.
+	pub web:      bool,
+}
+
+/// Messages by locale tag, then key.
+pub type UiMessages =
+	std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
+impl UiBundle {
+	/// Compute the lowercase SHA-256 identity of a lone entry (a built-in
+	/// bundle, or a package without modules or messages).
+	pub fn content_hash(source: &str) -> String {
+		Self { source: source.to_owned(), ..Self::default() }.identity()
+	}
+
+	/// The identity of the entry: every byte a replica runs or shows, and
+	/// where it mounts and what it may reach, so a changed scope or style is
+	/// a new bundle whose instances lease anew. Parts left at their defaults
+	/// add nothing, so a bare source hashes as [`Self::content_hash`].
+	pub fn identity(&self) -> String {
+		use sha2::Digest as _;
+		let mut h = sha2::Sha256::new();
+		h.update(self.source.as_bytes());
+		for (name, text) in &self.modules {
+			for part in ["\0module\0", name, "\0", text] {
+				h.update(part.as_bytes());
+			}
+		}
+		for (locale, entries) in &self.messages {
+			for (key, text) in entries {
+				for part in ["\0message\0", locale, "\0", key, "\0", text] {
+					h.update(part.as_bytes());
+				}
+			}
+		}
+		if !self.name.is_empty() {
+			h.update(["\0name\0", &self.name].concat().as_bytes());
+		}
+		if self.slot != crate::replica::slots::Slot::default() {
+			h.update(["\0slot\0", self.slot.name()].concat().as_bytes());
+		}
+		let NativeResources { terminal, web } = self.native_resources;
+		if terminal || web {
+			h.update(format!("\0native\0{terminal}\0{web}").as_bytes());
+		}
+		for cap in &self.capabilities {
+			h.update(["\0cap\0", cap].concat().as_bytes());
+		}
+		if !self.styles.is_empty() {
+			h.update(["\0styles\0", &self.styles].concat().as_bytes());
+		}
+		for (name, png) in &self.images {
+			for part in ["\0image\0", name, "\0", png] {
+				h.update(part.as_bytes());
+			}
+		}
+		stencil_encoding::hex::encode(&h.finalize())
+	}
+
+	/// The bundle with its [`Self::hash`] computed.
+	#[must_use]
+	pub fn sealed(mut self) -> Self {
+		self.hash = self.identity();
+		self
+	}
+
+	/// Total bytes a replica compiles or keeps for this bundle.
+	pub fn size(&self) -> usize {
+		self.source.len()
+			+ self.styles.len()
+			+ self
+				.modules
+				.iter()
+				.map(|(k, v)| k.len() + v.len())
+				.sum::<usize>()
+			+ self
+				.messages
+				.values()
+				.flat_map(|m| m.iter())
+				.map(|(k, v)| k.len() + v.len())
+				.sum::<usize>()
+	}
+}
+
 /// One installed plugin.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
 	/// Unique id (`k8s`).
-	pub id:          String,
+	pub id:                  String,
 	/// Display name.
-	pub name:        String,
+	pub name:                String,
 	/// Free-form version.
-	pub version:     String,
+	pub version:             String,
 	/// One-line description (may be empty).
-	pub description: String,
+	pub description:         String,
 	/// Icon name (`stencil_surface::icons::named`).
-	pub icon:        String,
+	pub icon:                String,
 	/// The manifest's `styles`, concatenated.
-	pub css:         String,
+	pub css:                 String,
+	/// Its named UI entries, by name. No file or machine access is provided
+	/// to them beyond the capabilities the user approved.
+	#[serde(default, rename = "ui_entries", skip_serializing_if = "Vec::is_empty")]
+	pub ui:                  Vec<UiBundle>,
+	/// Whether an older host sent the single `ui` bundle this catalog no
+	/// longer carries ([`Catalog::from_json`] fails the entry for it).
+	#[serde(default, rename = "ui", skip_serializing)]
+	pub legacy_ui:           Legacy,
 	/// Block types it defines.
-	pub blocks:      Vec<BlockType>,
+	pub blocks:              Vec<BlockType>,
 	/// Command lenses it claims.
-	pub lenses:      Vec<LensRule>,
+	pub lenses:              Vec<LensRule>,
 	/// Whether it has a host-context entry.
-	pub host:        bool,
+	pub host:                bool,
 	/// Whether it has a window-context entry.
-	pub window:      bool,
+	pub window:              bool,
+	/// The capabilities its window entry asks for (`capabilities`), for the
+	/// user to approve.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub window_capabilities: Vec<String>,
 	/// Whether it runs.
-	pub status:      Status,
+	pub status:              Status,
 	/// Its hooks paused now for running over their budget (`timer`,
 	/// `command <id>`, …); missing from older hosts.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub paused:      Vec<String>,
+	pub paused:              Vec<String>,
 	/// Localized metadata by canonical language tag.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-	pub l10n:        BTreeMap<String, EntryL10n>,
+	pub l10n:                BTreeMap<String, EntryL10n>,
 }
+
+/// Present when a peer sent a field this side no longer reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Legacy(pub bool);
+impl<'de> Deserialize<'de> for Legacy {
+	fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+		serde::de::IgnoredAny::deserialize(d)?;
+		Ok(Self(true))
+	}
+}
+
+/// Why a plugin's UI cannot run across a protocol change.
+pub const OLDER_HOST_UI: &str = "this host's Tern is older: its plugin UI uses the single `ui` \
+                                 entry newer windows no longer read; update Tern on the host";
+/// Why an older window shows a plugin as failed ([`Catalog::before_named_ui`]).
+pub const NEWER_HOST_UI: &str =
+	"this plugin's UI uses named `[ui.<name>]` entries this window cannot read; update Tern here";
 
 /// Localized display metadata for one plugin and language tag.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +256,18 @@ pub struct EntryL10n {
 }
 
 impl Entry {
+	/// The UI entry named `name`.
+	#[must_use]
+	pub fn ui(&self, name: &str) -> Option<&UiBundle> {
+		self.ui.iter().find(|b| b.name == name)
+	}
+
+	/// The UI entry block type `block` renders with.
+	#[must_use]
+	pub fn block_ui(&self, block: &BlockType) -> Option<&UiBundle> {
+		self.ui(block.ui.as_deref().unwrap_or(MAIN_UI))
+	}
+
 	/// The display name in the active locale, or the manifest name.
 	#[must_use]
 	pub fn localized_name(&self) -> &str {
@@ -134,6 +325,9 @@ pub struct BlockType {
 	/// have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub fullscreen: bool,
+	/// The UI entry its panes mount ([`MAIN_UI`] when `None`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ui:         Option<String>,
 	/// Localized titles by canonical language tag.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub titles:     BTreeMap<String, String>,
@@ -203,7 +397,30 @@ impl Catalog {
 	/// # Errors
 	/// When `text` is not a catalog.
 	pub fn from_json(text: &str) -> Result<Self, String> {
-		serde_json::from_str(text).map_err(|e| e.to_string())
+		let mut catalog: Self = serde_json::from_str(text).map_err(|e| e.to_string())?;
+		// An older host's single bundle is never silently dropped: its
+		// plugin fails with the reason, so its blocks don't open empty.
+		for entry in &mut catalog.plugins {
+			if entry.legacy_ui.0 && entry.ui.is_empty() && entry.status == Status::Ready {
+				entry.status = Status::Failed(OLDER_HOST_UI.to_owned());
+			}
+		}
+		for entry in &catalog.plugins {
+			for ui in &entry.ui {
+				if ui.size() > crate::replica::SOURCE_LIMIT
+					|| !ui.images_fit()
+					|| ui.hash != ui.identity()
+				{
+					return Err(format!("invalid UI source bundle {} for {}", ui.name, entry.id));
+				}
+			}
+			let mut names: Vec<&str> = entry.ui.iter().map(|b| b.name.as_str()).collect();
+			names.sort_unstable();
+			if names.windows(2).any(|w| w[0] == w[1]) {
+				return Err(format!("two UI entries share a name in {}", entry.id));
+			}
+		}
+		Ok(catalog)
 	}
 
 	/// The Ready plugin and block type of `kind` (`plugin.block`).
@@ -213,6 +430,23 @@ impl Catalog {
 		let entry = self.ready().find(|e| e.id == plugin)?;
 		let ty = entry.blocks.iter().find(|b| b.id == block)?;
 		Some((entry, ty))
+	}
+
+	/// This catalog for a window older than named UI entries: each plugin
+	/// with UI entries fails with [`NEWER_HOST_UI`] instead of arriving
+	/// without them (such a window ignores `ui_entries`), so it says why.
+	#[must_use]
+	pub fn before_named_ui(&self) -> Self {
+		let mut old = self.clone();
+		for entry in &mut old.plugins {
+			if !entry.ui.is_empty() {
+				entry.ui.clear();
+				if entry.status == Status::Ready {
+					entry.status = Status::Failed(NEWER_HOST_UI.to_owned());
+				}
+			}
+		}
+		old
 	}
 
 	/// The Ready block types whose `files` globs match `file_name` (ASCII
@@ -360,5 +594,57 @@ mod tests {
 		assert!(Catalog::from_json("{").is_err());
 		let old = r#"{"plugins":[],"problems":[],"jit":false}"#;
 		assert!(!Catalog::from_json(old).unwrap().canvas);
+	}
+
+	fn bundle(name: &str, source: &str) -> UiBundle {
+		UiBundle { name: name.into(), source: source.into(), ..UiBundle::default() }.sealed()
+	}
+
+	#[test]
+	fn per_entry_identity_covers_scope_styles_and_name() {
+		let main = bundle("main", "return {}");
+		assert_eq!(bundle("", "return {}").hash, UiBundle::content_hash("return {}"));
+		assert_ne!(main.hash, bundle("side", "return {}").hash, "the name is part of the identity");
+		let widened = UiBundle { capabilities: vec!["git".into()], ..main.clone() }.sealed();
+		assert_ne!(main.hash, widened.hash, "a widened scope is a new bundle");
+		let styled = UiBundle { styles: "p{}".into(), ..main.clone() }.sealed();
+		assert_ne!(main.hash, styled.hash);
+		let pictured =
+			UiBundle { images: [("logo".into(), "iVBORw0KGgo=".into())].into(), ..main.clone() }
+				.sealed();
+		assert_ne!(main.hash, pictured.hash, "images are part of what the entry shows");
+
+		let mut a = entry("a", Status::Ready, &[]);
+		a.ui = vec![main.clone(), bundle("side", "return {mount=function()end}")];
+		a.blocks = vec![BlockType { id: "x".into(), ..BlockType::default() }, BlockType {
+			id: "y".into(),
+			ui: Some("side".into()),
+			..BlockType::default()
+		}];
+		let catalog = Catalog { plugins: vec![a], ..Catalog::default() };
+		let back = Catalog::from_json(&catalog.to_json()).unwrap();
+		let (e, x) = back.block("a.x").unwrap();
+		assert_eq!(e.block_ui(x).map(|b| &*b.name), Some("main"));
+		let (e, y) = back.block("a.y").unwrap();
+		assert_eq!(e.block_ui(y).map(|b| &*b.name), Some("side"));
+
+		let mut forged = catalog.clone();
+		forged.plugins[0].ui[1]
+			.capabilities
+			.push("files.write".into());
+		assert!(Catalog::from_json(&forged.to_json()).is_err(), "a scope the hash doesn't cover");
+		let mut twins = catalog.clone();
+		twins.plugins[0].ui[1] = bundle("main", "return {mount=function()end}");
+		assert!(Catalog::from_json(&twins.to_json()).is_err());
+
+		// Across the protocol change neither side drops the UI silently.
+		let older = catalog.before_named_ui();
+		assert_eq!(older.plugins[0].status, Status::Failed(NEWER_HOST_UI.into()));
+		assert!(!older.to_json().contains("ui_entries"));
+		let legacy = r#"{"plugins":[{"id":"a","name":"A","version":"1","description":"","icon":"puzzle","css":"",
+			"ui":{"hash":"x","source":"return {}"},"blocks":[],"lenses":[],"host":true,"window":false,"status":"ready"}],
+			"problems":[],"jit":false}"#;
+		let heard = Catalog::from_json(legacy).unwrap();
+		assert_eq!(heard.plugins[0].status, Status::Failed(OLDER_HOST_UI.into()));
 	}
 }

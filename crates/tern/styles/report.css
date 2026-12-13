@@ -3,7 +3,10 @@
    dot that breathes, Profiling and the seconds left in tabular figures, then Finish now and Cancel as bare round buttons, as a
    recorded pane's pill (stage.css `.tn-rec`, whose keyframes it shares). Filing, the dot turns --accent and quickens,
    the label says Sending… and the time and buttons go. Sizes follow the font size (zoom). */
-.tn-perf {
+@layer defaults;
+
+@scope (.tn-perf) {
+	:scope {
 	position: fixed;
 	z-index: 95;
 	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px);
@@ -87,15 +90,19 @@
 			display: none;
 		}
 	}
+	}
 }
-body.tn-perf-on #banners.tn-bn-stack {
-	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 50px);
+@scope (#banners.tn-bn-stack) {
+	body.tn-perf-on :scope {
+		top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 50px);
+	}
 }
 
 /* The notice: a glass card in the middle of the window, as macOS's volume HUD, its icon on an --accent tile over the
    title and a line of text. It takes no input, so the pointer goes through to the window; it rises in, and fades
    and sinks away after a few seconds (`.out`). */
-.tn-perf-notice-layer {
+@scope (.tn-perf-notice-layer) {
+	:scope {
 	position: fixed;
 	z-index: 95;
 	inset: 0;
@@ -145,6 +152,7 @@ body.tn-perf-on #banners.tn-bn-stack {
 		color: var(--t2);
 	}
 }
+}
 @keyframes tnPerfIn {
 	from {
 		opacity: 0;
@@ -166,7 +174,8 @@ body.tn-perf-on #banners.tn-bn-stack {
    window's screenshot (`.tn-fb-shooting`). The attached screenshot shows as a thumbnail over the text, 72px tall at
    the window's aspect, a hairline around it and a round × on its corner; the Screenshot button (+) sits under the
    text until one is attached; a quiet line under the field says what comes along. */
-.mdl-layer.tn-fb-shooting {
+@scope (.mdl-layer) {
+	:scope.tn-fb-shooting {
 	display: none;
 }
 .tn-fb-add[hidden] {
@@ -225,5 +234,6 @@ body.tn-perf-on #banners.tn-bn-stack {
 			outline: 2px solid var(--accent);
 			outline-offset: 1px;
 		}
+	}
 	}
 }

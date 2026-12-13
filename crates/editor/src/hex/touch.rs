@@ -27,18 +27,18 @@ use stencil_code::{Feel, limits};
 use stencil_hash::{HashMap, HashSet};
 use stencil_icons::Icon;
 use stencil_kit::{
-	motion::{Frame as Keys, SpringAnimation, SpringCallbacks, SpringRun},
+	motion::{Frame as Keys, SpringAnimation, timing},
 	scroll::{Flick, Pan},
 };
 use stencil_ui::{
-	Event, EventKind, NodeId, Tag, Ui,
-	anim::Fill,
-	css::{Length, Property as P},
+	Document, Event, EventKind, NodeId, Tag,
+	anim::{AnimId, Fill},
+	css::{Length, Property as P, TimingFunction},
 	ui,
 };
 
-use super::{Bytes, HexView};
-use crate::{EditorHost, HexMut};
+use super::{Bytes, HexHandle, HexView};
+use crate::host::EditorAction;
 
 /// Bytes per row under a finger.
 pub const ROW: usize = 8;
@@ -219,111 +219,114 @@ struct Card {
 	after:  NodeId,
 	/// The grid's values.
 	values: [NodeId; 6],
-	/// Its rise.
-	run:    Option<SpringRun>,
+	/// Its rise animation.
+	anim:   Option<AnimId>,
 }
 
 /// A hex view's touch state (see the module docs).
 pub(super) struct Touch {
 	/// The layer over the painted rows.
-	layer:   NodeId,
+	layer:    NodeId,
 	/// The list of items.
-	list:    NodeId,
+	list:     NodeId,
 	/// The inspector.
-	card:    Card,
+	card:     Card,
 	/// The top item's first row.
-	top:     u64,
+	top:      u64,
 	/// Pixels scrolled into the top item.
-	into:    f64,
+	into:     f64,
 	/// A finger panning.
-	pan:     Option<Pan>,
+	pan:      Option<Pan>,
 	/// It moved past the slop (its click is no tap).
-	panned:  bool,
+	panned:   bool,
 	/// A flick coasting.
-	flick:   Option<Flick>,
+	flick:    Option<Flick>,
 	/// Each seen page's zero runs.
-	runs:    HashMap<u64, Vec<Range<u64>>>,
+	runs:     HashMap<u64, Vec<Range<u64>>>,
 	/// The folds opened (their first rows).
-	open:    HashSet<u64>,
+	open:     HashSet<u64>,
 	/// The fold opening and when it began (ms).
-	opening: Option<(Range<u64>, f64)>,
+	opening:  Option<(Range<u64>, f64)>,
 	/// The inspected byte.
-	picked:  Option<usize>,
+	picked:   Option<usize>,
 	/// The items shown, and whether they must be built again.
-	shown:   Vec<Item>,
+	shown:    Vec<Item>,
 	/// Built again on the next layout (bytes, selection or pick changed).
-	dirty:   bool,
-	/// What a tap on each element means.
-	hits:    Vec<(NodeId, Hit)>,
+	dirty:    bool,
+	/// Incremented when `dirty` forces row remounting in
+	/// [`Document::reconcile_children`].
+	list_gen: u64,
 	/// Offset digits.
-	digits:  usize,
+	digits:   usize,
 	/// The document clock (ms) the opening fold is sampled at.
-	now:     f64,
+	now:      f64,
 }
 
 impl Touch {
 	/// Mounts the layer into the view's root `root`.
-	fn mount<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, id: u64) -> Self {
-		let r = ui!(ui, root =>
+	fn mount(ui: &mut Document, root: NodeId) -> Self {
+		let (mut list, mut card, mut before, mut at, mut after, mut copy, mut grid) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let layer = ui!(retain ui, root =>
 			<div class="ed-hx-touch">
-				<div ref=list class="ed-hx-list"/>
-				<div ref=card class="ed-hx-insp" role="group" aria-label={stencil_i18n::tr!("data_hex.inspector")} hidden>
+				<div ref={&mut list} class="ed-hx-list"/>
+				<div ref={&mut card} class="ed-hx-insp" role="group" aria-label={stencil_i18n::tr!("data_hex.inspector")} hidden>
 					<div class="ed-hx-ih">
-						<span ref=before/>
-						<span ref=at class="ed-hx-mn"/>
-						<span ref=after/>
-						<button ref=copy class="ed-hx-copy tp-press">{stencil_i18n::tr!("data_hex.copy")}</button>
+						<span ref={&mut before}/>
+						<span ref={&mut at} class="ed-hx-mn"/>
+						<span ref={&mut after}/>
+						<button ref={&mut copy} class="ed-hx-copy tp-press">{stencil_i18n::tr!("data_hex.copy")}</button>
 					</div>
-					<div ref=grid class="ed-hx-grid"/>
+					<div ref={&mut grid} class="ed-hx-grid"/>
 				</div>
 			</div>
 		);
-		let mut values = [r.grid; 6];
+		let mut values = [grid; 6];
 		for (key, value) in LABEL_KEYS.into_iter().zip(&mut values) {
 			let k = ui.create(Tag::Span);
 			ui.add_class(k, "ed-hx-k");
 			ui.append_text(k, &stencil_i18n::tr!(key));
-			ui.append(r.grid, k);
+			ui.append(grid, k);
 			*value = ui.create(Tag::Span);
 			ui.add_class(*value, "ed-hx-v");
-			ui.append(r.grid, *value);
+			ui.append(grid, *value);
 		}
-		ui.on(r.list, EventKind::PointerDown, move |app: &mut A, ev| down(app, id, ev));
-		ui.on(r.list, EventKind::PointerMove, move |app: &mut A, ev| moved(app, id, ev));
-		ui.on(r.list, EventKind::PointerUp, move |app: &mut A, ev| up(app, id, ev));
-		ui.on(r.list, EventKind::Click, move |app: &mut A, ev| tap(app, id, ev));
-		ui.on(r.card, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(r.copy, EventKind::Click, move |app: &mut A, ev| {
+		ui.on_event(list, EventKind::PointerDown, move |ui, ev| down(ui, root, ev));
+		ui.on_event(list, EventKind::PointerMove, move |ui, ev| moved(ui, root, ev));
+		ui.on_event(list, EventKind::PointerUp, move |ui, ev| up(ui, root, ev));
+		ui.on_event(list, EventKind::Click, move |ui, ev| tap(ui, root, ev));
+		ui.on_event(card, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(copy, EventKind::Click, move |ui, ev| {
 			ev.stop();
-			if let Some(HexMut { ui, view, .. }) = app.hex(id) {
+			HexHandle::from_root(root).with(ui, |ui, view| {
 				view.copy_picked(ui);
-			}
+			});
 		});
 		Self {
-			layer:   r.root,
-			list:    r.list,
-			card:    Card {
-				root: r.card,
-				before: r.before,
-				at: r.at,
-				after: r.after,
-				values,
-				run: None,
-			},
-			top:     0,
-			into:    0.0,
-			pan:     None,
-			panned:  false,
-			flick:   None,
-			runs:    HashMap::default(),
-			open:    HashSet::default(),
+			layer,
+			list,
+			card: Card { root: card, before, at, after, values, anim: None },
+			top: 0,
+			into: 0.0,
+			pan: None,
+			panned: false,
+			flick: None,
+			runs: HashMap::default(),
+			open: HashSet::default(),
 			opening: None,
-			picked:  None,
-			shown:   Vec::new(),
-			dirty:   true,
-			hits:    Vec::new(),
-			digits:  6,
-			now:     0.0,
+			picked: None,
+			shown: Vec::new(),
+			dirty: true,
+			list_gen: 0,
+			digits: 6,
+			now: 0.0,
 		}
 	}
 
@@ -387,13 +390,13 @@ impl HexView {
 	/// Whether a finger drives the view (a phone): rows of eight bytes,
 	/// zero runs folded, a tapped byte inspected (see [`touch`](self)).
 	/// The host calls it when the view mounts and whenever it changes.
-	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, ui: &mut Document, on: bool) {
 		if self.touch.is_some() == on {
 			return;
 		}
 		ui.toggle_class(self.root, "touch", on);
 		if on {
-			let mut t = Touch::mount(ui, self.root, self.id);
+			let mut t = Touch::mount(ui, self.root);
 			t.reset(self.len());
 			self.touch = Some(t);
 		} else if let Some(t) = self.touch.take() {
@@ -409,7 +412,7 @@ impl HexView {
 
 	/// Jumps to byte `offset` (the phone's Jump sheet; ⌃G's on a desktop):
 	/// selects it and, under a finger, opens its fold and inspects it.
-	pub fn goto_offset<A: EditorHost>(&mut self, ui: &mut Ui<A>, offset: u64) {
+	pub fn goto_offset(&mut self, ui: &mut Document, offset: u64) {
 		if self.touch.is_none() {
 			self.goto(ui, offset);
 			return;
@@ -531,7 +534,7 @@ impl HexView {
 	}
 
 	/// Scrolls so byte `at` shows (`center`: mid-view), opening its fold.
-	pub(super) fn touch_reveal<A: 'static>(&mut self, ui: &mut Ui<A>, at: usize, center: bool) {
+	pub(super) fn touch_reveal(&mut self, ui: &mut Document, at: usize, center: bool) {
 		let row = (at / ROW) as u64;
 		if let Item::Fold(run) | Item::Opening(run, _) = self.item_at(row)
 			&& let Some(t) = self.touch.as_mut()
@@ -582,7 +585,7 @@ impl HexView {
 	}
 
 	/// Inspects byte `at` (none: closes the inspector), selecting it.
-	fn pick<A: EditorHost>(&mut self, ui: &mut Ui<A>, at: Option<usize>) {
+	fn pick(&mut self, ui: &mut Document, at: Option<usize>) {
 		let reading = at.and_then(|at| {
 			let mut four = [0u8; 4];
 			let mut n = 0;
@@ -620,25 +623,39 @@ impl HexView {
 			if !was_open {
 				ui.set_attr(card, "hidden", false);
 				ui.add_class(card, "on");
-				if let Some(mut run) = t.card.run.take() {
-					run.cancel(ui);
+				if let Some(anim) = t.card.anim.take() {
+					ui.anim_cancel(anim);
 				}
-				t.card.run = Some(SpringAnimation::snappy().run(
-					ui,
-					card,
-					Fill::None,
-					|x, _, _| {
+				let spring = SpringAnimation::snappy();
+				let seconds = spring.settling_duration();
+				let count = (seconds * 120.0).ceil().clamp(1.0, 4096.0) as u32;
+				let mut frames = Vec::with_capacity(count as usize + 1);
+				for i in 0..count {
+					let elapsed = seconds * f64::from(i) / f64::from(count);
+					let x = spring.sample(elapsed).x;
+					frames.push(
 						Keys::new()
 							.set(P::Transform, format!("translateY({:.2}px)", 24.0 * (1.0 - x)))
 							.set(P::Opacity, format!("{:.3}", x.clamp(0.0, 1.0)))
-					},
-					SpringCallbacks::default(),
+							.into(),
+					);
+				}
+				frames.push(
+					Keys::new()
+						.set(P::Transform, "translateY(0.00px)")
+						.set(P::Opacity, "1.000")
+						.into(),
+				);
+				t.card.anim = Some(ui.animate(
+					card,
+					frames,
+					timing(seconds * 1000.0, TimingFunction::Linear, Fill::None),
 				));
 			}
 		} else {
 			self.sel = (self.sel.1, self.sel.1);
-			if let Some(mut run) = t.card.run.take() {
-				run.cancel(ui);
+			if let Some(anim) = t.card.anim.take() {
+				ui.anim_cancel(anim);
 			}
 			ui.remove_class(card, "on");
 			ui.set_attr(card, "hidden", true);
@@ -646,7 +663,7 @@ impl HexView {
 	}
 
 	/// Copies the inspected byte's value (hex) with the house toast.
-	fn copy_picked<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn copy_picked(&self, ui: &mut Document) {
 		let Some(at) = self.inspected() else {
 			return;
 		};
@@ -659,7 +676,7 @@ impl HexView {
 	}
 
 	/// Closes the inspector; whether it was open (Esc's).
-	pub(super) fn touch_dismiss<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(super) fn touch_dismiss(&mut self, ui: &mut Document) -> bool {
 		if self.inspected().is_none() {
 			return false;
 		}
@@ -669,7 +686,7 @@ impl HexView {
 	}
 
 	/// A frame under a finger: the flick coasts, the opening fold grows.
-	pub(super) fn touch_tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+	pub(super) fn touch_tick(&mut self, ui: &mut Document, now: f64) {
 		let Some(t) = self.touch.as_mut() else {
 			return;
 		};
@@ -704,7 +721,7 @@ impl HexView {
 
 	/// Builds the items in view (again only when they or the selection
 	/// changed) and places the list.
-	pub(super) fn touch_layout<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn touch_layout(&mut self, ui: &mut Document) {
 		let rows = rows_of(self.len());
 		let view = f64::from(self.size.h);
 		let Some(t) = self.touch.as_mut() else {
@@ -737,21 +754,40 @@ impl HexView {
 		if !t.dirty && t.shown == items {
 			return;
 		}
-		t.dirty = false;
-		ui.clear_children(t.list);
-		t.hits.clear();
+		if t.dirty {
+			t.list_gen = t.list_gen.wrapping_add(1);
+			t.dirty = false;
+		}
+		t.shown = items.clone();
+		let list = t.list;
+		let list_gen = t.list_gen;
+		let digits = t.digits;
+		let picked = t.picked;
 		let sel = self.sel.0.min(self.sel.1)..self.sel.0.max(self.sel.1);
+		let bytes = &self.bytes;
 		let mut buf = String::with_capacity(16);
 		let mut chunk = [0u8; ROW];
-		for item in &items {
-			match item {
+		ui.reconcile_children(
+			list,
+			items.into_iter().map(|item| {
+				let key = match &item {
+					Item::Row(r) => (0u8, *r, list_gen),
+					Item::Fold(run) => (1u8, run.start, list_gen),
+					Item::Opening(run, h) => (2u8, run.start, h.to_bits()),
+				};
+				(list, key, item)
+			}),
+			|ui, parent, _key, item| match item {
 				Item::Row(r) => {
-					let el = touch_row(ui, &self.bytes, t, *r, &sel, &mut chunk, &mut buf);
-					ui.append(t.list, el);
+					let el = touch_row(ui, bytes, digits, picked, *r, &sel, &mut chunk, &mut buf);
+					ui.append(parent, el);
+					el
 				},
 				Item::Fold(run) => {
 					let (range, words) = fold_label(run);
-					let r = ui!(ui, t.list =>
+					let btn = ui.create(Tag::Button);
+					ui.append(parent, btn);
+					ui!(patch ui, btn =>
 						<button class="ed-hx-fold tp-press" aria-expanded="false">
 							<i:chev-r class="ed-hx-chev"/>
 							<span class="ed-hx-mn">{range}</span>
@@ -759,7 +795,8 @@ impl HexView {
 							<span class="ed-hx-mn">"00"</span>
 						</button>
 					);
-					t.hits.push((r.root, Hit::Fold(run.clone())));
+					ui.set_state(btn, Hit::Fold(run.clone()));
+					btn
 				},
 				Item::Opening(run, h) => {
 					let wrap = ui.create(Tag::Div);
@@ -767,24 +804,26 @@ impl HexView {
 					ui.style(wrap).set(P::Height, Length::Px(*h as f32));
 					let shown = ((h / ROW_H).ceil() as u64).min(run.end - run.start);
 					for r in run.start..run.start + shown {
-						let el = touch_row(ui, &self.bytes, t, r, &sel, &mut chunk, &mut buf);
+						let el = touch_row(ui, bytes, digits, picked, r, &sel, &mut chunk, &mut buf);
 						ui.append(wrap, el);
 					}
-					ui.append(t.list, wrap);
+					ui.append(parent, wrap);
+					wrap
 				},
-			}
-		}
-		t.shown = items;
+			},
+			|_, _, _, _| {},
+		);
 	}
 }
 
 /// Builds row `r`'s element: the offset, the bytes and their ASCII
-/// (`sel`: the selection, tinted; the picked byte, filled), noting its
-/// cells' taps.
-fn touch_row<A: 'static>(
-	ui: &mut Ui<A>,
+/// (`sel`: the selection, tinted; the picked byte, filled), attaching each
+/// cell's [`Hit`] on its DOM node.
+fn touch_row(
+	ui: &mut Document,
 	bytes: &Bytes,
-	t: &mut Touch,
+	digits: usize,
+	picked_byte: Option<usize>,
 	r: u64,
 	sel: &Range<usize>,
 	chunk: &mut [u8; ROW],
@@ -794,7 +833,7 @@ fn touch_row<A: 'static>(
 	ui.add_class(el, "ed-hx-row");
 	let start = r as usize * ROW;
 	buf.clear();
-	let _ = write!(buf, "{:0w$x}", start, w = t.digits);
+	let _ = write!(buf, "{:0w$x}", start, w = digits);
 	let off = ui.create(Tag::Span);
 	ui.add_class(off, "ed-hx-off");
 	ui.append_text(off, buf);
@@ -807,7 +846,7 @@ fn touch_row<A: 'static>(
 	ui.add_class(ascii, "ed-hx-asc");
 	for (i, &b) in chunk[..n].iter().enumerate() {
 		let at = start + i;
-		let picked = t.picked == Some(at);
+		let picked = picked_byte == Some(at);
 		let tinted = sel.contains(&at);
 		let cell = ui.create(Tag::Span);
 		ui.add_class(cell, "ed-hx-b");
@@ -818,6 +857,7 @@ fn touch_row<A: 'static>(
 		buf.clear();
 		let _ = write!(buf, "{b:02x}");
 		ui.append_text(cell, buf);
+		ui.set_state(cell, Hit::Byte(at));
 		ui.append(el, cell);
 		let a = ui.create(Tag::Span);
 		ui.add_class(a, "ed-hx-a");
@@ -830,9 +870,8 @@ fn touch_row<A: 'static>(
 			'·'
 		});
 		ui.append_text(a, buf);
+		ui.set_state(a, Hit::Byte(at));
 		ui.append(ascii, a);
-		t.hits.push((cell, Hit::Byte(at)));
-		t.hits.push((a, Hit::Byte(at)));
 	}
 	ui.append(el, ascii);
 	el
@@ -852,110 +891,104 @@ fn opening_height(run: &Range<u64>, seconds: f64) -> f64 {
 }
 
 /// A finger touches the list: it stops a flick and may pan.
-fn down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	if !ui.direct(ev.pointer) {
-		return;
-	}
-	ev.keep_focus();
-	let time = ev.time;
-	if let Some(t) = view.touch.as_mut() {
-		t.flick = None;
-		t.panned = false;
-		t.pan = Some(Pan::new(ev.x, ev.y, time));
-	}
+fn down(ui: &mut Document, root: NodeId, ev: &mut Event) {
+	HexHandle::from_root(root).with(ui, |ui, view| {
+		if !ui.direct(ev.pointer) {
+			return;
+		}
+		ev.keep_focus();
+		let time = ev.time;
+		if let Some(t) = view.touch.as_mut() {
+			t.flick = None;
+			t.panned = false;
+			t.pan = Some(Pan::new(ev.x, ev.y, time));
+		}
+	});
 }
 
 /// A finger past the slop pans the list.
-fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	let Some(t) = view.touch.as_mut() else {
-		return;
-	};
-	let Some(finger) = t.pan.as_mut() else {
-		return;
-	};
-	if let Some(travel) = finger.to(ui, ev.x, ev.y, ev.time) {
-		t.panned = true;
-		if view.touch_scroll(travel[1]) {
-			view.touch_layout(ui);
-		}
-	}
-}
-
-/// A finger lifts: a flick coasts on.
-fn up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	let Some(t) = view.touch.as_mut() else {
-		return;
-	};
-	if let Some(finger) = t.pan.take()
-		&& let Some(flick) = finger.lift(ui, ev.time)
-	{
-		t.flick = Some(flick);
-		let now = ui.now;
-		ui.wake_at(now);
-	}
-}
-
-/// A tap: a byte is inspected (again: closed), a fold opens.
-fn tap<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let feel = {
-		let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-			return;
-		};
+fn moved(ui: &mut Document, root: NodeId, ev: &Event) {
+	HexHandle::from_root(root).with(ui, |ui, view| {
 		let Some(t) = view.touch.as_mut() else {
 			return;
 		};
-		if std::mem::take(&mut t.panned) {
-			return;
-		}
-		let hit = ui.inclusive_ancestors(ev.target).take(4).find_map(|n| {
-			t.hits
-				.iter()
-				.find(|(el, _)| *el == n)
-				.map(|(_, h)| h.clone())
-		});
-		let Some(hit) = hit else {
+		let Some(finger) = t.pan.as_mut() else {
 			return;
 		};
-		ev.stop();
-		match hit {
-			Hit::Byte(at) if t.picked == Some(at) => {
-				view.pick(ui, None);
+		if let Some(travel) = finger.to(ui, ev.x, ev.y, ev.time) {
+			t.panned = true;
+			if view.touch_scroll(travel[1]) {
 				view.touch_layout(ui);
-				false
-			},
-			Hit::Byte(at) => {
-				view.pick(ui, Some(at));
-				view.touch_reveal(ui, at, false);
-				true
-			},
-			Hit::Fold(run) => {
-				t.open.insert(run.start);
-				let now = ui.now;
-				t.now = now;
-				t.opening = Some((run, now));
-				ui.wake_at(now);
-				t.dirty = true;
-				view.touch_layout(ui);
-				false
-			},
+			}
 		}
-	};
+	});
+}
+
+/// A finger lifts: a flick coasts on.
+fn up(ui: &mut Document, root: NodeId, ev: &Event) {
+	HexHandle::from_root(root).with(ui, |ui, view| {
+		let Some(t) = view.touch.as_mut() else {
+			return;
+		};
+		if let Some(finger) = t.pan.take()
+			&& let Some(flick) = finger.lift(ui, ev.time)
+		{
+			t.flick = Some(flick);
+			let now = ui.now;
+			ui.wake_at(now);
+		}
+	});
+}
+
+/// A tap: a byte is inspected (again: closed), a fold opens.
+fn tap(ui: &mut Document, root: NodeId, ev: &mut Event) {
+	let feel = HexHandle::from_root(root)
+		.with(ui, |ui, view| {
+			let Some(t) = view.touch.as_mut() else {
+				return false;
+			};
+			if std::mem::take(&mut t.panned) {
+				return false;
+			}
+			let hit = ui
+				.inclusive_ancestors(ev.target)
+				.take(4)
+				.find_map(|n| ui.state::<Hit>(n).cloned());
+			let Some(hit) = hit else {
+				return false;
+			};
+			ev.stop();
+			match hit {
+				Hit::Byte(at) if t.picked == Some(at) => {
+					view.pick(ui, None);
+					view.touch_layout(ui);
+					false
+				},
+				Hit::Byte(at) => {
+					view.pick(ui, Some(at));
+					view.touch_reveal(ui, at, false);
+					true
+				},
+				Hit::Fold(run) => {
+					t.open.insert(run.start);
+					let now = ui.now;
+					t.now = now;
+					t.opening = Some((run, now));
+					ui.wake_at(now);
+					t.dirty = true;
+					view.touch_layout(ui);
+					false
+				},
+			}
+		})
+		.unwrap_or(false);
 	if feel {
-		app.feel(Feel::Selection);
+		ui.emit(root, EditorAction::Feel(Feel::Selection));
 	}
 }
 
 /// Wheel travel over the list (`dy` px).
-pub(super) fn wheel<A: 'static>(view: &mut HexView, ui: &mut Ui<A>, dy: f64) {
+pub(super) fn wheel(view: &mut HexView, ui: &mut Document, dy: f64) {
 	if let Some(t) = view.touch.as_mut() {
 		t.flick = None;
 	}

@@ -17,7 +17,7 @@
 //! It opens around the Pencil's hover point, turned (up, down, right, left)
 //! to stay inside the canvas, else shifted, and scaled down in views too
 //! small for it. It stays open while instruments change (as on iPadOS) and
-//! closes on input outside it ([`Ui::light_dismiss`]: the pen touching the
+//! closes on input outside it (top-layer light dismiss: the pen touching the
 //! canvas, a press, scroll or pinch elsewhere; presses on its band, between
 //! the buttons, are its own), on Esc (an open flyout first) and when the
 //! canvas loses focus.
@@ -27,18 +27,22 @@ use std::f64::consts::PI;
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx as gfx;
 use stencil_i18n::tr;
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{
-	Button, ColorPicker, ColorSpectrumClasses, ColorSpectrumHandle, Segmented, SegmentedHandle,
+	Button, ColorPicker, ColorSpectrum, ColorSpectrumClasses, ColorSpectrumHandle, Segmented,
+	SegmentedAction, SegmentedHandle, SpectrumAction,
 };
 use stencil_math::{DVec2, Vec2};
 use stencil_path::PathBuilder;
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PaintCx, Painted, Ui, css::Property as P, ui,
+	Document, Event, EventKind, Key, NodeId, PaintCx, Painted, Tag,
+	css::Property as P,
+	top_layer::{InputTrap, LayerTier},
+	ui,
 };
 
 use super::{
-	CanvasHost, CanvasView, Inner,
+	CanvasView, Inner,
 	chrome::{BRUSHES, ERASERS, INKS, dots, mark, same, title},
 	inner_of,
 	textedit::light_dark,
@@ -420,8 +424,8 @@ struct Band {
 impl Painted for Band {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let Self { center, lo, hi, width } = *self;
-		let s = f64::from(cx.content.w) / (width + 2.0 * SHADOW);
-		let corner = cx.content.origin().as_dvec2();
+		let s = f64::from(cx.content.raw().w) / (width + 2.0 * SHADOW);
+		let corner = cx.content.raw().origin().as_dvec2();
 		let c = corner + (center + SHADOW) * s;
 		let (a0, a1) = ((lo - 90.0).to_radians(), (hi - 90.0).to_radians());
 		let end = |a: f64| c + DVec2::new(a.cos(), a.sin()) * RADIUS * s;
@@ -446,7 +450,10 @@ impl Painted for Band {
 	}
 
 	/// Never culled: the rim's stroke may reach past the box.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -468,7 +475,7 @@ struct Ring;
 
 impl Painted for Ring {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let r = cx.content;
+		let r = cx.content.raw();
 		let c = r.center().as_dvec2();
 		let width = f64::from(r.w) * 0.105;
 		let radius = f64::from(r.w) / 2.0 - width / 2.0;
@@ -494,16 +501,71 @@ impl Painted for Ring {
 	}
 }
 
+/// Node state linking a spectrum or segmented control back to `.cv`.
+#[derive(Clone, Copy)]
+struct PaletteOwner(NodeId);
+
+/// Routes `SpectrumAction` from a palette's color spectrum to the canvas view.
+fn on_spectrum_action(doc: &mut Document, root: NodeId, action: &SpectrumAction) -> bool {
+	let Some(PaletteOwner(cv_root)) = doc.state::<PaletteOwner>(root).copied() else {
+		return false;
+	};
+	let Some(inner) = inner_of(doc, cv_root) else {
+		return false;
+	};
+	match action {
+		SpectrumAction::Preview(point) => {
+			{
+				let mut st = inner.state.borrow_mut();
+				st.palette.field = Some(*point);
+				st.palette.preview = Some(hsl(point[0], 1.0, point[1]));
+			}
+			sync(doc, &inner);
+		},
+		SpectrumAction::Commit(point) => {
+			inner.state.borrow_mut().palette.field = Some(*point);
+			commit(doc, &inner, hsl(point[0], 1.0, point[1]));
+		},
+		SpectrumAction::Cancel => {
+			inner.state.borrow_mut().palette.preview = None;
+			if let Some(p) = inner.state.borrow_mut().palette.open.as_mut() {
+				p.shown = None;
+			}
+			sync(doc, &inner);
+		},
+	}
+	true
+}
+
+/// Routes `SegmentedAction` from a palette's erase-mode selector to the canvas
+/// view.
+fn on_erase_mode_action(doc: &mut Document, root: NodeId, action: &SegmentedAction) -> bool {
+	let SegmentedAction::Select(value) = action;
+	let Some(PaletteOwner(cv_root)) = doc.state::<PaletteOwner>(root).copied() else {
+		return false;
+	};
+	let Some(view) = CanvasView::from_node(doc, cv_root) else {
+		return false;
+	};
+	let mode = if value == "partial" {
+		EraseMode::Partial
+	} else {
+		EraseMode::Object
+	};
+	view.set_style(doc, StyleEdit::EraseMode(mode));
+	true
+}
+
 /// Opens the palette around view point `at` (or where the Pencil hovered),
 /// replacing an open one.
-pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
-	remove(ui, inner);
-	let key = inner.key;
+pub(super) fn open(doc: &mut Document, inner: &Inner, at: DVec2) {
+	remove(doc, inner);
+	let cv_root = inner.root;
 	let (at, view) = {
 		let mut st = inner.state.borrow_mut();
 		(st.palette.hover.take().unwrap_or(at), st.size)
 	};
-	let zoom = f64::from(ui.current_zoom(inner.root)).max(1e-6);
+	let zoom = f64::from(doc.current_zoom(inner.root)).max(1e-6);
 	let (arc, lo, size) = place(at, view, zoom);
 	let design = size / arc.scale;
 	let center = (arc.center - lo) / arc.scale;
@@ -527,30 +589,46 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 	);
 	let (first, last) = (arc.angle(0), arc.angle(SLOTS.len() - 1));
 	let (from, to) = (first.min(last), first.max(last));
-	let r = ui!(ui, inner.root =>
-		<div class="cv-pal" role="dialog" aria-label={tr!("chrome.pencil_palette")} style={style}
-			on:keydown={move |app: &mut A, ev| arc_key(app, key, ev)}
-			on:keyup={|app: &mut A, ev| own_space(app, ev)}>
-			<div ref=band class="cv-pal-band" aria-hidden="true"/>
-			<svg class="cv-pal-hit" aria-hidden="true" width={format!("{:.2}", design.x)}
+	let (mut band, mut hit, mut bar) = Default::default();
+	let root = doc.create(Tag::Div);
+	doc.append(inner.root, root);
+	ui!(patch doc, root =>
+		<div class="cv-pal" role="dialog" aria-label={tr!("chrome.pencil_palette")} style={style}>
+			<div ref={&mut band} class="cv-pal-band" aria-hidden="true"/>
+			<svg ref={&mut hit} class="cv-pal-hit" aria-hidden="true" width={format!("{:.2}", design.x)}
 				height={format!("{:.2}", design.y)}
-				viewBox={format!("0 0 {:.2} {:.2}", design.x, design.y)}
-				on:pointerdown={|_app: &mut A, ev| { ev.prevent(); ev.stop(); }}>
+				viewBox={format!("0 0 {:.2} {:.2}", design.x, design.y)}>
 				<path d={band_line(center, from, to)} fill="none" stroke="transparent"
 					stroke-width={format!("{BAND}")} stroke-linecap="round"/>
 			</svg>
-			<div ref=bar class="cv-pal-arc" role="toolbar" aria-label={tr!("chrome.pencil_tools")}/>
+			<div ref={&mut bar} class="cv-pal-arc" role="toolbar" aria-label={tr!("chrome.pencil_tools")}/>
 		</div>
 	);
-	ui.set_painted(r.band, Band { center, lo: from, hi: to, width: design.x });
-	let root = r.root;
-	ui.light_dismiss(root, None, move |app: &mut A| {
-		let Some(inner) = inner_of(app, key) else {
+	doc.on_event(hit, EventKind::PointerDown, |_, ev| {
+		ev.prevent();
+		ev.stop();
+	});
+	doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
+		if let Some(inner) = inner_of(doc, cv_root) {
+			arc_key(doc, &inner, ev);
+		}
+	});
+	doc.on_event(root, EventKind::KeyUp, own_space);
+	doc.set_painted(band, Band { center, lo: from, hi: to, width: design.x });
+	doc.show_top_layer(root, LayerTier::Popover, InputTrap::None);
+	doc.set_layer_light_dismiss(root, None);
+	doc.on_event(root, EventKind::Dismiss, move |doc, ev| {
+		if ev.target != root {
+			return;
+		}
+		ev.prevent();
+		doc.hide_top_layer(root);
+		let Some(inner) = inner_of(doc, cv_root) else {
 			return;
 		};
 		let open = inner.state.borrow().palette.open.as_ref().map(|p| p.root);
 		if open == Some(root) {
-			close(app.ui(), &inner);
+			close(doc, &inner);
 		}
 	});
 	let at_slot = |i: usize, radius: f64| center + dir(arc.angle(i)) * radius;
@@ -567,10 +645,12 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 				} else {
 					(Icon::Redo, tr!("chrome.redo"), Command::Redo)
 				};
-				let b = round_button(ui, r.bar, &label, &title(&label, command), &spot, move |app| {
-					CanvasView::run(app, key, command);
+				let b = round_button(doc, bar, &label, &title(&label, command), &spot, move |doc| {
+					if let Some(view) = CanvasView::from_node(doc, cv_root) {
+						view.run(doc, command);
+					}
 				});
-				Component::mount(icon, ui, b);
+				IconHandle::mount(icon, doc, b);
 				if slot == Slot::Undo {
 					undo = b;
 				} else {
@@ -588,48 +668,62 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 					mid.x, mid.y
 				);
 				let tip = title(&label, Command::Tool(tool));
-				let b = ui!(ui, r.bar =>
+				let mut pop = NodeId::default();
+				let b = doc.create(Tag::Button);
+				doc.append(bar, b);
+				ui!(patch doc, b =>
 					<button class="cv-pal-tool" aria-label={label}
-						title={tip} style={spot}
-						on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-						on:click={move |app: &mut A, _| choose(app, key, tool, i)}>
-						<span ref=pop class="cv-pal-pop"/>
+						title={tip} style={spot}>
+						<span ref={&mut pop} class="cv-pal-pop"/>
 					</button>
 				);
-				let body = Component::mount(icon, ui, b.pop).root;
-				ui.add_class(body, "cv-pal-body");
-				tools.push((tool, b.root, body));
-				items.push(b.root);
+				doc.on_event(b, EventKind::PointerDown, |_, ev| ev.keep_focus());
+				doc.on_event(b, EventKind::Click, move |doc, _| {
+					if let Some(inner) = inner_of(doc, cv_root) {
+						choose(doc, &inner, tool, i);
+					}
+				});
+				let body = IconHandle::mount(icon, doc, pop).root;
+				doc.add_class(body, "cv-pal-body");
+				tools.push((tool, b, body));
+				items.push(b);
 			},
 			Slot::Color => {
 				let label = tr!("chrome.colors");
-				let b = round_button(ui, r.bar, &label, &label, &spot, move |app| {
-					toggle(app, key, true, COLOR_SLOT);
+				let b = round_button(doc, bar, &label, &label, &spot, move |doc| {
+					if let Some(inner) = inner_of(doc, cv_root) {
+						toggle(doc, &inner, true, COLOR_SLOT);
+					}
 				});
-				ui.add_class(b, "cv-pal-color");
-				ui.set_attr(b, "aria-haspopup", "dialog");
-				let ring = ui!(ui, b =>
-					<span class="cv-pal-ring" aria-hidden="true"><span ref=dot class="cv-pal-dot"/></span>
+				doc.add_class(b, "cv-pal-color");
+				doc.set_attr(b, "aria-haspopup", "dialog");
+				let mut ring_dot = NodeId::default();
+				let ring = doc.create(Tag::Span);
+				doc.append(b, ring);
+				ui!(patch doc, ring =>
+					<span class="cv-pal-ring" aria-hidden="true"><span ref={&mut ring_dot} class="cv-pal-dot"/></span>
 				);
-				ui.set_painted(ring.root, Ring);
+				doc.set_painted(ring, Ring);
 				color = b;
-				dot = ring.dot;
+				dot = ring_dot;
 				items.push(b);
 			},
 			Slot::More => {
 				let label = tr!("chrome.options");
-				let b = round_button(ui, r.bar, &label, &label, &spot, move |app| {
-					toggle(app, key, false, MORE_SLOT);
+				let b = round_button(doc, bar, &label, &label, &spot, move |doc| {
+					if let Some(inner) = inner_of(doc, cv_root) {
+						toggle(doc, &inner, false, MORE_SLOT);
+					}
 				});
-				ui.set_attr(b, "aria-haspopup", "dialog");
-				Component::mount(Icon::More, ui, b);
+				doc.set_attr(b, "aria-haspopup", "dialog");
+				IconHandle::mount(Icon::More, doc, b);
 				more = b;
 				items.push(b);
 			},
 		}
 	}
 	inner.state.borrow_mut().palette.open = Some(Palette {
-		root: r.root,
+		root,
 		arc,
 		lo,
 		pen: at,
@@ -643,24 +737,24 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 		fly: None,
 		shown: None,
 	});
-	sync(ui, inner);
+	sync(doc, inner);
 }
 
 /// A round button on the band.
-fn round_button<A: CanvasHost>(
-	ui: &mut Ui<A>,
+fn round_button(
+	doc: &mut Document,
 	parent: NodeId,
 	label: &str,
 	title: &str,
 	place: &str,
-	action: impl Fn(&mut A) + 'static,
+	action: impl Fn(&mut Document) + 'static,
 ) -> NodeId {
-	let button = Component::<A>::mount(Button::default().title(title), ui, parent).root;
-	ui.add_class(button, "cv-pal-btn");
-	ui.set_attr(button, "aria-label", label.to_owned());
-	ui.set_style(button, place.to_owned());
-	ui.on(button, EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
-	ui.on(button, EventKind::Click, move |app: &mut A, _| action(app));
+	let button = doc.mount_component::<Button>(parent, Button::default().title(title));
+	doc.add_class(button, "cv-pal-btn");
+	doc.set_attr(button, "aria-label", label.to_owned());
+	doc.set_style(button, place.to_owned());
+	doc.on_event(button, EventKind::PointerDown, |_, ev| ev.keep_focus());
+	doc.on_event(button, EventKind::Click, move |doc, _| action(doc));
 	button
 }
 
@@ -672,71 +766,78 @@ pub(super) fn is_open(inner: &Inner) -> bool {
 
 /// Closes the palette with a quick fade; whether it was open. Focus inside
 /// it goes back to the canvas.
-pub(super) fn close<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> bool {
+pub(super) fn close(doc: &mut Document, inner: &Inner) -> bool {
 	let Some(p) = inner.state.borrow_mut().palette.open.take() else {
 		return false;
 	};
 	inner.state.borrow_mut().palette.preview = None;
-	if ui
-		.focused()
-		.is_some_and(|f| f == p.root || ui.ancestors(f).any(|a| a == p.root))
-	{
-		ui.focus(inner.surface);
+	if let Some((fly, _)) = &p.fly {
+		doc.hide_top_layer(fly.root());
 	}
-	ui.add_class(p.root, "out");
+	doc.hide_top_layer(p.root);
+	if doc
+		.focused()
+		.is_some_and(|f| f == p.root || doc.ancestors(f).any(|a| a == p.root))
+	{
+		doc.focus(inner.surface);
+	}
+	doc.add_class(p.root, "out");
 	let root = p.root;
-	ui.after(140.0, move |app: &mut A| app.ui().remove(root));
+	doc.after_for(root, 140.0, move |doc| doc.remove(root));
 	true
 }
 
 /// Removes the palette at once (unmounting, reopening).
-pub(super) fn remove<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+pub(super) fn remove(doc: &mut Document, inner: &Inner) {
 	let open = inner.state.borrow_mut().palette.open.take();
 	if let Some(p) = open {
-		ui.remove(p.root);
+		if let Some((fly, _)) = &p.fly {
+			doc.hide_top_layer(fly.root());
+		}
+		doc.hide_top_layer(p.root);
+		doc.remove(p.root);
 	}
 }
 
 /// Esc: closes the open flyout, else the palette; whether it did.
-pub(super) fn escape<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> bool {
-	if close_fly(ui, inner, true) {
+pub(super) fn escape(doc: &mut Document, inner: &Inner) -> bool {
+	if close_fly(doc, inner, true) {
 		return true;
 	}
-	close(ui, inner)
+	close(doc, inner)
 }
 
 /// Chooses instrument `tool` (in slot `slot`); the palette stays open (as on
 /// iPadOS) until the pen touches the canvas. A tap on the instrument already
 /// chosen opens (or closes) its options beside it, as on iPadOS.
-fn choose<A: CanvasHost>(app: &mut A, key: u64, tool: Tool, slot: usize) {
-	let active = app.canvas(key).is_some_and(|v| v.editor().tool() == tool);
+fn choose(doc: &mut Document, inner: &Inner, tool: Tool, slot: usize) {
+	let active = inner.state.borrow().editor.tool() == tool;
 	if active {
-		toggle(app, key, false, slot);
-	} else {
-		CanvasView::run(app, key, Command::Tool(tool));
+		toggle(doc, inner, false, slot);
+	} else if let Some(view) = CanvasView::from_node(doc, inner.root) {
+		view.run(doc, Command::Tool(tool));
 	}
 }
 
 /// Applies `color` to the active instrument: the highlighter's marker while
 /// it is active, else the pen's ink (and a selection's color); the eraser
 /// and the laser hand over to the pen first.
-fn pick<A: CanvasHost>(app: &mut A, key: u64, color: Color) {
-	let tool = app.canvas(key).map(|v| v.editor().tool());
-	if matches!(tool, Some(Tool::Eraser | Tool::Laser)) {
-		CanvasView::run(app, key, Command::Tool(Tool::Draw));
+fn pick(doc: &mut Document, inner: &Inner, color: Color) {
+	let Some(view) = CanvasView::from_node(doc, inner.root) else {
+		return;
+	};
+	let tool = view.editor().tool();
+	if matches!(tool, Tool::Eraser | Tool::Laser) {
+		view.run(doc, Command::Tool(Tool::Draw));
 	}
-	CanvasView::set_style(app, key, StyleEdit::Color(color));
+	view.set_style(doc, StyleEdit::Color(color));
 }
 
 /// Opens (or closes) the colors (`colors`) or options flyout from the
 /// button in slot `slot` (the ring, "…" or the active instrument), beside
 /// it. Either way to the options toggles the same flyout.
-fn toggle<A: CanvasHost>(app: &mut A, key: u64, colors: bool, slot: usize) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let ui = app.ui();
-	let (same, opener, tool) = {
+fn toggle(doc: &mut Document, inner: &Inner, colors: bool, slot: usize) {
+	let (same, opener, pal_root, tool) = {
 		let st = inner.state.borrow();
 		let Some(p) = &st.palette.open else {
 			return;
@@ -746,24 +847,24 @@ fn toggle<A: CanvasHost>(app: &mut A, key: u64, colors: bool, slot: usize) {
 			Some((Fly::Options(_), _)) => !colors,
 			None => false,
 		};
-		(same, p.items[slot], st.editor.tool())
+		(same, p.items[slot], p.root, st.editor.tool())
 	};
 	if !colors && !has_options(tool) {
 		return;
 	}
-	let keyboard = ui.focused() == Some(opener);
-	close_fly(ui, &inner, false);
+	let keyboard = doc.focused() == Some(opener);
+	close_fly(doc, inner, false);
 	if same {
 		return;
 	}
 	let (fly, first) = if colors {
-		let mut c = colors_fly(ui, &inner);
+		let mut c = colors_fly(doc, inner);
 		let recent = inner.state.borrow().palette.recent.clone();
-		fill_recent(ui, key, &mut c, &recent);
+		fill_recent(doc, inner.root, &mut c, &recent);
 		let first = c.swatches[0];
 		(Fly::Colors(c), first)
 	} else {
-		let o = options_fly(ui, &inner, tool);
+		let o = options_fly(doc, inner, tool);
 		let first = o
 			.modes
 			.first()
@@ -780,16 +881,29 @@ fn toggle<A: CanvasHost>(app: &mut A, key: u64, colors: bool, slot: usize) {
 			p.shown = None;
 		}
 	}
-	place_fly(ui, &inner, root, slot);
-	sync(ui, &inner);
+	place_fly(doc, inner, root, slot);
+	let cv_root = inner.root;
+	doc.show_top_layer(root, LayerTier::Popover, InputTrap::None);
+	doc.set_layer_light_dismiss(root, Some(pal_root));
+	doc.on_event(root, EventKind::Dismiss, move |doc, ev| {
+		if ev.target != root {
+			return;
+		}
+		ev.prevent();
+		doc.hide_top_layer(root);
+		if let Some(inner) = inner_of(doc, cv_root) {
+			close_fly(doc, &inner, true);
+		}
+	});
+	sync(doc, inner);
 	if keyboard {
-		ui.focus(first);
+		doc.focus(first);
 	}
 }
 
 /// Closes the open flyout; whether one was open. Focus in it goes back to
 /// its button with `refocus`, else to the canvas.
-fn close_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, refocus: bool) -> bool {
+fn close_fly(doc: &mut Document, inner: &Inner, refocus: bool) -> bool {
 	let (fly, opener) = {
 		let mut st = inner.state.borrow_mut();
 		st.palette.preview = None;
@@ -804,14 +918,15 @@ fn close_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, refocus: bool) -> bool {
 		(fly, p.items[slot])
 	};
 	let root = fly.root();
-	let inside = ui
+	let inside = doc
 		.focused()
-		.is_some_and(|f| f == root || ui.ancestors(f).any(|a| a == root));
-	ui.remove(root);
+		.is_some_and(|f| f == root || doc.ancestors(f).any(|a| a == root));
+	doc.hide_top_layer(root);
+	doc.remove(root);
 	if inside {
-		ui.focus(if refocus { opener } else { inner.surface });
+		doc.focus(if refocus { opener } else { inner.surface });
 	}
-	sync(ui, inner);
+	sync(doc, inner);
 	true
 }
 
@@ -838,22 +953,22 @@ const PEN_ROOM: f64 = 16.0;
 
 /// The canvas chrome's floating bars (tool bar, view pill, style panel) as
 /// view-px boxes (corner, size); hidden ones are left out.
-fn chrome_boxes<A: 'static>(ui: &mut Ui<A>, inner: &Inner) -> Vec<(DVec2, DVec2)> {
+fn chrome_boxes(doc: &mut Document, inner: &Inner) -> Vec<(DVec2, DVec2)> {
 	let Some(chrome) = &inner.chrome else {
 		return Vec::new();
 	};
 	let bars = [
-		chrome.tools.first().and_then(|&(_, b)| ui.parent(b)),
-		ui.parent(chrome.undo),
+		chrome.tools.first().and_then(|&(_, b)| doc.parent(b)),
+		doc.parent(chrome.undo),
 		Some(chrome.style.root),
 	];
-	let origin = ui.rect(inner.surface);
+	let origin = doc.rect(inner.surface).raw();
 	let origin = origin.origin().as_dvec2();
 	bars
 		.into_iter()
 		.flatten()
 		.filter_map(|bar| {
-			let r = ui.rect(bar);
+			let r = doc.rect(bar).raw();
 			(r.w > 0.0 && r.h > 0.0).then(|| {
 				let corner = r.origin().as_dvec2() - origin;
 				(corner, DVec2::from(r.size().as_dsize()))
@@ -872,7 +987,7 @@ fn overlaps(a: (DVec2, DVec2), b: (DVec2, DVec2)) -> bool {
 /// else inside it, else above or below the whole palette; then the first
 /// of those clear of the band alone; failing all, outside shifted into the
 /// view.
-fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize) {
+fn place_fly(doc: &mut Document, inner: &Inner, fly: NodeId, slot: usize) {
 	let (arc, lo, pen, view) = {
 		let st = inner.state.borrow();
 		let Some(p) = &st.palette.open else {
@@ -880,10 +995,10 @@ fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize
 		};
 		(p.arc, p.lo, p.pen, st.size)
 	};
-	let bars = chrome_boxes(ui, inner);
+	let bars = chrome_boxes(doc, inner);
 	// Lays the new flyout out to read its size.
-	ui.rect(fly);
-	let size = DVec2::from(ui.box_size(fly).as_dsize());
+	doc.rect(fly).raw();
+	let size = DVec2::from(doc.box_size(fly).as_dsize());
 	let u = dir(arc.angle(slot));
 	let anchor = arc.center + u * RADIUS * arc.scale;
 	// How far the box's center sits from its edge along `u`.
@@ -924,7 +1039,7 @@ fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize
 	let corner = mid - size / 2.0;
 	let local = (corner - lo) / arc.scale;
 	let origin = (anchor - corner) / arc.scale;
-	ui.set_style(
+	doc.set_style(
 		fly,
 		format!(
 			"left:{:.2}px;top:{:.2}px;transform-origin:{:.2}px {:.2}px",
@@ -934,8 +1049,8 @@ fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize
 }
 
 /// Builds the colors flyout into the open palette.
-fn colors_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> Colors {
-	let key = inner.key;
+fn colors_fly(doc: &mut Document, inner: &Inner) -> Colors {
+	let cv_root = inner.root;
 	let parent = inner
 		.state
 		.borrow()
@@ -943,8 +1058,9 @@ fn colors_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> Colors {
 		.open
 		.as_ref()
 		.map_or(inner.root, |p| p.root);
-	let picker = Component::<A>::mount(
-		ColorPicker::spectrum(ColorSpectrumClasses {
+	let spec_root = doc.mount_component::<ColorSpectrum<()>>(
+		parent,
+		ColorPicker::<()>::spectrum(ColorSpectrumClasses {
 			root:         "cv-pal-fly cv-pal-colors",
 			swatches:     "cv-colors",
 			field:        "cv-pal-field",
@@ -952,52 +1068,43 @@ fn colors_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> Colors {
 			recent:       "cv-pal-recent",
 			recent_label: "cv-lbl",
 			chips:        "cv-pal-chips",
-		})
-		.on_preview(move |app: &mut A, point| {
-			let Some(inner) = inner_of(app, key) else {
-				return;
-			};
-			{
-				let mut st = inner.state.borrow_mut();
-				st.palette.field = Some(*point);
-				st.palette.preview = Some(hsl(point[0], 1.0, point[1]));
-			}
-			sync(app.ui(), &inner);
-		})
-		.on_commit(move |app: &mut A, point| {
-			let Some(inner) = inner_of(app, key) else {
-				return;
-			};
-			inner.state.borrow_mut().palette.field = Some(*point);
-			commit(app, &inner, hsl(point[0], 1.0, point[1]));
-		})
-		.on_cancel(move |app: &mut A| {
-			let Some(inner) = inner_of(app, key) else {
-				return;
-			};
-			inner.state.borrow_mut().palette.preview = None;
-			if let Some(p) = inner.state.borrow_mut().palette.open.as_mut() {
-				p.shown = None;
-			}
-			sync(app.ui(), &inner);
 		}),
-		ui,
-		parent,
 	);
+	doc.set_state(spec_root, PaletteOwner(cv_root));
+	doc.receive_action::<SpectrumAction>(spec_root, on_spectrum_action);
+	let top = doc.children(spec_root);
+	let swatches_node = top[0];
+	let field = top[1];
+	let recent = top[2];
+	let knob = doc.children(field)[0];
+	let r_children = doc.children(recent);
+	let picker = ColorSpectrumHandle {
+		root: spec_root,
+		swatches: swatches_node,
+		field,
+		knob,
+		recent,
+		recent_label: r_children[0],
+		chips: r_children[1],
+	};
 	if let Some(point) = inner.state.borrow().palette.field {
-		picker.seed_point(ui, point);
+		picker.seed_point(doc, point);
 	}
 	let swatches = Swatch::ALL
 		.iter()
 		.map(|&s| {
 			picker.swatch(
-				ui,
+				doc,
 				picker.swatches,
 				&s.label(),
 				&light_dark(Color::Swatch(s)),
 				"cv-sw",
 				"cv-chip",
-				move |app: &mut A| pick(app, key, Color::Swatch(s)),
+				move |doc| {
+					if let Some(inner) = inner_of(doc, cv_root) {
+						pick(doc, &inner, Color::Swatch(s));
+					}
+				},
 			)
 		})
 		.collect();
@@ -1005,8 +1112,8 @@ fn colors_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> Colors {
 }
 
 /// Builds the options flyout for `tool` into the open palette.
-fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> ToolOptions {
-	let key = inner.key;
+fn options_fly(doc: &mut Document, inner: &Inner, tool: Tool) -> ToolOptions {
+	let cv_root = inner.root;
 	let parent = inner
 		.state
 		.borrow()
@@ -1016,7 +1123,9 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 		.map_or(inner.root, |p| p.root);
 	let (_, name) = instrument(tool);
 	let name = tr!(name);
-	let r = ui!(ui, parent =>
+	let fly = doc.create(Tag::Div);
+	doc.append(parent, fly);
+	ui!(patch doc, fly =>
 		<div class="cv-pal-fly cv-pal-opts" role="dialog" aria-label={tr!("chrome.tool_options", name = &name)}>
 			<div class="cv-pal-head">{name}</div>
 		</div>
@@ -1024,45 +1133,45 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 	// The pen's types, illustrated, above its sizes (Freeform's top row).
 	let mut brushes = Vec::new();
 	if tool == Tool::Draw {
-		let row = ui!(ui, r.root =>
+		let row = doc.create(Tag::Div);
+		doc.append(fly, row);
+		ui!(patch doc, row =>
 			<div class="cv-pal-brushes" role="radiogroup" aria-label={tr!("chrome.pen_type")}/>
 		);
 		for &(brush, icon, label) in &BRUSHES {
 			let label = tr!(label);
-			let b = ui!(ui, row.root =>
+			let b = doc.create(Tag::Button);
+			doc.append(row, b);
+			ui!(patch doc, b =>
 				<button class="cv-pal-brush" role="radio" aria-label={label.clone()}
-					title={label}
-					on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-					on:click={move |app: &mut A, _| {
-						CanvasView::set_style(app, key, StyleEdit::Brush(brush));
-					}}/>
-			)
-			.root;
-			Component::mount(icon, ui, b);
+					title={label}/>
+			);
+			doc.on_event(b, EventKind::PointerDown, |_, ev| ev.keep_focus());
+			doc.on_event(b, EventKind::Click, move |doc, _| {
+				if let Some(view) = CanvasView::from_node(doc, cv_root) {
+					view.set_style(doc, StyleEdit::Brush(brush));
+				}
+			});
+			IconHandle::mount(icon, doc, b);
 			brushes.push((brush, b));
 		}
 	}
 	let mut modes = Vec::new();
 	let mode_selector = if tool == Tool::Eraser {
-		let seg = Component::<A>::mount(
-			Segmented::default()
+		let seg_root = doc.mount_component::<Segmented<()>>(
+			fly,
+			Segmented::<()>::default()
 				.option("object", tr!("chrome.object"))
 				.option("partial", tr!("chrome.partial"))
-				.value("object")
-				.on_change(move |app: &mut A, value| {
-					let mode = if value == "partial" {
-						EraseMode::Partial
-					} else {
-						EraseMode::Object
-					};
-					CanvasView::set_style(app, key, StyleEdit::EraseMode(mode));
-				}),
-			ui,
-			r.root,
+				.value("object"),
 		);
-		ui.add_class(seg.root, "cv-seg");
-		ui.set_attr(seg.root, "aria-label", tr!("chrome.erase"));
-		let buttons = ui.children(seg.root)[1..].to_vec();
+		doc.set_state(seg_root, PaletteOwner(cv_root));
+		doc.receive_action::<SegmentedAction>(seg_root, on_erase_mode_action);
+		let thumb = doc.children(seg_root)[0];
+		let seg = SegmentedHandle { root: seg_root, thumb };
+		doc.add_class(seg.root, "cv-seg");
+		doc.set_attr(seg.root, "aria-label", tr!("chrome.erase"));
+		let buttons = doc.children(seg.root)[1..].to_vec();
 		for (node, (mode, label, tip)) in buttons.into_iter().zip([
 			(EraseMode::Object, tr!("chrome.object"), tr!("chrome.object_eraser_erases_whole_shapes")),
 			(
@@ -1071,10 +1180,10 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 				tr!("chrome.partial_eraser_erases_only_the_ink_under_it"),
 			),
 		]) {
-			ui.add_class(node, "cv-tab");
-			ui.set_attr(node, "aria-label", tr!("chrome.eraser_mode", label = label));
-			ui.set_attr(node, "title", tip);
-			ui.on(node, EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
+			doc.add_class(node, "cv-tab");
+			doc.set_attr(node, "aria-label", tr!("chrome.eraser_mode", label = label));
+			doc.set_attr(node, "title", tip);
+			doc.on_event(node, EventKind::PointerDown, |_, ev| ev.keep_focus());
 			modes.push((mode, node));
 		}
 		Some(seg)
@@ -1088,21 +1197,21 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 	} else {
 		StyleEdit::InkSize
 	};
-	let (_, buttons) = dots(ui, r.root, key, &tr!("chrome.size"), presets, edit);
+	let (_, buttons) = dots(doc, fly, cv_root, &tr!("chrome.size"), presets, edit);
 	let sizes = presets.iter().copied().zip(buttons).collect();
-	ToolOptions { root: r.root, tool, sizes, modes, mode_selector, brushes }
+	ToolOptions { root: fly, tool, sizes, modes, mode_selector, brushes }
 }
 
 /// Space released on a palette button: kept from the canvas (whose Space
 /// is the hand), not prevented, so the button still activates.
-fn own_space<A: CanvasHost>(app: &mut A, ev: &mut Event) {
-	if ev.key == Some(Key::Space) && app.ui().closest(ev.target, "button").is_some() {
+fn own_space(doc: &mut Document, ev: &mut Event) {
+	if ev.key == Some(Key::Space) && doc.closest(ev.target, "button").is_some() {
 		ev.stop();
 	}
 }
 
 /// Sets custom `color`, remembering it among the recent ones.
-fn commit<A: CanvasHost>(app: &mut A, inner: &Inner, color: Rgba8) {
+fn commit(doc: &mut Document, inner: &Inner, color: Rgba8) {
 	{
 		let mut guard = inner.state.borrow_mut();
 		let st = &mut *guard;
@@ -1114,24 +1223,20 @@ fn commit<A: CanvasHost>(app: &mut A, inner: &Inner, color: Rgba8) {
 		if let Some(p) = local.open.as_mut()
 			&& let Some((Fly::Colors(c), _)) = p.fly.as_mut()
 		{
-			fill_recent(app.ui(), inner.key, c, &local.recent);
+			fill_recent(doc, inner.root, c, &local.recent);
 			p.shown = None;
 		}
 	}
-	pick(app, inner.key, Color::Rgba(color));
+	pick(doc, inner, Color::Rgba(color));
 }
 
 /// Arrow keys, Home and End move focus along the arc; Enter and Space stay
 /// with the focused button (not the canvas's keys).
-fn arc_key<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let ui = app.ui();
+fn arc_key(doc: &mut Document, inner: &Inner, ev: &mut Event) {
 	let Some(k) = ev.key else {
 		return;
 	};
-	if matches!(k, Key::Enter | Key::Space) && ui.closest(ev.target, "button").is_some() {
+	if matches!(k, Key::Enter | Key::Space) && doc.closest(ev.target, "button").is_some() {
 		ev.stop();
 		return;
 	}
@@ -1159,7 +1264,7 @@ fn arc_key<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		Key::Home => 0,
 		_ => last,
 	};
-	ui.focus(items[to]);
+	doc.focus(items[to]);
 }
 
 /// What the palette should show.
@@ -1213,7 +1318,7 @@ fn shown(inner: &Inner) -> Option<Shown> {
 /// Brings the open palette up to date with the editor (instrument, tips,
 /// ring, undo and redo, the open flyout's marks); cheap while nothing it
 /// shows changed.
-pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 	let Some(now) = shown(inner) else {
 		return;
 	};
@@ -1222,7 +1327,7 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	if let Some((1, built, _)) = now.fly
 		&& built != now.tool
 	{
-		close_fly(ui, inner, false);
+		close_fly(doc, inner, false);
 		return;
 	}
 	let mut st = inner.state.borrow_mut();
@@ -1236,11 +1341,11 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	let options = matches!(now.fly, Some((1, ..)));
 	for &(tool, button, body) in &p.tools {
 		let active = tool == now.tool;
-		mark(ui, button, active);
+		mark(doc, button, active);
 		// The active instrument opens its options too.
 		if has_options(tool) {
 			let expanded = active && options;
-			ui.set_attr(button, "aria-expanded", if expanded { "true" } else { "false" });
+			doc.set_attr(button, "aria-expanded", if expanded { "true" } else { "false" });
 		}
 		// The pens' tips and bands in their ink (`currentColor` in the
 		// illustration).
@@ -1249,15 +1354,15 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 			Tool::Highlight => now.marker,
 			_ => continue,
 		};
-		ui.style(body).text(P::Color, &light_dark(ink));
+		doc.style(body).text(P::Color, &light_dark(ink));
 	}
-	let dim = |ui: &mut Ui<A>, node: NodeId, off: bool| {
-		ui.toggle_class(node, "dis", off);
-		ui.set_attr(node, "aria-disabled", if off { "true" } else { "false" });
+	let dim = |doc: &mut Document, node: NodeId, off: bool| {
+		doc.toggle_class(node, "dis", off);
+		doc.set_attr(node, "aria-disabled", if off { "true" } else { "false" });
 	};
-	dim(ui, p.undo, !now.undo);
-	dim(ui, p.redo, !now.redo);
-	dim(ui, p.more, !has_options(now.tool));
+	dim(doc, p.undo, !now.undo);
+	dim(doc, p.redo, !now.redo);
+	dim(doc, p.more, !has_options(now.tool));
 	let (_, name) = instrument(now.tool);
 	let name = tr!(name);
 	let more = if has_options(now.tool) {
@@ -1265,17 +1370,17 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	} else {
 		tr!("chrome.options").into_owned()
 	};
-	ui.set_attr(p.more, "title", more);
-	ui.set_style(p.dot, format!("background:{}", light_dark(now.color)));
-	let expand = |ui: &mut Ui<A>, node: NodeId, on: bool| {
-		ui.toggle_class(node, "on", on);
-		ui.set_attr(node, "aria-expanded", if on { "true" } else { "false" });
+	doc.set_attr(p.more, "title", more);
+	doc.set_style(p.dot, format!("background:{}", light_dark(now.color)));
+	let expand = |doc: &mut Document, node: NodeId, on: bool| {
+		doc.toggle_class(node, "on", on);
+		doc.set_attr(node, "aria-expanded", if on { "true" } else { "false" });
 	};
-	expand(ui, p.color, matches!(now.fly, Some((0, ..))));
+	expand(doc, p.color, matches!(now.fly, Some((0, ..))));
 	// "…" lights only when it opened the options (not the instrument's tap).
-	expand(ui, p.more, matches!(now.fly, Some((1, _, MORE_SLOT))));
+	expand(doc, p.more, matches!(now.fly, Some((1, _, MORE_SLOT))));
 	match p.fly.as_ref().map(|f| &f.0) {
-		Some(Fly::Colors(c)) => sync_colors(ui, c, &now),
+		Some(Fly::Colors(c)) => sync_colors(doc, c, &now),
 		Some(Fly::Options(o)) => {
 			for &(s, node) in &o.sizes {
 				let size = if o.tool == Tool::Eraser {
@@ -1284,7 +1389,7 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 					now.size
 				};
 				let on = same(Some(size), s);
-				mark(ui, node, on);
+				mark(doc, node, on);
 			}
 			if let Some(selector) = o.mode_selector {
 				let value = if now.erase == EraseMode::Partial {
@@ -1292,12 +1397,12 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 				} else {
 					"object"
 				};
-				selector.set_value(ui, value);
+				selector.set_value(doc, value);
 			}
 			for &(brush, node) in &o.brushes {
 				let on = brush == now.brush;
-				mark(ui, node, on);
-				ui.set_attr(node, "aria-checked", if on { "true" } else { "false" });
+				mark(doc, node, on);
+				doc.set_attr(node, "aria-checked", if on { "true" } else { "false" });
 			}
 		},
 		None => {},
@@ -1305,34 +1410,32 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 }
 
 /// Marks the colors flyout's swatches, recent chips and knob.
-fn sync_colors<A: 'static>(ui: &mut Ui<A>, c: &Colors, now: &Shown) {
+fn sync_colors(doc: &mut Document, c: &Colors, now: &Shown) {
 	for (&s, &node) in Swatch::ALL.iter().zip(&c.swatches) {
-		c.picker.select(ui, node, now.color == Color::Swatch(s));
+		c.picker.select(doc, node, now.color == Color::Swatch(s));
 	}
 	for &(rgb, node) in &c.shown {
-		c.picker.select(ui, node, now.color == Color::Rgba(rgb));
+		c.picker.select(doc, node, now.color == Color::Rgba(rgb));
 	}
-	c.picker.set_point(ui, now.knob);
+	c.picker.set_point(doc, now.knob);
 }
 
 /// Rebuilds the colors flyout's recent chips for `recent`, newest first.
-fn fill_recent<A: CanvasHost>(ui: &mut Ui<A>, key: u64, c: &mut Colors, recent: &[Rgba8]) {
+fn fill_recent(doc: &mut Document, cv_root: NodeId, c: &mut Colors, recent: &[Rgba8]) {
 	for (_, node) in c.shown.drain(..) {
-		ui.remove(node);
+		doc.remove(node);
 	}
 	for &rgb in recent {
 		let name = tr!("chrome.custom_color", color = hex(rgb));
-		let node = c.picker.swatch(
-			ui,
-			c.picker.chips,
-			&name,
-			&hex(rgb),
-			"cv-sw",
-			"cv-chip",
-			move |app: &mut A| pick(app, key, Color::Rgba(rgb)),
-		);
+		let node =
+			c.picker
+				.swatch(doc, c.picker.chips, &name, &hex(rgb), "cv-sw", "cv-chip", move |doc| {
+					if let Some(inner) = inner_of(doc, cv_root) {
+						pick(doc, &inner, Color::Rgba(rgb));
+					}
+				});
 		c.shown.push((rgb, node));
 	}
 	// Its room is kept while empty, so the flyout never grows over the band.
-	c.picker.set_recent_empty(ui, recent.is_empty());
+	c.picker.set_recent_empty(doc, recent.is_empty());
 }

@@ -1,5 +1,6 @@
 /* recorder panel (dt-rec-) and device toolbar (dt-dev-) */
-.dt {
+@scope (.dt) {
+:scope {
 	/* text buttons in the recorder's and device toolbar's bars */
 	.dt-rec-btn,
 	.dt-dev-preset {
@@ -315,4 +316,5 @@
 			white-space: nowrap;
 		}
 	}
+}
 }

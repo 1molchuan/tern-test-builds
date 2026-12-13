@@ -3,7 +3,10 @@
    Springs are (duration, bounce): smooth (.5, 0), snappy (.5, .15); exits
    take about half the entrance. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	/* ---------- the solid primary and its flat secondary twin */
 	.lk-p,
 	.lk-q {
@@ -494,10 +497,12 @@ html.tn-phone {
 			border-radius: 24px;
 		}
 	}
+	}
 }
 
 /* ---------- the Attention sheet (attention.rs) */
-html.tn-phone {
+@scope (html.tn-phone) {
+	:scope {
 	/* Clear leads the header; Chat and ⋯ sit before Done on their pages */
 	.at-clear,
 	.at-hb {
@@ -903,7 +908,7 @@ html.tn-phone {
 		align-items: center;
 		gap: 8px;
 		height: 44px;
-		&[hidden] {
+		.at-sheet:not(.at-entry-page) & {
 			display: none;
 		}
 		.ps-primary {
@@ -975,7 +980,7 @@ html.tn-phone {
 			min-height: 44px;
 		}
 		/* the field's line centered in the pill (carly.css centers its 20px box) */
-		.cy-input {
+		.cy-editor .fld-area::part(input) {
 			line-height: 20px;
 		}
 		.cy-card {
@@ -1084,6 +1089,7 @@ html.tn-phone {
 	.tn-bn-b {
 		font-size: 14px;
 		line-height: 19px;
+	}
 	}
 }
 

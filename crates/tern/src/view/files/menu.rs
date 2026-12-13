@@ -30,8 +30,12 @@ enum Target {
 
 /// Row `label` with icon `icon` and the chord `keys` as keybinds spell it
 /// (`alt+cmd+enter`; empty: none), running `run`.
-fn row(label: &str, icon: Icon, keys: &str, run: impl Fn(&mut Tern) + 'static) -> MenuItem<Tern> {
-	let row = MenuItem::new(label).lead(icon).on_click(run);
+fn row(label: &str, icon: Icon, keys: &str, run: impl Fn(&mut Tern) + 'static) -> MenuItem {
+	let run = std::rc::Rc::new(run);
+	let row = MenuItem::new(label).lead(icon).on_click(move |doc| {
+		let run = run.clone();
+		crate::view::defer(doc, move |app| run(app));
+	});
 	if keys.is_empty() {
 		row
 	} else {
@@ -40,7 +44,7 @@ fn row(label: &str, icon: Icon, keys: &str, run: impl Fn(&mut Tern) + 'static) -
 }
 
 /// Copy Path and Copy Relative Path (`Paths` for several entries).
-fn copy_rows(many: bool) -> [MenuItem<Tern>; 2] {
+fn copy_rows(many: bool) -> [MenuItem; 2] {
 	[
 		row(
 			&stencil_i18n::tr!(
@@ -68,7 +72,7 @@ fn copy_rows(many: bool) -> [MenuItem<Tern>; 2] {
 /// Upload Files… and Download for a remote root's rows (`folder`: the
 /// menu is a folder's, which takes uploads); none on this machine's.
 #[cfg(desktop)]
-fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
+fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem> {
 	let mut items = Vec::new();
 	if !local {
 		items.push(MenuItem::separator());
@@ -91,7 +95,7 @@ fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
 }
 
 /// Reveal in Finder, or the platform's file manager (local roots only).
-fn reveal_row() -> MenuItem<Tern> {
+fn reveal_row() -> MenuItem {
 	row(&stencil_platform::reveal_label(), Icon::FolderGo, "alt+cmd+r", ops::reveal_in_finder)
 }
 
@@ -358,7 +362,7 @@ pub fn more(app: &mut Tern, button: NodeId) {
 
 /// New file · New folder · Paste · Collapse all · Pin/Follow · Open
 /// folder… · the view toggles · Reveal root in Finder.
-fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
+fn general(app: &Tern) -> Vec<MenuItem> {
 	let s = &app.session.settings.file_tree;
 	let pinned = app
 		.session

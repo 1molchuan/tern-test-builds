@@ -5,154 +5,119 @@
 //! and back finds the same text, input rules and their undo reach the
 //! document, and the caret shows where and as tall as the text it is in.
 
-use std::fmt::Write as _;
+use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
-use stencil_textbuf::{Rope, Transaction, encoding};
+use stencil_code::{CodePolicy, Document, FileMeta, Kind, OpenTarget};
+use stencil_markdown::edit::NodeType;
+use stencil_textbuf::{Rope, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
-	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, TextPos,
-	Ui, gfx::Rect,
+	EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, PointerType, TextPos,
+	gfx::Rect,
 };
 
 mod glue;
 mod parity;
 
-use stencil_code::{CodeHost, CodeMut, Document, FileMeta, Kind, Mode, OpenTarget};
-use stencil_markdown::edit::NodeType;
+use super::{MarkdownEditor, MarkdownHandle, MarkdownNode};
+use crate::host::{EditorAction, EditorPolicy};
 
-use super::MarkdownEditor;
-use crate::{EditorHost, EditorMut, FileAction, FileView, SaveRequest};
-
-/// A host with one file view over one document (the chrome's tests use it
-/// too).
-pub(super) struct App {
-	/// The UI.
-	pub ui:     Ui<Self>,
-	/// The file view.
-	pub view:   Option<FileView>,
-	/// The document.
-	pub doc:    Document,
+/// Host-side tracking state recorded from [`EditorAction`]s and policy hooks.
+#[derive(Default)]
+struct HostState {
 	/// Edits the host was told of.
-	pub edited: usize,
+	edited: usize,
 	/// The text as the host's edits made it (`None`: untracked): each one
 	/// applies only to the text the ones before it made, as a file
 	/// replica's do.
-	pub told:   Option<Rope>,
+	told:   Option<Rope>,
 	/// Links the host was asked to open.
-	pub opened: Vec<OpenTarget>,
+	opened: Vec<OpenTarget>,
 	/// Times the host was asked for an image picker (it has none).
-	pub picks:  usize,
+	picks:  usize,
 	/// Times the host was asked for a clipboard image (it says it has one
 	/// and leaves the answer to the test).
-	pub pastes: usize,
-	/// Whether language menus offer "Add a language…".
-	pub adds:   bool,
+	pastes: usize,
 	/// Times the host was asked to add a language.
-	pub added:  usize,
+	added:  usize,
 }
 
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
+fn on_editor_action(ui: &mut stencil_ui::Document, host: NodeId, action: &EditorAction) -> bool {
+	let Some(log) = ui.state::<Rc<RefCell<HostState>>>(host).cloned() else {
+		return false;
+	};
+	let mut log = log.borrow_mut();
+	match action {
+		EditorAction::Edited(tx) => {
+			log.edited += 1;
+			if let Some(told) = &mut log.told {
+				told.apply(&tx.changes);
+			}
+			true
+		},
+		EditorAction::Open { target, .. } => {
+			log.opened.push(target.clone());
+			true
+		},
+		EditorAction::AddLanguage => {
+			log.added += 1;
+			true
+		},
+		_ => false,
 	}
 }
 
-impl CodeHost for App {
-	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
-		crate::file_code(self, id, slot)
-	}
-
-	fn edited(&mut self, _id: u64, tx: &Transaction) {
-		self.edited += 1;
-		if let Some(told) = &mut self.told {
-			told.apply(&tx.changes);
-		}
-	}
-
-	fn open(&mut self, _id: u64, target: &OpenTarget, _mods: Modifiers) {
-		self.opened.push(target.clone());
-	}
-
-	fn set_font_size(&mut self, _id: u64, _px: u16) {}
-}
-
-impl EditorHost for App {
-	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-		Some(EditorMut {
-			ui:   &mut self.ui,
-			view: self.view.as_mut()?,
-			doc:  Some((&mut self.doc).into()),
-		})
-	}
-
-	fn pick_image(&mut self, _id: u64) -> bool {
-		self.picks += 1;
-		false
-	}
-
-	fn paste_image(&mut self, _id: u64) -> bool {
-		self.pastes += 1;
-		true
-	}
-
-	/// The document lives in `/docs`: files there link relative to it.
-	fn link_path(&self, _id: u64, path: &std::path::Path) -> Option<String> {
-		path
-			.strip_prefix("/docs")
-			.ok()
-			.map(|p| p.to_string_lossy().into_owned())
-	}
-
-	fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-	fn mode(&mut self, _id: u64, _mode: Mode) {}
-
-	fn action(&mut self, _id: u64, _action: FileAction) {}
-
-	fn waker(&self) -> Wake {
-		Wake::Noop
-	}
-
-	fn adds_languages(&self) -> bool {
-		self.adds
-	}
-
-	fn add_language(&mut self, _id: u64) {
-		self.added += 1;
-	}
+/// A host with one Markdown editor over one document (the chrome's tests
+/// use it too).
+pub(super) struct App {
+	/// The UI document.
+	pub ui:   stencil_ui::Document,
+	/// The container node providing editor/code policies and receiving actions.
+	pub host: NodeId,
+	/// The mounted Markdown handle.
+	pub md:   MarkdownHandle,
+	/// The shared text document.
+	pub doc:  Rc<RefCell<Document>>,
+	/// Tracked host notifications and policy invocations.
+	log:      Rc<RefCell<HostState>>,
 }
 
 impl App {
 	/// The Markdown editor.
 	pub fn md(&mut self) -> &mut MarkdownEditor {
 		self
-			.view
-			.as_mut()
-			.and_then(FileView::markdown_mut)
+			.ui
+			.state_mut::<MarkdownNode>(self.md.root())
+			.map(|n| &mut n.view)
 			.expect("mounted")
 	}
 
-	/// The editor with the UI and the document.
-	pub fn parts(&mut self) -> (&mut MarkdownEditor, &mut Ui<Self>, &mut Document) {
-		let Self { ui, view, doc, .. } = self;
-		(
-			view
-				.as_mut()
-				.and_then(FileView::markdown_mut)
-				.expect("mounted"),
-			ui,
-			doc,
-		)
+	/// Runs `f` with the editor, the UI document, and the text document.
+	pub fn with<R>(
+		&mut self,
+		f: impl FnOnce(&mut MarkdownEditor, &mut stencil_ui::Document, &mut Document) -> R,
+	) -> R {
+		self
+			.md
+			.with(&mut self.ui, |ui, md, doc| f(md, ui, doc.expect("doc")))
+			.expect("mounted")
 	}
 
 	/// The document's text.
 	pub fn text(&self) -> String {
-		self.doc.text.text(0..self.doc.text.len()).into_owned()
+		let doc = self.doc.borrow();
+		doc.text.text(0..doc.text.len()).into_owned()
+	}
+
+	/// Whether the editor holds keyboard focus.
+	pub fn editing(&self) -> bool {
+		let ed = self.md.view(&self.ui).expect("mounted").editor.root();
+		self.ui.focused() == Some(ed)
 	}
 
 	/// Sends `event` through the window's input path.
 	pub fn send(&mut self, event: InputEvent) {
-		Ui::handle_input(self, event);
+		self.ui.handle_input(event);
 	}
 
 	/// Types `text`.
@@ -175,15 +140,68 @@ impl App {
 		self.send(InputEvent::PointerUp { x, y, button, pointer, mods });
 	}
 
+	/// Moves the pointer to viewport (`x`, `y`), no button down.
+	pub fn hover(&mut self, x: f32, y: f32) {
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		self.send(InputEvent::PointerMove { x, y, pointer, mods });
+	}
+
 	/// The caret's rect (viewport px), as the overlay draws it.
 	pub fn caret(&mut self) -> Option<Rect> {
-		let (md, ui, _) = self.parts();
-		md.editor.caret_rect(ui)
+		self.with(|md, ui, _| md.editor.caret_rect(ui))
 	}
 
 	/// The selection head (source offset).
 	pub fn head(&mut self) -> usize {
 		self.md().selection().head
+	}
+
+	/// Edits reported to the host.
+	pub fn edited(&self) -> usize {
+		self.log.borrow().edited
+	}
+
+	/// Starts or clears incremental edit-tracking against `rope`.
+	pub fn set_told(&mut self, rope: Option<Rope>) {
+		self.log.borrow_mut().told = rope;
+	}
+
+	/// Text accumulated from incremental [`EditorAction::Edited`] notifications.
+	pub fn told_text(&self) -> String {
+		let log = self.log.borrow();
+		let told = log.told.as_ref().expect("tracked");
+		told.text(0..told.len()).into_owned()
+	}
+
+	/// Links the host was asked to open.
+	pub fn opened(&self) -> Vec<OpenTarget> {
+		self.log.borrow().opened.clone()
+	}
+
+	/// Times the host was asked for an image picker.
+	pub fn picks(&self) -> usize {
+		self.log.borrow().picks
+	}
+
+	/// Times the host was asked for a clipboard image.
+	pub fn pastes(&self) -> usize {
+		self.log.borrow().pastes
+	}
+
+	/// Sets whether language menus offer "Add a language…".
+	pub fn set_adds(&mut self, on: bool) {
+		let mut policy = self
+			.ui
+			.context::<EditorPolicy>(self.host)
+			.cloned()
+			.unwrap_or_default();
+		policy.adds_languages = on;
+		self.ui.provide(self.host, policy);
+	}
+
+	/// Times the host was asked to add a language.
+	pub fn added(&self) -> usize {
+		self.log.borrow().added
 	}
 }
 
@@ -217,63 +235,84 @@ fn corpus(bytes: usize) -> String {
 	s
 }
 
-/// A file view showing `text` rendered in a 1280×800 viewport, focused.
+/// A Markdown editor showing `text` in a 1280×800 viewport, focused.
 pub(super) fn app(text: &str) -> App {
 	let waker: Wake = Wake::Noop;
 	let meta =
 		FileMeta::new("doc.md", Kind::Markdown, text.len() as u64, encoding::Meta::default(), false);
-	let doc = Document::new(Rope::from(text), meta, &waker);
-	let mut ui = Ui::<App>::new();
+	let doc = Rc::new(RefCell::new(Document::new(Rope::from(text), meta, &waker)));
+	let mut ui = stencil_ui::Document::new();
 	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 	stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::install(&mut ui);
 	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 	ui.set_viewport(1280.0, 800.0, 2.0);
 	let body = ui.body();
 	let host = ui.create(stencil_ui::Tag::Div);
-	ui.set_style(host, "position:absolute;left:0;top:0;width:1280px;height:800px;display:flex");
+	ui.set_style(
+		host,
+		"position:absolute;left:0;top:0;width:1280px;height:800px;display:flex;flex-direction:column",
+	);
 	ui.append(body, host);
-	let view = FileView::mount(&mut ui, host, 1, Kind::Markdown, Mode::Rendered, true, waker);
-	let mut app = App {
-		ui,
-		view: Some(view),
-		doc,
-		edited: 0,
-		told: None,
-		opened: Vec::new(),
-		picks: 0,
-		pastes: 0,
-		adds: false,
-		added: 0,
-	};
-	{
-		let App { ui, view, doc, .. } = &mut app;
-		view.as_mut().expect("mounted").show(ui, Some(doc));
-	}
+	let log = Rc::new(RefCell::new(HostState::default()));
+	ui.set_state(host, Rc::clone(&log));
+	ui.receive_action::<EditorAction>(host, on_editor_action);
+	ui.provide(host, CodePolicy::default());
+	let pick_log = Rc::clone(&log);
+	let paste_log = Rc::clone(&log);
+	ui.provide(host, EditorPolicy {
+		pick_image: Some(Rc::new(move |_, _| {
+			pick_log.borrow_mut().picks += 1;
+			false
+		})),
+		paste_image: Some(Rc::new(move |_, _| {
+			paste_log.borrow_mut().pastes += 1;
+			true
+		})),
+		link_path: Some(Rc::new(|_, _, path| {
+			// The document lives in `/docs`: files there link relative to it.
+			path
+				.strip_prefix("/docs")
+				.ok()
+				.map(|p| p.to_string_lossy().into_owned())
+		})),
+		..EditorPolicy::default()
+	});
+	let md =
+		MarkdownHandle::mount(&mut ui, host, Rc::clone(&doc) as crate::host::EditorSource, waker);
+	let mut app = App { ui, host, md, doc, log };
+	app.with(|ed, ui, doc| {
+		ed.set_editable(ui, true);
+		ed.show(ui, doc);
+	});
 	frame(&mut app, 0.0);
-	let (md, ui, _) = app.parts();
-	md.focus(ui);
+	app.md.focus(&mut app.ui);
 	frame(&mut app, 8.0);
 	app
 }
 
 /// One frame as the window runs it: the view's tick, layout, then the size
-/// observers and the view's fit ([`stencil_ui::finish_layout`]).
+/// observers and the view's fit ([`stencil_ui::Document::finish_layout`]).
 pub(super) fn frame(app: &mut App, now: f64) {
-	let App { ui, view, doc, .. } = app;
-	let view = view.as_mut().expect("mounted");
-	ui.set_time(now);
-	view.tick(ui, Some(&mut *doc), now, true);
-	ui.begin_layout_batch();
-	ui.update(now);
-	stencil_ui::finish_layout(app, |app| {
-		let App { ui, view, doc, .. } = app;
-		view.as_mut().expect("mounted").fit(ui, Some(&*doc));
+	app.ui.set_time(now);
+	app.md.tick(&mut app.ui, now);
+	if let Some(keys) = app.md.keys(&app.ui) {
+		if app.editing() {
+			app.ui.remove_attr(keys, "hidden");
+		} else {
+			app.ui.set_attr(keys, "hidden", "");
+		}
+	}
+	app.ui.begin_layout_batch();
+	app.ui.update(now);
+	let md = app.md;
+	app.ui.finish_layout(|ui| {
+		md.fit(ui);
 	});
 }
 
 /// How many nodes are under `node`.
-fn descendants(ui: &Ui<App>, node: stencil_ui::NodeId) -> usize {
+fn descendants(ui: &stencil_ui::Document, node: NodeId) -> usize {
 	ui.children(node)
 		.iter()
 		.map(|&c| 1 + descendants(ui, c))
@@ -282,8 +321,7 @@ fn descendants(ui: &Ui<App>, node: stencil_ui::NodeId) -> usize {
 
 /// Moves the caret to source offset `at`.
 pub(super) fn goto(app: &mut App, at: usize) {
-	let (md, ui, doc) = app.parts();
-	md.goto(ui, doc, at);
+	app.with(|md, ui, doc| md.goto(ui, doc, at));
 }
 
 #[test]
@@ -312,11 +350,11 @@ fn typing_redraws_at_most_one_markdown_block_per_keystroke() {
 		now += 8.0;
 	}
 	assert_eq!(
-		&*app.doc.text.text(at..at + 12),
+		&*app.doc.borrow().text.text(at..at + 12),
 		"xxxxx xxxxx ",
 		"the text went where the caret was"
 	);
-	assert_eq!(app.edited, 12, "the host heard of every keystroke");
+	assert_eq!(app.edited(), 12, "the host heard of every keystroke");
 }
 
 #[test]
@@ -324,28 +362,29 @@ fn carets_map_between_source_and_screen() {
 	let text =
 		"# Title\n\nSome **bold** and *em* text with a [link](u) and `code`.\n\n- one\n- two\n";
 	let mut app = app(text);
-	let (md, ui, _) = app.parts();
-	let mut checked = 0;
-	for offset in 0..=text.len() {
-		let pos = md.editor.pos_of(offset);
-		assert_eq!(md.editor.pos_of(md.editor.offset_of(pos)), pos, "offset {offset}");
-		let Some(rect) = md.editor.coords_at_pos(ui, pos, 1) else {
-			continue;
-		};
-		let back = md
-			.editor
-			.view()
-			.pos_at_coords(ui, rect.x + 0.25, rect.y + rect.h / 2.0)
-			.expect("a position")
-			.pos;
-		let rect_back = md.editor.coords_at_pos(ui, back, 1).expect("a rect");
-		assert!(
-			(rect_back.x - rect.x).abs() < 0.5 && (rect_back.y - rect.y).abs() < 0.5,
-			"offset {offset} at {rect:?} maps back to {back} at {rect_back:?}"
-		);
-		checked += 1;
-	}
-	assert!(checked > 30, "{checked} carets");
+	app.with(|md, ui, _| {
+		let mut checked = 0;
+		for offset in 0..=text.len() {
+			let pos = md.editor.pos_of(offset);
+			assert_eq!(md.editor.pos_of(md.editor.offset_of(pos)), pos, "offset {offset}");
+			let Some(rect) = md.editor.coords_at_pos(ui, pos, 1) else {
+				continue;
+			};
+			let back = md
+				.editor
+				.view()
+				.pos_at_coords(ui, rect.x + 0.25, rect.y + rect.h / 2.0)
+				.expect("a position")
+				.pos;
+			let rect_back = md.editor.coords_at_pos(ui, back, 1).expect("a rect");
+			assert!(
+				(rect_back.x - rect.x).abs() < 0.5 && (rect_back.y - rect.y).abs() < 0.5,
+				"offset {offset} at {rect:?} maps back to {back} at {rect_back:?}"
+			);
+			checked += 1;
+		}
+		assert!(checked > 30, "{checked} carets");
+	});
 }
 
 #[test]
@@ -355,21 +394,22 @@ fn the_mode_toggle_anchor_round_trips_to_the_pixel() {
 	let at = text.find("Paragraph 100 ").expect("a paragraph") + 3;
 	goto(&mut app, at);
 	frame(&mut app, 16.0);
-	let (md, ui, _) = app.parts();
-	let a = md.anchor(ui);
-	assert_eq!(a.offset, at, "the caret is the anchor");
-	let top = md.top_block(ui).0;
+	let (a, top) = app.with(|md, ui, _| {
+		let a = md.anchor(ui);
+		assert_eq!(a.offset, at, "the caret is the anchor");
+		(a, md.top_block(ui).0)
+	});
 	// Somewhere else, then back to the anchor (as after Source mode).
 	goto(&mut app, text.len() / 2);
 	frame(&mut app, 32.0);
-	let (md, ui, doc) = app.parts();
-	md.set_anchor(ui, doc, a);
+	app.with(|md, ui, doc| md.set_anchor(ui, doc, a));
 	frame(&mut app, 48.0);
-	let (md, ui, _) = app.parts();
-	let b = md.anchor(ui);
-	assert_eq!(b.offset, a.offset);
-	assert!((b.y - a.y).abs() < 0.5, "caret at {} then {}", a.y, b.y);
-	assert_eq!(md.top_block(ui).0, top, "the same block is at the top");
+	app.with(|md, ui, _| {
+		let b = md.anchor(ui);
+		assert_eq!(b.offset, a.offset);
+		assert!((b.y - a.y).abs() < 0.5, "caret at {} then {}", a.y, b.y);
+		assert_eq!(md.top_block(ui).0, top, "the same block is at the top");
+	});
 }
 
 #[test]
@@ -391,14 +431,12 @@ fn scrolling_away_and_back_finds_the_same_text() {
 	let there = app.ui.node(root).scroll[1];
 	scroll(&mut app, 0.0);
 	scroll(&mut app, there);
-	let (md, ui, _) = app.parts();
-	let first = md.top_block(ui);
+	let first = app.with(|md, ui, _| md.top_block(ui));
 	scroll(&mut app, 20_000.0);
 	assert!(app.ui.node(root).scroll[1] > there);
 	scroll(&mut app, 0.0);
 	scroll(&mut app, there);
-	let (md, ui, _) = app.parts();
-	let again = md.top_block(ui);
+	let again = app.with(|md, ui, _| md.top_block(ui));
 	assert_eq!(first.0, again.0, "the same block is at the top");
 	assert!((first.1 - again.1).abs() < 1.0, "at the same place: {} then {}", first.1, again.1);
 }
@@ -410,10 +448,10 @@ fn edits_elsewhere_keep_the_caret_on_its_text() {
 	goto(&mut app, text.find("gamma").expect("gamma"));
 	// Another window inserts before it.
 	let cs = stencil_textbuf::ChangeSet::insert(text.len(), 0, "zero\n\n");
-	app.doc.apply_remote(&cs);
+	app.doc.borrow_mut().apply_remote(&cs);
 	frame(&mut app, 16.0);
 	let head = app.head();
-	assert_eq!(&*app.doc.text.text(head..head + 5), "gamma");
+	assert_eq!(&*app.doc.borrow().text.text(head..head + 5), "gamma");
 }
 
 #[test]
@@ -443,7 +481,7 @@ fn a_click_past_a_line_end_lands_at_that_line_end() {
 	            numbered\n\n> Quoted line.\n\nLast.\n";
 	let mut app = app(text);
 	let col = app.md().col;
-	let col = app.ui.rect_now(col);
+	let col = app.ui.rect_now(col).raw();
 	let mut now = 16.0;
 	for line in [
 		"# Title",
@@ -480,7 +518,7 @@ fn raw_html_is_text_the_caret_goes_into() {
 		let rect = app.caret().expect("a caret in the HTML");
 		goto(&mut app, 0);
 		app.click(rect.x + 1.0, rect.y + rect.h / 2.0);
-		stencil_ui::run_callbacks(&mut app);
+		app.ui.run_callbacks();
 		frame(&mut app, 16.0);
 		assert_eq!(app.head(), at, "a click puts the caret on the character clicked");
 		assert!(app.md().editor.state().selection.empty(), "nothing is selected");
@@ -549,7 +587,7 @@ fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
 	short
 		.ui
 		.update(16.0 + stencil_ui::InputTuning::default().long_press_ms);
-	stencil_ui::run_callbacks(&mut short);
+	short.ui.run_callbacks();
 	short.send(up(x, y));
 	frame(&mut short, 600.0);
 	assert_eq!(range(&mut short), (beta, beta + 4), "the hold selected the word");
@@ -677,41 +715,46 @@ fn the_marked_text_shows_at_the_caret_under_a_zoom() {
 		frame(&mut app, 24.0);
 		app.send(InputEvent::Preedit { text: "ceshi".into(), cursor: None });
 		frame(&mut app, 32.0);
-		let (md, ui, _) = app.parts();
-		let pos = md.editor.preedit().expect("composing").pos;
-		let at = md.editor.coords_at_pos(ui, pos, 1).expect("laid out");
-		let el = md.preedit_el.expect("the marked text shows");
-		let r = ui.rect_now(el);
-		assert!(
-			(r.x - at.x).abs() < 0.5 && (r.y - at.y).abs() < 0.5 && (r.h - at.h).abs() < 0.5,
-			"zoom {zoom}: the marked text at {r:?}, the caret at {at:?}"
-		);
-		// Its letters draw in that box, not centered in a line many times
-		// as tall a few lines further down.
-		let letters = ui
-			.children(el)
-			.first()
-			.copied()
-			.expect("the marked text's letters");
-		let line = ui.caret_rect(TextPos::new(letters, 0)).expect("laid out");
-		assert!(
-			(line.y - r.y).abs() < 0.5 && (line.h - r.h).abs() < 0.5,
-			"zoom {zoom}: the marked text's line at {line:?}, its box at {r:?}"
-		);
+		app.with(|md, ui, _| {
+			let pos = md.editor.preedit().expect("composing").pos;
+			let at = md.editor.coords_at_pos(ui, pos, 1).expect("laid out");
+			let el = md.preedit_el.expect("the marked text shows");
+			let r = ui.rect_now(el).raw();
+			assert!(
+				(r.x - at.x).abs() < 0.5 && (r.y - at.y).abs() < 0.5 && (r.h - at.h).abs() < 0.5,
+				"zoom {zoom}: the marked text at {r:?}, the caret at {at:?}"
+			);
+			// Its letters draw in that box, not centered in a line many times
+			// as tall a few lines further down.
+			let letters = ui
+				.children(el)
+				.first()
+				.copied()
+				.expect("the marked text's letters");
+			let line = ui
+				.caret_rect(TextPos::new(ui, letters, 0))
+				.expect("laid out");
+			assert!(
+				(line.y - r.y).abs() < 0.5 && (line.h - r.h).abs() < 0.5,
+				"zoom {zoom}: the marked text's line at {line:?}, its box at {r:?}"
+			);
+		});
 	}
 }
 
 /// Every caret position on `text`'s lines (one paragraph) has the y and
 /// height of the visual line it is on.
 fn line_carets_agree(app: &mut App, text: &str, style: Option<&str>) {
-	let (md, ui, _) = app.parts();
-	let mut rects = Vec::new();
-	for offset in 0..text.len() - 1 {
-		let pos = md.editor.pos_of(offset);
-		if let Some(r) = md.editor.coords_at_pos(ui, pos, 1) {
-			rects.push((offset, r));
+	let rects = app.with(|md, ui, _| {
+		let mut rects = Vec::new();
+		for offset in 0..text.len() - 1 {
+			let pos = md.editor.pos_of(offset);
+			if let Some(r) = md.editor.coords_at_pos(ui, pos, 1) {
+				rects.push((offset, r));
+			}
 		}
-	}
+		rects
+	});
 	assert!(rects.len() > 40, "{} carets", rects.len());
 	// Visual lines: runs of carets whose boxes overlap the first's.
 	let mut lines: Vec<Vec<(usize, Rect)>> = Vec::new();
@@ -772,6 +815,8 @@ mod find {
 		cmd(app, Key::Char('f'), false);
 		assert!(app.md().find.is_open(), "⌘F opens the find bar in rendered Markdown");
 		app.type_text(query);
+		let now = app.ui.now;
+		frame(app, now);
 	}
 
 	/// The matches counted, once the count finished.
@@ -829,23 +874,8 @@ mod find {
 		let m = drawn();
 		find(&mut app, "bold");
 		cmd(&mut app, Key::Char('g'), false);
-		{
-			let App { ui, view, doc, .. } = &mut app;
-			view
-				.as_mut()
-				.expect("mounted")
-				.set_mode(ui, Some(&*doc), Mode::Source);
-		}
-		// A fresh source view takes the selection once it laid out.
-		frame(&mut app, 50.0);
-		frame(&mut app, 66.0);
-		let code = app
-			.view
-			.as_mut()
-			.and_then(FileView::code_mut)
-			.expect("source shown");
-		let p = code.selections().primary();
-		assert_eq!((p.start(), p.end()), m[1]);
+		let sel = app.md().selection();
+		assert_eq!((sel.anchor.min(sel.head), sel.anchor.max(sel.head)), m[1]);
 	}
 
 	#[test]
@@ -853,10 +883,11 @@ mod find {
 		let mut app = app(SRC);
 		let words = SRC.find("words").expect("words");
 		goto(&mut app, words + 2);
-		crate::context_command(&mut app, 1, crate::ContextCommand::FindSelection);
-		let (md, ui, _) = app.parts();
-		assert!(md.find.is_open());
-		assert_eq!(md.find.query(ui), "words", "the word at the caret");
+		super::super::find::use_selection(&mut app.ui, app.md.root());
+		app.with(|md, ui, _| {
+			assert!(md.find.is_open());
+			assert_eq!(md.find.query(ui), "words", "the word at the caret");
+		});
 		assert_eq!(selected(&mut app), (words, words + 5));
 		// The text kept focus: Esc closes the bar before selecting the block.
 		app.key(Key::Escape);
@@ -868,10 +899,7 @@ mod find {
 #[test]
 fn the_touch_key_strip_nests_and_lifts_the_list_item_keeping_the_keyboard() {
 	let mut app = app("- one\n- two\n");
-	{
-		let App { ui, view, .. } = &mut app;
-		view.as_mut().expect("mounted").set_touch(ui, true);
-	}
+	app.with(|md, ui, _| md.set_touch(ui, true));
 	frame(&mut app, 16.0);
 	let keys = app.md().keys().expect("a finger's view has the strip");
 	assert!(app.ui.attr(keys, "hidden").is_none(), "it shows while the text has the keyboard");
@@ -881,20 +909,17 @@ fn the_touch_key_strip_nests_and_lifts_the_list_item_keeping_the_keyboard() {
 		panic!("⇥ and ⇤");
 	};
 	let tap = |app: &mut App, node, now| {
-		let r = app.ui.rect(node);
+		let r = app.ui.rect(node).raw();
 		app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 		frame(app, now);
 	};
 	tap(&mut app, indent, 32.0);
 	let nested = app.text();
 	assert!(nested.starts_with("- one\n") && nested.contains(" - two"), "nested: {nested:?}");
-	assert!(app.view.as_ref().expect("mounted").editing(&app.ui), "the keyboard stays in the text");
+	assert!(app.editing(), "the keyboard stays in the text");
 	tap(&mut app, outdent, 2100.0);
 	assert_eq!(app.text(), "- one\n- two\n", "lifted back");
-	{
-		let App { ui, view, .. } = &mut app;
-		view.as_mut().expect("mounted").set_touch(ui, false);
-	}
+	app.with(|md, ui, _| md.set_touch(ui, false));
 	assert!(app.md().keys().is_none(), "a pointer's view has none");
 }
 
@@ -938,9 +963,9 @@ fn details_spanning_blocks_fold_them_until_the_summary_opens_it() {
 		panic!("one summary line: {summary:?}");
 	};
 	assert_eq!(app.ui.text_content(summary), "Click to expand");
-	let rect = app.ui.rect(summary);
+	let rect = app.ui.rect(summary).raw();
 	app.click(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-	stencil_ui::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	frame(&mut app, 32.0);
 	assert!(shut(&app).is_empty(), "the summary opens it");
 	assert_eq!(app.text(), text, "toggling edits nothing");
@@ -951,12 +976,11 @@ fn a_change_a_tick_applied_reaches_the_host_before_a_later_keystrokes() {
 	let text = "Look: \n";
 	let mut app = app(text);
 	goto(&mut app, text.len() - 1);
-	app.told = Some(Rope::from(text));
+	app.set_told(Some(Rope::from(text)));
 	// A change the editor queued outside a handler: the tick puts it in
-	// the document, and the host hears of it later.
-	{
-		let (md, ui, doc) = app.parts();
-		let hooks = super::hooks::<App>(md.id);
+	// the document and reports it before returning.
+	app.with(|md, ui, _| {
+		let hooks = super::hooks(ui, md.root);
 		let image = stencil_markdown::edit::Image {
 			src:   "a.png".into(),
 			alt:   String::new(),
@@ -970,13 +994,13 @@ fn a_change_a_tick_applied_reaches_the_host_before_a_later_keystrokes() {
 				&mut md.kit.views(&hooks),
 			)
 			.expect("the image goes in");
-		md.tick(ui, doc, 16.0);
-	}
+	});
+	app.md.tick(&mut app.ui, 16.0);
 	assert_eq!(app.text(), "Look: ![](a.png)\n");
-	// A keystroke before the tick's report: the host hears both, in the
-	// order the document took them.
+	// Before another input or callback, the replica already has this edit.
+	assert_eq!(app.told_text(), app.text());
+	// A keystroke before callbacks: the host hears both in document order.
 	app.type_text("x");
-	stencil_ui::run_callbacks(&mut app);
-	let told = app.told.as_ref().expect("tracked");
-	assert_eq!(told.text(0..told.len()), app.text());
+	app.ui.run_callbacks();
+	assert_eq!(app.told_text(), app.text());
 }

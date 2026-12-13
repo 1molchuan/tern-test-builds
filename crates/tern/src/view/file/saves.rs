@@ -22,7 +22,7 @@ pub(super) fn save_now(app: &mut Tern, id: u64) {
 		.doc_of_block(id)
 		.and_then(|d| d.text.as_ref())
 		.map_or_default(|t| t.borrow().version);
-	EditorHost::save(app, id, SaveRequest { version, as_path: None, ask: false });
+	super::editor_host::save(app, id, SaveRequest { version, as_path: None, ask: false });
 }
 
 /// A local edit changed document `doc` (`dirty`: it now differs from the
@@ -59,9 +59,12 @@ pub(super) fn arm_auto_save(app: &mut Tern, ms: f64) {
 	if std::mem::replace(&mut app.files.auto_timer, true) {
 		return;
 	}
-	app.ui.after(ms, |app: &mut Tern| {
-		app.files.auto_timer = false;
-		auto_save_due(app);
+	let owner = app.ui.body();
+	app.ui.after_for(owner, ms, |doc| {
+		crate::view::defer(doc, |app| {
+			app.files.auto_timer = false;
+			auto_save_due(app);
+		});
 	});
 }
 

@@ -30,8 +30,6 @@
 //! picks. A surface that does not listen still steps months (a view, like
 //! scrolling) but picks nothing and opens nothing.
 
-use std::{cell::RefCell, rc::Rc};
-
 use jiff::{
 	ToSpan,
 	civil::{Date, Weekday},
@@ -40,12 +38,15 @@ use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{
+	Document, Event, EventKind, NodeId, PointerButton, Tag,
+	top_layer::{InputTrap, LayerTier},
+};
 
 use crate::{
 	kinds::chips,
 	props::Props,
-	view::{Cx, Mounted, Pass, State},
+	view::{self, Cx, Mounted, Pass, State},
 };
 
 fn weekday_name(index: usize) -> std::borrow::Cow<'static, str> {
@@ -229,33 +230,37 @@ struct Parts {
 #[derive(Default)]
 struct Cal {
 	/// What is built, and as a week strip or not.
-	parts:  Option<(Parts, bool)>,
+	parts:     Option<(Parts, bool)>,
 	/// The props.
-	cfg:    Cfg,
+	cfg:       Cfg,
 	/// The `value` prop as last drawn.
-	value:  Value,
+	value:     Value,
 	/// The `month` prop as last drawn.
-	month:  Option<String>,
+	month:     Option<String>,
 	/// The `preset` prop as last drawn.
-	preset: Option<String>,
+	preset:    Option<String>,
 	/// The `open` prop as last drawn.
-	open:   bool,
+	open:      bool,
 	/// The program's selection.
-	sel:    Option<Sel>,
+	sel:       Option<Sel>,
 	/// The user's pick, until the program changes `value`.
-	local:  Option<Sel>,
+	local:     Option<Sel>,
 	/// The month the user stepped to (its first day), until the program
 	/// changes `month` or `value`.
-	nav:    Option<Date>,
+	nav:       Option<Date>,
 	/// The preset the user chose (`""`: none), until the program changes
 	/// `preset`.
-	chosen: Option<String>,
+	chosen:    Option<String>,
 	/// The user's open or close, until the program changes `open`.
-	opened: Option<bool>,
+	opened:    Option<bool>,
 	/// The day under the pointer while a range waits for its end.
-	hover:  Option<Date>,
+	hover:     Option<Date>,
 	/// The drawn day cells.
-	cells:  Vec<(NodeId, Date)>,
+	cells:     Vec<(NodeId, Date)>,
+	/// Generation counter for `build`.
+	build_seq: u64,
+	/// Date field popover with a `Dismiss` listener installed.
+	pop_bound: Option<NodeId>,
 }
 
 impl Cal {
@@ -386,7 +391,7 @@ fn wd_index(w: Weekday) -> usize {
 }
 
 /// Builds or patches a `calendar` or `date` node (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first {
 		// Pointer-only: a press leaves focus (and the keys) with the program.
@@ -395,8 +400,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				ev.keep_focus();
 			}
 		});
-		let (id, rc) = (node.id().to_owned(), Rc::clone(cx.rc));
-		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| click(st, ui, ev, &id, &rc, el));
+		let id = node.id().to_owned();
+		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| click(st, ui, ev, &id, el));
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::PointerMove, move |st: &mut State, ui, ev| {
 			hover(st, ui, &id, el, Some(ev.target));
@@ -405,9 +410,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		cx.on(el, EventKind::PointerLeave, move |st: &mut State, ui, _ev| {
 			hover(st, ui, &id, el, None);
 		});
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let cfg = Cfg::read(node);
@@ -437,49 +439,82 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	cal.preset = preset;
 	cal.open = open;
 	cal.cfg = cfg;
-	let ui = &mut *cx.ui;
-	build(ui, el, cal);
-	draw(ui, cal);
-	if cal.cfg.field
-		&& cal.is_open()
-		&& cx.st.host.listens
-		&& let Some((parts, _)) = cal.parts
-	{
-		light_dismiss(cx.ui, cx.rc, node.id(), parts);
+	build(cx.ui, el, cal);
+	draw(cx.ui, cal);
+	let pop_open = cal.cfg.field && cal.is_open() && cx.st.host.listens;
+	let field = cal.parts.and_then(|(parts, _)| parts.field);
+	if let Some((bx, _, pop)) = field {
+		if cal.pop_bound != Some(pop) {
+			cal.pop_bound = Some(pop);
+			let id = node.id().to_owned();
+			cx.on(pop, EventKind::Dismiss, move |st: &mut State, ui, ev| {
+				if ev.target != pop {
+					return;
+				}
+				ev.prevent();
+				ui.hide_top_layer(pop);
+				let Some(cal) = st.nodes.get_mut(&id).map(|m| m.state::<Cal>()) else {
+					return;
+				};
+				if !cal.is_open() {
+					return;
+				}
+				cal.opened = Some(false);
+				mark(ui, cal);
+				st.event(json!({ "ev": "toggle", "id": id, "collapsed": true }));
+			});
+		}
+		if pop_open {
+			present_pop(cx.ui, pop, bx);
+		} else {
+			cx.ui.hide_top_layer(pop);
+		}
 	}
 }
 
 /// (Re)builds the frame for the calendar's variant when it is not built.
-fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, cal: &mut Cal) {
+fn build(ui: &mut Document, root: NodeId, cal: &mut Cal) {
 	let week = cal.cfg.week;
 	if cal.parts.is_some_and(|(_, w)| w == week) {
 		return;
 	}
-	ui.clear_children(root);
+	cal.build_seq = cal.build_seq.wrapping_add(1);
+	let seq = cal.build_seq;
 	cal.cells.clear();
 	let field = cal.cfg.field;
 	ui.set_attr(root, "data-variant", if week { "week" } else { "month" });
 	let mut box_val = None;
 	let mut presets = None;
+	let mut children = Vec::with_capacity(2);
 	let host = if field {
-		let bx = el(ui, root, Tag::Button, "sf-date-box");
+		let bx = ui.create(Tag::Button);
+		ui.add_class(bx, "sf-date-box");
 		ui.set_attr(bx, "data-box", "1");
 		ui.set_attr(bx, "aria-haspopup", "dialog");
 		let val = el(ui, bx, Tag::Span, "sf-date-val");
 		icon(ui, bx);
-		let pop = el(ui, root, Tag::Div, "sf-date-pop");
+		let pop = ui.create(Tag::Div);
+		ui.add_class(pop, "sf-date-pop");
 		ui.set_attr(pop, "role", "dialog");
 		ui.set_attr(pop, "aria-label", tr!("calendar.choose_a_date"));
 		box_val = Some((bx, val, pop));
+		children.extend([bx, pop]);
 		el(ui, pop, Tag::Div, "sf-cal-month")
 	} else if week {
-		let list = el(ui, root, Tag::Div, "sf-cal-presets");
+		let list = ui.create(Tag::Div);
+		ui.add_class(list, "sf-cal-presets");
 		ui.set_attr(list, "role", "listbox");
 		ui.set_attr(list, "aria-label", tr!("calendar.ranges"));
 		presets = Some(list);
-		el(ui, root, Tag::Div, "sf-cal-week")
+		let week_el = ui.create(Tag::Div);
+		ui.add_class(week_el, "sf-cal-week");
+		children.extend([list, week_el]);
+		week_el
 	} else {
-		el(ui, root, Tag::Div, "sf-cal-month")
+		let month_el = ui.create(Tag::Div);
+		ui.add_class(month_el, "sf-cal-month");
+		children.push(month_el);
+		month_el
 	};
 	let (title, nav) = if week {
 		(el(ui, host, Tag::Div, "sf-cal-title"), None)
@@ -487,7 +522,7 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, cal: &mut Cal) {
 		let head = el(ui, host, Tag::Div, "sf-cal-head");
 		let title = el(ui, head, Tag::Span, "sf-cal-title");
 		let steps = el(ui, head, Tag::Span, "sf-cal-nav");
-		let step = |ui: &mut Ui<A>, dir: &str, label: &str| {
+		let step = |ui: &mut Document, dir: &str, label: &str| {
 			let b = el(ui, steps, Tag::Button, "sf-cal-step");
 			ui.set_attr(b, "data-nav", dir.to_owned());
 			ui.set_attr(b, "aria-label", label.to_owned());
@@ -504,18 +539,30 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, cal: &mut Cal) {
 	let days = el(ui, host, Tag::Div, "sf-cal-days");
 	ui.set_attr(days, "role", "grid");
 	let note = el(ui, host, Tag::Div, "sf-cal-note");
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct CalChild(u64, usize);
+	ui.reconcile_children(
+		root,
+		children
+			.into_iter()
+			.enumerate()
+			.map(|(i, c)| (root, CalChild(seq, i), c)),
+		|doc, parent, _, &child| {
+			doc.append(parent, child);
+			child
+		},
+		|_, _, _, _| {},
+	);
 	cal.parts = Some((Parts { root, title, nav, wds, days, note, presets, field: box_val }, week));
 }
 
 /// Draws the days the calendar shows, then its selection ([`mark`]).
-fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
+fn draw(ui: &mut Document, cal: &mut Cal) {
 	let Some((parts, _)) = cal.parts else {
 		return;
 	};
 	let cfg = cal.cfg.clone();
-	ui.clear_children(parts.days);
-	ui.clear_children(parts.wds);
-	cal.cells.clear();
+	let mut lead = 0;
 	let days: Vec<Date> = if cfg.week {
 		// The seven days ending on the program's range end (or day, or today).
 		let end = cal.anchor(true);
@@ -524,15 +571,11 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 			.collect()
 	} else {
 		let first = cal.first();
-		let lead = if cfg.sunday {
+		lead = if cfg.sunday {
 			usize::try_from(first.weekday().to_sunday_zero_offset()).unwrap_or(0)
 		} else {
 			wd_index(first.weekday())
 		};
-		for _ in 0..lead {
-			let pad = el(ui, parts.days, Tag::Span, "sf-cal-pad");
-			ui.set_attr(pad, "aria-hidden", "true");
-		}
 		let title = tr!(
 			"calendar.month_year",
 			month = month_name(first),
@@ -559,16 +602,33 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 		let start = usize::from(cfg.sunday) * 6;
 		(0..7).map(|i| (start + i) % 7).collect()
 	};
-	for i in letters {
-		let wd = el(ui, parts.wds, Tag::Span, "sf-cal-wd");
-		ui.append_text(wd, &weekday_letter(i));
+	// By place: a letter keeps its element as the week turns.
+	let letters = view::keyed_rows(ui, parts.wds, letters.into_iter().enumerate(), |doc, _| {
+		let wd = doc.create(Tag::Span);
+		doc.add_class(wd, "sf-cal-wd");
+		wd
+	});
+	for (wd, i) in letters {
+		ui.set_text(wd, &weekday_letter(i));
 		ui.set_attr(wd, "title", weekday_name(i));
 	}
-	for &d in &days {
-		let c = el(ui, parts.days, Tag::Span, "sf-cal-day");
-		ui.set_attr(c, "role", "gridcell");
-		ui.set_attr(c, "data-day", d.to_string());
-		ui.set_attr(
+	// The month's lead pads by place, then the days by date: a day kept
+	// (the same month drawn again: new marks, a moved cursor) keeps its
+	// cell, its focus and hover with it.
+	let cells = (0..lead)
+		.map(|i| ((None, i), None))
+		.chain(days.iter().map(|&d| ((Some(d), 0), Some(d))));
+	let cells = view::keyed_rows(ui, parts.days, cells, |doc, day| {
+		let c = doc.create(Tag::Span);
+		let Some(d) = *day else {
+			doc.add_class(c, "sf-cal-pad");
+			doc.set_attr(c, "aria-hidden", "true");
+			return c;
+		};
+		doc.add_class(c, "sf-cal-day");
+		doc.set_attr(c, "role", "gridcell");
+		doc.set_attr(c, "data-day", d.to_string());
+		doc.set_attr(
 			c,
 			"aria-label",
 			tr!(
@@ -579,6 +639,15 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 				year = d.strftime("%Y").to_string()
 			),
 		);
+		let n = doc.create(Tag::Span);
+		doc.add_class(n, "n");
+		doc.append_text(n, &d.day().to_string());
+		doc.append(c, n);
+		c
+	});
+	cal.cells.clear();
+	for (c, d) in cells {
+		let Some(d) = d else { continue };
 		let col = if cfg.week {
 			days.iter().position(|&x| x == d).unwrap_or(0)
 		} else if cfg.sunday {
@@ -593,21 +662,33 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 		ui.toggle_class(c, "today", today);
 		if today {
 			ui.set_attr(c, "aria-current", "date");
+		} else {
+			ui.remove_attr(c, "aria-current");
 		}
 		let off = cfg.off(d);
 		ui.toggle_class(c, "off", off);
 		if off {
 			ui.set_attr(c, "aria-disabled", "true");
+		} else {
+			ui.remove_attr(c, "aria-disabled");
 		}
 		ui.toggle_class(c, "cur", cfg.cursor == Some(d));
-		let n = el(ui, c, Tag::Span, "n");
-		ui.append_text(n, &d.day().to_string());
-		if let Some((_, tone)) = cfg.marks.iter().find(|(m, _)| *m == d) {
-			let dot = el(ui, c, Tag::I, "dot");
-			ui.set_attr(dot, "aria-hidden", "true");
-			if let Some(tone) = tone {
-				ui.set_attr(dot, "data-tone", tone.clone());
-			}
+		// Its mark's dot, after the number.
+		let dot = ui.children(c).get(1).copied();
+		match (cfg.marks.iter().find(|(m, _)| *m == d), dot) {
+			(Some((_, tone)), dot) => {
+				let dot = dot.unwrap_or_else(|| {
+					let dot = el(ui, c, Tag::I, "dot");
+					ui.set_attr(dot, "aria-hidden", "true");
+					dot
+				});
+				match tone {
+					Some(tone) => ui.set_attr(dot, "data-tone", tone.clone()),
+					None => ui.remove_attr(dot, "data-tone"),
+				}
+			},
+			(None, Some(dot)) => ui.remove(dot),
+			(None, None) => {},
 		}
 		cal.cells.push((c, d));
 	}
@@ -619,12 +700,20 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 		ui.set_attr(parts.note, "hidden", true);
 	}
 	if let Some(list) = parts.presets {
-		ui.clear_children(list);
-		for (id, label) in &cfg.presets {
-			let b = el(ui, list, Tag::Button, "sf-cal-preset");
-			ui.set_attr(b, "role", "option");
+		// By id: a preset keeps its button (its focus with it).
+		let presets = cfg
+			.presets
+			.iter()
+			.map(|(id, label)| (id.clone(), (id, label)));
+		let presets = view::keyed_rows(ui, list, presets, |doc, _| {
+			let b = doc.create(Tag::Button);
+			doc.add_class(b, "sf-cal-preset");
+			doc.set_attr(b, "role", "option");
+			b
+		});
+		for (b, (id, label)) in presets {
 			ui.set_attr(b, "data-preset", id.clone());
-			ui.append_text(b, label);
+			ui.set_text(b, label);
 		}
 		ui.toggle_class(parts.root, "bare", cfg.presets.is_empty());
 	}
@@ -633,7 +722,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 
 /// Draws the selection, the range preview, the active preset, a date
 /// field's value and whether its popover shows.
-fn mark<A: 'static>(ui: &mut Ui<A>, cal: &Cal) {
+fn mark(ui: &mut Document, cal: &Cal) {
 	let Some((parts, _)) = cal.parts else {
 		return;
 	};
@@ -701,14 +790,7 @@ fn mark<A: 'static>(ui: &mut Ui<A>, cal: &Cal) {
 
 /// A click in calendar `id` (element `root`): a day, a month step, a
 /// preset or a date field's box.
-fn click<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	ev: &mut Event,
-	id: &str,
-	rc: &Rc<RefCell<State>>,
-	root: NodeId,
-) {
+fn click(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str, root: NodeId) {
 	const HITS: [&str; 4] = ["data-day", "data-nav", "data-preset", "data-box"];
 	let hit = ui
 		.inclusive_ancestors(ev.target)
@@ -767,6 +849,11 @@ fn click<A: HasUi>(
 				events.push(json!({ "ev": "change", "id": id, "value": value }));
 				if cal.cfg.field && cal.is_open() {
 					cal.opened = Some(false);
+					if let Some((parts, _)) = cal.parts
+						&& let Some((_, _, pop)) = parts.field
+					{
+						ui.hide_top_layer(pop);
+					}
 					events.push(json!({ "ev": "toggle", "id": id, "collapsed": true }));
 				}
 			}
@@ -785,10 +872,17 @@ fn click<A: HasUi>(
 				cal.nav = None;
 				cal.hover = None;
 				draw(ui, cal);
-				if let Some((parts, _)) = cal.parts {
-					light_dismiss(ui, rc, id, parts);
+				if let Some((parts, _)) = cal.parts
+					&& let Some((bx, _, pop)) = parts.field
+				{
+					present_pop(ui, pop, bx);
 				}
 			} else {
+				if let Some((parts, _)) = cal.parts
+					&& let Some((_, _, pop)) = parts.field
+				{
+					ui.hide_top_layer(pop);
+				}
 				mark(ui, cal);
 			}
 			events.push(json!({ "ev": "toggle", "id": id, "collapsed": !open }));
@@ -802,13 +896,7 @@ fn click<A: HasUi>(
 
 /// The pointer over calendar `id` at `target` (`None`: it left): previews
 /// a range waiting for its end up to the day under it.
-fn hover<A: 'static>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	id: &str,
-	root: NodeId,
-	target: Option<NodeId>,
-) {
+fn hover(st: &mut State, ui: &mut Document, id: &str, root: NodeId, target: Option<NodeId>) {
 	if !st.host.listens {
 		return;
 	}
@@ -832,32 +920,15 @@ fn hover<A: 'static>(
 	}
 }
 
-/// Closes date `id`'s popover on input outside it and its box, telling the
-/// program (`toggle` with `collapsed: true`).
-fn light_dismiss<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, id: &str, parts: Parts) {
-	let Some((bx, _, pop)) = parts.field else {
-		return;
-	};
-	let (rc, id) = (Rc::clone(rc), id.to_owned());
-	ui.light_dismiss(pop, Some(bx), move |app: &mut A| {
-		let Ok(mut st) = rc.try_borrow_mut() else {
-			return;
-		};
-		let ui = app.ui();
-		let Some(cal) = st.nodes.get_mut(&id).map(|m| m.state::<Cal>()) else {
-			return;
-		};
-		if !cal.is_open() {
-			return;
-		}
-		cal.opened = Some(false);
-		mark(ui, cal);
-		st.event(json!({ "ev": "toggle", "id": id, "collapsed": true }));
-	});
+/// Presents date field popover `pop` in the top layer with light dismiss
+/// excluding its invoking box `bx`.
+fn present_pop(ui: &mut Document, pop: NodeId, bx: NodeId) {
+	ui.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+	ui.set_layer_light_dismiss(pop, Some(bx));
 }
 
 /// Appends a `<tag class=class>` to `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	ui.append(parent, e);
@@ -865,7 +936,7 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 }
 
 /// Appends the calendar icon to a date field's box.
-fn icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId) {
+fn icon(ui: &mut Document, parent: NodeId) {
 	let svg = chips::append_icon(ui, parent, Icon::Calendar);
 	ui.add_class(svg, "sf-date-ic");
 }

@@ -30,7 +30,7 @@ impl GlyphSource for Blocks {
 
 /// A moving square and, optionally, a new glyph.
 fn scene(x: f32, glyph: Option<GlyphKey>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(x, 4.0, 16.0, 16.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	if let Some(key) = glyph {
 		scene.glyphs(&[GlyphInstance { key, x, y: 28.0 }], &Paint::Solid(Rgba::WHITE));

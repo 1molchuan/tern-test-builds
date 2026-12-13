@@ -13,12 +13,10 @@ use stencil_kit::motion::{
 };
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
-	NodeId, SvgElement, Tag, Ui,
+	Document, NodeId, SvgElement, Tag,
 	anim::Fill,
 	css::{Keyword, Length, Property, TimingFunction, Value},
 };
-
-use super::Tern;
 
 /// Segments per rail (`RAIL_N`).
 const RAIL_N: u32 = 72;
@@ -85,7 +83,7 @@ pub(super) struct Thread {
 }
 
 /// `tag.class` created in `parent`.
-fn el(ui: &mut Ui<Tern>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let n = ui.create(tag);
 	if !class.is_empty() {
 		ui.add_class(n, class);
@@ -101,7 +99,7 @@ fn tenth(v: f32) -> String {
 
 impl Draw {
 	/// Mounts a ring's drawing into `world`; its rails fade in.
-	pub fn mount(ui: &mut Ui<Tern>, world: NodeId) -> Self {
+	pub fn mount(ui: &mut Document, world: NodeId) -> Self {
 		let svg = el(ui, world, Tag::Svg, "wp-ring-draw");
 		ui.set_attr(svg, "aria-hidden", "true");
 		let rails = el(ui, svg, Tag::SvgElement(SvgElement::G), "wp-rails");
@@ -109,21 +107,21 @@ impl Draw {
 	}
 
 	/// Takes it off the plane.
-	pub fn remove(&self, ui: &mut Ui<Tern>) {
+	pub fn remove(&self, ui: &mut Document) {
 		if ui.contains(self.svg) {
 			ui.remove(self.svg);
 		}
 	}
 
 	/// Shows its rails (they fade in once they show).
-	pub fn show(&self, ui: &mut Ui<Tern>) {
+	pub fn show(&self, ui: &mut Document) {
 		ui.add_class(self.rails, "on");
 	}
 
 	/// Draws the two rails of `ring` about a sheet centered on `at` of
 	/// `size` (`drawRails`): [`RAIL_N`] segments a side around the ring,
 	/// fading with depth; only when the sheet moved or changed size.
-	pub fn rails(&mut self, ui: &mut Ui<Tern>, ring: &kit::Ring, at: Vec2, size: Size) {
+	pub fn rails(&mut self, ui: &mut Document, ring: &kit::Ring, at: Vec2, size: Size) {
 		if self.drawn == Some((at, size)) {
 			return;
 		}
@@ -163,7 +161,7 @@ impl Draw {
 	/// arrival `appear`.
 	pub fn bead(
 		&mut self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		key: Option<&str>,
 		ring: &kit::Ring,
 		at: Vec2,
@@ -193,7 +191,7 @@ impl Draw {
 
 	/// Draws subagent `agent`'s thread as `t` says (`drawThreads`), or
 	/// hides it (`None`).
-	pub fn link(&mut self, ui: &mut Ui<Tern>, pane: u64, agent: &str, t: Option<&Thread>) {
+	pub fn link(&mut self, ui: &mut Document, pane: u64, agent: &str, t: Option<&Thread>) {
 		let at = match self.links.iter().position(|l| l.agent == agent) {
 			Some(at) => at,
 			None if t.is_none() => return,
@@ -220,7 +218,7 @@ impl Draw {
 
 	/// Takes away the beads and thread of every subagent `keep` does not
 	/// hold.
-	pub fn retain(&mut self, ui: &mut Ui<Tern>, keep: impl Fn(&str) -> bool) {
+	pub fn retain(&mut self, ui: &mut Document, keep: impl Fn(&str) -> bool) {
 		self.beads.retain(|(key, b)| {
 			let kept = key.as_deref().is_none_or(&keep);
 			if !kept {
@@ -244,7 +242,7 @@ impl Link {
 	/// Builds a thread's SVG in `svg`: `g.wp-link > defs >
 	/// linearGradient` (stops `.tg0`, `.tg1`), `path.glow`, `path.core`
 	/// stroked with the gradient, `path.pulse`, `circle.halo`, `circle.end`.
-	fn mount(ui: &mut Ui<Tern>, svg: NodeId, pane: u64, agent: &str, nth: usize) -> Self {
+	fn mount(ui: &mut Document, svg: NodeId, pane: u64, agent: &str, nth: usize) -> Self {
 		let g = el(ui, svg, Tag::SvgElement(SvgElement::G), "wp-link");
 		let defs = el(ui, g, Tag::SvgElement(SvgElement::Defs), "");
 		let grad = el(ui, defs, Tag::SvgElement(SvgElement::LinearGradient), "");
@@ -278,7 +276,7 @@ impl Link {
 	}
 
 	/// Writes what changed of thread `t`.
-	fn draw(&mut self, ui: &mut Ui<Tern>, t: &Thread) {
+	fn draw(&mut self, ui: &mut Document, t: &Thread) {
 		let (from, to) = (t.from, t.to);
 		let dy = to.y - from.y;
 		#[expect(clippy::cast_possible_truncation, reason = "px")]
@@ -352,7 +350,7 @@ pub(super) const fn point(p: kit::Projected) -> Vec2 {
 /// to its card's center `to` (`over`'s px), turned and scaled as the card
 /// sits (`g`, seen at zoom `k`), then takes it away (`spawn`'s ghost).
 pub(super) fn ghost(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	over: NodeId,
 	(name, task): (&str, &str),
 	from: stencil_math::Rect,
@@ -402,9 +400,9 @@ pub(super) fn ghost(
 			.set(Property::Opacity, "0"),
 	]);
 	let anim = ui.animate(ghost, kf, timing(GHOST_MS, GHOST_EASE, Fill::None));
-	ui.on_finish(anim, move |app: &mut Tern| {
-		if app.ui.contains(ghost) {
-			app.ui.remove(ghost);
+	ui.on_finish(anim, move |doc| {
+		if doc.contains(ghost) {
+			doc.remove(ghost);
 		}
 	});
 }

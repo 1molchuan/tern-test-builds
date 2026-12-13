@@ -82,7 +82,7 @@ pub fn picture(source: &str) -> Option<Rc<str>> {
 	})
 }
 
-impl<A: HasUi> Builder<'_, A> {
+impl Builder<'_> {
 	/// Draws fence `source` of language `lang` as `drawing` (`closed` once
 	/// its fence ended), the source map's block `index`: typeset math or a
 	/// TikZ figure, else its code block.

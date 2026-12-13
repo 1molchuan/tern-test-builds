@@ -332,8 +332,8 @@ pub struct Thumb {
 impl Painted for Thumb {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		match self.place {
-			Some(place) => self.image.draw_place(cx.scene, place, cx.content),
-			None => self.image.draw(cx.scene, cx.content),
+			Some(place) => self.image.draw_place(cx.scene, place, cx.content.raw()),
+			None => self.image.draw(cx.scene, cx.content.raw()),
 		}
 	}
 }
@@ -382,7 +382,10 @@ impl Painted for NativeThumb {
 	}
 
 	/// The recording keeps its own size, which may exceed the box.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -580,7 +583,7 @@ fn stamp_native(app: &Tern, f: &Frame, native: (u64, u64)) -> u64 {
 			s.key().hash(&mut hash);
 			s.seq().hash(&mut hash);
 			s.sheets_version().hash(&mut hash);
-			if let Some(grid) = app.stage.grid(id) {
+			if let Some(grid) = app.stage.grid(&app.ui, id) {
 				if let Some((top, bottom)) = grid.block_view(s.key()) {
 					top.to_bits().hash(&mut hash);
 					bottom.to_bits().hash(&mut hash);
@@ -643,20 +646,23 @@ pub fn schedule(app: &mut Tern) {
 		.last_start
 		.map_or(app.ui.now, |last| (last + THUMB_MS).max(app.ui.now));
 	let token = app.thumbs.epoch;
+	let room = app.thumbs.room;
 	app.thumbs.wake = Some((token, due));
 	app.ui
-		.after((due - app.ui.now).max(0.0), move |app: &mut Tern| {
-			if app.thumbs.wake != Some((token, due)) {
-				return;
-			}
-			app.thumbs.wake = None;
-			if !peek::resting(app) || app.thumbs.job.is_some() {
-				return;
-			}
-			let (selected, dirty) = dirty(app);
-			if let Some(tab) = app.thumbs.round.pick(&dirty, selected) {
-				start(app, tab);
-			}
+		.after_for(room, (due - app.ui.now).max(0.0), move |doc| {
+			super::defer(doc, move |app| {
+				if app.thumbs.wake != Some((token, due)) {
+					return;
+				}
+				app.thumbs.wake = None;
+				if !peek::resting(app) || app.thumbs.job.is_some() {
+					return;
+				}
+				let (selected, dirty) = dirty(app);
+				if let Some(tab) = app.thumbs.round.pick(&dirty, selected) {
+					start(app, tab);
+				}
+			});
 		});
 }
 
@@ -713,7 +719,7 @@ fn start(app: &mut Tern, tab: u64) {
 	let token = app.thumbs.epoch;
 	let room = app.thumbs.room;
 	let ui = &mut app.ui;
-	let scene = ui!(ui, room => <div class="tp-scene shoot sf-paused"/>).root;
+	let scene = ui!(retain ui, room => <div class="tp-scene shoot sf-paused"/>);
 	ui.set_style(
 		scene,
 		InlineStyle::new()
@@ -738,7 +744,7 @@ fn start(app: &mut Tern, tab: u64) {
 	let cell = app
 		.session
 		.focus_id()
-		.and_then(|id| app.stage.grid(id))
+		.and_then(|id| app.stage.grid(&app.ui, id))
 		.and_then(|grid| grid.cell());
 	let multi = panes.iter().filter(|(id, _)| !pips.contains(id)).count() > 1;
 	// A plane's cards reach past the stage's edges, which cut them.
@@ -750,25 +756,31 @@ fn start(app: &mut Tern, tab: u64) {
 			.map(|&(_, zoom, size)| (zoom, size));
 		show_hidden(app, &mut job, id, place_style(r, card));
 		let ui = &mut app.ui;
-		let pane = ui!(ui, scene => <div class="tp-pane"><div ref=body class="tp-body"/></div>);
-		ui.set_style(pane.root, place_style(r, card));
-		ui.toggle_class(pane.root, "tp-card", card.is_some());
+		let mut body = NodeId::default();
+		let pane_root =
+			ui!(retain ui, scene => <div class="tp-pane"><div ref={&mut body} class="tp-body"/></div>);
+		ui.set_style(pane_root, place_style(r, card));
+		ui.toggle_class(pane_root, "tp-card", card.is_some());
 		let pip = pips.contains(&id);
-		ui.toggle_class(pane.root, "tp-pip", pip);
-		ui.toggle_class(pane.root, "multi", multi && !pip);
-		ui.toggle_class(pane.root, "on", multi && !pip && focus == id);
-		if let Some(grid) = app.stage.grid_mut(id) {
-			if let Some(cell) = cell {
-				grid.adopt_cell(&mut app.ui, cell);
-			}
-			let mirror = grid.mirror(&mut app.ui, pane.body);
+		ui.toggle_class(pane_root, "tp-pip", pip);
+		ui.toggle_class(pane_root, "multi", multi && !pip);
+		ui.toggle_class(pane_root, "on", multi && !pip && focus == id);
+		if let Some(handle) = app.stage.grid_handle(id) {
+			let mirror = handle
+				.with_grid(&mut app.ui, |grid, ui| {
+					if let Some(cell) = cell {
+						grid.adopt_cell(ui, cell);
+					}
+					grid.mirror(ui, body)
+				})
+				.expect("mounted grid handle");
 			job.mirrors.push((id, mirror));
 			surface::mirror(app, id, mirror);
 		} else if app.stage.native_body(id).is_some() {
 			let waiting = freeze_page(app, id);
 			job.natives.push(Native {
 				pane: id,
-				body: pane.body,
+				body,
 				shot: Shot::Unasked,
 				waiting,
 				asked: app
@@ -828,7 +840,13 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 		.tabs
 		.iter()
 		.any(|t| t.id == tab && t.pips.is_empty() && t.sheets.is_empty());
-	if !plain || panes.is_empty() || panes.iter().any(|&(id, _)| app.stage.web(id).is_some()) {
+	if !plain
+		|| panes.is_empty()
+		|| panes.iter().any(|&(id, _)| {
+			app.stage
+				.registered::<stencil_kit::browser::Browser>(id)
+				.is_some()
+		}) {
 		return;
 	}
 	let Some(roots) = panes
@@ -858,10 +876,9 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 	for (at, ((root, r), &(id, _))) in roots.into_iter().zip(panes).enumerate() {
 		app.ui.add_class(root, "still");
 		super::stage::retime_still(&mut app.ui, root);
-		app.ui
-			.record_fragment_then(root, move |app: &mut Tern, recorded| {
-				arrived(app, tab, token, at, recorded);
-			});
+		app.ui.record_fragment_then(root, move |doc, recorded| {
+			super::defer(doc, move |app| arrived(app, tab, token, at, recorded));
+		});
 		let place = Rect::from_origin_size(r.origin() * Vec2::from(size), r.size() * size);
 		recordings.push((root, id, place, None));
 	}
@@ -952,14 +969,20 @@ fn freeze_page(app: &mut Tern, id: u64) -> bool {
 		return page.waiting;
 	}
 	let Tern { ui, stage, thumbs, .. } = app;
-	let Some(view) = stage.web_mut(id) else {
+	let Some(&web) = stage.registered::<stencil_kit::browser::Browser>(id) else {
 		return false;
 	};
-	if view.frozen() || ui.web_slot(view.page()).is_none_or(|s| s.url.is_empty()) {
+	let frozen = web.with(ui, |ui, view| {
+		if view.frozen() || ui.web_slot(view.page()).is_none_or(|s| s.url.is_empty()) {
+			return false;
+		}
+		view.prepare(ui);
+		view.freeze(ui);
+		true
+	});
+	if frozen != Some(true) {
 		return false;
 	}
-	view.prepare(ui);
-	view.freeze(ui);
 	thumbs
 		.frozen
 		.push(Frozen { pane: id, asked: ui.now, waiting: true });
@@ -1034,7 +1057,9 @@ pub fn fit(app: &mut Tern) {
 	let mut ready = true;
 	for &(id, _) in &job.mirrors {
 		let Tern { ui, stage, session, .. } = app;
-		let (Some((grid, views)), Some(pane)) = (stage.surfaces_mut(id), session.pane_mut(id)) else {
+		let (Some(handle), Some(views), Some(pane)) =
+			(stage.grid_handle(id), stage.surfaces_only_mut(id), session.pane_mut(id))
+		else {
 			continue;
 		};
 		let caption = pane.label();
@@ -1055,10 +1080,12 @@ pub fn fit(app: &mut Tern) {
 		let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) else {
 			continue;
 		};
-		if !visible.contains(&id) {
-			ready &= surface::refresh_hidden(ui, grid, views, term, &me, &cx);
-		}
-		ready &= surface::sync_copies(ui, grid, views, term, &me, &cx);
+		handle.with_grid(ui, |grid, ui| {
+			if !visible.contains(&id) {
+				ready &= surface::refresh_hidden(ui, grid, views, term, &me, &cx);
+			}
+			ready &= surface::sync_copies(ui, grid, views, term, &me, &cx);
+		});
 	}
 	let copies_ready = ready;
 	for native in &mut job.natives {
@@ -1074,10 +1101,11 @@ pub fn fit(app: &mut Tern) {
 				continue;
 			};
 			let (token, id, node) = (job.token, native.pane, native.body);
-			app.ui
-				.record_fragment_then(body, move |app: &mut Tern, recorded| {
+			app.ui.record_fragment_then(body, move |doc, recorded| {
+				super::defer(doc, move |app| {
 					native_recorded(app, token, id, body, node, recorded);
 				});
+			});
 			native.shot = Shot::Pending;
 		}
 		ready &= native.shot == Shot::Ready;
@@ -1094,8 +1122,8 @@ pub fn fit(app: &mut Tern) {
 		let token = job.token;
 		job.recording = true;
 		app.ui
-			.record_fragment_then(job.scene, move |app: &mut Tern, recorded| {
-				complete(app, token, recorded);
+			.record_fragment_then(job.scene, move |doc, recorded| {
+				super::defer(doc, move |app| complete(app, token, recorded));
 			});
 	} else if !copies_ready && app.session.files.headless {
 		// Virtual windows prefetch after their first paint. Untimed headless
@@ -1104,8 +1132,8 @@ pub fn fit(app: &mut Tern) {
 		// paint barrier without publishing placeholders.
 		let token = job.token;
 		job.recording = true;
-		app.ui
-			.record_fragment_then(job.scene, move |app: &mut Tern, _| {
+		app.ui.record_fragment_then(job.scene, move |doc, _| {
+			super::defer(doc, move |app| {
 				let Some(job) = app.thumbs.job.as_mut().filter(|job| job.token == token) else {
 					return;
 				};
@@ -1113,6 +1141,7 @@ pub fn fit(app: &mut Tern) {
 				let now = app.ui.now;
 				app.ui.wake_at(now);
 			});
+		});
 	}
 	app.thumbs.job = Some(job);
 	if !ready {
@@ -1215,8 +1244,8 @@ fn evict(app: &mut Tern) {
 fn cleanup(app: &mut Tern, job: Job) {
 	for (id, mirror) in job.mirrors {
 		surface::unmirror(app, id, mirror);
-		if let Some(grid) = app.stage.grid_mut(id) {
-			grid.unmirror(&mut app.ui, mirror);
+		if let Some(handle) = app.stage.grid_handle(id) {
+			handle.with_grid(&mut app.ui, |grid, ui| grid.unmirror(ui, mirror));
 		}
 	}
 	app.ui.remove(job.scene);
@@ -1250,8 +1279,8 @@ pub fn close(app: &mut Tern) {
 	app.thumbs.round.served.clear();
 	let Tern { ui, stage, thumbs, .. } = app;
 	for page in thumbs.frozen.drain(..) {
-		if let Some(view) = stage.web_mut(page.pane) {
-			view.thaw(ui);
+		if let Some(&web) = stage.registered::<stencil_kit::browser::Browser>(page.pane) {
+			web.with(ui, |ui, view| view.thaw(ui));
 		}
 	}
 }

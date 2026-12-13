@@ -1047,7 +1047,7 @@ fn markdown_html(
 ) {
 	let mut source = source.to_owned();
 	for (name, bundle) in attachments.into_iter().flatten() {
-		let Some(mime) = attachment(bundle) else {
+		let Some(mime) = bundle.attachment_key() else {
 			continue;
 		};
 		let Some(data) = bundle.text(mime) else {

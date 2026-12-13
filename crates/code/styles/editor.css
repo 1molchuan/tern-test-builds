@@ -821,6 +821,7 @@
 	.ed-vimbar.err & {
 		color: var(--bad);
 	}
+}
 /* ---------- code minimap: GPU-painted miniature overview beside the rail */
 .ed-minimap {
 	position: absolute;

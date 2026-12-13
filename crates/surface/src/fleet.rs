@@ -16,7 +16,7 @@
 use std::borrow::Cow;
 
 use stencil_i18n::tr;
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, Tag};
 
 /// A fleet item's state (`TspTrayStatus`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -98,7 +98,7 @@ impl Status {
 }
 
 /// Appends the shape of `status` to `parent` (see the module docs).
-pub fn glyph<A: 'static>(ui: &mut Ui<A>, parent: NodeId, status: Status) -> NodeId {
+pub fn glyph(ui: &mut Document, parent: NodeId, status: Status) -> NodeId {
 	let g = ui.create(Tag::I);
 	ui.add_class(g, "sf-fg");
 	ui.set_attr(g, "aria-hidden", "true");
@@ -108,6 +108,6 @@ pub fn glyph<A: 'static>(ui: &mut Ui<A>, parent: NodeId, status: Status) -> Node
 }
 
 /// Gives glyph `g` ([`glyph`]) the shape of `status`.
-pub fn shape<A: 'static>(ui: &mut Ui<A>, g: NodeId, status: Status) {
+pub fn shape(ui: &mut Document, g: NodeId, status: Status) {
 	ui.set_attr(g, "data-g", status.name());
 }

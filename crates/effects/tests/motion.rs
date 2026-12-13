@@ -100,21 +100,21 @@ fn grammar_parses_serializes_and_rejects() {
 #[test]
 fn css_follow_moves_real_geometry_without_overwriting_transform() {
 	let (mut doc, node) = document();
-	let initial = doc.rect_now(node);
+	let initial = doc.rect_now(node).raw();
 	doc.add_class(node, "move");
-	doc.flush();
+	doc.update(doc.now);
 	assert!(doc.follow_active(node));
 	assert_eq!(doc.follow_sample(node).unwrap().position, DVec2::ZERO);
 	doc.update(100.0);
 	let state = doc.follow_sample(node).unwrap();
-	let moved = doc.rect_now(node);
+	let moved = doc.rect_now(node).raw();
 	assert!(state.position.x > 0.0 && state.position.x < 135.0);
 	assert!((f64::from(moved.x - initial.x) - state.position.x).abs() < 0.001);
 	assert!((moved.w - initial.w).abs() < 0.0001, "authored scale remains intact");
 	doc.add_class(node, "cancel");
-	doc.flush();
+	doc.update(doc.now);
 	assert!(doc.follow_sample(node).is_none());
-	assert_eq!(doc.rect_now(node), initial);
+	assert_eq!(doc.rect_now(node).raw(), initial);
 }
 
 #[test]
@@ -138,13 +138,12 @@ fn reduced_motion_and_removal_clear_follow_work() {
 fn repeated_seek_uses_retained_state_not_accumulated_time() {
 	let (mut doc, node) = document();
 	doc.add_class(node, "move");
-	doc.flush();
+	doc.update(doc.now);
 	// CSS numbers are f32; compare against those exact authored parameters,
 	// not the nearby f64 defaults.
 	let tuning = FollowParams::new(f64::from(3.0_f32), f64::from(0.85_f32), f64::from(-0.2_f32));
 	for ms in [150.0, 50.0, 150.0] {
 		doc.seek_animations(ms);
-		doc.flush();
 		let actual = doc.follow_sample(node).unwrap();
 		let mut expected = FollowState::new(tuning, DVec2::ZERO);
 		expected.advance(DVec2::new(135.0, 20.0), DVec2::ZERO, ms / 1000.0);
@@ -174,8 +173,6 @@ fn finished_input_hands_off_a_seekable_physical_tail() {
 
 		for ms in [50.0, 0.0, 50.0] {
 			sought.seek_animations(ms);
-			sought.flush();
-			sought.flush();
 			let mut expected = handoff;
 			expected.advance(DVec2::new(135.0, 20.0), DVec2::ZERO, ms / 1000.0);
 			let actual = sought.follow_sample(node).unwrap();
@@ -212,8 +209,6 @@ fn seek_replays_the_nonlinear_css_target_curve() {
 	assert!((actual.position - expected.position).abs().max_element() < 0.001);
 	assert!((actual.velocity - expected.velocity).abs().max_element() < 0.001);
 	sought.seek_animations(50.0);
-	sought.flush();
-	sought.flush();
 	sought.seek_animations(250.0);
 	let replayed = sought.follow_sample(node).unwrap();
 	assert_eq!(actual.position, replayed.position);

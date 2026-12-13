@@ -73,7 +73,7 @@ pub fn hung(app: &Tern) -> &[String] {
 /// next start.
 pub fn forget(app: &mut Tern) {
 	app.hangs.gpus.forget();
-	stencil_kit::prefs::refresh(app);
+	super::prefs::refresh(app);
 	app.render();
 }
 
@@ -89,7 +89,7 @@ pub fn stopped(app: &mut Tern, info: &GpuInfo, hangs: u64) {
 		return;
 	}
 	if app.hangs.gpus.record(info) {
-		stencil_kit::prefs::refresh(app);
+		super::prefs::refresh(app);
 	}
 	if ASKED.swap(true, Ordering::Relaxed) {
 		return;

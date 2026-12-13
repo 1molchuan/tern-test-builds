@@ -4,7 +4,7 @@ use std::path::Path;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_media::{Look, Svg, Tint, TintPaints};
-use stencil_ui::{Document, ImageKey, PaintCx, Painted, Tag, gfx};
+use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted, Tag, gfx};
 
 const CSS: &str = r#"
 :root{
@@ -45,7 +45,7 @@ fn a_dense_svg_background_repeats_to_its_far_edge() {
 	let grid = doc.create(Tag::Div);
 	doc.add_class(grid, "grid");
 	doc.append(doc.body(), grid);
-	doc.flush();
+	doc.update(doc.now);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
 	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 144, 144, 1.0, Rgba::WHITE);
 	assert_eq!(image.pixel(20, 20), Rgba8([255, 0, 0, 255]));
@@ -116,7 +116,7 @@ fn renders_page_components() {
 	std::fs::create_dir_all(out.parent().expect("render output directory")).unwrap();
 	stencil_image::write_png(out, image.width, image.height, &image.pixels).unwrap();
 
-	let r = doc.rect(accent);
+	let r = doc.rect(accent).raw();
 	assert!(r.w > 40.0 && r.h > 30.0, "accent button laid out: {r:?}");
 	// Sample inside the accent button, off the text: bluish.
 	let Rgba8([red, _, blue, _]) =
@@ -149,7 +149,7 @@ fn inline_hits_discard_obsolete_anonymous_paragraphs() {
 	doc.append(block, label);
 	doc.append_text(label, "same text");
 	doc.update(0.0);
-	let r = doc.rect(label);
+	let r = doc.rect(label).raw();
 	let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
 	assert_eq!(doc.hit_test(x, y), Some(label));
 
@@ -157,14 +157,15 @@ fn inline_hits_discard_obsolete_anonymous_paragraphs() {
 	let sibling = doc.create(Tag::Div);
 	doc.append_text(sibling, "block sibling");
 	doc.append(block, sibling);
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(doc.hit_test(x, y), Some(label));
 
 	// Returning to a single inline context must retire the anonymous output.
 	doc.remove(sibling);
-	doc.clear_children(label);
+	let old_text = doc.children(label)[0];
+	doc.remove(old_text);
 	doc.append_text(label, "replacement text");
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(doc.hit_test(x, y), Some(label));
 }
 
@@ -195,7 +196,7 @@ fn nested_transforms_compose_with_origins() {
 	}
 	doc.update(0.0);
 	let label = ids[4];
-	let r = doc.rect(label);
+	let r = doc.rect(label).raw();
 	// label (10,20) → world: (100 + 8, 50 + 16) → panel: scale .992 about (500,
 	// 0).
 	let x = 250.0 + 500.0 + (108.0 - 500.0) * 0.992;
@@ -231,7 +232,7 @@ fn wrapped_inline_client_rect_unions_fragments() {
 	doc.append_text(tk, "a run of words that wraps across several lines");
 	doc.append(p, tk);
 	doc.update(0.0);
-	let r = doc.rect(tk);
+	let r = doc.rect(tk).raw();
 	assert!(r.h >= 50.0, "spans at least three lines: {r:?}");
 	assert!(r.x < 5.0 && r.w > 100.0, "covers the full line width: {r:?}");
 }
@@ -266,7 +267,7 @@ fn pointer_events_none_is_inherited_by_hit_testing() {
 	let svg = doc.create(Tag::Svg);
 	doc.append(zo, svg);
 	doc.update(0.0);
-	let r = doc.rect(zo);
+	let r = doc.rect(zo).raw();
 	let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
 	let hit = doc.hit_test(x, y);
 	assert!(hit == Some(zo) || hit == Some(svg), "{hit:?}");
@@ -434,7 +435,7 @@ fn ordinary_meter_fill_clip_agrees_with_hit_testing() {
 		}
 		doc.append(doc.body(), track);
 		doc.append(track, fill);
-		doc.flush();
+		doc.update(doc.now);
 		let y = if is_path { 30.0 } else { 10.0 };
 		assert_eq!(doc.hit_test(20.0, y), Some(fill));
 		assert_eq!(doc.hit_test(60.0, y), Some(track));
@@ -624,27 +625,28 @@ impl Painted for ImagePaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		if let Some(image) = cx.image(self.0) {
 			cx.scene
-				.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Nearest);
+				.image(cx.content.raw(), gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Nearest);
 		}
 	}
 }
 
-/// A page showing a red [`IMG`]-sized image pixel for pixel, and the image.
-fn image_page() -> (Document, ImageKey) {
+/// A page showing a red [`IMG`]-sized image pixel for pixel, its owner and the
+/// image.
+fn image_page() -> (Document, NodeId, ImageKey) {
 	let mut doc = Document::new();
 	let css = "body{margin:0} div{width:16px;height:12px}";
 	assert!(doc.add_sheet("image.css", css).is_empty());
-	let key = doc.add_image(gfx::ImageData {
+	let node = doc.create(Tag::Div);
+	doc.append(doc.body(), node);
+	let key = doc.add_image_for(node, gfx::ImageData {
 		width:  IMG[0],
 		height: IMG[1],
 		format: gfx::ImageFormat::Rgba8Premul,
 		bytes:  [RED8; (IMG[0] * IMG[1]) as usize].concat(),
 	});
-	let node = doc.create(Tag::Div);
-	doc.append(doc.body(), node);
 	doc.set_painted(node, ImagePaint(key));
 	doc.set_viewport(IMG[0] as f32, IMG[1] as f32, 1.0);
-	(doc, key)
+	(doc, node, key)
 }
 
 /// Updates, paints and renders `doc` at `now`.
@@ -675,7 +677,7 @@ fn image_updates_repaint_in_order_without_layout() {
 		eprintln!("no GPU; skipping");
 		return;
 	};
-	let (mut doc, key) = image_page();
+	let (mut doc, _, key) = image_page();
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
 	assert_shows(&image_frame(&mut doc, &gpu, &mut renderer, 0.0), &model, "uploaded");
@@ -708,7 +710,7 @@ fn image_updates_before_the_upload_patch_the_pending_pixels() {
 		eprintln!("no GPU; skipping");
 		return;
 	};
-	let (mut doc, key) = image_page();
+	let (mut doc, _, key) = image_page();
 	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
 	let region = gfx::ImageRegion { x: 10, y: 6, width: 4, height: 3 };
 	let stride = region.width as usize * 4 + 8;
@@ -726,7 +728,8 @@ fn image_updates_clip_to_the_image() {
 		eprintln!("no GPU; skipping");
 		return;
 	};
-	let (mut doc, key) = image_page();
+	let (mut doc, owner, key) = image_page();
+	doc.set_retention(owner, stencil_ui::Retention::FRAGMENT);
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut model = vec![RED8; (IMG[0] * IMG[1]) as usize];
 	// Past the bottom-right corner, before the upload: the 4 × 3 inside.
@@ -743,7 +746,10 @@ fn image_updates_clip_to_the_image() {
 	let region = gfx::ImageRegion { x: 0, y: IMG[1], width: 4, height: 4 };
 	doc.update_image(key, region, &rows(region, 16), 16);
 	assert!(!doc.needs_paint(), "nothing of the region is inside");
-	doc.remove_image(key);
+	assert!(doc.release_image_for(owner, key));
+	assert!(doc.needs_paint(), "releasing the displayed image must replace its retained pixels");
+	model.fill([0, 0, 0, 255]);
+	assert_shows(&image_frame(&mut doc, &gpu, &mut renderer, 32.0), &model, "released");
 	let region = gfx::ImageRegion { x: 0, y: 0, width: 4, height: 4 };
 	doc.update_image(key, region, &rows(region, 16), 16);
 	assert!(!doc.needs_paint(), "the image is gone");
@@ -755,7 +761,7 @@ struct DrawingPaint(Svg);
 impl Painted for DrawingPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let tint = gfx::Paint::Solid(Rgba::BLACK);
-		self.0.drawing().draw(cx.scene, cx.content, &Look {
+		self.0.drawing().draw(cx.scene, cx.content.raw(), &Look {
 			tint: Some(Tint { paints: TintPaints::All(&tint), strokes_only: false }),
 			..Look::default()
 		});

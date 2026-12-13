@@ -90,7 +90,8 @@
 //!   motion, which its tick drives from the document clock (`ui.now`: Tern's
 //!   peek, Mission Control, park hand), follows: headless, the app and document
 //!   clocks first move to `ms` past the last input or world command, frame by
-//!   frame, its timers ([`Ui::after`](stencil_ui::Ui::after)) firing as they
+//!   frame, its timers
+//!   ([`Document::after_for`](stencil_ui::Document::after_for)) firing as they
 //!   come due, while style motion holds still
 //!   ([`Document::hold_animations`](stencil_ui::Document::hold_animations)).
 //!   The clocks only move forward: a smaller `ms` after a larger one for the

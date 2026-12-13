@@ -4,7 +4,7 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Document, Key, NodeId, Tag};
 
 use super::{control, el};
 use crate::{
@@ -34,19 +34,13 @@ pub(super) struct PatchPane {
 	scroll_y:            f32,
 }
 
-fn button<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	class: &str,
-	icon: Icon,
-	label: &str,
-) -> NodeId {
+fn button(ui: &mut Document, parent: NodeId, class: &str, icon: Icon, label: &str) -> NodeId {
 	let b = control(ui, parent, class, icon, label);
 	ui.add_class(b, "icon-btn");
 	b
 }
 
-fn available<A: 'static>(ui: &mut Ui<A>, node: NodeId, on: bool) {
+fn available(ui: &mut Document, node: NodeId, on: bool) {
 	if on {
 		ui.remove_attr(node, "disabled");
 		ui.remove_attr(node, "tabindex");
@@ -57,7 +51,7 @@ fn available<A: 'static>(ui: &mut Ui<A>, node: NodeId, on: bool) {
 }
 
 impl PatchPane {
-	pub(super) fn new<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId) -> Self {
+	pub(super) fn new(cx: &mut Cx<'_>, parent: NodeId) -> Self {
 		let ui = &mut *cx.ui;
 		let surface = el(ui, parent, Tag::Div, "sf-wr-surface");
 		ui.add_class(surface, "gb-surface");
@@ -137,7 +131,7 @@ impl PatchPane {
 		pane
 	}
 
-	fn show_layout<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn show_layout(&self, ui: &mut Document) {
 		ui.toggle_class(self.root, "sf-wr-split", self.split);
 		for (i, b) in self.layout.into_iter().enumerate() {
 			let on = (i == 1) == self.split;
@@ -146,7 +140,7 @@ impl PatchPane {
 		}
 	}
 
-	fn position<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn position(&self, ui: &mut Document) {
 		let n = self.patch.count();
 		let cur = self.patch.current();
 		ui.set_text(self.position, &format!("{}/{n}", if n == 0 { 0 } else { cur + 1 }));
@@ -154,7 +148,7 @@ impl PatchPane {
 		available(ui, self.nav[1], cur + 1 < n);
 	}
 
-	pub(super) fn select<A: 'static>(&mut self, ui: &mut Ui<A>, file: Option<&ChangedFile>) {
+	pub(super) fn select(&mut self, ui: &mut Document, file: Option<&ChangedFile>) {
 		ui.toggle_class(self.head, "sf-hidden", file.is_none());
 		if let Some(file) = file {
 			let start = file.path.rfind(['/', '\\']).map_or(0, |i| i + 1);
@@ -207,7 +201,7 @@ impl PatchPane {
 		self.patch.highlight_pending()
 	}
 
-	pub(super) fn fit<A: HasUi>(&mut self, cx: &mut Cx<'_, A>) {
+	pub(super) fn fit(&mut self, cx: &mut Cx<'_>) {
 		self.patch.fit(cx, self.split);
 		let y = cx.ui.node(self.viewport).scroll.y;
 		if y != self.scroll_y {
@@ -220,13 +214,13 @@ impl PatchPane {
 		}
 	}
 
-	fn jump<A: 'static>(&mut self, ui: &mut Ui<A>, hunk: usize) {
+	fn jump(&mut self, ui: &mut Document, hunk: usize) {
 		self.patch.jump(ui, self.viewport, hunk);
 		self.scroll_y = ui.node(self.viewport).scroll.y;
 		self.position(ui);
 	}
 
-	pub(super) fn click<A: 'static>(&mut self, ui: &mut Ui<A>, target: NodeId) {
+	pub(super) fn click(&mut self, ui: &mut Document, target: NodeId) {
 		let Some(button) = ui
 			.inclusive_ancestors(target)
 			.find(|n| self.layout.contains(n) || self.nav.contains(n))
@@ -251,7 +245,7 @@ impl PatchPane {
 		}
 	}
 
-	pub(super) fn step<A: 'static>(&mut self, ui: &mut Ui<A>, delta: isize) {
+	pub(super) fn step(&mut self, ui: &mut Document, delta: isize) {
 		let old = self.patch.current();
 		let next = old
 			.saturating_add_signed(delta)
@@ -261,7 +255,7 @@ impl PatchPane {
 		}
 	}
 
-	pub(super) fn key<A: 'static>(&mut self, ui: &mut Ui<A>, key: &Key, shift: bool, line: f32) {
+	pub(super) fn key(&mut self, ui: &mut Document, key: &Key, shift: bool, line: f32) {
 		let y = ui.node(self.viewport).scroll.y;
 		let page = ui.client_size(self.viewport).h;
 		let to = match key {

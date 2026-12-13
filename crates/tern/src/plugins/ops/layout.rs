@@ -3,8 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_termview::TermHost as _;
-
 use super::Caller;
 use crate::{
 	layout::{Corner, Dir, Side},
@@ -70,7 +68,7 @@ pub fn open(app: &mut Tern, target: &str, how: Option<&str>) -> Result<(), Strin
 			return Ok(());
 		}
 	}
-	app.open_url(focus.unwrap_or_default(), target, stencil_ui::Modifiers::default());
+	crate::view::open_url(app, focus.unwrap_or_default(), target, stencil_ui::Modifiers::default());
 	Ok(())
 }
 

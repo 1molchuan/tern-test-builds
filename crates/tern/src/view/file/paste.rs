@@ -1,7 +1,15 @@
 //! Pastes into a rendered Markdown view: the clipboard's Markdown in place of
 //! its plain text, and an image, saved beside its document and linked there.
 
+use stencil_editor::{FileHandle, markdown::MarkdownHandle};
+
 use super::*;
+
+/// The active file's mounted Markdown editor and its file policy owner.
+fn markdown(app: &Tern) -> Option<(FileHandle, MarkdownHandle)> {
+	let file = file_handle(app, app.session.focus_id()?)?;
+	Some((file, file.view(&app.ui)?.markdown()?))
+}
 
 /// The Markdown the focused Markdown view pastes from `clipboard`, if any.
 ///
@@ -10,16 +18,9 @@ use super::*;
 /// rendered Markdown view takes Markdown
 /// ([`stencil_editor::markdown::MarkdownEditor::takes_markdown`]): what it
 /// pastes in place of the text, so copied formatting pastes back.
-pub fn pasted_markdown(
-	app: &mut Tern,
-	clipboard: &dyn stencil_window::Clipboard,
-) -> Option<String> {
-	let id = app.session.focus_id()?;
-	let Tern { ui, stage, .. } = app;
-	let editor = stage
-		.file_mut(id)
-		.and_then(stencil_editor::FileView::markdown_mut)?;
-	if !editor.takes_markdown(ui) {
+pub fn pasted_markdown(app: &Tern, clipboard: &dyn stencil_window::Clipboard) -> Option<String> {
+	let (_, md) = markdown(app)?;
+	if !md.view(&app.ui)?.takes_markdown(&app.ui) {
 		return None;
 	}
 	clipboard
@@ -32,23 +33,20 @@ pub fn pasted_markdown(
 /// Pastes clipboard `image` into the focused rendered Markdown view.
 ///
 /// The view takes the paste (a paste without text) and asks for the image
-/// ([`EditorHost::paste_image`]), which is saved beside the document and
-/// inserted. Returns whether such a view has focus.
+/// ([`EditorPolicy::paste_image`](stencil_editor::EditorPolicy::paste_image)),
+/// which is saved beside the document and inserted. Returns whether such a view
+/// has focus.
 pub fn paste_markdown_image(app: &mut Tern, image: stencil_window::Image) -> bool {
-	let Some(id) = app.session.focus_id() else {
+	let Some((handle, _)) = markdown(app) else {
 		return false;
 	};
-	if app
-		.stage
-		.file_mut(id)
-		.and_then(stencil_editor::FileView::markdown_mut)
-		.is_none()
-	{
-		return false;
-	}
-	app.files.pasted = Some(image);
-	stencil_ui::Ui::handle_input(app, stencil_ui::InputEvent::Paste(String::new()));
-	app.files.pasted = None;
+	app.ui
+		.set_state(handle.root(), super::editor_host::PendingPastedImage(image));
+	app.ui
+		.handle_input(stencil_ui::InputEvent::Paste(String::new()));
+	let _ = app
+		.ui
+		.take_state::<super::editor_host::PendingPastedImage>(handle.root());
 	true
 }
 

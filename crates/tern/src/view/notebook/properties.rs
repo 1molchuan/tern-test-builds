@@ -20,14 +20,16 @@
 //! cells selected the sheet shows their common kind and tags (adding or
 //! removing a tag changes every one) and a note instead of the metadata.
 
-use serde_json::{Map, Value};
-use stencil_code::{CodeView, Document, Layout, WrapMode};
-use stencil_i18n::tr;
-use stencil_kit::{Select, SelectHandle, SelectOption};
-use stencil_notebook::{CellKind, media::RawFormat};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
+use std::{cell::RefCell, rc::Rc};
 
-use super::{CODE_KEYS, NotebookView, code_id, model};
+use serde_json::{Map, Value};
+use stencil_code::{CodeHandle, Document, Layout, WrapMode};
+use stencil_i18n::tr;
+use stencil_kit::{Chip, ChipAction, Select, SelectAction, SelectOption};
+use stencil_notebook::{CellKind, media::RawFormat};
+use stencil_ui::{Document as UiDoc, Key, NodeId, RetainedComponent, Tag, ui};
+
+use super::{CODE_KEYS, NotebookView, model};
 use crate::view::Tern;
 
 /// The editor key of the cell metadata editor (cell keys never get here).
@@ -93,14 +95,10 @@ enum Target {
 
 /// A metadata JSON editor.
 struct Editor {
-	/// `.nb-pp-json`.
-	wrap:    NodeId,
-	/// The error line.
-	err:     NodeId,
 	/// The editor.
-	code:    CodeView,
+	code:    CodeHandle,
 	/// Its text.
-	doc:     Document,
+	doc:     Rc<RefCell<Document>>,
 	/// What it edits.
 	target:  Option<Target>,
 	/// The metadata its text was loaded from or last applied.
@@ -116,46 +114,65 @@ struct Editor {
 }
 
 impl Editor {
-	/// A fresh code view over `doc` in `wrap`.
-	fn view(ui: &mut Ui<Tern>, wrap: NodeId, block: u64, key: u32, doc: &Document) -> CodeView {
-		let mut code = CodeView::mount(ui, wrap, code_id(block, key), 0, Layout::Inline);
+	/// A fresh code view over `code_doc` in `wrap`.
+	fn view(
+		doc: &mut UiDoc,
+		wrap: NodeId,
+		block: u64,
+		key: u32,
+		code_doc: &Rc<RefCell<Document>>,
+	) -> CodeHandle {
+		let code = CodeHandle::mount(doc, wrap, code_doc.clone(), Layout::Inline);
 		let label = if key == CELL_KEY {
 			tr!("blocks.notebook.cell_metadata")
 		} else {
 			tr!("blocks.notebook.notebook_metadata")
 		};
-		ui.set_attr(code.root(), "aria-label", label);
-		code.set_font(ui, 12);
-		code.set_line_height(ui, 1.45);
-		code.set_tab_width(ui, doc, 2);
-		code.set_wrap(ui, doc, WrapMode::Word);
-		code.set_range(ui, doc, 0..doc.text.len());
-		code.show(ui, doc);
+		doc.set_attr(code.root(), "aria-label", label);
+		{
+			let text_doc = code_doc.borrow();
+			code.with_view(doc, |ui, view| {
+				view.set_font(ui, 12);
+				view.set_line_height(ui, 1.45);
+				view.set_tab_width(ui, &text_doc, 2);
+				view.set_wrap(ui, &text_doc, WrapMode::Word);
+				view.set_range(ui, &text_doc, 0..text_doc.text.len());
+				view.show(ui, &text_doc);
+			});
+		}
+		super::wire_code_editor(doc, code, block, key);
 		code
 	}
 
 	/// Shows `text`: a new document (and its own undo history) in a new
 	/// view.
-	fn reload(&mut self, ui: &mut Ui<Tern>, text: &str) {
-		ui.remove(self.code.root());
-		self.doc = model::named_document("metadata.json", text, &self.waker);
-		self.code = Self::view(ui, self.wrap, self.block, self.key, &self.doc);
+	fn reload(&mut self, doc: &mut UiDoc, text: &str) {
+		let wrap = doc
+			.parent(self.code.root())
+			.expect("mounted metadata editor");
+		doc.remove(self.code.root());
+		self.doc = Rc::new(RefCell::new(model::named_document("metadata.json", text, &self.waker)));
+		self.code = Self::view(doc, wrap, self.block, self.key, &self.doc);
 	}
 }
 
-/// What the cell part shows, compared before touching the DOM.
+/// What the pane displays.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
+struct PropertiesProps {
 	/// Selected cells.
-	count: usize,
+	count:    usize,
 	/// Their common kind.
-	kind:  Option<CellKind>,
+	kind:     Option<CellKind>,
 	/// The active cell's id (one selected).
-	id:    Option<String>,
+	id:       Option<String>,
 	/// Their common tags.
-	tags:  Vec<String>,
+	tags:     Vec<String>,
 	/// The raw format.
-	raw:   Raw,
+	raw:      Raw,
+	/// Cell metadata JSON error.
+	cell_err: Option<String>,
+	/// Notebook metadata JSON error.
+	nb_err:   Option<String>,
 }
 
 /// The raw format row of the selection.
@@ -169,63 +186,200 @@ enum Raw {
 	Format(String),
 }
 
+/// Editor mounts are returned only to the initial caller; subsequent patches
+/// leave the embedded code views and their undo histories in place.
+struct PropertiesMount<'a> {
+	props:   PropertiesProps,
+	editors: Option<&'a mut (NodeId, NodeId)>,
+}
+
+/// Actions emitted by [`PropertiesPane`].
+#[derive(Clone, Debug)]
+enum PropertiesAction {
+	AddTags(Vec<String>),
+	RemoveTag(String),
+	RawFormat(String),
+	Apply(u32),
+	FocusCells,
+}
+
+/// Properties sheet pane.
+struct PropertiesPane;
+
+impl RetainedComponent for PropertiesPane {
+	type Action = PropertiesAction;
+	type Props<'a> = PropertiesMount<'a>;
+	type State = Option<PropertiesProps>;
+
+	fn mount(doc: &mut UiDoc, parent: NodeId, props: PropertiesMount<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		let mut state = None;
+		Self::patch(doc, root, &mut state, props);
+		(root, state)
+	}
+
+	fn patch(
+		doc: &mut UiDoc,
+		root: NodeId,
+		state: &mut Self::State,
+		PropertiesMount { props, editors }: PropertiesMount<'_>,
+	) {
+		if state.as_ref() == Some(&props) {
+			return;
+		}
+		let cell_title = if props.count > 1 {
+			tr!(
+				"blocks.notebook.count_plural_one_cell_selected_other_cells_selected",
+				count = props.count
+			)
+		} else {
+			tr!("blocks.notebook.cell").into_owned()
+		};
+		let kind_text = match props.kind {
+			Some(CellKind::Code) => tr!("blocks.notebook.code"),
+			Some(CellKind::Markdown) => tr!("blocks.notebook.markdown"),
+			Some(CellKind::Raw) => tr!("blocks.notebook.raw"),
+			None => tr!("blocks.notebook.mixed"),
+		};
+		let mut sel = Select::default()
+			.options(
+				RawFormat::ALL
+					.into_iter()
+					.map(|format| SelectOption::new(format.key().to_owned(), raw_label(format)))
+					.collect(),
+			)
+			.placeholder(tr!("blocks.notebook.mixed"))
+			.label(tr!("blocks.notebook.raw_format"))
+			.sm(true);
+		if let Raw::Format(f) = &props.raw {
+			sel = sel.value(f.clone());
+		}
+		let mut cell_wrap = NodeId::default();
+		let mut nb_wrap = NodeId::default();
+		let cell_id = props.id.as_deref().unwrap_or_default();
+		ui!(patch doc, root =>
+			<div class="nb-pane nb-props" role="region" aria-label={tr!("blocks.notebook.properties")}>
+				<div class="nb-pp-sec">
+					<div class="nb-pp-h">{cell_title}</div>
+					<div class="nb-pp-row">
+						<span class="nb-pp-l">{tr!("blocks.notebook.type")}</span>
+						<span class="nb-pp-v">{kind_text}</span>
+					</div>
+					<div class="nb-pp-row" class:off={props.id.is_none()}>
+						<span class="nb-pp-l">{tr!("blocks.notebook.id")}</span>
+						<span class="nb-pp-v nb-pp-id" title={cell_id}>{cell_id}</span>
+					</div>
+					<div class="nb-pp-row top">
+						<span class="nb-pp-l">{tr!("blocks.notebook.tags_2")}</span>
+						<div class="nb-pp-tags">
+							<span class="nb-pp-chips">
+								for (i, tag) in props.tags.iter().enumerate(), key = (i, tag.clone()) {
+									<Chip class:nb-pp-tag={true}
+										data-tag={tag.as_str()}
+										on:action={|doc, node, _: &ChipAction| {
+											if let Some(tag) = doc.attr(node, "data-tag").and_then(|v| v.text().map(String::from)) {
+												doc.emit(node, PropertiesAction::RemoveTag(tag));
+											}
+											true
+										}}
+										props={Chip::default()
+											.class("nb-tag")
+											.label(tag)
+											.dismissable(tr!("blocks.notebook.remove_tag_tag", tag = stencil_i18n::Arg::display(&tag)))}/>
+								}
+							</span>
+							<input class="nb-pp-tag-f" placeholder={tr!("blocks.notebook.add_a_tag")}
+								aria-label={tr!("blocks.notebook.add_a_tag")}
+								spellcheck="false" autocomplete="off"
+								on:keydown={|doc, ev| {
+									if ev.key == Some(Key::Enter) {
+										ev.prevent();
+										ev.stop();
+										let tags = typed_tags(doc.input_value(ev.current));
+										doc.set_input_value(ev.current, "");
+										if !tags.is_empty() {
+											doc.emit(ev.current, PropertiesAction::AddTags(tags));
+										}
+									} else if ev.key == Some(Key::Escape) {
+										ev.prevent();
+										ev.stop();
+										doc.emit(ev.current, PropertiesAction::FocusCells);
+									}
+								}}/>
+						</div>
+					</div>
+					<div class="nb-pp-row" class:off={props.raw == Raw::Off}>
+						<span class="nb-pp-l">{tr!("blocks.notebook.raw_format")}</span>
+						<span class="nb-pp-v">
+							<Select
+								on:action={|doc, node, act: &SelectAction| {
+									let SelectAction::Change(mime) = act;
+									doc.emit(node, PropertiesAction::RawFormat(mime.clone()));
+									true
+								}}
+								props={sel}/>
+						</span>
+					</div>
+					<div class="nb-pp-stack" class:off={props.count != 1}>
+						<span class="nb-pp-l">{tr!("blocks.notebook.metadata")}</span>
+						<span class="nb-pp-slot">
+							<div class="nb-pp-jsonbox">
+								<div ref={&mut cell_wrap} class="nb-pp-json"
+									class:bad={props.cell_err.is_some()}
+									on:focusout={PropertiesAction::Apply(CELL_KEY)}/>
+								<div class="nb-pp-err" role="alert">{props.cell_err.as_deref().unwrap_or("")}</div>
+							</div>
+						</span>
+					</div>
+					<div class="nb-pp-note" class:off={props.count == 1}>{tr!("blocks.notebook.select_a_single_cell_to_edit_its_metadata")}</div>
+				</div>
+				<div class="nb-pp-sec">
+					<div class="nb-pp-h">{tr!("blocks.notebook.notebook")}</div>
+					<div class="nb-pp-stack">
+						<span class="nb-pp-l">{tr!("blocks.notebook.metadata")}</span>
+						<span class="nb-pp-slot">
+							<div class="nb-pp-jsonbox">
+								<div ref={&mut nb_wrap} class="nb-pp-json"
+									class:bad={props.nb_err.is_some()}
+									on:focusout={PropertiesAction::Apply(NOTEBOOK_KEY)}/>
+								<div class="nb-pp-err" role="alert">{props.nb_err.as_deref().unwrap_or("")}</div>
+							</div>
+						</span>
+					</div>
+				</div>
+			</div>
+		);
+		if let Some(editors) = editors {
+			*editors = (cell_wrap, nb_wrap);
+		}
+		*state = Some(props);
+	}
+}
+
 /// The mounted pane.
 pub struct Pane {
-	/// `.nb-props`.
+	/// `.nb-props` (`PropertiesPane` root).
 	pub root:  NodeId,
-	/// The cell section's title.
-	title:     NodeId,
-	/// The type value.
-	kind:      NodeId,
-	/// The id row.
-	id_row:    NodeId,
-	/// The id value.
-	id_value:  NodeId,
-	/// The tag chips.
-	chips:     NodeId,
-	/// The tag field.
-	tag_field: NodeId,
-	/// The raw format row.
-	raw_row:   NodeId,
-	/// The raw format select.
-	raw:       SelectHandle<Tern, String>,
-	/// The cell metadata row.
-	meta_row:  NodeId,
-	/// The note in its place (several cells).
-	note:      NodeId,
 	/// The cell metadata editor.
 	cell_json: Editor,
 	/// The notebook metadata editor.
 	nb_json:   Editor,
-	/// What the cell part shows.
-	shown:     Option<Shown>,
 }
 
-/// Mounts a JSON editor (key `key`) into `parent`.
+/// Mounts a JSON editor (key `key`) into `wrap`.
 fn mount_editor(
-	ui: &mut Ui<Tern>,
-	parent: NodeId,
+	doc: &mut UiDoc,
+	wrap: NodeId,
 	id: u64,
 	key: u32,
 	waker: &stencil_thread::Wake,
 ) -> Editor {
-	let r = ui!(ui, parent =>
-		<div class="nb-pp-jsonbox">
-			<div ref=wrap class="nb-pp-json"/>
-			<div ref=err class="nb-pp-err" role="alert"/>
-		</div>
-	);
-	let doc = model::named_document("metadata.json", "{}", waker);
-	let code = Editor::view(ui, r.wrap, id, key, &doc);
-	ui.on(r.wrap, EventKind::FocusOut, move |app: &mut Tern, _| {
-		apply(app, id, key);
-		app.render();
-	});
+	let text_doc = Rc::new(RefCell::new(model::named_document("metadata.json", "{}", waker)));
+	let code = Editor::view(doc, wrap, id, key, &text_doc);
 	Editor {
-		wrap: r.wrap,
-		err: r.err,
 		code,
-		doc,
+		doc: text_doc,
 		target: None,
 		applied: Map::new(),
 		error: None,
@@ -236,82 +390,53 @@ fn mount_editor(
 }
 
 /// Mounts the pane into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, waker: &stencil_thread::Wake) -> Pane {
-	let r = ui!(ui, parent =>
-		<div class="nb-pane nb-props" role="region" aria-label={tr!("blocks.notebook.properties")}>
-			<div class="nb-pp-sec">
-				<div ref=title class="nb-pp-h">{tr!("blocks.notebook.cell")}</div>
-				<div class="nb-pp-row">
-					<span class="nb-pp-l">{tr!("blocks.notebook.type")}</span>
-					<span ref=kind class="nb-pp-v"/>
-				</div>
-				<div ref=id_row class="nb-pp-row">
-					<span class="nb-pp-l">{tr!("blocks.notebook.id")}</span>
-					<span ref=id_value class="nb-pp-v nb-pp-id"/>
-				</div>
-				<div class="nb-pp-row top">
-					<span class="nb-pp-l">{tr!("blocks.notebook.tags_2")}</span>
-					<div class="nb-pp-tags">
-						<span ref=chips class="nb-pp-chips"/>
-						<input ref=tag_field class="nb-pp-tag-f" placeholder={tr!("blocks.notebook.add_a_tag")} aria-label={tr!("blocks.notebook.add_a_tag")}
-							spellcheck="false" autocomplete="off"
-							on:keydown={move |app: &mut Tern, ev| tag_key(app, id, ev)}/>
-					</div>
-				</div>
-				<div ref=raw_row class="nb-pp-row">
-					<span class="nb-pp-l">{tr!("blocks.notebook.raw_format")}</span>
-					<span ref=raw class="nb-pp-v"/>
-				</div>
-				<div ref=meta_row class="nb-pp-stack">
-					<span class="nb-pp-l">{tr!("blocks.notebook.metadata")}</span>
-					<span ref=meta class="nb-pp-slot"/>
-				</div>
-				<div ref=note class="nb-pp-note">{tr!("blocks.notebook.select_a_single_cell_to_edit_its_metadata")}</div>
-			</div>
-			<div class="nb-pp-sec">
-				<div class="nb-pp-h">{tr!("blocks.notebook.notebook")}</div>
-				<div class="nb-pp-stack">
-					<span class="nb-pp-l">{tr!("blocks.notebook.metadata")}</span>
-					<span ref=nbmeta class="nb-pp-slot"/>
-				</div>
-			</div>
-		</div>
-	);
-	let raw = Select::default()
-		.options(
-			RawFormat::ALL
-				.into_iter()
-				.map(|format| SelectOption::new(format.key().to_owned(), raw_label(format)))
-				.collect(),
-		)
-		.value(String::new())
-		.placeholder(tr!("blocks.notebook.mixed"))
-		.label(tr!("blocks.notebook.raw_format"))
-		.sm(true)
-		.on_change(move |app: &mut Tern, mime: &String| set_raw_format(app, id, mime))
-		.mount(ui, r.raw);
-	let cell_json = mount_editor(ui, r.meta, id, CELL_KEY, waker);
-	let nb_json = mount_editor(ui, r.nbmeta, id, NOTEBOOK_KEY, waker);
-	Pane {
-		root: r.root,
-		title: r.title,
-		kind: r.kind,
-		id_row: r.id_row,
-		id_value: r.id_value,
-		chips: r.chips,
-		tag_field: r.tag_field,
-		raw_row: r.raw_row,
-		raw,
-		meta_row: r.meta_row,
-		note: r.note,
-		cell_json,
-		nb_json,
-		shown: None,
-	}
+pub fn mount(doc: &mut UiDoc, parent: NodeId, id: u64, waker: &stencil_thread::Wake) -> Pane {
+	let initial = PropertiesProps {
+		count:    0,
+		kind:     None,
+		id:       None,
+		tags:     Vec::new(),
+		raw:      Raw::Off,
+		cell_err: None,
+		nb_err:   None,
+	};
+	let mut slots = (NodeId::default(), NodeId::default());
+	let root = doc.mount_component::<PropertiesPane>(parent, PropertiesMount {
+		props:   initial,
+		editors: Some(&mut slots),
+	});
+	doc.on_action::<PropertiesAction>(root, move |doc, act| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			PropertiesAction::AddTags(tags) => add_tags(app, id, &tags),
+			PropertiesAction::RemoveTag(tag) => remove_tag(app, id, &tag),
+			PropertiesAction::RawFormat(mime) => set_raw_format(app, id, &mime),
+			PropertiesAction::Apply(key) => {
+				apply(app, id, key);
+				app.render();
+			},
+			PropertiesAction::FocusCells => {
+				if let Some(scroll) = app
+					.stage
+					.registered::<crate::view::notebook::NotebookView>(id)
+					.map(|v| v.scroll(&app.ui))
+				{
+					app.ui.focus(scroll);
+				}
+			},
+		});
+		true
+	});
+	let (cell_wrap, nb_wrap) = slots;
+	let cell_json = mount_editor(doc, cell_wrap, id, CELL_KEY, waker);
+	let nb_json = mount_editor(doc, nb_wrap, id, NOTEBOOK_KEY, waker);
+	Pane { root, cell_json, nb_json }
 }
 
-/// The cell part as `model`'s selection has it.
-fn shown(model: &model::Model) -> Shown {
+/// Selection properties of `model`.
+fn selection_props(
+	model: &model::Model,
+) -> (usize, Option<CellKind>, Option<String>, Vec<String>, Raw) {
 	let cells = &model.cells[model.selected()];
 	let kind = cells
 		.first()
@@ -331,13 +456,7 @@ fn shown(model: &model::Model) -> Shown {
 	} else {
 		Raw::Off
 	};
-	Shown {
-		count: cells.len(),
-		kind,
-		id: (cells.len() == 1).then(|| cells[0].id.clone()),
-		tags,
-		raw,
-	}
+	(cells.len(), kind, (cells.len() == 1).then(|| cells[0].id.clone()), tags, raw)
 }
 
 /// A raw cell's `raw_mimetype` ("" none).
@@ -351,76 +470,36 @@ fn raw_format(cell: &model::Cell) -> String {
 }
 
 /// Brings the pane up to date with block `view`'s selection.
-pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
-	let id = view.id;
+pub fn sync(doc: &mut UiDoc, pane: &mut Pane, view: &NotebookView) {
 	let Some(model) = &view.model else {
 		return;
 	};
-	let now = shown(model);
-	if pane.shown.as_ref() != Some(&now) {
-		let title = if now.count > 1 {
-			tr!(
-				"blocks.notebook.count_plural_one_cell_selected_other_cells_selected",
-				count = now.count
-			)
-		} else {
-			tr!("blocks.notebook.cell").into_owned()
-		};
-		ui.set_text(pane.title, &title);
-		let kind = match now.kind {
-			Some(CellKind::Code) => tr!("blocks.notebook.code"),
-			Some(CellKind::Markdown) => tr!("blocks.notebook.markdown"),
-			Some(CellKind::Raw) => tr!("blocks.notebook.raw"),
-			None => tr!("blocks.notebook.mixed"),
-		};
-		ui.set_text(pane.kind, &kind);
-		ui.toggle_class(pane.id_row, "off", now.id.is_none());
-		ui.set_text(pane.id_value, now.id.as_deref().unwrap_or_default());
-		ui.set_attr(pane.id_value, "title", now.id.clone().unwrap_or_default());
-		ui.clear_children(pane.chips);
-		for tag in &now.tags {
-			let t = tag.clone();
-			let chip = stencil_kit::Chip::default()
-				.class("nb-tag")
-				.label(tag)
-				.on_dismiss(
-					tr!("blocks.notebook.remove_tag_tag", tag = stencil_i18n::Arg::display(&tag)),
-					move |app: &mut Tern| {
-						remove_tag(app, id, &t);
-					},
-				)
-				.mount(ui, pane.chips);
-			ui.add_class(chip.root, "nb-pp-tag");
-		}
-		ui.toggle_class(pane.raw_row, "off", now.raw == Raw::Off);
-		match &now.raw {
-			Raw::Format(f) => pane.raw.set_value(ui, Some(f.clone())),
-			Raw::Mixed => pane.raw.set_value(ui, None),
-			Raw::Off => {},
-		}
-		ui.toggle_class(pane.meta_row, "off", now.count != 1);
-		ui.toggle_class(pane.note, "off", now.count == 1);
-		pane.shown = Some(now);
-	}
+	let (count, kind, cell_id, tags, raw) = selection_props(model);
 	let active = model.get(model.selection.active);
-	let cell_target = (pane.shown.as_ref().is_some_and(|s| s.count == 1))
-		.then_some(active)
-		.flatten();
+	let cell_target = (count == 1).then_some(active).flatten();
 	if let Some(cell) = cell_target {
-		load(ui, &mut pane.cell_json, Target::Cell(cell.key), &cell.metadata);
+		load(doc, &mut pane.cell_json, Target::Cell(cell.key), &cell.metadata);
 	}
-	load(ui, &mut pane.nb_json, Target::Notebook, &model.metadata);
-	for e in [&pane.cell_json, &pane.nb_json] {
-		ui.set_text(e.err, e.error.as_deref().unwrap_or_default());
-		ui.toggle_class(e.wrap, "bad", e.error.is_some());
-	}
+	load(doc, &mut pane.nb_json, Target::Notebook, &model.metadata);
+	doc.patch_component::<PropertiesPane>(pane.root, PropertiesMount {
+		props:   PropertiesProps {
+			count,
+			kind,
+			id: cell_id,
+			tags,
+			raw,
+			cell_err: pane.cell_json.error.clone(),
+			nb_err: pane.nb_json.error.clone(),
+		},
+		editors: None,
+	});
 }
 
 /// Loads `metadata` into editor `e` when it edits something else now, or
 /// its target changed elsewhere (an undo, a tag) while it holds no
 /// unapplied error; never while focused.
-fn load(ui: &mut Ui<Tern>, e: &mut Editor, target: Target, metadata: &Map<String, Value>) {
-	if e.code.focused(ui) {
+fn load(doc: &mut UiDoc, e: &mut Editor, target: Target, metadata: &Map<String, Value>) {
+	if e.code.view(doc).is_some_and(|v| v.focused(doc)) {
 		return;
 	}
 	let moved = e.target != Some(target);
@@ -431,15 +510,18 @@ fn load(ui: &mut Ui<Tern>, e: &mut Editor, target: Target, metadata: &Map<String
 	e.applied.clone_from(metadata);
 	e.error = None;
 	let text = pretty(metadata);
-	if e.doc.text != text.as_str() {
-		e.reload(ui, &text);
+	if e.doc.borrow().text != text.as_str() {
+		e.reload(doc, &text);
 	}
 }
 
 /// Applies editor `key`'s JSON of block `id` when it parses (an undoable
 /// operation, dirtying the notebook), else shows why not.
 fn apply(app: &mut Tern, id: u64, key: u32) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let NotebookView { model: Some(model), sheets, .. } = view else {
@@ -453,7 +535,7 @@ fn apply(app: &mut Tern, id: u64, key: u32) {
 	} else {
 		&mut pane.nb_json
 	};
-	let text = e.doc.text.to_string();
+	let text = e.doc.borrow().text.to_string();
 	let map = match parse_metadata(&text) {
 		Ok(map) => map,
 		Err(err) => {
@@ -476,28 +558,46 @@ fn apply(app: &mut Tern, id: u64, key: u32) {
 		None => return,
 	}
 	e.applied = map;
-	// The shown chips and format follow the new metadata.
-	pane.shown = None;
 }
 
 /// Whether one of block `id`'s JSON editors has focus (⌘⏎ applies).
 pub fn json_focused(app: &Tern, id: u64) -> bool {
 	app.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.sheets.properties.as_ref())
-		.is_some_and(|p| p.cell_json.code.focused(&app.ui) || p.nb_json.code.focused(&app.ui))
+		.is_some_and(|p| {
+			p.cell_json
+				.code
+				.view(&app.ui)
+				.is_some_and(|v| v.focused(&app.ui))
+				|| p
+					.nb_json
+					.code
+					.view(&app.ui)
+					.is_some_and(|v| v.focused(&app.ui))
+		})
 }
 
 /// ⌘⏎ in a JSON editor of block `id`: applies it.
 pub fn apply_focused(app: &mut Tern, id: u64) {
 	let focused = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.sheets.properties.as_ref())
 		.and_then(|p| {
-			if p.cell_json.code.focused(&app.ui) {
+			if p
+				.cell_json
+				.code
+				.view(&app.ui)
+				.is_some_and(|v| v.focused(&app.ui))
+			{
 				Some(CELL_KEY)
-			} else if p.nb_json.code.focused(&app.ui) {
+			} else if p
+				.nb_json
+				.code
+				.view(&app.ui)
+				.is_some_and(|v| v.focused(&app.ui))
+			{
 				Some(NOTEBOOK_KEY)
 			} else {
 				None
@@ -508,48 +608,55 @@ pub fn apply_focused(app: &mut Tern, id: u64) {
 	}
 }
 
-/// A JSON editor's code view and document (`CodeHost::code`).
-pub fn code(app: &mut Tern, block: u64, key: u32) -> Option<stencil_code::CodeMut<'_, Tern>> {
-	let Tern { ui, stage, .. } = app;
-	let pane = stage.notebook_mut(block)?.sheets.properties.as_mut()?;
-	let e = if key == CELL_KEY {
-		&mut pane.cell_json
+/// A JSON editor's [`CodeHandle`] for `key`.
+pub fn code_handle(app: &Tern, block: u64, key: u32) -> Option<CodeHandle> {
+	let pane = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(block)?
+		.sheets
+		.properties
+		.as_ref()?;
+	Some(if key == CELL_KEY {
+		pane.cell_json.code
 	} else {
-		&mut pane.nb_json
-	};
-	Some(stencil_code::CodeMut {
-		ui,
-		view: &mut e.code,
-		doc: stencil_code::DocMut::from(&mut e.doc),
+		pane.nb_json.code
 	})
 }
 
 impl Pane {
 	/// Every frame: the JSON editors (highlighting, caret); whether frames
 	/// are still needed.
-	pub fn tick(&mut self, ui: &mut Ui<Tern>, now: f64, window: bool) -> bool {
-		let a = self
-			.cell_json
-			.code
-			.tick(ui, &mut self.cell_json.doc, now, window);
-		let b = self
-			.nb_json
-			.code
-			.tick(ui, &mut self.nb_json.doc, now, window);
+	pub fn tick(&mut self, doc: &mut UiDoc, now: f64, window: bool) -> bool {
+		let a = self.cell_json.code.tick(doc, now, window);
+		let b = self.nb_json.code.tick(doc, now, window);
 		a || b
 	}
 
 	/// The sheet scrolled: the editors fill what shows.
-	pub fn page_scrolled(&mut self, ui: &mut Ui<Tern>) {
-		self.cell_json.code.page_scrolled(ui, &self.cell_json.doc);
-		self.nb_json.code.page_scrolled(ui, &self.nb_json.doc);
+	pub fn page_scrolled(&mut self, doc: &mut UiDoc) {
+		{
+			let cell_doc = self.cell_json.doc.borrow();
+			self
+				.cell_json
+				.code
+				.with_view(doc, |ui, v| v.page_scrolled(ui, &cell_doc));
+		}
+		let nb_doc = self.nb_json.doc.borrow();
+		self
+			.nb_json
+			.code
+			.with_view(doc, |ui, v| v.page_scrolled(ui, &nb_doc));
 	}
 }
 
 /// Changes the selected cells' metadata through `edit` (one undoable
 /// operation).
 fn edit_selected(app: &mut Tern, id: u64, edit: impl Fn(&mut Map<String, Value>)) {
-	let Some(model) = app.stage.notebook_mut(id).and_then(|v| v.model.as_mut()) else {
+	let Some(model) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.model.as_mut())
+	else {
 		return;
 	};
 	let range = model.selected();
@@ -562,34 +669,6 @@ fn edit_selected(app: &mut Tern, id: u64, edit: impl Fn(&mut Map<String, Value>)
 		model.rewrite(range, |_, cell| edit(&mut cell.metadata));
 	}
 	app.render();
-}
-
-/// ⏎ in the tag field: its tags join every selected cell's.
-fn tag_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.key != Some(Key::Enter) {
-		if ev.key == Some(Key::Escape) {
-			ev.prevent();
-			ev.stop();
-			if let Some(view) = app.stage.notebook(id) {
-				let scroll = view.scroll;
-				app.ui.focus(scroll);
-			}
-		}
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	let Some(field) = app
-		.stage
-		.notebook(id)
-		.and_then(|v| v.sheets.properties.as_ref())
-		.map(|p| p.tag_field)
-	else {
-		return;
-	};
-	let tags = typed_tags(app.ui.input_value(field));
-	app.ui.set_input_value(field, "");
-	add_tags(app, id, &tags);
 }
 
 /// `tags` join every selected cell's (a tag it has stays once).

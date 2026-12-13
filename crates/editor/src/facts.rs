@@ -161,7 +161,7 @@ pub(crate) struct CoverPaint {
 impl Painted for CoverPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let radii = gfx::Radii::all(6.0 * cx.style.zoom());
-		let rect = cx.object_rect(self.size);
+		let rect = cx.object_rect(self.size).raw();
 		if let Some(image) = cx.image(self.key) {
 			cx.scene.image(rect, radii, image, 1.0, cx.image_sampling());
 		}

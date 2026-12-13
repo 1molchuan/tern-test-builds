@@ -25,16 +25,13 @@ use stencil_platform::{Display, Rect};
 use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
-use stencil_ui::{InputEvent, Modifiers, Preferences, Ui, input::EditMenu};
+use stencil_ui::{Document, InputEvent, Modifiers, Preferences, input::EditMenu};
 use stencil_webview::{WebCalls, WebReport};
 use stencil_window::{Doc, GpuPolicy, Menus, RenderOptions};
 
 use super::{
-	Tern,
-	commands::Command,
-	menus, palette, peek, stage, tabbar,
+	Tern, commands::Command, menus, palette, peek, services::Capability, stage, tabbar,
 	windows::Quit,
-	woken::{Source, Sources, Woken},
 };
 use crate::{
 	session::{attach::MIN_WINDOW, hosts},
@@ -156,9 +153,14 @@ fn reopen(app: &mut Tern, host: &mut Host) {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if let Some(at) = place.at {
 		let window = host.window();
-		let frame = Rect::from_origin_size(at.as_vec2(), window.frame().size());
+		// The content size set above applies with the window's commands: the
+		// frame reads the old size until then.
+		let size = place
+			.size
+			.map_or_else(|| window.frame().size(), |size| size.as_size());
+		let frame = Rect::from_origin_size(at.as_vec2(), size);
 		if draggable(frame, &host.displays()) {
-			window.set_frame(frame);
+			window.set_position(frame.origin());
 			if place.zoomed {
 				host.maximize();
 			}
@@ -559,7 +561,7 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 				.is_some()
 				.then(|| super::file::pasted_markdown(app, clipboard));
 			if let Some(text) = markdown.flatten().or(text) {
-				Ui::handle_input(app, InputEvent::Paste(text));
+				app.ui.handle_input(InputEvent::Paste(text));
 			} else if let Some(image) = clipboard.data().image {
 				// Rendered Markdown saves a pasted image beside its document.
 				super::file::paste_markdown_image(app, image);
@@ -710,7 +712,7 @@ enum Picture {
 	/// Needs a worker: encoding decoded pixels, or decoding a copied picture
 	/// no program reads as it is and writing a PNG.
 	Encode(Encode),
-	/// Its worker is running; the answer replaces it ([`poll_pastes`]).
+	/// Its worker is running; the answer replaces it ([`finish_paste`]).
 	Running,
 }
 
@@ -737,7 +739,7 @@ struct Pending {
 }
 
 /// A worker's answer: the pane, and the picture it made (MIME type, bytes),
-/// `None` when it did not encode ([`poll_pastes`]).
+/// `None` when it did not encode ([`finish_paste`]).
 type Encoded = (u64, Option<(String, Vec<u8>)>);
 
 /// The panes' pastes waiting for their pictures to encode, off the UI
@@ -746,7 +748,7 @@ type Encoded = (u64, Option<(String, Vec<u8>)>);
 #[derive(Default)]
 pub struct Pastes {
 	/// The workers' channel, made at the first encode.
-	workers: Option<(flume::Sender<Encoded>, flume::Receiver<Encoded>)>,
+	workers: Option<(flume::Sender<Encoded>, Wake)>,
 	/// Queued pastes by pane, oldest first.
 	queue:   stencil_hash::HashMap<u64, VecDeque<Pending>>,
 }
@@ -863,7 +865,7 @@ fn offered(picture: Picture, mut rest: Vec<(String, Vec<u8>)>) -> Vec<(String, V
 /// Hands a paste into `pane` on ([`super::ask::paste`]), encoding its
 /// picture off the UI thread when `picture` needs it ([`Encode`]). A paste
 /// behind another for the same pane waits its turn, so a pane's pastes hand
-/// on in order ([`poll_pastes`]).
+/// on in order ([`finish_paste`]).
 fn hand_on(app: &mut Tern, pane: u64, text: &str, rest: Vec<(String, Vec<u8>)>, picture: Picture) {
 	let waiting = app
 		.pastes
@@ -885,7 +887,7 @@ fn hand_on(app: &mut Tern, pane: u64, text: &str, rest: Vec<(String, Vec<u8>)>, 
 }
 
 /// Hands on the pastes queued for `pane` in order, starting the encode of
-/// the one at the front where it needs one ([`hand_on`], [`poll_pastes`]).
+/// the one at the front where it needs one ([`hand_on`], [`finish_paste`]).
 fn advance(app: &mut Tern, pane: u64) {
 	let mut ready = Vec::new();
 	let mut job = None;
@@ -918,11 +920,21 @@ fn advance(app: &mut Tern, pane: u64) {
 
 /// Starts `job`'s worker for pane `pane` ([`advance`]): on a short-job pool
 /// thread, or inline on the web where there are none, waking the window
-/// with [`Source::Pastes`] when it answers.
+/// when it answers.
 fn spawn_encode(app: &mut Tern, pane: u64, job: Encode) {
-	let wake = app.source_wake(Source::Pastes);
-	let (tx, _) = app.pastes.workers.get_or_insert_with(flume::unbounded);
-	let tx = tx.clone();
+	let stage = app.stage.root();
+	let (tx, wake) = app.pastes.workers.get_or_insert_with(|| {
+		let (tx, rx) = flume::unbounded();
+		let wake = app.ui.receive(stage, rx, move |doc, answer| {
+			super::defer(doc, move |app| {
+				if app.ui.contains(stage) {
+					finish_paste(app, answer);
+				}
+			});
+		});
+		(tx, wake)
+	});
+	let (tx, wake) = (tx.clone(), wake.clone());
 	let run = move || {
 		let _span = tracing::debug_span!("paste_encode").entered();
 		if tx.send((pane, encode(job))).is_ok() {
@@ -931,39 +943,26 @@ fn spawn_encode(app: &mut Tern, pane: u64, job: Encode) {
 	};
 	#[cfg(native)]
 	stencil_thread::pool(stencil_thread::Qos::User).spawn(run);
-	// No threads on the web: encode now, and `poll_pastes` takes it in as
-	// usual.
+	// No threads on the web: encode now, deliver through the same receiver.
 	#[cfg(not(native))]
 	run();
 }
 
-/// Takes in the pictures workers encoded and hands their pastes on, in each
-/// pane's order ([`hand_on`]).
-pub fn poll_pastes(app: &mut Tern) {
-	let Some((_, rx)) = app.pastes.workers.as_ref() else {
+/// Completes the front paste and starts the next for this pane.
+fn finish_paste(app: &mut Tern, (pane, picture): Encoded) {
+	let Some(head) = app
+		.pastes
+		.queue
+		.get_mut(&pane)
+		.and_then(VecDeque::front_mut)
+	else {
 		return;
 	};
-	let landed: Vec<Encoded> = rx.try_iter().collect();
-	if landed.is_empty() {
-		return;
-	}
-	for (pane, picture) in landed {
-		{
-			let Some(head) = app
-				.pastes
-				.queue
-				.get_mut(&pane)
-				.and_then(VecDeque::front_mut)
-			else {
-				continue;
-			};
-			head.picture = match picture {
-				Some((mime, bytes)) => Picture::Ready(mime, bytes),
-				None => Picture::None,
-			};
-		}
-		advance(app, pane);
-	}
+	head.picture = match picture {
+		Some((mime, bytes)) => Picture::Ready(mime, bytes),
+		None => Picture::None,
+	};
+	advance(app, pane);
 }
 
 /// Carries out the pastes Tern's own controls asked for ([`Tern::paste`]
@@ -1049,6 +1048,11 @@ impl Doc for Tern {
 	const SERVICES: &'static [stencil_window::Service] =
 		&[stencil_webview::service::<Self>(), stencil_system::service::<Self>()];
 
+	fn ui(&mut self) -> &mut Document {
+		self.stage.lend_terms(&mut self.session);
+		&mut self.ui
+	}
+
 	#[cfg(wasm)]
 	fn browser_languages_changed(&mut self) {
 		// A fixed interface language still keeps the browser's regional
@@ -1060,6 +1064,8 @@ impl Doc for Tern {
 	}
 
 	fn locale_changed(&mut self) {
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
 		let revision = stencil_i18n::revision();
 		if self.locale_rev == revision {
 			return;
@@ -1092,10 +1098,13 @@ impl Doc for Tern {
 	}
 
 	fn menu_action(&mut self, id: &str) {
+		self.stage.reclaim_terms(&mut self.session);
 		// The sign-in card keeps the window's commands out of reach.
 		if super::account::is_shown(self) {
 			return;
 		}
+		// Commands edit the app outside a drain: the next one presents it.
+		self.edited();
 		match id {
 			SETTINGS_ITEM => Command::Preferences.run(self),
 			UPDATE_ITEM => {
@@ -1156,53 +1165,46 @@ impl Doc for Tern {
 	}
 
 	fn waker(&mut self, wake: Wake) {
-		let woken = Woken::new(wake, self.wakes.woken.take());
-		self.session.set_woken(woken.clone());
-		self.files.set_wake(woken.tagged(Source::Files));
-		self.procs.set_wake(woken.tagged(Source::Procs));
-		super::widgets::set_wake(self, woken.tagged(Source::Widgets));
-		#[cfg(native)]
-		self.sqlite.set_wake(woken.tagged(Source::Sqlite));
-		self.notebooks.set_wake(woken.tagged(Source::Notebooks));
-		self.runs.set_wake(woken.tagged(Source::Runs));
-		self.canvases.set_wake(woken.tagged(Source::Canvases));
-		self.profiles.set_wake(woken.tagged(Source::Profiles));
-		self.disasm.set_wake(woken.tagged(Source::Disasm));
-		#[cfg(native)]
-		self.picture.set_wake(woken.tagged(Source::Picture));
-		#[cfg(native)]
-		self.scan.set_wake(woken.tagged(Source::Scan));
+		let bus = self.wakes.bus.clone();
+		bus.set_wake(wake);
+		// Workers keep this bus across driver changes. Do not start a second
+		// watcher or register a second window when only the proxy changed.
+		if std::mem::replace(&mut self.wakes.connected, true) {
+			bus.resync();
+			return;
+		}
+		// The passive producers (files, boards, SQLite, notebooks, runs,
+		// canvases, profiles, plugins) and the process views got their wakes
+		// in `services::install`.
 		#[cfg(desktop)]
 		{
-			super::account::attach(self, woken.tagged(Source::Account));
-			super::update::start(self, woken.tagged(Source::Update));
+			super::account::attach(self, bus.waker(Capability::Account));
+			super::update::start(self, bus.waker(Capability::Update));
 			if let Some(access) = super::account::access(self) {
 				crate::report::start(access.clone());
 				crate::crash::start(access);
 			}
-			super::managed::start(self, &woken.tagged(Source::Managed));
-			super::cloud::attach(self, woken.tagged(Source::Cloud));
+			super::managed::start(self, &bus.waker(Capability::Managed));
+			super::cloud::attach(self, bus.waker(Capability::Cloud));
 		}
-		super::carly::set_wake(self, woken.tagged(Source::Carly));
-		super::windows::attach(self, woken.tagged(Source::Windows));
-		crate::plugins::set_wake(self, woken.tagged(Source::Plugins));
-		#[cfg(native)]
-		self.syntaxes.listen(woken.tagged(Source::Syntaxes));
+		super::carly::set_wake(self, bus.waker(Capability::Carly));
+		let windows = bus.clone();
+		super::windows::attach(self, Wake::new(move || windows.wake_window()));
 		#[cfg(wasm)]
-		crate::web::fonts::set_wake(self, woken.tagged(Source::WebFonts));
+		crate::web::fonts::set_wake(self, bus.waker(Capability::Fonts));
 		#[cfg(wasm)]
 		crate::web::embed::set_wake(
 			self,
-			woken.tagged(Source::WebEmbed),
-			woken.tagged(Source::Session),
+			bus.waker(Capability::Embed),
+			bus.waker(Capability::Session),
 		);
 		self.launch = Launch {
-			wake: woken.tagged(Source::Session),
+			wake: bus.waker(Capability::Session),
 			frames: 0,
 			#[cfg(windows)]
 			system_title_bar: None,
 		};
-		self.wakes.woken = Some(woken);
+		bus.resync();
 	}
 
 	/// Tern's theme setting picks over the system's, and its motion is never
@@ -1219,13 +1221,14 @@ impl Doc for Tern {
 		Preferences { dark: self.ui.preferences().dark, reduce_motion: false, ..system }
 	}
 
-	/// Drains tagged wake producers and shared consumers without redrawing grids
-	/// per wake.
+	/// Apply receiver effects even while occluded. Screens draw once at tick.
 	fn refresh(&mut self) {
-		self.poll_deferred();
+		self.deliver_services();
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
 		// The window the user works in sizes the programs it shows, though
 		// another one (a phone, a browser) took them meanwhile.
 		if matches!(
@@ -1351,6 +1354,8 @@ impl Doc for Tern {
 	/// pastes; a middle click on the grid pastes the primary selection the
 	/// same way.
 	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
 		if super::canvas::takes_paste(self) && super::canvas::paste(self, clipboard) {
 			return true;
 		}
@@ -1360,7 +1365,7 @@ impl Doc for Tern {
 		}
 		// Rendered Markdown pastes copied Markdown with its formatting.
 		if let Some(markdown) = super::file::pasted_markdown(self, clipboard) {
-			Ui::handle_input(self, InputEvent::Paste(markdown));
+			self.ui.handle_input(InputEvent::Paste(markdown));
 			self.render();
 			return true;
 		}
@@ -1373,7 +1378,14 @@ impl Doc for Tern {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_tick").entered();
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
+		// Frames without a host turn (headless sessions) publish here.
+		super::keys::publish(self);
 		self.stage.begin_tick();
+		if self.replica_feel.take() {
+			super::touch::haptic(self, super::touch::Haptic::Light);
+		}
 		let launching = self.launch.frames < 2;
 		if launching {
 			// The first frame is this one's predecessor: start the shells.
@@ -1402,7 +1414,7 @@ impl Doc for Tern {
 		// draw it this frame, and ask for another.
 		let backlogged = self.session.backlogged();
 		if backlogged {
-			self.poll_then(Sources::all(), |app| app.wakes.screens_stale = true);
+			self.resume_session();
 		}
 		self.render_stale_screens();
 		// Releasing a press catches up a stale palette. Viewport changes
@@ -1411,11 +1423,12 @@ impl Doc for Tern {
 		palette::tick(self);
 		super::phone::follow(self);
 		super::sidebar::sync_width(self);
-		super::softkeys::sync(self);
 		super::inbox::sync_sight(self);
 		super::canvas::tick(self);
 		// An occlusion change is an app-frame cause even if no DOM changed.
 		super::procs::tick(self);
+		#[cfg(native)]
+		crate::plugins::cx::cap::visibility(self);
 		super::widgets::tick(self);
 		let stage = stage::tick(self);
 		let plane = super::workplane::tick(self);
@@ -1458,14 +1471,13 @@ impl Doc for Tern {
 		self.session.plugin_clock_work()
 	}
 
-	/// The post-layout work of every frame. What only follows a node's size
-	/// (blocks' chrome, the stage's size, the pile, the overview's geometry,
-	/// prompt samples) runs from size observers before this
-	/// ([`stencil_ui::Ui::observe_size`]); what stays reads the frame's
-	/// layout for other reasons: the panes' grids and surfaces, the
-	/// overview's and the parked panes' captures, queued face fits.
+	/// The post-layout work of every frame: the stage's size and grids,
+	/// surfaces, the overview's and the parked panes' captures, and queued
+	/// face fits.
 	fn fit(&mut self, _now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_fit").entered();
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
 		stage::fit_floor(self);
 		stage::fit(self);
 		// Below the banners, which placed themselves in the stage's fit.
@@ -1475,9 +1487,7 @@ impl Doc for Tern {
 		// The cards over the tabs and the widgets, beside what they tell
 		// about as it ends up laid out (the strip followed its scroll).
 		super::tabcard::fit(self);
-		super::widgets::fit(self);
 		super::dock::fit(self);
-		super::phone_rise::fit(self);
 		// The find bar and tab fades follow measured geometry and scroll,
 		// including when only the document moved.
 		super::find::follow(self);
@@ -1509,6 +1519,7 @@ impl Doc for Tern {
 	}
 
 	fn document_frame_done(&mut self) {
+		self.stage.reclaim_terms(&mut self.session);
 		self.session.release_screens();
 	}
 }
@@ -1519,6 +1530,8 @@ impl HasSystem for Tern {
 	}
 
 	fn system_event(&mut self, event: &SystemEvent) {
+		self.stage.reclaim_terms(&mut self.session);
+		self.edited();
 		match event {
 			SystemEvent::OpenFiles(paths) => {
 				super::file::open_files(self, paths);
@@ -1596,12 +1609,7 @@ impl HasSystem for Tern {
 					return;
 				}
 				let focus = self.session.focus_id().unwrap_or_default();
-				stencil_termview::TermHost::open_url(
-					self,
-					focus,
-					url,
-					stencil_ui::Modifiers::default(),
-				);
+				super::open_url(self, focus, url, stencil_ui::Modifiers::default());
 				return;
 			},
 			_ => {},
@@ -1679,6 +1687,7 @@ impl stencil_webview::HasWebViews for Tern {
 	}
 
 	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
+		self.stage.reclaim_terms(&mut self.session);
 		super::automation::report(self, node, report);
 	}
 }
@@ -1688,6 +1697,11 @@ impl Tern {
 	/// screens.
 	fn turn(&mut self, host: &mut Host) {
 		let _span = tracing::trace_span!("view_sync").entered();
+		self.stage.reclaim_terms(&mut self.session);
+		self.drain_deferred();
+		// What the next input's handlers claim for the keymap, as the app
+		// now stands.
+		super::keys::publish(self);
 		{
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			if std::mem::take(&mut self.close_window) {
@@ -1921,8 +1935,9 @@ mod tests {
 				repeat:   false,
 				physical: Physical { code, unshifted },
 			};
-			assert!(Ui::handle_input(&mut app, down), "⌃{c} consumed");
+			assert!(Doc::ui(&mut app).handle_input(down), "⌃{c} consumed");
 		}
+		app.stage.reclaim_terms(&mut app.session);
 		until(&mut app, "the control bytes", |t| {
 			t.screen().scrollback_text().contains("^A^E^K^U^W^B")
 		});

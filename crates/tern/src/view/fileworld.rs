@@ -14,8 +14,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_code::{CodeHost, CodeMut, InlineAiStatus, MenuContext, Mode};
-use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
+use stencil_code::{CodeHandle, InlineAiStatus, MenuContext, Mode};
+use stencil_editor::{FileHandle, FileView, HexHandle, ImageHandle, Load, Zoom};
 use stencil_harness::{Awaiting, CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_math::Vec2;
@@ -86,7 +86,7 @@ pub enum File {
 		/// Don't wait for the load.
 		nowait:  bool,
 	},
-	/// Switches the block's view mode ([`EditorHost::mode`]).
+	/// Switches the block's view mode ([`file::mode`]).
 	#[op("file mode {mode}")]
 	Mode(ViewMode),
 	/// Moves the caret to a 1-based line and column.
@@ -728,41 +728,34 @@ impl File {
 		}
 		let id = target(app).ok_or_else(|| fail(String::from("no file block")))?;
 		match self {
-			Self::Mode(mode) => EditorHost::mode(app, id, mode.mode()),
+			Self::Mode(mode) => file::mode(app, id, mode.mode()),
 			Self::Goto(Position { line, col }) => {
 				file::goto(app, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
 			},
 			Self::Offset(ByteOffset(at)) => {
-				let HexMut { ui, view, .. } = app
-					.hex(id)
-					.ok_or_else(|| fail(String::from("no hex view")))?;
-				view.goto_offset(ui, *at);
+				let hex = hex_handle(app, id).ok_or_else(|| fail(String::from("no hex view")))?;
+				hex.with(&mut app.ui, |ui, view| view.goto_offset(ui, *at));
 			},
 			Self::Select(Ranges(sels)) => {
-				{
-					let CodeMut { ui, view, doc } = app
-						.code(id, 0)
-						.ok_or_else(|| fail(String::from("no code view")))?;
+				let code = code_handle(app, id).ok_or_else(|| fail(String::from("no code view")))?;
+				code.with(&mut app.ui, |ui, view, doc| {
 					let len = doc.text.len();
 					let primary = sels.len() - 1;
 					let sels = sels
 						.iter()
 						.map(|&(a, b)| Selection::new(a.min(len), b.min(len)));
-					view.set_selections(ui, &doc, Selections::new(sels, primary));
+					view.set_selections(ui, doc, Selections::new(sels, primary));
 					view.focus(ui);
-				}
-				app.selection_changed(id);
+				});
+				file::selection_changed(app, id);
 			},
 			Self::Zoom { zoom, x, y } => {
 				let at = x.zip(*y);
 				let zoom = zoom.zoom();
-				let EditorMut { ui, view, .. } = app
-					.editor(id)
-					.ok_or_else(|| fail(String::from("no file block")))?;
-				let image = view
-					.image_mut()
-					.ok_or_else(|| fail(String::from("no image view")))?;
-				image.zoom(ui, zoom, at.map(|(x, y)| Vec2::new(x as f32, y as f32)));
+				let image = image_handle(app, id).ok_or_else(|| fail(String::from("no image view")))?;
+				image.with(&mut app.ui, |ui, view| {
+					view.zoom(ui, zoom, at.map(|(x, y)| Vec2::new(x as f32, y as f32)));
+				});
 			},
 			Self::Find { query, case, .. }
 				if app
@@ -771,39 +764,37 @@ impl File {
 					.and_then(Pane::file)
 					.is_some_and(|b| b.mode == Mode::Hex) =>
 			{
-				let HexMut { ui, view, .. } = app
-					.hex(id)
-					.ok_or_else(|| fail(String::from("no hex view")))?;
-				view.find_mut().opts.case = *case;
-				view
-					.find_mut()
-					.show(ui, stencil_code::find::Mode::Find, false, Some(query));
-				view.find_changed(ui);
+				let hex = hex_handle(app, id).ok_or_else(|| fail(String::from("no hex view")))?;
+				hex.with(&mut app.ui, |ui, view| {
+					view.find_mut().opts.case = *case;
+					view
+						.find_mut()
+						.show(ui, stencil_code::find::Mode::Find, false, Some(query));
+					view.find_changed(ui);
+				});
 			},
 			Self::Find { query, regex, case } => {
-				{
-					let CodeMut { ui, view, doc } = app
-						.code(id, 0)
-						.ok_or_else(|| fail(String::from("no code view")))?;
-					view.search(ui, &doc, query, *case, *regex);
-				}
-				app.selection_changed(id);
+				let code = code_handle(app, id).ok_or_else(|| fail(String::from("no code view")))?;
+				code.with(&mut app.ui, |ui, view, doc| {
+					view.search(ui, doc, query, *case, *regex);
+				});
+				file::selection_changed(app, id);
 			},
 			Self::Peek(LineCol { line, col }) => {
-				let found = {
-					let CodeMut { ui, view, doc } = app
-						.code(id, 0)
-						.ok_or_else(|| fail(String::from("no code view")))?;
-					let at = stencil_editor::file::offset_at(
-						&doc.text,
-						line.saturating_sub(1),
-						col.saturating_sub(1),
-					);
-					view.link_box(ui, &doc, at)
-				};
+				let code = code_handle(app, id).ok_or_else(|| fail(String::from("no code view")))?;
+				let found = code
+					.with(&mut app.ui, |ui, view, doc| {
+						let at = stencil_editor::file::offset_at(
+							&doc.text,
+							line.saturating_sub(1),
+							col.saturating_sub(1),
+						);
+						view.link_box(ui, doc, at)
+					})
+					.flatten();
 				let (target, rect) =
 					found.ok_or_else(|| fail(format!("no link or path at {line}:{col}")))?;
-				if !app.peek(id, &target, rect) {
+				if !file::peek(app, id, &target, rect) {
 					return Err(fail(format!("nothing to peek at {line}:{col}")));
 				}
 				return Ok(Settle::Until { done: super::quicklook::settled, then: SETTLED_MS });
@@ -814,35 +805,39 @@ impl File {
 					return Err(fail(String::from("file ai open: the file block is not focused")));
 				}
 				file::inline_ai::open(app);
-				if !app
-					.stage
-					.file(id)
-					.and_then(|v| v.code())
-					.is_some_and(|c| c.has_inline_ai())
+				if !code_handle(app, id)
+					.and_then(|c| c.with_view(&mut app.ui, |_, view| view.has_inline_ai()))
+					.unwrap_or(false)
 				{
 					return Err(fail(String::from("file ai open: Inline AI Edit did not open")));
 				}
 			},
 			Self::AiSubmit(_) | Self::AiChunk(_) | Self::AiDone | Self::AiStop | Self::AiFail(_) => {
-				let CodeMut { ui, view, doc } = app
-					.code(id, 0)
-					.ok_or_else(|| fail(String::from("no code view")))?;
-				let status = view.inline_ai().map(|s| s.status.clone());
-				match (self, status) {
-					(_, None) => return Err(fail(String::from("file ai: Inline AI Edit is not open"))),
-					(Self::AiSubmit(prompt), Some(_)) => {
-						view.submit_inline_ai(ui, &doc, prompt)
-							.ok_or_else(|| fail(String::from("file ai submit: an empty prompt")))?;
-					},
-					(_, Some(status)) if status != InlineAiStatus::Streaming => {
-						return Err(fail(format!("file ai: not streaming ({status:?})")));
-					},
-					(Self::AiChunk(text), _) => view.push_inline_ai_chunk(ui, &doc, text),
-					(Self::AiDone, _) => view.finish_inline_ai(ui, &doc),
-					(Self::AiStop, _) => view.stop_inline_ai(ui, &doc),
-					(Self::AiFail(message), _) => view.fail_inline_ai(ui, &doc, message),
-					_ => {},
-				}
+				let code = code_handle(app, id).ok_or_else(|| fail(String::from("no code view")))?;
+				code
+					.with(&mut app.ui, |ui, view, doc| {
+						let status = view.inline_ai().map(|s| s.status.clone());
+						match (self, status) {
+							(_, None) => {
+								return Err(fail(String::from("file ai: Inline AI Edit is not open")));
+							},
+							(Self::AiSubmit(prompt), Some(_)) => {
+								view
+									.submit_inline_ai(ui, doc, prompt)
+									.ok_or_else(|| fail(String::from("file ai submit: an empty prompt")))?;
+							},
+							(_, Some(status)) if status != InlineAiStatus::Streaming => {
+								return Err(fail(format!("file ai: not streaming ({status:?})")));
+							},
+							(Self::AiChunk(text), _) => view.push_inline_ai_chunk(ui, doc, text),
+							(Self::AiDone, _) => view.finish_inline_ai(ui, doc),
+							(Self::AiStop, _) => view.stop_inline_ai(ui, doc),
+							(Self::AiFail(message), _) => view.fail_inline_ai(ui, doc, message),
+							_ => {},
+						}
+						Ok(())
+					})
+					.ok_or_else(|| fail(String::from("no code view")))??;
 			},
 			Self::Disk(text) => {
 				let path = path_of(app, id)?;
@@ -870,9 +865,11 @@ impl File {
 				return Ok(disk_wait());
 			},
 			Self::Menu => {
-				let bar = app.stage.file(id).map(stencil_editor::FileView::toolbar);
-				let bar = bar.ok_or_else(|| fail(String::from("no file view")))?;
-				let r = app.ui.rect(bar);
+				let bar = file_handle(app, id)
+					.and_then(|h| h.view(&app.ui))
+					.map(FileView::toolbar)
+					.ok_or_else(|| fail(String::from("no file view")))?;
+				let r = app.ui.rect(bar).raw();
 				file::menu(app, id, r.x + r.w - 8.0, r.y + r.h, &MenuContext::More { invoker: None });
 			},
 			Self::Choose(MenuAction(action)) => file::action(app, id, *action),
@@ -880,37 +877,48 @@ impl File {
 				let no = || fail(format!("no git change {n}"));
 				match act {
 					ChangeAct::Hover | ChangeAct::Toggle | ChangeAct::Bar => {
-						let CodeMut { ui, view, doc } = app
-							.code(id, 0)
-							.ok_or_else(|| fail(String::from("no code view")))?;
-						if *n >= view.hunks().len() {
-							return Err(no());
-						}
-						match act {
-							ChangeAct::Hover => view.hover_hunk(ui, &doc, Some(*n)),
-							ChangeAct::Bar => view.open_hunk_bar(ui, &doc, *n),
-							_ => view.toggle_old_lines(ui, &doc, *n),
-						}
+						let code =
+							code_handle(app, id).ok_or_else(|| fail(String::from("no code view")))?;
+						code
+							.with(&mut app.ui, |ui, view, doc| {
+								if *n >= view.hunks().len() {
+									return Err(no());
+								}
+								match act {
+									ChangeAct::Hover => view.hover_hunk(ui, doc, Some(*n)),
+									ChangeAct::Bar => view.open_hunk_bar(ui, doc, *n),
+									_ => view.toggle_old_lines(ui, doc, *n),
+								}
+								Ok(())
+							})
+							.ok_or_else(|| fail(String::from("no code view")))??;
 					},
 					ChangeAct::Revert => {
-						let changes = {
-							let CodeMut { view, doc, .. } = app
-								.code(id, 0)
-								.ok_or_else(|| fail(String::from("no code view")))?;
-							view.revert_change(&doc, *n).ok_or_else(no)?
-						};
-						stencil_editor::apply_edit(app, id, changes, stencil_textbuf::EditKind::Replace);
+						let file =
+							file_handle(app, id).ok_or_else(|| fail(String::from("no file view")))?;
+						let code = file
+							.view(&app.ui)
+							.and_then(FileView::code)
+							.ok_or_else(|| fail(String::from("no code view")))?;
+						let changes = code
+							.with(&mut app.ui, |_ui, view, doc| view.revert_change(doc, *n))
+							.ok_or_else(|| fail(String::from("no code view")))?
+							.ok_or_else(no)?;
+						stencil_editor::apply_edit(
+							&mut app.ui,
+							file.root(),
+							changes,
+							stencil_textbuf::EditKind::Replace,
+						);
 					},
 					ChangeAct::Stage => {
-						let hunk = {
-							let CodeMut { view, doc, .. } = app
-								.code(id, 0)
-								.ok_or_else(|| fail(String::from("no code view")))?;
-							view
-								.stage_change(&doc, *n)
-								.ok_or_else(|| fail(format!("git change {n} cannot be staged")))?
-						};
-						app.stage(id, hunk);
+						let code =
+							code_handle(app, id).ok_or_else(|| fail(String::from("no code view")))?;
+						let hunk = code
+							.with(&mut app.ui, |_ui, view, doc| view.stage_change(doc, *n))
+							.ok_or_else(|| fail(String::from("no code view")))?
+							.ok_or_else(|| fail(format!("git change {n} cannot be staged")))?;
+						file::stage(app, id, hunk);
 					},
 				}
 				app.render();
@@ -1674,29 +1682,55 @@ pub fn state(app: &mut Tern) -> Value {
 					Some(Load::Failed(_)) => json!("failed"),
 				},
 			});
-			if let Some(CodeMut { view, doc, .. }) = app.code(id, 0) {
-				let facts = view.facts(&doc);
-				row["caret"] = json!([facts.line, facts.col]);
-				row["selections"] = json!(facts.selections);
+			if let Some(code) = code_handle(app, id) {
+				code.with(&mut app.ui, |_ui, view, doc| {
+					let facts = view.facts(doc);
+					row["caret"] = json!([facts.line, facts.col]);
+					row["selections"] = json!(facts.selections);
+				});
 			}
-			if let Some(EditorMut { view, .. }) = app.editor(id)
-				&& let Some(image) = view.image_mut()
+			if let Some(image) = image_handle(app, id)
+				&& let Some(image) = image.get(&app.ui)
 			{
 				row["zoom"] = json!(image.facts().zoom);
 			}
 			if mode == Mode::Hex
-				&& let Some(HexMut { view, .. }) = app.hex(id)
+				&& let Some(hex) = hex_handle(app, id)
 			{
-				let sel = view.selection();
-				let hits = &view.find_mut().hits;
-				row["hex"] = json!({
-					"selection": [sel.start, sel.end],
-					"matches": hits.starts.len(),
-					"counted": hits.done,
-					"current": hits.current.as_ref().map(|r| r.start),
+				hex.with(&mut app.ui, |_ui, view| {
+					let sel = view.selection();
+					let hits = &view.find_mut().hits;
+					row["hex"] = json!({
+						"selection": [sel.start, sel.end],
+						"matches": hits.starts.len(),
+						"counted": hits.done,
+						"current": hits.current.as_ref().map(|r| r.start),
+					});
 				});
 			}
 			Some(row)
 		})
 		.collect()
+}
+
+fn file_handle(app: &Tern, id: u64) -> Option<FileHandle> {
+	app.stage.registered::<FileHandle>(id).copied()
+}
+
+fn code_handle(app: &Tern, id: u64) -> Option<CodeHandle> {
+	file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.and_then(FileView::code)
+}
+
+fn hex_handle(app: &Tern, id: u64) -> Option<HexHandle> {
+	file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.and_then(FileView::hex)
+}
+
+fn image_handle(app: &Tern, id: u64) -> Option<ImageHandle> {
+	file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.and_then(FileView::image)
 }

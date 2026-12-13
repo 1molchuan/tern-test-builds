@@ -306,25 +306,21 @@ impl WebViews {
 				return true;
 			},
 			WebIn::Still(still) => {
-				slot::keep_capture(doc.ui(), node, &still);
+				// A late snapshot can reach a page that has already unembedded.
+				// Once delivered, the handler may keep the still past unembed.
+				let ui = doc.ui();
+				if ui.web_slot(node).is_none() {
+					return false;
+				}
+				slot::keep_capture(ui, node, &still);
 				let size = [still.width, still.height];
-				let key = doc.ui().add_image(ImageData {
+				let key = ui.add_image_for(node, ImageData {
 					width:  still.width,
 					height: still.height,
 					format: ImageFormat::Rgba8Premul,
 					bytes:  still.rgba,
 				});
-				let delivered = deliver(doc, node, WebEvent::Snapshot { key, size });
-				// The slot owns it from here; without one nothing does.
-				let ui = doc.ui();
-				if ui
-					.web_slot(node)
-					.and_then(|s| s.still)
-					.is_none_or(|(kept, _)| kept != key)
-				{
-					ui.remove_image(key);
-				}
-				return delivered;
+				WebEvent::Snapshot { key, size }
 			},
 		};
 		deliver(doc, node, event)

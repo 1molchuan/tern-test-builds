@@ -35,8 +35,8 @@
 //! window's on their host).
 //!
 //! State lives in the [`Session`]; handlers call session methods and then
-//! [`Tern::render`], which lets every module sync its DOM from the session
-//! (each keeps what it last rendered and rebuilds only what changed).
+//! [`Tern::render`], which publishes the window inputs to mounted views.
+//! A view's retained host owns its reactions, actions and lifetime.
 //!
 //! Profiles use trace-level spans for view sync, pane drawing, input dispatch
 //! and overlay phases; coarse file, browser and relay operations use debug
@@ -53,9 +53,11 @@ mod attach;
 pub mod attention;
 pub mod automation;
 pub mod banners;
+pub(crate) mod block;
 pub mod block_pill;
 pub mod board;
 pub mod browser;
+pub mod bundled;
 pub mod canvas;
 mod card;
 pub mod carly;
@@ -157,6 +159,7 @@ pub mod qol;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod quick;
 pub mod quicklook;
+mod reactive;
 pub mod read;
 #[cfg(native)]
 pub mod received;
@@ -168,6 +171,7 @@ pub mod relocate;
 pub mod remoteworld;
 #[cfg(native)]
 pub mod replay;
+pub(crate) mod replica;
 #[cfg(desktop)]
 pub mod report;
 pub mod runs;
@@ -178,6 +182,7 @@ pub mod screen;
 pub mod screenshot;
 pub mod search;
 pub mod secure;
+pub(crate) mod services;
 #[cfg(desktop)]
 pub mod session_link;
 pub mod sessions;
@@ -220,7 +225,6 @@ pub mod webdata;
 pub mod widgets;
 pub mod window;
 pub mod windows;
-pub(crate) mod woken;
 pub mod workplane;
 // The app's command line, scenarios and world commands: native binaries only.
 #[cfg(native)]
@@ -229,19 +233,20 @@ pub mod zoom;
 
 use std::sync::Arc;
 
+use reactive::{Change, Phase};
+pub(crate) use reactive::{defer, defer_tracked};
 use stencil_kit::Theme;
 use stencil_platform::Backdrop;
-use stencil_termview::{GridMenu, GridMut, TermHost, TouchSelect};
+use stencil_termview::{GridHandle, GridMenu, Sending, TermAction, TermPolicy};
 use stencil_ui::{
-	HasUi, NodeId, Sheet, Ui,
+	Document, NodeId, Sheet,
 	css::{Keyword, Property},
 	sheet,
 };
 use web_time::Instant;
 
-use self::woken::{Source, Sources, Woken};
 use crate::{
-	session::{Clip, Polled, Session},
+	session::{Clip, Session},
 	settings::{LinkClick, LinkTarget, ThemePref},
 };
 
@@ -277,160 +282,15 @@ pub(crate) fn editor_block(index: u64) -> Option<u64> {
 	EDITOR_BLOCKS.lock().get(index).copied()
 }
 
-/// The app's own stylesheets in cascade order: after kit's, termview's and
-/// the surfaces', before the file views'. `shell.css` and `prefs.css` are
-/// registered as `tern-*` so a `css` control command names one sheet, not
-/// kit's namesake too.
-const SHEETS: &[Sheet] = &[
-	sheet!("tern-shell.css", "../../styles/shell.css"),
-	sheet!("stage.css", "../../styles/stage.css"),
-	sheet!("tmux.css", "../../styles/tmux.css"),
-	sheet!("place.css", "../../styles/place.css"),
-	sheet!("overlays.css", "../../styles/overlays.css"),
-	sheet!("layouts.css", "../../styles/layouts.css"),
-	sheet!("themes.css", "../../styles/themes.css"),
-	sheet!("inbox.css", "../../styles/inbox.css"),
-	sheet!("banners.css", "../../styles/banners.css"),
-	sheet!("needs.css", "../../styles/needs.css"),
-	sheet!("report.css", "../../styles/report.css"),
-	sheet!("peek.css", "../../styles/peek.css"),
-	sheet!("park.css", "../../styles/park.css"),
-	sheet!("tabswipe.css", "../../styles/tabswipe.css"),
-	sheet!("deck.css", "../../styles/deck.css"),
-	sheet!("tabs.css", "../../styles/tabs.css"),
-	sheet!("tab-card.css", "../../styles/tab-card.css"),
-	sheet!("quick.css", "../../styles/quick.css"),
-	sheet!("picker.css", "../../styles/picker.css"),
-	sheet!("sessions.css", "../../styles/sessions.css"),
-	sheet!("hosts.css", "../../styles/hosts.css"),
-	sheet!("pair.css", "../../styles/pair.css"),
-	sheet!("received.css", "../../styles/received.css"),
-	sheet!("scan.css", "../../styles/scan.css"),
-	sheet!("style.css", "../../styles/style.css"),
-	sheet!("tern-prefs.css", "../../styles/prefs.css"),
-	// Settings on the phone (html.tn-phone): the stack, its pages and sheets.
-	sheet!("phone-settings.css", "../../styles/phone-settings.css"),
-	sheet!("phone-settings-appearance.css", "../../styles/phone-settings-appearance.css"),
-	sheet!("phone-settings-cards.css", "../../styles/phone-settings-cards.css"),
-	sheet!("phone-settings-hosts.css", "../../styles/phone-settings-hosts.css"),
-	sheet!("phone-settings-pair.css", "../../styles/phone-settings-pair.css"),
-	sheet!("files.css", "../../styles/files.css"),
-	sheet!("procs.css", "../../styles/procs.css"),
-	sheet!("widgets.css", "../../styles/widgets.css"),
-	sheet!("widget-skin-cwd.css", "../../styles/skins/cwd.css"),
-	sheet!("widget-skin-git.css", "../../styles/skins/git.css"),
-	sheet!("widget-skin-run.css", "../../styles/skins/run.css"),
-	sheet!("widget-skin-lines.css", "../../styles/skins/lines.css"),
-	sheet!("widget-skin-size.css", "../../styles/skins/size.css"),
-	sheet!("widget-skin-status.css", "../../styles/skins/status.css"),
-	sheet!("widget-skin-cpu.css", "../../styles/skins/cpu.css"),
-	sheet!("widget-skin-memory.css", "../../styles/skins/memory.css"),
-	sheet!("widget-skin-gpu.css", "../../styles/skins/gpu.css"),
-	sheet!("widget-skin-disk.css", "../../styles/skins/disk.css"),
-	sheet!("widget-skin-network.css", "../../styles/skins/network.css"),
-	sheet!("widget-skin-load.css", "../../styles/skins/load.css"),
-	sheet!("widget-skin-agents.css", "../../styles/skins/agents.css"),
-	sheet!("widget-skin-clock.css", "../../styles/skins/clock.css"),
-	sheet!("widget-skin-usage.css", "../../styles/skins/usage.css"),
-	sheet!("widget-cards.css", "../../styles/widget-cards.css"),
-	sheet!("widget-card-cwd.css", "../../styles/cards/cwd.css"),
-	sheet!("widget-card-git.css", "../../styles/cards/git.css"),
-	sheet!("widget-card-run.css", "../../styles/cards/run.css"),
-	sheet!("widget-card-lines.css", "../../styles/cards/lines.css"),
-	sheet!("widget-card-size.css", "../../styles/cards/size.css"),
-	sheet!("widget-card-status.css", "../../styles/cards/status.css"),
-	sheet!("widget-card-cpu.css", "../../styles/cards/cpu.css"),
-	sheet!("widget-card-memory.css", "../../styles/cards/memory.css"),
-	sheet!("widget-card-gpu.css", "../../styles/cards/gpu.css"),
-	sheet!("widget-card-disk.css", "../../styles/cards/disk.css"),
-	sheet!("widget-card-network.css", "../../styles/cards/network.css"),
-	sheet!("widget-card-load.css", "../../styles/cards/load.css"),
-	sheet!("widget-card-agents.css", "../../styles/cards/agents.css"),
-	sheet!("widget-card-clock.css", "../../styles/cards/clock.css"),
-	sheet!("widget-card-usage.css", "../../styles/cards/usage.css"),
-	sheet!("widget-card-version.css", "../../styles/cards/version.css"),
-	sheet!("widget-card-plugin.css", "../../styles/cards/plugin.css"),
-	sheet!("profiler.css", "../../styles/profiler.css"),
-	sheet!("disasm.css", "../../styles/disasm.css"),
-	sheet!("screen.css", "../../styles/screen.css"),
-	sheet!("sqlite.css", "../../styles/sqlite.css"),
-	sheet!("sqlite-browse.css", "../../styles/sqlite-browse.css"),
-	sheet!("sqlite-cell.css", "../../styles/sqlite-cell.css"),
-	sheet!("sqlite-plot.css", "../../styles/sqlite-plot.css"),
-	sheet!("sqlite-columns.css", "../../styles/sqlite-columns.css"),
-	sheet!("sqlite-dialogs.css", "../../styles/sqlite-dialogs.css"),
-	sheet!("sqlite-execute.css", "../../styles/sqlite-execute.css"),
-	sheet!("sqlite-structure.css", "../../styles/sqlite-structure.css"),
-	sheet!("notebook.css", "../../styles/notebook.css"),
-	sheet!("notebook-output.css", "../../styles/notebook-output.css"),
-	sheet!("board.css", "../../styles/board.css"),
-	stencil_canvas::view::SHEET,
-	sheet!("canvas-block.css", "../../styles/canvas-block.css"),
-	sheet!("studio.css", "../../styles/studio.css"),
-	sheet!("dock.css", "../../styles/dock.css"),
-	sheet!("pip.css", "../../styles/pip.css"),
-	sheet!("glimpse.css", "../../styles/glimpse.css"),
-	sheet!("draft.css", "../../styles/draft.css"),
-	sheet!("complete.css", "../../styles/complete.css"),
-	sheet!("lsp.css", "../../styles/lsp.css"),
-	sheet!("crumbs.css", "../../styles/crumbs.css"),
-	sheet!("signin.css", "../../styles/signin.css"),
-	sheet!("update.css", "../../styles/update.css"),
-	sheet!("permissions.css", "../../styles/permissions.css"),
-	sheet!("cloud.css", "../../styles/cloud.css"),
-	sheet!("cloud-env.css", "../../styles/cloud-env.css"),
-	sheet!("git.css", "../../styles/git.css"),
-	sheet!("git-graph.css", "../../styles/git-graph.css"),
-	sheet!("git-inspector.css", "../../styles/git-inspector.css"),
-	sheet!("git-diff.css", "../../styles/git-diff.css"),
-	sheet!("git-refs.css", "../../styles/git-refs.css"),
-	sheet!("git-dialog.css", "../../styles/git-dialog.css"),
-	sheet!("git-prefs.css", "../../styles/git-prefs.css"),
-	sheet!("git-phone.css", "../../styles/git-phone.css"),
-	sheet!("carly.css", "../../styles/carly.css"),
-	sheet!("carly-block.css", "../../styles/carly-block.css"),
-	sheet!("chooser.css", "../../styles/chooser.css"),
-	sheet!("search.css", "../../styles/search.css"),
-	sheet!("explorer.css", "../../styles/explorer.css"),
-	sheet!("workplane.css", "../../styles/workplane.css"),
-	sheet!("workplane-ring.css", "../../styles/workplane-ring.css"),
-	sheet!("workplane-xp.css", "../../styles/workplane-xp.css"),
-	// The blocks on the phone (html.tn-phone only): their action pill, then
-	// each block's phone layout.
-	sheet!("block-pill.css", "../../styles/block-pill.css"),
-	sheet!("sqlite-phone.css", "../../styles/sqlite-phone.css"),
-	sheet!("sqlite-phone-query.css", "../../styles/sqlite-phone-query.css"),
-	sheet!("notebook-phone.css", "../../styles/notebook-phone.css"),
-	sheet!("board-phone.css", "../../styles/board-phone.css"),
-	sheet!("procs-phone.css", "../../styles/procs-phone.css"),
-	sheet!("profiler-phone.css", "../../styles/profiler-phone.css"),
-	sheet!("canvas-phone.css", "../../styles/canvas-phone.css"),
-	sheet!("browser-phone.css", "../../styles/browser-phone.css"),
-	sheet!("path-preview.css", "../../styles/path-preview.css"),
-	// Last: the phone shell restyles the window's chrome, and the press feel
-	// lies over its rows and buttons.
-	sheet!("phone.css", "../../styles/phone.css"),
-	sheet!("file-phone.css", "../../styles/file-phone.css"),
-	sheet!("file-phone-code.css", "../../styles/file-phone-code.css"),
-	sheet!("file-phone-diff.css", "../../styles/file-phone-diff.css"),
-	sheet!("file-phone-hex.css", "../../styles/file-phone-hex.css"),
-	sheet!("file-phone-media.css", "../../styles/file-phone-media.css"),
-	sheet!("file-phone-table.css", "../../styles/file-phone-table.css"),
-	// The phone's attention: banners over its top bar, the Attention sheet,
-	// a lost connection.
-	sheet!("attention.css", "../../styles/attention.css"),
-	sheet!("touch.css", "../../styles/touch.css"),
-	sheet!("phone-sheet.css", "../../styles/phone-sheet.css"),
-	sheet!("phone-agent.css", "../../styles/phone-agent.css"),
-	sheet!("term-actions.css", "../../styles/term-actions.css"),
-	sheet!("extrakeys.css", "../../styles/extrakeys.css"),
-	sheet!("term-select.css", "../../styles/term-select.css"),
-	sheet!("term-blocks.css", "../../styles/term-blocks.css"),
-	sheet!("term-run.css", "../../styles/term-run.css"),
-	sheet!("term-find.css", "../../styles/term-find.css"),
-	sheet!("git-repo-phone.css", "../../styles/git-repo-phone.css"),
-	sheet!("phone-peek.css", "../../styles/phone-peek.css"),
-];
+/// Window-wide defaults. Distinguish the shell from kit's in `css` commands.
+const SHELL: Sheet =
+	sheet!("tern-shell.css", "../../styles/shell.css", tokens = "styles/sheets.tokens");
+const THEMES: Sheet = sheet!(
+	"themes.css",
+	"../../styles/themes.css",
+	tokens = "styles/sheets.tokens",
+	provides = "../theme-geist/styles/geist.tokens"
+);
 
 /// Puts `clip` on the clipboard: its text, HTML, and any structured custom
 /// flavors (such as omp's `RichText` payload) a program offered.
@@ -469,6 +329,33 @@ pub struct HeldPaste {
 	pub files: bool,
 }
 
+/// Shell mode context provided on the document root for retained components.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShellMode {
+	/// Whether the compact phone shell is active.
+	pub phone: bool,
+	/// Whether this window is embedded inside a browser host.
+	pub embed: bool,
+	/// Whether this is the quick-terminal window.
+	pub quick: bool,
+}
+
+/// Focused pane and tab identity provided on the document root for retained
+/// components.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActivePane {
+	/// Focused pane id.
+	pub id:   Option<u64>,
+	/// Focused `.tn-pane` node, when mounted.
+	pub root: Option<NodeId>,
+	/// Active tab id.
+	pub tab:  Option<u64>,
+}
+
+/// Session state version provided on the document root for retained components.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionVersion(pub u64);
+
 /// Where the regions mount (see [`shell`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Regions {
@@ -481,264 +368,273 @@ pub struct Regions {
 /// The app: its document, the session and every mounted view.
 pub struct Tern {
 	/// The document.
-	pub ui:             Ui<Self>,
+	pub ui:                   Document,
+	/// The host endpoint paired with this document at construction.
+	effects:                  std::rc::Rc<reactive::Channel>,
 	/// App state.
-	pub session:        Session,
+	pub session:              Session,
 	/// The locale revision last applied to the document and plugins.
-	locale_rev:         u64,
+	locale_rev:               u64,
 	/// The last active language tag announced to plugins.
-	last_locale:        stencil_i18n::Locale,
+	last_locale:              stencil_i18n::Locale,
 	/// The setting last applied; harness overrides can change independently.
-	language:           stencil_i18n::LanguagePref,
+	language:                 stencil_i18n::LanguagePref,
 	/// The applied theme.
-	pub theme:          Theme,
+	pub theme:                Theme,
 	/// The system appearance is dark (for [`ThemePref::System`]).
-	pub dark:           bool,
+	pub dark:                 bool,
 	/// Mount points.
-	pub regions:        Regions,
+	pub regions:              Regions,
+	#[cfg(native)]
+	pub(crate) subscriptions: crate::plugins::cx::cap::Subscriptions,
+	/// Native capabilities feature providers register (`procs`, `board`…),
+	/// reached by plugins only through their declared names.
+	pub(crate) capabilities:  stencil_plugins::replica::cap::Caps,
+	/// Where the window's own providers (`git`, `files`, `db`, `session`,
+	/// `settings`, `clipboard`) answer ([`crate::caps::window`]).
+	#[cfg(native)]
+	pub(crate) cap_backend:   std::rc::Rc<crate::caps::window::Window>,
+	/// A plugin gesture crossed a threshold since the last tick: one light
+	/// impact plays for it ([`touch::haptic`]).
+	pub(crate) replica_feel:  std::rc::Rc<std::cell::Cell<bool>>,
 	/// Tab bar refs.
-	pub tabbar:         tabbar::Tabbar,
-	/// The dock layout's join with what stands on the dock.
-	pub dock:           dock::Dock,
+	pub tabbar:               tabbar::Tabbar,
 	/// The card of the tab under the pointer.
-	pub tabcard:        tabcard::TabCard,
+	pub tabcard:              tabcard::TabCard,
 	/// The widget bar, its editor and feeds.
-	pub widgets:        widgets::Widgets,
+	pub widgets:              widgets::Widgets,
 	/// The top bar height the window's traffic lights were last centered
 	/// in (window px, [`tabbar::titlebar_height`]).
-	pub lights:         Option<f64>,
+	pub lights:               Option<f64>,
 	/// What the window was last told to show behind its content.
-	pub backdrop:       Option<Backdrop>,
+	pub backdrop:             Option<Backdrop>,
 	/// How far the home indicator reaches up into the window (points), as
 	/// `--tn-home` on `<html>` ([`window::set_home_indicator`]).
-	pub home_indicator: f64,
+	pub home_indicator:       f64,
 	/// How far the status bar reaches down into the window (points), as
 	/// `--tn-top` on `<html>` ([`window::set_status_bar`]).
-	pub status_bar:     f64,
+	pub status_bar:           f64,
 	/// How far the surface runs on past the window's right edge (points), as
 	/// `--tn-over` on `<html>` ([`window::set_overscan`]).
 	#[cfg(target_os = "ios")]
-	pub overscan:       f64,
+	pub overscan:             f64,
 	/// The panes.
-	pub stage:          stage::Stage,
+	pub stage:                stage::Stage,
 	/// The ⌘K palette.
-	pub palette:        palette::Palette,
+	pub palette:              palette::Palette,
 	/// The find bar.
-	pub find:           find::Find,
+	pub find:                 find::Find,
 	/// The open context menu or rename field.
-	pub menus:          menus::Menus,
+	pub menus:                menus::Menus,
 	/// Input under way ([`Input`]).
-	pub input:          Input,
+	pub input:                Input,
 	/// ⌘Q or the window asked to quit.
-	pub quit:           bool,
+	pub quit:                 bool,
 	/// The running world command's real-time state.
 	#[cfg(native)]
-	pub script:         world::Script,
+	pub script:               world::Script,
 	/// Shell calls to the system (open files and links).
-	pub system:         stencil_system::System,
+	pub system:               stencil_system::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
 	/// pane, send a selection to an agent).
-	pub picker:         picker::Picker,
+	pub picker:               picker::Picker,
 	/// The agent blocks, the one focused most recently first: where Send
 	/// Selection to Agent goes ([`file::send::note_focus`]).
-	pub agents_seen:    Vec<u64>,
+	pub agents_seen:          Vec<u64>,
 	/// The native shell completion popover.
-	pub complete:       complete::Complete,
+	pub complete:             complete::Complete,
 	/// A file block's breadcrumb picker.
-	pub crumbs:         crumbs::Crumbs,
+	pub crumbs:               crumbs::Crumbs,
 	/// The vertical tab list.
-	pub vtabs:          vtabs::Vtabs,
+	pub vtabs:                vtabs::Vtabs,
 	/// The vertical tab column's auto-hide.
-	pub sidebar:        sidebar::Sidebar,
+	pub sidebar:              sidebar::Sidebar,
 	/// A pane being dragged to a new place.
-	pub pane_drag:      panedrag::PaneDrag,
+	pub pane_drag:            panedrag::PaneDrag,
 	/// A tab being dragged to a new place in its list.
-	pub tab_drag:       tabdrag::TabDrag,
+	pub tab_drag:             tabdrag::TabDrag,
 	/// The theme picker.
-	pub theme_picker:   theme_picker::ThemePicker,
+	pub theme_picker:         theme_picker::ThemePicker,
 	/// The glass HUD.
-	pub glass:          glass::Hud,
+	pub glass:                glass::Hud,
 	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
-	pub tint:           Option<crate::themes::Variant>,
+	pub tint:                 Option<crate::themes::Variant>,
 	/// The CSS theme laid over [`Self::tint`] ([`crate::themes::Theme::sheet`]).
-	pub overlay:        Option<Arc<str>>,
+	pub overlay:              Option<Arc<str>>,
 	/// The needs-attention inbox: its badges and the Notification Center.
-	pub inbox:          inbox::Inbox,
+	pub inbox:                inbox::Inbox,
 	/// The notification banners announcing new inbox entries.
-	pub banners:        banners::Banners,
+	pub banners:              banners::Banners,
 	/// The system notifications new inbox entries post while Tern is in
 	/// the background.
-	pub notices:        notices::Notices,
+	pub notices:              notices::Notices,
 	/// What lets remote hosts notify a phone while Tern is closed: its
 	/// registration, the grants held and a pushed notification's click.
 	#[cfg(native)]
-	pub push:           push::View,
+	pub push:                 push::View,
 	/// Pictures another app shared with Tern, waiting for the chat they go
 	/// to ([`received`]).
 	#[cfg(native)]
-	pub received:       received::Received,
+	pub received:             received::Received,
 	/// Pane recordings: the clips this window uploads ([`record`]).
-	pub recorder:       record::Recorder,
+	pub recorder:             record::Recorder,
 	/// The phone shell's views ([`PhoneUi`]).
-	pub phone_ui:       PhoneUi,
+	pub phone_ui:             PhoneUi,
 	/// Tab peek and Mission Control.
-	pub peek:           peek::Peek,
+	pub peek:                 peek::Peek,
 	/// Parked panes: the pile and the hand.
-	pub park:           park::View,
+	pub park:                 park::View,
 	/// Retained tab frames, shared by both overview levels.
-	pub thumbs:         thumbs::Thumbs,
-	/// The tabs' and parked cards' text faces waiting for their ink fit
-	/// ([`deck::fit_faces`]).
-	pub faces:          deck::Faces,
+	pub thumbs:               thumbs::Thumbs,
 	/// Three fingers swiping between tabs.
-	pub tabswipe:       tabswipe::TabSwipe,
+	pub tabswipe:             tabswipe::TabSwipe,
 	/// The command log and the History sheet ([`term_history`]).
-	pub history:        term_history::History,
+	pub history:              term_history::History,
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
-	pub launch:         window::Launch,
+	pub launch:               window::Launch,
 	/// When the window wakes ([`ViewWakes`]).
-	pub wakes:          ViewWakes,
+	pub wakes:                ViewWakes,
 	/// The session buttons.
-	pub sessions:       sessions::Sessions,
+	pub sessions:             sessions::Sessions,
 	/// The host buttons, popover and Add remote host dialog.
-	pub hosts:          hosts::Hosts,
+	pub hosts:                hosts::Hosts,
 	/// The preferences page.
-	pub prefs:          prefs::Prefs,
+	pub prefs:                prefs::Prefs,
 	/// The Files pane (the file tree).
-	pub tree:           files::TreeView,
+	pub tree:                 files::TreeView,
 	/// The native menu bar ([`window::menu_bar`]).
-	pub bar:            stencil_window::Menus,
+	pub bar:                  stencil_window::Menus,
 	/// Secure Keyboard Entry as the window last showed it.
-	pub secure:         secure::Secure,
+	pub secure:               secure::Secure,
 	/// The window controls drawn without server-side decorations.
-	pub csd:            stencil_chrome::controls::WindowControls,
+	pub csd:                  stencil_chrome::controls::WindowControls,
 	/// Pinching the font size.
-	pub zoom:           zoom::Zoom,
+	pub zoom:                 zoom::Zoom,
 	/// Pictures in picture: drags, flights, decks, stash tabs.
-	pub pip:            pip::Pips,
+	pub pip:                  pip::Pips,
 	/// The glimpse's scrim and light dismiss.
-	pub glimpse:        glimpse::Glimpses,
+	pub glimpse:              glimpse::Glimpses,
 	/// Panes waiting on you summoned to the middle ([`summon`]).
-	pub summon:         summon::Summons,
+	pub summon:               summon::Summons,
 	/// What waits on you across every tab and session ([`crate::needs`])
 	/// and its cards ([`needs`]); boxed, `Tern::new` builds it on the heap.
-	pub needs:          Box<needs::Needs>,
+	pub needs:                Box<needs::Needs>,
 	/// A chat composer's draft in the editor ([`draft`]).
-	pub draft:          draft::DraftEditor,
+	pub draft:                draft::DraftEditor,
 	/// The panes' pastes whose pictures encode off the UI thread
 	/// ([`window::Pastes`]).
-	pub pastes:         window::Pastes,
+	pub pastes:               window::Pastes,
 	/// Open files: their documents and the file service.
-	pub files:          file::Files,
+	pub files:                file::Files,
 	/// The task-manager blocks' sampler and samples.
-	pub procs:          procs::Procs,
+	pub procs:                procs::Procs,
 	/// The SQLite blocks' wake, native dialogs and pending projects.
-	pub sqlite:         sqlite::Sqlite,
+	pub sqlite:               sqlite::Sqlite,
 	/// The notebook blocks' wake, native dialogs and image cache.
-	pub notebooks:      notebook::Notebooks,
+	pub notebooks:            notebook::Notebooks,
 	/// New board block's look on another host, and plugins' closed boards.
-	pub boards:         board::Boards,
+	pub boards:               board::Boards,
 	/// The canvas blocks' links to their hosts' canvases, dialogs and
 	/// closed canvases.
-	pub canvases:       canvas::Canvases,
+	pub canvases:             canvas::Canvases,
 	/// The pointer lock and full screen the window holds for its screen
 	/// blocks.
-	pub screen_hold:    screen::WindowHold,
+	pub screen_hold:          screen::WindowHold,
 	/// The profile blocks' recordings and file reads.
-	pub profiles:       profiler::Profiles,
+	pub profiles:             profiler::Profiles,
 	/// The disassembler blocks' worker sessions and probes.
-	pub disasm:         disasm::DisasmManager,
+	pub disasm:               disasm::DisasmManager,
 	/// Shared thumbnail cache and clipboard for Files (Explorer) blocks.
-	pub explorer:       explorer::ExplorerManager,
+	pub explorer:             explorer::ExplorerManager,
 	/// The force-click peek over a file block.
-	pub quicklook:      quicklook::QuickLook,
+	pub quicklook:            quicklook::QuickLook,
 	/// A surface image shown large.
-	pub lightbox:       lightbox::Lightbox,
+	pub lightbox:             lightbox::Lightbox,
 	/// A surface image being drawn on ([`annotate`]).
-	pub annotator:      annotate::Annotator,
+	pub annotator:            annotate::Annotator,
 	/// The media viewers in surfaces' `media` nodes.
-	pub surface_media:  surface_media::SurfaceMedia,
+	pub surface_media:        surface_media::SurfaceMedia,
 	/// The file reads surface views asked for.
-	pub surface_reads:  surface_read::SurfaceReads,
+	pub surface_reads:        surface_read::SurfaceReads,
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
 	#[cfg(native)]
-	pub plays:          surface::Plays,
+	pub plays:                surface::Plays,
 	/// `tern record` recordings playing back (`session-replay`).
 	#[cfg(native)]
-	pub replays:        replay::Replays,
+	pub replays:              replay::Replays,
 	/// Shell code blocks' runs ([`runs`]).
-	pub runs:           runs::Runs,
+	pub runs:                 runs::Runs,
 	/// Scripts driving browser blocks' pages ([`automation`]).
-	pub automation:     automation::Automation,
+	pub automation:           automation::Automation,
 	/// `tern open --wait` commands of the programs this window runs.
 	#[cfg(native)]
-	pub opens:          open::Opens,
+	pub opens:                open::Opens,
 	/// ⌘-click on file paths in terminal output.
-	pub links:          termlinks::TermLinks,
+	pub links:                termlinks::TermLinks,
 	/// Confirmations of programs' requests and pastes, waiting for answers.
-	pub asks:           ask::Asks,
+	pub asks:                 ask::Asks,
 	/// Closing the window was confirmed ([`guard`]): the next sync closes it.
-	pub close_window:   bool,
+	pub close_window:         bool,
 	/// The window's questions and offers about this machine's daemon
 	/// ([`DaemonPrompts`]).
 	#[cfg(native)]
-	pub daemon_ux:      DaemonPrompts,
+	pub daemon_ux:            DaemonPrompts,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
 	#[cfg(native)]
-	pub hangs:          hangs::Hangs,
+	pub hangs:                hangs::Hangs,
 	/// The release notes since the version launched before this one
 	/// ([`crate::changelog`]), waiting to open as a note once the window
 	/// has settled.
-	pub whats_new:      Option<String>,
+	pub whats_new:            Option<String>,
 	/// The Stencil account and its sign-in card.
-	pub account:        account::View,
+	pub account:              account::View,
 	/// What only a desktop window runs ([`Desktop`]).
 	#[cfg(desktop)]
-	pub desktop:        Desktop,
+	pub desktop:              Desktop,
 	/// The signed-in account's profile picture on its avatars.
-	pub picture:        picture::Picture,
+	pub picture:              picture::Picture,
 	/// This window among the process's windows.
-	pub windows:        windows::Window,
+	pub windows:              windows::Window,
 	/// This machine's files on their way to a remote host's pane or Carly
 	/// ([`upload`]).
 	#[cfg(native)]
-	pub uploads:        upload::Uploads,
+	pub uploads:              upload::Uploads,
 	/// The searches Google predicts for what is typed into browser blocks'
 	/// address fields ([`browser::Predictions`]).
 	#[cfg(native)]
-	pub predictions:    browser::Predictions,
+	pub predictions:          browser::Predictions,
 	/// The icons browser blocks' pages name, loaded for their tabs
 	/// ([`favicons::Icons`]).
 	#[cfg(native)]
-	pub icons:          favicons::Icons,
+	pub icons:                favicons::Icons,
 	/// The in-app scanner for pairing codes ([`scan`]).
 	#[cfg(native)]
-	pub scan:           scan::Sheet,
+	pub scan:                 scan::Sheet,
 	/// What the git blocks and the Files pane's git tabs share.
-	pub git:            git::Git,
+	pub git:                  git::Git,
 	/// Carly, the assistant: her pill, last answer and agent.
-	pub carly:          carly::Carly,
+	pub carly:                carly::Carly,
 	/// The window half of this machine's plugins ([`crate::plugins`]).
-	pub plugins:        crate::plugins::Window,
+	pub plugins:              crate::plugins::Window,
 	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
-	pub plugin_sheets:  plugins::Sheets,
+	pub plugin_sheets:        plugins::Sheets,
 	/// This window among those the grammars' changes re-highlight
 	/// ([`crate::syntaxes`]).
 	#[cfg(native)]
-	pub syntaxes:       crate::syntaxes::Listener,
+	pub syntaxes:             crate::syntaxes::Listener,
 	/// The fonts of `tern web serve`'s host a browser tab loads for the
 	/// characters its own lack ([`crate::web::fonts`]).
 	#[cfg(wasm)]
-	pub web_fonts:      crate::web::fonts::Fonts,
+	pub web_fonts:            crate::web::fonts::Fonts,
 	/// The browser page driving this document, rather than a daemon.
 	#[cfg(wasm)]
-	pub embed:          Option<crate::web::embed::State>,
+	pub embed:                Option<crate::web::embed::State>,
 	/// The session's private home ([`Session::private_home`]). The last field:
 	/// it goes after everything above ended its programs.
 	#[cfg(unix)]
-	_home:              Option<Arc<stencil_login::home::Home>>,
+	_home:                    Option<Arc<stencil_login::home::Home>>,
 }
 
 /// The phone shell's views: its top bar and drawer, bottom sheet, agent
@@ -763,8 +659,6 @@ pub struct PhoneUi {
 	pub term_run:    term_run::TermRun,
 	/// The phone's peek at a split tab's other panes.
 	pub peek:        phone_peek::PhonePeek,
-	/// The menu risen out of the phone's composer.
-	pub rise:        phone_rise::Rise,
 	/// The software keyboard on a touch client: what raises it, its key row.
 	pub softkeys:    softkeys::SoftKeys,
 }
@@ -804,17 +698,13 @@ pub struct Desktop {
 	pub report:        report::View,
 }
 
-/// Input under way: key sequences and taps, pastes waiting for the host,
+/// Input under way: taps, pastes waiting for the host,
 /// the last press and the pane showing its composer to the host's text
 /// system.
 #[derive(Default)]
 pub struct Input {
-	/// The key sequence under way (tmux's prefix, then a key).
-	pub sequence:   keys::Sequence,
 	/// The modifier taps under way (⌘ twice asks Carly).
 	pub taps:       keys::Taps,
-	/// The ← taps omp's ←← is made of ([`surface::tray_keys`]).
-	pub left_taps:  surface::LeftTaps,
 	/// A clipboard paste waiting for the host
 	/// ([`Doc::sync`](stencil_window::Doc::sync)).
 	pub paste:      Option<Paste>,
@@ -831,18 +721,17 @@ pub struct Input {
 	pub host_text:  Option<u64>,
 }
 
-/// When the window wakes: its tagged wake producers, the timers for held
-/// synchronized updates and plugin timers, and output waiting to render.
+/// Window services and frame deadlines shared by the mounted views.
 #[derive(Default)]
 pub struct ViewWakes {
-	/// Pending wake producers, shared with callbacks installed on workers.
-	woken:             Option<Woken>,
+	bus:               services::CapabilityBus,
+	connected:         bool,
 	/// When the timer re-polling for a held synchronized update fires, so one
 	/// timer covers every pane's hold ([`Self::wake_for_sync`]).
 	pub sync_wake:     Option<Instant>,
 	/// Output a window wake parsed has yet to reach the views that show
 	/// screens: they re-render once in the next frame's tick, however many
-	/// wakes delivered output before it ([`Self::poll_deferred`]).
+	/// wakes delivered output before it.
 	pub screens_stale: bool,
 	/// When the timer re-polling for the plugins' next timer fires
 	/// ([`Self::wake_for_plugins`]).
@@ -867,112 +756,6 @@ pub struct DaemonPrompts {
 	/// privacy holds against its programs ([`daemon::renew`]).
 	#[cfg(target_os = "macos")]
 	pub renew:   daemon::Renew,
-}
-
-/// A wake producer [`Tern::poll_producers`] drains: the sources whose news
-/// it consumes and what drains it.
-struct Producer {
-	/// The sources that wake it, any one of them enough; empty: every poll.
-	wakes: &'static [Source],
-	/// What drains it.
-	poll:  fn(&mut Tern),
-}
-
-/// The service, file, host, account and agent producers in producer→consumer
-/// order: a consumer comes after every producer whose results it reads.
-const PRODUCERS: &[Producer] = &[
-	#[cfg(wasm)]
-	Producer { wakes: &[Source::WebFonts], poll: crate::web::fonts::land },
-	#[cfg(wasm)]
-	Producer { wakes: &[Source::WebEmbed], poll: crate::web::embed::poll },
-	Producer { wakes: &[Source::Git], poll: poll_git_state },
-	Producer { wakes: &[Source::Picker, Source::Browse], poll: picker::poll },
-	Producer { wakes: &[Source::Browse], poll: crumbs::poll },
-	Producer { wakes: &[Source::FileTree], poll: files::poll },
-	Producer { wakes: &[Source::Palette, Source::Browse], poll: palette::poll },
-	Producer { wakes: &[Source::Files], poll: file::poll },
-	Producer { wakes: &[Source::Procs], poll: procs::poll },
-	// A remote host's meters and widget cards' processes arrive as process
-	// replies.
-	Producer { wakes: &[Source::Widgets, Source::Procs], poll: widgets::poll },
-	// The load the tab card shows arrives as process replies too.
-	Producer { wakes: &[Source::Procs], poll: tabcard::poll },
-	Producer { wakes: &[Source::Screen], poll: screen::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Scan], poll: scan::poll },
-	Producer { wakes: &[Source::Git, Source::Files], poll: git::poll },
-	Producer { wakes: &[Source::Sqlite, Source::Files], poll: sqlite::poll },
-	// These views consume file-service handles after file::poll applied the
-	// hub replies, as well as their own worker results.
-	Producer { wakes: &[Source::Notebooks, Source::Files], poll: notebook::poll },
-	Producer { wakes: &[Source::Files], poll: board::poll },
-	Producer { wakes: &[Source::Canvases], poll: canvas::poll },
-	Producer { wakes: &[Source::Profiles, Source::Files], poll: profiler::poll },
-	Producer { wakes: &[Source::Disasm], poll: disasm::poll },
-	Producer {
-		wakes: &[Source::Explorer, Source::FileTree, Source::Files],
-		poll:  explorer::poll_producer,
-	},
-	Producer { wakes: &[Source::Termlinks, Source::Files], poll: termlinks::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Hosts], poll: hosts::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Open], poll: open::poll },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Account], poll: account::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Picture], poll: picture::poll },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Update], poll: update::poll },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Managed], poll: managed::poll },
-	// Signing in can start the Stencil keeper without a cloud reply.
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Cloud, Source::Account], poll: cloud::poll },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::CloudEnv], poll: cloud_env::poll },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Pair], poll: pair::poll },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::SessionLinks], poll: session_link::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Upload], poll: poll_uploads },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Recordings], poll: record::poll_uploads },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Reports], poll: report::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Push], poll: push::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Predictions], poll: browser::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Icons], poll: favicons::poll },
-	#[cfg(native)]
-	Producer { wakes: &[], poll: crate::plugins::pending::poll },
-	#[cfg(native)]
-	Producer { wakes: &[Source::Syntaxes], poll: crate::syntaxes::poll },
-	#[cfg(desktop)]
-	Producer { wakes: &[Source::Workplane], poll: workplane::artifacts::poll },
-	Producer { wakes: &[Source::Carly], poll: carly::poll_news },
-	Producer { wakes: &[Source::Drafts], poll: draft::poll },
-	Producer { wakes: &[Source::Pastes], poll: window::poll_pastes },
-];
-
-/// Re-renders when the session's git state changed: repositories it tracks
-/// report status on their own workers.
-fn poll_git_state(app: &mut Tern) {
-	if app.session.poll_git() {
-		app.render();
-	}
-}
-
-/// Drains uploads and, on the desktop, transfers: both report on the
-/// upload wake.
-#[cfg(native)]
-fn poll_uploads(app: &mut Tern) {
-	upload::poll(app);
-	#[cfg(desktop)]
-	transfer::poll(app);
 }
 
 impl Tern {
@@ -1020,7 +803,7 @@ impl Tern {
 		stencil_diagram_view::adopt_fonts(&ui.fonts);
 		stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
 		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
-		stencil_kit::add_sheets(&mut ui, SHEETS);
+		stencil_kit::add_sheets(&mut ui, &[SHELL, THEMES]);
 		stencil_kit::add_sheets(&mut ui, stencil_editor::SHEETS);
 		// The renderer builds the power-off's pipeline with the first frame,
 		// not with the first power-off.
@@ -1030,6 +813,7 @@ impl Tern {
 		let home = session.private_home();
 		let mut app = Self {
 			ui,
+			effects: Default::default(),
 			session,
 			locale_rev,
 			last_locale,
@@ -1037,8 +821,13 @@ impl Tern {
 			theme: Theme::Light,
 			dark: false,
 			regions: Regions::default(),
+			#[cfg(native)]
+			subscriptions: Default::default(),
+			capabilities: Default::default(),
+			#[cfg(native)]
+			cap_backend: Default::default(),
+			replica_feel: Default::default(),
 			tabbar: tabbar::Tabbar::default(),
-			dock: dock::Dock::default(),
 			tabcard: tabcard::TabCard::default(),
 			widgets: widgets::Widgets::default(),
 			lights: None,
@@ -1080,7 +869,6 @@ impl Tern {
 			peek: peek::Peek::default(),
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
-			faces: deck::Faces::default(),
 			tabswipe: tabswipe::TabSwipe::default(),
 			history: term_history::History::default(),
 			launch: window::Launch::default(),
@@ -1167,10 +955,12 @@ impl Tern {
 		if !app.session.ephemeral() {
 			page_stills::install(&mut app.ui);
 		}
-		// After the app's sheets (plugin CSS cascades over them), before the
-		// keymap is first applied (it layers the plugins' binds).
+		reactive::init(&mut app);
+		services::install(&mut app);
+		// Load plugin binds before the keymap is first applied.
 		crate::plugins::load(&mut app);
 		shell::mount(&mut app);
+		services::mount(&mut app);
 		picker::mount(&mut app);
 		complete::mount(&mut app);
 		crumbs::mount(&mut app);
@@ -1192,14 +982,91 @@ impl Tern {
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);
-		#[cfg(desktop)]
-		update::mount(&mut app);
-		#[cfg(desktop)]
-		cloud::mount(&mut app);
-		git::mount(&mut app);
 		carly::mount(&mut app);
 		link::mount(&mut app);
+
+		// Compose the existing presentation hosts once. A view subscribes to
+		// its own inputs and installs its workers and actions on its owner.
+		shell::install(&mut app);
+		zoom::install(&mut app);
+		picker::install(&mut app);
+		vtabs::install(&mut app);
+		sidebar::install(&mut app);
+		sessions::install(&mut app);
+		picture::install(&mut app);
+		hosts::install(&mut app);
+		summon::install(&mut app);
+		stage::install(&mut app);
+		secure::install(&mut app);
+		csd::install(&mut app);
+		tabbar::install(&mut app);
+		tabdrag::install(&mut app);
+		phone::install(&mut app);
+		phone_sheet::install(&mut app);
+		phone_peek::install(&mut app);
+		softkeys::install(&mut app);
+		term_run::install(&mut app);
+		term_actions::install(&mut app);
+		term_select::install(&mut app);
+		term_blocks::install(&mut app);
+		git::install(&mut app);
+		prefs::install(&mut app);
+		files::install(&mut app);
+		peek::install(&mut app);
+		park::install(&mut app);
+		find::install(&mut app);
+		palette::install(&mut app);
+		needs::install(&mut app);
+		banners::install(&mut app);
+		inbox::install(&mut app);
+		notices::install(&mut app);
+		#[cfg(native)]
+		push::install(&mut app);
+		#[cfg(native)]
+		received::install(&mut app);
+		attention::install(&mut app);
+		link::install(&mut app);
+		complete::install(&mut app);
+		crumbs::install(&mut app);
+		account::install(&mut app);
+		#[cfg(desktop)]
+		update::install(&mut app);
+		#[cfg(desktop)]
+		cloud::install(&mut app);
+		ask::install(&mut app);
+		#[cfg(native)]
+		open::install(&mut app);
+
+		file::install(&mut app);
+		widgets::install(&mut app);
+		tabcard::install(&mut app);
+		#[cfg(native)]
+		scan::install(&mut app);
+		notebook::install(&mut app);
+		canvas::install(&mut app);
+		profiler::install(&mut app);
+		disasm::install(&mut app);
+		explorer::install(&mut app);
+		termlinks::install(&mut app);
+		#[cfg(desktop)]
+		{
+			managed::subscribe(&mut app);
+			cloud_env::install(&mut app);
+			pair::install(&mut app);
+			session_link::install(&mut app);
+			record::install(&mut app);
+			workplane::install(&mut app);
+		}
+		#[cfg(native)]
+		{
+			browser::install(&mut app);
+			favicons::install(&mut app);
+		}
+		carly::install(&mut app);
+		draft::install(&mut app);
+		services::session(&mut app);
 		app.render();
+		services::ready(&app);
 		app
 	}
 
@@ -1222,32 +1089,58 @@ impl Tern {
 		}
 	}
 
-	/// Re-renders every view from the session and shows queued toasts and
-	/// clipboard writes; waits a frame while the power-off captures the
-	/// last one ([`power_off::hold`]).
+	/// Publishes window and session inputs, then commits the mounted views'
+	/// effects before returning to the caller.
 	pub fn render(&mut self) {
 		let _span = tracing::trace_span!("view_render").entered();
+		reactive::render(self, Change::Full);
+	}
+
+	fn present(&mut self, change: Change) {
+		let full = change == Change::Full;
+		if full {
+			self.stage.reclaim_terms(&mut self.session);
+		}
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		clawdi::changed(self);
-		// Blocks closed since: what scripts did with them goes.
-		automation::forget_gone(self);
-		// Before the power-off: closing the session shown powers the window
-		// off. The quick terminal keeps its sessions: it hides with a fresh
-		// shell in an emptied one (`quick::refill`).
-		if !self.is_quick() {
-			self.session.close_empty_spaces();
+		if full {
+			automation::forget_gone(self);
+			// Closing the session shown powers off the window. A quick
+			// terminal keeps its sessions and refills the emptied one.
+			if !self.is_quick() {
+				self.session.close_empty_spaces();
+			}
 		}
 		if power_off::hold(self) {
 			return;
 		}
 		self.wakes.screens_stale = false;
-		if !self.render_host_and_theme() {
+		if full && !self.render_host_and_theme() {
 			return;
 		}
-		self.render_chrome_layout();
-		self.render_stage();
-		self.render_chrome_details();
-		self.render_overlays_and_effects();
+
+		reactive::issue(self, change);
+		if full {
+			reactive::through(self, Phase::Layout);
+			bundled::pump(&mut self.ui, &self.session);
+			self.needs.model.sync(&self.session, self.ui.now);
+		}
+		reactive::through(self, Phase::Stage);
+		// The focused pane now has its actual root. The chrome reads that
+		// root and the stage's final focus, screen and file state together.
+		reactive::provide(self);
+		reactive::through(self, Phase::Overlays);
+		if full {
+			file::send::note_focus(self);
+			reactive::through(self, Phase::Effects);
+			self.commit_host_effects();
+		}
+		reactive::through(self, Phase::Dialogs);
+		if full {
+			self.session.publish();
+		}
+		reactive::provide(self);
+		self.ui.render_components();
 	}
 
 	/// Sets the host config and the appearance the settings and the system
@@ -1278,76 +1171,32 @@ impl Tern {
 		self.apply_theme(true);
 		plugins::sync_css(self);
 		phone::apply(self);
+		let root = self.ui.root();
+		let mut policy = self
+			.ui
+			.context::<TermPolicy>(root)
+			.cloned()
+			.unwrap_or_else(|| TermPolicy {
+				keeps: Some(std::rc::Rc::new(keys::grid_keeps)),
+				pages: Some(std::rc::Rc::new(grid_pages)),
+				holds: Some(std::rc::Rc::new(grid_holds)),
+				take_text: Some(std::rc::Rc::new(grid_text)),
+				hold_gesture: Some(std::rc::Rc::new(grid_hold)),
+				sending: Some(std::rc::Rc::new(before_grid_send)),
+				select_text: Some(std::rc::Rc::new(grid_select)),
+				..TermPolicy::default()
+			});
+		policy.prompt_glyphs = prompt_glyphs();
+		policy.plain_links = self.session.settings.link_click == LinkClick::Click;
+		policy.touch_select = phone::on(self);
+		policy.custom_paste = true;
+		self.ui.provide(root, policy);
 		true
 	}
 
-	/// Syncs the chrome's layout views (shell, zoom, pickers, tabs, sidebar,
-	/// sessions, picture, hosts).
-	fn render_chrome_layout(&mut self) {
-		shell::sync(self);
-		zoom::sync(self);
-		picker::sync_style(self);
-		vtabs::sync(self);
-		sidebar::sync(self);
-		sessions::sync(self);
-		picture::sync(self);
-		hosts::sync(self);
-	}
-
-	/// Syncs what waits on you, the summoned panes, the stage, the secure
-	/// keyboard entry and the window controls.
-	fn render_stage(&mut self) {
-		self.needs.model.sync(&self.session, self.ui.now);
-		summon::sync(self);
-		stage::sync(self);
-		secure::sync(self);
-		// After the stage's files marked the window edited.
-		csd::sync(self);
-	}
-
-	/// Syncs the chrome's detail views after the stage: the tab bar once (tab
-	/// details, the Find tool's pressed state and the widget bar see closed
-	/// panes and updated grid state in this render), then the drag, phone and
-	/// block views.
-	fn render_chrome_details(&mut self) {
-		tabbar::sync(self);
-		tabdrag::sync(self);
-		phone::sync(self);
-		phone_sheet::sync(self);
-		phone_peek::sync(self);
-		softkeys::sync(self);
-		term_run::sync(self);
-		git::sync(self);
-		prefs::sync(self);
-		files::sync(self);
-	}
-
-	/// Syncs the overlays, effects, toasts and clipboard writes and publishes
-	/// the session.
-	fn render_overlays_and_effects(&mut self) {
-		peek::sync(self);
-		park::sync(self);
-		find::sync(self);
-		palette::sync(self);
-		// Before the badge counts what the banners still hold.
-		needs::sync(self);
-		banners::sync(self);
-		inbox::sync(self);
-		notices::sync(self);
-		#[cfg(native)]
-		push::sync(self);
-		#[cfg(native)]
-		received::sync(self);
-		attention::sync(self);
-		link::sync(self);
-		complete::sync(self);
-		crumbs::sync(self);
-		file::send::note_focus(self);
-		account::sync(self);
-		#[cfg(desktop)]
-		update::sync(self);
-		#[cfg(desktop)]
-		cloud::sync(self);
+	/// Host requests consume the final state of the mounted presentations:
+	/// banners and summons can already be displaying the pending toast.
+	fn commit_host_effects(&mut self) {
 		carly::configure(self);
 		#[cfg(native)]
 		daemon::offer(self);
@@ -1364,9 +1213,11 @@ impl Tern {
 					toast.level,
 					&toast.text,
 					&toast.sub,
-					move |app: &mut Self| {
-						app.session.focus(id);
-						app.render();
+					move |doc| {
+						defer(doc, move |app| {
+							app.session.focus(id);
+							app.render();
+						});
 					},
 				),
 				None => stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub),
@@ -1378,10 +1229,6 @@ impl Tern {
 		if let Some(text) = self.session.out.take_primary() {
 			self.ui.set_primary_selection(text);
 		}
-		ask::sync(self);
-		#[cfg(native)]
-		open::sync(self);
-		self.session.publish();
 	}
 
 	/// Pastes `text` into pane `pane` at its cursor (bracketed when its
@@ -1389,180 +1236,50 @@ impl Tern {
 	/// reads pastes itself) and brings the pane's view back to the live end,
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
-		stencil_termview::release_held(self, pane);
+		self.stage.reclaim_terms(&mut self.session);
+		if let Some(handle) = self.stage.grid_handle(pane) {
+			self.stage.lend_terms(&mut self.session);
+			stencil_termview::release_held(&mut self.ui, handle.root());
+			self.stage.reclaim_terms(&mut self.session);
+		}
 		composer::send_kept(self, pane);
 		// What a paste does to the composer is the program's to tell.
 		composer::sent(self, pane, stencil_surface::EditSent::Other);
 		self.session.paste_into(pane, text, flavors);
-		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(pane) {
-			grid.show_input(ui, term);
+		if let Some(handle) = self.stage.grid_handle(pane) {
+			let term = self.session.term_or_mirror_mut(pane);
+			handle.with_term(&mut self.ui, term, |grid, doc, term| {
+				if let Some(term) = term {
+					grid.show_input(doc, term);
+				}
+			});
 		}
 	}
 
-	/// Polls every module for input and timers; output alone re-syncs only
-	/// the views that show screens ([`Self::render_screens`]).
+	/// Applies queued work synchronously for commands and headless callers.
+	/// Standalone sessions have no driver to signal worker completions.
 	pub fn poll(&mut self) {
-		let _ = self.poll_then(Sources::all(), Self::render_screens);
+		if !self.wakes.connected || self.session.ephemeral() {
+			self.wakes.bus.notify_all();
+		} else {
+			self.wakes.bus.notify(services::Capability::Session);
+		}
+		self.deliver_services();
+		self.render_stale_screens();
 	}
 
-	/// [`Self::poll`] after feeding a pane bytes no poll sees (text and cursor
-	/// moves): re-syncs the screens unless the poll already rendered them.
+	/// Input that fed the screen directly also needs a render if no state
+	/// change was reported. A full render clears the same dirty flag.
 	#[cfg(native)]
 	pub(super) fn poll_and_render_screens(&mut self) {
-		if !self.poll_then(Sources::all(), Self::render_screens) {
-			self.render_screens();
-		}
-	}
-
-	/// Gives a view-owned job its own source, retaining headless session wakes.
-	pub(crate) fn source_wake(&self, source: Source) -> stencil_thread::Wake {
-		self
-			.wakes
-			.woken
-			.as_ref()
-			.map_or_else(|| self.session.waker_for(source), |woken| woken.tagged(source))
-	}
-
-	/// Drains woken producers and shared consumers, deferring screen-only
-	/// renders until the next frame ([`Self::render_stale_screens`]).
-	/// Untagged refreshes retain a full poll.
-	pub fn poll_deferred(&mut self) {
-		let sources = self
-			.wakes
-			.woken
-			.as_ref()
-			.map_or(Sources::all(), Woken::take);
-		self.poll_then(sources, |app| app.wakes.screens_stale = true);
+		self.wakes.screens_stale = true;
+		self.poll();
 	}
 
 	/// Re-renders the screens' views when output left them stale.
 	pub fn render_stale_screens(&mut self) {
 		if std::mem::take(&mut self.wakes.screens_stale) {
 			self.render_screens();
-		}
-	}
-
-	/// Drains selected producers and cross-fed consumers in dependency order;
-	/// true when the session's changes rendered (in full or the screens).
-	fn poll_then(&mut self, sources: Sources, screens: fn(&mut Self)) -> bool {
-		let _span = tracing::trace_span!("view_poll").entered();
-		self.poll_producers(sources);
-		let rendered = self.poll_session_and_find(sources, screens);
-		self.poll_shared_and_tail(sources);
-		rendered
-	}
-
-	/// Drains the [`PRODUCERS`] the woken `sources` select, in table order.
-	fn poll_producers(&mut self, sources: Sources) {
-		for producer in PRODUCERS {
-			if producer.wakes.is_empty() || producer.wakes.iter().any(|&source| sources.has(source)) {
-				(producer.poll)(self);
-			}
-		}
-	}
-
-	/// Drains shell runs, background scrollback search results and the session,
-	/// re-syncing screens once when any changed without a full render; true
-	/// when either ran.
-	fn poll_session_and_find(&mut self, sources: Sources, screens: fn(&mut Self)) -> bool {
-		let mut changed = false;
-		let mut rendered = false;
-		if sources.has(Source::Runs) {
-			changed |= runs::poll(self);
-		}
-		if sources.has(Source::Find) {
-			changed |= find::poll(self);
-		}
-		if sources.has(Source::Session) {
-			// Out of sight the platform stops frames, but wakes still poll.
-			self.session.set_window_shown(!self.ui.occluded());
-			let polled = self.session.poll();
-			// An agent that drew may have written: its sheet's card and
-			// tiles follow.
-			if polled != Polled::Nothing {
-				workplane::heard(self);
-			}
-			// Hosts whose daemon came back hand it to their block sessions
-			// before anything renders them.
-			reconnect::poll(self);
-			// A recording that started, paused, filled or ended shows on its
-			// pane; a clip that came back goes up.
-			let polled = if record::poll(self) {
-				Polled::State
-			} else {
-				polled
-			};
-			match polled {
-				Polled::State => {
-					self.render();
-					changed = false;
-					rendered = true;
-				},
-				Polled::Screens => changed = true,
-				Polled::Nothing => {},
-			}
-		}
-		if changed {
-			screens(self);
-			rendered = true;
-		}
-		rendered
-	}
-
-	/// Drains shared cross-producer consumers and the common window tail.
-	fn poll_shared_and_tail(
-		&mut self,
-		#[cfg_attr(not(desktop), expect(unused_variables, reason = "only desktop polls by source"))]
-		sources: Sources,
-	) {
-		// Shared checks consume state changed by any producer. Carly's agent
-		// traffic is source-gated above; her tool waits can depend on PTYs,
-		// browser scripts or files and must see every drain.
-		carly::poll_shared(self);
-		// Read git objects have landed before media resolves their handles.
-		surface_media::poll(self);
-		surface_read::poll(self);
-		// Files remote hosts' pages asked for go out to their hubs.
-		#[cfg(native)]
-		file::served::poll(self);
-		// A password prompt's start or end may be all a wake brings.
-		secure::sync(self);
-		plugins::effects(self);
-		#[cfg(desktop)]
-		if sources.has(Source::Prefs) {
-			prefs::poll(self);
-		}
-		match self.session.out.take_window_reload() {
-			Some(plugin) if !plugin.is_empty() => crate::plugins::reload_one(self, &plugin),
-			Some(_) => crate::plugins::reload(self),
-			None => {},
-		}
-		let auto_updates = self.session.out.take_auto_updates();
-		#[cfg(desktop)]
-		for host in auto_updates {
-			hosts::update::auto(self, host);
-		}
-		#[cfg(not(desktop))]
-		let _ = auto_updates;
-		// `tern restart`: Restart Tern.
-		#[cfg(desktop)]
-		if self.session.out.take_relaunch() {
-			update::relaunch(self);
-		}
-		// The sessions were stopped at the tray or with `tern daemon stop`:
-		// Quit Tern, which keeps them.
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		if self.session.out.take_quit() {
-			self.quit = true;
-		}
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		for what in self.session.out.take_shows() {
-			windows::tray_asked(self, what);
-		}
-		self.wake_for_sync();
-		automation::run(self);
-		if let Some(due) = crate::plugins::poll(self) {
-			self.wake_for_plugins(due);
 		}
 	}
 
@@ -1575,7 +1292,10 @@ impl Tern {
 		}
 		self.wakes.plugin_wake = Some(due);
 		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
-		self.ui.after(ms, |app: &mut Self| app.poll());
+		let root = self.ui.root();
+		self
+			.ui
+			.after_for(root, ms, |doc| defer_tracked(doc, services::plugin_events));
 	}
 
 	/// Moves a headless session's plugin clock to app time `now_ms` (the
@@ -1597,8 +1317,8 @@ impl Tern {
 			return;
 		}
 		self.wakes.plugin_due = Some(due);
-		// Its frame moves the clock to the timer: nothing more to do then.
-		self.ui.after(due - now_ms, |_: &mut Self| {});
+		// Frame and document time can have different origins.
+		self.ui.wake_at(self.ui.now + (due - now_ms));
 	}
 
 	/// Schedules a poll for when the earliest held synchronized update times
@@ -1614,7 +1334,9 @@ impl Tern {
 		}
 		self.wakes.sync_wake = Some(due);
 		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
-		self.ui.after(ms, |app: &mut Self| app.poll());
+		self
+			.ui
+			.after_for(self.stage.root(), ms, |doc| defer_tracked(doc, Self::resume_session));
 	}
 
 	/// Re-syncs the views that read panes' screens after output that
@@ -1625,23 +1347,7 @@ impl Tern {
 	/// alone.
 	fn render_screens(&mut self) {
 		let _span = tracing::trace_span!("screens").entered();
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		clawdi::changed(self);
-		if power_off::hold(self) {
-			return;
-		}
-		self.wakes.screens_stale = false;
-		stage::sync(self);
-		tabbar::sync(self);
-		tabdrag::sync(self);
-		phone::sync(self);
-		peek::screens_changed(self);
-		park::screens_changed(self);
-		find::sync(self);
-		// A chat turning attachments on lists it among where shared
-		// pictures can go.
-		#[cfg(native)]
-		received::sync(self);
+		reactive::render(self, Change::Screens);
 	}
 
 	/// The appearance the settings and the system select: which of the dark
@@ -1733,7 +1439,7 @@ impl Tern {
 				stencil_effects::screen::play_then(
 					&mut self.ui,
 					stencil_effects::screen::ScreenTransition::FADE,
-					|app: &mut Self| app.show_theme(false),
+					|doc| defer(doc, |app| app.show_theme(false)),
 				);
 			}
 			return false;
@@ -1778,190 +1484,256 @@ impl Tern {
 	}
 }
 
-impl HasUi for Tern {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
+#[derive(Clone, Copy)]
+struct GridOwner {
+	id:   u64,
+	grid: GridHandle,
+}
+
+/// Subscribes `grid`'s root to [`TermAction`] emissions from
+/// `stencil-termview`.
+pub(super) fn wire_grid_actions(doc: &mut Document, grid: GridHandle, id: u64) {
+	doc.set_state(grid.root(), GridOwner { id, grid });
+	doc.on_action::<TermAction>(grid.root(), move |doc, action| {
+		let action = action.clone();
+		defer(doc, move |app| handle_term_action(app, id, action));
+		true
+	});
+}
+
+/// Dispatches one [`TermAction`] emitted by pane `id`'s terminal grid.
+fn handle_term_action(app: &mut Tern, id: u64, action: TermAction) {
+	match action {
+		TermAction::Menu(menu) => grid_menu(app, id, menu),
+		TermAction::Back => grid_back(app, id),
+		TermAction::Typed => grid_typed(app, id),
+		TermAction::Selected => grid_selected(app, id),
+		TermAction::OpenUrl { url, mods } => open_url(app, id, &url, mods),
+		TermAction::LinkRested(url) => link_rested(app, id, &url),
+		TermAction::OpenHyperlink { url, mods } => open_hyperlink(app, id, &url, mods),
+		TermAction::Output(text) => commands::open_output(app, id, text),
+		TermAction::Control(control) => term_blocks::control(app, control),
+		TermAction::TouchSelect(what) => term_select::event(app, id, what),
+		TermAction::Scrubbed(scrub) => {
+			touch::haptic(app, match scrub {
+				stencil_termview::Scrub::Grab => touch::Haptic::Light,
+				stencil_termview::Scrub::Turn => touch::Haptic::Selection,
+			});
+		},
+		TermAction::Paste(text) => ask::paste(app, id, &text, Vec::new()),
 	}
 }
 
-impl TermHost for Tern {
-	fn grid(&mut self, id: u64) -> Option<GridMut<'_, Self>> {
-		let Self { ui, session, stage, .. } = self;
-		let grid = stage.grid_mut(id)?;
-		let term = session.term_or_mirror_mut(id);
-		Some(GridMut { ui, grid, term })
+/// A tmux pane mirror's overlay grid opens its host pane's menu.
+fn grid_menu(app: &mut Tern, id: u64, mut menu: GridMenu) {
+	let id = app.session.mirror_host(id).unwrap_or(id);
+	if term_blocks::sha_menu(app, id, menu.x, menu.y) {
+		return;
 	}
+	let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
+	menu.selected = menu.selected || composer::accepts(app, copy);
+	menus::pane_menu(app, id, menu);
+}
 
-	/// A tmux pane mirror's overlay grid opens its host pane's menu.
-	fn grid_menu(&mut self, id: u64, mut menu: GridMenu) {
-		let id = self.session.mirror_host(id).unwrap_or(id);
-		if term_blocks::sha_menu(self, id, menu.x, menu.y) {
-			return;
-		}
-		let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
-		menu.selected = menu.selected || composer::accepts(self, copy);
-		menus::pane_menu(self, id, menu);
+/// Tern's Python, Node and Go marks.
+fn prompt_glyphs() -> stencil_termview::PromptGlyphs {
+	use stencil_tern_icons::Icon;
+	stencil_termview::PromptGlyphs {
+		python: Icon::AppPython.any(),
+		node:   Icon::AppNode.any(),
+		go:     Icon::AppGo.any(),
 	}
+}
 
-	/// Tern's Python, Node and Go marks.
-	fn prompt_glyphs() -> stencil_termview::PromptGlyphs {
-		use stencil_tern_icons::Icon;
-		stencil_termview::PromptGlyphs {
-			python: Icon::AppPython.any(),
-			node:   Icon::AppNode.any(),
-			go:     Icon::AppGo.any(),
-		}
+/// What pane `root`'s grid asks of the app, as the app published it for
+/// dispatch (`keys::publish`).
+fn grid_keys(doc: &Document, root: NodeId) -> Option<(u64, keys::PaneKeys)> {
+	let &GridOwner { id, .. } = doc.state::<GridOwner>(root)?;
+	Some((id, keys::KeyContext::current(doc)?.pane(id)))
+}
+
+/// `TermPolicy::pages`: the pane's surfaces page its scrollback.
+fn grid_pages(doc: &Document, root: NodeId) -> bool {
+	grid_keys(doc, root).is_some_and(|(_, keys)| keys.pages)
+}
+
+/// `TermPolicy::holds`: the pane's chat agent, starting, is not ready for
+/// `input` ([`composer::hold`]).
+fn grid_holds(doc: &mut Document, root: NodeId, input: Sending<'_>) -> bool {
+	let Some((id, keys)) = grid_keys(doc, root) else {
+		return false;
+	};
+	if !keys.hold.holds(input) {
+		return false;
 	}
-
-	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {
-		transcript::takes(self, press)
-			|| composer::takes(self, press)
-			|| keys::kept(self, press)
-			|| keys::closes_popover(self, press)
-			|| surface::leaves_agent(self, press)
-			// A chat's web page has the keyboard: no key is the program's.
-			|| surface::web_focused(self)
+	if keys.hold == composer::Hold::All {
+		defer(doc, move |app| composer::held(app, id));
 	}
+	true
+}
 
-	fn grid_pages(&self, id: u64) -> bool {
-		let term = self.session.pane(id).and_then(|p| p.term.as_ref());
-		term
-			.zip(self.stage.surfaces(id))
-			.is_some_and(|(term, views)| views.pages(&self.ui, term))
+/// `TermPolicy::take_text`: text typed or committed into the grid that is
+/// not the program's: dropped while a chat's web page has the keyboard,
+/// one character the extra keys hold modifiers for, or the composer's.
+fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
+	let Some(ctx) = keys::KeyContext::current(doc) else {
+		return false;
+	};
+	if ctx.web() {
+		return true;
 	}
-
-	/// While its pane's agent starts ([`composer::holds`]).
-	fn grid_holds(&mut self, id: u64, input: stencil_termview::Sending<'_>) -> bool {
-		composer::holds(self, id, input)
-	}
-
-	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
-		// Nor is text, while a chat's web page has the keyboard.
-		surface::web_focused(self) || extrakeys::text(self, text) || composer::insert(self, text)
-	}
-
-	fn grid_sending(&mut self, id: u64, input: stencil_termview::Sending<'_>) {
-		summon::sending(self, id, input);
-		composer::send_kept(self, id);
-		composer::sending(self, id, input);
-	}
-
-	fn grid_select(&mut self, id: u64, anchor: usize, focus: usize) -> bool {
-		composer::select(self, id, anchor, focus)
-	}
-
-	/// Through kitty's `paste_actions` ([`ask::paste`]).
-	fn grid_paste(&mut self, id: u64, text: &str) {
-		ask::paste(self, id, text, Vec::new());
-	}
-
-	fn grid_typed(&mut self, id: u64) {
-		tabbar::typed(self);
-		summon::typed(self);
-		pip::typed(self, id);
-		park::dodge(self);
-	}
-
-	/// A `file://` link, or a target that is a path (`./README.md`,
-	/// `docs/a.md:12`, `~/x`: relative to the pane's directory), opens the
-	/// file in a file block (⌥: beside, else the default place; a host that
-	/// is not this machine resolves to the pane's host), a folder on this
-	/// machine in the Files pane; a path that is not there on this machine
-	/// is a toast naming it. A web link opens
-	/// where [`crate::settings::Settings::link_target`] says (⌥: the other
-	/// place), anything else through the window's system integration (a
-	/// failure becomes a toast). Surface links (`surface::Ask::Open`) open
-	/// here too. Plugins' `tern.route.link` handlers decide first
-	/// ([`routed_link`]), and their `tern.route.open` handlers see the
-	/// files.
-	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
-		// A link in a tmux pane mirror's overlay opens from its host pane.
-		let id = self.session.mirror_host(id).unwrap_or(id);
-		if self.is_embed() || !routed_link(self, id, url, mods) {
-			follow_link(self, id, url, mods, true);
-		}
-	}
-
-	/// Readies the server of a web link the pointer rests on, when a click
-	/// would open it in a browser block ([`browser::warm_link`]).
-	fn link_rested(&mut self, id: u64, url: &str) {
-		if self.is_embed() {
-			return;
-		}
-		let id = self.session.mirror_host(id).unwrap_or(id);
-		browser::warm_link(self, id, url);
-	}
-
-	/// [`Self::open_url`] once [`ask::hyperlink`] allows it.
-	fn open_hyperlink(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
-		let link = url.to_owned();
-		ask::hyperlink(self, url, move |app| app.open_url(id, &link, mods));
-	}
-
-	fn plain_links(&self) -> bool {
-		self.session.settings.link_click == LinkClick::Click
-	}
-
-	/// omp's subagent view goes up to the subagent's parent, as its crumb
-	/// (or, under the main session, its `esc main` pill) does.
-	fn grid_back(&mut self, id: u64) {
-		let Self { session, stage, .. } = self;
-		let Some(term) = session.term_or_mirror_mut(id) else {
-			return;
-		};
-		let Some(surface) = term.screen().surfaces().live() else {
-			return;
-		};
-		let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
-			return;
-		};
-		if view.back(surface) {
-			self.render();
-		}
-	}
-
-	/// Copy on select, when the setting asks for it.
-	fn grid_selected(&mut self, id: u64) {
-		if self.session.settings.copy_on_select {
-			keys::copy(self, id);
-		}
-	}
-
-	/// A command's whole output, past what the scrollback keeps, opens in
-	/// the default editor ([`commands::open_output`]).
-	fn grid_output(&mut self, id: u64, text: String) {
-		commands::open_output(self, id, text);
-	}
-
-	/// A finger selects cells with handles on the phone shell.
-	fn touch_select(&self) -> bool {
-		phone::on(self)
-	}
-
-	/// A long press on a path or URL [`termlinks`] recognizes lifts its
-	/// preview ([`path_preview::hold`]) rather than selecting the word.
-	fn grid_hold(&mut self, id: u64, x: f32, y: f32) -> bool {
-		path_preview::hold(self, id, x, y)
-	}
-
-	/// The phone's edit menu and haptics ([`term_select::event`]).
-	fn grid_touch_select(&mut self, id: u64, what: TouchSelect) {
-		term_select::event(self, id, what);
-	}
-
-	/// A touch control over the cells did its thing ([`term_blocks::control`]).
-	fn grid_control(&mut self, _id: u64, control: stencil_termview::Control) {
-		term_blocks::control(self, control);
-	}
-
-	/// The phone's turn-rail scrubber: an impact as it grabs, a tick per
-	/// turn crossed.
-	fn grid_scrubbed(&mut self, _id: u64, scrub: stencil_termview::Scrub) {
-		touch::haptic(self, match scrub {
-			stencil_termview::Scrub::Grab => touch::Haptic::Light,
-			stencil_termview::Scrub::Turn => touch::Haptic::Selection,
+	let mut chars = text.chars();
+	let one = chars.next().is_some() && chars.next().is_none();
+	if one && ctx.extra_held() {
+		let text = text.to_owned();
+		defer(doc, move |app| {
+			extrakeys::text(app, &text);
 		});
+		return true;
 	}
+	if ctx.composer_inserts() {
+		let text = text.to_owned();
+		defer(doc, move |app| {
+			composer::insert(app, &text);
+		});
+		return true;
+	}
+	false
+}
+
+/// TermPolicy calls this while the terminal is lent to the document and
+/// before it writes the current key. Only the window effects can wait.
+fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) {
+	let Some(&GridOwner { id, grid }) = doc.state::<GridOwner>(root) else {
+		return;
+	};
+	grid.with(doc, |_, doc, term| {
+		if let Some(term) = term
+			&& let Some(live) = term.screen().surfaces().live()
+			&& let Some(text) = stencil_surface::View::take_kept(doc, root, live)
+		{
+			term.write(text.as_bytes());
+		}
+	});
+	match input {
+		Sending::Key(key, mods) => {
+			defer(doc, move |app| grid_sending(app, id, Sending::Key(key, mods)))
+		},
+		Sending::Text(text) => {
+			let text = text.to_owned();
+			defer(doc, move |app| grid_sending(app, id, Sending::Text(&text)));
+		},
+		Sending::Paste(text) => {
+			let text = text.to_owned();
+			defer(doc, move |app| grid_sending(app, id, Sending::Paste(&text)));
+		},
+	}
+}
+
+pub(crate) fn grid_sending(app: &mut Tern, id: u64, input: Sending<'_>) {
+	summon::sending(app, id, input);
+	composer::sending(app, id, input);
+}
+
+fn grid_select(doc: &mut Document, root: NodeId, anchor: usize, focus: usize) -> bool {
+	let Some(&GridOwner { id, grid }) = doc.state::<GridOwner>(root) else {
+		return false;
+	};
+	if grid
+		.get(doc)
+		.and_then(|grid| doc.host_text(grid.input()))
+		.is_none()
+	{
+		return false;
+	}
+	defer(doc, move |app| {
+		composer::select(app, id, anchor, focus);
+	});
+	true
+}
+
+fn grid_typed(app: &mut Tern, id: u64) {
+	tabbar::typed(app);
+	summon::typed(app);
+	pip::typed(app, id);
+	park::dodge(app);
+}
+
+/// A `file://` link, or a target that is a path (`./README.md`,
+/// `docs/a.md:12`, `~/x`: relative to the pane's directory), opens the
+/// file in a file block (⌥: beside, else the default place; a host that
+/// is not this machine resolves to the pane's host), a folder on this
+/// machine in the Files pane; a path that is not there on this machine
+/// is a toast naming it. A web link opens
+/// where [`crate::settings::Settings::link_target`] says (⌥: the other
+/// place), anything else through the window's system integration (a
+/// failure becomes a toast). Surface links (`surface::Ask::Open`) open
+/// here too. Plugins' `tern.route.link` handlers decide first
+/// ([`routed_link`]), and their `tern.route.open` handlers see the
+/// files.
+pub(super) fn open_url(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::Modifiers) {
+	// A link in a tmux pane mirror's overlay opens from its host pane.
+	let id = app.session.mirror_host(id).unwrap_or(id);
+	if app.is_embed() || !routed_link(app, id, url, mods) {
+		follow_link(app, id, url, mods, true);
+	}
+}
+
+/// Readies the server of a web link the pointer rests on, when a click
+/// would open it in a browser block ([`browser::warm_link`]).
+fn link_rested(app: &mut Tern, id: u64, url: &str) {
+	if app.is_embed() {
+		return;
+	}
+	let id = app.session.mirror_host(id).unwrap_or(id);
+	browser::warm_link(app, id, url);
+}
+
+/// [`open_url`] once [`ask::hyperlink`] allows it.
+fn open_hyperlink(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::Modifiers) {
+	let link = url.to_owned();
+	ask::hyperlink(app, url, move |app| open_url(app, id, &link, mods));
+}
+
+/// omp's subagent view goes up to the subagent's parent, as its crumb
+/// (or, under the main session, its `esc main` pill) does.
+fn grid_back(app: &mut Tern, id: u64) {
+	let Tern { session, stage, .. } = app;
+	let Some(term) = session.term_or_mirror_mut(id) else {
+		return;
+	};
+	let Some(surface) = term.screen().surfaces().live() else {
+		return;
+	};
+	let backed = stage
+		.surfaces_only_mut(id)
+		.and_then(|v| v.live_mut(term))
+		.is_some_and(|view| view.back(surface));
+	if backed {
+		app.render();
+	}
+}
+
+/// Copy on select, when the setting asks for it.
+fn grid_selected(app: &mut Tern, id: u64) {
+	if app.session.settings.copy_on_select {
+		keys::copy(app, id);
+	}
+}
+
+/// `TermPolicy::hold_gesture`: a finger's long press on a link the phone
+/// marks previews it ([`path_preview::hold`]) instead of selecting the word.
+fn grid_hold(doc: &mut Document, root: NodeId, x: f32, y: f32) -> bool {
+	let Some(&GridOwner { id, .. }) = doc.state::<GridOwner>(root) else {
+		return false;
+	};
+	if !termlinks::marked_at(doc, root, x, y) {
+		return false;
+	}
+	defer(doc, move |app| {
+		path_preview::hold(app, id, x, y);
+	});
+	true
 }
 
 /// Runs what the plugins' `tern.route.link` handlers decide for link `url`
@@ -2009,7 +1781,7 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 }
 
 /// The built-in handling of link `url` in pane `id` with `mods` held
-/// ([`TermHost::open_url`]): an in-page `#fragment` the pane's Markdown
+/// ([`open_url`]): an in-page `#fragment` the pane's Markdown
 /// heading it names ([`reveal_heading`]), a file in a file block
 /// (`routes`: through the plugins' `tern.route.open` handlers first), a
 /// folder in the Files pane, a web link in a browser block or the browser,
@@ -2098,24 +1870,24 @@ pub(crate) fn reveal_heading(app: &mut Tern, id: u64, fragment: &str) -> bool {
 /// names, anchored as GitHub anchors headings ([`stencil_markdown::anchor`]:
 /// each view's repeated headings numbered `-1`, `-2`, …): the first that
 /// matches, in document order.
-fn heading_in<A: 'static>(ui: &Ui<A>, root: NodeId, fragment: &str) -> Option<NodeId> {
+fn heading_in(doc: &Document, root: NodeId, fragment: &str) -> Option<NodeId> {
 	use stencil_markdown::anchor::{self, Slugger};
 	let want = anchor::fragment(fragment);
-	let headings = ui.query_all(".md [data-anchor]").ok()?;
+	let headings = doc.query_all(".md [data-anchor]").ok()?;
 	// Each view numbers its own repeats.
 	let mut views: Vec<(NodeId, Slugger)> = Vec::new();
 	headings.into_iter().find(|&h| {
-		if !ui.inclusive_ancestors(h).any(|n| n == root) {
+		if !doc.inclusive_ancestors(h).any(|n| n == root) {
 			return false;
 		}
-		let Some(slug) = ui
+		let Some(slug) = doc
 			.attr(h, "data-anchor")
 			.and_then(|v| v.text())
 			.map(std::borrow::Cow::into_owned)
 		else {
 			return false;
 		};
-		let Some(view) = ui.closest(h, ".md") else {
+		let Some(view) = doc.closest(h, ".md") else {
 			return false;
 		};
 		let at = if let Some(at) = views.iter().position(|(v, _)| *v == view) {

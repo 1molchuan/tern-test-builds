@@ -2,7 +2,7 @@
 //!
 //! Each is documented with its DOM, props and handles. They draw the installed
 //! theme pack's glyphs ([`crate::Glyphs`]) and are skinned through its tokens
-//! ([`crate::TOKENS`]).
+//! ([`crate::tokens`]).
 //!
 //! Components carry their accessibility semantics as WAI-ARIA attributes
 //! (`role`, `aria-*`) that `stencil-ui`'s accessibility tree reads: icons next
@@ -14,23 +14,24 @@
 //!
 //! Every component is one of three tiers:
 //!
-//! 1. **Stateless**: a [`Component`](stencil_ui::Component) whose mount returns
-//!    a `Copy` handle of node ids, everything it remembers being in its DOM
-//!    (classes, `aria-*`): [`Button`], [`Checkbox`], [`Segmented`],
-//!    [`TextField`], [`Kbd`].
+//! 1. **Stateless**: a [`RetainedComponent`](stencil_ui::RetainedComponent)
+//!    whose mount returns a root `NodeId` or `Copy` handle, everything it
+//!    remembers being in its DOM (classes, `aria-*`): [`Button`], [`Checkbox`],
+//!    [`Segmented`], [`TextField`], [`Kbd`].
 //! 2. **Stateful**: what the DOM does not show (options, an open menu, a drag)
 //!    lives in typed per-node state on the component's root
-//!    ([`Ui::set_state`](stencil_ui::Document::set_state),
-//!    [`Ui::state`](stencil_ui::Document::state)), which its handlers and its
-//!    `Copy` handle read by node and type per event and which goes with the
+//!    ([`Document::set_state`](stencil_ui::Document::set_state),
+//!    [`Document::state`](stencil_ui::Document::state)), which its handlers and
+//!    its `Copy` handle read by node and type per event and which goes with the
 //!    node; no `Rc<RefCell<…>>` is shared between handle and handlers:
 //!    [`Select`], [`Combo`], [`Slider`], [`ColorWell`], [`ColorPicker`].
-//! 3. **App-owned**: heavy views whose model the app keeps, reached through a
-//!    host trait by key: [`Grid`] ([`GridHost`]), [`browser::BrowserView`]
-//!    (`BrowserHost`), [`prefs`] (`PrefsApp`).
+//! 3. **App-owned**: heavy views whose model the app keeps: [`Grid`] (state on
+//!    its root, the app's rows read through a shared [`grid::GridSource`],
+//!    [`GridEvent`]s to the app), [`browser::BrowserView`] (state on its root,
+//!    [`browser::BrowserAction`]s to the app), [`prefs::Prefs`].
 //!
 //! For tabular data, use [`Grid`] for editable spreadsheet cells, cell
-//! selection and a [`GridHost`]; use [`Table`] for display-oriented virtual
+//! selection and a [`GridHandle`]; use [`Table`] for display-oriented virtual
 //! rows whose rich contents the application renders. The query contracts in
 //! [`grid::table`] are independent of the rendering engine.
 //!
@@ -40,7 +41,8 @@
 //! payload borrowed (`&str`, `&bool`, `&T`); events that carry nothing (a
 //! menu item's click, a popover's close) take `Fn(&mut A)`. A DOM event of
 //! a component's root (a [`Button`]'s click) is not a component callback:
-//! markup's `on:click` or [`Ui::on`](stencil_ui::Ui::on) subscribes to it.
+//! markup's `on:click` or [`Document::on`](stencil_ui::Document::on) subscribes
+//! to it.
 
 mod avatar;
 mod badge;
@@ -71,6 +73,7 @@ mod nav;
 mod pager;
 mod palette;
 mod popover;
+pub mod popup;
 pub mod prefs;
 pub mod rows;
 mod segmented;
@@ -90,7 +93,7 @@ mod tree;
 
 use stencil_icons::{AnyIcon, IconHandle, IconSet};
 use stencil_ui::{
-	NodeId, Ui,
+	Document, NodeId,
 	css::{Keyword, Property as P},
 };
 
@@ -106,8 +109,8 @@ pub use self::{
 	dialog::*,
 	empty::*,
 	field::*,
-	font::{FontField, FontFieldHandle, FontKind, FontPicker},
-	grid::{Grid, GridEvent, GridHost, GridModel},
+	font::{FONT_SHEET, FontAction, FontField, FontFieldHandle, FontKind, FontPicker},
+	grid::{Grid, GridEvent, GridHandle, GridModel},
 	inline_edit::*,
 	json_tree::{JsonAction, JsonTree, JsonValue},
 	kbd::*,
@@ -120,6 +123,7 @@ pub use self::{
 	pager::*,
 	palette::*,
 	popover::*,
+	popup::*,
 	segmented::*,
 	select::*,
 	selection::*,
@@ -140,7 +144,11 @@ use crate::Glyphs;
 /// Mounts `icon` under `parent` as decoration (`aria-hidden="true"`, as the
 /// page's `<svg aria-hidden="true">`): the surrounding element carries the
 /// accessible name. Returns the `<svg>`.
-pub fn decorative_icon<A: 'static>(ui: &mut Ui<A>, icon: impl IconSet, parent: NodeId) -> NodeId {
+pub fn decorative_icon(
+	ui: &mut stencil_ui::Document,
+	icon: impl IconSet,
+	parent: NodeId,
+) -> NodeId {
 	let svg = IconHandle::mount(icon, ui, parent).root;
 	ui.set_attr(svg, "aria-hidden", "true");
 	svg
@@ -148,8 +156,8 @@ pub fn decorative_icon<A: 'static>(ui: &mut Ui<A>, icon: impl IconSet, parent: N
 
 /// [`decorative_icon`] of the glyph `role` picks from the installed pack's
 /// ([`Glyphs::of`]). Returns the `<svg>`.
-fn decorative_glyph<A: 'static>(
-	ui: &mut Ui<A>,
+fn decorative_glyph(
+	ui: &mut stencil_ui::Document,
 	role: fn(&Glyphs) -> AnyIcon,
 	parent: NodeId,
 ) -> NodeId {
@@ -160,8 +168,8 @@ fn decorative_glyph<A: 'static>(
 /// Makes `el` a `content-visibility: auto` box standing in by `height` px
 /// until it is first laid out: while far from view its contents skip
 /// style, layout and paint (long Markdown documents, search results).
-pub fn lazy_box<A: 'static>(ui: &mut Ui<A>, el: NodeId, height: f32) {
-	ui.style(el)
+pub fn lazy_box(doc: &mut Document, el: NodeId, height: f32) {
+	doc.style(el)
 		.set(P::ContentVisibility, Keyword::Auto)
 		.text(P::ContainIntrinsicHeight, &format!("auto {height}px"));
 }

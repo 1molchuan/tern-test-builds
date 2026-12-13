@@ -23,22 +23,27 @@
    theme picker (its live preview must read untinted) and the find bar
    (quiet over terminal content) keep the plain look. */
 
-.tn-glyph,
-.tn-hb.tn-split,
-.tn-vt-gear {
-	display: none;
+@layer defaults;
+
+@scope (.tn-glyph, .tn-hb.tn-split, .tn-vt-gear) {
+	:scope {
+		display: none;
+	}
 }
-.tn-vt-q {
-	flex: 1;
-	min-width: 0;
-	height: 100%;
-	display: flex;
-	align-items: center;
-	gap: 8px;
+@scope (.tn-vt-q) {
+	:scope {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
 }
 
 /* ---------- the window: one surface under the titlebar */
-html.lay-studio {
+@scope (html.lay-studio) {
+	:scope {
 	#panel {
 		top: 0;
 	}
@@ -54,7 +59,7 @@ html.lay-studio {
    stands over the stage beside the vertical column, whose head holds it,
    unless the column auto-hides or Tern draws the window controls (see
    vertical, below) */
-html.lay-studio {
+	:scope {
 	.tp {
 		top: var(--tn-bar);
 	}
@@ -71,7 +76,7 @@ html.lay-studio {
 }
 
 /* ---------- titlebar: clear of the traffic lights (--tl-inset, window px) */
-html.lay-studio {
+	:scope {
 	#tabbar {
 		top: 0;
 		left: 0;
@@ -115,7 +120,7 @@ html.lay-studio {
 	}
 }
 
-html.lay-studio .tn-session-tab {
+	:scope .tn-session-tab {
 	flex: none;
 	width: 28px;
 	height: 28px;
@@ -138,7 +143,7 @@ html.lay-studio .tn-session-tab {
 	}
 }
 
-html.lay-studio {
+	:scope {
 	/* a pill keeps room for its icon and a title that still names it (about a dozen letters);
 	   past that the strip scrolls rather than squeezing titles to a letter or two. Its icon and
 	   title sit centered in a wide pill (Safari's), the close button at its end */
@@ -219,7 +224,7 @@ html.lay-studio {
 /* ---------- pane header (on .headed panes, stage.css): glyph, title, the
    place (directory unless the caption says it, git part: place.css), split
    buttons */
-html.lay-studio {
+	:scope {
 	/* the head's height, and the find bar's step under it; the variants below set it */
 	--tn-head-h: 30px;
 	.tn-head {
@@ -277,7 +282,7 @@ html.lay-studio {
 }
 
 /* ---------- compact: flush panes, the header a hairline above the grid */
-html.lay-studio.dense-compact .tn-head {
+	:scope.dense-compact .tn-head {
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
 
@@ -285,7 +290,7 @@ html.lay-studio.dense-compact .tn-head {
    the card is one shape behind the header and the grid (style.css's
    ::before, which studio fills), so they read as one surface with one
    hairline; corners and edge are every card's (style.css) */
-html.lay-studio.dense-islands {
+	:scope.dense-islands {
 	.tn-stage {
 		top: calc(var(--tn-bar) - var(--tn-island-gap));
 		left: var(--tn-island-gap);
@@ -312,7 +317,7 @@ html.lay-studio.dense-islands {
 
 /* ---------- vertical: session groups down the left under the lights; the
    titlebar shrinks to the sidebar's width (session button, `+`) */
-html.lay-studio.tabs-v {
+	:scope.tabs-v {
 	/* the head is level with the titlebar row beside it (#tabbar over the column): --tn-bar, over the head's zoom
      (view/zoom.rs); the find bar under it and pip.css's --pip-head-* alike. Islands' head is the card's own 32px */
 	--tn-head-h: calc(var(--tn-bar) / var(--tn-zoom, 1));
@@ -375,7 +380,7 @@ html.lay-studio.tabs-v {
 }
 
 /* the foot: a gear for Preferences, then the filter as a well */
-html.lay-studio {
+	:scope {
 	.tn-vt-find {
 		height: 28px;
 		margin: 6px 0 0;
@@ -426,7 +431,7 @@ html.lay-studio {
 }
 /* under them the inbox bell (inbox.rs foot_badge): the column's head row,
    which the titlebar shrinks to, has no room for the bar's */
-html.lay-studio.tabs-v {
+	:scope.tabs-v {
 	#tabbar .tn-ib-badge {
 		display: none;
 	}
@@ -450,7 +455,7 @@ html.lay-studio.tabs-v {
 
 /* ---------- overlays: the theme's glass (the house floating material,
    themes.css: nothing here repaints it), tinted selection */
-html.lay-studio {
+	:scope {
 	.tn-cmdk,
 	.pk-sheet,
 	.tn-hd {
@@ -466,7 +471,7 @@ html.lay-studio {
 }
 
 /* the selection: rows tinted with the theme */
-html.lay-studio {
+	:scope {
 	.pk-selbar,
 	.tn-cmdk .ck-item[aria-selected='true'],
 	.sf-ov-card .sf-item.sel,
@@ -549,7 +554,7 @@ html.lay-studio {
 }
 
 /* heads: the pane header's glyph and title, then the search as a well */
-html.lay-studio {
+	:scope {
 	.pk-head {
 		height: 52px;
 		gap: 9px;
@@ -606,12 +611,13 @@ html.lay-studio {
 }
 
 /* tags stay pills (data chips); the controls keep the kit's flat chips and joined tracks */
-html.lay-studio {
+	:scope {
 	.pk-badge,
 	.pk-chip,
 	.pk-pv-slot .sf-badge {
 		/* controls-lint: allow data tags */
 		border-radius: 999px;
 		padding: 0 7px;
+	}
 	}
 }

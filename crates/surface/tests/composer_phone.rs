@@ -125,7 +125,7 @@ fn focus(p: &mut Pane, focused: bool) {
 
 /// Whether `el` shows, its middle inside `outer`'s box, top to bottom.
 fn inside(p: &mut Pane, el: NodeId, outer: NodeId) -> bool {
-	let (a, b) = (p.app.ui.rect(el), p.app.ui.rect(outer));
+	let (a, b) = (p.app.ui.rect(el).raw(), p.app.ui.rect(outer).raw());
 	let mid = a.center().y;
 	a.h > 0.0 && b.y <= mid && mid <= b.bottom()
 }
@@ -246,7 +246,7 @@ fn folded_the_pill_carries_omps_status_and_open_the_composer_gives_it_back() {
 
 	focus(&mut p, false);
 	assert!(inside(&mut p, status, composer), "folded, it shows in the pill");
-	assert_eq!(p.app.ui.rect(line).h, 0.0, "the line it left takes no room");
+	assert_eq!(p.app.ui.rect(line).raw().h, 0.0, "the line it left takes no room");
 	p.frame(json!([["set", "w.label", {"text": "Reading credits"}]]));
 	p.sync();
 	assert!(inside(&mut p, status, composer), "omp's next words stay in the pill");

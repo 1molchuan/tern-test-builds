@@ -6,11 +6,66 @@
    Files-style 24px navigator rows, de-neoned syntax tokens, and floating
    glass modals & graph overlays. */
 
-.tn-pane.disasm .tn-body {
-	background: var(--tv-bg);
+@layer defaults {
+	@scope (.da-root) {
+		:scope {
+			/* Whisper navigation band semantic buckets (calm Geist chroma) */
+			--da-nav-lib: light-dark(oklch(0.62 0.08 190), oklch(0.6 0.08 190));
+			--da-nav-func: light-dark(oklch(0.56 0.11 250), oklch(0.64 0.1 250));
+			--da-nav-insn: light-dark(oklch(0.66 0.08 238), oklch(0.54 0.08 238));
+			--da-nav-data: light-dark(oklch(0.66 0.08 78), oklch(0.64 0.08 78));
+			--da-nav-str: light-dark(oklch(0.58 0.09 150), oklch(0.64 0.09 150));
+			--da-nav-ext: light-dark(oklch(0.58 0.1 305), oklch(0.64 0.09 305));
+			--da-nav-unexp: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 9%));
+			--da-nav-hole: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 2.5%));
+
+			/* CFG & Call Graph surface + edge semantics */
+			--da-graph-bg: light-dark(
+				color-mix(in oklab, var(--tv-bg) 97%, var(--ink) 3%),
+				color-mix(in oklab, var(--tv-bg) 94%, #000 6%)
+			);
+			--da-graph-grid: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 5%));
+			--da-block-head: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 4%));
+			--da-edge-true: var(--ok);
+			--da-edge-false: var(--bad);
+			--da-edge-uncond: light-dark(rgb(0 0 0 / 32%), rgb(255 255 255 / 30%));
+			--da-edge-switch: var(--warn);
+			--da-edge-indirect: var(--live);
+
+			/* Row selection, hover wash & same-token highlight (calm, de-neoned) */
+			--da-row-hover: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 3%));
+			--da-row-cur: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 4.5%));
+			--da-hl-bg: light-dark(rgb(from var(--warn) r g b / 14%), rgb(from var(--warn) r g b / 16%));
+
+			/* Muted semantic address column tones */
+			--da-addr-code: light-dark(#52627a, #7b8ca6);
+			--da-addr-data: light-dark(#7a6648, #9c8a6b);
+			--da-addr-label: light-dark(#4a7068, #6f9a90);
+
+			/* Refined Geist syntax palette for Linear, Graph, and Pseudocode */
+			--da-tok-plain: var(--t1);
+			--da-tok-mnemonic: light-dark(#2c5282, #89aef2);
+			--da-tok-branch: light-dark(#6b46c1, #b794f4);
+			--da-tok-reg: light-dark(#8c5a2b, #d9a76a);
+			--da-tok-imm: light-dark(#2b6e58, #72bfa3);
+			--da-tok-addr: light-dark(#2f6686, #7bb5d6);
+			--da-tok-sym: light-dark(#2b548a, #94b8ed);
+			--da-tok-import: light-dark(#91416b, #d48ab0);
+			--da-tok-str: light-dark(#356e43, #82bd8f);
+			--da-tok-var: var(--t1);
+			--da-tok-kw: light-dark(#6b46c1, #b794f4);
+			--da-tok-type: light-dark(#2c6e6a, #6fbab4);
+			--da-tok-field: light-dark(#346380, #88b5d1);
+			--da-tok-comment: light-dark(#76808f, #6e7787);
+			--da-tok-label: light-dark(#8f5032, #d49674);
+			--da-tok-dir: var(--t3);
+			--da-tok-punct: var(--t3);
+		}
+	}
 }
 
-.da-root {
+@scope (.da-root) {
+:scope {
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -24,58 +79,6 @@
 	zoom: var(--tn-zoom, 1);
 	overflow: hidden;
 	outline: none;
-
-	/* Whisper navigation band semantic buckets (calm Geist chroma) */
-	--da-nav-lib: light-dark(oklch(0.62 0.08 190), oklch(0.6 0.08 190));
-	--da-nav-func: light-dark(oklch(0.56 0.11 250), oklch(0.64 0.1 250));
-	--da-nav-insn: light-dark(oklch(0.66 0.08 238), oklch(0.54 0.08 238));
-	--da-nav-data: light-dark(oklch(0.66 0.08 78), oklch(0.64 0.08 78));
-	--da-nav-str: light-dark(oklch(0.58 0.09 150), oklch(0.64 0.09 150));
-	--da-nav-ext: light-dark(oklch(0.58 0.1 305), oklch(0.64 0.09 305));
-	--da-nav-unexp: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 9%));
-	--da-nav-hole: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 2.5%));
-
-	/* CFG & Call Graph surface + edge semantics */
-	--da-graph-bg: light-dark(
-		color-mix(in oklab, var(--tv-bg) 97%, var(--ink) 3%),
-		color-mix(in oklab, var(--tv-bg) 94%, #000 6%)
-	);
-	--da-graph-grid: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 5%));
-	--da-block-head: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 4%));
-	--da-edge-true: var(--ok);
-	--da-edge-false: var(--bad);
-	--da-edge-uncond: light-dark(rgb(0 0 0 / 32%), rgb(255 255 255 / 30%));
-	--da-edge-switch: var(--warn);
-	--da-edge-indirect: var(--live);
-
-	/* Row selection, hover wash & same-token highlight (calm, de-neoned) */
-	--da-row-hover: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 3%));
-	--da-row-cur: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 4.5%));
-	--da-hl-bg: light-dark(rgb(from var(--warn) r g b / 14%), rgb(from var(--warn) r g b / 16%));
-
-	/* Muted semantic address column tones */
-	--da-addr-code: light-dark(#52627a, #7b8ca6);
-	--da-addr-data: light-dark(#7a6648, #9c8a6b);
-	--da-addr-label: light-dark(#4a7068, #6f9a90);
-
-	/* Refined Geist syntax palette for Linear, Graph, and Pseudocode */
-	--da-tok-plain: var(--t1);
-	--da-tok-mnemonic: light-dark(#2c5282, #89aef2);
-	--da-tok-branch: light-dark(#6b46c1, #b794f4);
-	--da-tok-reg: light-dark(#8c5a2b, #d9a76a);
-	--da-tok-imm: light-dark(#2b6e58, #72bfa3);
-	--da-tok-addr: light-dark(#2f6686, #7bb5d6);
-	--da-tok-sym: light-dark(#2b548a, #94b8ed);
-	--da-tok-import: light-dark(#91416b, #d48ab0);
-	--da-tok-str: light-dark(#356e43, #82bd8f);
-	--da-tok-var: var(--t1);
-	--da-tok-kw: light-dark(#6b46c1, #b794f4);
-	--da-tok-type: light-dark(#2c6e6a, #6fbab4);
-	--da-tok-field: light-dark(#346380, #88b5d1);
-	--da-tok-comment: light-dark(#76808f, #6e7787);
-	--da-tok-label: light-dark(#8f5032, #d49674);
-	--da-tok-dir: var(--t3);
-	--da-tok-punct: var(--t3);
 }
 
 .da-root .hidden,
@@ -406,13 +409,10 @@
 	}
 	.mthumb {
 		position: absolute;
-		top: 1px;
-		bottom: 1px;
+		top: 0;
 		left: 0;
-		width: calc(100% / var(--n, 4));
+		clip-path: inset(1px 0);
 		background: var(--l1);
-		transform: translateX(var(--seg-x, 0%));
-		transition: transform 0.4s spring(400ms, 0.15);
 	}
 }
 
@@ -3332,8 +3332,9 @@
 }
 
 /* ---------- Floating Geist Glass Modals (.da-modal-host) */
-
-.da-modal-host {
+}
+@scope (.da-modal-host) {
+:scope {
 	position: absolute;
 	inset: 0;
 	z-index: 60;
@@ -3715,7 +3716,8 @@
 }
 
 /* ---------- Settings › Disassembler probe status pills */
-
+}
+@scope (.pf) {
 .da-probe-pill {
 	display: inline-flex;
 	align-items: center;
@@ -3740,4 +3742,5 @@
 		background: var(--l1);
 		color: var(--t4);
 	}
+}
 }

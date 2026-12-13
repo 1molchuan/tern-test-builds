@@ -18,15 +18,16 @@
 use stencil_kit::prefs::{self as kit, Feel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, NodeId,
+	Document, Event, EventKind, NodeId, Tag,
 	css::{Property as P, TransformFn},
 	ui,
 };
 
-use super::{Page, Tern};
+use super::{Page, TernPrefsModel};
 use crate::{
 	session::hosts::HostState,
 	view::{
+		Tern,
 		edge_panel::Drag,
 		touch::{self, Haptic},
 	},
@@ -38,85 +39,98 @@ const EDGE: f32 = 20.0;
 /// to spring home however far (px/ms).
 const FLING: f32 = 0.35;
 
-/// The edge pull under way (a field of [`super::Prefs`]).
+/// The edge pull under way (stored on the sheet root).
 #[derive(Default)]
-pub(super) struct Edge {
+struct Edge {
 	/// The drag, while a finger pulls.
 	drag: Option<Drag>,
 	/// Whether it is past halfway (the impact plays once on the way).
 	past: bool,
 }
 
-/// Listens on the sheet's root `root` for the edge pull.
-pub(super) fn mount(app: &mut Tern, root: NodeId) {
-	app.ui.on_capture(root, EventKind::PointerDown, edge_down);
-	app.ui.on(root, EventKind::PointerMove, edge_move);
-	app.ui.on(root, EventKind::PointerUp, edge_up);
-	app.ui
-		.on(root, EventKind::PointerCancel, |app: &mut Tern, _| {
-			if app.prefs.edge.drag.take().is_some() {
-				home(app);
-			}
-		});
+/// Listens on the sheet's root for the edge pull.
+pub(super) fn mount(doc: &mut Document, prefs: kit::Prefs) {
+	let root = prefs.root();
+	doc.set_state(root, Edge::default());
+	doc.on_capture_event(root, EventKind::PointerDown, move |doc, ev| edge_down(doc, prefs, ev));
+	doc.on_event(root, EventKind::PointerMove, move |doc, ev| edge_move(doc, prefs, ev));
+	doc.on_event(root, EventKind::PointerUp, move |doc, ev| edge_up(doc, prefs, ev));
+	doc.on_event(root, EventKind::PointerCancel, move |doc, _| {
+		if doc
+			.state_mut::<Edge>(root)
+			.and_then(|edge| edge.drag.take())
+			.is_some()
+		{
+			home(doc, prefs);
+		}
+	});
 }
 
 /// A press near the left edge of a pushed page starts the pull.
-fn edge_down(app: &mut Tern, ev: &mut Event) {
-	let k = &app.prefs.kit;
-	if !crate::view::phone::on(app) || ev.x > EDGE || k.listing() || !k.query().is_empty() {
+fn edge_down(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
+	let phone = super::with_model(doc, prefs, |m| m.phone);
+	if !phone || ev.x > EDGE || prefs.listing(doc) || !prefs.query(doc).is_empty() {
 		return;
 	}
-	let Some(scroll) = super::scroller(app) else {
+	let Some(scroll) = super::scroller(doc, prefs) else {
 		return;
 	};
 	ev.prevent();
 	ev.stop();
-	app.ui.set_pointer_capture(ev.current);
-	let width = app.ui.viewport.w.max(1.0);
-	app.prefs.edge = Edge { drag: Some(Drag::new(0.0, ev.x, width, ev.time)), past: false };
-	app.ui.remove_class(scroll, "tn-pf-home");
+	doc.set_pointer_capture(ev.current);
+	let width = doc.viewport.w.max(1.0);
+	doc.set_state(prefs.root(), Edge {
+		drag: Some(Drag::new(0.0, ev.x, width, ev.time)),
+		past: false,
+	});
+	doc.remove_class(scroll, "tn-pf-home");
 }
 
 /// The finger moving: the page follows it.
-fn edge_move(app: &mut Tern, ev: &mut Event) {
-	let Some(mut drag) = app.prefs.edge.drag else {
+fn edge_move(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
+	let Some(edge) = doc.state_mut::<Edge>(prefs.root()) else {
+		return;
+	};
+	let Some(mut drag) = edge.drag else {
 		return;
 	};
 	drag.follow(ev.x, ev.time);
-	app.prefs.edge.drag = Some(drag);
+	edge.drag = Some(drag);
 	let past = drag.at >= 0.5;
-	let crossed = past && !app.prefs.edge.past;
-	app.prefs.edge.past = past;
-	if let Some(scroll) = super::scroller(app) {
-		app.ui
-			.style(scroll)
+	let crossed = past && !edge.past;
+	edge.past = past;
+	if let Some(scroll) = super::scroller(doc, prefs) {
+		doc.style(scroll)
 			.set(P::Transform, TransformFn::translate_x(drag.at * drag.width));
 	}
 	if crossed {
-		touch::haptic(app, Haptic::Light);
+		crate::view::defer(doc, |app| touch::haptic(app, Haptic::Light));
 	}
 }
 
 /// The finger let go: past halfway or flung right, back; else home.
-fn edge_up(app: &mut Tern, _: &mut Event) {
-	let Some(drag) = app.prefs.edge.drag.take() else {
+fn edge_up(doc: &mut Document, prefs: kit::Prefs, _: &mut Event) {
+	let Some(drag) = doc
+		.state_mut::<Edge>(prefs.root())
+		.and_then(|edge| edge.drag.take())
+	else {
 		return;
 	};
 	if drag.settles_open(FLING) {
-		if let Some(scroll) = super::scroller(app) {
-			app.ui.style(scroll).clear(P::Transform);
+		if let Some(scroll) = super::scroller(doc, prefs) {
+			doc.style(scroll).clear(P::Transform);
 		}
-		kit::back(app);
+		kit::back(doc, prefs);
 	} else {
-		home(app);
+		home(doc, prefs);
 	}
 }
 
 /// The page springs back home (`.tn-pf-home` runs the transition).
-fn home(app: &mut Tern) {
-	if let Some(scroll) = super::scroller(app) {
-		app.ui.add_class(scroll, "tn-pf-home");
-		app.ui.style(scroll).clear(P::Transform);
+fn home(doc: &mut Document, prefs: kit::Prefs) {
+	if let Some(scroll) = super::scroller(doc, prefs) {
+		doc.add_class(scroll, "tn-pf-home");
+		doc.style(scroll).clear(P::Transform);
 	}
 }
 
@@ -137,23 +151,23 @@ pub(super) fn groups() -> Vec<stencil_kit::prefs::Group<Page>> {
 
 /// A list row was built: Hosts reads as Computers and hosts, with who is
 /// connected under it and a chip counting the hosts that need you.
-pub(super) fn nav_row(app: &mut Tern, page: Page, row: NodeId) {
+pub(super) fn nav_row(doc: &mut Document, model: &TernPrefsModel, page: Page, row: NodeId) {
 	if page != Page::Hosts {
 		return;
 	}
-	let hosts = app.session.hosts();
+	let hosts = &model.hosts;
 	let connected: Vec<&str> = hosts
 		.iter()
-		.filter(|h| h.link.state == HostState::Connected && !(h.is_local() && cfg!(not(hosts))))
+		.filter(|h| h.state == HostState::Connected && !(h.local && cfg!(not(hosts))))
 		.map(|h| h.name.as_str())
 		.collect();
 	let verify = hosts
 		.iter()
-		.filter(|h| matches!(h.link.state, HostState::Verify(_)))
+		.filter(|h| matches!(h.state, HostState::Verify(_)))
 		.count();
 	let failed = hosts
 		.iter()
-		.filter(|h| matches!(h.link.state, HostState::Failed(_)))
+		.filter(|h| matches!(h.state, HostState::Failed(_)))
 		.count();
 	let sub = match connected.as_slice() {
 		[] => stencil_i18n::tr!("prefs.phone.no_computer_connected").into_owned(),
@@ -166,42 +180,42 @@ pub(super) fn nav_row(app: &mut Tern, page: Page, row: NodeId) {
 	} else {
 		None
 	};
-	let ui = &mut app.ui;
-	for n in ui.query_all(".lbl").unwrap_or_default() {
-		if ui.ancestors(n).any(|a| a == row) {
-			ui.set_text(n, &stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
+	for n in doc.query_all(".lbl").unwrap_or_default() {
+		if doc.ancestors(n).any(|a| a == row) {
+			doc.set_text(n, &stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
 		}
 	}
-	for n in ui.query_all(".pf-sub").unwrap_or_default() {
-		if ui.ancestors(n).any(|a| a == row) {
-			ui.set_text(n, &sub);
+	for n in doc.query_all(".pf-sub").unwrap_or_default() {
+		if doc.ancestors(n).any(|a| a == row) {
+			doc.set_text(n, &sub);
 		}
 	}
-	ui.set_attr(row, "aria-label", stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
-	ui.set_attr(row, "title", stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
+	doc.set_attr(row, "aria-label", stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
+	doc.set_attr(row, "title", stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
 	if let Some((text, tone)) = chip {
-		let chev = ui
+		let chev = doc
 			.children(row)
 			.iter()
 			.copied()
-			.find(|&n| ui.has_class(n, "pf-chev"));
-		let c =
-			ui!(ui, row => <span class="tn-pf-chip" data-tone={tone}><span class="d"/>{text}</span>)
-				.root;
-		ui.insert_before(row, c, chev);
+			.find(|&n| doc.has_class(n, "pf-chev"));
+		let c = doc.create(Tag::Span);
+		doc.append(row, c);
+		ui!(patch doc, c => <span class="tn-pf-chip" data-tone={tone}><span class="d"/>{text}</span>);
+		doc.insert_before(row, c, chev);
 	}
 }
 
 /// A list group was built: Connections ends with Pair a computer.
-pub(super) fn nav_group(app: &mut Tern, label: &str, items: NodeId) {
+pub(super) fn nav_group(doc: &mut Document, label: &str, items: NodeId) {
 	if label != stencil_i18n::tr!("prefs.phone.connections") {
 		return;
 	}
-	let ui = &mut app.ui;
-	ui!(ui, items =>
+	let btn = doc.create(Tag::Button);
+	doc.append(items, btn);
+	ui!(patch doc, btn =>
 		<button class="nav-row tn-pf-pair" aria-label={stencil_i18n::tr!("prefs.phone.pair_a_computer")}
-			on:click={|app: &mut Tern, _| pair(app)}>
-			{Icon::ScanQr.any()}
+			on:click={|doc: &mut Document, _| crate::view::defer(doc, pair)}>
+			<i:scan-qr/>
 			<span class="pf-txt"><span class="lbl">{stencil_i18n::tr!("prefs.phone.pair_a_computer")}</span><span class="pf-sub">{stencil_i18n::tr!("prefs.phone.scan_the_code_tern_shows_on_your")}</span></span>
 			<span class="pf-chev" aria-hidden="true"><i:chev-r/></span>
 		</button>
@@ -226,10 +240,12 @@ fn pair(app: &mut Tern) {
 }
 
 /// Plays what a control's change feels like (the phone only).
-pub(super) fn feel(app: &mut Tern, feel: Feel) {
-	touch::haptic(app, match feel {
-		Feel::Tick => Haptic::Selection,
-		Feel::Bound => Haptic::Rigid,
+pub(super) fn feel(doc: &mut Document, feel: Feel) {
+	crate::view::defer(doc, move |app| {
+		touch::haptic(app, match feel {
+			Feel::Tick => Haptic::Selection,
+			Feel::Bound => Haptic::Rigid,
+		});
 	});
 }
 

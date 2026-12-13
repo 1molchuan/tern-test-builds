@@ -316,7 +316,7 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 	if !doc.contains(node) || !doc.is_attached(node) || doc.node(node).is_text() {
 		return None;
 	}
-	let r = doc.rect_now(node);
+	let r = doc.rect_now(node).raw();
 	let n = doc.node(node);
 	let base = doc
 		.parent(node)

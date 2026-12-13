@@ -1403,6 +1403,25 @@ impl Line {
 		}
 	}
 
+	/// Copies the display cells only: not the shell prompt, bar or surface
+	/// handle. Reuse the destination row's allocation on streamed updates.
+	pub(crate) fn mirror_cells(&mut self, source: &Self) {
+		let stamp = source.stamp();
+		if self.stamp.get() == stamp && self.wrapped == source.wrapped {
+			return;
+		}
+		let cells = self.cells.get_mut();
+		cells.clear();
+		cells.extend_from_slice(source.cells());
+		self.len = u32::MAX;
+		self.stale.set((0, 0));
+		self.blank_to = source.blank_to;
+		self.blank_from = source.blank_from;
+		self.extras.clone_from(&source.extras);
+		self.wrapped = source.wrapped;
+		self.stamp.set(stamp);
+	}
+
 	/// Per-row content stamp: stable while unchanged, fresh after any write.
 	pub(crate) fn stamp(&self) -> u32 {
 		let g = self.stamp.get();

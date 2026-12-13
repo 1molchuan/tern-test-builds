@@ -141,7 +141,7 @@ fn inventory(
 	query: Query,
 	selection: Selection,
 ) -> mlua::Result<mlua::AnyUserData> {
-	let Some(answer) = app.procs.request_snapshot() else {
+	let Some(answer) = procs::Procs::request_snapshot(app) else {
 		return Err(mlua::Error::runtime(
 			stencil_i18n::tr!("cli.plugins_cx_procs.process_sampling_is_unavailable_on_this_platform")
 				.into_owned(),
@@ -320,6 +320,7 @@ mod tests {
 			disk_write: 0,
 			threads: None,
 			started: 0,
+			born: 0,
 		}
 	}
 

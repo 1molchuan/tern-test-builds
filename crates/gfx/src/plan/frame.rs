@@ -545,7 +545,7 @@ impl Canvas {
 				sr0: [0.0; 4],
 				sr1: [0.0; 4],
 				mask: mask_geo,
-				params: [1.0, 0.0, -1.0, mask_kind],
+				params: [1.0, 0.0, row_bits(NONE), mask_kind],
 				extra: [
 					s.extent[0] as f32 / dims[0] as f32,
 					s.extent[1] as f32 / dims[1] as f32,

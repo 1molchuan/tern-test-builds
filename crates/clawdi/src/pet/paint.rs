@@ -83,7 +83,7 @@ pub struct BadgeDraw {
 
 impl Painted for CatPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let origin = cx.content.origin();
+		let origin = cx.content.raw().origin();
 		if let Some(cat) = &self.cat {
 			draw_cat(cx.scene, cat, origin);
 		}
@@ -104,7 +104,10 @@ impl Painted for CatPaint {
 
 	/// Never culled: the tilted cat and its particles may reach past the
 	/// box.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -112,12 +115,15 @@ impl Painted for CatPaint {
 impl Painted for BadgePaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		if let Some(badge) = self.0 {
-			draw_badge(cx.scene, badge, cx.content.origin());
+			draw_badge(cx.scene, badge, cx.content.raw().origin());
 		}
 	}
 
 	/// Never culled: the badge pops in past the head, maybe past the box.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }

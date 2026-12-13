@@ -1,5 +1,5 @@
 //! Geist Glass, the Stencil theme, as data ([`GEIST`]): the `@font-face`
-//! fonts and design tokens (every one kit reads, `stencil_kit::TOKENS`),
+//! fonts and design tokens (every one kit reads, `stencil_kit::tokens`),
 //! its deltas over kit's widget skins, the skins of the Geist shell (logo,
 //! sidebar), documents and the command palette, and its media-query token
 //! overrides, with the font files they name compiled in from the crate's
@@ -14,22 +14,32 @@ use stencil_kit::{FallbackFace, FontFace, Glyphs, Swatches, ThemePack};
 use stencil_ui::{Sheet, sheet};
 
 /// The `@font-face` rules.
-pub const FONTS: Sheet = sheet!("fonts.css", "../styles/fonts.css");
+pub const FONTS: Sheet =
+	sheet!("fonts.css", "../styles/fonts.css", tokens = "styles/sheets.tokens");
 /// The tokens (`:root` custom properties, light and dark, glass) and base
 /// element rules.
-pub const THEME: Sheet = sheet!("theme.css", "../styles/theme.css");
+pub const THEME: Sheet = sheet!(
+	"theme.css",
+	"../styles/theme.css",
+	tokens = "styles/sheets.tokens",
+	provides = "styles/geist.tokens"
+);
 /// The shell's own controls (ambient glow, logo, spacer) and Geist's deltas
 /// over kit's widget skins (the accent button's glow).
-pub const SHELL: Sheet = sheet!("shell.css", "../styles/shell.css");
+pub const SHELL: Sheet =
+	sheet!("shell.css", "../styles/shell.css", tokens = "styles/sheets.tokens");
 /// The sidebar (`#sidebar`), its folds, filter and cards, and its active
 /// row's gradient icon.
-pub const SIDEBAR: Sheet = sheet!("sidebar.css", "../styles/sidebar.css");
+pub const SIDEBAR: Sheet =
+	sheet!("sidebar.css", "../styles/sidebar.css", tokens = "styles/sheets.tokens");
 /// Expanded surface heads, the scroller, doc pages and markdown.
-pub const DOC: Sheet = sheet!("doc.css", "../styles/doc.css");
+pub const DOC: Sheet = sheet!("doc.css", "../styles/doc.css", tokens = "styles/sheets.tokens");
 /// The command palette (`#pal`, `.cmdk`).
-pub const PALETTE: Sheet = sheet!("palette.css", "../styles/palette.css");
+pub const PALETTE: Sheet =
+	sheet!("palette.css", "../styles/palette.css", tokens = "styles/sheets.tokens");
 /// Glass arrivals and transient exits, and the tokens under more contrast.
-pub const MOTION: Sheet = sheet!("motion.css", "../styles/motion.css");
+pub const MOTION: Sheet =
+	sheet!("motion.css", "../styles/motion.css", tokens = "styles/sheets.tokens");
 
 /// Geist Glass.
 pub const GEIST: ThemePack = ThemePack {
@@ -192,8 +202,8 @@ mod tests {
 	#[test]
 	fn defines_every_token_kit_reads() {
 		let missing: Vec<_> = stencil_kit::missing_tokens(&GEIST)
-			.iter()
-			.map(|token| token.name)
+			.into_iter()
+			.map(|token| token.name.as_str())
 			.collect();
 		assert!(missing.is_empty(), "Geist leaves out {missing:?}");
 	}

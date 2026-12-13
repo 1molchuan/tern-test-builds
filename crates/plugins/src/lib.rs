@@ -3,15 +3,26 @@
 //!
 //! A plugin is a directory with a `plugin.toml` (schema 1, [`manifest`])
 //! under `<config_dir>/plugins/` (or linked there by a `<name>.path` file).
-//! It has up to two halves, each an optional Luau entry with its own VM
-//! ([`vm::Vm`]):
+//! It may declare a trusted service, a trusted legacy window extension,
+//! and a restricted, content-addressed pane UI:
 //!
-//! - **host** (`host = "host.luau"`) runs where the machine's panes run (the
-//!   session daemon, or a window without one), one worker thread per plugin:
-//!   plugin blocks (panes whose program is Lua), command lenses and pane hooks.
+//! - **service** (`service = "service.luau"`, or the original `host` key) runs
+//!   where the machine's panes run (the session daemon, or a window without
+//!   one), one worker thread per plugin: plugin blocks (panes whose program is
+//!   Lua), command lenses and pane hooks.
 //! - **window** (`window = "window.luau"`) runs on each window's UI thread:
 //!   commands, key binds, routing of opens and links, chrome formatters, CSS
 //!   and layout scripting.
+//!
+//! - **ui** (`[ui.<name>] entry = "ui.luau"`, any number of named entries, each
+//!   with its own modules, messages, styles, slot and capability scope) runs in
+//!   a separate [`replica`] per mount: a block type's pane mounts its entry
+//!   (`[[blocks]] ui`, `main` by default), the window entry mounts any in the
+//!   window's slots. Native clients execute it locally; browser connections
+//!   receive typed deltas from private headless UI VMs. It receives service
+//!   models but has no filesystem, process, network or host globals; it reaches
+//!   native data only through the capabilities the user approved of its
+//!   declaration ([`replica::cap`]), leased per mount.
 //!
 //! Either half may offer the widget bar widgets ([`widget`]): a host half's
 //! render where its state lives and reach every window attached there.
@@ -21,10 +32,10 @@
 //! replica opens the same lens on the same bytes ([`lens::Lenses`]) without
 //! running Lua; the host's views arrive out of band.
 //!
-//! Installing a plugin means trusting it: the VM sandbox (read-only
-//! libraries, a `require` confined to the plugin, time and memory budgets)
-//! is for robustness, and the `tern` API ([`api`]) reaches files, processes
-//! and the network. Its Luau type definitions are [`TYPES`].
+//! Installing a service or legacy window plugin means trusting it: the VM
+//! sandbox (read-only libraries, a `require` confined to the plugin, time and
+//! memory budgets) is for robustness, and the `tern` API ([`api`]) reaches
+//! files, processes and the network. Its Luau type definitions are [`TYPES`].
 //!
 //! # Targets
 //!
@@ -59,6 +70,7 @@ pub mod glob;
 #[cfg(native)]
 mod i18n;
 pub mod lens;
+pub mod replica;
 pub mod widget;
 
 #[cfg(native)]

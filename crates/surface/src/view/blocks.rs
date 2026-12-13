@@ -16,12 +16,7 @@ use super::*;
 /// what they read of a block ([`decor_sig`]) changed, marked again when
 /// that or the blocks mounted changed. After a `reflow` (width, spacing or
 /// look) the blocks never laid out are estimated again.
-pub(super) fn sync_region<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	id: &str,
-	el: NodeId,
-	reflow: bool,
-) -> bool {
+pub(super) fn sync_region(cx: &mut Cx<'_>, id: &str, el: NodeId, reflow: bool) -> bool {
 	let doc = cx.doc();
 	let Some(node) = doc.get(id) else {
 		if let Some(m) = cx.st.nodes.remove(id) {
@@ -30,14 +25,14 @@ pub(super) fn sync_region<A: HasUi>(
 			}
 		}
 		if id == "main" {
-			let heads: Vec<_> = cx.st.transcript.folds.drain().map(|(_, h)| h).collect();
-			for head in heads {
+			for head in std::mem::take(&mut cx.st.transcript.folds).into_values() {
 				head.remove(cx.ui, cx.st);
 			}
 			cx.st.transcript.fold_index = fold::Index::default();
-			cx.st.transcript.fold_motion.clear_pending();
+			cx.st.transcript.fold_arriving.clear();
 			cx.st.transcript.fold_scan = fold::Scan::default();
 			cx.st.transcript.fold_touched.clear();
+			cx.st.transcript.rail_lens.clear();
 			cx.st.transcript.rail_seats.clear();
 			cx.st.transcript.rail_tail.clear();
 			cx.st.transcript.thoughts.clear();
@@ -54,28 +49,24 @@ pub(super) fn sync_region<A: HasUi>(
 		.remove_entry(id)
 		.unwrap_or_else(|| (id.to_owned(), Mounted::new(node, el)));
 	let force = cx.st.look.force;
-	let stale = force || m.subtree != node.subtree();
-	if m.version != node.version() || force {
+	let epoch = doc.node_epoch(node);
+	let subtree = doc.subtree_epoch(node);
+	let stale = force || m.subtree != Some(subtree);
+	if m.version != Some(epoch) || force {
 		let p = Props(node.props());
 		set_attr_opt(cx.ui, el, "data-role", p.str("role"));
 	}
 	if id != "main" {
 		reconcile(cx, node, &mut m, el);
-		m.version = node.version();
-		m.subtree = node.subtree();
+		m.version = Some(epoch);
+		m.subtree = Some(subtree);
 		cx.st.nodes.insert(key, m);
 		return true;
 	}
 	let b = &cx.st.transcript.blocks;
 	let mut decor = b.dirty_from.is_some();
 	// A window-only update can use the existing item model and estimates.
-	let fresh = (reflow
-		|| force
-		|| b.version == u64::MAX
-		|| b.version != node.version()
-		|| b.subtree != node.subtree()
-		|| b.restored != doc.restored()
-		|| b.sigs.len() != node.children().len())
+	let fresh = (reflow || force || b.version != Some(epoch) || b.subtree != Some(subtree))
 		&& blocks(cx, node, reflow, &mut decor);
 	// Find the work fold's runs before the window mounts, so a block of a
 	// folded step takes no room and mounts as a lightweight stub.
@@ -97,8 +88,8 @@ pub(super) fn sync_region<A: HasUi>(
 	// window, held items or copied selection yet.
 	let mount = !reflow || stale || fresh || decor || unfolded || cx.ui.items_pending(el);
 	let mounted = mount && mount_main(cx, node, &mut m, wanted, &mut changed);
-	m.version = node.version();
-	m.subtree = node.subtree();
+	m.version = Some(epoch);
+	m.subtree = Some(subtree);
 	cx.st.nodes.insert(key, m);
 	// Blocks mounted, unmounted or drawn anew take the marks again; the
 	// runs and chains are found again only when what they read changed.
@@ -112,9 +103,9 @@ pub(super) fn sync_region<A: HasUi>(
 impl Blocks {
 	/// Updates `id`'s folded status in `region`'s virtual item model and
 	/// records whether `mount_block` may stand it in with a stub.
-	pub(crate) fn fold_block<A: 'static>(
+	pub(crate) fn fold_block(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		region: NodeId,
 		id: &str,
 		folded: bool,
@@ -139,7 +130,7 @@ impl State {
 	/// ([`crate::fold`]) shows it: `folded`, without a box (`.sf-folded`),
 	/// so a run folded away takes no room before its blocks mount
 	/// ([`stencil_ui::Document::set_item_boxless`]).
-	pub(crate) fn fold_block<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, folded: bool) {
+	pub(crate) fn fold_block(&mut self, ui: &mut stencil_ui::Document, id: &str, folded: bool) {
 		self
 			.transcript
 			.blocks
@@ -153,52 +144,24 @@ pub(super) fn is_prompt(block: &Node) -> bool {
 	part::chat(block) == Some(part::Chat::Prompt)
 }
 
-/// What the work fold ([`fold`]) and thought rails and chains ([`thoughts`])
-/// read of `main`'s block `block`, hashed: its kind, role, chat part,
-/// whether it is hidden; a tool's or card's `title`, `name`,
-/// `status`, `access`
-/// and `took`; a
-/// note's props (a Spotlight figure); a reply's `interrupted`, its children's
-/// kinds, whether they think or stream, and the thinking ones' props. Text
-/// streaming into a message, or arguments into a tool, leaves it be: a tool's
-/// line reads them again once the next block arrives or it settles.
+/// A fold depends on the entire work block: its call intent, receipts,
+/// rail bodies, counters and previews can all change without a new child in
+/// `main`. The hot exception is ordinary reply prose: the projection reads
+/// whether it streams and its role, but never the words being appended.
 pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
-	let p = Props(block.props());
+	if !matches!(block.kind(), Kind::Col | Kind::Message) || !part::reply_shaped(block) {
+		return doc.subtree_epoch(block).stamp();
+	}
 	let mut h = stencil_hash::hasher();
-	block.kind().as_str().hash(&mut h);
-	p.str("role").unwrap_or_default().hash(&mut h);
-	p.str("chatPart").hash(&mut h);
-	p.flag("hidden").hash(&mut h);
-	match block.kind() {
-		_ if is_thought(block) => block.version().hash(&mut h),
-		Kind::Tool | Kind::Card => {
-			p.str("title").hash(&mut h);
-			p.str("name").hash(&mut h);
-			p.str("status").hash(&mut h);
-			p.str("access").hash(&mut h);
-			p.num("took").map(f64::to_bits).hash(&mut h);
-			p.num("at").map(f64::to_bits).hash(&mut h);
-			fold::Stat::of(doc, block).hash(&mut h);
-		},
-		_ if part::chat(block) == Some(part::Chat::Note) => block.version().hash(&mut h),
-		Kind::Col | Kind::Message if part::reply_shaped(block) => {
-			p.num("at").map(f64::to_bits).hash(&mut h);
-			p.flag("interrupted").hash(&mut h);
-			fold::Shot::of(doc, block).hash(&mut h);
-			for kid in doc.children(block) {
-				let thinking = is_thought(kid);
-				kid.kind().as_str().hash(&mut h);
-				thinking.hash(&mut h);
-				thoughts::aside(kid).hash(&mut h);
-				Props(kid.props()).flag("stream").hash(&mut h);
-				if thinking {
-					kid.id().hash(&mut h);
-					kid.version().hash(&mut h);
-				}
-			}
-		},
-		Kind::Col => fold::annotation(doc, block).hash(&mut h),
-		_ => {},
+	doc.node_epoch(block).hash(&mut h);
+	for kid in doc.children(block) {
+		if kid.kind() == Kind::Md && !is_thought(kid) && !fold::gallery(kid) {
+			kid.role().hash(&mut h);
+			thoughts::aside(kid).hash(&mut h);
+			Props(kid.props()).flag("stream").hash(&mut h);
+		} else {
+			doc.subtree_epoch(kid).hash(&mut h);
+		}
 	}
 	h.finish()
 }
@@ -211,12 +174,7 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 /// Updates the child list as needed and recalculates [`decor_sig`] only
 /// where stamps are new or cannot be compared. Sets `decor` when the fold
 /// has not yet read a child-list or signature change.
-pub(super) fn blocks<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	rebuild: bool,
-	decor: &mut bool,
-) -> bool {
+pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bool) -> bool {
 	let main = cx.st.regions[0];
 	let width = cx.ui.node(main).layout().width;
 	let cols = cx.cols(width);
@@ -225,20 +183,20 @@ pub(super) fn blocks<A: HasUi>(
 	let force = cx.st.look.force;
 	let line = cx.st.text_line();
 	let b = &mut cx.st.transcript.blocks;
-	let stamp = |id: &str| doc.get(id).map_or_default(Node::subtree);
-	// A document read anew can list other blocks under the same version
-	// (after a remote reconnect), so don't compare stamps in that case.
-	let reset = force
-		|| b.version == u64::MAX
-		|| b.restored != doc.restored()
-		|| b.subtree > node.subtree()
-		|| (b.version == node.version()
-			&& (b.sigs.len() != ids.len()
-				|| ((rebuild || b.subtree != node.subtree())
-					&& ids.iter().any(|id| !b.keys.contains_key(id)))));
-	let fresh = reset || b.version != node.version();
+	// Item stamps carry the document instance: a block of a document read
+	// anew at the same sequence is never taken for the one measured.
+	let stamp = |id: &str| doc.get(id).map_or_default(|n| doc.subtree_epoch(n).stamp());
+	// A document read anew (a restored snapshot, a remote reconnect) can
+	// list other blocks under the same sequence: its revisions are no
+	// baseline for the ones taken, so every block is read again.
+	let epoch = doc.node_epoch(node);
+	let reset = force || epoch.baseline(b.version).is_none();
+	// Keys and signatures cover exactly the child list taken; anything less
+	// (a pass that never finished) takes the list anew rather than reading
+	// rows that are not there.
+	let fresh =
+		reset || b.version != Some(epoch) || b.keys.len() != ids.len() || b.sigs.len() != ids.len();
 	let mut dirty = b.dirty_from;
-	let mut stale = b.stale_from;
 	if fresh {
 		let mut old = std::mem::take(&mut b.keys);
 		b.keys.reserve(ids.len());
@@ -250,11 +208,12 @@ pub(super) fn blocks<A: HasUi>(
 			b.keys.insert(Arc::clone(id), key);
 		}
 		let (keys, wraps) = (&b.keys, &mut b.wraps);
-		cx.ui
-			.sync_items(main, ids.iter().map(|id| (keys[id], stamp(id))), |i, _| {
-				wraps.rows(doc, &ids[i], cols).max(ESTIMATE_LINES) * line
-			});
-		cx.ui.set_item_selection(main, ItemSelection::Stored);
+		cx.ui.sync_items(
+			main,
+			ItemSelection::Stored,
+			ids.iter().map(|id| (keys[id], stamp(id))),
+			|i, _| wraps.rows(doc, &ids[i], cols).max(ESTIMATE_LINES) * line,
+		);
 		if reset {
 			dirty = Some(0);
 		} else if ids.len() < b.sigs.len() {
@@ -265,10 +224,7 @@ pub(super) fn blocks<A: HasUi>(
 		let seen = b.subtree;
 		for (i, id) in ids.iter().enumerate() {
 			let block = doc.get(id);
-			let restamped = block.is_some_and(|n| n.subtree() > seen);
-			if restamped {
-				stale = Some(stale.map_or(i, |old| old.min(i)));
-			}
+			let restamped = block.is_some_and(|n| doc.subtree_epoch(n).newer_than(seen));
 			let changed = if let Some((index, sig)) = b.sigs.get_mut(id) {
 				let next = if reset || restamped {
 					block.map_or_default(|n| decor_sig(doc, n))
@@ -280,7 +236,6 @@ pub(super) fn blocks<A: HasUi>(
 				*sig = next;
 				changed
 			} else {
-				stale = Some(stale.map_or(i, |old| old.min(i)));
 				let sig = block.map_or_default(|n| decor_sig(doc, n));
 				b.sigs.insert(Arc::clone(id), (i, sig));
 				true
@@ -298,23 +253,28 @@ pub(super) fn blocks<A: HasUi>(
 		b.wraps.retain(|id| keys.contains_key(id));
 		b.listed.retain(|id| keys.contains_key(id));
 		b.folded.retain(|id| keys.contains_key(id));
-		b.version = node.version();
-		b.restored = doc.restored();
-	} else if b.subtree != node.subtree() {
-		// Stamps only grow: the blocks stamped past the last call are the
-		// ones that changed since.
+		b.version = Some(epoch);
+	} else if b.subtree != Some(doc.subtree_epoch(node)) {
+		// Same instance, same child list: the blocks stamped past the last
+		// call are the ones that changed since.
 		let seen = b.subtree;
 		for (i, id) in ids.iter().enumerate() {
-			let Some(block) = doc.get(id).filter(|n| n.subtree() > seen) else {
+			let Some(block) = doc
+				.get(id)
+				.filter(|n| doc.subtree_epoch(n).newer_than(seen))
+			else {
 				continue;
 			};
-			stale = Some(stale.map_or(i, |old| old.min(i)));
+			let (Some(&key), Some((_, old_sig))) = (b.keys.get(id), b.sigs.get_mut(id)) else {
+				// Covered by `fresh`: every listed block has both.
+				continue;
+			};
 			let wraps = &mut b.wraps;
-			cx.ui.restamp_item(main, b.keys[id], block.subtree(), || {
-				wraps.rows(doc, id, cols).max(ESTIMATE_LINES) * line
-			});
+			cx.ui
+				.restamp_item(main, key, doc.subtree_epoch(block).stamp(), || {
+					wraps.rows(doc, id, cols).max(ESTIMATE_LINES) * line
+				});
 			let sig = decor_sig(doc, block);
-			let (_, old_sig) = b.sigs.get_mut(id).expect("current block has a signature");
 			if *old_sig != sig {
 				*old_sig = sig;
 				dirty = Some(dirty.map_or(i, |old| old.min(i)));
@@ -326,13 +286,15 @@ pub(super) fn blocks<A: HasUi>(
 		// Rewrapped: what was never laid out is counted at the new width.
 		cx.ui.constrain_items(main, width, line);
 		for id in ids {
+			let Some(&key) = b.keys.get(id) else {
+				continue;
+			};
 			let px = b.wraps.rows(doc, id, cols).max(ESTIMATE_LINES) * line;
-			cx.ui.set_item_estimate(main, b.keys[id], px);
+			cx.ui.set_item_estimate(main, key, px);
 		}
 	}
-	b.subtree = node.subtree();
+	b.subtree = Some(doc.subtree_epoch(node));
 	b.dirty_from = dirty;
-	b.stale_from = stale;
 	*decor = dirty.is_some();
 	fresh
 }
@@ -342,7 +304,7 @@ pub(super) fn blocks<A: HasUi>(
 /// these, reading a block's content again only once its `subtree` stamp
 /// moved.
 #[derive(Default)]
-pub struct Wraps(HashMap<Arc<str>, Wrap>);
+pub struct Wraps(HashMap<Arc<str>, Derived<Wrap>>);
 
 impl Wraps {
 	/// The rows block `id`'s content takes wrapped at `cols` columns,
@@ -352,16 +314,16 @@ impl Wraps {
 		let Some(block) = doc.get(id) else {
 			return 0.0;
 		};
-		if let Some(wrap) = self.0.get_mut(&**id) {
-			if wrap.stamp != block.subtree() {
-				*wrap = Wrap::of(doc, block);
-			}
-			return wrap.rows(cols);
+		let epoch = doc.subtree_epoch(block);
+		if let Some(cache) = self.0.get_mut(&**id) {
+			return cache.update(epoch, |_| Wrap::of(doc, block)).rows(cols);
 		}
-		let wrap = Wrap::of(doc, block);
-		let rows = wrap.rows(cols);
-		self.0.insert(Arc::clone(id), wrap);
-		rows
+		self
+			.0
+			.entry(Arc::clone(id))
+			.or_default()
+			.update(epoch, |_| Wrap::of(doc, block))
+			.rows(cols)
 	}
 
 	/// Forgets the blocks `keep` turns down.
@@ -379,8 +341,6 @@ pub fn content_rows(doc: &Document, node: &Node, cols: usize) -> f32 {
 /// One block's content counted for [`Wraps`]: the lines that wrap kept by
 /// width, the rest as rows.
 struct Wrap {
-	/// The block's `subtree` stamp when counted.
-	stamp: u64,
 	/// Rows at any width an estimate wraps at (at least [`ESTIMATE_COLS`]):
 	/// the lines no wider, terminal lines and diff hunk heads.
 	fixed: usize,
@@ -410,7 +370,7 @@ impl Wrap {
 			.div_ceil(16)
 			.max(total.div_ceil(1024))
 			.max(1);
-		Self { stamp: block.subtree(), fixed, cost, wide }
+		Self { fixed, cost, wide }
 	}
 
 	/// The rows it takes wrapped at `cols` columns.
@@ -523,8 +483,8 @@ impl<F: FnMut(usize, bool)> Lines<F> {
 /// ([`stencil_ui::Document::set_item_text`]). True when the blocks mounted
 /// changed. `changed` collects mounts, releases, hydrations and blocks
 /// whose decorations may have moved relative to them.
-pub(super) fn mount_main<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub(super) fn mount_main(
+	cx: &mut Cx<'_>,
 	node: &Node,
 	m: &mut Mounted,
 	wanted: Range<usize>,
@@ -687,7 +647,7 @@ pub(super) fn mount_main<A: HasUi>(
 /// before scrolls back rather than arriving: `.sf-back` skips its arrival
 /// animations, which would fade in every block a scroll remounts. The
 /// second result reports whether an existing stub was hydrated.
-fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<(NodeId, bool)> {
+fn mount_block(cx: &mut Cx<'_>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	// A block of a folded step mounts as a lightweight stub (its whole tree
 	// is hidden anyway) or keeps the stub it has; `sync_node` hydrates it in
 	// place when the fold opens.
@@ -731,7 +691,7 @@ const VISIBLE_MOUNT: usize = 12;
 /// until the visible blocks are in; the lookahead follows over the next
 /// frames. A folded block costs no budget: it mounts as a stub, so a long
 /// folded transcript fills in one layout.
-fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>, ids: &[Arc<str>]) -> Range<usize> {
+fn paced(cx: &mut Cx<'_>, wanted: Range<usize>, ids: &[Arc<str>]) -> Range<usize> {
 	if !(cx.st.transcript.paced && cx.env.visible) {
 		return wanted;
 	}
@@ -739,11 +699,14 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>, ids: &[Arc<str>]) -
 	let mounted = cx.ui.mounted_items(main);
 	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
 	let blocks = &cx.st.transcript.blocks;
+	let doc = cx.doc();
 	let cost = |i: usize| {
 		if held.contains(&i) || blocks.folded.contains(&*ids[i]) {
 			0
 		} else {
-			blocks.wraps.0.get(&ids[i]).map_or(1, |wrap| wrap.cost)
+			doc.get(&ids[i])
+				.and_then(|block| blocks.wraps.0.get(&ids[i])?.get(doc.subtree_epoch(block)))
+				.map_or(1, |wrap| wrap.cost)
 		}
 	};
 	let charge = |range: Range<usize>| range.map(cost).sum::<usize>();
@@ -839,7 +802,7 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>, ids: &[Arc<str>]) -
 /// this frame mounted none for it (the measurements of the last it mounted
 /// may widen the window): `main` fades in (at once when a hidden sync
 /// completed it). The off-screen lookahead may still be filling.
-pub(super) fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn end_fill(cx: &mut Cx<'_>) {
 	let main = cx.st.regions[0];
 	let fill = &mut cx.st.transcript.fill;
 	if !fill.hidden {

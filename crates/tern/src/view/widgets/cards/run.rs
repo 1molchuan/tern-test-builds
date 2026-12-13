@@ -25,18 +25,18 @@
 //!
 //! Its look: `styles/cards/run.css` (`.wgc-run-*`).
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{rc::Rc, time::Duration};
 
 use jiff::Timestamp;
 use stencil_i18n::tr;
 use stencil_kit::{DotState, StatusDot};
 use stencil_term::ProgressState;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
 use super::{Card, Plain, Tern};
 use crate::{
-	session::{Pane, Ran, duration},
+	session::{Pane, duration},
 	view::widgets::face::Cx,
 	widgets::{Builtin, Placed},
 };
@@ -52,91 +52,38 @@ const CLEAR_LINE: &[u8] = b"\x05\x15";
 
 /// The Last command widget's card.
 pub fn card() -> Box<dyn Card> {
-	Box::new(RunCard {
-		plain:  Plain::new(Placed::new(Builtin::Run.id())),
-		model:  None,
-		parts:  None,
-		shown:  None,
-		ticker: Ticker::default(),
-	})
+	Box::new(RunCard { plain: Plain::new(Placed::new(Builtin::Run.id())), shell: None })
 }
 
-/// The card: the model it last read, and the parts it drew it into.
 struct RunCard {
-	/// The plain card, for a block that is not a terminal.
-	plain:  Plain,
-	/// What it read last.
-	model:  Option<Model>,
-	/// The skeleton, once mounted (not while the plain card shows).
-	parts:  Option<Parts>,
-	/// What the head's badge shows (its glyph remounts only on a change).
-	shown:  Option<Badge>,
-	/// Has the bar read again while the card shows.
-	ticker: Ticker,
+	plain: Plain,
+	shell: Option<Shell>,
 }
 
-/// What the card shows.
-#[derive(Clone, Debug, PartialEq)]
-enum Model {
-	/// Not a terminal (an image's readout), or nothing ran yet: the plain
-	/// card.
-	Other,
-	/// A shell: what it runs or ran last, and before.
-	Shell(Shell),
-}
-
-/// A shell pane's commands.
-#[derive(Clone, Debug, PartialEq)]
 struct Shell {
-	/// What it runs now, or ran last.
-	now:     Now,
-	/// The commands before the last, newest first.
-	earlier: Vec<Past>,
-	/// The shell waits at its prompt: a command may run again.
+	pane:    u64,
+	live:    Option<Live>,
+	/// Newest first, including the head when the shell is idle.
+	history: Vec<Past>,
 	ready:   bool,
 }
 
-/// The head of a shell's card.
-#[derive(Clone, Debug, PartialEq)]
-enum Now {
-	/// A command runs.
-	Running(Live),
-	/// The last command ended.
-	Ended(Past),
-}
-
-/// A running command.
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct Live {
-	/// Its command line (empty when the shell sent none).
 	line:     String,
-	/// When it started (`14:02:11`).
-	started:  String,
-	/// How long it runs (`1:05`).
-	elapsed:  String,
-	/// Its program works (rather than resting between turns).
+	started:  Timestamp,
+	seconds:  u64,
 	busy:     bool,
-	/// The progress it reports.
 	progress: Option<(ProgressState, u8)>,
-	/// Its output's start is in the scrollback.
-	output:   bool,
+	output:   Option<u64>,
 }
 
-/// A command that ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Past {
-	/// Its command line.
-	line:   String,
-	/// Its exit status.
+	line:   Rc<str>,
 	status: i32,
-	/// How long it ran (`412ms`).
-	took:   String,
-	/// When it finished (`14:02:11`).
-	at:     String,
-	/// How long ago (`3m`, `now`).
-	ago:    String,
-	/// Where its output starts ([`Finished::row`]), while the scrollback
-	/// keeps it.
+	took:   Duration,
+	at:     Timestamp,
+	age:    Age,
 	row:    Option<u64>,
 }
 
@@ -171,447 +118,313 @@ impl Tone {
 	}
 }
 
-/// What the head's badge shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Badge {
-	/// A dot: a command runs (`live`: and works).
-	Dot(bool),
-	/// How the last command ended.
-	End(Tone),
-}
-
-/// The card's nodes.
-#[derive(Clone, Copy, Debug)]
-struct Parts {
-	/// The head's badge.
-	badge:    NodeId,
-	/// The head's title.
-	title:    NodeId,
-	/// The head's meta (the age, the elapsed time).
-	meta:     NodeId,
-	/// The command line.
-	line:     NodeId,
-	/// The facts under it, three label/value cells: their labels.
-	keys:     [NodeId; 3],
-	/// The cells' values.
-	vals:     [NodeId; 3],
-	/// The progress gauge.
-	meter:    NodeId,
-	/// Its fill.
-	fill:     NodeId,
-	/// The earlier commands' section.
-	sec:      NodeId,
-	/// Its count.
-	count:    NodeId,
-	/// Its rows.
-	list:     NodeId,
-	/// Run again.
-	again:    NodeId,
-	/// Interrupt.
-	stop:     NodeId,
-	/// Show output.
-	output:   NodeId,
-	/// Copy the output.
-	copy_out: NodeId,
-}
-
-impl Parts {
-	/// Mounts the skeleton into `body`, wiring the foot's buttons.
-	fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Self {
-		let r = ui!(ui, body =>
-			<div class="wgc-head">
-				<span ref=badge class="wgc-ico wgc-run-badge" aria-hidden="true"/>
-				<span ref=title class="wgc-title"/>
-				<span ref=meta class="wgc-meta"/>
-			</div>
-		);
-		let c = ui!(ui, body =>
-			<div class="wgc-run-cmd">
-				<span class="wgc-run-ps" aria-hidden="true">{"❯"}</span>
-				<span ref=line class="wgc-run-line"/>
-			</div>
-		);
-		let s = ui!(ui, body =>
-			<div class="wgc-run-stats">
-				<div class="wgc-run-stat"><span ref=k0 class="wgc-run-sk"/><span ref=v0 class="wgc-run-sv"/></div>
-				<div class="wgc-run-stat"><span ref=k1 class="wgc-run-sk"/><span ref=v1 class="wgc-run-sv"/></div>
-				<div class="wgc-run-stat"><span ref=k2 class="wgc-run-sk"/><span ref=v2 class="wgc-run-sv"/></div>
-			</div>
-		);
-		let m = ui!(ui, body =>
-			<div class="wgc-meter wgc-run-meter" aria-hidden="true"><span ref=fill class="wgc-fill"/></div>
-		);
-		let e = ui!(ui, body =>
-			<div class="wgc-sec wgc-run-earlier">
-				<div class="wgc-sh"><span>{"Earlier in this pane"}</span><span ref=count class="wgc-run-count"/></div>
-				<div ref=list class="wgc-run-list" role="list"/>
-			</div>
-		);
-		let f = ui!(ui, body =>
-			<div class="wgc-foot">
-				<button ref=copy class="wgc-act" aria-label={tr!("widgets.cards_run.copy_command")} title={tr!("widgets.cards_run.copy_command")}><i:copy/></button>
-				<button ref=copy_out class="wgc-act" aria-label={tr!("widgets.cards_run.copy_output")} title={tr!("widgets.cards_run.copy_output")}><i:clipboard/></button>
-				<span class="wgc-hint"/>
-				<button ref=output class="wgc-btn" title={tr!("widgets.cards_run.scroll_the_pane_to_where_its_output_starts")}><i:corner-down-right/><span>{"Show output"}</span></button>
-				<button ref=again class="wgc-btn" title={tr!("widgets.cards_run.type_the_command_on_the_prompt_again_and_run_it")}><i:repeat/><span>{"Run again"}</span></button>
-				<button ref=stop class="wgc-btn danger" title={tr!("widgets.cards_run.send_c_to_the_program")}><i:stop/><span>{"Interrupt"}</span><span class="wgc-run-kbd">{"⌃C"}</span></button>
-			</div>
-		);
-		ui.on(f.again, EventKind::Click, |app: &mut Tern, _: &mut Event| {
-			let last = app
-				.session
-				.focused()
-				.and_then(|p| last_line(p).map(|l| (p.id, l)));
-			if let Some((pane, line)) = last {
-				run_again(app, pane, &line);
-			}
-		});
-		ui.on(f.stop, EventKind::Click, |app: &mut Tern, _: &mut Event| interrupt(app));
-		ui.on(f.output, EventKind::Click, |app: &mut Tern, _: &mut Event| {
-			let at = app.session.focused().and_then(|p| {
-				let row = if p.commands.running.is_some() {
-					p.commands.run_mark.and_then(|(_, row)| row)
-				} else {
-					p.commands.ran.front().and_then(|r| r.row)
-				};
-				row.map(|row| (p.id, row))
-			});
-			if let Some((pane, row)) = at {
-				show_output(app, pane, row);
-			}
-		});
-		ui.on(f.copy, EventKind::Click, |app: &mut Tern, _: &mut Event| {
-			let line = app.session.focused().and_then(|p| {
-				p.commands
-					.running
-					.as_ref()
-					.map(|r| r.line.clone())
-					.filter(|l| !l.trim().is_empty())
-					.or_else(|| last_line(p))
-			});
-			if let Some(line) = line {
-				copy_command(app, &line);
-			}
-		});
-		ui.on(f.copy_out, EventKind::Click, |app: &mut Tern, _: &mut Event| copy_output(app));
-		Self {
-			badge:    r.badge,
-			title:    r.title,
-			meta:     r.meta,
-			line:     c.line,
-			keys:     [s.k0, s.k1, s.k2],
-			vals:     [s.v0, s.v1, s.v2],
-			meter:    m.root,
-			fill:     m.fill,
-			sec:      e.root,
-			count:    e.count,
-			list:     e.list,
-			again:    f.again,
-			stop:     f.stop,
-			output:   f.output,
-			copy_out: f.copy_out,
-		}
-	}
-}
-
 impl Card for RunCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
-		let model = read(cx);
-		// The plain card reads only while it stands in.
-		let plain = matches!(model, Model::Other) && self.plain.read(cx);
-		let changed = self.model.as_ref() != Some(&model) || plain;
-		self.model = Some(model);
+		let pane = cx.facts.and_then(|f| cx.app.session.pane(f.pane));
+		let Some((pane, term)) = pane
+			.and_then(|p| Some((p, p.term.as_ref()?)))
+			.filter(|(p, _)| {
+				p.commands.running.is_some() || !p.commands.ran.is_empty() || p.commands.last.is_some()
+			})
+		else {
+			let switched = self.shell.take().is_some();
+			return self.plain.read(cx) || switched;
+		};
+		let screen = term.screen();
+		let kept = screen
+			.lines_pushed()
+			.saturating_sub(screen.history_len() as u64);
+		let reach = |row: Option<u64>| row.filter(|&r| r >= kept);
+		let ready = pane.commands.running.is_none() && pane.exited.is_none();
+		let shell = self.shell.get_or_insert_with(|| Shell {
+			pane: pane.id,
+			live: None,
+			history: Vec::new(),
+			ready,
+		});
+		let mut changed = shell.pane != pane.id || shell.ready != ready;
+		shell.pane = pane.id;
+		shell.ready = ready;
+		if let Some(run) = &pane.commands.running {
+			let (started, row) = pane.commands.run_mark.unwrap_or((cx.now, None));
+			let seconds = stencil_time::clock::since(run.started).as_secs();
+			let busy = pane.busy();
+			let progress = pane.progress();
+			let output = reach(row);
+			let line = run.line.trim();
+			if shell.live.as_ref().is_none_or(|old| {
+				old.seconds != seconds
+					|| old.busy != busy
+					|| old.progress != progress
+					|| old.output != output
+					|| old.started.as_second() != started.as_second()
+					|| old.line != line
+			}) {
+				let mut text = shell.live.take().map_or_default(|l| l.line);
+				if text != line {
+					line.clone_into(&mut text);
+				}
+				shell.live = Some(Live { line: text, started, seconds, busy, progress, output });
+				changed = true;
+			}
+		} else {
+			changed |= shell.live.take().is_some();
+		}
+		let mut count = 0;
+		let mut record = |line: &str, status, took, at, row| {
+			let age = Age::at(at, cx.now);
+			if let Some(old) = shell.history.get_mut(count) {
+				if old.line.as_ref() != line {
+					old.line = Rc::from(line);
+					changed = true;
+				}
+				if (old.status, old.took, old.at, old.age, old.row) != (status, took, at, age, row) {
+					(old.status, old.took, old.at, old.age, old.row) = (status, took, at, age, row);
+					changed = true;
+				}
+			} else {
+				shell
+					.history
+					.push(Past { line: Rc::from(line), status, took, at, age, row });
+				changed = true;
+			}
+			count += 1;
+		};
+		let running = shell.live.is_some();
+		let head = usize::from(!running);
+		for (_, entry) in pane
+			.commands
+			.ran
+			.iter()
+			.enumerate()
+			.filter(|(i, r)| *i < head || !r.line.trim().is_empty())
+			.take(crate::session::RAN - 1 + head)
+		{
+			record(entry.line.trim(), entry.status, entry.took, entry.at, reach(entry.row));
+		}
+		// A last command supplied outside the shell reports has no timestamp.
+		if !running
+			&& pane.commands.ran.is_empty()
+			&& let Some(last) = &pane.commands.last
+		{
+			let at = Timestamp::from_second(cx.now.as_second()).unwrap_or(cx.now);
+			record(last.line.trim(), last.status, last.took, at, None);
+		}
+		changed |= shell.history.len() != count;
+		shell.history.truncate(count);
 		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let Some(Model::Shell(shell)) = &self.model else {
-			// The plain card draws afresh into the emptied card.
-			self.parts = None;
-			self.shown = None;
-			self.ticker.pace(ui, None);
-			ui.remove_attr(body, "data-state");
-			self.plain.paint(ui, body);
-			return;
-		};
-		let p = *self.parts.get_or_insert_with(|| {
-			ui.clear_children(body);
-			Parts::mount(ui, body)
-		});
-		let state = match &shell.now {
-			Now::Running(_) => "running",
-			Now::Ended(_) => "ended",
-		};
-		ui.set_attr(body, "data-state", state);
-		match &shell.now {
-			Now::Running(live) => {
-				badge(ui, p.badge, &mut self.shown, Badge::Dot(live.busy));
-				ui.set_text(p.title, &tr!("widgets.cards_run.running"));
-				ui.set_text(p.meta, &live.elapsed);
-				line_into(ui, p.line, &live.line);
-				let state = match live.progress {
-					Some((ProgressState::Set | ProgressState::Error | ProgressState::Paused, pct)) => {
-						format!("{pct}%")
-					},
-					_ if live.busy => String::from(tr!("widgets.cards_run.working")),
-					_ => String::from(tr!("widgets.cards_run.waiting")),
-				};
-				let cells = [
-					(tr!("widgets.cards_run.started"), live.started.as_str()),
-					(tr!("widgets.cards_run.elapsed"), live.elapsed.as_str()),
-					(
-						if live.progress.is_some() {
-							tr!("widgets.cards_run.progress")
-						} else {
-							tr!("widgets.cards_run.state")
-						},
-						state.as_str(),
-					),
-				];
-				stats_into(ui, &p, &cells, None);
-				progress_into(ui, &p, live.progress);
-			},
-			Now::Ended(past) => {
-				let (word, tone) = verdict(past.status);
-				badge(ui, p.badge, &mut self.shown, Badge::End(tone));
-				ui.set_text(p.title, &word);
-				let ago = if past.ago == "now" {
-					tr!("widgets.cards_run.just_now").into_owned()
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let state = self
+			.shell
+			.as_ref()
+			.map(|s| if s.live.is_some() { "running" } else { "ended" });
+		ui!(patch doc, body =>
+			<div data-state={state}>
+				if let Some(shell) = &self.shell {
+					{|doc, parent| shell.render(doc, parent)}
 				} else {
-					tr!("widgets.cards_run.ago", value = stencil_i18n::Arg::display(&past.ago))
-				};
-				ui.set_text(p.meta, &ago);
-				line_into(ui, p.line, &past.line);
-				let exit = exit_text(past.status);
-				let cells = [
-					(tr!("widgets.cards_run.exit_status"), exit.as_str()),
-					(tr!("widgets.cards_run.duration"), past.took.as_str()),
-					(tr!("widgets.cards_run.finished"), past.at.as_str()),
-				];
-				stats_into(ui, &p, &cells, Some(tone));
-				progress_into(ui, &p, None);
-			},
-		}
-		let running = matches!(shell.now, Now::Running(_));
-		let output = match &shell.now {
-			Now::Running(live) => live.output,
-			Now::Ended(past) => past.row.is_some(),
-		};
-		let again =
-			matches!(&shell.now, Now::Ended(past) if shell.ready && !past.line.trim().is_empty());
-		for (node, hidden) in
-			[(p.again, !again), (p.stop, !running), (p.output, !output), (p.copy_out, running)]
-		{
-			ui.set_attr(node, "hidden", hidden);
-		}
-		earlier_into(ui, &p, &shell.earlier, shell.ready);
-		self
-			.ticker
-			.pace(ui, Some(if running { RUN_TICK_MS } else { IDLE_TICK_MS }));
-	}
-}
-
-/// What the card shows now.
-fn read(cx: &Cx<'_>) -> Model {
-	let app = cx.app;
-	// No pane, or nothing ran yet: the widget is blank and its card goes;
-	// till then the plain card stands in.
-	let Some(pane) = cx.facts.and_then(|f| app.session.pane(f.pane)) else {
-		return Model::Other;
-	};
-	let Some(term) = pane.term.as_ref() else {
-		return Model::Other;
-	};
-	let screen = term.screen();
-	// A row is in reach while the scrollback still holds it.
-	let kept = screen
-		.lines_pushed()
-		.saturating_sub(screen.history_len() as u64);
-	let reach = |row: Option<u64>| row.filter(|&r| r >= kept);
-	let past = |f: &Ran| Past {
-		line:   f.line.trim().to_owned(),
-		status: f.status,
-		took:   duration(f.took),
-		at:     clock_time(f.at),
-		ago:    ago(f.at, cx.now),
-		row:    reach(f.row),
-	};
-	// The pane's history, else (a last command set outside the shell's
-	// reports) that one, its time unknown: now.
-	let last = pane.commands.ran.front().map(past).or_else(|| {
-		pane.commands.last.as_ref().map(|l| {
-			past(&Ran {
-				line:   l.line.clone(),
-				status: l.status,
-				took:   l.took,
-				at:     cx.now,
-				row:    None,
-			})
-		})
-	});
-	let (now, skip) = match (&pane.commands.running, last) {
-		(Some(run), _) => {
-			let (at, row) = pane.commands.run_mark.unwrap_or((cx.now, None));
-			let live = Live {
-				line:     run.line.trim().to_owned(),
-				started:  clock_time(at),
-				elapsed:  elapsed(stencil_time::clock::since(run.started)),
-				busy:     pane.busy(),
-				progress: pane.progress(),
-				output:   reach(row).is_some(),
-			};
-			// While a command runs, the last one is history too.
-			(Now::Running(live), 0)
-		},
-		(None, Some(last)) => (Now::Ended(last), 1),
-		(None, None) => return Model::Other,
-	};
-	let earlier = pane
-		.commands
-		.ran
-		.iter()
-		.skip(skip)
-		.filter(|f| !f.line.trim().is_empty())
-		.take(crate::session::RAN - 1)
-		.map(past)
-		.collect();
-	let ready = pane.commands.running.is_none() && pane.exited.is_none();
-	Model::Shell(Shell { now, earlier, ready })
-}
-
-/// Shows `kind` in the head's badge `node`, remounting its glyph only when
-/// it differs from what it `shown`.
-fn badge(ui: &mut Ui<Tern>, node: NodeId, shown: &mut Option<Badge>, kind: Badge) {
-	if *shown == Some(kind) {
-		return;
-	}
-	*shown = Some(kind);
-	let key = match kind {
-		Badge::Dot(true) => "live",
-		Badge::Dot(false) => "rest",
-		Badge::End(tone) => tone.attr(),
-	};
-	ui.set_attr(node, "data-tone", key);
-	ui.clear_children(node);
-	match kind {
-		Badge::Dot(live) => {
-			let state = if live { DotState::Live } else { DotState::Idle };
-			StatusDot::new(state).mount(ui, node);
-		},
-		Badge::End(tone) => {
-			Component::<Tern>::mount(tone.icon(), ui, node);
-		},
-	}
-}
-
-/// Shows command line `line` in `node`; an empty one says the shell sent
-/// none.
-fn line_into(ui: &mut Ui<Tern>, node: NodeId, line: &str) {
-	let none = line.is_empty();
-	ui.toggle_class(node, "none", none);
-	ui.set_text(
-		node,
-		&if none {
-			tr!("widgets.cards_run.the_shell_did_not_report_the_command_line")
-		} else {
-			std::borrow::Cow::Borrowed(line)
-		},
-	);
-	ui.set_attr(node, "title", line.to_owned());
-}
-
-/// Shows the three facts `cells` under the command line, the first value in
-/// `tone` (the exit status).
-fn stats_into(
-	ui: &mut Ui<Tern>,
-	p: &Parts,
-	cells: &[(std::borrow::Cow<'static, str>, &str); 3],
-	tone: Option<Tone>,
-) {
-	for (i, (k, v)) in cells.iter().enumerate() {
-		ui.set_text(p.keys[i], k);
-		ui.set_text(p.vals[i], v);
-	}
-	match tone {
-		Some(tone) => ui.set_attr(p.vals[0], "data-tone", tone.attr()),
-		None => ui.remove_attr(p.vals[0], "data-tone"),
-	}
-}
-
-/// Shows the progress a running program reports in the gauge, hidden
-/// without one; an indeterminate one sweeps.
-fn progress_into(ui: &mut Ui<Tern>, p: &Parts, progress: Option<(ProgressState, u8)>) {
-	ui.set_attr(p.meter, "hidden", progress.is_none());
-	let Some((state, pct)) = progress else {
-		return;
-	};
-	let indeterminate = state == ProgressState::Indeterminate;
-	ui.toggle_class(p.meter, "sweep", indeterminate);
-	match state {
-		ProgressState::Error => ui.set_attr(p.meter, "data-level", "bad"),
-		ProgressState::Paused => ui.set_attr(p.meter, "data-level", "warn"),
-		_ => ui.remove_attr(p.meter, "data-level"),
-	}
-	let width = if indeterminate {
-		32.0
-	} else {
-		f32::from(pct.min(100))
-	};
-	ui.style(p.fill).var("--v", width / 100.0);
-}
-
-/// Fills the earlier commands' list with `earlier` (hidden when there are
-/// none); `ready`: the shell waits at its prompt, so a row may run again.
-fn earlier_into(ui: &mut Ui<Tern>, p: &Parts, earlier: &[Past], ready: bool) {
-	ui.set_attr(p.sec, "hidden", earlier.is_empty());
-	ui.set_text(p.count, &earlier.len().to_string());
-	let list = p.list;
-	ui.clear_children(list);
-	for past in earlier {
-		let (word, tone) = verdict(past.status);
-		let code = if past.status == 0 {
-			String::new()
-		} else {
-			past.status.to_string()
-		};
-		let title = format!("{} · {word} · {} · {}", past.line, past.took, past.at);
-		let r = ui!(ui, list =>
-			<div class="wgc-run-row" role="listitem" data-tone={tone.attr()} title={title}>
-				<span ref=mark class="wgc-run-mark" aria-hidden="true"/>
-				<span class="wgc-run-rl">{past.line.clone()}</span>
-				<span ref=code class="wgc-run-code">{code}</span>
-				<span class="wgc-run-took">{past.took.clone()}</span>
-				<span class="wgc-run-ago">{past.ago.clone()}</span>
-				<span class="wgc-run-tools">
-					<button ref=again class="wgc-act" aria-label={tr!("widgets.cards_run.run_again")} title={tr!("widgets.cards_run.run_again")}><i:repeat/></button>
-					<button ref=copy class="wgc-act" aria-label={tr!("widgets.cards_run.copy_command")} title={tr!("widgets.cards_run.copy_command")}><i:copy/></button>
-				</span>
+					{|doc, parent| {
+						let slot = ui!(retain doc, parent => <div style="display:contents"/>);
+						self.plain.paint(doc, slot);
+						slot
+					}}
+				}
 			</div>
 		);
-		Component::<Tern>::mount(tone.icon(), ui, r.mark);
-		ui.set_attr(r.code, "hidden", past.status == 0);
-		ui.set_attr(r.again, "hidden", !ready);
-		if let Some(row) = past.row {
-			ui.add_class(r.root, "jumps");
-			ui.on(r.root, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-				if let Some(pane) = app.session.focus_id() {
-					show_output(app, pane, row);
+	}
+}
+
+impl Shell {
+	fn render(&self, doc: &mut Document, parent: NodeId) -> NodeId {
+		let running = self.live.is_some();
+		let earlier = &self.history[usize::from(!running)..];
+		let (title, meta, line, tone, output, cells) = if let Some(live) = &self.live {
+			let state = match live.progress {
+				Some((ProgressState::Set | ProgressState::Error | ProgressState::Paused, pct)) => {
+					format!("{pct}%")
+				},
+				_ if live.busy => String::from(tr!("widgets.cards_run.working")),
+				_ => String::from(tr!("widgets.cards_run.waiting")),
+			};
+			let elapsed = elapsed(Duration::from_secs(live.seconds));
+			let cells = [
+				(tr!("widgets.cards_run.started"), clock_time(live.started)),
+				(tr!("widgets.cards_run.elapsed"), elapsed.clone()),
+				(
+					if live.progress.is_some() {
+						tr!("widgets.cards_run.progress")
+					} else {
+						tr!("widgets.cards_run.state")
+					},
+					state,
+				),
+			];
+			(tr!("widgets.cards_run.running"), elapsed, live.line.as_str(), None, live.output, cells)
+		} else {
+			let last = &self.history[0];
+			let (word, tone) = verdict(last.status);
+			let ago = if last.age == Age::Now {
+				tr!("widgets.cards_run.just_now").into_owned()
+			} else {
+				tr!("widgets.cards_run.ago", value = stencil_i18n::Arg::display(&last.age.label()))
+			};
+			let cells = [
+				(tr!("widgets.cards_run.exit_status"), exit_text(last.status)),
+				(tr!("widgets.cards_run.duration"), duration(last.took)),
+				(tr!("widgets.cards_run.finished"), clock_time(last.at)),
+			];
+			(word, ago, last.line.as_ref(), Some(tone), last.row, cells)
+		};
+		let badge = tone.map_or_else(
+			|| {
+				if self.live.as_ref().is_some_and(|l| l.busy) {
+					"live"
+				} else {
+					"rest"
 				}
-			});
-		}
-		let line = past.line.clone();
-		ui.on(r.again, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			if let Some(pane) = app.session.focus_id() {
-				run_again(app, pane, &line);
+			},
+			Tone::attr,
+		);
+		let progress = self.live.as_ref().and_then(|live| live.progress);
+		let sweep = matches!(progress, Some((ProgressState::Indeterminate, _)));
+		let level = match progress {
+			Some((ProgressState::Error, _)) => Some("bad"),
+			Some((ProgressState::Paused, _)) => Some("warn"),
+			_ => None,
+		};
+		let width = progress.map_or(0.0, |(_, pct)| {
+			if sweep {
+				0.32
+			} else {
+				f32::from(pct.min(100)) / 100.0
 			}
 		});
-		let line = past.line.clone();
-		ui.on(r.copy, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			copy_command(app, &line);
+		let root = ui!(retain doc, parent =>
+			<div style="display:contents">
+				<div class="wgc-head">
+					<span class="wgc-ico wgc-run-badge" aria-hidden="true" data-tone={badge} memo={badge}>
+						if let Some(tone) = tone {
+							<i:{tone.icon()}/>
+						} else {
+							<StatusDot props={StatusDot::new(if badge == "live" { DotState::Live } else { DotState::Idle })}/>
+						}
+					</span>
+					<span class="wgc-title">{title}</span>
+					<span class="wgc-meta">{meta}</span>
+				</div>
+				<div class="wgc-run-cmd">
+					<span class="wgc-run-ps" aria-hidden="true">{"❯"}</span>
+					<span class="wgc-run-line" class:none={line.is_empty()} title={line}>
+						{if line.is_empty() { tr!("widgets.cards_run.the_shell_did_not_report_the_command_line") } else { std::borrow::Cow::Borrowed(line) }}
+					</span>
+				</div>
+				<div class="wgc-run-stats">
+					for (i, (name, value)) in cells.into_iter().enumerate(), key = i {
+						<div class="wgc-run-stat">
+							<span class="wgc-run-sk">{name}</span>
+							<span class="wgc-run-sv" data-tone={tone.filter(|_| i == 0).map(Tone::attr)}>{value}</span>
+						</div>
+					}
+				</div>
+				<div class="wgc-meter wgc-run-meter" aria-hidden="true" memo={progress} hidden={progress.is_none()} class:sweep={sweep} data-level={level}>
+					<span class="wgc-fill" style={format!("--v:{width}")}/>
+				</div>
+				<div class="wgc-sec wgc-run-earlier" hidden={earlier.is_empty()}>
+					<div class="wgc-sh"><span>{"Earlier in this pane"}</span><span class="wgc-run-count">{earlier.len()}</span></div>
+					<div class="wgc-run-list" role="list">
+						for (i, past) in earlier.iter().enumerate(), key = (self.pane, past.at, earlier[..i].iter().filter(|p| p.at == past.at).count()) {
+							<div class="wgc-run-row" role="listitem" memo={(past.clone(), self.ready)}
+								class:jumps={past.row.is_some()} data-tone={verdict(past.status).1.attr()}
+								title={format!("{} · {} · {} · {}", past.line, verdict(past.status).0, duration(past.took), clock_time(past.at))}
+								on:click={RunAction::Show(past.row)}>
+								<span class="wgc-run-mark" aria-hidden="true"><i:{verdict(past.status).1.icon()}/></span>
+								<span class="wgc-run-rl">{past.line.as_ref()}</span>
+								<span class="wgc-run-code" hidden={past.status == 0}>{(past.status != 0).then_some(past.status)}</span>
+								<span class="wgc-run-took">{duration(past.took)}</span>
+								<span class="wgc-run-ago">{past.age.label()}</span>
+								<span class="wgc-run-tools" on:click={|_, ev| ev.stop()}>
+									<button class="wgc-act" hidden={!self.ready} aria-label={tr!("widgets.cards_run.run_again")} title={tr!("widgets.cards_run.run_again")} on:click={RunAction::Again(Rc::clone(&past.line))}><i:repeat/></button>
+									<button class="wgc-act" aria-label={tr!("widgets.cards_run.copy_command")} title={tr!("widgets.cards_run.copy_command")} on:click={RunAction::Copy(Rc::clone(&past.line))}><i:copy/></button>
+								</span>
+							</div>
+						}
+					</div>
+				</div>
+				<div class="wgc-foot" memo={(running, self.ready, line.is_empty(), output)}>
+					<button class="wgc-act" aria-label={tr!("widgets.cards_run.copy_command")} title={tr!("widgets.cards_run.copy_command")} on:click={RunAction::CopyCurrent}><i:copy/></button>
+					<button class="wgc-act" hidden={running} aria-label={tr!("widgets.cards_run.copy_output")} title={tr!("widgets.cards_run.copy_output")} on:click={RunAction::CopyOutput}><i:clipboard/></button>
+					<span class="wgc-hint"/>
+					<button class="wgc-btn" hidden={output.is_none()} title={tr!("widgets.cards_run.scroll_the_pane_to_where_its_output_starts")} on:click={RunAction::Show(output)}><i:corner-down-right/><span>{"Show output"}</span></button>
+					<button class="wgc-btn" hidden={!self.ready || line.is_empty()} title={tr!("widgets.cards_run.type_the_command_on_the_prompt_again_and_run_it")} on:click={RunAction::Repeat}><i:repeat/><span>{"Run again"}</span></button>
+					<button class="wgc-btn danger" hidden={!running} title={tr!("widgets.cards_run.send_c_to_the_program")} on:click={RunAction::Interrupt}><i:stop/><span>{"Interrupt"}</span><span class="wgc-run-kbd">{"⌃C"}</span></button>
+				</div>
+			</div>
+		);
+		doc.memo::<RunAction, _>(root, self.pane, |doc, root| {
+			let pane = self.pane;
+			doc.on_action::<RunAction>(root, move |doc, action| {
+				let action = action.clone();
+				crate::view::defer(doc, move |app| {
+					if app.session.focus_id() != Some(pane) {
+						return;
+					}
+					match action {
+						RunAction::Show(Some(row)) => show_output(app, pane, row),
+						RunAction::Show(None) => {},
+						RunAction::Again(line) => run_again(app, pane, &line),
+						RunAction::Copy(line) => copy_command(app, &line),
+						RunAction::Repeat => {
+							if let Some(line) = app.session.focused().and_then(last_line) {
+								run_again(app, pane, &line);
+							}
+						},
+						RunAction::Interrupt => interrupt(app),
+						RunAction::CopyCurrent => {
+							let line = app.session.focused().and_then(|p| {
+								p.commands
+									.running
+									.as_ref()
+									.map(|r| r.line.clone())
+									.filter(|l| !l.trim().is_empty())
+									.or_else(|| last_line(p))
+							});
+							if let Some(line) = line {
+								copy_command(app, &line);
+							}
+						},
+						RunAction::CopyOutput => copy_output(app),
+					}
+				});
+				true
+			});
 		});
+		doc.memo::<Shell, _>(root, running, |doc, root| {
+			tick(doc, root, if running { RUN_TICK_MS } else { IDLE_TICK_MS });
+		});
+		root
 	}
+}
+
+#[derive(Clone)]
+enum RunAction {
+	Show(Option<u64>),
+	Again(Rc<str>),
+	Copy(Rc<str>),
+	Repeat,
+	Interrupt,
+	CopyCurrent,
+	CopyOutput,
+}
+
+/// The shell branch owns the timer. Changing pace replaces the pending tick;
+/// switching to the plain card or closing the popover drops it altogether.
+fn tick(doc: &mut Document, root: NodeId, ms: u32) {
+	doc.debounce(root, f64::from(ms), move |doc| {
+		tick(doc, root, ms);
+		crate::view::defer(doc, crate::view::widgets::sync);
+	});
 }
 
 /// Pane `p`'s last command line, unless empty.
@@ -660,8 +473,8 @@ fn interrupt(app: &mut Tern) {
 /// screen when that holds it.
 fn show_output(app: &mut Tern, pane: u64, row: u64) {
 	let Tern { ui, session, stage, .. } = app;
-	let (Some(term), Some(grid)) =
-		(session.pane_mut(pane).and_then(|p| p.term.as_mut()), stage.grid_mut(pane))
+	let (Some(term), Some(handle)) =
+		(session.pane_mut(pane).and_then(|p| p.term.as_mut()), stage.grid_handle(pane))
 	else {
 		return;
 	};
@@ -676,7 +489,7 @@ fn show_output(app: &mut Tern, pane: u64, row: u64) {
 		i64::try_from(back).unwrap_or(i64::MAX) - i64::try_from(screen.display_offset()).unwrap_or(0);
 	let delta = i32::try_from(delta).unwrap_or(if delta < 0 { i32::MIN } else { i32::MAX });
 	if delta != 0 {
-		grid.scroll_by(ui, term, delta);
+		handle.with_grid(ui, |grid, doc| grid.scroll_by(doc, term, delta));
 	}
 	app.render();
 }
@@ -767,15 +580,32 @@ fn elapsed(d: Duration) -> String {
 	}
 }
 
-/// How long before `now` `at` was: `now` under a minute, then `3m`, `2h`,
-/// `4d`.
-fn ago(at: Timestamp, now: Timestamp) -> String {
-	let s = now.duration_since(at).as_secs().max(0);
-	match s {
-		0..60 => String::from("now"),
-		60..3_600 => tr!("widgets.cards_run.m", value = stencil_i18n::Arg::display(&(s / 60))),
-		3_600..86_400 => tr!("widgets.cards_run.h", value = stencil_i18n::Arg::display(&(s / 3_600))),
-		_ => tr!("widgets.cards_run.d", value = stencil_i18n::Arg::display(&(s / 86_400))),
+/// Quantize before formatting so unrelated widget reads allocate nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Age {
+	Now,
+	Minutes(i64),
+	Hours(i64),
+	Days(i64),
+}
+
+impl Age {
+	fn at(at: Timestamp, now: Timestamp) -> Self {
+		match now.duration_since(at).as_secs() {
+			..60 => Self::Now,
+			s @ 60..3_600 => Self::Minutes(s / 60),
+			s @ 3_600..86_400 => Self::Hours(s / 3_600),
+			s => Self::Days(s / 86_400),
+		}
+	}
+
+	fn label(self) -> String {
+		match self {
+			Self::Now => String::from("now"),
+			Self::Minutes(n) => tr!("widgets.cards_run.m", value = stencil_i18n::Arg::display(&n)),
+			Self::Hours(n) => tr!("widgets.cards_run.h", value = stencil_i18n::Arg::display(&n)),
+			Self::Days(n) => tr!("widgets.cards_run.d", value = stencil_i18n::Arg::display(&n)),
+		}
 	}
 }
 
@@ -788,56 +618,6 @@ fn clock_time(at: Timestamp) -> String {
 		jiff::tz::TimeZone::system()
 	};
 	at.to_zoned(tz).strftime("%H:%M:%S").to_string()
-}
-
-/// Has the bar read again at a pace while the card shows: each pace a chain
-/// of timers sharing a cell, which a new pace or the card going zeroes.
-#[derive(Default)]
-struct Ticker {
-	/// The running chain's pace (ms); 0 stops it.
-	pace: Option<Rc<Cell<u32>>>,
-}
-
-impl Ticker {
-	/// Reads again every `ms` from now on (`None`: no more).
-	fn pace(&mut self, ui: &mut Ui<Tern>, ms: Option<u32>) {
-		let now = self.pace.as_ref().map(|c| c.get());
-		if now == ms {
-			return;
-		}
-		self.stop();
-		let Some(ms) = ms else {
-			return;
-		};
-		let cell = Rc::new(Cell::new(ms));
-		self.pace = Some(Rc::clone(&cell));
-		ui.after(f64::from(ms), move |app: &mut Tern| tick(app, cell));
-	}
-
-	/// Ends the running chain.
-	fn stop(&mut self) {
-		if let Some(cell) = self.pace.take() {
-			cell.set(0);
-		}
-	}
-}
-
-impl Drop for Ticker {
-	fn drop(&mut self) {
-		self.stop();
-	}
-}
-
-/// A tick: the bar (and so the card) reads again, and the next is due,
-/// unless the chain `pace` belongs to ended.
-fn tick(app: &mut Tern, pace: Rc<Cell<u32>>) {
-	let ms = pace.get();
-	if ms == 0 {
-		return;
-	}
-	crate::view::widgets::sync(app);
-	app.ui
-		.after(f64::from(ms), move |app: &mut Tern| tick(app, pace));
 }
 
 #[cfg(test)]

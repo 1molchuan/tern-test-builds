@@ -46,6 +46,11 @@ use super::{
 #[cfg(desktop)]
 use super::{hosts::LOCAL, profile};
 
+pub(super) struct Replica {
+	bundle:    String,
+	pub model: stencil_plugins::replica::Model,
+}
+
 /// How long a lens view waits for its block to show.
 const VIEW_WAIT: Duration = Duration::from_secs(5);
 
@@ -473,6 +478,112 @@ impl Session {
 		}
 	}
 
+	/// A pane's executable UI and latest service model. An old bundle never
+	/// consumes a new bundle's state.
+	pub fn plugin_ui(
+		&self,
+		pane: u64,
+	) -> Option<(&stencil_plugins::catalog::UiBundle, &stencil_plugins::replica::Model)> {
+		let p = self.pane(pane)?;
+		if p.ended.is_some() {
+			return None;
+		}
+		let kind = &p.plugin.as_ref()?.kind;
+		let (entry, block) = self
+			.host(hosts::host_of(pane))?
+			.plugins
+			.catalog
+			.block(kind)?;
+		let bundle = entry.block_ui(block)?;
+		let replica = self.plugin.ui_models.get(&pane)?;
+		(bundle.hash == replica.bundle && entry.id == replica.model.plugin)
+			.then_some((bundle, &replica.model))
+	}
+
+	/// Capture the route and epoch of the pane's current service.
+	pub fn plugin_ui_sink(&self, pane: u64) -> Option<stencil_plugins::replica::ServiceSink> {
+		let host = hosts::host_of(pane);
+		let epoch = self.plugin_ui(pane)?.1.epoch;
+		let event = move |ev: &stencil_plugins::replica::UiEvent| {
+			stencil_plugins::replica::UiInput::new(epoch, cfg!(wasm), ev.clone())
+		};
+		if let Some(client) = self.host(host)?.link.client.clone() {
+			return Some(std::rc::Rc::new(move |ev| {
+				client.plugin_ui_input(hosts::native(pane), event(ev))
+			}));
+		}
+		#[cfg(desktop)]
+		if let Some(local) = &self.plugin.local
+			&& host == LOCAL
+		{
+			let router = local.runtime.ui_router();
+			return Some(std::rc::Rc::new(move |ev| router.ui_event(pane, event(ev), None)));
+		}
+		None
+	}
+
+	pub(super) fn apply_ui_frame(
+		&mut self,
+		pane: u64,
+		frame: stencil_plugins::replica::Frame,
+	) -> bool {
+		let current = self.plugin.ui_models.get(&pane);
+		#[cfg(wasm)]
+		if !frame.headless {
+			if frame.base == 0 || current.is_none_or(|r| r.model.epoch != frame.epoch) {
+				if let Some(client) = self
+					.host(hosts::host_of(pane))
+					.and_then(|h| h.link.client.as_ref())
+				{
+					client.plugin_ui_sync(hosts::native(pane), true);
+				}
+			}
+			return false;
+		}
+		#[cfg(native)]
+		if frame.headless {
+			return false;
+		}
+		if current.is_some_and(|r| {
+			r.bundle == frame.bundle
+				&& r.model.epoch == frame.epoch
+				&& r.model.revision >= frame.revision
+		}) {
+			return false;
+		}
+		if frame.base != 0
+			&& !current.is_some_and(|r| {
+				r.bundle == frame.bundle
+					&& r.model.epoch == frame.epoch
+					&& r.model.revision == frame.base
+			}) {
+			if let Some(client) = self
+				.host(hosts::host_of(pane))
+				.and_then(|h| h.link.client.as_ref())
+			{
+				client.plugin_ui_sync(hosts::native(pane), cfg!(wasm));
+			}
+			return false;
+		}
+		let replica = self
+			.plugin
+			.ui_models
+			.entry(pane)
+			.or_insert_with(|| Replica { bundle: String::new(), model: Default::default() });
+		#[cfg(wasm)]
+		if let Err(error) = replica.model.accept_ops(frame.base, frame.ops) {
+			tracing::warn!(pane,%error,"invalid plugin UI delta");
+			return false;
+		}
+		replica.bundle = frame.bundle;
+		replica.model.plugin = frame.plugin;
+		replica.model.epoch = frame.epoch;
+		replica.model.base = frame.base;
+		replica.model.revision = frame.revision;
+		replica.model.data = frame.data;
+		true
+	}
+
 	/// Pane `pane`'s lens block `block` heard user event `event` (JSON) from
 	/// its view: to the host whose plugin shows it (a daemon's, or this
 	/// machine's here, with what the block keeps for a plugin that lost
@@ -894,6 +1005,20 @@ impl Session {
 	fn apply_out(&mut self, out: Out) -> bool {
 		match out {
 			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),
+			Out::UiFrame { pane, frame } => return self.apply_ui_frame(pane, frame),
+			Out::UiReplica { .. } | Out::Copy { .. } => {
+				unreachable!("no browser connections in a local window")
+			},
+			Out::SurfaceFrame { pane, frame } => {
+				if let Some(inbox) = self
+					.plugin
+					.local
+					.as_ref()
+					.and_then(|l| l.inboxes.get(&pane))
+				{
+					inbox.push_surface_frame(frame);
+				}
+			},
 			Out::PaneBytes { pane, bytes } => {
 				if let Some(inbox) = self
 					.plugin
@@ -1139,6 +1264,224 @@ mod tests {
 		let toasts = s.out.toasts.len();
 		s.hear_catalog(super::LOCAL, Some(&json));
 		assert_eq!((s.plugin.version, s.out.toasts.len()), (1, toasts), "unchanged: nothing new");
+	}
+
+	#[cfg(native)]
+	fn native_leaf_frame(
+		hash: &str,
+		data: serde_json::Value,
+		revision: u64,
+	) -> stencil_plugins::replica::Frame {
+		stencil_plugins::replica::Frame {
+			headless: false,
+			plugin: "hello".into(),
+			bundle: hash.into(),
+			epoch: 1,
+			base: revision - 1,
+			revision,
+			data,
+			ops: Vec::new(),
+		}
+	}
+
+	#[cfg(native)]
+	fn native_leaf_catalog(
+		s: &mut Session,
+		policy: stencil_plugins::catalog::NativeResources,
+	) -> String {
+		use stencil_plugins::catalog::{BlockType, UiBundle};
+		let source = r#"return {mount=function(ui,data)
+			for token in data.nativeLeaves do ui.el(token,"","section"); ui.embed(token,"native",token) end
+		end}"#;
+		let bundle = UiBundle {
+			name: stencil_plugins::catalog::MAIN_UI.into(),
+			source: source.into(),
+			native_resources: policy,
+			..UiBundle::default()
+		}
+		.sealed();
+		let hash = bundle.hash.clone();
+		s.set_catalog(super::LOCAL, Catalog {
+			plugins: vec![Entry {
+				id: "hello".into(),
+				status: Status::Ready,
+				host: true,
+				blocks: vec![BlockType {
+					id: "reader".into(),
+					title: "Reader".into(),
+					..Default::default()
+				}],
+				ui: vec![bundle],
+				..Entry::default()
+			}],
+			..Catalog::default()
+		});
+		hash
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn native_leaf_terminal_grants_are_instance_and_connection_bound() {
+		use std::sync::{
+			Arc,
+			atomic::{AtomicUsize, Ordering},
+		};
+
+		use crate::{
+			session::{file::Where, hosts},
+			view::{
+				Tern,
+				replica::{Resource, attach_from_window},
+			},
+		};
+		// Record real PTY input separately from the receiver's native
+		// interactions.
+		struct Input(Arc<AtomicUsize>);
+		impl Link for Input {
+			fn write(&mut self, bytes: &[u8]) {
+				self.0.fetch_add(bytes.len(), Ordering::Relaxed);
+			}
+
+			fn paste(&mut self, text: &str, _: Vec<(String, Vec<u8>)>) {
+				self.write(text.as_bytes());
+			}
+
+			fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+			fn exit_status(&mut self) -> Option<i32> {
+				None
+			}
+
+			fn clear(&mut self) {}
+		}
+		let (mut s, source, _inbox) = mirrored();
+		let input = Arc::new(AtomicUsize::new(0));
+		s.pane_mut(source).unwrap().term =
+			Some(Terminal::remote(Screen::new(80, 24), Input(input.clone()), &Inbox::new()));
+		let hash = native_leaf_catalog(&mut s, stencil_plugins::catalog::NativeResources {
+			terminal: true,
+			web:      false,
+		});
+		let data = json!({"nativeLeaves": {
+			"log": {"kind":"terminal"},
+			"script": {"kind":"code","text":"echo ready","lang":"sh"}
+		}});
+		let a = s
+			.new_plugin_block(super::LOCAL, "hello.reader", Vec::new(), None, Where::Below)
+			.unwrap();
+		let b = s
+			.new_plugin_block(super::LOCAL, "hello.reader", Vec::new(), None, Where::Below)
+			.unwrap();
+		for id in [a, b] {
+			assert!(s.apply_ui_frame(id, native_leaf_frame(&hash, data.clone(), 1)));
+		}
+		let mut app = Tern::new(s);
+		app.render();
+		let terminals = |app: &Tern| app.ui.query_all(".plugin-mount .tv-mini").unwrap();
+		let scripts = app.ui.query_all(".plugin-mount pre").unwrap();
+		assert_eq!(scripts.len(), 2);
+		assert!(terminals(&app).is_empty(), "asking for a source grants nothing");
+		assert!(attach_from_window(&mut app, "other", a, "log", Resource::Terminal, source).is_err());
+		assert!(
+			attach_from_window(&mut app, "hello", a, "script", Resource::Terminal, source).is_err()
+		);
+		assert!(
+			attach_from_window(
+				&mut app,
+				"hello",
+				a,
+				"log",
+				Resource::Terminal,
+				hosts::tagged(1, source)
+			)
+			.is_err()
+		);
+		attach_from_window(&mut app, "hello", a, "log", Resource::Terminal, source).unwrap();
+		let shared = terminals(&app);
+		assert_eq!(shared.len(), 1, "another instance's identical token gives it no access");
+		app.session.focus(a);
+		app.render();
+		let before = input.load(Ordering::Relaxed);
+		app.ui.click(shared[0]);
+		app.ui
+			.handle_input(stencil_ui::InputEvent::Text("x".into()));
+		app.ui
+			.handle_input(stencil_ui::InputEvent::Paste("never forward".into()));
+		app.drain_deferred();
+		assert_eq!(input.load(Ordering::Relaxed), before);
+
+		assert!(
+			app.session
+				.apply_ui_frame(a, native_leaf_frame(&hash, data, 2))
+		);
+		app.render();
+		assert_eq!(terminals(&app), shared);
+		assert_eq!(app.ui.query_all(".plugin-mount pre").unwrap(), scripts);
+		app.session.pane_mut(source).unwrap().term =
+			Some(Terminal::remote(Screen::new(80, 24), Quiet, &Inbox::new()));
+		app.render();
+		assert!(
+			!app.ui.contains(shared[0]),
+			"a replacement screen cannot inherit the old display grant"
+		);
+		attach_from_window(&mut app, "hello", b, "log", Resource::Terminal, source).unwrap();
+		app.session.host_mut(super::LOCAL).unwrap().link.lose(false);
+		app.render();
+		assert!(terminals(&app).is_empty(), "reconnecting the same host invalidates old approvals");
+		attach_from_window(&mut app, "hello", a, "log", Resource::Terminal, source).unwrap();
+		app.session.close_pane(source);
+		app.render();
+		assert!(terminals(&app).is_empty());
+	}
+
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	#[test]
+	fn native_leaf_web_needs_a_declared_private_http_source_and_dies_with_recipient() {
+		use stencil_webview::{WebDocument, WebProfile};
+
+		use crate::{
+			session::file::Where,
+			view::{
+				Tern,
+				replica::{Resource, attach_from_window},
+			},
+		};
+		let (mut s, _, _inbox) = mirrored();
+		let hash = native_leaf_catalog(&mut s, stencil_plugins::catalog::NativeResources {
+			terminal: false,
+			web:      true,
+		});
+		let browser = s.new_browser("https://example.test/approved", Where::Beside);
+		let id = s
+			.new_plugin_block(super::LOCAL, "hello.reader", Vec::new(), None, Where::Below)
+			.unwrap();
+		assert!(s.apply_ui_frame(
+			id,
+			native_leaf_frame(&hash, json!({"nativeLeaves":{"page":{"kind":"web"}}}), 1)
+		));
+		let mut app = Tern::new(s);
+		app.render();
+		assert!(
+			attach_from_window(&mut app, "hello", id, "page", Resource::Terminal, browser).is_err()
+		);
+		app.session.navigate(browser, "file:///private.txt");
+		assert!(attach_from_window(&mut app, "hello", id, "page", Resource::Web, browser).is_err());
+		app.session
+			.navigate(browser, "https://example.test/approved");
+		attach_from_window(&mut app, "hello", id, "page", Resource::Web, browser).unwrap();
+		let grant = app
+			.ui
+			.web_slots()
+			.find(|s| app.ui.closest(s.node, ".plugin-mount").is_some())
+			.unwrap();
+		assert_eq!(grant.url, "https://example.test/approved");
+		assert_eq!(grant.profile, WebProfile::Private);
+		assert!(grant.isolated);
+		let page = grant.node;
+		app.session.close_pane(id);
+		app.render();
+		assert!(!app.ui.contains(page));
+		assert!(app.ui.web_slots().all(|slot| slot.node != page));
 	}
 
 	fn routing_session() -> (Session, u8, u64, u64) {

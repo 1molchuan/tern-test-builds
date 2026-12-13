@@ -6,33 +6,37 @@
 //! ([`stencil_git::repos::Repos::avatar`]: in process here, by the host's
 //! daemon elsewhere).
 //!
-//! Every mounted disc registers under its email; when the picture arrives
-//! it is uploaded once and each live disc repaints with it.
+//! Every mounted disc renders as a [`AuthorAvatar`] component and subscribes
+//! to [`AvatarRevision`] on the document body; when a picture arrives it is
+//! uploaded via [`Document::add_image_for`] (owned by `body`) and every live
+//! disc repaints with it.
 
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_git::{forge, repos::Repos};
 use stencil_hash::HashMap;
 use stencil_ui::{
-	ImageKey, NodeId, PaintCx, Painted, Ui,
+	Document, ImageKey, NodeId, PaintCx, Painted, Props, RetainedComponent,
 	gfx::{self, ImageData, ImageFormat},
 };
 
 use crate::view::Tern;
 
-/// Discs registered under one email before detached ones are pruned.
-const PRUNE_AT: usize = 64;
-
 /// Uploaded pictures by lowercase email, shared with the painters.
-type Images = Rc<RefCell<HashMap<String, ImageKey>>>;
+pub type Images = Rc<RefCell<HashMap<String, ImageKey>>>;
+
+/// Revision counter provided on the document body whenever new avatar pictures
+/// arrive, so live [`AuthorAvatar`] components repaint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AvatarRevision(u64);
 
 /// The avatar registry.
 #[derive(Default)]
 pub struct Avatars {
 	/// Uploaded pictures.
 	images: Images,
-	/// Mounted discs by lowercase email (pruned as they detach).
-	nodes:  HashMap<String, Vec<NodeId>>,
+	/// Bumped whenever a picture finishes uploading.
+	rev:    u64,
 	/// The followed repository's host, which fetches the pictures.
 	host:   u8,
 	/// The followed repository's GitHub `(owner, repo)`, for the API
@@ -41,77 +45,150 @@ pub struct Avatars {
 }
 
 impl Avatars {
-	/// Uploads pictures that arrived from `repos`' hosts and repaints their
+	/// Shared map of uploaded avatar images.
+	pub fn images(&self) -> Images {
+		Rc::clone(&self.images)
+	}
+
+	/// Requests an avatar fetch for `email` on the followed repository's host.
+	pub fn request(&self, repos: &Repos, email: &str) {
+		repos.avatar(self.host, email, self.github.clone());
+	}
+
+	/// Uploads pictures that arrived from `repos`' hosts and notifies live
 	/// discs; returns whether any arrived.
-	pub fn poll(&mut self, ui: &mut Ui<Tern>, repos: &Repos) -> bool {
+	pub fn poll(&mut self, ui: &mut Document, repos: &Repos) -> bool {
 		let arrived = repos.avatars();
+		if arrived.is_empty() {
+			return false;
+		}
+		let body = ui.body();
 		for (email, avatar) in &arrived {
 			let key = email.trim().to_lowercase();
-			let image = ui.add_image(ImageData {
+			let data = ImageData {
 				width:  avatar.width,
 				height: avatar.height,
 				format: ImageFormat::Rgba8Premul,
 				bytes:  avatar.pixels.iter().flat_map(|px| px.0).collect(),
-			});
-			self.images.borrow_mut().insert(key.clone(), image);
-			if let Some(nodes) = self.nodes.get_mut(&key) {
-				nodes.retain(|&n| ui.contains(n));
-				for &n in nodes.iter() {
-					ui.add_class(n, "has-img");
-					ui.mark_paint(n);
-				}
-			}
+			};
+			let old = self.images.borrow().get(&key).copied();
+			let image = match old {
+				Some(old) => ui.replace_image_for(body, old, data),
+				None => ui.add_image_for(body, data),
+			};
+			self.images.borrow_mut().insert(key, image);
 		}
-		!arrived.is_empty()
+		self.rev += 1;
+		ui.provide(body, AvatarRevision(self.rev));
+		true
+	}
+}
+
+/// Retained author avatar disc component.
+#[derive(Clone, Props)]
+pub struct AuthorAvatar {
+	/// Author display name (used for initials and tooltip).
+	#[prop(into)]
+	pub name:   String,
+	/// Author email (used for lookup and tooltip).
+	#[prop(into)]
+	pub email:  String,
+	/// Extra CSS classes (e.g. `"sm"`, `"lg"`, `"kg-av l1"`).
+	#[prop(into)]
+	pub class:  String,
+	/// Shared uploaded-avatar image map.
+	pub images: Images,
+}
+
+/// Live state for a mounted [`AuthorAvatar`].
+pub struct AuthorAvatarState {
+	email_key: Rc<RefCell<String>>,
+	images:    Images,
+	class:     String,
+}
+
+fn kit_avatar(props: &AuthorAvatar) -> stencil_kit::Avatar {
+	stencil_kit::Avatar::new(stencil_kit::initials(&props.name))
+		.kind(stencil_kit::AvatarKind::Disc)
+		.class(format!("av-img {}", props.class))
+		.title(format!("{} <{}>", props.name, props.email))
+}
+
+impl RetainedComponent for AuthorAvatar {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Self;
+	type State = AuthorAvatarState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, AuthorAvatarState) {
+		let email_key = Rc::new(RefCell::new(props.email.trim().to_lowercase()));
+		let root = doc.mount_component::<stencil_kit::Avatar>(parent, kit_avatar(&props));
+		doc.set_painted(root, Disc {
+			images: Rc::clone(&props.images),
+			email:  Rc::clone(&email_key),
+		});
+		let state = AuthorAvatarState { email_key, images: props.images, class: props.class };
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut AuthorAvatarState, props: Self) {
+		if state.class != props.class {
+			for token in state.class.split_whitespace() {
+				doc.remove_class(root, token);
+			}
+			state.class = props.class.clone();
+		}
+		*state.email_key.borrow_mut() = props.email.trim().to_lowercase();
+		state.images = props.images.clone();
+		doc.patch_component::<stencil_kit::Avatar>(root, kit_avatar(&props));
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut AuthorAvatarState) {
+		let _ = doc.use_context::<AvatarRevision>(root);
+		let has_img = state
+			.images
+			.borrow()
+			.contains_key(state.email_key.borrow().as_str());
+		doc.toggle_class(root, "has-img", has_img);
+		doc.mark_paint(root);
 	}
 }
 
 /// Mounts an avatar disc for `name` <`email`> under `parent` with `class`
 /// (sizes come from CSS: `.av-img` plus e.g. `.sm`).
 pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &str) -> NodeId {
-	let key = email.trim().to_lowercase();
-	let avatars = &mut app.git.avatars;
-	app.session
-		.repos
-		.avatar(avatars.host, email, avatars.github.clone());
-	let ui = &mut app.ui;
-	let root = stencil_kit::Avatar::new(stencil_kit::initials(name))
-		.kind(stencil_kit::AvatarKind::Disc)
-		.class(format!("av-img {class}"))
-		.title(format!("{name} <{email}>"))
-		// No per-person hue: the face is neutral (git-graph.css `.av-img`),
-		// so a lane's ring is the one color a graph row carries.
-		.mount_with_picture(ui, parent, |ui, root| {
-			ui.set_painted(root, Disc { images: Rc::clone(&avatars.images), email: key.clone() });
-		});
-	if avatars.images.borrow().contains_key(&key) {
-		ui.add_class(root, "has-img");
-	}
-	let nodes = avatars.nodes.entry(key).or_default();
-	if nodes.len() >= PRUNE_AT {
-		// Virtualized rows remount discs as they scroll; drop the detached.
-		nodes.retain(|&n| ui.contains(n));
-	}
-	nodes.push(root);
-	root
+	app.git.avatars.request(&app.session.repos, email);
+	let images = app.git.avatars.images();
+	app.ui.mount_component::<AuthorAvatar>(
+		parent,
+		AuthorAvatar::default()
+			.name(name)
+			.email(email)
+			.class(class)
+			.images(images),
+	)
 }
 
 /// One disc's picture, once uploaded.
 struct Disc {
 	images: Images,
-	email:  String,
+	email:  Rc<RefCell<String>>,
 }
 
 impl Painted for Disc {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let Some(key) = self.images.borrow().get(&self.email).copied() else {
+		let Some(key) = self
+			.images
+			.borrow()
+			.get(self.email.borrow().as_str())
+			.copied()
+		else {
 			return;
 		};
 		let Some(image) = cx.image(key) else {
 			return;
 		};
-		let size = cx.content.w.min(cx.content.h);
-		let rect = gfx::Rect::from_origin_size(cx.content.origin(), gfx::Size::new(size, size));
+		let size = cx.content.raw().w.min(cx.content.raw().h);
+		let rect = gfx::Rect::from_origin_size(cx.content.raw().origin(), gfx::Size::new(size, size));
 		cx.scene
 			.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
 	}
@@ -121,6 +198,8 @@ impl Painted for Disc {
 /// ([`super::focused_root`]: the focused git block's), and the GitHub
 /// fallback at its github.com remote.
 pub fn sync(app: &mut Tern) {
+	let body = app.ui.body();
+	app.ui.provide(body, AvatarRevision(app.git.avatars.rev));
 	let root = super::focused_root(app);
 	if let Some(root) = &root {
 		app.git.avatars.host = root.host;

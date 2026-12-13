@@ -14,10 +14,10 @@ use std::{
 };
 
 use stencil_i18n::tr;
-use stencil_ui::{EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P};
+use stencil_ui::{
+	Document, EventKind, InlineStyle, NodeId, PointerButton, Tag, css::Property as P,
+};
 use stencil_webview::{WebDocument as _, WebEvent};
-
-use crate::view::Tern;
 
 /// The view's height until resized, in CSS px.
 pub const HEIGHT: f32 = 360.0;
@@ -176,27 +176,27 @@ impl Drop for Blob {
 /// Mounts a web view showing the page at `url` under `parent`;
 /// `isolated`: its page runs apart from the app's (a sandboxed frame with
 /// an opaque origin in a browser tab).
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str, isolated: bool) {
-	let root = ui.create(Tag::Div);
-	ui.add_class(root, "nbo-web");
-	ui.append(parent, root);
-	let page = ui.create(Tag::Div);
-	ui.add_class(page, "nbo-web-page");
-	ui.set_style(page, InlineStyle::new().with(P::Height, HEIGHT));
+pub fn mount(doc: &mut Document, parent: NodeId, url: &str, isolated: bool) {
+	let root = doc.create(Tag::Div);
+	doc.add_class(root, "nbo-web");
+	doc.append(parent, root);
+	let page = doc.create(Tag::Div);
+	doc.add_class(page, "nbo-web-page");
+	doc.set_style(page, InlineStyle::new().with(P::Height, HEIGHT));
 	// Shown where no web view draws (headless) and while one loads.
-	let note = ui.create(Tag::Div);
-	ui.add_class(note, "nbo-web-note");
-	ui.append_text(note, &tr!("blocks.notebook.interactive_output"));
-	ui.append(page, note);
-	ui.append(root, page);
-	ui.embed_web(page, url);
-	ui.set_web_isolated(page, isolated);
+	let note = doc.create(Tag::Div);
+	doc.add_class(note, "nbo-web-note");
+	doc.append_text(note, &tr!("blocks.notebook.interactive_output"));
+	doc.append(page, note);
+	doc.append(root, page);
+	doc.embed_web(page, url);
+	doc.set_web_isolated(page, isolated);
 	// The grip took over the height (the page's reports are ignored).
 	let manual: Rc<Cell<bool>> = Rc::default();
 	// The page's last reported height.
 	let reported: Rc<Cell<Option<f32>>> = Rc::default();
 	let (fixed, last) = (Rc::clone(&manual), Rc::clone(&reported));
-	ui.on(page, EventKind::Native, move |app: &mut Tern, ev| {
+	doc.on_event(page, EventKind::Native, move |doc, ev| {
 		let Some(WebEvent::Title(title)) = WebEvent::of(ev) else {
 			return;
 		};
@@ -206,57 +206,54 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, url: &str, isolated: bool) {
 		ev.stop();
 		last.set(Some(h));
 		if !fixed.get() {
-			app.ui
-				.set_style(page, InlineStyle::new().with(P::Height, h));
+			doc.set_style(page, InlineStyle::new().with(P::Height, h));
 		}
 	});
-	let grip = ui.create(Tag::Div);
-	ui.add_class(grip, "nbo-grip");
-	ui.set_attr(grip, "role", "separator");
-	ui.set_attr(grip, "aria-orientation", "horizontal");
-	ui.set_attr(grip, "aria-label", tr!("blocks.notebook.resize_output"));
-	ui.set_attr(grip, "title", tr!("blocks.notebook.drag_to_resize_double_click_to_reset"));
-	ui.append(root, grip);
+	let grip = doc.create(Tag::Div);
+	doc.add_class(grip, "nbo-grip");
+	doc.set_attr(grip, "role", "separator");
+	doc.set_attr(grip, "aria-orientation", "horizontal");
+	doc.set_attr(grip, "aria-label", tr!("blocks.notebook.resize_output"));
+	doc.set_attr(grip, "title", tr!("blocks.notebook.drag_to_resize_double_click_to_reset"));
+	doc.append(root, grip);
 	// The press: its y and the page height then.
 	let drag: Rc<Cell<Option<(f32, f32)>>> = Rc::default();
 	let held = Rc::clone(&drag);
 	let held_manual = Rc::clone(&manual);
-	ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev| {
+	doc.on_event(grip, EventKind::PointerDown, move |doc, ev| {
 		if ev.button != PointerButton::Primary {
 			return;
 		}
-		let height = app.ui.rect(page).h;
+		let height = doc.rect(page).raw().h;
 		held.set(Some((ev.y, height)));
 		held_manual.set(true);
-		app.ui.set_pointer_capture(grip);
+		doc.set_pointer_capture(grip);
 		// The page lets the pointer through while the grip drags.
-		app.ui.add_class(root, "dragging");
+		doc.add_class(root, "dragging");
 		ev.prevent();
 		ev.stop();
 	});
 	let moving = Rc::clone(&drag);
-	ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev| {
+	doc.on_event(grip, EventKind::PointerMove, move |doc, ev| {
 		let Some((y, height)) = moving.get() else {
 			return;
 		};
 		let h = (height + ev.y - y).max(MIN_HEIGHT);
-		app.ui
-			.set_style(page, InlineStyle::new().with(P::Height, h));
+		doc.set_style(page, InlineStyle::new().with(P::Height, h));
 	});
 	let up = Rc::clone(&drag);
-	let release = move |app: &mut Tern, _: &mut stencil_ui::Event| {
+	let release = move |doc: &mut Document, _: &mut stencil_ui::Event| {
 		if up.take().is_some() {
-			app.ui.release_pointer_capture();
-			app.ui.remove_class(root, "dragging");
+			doc.release_pointer_capture();
+			doc.remove_class(root, "dragging");
 		}
 	};
-	ui.on(grip, EventKind::PointerUp, release.clone());
-	ui.on(grip, EventKind::LostPointerCapture, release);
-	ui.on(grip, EventKind::DblClick, move |app: &mut Tern, ev| {
+	doc.on_event(grip, EventKind::PointerUp, release.clone());
+	doc.on_event(grip, EventKind::LostPointerCapture, release);
+	doc.on_event(grip, EventKind::DblClick, move |doc, ev| {
 		manual.set(false);
 		let h = reported.get().unwrap_or(HEIGHT);
-		app.ui
-			.set_style(page, InlineStyle::new().with(P::Height, h));
+		doc.set_style(page, InlineStyle::new().with(P::Height, h));
 		ev.stop();
 	});
 }

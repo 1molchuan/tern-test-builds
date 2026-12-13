@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use web_time::Instant;
 
-use crate::{Document, HasUi, NodeId, Ui, anim, css, gfx, input, layout, paint, style, text};
+use crate::{Document, NodeId, anim, css, gfx, input, layout, paint, style, text};
 
 /// The appearance and accessibility preferences a document follows
 /// ([`Document::set_preferences`]): the system's, unless the app keeps
@@ -27,82 +27,110 @@ pub struct Preferences {
 
 /// Finishes a host's open layout batch and refits committed measurements.
 ///
-/// Each round first tells the size observers whose node's border box changed
-/// ([`Ui::observe_size`]), then runs `fit`, then commits the batch; it ends
-/// once neither the commit changed layout nor an observed box moved. An
-/// oscillating fit yields after four rounds and requests another frame.
-/// Returns whether any size observer ran.
+/// Each round lays out pending writes, tells size observers whose node's border
+/// box changed ([`Document::observe_size`]), runs the post-layout effects
+/// registered before it ([`Document::after_layout`]) and delivers the actions
+/// they emitted, then runs `fit`, then commits the batch; it ends once
+/// layout, virtual row demand and observed sizes have settled. An oscillating
+/// fit yields after four rounds and requests another frame. Returns whether any
+/// size observer ran.
 ///
 /// # Panics
 /// Panics when the host has not called [`Document::begin_layout_batch`].
-pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) -> bool {
+pub fn finish_layout_with<H>(
+	host: &mut H,
+	mut doc: impl FnMut(&mut H) -> &mut Document,
+	mut fit: impl FnMut(&mut H),
+) -> bool {
 	let mut observed = false;
 	for round in 0..4 {
-		observed |= notify_sizes(app);
-		fit(app);
-		let ui = app.ui();
-		if !ui.end_layout_batch() && !ui.sizes_moved() {
+		// The first round includes writes from the frame's callbacks. Even
+		// without size observers, effects and fit read that layout.
+		let d = doc(host);
+		d.flush_layout();
+		// A reveal during fit may publish a new virtual window on a forced
+		// geometry read or at commit, without moving an observed box.
+		let demand = d.visibility.demand;
+		observed |= d.notify_sizes();
+		d.run_layout_effects();
+		crate::component::deliver_actions(d);
+		fit(host);
+		let d = doc(host);
+		// A staged fit may need the result of a style write even when it
+		// leaves the size unchanged.
+		let refit = d.needs_flush();
+		if !d.end_layout_batch() && !refit && d.visibility.demand == demand && !d.sizes_moved() {
 			break;
 		}
 		if round == 3 {
-			let ui = app.ui();
-			let now = ui.now;
-			ui.wake_at(now);
+			let d = doc(host);
+			let now = d.now;
+			d.wake_at(now);
 			break;
 		}
-		app.ui().begin_layout_batch();
-		crate::settle_items(app);
+		let d = doc(host);
+		d.begin_layout_batch();
+		d.settle_items();
 	}
 	observed
 }
 
-/// A size observer's function ([`Ui::observe_size`]).
-type SizeFn<A> = Rc<dyn Fn(&mut A, NodeId, gfx::Size)>;
-
-/// A size observer ([`Ui::observe_size`]): its node, its function and the
-/// border-box size it was last told.
-pub struct SizeObserver<A> {
-	node: NodeId,
-	f:    SizeFn<A>,
+/// A size observer ([`Document::observe_size`]), held by its node so removal
+/// releases it.
+struct DocumentSize {
+	f:    Rc<dyn Fn(&mut Document, NodeId, gfx::Size)>,
 	told: Option<gfx::Size>,
 }
 
-impl<A: 'static> Ui<A> {
+impl Document {
+	/// Finishes an open layout batch and refits committed measurements.
+	///
+	/// See [`finish_layout_with`] for details.
+	///
+	/// # Panics
+	/// Panics when [`Document::begin_layout_batch`] has not been called.
+	pub fn finish_layout(&mut self, mut fit: impl FnMut(&mut Document)) -> bool {
+		finish_layout_with(self, |doc| doc, |doc| fit(doc))
+	}
+
 	/// Calls `f` with `node`'s border-box size (window px, before
-	/// transforms, as [`Document::box_size`]) inside [`finish_layout`]: after
-	/// the first layout that follows, then after every layout that changed
-	/// it. `f` may capture what finds its view again (a block's id): it is
-	/// boxed once here, never per frame. Observing an observed node replaces
-	/// its function and tells it again. A removed node's observer goes with
-	/// it.
-	pub fn observe_size(&mut self, node: NodeId, f: impl Fn(&mut A, NodeId, gfx::Size) + 'static) {
-		let f: SizeFn<A> = Rc::new(f);
-		match self.size_observers.iter_mut().find(|o| o.node == node) {
-			Some(o) => {
-				o.f = f;
-				o.told = None;
-			},
-			None => self
-				.size_observers
-				.push(SizeObserver { node, f, told: None }),
+	/// transforms, as [`Document::box_size`]) inside [`Self::finish_layout`]:
+	/// after the first layout that follows, then after every layout that changed
+	/// it. Observing an observed node replaces its function and tells it again.
+	/// A removed node's observer goes with it.
+	pub fn observe_size(
+		&mut self,
+		node: NodeId,
+		f: impl Fn(&mut Document, NodeId, gfx::Size) + 'static,
+	) {
+		if !self.contains(node) {
+			return;
 		}
+		if self.state::<DocumentSize>(node).is_none() {
+			self.states.sizes.push(node);
+		}
+		self.set_state(node, DocumentSize { f: Rc::new(f), told: None });
 		let now = self.now;
 		self.wake_at(now);
 	}
 
 	/// Stops telling `node`'s size ([`Self::observe_size`]).
 	pub fn unobserve_size(&mut self, node: NodeId) {
-		self.size_observers.retain(|o| o.node != node);
+		self.states.sizes.retain(|&n| n != node);
+		self.take_state::<DocumentSize>(node);
 	}
 
 	/// Tells every size observer again after the next layout, whatever its
 	/// size: for observers reading more than the size (a zoom that leaves
 	/// the box as it was).
 	pub fn renotify_sizes(&mut self) {
-		for o in &mut self.size_observers {
-			o.told = None;
+		let observed = std::mem::take(&mut self.states.sizes);
+		for &node in &observed {
+			self.renotify_document_size(node);
 		}
-		if !self.size_observers.is_empty() {
+		let empty = observed.is_empty();
+		self.states.sizes = observed;
+		if !empty {
 			let now = self.now;
 			self.wake_at(now);
 		}
@@ -112,57 +140,55 @@ impl<A: 'static> Ui<A> {
 	/// its size ([`Self::renotify_sizes`] for one node): its view changed
 	/// something it fits by besides the size.
 	pub fn renotify_size(&mut self, node: NodeId) {
-		if let Some(o) = self.size_observers.iter_mut().find(|o| o.node == node) {
-			o.told = None;
+		if self.renotify_document_size(node) {
 			let now = self.now;
 			self.wake_at(now);
 		}
 	}
 
-	/// Whether an observed node's border box differs from the size its
-	/// observer was last told.
-	fn sizes_moved(&self) -> bool {
+	fn renotify_document_size(&mut self, node: NodeId) -> bool {
 		self
-			.size_observers
-			.iter()
-			.any(|o| self.contains(o.node) && o.told != Some(self.box_size(o.node)))
+			.state_mut::<DocumentSize>(node)
+			.map(|o| o.told = None)
+			.is_some()
+	}
+
+	fn sizes_moved(&self) -> bool {
+		self.states.sizes.iter().any(|&node| {
+			self
+				.state::<DocumentSize>(node)
+				.is_some_and(|o| o.told != Some(self.box_size(node)))
+		})
+	}
+
+	/// Tells the size observers whose border box changed, in registration
+	/// order, dropping removed ones. The host has laid out this round.
+	fn notify_sizes(&mut self) -> bool {
+		let mut observed = false;
+		let mut i = 0;
+		while let Some(&node) = self.states.sizes.get(i) {
+			if !self.contains(node) || self.state::<DocumentSize>(node).is_none() {
+				self.states.sizes.remove(i);
+				continue;
+			}
+			i += 1;
+			let size = self.box_size(node);
+			let Some(o) = self.state_mut::<DocumentSize>(node) else {
+				continue;
+			};
+			if o.told == Some(size) {
+				continue;
+			}
+			o.told = Some(size);
+			let f = o.f.clone();
+			observed = true;
+			f(self, node, size);
+		}
+		observed
 	}
 }
 
-/// Tells each size observer whose node's border box changed since it was
-/// last told, on the layout as it stands (flushed first), in registration
-/// order; drops the observers of removed nodes.
-fn notify_sizes<A: HasUi>(app: &mut A) -> bool {
-	let ui = app.ui();
-	if ui.size_observers.is_empty() {
-		return false;
-	}
-	ui.flush_layout();
-	let mut i = 0;
-	let mut observed = false;
-	loop {
-		let ui = app.ui();
-		let Some(&SizeObserver { node, told, .. }) = ui.size_observers.get(i) else {
-			return observed;
-		};
-		if !ui.contains(node) {
-			ui.size_observers.remove(i);
-			continue;
-		}
-		i += 1;
-		let size = ui.box_size(node);
-		if told == Some(size) {
-			continue;
-		}
-		observed = true;
-		let o = &mut ui.size_observers[i - 1];
-		o.told = Some(size);
-		let f = Rc::clone(&o.f);
-		f(app, node, size);
-	}
-}
-
-/// Wall time [`Document::flush`] spent on style and layout and how many
+/// Wall time the document spent on style and layout and how many
 /// elements and boxes it touched, accumulated until a driver takes it with
 /// [`Document::take_flush_times`].
 ///
@@ -214,7 +240,7 @@ impl Document {
 	}
 }
 
-/// Style-and-layout rounds one [`Document::flush`] runs at most while
+/// Style-and-layout rounds per pass at most while
 /// relevance and virtual windows settle.
 const FLUSH_ROUNDS: u32 = 4;
 
@@ -240,12 +266,29 @@ impl Document {
 	/// viewport units ([`style::viewport_changed`]; style never reads the
 	/// scale).
 	pub fn set_viewport(&mut self, width: f32, height: f32, scale: f32) {
-		let size = gfx::Size::new(width, height);
+		let size = gfx::Size::new(
+			if width.is_finite() {
+				width.max(0.0)
+			} else {
+				self.viewport.w
+			},
+			if height.is_finite() {
+				height.max(0.0)
+			} else {
+				self.viewport.h
+			},
+		);
+		let scale = if scale.is_finite() && scale > 0.0 {
+			scale
+		} else {
+			self.scale
+		};
 		if self.viewport != size || self.scale != scale {
 			let old = std::mem::replace(&mut self.viewport, size);
 			self.scale = scale;
 			if old != self.viewport {
 				style::viewport_changed(self, old);
+				self.input.viewport_resized();
 			}
 			let root = self.root();
 			self.mark_layout(root);
@@ -268,35 +311,39 @@ impl Document {
 	/// document timeline it keeps advancing when animation time is frozen.
 	/// Without a separate refresh clock, each [`Self::advance_frame`] is
 	/// one refresh, including when document time stands still.
-	pub fn set_refresh_time(&mut self, host_ms: f64) {
-		self.refresh_time = Some(host_ms);
+	pub fn set_refresh_time(&mut self, host_ms: f64) -> f64 {
+		if host_ms.is_finite() {
+			self.refresh_time = Some(host_ms);
+		}
+		self.refresh_time.unwrap_or(self.now)
 	}
 
 	/// Identity shared by every layout and callback in the current host refresh.
 	pub(crate) fn refresh_stamp(&self) -> u64 {
-		self.refresh_time.map_or(self.frames, f64::to_bits)
+		self
+			.refresh_time
+			.map_or_else(|| self.frame_count(), f64::to_bits)
 	}
 
-	/// Moves the document clock to `now_ms` and drops the wake-ups it
-	/// reached ([`Self::wake_at`]). Drivers call it at the start of a frame,
-	/// before the app's tick, so the tick reads the frame's time and asks
-	/// for its next wake-up afresh; [`Self::update`] calls it too.
+	/// Moves the document clock without acknowledging an app wake. Only the
+	/// start of a display frame may do that, before its app callback.
 	pub fn set_time(&mut self, now_ms: f64) {
+		if !now_ms.is_finite() {
+			return;
+		}
 		self.now = now_ms;
-		self.app_wakes.retain(|at| *at > now_ms);
-		self.wake = self
-			.wake
-			.filter(|&at| at > now_ms)
-			.or_else(|| self.app_wake());
 	}
 
 	/// Asks the driver for a frame at document time `at_ms` (each request
-	/// stays until its time; [`crate::Ui::next_timer_due`] reports the
+	/// stays until its time; [`Document::next_timer_due`] reports the
 	/// earliest): a periodic
 	/// change, like a cursor blink, without a frame on every refresh. A
 	/// request at or before [`Self::now`] is due at once, also from the app's
 	/// tick: how a step of motion it drives (a glide) asks for the next frame.
 	pub fn wake_at(&mut self, at_ms: f64) {
+		if !at_ms.is_finite() {
+			return;
+		}
 		if !self.app_wakes.contains(&at_ms) {
 			self.app_wakes.push(at_ms);
 		}
@@ -311,14 +358,16 @@ impl Document {
 
 	/// Requests an internal paint or animation sample without waking app logic.
 	pub(crate) fn wake_for_motion(&mut self, at_ms: f64) {
-		self.wake = Some(self.wake.map_or(at_ms, |at| at.min(at_ms)));
+		if at_ms.is_finite() {
+			self.wake = Some(self.wake.map_or(at_ms, |at| at.min(at_ms)));
+		}
 	}
 
 	/// Marks the document out of sight (its window covered or minimized):
 	/// animation steps, timed painters ([`paint::PaintCx::request_frame_at`])
 	/// and the caret blink stop asking for frames. Their clocks run on, so the
 	/// first frame back in view shows them where they are. The app's timers
-	/// ([`crate::Ui::after`]) and [`Self::wake_at`] requests are unaffected.
+	/// ([`Document::after_for`]) and [`Self::wake_at`] requests are unaffected.
 	pub fn set_occluded(&mut self, on: bool) {
 		if on && !self.occluded {
 			self.pause_rasters();
@@ -392,6 +441,9 @@ impl Document {
 	pub fn set_reduced_motion(&mut self, on: bool) {
 		if self.reduced_motion != on {
 			self.reduced_motion = on;
+			if on {
+				crate::layout_motion::stop_travel(self);
+			}
 			style::environment_changed(self);
 		}
 	}
@@ -434,23 +486,53 @@ impl Document {
 		}
 	}
 
-	/// Advances the document to `now_ms` and brings style and layout up to date.
+	/// Advances the document to `now_ms`, renders invalidated components
+	/// and brings style and layout up to date.
 	/// Returns whether another frame is needed (animated values changing, or
 	/// the last paint asked for one: settling layer rasters, scrollbar fades,
 	/// [`paint::PaintCx::request_frame`]). Running animations that hold still
 	/// until a later time ask for a frame then ([`Self::wake_at`]).
 	pub fn update(&mut self, now_ms: f64) -> bool {
-		let scrolling = self.advance_frame(now_ms);
-		self.flush();
+		let frame = self.begin_frame(now_ms);
+		self.finish_update(frame)
+	}
+
+	/// Refreshes the document without consuming the app's next tick (for
+	/// a forced layout/paint or control request between display frames).
+	pub fn update_document(&mut self, now_ms: f64) -> bool {
+		let frame = self.frames.start();
+		self.set_time(now_ms);
+		self.prepare_wake();
+		self.finish_update(frame)
+	}
+
+	fn finish_update(&mut self, frame: StartedFrame) -> bool {
+		let scrolling = self.advance_frame(frame);
 		self.finish_frame_time(scrolling)
 	}
 
-	/// Advances timers, animations, element extensions and input without a
-	/// final style/layout flush. Returns whether input needs another frame;
-	/// pass it to [`Self::finish_frame_time`] after any necessary flush.
-	pub fn advance_frame(&mut self, now_ms: f64) -> bool {
-		self.frames += 1;
+	/// Consumes old deadlines exactly once, before the frame's app tick.
+	pub fn begin_frame(&mut self, now_ms: f64) -> StartedFrame {
+		let frame = self.frames.start();
 		self.set_time(now_ms);
+		let now = self.now;
+		self.app_wakes.retain(|at| *at > now);
+		self.prepare_wake();
+		frame
+	}
+
+	fn prepare_wake(&mut self) {
+		self.wake = self.wake.filter(|at| *at > self.now);
+		if let Some(at) = self.app_wake() {
+			self.wake_for_motion(at);
+		}
+	}
+
+	/// Advances animations, element extensions and input. Pass the returned
+	/// scroll activity to [`Self::finish_frame_time`] for a document update
+	/// or [`Self::finish_idle_frame`] for a host's motion-only frame.
+	pub fn advance_frame(&mut self, frame: StartedFrame) -> bool {
+		self.frames.advance(frame);
 		crate::visibility::advance_measurements(self);
 		crate::sense::update(self);
 		crate::paint::wake_due(self);
@@ -467,14 +549,37 @@ impl Document {
 	/// before a frame's update (a view's sync) reads the count of the frame
 	/// before; work after it (a fit), the new one.
 	pub const fn frame_count(&self) -> u64 {
-		self.frames
+		match self.frames {
+			FrameSequence::Advanced(n) => n,
+			FrameSequence::Started(n) => n - 1,
+		}
 	}
 
-	/// Schedules the next samples after [`Self::advance_frame`] and any
-	/// resulting style/layout work. Returns whether another frame is needed.
+	/// Completes a document update after [`Self::advance_frame`]: render
+	/// components, lay out the frame, sample extensions, and schedule future
+	/// motion. Returns whether another frame is needed.
 	pub fn finish_frame_time(&mut self, scrolling: bool) -> bool {
-		// After the flush: a class change since the last frame starts its
-		// transitions and animations during this restyle.
+		self.flush();
+		self.schedule_motion() || scrolling
+	}
+
+	/// Closes a motion-only frame's empty layout batch and schedules its
+	/// next samples without running document callbacks or layout.
+	///
+	/// # Panics
+	/// Panics if there is no batch or [`Self::frame_layout_pending`] is true.
+	pub fn finish_idle_frame(&mut self, scrolling: bool) -> bool {
+		self.end_idle_layout_batch();
+		self.schedule_motion() || scrolling
+	}
+
+	/// Re-samples motion demand without advancing time or flushing layout.
+	/// Drivers call this again after callbacks, fitting and paint: any of them
+	/// may start motion after the frame's initial sample. Returns whether to
+	/// request the next refresh; delayed samples go into
+	/// [`Self::next_timer_due`]. Keep any scroll request from
+	/// [`Self::advance_frame`] separately.
+	pub fn schedule_motion(&mut self) -> bool {
 		let animating = self.animating();
 		if !animating
 			&& !self.occluded
@@ -487,11 +592,7 @@ impl Document {
 		{
 			self.wake_for_motion(at);
 		}
-		animating
-			|| input::caret_fading(self)
-			|| scrolling
-			|| self.paint.animating
-			|| self.capture_pending()
+		animating || input::caret_fading(self) || self.paint.animating || self.capture_pending()
 	}
 
 	/// Starts a host layout transaction: forced layouts remain readable, but
@@ -557,7 +658,7 @@ impl Document {
 	/// keep what the user reads in place ([`crate::anchor`]); a check that
 	/// changed what lays out runs style and layout again, up to
 	/// [`FLUSH_ROUNDS`] times (an unsettled flush asks for the next frame).
-	pub fn flush(&mut self) {
+	pub(crate) fn flush(&mut self) {
 		self.flush_geometry();
 		// An explicit flush is also a notification, even with no layout work.
 		crate::extension::flushed(self);
@@ -566,7 +667,7 @@ impl Document {
 	/// Makes geometry current for a reader. Unlike an explicit [`Self::flush`],
 	/// repeated reads of the same snapshot need not notify extensions again.
 	/// A batch's held measurements and skips wait for its commit, not a read.
-	pub fn flush_layout(&mut self) {
+	pub(crate) fn flush_layout(&mut self) {
 		if self.flush_geometry() {
 			crate::extension::flushed(self);
 		}
@@ -576,7 +677,7 @@ impl Document {
 	const fn flush_stamp(&self) -> FlushStamp {
 		FlushStamp {
 			generation:  self.generation(),
-			frame:       self.frames,
+			frame:       self.frame_count(),
 			now:         self.now,
 			viewport:    self.viewport,
 			scale:       self.scale,
@@ -587,6 +688,8 @@ impl Document {
 	/// Runs the forced layout pipeline unless this exact geometry is already
 	/// published. Returns whether to publish a new sample to extensions.
 	fn flush_geometry(&mut self) -> bool {
+		// Invalidated components patch the tree before anything reads it.
+		self.render_components();
 		layout::sync_fonts(self);
 		if !self.needs_flush()
 			&& !self.visibility.pending()
@@ -607,14 +710,10 @@ impl Document {
 			self.flush_times.flushes += 1;
 		}
 		let mut reselect = false;
+		let mut layout_changed = false;
 		for round in 0..FLUSH_ROUNDS {
 			if self.styles.dirty {
-				let start = Instant::now();
-				let span = tracing::trace_span!("style", restyled = tracing::field::Empty).entered();
-				let before = self.flush_times.restyled;
-				style::restyle(self);
-				span.record("restyled", self.flush_times.restyled - before);
-				self.flush_times.style_ms += ms_since(start);
+				self.flush_styles();
 			}
 			// Remounted items take back what they measured before laying out.
 			crate::memo::restore(self);
@@ -623,19 +722,33 @@ impl Document {
 			// gone before the next.
 			crate::anchor::select(self);
 			reselect = false;
-			let laid_out = self.layout.dirty;
-			if laid_out {
-				let start = Instant::now();
-				let span = tracing::trace_span!("layout", laid_out = tracing::field::Empty).entered();
-				let before = self.flush_times.laid_out;
-				layout::layout(self);
-				self.unplaced.clear();
-				crate::extension::laid_out(self);
-				span.record("laid_out", self.flush_times.laid_out - before);
-				self.flush_times.layout_ms += ms_since(start);
-				if round > 0 {
-					self.flush_times.rounds += 1;
+			if self.layout.dirty {
+				let mut repeated = round > 0;
+				loop {
+					let start = Instant::now();
+					let span =
+						tracing::trace_span!("layout", laid_out = tracing::field::Empty).entered();
+					let before = self.flush_times.laid_out;
+					layout::layout(self);
+					self.unplaced.clear();
+					span.record("laid_out", self.flush_times.laid_out - before);
+					drop(span);
+					self.flush_times.layout_ms += ms_since(start);
+					self.flush_times.rounds += u64::from(repeated);
+					repeated = true;
+					// Size containment makes these dependencies run down the
+					// tree, so nested queries can settle before any consumer
+					// observes the new geometry.
+					if !self.invalidate_container_sizes() {
+						break;
+					}
+					self.flush_styles();
+					if !self.layout.dirty {
+						break;
+					}
 				}
+				layout_changed = true;
+				crate::extension::laid_out(self);
 				reselect = crate::anchor::adjust(self);
 			}
 			// Scroll-driven animations follow the scroll positions and the
@@ -663,16 +776,30 @@ impl Document {
 				self.wake_at(now);
 			}
 		}
+		layout::place_layer_anchors(self);
+		self.sync_layer_visibility();
+		if layout_changed {
+			crate::layout_motion::laid_out(self);
+		}
 		self.flush_stamp = (!reselect).then(|| self.flush_stamp());
 		true
 	}
 
+	fn flush_styles(&mut self) {
+		let start = Instant::now();
+		let span = tracing::trace_span!("style", restyled = tracing::field::Empty).entered();
+		let before = self.flush_times.restyled;
+		style::restyle(self);
+		span.record("restyled", self.flush_times.restyled - before);
+		self.flush_times.style_ms += ms_since(start);
+	}
+
 	/// Whether style or layout work is pending: reading sizes or positions
-	/// now sees them as last flushed, and [`Self::flush`] would run a pass.
+	/// now sees the last published geometry, and the next update runs a pass.
 	/// A pending relevance or window check ([`crate::visibility`]) does not
 	/// count: positions read now are current, and the next flush checks.
 	pub const fn needs_flush(&self) -> bool {
-		self.styles.dirty || self.layout.dirty || self.anim.scroll_due
+		self.styles.dirty || self.layout.dirty || self.anim.scroll_due || self.states.components.due
 	}
 
 	/// Completed display-list builds; content preparers use this to defer
@@ -693,7 +820,8 @@ impl Document {
 	/// its next step) or a capture waits for the next paint. Drivers keep
 	/// presenting the last frame while it is false.
 	pub fn needs_paint(&self) -> bool {
-		self.paint.dirty
+		self.states.components.due
+			|| self.paint.dirty
 			|| self.anim.value_slots.pending()
 			|| self.styles.dirty
 			|| self.layout.dirty
@@ -722,16 +850,33 @@ impl Document {
 	/// captures it) and a requested screenshot is taken. Pictures queued
 	/// since the last paint ([`crate::picture`]) render whether or not the
 	/// scene changed.
+	///
+	/// The staged image writes this made are submitted before it returns, so
+	/// a driver that paints without drawing (a headless session reading the
+	/// display list) never holds staging memory until a later draw. A driver
+	/// that draws the result takes [`Self::frame`], whose draw submits them.
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
+		self.build_scene(gpu, renderer);
+		gpu.flush();
+		&self.paint.scene
+	}
+
+	/// [`Self::scene`] without the staging submission: for a caller that
+	/// draws the scene next.
+	fn build_scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 		self.prepare_scene(gpu, renderer);
 		#[cfg(native)]
 		self.render_pictures(gpu, renderer);
-		&self.paint.scene
 	}
 
 	/// Builds the screen scene as in [`Self::scene`], leaving queued picture
 	/// exports to the window after it presents.
 	pub fn prepare_scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
+		// A shot can follow a worker result or host write between frames.
+		// Publish those changes without resampling time or firing timers.
+		if self.needs_flush() {
+			self.flush_layout();
+		}
 		self.prepare_images(renderer, gpu);
 		// A frame that only pushed value slots keeps the scene as it was:
 		// what appends to it must not run twice.
@@ -776,13 +921,13 @@ impl Document {
 
 	/// [`Self::scene`] together with the document's fonts, the glyph source
 	/// of [`gfx::Renderer::draw`] / [`gfx::Renderer::render_to_image`],
-	/// borrowed side by side.
+	/// borrowed side by side. The staged image writes go out with that draw.
 	pub fn frame(
 		&mut self,
 		gpu: &gfx::Gpu,
 		renderer: &mut gfx::Renderer,
 	) -> (&gfx::Scene, &mut text::FontSystem) {
-		self.scene(gpu, renderer);
+		self.build_scene(gpu, renderer);
 		(&self.paint.scene, &mut self.fonts)
 	}
 
@@ -795,7 +940,7 @@ impl Document {
 
 	/// The node's border box in viewport CSS px after transforms
 	/// (`getBoundingClientRect`), laying out pending changes first.
-	pub fn rect(&mut self, node: NodeId) -> gfx::Rect {
+	pub fn rect(&mut self, node: NodeId) -> crate::PxRect<crate::WindowPx> {
 		self.flush_layout();
 		self.rect_now(node)
 	}
@@ -803,8 +948,8 @@ impl Document {
 	/// [`Self::rect`] read from the last layout and paint state without
 	/// flushing pending changes (for painters, hit tests and other readers
 	/// holding only `&Document`).
-	pub fn rect_now(&self, node: NodeId) -> gfx::Rect {
-		paint::client_rect(self, node)
+	pub fn rect_now(&self, node: NodeId) -> crate::PxRect<crate::WindowPx> {
+		crate::PxRect::new(paint::client_rect(self, node))
 	}
 
 	/// The node's effective `zoom`, the product of every declared `zoom`
@@ -828,7 +973,7 @@ impl Document {
 	/// [`Self::rect`] in the node's own CSS px: each component over its
 	/// [`Self::current_zoom`], as a px length written into its style
 	/// measures.
-	pub fn local_rect(&mut self, node: NodeId) -> gfx::Rect {
+	pub fn local_rect(&mut self, node: NodeId) -> crate::PxRect<crate::LocalPx> {
 		let r = self.rect(node);
 		self.zoom_of(node).local_rect(r)
 	}
@@ -842,6 +987,31 @@ impl Document {
 /// (a sheet's px mirrored in code, compared with measured lengths).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zoom(f32);
+
+/// A frame whose due wake requests were consumed before app callbacks ran.
+#[must_use]
+pub struct StartedFrame(u64);
+
+pub(crate) enum FrameSequence {
+	Advanced(u64),
+	Started(u64),
+}
+
+impl FrameSequence {
+	fn start(&mut self) -> StartedFrame {
+		let Self::Advanced(n) = self else {
+			panic!("frame started before its predecessor advanced")
+		};
+		let next = *n + 1;
+		*self = Self::Started(next);
+		StartedFrame(next)
+	}
+
+	fn advance(&mut self, frame: StartedFrame) {
+		assert!(matches!(*self, Self::Started(n) if n == frame.0), "frame advanced out of sequence");
+		*self = Self::Advanced(frame.0);
+	}
+}
 
 impl Zoom {
 	/// No zoom: own px are window px.
@@ -879,8 +1049,17 @@ impl Zoom {
 	}
 
 	/// Window-px rect `r` in own px, component by component.
-	pub const fn local_rect(self, r: gfx::Rect) -> gfx::Rect {
-		gfx::Rect { x: self.local(r.x), y: self.local(r.y), w: self.local(r.w), h: self.local(r.h) }
+	pub const fn local_rect(
+		self,
+		r: crate::PxRect<crate::WindowPx>,
+	) -> crate::PxRect<crate::LocalPx> {
+		let r = r.raw();
+		crate::PxRect::new(gfx::Rect {
+			x: self.local(r.x),
+			y: self.local(r.y),
+			w: self.local(r.w),
+			h: self.local(r.h),
+		})
 	}
 
 	/// Window-px size `s` in own px.

@@ -100,8 +100,8 @@ use crate::{
 	DRect, Event, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook,
 	keycodes::vk,
 	layers::{
-		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
-		set_mask, set_raster,
+		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, rounded, set_mask,
+		set_raster,
 	},
 };
 
@@ -972,21 +972,25 @@ impl Entry {
 	/// Places the container, the page's box and the web view
 	/// ([`Placement::arrange`]), a transformed page rasterized.
 	fn arrange(&self) {
-		self.placement().arrange(|shrunk| self.rasterize(shrunk));
+		self.placement().arrange(|tilted| self.rasterize(tilted));
 	}
 
-	/// Draws the page as one rasterized surface while it is transformed at
-	/// `shrunk` (its scale), else as live tiles ([`set_raster`]).
-	fn rasterize(&self, shrunk: Option<f64>) {
+	/// Flatten a tilted page's tiles at its compositor density. A flat page
+	/// keeps WebKit's live tiles.
+	fn rasterize(&self, tilted: bool) {
 		let Some(layer) = self.web.layer() else {
 			return;
 		};
-		let raster = shrunk.map(|scale| raster_scale(scale, layer.contentsScale()));
-		if raster.is_none() && self.raster.replace(None).is_none() {
-			return;
+		let raster = tilted.then(|| {
+			self
+				.look
+				.borrow()
+				.density
+				.unwrap_or_else(|| layer.contentsScale())
+		});
+		if self.raster.replace(raster) != raster {
+			set_raster(&layer, raster);
 		}
-		self.raster.set(raster);
-		set_raster(&layer, raster);
 	}
 
 	/// Applies the look ([`Placement::restyle`]), then what only `WebKit`'s
@@ -1042,9 +1046,9 @@ impl Placement<'_> {
 	/// and maps clicks and the wheel into it (a page zoom would clamp text
 	/// to `WebKit`'s minimum logical font size and reflow it; a
 	/// magnification lays it out at the smaller size). A transformed page
-	/// keeps its box too, under the layer transform; `rasterize` gets its
-	/// scale (`None` for a flat page) once its box is placed.
-	pub fn arrange(&self, rasterize: impl FnOnce(Option<f64>)) {
+	/// keeps its box too, under the layer transform; `rasterize` gets whether
+	/// the page needs flattening once its box is placed.
+	pub fn arrange(&self, rasterize: impl FnOnce(bool)) {
 		let rect = self.rect;
 		let shown = self.shown();
 		self.frame.setFrame(frame(shown));
@@ -1064,13 +1068,7 @@ impl Placement<'_> {
 			},
 			Some(m) => (size, size, Some(layer_transform(m, shown))),
 		};
-		// A transformed page is one rasterized surface at the larger axis of
-		// its bounding box over its own box (no tile seams under the tilt).
-		// A flat one keeps WebKit's live tiles: nothing to seam, and an
-		// interactive page is not re-rasterized on every repaint.
-		let shrunk = transform
-			.is_some()
-			.then(|| (rect.w / size.w.max(1.0)).max(rect.h / size.h.max(1.0)));
+		let tilted = transform.is_some();
 		drop(look);
 		// A scaled page's scale is AppKit's own, on `tilt`'s layer (its
 		// bounds over its frame): a layer transform left from a tilt goes
@@ -1093,7 +1091,7 @@ impl Placement<'_> {
 		if self.content.frame() != page {
 			self.content.setFrame(page);
 		}
-		rasterize(shrunk);
+		rasterize(tilted);
 		if let Some(transform) = transform
 			&& let Some(layer) = self.tilt.layer()
 		{

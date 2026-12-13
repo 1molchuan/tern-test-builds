@@ -1,4 +1,4 @@
-# Phone task board: a card held, its long-press menu (Mark done, Move, Move to top/bottom, Copy, Delete).
+# Phone task board: a card held, its long-press menu (Edit, Details, Mark done, Move to, Copy, Delete).
 size 390 844 3
 phone
 home-indicator 34

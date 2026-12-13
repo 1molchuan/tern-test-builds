@@ -1221,7 +1221,7 @@ fn box_model(doc: &Document, node: NodeId) -> Option<BoxModel> {
 		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]
 			.map(|p| style.px(p, base));
 	let margin = Insets::new(top, right, bottom, left);
-	let r = doc.rect_now(node);
+	let r = doc.rect_now(node).raw();
 	let (border, padding) = (n.layout().border, n.layout().padding);
 	let content = Size::new(
 		(r.w - border.horizontal() - padding.horizontal()).max(0.0),

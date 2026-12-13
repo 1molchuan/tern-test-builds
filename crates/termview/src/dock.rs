@@ -81,7 +81,7 @@ impl Grid {
 	}
 
 	/// The pane's px below what shows of it ([`Grid::set_shown`]).
-	pub(super) fn cut<A: 'static>(&self, ui: &Ui<A>) -> f32 {
+	pub(super) fn cut(&self, ui: &Document) -> f32 {
 		self
 			.dock
 			.shown
@@ -92,7 +92,7 @@ impl Grid {
 	/// laid out ([`ContentFit`]): from its start, or from its last mark (a
 	/// chat's latest prompt), to its end, with the dock when it sits on
 	/// the pane's bottom and the paddings. `None` without a surface block.
-	pub fn content_fit<A: 'static>(&self, ui: &Ui<A>) -> Option<ContentFit> {
+	pub fn content_fit(&self, ui: &Document) -> Option<ContentFit> {
 		if self.surfaces.blocks.is_empty() {
 			return None;
 		}
@@ -121,7 +121,7 @@ impl Grid {
 
 	/// Whether the dock sits where the slot as laid out wants it
 	/// ([`Grid::seat_for`]).
-	pub(super) fn seat_held<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub(super) fn seat_held(&self, ui: &Document) -> bool {
 		match (self.seat_for(ui, ui.box_size(self.dock.el).h), self.dock.seat) {
 			(None, None) => true,
 			(Some(want), Some(seat)) => !seat.moved(want),
@@ -131,7 +131,7 @@ impl Grid {
 
 	/// The slot ([`Grid::set_slot`]) as last laid out and the block it is
 	/// in; `None` while it isn't drawn in a block placed in the pane.
-	pub(super) fn slotted<A: 'static>(&self, ui: &Ui<A>) -> Option<(NodeId, &Block)> {
+	pub(super) fn slotted(&self, ui: &Document) -> Option<(NodeId, &Block)> {
 		let slot = self
 			.dock
 			.slot
@@ -150,7 +150,7 @@ impl Grid {
 	/// `bottom` that centers it on the slot so lifted, kept inside the
 	/// pane, and whether the block outgrows the pane between its paddings.
 	/// `None` while the slot isn't drawn ([`Grid::slotted`]).
-	fn seat_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Option<Seat> {
+	fn seat_for(&self, ui: &Document, dock: f32) -> Option<Seat> {
 		let (slot, block) = self.slotted(ui)?;
 		let lifted = self
 			.dock
@@ -183,7 +183,7 @@ impl Grid {
 	/// slot's block takes the lift as its top padding and the dock's height
 	/// as `--tv-dock-h` (`.lifted`), the dock its `bottom` (`.seated`). Let
 	/// go, they lose them, and the sheet's transitions glide them back.
-	pub(super) fn place_seat<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn place_seat(&mut self, ui: &mut Document) {
 		let want = self.seat_for(ui, ui.box_size(self.dock.el).h);
 		let cut = self.cut(ui).round();
 		let same = match (want, self.dock.seat) {
@@ -237,7 +237,7 @@ impl Grid {
 	/// floating one, else down to its floor's top ([`Grid::set_floor`]), else
 	/// the underlap's own band under its top edge, fading out across that
 	/// band above their end; none without an underlap or a dock.
-	pub(super) fn docked_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Docked {
+	pub(super) fn docked_for(&self, ui: &Document, dock: f32) -> Docked {
 		let docking = self.dock.docking;
 		let cut = self.cut(ui);
 		if self.slotted(ui).is_some() {
@@ -272,7 +272,7 @@ impl Grid {
 	/// the scroll edge on them (its rows easing to their new height, at once
 	/// for a first dock), and places the scrollbar's track and the back pill
 	/// for dock `docked`.
-	pub(super) fn dock_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
+	pub(super) fn dock_styles(&mut self, ui: &mut Document, docked: Docked) {
 		let Docked { h: dock, under, docking, cut, .. } = docked;
 		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under + cut);
 		ui.style(self.surfaces.blocks_el).text(P::Bottom, &bottom);
@@ -300,7 +300,7 @@ impl Grid {
 	/// Draws the scroll edge on the blocks for dock `docked`, its rows as
 	/// risen by now ([`Docked::edge`]), while content runs on under the dock
 	/// ([`Grid::sync_edge`]); clears it otherwise.
-	fn edge_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
+	fn edge_styles(&mut self, ui: &mut Document, docked: Docked) {
 		let edge = if self.dock.edged {
 			docked.edge(self.dock.rise.at(ui.now))
 		} else {
@@ -331,7 +331,7 @@ impl Grid {
 	/// view following streamed output redraws only what changed. The edge
 	/// leaves the content above the dock as it is, so it comes and goes
 	/// unseen.
-	pub(super) fn sync_edge<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn sync_edge(&mut self, ui: &mut Document) {
 		let edged = self.view.layout.max_scroll(self.view.view_h) - self.view.scroll >= 0.5;
 		if edged == self.dock.edged {
 			return;
@@ -344,7 +344,7 @@ impl Grid {
 
 	/// One frame of the scroll edge following rows coming or going; true
 	/// while it still eases.
-	pub(super) fn step_edge<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(super) fn step_edge(&mut self, ui: &mut Document) -> bool {
 		let Some(docked) = self.dock.docked.filter(|_| self.dock.rise.live) else {
 			return false;
 		};

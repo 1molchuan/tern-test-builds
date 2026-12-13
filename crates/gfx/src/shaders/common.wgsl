@@ -43,7 +43,7 @@ struct Comp {
 	sr0: vec4f,
 	sr1: vec4f,
 	mask: vec4f,
-	params: vec4f, // opacity, mode, clip index (-1 none), mask kind or negative image sampling mode
+	params: vec4f, // opacity, mode, bitcast u32 clip index (NONE if absent), mask or sampling mode
 	extra: vec4f,  // used-extent ratio xy, mask stop index, mask stop count
 };
 
@@ -192,8 +192,9 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	if any(cell < vec2i(0)) || cell.x >= i32(grid.w) || cell.y >= i32(info.x) {
 		return 0.0;
 	}
-	let stored = info.w != 0.0;
-	let rows = select(base, u32(info.w), stored);
+	let stored_at = bitcast<u32>(info.w);
+	let stored = stored_at != 0u;
+	let rows = select(base, stored_at, stored);
 	var at = rows + 2u + 2u * (u32(cell.y) * u32(grid.w) + u32(cell.x));
 	var local = p - grid.xy - vec2f(cell) * grid.z;
 	var size = grid.z;
@@ -204,7 +205,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		}
 		size /= f32(split);
 		let sub = min(vec2u(max(floor(local / size), vec2f(0.0))), vec2u(split - 1u));
-		at = u32(path_row(at, stored).x) + 2u * (sub.y * split + sub.x);
+		at = bitcast<u32>(path_row(at, stored).x) + 2u * (sub.y * split + sub.x);
 		local -= vec2f(sub) * size;
 	}
 	let record = path_row(at, stored);
@@ -213,7 +214,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	if record.y == 0.0 {
 		return path_inside(initial, evenodd);
 	}
-	let list = u32(record.x);
+	let list = bitcast<u32>(record.x);
 	let count = min(u32(record.y), MAX_BIN_EDGES);
 	let reference = record.zw;
 	if info.z < 0.5 {
@@ -221,7 +222,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		let ray = local + (center - p) - reference;
 		var winding = initial;
 		for (var i = 0u; i < count; i++) {
-			let e = path_row(u32(path_row(list + i / 4u, stored)[i % 4u]), stored);
+			let e = path_row(bitcast<u32>(path_row(list + i / 4u, stored)[i % 4u]), stored);
 			winding += edge_crossing(e.xy - reference, e.zw - reference, ray);
 		}
 		return path_inside(winding, evenodd);
@@ -231,7 +232,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	var winding = initial;
 	var distance2 = 1e30;
 	for (var i = 0u; i < count; i++) {
-		let e = path_row(u32(path_row(list + i / 4u, stored)[i % 4u]), stored);
+		let e = path_row(bitcast<u32>(path_row(list + i / 4u, stored)[i % 4u]), stored);
 		let delta = e.zw - e.xy;
 		let t = clamp(dot(local - e.xy, delta) / max(dot(delta, delta), 1e-30), 0.0, 1.0);
 		let d = local - (e.xy + t * delta);
@@ -253,7 +254,7 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		var w0 = vec4i(initial);
 		var w1 = vec4i(initial);
 		for (var i = 0u; i < count; i++) {
-			let e = path_row(u32(path_row(list + i / 4u, stored)[i % 4u]), stored);
+			let e = path_row(bitcast<u32>(path_row(list + i / 4u, stored)[i % 4u]), stored);
 			let a = e.xy - reference;
 			let b = e.zw - reference;
 			w0 += vec4i(
@@ -289,19 +290,20 @@ fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
 		var current: f32;
 		if RETAINED_PATHS && record.x > 1.5 {
 			current = 0.0;
-			if record.z >= 0.0 {
-				current = path_cov(u32(record.z), p, scale);
+			if bitcast<u32>(record.z) != NONE {
+				current = path_cov(bitcast<u32>(record.z), p, scale);
 			}
 		} else if SHAPE_CLIPS && record.x > 0.5 {
-			current = edge_cov(shape_sample(u32(record.z), p).z * scale);
+			current = edge_cov(shape_sample(bitcast<u32>(record.z), p).z * scale);
 		} else {
 			current = edge_cov(rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u], record.w) * scale);
 		}
 		coverage = min(coverage, current);
-		if coverage <= 0.0 || !(record.y >= 0.0) || u32(record.y) >= cursor {
+		let parent = bitcast<u32>(record.y);
+		if coverage <= 0.0 || parent >= cursor {
 			break;
 		}
-		cursor = u32(record.y);
+		cursor = parent;
 	}
 	return coverage;
 }

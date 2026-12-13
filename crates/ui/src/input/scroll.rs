@@ -14,7 +14,7 @@ use super::{
 	swipe, wheel_smooth,
 };
 use crate::{
-	Document, Event, HasUi, NodeId,
+	Document, Event, NodeId,
 	css::{Keyword, Property},
 	gfx, layout,
 	paint::Hits,
@@ -109,7 +109,7 @@ impl Document {
 	/// The largest scroll offset `[left, top]` of scroll container `node`:
 	/// pixel-snapped `scrollWidth − clientWidth` / `scrollHeight −
 	/// clientHeight`, as browsers clamp `scrollTop` writes. Reads current
-	/// layout (call after [`Document::flush`]).
+	/// layout (call after [`Document::update`]).
 	pub fn max_scroll(&self, node: NodeId) -> gfx::Vec2 {
 		max_scroll(self, node)
 	}
@@ -693,8 +693,7 @@ fn wheel_target(
 /// event's delta as the handlers left it. A redirected step keeps its
 /// gesture from becoming a navigation swipe, as a prevented one does. `hit`
 /// runs at most once, and not at all for a latched event under held hover.
-pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, wheel: Wheel) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn wheel(doc: &mut Document, hit: impl Fn(&Document) -> Hits, wheel: Wheel) -> bool {
 	let still = doc.input.pointer == Some(wheel.pos);
 	let held = still && doc.input.hover_held(doc.now).is_some();
 	doc.input.pointer = Some(wheel.pos);
@@ -704,13 +703,11 @@ pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, whee
 	let mut ran = false;
 	if !held {
 		let p = PointerInput::at(wheel.pos, wheel.mods);
-		let doc: &mut Document = app.ui();
 		let under = hit_once(doc).pointer;
 		let under = pointer::target(doc, under);
-		ran = pointer::hover(app, under, &p);
-		pointer::update_cursor(app.ui(), wheel.pos);
+		ran = pointer::hover(doc, under, &p);
+		pointer::update_cursor(doc, wheel.pos);
 	}
-	let doc: &mut Document = app.ui();
 	let target = wheel_target(doc, &wheel, |doc| {
 		let hit = hit_once(doc).wheel;
 		hit.and_then(|node| element_of(doc, node))
@@ -719,8 +716,8 @@ pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, whee
 	if wheel.precise {
 		wheel_smooth::cancel_path(doc, target);
 	}
-	ran |= swipe::two_fingers(app, &wheel);
-	if swipe::track(app, &wheel) {
+	ran |= swipe::two_fingers(doc, &wheel);
+	if swipe::track(doc, &wheel) {
 		return true;
 	}
 	let mut event = Event::new(EventKind::Wheel, target);
@@ -731,12 +728,11 @@ pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, whee
 	event.phase = wheel.phase;
 	event.momentum = wheel.momentum;
 	event.mods = wheel.mods;
-	ran |= dispatch(app, &mut event);
+	ran |= dispatch(doc, &mut event);
 	if event.is_prevented() {
-		swipe::refuse(app.ui());
+		swipe::refuse(doc);
 		return true;
 	}
-	let doc: &mut Document = app.ui();
 	if !doc.contains(target) {
 		return ran;
 	}
@@ -746,7 +742,7 @@ pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, whee
 		return scroll_default(doc, target, &redirected).0 || ran;
 	}
 	let (scrolled, rest) = scroll_default(doc, target, &wheel);
-	ran |= swipe::offer(app, target, &wheel, rest);
+	ran |= swipe::offer(doc, target, &wheel, rest);
 	scrolled || ran
 }
 

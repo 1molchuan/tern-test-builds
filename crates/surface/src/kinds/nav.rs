@@ -29,7 +29,7 @@
 use serde_json::{Value, json};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{Document, Event, EventKind, NodeId, Tag, css::Length};
 
 use crate::{
 	icons,
@@ -61,28 +61,30 @@ struct Item {
 #[derive(Default)]
 struct Nav {
 	/// The items drawn.
-	items:   Vec<Item>,
+	items:     Vec<Item>,
 	/// `variant` drawn: true for `links`.
-	links:   bool,
+	links:     bool,
 	/// The item elements, in `items` order.
-	els:     Vec<NodeId>,
-	bar:     Option<NodeId>,
+	els:       Vec<NodeId>,
+	bar:       Option<NodeId>,
 	/// The open menu, if any.
-	pop:     Option<NodeId>,
+	pop:       Option<NodeId>,
 	/// The program's `active` / `open` last drawn.
-	active:  Option<String>,
-	open:    Option<String>,
+	active:    Option<String>,
+	open:      Option<String>,
 	/// The user's pick since, which the program's change of `active` drops.
-	picked:  Option<String>,
+	picked:    Option<String>,
 	/// The user's open/close since, likewise.
-	opened:  Opened,
+	opened:    Opened,
 	/// A `pills` menu waits for the next props pass to open (the menu
 	/// helper draws with the sync's context).
-	pending: bool,
+	pending:   bool,
 	/// `--ink-x` and `--ink-w` CSS px set on `bar`.
-	ink:     Option<(f32, f32)>,
+	ink:       Option<(f32, f32)>,
 	/// `--pop-x` CSS px set on `pop`.
-	pop_x:   Option<f32>,
+	pop_x:     Option<f32>,
+	/// Generation counter for rebuilding `bar`.
+	build_seq: u64,
 }
 
 impl Nav {
@@ -155,7 +157,7 @@ fn items(p: Props<'_>) -> Vec<Item> {
 }
 
 /// A child span of `parent` with class `class`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn span(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -163,7 +165,7 @@ fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// Appends `span.class > svg` for icon name `name` when Tern has it.
-fn icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, name: Option<&str>) {
+fn icon(ui: &mut Document, parent: NodeId, class: &str, name: Option<&str>) {
 	if let Some(icon) = name.and_then(icons::named) {
 		let holder = span(ui, parent, class);
 		append_icon(ui, holder, icon);
@@ -171,15 +173,12 @@ fn icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, name: Option<&s
 }
 
 /// Builds or patches a `nav` (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first {
 		m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::Click, move |st, ui, ev| click(st, ui, &id, ev));
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let items = items(p);
@@ -224,7 +223,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let for_item = item.id.clone();
 		let active = nav.active().map(str::to_owned);
 		let id = node.id().to_owned();
-		let on_pick = move |st: &mut State, ui: &mut Ui<A>, sub: &str, _: Option<bool>| {
+		let on_pick = move |st: &mut State, ui: &mut Document, sub: &str, _: Option<bool>| {
 			pick(st, ui, &id, sub);
 		};
 		let opts =
@@ -255,7 +254,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// (Re)builds the bar's items.
-fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
+fn build_bar(ui: &mut Document, el: NodeId, nav: &mut Nav) {
 	let bar = *nav.bar.get_or_insert_with(|| {
 		let bar = ui.create(Tag::Div);
 		ui.add_class(bar, "sf-nav-bar");
@@ -268,9 +267,11 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 		ui.remove(pop);
 		nav.pop_x = None;
 	}
-	ui.clear_children(bar);
+	nav.build_seq = nav.build_seq.wrapping_add(1);
+	let seq = nav.build_seq;
 	nav.ink = None;
 	nav.els.clear();
+	let mut children = Vec::with_capacity(nav.items.len() + 1);
 	for item in &nav.items {
 		let it = ui.create(Tag::Div);
 		ui.add_class(it, "sf-nav-item");
@@ -288,15 +289,31 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 			let chev = span(ui, it, "sf-nav-chev");
 			append_icon(ui, chev, Icon::Chev);
 		}
-		ui.append(bar, it);
+		children.push(it);
 		nav.els.push(it);
 	}
-	let ink = span(ui, bar, "sf-nav-ink");
+	let ink = ui.create(Tag::Span);
+	ui.add_class(ink, "sf-nav-ink");
 	ui.set_attr(ink, "aria-hidden", "true");
+	children.push(ink);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct NavChild(u64, usize);
+	ui.reconcile_children(
+		bar,
+		children
+			.into_iter()
+			.enumerate()
+			.map(|(i, c)| (bar, NavChild(seq, i), c)),
+		|doc, parent, _, &child| {
+			doc.append(parent, child);
+			child
+		},
+		|_, _, _, _| {},
+	);
 }
 
 /// Draws the active item, the open state and the open menu.
-fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
+fn draw(ui: &mut Document, el: NodeId, nav: &mut Nav) {
 	let active = nav.active().map(str::to_owned);
 	let open = nav
 		.open()
@@ -363,7 +380,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, nav: &mut Nav) {
 }
 
 /// The `links` panel of `item`'s sub-items.
-fn build_panel<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Item) -> NodeId {
+fn build_panel(ui: &mut Document, el: NodeId, item: &Item) -> NodeId {
 	let pop = ui.create(Tag::Div);
 	ui.add_class(pop, "sf-nav-pop");
 	ui.set_attr(pop, "role", "menu");
@@ -393,7 +410,7 @@ fn build_panel<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Item) -> NodeId {
 
 /// A click inside nav `id`: opens or closes an item's menu, or picks an
 /// item or sub-item (see the module docs).
-fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+fn click(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -450,7 +467,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 	draw(ui, el, nav);
 	if nav.pending {
 		// Rendered again on the next sync, where the menu opens.
-		m.version = u64::MAX;
+		m.version = None;
 		st.redraw(id);
 	}
 	if let Some(item) = picked {
@@ -462,7 +479,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 
 /// Sub-item `sub` picked in nav `id`'s `pills` menu: it becomes active, the
 /// menu closes and `select` follows.
-fn pick<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, sub: &str) {
+fn pick(st: &mut State, ui: &mut Document, id: &str, sub: &str) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -478,18 +495,18 @@ fn pick<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, sub: &str) {
 
 /// Places the underline under the active item and the open menu under its
 /// item, from their drawn boxes.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let nav = m.state::<Nav>();
 	let Some(bar) = nav.bar else {
 		return;
 	};
 	let ui = &mut *cx.ui;
-	let base = ui.rect_now(el);
-	let bar_r = ui.rect_now(bar);
+	let base = ui.rect_now(el).raw();
+	let bar_r = ui.rect_now(bar).raw();
 	let on = nav.els.iter().copied().find(|&it| ui.has_class(it, "on"));
 	let (x, w) = on.map_or((0.0, 0.0), |it| {
-		let r = ui.rect_now(it);
+		let r = ui.rect_now(it).raw();
 		(r.x - bar_r.x, r.w)
 	});
 	let st = &*cx.st;
@@ -514,8 +531,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	else {
 		return;
 	};
-	let r = ui.rect_now(item);
-	let pop_w = ui.rect_now(pop).w;
+	let r = ui.rect_now(item).raw();
+	let pop_w = ui.rect_now(pop).raw().w;
 	// Under its item, kept inside the nav's box when it fits there; the
 	// panel starts a little left of its link, as its tiles' inset.
 	let mut left = r.x - base.x - 12.0;

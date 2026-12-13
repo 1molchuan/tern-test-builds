@@ -6,7 +6,7 @@
 
 use std::{fmt::Write as _, rc::Rc, sync::Arc};
 
-use stencil_ui::{NodeId, NodeKind, Tag, Ui, gfx::Rect};
+use stencil_ui::{Document, NodeId, NodeKind, Tag, gfx::Rect};
 
 use super::{DocView, Highlight, NodeView, NodeViews, PlainViews};
 use crate::{
@@ -23,9 +23,6 @@ use crate::{
 	},
 };
 
-/// The test app.
-struct Host;
-
 /// The read-only renderer's sheets, which style the editor alike.
 const KIT_SHEETS: [(&str, &str); 2] = [
 	("doc.css", include_str!("../../../../theme-geist/styles/doc.css")),
@@ -34,8 +31,8 @@ const KIT_SHEETS: [(&str, &str); 2] = [
 
 /// A UI with the Markdown sheets and a 800 px tall scroller holding a
 /// mounted view.
-fn mount() -> (Ui<Host>, DocView) {
-	let mut ui = Ui::<Host>::new();
+fn mount() -> (Document, DocView) {
+	let mut ui = Document::new();
 	for (name, css) in KIT_SHEETS {
 		ui.add_sheet(name, css);
 	}
@@ -54,7 +51,7 @@ fn mount() -> (Ui<Host>, DocView) {
 }
 
 /// `doc` drawn plainly and laid out.
-fn shown(doc: &Node) -> (Ui<Host>, DocView) {
+fn shown(doc: &Node) -> (Document, DocView) {
 	let (mut ui, mut view) = mount();
 	view.update(&mut ui, doc, &mut PlainViews);
 	ui.update(0.0);
@@ -112,7 +109,7 @@ fn table(rows: &[&[&str]]) -> Built {
 }
 
 /// The text of DOM text node `node`.
-fn dom_text(ui: &Ui<Host>, node: NodeId) -> String {
+fn dom_text(ui: &Document, node: NodeId) -> String {
 	match &ui.node(node).kind {
 		NodeKind::Text(t) => t.clone(),
 		NodeKind::Element(_) => ui.text_content(node),
@@ -123,11 +120,11 @@ fn dom_text(ui: &Ui<Host>, node: NodeId) -> String {
 fn an_empty_heading_takes_a_heading_tall_caret() {
 	let built = doc_![h1!["Title"], h1![], p![], p!["text"]];
 	let doc = built.node().clone();
-	let (mut ui, view) = shown(&doc);
-	let full = view.coords_at_pos(&mut ui, 1, 1).expect("laid out");
-	let empty_h1 = view.coords_at_pos(&mut ui, 8, 1).expect("laid out");
-	let empty_p = view.coords_at_pos(&mut ui, 10, 1).expect("laid out");
-	let full_p = view.coords_at_pos(&mut ui, 12, 1).expect("laid out");
+	let (ui, view) = shown(&doc);
+	let full = view.coords_at_pos(&ui, 1, 1).expect("laid out");
+	let empty_h1 = view.coords_at_pos(&ui, 8, 1).expect("laid out");
+	let empty_p = view.coords_at_pos(&ui, 10, 1).expect("laid out");
+	let full_p = view.coords_at_pos(&ui, 12, 1).expect("laid out");
 	assert!(
 		empty_h1.h > empty_p.h + 4.0,
 		"empty heading caret {empty_h1:?} is taller than an empty paragraph's {empty_p:?}"
@@ -135,9 +132,9 @@ fn an_empty_heading_takes_a_heading_tall_caret() {
 	assert!((empty_h1.h - full.h).abs() < 0.5, "{empty_h1:?} vs {full:?}");
 	assert!((empty_p.h - full_p.h).abs() < 0.5, "{empty_p:?} vs {full_p:?}");
 	// Both sides of the empty heading's only position draw the same caret.
-	assert_eq!(view.coords_at_pos(&mut ui, 8, -1), Some(empty_h1));
+	assert_eq!(view.coords_at_pos(&ui, 8, -1), Some(empty_h1));
 	let hit = view
-		.pos_at_coords(&mut ui, empty_h1.x, empty_h1.y + 1.0)
+		.pos_at_coords(&ui, empty_h1.x, empty_h1.y + 1.0)
 		.expect("a position");
 	assert_eq!(hit.pos, 8);
 	assert_eq!(hit.inside, Some(7));
@@ -183,15 +180,15 @@ fn mixed() -> Node {
 #[test]
 fn every_position_round_trips_between_coords_and_pos() {
 	let doc = mixed();
-	let (mut ui, view) = shown(&doc);
+	let (ui, view) = shown(&doc);
 	let positions = all_positions(&doc);
 	assert!(positions.len() > 120, "{}", positions.len());
 	let mut failed = Vec::new();
 	for &pos in &positions {
-		let coords = view.coords_at_pos(&mut ui, pos, 1).expect("laid out");
+		let coords = view.coords_at_pos(&ui, pos, 1).expect("laid out");
 		assert!(coords.h > 5.0, "{pos}: {coords:?} has a line's height");
 		let found = view
-			.pos_at_coords(&mut ui, coords.x, coords.y + 1.0)
+			.pos_at_coords(&ui, coords.x, coords.y + 1.0)
 			.expect("a position")
 			.pos;
 		if found != pos {
@@ -205,10 +202,9 @@ fn every_position_round_trips_between_coords_and_pos() {
 fn sensible_screen_coordinates() {
 	// `returns sensible screen coordinates`
 	let doc = doc_![p!["one"], p!["two"]].node().clone();
-	let (mut ui, view) = shown(&doc);
-	let at = |ui: &mut Ui<Host>, pos| view.coords_at_pos(ui, pos, 1).expect("laid out");
-	let (p00, p01, p03, p10, p13) =
-		(at(&mut ui, 1), at(&mut ui, 2), at(&mut ui, 4), at(&mut ui, 6), at(&mut ui, 9));
+	let (ui, view) = shown(&doc);
+	let at = |pos| view.coords_at_pos(&ui, pos, 1).expect("laid out");
+	let (p00, p01, p03, p10, p13) = (at(1), at(2), at(4), at(6), at(9));
 	assert!(p00.h > 0.0 && p13.h > 0.0);
 	assert_eq!(p00.y, p01.y);
 	assert_eq!(p01.y, p03.y);
@@ -222,9 +218,9 @@ fn sensible_screen_coordinates() {
 fn code_block_lines_and_trailing_newline() {
 	// `returns proper coordinates in code blocks`
 	let doc = doc_![pre!["a\nb\n"]].node().clone();
-	let (mut ui, view) = shown(&doc);
+	let (ui, view) = shown(&doc);
 	let p: Vec<Rect> = (1..=5)
-		.map(|i| view.coords_at_pos(&mut ui, i, 1).expect("laid out"))
+		.map(|i| view.coords_at_pos(&ui, i, 1).expect("laid out"))
 		.collect();
 	assert_eq!(p[0].y, p[1].y);
 	assert!(p[0].x < p[1].x);
@@ -241,17 +237,17 @@ fn horizontal_rects_between_blocks() {
 	// `produces horizontal rectangles for positions between blocks`
 	let built = doc_![p!["ha"], hr(), blockquote![p!["ba"]]];
 	let doc = built.node().clone();
-	let (mut ui, view) = shown(&doc);
-	let a = view.coords_at_pos(&mut ui, 0, 1).expect("laid out");
+	let (ui, view) = shown(&doc);
+	let a = view.coords_at_pos(&ui, 0, 1).expect("laid out");
 	assert_eq!(a.h, 0.0);
 	assert!(a.w > 0.0);
-	let b = view.coords_at_pos(&mut ui, 4, 1).expect("laid out");
+	let b = view.coords_at_pos(&ui, 4, 1).expect("laid out");
 	assert_eq!(b.h, 0.0);
 	assert!(b.y > a.y && b.w > 0.0);
-	let c = view.coords_at_pos(&mut ui, 5, 1).expect("laid out");
+	let c = view.coords_at_pos(&ui, 5, 1).expect("laid out");
 	assert_eq!(c.h, 0.0);
 	assert!(c.y > b.y);
-	let d = view.coords_at_pos(&mut ui, 6, 1).expect("laid out");
+	let d = view.coords_at_pos(&ui, 6, 1).expect("laid out");
 	assert_eq!(d.h, 0.0);
 	assert!(d.w > 0.0);
 }
@@ -262,21 +258,21 @@ fn wrapped_lines_put_the_caret_on_either_line() {
 	let text = "one two three four five six seven eight nine ten ".repeat(6);
 	let built = doc_![p![text.as_str()]];
 	let doc = built.node().clone();
-	let (mut ui, view) = shown(&doc);
+	let (ui, view) = shown(&doc);
 	let mut prev_after: Option<Rect> = None;
 	let mut wrapped = false;
 	for pos in 1..doc.content().size() {
-		let after = view.coords_at_pos(&mut ui, pos, 1).expect("laid out");
+		let after = view.coords_at_pos(&ui, pos, 1).expect("laid out");
 		if let Some(prev) = prev_after {
 			assert!(prev.y < after.y || (prev.y == after.y && prev.x < after.x), "{pos}");
 		}
 		prev_after = Some(after);
 		let found = view
-			.pos_at_coords(&mut ui, after.x, after.y + 1.0)
+			.pos_at_coords(&ui, after.x, after.y + 1.0)
 			.expect("hit")
 			.pos;
 		assert_eq!(found, pos);
-		let before = view.coords_at_pos(&mut ui, pos, -1).expect("laid out");
+		let before = view.coords_at_pos(&ui, pos, -1).expect("laid out");
 		if before.y < after.y {
 			wrapped = true;
 			assert!(before.x > after.x, "the end of the line above");
@@ -295,9 +291,10 @@ fn past_a_wrapped_lines_end_lands_at_its_end() {
 		let text = "a bc de fg h".repeat(n);
 		doc = doc_![p![text.as_str()]].node().clone();
 		view.update(&mut ui, &doc, &mut PlainViews);
-		let top = view.coords_at_pos(&mut ui, 1, 1).expect("laid out");
+		ui.update(ui.now);
+		let top = view.coords_at_pos(&ui, 1, 1).expect("laid out");
 		let at = view
-			.coords_at_pos(&mut ui, doc.content().size() - 1, 1)
+			.coords_at_pos(&ui, doc.content().size() - 1, 1)
 			.expect("laid out");
 		if at.bottom() > top.bottom() + 4.0 {
 			end = Some(at);
@@ -305,10 +302,10 @@ fn past_a_wrapped_lines_end_lands_at_its_end() {
 		}
 	}
 	let end = end.expect("it wraps");
-	let right = ui.rect(view.root()).right() - 2.0;
+	let right = ui.rect_now(view.root()).raw().right() - 2.0;
 	assert!(end.x + 10.0 < right, "{end:?} leaves room past the line's end");
 	let hit = view
-		.pos_at_coords(&mut ui, (end.x + 50.0).min(right), end.y + 5.0)
+		.pos_at_coords(&ui, (end.x + 50.0).min(right), end.y + 5.0)
 		.expect("a position");
 	assert_eq!(hit.pos, doc.content().size() - 1);
 }
@@ -324,32 +321,32 @@ fn end_of_textblock_horizontally() {
 	];
 	for (built, [left, backward, right, forward]) in cases {
 		let doc = built.node().clone();
-		let (mut ui, view) = shown(&doc);
+		let (ui, view) = shown(&doc);
 		let at = built.tag("a");
-		assert_eq!(view.end_of_textblock(&mut ui, at, Dir::Left), left);
-		assert_eq!(view.end_of_textblock(&mut ui, at, Dir::Backward), backward);
-		assert_eq!(view.end_of_textblock(&mut ui, at, Dir::Right), right);
-		assert_eq!(view.end_of_textblock(&mut ui, at, Dir::Forward), forward);
+		assert_eq!(view.end_of_textblock(&ui, at, Dir::Left), left);
+		assert_eq!(view.end_of_textblock(&ui, at, Dir::Backward), backward);
+		assert_eq!(view.end_of_textblock(&ui, at, Dir::Right), right);
+		assert_eq!(view.end_of_textblock(&ui, at, Dir::Forward), forward);
 	}
 }
 
 #[test]
 fn end_of_textblock_vertically_follows_visual_lines() {
 	let one = doc_![p!["abc<a>"]];
-	let (mut ui, view) = shown(one.node());
-	assert!(view.end_of_textblock(&mut ui, one.tag("a"), Dir::Up));
-	assert!(view.end_of_textblock(&mut ui, one.tag("a"), Dir::Down));
+	let (ui, view) = shown(one.node());
+	assert!(view.end_of_textblock(&ui, one.tag("a"), Dir::Up));
+	assert!(view.end_of_textblock(&ui, one.tag("a"), Dir::Down));
 
 	let long = "foo ".repeat(99);
 	let end = doc_![p![format!("{long}<a>foo").as_str()]];
-	let (mut ui, view) = shown(end.node());
-	assert!(!view.end_of_textblock(&mut ui, end.tag("a"), Dir::Up));
-	assert!(view.end_of_textblock(&mut ui, end.tag("a"), Dir::Down));
+	let (ui, view) = shown(end.node());
+	assert!(!view.end_of_textblock(&ui, end.tag("a"), Dir::Up));
+	assert!(view.end_of_textblock(&ui, end.tag("a"), Dir::Down));
 
 	let start = doc_![p![format!("foo <a>{long}").as_str()]];
-	let (mut ui, view) = shown(start.node());
-	assert!(view.end_of_textblock(&mut ui, start.tag("a"), Dir::Up));
-	assert!(!view.end_of_textblock(&mut ui, start.tag("a"), Dir::Down));
+	let (ui, view) = shown(start.node());
+	assert!(view.end_of_textblock(&ui, start.tag("a"), Dir::Up));
+	assert!(!view.end_of_textblock(&ui, start.tag("a"), Dir::Down));
 
 	// `works for virtual motion when in a mark`
 	let filler = "foo ".repeat(49);
@@ -360,13 +357,12 @@ fn end_of_textblock_vertically_follows_visual_lines() {
 		filler.as_str(),
 		a!("u"; "fo<c>o")
 	]];
-	let (mut ui, view) = shown(marked.node());
-	let dirs = |ui: &mut Ui<Host>, at| {
-		[view.end_of_textblock(ui, at, Dir::Up), view.end_of_textblock(ui, at, Dir::Down)]
-	};
-	assert_eq!(dirs(&mut ui, marked.tag("a")), [true, false]);
-	assert_eq!(dirs(&mut ui, marked.tag("b")), [false, false]);
-	assert_eq!(dirs(&mut ui, marked.tag("c")), [false, true]);
+	let (ui, view) = shown(marked.node());
+	let dirs =
+		|at| [view.end_of_textblock(&ui, at, Dir::Up), view.end_of_textblock(&ui, at, Dir::Down)];
+	assert_eq!(dirs(marked.tag("a")), [true, false]);
+	assert_eq!(dirs(marked.tag("b")), [false, false]);
+	assert_eq!(dirs(marked.tag("c")), [false, true]);
 }
 
 #[test]
@@ -511,7 +507,7 @@ fn a_keystroke_redraws_only_its_paragraph() {
 
 /// `built`'s document after `f`'s transform, drawn over it in `view`.
 fn step(
-	ui: &mut Ui<Host>,
+	ui: &mut Document,
 	view: &mut DocView,
 	doc: &Node,
 	f: impl FnOnce(&mut Transform) -> Result<&mut Transform, StepError>,
@@ -599,7 +595,7 @@ fn swatches_and_severity_pills_draw_as_the_renderer_draws_them() {
 	]
 	.node()
 	.clone();
-	let (mut ui, view) = shown(&doc);
+	let (ui, view) = shown(&doc);
 	let para = view.node_dom(0).expect("drawn");
 	let kids = ui.children(para).to_vec();
 	let swatch = kids
@@ -646,8 +642,8 @@ fn swatches_and_severity_pills_draw_as_the_renderer_draws_them() {
 
 	// Positions run through the decorated text.
 	for pos in all_positions(&doc) {
-		let c = view.coords_at_pos(&mut ui, pos, 1).expect("laid out");
-		assert_eq!(view.pos_at_coords(&mut ui, c.x, c.y + 1.0).map(|h| h.pos), Some(pos), "{c:?}");
+		let c = view.coords_at_pos(&ui, pos, 1).expect("laid out");
+		assert_eq!(view.pos_at_coords(&ui, c.x, c.y + 1.0).map(|h| h.pos), Some(pos), "{c:?}");
 	}
 }
 
@@ -688,10 +684,11 @@ fn bolding_before_other_marked_text_redraws_the_paragraph() {
 		.expect("applies");
 	let back = tr.doc().clone();
 	view.update(&mut ui, &back, &mut PlainViews);
+	ui.update(ui.now);
 	assert_eq!(ui.text_content(para), "A fixture with every x: strong, emphasis, y");
 	for pos in all_positions(&back) {
-		let c = view.coords_at_pos(&mut ui, pos, 1).expect("laid out");
-		assert_eq!(view.pos_at_coords(&mut ui, c.x, c.y + 1.0).map(|h| h.pos), Some(pos));
+		let c = view.coords_at_pos(&ui, pos, 1).expect("laid out");
+		assert_eq!(view.pos_at_coords(&ui, c.x, c.y + 1.0).map(|h| h.pos), Some(pos));
 	}
 }
 
@@ -731,10 +728,10 @@ fn moved_blocks_keep_their_dom() {
 	for (at, was) in [0, 1, 2, 3, 4, 5].into_iter().enumerate() {
 		assert_eq!(dom_of(&view, &up, at), before[was]);
 	}
-	let caret = view.coords_at_pos(&mut ui, 1, 1).expect("laid out");
+	let caret = view.coords_at_pos(&ui, 1, 1).expect("laid out");
 	assert_eq!(
 		view
-			.pos_at_coords(&mut ui, caret.x, caret.y + 1.0)
+			.pos_at_coords(&ui, caret.x, caret.y + 1.0)
 			.map(|h| h.pos),
 		Some(1)
 	);
@@ -845,11 +842,11 @@ fn a_megabyte_mounts_laying_out_the_viewport_and_types_touching_one_section() {
 		cur = next;
 	}
 	let caret = view
-		.coords_at_pos(&mut ui, p1 + 50, 1)
+		.coords_at_pos(&ui, p1 + 50, 1)
 		.expect("near the top: laid out");
 	assert!(caret.h > 0.0);
 	let far = cur.content().size() - 3;
-	assert_eq!(view.coords_at_pos(&mut ui, far, 1), None, "the end is not laid out");
+	assert_eq!(view.coords_at_pos(&ui, far, 1), None, "the end is not laid out");
 }
 
 #[test]
@@ -881,8 +878,8 @@ struct Figures {
 	destroyed: usize,
 }
 
-impl NodeViews<Host> for Figures {
-	fn render(&mut self, ui: &mut Ui<Host>, node: &Node) -> Option<NodeView> {
+impl NodeViews for Figures {
+	fn render(&mut self, ui: &mut Document, node: &Node) -> Option<NodeView> {
 		if node.kind() != NodeType::CodeBlock || node.attrs().language() != Some("mermaid") {
 			return None;
 		}
@@ -893,7 +890,7 @@ impl NodeViews<Host> for Figures {
 		Some(NodeView { dom: fig, content_dom: None })
 	}
 
-	fn update(&mut self, _ui: &mut Ui<Host>, _view: &NodeView, _node: &Node) -> bool {
+	fn update(&mut self, _ui: &mut Document, _view: &NodeView, _node: &Node) -> bool {
 		true
 	}
 
@@ -904,7 +901,7 @@ impl NodeViews<Host> for Figures {
 			.map_or_default(|at| vec![Highlight { range: at..at + 2, class: Rc::from("kw") }])
 	}
 
-	fn destroy(&mut self, _ui: &mut Ui<Host>, _dom: NodeId) {
+	fn destroy(&mut self, _ui: &mut Document, _dom: NodeId) {
 		self.destroyed += 1;
 	}
 }
@@ -938,11 +935,8 @@ fn host_views_draw_figures_as_units_and_highlight_code() {
 		.expect("a highlight span");
 	assert_eq!(dom_text(&ui, kw), "fn");
 	for pos in code_start..=code_start + 6 {
-		let c = view.coords_at_pos(&mut ui, pos, 1).expect("laid out");
-		let back = view
-			.pos_at_coords(&mut ui, c.x, c.y + 1.0)
-			.expect("hit")
-			.pos;
+		let c = view.coords_at_pos(&ui, pos, 1).expect("laid out");
+		let back = view.pos_at_coords(&ui, c.x, c.y + 1.0).expect("hit").pos;
 		assert_eq!(back, pos);
 	}
 
@@ -964,8 +958,8 @@ fn host_views_draw_figures_as_units_and_highlight_code() {
 /// typeset formula is).
 struct Formulas;
 
-impl NodeViews<Host> for Formulas {
-	fn render(&mut self, ui: &mut Ui<Host>, node: &Node) -> Option<NodeView> {
+impl NodeViews for Formulas {
+	fn render(&mut self, ui: &mut Document, node: &Node) -> Option<NodeView> {
 		if node.kind() != NodeType::InlineMath {
 			return None;
 		}
@@ -997,20 +991,17 @@ fn the_caret_keeps_its_lines_height_beside_units() {
 	let (mut ui, mut view) = mount();
 	view.update(&mut ui, &doc, &mut Formulas);
 	ui.update(0.0);
-	let line = view.coords_at_pos(&mut ui, 1, 1).expect("laid out");
+	let line = view.coords_at_pos(&ui, 1, 1).expect("laid out");
 	for pos in all_positions(&doc) {
 		for side in [-1, 1] {
-			let c = view.coords_at_pos(&mut ui, pos, side).expect("laid out");
+			let c = view.coords_at_pos(&ui, pos, side).expect("laid out");
 			assert!(
 				(c.y - line.y).abs() < 0.5 && (c.h - line.h).abs() < 0.5,
 				"{pos} (side {side}): {c:?} is not the line's {line:?}"
 			);
 		}
-		let c = view.coords_at_pos(&mut ui, pos, 1).expect("laid out");
-		let found = view
-			.pos_at_coords(&mut ui, c.x, c.y + 1.0)
-			.expect("a hit")
-			.pos;
+		let c = view.coords_at_pos(&ui, pos, 1).expect("laid out");
+		let found = view.pos_at_coords(&ui, c.x, c.y + 1.0).expect("a hit").pos;
 		assert_eq!(found, pos, "{c:?}");
 	}
 }
@@ -1019,15 +1010,15 @@ fn the_caret_keeps_its_lines_height_beside_units() {
 fn selection_rects_cover_text_atoms_and_empty_blocks() {
 	let built = doc_![p!["<a>one ", img(), " two"], p![], p!["three<b> four"]];
 	let doc = built.node().clone();
-	let (mut ui, view) = shown(&doc);
+	let (ui, view) = shown(&doc);
 	let mut out = Vec::new();
-	view.selection_rects(&mut ui, built.tag("a"), built.tag("b"), &mut out);
+	view.selection_rects(&ui, built.tag("a"), built.tag("b"), &mut out);
 	assert!(out.len() >= 4, "{out:?}");
 	let first = view
-		.coords_at_pos(&mut ui, built.tag("a"), 1)
+		.coords_at_pos(&ui, built.tag("a"), 1)
 		.expect("laid out");
 	let last = view
-		.coords_at_pos(&mut ui, built.tag("b"), -1)
+		.coords_at_pos(&ui, built.tag("b"), -1)
 		.expect("laid out");
 	assert!(
 		out.iter()

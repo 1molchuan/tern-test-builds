@@ -9,9 +9,16 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 	let _span = tracing::trace_span!("file_tick", count = visible.len()).entered();
 	let now = app.ui.now;
 	let mut frames = false;
-	each_view(app, visible, |ui, view, doc| {
-		frames |= view.tick(ui, doc, now, window);
-	});
+	for &id in visible {
+		if app.files.block(id).is_some()
+			&& let Some(handle) = app
+				.stage
+				.registered::<stencil_editor::FileHandle>(id)
+				.copied()
+		{
+			frames |= handle.tick(&mut app.ui, now, window);
+		}
+	}
 	if first_changes(app, visible) {
 		// The widget bar names the caret's new line.
 		app.render();
@@ -29,45 +36,59 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 	frames
 }
 
+/// Returns the mounted [`stencil_editor::FileHandle`] for file block `id`, if
+/// any.
+pub(super) fn file_handle(app: &Tern, id: u64) -> Option<stencil_editor::FileHandle> {
+	if id == crate::view::quicklook::BLOCK {
+		return crate::view::quicklook::editor(app);
+	}
+	app.stage
+		.registered::<stencil_editor::FileHandle>(id)
+		.copied()
+}
+
+/// Returns the mounted [`stencil_code::CodeHandle`] inside file block `id`, if
+/// any.
+pub(super) fn code_handle(app: &Tern, id: u64) -> Option<stencil_code::CodeHandle> {
+	file_handle(app, id)?.view(&app.ui).and_then(FileView::code)
+}
+
 /// Moves the visible views waiting for their file's first change there
 /// once its diff landed ([`FirstChange`]); whether any moved.
 pub(super) fn first_changes(app: &mut Tern, visible: &[u64]) -> bool {
 	let Tern { ui, stage, files, .. } = app;
-	let Files { blocks, block_index, docs, doc_index, .. } = files;
 	let mut moved = false;
 	for &id in visible {
-		let Some(&idx) = block_index.get(&id) else {
+		let Some(&handle) = stage.registered::<FileHandle>(id) else {
 			continue;
 		};
-		let shown = &mut blocks[idx];
-		if shown.first == FirstChange::Off {
+		let root = handle.root();
+		let Some(mut first @ FirstChange::Armed(_)) = ui.state::<FirstChange>(root).copied() else {
 			continue;
+		};
+		let Some(doc) = files.doc_of_block(id).filter(|d| d.load == Load::Ready) else {
+			continue;
+		};
+		let Some(text) = &doc.text else { continue };
+		let text = text.borrow();
+		if let Some(did_move) =
+			handle.with_view(ui, |ui, view| first.advance(ui, view, &text, doc.git_known))
+		{
+			ui.set_state(root, first);
+			moved |= did_move;
 		}
-		let Some(doc) = doc_index
-			.get(&shown.doc)
-			.and_then(|&i| docs.get(i))
-			.filter(|d| d.load == Load::Ready)
-		else {
-			continue;
-		};
-		let (Some(text), Some(view)) = (&doc.text, stage.file_mut(shown.id)) else {
-			continue;
-		};
-		moved |= shown.first.advance(ui, view, &text.borrow(), doc.git_known);
 	}
 	moved
 }
 
-/// Fits the visible file blocks' views, the peek's and the draft editor's to
-/// the frame's layout ([`stencil_window::Doc::fit`]).
+/// Fits file block `id`'s view to the frame's layout
+/// ([`stencil_window::Doc::fit`]) while it is drawn.
 ///
 /// A rendered Markdown caret and selection move with text a resize reflowed
 /// in this frame.
-pub fn fit(app: &mut Tern, visible: &[u64]) {
-	let _span = tracing::trace_span!("file_fit", count = visible.len()).entered();
-	each_view(app, visible, |ui, view, doc| view.fit(ui, doc.as_deref()));
-	crate::view::quicklook::fit(app);
-	crate::view::draft::fit(app);
+pub(super) fn fit(app: &mut Tern, id: u64) {
+	let _span = tracing::trace_span!("file_fit", id).entered();
+	each_view(app, &[id], |ui, view, doc| view.fit(ui, doc.as_deref()));
 }
 
 /// Runs `f` on the view of each file block in `visible`, with its document
@@ -75,19 +96,22 @@ pub fn fit(app: &mut Tern, visible: &[u64]) {
 pub(super) fn each_view(
 	app: &mut Tern,
 	visible: &[u64],
-	mut f: impl FnMut(&mut Ui<Tern>, &mut FileView, Option<&mut Document>),
+	mut f: impl FnMut(&mut stencil_ui::Document, &mut FileView, Option<&mut Document>),
 ) {
 	let Tern { ui, stage, files, .. } = app;
 	for &id in visible {
 		let Some(shown) = files.block(id) else {
 			continue;
 		};
-		let Some(view) = stage.file_mut(shown.id) else {
+		let Some(handle) = stage
+			.registered::<stencil_editor::FileHandle>(shown.id)
+			.copied()
+		else {
 			continue;
 		};
 		let text = files.doc(shown.doc).and_then(|d| d.text.as_ref());
 		let mut doc = text.map(|t| t.borrow_mut());
-		f(ui, view, doc.as_deref_mut());
+		handle.with_view(ui, |ui, view| f(ui, view, doc.as_deref_mut()));
 	}
 }
 
@@ -97,11 +121,14 @@ pub fn record_soon(app: &mut Tern) {
 	if std::mem::replace(&mut app.files.recording, true) {
 		return;
 	}
-	app.ui.after(RECORD_MS, |app: &mut Tern| {
-		app.files.recording = false;
-		if record(app, None) {
-			app.session.publish();
-		}
+	let owner = app.ui.body();
+	app.ui.after_for(owner, RECORD_MS, |doc| {
+		crate::view::defer(doc, |app| {
+			app.files.recording = false;
+			if record(app, None) {
+				app.session.publish();
+			}
+		});
 	});
 }
 
@@ -115,7 +142,7 @@ pub(super) fn record(app: &mut Tern, only: Option<u64>) -> bool {
 	for shown in files
 		.blocks
 		.iter()
-		.filter(|s| s.placed && only.is_none_or(|id| id == s.id))
+		.filter(|s| only.is_none_or(|id| id == s.id))
 	{
 		let Some(text) = files
 			.doc(shown.doc)
@@ -124,11 +151,17 @@ pub(super) fn record(app: &mut Tern, only: Option<u64>) -> bool {
 		else {
 			continue;
 		};
-		let Some(view) = stage.file_mut(shown.id) else {
+		let Some(handle) = stage
+			.registered::<stencil_editor::FileHandle>(shown.id)
+			.copied()
+		else {
 			continue;
 		};
+		if ui.state::<FirstChange>(handle.root()).is_none() {
+			continue;
+		}
 		let text = text.borrow();
-		let Some(position) = view.position(ui, &text) else {
+		let Some(Some(position)) = handle.with_view(ui, |ui, view| view.position(ui, &text)) else {
 			continue;
 		};
 		let Some(block) = session.pane(shown.id).and_then(Pane::file) else {

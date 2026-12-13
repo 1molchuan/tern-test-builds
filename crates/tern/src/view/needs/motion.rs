@@ -33,7 +33,7 @@ use stencil_kit::motion::{
 	self as kit, Frame, OUT, fling::SpringParams, frames, spring_frames, timing,
 };
 use stencil_ui::{
-	NodeId, Ui,
+	Document, NodeId,
 	anim::{AnimId, Fill, Timing},
 	css::{Keyword, Property as P, TimingFunction},
 	gfx::Rect,
@@ -188,7 +188,7 @@ pub(super) fn before(app: &mut Tern, shelf: Shelf, next: &Shape) -> Before {
 			.collect();
 	let mut was = HashMap::default();
 	for (part, node, depth) in parts {
-		was.insert(part, Was { rect: app.ui.rect(node), depth });
+		was.insert(part, Was { rect: app.ui.rect(node).raw(), depth });
 	}
 	for anim in std::mem::take(&mut surface_mut(app, shelf).motion.flights) {
 		app.ui.anim_cancel(anim);
@@ -281,7 +281,7 @@ fn ghost(app: &mut Tern, shelf: Shelf, node: NodeId, at: Rect, later: bool) {
 		ui.remove(node);
 		return;
 	}
-	let origin = ui.rect(layer);
+	let origin = ui.rect(layer).raw();
 	let zoom = ui.zoom_of(layer);
 	// Lifted, not detached: what plays on it (a hand's offset fading, the
 	// answered line) goes on where it was.
@@ -382,9 +382,9 @@ pub(super) fn settle(
 		if fresh(group) {
 			continue;
 		}
-		let to = app.ui.rect(node);
+		let to = app.ui.rect(node).raw();
 		let layout = match stacks.iter().find(|s| s.0 == group) {
-			Some(s) if plate => app.ui.rect(s.3),
+			Some(s) if plate => app.ui.rect(s.3).raw(),
 			_ => to,
 		};
 		let lean = tilt * f64::from(depth(plate, at));
@@ -413,14 +413,14 @@ pub(super) fn settle(
 	let mut slides = Vec::new();
 	let stays = stacks
 		.iter()
-		.filter(|s| !kit::leaving(&app.ui, s.2))
+		.filter(|s| !app.ui.is_exiting(s.2))
 		.map(|s| (Part::Head(s.0), s.2))
 		.chain(more.map(|n| (Part::More, n)));
 	for (part, node) in stays.collect::<Vec<_>>() {
 		let Some(from) = was.get(&part).map(|w| w.rect).filter(|r| r.h > 0.0) else {
 			continue;
 		};
-		let to = app.ui.rect(node);
+		let to = app.ui.rect(node).raw();
 		if to.h > 0.0 {
 			slides.push((node, from, to));
 		}
@@ -468,7 +468,7 @@ fn tilt(app: &Tern, root: NodeId) -> f64 {
 /// of it), scaled evenly, leaning as it goes. `transform` alone, about the
 /// bottom edge's middle as the stylesheet sets it; `zoom` turns window px
 /// into the card's own. `None` when it shows where it rests.
-fn travel(ui: &mut Ui<Tern>, t: &Travel, spring: SpringParams, zoom: f32) -> Option<AnimId> {
+fn travel(ui: &mut Document, t: &Travel, spring: SpringParams, zoom: f32) -> Option<AnimId> {
 	let mid = |r: Rect| f64::from(r.x) + f64::from(r.w) / 2.0;
 	let foot = |r: Rect| f64::from(r.y) + f64::from(r.h);
 	let (x0, x1, y0, y1) = (mid(t.from), mid(t.to), foot(t.from), foot(t.to));
@@ -509,7 +509,7 @@ fn travel(ui: &mut Ui<Tern>, t: &Travel, spring: SpringParams, zoom: f32) -> Opt
 /// Has `node`, resting at `to`, slide there from `from` (window px) on
 /// `spring`; `None` when it didn't move.
 fn slide(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	node: NodeId,
 	from: Rect,
 	to: Rect,
@@ -528,7 +528,7 @@ fn slide(
 }
 
 /// Has a new stack slide in from the right on `spring`.
-fn arrive(ui: &mut Ui<Tern>, node: NodeId, spring: SpringParams) -> AnimId {
+fn arrive(ui: &mut Document, node: NodeId, spring: SpringParams) -> AnimId {
 	let (keys, ms) = spring_frames(spring.k, spring.c, |x, _, _| {
 		Frame::new().set(P::Transform, kit::translate(f64::from(ARRIVE) * (1.0 - x), 0.0))
 	});
@@ -536,7 +536,7 @@ fn arrive(ui: &mut Ui<Tern>, node: NodeId, spring: SpringParams) -> AnimId {
 }
 
 /// Fades a newcomer in, to whatever opacity it rests at.
-fn fade(ui: &mut Ui<Tern>, node: NodeId) {
+fn fade(ui: &mut Document, node: NodeId) {
 	let keys = frames([Frame::new().at(0.0).set(P::Opacity, "0"), Frame::new().at(1.0)]);
 	ui.animate(node, keys, timing(FADE_MS, OUT, Fill::Backwards));
 }
@@ -550,12 +550,12 @@ pub(super) fn head(app: &mut Tern, shelf: Shelf, head: NodeId, open: bool, fresh
 	let ui = &mut app.ui;
 	match (open, moving) {
 		(true, _) => {
-			kit::stay(ui, head);
+			ui.cancel_exit(head);
 			ui.set_attr(head, "hidden", false);
 		},
 		(false, true) => kit::leave(ui, head, move |ui| ui.set_attr(head, "hidden", true)),
 		(false, false) => {
-			kit::stay(ui, head);
+			ui.cancel_exit(head);
 			ui.set_attr(head, "hidden", true);
 		},
 	}
@@ -582,7 +582,7 @@ pub(super) fn head(app: &mut Tern, shelf: Shelf, head: NodeId, open: bool, fresh
 
 /// Bumps the count `count` on a folded front's icon: a card joined its
 /// stack.
-pub(super) fn bump(ui: &mut Ui<Tern>, count: NodeId) {
+pub(super) fn bump(ui: &mut Document, count: NodeId) {
 	let keys = frames([
 		Frame::new().set(P::Transform, "scale(1)").ease(OUT),
 		Frame::new()
@@ -610,7 +610,7 @@ pub(super) fn ring(app: &mut Tern, shelf: Shelf, sel: Option<Key>, shown: bool) 
 		.and_then(|(a, b)| Some((sf.cards.get(&a)?.ring, sf.cards.get(&b)?.ring)));
 	let ui = &mut app.ui;
 	// Where the hairline shows now, its glide under way included.
-	let places = rings.map(|(from, to)| (to, ui.rect(from), ui.rect(to)));
+	let places = rings.map(|(from, to)| (to, ui.rect(from).raw(), ui.rect(to).raw()));
 	if let Some(glide) = glide {
 		ui.anim_cancel(glide);
 	}

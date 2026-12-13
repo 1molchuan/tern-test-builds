@@ -17,15 +17,15 @@
 //! `:hover` / `:active` / `:focus*` state flags, pointer capture, the cursor
 //! (CSS `cursor`, I-beam over selectable text) and the tooltip to show
 //! (`title`, or an icon-only control's `aria-label`, after the pointer rests;
-//! see [`Tooltip`]). Popups registered with [`Ui::light_dismiss`] close when
+//! see [`Tooltip`]). Popups presented as light-dismiss top layers close when
 //! a press, scroll or pinch starts outside them, before any handler sees it.
 //! System drag and drop follows HTML5's (`dragenter`,
 //! `dragover`, `dragleave`, `drop`, `dragend`): drops onto the window reach
 //! the element under the pointer that accepts them in `DragOver`
 //! ([`Event::set_drop_operation`], [`InputState::drop_operation`]), and
 //! [`Document::start_drag`] drags the app's data out (or within the window,
-//! where the host drags nothing out: [`Ui::drag_inside`]). Text fields are
-//! spell-checked through a driver-provided [`spelling::SpellChecker`]
+//! where the host drags nothing out: [`Document::drag_inside`]). Text fields
+//! are spell-checked through a driver-provided [`spelling::SpellChecker`]
 //! following the HTML `spellcheck` attribute ([`spelling`]). A host whose
 //! text system edits fields itself (Apple Pencil writing on iPadOS) finds
 //! the fields under the pencil ([`Document::handwriting_fields`]), focuses
@@ -69,20 +69,20 @@
 //! Pencil double taps and squeezes arrive at the focused element as
 //! [`EventKind::Pencil`]. Momentum and springs keep
 //! [`Document::update`] asking for frames; the long-press timer is part of
-//! [`Ui::next_timer_due`] and fires from [`crate::run_callbacks`]. Where the
-//! platform ends trackpad scrolls without momentum
+//! [`Document::next_timer_due`] and fires from [`Document::run_callbacks`].
+//! Where the platform ends trackpad scrolls without momentum
 //! ([`crate::HostCaps::kinetic_wheel`]), the engine coasts them on itself as
-//! momentum-phase Wheel events, sent from [`crate::run_callbacks`].
+//! momentum-phase Wheel events, sent from [`Document::run_callbacks`].
 //! Overlay scrollbars flash when the pointer enters their container, stay
 //! shown while it is over one, and drag by their thumb ([`scrollbar`]); a
 //! text selection dragged past a scroll container's edge scrolls it
 //! ([`autoscroll`]).
 //!
-//! Handlers receive the whole app (`&mut A`); the UI is reached through
-//! [`crate::HasUi::ui`] between handler calls, so handlers may mutate the tree
+//! Handlers receive `&mut Document`, so handlers may mutate the tree
 //! freely (removed nodes are skipped). Events raised by default actions and
 //! document-level calls (Focus, Blur, Input, Scroll) are queued and delivered
-//! at the end of [`Ui::handle_input`] (or by [`Ui::dispatch_pending`]).
+//! at the end of [`Document::handle_input`] (or by
+//! [`Document::dispatch_pending`]).
 
 mod assist;
 mod autoscroll;
@@ -126,9 +126,9 @@ pub(crate) use caret::{caret_due, caret_fading, caret_opacity, caret_paint};
 pub use drag::{DragImage, DragOut};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
 pub(crate) use field::input_scroll;
-pub use field::{FieldBehavior, FieldHighlight, FieldMetrics};
+pub use field::{FieldBehavior, FieldHighlight, FieldIdentity, FieldMetrics, FieldSpan};
 pub(crate) use handles::paint as paint_handles;
-pub use host_text::{FieldLine, HostText};
+pub use host_text::{FieldLine, FieldLinesKey, HostText};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 pub(crate) use scroll::{align_axis, programmatic_scroller};
 pub(crate) use select::Bounds;
@@ -144,7 +144,7 @@ pub use stencil_input::{
 };
 pub use tooltip::{HoverTiming, HoverWatch, Tooltip};
 
-use crate::{Document, ElementState, HasUi, HostRequest, NodeId, Ui, gfx, paint::Hits};
+use crate::{Document, ElementState, HostRequest, NodeId, gfx, paint::Hits};
 
 /// A position in the document's text: a text node and a byte offset into it.
 ///
@@ -157,12 +157,25 @@ pub struct TextPos {
 	pub node:   NodeId,
 	/// Byte offset into the node's text.
 	pub offset: usize,
+	revision:   u64,
 }
 
 impl TextPos {
-	/// Offset `offset` of text node `node`.
-	pub const fn new(node: NodeId, offset: usize) -> Self {
-		Self { node, offset }
+	/// Capture a byte boundary in the node's current revision. Consumers reject
+	/// removed nodes, superseded revisions and offsets inside a UTF-8 character.
+	pub fn new(doc: &Document, node: NodeId, offset: usize) -> Self {
+		Self { node, offset, revision: doc.node(node).text_revision }
+	}
+
+	/// Whether this boundary point still indexes the revision it was taken from.
+	pub fn is_current(self, doc: &Document) -> bool {
+		let node = doc.node(self.node);
+		doc.contains(self.node)
+			&& self.revision == node.text_revision
+			&& match &node.kind {
+				crate::NodeKind::Text(text) => text.is_char_boundary(self.offset),
+				crate::NodeKind::Element(_) => self.offset == 0,
+			}
 	}
 }
 
@@ -220,8 +233,8 @@ pub enum SwipeKind {
 	Fingers,
 }
 
-/// Raw input fed to [`Ui::handle_input`] (translated from platform events by
-/// the host). Positions are viewport CSS px.
+/// Raw input fed to [`Document::handle_input`] (translated from platform events
+/// by the host). Positions are viewport CSS px.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(missing_docs, reason = "variant docs describe their fields; x/y/mods are uniform")]
 pub enum InputEvent {
@@ -332,92 +345,95 @@ pub enum InputEvent {
 #[derive(Clone, Debug)]
 pub struct Event {
 	/// What happened.
-	pub kind:         EventKind,
+	pub kind:           EventKind,
 	/// The innermost node the event is about.
-	pub target:       NodeId,
+	pub target:         NodeId,
 	/// The node whose handler is running (changes while bubbling).
-	pub current:      NodeId,
+	pub current:        NodeId,
+	/// Why a layer received [`EventKind::Dismiss`]. Only meaningful for that
+	/// event.
+	pub dismiss_reason: crate::top_layer::DismissReason,
 	/// Pointer position in viewport CSS px (pointer and wheel events).
-	pub x:            f32,
+	pub x:              f32,
 	/// Pointer position in viewport CSS px.
-	pub y:            f32,
+	pub y:              f32,
 	/// Button for pointer down/up/click.
-	pub button:       PointerButton,
+	pub button:         PointerButton,
 	/// The pointer behind a pointer, click or force-click event (the mouse
 	/// for others).
-	pub pointer:      Pointer,
+	pub pointer:        Pointer,
 	/// Gesture phase (`Magnify`, `Rotate`, `Swipe`, a trackpad's `Wheel`).
-	pub phase:        ScrollPhase,
+	pub phase:          ScrollPhase,
 	/// Momentum phase of a `Wheel` after the fingers lifted (the platform's
 	/// or the engine's coast).
-	pub momentum:     ScrollPhase,
+	pub momentum:       ScrollPhase,
 	/// Zoom factor of this `Magnify` step (1 otherwise).
-	pub scale:        f32,
+	pub scale:          f32,
 	/// Rotation of this `Rotate` step in degrees, positive clockwise.
-	pub rotation:     f32,
+	pub rotation:       f32,
 	/// The way the fingers moved (`Swipe`).
-	pub swipe:        Option<SwipeDirection>,
+	pub swipe:          Option<SwipeDirection>,
 	/// What made a `Swipe`.
-	pub swipe_kind:   SwipeKind,
+	pub swipe_kind:     SwipeKind,
 	/// A `Swipe`'s progress toward navigating, `0..=1`.
-	pub progress:     f32,
+	pub progress:       f32,
 	/// Click count (1, 2, …) for pointer down / click / dblclick.
-	pub clicks:       u32,
+	pub clicks:         u32,
 	/// Wheel deltas in CSS px (web convention). Unlike the DOM's, a `Wheel`
 	/// handler may rewrite them: the default scroll moves by what they hold
 	/// after dispatch (a tab strip turning a vertical wheel sideways).
-	pub delta:        gfx::Vec2,
+	pub delta:          gfx::Vec2,
 	/// Whether wheel deltas are pixel-precise (trackpad).
-	pub precise:      bool,
+	pub precise:        bool,
 	/// Modifier keys.
-	pub mods:         Modifiers,
+	pub mods:           Modifiers,
 	/// Key for key events.
-	pub key:          Option<Key>,
+	pub key:            Option<Key>,
 	/// The physical key of a `KeyDown` or `KeyUp`.
-	pub physical:     Physical,
+	pub physical:       Physical,
 	/// What the drag carries (drag events).
-	pub kinds:        DragKinds,
+	pub kinds:          DragKinds,
 	/// Operations the drag source allows (drag events).
-	pub allowed:      DragOps,
+	pub allowed:        DragOps,
 	/// What was dropped (`Drop`).
-	pub data:         Option<DragData>,
+	pub data:           Option<DragData>,
 	/// What the native view reported (`Native`), as its extension's type
 	/// ([`Event::native`] reads it).
-	pub native:       Option<std::rc::Rc<dyn std::any::Any>>,
+	pub native:         Option<std::rc::Rc<dyn std::any::Any>>,
 	/// The text input (`BeforeInput`).
-	pub before_input: Option<BeforeInput>,
+	pub before_input:   Option<BeforeInput>,
 	/// Where the pointer of a `PointerMove` will probably be next, oldest
 	/// first, when the host predicted it ([`Document::set_predicted`]; DOM
 	/// `getPredictedEvents()`): empty otherwise.
-	pub predicted:    Vec<PointerSample>,
+	pub predicted:      Vec<PointerSample>,
 	/// The Apple Pencil gesture (`Pencil`).
-	pub pencil:       Option<Pencil>,
+	pub pencil:         Option<Pencil>,
 	/// The transitioned longhand (`TransitionEnd`, `TransitionCancel`).
-	pub property:     Option<crate::css::Property>,
+	pub property:       Option<crate::css::Property>,
 	/// The `animation-name` (`AnimationEnd`, `AnimationCancel`).
-	pub animation:    Option<Rc<str>>,
+	pub animation:      Option<Rc<str>>,
 	/// When it happened, in document time ms: the host's timestamp of the
 	/// input behind it ([`Document::set_input_time`]), else the document
 	/// clock ([`Document::now`]) when it was dispatched (synthesized and
 	/// scenario input, events outside input).
-	pub time:         f64,
+	pub time:           f64,
 	/// A `Scroll` that scroll anchoring made ([`crate::anchor`]): content
 	/// changed above the scrollport and the offset followed it, so what
 	/// shows did not move. Handlers that treat scrolls as the user's (a
 	/// view unpinning from its end) ignore these.
-	pub anchored:     bool,
-	stopped:          bool,
-	prevented:        bool,
+	pub anchored:       bool,
+	stopped:            bool,
+	prevented:          bool,
 	/// The node whose handler first called [`Event::prevent`] (the claimant
 	/// of a `Swipe` `Began`).
-	prevented_by:     Option<NodeId>,
+	prevented_by:       Option<NodeId>,
 	/// [`Event::keep_focus`] was called.
-	focus_kept:       bool,
+	focus_kept:         bool,
 	/// The drop operation: the answer (`DragOver`), the accepted operation
 	/// (`Drop`) or the performed one (`DragEnd`).
-	drop_op:          Option<DropOp>,
+	drop_op:            Option<DropOp>,
 	/// The node whose handler answered first ([`Event::set_drop_operation`]).
-	answered:         Option<NodeId>,
+	answered:           Option<NodeId>,
 }
 
 impl Event {
@@ -427,6 +443,7 @@ impl Event {
 			kind,
 			target,
 			current: target,
+			dismiss_reason: crate::top_layer::DismissReason::Request,
 			x: 0.0,
 			y: 0.0,
 			button: PointerButton::Primary,
@@ -502,8 +519,9 @@ impl Event {
 	}
 
 	/// Stops propagation (DOM `stopPropagation`): bubbling to ancestors, or,
-	/// from a capture-phase handler ([`Ui::on_capture`](crate::Ui::on_capture)),
-	/// the rest of the path down to the target and back.
+	/// from a capture-phase handler
+	/// ([`Document::on_capture`](crate::Document::on_capture)), the rest of the
+	/// path down to the target and back.
 	pub const fn stop(&mut self) {
 		self.stopped = true;
 	}
@@ -682,42 +700,49 @@ pub struct DragEvent<'a> {
 /// other elements carry one pointer for it.
 #[derive(Debug, Default)]
 pub struct NodeInput {
+	/// Explicit scroll writes (not layout clamps or anchor correction).
+	pub(crate) scroll_revision: u64,
 	/// Horizontal scroll of an `<input>`'s text in CSS px (keeps the caret
 	/// visible; a `<textarea>` scrolls as a scroll container instead).
-	pub scroll_x:         f32,
+	pub scroll_x: f32,
 	/// Document time (ms) of the last scroll of this container (overlay
 	/// scrollbar fade).
-	pub last_scroll:      f64,
+	pub last_scroll: f64,
 	/// Rubber-band displacement of a scroll container's content past its
 	/// scroll range `[x, y]` in CSS px, in scroll-offset terms (negative past
 	/// the start, positive past the end): a touch pan stretching past an edge,
 	/// or momentum overshooting one, until it springs back. Paint only
 	/// ([`crate::Node::painted_scroll`]); the scroll offset stays in range.
-	pub overscroll:       gfx::Vec2,
+	pub overscroll: gfx::Vec2,
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
-	ime_off:              bool,
+	ime_off: bool,
 	/// This text input takes a secret, as a password input does
 	/// ([`Document::set_secret`]).
-	secret:               bool,
+	secret: bool,
 	/// Text-field state, boxed on the element's first edit (`None` reads as
 	/// [`FieldState::EMPTY`]).
-	field:                Option<Box<FieldState>>,
+	field: Option<Box<FieldState>>,
 	/// The edit context (elements given one with
 	/// [`Document::set_edit_context`]).
-	pub(crate) edit:      Option<Box<edit::EditState>>,
+	pub(crate) edit: Option<Box<edit::EditState>>,
 	/// The text the app keeps in place of the value
 	/// ([`Document::set_host_text`]).
 	pub(crate) host_text: Option<Box<host_text::HostText>>,
+	/// Host text identity for delayed selections; excludes glyph/selection
+	/// updates.
+	pub(crate) host_value_revision: u64,
+	/// Host text and line stops as shared with the host's input method.
+	pub(crate) host_lines_revision: u64,
 	/// The cursor shown over the element in place of its computed `cursor`
 	/// ([`Document::set_cursor`]).
-	pub(crate) cursor:    Option<Cursor>,
+	pub(crate) cursor: Option<Cursor>,
 	/// The text a selection covering the element copies in place of its
 	/// content ([`Document::set_copy_text`]).
-	copy_text:            Option<Box<str>>,
+	copy_text: Option<Box<str>>,
 	/// What a selection inside the element copies in place of its drawn
 	/// text ([`Document::set_copy_source`]).
-	copy_source:          Option<Rc<dyn SourceCopy>>,
+	copy_source: Option<Rc<dyn SourceCopy>>,
 }
 
 /// What [`NodeInput::field`] reads for elements whose field state was never
@@ -768,42 +793,56 @@ impl NodeInput {
 #[derive(Debug, Default)]
 pub(crate) struct FieldState {
 	/// Current field value.
-	pub(crate) value:   String,
+	pub(crate) value:     String,
 	/// Caret byte offset into `value`.
-	pub(crate) caret:   usize,
+	pub(crate) caret:     usize,
 	/// Selection anchor byte offset (`== caret` when collapsed).
-	pub(crate) anchor:  usize,
+	pub(crate) anchor:    usize,
 	/// IME composition in progress, shown at `caret`.
-	pub(crate) preedit: Option<Preedit>,
+	pub(crate) preedit:   Option<Preedit>,
 	/// Document time (ms) of the last caret move; blink phase starts there.
-	caret_epoch:        f64,
+	caret_epoch:          f64,
 	/// Undo history (text fields that were edited).
-	history:            Option<Box<field::History>>,
+	history:              Option<Box<field::History>>,
 	/// Paragraph x a textarea's caret keeps across consecutive Up/Down moves.
-	goal_x:             Option<f32>,
+	goal_x:               Option<f32>,
+	/// Counts changes of the caret/anchor independently of edits to the value.
+	selection_generation: u64,
+	/// Logical identity and last model value, for controlled fields only.
+	controlled:           Option<Box<field::Controlled>>,
 	/// Counts value changes (spelling results carry the generation they were
 	/// computed for).
-	generation:         u64,
+	generation:           u64,
 	/// Spelling marks (text fields that were spell-checked).
-	spelling:           Option<Box<spelling::FieldSpelling>>,
+	spelling:             Option<Box<spelling::FieldSpelling>>,
 	/// Editing beyond plain text ([`Document::set_field_behavior`]).
-	behavior:           Option<Box<dyn FieldBehavior>>,
+	behavior:             Option<Box<dyn FieldBehavior>>,
 }
 
 impl FieldState {
 	/// A field that was never edited: what elements without field state read.
 	const EMPTY: Self = Self {
-		value:       String::new(),
-		caret:       0,
-		anchor:      0,
-		preedit:     None,
-		caret_epoch: 0.0,
-		history:     None,
-		goal_x:      None,
-		generation:  0,
-		spelling:    None,
-		behavior:    None,
+		value:                String::new(),
+		caret:                0,
+		anchor:               0,
+		preedit:              None,
+		caret_epoch:          0.0,
+		history:              None,
+		goal_x:               None,
+		generation:           0,
+		selection_generation: 0,
+		controlled:           None,
+		spelling:             None,
+		behavior:             None,
 	};
+
+	fn set_selection(&mut self, caret: usize, anchor: usize) {
+		if (self.caret, self.anchor) != (caret, anchor) {
+			self.caret = caret;
+			self.anchor = anchor;
+			self.selection_generation = self.selection_generation.wrapping_add(1);
+		}
+	}
 }
 
 /// IME marked text.
@@ -947,7 +986,7 @@ pub struct InputState {
 	/// Markdown, a table); the host takes both, and drops this one alone.
 	pub(crate) copied_html: Option<String>,
 	/// The Markdown flavor of `copied`, set with it by a copy of rendered
-	/// Markdown ([`crate::Ui::copy_markdown`]).
+	/// Markdown ([`crate::Document::copy_markdown`]).
 	pub(crate) copied_markdown: Option<String>,
 	/// A view's selected text for the system primary selection
 	/// ([`HostRequest::PrimarySelection`]).
@@ -1022,7 +1061,9 @@ pub struct InputState {
 	window_blurred: bool,
 	/// A text field's caret moved or its value changed: bring it into view
 	/// after layout.
-	reveal: bool,
+	reveal: Option<NodeId>,
+	/// The caret last followed; an explicit scroll parks the draft instead.
+	following_caret: Option<NodeId>,
 	/// Caret opacity last painted.
 	caret_alpha: f32,
 	/// Caret cycle shared by painting and scheduling.
@@ -1032,10 +1073,10 @@ pub struct InputState {
 	/// commands: handed to them if the IME passes it back as a command.
 	ime_key: Option<KeyPress>,
 	/// The host's timestamp of the input being handled (document time ms),
-	/// until [`Ui::handle_input`] returns.
+	/// until [`Document::handle_input`] returns.
 	time: Option<f64>,
 	/// The host's predicted samples of the pointer move being handled
-	/// ([`Document::set_predicted`]), until [`Ui::handle_input`] returns.
+	/// ([`Document::set_predicted`]), until [`Document::handle_input`] returns.
 	predicted: Vec<PointerSample>,
 	/// Events raised by default actions and document calls, awaiting delivery.
 	pending: VecDeque<Event>,
@@ -1072,6 +1113,8 @@ pub struct InputState {
 	two_fingers: bool,
 	/// Touch contacts and what they are doing.
 	touch: touch::TouchState,
+	/// Other independent controls pressed in this sequence.
+	lanes: SmallVec<[touch::arena::Lane; 1]>,
 	/// The press-in of the element a held touch is on.
 	hold: hold::Hold,
 	/// The selection's endpoints in tree order.
@@ -1115,6 +1158,18 @@ impl InputState {
 	/// (see [`Tooltip`]).
 	pub const fn tooltip(&self) -> Option<&Tooltip> {
 		self.tooltip.as_ref()
+	}
+
+	/// An explicit offset overrides caret-follow until the next focus/edit.
+	pub(crate) fn scrolled_field(&mut self, node: NodeId) {
+		if self.following_caret == Some(node) {
+			self.following_caret = None;
+			self.reveal = None;
+		}
+	}
+
+	pub(crate) fn viewport_resized(&mut self) {
+		self.reveal = self.following_caret.filter(|n| Some(*n) == self.focused);
 	}
 
 	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
@@ -1229,8 +1284,8 @@ impl InputState {
 	/// ([`crate::InputTuning::long_press_ms`] after it touched down), while
 	/// one is pending (drivers wake for it; [`crate::run_callbacks`] fires
 	/// it).
-	pub const fn long_press_due(&self) -> Option<f64> {
-		self.touch.long_press_due()
+	pub fn long_press_due(&self) -> Option<f64> {
+		touch::arena::due(self)
 	}
 
 	/// Whether a press extends the document text selection: a mouse drag
@@ -1243,11 +1298,11 @@ impl InputState {
 	/// Whether the fingers of the touch sequence in progress go to the
 	/// document as pointers of their own rather than pinching: the first
 	/// finger landed where `touch-action` allows no `pinch-zoom` (`none`,
-	/// `pan-x`, …), or while another pointer held a press. Hosts that
-	/// recognize multi-finger gestures themselves (iOS) deliver further
-	/// fingers raw while this holds.
+	/// `pan-x`, …), on an independently activatable control, or while another
+	/// pointer held a press. Hosts that recognize multi-finger gestures
+	/// themselves (iOS) deliver further fingers raw while this holds.
 	pub fn raw_touches(&self) -> bool {
-		self.touch.raw()
+		touch::arena::raw(self)
 	}
 }
 
@@ -1291,15 +1346,15 @@ impl Document {
 		}
 	}
 
-	/// Stamps the input the next [`Ui::handle_input`] feeds with the host's
-	/// timestamp `ms` (document time: the host's event clock mapped onto
+	/// Stamps the input the next [`Document::handle_input`] feeds with the
+	/// host's timestamp `ms` (document time: the host's event clock mapped onto
 	/// the document timeline): its events and those it raises carry it as
 	/// [`Event::time`]. Without it they carry the document clock.
 	pub const fn set_input_time(&mut self, ms: f64) {
 		self.input.time = Some(ms);
 	}
 
-	/// Hands the next [`Ui::handle_input`], a pointer move, the host's
+	/// Hands the next [`Document::handle_input`], a pointer move, the host's
 	/// predictions of where that pointer goes next (oldest first): its
 	/// `PointerMove` events carry them as [`Event::predicted`].
 	pub fn set_predicted(&mut self, samples: Vec<PointerSample>) {
@@ -1332,15 +1387,10 @@ enum Drag {
 	/// Selecting inside text field `node`; `origin` is the initially selected
 	/// byte range (anchor twice for character drags).
 	Field {
-		/// The field.
-		node:       NodeId,
 		/// Granularity.
-		unit:       Unit,
-		/// Initial range.
-		origin:     (usize, usize),
-		/// The value generation `origin` indexes ([`FieldState::generation`]):
-		/// once the value changes, the drag selects no more.
-		generation: u64,
+		unit:   Unit,
+		/// Initial byte range in its field and value generation.
+		origin: field::FieldSpan,
 	},
 	/// Selecting document text; `origin` is the initially selected range.
 	Text {
@@ -1400,6 +1450,8 @@ struct Press {
 	pointer:  Pointer,
 	/// Its last position (viewport CSS px).
 	pos:      gfx::Vec2,
+	/// Where it went down (viewport CSS px).
+	origin:   gfx::Vec2,
 	/// A handler prevented the `PointerDown` or a `PointerMove`: the document
 	/// handles the drag (a touch does not pan).
 	claimed:  bool,
@@ -1409,6 +1461,9 @@ struct Press {
 	/// The press reached Force Touch stage 2 ([`EventKind::ForceClick`]
 	/// fired).
 	forced:   bool,
+	/// The gesture arena's verdict past the slop: given to a
+	/// `data-gesture-drag` owner (`true`) or left to its target (`false`).
+	won:      Option<bool>,
 }
 
 /// The state-flag chains input maintains.
@@ -1458,7 +1513,9 @@ fn set_chain(doc: &mut Document, kind: ChainKind, node: Option<NodeId>) -> Optio
 	let mut left = Chain::new();
 	for &n in &old {
 		if !chain.contains(&n) && doc.contains(n) {
-			set_flag(doc, n, flag, false);
+			if kind != ChainKind::Active || !doc.input.lanes.iter().any(|lane| lane.active(n)) {
+				set_flag(doc, n, flag, false);
+			}
 			left.push(n);
 		}
 	}
@@ -1477,6 +1534,20 @@ fn set_chain(doc: &mut Document, kind: ChainKind, node: Option<NodeId>) -> Optio
 		ChainKind::FocusWithin => doc.input.focus_chain = old,
 	}
 	Some((left, joined))
+}
+
+/// A live subtree acquired new ancestors. Keep the existing targets (and
+/// capture/selection) while transferring their ancestor pseudo-classes.
+pub(crate) fn relinked(doc: &mut Document, root: NodeId) {
+	let state = doc.node(root).element_state;
+	if state.contains(ElementState::FOCUS_WITHIN) {
+		let focused = doc.focused();
+		set_chain(doc, ChainKind::FocusWithin, focused);
+	}
+	if state.contains(ElementState::ACTIVE) {
+		let active = doc.input.active_chain.first().copied();
+		set_chain(doc, ChainKind::Active, active);
+	}
 }
 
 /// The byte range of text node `text` covered by the document selection, if
@@ -1561,7 +1632,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 	if let Some(node) = focus::focused_field(doc) {
 		// A caret move or value change outside `handle_input` (script value,
 		// focus) is brought into view here.
-		let follow = std::mem::take(&mut doc.input.reveal);
+		let follow = doc.input.reveal.take() == Some(node);
 		if follow {
 			doc.flush();
 		}
@@ -1591,20 +1662,14 @@ pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
 /// steps the engine's trackpad momentum ([`kinetic`]) and delivers events
 /// queued outside input handling (Scroll events of momentum, snap and smooth
 /// scrolls; Focus/Blur from document calls). Returns whether a handler ran.
-/// Called by [`crate::run_callbacks`].
-pub(crate) fn run_due<A: HasUi>(app: &mut A) -> bool {
-	let mut ran = kinetic::run(app, &crate::paint::hits);
-	let doc: &mut Document = app.ui();
-	if doc
-		.input
-		.touch
-		.long_press_due()
-		.is_some_and(|due| due <= doc.now)
-	{
-		ran |= touch::long_press(app);
-		hold::sync(app.ui());
+/// Called by [`Document::run_callbacks`].
+pub(crate) fn run_due(doc: &mut Document) -> bool {
+	let mut ran = kinetic::run(doc, &crate::paint::hits);
+	if doc.input.long_press_due().is_some_and(|due| due <= doc.now) {
+		ran |= touch::arena::fire(doc);
+		hold::sync(doc);
 	}
-	dispatch::flush_pending(app) || ran
+	dispatch::flush_pending(doc) || ran
 }
 
 /// Whether input has work that can enter an app handler in [`run_due`].
@@ -1630,15 +1695,15 @@ pub(crate) enum HoverMove {
 
 impl InputState {
 	/// `node`'s box or subtree moved or changed (layout moved it or it
-	/// restyled): the next [`Ui::update_hover`] hit-tests again if the
+	/// restyled): the next [`Document::update_hover`] hit-tests again if the
 	/// pointer is where the subtree may paint.
 	pub(crate) fn moved(&mut self, node: NodeId) {
 		self.moved_within(node, None);
 	}
 
 	/// What `node` holds moved (its content scrolled or its children
-	/// changed): the next [`Ui::update_hover`] hit-tests again if the pointer
-	/// is where its descendants may paint (inside it when it clips).
+	/// changed): the next [`Document::update_hover`] hit-tests again if the
+	/// pointer is where its descendants may paint (inside it when it clips).
 	pub(crate) fn moved_inside(&mut self, node: NodeId) {
 		self.note(node, HoverMove::Inside);
 	}
@@ -1673,8 +1738,8 @@ impl InputState {
 	}
 
 	/// A node's cursor property or explicit cursor override changed: the next
-	/// [`Ui::update_hover`] recomputes the cursor without a hit test unless
-	/// geometry also moved.
+	/// [`Document::update_hover`] recomputes the cursor without a hit test
+	/// unless geometry also moved.
 	pub(crate) fn cursor_changed(&mut self, node: NodeId) {
 		if self.pointer.is_none() || self.cursor_dirty {
 			return;
@@ -1688,7 +1753,7 @@ impl InputState {
 		}
 	}
 
-	/// Notes `change` for the next [`Ui::update_hover`].
+	/// Notes `change` for the next [`Document::update_hover`].
 	fn note(&mut self, node: NodeId, change: HoverMove) {
 		if self.pointer.is_some() {
 			// Coalesce by live node, not by event count. A wheel hold or
@@ -1715,14 +1780,13 @@ impl InputState {
 	}
 }
 
-/// [`Ui::update_hover`] with an injectable hit test. Only what moved,
+/// [`Document::update_hover`] with an injectable hit test. Only what moved,
 /// scrolled, restyled or changed children where the pointer is invalidates
 /// its target (and the hovered element leaving the document); a repaint
 /// alone (such as a caret blink) skips the hit test, and so does a blurred
 /// window until it is key again, and a wheel scroll until it pauses
 /// ([`crate::InputTuning::hover_hold_ms`]).
-fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
-	let doc: &mut Document = app.ui();
+fn update_hover(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
 	let Some(pos) = doc.input.pointer else {
 		// Entering again hit-tests afresh.
 		doc.input.hover_settled();
@@ -1780,9 +1844,8 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	let hit = pointer::target(doc, hit_test(doc, pos.x, pos.y).pointer);
 	let before = doc.input.hovered;
 	let generation = doc.generation();
-	let entered = pointer::hover(app, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
-	let pending = dispatch::flush_pending(app);
-	let doc: &mut Document = app.ui();
+	let entered = pointer::hover(doc, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
+	let pending = dispatch::flush_pending(doc);
 	// Reparenting the same target can change the hovered chain and enter
 	// handlers just as a new target does.
 	let changed = before != hit || entered || pending || generation != doc.generation();
@@ -1793,48 +1856,43 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	changed
 }
 
-/// [`Ui::handle_input`] with an injectable hit test.
-fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bool {
+/// [`Document::handle_input`] with an injectable hit test.
+fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool {
 	// A drag the document carries turns its pointer's input into the events
 	// a system drag would bring.
-	if let Some(events) = drag::carry(app.ui(), &event) {
+	if let Some(events) = drag::carry(doc, &event) {
 		let mut ran = false;
 		for event in events {
-			ran |= handle(app, event, hit_test);
+			ran |= handle(doc, event, hit_test);
 		}
 		return ran;
 	}
 	// Hit testing reads laid-out inline spans: DOM changed since the last frame
-	// (app code run by a wake or an earlier event) would leave them naming
+	// (code run by a wake or an earlier event) would leave them naming
 	// removed nodes.
-	let doc: &mut Document = app.ui();
 	doc.flush_layout();
 	if !doc.host.prefs.smooth_scroll || doc.reduced_motion {
 		// Resolve a preference change before an interaction can cancel the
 		// previously accepted travel.
 		wheel_smooth::tick(doc);
 	}
-	let hit = |app: &mut A, x: f32, y: f32| {
-		let doc: &mut Document = app.ui();
-		pointer::target(doc, hit_test(doc, x, y).pointer)
-	};
+	let hit = |doc: &mut Document, x: f32, y: f32| pointer::target(doc, hit_test(doc, x, y).pointer);
 	// Input starting at a point first dismisses the popups it falls outside
-	// of ([`Ui::light_dismiss`]); their closing changed the DOM, so it hits
-	// again.
-	let hit_dismissing = |app: &mut A, x: f32, y: f32| {
-		let target = hit(app, x, y);
-		if !dismiss::outside(app, |_| target) {
+	// of; their closing changed the DOM, so it hits again.
+	let hit_dismissing = |doc: &mut Document, x: f32, y: f32| {
+		let target = hit(doc, x, y);
+		if !dismiss::outside(doc, |_| target) {
 			return target;
 		}
-		app.ui().flush_layout();
-		hit(app, x, y)
+		doc.flush_layout();
+		hit(doc, x, y)
 	};
 	let starts = |phase: ScrollPhase| matches!(phase, ScrollPhase::None | ScrollPhase::Began);
 	if matches!(event, InputEvent::PointerDown { .. } | InputEvent::Wheel { .. })
-		&& kinetic::stop(app, hit_test)
+		&& kinetic::stop(doc, hit_test)
 	{
 		// The handlers of its end may have changed the DOM.
-		app.ui().flush_layout();
+		doc.flush_layout();
 	}
 	match &event {
 		InputEvent::PointerDown { .. }
@@ -1845,8 +1903,8 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		| InputEvent::FingerSwipe { phase: ScrollPhase::Began, .. }
 		| InputEvent::KeyDown { .. }
 		| InputEvent::WindowFocus(false)
-		| InputEvent::DragEnter { .. } => tooltip::dismiss(app.ui()),
-		InputEvent::PointerLeave => tooltip::clear(app.ui()),
+		| InputEvent::DragEnter { .. } => tooltip::dismiss(doc),
+		InputEvent::PointerLeave => tooltip::clear(doc),
 		_ => {},
 	}
 	// Only a command right after it can come from a field's edit menu.
@@ -1854,22 +1912,22 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		event,
 		InputEvent::PointerDown { .. } | InputEvent::KeyDown { .. } | InputEvent::Text(_)
 	) {
-		app.ui().input.menu_field = None;
+		doc.input.menu_field = None;
 	}
 	// A key the IME kept waits through the IME's answer to it (preedit,
 	// commit, the key passed back as a command), nothing else.
 	if !matches!(event, InputEvent::Preedit { .. } | InputEvent::Text(_) | InputEvent::Command(_)) {
-		app.ui().input.ime_key = None;
+		doc.input.ime_key = None;
 	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {
-			if let Some(ran) = handles::moved(app, pointer.id, gfx::Vec2::new(x, y)) {
-				return finish(app, ran);
+			if let Some(ran) = handles::moved(doc, pointer.id, gfx::Vec2::new(x, y)) {
+				return finish(doc, ran);
 			}
-			let target = hit(app, x, y);
+			let target = hit(doc, x, y);
 			// The hit is fresh: hover is up to date with the flushed layout.
-			app.ui().input.hover_settled();
-			scroll::end_ticks(app.ui(), Some(gfx::Vec2::new(x, y)));
+			doc.input.hover_settled();
+			scroll::end_ticks(doc, Some(gfx::Vec2::new(x, y)));
 			let p = pointer::PointerInput {
 				pos: gfx::Vec2::new(x, y),
 				button: PointerButton::Primary,
@@ -1877,11 +1935,11 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 				pointer,
 				mods,
 			};
-			if touch::takes(app.ui(), &p, false) {
-				touch::moved(app, target, p)
+			if touch::takes(doc, &p, false) {
+				touch::arena::with(doc, pointer.id, |d| touch::moved(d, target, p))
 			} else {
-				let ran = pointer::moved(app, target, p);
-				tooltip::moved(app.ui());
+				let ran = touch::arena::with(doc, pointer.id, |d| pointer::moved(d, target, p));
+				tooltip::moved(doc);
 				ran
 			}
 		},
@@ -1889,69 +1947,71 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			let p = pointer::PointerInput { pos: gfx::Vec2::new(x, y), button, clicks, pointer, mods };
 			// Selection handles take a finger's press before anything under
 			// them.
-			let direct = touch::takes(app.ui(), &p, true) && button == PointerButton::Primary;
-			if direct && handles::grab(app.ui(), pointer.id, gfx::Vec2::new(x, y)) {
-				return finish(app, true);
+			let direct = touch::takes(doc, &p, true) && button == PointerButton::Primary;
+			if direct && handles::grab(doc, pointer.id, gfx::Vec2::new(x, y)) {
+				return finish(doc, true);
 			}
-			handles::pressed(app.ui(), direct);
-			let target = hit_dismissing(app, x, y);
-			scroll::end_ticks(app.ui(), None);
+			handles::pressed(doc, direct);
+			let target = hit_dismissing(doc, x, y);
+			scroll::end_ticks(doc, None);
 			if let Some(target) = target {
-				wheel_smooth::cancel_path(app.ui(), target);
+				wheel_smooth::cancel_path(doc, target);
 			}
-			if touch::takes(app.ui(), &p, true) {
-				touch::down(app, target, p, &hit)
+			if touch::takes(doc, &p, true) {
+				touch::arena::down(doc, target, p, &hit)
 			} else {
-				pointer::down(app, target, p)
+				touch::arena::pointer_down(doc, p, target)
 			}
 		},
 		InputEvent::PointerUp { x, y, button, pointer, mods } => {
-			if let Some(ran) = handles::up(app.ui(), pointer.id) {
-				return finish(app, ran);
+			if let Some(ran) = handles::up(doc, pointer.id) {
+				return finish(doc, ran);
 			}
-			let target = hit(app, x, y);
+			let target = hit(doc, x, y);
 			let p =
 				pointer::PointerInput { pos: gfx::Vec2::new(x, y), button, clicks: 0, pointer, mods };
-			if touch::takes(app.ui(), &p, false) {
-				touch::up(app, target, p)
+			if touch::takes(doc, &p, false) {
+				touch::arena::with(doc, pointer.id, |d| touch::up(d, target, p))
 			} else {
-				pointer::up(app, target, p)
+				touch::arena::with(doc, pointer.id, |d| pointer::up(d, target, p))
 			}
 		},
-		InputEvent::PointerCancel { id } => handles::cancel(app.ui(), id) || touch::cancel(app, id),
-		InputEvent::PointerLeave => pointer::leave(app),
+		InputEvent::PointerCancel { id } => {
+			handles::cancel(doc, id) || touch::arena::with(doc, id, |d| touch::cancel(d, id))
+		},
+		InputEvent::PointerLeave => pointer::leave(doc),
 		InputEvent::Magnify { x, y, scale, phase } => {
 			let target = if starts(phase) {
-				hit_dismissing(app, x, y)
+				hit_dismissing(doc, x, y)
 			} else {
-				hit(app, x, y)
+				hit(doc, x, y)
 			};
-			gesture::magnify(app, target, gfx::Vec2::new(x, y), scale, phase)
+			gesture::magnify(doc, target, gfx::Vec2::new(x, y), scale, phase)
 		},
 		InputEvent::Rotate { x, y, degrees, phase } => {
 			let target = if starts(phase) {
-				hit_dismissing(app, x, y)
+				hit_dismissing(doc, x, y)
 			} else {
-				hit(app, x, y)
+				hit(doc, x, y)
 			};
-			gesture::rotate(app, target, gfx::Vec2::new(x, y), degrees, phase)
+			gesture::rotate(doc, target, gfx::Vec2::new(x, y), degrees, phase)
 		},
 		InputEvent::SmartMagnify { x, y } => {
-			let target = hit_dismissing(app, x, y);
-			gesture::smart_magnify(app, target, gfx::Vec2::new(x, y))
+			let target = hit_dismissing(doc, x, y);
+			gesture::smart_magnify(doc, target, gfx::Vec2::new(x, y))
 		},
 		InputEvent::Swipe { x, y, direction } => {
-			let target = hit(app, x, y);
-			swipe::discrete(app, target, gfx::Vec2::new(x, y), direction)
+			let target = hit(doc, x, y);
+			swipe::discrete(doc, target, gfx::Vec2::new(x, y), direction)
 		},
 		InputEvent::FingerSwipe { x, y, dx, dy, phase } => {
-			let target = hit(app, x, y);
-			swipe::fingers(app, target, gfx::Vec2::new(x, y), gfx::Vec2::new(dx, dy), phase)
+			let target = hit(doc, x, y);
+			swipe::fingers(doc, target, gfx::Vec2::new(x, y), gfx::Vec2::new(dx, dy), phase)
 		},
 		InputEvent::Pressure { x, y, stage, pressure } => {
-			gesture::pressure(app, gfx::Vec2::new(x, y), stage, pressure)
+			gesture::pressure(doc, gfx::Vec2::new(x, y), stage, pressure)
 		},
-		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, pencil, phase),
+		InputEvent::Pencil { pencil, phase } => gesture::pencil(doc, pencil, phase),
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
 			// A scroll starts with a wheel tick, or when a trackpad gesture's
 			// fingers first move: fingers merely resting on it (AppKit's
@@ -1960,36 +2020,35 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			let moved = dx != 0.0 || dy != 0.0;
 			let scroll_starts = match phase {
 				ScrollPhase::None => true,
-				ScrollPhase::Began | ScrollPhase::Changed => moved && !app.ui().input.two_fingers,
+				ScrollPhase::Began | ScrollPhase::Changed => moved && !doc.input.two_fingers,
 				ScrollPhase::Ended | ScrollPhase::Canceled => false,
 			};
 			if momentum == ScrollPhase::None
 				&& scroll_starts
-				&& dismiss::outside(app, |app| hit(app, x, y))
+				&& dismiss::outside(doc, |doc| hit(doc, x, y))
 			{
-				app.ui().flush_layout();
+				doc.flush_layout();
 			}
-			let scale = app.ui().host.prefs.wheel_scale;
+			let scale = doc.host.prefs.wheel_scale;
 			let delta = gfx::Vec2::new(dx * scale, dy * scale);
 			let wheel =
 				scroll::Wheel { pos: gfx::Vec2::new(x, y), delta, precise, phase, momentum, mods };
 			// Latched events skip the hit test (see `scroll::wheel`).
-			let ran = scroll::wheel(app, |doc| hit_test(doc, x, y), wheel);
-			kinetic::track(app.ui(), &wheel);
+			let ran = scroll::wheel(doc, |doc| hit_test(doc, x, y), wheel);
+			kinetic::track(doc, &wheel);
 			ran
 		},
-		InputEvent::KeyDown { key, mods, physical, .. } => keys::down(app, key, mods, physical),
-		InputEvent::KeyUp { key, mods, physical } => keys::up(app, key, mods, physical),
-		InputEvent::Text(text) => keys::text(app, text, false),
-		InputEvent::Paste(text) => keys::text(app, text, true),
-		InputEvent::Preedit { text, cursor } => keys::preedit(app, Preedit { text, cursor }),
-		InputEvent::Command(command) => keys::command(app, command),
-		InputEvent::Select { anchor, focus } => host_text::select(app, anchor, focus),
+		InputEvent::KeyDown { key, mods, physical, .. } => keys::down(doc, key, mods, physical),
+		InputEvent::KeyUp { key, mods, physical } => keys::up(doc, key, mods, physical),
+		InputEvent::Text(text) => keys::text(doc, text, false),
+		InputEvent::Paste(text) => keys::text(doc, text, true),
+		InputEvent::Preedit { text, cursor } => keys::preedit(doc, Preedit { text, cursor }),
+		InputEvent::Command(command) => keys::command(doc, command),
+		InputEvent::Select { anchor, focus } => host_text::select(doc, anchor, focus),
 		InputEvent::FocusField { node, x, y } => {
-			host_text::focus_field(app.ui(), node, gfx::Vec2::new(x, y))
+			host_text::focus_field(doc, node, gfx::Vec2::new(x, y))
 		},
 		InputEvent::WindowFocus(focused) => {
-			let doc: &mut Document = app.ui();
 			doc.input.window_blurred = !focused;
 			// Coming back, the caret blinks again from now (it may have gone
 			// idle).
@@ -2001,44 +2060,37 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			if let Some(node) = doc.focused() {
 				doc.mark_paint(node);
 			}
-			!focused && swipe::blurred(app)
+			!focused && swipe::blurred(doc)
 		},
 		InputEvent::DragEnter { x, y, kinds, allowed, mods } => {
-			let target = hit(app, x, y);
-			drag::enter(app, target, gfx::Vec2::new(x, y), kinds, allowed, mods)
+			let target = hit(doc, x, y);
+			drag::enter(doc, target, gfx::Vec2::new(x, y), kinds, allowed, mods)
 		},
 		InputEvent::DragOver { x, y, allowed, mods } => {
-			let target = hit(app, x, y);
-			drag::over(app, target, gfx::Vec2::new(x, y), allowed, mods)
+			let target = hit(doc, x, y);
+			drag::over(doc, target, gfx::Vec2::new(x, y), allowed, mods)
 		},
-		InputEvent::DragLeave => drag::leave(app),
-		InputEvent::Drop { x, y, data, op } => drag::drop(app, gfx::Vec2::new(x, y), data, op),
-		InputEvent::DragEnd(op) => drag::end(app, op),
+		InputEvent::DragLeave => drag::leave(doc),
+		InputEvent::Drop { x, y, data, op } => drag::drop(doc, gfx::Vec2::new(x, y), data, op),
+		InputEvent::DragEnd(op) => drag::end(doc, op),
 	};
-	finish(app, handled)
+	finish(doc, handled)
 }
 
 /// Ends [`handle`]'s turn: delivers the events it queued and brings a
 /// field whose caret moved into view. Returns `handled`.
-fn finish<A: HasUi>(app: &mut A, handled: bool) -> bool {
-	dispatch::flush_pending(app);
-	let doc: &mut Document = app.ui();
+fn finish(doc: &mut Document, handled: bool) -> bool {
+	dispatch::flush_pending(doc);
 	hold::sync(doc);
 	doc.input.time = None;
 	doc.input.predicted.clear();
-	if std::mem::take(&mut doc.input.reveal) {
-		doc.flush();
-		if let Some(node) = focus::focused_field(doc) {
-			field::reveal(doc, node, true);
-		}
-	}
+	field::flush_reveal(doc);
 	handled
 }
 
-impl<A: HasUi> Ui<A> {
+impl Document {
 	/// Feeds one input event: updates hover/active/focus state, dispatches to
-	/// handlers (which get `&mut A` and reach the UI through [`HasUi::ui`]),
-	/// runs default actions and delivers the events they raised.
+	/// handlers, runs default actions and delivers the events they raised.
 	///
 	/// Returns whether anything handled it: a handler ran or a default action
 	/// consumed it. Keys are the exception while a text field or an edit
@@ -2048,8 +2100,8 @@ impl<A: HasUi> Ui<A> {
 	/// [`InputEvent::Command`]). Text, preedit and paste are consumed when a
 	/// field or an edit context is focused; editing commands when the field
 	/// applied them or the edit context's handler prevented them.
-	pub fn handle_input(app: &mut A, event: InputEvent) -> bool {
-		handle(app, event, &crate::paint::hits)
+	pub fn handle_input(&mut self, event: InputEvent) -> bool {
+		handle(self, event, &crate::paint::hits)
 	}
 
 	/// Re-hit-tests the last pointer position after content moved under a
@@ -2066,21 +2118,21 @@ impl<A: HasUi> Ui<A> {
 	/// for the frame it pauses in). Returns whether the hovered chain changed
 	/// or a boundary handler ran (style is flushed again then; the caller
 	/// should request another frame).
-	pub fn update_hover(app: &mut A) -> bool {
-		update_hover(app, &crate::paint::hits)
+	pub fn update_hover(&mut self) -> bool {
+		update_hover(self, &crate::paint::hits)
 	}
 
-	/// Delivers events queued outside [`Ui::handle_input`] (Focus/Blur from
-	/// [`Document::focus`] / [`Document::blur`] called by app code). Returns
-	/// whether any handler ran.
-	pub fn dispatch_pending(app: &mut A) -> bool {
-		dispatch::flush_pending(app)
+	/// Delivers events queued outside [`Document::handle_input`] (Focus/Blur
+	/// from [`Document::focus`] / [`Document::blur`]). Returns whether any
+	/// handler ran.
+	pub fn dispatch_pending(&mut self) -> bool {
+		dispatch::flush_pending(self)
 	}
 
 	/// Clicks `node` (DOM `el.click()`): a Click with `clicks == 0`, as a
 	/// keyboard activation sends, through its handlers. Returns whether any
 	/// ran.
-	pub fn click(app: &mut A, node: NodeId) -> bool {
-		dispatch::dispatch(app, &mut Event::new(EventKind::Click, node))
+	pub fn click(&mut self, node: NodeId) -> bool {
+		dispatch::dispatch(self, &mut Event::new(EventKind::Click, node))
 	}
 }

@@ -1,6 +1,7 @@
 /* stencil-editor: the native font inspector (`stencil_editor::font_file`). */
 
-.ed-font {
+@scope (.ed-font) {
+:scope {
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -18,9 +19,6 @@
 	&.ed-off {
 		display: none;
 	}
-}
-.ed[data-mode='hex'] .ed-font {
-	display: none;
 }
 
 .ed-font-col {
@@ -433,4 +431,11 @@
 	text-align: center;
 	font: 12px var(--sans);
 	color: var(--t3);
+}
+}
+
+@scope (.ed[data-mode='hex']) {
+:scope .ed-font {
+	display: none;
+}
 }

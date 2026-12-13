@@ -25,10 +25,13 @@ use stencil_kit::{Dialog, DialogHandle};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_term::ClipboardTarget;
 use stencil_tern_icons::Icon;
-use stencil_ui::ui;
+use stencil_ui::{NodeId, ui};
 use stencil_webview::{WebDocument as _, WebProfile};
 
-use super::{Tern, guard};
+use super::{
+	Tern, guard,
+	reactive::{self, Change, Phase, Reaction},
+};
 use crate::{
 	limits::Limits,
 	paste::{self, Paste, Target},
@@ -38,6 +41,28 @@ use crate::{
 	},
 	settings::Permission,
 };
+
+/// The installer the shell calls once, after the mounts and before the
+/// first frame: the questions the window asks in native message boxes and
+/// in a dialog over the panel.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.regions.panel;
+	reactive::install::<AskView>(&mut app.ui, owner, ());
+}
+
+/// The panel's render-phase view ([`sync`]): the questions show over the
+/// panel ([`close`]'s dialog), so the reaction hangs off it.
+struct AskView;
+
+impl Reaction for AskView {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Dialogs;
+
+	fn react(app: &mut Tern, _owner: NodeId, _props: &(), _change: Change) {
+		sync(app);
+	}
+}
 
 /// Characters of copied text a confirmation shows.
 const PREVIEW: usize = 300;
@@ -80,13 +105,13 @@ enum Ask {
 		/// The clipboard's other flavors ([`Tern::paste_into`]).
 		flavors: Vec<(String, Vec<u8>)>,
 	},
-	/// Ending processes (id, name): button 0 quits them (button 1 force
-	/// quits them where the box offers both).
+	/// Ending processes: button 0 quits them (button 1 force quits them
+	/// where the box offers both), expanded only once confirmed.
 	Quit {
 		/// The machine they run on.
 		host:    HostId,
 		/// The processes.
-		targets: Vec<(u32, String)>,
+		targets: super::procs::Targets,
 		/// Button 0 force quits (the box asked about forcing).
 		force:   bool,
 	},
@@ -276,7 +301,7 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 /// Asks whether to quit `targets` (id, name) on host `host`, or with
 /// `force` to force quit them: Quit (SIGTERM), Force Quit (SIGKILL) or
 /// Cancel; a force question offers only Force Quit and Cancel.
-pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bool) {
+pub fn quit(app: &mut Tern, host: HostId, targets: super::procs::Targets, force: bool) {
 	let verb = if force {
 		tr!("stage.ask.force_quit")
 	} else {
@@ -289,17 +314,17 @@ pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bo
 		.host(host)
 		.filter(|h| !h.is_local())
 		.map_or_default(|h| tr!("stage.ask.on", h_name = AsRef::<str>::as_ref(&h.name)));
-	let message = match targets.as_slice() {
-		[(pid, name)] => format!("{verb} “{name}” ({pid}){on}?"),
-		many => tr!(
+	let message = match targets.one() {
+		Some((pid, name)) => format!("{verb} “{name}” ({pid}){on}?"),
+		None => tr!(
 			"stage.ask.quit_processes",
 			verb = AsRef::<str>::as_ref(&verb),
-			many_len = many.len(),
+			many_len = targets.count(),
 			on = AsRef::<str>::as_ref(&on),
 		),
 	};
 	let own = hosts::on_this_machine(host).then(std::process::id);
-	let detail = if targets.iter().any(|(pid, _)| Some(*pid) == own) {
+	let detail = if own.is_some_and(|own| targets.holds(own)) {
 		tr!("stage.ask.this_is_tern_itself_this_window_closes")
 	} else if force {
 		tr!("stage.ask.they_end_at_once_without_saving_anything")
@@ -363,20 +388,22 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 	}
 	let ends = !keeps && !running.is_empty();
 	let panel = app.regions.panel;
-	let handle = Dialog::<Tern>::new(tr!("stage.ask.close", what = AsRef::<str>::as_ref(&what)))
+	let handle = Dialog::new(tr!("stage.ask.close", what = AsRef::<str>::as_ref(&what)))
 		.alert()
 		.icon(if ends { Icon::Warn } else { Icon::Info })
 		.danger(ends)
-		.primary(tr!("stage.ask.close_action"), move |app: &mut Tern| {
-			if let Some(open) = app.asks.closing.take() {
-				open.close(&mut app.ui);
-			}
-			guard::perform(app, target);
-			app.render();
+		.primary(tr!("stage.ask.close_action"), move |doc| {
+			crate::view::defer(doc, move |app| {
+				if let Some(open) = app.asks.closing.take() {
+					open.close(&mut app.ui);
+				}
+				guard::perform(app, target);
+				app.render();
+			});
 		})
-		.on_close(|app: &mut Tern| app.asks.closing = None)
+		.on_close(|doc| crate::view::defer(doc, |app| app.asks.closing = None))
 		.body(move |ui, body| {
-			ui!(ui, body =>
+			ui!(retain ui, body =>
 				<div class="tn-ask">
 					if let Some(message) = message { <p class="tn-ask-msg">{message}</p> }
 					<p class="fm-help">{detail}</p>
@@ -753,7 +780,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 				(false, 1) | (true, 0) => stencil_sys::process::Signal::Kill,
 				_ => return,
 			};
-			super::procs::signal(app, host, targets, signal);
+			super::procs::confirmed(app, host, targets, signal);
 		},
 		Ask::Limit { tab, limits } if button == 0 => app.session.limit_tab(tab, limits),
 		Ask::QuitTern if button == 0 => app.quit = true,
@@ -844,7 +871,7 @@ mod tests {
 			let layers = app.ui.query_all(".mdl-layer").expect("selector");
 			layers
 				.into_iter()
-				.filter(|&l| !stencil_kit::motion::leaving(&app.ui, l))
+				.filter(|&l| !app.ui.is_exiting(l))
 				.count()
 		};
 		let press = |app: &mut Tern, key, primary| {
@@ -855,7 +882,8 @@ mod tests {
 				repeat: false,
 				physical: Default::default(),
 			};
-			stencil_ui::Ui::handle_input(app, event);
+			app.ui.handle_input(event);
+			app.drain_deferred();
 		};
 		let focused = |app: &Tern| app.ui.focused().map(|f| app.ui.text_content(f));
 		for _ in 0..2 {

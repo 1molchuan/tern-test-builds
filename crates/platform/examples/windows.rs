@@ -112,7 +112,7 @@ mod mac {
 		/// growing droplet only tints its clip.
 		fn scene(&self) -> Scene {
 			let Size { w, h } = self.size;
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			let tint = match self.role {
 				Role::Card { .. } => Rgba::from(Rgb8::new(40, 90, 220)).with_alpha(0.35),
 				Role::Popup(Droplet::Growing(_, rect, radius)) => {
@@ -198,11 +198,10 @@ mod mac {
 			}
 		}
 
-		fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
+		fn resized(&mut self, _host: &mut Host, size: Size, scale: f64) {
 			self.size = size;
 			self.scale = scale;
 			if let Some(surface) = &mut self.surface {
-				surface.set_present_with_transaction(host.live_resizing());
 				surface.configure(
 					&self.gpu,
 					(f64::from(size.w) * scale).round() as u32,
@@ -232,8 +231,11 @@ mod mac {
 				}
 			}
 			let scene = self.scene();
-			if let Some(surface) = &mut self.surface
-				&& self.renderer.draw(
+			if let Some(surface) = &mut self.surface {
+				surface.set_presentation_mode(stencil_gfx::PresentationMode::for_resize(
+					host.live_resizing(),
+				));
+				if self.renderer.draw(
 					&self.gpu,
 					surface,
 					&scene,
@@ -241,7 +243,8 @@ mod mac {
 					self.scale as f32,
 					Rgba::TRANSPARENT,
 				) {
-				self.renderer.present(&self.gpu, surface);
+					self.renderer.present(&self.gpu, surface);
+				}
 			}
 		}
 

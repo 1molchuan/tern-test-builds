@@ -510,6 +510,12 @@ pub struct AnimState {
 }
 
 impl AnimState {
+	/// Whether any effect is on a scroll timeline, so cached scroll-timeline
+	/// resolutions must be invalidated on a layout change.
+	pub(crate) fn has_scroll_linked(&self) -> bool {
+		!self.linked.is_empty()
+	}
+
 	/// Invalidates cached scroll-timeline source resolutions after DOM
 	/// reparenting, `overflow`/`display` changes, or `has_box` changes.
 	pub(crate) fn invalidate_scroll_resolution(&mut self) {
@@ -643,8 +649,8 @@ impl Document {
 	///
 	/// Drivers pair it with a stopped timeline (the scenario's
 	/// `motion-at MS`) so a shot holds a motion mid-way; apps that end a
-	/// motion with a timer ([`crate::Ui::after`]) keep their mid-motion
-	/// state, because a stopped timeline fires no timers.
+	/// motion with a timer ([`crate::Document::after_for`]) keep their
+	/// mid-motion state, because a stopped timeline fires no timers.
 	pub fn seek_animations(&mut self, ms: f64) {
 		// Resolve newly authored motion and retain its initial follow state
 		// before seeking. Replay inputs before refresh can finish or remove
@@ -708,8 +714,8 @@ impl Document {
 	/// one's start moves `ms` later, so its local time stays put. Drivers call
 	/// it before [`Self::set_time`] moves the clock `ms` under a stopped
 	/// timeline (the scenario's `advance MS` and `motion-at MS`), so the app's
-	/// clock and timers ([`crate::Ui::after`]) run while style motion stands
-	/// still. Element extensions and registered painters run on with the
+	/// clock and timers ([`crate::Document::after_for`]) run while style motion
+	/// stands still. Element extensions and registered painters run on with the
 	/// clock ([`Self::seek_animations`] puts them back).
 	pub fn hold_animations(&mut self, ms: f64) {
 		if ms <= 0.0 {
@@ -808,6 +814,7 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 	});
 	list.append(&mut doc.anim.running);
 	doc.anim.running = list;
+	crate::layout_motion::finish_exits(doc);
 	!doc.anim.running.is_empty()
 }
 
@@ -824,12 +831,31 @@ pub(crate) fn style_changed(
 	old: Option<&ComputedStyle>,
 	new: &ComputedStyle,
 ) {
+	crate::layout_motion::restyled(doc, node);
 	scroll_timeline::restyled(doc, node, old, new);
+	let n = &doc.nodes[node];
+	let starting = if (old.is_none_or(|s| s.is(Property::Display, Keyword::None))
+		|| n.anim.hidden
+		|| n.anim.fresh)
+		&& !new.is(Property::Display, Keyword::None)
+	{
+		crate::style::starting_style(doc, node)
+	} else {
+		None
+	};
 	let styles = &doc.styles;
 	let reduced = doc.reduced_motion;
-	restyled(&mut doc.nodes, &mut doc.anim, doc.now, reduced, node, old, new, |name| {
-		styles.keyframes(name)
-	});
+	restyled(
+		&mut doc.nodes,
+		&mut doc.anim,
+		doc.now,
+		reduced,
+		node,
+		old,
+		starting.as_ref(),
+		new,
+		|name| styles.keyframes(name),
+	);
 }
 
 /// [`style_changed`] over split document borrows with an explicit
@@ -843,13 +869,14 @@ fn restyled<'k>(
 	reduced: bool,
 	node: NodeId,
 	old: Option<&ComputedStyle>,
+	starting: Option<&ComputedStyle>,
 	new: &ComputedStyle,
 	lookup: impl Fn(&str) -> Option<&'k Keyframes>,
 ) -> bool {
 	let fresh = nodes
 		.get_mut(node)
 		.is_some_and(|n| std::mem::take(&mut n.anim.fresh));
-	update(nodes, state, now, reduced, node, old.filter(|_| !fresh), new, lookup)
+	update(nodes, state, now, reduced, node, old.filter(|_| !fresh), starting, new, lookup)
 }
 
 /// Called when `root` is disconnected from its parent (DOM removal, or the
@@ -1030,15 +1057,27 @@ fn reinserted(doc: &mut Document) {
 				doc.anim.check_parking(id);
 			}
 			let base = Rc::clone(&n.style.base);
-			if keyframes::no_animations(&base) {
+			let starting = n
+				.anim
+				.fresh
+				.then(|| crate::style::starting_style(doc, id))
+				.flatten();
+			if keyframes::no_animations(&base) && starting.is_none() {
 				continue;
 			}
 			let styles = &doc.styles;
 			let reduced = doc.reduced_motion;
-			let changed =
-				update(&mut doc.nodes, &mut doc.anim, now, reduced, id, None, &base, |name| {
-					styles.keyframes(name)
-				});
+			let changed = update(
+				&mut doc.nodes,
+				&mut doc.anim,
+				now,
+				reduced,
+				id,
+				None,
+				starting.as_ref(),
+				&base,
+				|name| styles.keyframes(name),
+			);
 			if changed {
 				doc.mark_animated(id);
 			}
@@ -1060,6 +1099,7 @@ fn update<'k>(
 	reduced: bool,
 	node: NodeId,
 	old: Option<&ComputedStyle>,
+	starting: Option<&ComputedStyle>,
 	new: &ComputedStyle,
 	lookup: impl Fn(&str) -> Option<&'k Keyframes>,
 ) -> bool {
@@ -1070,7 +1110,7 @@ fn update<'k>(
 	if n.anim.effects.is_empty()
 		&& !n.anim.pending_css
 		&& keyframes::no_animations(new)
-		&& (old.is_none() || !settings.any_positive())
+		&& ((!n.style.has_starting() && old.is_none()) || !settings.any_positive())
 	{
 		return false;
 	}
@@ -1090,14 +1130,15 @@ fn update<'k>(
 	let anim = &mut n.anim;
 	anim.tracks_epoch = anim.tracks_epoch.wrapping_add(1);
 	let was_hidden = std::mem::replace(&mut anim.hidden, !rendered);
-	anim.pending_css = !rendered && !keyframes::no_animations(new);
+	anim.pending_css = !rendered && (!keyframes::no_animations(new) || n.style.has_starting());
 	if anim.pending_css {
 		state.pending.insert(node);
 	} else {
 		state.pending.remove(&node);
 	}
 	if rendered {
-		let old = old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None));
+		let old = starting
+			.or_else(|| old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None)));
 		if let Some(old) = old {
 			let ids = &mut state.next_id;
 			transition::update(anim, ids, &mut state.motion, node, now, old, new, &settings, reduced);
@@ -1131,9 +1172,18 @@ pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 		};
 		let styles = &doc.styles;
 		let reduced = doc.reduced_motion;
-		if update(&mut doc.nodes, &mut doc.anim, now, reduced, node, None, &base, |name| {
-			styles.keyframes(name)
-		}) {
+		let starting = crate::style::starting_style(doc, node);
+		if update(
+			&mut doc.nodes,
+			&mut doc.anim,
+			now,
+			reduced,
+			node,
+			None,
+			starting.as_ref(),
+			&base,
+			|name| styles.keyframes(name),
+		) {
 			doc.mark_animated(node);
 			changed = true;
 		}
@@ -1171,10 +1221,11 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 			continue;
 		}
 		stack.extend_from_slice(&n.children);
-		if n.anim.effects.iter().all(|e| matches!(e.kind, Kind::Waapi)) {
+		let has_starting = n.style.has_starting();
+		if !has_starting && n.anim.effects.iter().all(|e| matches!(e.kind, Kind::Waapi)) {
 			continue;
 		}
-		let animations = !keyframes::no_animations(&n.style.base);
+		let animations = has_starting || !keyframes::no_animations(&n.style.base);
 		let anim = &mut doc.nodes[node].anim;
 		doc.anim.motion.drop_css(node, &mut anim.effects);
 		if animations {
@@ -1373,7 +1424,7 @@ pub(crate) fn retime(doc: &mut Document, node: NodeId) {
 	let base = Rc::clone(&doc.nodes[node].style.base);
 	let styles = &doc.styles;
 	let reduced = doc.reduced_motion;
-	update(&mut doc.nodes, &mut doc.anim, doc.now, reduced, node, None, &base, |name| {
+	update(&mut doc.nodes, &mut doc.anim, doc.now, reduced, node, None, None, &base, |name| {
 		styles.keyframes(name)
 	});
 }
@@ -1385,6 +1436,23 @@ pub(crate) fn has_css_animations(anim: &NodeAnim) -> bool {
 		.effects
 		.iter()
 		.any(|e| matches!(e.kind, Kind::Css { .. }))
+}
+
+/// Whether a CSS transition or finite CSS animation still advances on `root`
+/// or under it (pending delays included; paused, scroll-linked and infinite
+/// ones never end on their own and don't count): what a class-driven exit
+/// ([`crate::ExitTransition::class`]) waits for. Scans the sparse
+/// [`AnimState::effect_nodes`] index.
+pub(crate) fn css_settling(doc: &Document, root: NodeId) -> bool {
+	doc.anim.effect_nodes.iter().any(|&id| {
+		doc.nodes.get(id).is_some_and(|n| {
+			n.anim.effects.iter().any(|e| {
+				matches!(e.kind, Kind::Transition { .. } | Kind::Css { .. })
+					&& e.running()
+					&& e.timing.active_duration().is_finite()
+			})
+		}) && doc.inclusive_ancestors(id).any(|p| p == root)
+	})
 }
 
 /// Strict descendants of `ancestor` that are elements with attached CSS

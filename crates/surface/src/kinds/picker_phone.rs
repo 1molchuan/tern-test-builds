@@ -44,10 +44,9 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
-use stencil_term::Document;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui,
+	Document, Event, EventKind, NodeId, PointerButton, Tag,
 	css::{Length, Property as P},
 };
 
@@ -179,7 +178,7 @@ pub(crate) struct Phone {
 // ---------------------------------------------------------------- helpers
 
 /// Creates `tag.class` under `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	for c in class.split(' ').filter(|c| !c.is_empty()) {
 		ui.add_class(e, c);
@@ -189,14 +188,14 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 }
 
 /// A `span.class` with `t`.
-fn text_el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, t: &str) -> NodeId {
+fn text_el(ui: &mut Document, parent: NodeId, class: &str, t: &str) -> NodeId {
 	let e = el(ui, parent, Tag::Span, class);
 	ui.append_text(e, t);
 	e
 }
 
 /// The first child of `parent` with class `class`.
-fn child<A: 'static>(ui: &Ui<A>, parent: NodeId, class: &str) -> Option<NodeId> {
+fn child(ui: &Document, parent: NodeId, class: &str) -> Option<NodeId> {
 	ui.children(parent)
 		.iter()
 		.copied()
@@ -204,7 +203,7 @@ fn child<A: 'static>(ui: &Ui<A>, parent: NodeId, class: &str) -> Option<NodeId> 
 }
 
 /// Attribute `name` of `n` as text.
-fn attr<A: 'static>(ui: &Ui<A>, n: NodeId, name: &str) -> Option<String> {
+fn attr(ui: &Document, n: NodeId, name: &str) -> Option<String> {
 	ui.attr(n, name)
 		.and_then(|v| v.text())
 		.map(|v| v.into_owned())
@@ -364,14 +363,22 @@ fn find_item<'a>(drawn: &'a HashMap<&'static str, Value>, id: &str) -> Option<&'
 
 /// The head prop `key` (`title`, `subtitle`, `icon`, `placeholder`, `noun`).
 fn head<'a>(drawn: &'a HashMap<&'static str, Value>, key: &str) -> Option<&'a Value> {
-	let at = ["title", "subtitle", "icon", "placeholder", "noun"]
-		.iter()
-		.position(|k| *k == key)?;
-	drawn.get("head")?.get(at).filter(|v| !v.is_null())
+	// Where the picker's render records each (`picker/render.rs`): `head`
+	// the icon alone, `title` [title, subtitle], `aria` [placeholder, noun,
+	// title, subtitle].
+	let value = match key {
+		"icon" => drawn.get("head"),
+		"title" => drawn.get("title")?.get(0),
+		"subtitle" => drawn.get("title")?.get(1),
+		"placeholder" => drawn.get("aria")?.get(0),
+		"noun" => drawn.get("aria")?.get(1),
+		_ => None,
+	};
+	value.filter(|v| !v.is_null())
 }
 
 /// The escape action's id (what the backdrop sends).
-fn close_act<A: 'static>(ui: &Ui<A>, f: Frame) -> String {
+fn close_act(ui: &Document, f: Frame) -> String {
 	attr(ui, f.dim, "data-v").unwrap_or_else(|| "close".to_owned())
 }
 
@@ -399,7 +406,7 @@ fn unit(head: &str) -> String {
 // ---------------------------------------------------------------- build
 
 /// Builds the phone parts into the picker's frame and hooks the touch.
-pub(super) fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, f: Frame) -> Phone {
+pub(super) fn build(cx: &mut Cx<'_>, id: &str, f: Frame) -> Phone {
 	let ui = &mut *cx.ui;
 	ui.add_class(f.root, "ph");
 	let grab = ui.create(Tag::Div);
@@ -504,8 +511,8 @@ fn moved(seen: &mut HashMap<&'static str, u64>, key: &'static str, h: u64) -> bo
 }
 
 /// Applies the props the picker drew (`drawn`) to the phone parts.
-pub(super) fn render<A: 'static>(
-	ui: &mut Ui<A>,
+pub(super) fn render(
+	ui: &mut Document,
 	ph: &mut Phone,
 	drawn: &HashMap<&'static str, Value>,
 	leveled: bool,
@@ -572,8 +579,7 @@ pub(super) fn render<A: 'static>(
 
 /// The scope control: Models | Roles for omp's model hub, chips for other
 /// scoped pickers, none without scopes.
-fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &HashMap<&'static str, Value>) {
-	ui.clear_children(ph.seg);
+fn draw_seg(ui: &mut Document, ph: &Phone, drawn: &HashMap<&'static str, Value>) {
 	let scopes = drawn
 		.get("scopes")
 		.and_then(|s| s.get(0))
@@ -608,15 +614,32 @@ fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &HashMap<&'static str
 			})
 			.collect()
 	};
-	let wrap = el(ui, ph.seg, Tag::Div, "pk-seg-in");
-	for (id, label, on) in opts {
-		let b = el(ui, wrap, Tag::Button, "pk-segb tp-press");
+	let wrap = match *ui.children(ph.seg) {
+		[wrap] => wrap,
+		_ => {
+			let wrap = ui.create(Tag::Div);
+			ui.add_class(wrap, "pk-seg-in");
+			ui.append(ph.seg, wrap);
+			wrap
+		},
+	};
+	// By id: a segment keeps its button (its focus and press with it).
+	let opts = opts
+		.into_iter()
+		.map(|(id, label, on)| (id.clone(), (id, label, on)));
+	let segs = view::keyed_rows(ui, wrap, opts, |doc, _| {
+		let b = doc.create(Tag::Button);
+		doc.add_class(b, "pk-segb");
+		doc.add_class(b, "tp-press");
+		doc.set_attr(b, "role", "tab");
+		doc.set_attr(b, "data-pk", "seg");
+		b
+	});
+	for (b, (id, label, on)) in segs {
 		ui.toggle_class(b, "on", on);
-		ui.set_attr(b, "role", "tab");
 		ui.set_attr(b, "aria-selected", if on { "true" } else { "false" });
-		ui.set_attr(b, "data-pk", "seg");
 		ui.set_attr(b, "data-v", id);
-		ui.append_text(b, &label);
+		ui.set_text(b, &label);
 	}
 }
 
@@ -624,12 +647,7 @@ fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &HashMap<&'static str
 /// in the roles scope the rest moves to long presses and the role page;
 /// elsewhere the primary stays a white pill beside one quiet action, or a ⋯
 /// circle when there are more.
-fn draw_footer<A: 'static>(
-	ui: &mut Ui<A>,
-	ph: &Phone,
-	drawn: &HashMap<&'static str, Value>,
-	strip: bool,
-) {
+fn draw_footer(ui: &mut Document, ph: &Phone, drawn: &HashMap<&'static str, Value>, strip: bool) {
 	let bar = ph.f.bar;
 	let actions = drawn
 		.get("actions")
@@ -672,7 +690,7 @@ fn draw_footer<A: 'static>(
 /// The thinking stops on the model sheet: shown once the composer's effort
 /// chip is found ([`fit`]), the session's level (or the stop just tapped)
 /// lit.
-fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &HashMap<&'static str, Value>) {
+fn draw_think(ui: &mut Document, ph: &mut Phone, drawn: &HashMap<&'static str, Value>) {
 	let session = ph.effort.as_ref().filter(|_| ph.models && !ph.leveled);
 	ui.toggle_class(ph.think, "sf-hidden", session.is_none());
 	ui.toggle_class(ph.f.root, "ph-think", session.is_some());
@@ -693,10 +711,19 @@ fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &HashMap<&'stat
 		.map_or("this session", leaf);
 	let key = hash(&model);
 	if moved(&mut ph.seen, "think", key) {
-		ui.clear_children(ph.think_h);
-		let l = el(ui, ph.think_h, Tag::Span, "l");
-		ui.append_text(l, &tr!("picker_phone.thinking_for"));
-		text_el(ui, l, "m", model);
+		// `span.l` (the lead, then `span.m`): built once, then renamed.
+		let named = ui
+			.children(ph.think_h)
+			.first()
+			.and_then(|&l| ui.children(l).get(1).copied());
+		match named {
+			Some(m) => ui.set_text(m, model),
+			None => {
+				let l = el(ui, ph.think_h, Tag::Span, "l");
+				ui.append_text(l, &tr!("picker_phone.thinking_for"));
+				text_el(ui, l, "m", model);
+			},
+		}
 	}
 }
 
@@ -705,7 +732,7 @@ fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &HashMap<&'stat
 /// Rearranges row `e` (item `id`, freshly drawn) for the phone: a press
 /// tint, and in `rows` layout the tags, detail and facts on a second line;
 /// roles get their model's leaf and a chevron on the right.
-pub(super) fn row<A: 'static>(ui: &mut Ui<A>, e: NodeId, id: Option<&str>, rows: bool, ph: &Phone) {
+pub(super) fn row(ui: &mut Document, e: NodeId, id: Option<&str>, rows: bool, ph: &Phone) {
 	let Some(id) = id else { return };
 	ui.add_class(e, "tp-press");
 	if !rows {
@@ -778,7 +805,7 @@ pub(super) fn row<A: 'static>(ui: &mut Ui<A>, e: NodeId, id: Option<&str>, rows:
 // ---------------------------------------------------------------- role page
 
 /// Draws the pushed role page (or hides it).
-fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
+fn draw_page(ui: &mut Document, ph: &mut Phone) {
 	let role = ph
 		.open
 		.as_ref()
@@ -798,156 +825,224 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 	ph.page_key = key;
 	let close = close_act(ui, ph.f);
 	let page = ph.page;
-	ui.clear_children(page);
-	let head = el(ui, page, Tag::Div, "pg-head");
-	let back = el(ui, head, Tag::Button, "pg-back tp-press tp-btn");
-	ui.set_attr(back, "data-pk", "pg-back");
-	let chev = el(ui, back, Tag::Span, "pg-chev");
-	chips::append_icon(ui, chev, Icon::ChevR);
-	ui.append_text(back, &tr!("picker_phone.roles"));
-	let title = el(ui, head, Tag::Div, "pg-title");
+	let pending = &ph.pending;
+	let mut fb_rows = Vec::new();
+	let mut page_parts = view::slots(ui, page, [(Tag::Div, "pg-head"), (Tag::Div, "pg-scroll")]);
+	let head = page_parts.next().expect("role header").0;
+	let body = page_parts.next().expect("role body").0;
+	let header = [
+		(Tag::Button, "pg-back tp-press tp-btn"),
+		(Tag::Div, "pg-title"),
+		(Tag::Button, "pg-done tp-press tp-btn"),
+	];
+	for (node, part) in view::slots(ui, head, header) {
+		match part {
+			"pg-back tp-press tp-btn" => {
+				if ui.children(node).is_empty() {
+					ui.set_attr(node, "data-pk", "pg-back");
+					let chev = el(ui, node, Tag::Span, "pg-chev");
+					chips::append_icon(ui, chev, Icon::ChevR);
+					ui.append_text(node, &tr!("picker_phone.roles"));
+				}
+			},
+			"pg-title" => {
+				let mut title = view::slots(ui, node, [(Tag::Span, "t"), (Tag::Span, "sub")]);
+				let t = title.next().expect("role title").0;
+				let sub = title.next().expect("role subtitle").0;
+				if role.chain() {
+					ui.set_text(t, &tr!("picker_phone.fallback_chain"));
+					ui.set_text(sub, &role.label);
+				} else {
+					ui.set_text(t, &title_case(&role.label));
+					ui.set_text(sub, &role.detail.to_lowercase());
+				}
+			},
+			_ => {
+				ui.set_attr(node, "data-pk", "act");
+				ui.set_attr(node, "data-v", close.clone());
+				ui.set_text(node, &tr!("picker_phone.done"));
+			},
+		}
+	}
+	let mut sections = view::slots(ui, body, [
+		(Tag::Span, "pg-sec"),
+		(Tag::Div, "pg-group"),
+		(Tag::Span, "pg-sec"),
+		(Tag::Div, "pg-group"),
+	]);
+	let title = sections.next().expect("models heading").0;
 	if role.chain() {
-		text_el(ui, title, "t", &tr!("picker_phone.fallback_chain"));
-		text_el(ui, title, "sub", &role.label);
+		ui.set_text(title, &tr!("picker_phone.protects_and_falls_back_to"));
 	} else {
-		text_el(ui, title, "t", &title_case(&role.label));
-		text_el(ui, title, "sub", &role.detail.to_lowercase());
+		ui.set_text(title, &tr!("picker_phone.model_and_fallbacks"));
 	}
-	let done = el(ui, head, Tag::Button, "pg-done tp-press tp-btn");
-	ui.set_attr(done, "data-pk", "act");
-	ui.set_attr(done, "data-v", close);
-	ui.append_text(done, &tr!("picker_phone.done"));
-
-	let body = el(ui, page, Tag::Div, "pg-scroll");
-	text_el(
-		ui,
-		body,
-		"pg-sec",
-		&if role.chain() {
-			tr!("picker_phone.protects_and_falls_back_to")
-		} else {
-			tr!("picker_phone.model_and_fallbacks")
-		},
-	);
-	let group = el(ui, body, Tag::Div, "pg-group");
-	// The role's own model (a chain's protected model).
-	let first = el(ui, group, Tag::Div, "pg-row pg-model tp-press");
-	ui.set_attr(first, "data-pk", "pg");
-	ui.set_attr(first, "data-v", if role.chain() { "" } else { "roles:pick" });
-	text_el(ui, first, "pg-n", "1");
-	let t = el(ui, first, Tag::Div, "pg-txt");
-	path_label(
-		ui,
-		t,
-		if role.chain() {
-			&role.label
-		} else {
-			&role.model
-		},
-	);
-	let sub = match (&role.thinking, role.chain()) {
-		(_, true) => tr!("picker_phone.protected").into_owned(),
-		(Some(th), false) => tr!("picker_phone.primary_thinking", level = th),
-		(None, false) => tr!("picker_phone.primary").into_owned(),
-	};
-	text_el(ui, t, "pg-sub", &sub);
-	if !role.chain() {
-		let go = el(ui, first, Tag::Span, "pk-go");
-		chips::append_icon(ui, go, Icon::ChevR);
-	}
-	ph.fb_rows.clear();
-	let shown: Vec<(usize, &(String, String))> = role
+	let group = sections.next().expect("models").0;
+	let models = role
 		.fallbacks
 		.iter()
 		.enumerate()
-		.filter(|(_, (id, _))| ph.pending.as_ref().is_none_or(|(_, p)| p != id))
-		.collect();
-	for (n, (i, (_, model))) in shown.iter().enumerate() {
-		let r = el(ui, group, Tag::Div, "pg-row pg-fb tp-press");
-		ui.set_attr(r, "data-pk", "pg-fb");
-		ui.set_attr(r, "data-v", i.to_string());
-		text_el(ui, r, "pg-n", &(n + 2).to_string());
-		let t = el(ui, r, Tag::Div, "pg-txt");
-		path_label(ui, t, model);
-		text_el(ui, t, "pg-sub", &tr!("picker_phone.fallback_number", number = n + 1));
-		let grip = el(ui, r, Tag::Span, "pg-grip");
-		ui.set_attr(grip, "data-pk", "grip");
-		ui.set_attr(grip, "data-v", i.to_string());
-		ui.set_attr(grip, "aria-label", tr!("picker_phone.reorder"));
-		chips::append_icon(ui, grip, Icon::Grip);
-		ph.fb_rows.push(r);
-	}
-	let add = el(ui, group, Tag::Div, "pg-row pg-add tp-press");
-	ui.set_attr(add, "data-pk", "pg");
-	ui.set_attr(
-		add,
-		"data-v",
-		if role.chain() {
-			"roles:pick"
-		} else {
-			"roles:fallback"
-		},
-	);
-	let plus = el(ui, add, Tag::Span, "pg-plus");
-	chips::append_icon(ui, plus, Icon::Plus);
-	text_el(ui, add, "pg-l", &tr!("picker_phone.add_fallback"));
-
-	text_el(ui, body, "pg-sec", &tr!("picker_phone.behaviour"));
-	let group = el(ui, body, Tag::Div, "pg-group");
-	if role.chain() {
-		let r = el(ui, group, Tag::Div, "pg-row pg-danger tp-press");
-		ui.set_attr(r, "data-pk", "pg");
-		ui.set_attr(r, "data-v", "roles:clear");
-		text_el(ui, r, "pg-l", &tr!("picker_phone.remove_chain"));
+		.filter(|(_, (id, _))| pending.as_ref().is_none_or(|(_, p)| p != id))
+		.map(|(i, (id, model))| (("fallback", Some(id.clone())), ("fallback", i, model.as_str())));
+	let primary = if role.chain() {
+		role.label.as_str()
 	} else {
-		let r = el(ui, group, Tag::Div, "pg-row tp-press");
-		ui.set_attr(r, "data-pk", "pg");
-		ui.set_attr(r, "data-v", "roles:thinking");
-		text_el(ui, r, "pg-l", &tr!("picker_phone.thinking_level"));
-		text_el(ui, r, "pg-val", role.thinking.as_deref().unwrap_or("default"));
-		let go = el(ui, r, Tag::Span, "pk-go");
-		chips::append_icon(ui, go, Icon::ChevR);
-		let r = el(ui, group, Tag::Div, "pg-row tp-press");
-		ui.set_attr(r, "data-pk", "pg");
-		ui.set_attr(r, "data-v", "roles:cycle");
-		ui.set_attr(r, "role", "switch");
-		let on = role.cycle.is_some();
-		ui.set_attr(r, "aria-checked", if on { "true" } else { "false" });
-		text_el(ui, r, "pg-l", &tr!("picker_phone.in_the_model_cycle"));
-		if let Some(c) = &role.cycle {
-			text_el(ui, r, "pg-val", c);
+		role.model.as_str()
+	};
+	let rows = std::iter::once((("primary", None), ("primary", 0, primary)))
+		.chain(models)
+		.chain([(("add", None), ("add", 0, ""))]);
+	let rows = view::keyed_rows(ui, group, rows, |ui, &(kind, ..)| {
+		let class = match kind {
+			"primary" => "pg-row pg-model tp-press",
+			"fallback" => "pg-row pg-fb tp-press",
+			_ => "pg-row pg-add tp-press",
+		};
+		let row = el(ui, group, Tag::Div, class);
+		ui.set_attr(row, "data-pk", if kind == "fallback" { "pg-fb" } else { "pg" });
+		if kind == "add" {
+			let plus = el(ui, row, Tag::Span, "pg-plus");
+			chips::append_icon(ui, plus, Icon::Plus);
+			text_el(ui, row, "pg-l", &tr!("picker_phone.add_fallback"));
 		}
-		let sw = el(ui, r, Tag::Span, "pg-sw");
-		ui.toggle_class(sw, "on", on);
-		el(ui, sw, Tag::I, "");
+		row
+	});
+	for (n, (row, (kind, i, model))) in rows.into_iter().enumerate() {
+		if kind == "add" {
+			ui.set_attr(
+				row,
+				"data-v",
+				if role.chain() {
+					"roles:pick"
+				} else {
+					"roles:fallback"
+				},
+			);
+			continue;
+		}
+		let primary = kind == "primary";
+		if primary {
+			ui.set_attr(row, "data-v", if role.chain() { "" } else { "roles:pick" });
+		} else {
+			ui.set_attr(row, "data-v", i.to_string());
+			fb_rows.push(row);
+		}
+		let parts = [
+			Some((Tag::Span, "pg-n")),
+			Some((Tag::Div, "pg-txt")),
+			(!primary).then_some((Tag::Span, "pg-grip")),
+			(primary && !role.chain()).then_some((Tag::Span, "pk-go")),
+		];
+		for (node, part) in view::slots(ui, row, parts.into_iter().flatten()) {
+			match part {
+				"pg-n" => ui.set_text(node, &(n + 1).to_string()),
+				"pg-txt" => {
+					let mut txt =
+						view::slots(ui, node, [(Tag::Div, "pk-label mono path"), (Tag::Span, "pg-sub")]);
+					patch_path(ui, txt.next().expect("model name").0, model);
+					let sub = if primary {
+						match (&role.thinking, role.chain()) {
+							(_, true) => tr!("picker_phone.protected").into_owned(),
+							(Some(th), false) => tr!("picker_phone.primary_thinking", level = th),
+							(None, false) => tr!("picker_phone.primary").into_owned(),
+						}
+					} else {
+						tr!("picker_phone.fallback_number", number = n)
+					};
+					ui.set_text(txt.next().expect("model detail").0, &sub);
+				},
+				"pg-grip" => {
+					ui.set_attr(node, "data-pk", "grip");
+					ui.set_attr(node, "data-v", i.to_string());
+					ui.set_attr(node, "aria-label", tr!("picker_phone.reorder"));
+					chips::set_icon(ui, node, Some(Icon::Grip));
+				},
+				_ => chips::set_icon(ui, node, Some(Icon::ChevR)),
+			}
+		}
 	}
+	ui.set_text(sections.next().expect("behaviour heading").0, &tr!("picker_phone.behaviour"));
+	let group = sections.next().expect("behaviour").0;
+	let actions: &[&str] = if role.chain() {
+		&["roles:clear"]
+	} else {
+		&["roles:thinking", "roles:cycle"]
+	};
+	let actions = actions.iter().map(|&id| (id, id));
+	for (row, act) in view::keyed_rows(ui, group, actions, |ui, &act| {
+		let row = el(ui, group, Tag::Div, "pg-row tp-press");
+		ui.set_attr(row, "data-pk", "pg");
+		ui.set_attr(row, "data-v", act);
+		row
+	}) {
+		let cycle = act == "roles:cycle";
+		let value = match act {
+			"roles:thinking" => Some(role.thinking.as_deref().unwrap_or("default")),
+			"roles:cycle" => role.cycle.as_deref(),
+			_ => None,
+		};
+		ui.toggle_class(row, "pg-danger", act == "roles:clear");
+		if cycle {
+			ui.set_attr(row, "role", "switch");
+			ui.set_attr(row, "aria-checked", if value.is_some() { "true" } else { "false" });
+		}
+		let parts = [
+			Some((Tag::Span, "pg-l")),
+			value.map(|_| (Tag::Span, "pg-val")),
+			(act == "roles:thinking").then_some((Tag::Span, "pk-go")),
+			cycle.then_some((Tag::Span, "pg-sw")),
+		];
+		for (node, part) in view::slots(ui, row, parts.into_iter().flatten()) {
+			match part {
+				"pg-l" => ui.set_text(node, &match act {
+					"roles:thinking" => tr!("picker_phone.thinking_level"),
+					"roles:cycle" => tr!("picker_phone.in_the_model_cycle"),
+					_ => tr!("picker_phone.remove_chain"),
+				}),
+				"pg-val" => ui.set_text(node, value.unwrap_or_default()),
+				"pk-go" => chips::set_icon(ui, node, Some(Icon::ChevR)),
+				_ => {
+					ui.toggle_class(node, "on", value.is_some());
+					if ui.children(node).is_empty() {
+						el(ui, node, Tag::I, "");
+					}
+				},
+			}
+		}
+	}
+	ph.fb_rows = fb_rows;
 }
 
 /// An identifier (`mono`): dim directory, strong leaf.
-fn path_label<A: 'static>(ui: &mut Ui<A>, parent: NodeId, s: &str) {
+fn path_label(ui: &mut Document, parent: NodeId, s: &str) {
 	let l = el(ui, parent, Tag::Div, "pk-label mono path");
-	match s.rfind('/') {
-		Some(at) => {
-			let (dir, name) = s.split_at(at + 1);
-			text_el(ui, l, "dir", dir);
-			text_el(ui, l, "name", name);
-		},
-		None => {
-			text_el(ui, l, "name", s);
-		},
+	patch_path(ui, l, s);
+}
+
+fn patch_path(ui: &mut Document, l: NodeId, s: &str) {
+	let (dir, name) = s.split_at(s.rfind('/').map_or(0, |at| at + 1));
+	let parts = (!dir.is_empty())
+		.then_some((Tag::Span, "dir"))
+		.into_iter()
+		.chain([(Tag::Span, "name")]);
+	for (node, part) in view::slots(ui, l, parts) {
+		ui.set_text(node, if part == "dir" { dir } else { name });
 	}
 }
 
 /// Shows the undo toast for the fallback just removed.
-fn show_toast<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, model: &str) {
+fn show_toast(ui: &mut Document, ph: &mut Phone, model: &str) {
 	let t = ph.toast;
-	ui.clear_children(t);
-	let ic = el(ui, t, Tag::Span, "ic");
-	chips::append_icon(ui, ic, Icon::Check);
-	text_el(ui, t, "t", &tr!("picker_phone.removed_model", model = leaf(model)));
-	let undo = el(ui, t, Tag::Button, "undo tp-press tp-btn");
-	ui.set_attr(undo, "data-pk", "undo");
-	ui.append_text(undo, &tr!("picker_phone.undo"));
+	let parts = [(Tag::Span, "ic"), (Tag::Span, "t"), (Tag::Button, "undo tp-press tp-btn")];
+	for (node, part) in view::slots(ui, t, parts) {
+		match part {
+			"ic" => chips::set_icon(ui, node, Some(Icon::Check)),
+			"t" => ui.set_text(node, &tr!("picker_phone.removed_model", model = leaf(model))),
+			_ => {
+				ui.set_attr(node, "data-pk", "undo");
+				ui.set_text(node, &tr!("picker_phone.undo"));
+			},
+		}
+	}
 	ph.flip = !ph.flip;
 	ui.remove_class(t, "sf-hidden");
 	ui.toggle_class(t, "on-a", ph.flip);
@@ -955,7 +1050,7 @@ fn show_toast<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, model: &str) {
 }
 
 /// Sends the removal the toast held back, once it leaves.
-fn commit<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn commit(st: &mut State, ui: &mut Document, id: &str) {
 	let Some((ph, _)) = picker::phone_of(st, id) else {
 		return;
 	};
@@ -974,8 +1069,8 @@ fn commit<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 type Entry = (String, String, bool);
 
 /// Lifts row `item`'s preview card (when `card`) over menu `entries`.
-fn open_peek<A: 'static>(
-	ui: &mut Ui<A>,
+fn open_peek(
+	ui: &mut Document,
 	ph: &mut Phone,
 	drawn: &HashMap<&'static str, Value>,
 	item: Option<&str>,
@@ -983,22 +1078,26 @@ fn open_peek<A: 'static>(
 	entries: &[Entry],
 ) {
 	let peek = ph.peek;
-	ui.clear_children(peek);
 	ph.peeked = item.map(str::to_owned);
-	let bg = el(ui, peek, Tag::Div, "pk-peek-bg");
+	let bg = child(ui, peek, "pk-peek-bg").unwrap_or_else(|| el(ui, peek, Tag::Div, "pk-peek-bg"));
 	ui.set_attr(bg, "data-pk", "peek-x");
+	if let Some(old) = child(ui, peek, "pk-pcard") {
+		ui.remove(old);
+	}
 	if card && let Some(v) = item.and_then(|i| find_item(drawn, i)) {
 		draw_card(ui, peek, drawn, v);
 	}
-	let menu = el(ui, peek, Tag::Div, "pk-pmenu");
+	let menu = child(ui, peek, "pk-pmenu").unwrap_or_else(|| el(ui, peek, Tag::Div, "pk-pmenu"));
+	ui.append(peek, menu);
 	ui.set_attr(menu, "role", "menu");
-	for (act, label, danger) in entries {
+	let rows = entries.iter().map(|entry| (entry.0.clone(), entry));
+	for (m, (_, label, danger)) in view::keyed_rows(ui, menu, rows, |ui, entry| {
+		let act = &entry.0;
 		let m = el(ui, menu, Tag::Div, "pm-i tp-press");
-		ui.toggle_class(m, "danger", *danger);
 		ui.set_attr(m, "role", "menuitem");
 		ui.set_attr(m, "data-pk", "pm");
 		ui.set_attr(m, "data-v", act.clone());
-		text_el(ui, m, "l", label);
+		el(ui, m, Tag::Span, "l");
 		let icon = match act.as_str() {
 			"copy" => Some(Icon::Copy),
 			"assign" | "roles:thinking" | "roles:fallback" | "roles:pick" => Some(Icon::ChevR),
@@ -1009,27 +1108,28 @@ fn open_peek<A: 'static>(
 			let ic = el(ui, m, Tag::Span, "ic");
 			chips::append_icon(ui, ic, icon);
 		}
+		m
+	}) {
+		ui.toggle_class(m, "danger", *danger);
+		ui.set_text(ui.children(m)[0], label);
 	}
 	ui.remove_class(peek, "sf-hidden");
 	ui.add_class(ph.f.root, "ph-peek");
 }
 
 /// Closes the long-press card and menu.
-fn close_peek<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
+fn close_peek(ui: &mut Document, ph: &mut Phone) {
 	ui.add_class(ph.peek, "sf-hidden");
 	ui.remove_class(ph.f.root, "ph-peek");
-	ui.clear_children(ph.peek);
+	if let Some(card) = child(ui, ph.peek, "pk-pcard") {
+		ui.remove(card);
+	}
 	ph.peeked = None;
 }
 
 /// The preview card of item `v`: its id (dim prefix, strong leaf), tags and
 /// the facts the desktop shows in columns.
-fn draw_card<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	drawn: &HashMap<&'static str, Value>,
-	v: &Value,
-) {
+fn draw_card(ui: &mut Document, parent: NodeId, drawn: &HashMap<&'static str, Value>, v: &Value) {
 	let Some(p) = v.as_object().map(Props) else {
 		return;
 	};
@@ -1175,10 +1275,10 @@ fn fallback_menu(role: &Role, i: usize) -> Vec<Entry> {
 
 /// After layout: finds the composer's effort chip (the session's thinking
 /// level) for the stops; true when the DOM changed.
-pub(super) fn fit<A: 'static>(
-	ui: &mut Ui<A>,
+pub(super) fn fit(
+	ui: &mut Document,
 	st: &State,
-	doc: &Document,
+	doc: &stencil_term::Document,
 	ph: &mut Phone,
 	drawn: &HashMap<&'static str, Value>,
 ) -> bool {
@@ -1213,13 +1313,7 @@ fn act_on(st: &mut State, id: &str, item: &str, act: &str) {
 
 /// A tap on row `item` (`off`: disabled) of picker `id`; false when the
 /// desktop's row click should run (the agent hub's pickers, disabled rows).
-pub(super) fn tap<A: 'static>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	id: &str,
-	item: &str,
-	off: bool,
-) -> bool {
+pub(super) fn tap(st: &mut State, ui: &mut Document, id: &str, item: &str, off: bool) -> bool {
 	let Some((ph, _)) = picker::phone_of(st, id) else {
 		return false;
 	};
@@ -1238,14 +1332,7 @@ pub(super) fn tap<A: 'static>(
 }
 
 /// A click on a phone part of picker `id` (`kind`/`v` its `data-pk`/`data-v`).
-pub(super) fn click<A: 'static>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	ev: &Event,
-	id: &str,
-	kind: &str,
-	v: &str,
-) {
+pub(super) fn click(st: &mut State, ui: &mut Document, ev: &Event, id: &str, kind: &str, v: &str) {
 	let Some((ph, drawn)) = picker::phone_of(st, id) else {
 		return;
 	};
@@ -1315,7 +1402,7 @@ pub(super) fn click<A: 'static>(
 /// A pick in the long-press (or ⋯) menu: omp's action on the row the long
 /// press selected; Copy id copies it; a fallback's Remove waits for its
 /// undo toast.
-fn menu_pick<A: 'static>(st: &mut State, ui: &mut Ui<A>, _ev: &Event, id: &str, act: &str) {
+fn menu_pick(st: &mut State, ui: &mut Document, _ev: &Event, id: &str, act: &str) {
 	let Some((ph, _)) = picker::phone_of(st, id) else {
 		return;
 	};
@@ -1348,7 +1435,7 @@ fn menu_pick<A: 'static>(st: &mut State, ui: &mut Ui<A>, _ev: &Event, id: &str, 
 /// The pointer on the picker: the sheet drag (grabber, head), long presses
 /// (rows, fallbacks), the stops slid across and fallbacks dragged by their
 /// handle.
-fn pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+fn pointer(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 	let zoom = st.zoom.max(0.01);
 	let now = ui.now;
 	let Some((ph, drawn)) = picker::phone_of(st, id) else {
@@ -1463,7 +1550,7 @@ fn pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str)
 					if ui.has_class(b, "sf-hidden") {
 						return false;
 					}
-					let r = ui.rect(b);
+					let r = ui.rect(b).raw();
 					x >= r.x && x < r.x + r.w
 				});
 				if at.is_some() && at != ph.stop_at {
@@ -1555,7 +1642,7 @@ fn pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str)
 
 /// Moves the sheet of picker `root` `dy` CSS px down (none at 0; up
 /// rubber-bands to a third).
-fn follow<A: 'static>(ui: &mut Ui<A>, root: NodeId, dy: f32) {
+fn follow(ui: &mut Document, root: NodeId, dy: f32) {
 	ui.toggle_class(root, "ph-held", dy != 0.0);
 	let dy = if dy < 0.0 { dy / 3.0 } else { dy };
 	ui.style(root).var("--ph-dy", Length::Px(dy));

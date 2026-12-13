@@ -33,7 +33,7 @@ use super::{
 	hosts::{self, HostId},
 };
 #[cfg(native)]
-use crate::view::woken::Source;
+use crate::view::services::Capability;
 use crate::{
 	files::wire::{NOTE_PREFIX, note_id},
 	layout::{Axis, Dir},
@@ -1205,7 +1205,7 @@ impl Session {
 	pub(super) fn open_env(&mut self, pane: u64) -> Vec<(String, String)> {
 		use crate::daemon::open::{Listener, WINDOW_PANE_ENV, WINDOW_SOCKET_ENV};
 		if self.daemon.opens.is_none() {
-			self.daemon.opens = Listener::start(self.waker_for(Source::Open))
+			self.daemon.opens = Listener::start(self.waker_for(Capability::Open))
 				.inspect_err(|error| {
 					tracing::warn!(error = %error, "cannot start window file-open listener");
 				})
@@ -1272,7 +1272,7 @@ impl Session {
 			.out
 			.relayed_opens
 			.push((host, Incoming { request, reply }));
-		self.waker_for(Source::Open).wake();
+		self.wakes.publish(Capability::Open);
 	}
 
 	/// The daemon client of every attached host, for the file hub links

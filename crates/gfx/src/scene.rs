@@ -3,7 +3,6 @@
 
 use std::{
 	fmt,
-	hash::Hasher,
 	ops::Range,
 	sync::{
 		Arc, OnceLock, Weak,
@@ -12,7 +11,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_color::Rgba;
+use stencil_color::{Rgba, Rgba8};
 use stencil_hash::HashSet;
 use stencil_math::Affine2;
 
@@ -1125,6 +1124,15 @@ impl Layer {
 		}
 	}
 
+	/// Uses exactly the producer's grid (up to the target texture limit).
+	/// A glyph's baked density and phase must not be renegotiated while
+	/// planning the layer that contains it.
+	pub const fn set_raster_grid(&mut self, density: f32, offset: Vec2) {
+		self.raster_scale = Some(density);
+		self.raster_offset = Some(offset);
+		self.raster_hold = true;
+	}
+
 	pub(crate) fn filter_contents(&self) -> impl Iterator<Item = (&Arc<Fragment>, Rect)> + '_ {
 		self
 			.filters
@@ -1653,7 +1661,10 @@ struct Piece {
 /// questions walks the commands. The buffers other modules read are written
 /// only by the methods here, which keeps those indexes and the content's
 /// stamp true.
-#[derive(Clone, Default)]
+///
+/// Every recording names its ground: it is begun with [`Scene::new`] or
+/// [`Scene::clear`]; there is no default scene.
+#[derive(Clone)]
 pub struct Scene {
 	/// Locally recorded commands. Consumers address the logical stream instead.
 	cmds:                     Vec<Cmd>,
@@ -1704,7 +1715,7 @@ pub struct Scene {
 	/// Storage for layers in the next recording, with no live payloads.
 	spare_layers:             SpareLayers,
 	/// [`Self::ground`].
-	ground:                   Option<Rgba>,
+	ground:                   Rgba8,
 }
 
 impl fmt::Debug for Scene {
@@ -1714,7 +1725,7 @@ impl fmt::Debug for Scene {
 		if !self.pieces.is_empty() {
 			// Inspection prints the same logical commands and arena handles
 			// regardless of where a list happened to split.
-			let mut flat = Self::new();
+			let mut flat = Self::new(self.ground);
 			for (owner, &cmd) in self.commands(0..self.command_count()) {
 				let mut cmd = cmd;
 				cmd.remap(&mut (owner, &mut flat));
@@ -1846,13 +1857,43 @@ fn append_owned<T>(dst: &mut Vec<T>, src: &mut Vec<T>) {
 }
 
 impl Scene {
-	/// An empty scene.
-	pub fn new() -> Self {
-		Self::default()
+	/// An empty scene declaring `ground`: the color the scene itself paints
+	/// over the host's clear behind backdrop roots. A sub-recording or a
+	/// scene the host clears itself passes [`Rgba8::TRANSPARENT`], leaving
+	/// the clear showing. This is metadata for sensing, not a fill command.
+	pub fn new(ground: Rgba8) -> Self {
+		Self {
+			cmds: Vec::new(),
+			pieces: Vec::new(),
+			repeats: Vec::new(),
+			has_repeats: false,
+			realized: false,
+			data: Arenas::default(),
+			fixups: Vec::new(),
+			glyphs: Vec::new(),
+			points: Vec::new(),
+			glyph_effects: Vec::new(),
+			leases: Vec::new(),
+			refs: Vec::new(),
+			structure: Vec::new(),
+			paths: Vec::new(),
+			glyph_runs: Vec::new(),
+			deferred_rasters: false,
+			images: Vec::new(),
+			slots: Vec::new(),
+			#[cfg(feature = "custom-gpu")]
+			nodes: Vec::new(),
+			reach: OnceLock::new(),
+			stamp: Stamp::default(),
+			cached_hashes: crate::damage::ChunkHashes::default(),
+			spare_layers: SpareLayers::default(),
+			ground,
+		}
 	}
 
-	/// Removes every command, keeping allocations.
-	pub fn clear(&mut self) {
+	/// Removes every command, keeping allocations, and begins a recording
+	/// over `ground` (as [`Self::new`]).
+	pub fn clear(&mut self, ground: Rgba8) {
 		self.cmds.clear();
 		self.pieces.clear();
 		self.repeats.clear();
@@ -1892,27 +1933,18 @@ impl Scene {
 		self.reach = OnceLock::new();
 		self.stamp.forget();
 		self.cached_hashes.clear();
-		self.ground = None;
+		self.ground = ground;
 	}
 
-	/// Declares that the scene paints `color` under all its content itself,
-	/// as a window drawing its own rounded corners does over a frame cleared
-	/// transparent. Senses ([`crate::Layer::sense`]) take it, not the clear
-	/// color, to lie behind what a backdrop root leaves transparent.
-	/// [`Self::clear`] forgets it.
-	pub const fn set_ground(&mut self, color: Rgba) {
-		self.ground = Some(color);
-	}
-
-	/// The color [`Self::set_ground`] declared, if any.
-	pub const fn ground(&self) -> Option<Rgba> {
+	/// The frame's declared ground, transparent for a sub-recording.
+	pub const fn ground(&self) -> Rgba8 {
 		self.ground
 	}
 
 	/// Empty recording with room for the same content, when a painter cannot
 	/// reclaim the last recording's buffers because another thread holds it.
 	pub fn empty_like(&self) -> Self {
-		let mut scene = Self::new();
+		let mut scene = Self::new(self.ground);
 		scene.cmds.reserve_exact(self.cmds.len());
 		scene.fixups.reserve_exact(self.fixups.len());
 		scene.glyphs.reserve_exact(self.glyphs.len());
@@ -2066,7 +2098,11 @@ impl Scene {
 						return (owner, &cmds[at - start]);
 					}
 					if at < p_start {
-						let prev_end = if piece_idx == 0 { 0 } else { self.pieces[piece_idx - 1].end };
+						let prev_end = if piece_idx == 0 {
+							0
+						} else {
+							self.pieces[piece_idx - 1].end
+						};
 						if at >= prev_end {
 							let preceding = if piece_idx == 0 {
 								0
@@ -2226,7 +2262,7 @@ impl Scene {
 		self.data.append(&mut other.data);
 		append_owned(&mut self.cmds, &mut other.cmds);
 		self.append_fixups(start, &other.fixups, &bases, offsets);
-		other.clear();
+		other.clear(other.ground);
 	}
 
 	fn append_fixups(&mut self, start: usize, fixups: &[u32], bases: &Bases, offsets: [usize; 3]) {
@@ -3114,7 +3150,7 @@ mod index_tests {
 		let glyph = GlyphInstance { key: GlyphKey(1), x: 0.0, y: 1.0 };
 		let effect = GlyphEffect::default();
 		let lease = ImageLease(Arc::new(ImageRetirement { image: ImageId(4), queue: Weak::new() }));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut scene, 4);
 		scene.retain_image(&lease);
 		scene.glyphs_effects(&[glyph], &[effect], &paint);
@@ -3124,7 +3160,7 @@ mod index_tests {
 		let stamp = scene.stamp();
 		assert_eq!(&*scene.reach().images, [ImageId(4)]);
 
-		let mut inner = Scene::new();
+		let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut inner, 2);
 		let inner = fragment(inner);
 		let slot = crate::SlotId::next();
@@ -3141,7 +3177,7 @@ mod index_tests {
 			image(scene, 5);
 			scene.pop_layer();
 		};
-		let mut chunk = Scene::new();
+		let mut chunk = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		emit(&mut chunk);
 		let mut direct = scene.clone();
 		let mut moved = scene.clone();
@@ -3178,15 +3214,15 @@ mod index_tests {
 	/// Re-recording the producer must not overwrite a cached append's layer.
 	#[test]
 	fn a_cached_layer_survives_reuse_of_its_recording() {
-		let mut chunk = Scene::new();
+		let mut chunk = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		chunk.push_layer(Layer::new(at()));
 		chunk.pop_layer();
-		let mut consumer = Scene::new();
+		let mut consumer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut chunk = Arc::new(chunk);
 		consumer.append_cached(&chunk);
 
 		let chunk = Arc::make_mut(&mut chunk);
-		chunk.clear();
+		chunk.clear(stencil_color::Rgba8::TRANSPARENT);
 		let next = Rect::new(0.0, 0.0, 10.0, 12.0);
 		chunk.push_layer(Layer::new(next));
 		chunk.pop_layer();
@@ -3196,7 +3232,7 @@ mod index_tests {
 
 	#[test]
 	fn image_dependencies_follow_references_in_recording_order() {
-		let mut inner = Scene::new();
+		let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut inner, 1);
 		let mut glass = Layer::new(at());
 		glass.filters.push(displaced(5));
@@ -3207,10 +3243,10 @@ mod index_tests {
 		image(&mut inner, 1);
 		let inner = fragment(inner);
 		// Reaches images only through its reference.
-		let mut middle = Scene::new();
+		let mut middle = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		middle.fragment(at(), &inner);
 		let middle = fragment(middle);
-		let mut outer = Scene::new();
+		let mut outer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut outer, 4);
 		outer.fragment(at(), &middle);
 		outer.mask(at(), ImageId(2), &Paint::Solid(Rgba::BLACK));
@@ -3226,11 +3262,11 @@ mod index_tests {
 		]);
 		assert_eq!(middle.scene.own_image_dependencies().count(), 0);
 		// Recorded after the images were listed.
-		let mut late = Scene::new();
+		let mut late = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut late, 9);
 		outer.fragment(at(), &fragment(late));
 		assert_listed(&outer, &[4, 1, 5, 6, 2, 3, 9]);
-		outer.clear();
+		outer.clear(stencil_color::Rgba8::TRANSPARENT);
 		assert_eq!(outer.image_dependencies().count(), 0);
 		image(&mut outer, 7);
 		outer.fragment(at(), &inner);
@@ -3242,11 +3278,11 @@ mod index_tests {
 	#[test]
 	fn a_recording_reused_as_buffers_lists_what_it_now_draws() {
 		let referencing = |fragment: &Arc<Fragment>| {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fragment(at(), fragment);
 			scene
 		};
-		let mut first = Scene::new();
+		let mut first = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut first, 1);
 		let first = fragment(first);
 		assert_listed(&referencing(&first), &[1]);
@@ -3255,7 +3291,7 @@ mod index_tests {
 		let grown = fragment(scene);
 		assert_listed(&referencing(&grown), &[1, 2]);
 		let mut scene = Arc::try_unwrap(grown).unwrap().scene;
-		scene.clear();
+		scene.clear(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut scene, 3);
 		assert_listed(&referencing(&fragment(scene)), &[3]);
 	}
@@ -3286,9 +3322,9 @@ mod index_tests {
 				})
 				.collect::<Vec<_>>()
 		};
-		let leaf = fragment(Scene::new());
+		let leaf = fragment(Scene::new(stencil_color::Rgba8::TRANSPARENT));
 		let path = crate::PathBuilder::from_rect(at()).unwrap();
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		image(&mut scene, 1);
 		scene.push_clip(at(), Radii::ZERO);
 		scene.push_layer(Layer::new(at()));
@@ -3305,7 +3341,7 @@ mod index_tests {
 		assert_eq!(scene.structure_to_last_fragment(), structural(&scene));
 		// A copy lists the same; cleared, the buffers list what is recorded next.
 		assert_eq!(scene.clone().structure_to_last_fragment(), structural(&scene));
-		scene.clear();
+		scene.clear(stencil_color::Rgba8::TRANSPARENT);
 		assert!(scene.structure_to_last_fragment().is_empty());
 		scene.push_clip(at(), Radii::ZERO);
 		assert!(scene.structure_to_last_fragment().is_empty(), "no reference yet");
@@ -3321,10 +3357,10 @@ mod index_tests {
 			layer.slot = slot;
 			layer
 		};
-		let mut inner = Scene::new();
+		let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		inner.push_layer(layer(Some(b)));
 		inner.pop_layer();
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_layer(layer(Some(a)));
 		scene.push_layer(layer(None));
 		scene.fragment(at(), &fragment(inner));
@@ -3333,7 +3369,7 @@ mod index_tests {
 		scene.push_layer(layer(Some(a)));
 		assert_eq!(scene.own_slots().collect::<Vec<_>>(), [a, a]);
 		assert_eq!(scene.slots_to_last_fragment(), [a]);
-		scene.clear();
+		scene.clear(stencil_color::Rgba8::TRANSPARENT);
 		assert_eq!(scene.own_slots().count(), 0);
 	}
 }

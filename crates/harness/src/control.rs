@@ -776,8 +776,7 @@ pub fn layers_json(doc: &stencil_ui::Document) -> Value {
 /// "setsize"?, "bounds"? ([x, y, w, h] in viewport CSS px),
 /// "actions"? (`a11y` scenario names), "children"?}`; empty and absent
 /// fields are left out.
-pub fn a11y_json(doc: &mut stencil_ui::Document, title: Option<&str>) -> Value {
-	doc.flush();
+pub fn a11y_json(doc: &stencil_ui::Document, title: Option<&str>) -> Value {
 	let tree = doc.accessibility_tree(title);
 	let root = tree
 		.tree
@@ -789,7 +788,7 @@ pub fn a11y_json(doc: &mut stencil_ui::Document, title: Option<&str>) -> Value {
 
 /// The exposed accessibility subtree rooted at `root`, absent when hidden.
 pub fn a11y_subtree_json(doc: &mut stencil_ui::Document, root: NodeId) -> Option<Value> {
-	doc.flush();
+	doc.render_components();
 	let tree = doc.accessibility_tree(None);
 	let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
 	nodes
@@ -1016,7 +1015,8 @@ pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 	})
 }
 
-/// Reads every sheet's file again ([`stencil_ui::Document::reload_sheets`]).
+/// Reloads the document and keeps the lookup for views mounted later
+/// ([`stencil_ui::Document::use_sheet_reader`]).
 ///
 /// Each compiled sheet's file (relative to the workspace) is looked up from
 /// `from` and its parents. Serves `css reload` on a control endpoint and `<app>
@@ -1025,7 +1025,8 @@ pub fn reload_sheets(
 	doc: &mut stencil_ui::Document,
 	from: &Path,
 ) -> Vec<stencil_ui::Reload<String>> {
-	doc.reload_sheets(|file| {
+	let from = from.to_owned();
+	doc.use_sheet_reader(move |file| {
 		let found = from
 			.ancestors()
 			.map(|dir| dir.join(file))

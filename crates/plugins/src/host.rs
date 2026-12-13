@@ -3,10 +3,10 @@
 //! One worker thread per Ready plugin with a `host` entry owns that
 //! plugin's [`Vm`](crate::vm::Vm). The owner (the session daemon, or a
 //! window without one) never runs Lua: it sends [`In`]s (block input, lens
-//! lines, hooks) through the runtime and drains [`Out`]s (pane bytes, lens
-//! views, effects) after `wake`. Blocks and lens captures reach their
-//! worker through a [`Router`], so a reload hands running blocks to the new
-//! worker (restarted from their last saved state) while running lens
+//! lines, hooks) through the runtime and drains [`Out`]s (pane output,
+//! native frames, lens views, effects) after `wake`. Blocks and lens captures
+//! reach their worker through a [`Router`], so a reload hands running blocks to
+//! the new worker (restarted from their last saved state) while running lens
 //! captures finish on the worker that opened them. Each plugin's
 //! `tern.process.run` children stay the runtime's across its workers
 //! ([`Children`]): one that ends after its worker is gone reaches the new
@@ -289,6 +289,27 @@ impl LensRun {
 /// A request to a plugin's worker.
 #[derive(Debug)]
 pub enum In {
+	/// Mount (or checkpoint) a browser's private UI VM.
+	UiSubscribe {
+		/// Pane requested by the subscriber.
+		pane: u64,
+		/// Browser connection owning the VM.
+		conn: u64,
+	},
+	/// Input from a direct replica, not a terminal link.
+	UiInput {
+		/// Target service pane.
+		pane:   u64,
+		/// Event and the instance epoch it came from.
+		input:  crate::replica::UiInput,
+		/// Window or browser that supplied the event.
+		origin: Option<Origin>,
+	},
+	/// Release a departed browser's private VMs.
+	UiDisconnect(u64),
+	/// The broker or the user's approvals changed: every browser VM leases
+	/// its capabilities anew (revoking the old lease) and redraws.
+	UiRegrant,
 	/// Start block `kind` in `pane`.
 	BlockStart {
 		/// The pane.
@@ -470,12 +491,44 @@ impl Filters {
 /// What workers ask of the runtime's owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
+	/// Service model and typed headless UI delta for one pane.
+	UiFrame {
+		/// Native replicas' service pane.
+		pane:  u64,
+		/// Its current model and revision.
+		frame: crate::replica::Frame,
+	},
+	/// Put `text` on connection `conn`'s clipboard: a browser VM's
+	/// `clipboard` capability answering a gesture there. Never another
+	/// connection's, and nothing when `conn` left.
+	Copy {
+		/// The browser connection.
+		conn: u64,
+		/// The text.
+		text: String,
+	},
+	/// A restricted VM's native operations for its browser connection only.
+	UiReplica {
+		/// Pane whose private UI VM emitted the operations.
+		pane:  u64,
+		/// Only connection that should receive this frame.
+		conn:  u64,
+		/// Browser delta or checkpoint.
+		frame: crate::replica::Frame,
+	},
 	/// Program output of block pane `pane` (push into its `Inbox`).
 	PaneBytes {
 		/// The pane.
 		pane:  u64,
 		/// The bytes.
 		bytes: Vec<u8>,
+	},
+	/// Native mutation of a legacy block or canvas surface in output order.
+	SurfaceFrame {
+		/// The pane.
+		pane:  u64,
+		/// The terminal document's operations for this revision.
+		frame: stencil_term::surface::Frame,
 	},
 	/// Block pane `pane` exited.
 	PaneExit {
@@ -565,15 +618,17 @@ pub enum HandedChild {
 #[derive(Debug)]
 struct BlockRecord {
 	/// Its plugin.
-	plugin: String,
+	plugin:     String,
 	/// What it runs, `state` kept current.
-	launch: BlockLaunch,
+	launch:     BlockLaunch,
 	/// Width in cells.
-	cols:   u16,
+	cols:       u16,
 	/// Height in cells.
-	rows:   u16,
+	rows:       u16,
+	/// Complete UI image for subscribers attaching after the last update.
+	checkpoint: Option<crate::replica::Frame>,
 	/// Its exit status, shared with its [`LuaLink`].
-	exit:   ExitCell,
+	exit:       ExitCell,
 }
 
 /// Which plugin captured each recent lens block.
@@ -604,6 +659,25 @@ struct Routes {
 pub struct Router(Arc<Routes>);
 
 impl Router {
+	/// Route to the live epoch, never to a block reopened under the same pane
+	/// id.
+	pub fn ui_event(&self, pane: u64, input: crate::replica::UiInput, origin: Option<Origin>) {
+		let plugin = self
+			.0
+			.blocks
+			.lock()
+			.get(&pane)
+			.filter(|b| {
+				b.checkpoint
+					.as_ref()
+					.is_some_and(|s| s.epoch == input.epoch)
+			})
+			.map(|b| b.plugin.clone());
+		if let Some(plugin) = plugin {
+			self.send(&plugin, In::UiInput { pane, input, origin });
+		}
+	}
+
 	/// `plugin`'s current worker.
 	pub(crate) fn sender(&self, plugin: &str) -> Option<Sender<Msg>> {
 		self.0.workers.read().get(plugin).cloned()
@@ -675,29 +749,68 @@ impl Router {
 /// Each plugin's widgets with the worker generation that rendered them.
 type WidgetsByPlugin = BTreeMap<String, (u64, Vec<HostWidget>)>;
 
+/// Asks a worker (from any thread) to let a browser VM hear its
+/// capabilities' news: their pump runs there on the next turn.
+pub type Poke = Arc<dyn Fn() + Send + Sync>;
+
+/// What the owner's broker grants one browser VM: providers over the host's
+/// own resources (registered once each, by name) and the pump that
+/// publishes their news on the worker after a [`Poke`]. The worker leases
+/// the registry to the VM's authorized names; the broker never widens it.
+pub struct BrokerGrant {
+	/// The providers, by capability name.
+	pub caps: crate::replica::cap::Caps,
+	/// Publishes the providers' news on the worker thread.
+	pub pump: Option<std::rc::Rc<dyn Fn()>>,
+}
+
+/// What the worker hands the broker for one lease: how to wake it, the
+/// host's panes (`tern.pane.list()`'s), and the one connection's clipboard,
+/// never another's.
+pub struct BrokerCx {
+	/// Asks the worker to run the grant's pump.
+	pub poke:  Poke,
+	/// The host's panes as the owner last set them ([`Runtime::set_panes`]).
+	pub panes: Arc<RwLock<Vec<PaneInfo>>>,
+	/// Puts text on the lease's connection's clipboard ([`Out::Copy`]).
+	pub copy:  std::rc::Rc<dyn Fn(String)>,
+	/// Changes one of that connection's own settings
+	/// ([`crate::effect::Effect::Setting`]), where they live.
+	pub set:   std::rc::Rc<dyn Fn(String, serde_json::Value)>,
+}
+
+/// Builds a browser VM's providers on its worker thread for an already
+/// authorized lease ([`crate::replica::cap::authorize`]).
+pub type Broker =
+	Arc<dyn Fn(&std::rc::Rc<crate::replica::cap::Access>, BrokerCx) -> BrokerGrant + Send + Sync>;
+
 /// What workers share with the runtime's owner.
 #[derive(Clone)]
 pub(crate) struct Shared {
+	/// The owner's capability broker; `None` grants nothing.
+	pub(crate) broker:    Arc<RwLock<Option<Broker>>>,
+	/// The user's approvals, from the host's settings.
+	pub(crate) approvals: Arc<RwLock<crate::replica::cap::Approvals>>,
 	/// Active locale, also used by workers starting after a change.
-	locale:      Arc<RwLock<Locale>>,
+	locale:               Arc<RwLock<Locale>>,
 	/// Outputs not yet drained.
-	outbox:      Arc<Mutex<Vec<Out>>>,
+	outbox:               Arc<Mutex<Vec<Out>>>,
 	/// Wakes the owner.
-	wake:        Wake,
+	wake:                 Wake,
 	/// What the workers' timers read.
-	clock:       Clock,
+	clock:                Clock,
 	/// The routes.
-	router:      Router,
+	router:               Router,
 	/// What `tern.pane.list()` returns.
-	panes:       Arc<RwLock<Vec<PaneInfo>>>,
+	panes:                Arc<RwLock<Vec<PaneInfo>>>,
 	/// Each plugin's hooks paused now for running over their budget, as
 	/// its worker last told ([`Runtime::catalog_json`] lists them).
-	paused:      Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+	paused:               Arc<Mutex<BTreeMap<String, Vec<String>>>>,
 	/// Each plugin's widgets, as the worker that last told them
 	/// (its [`Shared::generation`]) rendered them.
-	widgets:     Arc<Mutex<WidgetsByPlugin>>,
+	widgets:              Arc<Mutex<WidgetsByPlugin>>,
 	/// The last generation handed to a worker.
-	generations: Arc<AtomicU64>,
+	generations:          Arc<AtomicU64>,
 }
 
 impl Shared {
@@ -824,6 +937,8 @@ impl Runtime {
 
 	fn create(paths: Option<Paths>, switches: Switches, wake: Wake, clock: Clock) -> Self {
 		let shared = Shared {
+			broker: Arc::default(),
+			approvals: Arc::default(),
 			locale: Arc::new(RwLock::new(active_locale())),
 			outbox: Arc::default(),
 			wake,
@@ -832,7 +947,16 @@ impl Runtime {
 			panes: Arc::default(),
 			paused: Arc::default(),
 			widgets: Arc::default(),
-			generations: Arc::default(),
+			// A restarted daemon must not reuse an old connection's instance
+			// epoch.
+			generations: {
+				use std::hash::{BuildHasher as _, Hasher as _};
+				let seed = std::collections::hash_map::RandomState::new()
+					.build_hasher()
+					.finish()
+					>> 12;
+				Arc::new(AtomicU64::new(seed))
+			},
 		};
 		let mut runtime = Self {
 			paths,
@@ -868,7 +992,9 @@ impl Runtime {
 				continue;
 			}
 			entries.push(package.entry(Status::Ready));
-			if package.manifest.host.is_none() {
+			if package.manifest.host.is_none()
+				&& (package.ui.is_empty() || package.manifest.blocks.is_empty())
+			{
 				continue;
 			}
 			let data = package.data_dir(paths);
@@ -1040,7 +1166,9 @@ impl Runtime {
 			return (package.entry(Status::Disabled), None);
 		}
 		let mut entry = package.entry(Status::Ready);
-		if package.manifest.host.is_none() {
+		if package.manifest.host.is_none()
+			&& (package.ui.is_empty() || package.manifest.blocks.is_empty())
+		{
 			return (entry, None);
 		}
 		let data = package.data_dir(paths);
@@ -1113,12 +1241,6 @@ impl Runtime {
 		self.shared.push(outs);
 	}
 
-	/// The catalog.
-	#[must_use]
-	pub const fn catalog(&self) -> &Catalog {
-		&self.catalog
-	}
-
 	/// The catalog as JSON (`Welcome.plugins`), with the hooks each plugin
 	/// has paused now.
 	#[must_use]
@@ -1151,8 +1273,9 @@ impl Runtime {
 	}
 
 	/// Starts plugin or native canvas block `launch.kind` in pane `pane`; output
-	/// arrives as [`Out::PaneBytes`] for the pane's `Inbox`, and the returned
-	/// link is the pane's `Terminal::remote` link.
+	/// arrives as [`Out::PaneBytes`] and [`Out::SurfaceFrame`] in order for
+	/// the pane's `Inbox`. The returned link is the pane's `Terminal::remote`
+	/// link.
 	///
 	/// # Errors
 	/// `no block type KIND on this host` when no Ready plugin defines it,
@@ -1180,6 +1303,7 @@ impl Runtime {
 		router.0.blocks.lock().insert(pane, BlockRecord {
 			plugin: plugin.clone(),
 			launch: launch.clone(),
+			checkpoint: None,
 			cols,
 			rows,
 			exit: Arc::clone(&exit),
@@ -1198,6 +1322,85 @@ impl Runtime {
 			return Err(missing());
 		}
 		Ok(Box::new(LuaLink::new(pane, plugin, router.clone(), exit)))
+	}
+
+	/// The complete UI state for a reconnect; never depends on retained terminal
+	/// bytes.
+	pub fn ui_checkpoint(&self, pane: u64) -> Option<crate::replica::Frame> {
+		self
+			.shared
+			.router
+			.0
+			.blocks
+			.lock()
+			.get(&pane)?
+			.checkpoint
+			.clone()
+	}
+
+	/// A browser requests its own VM's initial image or a retransmission.
+	pub fn ui_subscribe(&self, pane: u64, conn: u64) {
+		let plugin = self
+			.shared
+			.router
+			.0
+			.blocks
+			.lock()
+			.get(&pane)
+			.map(|b| b.plugin.clone());
+		if let Some(plugin) = plugin {
+			self
+				.shared
+				.router
+				.send(&plugin, In::UiSubscribe { pane, conn });
+		}
+	}
+
+	/// Stop every restricted VM owned by the departing connection.
+	pub fn ui_disconnect(&self, conn: u64) {
+		for w in &self.workers {
+			let _ = w.tx.send(Msg::In(In::UiDisconnect(conn)));
+		}
+	}
+
+	/// The catalog: what each plugin's UI entries declare, for authorizing a
+	/// window's request on their behalf.
+	#[must_use]
+	pub const fn catalog(&self) -> &Catalog {
+		&self.catalog
+	}
+
+	/// Install the owner's capability broker for browser VMs; running ones
+	/// lease anew.
+	pub fn set_broker(&self, broker: Broker) {
+		*self.shared.broker.write() = Some(broker);
+		self.regrant();
+	}
+
+	/// The user's approvals changed (host settings `plugin_grants`): browser
+	/// VMs lease anew, so a withdrawn name is gone at once.
+	pub fn set_approvals(&self, approvals: crate::replica::cap::Approvals) {
+		if *self.shared.approvals.read() == approvals {
+			return;
+		}
+		*self.shared.approvals.write() = approvals;
+		self.regrant();
+	}
+
+	fn regrant(&self) {
+		for w in &self.workers {
+			let _ = w.tx.send(Msg::In(In::UiRegrant));
+		}
+	}
+
+	/// Sends one keyed UI input to the service that actually owns the pane.
+	pub fn ui_event(&self, pane: u64, input: crate::replica::UiInput, origin: Option<Origin>) {
+		self.shared.router.ui_event(pane, input, origin);
+	}
+
+	/// A cloneable route for sending pane UI events outside the host borrow.
+	pub fn ui_router(&self) -> Router {
+		self.shared.router.clone()
 	}
 
 	/// Names `origin` as the window whose input the owner writes to block

@@ -8,8 +8,9 @@
 //! buttons, the record label `1 – 50 of 3,201`, Go to row, the selection's
 //! statistics).
 //!
-//! Each tab owns a kit [`QueryableTable`] keyed `grid::key(block, Browse, uid)`
-//! over a lazy [`model::QueryModel`]; the table's browse settings in the
+//! Each tab owns a kit grid ([`GridHandle`]) reading the tab itself (its
+//! lazy [`model::QueryModel`], query and editing shape, through [`TabRows`])
+//! and reporting to [`grid_event`]; the table's browse settings in the
 //! block's project are the truth: when they change, [`sync`] rebuilds
 //! the query (sort, filters, formats, pseudo key, encoding) or the grid's
 //! layout (widths, hidden, frozen, rowid column). Grid column 0 is the
@@ -34,15 +35,16 @@ pub mod model;
 pub mod records;
 
 use std::{
+	cell::{Ref, RefCell, RefMut},
 	fmt::{self, Write as _},
 	ops::Range,
+	rc::{Rc, Weak},
 	str::FromStr,
 };
 
 use stencil_db::sqlite::{
 	Class, ObjectId, Value,
 	conn::EditColumn,
-	ops::Engine,
 	project::{BrowseSettings, BrowseTab, Project},
 	query::Query,
 	schema::{Relation, Schema},
@@ -51,22 +53,25 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Empty, MenuItem, PageAction, Pager, Select, SelectHandle, SelectMode, SelectOption, Tabs,
-	TextField, ToastLevel, Toolbar,
+	Dialog, DialogHandle, DialogSize, Empty, FieldAction, FieldHandle, MenuItem, PageAction, Pager,
+	Select, SelectAction, SelectHandle, SelectMode, SelectOption, Tabs, TabsAction, TextField,
+	ToastLevel, Toolbar,
 	grid::{
-		Cell, CellKind, CellStyle, EditMode, Grid, GridCtx, GridEvent, GridModel, GridSelection,
-		Header, MenuTarget, Pos,
-		table::{ColumnDef, CopyMode, QueryableTable, TableSource},
+		Cell, CellKind, CellStyle, EditMode, Grid, GridData, GridEvent, GridHandle, GridModel,
+		GridSelection, Header, MenuTarget, Pos,
+		table::{ColumnDef, CopyMode, TableSource},
 	},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
+use stencil_ui::{
+	AttrValue, Document, EventKind, NodeId, PointerButton, RetainedComponent, Tag, css::Length, ui,
+};
 use stencil_window::grammar::{Arg, Grammar};
 
 use self::model::{Display, QueryModel, RowCount, Source};
 use super::{
 	SqliteView, cell, dialogs, font_px,
-	grid::{GridArea, key},
+	grid::{Presentation, SharedLook},
 	plot,
 };
 use crate::{
@@ -123,21 +128,18 @@ impl Meta {
 	}
 }
 
-/// What the area's last sync showed, to skip unchanged work.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Shown {
-	/// The schema version the table picker lists.
-	schema:  u64,
-	/// The tab titles and the current one.
-	tabs:    (Vec<String>, usize),
-	/// The range, count and locale the record label shows.
-	label:   Option<(RecordRange, u64)>,
-	/// The statistics line.
-	stats:   String,
-	/// The state card ("" when the grid shows).
-	state:   String,
-	/// Buttons' enabled state: new, delete, nav.
-	enabled: [bool; 3],
+/// State card shown over the browse grid when there are no rows or an error.
+#[derive(Clone, Default, PartialEq, Eq)]
+enum BrowseStateKind {
+	#[default]
+	None,
+	Empty {
+		title: String,
+		sub:   String,
+	},
+	Error {
+		message: String,
+	},
 }
 
 /// The persisted query settings and column metadata of a Browse table.
@@ -152,7 +154,12 @@ impl TableSource for BrowseSource<'_> {
 	type Selection = GridSelection;
 
 	fn query(&self) -> BrowseSettings {
-		let Some(tab) = self.app.stage.sqlite(self.id).and_then(tab) else {
+		let Some(tab) = self
+			.app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(self.id)
+			.and_then(tab)
+		else {
 			return BrowseSettings::default();
 		};
 		super::block_of(&self.app.session, self.id)
@@ -165,7 +172,7 @@ impl TableSource for BrowseSource<'_> {
 		let Some(table) = self
 			.app
 			.stage
-			.sqlite(self.id)
+			.registered::<crate::view::sqlite::SqliteView>(self.id)
 			.and_then(tab)
 			.map(|t| t.table.clone())
 		else {
@@ -182,15 +189,20 @@ impl TableSource for BrowseSource<'_> {
 	}
 
 	fn copy(&self, selection: &GridSelection, mode: CopyMode) -> Option<clipboard::Clip> {
-		let view = self.app.stage.sqlite(self.id)?;
+		let view = self
+			.app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(self.id)?;
 		let tab = view.browse.tab()?;
-		let picked = clipboard::pick(selection, |col| tab.grid.is_hidden(col))?;
+		let grid = tab.grid.get(&self.app.ui)?;
+		let picked = clipboard::pick(selection, |col| grid.is_hidden(col))?;
 		let prefs = &self.app.session.settings.sqlite;
+		let look = view.browse.look.borrow();
 		let source = edit::CopySource {
-			tab,
-			display: &view.browse.display,
-			colors: &view.browse.colors,
-			font: (prefs.browse_font.as_str(), prefs.browse_font_size),
+			tab:     &tab,
+			display: &look.display,
+			colors:  &look.colors,
+			font:    (prefs.browse_font.as_str(), prefs.browse_font_size),
 		};
 		if mode == CopyMode::CsvWithHeaders {
 			use clipboard::Source as _;
@@ -237,7 +249,15 @@ impl TableSource for BrowseSource<'_> {
 	}
 
 	fn columns(&self) -> Vec<ColumnDef> {
-		let Some(tab) = self.app.stage.sqlite(self.id).and_then(tab) else {
+		let Some(tab) = self
+			.app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(self.id)
+			.and_then(tab)
+		else {
+			return Vec::new();
+		};
+		let Some(grid) = tab.grid.get(&self.app.ui) else {
 			return Vec::new();
 		};
 		std::iter::once(tab.query.rowid_header())
@@ -248,7 +268,7 @@ impl TableSource for BrowseSource<'_> {
 				sortable: true,
 				filterable: col != 0 || tab.query.rowid.len() == 1,
 				menu: true,
-				hidden: tab.grid.is_hidden(col),
+				hidden: grid.is_hidden(col),
 				frozen: col < tab.settings.frozen_columns,
 				..ColumnDef::default()
 			})
@@ -260,14 +280,16 @@ impl TableSource for BrowseSource<'_> {
 pub struct Tab {
 	/// Its grid slot (stable while the tab lives).
 	pub uid:      u32,
+	/// Project identity, independent of the dock's position in the strip.
+	dock_id:      u32,
 	/// The browsed table or view.
 	pub table:    ObjectId,
 	/// The query its settings build.
 	pub query:    Query,
 	/// Its rows.
 	pub model:    QueryModel,
-	/// Its grid.
-	pub grid:     QueryableTable,
+	/// Its grid, reading this tab ([`TabRows`]).
+	pub grid:     GridHandle,
 	/// The browse settings last applied.
 	pub settings: BrowseSettings,
 	/// The relation's editing shape.
@@ -296,46 +318,26 @@ pub struct Tab {
 
 /// The Browse Data area.
 pub struct BrowseView {
-	/// `.sq-area.sq-browse`.
+	/// `.sq-area.sq-browse` (`BrowsePane`).
 	pub root:           NodeId,
-	/// The Data Browser tab strip.
-	tabstrip:           NodeId,
 	/// The table picker.
-	picker:             SelectHandle<Tern, ObjectId>,
-	/// New Record.
-	new_btn:            NodeId,
-	/// Delete Record(s).
-	del_btn:            NodeId,
-	/// The column tools' slot (`BrowseColumns`' toolbar part).
-	pub col_tools:      NodeId,
-	/// The column bar under the toolbar (format toolbar, find column).
-	pub col_bar:        NodeId,
+	picker:             SelectHandle<ObjectId>,
 	/// The column tools (filters, sorting, columns, formats).
 	pub columns:        columns::ColumnsView,
 	/// The find & replace bar.
 	pub(crate) find:    find::FindBar,
-	/// Where the tabs' grids live.
-	pub(crate) body:    NodeId,
-	/// The state card over the grid (empty, error).
-	state:              NodeId,
-	/// The record label.
-	label:              NodeId,
-	/// The page buttons: first, previous, next, last.
-	nav:                [NodeId; 4],
 	/// Go to row.
 	goto:               stencil_kit::FieldHandle,
-	/// The selection statistics.
-	stats:              NodeId,
-	/// The tabs, parallel to the project's browse tabs.
-	pub tabs:           Vec<Tab>,
+	/// The tabs, parallel to the project's browse tabs; each shared with
+	/// its grid's source.
+	pub tabs:           Vec<Rc<RefCell<Tab>>>,
 	/// The current tab.
 	pub current:        usize,
 	/// The next tab uid.
 	next_uid:           u32,
-	/// How cells read.
-	pub display:        Display,
-	/// Cell colors from the settings: regular, NULL, binary, formatted.
-	colors:             [Option<CellStyle>; 4],
+	/// How cells read and look (shared with the grids, and the Execute
+	/// results').
+	pub look:           SharedLook,
 	/// The complete threshold (statistics and completion lists).
 	threshold:          usize,
 	/// Record jobs in flight.
@@ -344,43 +346,52 @@ pub struct BrowseView {
 	pub(crate) clip:    Option<clipboard::Clip>,
 	/// The inline editor's extras (FK list, completion).
 	pub(crate) editing: Option<edit::Editing>,
-	/// Editor fields whose keys are wired already.
-	pub(crate) wired:   Vec<NodeId>,
 	/// Rows adjust to their contents (taller, wrapped).
 	adjust_rows:        bool,
 	/// The rename dialog.
-	rename:             Option<(stencil_kit::DialogHandle, stencil_kit::FieldHandle)>,
-	/// What the chrome last showed.
-	shown:              Shown,
+	rename:             Option<(DialogHandle, FieldHandle)>,
 }
 
 impl BrowseView {
+	fn parts<'a>(&self, doc: &'a Document) -> &'a BrowsePaneState {
+		doc.component_state::<BrowsePane>(self.root)
+			.expect("mounted data browser")
+	}
+
+	pub(super) fn body(&self, doc: &Document) -> NodeId {
+		self.parts(doc).body
+	}
+
 	/// Whether it waits for a job of its own (pages, counts, records).
 	pub fn busy(&self) -> bool {
 		!self.jobs.is_empty()
 			|| self.find.busy()
 			|| self.columns.busy()
-			|| self.tabs.iter().any(|t| t.model.busy() || t.styles.busy())
+			|| self.tabs.iter().any(|t| {
+				let t = t.borrow();
+				t.model.busy() || t.styles.busy()
+			})
 	}
 
 	/// The current tab.
-	pub fn tab(&self) -> Option<&Tab> {
-		self.tabs.get(self.current)
+	pub fn tab(&self) -> Option<Ref<'_, Tab>> {
+		self.tabs.get(self.current).map(|t| t.borrow())
 	}
 
-	/// The current tab, mutably.
-	pub fn tab_mut(&mut self) -> Option<&mut Tab> {
-		self.tabs.get_mut(self.current)
+	/// The current tab, mutably (its grid can't read it meanwhile: lend
+	/// the grid [`Cells`] over it with [`GridHandle::with_model`]).
+	pub fn tab_mut(&mut self) -> Option<RefMut<'_, Tab>> {
+		self.tabs.get(self.current).map(|t| t.borrow_mut())
 	}
 }
 
 /// Block view `view`'s current Browse Data tab.
-pub fn tab(view: &SqliteView) -> Option<&Tab> {
+pub fn tab(view: &SqliteView) -> Option<Ref<'_, Tab>> {
 	view.browse.tab()
 }
 
 /// Block view `view`'s current Browse Data tab, mutably.
-pub fn tab_mut(view: &mut SqliteView) -> Option<&mut Tab> {
+pub fn tab_mut(view: &mut SqliteView) -> Option<RefMut<'_, Tab>> {
 	view.browse.tab_mut()
 }
 
@@ -395,65 +406,301 @@ fn title(chord: Chord) -> String {
 }
 
 /// A menu row running `chord` on block `id`, with its keys.
-fn chord_item(id: u64, chord: Chord, icon: Option<Icon>, disabled: bool) -> MenuItem<Tern> {
+fn chord_item(id: u64, chord: Chord, icon: Option<Icon>, disabled: bool) -> MenuItem {
 	let caps = keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord)));
 	let mut item = MenuItem::new(chord.label())
 		.sub(crate::view::menus::chord(&caps))
 		.disabled(disabled)
-		.on_click(move |app: &mut Tern| run(app, id, chord));
+		.on_click(move |doc: &mut Document| crate::view::defer(doc, move |app| run(app, id, chord)));
 	if let Some(icon) = icon {
 		item = item.lead(icon);
 	}
 	item
 }
 
+#[derive(Clone, Default)]
+struct BrowsePaneProps {
+	tabs:       Vec<(u32, String)>,
+	current:    Option<u32>,
+	can_new:    bool,
+	can_del:    bool,
+	can_nav:    bool,
+	stats:      String,
+	state_kind: BrowseStateKind,
+}
+
+#[derive(Default)]
+struct BrowsePaneState {
+	props:     BrowsePaneProps,
+	picker:    NodeId,
+	col_tools: NodeId,
+	col_bar:   NodeId,
+	find:      NodeId,
+	body:      NodeId,
+	pager:     NodeId,
+}
+
+#[derive(Clone, Copy)]
+enum TabAction {
+	Select,
+	Close,
+	Rename,
+	Menu(f32, f32),
+}
+
+#[derive(Clone, Copy)]
+enum BrowseAct {
+	Chord(Chord),
+	NewMenu(NodeId),
+	FindOpen(bool),
+	Tab(u32, TabAction),
+	FollowViewport(u32),
+	ScriptMenu { row: usize, col: usize, header: bool, x: f32, y: f32 },
+}
+
+struct BrowsePane;
+
+impl RetainedComponent for BrowsePane {
+	type Action = BrowseAct;
+	type Props<'a> = BrowsePaneProps;
+	type State = BrowsePaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Section);
+		doc.add_classes(root, "sq-area sq-browse");
+		doc.append(parent, root);
+		(root, BrowsePaneState { props, ..Default::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let p = &state.props;
+		let fresh = state.body == NodeId::default();
+		let mut bar = NodeId::default();
+		let mut tabs = NodeId::default();
+		let mut error: Option<NodeId> = None;
+		let tabs_props = Tabs::<()>::default()
+			.class("sq-br-tabs")
+			.tab_class("sq-br-tab")
+			.label(tr!("sqlite.browse.data_browsers"))
+			.tabs(
+				p.tabs
+					.iter()
+					.map(|(uid, title)| {
+						stencil_kit::Tab::new(uid.to_string(), title)
+							.icon(Icon::Grid)
+							.label_slot()
+							.closable()
+					})
+					.collect(),
+			)
+			.selected(p.current.map_or_default(|uid| uid.to_string()));
+		let has_tabs = p.tabs.len() > 1;
+		let can_new = p.can_new;
+		let can_del = p.can_del;
+		let state_kind = p.state_kind.clone();
+		let state_on = !matches!(state_kind, BrowseStateKind::None);
+
+		ui!(patch doc, root =>
+			<section class="sq-area sq-browse" aria-label={tr!("sqlite.browse.browse_data").into_owned()}>
+				<Tabs ref={&mut tabs} props={tabs_props}
+					class:on={has_tabs}
+					on:action={move |doc, _, act: &TabsAction| {
+						match act {
+							TabsAction::Select(value) => {
+								if let Ok(i) = value.parse() {
+									doc.emit(root, BrowseAct::Tab(i, TabAction::Select));
+								}
+							},
+							TabsAction::Close(value) => {
+								if let Ok(i) = value.parse() {
+									doc.emit(root, BrowseAct::Tab(i, TabAction::Close));
+								}
+							},
+						}
+						true
+					}}
+					on:dblclick={move |doc, ev| {
+						if let Some(btn) = doc.closest(ev.target, "[data-m]")
+							&& let Some(v) = doc.attr(btn, "data-m").and_then(AttrValue::text)
+							&& let Ok(i) = v.parse()
+						{
+							doc.emit(root, BrowseAct::Tab(i, TabAction::Rename));
+						}
+					}}
+					on:pointerdown={move |doc, ev| {
+						if ev.button == PointerButton::Secondary
+							&& let Some(btn) = doc.closest(ev.target, "[data-m]")
+							&& let Some(v) = doc.attr(btn, "data-m").and_then(AttrValue::text)
+							&& let Ok(i) = v.parse()
+						{
+							ev.stop();
+							doc.emit(root, BrowseAct::Tab(i, TabAction::Menu(ev.x, ev.y)));
+						}
+					}}/>
+				<div ref={&mut bar} class="sq-br-bar sq-hbs" role="toolbar"
+					aria-label={tr!("sqlite.browse.browse_data").into_owned()}>
+					<span ref={&mut state.picker} class="sq-br-picker"/>
+					<button class="icon-btn sq-hb"
+						aria-label={tr!("sqlite.browse.refresh").into_owned()}
+						title={title(Chord::Refresh)}
+						on:click={BrowseAct::Chord(Chord::Refresh)}><i:repeat/></button>
+					<button class="icon-btn sq-hb"
+						aria-label={tr!("sqlite.browse.new_data_browser").into_owned()}
+						title={title(Chord::NewTab)}
+						on:click={BrowseAct::Chord(Chord::NewTab)}><i:plus/></button>
+					<span class="sq-div"/>
+					<button class="btn sm quiet sq-br-new"
+						disabled={(!can_new).then_some("")}
+						title={title(Chord::NewRecord)}
+						on:click={BrowseAct::Chord(Chord::NewRecord)}>
+						<i:file-plus/><span class="lbl">{tr!("sqlite.browse.new_record")}</span>
+					</button>
+					<button class="icon-btn sq-hb sq-br-more"
+						aria-label={tr!("sqlite.browse.new_record_options").into_owned()}
+						title={tr!("sqlite.browse.new_record_insert_values").into_owned()}
+						on:click={move |doc, ev| doc.emit(ev.current, BrowseAct::NewMenu(ev.current))}><i:chev/></button>
+					<button class="icon-btn sq-hb"
+						disabled={(!can_del).then_some("")}
+						aria-label={tr!("sqlite.browse.delete_records").into_owned()}
+						title={title(Chord::DeleteRecords)}
+						on:click={BrowseAct::Chord(Chord::DeleteRecords)}><i:trash/></button>
+					<span class="sq-div"/>
+					<button class="icon-btn sq-hb"
+						aria-label={tr!("sqlite.browse.find").into_owned()}
+						title={title(Chord::Find)}
+						on:click={BrowseAct::FindOpen(false)}><i:search/></button>
+					<button class="icon-btn sq-hb"
+						aria-label={tr!("sqlite.browse.find_and_replace").into_owned()}
+						title={title(Chord::Replace)}
+						on:click={BrowseAct::FindOpen(true)}><i:swap/></button>
+					<span ref={&mut state.col_tools} class="sq-br-coltools"/>
+				</div>
+				<div ref={&mut state.col_bar} class="sq-br-colbar"/>
+				<div ref={&mut state.find} class="sq-br-find"/>
+				<div ref={&mut state.body} class="sq-br-body">
+					<div class="sq-br-state" class:on={state_on}>
+						match state_kind {
+							BrowseStateKind::None => {},
+							BrowseStateKind::Empty { title: t, sub } => {
+								<Empty props={Empty::default()
+									.icon(Icon::Grid)
+									.title(t)
+									.body(sub)
+									.skin(stencil_kit::EmptySkin {
+										root:  "sq-empty",
+										icon:  "sq-ring",
+										title: "sq-empty-t",
+										body:  "sq-empty-s",
+										..Default::default()
+									})}/>
+							},
+							BrowseStateKind::Error { message } => {
+								<Empty ref={&mut error} props={Empty::default()
+									.icon(Icon::Warn)
+									.title(tr!("sqlite.browse.sqlite_couldn_t_read_the_rows"))
+									.kind(stencil_kit::EmptyKind::Error)
+									.skin(stencil_kit::EmptySkin {
+										root:  "sq-empty",
+										icon:  "sq-ring",
+										title: "sq-empty-t",
+										..Default::default()
+									})} class="sq-br-error">
+									<div>
+										<pre class="sq-br-msg">{message}</pre>
+										<div class="sq-empty-s">{tr!("sqlite.browse.check_the_filters_and_display_formats_then")}</div>
+									</div>
+								</Empty>
+							},
+						}
+					</div>
+				</div>
+				<Pager ref={&mut state.pager} memo={0u8} props={Pager::<()>::default()
+					.class("sq-br-foot")
+					.icons(Icon::Rewind, Icon::Back, Icon::ChevR, Icon::FrameNext)}/>
+			</section>
+		);
+		if fresh {
+			Toolbar::attach(doc, bar);
+			// The close affordance follows the enclosing tab's hover and focus.
+			doc.attach_component_sheets(tabs, "tabs", [&super::BROWSE]);
+			doc.set_attr(state.find, "hidden", true);
+		}
+		if let Some(error) = error {
+			doc.attach_component_sheets(error, "empty", [&super::SHEET, &super::BROWSE]);
+		}
+		let pager = Pager::<()>::handle(doc, state.pager).expect("mounted browse pager");
+		doc.set_text(pager.stats, &p.stats);
+		doc.toggle_class(pager.root, "has-stats", !p.stats.is_empty());
+		doc.toggle_class(pager.root, "can-nav", p.can_nav);
+		for node in pager.nav {
+			doc.set_attr(node, "disabled", !p.can_nav);
+		}
+	}
+}
+
 /// Mounts block `id`'s Browse Data area into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
-	let r = ui!(ui, parent =>
-		<section class="sq-area sq-browse" aria-label={tr!("sqlite.browse.browse_data")}>
-			<div ref=tabstrip/>
-			<div ref=bar class="sq-br-bar sq-hbs" role="toolbar" aria-label={tr!("sqlite.browse.browse_data")}>
-				<span ref=picker class="sq-br-picker"/>
-				<button ref=refresh class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.refresh")}
-					on:click={move |app: &mut Tern, _| run(app, id, Chord::Refresh)}><i:repeat/></button>
-				<button ref=add_tab class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.new_data_browser")}
-					on:click={move |app: &mut Tern, _| run(app, id, Chord::NewTab)}><i:plus/></button>
-				<span class="sq-div"/>
-				<button ref=new_btn class="btn sm quiet sq-br-new"
-					on:click={move |app: &mut Tern, _| run(app, id, Chord::NewRecord)}>
-					<i:file-plus/><span class="lbl">{tr!("sqlite.browse.new_record")}</span>
-				</button>
-				<button ref=new_more class="icon-btn sq-hb sq-br-more" aria-label={tr!("sqlite.browse.new_record_options")}
-					on:click={move |app: &mut Tern, ev| records::new_menu(app, id, ev.current)}><i:chev/></button>
-				<button ref=del_btn class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.delete_records")}
-					on:click={move |app: &mut Tern, _| run(app, id, Chord::DeleteRecords)}><i:trash/></button>
-				<span class="sq-div"/>
-				<button ref=find_btn class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.find")}
-					on:click={move |app: &mut Tern, _| find::open(app, id, false)}><i:search/></button>
-				<button ref=replace_btn class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.find_and_replace")}
-					on:click={move |app: &mut Tern, _| find::open(app, id, true)}><i:swap/></button>
-				<span ref=col_tools class="sq-br-coltools"/>
-			</div>
-			<div ref=col_bar class="sq-br-colbar"/>
-			<div ref=find class="sq-br-find" hidden=true/>
-			<div ref=body class="sq-br-body">
-				<div ref=state class="sq-br-state"/>
-			</div>
-		</section>
-	);
-	Toolbar::attach(ui, r.bar);
-	let pager = Pager::default()
-		.class("sq-br-foot")
-		.icons(Icon::Rewind, Icon::Back, Icon::ChevR, Icon::FrameNext)
-		.on_page(move |app: &mut Tern, action| {
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> BrowseView {
+	let root = ui.mount_component::<BrowsePane>(parent, BrowsePaneProps::default());
+	ui.on_action(root, move |doc, act: &BrowseAct| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			BrowseAct::Chord(c) => run(app, id, c),
+			BrowseAct::NewMenu(anchor) => records::new_menu(app, id, anchor),
+			BrowseAct::FindOpen(replace) => find::open(app, id, replace),
+			BrowseAct::Tab(uid, action) => {
+				let Some(i) = app
+					.stage
+					.registered::<SqliteView>(id)
+					.and_then(|v| v.browse.tabs.iter().position(|tab| tab.borrow().uid == uid))
+				else {
+					return;
+				};
+				match action {
+					TabAction::Select => set_current(app, id, i),
+					TabAction::Close => close_tab(app, id, i),
+					TabAction::Rename => rename_tab(app, id, i),
+					TabAction::Menu(x, y) => tab_menu(app, id, i, x, y),
+				}
+			},
+			BrowseAct::FollowViewport(uid) => follow_viewport(app, id, uid),
+			BrowseAct::ScriptMenu { row, col, header, x, y } => {
+				if header {
+					record_menu(app, id, row, x, y);
+				} else {
+					cell_menu(app, id, Pos::new(row, col), x, y);
+				}
+			},
+		});
+		true
+	});
+
+	let slots = ui
+		.component_state::<BrowsePane>(root)
+		.expect("mounted data browser");
+	let (picker_host, col_tools, col_bar) = (slots.picker, slots.col_tools, slots.col_bar);
+	let (find_host, pager_root) = (slots.find, slots.pager);
+	ui.on_action::<PageAction>(pager_root, move |doc, action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| {
 			let chord = match action {
 				PageAction::First => Chord::FirstPage,
 				PageAction::Previous => Chord::PreviousPage,
 				PageAction::Next => Chord::NextPage,
 				PageAction::Last => Chord::LastPage,
+				// A footer pager has no "show more" row.
+				PageAction::More => return,
 				PageAction::Page(index) => {
-					if let Some(tab) = app.stage.sqlite(id).and_then(tab) {
-						let size = tab.grid.visible_rows().len().saturating_sub(1).max(1);
+					let grid = app
+						.stage
+						.registered::<crate::view::sqlite::SqliteView>(id)
+						.and_then(tab)
+						.map(|t| t.grid);
+					if let Some(grid) = grid.and_then(|g| g.get(&app.ui)) {
+						let size = grid.visible_rows().len().saturating_sub(1).max(1);
 						goto_row(app, id, index.saturating_mul(size));
 					}
 					return;
@@ -461,70 +708,78 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 			};
 			run(app, id, chord);
 		});
-	let pager = stencil_kit::grid::table::footer_with(ui, r.root, pager);
+		true
+	});
+	let pager = Pager::<()>::handle(ui, pager_root).expect("mounted browse pager");
+	ui.set_attr(pager.label, "part", "label");
+	ui.set_attr(pager.goto, "part", "goto");
+	ui.set_attr(pager.stats, "part", "stats");
+	ui.watch_context::<(Option<RecordRange>, u64)>(pager.label, |doc, label| {
+		let text = doc
+			.context::<(Option<RecordRange>, u64)>(label)
+			.and_then(|(range, _)| *range)
+			.map_or_default(RecordRange::label);
+		doc.set_text(label, &text);
+	});
 	for (node, chord) in [
-		(r.refresh, Chord::Refresh),
-		(r.add_tab, Chord::NewTab),
-		(r.new_btn, Chord::NewRecord),
-		(r.del_btn, Chord::DeleteRecords),
-		(r.find_btn, Chord::Find),
-		(r.replace_btn, Chord::Replace),
 		(pager.nav[0], Chord::FirstPage),
 		(pager.nav[1], Chord::PreviousPage),
 		(pager.nav[2], Chord::NextPage),
 		(pager.nav[3], Chord::LastPage),
 	] {
 		ui.set_attr(node, "title", title(chord));
+		if let Some(&icon) = ui.children(node).first() {
+			ui.set_attr(icon, "part", "nav-icon");
+		}
 	}
-	ui.set_attr(r.new_more, "title", tr!("sqlite.browse.new_record_insert_values"));
-	let picker = Select::<Tern, ObjectId>::default()
+	let picker = Select::<ObjectId>::default()
 		.placeholder(tr!("sqlite.browse.pick_a_table"))
 		.label(tr!("sqlite.browse.table"))
 		.sm(true)
-		.on_change(move |app: &mut Tern, table: &ObjectId| show_table(app, id, table))
-		.mount(ui, r.picker);
+		.mount_in(ui, picker_host);
+	ui.on_action::<SelectAction>(picker.root(), move |doc, _| {
+		if let Some(table) = picker.value(doc) {
+			crate::view::defer(doc, move |app| show_table(app, id, &table));
+		}
+		true
+	});
 	ui.set_attr(
 		picker.root(),
 		"title",
 		format!("{}  ⌃⇞ ⌃⇟", tr!("sqlite.browse.table_or_view_to_browse")),
 	);
-	let goto = TextField::<Tern>::default()
+	let goto = TextField::<()>::default()
+		.claim_submit(true)
 		.placeholder(tr!("sqlite.browse.go_to_row"))
 		.sm(true)
-		.on_commit(move |app: &mut Tern, text: &str| goto_text(app, id, text))
-		.mount(ui, pager.goto);
+		.render(ui, pager.goto);
+	ui.set_attr(goto.root, "part", "field");
+	ui.on_action::<FieldAction>(goto.root, move |doc, act| {
+		if let FieldAction::Submit(text) = act {
+			let text = text.clone();
+			crate::view::defer(doc, move |app| goto_text(app, id, &text));
+		}
+		true
+	});
 	ui.set_attr(goto.input, "aria-label", tr!("sqlite.browse.go_to_row"));
 	ui.set_attr(goto.input, "spellcheck", "false");
-	let find = find::mount(ui, r.find, id);
+	let find = find::mount(ui, find_host, id);
 	BrowseView {
-		root: r.root,
-		tabstrip: r.tabstrip,
+		root,
 		picker,
-		new_btn: r.new_btn,
-		del_btn: r.del_btn,
-		col_tools: r.col_tools,
-		col_bar: r.col_bar,
-		columns: columns::mount(ui, r.col_tools, r.col_bar, id),
+		columns: columns::mount(ui, col_tools, col_bar, id),
 		find,
-		body: r.body,
-		state: r.state,
-		label: pager.label,
-		nav: pager.nav,
 		goto,
-		stats: pager.stats,
 		tabs: Vec::new(),
 		current: 0,
 		next_uid: 0,
-		display: Display::default(),
-		colors: [None, None, None, None],
+		look: Rc::new(RefCell::new(Presentation::default())),
 		threshold: 1000,
 		jobs: Vec::new(),
 		clip: None,
 		editing: None,
-		wired: Vec::new(),
 		adjust_rows: false,
 		rename: None,
-		shown: Shown::default(),
 	}
 }
 
@@ -702,7 +957,7 @@ fn source_of(query: &Query, meta: &Meta, prefs: &SqliteSettings) -> Source {
 /// The grid model of one tab, borrowed for a call.
 pub(crate) struct Cells<'a> {
 	/// The rows.
-	pub model:    &'a mut QueryModel,
+	pub model:    &'a QueryModel,
 	/// The query (columns, formats, sort).
 	pub query:    &'a Query,
 	/// The editing shape.
@@ -713,12 +968,49 @@ pub(crate) struct Cells<'a> {
 	pub display:  &'a Display,
 	/// Settings colors: regular, NULL, binary, formatted.
 	pub colors:   &'a [Option<CellStyle>; 4],
-	/// The engine pages load through.
-	pub db:       Option<&'a dyn Engine>,
 	/// Cells may change (writable, an editable relation, rows counted).
 	pub editable: bool,
 	/// The phone's tint of cells with unwritten edits.
 	pub tint:     Option<&'a super::phone::Tint>,
+}
+
+impl<'a> Cells<'a> {
+	/// Tab `tab` as its grid reads it through the area's `look`.
+	pub(crate) fn new(tab: &'a Tab, look: &'a Presentation) -> Self {
+		Self {
+			model:    &tab.model,
+			query:    &tab.query,
+			meta:     &tab.meta,
+			styles:   &tab.styles,
+			display:  &look.display,
+			colors:   &look.colors,
+			editable: editable(look.writable, tab),
+			tint:     look.tint.as_ref(),
+		}
+	}
+}
+
+/// A tab's grid source: the tab itself (its rows, query, editing shape and
+/// formats) and the area's presentation, read on each grid event. A closed
+/// tab, or one the app is changing, is disconnected.
+pub(crate) struct TabRows {
+	/// The tab.
+	tab:  Weak<RefCell<Tab>>,
+	/// The area's presentation.
+	look: SharedLook,
+}
+
+impl GridData for TabRows {
+	fn with_model(&self, f: &mut dyn FnMut(&dyn GridModel)) -> bool {
+		let Some(tab) = self.tab.upgrade() else {
+			return false;
+		};
+		let (Ok(tab), Ok(look)) = (tab.try_borrow(), self.look.try_borrow()) else {
+			return false;
+		};
+		f(&Cells::new(&tab, &look));
+		true
+	}
 }
 
 /// What a data cell's look comes from: its kind's settings colors, then
@@ -833,7 +1125,7 @@ impl GridModel for Cells<'_> {
 			};
 		}
 		let look = Look {
-			model:   &*self.model,
+			model:   self.model,
 			query:   self.query,
 			meta:    self.meta,
 			styles:  self.styles,
@@ -850,12 +1142,6 @@ impl GridModel for Cells<'_> {
 			cell.style = Some(tint.style.clone());
 		}
 		cell
-	}
-
-	fn need(&mut self, rows: Range<usize>) {
-		if let Some(db) = self.db {
-			self.model.need(db, rows);
-		}
 	}
 
 	fn edit_mode(&self, row: usize, col: usize) -> EditMode {
@@ -889,88 +1175,103 @@ impl GridModel for Cells<'_> {
 	}
 }
 
-/// Whether block view `view` lets cells change now (DB4S
-/// `enableEditing`): writable, an editable relation, rows counted.
-fn editable(view: &SqliteView, tab: &Tab) -> bool {
-	view.writable() && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing
+/// Whether tab `tab` lets cells change now (DB4S `enableEditing`): the
+/// connection is `writable`, the relation editable, its rows counted.
+fn editable(writable: bool, tab: &Tab) -> bool {
+	writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing
 }
 
-/// Lends tab `slot`'s grid and model of block `id` to `f`.
-pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'_, Tern>)) {
+/// Runs `f` with the current tab's grid of block `id`, the document and
+/// the tab as its grid reads it; `None` without one.
+pub(crate) fn with_current<R>(
+	app: &mut Tern,
+	id: u64,
+	f: impl FnOnce(&mut Grid, &mut stencil_ui::Document, &dyn GridModel) -> R,
+) -> Option<R> {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let grid = stage.registered::<SqliteView>(id)?.browse.tab()?.grid;
+	grid.with(ui, f)
+}
+
+/// The rows tab `slot` of block `id` wants mounted: load what is missing
+/// (and land what already arrived, repainting when it did), and send the
+/// conditions painting couldn't decide.
+fn need(app: &mut Tern, id: u64, slot: u32, rows: Range<usize>) {
+	let Some(view) = app.stage.registered_mut::<SqliteView>(id) else {
 		return;
 	};
-	let writable = view.writable();
-	let SqliteView { browse, db, inbox, phone, .. } = view;
-	let BrowseView { tabs, display, colors, .. } = browse;
-	let Some(tab) = tabs.iter_mut().find(|t| t.uid == slot) else {
+	let SqliteView { browse, db, inbox, .. } = view;
+	let Some(db) = db.as_deref() else {
 		return;
 	};
-	let can =
-		writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
-	let Tab { grid, model, query, meta, styles, .. } = tab;
-	model.bind_ready(db.as_deref(), inbox);
-	let mut cells = Cells {
-		model,
-		query,
-		meta,
-		styles,
-		display,
-		colors,
-		db: db.as_deref(),
-		editable: can,
-		tint: phone.tint.as_ref(),
+	let Some(tab) = browse.tabs.iter().find(|t| t.borrow().uid == slot) else {
+		return;
 	};
-	f(GridCtx { ui, grid: &mut grid.grid, model: &mut cells });
-	// Scrolling can paint cached cells (including newly mounted rows)
-	// without an app sync. Submit any conditions their paint couldn't decide.
-	if let Some(db) = db.as_deref() {
-		styles.resolve(db);
+	let mut tab = tab.borrow_mut();
+	let landed = tab.model.bind_ready(Some(db), inbox);
+	tab.model.need(db, rows);
+	tab.styles.resolve(db);
+	drop(tab);
+	if landed {
+		app.render();
 	}
 }
 
-/// Runs `f` with the current tab's grid and model of block `id`.
-pub(crate) fn with_current(app: &mut Tern, id: u64, f: &mut dyn FnMut(GridCtx<'_, Tern>)) {
-	let Some(uid) = app
-		.stage
-		.sqlite(id)
-		.and_then(|v| v.browse.tab())
-		.map(|t| t.uid)
-	else {
+/// Cells a horizontal change painted in tab `slot` of block `id` met
+/// conditions painting couldn't decide (only theirs are asked): SQLite
+/// decides them, and the grid repaints when the verdicts land.
+fn decide(app: &mut Tern, id: u64, slot: u32) {
+	let Some(view) = app.stage.registered::<SqliteView>(id) else {
 		return;
 	};
-	with_grid(app, id, uid, f);
+	let Some(db) = view.db.as_deref() else {
+		return;
+	};
+	if let Some(tab) = view.browse.tabs.iter().find(|t| t.borrow().uid == slot) {
+		tab.borrow_mut().styles.resolve(db);
+	}
 }
 
 /// Grid `slot` of block `id` reported `event`.
-pub fn grid_event(app: &mut Tern, id: u64, slot: u32, event: GridEvent) {
+fn grid_event(app: &mut Tern, id: u64, slot: u32, event: &GridEvent) {
+	match event {
+		GridEvent::Need(rows) => {
+			need(app, id, slot, rows.clone());
+			return;
+		},
+		GridEvent::Shown { .. } => {
+			decide(app, id, slot);
+			return;
+		},
+		_ => {},
+	}
 	if app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.tab())
 		.map(|t| t.uid)
 		!= Some(slot)
 	{
 		return;
 	}
-	if super::phone::grid_event(app, id, &event) {
+	if super::phone::grid_event(app, id, event) {
 		app.render();
 		return;
 	}
 	match event {
+		GridEvent::Need(_) | GridEvent::Shown { .. } => {},
 		GridEvent::Selection => selection_changed(app, id),
-		GridEvent::Commit { row, col, text } => edit::commit(app, id, row, col, &text),
-		GridEvent::EditOpened { row, col, input, slot } => {
+		GridEvent::Commit { row, col, text } => edit::commit(app, id, *row, *col, text),
+		&GridEvent::EditOpened { row, col, input, slot } => {
 			edit::opened(app, id, row, col, input, slot);
 		},
 		GridEvent::EditClosed { .. } => edit::closed(app, id),
-		GridEvent::EditRequested { row, col, .. } | GridEvent::Activated { row, col } => {
+		&(GridEvent::EditRequested { row, col, .. } | GridEvent::Activated { row, col }) => {
 			open_cell(app, id, row, col);
 		},
-		GridEvent::Denied { row, col } => edit::denied(app, id, row, col),
+		&GridEvent::Denied { row, col } => edit::denied(app, id, row, col),
 		GridEvent::TabPastEnd => records::insert_after_last(app, id),
-		GridEvent::Menu { target, x, y } => match target {
+		&GridEvent::Menu { target, x, y } => match target {
 			MenuTarget::Cell(p) => cell_menu(app, id, p, x, y),
 			MenuTarget::RowHeader(row) => record_menu(app, id, row, x, y),
 			MenuTarget::Header(col) => {
@@ -978,18 +1279,18 @@ pub fn grid_event(app: &mut Tern, id: u64, slot: u32, event: GridEvent) {
 			},
 			MenuTarget::Corner => columns::header_menu(app, id, None, x, y),
 		},
-		GridEvent::Drop { row, col, data } => edit::dropped(app, id, row, col, &data),
-		GridEvent::ModClick { row, col, .. } => follow_link(app, id, row, col),
-		GridEvent::HeaderClick { col, mods } => columns::header_click(app, id, col, mods),
-		GridEvent::Resized(widths) => columns::resized(app, id, &widths),
+		GridEvent::Drop { row, col, data } => edit::dropped(app, id, *row, *col, data),
+		&GridEvent::ModClick { row, col, .. } => follow_link(app, id, row, col),
+		&GridEvent::HeaderClick { col, mods } => columns::header_click(app, id, col, mods),
+		GridEvent::Resized(widths) => columns::resized(app, id, widths),
 	}
 	app.render();
 }
 
 /// The current cell of block `id` as Edit Cell takes it.
-fn cell_ref(view: &SqliteView) -> Option<cell::CellRef> {
+fn cell_ref(ui: &stencil_ui::Document, view: &SqliteView) -> Option<cell::CellRef> {
 	let tab = view.browse.tab()?;
-	let p = tab.grid.current()?;
+	let p = tab.grid.get(ui)?.current()?;
 	let meta = tab.meta.column(p.col)?;
 	let row = tab.model.row(p.row)?;
 	Some(cell::CellRef {
@@ -1004,7 +1305,7 @@ fn cell_ref(view: &SqliteView) -> Option<cell::CellRef> {
 			.value(p.row, p.col - 1)
 			.cloned()
 			.unwrap_or_default(),
-		editable: editable(view, tab)
+		editable: editable(view.writable(), &tab)
 			&& !meta.generated
 			&& !tab.query.formats.contains_key(&meta.name),
 	})
@@ -1013,15 +1314,15 @@ fn cell_ref(view: &SqliteView) -> Option<cell::CellRef> {
 /// The selection moved: Edit Cell follows the current cell, Plot the
 /// selected rows.
 fn selection_changed(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
-	let cell = cell_ref(view);
+	let cell = cell_ref(&app.ui, view);
 	let rows = view
 		.browse
 		.tab()
 		.and_then(|t| {
-			let touched = t.grid.selection().touched_rows();
+			let touched = t.grid.get(&app.ui)?.selection().touched_rows();
 			Some(touched.first()?.start..touched.last()?.end)
 		})
 		.unwrap_or(0..0);
@@ -1032,40 +1333,43 @@ fn selection_changed(app: &mut Tern, id: u64) {
 /// Opens Edit Cell on cell (`row`, `col`) (a double-click, ⌘E, a binary
 /// or long value).
 fn open_cell(app: &mut Tern, id: u64, row: usize, col: usize) {
-	with_current(app, id, &mut |ctx| {
-		ctx.grid
-			.select(ctx.ui, Pos::new(row, col), SelectMode::Replace);
+	with_current(app, id, |grid, ui, _| {
+		grid.select(ui, Pos::new(row, col), SelectMode::Replace);
 	});
-	if let Some(cell) = app.stage.sqlite(id).and_then(cell_ref) {
+	if let Some(cell) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|view| cell_ref(&app.ui, view))
+	{
 		cell::open(app, id, cell);
 	}
 }
 
 /// Brings the area up to date with the view and its block.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
 	let dark = stencil_kit::Theme::current(ui) == stencil_kit::Theme::Dark;
 	let id = view.id;
-	let writable = view.writable();
 	let phone_on = view.phone.on;
 	let tint_changed = super::phone::sync_tint(ui, view);
 	let browse = &mut view.browse;
-	let display_changed = !browse.display.matches(settings);
-	if display_changed {
-		browse.display = Display::of(settings);
-	}
 	let colors = [
 		style_of(&settings.regular_colors),
 		style_of(&settings.null_colors),
 		style_of(&settings.blob_colors),
 		style_of(&settings.formatted_colors),
 	];
-	let look_changed = display_changed || colors != browse.colors || tint_changed;
-	browse.colors = colors;
+	let look_changed = {
+		let mut look = browse.look.borrow_mut();
+		let display_changed = look.follow(settings);
+		let colors_changed = colors != look.colors;
+		look.colors = colors;
+		display_changed || colors_changed || tint_changed
+	};
 	let threshold = usize::try_from(settings.complete_threshold).unwrap_or(usize::MAX);
 	let threshold_changed = browse.threshold != threshold;
 	browse.threshold = threshold;
@@ -1081,7 +1385,8 @@ pub fn sync(
 	let escape = escape(settings);
 	let adjust = browse.adjust_rows;
 	let font = (settings.browse_font.clone(), settings.browse_font_size);
-	for (i, tab) in browse.tabs.iter_mut().enumerate() {
+	for (i, tab) in browse.tabs.iter().enumerate() {
+		let mut tab = tab.borrow_mut();
 		if look_changed {
 			tab.model.invalidate_grid();
 		}
@@ -1091,7 +1396,7 @@ pub fn sync(
 		ui.toggle_class(tab.grid.root(), "on", i == current);
 		ui.set_attr(tab.grid.root(), "hidden", i != current);
 		if tab.font.as_ref() != Some(&font) {
-			apply_font(ui, &tab.grid, &font.0, font.1);
+			apply_font(ui, tab.grid, &font.0, font.1);
 			// New metrics: fit the columns without a stored width again.
 			if tab.font.is_some() {
 				tab.fitted = false;
@@ -1101,7 +1406,9 @@ pub fn sync(
 		}
 	}
 	let row_height = row_height(font.1);
-	if let (Some(tab), Some(db)) = (browse.tabs.get_mut(current), view.db.as_deref()) {
+	if let (Some(tab), Some(db)) = (browse.tabs.get(current), view.db.as_deref()) {
+		let mut tab = tab.borrow_mut();
+		let tab = &mut *tab;
 		let table_settings = block
 			.project
 			.settings(&tab.table)
@@ -1134,7 +1441,7 @@ pub fn sync(
 			tab.seen = seen;
 			tab.escape = escape;
 			tab.styles = formats::Styles::new(&table_settings, escape);
-			columns::configure(ui, &mut tab.grid, &table_settings, &tab.query);
+			columns::configure(ui, tab.grid, &table_settings, &tab.query);
 			tab.settings = table_settings;
 		} else {
 			if tab.seen.1 != seen.1 {
@@ -1147,7 +1454,7 @@ pub fn sync(
 			}
 			if tab.settings != table_settings {
 				if layout_key(&tab.settings) != layout_key(&table_settings) {
-					columns::configure(ui, &mut tab.grid, &table_settings, &tab.query);
+					columns::configure(ui, tab.grid, &table_settings, &tab.query);
 				}
 				tab.styles = formats::Styles::new(&table_settings, escape);
 				tab.model.invalidate_grid();
@@ -1155,90 +1462,95 @@ pub fn sync(
 			}
 		}
 		tab.model.follow_up(db);
-		tab.model.take_thumbs(ui);
+		tab.model.take_thumbs(ui, tab.grid.root());
 		if phone_on {
-			super::phone::shape_grid(
-				&mut tab.grid.grid,
-				&tab.query,
-				&tab.meta,
-				&tab.settings,
-				&view.phone,
-			);
+			super::phone::shape_grid(ui, tab.grid, &tab.query, &tab.meta, &tab.settings, &view.phone);
 		}
-		tab.grid.set_row_height(if phone_on {
+		let pitch = if phone_on {
 			super::phone::ROW_PX
 		} else if adjust {
 			row_height * 3.0
 		} else {
 			row_height
-		});
-		tab.grid.set_wrap(ui, adjust && settings.cell_word_wrap);
-		let can =
-			writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
-		let Tab { grid, model, query, meta, styles, model_seq, fitted, focus, stats_sel, .. } = tab;
-		let mut cells = Cells {
-			model,
-			query,
-			meta,
-			styles,
-			display: &browse.display,
-			colors: &browse.colors,
-			db: Some(db),
-			editable: can,
-			tint: view.phone.tint.as_ref(),
 		};
-		if cells.model.grid_invalidated()
-			|| *model_seq != cells.model.seq()
-			|| grid.shape() != (cells.rows(), cells.columns())
-		{
-			*model_seq = cells.model.seq();
-			let damage = cells.model.take_grid_rows();
-			if let Some(rows) = damage {
-				if stats_sel.as_ref().is_some_and(|sel| {
+		// What changed since the grid last read the tab, taken before the
+		// grid borrows the tab to read it.
+		let shape = (tab.model.rows(), tab.meta.columns.len() + 1);
+		let stale = tab.model.grid_invalidated()
+			|| tab.model_seq != tab.model.seq()
+			|| tab.grid.get(ui).map(Grid::shape) != Some(shape);
+		let mut damage = None;
+		let mut fit = None;
+		let mut focus_row = None;
+		if stale {
+			tab.model_seq = tab.model.seq();
+			let rows = tab.model.take_grid_rows();
+			let hit = rows.as_ref().is_none_or(|rows| {
+				tab.stats_sel.as_ref().is_some_and(|sel| {
 					sel.ranges().iter().any(|span| {
 						rows
 							.iter()
 							.any(|r| r.start < span.rows.end && r.end > span.rows.start)
 					})
-				}) {
-					*stats_sel = None;
-				}
-				grid.refresh_rows(ui, &mut cells, &rows);
-			} else {
-				*stats_sel = None;
-				grid.refresh(ui, &mut cells);
+				})
+			});
+			if hit {
+				tab.stats_sel = None;
 			}
-			if !*fitted && cells.model.rows() > 0 && cells.model.cache().loaded() > 0 {
-				*fitted = true;
-				let unset: Vec<usize> = (0..cells.columns())
-					.filter(|c| !browse_width_set(&block.project, &cells.query.table, *c))
-					.collect();
-				let cap = grid.policy().autofit_cap;
-				grid.fit(ui, &mut cells, &unset, cap);
+			damage = Some(rows);
+			if !tab.fitted && tab.model.rows() > 0 && tab.model.cache().loaded() > 0 {
+				tab.fitted = true;
+				fit = Some(
+					(0..shape.1)
+						.filter(|c| !browse_width_set(&block.project, &tab.query.table, *c))
+						.collect::<Vec<usize>>(),
+				);
 			}
-			if let Some(rowid) = focus.clone()
-				&& let Some(row) =
-					(0..cells.model.rows()).find(|&r| cells.model.lead(r, 0) == Some(&rowid))
+			if let Some(rowid) = tab.focus.clone()
+				&& let Some(row) = (0..tab.model.rows()).find(|&r| tab.model.lead(r, 0) == Some(&rowid))
 			{
-				*focus = None;
-				let col = grid.current().map_or(1, |p| p.col.max(1));
-				grid.select(ui, Pos::new(row, col), SelectMode::Replace);
-				grid.scroll_to(ui, &mut cells, Pos::new(row, col), false);
+				tab.focus = None;
+				focus_row = Some(row);
 			}
-		} else {
-			grid.sync(ui, &mut cells);
+		}
+		{
+			let look = browse.look.borrow();
+			let shown: &Tab = tab;
+			let cells = Cells::new(shown, &look);
+			shown.grid.with_model(ui, &cells, |grid, ui, cells| {
+				grid.set_row_height(pitch);
+				grid.set_wrap(ui, adjust && settings.cell_word_wrap);
+				match damage {
+					Some(Some(rows)) => {
+						grid.refresh_rows(ui, cells, &rows);
+					},
+					Some(None) => {
+						grid.refresh(ui, cells);
+					},
+					None => grid.sync(ui, cells),
+				}
+				if let Some(unset) = fit {
+					let cap = grid.policy().autofit_cap;
+					grid.fit(ui, cells, &unset, cap);
+				}
+				if let Some(row) = focus_row {
+					let col = grid.current().map_or(1, |p| p.col.max(1));
+					grid.select(ui, Pos::new(row, col), SelectMode::Replace);
+					grid.scroll_to(ui, cells, Pos::new(row, col), false);
+				}
+			});
 		}
 		// Conditions painting could not decide go to SQLite.
-		styles.resolve(db);
+		tab.styles.resolve(db);
 	}
-	sync_chrome(ui, view, block);
+	sync_chrome(ui, view, wanted);
 	columns::sync(ui, view, block, settings, dark);
 }
 
 /// Gives `grid`'s cells (text, numbers, blobs alike) the Data Browser font
 /// (DB4S `databrowser/font` and `fontsize`): `family` (empty: the kit's
 /// own faces, text in the sans and numbers mono) at `points`.
-fn apply_font(ui: &mut Ui<Tern>, grid: &Grid, family: &str, points: u8) {
+fn apply_font(ui: &mut Document, grid: GridHandle, family: &str, points: u8) {
 	let family = family.replace(['"', ';', '\\'], "");
 	let chosen = !family.trim().is_empty();
 	ui.toggle_class(grid.root(), "sq-own-font", chosen);
@@ -1268,65 +1580,90 @@ fn browse_width_set(project: &Project, table: &ObjectId, col: usize) -> bool {
 
 /// Makes `browse.tabs` match `wanted` (mounting grids for new tabs,
 /// dropping closed ones, following table changes).
-fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], id: u64) {
-	while browse.tabs.len() > wanted.len() {
-		if let Some(tab) = browse.tabs.pop() {
-			// An editor open in it goes with it; so do its extras, whose
-			// field and list box the grid frees.
-			if tab.grid.editing().is_some() {
-				browse.editing = None;
-			}
-			ui.remove(tab.grid.root());
-		}
-	}
+fn reconcile(ui: &mut Document, browse: &mut BrowseView, wanted: &[BrowseTab], id: u64) {
 	for (i, want) in wanted.iter().enumerate() {
-		if let Some(tab) = browse.tabs.get_mut(i) {
+		// Moving a dock must not replace its grid, editor or selection.
+		if let Some(offset) = browse.tabs[i..]
+			.iter()
+			.position(|t| t.borrow().dock_id == want.dock_id)
+		{
+			if offset != 0 {
+				browse.tabs[i..=i + offset].rotate_right(1);
+			}
+			let mut tab = browse.tabs[i].borrow_mut();
 			if tab.table != want.table {
 				tab.table = want.table.clone();
+				ui.set_attr(tab.grid.root(), "aria-label", want.table.to_string());
 				tab.model.clear(None);
 				tab.settings = BrowseSettings::default();
-				tab.grid.set_selection(ui, GridSelection::new());
-				tab.fitted = false;
+				let grid = tab.grid;
+				drop(tab);
+				// The cleared tab reads as empty: the grid may read it now.
+				grid.with(ui, |grid, ui, _| grid.set_selection(ui, GridSelection::new()));
+				browse.tabs[i].borrow_mut().fitted = false;
 			}
 			continue;
 		}
 		let uid = browse.next_uid;
 		browse.next_uid += 1;
-		let mut grid = QueryableTable::mount(ui, browse.body, key(id, GridArea::Browse, uid));
-		grid.set_policy(super::grid::POLICY);
-		grid.set_activate(true);
+		let look = Rc::clone(&browse.look);
+		let body = browse.body(ui);
+		let browse_root = browse.root;
+		let tab = Rc::new_cyclic(|weak: &Weak<RefCell<Tab>>| {
+			let source = Rc::new(TabRows { tab: weak.clone(), look });
+			let grid = super::grid::mount(ui, body, source, move |app, event| {
+				grid_event(app, id, uid, event);
+			});
+			RefCell::new(Tab {
+				uid,
+				dock_id: want.dock_id,
+				table: want.table.clone(),
+				query: Query::default(),
+				model: QueryModel::new(),
+				grid,
+				settings: BrowseSettings::default(),
+				meta: Meta::default(),
+				styles: formats::Styles::default(),
+				seen: (0, 0),
+				escape: None,
+				model_seq: 0,
+				fitted: false,
+				focus: None,
+				stats_sel: None,
+				stats: String::new(),
+				missing: false,
+				font: None,
+			})
+		});
+		let grid = tab.borrow().grid;
+		browse.tabs.insert(i, tab);
+		let Some(scroller) = grid.get_mut(ui).map(|g| {
+			g.set_activate(true);
+			g.scroller()
+		}) else {
+			continue;
+		};
 		ui.add_class(grid.root(), "sq-br-grid");
 		ui.set_attr(grid.root(), "aria-label", want.table.to_string());
-		// Grid::mount registered its scroll listener first: the range, page
+		// The grid subscribed to its scroller first: the range, page
 		// requests and inline editor already follow the new viewport.
-		ui.on(grid.scroller(), EventKind::Scroll, move |app: &mut Tern, _| {
-			follow_viewport(app, id, uid);
+		ui.on(scroller, EventKind::Scroll, move |doc, _| {
+			crate::view::defer(doc, move |app| follow_viewport(app, id, uid));
 		});
-		ui.observe_size(grid.scroller(), move |app, _, size| {
+		// After layout the grid has its actual viewport and can borrow the tab.
+		ui.observe_size(scroller, move |doc, _, size| {
 			if size.w > 0.0 && size.h > 0.0 {
-				with_grid(app, id, uid, &mut |ctx| ctx.grid.sync(ctx.ui, ctx.model));
-				follow_viewport(app, id, uid);
+				grid.sync(doc);
+				doc.emit(browse_root, BrowseAct::FollowViewport(uid));
 			}
 		});
-		browse.tabs.push(Tab {
-			uid,
-			table: want.table.clone(),
-			query: Query::default(),
-			model: QueryModel::new(),
-			grid,
-			settings: BrowseSettings::default(),
-			meta: Meta::default(),
-			styles: formats::Styles::default(),
-			seen: (0, 0),
-			escape: None,
-			model_seq: 0,
-			fitted: false,
-			focus: None,
-			stats_sel: None,
-			stats: String::new(),
-			missing: false,
-			font: None,
-		});
+	}
+	for tab in browse.tabs.drain(wanted.len()..) {
+		let grid = tab.borrow().grid;
+		if grid.get(ui).and_then(Grid::editing).is_some() {
+			browse.editing = None;
+		}
+		ui.remove(grid.root());
 	}
 }
 
@@ -1341,8 +1678,8 @@ struct RecordRange {
 }
 
 impl RecordRange {
-	fn of(tab: &Tab) -> Self {
-		let visible = tab.grid.visible_rows();
+	fn of(ui: &stencil_ui::Document, tab: &Tab) -> Self {
+		let visible = tab.grid.get(ui).map_or(0..0, Grid::visible_rows);
 		let rows = tab.model.rows();
 		let from = visible.start.saturating_add(1).min(rows);
 		Self { from, to: visible.end.min(rows), count: tab.model.count(), rows }
@@ -1375,26 +1712,25 @@ impl RecordRange {
 /// Updates only the controls that move with the grid. A late event from
 /// the previously shown tab must not move this tab's controls.
 fn follow_viewport(app: &mut Tern, id: u64, uid: u32) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	if !view.browse.tab().is_some_and(|t| t.uid == uid) {
 		return;
 	}
-	sync_record_label(&mut app.ui, &mut view.browse);
+	sync_record_label(&mut app.ui, &view.browse);
 	if view.phone.on {
 		super::phone::follow_idx(app, id);
 	}
 }
 
-fn sync_record_label(ui: &mut Ui<Tern>, browse: &mut BrowseView) {
-	let label = browse
-		.tab()
-		.map(|tab| (RecordRange::of(tab), stencil_i18n::revision()));
-	if browse.shown.label != label {
-		ui.set_text(browse.label, &label.map_or_else(String::new, |(range, _)| range.label()));
-		browse.shown.label = label;
-	}
+fn sync_record_label(ui: &mut Document, browse: &BrowseView) {
+	let range = browse.tab().map(|tab| RecordRange::of(ui, &tab));
+	let pager = browse.parts(ui).pager;
+	ui.provide(pager, (range, stencil_i18n::revision()));
 }
 
 /// `n` with thousands separators.
@@ -1411,9 +1747,9 @@ pub fn thousands(n: usize) -> String {
 }
 
 /// The selection's statistics line (DB4S's status message).
-fn stats_text(tab: &Tab, threshold: usize) -> String {
-	let sel = tab.grid.selection();
-	let hidden = |c: usize| tab.grid.is_hidden(c);
+fn stats_text(grid: &Grid, tab: &Tab, threshold: usize) -> String {
+	let sel = grid.selection();
+	let hidden = |c: usize| grid.is_hidden(c);
 	let Some(picked) = clipboard::pick(sel, hidden) else {
 		return String::new();
 	};
@@ -1461,12 +1797,12 @@ fn stats_text(tab: &Tab, threshold: usize) -> String {
 }
 
 /// The toolbar, tabs, state card and foot.
-fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
+fn sync_chrome(ui: &mut Document, view: &mut SqliteView, wanted: Vec<BrowseTab>) {
 	let writable = view.writable();
 	let open = view.is_open();
 	let schema_seq = view.schema_seq;
 	let browse = &mut view.browse;
-	if browse.shown.schema != schema_seq || browse.picker.value(ui).is_none() {
+	ui.memo::<BrowsePane, _>(browse.picker.root(), schema_seq, |ui, _| {
 		let options: Vec<SelectOption<ObjectId>> = view
 			.schema
 			.browsables()
@@ -1485,150 +1821,89 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 			})
 			.collect();
 		browse.picker.set_options(ui, options);
-		browse.shown.schema = schema_seq;
-	}
+	});
 	let threshold = browse.threshold;
 	let current = browse.current;
-	let wanted = wanted(&block.project, &view.schema);
-	let titles: Vec<String> = wanted.iter().map(|t| t.title.clone()).collect();
-	if browse.shown.tabs != (titles.clone(), current) {
-		let had_focus = super::tabs_focused(ui, browse.tabstrip);
-		ui.clear_children(browse.tabstrip);
-		let id = view.id;
-		let tabs = Tabs::<Tern>::default()
-			.class("sq-br-tabs")
-			.tab_class("sq-br-tab")
-			.label(tr!("sqlite.browse.data_browsers"))
-			.tabs(
-				titles
-					.iter()
-					.enumerate()
-					.map(|(i, title)| {
-						stencil_kit::Tab::new(i.to_string(), title)
-							.icon(Icon::Grid)
-							.closable()
-					})
-					.collect(),
-			)
-			.selected(current.to_string())
-			.on_select(move |app, value| {
-				if let Ok(i) = value.parse() {
-					set_current(app, id, i);
-				}
-			})
-			.on_close(move |app, value| {
-				if let Ok(i) = value.parse() {
-					close_tab(app, id, i);
-				}
-			})
-			.mount(ui, browse.tabstrip);
-		for (i, (&button, title)) in tabs.tabs.iter().zip(&titles).enumerate() {
-			ui.set_attr(button, "title", title.clone());
-			ui.on(button, EventKind::DblClick, move |app: &mut Tern, _| rename_tab(app, id, i));
-			ui.on(button, EventKind::PointerDown, move |app: &mut Tern, ev| {
-				if ev.button == stencil_ui::PointerButton::Secondary {
-					ev.stop();
-					tab_menu(app, id, i, ev.x, ev.y);
-				}
-			});
-		}
-		super::tabs_rebuilt(ui, tabs.root, had_focus);
-		ui.toggle_class(tabs.root, "on", titles.len() > 1);
-		browse.shown.tabs = (titles, current);
-	}
+	let tabs = browse
+		.tabs
+		.iter()
+		.zip(wanted)
+		.map(|(tab, want)| (tab.borrow().uid, want.title))
+		.collect();
 	sync_record_label(ui, browse);
-	let Some(tab) = browse.tabs.get_mut(current) else {
-		let state = if view.schema.browsables().is_empty() {
-			"empty"
-		} else {
-			"pick"
-		};
-		show_state(ui, browse, state, open);
-		return;
+
+	let (can_new, can_del, can_nav, stats, state_kind) = match browse.tabs.get(current) {
+		None => {
+			browse.picker.set_value(ui, None);
+			let code = if view.schema.browsables().is_empty() {
+				"empty"
+			} else {
+				"pick"
+			};
+			let state_kind = if open {
+				empty_state_kind(code)
+			} else {
+				BrowseStateKind::None
+			};
+			(false, false, false, String::new(), state_kind)
+		},
+		Some(tab_cell) => {
+			let mut tab = tab_cell.borrow_mut();
+			browse.picker.set_value(ui, Some(tab.table.clone()));
+			let sel = tab
+				.grid
+				.get(ui)
+				.map(|g| g.selection().clone())
+				.unwrap_or_default();
+			if tab.stats_sel.as_ref() != Some(&sel) {
+				if let Some(grid) = tab.grid.get(ui) {
+					tab.stats = stats_text(grid, &tab, threshold);
+				}
+				tab.stats_sel = Some(sel.clone());
+			}
+			let stats = tab.stats.clone();
+			let state = if tab.missing {
+				"missing"
+			} else if let Some(e) = tab.model.error() {
+				if e.is_empty() { "" } else { "error" }
+			} else if tab.model.count() == RowCount::Complete(0) {
+				if tab.settings.filters.is_empty() && tab.settings.global_filters.is_empty() {
+					"norows"
+				} else {
+					"nomatch"
+				}
+			} else {
+				""
+			};
+			let error = tab.model.error().unwrap_or_default().to_owned();
+			let rows_selected = !sel.full_rows(tab.meta.columns.len() + 1).is_empty();
+			let can = editable(writable, &tab);
+			let can_nav = tab.model.rows() > 0;
+			let state_kind = if state.is_empty() {
+				BrowseStateKind::None
+			} else if state == "error" {
+				BrowseStateKind::Error { message: error }
+			} else {
+				empty_state_kind(state)
+			};
+			(can, can && rows_selected, can_nav, stats, state_kind)
+		},
 	};
-	browse.picker.set_value(ui, Some(tab.table.clone()));
-	if tab.stats_sel.as_ref() != Some(tab.grid.selection()) {
-		tab.stats = stats_text(tab, threshold);
-		tab.stats_sel = Some(tab.grid.selection().clone());
-	}
-	let stats = tab.stats.clone();
-	let state = if tab.missing {
-		"missing"
-	} else if let Some(e) = tab.model.error() {
-		if e.is_empty() { "" } else { "error" }
-	} else if tab.model.count() == RowCount::Complete(0) {
-		if tab.settings.filters.is_empty() && tab.settings.global_filters.is_empty() {
-			"norows"
-		} else {
-			"nomatch"
-		}
-	} else {
-		""
-	};
-	let error = tab.model.error().unwrap_or_default().to_owned();
-	let rows_selected = !tab
-		.grid
-		.selection()
-		.full_rows(tab.meta.columns.len() + 1)
-		.is_empty();
-	let can =
-		writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
-	let enabled = [can, can && rows_selected, tab.model.rows() > 0];
-	let state_key = format!("{state}\u{1}{error}");
-	if browse.shown.state != state_key {
-		show_state(ui, browse, state, true);
-		if state == "error" {
-			let empty = Empty::<Tern>::default()
-				.icon(Icon::Warn)
-				.title(tr!("sqlite.browse.sqlite_couldn_t_read_the_rows"))
-				.kind(stencil_kit::EmptyKind::Error)
-				.skin(stencil_kit::EmptySkin {
-					root: "sq-empty",
-					icon: "sq-ring",
-					title: "sq-empty-t",
-					..Default::default()
-				})
-				.mount(ui, browse.state);
-			ui.add_class(empty.root, "sq-br-error");
-			ui!(ui, empty.actions =>
-				<div>
-					<pre class="sq-br-msg">{error}</pre>
-					<div class="sq-empty-s">{tr!("sqlite.browse.check_the_filters_and_display_formats_then")}</div>
-				</div>
-			);
-		}
-		browse.shown.state = state_key;
-	}
-	if browse.shown.stats != stats {
-		ui.set_text(browse.stats, &stats);
-		ui.toggle_class(browse.stats, "on", !stats.is_empty());
-		browse.shown.stats = stats;
-	}
-	if browse.shown.enabled != enabled {
-		set_enabled(ui, browse.new_btn, enabled[0]);
-		set_enabled(ui, browse.del_btn, enabled[1]);
-		for node in browse.nav {
-			set_enabled(ui, node, enabled[2]);
-		}
-		browse.shown.enabled = enabled;
-	}
+
+	ui.patch_component::<BrowsePane>(browse.root, BrowsePaneProps {
+		tabs,
+		current: browse.tab().map(|t| t.uid),
+		can_new,
+		can_del,
+		can_nav,
+		stats,
+		state_kind,
+	});
 	find::sync(ui, view);
 }
 
-/// Enables or disables a button.
-fn set_enabled(ui: &mut Ui<Tern>, node: NodeId, on: bool) {
-	if on {
-		ui.remove_attr(node, "disabled");
-	} else {
-		ui.set_attr(node, "disabled", true);
-	}
-}
-
-/// Fills the state card for `state` ("" hides it).
-fn show_state(ui: &mut Ui<Tern>, browse: &BrowseView, state: &str, open: bool) {
-	ui.clear_children(browse.state);
-	ui.toggle_class(browse.state, "on", !state.is_empty() && open);
-	let (icon_title, sub) = match state {
+fn empty_state_kind(state: &str) -> BrowseStateKind {
+	let (title, sub) = match state {
 		"empty" => (
 			tr!("sqlite.browse.no_tables_yet"),
 			tr!("sqlite.browse.create_one_in_execute_sql_with_create"),
@@ -1648,36 +1923,30 @@ fn show_state(ui: &mut Ui<Tern>, browse: &BrowseView, state: &str, open: bool) {
 			tr!("sqlite.browse.no_rows_match_the_filters"),
 			tr!("sqlite.browse.clear_the_filters_to_see_every_row"),
 		),
-		_ => return,
+		_ => return BrowseStateKind::None,
 	};
-	Empty::<Tern>::default()
-		.icon(Icon::Grid)
-		.title(icon_title)
-		.body(sub)
-		.skin(stencil_kit::EmptySkin {
-			root: "sq-empty",
-			icon: "sq-ring",
-			title: "sq-empty-t",
-			body: "sq-empty-s",
-			..Default::default()
-		})
-		.mount(ui, browse.state);
+	BrowseStateKind::Empty { title: title.into_owned(), sub: sub.into_owned() }
 }
 
 /// Takes block `id`'s landed pages, counts and record jobs; whether any
 /// landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
-		return false;
+	let mut landed = columns::poll(app, id);
+	let visible = app
+		.session
+		.pane(id)
+		.and_then(Pane::sqlite)
+		.is_some_and(|b| b.area == super::Area::Browse);
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
+		return landed;
 	};
-	let mut landed = view.browse.columns.poll(&mut view.inbox);
 	let current = view.browse.current;
-	let visible = view
-		.shown
-		.as_ref()
-		.is_some_and(|s| s.area == super::Area::Browse);
 	let mut follow = false;
-	for (i, tab) in view.browse.tabs.iter_mut().enumerate() {
+	for (i, tab) in view.browse.tabs.iter().enumerate() {
+		let mut tab = tab.borrow_mut();
 		if !visible || i != current {
 			tab.model.invalidate_grid();
 		}
@@ -1694,11 +1963,14 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	landed |= records::poll(app, id);
 	landed |= find::poll(app, id);
 	if follow {
-		let cell = app.stage.sqlite(id).and_then(cell_ref);
+		let cell = app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.and_then(|view| cell_ref(&app.ui, view));
 		if app
 			.stage
-			.sqlite(id)
-			.is_some_and(|v| v.cell_follows(cell.as_ref()))
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.is_some_and(|v| v.cell_follows(&app.ui, cell.as_ref()))
 		{
 			cell::follow(app, id, cell);
 		}
@@ -1709,8 +1981,13 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 impl SqliteView {
 	/// Whether Edit Cell shows something other than `cell` (it follows
 	/// the grid's current cell after a fetch only when that changed).
-	fn cell_follows(&self, cell: Option<&cell::CellRef>) -> bool {
-		self.browse.tab().and_then(|t| t.grid.current()).is_some() && cell.is_some()
+	fn cell_follows(&self, ui: &stencil_ui::Document, cell: Option<&cell::CellRef>) -> bool {
+		self
+			.browse
+			.tab()
+			.and_then(|t| t.grid.get(ui)?.current())
+			.is_some()
+			&& cell.is_some()
 	}
 }
 
@@ -1738,7 +2015,7 @@ pub fn show_table(app: &mut Tern, id: u64, table: &ObjectId) {
 /// Writes the tabs the area shows into the project when it has none yet
 /// (the one implied by the first table).
 fn ensure_tabs(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let schema = std::sync::Arc::clone(&view.schema);
@@ -1758,7 +2035,11 @@ fn ensure_tabs(app: &mut Tern, id: u64) {
 /// Rebuilds block `id`'s current tab's query from its settings now and
 /// fetches again (after a settings change outside the project's notice).
 pub fn requery(app: &mut Tern, id: u64) {
-	if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
+	if let Some(mut tab) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab_mut)
+	{
 		// As if the schema changed: the next sync builds the query again.
 		tab.seen.0 = u64::MAX;
 	}
@@ -1771,18 +2052,22 @@ pub fn set_current(app: &mut Tern, id: u64, i: usize) {
 	app.session.update_sqlite_project(id, |p| {
 		p.current_browse_tab = i.min(p.browse_tabs.len().saturating_sub(1));
 	});
-	focus_grid(app, id);
 	app.render();
+	focus_grid(app, id);
 }
 
 /// Opens a new Data Browser tab on `table` (the current tab's table when
 /// `None`) in block `id`, with `filter` on a column (a foreign-key jump).
 pub fn new_tab(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 	ensure_tabs(app, id);
-	let current = app.stage.sqlite(id).and_then(tab).map(|t| t.table.clone());
+	let current = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+		.map(|t| t.table.clone());
 	let first = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.schema.browsables().into_iter().next());
 	let Some(table) = table.or(current).or(first) else {
 		return;
@@ -1806,6 +2091,11 @@ pub fn new_tab(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 /// on the first table (DB4S recreates a blank dock).
 pub fn close_tab(app: &mut Tern, id: u64, i: usize) {
 	ensure_tabs(app, id);
+	let in_grid = app
+		.stage
+		.registered::<SqliteView>(id)
+		.and_then(|v| v.browse.tabs.get(i))
+		.is_some_and(|tab| app.ui.focused_within(tab.borrow().grid.root()).is_some());
 	app.session.update_sqlite_project(id, |p| {
 		if i < p.browse_tabs.len() {
 			p.browse_tabs.remove(i);
@@ -1815,6 +2105,9 @@ pub fn close_tab(app: &mut Tern, id: u64, i: usize) {
 		}
 	});
 	app.render();
+	if in_grid {
+		focus_grid(app, id);
+	}
 }
 
 /// Asks for a new title for tab `i` of block `id` (DB4S "Rename Data
@@ -1830,33 +2123,47 @@ pub fn rename_tab(app: &mut Tern, id: u64, i: usize) {
 	else {
 		return;
 	};
-	let Some(scope) = app.stage.sqlite(id).map(|v| v.root) else {
+	let Some(scope) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.root)
+	else {
 		return;
 	};
 	let field = std::rc::Rc::new(std::cell::Cell::new(None));
 	let slot = std::rc::Rc::clone(&field);
-	let handle = stencil_kit::Dialog::<Tern>::new(tr!("sqlite.browse.rename_data_browser"))
+	let handle = Dialog::new(tr!("sqlite.browse.rename_data_browser"))
 		.subtitle(tr!("sqlite.browse.leave_it_empty_to_follow_the_table"))
 		.icon(Icon::Pen)
-		.size(stencil_kit::DialogSize::Sm)
+		.size(DialogSize::Sm)
 		.body(move |ui, body| {
-			let f = TextField::<Tern>::default()
+			let f = TextField::<()>::default()
 				.value(title)
 				.label(tr!("sqlite.browse.title"))
-				.mount(ui, body);
+				.render(ui, body);
 			ui.set_attr(f.input, "spellcheck", "false");
 			slot.set(Some(f));
 		})
-		.primary(tr!("sqlite.browse.rename"), move |app: &mut Tern| finish_rename(app, id, i))
-		.on_close(move |app: &mut Tern| {
-			if let Some(view) = app.stage.sqlite_mut(id) {
-				view.browse.rename = None;
-			}
+		.primary(tr!("sqlite.browse.rename"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| finish_rename(app, id, i));
+		})
+		.on_close(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
+					view.browse.rename = None;
+				}
+			});
 		})
 		.open(&mut app.ui, scope);
 	if let Some(f) = field.get() {
 		f.focus(&mut app.ui);
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.browse.rename = Some((handle, f));
 		}
 	}
@@ -1866,7 +2173,7 @@ pub fn rename_tab(app: &mut Tern, id: u64, i: usize) {
 fn finish_rename(app: &mut Tern, id: u64, i: usize) {
 	let Some((handle, field)) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.rename.take())
 	else {
 		return;
@@ -1892,10 +2199,14 @@ fn tab_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
 		chord_item(id, Chord::NewTab, Some(Icon::Plus), false),
 		MenuItem::new(tr!("sqlite.browse.rename_data_browser_2"))
 			.lead(Icon::Pen)
-			.on_click(move |app: &mut Tern| rename_tab(app, id, i)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| rename_tab(app, id, i));
+			}),
 		MenuItem::new(tr!("sqlite.browse.close_data_browser"))
 			.lead(Icon::X)
-			.on_click(move |app: &mut Tern| close_tab(app, id, i)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| close_tab(app, id, i));
+			}),
 	];
 	menus::open_at(app, x, y, items);
 }
@@ -1903,7 +2214,7 @@ fn tab_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
 /// Steps block `id`'s current tab to the previous (`back`) or next table,
 /// wrapping (DB4S ⌃⇞/⌃⇟).
 pub fn step_table(app: &mut Tern, id: u64, back: bool) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let all = view.schema.browsables();
@@ -1922,24 +2233,22 @@ pub fn step_table(app: &mut Tern, id: u64, back: bool) {
 
 /// Focuses block `id`'s current grid.
 pub fn focus_grid(app: &mut Tern, id: u64) {
-	with_current(app, id, &mut |ctx| ctx.grid.focus(ctx.ui));
+	with_current(app, id, |grid, ui, _| grid.focus(ui));
 }
 
 /// Moves to row `row` (0-based, clamped), selecting it and revealing it.
 fn goto_row(app: &mut Tern, id: u64, row: usize) {
-	with_current(app, id, &mut |ctx| {
-		let rows = ctx.model.rows();
+	with_current(app, id, |grid, ui, model| {
+		let rows = model.rows();
 		if rows == 0 {
 			return;
 		}
 		let row = row.min(rows - 1);
-		let col = ctx.grid.current().map_or(1, |p| p.col);
-		ctx.grid
-			.select(ctx.ui, Pos::new(row, col), SelectMode::Replace);
-		ctx.grid.select_rows(ctx.ui, row, SelectMode::Replace);
-		ctx.grid
-			.scroll_to(ctx.ui, ctx.model, Pos::new(row, col), true);
-		ctx.grid.focus(ctx.ui);
+		let col = grid.current().map_or(1, |p| p.col);
+		grid.select(ui, Pos::new(row, col), SelectMode::Replace);
+		grid.select_rows(ui, row, SelectMode::Replace);
+		grid.scroll_to(ui, model, Pos::new(row, col), true);
+		grid.focus(ui);
 	});
 	selection_changed(app, id);
 	app.render();
@@ -1961,13 +2270,20 @@ fn goto_text(app: &mut Tern, id: u64, text: &str) {
 /// A page step: first, previous, next, last (DB4S navigate*; a page is
 /// the rows in view less one).
 fn page(app: &mut Tern, id: u64, chord: Chord) {
-	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+	let Some((grid, rows)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+		.map(|t| (t.grid, t.model.rows()))
+	else {
 		return;
 	};
-	let visible = tab.grid.visible_rows();
+	let Some(grid) = grid.get(&app.ui) else {
+		return;
+	};
+	let visible = grid.visible_rows();
 	let page = visible.len().saturating_sub(1).max(1);
-	let at = tab.grid.current().map_or(visible.start, |p| p.row);
-	let rows = tab.model.rows();
+	let at = grid.current().map_or(visible.start, |p| p.row);
 	let row = match chord {
 		Chord::FirstPage => 0,
 		Chord::PreviousPage => at.saturating_sub(page),
@@ -1981,16 +2297,21 @@ fn page(app: &mut Tern, id: u64, chord: Chord) {
 /// tab filtered to the referenced row, or opens its value as a URL or
 /// file (DB4S `cellClicked`).
 fn follow_link(app: &mut Tern, id: u64, row: usize, col: usize) {
-	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+	let Some(tab) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+	else {
 		return;
 	};
-	let Some(meta) = tab.meta.column(col) else {
+	let Some(fk) = tab.meta.column(col).map(|meta| meta.fk.clone()) else {
 		return;
 	};
 	let Some(value) = tab.model.value(row, col - 1).cloned() else {
 		return;
 	};
-	if let Some((table, column)) = meta.fk.clone() {
+	drop(tab);
+	if let Some((table, column)) = fk {
 		let filter = match &value {
 			Value::Null => String::from("=NULL"),
 			v => format!("={}", v.text()),
@@ -2032,17 +2353,18 @@ fn follow_link(app: &mut Tern, id: u64, row: usize, col: usize) {
 
 /// The context menu of cell `p` (DB4S's grid menu).
 fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(tab) = tab(view) else {
 		return;
 	};
-	let can = editable(view, tab);
+	let can = editable(view.writable(), &tab);
 	let data = p.col.checked_sub(1);
 	let filterable = data.is_some()
 		&& tab.model.value(p.row, p.col - 1).is_some()
 		&& !tab.model.is_binary(p.row, p.col.saturating_sub(1));
+	drop(tab);
 	let mut items = Vec::new();
 	if filterable {
 		items.extend(edit::filter_items(id, p));
@@ -2051,15 +2373,19 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 		MenuItem::new(tr!("sqlite.browse.edit_cell"))
 			.lead(Icon::Pen)
 			.sub(crate::view::menus::glyphs("⌘E"))
-			.on_click(move |app: &mut Tern| open_cell(app, id, p.row, p.col)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| open_cell(app, id, p.row, p.col));
+			}),
 		MenuItem::separator(),
 		chord_item(id, Chord::SetNull, Some(Icon::SlashCircle), !can),
 		chord_item(id, Chord::Cut, Some(Icon::Scissors), !can),
 		MenuItem::new(tr!("sqlite.browse.copy"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
-			.on_click(move |app: &mut Tern| {
-				copy_as(app, id, clipboard::Copy::Plain);
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					copy_as(app, id, clipboard::Copy::Plain);
+				});
 			}),
 		chord_item(id, Chord::CopyHeaders, Some(Icon::Table), false),
 		chord_item(id, Chord::CopySql, Some(Icon::Code), false),
@@ -2067,9 +2393,11 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 			.lead(Icon::Clipboard)
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(!can)
-			.on_click(move |app: &mut Tern| {
-				app.input.paste = Some(crate::view::Paste::Pane);
-				app.render();
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					app.input.paste = Some(crate::view::Paste::Pane);
+					app.render();
+				});
 			}),
 	]);
 	menus::open_at(app, x, y, items);
@@ -2078,20 +2406,22 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 /// The record header's menu (row `row`'s number): Duplicate, Delete,
 /// Adjust rows to contents.
 fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(tab) = tab(view) else {
 		return;
 	};
-	let can = editable(view, tab);
-	let n = tab
-		.grid
-		.selection()
-		.touched_rows()
-		.iter()
-		.map(ExactSizeIterator::len)
-		.sum::<usize>();
+	let can = editable(view.writable(), &tab);
+	let n = tab.grid.get(&app.ui).map_or(0, |grid| {
+		grid
+			.selection()
+			.touched_rows()
+			.iter()
+			.map(ExactSizeIterator::len)
+			.sum::<usize>()
+	});
+	drop(tab);
 	let adjust = view.browse.adjust_rows;
 	let items = vec![
 		MenuItem::new(tr!("sqlite.browse.duplicate_record", count = n))
@@ -2099,7 +2429,9 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 				keymap::SqliteChord::Browse(Chord::DuplicateRecord),
 			))))
 			.disabled(!can)
-			.on_click(move |app: &mut Tern| run(app, id, Chord::DuplicateRecord)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| run(app, id, Chord::DuplicateRecord));
+			}),
 		MenuItem::new(tr!("sqlite.browse.delete_record", count = n))
 			.lead(Icon::Trash)
 			.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
@@ -2107,11 +2439,15 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 			))))
 			.disabled(!can)
 			.danger()
-			.on_click(move |app: &mut Tern| run(app, id, Chord::DeleteRecords)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| run(app, id, Chord::DeleteRecords));
+			}),
 		MenuItem::separator(),
 		MenuItem::new(Chord::AdjustRows.label())
 			.checked(adjust)
-			.on_click(move |app: &mut Tern| run(app, id, Chord::AdjustRows)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| run(app, id, Chord::AdjustRows));
+			}),
 	];
 	menus::open_at(app, x, y, items);
 }
@@ -2122,10 +2458,11 @@ fn grid_focused(app: &Tern, view: &SqliteView) -> bool {
 	let Some(tab) = view.browse.tab() else {
 		return false;
 	};
+	let root = tab.grid.root();
 	app.ui
 		.focused()
-		.is_some_and(|f| f == tab.grid.root() || app.ui.ancestors(f).any(|a| a == tab.grid.root()))
-		&& tab.grid.editing().is_none()
+		.is_some_and(|f| f == root || app.ui.ancestors(f).any(|a| a == root))
+		&& tab.grid.get(&app.ui).and_then(Grid::editing).is_none()
 }
 
 /// Whether `chord` can run (never while focus is in the right sheet,
@@ -2134,11 +2471,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 	if chord.is_columns() {
 		return columns::applies(app, view, chord);
 	}
-	if app
-		.ui
-		.focused()
-		.is_some_and(|f| f == view.sheet || app.ui.ancestors(f).any(|a| a == view.sheet))
-	{
+	if view.in_sheet(&app.ui) {
 		return false;
 	}
 	let Some(tab) = view.browse.tab() else {
@@ -2147,9 +2480,11 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 			Chord::NewTab | Chord::Refresh | Chord::PreviousTable | Chord::NextTable
 		);
 	};
-	let can = editable(view, tab);
+	let can = editable(view.writable(), &tab);
 	let in_grid = grid_focused(app, view);
-	let has_sel = !tab.grid.selection().is_empty();
+	let grid = tab.grid.get(&app.ui);
+	let has_sel = grid.is_some_and(|g| !g.selection().is_empty());
+	let current = grid.and_then(Grid::current);
 	match chord {
 		Chord::Refresh
 		| Chord::PreviousTable
@@ -2160,13 +2495,11 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::NewRecord | Chord::InsertValues => can,
 		Chord::DeleteRecords => can && has_sel,
 		Chord::DuplicateRecord => can && has_sel,
-		Chord::CopyAbove => {
-			can && in_grid && tab.grid.current().is_some_and(|p| p.row > 0 && p.col > 0)
-		},
+		Chord::CopyAbove => can && in_grid && current.is_some_and(|p| p.row > 0 && p.col > 0),
 		Chord::SetNull | Chord::ClearCells | Chord::Delete | Chord::Cut => can && in_grid && has_sel,
 		Chord::CopyHeaders | Chord::CopySql => in_grid && has_sel,
 		Chord::SelectAll => in_grid,
-		Chord::EditCell => tab.grid.current().is_some_and(|p| p.col > 0),
+		Chord::EditCell => current.is_some_and(|p| p.col > 0),
 		Chord::Find | Chord::Replace => true,
 		Chord::FindNext | Chord::FindPrevious => !view.browse.find.query(&app.ui).is_empty(),
 		Chord::ReplaceNext | Chord::ReplaceAll => can && !view.browse.find.query(&app.ui).is_empty(),
@@ -2193,11 +2526,17 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 		Chord::NextTable => step_table(app, id, false),
 		Chord::NewTab => new_tab(app, id, None),
 		Chord::RenameTab => {
-			let i = app.stage.sqlite(id).map_or_default(|v| v.browse.current);
+			let i = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.map_or_default(|v| v.browse.current);
 			rename_tab(app, id, i);
 		},
 		Chord::CloseTab => {
-			let i = app.stage.sqlite(id).map_or_default(|v| v.browse.current);
+			let i = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.map_or_default(|v| v.browse.current);
 			close_tab(app, id, i);
 		},
 		Chord::NewRecord => records::new_record(app, id),
@@ -2217,12 +2556,12 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 		},
 		Chord::SelectAll => select_all(app, id),
 		Chord::EditCell => {
-			if let Some(p) = app
+			let grid = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.and_then(tab)
-				.and_then(|t| t.grid.current())
-			{
+				.map(|t| t.grid);
+			if let Some(p) = grid.and_then(|g| g.get(&app.ui)?.current()) {
 				open_cell(app, id, p.row, p.col);
 			}
 		},
@@ -2233,7 +2572,10 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 		Chord::ReplaceNext => find::replace(app, id),
 		Chord::ReplaceAll => find::replace_all(app, id),
 		Chord::AdjustRows => {
-			if let Some(view) = app.stage.sqlite_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
 				view.browse.adjust_rows = !view.browse.adjust_rows;
 			}
 		},
@@ -2241,7 +2583,7 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 			page(app, id, chord);
 		},
 		Chord::GotoRow => {
-			if let Some(view) = app.stage.sqlite(id) {
+			if let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) {
 				let field = view.browse.goto;
 				field.focus(&mut app.ui);
 			}
@@ -2253,7 +2595,11 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 
 /// Refresh (F5, ⌘R): reads the schema's rows again from the database.
 pub fn refresh(app: &mut Tern, id: u64) {
-	if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
+	if let Some(mut tab) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab_mut)
+	{
 		tab.model.clear(None);
 		tab.fitted = false;
 	}
@@ -2265,11 +2611,11 @@ pub fn refresh(app: &mut Tern, id: u64) {
 fn select_all(app: &mut Tern, id: u64) {
 	let complete = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(tab)
 		.is_none_or(|t| t.model.complete());
 	if complete {
-		with_current(app, id, &mut |ctx| ctx.grid.select_all(ctx.ui));
+		with_current(app, id, |grid, ui, _| grid.select_all(ui));
 		selection_changed(app, id);
 		return;
 	}
@@ -2288,10 +2634,14 @@ fn select_all(app: &mut Tern, id: u64) {
 	};
 	ask(app, message, move |app| {
 		load_all(app, id);
-		if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
+		if let Some(mut tab) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			.and_then(tab_mut)
+		{
 			tab.focus = None;
 		}
-		with_current(app, id, &mut |ctx| ctx.grid.select_all(ctx.ui));
+		with_current(app, id, |grid, ui, _| grid.select_all(ui));
 		selection_changed(app, id);
 	});
 }
@@ -2308,11 +2658,14 @@ fn ask(app: &mut Tern, message: stencil_system::MessageBox, yes: impl FnOnce(&mu
 
 /// Loads every row of block `id`'s current tab (DB4S `completeCache`).
 pub fn load_all(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let SqliteView { browse, db, .. } = view;
-	if let (Some(tab), Some(db)) = (browse.tab_mut(), db.as_deref()) {
+	if let (Some(mut tab), Some(db)) = (browse.tab_mut(), db.as_deref()) {
 		tab.model.load_all(db);
 	}
 }
@@ -2323,37 +2676,36 @@ pub fn select_rows(app: &mut Tern, id: u64, rows: Range<usize>) {
 	if rows.is_empty() {
 		return;
 	}
-	with_current(app, id, &mut |ctx| {
-		let total = ctx.model.rows();
+	with_current(app, id, |grid, ui, model| {
+		let total = model.rows();
 		if rows.start >= total {
 			return;
 		}
-		ctx.grid
-			.select_rows(ctx.ui, rows.start, SelectMode::Replace);
-		ctx.grid
-			.select_rows(ctx.ui, (rows.end - 1).min(total - 1), SelectMode::Extend);
-		let col = ctx.grid.current().map_or(1, |p| p.col);
-		ctx.grid
-			.scroll_to(ctx.ui, ctx.model, Pos::new(rows.start, col), false);
+		grid.select_rows(ui, rows.start, SelectMode::Replace);
+		grid.select_rows(ui, (rows.end - 1).min(total - 1), SelectMode::Extend);
+		let col = grid.current().map_or(1, |p| p.col);
+		grid.scroll_to(ui, model, Pos::new(rows.start, col), false);
 	});
 	app.render();
 }
 
-/// What block `view`'s current tab gives Plot: its columns and rows.
-pub fn plot_feed(view: &SqliteView) -> Option<plot::Feed<'_>> {
+/// Reads what block `view`'s current tab gives Plot (its columns and
+/// rows) with `f`.
+pub fn plot_feed<R>(view: &SqliteView, f: impl FnOnce(&plot::Feed<'_>) -> R) -> Option<R> {
 	let tab = view.browse.tab()?;
 	let total = match tab.model.count() {
 		RowCount::Complete(_) => Some(tab.model.rows()),
 		_ => None,
 	};
-	Some(plot::Feed {
+	Some(f(&plot::Feed {
+		source: (tab.uid, 0),
 		table: Some(&tab.table),
 		columns: &tab.query.columns,
 		rows: plot::Rows::Cache(tab.model.cache()),
 		offset: 1,
 		total,
 		seq: tab.model.seq(),
-	})
+	}))
 }
 
 /// Edit Cell's Apply: writes `value` into `cell` (typed like an inline
@@ -2375,9 +2727,14 @@ pub fn apply_cell(app: &mut Tern, id: u64, cell: &cell::CellRef, value: Value) {
 	let mut followed = cell.clone();
 	followed.value = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| {
-			let t = v.browse.tabs.iter().find(|t| t.table == *table)?;
+			let t = v
+				.browse
+				.tabs
+				.iter()
+				.map(|t| t.borrow())
+				.find(|t| t.table == *table)?;
 			(t.model.lead(cell.row, 0) == Some(&cell.key))
 				.then(|| t.model.value(cell.row, cell.column).cloned())
 				.flatten()
@@ -2388,34 +2745,44 @@ pub fn apply_cell(app: &mut Tern, id: u64, cell: &cell::CellRef, value: Value) {
 
 /// Copies block `id`'s selection as `mode`; whether anything was copied.
 fn copy_as(app: &mut Tern, id: u64, mode: clipboard::Copy) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
-		return false;
+	let (image, selection) = {
+		let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
+			return false;
+		};
+		let Some(tab) = view.browse.tab() else {
+			return false;
+		};
+		let Some(grid) = tab.grid.get(&app.ui) else {
+			return false;
+		};
+		let Some(picked) = clipboard::pick(grid.selection(), |c| grid.is_hidden(c)) else {
+			return false;
+		};
+		let prefs = &app.session.settings.sqlite;
+		let look = view.browse.look.borrow();
+		let source = edit::CopySource {
+			tab:     &tab,
+			display: &look.display,
+			colors:  &look.colors,
+			font:    (prefs.browse_font.as_str(), prefs.browse_font_size),
+		};
+		let image = (mode == clipboard::Copy::Plain)
+			.then(|| clipboard::single_image(&picked, &source))
+			.flatten()
+			.and_then(|bytes| edit::clipboard_image(bytes));
+		(image, grid.selection().clone())
 	};
-	let Some(tab) = view.browse.tab() else {
-		return false;
-	};
-	let Some(picked) = clipboard::pick(tab.grid.selection(), |c| tab.grid.is_hidden(c)) else {
-		return false;
-	};
-	let prefs = &app.session.settings.sqlite;
-	let source = edit::CopySource {
-		tab,
-		display: &view.browse.display,
-		colors: &view.browse.colors,
-		font: (prefs.browse_font.as_str(), prefs.browse_font_size),
-	};
-	if mode == clipboard::Copy::Plain
-		&& let Some(bytes) = clipboard::single_image(&picked, &source)
-		&& let Some(image) = edit::clipboard_image(bytes)
-	{
+	if let Some(image) = image {
 		app.system
 			.set_clipboard(stencil_window::ClipboardData { image: Some(image), ..Default::default() });
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.browse.clip = None;
 		}
 		return true;
 	}
-	let selection = tab.grid.selection().clone();
 	let mode = match mode {
 		clipboard::Copy::Plain => CopyMode::Tsv,
 		clipboard::Copy::Headers => CopyMode::TsvWithHeaders,
@@ -2429,7 +2796,10 @@ fn copy_as(app: &mut Tern, id: u64, mode: clipboard::Copy) -> bool {
 		html: clip.html.clone(),
 		..Default::default()
 	});
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.browse.clip = Some(clip);
 	}
 	true
@@ -2437,7 +2807,7 @@ fn copy_as(app: &mut Tern, id: u64, mode: clipboard::Copy) -> bool {
 
 /// Copies the grid's selection (⌘C); whether it did.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	if !grid_focused(app, view) {
@@ -2468,14 +2838,21 @@ pub fn find(app: &mut Tern, id: u64) -> bool {
 
 /// The area's `state`: tabs, the current table, the row count's state,
 /// the selection, the current cell, editing, find and the column tools.
-pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
+pub fn state(
+	ui: &stencil_ui::Document,
+	view: &SqliteView,
+	block: &SqliteBlock,
+) -> serde_json::Value {
 	let browse = &view.browse;
 	let tabs: Vec<serde_json::Value> = browse
 		.tabs
 		.iter()
-		.map(|t| serde_json::json!({ "uid": t.uid, "table": t.table.to_string() }))
+		.map(|t| {
+			let t = t.borrow();
+			serde_json::json!({ "uid": t.uid, "table": t.table.to_string() })
+		})
 		.collect();
-	let columns = columns::state(view, block);
+	let columns = columns::state(ui, view, block);
 	let Some(tab) = browse.tab() else {
 		return serde_json::json!({ "tabs": tabs, "current": browse.current, "columns": columns });
 	};
@@ -2486,14 +2863,16 @@ pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 			serde_json::json!({ "state": "complete", "rows": n, "clipped": tab.model.clipped() })
 		},
 	};
-	let ranges: Vec<serde_json::Value> = tab
-		.grid
+	let Some(grid) = tab.grid.get(ui) else {
+		return serde_json::json!({ "tabs": tabs, "current": browse.current, "columns": columns });
+	};
+	let ranges: Vec<serde_json::Value> = grid
 		.selection()
 		.ranges()
 		.iter()
 		.map(|r| serde_json::json!({ "rows": [r.rows.start, r.rows.end], "cols": [r.cols.start, r.cols.end] }))
 		.collect();
-	let current = tab.grid.current().map(|p| {
+	let current = grid.current().map(|p| {
 		serde_json::json!({
 			"row": p.row,
 			"col": p.col,
@@ -2501,7 +2880,7 @@ pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 			"value": if p.col == 0 { tab.model.lead(p.row, 0) } else { tab.model.value(p.row, p.col - 1) }.map(|v| v.text().into_owned()),
 		})
 	});
-	let editing = tab.grid.editing().map(|p| {
+	let editing = grid.editing().map(|p| {
 		serde_json::json!({
 			"row": p.row,
 			"col": p.col,
@@ -2515,9 +2894,9 @@ pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 		"sql": tab.query.select_sql(true),
 		"count": count,
 		"loaded": tab.model.cache().loaded(),
-		"label": RecordRange::of(tab).label(),
+		"label": RecordRange::of(ui, &tab).label(),
 		"stats": tab.stats,
-		"editable": editable(view, tab),
+		"editable": editable(view.writable(), &tab),
 		"selection": ranges,
 		"cell": current,
 		"editing": editing,
@@ -2678,10 +3057,10 @@ impl Script {
 		let pos = |app: &Tern, at: &CellAt| -> Result<Pos, CommandError> {
 			let tab = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.and_then(tab)
 				.ok_or_else(|| fail(tr!("sqlite.browse.no_table_shows").into_owned()))?;
-			let col = column_index(tab, &at.col).ok_or_else(|| {
+			let col = column_index(&tab, &at.col).ok_or_else(|| {
 				fail(tr!("sqlite.browse.no_column_value", value = format!("{:?}", at.col)))
 			})?;
 			Ok(Pos::new(at.row, col))
@@ -2692,7 +3071,7 @@ impl Script {
 			Self::Table(name) => {
 				let table = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| {
 						v.schema
 							.browsables()
@@ -2710,22 +3089,22 @@ impl Script {
 			Self::Select(a, b) => {
 				let a = pos(app, a)?;
 				let b = b.as_ref().map(|b| pos(app, b)).transpose()?;
-				with_current(app, id, &mut |ctx| {
-					ctx.grid.select(ctx.ui, a, SelectMode::Replace);
+				with_current(app, id, |grid, ui, model| {
+					grid.select(ui, a, SelectMode::Replace);
 					if let Some(b) = b {
-						ctx.grid.select(ctx.ui, b, SelectMode::Extend);
+						grid.select(ui, b, SelectMode::Extend);
 					}
-					ctx.grid.scroll_to(ctx.ui, ctx.model, a, false);
-					ctx.grid.focus(ctx.ui);
+					grid.scroll_to(ui, model, a, false);
+					grid.focus(ui);
 				});
 				selection_changed(app, id);
 			},
 			Self::Rows(a, b) => select_rows(app, id, a.saturating_sub(1)..*b),
 			Self::Edit(p, text) => {
 				let p = pos(app, p)?;
-				with_current(app, id, &mut |ctx| {
-					ctx.grid.select(ctx.ui, p, SelectMode::Replace);
-					ctx.grid.focus(ctx.ui);
+				with_current(app, id, |grid, ui, _| {
+					grid.select(ui, p, SelectMode::Replace);
+					grid.focus(ui);
 				});
 				edit::start(app, id, p, text.as_deref());
 			},
@@ -2772,7 +3151,10 @@ impl Script {
 			},
 			Self::Tab(TabOp::New) => new_tab(app, id, None),
 			Self::Tab(TabOp::Close) => {
-				let i = app.stage.sqlite(id).map_or_default(|v| v.browse.current);
+				let i = app
+					.stage
+					.registered::<crate::view::sqlite::SqliteView>(id)
+					.map_or_default(|v| v.browse.current);
 				close_tab(app, id, i);
 			},
 			Self::Tab(TabOp::Nth(n)) => set_current(app, id, n.saturating_sub(1)),
@@ -2792,28 +3174,26 @@ impl Script {
 /// takes focus and selects first.
 #[cfg(native)]
 fn script_menu(app: &mut Tern, id: u64, row: usize, col: usize, header: bool) {
-	let at = app
+	let Some((root, at)) = app
 		.stage
-		.sqlite(id)
-		.and_then(tab)
-		.map(|t| app.ui.rect(t.grid.root()));
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| (v.browse.root, tab(v).map(|t| app.ui.rect(t.grid.root()).raw())))
+	else {
+		return;
+	};
 	let z = crate::view::zoom::factor(app);
 	let (x, y) = at.map_or((200.0, 200.0), |r| (r.x + 160.0 * z, r.y + 80.0 * z));
-	with_current(app, id, &mut |ctx| {
-		ctx.grid.focus(ctx.ui);
+	with_current(app, id, |grid, ui, _| {
+		grid.focus(ui);
 		if header {
-			ctx.grid.select_rows(ctx.ui, row, SelectMode::Replace);
+			grid.select_rows(ui, row, SelectMode::Replace);
 		} else {
-			ctx.grid
-				.select(ctx.ui, Pos::new(row, col), SelectMode::Replace);
+			grid.select(ui, Pos::new(row, col), SelectMode::Replace);
 		}
 	});
-	app.ui.flush();
-	if header {
-		record_menu(app, id, row, x, y);
-	} else {
-		cell_menu(app, id, Pos::new(row, col), x, y);
-	}
+	app.ui.after_layout(root, move |doc| {
+		doc.emit(root, BrowseAct::ScriptMenu { row, col, header, x, y });
+	});
 }
 
 #[cfg(test)]

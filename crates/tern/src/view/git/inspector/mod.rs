@@ -20,7 +20,7 @@ use stencil_git::{model::WorktreeKind, repo::Selection, repos::Place};
 use stencil_i18n::tr;
 use stencil_kit::Chip;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
 use super::{
 	changes::{
@@ -31,20 +31,49 @@ use super::{
 };
 use crate::view::{Tern, git};
 
+/// Emitted by the inspector header controls onto `.ki-head`.
+#[derive(Clone, Copy)]
+enum HeadAction {
+	Close(u64),
+	Step(u64, isize),
+}
+
+/// Each kind owns a separate action slot: a tree's reconciled buttons
+/// must leave with the tree, not survive under a range or commit.
+enum HeadActions {
+	Tree,
+	Commit,
+	Range,
+}
+
+enum HeadContent<'a> {
+	Empty,
+	Subject {
+		icon:     Icon,
+		label:    &'a str,
+		tag:      &'a str,
+		close_id: Option<u64>,
+		actions:  HeadActions,
+	},
+	PhoneCommit {
+		id:   u64,
+		tag:  &'a str,
+		step: bool,
+	},
+}
+
 /// A git block's mounted inspector.
 #[derive(Default)]
 pub struct Inspector {
-	/// `.ki`: `.ki-wip` while it shows a working tree.
-	sheet: NodeId,
 	/// What the frame last showed (`None`: nothing mounted).
 	shown: Option<Frame>,
+	/// The phone and desktop expose different controls for the same selection.
+	phone: bool,
 	/// Its header, lists and (for a working tree) composer; the repository
 	/// is the one the frame shows.
 	pub(in crate::view::git) panel: Panel,
 	/// The commit message box.
 	msg: detail::MessageBox,
-	/// The phone's action pill at the page's foot (a commit's or stash's).
-	pill: Option<NodeId>,
 }
 
 /// An `Rc` compared by identity: a new background result is a new frame.
@@ -105,26 +134,46 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let Some(host) = git::view(app, id).map(|v| v.regions.inspector) else {
 		return;
 	};
-	let r = ui!(&mut app.ui, host =>
-		<div class="ki">
-			<div ref=head class="ki-head"/>
-			<div ref=scroll class="ki-scroll"/>
-			<div ref=foot class="ki-foot"/>
+	let phone = crate::view::phone::on(app);
+	let (head, scroll, foot, _) = sheet(&mut app.ui, host, phone, None);
+	detail::on_detail_action(&mut app.ui, host);
+	if let Some(view) = git::view_mut(app, id) {
+		view.inspector.phone = phone;
+		let panel = &mut view.inspector.panel;
+		panel.head = head;
+		panel.lists.scroll = scroll;
+		panel.foot = foot;
+	}
+}
+
+fn sheet(
+	doc: &mut Document,
+	host: NodeId,
+	phone: bool,
+	frame: Option<&Frame>,
+) -> (NodeId, NodeId, NodeId, Option<NodeId>) {
+	let mut head = NodeId::default();
+	let mut scroll = NodeId::default();
+	let mut foot = NodeId::default();
+	let mut pill = None;
+	ui!(retain doc, host =>
+		<div class="ki" class:gp-ki={phone} class:ki-wip={matches!(frame, Some(Frame::Tree(_)))}>
+			<div ref={&mut head} class="ki-head"/>
+			<div ref={&mut scroll} class="ki-scroll"/>
+			<div ref={&mut foot} class="ki-foot"/>
+			if phone && matches!(frame, Some(Frame::Commit(_))) {
+				<div ref={&mut pill} class="gp-pill gp-cpill" role="toolbar"/>
+			}
 		</div>
 	);
-	if let Some(view) = git::view_mut(app, id) {
-		let inspector = &mut view.inspector;
-		inspector.sheet = r.root;
-		inspector.panel.head = r.head;
-		inspector.panel.lists.scroll = r.scroll;
-		inspector.panel.foot = r.foot;
-	}
+	(head, scroll, foot, pill)
 }
 
 /// Syncs block `id`'s inspector with its repository.
 pub fn sync(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("git_inspector_sync", id).entered();
 	let next = frame(app, id);
+	let phone = crate::view::phone::on(app);
 	let root = match &next {
 		Some(Frame::Tree(t)) => Some(t.root.clone()),
 		_ => git::root(app, id),
@@ -133,17 +182,17 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 	view.inspector.panel.root = root;
-	if next != view.inspector.shown {
+	if next != view.inspector.shown || phone != view.inspector.phone {
 		let subject = |f: &Option<Frame>| f.as_ref().map(Frame::subject);
 		let moved = subject(&next) != subject(&view.inspector.shown);
-		rebuild(app, id, next.as_ref(), moved);
+		rebuild(app, id, next.as_ref(), moved, phone);
 		if let Some(view) = git::view_mut(app, id) {
 			view.inspector.shown = next;
+			view.inspector.phone = phone;
 		}
 	}
 	let sheet = Sheet::Block(id);
 	changes::sync_sheet(app, sheet);
-	detail::sync_message(app, id);
 	files::refill(app, sheet);
 }
 
@@ -204,7 +253,7 @@ pub(in crate::view::git) fn tree_view(app: &Tern, id: u64) -> Option<&View> {
 /// Rebuilds block `id`'s header and body for `frame`; `moved` (a new
 /// subject) scrolls to the top and animates the body in, else the body
 /// stays where it was scrolled.
-fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
+fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool, phone: bool) {
 	let _span = tracing::trace_span!("git_inspector_rebuild", id).entered();
 	let Some(region) = git::view(app, id).map(|v| v.regions.inspector) else {
 		return;
@@ -222,26 +271,19 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		return;
 	};
 	let inspector = &mut view.inspector;
-	let (sheet, head, scroll) =
-		(inspector.sheet, inspector.panel.head, inspector.panel.lists.scroll);
 	inspector.panel.clear();
-	inspector.msg.unmount();
-	let pill = inspector.pill.take();
-	if let Some(pill) = pill {
-		app.ui.remove(pill);
+	if moved {
+		inspector.msg.reset();
 	}
-	let phone = crate::view::phone::on(app);
+	let (head, scroll, _, pill) = sheet(&mut app.ui, region, phone, frame);
 	let offset = git::KeptScroll::new(&app.ui, scroll, moved);
-	app.ui.toggle_class(sheet, "gp-ki", phone);
-	app.ui.clear_children(head);
-	app.ui.clear_children(scroll);
 	app.ui.toggle_class(scroll, "enter", moved);
-	app.ui
-		.toggle_class(sheet, "ki-wip", matches!(frame, Some(Frame::Tree(_))));
 	match frame {
-		None => {},
-		Some(Frame::Commit(c)) if phone => detail::mount_phone(app, id, c),
-		Some(Frame::Commit(c)) => detail::mount(app, id, c),
+		None => {
+			clear_head(&mut app.ui, head);
+			changes::reconcile_slots(&mut app.ui, scroll, &[]);
+		},
+		Some(Frame::Commit(c)) => detail::mount(app, id, c, pill),
 		Some(Frame::Range(r)) => detail::mount_range(app, id, r),
 		Some(Frame::Tree(t)) => {
 			let (icon, label) = match &t.linked {
@@ -254,7 +296,7 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 				None => (Icon::Diff, tr!("git.inspector_mod.working_tree")),
 			};
 			let tag = t.branch.as_deref().unwrap_or_default();
-			let acts = mount_head(app, id, icon, &label, tag);
+			let acts = mount_head(app, id, icon, &label, tag, HeadActions::Tree);
 			changes::mount_view(app, Sheet::Block(id), acts, &t.root, &t.view);
 		},
 	}
@@ -269,7 +311,7 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 }
 
 /// Whether keyboard focus is in `region`.
-fn holds(ui: &Ui<Tern>, region: NodeId) -> bool {
+fn holds(ui: &Document, region: NodeId) -> bool {
 	ui.focused()
 		.is_some_and(|f| ui.contains(f) && ui.ancestors(f).any(|a| a == region))
 }
@@ -280,7 +322,7 @@ pub fn focus(app: &mut Tern, id: u64) -> bool {
 	let Some(region) = git::view(app, id).map(|v| v.regions.inspector) else {
 		return false;
 	};
-	let targets = stencil_kit::focus::focusables(&mut app.ui, region);
+	let targets = app.ui.tab_stops(region);
 	let list = targets
 		.iter()
 		.copied()
@@ -294,37 +336,113 @@ pub fn focus(app: &mut Tern, id: u64) -> bool {
 	}
 }
 
+/// Clears `.ki-head` without disturbing retained template ownership.
+pub fn clear_head(ui: &mut Document, head: NodeId) {
+	let _ = patch_head(ui, head, HeadContent::Empty);
+}
+
 /// Mounts an eyebrow into `head`: `icon` and the `label` with its
 /// `tag`, then an actions group (returned, for the caller's buttons). The
 /// Changes tab's header is one too.
-pub fn eyebrow(ui: &mut Ui<Tern>, head: NodeId, icon: Icon, label: &str, tag: &str) -> NodeId {
-	let eyebrow = ui!(ui, head =>
-		<div class="ki-eyebrow">
-			{icon}
-			<span class="lbl">{label.to_owned()}</span>
-		</div>
-	)
-	.root;
-	if !tag.is_empty() {
-		Chip::default().label(tag).class("tag").mount(ui, eyebrow);
-	}
-	ui!(ui, head => <div class="ki-hacts"/>).root
+pub fn eyebrow(ui: &mut Document, head: NodeId, icon: Icon, label: &str, tag: &str) -> NodeId {
+	patch_head(ui, head, HeadContent::Subject {
+		icon,
+		label,
+		tag,
+		close_id: None,
+		actions: HeadActions::Tree,
+	})
 }
 
 /// Mounts block `id`'s header: the eyebrow, an actions group (returned,
 /// for the caller's buttons) and the close button.
-fn mount_head(app: &mut Tern, id: u64, icon: Icon, label: &str, tag: &str) -> NodeId {
+fn mount_head(
+	app: &mut Tern,
+	id: u64,
+	icon: Icon,
+	label: &str,
+	tag: &str,
+	actions: HeadActions,
+) -> NodeId {
 	let Some(head) = git::view(app, id).map(|v| v.inspector.panel.head) else {
 		return NodeId::default();
 	};
-	let ui = &mut app.ui;
-	let acts = eyebrow(ui, head, icon, label, tag);
-	ui!(ui, head =>
-		<button class="icon-btn ki-close" title={tr!("git.inspector.close_esc")} aria-label={tr!("git.inspector.close_inspector")}
-			on:click={move |app: &mut Tern, _| {
+	patch_head(&mut app.ui, head, HeadContent::Subject {
+		icon,
+		label,
+		tag,
+		close_id: Some(id),
+		actions,
+	})
+}
+
+/// Mounts block `id`'s phone commit header (`tag` and optional step buttons).
+pub(super) fn mount_phone_head(app: &mut Tern, id: u64, tag: &str, step: bool) {
+	let Some(head) = git::view(app, id).map(|v| v.inspector.panel.head) else {
+		return;
+	};
+	let _ = patch_head(&mut app.ui, head, HeadContent::PhoneCommit { id, tag, step });
+}
+
+fn patch_head(ui: &mut Document, head: NodeId, content: HeadContent<'_>) -> NodeId {
+	ui.on_action::<HeadAction>(head, |doc, act| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			HeadAction::Close(id) => {
 				git::with_repo(app, id, |repo, _| repo.clear_selection());
 				app.render();
-			}}><i:x/></button>
+			},
+			HeadAction::Step(id, delta) => {
+				git::with_repo(app, id, |repo, _| repo.step(delta));
+				crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
+				app.render();
+			},
+		});
+		true
+	});
+	let mut acts = NodeId::default();
+	ui!(patch ui, head =>
+		<div class="ki-head">
+			if let HeadContent::Subject { icon, label, tag, close_id, actions } = content {
+				<div class="ki-eyebrow">
+					<i:{icon}/>
+					<span class="lbl">{label.to_owned()}</span>
+					if !tag.is_empty() {
+						<Chip props={Chip::default().label(tag).class("tag")}/>
+					}
+				</div>
+				match actions {
+					HeadActions::Tree => { <div ref={&mut acts} class="ki-hacts"/> },
+					HeadActions::Commit => { <div ref={&mut acts} class="ki-hacts"/> },
+					HeadActions::Range => { <div class="ki-hacts"/> },
+				}
+				if let Some(id) = close_id {
+					<button class="icon-btn ki-close" title={tr!("git.inspector.close_esc")}
+						aria-label={tr!("git.inspector.close_inspector")}
+						on:click={HeadAction::Close(id)}>
+						<i:x/>
+					</button>
+				}
+			} else if let HeadContent::PhoneCommit { id, tag, step } = content {
+				<div class="gp-chead">
+					<span class="gp-ctag">{tag.to_owned()}</span>
+					if step {
+						<button class="gp-step tp-press tp-btn"
+							aria-label={tr!("git.inspector_detail.newer_commit")}
+							title={tr!("git.inspector_detail.newer_commit")}
+							on:click={HeadAction::Step(id, -1)}>
+							<i:chev-up/>
+						</button>
+						<button class="gp-step tp-press tp-btn"
+							aria-label={tr!("git.inspector_detail.older_commit")}
+							title={tr!("git.inspector_detail.older_commit")}
+							on:click={HeadAction::Step(id, 1)}>
+							<i:chev/>
+						</button>
+					}
+				</div>
+			}
+		</div>
 	);
 	acts
 }

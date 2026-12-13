@@ -27,7 +27,7 @@ use stencil_image::{
 use stencil_math::Rect;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Ui,
+	Document, NodeId,
 	gfx::{ImageData, ImageFormat},
 };
 
@@ -221,6 +221,8 @@ struct Shown {
 
 /// An animation's playback (see the module docs).
 pub struct Player {
+	/// Node whose lifetime owns uploaded frame textures.
+	owner:       NodeId,
 	/// The file.
 	bytes:       Arc<[u8]>,
 	/// Its format.
@@ -262,9 +264,18 @@ pub struct Player {
 }
 
 impl Player {
-	/// A player of `bytes` (`count` frames, playing `plays` times).
-	pub fn new(bytes: Arc<[u8]>, format: Format, size: [u32; 2], count: u32, plays: u32) -> Self {
+	/// A player of `bytes` (`count` frames, playing `plays` times), owning its
+	/// uploaded textures on `owner`.
+	pub fn new(
+		owner: NodeId,
+		bytes: Arc<[u8]>,
+		format: Format,
+		size: [u32; 2],
+		count: u32,
+		plays: u32,
+	) -> Self {
 		Self {
+			owner,
 			bytes,
 			format,
 			count: count.max(1),
@@ -385,9 +396,9 @@ impl Player {
 	/// Brings playback and textures up to `now`: advances frames that are
 	/// due, keeps the ring filled, uploads the shown frame at `level`.
 	/// Writes the textures into `draws` when they changed (returns true).
-	pub fn update<A: 'static>(
+	pub fn update(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		now: f64,
 		level: usize,
 		wake: &Wake,
@@ -428,7 +439,7 @@ impl Player {
 			.pop_front_if(|s| s.seq + (BEHIND as u64) < self.cur)
 			.is_some()
 		{}
-		let changed = self.show(ui, level, wake, draws);
+		let changed = self.show(doc, level, wake, draws);
 		// The clock starts once the first frame is on screen.
 		if self.playing && self.due.is_none() && self.shown.is_some() {
 			self.due = Some(now + f64::from(self.slot(self.cur).map_or(100, |s| s.delay)));
@@ -487,9 +498,9 @@ impl Player {
 
 	/// Shows frame `cur` if it is decoded and not shown yet (or shown at
 	/// another level).
-	fn show<A: 'static>(
+	fn show(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		level: usize,
 		wake: &Wake,
 		draws: &mut Vec<Draw>,
@@ -524,7 +535,7 @@ impl Player {
 				t.bitmap.width as f32 * fx,
 				t.bitmap.height as f32 * fy,
 			);
-			let key = ui.add_image(ImageData {
+			let key = doc.add_image_for(self.owner, ImageData {
 				width:  t.bitmap.width,
 				height: t.bitmap.height,
 				format: ImageFormat::Rgba8Premul,
@@ -534,7 +545,7 @@ impl Player {
 		}
 		if let Some(old) = self.shown.take() {
 			for d in old.keys {
-				ui.remove_image(d.key);
+				doc.release_image_for(self.owner, d.key);
 			}
 		}
 		draws.clear();
@@ -577,10 +588,10 @@ impl Player {
 	}
 
 	/// Releases every texture.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, doc: &mut Document) {
 		if let Some(shown) = self.shown.take() {
 			for d in shown.keys {
-				ui.remove_image(d.key);
+				doc.release_image_for(self.owner, d.key);
 			}
 		}
 		self.task = None;

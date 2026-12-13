@@ -176,7 +176,7 @@ fn parse_draws_text_and_an_embedded_png() {
 	assert_eq!(probe(markup), Some(svg.size()));
 
 	let gpu = Gpu::new().expect("GPU");
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.drawing()
 		.draw(&mut scene, Rect::new(0.0, 0.0, 80.0, 32.0), &Look::default());
 	let image =

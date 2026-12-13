@@ -3,45 +3,56 @@
 //! disabled and danger items and full keyboard navigation.
 //!
 //! Keys (the menu takes focus when it opens and gives it back when it
-//! closes): ↑↓ move through the enabled items (wrapping, skipping disabled
+//! closes): ↑↓ move through the enabled rows (wrapping, skipping disabled
 //! ones, separators, titles and control rows), Home/End jump, ⏎/Space choose,
-//! → opens a submenu (and ⏎ on its item), ← or Esc closes the submenu, Esc
-//! on the top level closes the menu, typed letters jump to the next item
-//! starting with them, Tab/⇧Tab go through the control rows' controls (a
-//! slider, swatches). The pointer selects what it rests on; a submenu opens
-//! after the pointer rests on its item for [`SUBMENU_DELAY_MS`]; a control
-//! row under the pointer or focus takes the highlight away. Choosing an item
-//! closes the menu unless it is [`MenuItem::keep_open`].
+//! → opens a submenu (and ⏎ on its row), ← or Esc closes the submenu, Esc on
+//! the top level closes the menu, typed letters jump to the next row starting
+//! with them, Tab/⇧Tab go through the control rows' controls (a slider,
+//! swatches). The pointer selects what it rests on; a submenu opens after the
+//! pointer rests on its row for [`SUBMENU_DELAY_MS`]; a control row under the
+//! pointer or focus takes the highlight away. Choosing a row closes the menu
+//! unless it is [`MenuItem::keep_open`].
 //!
-//! A press, scroll or pinch outside the menu and its invoker closes it
-//! ([`Ui::light_dismiss`]), whatever handles that input, as does focus
-//! moving out of it.
+//! A press, scroll or pinch outside the menu and its invoker closes it, as
+//! does focus moving out of it.
+//!
+//! One renderer: the DOM, the navigation, the submenu placement, the exit and
+//! the action stream are [`super::popup`]'s (the canonical Document renderer,
+//! shared with document-native hosts and the replica). This module authors
+//! [`Menu`]/[`MenuItem`] on `&mut Document`, pre-builds every custom slot (a
+//! lead, keycaps, a control) into a Document-owned holder the renderer adopts
+//! into the row, and binds the renderer's [`PopupAction`] stream once at the
+//! menu's root to run the authored callbacks by their stable per-menu key.
+//!
+//! The retained author entry is this same core's [`Menu`] as a
+//! `RetainedComponent` (`Menu<()>`, [`MenuProps`]): a document-only host mounts
+//! it where its anchor lives, its controlled `open` shows one menu hung below
+//! that anchor, and its answer arrives typed [`PopupAction`] at the
+//! component's root.
 //!
 //! Leaving: Esc, input or focus outside and [`MenuHandle::close`] remove the
-//! menu after the exit its stylesheet gives it ([`crate::motion::leave`],
-//! `--leave`), or at once without one. A
-//! choice inside it runs first, then the menu is closed for the app (inert,
-//! off the Escape stack, focus back; [`MenuHandle::is_open`] false, so
-//! another menu may open over it) while the chosen item blinks once
-//! ([`MENU_BLINK_MS`]) and the card fades ([`MENU_FADE_MS`]), on the
-//! document clock. An action that closes
-//! the menu it sits in ([`MenuHandle::close`]) gets the same exit.
+//! menu once the exit its stylesheet gives `.closing` ends; a chosen row blinks
+//! once ([`MENU_BLINK_MS`]) first. A choice inside the menu runs its action,
+//! then the menu is closed (inert, off the Escape stack, focus back;
+//! [`MenuHandle::is_open`] false, so another menu may open over it) while it is
+//! drawn until its exit ends, on the document clock. An action that closes the
+//! menu it sits in ([`MenuHandle::close`]) gets the same exit.
 
-use std::{
-	cell::{Cell, RefCell},
-	rc::{Rc, Weak},
-};
+use std::{borrow::Cow, marker::PhantomData, rc::Rc};
 
+use stencil_icons::{AnyIcon, Icon, IconHandle, IconSet};
 use stencil_ui::{
-	Child, Component, EventKind, Fragment, Handle, HasUi, IntoChild, Key, NodeId, Tag, Ui,
-	css::Property as P,
+	Document, Handle, NodeId, RetainedComponent, Sheet, Tag, css::Property as P, sheet,
 };
 
-use super::{Kbds, TypeAhead};
-use crate::motion;
+use super::{
+	Avatar, Badge, Kbds, Meter, StatusDot,
+	popover::{OverlayHome, PopoverOwner, overlay_home},
+	popup::{MenuClose, MenuItemSpec, MenuRow, MenuSpec, PopupAction, PopupHandle, PopupPlace},
+};
 
 /// Callback for choosing a host-independent menu item.
-type OnChoose<A, C> = Rc<dyn Fn(&mut A, C)>;
+type OnChoose<C> = Rc<dyn Fn(&mut Document, C)>;
 
 /// The structural role of a host-independent menu row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,33 +198,171 @@ pub struct MenuTextClasses<'a> {
 }
 
 /// Draws the text slot of a menu row using host-provided CSS classes.
-pub fn menu_row_text<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn menu_row_text(
+	doc: &mut Document,
 	row: NodeId,
 	label: &str,
 	detail: Option<&str>,
 	classes: &MenuTextClasses<'_>,
 ) {
-	let text = ui.create(Tag::Span);
-	ui.add_class(text, classes.text);
-	ui.append(row, text);
-	let name = ui.create(Tag::Span);
-	ui.add_class(name, classes.label);
-	ui.append_text(name, label);
-	ui.append(text, name);
+	let text = doc.create(Tag::Span);
+	doc.add_class(text, classes.text);
+	doc.append(row, text);
+	let name = doc.create(Tag::Span);
+	doc.add_class(name, classes.label);
+	doc.set_attr(name, "part", "label");
+	doc.append_text(name, label);
+	doc.append(text, name);
 	if let Some(detail) = detail {
-		let description = ui.create(Tag::Span);
-		ui.add_class(description, classes.detail);
-		ui.append_text(description, detail);
-		ui.append(text, description);
+		let description = doc.create(Tag::Span);
+		doc.add_class(description, classes.detail);
+		doc.set_attr(description, "part", "detail");
+		doc.append_text(description, detail);
+		doc.append(text, description);
 	}
 }
 
 /// Menu callback.
-type Callback<A> = Rc<dyn Fn(&mut A)>;
+type Callback = Rc<dyn Fn(&mut Document)>;
 /// What runs as an item gains or loses the highlight
 /// ([`MenuItem::on_highlight`]).
-type Highlighted<A> = Rc<dyn Fn(&mut A, bool)>;
+type Highlighted = Rc<dyn Fn(&mut Document, bool)>;
+
+/// A visual mounted when the menu acquires its document-owned slots.
+pub enum MenuChild {
+	/// A glyph from the host's icon set, stored without a boxed callback.
+	Icon(AnyIcon),
+	/// A detached visual supplied by a data-driven menu.
+	Node(NodeId),
+	/// Controls or other content built when the menu opens.
+	Custom(Box<dyn FnOnce(&mut Document, NodeId)>),
+}
+
+impl MenuChild {
+	/// Defers custom slot mounting onto `&mut Document`.
+	pub fn new(f: impl FnOnce(&mut Document, NodeId) + 'static) -> Self {
+		Self::Custom(Box::new(f))
+	}
+
+	/// Mounts this child as the last child of `parent`.
+	pub fn mount(self, doc: &mut Document, parent: NodeId) {
+		match self {
+			Self::Icon(icon) => {
+				IconHandle::mount(icon, doc, parent);
+			},
+			Self::Node(node) => doc.append(parent, node),
+			Self::Custom(mount) => mount(doc, parent),
+		}
+	}
+}
+
+/// Content accepted by [`MenuItem::sub`], [`MenuItem::row`], and
+/// [`MenuItem::bare_row`].
+pub trait IntoMenuChild {
+	/// Mounts `self` as the last child(ren) of `parent`.
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId);
+}
+
+impl IntoMenuChild for MenuChild {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		self.mount(doc, parent);
+	}
+}
+
+impl IntoMenuChild for &str {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		if !self.is_empty() {
+			doc.append_text(parent, self);
+		}
+	}
+}
+
+impl IntoMenuChild for &String {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		self.as_str().mount_menu_child(doc, parent);
+	}
+}
+
+impl IntoMenuChild for String {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		self.as_str().mount_menu_child(doc, parent);
+	}
+}
+
+impl IntoMenuChild for Cow<'_, str> {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		self.as_ref().mount_menu_child(doc, parent);
+	}
+}
+
+impl IntoMenuChild for NodeId {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		doc.append(parent, self);
+	}
+}
+
+impl<T: IntoMenuChild> IntoMenuChild for Option<T> {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		if let Some(child) = self {
+			child.mount_menu_child(doc, parent);
+		}
+	}
+}
+
+impl<T: IntoMenuChild> IntoMenuChild for Vec<T> {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		for child in self {
+			child.mount_menu_child(doc, parent);
+		}
+	}
+}
+
+impl<T: IntoMenuChild, const N: usize> IntoMenuChild for [T; N] {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		for child in self {
+			child.mount_menu_child(doc, parent);
+		}
+	}
+}
+
+impl IntoMenuChild for Icon {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		IconHandle::mount(self, doc, parent);
+	}
+}
+
+impl IntoMenuChild for AnyIcon {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		IconHandle::mount(self, doc, parent);
+	}
+}
+
+impl IntoMenuChild for Avatar {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		doc.mount_component::<Avatar>(parent, self);
+	}
+}
+
+impl IntoMenuChild for Badge {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		let root = doc.create(Tag::Span);
+		doc.add_class(root, "badge");
+		doc.append(parent, root);
+		self.mount_into(doc, root);
+	}
+}
+
+impl IntoMenuChild for Meter {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		doc.mount_component::<Meter>(parent, self);
+	}
+}
+
+impl IntoMenuChild for StatusDot {
+	fn mount_menu_child(self, doc: &mut Document, parent: NodeId) {
+		doc.mount_component::<StatusDot>(parent, self);
+	}
+}
 
 /// How long the pointer rests on an item before its submenu opens (or an
 /// open sibling submenu closes), ms: long enough to cross other items on
@@ -224,10 +373,6 @@ pub const SUBMENU_DELAY_MS: f64 = 150.0;
 /// `.pop.closing.chose`, base.css: its highlight off for the first half,
 /// back for the second), ms of document time.
 pub const MENU_BLINK_MS: f64 = 100.0;
-/// How long a menu fades after a choice (`.pop.closing`, `popOut` in
-/// base.css, for the theme's `--leave-pop`): about half its entrance, ms of
-/// document time. A menu's own `--leave` overrides it.
-pub const MENU_FADE_MS: f64 = 120.0;
 
 /// Gap kept between a menu and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -243,21 +388,21 @@ const MIN_SCROLL: f32 = 160.0;
 /// [`MenuItem::row`] or [`MenuItem::bare_row`]; a section title
 /// [`MenuItem::section`]; a separator is
 /// `<div class="sep" role="separator">`.
-pub struct MenuItem<A: 'static> {
+pub struct MenuItem {
 	/// Leading visual (icon or avatar).
-	pub lead:     Option<Child<A>>,
+	pub lead:     Option<MenuChild>,
 	/// Label text.
 	pub label:    String,
 	/// Trailing content (`.sub`): keycaps, a value.
-	pub sub:      Option<Child<A>>,
+	pub sub:      Option<MenuChild>,
 	/// Optional second line of descriptive text.
 	pub detail:   Option<String>,
 	/// Click action (runs before the menu closes).
-	pub on_click: Option<Callback<A>>,
+	pub on_click: Option<Callback>,
 	/// Runs as the row gains (`true`) or loses (`false`) the highlight.
-	on_highlight: Option<Highlighted<A>>,
+	on_highlight: Option<Highlighted>,
 	/// What the row is.
-	kind:         Kind<A>,
+	kind:         Kind,
 	/// Tooltip.
 	title:        Option<String>,
 	/// Check state: `Some` makes the item a checkbox (or radio) item.
@@ -271,11 +416,11 @@ pub struct MenuItem<A: 'static> {
 }
 
 /// What a [`MenuItem`] mounts as.
-enum Kind<A: 'static> {
+enum Kind {
 	/// A `.mi` button.
 	Item,
 	/// A `.mi` button opening the nested items.
-	Submenu(Vec<MenuItem<A>>),
+	Submenu(Vec<MenuItem>),
 	/// A `.mi-row` group; unlabeled, a `.bare` one ([`MenuItem::bare_row`]).
 	Row { labeled: bool },
 	/// A `.mi-sec` title.
@@ -293,7 +438,7 @@ enum Check {
 	Radio(bool),
 }
 
-impl<A: 'static> MenuItem<A> {
+impl MenuItem {
 	/// A labeled item.
 	pub fn new(label: impl Into<String>) -> Self {
 		Self {
@@ -334,7 +479,7 @@ impl<A: 'static> MenuItem<A> {
 	/// class="sub">controls</span></div>`, labeled `label`. The controls
 	/// (swatches, a segmented choice) handle their own clicks; a click on
 	/// one still closes the menu.
-	pub fn row(label: impl Into<String>, controls: impl IntoChild<A> + 'static) -> Self {
+	pub fn row(label: impl Into<String>, controls: impl IntoMenuChild + 'static) -> Self {
 		Self { kind: Kind::Row { labeled: true }, ..Self::new(label) }.sub(controls)
 	}
 
@@ -343,22 +488,24 @@ impl<A: 'static> MenuItem<A> {
 	/// aria-label=label><span class="sub">controls</span></div>`. `label`
 	/// names the row for assistive tech only; the controls take the row's
 	/// width.
-	pub fn bare_row(label: impl Into<String>, controls: impl IntoChild<A> + 'static) -> Self {
+	pub fn bare_row(label: impl Into<String>, controls: impl IntoMenuChild + 'static) -> Self {
 		Self { kind: Kind::Row { labeled: false }, ..Self::new(label) }.sub(controls)
 	}
 
-	/// Sets the leading visual.
+	/// Sets an icon from any [`IconSet`] as the leading visual.
 	#[must_use]
-	pub fn lead(mut self, lead: impl IntoChild<A> + 'static) -> Self {
-		self.lead = Some(Child::new(lead));
+	pub fn lead(mut self, icon: impl IconSet) -> Self {
+		self.lead = Some(MenuChild::Icon(icon.any()));
 		self
 	}
 
 	/// Sets the trailing `.sub` content.
 	#[must_use]
 	#[allow(clippy::should_implement_trait, reason = "mirrors the page's `.sub` slot name")]
-	pub fn sub(mut self, sub: impl IntoChild<A> + 'static) -> Self {
-		self.sub = Some(Child::new(sub));
+	pub fn sub(mut self, sub: impl IntoMenuChild + 'static) -> Self {
+		self.sub = Some(MenuChild::new(move |doc, parent| {
+			sub.mount_menu_child(doc, parent);
+		}));
 		self
 	}
 
@@ -375,9 +522,9 @@ impl<A: 'static> MenuItem<A> {
 		if caps.is_empty() {
 			return self;
 		}
-		self.sub(Fragment::new(move |ui: &mut Ui<A>, slot: NodeId| {
+		self.sub(MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 			let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
-			Component::<A>::mount(Kbds::default().keys(&caps).plain(), ui, slot);
+			doc.mount_component::<Kbds>(slot, Kbds::default().keys(&caps).plain(true));
 		}))
 	}
 
@@ -390,7 +537,7 @@ impl<A: 'static> MenuItem<A> {
 
 	/// Sets the click action.
 	#[must_use]
-	pub fn on_click(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+	pub fn on_click(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.on_click = Some(Rc::new(f));
 		self
 	}
@@ -401,7 +548,7 @@ impl<A: 'static> MenuItem<A> {
 	/// open with the highlight elsewhere calls it with `false`; closing it
 	/// does not (the opener ends its preview then).
 	#[must_use]
-	pub fn on_highlight(mut self, f: impl Fn(&mut A, bool) + 'static) -> Self {
+	pub fn on_highlight(mut self, f: impl Fn(&mut Document, bool) + 'static) -> Self {
 		self.on_highlight = Some(Rc::new(f));
 		self
 	}
@@ -462,14 +609,14 @@ impl<A: 'static> MenuItem<A> {
 }
 
 /// Converts host-independent rows into the kit renderer's items.
-pub fn menu_items<A: 'static, C: Clone + 'static>(
+pub fn menu_items<C: Clone + 'static>(
 	rows: Vec<MenuData<C>>,
-	on_choose: impl Fn(&mut A, C) + 'static,
-) -> Vec<MenuItem<A>> {
-	fn convert<A: 'static, C: Clone + 'static>(
+	on_choose: impl Fn(&mut Document, C) + 'static,
+) -> Vec<MenuItem> {
+	fn convert<C: Clone + 'static>(
 		rows: Vec<MenuData<C>>,
-		on_choose: &OnChoose<A, C>,
-	) -> Vec<MenuItem<A>> {
+		on_choose: &OnChoose<C>,
+	) -> Vec<MenuItem> {
 		let mut items = Vec::new();
 		for row in rows {
 			if row.separator {
@@ -490,7 +637,7 @@ pub fn menu_items<A: 'static, C: Clone + 'static>(
 				MenuItem::submenu(row.label, convert(row.submenu, on_choose))
 			} else if let Some(command) = row.command {
 				let choose = Rc::clone(on_choose);
-				MenuItem::new(row.label).on_click(move |app| choose(app, command.clone()))
+				MenuItem::new(row.label).on_click(move |doc| choose(doc, command.clone()))
 			} else {
 				MenuItem::submenu(row.label, Vec::new())
 			};
@@ -504,9 +651,7 @@ pub fn menu_items<A: 'static, C: Clone + 'static>(
 					item.checked(checked)
 				};
 			}
-			if let Some(lead) = row.lead {
-				item = item.lead(lead);
-			}
+			item.lead = row.lead.map(MenuChild::Node);
 			if let Some(detail) = row.detail {
 				item = item.detail(detail);
 			}
@@ -521,18 +666,18 @@ pub fn menu_items<A: 'static, C: Clone + 'static>(
 		items
 	}
 
-	let on_choose: OnChoose<A, C> = Rc::new(on_choose);
+	let on_choose: OnChoose<C> = Rc::new(on_choose);
 	convert(rows, &on_choose)
 }
 
 /// A popover menu (`<div class="pop" role="menu">`), opened at a viewport
-/// point under `<body>`.
-pub struct Menu<A: 'static> {
+/// point under its home (the document body when window-global), rendered and
+/// driven by the canonical [`super::popup`] renderer.
+pub struct Menu<A: 'static = ()> {
 	/// Rows in order.
-	items:     Vec<MenuItem<A>>,
-	/// Called whenever the menu closes itself (a click inside it, a chosen
-	/// item, Esc, input or focus outside it).
-	on_close:  Option<Callback<A>>,
+	items:     Vec<MenuItem>,
+	/// Runs after user dismissal; [`MenuHandle::close`] is silent.
+	on_close:  Option<Callback>,
 	/// Extra classes on the `.pop`.
 	class:     Option<String>,
 	/// Accessible name.
@@ -543,6 +688,7 @@ pub struct Menu<A: 'static> {
 	invoker:   Option<NodeId>,
 	/// Focus stays where it is when the menu opens ([`Menu::keep_focus`]).
 	unfocused: bool,
+	_host:     PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Default for Menu<A> {
@@ -555,6 +701,7 @@ impl<A: 'static> Default for Menu<A> {
 			select:    None,
 			invoker:   None,
 			unfocused: false,
+			_host:     PhantomData,
 		}
 	}
 }
@@ -576,171 +723,165 @@ impl Handle for MenuHandle {
 }
 
 impl MenuHandle {
-	/// Closes the menu (no-op when already removed): closed for the app at
-	/// once (inert, off the Escape stack, focus back to where it was when
-	/// the menu opened if it was inside), drawn for the exit its stylesheet
-	/// gives it ([`motion::leave`]), then removed; removed at once without
-	/// one. One still leaving goes at once.
+	/// Closes the menu (a no-op once removed): closed for the app at once
+	/// (inert, off the Escape stack, focus back where it was when the menu
+	/// opened if it was inside), drawn for the exit its stylesheet gives it,
+	/// then removed; removed at once without one.
 	///
-	/// Called by the action of the item being chosen in it (`.choosing`: an
-	/// app's command closing its chrome before it runs), it closes the menu
-	/// for the app and leaves it drawn: the choice takes it away with its
-	/// exit once the action returns.
-	pub fn close<A: 'static>(self, ui: &mut Ui<A>) {
-		if !ui.contains(self.root) {
-			return;
-		}
-		if ui.has_class(self.root, "choosing") {
-			self.retire(ui);
-			return;
-		}
-		if self.is_open(ui) && motion::exit(ui, self.root).is_some() {
-			self.retire(ui);
-			let root = self.root;
-			motion::leave_prepared(ui, root, move |ui| {
-				if ui.contains(root) {
-					ui.remove(root);
-				}
-			});
-			return;
-		}
-		let inside = self.holds_focus(ui);
-		super::popover::unregister_layer(ui, self.root);
-		ui.end_light_dismiss(self.root);
-		ui.remove(self.root);
-		if inside && let Some(restore) = self.restore.filter(|&r| ui.contains(r)) {
-			ui.focus(restore);
-		}
+	/// The canonical renderer owns the close, the exit and the focus
+	/// ([`super::popup::close_menu`]); called by the action of the row being
+	/// chosen in it (`.choosing`: an app's command closing its chrome before
+	/// it runs), it closes the menu for the app and leaves it drawn: the
+	/// choice takes it away with its exit once the action returns.
+	pub fn close(self, doc: &mut Document) {
+		super::popup::close_menu(doc, self.root, None, MenuClose::Silent);
 	}
 
-	/// Whether the menu is open: mounted and not fading out after a choice
-	/// (it takes no input then, and another menu may open over it).
-	pub fn is_open<A: 'static>(self, ui: &Ui<A>) -> bool {
-		ui.contains(self.root) && !ui.has_class(self.root, "closing")
+	/// Whether the menu is open: mounted, attached and not fading out after a
+	/// choice (it takes no input then, and another menu may open over it).
+	pub fn is_open(self, doc: &Document) -> bool {
+		super::popup::menu_is_open(doc, self.root) && doc.is_attached(self.root)
 	}
+}
 
-	/// Whether focus is in the menu, or nowhere.
-	fn holds_focus<A: 'static>(self, ui: &Ui<A>) -> bool {
-		ui.focused()
-			.is_none_or(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
-	}
+/// One authored row's callbacks, answered by the stable key its canonical row
+/// carries.
+struct Actions {
+	/// The row's click action.
+	on_click:     Option<Callback>,
+	/// Runs as the row gains (`true`) or loses (`false`) the highlight.
+	on_highlight: Option<Highlighted>,
+}
 
-	/// Closes the menu for the app and leaves it drawn (`.closing`, `inert`):
-	/// off the Escape stack, the light dismissal and the accessibility tree,
-	/// hits passing through to what is under it, focus back as
-	/// [`MenuHandle::close`] gives it. [`MenuHandle::leave`] takes it away.
-	fn retire<A: 'static>(self, ui: &mut Ui<A>) {
-		if !self.is_open(ui) {
-			return;
-		}
-		let inside = self.holds_focus(ui);
-		super::popover::unregister_layer(ui, self.root);
-		ui.end_light_dismiss(self.root);
-		ui.add_class(self.root, "closing");
-		ui.set_attr(self.root, "inert", true);
-		if inside {
-			match self.restore.filter(|&r| ui.contains(r)) {
-				Some(restore) => ui.focus(restore),
-				// Nothing to give the keys back to: they leave the menu all the
-				// same.
-				None => ui.blur(),
-			}
-		}
-	}
+/// The authored callbacks one canonical action key names.
+fn index<'a>(actions: &'a [Actions], key: &str) -> Option<&'a Actions> {
+	let i: usize = key.parse().ok()?;
+	actions.get(i)
+}
 
-	/// Takes the menu away after a choice inside it: closed for the app at
-	/// once ([`MenuHandle::retire`]), drawn until the chosen `item` (if the
-	/// choice was one) has blinked ([`MENU_BLINK_MS`]) and the card has
-	/// faded ([`MENU_FADE_MS`]), then removed. Timed on the document clock.
-	fn leave<A: HasUi>(self, ui: &mut Ui<A>, item: Option<NodeId>) {
-		if !ui.contains(self.root) {
-			return;
-		}
-		ui.remove_class(self.root, "choosing");
-		self.retire(ui);
-		let exit = motion::exit(ui, self.root);
-		let root = self.root;
-		let mut stay = exit.unwrap_or(MENU_FADE_MS);
-		if let Some(item) = item.filter(|&i| ui.contains(i)) {
-			ui.add_class(item, "chosen");
-			ui.add_class(root, "chose");
-			if exit.is_some() {
-				// A custom exit can keep playing its entrance during the blink,
-				// then turn around from wherever it got to.
-				ui.add_class(root, "blinking");
-				ui.after(MENU_BLINK_MS, move |app: &mut A| {
-					let ui = app.ui();
-					if ui.contains(root) {
-						ui.remove_class(root, "blinking");
-					}
-				});
-			}
-			stay += MENU_BLINK_MS;
-		}
-		ui.after(stay, move |app: &mut A| {
-			let ui = app.ui();
-			if ui.contains(root) {
-				ui.remove(root);
-			}
+/// Records one row's callbacks under its stable per-menu key.
+fn next_key(
+	actions: &mut Vec<Actions>,
+	on_click: Option<Callback>,
+	on_highlight: Option<Highlighted>,
+) -> String {
+	let key = actions.len().to_string();
+	actions.push(Actions { on_click, on_highlight });
+	key
+}
+
+/// Pre-builds `child` into a Document-owned holder under `home`: the canonical
+/// renderer adopts its children into the row's slot and removes it, so the DOM
+/// is as if the caller had mounted them in place.
+fn slot(doc: &mut Document, home: NodeId, child: Option<MenuChild>) -> Option<NodeId> {
+	let child = child?;
+	let holder = doc.create(Tag::Span);
+	doc.append(home, holder);
+	child.mount(doc, holder);
+	Some(holder)
+}
+
+/// Converts authored items into canonical [`MenuItemSpec`] rows, pre-building
+/// every slot and recording the callbacks the canonical action stream answers
+/// by key.
+fn menu_specs(
+	doc: &mut Document,
+	home: NodeId,
+	items: Vec<MenuItem>,
+	actions: &mut Vec<Actions>,
+) -> Vec<MenuItemSpec> {
+	let mut out = Vec::with_capacity(items.len());
+	for item in items {
+		let MenuItem {
+			lead,
+			label,
+			sub,
+			detail,
+			on_click,
+			on_highlight,
+			kind,
+			title,
+			check,
+			disabled,
+			danger,
+			keep_open,
+		} = item;
+		let checked = check.map(|c| match c {
+			Check::Box(on) | Check::Radio(on) => on,
 		});
+		let radio = matches!(check, Some(Check::Radio(_)));
+		let lead = slot(doc, home, lead);
+		match kind {
+			Kind::Separator => out.push(MenuItemSpec::Separator),
+			Kind::Section => out.push(MenuItemSpec::Section { label }),
+			Kind::Submenu(children) => {
+				let key = next_key(actions, None, on_highlight.filter(|_| !disabled));
+				out.push(MenuItemSpec::Submenu {
+					row:   MenuRow {
+						key,
+						label,
+						detail,
+						keys: None,
+						title,
+						disabled,
+						danger,
+						keep_open,
+						checked,
+						radio,
+						radio_group: None,
+						lead,
+						sub: slot(doc, home, sub),
+					},
+					items: menu_specs(doc, home, children, actions),
+				});
+			},
+			Kind::Item => {
+				let key = next_key(
+					actions,
+					on_click.filter(|_| !disabled),
+					on_highlight.filter(|_| !disabled),
+				);
+				out.push(MenuItemSpec::Row(MenuRow {
+					key,
+					label,
+					detail,
+					keys: None,
+					title,
+					disabled,
+					danger,
+					keep_open,
+					checked,
+					radio,
+					radio_group: None,
+					lead,
+					sub: slot(doc, home, sub),
+				}));
+			},
+			Kind::Row { labeled } => {
+				let key = next_key(actions, None, None);
+				out.push(MenuItemSpec::Control {
+					row: MenuRow {
+						key,
+						label,
+						detail,
+						keys: None,
+						title,
+						disabled,
+						danger,
+						keep_open,
+						checked: None,
+						radio: false,
+						radio_group: None,
+						lead,
+						sub: slot(doc, home, sub),
+					},
+					labeled,
+					content: None,
+				});
+			},
+		}
 	}
-}
-
-/// How a menu leaves.
-#[derive(Clone, Copy, Debug)]
-enum Exit {
-	/// At once: Esc, input or focus outside it.
-	Dismissed,
-	/// After a choice inside it: the chosen item (when the choice was an
-	/// item, not a control row's control) blinks once, then the menu fades
-	/// ([`MenuHandle::leave`]).
-	Chose(Option<NodeId>),
-}
-
-/// One navigable item of a [`Level`].
-struct Entry<A: 'static> {
-	/// The `.mi` button.
-	node:      NodeId,
-	/// Its label, for type-ahead.
-	label:     String,
-	/// Whether it can be chosen.
-	enabled:   bool,
-	/// The click action.
-	on_click:  Option<Callback<A>>,
-	/// What runs as it gains or loses the highlight.
-	lit:       Option<Highlighted<A>>,
-	/// The submenu it opens.
-	sub:       Option<Rc<Level<A>>>,
-	/// Choosing it leaves the menu open.
-	keep_open: bool,
-}
-
-/// One menu level: the top `.pop` or a submenu's.
-struct Level<A: 'static> {
-	/// The level's `.pop`.
-	root:    NodeId,
-	/// Its items (separators, titles and rows left out).
-	entries: Vec<Entry<A>>,
-	/// The highlighted entry.
-	sel:     Cell<Option<usize>>,
-	/// The entry whose submenu is open.
-	open:    Cell<Option<usize>>,
-	/// The level this one is a submenu of, and the entry opening it.
-	parent:  RefCell<Option<(Weak<Self>, usize)>>,
-	/// Typed characters.
-	typed:   RefCell<TypeAhead>,
-	/// What the whole menu shares.
-	top:     Rc<Top<A>>,
-}
-
-/// What every level of one menu shares.
-struct Top<A: 'static> {
-	/// The top level's handle.
-	handle:    MenuHandle,
-	/// Called after the menu closed itself.
-	on_close:  Option<Callback<A>>,
-	/// The menu never takes focus ([`Menu::keep_focus`]).
-	unfocused: bool,
+	out
 }
 
 /// The next enabled index after `from` going forward (or back), wrapping;
@@ -761,17 +902,17 @@ pub fn step(enabled: &[bool], from: Option<usize>, forward: bool) -> Option<usiz
 		.find(|&i| enabled[i])
 }
 
-impl<A: HasUi> Menu<A> {
+impl<A: 'static> Menu<A> {
 	/// Appends a row.
 	#[must_use]
-	pub fn item(mut self, item: MenuItem<A>) -> Self {
+	pub fn item(mut self, item: MenuItem) -> Self {
 		self.items.push(item);
 		self
 	}
 
 	/// Appends rows.
 	#[must_use]
-	pub fn items(mut self, items: impl IntoIterator<Item = MenuItem<A>>) -> Self {
+	pub fn items(mut self, items: impl IntoIterator<Item = MenuItem>) -> Self {
 		self.items.extend(items);
 		self
 	}
@@ -779,7 +920,7 @@ impl<A: HasUi> Menu<A> {
 	/// Sets the callback run after the menu closed itself (a click inside
 	/// it, a chosen item, Esc, input or focus outside it).
 	#[must_use]
-	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+	pub fn on_close(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.on_close = Some(Rc::new(f));
 		self
 	}
@@ -828,97 +969,117 @@ impl<A: HasUi> Menu<A> {
 		self.unfocused = true;
 		self
 	}
+}
 
-	/// Mounts the menu under `<body>` with its top-left corner at viewport
-	/// (`x`, `y`) px (whatever `zoom` the app's sheets give `.pop`) and
-	/// focuses it (unless [`Menu::keep_focus`]). Pressing an item keeps the
-	/// document selection; any click inside stops propagation, runs the clicked
-	/// item's action and closes the menu (except on a submenu's, title's,
-	/// disabled or [`MenuItem::keep_open`] item). Input outside it and its
-	/// [`Menu::invoker`] closes it
-	/// ([`Ui::light_dismiss`]).
-	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
-		let restore = ui.focused();
+impl Menu<()> {
+	/// Mounts the menu under its home (the document body when window-global)
+	/// with its top-left corner at viewport (`x`, `y`) px (whatever `zoom`
+	/// the app's sheets give `.pop`) and focuses it (unless
+	/// [`Menu::keep_focus`]). Pressing a row keeps the document selection; any
+	/// click inside stops propagation, runs the clicked row's action and
+	/// closes the menu (except on a submenu's, title's, disabled or
+	/// [`MenuItem::keep_open`] row). Input outside it and its
+	/// [`Menu::invoker`] closes it.
+	pub fn open(self, doc: &mut Document, x: f32, y: f32) -> MenuHandle {
+		let home = OverlayHome::window(doc);
+		self.mount_at(doc, home, Some((x, y)))
+	}
+
+	/// Opens the menu under `owner` at viewport (`x`, `y`), or `None` when
+	/// that owner is gone or detached: a refused owner opens nothing, never a
+	/// window mount.
+	pub fn open_owned(
+		self,
+		doc: &mut Document,
+		owner: PopoverOwner,
+		x: f32,
+		y: f32,
+	) -> Option<MenuHandle> {
+		let home = overlay_home(doc, owner)?;
+		Some(self.mount_at(doc, home, Some((x, y))))
+	}
+
+	/// Mounts the menu under an already-resolved home through the canonical
+	/// renderer ([`super::popup::open_menu`]), with this menu's authored rows
+	/// pre-built into Document-owned slots and its callbacks bound once at the
+	/// menu's root.
+	fn mount_at(
+		self,
+		doc: &mut Document,
+		home: OverlayHome,
+		point: Option<(f32, f32)>,
+	) -> MenuHandle {
+		let restore = doc.focused();
 		let invoker = self.invoker;
-		let root = ui.create(Tag::Div);
-		let handle = MenuHandle { root, restore };
-		motion::prepare_leave(ui, root);
-		ui.add_class(root, "pop");
-		if let Some(class) = &self.class {
-			for c in class.split_whitespace() {
-				ui.add_class(root, c);
-			}
-		}
-		let body = ui.body();
-		ui.append(body, root);
-		let top = Rc::new(Top { handle, on_close: self.on_close, unfocused: self.unfocused });
-		let select = self.select.and_then(|i| {
-			let navigable: Vec<bool> = self.items.iter().map(MenuItem::navigable).collect();
+		let Menu { items, on_close, class, label, select, unfocused, .. } = self;
+		// The row an authored `select` index names: the next navigable row at
+		// or after it, by its index among the built rows.
+		let navigable: Vec<bool> = items.iter().map(MenuItem::navigable).collect();
+		let shown = select.and_then(|i| {
 			let at = navigable.iter().skip(i).position(|&n| n)? + i;
 			Some(navigable[..at].iter().filter(|&&n| n).count())
 		});
-		let level = build(ui, root, self.items, &top);
-		let escape_level = Rc::clone(&level);
-		super::popover::register_layer(
-			ui,
-			root,
-			Rc::new(move |app: &mut A| {
-				let active = app
-					.ui()
-					.focused()
-					.and_then(|focused| app.ui().closest(focused, ".pop"))
-					.and_then(|root| find_level(&escape_level, root))
-					.unwrap_or_else(|| Rc::clone(&escape_level));
-				key_down(app, &active, Key::Escape);
-			}),
-		);
-		if let Some(label) = self.label {
-			ui.set_attr(root, "aria-label", label);
-		}
-		put(ui, root, x, y);
-		let t = Rc::clone(&top);
-		ui.on(root, EventKind::Click, move |app: &mut A, ev| {
-			ev.stop();
-			let ui = app.ui();
-			let item = if ui.contains(ev.target) {
-				ui.closest(ev.target, ".mi")
-			} else {
-				None
-			};
-			close_all(app, &t, Exit::Chose(item));
-		});
-		let t = Rc::clone(&top);
-		ui.light_dismiss(root, invoker, move |app: &mut A| close_all(app, &t, Exit::Dismissed));
-		// Focus moving elsewhere without a press (Tab out, a shortcut
-		// focusing a pane) closes it too. Focus going back to where it was
-		// or to the invoker is the menu's own closing or the invoker's
-		// toggle.
-		ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
-			let ui = app.ui();
-			// Removed, or fading after a choice: closed already.
-			if !top.handle.is_open(ui) {
-				return;
+		let mut actions = Vec::new();
+		let spec = MenuSpec {
+			items: menu_specs(doc, home.parent, items, &mut actions),
+			select: shown,
+			class,
+			label,
+			unfocused,
+			// Only an authored `select` highlights a row on open; else the
+			// menu itself takes focus and the keys move the highlight.
+			highlight_first: false,
+		};
+		let root = super::popup::open_menu(
+			doc,
+			PopupPlace {
+				owner: home.parent,
+				home: home.parent,
+				tier: stencil_ui::top_layer::LayerTier::Menu,
+				trap: stencil_ui::top_layer::InputTrap::None,
+				place: None,
+				invoker,
+				confine: home.confine,
+			},
+			&spec,
+		)
+		.root;
+		// One binding for the whole action stream the renderer emits at the
+		// menu's root: the chosen or highlighted row's authored callback, and
+		// `on_close` when it closed.
+		let actions = Rc::new(actions);
+		doc.on_action::<PopupAction>(root, move |doc, action: &PopupAction| {
+			match action {
+				PopupAction::Menu(key) => {
+					if let Some(row) = index(actions.as_slice(), key)
+						&& let Some(f) = &row.on_click
+					{
+						f(doc);
+					}
+				},
+				PopupAction::MenuHighlight(key, on) => {
+					if let Some(row) = index(actions.as_slice(), key)
+						&& let Some(f) = &row.on_highlight
+					{
+						// The host's own effect (a preview): after the event at
+						// hand, so it may open, close or re-render freely.
+						let (f, on) = (Rc::clone(f), *on);
+						doc.after_for(root, 0.0, move |doc| f(doc, on));
+					}
+				},
+				PopupAction::MenuClosed => {
+					if let Some(f) = &on_close {
+						f(doc);
+					}
+				},
+				_ => {},
 			}
-			let stays = ui.focused().is_some_and(|to| {
-				Some(to) == restore
-					|| ui
-						.inclusive_ancestors(to)
-						.any(|a| a == root || Some(a) == invoker)
-			});
-			if !stays {
-				close_all(app, &top, Exit::Dismissed);
-			}
+			true
 		});
-		if self.unfocused {
-			// Nor does a press on its card take it.
-			ui.on(root, EventKind::PointerDown, |_: &mut A, ev| ev.keep_focus());
-		} else {
-			ui.focus(root);
+		if let Some((x, y)) = point {
+			put(doc, root, x, y);
 		}
-		if let Some(i) = select {
-			highlight(ui, &level, Some(i));
-		}
-		handle
+		MenuHandle { root, restore }
 	}
 
 	/// Opens the menu under `anchor` (left-aligned with it, 4px below; above
@@ -926,62 +1087,251 @@ impl<A: HasUi> Menu<A> {
 	/// a toolbar button does. The menu is at least as wide as the anchor.
 	/// A menu without submenus that fits neither below nor above scrolls
 	/// on the roomier side (`.pop.scroll`), clear of the anchor.
-	pub fn open_below(mut self, ui: &mut Ui<A>, anchor: NodeId) -> MenuHandle {
+	pub fn open_below(self, doc: &mut Document, anchor: NodeId) -> MenuHandle {
+		let home = OverlayHome::window(doc);
+		self.below(doc, home, anchor)
+	}
+
+	/// Opens the menu below `anchor` under `owner`, or `None` when that owner
+	/// is gone or detached (refused; never promoted to the window).
+	pub fn open_below_owned(
+		self,
+		doc: &mut Document,
+		owner: PopoverOwner,
+		anchor: NodeId,
+	) -> Option<MenuHandle> {
+		let home = overlay_home(doc, owner)?;
+		Some(self.below(doc, home, anchor))
+	}
+
+	fn below(mut self, doc: &mut Document, home: OverlayHome, anchor: NodeId) -> MenuHandle {
 		self.invoker.get_or_insert(anchor);
-		let r = ui.rect(anchor);
-		// Submenus sit beside their level, inside its box: a scrolling level
-		// would clip them.
 		let flat = !self
 			.items
 			.iter()
 			.any(|i| matches!(i.kind, Kind::Submenu(_)));
-		let handle = self.open(ui, r.x, r.y + r.h + 4.0);
-		let root = handle.root;
-		let z = ui.current_zoom(root);
-		ui.style(root).set(P::MinWidth, r.w.max(0.0) / z);
-		// Measured at the viewport's left edge: at the anchor's x a fixed box
-		// only gets the room right of it and wraps its rows.
-		put(ui, root, 0.0, 0.0);
-		ui.rect(root);
-		// Its box, not its rect: the rect is still scaled by the opening
-		// animation.
-		let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
-		let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-		let bounds = stencil_ui::gfx::Rect::new(0.0, 0.0, vw, vh);
-		let at = stencil_ui::placement::place(
-			r,
-			[w, h].into(),
-			bounds,
-			4.0,
-			EDGE,
-			stencil_ui::placement::Side::Below,
-		);
-		if h > at.max_h && flat && at.max_h >= MIN_SCROLL {
-			ui.add_class(root, "scroll");
-			ui.style(root).set(P::MaxHeight, at.max_h / z);
-			put(ui, root, at.x, at.y);
-		} else {
-			let at = stencil_ui::placement::place_fixed(
-				r,
-				[w, h].into(),
-				bounds,
-				4.0,
-				EDGE,
-				stencil_ui::placement::Side::Below,
-				stencil_ui::placement::Overflow::Prefer,
-			);
-			put(ui, root, at.x, at.y);
-		}
+		let handle = self.mount_at(doc, home, None);
+		place_below(doc, handle.root, anchor, flat);
 		handle
 	}
 
 	/// Opens the menu as a context menu at viewport (`x`, `y`), kept on
 	/// screen as [`place_at`] places it.
-	pub fn open_at(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
-		let handle = self.open(ui, x, y);
-		place_at(ui, handle.root, x, y);
+	pub fn open_at(self, doc: &mut Document, x: f32, y: f32) -> MenuHandle {
+		let home = OverlayHome::window(doc);
+		self.at(doc, home, x, y)
+	}
+
+	/// Opens the menu as a context menu at viewport (`x`, `y`) under `owner`,
+	/// or `None` when that owner is gone or detached (refused).
+	pub fn open_at_owned(
+		self,
+		doc: &mut Document,
+		owner: PopoverOwner,
+		x: f32,
+		y: f32,
+	) -> Option<MenuHandle> {
+		let home = overlay_home(doc, owner)?;
+		Some(self.at(doc, home, x, y))
+	}
+
+	fn at(self, doc: &mut Document, home: OverlayHome, x: f32, y: f32) -> MenuHandle {
+		let handle = self.mount_at(doc, home, None);
+		place_at(doc, handle.root, x, y);
 		handle
 	}
+}
+
+/// The `data-component` identity of a retained menu's host.
+pub const MENU_HOST: &str = "kit-menu";
+
+/// The retained menu host's sheet: the `.pop` skin itself is the shared one
+/// (`controls.css`); this only keeps the host out of layout, since the popup it
+/// owns is an owned layer hung below its anchor.
+pub const MENU_SHEET: Sheet = sheet!("kit-menu.css", "../../styles/menu.css");
+
+/// A retained [`Menu`]'s inputs: whether it is shown, its rows, and the
+/// control it hangs below.
+///
+/// `open` is controlled: only its rising edge opens a menu, so a dismissal
+/// leaves an unchanged `open` not reopening it. The owner patches `open` back
+/// to `false` when it hears [`PopupAction::MenuClosed`].
+pub struct MenuProps<'a> {
+	/// Whether the menu is shown.
+	pub open:   bool,
+	/// The rows; `None` keeps the ones the last open took, for the
+	/// `open: false` patch a close answers with.
+	pub spec:   Option<&'a MenuSpec>,
+	/// The control the menu hangs below (left-aligned with it, 4px under;
+	/// above it, or shifted left, when the viewport has no room), which
+	/// outside dismissal spares.
+	pub anchor: NodeId,
+}
+
+/// A retained menu's state: the popup it owns and the `open` edge it last saw.
+pub struct MenuState {
+	/// The `open` prop last seen.
+	prop_open: bool,
+	/// A rising edge whose open waits for the turn to end: a layer is never
+	/// presented inside a build.
+	requested: bool,
+	/// The rows taken when it opened.
+	spec:      MenuSpec,
+	/// It hangs below this.
+	anchor:    NodeId,
+	/// The mounted popup, while it is open.
+	handle:    Option<PopupHandle>,
+}
+
+impl RetainedComponent for Menu<()> {
+	type Action = PopupAction;
+	type Props<'a> = MenuProps<'a>;
+	type State = MenuState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((MENU_HOST, &MENU_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: MenuProps<'_>) -> (NodeId, MenuState) {
+		// The host owns the state and the popup it opens (an owned layer under
+		// it); a closed mount presents nothing.
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, MenuState {
+			prop_open: props.open,
+			requested: props.open,
+			spec:      props.spec.cloned().unwrap_or_default(),
+			anchor:    props.anchor,
+			handle:    None,
+		})
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut MenuState, props: MenuProps<'_>) {
+		if props.open && !state.prop_open {
+			state.requested = true;
+		}
+		state.prop_open = props.open;
+		if let Some(spec) = props.spec {
+			state.spec = spec.clone();
+		}
+		state.anchor = props.anchor;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut MenuState) {
+		if !state.prop_open {
+			// Closed, or the owner closed it: taken away, with no answer.
+			state.requested = false;
+			if let Some(handle) = state.handle.take() {
+				super::popup::close_menu(doc, handle.root, None, MenuClose::Silent);
+			}
+			return;
+		}
+		if std::mem::take(&mut state.requested) && state.handle.is_none() {
+			// Never inside a build or a render pass.
+			doc.after_for(root, 0.0, move |doc| menu_open(doc, root));
+		}
+	}
+
+	fn action(
+		_doc: &mut Document,
+		_root: NodeId,
+		state: &mut MenuState,
+		action: &PopupAction,
+	) -> bool {
+		// The popup answered ([`menu_answer`]): it is gone. The owner hears
+		// the same action after this one, and clears its `open`.
+		if matches!(action, PopupAction::MenuClosed) {
+			state.handle = None;
+		}
+		false
+	}
+}
+
+/// The retained menu a mounted popup answers to.
+struct MenuRoot(NodeId);
+
+/// A mounted popup's answer, re-emitted typed [`PopupAction`] from the
+/// retained menu's root, where its owner listens
+/// ([`Document::receive_action`] / [`Document::on_action`]).
+fn menu_answer(doc: &mut Document, node: NodeId, action: &PopupAction) -> bool {
+	let Some(root) = doc.state::<MenuRoot>(node).map(|m| m.0) else {
+		return false;
+	};
+	doc.emit(root, action.clone());
+	true
+}
+
+/// Opens the retained menu rooted at `root` if its owner still asks for it,
+/// its host is live and its anchor is too: after the turn that asked, so a
+/// build never presents a layer.
+fn menu_open(doc: &mut Document, root: NodeId) {
+	let Some((spec, anchor, open)) = doc
+		.component_state::<Menu<()>>(root)
+		.map(|s| (s.spec.clone(), s.anchor, s.prop_open))
+	else {
+		return;
+	};
+	if !open
+		|| doc
+			.component_state::<Menu<()>>(root)
+			.is_some_and(|s| s.handle.is_some())
+	{
+		return;
+	}
+	// The popup belongs to the retained host: an owned layer, so it escapes
+	// whatever clips the row it sits in. It hangs below the anchor, which must
+	// still be there — the trigger may outlive this host.
+	let Some(home) = overlay_home(doc, PopoverOwner::Node(root)) else {
+		return;
+	};
+	if !doc.contains(anchor) || !doc.is_attached(anchor) {
+		return;
+	}
+	let handle = super::popup::open_menu(
+		doc,
+		PopupPlace {
+			owner:   root,
+			home:    home.parent,
+			tier:    stencil_ui::top_layer::LayerTier::Menu,
+			trap:    stencil_ui::top_layer::InputTrap::None,
+			place:   None,
+			invoker: Some(anchor),
+			confine: home.confine,
+		},
+		&spec,
+	);
+	place_below(doc, handle.root, anchor, !submenus(&spec.items));
+	doc.set_state(handle.root, MenuRoot(root));
+	doc.receive_action::<PopupAction>(handle.root, menu_answer);
+	doc.update_component::<Menu<()>, _>(root, |_, s| s.handle = Some(handle));
+}
+
+/// Hangs a canonical menu `root` below `anchor`: left-aligned with it, 4px
+/// under it (above it, or shifted left, when the viewport has no room), at
+/// least as wide as it, driven by the fit's own result for `.pop.scroll` — a
+/// menu with no submenus that fits neither side scrolls on the roomier one,
+/// clear of the anchor.
+fn place_below(doc: &mut Document, root: NodeId, anchor: NodeId, flat: bool) {
+	use stencil_ui::top_layer::{Anchor, AnchorPlacement, AnchorSizing};
+	doc.observe_layer_anchor(root, |doc, node, at| {
+		doc.toggle_class(node, "scroll", at.constrained);
+	});
+	doc.set_layer_anchor_sizing(
+		root,
+		Some(AnchorPlacement {
+			anchor: Anchor::Node(anchor),
+			prefer: stencil_ui::placement::Side::Below,
+			gap:    4.0,
+			margin: EDGE,
+		}),
+		AnchorSizing::Menu { min_room: if flat { MIN_SCROLL } else { f32::INFINITY } },
+	);
+}
+
+/// Whether any top-level row opens a submenu (a menu with submenus is never
+/// clipped: they hang outside its box).
+fn submenus(items: &[MenuItemSpec]) -> bool {
+	items
+		.iter()
+		.any(|item| matches!(item, MenuItemSpec::Submenu { .. }))
 }
 
 /// Moves popover `root` (a `position: fixed` element under `<body>`) to
@@ -990,648 +1340,89 @@ impl<A: HasUi> Menu<A> {
 /// As a context menu opens at the pointer: its top-left
 /// corner there, shifted left where it would cross the right edge, and above
 /// the point where it would cross the bottom.
-pub fn place_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32, y: f32) {
-	// Laid out, measured by its box: its bounding rect is still scaled down
-	// by the opening animation.
-	ui.rect(root);
-	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
-	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-	let at = stencil_ui::placement::place_fixed(
-		stencil_ui::gfx::Rect::new(x, y, 0.0, 0.0),
-		[w, h].into(),
-		stencil_ui::gfx::Rect::new(0.0, 0.0, vw, vh),
-		0.0,
-		EDGE,
-		stencil_ui::placement::Side::Below,
-		stencil_ui::placement::Overflow::Flip,
+pub fn place_at(doc: &mut Document, root: NodeId, x: f32, y: f32) {
+	use stencil_ui::top_layer::{Anchor, AnchorPlacement, AnchorSizing};
+	doc.set_layer_anchor_sizing(
+		root,
+		Some(AnchorPlacement {
+			anchor: Anchor::Point([x, y].into()),
+			prefer: stencil_ui::placement::Side::Below,
+			gap:    0.0,
+			margin: EDGE,
+		}),
+		AnchorSizing::Fixed(stencil_ui::placement::Overflow::Flip),
 	);
-	put(ui, root, at.x, at.y);
 }
 
 /// Moves `pop` to (`left`, `top`) window px from its containing block: its
 /// own px, which its `zoom` multiplies, are those over the zoom.
-fn put<A: 'static>(ui: &mut Ui<A>, pop: NodeId, left: f32, top: f32) {
-	let z = ui.current_zoom(pop);
-	ui.style(pop).set(P::Left, left / z).set(P::Top, top / z);
-}
-
-/// Mounts `items` into `root` (a `.pop`) as one level, submenus nested
-/// (hidden) inside it.
-fn build<A: HasUi>(
-	ui: &mut Ui<A>,
-	root: NodeId,
-	items: Vec<MenuItem<A>>,
-	top: &Rc<Top<A>>,
-) -> Rc<Level<A>> {
-	ui.set_attr(root, "role", "menu");
-	ui.set_attr(root, "tabindex", "-1");
-	let checks = items.iter().any(|i| i.check.is_some());
-	// When any item has a leading visual, every item keeps its column so
-	// labels share one text edge (independently of check marks).
-	let leads = items.iter().any(|i| i.lead.is_some());
-	let mut entries = Vec::new();
-	let mut subs = Vec::new();
-	let mut rows = Vec::new();
-	for item in items {
-		let MenuItem {
-			lead,
-			label,
-			sub,
-			detail,
-			on_click,
-			on_highlight,
-			kind,
-			title,
-			check,
-			disabled,
-			danger,
-			keep_open,
-		} = item;
-		let bare = matches!(kind, Kind::Row { labeled: false });
-		let item_row = matches!(kind, Kind::Item | Kind::Submenu(_));
-		let content = |ui: &mut Ui<A>, row| {
-			if let Some(title) = title {
-				ui.set_attr(row, "title", title);
-			}
-			if item_row && checks {
-				let mark = ui.create(Tag::Span);
-				ui.add_class(mark, "mi-ck");
-				ui.set_attr(mark, "aria-hidden", "true");
-				ui.append(row, mark);
-				if matches!(check, Some(Check::Box(true) | Check::Radio(true))) {
-					super::decorative_glyph(ui, |g| g.check, mark);
-				}
-			}
-			// One 20px leading slot (`.mi-lead`) whatever it holds (an icon,
-			// an avatar, nothing beside rows that have one), so every label
-			// starts on one column.
-			if item_row && (lead.is_some() || leads) {
-				let slot = ui.create(Tag::Span);
-				ui.add_class(slot, "mi-lead");
-				ui.set_attr(slot, "aria-hidden", "true");
-				ui.append(row, slot);
-				if let Some(lead) = lead {
-					lead.mount_child(ui, slot);
-				}
-			} else if let Some(lead) = lead {
-				let before = ui.children(row).len();
-				lead.mount_child(ui, row);
-				let lead: Vec<NodeId> = ui.children(row)[before..].to_vec();
-				for n in lead {
-					if !ui.node(n).is_text() {
-						ui.set_attr(n, "aria-hidden", "true");
-					}
-				}
-			}
-			if let Some(detail) = detail {
-				ui.add_class(row, "rich");
-				menu_row_text(ui, row, &label, Some(&detail), &MenuTextClasses {
-					text:   "mi-text",
-					label:  "mi-label",
-					detail: "mi-detail",
-				});
-			} else if !bare {
-				ui.append_text(row, &label);
-			}
-			if let Some(sub) = sub {
-				let span = ui.create(Tag::Span);
-				ui.add_class(span, "sub");
-				sub.mount_child(ui, span);
-				ui.append(row, span);
-			}
-			if danger {
-				ui.add_class(row, "danger");
-			}
-			if disabled {
-				ui.add_class(row, "dis");
-				ui.set_attr(row, "aria-disabled", "true");
-			}
-		};
-		let row = match kind {
-			Kind::Separator => {
-				let sep = ui.create(Tag::Div);
-				ui.add_class(sep, "sep");
-				ui.set_attr(sep, "role", "separator");
-				ui.append(root, sep);
-				continue;
-			},
-			Kind::Section => {
-				let sec = ui.create(Tag::Div);
-				ui.add_class(sec, "mi-sec");
-				ui.set_attr(sec, "role", "presentation");
-				ui.append_text(sec, &label);
-				// A press on a title neither chooses nor closes.
-				ui.on(sec, EventKind::Click, |_: &mut A, ev| ev.stop());
-				ui.append(root, sec);
-				continue;
-			},
-			Kind::Item | Kind::Submenu(_) => {
-				let mut data = MenuData::<()>::new((), label.clone());
-				data.checked = check.map(|c| match c {
-					Check::Box(on) | Check::Radio(on) => on,
-				});
-				data.radio = matches!(check, Some(Check::Radio(_)));
-				data.enabled = !disabled;
-				data.danger = danger;
-				let row =
-					super::menu_row::command_row(ui, root, Tag::Button, "mi", &data, None, content);
-				ui.set_attr(row, "tabindex", "-1");
-				// As in a native menu, choosing an item leaves the document
-				// selection alone, so Copy still finds the text.
-				ui.on(row, EventKind::PointerDown, |_: &mut A, ev| ev.prevent());
-				row
-			},
-			Kind::Row { .. } => {
-				let row = ui.create(Tag::Div);
-				ui.add_class(row, "mi-row");
-				ui.toggle_class(row, "bare", bare);
-				ui.set_attr(row, "role", "group");
-				ui.set_attr(row, "aria-label", label.clone());
-				ui.append(root, row);
-				content(ui, row);
-				rows.push(row);
-				continue;
-			},
-		};
-		let index = entries.len();
-		let child = match kind {
-			Kind::Submenu(items) => {
-				ui.add_class(row, "has-sub");
-				ui.set_attr(row, "aria-haspopup", "menu");
-				ui.set_attr(row, "aria-expanded", "false");
-				let arrow = ui.create(Tag::Span);
-				ui.add_class(arrow, "mi-arrow");
-				super::decorative_glyph(ui, |g| g.chev_r, arrow);
-				ui.append(row, arrow);
-				let pop = ui.create(Tag::Div);
-				ui.add_class(pop, "pop");
-				ui.add_class(pop, "mi-subpop");
-				ui.set_attr(pop, "aria-label", label.clone());
-				ui.set_attr(pop, "hidden", true);
-				ui.append(root, pop);
-				let level = build(ui, pop, items, top);
-				subs.push((Rc::clone(&level), index));
-				Some(level)
-			},
-			_ => None,
-		};
-		if !disabled
-			&& child.is_none()
-			&& let Some(f) = on_click.clone()
-		{
-			if keep_open {
-				ui.on(row, EventKind::Click, move |app: &mut A, _| f(app));
-			} else {
-				// The item closes the menu itself, around its action.
-				let t = Rc::clone(top);
-				ui.on(row, EventKind::Click, move |app: &mut A, ev| {
-					ev.stop();
-					chosen(app, &t, row, Some(&f));
-				});
-			}
-		}
-		if keep_open && !disabled && child.is_none() {
-			// The click stops short of the `.pop`'s closing handler.
-			ui.on(row, EventKind::Click, |_: &mut A, ev| ev.stop());
-		}
-		entries.push(Entry {
-			node: row,
-			label,
-			enabled: !disabled,
-			on_click,
-			lit: on_highlight.filter(|_| !disabled),
-			sub: child,
-			keep_open,
-		});
-	}
-	let level = Rc::new(Level {
-		root,
-		entries,
-		sel: Cell::new(None),
-		open: Cell::new(None),
-		parent: RefCell::new(None),
-		typed: RefCell::new(TypeAhead::new()),
-		top: Rc::clone(top),
-	});
-	// Submenus hang outside the box: apps' scrolling `.pop` must not clip it.
-	ui.toggle_class(root, "has-subs", !subs.is_empty());
-	for (sub, index) in subs {
-		*sub.parent.borrow_mut() = Some((Rc::downgrade(&level), index));
-	}
-	wire(ui, &level, &rows);
-	level
-}
-
-/// Installs a level's pointer and key handlers (`rows`: its control rows).
-fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>, rows: &[NodeId]) {
-	for &row in rows {
-		for kind in [EventKind::PointerEnter, EventKind::FocusIn] {
-			let l = Rc::clone(level);
-			ui.on(row, kind, move |app: &mut A, _| unhighlight(app.ui(), &l));
-		}
-	}
-	for (i, entry) in level.entries.iter().enumerate() {
-		let node = entry.node;
-		if !entry.enabled {
-			// Neither chooses nor closes.
-			ui.on(node, EventKind::Click, |_: &mut A, ev| ev.stop());
-			continue;
-		}
-		let l = Rc::clone(level);
-		ui.on(node, EventKind::PointerEnter, move |app: &mut A, _| hover(app, &l, i));
-		if entry.sub.is_some() {
-			let l = Rc::clone(level);
-			ui.on(node, EventKind::Click, move |app: &mut A, ev| {
-				ev.stop();
-				open_sub(app.ui(), &l, i, false);
-			});
-		}
-	}
-	let l = Rc::clone(level);
-	ui.on(level.root, EventKind::KeyDown, move |app: &mut A, ev| {
-		let ui = app.ui();
-		// Keys belong to the level holding focus; a submenu's unhandled keys
-		// bubble through its parent's `.pop` untouched.
-		if ui.closest(ev.target, ".pop") != Some(l.root) || ev.mods.primary || ev.mods.secondary {
-			return;
-		}
-		let Some(key) = ev.key else {
-			return;
-		};
-		if key == Key::Tab {
-			// Focus stays in the menu, going through its rows' controls.
-			ev.prevent();
-			ev.stop();
-			let ui = app.ui();
-			if !crate::focus::focusables(ui, l.root).is_empty() {
-				crate::focus::cycle(ui, l.root, !ev.mods.shift);
-			}
-			return;
-		}
-		if (key == Key::Escape && super::popover::dismiss_top_layer(app)) || key_down(app, &l, key) {
-			ev.prevent();
-			ev.stop();
-		}
-	});
-}
-
-/// Finds a mounted submenu level by its root.
-fn find_level<A: 'static>(level: &Rc<Level<A>>, root: NodeId) -> Option<Rc<Level<A>>> {
-	if level.root == root {
-		return Some(Rc::clone(level));
-	}
-	level
-		.entries
-		.iter()
-		.filter_map(|entry| entry.sub.as_ref())
-		.find_map(|sub| find_level(sub, root))
-}
-
-/// Handles `key` on `level`; returns whether it was one of the menu's keys.
-fn key_down<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, key: Key) -> bool {
-	let enabled: Vec<bool> = level.entries.iter().map(|e| e.enabled).collect();
-	let sel = level.sel.get();
-	let ui = app.ui();
-	match key {
-		Key::Down | Key::Up => {
-			let next = step(&enabled, sel, key == Key::Down);
-			close_sub(ui, level);
-			highlight(ui, level, next);
-		},
-		Key::Home | Key::End => {
-			let next = step(&enabled, None, key == Key::Home);
-			close_sub(ui, level);
-			highlight(ui, level, next);
-		},
-		Key::Right => {
-			if let Some(i) = sel.filter(|&i| level.entries[i].sub.is_some()) {
-				open_sub(ui, level, i, true);
-			}
-		},
-		Key::Left => {
-			back_to_parent(ui, level);
-		},
-		Key::Escape => {
-			if !back_to_parent(ui, level) {
-				close_all(app, &level.top, Exit::Dismissed);
-			}
-		},
-		Key::Enter | Key::Space => {
-			if let Some(i) = sel {
-				choose(app, level, i);
-			}
-		},
-		Key::Char(c) => {
-			let now = ui.now;
-			let found = {
-				let mut typed = level.typed.borrow_mut();
-				typed.push(c, now);
-				let entries = &level.entries;
-				typed.find(entries.len(), sel.unwrap_or(0), |i| {
-					if entries[i].enabled {
-						entries[i].label.as_str()
-					} else {
-						""
-					}
-				})
-			};
-			if found.is_some() {
-				close_sub(ui, level);
-				highlight(ui, level, found);
-			}
-		},
-		_ => return false,
-	}
-	true
-}
-
-/// Closes `level` when it is a submenu, highlighting its item in the
-/// parent; returns whether it was one.
-fn back_to_parent<A: 'static>(ui: &mut Ui<A>, level: &Rc<Level<A>>) -> bool {
-	let parent = level
-		.parent
-		.borrow()
-		.as_ref()
-		.and_then(|(p, i)| Some((p.upgrade()?, *i)));
-	let Some((parent, index)) = parent else {
-		return false;
-	};
-	close_sub(ui, &parent);
-	highlight(ui, &parent, Some(index));
-	true
-}
-
-/// Chooses entry `i` of `level`: opens its submenu (on its first item) or
-/// runs its action and closes the whole menu (unless the entry keeps it
-/// open).
-fn choose<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
-	let entry = &level.entries[i];
-	if !entry.enabled {
-		return;
-	}
-	if entry.sub.is_some() {
-		open_sub(app.ui(), level, i, true);
-		return;
-	}
-	let node = entry.node;
-	let action = entry.on_click.clone();
-	if entry.keep_open {
-		if let Some(f) = action {
-			f(app);
-		}
-	} else {
-		chosen(app, &level.top, node, action.as_ref());
-	}
-}
-
-/// Runs the `action` of chosen item `node`, then closes the whole menu as a
-/// choice does ([`MenuHandle::leave`]). The menu is `.choosing` meanwhile:
-/// an action closing the menu it sits in ([`MenuHandle::close`], as an
-/// app's commands close its chrome) starts that exit instead of removing it.
-fn chosen<A: HasUi>(app: &mut A, top: &Top<A>, node: NodeId, action: Option<&Callback<A>>) {
-	let ui = app.ui();
-	if ui.contains(top.handle.root) {
-		ui.add_class(top.handle.root, "choosing");
-	}
-	if let Some(f) = action {
-		f(app);
-	}
-	close_all(app, top, Exit::Chose(Some(node)));
-}
-
-/// The pointer entered entry `i`: highlights it and, once it has rested
-/// there for [`SUBMENU_DELAY_MS`], opens its submenu or closes a sibling's.
-fn hover<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
-	let ui = app.ui();
-	if level.sel.get() == Some(i) && ui.focused() == Some(level.entries[i].node) {
-		return;
-	}
-	highlight(ui, level, Some(i));
-	if level.open.get() == Some(i) {
-		return;
-	}
-	let l = Rc::clone(level);
-	ui.after(SUBMENU_DELAY_MS, move |app: &mut A| {
-		let ui = app.ui();
-		// Gone, or fading after a choice made while the pointer rested.
-		if !l.top.handle.is_open(ui) || l.sel.get() != Some(i) || l.open.get() == Some(i) {
-			return;
-		}
-		close_sub(ui, &l);
-		if l.entries[i].sub.is_some() {
-			open_sub(ui, &l, i, false);
-		}
-	});
-}
-
-/// Moves the highlight (`.sel`) of `level` to entry `to` and focuses it
-/// (the level's `.pop` itself for none), unless the menu leaves focus
-/// where it is ([`Menu::keep_focus`]).
-fn highlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, to: Option<usize>) {
-	let was = level.sel.get();
-	if let Some(old) = was {
-		ui.remove_class(level.entries[old].node, "sel");
-	}
-	level.sel.set(to);
-	if was != to {
-		lit(ui, level, was, false);
-		lit(ui, level, to, true);
-	}
-	let focus = !level.top.unfocused;
-	match to {
-		Some(i) => {
-			let node = level.entries[i].node;
-			ui.add_class(node, "sel");
-			if focus {
-				ui.focus(node);
-			}
-			ui.scroll_into_view(node, stencil_ui::ScrollBlock::Nearest);
-		},
-		None if focus => ui.focus(level.root),
-		None => {},
-	}
-}
-
-/// Takes the highlight off `level`'s entries, leaving focus where it is (a
-/// control row's control, or the item it was on, which ⏎ then leaves
-/// alone).
-fn unhighlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>) {
-	if let Some(old) = level.sel.take() {
-		ui.remove_class(level.entries[old].node, "sel");
-		lit(ui, level, Some(old), false);
-	}
-}
-
-/// Tells entry `i` of `level` (if any) that it gained (`on`) or lost the
-/// highlight ([`MenuItem::on_highlight`]), once the event at hand is done.
-fn lit<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, i: Option<usize>, on: bool) {
-	if let Some(f) = i.and_then(|i| level.entries[i].lit.clone()) {
-		ui.after(0.0, move |app: &mut A| f(app, on));
-	}
-}
-
-/// Opens the submenu of entry `i` beside it (right, or left without room),
-/// closing any other; `first` highlights its first item (keyboard).
-fn open_sub<A: 'static>(ui: &mut Ui<A>, level: &Rc<Level<A>>, i: usize, first: bool) {
-	let Some(sub) = level.entries[i].sub.clone() else {
-		return;
-	};
-	if level.open.get() != Some(i) {
-		close_sub(ui, level);
-		let opener = level.entries[i].node;
-		ui.remove_attr(sub.root, "hidden");
-		ui.set_attr(opener, "aria-expanded", "true");
-		ui.add_class(opener, "open");
-		level.open.set(Some(i));
-		place_sub(ui, level.root, opener, sub.root);
-	}
-	if level.sel.get() != Some(i) {
-		highlight(ui, level, Some(i));
-	}
-	if first {
-		let enabled: Vec<bool> = sub.entries.iter().map(|e| e.enabled).collect();
-		highlight(ui, &sub, step(&enabled, None, true));
-	}
-}
-
-/// Positions submenu `pop` (absolutely, in its parent `.pop`'s box) beside
-/// `opener`, its first item level with the opener, kept in the viewport.
-fn place_sub<A: 'static>(ui: &mut Ui<A>, parent: NodeId, opener: NodeId, pop: NodeId) {
-	let p = ui.rect(parent);
-	let o = ui.rect(opener);
-	let stencil_ui::gfx::Size { w: pw, h: _ } = ui.box_size(parent);
-	let stencil_ui::gfx::Size { w, h } = ui.box_size(pop);
-	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-	// The sheet's px (padding, the first item's offset) in window px.
-	let z = ui.current_zoom(pop);
-	// Overlap the parent's padding so the pointer crosses no gap.
-	let right = pw - 4.0 * z;
-	let left = if p.x + right + w > vw - EDGE && p.x - w + 4.0 * z >= EDGE {
-		4.0 * z - w
-	} else {
-		right
-	};
-	let mut top = o.y - p.y - 6.0 * z;
-	if p.y + top + h > vh - EDGE {
-		top = vh - EDGE - h - p.y;
-	}
-	top = top.max(EDGE - p.y);
-	put(ui, pop, left, top);
-}
-
-/// Closes `level`'s open submenu (and its own, recursively).
-fn close_sub<A: 'static>(ui: &mut Ui<A>, level: &Level<A>) {
-	let Some(i) = level.open.take() else {
-		return;
-	};
-	let opener = level.entries[i].node;
-	ui.set_attr(opener, "aria-expanded", "false");
-	ui.remove_class(opener, "open");
-	if let Some(sub) = &level.entries[i].sub {
-		close_sub(ui, sub);
-		if let Some(s) = sub.sel.take() {
-			ui.remove_class(sub.entries[s].node, "sel");
-		}
-		ui.set_attr(sub.root, "hidden", true);
-	}
-	// Focus left in the closed submenu returns to its item.
-	if ui.focused().is_some_and(|f| {
-		ui.closest(f, ".pop") != Some(level.root) && ui.ancestors(f).any(|a| a == level.root)
-	}) {
-		ui.focus(opener);
-	}
-}
-
-/// Closes the whole menu (focus goes back) as `exit` says and runs its
-/// `on_close`; nothing for one already fading after a choice.
-fn close_all<A: HasUi>(app: &mut A, top: &Top<A>, exit: Exit) {
-	let ui = app.ui();
-	let root = top.handle.root;
-	if ui.contains(root) && ui.has_class(root, "closing") && !ui.has_class(root, "choosing") {
-		return;
-	}
-	match exit {
-		Exit::Dismissed => top.handle.close(ui),
-		Exit::Chose(item) => top.handle.leave(ui, item),
-	}
-	if let Some(f) = &top.on_close {
-		f(app);
-	}
+fn put(doc: &mut Document, pop: NodeId, left: f32, top: f32) {
+	let z = doc.current_zoom(pop);
+	doc.style(pop).set(P::Left, left / z).set(P::Top, top / z);
 }
 
 #[cfg(test)]
 mod tests {
 	use std::{cell::RefCell, rc::Rc};
 
+	use stencil_icons::{Icon, IconHandle};
 	use stencil_math::Vec2;
 	use stencil_ui::{
-		Event, EventKind, HasUi, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui,
+		Document, Event, EventKind, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag,
 	};
 
-	use super::{Menu, MenuHandle, MenuItem, step};
-
-	/// Minimal app logging chosen items.
-	struct App {
-		/// The UI under test.
-		ui:  Ui<Self>,
-		/// What ran.
-		log: Rc<RefCell<Vec<String>>>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
+	use super::{
+		Menu, MenuHandle, MenuItem, MenuItemSpec, MenuProps, MenuRow, MenuSpec, PopoverOwner, step,
+	};
 
 	/// An item logging its label.
-	fn item(label: &'static str) -> MenuItem<App> {
-		MenuItem::new(label).on_click(move |app: &mut App| app.log.borrow_mut().push(label.into()))
+	fn item(label: &'static str, log: &Rc<RefCell<Vec<String>>>) -> MenuItem {
+		let log = Rc::clone(log);
+		MenuItem::new(label).on_click(move |_| log.borrow_mut().push(label.into()))
 	}
 
-	/// An app with a focused button (the menu's opener) and `menu` open.
-	fn open(menu: Menu<App>) -> (App, NodeId, MenuHandle) {
-		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
-		app.ui.set_viewport(800.0, 600.0, 1.0);
-		let body = app.ui.body();
-		let opener = app.ui.create(Tag::Button);
-		app.ui.append(body, opener);
-		app.ui.focus(opener);
-		let log = Rc::clone(&app.log);
-		let menu = menu.on_close(move |_: &mut App| log.borrow_mut().push("closed".into()));
-		let handle = menu.open(&mut app.ui, 10.0, 10.0);
-		app.ui.update(0.0);
-		(app, opener, handle)
+	/// A document with a focused button (the menu's opener) and `menu` open.
+	fn open(menu: Menu, log: Rc<RefCell<Vec<String>>>) -> (Document, NodeId, MenuHandle) {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let opener = doc.create(Tag::Button);
+		doc.append(body, opener);
+		doc.focus(opener);
+		let close_log = Rc::clone(&log);
+		let menu = menu.on_close(move |_| close_log.borrow_mut().push("closed".into()));
+		let handle = menu.open(&mut doc, 10.0, 10.0);
+		doc.update(0.0);
+		(doc, opener, handle)
 	}
 
-	fn press(app: &mut App, key: Key) {
+	fn press(doc: &mut Document, key: Key) {
 		let event = InputEvent::KeyDown {
 			key,
 			mods: Modifiers::default(),
 			repeat: false,
 			physical: Default::default(),
 		};
-		Ui::handle_input(app, event);
+		doc.handle_input(event);
 	}
 
 	/// The focused element's text.
-	fn focused(app: &App) -> String {
-		app.ui.focused().map_or_default(|f| app.ui.text_content(f))
+	fn focused(doc: &Document) -> String {
+		doc.focused().map_or_default(|f| doc.text_content(f))
 	}
 
 	/// Clicks the row of `menu` reading `label`.
-	fn click(app: &mut App, menu: MenuHandle, label: &str) {
-		let ui = &mut app.ui;
-		let row = ui
+	fn click(doc: &mut Document, menu: MenuHandle, label: &str) {
+		let row = doc
 			.children(menu.root)
 			.iter()
 			.copied()
-			.find(|&n| ui.text_content(n) == label)
+			.find(|&n| doc.text_content(n) == label)
 			.expect("row");
-		let r = ui.rect(row);
+		let r = doc.rect(row).raw();
 		let (x, y) = r.center().into();
-		Ui::handle_input(app, InputEvent::PointerDown {
+		doc.handle_input(InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -1639,7 +1430,7 @@ mod tests {
 			pointer: Pointer::MOUSE,
 			mods: Modifiers::default(),
 		});
-		Ui::handle_input(app, InputEvent::PointerUp {
+		doc.handle_input(InputEvent::PointerUp {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -1648,56 +1439,59 @@ mod tests {
 		});
 	}
 
-	/// An app with a `viewport` and a button at (`x`, `y`) opening `menu`
+	/// A document with a `viewport` and a button at (`x`, `y`) opening `menu`
 	/// below it.
-	fn open_under(menu: Menu<App>, viewport: Vec2, x: f32, y: f32) -> (App, NodeId, NodeId) {
-		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
-		app.ui.set_viewport(viewport.x, viewport.y, 1.0);
-		let body = app.ui.body();
-		let anchor = app.ui.create(Tag::Button);
-		app.ui.append(body, anchor);
-		app.ui
-			.set_style(anchor, format!("position:fixed;left:{x}px;top:{y}px;width:40px;height:30px"));
-		app.ui.update(0.0);
-		let handle = menu.open_below(&mut app.ui, anchor);
-		app.ui.update(0.0);
+	fn open_under(menu: Menu, viewport: Vec2, x: f32, y: f32) -> (Document, NodeId, NodeId) {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(viewport.x, viewport.y, 1.0);
+		let body = doc.body();
+		let anchor = doc.create(Tag::Button);
+		doc.append(body, anchor);
+		doc.set_style(anchor, format!("position:fixed;left:{x}px;top:{y}px;width:40px;height:30px"));
+		doc.update(0.0);
+		let handle = menu.open_below(&mut doc, anchor);
+		doc.update(0.0);
 		// Past the entrance animation: bounding rects include its transform.
-		app.ui.update(1000.0);
-		(app, anchor, handle.root)
+		doc.update(1000.0);
+		(doc, anchor, handle.root)
 	}
 
-	fn rows(n: usize, label: &'static str) -> Menu<App> {
-		(0..n).fold(Menu::default(), |m, _| m.item(item(label)))
+	fn rows(n: usize, label: &'static str, log: &Rc<RefCell<Vec<String>>>) -> Menu {
+		(0..n).fold(Menu::default(), |m, _| m.item(item(label, log)))
 	}
 
 	#[test]
 	fn a_menu_that_fits_opens_below_unchanged() {
-		let (mut app, anchor, root) =
-			open_under(rows(3, "Copy"), Vec2::new(800.0, 600.0), 20.0, 20.0);
-		let (a, m) = (app.ui.rect(anchor), app.ui.rect(root));
+		let log = Rc::default();
+		let (mut doc, anchor, root) =
+			open_under(rows(3, "Copy", &log), Vec2::new(800.0, 600.0), 20.0, 20.0);
+		let (a, m) = (doc.rect(anchor).raw(), doc.rect(root).raw());
 		assert!((m.y - (a.y + a.h + 4.0)).abs() < 0.5, "4px below: {m:?}");
-		assert!(!app.ui.has_class(root, "scroll"));
+		assert!(!doc.has_class(root, "scroll"));
 	}
 
 	#[test]
 	fn a_menu_taller_than_both_sides_scrolls_below_its_anchor() {
-		let (mut app, anchor, root) =
-			open_under(rows(20, "Copy"), Vec2::new(800.0, 400.0), 20.0, 20.0);
-		let (a, m) = (app.ui.rect(anchor), app.ui.rect(root));
-		assert!(app.ui.has_class(root, "scroll"));
+		let log = Rc::default();
+		let (mut doc, anchor, root) =
+			open_under(rows(20, "Copy", &log), Vec2::new(800.0, 400.0), 20.0, 20.0);
+		let (a, m) = (doc.rect(anchor).raw(), doc.rect(root).raw());
+		assert!(doc.has_class(root, "scroll"));
 		assert!(m.y >= a.y + a.h, "clear of the anchor: {m:?}");
 		assert!(m.y + m.h <= 400.0 - 8.0 + 0.5, "inside the viewport: {m:?}");
 	}
 
 	#[test]
 	fn a_menu_near_the_right_edge_keeps_its_width() {
+		let log = Rc::default();
 		let label = "Keep the tool after drawing a shape";
-		let (left, _, root) = open_under(rows(2, label), Vec2::new(800.0, 600.0), 20.0, 20.0);
-		let wide = left.ui.box_size(root).w;
-		let (mut right, _, root) = open_under(rows(2, label), Vec2::new(800.0, 600.0), 740.0, 20.0);
-		let m = right.ui.rect(root);
-		assert!((right.ui.box_size(root).w - wide).abs() < 0.5, "not squeezed");
+		let (left, _, root) = open_under(rows(2, label, &log), Vec2::new(800.0, 600.0), 20.0, 20.0);
+		let wide = left.box_size(root).w;
+		let (mut right, _, root) =
+			open_under(rows(2, label, &log), Vec2::new(800.0, 600.0), 740.0, 20.0);
+		let m = right.rect(root).raw();
+		assert!((right.box_size(root).w - wide).abs() < 0.5, "not squeezed");
 		assert!(m.x + m.w <= 792.5, "shifted left onto the screen: {m:?}");
 	}
 
@@ -1715,232 +1509,274 @@ mod tests {
 
 	#[test]
 	fn keys_walk_enabled_items_and_choose() {
+		let log = Rc::default();
 		let menu = Menu::default()
 			.item(MenuItem::section("Edit"))
-			.item(item("Cut").disabled(true))
-			.item(item("Copy"))
+			.item(item("Cut", &log).disabled(true))
+			.item(item("Copy", &log))
 			.item(MenuItem::separator())
-			.item(item("Paste"));
-		let (mut app, opener, handle) = open(menu);
-		assert_eq!(app.ui.focused(), Some(handle.root));
-		press(&mut app, Key::Down);
-		assert_eq!(focused(&app), "Copy");
-		press(&mut app, Key::Down);
-		assert_eq!(focused(&app), "Paste");
-		press(&mut app, Key::Down);
-		assert_eq!(focused(&app), "Copy", "wraps past the disabled Cut");
-		press(&mut app, Key::End);
-		press(&mut app, Key::Enter);
-		assert_eq!(*app.log.borrow(), ["Paste", "closed"]);
-		assert!(!handle.is_open(&app.ui));
-		assert_eq!(app.ui.focused(), Some(opener), "focus goes back to the opener");
+			.item(item("Paste", &log));
+		let (mut doc, opener, handle) = open(menu, Rc::clone(&log));
+		assert_eq!(doc.focused(), Some(handle.root));
+		press(&mut doc, Key::Down);
+		assert_eq!(focused(&doc), "Copy");
+		press(&mut doc, Key::Down);
+		assert_eq!(focused(&doc), "Paste");
+		press(&mut doc, Key::Down);
+		assert_eq!(focused(&doc), "Copy", "wraps past the disabled Cut");
+		press(&mut doc, Key::End);
+		press(&mut doc, Key::Enter);
+		assert_eq!(*log.borrow(), ["Paste", "closed"]);
+		assert!(!handle.is_open(&doc));
+		assert_eq!(doc.focused(), Some(opener), "focus goes back to the opener");
 	}
 
 	#[test]
 	fn submenus_open_right_and_close_left_one_layer_per_escape() {
+		let log = Rc::default();
 		let menu = Menu::default()
-			.item(item("Open"))
+			.item(item("Open", &log))
 			.item(MenuItem::submenu("Export", vec![
-				item("CSV").disabled(true),
-				item("JSON"),
-				MenuItem::submenu("SQL", vec![item("Schema"), item("Everything")]),
+				item("CSV", &log).disabled(true),
+				item("JSON", &log),
+				MenuItem::submenu("SQL", vec![item("Schema", &log), item("Everything", &log)]),
 			]));
-		let (mut app, _, handle) = open(menu);
+		let (mut doc, _, handle) = open(menu, Rc::clone(&log));
 		for key in [Key::Down, Key::Down, Key::Right] {
-			press(&mut app, key);
+			press(&mut doc, key);
 		}
-		assert_eq!(focused(&app), "JSON", "→ opens on the first enabled item");
-		press(&mut app, Key::Down);
-		press(&mut app, Key::Enter);
-		assert_eq!(focused(&app), "Schema", "⏎ on a submenu item opens it");
-		press(&mut app, Key::Escape);
-		assert!(focused(&app).starts_with("SQL"), "Esc closes one level");
-		press(&mut app, Key::Left);
-		assert!(focused(&app).starts_with("Export"));
-		press(&mut app, Key::Right);
-		press(&mut app, Key::Up);
-		press(&mut app, Key::Right);
-		press(&mut app, Key::Down);
-		press(&mut app, Key::Space);
-		assert_eq!(*app.log.borrow(), ["Everything", "closed"]);
-		assert!(!handle.is_open(&app.ui));
+		assert_eq!(focused(&doc), "JSON", "→ opens on the first enabled item");
+		press(&mut doc, Key::Down);
+		press(&mut doc, Key::Enter);
+		assert_eq!(focused(&doc), "Schema", "⏎ on a submenu item opens it");
+		press(&mut doc, Key::Escape);
+		assert!(focused(&doc).starts_with("SQL"), "Esc closes one level");
+		press(&mut doc, Key::Left);
+		assert!(focused(&doc).starts_with("Export"));
+		press(&mut doc, Key::Right);
+		press(&mut doc, Key::Up);
+		press(&mut doc, Key::Right);
+		press(&mut doc, Key::Down);
+		press(&mut doc, Key::Space);
+		assert_eq!(*log.borrow(), ["Everything", "closed"]);
+		assert!(!handle.is_open(&doc));
+	}
+
+	#[test]
+	fn outside_input_dismisses_the_whole_menu_with_a_submenu_focused() {
+		let log = Rc::default();
+		let menu = Menu::default().item(MenuItem::submenu("Export", vec![item("CSV", &log)]));
+		let (mut doc, _, handle) = open(menu, Rc::clone(&log));
+		press(&mut doc, Key::Down);
+		press(&mut doc, Key::Right);
+		assert_eq!(focused(&doc), "CSV");
+		doc.handle_input(InputEvent::PointerDown {
+			x:       790.0,
+			y:       590.0,
+			button:  PointerButton::Primary,
+			clicks:  1,
+			pointer: Pointer::MOUSE,
+			mods:    Modifiers::default(),
+		});
+		assert!(!handle.is_open(&doc));
+		assert!(doc.top_layer().is_none());
+		assert_eq!(*log.borrow(), ["closed"]);
 	}
 
 	#[test]
 	fn letters_jump_to_matching_items() {
+		let log = Rc::default();
 		let menu = Menu::default()
-			.item(item("Browse"))
-			.item(item("Structure"))
-			.item(item("Script").disabled(true))
-			.item(item("SQL"));
-		let (mut app, ..) = open(menu);
-		press(&mut app, Key::Char('s'));
-		assert_eq!(focused(&app), "Structure");
-		press(&mut app, Key::Char('s'));
-		assert_eq!(focused(&app), "SQL", "repeating the letter cycles, skipping disabled");
+			.item(item("Browse", &log))
+			.item(item("Structure", &log))
+			.item(item("Script", &log).disabled(true))
+			.item(item("SQL", &log));
+		let (mut doc, ..) = open(menu, Rc::clone(&log));
+		press(&mut doc, Key::Char('s'));
+		assert_eq!(focused(&doc), "Structure");
+		press(&mut doc, Key::Char('s'));
+		assert_eq!(focused(&doc), "SQL", "repeating the letter cycles, skipping disabled");
 	}
 
 	#[test]
 	fn checks_and_select_mark_the_current_choice() {
+		let log = Rc::default();
 		let menu = Menu::default()
-			.item(item("Light").radio(false))
-			.item(item("Dark").radio(true))
-			.item(item("Plain"))
+			.item(item("Light", &log).radio(false))
+			.item(item("Dark", &log).radio(true))
+			.item(item("Plain", &log))
 			.select(1);
-		let (app, _, handle) = open(menu);
-		let rows = app.ui.children(handle.root).to_vec();
+		let (doc, _, handle) = open(menu, Rc::clone(&log));
+		let rows = doc.children(handle.root).to_vec();
 		let attr = |n, a| {
-			app.ui
-				.attr(n, a)
+			doc.attr(n, a)
 				.and_then(|v| v.text())
 				.map(|v| v.into_owned())
 		};
 		assert_eq!(attr(rows[1], "role").as_deref(), Some("menuitemradio"));
 		assert_eq!(attr(rows[1], "aria-checked").as_deref(), Some("true"));
 		assert_eq!(attr(rows[2], "aria-checked"), None);
-		assert!(app.ui.has_class(rows[1], "sel"));
-		assert_eq!(focused(&app), "Dark");
+		assert!(doc.has_class(rows[1], "sel"));
+		assert_eq!(focused(&doc), "Dark");
 	}
 
 	#[test]
 	fn keep_open_items_leave_the_menu_open_while_others_close_it() {
+		let log = Rc::default();
 		let menu = Menu::default()
-			.item(item("Zoom in").keep_open())
-			.item(item("Zoom to fit"));
-		let (mut app, opener, handle) = open(menu);
-		app.ui.update(10_000.0);
-		click(&mut app, handle, "Zoom in");
-		click(&mut app, handle, "Zoom in");
-		assert!(handle.is_open(&app.ui), "a click keeps it open");
-		press(&mut app, Key::Home);
-		assert_eq!(focused(&app), "Zoom in");
-		press(&mut app, Key::Enter);
-		assert!(handle.is_open(&app.ui), "so does ⏎");
-		assert_eq!(*app.log.borrow(), ["Zoom in", "Zoom in", "Zoom in"]);
-		click(&mut app, handle, "Zoom to fit");
-		assert!(!handle.is_open(&app.ui), "any other item closes it");
-		assert_eq!(*app.log.borrow(), ["Zoom in", "Zoom in", "Zoom in", "Zoom to fit", "closed"]);
-		assert_eq!(app.ui.focused(), Some(opener));
+			.item(item("Zoom in", &log).keep_open())
+			.item(item("Zoom to fit", &log));
+		let (mut doc, opener, handle) = open(menu, Rc::clone(&log));
+		doc.update(10_000.0);
+		click(&mut doc, handle, "Zoom in");
+		click(&mut doc, handle, "Zoom in");
+		assert!(handle.is_open(&doc), "a click keeps it open");
+		press(&mut doc, Key::Home);
+		assert_eq!(focused(&doc), "Zoom in");
+		press(&mut doc, Key::Enter);
+		assert!(handle.is_open(&doc), "so does ⏎");
+		assert_eq!(*log.borrow(), ["Zoom in", "Zoom in", "Zoom in"]);
+		click(&mut doc, handle, "Zoom to fit");
+		assert!(!handle.is_open(&doc), "any other item closes it");
+		assert_eq!(*log.borrow(), ["Zoom in", "Zoom in", "Zoom in", "Zoom to fit", "closed"]);
+		assert_eq!(doc.focused(), Some(opener));
 	}
 
 	/// A menu opened beside the field a finger types in: the keys never
 	/// leave the field, so its keyboard stays up, and a row still runs.
 	#[test]
 	fn a_menu_keeping_focus_leaves_the_keys_where_they_were() {
+		let log = Rc::default();
 		let menu = Menu::default()
-			.item(item("Photo Library"))
-			.item(item("Take Photo"))
+			.item(item("Photo Library", &log))
+			.item(item("Take Photo", &log))
 			.keep_focus();
-		let (mut app, field, handle) = open(menu);
-		assert!(handle.is_open(&app.ui));
-		assert_eq!(app.ui.focused(), Some(field), "opening it");
-		app.ui.update(10_000.0);
+		let (mut doc, field, handle) = open(menu, Rc::clone(&log));
+		assert!(handle.is_open(&doc));
+		assert_eq!(doc.focused(), Some(field), "opening it");
+		doc.update(10_000.0);
 		// A pointer resting on a row highlights it, no more.
-		let row = app.ui.children(handle.root)[0];
-		let r = app.ui.rect(row);
+		let row = doc.children(handle.root)[0];
+		let r = doc.rect(row).raw();
 		let c = r.center();
-		Ui::handle_input(&mut app, InputEvent::PointerMove {
+		doc.handle_input(InputEvent::PointerMove {
 			x:       c.x,
 			y:       c.y,
 			pointer: Pointer::MOUSE,
 			mods:    Modifiers::default(),
 		});
-		assert!(app.ui.has_class(row, "sel"));
-		assert_eq!(app.ui.focused(), Some(field), "pointing in it");
-		click(&mut app, handle, "Take Photo");
-		assert_eq!(*app.log.borrow(), ["Take Photo", "closed"]);
-		assert!(!handle.is_open(&app.ui));
-		assert_eq!(app.ui.focused(), Some(field), "and choosing in it");
+		assert!(doc.has_class(row, "sel"));
+		assert_eq!(doc.focused(), Some(field), "pointing in it");
+		click(&mut doc, handle, "Take Photo");
+		assert_eq!(*log.borrow(), ["Take Photo", "closed"]);
+		assert!(!handle.is_open(&doc));
+		assert_eq!(doc.focused(), Some(field), "and choosing in it");
 	}
 
 	#[test]
 	fn a_chosen_item_blinks_and_its_menu_fades_before_it_goes() {
-		let (mut app, opener, handle) = open(Menu::default().item(item("Copy")).item(item("Paste")));
-		press(&mut app, Key::Down);
-		let row = app.ui.focused().expect("the first item");
-		press(&mut app, Key::Enter);
-		assert!(!handle.is_open(&app.ui), "closed for the app at once");
-		assert_eq!(app.ui.focused(), Some(opener), "the keys are back where they were");
-		assert!(app.ui.contains(handle.root), "still drawn while it fades");
-		assert!(app.ui.has_class(handle.root, "closing"));
-		assert!(app.ui.has_class(row, "chosen"), "the chosen item blinks");
-		assert!(app.ui.attr(handle.root, "inert").is_some(), "and takes no more input");
-		assert_eq!(*app.log.borrow(), ["Copy", "closed"]);
-		app.ui
-			.update(super::MENU_BLINK_MS + super::MENU_FADE_MS + 1.0);
-		stencil_ui::run_callbacks(&mut app);
-		assert!(!app.ui.contains(handle.root), "gone after the blink and the fade");
+		let log = Rc::default();
+		let (mut doc, opener, handle) = open(
+			Menu::default()
+				.item(item("Copy", &log))
+				.item(item("Paste", &log)),
+			Rc::clone(&log),
+		);
+		press(&mut doc, Key::Down);
+		let row = doc.focused().expect("the first item");
+		press(&mut doc, Key::Enter);
+		assert!(!handle.is_open(&doc), "closed for the caller at once");
+		assert_eq!(doc.focused(), Some(opener), "the keys are back where they were");
+		assert!(doc.contains(handle.root), "still drawn while it fades");
+		assert!(doc.has_class(handle.root, "closing"));
+		assert!(doc.has_class(row, "chosen"), "the chosen item blinks");
+		assert!(doc.attr(handle.root, "inert").is_some(), "and takes no more input");
+		assert_eq!(*log.borrow(), ["Copy", "closed"]);
+		for t in [super::MENU_BLINK_MS + 1.0, 600.0, 616.0, 632.0] {
+			doc.update(t);
+			doc.run_callbacks();
+		}
+		assert!(!doc.contains(handle.root), "gone after the blink and the fade");
 	}
 
 	#[test]
 	fn an_action_closing_its_own_menu_still_leaves_with_the_exit() {
+		let log: Rc<RefCell<Vec<String>>> = Rc::default();
 		let slot: Rc<RefCell<Option<MenuHandle>>> = Rc::default();
 		let own = Rc::clone(&slot);
-		let split = MenuItem::new("Split").on_click(move |app: &mut App| {
+		let split = MenuItem::new("Split").on_click(move |doc: &mut Document| {
 			if let Some(menu) = *own.borrow() {
-				menu.close(&mut app.ui);
+				menu.close(doc);
 			}
 		});
-		let (mut app, opener, handle) = open(Menu::default().item(split));
+		let (mut doc, opener, handle) = open(Menu::default().item(split), Rc::clone(&log));
 		*slot.borrow_mut() = Some(handle);
-		press(&mut app, Key::Down);
-		press(&mut app, Key::Enter);
-		assert!(!handle.is_open(&app.ui), "closed for the app by its own action");
-		assert!(app.ui.contains(handle.root), "its exit still plays");
-		assert_eq!(app.ui.focused(), Some(opener));
-		assert_eq!(*app.log.borrow(), ["closed"]);
-		app.ui
-			.update(super::MENU_BLINK_MS + super::MENU_FADE_MS + 1.0);
-		stencil_ui::run_callbacks(&mut app);
-		assert!(!app.ui.contains(handle.root));
+		press(&mut doc, Key::Down);
+		press(&mut doc, Key::Enter);
+		assert!(!handle.is_open(&doc), "closed for the caller by its own action");
+		assert!(doc.contains(handle.root), "its exit still plays");
+		assert_eq!(doc.focused(), Some(opener));
+		assert_eq!(*log.borrow(), ["closed"]);
+		for t in [super::MENU_BLINK_MS + 1.0, 600.0, 616.0, 632.0] {
+			doc.update(t);
+			doc.run_callbacks();
+		}
+		assert!(!doc.contains(handle.root));
 	}
 
 	#[test]
-	fn a_written_shortcut_becomes_a_plain_glyph_string() {
-		let (app, _, handle) = open(Menu::default().item(item("Copy").keys("⇧⌘C")));
-		let keys = app.ui.query_all(".mi > .sub .kbds.plain").expect("parses");
-		let keys: Vec<String> = keys.iter().map(|&n| app.ui.text_content(n)).collect();
+	fn an_icon_and_a_written_shortcut_survive_in_opposite_slots() {
+		let log = Rc::default();
+		let copy = item("Copy", &log).lead(Icon::Copy).keys("⇧⌘C");
+		let (doc, _, handle) = open(Menu::default().item(copy), log);
+		let icons = doc.query_all(".mi [part=lead] svg").expect("parses");
+		let &[root] = icons.as_slice() else {
+			panic!("expected one leading icon")
+		};
+		assert_eq!(IconHandle { root }.current(&doc), Some(Icon::Copy.any()));
+		let keys = doc.query_all(".mi > .sub .kbds.plain").expect("parses");
+		let keys: Vec<String> = keys.iter().map(|&n| doc.text_content(n)).collect();
 		assert_eq!(keys, ["⇧⌘C"]);
-		assert!(handle.is_open(&app.ui));
+		assert!(handle.is_open(&doc));
 	}
 
 	#[test]
 	fn escape_closes_and_disabled_clicks_are_ignored() {
-		let menu = Menu::default().item(item("Delete").danger().disabled(true));
-		let (mut app, opener, handle) = open(menu);
-		press(&mut app, Key::Enter);
-		assert!(handle.is_open(&app.ui));
-		press(&mut app, Key::Escape);
-		assert!(!handle.is_open(&app.ui));
-		assert_eq!(*app.log.borrow(), ["closed"]);
-		assert_eq!(app.ui.focused(), Some(opener));
+		let log = Rc::default();
+		let menu = Menu::default().item(item("Delete", &log).danger().disabled(true));
+		let (mut doc, opener, handle) = open(menu, Rc::clone(&log));
+		press(&mut doc, Key::Enter);
+		assert!(handle.is_open(&doc));
+		press(&mut doc, Key::Escape);
+		assert!(!handle.is_open(&doc));
+		assert_eq!(*log.borrow(), ["closed"]);
+		assert_eq!(doc.focused(), Some(opener));
 	}
 
 	#[test]
 	fn a_press_on_a_surface_keeping_it_closes_the_menu_opened_from_there() {
-		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
-		app.ui.set_viewport(800.0, 600.0, 1.0);
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
 		// A canvas: focused when the menu opened, it keeps every press to
 		// itself and takes focus back.
-		let body = app.ui.body();
-		let canvas = app.ui.create(Tag::Div);
-		app.ui.append(body, canvas);
-		app.ui.set_attr(canvas, "tabindex", "0");
-		app.ui
-			.set_style(canvas, "position:fixed;left:400px;top:300px;width:100px;height:100px");
-		app.ui
-			.on(canvas, EventKind::PointerDown, move |app: &mut App, ev: &mut Event| {
-				ev.prevent();
-				ev.stop();
-				app.ui.focus(canvas);
-			});
-		app.ui.focus(canvas);
-		let log = Rc::clone(&app.log);
-		let handle = rows(2, "Copy")
-			.on_close(move |_: &mut App| log.borrow_mut().push("closed".into()))
-			.open(&mut app.ui, 10.0, 10.0);
-		app.ui.update(0.0);
+		let body = doc.body();
+		let canvas = doc.create(Tag::Div);
+		doc.append(body, canvas);
+		doc.set_attr(canvas, "tabindex", "0");
+		doc.set_style(canvas, "position:fixed;left:400px;top:300px;width:100px;height:100px");
+		doc.on(canvas, EventKind::PointerDown, move |doc: &mut Document, ev: &mut Event| {
+			ev.prevent();
+			ev.stop();
+			doc.focus(canvas);
+		});
+		doc.focus(canvas);
+		let log: Rc<RefCell<Vec<String>>> = Rc::default();
+		let close_log = Rc::clone(&log);
+		let handle = rows(2, "Copy", &log)
+			.on_close(move |_| close_log.borrow_mut().push("closed".into()))
+			.open(&mut doc, 10.0, 10.0);
+		doc.update(0.0);
 		let down = InputEvent::PointerDown {
 			x:       450.0,
 			y:       350.0,
@@ -1949,38 +1785,34 @@ mod tests {
 			pointer: Pointer::MOUSE,
 			mods:    Modifiers::default(),
 		};
-		Ui::handle_input(&mut app, down);
-		assert!(!handle.is_open(&app.ui));
-		assert_eq!(*app.log.borrow(), ["closed"]);
-		assert_eq!(app.ui.focused(), Some(canvas));
+		doc.handle_input(down);
+		assert!(!handle.is_open(&doc));
+		assert_eq!(*log.borrow(), ["closed"]);
+		assert_eq!(doc.focused(), Some(canvas));
 	}
 
 	/// Opens a menu with a submenu at (100, 50) under `zoom`, then its
 	/// submenu: the menu's top-left and the submenu's offset from it.
 	fn zoomed(zoom: f32) -> (Vec2, Vec2) {
-		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
-		app.ui
-			.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"));
-		app.ui.set_viewport(1600.0, 1200.0, 1.0);
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"));
+		doc.set_viewport(1600.0, 1200.0, 1.0);
+		let log = Rc::default();
 		let menu = Menu::default()
-			.item(item("Open"))
-			.item(MenuItem::submenu("Export", vec![item("CSV")]));
-		let handle = menu.open(&mut app.ui, 100.0, 50.0);
+			.item(item("Open", &log))
+			.item(MenuItem::submenu("Export", vec![item("CSV", &log)]));
+		let handle = menu.open(&mut doc, 100.0, 50.0);
 		for key in [Key::Down, Key::Down, Key::Right] {
-			press(&mut app, key);
+			press(&mut doc, key);
 		}
 		// Past the opening animations (they start on the first frame):
 		// rects without their scale.
-		app.ui.update(0.0);
-		app.ui.update(10_000.0);
-		let r = app.ui.rect(handle.root);
-		let sub = app
-			.ui
-			.focused()
-			.and_then(|f| app.ui.parent(f))
-			.expect("submenu");
-		let s = app.ui.rect(sub);
+		doc.update(0.0);
+		doc.update(10_000.0);
+		let r = doc.rect(handle.root).raw();
+		let sub = doc.focused().and_then(|f| doc.parent(f)).expect("submenu");
+		let s = doc.rect(sub).raw();
 		(r.origin(), s.origin() - r.origin())
 	}
 
@@ -1996,5 +1828,90 @@ mod tests {
 				"the submenu sits as at zoom 1, scaled: {double:?} {plain:?}"
 			);
 		}
+	}
+
+	/// A menu owned by a pane mounts its `.pop` in that pane's slot, not the
+	/// body, and goes with the pane.
+	#[test]
+	fn an_owned_menu_mounts_in_its_owner_and_leaves_with_it() {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let pane = doc.create(Tag::Div);
+		doc.append(body, pane);
+		let anchor = doc.create(Tag::Button);
+		doc.append(pane, anchor);
+		let log = Rc::default();
+		let handle = rows(3, "row", &log)
+			.open_below_owned(&mut doc, PopoverOwner::Node(pane), anchor)
+			.expect("live owner");
+		doc.update(0.0);
+		assert_eq!(doc.parent(handle.root), Some(pane), "keeps its slot under the owner");
+		assert_eq!(doc.top_layer(), Some(handle.root));
+		doc.remove(pane);
+		doc.update(0.0);
+		assert!(doc.top_layer().is_none(), "goes with its owner");
+	}
+
+	/// A document with a live anchor and the retained menu mounted with `open`.
+	fn retained(open: bool) -> (Document, NodeId, NodeId, MenuSpec) {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let anchor = doc.create(Tag::Button);
+		doc.append(body, anchor);
+		doc.update(0.0);
+		let spec = MenuSpec {
+			items: vec![MenuItemSpec::Row(MenuRow {
+				key: "one".into(),
+				label: "One".into(),
+				..MenuRow::default()
+			})],
+			..MenuSpec::default()
+		};
+		let host =
+			doc.mount_component::<Menu<()>>(body, MenuProps { open, spec: Some(&spec), anchor });
+		(doc, host, anchor, spec)
+	}
+
+	/// The popup belongs to the retained host: removing only the host takes it
+	/// away, though the anchor it hung from is still there.
+	#[test]
+	fn a_removed_menu_host_takes_its_popup_away() {
+		let (mut doc, host, anchor, _) = retained(true);
+		doc.update(0.0);
+		doc.run_callbacks();
+		let popup = doc.top_layer().expect("the menu opened");
+		assert_eq!(doc.parent(popup), Some(host), "owned by its host");
+		doc.remove(host);
+		doc.update(0.0);
+		assert!(doc.contains(anchor), "the anchor survives");
+		assert!(!doc.contains(popup), "the popup went with its host");
+		assert!(doc.top_layer().is_none());
+	}
+
+	/// Controlled `open`: the user dismissing the menu leaves an unchanged
+	/// `open` not reopening it; clearing it and asking again does.
+	#[test]
+	fn a_dismissed_retained_menu_does_not_reopen_on_an_unchanged_open() {
+		let (mut doc, host, anchor, spec) = retained(true);
+		doc.update(0.0);
+		doc.run_callbacks();
+		assert!(doc.top_layer().is_some(), "open");
+		press(&mut doc, Key::Escape);
+		doc.update(0.0);
+		doc.run_callbacks();
+		assert!(doc.top_layer().is_none(), "the user dismissed it");
+		doc.patch_component::<Menu<()>>(host, MenuProps { open: true, spec: Some(&spec), anchor });
+		doc.update(0.0);
+		doc.run_callbacks();
+		assert!(doc.top_layer().is_none(), "an unchanged open does not reopen it");
+		doc.patch_component::<Menu<()>>(host, MenuProps { open: false, spec: Some(&spec), anchor });
+		doc.patch_component::<Menu<()>>(host, MenuProps { open: true, spec: Some(&spec), anchor });
+		doc.update(0.0);
+		doc.run_callbacks();
+		assert!(doc.top_layer().is_some(), "a fresh edge opens it again");
 	}
 }

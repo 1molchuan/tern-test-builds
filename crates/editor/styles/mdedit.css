@@ -3,7 +3,8 @@
    look) in a centered reading column on the block's surface; the caret and
    selection are painted by `.mde-over`. */
 
-.mde {
+@scope (.mde, .pop.mde-slash, .pop.mde-bubble, .pop.mde-turn, .pop.mde-block-menu, .pip-glance, .ed) {
+:scope.mde {
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -55,13 +56,8 @@
 	z-index: 2;
 }
 /* The mode toggle's cross-fade (opacity only; the anchor line holds still). */
-.mde.mde-enter .mde-col {
+:scope.mde.mde-enter .mde-col {
 	animation: mdeFade 0.15s var(--ease);
-}
-@keyframes mdeFade {
-	from {
-		opacity: 0;
-	}
 }
 
 /* IME composition at the caret, over the text after it (placed and sized
@@ -134,7 +130,7 @@
    pointer. The glass holds the padding and clips to its rounded shape; only
    the list inside scrolls (its max-height is the room `chrome/slash.rs`
    finds), so rows never reach the edge and the overscroll stays in it. */
-.pop.mde-slash {
+:scope.pop.mde-slash {
 	position: absolute;
 	z-index: 5;
 	display: flex;
@@ -225,7 +221,7 @@
 /* A row of kit icon buttons on glass over the selection (`position:
    absolute` in the column, left/top from `chrome/bubble.rs`); `.below` when
    it flipped under the selection. Never wraps: its width is its content's. */
-.pop.mde-bubble {
+:scope.pop.mde-bubble {
 	position: absolute;
 	z-index: 6;
 	display: flex;
@@ -271,12 +267,6 @@
 		}
 	}
 }
-@keyframes mdeBubbleIn {
-	from {
-		opacity: 0;
-		transform: scale(0.97);
-	}
-}
 /* Turn into: the selection's kind and a chevron. */
 .mde-bubble-turn {
 	display: flex;
@@ -306,7 +296,7 @@
 	background: var(--l2);
 }
 /* Its menu scrolls inside the room the pane gives it. */
-.pop.mde-turn {
+:scope.pop.mde-turn {
 	min-width: 200px;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
@@ -407,7 +397,7 @@
 }
 /* The block menu and its Turn into menu: kit glass placed inside the pane;
    capped to the room there, the rows scroll inside the rounded glass. */
-.pop.mde-block-menu {
+:scope.pop.mde-block-menu {
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
@@ -534,7 +524,7 @@
 }
 
 /* Language chip: the code head's label reads as a quiet flat button. */
-.mde.editable .md .code > .code-head > span:first-child {
+:scope.mde.editable .md .code > .code-head > span:first-child {
 	height: 20px;
 	margin-left: -8px;
 	padding: 0 8px;
@@ -627,8 +617,21 @@
 
 /* reading copy in a file block: the house copy size (14/20), not the docs site's 15.5/1.72, and ink
    from the theme rather than a light-only literal */
-.ed .md {
+:scope.ed .md {
 	font-size: var(--fs-copy, 14px);
 	line-height: 1.5;
 	color: light-dark(var(--t1), var(--t2));
+}
+}
+
+@keyframes mdeFade {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes mdeBubbleIn {
+	from {
+		opacity: 0;
+		transform: scale(0.97);
+	}
 }

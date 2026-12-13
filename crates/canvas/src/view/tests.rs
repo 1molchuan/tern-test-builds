@@ -1,9 +1,10 @@
 //! The view over a real editor and document, driven by `stencil-ui` input
 //! the way a window drives it.
 
+use std::{cell::RefCell, rc::Rc};
+
 use stencil_ui::{
-	HasUi, InputEvent, Key, Modifiers, Physical, Pointer as UiPointer, PointerButton, PointerType,
-	Ui, run_callbacks,
+	Document, InputEvent, Key, Modifiers, Physical, Pointer as UiPointer, PointerButton, PointerType,
 };
 
 use super::*;
@@ -11,25 +12,9 @@ use crate::model::{Color, Geo, Ids, Kind, Label, Shape, Swatch, ZIndex};
 
 /// A host with one canvas, logging its events.
 struct App {
-	ui:   Ui<Self>,
+	ui:   Document,
 	view: Option<CanvasView>,
-	log:  Vec<CanvasEvent>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-impl CanvasHost for App {
-	fn canvas(&mut self, key: u64) -> Option<&mut CanvasView> {
-		(key == 1).then_some(self.view.as_mut()).flatten()
-	}
-
-	fn canvas_event(&mut self, _key: u64, event: CanvasEvent) {
-		self.log.push(event);
-	}
+	log:  Rc<RefCell<Vec<CanvasEvent>>>,
 }
 
 /// A 200×100 box labelled "Old" at page (100, 100).
@@ -57,14 +42,20 @@ fn boxed() -> Snapshot {
 impl App {
 	/// A 1200×600 window (the wide layout) holding canvas 1 over `snapshot`.
 	fn new(snapshot: Snapshot, options: Options) -> Self {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_compiled(&SHEET);
 		ui.set_viewport(1200.0, 600.0, 1.0);
 		let body = ui.body();
 		ui.set_style(body, "margin:0;width:1200px;height:600px;position:relative");
 		let editor = Editor::new(snapshot, 3);
-		let view = CanvasView::mount(&mut ui, body, 1, editor, options);
-		let mut app = Self { ui, view: Some(view), log: Vec::new() };
+		let view = CanvasView::mount(&mut ui, body, editor, options);
+		let log = Rc::new(RefCell::new(Vec::new()));
+		let sink = Rc::clone(&log);
+		ui.on_action::<CanvasEvent>(view.root(), move |_, event| {
+			sink.borrow_mut().push(event.clone());
+			true
+		});
+		let mut app = Self { ui, view: Some(view), log };
 		app.frame();
 		app
 	}
@@ -73,14 +64,14 @@ impl App {
 	fn frame(&mut self) {
 		let now = self.ui.now + 16.0;
 		self.ui.update(now);
-		run_callbacks(self);
+		self.ui.run_callbacks();
 		let now = self.ui.now;
 		self.ui.update(now);
 	}
 
 	fn input(&mut self, event: InputEvent) {
-		Ui::handle_input(self, event);
-		Ui::dispatch_pending(self);
+		self.ui.handle_input(event);
+		self.ui.dispatch_pending();
 		self.frame();
 	}
 
@@ -97,13 +88,13 @@ impl App {
 			.set_style(body, format!("margin:0;width:{width}px;height:600px;position:relative"));
 		self.frame();
 		self.ui.begin_layout_batch();
-		stencil_ui::finish_layout(self, |_| {});
+		self.ui.finish_layout(|_| {});
 		self.frame();
 	}
 
 	/// Clicks `node`'s center.
 	fn click(&mut self, node: NodeId) {
-		let r = self.ui.rect(node).center();
+		let r = self.ui.rect(node).raw().center();
 		self.down(r.x, r.y, PointerButton::Primary, MOUSE);
 		self.up(r.x, r.y, MOUSE);
 	}
@@ -145,6 +136,7 @@ impl App {
 	fn changed(&self) -> bool {
 		self
 			.log
+			.borrow()
 			.iter()
 			.any(|e| matches!(e, CanvasEvent::Changed(c) if !c.is_empty()))
 	}
@@ -152,8 +144,9 @@ impl App {
 	/// Opens the selected box's label in place.
 	fn edit_label(&mut self) {
 		let id = self.view().editor().doc().paint_order()[0];
-		CanvasView::edit(self, 1, |e, _| e.select(&[id]));
-		assert!(CanvasView::run(self, 1, Command::EditText));
+		let view = self.view().clone();
+		view.edit(&mut self.ui, |e, _| e.select(&[id]));
+		assert!(view.run(&mut self.ui, Command::EditText));
 		self.frame();
 	}
 
@@ -181,12 +174,13 @@ fn a_scaled_ancestor_leaves_the_visible_page_area_unscaled() {
 		 transform-origin:0 0",
 	);
 	app.frame();
-	assert!(CanvasView::sync_view(&mut app, 1));
-	let surface = app.view().surface();
+	let view = app.view().clone();
+	view.sync_view(&mut app.ui);
+	let surface = view.surface();
 	let size = app.ui.box_size(surface);
 	assert!(size.w > 500.0, "surface laid out unscaled");
-	let view = app.view().editor().view();
-	assert_eq!(view, DVec2::from(size.as_dsize()), "the view the painter draws");
+	let visible = view.editor().view();
+	assert_eq!(visible, DVec2::from(size.as_dsize()), "the view the painter draws");
 }
 
 #[test]
@@ -194,7 +188,8 @@ fn a_stroke_drawn_with_the_mouse_lands_and_is_reported() {
 	let mut app = App::new(Snapshot::default(), Options::default());
 	let hint = app.view().inner.hint;
 	assert!(app.ui.attr(hint, "hidden").is_none(), "an empty canvas shows its hint");
-	assert!(CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw)));
+	let view = app.view().clone();
+	assert!(view.run(&mut app.ui, Command::Tool(Tool::Draw)));
 	app.down(100.0, 100.0, PointerButton::Primary, MOUSE);
 	for i in 1..=12 {
 		app.moved(100.0 + 10.0 * i as f32, 100.0 + 4.0 * i as f32, MOUSE);
@@ -208,8 +203,9 @@ fn a_stroke_drawn_with_the_mouse_lands_and_is_reported() {
 #[test]
 fn the_pen_eraser_erases_from_the_draw_tool_through_its_release_hand_a9() {
 	let mut app = App::new(boxed(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
-	let camera = app.view().editor().camera();
+	let view = app.view().clone();
+	view.run(&mut app.ui, Command::Tool(Tool::Draw));
+	let camera = view.editor().camera();
 	let edge = camera.to_view(stencil_math::DVec2::new(100.0, 150.0));
 	let (x, y) = (edge.x as f32, edge.y as f32);
 	let pen = UiPointer { kind: PointerType::Pen, id: 4, pressure: 0.6, eraser: true, ..MOUSE };
@@ -238,7 +234,8 @@ fn typing_shows_live_and_escape_keeps_it_as_one_step() {
 	assert!(app.view().editor().editing().is_none());
 	assert!(app.ui.attr(text, "hidden").is_some());
 	assert_eq!(app.ui.focused(), Some(app.view().surface()), "the canvas has the keys back");
-	assert!(CanvasView::run(&mut app, 1, Command::Undo));
+	let view = app.view().clone();
+	assert!(view.run(&mut app.ui, Command::Undo));
 	assert_eq!(app.label(), "Old", "one undo takes the whole edit back");
 }
 
@@ -267,7 +264,8 @@ fn command_enter_commits_and_blur_after_an_escape_commits_nothing() {
 	assert_eq!(app.label(), "Saved");
 	app.edit_label();
 	let text = app.text();
-	CanvasView::edit(&mut app, 1, |e, _| e.key_down(&Key::Escape, Modifiers::default()));
+	let view = app.view().clone();
+	view.edit(&mut app.ui, |e, _| e.key_down(&Key::Escape, Modifiers::default()));
 	app.ui.set_input_value(text, "Discarded");
 	app.ui.blur();
 	app.frame();
@@ -277,13 +275,14 @@ fn command_enter_commits_and_blur_after_an_escape_commits_nothing() {
 #[test]
 fn losing_focus_mid_drag_abandons_the_gesture_hand_a8() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Geo(Form::Rect)));
+	let view = app.view().clone();
+	view.run(&mut app.ui, Command::Tool(Tool::Geo(Form::Rect)));
 	app.down(100.0, 100.0, PointerButton::Primary, MOUSE);
 	app.moved(200.0, 180.0, MOUSE);
 	app.ui.blur();
 	app.frame();
 	app.frame();
-	assert!(app.log.contains(&CanvasEvent::Focus(false)));
+	assert!(app.log.borrow().contains(&CanvasEvent::Focus(false)));
 	assert!(app.view().inner.state.borrow().pressed.is_empty());
 	app.up(260.0, 220.0, MOUSE);
 	assert_eq!(app.shapes(), 0, "the abandoned rectangle never lands");
@@ -299,7 +298,7 @@ fn a_secondary_press_asks_for_the_object_menu_at_the_pointer() {
 		.to_view(stencil_math::DVec2::new(200.0, 150.0));
 	app.down(at.x as f32, at.y as f32, PointerButton::Secondary, MOUSE);
 	app.up(at.x as f32, at.y as f32, MOUSE);
-	let menu = app.log.iter().find_map(|e| match e {
+	let menu = app.log.borrow().iter().find_map(|e| match e {
 		CanvasEvent::Menu { x, y, facts } => Some((*x, *y, *facts)),
 		_ => None,
 	});
@@ -338,25 +337,29 @@ fn copy_and_cut_keys_hand_the_clip_to_the_host() {
 	let accel = Modifiers { primary: true, ..Modifiers::default() };
 	app.key(Key::Char('a'), accel);
 	app.key(Key::Char('x'), accel);
-	let clip = app.log.iter().find_map(|e| match e {
+	let clip = app.log.borrow().iter().find_map(|e| match e {
 		CanvasEvent::Copied(clip) => Some(clip.clone()),
 		_ => None,
 	});
 	let clip = clip.expect("the clip reaches the host");
 	assert_eq!(clip.ids.len(), 1);
 	assert_eq!(app.shapes(), 0, "a cut removes the selection");
-	assert!(CanvasView::paste(&mut app, 1, Paste::Clip(clip.data), None));
+	let view = app.view().clone();
+	assert!(view.paste(&mut app.ui, Paste::Clip(clip.data), None));
 	assert_eq!(app.shapes(), 1);
 }
 
 #[test]
 fn copy_and_export_as_hand_the_host_the_selection_or_the_whole_canvas() {
 	let mut empty = App::new(Snapshot::default(), Options::default());
-	assert!(!CanvasView::menu_command(&mut empty, 1, MenuCommand::CopyAs(ImageFormat::Png)));
-	assert!(!CanvasView::menu_command(&mut empty, 1, MenuCommand::ExportAs(ImageFormat::Svg)));
+	let empty_view = empty.view().clone();
+	assert!(!empty_view.menu_command(&mut empty.ui, MenuCommand::CopyAs(ImageFormat::Png)));
+	assert!(!empty_view.menu_command(&mut empty.ui, MenuCommand::ExportAs(ImageFormat::Svg)));
+	empty.frame();
 	assert!(
 		!empty
 			.log
+			.borrow()
 			.iter()
 			.any(|e| matches!(e, CanvasEvent::CopyAs(_) | CanvasEvent::Export(_))),
 		"an empty canvas has nothing to hand over"
@@ -369,17 +372,21 @@ fn copy_and_export_as_hand_the_host_the_selection_or_the_whole_canvas() {
 	other.y = 100.0;
 	snapshot.shapes.push(other);
 	let mut app = App::new(snapshot, Options::default());
-	assert!(CanvasView::menu_command(&mut app, 1, MenuCommand::ExportAs(ImageFormat::Svg)));
-	assert!(CanvasView::menu_command(&mut app, 1, MenuCommand::CopyAs(ImageFormat::Svg)));
-	assert_eq!(app.log[app.log.len() - 2..], [
+	let view = app.view().clone();
+	assert!(view.menu_command(&mut app.ui, MenuCommand::ExportAs(ImageFormat::Svg)));
+	assert!(view.menu_command(&mut app.ui, MenuCommand::CopyAs(ImageFormat::Svg)));
+	app.frame();
+	let log = app.log.borrow();
+	assert_eq!(log[log.len() - 2..], [
 		CanvasEvent::Export(Export::Svg),
 		CanvasEvent::CopyAs(ImageFormat::Svg)
 	]);
+	drop(log);
 	let App { ui, view, .. } = &mut app;
 	let view = view.as_ref().expect("mounted");
-	let paths = |ui: &mut Ui<App>| {
+	let paths = |doc: &mut stencil_ui::Document| {
 		view
-			.svg(false, &mut ui.fonts)
+			.svg(false, &mut doc.fonts)
 			.expect("draws")
 			.matches("<path ")
 			.count()
@@ -400,8 +407,19 @@ fn shift_command_c_copies_as_png() {
 	let accel = Modifiers { primary: true, ..Modifiers::default() };
 	app.key(Key::Char('a'), accel);
 	app.key(Key::Char('C'), Modifiers { shift: true, ..accel });
-	assert!(app.log.contains(&CanvasEvent::CopyAs(ImageFormat::Png)));
-	assert!(!app.log.iter().any(|e| matches!(e, CanvasEvent::Copied(_))), "not a plain copy");
+	assert!(
+		app.log
+			.borrow()
+			.contains(&CanvasEvent::CopyAs(ImageFormat::Png))
+	);
+	assert!(
+		!app
+			.log
+			.borrow()
+			.iter()
+			.any(|e| matches!(e, CanvasEvent::Copied(_))),
+		"not a plain copy"
+	);
 }
 
 #[test]
@@ -410,8 +428,9 @@ fn shift_command_v_lands_the_paste_it_brings_in_place() {
 	let surface = app.view().surface();
 	app.ui.focus(surface);
 	let id = app.view().editor().doc().paint_order()[0];
-	CanvasView::edit(&mut app, 1, |e, _| e.select(&[id]));
-	let clip = CanvasView::copy(&mut app, 1).expect("clip");
+	let view = app.view().clone();
+	view.edit(&mut app.ui, |e, _| e.select(&[id]));
+	let clip = view.copy().expect("clip");
 	let x = |app: &App| {
 		let editor = app.view().editor();
 		editor.doc().shape(editor.selection()[0]).expect("pasted").x
@@ -425,9 +444,9 @@ fn shift_command_v_lands_the_paste_it_brings_in_place() {
 		custom: vec![(crate::editor::CLIP_TYPE.to_owned(), clip.data)],
 		..stencil_ui::ClipboardData::default()
 	};
-	assert!(CanvasView::paste_board(&mut app, 1, &board, None, false));
+	assert!(view.paste_board(&mut app.ui, &board, None, false));
 	assert_eq!(x(&app), original, "in place, over the original");
-	assert!(CanvasView::paste_board(&mut app, 1, &board, None, false));
+	assert!(view.paste_board(&mut app.ui, &board, None, false));
 	assert_ne!(x(&app), original, "a plain paste after it steps aside");
 }
 
@@ -454,24 +473,25 @@ fn the_chrome_follows_the_tool_and_runs_commands() {
 #[test]
 fn a_narrow_view_condenses_the_chrome_and_pops_the_style_panel_over_the_tools() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	let root = app.view().root();
-	let chrome = app.view().inner.chrome.as_ref().expect("chrome");
+	let view = app.view().clone();
+	let root = view.root();
+	let chrome = view.inner.chrome.as_ref().expect("chrome");
 	let (styler, style, pen, undo) =
 		(chrome.styler, chrome.style.root, chrome.tools[0].1, chrome.undo);
 	let bar = app.ui.parent(pen).expect("the tool bar");
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	view.run(&mut app.ui, Command::Tool(Tool::Draw));
 	assert!(!app.ui.has_class(root, "cv-narrow"), "1200 px is wide");
 	assert!(app.ui.attr(style, "hidden").is_none(), "the side panel shows for the pen");
 
 	app.resize(600.0);
 	assert!(app.ui.has_class(root, "cv-narrow") && !app.ui.has_class(root, "cv-tiny"));
 	assert!(app.ui.attr(style, "hidden").is_some(), "narrow: the popover waits for Style");
-	let (tools, nav) = (app.ui.rect(pen), app.ui.rect(undo));
+	let (tools, nav) = (app.ui.rect(pen).raw(), app.ui.rect(undo).raw());
 	assert!(nav.y + nav.h < tools.y, "the pill leaves the tool bar's row");
 	app.click(styler);
 	assert!(app.ui.attr(style, "hidden").is_none(), "Style opens the popover");
 	assert!(app.ui.has_class(styler, "on"));
-	let (panel, bar) = (app.ui.rect(style), app.ui.rect(bar));
+	let (panel, bar) = (app.ui.rect(style).raw(), app.ui.rect(bar).raw());
 	assert!(panel.y + panel.h <= bar.y, "the popover sits over the tool bar");
 	let surface = app.view().surface();
 	app.ui.focus(surface);
@@ -496,9 +516,10 @@ fn a_narrow_view_condenses_the_chrome_and_pops_the_style_panel_over_the_tools() 
 #[test]
 fn the_empty_hint_stays_away_from_the_lasso_and_the_laser() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	let hint = app.view().inner.hint;
+	let view = app.view().clone();
+	let hint = view.inner.hint;
 	for (tool, shown) in [(Tool::Lasso, false), (Tool::Laser, false), (Tool::Draw, true)] {
-		assert!(CanvasView::run(&mut app, 1, Command::Tool(tool)));
+		assert!(view.run(&mut app.ui, Command::Tool(tool)));
 		app.frame();
 		assert_eq!(app.ui.attr(hint, "hidden").is_none(), shown, "{tool:?}");
 	}
@@ -507,13 +528,14 @@ fn the_empty_hint_stays_away_from_the_lasso_and_the_laser() {
 #[test]
 fn the_more_button_shows_a_tool_that_left_the_bar_is_active() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	let more = app.view().inner.chrome.as_ref().expect("chrome").more;
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Laser));
+	let view = app.view().clone();
+	let more = view.inner.chrome.as_ref().expect("chrome").more;
+	view.run(&mut app.ui, Command::Tool(Tool::Laser));
 	app.frame();
 	assert!(!app.ui.has_class(more, "on"), "wide: the laser has its own button");
 	app.resize(600.0);
 	assert!(app.ui.has_class(more, "on"), "narrow: the laser is in the menu");
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Highlight));
+	view.run(&mut app.ui, Command::Tool(Tool::Highlight));
 	app.frame();
 	assert!(!app.ui.has_class(more, "on"));
 	app.resize(400.0);
@@ -527,13 +549,14 @@ fn menu_rows(app: &App) -> Vec<NodeId> {
 
 /// Chooses menu row `row` (the harness has no kit sheets to place menus).
 fn choose(app: &mut App, row: NodeId) {
-	Ui::click(app, row);
+	app.ui.click(row);
 	app.frame();
 }
 
 #[test]
 fn the_zoom_readout_opens_the_zoom_menu_and_a_double_click_resets() {
 	let mut app = App::new(boxed(), Options::default());
+	let view = app.view().clone();
 	let zoom = app.one(".cv-zoom");
 	app.click(zoom);
 	let rows = menu_rows(&app);
@@ -554,7 +577,7 @@ fn the_zoom_readout_opens_the_zoom_menu_and_a_double_click_resets() {
 	app.click(zoom);
 	app.click(zoom);
 	assert!(menu_rows(&app).is_empty(), "the readout toggles its menu");
-	let p = app.ui.rect(zoom).center();
+	let p = app.ui.rect(zoom).raw().center();
 	for clicks in [1, 2] {
 		let mods = Modifiers::default();
 		let button = PointerButton::Primary;
@@ -564,7 +587,7 @@ fn the_zoom_readout_opens_the_zoom_menu_and_a_double_click_resets() {
 	app.settle();
 	assert!((app.view().editor().camera().zoom - 1.0).abs() < 1e-6, "a double click is 100%");
 	assert!(menu_rows(&app).is_empty(), "and leaves no menu behind");
-	CanvasView::run(&mut app, 1, Command::SelectAll);
+	view.run(&mut app.ui, Command::SelectAll);
 	app.click(zoom);
 	assert!(!app.ui.has_class(menu_rows(&app)[4], "dis"), "a selection to zoom to");
 }
@@ -591,11 +614,11 @@ fn the_minimap_toggles_and_a_drag_in_it_pans_the_view() {
 	assert!(app.ui.attr(panel, "hidden").is_some(), "off at first, as tldraw's");
 	app.click(toggle);
 	assert!(app.view().minimap() && app.ui.attr(panel, "hidden").is_none());
-	assert!(app.log.contains(&CanvasEvent::Minimap(true)), "the host hears of it");
+	assert!(app.log.borrow().contains(&CanvasEvent::Minimap(true)), "the host hears of it");
 	// The whole page is in view, so the view's rectangle fills the fit: a
 	// press grabs it and a drag moves the view by the travel in page units.
 	let before = app.view().editor().camera();
-	let c = app.ui.rect(panel).center();
+	let c = app.ui.rect(panel).raw().center();
 	app.down(c.x, c.y, PointerButton::Primary, MOUSE);
 	assert_eq!(app.view().editor().camera(), before, "a press in the view's rectangle stays");
 	// The fit the press froze, with the view as the press measured it.
@@ -616,7 +639,7 @@ fn the_minimap_toggles_and_a_drag_in_it_pans_the_view() {
 	let rows = menu_rows(&app);
 	choose(&mut app, rows[5]);
 	assert!(!app.view().minimap() && app.ui.attr(panel, "hidden").is_some());
-	assert!(app.log.contains(&CanvasEvent::Minimap(false)));
+	assert!(app.log.borrow().contains(&CanvasEvent::Minimap(false)));
 }
 
 #[test]
@@ -640,13 +663,15 @@ fn back_to_content_shows_only_while_every_shape_is_out_of_view() {
 	let back = app.one(".cv-back");
 	assert!(app.ui.attr(back, "hidden").is_some(), "the box is in view");
 	let away = crate::camera::Camera { origin: DVec2::new(9000.0, 9000.0), zoom: 1.0 };
-	CanvasView::edit(&mut app, 1, |ed, _| ed.set_camera(away));
+	let view = app.view().clone();
+	view.edit(&mut app.ui, |ed, _| ed.set_camera(away));
 	assert!(app.ui.attr(back, "hidden").is_none(), "nothing in view: the way back shows");
 	app.click(back);
 	app.settle();
 	assert!(app.ui.attr(back, "hidden").is_some(), "the box is back in view");
 	let mut empty = App::new(Snapshot::default(), Options::default());
-	CanvasView::edit(&mut empty, 1, |ed, _| ed.set_camera(away));
+	let empty_view = empty.view().clone();
+	empty_view.edit(&mut empty.ui, |ed, _| ed.set_camera(away));
 	let back = empty.one(".cv-back");
 	assert!(empty.ui.attr(back, "hidden").is_some(), "an empty canvas has nothing to go back to");
 }
@@ -654,7 +679,8 @@ fn back_to_content_shows_only_while_every_shape_is_out_of_view() {
 #[test]
 fn a_selected_box_swaps_its_form_and_places_its_label_from_the_style_panel() {
 	let mut app = App::new(boxed(), Options::default());
-	CanvasView::run(&mut app, 1, Command::SelectAll);
+	let view = app.view().clone();
+	view.run(&mut app.ui, Command::SelectAll);
 	app.frame();
 	let pick = app.one(".cv-pick");
 	assert_eq!(app.attr(pick, "title").as_deref(), Some("Shape · Rectangle"));
@@ -675,18 +701,20 @@ fn a_selected_box_swaps_its_form_and_places_its_label_from_the_style_panel() {
 	app.click(top);
 	assert_eq!(geo(&app).1, crate::model::VAlign::Top);
 	assert!(app.ui.has_class(top, "on"));
-	CanvasView::run(&mut app, 1, Command::Undo);
-	CanvasView::run(&mut app, 1, Command::Undo);
+	view.run(&mut app.ui, Command::Undo);
+	view.run(&mut app.ui, Command::Undo);
 	assert_eq!(geo(&app).0, Form::Rect, "each change is one undo step");
 }
 
 #[test]
 fn input_on_the_canvas_closes_the_object_menu() {
 	let mut app = App::new(boxed(), Options::default());
-	let facts = app.view().editor().menu();
+	let view = app.view().clone();
+	let facts = view.editor().menu();
 	let open = |app: &App| !app.ui.query_all(".pop").expect("parses").is_empty();
 	for wheel in [false, true] {
-		CanvasView::open_menu(&mut app, 1, 600.0, 300.0, &facts);
+		view.open_menu(&mut app.ui, 600.0, 300.0, &facts);
+		app.frame();
 		assert!(open(&app), "the menu opens");
 		if wheel {
 			app.input(InputEvent::Wheel {
@@ -754,7 +782,7 @@ impl App {
 
 	/// A node's center, viewport px.
 	fn center(&mut self, node: NodeId) -> DVec2 {
-		let r = self.ui.rect(node);
+		let r = self.ui.rect(node).raw();
 		r.center().as_dvec2()
 	}
 }
@@ -762,7 +790,9 @@ impl App {
 #[test]
 fn a_pencil_squeeze_opens_the_palette_around_the_pen() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.view()
+		.clone()
+		.run(&mut app.ui, Command::Tool(Tool::Draw));
 	app.squeeze(500.0, 420.0);
 	assert!(app.palette_open());
 	let pen = DVec2::new(500.0, 420.0);
@@ -790,7 +820,9 @@ fn a_pencil_squeeze_opens_the_palette_around_the_pen() {
 #[test]
 fn choosing_an_instrument_switches_the_tool_and_the_pen_on_the_canvas_puts_it_away() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.view()
+		.clone()
+		.run(&mut app.ui, Command::Tool(Tool::Draw));
 	app.squeeze(500.0, 420.0);
 	let marker = app.one(".cv-pal-tool[aria-label=\"Highlighter\"]");
 	app.click(marker);
@@ -819,7 +851,9 @@ fn choosing_an_instrument_switches_the_tool_and_the_pen_on_the_canvas_puts_it_aw
 #[test]
 fn picking_a_color_sets_the_active_instruments_style() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.view()
+		.clone()
+		.run(&mut app.ui, Command::Tool(Tool::Draw));
 	app.squeeze(500.0, 420.0);
 	let ring = app.one(".cv-pal-color");
 	app.click(ring);
@@ -845,13 +879,13 @@ fn picking_a_color_sets_the_active_instruments_style() {
 	for _ in 0..40 {
 		app.frame();
 	}
-	let before = app.ui.rect(fly);
+	let before = app.ui.rect(fly).raw();
 	app.click(field);
 	let picked = app.view().editor().style().marker;
 	assert!(matches!(picked, Color::Rgba(_)), "a fixed color ({picked:?})");
 	let recent = app.one(".cv-pal-recent");
 	assert!(!app.ui.has_class(recent, "empty"), "the recent row shows");
-	let after = app.ui.rect(fly);
+	let after = app.ui.rect(fly).raw();
 	assert!((after.h - before.h).abs() < 0.5, "the flyout keeps its size");
 	let chips = app
 		.ui
@@ -864,7 +898,9 @@ fn picking_a_color_sets_the_active_instruments_style() {
 #[test]
 fn tapping_the_active_instrument_toggles_its_options() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Eraser));
+	app.view()
+		.clone()
+		.run(&mut app.ui, Command::Tool(Tool::Eraser));
 	app.squeeze(500.0, 420.0);
 	let eraser = app.one(".cv-pal-tool[aria-label=\"Eraser\"]");
 	app.click(eraser);
@@ -895,7 +931,9 @@ fn tapping_the_active_instrument_toggles_its_options() {
 #[test]
 fn the_pens_options_choose_its_type() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.view()
+		.clone()
+		.run(&mut app.ui, Command::Tool(Tool::Draw));
 	app.squeeze(500.0, 420.0);
 	let pen = app.one(".cv-pal-tool[aria-label=\"Pen\"]");
 	app.click(pen);
@@ -927,7 +965,9 @@ fn the_pens_options_choose_its_type() {
 fn a_narrow_views_flyouts_keep_off_the_pen_and_the_chrome() {
 	let mut app = App::new(Snapshot::default(), Options::default());
 	app.resize(390.0);
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.view()
+		.clone()
+		.run(&mut app.ui, Command::Tool(Tool::Draw));
 	let nav = {
 		let chrome = app.view().inner.chrome.as_ref().expect("chrome");
 		app.ui.parent(chrome.undo).expect("the view pill")
@@ -937,7 +977,7 @@ fn a_narrow_views_flyouts_keep_off_the_pen_and_the_chrome() {
 		let more = app.one(".cv-pal-btn[aria-label=\"Options\"]");
 		app.click(more);
 		let fly = app.one(".cv-pal-opts");
-		let (f, n) = (app.ui.rect(fly), app.ui.rect(nav));
+		let (f, n) = (app.ui.rect(fly).raw(), app.ui.rect(nav).raw());
 		let near = |px: f32, lo: f32, len: f32| px > lo - 16.0 && px < lo + len + 16.0;
 		assert!(!(near(x, f.x, f.w) && near(y, f.y, f.h)), "off the pen at ({x}, {y}): {f:?}");
 		let apart = f.x >= n.x + n.w || n.x >= f.x + f.w || f.y >= n.y + n.h || n.y >= f.y + f.h;
@@ -951,7 +991,9 @@ fn a_narrow_views_flyouts_keep_off_the_pen_and_the_chrome() {
 #[test]
 fn escape_closes_the_flyout_then_the_palette() {
 	let mut app = App::new(Snapshot::default(), Options::default());
-	CanvasView::run(&mut app, 1, Command::Tool(Tool::Eraser));
+	app.view()
+		.clone()
+		.run(&mut app.ui, Command::Tool(Tool::Eraser));
 	app.squeeze(500.0, 420.0);
 	let more = app.one(".cv-pal-btn[aria-label=\"Options\"]");
 	app.click(more);

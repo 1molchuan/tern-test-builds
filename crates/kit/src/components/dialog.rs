@@ -37,20 +37,42 @@
 use std::rc::Rc;
 
 use stencil_icons::{AnyIcon, IconSet};
-use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Document, EventKind, Key, NodeId, RetainedComponent, Sheet, Tag, sheet, ui};
 
-use super::{Segmented, SegmentedHandle};
+use super::{Segmented, SegmentedAction, SegmentedHandle, popup};
+
+/// The `data-component` identity of a mounted dialog's layer
+/// (`.mdl-layer`): its card, head, body and footer carry `::part()` hooks
+/// (`card`/`head`/`body`/`foot`/`error`). A dialog mounts under the scope it
+/// belongs to ([`Dialog::open`]) and is presented window-global.
+pub const DIALOG_HOST: &str = "kit-dialog";
+
+/// The [`Dialog`] host sheet (`:host`/`::part`).
+pub const DIALOG_HOST_SHEET: Sheet = sheet!("kit-dialog.css", "../../styles/kit-dialog.css");
+
+/// Typed action emitted on a mounted [`Dialog`]'s layer node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogAction {
+	/// The primary action was invoked (button click or `⌘⏎`).
+	Primary,
+	/// The dialog was dismissed (Esc, Cancel, ×, or backdrop when enabled).
+	Close,
+	/// A header tab was selected (`value`).
+	Tab(String),
+	/// An extra footer button was clicked (`label`).
+	Extra(String),
+}
 
 /// Dialog callback.
-type Callback<A> = Rc<dyn Fn(&mut A)>;
+type Callback = Rc<dyn Fn(&mut Document)>;
 /// Escape interceptor returning whether a wizard consumed the key.
-type OnEscape<A> = Rc<dyn Fn(&mut A) -> bool>;
+type OnEscape = Rc<dyn Fn(&mut Document) -> bool>;
 /// Tab change callback.
-type OnTab<A> = Rc<dyn Fn(&mut A, &str)>;
-/// Header tabs: `(value, label)` pairs, the current value, the callback.
-type Tabs<A> = (Vec<(String, String)>, String, OnTab<A>);
+type OnTab = Rc<dyn Fn(&mut Document, &str)>;
+/// Header tabs: `(value, label)` pairs, selection and optional effect.
+type Tabs = (Vec<(String, String)>, String, Option<OnTab>);
 /// Body builder.
-type Build<A> = Box<dyn FnOnce(&mut Ui<A>, NodeId)>;
+type Build = Box<dyn FnOnce(&mut Document, NodeId)>;
 
 /// A dialog's width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,7 +107,7 @@ pub enum Side {
 }
 
 /// A footer button besides Cancel and the primary action.
-struct Extra<A: 'static> {
+struct Extra {
 	/// Its label.
 	label:    String,
 	/// Its tooltip.
@@ -93,11 +115,11 @@ struct Extra<A: 'static> {
 	/// Where it sits.
 	side:     Side,
 	/// What it does (the dialog stays open).
-	on_click: Callback<A>,
+	on_click: Option<Callback>,
 }
 
 /// A modal dialog over one scope node; [`Dialog::open`] mounts it.
-pub struct Dialog<A: 'static> {
+pub struct Dialog {
 	/// Title.
 	title:               String,
 	/// Line under the title (`--t3`).
@@ -108,27 +130,33 @@ pub struct Dialog<A: 'static> {
 	alert:               bool,
 	/// Width.
 	size:                DialogSize,
-	/// Header tabs: `(value, label)` pairs, the current value, the callback.
-	tabs:                Option<Tabs<A>>,
-	/// Primary action label and callback.
-	primary:             Option<(String, Callback<A>)>,
+	/// Header tabs and their selection.
+	tabs:                Option<Tabs>,
+	/// Primary action label and optional effect.
+	primary:             Option<(String, Option<Callback>)>,
 	/// The primary action destroys something (`--bad` button).
 	danger:              bool,
 	/// Cancel button label (`None`: no Cancel button; Esc still cancels).
 	cancel:              Option<String>,
 	/// Other footer buttons.
-	extras:              Vec<Extra<A>>,
+	extras:              Vec<Extra>,
 	/// Intercepts Escape when a wizard can go back a step.
-	on_escape:           Option<OnEscape<A>>,
+	on_escape:           Option<OnEscape>,
 	/// Whether pressing the dimmed scope dismisses the dialog.
 	dismiss_on_backdrop: bool,
 	/// Runs when the user dismissed the dialog (Esc, Cancel, ×).
-	on_close:            Option<Callback<A>>,
+	on_close:            Option<Callback>,
 	/// Fills the body before focus moves in.
-	body:                Option<Build<A>>,
+	body:                Option<Build>,
 }
 
-impl<A: 'static> Dialog<A> {
+impl Default for Dialog {
+	fn default() -> Self {
+		Self::new("")
+	}
+}
+
+impl Dialog {
 	/// A dialog titled `title`.
 	pub fn new(title: impl Into<String>) -> Self {
 		Self {
@@ -147,6 +175,13 @@ impl<A: 'static> Dialog<A> {
 			on_close:            None,
 			body:                None,
 		}
+	}
+
+	/// Sets the title.
+	#[must_use]
+	pub fn title(mut self, title: impl Into<String>) -> Self {
+		self.title = title.into();
+		self
 	}
 
 	/// Sets the line under the title.
@@ -181,6 +216,14 @@ impl<A: 'static> Dialog<A> {
 		self
 	}
 
+	/// Header `(value, label)` pairs that emit [`DialogAction::Tab`] on
+	/// selection.
+	#[must_use]
+	pub fn tabs_action(mut self, tabs: Vec<(String, String)>, value: impl Into<String>) -> Self {
+		self.tabs = Some((tabs, value.into(), None));
+		self
+	}
+
 	/// Adds tabs (a segmented control) to the header: `(value, label)`
 	/// pairs, the current value, and the callback run with the new value
 	/// (the app swaps the body).
@@ -189,9 +232,17 @@ impl<A: 'static> Dialog<A> {
 		mut self,
 		tabs: Vec<(String, String)>,
 		value: impl Into<String>,
-		f: impl Fn(&mut A, &str) + 'static,
+		f: impl Fn(&mut Document, &str) + 'static,
 	) -> Self {
-		self.tabs = Some((tabs, value.into(), Rc::new(f)));
+		self.tabs = Some((tabs, value.into(), Some(Rc::new(f))));
+		self
+	}
+
+	/// A footer button and shortcut that emit [`DialogAction::Primary`].
+	/// The dialog stays open until the action succeeds and its owner closes it.
+	#[must_use]
+	pub fn primary_action(mut self, label: impl Into<String>) -> Self {
+		self.primary = Some((label.into(), None));
 		self
 	}
 
@@ -200,8 +251,8 @@ impl<A: 'static> Dialog<A> {
 	/// action succeeded ([`DialogHandle::close`]) or shows why not
 	/// ([`DialogHandle::set_error`]).
 	#[must_use]
-	pub fn primary(mut self, label: impl Into<String>, f: impl Fn(&mut A) + 'static) -> Self {
-		self.primary = Some((label.into(), Rc::new(f)));
+	pub fn primary(mut self, label: impl Into<String>, f: impl Fn(&mut Document) + 'static) -> Self {
+		self.primary = Some((label.into(), Some(Rc::new(f))));
 		self
 	}
 
@@ -227,17 +278,46 @@ impl<A: 'static> Dialog<A> {
 		self
 	}
 
+	/// Adds a footer button that emits [`DialogAction::Extra`] with its label.
+	#[must_use]
+	pub fn button_action(mut self, label: impl Into<String>, side: Side) -> Self {
+		self
+			.extras
+			.push(Extra { label: label.into(), title: None, side, on_click: None });
+		self
+	}
+
+	/// Like [`Self::button_action`], with a tooltip.
+	#[must_use]
+	pub fn button_titled_action(
+		mut self,
+		label: impl Into<String>,
+		title: impl Into<String>,
+		side: Side,
+	) -> Self {
+		self.extras.push(Extra {
+			label: label.into(),
+			title: Some(title.into()),
+			side,
+			on_click: None,
+		});
+		self
+	}
+
 	/// Adds a footer button at `side` (the dialog stays open).
 	#[must_use]
 	pub fn button(
 		mut self,
 		label: impl Into<String>,
 		side: Side,
-		f: impl Fn(&mut A) + 'static,
+		f: impl Fn(&mut Document) + 'static,
 	) -> Self {
-		self
-			.extras
-			.push(Extra { label: label.into(), title: None, side, on_click: Rc::new(f) });
+		self.extras.push(Extra {
+			label: label.into(),
+			title: None,
+			side,
+			on_click: Some(Rc::new(f)),
+		});
 		self
 	}
 
@@ -248,13 +328,13 @@ impl<A: 'static> Dialog<A> {
 		label: impl Into<String>,
 		title: impl Into<String>,
 		side: Side,
-		f: impl Fn(&mut A) + 'static,
+		f: impl Fn(&mut Document) + 'static,
 	) -> Self {
 		self.extras.push(Extra {
 			label: label.into(),
 			title: Some(title.into()),
 			side,
-			on_click: Rc::new(f),
+			on_click: Some(Rc::new(f)),
 		});
 		self
 	}
@@ -262,7 +342,7 @@ impl<A: 'static> Dialog<A> {
 	/// Intercepts Escape when `f` returns true, for example to go back a wizard
 	/// step.
 	#[must_use]
-	pub fn on_escape(mut self, f: impl Fn(&mut A) -> bool + 'static) -> Self {
+	pub fn on_escape(mut self, f: impl Fn(&mut Document) -> bool + 'static) -> Self {
 		self.on_escape = Some(Rc::new(f));
 		self
 	}
@@ -277,15 +357,15 @@ impl<A: 'static> Dialog<A> {
 	/// Sets the callback run after the user dismissed the dialog (Esc,
 	/// Cancel, ×); the dialog is already closed.
 	#[must_use]
-	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+	pub fn on_close(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.on_close = Some(Rc::new(f));
 		self
 	}
 
-	/// Fills the body (`f(ui, body)`) while opening, so focus can move to
+	/// Fills the body (`f(doc, body)`) while opening, so focus can move to
 	/// its first control.
 	#[must_use]
-	pub fn body(mut self, f: impl FnOnce(&mut Ui<A>, NodeId) + 'static) -> Self {
+	pub fn body(mut self, f: impl FnOnce(&mut Document, NodeId) + 'static) -> Self {
 		self.body = Some(Box::new(f));
 		self
 	}
@@ -314,338 +394,451 @@ pub struct DialogHandle {
 	error:       NodeId,
 	/// The banner's message text node.
 	error_text:  NodeId,
-	/// Where focus was when it opened.
-	restore:     Option<NodeId>,
 }
 
 impl DialogHandle {
 	/// Whether the dialog is open: mounted and not leaving.
-	pub fn is_open<A: 'static>(self, ui: &Ui<A>) -> bool {
-		ui.contains(self.layer) && !crate::motion::leaving(ui, self.layer)
+	pub fn is_open(self, doc: &Document) -> bool {
+		doc.contains(self.layer)
+			&& !doc.is_exiting(self.layer)
+			&& doc.attr(self.layer, "hidden").is_none()
 	}
 
 	/// Closes the dialog (no-op once closed or leaving): off the Escape
 	/// stack at once, drawn (inert) for the exit its stylesheet gives the
-	/// layer ([`crate::motion::leave`], `--leave`), then removed; removed at
-	/// once without one. Focus goes back to where it was when it opened
-	/// (unless focus moved out of the dialog). Runs no callback: the app
-	/// closing it knows.
-	pub fn close<A: 'static>(self, ui: &mut Ui<A>) {
-		if !self.is_open(ui) {
+	/// layer's `.closing` ([`crate::motion::leave`]), then removed once it
+	/// ends (after the style pass without one). Focus goes back to where it was
+	/// when it opened (unless focus moved out of the dialog). Runs no callback:
+	/// the caller closing it knows.
+	pub fn close(self, doc: &mut Document) {
+		self.finish(doc, false);
+	}
+
+	/// Dismisses this dialog as its Cancel button would, including its
+	/// close action and callback, even when another surface hosts its card.
+	pub fn dismiss(self, doc: &mut Document) {
+		if self.is_open(doc) {
+			Dialog::dismiss(doc, self.layer);
+		}
+	}
+
+	/// Keep the action route alive through dispatch even when reduced motion
+	/// or a not-yet-laid-out dialog completes its exit synchronously.
+	fn finish(self, doc: &mut Document, dismissed: bool) {
+		if !self.is_open(doc) {
 			return;
 		}
-		let inside = ui
-			.focused()
-			.is_none_or(|f| f == self.layer || ui.ancestors(f).any(|a| a == self.layer));
-		super::popover::unregister_layer(ui, self.layer);
 		let layer = self.layer;
-		crate::motion::leave_prepared(ui, layer, move |ui| {
-			if ui.contains(layer) {
-				ui.remove(layer);
+		doc.retire_top_layer(layer);
+		crate::motion::leave(doc, layer, move |doc| {
+			if dismissed {
+				doc.set_attr(layer, "hidden", true);
+				doc.after_for(layer, 0.0, move |doc| doc.remove(layer));
+			} else {
+				doc.remove(layer);
 			}
 		});
-		tracing::debug!("dialog closed");
-		if inside && let Some(r) = self.restore.filter(|&r| ui.contains(r)) {
-			ui.focus(r);
+		if dismissed {
+			doc.emit(layer, DialogAction::Close);
 		}
+		tracing::debug!("dialog closed");
 	}
 
 	/// Replaces the body of a wizard step and moves focus to its first control.
-	pub fn set_body<A: 'static>(self, ui: &mut Ui<A>, build: impl FnOnce(&mut Ui<A>, NodeId)) {
-		ui.clear_children(self.body);
-		build(ui, self.body);
-		self.focus_first(ui);
+	pub fn set_body(self, doc: &mut Document, build: impl FnOnce(&mut Document, NodeId)) {
+		for child in doc.children(self.body).to_vec() {
+			doc.remove(child);
+		}
+		build(doc, self.body);
+		self.focus_first(doc);
 	}
 
 	/// Replaces the title.
-	pub fn set_title<A: 'static>(self, ui: &mut Ui<A>, title: &str) {
-		ui.set_text(self.title, title);
-		ui.set_attr(self.card, "aria-label", title.to_owned());
+	pub fn set_title(self, doc: &mut Document, title: &str) {
+		doc.set_text(self.title, title);
+		doc.patch_attr(self.card, "aria-label", title);
 	}
 
 	/// Replaces (or, `None`, hides) the subtitle.
-	pub fn set_subtitle<A: 'static>(self, ui: &mut Ui<A>, subtitle: Option<&str>) {
-		ui.clear_children(self.subtitle);
-		match subtitle {
-			Some(s) => {
-				ui.append_text(self.subtitle, s);
-				ui.remove_attr(self.subtitle, "hidden");
-			},
-			None => ui.set_attr(self.subtitle, "hidden", true),
-		}
+	pub fn set_subtitle(self, doc: &mut Document, subtitle: Option<&str>) {
+		doc.set_text(self.subtitle, subtitle.unwrap_or_default());
+		doc.patch_attr(self.subtitle, "hidden", subtitle.is_none().then_some(true));
 	}
 
 	/// Shows `message` (the source's own words, mono) in the error banner over
 	/// the footer, or hides it.
-	pub fn set_error<A: 'static>(self, ui: &mut Ui<A>, message: Option<&str>) {
+	pub fn set_error(self, doc: &mut Document, message: Option<&str>) {
 		if let Some(m) = message {
-			ui.set_text(self.error_text, m);
-			ui.remove_attr(self.error, "hidden");
-			ui.add_class(self.error, "on");
+			doc.set_text(self.error_text, m);
+			doc.remove_attr(self.error, "hidden");
+			doc.add_class(self.error, "on");
 		} else {
-			ui.set_attr(self.error, "hidden", true);
-			ui.remove_class(self.error, "on");
+			doc.set_attr(self.error, "hidden", true);
+			doc.remove_class(self.error, "on");
 		}
 	}
 
 	/// Enables or disables the primary action (button and ⌘⏎).
-	pub fn set_primary_enabled<A: 'static>(self, ui: &mut Ui<A>, enabled: bool) {
+	pub fn set_primary_enabled(self, doc: &mut Document, enabled: bool) {
 		if let Some(p) = self.primary {
 			if enabled {
-				ui.remove_attr(p, "disabled");
+				doc.remove_attr(p, "disabled");
 			} else {
-				ui.set_attr(p, "disabled", true);
+				doc.set_attr(p, "disabled", true);
 			}
-			ui.toggle_class(p, "dis", !enabled);
+			doc.toggle_class(p, "dis", !enabled);
 		}
 	}
 
 	/// Shows the primary action busy (spinning, disabled) while it runs.
-	pub fn set_busy<A: 'static>(self, ui: &mut Ui<A>, busy: bool) {
-		ui.toggle_class(self.card, "busy", busy);
+	pub fn set_busy(self, doc: &mut Document, busy: bool) {
+		doc.toggle_class(self.card, "busy", busy);
 		if let Some(p) = self.primary {
-			ui.toggle_class(p, "busy", busy);
-			ui.set_attr(p, "aria-busy", if busy { "true" } else { "false" });
+			doc.toggle_class(p, "busy", busy);
+			doc.set_attr(p, "aria-busy", if busy { "true" } else { "false" });
 		}
-		self.set_primary_enabled(ui, !busy);
+		self.set_primary_enabled(doc, !busy);
 	}
 
 	/// Shakes the card (a refused action: the primary pressed while
 	/// invalid, a press on the dimmed scope).
-	pub fn shake<A: HasUi>(self, ui: &mut Ui<A>) {
-		let card = self.card;
-		ui.remove_class(card, "shake");
-		ui.rect(card);
-		ui.add_class(card, "shake");
-		ui.after(420.0, move |app: &mut A| app.ui().remove_class(card, "shake"));
+	pub fn shake(self, doc: &mut Document) {
+		crate::motion::shake(doc, self.card);
 	}
 
 	/// Focuses the first control in the body (else the primary button,
 	/// else the card).
-	pub fn focus_first<A: 'static>(self, ui: &mut Ui<A>) {
-		let order = crate::focus::focusables(ui, self.card);
+	pub fn focus_first(self, doc: &mut Document) {
+		let order = doc.tab_stops(self.card);
 		let first = order
 			.iter()
 			.copied()
-			.find(|&n| ui.ancestors(n).any(|a| a == self.body))
+			.find(|&n| doc.ancestors(n).any(|a| a == self.body))
 			.or_else(|| self.primary.filter(|p| order.contains(p)))
 			.unwrap_or(self.card);
-		crate::focus::focus(ui, first);
+		crate::focus::focus(doc, first);
 	}
 }
 
-impl<A: HasUi> Dialog<A> {
-	/// Mounts the dialog over `scope` (which must be a positioned element:
-	/// the layer is `position:absolute; inset:0` in it) and moves focus in.
-	pub fn open(self, ui: &mut Ui<A>, scope: NodeId) -> DialogHandle {
-		tracing::debug!(title = %self.title, "dialog opened");
-		let restore = ui.focused();
-		let layer = div(ui, scope, "mdl-layer");
-		crate::motion::prepare_leave(ui, layer);
-		ui.toggle_class(layer, "alert", self.alert);
-		let card = div(ui, layer, "mdl");
-		let shape = if self.alert {
-			"mdl-alert"
-		} else {
-			self.size.class()
-		};
-		ui.add_class(card, shape);
-		ui.toggle_class(card, "danger", self.danger);
-		ui.set_attr(card, "role", "dialog");
-		ui.set_attr(card, "aria-modal", "true");
-		ui.set_attr(card, "aria-label", self.title.clone());
-		ui.set_attr(card, "tabindex", "-1");
+/// The first render precedes projection of markup children. Remember only
+/// the fallback focus we chose, never a user's subsequent selection.
+enum InitialFocus {
+	Mount,
+	Projected(NodeId),
+	Done,
+}
 
-		let head = ui.create(Tag::Header);
-		ui.add_class(head, "mdl-head");
-		ui.append(card, head);
-		if let Some(icon) = self.icon {
-			let tile = ui.create(Tag::Span);
-			ui.add_class(tile, "mdl-ic");
-			ui.set_attr(tile, "aria-hidden", "true");
-			ui.append(head, tile);
-			super::decorative_icon(ui, icon, tile);
-		}
-		let titles = div(ui, head, "mdl-titles");
-		let h = ui.create(Tag::H2);
-		ui.add_class(h, "mdl-t");
-		let title = ui.append_text(h, &self.title);
-		ui.append(titles, h);
-		let subtitle = ui.create(Tag::P);
-		ui.add_class(subtitle, "mdl-sub");
-		ui.append(titles, subtitle);
-		let tabs = self.tabs.map(|(options, value, f)| {
-			let seg = Segmented::default()
-				.options(options)
-				.value(value)
-				.on_change(move |app: &mut A, v| f(app, v));
-			let seg = Component::mount(seg, ui, head);
-			ui.add_class(seg.root, "mode-seg");
-			ui.add_class(seg.root, "mdl-tabs");
-			seg
-		});
-		let x = (!self.alert).then(|| {
-			let x = ui.create(Tag::Button);
-			ui.add_class(x, "icon-btn");
-			ui.add_class(x, "mdl-x");
-			let close = stencil_i18n::tr!("action.close");
-			ui.set_attr(x, "title", format!("{close}  Esc"));
-			ui.set_attr(x, "aria-label", close);
-			super::decorative_glyph(ui, |g| g.close, x);
-			ui.append(head, x);
-			x
-		});
+/// The mounted dialog's shell and current action handlers.
+pub struct DialogState {
+	/// The live controls, including this patch's primary button and tabs.
+	pub handle:          DialogHandle,
+	focus:               InitialFocus,
+	head:                NodeId,
+	titles:              NodeId,
+	lead:                NodeId,
+	extras:              Vec<Extra>,
+	on_primary:          Option<Callback>,
+	on_close:            Option<Callback>,
+	on_escape:           Option<OnEscape>,
+	dismiss_on_backdrop: bool,
+}
 
-		let body = div(ui, card, "mdl-body");
-		let error = div(ui, card, "mdl-err");
-		ui.set_attr(error, "role", "alert");
-		ui.set_attr(error, "hidden", true);
-		super::decorative_glyph(ui, |g| g.warn, error);
-		let msg = ui.create(Tag::Span);
-		ui.add_class(msg, "mono");
-		let error_text = ui.append_text(msg, "");
-		ui.append(error, msg);
+impl RetainedComponent for Dialog {
+	type Action = DialogAction;
+	type Props<'a> = Dialog;
+	type State = DialogState;
 
-		let foot = ui.create(Tag::Footer);
-		ui.add_class(foot, "mdl-foot");
-		let buttons = self.extras.len()
-			+ usize::from(self.cancel.is_some())
-			+ usize::from(self.primary.is_some());
-		ui.toggle_class(foot, "stack", self.alert && buttons > 2);
-		ui.append(card, foot);
-		let lead = div(ui, foot, "mdl-lead");
-		let mut handle = DialogHandle {
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((DIALOG_HOST, &DIALOG_HOST_SHEET));
+
+	fn slot(_doc: &Document, _root: NodeId, state: &DialogState) -> NodeId {
+		state.handle.body
+	}
+
+	fn mount(doc: &mut Document, scope: NodeId, mut props: Dialog) -> (NodeId, DialogState) {
+		tracing::debug!(title = %props.title, "dialog opened");
+		let restore = doc.focused();
+		let popup::DialogNodes {
 			layer,
 			card,
-			body,
-			foot,
-			primary: None,
-			tabs,
+			head,
+			titles,
 			title,
 			subtitle,
+			body,
 			error,
-			error_text,
-			restore,
-		};
-		handle.set_subtitle(ui, self.subtitle.as_deref());
-		for extra in self.extras {
-			let parent = match extra.side {
-				Side::Lead => lead,
-				Side::Trail => foot,
-			};
-			let b = button(ui, parent, &extra.label, "btn sm quiet");
-			if let Some(t) = extra.title {
-				ui.set_attr(b, "title", t);
-			}
-			let f = extra.on_click;
-			ui.on(b, EventKind::Click, move |app: &mut A, _| f(app));
-		}
-		let on_close = self.on_close;
-		// Closing needs only the layer and the focus to restore, both set.
-		let closing = handle;
-		let dismiss = move |app: &mut A| {
-			closing.close(app.ui());
-			if let Some(f) = &on_close {
-				f(app);
-			}
-		};
-		if let Some(label) = &self.cancel {
-			let b = button(ui, foot, label, "btn sm mdl-cancel");
-			let d = dismiss.clone();
-			ui.on(b, EventKind::Click, move |app: &mut A, _| d(app));
-		}
-		let primary = self.primary.map(|(label, f)| {
-			let class = if self.danger {
-				"btn sm accent mdl-go bad"
-			} else {
-				"btn sm accent mdl-go"
-			};
-			let b = button(ui, foot, &label, class);
-			if self.alert {
-				ui.set_attr(b, "title", format!("{label}  ⏎"));
-			} else {
-				ui.set_attr(b, "title", format!("{label}  ⌘⏎"));
-				let kbd = ui.create(Tag::Span);
-				ui.add_class(kbd, "kbd");
-				ui.set_attr(kbd, "aria-hidden", "true");
-				ui.append_text(kbd, "⌘⏎");
-				ui.append(b, kbd);
-			}
-			let run = Rc::clone(&f);
-			ui.on(b, EventKind::Click, move |app: &mut A, _| run(app));
-			(b, f)
-		});
-		handle.primary = primary.as_ref().map(|(b, _)| *b);
-		if let Some(x) = x {
-			let d = dismiss.clone();
-			ui.on(x, EventKind::Click, move |app: &mut A, _| d(app));
-		}
-
-		// The dimmed scope takes no input: a press there keeps focus in the
-		// card and nudges it.
-		let backdrop_dismiss = self.dismiss_on_backdrop;
-		let backdrop_close = dismiss.clone();
-		ui.on(layer, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
-			if ev.target == layer {
-				ev.prevent();
-				ev.stop();
-				if backdrop_dismiss {
-					backdrop_close(app);
-				} else {
-					handle.shake(app.ui());
-				}
-			}
-		});
-		let run = primary;
-		let alert = self.alert;
-		let on_escape = self.on_escape;
-		let layer_escape = on_escape.clone();
-		let layer_dismiss = dismiss.clone();
-		super::popover::register_layer(
-			ui,
-			layer,
-			Rc::new(move |app: &mut A| {
-				if !layer_escape.as_ref().is_some_and(|f| f(app)) {
-					layer_dismiss(app);
-				}
-			}),
+			foot,
+			lead,
+		} = popup::open_dialog(
+			doc,
+			popup::PopupPlace {
+				owner:   scope,
+				home:    scope,
+				tier:    stencil_ui::top_layer::LayerTier::Modal,
+				trap:    stencil_ui::top_layer::InputTrap::Modal,
+				place:   None,
+				invoker: None,
+				confine: None,
+			},
+			&popup::DialogSpec {
+				title:    &props.title,
+				subtitle: props.subtitle.as_deref().unwrap_or(""),
+				shape:    props.size.class(),
+				alert:    props.alert,
+				danger:   props.danger,
+			},
 		);
-		ui.on(card, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		super::decorative_glyph(doc, |g| g.warn, error);
+		let msg = doc.create(Tag::Span);
+		doc.add_class(msg, "mono");
+		let error_text = doc.append_text(msg, "");
+		doc.append(error, msg);
+		let mut state = DialogState {
+			handle: DialogHandle {
+				layer,
+				card,
+				body,
+				foot,
+				primary: None,
+				tabs: None,
+				title,
+				subtitle,
+				error,
+				error_text,
+			},
+			focus: InitialFocus::Mount,
+			head,
+			titles,
+			lead,
+			extras: Vec::new(),
+			on_primary: None,
+			on_close: None,
+			on_escape: None,
+			dismiss_on_backdrop: false,
+		};
+		let build = props.body.take();
+		Self::patch(doc, layer, &mut state, props);
+		doc.receive_action::<popup::PopupAction>(layer, |doc, layer, action| {
+			if !matches!(action, popup::PopupAction::BackdropPressed) {
+				return false;
+			}
+			let state = doc.component_state::<Dialog>(layer).unwrap();
+			if state.dismiss_on_backdrop {
+				Self::dismiss(doc, layer);
+			} else {
+				state.handle.shake(doc);
+			}
+			true
+		});
+		doc.set_layer_return_focus(layer, restore);
+		doc.on_layer_dismiss(layer, move |doc| {
+			let escape = doc
+				.component_state::<Dialog>(layer)
+				.unwrap()
+				.on_escape
+				.clone();
+			if !escape.is_some_and(|f| f(doc)) {
+				Self::dismiss(doc, layer);
+			}
+		});
+		doc.on_event(card, EventKind::KeyDown, move |doc, ev| {
 			let Some(key) = ev.key else {
 				return;
 			};
 			let chord = ev.mods.primary || ev.mods.secondary;
 			match key {
 				Key::Escape if !chord => {
-					super::popover::dismiss_top_layer(app);
+					doc.dismiss_top_layer();
 				},
-				Key::Enter if chord => {
-					if let Some((b, f)) = &run {
-						if app.ui().attr(*b, "disabled").is_some() {
-							handle.shake(app.ui());
-						} else {
-							f(app);
-						}
-					}
-				},
-				Key::Tab if !chord && !ev.mods.alt => {
-					crate::focus::cycle(app.ui(), card, !ev.mods.shift);
-				},
+				Key::Enter if chord => Self::activate(doc, layer),
 				Key::Up | Key::Down | Key::Left | Key::Right
-					if alert && !chord && !ev.mods.alt && !ev.mods.shift =>
+					if doc.has_class(layer, "alert") && !chord && !ev.mods.alt && !ev.mods.shift =>
 				{
-					step(app.ui(), foot, matches!(key, Key::Down | Key::Right));
+					step(doc, foot, matches!(key, Key::Down | Key::Right));
 				},
 				_ => return,
 			}
 			ev.prevent();
 			ev.stop();
 		});
-		if let Some(build) = self.body {
-			build(ui, body);
+		if let Some(build) = build {
+			build(doc, body);
 		}
-		handle.focus_first(ui);
-		handle
+		(layer, state)
+	}
+
+	fn render(doc: &mut Document, layer: NodeId, state: &mut DialogState) {
+		let h = state.handle;
+		match std::mem::replace(&mut state.focus, InitialFocus::Done) {
+			InitialFocus::Mount => {
+				h.focus_first(doc);
+				// Projection finishes before the next component phase, in
+				// both standalone documents and hosts with a layout batch.
+				if doc.children(h.body).is_empty()
+					&& !doc.has_class(layer, "alert")
+					&& let Some(fallback) = doc.focused()
+				{
+					state.focus = InitialFocus::Projected(fallback);
+					doc.invalidate(layer);
+				}
+			},
+			InitialFocus::Projected(fallback) => {
+				if h.is_open(doc) && doc.focused() == Some(fallback) && !doc.children(h.body).is_empty()
+				{
+					h.focus_first(doc);
+				}
+			},
+			InitialFocus::Done => {},
+		}
+	}
+
+	fn patch(doc: &mut Document, layer: NodeId, state: &mut DialogState, props: Dialog) {
+		let handle = &mut state.handle;
+		let focused = doc
+			.focused()
+			.is_some_and(|f| doc.inclusive_ancestors(f).any(|n| n == layer));
+		let alert = props.alert;
+		doc.toggle_class(layer, "alert", alert);
+		doc.toggle_class(handle.card, "mdl-alert", alert);
+		doc.toggle_class(handle.card, "danger", props.danger);
+		doc.set_attr(handle.card, "role", if alert { "alertdialog" } else { "dialog" });
+		for size in [DialogSize::Sm, DialogSize::Md, DialogSize::Lg] {
+			doc.toggle_class(handle.card, size.class(), !alert && props.size == size);
+		}
+		handle.set_title(doc, &props.title);
+		handle.set_subtitle(doc, props.subtitle.as_deref());
+		state.on_close = props.on_close;
+		state.on_escape = props.on_escape;
+		state.dismiss_on_backdrop = props.dismiss_on_backdrop;
+
+		let close = stencil_i18n::tr!("action.close");
+		let close_icon = crate::Glyphs::of(doc).close;
+		let mut tabs = None;
+		ui!(patch doc, state.head =>
+			<header>
+				if let Some(icon) = props.icon {
+					<span class="mdl-ic" aria-hidden="true">
+						<AnyIcon props={icon} aria-hidden="true"/>
+					</span>
+				}
+				{state.titles}
+				if let Some((options, value, effect)) = props.tabs {
+					<Segmented ref={&mut tabs}
+						props={Segmented::default().options(options).value(value).class("mode-seg mdl-tabs")}
+						on:action={move |doc, _, action| {
+							let SegmentedAction::Select(value) = action;
+							doc.emit(layer, DialogAction::Tab(value.clone()));
+							if let Some(f) = &effect {
+								f(doc, value);
+							}
+							true
+						}}/>
+				}
+				if !alert {
+					<button class="icon-btn mdl-x" title={format!("{close}  Esc")} aria-label={close}
+						on:click={move |doc, _| Self::dismiss(doc, layer)}>
+						<AnyIcon props={close_icon} aria-hidden="true"/>
+					</button>
+				}
+			</header>
+		);
+		handle.tabs = tabs.map(|root| SegmentedHandle { root, thumb: doc.children(root)[0] });
+
+		let buttons = props.extras.len()
+			+ usize::from(props.cancel.is_some())
+			+ usize::from(props.primary.is_some());
+		doc.toggle_class(handle.foot, "stack", alert && buttons > 2);
+		let primary = props.primary.as_ref().map(|(label, _)| label);
+		state.extras = props.extras;
+		handle.primary = None;
+		for (side, parent) in [(Side::Lead, state.lead), (Side::Trail, handle.foot)] {
+			let trail = side == Side::Trail;
+			let extras = state
+				.extras
+				.iter()
+				.enumerate()
+				.filter(|(_, b)| b.side == side);
+			ui!(patch doc, parent =>
+				<div>
+					{trail.then_some(state.lead)}
+					for (index, extra) in extras, key = extra.label.clone() {
+						<button class="btn sm quiet" title={extra.title.as_deref()}
+							on:click={move |doc, _| Self::extra(doc, layer, index)}>
+							{&extra.label}
+						</button>
+					}
+					if trail {
+						if let Some(label) = &props.cancel {
+							<button class="btn sm mdl-cancel" on:click={move |doc, _| Self::dismiss(doc, layer)}>
+								{label}
+							</button>
+						}
+						if let Some(label) = primary {
+							<button ref={&mut handle.primary} class="btn sm accent mdl-go"
+								title={format!("{label}  {}", if alert { "⏎" } else { "⌘⏎" })}
+								on:click={move |doc, _| Self::activate(doc, layer)}>
+								{label}
+								if !alert {
+									<span class="kbd" aria-hidden="true">"⌘⏎"</span>
+								}
+							</button>
+						}
+					}
+				</div>
+			);
+		}
+		state.on_primary = props.primary.and_then(|(_, effect)| effect);
+		if let Some(button) = handle.primary {
+			doc.toggle_class(button, "bad", props.danger);
+		}
+		if focused && doc.focused().is_none() {
+			handle.focus_first(doc);
+		}
+	}
+}
+
+impl Dialog {
+	/// Mounts the dialog over `scope` (which must be a positioned element:
+	/// the layer is `position:absolute; inset:0` in it) and moves focus in.
+	pub fn open(self, doc: &mut Document, scope: NodeId) -> DialogHandle {
+		let layer = doc.mount_component::<Self>(scope, self);
+		doc.component_state::<Self>(layer).unwrap().handle
+	}
+
+	fn dismiss(doc: &mut Document, layer: NodeId) {
+		let state = doc.component_state::<Self>(layer).unwrap();
+		if !state.handle.is_open(doc) {
+			return;
+		}
+		let effect = state.on_close.clone();
+		state.handle.finish(doc, true);
+		if let Some(f) = effect {
+			f(doc);
+		}
+	}
+
+	fn activate(doc: &mut Document, layer: NodeId) {
+		let state = doc.component_state::<Self>(layer).unwrap();
+		let Some(button) = state.handle.primary else {
+			return;
+		};
+		if doc.attr(button, "disabled").is_some() {
+			state.handle.shake(doc);
+			return;
+		}
+		let effect = state.on_primary.clone();
+		doc.emit(layer, DialogAction::Primary);
+		if let Some(f) = effect {
+			f(doc);
+		}
+	}
+
+	fn extra(doc: &mut Document, layer: NodeId, index: usize) {
+		let extra = &doc.component_state::<Self>(layer).unwrap().extras[index];
+		let effect = extra.on_click.clone();
+		doc.emit(layer, DialogAction::Extra(extra.label.clone()));
+		if let Some(f) = effect {
+			f(doc);
+		}
 	}
 }
 
@@ -653,17 +846,18 @@ impl<A: HasUi> Dialog<A> {
 /// alert's footer `foot`, in reading order on screen (top to bottom, then
 /// left to right), stopping at either end; from outside, to the first or
 /// last button.
-fn step<A: 'static>(ui: &mut Ui<A>, foot: NodeId, down: bool) {
-	let mut stack: Vec<((f32, f32), NodeId)> = crate::focus::focusables(ui, foot)
+fn step(doc: &mut Document, foot: NodeId, down: bool) {
+	let mut stack: Vec<((f32, f32), NodeId)> = doc
+		.tab_stops(foot)
 		.into_iter()
 		.map(|n| {
-			let r = ui.rect(n);
+			let r = doc.rect(n).raw();
 			((r.y, r.x), n)
 		})
 		.collect();
 	stack.sort_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
 	let last = stack.len().saturating_sub(1);
-	let at = ui
+	let at = doc
 		.focused()
 		.and_then(|f| stack.iter().position(|&(_, n)| n == f));
 	let next = match at {
@@ -673,103 +867,144 @@ fn step<A: 'static>(ui: &mut Ui<A>, foot: NodeId, down: bool) {
 		None => last,
 	};
 	if let Some(&(_, n)) = stack.get(next) {
-		crate::focus::focus(ui, n);
+		crate::focus::focus(doc, n);
 	}
-}
-
-/// Appends `<div class="…">` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let n = ui.create(Tag::Div);
-	for c in class.split_whitespace() {
-		ui.add_class(n, c);
-	}
-	ui.append(parent, n);
-	n
-}
-
-/// Appends `<button class="…">label</button>` to `parent`.
-fn button<A: 'static>(ui: &mut Ui<A>, parent: NodeId, label: &str, class: &str) -> NodeId {
-	let b = ui.create(Tag::Button);
-	for c in class.split_whitespace() {
-		ui.add_class(b, c);
-	}
-	ui.append_text(b, label);
-	ui.append(parent, b);
-	b
 }
 
 #[cfg(test)]
 mod tests {
 	use std::{cell::RefCell, rc::Rc};
 
-	use stencil_ui::{Component, HasUi, InputEvent, Key, Modifiers, Tag, Ui};
+	use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, Tag, ui};
 
-	use super::Dialog;
+	use super::{Dialog, DialogAction, Side};
 	use crate::TextField;
 
-	/// Minimal app logging dialog events.
-	struct App {
-		/// The UI under test.
-		ui:  Ui<Self>,
-		/// What ran.
-		log: Rc<RefCell<Vec<&'static str>>>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	fn press(app: &mut App, key: Key, mods: Modifiers) {
+	fn press(doc: &mut Document, key: Key, mods: Modifiers) {
 		let event = InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() };
-		Ui::handle_input(app, event);
+		doc.handle_input(event);
 	}
 
 	#[test]
 	fn focus_is_trapped_and_keys_run_the_actions() {
-		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
-		app.ui.set_viewport(900.0, 700.0, 1.0);
-		let body = app.ui.body();
-		let outside = app.ui.create(Tag::Button);
-		app.ui.append(body, outside);
-		let scope = app.ui.create(Tag::Div);
-		app.ui
-			.set_style(scope, "position:relative;width:600px;height:500px");
-		app.ui.append(body, scope);
-		app.ui.focus(outside);
-		app.ui.update(0.0);
-		let (a, b) = (Rc::clone(&app.log), Rc::clone(&app.log));
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(900.0, 700.0, 1.0);
+		let body = doc.body();
+		let outside = doc.create(Tag::Button);
+		doc.append(body, outside);
+		let scope = doc.create(Tag::Div);
+		doc.set_style(scope, "position:relative;width:600px;height:500px");
+		doc.append(body, scope);
+		doc.focus(outside);
+		doc.update(0.0);
+		let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+		let (a, b) = (Rc::clone(&log), Rc::clone(&log));
 		let dlg = Dialog::new("Create index")
-			.primary("Create", move |_: &mut App| a.borrow_mut().push("primary"))
-			.on_close(move |_: &mut App| b.borrow_mut().push("closed"))
-			.body(|ui, body| {
-				Component::mount(TextField::<App>::default().label("Name"), ui, body);
+			.primary("Create", move |_| a.borrow_mut().push("primary"))
+			.on_close(move |_| b.borrow_mut().push("closed"))
+			.body(|doc, body| {
+				doc.mount_component::<TextField>(body, TextField::default().label("Name"));
 			})
-			.open(&mut app.ui, scope);
-		let input = app.ui.focused().expect("focus moved in");
-		assert_eq!(app.ui.node(input).tag(), Some(Tag::Input), "the first field takes focus");
+			.open(&mut doc, scope);
+		let input = doc.focused().expect("focus moved in");
+		assert_eq!(doc.node(input).tag(), Some(Tag::Input), "the first field takes focus");
 
 		// Tab cycles field → Cancel → Create → × (tree order: the header
 		// first) → field, never leaving.
 		let mut seen = Vec::new();
 		for _ in 0..4 {
-			press(&mut app, Key::Tab, Modifiers::default());
-			seen.push(app.ui.focused().expect("focused"));
+			press(&mut doc, Key::Tab, Modifiers::default());
+			seen.push(doc.focused().expect("focused"));
 		}
 		assert_eq!(seen[3], input);
 		assert_eq!(Some(seen[1]), dlg.primary);
-		press(&mut app, Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
-		assert_eq!(app.ui.focused(), Some(seen[2]), "⇧Tab wraps backwards");
+		press(&mut doc, Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
+		assert_eq!(doc.focused(), Some(seen[2]), "⇧Tab wraps backwards");
 
-		press(&mut app, Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
-		dlg.set_primary_enabled(&mut app.ui, false);
-		press(&mut app, Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
-		assert_eq!(*app.log.borrow(), ["primary"], "a disabled primary does not run");
-		press(&mut app, Key::Escape, Modifiers::default());
-		assert_eq!(*app.log.borrow(), ["primary", "closed"]);
-		assert!(!dlg.is_open(&app.ui));
-		assert_eq!(app.ui.focused(), Some(outside), "focus goes back");
+		press(&mut doc, Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
+		dlg.set_primary_enabled(&mut doc, false);
+		press(&mut doc, Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
+		assert_eq!(*log.borrow(), ["primary"], "a disabled primary does not run");
+		press(&mut doc, Key::Escape, Modifiers::default());
+		assert_eq!(*log.borrow(), ["primary", "closed"]);
+		assert!(!dlg.is_open(&doc));
+		assert_eq!(doc.focused(), Some(outside), "focus goes back");
+	}
+
+	#[test]
+	fn retained_actions_follow_the_current_selection_and_preserve_the_draft() {
+		fn editor(doc: &mut Document, scope: NodeId, value: &str) -> NodeId {
+			let props = Dialog::new("Edit")
+				.tabs_action(vec![("a".into(), "First".into()), ("b".into(), "Second".into())], value)
+				.button_action("Reset", Side::Lead)
+				.primary_action("Save");
+			ui!(retain doc, scope => <Dialog props={props}><TextField label="Name"/></Dialog>)
+		}
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(900.0, 700.0, 1.0);
+		let scope = doc.body();
+		let layer = editor(&mut doc, scope, "a");
+		let dlg = doc.component_state::<Dialog>(layer).unwrap().handle;
+		doc.update(0.0);
+		let input = doc.focused().unwrap();
+		assert_eq!(doc.node(input).tag(), Some(Tag::Input));
+		assert!(doc.ancestors(input).any(|n| n == dlg.body));
+		doc.set_input_value(input, "draft");
+		let tabs = dlg.tabs.unwrap();
+		let second = doc.children(tabs.root)[2];
+		let reset = doc.query_all(".mdl-lead button").unwrap()[0];
+		let actions = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&actions);
+		doc.on_action::<DialogAction>(layer, move |_, action| {
+			log.borrow_mut().push(action.clone());
+			true
+		});
+		editor(&mut doc, scope, "b");
+		assert_eq!(tabs.value(&doc).as_deref(), Some("b"));
+		assert!(doc.has_class(second, "on"));
+		assert_eq!(doc.focused(), Some(input));
+		assert_eq!(doc.input_value(input), "draft");
+		doc.click(doc.children(tabs.root)[1]);
+		doc.click(reset);
+		doc.click(dlg.primary.unwrap());
+		doc.dismiss_top_layer();
+		assert_eq!(*actions.borrow(), [
+			DialogAction::Tab("a".into()),
+			DialogAction::Extra("Reset".into()),
+			DialogAction::Primary,
+			DialogAction::Close,
+		]);
+	}
+
+	/// An alert is the canonical Document shell (`popup::open_dialog`): the
+	/// layer, the card's role and parts come from it, and there is no close
+	/// button.
+	#[test]
+	fn an_alert_dialog_is_the_canonical_shell() {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(900.0, 700.0, 1.0);
+		let body = doc.body();
+		let scope = doc.create(Tag::Div);
+		doc.set_style(scope, "position:relative;width:600px;height:500px");
+		doc.append(body, scope);
+		let dlg = Dialog::new("Discard changes?")
+			.alert()
+			.cancel("Keep")
+			.primary_action("Discard")
+			.open(&mut doc, scope);
+		assert!(doc.has_class(dlg.layer, "mdl-layer"));
+		assert!(doc.has_class(dlg.layer, "alert"));
+		assert_eq!(
+			doc.attr(dlg.layer, "data-component")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some(super::DIALOG_HOST)
+		);
+		assert_eq!(doc.attr(dlg.card, "role").and_then(|v| v.text()).as_deref(), Some("alertdialog"));
+		assert!(doc.attr(dlg.card, "part").is_some());
+		assert!(doc.query_all(".mdl-x").unwrap().is_empty(), "an alert has no close button");
 	}
 }

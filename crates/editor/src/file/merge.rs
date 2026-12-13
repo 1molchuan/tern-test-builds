@@ -24,10 +24,10 @@ use stencil_code::{Document, Feel, Mode};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
-use stencil_ui::{NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Document as UiDocument, NodeId, ScrollBlock, Tag, ui};
 
 use super::FileView;
-use crate::{FileAction, host::EditorHost};
+use crate::{EditorAction, FileAction, FileHandle};
 
 /// Files past this size are never scanned for markers (bytes).
 const SCAN_MAX: usize = 4 << 20;
@@ -315,45 +315,68 @@ fn ours_label(name: &str) -> String {
 	tr!("file_merge.ours", name = name)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum RowKey {
+	Line(usize),
+	Fold(usize),
+	Card(usize),
+	Done(usize),
+}
+
+enum RowItem {
+	Line(usize),
+	Fold(Range<usize>),
+	Card { index: usize, ordinal: usize },
+	Done { index: usize },
+}
+
 impl MergeView {
-	/// Mounts the view of block `id` over `body`, its pill into the
+	/// Mounts the view of block `root` over `body`, its pill into the
 	/// toolbar `bar`.
-	fn mount<A: EditorHost>(ui: &mut Ui<A>, body: NodeId, bar: NodeId, id: u64) -> Self {
-		let r = ui!(ui, body =>
+	fn mount(ui: &mut UiDocument, body: NodeId, bar: NodeId, root: NodeId) -> Self {
+		let merge_root = ui.create(Tag::Div);
+		ui.append(body, merge_root);
+		ui!(patch ui, merge_root =>
 			<div class="ed-merge" role="region" aria-label={tr!("file_merge.region")}/>
 		);
-		let p = ui!(ui, bar =>
+		let pill = ui.create(Tag::Span);
+		ui.append(bar, pill);
+		let mut left = NodeId::default();
+		let mut prev = NodeId::default();
+		let mut next = NodeId::default();
+		let mut stage = NodeId::default();
+		ui!(patch ui, pill =>
 			<span class="ed-ph ed-mg-pill">
-				<span ref=left class="ed-mg-left"/>
-				<button ref=prev class="ed-mg-step prev tp-press tp-btn" aria-label={tr!("file_merge.previous")}
-					on:click={move |app: &mut A, _| step(app, id, false)}><i:chev-r/></button>
-				<button ref=next class="ed-mg-step tp-press tp-btn" aria-label={tr!("file_merge.next")}
-					on:click={move |app: &mut A, _| step(app, id, true)}><i:chev-r/></button>
-				<button ref=stage class="ed-mg-stage tp-press tp-btn"
+				<span ref={&mut left} class="ed-mg-left"/>
+				<button ref={&mut prev} class="ed-mg-step prev tp-press tp-btn" aria-label={tr!("file_merge.previous")}
+					on:click={move |ui, _| step(ui, root, false)}><i:chev-r/></button>
+				<button ref={&mut next} class="ed-mg-step tp-press tp-btn" aria-label={tr!("file_merge.next")}
+					on:click={move |ui, _| step(ui, root, true)}><i:chev-r/></button>
+				<button ref={&mut stage} class="ed-mg-stage tp-press tp-btn"
 					title={tr!("file_merge.stage_hint")}
-					on:click={move |app: &mut A, _| stage_resolved(app, id)}><i:check/>{tr!("file_merge.stage")}</button>
+					on:click={move |ui, _| stage_resolved(ui, root)}><i:check/>{tr!("file_merge.stage")}</button>
 			</span>
 		);
 		Self {
-			root:      r.root,
-			pill:      p.root,
-			left:      p.left,
-			prev:      p.prev,
-			next:      p.next,
-			stage:     p.stage,
-			version:   u64::MAX,
+			root: merge_root,
+			pill,
+			left,
+			prev,
+			next,
+			stage,
+			version: u64::MAX,
 			conflicts: Vec::new(),
-			resolved:  Vec::new(),
-			cards:     Vec::new(),
-			at:        0,
-			fold:      None,
-			head:      None,
+			resolved: Vec::new(),
+			cards: Vec::new(),
+			at: 0,
+			fold: None,
+			head: None,
 		}
 	}
 
 	/// Takes the text as `doc` has it: parses it again, drops resolved
 	/// blocks whose text changed, and renders.
-	fn update<A: EditorHost>(&mut self, ui: &mut Ui<A>, id: u64, doc: &Document) {
+	fn update(&mut self, ui: &mut UiDocument, root: NodeId, doc: &Document) {
 		if self.version == doc.version {
 			return;
 		}
@@ -374,7 +397,7 @@ impl MergeView {
 					.any(|c| c.lines.start < r.lines.end && r.lines.start < c.lines.end)
 		});
 		self.at = self.at.min(self.conflicts.len().saturating_sub(1));
-		self.render(ui, id, text);
+		self.render(ui, root, text);
 	}
 
 	/// Whether there is nothing to show: no conflict, none resolved here.
@@ -383,8 +406,7 @@ impl MergeView {
 	}
 
 	/// Rebuilds the list and the pill.
-	fn render<A: EditorHost>(&mut self, ui: &mut Ui<A>, id: u64, text: &Rope) {
-		ui.clear_children(self.root);
+	fn render(&mut self, ui: &mut UiDocument, root: NodeId, text: &Rope) {
 		self.cards.clear();
 		let mut regions: Vec<(Range<usize>, Seg)> = self
 			.conflicts
@@ -401,56 +423,103 @@ impl MergeView {
 			.collect();
 		regions.sort_by_key(|(lines, _)| lines.start);
 		let total = regions.len();
-		let mut folded = None;
 		let mut ordinal = 0;
+		let mut items = Vec::new();
 		for seg in segments(text.len_lines(), &regions) {
 			match seg {
 				Seg::Lines(lines) => {
 					for line in lines {
-						Self::line(ui, self.root, text, line);
+						items.push((self.root, RowKey::Line(line), RowItem::Line(line)));
 					}
 				},
 				Seg::Fold(lines) => {
-					let n = lines.len();
-					ui!(ui, self.root =>
-						<div class="ed-mg-fold" title={tr!("file_merge.unchanged_range", start = lines.start + 1, end = lines.end)}>
-							{tr!("file_merge.unchanged", count = n)}
-						</div>
-					);
+					items.push((self.root, RowKey::Fold(lines.start), RowItem::Fold(lines)));
 				},
-				Seg::Card(i) => {
+				Seg::Card(index) => {
 					ordinal += 1;
-					let card = self.card(ui, id, text, i, ordinal, total);
-					self.cards.push(card);
+					let start = self.conflicts[index].lines.start;
+					items.push((self.root, RowKey::Card(start), RowItem::Card { index, ordinal }));
 				},
-				Seg::Done(i) => {
+				Seg::Done(index) => {
 					ordinal += 1;
-					let r = &self.resolved[i];
-					let node = ui!(ui, self.root =>
-						<div class="ed-mg-res">
-							<div class="ed-mg-res-t">{r.how.kept()}</div>
-						</div>
-					)
-					.root;
-					for line in r.lines.clone() {
-						Self::line(ui, node, text, line);
-					}
-					if self.fold.is_some_and(|(at, _)| at == r.lines.start) {
-						folded = Some(node);
-					}
+					let start = self.resolved[index].lines.start;
+					items.push((self.root, RowKey::Done(start), RowItem::Done { index }));
 				},
 			}
 		}
+		let fold_at = self.fold.map(|(at, _)| at);
+		let conflicts = &self.conflicts;
+		let resolved = &self.resolved;
+		let head_name = self.head.as_deref();
+		let out = std::cell::RefCell::new((Vec::new(), None::<NodeId>));
+		let render_row = |ui: &mut UiDocument, node: NodeId, item: &RowItem| match item {
+			RowItem::Line(line) => {
+				Self::patch_line(ui, node, text, *line);
+			},
+			RowItem::Fold(lines) => {
+				let n = lines.len();
+				ui!(patch ui, node =>
+					<div class="ed-mg-fold" title={tr!("file_merge.unchanged_range", start = lines.start + 1, end = lines.end)}>
+						{tr!("file_merge.unchanged", count = n)}
+					</div>
+				);
+			},
+			RowItem::Card { index, ordinal } => {
+				let card = Self::patch_card(
+					ui,
+					node,
+					root,
+					text,
+					&conflicts[*index],
+					head_name,
+					*index,
+					*ordinal,
+					total,
+				);
+				out.borrow_mut().0.push(card);
+			},
+			RowItem::Done { index } => {
+				let r = &resolved[*index];
+				ui!(patch ui, node =>
+					<div class="ed-mg-res">
+						<div class="ed-mg-res-t">{r.how.kept()}</div>
+						for line in r.lines.clone(), key = line {
+							<div class="ed-mg-ln">
+								<span class="ed-mg-no">{(line + 1).to_string()}</span>
+								<span class="ed-mg-tx">{text.line(line).into_owned()}</span>
+							</div>
+						}
+					</div>
+				);
+				if fold_at == Some(r.lines.start) {
+					out.borrow_mut().1 = Some(node);
+				}
+			},
+		};
+		ui.reconcile_children(
+			self.root,
+			items,
+			|ui, _parent, _key, item| {
+				let node = ui.create(Tag::Div);
+				render_row(ui, node, item);
+				node
+			},
+			|ui, node, _key, item| {
+				render_row(ui, node, item);
+			},
+		);
+		let (cards, folded) = out.into_inner();
+		self.cards = cards;
 		if let (Some(node), Some((_, was))) = (folded, self.fold.take()) {
-			let now = ui.rect(node).h;
+			let now = ui.rect(node).raw().h;
 			crate::compare::fold_motion(ui, self.root, node, was - now);
 		}
 		self.sync_pill(ui);
 	}
 
 	/// One plain line of the text.
-	fn line<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, text: &Rope, line: usize) {
-		ui!(ui, parent =>
+	fn patch_line(ui: &mut UiDocument, node: NodeId, text: &Rope, line: usize) {
+		ui!(patch ui, node =>
 			<div class="ed-mg-ln">
 				<span class="ed-mg-no">{(line + 1).to_string()}</span>
 				<span class="ed-mg-tx">{text.line(line).into_owned()}</span>
@@ -459,19 +528,21 @@ impl MergeView {
 	}
 
 	/// Conflict `i`'s card, the `ordinal`th of `total` conflicts.
-	fn card<A: EditorHost>(
-		&self,
-		ui: &mut Ui<A>,
-		id: u64,
+	#[expect(clippy::too_many_arguments)]
+	fn patch_card(
+		ui: &mut UiDocument,
+		node: NodeId,
+		root: NodeId,
 		text: &Rope,
+		c: &Conflict,
+		head_name: Option<&str>,
 		i: usize,
 		ordinal: usize,
 		total: usize,
 	) -> Card {
-		let c = &self.conflicts[i];
 		let uses_head = c.ours_label == "HEAD";
 		let ours_name = if uses_head {
-			self.head.as_deref().unwrap_or("HEAD")
+			head_name.unwrap_or("HEAD")
 		} else {
 			&c.ours_label
 		};
@@ -492,44 +563,54 @@ impl MergeView {
 			ours = ours_head,
 			theirs = &theirs_name
 		);
-		let r = ui!(ui, self.root =>
+		let mut ours_label_node = NodeId::default();
+		ui!(patch ui, node =>
 			<div class="ed-mg-card" role="group" aria-label={head.clone()}>
 				<div class="ed-mg-head">{head}</div>
 				<div class="ed-mg-side ours">
-					<div ref=ours_label_node class="ed-mg-label">{ours_label(ours_name)}</div>
-					<div ref=ours class="ed-mg-code"/>
+					<div ref={&mut ours_label_node} class="ed-mg-label">{ours_label(ours_name)}</div>
+					<div class="ed-mg-code">
+						for line in c.ours.start..c.ours.end.min(c.ours.start + SIDE_MAX), key = line {
+							<div class="ed-mg-cl">{text.line(line).into_owned()}</div>
+						}
+						if c.ours.len() > SIDE_MAX {
+							<div class="ed-mg-none">{tr!("file_merge.more_lines", count = c.ours.len() - SIDE_MAX)}</div>
+						}
+						if c.ours.is_empty() {
+							<div class="ed-mg-none">{tr!("file_merge.nothing")}</div>
+						}
+					</div>
 				</div>
 				<div class="ed-mg-side theirs">
 					<div class="ed-mg-label">{tr!("file_merge.theirs", name = theirs_name)}</div>
-					<div ref=theirs class="ed-mg-code"/>
+					<div class="ed-mg-code">
+						for line in c.theirs.start..c.theirs.end.min(c.theirs.start + SIDE_MAX), key = line {
+							<div class="ed-mg-cl">{text.line(line).into_owned()}</div>
+						}
+						if c.theirs.len() > SIDE_MAX {
+							<div class="ed-mg-none">{tr!("file_merge.more_lines", count = c.theirs.len() - SIDE_MAX)}</div>
+						}
+						if c.theirs.is_empty() {
+							<div class="ed-mg-none">{tr!("file_merge.nothing")}</div>
+						}
+					</div>
 				</div>
 				<div class="ed-mg-acts">
 					<button class="ed-mg-ours tp-press tp-btn"
-						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Ours)}>{tr!("file_merge.keep_ours")}</button>
+						on:click={move |ui, _| choose(ui, root, i, Choice::Ours)}>{tr!("file_merge.keep_ours")}</button>
 					<button class="ed-mg-theirs tp-press tp-btn"
-						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Theirs)}>{tr!("file_merge.take_theirs")}</button>
+						on:click={move |ui, _| choose(ui, root, i, Choice::Theirs)}>{tr!("file_merge.take_theirs")}</button>
 					<button class="ed-mg-both tp-press tp-btn"
-						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Both)}>{tr!("file_merge.keep_both")}</button>
+						on:click={move |ui, _| choose(ui, root, i, Choice::Both)}>{tr!("file_merge.keep_both")}</button>
 				</div>
 			</div>
 		);
-		for (side, lines) in [(r.ours, &c.ours), (r.theirs, &c.theirs)] {
-			for line in lines.start..lines.end.min(lines.start + SIDE_MAX) {
-				ui!(ui, side => <div class="ed-mg-cl">{text.line(line).into_owned()}</div>);
-			}
-			if lines.len() > SIDE_MAX {
-				ui!(ui, side => <div class="ed-mg-none">{tr!("file_merge.more_lines", count = lines.len() - SIDE_MAX)}</div>);
-			}
-			if lines.is_empty() {
-				ui!(ui, side => <div class="ed-mg-none">{tr!("file_merge.nothing")}</div>);
-			}
-		}
-		Card { root: r.root, head_label: uses_head.then_some(r.ours_label_node) }
+		Card { root: node, head_label: uses_head.then_some(ours_label_node) }
 	}
 
 	/// The pill: what is left, the steppers, and Stage Resolved lit once
 	/// nothing is.
-	fn sync_pill<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn sync_pill(&self, ui: &mut UiDocument) {
 		let left = self.conflicts.len();
 		ui.set_text(self.left, &tr!("file_merge.left", count = left));
 		ui.toggle_class(self.left, "done", left == 0);
@@ -545,7 +626,7 @@ impl FileView {
 	/// Shows or hides the merge view for `doc` as it stands: while a
 	/// finger drives a text view whose file holds conflict markers (or had
 	/// some resolved here), unless raw markers were asked for.
-	pub(super) fn sync_merge<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(super) fn sync_merge(&mut self, ui: &mut UiDocument, doc: &Document) {
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
 		let ready = self
 			.disk
@@ -566,9 +647,9 @@ impl FileView {
 			if !may_conflict(&doc.text) {
 				return;
 			}
-			let mut view = MergeView::mount(ui, self.frame.body, self.head.bar, self.id);
+			let mut view = MergeView::mount(ui, self.frame.body, self.head.bar, self.root);
 			view.head.clone_from(&self.disk.merge_head);
-			view.update(ui, self.id, doc);
+			view.update(ui, self.root, doc);
 			if view.idle() {
 				ui.remove(view.root);
 				ui.remove(view.pill);
@@ -579,7 +660,7 @@ impl FileView {
 			return;
 		}
 		if let Some(view) = self.disk.merge.as_mut() {
-			view.update(ui, self.id, doc);
+			view.update(ui, self.root, doc);
 			if view.idle() {
 				self.drop_merge(ui);
 			}
@@ -587,7 +668,7 @@ impl FileView {
 	}
 
 	/// Removes the merge view.
-	pub(super) fn drop_merge<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn drop_merge(&mut self, ui: &mut UiDocument) {
 		if let Some(view) = self.disk.merge.take() {
 			ui.remove(view.root);
 			ui.remove(view.pill);
@@ -597,7 +678,7 @@ impl FileView {
 
 	/// Shows the raw conflict markers in the code view (`raw`, the `⋯`
 	/// sheet's Edit raw) or the conflict cards again. Cheap when unchanged.
-	pub fn set_raw_conflicts<A: EditorHost>(&mut self, ui: &mut Ui<A>, raw: bool) {
+	pub fn set_raw_conflicts(&mut self, ui: &mut UiDocument, raw: bool) {
 		if self.disk.raw_conflicts == raw {
 			return;
 		}
@@ -624,7 +705,7 @@ impl FileView {
 	}
 
 	/// Names `HEAD` in the conflict cards without replacing their controls.
-	pub fn set_merge_head<A: 'static>(&mut self, ui: &mut Ui<A>, head: Option<String>) {
+	pub fn set_merge_head(&mut self, ui: &mut UiDocument, head: Option<String>) {
 		if let Some(view) = self.disk.merge.as_mut() {
 			let name = head.as_deref().unwrap_or("HEAD");
 			if view.head.as_deref().unwrap_or("HEAD") != name {
@@ -645,86 +726,91 @@ impl FileView {
 	}
 
 	/// The file was staged as resolved: the merge view goes.
-	pub fn merge_staged<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn merge_staged(&mut self, ui: &mut UiDocument) {
 		self.drop_merge(ui);
 	}
 }
 
-/// Resolves conflict `i` of block `id` as `choice`: one undoable edit.
-fn choose<A: EditorHost>(app: &mut A, id: u64, i: usize, choice: Choice) {
-	let Some(e) = app.editor(id) else {
+/// Resolves conflict `i` of block `root` as `choice`: one undoable edit.
+fn choose(ui: &mut UiDocument, root: NodeId, i: usize, choice: Choice) {
+	let Some((changes, start, height)) = FileHandle::from_root(root)
+		.with(ui, |ui, view, doc| {
+			let doc = doc?;
+			let merge = view.disk.merge.as_mut()?;
+			// The cards were built on this text: a newer one renders first.
+			if merge.version != doc.version {
+				return None;
+			}
+			let c = merge.conflicts.get(i).cloned()?;
+			let (range, text) = resolve(&doc.text, &c, choice);
+			let changes = ChangeSet::replace(doc.text.len(), range, text.as_str());
+			let kept = kept_lines(&c, choice);
+			let shift = kept.cast_signed() - c.lines.len().cast_signed();
+			for r in &mut merge.resolved {
+				if r.lines.start >= c.lines.end {
+					r.lines = r.lines.start.saturating_add_signed(shift)
+						..r.lines.end.saturating_add_signed(shift);
+				}
+			}
+			let start = c.lines.start;
+			merge
+				.resolved
+				.push(Resolved { lines: start..start + kept, text, how: choice });
+			let height = merge.cards.get(i).map(|card| ui.rect(card.root).raw().h);
+			merge.fold = height.map(|h| (start, h));
+			Some((changes, start, height))
+		})
+		.flatten()
+	else {
 		return;
 	};
-	let Some(doc) = e.doc.as_ref() else {
-		return;
-	};
-	let Some(view) = e.view.disk.merge.as_mut() else {
-		return;
-	};
-	// The cards were built on this text: a newer one renders first.
-	if view.version != doc.version {
-		return;
-	}
-	let Some(c) = view.conflicts.get(i).cloned() else {
-		return;
-	};
-	let (range, text) = resolve(&doc.text, &c, choice);
-	let changes = ChangeSet::replace(doc.text.len(), range, text.as_str());
-	let kept = kept_lines(&c, choice);
-	let shift = kept.cast_signed() - c.lines.len().cast_signed();
-	for r in &mut view.resolved {
-		if r.lines.start >= c.lines.end {
-			r.lines =
-				r.lines.start.saturating_add_signed(shift)..r.lines.end.saturating_add_signed(shift);
-		}
-	}
-	let start = c.lines.start;
-	view
-		.resolved
-		.push(Resolved { lines: start..start + kept, text, how: choice });
-	let height = view.cards.get(i).map(|card| e.ui.rect(card.root).h);
-	view.fold = height.map(|h| (start, h));
-	drop(e);
-	crate::apply_edit(app, id, changes, EditKind::Other);
-	app.feel(Feel::Light);
+	let _ = (start, height);
+	crate::apply_edit(ui, root, changes, EditKind::Other);
+	ui.emit(root, EditorAction::Feel(Feel::Light));
 }
 
 /// Moves the steppers to the next (`forward`) or previous conflict and
 /// scrolls its card into view.
-fn step<A: EditorHost>(app: &mut A, id: u64, forward: bool) {
-	let Some(e) = app.editor(id) else {
-		return;
-	};
-	let Some(view) = e.view.disk.merge.as_mut() else {
-		return;
-	};
-	let n = view.conflicts.len();
-	if n == 0 {
-		return;
+fn step(ui: &mut UiDocument, root: NodeId, forward: bool) {
+	let moved = FileHandle::from_root(root).with_view(ui, |ui, view| {
+		let Some(merge) = view.disk.merge.as_mut() else {
+			return false;
+		};
+		let n = merge.conflicts.len();
+		if n == 0 {
+			return false;
+		}
+		merge.at = if forward {
+			(merge.at + 1) % n
+		} else {
+			(merge.at + n - 1) % n
+		};
+		if let Some(card) = merge.cards.get(merge.at) {
+			ui.scroll_into_view(card.root, ScrollBlock::Start);
+		}
+		true
+	});
+	if moved == Some(true) {
+		ui.emit(root, EditorAction::Feel(Feel::Selection));
 	}
-	view.at = if forward {
-		(view.at + 1) % n
-	} else {
-		(view.at + n - 1) % n
-	};
-	if let Some(card) = view.cards.get(view.at) {
-		e.ui.scroll_into_view(card.root, ScrollBlock::Start);
-	}
-	drop(e);
-	app.feel(Feel::Selection);
 }
 
 /// Stage Resolved: once nothing is left, the host saves and stages the
 /// file.
-fn stage_resolved<A: EditorHost>(app: &mut A, id: u64) {
-	let done = app
-		.editor(id)
-		.and_then(|e| e.view.disk.merge.as_ref().map(|m| m.conflicts.is_empty()))
+fn stage_resolved(ui: &mut UiDocument, root: NodeId) {
+	let done = FileHandle::from_root(root)
+		.with_view(ui, |_, view| {
+			view
+				.disk
+				.merge
+				.as_ref()
+				.is_some_and(|m| m.conflicts.is_empty())
+		})
 		.unwrap_or(false);
 	if done {
-		app.action(id, FileAction::StageResolved);
+		ui.emit(root, EditorAction::File(FileAction::StageResolved));
 	} else {
-		app.feel(Feel::Warning);
+		ui.emit(root, EditorAction::Feel(Feel::Warning));
 	}
 }
 

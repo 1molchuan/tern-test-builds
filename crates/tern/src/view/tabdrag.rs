@@ -37,12 +37,17 @@ use stencil_kit::{
 };
 use stencil_math::Vec2;
 use stencil_ui::{
-	Event, EventKind, NodeId, PointerButton, Ui, Zoom,
+	Document, Event, EventKind, NodeId, PointerButton, Zoom,
 	anim::{AnimId, Fill},
 	css::{Property, TransformFn},
+	ui,
 };
 
-use super::{Tern, tabbar, vtabs};
+use super::{
+	Tern,
+	reactive::{self, Change, Phase, Reaction},
+	tabbar, vtabs,
+};
 use crate::{session::hosts::host_of, settings::Layout};
 
 /// Pointer travel (px) along the list before a press on a tab becomes a
@@ -79,7 +84,13 @@ pub struct TabDrag {
 	landing: Vec<(NodeId, Vec2)>,
 	/// The spring carrying a tab dropped back into its own place.
 	settle:  Option<(NodeId, AnimId)>,
+	/// Invisible top-layer sentinel active while a tab is lifted so Escape
+	/// cancels through `TopLayer` / `KeyScope::Back`.
+	layer:   Option<NodeId>,
 }
+
+#[derive(Clone, Copy)]
+struct RefreshSlots;
 
 /// A press on a tab (or a session's head), and once it lifted, the drag.
 #[derive(Debug)]
@@ -146,11 +157,26 @@ impl Slot {
 
 /// Makes `host`, the element holding `list`'s tabs, carry their drags: the
 /// pointer's moves and release reach it while a press on a tab lasts.
-pub fn attach(ui: &mut Ui<Tern>, host: NodeId, list: List) {
-	ui.on(host, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| follow(app, list, ev));
-	ui.on(host, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| drop_held(app, list));
-	ui.on(host, EventKind::PointerCancel, |app: &mut Tern, _: &mut Event| {
-		cancel(app);
+pub fn attach(ui: &mut Document, host: NodeId, list: List) {
+	ui.on_event(host, EventKind::PointerMove, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		super::defer(doc, move |app| follow(app, list, x, y));
+	});
+	ui.on_event(host, EventKind::PointerUp, move |doc, _| {
+		super::defer(doc, move |app| drop_held(app, list));
+	});
+	ui.on_event(host, EventKind::PointerCancel, |doc, _| {
+		super::defer(doc, |app| {
+			cancel(app);
+		});
+	});
+	ui.on_action::<RefreshSlots>(host, |doc, _| {
+		super::defer(doc, |app| {
+			if app.tab_drag.press.as_ref().is_some_and(|p| p.lifted) {
+				place(app);
+			}
+		});
+		true
 	});
 }
 
@@ -229,11 +255,29 @@ pub fn shift(app: &Tern, node: NodeId) -> Vec2 {
 		.map_or_default(|&(_, at)| at)
 }
 
-/// After the lists synced: a drag whose list was rebuilt picks up the new
-/// elements of its tabs, and ends when its tab is no longer listed.
-pub fn sync(app: &mut Tern) {
-	if app.tab_drag.press.as_ref().is_some_and(|p| p.lifted) {
-		place(app);
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = tabbar::tabs_host(app);
+	reactive::install::<TabDrag>(&mut app.ui, owner, ());
+}
+
+impl Reaction for TabDrag {
+	type Props = ();
+
+	const INPUTS: &'static [reactive::Input] = &[
+		reactive::Input::Session,
+		reactive::Input::Mode,
+		reactive::Input::Pane,
+		reactive::Input::Local,
+	];
+	const PHASE: Phase = Phase::Details;
+	const SCREENS: bool = true;
+
+	// Both lists have patched their rows. Re-measure a drag even if only
+	// a label changed, or end it if its tab is no longer listed.
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		if lifted(app) {
+			place(app);
+		}
 	}
 }
 
@@ -277,13 +321,13 @@ fn shown(app: &Tern, list: List, what: What, space: u64) -> Vec<(u64, NodeId)> {
 
 /// The pointer moved over or held by `list`'s host: past the threshold the
 /// pressed tab lifts, then follows.
-fn follow(app: &mut Tern, list: List, ev: &Event) {
+fn follow(app: &mut Tern, list: List, x: f32, y: f32) {
 	let Some(p) = app.tab_drag.press.as_mut().filter(|p| p.list == list) else {
 		return;
 	};
-	p.at = Vec2::new(ev.x, ev.y);
+	p.at = Vec2::new(x, y);
 	if !p.lifted {
-		if !p.arm.advance(Vec2::new(ev.x, ev.y)) {
+		if !p.arm.advance(Vec2::new(x, y)) {
 			return;
 		}
 		p.lifted = true;
@@ -298,6 +342,24 @@ fn follow(app: &mut Tern, list: List, ev: &Event) {
 		}
 		let host = host(app, list);
 		app.ui.add_class(host, "dragging");
+		let body = app.ui.body();
+		let layer = ui!(retain &mut app.ui, body =>
+			<div class="tn-tabdrag-layer" aria-hidden="true"
+				style="position:fixed;left:0;top:0;width:0;height:0;pointer-events:none"/>
+		);
+		app.ui.show_top_layer(
+			layer,
+			stencil_ui::top_layer::LayerTier::Popover,
+			stencil_ui::top_layer::InputTrap::None,
+		);
+		app.ui
+			.set_layer_key_scope(layer, stencil_ui::top_layer::KeyScope::Back);
+		app.ui.on_layer_dismiss(layer, |doc| {
+			super::defer(doc, |app| {
+				cancel(app);
+			});
+		});
+		app.tab_drag.layer = Some(layer);
 	}
 	place(app);
 	edge_scroll(app);
@@ -309,7 +371,7 @@ fn edge_scroll(app: &mut Tern) {
 		return;
 	};
 	let node = host(app, p.list);
-	let rect = app.ui.rect(node);
+	let rect = app.ui.rect(node).raw();
 	let (point, start, size) = if p.vertical {
 		(p.at[1], rect.y, rect.h)
 	} else {
@@ -317,7 +379,8 @@ fn edge_scroll(app: &mut Tern) {
 	};
 	let speed = drag::edge_speed(point, start, size, p.zoom.factor(), 24.0, 14.0);
 	let p = app.tab_drag.press.as_mut().expect("press is still present");
-	p.scroll.update(&mut app.ui, speed, scroll_tick);
+	p.scroll
+		.update(&mut app.ui, node, speed, |doc| super::defer(doc, scroll_tick));
 }
 
 /// One edge-scroll tick, followed by a new drop-position calculation.
@@ -359,7 +422,17 @@ fn place(app: &mut Tern) {
 		// stops showing the drag.
 		rest(&mut app.ui, &p.slots);
 		let host = host(app, p.list);
-		app.ui.flush();
+		let needs_layout = nodes.iter().any(|&(_, node)| {
+			let s = app.ui.box_size(node);
+			s.w <= 0.0 && s.h <= 0.0
+		});
+		if needs_layout {
+			app.tab_drag.press = Some(p);
+			app.ui.after_layout(host, move |doc| {
+				doc.emit(host, RefreshSlots);
+			});
+			return;
+		}
 		let axis = usize::from(p.vertical);
 		p.slots = nodes
 			.iter()
@@ -513,12 +586,12 @@ fn commit(app: &mut Tern, p: Press) {
 	}
 	app.render();
 	app.tab_drag.landing.clear();
-	// Elements the render kept (none once the list rebuilt) go back too.
+	// The same keyed rows now own the landing animations, not the drag.
 	release(app, &p, false);
 }
 
 /// Shows `slots`' elements still in the document in their places, unheld.
-fn rest(ui: &mut Ui<Tern>, slots: &[Slot]) {
+fn rest(ui: &mut Document, slots: &[Slot]) {
 	for slot in slots {
 		if ui.contains(slot.node) {
 			ui.remove_class(slot.node, "lifted");
@@ -539,6 +612,12 @@ const fn axis_vector(vertical: bool, shift: f32) -> Vec2 {
 /// Puts `p`'s tabs back in their places; with `spring`, the held tab
 /// springs there from where it shows.
 fn release(app: &mut Tern, p: &Press, spring: bool) {
+	if let Some(layer) = app.tab_drag.layer.take()
+		&& app.ui.contains(layer)
+	{
+		app.ui.hide_top_layer(layer);
+		app.ui.remove(layer);
+	}
 	let mut scroll = p.scroll;
 	scroll.stop(&mut app.ui);
 	let host = host(app, p.list);
@@ -597,25 +676,24 @@ mod tests {
 				.into_iter()
 				.find(|&(tab, _)| tab == id)
 				.expect("the tab shows");
-			app.ui.rect(node)
+			app.ui.rect(node).raw()
 		};
 		let (a, b) = (rect(&mut app, short), rect(&mut app, long));
 		assert!(b.w > a.w + 2.0 * OVERDRAG, "the second tab is the longer one");
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
 		let Vec2 { x, y } = b.center();
 		let far = a.x - 100.0;
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
-			x,
-			y,
-			button,
-			clicks: 1,
-			pointer,
-			mods,
-		});
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		app.drain_deferred();
 		for x in [x - 10.0, far] {
-			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+			app.ui
+				.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+			app.drain_deferred();
 		}
-		Ui::handle_input(&mut app, InputEvent::PointerUp { x: far, y, button, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: far, y, button, pointer, mods });
+		app.drain_deferred();
 		assert_eq!(ids(&app), [long, short]);
 	}
 }

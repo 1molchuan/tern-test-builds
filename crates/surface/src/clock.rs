@@ -19,7 +19,7 @@ use std::ops::{Deref, DerefMut};
 
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
-use stencil_ui::{NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 /// How an `elapsed` timer reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -233,7 +233,7 @@ impl Timers {
 	/// Writes each timer's text at `now` where it changed (and its
 	/// `sf-fast` class with it); returns when a text next changes, `None`
 	/// when none ever does.
-	pub(crate) fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+	pub(crate) fn tick(&mut self, ui: &mut Document, now: f64) -> Option<f64> {
 		if let Some(next) = self.next
 			&& now < next
 		{
@@ -402,7 +402,7 @@ mod tests {
 
 	#[test]
 	fn a_running_timer_is_formatted_at_its_change_rate_not_per_frame() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		let el = ui.create(stencil_ui::Tag::Span);
 		let body = ui.body();
 		ui.append(body, el);

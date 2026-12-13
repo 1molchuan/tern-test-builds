@@ -14,8 +14,8 @@
 //! **Toast.** Shown through kit's [`ToastSpec`] when first drawn and whenever
 //! its content or action changes; `ttl` (ms) can shorten the stay. A toast
 //! that came with a restored snapshot (a cold start, a window attaching or
-//! reconnecting: [`Document::restored`]) happened before the user was there
-//! and counts as shown until it changes. What a
+//! reconnecting: [`Document::from_snapshot`]) happened before the user was
+//! there and counts as shown until it changes. What a
 //! toast showed and the notice still up belong to the view
 //! (`Chrome::toasts`), not to the node's element: a window letting go of the
 //! node leaves its notice up, still above the dock, and mounting it again
@@ -38,11 +38,11 @@
 //! `div.sf-toast` (empty) plus kit's `div.toast` under `<body>`.
 
 use stencil_i18n::tr;
-use stencil_kit::{ToastLevel, ToastSpec};
-use stencil_term::{Document, Kind, Node};
+use stencil_kit::{StatusSegment, ToastLevel, ToastSpec};
+use stencil_term::{Document, Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, Modifiers, NodeId, Tag, Ui,
+	Document as UiDocument, Modifiers, NodeId, Tag,
 	css::{Length, Property},
 };
 
@@ -112,14 +112,16 @@ struct Strip {
 	lefts:  Vec<String>,
 	/// Children placed right, in order.
 	rights: Vec<String>,
+	/// Props epoch last drawn.
+	props:  Derived<()>,
 }
 
-/// A drawn segment.
+/// A drawn segment: the kit slot owner's icon and text slots.
 #[derive(Default)]
 struct Seg {
-	/// Icon holder.
+	/// Icon slot.
 	icon:  Option<NodeId>,
-	/// Spans holder.
+	/// Spans slot.
 	text:  Option<NodeId>,
 	/// Icon shown.
 	shown: Option<Icon>,
@@ -152,27 +154,17 @@ pub(crate) struct Toasted {
 }
 
 /// Builds or patches a chrome kind.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
 		Kind::Status => status(cx, node, m, pass),
-		Kind::Seg => {
-			if pass.props {
-				seg(cx, node, m);
-			} else if let Some(kids) = m.slot {
-				// The child slot shows only while there are children.
-				cx.ui
-					.toggle_class(kids, "sf-hidden", node.children().is_empty());
-			}
-		},
-		Kind::Toast if pass.props => {
-			toast(cx, node, m);
-		},
+		Kind::Seg => seg(cx, node, m),
+		Kind::Toast => toast(cx, node, m),
 		_ => {},
 	}
 }
 
 /// The status strip: groups, then its children split by side.
-fn status<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+fn status(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first || m.get::<Strip>().is_none() {
 		let ui = &mut *cx.ui;
@@ -189,7 +181,21 @@ fn status<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass
 			Strip { row: Some(row), left: Some(left), right: Some(right), ..Strip::default() };
 		m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 	}
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let strip = m.state::<Strip>();
+		if force {
+			strip.props.clear();
+		}
+		if strip.props.get(epoch).is_none() {
+			strip.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		let p = Props(node.props());
 		cx.ui.toggle_class(el, "transparent", p.flag("transparent"));
 		cx.ui.set_attr(el, "role", "group");
@@ -222,22 +228,29 @@ fn status<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass
 	strip.rights = rights;
 }
 
-/// A segment: icon and spans.
-fn seg<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+/// A segment: the kit [`StatusSegment`] owns the icon, content and text
+/// slots; the TSP skin aliases its classes onto them.
+fn seg(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	if m.get::<Seg>().is_none_or(|s| s.text.is_none()) {
-		let icon = ui.create(Tag::Span);
-		ui.add_class(icon, "sf-seg-ic");
-		ui.add_class(icon, "sf-hidden");
-		let kids = ui.create(Tag::Span);
-		ui.add_class(kids, "sf-seg-k");
-		let text = ui.create(Tag::Span);
-		ui.add_class(text, "sf-seg-t");
-		ui.append(m.el, icon);
-		ui.append(m.el, kids);
-		ui.append(m.el, text);
-		m.slot = Some(kids);
-		*m.state::<Seg>() = Seg { icon: Some(icon), text: Some(text), ..Seg::default() };
+		// The kit builds (and patches in place) the segment's icon, content
+		// and text slots; the TSP skin aliases its classes onto them, so
+		// both skins target the same nodes.
+		let h = StatusSegment::default().slots(true).mount_into(ui, m.el);
+		if let Some(icon) = h.icon {
+			ui.add_class(icon, "sf-seg-ic");
+			ui.add_class(icon, "sf-hidden");
+		}
+		if let Some(kids) = h.content {
+			ui.add_class(kids, "sf-seg-k");
+		}
+		if let Some(text) = h.text {
+			ui.add_class(text, "sf-seg-t");
+		}
+		m.slot = h.content;
+		*m.state::<Seg>() = Seg { icon: h.icon, text: h.text, ..Seg::default() };
+	} else {
+		ui.patch_component::<StatusSegment>(m.el, StatusSegment::default().slots(true));
 	}
 	let p = Props(node.props());
 	// The named `icon`, else the one the role names (`omp.status.git` → branch).
@@ -272,7 +285,7 @@ fn seg<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// otherwise it is only recorded: one that came with the snapshot, one in a
 /// pane drawn out of sight (a hidden tab's picture) or one its view draws
 /// late (its tab shown again) is old news.
-fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+fn toast(cx: &mut Cx<'_>, node: &Node, m: &Mounted) {
 	let p = Props(node.props());
 	cx.ui.set_attr(m.el, "aria-hidden", "true");
 	if cx.st.host.copy {
@@ -290,7 +303,7 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 			(act.to_owned(), label)
 		}),
 	};
-	let quiet = node.version() <= cx.surface.doc().restored() || cx.st.out_of_sight();
+	let quiet = cx.surface.doc().from_snapshot(node) || cx.st.out_of_sight();
 	let t = cx.st.chrome.toasts.entry(node.id().to_owned()).or_default();
 	if t.shown.as_ref() == Some(&next) {
 		return;
@@ -314,7 +327,7 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 		let id = node.id().to_owned();
 		let rc = std::rc::Rc::clone(cx.rc);
 		let act = act.clone();
-		spec.action(ui, label, "", move |_: &mut A| {
+		spec.action(ui, label, "", move |_| {
 			let Ok(mut st) = rc.try_borrow_mut() else {
 				return;
 			};
@@ -348,7 +361,7 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 /// `bottom`, so a sheet that anchors toasts at the top (Tern's phone) keeps
 /// them there rather than stretching them down to the dock. A notice gone
 /// (its stay ended, or a newer one replaced it) is let go of.
-pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub fn lift(cx: &mut Cx<'_>) -> bool {
 	let ui = &mut *cx.ui;
 	let st = &mut *cx.st;
 	let mut up = false;
@@ -361,7 +374,7 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	if !up {
 		return false;
 	}
-	let r = ui.rect(st.regions[1]);
+	let r = ui.rect(st.regions[1]).raw();
 	let height = ui.viewport.h;
 	let docked = r.w > 0.0 && r.h > 0.0 && r.y > 0.0 && r.y < height;
 	let mut moved = false;
@@ -394,7 +407,7 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Forgets the toasts whose node is gone from `doc` (or no longer a
 /// toast), taking down a notice still up: an id used again names a new
 /// toast, shown even with the same props.
-pub fn prune<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document) {
+pub fn prune(ui: &mut UiDocument, st: &mut State, doc: &Document) {
 	st.chrome.toasts.retain(|id, t| {
 		let live = doc.get(id).is_some_and(|n| n.kind() == Kind::Toast);
 		if !live
@@ -409,7 +422,7 @@ pub fn prune<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document) {
 }
 
 /// Restores all segments before the level's shared natural-width measurement.
-pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, m: &Mounted) {
+pub fn unfit(cx: &mut Cx<'_>, m: &Mounted) {
 	let Some(strip) = m.get::<Strip>() else {
 		return;
 	};
@@ -425,7 +438,7 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, m: &Mounted) {
 }
 
 /// Fits a status strip: drops and truncates segments to its width.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	if node.kind() != Kind::Status {
 		return;
 	}

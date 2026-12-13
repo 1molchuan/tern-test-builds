@@ -15,24 +15,29 @@
    bars follow `--cy-level`), send (the blue) or stop. No directory, model
    or usage anywhere. Sizes follow the font size (zoom: var(--tn-zoom)). */
 
-.tn-pane.carly .tn-body {
-	background: var(--tv-bg);
+@layer defaults {
+	@scope (.tn-cy-block) {
+		:scope {
+			/* Messages' blue (systemBlue) and its neutral gray, on the block's own
+			   background. */
+			--cb-out: light-dark(#007aff, #0a84ff);
+			--cb-in: light-dark(
+				color-mix(in srgb, var(--t1) 8%, var(--tv-bg)),
+				color-mix(in srgb, var(--t1) 15%, var(--tv-bg))
+			);
+			--cb-measure: min(76%, 560px);
+			/* The contact card's and the field's heights: the transcript's ends
+			   clear them. */
+			--cb-top: 116px;
+			--cb-bottom: 70px;
+		}
+	}
 }
 
-.tn-cy-block {
-	/* Messages' blue (systemBlue) and its neutral gray, on the block's own
-	   background. */
-	--cb-out: light-dark(#007aff, #0a84ff);
-	--cb-in: light-dark(
-		color-mix(in srgb, var(--t1) 8%, var(--tv-bg)),
-		color-mix(in srgb, var(--t1) 15%, var(--tv-bg))
-	);
-	--cb-measure: min(76%, 560px);
-	/* The contact card's and the field's heights: the transcript's ends
-	   clear them. */
-	--cb-top: 116px;
-	--cb-bottom: 70px;
+@scope (.tn-cy-block) {
+:scope {
 	position: relative;
+	background: var(--tv-bg);
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -501,7 +506,7 @@
 			box-shadow 0.15s var(--ease),
 			color 0.15s var(--ease);
 
-		.ico {
+		&::part(icon) {
 			width: 12px;
 			height: 12px;
 			color: var(--t3);
@@ -807,7 +812,7 @@
 	.cb-input::highlight(carly-attachment) {
 		color: var(--accent-ink);
 	}
-	.cb-input {
+	.cb-editor .fld-area::part(input) {
 		flex: 1;
 		min-width: 0;
 		/* one line, growing to eight before it scrolls */
@@ -823,10 +828,10 @@
 			14px/20px var(--sans),
 			'Ioskeley Mono Term';
 		color: var(--t1);
+	}
 
-		&::placeholder {
-			color: var(--t3);
-		}
+	.cb-input::placeholder {
+		color: var(--t3);
 	}
 
 	.cb-btn {
@@ -938,6 +943,7 @@
 	   bars follow the sound. */
 	.cb-mic {
 		--cy-level: 0;
+		--cy-mic-opacity: 0.35;
 
 		/* Space held in the field dictates: red while it records, as omp's composer shows it;
 		   breathing while omp opens the microphone or transcribes */
@@ -966,7 +972,7 @@
 				border-radius: inherit;
 				background: var(--carly-block-gradient);
 				filter: blur(7px);
-				opacity: calc(0.35 + var(--cy-level) * 0.65);
+				opacity: var(--cy-mic-opacity);
 				transition: opacity 0.12s var(--ease);
 			}
 
@@ -1085,4 +1091,5 @@
 		opacity: 0;
 		transform: scale(0.6);
 	}
+}
 }

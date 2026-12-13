@@ -83,7 +83,7 @@ fn chain(
 /// perspective backdrop takes the projective plane mapping).
 fn layer(time: f32, amplitude: f32, mode: Mode) -> Scene {
 	gpu::register();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32);
 	let ripples = chain(time, amplitude, 18.0, 0.8, 900.0);
 	let mut l = Layer::new(bounds);
@@ -123,7 +123,7 @@ fn layer(time: f32, amplitude: f32, mode: Mode) -> Scene {
 /// fast front, high frequency and decay.
 fn press() -> Scene {
 	gpu::register();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32);
 	let mut l = Layer::new(bounds);
 	l.filters = chain(0.15, 7.0 * 0.6, 32.0, 6.0, 1280.0 * 3.0 / 0.6);

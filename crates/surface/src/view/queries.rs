@@ -44,11 +44,17 @@ impl Prompts {
 }
 
 impl View {
-	/// The version of `main`'s blocks' extents ([`Ui::items_revision`]):
+	/// This view's `.sf-main` region. Host work scoped to this mount belongs
+	/// here, not on the containing grid or a cover shared by several views.
+	pub fn main_region(&self) -> NodeId {
+		self.st.borrow().regions[0]
+	}
+
+	/// The version of `main`'s blocks' extents ([`Document::items_revision`]):
 	/// where they sit (and so the marks, [`View::marks`]) moves only when it
 	/// does.
-	pub fn items_revision<A: 'static>(&self, ui: &Ui<A>) -> Option<ItemsRevision> {
-		ui.items_revision(self.st.borrow().regions[0])
+	pub fn items_revision(&self, ui: &stencil_ui::Document) -> Option<ItemsRevision> {
+		ui.items_revision(self.main_region())
 	}
 
 	/// Whether virtual windows still need another fit before capture:
@@ -57,7 +63,7 @@ impl View {
 	/// ([`View::pace`]), or layout-dependent fits remain queued.
 	/// Excludes animation timers and continuously positioned overlays.
 	/// Raster readiness is reported separately by [`Self::pending_images`].
-	pub fn window_pending<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn window_pending(&self, ui: &stencil_ui::Document) -> bool {
 		let st = self.st.borrow();
 		(ui.contains(st.regions[0]) && ui.items_pending(st.regions[0]))
 			|| st
@@ -67,6 +73,9 @@ impl View {
 				.any(|&c| ui.contains(c) && ui.items_pending(c))
 			|| st.transcript.fill.hidden
 			|| !st.refit.is_empty()
+			|| st.fit.waiting
+			|| st.fit.pending.is_some()
+			|| crate::bar::fitting(&st)
 			|| (!st.fit.fitters.is_empty()
 				&& st.fit.layout != Some(st.regions.map(|el| ui.layout_revision(el)))
 				&& st.fit.fitters.keys().any(|id| {
@@ -95,7 +104,7 @@ impl View {
 	/// chat style lays it on) as drawn: the transcript running on under
 	/// the dock ends at its top ([`stencil_termview::Grid::set_floor`],
 	/// [`Chat::underlap`]). `None` while omp shows no composer.
-	pub fn floor<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> Option<NodeId> {
+	pub fn floor(&self, ui: &stencil_ui::Document, surface: &Surface) -> Option<NodeId> {
 		let st = self.st.borrow();
 		let dock = st.regions[1];
 		let el = st.nodes.get(composer_node(&st, surface.doc())?.id())?.el;
@@ -108,7 +117,7 @@ impl View {
 	/// style whose composer floats ([`sync_slot`]). The host seats its dock
 	/// over it ([`stencil_termview::Grid::set_slot`]), the welcome's lockup
 	/// above and omp's notices under; `None` once something is said.
-	pub fn slot<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
+	pub fn slot(&self, ui: &stencil_ui::Document) -> Option<NodeId> {
 		let st = self.st.borrow();
 		st.composer
 			.slot
@@ -120,7 +129,7 @@ impl View {
 	/// pills of the chat parts `hud` and `queue`): the transcript running on
 	/// under the dock blurs from just above it
 	/// ([`stencil_termview::Grid::set_bare`]). `None` while none shows.
-	pub fn bare<A: 'static>(&self, ui: &Ui<A>, floor: NodeId) -> Option<NodeId> {
+	pub fn bare(&self, ui: &stencil_ui::Document, floor: NodeId) -> Option<NodeId> {
 		let dock = self.st.borrow().regions[1];
 		let filled = [part::Chat::Hud, part::Chat::Queue].map(part::Chat::name);
 		ui.children(dock)
@@ -140,12 +149,12 @@ impl View {
 	/// starts: the left edge (viewport px) of its leftmost child there,
 	/// which a chat style lays on a measure centered in a wide pane
 	/// ([`Chat`]). `None` while none shows there.
-	pub fn left<A: 'static>(&self, ui: &mut Ui<A>, band: [f32; 2]) -> Option<f32> {
-		let main = self.st.borrow().regions[0];
+	pub fn left(&self, ui: &mut stencil_ui::Document, band: [f32; 2]) -> Option<f32> {
+		let main = self.main_region();
 		(0..ui.children(main).len())
 			.map(|i| {
 				let el = ui.children(main)[i];
-				ui.rect(el)
+				ui.rect_now(el).raw()
 			})
 			.filter(|r| r.w > 0.0 && r.h > 0.0 && r.y < band[1] && r.y + r.h > band[0])
 			.map(|r| r.x)
@@ -155,19 +164,18 @@ impl View {
 	/// Where what `main` shows ends: the bottom edge (viewport px) of its
 	/// last child with a box, where a chat's transcript ends above the dock.
 	/// `None` while it shows nothing.
-	pub fn bottom<A: 'static>(&self, ui: &mut Ui<A>) -> Option<f32> {
-		let main = self.st.borrow().regions[0];
+	pub fn bottom(&self, ui: &mut stencil_ui::Document) -> Option<f32> {
+		let main = self.main_region();
 		(0..ui.children(main).len()).rev().find_map(|i| {
 			let el = ui.children(main)[i];
-			let r = ui.rect(el);
+			let r = ui.rect_now(el).raw();
 			(r.w > 0.0 && r.h > 0.0).then_some(r.y + r.h)
 		})
 	}
 
 	/// The natural height of `main` (px, after layout).
-	pub fn height<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
-		let main = self.st.borrow().regions[0];
-		ui.flush();
+	pub fn height(&self, ui: &mut stencil_ui::Document) -> f32 {
+		let main = self.main_region();
 		ui.box_size(main).h
 	}
 
@@ -202,7 +210,7 @@ impl View {
 	/// nothing typed in it, and nothing is open over it (a picker, panel or
 	/// sheet in `layer`, a list at the caret, a HUD popover). A host taking
 	/// the key goes there with [`View::pop`] (to the root).
-	pub fn leaves_agent<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+	pub fn leaves_agent(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
 		let doc = surface.doc();
 		let layered = doc
 			.get("layer")
@@ -251,7 +259,7 @@ impl View {
 	/// on the HUD's agents segment does, on the next sync, or, when omp's
 	/// tray opens none (an older omp's), the list a hold on the composer
 	/// raises; false while omp shows neither.
-	pub fn open_hub<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn open_hub(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		crate::agents::open(&mut self.st.borrow_mut(), ui)
 	}
 
@@ -311,14 +319,14 @@ impl View {
 	/// it, [`kinds::web`]) and shows: key presses that reach the host are
 	/// the page's, not the program's, until the host takes the keyboard back
 	/// ([`View::blur_web`], Escape).
-	pub fn web_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn web_focused(&self, ui: &stencil_ui::Document) -> bool {
 		kinds::web::focused(&self.st.borrow(), ui)
 	}
 
 	/// Takes the keyboard back from the view's focused `web` page (Escape):
 	/// the page goes passive again, live for a while yet; whether one had
 	/// it.
-	pub fn blur_web<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn blur_web(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		let rc = Rc::clone(&self.st);
 		let mut st = rc.borrow_mut();
 		kinds::web::blur(&mut st, ui, &rc)
@@ -327,21 +335,21 @@ impl View {
 	/// Whether keyboard focus is in the tray's cards ([`crate::tray`]): the
 	/// keys they do not take go on to the program as from its composer,
 	/// which the host gives the keyboard back to.
-	pub fn tray_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn tray_focused(&self, ui: &stencil_ui::Document) -> bool {
 		crate::tray::focused(&self.st.borrow(), ui)
 	}
 
 	/// Gives the keyboard to the view's Work Tape while it shows
 	/// ([`crate::tape::hold`]), which keeps it until it closes; whether one
 	/// shows.
-	pub fn hold_tape<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
+	pub fn hold_tape(&self, ui: &mut stencil_ui::Document) -> bool {
 		crate::tape::hold(&self.st.borrow(), ui)
 	}
 
 	/// Whether keyboard focus is on an unfolded agent's head
 	/// ([`kinds::work::thread_focused`]): as in the tray, the keys it does
 	/// not take go on to the program as from its composer.
-	pub fn thread_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn thread_focused(&self, ui: &stencil_ui::Document) -> bool {
 		kinds::work::thread_focused(&self.st.borrow(), ui)
 	}
 
@@ -349,7 +357,7 @@ impl View {
 	/// tray ([`crate::tray::enterable`]): it has cards, the dock's composer
 	/// has the keyboard with nothing typed (blanks count as nothing) and
 	/// nothing is open over it.
-	pub fn enters_tray<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+	pub fn enters_tray(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
 		let doc = surface.doc();
 		let layered = doc
 			.get("layer")
@@ -374,13 +382,13 @@ impl View {
 	/// Whether the view has a glance (its tray, with cards) the host's glance
 	/// key can move the keyboard into ([`crate::tray::enterable`]), whatever
 	/// the composer holds.
-	pub fn has_glance<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn has_glance(&self, ui: &stencil_ui::Document) -> bool {
 		crate::tray::enterable(&self.st.borrow(), ui)
 	}
 
 	/// ←← from the host, or its glance key: brings the tray's cards in with
 	/// the keyboard on them ([`crate::tray::enter_keys`]); whether it did.
-	pub fn enter_tray<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn enter_tray(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		crate::tray::enter_keys(&mut self.st.borrow_mut(), ui)
 	}
 
@@ -403,24 +411,31 @@ impl View {
 		crate::tray::echoes_escape(&self.st.borrow(), time)
 	}
 
+	/// When the echo window of the last Escape the tray took ends
+	/// ([`crate::tray::ESC_ECHO_MS`] after it), for a host that captures
+	/// keys before the next frame publishes; `None` when the tray took none.
+	pub fn escape_echo_until(&self) -> Option<f64> {
+		crate::tray::escape_echo_until(&self.st.borrow())
+	}
+
 	/// Whether one of the view's `doc` nodes is being edited with focus in
 	/// it ([`kinds::doc`]): the keys that reach the host are its own, never
 	/// the program's, until Escape ([`View::leave_doc`]) or a press outside
 	/// ends the editing.
-	pub fn doc_editing<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn doc_editing(&self, ui: &stencil_ui::Document) -> bool {
 		kinds::doc::editing(&self.st.borrow(), ui)
 	}
 
 	/// Ends editing in the view's `doc` nodes (Escape): their edits go to
 	/// the program, focus goes back where it was before; whether one was
 	/// editing.
-	pub fn leave_doc<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn leave_doc(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		kinds::doc::leave_all(&mut self.st.borrow_mut(), ui)
 	}
 
 	/// Whether a popover the view draws over the pane is open (a HUD todo
 	/// list's), which Escape ([`View::dismiss`]) or input outside it closes.
-	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn popover_open(&self, ui: &stencil_ui::Document) -> bool {
 		let st = self.st.borrow();
 		st.chrome.work_review.is_some() || kinds::work::popover_open(&st, ui)
 	}
@@ -428,7 +443,7 @@ impl View {
 	/// Minimum height (window px) for the controls floating over this chat,
 	/// or `None` when none are open. Only a full-pane page asks for infinity;
 	/// Summon caps the result to its work area.
-	pub fn float_height<A: 'static>(&self, ui: &Ui<A>) -> Option<f32> {
+	pub fn float_height(&self, ui: &stencil_ui::Document) -> Option<f32> {
 		let st = self.st.borrow();
 		if st.chrome.work_review.is_some() {
 			return Some(f32::INFINITY);
@@ -455,7 +470,7 @@ impl View {
 
 	/// Closes the open popovers (Escape), as their own button does; whether
 	/// any closed.
-	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn dismiss(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		let mut st = self.st.borrow_mut();
 		crate::work_review::close(&mut st, ui) || kinds::work::dismiss(&mut st, ui)
 	}
@@ -469,7 +484,7 @@ impl View {
 	}
 
 	/// Closes the hold menu, else the full-screen page; whether one closed.
-	pub fn close_page<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn close_page(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		let mut st = self.st.borrow_mut();
 		crate::work_review::close(&mut st, ui)
 			|| crate::hold::close(&mut st, ui)
@@ -487,7 +502,7 @@ impl View {
 	/// The rendered markdown block (a top-level block of an `md` node) drawn
 	/// under viewport point `at`, with the diagram, table or formula under
 	/// it, for a context menu to copy; `None` over anything else.
-	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: Vec2) -> Option<MarkdownAt> {
+	pub fn markdown_at(&self, ui: &stencil_ui::Document, at: Vec2) -> Option<MarkdownAt> {
 		let hit = ui.hit_test(at.x, at.y)?;
 		let st = self.st.borrow();
 		st.nodes
@@ -507,9 +522,9 @@ impl View {
 
 	/// The viewport rect of node `id`, `None` when not drawn (virtualized
 	/// away or unknown).
-	pub fn rect<A: 'static>(&self, ui: &mut Ui<A>, id: &str) -> Option<gfx::Rect> {
+	pub fn rect(&self, ui: &mut stencil_ui::Document, id: &str) -> Option<gfx::Rect> {
 		let el = self.st.borrow().nodes.get(id)?.el;
-		ui.contains(el).then(|| ui.rect(el))
+		ui.contains(el).then(|| ui.rect_now(el).raw())
 	}
 
 	/// Node `id`'s `(top, height)` in `main`'s px: exact when drawn (where
@@ -517,9 +532,9 @@ impl View {
 	/// block's measured (or estimated) height, so a host can scroll to a
 	/// virtualized node and refine with [`View::rect`] once it is drawn.
 	/// `None` when `id` is not in `main`.
-	pub fn offset<A: 'static>(
+	pub fn offset(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		surface: &Surface,
 		id: &str,
 	) -> Option<(f32, f32)> {
@@ -536,11 +551,11 @@ impl View {
 
 	/// Whether the run's status is in sight, or `None` if the run has gone.
 	/// A mounted block can be scrolled away or its footer behind the composer.
-	pub fn run_status_visible<A: 'static>(&self, ui: &mut Ui<A>, id: RunId) -> Option<bool> {
+	pub fn run_status_visible(&self, ui: &mut stencil_ui::Document, id: RunId) -> Option<bool> {
 		let st = self.st.borrow();
 		let (shown, _) = kinds::run::place(&st, ui, id)?;
 		Some(shown.is_some_and(|shown| {
-			let at = ui.rect(shown.state).center();
+			let at = ui.rect_now(shown.state).raw().center();
 			ui.hit_test(at.x, at.y)
 				.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|n| n == shown.state))
 		}))
@@ -550,9 +565,9 @@ impl View {
 	/// (top and height), for a host scrolling to it: its output panel while
 	/// its code block is drawn, else its `md` node as [`View::offset`] has
 	/// it. `None` for a run the view no longer keeps.
-	pub fn run_offset<A: 'static>(
+	pub fn run_offset(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		surface: &Surface,
 		id: RunId,
 	) -> Option<(f32, f32)> {
@@ -575,13 +590,13 @@ impl View {
 	/// last reported.
 	///
 	/// In step with `main`, every top is where the engine places its block
-	/// ([`Ui::item_top`]: as laid out while mounted, else by the extents
+	/// ([`Document::item_top`]: as laid out while mounted, else by the extents
 	/// the last layout measured, which the host lays the block out by): a
 	/// prompt keeps its mark as its block is mounted and released, and the
 	/// marks move only when the extents do ([`View::items_revision`]). Out
 	/// of step, a drawn prompt is read off its box and the others are
 	/// estimated.
-	pub fn marks<A: 'static>(&self, ui: &mut Ui<A>, surface: &Surface) -> Option<Vec<Mark>> {
+	pub fn marks(&self, ui: &mut stencil_ui::Document, surface: &Surface) -> Option<Vec<Mark>> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
 		let doc = surface.doc();
@@ -594,19 +609,17 @@ impl View {
 		let ids = main_node.map_or_default(Node::children);
 		let blocks = &mut st.transcript.blocks;
 		let len = ui.items_len(main);
-		let in_step = main_node.is_some_and(|m| m.version() == blocks.version)
+		let in_step = main_node.is_some_and(|m| Some(doc.node_epoch(m)) == blocks.version)
 			&& len == ids.len()
 			&& blocks.prompts.len == len;
 		// Before reconciliation the prompt labels may already have changed;
 		// out of step even the positions can come from individual DOM boxes.
-		let key = if in_step
-			&& main_node.is_some_and(|m| m.subtree() == blocks.subtree)
-			&& doc.restored() == blocks.restored
-		{
-			ui.item_positions(main).map(|p| (p, base.to_bits()))
-		} else {
-			None
-		};
+		let key =
+			if in_step && main_node.is_some_and(|m| Some(doc.subtree_epoch(m)) == blocks.subtree) {
+				ui.item_positions(main).map(|p| (p, base.to_bits()))
+			} else {
+				None
+			};
 		if key.is_some() && key == blocks.prompts.checked {
 			return None;
 		}
@@ -620,8 +633,8 @@ impl View {
 		let mut report = |id: &Arc<str>, node: &Node, top: f32, reply: Option<f32>| {
 			match reported.get_mut(n) {
 				Some(p) if p.id == *id => {
-					if p.subtree != node.subtree() {
-						p.subtree = node.subtree();
+					if p.subtree != doc.subtree_epoch(node) {
+						p.subtree = doc.subtree_epoch(node);
 						let label = prompt_label(doc, node);
 						if *p.mark.label != *label {
 							p.mark.label = label.into();
@@ -643,7 +656,11 @@ impl View {
 				},
 				_ => {
 					let mark = Mark { top, reply, label: prompt_label(doc, node).into() };
-					reported.insert(n, Prompt { id: Arc::clone(id), subtree: node.subtree(), mark });
+					reported.insert(n, Prompt {
+						id: Arc::clone(id),
+						subtree: doc.subtree_epoch(node),
+						mark,
+					});
 					changed = true;
 				},
 			}
@@ -663,8 +680,8 @@ impl View {
 					.get(&**id)
 					.filter(|m| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main));
 				let top = drawn.map_or(below, |m| {
-					let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
-					ui.rect(m.el).y - origin
+					let origin = *origin.get_or_insert_with(|| ui.rect_now(main).raw().y);
+					ui.rect_now(m.el).raw().y - origin
 				});
 				report(id, node, top, None);
 			}
@@ -692,7 +709,7 @@ impl View {
 	/// Shows `hit` as the host find's current match, or clears it with
 	/// `None`: the next fits open what hides it and mark it
 	/// ([`crate::find`]). The same match again changes nothing.
-	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<Hit>) {
+	pub fn set_hit(&mut self, ui: &mut stencil_ui::Document, hit: Option<Hit>) {
 		find::set(ui, &mut self.st.borrow_mut(), hit);
 	}
 
@@ -704,7 +721,7 @@ impl View {
 	}
 
 	/// The current match's viewport rect, once measured ([`View::hit_offset`]).
-	pub fn hit_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
+	pub fn hit_rect(&self, ui: &mut stencil_ui::Document) -> Option<gfx::Rect> {
 		find::rect(ui, &self.st.borrow())
 	}
 }
@@ -743,7 +760,6 @@ fn prompt_label(doc: &Document, node: &Node) -> String {
 /// `el`'s `(top, height)` in `main`'s px where layout puts it: a layout
 /// transition (or any animation) moving it by `transform` changes where it
 /// is painted for a while, not where a host scrolls to show it.
-fn laid_out<A: 'static>(ui: &mut Ui<A>, el: NodeId, main: NodeId) -> (f32, f32) {
-	ui.flush();
+fn laid_out(ui: &stencil_ui::Document, el: NodeId, main: NodeId) -> (f32, f32) {
 	(ui.scrolled_offset_in(el, main)[1], ui.box_size(el).h)
 }

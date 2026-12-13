@@ -1220,11 +1220,7 @@ impl Session {
 	/// after it went away (keep what the window shows, as for another
 	/// window's change).
 	fn join_host(&mut self, host: HostId, client: Client, welcome: Welcome, rejoin: bool) {
-		if let Some(woken) = &self.wakes.woken {
-			client.set_woken(woken.clone());
-		} else {
-			client.set_wake(self.wakes.wake.clone());
-		}
+		self.wakes.connect(&client);
 		// Panes its scripts start from now on get this window's colors and
 		// settings, and every pane its scrollback cap. A browser tab is a
 		// guest of the machine serving it, whose own settings its daemon
@@ -2102,6 +2098,7 @@ impl Session {
 			client.forget(native(id));
 		}
 		self.attached.histories.retain(|(pane, _)| *pane != id);
+		self.plugin.ui_models.remove(&id);
 		self.attached.resyncs.remove(&id);
 		self.attached.deferred.remove(&id);
 	}
@@ -2390,6 +2387,9 @@ impl Session {
 					Update::Plugins { .. } => "plugins",
 					Update::HostSettings { .. } => "host_settings",
 					Update::SharedHosts(_) => "shared_hosts",
+					Update::UiFrame { .. } => "plugin_ui",
+					Update::BundledFrame { .. } => "bundled_view",
+					Update::CapAnswer { .. } => "cap_answer",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
 					Update::Widgets(_) => "widgets",
@@ -2545,6 +2545,20 @@ impl Session {
 					self.hear_host_prefs(host, &settings, error);
 				},
 				Update::SharedHosts(hosts) => self.hear_shared_hosts(host, hosts),
+				Update::BundledFrame { view, packet } => self.hear_bundled_frame(host, view, &packet),
+				Update::CapAnswer { ticket, result } => {
+					self.plugin.cap_answers.push((host, ticket, result));
+					#[cfg(native)]
+					self.wakes.publish(super::Capability::Caps);
+				},
+				Update::UiFrame { pane, packet } => {
+					match stencil_plugins::replica::Frame::decode(&packet) {
+						Ok(frame) => {
+							self.apply_ui_frame(tag(pane), frame);
+						},
+						Err(error) => tracing::warn!(pane,%error,"invalid plugin UI packet"),
+					}
+				},
 				Update::LensView { pane, block, view } => {
 					self.hear_lens_view(tag(pane), block, view);
 				},

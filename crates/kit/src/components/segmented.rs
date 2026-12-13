@@ -3,19 +3,20 @@
 //! ([`crate::focus::roving`]). Segments are words ([`Segmented::option`]) or
 //! icons named by their tooltip ([`Segmented::icon_option`]).
 
-use std::rc::Rc;
+use std::marker::PhantomData;
 
 use stencil_icons::{AnyIcon, IconSet};
-use stencil_ui::{
-	Component, EventKind, Handle, HasUi, NodeId, Tag, Ui,
-	anim::Fill,
-	css::{Length, Property as P, TimingFunction},
-};
+use stencil_ui::{Document, EventKind, Flip, Handle, NodeId, RetainedComponent, Sheet, Tag, sheet};
 
-use crate::motion::{self, Frame};
+/// The [`Segmented`] component sheet (`:host`/`::part`).
+pub const SEGMENTED_SHEET: Sheet = sheet!("kit-segmented.css", "../../styles/segmented.css");
 
-/// Change callback.
-type OnChange<A> = Rc<dyn Fn(&mut A, &str)>;
+/// What a [`Segmented`] reports: the value of the segment the user chose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SegmentedAction {
+	/// A segment with this value was chosen.
+	Select(String),
+}
 
 /// A segmented control.
 ///
@@ -23,29 +24,43 @@ type OnChange<A> = Rc<dyn Fn(&mut A, &str)>;
 /// aria-hidden="true"></i><button data-m="…" role="radio"
 /// aria-checked="…">…</button>…</div>`; an icon segment's button is
 /// `.ico-seg` holding the `<svg>`, with `title` and `aria-label`.
-pub struct Segmented<A: 'static> {
+///
+/// The retained control is [`Segmented`], whose [`SegmentedAction`] is
+/// emitted when the user chooses a segment.
+pub struct Segmented<A: 'static = ()> {
 	/// The segments, in order.
-	options:   Vec<Segment>,
+	options:  Vec<Segment>,
 	/// Selected value.
-	value:     String,
-	/// Called with the new value after a click changed it.
-	on_change: Option<OnChange<A>>,
+	value:    String,
+	/// Application-specific classes (whitespace-separated) on the track.
+	class:    String,
+	/// Stacks the segments (`aria-orientation="vertical"`, ↑↓ roving).
+	vertical: bool,
+	_marker:  PhantomData<fn() -> A>,
 }
 
 /// One segment of a [`Segmented`].
 struct Segment {
 	/// What selecting it reports.
-	value: String,
+	value:    String,
 	/// Its text; with an icon, its tooltip in the house form `"Action  ⌘K"`
 	/// (the accessible name drops the keys, [`super::title_name`]).
-	label: String,
+	label:    String,
 	/// Shown instead of the text.
-	icon:  Option<AnyIcon>,
+	icon:     Option<AnyIcon>,
+	/// Kept in the track but not choosable (`.dis`, `disabled`).
+	disabled: bool,
 }
 
 impl<A: 'static> Default for Segmented<A> {
 	fn default() -> Self {
-		Self { options: Vec::new(), value: String::new(), on_change: None }
+		Self {
+			options:  Vec::new(),
+			value:    String::new(),
+			class:    String::new(),
+			vertical: false,
+			_marker:  PhantomData,
+		}
 	}
 }
 
@@ -55,7 +70,7 @@ impl<A: 'static> Segmented<A> {
 	pub fn options(mut self, options: Vec<(String, String)>) -> Self {
 		self.options = options
 			.into_iter()
-			.map(|(value, label)| Segment { value, label, icon: None })
+			.map(|(value, label)| Segment { value, label, icon: None, disabled: false })
 			.collect();
 		self
 	}
@@ -63,9 +78,25 @@ impl<A: 'static> Segmented<A> {
 	/// Appends one option.
 	#[must_use]
 	pub fn option(mut self, value: impl Into<String>, label: impl Into<String>) -> Self {
+		self.options.push(Segment {
+			value:    value.into(),
+			label:    label.into(),
+			icon:     None,
+			disabled: false,
+		});
 		self
-			.options
-			.push(Segment { value: value.into(), label: label.into(), icon: None });
+	}
+
+	/// Appends one option kept in the track but not choosable (`.dis`,
+	/// `disabled`, `aria-disabled`).
+	#[must_use]
+	pub fn disabled_option(mut self, value: impl Into<String>, label: impl Into<String>) -> Self {
+		self.options.push(Segment {
+			value:    value.into(),
+			label:    label.into(),
+			icon:     None,
+			disabled: true,
+		});
 		self
 	}
 
@@ -80,9 +111,10 @@ impl<A: 'static> Segmented<A> {
 		title: impl Into<String>,
 	) -> Self {
 		self.options.push(Segment {
-			value: value.into(),
-			label: title.into(),
-			icon:  Some(icon.any()),
+			value:    value.into(),
+			label:    title.into(),
+			icon:     Some(icon.any()),
+			disabled: false,
 		});
 		self
 	}
@@ -94,10 +126,18 @@ impl<A: 'static> Segmented<A> {
 		self
 	}
 
-	/// Sets the change callback.
+	/// Adds application-specific classes (whitespace-separated) on the track.
 	#[must_use]
-	pub fn on_change(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_change = Some(Rc::new(f));
+	pub fn class(mut self, class: impl Into<String>) -> Self {
+		self.class = class.into();
+		self
+	}
+
+	/// Stacks the segments (`aria-orientation="vertical"`, ↑↓ roving) for a
+	/// sidebar or rail; `role=radiogroup` is unchanged.
+	#[must_use]
+	pub const fn vertical(mut self, vertical: bool) -> Self {
+		self.vertical = vertical;
 		self
 	}
 }
@@ -120,30 +160,30 @@ impl Handle for SegmentedHandle {
 impl SegmentedHandle {
 	/// Selects `value`: toggles `.on` and `aria-checked` on the buttons and
 	/// slides the thumb to the selected segment.
-	pub fn set_value<A: 'static>(self, ui: &mut Ui<A>, value: &str) {
-		let buttons = ui.children(self.root).len();
+	pub fn set_value(self, doc: &mut Document, value: &str) {
+		let buttons = doc.children(self.root).len();
 		for i in 1..buttons {
-			let button = ui.children(self.root)[i];
-			let on = ui
+			let button = doc.children(self.root)[i];
+			let on = doc
 				.attr(button, "data-m")
 				.and_then(|v| v.text())
 				.is_some_and(|v| v == value);
-			ui.toggle_class(button, "on", on);
-			ui.set_attr(button, "aria-checked", if on { "true" } else { "false" });
+			doc.toggle_class(button, "on", on);
+			doc.set_attr(button, "aria-checked", if on { "true" } else { "false" });
 			if on {
-				place_thumb(ui, self.thumb, i - 1);
+				place_thumb(doc, self.thumb, button);
 			}
 		}
-		crate::focus::rove(ui, self.root);
+		crate::focus::rove(doc, self.root);
 	}
 
 	/// The selected value.
-	pub fn value<A: 'static>(self, ui: &Ui<A>) -> Option<String> {
-		ui.children(self.root)
+	pub fn value(self, doc: &Document) -> Option<String> {
+		doc.children(self.root)
 			.iter()
-			.find(|&&n| n != self.thumb && ui.has_class(n, "on"))
+			.find(|&&n| n != self.thumb && doc.has_class(n, "on"))
 			.and_then(|&n| {
-				ui.attr(n, "data-m")
+				doc.attr(n, "data-m")
 					.and_then(|v| v.text())
 					.map(|v| v.into_owned())
 			})
@@ -157,147 +197,209 @@ impl SegmentedHandle {
 /// `.mthumb` (appended last, so a caller's walk over the buttons by index still
 /// starts at them), moved to the `.on` button. Call it after building the group
 /// and after every change of `.on`; with no `.on` button the thumb hides.
-pub fn slide_thumb<A: 'static>(ui: &mut Ui<A>, seg: NodeId) {
-	ui.add_class(seg, "seg");
-	ui.add_class(seg, "mode-seg");
-	let thumb = if let Some(thumb) = ui
+pub fn slide_thumb(doc: &mut Document, seg: NodeId) {
+	doc.add_class(seg, "seg");
+	doc.add_class(seg, "mode-seg");
+	let thumb = if let Some(thumb) = doc
 		.children(seg)
 		.iter()
 		.copied()
-		.find(|&n| ui.has_class(n, "mthumb"))
+		.find(|&n| doc.has_class(n, "mthumb"))
 	{
 		thumb
 	} else {
-		let thumb = ui.create(Tag::I);
-		ui.add_class(thumb, "mthumb");
-		ui.set_attr(thumb, "aria-hidden", "true");
-		ui.append(seg, thumb);
+		let thumb = doc.create(Tag::I);
+		doc.add_class(thumb, "mthumb");
+		doc.set_attr(thumb, "aria-hidden", "true");
+		doc.append(seg, thumb);
 		thumb
 	};
-	let buttons: Vec<NodeId> = ui
+	let buttons: Vec<NodeId> = doc
 		.children(seg)
 		.iter()
 		.copied()
 		.filter(|&n| n != thumb)
 		.collect();
-	ui.style(seg).var("--n", buttons.len());
-	let at = buttons.iter().position(|&b| ui.has_class(b, "on"));
-	ui.toggle_class(thumb, "none", at.is_none());
-	if let Some(at) = at {
-		place_thumb(ui, thumb, at);
+	doc.style(seg).var("--n", buttons.len());
+	let on = buttons.iter().copied().find(|&b| doc.has_class(b, "on"));
+	doc.toggle_class(thumb, "none", on.is_none());
+	if let Some(on) = on {
+		place_thumb(doc, thumb, on);
 	}
 }
 
-/// Puts `thumb` in segment `at`'s grid cell (`--seg-i`, base.css), so it
-/// takes that segment's own width (segments are sized to their labels).
-/// Once it stood in another, it travels there from where it is drawn now,
-/// its width following on the same spring, so a choice made mid-flight
-/// turns from wherever the thumb is. `--seg-x` (`at` segments, as a
-/// percentage of the thumb) serves a host skin that positions the thumb
-/// itself (absolute, a `1/--n` width, a control without `.mode-seg`):
-/// `transform: translateX(var(--seg-x))`, on its own transition.
-fn place_thumb<A: 'static>(ui: &mut Ui<A>, thumb: NodeId, at: usize) {
-	let grid = ui
-		.parent(thumb)
-		.is_some_and(|seg| ui.has_class(seg, "mode-seg") || ui.has_class(seg, "pf-seg"));
-	let from = (grid && ui.has_class(thumb, "placed")).then(|| ui.rect(thumb));
-	#[expect(clippy::cast_precision_loss, reason = "a handful of segments")]
-	let x = Length::Percent(at as f32 * 100.0);
-	ui.style(thumb).var("--seg-i", at + 1).var("--seg-x", x);
-	ui.add_class(thumb, "placed");
-	let Some(from) = from else {
-		return;
-	};
-	let to = ui.rect(thumb);
-	if (from.x - to.x).abs() < 0.5 && (from.w - to.w).abs() < 0.5 {
-		return;
-	}
-	// Rects are in window px; the thumb's transform and width in its own.
-	let zoom = f64::from(ui.current_zoom(thumb).max(f32::EPSILON));
-	let (dx, from_w, to_w) =
-		(f64::from(from.x - to.x) / zoom, f64::from(from.w) / zoom, f64::from(to.w) / zoom);
-	let keys = motion::frames([
-		Frame::new()
-			.set(P::Transform, motion::translate(dx, 0.0))
-			.set(P::Width, motion::px(from_w)),
-		Frame::new()
-			.set(P::Transform, motion::translate(0.0, 0.0))
-			.set(P::Width, motion::px(to_w)),
-	]);
-	let spring = TimingFunction::Spring { duration: 0.5, bounce: 0.15 };
-	ui.animate(thumb, keys, motion::timing(500.0, spring, Fill::None));
+/// Lays `thumb` (absolute in the track, its skin's insets as a clip) over the
+/// chosen `segment`'s box in the final layout pass ([`Document::glide_to`]):
+/// the first placement lands, each later choice travels there from where the
+/// thumb is drawn, so a choice made mid-flight turns from wherever it is, and
+/// a segment resized by its label or the row is followed without measuring.
+fn place_thumb(doc: &mut Document, thumb: NodeId, segment: NodeId) {
+	// The snappy spring (.5 s, bounce .15).
+	doc.glide_to(thumb, Some(segment), Flip::spring(500.0, 0.15));
 }
 
-impl<A: HasUi> Component<A> for Segmented<A> {
-	type Handle = SegmentedHandle;
+/// A mounted [`Segmented`]'s thumb and buttons, retained across selection
+/// changes while the options stay the same.
+pub struct SegmentedState {
+	/// The sliding thumb.
+	thumb:   NodeId,
+	/// The segment buttons, in order.
+	buttons: Vec<NodeId>,
+	/// The `(value, label, icon, disabled)` option signature the buttons were
+	/// built from.
+	options: Vec<(String, String, Option<AnyIcon>, bool)>,
+}
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> SegmentedHandle {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "seg");
-		ui.set_attr(root, "role", "radiogroup");
-		let thumb = ui.create(Tag::I);
-		ui.add_class(thumb, "mthumb");
-		ui.set_attr(thumb, "aria-hidden", "true");
-		ui.append(root, thumb);
-		// Segments share the width equally; the thumb spans one (`--n`).
-		ui.style(root).var("--n", self.options.len());
-		let handle = SegmentedHandle { root, thumb };
-		for Segment { value, label, icon } in self.options {
-			let button = ui.create(Tag::Button);
-			ui.set_attr(button, "data-m", value.clone());
-			ui.set_attr(button, "role", "radio");
-			match icon {
-				Some(icon) => {
-					ui.add_class(button, "ico-seg");
-					ui.set_attr(button, "aria-label", super::title_name(&label).to_owned());
-					ui.set_attr(button, "title", label);
-					super::decorative_icon(ui, icon, button);
-				},
-				None => {
-					ui.append_text(button, &label);
-				},
+/// The private binding site of a segmented control's arrow keys.
+struct SegmentedKeys;
+
+impl Segmented<()> {
+	/// Rebuilds the segment buttons when the options changed, then applies
+	/// the selection. The one body mount and patch share.
+	fn sync(doc: &mut Document, root: NodeId, state: &mut SegmentedState, props: &Segmented<()>) {
+		let signature: Vec<(String, String, Option<AnyIcon>, bool)> = props
+			.options
+			.iter()
+			.map(|s| (s.value.clone(), s.label.clone(), s.icon, s.disabled))
+			.collect();
+		if signature != state.options {
+			for &button in &state.buttons {
+				doc.remove(button);
 			}
-			ui.append(root, button);
-			let on_change = self.on_change.clone();
-			ui.on(button, EventKind::Click, move |app: &mut A, _| {
-				handle.set_value(app.ui(), &value);
-				if let Some(f) = &on_change {
-					f(app, &value);
+			state.buttons.clear();
+			state.options = signature;
+			for Segment { value, label, icon, disabled } in &props.options {
+				let button = doc.create(Tag::Button);
+				doc.set_attr(button, "data-m", value.clone());
+				doc.set_attr(button, "role", "radio");
+				doc.set_attr(button, "part", "segment");
+				if *disabled {
+					doc.add_class(button, "dis");
+					doc.set_attr(button, "disabled", "");
+					doc.set_attr(button, "aria-disabled", "true");
 				}
-			});
+				match icon {
+					Some(icon) => {
+						doc.add_class(button, "ico-seg");
+						doc.set_attr(button, "aria-label", super::title_name(label).to_owned());
+						doc.set_attr(button, "title", label.clone());
+						super::decorative_icon(doc, icon.clone(), button);
+					},
+					None => {
+						doc.append_text(button, label);
+					},
+				}
+				doc.append(root, button);
+				if !*disabled {
+					Self::bind(doc, root, button);
+				}
+				state.buttons.push(button);
+			}
+			// Segments share the width equally; the thumb spans one (`--n`).
+			doc.style(root).var("--n", props.options.len());
 		}
-		handle.set_value(ui, &self.value);
-		crate::focus::roving(ui, root, crate::focus::Axis::Both);
-		ui.append(parent, root);
-		handle
+		let (thumb, buttons) = (state.thumb, state.buttons.clone());
+		Self::select(doc, root, &buttons, thumb, &props.value);
+	}
+
+	/// Binds one segment button: a click chooses it and reports the value.
+	fn bind(doc: &mut Document, root: NodeId, button: NodeId) {
+		doc.bind_event::<SegmentedKeys, _>(button, EventKind::Click, move |doc, _| {
+			Self::choose(doc, root, button);
+		});
+	}
+
+	/// Chooses `button`: selects it and emits its value as a
+	/// [`SegmentedAction`].
+	fn choose(doc: &mut Document, root: NodeId, node: NodeId) {
+		if doc.attr(node, "disabled").is_some() {
+			return;
+		}
+		let Some(value) = doc
+			.attr(node, "data-m")
+			.and_then(|v| v.text().map(|t| t.into_owned()))
+		else {
+			return;
+		};
+		let (thumb, buttons) = match doc.component_state::<Segmented<()>>(root) {
+			Some(state) => (state.thumb, state.buttons.clone()),
+			None => return,
+		};
+		Self::select(doc, root, &buttons, thumb, &value);
+		doc.emit(node, SegmentedAction::Select(value));
+	}
+
+	/// Marks `value` chosen: `.on`/`aria-checked` on its button, the thumb
+	/// slid there and the Tab stop made.
+	fn select(doc: &mut Document, root: NodeId, buttons: &[NodeId], thumb: NodeId, value: &str) {
+		for &button in buttons {
+			let disabled = doc.attr(button, "disabled").is_some();
+			let on = !disabled
+				&& doc.attr(button, "data-m").and_then(|v| v.text()).as_deref() == Some(value);
+			doc.toggle_class(button, "on", on);
+			doc.set_attr(button, "aria-checked", if on { "true" } else { "false" });
+			if on {
+				place_thumb(doc, thumb, button);
+			}
+		}
+		crate::focus::rove(doc, root);
+	}
+}
+
+impl RetainedComponent for Segmented<()> {
+	type Action = SegmentedAction;
+	type Props<'a> = Segmented<()>;
+	type State = SegmentedState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("segmented", &SEGMENTED_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Segmented<()>) -> (NodeId, SegmentedState) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "seg");
+		for name in props.class.split_whitespace() {
+			doc.add_class(root, name);
+		}
+		doc.set_attr(root, "role", "radiogroup");
+		if props.vertical {
+			doc.set_attr(root, "aria-orientation", "vertical");
+		}
+		let thumb = doc.create(Tag::I);
+		doc.add_class(thumb, "mthumb");
+		doc.set_attr(thumb, "aria-hidden", "true");
+		doc.set_attr(thumb, "part", "thumb");
+		doc.append(root, thumb);
+		doc.append(parent, root);
+		let mut state = SegmentedState { thumb, buttons: Vec::new(), options: Vec::new() };
+		Self::sync(doc, root, &mut state, &props);
+		let axis = if props.vertical {
+			crate::focus::Axis::Column
+		} else {
+			crate::focus::Axis::Both
+		};
+		crate::focus::roving_doc::<SegmentedKeys>(doc, root, axis, move |doc, node| {
+			Self::choose(doc, root, node);
+		});
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut SegmentedState, props: Segmented<()>) {
+		Self::sync(doc, root, state, &props);
 	}
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Component, HasUi, Ui};
+	use stencil_ui::{Document, Tag};
 
-	use super::Segmented;
-
-	/// Minimal app hosting the control.
-	struct App {
-		/// The UI under test.
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
+	use super::{Segmented, SegmentedHandle};
 
 	/// `aria-checked` of each segment, in order.
-	fn checked(ui: &Ui<App>, handle: super::SegmentedHandle) -> Vec<String> {
-		ui.children(handle.root)
+	fn checked(doc: &Document, handle: SegmentedHandle) -> Vec<String> {
+		doc.children(handle.root)
 			.iter()
 			.filter(|&&n| n != handle.thumb)
 			.map(|&n| {
-				ui.attr(n, "aria-checked")
+				doc.attr(n, "aria-checked")
 					.and_then(|v| v.text())
 					.map_or_default(|v| v.into_owned())
 			})
@@ -306,20 +408,53 @@ mod tests {
 
 	#[test]
 	fn aria_checked_follows_selection() {
-		let mut ui = Ui::<App>::new();
-		let body = ui.body();
-		let seg = Segmented::default()
+		let mut doc = Document::new();
+		let body = doc.body();
+		let seg = Segmented::<()>::default()
 			.option("canvas", "Canvas")
 			.option("review", "Review")
 			.value("canvas");
-		let handle = Component::mount(seg, &mut ui, body);
-		assert_eq!(checked(&ui, handle), ["true", "false"]);
+		let root = doc.mount_component::<Segmented<()>>(body, seg);
+		let thumb = doc.component_state::<Segmented<()>>(root).unwrap().thumb;
+		let handle = SegmentedHandle { root, thumb };
+		assert_eq!(checked(&doc, handle), ["true", "false"]);
 
-		handle.set_value(&mut ui, "review");
-		assert_eq!(checked(&ui, handle), ["false", "true"]);
-		assert_eq!(handle.value(&ui).as_deref(), Some("review"));
+		handle.set_value(&mut doc, "review");
+		assert_eq!(checked(&doc, handle), ["false", "true"]);
+		assert_eq!(handle.value(&doc).as_deref(), Some("review"));
 
-		handle.set_value(&mut ui, "none");
-		assert_eq!(checked(&ui, handle), ["false", "false"]);
+		handle.set_value(&mut doc, "none");
+		assert_eq!(checked(&doc, handle), ["false", "false"]);
+	}
+
+	#[test]
+	fn retained_segments_keep_their_buttons_across_a_value_patch() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let props = |value: &str| {
+			Segmented::<()>::default()
+				.option("canvas", "Canvas")
+				.option("review", "Review")
+				.value(value)
+		};
+		let root = doc.mount_component::<Segmented<()>>(body, props("canvas"));
+		let buttons: Vec<_> = doc
+			.children(root)
+			.iter()
+			.copied()
+			.filter(|&n| doc.node(n).tag() == Some(Tag::Button))
+			.collect();
+		assert_eq!(buttons.len(), 2);
+		assert!(doc.has_class(buttons[0], "on") && !doc.has_class(buttons[1], "on"));
+
+		doc.patch_component::<Segmented<()>>(root, props("review"));
+		let after: Vec<_> = doc
+			.children(root)
+			.iter()
+			.copied()
+			.filter(|&n| doc.node(n).tag() == Some(Tag::Button))
+			.collect();
+		assert_eq!(after, buttons, "the segment buttons keep their nodes");
+		assert!(!doc.has_class(buttons[0], "on") && doc.has_class(buttons[1], "on"));
 	}
 }

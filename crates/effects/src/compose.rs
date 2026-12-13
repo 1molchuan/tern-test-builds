@@ -191,7 +191,10 @@ impl Painted for EffectPainted {
 		self.0.borrow_mut().paint(cx);
 	}
 
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -237,8 +240,8 @@ impl State {
 		if run.kind == EffectKind::PressRipple && t >= 1.0 {
 			return;
 		}
-		let parent = relative(self.config.parent, cx.content);
-		let target = relative(self.config.target, cx.content);
+		let parent = relative(self.config.parent, cx.content.raw());
+		let target = relative(self.config.target, cx.content.raw());
 		let radius = positive(self.config.radius);
 		let radii = gfx::Radii::all(radius);
 		let mut opacity = 1.0;
@@ -437,8 +440,8 @@ impl State {
 		if !reduced {
 			let ripple = gpu::ripple(gpu::Ripple {
 				center: Vec2::new(
-					cx.content.x + cx.content.w * finite(self.config.center[0]),
-					cx.content.y + cx.content.h * finite(self.config.center[1]),
+					cx.content.raw().x + cx.content.raw().w * finite(self.config.center[0]),
+					cx.content.raw().y + cx.content.raw().h * finite(self.config.center[1]),
 				),
 				time,
 				amplitude: 7.0 * (1.0 - progress),

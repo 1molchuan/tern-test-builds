@@ -44,7 +44,7 @@ pub fn menu(app: &mut Tern, pane: u64, anchor: NodeId) {
 	let item = |label: &str, icon: Icon, source: PickSource| {
 		MenuItem::new(label)
 			.lead(icon)
-			.on_click(move |app: &mut Tern| pick(app, pane, source))
+			.on_click(move |doc| super::defer(doc, move |app| pick(app, pane, source)))
 	};
 	// Its rows are a thumb's (`.tn-attach-menu`, phone.css).
 	let menu = Menu::default().class("tn-attach-menu").items([

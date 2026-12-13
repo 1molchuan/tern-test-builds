@@ -23,6 +23,8 @@ use crate::{
 pub enum Combinator {
 	/// Whitespace: any ancestor.
 	Descendant,
+	/// `::part(name)`: the nearest component host exposes this subject.
+	Part,
 	/// `>`: the parent.
 	Child,
 	/// `+`: the immediately preceding element sibling.
@@ -105,6 +107,10 @@ impl AttrSelector {
 /// A supported pseudo-class.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PseudoClass {
+	/// The current scope root.
+	Scope,
+	/// The component stylesheet's host.
+	Host,
 	/// `:hover`.
 	Hover,
 	/// `:active`.
@@ -228,6 +234,10 @@ pub trait SelectorTree {
 
 	/// Immediate element parent.
 	fn parent(&self, element: Self::Element) -> Option<Self::Element>;
+	/// Whether this element hosts a component with exposed parts.
+	fn is_component_host(&self, _: Self::Element) -> bool {
+		false
+	}
 	/// Immediate element children in document order.
 	fn children(&self, element: Self::Element) -> impl Iterator<Item = Self::Element>;
 	/// Preceding element siblings, nearest first.
@@ -505,6 +515,16 @@ impl<T: SelectorTree> SelectorMatcher<T> {
 			Combinator::Child => tree.parent(element).is_some_and(|p| inside(p) && test(p)),
 			Combinator::NextSibling => tree.preceding(element).next().is_some_and(test),
 			Combinator::SubsequentSibling => tree.preceding(element).any(test),
+			Combinator::Part => {
+				let mut at = tree.parent(element);
+				while let Some(parent) = at.filter(|&p| inside(p)) {
+					if tree.is_component_host(parent) {
+						return test(parent);
+					}
+					at = tree.parent(parent);
+				}
+				false
+			},
 			Combinator::Descendant => {
 				let mut at = tree.parent(element);
 				while let Some(parent) = at.filter(|&p| inside(p)) {
@@ -957,7 +977,19 @@ impl Draft {
 		let own = self
 			.parts
 			.iter()
-			.fold((0, 0, 0), |sum, (_, compound, _)| add(sum, compound.specificity()));
+			.fold((0, 0, 0), |sum, (link, compound, _)| {
+				let (a, b, c) = compound.specificity();
+				// The lowered [part~=name] represents a pseudo-element, not an
+				// attribute.
+				add(
+					sum,
+					if *link == Combinator::Part {
+						(a, b - 1, c + 1)
+					} else {
+						(a, b, c)
+					},
+				)
+			});
 		add(own, (0, 0, u32::from(self.pseudo_element.is_some())))
 	}
 
@@ -1072,8 +1104,33 @@ fn draft<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Draft> {
 	let mut pseudo_element = None;
 	loop {
 		let mut amp = false;
-		let (compound, pe) = compound(input, place, &mut amp)?;
-		parts.push((combinator, compound, amp));
+		let (host, pe, part) = compound(input, place, &mut amp)?;
+		parts.push((combinator, host, amp));
+		if let Some(name) = part {
+			let mut subject = Compound::default();
+			subject.attrs.push(AttrSelector {
+				name:             "part".into(),
+				op:               AttrOp::Includes,
+				value:            name,
+				case_insensitive: false,
+			});
+			if !input.is_exhausted() {
+				let (suffix, pe, nested) = compound(input, place, &mut false)?;
+				if pe.is_some()
+					|| nested.is_some()
+					|| suffix.tag.is_some()
+					|| suffix.id.is_some()
+					|| !suffix.attrs.is_empty()
+					|| !suffix.classes.is_empty()
+				{
+					return reject!("error.a_pseudo_element_must_end_the_selector");
+				}
+				subject.pseudo = suffix.pseudo;
+			}
+			input.expect_exhausted()?;
+			parts.push((Combinator::Part, subject, false));
+			break;
+		}
 		if pe.is_some() {
 			pseudo_element = pe;
 			input.skip_whitespace();
@@ -1150,7 +1207,7 @@ fn compound<'i>(
 	input: &mut Parser<'i>,
 	place: Place,
 	amp: &mut bool,
-) -> ResultAt<'i, (Compound, Option<PseudoElement>)> {
+) -> ResultAt<'i, (Compound, Option<PseudoElement>, Option<String>)> {
 	let mut out = Compound::default();
 	let mut any = false;
 	let mut pseudo_element = None;
@@ -1188,6 +1245,14 @@ fn compound<'i>(
 										return reject!("error.unsupported_pseudo_element", name = name);
 									},
 								}
+							},
+							Token::Function(name) if name.eq_ignore_ascii_case("part") => {
+								let name = input.parse_nested_block(|i| {
+									let name = i.expect_ident()?.to_string();
+									i.expect_exhausted()?;
+									Ok(name)
+								})?;
+								return Ok((out, None, Some(name)));
 							},
 							Token::Function(name) if name.eq_ignore_ascii_case("highlight") => {
 								let name = input.parse_nested_block(|i| {
@@ -1234,6 +1299,8 @@ fn compound<'i>(
 								specificity:    pack_specificity((0, 1, 0)),
 							}]),
 							"root" => PseudoClass::Root,
+							"scope" => PseudoClass::Scope,
+							"host" => PseudoClass::Host,
 							"empty" => PseudoClass::Empty,
 							"checked" => PseudoClass::Checked,
 							"disabled" => PseudoClass::Disabled,
@@ -1249,6 +1316,10 @@ fn compound<'i>(
 						let lower = name.to_ascii_lowercase();
 						let inner = place.argument();
 						let pseudo = match lower.as_str() {
+							"host" => {
+								out.pseudo.push(PseudoClass::Host);
+								PseudoClass::Is(input.parse_nested_block(|i| arguments(i, inner))?)
+							},
 							"not" => PseudoClass::Not(input.parse_nested_block(|i| arguments(i, inner))?),
 							"is" => PseudoClass::Is(input.parse_nested_block(|i| arguments(i, inner))?),
 							"where" => {
@@ -1278,7 +1349,7 @@ fn compound<'i>(
 		let token = input.next()?.clone();
 		return unexpected(token);
 	}
-	Ok((out, pseudo_element))
+	Ok((out, pseudo_element, None))
 }
 
 /// Parses the comma-separated complex selectors of `:not()`, `:is()` and
@@ -1309,8 +1380,8 @@ fn arguments<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Vec<Selec
 fn compound_list<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Vec<Compound>> {
 	input.parse_comma_separated(|i| {
 		i.skip_whitespace();
-		let (c, pe) = compound(i, place, &mut false)?;
-		if pe.is_some() {
+		let (c, pe, part) = compound(i, place, &mut false)?;
+		if pe.is_some() || part.is_some() {
 			return reject!("error.pseudo_elements_are_not_allowed_in_a_selector");
 		}
 		i.skip_whitespace();

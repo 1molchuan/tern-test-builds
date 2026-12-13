@@ -19,8 +19,19 @@
    itself. Nothing above a platter fades: a platter under a fading parent
    loses the backdrop it is made of. */
 
+@layer defaults {
+	@scope (.tn-ib) {
+		:scope {
+			--leave: 200ms;
+			/* how far behind the column a section sets off (tnIbSec) */
+			--ib-lag: 28px 0;
+		}
+	}
+}
+
 /* ---------- badge */
-.tn-ib-badge {
+@scope (.tn-ib-badge) {
+:scope {
 	position: relative;
 	&.has {
 		color: var(--t2);
@@ -86,6 +97,7 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 #sidebar .tn-ib-foot {
 	display: none;
 }
+}
 
 /* ---------- column: from under the bar to the window's foot along its right
    edge, a platter wide with room at its left for the platters' shadows and
@@ -94,12 +106,11 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
    which closes it. It slides in from the window's edge on the stacks'
    spring and back out in about half that (kit motion::leave: .closing for
    --leave); it never fades, its platters being backdrop. */
-.tn-ib {
-	--leave: 200ms;
-	/* how far behind the column a section sets off (tnIbSec) */
-	--ib-lag: 28px 0;
+@scope (.tn-ib) {
+:scope {
+	container-type: inline-size;
+	container-name: inbox;
 	position: fixed;
-	z-index: 95;
 	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1));
 	right: 0;
 	bottom: 0;
@@ -521,6 +532,26 @@ html.lay-dock .tn-ib {
 	z-index: 0;
 	margin: 0;
 	pointer-events: none;
+	--ib-slide: 0px;
+	--ib-duration: 160ms;
+	&.swept {
+		--ib-slide: 44px;
+		--ib-duration: 220ms;
+	}
+	&.tn-ib-leave,
+	.tn-ib-leave {
+		animation: tnIbLeave var(--ib-duration) var(--ease) var(--ib-delay, 0ms) both;
+	}
+}
+@keyframes tnIbLeave {
+	from {
+		translate: 0 0;
+		opacity: var(--ib-alpha, 1);
+	}
+	to {
+		translate: var(--ib-slide) 0;
+		opacity: 0;
+	}
 }
 /* the icon's slot is a flex box, so the icon in it keeps its size and the
    text starts after it */
@@ -860,7 +891,7 @@ html.lay-dock .tn-ib {
 	box-shadow: var(--plat-shadow);
 	text-align: center;
 }
-.tn-ib-empty-ic {
+.tn-ib-empty::part(icon) {
 	width: 42px;
 	height: 42px;
 	margin-bottom: 8px;
@@ -870,12 +901,12 @@ html.lay-dock .tn-ib {
 	color: var(--ok);
 	background: var(--plat-fill);
 }
-.tn-ib-empty-t {
+.tn-ib-empty::part(title) {
 	font-size: 14px;
 	font-weight: 500;
 	color: var(--plat-ink);
 }
-.tn-ib-empty-s {
+.tn-ib-empty::part(body) {
 	max-width: 280px;
 	font-size: 13px;
 	line-height: 1.45;
@@ -893,4 +924,17 @@ html.lay-dock .tn-ib {
 	gap: 8px;
 	height: 44px;
 	padding: 0 12px 0 36px;
+}
+@container inbox (width < 360px) {
+	.tn-ib-list {
+		padding: 8px 10px 10px 16px;
+	}
+	.tn-ib-ft {
+		padding: 0 10px 0 16px;
+	}
+	.tn-ib-wr {
+		padding: 10px 12px;
+		gap: 10px;
+	}
+}
 }

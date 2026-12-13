@@ -60,7 +60,7 @@ fn scene(beam: [f32; 6]) -> Scene {
 	let (w, h) = (SIZE[0] as f32 / SCALE, SIZE[1] as f32 / SCALE);
 	let bounds = Rect::new(0.0, 0.0, w, h);
 	let filters = vec![params(beam)];
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::new(0.15, 0.2, 0.3, 1.0)));
 	let mut knockout = Layer::new(bounds);
 	knockout.filters.clone_from(&filters);

@@ -15,7 +15,7 @@ impl Pane {
 	/// Element `id`'s box.
 	fn bounds(&mut self, id: &str) -> stencil_ui::gfx::Rect {
 		let el = self.el(id).expect("drawn");
-		self.app.ui.rect(el)
+		self.app.ui.rect(el).raw()
 	}
 
 	/// The middle of element `id`.

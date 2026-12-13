@@ -24,7 +24,7 @@ fn kind(renderer: &mut Renderer, gpu: &Gpu, label: &'static str, passes: u8) -> 
 
 /// Colored, translucent and rounded cards under one filtered layer.
 fn scene(filter: Filter) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32));
 	layer.filters.push(filter);
 	scene.push_layer(layer);

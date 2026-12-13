@@ -193,18 +193,23 @@ pub(super) struct ProcsFeed {
 /// ([`crate::daemon::procs::ProcsRequest::Run`]), its vital signs
 /// ([`crate::daemon::procs::ProcsRequest::Vitals`]) or what panes' processes
 /// use ([`crate::daemon::procs::ProcsRequest::Load`]).
+///
+/// The process table comes from the daemon's one sampler of this machine
+/// ([`stencil_procs::Hub::shared`]), which its browser views of task-manager
+/// blocks lease too: each session holds a lease, and the sampler runs at the
+/// shortest interval a lease in sight asks for.
 #[cfg(hosts)]
 pub(super) enum Sampler {
 	/// The process table.
-	Procs(stencil_procs::Monitor),
+	Procs(stencil_procs::Lease),
 	/// The meters.
 	Vitals(stencil_procs::VitalsMonitor),
 	/// The process table, summed per pane.
 	Load {
 		/// The process table.
-		monitor: stencil_procs::Monitor,
+		lease: stencil_procs::Lease,
 		/// The panes measured.
-		panes:   Vec<u64>,
+		panes: Vec<u64>,
 	},
 }
 
@@ -213,9 +218,10 @@ impl Sampler {
 	/// Samples every `every` while `on`, else pauses.
 	pub(super) fn run(&self, on: bool, every: Duration) {
 		match self {
-			Self::Procs(monitor) | Self::Load { monitor, .. } => {
-				monitor.set_interval(every);
-				monitor.set_paused(!on);
+			Self::Procs(lease) | Self::Load { lease, .. } => {
+				if let Err(error) = lease.run(on, every) {
+					tracing::warn!(%error, "cannot start the process sampler");
+				}
 			},
 			Self::Vitals(monitor) => {
 				monitor.set_interval(every);
@@ -227,7 +233,7 @@ impl Sampler {
 	/// Samples at once, also while paused.
 	pub(super) fn refresh(&self) {
 		match self {
-			Self::Procs(monitor) | Self::Load { monitor, .. } => monitor.refresh(),
+			Self::Procs(lease) | Self::Load { lease, .. } => lease.refresh(),
 			Self::Vitals(monitor) => monitor.refresh(),
 		}
 	}
@@ -1023,13 +1029,18 @@ impl Daemon {
 				let wake = stencil_thread::Wake::new(move || {
 					notes.send(Note::Procs { client: from, id });
 				});
+				let lease = |wake| {
+					let lease = stencil_procs::Hub::shared().lease(wake);
+					lease.run(true, every).map(|()| lease)
+				};
 				let started = match request {
 					ProcsRequest::Vitals { .. } => {
 						stencil_procs::VitalsMonitor::start(every, wake).map(Sampler::Vitals)
 					},
-					ProcsRequest::Load { panes, .. } => stencil_procs::Monitor::start(every, wake)
-						.map(|monitor| Sampler::Load { monitor, panes }),
-					_ => stencil_procs::Monitor::start(every, wake).map(Sampler::Procs),
+					ProcsRequest::Load { panes, .. } => {
+						lease(wake).map(|lease| Sampler::Load { lease, panes })
+					},
+					_ => lease(wake).map(Sampler::Procs),
 				};
 				let sampler = match started {
 					Ok(sampler) => sampler,
@@ -1052,11 +1063,16 @@ impl Daemon {
 					feed.sampler.refresh();
 				}
 			},
-			ProcsRequest::Signal { signal, targets } => {
+			ProcsRequest::Signal { signal, targets, born } => {
 				let results = targets
 					.into_iter()
-					.map(|(pid, name)| {
-						let refusal = stencil_procs::signal(pid, signal)
+					.enumerate()
+					.map(|(i, (pid, name))| {
+						let who = stencil_procs::Identity {
+							pid,
+							born: born.get(i).copied().unwrap_or_default(),
+						};
+						let refusal = stencil_procs::signal_exact(who, signal)
 							.err()
 							.map(|error| Refusal::from(&error));
 						(pid, name, refusal)
@@ -1083,8 +1099,8 @@ impl Daemon {
 			return;
 		};
 		let json = match &feed.sampler {
-			Sampler::Procs(monitor) => {
-				let Some(snapshot) = monitor.latest().filter(|s| s.seq > feed.sent) else {
+			Sampler::Procs(lease) => {
+				let Some(snapshot) = lease.latest().filter(|s| s.seq > feed.sent) else {
 					return;
 				};
 				feed.sent = snapshot.seq;
@@ -1097,8 +1113,8 @@ impl Daemon {
 				feed.sent = vitals.seq;
 				serde_json::to_string(&crate::daemon::procs::ProcsReply::Vitals(vitals))
 			},
-			Sampler::Load { monitor, panes } => {
-				let Some(snapshot) = monitor.latest().filter(|s| s.seq > feed.sent) else {
+			Sampler::Load { lease, panes } => {
+				let Some(snapshot) = lease.latest().filter(|s| s.seq > feed.sent) else {
 					return;
 				};
 				feed.sent = snapshot.seq;

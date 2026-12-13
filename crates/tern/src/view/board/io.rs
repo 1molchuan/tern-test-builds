@@ -5,12 +5,12 @@
 //! The hub keeps the file's encoding, byte order mark and line endings,
 //! follows the disk, queues changes while its host's link is down, and
 //! shares one buffer with the file blocks showing the file. The view keeps
-//! the text it last parsed or wrote ([`BoardView::base`]) and the document
-//! version that matches it ([`BoardView::seen`]). A newer version is another
+//! the text it last parsed or wrote ([`BoardModel::base`]) and the document
+//! version that matches it ([`BoardModel::seen`]). A newer version is another
 //! writer's change (another window or block, an editor typing in the file,
 //! the disk): it replaces the board and starts a new undo history (undoing
 //! past it would silently drop that change), and one that lands during an
-//! inline edit or a drag waits for it to end. Every change of the board goes
+//! inline edit waits for it to end. Every change of the board goes
 //! in as the lines that differ from that text, rebased over what another
 //! writer changed since, and is saved at once; a save that finds the file
 //! changed on disk merges the board's change into it once.
@@ -24,7 +24,7 @@ use stencil_kit::ToastLevel;
 use stencil_system::FileFilter;
 use stencil_textbuf::{ChangeSet, Rope, Side};
 
-use super::{BoardView, Phase};
+use super::model::{BoardModel, Phase};
 use crate::{
 	files::{diff::line_changes, wire},
 	session::{Pane, Toast, file::Where, hosts},
@@ -59,7 +59,7 @@ fn file_of(app: &Tern, id: u64) -> Option<FileRef> {
 
 /// Block `id`'s document, once bound.
 fn handle(app: &Tern, id: u64) -> Option<DocHandle> {
-	app.stage.board(id)?.doc.as_ref().map(|(_, h)| *h)
+	app.boards.models.get(id)?.doc.as_ref().map(|(_, h)| *h)
 }
 
 /// Block `id`'s file's name, as toasts say it.
@@ -75,46 +75,46 @@ fn whole(text: &Rope) -> Cow<'_, str> {
 	text.text(0..text.len())
 }
 
-/// Binds each board view to its block's file: one not bound yet, or whose
-/// block now shows another file (another window moved it), opens that
+/// Binds the mounted board view to its block's file: one not bound yet, or
+/// whose block now shows another file (another window moved it), opens that
 /// file's document (a missing file opens empty: the template shows) and
 /// loads it.
-pub(super) fn bind(app: &mut Tern) {
-	let ids: Vec<u64> = app.stage.board_views_ref().map(|v| v.id).collect();
-	for id in ids {
-		let Some(file) = file_of(app, id) else {
-			continue;
-		};
-		let Some(view) = app.stage.board_mut(id) else {
-			continue;
-		};
-		if view.doc.as_ref().is_some_and(|(bound, _)| *bound == file) {
-			continue;
-		}
-		let old = view.doc.take().map(|(_, h)| h);
-		if let Some(h) = old {
-			file::close_document(app, h);
-		}
-		tracing::debug!(id, "board binds its file");
-		let h = file::open_document(app, id, &file, true);
-		// What the handle said before this view (a block shown again) is
-		// not news.
-		let settled = file::document_save_state(app, h);
-		if let Some(view) = app.stage.board_mut(id) {
-			view.doc = Some((file, h));
-			view.settled = settled;
-			view.unsaved = None;
-			view.stale = false;
-			view.phase = Phase::Loading;
-			view.touch();
-		}
+pub(super) fn bind(app: &mut Tern, id: u64) {
+	let Some(block) = app.session.pane(id).and_then(Pane::board) else {
+		return;
+	};
+	let host = hosts::host_of(id);
+	let Some(view) = app.boards.models.get_mut(id) else {
+		return;
+	};
+	if view
+		.doc
+		.as_ref()
+		.is_some_and(|(bound, _)| bound.host == host && bound.path == block.path)
+	{
+		return;
+	}
+	let file = FileRef { host, path: block.path.clone() };
+	if let Some((_, h)) = view.doc.take() {
+		file::close_document(app, h);
+	}
+	tracing::debug!(id, "board binds its file");
+	let h = file::open_document(app, id, &file, true);
+	let settled = file::document_save_state(app, h);
+	if let Some(view) = app.boards.models.get_mut(id) {
+		view.doc = Some((file, h));
+		view.settled = settled;
+		view.unsaved = None;
+		view.stale = false;
+		view.phase = Phase::Loading;
+		view.touch();
 	}
 }
 
 /// Lets go of block `id`'s document (Retry after it failed): the next sync
 /// binds it again and reads the file anew.
 pub(super) fn unbind(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.board_mut(id) else {
+	let Some(view) = app.boards.models.get_mut(id) else {
 		return;
 	};
 	let old = view.doc.take().map(|(_, h)| h);
@@ -134,7 +134,7 @@ fn unreadable(error: &wire::Error) -> String {
 }
 
 /// Shows the Failed card with `reason` in `view`; whether it changed.
-fn fail(view: &mut BoardView, reason: String) -> bool {
+fn fail(view: &mut BoardModel, reason: String) -> bool {
 	if matches!(&view.phase, Phase::Failed(shown) if *shown == reason) {
 		return false;
 	}
@@ -147,7 +147,7 @@ fn fail(view: &mut BoardView, reason: String) -> bool {
 /// Brings block `id`'s board up to its document: a file the hub can't open
 /// as text shows the Failed card; text another writer changed, or a file
 /// removed from disk (the template), replaces the board and starts a new
-/// history, once an inline edit or a drag under way ends. Whether the board
+/// history, once an inline edit under way ends. Whether the board
 /// changed.
 pub(super) fn follow(app: &mut Tern, id: u64) -> bool {
 	let Some(h) = handle(app, id) else {
@@ -156,7 +156,7 @@ pub(super) fn follow(app: &mut Tern, id: u64) -> bool {
 	let Some(state) = file::document(app, h) else {
 		return false;
 	};
-	let Some(view) = app.stage.board_mut(id) else {
+	let Some(view) = app.boards.models.get_mut(id) else {
 		return false;
 	};
 	let failed = state
@@ -189,7 +189,7 @@ pub(super) fn follow(app: &mut Tern, id: u64) -> bool {
 	if view.unsaved.as_ref().is_some_and(|u| u.merging.is_some()) {
 		return false;
 	}
-	if ready && (view.edit.is_some() || view.drag.is_some()) {
+	if ready && view.mirror.editing.is_some() {
 		view.stale = true;
 		return false;
 	}
@@ -201,6 +201,17 @@ pub(super) fn follow(app: &mut Tern, id: u64) -> bool {
 		Board::parse(&whole(&text))
 	};
 	apply(view, board, text, state.version, state.missing);
+	// A block reopened on a file closed in this session takes its view
+	// state back, cards matched by identity.
+	let file = view.doc.as_ref().map(|(f, _)| (f.host, f.path.clone()));
+	if !ready && let Some(file) = file {
+		let models = &mut app.boards.models;
+		if let Some(retired) = models.take_retired(&file)
+			&& let Some(model) = models.get_mut(id)
+		{
+			retired.restore(model);
+		}
+	}
 	true
 }
 
@@ -211,14 +222,15 @@ pub(super) fn follow(app: &mut Tern, id: u64) -> bool {
 /// reads stays in place (the scroll anchors on them), as do the selection
 /// and the folded sections; a selected card that went leaves the
 /// selection on the card now in its place.
-fn apply(view: &mut BoardView, mut board: Board, text: Rope, version: u64, missing: bool) {
+fn apply(view: &mut BoardModel, mut board: Board, text: Rope, version: u64, missing: bool) {
 	board.keep_ids(&view.board);
 	view
+		.mirror
 		.folded
 		.retain(|lane| board.lanes.iter().any(|l| l.id == *lane));
 	let place = |id: Option<stencil_board::CardId>| Some((id?, view.board.find(id?)?));
-	let cursor = place(view.cursor);
-	let details = place(view.details);
+	let cursor = place(view.mirror.cursor);
+	let details = place(view.mirror.details);
 	view.board = board;
 	view.epoch = super::api::epoch();
 	view.base = text;
@@ -239,9 +251,9 @@ fn apply(view: &mut BoardView, mut board: Board, text: Rope, version: u64, missi
 			.get(at.min(lane.cards.len().checked_sub(1)?))
 			.map(|c| c.id)
 	};
-	view.cursor = find(cursor);
-	view.details = find(details);
-	view.lane = view.lane.min(board.lanes.len().saturating_sub(1));
+	view.mirror.cursor = find(cursor);
+	view.mirror.details = find(details);
+	view.mirror.lane = view.mirror.lane.min(board.lanes.len().saturating_sub(1));
 }
 
 /// Why block `id`'s file takes no change from the board (`None`: it does,
@@ -312,8 +324,9 @@ pub(super) fn write(app: &mut Tern, id: u64) -> Result<bool, String> {
 		.clone()
 		.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
 	let view = app
-		.stage
-		.board(id)
+		.boards
+		.models
+		.get(id)
 		.ok_or_else(|| tr!("blocks.board.board_view_disappeared"))?;
 	if view.phase != Phase::Ready {
 		return Err(tr!("blocks.board.board_has_not_loaded").into());
@@ -336,7 +349,7 @@ pub(super) fn write(app: &mut Tern, id: u64) -> Result<bool, String> {
 		file::save_document(app, h, None, None, false);
 	}
 	let after = file::document(app, h).and_then(|s| Some((s.text?, s.version)));
-	let Some(view) = app.stage.board_mut(id) else {
+	let Some(view) = app.boards.models.get_mut(id) else {
 		return Ok(saving);
 	};
 	if saving {
@@ -377,7 +390,7 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 		return true;
 	}
 	let now = file::document_save_state(app, h);
-	let Some(view) = app.stage.board_mut(id) else {
+	let Some(view) = app.boards.models.get_mut(id) else {
 		return false;
 	};
 	if view.settled == now || view.unsaved.as_ref().is_some_and(|u| u.merging.is_some()) {
@@ -418,13 +431,18 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 				.flatten();
 			if let Some(mine) = mine {
 				tracing::debug!(id, "board merges its change into the file changed on disk");
-				if let Some(u) = app.stage.board_mut(id).and_then(|v| v.unsaved.as_mut()) {
+				if let Some(u) = app
+					.boards
+					.models
+					.get_mut(id)
+					.and_then(|v| v.unsaved.as_mut())
+				{
 					u.merging = Some(mine);
 				}
 				file::revert_document(app, h);
 				return false;
 			}
-			if let Some(view) = app.stage.board_mut(id) {
+			if let Some(view) = app.boards.models.get_mut(id) {
 				view.unsaved = None;
 			}
 			let name = name_of(app, id);
@@ -439,8 +457,10 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 				&sub,
 				&tr!("blocks.board.open_as_markdown"),
 				"",
-				move |app: &mut Tern| {
-					super::chord_in(app, id, crate::view::keymap::BoardChord::OpenMarkdown);
+				move |doc| {
+					crate::view::defer(doc, move |app| {
+						super::chord_in(app, id, crate::view::keymap::BoardChord::OpenMarkdown);
+					});
 				},
 			);
 			true
@@ -453,8 +473,9 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 /// and saves, and the result shows in a new history. Whether it ran.
 fn merge(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 	let waits = app
-		.stage
-		.board(id)
+		.boards
+		.models
+		.get(id)
 		.and_then(|v| v.unsaved.as_ref())
 		.is_some_and(|u| u.merging.is_some());
 	if !waits {
@@ -466,7 +487,12 @@ fn merge(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 	let Some(theirs) = state.text else {
 		return false;
 	};
-	let Some(u) = app.stage.board_mut(id).and_then(|v| v.unsaved.as_mut()) else {
+	let Some(u) = app
+		.boards
+		.models
+		.get_mut(id)
+		.and_then(|v| v.unsaved.as_mut())
+	else {
 		return false;
 	};
 	let Some(mine) = u.merging.take() else {
@@ -486,7 +512,7 @@ fn merge(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 		file::save_document(app, h, None, None, false);
 	}
 	let after = file::document(app, h).and_then(|s| Some((s.text?, s.version)));
-	let Some(view) = app.stage.board_mut(id) else {
+	let Some(view) = app.boards.models.get_mut(id) else {
 		return true;
 	};
 	if saving {
@@ -506,7 +532,7 @@ fn merge(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 /// runs (a conflict merge too).
 #[cfg(desktop)]
 pub(super) fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
-	let Some(view) = app.stage.board(id) else {
+	let Some(view) = app.boards.models.get(id) else {
 		return Some(Err(tr!("blocks.board.board_view_disappeared").into_owned()));
 	};
 	let Some((_, h)) = &view.doc else {
@@ -525,17 +551,6 @@ pub(super) fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 		SaveState::Changed(_) => {
 			Some(Err(tr!("blocks.board.name_changed_on_disk", name = name_of(app, id))))
 		},
-	}
-}
-
-/// Catches block `id` up with its file if another writer changed it while
-/// an edit or a drag was under way.
-pub(super) fn catch_up(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.board_mut(id) else {
-		return;
-	};
-	if std::mem::take(&mut view.stale) {
-		follow(app, id);
 	}
 }
 

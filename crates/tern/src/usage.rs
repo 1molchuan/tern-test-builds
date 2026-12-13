@@ -914,8 +914,8 @@ mod fetcher {
 			Self { wake, run: None }
 		}
 
-		/// Starts a run unless one runs; `fresh` drops omp's cached reports
-		/// first (`omp usage invalidate`).
+		/// Starts a run once the previous outcome has been taken; `fresh`
+		/// drops omp's cached reports first (`omp usage invalidate`).
 		pub fn fetch(&mut self, fresh: bool) {
 			if self.busy() {
 				return;
@@ -935,12 +935,10 @@ mod fetcher {
 			self.run = Some(rx);
 		}
 
-		/// Whether a run is under way.
-		pub fn busy(&self) -> bool {
-			self
-				.run
-				.as_ref()
-				.is_some_and(|rx| rx.is_empty() && !rx.is_disconnected())
+		/// A render between the worker's send and its wake being handled
+		/// must not replace the receiver holding the unread outcome.
+		pub const fn busy(&self) -> bool {
+			self.run.is_some()
 		}
 
 		/// The last finished run's outcome, once (`Err`: what the widget

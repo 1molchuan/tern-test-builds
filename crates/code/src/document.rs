@@ -479,7 +479,7 @@ impl Document {
 
 	/// Applies a local edit: the text changes, the history records it
 	/// (coalescing typing runs), the highlighter learns the replaced lines.
-	/// The caller tells its host ([`crate::CodeHost::edited`]), which
+	/// The caller tells its host ([`crate::CodeAction::Edited`]), which
 	/// forwards it to its file service.
 	pub fn apply(&mut self, tx: &Transaction) {
 		let _span = tracing::trace_span!("edit_apply", version = self.version).entered();

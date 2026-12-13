@@ -19,7 +19,6 @@ use stencil_canvas::{
 	editor::{Batch, Command, Editor, End, Inspect, Make, Style, StyleEdit},
 	geom::DRect,
 	model::{Color, Dash, Form, Head, Id, Kind, Look, Paper, Pen, Route, Shape, Swatch},
-	view::CanvasView,
 };
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
@@ -167,7 +166,11 @@ const FLIPS: [(&str, Command); 2] = [("horizontal", Command::FlipH), ("vertical"
 /// No such pane; a pane of another kind (a `cx.canvas` panel is named as
 /// such: it is no whiteboard); a block still opening; none or several open.
 pub fn block(app: &Tern, pane: Option<u64>) -> Result<u64, String> {
-	let open: Vec<u64> = app.stage.canvas_views_ref().map(|v| v.id).collect();
+	let open: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::canvas::CanvasBlockView>()
+		.map(|v| v.id)
+		.collect();
 	let Some(id) = pane else {
 		if let Some(id) = super::focused(app) {
 			return Ok(id);
@@ -213,7 +216,11 @@ pub fn block(app: &Tern, pane: Option<u64>) -> Result<u64, String> {
 /// Whether canvas block `id` can be read and edited yet: `None` while it
 /// opens, an error once it can't open or is gone.
 pub fn opened(app: &Tern, id: u64) -> Option<Result<(), String>> {
-	match app.stage.canvas(id).map(|v| &v.phase) {
+	match app
+		.stage
+		.registered::<crate::view::canvas::CanvasBlockView>(id)
+		.map(|v| &v.phase)
+	{
 		Some(Phase::Ready) => Some(Ok(())),
 		Some(Phase::Failed(why)) => Some(Err(tr!(
 			"blocks.canvas.canvas_block_id_can_t_open_why",
@@ -249,7 +256,9 @@ pub fn read(app: &mut Tern, id: u64, query: &Map<String, Value>) -> Result<Value
 		));
 	}
 	drop(super::editor(app, id)?);
-	CanvasView::sync_view(app, id);
+	if let Some(v) = super::view_cloned(app, id) {
+		v.sync_view(&mut app.ui);
+	}
 	let editor = super::editor(app, id)?;
 	let doc = editor.doc();
 	let max = number(query, "max_shapes")?.map_or(SHAPES, |n| (n.max(1.0) as u64).min(MAX_SHAPES));
@@ -317,7 +326,7 @@ pub fn edit(app: &mut Tern, id: u64, edits: &[Value]) -> Result<Value, String> {
 	if edits.is_empty() {
 		return Err(tr!("blocks.canvas.no_edits").into_owned());
 	}
-	CanvasView::edit(app, id, |editor, measure| {
+	super::view_edit(app, id, |editor, measure| {
 		let mut script = Script::default();
 		let mut batch = editor.batch(measure);
 		for (at, edit) in edits.iter().enumerate() {

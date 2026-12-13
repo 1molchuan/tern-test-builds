@@ -10,11 +10,18 @@ impl Grid {
 	/// most [`ASIDE_SHARE`] of the pane), `--tv-aside` on `.tv` says how
 	/// wide the sheet is, and the next [`Grid::fit`] resizes the terminal
 	/// to what is left.
-	pub fn set_aside<A: 'static>(&mut self, ui: &mut Ui<A>, width: Option<f32>) {
-		let w = width.map_or_default(|want| {
-			ui.flush();
-			want.min(ui.box_size(self.root).w * ASIDE_SHARE).round()
-		});
+	pub fn set_aside(&mut self, ui: &mut Document, width: Option<f32>) {
+		self.sizing.aside_want = width;
+		let pane = ui.box_size(self.root).w;
+		self.fit_aside(ui, pane);
+	}
+
+	/// Apply the same cap on the first layout and whenever the pane resizes.
+	fn fit_aside(&mut self, ui: &mut Document, pane: f32) {
+		let w = self
+			.sizing
+			.aside_want
+			.map_or_default(|want| want.min(pane * ASIDE_SHARE).round());
 		if (w - self.sizing.aside).abs() < 0.5 {
 			return;
 		}
@@ -34,7 +41,7 @@ impl Grid {
 	/// Takes `cell` (measured by another grid with the same font and
 	/// options) when this grid has none yet, so a grid that was never laid
 	/// out (a hidden tab's) can [`Grid::draw`] for its mirrors.
-	pub fn adopt_cell<A: 'static>(&mut self, ui: &mut Ui<A>, cell: Cell) {
+	pub fn adopt_cell(&mut self, ui: &mut Document, cell: Cell) {
 		if self.sizing.metrics.is_some() {
 			return;
 		}
@@ -52,7 +59,7 @@ impl Grid {
 
 	/// Sets the font size (px, clamped to [`FONT_RANGE`]); the next
 	/// [`Grid::fit`] re-measures the cell and resizes the terminal.
-	pub fn set_font<A: 'static>(&mut self, ui: &mut Ui<A>, px: u16) {
+	pub fn set_font(&mut self, ui: &mut Document, px: u16) {
 		let font = px.clamp(FONT_RANGE.0, FONT_RANGE.1);
 		if self.sizing.font != font {
 			self.sizing.font = font;
@@ -63,14 +70,14 @@ impl Grid {
 	/// Publishes metrics before layout, so fitting only reads the cells'
 	/// font (the rows in the face last styled: [`Grid::fit`] publishes them
 	/// again when the face changed).
-	pub(super) fn font_style<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn font_style(&mut self, ui: &mut Document) {
 		let h = self.row_height(ui, self.sizing.font);
 		ui.style(self.root)
 			.var("--tv-fs", Length::Px(f32::from(self.sizing.font)));
 		self.publish_row_height(ui, h);
 	}
 
-	fn publish_row_height<A: 'static>(&mut self, ui: &mut Ui<A>, height: f32) {
+	fn publish_row_height(&mut self, ui: &mut Document, height: f32) {
 		let old = self.sizing.styled_row_h.replace(height);
 		if old.is_none_or(|old| old.to_bits() != height.to_bits()) {
 			ui.style(self.root).var("--tv-lh", Length::Px(height));
@@ -79,7 +86,7 @@ impl Grid {
 
 	/// The height (px) of the rows at font size `font` in the face the cells
 	/// compute ([`cell::row_height`]).
-	fn row_height<A: 'static>(&self, ui: &mut Ui<A>, font: u16) -> f32 {
+	fn row_height(&self, ui: &mut Document, font: u16) -> f32 {
 		let face = text::TextStyle {
 			size: f32::from(font),
 			..text_style(&ui.node(self.drawn.rows_el).style().computed)
@@ -108,19 +115,11 @@ impl Grid {
 	/// would pile them up. A program on the screen (a command, a
 	/// full-screen app) is told every size as it comes.
 	///
-	/// Hosts call it once the frame is laid out (`stencil_ui::finish_layout`,
-	/// which tells the grid its element's size first): it reads that layout
-	/// (and flushes only what is still pending), so a grid whose element,
-	/// font and dock are as they were finds nothing to do without another
-	/// style or layout pass.
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &Terminal) -> Fit {
-		let _span = tracing::trace_span!("grid_fit", id = self.id).entered();
+	/// Hosts call it after layout, when the size observer has published the
+	/// grid's box. Later changes are picked up by the next fit round.
+	pub fn fit(&mut self, ui: &mut Document, term: &Terminal) -> Fit {
+		let _span = tracing::trace_span!("grid_fit", root = ?self.root).entered();
 		let font = self.sizing.font;
-		// The flush lays out what is still pending (the edge a host reserved,
-		// the font size published before layout), whose box is read below;
-		// where the grid does not show (a hidden tab's deferred styles), it
-		// has no box and nothing fits.
-		ui.flush();
 		let cells = &ui.node(self.drawn.rows_el).style().computed;
 		let refaced = !self.sizing.face.as_ref().is_some_and(|face| face.is(cells));
 		let resized =
@@ -160,6 +159,7 @@ impl Grid {
 		let Some(gfx::Size { w, h }) = self.sizing.size else {
 			return Fit::default();
 		};
+		self.fit_aside(ui, w);
 		let Some((cols, rows)) = grid_size(w - self.sizing.aside, h, m, self.options.padding) else {
 			return Fit::default();
 		};

@@ -1,0 +1,14 @@
+# What the editor's compiled sheets link (`sheet!(…, tokens = "styles/sheets.tokens")`):
+# the provider manifests they read, then the tokens only these sheets share
+# (defined by one sheet and read by another, or set from Rust: `inline`).
+
+@use ../../highlight/styles/highlight.tokens
+@use ../../kit/styles/theme.tokens
+@use ../../termview/styles/termview.tokens
+@use ../../theme-geist/styles/geist.tokens
+
+--record-vx <number> inline
+
+# A skeleton line's width, set on it; data rows read their own `--w` with a fallback.
+@scope .ed-skel
+--w <length-percentage> inline

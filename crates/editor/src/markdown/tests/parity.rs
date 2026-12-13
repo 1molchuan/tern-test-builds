@@ -53,8 +53,7 @@ fn body(s: &str) -> &str {
 
 /// Selects source offsets `anchor..head`.
 fn select(app: &mut App, anchor: usize, head: usize) {
-	let (md, ui, _) = app.parts();
-	md.select(ui, anchor, head);
+	app.with(|md, ui, _| md.select(ui, anchor, head));
 	next(app);
 }
 
@@ -66,10 +65,11 @@ fn sel(app: &mut App) -> (usize, usize) {
 
 /// Clicks `clicks` times at source offset `at` with `mods`.
 fn click_at(app: &mut App, at: usize, clicks: u32, mods: Modifiers) {
-	let (md, ui, _) = app.parts();
-	let pos = md.editor.pos_of(at);
-	let r = md.editor.coords_at_pos(ui, pos, 1).expect("on screen");
-	let (x, y) = (r.x + 1.0, r.y + r.h / 2.0);
+	let (x, y) = app.with(|md, ui, _| {
+		let pos = md.editor.pos_of(at);
+		let r = md.editor.coords_at_pos(ui, pos, 1).expect("on screen");
+		(r.x + 1.0, r.y + r.h / 2.0)
+	});
 	let (pointer, button) = (Pointer::MOUSE, PointerButton::Primary);
 	app.send(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
 	app.send(InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -266,11 +266,11 @@ fn links_open_on_command_click_or_any_click_while_read_only() {
 	let mut a = app(text);
 	let at = |s: &str| text.find(s).expect("a link") + 1;
 	click_at(&mut a, at("docs"), 1, Modifiers::default());
-	assert!(a.opened.is_empty(), "a plain click edits");
+	assert!(a.opened().is_empty(), "a plain click edits");
 	for s in ["docs", "web", "[h]"] {
 		click_at(&mut a, at(s), 1, mods(true, false, false));
 	}
-	assert_eq!(a.opened, [
+	assert_eq!(a.opened(), [
 		OpenTarget::Path {
 			path:     "other.md".into(),
 			line:     None,
@@ -281,14 +281,12 @@ fn links_open_on_command_click_or_any_click_while_read_only() {
 		OpenTarget::Anchor("head".into()),
 	]);
 	// `#head` scrolls to the heading and puts the caret there.
-	let (md, ui, doc) = a.parts();
-	assert!(md.goto_anchor(ui, doc, "head"));
+	assert!(a.with(|md, ui, doc| md.goto_anchor(ui, doc, "head")));
 	assert_eq!(sel(&mut a).1, text.find("Head").expect("the heading"));
 	let mut ro = app("see [docs](other.md)\n");
-	let (md, ui, _) = ro.parts();
-	md.set_editable(ui, false);
+	ro.with(|md, ui, _| md.set_editable(ui, false));
 	click_at(&mut ro, 6, 1, Modifiers::default());
-	assert_eq!(ro.opened.len(), 1, "read-only: any click opens");
+	assert_eq!(ro.opened().len(), 1, "read-only: any click opens");
 }
 
 #[test]
@@ -304,12 +302,12 @@ fn a_task_box_toggles_with_a_one_byte_edit() {
 		stack.extend(a.ui.children(n).iter().rev().copied());
 	}
 	assert_eq!(boxes.len(), 2);
-	let edited = a.edited;
-	let r = a.ui.rect_now(boxes[0]);
+	let edited = a.edited();
+	let r = a.ui.rect_now(boxes[0]).raw();
 	a.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	next(&mut a);
 	assert_eq!(a.text(), "- [x] open\n- [x] done\n");
-	assert_eq!(a.edited, edited + 1, "one edit");
+	assert_eq!(a.edited(), edited + 1, "one edit");
 }
 
 #[test]

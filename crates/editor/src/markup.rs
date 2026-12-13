@@ -19,9 +19,9 @@ use stencil_highlight::Fill;
 use stencil_icons::Icon;
 use stencil_markdown_view::{Builder, Hooks};
 use stencil_thread::Wake;
-use stencil_ui::{EventKind, HasUi, Modifiers, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Document as UiDocument, EventKind, Modifiers, NodeId, ScrollBlock, ui};
 
-use crate::EditorHost;
+use crate::EditorAction;
 
 /// One row of [`CONVERTERS`]: recognizes a markup format and converts its
 /// bytes into Markdown for read-only rendering.
@@ -109,17 +109,16 @@ pub struct MarkupView {
 }
 
 impl MarkupView {
-	/// Mounts an empty view of block `id` into `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts an empty view into `parent`.
+	pub fn mount(ui: &mut UiDocument, parent: NodeId) -> Self {
+		let mut col = NodeId::default();
+		let root = ui!(retain ui, parent =>
 			<div class="ed-docx ed-markup" tabindex="0" role="document" aria-label={stencil_i18n::tr!("data_markup.document")}>
-				<div ref=col class="ed-docx-col"/>
+				<div ref={&mut col} class="ed-docx-col"/>
 			</div>
 		);
-		let scroller = r.root;
-		let col = r.col;
-		ui.on(r.root, EventKind::Click, move |app: &mut A, ev| {
-			let ui = app.ui();
+		let scroller = root;
+		ui.on_event(root, EventKind::Click, move |ui, ev| {
 			let Some(href) = ui
 				.closest(ev.target, "a[href]")
 				.and_then(|a| ui.attr(a, "href")?.text().map(|t| t.into_owned()))
@@ -131,16 +130,13 @@ impl MarkupView {
 				scroll_to_anchor(ui, scroller, col, slug);
 			} else if crate::file::has_scheme(&href) {
 				ev.stop();
-				app.open(id, &OpenTarget::Url(href), Modifiers::default());
+				ui.emit(scroller, EditorAction::Open {
+					target: OpenTarget::Url(href),
+					mods:   Modifiers::default(),
+				});
 			}
 		});
-		Self {
-			root:       r.root,
-			col:        r.col,
-			source:     MarkupSource::None,
-			reading:    None,
-			highlights: Vec::new(),
-		}
+		Self { root, col, source: MarkupSource::None, reading: None, highlights: Vec::new() }
 	}
 
 	/// `.ed-docx.ed-markup`.
@@ -150,13 +146,7 @@ impl MarkupView {
 
 	/// Converts and renders text document `doc` (at `name`), tracking
 	/// `doc.version` so edits trigger re-conversion automatically.
-	pub fn show_text<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		doc: &Document,
-		name: &str,
-		waker: &Wake,
-	) {
+	pub fn show_text(&mut self, ui: &mut UiDocument, doc: &Document, name: &str, waker: &Wake) {
 		if let MarkupSource::Text { version, name: prev } = &self.source
 			&& *version == doc.version
 			&& prev == name
@@ -170,13 +160,7 @@ impl MarkupView {
 	}
 
 	/// Converts and renders raw `bytes` (at `name`, e.g. gzipped man pages).
-	pub fn show_bytes<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		bytes: &Arc<[u8]>,
-		name: &str,
-		waker: &Wake,
-	) {
+	pub fn show_bytes(&mut self, ui: &mut UiDocument, bytes: &Arc<[u8]>, name: &str, waker: &Wake) {
 		if let MarkupSource::Bytes { bytes: prev_bytes, name: prev_name } = &self.source
 			&& Arc::ptr_eq(prev_bytes, bytes)
 			&& prev_name == name
@@ -195,7 +179,7 @@ impl MarkupView {
 
 	/// Per frame: draws the converted Markdown once the worker completes.
 	/// Returns whether conversion is still running.
-	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn tick(&mut self, ui: &mut UiDocument) -> bool {
 		let mut busy = false;
 		if let Some(reading) = &self.reading {
 			let mut out = None;
@@ -224,15 +208,13 @@ impl MarkupView {
 	}
 
 	/// Releases resources before the view is removed.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		self.reading = None;
+	pub fn release(&mut self, ui: &mut UiDocument) {
 		self.source = MarkupSource::None;
-		self.highlights.clear();
-		ui.clear_children(self.col);
+		self.clear(ui);
 	}
 
 	/// Spawns the background conversion task.
-	fn spawn<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Wake) {
+	fn spawn(&mut self, ui: &mut UiDocument, bytes: Arc<[u8]>, name: &str, waker: &Wake) {
 		self.reading = Some(work::spawn(
 			ConvertTask {
 				path: PathBuf::from(name),
@@ -246,20 +228,40 @@ impl MarkupView {
 	}
 
 	/// Drops what shows before starting a new conversion.
-	fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear(&mut self, ui: &mut UiDocument) {
 		self.reading = None;
-		ui.clear_children(self.col);
+		self.highlights.clear();
+		self.render(ui, None);
+	}
+
+	fn render(&self, ui: &mut UiDocument, content: Option<Result<(), &str>>) -> NodeId {
 		ui.remove_class(self.root, "loading");
-		ui.remove_class(self.root, "failed");
+		ui.toggle_class(self.root, "failed", matches!(content, Some(Err(_))));
+		let mut md = NodeId::default();
+		ui!(patch ui, self.col =>
+			<div class="ed-docx-col">
+				match content {
+					None => {},
+					Some(Ok(())) => {
+						<div ref={&mut md} class="md"/>
+					},
+					Some(Err(why)) => {
+						<div class="ed-err" role="status">
+							<span class="ed-err-ic"><i:doc/></span>
+							<div class="ed-err-t">{stencil_i18n::tr!("data_markup.read_failed")}</div>
+							<div class="ed-err-s">{why}</div>
+						</div>
+					},
+				}
+			</div>
+		);
+		md
 	}
 
 	/// Draws the converted Markdown into `.ed-docx-col`.
-	fn draw<A: HasUi>(&mut self, ui: &mut Ui<A>, markdown: &str) {
+	fn draw(&mut self, ui: &mut UiDocument, markdown: &str) {
 		let _span = tracing::debug_span!("markup_draw", bytes = markdown.len()).entered();
-		ui.remove_class(self.root, "loading");
-		let md = ui.create(stencil_ui::Tag::Div);
-		ui.add_class(md, "md");
-		ui.append(self.col, md);
+		let md = self.render(ui, Some(Ok(())));
 		let opts = stencil_markdown::Options::default();
 		let doc = stencil_markdown::parse(markdown, &opts);
 		let hooks = Hooks::default();
@@ -269,33 +271,15 @@ impl MarkupView {
 	}
 
 	/// Shows why the markup document could not be rendered.
-	#[expect(
-		clippy::needless_pass_by_ref_mut,
-		reason = "`ui!` builds the error children through `ui` mutably; clippy does not see into \
-		          the macro"
-	)]
-	fn fail<A: 'static>(&mut self, ui: &mut Ui<A>, why: &str) {
+	fn fail(&self, ui: &mut UiDocument, why: &str) {
 		tracing::warn!(error = why, "cannot render markup document");
-		ui.remove_class(self.root, "loading");
-		ui.add_class(self.root, "failed");
-		ui!(ui, self.col =>
-			<div class="ed-err" role="status">
-				<span class="ed-err-ic"><i:doc/></span>
-				<div class="ed-err-t">{stencil_i18n::tr!("data_markup.read_failed")}</div>
-				<div class="ed-err-s">{why.to_owned()}</div>
-			</div>
-		);
+		self.render(ui, Some(Err(why)));
 	}
 }
 
 /// Scrolls `scroller` to the first descendant of `root` whose `data-anchor`
 /// matches `slug` (normalized via [`stencil_markdown::anchor::fragment`]).
-pub(crate) fn scroll_to_anchor<A: 'static>(
-	ui: &mut Ui<A>,
-	scroller: NodeId,
-	root: NodeId,
-	slug: &str,
-) {
+pub(crate) fn scroll_to_anchor(ui: &mut UiDocument, scroller: NodeId, root: NodeId, slug: &str) {
 	let raw = slug.trim_start_matches('#');
 	let want = stencil_markdown::anchor::fragment(raw);
 	let mut stack = vec![root];
@@ -341,49 +325,10 @@ impl work::Task for ConvertTask {
 
 #[cfg(test)]
 mod tests {
-	use stencil_code::{CodeHost, CodeMut, FileMeta, Kind};
-	use stencil_textbuf::{Rope, Transaction, encoding};
+	use stencil_code::{FileMeta, Kind};
+	use stencil_textbuf::{Rope, encoding};
 
 	use super::*;
-	use crate::{EditorMut, FileAction, SaveRequest};
-
-	struct TestApp {
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for TestApp {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl CodeHost for TestApp {
-		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-			None
-		}
-
-		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-		fn open(&mut self, _id: u64, _target: &OpenTarget, _mods: Modifiers) {}
-
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
-	}
-
-	impl EditorHost for TestApp {
-		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-			None
-		}
-
-		fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-		fn mode(&mut self, _id: u64, _mode: stencil_code::Mode) {}
-
-		fn action(&mut self, _id: u64, _action: FileAction) {}
-
-		fn waker(&self) -> Wake {
-			Wake::Noop
-		}
-	}
 
 	#[test]
 	fn convert_dispatches_first_matching_converter() {
@@ -407,9 +352,9 @@ mod tests {
 
 	#[test]
 	fn markup_view_lifecycle() {
-		let mut ui = Ui::<TestApp>::new();
+		let mut ui = UiDocument::new();
 		let root = ui.root();
-		let mut view = MarkupView::mount(&mut ui, root, 1);
+		let mut view = MarkupView::mount(&mut ui, root);
 		assert!(view.settled());
 		assert!(ui.has_class(view.root(), "ed-markup"));
 

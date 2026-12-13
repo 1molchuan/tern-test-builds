@@ -12,7 +12,7 @@
 use stencil_kit::motion::plane::Cam;
 use stencil_math::{Size, Vec2};
 use stencil_termview::GridMenu;
-use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton};
 
 use super::{
 	Tern, bar, frame_all, local, magnify, redraw, shown, smart_magnify, steer, tab_of, zoom_by,
@@ -93,7 +93,11 @@ pub fn size_press(app: &mut Tern, pane: u64, axes: (bool, bool), ev: &mut Event)
 		let tile = sheet.tiles.iter().find(|t| t.pane == pane)?;
 		Some((tile.size, true))
 	});
-	let (Some((from, tile)), Some(view)) = (from, app.stage.workplane_mut(id)) else {
+	let (Some((from, tile)), Some(view)) = (
+		from,
+		app.stage
+			.registered_mut::<crate::view::workplane::WorkplaneView>(id),
+	) else {
 		return;
 	};
 	view.sizing = Some(Sizing { pane, tile, press: Vec2::new(ev.x, ev.y), from, axes, now: from });
@@ -106,7 +110,10 @@ pub fn size_move(app: &mut Tern, pane: u64, ev: &mut Event) {
 	let Some(id) = app.session.workplane_of(pane) else {
 		return;
 	};
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let k = view.cam.k;
@@ -141,7 +148,7 @@ pub fn size_release(app: &mut Tern, pane: u64) {
 	};
 	let sizing = app
 		.stage
-		.workplane_mut(id)
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
 		.and_then(|view| view.sizing.take_if(|s| s.pane == pane));
 	if let Some(sizing) = sizing {
 		app.session.resize_card(pane, sizing.now);
@@ -151,107 +158,156 @@ pub fn size_release(app: &mut Tern, pane: u64) {
 
 /// Wires Workplane `id`'s surface `root`: presses, moves and releases (its
 /// own and a sheet header's, captured), the wheel, double-clicks and keys.
-pub(super) fn install(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
-	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| press(app, id, ev));
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| moved(app, id, ev));
+pub(super) fn install(ui: &mut Document, root: NodeId, id: u64) {
+	ui.on(root, EventKind::PointerDown, move |doc, ev| {
+		let secondary =
+			ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
+		if secondary {
+			ev.stop();
+		} else if ev.button == PointerButton::Primary {
+			doc.set_pointer_capture(root);
+		}
+		let (button, mods, x, y) = (ev.button, ev.mods, ev.x, ev.y);
+		super::super::defer(doc, move |app| press(app, id, button, mods, x, y));
+	});
+	ui.on(root, EventKind::PointerMove, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		super::super::defer(doc, move |app| moved(app, id, x, y));
+	});
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
-		ui.on(root, kind, move |app: &mut Tern, _: &mut Event| release(app, id));
+		ui.on(root, kind, move |doc, _| {
+			super::super::defer(doc, move |app| release(app, id));
+		});
 	}
-	ui.on(root, EventKind::Wheel, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(root, EventKind::Wheel, move |doc, ev| {
 		// The trackpad's scroll pans the plane instead of becoming a swipe.
 		ev.prevent();
 		let by = ev.delta;
-		steer(app, id, |view| {
-			let k = view.cam.k;
-			Cam { x: view.cam.x + by.x / k, y: view.cam.y + by.y / k, k }
+		super::super::defer(doc, move |app| {
+			steer(app, id, |view| {
+				let k = view.cam.k;
+				Cam { x: view.cam.x + by.x / k, y: view.cam.y + by.y / k, k }
+			});
 		});
 	});
-	ui.on(root, EventKind::DblClick, move |app: &mut Tern, ev: &mut Event| {
-		if let Some(at) = local(app, id, ev.x, ev.y) {
-			bar::open(app, id, at, "");
-		}
+	ui.on(root, EventKind::DblClick, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		super::super::defer(doc, move |app| {
+			if let Some(at) = local(app, id, x, y) {
+				bar::open(app, id, at, "");
+			}
+		});
 	});
-	ui.on(root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| key(app, id, ev));
+	ui.on(root, EventKind::KeyDown, move |doc, ev| {
+		key(doc, root, id, ev);
+	});
 }
 
 /// Wires the zoom gestures of whichever Workplane `stage` shows, in the
 /// capture phase: a pinch, a two-finger double tap or a wheel turned with
 /// ⌘ or Ctrl held zooms the plane wherever on its tab the pointer is, and
 /// never reaches the sheet under it.
-pub(super) fn attach(ui: &mut Ui<Tern>, stage: NodeId) {
-	ui.on_capture(stage, EventKind::Magnify, |app: &mut Tern, ev: &mut Event| {
-		if let Some((id, at)) = on_plane(app, ev) {
-			ev.stop();
-			ev.prevent();
-			magnify(app, id, ev.scale, ev.phase, at);
-		}
-	});
-	ui.on_capture(stage, EventKind::SmartMagnify, |app: &mut Tern, ev: &mut Event| {
-		if let Some((id, at)) = on_plane(app, ev) {
-			ev.stop();
-			ev.prevent();
-			smart_magnify(app, id, at);
-		}
-	});
-	ui.on_capture(stage, EventKind::Wheel, |app: &mut Tern, ev: &mut Event| {
-		if !(ev.mods.primary || ev.mods.secondary) {
+pub(super) fn attach(ui: &mut Document, stage: NodeId) {
+	ui.on_capture(stage, EventKind::Magnify, move |doc, ev| {
+		if !on_plane_doc(doc, stage, ev.target) {
 			return;
 		}
-		if let Some((id, at)) = on_plane(app, ev) {
-			ev.stop();
-			ev.prevent();
-			zoom_by(app, id, (-ev.delta.y * WHEEL_ZOOM).exp(), at);
+		ev.stop();
+		ev.prevent();
+		let (x, y, scale, phase) = (ev.x, ev.y, ev.scale, ev.phase);
+		super::super::defer(doc, move |app| {
+			if let Some(id) = shown(app)
+				&& let Some(at) = local(app, id, x, y)
+			{
+				magnify(app, id, scale, phase, at);
+			}
+		});
+	});
+	ui.on_capture(stage, EventKind::SmartMagnify, move |doc, ev| {
+		if !on_plane_doc(doc, stage, ev.target) {
+			return;
 		}
+		ev.stop();
+		ev.prevent();
+		let (x, y) = (ev.x, ev.y);
+		super::super::defer(doc, move |app| {
+			if let Some(id) = shown(app)
+				&& let Some(at) = local(app, id, x, y)
+			{
+				smart_magnify(app, id, at);
+			}
+		});
+	});
+	ui.on_capture(stage, EventKind::Wheel, move |doc, ev| {
+		if !(ev.mods.primary || ev.mods.secondary) || !on_plane_doc(doc, stage, ev.target) {
+			return;
+		}
+		ev.stop();
+		ev.prevent();
+		let (x, y, dy) = (ev.x, ev.y, ev.delta.y);
+		super::super::defer(doc, move |app| {
+			if let Some(id) = shown(app)
+				&& let Some(at) = local(app, id, x, y)
+			{
+				zoom_by(app, id, (-dy * WHEEL_ZOOM).exp(), at);
+			}
+		});
 	});
 }
 
-/// The Workplane the window shows and the point of its surface under
-/// `ev`, when the gesture is the plane's to take: not one over its
-/// dispatcher or over a glimpse, nor while a surface shows a block over
-/// it ([`super::xp`]), whose block takes it.
-fn on_plane(app: &Tern, ev: &Event) -> Option<(u64, Vec2)> {
-	let id = shown(app)?;
-	if app.stage.workplane(id)?.xp.is_open()
-		|| app
-			.ui
-			.closest(ev.target, ".tn-wp-bar, .tn-pane.glimpse")
-			.is_some()
+/// Whether `stage` currently shows a Workplane that should capture zoom
+/// gestures targeting `target`: active over layer visible, not opening an
+/// expanded surface, and not targeting the dispatcher or a glimpse.
+fn on_plane_doc(doc: &Document, stage: NodeId, target: NodeId) -> bool {
+	if doc
+		.closest(target, ".tn-wp-bar, .tn-pane.glimpse")
+		.is_some()
 	{
-		return None;
+		return false;
 	}
-	Some((id, local(app, id, ev.x, ev.y)?))
+	doc.query_all_in(stage, ".tn-wp-over:not(.off):not(.xp)")
+		.is_ok_and(|overs| !overs.is_empty())
 }
 
 /// A press on the plane: the Workplane takes the focus and the keys; the
 /// primary button starts a pan, the secondary opens the block's menu.
-fn press(app: &mut Tern, id: u64, ev: &mut Event) {
+fn press(
+	app: &mut Tern,
+	id: u64,
+	button: PointerButton,
+	mods: stencil_ui::Modifiers,
+	x: f32,
+	y: f32,
+) {
 	if app.session.focus_id() != Some(id) {
 		app.session.focus(id);
 		app.render();
 	}
-	if let Some(view) = app.stage.workplane(id) {
+	if let Some(view) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+	{
 		view.focus(&mut app.ui);
 	}
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
+		button == PointerButton::Secondary || (cfg!(target_os = "macos") && mods.secondary);
 	if secondary {
-		ev.stop();
-		menus::pane_menu(app, id, GridMenu { x: ev.x, y: ev.y, ..GridMenu::default() });
+		menus::pane_menu(app, id, GridMenu { x, y, ..GridMenu::default() });
 		return;
 	}
-	if ev.button != PointerButton::Primary {
+	if button != PointerButton::Primary {
 		return;
 	}
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	// A hand on the plane stops a flight where it is.
 	view.flight = None;
-	view.pan = Some(Pan {
-		press: Vec2::new(ev.x, ev.y),
-		from:  Vec2::new(view.cam.x, view.cam.y),
-		moved: false,
-	});
+	view.pan =
+		Some(Pan { press: Vec2::new(x, y), from: Vec2::new(view.cam.x, view.cam.y), moved: false });
 	app.ui.set_pointer_capture(view.root);
 }
 
@@ -274,7 +330,11 @@ pub fn grab(app: &mut Tern, pane: u64, ev: &mut Event) {
 		.iter()
 		.find_map(|t| t.sheet(pane))
 		.map(|s| s.at);
-	let (Some(at), Some(view)) = (at, app.stage.workplane_mut(id)) else {
+	let (Some(at), Some(view)) = (
+		at,
+		app.stage
+			.registered_mut::<crate::view::workplane::WorkplaneView>(id),
+	) else {
 		return;
 	};
 	if ev.button != PointerButton::Primary || ev.mods.secondary {
@@ -286,9 +346,12 @@ pub fn grab(app: &mut Tern, pane: u64, ev: &mut Event) {
 
 /// The captured pointer moved: the sheet held follows it on the plane, or
 /// the plane pans under it.
-fn moved(app: &mut Tern, id: u64, ev: &Event) {
-	let at = Vec2::new(ev.x, ev.y);
-	let Some(view) = app.stage.workplane_mut(id) else {
+fn moved(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let at = Vec2::new(x, y);
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let k = view.cam.k;
@@ -323,7 +386,10 @@ fn moved(app: &mut Tern, id: u64, ev: &Event) {
 /// The captured pointer let go (or was taken away): a pan ends where it
 /// is, and a sheet that moved lies where it was let go.
 fn release(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	if view.pan.take().is_some_and(|pan| pan.moved) {
@@ -341,16 +407,47 @@ fn release(app: &mut Tern, id: u64) {
 /// A key on the plane itself (not one typed into its dispatcher, and no
 /// chord: those are the app's): the camera's keys, and `N` for the
 /// dispatcher.
-fn key(app: &mut Tern, id: u64, ev: &mut Event) {
+fn key(doc: &mut Document, root: NodeId, id: u64, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
-	let Some(view) = app.stage.workplane(id) else {
-		return;
-	};
-	if ev.target != view.root || ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+	if ev.target != root || ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
+	let k = key.lowercase();
+	match k {
+		Key::Escape => {
+			let ring_open = doc
+				.closest(root, ".tn-stage")
+				.and_then(|st| {
+					doc.query_all_in(st, ".tn-wp-over:not(.off) .wp-back.on")
+						.ok()
+				})
+				.is_some_and(|v| !v.is_empty());
+			if !doc.has_class(root, "xp") && !ring_open {
+				return;
+			}
+		},
+		Key::Char('0' | '1' | '=' | '+' | '-' | 'n')
+		| Key::Left
+		| Key::Right
+		| Key::Up
+		| Key::Down => {},
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+	super::super::defer(doc, move |app| run_key(app, id, k));
+}
+
+/// Applies camera/dispatcher shortcut `k` on Workplane `id`.
+fn run_key(app: &mut Tern, id: u64, k: Key) {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+	else {
+		return;
+	};
 	let middle = Vec2::new(view.v.w, view.v.h) * 0.5;
 	let pan = |app: &mut Tern, dx: f32, dy: f32| {
 		steer(app, id, |view| {
@@ -358,11 +455,11 @@ fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 			Cam { x: view.cam.x + dx / k, y: view.cam.y + dy / k, k }
 		});
 	};
-	match key.lowercase() {
+	match k {
 		// Out of a surface the plane went into, else back to a ring's sheet.
 		Key::Escape => {
-			if !super::xp::close(app, id, false) && !super::ring::back(app, id) {
-				return;
+			if !super::xp::close(app, id, false) {
+				let _ = super::ring::back(app, id);
 			}
 		},
 		Key::Char('0') => frame_all(app, id),
@@ -374,8 +471,6 @@ fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 		Key::Right => pan(app, KEY_PAN, 0.0),
 		Key::Up => pan(app, 0.0, -KEY_PAN),
 		Key::Down => pan(app, 0.0, KEY_PAN),
-		_ => return,
+		_ => {},
 	}
-	ev.prevent();
-	ev.stop();
 }

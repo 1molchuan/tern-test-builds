@@ -32,7 +32,7 @@ pub(crate) mod builder;
 
 pub use self::{
 	commands::{Command, Cx, Dir, Layout},
-	editor::{Editor, EditorEvent, Output, Preedit, Trigger, TriggerStart},
+	editor::{Editor, EditorEvent, Output, Preedit, Trigger, TriggerRange, TriggerStart},
 	model::{
 		Attrs, ContentMatch, Fence, Fragment, Image, Mark, MarkAttrs, MarkSet, MarkType, Node,
 		NodeRange, NodeType, ReplaceError, ResolvedPos, Slice, schema,

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use stencil_ui::{
-	Event, NodeId, PointerButton, Tag, Ui,
+	Document, Event, NodeId, PointerButton, Tag,
 	css::{Length, Property as P},
 };
 
@@ -256,7 +256,7 @@ impl RangeSlider {
 }
 
 /// Appends a `<tag class=class>` to `parent`.
-fn add<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn add(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -264,7 +264,7 @@ fn add<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Nod
 }
 
 /// Builds the slider's elements in `el` (the label comes with the props).
-fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId, prefix: &str) -> Dom {
+fn build(ui: &mut Document, el: NodeId, prefix: &str) -> Dom {
 	let track = add(ui, el, Tag::Div, &format!("{prefix}-track"));
 	let rail = add(ui, track, Tag::Div, &format!("{prefix}-rail"));
 	let fill = add(ui, rail, Tag::Div, &format!("{prefix}-fill"));
@@ -292,13 +292,7 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId, prefix: &str) -> Dom {
 }
 
 /// Shows `label` before the track (none when empty); returns its element.
-fn relabel<A: 'static>(
-	ui: &mut Ui<A>,
-	el: NodeId,
-	dom: Dom,
-	label: &str,
-	prefix: &str,
-) -> Option<NodeId> {
+fn relabel(ui: &mut Document, el: NodeId, dom: Dom, label: &str, prefix: &str) -> Option<NodeId> {
 	match (dom.label, label.is_empty()) {
 		(Some(l), true) => {
 			ui.remove(l);
@@ -321,8 +315,8 @@ fn relabel<A: 'static>(
 
 /// Draws what `spec` asks for besides the value: look, ticks, end values,
 /// the value column's width and the thumbs' bounds.
-fn restyle<A: 'static>(
-	ui: &mut Ui<A>,
+fn restyle(
+	ui: &mut Document,
 	el: NodeId,
 	dom: Dom,
 	spec: &RangeSpec,
@@ -333,7 +327,9 @@ fn restyle<A: 'static>(
 	ui.toggle_class(el, "range", spec.range);
 	ui.toggle_class(el, "disabled", spec.disabled);
 	ui.toggle_class(el, "ticked", !spec.ticks.is_empty());
-	ui.clear_children(dom.ticks);
+	for child in ui.children(dom.ticks).to_vec() {
+		ui.remove(child);
+	}
 	for t in &spec.ticks {
 		let tick = add(ui, dom.ticks, Tag::I, &format!("{prefix}-tick"));
 		ui.style(tick).set(P::Left, Length::Percent(pct(*t)));
@@ -360,7 +356,7 @@ const fn pct(t: f64) -> f32 {
 }
 
 /// Draws `sl`'s shown value: fill, thumbs, bubbles, value text and ARIA.
-fn draw<A: 'static>(ui: &mut Ui<A>, sl: &RangeSlider) {
+fn draw(ui: &mut Document, sl: &RangeSlider) {
 	let Some(dom) = sl.dom else {
 		return;
 	};
@@ -390,9 +386,9 @@ fn draw<A: 'static>(ui: &mut Ui<A>, sl: &RangeSlider) {
 }
 
 /// The value at window x `x` along slider `sl`'s rail.
-fn at<A: 'static>(ui: &mut Ui<A>, sl: &RangeSlider, x: f32) -> Option<f64> {
+fn at(ui: &Document, sl: &RangeSlider, x: f32) -> Option<f64> {
 	let dom = sl.dom?;
-	let r = ui.rect(dom.rail);
+	let r = ui.rect_now(dom.rail).raw();
 	let t = f64::from(((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0));
 	let spec = &sl.spec;
 	Some(spec.snap(spec.min + t * (spec.max - spec.min)))
@@ -420,7 +416,7 @@ fn nearest(spec: &RangeSpec, vals: [f64; 2], v: f64) -> usize {
 
 impl RangeSlider {
 	/// Builds into a caller-owned root slot, using `prefix` for part classes.
-	pub fn mount<A: 'static>(ui: &mut Ui<A>, root: NodeId, prefix: &str) -> Self {
+	pub fn mount(ui: &mut Document, root: NodeId, prefix: &str) -> Self {
 		Self { dom: Some(build(ui, root, prefix)), prefix: prefix.to_owned(), ..Self::default() }
 	}
 
@@ -437,9 +433,9 @@ impl RangeSlider {
 
 	/// Applies configuration and a controlled value, retaining local changes
 	/// until the value changes.
-	pub fn sync<A: 'static>(
+	pub fn sync(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		root: NodeId,
 		spec: RangeSpec,
 		prop: [f64; 2],
@@ -492,13 +488,7 @@ impl RangeSlider {
 	}
 
 	/// Starts a pointer drag, preserving focus; `enabled` gates interaction.
-	pub fn press<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		root: NodeId,
-		ev: &mut Event,
-		enabled: bool,
-	) {
+	pub fn press(&mut self, ui: &mut Document, root: NodeId, ev: &mut Event, enabled: bool) {
 		if ev.button != PointerButton::Primary {
 			return;
 		}
@@ -526,7 +516,7 @@ impl RangeSlider {
 	}
 
 	/// Follows the pointer during a drag.
-	pub fn follow<A: 'static>(&mut self, ui: &mut Ui<A>, ev: &Event) {
+	pub fn follow(&mut self, ui: &mut Document, ev: &Event) {
 		let Some(mut drag) = self.drag else {
 			return;
 		};
@@ -546,7 +536,7 @@ impl RangeSlider {
 	}
 
 	/// Ends a drag and returns its changed value, if any.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>, root: NodeId) -> Option<[f64; 2]> {
+	pub fn release(&mut self, ui: &mut Document, root: NodeId) -> Option<[f64; 2]> {
 		let drag = self.drag.take()?;
 		ui.remove_class(root, "drag");
 		draw(ui, self);

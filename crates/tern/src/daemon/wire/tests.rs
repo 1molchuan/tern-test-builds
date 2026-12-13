@@ -168,6 +168,14 @@ fn every_message_round_trips_through_a_frame() {
 		Request::HostSettings { patch: None },
 		Request::HostSettings { patch: Some(String::new()) },
 		Request::HostSettings { patch: Some(String::from("{\"shell\":\"fish\"}")) },
+		Request::ViewerSettings(String::from("{\"font_size\":14}")),
+		Request::CapCall {
+			ticket: 3,
+			plugin: String::from("k8s"),
+			entry:  String::from("main"),
+			pane:   9,
+			query:  String::from("{\"files_list\":\"\"}"),
+		},
 		Request::Layout(String::from("{\"spaces\":[]}")),
 		Request::SwapLayout { id: 3, base: 0, json: String::from("{\"spaces\":[]}") },
 		Request::SwapLayout { id: u64::MAX, base: u64::MAX, json: String::from("{}") },
@@ -439,6 +447,12 @@ fn every_message_round_trips_through_a_frame() {
 		Reply::HostSettings {
 			settings: String::from("{}"),
 			error:    String::from("`font_size` is not a host preference"),
+		},
+		Reply::CapAnswer { ticket: 3, ok: true, value: String::from("{\"entries\":[]}") },
+		Reply::CapAnswer {
+			ticket: 4,
+			ok:     false,
+			value:  String::from("files is not approved on this host"),
 		},
 		Reply::PushGrant { id: 9, error: None },
 		Reply::PushGrant { id: 9, error: Some(String::from("only a paired phone may")) },

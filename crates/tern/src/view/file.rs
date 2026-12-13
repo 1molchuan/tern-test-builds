@@ -39,18 +39,22 @@ use std::{
 	},
 };
 
-use stencil_code::{CodeHost, DocMut, Document, FileMeta, Kind, MenuContext, Mode, OpenTarget};
+use stencil_code::{Document, FileMeta, Kind, MenuContext, Mode, OpenTarget};
 use stencil_editor::{
-	Bar, Crumb, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileView, Load, SaveFailed,
+	Bar, Crumb, Failure, FailureKind, FileAction, FileHandle, FileView, Load, SaveFailed,
 	SaveRequest, Status,
 };
 use stencil_hash::HashMap;
-use stencil_kit::{MenuHandle, MenuItem};
+use stencil_kit::MenuItem;
 use stencil_system::{DialogResult, MessageBox, MessageKind, SaveDialog};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
-use stencil_ui::{KeyPress, Modifiers, NodeId, Ui};
+use stencil_ui::{Document as UiDocument, Modifiers, NodeId, Sheet, sheet};
 
-use super::{Tern, guard};
+use super::{
+	Tern, guard,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+};
 pub use crate::session::file::{FileRef, Open, Where};
 use crate::{
 	daemon::client::Client,
@@ -63,16 +67,118 @@ use crate::{
 	settings::AutoSave,
 };
 
+pub(in crate::view) const FILE_PHONE: Sheet =
+	sheet!("file-phone.css", "../../styles/file-phone.css", tokens = "styles/sheets.tokens");
+const PHONE_CODE: Sheet = sheet!(
+	"file-phone-code.css",
+	"../../styles/file-phone-code.css",
+	tokens = "styles/sheets.tokens"
+);
+const PHONE_DIFF: Sheet = sheet!(
+	"file-phone-diff.css",
+	"../../styles/file-phone-diff.css",
+	tokens = "styles/sheets.tokens"
+);
+const PHONE_HEX: Sheet =
+	sheet!("file-phone-hex.css", "../../styles/file-phone-hex.css", tokens = "styles/sheets.tokens");
+const PHONE_MEDIA: Sheet = sheet!(
+	"file-phone-media.css",
+	"../../styles/file-phone-media.css",
+	tokens = "styles/sheets.tokens"
+);
+const PHONE_TABLE: Sheet = sheet!(
+	"file-phone-table.css",
+	"../../styles/file-phone-table.css",
+	tokens = "styles/sheets.tokens"
+);
+
+/// The service outlives individual views: hot-exit buffers and other blocks'
+/// document handles stay connected even when there are no editor panes.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	app.subscribe(owner, &[Capability::Files], poll);
+	reactive::install::<bind::Documents>(&mut app.ui, owner, ());
+	reactive::install::<bind::FileStatus>(&mut app.ui, owner, ());
+}
+
+/// The file block's stage registration. The block wears its file type's
+/// icon, its toolbar ends in a close button, and it tells the pane header
+/// whether it saves and where its caret is, which the header shows in the
+/// toolbar in turn. A provisional file block becomes the more specific block
+/// its host binds: it no longer accepts the pane, so the stage retires it.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.file().is_some(),
+	prepare: Some(|app, _| Box::new(editor_host::waker(app)) as Box<dyn std::any::Any>),
+	mount:   |mut cx| {
+		let waker: stencil_thread::Wake = cx.prepared();
+		let id = cx.pane.id;
+		let block = cx.pane.file().expect("a file block");
+		cx.chrome(block.glyph().icon(), "file");
+		let rendered = cx.session.settings.files.markdown_rendered;
+		let ui = cx.ui;
+		// FileView reads its policy when mounting and lends the same source
+		// to every editor it creates, including after a mode switch.
+		ui.provide(cx.slots.body, editor_host::policy(id, waker));
+		let source = Rc::new(editor_host::SharedEditorSource::default());
+		let handle =
+			FileHandle::mount(ui, cx.slots.body, block.kind, block.mode, rendered, source.clone());
+		let root = handle.root();
+		editor_host::wire(ui, root, id);
+		data::watch_access(ui, root);
+		reactive::install::<bind::FilePane>(ui, root, (id, source));
+		let close = handle
+			.with_view(ui, |ui, view| {
+				ui.attach_component_sheets(view.toolbar(), "toolbar", &[
+					FILE_PHONE,
+					PHONE_CODE,
+					PHONE_DIFF,
+					PHONE_MEDIA,
+				]);
+				view.add_close(ui, &super::commands::Command::ClosePane.title())
+			})
+			.expect("mounted file view");
+		super::stage::closes(ui, close, id);
+		Box::new(handle)
+	},
+	sync:    None,
+	detach:  None,
+	focus:   Some(|app, id| {
+		// Its shown view takes the keys unless focus is already inside the
+		// block (its location field, find bar, a popover).
+		let Tern { ui, stage, .. } = app;
+		if let Some(handle) = stage.registered::<FileHandle>(id).copied()
+			&& !handle.view(ui).is_some_and(|v| v.holds_focus(ui))
+		{
+			handle.with_view(ui, |ui, v| v.focus(ui));
+		}
+	}),
+	fit:     Some(views::fit),
+	head:    Some(&super::block::Head {
+		read: |view, ui| {
+			view
+				.downcast_ref::<FileHandle>()
+				.and_then(|h| h.view(ui))
+				.map_or((false, String::new()), |v| (v.saving(), v.summary(ui)))
+		},
+		show: |view, ui, facts| {
+			if let Some(&handle) = view.downcast_ref::<FileHandle>() {
+				handle.with_view(ui, |ui, v| v.set_facts(ui, facts));
+			}
+		},
+	}),
+	phone:   None,
+};
+
 mod actions;
 mod bind;
 mod blame;
 mod close;
-mod code_host;
+pub(in crate::view) mod code_host;
 mod content;
 mod context_menu;
 mod data;
 mod disk;
-mod editor_host;
+pub(in crate::view) mod editor_host;
 mod events;
 mod fetch;
 mod format;
@@ -105,15 +211,16 @@ mod web;
 
 use actions::*;
 pub use actions::{
-	action, command, has_changes, insert_snippet, open_snippet_picker, toggle_vim_mode, toggle_wrap,
-	wraps,
+	action, command, has_changes, insert_snippet, open_snippet_picker, run_code_chord,
+	run_markdown_chord, toggle_vim_mode, toggle_wrap, wraps,
 };
 pub(crate) use bind::shown_kind;
-pub use bind::sync;
 pub(super) use bind::{sync_preview, text_prefs};
 pub(super) use close::loses_text;
 use close::*;
 pub use close::{close_now, close_pane, guard_close, quit, show_table};
+#[cfg(native)]
+pub(super) use code_host::{peek, selection_changed, stage};
 pub(super) use content::open_text;
 #[cfg(native)]
 pub(super) use content::read_content;
@@ -124,6 +231,8 @@ pub use context_menu::menu;
 use context_menu::*;
 pub(super) use context_menu::{open_with, openers, send_item};
 pub use disk::subtitle as disk_subtitle;
+#[cfg(native)]
+pub(super) use editor_host::mode;
 pub use events::{hold_loads, poll};
 #[cfg(desktop)]
 pub(crate) use fetch::fetch_download;
@@ -137,6 +246,7 @@ pub(super) use fetch::{
 };
 pub use fetch::{fetch_bytes, fetch_range, fetched_bytes, fetched_bytes_under, stat};
 pub use format::{format_document, format_selection};
+#[cfg(native)]
 pub(super) use gitfiles::{parse_runs, set_synthetic_runs};
 use handles::*;
 pub use handles::{
@@ -163,7 +273,7 @@ pub use quick::quick_look;
 use saves::*;
 pub use saves::{auto_save_pending, save, saving, window_blurred};
 use views::*;
-pub use views::{fit, record_soon, tick};
+pub use views::{record_soon, tick};
 
 /// How long a save may run before the dirty dot turns into a ring (ms).
 const SAVING_MS: f64 = 150.0;
@@ -189,7 +299,7 @@ pub struct Files {
 	/// Index of [`Self::docs`] by document id.
 	doc_index:            HashMap<u64, usize>,
 	/// What each block shows: block id, the session's epoch for it, doc.
-	blocks:               Vec<Shown>,
+	blocks:               Vec<DocumentBinding>,
 	/// Index of [`Self::blocks`] by block id.
 	block_index:          HashMap<u64, usize>,
 	/// The blocks a dialog asks about, one entry per dialog waiting for an
@@ -236,9 +346,6 @@ pub struct Files {
 	/// Byte fetches of blocks that ended ([`fetch_bytes`]): block, key,
 	/// bytes or why not.
 	arrived:              Vec<(u64, String, Fetched)>,
-	/// A pasted clipboard image, while the focused rendered Markdown view
-	/// takes the paste ([`paste_markdown_image`]).
-	pasted:               Option<stencil_window::Image>,
 	/// The document the Files pane's hover card holds open ([`hold_peek`]).
 	peeked:               Option<u64>,
 	/// The phone's file pages' ways back ([`phone::Pages`]).
@@ -251,11 +358,9 @@ pub struct Files {
 	/// The events held back meanwhile, in order.
 	held:                 Vec<FileEvent>,
 	/// Temporary copies written for document attachments opened in file blocks
-	/// ([`EditorHost::open_attachment`]), removed on drop.
+	/// An attachment file opened from another view (`open_attachment`), removed
+	/// on drop.
 	attachments:          Vec<LocalCopy>,
-	/// What data views may fetch, as last told ([`data::sync`]; `None`
-	/// before the first sync).
-	net:                  Option<stencil_editor::data::Net>,
 	/// Package scripts and commands data views run in terminal panes.
 	runs:                 Vec<data::Run>,
 	/// Files opened beside a data view, waiting to reveal a key.
@@ -606,26 +711,13 @@ impl Drop for LocalCopy {
 	}
 }
 
-/// A block and the document it shows.
+/// A file-service binding, independent of whether the editor is mounted.
+/// The epoch changes on replacement, not on edits or clean disk reloads.
 #[derive(Clone, Copy, Debug)]
-struct Shown {
-	/// The block.
-	id:     u64,
-	/// The epoch it was bound at ([`crate::session::FileBlock::epoch`]).
-	epoch:  u64,
-	/// The document (client id).
-	doc:    u64,
-	/// The view was put back where the block stood
-	/// ([`crate::session::FileBlock::view`]) once its text arrived.
-	placed: bool,
-	/// The view waits to show the file's first git change
-	/// ([`crate::session::file::Start::FirstChange`]).
-	first:  FirstChange,
-	/// The document kind the block last took
-	/// ([`follow_kinds`](bind::follow_kinds); `None`: none yet).
-	kind:   Option<Kind>,
-	/// The view was told what it may fetch ([`Files::net`]).
-	net:    bool,
+struct DocumentBinding {
+	id:    u64,
+	epoch: u64,
+	doc:   u64,
 }
 
 /// A view waiting to show its file's first change against git
@@ -655,7 +747,7 @@ impl FirstChange {
 	/// meanwhile stops where it is. Whether it moved the view.
 	pub(super) fn advance(
 		&mut self,
-		ui: &mut Ui<Tern>,
+		ui: &mut UiDocument,
 		view: &mut FileView,
 		doc: &Document,
 		git_known: bool,
@@ -675,11 +767,11 @@ impl FirstChange {
 			},
 			Some(_) => {},
 		}
-		if !git_known || !view.git_settled(doc) {
+		if !git_known || !view.git_settled(ui, doc) {
 			return false;
 		}
 		*self = Self::Off;
-		let Some(line) = view.first_change(doc) else {
+		let Some(line) = view.first_change(ui, doc) else {
 			return false;
 		};
 		view.goto(ui, doc, line, 0);
@@ -955,12 +1047,12 @@ impl Files {
 	}
 
 	/// Bound block `id` in O(1).
-	fn block(&self, id: u64) -> Option<&Shown> {
+	fn block(&self, id: u64) -> Option<&DocumentBinding> {
 		self.block_index.get(&id).and_then(|&i| self.blocks.get(i))
 	}
 
 	/// Bound block `id`, mutably, in O(1).
-	fn block_mut(&mut self, id: u64) -> Option<&mut Shown> {
+	fn block_mut(&mut self, id: u64) -> Option<&mut DocumentBinding> {
 		self
 			.block_index
 			.get(&id)
@@ -1013,7 +1105,7 @@ impl Files {
 
 	/// Inserts or replaces `shown` in [`Self::blocks`], keeping
 	/// [`Self::block_index`] in sync.
-	fn upsert_block(&mut self, shown: Shown) {
+	fn upsert_block(&mut self, shown: DocumentBinding) {
 		if let Some(&idx) = self.block_index.get(&shown.id) {
 			self.blocks[idx] = shown;
 		} else {
@@ -1023,11 +1115,12 @@ impl Files {
 		}
 	}
 
-	/// Retains blocks matching `f`, rebuilding [`Self::block_index`] if any
-	/// were dropped.
-	fn retain_blocks(&mut self, f: impl FnMut(&Shown) -> bool) {
+	/// A provisional pane waiting for a route cannot bind a document.
+	fn retain_blocks(&mut self, mut keep: impl FnMut(&DocumentBinding) -> bool) {
 		let before = self.blocks.len();
-		self.blocks.retain(f);
+		self
+			.blocks
+			.retain(|b| !self.routes.contains_key(&b.id) && keep(b));
 		if self.blocks.len() != before {
 			self.rebuild_block_index();
 		}

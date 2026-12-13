@@ -923,7 +923,10 @@ impl Painted for TextPainted {
 		paint(&mut self.0.borrow_mut(), cx);
 	}
 
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -967,7 +970,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
 	let snapping = text_snap(cx.style);
-	let content = cx.content;
+	let content = cx.content.raw();
 	let text_x = frame.gutter as f32 * m.w;
 	let clip = gfx::Rect::from_origin_size(
 		content.origin() + gfx::Vec2::new(text_x, 0.0),

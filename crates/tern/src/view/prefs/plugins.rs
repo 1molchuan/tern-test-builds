@@ -7,19 +7,28 @@ use stencil_plugins::catalog::{Entry, Status};
 use stencil_tern_icons::Icon;
 #[cfg(desktop)]
 use stencil_ui::Event;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{Document, NodeId, Tag, ui};
 
-use super::Tern;
-use crate::{session::hosts::LOCAL, view::commands::Command};
+use super::{TernPrefsModel, kit};
+#[cfg(native)]
+use crate::view::Tern;
+use crate::view::commands::Command;
 
-/// An install running on its thread, and the source typed for the next.
+/// An install running on its thread. Its editable source belongs to the page
+/// model.
 #[cfg(desktop)]
 #[derive(Default)]
 pub struct Install {
-	/// What the Install… field holds.
-	source:  String,
 	/// The running install's outcome, once it ends.
 	running: Option<flume::Receiver<Result<crate::plugins::cli::Added, String>>>,
+}
+
+#[cfg(desktop)]
+impl Install {
+	/// Whether an install is currently in flight.
+	pub(super) fn busy(&self) -> bool {
+		self.running.is_some()
+	}
 }
 
 /// How bad `status` is: Ready < Disabled < Failed.
@@ -72,111 +81,159 @@ fn badge(status: &Status) -> (&'static str, String) {
 
 /// A plugin's row: name, `version · id`, status badge; `editable` adds
 /// the switch that keeps it unloaded.
-fn plugin_row(app: &mut Tern, sec: NodeId, entry: &Entry, editable: bool) {
+fn plugin_row(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
+	sec: NodeId,
+	entry: &Entry,
+	editable: bool,
+) {
 	let hint = if entry.version.is_empty() {
 		entry.id.clone()
 	} else {
 		format!("{} · {}", entry.version, entry.id)
 	};
 	let name = entry.localized_name();
-	let ctl = row(app, sec, name, &hint);
+	let ctl = row(doc, prefs, sec, name, &hint);
 	let (tone, mut text) = badge(&entry.status);
 	if entry.status == Status::Ready && !entry.paused.is_empty() {
 		text =
 			stencil_i18n::tr!("prefs.plugins.ready_paused_plugins", plugins = entry.paused.join(", "));
 	}
-	let ui = &mut app.ui;
-	let b = ui!(ui, ctl => <span class="tn-pf-badge">{text}</span>).root;
+	let b = doc.create(Tag::Span);
+	doc.append(ctl, b);
+	ui!(patch doc, b => <span class="tn-pf-badge">{text}</span>);
 	if !tone.is_empty() {
-		ui.add_class(b, tone);
+		doc.add_class(b, tone);
 	}
 	if editable {
-		super::off_switch(app, ctl, name, entry.id.clone(), |s| &mut s.plugins_disabled);
+		super::off_switch(doc, prefs, model, ctl, name, entry.id.clone(), |s| {
+			&mut s.plugins_disabled
+		});
+		grants(doc, prefs, model, sec, entry);
+	}
+}
+
+/// A switch per capability each of `entry`'s UI entries (and its window
+/// entry) declares: off until the user approves it, whatever the manifest
+/// says. Approving `files.write` alone grants nothing without `files`.
+fn grants(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
+	sec: NodeId,
+	entry: &Entry,
+) {
+	let mut asks: Vec<(String, &[String])> = entry
+		.ui
+		.iter()
+		.map(|b| (b.name.clone(), b.capabilities.as_slice()))
+		.collect();
+	if entry.window {
+		asks.push((String::from("window"), entry.window_capabilities.as_slice()));
+	}
+	for (part, caps) in asks {
+		for cap in caps
+			.iter()
+			.filter(|c| stencil_plugins::replica::cap::known(c))
+		{
+			let label = format!("{} · {part} · {cap}", entry.localized_name());
+			let hint = if cap.ends_with(".write") || cap == "clipboard" {
+				stencil_i18n::tr!("prefs.plugins.grant_write", part = part.as_str())
+			} else {
+				stencil_i18n::tr!("prefs.plugins.grant_read", part = part.as_str())
+			};
+			let ctl = row(doc, prefs, sec, &format!("{part}: {cap}"), &hint);
+			let key = stencil_plugins::replica::cap::approval_key(&entry.id, &part);
+			super::grant_switch(doc, prefs, model, ctl, &label, key, cap.clone());
+		}
 	}
 }
 
 /// Builds the page.
-pub fn build(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.plugins.plugins"));
+pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.plugins.plugins"));
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.plugins.load_plugins"),
 		&stencil_i18n::tr!("prefs.plugins.plugins_in_the_plugins_folder_add_blocks"),
 		|s| s.plugins,
 		|s, v| s.plugins = v,
 	);
-	let host = app
-		.session
-		.host(LOCAL)
-		.map_or_default(|h| h.plugins.catalog.plugins.clone());
-	let entries = merge(&host, &app.plugins.loaded());
+	let entries = std::mem::take(&mut model.local_plugins);
 	if entries.is_empty() {
-		let ui = &mut app.ui;
-		ui!(ui, sec => <div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.plugins.no_plugins_installed")}</span></div>);
+		let empty = doc.create(Tag::Div);
+		doc.append(sec, empty);
+		ui!(patch doc, empty => <div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.plugins.no_plugins_installed")}</span></div>);
 	}
 	for entry in &entries {
-		plugin_row(app, sec, entry, true);
+		plugin_row(doc, prefs, model, sec, entry, true);
 	}
-	folder(app, sec);
+	model.local_plugins = entries;
+	folder(doc, prefs, model, sec);
 
-	let remotes: Vec<_> = app
-		.session
-		.hosts()
-		.iter()
-		.filter(|h| h.id != LOCAL && !h.plugins.catalog.plugins.is_empty())
-		.map(|h| (h.name.clone(), h.plugins.catalog.plugins.clone()))
-		.collect();
-	for (name, plugins) in remotes {
-		let sec = section(app, &name);
-		for entry in &plugins {
-			plugin_row(app, sec, entry, false);
+	let remotes = std::mem::take(&mut model.remote_plugins);
+	for (name, plugins) in &remotes {
+		let sec = section(doc, prefs, name);
+		for entry in plugins {
+			plugin_row(doc, prefs, model, sec, entry, false);
 		}
 	}
+	model.remote_plugins = remotes;
 }
 
 /// Reload, the plugins folder and Install… (iOS: where the folder is in
 /// Files).
-fn folder(app: &mut Tern, sec: NodeId) {
+fn folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
 	let ctl = actions(
-		app,
+		doc,
+		prefs,
 		sec,
 		&stencil_i18n::tr!("prefs.plugins.plugins_folder"),
 		&stencil_i18n::tr!("prefs.plugins.reload_picks_up_plugins_added_removed_or"),
 	);
-	let ui = &mut app.ui;
-	let btns = ui!(ui, ctl =>
+	let btns = doc.create(Tag::Div);
+	doc.append(ctl, btns);
+	ui!(patch doc, btns =>
 		<div class="pf-btns">
 			<button class="btn sm" title={Command::ReloadPlugins.title()}
-				on:click={|app: &mut Tern, _| Command::ReloadPlugins.run(app)}><i:rewind/>{stencil_i18n::tr!("prefs.plugins.reload")}</button>
+				on:click={|doc: &mut Document, _| crate::view::defer(doc, |app| Command::ReloadPlugins.run(app))}><i:rewind/>{stencil_i18n::tr!("prefs.plugins.reload")}</button>
 		</div>
-	)
-	.root;
+	);
 	#[cfg(wasm)]
 	let _ = btns;
 	#[cfg(native)]
 	{
-		let ui = &mut app.ui;
-		ui!(ui, btns =>
-			<button class="btn sm" on:click={|app: &mut Tern, _| open_folder(app)}><i:open/>{stencil_i18n::tr!("prefs.plugins.open_plugins_folder")}</button>
+		let open_btn = doc.create(Tag::Button);
+		doc.append(btns, open_btn);
+		ui!(patch doc, open_btn =>
+			<button class="btn sm" on:click={|doc: &mut Document, _| crate::view::defer(doc, open_folder)}><i:open/>{stencil_i18n::tr!("prefs.plugins.open_plugins_folder")}</button>
 		);
 	}
 	#[cfg(target_os = "ios")]
 	{
-		let ui = &mut app.ui;
-		ui!(ui, sec =>
+		let status = doc.create(Tag::Div);
+		doc.append(sec, status);
+		ui!(patch doc, status =>
 			<div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.plugins.add_plugins_in_the_files_app_on")}</span></div>
 		);
 	}
 	#[cfg(target_os = "android")]
 	{
-		let ui = &mut app.ui;
-		ui!(ui, sec =>
+		let status = doc.create(Tag::Div);
+		doc.append(sec, status);
+		ui!(patch doc, status =>
 			<div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.plugins.add_plugins_to_tern_s_documents_plugins")}</span></div>
 		);
 	}
 	#[cfg(desktop)]
-	install_row(app, sec);
+	install_row(doc, prefs, model, sec);
+	#[cfg(not(desktop))]
+	let _ = model;
 }
 
 /// Opens the plugins folder, creating it first.
@@ -203,41 +260,45 @@ fn open_folder(app: &mut Tern) {
 
 /// The Install… row: a source (a directory or git URL) and its button.
 #[cfg(desktop)]
-fn install_row(app: &mut Tern, sec: NodeId) {
+fn install_row(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec: NodeId) {
 	let ctl = actions(
-		app,
+		doc,
+		prefs,
 		sec,
 		&stencil_i18n::tr!("prefs.plugins.install"),
 		&stencil_i18n::tr!("prefs.plugins.a_plugin_directory_or_a_git_url"),
 	);
-	let busy = app.prefs.install.running.is_some();
-	let source = app.prefs.install.source.clone();
-	let ui = &mut app.ui;
-	let r = ui!(ui, ctl =>
+	let busy = model.install_busy;
+	let mut input = NodeId::default();
+	let mut go = NodeId::default();
+	let wrap = doc.create(Tag::Div);
+	doc.append(ctl, wrap);
+	ui!(patch doc, wrap =>
 		<div class="pf-btns">
-			<input ref=input class="pf-in tn-pf-in" placeholder={stencil_i18n::tr!("prefs.plugins.src_plugin_or_github_com")}
+			<input ref={&mut input} class="pf-in tn-pf-in" placeholder={stencil_i18n::tr!("prefs.plugins.src_plugin_or_github_com")}
 				autocomplete="off" spellcheck="false" aria-label={stencil_i18n::tr!("prefs.plugins.plugin_to_install")}
-				on:input={|app: &mut Tern, ev: &mut Event| {
-					app.prefs.install.source = app.ui.input_value(ev.current).to_owned();
+				on:input={move |doc: &mut Document, ev: &mut Event| {
+					let value = doc.input_value(ev.current).to_owned();
+					super::with_model(doc, prefs, |m| m.install_source = value);
 				}}/>
-			<button ref=go class="btn sm" on:click={|app: &mut Tern, _| install(app)}><i:plus/>{stencil_i18n::tr!("prefs.plugins.install_2")}</button>
+			<button ref={&mut go} class="btn sm" on:click={|doc: &mut Document, _| crate::view::defer(doc, install)}><i:plus/>{stencil_i18n::tr!("prefs.plugins.install_2")}</button>
 		</div>
 	);
-	ui.set_input_value(r.input, &source);
+	doc.set_input_value(input, &model.install_source);
 	if busy {
-		ui.set_attr(r.go, "disabled", "true");
+		doc.set_attr(go, "disabled", "true");
 	}
 }
 
 /// Installs the typed source on a thread; [`poll`] reports the outcome.
 #[cfg(desktop)]
 fn install(app: &mut Tern) {
-	let source = app.prefs.install.source.trim().to_owned();
+	let source = app.prefs.model.borrow().install_source.trim().to_owned();
 	if source.is_empty() || app.prefs.install.running.is_some() {
 		return;
 	}
 	let (tx, rx) = flume::bounded(1);
-	let wake = app.source_wake(crate::view::woken::Source::Prefs);
+	let wake = app.service_wake(crate::view::services::Capability::Prefs);
 	let spawned = stencil_thread::Builder::new("tern-plugin-install", stencil_thread::Qos::User)
 		.spawn(move || {
 			let result = crate::plugins::cli::install(&source, false).map_err(|e| e.to_string());
@@ -255,7 +316,7 @@ fn install(app: &mut Tern) {
 		return;
 	}
 	app.prefs.install.running = Some(rx);
-	stencil_kit::prefs::refresh(app);
+	super::refresh(app);
 	app.render();
 }
 
@@ -274,7 +335,7 @@ pub fn poll(app: &mut Tern) {
 	app.prefs.install.running = None;
 	match result {
 		Ok(added) => {
-			app.prefs.install.source.clear();
+			app.prefs.model.borrow_mut().install_source.clear();
 			let title = stencil_i18n::tr!(
 				"prefs.plugins.installed_id_version",
 				id = &added.id,
@@ -301,7 +362,7 @@ pub fn poll(app: &mut Tern) {
 			&error,
 		),
 	}
-	stencil_kit::prefs::refresh(app);
+	super::refresh(app);
 	app.render();
 }
 

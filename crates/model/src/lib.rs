@@ -37,7 +37,7 @@ mod walk;
 use std::sync::Once;
 
 use stencil_ui::{
-	HasUi, Plugin, Ui,
+	Document, Plugin,
 	headless::{self, Phase},
 };
 
@@ -60,7 +60,7 @@ pub use self::{
 /// Registers the settler offscreen captures wait for streamed models with
 /// ([`stencil_ui::headless`]), and
 /// makes the app's kit markdown views draw model fences as 3D figures
-/// ([`stencil_markdown_view::register_embed`] for its app type).
+/// ([`stencil_markdown_view::register_embed`]).
 pub struct Models;
 
 impl Plugin for Models {
@@ -72,7 +72,7 @@ impl Plugin for Models {
 		});
 	}
 
-	fn install<A: HasUi>(_ui: &mut Ui<A>) {
-		stencil_markdown_view::register_embed(markdown::embed::<A>());
+	fn install(_doc: &mut Document) {
+		stencil_markdown_view::register_embed(markdown::embed());
 	}
 }

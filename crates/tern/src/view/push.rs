@@ -60,7 +60,12 @@ use stencil_i18n::tr;
 use stencil_system::{LiveActivityEnd, PushKey, PushToken};
 use web_time::Instant;
 
-use super::{Tern, notices::Pushes, woken::Source};
+use super::{
+	Tern,
+	notices::Pushes,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+};
 use crate::{
 	daemon::remote,
 	push::{self, HostWant, Pressed, Pushing, Want, gateway, worker::Worker},
@@ -70,6 +75,22 @@ use crate::{
 	},
 	settings::agents::AgentSettings,
 };
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	app.subscribe(owner, &[Capability::Push], poll);
+	reactive::install::<View>(&mut app.ui, owner, ());
+}
+
+impl Reaction for View {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Effects;
+
+	fn react(app: &mut Tern, _: stencil_ui::NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
 
 /// How long a click waits for its host to attach: one that attaches later
 /// no longer takes the user anywhere.
@@ -444,7 +465,7 @@ pub fn sync(app: &mut Tern) {
 	// Followed from `poll`: a click switches sessions, which this render
 	// already drew.
 	if due(app) {
-		app.source_wake(Source::Push).wake();
+		app.service_wake(Capability::Push).wake();
 	}
 }
 
@@ -602,7 +623,7 @@ fn want(app: &mut Tern) {
 /// start (not tried again).
 fn worker(app: &mut Tern) -> Option<&Worker> {
 	if app.push.worker.is_none() && !app.push.stopped {
-		match Worker::start(stencil_secrets::secrets(), app.source_wake(Source::Push)) {
+		match Worker::start(stencil_secrets::secrets(), app.service_wake(Capability::Push)) {
 			Ok(worker) => app.push.worker = Some(worker),
 			Err(error) => {
 				tracing::error!(%error, "cannot start the push worker");

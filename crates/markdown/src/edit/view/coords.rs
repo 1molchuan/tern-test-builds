@@ -56,14 +56,14 @@ fn is_break(doc: &Document, node: NodeId) -> bool {
 /// The caret at byte `offset` of text node `node`: on the line before a
 /// soft wrap with `side` < 0, else on the line after.
 fn text_coords(doc: &Document, node: NodeId, offset: usize, side: i8) -> Option<Rect> {
-	let caret = doc.caret_rect(TextPos::new(node, offset))?;
+	let caret = doc.caret_rect(TextPos::new(doc, node, offset))?;
 	if side < 0 && offset > 0 {
 		let stencil_ui::NodeKind::Text(text) = &doc.node(node).kind else {
 			return Some(caret);
 		};
 		let offset = offset.min(text.len());
 		let prev = stencil_textbuf::segment::prev_grapheme(text.as_str(), offset);
-		let rects = doc.text_rects(TextPos::new(node, prev), TextPos::new(node, offset));
+		let rects = doc.text_rects(TextPos::new(doc, node, prev), TextPos::new(doc, node, offset));
 		if let Some(r) = rects.last()
 			&& r.h > 0.0
 			&& (r.y - caret.y).abs() > 0.5
@@ -74,24 +74,57 @@ fn text_coords(doc: &Document, node: NodeId, offset: usize, side: i8) -> Option<
 	Some(caret)
 }
 
+/// A selection head resolved to DOM identity, not to the previous frame's
+/// coordinates. This is all an editor needs to keep across layout.
+#[derive(Clone, Copy)]
+pub(in crate::edit) enum Caret {
+	Node(NodeId),
+	Text(NodeId, usize, i8),
+	Block(NodeId, bool),
+	Edge(NodeId, bool),
+	Unit(NodeId, bool, Option<NodeId>, Option<NodeId>),
+}
+
+impl Caret {
+	pub(in crate::edit) fn rect(self, doc: &Document) -> Option<Rect> {
+		let node = match self {
+			Self::Node(n)
+			| Self::Text(n, ..)
+			| Self::Block(n, _)
+			| Self::Edge(n, _)
+			| Self::Unit(n, ..) => n,
+		};
+		if !doc.contains(node) || !laid_out(doc, node) {
+			return None;
+		}
+		Some(match self {
+			Self::Node(n) => doc.rect_now(n).raw(),
+			Self::Text(n, offset, side) => return text_coords(doc, n, offset, side),
+			Self::Block(n, top) => flatten_h(doc.rect_now(n).raw(), top),
+			Self::Edge(n, left) => flatten_v(doc.rect_now(n).raw(), left),
+			Self::Unit(n, left, before, after) => unit_rect(doc, n, left, before, after),
+		})
+	}
+}
+
 /// The screen rect of `pos` (`coordsAtPos`): a zero-width caret rect
 /// spanning its line in inline content, a zero-height line between
 /// blocks. `None` where nothing is laid out.
 pub(super) fn coords_at_pos(
 	tree: &Tree,
 	root: &Node,
-	doc: &mut Document,
+	doc: &Document,
 	pos: usize,
 	side: i8,
 ) -> Option<Rect> {
-	doc.flush();
-	let doc = &*doc;
+	caret(tree, root, doc, pos, side).rect(doc)
+}
+
+/// Resolve the head while the view's descriptions are borrowed.
+pub(super) fn caret(tree: &Tree, root: &Node, doc: &Document, pos: usize, side: i8) -> Caret {
 	let dp = tree.dom_from_pos(doc, tree.root, pos, if side < 0 { -1 } else { 1 });
-	if !laid_out(doc, dp.node) {
-		return None;
-	}
 	if doc.node(dp.node).is_text() {
-		return text_coords(doc, dp.node, dp.offset, side);
+		return Caret::Text(dp.node, dp.offset, side);
 	}
 	let kids = doc.children(dp.node);
 	let offset = dp.offset;
@@ -100,16 +133,16 @@ pub(super) fn coords_at_pos(
 		if dp.atom.is_none() && offset > 0 && (side < 0 || offset == kids.len()) {
 			let before = kids[offset - 1];
 			if !doc.node(before).is_text() {
-				return Some(flatten_h(doc.rect_now(before), false));
+				return Caret::Block(before, false);
 			}
 		}
 		if dp.atom.is_none() && offset < kids.len() {
 			let after = kids[offset];
 			if !doc.node(after).is_text() {
-				return Some(flatten_h(doc.rect_now(after), true));
+				return Caret::Block(after, true);
 			}
 		}
-		return Some(flatten_h(doc.rect_now(dp.node), side >= 0));
+		return Caret::Block(dp.node, side >= 0);
 	}
 	// Inline, not in a text node: `block` is the textblock's content.
 	let block = tree
@@ -119,35 +152,29 @@ pub(super) fn coords_at_pos(
 	if dp.atom.is_none() && offset > 0 && (side < 0 || offset == kids.len()) {
 		let before = kids[offset - 1];
 		if let Some(len) = text_len(doc, before) {
-			if let Some(r) = text_coords(doc, before, len, 1) {
-				return Some(r);
-			}
+			return Caret::Text(before, len, 1);
 		} else if !is_break(doc, before) {
-			return Some(unit_caret(tree, doc, block, before, false));
+			return unit_caret(tree, doc, block, before, false);
 		}
 	}
 	if dp.atom.is_none() && offset < kids.len() {
 		let after = kids[offset];
 		if text_len(doc, after).is_some() {
-			if let Some(r) = text_coords(doc, after, 0, 1) {
-				return Some(r);
-			}
+			return Caret::Text(after, 0, 1);
 		} else if !is_break(doc, after) {
-			return Some(unit_caret(tree, doc, block, after, true));
+			return unit_caret(tree, doc, block, after, true);
 		} else if offset > 0 {
 			// A break's box is the line ending, not a place on the line: the
 			// end of what precedes it.
 			let before = kids[offset - 1];
 			if let Some(len) = text_len(doc, before) {
-				if let Some(r) = text_coords(doc, before, len, 1) {
-					return Some(r);
-				}
+				return Caret::Text(before, len, 1);
 			} else if !is_break(doc, before) {
-				return Some(unit_caret(tree, doc, block, before, false));
+				return unit_caret(tree, doc, block, before, false);
 			}
 		}
 	}
-	Some(flatten_v(doc.rect_now(dp.node), side >= 0))
+	Caret::Edge(dp.node, side >= 0)
 }
 
 /// The caret at the left (`left`) or right edge of inline unit `unit` (an
@@ -157,7 +184,7 @@ pub(super) fn coords_at_pos(
 /// after, the trailing hack included), so a caret moving along a line
 /// keeps its height beside units of any size. The unit's own edge when no
 /// text shares its line.
-fn unit_caret(tree: &Tree, doc: &Document, block: NodeId, unit: NodeId, left: bool) -> Rect {
+fn unit_caret(tree: &Tree, doc: &Document, block: NodeId, unit: NodeId, left: bool) -> Caret {
 	/// The last text node before `unit` and the first after it, in
 	/// document order under `node`: the line's own text, directly in the
 	/// block or in marks (not text inside units, which lays out apart).
@@ -186,14 +213,26 @@ fn unit_caret(tree: &Tree, doc: &Document, block: NodeId, unit: NodeId, left: bo
 			}
 		}
 	}
-	let rect = doc.rect_now(unit);
-	let edge = flatten_v(rect, left);
 	let mut near = (None, None);
 	around(tree, doc, block, unit, &mut false, &mut near);
-	let before = near
-		.0
-		.and_then(|t| doc.caret_rect(TextPos::new(t, text_len(doc, t).unwrap_or(0))));
-	let after = near.1.and_then(|t| doc.caret_rect(TextPos::new(t, 0)));
+	Caret::Unit(unit, left, near.0, near.1)
+}
+
+fn unit_rect(
+	doc: &Document,
+	unit: NodeId,
+	left: bool,
+	before: Option<NodeId>,
+	after: Option<NodeId>,
+) -> Rect {
+	let rect = doc.rect_now(unit).raw();
+	let edge = flatten_v(rect, left);
+	let before = before
+		.filter(|&t| doc.contains(t))
+		.and_then(|t| doc.caret_rect(TextPos::new(doc, t, text_len(doc, t).unwrap_or(0))));
+	let after = after
+		.filter(|&t| doc.contains(t))
+		.and_then(|t| doc.caret_rect(TextPos::new(doc, t, 0)));
 	let level = |l: &Rect| l.y < rect.bottom() && l.bottom() > rect.y;
 	match before.filter(level).or_else(|| after.filter(level)) {
 		Some(l) => Rect::new(edge.x, l.y, 0.0, l.h),
@@ -205,13 +244,11 @@ fn unit_caret(tree: &Tree, doc: &Document, block: NodeId, unit: NodeId, left: bo
 /// (`posAtCoords`); `None` outside the view.
 pub(super) fn pos_at_coords(
 	tree: &Tree,
-	doc: &mut Document,
+	doc: &Document,
 	root_dom: NodeId,
 	x: f32,
 	y: f32,
 ) -> Option<PosAtCoords> {
-	doc.flush();
-	let doc = &*doc;
 	let hit = doc
 		.hit_test(x, y)
 		.map(|n| {
@@ -225,7 +262,7 @@ pub(super) fn pos_at_coords(
 	let elt = if let Some(e) = hit {
 		e
 	} else {
-		if !in_rect(x, y, doc.rect_now(root_dom)) {
+		if !in_rect(x, y, doc.rect_now(root_dom).raw()) {
 			return None;
 		}
 		element_from_point(doc, root_dom, x, y)
@@ -247,7 +284,7 @@ pub(super) fn pos_at_coords(
 	let inner = element_from_point(doc, elt, x, y);
 	let caret = if unit(elt) || unit(inner) {
 		let at = if unit(elt) { elt } else { inner };
-		Some(TextPos::new(at, 0))
+		Some(TextPos::new(doc, at, 0))
 	} else {
 		doc.text_position_at(Vec2::new(x, y))
 			.filter(|tp| is_inside(doc, tp.node, root_dom))
@@ -297,8 +334,8 @@ fn unit_on_line(tree: &Tree, doc: &Document, elt: NodeId, x: f32, y: f32) -> Opt
 				continue;
 			}
 			let dom = tree.get(c).dom;
-			let rect = doc.rect_now(dom);
-			let line = unit_caret(tree, doc, block, dom, true);
+			let rect = doc.rect_now(dom).raw();
+			let line = unit_caret(tree, doc, block, dom, true).rect(doc)?;
 			if in_rect(x, y, Rect::new(rect.x, line.y, rect.w, line.h)) {
 				return Some(if x < rect.x + rect.w / 2.0 {
 					tree.pos_before(c)
@@ -324,7 +361,7 @@ fn element_from_point(doc: &Document, element: NodeId, x: f32, y: f32) -> NodeId
 		if doc.node(child).is_text() || !laid_out(doc, child) {
 			continue;
 		}
-		if in_rect(x, y, doc.rect_now(child)) {
+		if in_rect(x, y, doc.rect_now(child).raw()) {
 			return element_from_point(doc, child, x, y);
 		}
 	}
@@ -335,7 +372,7 @@ fn element_from_point(doc: &Document, element: NodeId, x: f32, y: f32) -> NodeId
 /// content (over its marker) (`targetKludge`).
 fn target_kludge(doc: &Document, dom: NodeId, x: f32) -> NodeId {
 	match doc.parent(dom) {
-		Some(p) if doc.node(p).tag() == Some(Tag::Li) && x < doc.rect_now(dom).x => p,
+		Some(p) if doc.node(p).tag() == Some(Tag::Li) && x < doc.rect_now(dom).raw().x => p,
 		_ => dom,
 	}
 }
@@ -363,7 +400,7 @@ fn pos_from_caret(
 		let d = tree.get(desc);
 		let n = tree.node(desc)?;
 		if !doc.node(d.dom).is_text() && (n.is_block() || d.content_dom.is_none()) {
-			let rect = doc.rect_now(d.dom);
+			let rect = doc.rect_now(d.dom).raw();
 			if rect.w > 0.0 || rect.h > 0.0 {
 				let tag = doc.node(d.dom).tag();
 				if n.is_block() && !matches!(tag, Some(Tag::Tr | Tag::Tbody | Tag::Thead)) {
@@ -399,7 +436,7 @@ fn pos_from_element(tree: &Tree, doc: &Document, elt: NodeId, x: f32, y: f32) ->
 	let (node, offset) = find_offset_in_node(doc, elt, x, y);
 	let mut bias = -1;
 	if !doc.node(node).is_text() && doc.children(node).is_empty() {
-		let r = doc.rect_now(node);
+		let r = doc.rect_now(node).raw();
 		if r.w > 0.0 && x > r.x + r.w / 2.0 {
 			bias = 1;
 		}
@@ -410,8 +447,8 @@ fn pos_from_element(tree: &Tree, doc: &Document, elt: NodeId, x: f32, y: f32) ->
 /// The boxes of child `child`: its text's line rects, or its border box.
 fn child_rects(doc: &Document, child: NodeId) -> SmallVec<[Rect; 4]> {
 	match text_len(doc, child) {
-		Some(len) => doc.text_rects(TextPos::new(child, 0), TextPos::new(child, len)),
-		None => SmallVec::from_elem(doc.rect_now(child), 1),
+		Some(len) => doc.text_rects(TextPos::new(doc, child, 0), TextPos::new(doc, child, len)),
+		None => SmallVec::from_elem(doc.rect_now(child).raw(), 1),
 	}
 }
 
@@ -495,7 +532,7 @@ fn find_offset_in_text(doc: &Document, node: NodeId, at: Vec2) -> (NodeId, usize
 	};
 	for (i, c) in text.char_indices() {
 		let end = i + c.len_utf8();
-		let rects = doc.text_rects(TextPos::new(node, i), TextPos::new(node, end));
+		let rects = doc.text_rects(TextPos::new(doc, node, i), TextPos::new(doc, node, end));
 		let Some(&r) = rects.last() else {
 			continue;
 		};
@@ -515,7 +552,7 @@ fn find_offset_in_text(doc: &Document, node: NodeId, at: Vec2) -> (NodeId, usize
 pub(super) fn end_of_textblock(
 	tree: &Tree,
 	root: &Node,
-	doc: &mut Document,
+	doc: &Document,
 	pos: usize,
 	dir: Dir,
 ) -> bool {
@@ -538,7 +575,6 @@ pub(super) fn end_of_textblock(
 	let Some(coords) = coords_at_pos(tree, root, doc, pos, 1) else {
 		return true;
 	};
-	let doc = &*doc;
 	let mut dom = tree
 		.dom_from_pos(doc, tree.root, pos, if up { -1 } else { 1 })
 		.node;
@@ -580,7 +616,7 @@ fn line_boxes(tree: &Tree, doc: &Document, dom: NodeId, out: &mut Vec<Rect>) {
 			.get_desc(child)
 			.is_some_and(|d| tree.dom_atom(d) || tree.node(d).is_some_and(Node::is_block));
 		if unit {
-			out.push(doc.rect_now(child));
+			out.push(doc.rect_now(child).raw());
 		} else {
 			line_boxes(tree, doc, child, out);
 		}
@@ -593,7 +629,7 @@ fn line_boxes(tree: &Tree, doc: &Document, dom: NodeId, out: &mut Vec<Rect>) {
 pub(super) fn selection_rects(
 	tree: &Tree,
 	root: &Node,
-	doc: &mut Document,
+	doc: &Document,
 	from: usize,
 	to: usize,
 	out: &mut Vec<Rect>,
@@ -601,8 +637,6 @@ pub(super) fn selection_rects(
 	if from >= to {
 		return;
 	}
-	doc.flush();
-	let doc = &*doc;
 	let top = tree.get(tree.root);
 	let (start, _) = root.content().find_index(from.min(root.content().size()));
 	let mut pos = root.content().offset(start);
@@ -639,7 +673,7 @@ fn block_rects(
 	};
 	if tree.dom_atom(id) {
 		if from <= pos && end <= to {
-			out.push(doc.rect_now(d.dom));
+			out.push(doc.rect_now(d.dom).raw());
 		}
 		return;
 	}
@@ -649,7 +683,7 @@ fn block_rects(
 			if from <= start
 				&& start < to
 				&& let Some(&hack) = d.children.first()
-				&& let Some(r) = doc.caret_rect(TextPos::new(tree.get(hack).dom, 0))
+				&& let Some(r) = doc.caret_rect(TextPos::new(doc, tree.get(hack).dom, 0))
 			{
 				out.push(Rect::new(r.x, r.y, 6.0, r.h));
 			}
@@ -690,8 +724,8 @@ fn inline_rects(
 			Kind::Mark(_) => inline_rects(tree, doc, &d.children, pos, from, to, run, out),
 			Kind::Node { node, .. } if node.is_text() => {
 				if end > from && pos < to {
-					let a = TextPos::new(d.node_dom, from.max(pos) - pos);
-					let b = TextPos::new(d.node_dom, to.min(end) - pos);
+					let a = TextPos::new(doc, d.node_dom, from.max(pos) - pos);
+					let b = TextPos::new(doc, d.node_dom, to.min(end) - pos);
 					match run {
 						Some((_, last)) => *last = b,
 						None => *run = Some((a, b)),
@@ -704,7 +738,7 @@ fn inline_rects(
 						out.extend(doc.text_rects(a, b));
 					}
 					if !is_break(doc, d.dom) {
-						out.push(doc.rect_now(d.dom));
+						out.push(doc.rect_now(d.dom).raw());
 					}
 				}
 			},

@@ -19,9 +19,9 @@
 //! Markdown the text it draws (the Markdown view's find). The hex
 //! view searches its bytes itself.
 //!
-//! The bar's controls reach the view they belong to through a
-//! [`FindTarget`]: [`CodeTarget`] for a code view; a file editor
-//! implements the hex view's and rendered Markdown's.
+//! The bar's controls emit [`FindAction`] from [`FindBar::root`] via
+//! [`Document::emit`]: [`CodeView`] handles them on its own root, and a file
+//! editor handles them for its hex view and rendered Markdown.
 //!
 //! Under a finger (a view inside `.touch`, a phone) the bar docks full
 //! width at the view's foot, over the keyboard (`.dock`): the query's field
@@ -32,61 +32,41 @@
 
 use std::ops::Range;
 
-use stencil_icons::Icon;
-use stencil_kit::{FieldHandle, SearchField};
+use stencil_icons::{Icon, IconHandle};
+use stencil_kit::{FieldAction, FieldHandle, SearchField};
 use stencil_textbuf::{
 	Rope, Selection, Selections, Transaction,
 	search::{Matcher, Query},
 };
 use stencil_thread::Wake;
-use stencil_ui::{Component, Event, EventKind, HasUi, Key, NodeId, Ui, gfx, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, gfx, ui};
 
 use crate::{
-	CodeHost, CodeMut, CodeView, edit, limits,
+	CodeAction, CodeView, edit, host, limits,
 	work::{self, Budget, Handle, Task},
 };
 
 /// How long the marks stay, fading, after the bar closes (ms).
 pub const FADE_MS: f64 = 1_000.0;
 
-/// The view a bar belongs to: what its controls do there. The bar's
-/// handlers call it once per input event, statically dispatched.
-pub trait FindTarget<A: HasUi>: Copy + 'static {
-	/// Identity of a search target within its host.
-	type Id: Copy + 'static;
-
-	/// The query or an option changed.
-	fn changed(self, app: &mut A, id: Self::Id);
-
-	/// A search option was clicked.
-	fn toggle(self, app: &mut A, id: Self::Id, option: FindOption);
-
-	/// Steps in the requested direction.
-	fn step(self, app: &mut A, id: Self::Id, direction: FindDirection);
-
-	/// Closes the bar, focus back to the view.
-	fn close(self, app: &mut A, id: Self::Id);
-
-	/// Replaces the current match or all matches; read-only views ignore it.
-	fn replace(self, _app: &mut A, _id: Self::Id, _scope: ReplaceScope) {}
-
-	/// Whether the bar is in go-to mode; false for views without go-to.
-	fn is_goto(self, _app: &mut A, _id: Self::Id) -> bool {
-		false
-	}
-
-	/// ⏎ in go-to: jumps to what was typed and closes.
-	fn submit_goto(self, _app: &mut A, _id: Self::Id) {}
-
-	/// ⌥⌘F in the bar's fields: shows the replace row. Views that cannot
-	/// replace ignore it.
-	fn open_replace(self, _app: &mut A, _id: Self::Id) {}
-
-	/// Whether the target replaces: a docked bar (a phone) always shows
-	/// the replace row then.
-	fn replaces(self) -> bool {
-		false
-	}
+/// What a [`FindBar`] emits from its root ([`Document::emit`]) when its
+/// controls or shortcuts are used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindAction {
+	/// The query text changed.
+	Changed,
+	/// A search option toggle was clicked.
+	Toggle(FindOption),
+	/// Step to the next or previous match.
+	Step(FindDirection),
+	/// Close the bar (Esc, close button, or Done).
+	Close,
+	/// Replace the current match or all matches.
+	Replace(ReplaceScope),
+	/// ⏎ in go-to mode.
+	SubmitGoto,
+	/// ⌥⌘F in the bar's fields: show the replace row.
+	OpenReplace,
 }
 
 /// Direction in which a search target advances.
@@ -136,19 +116,6 @@ impl FindOption {
 		}
 	}
 }
-
-/// Identifies a code view within its host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CodeFindId {
-	/// The owning block.
-	pub block: u64,
-	/// The code view within that block.
-	pub slot:  u32,
-}
-
-/// The code view's find target.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CodeTarget;
 
 /// What the bar is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,7 +354,8 @@ pub struct FindBar {
 	mode:        Mode,
 	/// The replace row is shown.
 	replacing:   bool,
-	/// The target replaces ([`FindTarget::replaces`]).
+	/// Whether the target supports replace (a docked bar on touch always shows
+	/// the replace row then).
 	replaces:    bool,
 	/// Docked at the view's foot (a phone): Done ends a row.
 	docked:      bool,
@@ -419,133 +387,197 @@ pub struct FindBar {
 }
 
 impl FindBar {
-	/// Mounts a closed bar for the target identity, using the supplied skin.
-	pub fn mount<A: HasUi, T: FindTarget<A>>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		id: T::Id,
-		target: T,
-		skin: FindSkin,
-	) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="find-bar ed-find" role="search" aria-label={stencil_i18n::tr!("find.find")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:keydown={move |app: &mut A, ev| bar_key(app, id, target, ev)}>
-				<div ref=row class="ed-find-row">
-					<span ref=count class="ed-find-count" aria-live="polite"/>
-					<button ref=case class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.match_case")}
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Case)}><span class="find-sym">"Aa"</span></button>
-					<button ref=word class="ed-tg word" aria-pressed="false" title={stencil_i18n::tr!("find.whole_word")}
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Word)}><span class="find-sym">"ab"</span></button>
-					<button ref=regex class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.regular_expression")}
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Regex)}><span class="find-sym">".*"</span></button>
-					<button ref=within class="ed-tg within" aria-pressed="false" title={stencil_i18n::tr!("find.in_selection")}
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Within)}>"⌶"</button>
-					<button ref=prev class="ed-fb" title={stencil_i18n::tr!("find.previous_title")} aria-label={stencil_i18n::tr!("find.previous")}
-						on:click={move |app: &mut A, _| target.step(app, id, FindDirection::Previous)}><i:chev-up/></button>
-					<button ref=next class="ed-fb down" title={stencil_i18n::tr!("find.next_title")} aria-label={stencil_i18n::tr!("find.next")}
-						on:click={move |app: &mut A, _| target.step(app, id, FindDirection::Next)}><i:chev-up/></button>
-					<button ref=close class="ed-fb close" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}
-						on:click={move |app: &mut A, _| target.close(app, id)}><i:x/></button>
+	/// Mounts a closed bar under `parent` using the supplied `skin` and
+	/// `replaces` capability (`true` shows the replace row when docked).
+	/// User actions emit [`FindAction`] from [`FindBar::root`].
+	pub fn mount(doc: &mut Document, parent: NodeId, skin: FindSkin, replaces: bool) -> Self {
+		let (mut row, mut count, mut case, mut word, mut regex, mut within) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let (mut prev, mut next, mut close, mut replace_row, mut replace) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let (mut one, mut all, mut park, mut rep_field, mut done) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let root = ui!(retain doc, parent =>
+			<div class="find-bar ed-find" role="search" aria-label={stencil_i18n::tr!("find.find")}>
+				<div ref={&mut row} class="ed-find-row">
+					<span ref={&mut count} class="ed-find-count" aria-live="polite"/>
+					<button ref={&mut case} class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.match_case")}><span class="find-sym">"Aa"</span></button>
+					<button ref={&mut word} class="ed-tg word" aria-pressed="false" title={stencil_i18n::tr!("find.whole_word")}><span class="find-sym">"ab"</span></button>
+					<button ref={&mut regex} class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.regular_expression")}><span class="find-sym">".*"</span></button>
+					<button ref={&mut within} class="ed-tg within" aria-pressed="false" title={stencil_i18n::tr!("find.in_selection")}>"⌶"</button>
+					<button ref={&mut prev} class="ed-fb" title={stencil_i18n::tr!("find.previous_title")} aria-label={stencil_i18n::tr!("find.previous")}/>
+					<button ref={&mut next} class="ed-fb down" title={stencil_i18n::tr!("find.next_title")} aria-label={stencil_i18n::tr!("find.next")}/>
+					<button ref={&mut close} class="ed-fb close" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}/>
 				</div>
-				<div ref=replace_row class="ed-find-row ed-rep">
-					<i:swap class="find-ico"/>
-					<input ref=replace class="ed-find-q" placeholder={stencil_i18n::tr!("find.replace")} aria-label={stencil_i18n::tr!("find.replace")} spellcheck="false"
-						autocomplete="off"
-						on:keydown={move |app: &mut A, ev| field_key(app, id, target, ev, true)}/>
-					<button ref=one class="ed-rb" title={stencil_i18n::tr!("find.replace_title")}
-						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::Current)}><i:replace class="find-ico"/><span class="find-word">{stencil_i18n::tr!("find.replace")}</span></button>
-					<button ref=all class="ed-rb" title={stencil_i18n::tr!("find.replace_all_title")}
-						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::All)}><i:replace-all class="find-ico"/><span class="find-word">{stencil_i18n::tr!("find.all")}</span></button>
+				<div ref={&mut replace_row} class="ed-find-row ed-rep">
+					<input ref={&mut replace} class="ed-find-q" placeholder={stencil_i18n::tr!("find.replace")} aria-label={stencil_i18n::tr!("find.replace")} spellcheck="false"
+						autocomplete="off"/>
+					<button ref={&mut one} class="ed-rb" title={stencil_i18n::tr!("find.replace_title")}/>
+					<button ref={&mut all} class="ed-rb" title={stencil_i18n::tr!("find.replace_all_title")}/>
 				</div>
-				<div ref=park class="find-opts">
-					<div ref=rep_field class="fld find-rfield"/>
-					<button ref=done class="find-done" on:click={move |app: &mut A, _| target.close(app, id)}>{stencil_i18n::tr!("find.done")}</button>
+				<div ref={&mut park} class="find-opts">
+					<div ref={&mut rep_field} class="fld find-rfield"/>
+					<button ref={&mut done} class="find-done"/>
 				</div>
 			</div>
 		);
-		let query_field = SearchField::<A>::default()
+		IconHandle::mount(Icon::ChevUp, doc, prev);
+		IconHandle::mount(Icon::ChevUp, doc, next);
+		IconHandle::mount(Icon::X, doc, close);
+		let swap = IconHandle::mount(Icon::Swap, doc, replace_row).root;
+		doc.add_class(swap, "find-ico");
+		doc.insert_before(replace_row, swap, Some(replace));
+		let one_ico = IconHandle::mount(Icon::Replace, doc, one).root;
+		doc.add_class(one_ico, "find-ico");
+		let one_word = doc.create(Tag::Span);
+		doc.add_class(one_word, "find-word");
+		doc.append_text(one_word, &stencil_i18n::tr!("find.replace"));
+		doc.append(one, one_word);
+		let all_ico = IconHandle::mount(Icon::ReplaceAll, doc, all).root;
+		doc.add_class(all_ico, "find-ico");
+		let all_word = doc.create(Tag::Span);
+		doc.add_class(all_word, "find-word");
+		doc.append_text(all_word, &stencil_i18n::tr!("find.all"));
+		doc.append(all, all_word);
+		doc.append_text(done, &stencil_i18n::tr!("find.done"));
+
+		// Tab and ⇧Tab cycle through the bar, never into the text under it.
+		doc.set_focus_boundary(root, true);
+		let query_field = SearchField::<()>::default()
 			.placeholder(stencil_i18n::tr!("find.find"))
 			.label(stencil_i18n::tr!("find.find"))
-			.host_escape()
-			.on_input(move |app, _| target.changed(app, id))
-			.mount(ui, r.row);
-		ui.add_class(query_field.root, "find-search");
-		ui.add_class(query_field.input, "ed-find-q");
-		ui.insert_before(r.row, query_field.root, Some(r.count));
+			.host_escape(true)
+			.render(doc, row);
+		doc.add_class(query_field.root, "find-search");
+		doc.add_class(query_field.input, "ed-find-q");
+		doc.insert_before(row, query_field.root, Some(count));
 		// Recipe 11 everywhere: the toggles sit at the query field's end, the
 		// replacement and its glyph buttons share one field.
-		for toggle in [r.case, r.word, r.regex, r.within] {
-			ui.insert_before(query_field.root, toggle, query_field.clear);
+		for toggle in [case, word, regex, within] {
+			doc.insert_before(query_field.root, toggle, query_field.clear);
 		}
-		ui.insert_before(r.replace_row, r.rep_field, Some(r.replace));
-		for node in [r.replace, r.one, r.all] {
-			ui.insert_before(r.rep_field, node, None);
+		doc.insert_before(replace_row, rep_field, Some(replace));
+		for node in [replace, one, all] {
+			doc.insert_before(rep_field, node, None);
 		}
-		ui.on(query_field.input, EventKind::KeyDown, move |app: &mut A, ev| {
-			field_key(app, id, target, ev, false);
+		doc.receive_action::<FieldAction>(root, |doc, root, action| {
+			if matches!(action, FieldAction::Input(_)) {
+				doc.emit(root, FindAction::Changed);
+			}
+			true
+		});
+		doc.on_event(root, EventKind::PointerDown, |_, ev| ev.stop());
+		doc.on_event(root, EventKind::KeyDown, move |doc, ev| bar_key(doc, root, ev));
+		for (node, option) in [
+			(case, FindOption::Case),
+			(word, FindOption::Word),
+			(regex, FindOption::Regex),
+			(within, FindOption::Within),
+		] {
+			doc.on_event(node, EventKind::Click, move |doc, _| {
+				doc.emit(root, FindAction::Toggle(option));
+			});
+		}
+		doc.on_event(prev, EventKind::Click, move |doc, _| {
+			doc.emit(root, FindAction::Step(FindDirection::Previous));
+		});
+		doc.on_event(next, EventKind::Click, move |doc, _| {
+			doc.emit(root, FindAction::Step(FindDirection::Next));
+		});
+		for node in [close, done] {
+			doc.on_event(node, EventKind::Click, move |doc, _| {
+				doc.emit(root, FindAction::Close);
+			});
+		}
+		doc.on_event(one, EventKind::Click, move |doc, _| {
+			doc.emit(root, FindAction::Replace(ReplaceScope::Current));
+		});
+		doc.on_event(all, EventKind::Click, move |doc, _| {
+			doc.emit(root, FindAction::Replace(ReplaceScope::All));
+		});
+		doc.on_event(replace, EventKind::KeyDown, move |doc, ev| {
+			field_key(doc, root, ev, true);
+		});
+		doc.on_event(query_field.input, EventKind::KeyDown, move |doc, ev| {
+			field_key(doc, root, ev, false);
 		});
 		for (node, class) in [
-			(r.row, "find-row"),
-			(r.replace_row, "find-row"),
-			(r.replace_row, "find-replace"),
+			(row, "find-row"),
+			(replace_row, "find-row"),
+			(replace_row, "find-replace"),
 			(query_field.input, "find-in"),
-			(r.replace, "find-in"),
-			(r.count, "find-count"),
-			(r.case, "find-toggle"),
-			(r.word, "find-toggle"),
-			(r.regex, "find-toggle"),
-			(r.within, "find-toggle"),
-			(r.prev, "find-button"),
-			(r.next, "find-button"),
-			(r.close, "find-button"),
-			(r.one, "find-replace-button"),
-			(r.all, "find-replace-button"),
+			(replace, "find-in"),
+			(count, "find-count"),
+			(case, "find-toggle"),
+			(word, "find-toggle"),
+			(regex, "find-toggle"),
+			(within, "find-toggle"),
+			(prev, "find-button"),
+			(next, "find-button"),
+			(close, "find-button"),
+			(one, "find-replace-button"),
+			(all, "find-replace-button"),
 		] {
-			ui.add_class(node, class);
+			doc.add_class(node, class);
 		}
 		for (node, old, new) in [
-			(r.root, "ed-find", skin.root),
-			(r.row, "ed-find-row", skin.row),
-			(r.replace_row, "ed-find-row", skin.row),
-			(r.replace_row, "ed-rep", skin.replacement),
+			(root, "ed-find", skin.root),
+			(row, "ed-find-row", skin.row),
+			(replace_row, "ed-find-row", skin.row),
+			(replace_row, "ed-rep", skin.replacement),
 			(query_field.input, "ed-find-q", skin.input),
-			(r.replace, "ed-find-q", skin.input),
-			(r.count, "ed-find-count", skin.count),
-			(r.case, "ed-tg", skin.toggle),
-			(r.word, "ed-tg", skin.toggle),
-			(r.regex, "ed-tg", skin.toggle),
-			(r.within, "ed-tg", skin.toggle),
-			(r.prev, "ed-fb", skin.button),
-			(r.next, "ed-fb", skin.button),
-			(r.close, "ed-fb", skin.button),
-			(r.one, "ed-rb", skin.replace_button),
-			(r.all, "ed-rb", skin.replace_button),
+			(replace, "ed-find-q", skin.input),
+			(count, "ed-find-count", skin.count),
+			(case, "ed-tg", skin.toggle),
+			(word, "ed-tg", skin.toggle),
+			(regex, "ed-tg", skin.toggle),
+			(within, "ed-tg", skin.toggle),
+			(prev, "ed-fb", skin.button),
+			(next, "ed-fb", skin.button),
+			(close, "ed-fb", skin.button),
+			(one, "ed-rb", skin.replace_button),
+			(all, "ed-rb", skin.replace_button),
 		] {
 			if old != new {
-				ui.remove_class(node, old);
+				doc.remove_class(node, old);
 				if !new.is_empty() {
-					ui.add_class(node, new);
+					doc.add_class(node, new);
 				}
 			}
 		}
-		ui.set_attr(r.within, "disabled", true);
+		doc.set_attr(within, "disabled", true);
 		Self {
-			root: r.root,
-			row: r.row,
-			replace_row: r.replace_row,
+			root,
+			row,
+			replace_row,
 			query: query_field.input,
 			query_field,
-			count: r.count,
-			toggles: [r.case, r.word, r.regex, r.within],
-			replace: r.replace,
+			count,
+			toggles: [case, word, regex, within],
+			replace,
 			open: false,
 			mode: Mode::Find,
 			replacing: false,
-			replaces: target.replaces(),
+			replaces,
 			docked: false,
-			park: r.park,
-			done: r.done,
+			park,
+			done,
 			opts: Options::default(),
 			within: None,
 			matcher: None,
@@ -576,19 +608,19 @@ impl FindBar {
 	}
 
 	/// Sets the query and synchronizes the search field's clear control.
-	pub fn set_query<A: 'static>(&self, ui: &mut Ui<A>, query: &str) {
+	pub fn set_query(&self, ui: &mut Document, query: &str) {
 		self.query_field.set_value(ui, query);
 	}
 
 	/// Sets the count supplied by a target with its own search engine.
-	pub fn set_count<A: 'static>(&mut self, ui: &mut Ui<A>, label: &str) {
+	pub fn set_count(&mut self, ui: &mut Document, label: &str) {
 		ui.set_text(self.count, label);
 		self.shown.clear();
 		self.shown.push_str(label);
 	}
 
 	/// Sets the displayed pressed state of a host-owned option.
-	pub fn set_toggle<A: 'static>(&self, ui: &mut Ui<A>, option: FindOption, on: bool) {
+	pub fn set_toggle(&self, ui: &mut Document, option: FindOption, on: bool) {
 		let toggle = self.toggles[option.index()];
 		ui.set_attr(toggle, "aria-pressed", if on { "true" } else { "false" });
 		ui.toggle_class(toggle, "on", on);
@@ -630,24 +662,18 @@ impl FindBar {
 	}
 
 	/// The query text.
-	pub fn query<'a, A: 'static>(&self, ui: &'a Ui<A>) -> &'a str {
+	pub fn query<'a>(&self, ui: &'a Document) -> &'a str {
 		ui.input_value(self.query)
 	}
 
 	/// The replacement text.
-	pub fn replacement<'a, A: 'static>(&self, ui: &'a Ui<A>) -> &'a str {
+	pub fn replacement<'a>(&self, ui: &'a Document) -> &'a str {
 		ui.input_value(self.replace)
 	}
 
 	/// Opens in `mode` (with the replace row), focusing the query with its
 	/// text selected; `seed`: text to search for (the selection).
-	pub fn show<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		mode: Mode,
-		replacing: bool,
-		seed: Option<&str>,
-	) {
+	pub fn show(&mut self, ui: &mut Document, mode: Mode, replacing: bool, seed: Option<&str>) {
 		let was = self.mode;
 		self.open = true;
 		self.marking = false;
@@ -678,7 +704,7 @@ impl FindBar {
 
 	/// Docks the bar at the view's foot under a finger (a `.touch`
 	/// ancestor): Done ends the last row; floats it again otherwise.
-	fn dock<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn dock(&mut self, ui: &mut Document) {
 		let docked = ui
 			.inclusive_ancestors(self.root)
 			.any(|n| ui.has_class(n, "touch"));
@@ -710,11 +736,7 @@ impl FindBar {
 	}
 
 	/// Sets the go-to placeholder (the hex view asks for an offset).
-	pub fn set_goto_hint<A: 'static>(
-		&self,
-		ui: &mut Ui<A>,
-		hint: impl Into<std::borrow::Cow<'static, str>>,
-	) {
+	pub fn set_goto_hint(&self, ui: &mut Document, hint: impl Into<std::borrow::Cow<'static, str>>) {
 		if self.mode == Mode::Goto {
 			let hint = hint.into();
 			ui.set_attr(self.query, "placeholder", hint.clone());
@@ -723,7 +745,7 @@ impl FindBar {
 	}
 
 	/// Closes; the marks fade for [`FADE_MS`].
-	pub fn hide<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn hide(&mut self, ui: &mut Document) {
 		if !self.open {
 			return;
 		}
@@ -742,7 +764,7 @@ impl FindBar {
 	}
 
 	/// Flips a search option, respecting the available selection scope.
-	pub fn flip<A: 'static>(&mut self, ui: &mut Ui<A>, option: FindOption) {
+	pub fn flip(&mut self, ui: &mut Document, option: FindOption) {
 		let o = &mut self.opts;
 		let on = match option {
 			FindOption::Case => {
@@ -766,7 +788,7 @@ impl FindBar {
 	}
 
 	/// Ends the fade when due, updates the count label.
-	pub fn tick<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
+	pub fn tick(&mut self, ui: &mut Document, now: f64) -> bool {
 		let faded = self.fade > 0.0 && now >= self.fade;
 		if faded {
 			self.fade = 0.0;
@@ -825,15 +847,17 @@ impl FindBar {
 	/// Drops to the bottom-right while the current match (`at`: its box in
 	/// viewport px) sits under the bar's place at the top, and goes back up
 	/// once the match is clear of it.
-	pub fn avoid<A: 'static>(&mut self, ui: &mut Ui<A>, at: Option<gfx::Rect>) {
+	pub fn avoid(&mut self, ui: &mut Document, at: Option<gfx::Rect>) {
 		if self.docked || !self.open {
 			return;
 		}
 		let Some(at) = at else {
 			return;
 		};
-		let bar = ui.rect(self.root);
-		let host = ui.parent(self.root).map_or(bar.y, |host| ui.rect(host).y);
+		let bar = ui.rect(self.root).raw();
+		let host = ui
+			.parent(self.root)
+			.map_or(bar.y, |host| ui.rect(host).raw().y);
 		if !ui.has_class(self.root, "low") {
 			self.inset = bar.y - host;
 		}
@@ -845,7 +869,7 @@ impl FindBar {
 
 	/// Sets the range "in selection" searches (offsets in the searched
 	/// text).
-	pub fn set_within<A: 'static>(&mut self, ui: &mut Ui<A>, within: Option<Range<usize>>) {
+	pub fn set_within(&mut self, ui: &mut Document, within: Option<Range<usize>>) {
 		self.within = within.filter(|range| !range.is_empty());
 		if self.within.is_some() {
 			ui.remove_attr(self.toggles[FindOption::Within.index()], "disabled");
@@ -865,9 +889,9 @@ impl FindBar {
 	/// options: a new matcher and count (`wake`: the count's landings), and
 	/// the first match at or after `from` becomes current (incremental
 	/// search). `None`: no query, a bad one, or no match.
-	pub fn search<A: 'static>(
+	pub fn search(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		text: &Rope,
 		from: usize,
 		wake: Wake,
@@ -936,122 +960,63 @@ impl FindBar {
 
 // ------------------------------------------------------------- handlers
 
-impl<A: CodeHost> FindTarget<A> for CodeTarget {
-	type Id = CodeFindId;
-
-	fn changed(self, app: &mut A, id: CodeFindId) {
-		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
-			view.find_changed(ui, &doc);
-		}
-	}
-
-	fn toggle(self, app: &mut A, id: CodeFindId, option: FindOption) {
-		let touch = app
-			.code(id.block, id.slot)
-			.is_some_and(|CodeMut { ui, view, doc }| {
-				view.search.find.flip(ui, option);
-				view.find_changed(ui, &doc);
-				view.touch()
-			});
-		if touch {
-			app.feel(crate::Feel::Selection);
-		}
-	}
-
-	fn step(self, app: &mut A, id: CodeFindId, direction: FindDirection) {
-		let touch = app
-			.code(id.block, id.slot)
-			.is_some_and(|CodeMut { ui, view, doc }| {
-				view.find_step(ui, &doc, direction == FindDirection::Previous);
-				view.touch()
-			});
-		if touch {
-			app.feel(crate::Feel::Selection);
-		}
-		app.selection_changed(id.block);
-	}
-
-	fn replaces(self) -> bool {
-		true
-	}
-
-	fn close(self, app: &mut A, id: CodeFindId) {
-		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
-			view.close_find(ui, &doc);
-		}
-	}
-
-	fn replace(self, app: &mut A, id: CodeFindId, scope: ReplaceScope) {
-		let CodeFindId { block: id, slot } = id;
-		let all = scope == ReplaceScope::All;
-		let (tx, touch) = {
-			let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-				return;
-			};
-			let touch = view.touch();
-			if doc.read_only() {
-				(None, touch)
-			} else {
-				(view.find_replace(ui, &mut doc, all), touch)
+/// Handles [`FindAction`] emitted by a [`CodeView`]'s [`FindBar`].
+pub(crate) fn on_action(doc: &mut Document, root: NodeId, action: &FindAction) -> bool {
+	let action = *action;
+	host::run(doc, root, |ui, view, data, out| match action {
+		FindAction::Changed => view.find_changed(ui, data),
+		FindAction::Toggle(option) => {
+			view.search.find.flip(ui, option);
+			view.find_changed(ui, data);
+			if view.touch() {
+				out.push(CodeAction::Feel(crate::Feel::Selection));
 			}
-		};
-		match tx {
-			Some(tx) => {
-				app.edited(id, &tx);
-				app.selection_changed(id);
+		},
+		FindAction::Step(direction) => {
+			view.find_step(ui, data, direction == FindDirection::Previous);
+			if view.touch() {
+				out.push(CodeAction::Feel(crate::Feel::Selection));
+			}
+			out.push(CodeAction::SelectionChanged);
+		},
+		FindAction::Close => view.close_find(ui, data),
+		FindAction::Replace(scope) => {
+			let all = scope == ReplaceScope::All;
+			if data.read_only() {
+				out.push(CodeAction::Refused);
+				return;
+			}
+			if let Some(tx) = view.find_replace(ui, data, all) {
+				let touch = view.touch();
+				let n = tx.changes.edits().len();
+				out.push(CodeAction::Edited(tx));
+				out.push(CodeAction::SelectionChanged);
 				// A finger's Replace All: an outcome, undoable from a toast.
 				if all && touch {
-					app.feel(crate::Feel::Success);
-					let n = tx.changes.edits().len();
-					app.undoable(id, slot, crate::Undoable::Replaced(n));
+					out.push(CodeAction::Feel(crate::Feel::Success));
+					out.push(CodeAction::Undoable(crate::Undoable::Replaced(n)));
 				}
-			},
-			None => {
-				if app.code(id, slot).is_some_and(|c| c.doc.read_only()) {
-					app.refused(id);
-				}
-			},
-		}
-	}
-
-	fn is_goto(self, app: &mut A, id: CodeFindId) -> bool {
-		app.code(id.block, id.slot)
-			.is_some_and(|c| c.view.search.find.mode() == Mode::Goto)
-	}
-
-	fn submit_goto(self, app: &mut A, id: CodeFindId) {
-		let mut jumped_from = None;
-		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
-			let input = view.search.find.query(ui).to_owned();
-			let (line, ..) = view.caret_point(&doc);
-			if let Some((line, col)) = parse_goto(&input, line + 1) {
-				jumped_from = Some(view.selections().primary().head);
-				view.close_find(ui, &doc);
-				view.goto(ui, &doc, line, col);
 			}
-		}
-		if let Some(from) = jumped_from {
-			app.jump_record(id.block, from);
-		}
-		app.selection_changed(id.block);
-	}
-
-	fn open_replace(self, app: &mut A, id: CodeFindId) {
-		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
-			view.open_find(ui, &doc, Mode::Find, true);
-		}
-	}
+		},
+		FindAction::SubmitGoto => {
+			let input = view.search.find.query(ui).to_owned();
+			let (line, ..) = view.caret_point(data);
+			if let Some((line, col)) = parse_goto(&input, line + 1) {
+				let from = view.selections().primary().head;
+				view.close_find(ui, data);
+				view.goto(ui, data, line, col);
+				out.push(CodeAction::JumpRecord(from));
+			}
+			out.push(CodeAction::SelectionChanged);
+		},
+		FindAction::OpenReplace => view.open_find(ui, data, Mode::Find, true),
+	});
+	true
 }
 
 /// Keys in the query and replace fields: ⏎/⇧⏎ step (in go-to: jump),
 /// ⌥⌘⏎ replaces all, ⌘G/⇧⌘G step, Esc closes.
-fn field_key<A: HasUi, T: FindTarget<A>>(
-	app: &mut A,
-	id: T::Id,
-	target: T,
-	ev: &mut Event,
-	in_replace: bool,
-) {
+fn field_key(doc: &mut Document, root: NodeId, ev: &mut Event, in_replace: bool) {
 	// ⌘G / ⌥⌘F on any layout: a non-Latin letter reads as its US key.
 	let Some(key) = ev.key_press().map(|press| press.latin_key()) else {
 		return;
@@ -1060,33 +1025,33 @@ fn field_key<A: HasUi, T: FindTarget<A>>(
 	match key {
 		Key::Enter if m.alt && m.primary => {
 			ev.prevent();
-			target.replace(app, id, ReplaceScope::All);
+			doc.emit(root, FindAction::Replace(ReplaceScope::All));
 		},
 		Key::Enter if in_replace => {
 			ev.prevent();
-			target.replace(app, id, ReplaceScope::Current);
+			doc.emit(root, FindAction::Replace(ReplaceScope::Current));
 		},
 		Key::Enter => {
 			ev.prevent();
-			if target.is_goto(app, id) {
-				target.submit_goto(app, id);
+			if doc.has_class(root, "goto") {
+				doc.emit(root, FindAction::SubmitGoto);
 			} else {
-				target.step(app, id, FindDirection::from_shift(m.shift));
+				doc.emit(root, FindAction::Step(FindDirection::from_shift(m.shift)));
 			}
 		},
 		Key::Char('g') if m.primary => {
 			ev.prevent();
 			ev.stop();
-			target.step(app, id, FindDirection::from_shift(m.shift));
+			doc.emit(root, FindAction::Step(FindDirection::from_shift(m.shift)));
 		},
 		Key::Char('f') if m.primary && m.alt => {
 			ev.prevent();
-			target.open_replace(app, id);
+			doc.emit(root, FindAction::OpenReplace);
 		},
 		Key::Escape => {
 			ev.prevent();
 			ev.stop();
-			target.close(app, id);
+			doc.emit(root, FindAction::Close);
 		},
 		_ => {},
 	}
@@ -1095,15 +1060,11 @@ fn field_key<A: HasUi, T: FindTarget<A>>(
 /// Keys anywhere in the bar (the fields' own run first): Tab and ⇧Tab
 /// cycle through its controls, never into the text under it; Esc on a
 /// toggle or button closes, as in the fields.
-fn bar_key<A: HasUi, T: FindTarget<A>>(app: &mut A, id: T::Id, target: T, ev: &mut Event) {
-	let bar = ev.current;
-	if stencil_kit::focus::trap(app.ui(), bar, ev) {
-		return;
-	}
+fn bar_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.key == Some(Key::Escape) {
 		ev.prevent();
 		ev.stop();
-		target.close(app, id);
+		doc.emit(root, FindAction::Close);
 	} else if ev.mods.primary
 		&& ev
 			.key_press()
@@ -1111,7 +1072,7 @@ fn bar_key<A: HasUi, T: FindTarget<A>>(app: &mut A, id: T::Id, target: T, ev: &m
 	{
 		ev.prevent();
 		ev.stop();
-		target.step(app, id, FindDirection::from_shift(ev.mods.shift));
+		doc.emit(root, FindAction::Step(FindDirection::from_shift(ev.mods.shift)));
 	}
 }
 
@@ -1150,9 +1111,9 @@ pub fn parse_offset(input: &str) -> Option<u64> {
 
 impl CodeView {
 	/// Opens the find bar (⌘F, ⌥⌘F with replace) or go-to (⌃G).
-	pub fn open_find<A: 'static>(
+	pub fn open_find(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		doc: &crate::Document,
 		mode: Mode,
 		replacing: bool,
@@ -1175,9 +1136,9 @@ impl CodeView {
 
 	/// Opens the find bar searching for `query` with `case` and `regex`
 	/// set (scripts; the user types into the bar instead).
-	pub fn search<A: 'static>(
+	pub fn search(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		doc: &crate::Document,
 		query: &str,
 		case: bool,
@@ -1207,9 +1168,9 @@ impl CodeView {
 	/// current match, while the bar stays closed: a host searching across
 	/// several views (a notebook's cells) runs one bar of its own and has
 	/// each view paint its matches. `None` clears the marks.
-	pub fn mark_matches<A: 'static>(
+	pub fn mark_matches(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		doc: &crate::Document,
 		query: Option<&Query>,
 		current: Option<Range<usize>>,
@@ -1227,7 +1188,7 @@ impl CodeView {
 	}
 
 	/// Closes the find bar; focus returns to the text.
-	pub fn close_find<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
+	pub fn close_find(&mut self, ui: &mut Document, doc: &crate::Document) {
 		self.search.find.hide(ui);
 		// A finger that found from reading goes back to reading: no
 		// keyboard.
@@ -1240,7 +1201,7 @@ impl CodeView {
 	}
 
 	/// ⌘E: the selection (or the word at the caret) becomes the query.
-	pub fn use_selection_for_find<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
+	pub fn use_selection_for_find(&mut self, ui: &mut Document, doc: &crate::Document) {
 		let sel = crate::select::word_of(&doc.text, self.selections().primary());
 		if sel.is_empty() {
 			return;
@@ -1259,7 +1220,7 @@ impl CodeView {
 	/// The query or options changed: a new matcher, a new count, and the
 	/// first match at or after the caret becomes current (incremental
 	/// search).
-	pub fn find_changed<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
+	pub fn find_changed(&mut self, ui: &mut Document, doc: &crate::Document) {
 		if self.search.find.mode() != Mode::Find {
 			return;
 		}
@@ -1280,7 +1241,7 @@ impl CodeView {
 
 	/// ⌘G / ⇧⌘G: the next or previous match (wrapping) becomes current and
 	/// selected.
-	pub fn find_step<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, back: bool) {
+	pub fn find_step(&mut self, ui: &mut Document, doc: &crate::Document, back: bool) {
 		if self.search.find.stale {
 			self.find_changed(ui, doc);
 		}
@@ -1298,9 +1259,9 @@ impl CodeView {
 
 	/// Replaces the current match (then steps) or every match (one undo
 	/// step); returns the transaction for the host.
-	pub fn find_replace<A: 'static>(
+	pub fn find_replace(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		doc: &mut crate::Document,
 		all: bool,
 	) -> Option<Transaction> {
@@ -1335,14 +1296,14 @@ impl CodeView {
 	}
 
 	/// Moves the bar out of the way of the current match.
-	fn avoid_bar<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
+	fn avoid_bar(&mut self, ui: &mut Document, doc: &crate::Document) {
 		let Some(current) = self.search.find.hits.current.clone() else {
 			return;
 		};
 		// Docked at the foot (a phone): the match goes to the upper third of
 		// what the bar leaves.
 		if self.search.find.docked() {
-			let bar = ui.rect(self.search.find.root()).h;
+			let bar = ui.rect(self.search.find.root()).raw().h;
 			let y = ((self.text.size[1] - bar).max(0.0) / 3.0).floor();
 			self.place(ui, doc, current.start, y);
 			return;
@@ -1353,9 +1314,9 @@ impl CodeView {
 
 	/// The viewport box of match `r` when the row it starts on is on screen:
 	/// its text on that row, or the full width of every row it runs over.
-	fn match_box<A: 'static>(
+	fn match_box(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		doc: &crate::Document,
 		r: &Range<usize>,
 	) -> Option<gfx::Rect> {
@@ -1366,7 +1327,7 @@ impl CodeView {
 		if y < -f64::from(m.h) || y > f64::from(self.text.size[1]) {
 			return None;
 		}
-		let text = ui.rect(self.nodes.text);
+		let text = ui.rect(self.nodes.text).raw();
 		let y = text.y + y as f32;
 		if end_row != row {
 			return Some(gfx::Rect::from_origin_size(

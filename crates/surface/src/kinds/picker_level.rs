@@ -22,7 +22,7 @@
 
 use serde_json::{Value, json};
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui,
+	Document, Event, EventKind, NodeId, PointerButton, Tag,
 	css::{Length, Property as P},
 };
 
@@ -72,7 +72,7 @@ pub struct Level {
 }
 
 /// Appends a `<tag class=class>` to `parent`.
-fn add<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn add(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	for c in class.split(' ') {
 		ui.add_class(el, c);
@@ -83,7 +83,7 @@ fn add<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Nod
 
 /// Mounts a hidden level slider in `sheet` before `before`, sending its
 /// changes as picker `picker`'s.
-pub fn mount<A: HasUi>(cx: &mut Cx<'_, A>, sheet: NodeId, before: NodeId, picker: &str) -> Level {
+pub fn mount(cx: &mut Cx<'_>, sheet: NodeId, before: NodeId, picker: &str) -> Level {
 	let ui = &mut *cx.ui;
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "pk-level");
@@ -183,8 +183,8 @@ impl Level {
 		clippy::cast_precision_loss,
 		reason = "a handful of steps"
 	)]
-	fn step_at<A: 'static>(&self, ui: &mut Ui<A>, ev: &Event) -> usize {
-		let r = ui.rect(self.track);
+	fn step_at(&self, ui: &mut Document, ev: &Event) -> usize {
+		let r = ui.rect(self.track).raw();
 		let t = ((ev.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
 		(t * self.last() as f32).round() as usize
 	}
@@ -197,7 +197,7 @@ impl Level {
 		clippy::cast_precision_loss,
 		reason = "a handful of steps"
 	)]
-	fn show<A: 'static>(&mut self, ui: &mut Ui<A>, at: usize) {
+	fn show(&mut self, ui: &mut Document, at: usize) {
 		let at = at.min(self.last());
 		self.shown = at;
 		let f = if self.last() == 0 {
@@ -235,7 +235,7 @@ impl Level {
 /// Draws the `level` prop `p` into `lv`; hides it without one or without
 /// steps.
 #[expect(clippy::cast_precision_loss, reason = "a handful of steps")]
-pub fn draw<A: 'static>(ui: &mut Ui<A>, lv: &mut Level, p: Option<Props<'_>>) {
+pub fn draw(ui: &mut Document, lv: &mut Level, p: Option<Props<'_>>) {
 	let steps: Vec<(String, String)> = p
 		.map_or_default(|p| p.arr("steps"))
 		.iter()
@@ -259,7 +259,7 @@ pub fn draw<A: 'static>(ui: &mut Ui<A>, lv: &mut Level, p: Option<Props<'_>>) {
 	} else {
 		ui.remove_attr(lv.label, "title");
 		if ui.has_class(lv.label, "ic") || ui.text_content(lv.label) != label {
-			ui.clear_children(lv.label);
+			chips::set_icon(ui, lv.label, None);
 			ui.set_text(lv.label, label);
 		}
 	}
@@ -278,10 +278,17 @@ pub fn draw<A: 'static>(ui: &mut Ui<A>, lv: &mut Level, p: Option<Props<'_>>) {
 	ui.toggle_class(lv.note, "sf-hidden", note.is_empty());
 	// A tick where the fill's rounded end sits on each step past the first.
 	if steps.len() != lv.steps.len() {
-		ui.clear_children(lv.ticks);
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		struct TickIdx(usize);
 		let last = (steps.len() - 1).max(1) as f32;
-		for i in 1..steps.len() {
-			let t = add(ui, lv.ticks, Tag::I, "pk-lv-tick");
+		ui.reconcile_children(
+			lv.ticks,
+			(1..steps.len()).map(|i| (lv.ticks, TickIdx(i), ())),
+			|doc, parent, _, ()| add(doc, parent, Tag::I, "pk-lv-tick"),
+			|_, _, _, ()| {},
+		);
+		for (idx, t) in ui.children(lv.ticks).to_vec().into_iter().enumerate() {
+			let i = idx + 1;
 			let pct = i as f32 / last * 100.0;
 			ui.style(t)
 				.text(P::Left, &format!("calc({pct}% - var(--pk-lv-r, 13px))"));

@@ -15,7 +15,7 @@ use stencil_code::Mode;
 use stencil_editor::FileAction;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::encoding::Eol;
-use stencil_ui::{Event, EventKind, Key, NodeId, ui};
+use stencil_ui::{Document, Key, NodeId, RetainedComponent, ui};
 
 use super::{Leave, outline};
 use crate::{
@@ -72,18 +72,22 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 			.icon(Icon::Pin)
 			.value("in the drawer")
 			.key("file-keep")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				super::keep_as_tab(app, pane);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::keep_as_tab(app, pane);
+				});
 			})
 			.mount(ui, group);
 	}
 	Row::new(stencil_i18n::tr!("files_carly.file_sheets.share"))
 		.icon(Icon::Share)
 		.key("file-share")
-		.on_click(move |app| {
-			phone_sheet::close(app);
-			super::action(app, pane, FileAction::Share);
+		.on_click(move |doc| {
+			crate::view::defer(doc, move |app| {
+				phone_sheet::close(app);
+				super::action(app, pane, FileAction::Share);
+			});
 		})
 		.mount(ui, group);
 	if !note {
@@ -92,15 +96,20 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 			.value("relative")
 			.chevron()
 			.key("file-copy-path")
-			.on_click(move |app| copy_page(app, pane))
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| copy_page(app, pane));
+			})
 			.mount(ui, group);
 		let shown = file;
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.show_in_files"))
 			.icon(Icon::Folder)
 			.key("file-show")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				super::phone::show_in_files(app, &shown);
+			.on_click(move |doc| {
+				let shown = shown.clone();
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::phone::show_in_files(app, &shown);
+				});
 			})
 			.mount(ui, group);
 	}
@@ -111,15 +120,16 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.wrap_lines"))
 			.icon(Icon::AlignJustify)
 			.key("file-wrap")
-			.switch(wraps, move |app, _| {
-				touch::haptic(app, Haptic::Selection);
-				super::toggle_wrap(app, pane);
+			.switch(wraps, move |doc, _| {
+				crate::view::defer(doc, move |app| {
+					touch::haptic(app, Haptic::Selection);
+					super::toggle_wrap(app, pane);
+				});
 			})
 			.mount(ui, view);
 	}
-	let (merging, raw) = app
-		.stage
-		.file(pane)
+	let (merging, raw) = super::file_handle(app, pane)
+		.and_then(|h| h.view(&app.ui))
 		.map_or((false, false), |v| (v.conflicts().is_some(), v.raw_conflicts()));
 	let ui = &mut app.ui;
 	if merging || raw {
@@ -130,13 +140,14 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 		})
 		.icon(Icon::Code)
 		.key("file-raw")
-		.on_click(move |app| {
-			phone_sheet::close(app);
-			let Tern { ui, stage, .. } = app;
-			if let Some(view) = stage.file_mut(pane) {
-				view.set_raw_conflicts(ui, !raw);
-			}
-			app.render();
+		.on_click(move |doc| {
+			crate::view::defer(doc, move |app| {
+				phone_sheet::close(app);
+				if let Some(handle) = super::file_handle(app, pane) {
+					handle.with_view(&mut app.ui, |ui, view| view.set_raw_conflicts(ui, !raw));
+				}
+				app.render();
+			});
 		})
 		.mount(ui, view);
 	}
@@ -148,9 +159,11 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 	Row::new(label)
 		.icon(Icon::Binary)
 		.key("file-hex")
-		.on_click(move |app| {
-			phone_sheet::close(app);
-			super::action(app, pane, action);
+		.on_click(move |doc| {
+			crate::view::defer(doc, move |app| {
+				phone_sheet::close(app);
+				super::action(app, pane, action);
+			});
 		})
 		.mount(ui, view);
 
@@ -167,21 +180,25 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 			.value(eol)
 			.chevron()
 			.key("file-eol")
-			.on_click(move |app| entries_page(app, pane, true))
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| entries_page(app, pane, true));
+			})
 			.mount(ui, group);
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.encoding"))
 			.icon(Icon::Code)
 			.value(stored.encoding.name())
 			.chevron()
 			.key("file-encoding")
-			.on_click(move |app| entries_page(app, pane, false))
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| entries_page(app, pane, false));
+			})
 			.mount(ui, group);
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.auto_save"))
 			.icon(Icon::Check)
 			.value(auto_save_text(auto))
 			.chevron()
 			.key("file-auto-save")
-			.on_click(auto_save_page)
+			.on_click(|doc| crate::view::defer(doc, auto_save_page))
 			.mount(ui, group);
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.revert_to_saved"))
 			.icon(Icon::Undo)
@@ -189,9 +206,11 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 			.destructive()
 			.disabled(!dirty)
 			.key("file-revert")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				revert(app, pane);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					revert(app, pane);
+				});
 			})
 			.mount(ui, group);
 	}
@@ -267,10 +286,13 @@ fn copy_page(app: &mut Tern, pane: u64) {
 				Row::new(label)
 					.value(path)
 					.tall()
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						touch::haptic(app, Haptic::Success);
-						super::copy_text(app, &copy);
+					.on_click(move |doc| {
+						let copy = copy.clone();
+						crate::view::defer(doc, move |app| {
+							phone_sheet::close(app);
+							touch::haptic(app, Haptic::Success);
+							super::copy_text(app, &copy);
+						});
 					})
 					.mount(ui, group);
 			}
@@ -303,10 +325,12 @@ fn entries_page(app: &mut Tern, pane: u64, eol: bool) {
 			let Some(action) = entry.action else {
 				continue;
 			};
-			let mut row = Row::new(entry.label).on_click(move |app| {
-				phone_sheet::close(app);
-				touch::haptic(app, Haptic::Selection);
-				super::action(app, pane, action);
+			let mut row = Row::new(entry.label).on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					touch::haptic(app, Haptic::Selection);
+					super::action(app, pane, action);
+				});
 			});
 			if entry.checked {
 				row = row.value("✓");
@@ -337,11 +361,13 @@ fn auto_save_page(app: &mut Tern) {
 					AutoSave::OnFocusChange,
 				),
 			] {
-				let mut row = Row::new(label).on_click(move |app| {
-					touch::haptic(app, Haptic::Selection);
-					app.session.settings.files.auto_save = value;
-					phone_sheet::pop(app);
-					app.render();
+				let mut row = Row::new(label).on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						touch::haptic(app, Haptic::Selection);
+						app.session.settings.files.auto_save = value;
+						phone_sheet::pop(app);
+						app.render();
+					});
 				});
 				if now == value {
 					row = row.value("✓");
@@ -373,7 +399,9 @@ pub fn revert(app: &mut Tern, id: u64) {
 		name = stencil_i18n::Arg::display(&name)
 	);
 	phone_sheet::undo_toast(app, &text, move |app| {
-		stencil_editor::file::undo(app, id, false);
+		if let Some(handle) = super::file_handle(app, id) {
+			stencil_editor::file::undo(&mut app.ui, handle.root(), false);
+		}
 		app.render();
 	});
 }
@@ -412,30 +440,156 @@ pub fn ask_leave(app: &mut Tern, id: u64) {
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.save_and_go_back"))
 			.icon(Icon::Save)
 			.key("leave-save")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				super::save_then(app, id, Leave::Close);
-				app.render();
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::save_then(app, id, Leave::Close);
+					app.render();
+				});
 			})
 			.mount(ui, group);
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.discard_edits", edits = edits_text(n)))
 			.icon(Icon::Trash)
 			.destructive()
 			.key("leave-discard")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				touch::haptic(app, Haptic::Medium);
-				super::action(app, id, FileAction::Revert);
-				app.session.close_pane(id);
-				app.render();
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					touch::haptic(app, Haptic::Medium);
+					super::action(app, id, FileAction::Revert);
+					app.session.close_pane(id);
+					app.render();
+				});
 			})
 			.mount(ui, group);
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.keep_editing"))
 			.icon(Icon::Pen)
 			.key("leave-keep")
-			.on_click(phone_sheet::close)
+			.on_click(|doc| crate::view::defer(doc, phone_sheet::close))
 			.mount(ui, group);
 	});
+}
+
+/// One symbol row in [`JumpSheet`].
+struct JumpSymbol {
+	kind:       &'static str,
+	name:       String,
+	name_lower: String,
+	line:       usize,
+}
+
+/// State for [`JumpSheet`].
+struct JumpState {
+	hex:     bool,
+	crumbs:  Vec<String>,
+	symbols: Vec<JumpSymbol>,
+	current: Option<usize>,
+	query:   String,
+}
+
+/// Actions emitted by [`JumpSheet`].
+#[derive(Clone)]
+enum JumpAction {
+	Filter(String),
+	Submit(String),
+	PickLine(usize),
+	RevealFile,
+}
+
+/// Retained Jump sheet body: line/symbol filter input, folder chips, and
+/// outline.
+struct JumpSheet;
+
+impl RetainedComponent for JumpSheet {
+	type Action = JumpAction;
+	type Props<'a> = JumpState;
+	type State = JumpState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: JumpState) -> (NodeId, JumpState) {
+		let root = doc.create(stencil_ui::Tag::Div);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut JumpState, props: JumpState) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut JumpState) {
+		let q = state.query.trim().to_lowercase();
+		let numeric = q.chars().all(|c| c.is_ascii_digit());
+		let placeholder = if state.hex {
+			stencil_i18n::tr!("files_carly.file_sheets.offset_0x1f00")
+		} else {
+			stencil_i18n::tr!("files_carly.file_sheets.line_number_or_symbol")
+		};
+		let crumbs = &state.crumbs;
+		let symbols = &state.symbols;
+		let current = state.current;
+		ui!(patch doc, root =>
+			<div>
+				<div class="fp-jump-f">
+					<span class="fp-jump-h" aria-hidden="true">"#"</span>
+					<input class="fp-jump-in" type="text" autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("files_carly.file_sheets.line_number_or_symbol")}
+						placeholder={placeholder}
+						on:input={|doc, ev| {
+							let q = doc.input_value(ev.target).to_owned();
+							doc.emit(ev.current, JumpAction::Filter(q));
+						}}
+						on:keydown={|doc, ev| {
+							if ev.key == Some(Key::Enter) {
+								ev.prevent();
+								let q = doc.input_value(ev.target).trim().to_owned();
+								doc.emit(ev.current, JumpAction::Submit(q));
+							}
+						}}/>
+				</div>
+				if !crumbs.is_empty() {
+					<div class="fp-chips" role="list" memo={true}>
+						for (i, label) in crumbs.iter().enumerate(), key = i {
+							<button class="fp-chip tp-press tp-btn" role="listitem"
+								on:click={JumpAction::RevealFile}>
+								<i:folder/>
+								{label.clone()}
+							</button>
+						}
+					</div>
+				}
+				if !symbols.is_empty() {
+					<h3 class="ps-section" memo={symbols.len()}>{format!("Outline {}", symbols.len())}</h3>
+					<div class="ps-group" role="group"
+						aria-label={stencil_i18n::tr!("files_carly.file_sheets.outline")}>
+						for (i, s) in symbols.iter().enumerate(), key = i {
+							<button class="ps-row fp-sym tp-press" type="button"
+								class:on={current == Some(i)}
+								hidden={(!(q.is_empty() || numeric || s.name_lower.contains(&q))).then_some(true)}
+								on:click={JumpAction::PickLine(s.line)}>
+								<span class="fp-sym-k">{s.kind}</span>
+								<span class="ps-lbl">{s.name.clone()}</span>
+								<span class="ps-val">{s.line + 1}</span>
+							</button>
+						}
+					</div>
+				}
+			</div>
+		);
+	}
+
+	fn action(
+		_doc: &mut Document,
+		_root: NodeId,
+		state: &mut JumpState,
+		action: &JumpAction,
+	) -> bool {
+		match action {
+			JumpAction::Filter(q) => {
+				state.query = q.clone();
+				true
+			},
+			JumpAction::Submit(_) | JumpAction::PickLine(_) | JumpAction::RevealFile => false,
+		}
+	}
 }
 
 /// The Jump sheet of file page `pane`: a field for a line number (an
@@ -456,10 +610,9 @@ pub fn jump(app: &mut Tern, pane: u64) {
 			|| (Vec::new(), 0, 0),
 			|t| {
 				let t = t.borrow();
-				let line = app
-					.stage
-					.file(pane)
-					.and_then(stencil_editor::FileView::text_selection)
+				let line = super::file_handle(app, pane)
+					.and_then(|h| h.view(&app.ui))
+					.and_then(|v| v.text_selection(&app.ui))
 					.map_or(0, |(sel, _)| t.text.byte_to_line(sel.head));
 				(outline::outline_doc(&t, markdown), line, t.text.len_lines())
 			},
@@ -484,86 +637,60 @@ pub fn jump(app: &mut Tern, pane: u64) {
 	let spec = Spec::new(stencil_i18n::tr!("files_carly.file_sheets.jump"))
 		.sub(sub)
 		.class("fp-jump")
+		.skins(&[super::FILE_PHONE])
 		.at(Detent::Large);
+	let jump_symbols: Vec<JumpSymbol> = symbols
+		.into_iter()
+		.map(|s| JumpSymbol {
+			kind:       s.kind,
+			name_lower: s.name.to_lowercase(),
+			name:       s.name,
+			line:       s.line,
+		})
+		.collect();
 	phone_sheet::open(app, spec, move |app, parts| {
-		let ui = &mut app.ui;
-		let placeholder = if hex {
-			stencil_i18n::tr!("files_carly.file_sheets.offset_0x1f00")
-		} else {
-			stencil_i18n::tr!("files_carly.file_sheets.line_number_or_symbol")
-		};
-		let r = ui!(ui, parts.page =>
-			<div class="fp-jump-f">
-				<span class="fp-jump-h" aria-hidden="true">"#"</span>
-				<input ref=field class="fp-jump-in" type="text" autocomplete="off" spellcheck="false"
-					aria-label={stencil_i18n::tr!("files_carly.file_sheets.line_number_or_symbol")} placeholder={placeholder.clone()}/>
-			</div>
-		);
-		let field = r.field;
-		if !crumbs.is_empty() {
-			let chips = ui!(ui, parts.page => <div class="fp-chips" role="list"/>).root;
-			for label in crumbs {
-				let shown = file.clone();
-				ui!(ui, chips =>
-					<button class="fp-chip tp-press tp-btn" role="listitem"
-						on:click={move |app: &mut Tern, _| {
-							phone_sheet::close(app);
-							super::phone::show_in_files(app, &shown);
-						}}><i:folder/>{label}</button>
-				);
-			}
-		}
-		let mut rows = Vec::new();
-		if !symbols.is_empty() {
-			phone_sheet::section(ui, parts.page, &format!("Outline {}", symbols.len()));
-			let group = phone_sheet::group(
-				ui,
-				parts.page,
-				&stencil_i18n::tr!("files_carly.file_sheets.outline"),
-			);
-			for (i, s) in symbols.iter().enumerate() {
-				let at = s.line;
-				let row = ui!(ui, group =>
-					<button class="ps-row fp-sym tp-press" type="button" class:on={current == Some(i)}
-						on:click={move |app: &mut Tern, _| pick(app, pane, at)}>
-						<span class="fp-sym-k">{s.kind}</span>
-						<span class="ps-lbl">{s.name.clone()}</span>
-						<span class="ps-val">{(s.line + 1).to_string()}</span>
-					</button>
-				)
-				.root;
-				rows.push((row, s.name.to_lowercase(), s.line));
-			}
-		}
-		let filter = rows.clone();
-		ui.on(field, EventKind::Input, move |app: &mut Tern, _| {
-			let q = app.ui.input_value(field).trim().to_lowercase();
-			let numeric = q.chars().all(|c| c.is_ascii_digit());
-			for (row, name, _) in &filter {
-				let shown = q.is_empty() || numeric || name.contains(&q);
-				app.ui.set_attr(*row, "hidden", !shown);
-			}
+		let page = parts.page;
+		app.ui.attach_component::<JumpSheet>(page, JumpState {
+			hex,
+			crumbs,
+			symbols: jump_symbols,
+			current,
+			query: String::new(),
 		});
-		ui.on(field, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-			if ev.key != Some(Key::Enter) {
-				return;
-			}
-			ev.prevent();
-			let q = app.ui.input_value(field).trim().to_owned();
-			if hex {
-				if let Some(at) = parse_offset(&q) {
-					pick_offset(app, pane, at);
-				}
-				return;
-			}
-			if let Ok(n) = q.parse::<usize>() {
-				pick(app, pane, n.saturating_sub(1));
-				return;
-			}
-			let q = q.to_lowercase();
-			if let Some(&(_, _, line)) = rows.iter().find(|(_, name, _)| name.contains(&q)) {
-				pick(app, pane, line);
-			}
+		app.ui.on_action::<JumpAction>(page, move |doc, action| {
+			let action = action.clone();
+			let file = file.clone();
+			crate::view::defer(doc, move |app| match action {
+				JumpAction::PickLine(line) => pick(app, pane, line),
+				JumpAction::RevealFile => {
+					phone_sheet::close(app);
+					super::phone::show_in_files(app, &file);
+				},
+				JumpAction::Submit(q) => {
+					let Some(state) = app.ui.component_state::<JumpSheet>(page) else {
+						return;
+					};
+					if state.hex {
+						if let Some(at) = parse_offset(&q) {
+							pick_offset(app, pane, at);
+						}
+					} else if let Ok(n) = q.parse::<usize>() {
+						pick(app, pane, n.saturating_sub(1));
+					} else {
+						let q = q.to_lowercase();
+						if let Some(line) = state
+							.symbols
+							.iter()
+							.find(|s| s.name_lower.contains(&q))
+							.map(|s| s.line)
+						{
+							pick(app, pane, line);
+						}
+					}
+				},
+				JumpAction::Filter(_) => {},
+			});
+			true
 		});
 	});
 }
@@ -581,9 +708,10 @@ fn pick(app: &mut Tern, pane: u64, line: usize) {
 fn pick_offset(app: &mut Tern, pane: u64, at: u64) {
 	phone_sheet::close(app);
 	touch::haptic(app, Haptic::Selection);
-	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.file_mut(pane) {
-		view.hex_goto(ui, at);
+	if let Some(handle) = super::file_handle(app, pane) {
+		handle.with_view(&mut app.ui, |ui, view| {
+			view.hex_goto(ui, at);
+		});
 	}
 	app.render();
 }

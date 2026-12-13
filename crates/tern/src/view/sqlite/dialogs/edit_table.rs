@@ -33,15 +33,13 @@ use stencil_db::sqlite::{
 	},
 };
 use stencil_i18n::tr;
-#[cfg(native)]
-use stencil_kit::FieldHandle;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Empty, EmptySize, Select,
-	SelectHandle, SelectOption, TextField, ToastLevel, Toolbar, form,
+	CheckAction, Checkbox, Combo, ComboAction, Dialog, DialogHandle, DialogSize, Empty, EmptySize,
+	EmptySkin, FieldAction, Select, SelectAction, SelectOption, TextField, ToastLevel, Toolbar,
 };
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
+use stencil_ui::{Document, EventKind, Key, NodeId, RetainedComponent, Tag, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(native)]
 use stencil_window::grammar::{Arg, OnOff};
@@ -728,43 +726,12 @@ pub(super) enum Picked {
 	Fk(Option<(String, String, String)>),
 }
 
-/// The dialog's controls.
-struct Nodes {
-	/// Table name.
-	#[cfg(native)]
-	name:     FieldHandle,
-	/// Schema.
-	schema:   SelectHandle<Tern, String>,
-	/// WITHOUT ROWID.
-	rowid:    CheckboxHandle,
-	/// STRICT.
-	strict:   CheckboxHandle,
-	/// ON CONFLICT.
-	conflict: SelectHandle<Tern, String>,
-	/// The Fields tab.
-	fields:   NodeId,
-	/// The Constraints tab.
-	cons:     NodeId,
-	/// The field rows.
-	rows:     NodeId,
-	/// Field tools that need a selection: remove, top, up, down, bottom.
-	tools:    [NodeId; 5],
-	/// Key rows, foreign key rows, check rows.
-	lists:    [NodeId; 3],
-	/// Their Remove buttons.
-	removes:  [NodeId; 3],
-	/// The SQL preview.
-	sql:      NodeId,
-	/// Rule notices.
-	notice:   NodeId,
-	/// The notice's text.
-	notice_t: NodeId,
-}
-
 /// An open Edit Table dialog.
 pub(super) struct EditTable {
 	/// The kit dialog.
 	pub(super) handle: DialogHandle,
+	/// The block.
+	pub(super) id:     u64,
 	/// The edited definition.
 	model:             Model,
 	/// The table edited (`None`: Create Table).
@@ -774,7 +741,6 @@ pub(super) struct EditTable {
 	/// Foreign keys were on and turned off for the dialog.
 	fk_restore:        bool,
 	/// Schemata to choose from.
-	#[cfg(native)]
 	schemata:          Vec<String>,
 	/// Collations (`PRAGMA collation_list`, with none).
 	collations:        Vec<String>,
@@ -788,8 +754,12 @@ pub(super) struct EditTable {
 	chosen:            [Option<usize>; 3],
 	/// The shown tab.
 	tab:               Tab,
-	/// The controls.
-	n:                 Nodes,
+	/// Monotonic sequence forcing cell inputs to re-sync on revert/canonicalize.
+	sync_seq:          u64,
+	/// Monotonic sequence for focusing a newly added field name input.
+	focus_seq:         u64,
+	/// Newly added field index and sequence to focus.
+	focus_field_name:  Option<(usize, u64)>,
 	/// The notice shown.
 	notice:            Option<String>,
 	/// The phone's pages.
@@ -812,7 +782,11 @@ pub(super) fn phone_pop(app: &mut Tern, id: u64) -> bool {
 /// Opens Create Table (`None`) or Modify Table for `table` on block `id`:
 /// DB4S's foreign-key preparation first for an existing table.
 pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
-	let Some(view) = app.stage.sqlite(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	let Some(obj) = table else {
@@ -948,7 +922,7 @@ fn build(
 		(String::from("fields"), tr!("sqlite.dialogs_edit_table.fields").into_owned()),
 		(String::from("constraints"), tr!("sqlite.dialogs_edit_table.constraints").into_owned()),
 	];
-	let dialog = Dialog::<Tern>::new(title)
+	let dialog = Dialog::new(title)
 		.subtitle(if new {
 			"Fields, keys and constraints of a new table"
 		} else {
@@ -956,16 +930,13 @@ fn build(
 		})
 		.icon(Icon::Grid)
 		.size(DialogSize::Lg)
-		.tabs(tabs, "fields", move |app: &mut Tern, tab: &str| {
-			set_tab(
-				app,
-				id,
-				if tab == "constraints" {
-					Tab::Constraints
-				} else {
-					Tab::Fields
-				},
-			);
+		.tabs(tabs, "fields", move |doc: &mut Document, tab: &str| {
+			let tab = if tab == "constraints" {
+				Tab::Constraints
+			} else {
+				Tab::Fields
+			};
+			crate::view::defer(doc, move |app| set_tab(app, id, tab));
 		})
 		.primary(
 			if new {
@@ -973,7 +944,7 @@ fn build(
 			} else {
 				tr!("sqlite.dialogs_edit_table.save")
 			},
-			move |app: &mut Tern| accept(app, id),
+			move |doc: &mut Document| crate::view::defer(doc, move |app| accept(app, id)),
 		);
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
@@ -989,27 +960,13 @@ fn build(
 	let ui = &mut app.ui;
 	ui.add_class(handle.card, "sq-wide");
 	ui.add_class(handle.card, "sq-et");
-	let n = mount_body(ui, id, handle, &model, &schemata, &in_schema);
-	let fully_parsed = model.table.fully_parsed || new;
-	if !fully_parsed {
-		ui!(ui, handle.body =>
-			<div class="sq-callout"><i:warn/>
-				<span>{tr!("sqlite.dialogs_edit_table.this_table_s_create_statement_couldn_t")}</span>
-			</div>
-		);
-		let last = ui.children(handle.body).last().copied();
-		if let Some(callout) = last {
-			let first = ui.children(handle.body).first().copied();
-			ui.insert_before(handle.body, callout, first);
-		}
-	}
 	let mut d = EditTable {
 		handle,
+		id,
 		model,
 		original,
 		savepoint,
 		fk_restore,
-		#[cfg(native)]
 		schemata,
 		collations,
 		tables,
@@ -1017,10 +974,23 @@ fn build(
 		selected: None,
 		chosen: [None; 3],
 		tab: Tab::Fields,
-		n,
+		sync_seq: 0,
+		focus_seq: 0,
+		focus_field_name: None,
 		notice: None,
 		ph: phone::Ph::default(),
 	};
+	let fully_parsed = d.model.table.fully_parsed || new;
+	if !fully_parsed {
+		let callout = ui.create(Tag::Div);
+		let first = ui.children(handle.body).first().copied();
+		ui.insert_before(handle.body, callout, first);
+		ui!(patch ui, callout =>
+			<div class="sq-callout"><i:warn/>
+				<span>{tr!("sqlite.dialogs_edit_table.this_table_s_create_statement_couldn_t")}</span>
+			</div>
+		);
+	}
 	if crate::view::sqlite::phone_query::on(ui) {
 		phone::mount(ui, &mut d, from);
 	}
@@ -1032,78 +1002,948 @@ fn build(
 	app.render();
 }
 
-/// Mounts the dialog's body.
-fn mount_body(
-	ui: &mut Ui<Tern>,
-	id: u64,
-	handle: DialogHandle,
-	model: &Model,
-	schemata: &[String],
-	in_schema: &str,
-) -> Nodes {
-	let head = ui!(ui, handle.body => <div class="sq-et-head"/>);
-	let [left, right] = form::columns(ui, head.root);
-	let name_row = form::row(ui, left, &tr!("sqlite.dialogs_edit_table.name"));
-	let name = Component::mount(
-		TextField::<Tern>::default()
-			.value(model.table.name.clone())
-			.placeholder(tr!("sqlite.dialogs_edit_table.table_name"))
-			.on_input(move |app: &mut Tern, v: &str| set_table_name(app, id, v)),
-		ui,
-		name_row.control,
-	);
-	#[cfg(wasm)]
-	let _ = name;
-	let schema_row = form::row(ui, left, &tr!("sqlite.dialogs_edit_table.schema"));
-	let schema = Component::mount(
-		Select::<Tern, String>::default()
-			.options(
-				schemata
-					.iter()
-					.map(|s| SelectOption::new(s.clone(), s.clone()))
-					.collect(),
-			)
-			.value(in_schema.to_owned())
-			.on_change(move |app: &mut Tern, s: &String| {
-				let s = s.clone();
+#[derive(Clone, PartialEq, Eq)]
+struct FieldRowItem {
+	idx:           usize,
+	selected:      bool,
+	strict:        bool,
+	name:          String,
+	ty:            String,
+	types:         Vec<String>,
+	nn:            bool,
+	pk:            bool,
+	ai:            bool,
+	unique:        bool,
+	default_shown: String,
+	check_expr:    String,
+	collation:     String,
+	collations:    Vec<String>,
+	fk:            Option<String>,
+	sync_seq:      u64,
+	name_focus:    u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct KeyRowItem {
+	row:      usize,
+	ci:       usize,
+	selected: bool,
+	columns:  String,
+	pk:       bool,
+	name:     String,
+	sql:      String,
+	sync_seq: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct FkRowItem {
+	row:      usize,
+	ci:       usize,
+	selected: bool,
+	columns:  String,
+	name:     String,
+	target:   Option<String>,
+	sql:      String,
+	sync_seq: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct CheckRowItem {
+	row:      usize,
+	ci:       usize,
+	selected: bool,
+	expr:     String,
+	name:     String,
+	sql:      String,
+	sync_seq: u64,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct FieldsGridProps {
+	selected: Option<usize>,
+	rows:     Vec<FieldRowItem>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct KeysGridProps {
+	rows: Vec<KeyRowItem>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct FksGridProps {
+	rows: Vec<FkRowItem>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct ChecksGridProps {
+	rows: Vec<CheckRowItem>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct EditTablePanesProps {
+	tab:       Tab,
+	notice:    Option<String>,
+	selected:  Option<usize>,
+	field_len: usize,
+	chosen:    [Option<usize>; 3],
+	fields:    FieldsGridProps,
+	keys:      KeysGridProps,
+	fks:       FksGridProps,
+	checks:    ChecksGridProps,
+	sql:       String,
+}
+
+impl Default for EditTablePanesProps {
+	fn default() -> Self {
+		Self {
+			tab:       Tab::Fields,
+			notice:    None,
+			selected:  None,
+			field_len: 0,
+			chosen:    [None; 3],
+			fields:    FieldsGridProps::default(),
+			keys:      KeysGridProps::default(),
+			fks:       FksGridProps::default(),
+			checks:    ChecksGridProps::default(),
+			sql:       String::new(),
+		}
+	}
+}
+
+#[derive(Clone)]
+enum EditTableAct {
+	DismissNotice,
+	AddField,
+	RemoveField,
+	MoveField(Move),
+	SelectField(usize),
+	CommitFieldText(usize, Text, String),
+	SetFieldText(usize, Text, String),
+	SetFieldFlag(usize, Flag, bool),
+	OpenFieldFk(usize, NodeId),
+	AddKey(bool),
+	AddFk,
+	AddCheck,
+	RemoveChosen(usize),
+	ChooseConstraint(usize, usize),
+	OpenColumns(Target, NodeId),
+	SetKeyKind(usize, bool),
+	OpenFkTarget(usize, NodeId),
+	CommitConstraintName(usize, String, bool),
+	CommitCheckExpr(usize, String, bool),
+}
+
+struct EditTablePanesState {
+	props:       EditTablePanesProps,
+	dirty:       bool,
+	wired_tools: bool,
+}
+
+struct EditTablePanes;
+
+impl RetainedComponent for EditTablePanes {
+	type Action = EditTableAct;
+	type Props<'a> = EditTablePanesProps;
+	type State = EditTablePanesState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-et-panes");
+		doc.append(parent, root);
+		(root, EditTablePanesState { props, dirty: true, wired_tools: false })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props != props {
+			state.props = props;
+			state.dirty = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.dirty {
+			return;
+		}
+		state.dirty = false;
+		let p = state.props.clone();
+		let sel = p.selected.filter(|&s| s < p.field_len);
+		let at_start = sel.is_none_or(|s| s == 0);
+		let at_end = sel.is_none_or(|s| s + 1 >= p.field_len);
+		let mut field_tools = NodeId::default();
+		let mut key_tools = NodeId::default();
+		let mut fk_tools = NodeId::default();
+		let mut check_tools = NodeId::default();
+		ui!(patch doc, root =>
+			<div class="sq-et-panes">
+				<div class="sq-callout sq-et-notice" role="alert" hidden={p.notice.is_none()}>
+					<i:info/><span>{p.notice.unwrap_or_default()}</span>
+					<span class="acts">
+						<button class="btn sm ghost" on:click={move |doc, _| doc.emit(root, EditTableAct::DismissNotice)}>"OK"</button>
+					</span>
+				</div>
+				<section class="sq-et-pane" aria-label={tr!("sqlite.dialogs_edit_table.fields")} hidden={p.tab != Tab::Fields}>
+					<div ref={&mut field_tools} class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.fields")}>
+						<button class="btn sm" title={tr!("sqlite.dialogs_edit_table.add_field")}
+							on:click={move |doc, _| doc.emit(root, EditTableAct::AddField)}><i:plus/>{tr!("sqlite.dialogs_edit_table.add")}</button>
+						<button class="btn sm ghost" class:dis={sel.is_none()} title={tr!("sqlite.dialogs_edit_table.remove_the_selected_field")}
+							on:click={move |doc, _| doc.emit(root, EditTableAct::RemoveField)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
+						<span class="sq-tool-div"/>
+						<button class="icon-btn" class:dis={at_start} title={tr!("sqlite.dialogs_edit_table.move_to_top")} aria-label={tr!("sqlite.dialogs_edit_table.move_to_top")}
+							on:click={move |doc, _| doc.emit(root, EditTableAct::MoveField(Move::Top))}><i:arrow-down class="flip"/></button>
+						<button class="icon-btn" class:dis={at_start} title={tr!("sqlite.dialogs_edit_table.move_up")} aria-label={tr!("sqlite.dialogs_edit_table.move_up")}
+							on:click={move |doc, _| doc.emit(root, EditTableAct::MoveField(Move::Up))}><i:chev-up/></button>
+						<button class="icon-btn" class:dis={at_end} title={tr!("sqlite.dialogs_edit_table.move_down")} aria-label={tr!("sqlite.dialogs_edit_table.move_down")}
+							on:click={move |doc, _| doc.emit(root, EditTableAct::MoveField(Move::Down))}><i:chev/></button>
+						<button class="icon-btn" class:dis={at_end} title={tr!("sqlite.dialogs_edit_table.move_to_bottom")} aria-label={tr!("sqlite.dialogs_edit_table.move_to_bottom")}
+							on:click={move |doc, _| doc.emit(root, EditTableAct::MoveField(Move::Bottom))}><i:arrow-down/></button>
+						<span class="sq-sp"/>
+						<span class="sq-hint">{tr!("sqlite.dialogs_edit_table.nn_not_null_pk_primary_key_ai")}</span>
+					</div>
+					<FieldsGrid props={p.fields} on:action={move |doc, _, act: &EditTableAct| {
+						doc.emit(root, act.clone());
+						true
+					}}/>
+				</section>
+				<section class="sq-et-pane" aria-label={tr!("sqlite.dialogs_edit_table.constraints")} hidden={p.tab != Tab::Constraints}>
+					<div class="sq-et-group">
+						<div ref={&mut key_tools} class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.keys")}>
+							<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.keys")}</span>
+							<span class="sq-sp"/>
+							<button class="btn sm ghost" on:click={move |doc, _| doc.emit(root, EditTableAct::AddKey(true))}><i:key/>{tr!("sqlite.dialogs_edit_table.primary_key")}</button>
+							<button class="btn sm ghost" on:click={move |doc, _| doc.emit(root, EditTableAct::AddKey(false))}><i:plus/>{tr!("sqlite.dialogs_edit_table.unique")}</button>
+							<button class="btn sm ghost" class:dis={p.chosen[0].is_none()} on:click={move |doc, _| doc.emit(root, EditTableAct::RemoveChosen(0))}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
+						</div>
+						<KeysGrid props={p.keys} on:action={move |doc, _, act: &EditTableAct| {
+							doc.emit(root, act.clone());
+							true
+						}}/>
+					</div>
+					<div class="sq-et-group">
+						<div ref={&mut fk_tools} class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.foreign_keys")}>
+							<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.foreign_keys")}</span>
+							<span class="sq-sp"/>
+							<button class="btn sm ghost" on:click={move |doc, _| doc.emit(root, EditTableAct::AddFk)}><i:link/>{tr!("sqlite.dialogs_edit_table.foreign_key")}</button>
+							<button class="btn sm ghost" class:dis={p.chosen[1].is_none()} on:click={move |doc, _| doc.emit(root, EditTableAct::RemoveChosen(1))}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
+						</div>
+						<FksGrid props={p.fks} on:action={move |doc, _, act: &EditTableAct| {
+							doc.emit(root, act.clone());
+							true
+						}}/>
+					</div>
+					<div class="sq-et-group">
+						<div ref={&mut check_tools} class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.checks")}>
+							<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.checks")}</span>
+							<span class="sq-sp"/>
+							<button class="btn sm ghost" on:click={move |doc, _| doc.emit(root, EditTableAct::AddCheck)}><i:check/>{tr!("sqlite.dialogs_edit_table.check")}</button>
+							<button class="btn sm ghost" class:dis={p.chosen[2].is_none()} on:click={move |doc, _| doc.emit(root, EditTableAct::RemoveChosen(2))}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
+						</div>
+						<ChecksGrid props={p.checks} on:action={move |doc, _, act: &EditTableAct| {
+							doc.emit(root, act.clone());
+							true
+						}}/>
+					</div>
+				</section>
+				<div class="sq-sql-label">"SQL"</div>
+				<pre class="sq-sql" aria-label={tr!("sqlite.dialogs_edit_table.create_statement")}>{p.sql}</pre>
+			</div>
+		);
+		if !state.wired_tools {
+			state.wired_tools = true;
+			for t in [field_tools, key_tools, fk_tools, check_tools] {
+				Toolbar::attach(doc, t);
+			}
+		}
+	}
+}
+
+impl FieldRowItem {
+	fn input(
+		&self,
+		label: &str,
+		value: &str,
+		placeholder: &str,
+		mono: bool,
+		focus_seq: u64,
+	) -> CellInputProps {
+		CellInputProps {
+			data_key: format!("f{}.{label}", self.idx),
+			value: value.to_owned(),
+			placeholder: placeholder.to_owned(),
+			aria_label: label.to_owned(),
+			mono,
+			sync_seq: self.sync_seq,
+			focus_seq,
+		}
+	}
+
+	fn collation_options(&self) -> Vec<SelectOption<String>> {
+		let mut options: Vec<_> = self
+			.collations
+			.iter()
+			.map(|c| SelectOption::new(c.clone(), if c.is_empty() { "—" } else { c.as_str() }))
+			.collect();
+		if !self.collations.contains(&self.collation) {
+			options.push(
+				SelectOption::new(self.collation.clone(), self.collation.clone())
+					.detail(tr!("sqlite.dialogs_edit_table.not_registered")),
+			);
+		}
+		options
+	}
+}
+
+fn field_action(
+	root: NodeId,
+	i: usize,
+	text: Text,
+) -> impl Fn(&mut Document, NodeId, &CellInputAct) -> bool {
+	move |doc, _, act| {
+		let action = match act {
+			CellInputAct::Commit(v) | CellInputAct::Blur(v) => {
+				EditTableAct::CommitFieldText(i, text, v.clone())
+			},
+			CellInputAct::Focus => EditTableAct::SelectField(i),
+		};
+		doc.emit(root, action);
+		true
+	}
+}
+
+fn constraint_action(
+	root: NodeId,
+	ci: usize,
+	commit: fn(usize, String, bool) -> EditTableAct,
+) -> impl Fn(&mut Document, NodeId, &CellInputAct) -> bool {
+	move |doc, _, act| {
+		if let CellInputAct::Commit(v) | CellInputAct::Blur(v) = act {
+			doc.emit(root, commit(ci, v.clone(), matches!(act, CellInputAct::Commit(_))));
+		}
+		true
+	}
+}
+
+fn constraint_name(key: String, name: &str, sync_seq: u64) -> CellInputProps {
+	CellInputProps {
+		data_key: key,
+		value: name.to_owned(),
+		placeholder: tr!("sqlite.dialogs_edit_table.unnamed").into_owned(),
+		aria_label: tr!("sqlite.dialogs_edit_table.constraint_name").into_owned(),
+		sync_seq,
+		..CellInputProps::default()
+	}
+}
+
+struct FieldsGrid;
+
+impl RetainedComponent for FieldsGrid {
+	type Action = EditTableAct;
+	type Props<'a> = FieldsGridProps;
+	type State = (FieldsGridProps, bool);
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-lt");
+		doc.add_class(root, "sq-et-fields");
+		doc.set_attr(root, "role", "grid");
+		doc.set_attr(root, "aria-label", tr!("sqlite.dialogs_edit_table.fields"));
+		doc.style(root).var("--sq-cols", FIELD_COLS);
+		doc.append(parent, root);
+		(root, (props, true))
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.0 != props {
+			state.0 = props;
+			state.1 = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.1 {
+			return;
+		}
+		state.1 = false;
+		let p = &state.0;
+		let empty_props = Empty::default()
+			.size(EmptySize::Inline)
+			.skin(EmptySkin { root: "sq-lt-empty", ..Default::default() })
+			.body(tr!("sqlite.dialogs_edit_table.no_fields_yet_add_one_to_start"));
+		ui!(patch doc, root =>
+			<div class="sq-lt sq-et-fields" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.fields")} style={format!("--sq-cols:{FIELD_COLS}")}>
+				<div class="sq-lt-head" role="row">
+					<span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>{tr!("sqlite.dialogs_edit_table.type")}</span>
+					<span class="c" title={tr!("sqlite.dialogs_edit_table.not_null")}>"NN"</span><span class="c" title={tr!("sqlite.dialogs_edit_table.primary_key")}>"PK"</span>
+					<span class="c" title={tr!("sqlite.dialogs_edit_table.autoincrement")}>"AI"</span><span class="c" title={tr!("sqlite.dialogs_edit_table.unique")}>"U"</span>
+					<span>{tr!("sqlite.dialogs_edit_table.default")}</span><span>{tr!("sqlite.dialogs_edit_table.check")}</span><span>{tr!("sqlite.dialogs_edit_table.collation")}</span><span>{tr!("sqlite.dialogs_edit_table.foreign_key")}</span>
+				</div>
+				if p.rows.is_empty() {
+					<Empty props={empty_props}/>
+				} else {
+					for (i, f) in p.rows.iter().map(|f| (f.idx, f)), key = i {
+						<div class="sq-lt-row" class:on={f.selected} role="row"
+							aria-selected={if f.selected { "true" } else { "false" }}
+							on:pointerdown={move |doc, _| doc.emit(root, EditTableAct::SelectField(i))}>
+							<CellInput props={f.input("Name", &f.name, "name", false, f.name_focus)}
+								on:action={field_action(root, i, Text::Name)}/>
+							<div class="sq-et-ty" data-k={format!("f{i}.type")}>
+								if f.strict {
+									<Select sm options={DATATYPES_STRICT.iter()
+										.map(|t| SelectOption::new((*t).to_owned(), *t)).collect()}
+										value={strict_type(&f.ty)} on:action={move |doc, _, act: &SelectAction| {
+										let SelectAction::Change(t) = act;
+										doc.emit(root, EditTableAct::SetFieldText(i, Text::Type, t.clone()));
+										true
+									}}/>
+								} else {
+									<Combo sm value={f.ty.as_str()} suggestions={f.types.clone()}
+										placeholder={tr!("sqlite.dialogs_edit_table.none")}
+										on:action={move |doc, _, act: &ComboAction| {
+										let ComboAction::Change(t) = act;
+										doc.emit(root, EditTableAct::SetFieldText(i, Text::Type, t.clone()));
+										true
+									}}/>
+								}
+							</div>
+							for (flag, key, label, on) in [
+								(Flag::NotNull, "Not null", tr!("sqlite.dialogs_edit_table.not_null"), f.nn),
+								(Flag::PrimaryKey, "Primary key", tr!("sqlite.dialogs_edit_table.primary_key"), f.pk),
+								(Flag::AutoIncrement, "Autoincrement", tr!("sqlite.dialogs_edit_table.autoincrement"), f.ai),
+								(Flag::Unique, "Unique", tr!("sqlite.dialogs_edit_table.unique"), f.unique),
+							], key = key {
+								<div class="c" data-k={format!("f{i}.{key}")}>
+									<Checkbox props={Checkbox::<()>::default()
+										.aria_label(tr!("sqlite.dialogs_edit_table.label_name", label = &label, name = &f.name))
+										.title(label).checked(on)} on:action={move |doc, _, act: &CheckAction| {
+										let CheckAction::Changed(checked) = *act;
+										doc.emit(root, EditTableAct::SetFieldFlag(i, flag, checked));
+										true
+									}}/>
+								</div>
+							}
+							<CellInput props={f.input("Default", &f.default_shown, "NULL", true, 0)}
+								on:action={field_action(root, i, Text::Default)}/>
+							<CellInput props={f.input("Check", &f.check_expr, "", true, 0)}
+								on:action={field_action(root, i, Text::Check)}/>
+							<div class="sq-et-coll" data-k={format!("f{i}.coll")}>
+								<Select sm options={f.collation_options()} value={f.collation.clone()}
+									on:action={move |doc, _, act: &SelectAction| {
+									let SelectAction::Change(c) = act;
+									doc.emit(root, EditTableAct::SetFieldText(i, Text::Collation, c.clone()));
+									true
+								}}/>
+							</div>
+							<button class="sq-pick" class:empty={f.fk.is_none()} data-k={format!("f{i}.fk")}
+								title={tr!("sqlite.dialogs_edit_table.choose_the_referenced_table_and_column")}
+								on:click={move |doc, ev| doc.emit(root, EditTableAct::OpenFieldFk(i, ev.current))}>
+								<i:link/><span>{match &f.fk {
+									Some(label) => std::borrow::Cow::Borrowed(label.as_str()),
+									None => tr!("sqlite.dialogs_edit_table.none_2"),
+								}}</span>
+							</button>
+						</div>
+					}
+				}
+			</div>
+		);
+	}
+}
+
+struct KeysGrid;
+
+impl RetainedComponent for KeysGrid {
+	type Action = EditTableAct;
+	type Props<'a> = KeysGridProps;
+	type State = (KeysGridProps, bool);
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-lt");
+		doc.add_class(root, "sq-et-keys");
+		doc.set_attr(root, "role", "grid");
+		doc.set_attr(root, "aria-label", tr!("sqlite.dialogs_edit_table.keys"));
+		doc.style(root)
+			.var("--sq-cols", "minmax(150px,1.2fr) 140px minmax(110px,1fr) minmax(200px,2fr)");
+		doc.append(parent, root);
+		(root, (props, true))
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.0 != props {
+			state.0 = props;
+			state.1 = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.1 {
+			return;
+		}
+		state.1 = false;
+		let p = &state.0;
+		let empty_props = Empty::default()
+			.size(EmptySize::Inline)
+			.skin(EmptySkin { root: "sq-lt-empty", ..Default::default() })
+			.body(tr!("sqlite.dialogs_edit_table.no_primary_key_or_unique_keys_over"));
+		ui!(patch doc, root =>
+			<div class="sq-lt sq-et-keys" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.keys")}
+				style="--sq-cols:minmax(150px,1.2fr) 140px minmax(110px,1fr) minmax(200px,2fr)">
+				<div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.columns")}</span><span>{tr!("sqlite.dialogs_edit_table.type")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>"SQL"</span></div>
+				if p.rows.is_empty() {
+					<Empty props={empty_props}/>
+				} else {
+					for (k, row, ci, cols_empty) in p.rows.iter().map(|k| (k, k.row, k.ci, k.columns.is_empty())), key = row {
+						<div class="sq-lt-row" class:on={k.selected} role="row"
+							aria-selected={if k.selected { "true" } else { "false" }}
+							on:pointerdown={move |doc, _| doc.emit(root, EditTableAct::ChooseConstraint(0, row))}>
+							<button class="sq-pick" class:empty={cols_empty} data-k={format!("k{row}.cols")}
+								title={tr!("sqlite.dialogs_edit_table.choose_the_columns")}
+								on:click={move |doc, ev| doc.emit(root, EditTableAct::OpenColumns(Target::Columns(ci), ev.current))}>
+								<i:columns/><span>{if cols_empty { tr!("sqlite.dialogs_edit_table.choose").into_owned() } else { k.columns.clone() }}</span>
+							</button>
+							<div data-k={format!("k{row}.type")}>
+								<Select sm options={vec![
+									SelectOption::new("pk".to_owned(), tr!("sqlite.dialogs_edit_table.primary_key")),
+									SelectOption::new("unique".to_owned(), "Unique"),
+								]} value={if k.pk { "pk" } else { "unique" }.to_owned()}
+									on:action={move |doc, _, act: &SelectAction| {
+									let SelectAction::Change(v) = act;
+									doc.emit(root, EditTableAct::SetKeyKind(ci, v == "pk"));
+									true
+								}}/>
+							</div>
+							<CellInput props={constraint_name(format!("k{row}.name"), &k.name, k.sync_seq)}
+								on:action={constraint_action(root, ci, EditTableAct::CommitConstraintName)}/>
+							<span class="sq-sqlcell" title={k.sql.as_str()}>{k.sql.as_str()}</span>
+						</div>
+					}
+				}
+			</div>
+		);
+	}
+}
+
+struct FksGrid;
+
+impl RetainedComponent for FksGrid {
+	type Action = EditTableAct;
+	type Props<'a> = FksGridProps;
+	type State = (FksGridProps, bool);
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-lt");
+		doc.add_class(root, "sq-et-fks");
+		doc.set_attr(root, "role", "grid");
+		doc.set_attr(root, "aria-label", tr!("sqlite.dialogs_edit_table.foreign_keys"));
+		doc.style(root).var(
+			"--sq-cols",
+			"minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)",
+		);
+		doc.append(parent, root);
+		(root, (props, true))
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.0 != props {
+			state.0 = props;
+			state.1 = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.1 {
+			return;
+		}
+		state.1 = false;
+		let p = &state.0;
+		let empty_props = Empty::default()
+			.size(EmptySize::Inline)
+			.skin(EmptySkin { root: "sq-lt-empty", ..Default::default() })
+			.body(tr!("sqlite.dialogs_edit_table.no_foreign_keys"));
+		ui!(patch doc, root =>
+			<div class="sq-lt sq-et-fks" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.foreign_keys")}
+				style="--sq-cols:minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)">
+				<div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.columns")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>{tr!("sqlite.dialogs_edit_table.references")}</span><span>"SQL"</span></div>
+				if p.rows.is_empty() {
+					<Empty props={empty_props}/>
+				} else {
+					for (fk, row, ci, cols_empty) in p.rows.iter().map(|fk| (fk, fk.row, fk.ci, fk.columns.is_empty())), key = row {
+						<div class="sq-lt-row" class:on={fk.selected} role="row"
+							aria-selected={if fk.selected { "true" } else { "false" }}
+							on:pointerdown={move |doc, _| doc.emit(root, EditTableAct::ChooseConstraint(1, row))}>
+							<button class="sq-pick" class:empty={cols_empty} data-k={format!("fk{row}.cols")}
+								title={tr!("sqlite.dialogs_edit_table.choose_the_columns")}
+								on:click={move |doc, ev| doc.emit(root, EditTableAct::OpenColumns(Target::Columns(ci), ev.current))}>
+								<i:columns/><span>{if cols_empty { tr!("sqlite.dialogs_edit_table.choose").into_owned() } else { fk.columns.clone() }}</span>
+							</button>
+							<CellInput props={constraint_name(format!("fk{row}.name"), &fk.name, fk.sync_seq)}
+								on:action={constraint_action(root, ci, EditTableAct::CommitConstraintName)}/>
+							<button class="sq-pick" class:empty={fk.target.is_none()} data-k={format!("fk{row}.ref")}
+								on:click={move |doc, ev| doc.emit(root, EditTableAct::OpenFkTarget(ci, ev.current))}>
+								<i:link/><span>{match &fk.target {
+									Some(label) => std::borrow::Cow::Borrowed(label.as_str()),
+									None => tr!("sqlite.dialogs_edit_table.choose"),
+								}}</span>
+							</button>
+							<span class="sq-sqlcell" title={fk.sql.clone()}>{fk.sql.clone()}</span>
+						</div>
+					}
+				}
+			</div>
+		);
+	}
+}
+
+struct ChecksGrid;
+
+impl RetainedComponent for ChecksGrid {
+	type Action = EditTableAct;
+	type Props<'a> = ChecksGridProps;
+	type State = (ChecksGridProps, bool);
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-lt");
+		doc.add_class(root, "sq-et-checks");
+		doc.set_attr(root, "role", "grid");
+		doc.set_attr(root, "aria-label", tr!("sqlite.dialogs_edit_table.checks"));
+		doc.style(root)
+			.var("--sq-cols", "minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)");
+		doc.append(parent, root);
+		(root, (props, true))
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.0 != props {
+			state.0 = props;
+			state.1 = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.1 {
+			return;
+		}
+		state.1 = false;
+		let p = &state.0;
+		let empty_props = Empty::default()
+			.size(EmptySize::Inline)
+			.skin(EmptySkin { root: "sq-lt-empty", ..Default::default() })
+			.body(tr!("sqlite.dialogs_edit_table.no_table_checks"));
+		ui!(patch doc, root =>
+			<div class="sq-lt sq-et-checks" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.checks")}
+				style="--sq-cols:minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)">
+				<div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.check")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>"SQL"</span></div>
+				if p.rows.is_empty() {
+					<Empty props={empty_props}/>
+				} else {
+					for (chk, row, ci) in p.rows.iter().map(|chk| (chk, chk.row, chk.ci)), key = row {
+						<div class="sq-lt-row" class:on={chk.selected} role="row"
+							aria-selected={if chk.selected { "true" } else { "false" }}
+							on:pointerdown={move |doc, _| doc.emit(root, EditTableAct::ChooseConstraint(2, row))}>
+							<CellInput props={CellInputProps {
+								data_key: format!("c{row}.expr"),
+								value: chk.expr.clone(),
+								placeholder: tr!("sqlite.dialogs_edit_table.expression").into_owned(),
+								aria_label: tr!("sqlite.dialogs_edit_table.check_expression").into_owned(),
+								mono: true,
+								sync_seq: chk.sync_seq,
+								focus_seq: 0,
+							}} on:action={constraint_action(root, ci, EditTableAct::CommitCheckExpr)}/>
+							<CellInput props={constraint_name(format!("c{row}.name"), &chk.name, chk.sync_seq)}
+								on:action={constraint_action(root, ci, EditTableAct::CommitConstraintName)}/>
+							<span class="sq-sqlcell" title={chk.sql.as_str()}>{chk.sql.as_str()}</span>
+						</div>
+					}
+				}
+			</div>
+		);
+	}
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct CellInputProps {
+	data_key:    String,
+	value:       String,
+	placeholder: String,
+	aria_label:  String,
+	mono:        bool,
+	sync_seq:    u64,
+	focus_seq:   u64,
+}
+
+#[derive(Clone)]
+enum CellInputAct {
+	Commit(String),
+	Blur(String),
+	Focus,
+}
+
+struct CellInputState {
+	props:          CellInputProps,
+	dirty:          bool,
+	last_sync_seq:  u64,
+	last_focus_seq: u64,
+}
+
+struct CellInput;
+
+impl RetainedComponent for CellInput {
+	type Action = CellInputAct;
+	type Props<'a> = CellInputProps;
+	type State = CellInputState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let input = doc.create(Tag::Input);
+		doc.add_class(input, "sq-in");
+		doc.toggle_class(input, "mono", props.mono);
+		doc.set_attr(input, "data-k", props.data_key.clone());
+		doc.set_attr(input, "spellcheck", "false");
+		doc.set_attr(input, "autocomplete", "off");
+		doc.set_attr(input, "placeholder", props.placeholder.clone());
+		doc.set_attr(input, "aria-label", props.aria_label.clone());
+		doc.set_input_value(input, &props.value);
+		let last_sync_seq = props.sync_seq;
+		let last_focus_seq = props.focus_seq;
+		doc.append(parent, input);
+		if last_focus_seq != 0 {
+			doc.focus(input);
+			doc.select_input(input);
+		}
+		doc.on(input, EventKind::KeyDown, move |doc, ev| {
+			if ev.key == Some(Key::Enter) {
+				let v = doc.input_value(input).to_owned();
+				ev.stop();
+				ev.prevent();
+				doc.emit(input, CellInputAct::Commit(v));
+			}
+		});
+		doc.on(input, EventKind::Blur, move |doc, _| {
+			let v = doc.input_value(input).to_owned();
+			doc.emit(input, CellInputAct::Blur(v));
+		});
+		doc.on(input, EventKind::Focus, move |doc, _| {
+			doc.emit(input, CellInputAct::Focus);
+		});
+		(input, CellInputState { props, dirty: false, last_sync_seq, last_focus_seq })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props != props {
+			state.props = props;
+			state.dirty = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.dirty {
+			return;
+		}
+		state.dirty = false;
+		let p = &state.props;
+		doc.toggle_class(root, "mono", p.mono);
+		doc.set_attr(root, "data-k", p.data_key.clone());
+		doc.set_attr(root, "placeholder", p.placeholder.clone());
+		doc.set_attr(root, "aria-label", p.aria_label.clone());
+		if state.last_sync_seq != p.sync_seq
+			|| (doc.focused() != Some(root) && doc.input_value(root) != p.value)
+		{
+			state.last_sync_seq = p.sync_seq;
+			doc.set_input_value(root, &p.value);
+		}
+		if state.last_focus_seq != p.focus_seq {
+			state.last_focus_seq = p.focus_seq;
+			if p.focus_seq != 0 {
+				doc.focus(root);
+				doc.select_input(root);
+			}
+		}
+	}
+}
+
+/// Handles actions emitted by [`EditTablePanes`].
+fn handle_panes_action(app: &mut Tern, id: u64, act: EditTableAct) {
+	match act {
+		EditTableAct::DismissNotice => notify(app, id, None),
+		EditTableAct::AddField => add_field(app, id),
+		EditTableAct::RemoveField => ask_remove(app, id),
+		EditTableAct::MoveField(to) => move_selected(app, id, to),
+		EditTableAct::SelectField(i) => select_quiet(app, id, i),
+		EditTableAct::CommitFieldText(i, what, v) => commit_text(app, id, i, what, &v),
+		EditTableAct::SetFieldText(i, what, v) => set_text(app, id, i, what, &v),
+		EditTableAct::SetFieldFlag(i, flag, on) => set_flag(app, id, i, flag, on),
+		EditTableAct::OpenFieldFk(i, anchor) => open_field_fk(app, id, i, anchor),
+		EditTableAct::AddKey(pk) => add_key(app, id, pk),
+		EditTableAct::AddFk => add_fk(app, id),
+		EditTableAct::AddCheck => add_check(app, id),
+		EditTableAct::RemoveChosen(kind) => remove_chosen(app, id, kind),
+		EditTableAct::ChooseConstraint(kind, row) => choose(app, id, kind, row),
+		EditTableAct::OpenColumns(target, anchor) => open_columns(app, id, target, anchor),
+		EditTableAct::SetKeyKind(ci, pk) => {
+			update(app, id, move |d| d.model.set_key_kind(ci, pk));
+		},
+		EditTableAct::OpenFkTarget(ci, anchor) => open_fk_target(app, id, ci, anchor),
+		EditTableAct::CommitConstraintName(ci, v, enter) => {
+			if enter {
 				update(app, id, move |d| {
-					d.model.schema = s;
+					d.model.set_constraint_name(ci, v.trim());
 					Ok(())
 				});
-			}),
-		ui,
-		schema_row.control,
-	);
-	let opts = form::row(ui, right, &tr!("sqlite.dialogs_edit_table.options"));
-	let rowid = Component::mount(
-		Checkbox::<Tern>::default()
-			.label(tr!("sqlite.dialogs_edit_table.without_rowid"))
-			.checked(model.table.without_rowid)
-			.title(
-				"WITHOUT ROWID: the primary key is the storage key (needs a primary key without \
-				 autoincrement)",
-			)
-			.on_change(move |app: &mut Tern, &on| {
-				update(app, id, move |d| d.model.set_without_rowid(on));
-			}),
-		ui,
-		opts.control,
-	);
-	let strict = Component::mount(
-		Checkbox::<Tern>::default()
-			.label(tr!("sqlite.dialogs_edit_table.strict"))
-			.checked(model.table.strict)
-			.title(tr!("sqlite.dialogs_edit_table.strict_values_must_match_the_column_types"))
-			.on_change(move |app: &mut Tern, &on| {
+			} else {
+				update_light(app, id, move |d| d.model.set_constraint_name(ci, v.trim()));
+			}
+		},
+		EditTableAct::CommitCheckExpr(ci, v, enter) => {
+			if enter {
 				update(app, id, move |d| {
-					d.model.set_strict(on);
+					d.model.set_check_expr(ci, &v);
 					Ok(())
 				});
-			}),
-		ui,
-		opts.control,
+			} else {
+				update_light(app, id, move |d| d.model.set_check_expr(ci, &v));
+			}
+		},
+	}
+}
+
+/// The grid columns of the field rows.
+const FIELD_COLS: &str = "minmax(132px,1.3fr) 128px 30px 30px 30px 30px minmax(96px,1fr) \
+                          minmax(96px,1fr) 118px minmax(150px,1.4fr)";
+
+/// Redraws everything from the model.
+fn render(ui: &mut Document, id: u64, d: &EditTable) {
+	render_head(ui, id, d);
+	let strict = d.model.table.strict;
+	let fields = d
+		.model
+		.table
+		.fields
+		.iter()
+		.enumerate()
+		.map(|(i, f)| {
+			let mut types: Vec<String> = DATATYPES.iter().map(|t| (*t).to_owned()).collect();
+			if !f.ty.is_empty() && !types.iter().any(|t| t.eq_ignore_ascii_case(&f.ty)) {
+				types.push(f.ty.clone());
+			}
+			FieldRowItem {
+				idx: i,
+				selected: d.selected == Some(i),
+				strict,
+				name: f.name.clone(),
+				ty: f.ty.clone(),
+				types,
+				nn: d.model.flag(i, Flag::NotNull),
+				pk: d.model.flag(i, Flag::PrimaryKey),
+				ai: d.model.flag(i, Flag::AutoIncrement),
+				unique: d.model.flag(i, Flag::Unique),
+				default_shown: f.default_value().map_or_default(default_shown),
+				check_expr: f.check_expr().unwrap_or_default().to_owned(),
+				collation: f.collation().unwrap_or_default().to_owned(),
+				collations: d.collations.clone(),
+				fk: d
+					.model
+					.table
+					.foreign_key_for(&f.name)
+					.map(ForeignKey::target_sql),
+				sync_seq: d.sync_seq,
+				name_focus: d
+					.focus_field_name
+					.filter(|(idx, _)| *idx == i)
+					.map_or(0, |(_, s)| s),
+			}
+		})
+		.collect();
+	let keys = d
+		.model
+		.of_kind(0)
+		.into_iter()
+		.enumerate()
+		.map(|(row, ci)| {
+			let c = &d.model.table.constraints[ci];
+			KeyRowItem {
+				row,
+				ci,
+				selected: d.chosen[0] == Some(row),
+				columns: c.columns().join(","),
+				pk: matches!(c, Constraint::PrimaryKey(_)),
+				name: c.name().to_owned(),
+				sql: c.sql(),
+				sync_seq: d.sync_seq,
+			}
+		})
+		.collect();
+	let fks = d
+		.model
+		.of_kind(1)
+		.into_iter()
+		.enumerate()
+		.filter_map(|(row, ci)| {
+			let c = &d.model.table.constraints[ci];
+			let Constraint::ForeignKey(fk) = c else {
+				return None;
+			};
+			Some(FkRowItem {
+				row,
+				ci,
+				selected: d.chosen[1] == Some(row),
+				columns: fk.columns.join(","),
+				name: fk.name.clone(),
+				target: (!fk.table.is_empty()).then(|| fk.target_sql()),
+				sql: c.sql(),
+				sync_seq: d.sync_seq,
+			})
+		})
+		.collect();
+	let checks = d
+		.model
+		.of_kind(2)
+		.into_iter()
+		.enumerate()
+		.filter_map(|(row, ci)| {
+			let c = &d.model.table.constraints[ci];
+			let Constraint::Check(check) = c else {
+				return None;
+			};
+			Some(CheckRowItem {
+				row,
+				ci,
+				selected: d.chosen[2] == Some(row),
+				expr: check.expr.clone(),
+				name: check.name.clone(),
+				sql: c.sql(),
+				sync_seq: d.sync_seq,
+			})
+		})
+		.collect();
+	let panes_props = EditTablePanesProps {
+		tab:       d.tab,
+		notice:    d.notice.clone(),
+		selected:  d.selected,
+		field_len: d.model.table.fields.len(),
+		chosen:    d.chosen,
+		fields:    FieldsGridProps { selected: d.selected, rows: fields },
+		keys:      KeysGridProps { rows: keys },
+		fks:       FksGridProps { rows: fks },
+		checks:    ChecksGridProps { rows: checks },
+		sql:       d.model.sql(),
+	};
+	ui!(retain ui, d.handle.body =>
+		<EditTablePanes props={panes_props} on:action={move |doc, _, act: &EditTableAct| {
+			let act = act.clone();
+			crate::view::defer(doc, move |app| handle_panes_action(app, id, act));
+			true
+		}}/>
 	);
-	let conflict_row = form::row(ui, right, &tr!("sqlite.dialogs_edit_table.on_conflict"));
+	phone::render(ui, id, d);
+}
+
+/// The head controls and primary button.
+fn render_head(ui: &mut Document, id: u64, d: &EditTable) {
+	let schemata: Vec<SelectOption<String>> = d
+		.schemata
+		.iter()
+		.map(|s| SelectOption::new(s.clone(), s.clone()))
+		.collect();
 	let mut conflicts = vec![
 		SelectOption::new(String::new(), tr!("sqlite.dialogs_edit_table.default")).detail("ABORT"),
 	];
@@ -1112,560 +1952,111 @@ fn mount_body(
 			.iter()
 			.map(|c| SelectOption::new(c.as_str().to_owned(), c.as_str())),
 	);
-	let current = model
-		.table
-		.primary_key()
-		.and_then(|pk| pk.conflict)
-		.map_or_default(|c| c.as_str().to_owned());
-	let conflict = Component::mount(
-		Select::<Tern, String>::default()
-			.options(conflicts)
-			.value(current)
-			.on_change(move |app: &mut Tern, c: &String| {
-				let c = Conflict::parse(c);
-				update(app, id, move |d| d.model.set_conflict(c));
-			}),
-		ui,
-		conflict_row.control,
-	);
-	let mut conflict_row = conflict_row;
-	conflict_row.set_help(ui, Some("The primary key's ON CONFLICT"));
-	let r = ui!(ui, handle.body =>
-		<div class="sq-et-panes">
-			<div ref=notice class="sq-callout sq-et-notice" role="alert" hidden="">
-				<i:info/><span ref=notice_t/>
-				<span class="acts"><button class="btn sm ghost" on:click={move |app: &mut Tern, _| notify(app, id, None)}>"OK"</button></span>
-			</div>
-			<section ref=fields class="sq-et-pane" aria-label={tr!("sqlite.dialogs_edit_table.fields")}>
-				<div ref=field_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.fields")}>
-					<button class="btn sm" title={tr!("sqlite.dialogs_edit_table.add_field")} on:click={move |app: &mut Tern, _| add_field(app, id)}><i:plus/>{tr!("sqlite.dialogs_edit_table.add")}</button>
-					<button ref=remove class="btn sm ghost" title={tr!("sqlite.dialogs_edit_table.remove_the_selected_field")}
-						on:click={move |app: &mut Tern, _| ask_remove(app, id)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
-					<span class="sq-tool-div"/>
-					<button ref=top class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_to_top")} aria-label={tr!("sqlite.dialogs_edit_table.move_to_top")}
-						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Top)}><i:arrow-down class="flip"/></button>
-					<button ref=up class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_up")} aria-label={tr!("sqlite.dialogs_edit_table.move_up")}
-						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Up)}><i:chev-up/></button>
-					<button ref=down class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_down")} aria-label={tr!("sqlite.dialogs_edit_table.move_down")}
-						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Down)}><i:chev/></button>
-					<button ref=bottom class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_to_bottom")} aria-label={tr!("sqlite.dialogs_edit_table.move_to_bottom")}
-						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Bottom)}><i:arrow-down/></button>
-					<span class="sq-sp"/>
-					<span class="sq-hint">{tr!("sqlite.dialogs_edit_table.nn_not_null_pk_primary_key_ai")}</span>
-				</div>
-				<div ref=rows class="sq-lt sq-et-fields" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.fields")}/>
-			</section>
-			<section ref=cons class="sq-et-pane" aria-label={tr!("sqlite.dialogs_edit_table.constraints")} hidden="">
-				<div class="sq-et-group">
-					<div ref=key_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.keys")}>
-						<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.keys")}</span>
-						<span class="sq-sp"/>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_key(app, id, true)}><i:key/>{tr!("sqlite.dialogs_edit_table.primary_key")}</button>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_key(app, id, false)}><i:plus/>{tr!("sqlite.dialogs_edit_table.unique")}</button>
-						<button ref=rm_key class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 0)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
-					</div>
-					<div ref=keys class="sq-lt sq-et-keys" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.keys")}/>
-				</div>
-				<div class="sq-et-group">
-					<div ref=fk_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.foreign_keys")}>
-						<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.foreign_keys")}</span>
-						<span class="sq-sp"/>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_fk(app, id)}><i:link/>{tr!("sqlite.dialogs_edit_table.foreign_key")}</button>
-						<button ref=rm_fk class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 1)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
-					</div>
-					<div ref=fks class="sq-lt sq-et-fks" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.foreign_keys")}/>
-				</div>
-				<div class="sq-et-group">
-					<div ref=check_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.checks")}>
-						<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.checks")}</span>
-						<span class="sq-sp"/>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_check(app, id)}><i:check/>{tr!("sqlite.dialogs_edit_table.check")}</button>
-						<button ref=rm_check class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 2)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
-					</div>
-					<div ref=checks class="sq-lt sq-et-checks" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.checks")}/>
-				</div>
-			</section>
-			<div class="sq-sql-label">"SQL"</div>
-			<pre ref=sql class="sq-sql" aria-label={tr!("sqlite.dialogs_edit_table.create_statement")}/>
-		</div>
-	);
-	for root in [r.field_tools, r.key_tools, r.fk_tools, r.check_tools] {
-		Toolbar::attach(ui, root);
-	}
-	Nodes {
-		#[cfg(native)]
-		name,
-		schema,
-		rowid,
-		strict,
-		conflict,
-		fields: r.fields,
-		cons: r.cons,
-		rows: r.rows,
-		tools: [r.remove, r.top, r.up, r.down, r.bottom],
-		lists: [r.keys, r.fks, r.checks],
-		removes: [r.rm_key, r.rm_fk, r.rm_check],
-		sql: r.sql,
-		notice: r.notice,
-		notice_t: r.notice_t,
-	}
-}
-
-/// The grid columns of the field rows.
-const FIELD_COLS: &str = "minmax(132px,1.3fr) 128px 30px 30px 30px 30px minmax(96px,1fr) \
-                          minmax(96px,1fr) 118px minmax(150px,1.4fr)";
-
-/// Redraws everything from the model, keeping focus where it was.
-fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
-	let root = d.handle.card;
-	let focus = focused_key(ui, root);
-	render_fields(ui, id, d);
-	render_constraints(ui, id, d);
-	render_head(ui, d);
-	if let Some(key) = focus {
-		refocus(ui, root, &key);
-	}
-	phone::render(ui, id, d);
-}
-
-/// The preview, the head controls and the primary button.
-fn render_head(ui: &mut Ui<Tern>, d: &EditTable) {
-	ui.set_text(d.n.sql, &d.model.sql());
-	d.n.rowid.set_state(ui, d.model.table.without_rowid);
-	d.n.strict.set_state(ui, d.model.table.strict);
 	let conflict = d
 		.model
 		.table
 		.primary_key()
 		.and_then(|pk| pk.conflict)
 		.map_or_default(|c| c.as_str().to_owned());
-	d.n.conflict.set_value(ui, Some(conflict));
-	d.n.schema.set_value(ui, Some(d.model.schema.clone()));
+	ui!(retain ui, d.handle.body =>
+		<div class="sq-et-head">
+			<div class="fm-cols">
+				<div class="fm-rows">
+					<div class="fm-row">
+						<label class="fm-lbl" part="label">{tr!("sqlite.dialogs_edit_table.name")}</label>
+						<div class="fm-cell">
+							<div class="fm-ctl" part="control">
+								<TextField value={d.model.table.name.as_str()}
+									placeholder={tr!("sqlite.dialogs_edit_table.table_name")}
+									on:action={move |doc, _, act: &FieldAction| {
+										if let FieldAction::Input(v) = act {
+											let v = v.clone();
+											crate::view::defer(doc, move |app| set_table_name(app, id, &v));
+										}
+										true
+									}}/>
+							</div>
+							<p class="fm-note" part="note" hidden/>
+						</div>
+					</div>
+					<div class="fm-row">
+						<label class="fm-lbl" part="label">{tr!("sqlite.dialogs_edit_table.schema")}</label>
+						<div class="fm-cell">
+							<div class="fm-ctl" part="control">
+								<Select options={schemata} value={d.model.schema.clone()}
+									on:action={move |doc, _, act: &SelectAction| {
+										let SelectAction::Change(s) = act;
+										let s = s.clone();
+										crate::view::defer(doc, move |app| {
+											update(app, id, move |d| {
+												d.model.schema = s;
+												Ok(())
+											});
+										});
+										true
+									}}/>
+							</div>
+							<p class="fm-note" part="note" hidden/>
+						</div>
+					</div>
+				</div>
+				<div class="fm-rows">
+					<div class="fm-row">
+						<label class="fm-lbl" part="label">{tr!("sqlite.dialogs_edit_table.options")}</label>
+						<div class="fm-cell">
+							<div class="fm-ctl" part="control">
+								<Checkbox label={tr!("sqlite.dialogs_edit_table.without_rowid")}
+									checked={d.model.table.without_rowid}
+									title="WITHOUT ROWID: the primary key is the storage key (needs a primary key without autoincrement)"
+									on:action={move |doc, _, act: &CheckAction| {
+										let CheckAction::Changed(on) = *act;
+										crate::view::defer(doc, move |app| update(app, id, move |d| d.model.set_without_rowid(on)));
+										true
+									}}/>
+								<Checkbox label={tr!("sqlite.dialogs_edit_table.strict")}
+									checked={d.model.table.strict}
+									title={tr!("sqlite.dialogs_edit_table.strict_values_must_match_the_column_types")}
+									on:action={move |doc, _, act: &CheckAction| {
+										let CheckAction::Changed(on) = *act;
+										crate::view::defer(doc, move |app| {
+											update(app, id, move |d| {
+												d.model.set_strict(on);
+												Ok(())
+											});
+										});
+										true
+									}}/>
+							</div>
+							<p class="fm-note" part="note" hidden/>
+						</div>
+					</div>
+					<div class="fm-row">
+						<label class="fm-lbl" part="label">{tr!("sqlite.dialogs_edit_table.on_conflict")}</label>
+						<div class="fm-cell">
+							<div class="fm-ctl" part="control">
+								<Select options={conflicts} value={conflict}
+									on:action={move |doc, _, act: &SelectAction| {
+										let SelectAction::Change(c) = act;
+										let c = Conflict::parse(c);
+										crate::view::defer(doc, move |app| update(app, id, move |d| d.model.set_conflict(c)));
+										true
+									}}/>
+							</div>
+							<p class="fm-note" part="note">"The primary key's ON CONFLICT"</p>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	);
 	d.handle.set_primary_enabled(ui, d.model.valid());
-	match &d.notice {
-		Some(text) => {
-			ui.set_text(d.n.notice_t, text);
-			ui.remove_attr(d.n.notice, "hidden");
-		},
-		None => ui.set_attr(d.n.notice, "hidden", ""),
-	}
-	let n = d.model.table.fields.len();
-	let sel = d.selected.filter(|&s| s < n);
-	let [remove, top, up, down, bottom] = d.n.tools;
-	ui.toggle_class(remove, "dis", sel.is_none());
-	ui.toggle_class(top, "dis", sel.is_none_or(|s| s == 0));
-	ui.toggle_class(up, "dis", sel.is_none_or(|s| s == 0));
-	ui.toggle_class(down, "dis", sel.is_none_or(|s| s + 1 >= n));
-	ui.toggle_class(bottom, "dis", sel.is_none_or(|s| s + 1 >= n));
-	for (k, node) in d.n.removes.iter().enumerate() {
-		ui.toggle_class(*node, "dis", d.chosen[k].is_none());
-	}
-	set_hidden(ui, d.n.fields, d.tab != Tab::Fields);
-	set_hidden(ui, d.n.cons, d.tab != Tab::Constraints);
-}
-
-/// Shows or hides `node`.
-fn set_hidden(ui: &mut Ui<Tern>, node: NodeId, hidden: bool) {
-	if hidden {
-		ui.set_attr(node, "hidden", "");
-	} else {
-		ui.remove_attr(node, "hidden");
-	}
 }
 
 /// `node`'s `data-k`.
-fn data_key(ui: &Ui<Tern>, node: NodeId) -> Option<String> {
+#[cfg(native)]
+fn data_key(ui: &Document, node: NodeId) -> Option<String> {
 	ui.attr(node, "data-k")
 		.and_then(|v| v.text().map(std::borrow::Cow::into_owned))
-}
-
-/// The focused control's `data-k` under `root`.
-fn focused_key(ui: &Ui<Tern>, root: NodeId) -> Option<String> {
-	let f = ui.focused()?;
-	std::iter::once(f)
-		.chain(ui.ancestors(f))
-		.take_while(|&n| n != root)
-		.find_map(|n| data_key(ui, n))
-}
-
-/// Focuses the control marked `data-k=key` under `root` (or its first
-/// focusable part).
-fn refocus(ui: &mut Ui<Tern>, root: NodeId, key: &str) {
-	let mut stack = vec![root];
-	while let Some(n) = stack.pop() {
-		if data_key(ui, n).as_deref() == Some(key) {
-			let target = first_focusable(ui, n).unwrap_or(n);
-			ui.focus(target);
-			return;
-		}
-		stack.extend(ui.children(n).iter().rev().copied());
-	}
-}
-
-/// `node` or its first descendant that takes focus (an input, button or
-/// `tabindex`).
-fn first_focusable(ui: &Ui<Tern>, node: NodeId) -> Option<NodeId> {
-	let mut stack = vec![node];
-	while let Some(n) = stack.pop() {
-		let tag = ui.node(n).tag();
-		let tabbable = ui
-			.attr(n, "tabindex")
-			.and_then(|t| t.text())
-			.is_some_and(|t| t != "-1");
-		if matches!(tag, Some(Tag::Input | Tag::Button | Tag::Textarea)) || tabbable {
-			return Some(n);
-		}
-		stack.extend(ui.children(n).iter().rev().copied());
-	}
-	None
-}
-
-/// The field rows.
-fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
-	let list = d.n.rows;
-	ui.clear_children(list);
-	ui.style(list).var("--sq-cols", FIELD_COLS);
-	ui!(ui, list =>
-		<div class="sq-lt-head" role="row">
-			<span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>{tr!("sqlite.dialogs_edit_table.type")}</span>
-			<span class="c" title={tr!("sqlite.dialogs_edit_table.not_null")}>"NN"</span><span class="c" title={tr!("sqlite.dialogs_edit_table.primary_key")}>"PK"</span>
-			<span class="c" title={tr!("sqlite.dialogs_edit_table.autoincrement")}>"AI"</span><span class="c" title={tr!("sqlite.dialogs_edit_table.unique")}>"U"</span>
-			<span>{tr!("sqlite.dialogs_edit_table.default")}</span><span>{tr!("sqlite.dialogs_edit_table.check")}</span><span>{tr!("sqlite.dialogs_edit_table.collation")}</span><span>{tr!("sqlite.dialogs_edit_table.foreign_key")}</span>
-		</div>
-	);
-	if d.model.table.fields.is_empty() {
-		Component::mount(
-			Empty::<Tern>::default()
-				.size(EmptySize::Inline)
-				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body(tr!("sqlite.dialogs_edit_table.no_fields_yet_add_one_to_start")),
-			ui,
-			list,
-		);
-	}
-	let strict = d.model.table.strict;
-	for (i, f) in d.model.table.fields.iter().enumerate() {
-		let on = d.selected == Some(i);
-		let row = ui!(ui, list =>
-			<div class="sq-lt-row" class:on={on} role="row" aria-selected={if on { "true" } else { "false" }}
-				on:pointerdown={move |app: &mut Tern, _| select_quiet(app, id, i)}/>
-		);
-		let row = row.root;
-		text_input(ui, id, row, i, Text::Name, &f.name, "name");
-		// Type: a free combo, or STRICT's fixed list.
-		let ty_cell = ui!(ui, row => <div class="sq-et-ty" data-k={format!("f{i}.type")}/>).root;
-		if strict {
-			Component::mount(
-				Select::<Tern, String>::default()
-					.options(
-						DATATYPES_STRICT
-							.iter()
-							.map(|t| SelectOption::new((*t).to_owned(), *t))
-							.collect(),
-					)
-					.value(strict_type(&f.ty))
-					.sm(true)
-					.on_change(move |app: &mut Tern, t: &String| set_text(app, id, i, Text::Type, t)),
-				ui,
-				ty_cell,
-			);
-		} else {
-			let mut types: Vec<String> = DATATYPES.iter().map(|t| (*t).to_owned()).collect();
-			if !f.ty.is_empty() && !types.iter().any(|t| t.eq_ignore_ascii_case(&f.ty)) {
-				types.push(f.ty.clone());
-			}
-			Component::mount(
-				Combo::<Tern>::default()
-					.value(f.ty.clone())
-					.suggestions(types)
-					.sm(true)
-					.placeholder(tr!("sqlite.dialogs_edit_table.none"))
-					.on_change(move |app: &mut Tern, t: &str| set_text(app, id, i, Text::Type, t)),
-				ui,
-				ty_cell,
-			);
-		}
-		for (flag, key, label) in [
-			(Flag::NotNull, "Not null", tr!("sqlite.dialogs_edit_table.not_null")),
-			(Flag::PrimaryKey, "Primary key", tr!("sqlite.dialogs_edit_table.primary_key")),
-			(Flag::AutoIncrement, "Autoincrement", tr!("sqlite.dialogs_edit_table.autoincrement")),
-			(Flag::Unique, "Unique", tr!("sqlite.dialogs_edit_table.unique")),
-		] {
-			let cell = ui!(ui, row => <div class="c" data-k={format!("f{i}.{key}")}/>).root;
-			Component::mount(
-				Checkbox::<Tern>::default()
-					.aria_label(tr!(
-						"sqlite.dialogs_edit_table.label_name",
-						label = &label,
-						name = &f.name
-					))
-					.title(label)
-					.checked(d.model.flag(i, flag))
-					.on_change(move |app: &mut Tern, &on| set_flag(app, id, i, flag, on)),
-				ui,
-				cell,
-			);
-		}
-		text_input(
-			ui,
-			id,
-			row,
-			i,
-			Text::Default,
-			&f.default_value().map_or_default(default_shown),
-			"NULL",
-		);
-		text_input(ui, id, row, i, Text::Check, f.check_expr().unwrap_or_default(), "");
-		let coll_cell = ui!(ui, row => <div class="sq-et-coll" data-k={format!("f{i}.coll")}/>).root;
-		let current = f.collation().unwrap_or_default().to_owned();
-		let mut options: Vec<SelectOption<String>> = d
-			.collations
-			.iter()
-			.map(|c| SelectOption::new(c.clone(), if c.is_empty() { "—" } else { c.as_str() }))
-			.collect();
-		if !d.collations.contains(&current) {
-			options.push(
-				SelectOption::new(current.clone(), current.clone())
-					.detail(tr!("sqlite.dialogs_edit_table.not_registered")),
-			);
-		}
-		Component::mount(
-			Select::<Tern, String>::default()
-				.options(options)
-				.value(current)
-				.sm(true)
-				.on_change(move |app: &mut Tern, c: &String| set_text(app, id, i, Text::Collation, c)),
-			ui,
-			coll_cell,
-		);
-		let fk = d
-			.model
-			.table
-			.foreign_key_for(&f.name)
-			.map(ForeignKey::target_sql);
-		let empty = fk.is_none();
-		let pick = ui!(ui, row =>
-			<button class="sq-pick" class:empty={empty} data-k={format!("f{i}.fk")}
-				title={tr!("sqlite.dialogs_edit_table.choose_the_referenced_table_and_column")}
-				on:click={move |app: &mut Tern, ev| open_field_fk(app, id, i, ev.current)}>
-				<i:link/><span>{fk.unwrap_or_else(|| tr!("sqlite.dialogs_edit_table.none_2").into_owned())}</span>
-			</button>
-		);
-		let _ = pick;
-	}
-}
-
-/// A text cell of field `i` (`what`) committing on ⏎ or leaving it.
-fn text_input(
-	ui: &mut Ui<Tern>,
-	id: u64,
-	row: NodeId,
-	i: usize,
-	what: Text,
-	value: &str,
-	placeholder: &str,
-) {
-	let key = format!("f{i}.{what:?}");
-	let input = ui!(ui, row =>
-		<input class="sq-in" data-k={key} spellcheck="false" autocomplete="off"
-			placeholder={placeholder.to_owned()} aria-label={format!("{what:?}")}
-			on:keydown={move |app: &mut Tern, ev: &mut Event| {
-				if ev.key == Some(Key::Enter) {
-					let v = app.ui.input_value(ev.current).to_owned();
-					ev.stop();
-					ev.prevent();
-					commit_text(app, id, i, what, &v, ev.current);
-				}
-			}}
-			on:blur={move |app: &mut Tern, ev: &mut Event| {
-				let v = app.ui.input_value(ev.current).to_owned();
-				commit_text(app, id, i, what, &v, ev.current);
-			}}
-			on:focus={move |app: &mut Tern, _| select_quiet(app, id, i)}/>
-	)
-	.root;
-	ui.toggle_class(input, "mono", matches!(what, Text::Default | Text::Check));
-	ui.set_input_value(input, value);
-}
-
-/// The constraint lists.
-fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
-	let model = &d.model;
-	// Keys.
-	let list = d.n.lists[0];
-	ui.clear_children(list);
-	ui.style(list)
-		.var("--sq-cols", "minmax(150px,1.2fr) 140px minmax(110px,1fr) minmax(200px,2fr)");
-	ui!(ui, list => <div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.columns")}</span><span>{tr!("sqlite.dialogs_edit_table.type")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>"SQL"</span></div>);
-	let keys = model.of_kind(0);
-	if keys.is_empty() {
-		Component::mount(
-			Empty::<Tern>::default()
-				.size(EmptySize::Inline)
-				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body(tr!("sqlite.dialogs_edit_table.no_primary_key_or_unique_keys_over")),
-			ui,
-			list,
-		);
-	}
-	for (row, &ci) in keys.iter().enumerate() {
-		let c = &model.table.constraints[ci];
-		let pk = matches!(c, Constraint::PrimaryKey(_));
-		let r = constraint_row(ui, id, list, 0, row, d.chosen[0] == Some(row));
-		columns_pick(ui, id, r, &c.columns().join(","), Target::Columns(ci), format!("k{row}.cols"));
-		let cell = ui!(ui, r => <div data-k={format!("k{row}.type")}/>).root;
-		Component::mount(
-			Select::<Tern, bool>::default()
-				.option(true, tr!("sqlite.dialogs_edit_table.primary_key"))
-				.option(false, "Unique")
-				.value(pk)
-				.sm(true)
-				.on_change(move |app: &mut Tern, pk: &bool| {
-					let pk = *pk;
-					update(app, id, move |d| d.model.set_key_kind(ci, pk));
-				}),
-			ui,
-			cell,
-		);
-		name_input(ui, id, r, ci, c.name(), format!("k{row}.name"));
-		ui!(ui, r => <span class="sq-sqlcell" title={c.sql()}>{c.sql()}</span>);
-	}
-	// Foreign keys.
-	let list = d.n.lists[1];
-	ui.clear_children(list);
-	ui.style(list).var(
-		"--sq-cols",
-		"minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)",
-	);
-	ui!(ui, list => <div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.columns")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>{tr!("sqlite.dialogs_edit_table.references")}</span><span>"SQL"</span></div>);
-	let fks = model.of_kind(1);
-	if fks.is_empty() {
-		Component::mount(
-			Empty::<Tern>::default()
-				.size(EmptySize::Inline)
-				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body(tr!("sqlite.dialogs_edit_table.no_foreign_keys")),
-			ui,
-			list,
-		);
-	}
-	for (row, &ci) in fks.iter().enumerate() {
-		let Constraint::ForeignKey(fk) = &model.table.constraints[ci] else {
-			continue;
-		};
-		let c = &model.table.constraints[ci];
-		let r = constraint_row(ui, id, list, 1, row, d.chosen[1] == Some(row));
-		columns_pick(ui, id, r, &fk.columns.join(","), Target::Columns(ci), format!("fk{row}.cols"));
-		name_input(ui, id, r, ci, &fk.name, format!("fk{row}.name"));
-		let target = if fk.table.is_empty() {
-			None
-		} else {
-			Some(fk.target_sql())
-		};
-		let empty = target.is_none();
-		ui!(ui, r =>
-			<button class="sq-pick" class:empty={empty} data-k={format!("fk{row}.ref")}
-				on:click={move |app: &mut Tern, ev| open_fk_target(app, id, ci, ev.current)}>
-				<i:link/><span>{target.unwrap_or_else(|| tr!("sqlite.dialogs_edit_table.choose").into_owned())}</span>
-			</button>
-		);
-		ui!(ui, r => <span class="sq-sqlcell" title={c.sql()}>{c.sql()}</span>);
-	}
-	// Checks.
-	let list = d.n.lists[2];
-	ui.clear_children(list);
-	ui.style(list)
-		.var("--sq-cols", "minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)");
-	ui!(ui, list => <div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.check")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>"SQL"</span></div>);
-	let checks = model.of_kind(2);
-	if checks.is_empty() {
-		Component::mount(
-			Empty::<Tern>::default()
-				.size(EmptySize::Inline)
-				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body(tr!("sqlite.dialogs_edit_table.no_table_checks")),
-			ui,
-			list,
-		);
-	}
-	for (row, &ci) in checks.iter().enumerate() {
-		let Constraint::Check(check) = &model.table.constraints[ci] else {
-			continue;
-		};
-		let c = &model.table.constraints[ci];
-		let r = constraint_row(ui, id, list, 2, row, d.chosen[2] == Some(row));
-		let expr = ui!(ui, r =>
-			<input class="sq-in mono" data-k={format!("c{row}.expr")} spellcheck="false" placeholder={tr!("sqlite.dialogs_edit_table.expression")}
-				aria-label={tr!("sqlite.dialogs_edit_table.check_expression")}
-				on:keydown={move |app: &mut Tern, ev: &mut Event| {
-					if ev.key == Some(Key::Enter) {
-						let v = app.ui.input_value(ev.current).to_owned();
-						update(app, id, move |d| { d.model.set_check_expr(ci, &v); Ok(()) });
-					}
-				}}
-				on:blur={move |app: &mut Tern, ev: &mut Event| {
-					let v = app.ui.input_value(ev.current).to_owned();
-					update_light(app, id, move |d| d.model.set_check_expr(ci, &v));
-				}}/>
-		)
-		.root;
-		ui.set_input_value(expr, &check.expr);
-		name_input(ui, id, r, ci, &check.name, format!("c{row}.name"));
-		ui!(ui, r => <span class="sq-sqlcell" title={c.sql()}>{c.sql()}</span>);
-	}
-}
-
-/// A row of constraint list `kind` that selects itself on a press.
-fn constraint_row(
-	ui: &mut Ui<Tern>,
-	id: u64,
-	list: NodeId,
-	kind: usize,
-	row: usize,
-	on: bool,
-) -> NodeId {
-	ui!(ui, list =>
-		<div class="sq-lt-row" class:on={on} role="row"
-			on:pointerdown={move |app: &mut Tern, _| choose(app, id, kind, row)}/>
-	)
-	.root
-}
-
-/// A constraint's columns as a button opening the column picker.
-fn columns_pick(
-	ui: &mut Ui<Tern>,
-	id: u64,
-	row: NodeId,
-	columns: &str,
-	target: Target,
-	key: String,
-) {
-	let empty = columns.is_empty();
-	ui!(ui, row =>
-		<button class="sq-pick" class:empty={empty} data-k={key} title={tr!("sqlite.dialogs_edit_table.choose_the_columns")}
-			on:click={move |app: &mut Tern, ev| open_columns(app, id, target, ev.current)}>
-			<i:columns/><span>{if empty { tr!("sqlite.dialogs_edit_table.choose").into_owned() } else { columns.to_owned() }}</span>
-		</button>
-	);
-}
-
-/// A constraint's name input.
-fn name_input(ui: &mut Ui<Tern>, id: u64, row: NodeId, ci: usize, name: &str, key: String) {
-	let input = ui!(ui, row =>
-		<input class="sq-in" data-k={key} spellcheck="false" placeholder={tr!("sqlite.dialogs_edit_table.unnamed")} aria-label={tr!("sqlite.dialogs_edit_table.constraint_name")}
-			on:keydown={move |app: &mut Tern, ev: &mut Event| {
-				if ev.key == Some(Key::Enter) {
-					let v = app.ui.input_value(ev.current).to_owned();
-					update(app, id, move |d| { d.model.set_constraint_name(ci, v.trim()); Ok(()) });
-				}
-			}}
-			on:blur={move |app: &mut Tern, ev: &mut Event| {
-				let v = app.ui.input_value(ev.current).to_owned();
-				update_light(app, id, move |d| d.model.set_constraint_name(ci, v.trim()));
-			}}/>
-	)
-	.root;
-	ui.set_input_value(input, name);
 }
 
 // Changes.
@@ -1680,13 +2071,13 @@ fn update(app: &mut Tern, id: u64, change: impl FnOnce(&mut EditTable) -> Result
 	app.render();
 }
 
-/// Applies `change` without redrawing the lists (a text that was just
-/// typed): the preview and the constraint lists follow.
+/// Applies `change` without dropping focused text edits: the preview and
+/// constraint SQL follow.
 fn update_light(app: &mut Tern, id: u64, change: impl FnOnce(&mut EditTable)) {
 	super::with::<EditTable, _>(app, id, |ui, d| {
 		change(d);
 		d.notice = None;
-		render_head(ui, d);
+		render(ui, id, d);
 	});
 	app.render();
 }
@@ -1696,7 +2087,7 @@ fn update_light(app: &mut Tern, id: u64, change: impl FnOnce(&mut EditTable)) {
 fn notify(app: &mut Tern, id: u64, text: Option<String>) {
 	super::with::<EditTable, _>(app, id, |ui, d| {
 		d.notice = text;
-		render_head(ui, d);
+		render(ui, id, d);
 	});
 	app.render();
 }
@@ -1727,21 +2118,6 @@ fn set_tab(app: &mut Tern, id: u64, tab: Tab) {
 	app.render();
 }
 
-/// Marks row `at` of `list` selected (the others not), without redrawing
-/// it: a press on a control inside the row keeps its target.
-fn mark_row(ui: &mut Ui<Tern>, list: NodeId, at: usize) {
-	let rows: Vec<NodeId> = ui
-		.children(list)
-		.iter()
-		.copied()
-		.filter(|&r| ui.has_class(r, "sq-lt-row"))
-		.collect();
-	for (k, r) in rows.into_iter().enumerate() {
-		ui.toggle_class(r, "on", k == at);
-		ui.set_attr(r, "aria-selected", if k == at { "true" } else { "false" });
-	}
-}
-
 /// Selects field row `i` (a press in it, focus moving into it).
 fn select_quiet(app: &mut Tern, id: u64, i: usize) {
 	super::with::<EditTable, _>(app, id, |ui, d| {
@@ -1749,8 +2125,7 @@ fn select_quiet(app: &mut Tern, id: u64, i: usize) {
 			return;
 		}
 		d.selected = Some(i);
-		mark_row(ui, d.n.rows, i);
-		render_head(ui, d);
+		render(ui, id, d);
 	});
 	app.render();
 }
@@ -1762,15 +2137,14 @@ fn choose(app: &mut Tern, id: u64, kind: usize, row: usize) {
 			return;
 		}
 		d.chosen[kind] = Some(row);
-		mark_row(ui, d.n.lists[kind], row);
-		render_head(ui, d);
+		render(ui, id, d);
 	});
 	app.render();
 }
 
 /// A text cell committed: applies it, or puts the old text back with the
 /// rule's message.
-fn commit_text(app: &mut Tern, id: u64, i: usize, what: Text, value: &str, input: NodeId) {
+fn commit_text(app: &mut Tern, id: u64, i: usize, what: Text, value: &str) {
 	let Some(d) = super::get::<EditTable>(app, id) else {
 		return;
 	};
@@ -1793,18 +2167,15 @@ fn commit_text(app: &mut Tern, id: u64, i: usize, what: Text, value: &str, input
 			Ok(shown) => {
 				d.notice = None;
 				if shown != value {
-					ui.set_input_value(input, &shown);
-				}
-				if what == Text::Name {
-					render_constraints(ui, id, d);
+					d.sync_seq += 1;
 				}
 			},
 			Err(message) => {
 				d.notice = Some(message);
-				ui.set_input_value(input, &before);
+				d.sync_seq += 1;
 			},
 		}
-		render_head(ui, d);
+		render(ui, id, d);
 	});
 	app.render();
 }
@@ -1843,7 +2214,7 @@ fn set_flag(app: &mut Tern, id: u64, i: usize, flag: Flag, on: bool) {
 				.and_then(|t| t.old.clone());
 			let rowid = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.and_then(|v| v.schema.table(table).map(Table::rowid_columns))
 				.and_then(|c| c.into_iter().next())
 				.unwrap_or_else(|| String::from("_rowid_"));
@@ -1883,17 +2254,10 @@ fn add_field(app: &mut Tern, id: u64) {
 		let i = d.model.add_field(&ty);
 		d.selected = Some(i);
 		d.tab = Tab::Fields;
+		d.focus_seq += 1;
+		d.focus_field_name = Some((i, d.focus_seq));
 		Ok(())
 	});
-	super::with::<EditTable, _>(app, id, |ui, d| {
-		if let Some(i) = d.selected {
-			refocus(ui, d.n.rows, &format!("f{i}.Name"));
-			if let Some(f) = ui.focused() {
-				ui.select_input(f);
-			}
-		}
-	});
-	app.render();
 }
 
 /// Remove field: for an existing table asks first (its data goes).
@@ -2470,7 +2834,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		.ok_or_else(|| tr!("sqlite.dialogs_edit_table.edit_table_isn_t_open").into_owned())?;
 	let fields = d.model.table.fields.len();
 	let kinds = [d.model.of_kind(0), d.model.of_kind(1), d.model.of_kind(2)];
-	let (name_input, card, rows_node) = (d.n.name.input, d.handle.card, d.n.rows);
+	let card = d.handle.card;
 	let schemata = d.schemata.clone();
 	let field = |n| super::row(n, fields);
 	// Row `n` of list `kind` (0 keys, 1 foreign keys, 2 checks), and the
@@ -2498,10 +2862,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		Ok(())
 	};
 	match verb {
-		Verb::Name(name) => {
-			app.ui.set_input_value(name_input, &name);
-			set_table_name(app, id, &name);
-		},
+		Verb::Name(name) => set_table_name(app, id, &name),
 		Verb::Schema(s) => {
 			if !schemata.contains(&s) {
 				return Err(tr!(
@@ -2601,7 +2962,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		},
 		Verb::PopoverFieldFk(n) => {
 			let i = field(n)?;
-			let anchor = find_key(&app.ui, rows_node, &format!("f{i}.fk"))
+			let anchor = find_key(&app.ui, card, &format!("f{i}.fk"))
 				.ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
 			open_field_fk(app, id, i, anchor);
 		},
@@ -2616,7 +2977,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 
 /// The node marked `data-k=key` under `root`.
 #[cfg(native)]
-fn find_key(ui: &Ui<Tern>, root: NodeId, key: &str) -> Option<NodeId> {
+fn find_key(ui: &Document, root: NodeId, key: &str) -> Option<NodeId> {
 	let mut stack = vec![root];
 	while let Some(n) = stack.pop() {
 		if data_key(ui, n).as_deref() == Some(key) {

@@ -36,6 +36,7 @@ mod ask;
 mod board;
 mod browser;
 pub mod canvas;
+pub(crate) mod cap;
 mod carly;
 #[cfg(desktop)]
 mod db;
@@ -104,6 +105,7 @@ pub struct Space {
 
 /// Every `cx` namespace, in `help` order.
 pub const SPACES: &[Space] = &[
+	Space { name: "cap", luau: "CapabilityCx" },
 	Space { name: "session", luau: "SessionCx" },
 	Space { name: "sessions", luau: "SessionsCx" },
 	Space { name: "hosts", luau: "HostsCx" },
@@ -139,6 +141,7 @@ fn space<'scope, 'env>(
 	let app = Rc::clone(app);
 	let caller = Rc::clone(caller);
 	match name {
+		"cap" => scope.create_userdata(cap::CapCx { app, caller }),
 		"session" => scope.create_userdata(SessionCx { app }),
 		"sessions" => scope.create_userdata(places::SessionsCx { app }),
 		"hosts" => scope.create_userdata(places::HostsCx { app }),

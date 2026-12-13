@@ -79,7 +79,7 @@ use std::{
 	sync::Arc,
 };
 
-use stencil_color::Rgba;
+use stencil_color::{Rgba, Rgba8};
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::Vec2;
 
@@ -95,8 +95,8 @@ pub(crate) use self::{
 	convert::accent,
 	geometry::{contains_rounded, has_transform, map_rect, to_parent_content},
 	hit::{
-		client_rect, hit_ink_covers_subtree, hit_test, hover_bounds, map_hover_bounds, shows_moves,
-		to_local,
+		client_rect, hit_below, hit_ink_covers_subtree, hit_test, hover_bounds, map_hover_bounds,
+		shows_moves, to_local,
 	},
 };
 use crate::{
@@ -195,7 +195,9 @@ pub struct PaintCx<'a> {
 	/// Border-box top-left in scene coordinates.
 	pub origin:        gfx::Vec2,
 	/// The content box in scene coordinates.
-	pub content:       gfx::Rect,
+	pub content:       geometry::PxRect<geometry::LocalPx>,
+	/// Resolved by the paint order, in this recording's local coordinates.
+	geometry:          &'a geometry::BoxGeom,
 	/// The node's computed style (for `color`, `stroke`, `stroke-width`, …).
 	pub style:         &'a ComputedStyle,
 	/// Texels per CSS px of the current raster (device pixels at the root).
@@ -235,13 +237,58 @@ struct ListPaint {
 	image: Cell<bool>,
 }
 
+/// Environmental inputs baked into a replayable paint stream. Node content,
+/// painter versions and sampled resource versions are tracked separately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PaintEnvKey {
+	density:  u32,
+	device:   u32,
+	offset:   [u32; 2],
+	snap:     [u32; 2],
+	viewport: [u32; 2],
+	fonts:    u64,
+	ink:      Option<gfx::Vibrancy>,
+	/// `prefers-color-scheme`: light-dark() and scheme-dependent system
+	/// colors resolve differently, so a replay recorded under the other
+	/// scheme is stale.
+	dark:     bool,
+	/// Reduce Transparency swaps glass and translucent fills for opaque ones.
+	opaque:   bool,
+}
+
+impl PaintEnvKey {
+	fn new(
+		doc: &Document,
+		density: f32,
+		offset: Vec2,
+		snap: Vec2,
+		fonts: u64,
+		ink: Option<gfx::Vibrancy>,
+	) -> Self {
+		Self {
+			density: density.to_bits(),
+			device: doc.scale.to_bits(),
+			offset: offset.to_array().map(f32::to_bits),
+			// Integral device translations don't change the snapping phase.
+			snap: (snap * doc.scale)
+				.rem_euclid(Vec2::splat(1.0))
+				.to_array()
+				.map(f32::to_bits),
+			viewport: [doc.viewport.w.to_bits(), doc.viewport.h.to_bits()],
+			fonts,
+			ink,
+			dark: matches!(doc.color_scheme, crate::css::Scheme::Dark),
+			opaque: doc.reduces_transparency(),
+		}
+	}
+}
+
 impl PaintCx<'_> {
 	/// The node's `border-radius` per corner, fitted to its border box: what
 	/// a painter filling the box rounds its corners by
 	/// ([`gfx::Scene::image`]'s `radii`).
 	pub fn radii(&self) -> gfx::Radii {
-		let layout = &self.doc.node(self.node).layout;
-		convert::radii(self.style, layout.width, layout.height)
+		self.geometry.radii
 	}
 
 	/// The renderer handle of a registered image, once uploaded.
@@ -314,11 +361,11 @@ impl PaintCx<'_> {
 	/// Whether `rect` (scene coordinates) may show inside the clips around
 	/// this node. A time-based painter stops asking for frames while it is
 	/// scrolled out of view: the repaint that brings it back runs it again.
-	pub fn in_view(&self, rect: gfx::Rect) -> bool {
+	pub fn in_view(&self, rect: geometry::PxRect<geometry::LocalPx>) -> bool {
 		if let Some(list) = self.list {
 			list.view.set(true);
 		}
-		self.view.is_none_or(|v| !emit::outside(&rect, &v))
+		self.view.is_none_or(|v| !emit::outside(&rect.raw(), &v))
 	}
 
 	/// How this node's `image-rendering` samples scaled images.
@@ -333,7 +380,7 @@ impl PaintCx<'_> {
 	/// position would narrow by its ratio whenever its box snaps a px
 	/// shorter. The rect may overflow the box (`cover`, `none`): clip to
 	/// [`Self::content`].
-	pub fn object_rect(&self, natural: gfx::Size) -> gfx::Rect {
+	pub fn object_rect(&self, natural: gfx::Size) -> geometry::PxRect<geometry::LocalPx> {
 		let l = &self.doc.node(self.node).layout;
 		let layout = geometry::BoxGeom {
 			border:  gfx::Rect::from_origin_size(self.origin, gfx::Size::new(l.width, l.height)),
@@ -342,14 +389,13 @@ impl PaintCx<'_> {
 			padding: l.padding,
 		};
 		let fitted = object_fit(self.style, layout.content_box(), natural);
-		geometry::snap_rect(fitted, self.snap, self.doc.scale)
+		geometry::PxRect::new(geometry::snap_rect(fitted, self.snap, self.doc.scale))
 	}
 
 	/// This node's padding box in scene coordinates and its inner corner
 	/// radii, snapped like its background.
-	pub fn padding_box(&self) -> (gfx::Rect, gfx::Radii) {
-		let g = geometry::BoxGeom::of(self.doc, self.node, self.origin, self.snap, self.doc.scale);
-		(g.padding_box(), g.padding_radii())
+	pub fn padding_box(&self) -> (geometry::PxRect<geometry::LocalPx>, gfx::Radii) {
+		(geometry::PxRect::new(self.geometry.padding_box()), self.geometry.padding_radii())
 	}
 
 	/// Bumped whenever this node repaints for a change of its own (marked
@@ -380,28 +426,31 @@ impl PaintCx<'_> {
 		&mut self,
 		key: u64,
 		version: u64,
-		bounds: gfx::Rect,
+		bounds: geometry::PxRect<geometry::LocalPx>,
 		paint: impl FnOnce(&mut PaintCx<'_>),
 	) {
 		let scale = self.scale;
 		// The canvas starts and ends on whole device pixels, so the node's
 		// texels land where they would inline.
-		let [x0, y0] = [bounds.x, bounds.y].map(|v| (v * scale).floor() / scale);
-		let [x1, y1] = [bounds.right(), bounds.bottom()].map(|v| (v * scale).ceil() / scale);
-		let size = gfx::Size::new(x1 - x0, y1 - y0);
+		let rect = bounds.cover(scale).at_density(scale).raw();
+		let size = rect.size();
 		if !(size.w > 0.0 && size.h > 0.0 && size.w.is_finite() && size.h.is_finite()) {
 			return;
 		}
-		let at = gfx::Vec2::new(x0, y0);
-		let rect = gfx::Rect::from_origin_size(at, size);
+		let at = rect.origin();
 		let phase = self.origin - at;
+		let snap = self.snap - at;
+		let env =
+			PaintEnvKey::new(self.doc, scale, Vec2::ZERO, snap, self.fonts.cascade_generation(), None);
+		let geometry = geometry::BoxGeom { border: self.geometry.border - at, ..*self.geometry };
+		let placement = retained::Placement { version, env, phase, geometry };
 		let entry = self.retained.entry(self.node, key, self.frame);
-		if let Some(last) = entry.current(version, scale, phase, size) {
+		if let Some(last) = entry.current(placement, size) {
 			self.scene.fragment(rect, last);
 			return;
 		}
 		let (mut recording, spare) = entry.take_buffers();
-		recording.clear();
+		recording.clear(Rgba8::TRANSPARENT);
 		let layered = scale != self.doc.scale;
 		if layered {
 			let whole = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, size);
@@ -411,7 +460,8 @@ impl PaintCx<'_> {
 			scene: &mut recording,
 			node: self.node,
 			origin: phase,
-			content: self.content.translate(-x0, -y0),
+			content: self.content.translate(-at),
+			geometry: &geometry,
 			style: self.style,
 			scale,
 			raster_offset: gfx::Vec2::ZERO,
@@ -427,7 +477,7 @@ impl PaintCx<'_> {
 			wake: self.wake,
 			view: None,
 			list: self.list,
-			snap: self.snap - at,
+			snap,
 		});
 		if layered {
 			recording.pop_layer();
@@ -435,7 +485,8 @@ impl PaintCx<'_> {
 		let fragment = self.retained.entry(self.node, key, self.frame).store(
 			recording,
 			spare,
-			(version, scale, phase, size),
+			placement,
+			size,
 			self.renderer,
 		);
 		self.scene.fragment(rect, fragment);
@@ -600,8 +651,13 @@ impl NodePaint {
 
 /// How a transformed layer was rasterized at the last build (for the
 /// scale / translation settling in `Emitter::raster`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Raster {
+	/// Actual viewport mapping of a screen raster. A fragment recording has its
+	/// own grid.
+	screen:      Option<stencil_math::Mat4>,
+	device:      f32,
+	moving:      bool,
 	/// Ideal raster scale (texels per CSS px).
 	ideal:       f32,
 	/// Raster scale used.
@@ -612,27 +668,36 @@ pub struct Raster {
 	translation: gfx::Vec2,
 }
 
+impl Raster {
+	fn moved(&self, ideal: f32, translation: Vec2) -> bool {
+		(self.ideal - ideal).abs() > ideal * 1e-4
+			|| (self.translation - translation).abs().max_element() > 1e-3
+	}
+}
+
 /// Caches reused across builds.
 #[derive(Default)]
 pub struct Caches {
-	masks:        MaskCache,
-	urls:         url_image::UrlCache,
+	masks:           MaskCache,
+	urls:            url_image::UrlCache,
 	/// Shaping retained for inline SVG queries and later paints.
-	texts:        svg::TextCache,
+	texts:           svg::TextCache,
 	/// User-space SVG geometry retained across paints and queries.
-	svg_paths:    svg::Paths,
+	svg_paths:       svg::Paths,
 	/// Reusable drawing arena for the shared SVG evaluator.
-	svg_scratch:  svg::Scratch,
+	svg_scratch:     svg::Scratch,
 	/// Per transformed layer root: its raster at the last build.
-	raster:       HashMap<NodeId, Raster>,
-	glyphs:       Vec<gfx::GlyphInstance>,
+	raster:          HashMap<NodeId, Raster>,
+	/// Changes only when a chosen grid changes, not on every painted frame.
+	raster_revision: u64,
+	glyphs:          Vec<gfx::GlyphInstance>,
 	/// The emitter's clip bookkeeping: pushed clips, enclosing layers and
 	/// the chain scratch.
-	clips:        emit::Clips,
+	clips:           emit::Clips,
 	/// Scene buffers for speculative lists that could not be kept.
-	list_scratch: emit::ListScratch,
+	list_scratch:    emit::ListScratch,
 	/// Painters' retained sub-scenes ([`PaintCx::retained`]).
-	retained:     retained::Cache,
+	retained:        retained::Cache,
 }
 
 /// Elements repainting every frame, distinguished from fading scrollbars.
@@ -655,7 +720,6 @@ impl TimedPaint {
 const LIST_IDLE_BUILDS: u64 = 120;
 
 /// Document-wide paint state.
-#[derive(Default)]
 pub struct PaintState {
 	/// Something needs repainting.
 	pub dirty: bool,
@@ -686,7 +750,7 @@ pub struct PaintState {
 	/// since the last build: whether the recordings around them stay depends
 	/// on where they are drawn now (`Emitter::check_barriers`).
 	barriers: Vec<NodeId>,
-	/// Recordings [`crate::Ui::record_fragment_then`] asked the next build
+	/// Recordings [`Document::record_fragment_then`] asked the next build
 	/// for, by ticket.
 	pub(crate) fragment_requests: Vec<(u64, NodeId)>,
 	/// Finished requests waiting for their callbacks, by ticket.
@@ -725,7 +789,8 @@ pub struct PaintState {
 	/// Live non-text elements with `mix-blend-mode != normal`. When empty,
 	/// paint-order blend-reach checks short-circuit in O(1).
 	pub(crate) blending: HashSet<NodeId>,
-	/// Last `(renderer_ptr, renderer.image_epoch())` checked by `refresh_fragments`.
+	/// Last `(renderer_ptr, renderer.image_epoch())` checked by
+	/// `refresh_fragments`.
 	last_image_epoch: Option<(usize, u64)>,
 	/// Nodes' resolved fonts ([`Document::font_metrics`]).
 	pub(crate) font_memos: crate::font_metrics::Memos,
@@ -735,6 +800,49 @@ pub struct PaintState {
 	/// Emits chunks directly so tests can compare the command streams.
 	#[cfg(test)]
 	pub uncached: bool,
+}
+
+impl Default for PaintState {
+	/// Nothing built yet: the scene records over no ground until the first
+	/// build names the window's.
+	fn default() -> Self {
+		Self {
+			dirty:                  Default::default(),
+			rasters:                Default::default(),
+			scene:                  gfx::Scene::new(Rgba8::TRANSPARENT),
+			corners:                Default::default(),
+			fragments:              Default::default(),
+			lists:                  Default::default(),
+			promotion:              Default::default(),
+			caret:                  Default::default(),
+			parked:                 Default::default(),
+			removed_fragments:      Default::default(),
+			barriers:               Default::default(),
+			fragment_requests:      Default::default(),
+			fragment_results:       Default::default(),
+			next_request:           Default::default(),
+			animating:              Default::default(),
+			order:                  Default::default(),
+			native_views:           Default::default(),
+			caches:                 Default::default(),
+			frame:                  Default::default(),
+			slot_ink_epoch:         Default::default(),
+			shift_walks:            Default::default(),
+			slot_environment_epoch: Default::default(),
+			timed:                  Default::default(),
+			wakes:                  Default::default(),
+			flagged:                Default::default(),
+			dirty_nodes:            Default::default(),
+			emitted:                Default::default(),
+			blending:               Default::default(),
+			last_image_epoch:       None,
+			font_memos:             Default::default(),
+			#[cfg(test)]
+			unculled:               Default::default(),
+			#[cfg(test)]
+			uncached:               Default::default(),
+		}
+	}
 }
 
 /// The value slot a blinking text-field caret paints through
@@ -779,8 +887,7 @@ pub struct PaintCounts {
 fn canvas_layer(window: gfx::Rect, density: f32) -> gfx::Layer {
 	let mut layer = gfx::Layer::new(window);
 	layer.transform = geometry::translate(-window.x, -window.y);
-	layer.raster_scale = Some(density);
-	layer.raster_offset = Some(gfx::Vec2::ZERO);
+	layer.set_raster_grid(density, gfx::Vec2::ZERO);
 	layer
 }
 
@@ -788,56 +895,55 @@ fn canvas_layer(window: gfx::Rect, density: f32) -> gfx::Layer {
 #[derive(Debug)]
 struct Fragmented {
 	/// The renderer canvas its recordings draw into.
-	id:        gfx::FragmentId,
+	id:         gfx::FragmentId,
 	/// The last recording.
-	last:      Option<Arc<gfx::Fragment>>,
+	last:       Option<Arc<gfx::Fragment>>,
 	/// The recording before `last` while the root records build after
 	/// build: the renderer still holds `last` when the next one records, but
 	/// has let this one go, so its buffers record the next.
-	spare:     Option<Arc<gfx::Fragment>>,
+	spare:      Option<Arc<gfx::Fragment>>,
 	/// Consecutive reused builds since `spare` was populated; keeps `spare`
 	/// warm across short pauses before releasing its buffers.
 	spare_idle: u8,
 	/// Version of the last recording made for `id` (0 before any): the next
 	/// one takes the version after it, also across a fragment turned off
 	/// and on again, so the renderer replans its canvas.
-	version:   u64,
-	/// The density `last` was recorded at: the device scale, or the finer
-	/// raster it landed in (`Emitter::fragment_root`).
-	scale:     f32,
+	version:    u64,
+	/// Replay environment of the fragment's own local grid.
+	env:        Option<PaintEnvKey>,
 	/// Something `last` shows changed since it was recorded: a repaint in
 	/// the subtree (`stale_from`), or a change without one (an image it
 	/// samples, a retained raster an extension draws, a box placed anew),
 	/// each short of what barrier roots inside record themselves
 	/// (`stale_up`).
-	stale:     bool,
+	stale:      bool,
 	/// How it was last drawn through its recording at a translation (in a
 	/// layer of its own or without one): then it is a barrier, recording a
 	/// change inside it alone while the recording around it stays (drawing
 	/// its newest recording,
 	/// [`gfx::Renderer::publish_fragment`]) as long as it is drawn there
 	/// alike. `None` otherwise.
-	barrier:   Option<Placement>,
+	barrier:    Option<Placement>,
 	/// The images `last` samples itself (not through the fragments it
 	/// references, which list their own), with their versions then.
-	images:    Vec<(gfx::ImageId, Option<u64>)>,
+	images:     Vec<(gfx::ImageId, Option<u64>)>,
 	/// The build that last referenced or recorded it.
-	used:      u64,
+	used:       u64,
 	/// The build that last tried to draw this root in its normal paint order.
-	attempted: u64,
+	attempted:  u64,
 	/// Records only a window of it around what shows
 	/// ([`Recording::Windowed`]).
-	windowed:  bool,
+	windowed:   bool,
 	/// The part of its border-box space `last` holds, or `None` for its
 	/// whole subtree (`full`).
-	window:    Option<gfx::Rect>,
+	window:     Option<gfx::Rect>,
 	/// The part of its border-box space a recording of its whole subtree
 	/// held when `last` was one: its border box and the ink overflowing it
 	/// (`emit::overflow_window`).
-	full:      gfx::Rect,
+	full:       gfx::Rect,
 	/// The shown part of a windowed root, in its border-box space, as
 	/// clipped by the recording that draws it.
-	seen:      Option<gfx::Rect>,
+	seen:       Option<gfx::Rect>,
 }
 
 impl Fragmented {
@@ -855,7 +961,7 @@ impl Fragmented {
 			spare: None,
 			spare_idle: 0,
 			version,
-			scale: 0.0,
+			env: None,
 			stale: false,
 			barrier: None,
 			images: Vec::new(),
@@ -993,6 +1099,11 @@ impl Placement {
 }
 
 impl PaintState {
+	/// Promotion changes both the old paint parent's part and viewport order.
+	pub(crate) fn layers_changed(&mut self) {
+		self.order.built.set(None);
+	}
+
 	/// A recording mode or an ancestor's perspective changed.
 	pub(crate) const fn invalidate_slot_environment(&mut self) {
 		self.slot_environment_epoch = self.slot_environment_epoch.wrapping_add(1);
@@ -2202,15 +2313,14 @@ pub(crate) fn capture_in(
 		doc.paint.order.built.set(key);
 		return Err(SnapshotError::InvalidBounds);
 	}
-	let mut scene = gfx::Scene::new();
+	let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut crop = gfx::Layer::new(viewport_bounds);
 	crop.transform = stencil_math::Mat4::from_translation(stencil_math::Vec3::new(
 		-capture_bounds.x,
 		-capture_bounds.y,
 		0.0,
 	)) * to_capture;
-	crop.raster_scale = Some(doc.scale);
-	crop.raster_offset = Some(Vec2::splat(0.0));
+	crop.set_raster_grid(doc.scale, Vec2::ZERO);
 	scene.push_layer(crop);
 	let corners = space
 		.is_none()
@@ -2414,7 +2524,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		doc.paint.caret.id.get_or_insert_with(gfx::SlotId::next);
 	}
 	let built = doc.paint.order.built.get();
-	let mut scene = std::mem::take(&mut doc.paint.scene);
+	let mut scene = std::mem::replace(&mut doc.paint.scene, gfx::Scene::new(Rgba8::TRANSPARENT));
 	// Out of the cell while painting: a painter hit-testing meanwhile
 	// builds its own into the emptied one.
 	let mut plan = std::mem::take(doc.paint.order.plan.get_mut());
@@ -2422,13 +2532,15 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let mut caches = std::mem::take(&mut doc.paint.caches);
 	let mut timed = std::mem::take(&mut doc.paint.timed);
 	let mut fonts = std::mem::take(&mut doc.fonts);
-	scene.clear();
+	scene.clear(
+		doc.paint
+			.corners
+			.map_or(Rgba8::TRANSPARENT, |corners| corners.fill.to_rgba8()),
+	);
 	timed.0.clear();
 	let corners = doc.paint.corners.map(|c| (c.shape(doc.viewport), c.fill));
 	if let Some(((rect, radii), fill)) = corners {
 		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
-		// The frame clears transparent: senses must see the fill instead.
-		scene.set_ground(fill);
 		scene.push_clip(rect, radii);
 	}
 	let key = update(doc, &mut plan, built);
@@ -2585,6 +2697,32 @@ mod tests {
 		assert_eq!(image, gfx::Rect::new(5.0, -102.5, 300.0, 300.0));
 	}
 
+	/// A replay recorded under light must not be served under dark, nor an
+	/// opaque one under translucency: both change the resolved paint.
+	#[test]
+	fn paint_env_key_separates_scheme_and_reduced_transparency() {
+		let mut doc = Document::new();
+		doc.set_viewport(200.0, 100.0, 2.0);
+		let key = |doc: &Document| {
+			super::PaintEnvKey::new(doc, 2.0, gfx::Vec2::ZERO, gfx::Vec2::ZERO, 0, None)
+		};
+		let light = key(&doc);
+		doc.set_color_scheme(crate::css::Scheme::Dark);
+		let dark = key(&doc);
+		assert_ne!(light, dark);
+		doc.set_color_scheme(crate::css::Scheme::Light);
+		assert_eq!(key(&doc), light);
+		#[cfg(feature = "reduce-transparency")]
+		{
+			doc.set_reduced_transparency(true);
+			let opaque = key(&doc);
+			assert_ne!(opaque, light);
+			doc.set_color_scheme(crate::css::Scheme::Dark);
+			assert_ne!(key(&doc), opaque);
+			assert_ne!(key(&doc), dark);
+		}
+	}
+
 	/// A pane holding a row of text and a box beside it; returns the pane,
 	/// its row and the box.
 	fn fragment_page(doc: &mut Document) -> [NodeId; 3] {
@@ -2674,8 +2812,13 @@ mod tests {
 		impl crate::Painted for Image {
 			fn paint(&mut self, cx: &mut crate::PaintCx<'_>) {
 				if let Some(image) = cx.image(self.0) {
-					cx.scene
-						.image(cx.content, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
+					cx.scene.image(
+						cx.content.raw(),
+						gfx::Radii::ZERO,
+						image,
+						1.0,
+						gfx::Sampling::Linear,
+					);
 				}
 			}
 		}
@@ -2685,12 +2828,6 @@ mod tests {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut doc = Document::new();
 		let [pane, row, _] = fragment_page(&mut doc);
-		let image = doc.add_image(gfx::ImageData {
-			width:  1,
-			height: 1,
-			format: gfx::ImageFormat::Rgba8Premul,
-			bytes:  vec![0, 0, 0, 255],
-		});
 		assert!(
 			doc.add_sheet(
 				"lists.css",
@@ -2701,7 +2838,7 @@ mod tests {
 			)
 			.is_empty()
 		);
-		for layered in [false, true] {
+		let [cell, _] = [false, true].map(|layered| {
 			let strip = doc.create(Tag::Div);
 			doc.add_class(strip, "strip");
 			if layered {
@@ -2713,11 +2850,16 @@ mod tests {
 				doc.add_class(cell, "cell");
 				doc.append_text(cell, text);
 				doc.append(strip, cell);
-				if !layered && text == "one" {
-					doc.set_painted(cell, Image(image));
-				}
 			}
-		}
+			doc.children(strip)[0]
+		});
+		let image = doc.add_image_for(cell, gfx::ImageData {
+			width:  1,
+			height: 1,
+			format: gfx::ImageFormat::Rgba8Premul,
+			bytes:  vec![0, 0, 0, 255],
+		});
+		doc.set_painted(cell, Image(image));
 		doc.set_retention(pane, Retention::FRAGMENT);
 		let mut paint = |doc: &mut Document, t| {
 			doc.update(t);
@@ -3043,7 +3185,7 @@ mod tests {
 			doc.append(far, reach);
 			doc.update(0.0);
 			// Back up into the top of the window.
-			let top = doc.rect(rows).y - doc.rect(reach).y + 10.0;
+			let top = doc.rect(rows).raw().y - doc.rect(reach).raw().y + 10.0;
 			doc.style(reach).set(Property::Top, top);
 			(nested, reach)
 		};
@@ -3162,55 +3304,50 @@ mod tests {
 	/// with its recording, a node without a box with `NoPaintBox`.
 	#[test]
 	fn requested_recordings_reach_their_callbacks() {
-		use std::sync::Arc;
+		use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-		use crate::{HasUi, Ui, snapshot::SnapshotError};
+		use crate::{Document, snapshot::SnapshotError};
 
-		struct App {
-			ui:  Ui<Self>,
-			got: Vec<Result<Arc<gfx::Fragment>, SnapshotError>>,
-		}
-		impl HasUi for App {
-			fn ui(&mut self) -> &mut Ui<Self> {
-				&mut self.ui
-			}
-		}
 		let Ok(gpu) = gfx::Gpu::new() else {
 			return;
 		};
 		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut app = App { ui: Ui::new(), got: Vec::new() };
-		let [pane, _, side] = fragment_page(&mut app.ui);
-		app.ui
-			.style(pane)
+		let mut doc = Document::new();
+		let got: Rc<RefCell<Vec<Result<Arc<gfx::Fragment>, SnapshotError>>>> =
+			Rc::new(RefCell::new(Vec::new()));
+		let [pane, _, side] = fragment_page(&mut doc);
+		doc.style(pane)
 			.text(Property::Transform, "translateX(-30000px)");
-		let boxless = app.ui.create(Tag::Div);
-		app.ui.style(boxless).text(Property::Display, "none");
-		let body = app.ui.body();
-		app.ui.append(body, boxless);
+		let boxless = doc.create(Tag::Div);
+		doc.style(boxless).text(Property::Display, "none");
+		let body = doc.body();
+		doc.append(body, boxless);
 		for node in [pane, boxless] {
-			app.ui
-				.record_fragment_then(node, |app: &mut App, result| app.got.push(result));
+			let out = got.clone();
+			doc.record_fragment_then(node, move |_, result| out.borrow_mut().push(result));
 		}
-		app.ui.remove(side);
-		app.ui
-			.record_fragment_then(side, |app: &mut App, result| app.got.push(result));
-		assert!(app.ui.has_callbacks() && app.ui.needs_paint());
-		assert!(!app.ui.capture_pending(), "the window's next paint records them");
-		app.ui.update(0.0);
-		crate::run_callbacks(&mut app);
-		assert!(matches!(app.got.as_slice(), [Err(SnapshotError::SourceRemoved)]), "{:?}", app.got);
-		app.ui.scene(&gpu, &mut renderer);
-		crate::run_callbacks(&mut app);
-		let [_, Ok(fragment), Err(SnapshotError::NoPaintBox)] = app.got.as_slice() else {
-			panic!("{:?}", app.got);
+		doc.remove(side);
+		let out = got.clone();
+		doc.record_fragment_then(side, move |_, result| out.borrow_mut().push(result));
+		assert!(doc.has_callbacks() && doc.needs_paint());
+		assert!(!doc.capture_pending(), "the window's next paint records them");
+		doc.update(0.0);
+		doc.run_callbacks();
+		assert!(
+			matches!(got.borrow().as_slice(), [Err(SnapshotError::SourceRemoved)]),
+			"{:?}",
+			got.borrow()
+		);
+		doc.scene(&gpu, &mut renderer);
+		doc.run_callbacks();
+		let recorded = got.borrow();
+		let [_, Ok(fragment), Err(SnapshotError::NoPaintBox)] = recorded.as_slice() else {
+			panic!("{:?}", *recorded);
 		};
 		assert_eq!((fragment.size.w, fragment.size.h), (200.0, 100.0));
-		let latest = app
-			.ui
-			.fragment(pane)
-			.expect("the pane is a fragment root now");
+		let latest = doc.fragment(pane).expect("the pane is a fragment root now");
 		assert!(Arc::ptr_eq(fragment, &latest));
-		assert!(!app.ui.has_callbacks());
+		drop(recorded);
+		assert!(!doc.has_callbacks());
 	}
 }

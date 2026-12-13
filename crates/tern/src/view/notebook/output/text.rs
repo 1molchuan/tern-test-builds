@@ -2,12 +2,10 @@
 //! `span`s (the 16 ANSI colors from the theme's `--ansiN`, 256-color and
 //! truecolor runs exact), web addresses as links.
 
-use std::{fmt::Write as _, ops::Range};
+use std::{fmt::Write as _, hash::Hasher as _, ops::Range};
 
 use stencil_notebook::ansi::{Color, Span, Style};
-use stencil_ui::{InlineStyle, NodeId, Tag, Ui, css::Property as P};
-
-use crate::view::Tern;
+use stencil_ui::{Document, InlineStyle, NodeId, Tag, css::Property as P};
 
 /// The xterm 256-color palette entry `index` as RGB: the 16 system colors
 /// (xterm's defaults; Tern shows those from the theme instead), the 6×6×6
@@ -158,81 +156,116 @@ pub fn href(link: &str) -> String {
 }
 
 /// Appends `text` to `parent`, its web addresses as `a` links.
-pub fn append_linked(ui: &mut Ui<Tern>, parent: NodeId, text: &str) {
+pub fn append_linked(doc: &mut Document, parent: NodeId, text: &str) {
 	let mut at = 0;
 	for link in links(text) {
 		if link.start > at {
-			ui.append_text(parent, &text[at..link.start]);
+			doc.append_text(parent, &text[at..link.start]);
 		}
-		let a = ui.create(Tag::A);
-		ui.add_class(a, "nbo-link");
+		let a = doc.create(Tag::A);
+		doc.add_class(a, "nbo-link");
 		let target = href(&text[link.clone()]);
-		ui.set_attr(a, "title", target.clone());
-		ui.set_attr(a, "href", target);
-		ui.append_text(a, &text[link.clone()]);
-		ui.append(parent, a);
+		doc.set_attr(a, "title", target.clone());
+		doc.set_attr(a, "href", target);
+		doc.append_text(a, &text[link.clone()]);
+		doc.append(parent, a);
 		at = link.end;
 	}
 	if at < text.len() {
-		ui.append_text(parent, &text[at..]);
+		doc.append_text(parent, &text[at..]);
 	}
 }
 
-/// Appends `spans` to `parent`: unstyled runs as text, styled ones as
-/// `span`s (`.b` bold, `.d` dim, `.i` italic, `.u` underline, `.s` struck,
-/// colors inline; inverse swaps them, the page and text colors standing in
-/// for missing ones).
-pub fn append_spans(ui: &mut Ui<Tern>, parent: NodeId, spans: &[Span]) {
-	for span in spans {
-		if span.text.is_empty() {
-			continue;
+/// Reconciles `parent`'s children to show `spans` (empty slice removes all
+/// span children without `clear_children`).
+pub fn set_spans(doc: &mut Document, parent: NodeId, spans: &[Span]) {
+	doc.reconcile_children(
+		parent,
+		spans
+			.iter()
+			.enumerate()
+			.filter(|(_, span)| !span.text.is_empty())
+			.map(|(i, span)| (parent, (i, span_key(span)), span)),
+		|doc, _parent, _key, span| build_span(doc, span),
+		|_doc, _node, _key, _span| {},
+	);
+}
+
+/// Builds one node (a text node for plain unlinked runs, else a `span`) for
+/// `span`.
+fn build_span(doc: &mut Document, span: &Span) -> NodeId {
+	let style = &span.style;
+	if *style == Style::default() {
+		if links(&span.text).is_empty() {
+			return doc.create_text(&span.text);
 		}
-		let style = &span.style;
-		if *style == Style::default() {
-			append_linked(ui, parent, &span.text);
-			continue;
-		}
-		let el = ui.create(Tag::Span);
-		for (on, class) in [
-			(style.bold, "b"),
-			(style.dim, "d"),
-			(style.italic, "i"),
-			(style.underline, "u"),
-			(style.strike, "s"),
-		] {
-			if on {
-				ui.add_class(el, class);
-			}
-		}
-		let (fg, bg) = if style.inverse {
-			(
-				Some(
-					style
-						.bg
-						.map_or_else(|| String::from("var(--nbo-bg)"), color_css),
-				),
-				Some(
-					style
-						.fg
-						.map_or_else(|| String::from("var(--t1)"), color_css),
-				),
-			)
-		} else {
-			(style.fg.map(color_css), style.bg.map(color_css))
-		};
-		let mut decls = InlineStyle::new();
-		if let Some(fg) = fg {
-			decls = decls.with_text(P::Color, &fg);
-		}
-		if let Some(bg) = bg {
-			decls = decls.with_text(P::Background, &bg);
-		}
-		if !decls.is_empty() {
-			ui.set_style(el, decls);
-		}
-		append_linked(ui, el, &span.text);
-		ui.append(parent, el);
+		let el = doc.create(Tag::Span);
+		append_linked(doc, el, &span.text);
+		return el;
 	}
+	let el = doc.create(Tag::Span);
+	for (on, class) in [
+		(style.bold, "b"),
+		(style.dim, "d"),
+		(style.italic, "i"),
+		(style.underline, "u"),
+		(style.strike, "s"),
+	] {
+		if on {
+			doc.add_class(el, class);
+		}
+	}
+	let (fg, bg) = if style.inverse {
+		(
+			Some(
+				style
+					.bg
+					.map_or_else(|| String::from("var(--nbo-bg)"), color_css),
+			),
+			Some(
+				style
+					.fg
+					.map_or_else(|| String::from("var(--t1)"), color_css),
+			),
+		)
+	} else {
+		(style.fg.map(color_css), style.bg.map(color_css))
+	};
+	let mut decls = InlineStyle::new();
+	if let Some(fg) = fg {
+		decls = decls.with_text(P::Color, &fg);
+	}
+	if let Some(bg) = bg {
+		decls = decls.with_text(P::Background, &bg);
+	}
+	if !decls.is_empty() {
+		doc.set_style(el, decls);
+	}
+	append_linked(doc, el, &span.text);
+	el
+}
+
+/// Content hash of one ANSI span for keyed reconciliation.
+fn span_key(span: &Span) -> u64 {
+	use std::hash::Hash as _;
+	let mut h = stencil_hash::hasher();
+	let s = &span.style;
+	(s.bold, s.dim, s.italic, s.underline, s.inverse, s.strike).hash(&mut h);
+	for c in [s.fg, s.bg] {
+		match c {
+			None => 0u8.hash(&mut h),
+			Some(Color::Indexed(i)) => {
+				1u8.hash(&mut h);
+				i.hash(&mut h);
+			},
+			Some(Color::Rgb(r, g, b)) => {
+				2u8.hash(&mut h);
+				(r, g, b).hash(&mut h);
+			},
+		}
+	}
+	span.text.hash(&mut h);
+	h.finish()
 }
 
 #[cfg(test)]

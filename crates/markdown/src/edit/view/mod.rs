@@ -39,8 +39,9 @@ mod render;
 mod tests;
 mod update;
 
-use stencil_ui::{Document, NodeId, Tag, TextPos, Ui, css::Property as P, gfx::Rect};
+use stencil_ui::{Document, NodeId, Tag, TextPos, css::Property as P, gfx::Rect};
 
+pub(super) use self::coords::Caret;
 pub use self::{
 	coords::PosAtCoords,
 	desc::DomPos,
@@ -70,7 +71,7 @@ pub struct DocView {
 impl DocView {
 	/// A view of an empty document in a new `div.md` appended to `parent`;
 	/// [`Self::update`] draws a document into it.
-	pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> Self {
+	pub fn mount(ui: &mut Document, parent: NodeId) -> Self {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "md");
 		// Every typed space shows and moves the caret (soft breaks draw as
@@ -99,7 +100,7 @@ impl DocView {
 
 	/// Draws `doc`, keeping the DOM of everything unchanged since the last
 	/// one.
-	pub fn update<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Node, views: &mut dyn NodeViews<A>) {
+	pub fn update(&mut self, ui: &mut Document, doc: &Node, views: &mut dyn NodeViews) {
 		let root = self.tree.root;
 		if doc.ptr_eq(&self.doc) && self.tree.get(root).dirty == Dirty::Not {
 			return;
@@ -119,7 +120,7 @@ impl DocView {
 
 	/// Removes the view and its DOM, telling the host of every view it drew
 	/// ([`NodeViews::destroy`]).
-	pub fn destroy<A: 'static>(mut self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
+	pub fn destroy(mut self, ui: &mut Document, views: &mut dyn NodeViews) {
 		let root = self.tree.root;
 		for child in std::mem::take(&mut self.tree.get_mut(root).children) {
 			self.tree.destroy(child);
@@ -132,7 +133,7 @@ impl DocView {
 
 	/// Draws the node after `pos` again (with [`NodeViews::highlights`]
 	/// that arrived since, say).
-	pub fn redraw<A: 'static>(&mut self, ui: &mut Ui<A>, pos: usize, views: &mut dyn NodeViews<A>) {
+	pub fn redraw(&mut self, ui: &mut Document, pos: usize, views: &mut dyn NodeViews) {
 		let Some(id) = self.tree.desc_at(self.tree.root, pos) else {
 			return;
 		};
@@ -208,28 +209,42 @@ impl DocView {
 	/// line before a soft wrap with `side` < 0), a zero-height line
 	/// between blocks; `None` when it is not laid out (a section away from
 	/// the viewport).
-	pub fn coords_at_pos(&self, doc: &mut Document, pos: usize, side: i8) -> Option<Rect> {
+	pub fn coords_at_pos(&self, doc: &Document, pos: usize, side: i8) -> Option<Rect> {
 		coords::coords_at_pos(&self.tree, &self.doc, doc, pos, side)
+	}
+
+	/// Lays out what changed since the last frame, so the geometry reads
+	/// that follow in the same handler ([`Self::coords_at_pos`],
+	/// [`Self::pos_at_coords`], [`input::ViewLayout`]) measure this edit,
+	/// not the last frame ([`Document::rect`] lays out pending changes
+	/// first; a no-op when nothing is pending).
+	pub fn flush(&self, doc: &mut Document) {
+		let _ = doc.rect(self.root);
+	}
+
+	/// Resolves `pos` to an anchor that can be measured after layout.
+	pub(super) fn caret(&self, doc: &Document, pos: usize, side: i8) -> Caret {
+		coords::caret(&self.tree, &self.doc, doc, pos, side)
 	}
 
 	/// The position nearest viewport point (`x`, `y`) and the node it is in
 	/// (`posAtCoords`); `None` outside the view. Between blocks it is the
 	/// position between them.
-	pub fn pos_at_coords(&self, doc: &mut Document, x: f32, y: f32) -> Option<PosAtCoords> {
+	pub fn pos_at_coords(&self, doc: &Document, x: f32, y: f32) -> Option<PosAtCoords> {
 		coords::pos_at_coords(&self.tree, doc, self.root, x, y)
 	}
 
 	/// Appends the rects (viewport px) covering `from..to` in the laid-out
 	/// sections to `out`: text by lines, units whole, empty textblocks as a
 	/// narrow mark.
-	pub fn selection_rects(&self, doc: &mut Document, from: usize, to: usize, out: &mut Vec<Rect>) {
+	pub fn selection_rects(&self, doc: &Document, from: usize, to: usize, out: &mut Vec<Rect>) {
 		coords::selection_rects(&self.tree, &self.doc, doc, from, to, out);
 	}
 
 	/// Whether motion from `pos` in `dir` leaves its textblock
 	/// (`endOfTextblock`): up and down by the laid-out lines, the others at
 	/// the block's start or end.
-	pub fn end_of_textblock(&self, doc: &mut Document, pos: usize, dir: Dir) -> bool {
+	pub fn end_of_textblock(&self, doc: &Document, pos: usize, dir: Dir) -> bool {
 		coords::end_of_textblock(&self.tree, &self.doc, doc, pos, dir)
 	}
 }

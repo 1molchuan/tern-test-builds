@@ -7,7 +7,7 @@ use std::fmt::Write;
 use serde_json::{Value, json};
 use stencil_math::Vec2;
 use stencil_surface::Output;
-use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Tag, Ui};
+use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Tag};
 
 use crate::support::Pane;
 
@@ -60,7 +60,7 @@ fn part(pane: &Pane, class: &str) -> NodeId {
 /// A point on the first line of the text, near its start.
 fn text_start(pane: &mut Pane) -> Vec2 {
 	let text = part(pane, "sf-doc-text");
-	let r = pane.app.ui.rect(text);
+	let r = pane.app.ui.rect(text).raw();
 	r.origin() + Vec2::new(2.0, 6.0)
 }
 
@@ -74,17 +74,17 @@ fn dblclick(pane: &mut Pane, at: Vec2) {
 
 /// Types `text` into whatever has focus.
 fn type_text(pane: &mut Pane, text: &str) {
-	Ui::handle_input(&mut pane.app, InputEvent::Text(text.to_owned()));
+	pane.app.ui.handle_input(InputEvent::Text(text.to_owned()));
 }
 
 /// Sends editing command `cmd` to whatever has focus.
 fn command(pane: &mut Pane, cmd: EditCommand) {
-	Ui::handle_input(&mut pane.app, InputEvent::Command(cmd));
+	pane.app.ui.handle_input(InputEvent::Command(cmd));
 }
 
 /// Presses `key` with no modifiers.
 fn key(pane: &mut Pane, key: Key) {
-	Ui::handle_input(&mut pane.app, InputEvent::KeyDown {
+	pane.app.ui.handle_input(InputEvent::KeyDown {
 		key,
 		mods: Modifiers::default(),
 		repeat: false,
@@ -96,7 +96,7 @@ fn key(pane: &mut Pane, key: Key) {
 fn advance(pane: &mut Pane, ms: f64) {
 	pane.now += ms;
 	pane.app.ui.update(pane.now);
-	stencil_ui::run_callbacks(&mut pane.app);
+	pane.app.ui.run_callbacks();
 }
 
 /// Double-clicks into the text to edit it, checking the `editing` event.
@@ -270,7 +270,7 @@ fn a_comment_whose_quote_is_gone_is_orphaned() {
 	let tints = find(&pane, el, |n| pane.app.ui.has_class(n, "sf-doc-hl"));
 	assert_eq!(tints.len(), 1, "only the anchored comment tints its quote");
 	// Orphans come first in the margin.
-	assert!(pane.app.ui.rect(gone).y < pane.app.ui.rect(here).y);
+	assert!(pane.app.ui.rect(gone).raw().y < pane.app.ui.rect(here).raw().y);
 }
 
 #[test]
@@ -294,8 +294,8 @@ fn jump_scrolls_the_heading_to_the_top() {
 	let text_el = part(&pane, "sf-doc-text");
 	let heads = find(&pane, text_el, |n| pane.app.ui.node(n).tag() == Some(Tag::H2));
 	assert_eq!(heads.len(), 4);
-	let head = pane.app.ui.rect(heads[2]);
-	let view = pane.app.ui.rect(scroll);
+	let head = pane.app.ui.rect(heads[2]).raw();
+	let view = pane.app.ui.rect(scroll).raw();
 	assert!(pane.app.ui.node(scroll).scroll[1] > 0.0, "the doc scrolled");
 	assert!((head.y - view.y).abs() < 1.0, "heading at {} vs top {}", head.y, view.y);
 }

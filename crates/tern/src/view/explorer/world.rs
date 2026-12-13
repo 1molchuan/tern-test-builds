@@ -84,15 +84,18 @@ pub fn run(app: &mut Tern, cmd: Script) -> Result<Settle<Tern>, CommandError> {
 			let Some(id) = focused_explorer(app) else {
 				return Err(CommandError::Failed(String::from("no focused Files block")));
 			};
-			let found = app.stage.explorer_mut(id).and_then(|v| {
-				let idx = v.visible.iter().position(|e| e.name == name)?;
-				let path = v.visible[idx].path.clone();
-				v.selected.clear();
-				v.selected.insert(path);
-				v.cursor = Some(idx);
-				v.anchor = Some(idx);
-				Some(idx)
-			});
+			let found = app
+				.stage
+				.registered_mut::<crate::view::explorer::ExplorerView>(id)
+				.and_then(|v| {
+					let idx = v.visible.iter().position(|e| e.name == name)?;
+					let path = v.visible[idx].path.clone();
+					v.selected.clear();
+					v.selected.insert(path);
+					v.cursor = Some(idx);
+					v.anchor = Some(idx);
+					Some(idx)
+				});
 			if found.is_none() {
 				return Err(CommandError::Failed(format!("entry `{name}` not found")));
 			}
@@ -128,12 +131,7 @@ pub fn run(app: &mut Tern, cmd: Script) -> Result<Settle<Tern>, CommandError> {
 			let Some(id) = focused_explorer(app) else {
 				return Err(CommandError::Failed(String::from("no focused Files block")));
 			};
-			if let Some(v) = app.stage.explorer_mut(id) {
-				v.filter = query.clone();
-				let input = v.filter_input;
-				app.ui.set_input_value(input, &query);
-			}
-			app.render();
+			super::set_filter(app, id, query);
 			Ok(Settle::After(SETTLED_MS))
 		},
 		Script::Wait => Ok(settle_until()),
@@ -149,7 +147,10 @@ fn wait_settled(app: &Tern) -> bool {
 	let Some(id) = focused_explorer(app) else {
 		return true;
 	};
-	let Some(view) = app.stage.explorer(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(id)
+	else {
 		return false;
 	};
 	let dir_ready = view.backend.opened || view.backend.error.is_some();

@@ -169,20 +169,20 @@ fn position_in(
 	if let Some(&node) = inline.spans.get(span)
 		&& let Some(text) = text_of(doc, node)
 	{
-		return Some(TextPos::new(node, segment::floor_char(text, offset)));
+		return Some(TextPos::new(doc, node, segment::floor_char(text, offset)));
 	}
 	// A box or empty inline: the end of the text before it, else the start of
 	// the text after it.
 	inline.spans[..span]
 		.iter()
 		.rev()
-		.find_map(|&n| text_of(doc, n).map(|text| TextPos::new(n, text.len())))
+		.find_map(|&n| text_of(doc, n).map(|text| TextPos::new(doc, n, text.len())))
 		.or_else(|| {
 			inline
 				.spans
 				.iter()
 				.skip(span + 1)
-				.find_map(|&n| text_of(doc, n).map(|_| TextPos::new(n, 0)))
+				.find_map(|&n| text_of(doc, n).map(|_| TextPos::new(doc, n, 0)))
 		})
 }
 
@@ -200,7 +200,7 @@ fn nearest_ifc(doc: &Document, element: NodeId, pos: gfx::Vec2) -> Option<(NodeI
 			.filter(|inline| has_text(doc, inline))
 			.peekable();
 		if held.peek().is_some() {
-			let rect = doc.rect_now(node);
+			let rect = doc.rect_now(node).raw();
 			let across = (rect.x - pos.x).max(pos.x - (rect.x + rect.w)).max(0.0);
 			for inline in held {
 				let Some(down) = ifc_distance(doc, node, inline, pos) else {
@@ -262,6 +262,9 @@ pub(super) fn moving_position(
 	kept: TextPos,
 	pos: gfx::Vec2,
 ) -> Option<TextPos> {
+	if !kept.is_current(doc) {
+		return None;
+	}
 	match contain_root(doc, kept.node) {
 		Some(root) if !within(doc, root, element) => position_from_point(doc, root, pos),
 		_ => position_from_point(doc, element, pos),
@@ -300,12 +303,15 @@ fn paragraph_to_viewport(
 
 /// See [`Document::caret_rect`].
 fn caret_rect(doc: &Document, at: TextPos) -> Option<gfx::Rect> {
-	let text = text_of(doc, at.node)?;
+	if !at.is_current(doc) {
+		return None;
+	}
+	text_of(doc, at.node)?;
 	if !doc.is_attached(at.node) {
 		return None;
 	}
 	let (holder, inline, span) = span_of(doc, at.node)?;
-	let offset = segment::floor_char(text, at.offset.min(text.len()));
+	let offset = at.offset;
 	Some(paragraph_to_viewport(doc, holder, inline)(inline.paragraph.caret_rect(span, offset, 0.0)))
 }
 
@@ -317,7 +323,8 @@ type Share<'a> = (NodeId, &'a InlineLayout, (u32, usize), (u32, usize));
 /// document order: consecutive text in one paragraph is one share. None
 /// for a collapsed range or ends outside laid-out text.
 fn shares<'a>(doc: &'a Document, a: TextPos, b: TextPos, mut visit: impl FnMut(Share<'a>)) {
-	let live = |p: TextPos| text_of(doc, p.node).is_some() && doc.is_attached(p.node);
+	let live =
+		|p: TextPos| p.is_current(doc) && text_of(doc, p.node).is_some() && doc.is_attached(p.node);
 	if a == b || !live(a) || !live(b) {
 		return;
 	}
@@ -331,13 +338,9 @@ fn shares<'a>(doc: &'a Document, a: TextPos, b: TextPos, mut visit: impl FnMut(S
 		let Some(text) = text_of(doc, node) else {
 			return;
 		};
-		let from = if node == start.node {
-			segment::floor_char(text, start.offset.min(text.len()))
-		} else {
-			0
-		};
+		let from = if node == start.node { start.offset } else { 0 };
 		let to = if node == end.node {
-			segment::floor_char(text, end.offset.min(text.len()))
+			end.offset
 		} else {
 			text.len()
 		};
@@ -433,17 +436,17 @@ pub(super) fn over_text(doc: &Document, element: NodeId, pos: gfx::Vec2) -> bool
 
 /// The word around text position `at`.
 fn word_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
-	let TextPos { node, offset } = at;
+	let TextPos { node, offset, .. } = at;
 	let (start, end) =
 		text_of(doc, node).map_or((offset, offset), |text| segment::word_at(text, offset));
-	(TextPos::new(node, start), TextPos::new(node, end))
+	(TextPos::new(doc, node, start), TextPos::new(doc, node, end))
 }
 
 /// The whole inline formatting context around text position `at`.
 fn paragraph_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
 	let whole = (
-		TextPos::new(at.node, 0),
-		TextPos::new(at.node, text_of(doc, at.node).map_or_default(str::len)),
+		TextPos::new(doc, at.node, 0),
+		TextPos::new(doc, at.node, text_of(doc, at.node).map_or_default(str::len)),
 	);
 	let Some((_, inline)) = inline_layout(doc, at.node) else {
 		return whole;
@@ -451,12 +454,12 @@ fn paragraph_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
 	let first = inline
 		.spans
 		.iter()
-		.find_map(|&n| text_of(doc, n).map(|_| TextPos::new(n, 0)));
+		.find_map(|&n| text_of(doc, n).map(|_| TextPos::new(doc, n, 0)));
 	let last = inline
 		.spans
 		.iter()
 		.rev()
-		.find_map(|&n| text_of(doc, n).map(|text| TextPos::new(n, text.len())));
+		.find_map(|&n| text_of(doc, n).map(|text| TextPos::new(doc, n, text.len())));
 	match (first, last) {
 		(Some(first), Some(last)) => (first, last),
 		_ => whole,
@@ -510,6 +513,10 @@ pub(super) fn drag(
 	origin: (TextPos, TextPos),
 	pos: gfx::Vec2,
 ) {
+	if !origin.0.is_current(doc) || !origin.1.is_current(doc) {
+		doc.input.drag = None;
+		return;
+	}
 	let Some(at) = moving_position(doc, element, origin.0, pos) else {
 		return;
 	};
@@ -544,7 +551,7 @@ pub fn set_selection(doc: &mut Document, selection: Option<Selection>) {
 	if let Some(painted) = doc.input.painted.take() {
 		painted.release(doc);
 	}
-	let selection = selection.filter(|s| doc.contains(s.anchor.node) && doc.contains(s.focus.node));
+	let selection = selection.filter(|s| s.anchor.is_current(doc) && s.focus.is_current(doc));
 	if doc.input.selection == selection {
 		return;
 	}
@@ -810,7 +817,7 @@ impl Bounds {
 	/// endpoint's node is gone (the conditions [`Bounds::range_in`] applies).
 	pub(crate) fn new(doc: &Document) -> Option<Self> {
 		let (start, end) = doc.input.ordered?;
-		if start == end || !doc.contains(start.node) || !doc.contains(end.node) {
+		if start == end || !start.is_current(doc) || !end.is_current(doc) {
 			return None;
 		}
 		Some(Self {
@@ -881,7 +888,7 @@ impl Bounds {
 			return None;
 		};
 		let to = if text == self.end.node {
-			self.end.offset.min(len)
+			self.end.offset
 		} else if matches!(self.order(doc, text, Which::End), Placement::Before | Placement::Ancestor)
 		{
 			len
@@ -948,8 +955,7 @@ fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<
 		return None;
 	}
 	let (from, to) = bounds.range_in(doc, node)?;
-	let (from, to) = (segment::floor_char(text, from), segment::floor_char(text, to));
-	(from < to).then(|| Cow::Borrowed(&text[from..to]))
+	Some(Cow::Borrowed(&text[from..to]))
 }
 
 /// The table cell (`display: table-cell`) holding `node`, with its row and
@@ -1366,9 +1372,8 @@ impl Document {
 	/// The caret at `at` as a zero-width viewport rect (CSS px, through
 	/// transforms and scrolling) spanning its line box: where an editor
 	/// draws the caret and reports it to the IME
-	/// ([`Document::set_edit_caret`]). An offset inside a character snaps
-	/// to its start; past the end clamps to the end. `None` when `at` is not
-	/// in laid-out text.
+	/// ([`Document::set_edit_caret`]). `None` for a stale position, an offset
+	/// that is not a UTF-8 boundary or a node without laid-out text.
 	pub fn caret_rect(&self, at: TextPos) -> Option<gfx::Rect> {
 		caret_rect(self, at)
 	}

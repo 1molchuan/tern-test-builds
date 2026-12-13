@@ -16,6 +16,7 @@ use std::{
 };
 
 use stencil_color::Rgba;
+use stencil_math::FiniteF32;
 
 use crate::{
 	Document, NodeId,
@@ -352,6 +353,9 @@ impl InlineStyle {
 		if !longhand {
 			return false;
 		}
+		if !finite(&value) {
+			return false;
+		}
 		let value = property.coerce(value);
 		debug_assert!(value.is_some(), "{} takes no bare number", property.name());
 		let Some(value) = value else {
@@ -386,6 +390,14 @@ impl InlineStyle {
 	/// Sets custom property `name`, rewriting its text in place.
 	fn set_var(&mut self, name: &str, value: &VarValue<'_>) -> bool {
 		debug_assert!(name.starts_with("--"), "custom property {name:?} lacks `--`");
+		let admitted = match value {
+			VarValue::Number(n) => FiniteF32::new(*n).is_some(),
+			VarValue::Length(l) => finite_length(l),
+			VarValue::Color(_) | VarValue::Text(_) => true,
+		};
+		if !admitted {
+			return false;
+		}
 		let existing = self.rest.iter_mut().find_map(|e| match &mut e.value {
 			DeclValue::Custom { name: n, value } if n == name => Some(value),
 			_ => None,
@@ -538,6 +550,23 @@ impl From<&String> for InlineStyle {
 		Self::from(src.as_str())
 	}
 }
+/// Whether a typed value's bare number or length is finite: the inline
+/// style's numeric ingress rejects NaN and infinities ([`FiniteF32`]) as the
+/// CSS parser drops them, leaving the style unchanged.
+fn finite(value: &Value) -> bool {
+	match value {
+		Value::Number(n) => FiniteF32::new(*n).is_some(),
+		Value::Length(l) => finite_length(l),
+		_ => true,
+	}
+}
+
+fn finite_length(length: &Length) -> bool {
+	length
+		.split()
+		.is_none_or(|(_, v)| FiniteF32::new(v).is_some())
+}
+
 impl From<Vec<Declaration>> for InlineStyle {
 	fn from(declarations: Vec<Declaration>) -> Self {
 		let mut style = Self::default();
@@ -565,14 +594,8 @@ pub enum VarValue<'a> {
 impl fmt::Display for VarValue<'_> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Number(n) => {
-				debug_assert!(n.is_finite(), "custom property number {n}");
-				write!(f, "{n}")
-			},
-			Self::Length(l) => {
-				debug_assert!(l.as_px().is_none_or(f32::is_finite), "custom property length {l:?}");
-				write!(f, "{l}")
-			},
+			Self::Number(n) => write!(f, "{n}"),
+			Self::Length(l) => write!(f, "{l}"),
 			Self::Color(c) => write!(f, "{}", c.to_rgba8()),
 			Self::Text(t) => f.write_str(t.trim()),
 		}

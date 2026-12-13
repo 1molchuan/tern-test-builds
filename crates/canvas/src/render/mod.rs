@@ -226,7 +226,7 @@ impl Renderer {
 
 	/// Draws `frame` into the canvas surface `cx.content`.
 	pub fn paint(&mut self, cx: &mut PaintCx<'_>, frame: &Frame<'_>) {
-		let content = cx.content;
+		let content = cx.content.raw();
 		if content.is_empty() {
 			return;
 		}
@@ -289,7 +289,7 @@ impl Renderer {
 	/// of a new raster zoom wait for their turn.
 	fn world(&mut self, cx: &mut PaintCx<'_>, frame: &Frame<'_>, rz: f64, offset: DVec2) -> bool {
 		let grid = Grid { zoom: rz, scale: f64::from(cx.scale) };
-		let size = DVec2::from(cx.content.size().as_dsize());
+		let size = DVec2::from(cx.content.raw().size().as_dsize());
 		let visible = frame.camera.visible(size);
 		let span = grid.span(visible);
 		// A new raster zoom: the old one's tiles, when they covered the
@@ -490,29 +490,34 @@ impl Renderer {
 					}
 				}
 			}
-			cx.retained(tile_key(grid, x, y), version.finish(), bounds, |cx| {
-				cx.scene.fill(bounds, gfx::Radii::ZERO, &page);
-				paper::draw(cx.scene, bounds, rz, corner, paper, grid_color);
-				for &i in bucket {
-					let item = &items[i as usize];
-					let cache = if item.stand {
-						&mut *inplace
-					} else {
-						&mut *entries
-					};
-					let Some(entry) = cache.get_mut(&item.id) else {
-						continue;
-					};
-					let target = Target {
-						m:       DAffine2::from_scale(DVec2::splat(rz)) * item.page,
-						shift:   corner,
-						units:   rz,
-						density: cx.scale,
-						clip:    bounds,
-					};
-					pending |= emit::emit(cx, images, doc, scratch, entry, &target, item.alpha);
-				}
-			});
+			cx.retained(
+				tile_key(grid, x, y),
+				version.finish(),
+				stencil_ui::PxRect::new(bounds),
+				|cx| {
+					cx.scene.fill(bounds, gfx::Radii::ZERO, &page);
+					paper::draw(cx.scene, bounds, rz, corner, paper, grid_color);
+					for &i in bucket {
+						let item = &items[i as usize];
+						let cache = if item.stand {
+							&mut *inplace
+						} else {
+							&mut *entries
+						};
+						let Some(entry) = cache.get_mut(&item.id) else {
+							continue;
+						};
+						let target = Target {
+							m:       DAffine2::from_scale(DVec2::splat(rz)) * item.page,
+							shift:   corner,
+							units:   rz,
+							density: cx.scale,
+							clip:    bounds,
+						};
+						pending |= emit::emit(cx, images, doc, scratch, entry, &target, item.alpha);
+					}
+				},
+			);
 			cx.scene.pop_layer();
 		}
 		pending
@@ -611,7 +616,7 @@ impl Renderer {
 				shift:   -offset,
 				units:   camera.zoom,
 				density: cx.scale,
-				clip:    cx.content,
+				clip:    cx.content.raw(),
 			};
 			let alpha = opacity(doc, shape) * preview.alpha;
 			pending |= emit::emit(cx, &mut self.images, doc, &mut self.scratch, entry, &target, alpha);
@@ -637,7 +642,7 @@ impl Renderer {
 		let faded = shown < 1.0 && !highlighter;
 		if faded {
 			cx.scene
-				.push_layer(gfx::Layer { opacity: shown, ..gfx::Layer::new(cx.content) });
+				.push_layer(gfx::Layer { opacity: shown, ..gfx::Layer::new(cx.content.raw()) });
 		}
 		if highlighter {
 			cx.scene.push_layer(gfx::Layer {
@@ -647,7 +652,7 @@ impl Renderer {
 				} else {
 					gfx::BlendMode::Multiply
 				},
-				..gfx::Layer::new(cx.content)
+				..gfx::Layer::new(cx.content.raw())
 			});
 		}
 		for chunk in &wet.chunks {

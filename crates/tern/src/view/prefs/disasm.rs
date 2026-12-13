@@ -2,19 +2,22 @@
 //! (`Settings › Disassembler`, [`DisasmSettings`]).
 
 use stencil_disasm::BackendChoice;
-use stencil_kit::prefs::{row, section, segmented, switch, text};
 #[cfg(native)]
-use stencil_ui::ui;
+use stencil_kit::prefs::row;
+use stencil_kit::prefs::{self as kit, section, segmented, switch, text};
+use stencil_ui::Document;
+#[cfg(native)]
+use stencil_ui::{Tag, ui};
 
-use super::Tern;
+use super::TernPrefsModel;
 use crate::settings::disasm::{DefaultDisasmView, DisasmSettings};
 
 /// Builds the `Settings › Disassembler` preferences page.
-pub fn build(app: &mut Tern) {
-	general(app);
-	storage(app);
-	backends(app);
-	display(app);
+pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	general(doc, prefs, model);
+	storage(doc, prefs, model);
+	backends(doc, prefs, model);
+	display(doc, prefs, model);
 }
 
 /// `settings` without text fields edited live while typing so keystrokes never
@@ -32,10 +35,12 @@ pub fn discrete(settings: &DisasmSettings) -> DisasmSettings {
 }
 
 /// General: opening behavior, backend selection, and live detected backends.
-fn general(app: &mut Tern) {
-	let sec = section(app, "General");
+fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, "General");
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Open executables in Disassembler workspace",
 		"Open ELF, Mach-O, PE, WebAssembly binaries and .i64/.idb/.bndb databases in the \
@@ -44,7 +49,9 @@ fn general(app: &mut Tern) {
 		|s, v| s.disasm.open_executables = v,
 	);
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Active backend",
 		"Auto prefers IDA Pro when installed, then Ghidra. Binary Ninja is opt-in.",
@@ -61,9 +68,12 @@ fn general(app: &mut Tern) {
 
 	#[cfg(native)]
 	{
-		let config = app.session.settings.disasm.backend_config();
+		let config = model.settings.disasm.backend_config();
 		let probes = stencil_disasm::supervisor::probe_all(&config);
-		app.disasm.probes = probes.clone();
+		let probes_copy = probes.clone();
+		crate::view::defer(doc, move |app| {
+			app.disasm.probes = probes_copy;
+		});
 		for probe in probes {
 			let title = probe.backend.label();
 			let hint = if let Some(dir) = &probe.install_dir {
@@ -82,18 +92,21 @@ fn general(app: &mut Tern) {
 			} else {
 				(String::from("Not found"), "is-off")
 			};
-			let ctl = row(app, sec, title, &hint);
-			let ui = &mut app.ui;
-			ui!(ui, ctl => <span class="da-probe-pill" class={tone_cls}>{pill_text}</span>);
+			let ctl = row(doc, prefs, sec, title, &hint);
+			let pill = doc.create(Tag::Span);
+			doc.append(ctl, pill);
+			ui!(patch doc, pill => <span class="da-probe-pill" class={tone_cls}>{pill_text}</span>);
 		}
 	}
 }
 
 /// Storage: shared database store with `omp`/`pi` or custom store location.
-fn storage(app: &mut Tern) {
-	let sec = section(app, "Storage");
+fn storage(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, "Storage");
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Share database store with omp/pi (~/.omp/agent)",
 		"Reuse .i64, Ghidra projects, and .bndb databases alongside coding agents. When off, stores \
@@ -102,7 +115,9 @@ fn storage(app: &mut Tern) {
 		|s, v| s.disasm.share_agent_store = v,
 	);
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Custom store directory",
 		"Overrides the default database store location when set.",
@@ -113,10 +128,12 @@ fn storage(app: &mut Tern) {
 }
 
 /// Backends: explicit install directories and Python interpreters.
-fn backends(app: &mut Tern) {
-	let sec = section(app, "Backends");
+fn backends(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, "Backends");
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"IDA install directory",
 		"Directory containing libidalib. Leave empty to auto-detect.",
@@ -125,7 +142,9 @@ fn backends(app: &mut Tern) {
 		|s, v| s.disasm.ida_install_dir = v,
 	);
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"IDA Python",
 		"Python interpreter with idapro and ida_domain installed. Leave empty to auto-detect.",
@@ -134,7 +153,9 @@ fn backends(app: &mut Tern) {
 		|s, v| s.disasm.ida_python = v,
 	);
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Ghidra install directory",
 		"Ghidra 12+ installation directory. Leave empty to auto-detect or provision.",
@@ -143,7 +164,9 @@ fn backends(app: &mut Tern) {
 		|s, v| s.disasm.ghidra_install_dir = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Auto-provision Ghidra 12 & JDK",
 		"Automatically download and configure Ghidra 12, Temurin JDK, and PyGhidra when IDA Pro is \
@@ -152,7 +175,9 @@ fn backends(app: &mut Tern) {
 		|s, v| s.disasm.auto_provision_ghidra = v,
 	);
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Binary Ninja install directory",
 		"Binary Ninja installation directory or .app bundle. Leave empty to auto-detect.",
@@ -161,7 +186,9 @@ fn backends(app: &mut Tern) {
 		|s, v| s.disasm.binja_install_dir = v,
 	);
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Binary Ninja Python",
 		"Python interpreter with the binaryninja module. Leave empty to auto-detect.",
@@ -173,10 +200,12 @@ fn backends(app: &mut Tern) {
 
 /// Display: default workspace surface, split pseudocode, opcode bytes, and
 /// demangling.
-fn display(app: &mut Tern) {
-	let sec = section(app, "Display");
+fn display(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, "Display");
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Default view",
 		"Primary disassembly surface opened for new binaries.",
@@ -188,7 +217,9 @@ fn display(app: &mut Tern) {
 		|s, v| s.disasm.default_view = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Open Pseudocode split by default",
 		"Show the synchronized decompiler beside disassembly on wide panes.",
@@ -196,7 +227,9 @@ fn display(app: &mut Tern) {
 		|s, v| s.disasm.split_pseudocode = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Show raw opcode bytes",
 		"Display the hex instruction bytes column in Linear Disassembly.",
@@ -204,7 +237,9 @@ fn display(app: &mut Tern) {
 		|s, v| s.disasm.show_bytes = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Demangle symbol names",
 		"Display human-readable C++, Rust, and Swift symbol names when available.",

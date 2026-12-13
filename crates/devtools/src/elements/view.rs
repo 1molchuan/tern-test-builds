@@ -16,17 +16,19 @@ use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_kit::{
-	Empty, EmptySize, FieldHandle, InlineEdit, InlineEditDirection, Menu, MenuItem, SearchField,
+	Empty, EmptySize, FieldAction, FieldHandle, InlineEdit, InlineEditAction, SearchField,
 	Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
-	rows::Rows,
+	decorative_icon,
+	popup::{MenuItemSpec, MenuRow, MenuSpec},
+	rows::VirtualList,
 };
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton, Tag};
 
 use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
 	console,
-	link::{Highlight, Request, SideTab, Tab},
-	view::{Front, Hosts},
+	link::{Highlight, Request, Shared, SideTab, Tab},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// Row pitch in CSS px.
@@ -37,6 +39,8 @@ const INDENT: f32 = 14.0;
 
 /// What a mounted tree row last showed.
 pub struct Slot {
+	/// The tree element owning this row (for active-descendant IDs).
+	tree:   NodeId,
 	/// The disclosure triangle.
 	tw:     NodeId,
 	/// The markup.
@@ -47,20 +51,15 @@ pub struct Slot {
 	shown:  Option<(Row, bool, bool)>,
 }
 
-/// The tree's rows.
-const fn list(dt: &mut Front) -> &mut Rows<Slot> {
-	&mut dt.panels.elements.list
-}
-
 /// Builds a row's children.
-fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Slot {
+fn create_row(ui: &mut Document, node: NodeId, tree: NodeId) -> Slot {
 	ui.add_class(node, "dt-el-row");
 	ui.set_attr(node, "role", "treeitem");
 	let tw = ui.create(Tag::Span);
 	ui.add_class(tw, "dt-el-tw");
 	ui.set_attr(tw, "aria-hidden", "true");
 	ui.append(node, tw);
-	Component::<Front>::mount(Icon::ChevR, ui, tw);
+	decorative_icon(ui, Icon::ChevR, tw);
 	let line = ui.create(Tag::Span);
 	ui.add_class(line, "dt-el-line");
 	ui.append(node, line);
@@ -72,15 +71,16 @@ fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Slot {
 	ui.set_attr(sel, "aria-hidden", "true");
 	ui.append_text(sel, "== $0");
 	ui.append(node, sel);
-	Slot { tw, line, badges, shown: None }
+	Slot { tree, tw, line, badges, shown: None }
 }
 
 /// Shows published row `row` in `node`.
-fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
-	let link = Rc::clone(&dt.link);
+fn fill_row(ui: &mut Document, node: NodeId, slot: &mut Slot, row: usize) {
+	let Some(link) = ui.state::<Shared>(ui.root()).cloned() else {
+		return;
+	};
 	let link = link.borrow();
 	let m = &link.model;
-	let ui = &mut dt.ui;
 	let Some(r) = m.elements.rows.get(row) else {
 		return;
 	};
@@ -107,35 +107,14 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	ui.toggle_class(node, "close", r.kind == RowKind::Close);
 	ui.toggle_class(slot.tw, "on", r.kind == RowKind::Open && r.has_children);
 	ui.toggle_class(slot.tw, "open", r.open);
-	ui.set_attr(node, "id", format!("tree-{:?}-{row}", dt.panels.elements.tree));
-	ui.clear_children(slot.line);
+	ui.set_attr(node, "id", format!("tree-{:?}-{row}", slot.tree));
 	markup(ui, slot.line, r);
-	ui.clear_children(slot.badges);
-	if r.kind == RowKind::Open {
-		for (badge, label) in Badges::ALL {
-			if r.badges.contains(*badge) {
-				let b = ui.create(Tag::Span);
-				ui.add_class(b, "dt-badge");
-				ui.set_attr(b, "data-badge", *label);
-				let toggles = matches!(*label, "flex" | "grid");
-				if toggles {
-					ui.toggle_class(b, "on", outlined);
-					ui.set_attr(
-						b,
-						"title",
-						stencil_i18n::tr!("inspect.elements.toggle_overlay", overlay = *label),
-					);
-				}
-				ui.append_text(b, label);
-				ui.append(slot.badges, b);
-			}
-		}
-	}
+	sync_badges(ui, slot.badges, r, outlined);
 	slot.shown = Some((r.clone(), selected, outlined));
 }
 
 /// Appends a span with `class` and `text` to `parent`.
-fn span(ui: &mut Ui<Front>, parent: NodeId, class: &str, text: &str) -> NodeId {
+fn span(ui: &mut Document, parent: NodeId, class: &str, text: &str) -> NodeId {
 	let s = ui.create(Tag::Span);
 	if !class.is_empty() {
 		ui.add_class(s, class);
@@ -145,51 +124,174 @@ fn span(ui: &mut Ui<Front>, parent: NodeId, class: &str, text: &str) -> NodeId {
 	s
 }
 
-/// Writes row `r`'s markup into `line`.
-fn markup(ui: &mut Ui<Front>, line: NodeId, r: &Row) {
+#[derive(Clone, Debug)]
+enum ElemAction {
+	Highlight(Option<Highlight>),
+	Select(NodeId),
+	Reveal(NodeId),
+	LayoutOverlay(NodeId, bool),
+	ListenerAncestors(bool),
+	RemoveListeners(NodeId, EventKind),
+	Copy(String),
+}
+
+struct MarkupSpan {
+	class: &'static str,
+	text:  String,
+	attrs: Vec<(&'static str, String)>,
+}
+
+fn markup_spans(r: &Row) -> Vec<MarkupSpan> {
+	let mut out = Vec::new();
 	match r.kind {
 		RowKind::Text => {
-			let t = span(ui, line, "dt-el-text", &format!("\"{}\"", r.text));
-			ui.set_attr(t, "data-part", "text");
-			ui.set_attr(t, "title", r.text.clone());
+			out.push(MarkupSpan {
+				class: "dt-el-text",
+				text:  format!("\"{}\"", r.text),
+				attrs: vec![("data-part", "text".into()), ("title", r.text.clone())],
+			});
 		},
 		RowKind::Pseudo => {
-			span(ui, line, "dt-el-pseudo", &r.tag);
+			out.push(MarkupSpan {
+				class: "dt-el-pseudo",
+				text:  r.tag.to_string(),
+				attrs: Vec::new(),
+			});
 		},
 		RowKind::Close => {
-			span(ui, line, "dt-tag", &format!("</{}>", r.tag));
+			out.push(MarkupSpan {
+				class: "dt-tag",
+				text:  format!("</{}>", r.tag),
+				attrs: Vec::new(),
+			});
 		},
 		RowKind::Open => {
-			span(ui, line, "dt-tag", &format!("<{}", r.tag));
+			out.push(MarkupSpan { class: "dt-tag", text: format!("<{}", r.tag), attrs: Vec::new() });
 			for (name, value) in &r.attrs {
-				let n = span(ui, line, "dt-attr", &format!(" {name}"));
-				ui.set_attr(n, "data-attr", name.clone());
-				ui.set_attr(n, "data-part", "name");
+				out.push(MarkupSpan {
+					class: "dt-attr",
+					text:  format!(" {name}"),
+					attrs: vec![("data-attr", name.clone()), ("data-part", "name".into())],
+				});
 				if !value.is_empty() {
-					span(ui, line, "dt-tag", "=\"");
-					let v = span(ui, line, "dt-value", value);
-					ui.set_attr(v, "data-attr", name.clone());
-					ui.set_attr(v, "data-part", "value");
-					ui.set_attr(v, "title", value.clone());
-					span(ui, line, "dt-tag", "\"");
+					out.push(MarkupSpan { class: "dt-tag", text: "=\"".into(), attrs: Vec::new() });
+					out.push(MarkupSpan {
+						class: "dt-value",
+						text:  value.clone(),
+						attrs: vec![
+							("data-attr", name.clone()),
+							("data-part", "value".into()),
+							("title", value.clone()),
+						],
+					});
+					out.push(MarkupSpan { class: "dt-tag", text: "\"".into(), attrs: Vec::new() });
 				}
 			}
-			let end = span(ui, line, "dt-tag", ">");
-			ui.set_attr(end, "data-part", "end");
+			out.push(MarkupSpan {
+				class: "dt-tag",
+				text:  ">".into(),
+				attrs: vec![("data-part", "end".into())],
+			});
 			if !r.has_children {
 				if !r.text.is_empty() {
-					let t = span(ui, line, "dt-el-text", &r.text);
-					ui.set_attr(t, "data-part", "text");
-					ui.set_attr(t, "title", r.text.clone());
+					out.push(MarkupSpan {
+						class: "dt-el-text",
+						text:  r.text.clone(),
+						attrs: vec![("data-part", "text".into()), ("title", r.text.clone())],
+					});
 				}
-				span(ui, line, "dt-tag", &format!("</{}>", r.tag));
+				out.push(MarkupSpan {
+					class: "dt-tag",
+					text:  format!("</{}>", r.tag),
+					attrs: Vec::new(),
+				});
 			} else if !r.open {
-				let more = span(ui, line, "dt-el-more", "…");
-				ui.set_attr(more, "title", stencil_i18n::tr!("inspect.elements.expand"));
-				span(ui, line, "dt-tag", &format!("</{}>", r.tag));
+				out.push(MarkupSpan {
+					class: "dt-el-more",
+					text:  "…".into(),
+					attrs: vec![("title", stencil_i18n::tr!("inspect.elements.expand").into_owned())],
+				});
+				out.push(MarkupSpan {
+					class: "dt-tag",
+					text:  format!("</{}>", r.tag),
+					attrs: Vec::new(),
+				});
 			}
 		},
 	}
+	out
+}
+
+/// Every class a [`MarkupSpan`] carries: a reused span keeps only its own.
+const MARKUP_CLASSES: [&str; 6] =
+	["dt-tag", "dt-attr", "dt-value", "dt-el-text", "dt-el-pseudo", "dt-el-more"];
+
+/// Writes row `r`'s markup into `line`.
+fn markup(doc: &mut Document, line: NodeId, r: &Row) {
+	let spans = markup_spans(r);
+	let apply = |doc: &mut Document, node: NodeId, spec: &MarkupSpan| {
+		for class in MARKUP_CLASSES {
+			doc.toggle_class(node, class, class == spec.class);
+		}
+		for k in ["data-attr", "data-part", "title"] {
+			doc.remove_attr(node, k);
+		}
+		for (k, v) in &spec.attrs {
+			doc.set_attr(node, k, v.clone());
+		}
+		doc.set_text(node, &spec.text);
+	};
+	doc.reconcile_children(
+		line,
+		spans.into_iter().enumerate().map(|(i, s)| (line, i, s)),
+		|doc, parent, _, spec| {
+			let s = doc.create(Tag::Span);
+			apply(doc, s, spec);
+			doc.append(parent, s);
+			s
+		},
+		|doc, s, _, spec| apply(doc, s, spec),
+	);
+}
+
+/// Sets `node`'s badges.
+fn sync_badges(doc: &mut Document, badges: NodeId, r: &Row, outlined: bool) {
+	let items: Vec<_> = if r.kind == RowKind::Open {
+		Badges::ALL
+			.iter()
+			.filter(|(badge, _)| r.badges.contains(*badge))
+			.map(|&(_, label)| (badges, label, (label, matches!(label, "flex" | "grid"))))
+			.collect()
+	} else {
+		Vec::new()
+	};
+	let apply = |doc: &mut Document, b: NodeId, label: &'static str, toggles: bool| {
+		if toggles {
+			doc.toggle_class(b, "on", outlined);
+			doc.set_attr(
+				b,
+				"title",
+				stencil_i18n::tr!("inspect.elements.toggle_overlay", overlay = label),
+			);
+		} else {
+			doc.toggle_class(b, "on", false);
+			doc.remove_attr(b, "title");
+		}
+	};
+	doc.reconcile_children(
+		badges,
+		items,
+		|doc, parent, _, &(label, toggles)| {
+			let b = doc.create(Tag::Span);
+			doc.add_class(b, "dt-badge");
+			doc.set_attr(b, "data-badge", label);
+			apply(doc, b, label, toggles);
+			doc.append_text(b, label);
+			doc.append(parent, b);
+			b
+		},
+		|doc, b, _, &(label, toggles)| apply(doc, b, label, toggles),
+	);
 }
 
 /// What an inline editor edits.
@@ -232,7 +334,7 @@ pub struct Panel {
 	/// The tree scroller (`role=tree`).
 	tree:       NodeId,
 	/// Its rows.
-	list:       Rows<Slot>,
+	list:       VirtualList,
 	/// Keyboard navigation state.
 	nav:        TreeNav,
 	/// The breadcrumbs strip.
@@ -259,7 +361,7 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Elements);
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "dt-el");
@@ -271,26 +373,42 @@ impl Panel {
 		ui.set_attr(tree, "tabindex", 0);
 		ui.set_attr(tree, "aria-label", stencil_i18n::tr!("inspect.elements.dom_tree"));
 		ui.append(root, tree);
-		let list = Rows::mount(ui, tree, ROW, "dt-rows", "tree-row", list, create_row, fill_row);
+		let list = VirtualList::mount(
+			ui,
+			tree,
+			ROW,
+			"dt-rows",
+			"tree-row",
+			move |doc, node| create_row(doc, node, tree),
+			fill_row,
+		);
 		let find = mount_find(ui, root);
 		let crumbs = ui.create(Tag::Nav);
 		ui.add_class(crumbs, "dt-el-crumbs");
 		ui.set_attr(crumbs, "aria-label", stencil_i18n::tr!("inspect.elements.ancestors"));
 		ui.append(root, crumbs);
 
-		ui.on(tree, EventKind::Click, tree_click);
-		ui.on(tree, EventKind::DblClick, tree_dblclick);
-		ui.on(tree, EventKind::PointerDown, tree_press);
-		ui.on(tree, EventKind::PointerMove, tree_hover);
-		ui.on(tree, EventKind::PointerLeave, |dt: &mut Front, _| {
-			if dt.panels.elements.hover.take().is_some() {
-				dt.send(Request::Highlight(None));
-			}
+		ui.on(tree, EventKind::Click, |doc, ev| with_front(doc, |ui, dt| tree_click(ui, dt, ev)));
+		ui.on(tree, EventKind::DblClick, |doc, ev| {
+			with_front(doc, |ui, dt| tree_dblclick(ui, dt, ev));
 		});
-		ui.on(tree, EventKind::KeyDown, tree_key);
-		ui.on(root, EventKind::KeyDown, panel_key);
+		ui.on(tree, EventKind::PointerDown, |doc, ev| {
+			with_front(doc, |ui, dt| tree_press(ui, dt, ev));
+		});
+		ui.on(tree, EventKind::PointerMove, |doc, ev| {
+			with_front(doc, |ui, dt| tree_hover(ui, dt, ev));
+		});
+		ui.on(tree, EventKind::PointerLeave, |doc, _| {
+			with_front(doc, |_, dt| {
+				if dt.panels.elements.hover.take().is_some() {
+					dt.send(Request::Highlight(None));
+				}
+			});
+		});
+		ui.on(tree, EventKind::KeyDown, |doc, ev| with_front(doc, |ui, dt| tree_key(ui, dt, ev)));
+		ui.on(root, EventKind::KeyDown, |doc, ev| with_front(doc, |ui, dt| panel_key(ui, dt, ev)));
 
-		let pane = |ui: &mut Ui<Front>, side: SideTab, class: &str| {
+		let pane = |ui: &mut Document, side: SideTab, class: &str| {
 			let node = ui.create(Tag::Div);
 			ui.add_class(node, class);
 			ui.append(hosts.side(side), node);
@@ -299,6 +417,28 @@ impl Panel {
 		let layout = pane(ui, SideTab::Layout, "dt-lay");
 		let listeners = pane(ui, SideTab::Listeners, "dt-ls");
 		let properties = pane(ui, SideTab::Properties, "dt-props");
+		let on_elem = |doc: &mut Document, action: &ElemAction| {
+			let action = action.clone();
+			with_front(doc, |ui, dt| match action {
+				ElemAction::Highlight(h) => dt.send(Request::Highlight(h)),
+				ElemAction::Select(node) => dt.send(Request::Select(Some(node))),
+				ElemAction::Reveal(node) => dt.reveal_node(ui, node),
+				ElemAction::LayoutOverlay(node, on) => {
+					dt.send(Request::Elements(R::LayoutOverlay(node, on)));
+				},
+				ElemAction::ListenerAncestors(on) => {
+					dt.send(Request::Elements(R::ListenerAncestors(on)));
+				},
+				ElemAction::RemoveListeners(node, kind) => {
+					dt.send(Request::Elements(R::RemoveListeners(node, kind)));
+				},
+				ElemAction::Copy(value) => dt.copy(ui, value),
+			});
+			true
+		};
+		for target in [crumbs, layout, listeners, properties] {
+			ui.on_action(target, on_elem);
+		}
 		Self {
 			root,
 			tree,
@@ -318,7 +458,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		let view = dt.view();
 		if view.tab != Tab::Elements {
 			return;
@@ -329,16 +469,16 @@ impl Panel {
 		};
 		if dt.panels.elements.seen[0] != Some(key) {
 			dt.panels.elements.seen[0] = Some(key);
-			render_tree(dt);
+			render_tree(ui, dt);
 		}
 		let panes = [(SideTab::Layout, 1), (SideTab::Listeners, 2), (SideTab::Properties, 3)];
 		for (side, i) in panes {
 			if view.side_shows(side) && dt.panels.elements.seen[i] != Some(key) {
 				dt.panels.elements.seen[i] = Some(key);
 				match side {
-					SideTab::Layout => render_layout(dt),
-					SideTab::Listeners => render_listeners(dt),
-					_ => render_properties(dt),
+					SideTab::Layout => render_layout(ui, dt),
+					SideTab::Listeners => render_listeners(ui, dt),
+					_ => render_properties(ui, dt),
 				}
 			}
 		}
@@ -346,22 +486,44 @@ impl Panel {
 }
 
 /// Mounts the search bar (hidden until ⌘F).
-fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
+fn mount_find(ui: &mut Document, root: NodeId) -> Find {
 	let bar = ui.create(Tag::Div);
 	ui.add_class(bar, "dt-el-find");
 	ui.add_class(bar, "dt-toolbar");
 	ui.set_attr(bar, "hidden", true);
 	ui.set_attr(bar, "role", "search");
 	ui.append(root, bar);
-	let field = SearchField::default()
-		.placeholder(stencil_i18n::tr!("inspect.elements.find_by_string_selector_or_tag"))
-		.label(stencil_i18n::tr!("inspect.elements.find_in_dom_tree"))
-		.status("")
-		.on_input(|dt: &mut Front, q| dt.send(Request::Elements(R::Search(q.to_owned()))))
-		.on_escape(close_find)
-		.mount(ui, bar);
+	let field_root = ui.mount_component::<SearchField<()>>(
+		bar,
+		SearchField::<()>::default()
+			.claim_empty_escape(true)
+			.placeholder(stencil_i18n::tr!("inspect.elements.find_by_string_selector_or_tag"))
+			.label(stencil_i18n::tr!("inspect.elements.find_in_dom_tree"))
+			.status(""),
+	);
+	ui.on_action::<FieldAction>(field_root, |doc, action| {
+		let mut handled = false;
+		with_front(doc, |ui, dt| {
+			handled = match action {
+				FieldAction::Input(q) => {
+					dt.send(Request::Elements(R::Search(q.clone())));
+					true
+				},
+				FieldAction::Escape => {
+					close_find(ui, dt);
+					true
+				},
+				_ => false,
+			};
+		});
+		handled
+	});
+	let field = ui
+		.component_state::<SearchField<()>>(field_root)
+		.expect("elements search field mounted")
+		.field();
 	let input = field.input;
-	let button = |ui: &mut Ui<Front>, icon: Icon, label: &str, keys: &str| {
+	let button = |ui: &mut Document, icon: Icon, label: &str, keys: &str| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "dt-tool");
 		ui.add_class(b, "sm");
@@ -371,59 +533,61 @@ fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
 			stencil_i18n::tr!("inspect.elements.search_shortcut", label = label, keys = keys),
 		);
 		ui.set_attr(b, "aria-label", label.to_owned());
-		Component::<Front>::mount(icon, ui, b);
+		decorative_icon(ui, icon, b);
 		ui.append(bar, b);
 		b
 	};
 	let prev = button(ui, Icon::ChevUp, &stencil_i18n::tr!("inspect.elements.previous_match"), "⇧⏎");
 	let next = button(ui, Icon::Chev, &stencil_i18n::tr!("inspect.elements.next_match"), "⏎");
 	let close = button(ui, Icon::X, &stencil_i18n::tr!("inspect.elements.close_search"), "Esc");
-	ui.on(prev, EventKind::Click, |dt: &mut Front, _| {
-		dt.send(Request::Elements(R::SearchStep(false)));
+	ui.on(prev, EventKind::Click, |doc, _| {
+		with_front(doc, |_, dt| dt.send(Request::Elements(R::SearchStep(false))));
 	});
-	ui.on(next, EventKind::Click, |dt: &mut Front, _| {
-		dt.send(Request::Elements(R::SearchStep(true)));
+	ui.on(next, EventKind::Click, |doc, _| {
+		with_front(doc, |_, dt| dt.send(Request::Elements(R::SearchStep(true))));
 	});
-	ui.on(close, EventKind::Click, |dt: &mut Front, _| close_find(dt));
-	ui.on(input, EventKind::KeyDown, |dt: &mut Front, ev| match ev.key {
-		Some(Key::Enter) => {
-			dt.send(Request::Elements(R::SearchStep(!ev.mods.shift)));
-			ev.prevent();
-			ev.stop();
-		},
-		Some(Key::Escape) => {
-			close_find(dt);
-			ev.prevent();
-			ev.stop();
-		},
-		_ => {},
+	ui.on(close, EventKind::Click, |doc, _| with_front(doc, |ui, dt| close_find(ui, dt)));
+	ui.on(input, EventKind::KeyDown, |doc, ev| {
+		with_front(doc, |ui, dt| match ev.key {
+			Some(Key::Enter) => {
+				dt.send(Request::Elements(R::SearchStep(!ev.mods.shift)));
+				ev.prevent();
+				ev.stop();
+			},
+			Some(Key::Escape) => {
+				close_find(ui, dt);
+				ev.prevent();
+				ev.stop();
+			},
+			_ => {},
+		});
 	});
 	Find { bar, field }
 }
 
 /// Shows the search bar and focuses its field.
-fn open_find(dt: &mut Front) {
+fn open_find(ui: &mut Document, dt: &FrontState) {
 	let f = &dt.panels.elements.find;
 	let (bar, input) = (f.bar, f.field.input);
-	dt.ui.remove_attr(bar, "hidden");
-	dt.ui.focus(input);
+	ui.remove_attr(bar, "hidden");
+	ui.focus(input);
 }
 
 /// Hides the search bar, clears the search and returns to the tree.
-fn close_find(dt: &mut Front) {
+fn close_find(ui: &mut Document, dt: &mut FrontState) {
 	let (bar, field, tree) = {
 		let p = &dt.panels.elements;
 		(p.find.bar, p.find.field, p.tree)
 	};
-	dt.ui.set_attr(bar, "hidden", true);
-	field.set_value(&mut dt.ui, "");
+	ui.set_attr(bar, "hidden", true);
+	field.set_value(ui, "");
 	dt.send(Request::Elements(R::Search(String::new())));
-	dt.ui.focus(tree);
+	ui.focus(tree);
 }
 
 /// Renders the tree, the breadcrumbs, the search count and reveals the
 /// selection when asked.
-fn render_tree(dt: &mut Front) {
+fn render_tree(ui: &mut Document, dt: &mut FrontState) {
 	let (len, reveal, target, selected, crumbs, search) = {
 		let m = dt.model();
 		let e = &m.elements;
@@ -438,24 +602,21 @@ fn render_tree(dt: &mut Front) {
 		(e.rows.len(), e.reveal, target, selected, e.crumbs.clone(), e.search.clone())
 	};
 	let panel = &mut dt.panels.elements;
-	panel.list.set_len(&mut dt.ui, len);
+	panel.list.set_len(ui, len);
 	if let Some(i) = selected {
-		dt.ui
-			.set_attr(panel.tree, "aria-activedescendant", format!("tree-{:?}-{i}", panel.tree));
-		panel.list.pin(&mut dt.ui, Some(i));
+		ui.set_attr(panel.tree, "aria-activedescendant", format!("tree-{:?}-{i}", panel.tree));
+		panel.list.pin(ui, Some(i));
 	} else {
-		dt.ui.remove_attr(panel.tree, "aria-activedescendant");
-		panel.list.pin(&mut dt.ui, None);
+		ui.remove_attr(panel.tree, "aria-activedescendant");
+		panel.list.pin(ui, None);
 	}
 	if panel.reveal != reveal {
 		panel.reveal = reveal;
 		if let Some(row) = target {
-			panel
-				.list
-				.reveal(&mut dt.ui, row, stencil_ui::ScrollBlock::Nearest);
+			panel.list.reveal(ui, row, stencil_ui::ScrollBlock::Nearest);
 		}
 	}
-	Rows::refill(dt, list, fill_row);
+	dt.panels.elements.list.refill(ui, fill_row);
 	let field = dt.panels.elements.find.field;
 	let text = match (search.query.is_empty(), search.count, search.current) {
 		(true, ..) => String::new(),
@@ -465,74 +626,92 @@ fn render_tree(dt: &mut Front) {
 		},
 		(false, n, None) => stencil_i18n::tr!("inspect.elements.matches", count = n),
 	};
-	field.set_status(&mut dt.ui, &text);
+	field.set_status(ui, &text);
 	if dt.panels.elements.shown != crumbs {
-		render_crumbs(dt, &crumbs);
+		render_crumbs(ui, dt, &crumbs);
 		dt.panels.elements.shown = crumbs;
 	}
 }
 
 /// Rebuilds the breadcrumbs.
-fn render_crumbs(dt: &mut Front, crumbs: &[Crumb]) {
+fn render_crumbs(ui: &mut Document, dt: &FrontState, crumbs: &[Crumb]) {
 	let strip = dt.panels.elements.crumbs;
-	let ui = &mut dt.ui;
-	ui.clear_children(strip);
 	let last = crumbs.len().saturating_sub(1);
-	for (i, c) in crumbs.iter().enumerate() {
-		let b = ui.create(Tag::Button);
-		ui.add_class(b, "dt-crumb");
-		ui.toggle_class(b, "cur", i == last);
+	let fill_crumb = |doc: &mut Document, b: NodeId, i: usize, c: &Crumb| {
+		doc.add_class(b, "dt-crumb");
+		doc.toggle_class(b, "cur", i == last);
 		if i == last {
-			ui.set_attr(b, "aria-current", "true");
+			doc.set_attr(b, "aria-current", "true");
+		} else {
+			doc.remove_attr(b, "aria-current");
 		}
 		let (tag, rest) = c
 			.label
 			.find(['#', '.'])
 			.map_or((c.label.as_str(), ""), |at| c.label.split_at(at));
-		span(ui, b, "dt-tag", tag);
+		span(doc, b, "dt-tag", tag);
 		if !rest.is_empty() {
-			span(ui, b, "dt-attr", rest);
+			span(doc, b, "dt-attr", rest);
 		}
-		ui.set_attr(b, "title", c.label.clone());
-		ui.append(strip, b);
-		node_link(ui, b, c.node, true);
-	}
+		doc.set_attr(b, "title", c.label.clone());
+		node_link(doc, b, c.node, true);
+	};
+	ui.reconcile_children(
+		strip,
+		crumbs
+			.iter()
+			.enumerate()
+			.map(|(i, c)| (strip, (i, c.node), (i, c))),
+		|doc, parent, _, &(i, c)| {
+			let b = doc.create(Tag::Button);
+			doc.append(parent, b);
+			fill_crumb(doc, b, i, c);
+			b
+		},
+		|doc, b, _, &(i, c)| {
+			for child in doc.children(b).to_vec() {
+				doc.remove(child);
+			}
+			fill_crumb(doc, b, i, c);
+		},
+	);
 }
 
 /// Hovering `link` highlights `node` in the inspected window; a click
 /// selects it (`select`) or reveals it in the tree.
-fn node_link(ui: &mut Ui<Front>, link: NodeId, node: NodeId, select: bool) {
-	ui.on(link, EventKind::PointerEnter, move |dt: &mut Front, _| {
-		dt.send(Request::Highlight(Some(Highlight::Node(node))));
+fn node_link(ui: &mut Document, link: NodeId, node: NodeId, select: bool) {
+	ui.on_event(link, EventKind::PointerEnter, move |doc, _| {
+		doc.emit(link, ElemAction::Highlight(Some(Highlight::Node(node))));
 	});
-	ui.on(link, EventKind::PointerLeave, |dt: &mut Front, _| dt.send(Request::Highlight(None)));
-	ui.on(link, EventKind::Click, move |dt: &mut Front, ev| {
+	ui.on_event(link, EventKind::PointerLeave, move |doc, _| {
+		doc.emit(link, ElemAction::Highlight(None));
+	});
+	ui.on_event(link, EventKind::Click, move |doc, ev| {
 		if select {
-			dt.send(Request::Select(Some(node)));
+			doc.emit(link, ElemAction::Select(node));
 		} else {
-			dt.reveal_node(node);
+			doc.emit(link, ElemAction::Reveal(node));
 		}
 		ev.stop();
 	});
 }
 
 /// The published row `i`.
-fn row(dt: &Front, i: usize) -> Option<Row> {
+fn row(dt: &FrontState, i: usize) -> Option<Row> {
 	dt.model().elements.rows.get(i).cloned()
 }
 
 /// The row under event target `target`.
-fn row_at(dt: &Front, target: NodeId) -> Option<(usize, Row)> {
-	let i = dt.panels.elements.list.row_at(&dt.ui, target)?;
+fn row_at(ui: &Document, dt: &FrontState, target: NodeId) -> Option<(usize, Row)> {
+	let i = dt.panels.elements.list.row_at(ui, target)?;
 	Some((i, row(dt, i)?))
 }
 
 /// A click on the tree: disclosure, `…`, a flex/grid badge, or the row.
-fn tree_click(dt: &mut Front, ev: &mut Event) {
-	let Some((_, r)) = row_at(dt, ev.target) else {
+fn tree_click(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
+	let Some((_, r)) = row_at(ui, dt, ev.target) else {
 		return;
 	};
-	let ui = &dt.ui;
 	if ui.closest(ev.target, ".dt-el-tw, .dt-el-more").is_some() && r.has_children {
 		let req = if ev.mods.alt {
 			R::ExpandRecursive(r.node)
@@ -551,24 +730,23 @@ fn tree_click(dt: &mut Front, ev: &mut Event) {
 	dt.send(Request::Select(Some(r.node)));
 	let tree = dt.panels.elements.tree;
 	if dt.panels.elements.editor.is_none() {
-		dt.ui.focus(tree);
+		ui.focus(tree);
 	}
 }
 
 /// A double click: edits the attribute name or value, or the text, under
 /// the pointer; else toggles the row open.
-fn tree_dblclick(dt: &mut Front, ev: &mut Event) {
-	let Some((i, r)) = row_at(dt, ev.target) else {
+fn tree_dblclick(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
+	let Some((i, r)) = row_at(ui, dt, ev.target) else {
 		return;
 	};
-	let part = dt.ui.closest(ev.target, "[data-part]");
+	let part = ui.closest(ev.target, "[data-part]");
 	let field = part.and_then(|p| {
-		let name = dt
-			.ui
+		let name = ui
 			.attr(p, "data-attr")
 			.and_then(|v| v.text())
 			.map(|t| t.into_owned());
-		match dt.ui.attr(p, "data-part").and_then(|v| v.text()).as_deref() {
+		match ui.attr(p, "data-part").and_then(|v| v.text()).as_deref() {
 			Some("value") => name.map(Field::Value),
 			Some("name") => name.map(Field::Name),
 			Some("text") => Some(Field::Text),
@@ -577,7 +755,7 @@ fn tree_dblclick(dt: &mut Front, ev: &mut Event) {
 		}
 	});
 	match field {
-		Some(field) => edit(dt, i, field),
+		Some(field) => edit(ui, dt, i, field),
 		None if r.has_children && r.kind == RowKind::Open => {
 			dt.send(Request::Elements(R::Expand(r.node, !r.open)));
 		},
@@ -586,21 +764,21 @@ fn tree_dblclick(dt: &mut Front, ev: &mut Event) {
 }
 
 /// A secondary press opens the context menu for the row.
-fn tree_press(dt: &mut Front, ev: &mut Event) {
+fn tree_press(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
 	if ev.button != PointerButton::Secondary {
 		return;
 	}
-	let Some((i, r)) = row_at(dt, ev.target) else {
+	let Some((i, r)) = row_at(ui, dt, ev.target) else {
 		return;
 	};
 	dt.send(Request::Select(Some(r.node)));
 	ev.prevent();
-	context_menu(dt, i, &r, ev.x, ev.y);
+	context_menu(ui, dt, i, &r, ev.x, ev.y);
 }
 
 /// The pointer rests on a row: highlight its node.
-fn tree_hover(dt: &mut Front, ev: &mut Event) {
-	let node = row_at(dt, ev.target).map(|(_, r)| r.node);
+fn tree_hover(ui: &Document, dt: &mut FrontState, ev: &mut Event) {
+	let node = row_at(ui, dt, ev.target).map(|(_, r)| r.node);
 	if dt.panels.elements.hover != node {
 		dt.panels.elements.hover = node;
 		dt.send(Request::Highlight(node.map(Highlight::Node)));
@@ -613,17 +791,17 @@ const fn cmd(ev: &Event) -> bool {
 }
 
 /// Keys anywhere in the panel: ⌘F, ⌘Z, ⇧⌘Z.
-fn panel_key(dt: &mut Front, ev: &mut Event) {
+fn panel_key(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
 	if !cmd(ev) {
 		return;
 	}
-	let typing = dt.ui.closest(ev.target, "input,textarea").is_some();
+	let typing = ui.closest(ev.target, "input,textarea").is_some();
 	let handled = match key {
 		Key::Char(c) if c.eq_ignore_ascii_case(&'f') => {
-			open_find(dt);
+			open_find(ui, dt);
 			true
 		},
 		Key::Char(c) if c.eq_ignore_ascii_case(&'z') && !typing => {
@@ -645,11 +823,11 @@ fn navigable(r: &Row) -> bool {
 }
 
 /// The tree's keys.
-fn tree_key(dt: &mut Front, ev: &mut Event) {
+fn tree_key(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
-	if dt.ui.closest(ev.target, "input,textarea").is_some() || cmd(ev) {
+	if ui.closest(ev.target, "input,textarea").is_some() || cmd(ev) {
 		return;
 	}
 	let (rows, selected) = {
@@ -694,7 +872,7 @@ fn tree_key(dt: &mut Front, ev: &mut Event) {
 				.collect();
 			let at = cursor.and_then(|i| indices.iter().position(|&n| n == i));
 			let panel = &mut dt.panels.elements;
-			let page = panel.list.page(&dt.ui, panel.tree).max(2) - 1;
+			let page = panel.list.page(ui, panel.tree).max(2) - 1;
 			let action = panel.nav.key(key, &nav_rows, at, page, ev.time);
 			let action = match action {
 				TreeNavAction::Move(i) => TreeNavAction::Move(indices[i]),
@@ -723,7 +901,7 @@ fn tree_key(dt: &mut Front, ev: &mut Event) {
 			if let Some(i) = cursor {
 				selection.select_only(i);
 			}
-			match driver.apply(&mut dt.ui, &mut selection, action) {
+			match driver.apply(ui, &mut selection, action) {
 				TreeNavAction::Move(i) => dt.send(Request::Select(Some(rows[i].node))),
 				TreeNavAction::Fold(open) => {
 					if let Some(r) = cur {
@@ -742,7 +920,7 @@ fn tree_key(dt: &mut Front, ev: &mut Event) {
 							.map_or(Field::Add, |(n, _)| Field::Value(n.clone())),
 						_ => return,
 					};
-					edit(dt, i, field);
+					edit(ui, dt, i, field);
 				},
 				TreeNavAction::Ignored => return,
 				TreeNavAction::Handled => {},
@@ -754,32 +932,32 @@ fn tree_key(dt: &mut Front, ev: &mut Event) {
 }
 
 /// Sends `make(node)` for row `r`'s node, when there is one.
-fn send_on(dt: &mut Front, r: Option<&Row>, make: impl FnOnce(NodeId) -> R) {
+fn send_on(dt: &mut FrontState, r: Option<&Row>, make: impl FnOnce(NodeId) -> R) {
 	if let Some(r) = r {
 		dt.send(Request::Elements(make(r.node)));
 	}
 }
 
 /// The span of row `i` showing `field`, while the row is mounted.
-fn part_span(dt: &Front, i: usize, field: &Field) -> Option<NodeId> {
-	let slot = dt.panels.elements.list.node(&dt.ui, i)?;
-	let line = dt.ui.children(slot).get(1).copied()?;
+fn part_span(ui: &Document, dt: &FrontState, i: usize, field: &Field) -> Option<NodeId> {
+	let slot = dt.panels.elements.list.node(ui, i)?;
+	let line = ui.children(slot).get(1).copied()?;
 	let want = match field {
 		Field::Value(n) => ("value", Some(n.as_str())),
 		Field::Name(n) => ("name", Some(n.as_str())),
 		Field::Text => ("text", None),
 		Field::Add => ("end", None),
 	};
-	dt.ui.children(line).iter().copied().find(|&s| {
-		let part = dt.ui.attr(s, "data-part").and_then(|v| v.text());
-		let attr = dt.ui.attr(s, "data-attr").and_then(|v| v.text());
+	ui.children(line).iter().copied().find(|&s| {
+		let part = ui.attr(s, "data-part").and_then(|v| v.text());
+		let attr = ui.attr(s, "data-attr").and_then(|v| v.text());
 		part.as_deref() == Some(want.0) && (want.1.is_none() || attr.as_deref() == want.1)
 	})
 }
 
 /// Opens an inline editor for `field` on row `i`.
-fn edit(dt: &mut Front, i: usize, field: Field) {
-	close_editor(dt, false);
+fn edit(ui: &mut Document, dt: &mut FrontState, i: usize, field: Field) {
+	close_editor(ui, dt, false);
 	let Some(r) = row(dt, i) else {
 		return;
 	};
@@ -794,32 +972,51 @@ fn edit(dt: &mut Front, i: usize, field: Field) {
 		Field::Text => r.text.clone(),
 	};
 	let panel = &dt.panels.elements;
-	let anchor = part_span(dt, i, &field);
+	let anchor = part_span(ui, dt, i, &field);
 	let rows = panel.list.el;
-	let origin = dt.ui.rect_now(rows);
+	let origin = ui.rect_now(rows).raw();
 	let (left, width) = anchor.map_or((24.0, 160.0), |a| {
-		let r = dt.ui.rect_now(a);
+		let r = ui.rect_now(a).raw();
 		let left = if field == Field::Add { r.x + r.w } else { r.x };
 		(left - origin.x, r.w.max(60.0) + 24.0)
 	});
-	let ui = &mut dt.ui;
 	let label = match &field {
 		Field::Value(_) => stencil_i18n::tr!("inspect.elements.attribute_value"),
 		Field::Name(_) => stencil_i18n::tr!("inspect.elements.attribute_name"),
 		Field::Add => stencil_i18n::tr!("inspect.elements.new_attribute"),
 		Field::Text => stencil_i18n::tr!("inspect.elements.text"),
 	};
-	let input = InlineEdit::default()
-		.value(value)
-		.label(label)
-		.class("dt-el-edit")
-		.on_commit(|dt: &mut Front, _| close_editor(dt, true))
-		.on_cancel(|dt: &mut Front| close_editor(dt, false))
-		.on_move(|dt: &mut Front, _, direction| {
-			tab_editor(dt, direction == InlineEditDirection::Previous);
-		})
-		.mount(ui, rows)
-		.input;
+	let input = ui.mount_component::<InlineEdit<()>>(
+		rows,
+		InlineEdit::<()>::default()
+			.value(value)
+			.label(label)
+			.class("dt-el-edit"),
+	);
+	ui.on_action::<InlineEditAction>(input, |doc, action| {
+		let mut handled = false;
+		with_front(doc, |ui, dt| {
+			handled = match action {
+				InlineEditAction::Commit(_) | InlineEditAction::Blur(_) => {
+					close_editor(ui, dt, true);
+					true
+				},
+				InlineEditAction::Cancel => {
+					close_editor(ui, dt, false);
+					true
+				},
+				_ => false,
+			};
+		});
+		handled
+	});
+	ui.on(input, EventKind::KeyDown, |doc, ev: &mut Event| {
+		if ev.key == Some(Key::Tab) && !ev.mods.primary && !ev.mods.secondary {
+			ev.prevent();
+			ev.stop();
+			with_front(doc, |ui, dt| tab_editor(ui, dt, ev.mods.shift));
+		}
+	});
 	if field == Field::Add {
 		ui.set_attr(input, "placeholder", "name=\"value\"");
 	}
@@ -829,14 +1026,14 @@ fn edit(dt: &mut Front, i: usize, field: Field) {
 }
 
 /// Closes the inline editor, committing its value when `commit`.
-fn close_editor(dt: &mut Front, commit: bool) {
+fn close_editor(ui: &mut Document, dt: &mut FrontState, commit: bool) {
 	let Some(e) = dt.panels.elements.editor.take() else {
 		return;
 	};
-	let text = dt.ui.input_value(e.input).to_owned();
-	dt.ui.remove(e.input);
+	let text = ui.input_value(e.input).to_owned();
+	ui.remove(e.input);
 	let tree = dt.panels.elements.tree;
-	dt.ui.focus(tree);
+	ui.focus(tree);
 	if !commit {
 		return;
 	}
@@ -861,7 +1058,7 @@ fn close_editor(dt: &mut Front, commit: bool) {
 }
 
 /// Commits the editor and opens the next (or previous) attribute field.
-fn tab_editor(dt: &mut Front, back: bool) {
+fn tab_editor(ui: &mut Document, dt: &mut FrontState, back: bool) {
 	let Some((i, field)) = dt
 		.panels
 		.elements
@@ -887,9 +1084,9 @@ fn tab_editor(dt: &mut Front, back: bool) {
 			.map(|j| Field::Value(names[j].clone())),
 		_ => None,
 	};
-	close_editor(dt, true);
+	close_editor(ui, dt, true);
 	if let Some(next) = next {
-		edit(dt, i, next);
+		edit(ui, dt, i, next);
 	}
 }
 
@@ -926,7 +1123,7 @@ fn parse_attrs(text: &str) -> Vec<(String, String)> {
 }
 
 /// The row's context menu.
-fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
+fn context_menu(ui: &mut Document, dt: &mut FrontState, i: usize, r: &Row, x: f32, y: f32) {
 	let node = r.node;
 	let element = r.kind == RowKind::Open;
 	let forced = dt
@@ -938,125 +1135,170 @@ fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
 		.map_or_default(|(_, f)| *f);
 	let checked = r.attrs.iter().any(|(k, _)| k == "checked");
 	let first = r.attrs.first().map(|(k, _)| k.clone());
-	let send =
-		move |req: fn(NodeId) -> R| move |dt: &mut Front| dt.send(Request::Elements(req(node)));
-	let mut states: Vec<MenuItem<Front>> = STATES
+	let mut actions: Vec<Rc<dyn Fn(&mut Document, &mut FrontState)>> = Vec::new();
+	let mut push = |f: Rc<dyn Fn(&mut Document, &mut FrontState)>| -> String {
+		let key = actions.len().to_string();
+		actions.push(f);
+		key
+	};
+	let send = move |req: fn(NodeId) -> R| {
+		move |_: &mut Document, dt: &mut FrontState| dt.send(Request::Elements(req(node)))
+	};
+	let mut states: Vec<MenuItemSpec> = STATES
 		.iter()
 		.map(|&(flag, name)| {
 			let on = forced.contains(flag);
-			MenuItem::new(name)
-				.checked(on)
-				.on_click(move |dt: &mut Front| {
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(move |_, dt| {
 					dt.send(Request::Elements(R::ForceState { node, flag, on: !on }));
-				})
+				})),
+				label: name.to_owned(),
+				checked: Some(on),
+				..Default::default()
+			})
 		})
 		.collect();
-	states.push(MenuItem::separator());
-	states.push(
-		MenuItem::new("checked")
-			.checked(checked)
-			.on_click(move |dt: &mut Front| {
-				let name = "checked".to_owned();
-				let req = if checked {
-					R::RemoveAttr { node, name }
-				} else {
-					R::SetAttr { node, name, value: String::new() }
-				};
-				dt.send(Request::Elements(req));
-			}),
-	);
-	let copy = |label: &str, what: Copy| {
-		MenuItem::new(label)
-			.on_click(move |dt: &mut Front| dt.send(Request::Elements(R::Copy(node, what))))
+	states.push(MenuItemSpec::Separator);
+	states.push(MenuItemSpec::Row(MenuRow {
+		key: push(Rc::new(move |_, dt| {
+			let name = "checked".to_owned();
+			let req = if checked {
+				R::RemoveAttr { node, name }
+			} else {
+				R::SetAttr { node, name, value: String::new() }
+			};
+			dt.send(Request::Elements(req));
+		})),
+		label: "checked".to_owned(),
+		checked: Some(checked),
+		..Default::default()
+	}));
+	let mut copy = |label: String, what: Copy| {
+		MenuItemSpec::Row(MenuRow {
+			key: push(Rc::new(move |_, dt| dt.send(Request::Elements(R::Copy(node, what))))),
+			label,
+			..Default::default()
+		})
 	};
-	let menu = Menu::<Front>::default()
-		.label(stencil_i18n::tr!("inspect.elements.element"))
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.add_attribute"))
-				.disabled(!element)
-				.on_click(move |dt: &mut Front| edit(dt, i, Field::Add)),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.edit_attribute"))
-				.keys("⏎")
-				.disabled(first.is_none())
-				.on_click(move |dt: &mut Front| {
-					if let Some(n) = first.clone() {
-						edit(dt, i, Field::Value(n));
+	let first_for_edit = first.clone();
+	let copy_items = vec![
+		copy(stencil_i18n::tr!("inspect.elements.copy_element").into_owned(), Copy::Element),
+		copy(stencil_i18n::tr!("inspect.elements.copy_selector").into_owned(), Copy::Selector),
+		copy(stencil_i18n::tr!("inspect.elements.copy_lua_path").into_owned(), Copy::LuaPath),
+	];
+	let spec = MenuSpec {
+		label: Some(stencil_i18n::tr!("inspect.elements.element").into_owned()),
+		items: vec![
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(move |ui, dt| edit(ui, dt, i, Field::Add))),
+				label: stencil_i18n::tr!("inspect.elements.add_attribute").into_owned(),
+				disabled: !element,
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(move |ui, dt| {
+					if let Some(n) = first_for_edit.clone() {
+						edit(ui, dt, i, Field::Value(n));
 					}
-				}),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.edit_text"))
-				.disabled(r.kind != RowKind::Text && (r.has_children || !element))
-				.on_click(move |dt: &mut Front| edit(dt, i, Field::Text)),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.duplicate_element"))
-				.disabled(!element)
-				.on_click(send(R::Duplicate)),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.hide_element"))
-				.sub("H")
-				.disabled(!element)
-				.on_click(send(R::ToggleHidden)),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.delete_element"))
-				.sub("⌫")
-				.danger()
-				.on_click(send(R::Remove)),
-		)
-		.item(MenuItem::separator())
-		.item(
-			MenuItem::submenu(stencil_i18n::tr!("inspect.elements.force_state"), states)
-				.disabled(!element),
-		)
-		.item(MenuItem::separator())
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.expand_recursively"))
-				.keys("⌥→")
-				.disabled(!r.has_children)
-				.on_click(send(R::ExpandRecursive)),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.collapse_children"))
-				.disabled(!r.has_children)
-				.on_click(send(R::CollapseChildren)),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.scroll_into_view"))
-				.on_click(send(R::ScrollIntoView)),
-		)
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.focus"))
-				.disabled(!element)
-				.on_click(send(R::Focus)),
-		)
-		.item(MenuItem::separator())
-		.item(MenuItem::submenu(stencil_i18n::tr!("inspect.elements.copy"), vec![
-			copy(&stencil_i18n::tr!("inspect.elements.copy_element"), Copy::Element),
-			copy(&stencil_i18n::tr!("inspect.elements.copy_selector"), Copy::Selector),
-			copy(&stencil_i18n::tr!("inspect.elements.copy_lua_path"), Copy::LuaPath),
-		]))
-		.item(MenuItem::new(stencil_i18n::tr!("inspect.elements.store_as_global_variable")).on_click(
-			move |dt: &mut Front| {
-				dt.send(Request::Console(console::Request::Store(node)));
+				})),
+				label: stencil_i18n::tr!("inspect.elements.edit_attribute").into_owned(),
+				keys: Some("⏎".to_owned()),
+				disabled: first.is_none(),
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(move |ui, dt| edit(ui, dt, i, Field::Text))),
+				label: stencil_i18n::tr!("inspect.elements.edit_text").into_owned(),
+				disabled: r.kind != RowKind::Text && (r.has_children || !element),
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(send(R::Duplicate))),
+				label: stencil_i18n::tr!("inspect.elements.duplicate_element").into_owned(),
+				disabled: !element,
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(send(R::ToggleHidden))),
+				label: stencil_i18n::tr!("inspect.elements.hide_element").into_owned(),
+				detail: Some("H".to_owned()),
+				disabled: !element,
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(send(R::Remove))),
+				label: stencil_i18n::tr!("inspect.elements.delete_element").into_owned(),
+				detail: Some("⌫".to_owned()),
+				danger: true,
+				..Default::default()
+			}),
+			MenuItemSpec::Separator,
+			MenuItemSpec::Submenu {
+				row:   MenuRow {
+					key: push(Rc::new(|_, _| {})),
+					label: stencil_i18n::tr!("inspect.elements.force_state").into_owned(),
+					disabled: !element,
+					..Default::default()
+				},
+				items: states,
 			},
-		))
-		.item(
-			MenuItem::new(stencil_i18n::tr!("inspect.elements.reveal_in_accessibility_panel"))
-				.on_click(move |dt: &mut Front| {
+			MenuItemSpec::Separator,
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(send(R::ExpandRecursive))),
+				label: stencil_i18n::tr!("inspect.elements.expand_recursively").into_owned(),
+				keys: Some("⌥→".to_owned()),
+				disabled: !r.has_children,
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(send(R::CollapseChildren))),
+				label: stencil_i18n::tr!("inspect.elements.collapse_children").into_owned(),
+				disabled: !r.has_children,
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(send(R::ScrollIntoView))),
+				label: stencil_i18n::tr!("inspect.elements.scroll_into_view").into_owned(),
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(send(R::Focus))),
+				label: stencil_i18n::tr!("inspect.elements.focus").into_owned(),
+				disabled: !element,
+				..Default::default()
+			}),
+			MenuItemSpec::Separator,
+			MenuItemSpec::Submenu {
+				row:   MenuRow {
+					key: push(Rc::new(|_, _| {})),
+					label: stencil_i18n::tr!("inspect.elements.copy").into_owned(),
+					..Default::default()
+				},
+				items: copy_items,
+			},
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(move |_, dt| {
+					dt.send(Request::Console(console::Request::Store(node)));
+				})),
+				label: stencil_i18n::tr!("inspect.elements.store_as_global_variable").into_owned(),
+				..Default::default()
+			}),
+			MenuItemSpec::Row(MenuRow {
+				key: push(Rc::new(move |ui, dt| {
 					dt.send(Request::Select(Some(node)));
-					dt.show(Tab::Accessibility);
-				}),
-		);
-	dt.open_menu_at(menu, x, y);
+					dt.show(ui, Tab::Accessibility);
+				})),
+				label: stencil_i18n::tr!("inspect.elements.reveal_in_accessibility_panel").into_owned(),
+				..Default::default()
+			}),
+		],
+		..Default::default()
+	};
+	dt.open_menu_at(ui, spec, actions, x, y);
 }
 
 /// Appends an empty-state line to `pane`.
-fn empty(ui: &mut Ui<Front>, pane: NodeId, text: &str) {
+fn empty(ui: &mut Document, pane: NodeId, text: &str) {
 	Empty::default()
 		.body(text)
 		.size(EmptySize::Inline)
@@ -1065,7 +1307,7 @@ fn empty(ui: &mut Ui<Front>, pane: NodeId, text: &str) {
 }
 
 /// Appends a section title to `pane`.
-fn heading(ui: &mut Ui<Front>, pane: NodeId, text: &str) {
+fn heading(ui: &mut Document, pane: NodeId, text: &str) {
 	let h = ui.create(Tag::H4);
 	ui.add_class(h, "dt-pane-head");
 	ui.append_text(h, text);
@@ -1073,7 +1315,7 @@ fn heading(ui: &mut Ui<Front>, pane: NodeId, text: &str) {
 }
 
 /// Appends a `name  value` row to `pane`; `copy` adds a copy button.
-fn kv(ui: &mut Ui<Front>, pane: NodeId, name: &str, value: &str, copy: bool) {
+fn kv(ui: &mut Document, pane: NodeId, name: &str, value: &str, copy: bool) {
 	let row = ui.create(Tag::Div);
 	ui.add_class(row, "dt-kv");
 	ui.append(pane, row);
@@ -1089,183 +1331,237 @@ fn kv(ui: &mut Ui<Front>, pane: NodeId, name: &str, value: &str, copy: bool) {
 		let label = stencil_i18n::tr!("inspect.elements.copy_property", name = name);
 		ui.set_attr(b, "title", label.clone());
 		ui.set_attr(b, "aria-label", label);
-		Component::<Front>::mount(Icon::Copy, ui, b);
+		decorative_icon(ui, Icon::Copy, b);
 		ui.append(row, b);
 		let value = value.to_owned();
-		ui.on(b, EventKind::Click, move |dt: &mut Front, _| dt.copy(value.clone()));
+		ui.on_event(b, EventKind::Click, move |doc, _| {
+			doc.emit(b, ElemAction::Copy(value.clone()));
+		});
 	}
 }
 
 /// Renders the Layout pane.
-fn render_layout(dt: &mut Front) {
+fn render_layout(ui: &mut Document, dt: &FrontState) {
 	let layout = dt.model().elements.layout.clone();
 	let has_selection = dt.model().selected.is_some();
 	let pane = dt.panels.elements.layout;
-	let ui = &mut dt.ui;
-	ui.clear_children(pane);
-	heading(ui, pane, &stencil_i18n::tr!("inspect.elements.selected_element"));
-	if has_selection && !layout.facts.is_empty() {
-		for (k, v) in &layout.facts {
-			kv(ui, pane, k, v, false);
-		}
-	} else {
-		empty(ui, pane, &stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_layout"));
-	}
-	for (grid, title) in [
-		(true, stencil_i18n::tr!("inspect.elements.grid")),
-		(false, stencil_i18n::tr!("inspect.elements.flexbox")),
-	] {
-		heading(ui, pane, &title);
-		let list: Vec<_> = layout
-			.containers
-			.iter()
-			.filter(|c| c.grid == grid)
-			.collect();
-		if list.is_empty() {
-			let none = if grid {
-				stencil_i18n::tr!("inspect.elements.no_grid_containers")
-			} else {
-				stencil_i18n::tr!("inspect.elements.no_flex_containers")
-			};
-			empty(ui, pane, &none);
-			continue;
-		}
-		for c in list {
-			let row = ui.create(Tag::Div);
-			ui.add_class(row, "dt-lay-row");
-			ui.append(pane, row);
-			let check = ui.create(Tag::Button);
-			ui.add_class(check, "dt-check");
-			ui.set_attr(check, "role", "checkbox");
-			ui.set_attr(check, "aria-checked", if c.color.is_some() { "true" } else { "false" });
-			ui.set_attr(
-				check,
-				"aria-label",
-				stencil_i18n::tr!(
-					"inspect.elements.show_overlay_for",
-					overlay = if grid { "grid" } else { "flex" },
-					element = &c.label
-				),
-			);
-			ui.set_attr(check, "title", stencil_i18n::tr!("inspect.elements.show_overlay"));
-			if let Some(color) = c.color.as_deref() {
-				ui.set_style(check, format!("--sw:{color}"));
+	let fill = |doc: &mut Document, wrap: NodeId| {
+		heading(doc, wrap, &stencil_i18n::tr!("inspect.elements.selected_element"));
+		if has_selection && !layout.facts.is_empty() {
+			for (k, v) in &layout.facts {
+				kv(doc, wrap, k, v, false);
 			}
-			ui.append(row, check);
-			let (node, on) = (c.node, c.color.is_none());
-			ui.on(check, EventKind::Click, move |dt: &mut Front, _| {
-				dt.send(Request::Elements(R::LayoutOverlay(node, on)));
-			});
-			let link = span(ui, row, "dt-link", &c.label);
-			ui.add_class(link, "dt-code");
-			node_link(ui, link, node, false);
+		} else {
+			empty(
+				doc,
+				wrap,
+				&stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_layout"),
+			);
 		}
-	}
+		for (grid, title) in [
+			(true, stencil_i18n::tr!("inspect.elements.grid")),
+			(false, stencil_i18n::tr!("inspect.elements.flexbox")),
+		] {
+			heading(doc, wrap, &title);
+			let list: Vec<_> = layout
+				.containers
+				.iter()
+				.filter(|c| c.grid == grid)
+				.collect();
+			if list.is_empty() {
+				let none = if grid {
+					stencil_i18n::tr!("inspect.elements.no_grid_containers")
+				} else {
+					stencil_i18n::tr!("inspect.elements.no_flex_containers")
+				};
+				empty(doc, wrap, &none);
+				continue;
+			}
+			for c in list {
+				let row = doc.create(Tag::Div);
+				doc.add_class(row, "dt-lay-row");
+				doc.append(wrap, row);
+				let check = doc.create(Tag::Button);
+				doc.add_class(check, "dt-check");
+				doc.set_attr(check, "role", "checkbox");
+				doc.set_attr(check, "aria-checked", if c.color.is_some() { "true" } else { "false" });
+				doc.set_attr(
+					check,
+					"aria-label",
+					stencil_i18n::tr!(
+						"inspect.elements.show_overlay_for",
+						overlay = if grid { "grid" } else { "flex" },
+						element = &c.label
+					),
+				);
+				doc.set_attr(check, "title", stencil_i18n::tr!("inspect.elements.show_overlay"));
+				if let Some(color) = c.color.as_deref() {
+					doc.set_style(check, format!("--sw:{color}"));
+				}
+				doc.append(row, check);
+				let (node, on) = (c.node, c.color.is_none());
+				doc.on_event(check, EventKind::Click, move |doc, _| {
+					doc.emit(check, ElemAction::LayoutOverlay(node, on));
+				});
+				let link = span(doc, row, "dt-link", &c.label);
+				doc.add_class(link, "dt-code");
+				node_link(doc, link, node, false);
+			}
+		}
+	};
+	ui.reconcile_children(
+		pane,
+		[(pane, 0u8, ())],
+		|doc, parent, _, _| {
+			let wrap = doc.create(Tag::Div);
+			doc.append(parent, wrap);
+			fill(doc, wrap);
+			wrap
+		},
+		|doc, wrap, _, _| {
+			for child in doc.children(wrap).to_vec() {
+				doc.remove(child);
+			}
+			fill(doc, wrap);
+		},
+	);
 }
 
 /// Renders the Event Listeners pane.
-fn render_listeners(dt: &mut Front) {
+fn render_listeners(ui: &mut Document, dt: &FrontState) {
 	let ls = dt.model().elements.listeners.clone();
 	let has_selection = dt.model().selected.is_some();
 	let pane = dt.panels.elements.listeners;
-	let ui = &mut dt.ui;
-	ui.clear_children(pane);
-	let bar = ui.create(Tag::Div);
-	ui.add_class(bar, "dt-toolbar");
-	ui.append(pane, bar);
-	let check = ui.create(Tag::Button);
-	ui.add_class(check, "dt-check-label");
-	ui.set_attr(check, "role", "checkbox");
-	ui.set_attr(check, "aria-checked", if ls.ancestors { "true" } else { "false" });
-	ui.set_attr(
-		check,
-		"title",
-		stencil_i18n::tr!("inspect.elements.list_the_ancestors_listeners_too"),
-	);
-	span(ui, check, "dt-check", "");
-	ui.append_text(check, &stencil_i18n::tr!("inspect.elements.ancestors"));
-	ui.append(bar, check);
-	let on = !ls.ancestors;
-	ui.on(check, EventKind::Click, move |dt: &mut Front, _| {
-		dt.send(Request::Elements(R::ListenerAncestors(on)));
-	});
-	if !has_selection {
-		empty(
-			ui,
-			pane,
-			&stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_listeners"),
+	let fill = |doc: &mut Document, wrap: NodeId| {
+		let bar = doc.create(Tag::Div);
+		doc.add_class(bar, "dt-toolbar");
+		doc.append(wrap, bar);
+		let check = doc.create(Tag::Button);
+		doc.add_class(check, "dt-check-label");
+		doc.set_attr(check, "role", "checkbox");
+		doc.set_attr(check, "aria-checked", if ls.ancestors { "true" } else { "false" });
+		doc.set_attr(
+			check,
+			"title",
+			stencil_i18n::tr!("inspect.elements.list_the_ancestors_listeners_too"),
 		);
-		return;
-	}
-	if ls.groups.is_empty() {
-		empty(ui, pane, &stencil_i18n::tr!("inspect.elements.no_event_listeners"));
-		return;
-	}
-	for g in &ls.groups {
-		let head = ui.create(Tag::Div);
-		ui.add_class(head, "dt-ls-kind");
-		ui.set_attr(head, "role", "heading");
-		ui.set_attr(head, "aria-level", 4);
-		span(ui, head, "dt-code", &g.name);
-		span(ui, head, "n", &g.listeners.len().to_string());
-		ui.append(pane, head);
-		for l in &g.listeners {
-			let row = ui.create(Tag::Div);
-			ui.add_class(row, "dt-ls-row");
-			ui.append(pane, row);
-			let link = span(ui, row, "dt-link", &l.label);
-			ui.add_class(link, "dt-code");
-			node_link(ui, link, l.node, false);
-			span(
-				ui,
-				row,
-				"dt-ls-phase",
-				&if l.capture {
-					stencil_i18n::tr!("inspect.elements.capture")
-				} else {
-					stencil_i18n::tr!("inspect.elements.bubble")
-				},
+		span(doc, check, "dt-check", "");
+		doc.append_text(check, &stencil_i18n::tr!("inspect.elements.ancestors"));
+		doc.append(bar, check);
+		let on = !ls.ancestors;
+		doc.on_event(check, EventKind::Click, move |doc, _| {
+			doc.emit(check, ElemAction::ListenerAncestors(on));
+		});
+		if !has_selection {
+			empty(
+				doc,
+				wrap,
+				&stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_listeners"),
 			);
-			let b = ui.create(Tag::Button);
-			ui.add_class(b, "dt-tool");
-			ui.add_class(b, "sm");
-			let label = stencil_i18n::tr!(
-				"inspect.elements.remove_listeners",
-				event = &g.name,
-				element = &l.label
-			);
-			ui.set_attr(b, "title", label.clone());
-			ui.set_attr(b, "aria-label", label);
-			Component::<Front>::mount(Icon::Trash, ui, b);
-			ui.append(row, b);
-			let (node, kind) = (l.node, g.kind);
-			ui.on(b, EventKind::Click, move |dt: &mut Front, _| {
-				dt.send(Request::Elements(R::RemoveListeners(node, kind)));
-			});
+			return;
 		}
-	}
+		if ls.groups.is_empty() {
+			empty(doc, wrap, &stencil_i18n::tr!("inspect.elements.no_event_listeners"));
+			return;
+		}
+		for g in &ls.groups {
+			let head = doc.create(Tag::Div);
+			doc.add_class(head, "dt-ls-kind");
+			doc.set_attr(head, "role", "heading");
+			doc.set_attr(head, "aria-level", 4);
+			span(doc, head, "dt-code", &g.name);
+			span(doc, head, "n", &g.listeners.len().to_string());
+			doc.append(wrap, head);
+			for l in &g.listeners {
+				let row = doc.create(Tag::Div);
+				doc.add_class(row, "dt-ls-row");
+				doc.append(wrap, row);
+				let link = span(doc, row, "dt-link", &l.label);
+				doc.add_class(link, "dt-code");
+				node_link(doc, link, l.node, false);
+				span(
+					doc,
+					row,
+					"dt-ls-phase",
+					&if l.capture {
+						stencil_i18n::tr!("inspect.elements.capture")
+					} else {
+						stencil_i18n::tr!("inspect.elements.bubble")
+					},
+				);
+				let b = doc.create(Tag::Button);
+				doc.add_class(b, "dt-tool");
+				doc.add_class(b, "sm");
+				let label = stencil_i18n::tr!(
+					"inspect.elements.remove_listeners",
+					event = &g.name,
+					element = &l.label
+				);
+				doc.set_attr(b, "title", label.clone());
+				doc.set_attr(b, "aria-label", label);
+				decorative_icon(doc, Icon::Trash, b);
+				doc.append(row, b);
+				let (node, kind) = (l.node, g.kind);
+				doc.on_event(b, EventKind::Click, move |doc, _| {
+					doc.emit(b, ElemAction::RemoveListeners(node, kind));
+				});
+			}
+		}
+	};
+	ui.reconcile_children(
+		pane,
+		[(pane, 0u8, ())],
+		|doc, parent, _, _| {
+			let wrap = doc.create(Tag::Div);
+			doc.append(parent, wrap);
+			fill(doc, wrap);
+			wrap
+		},
+		|doc, wrap, _, _| {
+			for child in doc.children(wrap).to_vec() {
+				doc.remove(child);
+			}
+			fill(doc, wrap);
+		},
+	);
 }
 
 /// Renders the Properties pane.
-fn render_properties(dt: &mut Front) {
+fn render_properties(ui: &mut Document, dt: &FrontState) {
 	let sections = dt.model().elements.properties.clone();
 	let pane = dt.panels.elements.properties;
-	let ui = &mut dt.ui;
-	ui.clear_children(pane);
-	if sections.is_empty() {
-		empty(
-			ui,
-			pane,
-			&stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_properties"),
-		);
-		return;
-	}
-	for s in &sections {
-		heading(ui, pane, &s.title);
-		for (k, v) in &s.rows {
-			kv(ui, pane, k, v, true);
+	let fill = |doc: &mut Document, wrap: NodeId| {
+		if sections.is_empty() {
+			empty(
+				doc,
+				wrap,
+				&stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_properties"),
+			);
+			return;
 		}
-	}
+		for s in &sections {
+			heading(doc, wrap, &s.title);
+			for (k, v) in &s.rows {
+				kv(doc, wrap, k, v, true);
+			}
+		}
+	};
+	ui.reconcile_children(
+		pane,
+		[(pane, 0u8, ())],
+		|doc, parent, _, _| {
+			let wrap = doc.create(Tag::Div);
+			doc.append(parent, wrap);
+			fill(doc, wrap);
+			wrap
+		},
+		|doc, wrap, _, _| {
+			for child in doc.children(wrap).to_vec() {
+				doc.remove(child);
+			}
+			fill(doc, wrap);
+		},
+	);
 }
 
 #[cfg(test)]

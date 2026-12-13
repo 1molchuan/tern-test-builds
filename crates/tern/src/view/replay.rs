@@ -248,7 +248,9 @@ fn pump(app: &mut Tern) {
 		&& replays.wake.is_none_or(|w| due < w)
 	{
 		replays.wake = Some(due);
-		app.ui.after(due - now, pump);
+		let root = app.stage.root();
+		app.ui
+			.after_for(root, due - now, |doc| super::defer_tracked(doc, pump));
 	}
 	if given {
 		app.poll_and_render_screens();

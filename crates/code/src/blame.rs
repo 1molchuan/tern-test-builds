@@ -9,10 +9,10 @@
 use std::rc::Rc;
 
 use stencil_textbuf::{ChangeSet, Rope};
-use stencil_ui::{NodeId, Ui, css::Property as P, ui};
+use stencil_ui::{EventKind, NodeId, Tag, css::Property as P, ui};
 use web_time::{SystemTime, UNIX_EPOCH};
 
-use crate::{CodeHost, CodeView, Document, document::Splice};
+use crate::{CodeAction, CodeView, Document, document::Splice, host};
 
 /// Width of the blame gutter lane in cells (when gutter blame mode is active).
 pub const BLAME_GUTTER_COLS: u32 = 20;
@@ -383,14 +383,14 @@ pub fn format_utc_timestamp(secs: i64) -> String {
 
 impl CodeView {
 	/// Feeds per-line git blame entries from the host.
-	pub fn set_blame<A: 'static>(&mut self, ui: &mut Ui<A>, entries: Vec<BlameEntry>) {
+	pub fn set_blame(&mut self, ui: &mut stencil_ui::Document, entries: Vec<BlameEntry>) {
 		self.blame.set(entries);
 		self.rows.stale = true;
 		ui.mark_paint(self.nodes.text);
 	}
 
 	/// Clears any git blame data on this view.
-	pub fn clear_blame<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn clear_blame(&mut self, ui: &mut stencil_ui::Document) {
 		self.blame.clear();
 		self.close_blame_card(ui);
 		self.rows.stale = true;
@@ -404,7 +404,7 @@ impl CodeView {
 
 	/// Turns inline git blame (at the end of the primary caret's line) on or
 	/// off.
-	pub fn set_blame_inline<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_blame_inline(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		if self.blame.inline != on {
 			self.blame.inline = on;
 			self.rows.stale = true;
@@ -418,7 +418,7 @@ impl CodeView {
 	}
 
 	/// Turns the gutter blame lane on or off.
-	pub fn set_blame_gutter<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, on: bool) {
+	pub fn set_blame_gutter(&mut self, ui: &mut stencil_ui::Document, doc: &Document, on: bool) {
 		if self.blame.gutter != on {
 			self.blame.gutter = on;
 			if !on {
@@ -442,9 +442,9 @@ impl CodeView {
 
 	/// Shows or hides the blame hover card for `line` (`None` closes unless
 	/// the pointer is currently inside the card).
-	pub(crate) fn hover_blame<A: CodeHost>(
+	pub(crate) fn hover_blame(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		line: Option<usize>,
 	) {
@@ -462,7 +462,7 @@ impl CodeView {
 		let Some(entry) = self.blame.line(line).cloned() else {
 			return;
 		};
-		let (id, slot) = (self.id, self.slot);
+		let root = self.nodes.root;
 		let now = now_unix_secs();
 		let rel = if entry.uncommitted {
 			String::from("Uncommitted changes")
@@ -483,60 +483,83 @@ impl CodeView {
 		let short = entry.short_sha().to_owned();
 		let uncommitted = entry.uncommitted;
 
-		let r = ui!(ui, self.nodes.root =>
-			<div class="ed-blame-card" role="dialog" aria-label="Git blame commit"
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:pointerenter={move |app: &mut A, _| {
-					if let Some(crate::CodeMut { view, .. }) = app.code(id, slot) {
-						view.blame.card_over = true;
-					}
-				}}
-				on:pointerleave={move |app: &mut A, _| {
-					if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
-						view.blame.card_over = false;
-						view.close_blame_card(ui);
-					}
-				}}>
-				<div ref=head class="ed-blame-head">
-					<span class="ed-blame-author">{author_line}</span>
+		let (mut head, mut author, mut time_el, mut summary_el) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let card_root = ui.create(Tag::Div);
+		ui.append(root, card_root);
+		ui!(patch ui, card_root =>
+			<div class="ed-blame-card" role="dialog" aria-label="Git blame commit">
+				<div ref={&mut head} class="ed-blame-head">
+					<span ref={&mut author} class="ed-blame-author"/>
 				</div>
-				<div class="ed-blame-time">{rel}</div>
-				<div class="ed-blame-summary">{summary}</div>
+				<div ref={&mut time_el} class="ed-blame-time"/>
+				<div ref={&mut summary_el} class="ed-blame-summary"/>
 			</div>
 		);
+		ui.append_text(author, &author_line);
+		ui.append_text(time_el, &rel);
+		ui.append_text(summary_el, &summary);
+		ui.on_event(card_root, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(card_root, EventKind::PointerEnter, move |ui, _| {
+			host::run_view(ui, root, |_, view, _| view.blame.card_over = true);
+		});
+		ui.on_event(card_root, EventKind::PointerLeave, move |ui, _| {
+			host::run_view(ui, root, |ui, view, _| {
+				view.blame.card_over = false;
+				view.close_blame_card(ui);
+			});
+		});
 		if uncommitted {
-			ui!(ui, r.head => <span class="ed-blame-sha uncommitted">{"local"}</span>);
+			let span = ui.create(Tag::Span);
+			ui.add_class(span, "ed-blame-sha");
+			ui.add_class(span, "uncommitted");
+			ui.append_text(span, "local");
+			ui.append(head, span);
 		} else {
-			ui!(ui, r.head => <span class="ed-blame-sha" title={full_sha.clone()}>{short}</span>);
+			let span = ui.create(Tag::Span);
+			ui.add_class(span, "ed-blame-sha");
+			ui.set_attr(span, "title", full_sha.clone());
+			ui.append_text(span, &short);
+			ui.append(head, span);
+
+			let actions = ui.create(Tag::Div);
+			ui.add_class(actions, "ed-blame-actions");
+			let open_btn = ui.create(Tag::Button);
+			ui.add_class(open_btn, "ed-hb");
+			ui.append_text(open_btn, "Open Commit");
+			ui.append(actions, open_btn);
 			let sha_open = full_sha.clone();
+			ui.on_event(open_btn, EventKind::Click, move |ui, _| {
+				let sha = sha_open.clone();
+				host::run_view(ui, root, move |ui, view, out| {
+					view.blame.card_over = false;
+					view.close_blame_card(ui);
+					out.push(CodeAction::OpenCommit(sha));
+				});
+			});
+
+			let copy_btn = ui.create(Tag::Button);
+			ui.add_class(copy_btn, "ed-hb");
+			ui.add_class(copy_btn, "quiet");
+			ui.append_text(copy_btn, "Copy SHA");
+			ui.append(actions, copy_btn);
 			let sha_copy = full_sha;
-			ui!(ui, r.root =>
-				<div class="ed-blame-actions">
-					<button class="ed-hb"
-						on:click={move |app: &mut A, _| {
-							if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
-								view.blame.card_over = false;
-								view.close_blame_card(ui);
-							}
-							app.open_commit(id, &sha_open);
-						}}>{"Open Commit"}</button>
-					<button class="ed-hb quiet"
-						on:click={move |app: &mut A, _| {
-							if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
-								ui.copy(sha_copy.clone());
-								view.blame.card_over = false;
-								view.close_blame_card(ui);
-							}
-						}}>{"Copy SHA"}</button>
-				</div>
-			);
+			ui.on_event(copy_btn, EventKind::Click, move |ui, _| {
+				let sha = sha_copy.clone();
+				host::run_view(ui, root, move |ui, view, _| {
+					ui.copy(sha);
+					view.blame.card_over = false;
+					view.close_blame_card(ui);
+				});
+			});
+			ui.append(card_root, actions);
 		}
-		self.blame.card = Some((line, r.root));
+		self.blame.card = Some((line, card_root));
 		self.place_blame_card(ui, doc);
 	}
 
 	/// Closes the blame hover card if open.
-	pub(crate) fn close_blame_card<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn close_blame_card(&mut self, ui: &mut stencil_ui::Document) {
 		self.blame.card_over = false;
 		if let Some((_, node)) = self.blame.card.take() {
 			ui.remove(node);
@@ -544,7 +567,7 @@ impl CodeView {
 	}
 
 	/// Positions the open blame hover card beside its hovered gutter line.
-	pub(crate) fn place_blame_card<A: 'static>(&self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn place_blame_card(&self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let Some((line, node)) = self.blame.card else {
 			return;
 		};

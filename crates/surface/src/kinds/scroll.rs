@@ -37,7 +37,7 @@ use stencil_kit::scrollbar;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, NodeId, PointerButton, ScrollBehavior, Tag, Ui, css::Property as P,
+	Document, EventKind, NodeId, PointerButton, ScrollBehavior, Tag, css::Property as P,
 };
 
 use crate::{
@@ -158,12 +158,9 @@ impl Pin {
 }
 
 /// Builds or patches a `scroll` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		build(cx, node.id(), m);
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let el = m.el;
@@ -226,7 +223,7 @@ fn noun(value: Option<&Value>) -> Option<(String, String)> {
 }
 
 /// Mounts the view, the bar, the chip and the pill, and hooks the pointer.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 	let el = m.el;
 	let ui = &mut *cx.ui;
 	ui.add_class(el, "scroll");
@@ -279,8 +276,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 
 /// Hooks scrolling, the pointer coming in, the thumb's drag and the chip
 /// and pill clicks of node `id`.
-fn hook<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn hook(
+	cx: &mut Cx<'_>,
 	id: &str,
 	el: NodeId,
 	view: NodeId,
@@ -329,7 +326,7 @@ fn hook<A: HasUi>(
 		let Some((top, len)) = s.shown.thumb else {
 			return;
 		};
-		let y = ev.y - ui.rect(bar).y;
+		let y = ev.y - ui.rect(bar).raw().y;
 		// On the thumb it holds where pressed; elsewhere the thumb centers
 		// under the pointer first.
 		let grab = if (top..top + len).contains(&y) {
@@ -355,7 +352,7 @@ fn hook<A: HasUi>(
 			return;
 		}
 		ev.stop();
-		let y = ev.y - ui.rect(bar).y;
+		let y = ev.y - ui.rect(bar).raw().y;
 		drag(ui, s, y);
 	});
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
@@ -404,7 +401,7 @@ fn hook<A: HasUi>(
 }
 
 /// Scrolls so the thumb's grabbed point sits at `y` px down the track.
-fn drag<A: 'static>(ui: &mut Ui<A>, s: &Scroll, y: f32) {
+fn drag(ui: &mut Document, s: &Scroll, y: f32) {
 	let (Some(grab), Some((_, len))) = (s.grab, s.shown.thumb) else {
 		return;
 	};
@@ -415,7 +412,7 @@ fn drag<A: 'static>(ui: &mut Ui<A>, s: &Scroll, y: f32) {
 }
 
 /// Restarts the thumb's show-then-fade, when there is something to scroll.
-fn flash<A: 'static>(ui: &mut Ui<A>, s: &mut Scroll) {
+fn flash(ui: &mut Document, s: &mut Scroll) {
 	if !s.shown.can {
 		return;
 	}
@@ -432,7 +429,7 @@ fn scroll_of(m: &mut Mounted) -> Option<&mut Scroll> {
 
 /// Pins the view of `m` to its end while stuck there, then draws the thumb,
 /// the fades, the chip and the pill for where it is. Layout is up to date.
-fn refresh<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, zoom: f32) {
+fn refresh(ui: &mut Document, m: &mut Mounted, zoom: f32) {
 	let el = m.el;
 	let Some(s) = scroll_of(m) else {
 		return;
@@ -525,7 +522,7 @@ fn refresh<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, zoom: f32) {
 
 /// Draws the "N more" chip for `more` children below the fold (`None`:
 /// hidden).
-fn label_more<A: 'static>(ui: &mut Ui<A>, s: &Scroll, more: Option<usize>) {
+fn label_more(ui: &mut Document, s: &Scroll, more: Option<usize>) {
 	ui.toggle_class(s.more, "on", more.is_some());
 	let Some(n) = more else {
 		ui.set_attr(s.more, "aria-hidden", "true");
@@ -554,7 +551,7 @@ fn label_more<A: 'static>(ui: &mut Ui<A>, s: &Scroll, more: Option<usize>) {
 
 /// Draws the "↓ N new" pill for `new` unseen children while unpinned
 /// (`None`: hidden; `0`: the arrow alone).
-fn label_new<A: 'static>(ui: &mut Ui<A>, s: &Scroll, new: Option<usize>) {
+fn label_new(ui: &mut Document, s: &Scroll, new: Option<usize>) {
 	ui.toggle_class(s.jump, "on", new.is_some());
 	let Some(n) = new else {
 		ui.set_attr(s.jump, "aria-hidden", "true");
@@ -578,12 +575,12 @@ fn label_new<A: 'static>(ui: &mut Ui<A>, s: &Scroll, new: Option<usize>) {
 
 /// Pins a stuck view to its end and redraws its bar, fades, chip and pill
 /// after the level's fits are laid out (children growing, a resize).
-pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+pub fn settle(cx: &mut Cx<'_>, m: &mut Mounted) {
 	refresh(cx.ui, m, cx.st.zoom);
 }
 
 /// A `div.<class>` appended to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn div(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -591,7 +588,7 @@ fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// A `span.<class>` appended to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn span(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, class);
 	ui.append(parent, el);

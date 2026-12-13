@@ -248,7 +248,7 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 		// a strip one texel across holds it, and the filter stretches the
 		// mask over its bounds anyway.
 		let axis = linear_axis(image);
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		if luminance {
 			let mut layer =
 				gfx::Layer::new(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, bounds.size()));

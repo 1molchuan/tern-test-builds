@@ -337,8 +337,9 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 }
 
 fn srgb_to_linear_fast(c: vec3f) -> vec3f {
-	// Quadratic approximation (max error < 0.008), avoids per-tap `pow(_, 2.4)`.
-	return c * (c * 0.695 + 0.305);
+	// Cubic fit of the sRGB transfer (max error ~0.002), avoids per-tap
+	// `pow(_, 2.4)`.
+	return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
 }
 
 // Backdrop statistics (`crate::sense`) of the region `fp.v[0]` of the

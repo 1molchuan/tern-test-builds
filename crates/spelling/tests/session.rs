@@ -1,34 +1,37 @@
 //! The [`Spelling`] extension in a headless session: the `spelling` word's
 //! dictionary marks words, and the text-field menu replaces them.
 
-use std::path::PathBuf;
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform::WindowOptions;
 use stencil_spelling::{Spelling, text_field_action, text_field_menu};
-use stencil_ui::{EventKind, HasUi, PointerButton, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, Tag};
 use stencil_window::{App, Doc, Extensions, Menus, Mode};
 
 /// A document with one textarea whose secondary presses open the
 /// text-field menu, logging the other menu actions.
 struct Memo {
 	/// The UI.
-	ui:    Ui<Self>,
+	ui:      Document,
 	/// Its menus.
-	menus: Menus,
+	menus:   Menus,
+	/// Secondary-press context menu queued for [`Doc::menus`].
+	pending: Rc<Cell<Option<(NodeId, f32, f32)>>>,
 	/// Menu actions not handled by [`text_field_action`].
-	log:   Vec<String>,
-}
-
-impl HasUi for Memo {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	log:     Vec<String>,
 }
 
 impl Doc for Memo {
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
 	fn menus(&mut self) -> Option<&mut Menus> {
+		if let Some((field, x, y)) = self.pending.take() {
+			text_field_menu(self, field, x, y);
+		}
 		Some(&mut self.menus)
 	}
 
@@ -56,16 +59,18 @@ impl App for Memo {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		let area = ui.create(Tag::Textarea);
 		let body = ui.body();
 		ui.append(body, area);
-		ui.on(area, EventKind::PointerDown, move |memo: &mut Self, event| {
+		let pending = Rc::new(Cell::new(None));
+		let open = Rc::clone(&pending);
+		ui.on(area, EventKind::PointerDown, move |_, event| {
 			if event.button == PointerButton::Secondary {
-				text_field_menu(memo, area, event.x, event.y);
+				open.set(Some((area, event.x, event.y)));
 			}
 		});
-		Ok(Self { ui, menus: Menus::default(), log: Vec::new() })
+		Ok(Self { ui, menus: Menus::default(), pending, log: Vec::new() })
 	}
 }
 

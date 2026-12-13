@@ -10,7 +10,7 @@ use stencil_math::{Corners, Mat4, Vec3};
 use super::{
 	convert, geometry,
 	look::Look,
-	order::{Item, NO_CLIP, Plan},
+	order::{Geo, Item, NO_CLIP, Plan, RasterSpec},
 	plan,
 };
 use crate::{
@@ -25,20 +25,22 @@ use crate::{
 struct CacheKey {
 	/// [`Document::generation`]: every DOM, style, layout, scroll,
 	/// viewport, painted-content, hole and decor change bumps it.
-	generation:  u64,
+	generation:      u64,
+	/// A newly settled raster can change density without a DOM mutation.
+	raster_revision: u64,
 	/// [`Plan::items_id`]: renewed on every paint-order walk.
-	items_id:    u64,
+	items_id:        u64,
 	/// [`NativeViews::holed`]: bumped on every hole change.
-	holed:       u64,
+	holed:           u64,
 	/// Number of slots (`slots` elements are compared separately).
-	slots_len:   usize,
+	slots_len:       usize,
 	/// Number of decor elements (`decor` elements are compared separately).
-	decor_len:   usize,
+	decor_len:       usize,
 	/// [`AnimState::issued`]: bumped whenever a new animation starts.
-	anim_issued: u64,
+	anim_issued:     u64,
 	/// Viewport size and device scale.
-	viewport:    gfx::Size,
-	scale:       f32,
+	viewport:        gfx::Size,
+	scale:           f32,
 }
 
 /// Reusable buffers of [`layers`].
@@ -115,7 +117,7 @@ impl Scratch {
 					Some(set) => set.contains(&node),
 					None => views.holes.contains(&node),
 				};
-				if is_hole {
+				if is_hole || (doc.layer_root(node) && paints(doc.node(node))) {
 					self.marks.push((at, node, true));
 				}
 			}
@@ -164,14 +166,15 @@ fn fill(
 		&& !doc.paint.order.replay_slots.get();
 	let views = &doc.native_views;
 	let key = CacheKey {
-		generation:  doc.generation(),
-		items_id:    plan.items_id,
-		holed:       views.holed,
-		slots_len:   views.slots.len(),
-		decor_len:   views.decor.len(),
-		anim_issued: doc.anim.issued(),
-		viewport:    doc.viewport,
-		scale:       doc.scale,
+		generation:      doc.generation(),
+		raster_revision: doc.paint.caches.raster_revision,
+		items_id:        plan.items_id,
+		holed:           views.holed,
+		slots_len:       views.slots.len(),
+		decor_len:       views.decor.len(),
+		anim_issued:     doc.anim.issued(),
+		viewport:        doc.viewport,
+		scale:           doc.scale,
 	};
 	if cacheable
 		&& scratch.cache_key == Some(key)
@@ -194,14 +197,14 @@ fn fill(
 	clip_cache.clear();
 	clip_cache.resize(plan.clips.len(), None);
 	for &(at, node, is_hole) in &*marks {
-		if !is_hole || !shows(doc, node) {
+		if !is_hole || !RasterSpec::shows(doc, node) {
 			continue;
 		}
 		cutting.push(node);
-		if let Some((full, _)) = shown(doc, plan, at)
+		if let Some((full, geo)) = shown(doc, plan, at)
 			&& let Some(rect) = visible(full, clip_cached(plan, at, clip_cache))
 		{
-			let radius = radius(doc, node) * scale(plan, at);
+			let radius = radius(doc, node, geo) * scale(plan, at);
 			boxes.push((at, NativeHole { rect, radius }));
 		}
 	}
@@ -213,18 +216,22 @@ fn fill(
 			continue;
 		}
 		let style = &doc.node(node).style.computed;
-		let showing = doc.is_attached(node) && !convert::hidden(style);
-		let Some((rect, cut)) = shown(doc, plan, at)
-			.filter(|_| showing)
-			.and_then(|(rect, _)| {
+		let Some((rect, geo, cut, raster)) = shown(doc, plan, at)
+			.filter(|_| doc.is_attached(node))
+			.and_then(|(rect, geo)| {
 				let cut = clip_cached(plan, at, clip_cache);
-				visible(rect, cut).map(|seen| (rect, (seen != rect).then_some(seen)))
+				let seen = visible(rect, cut)?;
+				let raster = RasterSpec::of(doc, plan, node, geo);
+				raster
+					.visible
+					.then_some((rect, geo, (seen != rect).then_some(seen), raster))
 			})
 		else {
 			layers.push(hidden(node));
 			continue;
 		};
-		let interactive = !convert::no_pointer(style);
+		let allowed = doc.layer_allows(node);
+		let interactive = allowed && !convert::no_pointer(style);
 		let start = holes.len();
 		let seen = cut.unwrap_or(rect);
 		holes.extend(
@@ -235,20 +242,20 @@ fn fill(
 		);
 		let start_cover = holes.len();
 		occluders(doc, plan, at, node, &seen, cutting, clip_cache, holes);
-		let n = doc.node(node);
-		let (transform, zoom) = transform(plan, at);
+		let (transform, zoom) = transform(plan, geo);
 		layers.push(NativeLayer {
 			node,
 			rect: Some(rect),
-			size: gfx::Size::new(n.layout.width, n.layout.height),
+			size: geo.border.local().raw().size(),
 			transform,
 			zoom,
-			moving: moving(doc, node),
-			radius: radius(doc, node),
+			density: raster.density,
+			moving: raster.moving,
+			radius: radius(doc, node, geo),
 			clip: cut,
-			alpha: alpha(doc, node),
+			alpha: raster.effective_alpha,
 			interactive,
-			wheel: interactive || convert::wheel_only(style),
+			wheel: interactive || (allowed && convert::wheel_only(style)),
 			scrollbars: !style.is(Property::ScrollbarWidth, Keyword::None),
 			holes: start..start_cover,
 			occluders: start_cover..holes.len(),
@@ -317,7 +324,7 @@ fn occluders(
 		if !paints(doc.node(node)) {
 			continue;
 		}
-		let Some((full, _)) = shown(doc, plan, cur) else {
+		let Some((full, geo)) = shown(doc, plan, cur) else {
 			continue;
 		};
 		// Quick reject against the unclipped box before walking the clip chain.
@@ -336,26 +343,19 @@ fn occluders(
 				&& rect.y + rect.h <= o.rect.y + o.rect.h
 		};
 		if out[start..].iter().any(inside)
-			|| doc.inclusive_ancestors(node).any(|a| {
+			|| doc.paint_ancestors(node).any(|a| {
 				a == slot
 					|| cutting.contains(&a)
 					|| views.decor.contains(&a)
 					|| views.slots.iter().any(|s| s.node == a)
 			})
-			|| alpha(doc, node) <= 0.0
+			|| RasterSpec::alpha(doc, node) <= 0.0
 		{
 			continue;
 		}
-		let radius = radius(doc, node) * scale(plan, cur);
+		let radius = radius(doc, node, geo) * scale(plan, cur);
 		out.push(NativeHole { rect, radius });
 	}
-}
-
-/// Whether hole `node` shows: it is not invisible (`visibility`) nor faded
-/// out (its and its ancestors' opacity, running animations included). One
-/// that does not cuts nothing: the pointer there stays with the view.
-fn shows(doc: &Document, node: NodeId) -> bool {
-	!convert::hidden(&doc.node(node).style.computed) && alpha(doc, node) > 0.0
 }
 
 /// Whether box `n` paints something of its own: a background, border or
@@ -382,6 +382,7 @@ const fn hidden(node: NodeId) -> NativeLayer {
 		size: gfx::Size::ZERO,
 		transform: None,
 		zoom: 1.0,
+		density: 1.0,
 		moving: false,
 		radius: Corners::ZERO,
 		clip: None,
@@ -394,9 +395,9 @@ const fn hidden(node: NodeId) -> NativeLayer {
 	}
 }
 
-/// Item `at`'s border box in viewport CSS px (through transforms) and its
-/// element, when it has a box.
-fn shown(doc: &Document, plan: &Plan, at: usize) -> Option<(gfx::Rect, NodeId)> {
+/// Item `at`'s snapped border projected to the viewport, and its local
+/// geometry.
+fn shown(doc: &Document, plan: &Plan, at: usize) -> Option<(gfx::Rect, Geo)> {
 	let Item::Box { node, geo, .. } = plan.items[at] else {
 		return None;
 	};
@@ -405,21 +406,17 @@ fn shown(doc: &Document, plan: &Plan, at: usize) -> Option<(gfx::Rect, NodeId)> 
 	if !n.layout.has_box {
 		return None;
 	}
-	let local = gfx::Rect::new(geo.origin[0], geo.origin[1], n.layout.width, n.layout.height);
 	let to_viewport = &plan.spaces[geo.space as usize].to_viewport;
-	Some((geometry::map_rect(to_viewport, &local), node))
+	Some((geo.border.local().project(to_viewport).raw(), geo))
 }
 
 /// Item `at`'s box-to-viewport mapping: its matrix (column-major) when it
 /// is more than a translation and a uniform scale, else the scale (1 for
 /// a plain translation).
-fn transform(plan: &Plan, at: usize) -> (Option<Mat4>, f32) {
-	let Item::Box { geo, .. } = plan.items[at] else {
-		return (None, 1.0);
-	};
-	let geo = plan.geos[geo as usize];
+fn transform(plan: &Plan, geo: Geo) -> (Option<Mat4>, f32) {
+	let origin = geo.border.local().raw().origin();
 	let m = plan.spaces[geo.space as usize].to_viewport
-		* Mat4::from_translation(Vec3::new(geo.origin[0], geo.origin[1], 0.0));
+		* Mat4::from_translation(Vec3::new(origin.x, origin.y, 0.0));
 	match uniform_scale(&m) {
 		Some(zoom) => (None, zoom),
 		None => (Some(m), 1.0),
@@ -487,7 +484,9 @@ fn resolve_clip(plan: &Plan, id: u32, cache: &mut [Option<gfx::Rect>]) -> gfx::R
 	let rect = match clip.shape.rounded() {
 		Some((rect, _)) => {
 			let to_viewport = &plan.spaces[clip.space as usize].to_viewport;
-			let mapped = geometry::map_rect(to_viewport, &rect);
+			let mapped = geometry::PxRect::<geometry::LocalPx>::new(rect)
+				.project(to_viewport)
+				.raw();
 			if clip.parent == NO_CLIP {
 				mapped
 			} else {
@@ -516,43 +515,12 @@ fn overlaps(a: &gfx::Rect, b: &gfx::Rect) -> bool {
 /// in its own box, CSS order (top, right, bottom, left): the smaller of
 /// each corner's two radii. Native layers round circularly: superellipse
 /// corners take the round radii through their 45° points.
-fn radius(doc: &Document, node: NodeId) -> Corners {
-	let n = doc.node(node);
-	let radii =
-		convert::radii(&n.style.computed, n.layout.width, n.layout.height).round_equivalent();
+fn radius(doc: &Document, node: NodeId, geo: Geo) -> Corners {
+	let radii = geo.border.geometry(doc, node).radii.round_equivalent();
 	if radii.is_zero() {
 		return Corners::ZERO;
 	}
 	Corners::from_array([radii.tl, radii.tr, radii.br, radii.bl].map(|v| v.x.min(v.y)))
-}
-
-/// The opacity `node` composites with: its own and every ancestor's
-/// (running animations included).
-fn alpha(doc: &Document, node: NodeId) -> f32 {
-	let mut alpha = 1.0;
-	let mut at = Some(node);
-	while let Some(id) = at {
-		let n = doc.node(id);
-		alpha *= convert::opacity(&n.style.computed);
-		at = n.parent;
-	}
-	alpha
-}
-
-/// Whether a running animation or transition on `node` or one of its
-/// ancestors overrides a property that moves or scales it (`transform`,
-/// `translate`, `rotate`, `scale` or `zoom`). A paused or merely filling
-/// effect is not moving ([`NodeAnim::running_source`]).
-fn moving(doc: &Document, node: NodeId) -> bool {
-	const MOVES: [Property; 5] =
-		[Property::Transform, Property::Translate, Property::Rotate, Property::Scale, Property::Zoom];
-	if doc.anim.running().is_empty() {
-		return false;
-	}
-	doc.inclusive_ancestors(node).any(|id| {
-		let anim = &doc.node(id).anim;
-		!anim.is_empty() && MOVES.iter().any(|&p| anim.running_source(p).is_some())
-	})
 }
 
 #[cfg(test)]
@@ -588,6 +556,30 @@ mod tests {
 		let (mut layers, mut holes) = (Vec::new(), Vec::new());
 		doc.native_layers(&mut layers, &mut holes);
 		(layers, holes)
+	}
+
+	#[test]
+	fn top_layer_modal_blocks_native_input_and_cuts_its_visible_box() {
+		use crate::top_layer::{InputTrap, LayerTier};
+		let (mut doc, stage, page) = scene();
+		let modal = doc.create(Tag::Div);
+		doc.set_style(
+			modal,
+			"position:absolute;left:40px;top:30px;width:50px;height:60px;background:red;z-index:-1",
+		);
+		doc.append(stage, modal);
+		doc.show_top_layer(modal, LayerTier::Modal, InputTrap::Modal);
+		let (layers, holes) = derive(&mut doc);
+		assert_eq!(layers[0].node, page);
+		assert!(!layers[0].interactive && !layers[0].wheel);
+		assert!(
+			holes[layers[0].holes.clone()]
+				.iter()
+				.any(|h| h.rect == Rect::new(40.0, 30.0, 50.0, 60.0))
+		);
+		assert_eq!(doc.hit_test(45.0, 35.0), Some(modal));
+		doc.hide_top_layer(modal);
+		assert!(derive(&mut doc).0[0].interactive);
 	}
 
 	#[test]

@@ -649,8 +649,7 @@ impl StencilViewController {
 			.ivars()
 			.stencil
 			.set_overscan(insets.right.min(frame.size.width));
-		uikit::set_frame(&self.ivars().stencil, frame);
-		self.ivars().stencil.frame_set();
+		self.ivars().stencil.place_frame(frame);
 	}
 
 	/// How far the keyboard of a frame-change `notification` reaches up into

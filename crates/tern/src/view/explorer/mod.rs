@@ -20,20 +20,24 @@ pub mod world;
 use std::path::PathBuf;
 
 use stencil_code::Mode;
-use stencil_editor::EditorMut;
+use stencil_editor::FileView;
+use stencil_files::model::Load;
 use stencil_hash::HashSet;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId};
 
 use self::{
-	backend::ExplorerBackend, model::EntryItem, preview::EmbeddedPreview, thumbs::ThumbCache,
+	backend::ExplorerBackend,
+	model::{EntryItem, PlaceItem},
+	preview::EmbeddedPreview,
+	thumbs::ThumbCache,
 };
 use crate::{
 	session::{
-		explorer::{ExplorerBlock, ViewMode},
+		explorer::ViewMode,
 		hosts::{self, HostId},
 	},
-	view::{Tern, woken::Source},
+	view::{Tern, services::Capability},
 };
 
 /// Shared clipboard for Copy / Cut / Paste across Files blocks in this window.
@@ -60,46 +64,17 @@ pub(super) struct GripDrag {
 	pub(super) start_width: u16,
 }
 
+/// Address used by descendants that read files from this pane's host.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PaneContext {
+	id:   u64,
+	host: HostId,
+}
+
 /// Mounted Files (Explorer) block view inside a stage pane.
 pub struct ExplorerView {
-	pub(crate) id: u64,
-	pub(crate) root: NodeId,
-	pub(crate) btn_sidebar: NodeId,
-	pub(crate) btn_back: NodeId,
-	pub(crate) btn_forward: NodeId,
-	pub(crate) btn_up: NodeId,
-	pub(crate) addr_wrap: NodeId,
-	/// The breadcrumbs' clip box and the row of crumbs inside it.
-	pub(crate) crumbs_el: NodeId,
-	pub(crate) crumbs_row: NodeId,
-	pub(crate) path_input: NodeId,
-	pub(crate) btn_pin: NodeId,
-	pub(crate) filter_input: NodeId,
-	pub(crate) btn_recursive: NodeId,
-	pub(crate) filter_count: NodeId,
-	pub(crate) filter_clear: NodeId,
-	pub(crate) btn_list: NodeId,
-	pub(crate) btn_grid: NodeId,
-	pub(crate) btn_columns: NodeId,
-	pub(crate) btn_gallery: NodeId,
-	pub(crate) btn_sort: NodeId,
-	pub(crate) btn_hidden: NodeId,
-	pub(crate) btn_new_folder: NodeId,
-	pub(crate) btn_preview: NodeId,
-	pub(crate) sidebar_el: NodeId,
-	pub(crate) sidebar_list: NodeId,
-	pub(crate) grip_left: NodeId,
-	pub(crate) stage_el: NodeId,
-	pub(crate) grip_right: NodeId,
-	pub(crate) inspector_el: NodeId,
-	pub(crate) inspector_head: NodeId,
-	pub(crate) inspector_pv_slot: NodeId,
-	pub(crate) inspector_meta: NodeId,
-	pub(crate) ql_overlay: NodeId,
-	pub(crate) ql_head: NodeId,
-	pub(crate) ql_slot: NodeId,
-	pub(crate) foot_left: NodeId,
-	pub(crate) foot_right: NodeId,
+	/// The retained component owner and keyboard navigation surface.
+	root: NodeId,
 	/// Filesystem worker & tree cache.
 	pub(crate) backend: ExplorerBackend,
 	/// Embedded live `FileView` preview host.
@@ -135,31 +110,33 @@ pub struct ExplorerView {
 	/// Timestamp of the last type-ahead character.
 	pub(crate) type_ahead_at: f64,
 	/// Active resize grip drag.
-	pub(crate) dragging_grip: Option<GripDrag>,
-	/// What each region last drew; `views` rebuilds only what changed.
-	pub(super) shown: views::Shown,
+	dragging_grip: Option<GripDrag>,
+	/// Cached local volumes (read once to avoid waking sleeping mounts).
+	pub(super) volumes: Option<Vec<PlaceItem>>,
+	/// Load state and error of the listing `visible` came from.
+	pub(super) load: Load,
+	pub(super) error: Option<String>,
+	/// Stage layout bookkeeping for Grid stepping and width checks.
+	stage: items::Stage,
 }
 
 impl ExplorerView {
 	/// Whether keyboard focus is currently anywhere inside this Files block.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+	pub fn holds_focus(&self, ui: &Document) -> bool {
 		ui.focused()
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
 	/// Whether an editable text input inside this block currently owns focus.
-	pub fn input_has_focus(&self, ui: &Ui<Tern>) -> bool {
+	pub fn input_has_focus(&self, ui: &Document) -> bool {
 		let Some(f) = ui.focused() else {
 			return false;
 		};
-		if f == self.filter_input || f == self.path_input {
-			return true;
-		}
-		ui.has_class(f, "ex-ren")
+		views::is_input(ui, f) && ui.ancestors(f).any(|a| a == self.root)
 	}
 
 	/// Focuses the block's main keyboard navigation surface.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
+	pub fn focus(&self, ui: &mut Document) {
 		ui.focus(self.root);
 	}
 
@@ -200,210 +177,23 @@ impl ExplorerView {
 }
 
 /// Mounts a new Files (Explorer) block view inside `body`.
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ExplorerBlock) -> ExplorerView {
+fn mount(
+	ui: &mut Document,
+	body: NodeId,
+	id: u64,
+	dir: PathBuf,
+	waker: stencil_thread::Wake,
+) -> ExplorerView {
 	let host = hosts::host_of(id);
-	let r = ui!(ui, body =>
-		<div class="ex-root" tabindex="-1" role="region" aria-label="Files"
-			on:keydown={move |app: &mut Tern, ev: &mut Event| input::on_key(app, id, ev)}>
-			<div class="ex-bar">
-				<div class="ex-nav-grp">
-					<button ref=btn_sidebar class="icon-btn sm ex-tbtn" type="button" title="Toggle sidebar (⌥⌘S)" aria-label="Toggle sidebar"
-						on:click={move |app: &mut Tern, _| {
-							app.session.update_explorer(id, |b| b.sidebar_open = !b.sidebar_open);
-							app.render();
-						}}/>
-					<button ref=btn_back class="icon-btn sm ex-tbtn" type="button" title="Back (⌘[)" aria-label="Back"
-						on:click={move |app: &mut Tern, _| ops::go_back(app, id)}/>
-					<button ref=btn_forward class="icon-btn sm ex-tbtn" type="button" title="Forward (⌘])" aria-label="Forward"
-						on:click={move |app: &mut Tern, _| ops::go_forward(app, id)}/>
-					<button ref=btn_up class="icon-btn sm ex-tbtn" type="button" title="Enclosing folder (⌘↑)" aria-label="Up"
-						on:click={move |app: &mut Tern, _| ops::go_up(app, id)}/>
-				</div>
-
-				<div ref=addr_wrap class="ex-addr"
-					on:click={move |app: &mut Tern, _| start_path_edit(app, id)}>
-					<div ref=crumbs_el class="ex-crumbs">
-						<div ref=crumbs_row class="ex-crumbs-row"/>
-					</div>
-					<input ref=path_input class="ex-path-in" type="text" placeholder="Enter path…"
-						on:click={|_: &mut Tern, ev: &mut Event| ev.stop()}
-						on:keydown={move |app: &mut Tern, ev: &mut Event| {
-							match ev.key {
-								Some(Key::Enter) => {
-									ev.prevent();
-									ev.stop();
-									let raw = app.ui.input_value(ev.target).to_owned();
-									commit_path_edit(app, id, &raw);
-								},
-								Some(Key::Escape) => {
-									ev.prevent();
-									ev.stop();
-									if let Some(v) = app.stage.explorer_mut(id) {
-										v.editing_path = false;
-									}
-									app.render();
-									focus_content(app, id);
-								},
-								_ => {},
-							}
-						}}
-						on:blur={move |app: &mut Tern, _| {
-							if let Some(v) = app.stage.explorer_mut(id)
-								&& v.editing_path
-							{
-								v.editing_path = false;
-								app.render();
-							}
-						}}/>
-					<button ref=btn_pin class="icon-btn sm ex-pin-btn" type="button" title="Pin current folder to sidebar" aria-label="Pin folder"
-						on:click={move |app: &mut Tern, ev: &mut Event| {
-							ev.stop();
-							app.session.update_explorer(id, |b| {
-								let dir = b.dir.clone();
-								b.toggle_pin(dir);
-							});
-							app.render();
-						}}/>
-				</div>
-
-				<div class="ex-search-box">
-					<span ref=search_ico class="ex-search-ico" aria-hidden="true"/>
-					<input ref=filter_input class="ex-search-in" type="text" placeholder="Filter…"
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let q = app.ui.input_value(ev.target).to_owned();
-							set_filter(app, id, q);
-						}}/>
-					<span ref=filter_count class="ex-search-cnt off"/>
-					<button ref=btn_recursive class="icon-btn sm ex-rec-btn" type="button" title="Search subfolders recursively" aria-label="Recursive search"
-						on:click={move |app: &mut Tern, _| toggle_recursive(app, id)}/>
-					<button ref=filter_clear class="icon-btn sm ex-clr-btn off" type="button" title="Clear filter" aria-label="Clear filter"
-						on:click={move |app: &mut Tern, _| clear_filter(app, id)}/>
-				</div>
-
-				<div class="ex-seg" role="group" aria-label="View mode">
-					<button ref=btn_list class="ex-seg-btn" type="button" title="List view (⌘1)" aria-label="List view"
-						on:click={move |app: &mut Tern, _| set_mode(app, id, ViewMode::List)}/>
-					<button ref=btn_grid class="ex-seg-btn" type="button" title="Grid view (⌘2)" aria-label="Grid view"
-						on:click={move |app: &mut Tern, _| set_mode(app, id, ViewMode::Grid)}/>
-					<button ref=btn_columns class="ex-seg-btn" type="button" title="Columns view (⌘3)" aria-label="Columns view"
-						on:click={move |app: &mut Tern, _| set_mode(app, id, ViewMode::Columns)}/>
-					<button ref=btn_gallery class="ex-seg-btn" type="button" title="Gallery view (⌘4)" aria-label="Gallery view"
-						on:click={move |app: &mut Tern, _| set_mode(app, id, ViewMode::Gallery)}/>
-				</div>
-
-				<div class="ex-tools-grp">
-					<button ref=btn_sort class="icon-btn sm ex-tbtn" type="button" title="Sort & group" aria-label="Sort and group"
-						on:click={move |app: &mut Tern, ev: &mut Event| {
-							menu::show_sort_menu(app, id, ev.target);
-						}}/>
-					<button ref=btn_hidden class="icon-btn sm ex-tbtn" type="button" title="Show hidden files (⌘.)" aria-label="Show hidden files"
-						on:click={move |app: &mut Tern, _| {
-							app.session.update_explorer(id, |b| b.show_hidden = !b.show_hidden);
-							app.render();
-						}}/>
-					<button ref=btn_new_folder class="icon-btn sm ex-tbtn" type="button" title="New folder (⇧⌘N)" aria-label="New folder"
-						on:click={move |app: &mut Tern, _| ops::create_new(app, id, true)}/>
-					<button ref=btn_preview class="icon-btn sm ex-tbtn" type="button" title="Toggle preview & inspector (⌥⌘P)" aria-label="Toggle preview"
-						on:click={move |app: &mut Tern, _| {
-							app.session.update_explorer(id, |b| b.preview_open = !b.preview_open);
-							app.render();
-						}}/>
-				</div>
-			</div>
-
-			<div class="ex-main">
-				<aside ref=sidebar_el class="ex-side" aria-label="Places">
-					<div ref=sidebar_list class="ex-side-scroll"/>
-				</aside>
-				<div ref=grip_left class="ex-grip"/>
-
-				<div ref=stage_el class="ex-stage"/>
-
-				<div ref=grip_right class="ex-grip"/>
-				<aside ref=inspector_el class="ex-insp" aria-label="Preview and Inspector">
-					<div ref=inspector_head class="ex-insp-head"/>
-					<div ref=inspector_pv_slot class="ex-insp-pv"/>
-					<div ref=inspector_meta class="ex-insp-meta"/>
-				</aside>
-
-				<div ref=ql_overlay class="ex-ql-overlay off">
-					<div ref=ql_head class="ex-ql-head"/>
-					<div ref=ql_slot class="ex-ql-body"/>
-				</div>
-			</div>
-
-			<footer class="ex-foot">
-				<div ref=foot_left class="ex-foot-l"/>
-				<div ref=foot_right class="ex-foot-r"/>
-			</footer>
-		</div>
-	);
-
-	// Mount crisp toolbar icons
-	Component::<Tern>::mount(Icon::Sidebar, ui, r.btn_sidebar);
-	Component::<Tern>::mount(Icon::Back, ui, r.btn_back);
-	Component::<Tern>::mount(Icon::Forward, ui, r.btn_forward);
-	Component::<Tern>::mount(Icon::ArrowUp, ui, r.btn_up);
-	Component::<Tern>::mount(Icon::Pin, ui, r.btn_pin);
-	Component::<Tern>::mount(Icon::Search, ui, r.search_ico);
-	Component::<Tern>::mount(Icon::ListTree, ui, r.btn_recursive);
-	Component::<Tern>::mount(Icon::X, ui, r.filter_clear);
-	Component::<Tern>::mount(Icon::List, ui, r.btn_list);
-	Component::<Tern>::mount(Icon::Grid, ui, r.btn_grid);
-	Component::<Tern>::mount(Icon::Columns, ui, r.btn_columns);
-	Component::<Tern>::mount(Icon::Cards, ui, r.btn_gallery);
-	Component::<Tern>::mount(Icon::Sliders, ui, r.btn_sort);
-	Component::<Tern>::mount(Icon::Eye, ui, r.btn_hidden);
-	Component::<Tern>::mount(Icon::FolderPlus, ui, r.btn_new_folder);
-	Component::<Tern>::mount(Icon::DockRight, ui, r.btn_preview);
-
-	views::attach_grip(ui, r.grip_left, id, true);
-	views::attach_grip(ui, r.grip_right, id, false);
-	ui.observe_size(r.stage_el, move |app: &mut Tern, _, size| views::fit_width(app, id, size.w));
-	ui.observe_size(r.crumbs_el, move |app: &mut Tern, _, _| views::fit_crumbs(app, id));
-	ui.observe_size(r.crumbs_row, move |app: &mut Tern, _, _| views::fit_crumbs(app, id));
-
-	let preview = EmbeddedPreview::mount(ui, r.inspector_pv_slot);
+	let root = ui.mount_component::<views::ExplorerPane>(body, views::ExplorerProps::default());
+	ui.on(root, EventKind::KeyDown, move |doc, ev| input::on_key_doc(doc, root, id, ev));
+	views::mount_actions(ui, root, id);
+	let insp_slot = ui.component_slot::<views::ExplorerPane>(root);
+	let preview = EmbeddedPreview::mount(ui, insp_slot, id, waker);
 
 	ExplorerView {
-		id,
-		root: r.root,
-		btn_sidebar: r.btn_sidebar,
-		btn_back: r.btn_back,
-		btn_forward: r.btn_forward,
-		btn_up: r.btn_up,
-		addr_wrap: r.addr_wrap,
-		crumbs_el: r.crumbs_el,
-		crumbs_row: r.crumbs_row,
-		path_input: r.path_input,
-		btn_pin: r.btn_pin,
-		filter_input: r.filter_input,
-		btn_recursive: r.btn_recursive,
-		filter_count: r.filter_count,
-		filter_clear: r.filter_clear,
-		btn_list: r.btn_list,
-		btn_grid: r.btn_grid,
-		btn_columns: r.btn_columns,
-		btn_gallery: r.btn_gallery,
-		btn_sort: r.btn_sort,
-		btn_hidden: r.btn_hidden,
-		btn_new_folder: r.btn_new_folder,
-		btn_preview: r.btn_preview,
-		sidebar_el: r.sidebar_el,
-		sidebar_list: r.sidebar_list,
-		grip_left: r.grip_left,
-		stage_el: r.stage_el,
-		grip_right: r.grip_right,
-		inspector_el: r.inspector_el,
-		inspector_head: r.inspector_head,
-		inspector_pv_slot: r.inspector_pv_slot,
-		inspector_meta: r.inspector_meta,
-		ql_overlay: r.ql_overlay,
-		ql_head: r.ql_head,
-		ql_slot: r.ql_slot,
-		foot_left: r.foot_left,
-		foot_right: r.foot_right,
-		backend: ExplorerBackend::new(host, block.dir.clone()),
+		root,
+		backend: ExplorerBackend::new(host, dir),
 		preview,
 		visible: Vec::new(),
 		selected: HashSet::default(),
@@ -421,24 +211,41 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ExplorerBlock) ->
 		type_ahead: String::new(),
 		type_ahead_at: 0.0,
 		dragging_grip: None,
-		shown: views::Shown::default(),
+		volumes: None,
+		load: Load::Unloaded,
+		error: None,
+		stage: items::Stage::default(),
 	}
 }
 
-/// Synchronizes all mounted Explorer blocks with session state and backend
-/// data.
-pub fn sync_all(app: &mut Tern) {
-	let ids: Vec<u64> = app
-		.session
-		.panes
-		.iter()
-		.filter(|p| p.is_explorer())
-		.map(|p| p.id)
-		.collect();
-	for id in ids {
-		sync(app, id);
-	}
+/// Local listings and decoded thumbnails, remote file sessions, and preview
+/// or thumbnail reads from the file hub all feed the same window cache.
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(
+		app.stage.root(),
+		&[Capability::Explorer, Capability::FileTree, Capability::Files],
+		poll_producer,
+	);
 }
+
+/// The Files block's stage registration.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.explorer().is_some(),
+	prepare: Some(|app, _| Box::new(app.service_wake(Capability::Files)) as Box<dyn std::any::Any>),
+	mount:   |mut cx| {
+		cx.chrome(Icon::Folder, "explorer");
+		let waker: stencil_thread::Wake = cx.prepared();
+		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, cx.pane.dir.path.clone(), waker))
+	},
+	sync:    Some(sync),
+	detach:  Some(ThumbCache::detach),
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, ExplorerView::holds_focus, ExplorerView::focus);
+	}),
+	fit:     Some(fit),
+	head:    None,
+	phone:   None,
+};
 
 /// Synchronizes one Explorer block `pane_id`.
 pub fn sync(app: &mut Tern, pane_id: u64) {
@@ -451,10 +258,19 @@ pub fn sync(app: &mut Tern, pane_id: u64) {
 		return;
 	};
 	let host = hosts::host_of(pane_id);
-	let wake = app.source_wake(Source::Explorer);
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
-		if let (Some(fv), Some(doc)) = (&mut view.preview.view, &view.preview.doc) {
-			super::file::sync_preview(&mut app.ui, fv, doc, &app.session.settings.files);
+	let wake = app.service_wake(Capability::Explorer);
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
+		app.ui.provide(view.root, PaneContext { id: pane_id, host });
+		if let Some(handle) = view.preview.view {
+			let doc = view.preview.doc.borrow();
+			if let Some(doc) = doc.as_ref() {
+				handle.with_view(&mut app.ui, |ui, fv| {
+					super::file::sync_preview(ui, fv, doc, &app.session.settings.files);
+				});
+			}
 		}
 		view.backend.sync_target(
 			&app.session,
@@ -466,9 +282,7 @@ pub fn sync(app: &mut Tern, pane_id: u64) {
 			block.show_ignored,
 		);
 	}
-	views::sync_toolbar(app, pane_id, &block);
-	views::sync_sidebar(app, pane_id, &block);
-	views::sync_stage(app, pane_id, &block);
+	views::sync_pane(app, pane_id, &block);
 }
 
 /// Polls all Explorer blocks' filesystem workers, remote thumbnail fetches,
@@ -481,17 +295,16 @@ pub fn poll(app: &mut Tern) -> bool {
 		.filter(|p| p.is_explorer())
 		.map(|p| p.id)
 		.collect();
-	if ids.is_empty() {
-		return false;
-	}
-
-	let mut changed = app.explorer.thumbs.poll_decoded(&mut app.ui);
+	let mut changed = app
+		.explorer
+		.thumbs
+		.poll_decoded(&mut app.ui, app.stage.root());
 
 	for id in ids {
 		ThumbCache::poll_remote(app, id);
 		let (ev_changed, ops_done) = app
 			.stage
-			.explorer_mut(id)
+			.registered_mut::<crate::view::explorer::ExplorerView>(id)
 			.map_or((false, Vec::new()), |v| v.backend.poll());
 		if ev_changed {
 			changed = true;
@@ -511,10 +324,11 @@ pub fn poll(app: &mut Tern) -> bool {
 	changed
 }
 
-/// Fits every Explorer block's embedded preview `FileView` after layout.
-pub fn fit_all(app: &mut Tern) {
+/// Fits the breadcrumbs and embedded preview `FileView` after layout.
+fn fit(app: &mut Tern, id: u64) {
+	views::fit_crumbs(app, id);
 	let Tern { ui, stage, .. } = app;
-	for view in stage.explorer_views() {
+	if let Some(view) = stage.registered_mut::<ExplorerView>(id) {
 		view.preview.fit(ui);
 	}
 }
@@ -541,15 +355,17 @@ pub fn tick_all(app: &mut Tern, window: bool) -> bool {
 /// `FileView`.
 pub fn hosts_preview(app: &Tern, pane_id: u64) -> bool {
 	app.stage
-		.explorer(pane_id)
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
 		.is_some_and(|v| v.preview.view.is_some())
 }
 
-/// Returns `EditorMut` for Explorer block `pane_id`'s embedded preview
-/// `FileView`.
-pub fn editor(app: &mut Tern, pane_id: u64) -> Option<EditorMut<'_, Tern>> {
-	let Tern { ui, stage, .. } = app;
-	stage.explorer_mut(pane_id)?.preview.editor_mut(ui)
+/// Returns the embedded preview `FileView` for Explorer block `pane_id`.
+pub fn editor(app: &Tern, pane_id: u64) -> Option<&FileView> {
+	app.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)?
+		.preview
+		.view?
+		.view(&app.ui)
 }
 
 /// Switches the preview mode (e.g. Rendered ↔ Source ↔ Hex) for Explorer block
@@ -569,8 +385,7 @@ pub fn open(app: &mut Tern) {
 	focus_content(app, id);
 }
 
-/// Producer entry point (`fn(&mut Tern)`) for `view::PRODUCERS`.
-pub fn poll_producer(app: &mut Tern) {
+fn poll_producer(app: &mut Tern) {
 	let _ = poll(app);
 }
 
@@ -581,7 +396,7 @@ pub fn read(app: &Tern, id: u64) -> serde_json::Value {
 	};
 	let (items, selected) = app
 		.stage
-		.explorer(id)
+		.registered::<crate::view::explorer::ExplorerView>(id)
 		.map(|v| {
 			let items: Vec<&str> = v.visible.iter().take(64).map(|e| e.name.as_str()).collect();
 			let sel: Vec<String> = v
@@ -602,14 +417,21 @@ pub fn read(app: &Tern, id: u64) -> serde_json::Value {
 
 /// Focuses the block's root for keyboard navigation.
 pub fn focus_content(app: &mut Tern, pane_id: u64) {
-	if let Some(root) = app.stage.explorer(pane_id).map(|v| v.root) {
+	if let Some(root) = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+		.map(|v| v.root)
+	{
 		app.ui.focus(root);
 	}
 }
 
 /// Toggles the Space full-pane Quick Look overlay for the selected file.
 pub fn toggle_quicklook(app: &mut Tern, pane_id: u64) {
-	let toggled = if let Some(view) = app.stage.explorer_mut(pane_id) {
+	let toggled = if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		if view.quicklook_open {
 			view.quicklook_open = false;
 			true
@@ -635,19 +457,28 @@ pub fn start_path_edit(app: &mut Tern, pane_id: u64) {
 		.pane(pane_id)
 		.and_then(|p| p.explorer())
 		.map(|b| b.dir.display().to_string());
-	let Some((view, dir)) = app.stage.explorer_mut(pane_id).zip(dir) else {
+	let Some((view, dir)) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+		.zip(dir)
+	else {
 		return;
 	};
 	view.editing_path = true;
-	let node = view.path_input;
+	let Some(node) = views::part(&app.ui, view.root, &["ex-bar", "ex-addr", "ex-path-in"]) else {
+		return;
+	};
 	app.ui.set_input_value(node, &dir);
 	app.render();
 	app.ui.focus(node);
 	app.ui.select_input(node);
 }
 
-fn commit_path_edit(app: &mut Tern, pane_id: u64, raw: &str) {
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+pub(super) fn commit_path_edit(app: &mut Tern, pane_id: u64, raw: &str) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.editing_path = false;
 	}
 	let trimmed = raw.trim();
@@ -671,17 +502,24 @@ fn commit_path_edit(app: &mut Tern, pane_id: u64, raw: &str) {
 
 /// Focuses the inline filter/search input (`⌘F` / `/`).
 pub fn focus_filter(app: &mut Tern, pane_id: u64) {
-	if let Some(node) = app.stage.explorer(pane_id).map(|v| v.filter_input) {
+	if let Some(node) = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+		.and_then(|v| views::filter_input(&app.ui, v.root))
+	{
 		app.ui.focus(node);
 	}
 }
 
 /// Clears the filter/search box.
 pub fn clear_filter(app: &mut Tern, pane_id: u64) {
-	let node = if let Some(view) = app.stage.explorer_mut(pane_id) {
+	let node = if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.filter.clear();
 		view.backend.set_search(String::new());
-		Some(view.filter_input)
+		views::filter_input(&app.ui, view.root)
 	} else {
 		None
 	};
@@ -691,18 +529,29 @@ pub fn clear_filter(app: &mut Tern, pane_id: u64) {
 	app.render();
 }
 
-fn set_filter(app: &mut Tern, pane_id: u64, query: String) {
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
-		view.filter = query.clone();
-		if view.recursive_search {
-			view.backend.set_search(query);
+pub(super) fn set_filter(app: &mut Tern, pane_id: u64, query: String) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
+		if let Some(node) = views::filter_input(&app.ui, view.root)
+			&& app.ui.input_value(node) != query
+		{
+			app.ui.set_input_value(node, &query);
 		}
+		if view.recursive_search {
+			view.backend.set_search(query.clone());
+		}
+		view.filter = query;
 	}
 	app.render();
 }
 
-fn toggle_recursive(app: &mut Tern, pane_id: u64) {
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+pub(super) fn toggle_recursive(app: &mut Tern, pane_id: u64) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.recursive_search = !view.recursive_search;
 		let q = if view.recursive_search {
 			view.filter.clone()
@@ -714,7 +563,7 @@ fn toggle_recursive(app: &mut Tern, pane_id: u64) {
 	app.render();
 }
 
-fn set_mode(app: &mut Tern, pane_id: u64, mode: ViewMode) {
+pub(super) fn set_mode(app: &mut Tern, pane_id: u64, mode: ViewMode) {
 	app.session.update_explorer(pane_id, |b| b.mode = mode);
 	app.render();
 }

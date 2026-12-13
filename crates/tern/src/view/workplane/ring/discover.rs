@@ -5,7 +5,10 @@
 //! `A.B` (what omp's `focus:<id>` takes), or the `ref` of its tray card.
 
 use serde_json::Value;
-use stencil_term::{Document, Kind, Node, surface::SurfaceId};
+use stencil_term::{
+	Document, Kind, Node,
+	surface::{EpochId, SurfaceId},
+};
 
 /// How many of a subagent's latest tool events its card lists.
 const EVENTS: usize = 3;
@@ -47,12 +50,13 @@ impl Found {
 }
 
 /// What tells whether a surface's subagents may have changed: the surface
-/// and the stamps of its `main` and `dock` subtrees.
-pub(super) type Stamp = (SurfaceId, u64, u64);
+/// and the revisions of its `main` and `dock` subtrees (a document read anew
+/// at the same sequence is another revision).
+pub(super) type Stamp = (SurfaceId, Option<EpochId>, Option<EpochId>);
 
 /// The stamp of the document of surface `key`.
 pub(super) fn stamp(key: SurfaceId, doc: &Document) -> Stamp {
-	let of = |region: &str| doc.get(region).map_or(0, Node::subtree);
+	let of = |region: &str| doc.get(region).map(|n| doc.subtree_epoch(n));
 	(key, of("main"), of("dock"))
 }
 

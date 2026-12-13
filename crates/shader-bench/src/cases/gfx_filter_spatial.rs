@@ -151,7 +151,7 @@ fn content(scene: &mut Scene) {
 }
 
 fn layer(transform: Mat4, filters: Vec<Filter>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(WINDOW);
 	layer.transform = transform;
 	layer.filters = filters;
@@ -162,7 +162,7 @@ fn layer(transform: Mat4, filters: Vec<Filter>) -> Scene {
 }
 
 fn backdrop(transform: Mat4, filters: Vec<Filter>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut scene);
 	let mut layer = Layer::new(WINDOW);
 	layer.transform = transform;
@@ -176,7 +176,7 @@ fn backdrop(transform: Mat4, filters: Vec<Filter>) -> Scene {
 
 /// The first blur pass reads a band directly from a larger fragment canvas.
 fn crop_blur(mask: ImageId) -> Scene {
-	let mut fragment_scene = Scene::new();
+	let mut fragment_scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut fragment_scene);
 	let fragment = Arc::new(Fragment {
 		id:      FragmentId::next(),
@@ -185,7 +185,7 @@ fn crop_blur(mask: ImageId) -> Scene {
 		origin:  Vec2::ZERO,
 		scene:   fragment_scene,
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(WINDOW);
 	layer.transform = rotated();
 	layer
@@ -198,7 +198,7 @@ fn crop_blur(mask: ImageId) -> Scene {
 }
 
 fn backdrop_glass(transform: Mat4) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut scene);
 	let bounds = Rect::new(40.0, 40.0, 1200.0, 720.0);
 	let set =

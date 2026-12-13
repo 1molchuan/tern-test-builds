@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 use stencil_image::{Info, Orientation};
 use stencil_math::Size;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, Tag, ui};
 
 use crate::human_size;
 
@@ -152,27 +152,30 @@ fn fmt_len(v: f32) -> String {
 }
 
 /// Mounts the popover titled `name` with `rows` into `parent`.
-pub fn mount<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn mount(
+	doc: &mut Document,
 	parent: NodeId,
 	name: &str,
 	rows: &[(Cow<'static, str>, String)],
 ) -> NodeId {
-	let r = ui!(ui, parent =>
+	let mut dl = NodeId::default();
+	let root = doc.create(Tag::Div);
+	doc.append(parent, root);
+	ui!(patch doc, root =>
 		<div class="ed-info" role="dialog" aria-label={stencil_i18n::tr!("media_image.info_dialog")}>
 			<div class="ed-info-t">{name.to_owned()}</div>
-			<dl ref=dl class="ed-info-dl"/>
+			<dl ref={&mut dl} class="ed-info-dl"/>
 		</div>
 	);
 	for (label, value) in rows {
-		ui!(ui, r.dl =>
-			<dt>{label.clone()}</dt>
-		);
-		ui!(ui, r.dl =>
-			<dd>{value.clone()}</dd>
-		);
+		let dt = doc.create(Tag::Dt);
+		doc.append(dl, dt);
+		doc.set_text(dt, label);
+		let dd = doc.create(Tag::Dd);
+		doc.append(dl, dd);
+		doc.set_text(dd, value);
 	}
-	r.root
+	root
 }
 
 pub(super) fn color_label(label: &'static str) -> Cow<'static, str> {

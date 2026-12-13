@@ -119,6 +119,7 @@ stencil-webview.workspace = true
 stencil-window = { workspace = true, features = ["associations", "webview"] }
 thiserror.workspace = true
 tracing.workspace = true
+url.workspace = true
 # The process profiler (`profiling`): Rust symbols in sampled stacks.
 rustc-demangle.workspace = true
 web-time.workspace = true
@@ -139,6 +140,9 @@ libc.workspace = true
 stencil-login.workspace = true
 # Plugins' window half: Luau handlers on the UI thread (`plugins::window`).
 mlua.workspace = true
+# The `db` capability: read-only, bounded reads of a pane's SQLite files
+# (`caps::io`), the same build stencil-db links.
+rusqlite.workspace = true
 # World commands, shots, `tern ctl` and the control endpoint (`view::world`).
 stencil-harness.workspace = true
 # The file hub: hot-exit journals (deflate).
@@ -153,7 +157,6 @@ rustls.workspace = true
 stencil-net.workspace = true
 stencil-sshkey.workspace = true
 tokio.workspace = true
-url.workspace = true
 # Remote links: what a host sends a client, compressed (`remote::proto`).
 zstd.workspace = true
 # The daemon's state file: its chunks' identity and its saves' checksums.

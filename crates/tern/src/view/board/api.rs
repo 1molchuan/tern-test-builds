@@ -1,23 +1,22 @@
-//! Model-level board operations shared by Carly and window plugins (the
-//! web client has neither: only the model generations are kept there).
+//! Model-level board operations shared by Carly, window plugins, and the
+//! unified `board` capability provider on native, iOS, and daemon hosts.
 
 #[cfg(desktop)]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(desktop)]
-use serde_json::{Value, json};
-#[cfg(desktop)]
-use stencil_board::{Board, CardId, Date, Meta};
-#[cfg(desktop)]
+use serde_json::{Map, Value, json};
+use stencil_board::{Board, Card, CardId, Date, Meta, Span};
 use stencil_i18n::tr;
 
 #[cfg(desktop)]
-use super::{Phase, io, ops};
+use super::io;
+use super::model::Phase;
+use crate::view::Tern;
 #[cfg(desktop)]
 use crate::{
 	session::{Pane, hosts},
-	view::{Tern, read::Caps},
+	view::read::Caps,
 };
 
 /// One closed file's model, retained while its disk text is unchanged.
@@ -29,9 +28,141 @@ pub struct Closed {
 }
 
 /// A fresh model generation, so stale references never select another card.
-pub(super) fn epoch() -> u64 {
+pub(crate) fn epoch() -> u64 {
 	static NEXT: AtomicU64 = AtomicU64::new(1);
 	NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Today in the host's time zone (due chips and presets read against it).
+pub(crate) fn today() -> Date {
+	let d = jiff::Zoned::now().date();
+	Date {
+		year:  i32::from(d.year()),
+		month: d.month().unsigned_abs(),
+		day:   d.day().unsigned_abs(),
+	}
+}
+
+/// Full raw board snapshot for `board.luau` and `ui.cap.request("board",
+/// "snapshot")`.
+///
+/// Absent optional fields are omitted rather than written as `null`, because a
+/// JSON null reads as truthy in Luau.
+pub(crate) fn snapshot_json(
+	board: &Board,
+	epoch: u64,
+	missing: bool,
+	can_undo: bool,
+	can_redo: bool,
+) -> Value {
+	let d = today();
+	let lanes: Vec<Value> = board
+		.lanes
+		.iter()
+		.map(|lane| {
+			let cards: Vec<Value> = lane
+				.cards
+				.iter()
+				.map(|card| {
+					let meta = card.meta();
+					let spans: Vec<Value> = meta
+						.spans
+						.iter()
+						.map(|span| match span {
+							Span::Text(s) => json!({ "t": "x", "s": s }),
+							Span::Code(s) => json!({ "t": "c", "s": s }),
+							Span::Link { text, url } => json!({ "t": "l", "s": text, "u": url }),
+						})
+						.collect();
+					let subs: Vec<Value> = card
+						.subtask_list()
+						.into_iter()
+						.map(|(done, text)| json!({ "done": done, "text": text }))
+						.collect();
+					let notes = board.notes(card.id);
+					let mut map = Map::new();
+					map.insert("id".into(), json!(card.id.0));
+					map.insert("text".into(), json!(card.text));
+					map.insert("done".into(), json!(card.done()));
+					map.insert("spans".into(), Value::Array(spans));
+					map.insert("tags".into(), json!(meta.tags));
+					if let Some(due) = meta.due {
+						map.insert("due".into(), json!(due.to_string()));
+					}
+					map.insert("subs".into(), Value::Array(subs));
+					map.insert("hasNotes".into(), json!(card.has_notes()));
+					if !notes.is_empty() {
+						map.insert("notes".into(), json!(notes));
+					}
+					Value::Object(map)
+				})
+				.collect();
+			let mut map = Map::new();
+			map.insert("id".into(), json!(lane.id.0));
+			if let Some(title) = &lane.title {
+				map.insert("title".into(), json!(title));
+			}
+			map.insert("complete".into(), json!(lane.complete));
+			map.insert("cards".into(), Value::Array(cards));
+			Value::Object(map)
+		})
+		.collect();
+	let mut root = Map::new();
+	root.insert("generation".into(), json!(epoch));
+	root.insert("missing".into(), json!(missing));
+	if let Some(done_lane) = board.done_lane() {
+		root.insert("doneLane".into(), json!(done_lane));
+	}
+	root.insert("today".into(), json!({ "year": d.year, "month": d.month, "day": d.day }));
+	root.insert("canUndo".into(), json!(can_undo));
+	root.insert("canRedo".into(), json!(can_redo));
+	root.insert("lanes".into(), Value::Array(lanes));
+	Value::Object(root)
+}
+
+/// One row of the `board` capability's bounded `read` response.
+pub(crate) struct ReadRow {
+	pub id:       u64,
+	pub lane:     u64,
+	pub title:    Option<String>,
+	pub text:     String,
+	pub done:     bool,
+	pub selected: bool,
+}
+
+/// Formats the `board` capability's bounded `read` response identically on
+/// native, iOS, and daemon hosts.
+pub(crate) fn read_rows_json(
+	rows: &[ReadRow],
+	revision: u64,
+	epoch: u64,
+	caps: &crate::view::read::Caps,
+) -> Value {
+	let total = rows.len();
+	let start = caps.from.unwrap_or(1).saturating_sub(1).min(total);
+	let page: Vec<Value> = rows[start..]
+		.iter()
+		.take(caps.rows)
+		.map(|r| {
+			json!({
+				"id": r.id,
+				"lane": r.lane,
+				"title": r.title.as_deref().map(|s| crate::view::read::prefix(s, caps.chars)),
+				"text": crate::view::read::prefix(&r.text, caps.chars),
+				"done": r.done,
+				"selected": r.selected,
+			})
+		})
+		.collect();
+	let more = total - start - page.len();
+	json!({
+		"revision": revision,
+		"generation": epoch,
+		"first": start + 1,
+		"total": total,
+		"more": more,
+		"rows": page,
+	})
 }
 
 /// A board card or lane reference includes its file and model generation.
@@ -50,6 +181,46 @@ pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 		.map_err(|_| tr!("blocks.board.expected_a_card_or_lane_id_from_board_read").into())
 }
 
+/// Executes a typed capability operation against open block `id` using the
+/// plain numeric `card`/`lane` ids and `generation` that `read`/`snapshot`
+/// returned; runs on desktop and iOS through the normal file-hub transaction.
+pub(super) fn live_by_ids(
+	app: &mut Tern,
+	id: u64,
+	op: &str,
+	args: &Value,
+) -> Result<Value, String> {
+	let m = app
+		.boards
+		.models
+		.get(id)
+		.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
+	if m.phase != Phase::Ready {
+		return Err(match &m.phase {
+			Phase::Failed(e) => e.clone(),
+			_ => tr!("blocks.board.board_has_not_loaded").into_owned(),
+		});
+	}
+	let generation = m.epoch;
+	if let Some(why) = super::io::read_only(app, id) {
+		return Err(tr!(
+			"blocks.board.board_file_takes_no_changes_why",
+			why = stencil_i18n::Arg::display(&why)
+		));
+	}
+	let (result, saving) =
+		super::model::change_result(app, id, |board| apply_ids(board, generation, op, args))
+			.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
+	app.render();
+	let _ = saving.map_err(|e| {
+		tr!(
+			"blocks.board.board_changed_in_memory_but_autosave_failed_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
+	result
+}
+
 /// The mounted block showing this path on this machine (where string paths
 /// point), including an unfocused board.
 #[cfg(desktop)]
@@ -62,22 +233,23 @@ pub fn pane(app: &Tern, path: &Path) -> Option<u64> {
 		.map(|p| p.id)
 }
 
-/// The mounted block whose model generation is `epoch` (generations are
+/// The open block whose model generation is `epoch` (generations are
 /// unique in the process), on any host: what a card or lane reference
 /// names first.
 #[cfg(desktop)]
 pub fn by_epoch(app: &Tern, epoch: u64) -> Option<u64> {
-	app.stage
-		.board_views_ref()
-		.find(|v| v.epoch == epoch)
-		.map(|v| v.id)
+	app.boards
+		.models
+		.iter()
+		.find(|m| m.epoch == epoch)
+		.map(|m| m.id)
 }
 
-/// Uses the mounted model and its normal history, autosave and rendering
-/// path: the result, and whether it waits for the save it asked to settle
-/// ([`saved`]).
+/// Uses the open block's model and its normal history, autosave and
+/// rendering path, mounted or not: the result, and whether it waits for the
+/// save it asked to settle ([`saved`]).
 #[cfg(desktop)]
-pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value, bool), String> {
+pub fn live(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value, bool), String> {
 	let path = app
 		.session
 		.pane(id)
@@ -85,17 +257,18 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 		.ok_or_else(|| tr!("blocks.board.no_such_board_pane"))?
 		.path
 		.clone();
-	let view = app
-		.stage
-		.board(id)
-		.ok_or_else(|| tr!("blocks.board.board_is_not_mounted"))?;
-	if view.phase != Phase::Ready {
-		return Err(match &view.phase {
+	let m = app
+		.boards
+		.models
+		.get(id)
+		.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
+	if m.phase != Phase::Ready {
+		return Err(match &m.phase {
 			Phase::Failed(e) => e.clone(),
 			_ => tr!("blocks.board.board_has_not_loaded").into_owned(),
 		});
 	}
-	let generation = view.epoch;
+	let generation = m.epoch;
 	if op == "read" {
 		let value = super::read(app, id, &Caps::clamp(args));
 		return Ok((references(value, &path, generation), false));
@@ -107,7 +280,7 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 		));
 	}
 	let (result, saving) =
-		ops::change_result(app, id, |board| apply(board, &path, generation, op, args))
+		super::model::change_result(app, id, |board| apply(board, &path, generation, op, args))
 			.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
 	app.render();
 	let saving = saving.map_err(|e| {
@@ -119,7 +292,7 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 	Ok((result?, saving))
 }
 
-/// Whether the save mounted board block `id`'s last change asked settled:
+/// Whether the save open board block `id`'s last change asked settled:
 /// `None` while it runs, else written or why not.
 #[cfg(desktop)]
 pub fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
@@ -218,11 +391,31 @@ fn references(mut value: Value, path: &Path, epoch: u64) -> Value {
 	value
 }
 
-/// Resolves a lane by exact title or an opaque id, rejecting ambiguous titles.
-#[cfg(desktop)]
-fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, String> {
-	if let Ok((owner, generation, id)) = decode(spec) {
-		if owner != path || generation != epoch {
+/// Operations accepted by the unified `board` capability (`BoardCap` and
+/// `caps::daemon::Board`).
+pub(crate) const EDITS: &[&str] = &[
+	"add",
+	"move",
+	"check",
+	"edit",
+	"notes",
+	"subtask",
+	"remove",
+	"add_lane",
+	"rename_lane",
+	"move_lane",
+	"remove_lane",
+	"complete_lane",
+	"template",
+	"undo",
+	"redo",
+];
+
+/// Resolves a lane by numeric id (within `epoch`) or exact title, rejecting
+/// ambiguous titles.
+fn lane_by_id(board: &Board, epoch: u64, generation: u64, spec: &Value) -> Result<usize, String> {
+	if let Some(id) = spec.as_u64() {
+		if generation != epoch {
 			return Err(tr!("blocks.board.stale_or_foreign_lane_id_read_the_board_again").into());
 		}
 		return board
@@ -231,6 +424,11 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 			.position(|l| l.id.0 == id)
 			.ok_or_else(|| tr!("blocks.board.no_such_lane").into());
 	}
+	lane_by_title(board, spec)
+}
+
+/// Resolves a lane by exact title, rejecting ambiguous titles.
+fn lane_by_title(board: &Board, spec: &Value) -> Result<usize, String> {
 	let title = spec
 		.as_str()
 		.ok_or_else(|| tr!("blocks.board.lane_must_be_its_exact_title_or_id"))?;
@@ -248,6 +446,79 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 	Ok(i)
 }
 
+/// Resolves a lane by exact title or an opaque id, rejecting ambiguous titles.
+#[cfg(desktop)]
+fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, String> {
+	if let Ok((owner, generation, id)) = decode(spec) {
+		if owner != path || generation != epoch {
+			return Err(tr!("blocks.board.stale_or_foreign_lane_id_read_the_board_again").into());
+		}
+		return board
+			.lanes
+			.iter()
+			.position(|l| l.id.0 == id)
+			.ok_or_else(|| tr!("blocks.board.no_such_lane").into());
+	}
+	lane_by_title(board, spec)
+}
+
+/// Card `card`'s text with its title made `typed` (preserving existing tags
+/// and due date unless `typed` adds/overrides them); `None` when unchanged.
+fn retitle_text(card: &Card, typed: &str) -> Option<String> {
+	let typed = typed.replace(['\n', '\r'], " ");
+	let bare = Meta::replace(&card.text, Some(&[]), Some(None));
+	let prev = bare.split_whitespace().collect::<Vec<_>>().join(" ");
+	if typed.trim() == prev {
+		return None;
+	}
+	let had = card.meta();
+	let mut probe = card.clone();
+	probe.text.clone_from(&typed);
+	let added = probe.meta();
+	let mut tags = added.tags;
+	for tag in had.tags {
+		if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+			tags.push(tag);
+		}
+	}
+	Some(Meta::replace(typed.trim(), Some(&tags), Some(added.due.or(had.due))))
+}
+
+/// Applies one validated capability operation using plain numeric ids within
+/// `args["generation"] == epoch`.
+pub(crate) fn apply_ids(
+	board: &mut Board,
+	epoch: u64,
+	op: &str,
+	args: &Value,
+) -> Result<Value, String> {
+	let generation = args
+		.get("generation")
+		.and_then(Value::as_u64)
+		.ok_or("name the generation read gave")?;
+	if generation != epoch {
+		return Err(tr!("blocks.board.stale_card_id_read_the_board_again").into());
+	}
+	let resolve_card = |board: &Board, v: &Value| -> Result<CardId, String> {
+		let id = v
+			.as_u64()
+			.map(CardId)
+			.ok_or_else(|| tr!("blocks.board.no_such_card"))?;
+		board
+			.card(id)
+			.ok_or_else(|| tr!("blocks.board.no_such_card"))?;
+		Ok(id)
+	};
+	apply_core(
+		board,
+		op,
+		args,
+		resolve_card,
+		|board, spec| lane_by_id(board, epoch, generation, spec),
+		|id| json!(id),
+	)
+}
+
 /// Applies one validated operation without UI mechanics or partial edits.
 #[cfg(desktop)]
 fn apply(
@@ -257,8 +528,8 @@ fn apply(
 	op: &str,
 	args: &Value,
 ) -> Result<Value, String> {
-	let card = || -> Result<CardId, String> {
-		let (owner, generation, id) = decode(&args["card"])?;
+	let resolve_card = |board: &Board, v: &Value| -> Result<CardId, String> {
+		let (owner, generation, id) = decode(v)?;
 		if owner != path || generation != epoch {
 			return Err(tr!("blocks.board.stale_card_id_read_the_board_again").into());
 		}
@@ -268,27 +539,46 @@ fn apply(
 			.ok_or_else(|| tr!("blocks.board.no_such_card"))?;
 		Ok(id)
 	};
+	apply_core(
+		board,
+		op,
+		args,
+		resolve_card,
+		|board, spec| lane(board, path, epoch, spec),
+		|id| reference(path, epoch, id),
+	)
+}
+
+fn apply_core(
+	board: &mut Board,
+	op: &str,
+	args: &Value,
+	resolve_card: impl Fn(&Board, &Value) -> Result<CardId, String>,
+	resolve_lane: impl Fn(&Board, &Value) -> Result<usize, String>,
+	format_id: impl Fn(u64) -> Value,
+) -> Result<Value, String> {
 	match op {
 		"add" => {
-			let at = lane(board, path, epoch, &args["lane"])?;
+			let at = resolve_lane(board, &args["lane"])?;
 			let text = title(args, "text")?;
 			let text = metadata(text, args)?;
 			let subtasks = subtasks(args)?;
-			let id = board.insert_card(at, board.lanes[at].cards.len(), &text);
+			let pos = position(args)?.unwrap_or(board.lanes[at].cards.len());
+			let id = board.insert_card(at, pos, &text);
 			if let Some(notes) = subtasks {
 				board.set_notes(id, &notes);
 			}
-			Ok(reference(path, epoch, id.0))
+			Ok(format_id(id.0))
 		},
 		"move" => {
-			let id = card()?;
-			let at = lane(board, path, epoch, &args["lane"])?;
+			let id = resolve_card(board, &args["card"])?;
+			let at = resolve_lane(board, &args["lane"])?;
 			let position = position(args)?.unwrap_or(board.lanes[at].cards.len());
 			board.move_card(id, at, position);
 			Ok(json!(true))
 		},
 		"check" => {
-			let id = card()?;
+			let id = resolve_card(board, &args["card"])?;
 			let done = args["done"]
 				.as_bool()
 				.ok_or_else(|| tr!("blocks.board.done_must_be_boolean"))?;
@@ -296,7 +586,15 @@ fn apply(
 			Ok(json!(true))
 		},
 		"edit" => {
-			let id = card()?;
+			let id = resolve_card(board, &args["card"])?;
+			if args.get("retitle").and_then(Value::as_bool) == Some(true) {
+				let typed = title(args, "text")?;
+				let card = board.card(id).expect("card");
+				if let Some(next) = retitle_text(card, typed) {
+					board.set_text(id, &next);
+				}
+				return Ok(json!(true));
+			}
 			let text = if args.get("text").is_some() {
 				title(args, "text")?
 			} else {
@@ -306,8 +604,29 @@ fn apply(
 			board.set_text(id, &text);
 			Ok(json!(true))
 		},
+		"notes" => {
+			let id = resolve_card(board, &args["card"])?;
+			let notes = args
+				.get("notes")
+				.and_then(Value::as_str)
+				.ok_or("notes must be text")?;
+			board.set_notes(id, notes);
+			Ok(json!(true))
+		},
+		"subtask" => {
+			let id = resolve_card(board, &args["card"])?;
+			let index = args
+				.get("index")
+				.and_then(Value::as_u64)
+				.and_then(|n| usize::try_from(n).ok())
+				.ok_or("subtask index must be a non-negative integer")?;
+			if !board.toggle_subtask(id, index) {
+				return Err("no such subtask".to_owned());
+			}
+			Ok(json!(true))
+		},
 		"remove" => {
-			let id = card()?;
+			let id = resolve_card(board, &args["card"])?;
 			board.remove_card(id);
 			Ok(json!(true))
 		},
@@ -315,17 +634,47 @@ fn apply(
 			let text = title(args, "title")?;
 			let at = position(args)?.unwrap_or(board.lanes.len());
 			let id = board.insert_lane(at, text);
-			Ok(reference(path, epoch, id.0))
+			Ok(format_id(id.0))
 		},
 		"rename_lane" => {
-			let at = lane(board, path, epoch, &args["lane"])?;
+			let at = resolve_lane(board, &args["lane"])?;
 			let text = title(args, "title")?;
 			board.rename_lane(at, text);
 			Ok(json!(true))
 		},
+		"move_lane" => {
+			let from = resolve_lane(board, &args["lane"])?;
+			let to = position(args)?
+				.ok_or_else(|| tr!("blocks.board.position_must_be_a_positive_integer"))?;
+			if !board.move_lane(from, to) {
+				return Err("cannot move lane there".to_owned());
+			}
+			Ok(json!(true))
+		},
 		"remove_lane" => {
-			let at = lane(board, path, epoch, &args["lane"])?;
+			let at = resolve_lane(board, &args["lane"])?;
 			board.remove_lane(at);
+			Ok(json!(true))
+		},
+		"complete_lane" => {
+			let at = resolve_lane(board, &args["lane"])?;
+			let complete = args
+				.get("complete")
+				.and_then(Value::as_bool)
+				.ok_or("complete must be boolean")?;
+			board.set_complete(at, complete);
+			Ok(json!(true))
+		},
+		"template" => {
+			if board.lanes.is_empty() {
+				for (at, lane) in Board::template().lanes.into_iter().enumerate() {
+					let id = board.insert_lane(at, lane.title.as_deref().unwrap_or(""));
+					if lane.complete {
+						board.set_complete(at, true);
+					}
+					let _ = id;
+				}
+			}
 			Ok(json!(true))
 		},
 		_ => {
@@ -335,7 +684,6 @@ fn apply(
 }
 
 /// A nonempty single-line title.
-#[cfg(desktop)]
 fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 	args[key]
 		.as_str()
@@ -349,7 +697,6 @@ fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 }
 
 /// Optional insertion position, one-based and counted without the moved card.
-#[cfg(desktop)]
 fn position(args: &Value) -> Result<Option<usize>, String> {
 	args
 		.get("position")
@@ -363,7 +710,6 @@ fn position(args: &Value) -> Result<Option<usize>, String> {
 }
 
 /// Replaces only supplied metadata; false clears the due date.
-#[cfg(desktop)]
 fn metadata(text: &str, args: &Value) -> Result<String, String> {
 	let tags = args
 		.get("tags")
@@ -407,7 +753,6 @@ fn metadata(text: &str, args: &Value) -> Result<String, String> {
 }
 
 /// New-card subtasks as text strings or {text, done} records.
-#[cfg(desktop)]
 fn subtasks(args: &Value) -> Result<Option<String>, String> {
 	args
 		.get("subtasks")

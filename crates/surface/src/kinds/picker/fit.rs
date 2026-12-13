@@ -7,7 +7,7 @@ use super::*;
 
 /// After layout: width classes, column hiding, the virtual window and the
 /// selection kept in view.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let Some(ps) = m.get::<PickerState>() else {
 		return;
 	};
@@ -26,9 +26,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.and_then(|n| n.caret);
 	let ui = &mut *cx.ui;
 	let zoom = cx.st.zoom;
-	if ui.frame_layout_pending() {
-		ui.flush();
-	}
+	// A fit reads one layout snapshot. Resume on the next one whenever
+	// a change affects geometry needed below, before consuming reveals.
 	let ps = m.state::<PickerState>();
 	let md = ui.has_class(root, "sz-md");
 	let limit = cx
@@ -42,8 +41,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ps.hold_h = 0.0;
 	}
 	let layer_w = ui.box_size(cx.st.regions[2]).w / zoom;
-	if ps.layout == Layout::Tiles {
-		fit_tiles(ui, root, dom, ps, layer_w, zoom);
+	if ps.layout == Layout::Tiles && fit_tiles(ui, root, dom, ps, layer_w, zoom) {
+		cx.st.refit.push(node.id().to_owned());
+		return;
 	}
 	if ps.at_composer {
 		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
@@ -75,7 +75,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			ps.anchor = Some(anchor);
 			Rise::of(ui, cx.st, c, anchor, want, tiles_w, reach)
 		});
-		if placed != ps.placed {
+		let mut moved = placed != ps.placed;
+		if moved {
 			if let Some(r) = placed {
 				ui.toggle_class(root, "drop", r.at == Toward::Below);
 				ui.style(dom.sheet)
@@ -85,15 +86,18 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 					.var("--pk-room", Length::Px(r.room));
 			}
 			ps.placed = placed;
-			ui.flush();
 		}
 		if ps.barred
 			&& let Some(bar) = &mut ps.bar
 		{
-			if bar.moor(ui, placed) {
-				ui.flush();
+			moved |= bar.moor(ui, placed);
+			if !moved {
+				bar::fit(ui, bar, zoom);
 			}
-			bar::fit(ui, bar, zoom);
+		}
+		if moved {
+			cx.st.refit.push(node.id().to_owned());
+			return;
 		}
 	}
 	// Widths in the region's CSS px, like the constants.
@@ -104,27 +108,28 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ui.toggle_class(root, "narrow", widths.0);
 		ui.toggle_class(root, "pv-below-auto", widths.1);
 		ui.toggle_class(root, "pv-hide", widths.2);
-		ui.flush();
+		cx.st.refit.push(node.id().to_owned());
+		return;
 	}
 	// Fold the action bar while its buttons overflow; unfold once the width
 	// they needed one level looser is back.
 	let bar_w = ui.box_size(dom.bar).w / zoom;
 	if bar_w > 0.0 {
-		loop {
-			let need = bar_need(ui, dom.bar) / zoom;
-			let next = if need > bar_w + 0.5 {
-				ps.fold
-					.tighter()
-					.inspect(|_| ps.fold_need[ps.fold as usize] = need)
-			} else {
-				ps.fold
-					.looser()
-					.filter(|l| bar_w >= ps.fold_need[*l as usize])
-			};
-			let Some(next) = next else { break };
+		let need = bar_need(ui, dom.bar) / zoom;
+		let next = if need > bar_w + 0.5 {
+			ps.fold
+				.tighter()
+				.inspect(|_| ps.fold_need[ps.fold as usize] = need)
+		} else {
+			ps.fold
+				.looser()
+				.filter(|l| bar_w >= ps.fold_need[*l as usize])
+		};
+		if let Some(next) = next {
 			ps.fold = next;
 			ps.fold.apply(ui, root);
-			ui.flush();
+			cx.st.refit.push(node.id().to_owned());
+			return;
 		}
 	}
 	// Text columns take the room the label leaves; the lowest-priority
@@ -141,6 +146,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let label = ps.label_room(ui, list_px, kz);
 		fit_columns(&ps.columns, list_w, label)
 	};
+	let columns_changed = widths != ps.fact_w || hidden != ps.hidden;
 	if widths != ps.fact_w {
 		let mut style = ui.style(dom.sheet);
 		for (i, w) in widths.iter().enumerate() {
@@ -154,16 +160,18 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 		ps.hidden = hidden;
 	}
+	if columns_changed {
+		cx.st.refit.push(node.id().to_owned());
+		return;
+	}
 	// An md sheet is as tall as its chrome and rows (CSS caps it): a short
 	// list is not a mostly empty sheet. While a query narrows the rows, and
 	// once another scope or tab shows, a centered sheet keeps its height, so
 	// typing or switching does not make it jump. A sheet anchored to the
 	// composer hugs its rows (its edge by the composer stays, the height
 	// eases) and is placed for the height held.
+	let mut resized = false;
 	if md {
-		if ui.frame_layout_pending() {
-			ui.flush();
-		}
 		let fit = fitted_height(ui, root, dom, ps, zoom);
 		ps.hold_h = if ps.filtering || ps.rescoped {
 			fit.max(ps.hold_h)
@@ -178,12 +186,16 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		if (fit - ps.fit_h).abs() > 0.5 {
 			ps.fit_h = fit;
 			ui.style(dom.sheet).var("--pk-fit", Length::Px(fit));
-			ui.flush();
+			resized = true;
 		}
 	}
 	if ps.aside {
 		let kids = !node.children().is_empty();
-		fit_aside(ui, root, dom, ps, layer_w, kids);
+		resized |= fit_aside(ui, root, dom, ps, layer_w, kids);
+	}
+	if resized {
+		cx.st.refit.push(node.id().to_owned());
+		return;
 	}
 	// Placed and sized, an anchored sheet and its bar glide after the caret
 	// and their rows (`.moored`). Set only once this fit drew both, so the
@@ -243,12 +255,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			&& ui.node(scroller).layout().has_box
 		{
 			*due = false;
-			let on = ui
-				.children(scroller)
-				.iter()
-				.copied()
-				.find(|&c| ui.has_class(c, "on"));
-			if let Some(on) = on {
+			if let Some(on) = active_tab(ui, scroller) {
 				reveal_in(ui, scroller, on);
 			}
 		}
@@ -267,7 +274,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if ps.fill(ui, &mut cx.st.clocks.timers, cx.env.now) {
 		cx.st.dirty = true;
 	}
-	if !scrolled {
+	if scrolled {
+		// The reveal moved the window: the rows it now wants bind on the
+		// next layout's fit, in the same frame.
+		cx.st.refit.push(node.id().to_owned());
+	} else {
 		ps.ask(cx.st);
 	}
 }
@@ -275,46 +286,38 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Folds `tiles` picker `ps`'s tiles a face tighter while they overflow the
 /// widest sheet the layer (`layer_w` CSS px wide) holds, and back looser
 /// once the room a looser face took is there ([`TileFace`]).
-fn fit_tiles<A: 'static>(
-	ui: &mut Ui<A>,
+fn fit_tiles(
+	ui: &mut Document,
 	root: NodeId,
 	dom: Dom,
 	ps: &mut PickerState,
 	layer_w: f32,
 	zoom: f32,
-) {
-	loop {
-		let need = ui.scroll_size(dom.tiles).w / zoom;
-		let chrome = (ui.box_size(dom.sheet).w - ui.client_size(dom.tiles).w) / zoom;
-		let room = layer_w - 2.0 * RISE_GAP - chrome;
-		let next = if need > room + 0.5 {
-			let face = ps.face;
-			face
-				.tighter()
-				.inspect(|_| ps.face_need[face as usize] = need)
-		} else {
-			ps.face
-				.looser()
-				.filter(|l| room >= ps.face_need[*l as usize])
-		};
-		let Some(next) = next else { break };
-		ps.face = next;
-		next.apply(ui, root);
-		ui.flush();
-	}
+) -> bool {
+	let need = ui.scroll_size(dom.tiles).w / zoom;
+	let chrome = (ui.box_size(dom.sheet).w - ui.client_size(dom.tiles).w) / zoom;
+	let room = layer_w - 2.0 * RISE_GAP - chrome;
+	let next = if need > room + 0.5 {
+		let face = ps.face;
+		face
+			.tighter()
+			.inspect(|_| ps.face_need[face as usize] = need)
+	} else {
+		ps.face
+			.looser()
+			.filter(|l| room >= ps.face_need[*l as usize])
+	};
+	let Some(next) = next else { return false };
+	ps.face = next;
+	next.apply(ui, root);
+	true
 }
 
 /// The sheet's chrome plus its rows, before the layer caps either. Read the
 /// virtual rows' laid-out extent, not the scroller's (which is at least
 /// its viewport). A tiny sheet may already clip
 /// its fixed head and footer, so include its own overflow in the chrome.
-fn fitted_height<A: 'static>(
-	ui: &Ui<A>,
-	root: NodeId,
-	dom: Dom,
-	ps: &PickerState,
-	zoom: f32,
-) -> f32 {
+fn fitted_height(ui: &Document, root: NodeId, dom: Dom, ps: &PickerState, zoom: f32) -> f32 {
 	let overflow = ui.scroll_size(dom.sheet).h - ui.client_size(dom.sheet).h;
 	let sheet = ui.box_size(dom.sheet).h + overflow;
 	if let Some(limit) = ps.popup_rows
@@ -354,7 +357,7 @@ fn fitted_height<A: 'static>(
 		&& ui.has_class(root, "sc-rail")
 		&& !ui.has_class(dom.scopes, "sf-hidden")
 	{
-		let above = ui.rect_now(dom.scroll).y - ui.rect_now(dom.scopes).y;
+		let above = ui.rect_now(dom.scroll).raw().y - ui.rect_now(dom.scopes).raw().y;
 		rows.max(ui.scroll_size(dom.scopes).h - above)
 	} else {
 		rows
@@ -393,12 +396,7 @@ fn rise_height(fit: f32) -> f32 {
 
 /// The room this picker asks the host to make, before the current layer
 /// clips it. Only a screen picker asks for the whole pane.
-pub(crate) fn float<A: 'static>(
-	st: &State,
-	ui: &Ui<A>,
-	m: &Mounted,
-	layer: NodeId,
-) -> Option<crate::Float> {
+pub(crate) fn float(st: &State, ui: &Document, m: &Mounted, layer: NodeId) -> Option<crate::Float> {
 	let ps = m.get::<PickerState>()?;
 	let dom = ps.dom?;
 	if ui.has_class(m.el, "sz-screen") {
@@ -412,7 +410,7 @@ pub(crate) fn float<A: 'static>(
 		&& ui.is_attached(anchor.node())
 	{
 		let rect = anchor.rect(ui);
-		let top = rect.y - ui.rect_now(layer).y;
+		let top = rect.y - ui.rect_now(layer).raw().y;
 		let mut height = rise_height(ps.fit_h);
 		if ps.aside_at.is_some() {
 			height = height.max(ps.aside_min_h());
@@ -455,19 +453,19 @@ impl Anchor {
 		}
 	}
 
-	fn rect<A: 'static>(self, ui: &Ui<A>) -> gfx::Rect {
+	fn rect(self, ui: &Document) -> gfx::Rect {
 		let composer = match self {
-			Self::Caret(k) => return ui.rect_now(k),
+			Self::Caret(k) => return ui.rect_now(k).raw(),
 			Self::Composer(c) => c,
 		};
-		let cr = ui.rect_now(composer);
+		let cr = ui.rect_now(composer).raw();
 		// A child riding over the composer's top (the context meter)
 		// counts. Keep its bottom: a child easing inside the box as its
 		// rows fold must not push a dropped sheet off the composer.
 		let top = ui
 			.children(composer)
 			.iter()
-			.map(|&c| ui.rect_now(c))
+			.map(|&c| ui.rect_now(c).raw())
 			.filter(|r| !r.is_empty())
 			.fold(cr.y, |top, r| top.min(r.y));
 		gfx::Rect::new(cr.x, top, cr.w, cr.bottom() - top)
@@ -533,8 +531,8 @@ impl Rise {
 	/// far as `reach` lets it. A sheet with a scope bar is always beside the
 	/// composer and as wide ([`Rise::bar_width`]): the bar keeps its place as
 	/// the draft's token and the caret move.
-	fn of<A: 'static>(
-		ui: &Ui<A>,
+	fn of(
+		ui: &Document,
 		st: &State,
 		composer: NodeId,
 		anchor: Anchor,
@@ -543,7 +541,7 @@ impl Rise {
 		reach: Reach,
 	) -> Self {
 		let layer = st.regions[2];
-		let lr = ui.rect_now(layer);
+		let lr = ui.rect_now(layer).raw();
 		let zoom = st.zoom;
 		let size = lr.size() / zoom;
 		let rect = anchor.rect(ui);
@@ -553,7 +551,7 @@ impl Rise {
 			.unwrap_or_else(|| {
 				let composer_w = match anchor {
 					Anchor::Composer(_) => target.w,
-					Anchor::Caret(_) => ui.rect_now(composer).w / zoom,
+					Anchor::Caret(_) => ui.rect_now(composer).raw().w / zoom,
 				};
 				if reach == Reach::Anywhere {
 					Self::width(size, composer_w)
@@ -627,9 +625,10 @@ impl Rise {
 		anchor.x -= CARET_INSET;
 		let bounds = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, layer);
 		let at = place(anchor, gfx::Size::new(width, want), bounds, CARET_GAP, RISE_GAP, Side::Below);
+		// Preferring below, the fitter answers below or above only.
 		let (toward, edge) = match at.side {
-			Side::Below => (Toward::Below, at.y),
 			Side::Above => (Toward::Above, layer.h - (caret.y - CARET_GAP)),
+			Side::Below | Side::Left | Side::Right => (Toward::Below, at.y),
 		};
 		Self { left: at.x, width, edge, room: at.max_h, at: toward }
 	}
@@ -713,21 +712,21 @@ impl Aside {
 /// `layer_w` CSS px wide ([`Aside::beside`]), or hides it (`.aside-off`)
 /// while the sheet is unplaced, the room beside it short, or the preview has
 /// no children (`kids`); hidden, its children stay mounted.
-fn fit_aside<A: 'static>(
-	ui: &mut Ui<A>,
+fn fit_aside(
+	ui: &mut Document,
 	root: NodeId,
 	dom: Dom,
 	ps: &mut PickerState,
 	layer_w: f32,
 	kids: bool,
-) {
+) -> bool {
 	let lift = ps.lift();
 	let at = ps
 		.placed
 		.filter(|_| kids)
 		.and_then(|r| Aside::beside(r, layer_w, ps.fit_h, lift, ps.aside_min_h()));
 	if at == ps.aside_at && ui.has_class(root, "aside-off") == at.is_none() {
-		return;
+		return false;
 	}
 	ps.aside_at = at;
 	ui.toggle_class(root, "aside-off", at.is_none());
@@ -739,7 +738,7 @@ fn fit_aside<A: 'static>(
 			.var("--pk-ae", Length::Px(a.edge))
 			.var("--pk-ah", Length::Px(a.height));
 	}
-	ui.flush();
+	true
 }
 
 /// Whether preview child `node` is the section the program's keys walk now:
@@ -757,8 +756,8 @@ fn focused_section(node: &Node) -> bool {
 /// otherwise focused out of sight. Wheel scrolling stays free. A preview
 /// hidden (`pv-hide`, too narrow a sheet) has nothing to scroll: its section
 /// is revealed once the preview shows again.
-fn reveal_preview_focus<A: 'static>(
-	ui: &mut Ui<A>,
+fn reveal_preview_focus(
+	ui: &mut Document,
 	dom: Dom,
 	ps: &mut PickerState,
 	focused: Option<NodeId>,
@@ -783,7 +782,7 @@ fn reveal_preview_focus<A: 'static>(
 /// the scroller's padding around it. Unlike
 /// [`stencil_ui::Document::scroll_into_view`], no scroller around it moves:
 /// the pane under the sheet stays where it is.
-fn reveal_in<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, el: NodeId) {
+fn reveal_in(ui: &mut Document, scroller: NodeId, el: NodeId) {
 	let l = ui.node(scroller).layout();
 	let (border, pad) = (l.border, l.padding);
 	let at = ui.offset_in(el, scroller);
@@ -807,4 +806,20 @@ fn reveal_in<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, el: NodeId) {
 	{
 		ui.scroll_to(scroller, next[0], next[1], ScrollBehavior::Instant);
 	}
+}
+
+/// The chosen tab under `scroller`: the kit tab list, whose active button
+/// carries `.on`. The scope column's scroller holds the list, the tab row's
+/// wrap is the list itself.
+pub(super) fn active_tab(ui: &Document, scroller: NodeId) -> Option<NodeId> {
+	let kids = ui.children(scroller);
+	kids
+		.iter()
+		.copied()
+		.chain(
+			kids
+				.iter()
+				.flat_map(|&kid| ui.children(kid).iter().copied()),
+		)
+		.find(|&c| ui.has_class(c, "on"))
 }

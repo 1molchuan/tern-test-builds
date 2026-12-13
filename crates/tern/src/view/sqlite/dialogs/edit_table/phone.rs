@@ -25,7 +25,7 @@ use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, NodeId, PointerButton, Ui,
+	Document, EventKind, NodeId, PointerButton, RetainedComponent, Tag,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -47,7 +47,7 @@ const ACTIONS: [&str; 5] = ["NO ACTION", "CASCADE", "SET NULL", "SET DEFAULT", "
 const SWIPE: f32 = 56.0;
 
 /// The table page's segment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Seg {
 	/// The columns.
 	#[default]
@@ -104,10 +104,16 @@ struct ColDrag {
 }
 
 /// Mounts the pages in `d`'s card (the phone).
-pub fn mount(ui: &mut Ui<Tern>, d: &mut EditTable, from: Option<String>) {
+pub fn mount(ui: &mut Document, d: &mut EditTable, from: Option<String>) {
+	let id = d.id;
 	ui.add_class(d.handle.layer, "sqq-et-layer");
 	ui.add_class(d.handle.card, "sqq-et");
-	let root = ui!(ui, d.handle.card => <div class="sqq-et-ph"/>).root;
+	let root = ui.mount_component::<PhoneEditTable>(d.handle.card, PhoneEtProps::default());
+	ui.on_action(root, move |doc, act: &PhoneEtAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| handle_action(app, id, act));
+		true
+	});
 	phone_query::push_in(ui, root);
 	let pill = block_pill::mount(ui, d.handle.card);
 	d.ph.root = Some(root);
@@ -177,23 +183,12 @@ fn ph(app: &mut Tern, id: u64, f: impl FnOnce(&mut EditTable)) {
 }
 
 /// Draws the page that shows.
-pub fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
+pub fn render(ui: &mut Document, id: u64, d: &EditTable) {
 	let Some(root) = d.ph.root else {
 		return;
 	};
-	ui.clear_children(root);
-	if let Some(i) = d.ph.col.filter(|&i| i < d.model.table.fields.len()) {
-		if d.ph.fk {
-			fk_page(ui, id, d, i, root);
-		} else {
-			column_page(ui, id, d, i, root);
-		}
-	} else {
-		table_page(ui, id, d, root);
-	}
-	if let Some(n) = &d.notice {
-		ui!(ui, root => <div class="sqq-et-note" role="alert">{n.clone()}</div>);
-	}
+	let props = PhoneEtProps::from_dialog(d);
+	ui.patch_component::<PhoneEditTable>(root, props);
 	if let Some(pill) = d.ph.pill {
 		let acts = if d.ph.col.is_some() {
 			Vec::new()
@@ -207,12 +202,14 @@ pub fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 				Act::new(tr!("sqlite.dialogs_edit_table_phone.sql"))
 					.icon(stencil_tern_icons::Icon::Code)
 					.key("sql")
-					.on_click(move |app| ph(app, id, |d| d.ph.sql = !d.ph.sql)),
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| ph(app, id, |d| d.ph.sql = !d.ph.sql));
+					}),
 				Act::new(label)
 					.primary()
 					.key("save")
 					.off(!d.model.valid())
-					.on_click(move |app| ask_save(app, id)),
+					.on_click(move |doc| crate::view::defer(doc, move |app| ask_save(app, id))),
 			]
 		};
 		block_pill::set(ui, pill, acts);
@@ -220,286 +217,811 @@ pub fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	}
 }
 
-/// The table page: its header, the segment and the segment's list.
-fn table_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, root: NodeId) {
-	let title = if d.model.table.name.is_empty() {
-		tr!("sqlite.dialogs_edit_table_phone.new_table").into_owned()
-	} else {
-		d.model.table.name.clone()
-	};
-	let sub = if d.model.new {
-		tr!("sqlite.dialogs_edit_table_phone.create_table")
-	} else {
-		tr!("sqlite.dialogs_edit_table_phone.modify_table")
-	};
-	phone_query::head(ui, root, &title, &sub);
-	let seg = ui!(ui, root => <div class="sqq-seg" role="tablist" aria-label={tr!("sqlite.dialogs_edit_table_phone.table")}/>).root;
-	for (s, label) in [
-		(Seg::Columns, tr!("sqlite.dialogs_edit_table_phone.columns")),
-		(Seg::Keys, tr!("sqlite.dialogs_edit_table_phone.keys")),
-		(Seg::Options, tr!("sqlite.dialogs_edit_table_phone.options")),
-	] {
-		let on = d.ph.seg == s;
-		ui!(ui, seg =>
-			<button class="sqq-seg-b tp-press" class:on={on} type="button" role="tab"
-				aria-selected={if on { "true" } else { "false" }} data-key={format!("seg-{}", label.to_lowercase())}
-				on:click={move |app: &mut Tern, _| {
-					touch::haptic(app, Haptic::Selection);
-					ph(app, id, |d| {
-						d.ph.seg = s;
-						d.tab = if s == Seg::Keys { Tab::Constraints } else { Tab::Fields };
-					});
-				}}>{label}</button>
-		);
-	}
-	let body = ui!(ui, root => <div class="sqq-et-body"/>).root;
-	match d.ph.seg {
-		Seg::Columns => columns(ui, id, d, body),
-		Seg::Keys => keys(ui, id, d, body),
-		Seg::Options => options(ui, id, d, body),
-	}
-	if d.ph.sql {
-		ui!(ui, body => <pre class="sqq-et-sql" aria-label={tr!("sqlite.dialogs_edit_table_phone.create_statement")}>{d.model.sql()}</pre>);
+#[derive(Clone, PartialEq, Eq)]
+struct PhoneColItem {
+	name:          String,
+	ty:            String,
+	line:          String,
+	pk:            bool,
+	ai:            bool,
+	fk:            bool,
+	nn:            bool,
+	unique:        bool,
+	default_shown: String,
+	check_expr:    String,
+	fk_target:     Option<(String, String, String)>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PhoneConstraintItem {
+	kind:  usize,
+	row:   usize,
+	ci:    usize,
+	label: String,
+	sql:   String,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PhoneEtProps {
+	new:           bool,
+	valid:         bool,
+	table_name:    String,
+	without_rowid: bool,
+	strict:        bool,
+	pk_conflict:   Option<Conflict>,
+	sql_text:      String,
+	notice:        Option<String>,
+	seg:           Seg,
+	col:           Option<usize>,
+	fk:            bool,
+	order:         bool,
+	sql:           bool,
+	swiped:        Option<usize>,
+	undo_name:     Option<String>,
+	fields:        Vec<PhoneColItem>,
+	constraints:   [Vec<PhoneConstraintItem>; 3],
+	tables:        Vec<(String, Vec<String>)>,
+}
+
+impl PhoneEtProps {
+	fn from_dialog(d: &EditTable) -> Self {
+		let m = &d.model;
+		let fields = m
+			.table
+			.fields
+			.iter()
+			.enumerate()
+			.map(|(i, f)| {
+				let mut line = f.ty.clone();
+				if let Some(fk) = m.table.foreign_key_for(&f.name) {
+					let col = fk.target_columns.first().cloned().unwrap_or_default();
+					line = format!("{line} → {}.{col}", fk.table);
+				}
+				if let Some(def) = f.default_value() {
+					line = tr!(
+						"sqlite.dialogs_edit_table_phone.line_default_def",
+						line = stencil_i18n::Arg::display(&line),
+						def = stencil_i18n::Arg::display(&def)
+					);
+				}
+				let fk_rec = m.table.foreign_key_for(&f.name);
+				let fk_target = fk_rec.map(|fk| {
+					let col = fk.target_columns.first().cloned().unwrap_or_default();
+					(fk.table.clone(), col, fk.clauses.clone())
+				});
+				PhoneColItem {
+					name: f.name.clone(),
+					ty: f.ty.clone(),
+					line,
+					pk: m.flag(i, Flag::PrimaryKey),
+					ai: m.flag(i, Flag::AutoIncrement),
+					fk: fk_rec.is_some(),
+					nn: m.flag(i, Flag::NotNull),
+					unique: m.flag(i, Flag::Unique),
+					default_shown: f.default_value().map_or_default(super::default_shown),
+					check_expr: f.check_expr().unwrap_or_default().to_owned(),
+					fk_target,
+				}
+			})
+			.collect();
+		let mut constraints: [Vec<PhoneConstraintItem>; 3] = Default::default();
+		for (kind, slot) in constraints.iter_mut().enumerate() {
+			for (row, ci) in m.of_kind(kind).into_iter().enumerate() {
+				let Some(c) = m.table.constraints.get(ci) else {
+					continue;
+				};
+				let label = match c {
+					Constraint::PrimaryKey(_) => {
+						tr!("sqlite.dialogs_edit_table_phone.primary_key").into_owned()
+					},
+					Constraint::Unique(_) => tr!("sqlite.dialogs_edit_table_phone.unique").into_owned(),
+					Constraint::ForeignKey(fk) => format!("→ {}", fk.table),
+					Constraint::Check(_) => tr!("sqlite.dialogs_edit_table_phone.check").into_owned(),
+				};
+				slot.push(PhoneConstraintItem { kind, row, ci, label, sql: c.sql() });
+			}
+		}
+		let tables = if d.ph.fk {
+			super::editor_tables(d)
+		} else {
+			Vec::new()
+		};
+		Self {
+			new: m.new,
+			valid: m.valid(),
+			table_name: m.table.name.clone(),
+			without_rowid: m.table.without_rowid,
+			strict: m.table.strict,
+			pk_conflict: m.table.primary_key().and_then(|pk| pk.conflict),
+			sql_text: m.sql(),
+			notice: d.notice.clone(),
+			seg: d.ph.seg,
+			col: d.ph.col.filter(|&i| i < m.table.fields.len()),
+			fk: d.ph.fk,
+			order: d.ph.order,
+			sql: d.ph.sql,
+			swiped: d.ph.swiped,
+			undo_name: d.ph.undo.as_ref().map(|(_, n)| n.clone()),
+			fields,
+			constraints,
+			tables,
+		}
 	}
 }
 
-/// A flag chip.
-fn chip(ui: &mut Ui<Tern>, parent: NodeId, text: &str, tone: &str) {
-	let c = ui!(ui, parent => <span class="sqq-flag">{text.to_owned()}</span>).root;
-	ui.add_class(c, tone);
+#[derive(Clone)]
+enum PhoneEtAct {
+	SetSeg(Seg),
+	ToggleOrder,
+	MoveField(usize, Move),
+	RemoveField(usize),
+	Undo,
+	AddColumn,
+	GripDown { row: usize, grip: NodeId, y: f32 },
+	GripMove(f32),
+	GripUp,
+	RowMenu { row: usize, x: f32, y: f32 },
+	RowDown { row: usize, x: f32, y: f32 },
+	RowMove { row: usize, main: NodeId, x: f32, y: f32 },
+	RowUp,
+	RowClick(usize),
+	OpenConstraint { kind: usize, ci: usize, anchor: NodeId },
+	RemoveConstraint { kind: usize, row: usize },
+	AddKey(bool),
+	AddFk,
+	AddCheck,
+	SetTableName(String),
+	SetWithoutRowid(bool),
+	SetStrict(bool),
+	SetConflict(Option<Conflict>),
+	CommitColText(usize, Text, String),
+	SetColFlag(usize, Flag, bool),
+	OpenFkPage,
+	SetColFk(usize, Option<(String, String, String)>),
 }
 
-/// The Columns segment: rows with their flags, Edit order, Add column.
-fn columns(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
-	let n = d.model.table.fields.len();
-	let order = d.ph.order;
-	ui!(ui, body =>
-		<div class="sqq-et-bar">
-			<span class="sqq-et-count">{tr!("sqlite.dialogs_edit_table_phone.n_column_value", n = stencil_i18n::Arg::display(&n), value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" })))}</span>
-			<button class="sqq-link tp-press" type="button" data-key="edit-order"
-				on:click={move |app: &mut Tern, _| ph(app, id, |d| d.ph.order = !d.ph.order)}>
-				{if order { tr!("sqlite.dialogs_edit_table_phone.done") } else { tr!("sqlite.dialogs_edit_table_phone.edit_order") }}
-			</button>
-		</div>
-	);
-	let g = ui!(ui, body => <div class="sqq-g" role="list" aria-label={tr!("sqlite.dialogs_edit_table_phone.columns")}/>).root;
-	for (i, f) in d.model.table.fields.iter().enumerate() {
-		let mut line = f.ty.clone();
-		if let Some(fk) = d.model.table.foreign_key_for(&f.name) {
-			let col = fk.target_columns.first().cloned().unwrap_or_default();
-			line = format!("{line} → {}.{col}", fk.table);
+struct PhoneEditState {
+	props: PhoneEtProps,
+	dirty: bool,
+}
+
+impl PhoneColItem {
+	fn types(&self) -> impl Iterator<Item = &str> {
+		let custom =
+			!self.ty.is_empty() && !AFFINITIES.iter().any(|t| t.eq_ignore_ascii_case(&self.ty));
+		AFFINITIES
+			.into_iter()
+			.chain(custom.then_some(self.ty.as_str()))
+	}
+}
+
+struct PhoneEditTable;
+
+impl RetainedComponent for PhoneEditTable {
+	type Action = PhoneEtAct;
+	type Props<'a> = PhoneEtProps;
+	type State = PhoneEditState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sqq-et-ph");
+		doc.append(parent, root);
+		(root, PhoneEditState { props, dirty: true })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props != props {
+			state.props = props;
+			state.dirty = true;
 		}
-		if let Some(def) = f.default_value() {
-			line = tr!(
-				"sqlite.dialogs_edit_table_phone.line_default_def",
-				line = stencil_i18n::Arg::display(&(line)),
-				def = stencil_i18n::Arg::display(&(def))
-			);
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.dirty {
+			return;
 		}
-		let swiped = d.ph.swiped == Some(i);
-		let r = ui!(ui, g =>
-			<div class="sqq-col" class:swiped={swiped} role="listitem" data-key={format!("col-{}", f.name)}>
-				<div ref=main class="sqq-col-main tp-press" role="button" tabindex="0"
-					aria-label={format!("{} {}", f.name, f.ty)}>
-					<span ref=grip class="sqq-grip" aria-hidden="true"><i:grip/></span>
-					<span class="sqq-col-l">
-						<span class="sqq-col-n">{f.name.clone()}</span>
-						<span class="sqq-col-t">{line}</span>
-					</span>
-					<span ref=flags class="sqq-flags"/>
-					<span ref=trail class="sqq-col-tr"/>
-				</div>
-				<button class="sqq-col-rm" type="button" data-key="remove"
-					on:click={move |app: &mut Tern, _| remove(app, id, i)}><i:trash/>{tr!("sqlite.dialogs_edit_table_phone.remove")}</button>
+		state.dirty = false;
+		let p = &state.props;
+		let push_col = p.col.is_some() && !p.fk;
+		let push_fk = p.col.is_some() && p.fk;
+		let n = p.fields.len();
+		let order = p.order;
+		let field = p.col.map(|i| (i, &p.fields[i]));
+		let (cur_table, cur_col, clauses) = field
+			.and_then(|(_, f)| f.fk_target.as_ref())
+			.map(|(table, col, clauses)| (table.as_str(), col.as_str(), clauses.as_str()))
+			.unwrap_or_default();
+		ui!(patch doc, root =>
+			<div class="sqq-et-ph">
+				if let Some((i, f)) = field {
+					if p.fk {
+						<div class="sqq-et-page" class:sqq-push={push_fk}>
+							<div class="sqq-head">
+								<span class="sqq-hb-w lead"/>
+								<div class="sqq-ht-w">
+									<div class="sqq-ht" role="heading" aria-level="2">{tr!("sqlite.dialogs_edit_table_phone.foreign_key")}</div>
+									<div class="sqq-hs">{f.name.clone()}</div>
+								</div>
+								<span class="sqq-hb-w"/>
+							</div>
+							<div class="sqq-et-body">
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.table")}</h3>
+								<div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.table")}>
+									for (t, _) in &p.tables, key = t.clone() {
+										<button class="sqq-tchip tp-press" class:on={t == cur_table} type="button" role="radio"
+											aria-checked={if t == cur_table { "true" } else { "false" }}
+											on:click={PhoneEtAct::SetColFk(i, Some((t.clone(), String::new(), clauses.to_owned())))}>{t}</button>
+									}
+								</div>
+								if let Some((_, cols)) = p.tables.iter().find(|(t, _)| t == cur_table) {
+									<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.column")}</h3>
+									<div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.column")}>
+										for c in cols, key = c.clone() {
+											<button class="sqq-tchip tp-press" class:on={c == cur_col} type="button" role="radio"
+												aria-checked={if c == cur_col { "true" } else { "false" }}
+												on:click={PhoneEtAct::SetColFk(i, Some((cur_table.to_owned(), c.clone(), clauses.to_owned())))}>{c}</button>
+										}
+									</div>
+									for (what, other, now, keep) in [("DELETE", "UPDATE"), ("UPDATE", "DELETE")]
+										.map(|(what, other)| (what, other, action(clauses, what), action(clauses, other))), key = what {
+										<div style="display:contents">
+											<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.on_value", value = what.to_lowercase())}</h3>
+											<div class="sqq-chips" role="radiogroup">
+												for (a, table, column) in ACTIONS.into_iter().map(|a| (a, cur_table.to_owned(), cur_col.to_owned())), key = a {
+													<button class="sqq-tchip tp-press" class:on={a == now} type="button" role="radio"
+														aria-checked={if a == now { "true" } else { "false" }}
+														on:click={move |doc, _| {
+															let mut parts = Vec::new();
+															for (w, v) in [(what, a), (other, keep)] {
+																if v != "NO ACTION" {
+																	parts.push(tr!("sqlite.dialogs_edit_table_phone.on_w_v", w = w, v = v));
+																}
+															}
+															doc.emit(root, PhoneEtAct::SetColFk(i, Some((table.clone(), column.clone(), parts.join(" ")))));
+														}}>{a}</button>
+												}
+											</div>
+										</div>
+									}
+									<p class="sqq-help" role="status">{meaning(&p.table_name, cur_table, clauses)}</p>
+									<div class="sqq-g">
+										<button class="sqq-row bad tp-press" type="button"
+											on:click={move |doc, _| doc.emit(root, PhoneEtAct::SetColFk(i, None))}>
+											<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.remove_foreign_key")}</span>
+										</button>
+									</div>
+								}
+							</div>
+						</div>
+					} else {
+						<div class="sqq-et-page" class:sqq-push={push_col}>
+							<div class="sqq-head">
+								<span class="sqq-hb-w lead"/>
+								<div class="sqq-ht-w">
+									<div class="sqq-ht" role="heading" aria-level="2">{f.name.clone()}</div>
+									<div class="sqq-hs">{tr!(
+										"sqlite.dialogs_edit_table_phone.column_value_of_n",
+										value = stencil_i18n::Arg::display(&(i + 1)),
+										n = stencil_i18n::Arg::display(&n)
+									)}</div>
+								</div>
+								<span class="sqq-hb-w"/>
+							</div>
+							<div class="sqq-et-body">
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.name")}</h3>
+								<PhoneTextInput props={PhoneInputProps {
+									value: f.name.clone(),
+									aria_label: tr!("sqlite.dialogs_edit_table_phone.column_name").into_owned(),
+									data_key: String::from("column-name"),
+									..PhoneInputProps::default()
+								}} on:action={move |doc, _, act: &PhoneInputAct| {
+									let PhoneInputAct::Blur(v) = act;
+									doc.emit(root, PhoneEtAct::CommitColText(i, Text::Name, v.trim().to_owned()));
+									true
+								}}/>
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.type")}</h3>
+								<div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.type")}>
+									for (t, on) in f.types().map(|t| (t, t.eq_ignore_ascii_case(&f.ty))), key = t.to_owned() {
+										<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
+											aria-checked={if on { "true" } else { "false" }} data-key={format!("type-{}", t.to_lowercase())}
+											on:click={PhoneEtAct::CommitColText(i, Text::Type, t.to_owned())}>{t}</button>
+									}
+								</div>
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.constraints")}</h3>
+								<div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.constraints")}>
+									<button class="sqq-row tp-press" type="button" role="switch"
+										aria-checked={if f.nn { "true" } else { "false" }} data-key="sw-not-null"
+										on:click={PhoneEtAct::SetColFlag(i, Flag::NotNull, !f.nn)}>
+										<span class="sqq-col-l">
+											<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.not_null")}</span>
+											<span class="sqq-row-s">{tr!("sqlite.dialogs_edit_table_phone.every_row_needs_a_value")}</span>
+										</span>
+										<span class="sqq-sw" class:on={f.nn} aria-hidden="true"><i/></span>
+									</button>
+									<button class="sqq-row tp-press" type="button" role="switch"
+										aria-checked={if f.pk { "true" } else { "false" }} data-key="sw-primary-key"
+										on:click={PhoneEtAct::SetColFlag(i, Flag::PrimaryKey, !f.pk)}>
+										<span class="sqq-col-l">
+											<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.primary_key")}</span>
+											<span class="sqq-row-s">{tr!("sqlite.dialogs_edit_table_phone.identifies_each_row")}</span>
+										</span>
+										<span class="sqq-sw" class:on={f.pk} aria-hidden="true"><i/></span>
+									</button>
+									<button class="sqq-row tp-press" type="button" role="switch"
+										aria-checked={if f.unique { "true" } else { "false" }} data-key="sw-unique"
+										on:click={PhoneEtAct::SetColFlag(i, Flag::Unique, !f.unique)}>
+										<span class="sqq-col-l">
+											<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.unique")}</span>
+											<span class="sqq-row-s">{tr!("sqlite.dialogs_edit_table_phone.no_two_rows_share_a_value")}</span>
+										</span>
+										<span class="sqq-sw" class:on={f.unique} aria-hidden="true"><i/></span>
+									</button>
+									if f.pk {
+										<button class="sqq-row tp-press" type="button" role="switch"
+											aria-checked={if f.ai { "true" } else { "false" }} data-key="sw-autoincrement"
+											on:click={PhoneEtAct::SetColFlag(i, Flag::AutoIncrement, !f.ai)}>
+											<span class="sqq-col-l">
+												<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.autoincrement")}</span>
+												<span class="sqq-row-s">{tr!("sqlite.dialogs_edit_table_phone.new_rows_count_up_ids_never_reused")}</span>
+											</span>
+											<span class="sqq-sw" class:on={f.ai} aria-hidden="true"><i/></span>
+										</button>
+									}
+								</div>
+								<div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.values")}>
+									<label class="sqq-row sqq-trow">
+										<span class="sqq-row-l">"Default"</span>
+										<PhoneTextInput props={PhoneInputProps {
+											value: f.default_shown.clone(),
+											placeholder: tr!("sqlite.dialogs_edit_table_phone.none").into_owned(),
+											aria_label: String::from("Default"),
+											tin: true,
+											..PhoneInputProps::default()
+										}} on:action={move |doc, _, act: &PhoneInputAct| {
+											let PhoneInputAct::Blur(v) = act;
+											doc.emit(root, PhoneEtAct::CommitColText(i, Text::Default, v.clone()));
+											true
+										}}/>
+									</label>
+									<label class="sqq-row sqq-trow">
+										<span class="sqq-row-l">"Check"</span>
+										<PhoneTextInput props={PhoneInputProps {
+											value: f.check_expr.clone(),
+											placeholder: tr!("sqlite.dialogs_edit_table_phone.none").into_owned(),
+											aria_label: String::from("Check"),
+											tin: true,
+											..PhoneInputProps::default()
+										}} on:action={move |doc, _, act: &PhoneInputAct| {
+											let PhoneInputAct::Blur(v) = act;
+											doc.emit(root, PhoneEtAct::CommitColText(i, Text::Check, v.clone()));
+											true
+										}}/>
+									</label>
+								</div>
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.foreign_key")}</h3>
+								<div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.foreign_key")}>
+									<button class="sqq-row tp-press" type="button" data-key="fk"
+										on:click={move |doc, _| doc.emit(root, PhoneEtAct::OpenFkPage)}>
+										<span class="sqq-col-l">
+											<span class="sqq-row-l">{if f.fk_target.is_some() {
+												format!("{cur_table}.{cur_col}")
+											} else {
+												tr!("sqlite.dialogs_edit_table_phone.none_2").into_owned()
+											}}</span>
+											<span class="sqq-row-s mono">{if f.fk_target.is_some() {
+												std::borrow::Cow::Borrowed(clauses)
+											} else {
+												tr!("sqlite.dialogs_edit_table_phone.points_at_another_table_s_row")
+											}}</span>
+										</span>
+										<span class="sqq-chev" aria-hidden="true"><i:chev-r/></span>
+									</button>
+								</div>
+								if let Some((t, _, cl)) = &f.fk_target {
+									<p class="sqq-help">{meaning(&p.table_name, t, cl)}</p>
+								}
+								<div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.remove")}>
+									<button class="sqq-row bad tp-press" type="button" data-key="remove-column"
+										on:click={move |doc, _| doc.emit(root, PhoneEtAct::RemoveField(i))}>
+										<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.remove_column")}</span>
+									</button>
+								</div>
+							</div>
+						</div>
+					}
+				} else {
+					<div class="sqq-head">
+						<span class="sqq-hb-w lead"/>
+						<div class="sqq-ht-w">
+							<div class="sqq-ht" role="heading" aria-level="2">{if p.table_name.is_empty() {
+								tr!("sqlite.dialogs_edit_table_phone.new_table")
+							} else {
+								std::borrow::Cow::Borrowed(p.table_name.as_str())
+							}}</div>
+							<div class="sqq-hs">{if p.new {
+								tr!("sqlite.dialogs_edit_table_phone.create_table")
+							} else {
+								tr!("sqlite.dialogs_edit_table_phone.modify_table")
+							}}</div>
+						</div>
+						<span class="sqq-hb-w"/>
+					</div>
+					<div class="sqq-seg" role="tablist" aria-label={tr!("sqlite.dialogs_edit_table_phone.table")}>
+						for (s, label) in [
+							(Seg::Columns, tr!("sqlite.dialogs_edit_table_phone.columns")),
+							(Seg::Keys, tr!("sqlite.dialogs_edit_table_phone.keys")),
+							(Seg::Options, tr!("sqlite.dialogs_edit_table_phone.options")),
+						], key = s {
+							<button class="sqq-seg-b tp-press" class:on={p.seg == s} type="button" role="tab"
+								aria-selected={if p.seg == s { "true" } else { "false" }} data-key={format!("seg-{}", label.to_lowercase())}
+								on:click={move |doc, _| doc.emit(root, PhoneEtAct::SetSeg(s))}>{label}</button>
+						}
+					</div>
+					<div class="sqq-et-body">
+						match p.seg {
+							Seg::Columns => {
+								<div class="sqq-et-bar">
+									<span class="sqq-et-count">{tr!("sqlite.dialogs_edit_table_phone.n_column_value", n = stencil_i18n::Arg::display(&n), value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" })))}</span>
+									<button class="sqq-link tp-press" type="button" data-key="edit-order"
+										on:click={move |doc, _| doc.emit(root, PhoneEtAct::ToggleOrder)}>
+										{if p.order { tr!("sqlite.dialogs_edit_table_phone.done") } else { tr!("sqlite.dialogs_edit_table_phone.edit_order") }}
+									</button>
+								</div>
+								<div class="sqq-g" role="list" aria-label={tr!("sqlite.dialogs_edit_table_phone.columns")}>
+									for (i, f) in p.fields.iter().enumerate(), key = (i, f.name.clone()) {
+										<div class="sqq-col" class:swiped={p.swiped == Some(i)} role="listitem" data-key={format!("col-{}", f.name)}>
+											<div class="sqq-col-main tp-press" role="button" tabindex="0"
+												aria-label={format!("{} {}", f.name, f.ty)}
+												on:pointerdown={move |doc, ev| {
+													if ev.button == PointerButton::Secondary {
+														ev.prevent();
+														ev.stop();
+														doc.emit(root, PhoneEtAct::RowMenu { row: i, x: ev.x, y: ev.y });
+													} else {
+														doc.emit(root, PhoneEtAct::RowDown { row: i, x: ev.x, y: ev.y });
+													}
+												}}
+												on:pointermove={move |doc, ev| {
+													doc.emit(root, PhoneEtAct::RowMove { row: i, main: ev.current, x: ev.x, y: ev.y });
+												}}
+												on:pointerup={move |doc, _| doc.emit(root, PhoneEtAct::RowUp)}
+												on:click={move |doc, _| doc.emit(root, PhoneEtAct::RowClick(i))}>
+												<span class="sqq-grip" aria-hidden="true" hidden={(!order).then_some("")}
+													on:pointerdown={move |doc, ev| {
+														if order && ev.button == PointerButton::Primary {
+															ev.stop();
+															ev.prevent();
+															doc.emit(root, PhoneEtAct::GripDown { row: i, grip: ev.current, y: ev.y });
+														}
+													}}
+													on:pointermove={move |doc, ev| {
+														if order {
+															ev.prevent();
+															doc.emit(root, PhoneEtAct::GripMove(ev.y));
+														}
+													}}
+													on:pointerup={move |doc, _| {
+														if order {
+															doc.emit(root, PhoneEtAct::GripUp);
+														}
+													}}><i:grip/></span>
+												<span class="sqq-col-l">
+													<span class="sqq-col-n">{f.name.clone()}</span>
+													<span class="sqq-col-t">{f.line.clone()}</span>
+												</span>
+												<span class="sqq-flags">
+													if f.pk { <span class="sqq-flag warn">"PK"</span> }
+													if f.ai { <span class="sqq-flag warn">"AI"</span> }
+													if f.fk { <span class="sqq-flag acc">"FK"</span> }
+													if f.nn { <span class="sqq-flag dim">"NN"</span> }
+													if f.unique { <span class="sqq-flag dim">"U"</span> }
+												</span>
+												<span class="sqq-col-tr">
+													if p.order {
+														<button class="sqq-hb tp-press tp-btn" type="button"
+															aria-label={format!("{} {}", tr!("sqlite.dialogs_edit_table_phone.move_up"), f.name)}
+															on:click={move |doc, ev| {
+																ev.stop();
+																doc.emit(root, PhoneEtAct::MoveField(i, Move::Up));
+															}}><i:chev-up/></button>
+														<button class="sqq-hb tp-press tp-btn" type="button"
+															aria-label={format!("{} {}", tr!("sqlite.dialogs_edit_table_phone.move_down"), f.name)}
+															on:click={move |doc, ev| {
+																ev.stop();
+																doc.emit(root, PhoneEtAct::MoveField(i, Move::Down));
+															}}><i:chev/></button>
+													} else {
+														<span class="sqq-chev" aria-hidden="true"><i:chev-r/></span>
+													}
+												</span>
+											</div>
+											<button class="sqq-col-rm" type="button" data-key="remove"
+												on:click={move |doc, _| doc.emit(root, PhoneEtAct::RemoveField(i))}><i:trash/>{tr!("sqlite.dialogs_edit_table_phone.remove")}</button>
+										</div>
+									}
+									<button class="sqq-add tp-press" type="button" data-key="add-column"
+										on:click={move |doc, _| doc.emit(root, PhoneEtAct::AddColumn)}><i:plus/>{tr!("sqlite.dialogs_edit_table_phone.add_column")}</button>
+								</div>
+								if let Some(name) = &p.undo_name {
+									<div class="sqq-undo" role="status">
+										<span>{tr!("sqlite.dialogs_edit_table_phone.removed_name", name = stencil_i18n::Arg::display(name))}</span>
+										<button class="sqq-link tp-press" type="button" data-key="undo"
+											on:click={move |doc, _| doc.emit(root, PhoneEtAct::Undo)}>{tr!("sqlite.dialogs_edit_table_phone.undo")}</button>
+									</div>
+								}
+							},
+							Seg::Keys => {
+								for (kind, title) in [
+									tr!("sqlite.dialogs_edit_table_phone.keys"),
+									tr!("sqlite.dialogs_edit_table_phone.foreign_keys"),
+									tr!("sqlite.dialogs_edit_table_phone.checks"),
+								].into_iter().enumerate(), key = kind {
+									<div style="display:contents">
+									<h3 class="sqq-gt">{&*title}</h3>
+									<div class="sqq-g" role="list" aria-label={&*title}>
+										for (c, row, ci) in p.constraints[kind].iter().map(|c| (c, c.row, c.ci)), key = row {
+											<div class="sqq-key" role="listitem">
+												<button class="sqq-key-main tp-press" type="button"
+													on:click={move |doc, ev| doc.emit(root, PhoneEtAct::OpenConstraint { kind, ci, anchor: ev.current })}>
+													<span class="sqq-col-l">
+														<span class="sqq-col-n">{c.label.clone()}</span>
+														<span class="sqq-col-t">{c.sql.clone()}</span>
+													</span>
+												</button>
+												<button class="sqq-hb tp-press tp-btn" type="button"
+													aria-label={tr!("sqlite.dialogs_edit_table_phone.remove_title", title = stencil_i18n::Arg::display(&title))}
+													on:click={move |doc, _| doc.emit(root, PhoneEtAct::RemoveConstraint { kind, row })}><i:minus/></button>
+											</div>
+										}
+										if kind == 0 {
+											<button class="sqq-add tp-press" type="button"
+												on:click={move |doc, _| doc.emit(root, PhoneEtAct::AddKey(true))}><i:plus/>{tr!("sqlite.dialogs_edit_table_phone.primary_key")}</button>
+											<button class="sqq-add tp-press" type="button"
+												on:click={move |doc, _| doc.emit(root, PhoneEtAct::AddKey(false))}><i:plus/>{tr!("sqlite.dialogs_edit_table_phone.unique_key")}</button>
+										} else if kind == 1 {
+											<button class="sqq-add tp-press" type="button"
+												on:click={move |doc, _| doc.emit(root, PhoneEtAct::AddFk)}><i:plus/>{tr!("sqlite.dialogs_edit_table_phone.foreign_key")}</button>
+										} else {
+											<button class="sqq-add tp-press" type="button"
+												on:click={move |doc, _| doc.emit(root, PhoneEtAct::AddCheck)}><i:plus/>{tr!("sqlite.dialogs_edit_table_phone.check")}</button>
+										}
+									</div>
+									</div>
+								}
+							},
+							Seg::Options => {
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.name")}</h3>
+								<PhoneTextInput props={PhoneInputProps {
+									value: p.table_name.clone(),
+									placeholder: tr!("sqlite.dialogs_edit_table_phone.table_name_2").into_owned(),
+									aria_label: tr!("sqlite.dialogs_edit_table_phone.table_name").into_owned(),
+									data_key: String::from("table-name"),
+									tin: false,
+								}} on:action={move |doc, _, act: &PhoneInputAct| {
+									let PhoneInputAct::Blur(v) = act;
+									doc.emit(root, PhoneEtAct::SetTableName(v.trim().to_owned()));
+									true
+								}}/>
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.options")}</h3>
+								<div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.options")}>
+									<button class="sqq-row tp-press" type="button" role="switch"
+										aria-checked={if p.without_rowid { "true" } else { "false" }} data-key="sw-without-rowid"
+										on:click={PhoneEtAct::SetWithoutRowid(!p.without_rowid)}>
+										<span class="sqq-col-l">
+											<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.without_rowid")}</span>
+											<span class="sqq-row-s">{tr!("sqlite.dialogs_edit_table_phone.the_primary_key_is_the_storage_key")}</span>
+										</span>
+										<span class="sqq-sw" class:on={p.without_rowid} aria-hidden="true"><i/></span>
+									</button>
+									<button class="sqq-row tp-press" type="button" role="switch"
+										aria-checked={if p.strict { "true" } else { "false" }} data-key="sw-strict"
+										on:click={PhoneEtAct::SetStrict(!p.strict)}>
+										<span class="sqq-col-l">
+											<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.strict")}</span>
+											<span class="sqq-row-s">{tr!("sqlite.dialogs_edit_table_phone.values_must_match_the_column_types")}</span>
+										</span>
+										<span class="sqq-sw" class:on={p.strict} aria-hidden="true"><i/></span>
+									</button>
+								</div>
+								<h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.on_conflict")}</h3>
+								<div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.on_conflict")}>
+									for c in std::iter::once(None).chain(Conflict::ALL.iter().copied().map(Some)), key = c.map_or("def", Conflict::as_str) {
+										<button class="sqq-tchip tp-press" class:on={c == p.pk_conflict} type="button" role="radio"
+											aria-checked={if c == p.pk_conflict { "true" } else { "false" }}
+											on:click={PhoneEtAct::SetConflict(c)}>{c.map_or("Default", Conflict::as_str)}</button>
+									}
+								</div>
+								<p class="sqq-help">{tr!("sqlite.dialogs_edit_table_phone.the_primary_key_s_on_conflict_what")}</p>
+							},
+						}
+						if p.sql {
+							<pre class="sqq-et-sql" aria-label={tr!("sqlite.dialogs_edit_table_phone.create_statement")}>{p.sql_text.clone()}</pre>
+						}
+					</div>
+				}
+				if let Some(n) = &p.notice {
+					<div class="sqq-et-note" role="alert">{n.clone()}</div>
+				}
 			</div>
 		);
-		if order {
-			let grip = r.grip;
-			ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev| {
-				grip_down(app, id, i, g, ev);
-			});
-			ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev| grip_move(app, id, ev));
-			ui.on(grip, EventKind::PointerUp, move |app: &mut Tern, _| grip_up(app, id));
+	}
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PhoneInputProps {
+	value:       String,
+	placeholder: String,
+	aria_label:  String,
+	data_key:    String,
+	tin:         bool,
+}
+
+#[derive(Clone)]
+enum PhoneInputAct {
+	Blur(String),
+}
+
+struct PhoneInputState {
+	props: PhoneInputProps,
+	dirty: bool,
+}
+
+struct PhoneTextInput;
+
+impl RetainedComponent for PhoneTextInput {
+	type Action = PhoneInputAct;
+	type Props<'a> = PhoneInputProps;
+	type State = PhoneInputState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let input = doc.create(Tag::Input);
+		doc.add_class(input, if props.tin { "sqq-tin" } else { "sqq-field" });
+		doc.set_attr(input, "type", "text");
+		doc.set_attr(input, "autocapitalize", "off");
+		if !props.placeholder.is_empty() {
+			doc.set_attr(input, "placeholder", props.placeholder.clone());
+		}
+		if !props.aria_label.is_empty() {
+			doc.set_attr(input, "aria-label", props.aria_label.clone());
+		}
+		if !props.data_key.is_empty() {
+			doc.set_attr(input, "data-key", props.data_key.clone());
+		}
+		doc.set_input_value(input, &props.value);
+		doc.append(parent, input);
+		doc.bind_event::<Self, _>(input, EventKind::Blur, move |doc, _| {
+			let v = doc.input_value(input).to_owned();
+			doc.emit(input, PhoneInputAct::Blur(v));
+		});
+		(input, PhoneInputState { props, dirty: false })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props != props {
+			state.props = props;
+			state.dirty = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.dirty {
+			return;
+		}
+		state.dirty = false;
+		let p = &state.props;
+		doc.toggle_class(root, "sqq-tin", p.tin);
+		doc.toggle_class(root, "sqq-field", !p.tin);
+		if p.placeholder.is_empty() {
+			doc.remove_attr(root, "placeholder");
 		} else {
-			ui.set_attr(r.grip, "hidden", "");
+			doc.set_attr(root, "placeholder", p.placeholder.clone());
 		}
-		let m = &d.model;
-		if m.flag(i, Flag::PrimaryKey) {
-			chip(ui, r.flags, "PK", "warn");
+		if p.aria_label.is_empty() {
+			doc.remove_attr(root, "aria-label");
+		} else {
+			doc.set_attr(root, "aria-label", p.aria_label.clone());
 		}
-		if m.flag(i, Flag::AutoIncrement) {
-			chip(ui, r.flags, "AI", "warn");
+		if p.data_key.is_empty() {
+			doc.remove_attr(root, "data-key");
+		} else {
+			doc.set_attr(root, "data-key", p.data_key.clone());
 		}
-		if m.table.foreign_key_for(&f.name).is_some() {
-			chip(ui, r.flags, "FK", "acc");
+		if doc.focused() != Some(root) && doc.input_value(root) != p.value {
+			doc.set_input_value(root, &p.value);
 		}
-		if m.flag(i, Flag::NotNull) {
-			chip(ui, r.flags, "NN", "dim");
-		}
-		if m.flag(i, Flag::Unique) {
-			chip(ui, r.flags, "U", "dim");
-		}
-		if order {
-			for (to, label, icon_up) in [
-				(Move::Up, tr!("sqlite.dialogs_edit_table_phone.move_up"), true),
-				(Move::Down, tr!("sqlite.dialogs_edit_table_phone.move_down"), false),
-			] {
-				let b = ui!(ui, r.trail =>
-					<button class="sqq-hb tp-press tp-btn" type="button" aria-label={format!("{label} {}", f.name)}
-						on:click={move |app: &mut Tern, ev| { ev.stop(); move_field(app, id, i, to); }}/>
-				)
-				.root;
-				let icon = if icon_up {
-					stencil_tern_icons::Icon::ChevUp
+	}
+}
+
+/// Handles actions emitted by [`PhoneEditTable`].
+fn handle_action(app: &mut Tern, id: u64, act: PhoneEtAct) {
+	match act {
+		PhoneEtAct::SetSeg(s) => {
+			touch::haptic(app, Haptic::Selection);
+			ph(app, id, |d| {
+				d.ph.seg = s;
+				d.tab = if s == Seg::Keys {
+					Tab::Constraints
 				} else {
-					stencil_tern_icons::Icon::Chev
+					Tab::Fields
 				};
-				stencil_kit::decorative_icon(ui, icon, b);
-			}
-		} else {
-			ui!(ui, r.trail => <span class="sqq-chev" aria-hidden="true"><i:chev-r/></span>);
-		}
-		let main = r.main;
-		ui.on(main, EventKind::PointerDown, move |app: &mut Tern, ev| row_down(app, id, i, ev));
-		ui.on(main, EventKind::PointerMove, move |app: &mut Tern, ev| row_move(app, id, i, main, ev));
-		ui.on(main, EventKind::PointerUp, move |app: &mut Tern, _| row_up(app, id));
-		ui.on(main, EventKind::Click, move |app: &mut Tern, _| {
-			let swiped = super::super::get::<EditTable>(app, id).and_then(|d| d.ph.swiped);
+			});
+		},
+		PhoneEtAct::ToggleOrder => ph(app, id, |d| d.ph.order = !d.ph.order),
+		PhoneEtAct::MoveField(i, to) => move_field(app, id, i, to),
+		PhoneEtAct::RemoveField(i) => remove(app, id, i),
+		PhoneEtAct::Undo => undo(app, id),
+		PhoneEtAct::AddColumn => add_column(app, id),
+		PhoneEtAct::GripDown { row, grip, y } => grip_down(app, id, row, grip, y),
+		PhoneEtAct::GripMove(y) => grip_move(app, id, y),
+		PhoneEtAct::GripUp => grip_up(app, id),
+		PhoneEtAct::RowMenu { row, x, y } => {
+			touch::haptic(app, Haptic::Medium);
+			column_menu(app, id, row, x, y);
+		},
+		PhoneEtAct::RowDown { row, x, y } => {
+			super::super::with::<EditTable, _>(app, id, |_, d| d.ph.swipe = Some((row, x, y)));
+		},
+		PhoneEtAct::RowMove { row, main, x, y } => row_move(app, id, row, main, x, y),
+		PhoneEtAct::RowUp => row_up(app, id),
+		PhoneEtAct::RowClick(i) => {
+			let Some((swiped, order)) =
+				super::super::get::<EditTable>(app, id).map(|d| (d.ph.swiped, d.ph.order))
+			else {
+				return;
+			};
 			if swiped.is_some() {
 				ph(app, id, |d| d.ph.swiped = None);
-				return;
-			}
-			if !order {
+			} else if !order {
 				ph(app, id, |d| {
 					d.ph.col = Some(i);
 					d.selected = Some(i);
 				});
 			}
-		});
-	}
-	ui!(ui, g =>
-		<button class="sqq-add tp-press" type="button" data-key="add-column"
-			on:click={move |app: &mut Tern, _| add_column(app, id)}><i:plus/>{tr!("sqlite.dialogs_edit_table_phone.add_column")}</button>
-	);
-	if let Some((_, name)) = &d.ph.undo {
-		ui!(ui, body =>
-			<div class="sqq-undo" role="status">
-				<span>{tr!("sqlite.dialogs_edit_table_phone.removed_name", name = stencil_i18n::Arg::display(&(name)))}</span>
-				<button class="sqq-link tp-press" type="button" data-key="undo"
-					on:click={move |app: &mut Tern, _| undo(app, id)}>{tr!("sqlite.dialogs_edit_table_phone.undo")}</button>
-			</div>
-		);
-	}
-}
-
-/// A press on a column row: a long press opens its menu; a primary press
-/// may become a swipe.
-fn row_down(app: &mut Tern, id: u64, i: usize, ev: &mut Event) {
-	if ev.button == PointerButton::Secondary {
-		ev.prevent();
-		ev.stop();
-		touch::haptic(app, Haptic::Medium);
-		column_menu(app, id, i, ev.x, ev.y);
-		return;
-	}
-	let (x, y) = (ev.x, ev.y);
-	super::super::with::<EditTable, _>(app, id, |_, d| d.ph.swipe = Some((i, x, y)));
-}
-
-/// The finger moves on a column row: left past [`SWIPE`] it shows Remove.
-fn row_move(app: &mut Tern, id: u64, i: usize, main: NodeId, ev: &mut Event) {
-	let Some((row, x0, y0)) = super::super::get::<EditTable>(app, id).and_then(|d| d.ph.swipe)
-	else {
-		return;
-	};
-	if row != i {
-		return;
-	}
-	let (dx, dy) = (ev.x - x0, ev.y - y0);
-	if dx.abs() > 10.0 && dx.abs() > dy.abs() * 1.5 {
-		app.ui.set_pointer_capture(main);
-		ev.prevent();
-	}
-	if dx < -SWIPE && dx.abs() > dy.abs() * 1.5 {
-		ph(app, id, |d| {
-			d.ph.swipe = None;
-			d.ph.swiped = Some(i);
-		});
-		touch::haptic(app, Haptic::Light);
-	}
-}
-
-/// The ≡ handle of column `i` pressed (Edit order): the row lifts.
-fn grip_down(app: &mut Tern, id: u64, i: usize, list: NodeId, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	ev.stop();
-	ev.prevent();
-	let ui = &mut app.ui;
-	let rows: Vec<NodeId> = ui
-		.children(list)
-		.iter()
-		.copied()
-		.filter(|&n| ui.has_class(n, "sqq-col"))
-		.collect();
-	let Some(&row) = rows.get(i) else {
-		return;
-	};
-	let room = match rows.get(1) {
-		Some(&next) => ui.rect(next).y - ui.rect(rows[0]).y,
-		None => ui.rect(row).h,
-	};
-	ui.set_pointer_capture(ev.current);
-	ui.add_class(list, "reordering");
-	ui.add_class(row, "lifted");
-	let y0 = ev.y;
-	super::super::with::<EditTable, _>(app, id, |_, d| {
-		d.ph.swipe = None;
-		d.ph.drag = Some(ColDrag { from: i, at: i, y0, rows, room });
-	});
-	touch::haptic(app, Haptic::Medium);
-}
-
-/// The held column follows the finger; the rows between its slot and the
-/// one under the finger slide out of its way (a selection tick each time
-/// that slot changes).
-fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
-	let mut ticked = false;
-	super::super::with::<EditTable, _>(app, id, |ui, d| {
-		let Some(drag) = d.ph.drag.as_mut() else {
-			return;
-		};
-		ev.prevent();
-		let me = drag.rows[drag.from];
-		let zoom = ui.current_zoom(me).max(0.01);
-		let dy = ev.y - drag.y0;
-		ui.style(me)
-			.set(P::Transform, TransformFn::translate_y(dy / zoom));
-		let last = drag.rows.len().saturating_sub(1) as f32;
-		let at = (drag.from as f32 + (dy / drag.room.max(1.0)).round()).clamp(0.0, last) as usize;
-		if at == drag.at {
-			return;
-		}
-		drag.at = at;
-		ticked = true;
-		for (j, &row) in drag.rows.iter().enumerate() {
-			if j == drag.from {
-				continue;
-			}
-			let offset = if drag.from < j && j <= at {
-				-drag.room
-			} else if at <= j && j < drag.from {
-				drag.room
-			} else {
-				0.0
-			};
-			ui.style(row)
-				.set(P::Transform, TransformFn::translate_y(offset / zoom));
-		}
-	});
-	if ticked {
-		touch::haptic(app, Haptic::Selection);
+		},
+		PhoneEtAct::OpenConstraint { kind, ci, anchor } => match kind {
+			0 => super::open_columns(app, id, super::Target::Columns(ci), anchor),
+			1 => super::open_fk_target(app, id, ci, anchor),
+			_ => {},
+		},
+		PhoneEtAct::RemoveConstraint { kind, row } => {
+			super::super::with::<EditTable, _>(app, id, |_, d| d.chosen[kind] = Some(row));
+			super::remove_chosen(app, id, kind);
+		},
+		PhoneEtAct::AddKey(pk) => super::add_key(app, id, pk),
+		PhoneEtAct::AddFk => super::add_fk(app, id),
+		PhoneEtAct::AddCheck => super::add_check(app, id),
+		PhoneEtAct::SetTableName(v) => {
+			super::set_table_name(app, id, &v);
+			app.render();
+		},
+		PhoneEtAct::SetWithoutRowid(on) => {
+			touch::haptic(app, Haptic::Selection);
+			super::update(app, id, move |d| d.model.set_without_rowid(on));
+		},
+		PhoneEtAct::SetStrict(on) => {
+			touch::haptic(app, Haptic::Selection);
+			super::update(app, id, move |d| {
+				d.model.set_strict(on);
+				Ok(())
+			});
+		},
+		PhoneEtAct::SetConflict(c) => {
+			touch::haptic(app, Haptic::Selection);
+			super::update(app, id, move |d| d.model.set_conflict(c));
+		},
+		PhoneEtAct::CommitColText(i, what, v) => commit(app, id, i, what, &v),
+		PhoneEtAct::SetColFlag(i, flag, on) => {
+			touch::haptic(app, Haptic::Selection);
+			super::set_flag(app, id, i, flag, on);
+		},
+		PhoneEtAct::OpenFkPage => ph(app, id, |d| d.ph.fk = true),
+		PhoneEtAct::SetColFk(i, target) => {
+			touch::haptic(app, Haptic::Selection);
+			super::update(app, id, move |d| {
+				d.model.set_field_fk(i, target);
+				Ok(())
+			});
+		},
 	}
 }
 
@@ -535,6 +1057,97 @@ fn grip_up(app: &mut Tern, id: u64) {
 	});
 }
 
+/// The finger moves on a column row: left past [`SWIPE`] it shows Remove.
+fn row_move(app: &mut Tern, id: u64, i: usize, main: NodeId, x: f32, y: f32) {
+	let Some((row, x0, y0)) = super::super::get::<EditTable>(app, id).and_then(|d| d.ph.swipe)
+	else {
+		return;
+	};
+	if row != i {
+		return;
+	}
+	let (dx, dy) = (x - x0, y - y0);
+	if dx.abs() > 10.0 && dx.abs() > dy.abs() * 1.5 {
+		app.ui.set_pointer_capture(main);
+	}
+	if dx < -SWIPE && dx.abs() > dy.abs() * 1.5 {
+		ph(app, id, |d| {
+			d.ph.swipe = None;
+			d.ph.swiped = Some(i);
+		});
+		touch::haptic(app, Haptic::Light);
+	}
+}
+
+/// The ≡ handle of column `i` pressed (Edit order): the row lifts.
+fn grip_down(app: &mut Tern, id: u64, i: usize, grip: NodeId, y0: f32) {
+	let ui = &mut app.ui;
+	let Some(list) = ui.ancestors(grip).find(|&n| ui.has_class(n, "sqq-g")) else {
+		return;
+	};
+	let rows: Vec<NodeId> = ui
+		.children(list)
+		.iter()
+		.copied()
+		.filter(|&n| ui.has_class(n, "sqq-col"))
+		.collect();
+	let Some(&row) = rows.get(i) else {
+		return;
+	};
+	let room = match rows.get(1) {
+		Some(&next) => ui.rect(next).raw().y - ui.rect(rows[0]).raw().y,
+		None => ui.rect(row).raw().h,
+	};
+	ui.set_pointer_capture(grip);
+	ui.add_class(list, "reordering");
+	ui.add_class(row, "lifted");
+	super::super::with::<EditTable, _>(app, id, |_, d| {
+		d.ph.swipe = None;
+		d.ph.drag = Some(ColDrag { from: i, at: i, y0, rows, room });
+	});
+	touch::haptic(app, Haptic::Medium);
+}
+
+/// The held column follows the finger; the rows between its slot and the
+/// one under the finger slide out of its way (a selection tick each time
+/// that slot changes).
+fn grip_move(app: &mut Tern, id: u64, y: f32) {
+	let mut ticked = false;
+	super::super::with::<EditTable, _>(app, id, |ui, d| {
+		let Some(drag) = d.ph.drag.as_mut() else {
+			return;
+		};
+		let me = drag.rows[drag.from];
+		let zoom = ui.current_zoom(me).max(0.01);
+		let dy = y - drag.y0;
+		ui.style(me)
+			.set(P::Transform, TransformFn::translate_y(dy / zoom));
+		let last = drag.rows.len().saturating_sub(1) as f32;
+		let at = (drag.from as f32 + (dy / drag.room.max(1.0)).round()).clamp(0.0, last) as usize;
+		if at == drag.at {
+			return;
+		}
+		drag.at = at;
+		ticked = true;
+		for (j, &row) in drag.rows.iter().enumerate() {
+			if j == drag.from {
+				continue;
+			}
+			let offset = if drag.from < j && j <= at {
+				-drag.room
+			} else if at <= j && j < drag.from {
+				drag.room
+			} else {
+				0.0
+			};
+			ui.style(row)
+				.set(P::Transform, TransformFn::translate_y(offset / zoom));
+		}
+	});
+	if ticked {
+		touch::haptic(app, Haptic::Selection);
+	}
+}
 /// The finger lifts.
 fn row_up(app: &mut Tern, id: u64) {
 	app.ui.release_pointer_capture();
@@ -546,23 +1159,31 @@ fn column_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
 	let n = super::super::get::<EditTable>(app, id).map_or(0, |d| d.model.table.fields.len());
 	let items = vec![
 		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.edit_column")).on_click(
-			move |app: &mut Tern| {
-				ph(app, id, |d| {
-					d.ph.col = Some(i);
-					d.selected = Some(i);
+			move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					ph(app, id, |d| {
+						d.ph.col = Some(i);
+						d.selected = Some(i);
+					});
 				});
 			},
 		),
 		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.move_up"))
 			.disabled(i == 0)
-			.on_click(move |app: &mut Tern| move_field(app, id, i, Move::Up)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| move_field(app, id, i, Move::Up));
+			}),
 		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.move_down"))
 			.disabled(i + 1 >= n)
-			.on_click(move |app: &mut Tern| move_field(app, id, i, Move::Down)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| move_field(app, id, i, Move::Down));
+			}),
 		MenuItem::separator(),
 		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.remove"))
 			.danger()
-			.on_click(move |app: &mut Tern| remove(app, id, i)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| remove(app, id, i));
+			}),
 	];
 	crate::view::menus::open_at(app, x, y, items);
 }
@@ -620,181 +1241,6 @@ fn add_column(app: &mut Tern, id: u64) {
 	});
 }
 
-/// The Keys segment: keys, foreign keys and checks as rows; a key row
-/// picks its columns, a foreign key row its target.
-fn keys(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
-	let titles = [
-		tr!("sqlite.dialogs_edit_table_phone.keys"),
-		tr!("sqlite.dialogs_edit_table_phone.foreign_keys"),
-		tr!("sqlite.dialogs_edit_table_phone.checks"),
-	];
-	for (kind, title) in titles.into_iter().enumerate() {
-		ui!(ui, body => <h3 class="sqq-gt">{title.as_ref()}</h3>);
-		let g = ui!(ui, body => <div class="sqq-g" role="list" aria-label={title.clone()}/>).root;
-		for (row, ci) in d.model.of_kind(kind).into_iter().enumerate() {
-			let Some(c) = d.model.table.constraints.get(ci) else {
-				continue;
-			};
-			let label = match c {
-				Constraint::PrimaryKey(_) => {
-					tr!("sqlite.dialogs_edit_table_phone.primary_key").into_owned()
-				},
-				Constraint::Unique(_) => tr!("sqlite.dialogs_edit_table_phone.unique").into_owned(),
-				Constraint::ForeignKey(fk) => format!("→ {}", fk.table),
-				Constraint::Check(_) => tr!("sqlite.dialogs_edit_table_phone.check").into_owned(),
-			};
-			let r = ui!(ui, g =>
-				<div class="sqq-key" role="listitem">
-					<button ref=main class="sqq-key-main tp-press" type="button">
-						<span class="sqq-col-l">
-							<span class="sqq-col-n">{label}</span>
-							<span class="sqq-col-t">{c.sql()}</span>
-						</span>
-					</button>
-					<button class="sqq-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.dialogs_edit_table_phone.remove_title", title = stencil_i18n::Arg::display(&(title)))}
-						on:click={move |app: &mut Tern, _| {
-							super::super::with::<EditTable, _>(app, id, |_, d| d.chosen[kind] = Some(row));
-							super::remove_chosen(app, id, kind);
-						}}><i:minus/></button>
-				</div>
-			);
-			let main = r.main;
-			ui.on(main, EventKind::Click, move |app: &mut Tern, _| match kind {
-				0 => super::open_columns(app, id, super::Target::Columns(ci), main),
-				1 => super::open_fk_target(app, id, ci, main),
-				_ => {},
-			});
-		}
-		let adds = match kind {
-			0 => [
-				Some((tr!("sqlite.dialogs_edit_table_phone.primary_key"), 0)),
-				Some((tr!("sqlite.dialogs_edit_table_phone.unique_key"), 1)),
-			],
-			1 => [Some((tr!("sqlite.dialogs_edit_table_phone.foreign_key"), 2)), None],
-			_ => [Some((tr!("sqlite.dialogs_edit_table_phone.check"), 3)), None],
-		};
-		for (label, what) in adds.into_iter().flatten() {
-			ui!(ui, g =>
-				<button class="sqq-add tp-press" type="button"
-					on:click={move |app: &mut Tern, _| match what {
-						0 => super::add_key(app, id, true),
-						1 => super::add_key(app, id, false),
-						2 => super::add_fk(app, id),
-						_ => super::add_check(app, id),
-					}}><i:plus/>{label}</button>
-			);
-		}
-	}
-}
-
-/// The Options segment: the table's name, WITHOUT ROWID, STRICT and the
-/// primary key's ON CONFLICT.
-fn options(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.name")}</h3>);
-	let input = ui!(ui, body =>
-		<input class="sqq-field" type="text" aria-label={tr!("sqlite.dialogs_edit_table_phone.table_name")} placeholder={tr!("sqlite.dialogs_edit_table_phone.table_name_2")}
-			autocapitalize="off" data-key="table-name"
-			on:blur={move |app: &mut Tern, ev: &mut Event| {
-				let v = app.ui.input_value(ev.current).trim().to_owned();
-				super::set_table_name(app, id, &v);
-				app.render();
-			}}/>
-	)
-	.root;
-	ui.set_input_value(input, &d.model.table.name);
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.options")}</h3>);
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.options")}/>).root;
-	let t = &d.model.table;
-	switch(
-		ui,
-		g,
-		"sw-without-rowid",
-		&tr!("sqlite.dialogs_edit_table_phone.without_rowid"),
-		&tr!("sqlite.dialogs_edit_table_phone.the_primary_key_is_the_storage_key"),
-		t.without_rowid,
-		move |app, on| {
-			super::update(app, id, move |d| d.model.set_without_rowid(on));
-		},
-	);
-	switch(
-		ui,
-		g,
-		"sw-strict",
-		&tr!("sqlite.dialogs_edit_table_phone.strict"),
-		&tr!("sqlite.dialogs_edit_table_phone.values_must_match_the_column_types"),
-		t.strict,
-		move |app, on| {
-			super::update(app, id, move |d| {
-				d.model.set_strict(on);
-				Ok(())
-			});
-		},
-	);
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.on_conflict")}</h3>);
-	let current = t.primary_key().and_then(|pk| pk.conflict);
-	let chips =
-		ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.on_conflict")}/>).root;
-	let mut all = vec![None];
-	all.extend(Conflict::ALL.iter().copied().map(Some));
-	for c in all {
-		let on = c == current;
-		let label = c.map_or("Default", Conflict::as_str);
-		ui!(ui, chips =>
-			<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
-				aria-checked={if on { "true" } else { "false" }}
-				on:click={move |app: &mut Tern, _| {
-					touch::haptic(app, Haptic::Selection);
-					super::update(app, id, move |d| d.model.set_conflict(c));
-				}}>{label}</button>
-		);
-	}
-	ui!(ui, body => <p class="sqq-help">{tr!("sqlite.dialogs_edit_table_phone.the_primary_key_s_on_conflict_what")}</p>);
-}
-
-/// A switch row labeled `label` over `sub`.
-fn switch(
-	ui: &mut Ui<Tern>,
-	g: NodeId,
-	key: &'static str,
-	label: &str,
-	sub: &str,
-	on: bool,
-	f: impl Fn(&mut Tern, bool) + 'static,
-) -> NodeId {
-	let row = ui!(ui, g =>
-		<button class="sqq-row tp-press" type="button" role="switch"
-			aria-checked={if on { "true" } else { "false" }} data-key={key}>
-			<span class="sqq-col-l">
-				<span class="sqq-row-l">{label.to_owned()}</span>
-				<span class="sqq-row-s">{sub.to_owned()}</span>
-			</span>
-			<span class="sqq-sw" class:on={on} aria-hidden="true"><i/></span>
-		</button>
-	)
-	.root;
-	ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
-		touch::haptic(app, Haptic::Selection);
-		f(app, !on);
-	});
-	row
-}
-
-/// A text field row committing `what` of column `i` on blur.
-fn text_row(ui: &mut Ui<Tern>, g: NodeId, id: u64, i: usize, label: &str, what: Text, value: &str) {
-	let r = ui!(ui, g =>
-		<label class="sqq-row sqq-trow">
-			<span class="sqq-row-l">{label.to_owned()}</span>
-			<input ref=input class="sqq-tin" type="text" placeholder={tr!("sqlite.dialogs_edit_table_phone.none")} autocapitalize="off"
-				aria-label={label.to_owned()}
-				on:blur={move |app: &mut Tern, ev: &mut Event| {
-					let v = app.ui.input_value(ev.current).to_owned();
-					commit(app, id, i, what, &v);
-				}}/>
-		</label>
-	);
-	ui.set_input_value(r.input, value);
-}
-
 /// A text of column `i` committed: applied, or the rule's message shows.
 fn commit(app: &mut Tern, id: u64, i: usize, what: Text, value: &str) {
 	let value = value.to_owned();
@@ -811,141 +1257,6 @@ fn commit(app: &mut Tern, id: u64, i: usize, what: Text, value: &str) {
 		return;
 	}
 	super::update(app, id, move |d| d.model.set_text(i, what, &value).map(|_| ()));
-}
-
-/// The column page: name, type chips, constraints, default, check and the
-/// foreign key row.
-fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
-	let f = &d.model.table.fields[i];
-	let n = d.model.table.fields.len();
-	let page = ui!(ui, root => <div class="sqq-et-page sqq-push"/>).root;
-	phone_query::head(
-		ui,
-		page,
-		&f.name,
-		&tr!(
-			"sqlite.dialogs_edit_table_phone.column_value_of_n",
-			value = stencil_i18n::Arg::display(&(i + 1)),
-			n = stencil_i18n::Arg::display(&n)
-		),
-	);
-	let body = ui!(ui, page => <div class="sqq-et-body"/>).root;
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.name")}</h3>);
-	let name = ui!(ui, body =>
-		<input class="sqq-field" type="text" aria-label={tr!("sqlite.dialogs_edit_table_phone.column_name")} autocapitalize="off"
-			data-key="column-name"
-			on:blur={move |app: &mut Tern, ev: &mut Event| {
-				let v = app.ui.input_value(ev.current).trim().to_owned();
-				commit(app, id, i, Text::Name, &v);
-			}}/>
-	)
-	.root;
-	ui.set_input_value(name, &f.name);
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.type")}</h3>);
-	let chips = ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.type")}/>).root;
-	let mut types: Vec<String> = AFFINITIES.iter().map(|t| (*t).to_owned()).collect();
-	if !f.ty.is_empty() && !types.iter().any(|t| t.eq_ignore_ascii_case(&f.ty)) {
-		types.push(f.ty.clone());
-	}
-	for t in types {
-		let on = t.eq_ignore_ascii_case(&f.ty);
-		let v = t.clone();
-		ui!(ui, chips =>
-			<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
-				aria-checked={if on { "true" } else { "false" }} data-key={format!("type-{}", t.to_lowercase())}
-				on:click={move |app: &mut Tern, _| {
-					touch::haptic(app, Haptic::Selection);
-					let v = v.clone();
-					super::update(app, id, move |d| d.model.set_text(i, Text::Type, &v).map(|_| ()));
-				}}>{t}</button>
-		);
-	}
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.constraints")}</h3>);
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.constraints")}/>).root;
-	let m = &d.model;
-	let flags = [
-		(
-			Flag::NotNull,
-			"sw-not-null",
-			tr!("sqlite.dialogs_edit_table_phone.not_null"),
-			tr!("sqlite.dialogs_edit_table_phone.every_row_needs_a_value"),
-		),
-		(
-			Flag::PrimaryKey,
-			"sw-primary-key",
-			tr!("sqlite.dialogs_edit_table_phone.primary_key"),
-			tr!("sqlite.dialogs_edit_table_phone.identifies_each_row"),
-		),
-		(
-			Flag::Unique,
-			"sw-unique",
-			tr!("sqlite.dialogs_edit_table_phone.unique"),
-			tr!("sqlite.dialogs_edit_table_phone.no_two_rows_share_a_value"),
-		),
-	];
-	for (flag, key, label, sub) in flags {
-		switch(ui, g, key, &label, &sub, m.flag(i, flag), move |app, on| {
-			super::set_flag(app, id, i, flag, on);
-		});
-	}
-	if m.flag(i, Flag::PrimaryKey) {
-		switch(
-			ui,
-			g,
-			"sw-autoincrement",
-			&tr!("sqlite.dialogs_edit_table_phone.autoincrement"),
-			&tr!("sqlite.dialogs_edit_table_phone.new_rows_count_up_ids_never_reused"),
-			m.flag(i, Flag::AutoIncrement),
-			move |app, on| super::set_flag(app, id, i, Flag::AutoIncrement, on),
-		);
-	}
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.values")}/>).root;
-	text_row(
-		ui,
-		g,
-		id,
-		i,
-		"Default",
-		Text::Default,
-		&f.default_value().map_or_default(super::default_shown),
-	);
-	text_row(ui, g, id, i, "Check", Text::Check, f.check_expr().unwrap_or_default());
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.foreign_key")}</h3>);
-	let fk = m.table.foreign_key_for(&f.name);
-	let (target, clauses) = fk.map_or_else(
-		|| {
-			(
-				tr!("sqlite.dialogs_edit_table_phone.none_2").into_owned(),
-				tr!("sqlite.dialogs_edit_table_phone.points_at_another_table_s_row").into_owned(),
-			)
-		},
-		|fk| {
-			let col = fk.target_columns.first().cloned().unwrap_or_default();
-			(format!("{}.{col}", fk.table), fk.clauses.clone())
-		},
-	);
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.foreign_key")}/>).root;
-	ui!(ui, g =>
-		<button class="sqq-row tp-press" type="button" data-key="fk"
-			on:click={move |app: &mut Tern, _| ph(app, id, |d| d.ph.fk = true)}>
-			<span class="sqq-col-l">
-				<span class="sqq-row-l">{target}</span>
-				<span class="sqq-row-s mono">{clauses}</span>
-			</span>
-			<span class="sqq-chev" aria-hidden="true"><i:chev-r/></span>
-		</button>
-	);
-	if let Some(fk) = fk {
-		let table = d.model.table.name.clone();
-		ui!(ui, body => <p class="sqq-help">{meaning(&table, &fk.table, &fk.clauses)}</p>);
-	}
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.remove")}/>).root;
-	ui!(ui, g =>
-		<button class="sqq-row bad tp-press" type="button" data-key="remove-column"
-			on:click={move |app: &mut Tern, _| remove(app, id, i)}>
-			<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.remove_column")}</span>
-		</button>
-	);
 }
 
 /// The action foreign key `clauses` take `ON <what>` (`NO ACTION` without
@@ -1003,82 +1314,6 @@ fn capitalized(s: &str) -> String {
 		.map_or_default(|f| f.to_uppercase().chain(c).collect())
 }
 
-/// The foreign key page of column `i`: table chips, column chips, ON
-/// DELETE and ON UPDATE segments, what it means.
-fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
-	let f = &d.model.table.fields[i];
-	let (cur_table, cur_col, clauses) = super::current_of(d.model.table.foreign_key_for(&f.name));
-	let page = ui!(ui, root => <div class="sqq-et-page sqq-push"/>).root;
-	phone_query::head(ui, page, &tr!("sqlite.dialogs_edit_table_phone.foreign_key"), &f.name);
-	let body = ui!(ui, page => <div class="sqq-et-body"/>).root;
-	let tables = super::editor_tables(d);
-	let set = move |app: &mut Tern, target: Option<(String, String, String)>| {
-		touch::haptic(app, Haptic::Selection);
-		super::update(app, id, move |d| {
-			d.model.set_field_fk(i, target);
-			Ok(())
-		});
-	};
-	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.table")}</h3>);
-	let chips = ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.table")}/>).root;
-	for (t, _) in &tables {
-		let on = *t == cur_table;
-		let (t2, cl) = (t.clone(), clauses.clone());
-		ui!(ui, chips =>
-			<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
-				aria-checked={if on { "true" } else { "false" }}
-				on:click={move |app: &mut Tern, _| set(app, Some((t2.clone(), String::new(), cl.clone())))}>{t.clone()}</button>
-		);
-	}
-	if let Some((_, cols)) = tables.iter().find(|(t, _)| *t == cur_table) {
-		ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.column")}</h3>);
-		let chips =
-			ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.column")}/>).root;
-		for c in cols {
-			let on = *c == cur_col;
-			let (t2, c2, cl) = (cur_table.clone(), c.clone(), clauses.clone());
-			ui!(ui, chips =>
-				<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
-					aria-checked={if on { "true" } else { "false" }}
-					on:click={move |app: &mut Tern, _| set(app, Some((t2.clone(), c2.clone(), cl.clone())))}>{c.clone()}</button>
-			);
-		}
-		for what in ["DELETE", "UPDATE"] {
-			ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.on_value", value = stencil_i18n::Arg::display(&(what.to_lowercase())))}</h3>);
-			let seg = ui!(ui, body => <div class="sqq-chips" role="radiogroup"/>).root;
-			let now = action(&clauses, what);
-			for a in ACTIONS {
-				let on = a == now;
-				let other = if what == "DELETE" { "UPDATE" } else { "DELETE" };
-				let keep = action(&clauses, other);
-				let (t2, c2) = (cur_table.clone(), cur_col.clone());
-				ui!(ui, seg =>
-					<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
-						aria-checked={if on { "true" } else { "false" }}
-						on:click={move |app: &mut Tern, _| {
-							let mut parts = Vec::new();
-							for (w, v) in [(what, a), (other, keep)] {
-								if v != "NO ACTION" {
-									parts.push(tr!("sqlite.dialogs_edit_table_phone.on_w_v", w = stencil_i18n::Arg::display(&(w)), v = stencil_i18n::Arg::display(&(v))));
-								}
-							}
-							set(app, Some((t2.clone(), c2.clone(), parts.join(" "))));
-						}}>{a}</button>
-				);
-			}
-		}
-		let table = d.model.table.name.clone();
-		ui!(ui, body => <p class="sqq-help" role="status">{meaning(&table, &cur_table, &clauses)}</p>);
-		let g = ui!(ui, body => <div class="sqq-g"/>).root;
-		ui!(ui, g =>
-			<button class="sqq-row bad tp-press" type="button"
-				on:click={move |app: &mut Tern, _| set(app, None)}>
-				<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.remove_foreign_key")}</span>
-			</button>
-		);
-	}
-}
-
 /// Save / Create: an existing table first shows its rebuild with the rows
 /// it copies, then saves.
 fn ask_save(app: &mut Tern, id: u64) {
@@ -1122,19 +1357,26 @@ fn confirm_rebuild(app: &mut Tern, id: u64, table: &str, rows: Option<u64>) {
 	phone_sheet::open(
 		app,
 		Spec::new(tr!("sqlite.dialogs_edit_table_phone.save_table"))
+			.skins(crate::view::sqlite::PHONE_SKINS)
 			.sub(title.clone())
 			.dismiss(Dismiss::Cancel)
 			.at(Detent::Medium)
 			.class("sqq-plan"),
 		move |app, parts| {
 			let ui = &mut app.ui;
-			ui!(ui, parts.page =>
-				<p class="sqq-note" role="status">{tr!("sqlite.dialogs_edit_table_phone.title_sqlite_recreates_the_table_with_the", title = stencil_i18n::Arg::display(&(title)))}</p>
+			let note = ui.create(Tag::P);
+			ui.append(parts.page, note);
+			ui!(patch ui, note =>
+				<p class="sqq-note" role="status">{tr!("sqlite.dialogs_edit_table_phone.title_sqlite_recreates_the_table_with_the", title = stencil_i18n::Arg::display(&title))}</p>
 			);
-			ui!(ui, parts.page => <pre class="sqq-et-sql">{sql}</pre>);
-			phone_sheet::primary(ui, parts.foot, "Save", move |app| {
-				phone_sheet::close(app);
-				super::accept(app, id);
+			let pre = ui.create(Tag::Pre);
+			ui.append(parts.page, pre);
+			ui!(patch ui, pre => <pre class="sqq-et-sql">{sql}</pre>);
+			phone_sheet::primary(ui, parts.foot, "Save", move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::accept(app, id);
+				});
 			});
 		},
 	);

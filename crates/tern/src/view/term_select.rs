@@ -14,18 +14,35 @@
 //! (.96→1 and a fade), pages slide; it hides while a handle is dragged and
 //! comes back when it is let go or the selection is tapped.
 
+use std::rc::Rc;
+
 use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_platform::ShareData;
-use stencil_termview::{GridMenu, GridMut, TermHost, TouchSelect};
+use stencil_termview::{GridMenu, TouchSelect};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{NodeId, Tag, ui};
 
 use super::{
 	Tern,
 	commands::Command,
 	touch::{self, Haptic},
 };
+
+/// The phone edit menu's stylesheet (`styles/term-select.css`): the glass
+/// pill over a terminal's touch selection (`.ts-menu`), on the phone shell
+/// (`html.tn-phone`).
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
+	"term-select.css",
+	"../../styles/term-select.css",
+	tokens = "styles/sheets.tokens"
+);
+
+/// Registers the edit menu's [stylesheet](SHEET) with the window, once: the
+/// menu rebuilds under the phone shell, so the policy is window-wide.
+pub(in crate::view) fn install(app: &mut Tern) {
+	stencil_kit::add_sheets(&mut app.ui, &[SHEET]);
+}
 
 /// The edit menu's state.
 #[derive(Debug, Default)]
@@ -65,10 +82,19 @@ pub fn event(app: &mut Tern, id: u64, what: TouchSelect) {
 /// grid `id` (shell integration's marks) and shows the handles and the
 /// menu. False when no block's marks show.
 pub fn select_output(app: &mut Tern, id: u64) -> bool {
-	let selected = match TermHost::grid(app, id) {
-		Some(GridMut { ui, grid, term: Some(term) }) => grid.touch_select_output(ui, term),
-		_ => false,
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return false;
 	};
+	let Tern { ui, session, .. } = app;
+	let selected = session
+		.pane_mut(id)
+		.and_then(|p| p.term.as_mut())
+		.and_then(|term| {
+			handle.with_term(ui, Some(term), |grid, ui, term| {
+				term.is_some_and(|t| grid.touch_select_output(ui, t))
+			})
+		})
+		.unwrap_or(false);
 	if selected {
 		show(app, id);
 	}
@@ -98,15 +124,21 @@ fn close(app: &mut Tern) {
 /// Drops grid `id`'s touch selection and the menu.
 fn end(app: &mut Tern, id: u64) {
 	close(app);
-	if let Some(GridMut { ui, grid, term }) = TermHost::grid(app, id) {
-		grid.end_touch_select(ui, term);
+	if let Some(handle) = app.stage.grid_handle(id) {
+		let Tern { ui, session, .. } = app;
+		let term = session.pane_mut(id).and_then(|p| p.term.as_mut());
+		handle.with_term(ui, term, |grid, ui, term| grid.end_touch_select(ui, term));
 	}
 }
 
 /// Shows the menu's first page over grid `id`'s touch selection.
 fn show(app: &mut Tern, id: u64) {
 	close(app);
-	let Some(anchor) = app.stage.grid_mut(id).and_then(|g| g.selection_anchor()) else {
+	let Some(anchor) = app
+		.stage
+		.grid(&app.ui, id)
+		.and_then(|g| g.selection_anchor())
+	else {
 		return;
 	};
 	let pane = app.session.mirror_host(id).unwrap_or(id);
@@ -118,16 +150,16 @@ fn show(app: &mut Tern, id: u64) {
 		tr!("phone.term_select.find_selection", short = short, suffix = if more { "…" } else { "" })
 	});
 	let ui = &mut app.ui;
-	let r = ui!(ui, anchor =>
+	let (mut one, mut two) = (NodeId::default(), NodeId::default());
+	let root = ui!(retain ui, anchor =>
 		<div class="ts-menu">
 			<div class="ts-pill" role="menu" aria-label={tr!("phone.term_select.edit")}
-				on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
-				<div ref=one class="ts-page"/>
-				<div ref=two class="ts-page"/>
+				on:pointerdown={|_, ev| ev.keep_focus()}>
+				<div ref={&mut one} class="ts-page"/>
+				<div ref={&mut two} class="ts-page"/>
 			</div>
 		</div>
 	);
-	let (one, two) = (r.one, r.two);
 	item(app, one, &tr!("phone.term_select.copy"), "ts-copy", move |app| {
 		if super::keys::copy(app, id) {
 			touch::haptic(app, Haptic::Success);
@@ -139,13 +171,27 @@ fn show(app: &mut Tern, id: u64) {
 		Command::Paste.run(app);
 	});
 	item(app, one, &tr!("phone.term_select.select_line"), "ts-line", move |app| {
-		if let Some(GridMut { ui, grid, term: Some(term) }) = TermHost::grid(app, id) {
-			grid.touch_select_line(ui, term);
+		if let Some(handle) = app.stage.grid_handle(id) {
+			let Tern { ui, session, .. } = app;
+			if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+				handle.with_term(ui, Some(term), |grid, ui, term| {
+					if let Some(term) = term {
+						grid.touch_select_line(ui, term);
+					}
+				});
+			}
 		}
 	});
 	item(app, one, &tr!("phone.term_select.select_block"), "ts-block", move |app| {
-		if let Some(GridMut { ui, grid, term: Some(term) }) = TermHost::grid(app, id) {
-			grid.touch_select_block(ui, term);
+		if let Some(handle) = app.stage.grid_handle(id) {
+			let Tern { ui, session, .. } = app;
+			if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+				handle.with_term(ui, Some(term), |grid, ui, term| {
+					if let Some(term) = term {
+						grid.touch_select_block(ui, term);
+					}
+				});
+			}
 		}
 	});
 	arrow(app, one, &tr!("phone.term_select.more"), "next", move |app| page(app, 2));
@@ -173,7 +219,7 @@ fn show(app: &mut Tern, id: u64) {
 				.phone_ui
 				.term_select
 				.menu
-				.map_or_default(|m| app.ui.rect(m.root));
+				.map_or_default(|m| app.ui.rect(m.root).raw());
 			close(app);
 			let anchor = at;
 			app.system
@@ -185,7 +231,7 @@ fn show(app: &mut Tern, id: u64) {
 			.phone_ui
 			.term_select
 			.menu
-			.map_or_default(|m| app.ui.rect(m.root));
+			.map_or_default(|m| app.ui.rect(m.root).raw());
 		close(app);
 		let c = at.center();
 		let selection_url = app
@@ -197,8 +243,7 @@ fn show(app: &mut Tern, id: u64) {
 		super::menus::pane_menu(app, pane, menu);
 	});
 	app.ui.set_attr(two, "hidden", true);
-	app.phone_ui.term_select.menu =
-		Some(Menu { pane: id, root: r.root, pages: [one, two], page: 1 });
+	app.phone_ui.term_select.menu = Some(Menu { pane: id, root, pages: [one, two], page: 1 });
 }
 
 /// Whether the system can share text here (`System::share` does nothing
@@ -209,30 +254,42 @@ const SHARES: bool = !cfg!(any(target_os = "android", target_os = "linux"));
 /// ⋯ glyph instead of the label) to page `page`, running `run`.
 fn item(app: &mut Tern, page: NodeId, label: &str, class: &str, run: impl Fn(&mut Tern) + 'static) {
 	let ui = &mut app.ui;
-	let node = if class == "ts-more" {
-		ui!(ui, page =>
+	let run = Rc::new(run);
+	let node = ui.create(Tag::Button);
+	ui.append(page, node);
+	if class == "ts-more" {
+		ui!(patch ui, node =>
 			<button class="ts-item ts-icon tp-press" role="menuitem" aria-label={label.to_owned()}
-				on:click={move |app: &mut Tern, _| run(app)}><i:more/></button>
-		)
-		.root
+				on:click={move |doc, _| {
+					let run = Rc::clone(&run);
+					super::defer(doc, move |app| run(app));
+				}}><i:more/></button>
+		);
 	} else {
-		ui!(ui, page =>
+		ui!(patch ui, node =>
 			<button class="ts-item tp-press" role="menuitem"
-				on:click={move |app: &mut Tern, _| run(app)}>{label}</button>
-		)
-		.root
-	};
+				on:click={move |doc, _| {
+					let run = Rc::clone(&run);
+					super::defer(doc, move |app| run(app));
+				}}>{label}</button>
+		);
+	}
 	ui.toggle_class(node, class, true);
 }
 
 /// Adds the paging arrow (`dir`: `next` or `prev`) to page `page`.
 fn arrow(app: &mut Tern, page: NodeId, label: &str, dir: &str, run: impl Fn(&mut Tern) + 'static) {
 	let ui = &mut app.ui;
-	let b = ui!(ui, page =>
+	let run = Rc::new(run);
+	let b = ui.create(Tag::Button);
+	ui.append(page, b);
+	ui!(patch ui, b =>
 		<button class="ts-item ts-icon ts-arrow tp-press" role="menuitem" aria-label={label.to_owned()}
-			on:click={move |app: &mut Tern, _| run(app)}><i:chev-r/></button>
-	)
-	.root;
+			on:click={move |doc, _| {
+				let run = Rc::clone(&run);
+				super::defer(doc, move |app| run(app));
+			}}><i:chev-r/></button>
+	);
 	ui.toggle_class(b, dir, true);
 }
 

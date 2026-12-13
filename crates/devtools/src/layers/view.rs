@@ -13,7 +13,7 @@ use stencil_kit::{
 	Empty, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
 };
 use stencil_ui::{
-	Event, EventKind, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
+	Document, Event, EventKind, NodeId, PaintCx, Painted, Tag, VarColor,
 	color::Rgba,
 	gfx::{Paint, Radii, Rect, Size, Vec2},
 	ui,
@@ -22,8 +22,8 @@ use stencil_ui::{
 use super::{Layer, Request};
 use crate::{
 	link::{Highlight, Request as Top, Tab},
-	perf::view::{el, set_hidden, text},
-	view::{Front, Hosts},
+	perf::view::{el, set_hidden},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// What the minimap painter draws.
@@ -84,46 +84,52 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Layers);
-		let r = ui!(ui, host =>
+		let (mut count, mut empty, mut body, mut tree, mut map, mut title, mut detail) =
+			Default::default();
+		let root = ui!(retain ui, host =>
 			<div class="dt-layers">
 				<div class="dt-toolbar lyr-bar" role="toolbar" aria-label={tr!("layers.layers")}>
 					<button class="dt-tool" title={tr!("layers.refresh_layers")} aria-label={tr!("layers.refresh_layers")}
-						on:click={|dt: &mut Front, _| dt.send(Top::Layers(Request::Refresh))}><i:repeat/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Top::Layers(Request::Refresh)))}><i:repeat/></button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<span ref=count class="lyr-count" role="status"/>
+					<span ref={&mut count} class="lyr-count" role="status"/>
 				</div>
-				<div ref=empty/>
-				<div ref=body class="lyr-body" hidden="true">
-					<div ref=tree class="lyr-tree" role="tree" aria-label={tr!("layers.layers")} tabindex="0"/>
+				<div ref={&mut empty}/>
+				<div ref={&mut body} class="lyr-body" hidden="true">
+					<div ref={&mut tree} class="lyr-tree" role="tree" aria-label={tr!("layers.layers")} tabindex="0"/>
 					<aside class="lyr-side">
-						<div ref=map class="lyr-map" role="img" aria-label={tr!("layers.layer_rects_over_the_viewport")}/>
-						<h3 ref=title class="lyr-title">{tr!("layers.no_layer_selected")}</h3>
-						<dl ref=detail class="lyr-detail"/>
+						<div ref={&mut map} class="lyr-map" role="img" aria-label={tr!("layers.layer_rects_over_the_viewport")}/>
+						<h3 ref={&mut title} class="lyr-title">{tr!("layers.no_layer_selected")}</h3>
+						<dl ref={&mut detail} class="lyr-detail"/>
 					</aside>
 				</div>
 			</div>
 		);
-		Empty::<Front>::default()
+		Empty::default()
 			.body(tr!("layers.empty"))
 			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
-			.mount_into(ui, r.empty);
+			.mount_into(ui, empty);
 		let map_data = Rc::new(RefCell::new(Map::default()));
-		ui.set_painted(r.map, MapPainted(Rc::clone(&map_data)));
-		ui.on(r.tree, EventKind::PointerLeave, |dt: &mut Front, _| hover(dt, None));
-		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
+		ui.set_painted(map, MapPainted(Rc::clone(&map_data)));
+		ui.on(tree, EventKind::PointerLeave, |doc, _| {
+			with_front(doc, |doc, dt| hover(doc, dt, None));
+		});
+		ui.on(tree, EventKind::KeyDown, |doc, ev| {
+			with_front(doc, |doc, dt| key(doc, dt, ev));
+		});
 		Self {
-			root: r.root,
-			count: r.count,
-			empty: r.empty,
-			body: r.body,
-			tree: r.tree,
+			root,
+			count,
+			empty,
+			body,
+			tree,
 			rows: Vec::new(),
-			map: r.map,
+			map,
 			map_data,
-			detail: r.detail,
-			title: r.title,
+			detail,
+			title,
 			selected: None,
 			nav: TreeNav::default(),
 			selection: Selection::new(),
@@ -133,7 +139,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		if dt.view().tab != Tab::Layers {
 			return;
 		}
@@ -142,10 +148,10 @@ impl Panel {
 			return;
 		}
 		dt.panels.layers.seen = version;
-		let Front { ui, panels, link, .. } = dt;
+		let link = Rc::clone(&dt.link);
 		let link = link.borrow();
 		let model = &link.model.layers;
-		let p = &mut panels.layers;
+		let p = &mut dt.panels.layers;
 		let n = model.layers.len();
 		let label = tr!("layers.count", layers = n);
 		ui.set_text(p.count, &label);
@@ -163,8 +169,12 @@ impl Panel {
 				el(ui, row, Tag::Span, "lyr-why"),
 				el(ui, row, Tag::Span, "lyr-size"),
 			];
-			ui.on(row, EventKind::PointerEnter, move |dt: &mut Front, _| hover(dt, Some(i)));
-			ui.on(row, EventKind::Click, move |dt: &mut Front, _| select(dt, i));
+			ui.on(row, EventKind::PointerEnter, move |doc, _| {
+				with_front(doc, |doc, dt| hover(doc, dt, Some(i)));
+			});
+			ui.on(row, EventKind::Click, move |doc, _| {
+				with_front(doc, |doc, dt| select(doc, dt, i));
+			});
 			p.rows.push(Row { row, cells });
 		}
 		for (i, row) in p.rows.iter().enumerate() {
@@ -201,7 +211,7 @@ impl Panel {
 	}
 
 	/// Marks the selected row and fills the detail pane.
-	fn show_selection(&self, ui: &mut Ui<Front>, layers: &[Layer]) {
+	fn show_selection(&self, ui: &mut Document, layers: &[Layer]) {
 		if let Some(i) = self.selected {
 			ui.set_attr(self.tree, "aria-activedescendant", format!("tree-{:?}-{i}", self.tree));
 		} else {
@@ -219,8 +229,13 @@ impl Panel {
 			map.hovered = self.hovered;
 		}
 		ui.mark_paint(self.map);
-		ui.clear_children(self.detail);
 		let Some((i, layer)) = self.selected.and_then(|i| layers.get(i).map(|l| (i, l))) else {
+			ui.reconcile_children(
+				self.detail,
+				std::iter::empty::<(NodeId, usize, ())>(),
+				|_, _, _, _| unreachable!(),
+				|_, _, _, _| {},
+			);
 			ui.set_text(self.title, &tr!("layers.select_layer"));
 			return;
 		};
@@ -268,16 +283,39 @@ impl Panel {
 					.map_or_else(|| tr!("layers.inherited").into_owned(), n),
 			),
 		];
-		for (label, value) in rows {
-			text(ui, self.detail, "lyr-dt", &label);
-			let dd = text(ui, self.detail, "lyr-dd", &value);
-			ui.toggle_class(dd, "dim", value == none_label);
-		}
+		let detail = self.detail;
+		let items: Vec<_> = rows
+			.into_iter()
+			.enumerate()
+			.flat_map(|(idx, (label, value))| {
+				let dim = value == none_label;
+				[
+					(detail, idx * 2, ("lyr-dt", label, false)),
+					(detail, idx * 2 + 1, ("lyr-dd", value.into(), dim)),
+				]
+			})
+			.collect();
+		ui.reconcile_children(
+			detail,
+			items,
+			|doc, parent, _, (class, val, dim)| {
+				let node = doc.create(Tag::Span);
+				doc.add_class(node, class);
+				doc.toggle_class(node, "dim", *dim);
+				doc.append_text(node, val);
+				doc.append(parent, node);
+				node
+			},
+			|doc, node, _, (_, val, dim)| {
+				doc.toggle_class(node, "dim", *dim);
+				doc.set_text(node, val);
+			},
+		);
 	}
 }
 
 /// Highlights layer `i` in the inspected window (or nothing).
-fn hover(dt: &mut Front, i: Option<usize>) {
+fn hover(ui: &mut Document, dt: &mut FrontState, i: Option<usize>) {
 	if dt.panels.layers.hovered == i {
 		return;
 	}
@@ -293,31 +331,33 @@ fn hover(dt: &mut Front, i: Option<usize>) {
 		})
 	};
 	dt.send(Top::Highlight(highlight));
-	refresh_selection(dt);
+	refresh_selection(ui, dt);
 }
 
 /// Selects layer `i`.
-fn select(dt: &mut Front, i: usize) {
+fn select(ui: &mut Document, dt: &mut FrontState, i: usize) {
 	dt.panels.layers.selected = Some(i);
 	dt.panels.layers.selection.select_only(i);
-	refresh_selection(dt);
+	refresh_selection(ui, dt);
 }
 
 /// Shows the selection and the hover after they changed.
-fn refresh_selection(dt: &mut Front) {
-	let Front { ui, panels, link, .. } = dt;
+fn refresh_selection(ui: &mut Document, dt: &mut FrontState) {
+	let link = Rc::clone(&dt.link);
 	let link = link.borrow();
-	panels.layers.show_selection(ui, &link.model.layers.layers);
+	dt.panels
+		.layers
+		.show_selection(ui, &link.model.layers.layers);
 }
 
 /// Navigates the visible layer tree.
-fn key(dt: &mut Front, ev: &mut Event) {
+fn key(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
 	let Some(key) = ev.key else { return };
 	let action = {
-		let Front { ui, panels, link, .. } = dt;
+		let link = Rc::clone(&dt.link);
 		let link = link.borrow();
 		let layers = &link.model.layers.layers;
-		let p = &mut panels.layers;
+		let p = &mut dt.panels.layers;
 		let keys: Vec<_> = (0..layers.len()).collect();
 		let labels: Vec<_> = layers.iter().enumerate().map(|(i, l)| l.label(i)).collect();
 		let rows: Vec<_> = layers
@@ -350,7 +390,7 @@ fn key(dt: &mut Front, ev: &mut Event) {
 	};
 	match action {
 		TreeNavAction::Move(next) => {
-			select(dt, next);
+			select(ui, dt, next);
 			let rect = dt
 				.model()
 				.layers
@@ -383,7 +423,7 @@ impl Painted for MapPainted {
 		{
 			color.sync(cx.style, var);
 		}
-		let r = cx.content;
+		let r = cx.content.raw();
 		let Size { w: vw, h: vh } = map.viewport;
 		if vw <= 0.0 || vh <= 0.0 || r.w <= 0.0 || r.h <= 0.0 {
 			return;

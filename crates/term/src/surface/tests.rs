@@ -2560,3 +2560,56 @@ fn a_part_prop_decides_alone_and_omps_roles_stand_in_without_one() {
 	assert_eq!(prompts, [true, false, true, true, false, false]);
 	assert!(part::model(get("chip")) && !part::model(get("own-bar")));
 }
+
+#[test]
+fn a_document_read_anew_at_the_same_sequence_is_a_revision_no_reader_has_seen() {
+	let open = |text: &str| {
+		let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+		s.feed(&msg("o", &json!({"id": "s1"})));
+		s.feed(&msg("f", &regions()));
+		s.feed(&msg(
+			"f",
+			&json!({"sf": "s1", "s": 1, "ops": [
+				["add", "a", "main", null, {"id": "a", "k": "text", "p": {"text": text}}],
+			]}),
+		));
+		s
+	};
+	let (mut first, second) = (open("one"), open("two"));
+	let (a, b) = (doc_of(&first), doc_of(&second));
+	let (na, nb) = (a.get("a").expect("a"), b.get("a").expect("a"));
+	assert_eq!(na.version(), nb.version(), "the same ops stamp the same sequence");
+	let (ea, eb) = (a.node_epoch(na), b.node_epoch(nb));
+	assert_ne!(ea, eb, "the instance tells them apart");
+	assert!(eb.newer_than(Some(ea)) && ea.newer_than(Some(eb)), "neither reader saw the other");
+	assert_eq!(eb.baseline(Some(ea)), None, "no incremental read across instances");
+	assert_ne!(ea.stamp(), eb.stamp(), "a u64 cache keyed by the stamp draws again");
+	assert_eq!(ea.stamp(), a.node_epoch(na).stamp(), "equal revisions stamp alike");
+	assert!(eb.newer_than(None));
+
+	// Within an instance, sequences order revisions.
+	let one = first.save();
+	first.feed(&msg("f", &json!({"sf": "s1", "s": 2, "ops": [["set", "a", {"text": "uno"}]]})));
+	let doc = doc_of(&first);
+	let later = doc.node_epoch(doc.get("a").expect("a"));
+	assert!(later.newer_than(Some(ea)) && !ea.newer_than(Some(later)));
+	assert!(!later.newer_than(Some(later)));
+	assert_eq!(later.baseline(Some(ea)), Some(ea));
+	assert_eq!(ea.next().map(|e| e.instance()), Some(ea.instance()));
+
+	// A snapshot restored is another instance, whatever its sequence.
+	let copy = Screen::restore(&first.save(), Config::default()).expect("restores");
+	let restored = copy.surfaces().iter().last().expect("s1").doc();
+	let back = restored.node_epoch(restored.get("a").expect("a"));
+	assert!(back.newer_than(Some(later)));
+	assert_eq!(back.baseline(Some(later)), None);
+	assert_ne!(back.stamp(), later.stamp());
+	// Replays of two snapshots of other contents stamp identical sequences:
+	// only the instance keeps a view from taking one for the other.
+	let earlier = Screen::restore(&one, Config::default()).expect("restores");
+	let replayed = earlier.surfaces().iter().last().expect("s1").doc();
+	let node = replayed.get("a").expect("a");
+	assert_eq!(node.version(), restored.get("a").expect("a").version());
+	assert_ne!(replayed.node_epoch(node), back);
+	assert_ne!(node.prop("text"), restored.get("a").expect("a").prop("text"));
+}

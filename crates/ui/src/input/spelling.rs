@@ -541,7 +541,7 @@ mod tests {
 
 	use super::SpellChecker;
 	use crate::{
-		AttrValue, Document, Event, EventKind, InputEvent, NodeId, Tag, Ui,
+		AttrValue, Document, Event, EventKind, InputEvent, NodeId, Tag,
 		input::{EditCommand, handle},
 		paint::Hits,
 	};
@@ -578,18 +578,12 @@ mod tests {
 	}
 
 	struct App {
-		ui:     Ui<Self>,
-		inputs: usize,
-	}
-
-	impl crate::HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
+		ui:     Document,
+		inputs: std::rc::Rc<std::cell::Cell<usize>>,
 	}
 
 	fn send(app: &mut App, event: InputEvent) {
-		handle(app, event, &|_: &Document, _: f32, _: f32| Hits::default());
+		handle(&mut app.ui, event, &|_: &Document, _: f32, _: f32| Hits::default());
 	}
 
 	fn command(app: &mut App, command: EditCommand) {
@@ -603,12 +597,14 @@ mod tests {
 	/// A focused `<input>` checked against `words`, counting its `Input`
 	/// events.
 	fn field(words: &'static [&'static str]) -> (App, NodeId) {
-		let mut app = App { ui: Ui::new(), inputs: 0 };
+		let mut app =
+			App { ui: Document::new(), inputs: std::rc::Rc::new(std::cell::Cell::new(0)) };
 		let input = app.ui.create(Tag::Input);
 		let body = app.ui.body();
 		app.ui.append(body, input);
+		let inputs = app.inputs.clone();
 		app.ui
-			.on(input, EventKind::Input, |app: &mut App, _: &mut Event| app.inputs += 1);
+			.on(input, EventKind::Input, move |_, _: &mut Event| inputs.set(inputs.get() + 1));
 		app.ui.set_spell_checker(Some(Arc::new(Words(words))));
 		app.ui.focus(input);
 		(app, input)
@@ -624,7 +620,7 @@ mod tests {
 
 	#[test]
 	fn spellcheck_attribute_and_input_types_decide_which_fields_are_checked() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		let body = ui.body();
 		let mut field = |tag, attrs: &[(&str, AttrValue)], parent| {
 			let node = ui.create(tag);
@@ -739,13 +735,13 @@ mod tests {
 		text(&mut app, "helo world");
 		app.ui.check_spelling_now();
 		let misspelling = app.ui.misspellings(input).remove(0);
-		app.inputs = 0;
+		app.inputs.set(0);
 		assert!(
 			app.ui
 				.replace_misspelling(input, misspelling.range, "hello")
 		);
-		Ui::dispatch_pending(&mut app);
-		assert_eq!(app.inputs, 1);
+		app.ui.dispatch_pending();
+		assert_eq!(app.inputs.get(), 1);
 		assert_eq!(app.ui.input_value(input), "hello world");
 		assert!(shown(&app, input).is_empty());
 

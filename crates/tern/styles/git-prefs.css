@@ -3,6 +3,9 @@
    and its add form, the AI key, the sparse checkout editor and the loading
    spinner of the repository sections. */
 
+@layer defaults;
+
+@scope (.pf) {
 .pf-ctl.wide {
 	.pp {
 		flex: 1;
@@ -161,4 +164,5 @@
 	to {
 		transform: rotate(360deg);
 	}
+}
 }

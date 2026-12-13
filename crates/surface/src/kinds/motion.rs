@@ -40,12 +40,12 @@ use std::{
 use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_term::{
-	Document, Kind, Node,
+	Document as SurfaceDocument, Kind, Node,
 	surface::part::{self, Chat},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui, color::Rgba, css::Property, gfx,
+	Document, NodeId, PaintCx, Painted, Retention, Tag, color::Rgba, css::Property, gfx,
 };
 
 use crate::{
@@ -112,7 +112,7 @@ struct Drawn {
 
 /// Draws `elapsed` node `node` into `el` and keeps its clock: in the format
 /// a kind asked for it ([`reformat`]), else the one it was sent with.
-fn elapsed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
+fn elapsed(cx: &mut Cx<'_>, node: &Node, el: NodeId) {
 	let p = Props(node.props());
 	let sent = p.num("age").unwrap_or(0.0);
 	// The age advanced by the screen clock since it arrived, so a redraw
@@ -156,7 +156,7 @@ fn elapsed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 /// with (`None`: as sent again), now and on every redraw until asked
 /// otherwise or the node goes: for a kind whose line has no room for the
 /// sent form (the tray's tight cards, [`crate::tray`]).
-pub(crate) fn reformat<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, format: Option<Format>) {
+pub(crate) fn reformat(cx: &mut Cx<'_>, id: &str, format: Option<Format>) {
 	let was = match format {
 		Some(f) => cx.st.clocks.formats.insert(id.to_owned(), f),
 		None => cx.st.clocks.formats.remove(id),
@@ -177,10 +177,7 @@ pub(crate) fn reformat<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, format: Option<Fo
 }
 
 /// Builds or patches a motion node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	match node.kind() {
 		Kind::Spinner => spinner(cx, node, p, m),
@@ -213,23 +210,28 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Draws a spinner (see the module docs).
-fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Mounted) {
+fn spinner(cx: &mut Cx<'_>, node: &Node, p: Props<'_>, m: &mut Mounted) {
 	let style = indicator_style(cx.doc(), node, p, cx.st.look.fold_work);
 	let spans = p.text("label");
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	let d = m.state::<Drawn>();
-	if d.style != style {
-		ui.clear_children(el);
-		indicator(ui, el, style);
-		let label = ui.create(Tag::Span);
-		ui.add_class(label, "lbl");
-		// Hidden until spans arrive, so an unlabeled spinner adds no gap.
-		ui.add_class(label, "sf-hidden");
-		ui.append(el, label);
-		d.label = Some(label);
+	if d.style != style || d.label.is_none() {
+		ui.reconcile_children(
+			el,
+			[(el, style.to_owned(), ())],
+			|ui, parent, style, _| indicator(ui, parent, style),
+			|_, _, _, _| {},
+		);
+		if d.label.is_none() {
+			let label = ui.create(Tag::Span);
+			ui.add_class(label, "lbl");
+			// Hidden until spans arrive, so an unlabeled spinner adds no gap.
+			ui.add_class(label, "sf-hidden");
+			ui.append(el, label);
+			d.label = Some(label);
+		}
 		style.clone_into(&mut d.style);
-		d.spans.clear();
 	}
 	if d.spans != spans
 		&& let Some(label) = d.label
@@ -257,7 +259,7 @@ fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 /// that the starburst of a chat's working row is the Spindle `mark`, and a
 /// thought's (role `omp.thinking.spin`) a breathing `brain` under *Fold tool
 /// calls* (`fold`), as the fold's thought lines read.
-fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>, fold: bool) -> &'a str {
+fn indicator_style<'a>(doc: &SurfaceDocument, node: &Node, p: Props<'a>, fold: bool) -> &'a str {
 	let style = p.str("style").unwrap_or("braille");
 	if style == "starburst" && in_working_row(doc, node) {
 		"mark"
@@ -269,7 +271,7 @@ fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>, fold: bool) ->
 }
 
 /// Whether `node` sits in a chat's working row (chat part `working`).
-fn in_working_row(doc: &Document, node: &Node) -> bool {
+fn in_working_row(doc: &SurfaceDocument, node: &Node) -> bool {
 	node
 		.parent()
 		.and_then(|id| doc.get(id))
@@ -277,7 +279,7 @@ fn in_working_row(doc: &Document, node: &Node) -> bool {
 }
 
 /// Appends the indicator for spinner `style` to `el`.
-fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
+fn indicator(ui: &mut Document, el: NodeId, style: &str) -> NodeId {
 	let frames = match style {
 		"dots" => {
 			let dots = ui.create(Tag::Span);
@@ -288,7 +290,7 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 				ui.append(dots, dot);
 			}
 			ui.append(el, dots);
-			return;
+			return dots;
 		},
 		"orbit" => {
 			let ring = ui.create(Tag::Span);
@@ -297,19 +299,16 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 			let dot = ui.create(Tag::I);
 			ui.append(ring, dot);
 			ui.append(el, ring);
-			return;
+			return ring;
 		},
-		"mark" => {
-			mark(ui, el);
-			return;
-		},
+		"mark" => return mark(ui, el),
 		"brain" => {
 			let brain = ui.create(Tag::Span);
 			ui.add_class(brain, "sf-brain");
 			ui.set_attr(brain, "aria-hidden", "true");
 			chips::append_icon(ui, brain, Icon::Brain);
 			ui.append(el, brain);
-			return;
+			return brain;
 		},
 		"starburst" => STARBURST,
 		_ => BRAILLE,
@@ -327,6 +326,7 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 	}
 	ui.append(window, strip);
 	ui.append(el, window);
+	window
 }
 
 /// The start of a Spindle loop begun at `now`: the loop frame boundary at or
@@ -340,7 +340,7 @@ fn loop_start(now: f64) -> f64 {
 /// Appends the Spindle mark to `el`: a `span.sf-spindle` drawn by
 /// [`paint_spindle`], its loop starting on the frame grid before now
 /// ([`loop_start`]).
-fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+fn mark(ui: &mut Document, el: NodeId) -> NodeId {
 	let mark = ui.create(Tag::Span);
 	ui.add_class(mark, "sf-spindle");
 	ui.set_attr(mark, "aria-hidden", "true");
@@ -349,6 +349,7 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	ui.append(el, mark);
 	// Its repaint every loop frame records it alone.
 	ui.set_retention(mark, Retention::FRAGMENT);
+	mark
 }
 
 /// A Spindle mark's paint state.
@@ -366,7 +367,10 @@ impl Painted for Spindle {
 	}
 
 	/// Never culled: its antialiasing margin may reach past the box.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -460,7 +464,7 @@ fn frame_key(frame: u32, color: Rgba, k: f32, phase: Vec2) -> u64 {
 /// mark then only replays them as one image per paint, moving or not
 /// ([`Spindle::phase`]).
 fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
-	let r = cx.content;
+	let r = cx.content.raw();
 	let s = cx.scale;
 	if r.w <= 0.0 || r.h <= 0.0 || s <= 0.0 {
 		return;
@@ -633,7 +637,7 @@ fn draw_spindle(pix: &mut tiny_skia::PixmapMut<'_>, t: f64, ink: Rgba, k: f32, o
 /// Draws a shimmer label: its token spans inside one sweep, the palette as
 /// `--sh-lo`/`--sh-mid`/`--sh-hi`; in omp's working row, into a fragment of
 /// its own (see the module docs).
-fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Mounted) {
+fn shimmer(cx: &mut Cx<'_>, node: &Node, p: Props<'_>, m: &mut Mounted) {
 	let spans = p.spans_or_text();
 	let mode = if p.str("mode") == Some("kitt") {
 		"kitt"
@@ -667,14 +671,13 @@ fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 	}
 	// A new label where the CSS asks for a swap (omp's working intent): the
 	// old text stays over the new while it leaves.
-	let swap = if d.spans.is_empty() || d.style != mode {
-		None
-	} else {
-		view::swap_text(ui, el)
-	};
-	match swap {
-		Some((was, ms)) => cx.st.linger(ui, was, ms),
-		None => ui.clear_children(el),
+	let swapped = !d.spans.is_empty() && d.style == mode && view::swap_text(ui, el);
+	if !swapped {
+		for c in ui.children(el).to_vec() {
+			if ui.node(c).pseudo.is_none() {
+				ui.remove(c);
+			}
+		}
 	}
 	let sweep = ui.create(Tag::Span);
 	text::effect(ui, sweep, "shimmer");
@@ -693,7 +696,7 @@ fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 }
 
 /// Draws a progress bar.
-fn progress<A: HasUi>(ui: &mut Ui<A>, p: Props<'_>, m: &mut Mounted) {
+fn progress(ui: &mut Document, p: Props<'_>, m: &mut Mounted) {
 	let el = m.el;
 	let d = m.state::<Progress>();
 	let (fill, label) = if let (Some(fill), Some(label)) = (d.fill, d.label) {

@@ -26,9 +26,11 @@ use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, TimerId, Ui, ui};
+use stencil_ui::{Document, NodeId, TimerId, ui};
 
 use super::Tern;
+#[cfg(desktop)]
+use super::services::Capability;
 use crate::{
 	daemon::{
 		client::{Client, Recorded, Recording},
@@ -67,6 +69,11 @@ pub struct Recorder {
 	uploads:   Vec<flume::Receiver<Uploaded>>,
 }
 
+#[cfg(desktop)]
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Recordings], poll_uploads);
+}
+
 /// What the pill shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Look {
@@ -80,100 +87,76 @@ enum Look {
 	Uploading,
 }
 
-/// A pane's floating recording control (`.tn-rec`), rebuilt when what it
-/// shows changes.
+#[derive(Clone)]
+struct PillAction(u64, RecordAction);
+
+/// A pane's floating recording control (`.tn-rec`).
 pub struct Pill {
-	/// Where it mounts (`.tn-rec-host`, in the pane's body).
+	/// Where the control and its timer live.
 	host:  NodeId,
-	/// What it shows.
-	shown: Option<Look>,
-	/// Its time (`.tn-rec-time`).
-	time:  Option<NodeId>,
-	/// The time's next tick.
 	timer: Option<TimerId>,
 }
 
 impl Pill {
 	/// An empty control in `body`.
-	pub fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Self {
-		let host = ui!(ui, body => <div class="tn-rec-host"/>).root;
-		Self { host, shown: None, time: None, timer: None }
+	pub fn mount(ui: &mut Document, body: NodeId) -> Self {
+		let host = ui!(retain ui, body => <div class="tn-rec-host"/>);
+		ui.on_action::<PillAction>(host, |doc, action| {
+			let PillAction(id, action) = action.clone();
+			super::defer(doc, move |app| act(app, id, action));
+			true
+		});
+		Self { host, timer: None }
 	}
 
 	/// Shows `look` for pane `id`, its recording at `elapsed`.
-	fn show(&mut self, ui: &mut Ui<Tern>, id: u64, look: Option<Look>, elapsed: Duration) {
-		if self.shown != look {
-			self.rebuild(ui, id, look);
-		}
-		self.set_time(ui, id, look, elapsed);
-	}
-
-	/// Mounts the control for `look` (none: nothing).
-	fn rebuild(&mut self, ui: &mut Ui<Tern>, id: u64, look: Option<Look>) {
-		if let Some(timer) = self.timer.take() {
-			ui.cancel_timer(timer);
-		}
-		ui.clear_children(self.host);
-		self.shown = look;
-		self.time = None;
-		let Some(look) = look else {
-			return;
-		};
-		let r = ui!(ui, self.host =>
-			<div class="tn-rec" role="toolbar" aria-label={tr!("stage.record.recording")}
-				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-				<span class="tn-rec-dot" aria-hidden="true"/>
-				<span ref=time class="tn-rec-time" role="timer"/>
-				<span ref=note class="tn-rec-note"/>
+	fn show(&mut self, ui: &mut Document, id: u64, look: Option<Look>, elapsed: Duration) {
+		ui!(patch ui, self.host =>
+			<div class="tn-rec-host">
+				if let Some(look) = look {
+					<div class="tn-rec" role="toolbar" aria-label={tr!("stage.record.recording")}
+						class:on={look == Look::Recording} class:paused={look == Look::Paused}
+						class:full={look == Look::Full} class:uploading={look == Look::Uploading}
+						on:pointerdown={|_, ev| ev.stop()}>
+						<span class="tn-rec-dot" aria-hidden="true"/>
+						if look != Look::Uploading {
+							<span class="tn-rec-time" role="timer">{clock(elapsed)}</span>
+						}
+						<span class="tn-rec-note">{match look {
+							Look::Recording => std::borrow::Cow::Borrowed(""),
+							Look::Paused => tr!("stage.record.paused"),
+							Look::Full => tr!("stage.record.limit_reached"),
+							Look::Uploading => tr!("stage.record.uploading"),
+						}}</span>
+						if look == Look::Recording {
+							<button class="tn-rec-btn" type="button" title={tr!("stage.record.pause_recording")}
+								aria-label={tr!("stage.record.pause_recording")}
+								on:click={PillAction(id, RecordAction::Pause)}><i:pause/></button>
+						} else if look == Look::Paused {
+							<button class="tn-rec-btn" type="button" title={tr!("stage.record.resume_recording")}
+								aria-label={tr!("stage.record.resume_recording")}
+								on:click={PillAction(id, RecordAction::Resume)}><i:play/></button>
+						}
+						if look != Look::Uploading {
+							<button class="tn-rec-btn tn-rec-stop" type="button" title={tr!("stage.record.stop_recording_and_upload")}
+								aria-label={tr!("stage.record.stop_recording")}
+								on:click={PillAction(id, RecordAction::Stop)}><i:stop/></button>
+						}
+					</div>
+				}
 			</div>
 		);
-		let (class, note) = match look {
-			Look::Recording => ("on", std::borrow::Cow::Borrowed("")),
-			Look::Paused => ("paused", tr!("stage.record.paused")),
-			Look::Full => ("full", tr!("stage.record.limit_reached")),
-			Look::Uploading => ("uploading", tr!("stage.record.uploading")),
-		};
-		ui.add_class(r.root, class);
-		ui.set_text(r.note, &note);
-		match look {
-			Look::Recording => {
-				ui!(ui, r.root =>
-					<button class="tn-rec-btn" type="button" title={tr!("stage.record.pause_recording")}
-						aria-label={tr!("stage.record.pause_recording")}
-						on:click={move |app: &mut Tern, _| act(app, id, RecordAction::Pause)}><i:pause/></button>
-				);
-			},
-			Look::Paused => {
-				ui!(ui, r.root =>
-					<button class="tn-rec-btn" type="button" title={tr!("stage.record.resume_recording")}
-						aria-label={tr!("stage.record.resume_recording")}
-						on:click={move |app: &mut Tern, _| act(app, id, RecordAction::Resume)}><i:play/></button>
-				);
-			},
-			Look::Full | Look::Uploading => {},
-		}
-		if look != Look::Uploading {
-			ui!(ui, r.root =>
-				<button class="tn-rec-btn tn-rec-stop" type="button" title={tr!("stage.record.stop_recording_and_upload")}
-					aria-label={tr!("stage.record.stop_recording")}
-					on:click={move |app: &mut Tern, _| act(app, id, RecordAction::Stop)}><i:stop/></button>
-			);
-		}
-		self.time = (look != Look::Uploading).then_some(r.time);
-	}
-
-	/// Writes the time and, while it runs, sets the timer for its next
-	/// second.
-	fn set_time(&mut self, ui: &mut Ui<Tern>, id: u64, look: Option<Look>, elapsed: Duration) {
-		let Some(time) = self.time else {
-			return;
-		};
-		ui.set_text(time, &clock(elapsed));
-		if look == Some(Look::Recording) && self.timer.is_none() {
+		if look != Some(Look::Recording) {
+			if let Some(timer) = self.timer.take() {
+				ui.cancel_timer_for(self.host, timer);
+			}
+		} else if self.timer.is_none() {
 			let into = u64::try_from(elapsed.as_millis() % 1000).unwrap_or(0);
 			// Just past the second, so it reads the new one.
 			let wait = (1000 - into + 5) as f64;
-			self.timer = Some(ui.after(wait, move |app: &mut Tern| tick(app, id)));
+			self.timer = Some(
+				ui.after_for(self.host, wait, move |doc| super::defer(doc, move |app| tick(app, id))),
+			);
 		}
 	}
 }
@@ -288,7 +271,7 @@ fn act(app: &mut Tern, id: u64, action: RecordAction) {
 /// Shows pane `id`'s recording on its pane (`root`'s classes, the glow) and
 /// in its control.
 pub(super) fn sync_pane(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	root: NodeId,
 	pill: &mut Pill,
 	id: u64,
@@ -316,14 +299,9 @@ fn tick(app: &mut Tern, id: u64) {
 		return;
 	};
 	pill.timer = None;
-	let look = state.map(|r| match r.phase {
-		RecordPhase::Recording => Look::Recording,
-		RecordPhase::Paused => Look::Paused,
-		RecordPhase::Full => Look::Full,
-	});
-	// What changed meanwhile renders the next time the session does.
-	if look == pill.shown {
-		pill.set_time(ui, id, look, state.map_or_default(|r| r.elapsed));
+	// Other phases render when the session reports the transition.
+	if let Some(r) = state.filter(|r| r.phase == RecordPhase::Recording) {
+		pill.show(ui, id, Some(Look::Recording), r.elapsed);
 	}
 }
 
@@ -430,7 +408,7 @@ fn upload(app: &mut Tern, id: u64, cast: bytes::Bytes) {
 		return;
 	};
 	let (tx, rx) = flume::bounded(1);
-	let wake = app.source_wake(super::woken::Source::Recordings);
+	let wake = app.service_wake(Capability::Recordings);
 	let worker = cast.clone();
 	let spawned = stencil_thread::Builder::new("tern-clip-upload", stencil_thread::Qos::Utility)
 		.spawn(move || {
@@ -569,7 +547,7 @@ fn save(cast: &[u8]) -> Result<std::path::PathBuf, String> {
 /// Takes the uploads that finished: the link goes on the clipboard, and a
 /// toast offers to open it or says what went wrong.
 #[cfg(desktop)]
-pub fn poll_uploads(app: &mut Tern) {
+fn poll_uploads(app: &mut Tern) {
 	let mut done = Vec::new();
 	app.recorder.uploads.retain(|rx| match rx.try_recv() {
 		Ok(uploaded) => {
@@ -608,7 +586,10 @@ fn report(app: &mut Tern, id: u64, clip: Clip) {
 				&tr!("stage.record.link_copied", url = AsRef::<str>::as_ref(&url)),
 				&tr!("stage.record.open"),
 				"",
-				move |app: &mut Tern| app.system.open_url(open.clone()),
+				move |doc| {
+					let open = open.clone();
+					super::defer(doc, move |app| app.system.open_url(open));
+				},
 			);
 		},
 		Err((error, saved)) => {

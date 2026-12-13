@@ -6,8 +6,8 @@ use super::{wheel::scroll_by, *};
 /// How many viewport px a laid-out px of `node` covers: 1 but under a
 /// transform that scales it (a host that zooms its panes), which leaves
 /// what was measured in its layout (cells, offsets) as laid out.
-pub fn shown_scale<A: 'static>(ui: &mut Ui<A>, node: NodeId) -> f32 {
-	let shown = ui.rect(node).w;
+pub fn shown_scale(ui: &Document, node: NodeId) -> f32 {
+	let shown = ui.rect_now(node).raw().w;
 	let laid = ui.box_size(node).w;
 	if shown <= 0.0 || laid <= 0.0 {
 		return 1.0;
@@ -25,21 +25,21 @@ pub fn shown_scale<A: 'static>(ui: &mut Ui<A>, node: NodeId) -> f32 {
 impl Grid {
 	/// How many viewport px a laid-out px of the cells covers
 	/// ([`shown_scale`]).
-	pub(super) fn zoom<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
+	pub(super) fn zoom(&self, ui: &Document) -> f32 {
 		shown_scale(ui, self.drawn.rows_el)
 	}
 
 	/// The visible (row, column) under viewport point (`x`, `y`), clamped
 	/// to the grid, and the point's pixel offset from the grid's origin.
-	pub(super) fn cell_at<A: 'static>(
+	pub(super) fn cell_at(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &Document,
 		term: &Terminal,
 		x: f32,
 		y: f32,
 	) -> Option<((u16, u16), (u32, u32))> {
 		let m = self.sizing.metrics?;
-		let origin = ui.rect(self.drawn.rows_el);
+		let origin = ui.rect_now(self.drawn.rows_el).raw();
 		let zoom = self.zoom(ui);
 		let screen = term.screen();
 		#[expect(
@@ -81,18 +81,18 @@ impl Grid {
 
 	/// Whether `target` is surface content (a block, the dock, an overlay
 	/// or a covering surface) rather than the cells.
-	fn on_surface<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
+	fn on_surface(ui: &Document, target: NodeId) -> bool {
 		ui.closest(target, ".tv-block,.tv-dock,.tv-layer,.tv-cover")
 			.is_some()
 	}
 
 	/// How far viewport y `y` is past the rows' top (`true`) or bottom
 	/// edge, in px; 0 inside.
-	fn beyond<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> (bool, f32) {
+	fn beyond(&self, ui: &Document, y: f32) -> (bool, f32) {
 		if self.sizing.metrics.is_none() {
 			return (false, 0.0);
 		}
-		let top = ui.rect(self.drawn.rows_el).y;
+		let top = ui.rect_now(self.drawn.rows_el).raw().y;
 		let zoom = self.zoom(ui);
 		let bottom = top + px(self.view.view_h) * zoom;
 		if y < top {
@@ -119,23 +119,23 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 /// primary button selects (double-click: word, triple: line, shift:
 /// extend), the secondary opens the context menu, the middle button pastes
 /// the primary selection and the Back side button goes back
-/// ([`TermHost::grid_back`]). On surface content the secondary opens the
+/// ([`TermAction::Back`]). On surface content the secondary opens the
 /// context menu, the middle button pastes and Back goes back too (a node
 /// with its own `menu` actions stopped the press before it got here).
-pub fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let plain = app.plain_links();
-	let touch_select = app.touch_select();
+pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
+	let (plain, touch_select) = {
+		let p = policy(doc, root);
+		(p.plain_links, p.touch_select)
+	};
 	let (x, y) = (ev.x, ev.y);
-	let pressed = {
-		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
-			return;
-		};
+	let mut pressed = Pressed::Done;
+	let ran = lend(doc, root, |grid, ui, mut term| {
 		grid.scrolling.motion.clear();
 		grid.scrolling.glide = None;
 		grid.fingers.coast = None;
 		// The touch selection's handles and the host's menu over them.
-		if let Some(pressed) = touchsel::press(ui, grid, term.as_deref(), ev) {
-			pressed
+		if let Some(p) = touchsel::press(ui, grid, term.as_deref(), ev) {
+			pressed = p;
 		} else
 		// Surface content keeps the press (its actions, text selection);
 		// keys still go to the program, so the press's default action must
@@ -155,7 +155,7 @@ pub fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);
 			}
-			if ev.button == PointerButton::Back {
+			pressed = if ev.button == PointerButton::Back {
 				ev.prevent();
 				Pressed::Back
 			} else if !secondary(ev) {
@@ -176,7 +176,7 @@ pub fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 					link:          link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
 					selection_url: term.as_deref().and_then(|term| term.screen().url_of(&text)),
 				}
-			}
+			};
 		} else if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
 			// Not prevented: a long press opens the menu, a pan past the
 			// slop comes back as moves that scroll ([`pointermove`]).
@@ -191,7 +191,7 @@ pub fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);
 			}
-			Pressed::Done
+			pressed = Pressed::Done;
 		} else if touch_select && ui.direct(ev.pointer) && secondary(ev) {
 			// A finger's long press: a URL keeps the menu with it, anything
 			// else is the host's or selects (in mouse-tracking programs too).
@@ -201,30 +201,32 @@ pub fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				let (at, _) = grid.cell_at(ui, term, ev.x, ev.y)?;
 				term.screen().url_at(at.0, at.1)
 			});
-			match url {
+			pressed = match url {
 				Some(link) => Pressed::Menu {
 					selected:      false,
 					link:          Some(link),
 					selection_url: None,
 				},
 				None => Pressed::Hold,
-			}
+			};
 		} else if ev.pointer.activating && ev.button == PointerButton::Primary && !secondary(ev) {
 			// The click that brought the window forward (macOS) only focuses
 			// the grid: the selections stay and the program sees no press.
 			ev.prevent();
 			grid.focus(ui);
-			Pressed::Done
+			pressed = Pressed::Done;
 		} else {
 			ev.prevent();
 			ui.clear_selection();
 			grid.focus(ui);
-			let Some(term) = term else {
-				return;
-			};
-			grid_press(ui, grid, term, ev, plain)
+			if let Some(term) = term {
+				pressed = grid_press(ui, grid, term, ev, plain);
+			}
 		}
-	};
+	});
+	if !ran {
+		return;
+	}
 	match pressed {
 		Pressed::Done => {},
 		// The press opened the menu: a document-level "press outside closes
@@ -233,27 +235,36 @@ pub fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			ev.stop();
 			let hyperlink = link.as_ref().is_some_and(|l| l.hyperlink);
 			let link = link.map(|l| l.url);
-			app.grid_menu(id, GridMenu { x, y, selected, link, hyperlink, selection_url });
+			doc.emit(
+				root,
+				TermAction::Menu(GridMenu { x, y, selected, link, hyperlink, selection_url }),
+			);
 		},
-		Pressed::Url(link) => open_link(app, id, &link, ev.mods),
-		Pressed::Back => app.grid_back(id),
+		Pressed::Url(link) => open_link(doc, root, &link, ev.mods),
+		Pressed::Back => {
+			doc.emit(root, TermAction::Back);
+		},
 		Pressed::Hold => {
 			ev.stop();
-			touchsel::hold(app, id, x, y);
+			touchsel::hold(doc, root, x, y);
 		},
-		Pressed::Grabbed => app.grid_touch_select(id, TouchSelect::Grabbed),
+		Pressed::Grabbed => {
+			doc.emit(root, TermAction::TouchSelect(TouchSelect::Grabbed));
+		},
 	}
 }
 
-/// Opens `link`, pressed in grid `id`: a hyperlink through
-/// [`TermHost::open_hyperlink`], a detected URL through
-/// [`TermHost::open_url`].
-fn open_link<A: TermHost>(app: &mut A, id: u64, link: &CellUrl, mods: Modifiers) {
-	if link.hyperlink {
-		app.open_hyperlink(id, &link.url, mods);
+/// Opens `link`, pressed in grid `root`: a hyperlink through
+/// [`TermAction::OpenHyperlink`], a detected URL through
+/// [`TermAction::OpenUrl`].
+fn open_link(doc: &mut Document, root: NodeId, link: &CellUrl, mods: Modifiers) {
+	let url = link.url.clone();
+	let action = if link.hyperlink {
+		TermAction::OpenHyperlink { url, mods }
 	} else {
-		app.open_url(id, &link.url, mods);
-	}
+		TermAction::OpenUrl { url, mods }
+	};
+	doc.emit(root, action);
 }
 
 /// Whether `ev` asks for the context menu: the secondary button, or ⌃-click
@@ -265,9 +276,9 @@ pub fn secondary(ev: &Event) -> bool {
 			&& ev.mods.secondary)
 }
 
-/// [`pointerdown`] on a borrowed grid; `plain`: [`TermHost::plain_links`].
-fn grid_press<A: 'static>(
-	ui: &mut Ui<A>,
+/// [`pointerdown`] on a borrowed grid; `plain`: [`TermPolicy::plain_links`].
+fn grid_press(
+	ui: &mut Document,
 	grid: &mut Grid,
 	term: &mut Terminal,
 	ev: &Event,
@@ -358,88 +369,92 @@ fn grid_press<A: 'static>(
 /// One auto-scroll tick of a selection drag held past an edge: scrolls
 /// toward the pointer (faster the further out it is), extends the selection
 /// to the edge row and schedules the next tick while the drag lasts.
-fn autoscroll<A: TermHost>(app: &mut A, id: u64) {
-	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
-		return;
-	};
-	grid.mouse.auto = false;
-	let (Some(p), Some(m)) = (grid.mouse.pointer, grid.sizing.metrics) else {
-		return;
-	};
-	let (up, beyond) = grid.beyond(ui, p.y);
-	let lines = i32::try_from(scrollbar::auto_lines(beyond, m.h)).unwrap_or(0);
-	if lines == 0 {
-		return;
-	}
-	grid.scroll_by(ui, term, if up { lines } else { -lines });
-	if let Some((at, _)) = grid.cell_at(ui, term, p.x, p.y) {
-		term.screen_mut().extend_selection(at, grid.mouse.mode);
-	}
-	grid.draw(ui, term);
-	grid.mouse.auto = true;
-	ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id));
+fn autoscroll(doc: &mut Document, root: NodeId) {
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
+			return;
+		};
+		grid.mouse.auto = false;
+		let (Some(p), Some(m)) = (grid.mouse.pointer, grid.sizing.metrics) else {
+			return;
+		};
+		let (up, beyond) = grid.beyond(ui, p.y);
+		let lines = i32::try_from(scrollbar::auto_lines(beyond, m.h)).unwrap_or(0);
+		if lines == 0 {
+			return;
+		}
+		grid.scroll_by(ui, term, if up { lines } else { -lines });
+		if let Some((at, _)) = grid.cell_at(ui, term, p.x, p.y) {
+			term.screen_mut().extend_selection(at, grid.mouse.mode);
+		}
+		grid.draw(ui, term);
+		grid.mouse.auto = true;
+		ui.after_for(root, AUTO_MS, move |doc| autoscroll(doc, root));
+	});
 }
 
 /// Motion: a finger's travel scrolls like the wheel (the content follows
 /// it); reported to a program tracking it; while the primary button is
 /// held for a selection, selects from the press anchor to the cell under the
 /// pointer.
-pub fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
-	if touchsel::moving(app, id, ev) {
+pub fn pointermove(doc: &mut Document, root: NodeId, ev: &Event) {
+	if touchsel::moving(doc, root, ev) {
 		return;
 	}
-	let plain = app.plain_links();
-	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
-		return;
-	};
-	if let Some(url) = url_hover(ui, grid, term, ev, plain) {
-		ui.after(LINK_REST_MS, move |app: &mut A| link_rest(app, id, &url));
-	}
-	grab_hover(ui, grid, term, ev);
-	if let Some(touch) = &mut grid.fingers.touch {
-		// A finger that long-pressed surface text extends that selection.
-		if ui.input().selecting_text() {
+	let plain = policy(doc, root).plain_links;
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
+			return;
+		};
+		if let Some(url) = url_hover(ui, grid, term, ev, plain) {
+			ui.after_for(root, LINK_REST_MS, move |doc| link_rest(doc, root, &url));
+		}
+		grab_hover(ui, grid, term, ev);
+		if let Some(touch) = &mut grid.fingers.touch {
+			// A finger that long-pressed surface text extends that selection.
+			if ui.input().selecting_text() {
+				return;
+			}
+			let dy = touch.y - ev.y;
+			touch.y = ev.y;
+			#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
+			let dt = (ev.time - touch.last) as f32;
+			if dt > 0.0 {
+				touch.speed = touch.speed.mul_add(0.4, dy / dt * 0.6);
+				touch.last = ev.time;
+			}
+			let start = touch.start;
+			touch.panned |= Vec2::new(ev.x, ev.y).distance(start) > ui.host_config().tuning.touch_slop;
+			if touch.panned {
+				scroll_by(ui, grid, term, ev, dy, true);
+			}
 			return;
 		}
-		let dy = touch.y - ev.y;
-		touch.y = ev.y;
-		#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
-		let dt = (ev.time - touch.last) as f32;
-		if dt > 0.0 {
-			touch.speed = touch.speed.mul_add(0.4, dy / dt * 0.6);
-			touch.last = ev.time;
+		if grid.mouse.pointer.is_none() && !term.screen().mouse_reporting() {
+			return;
 		}
-		let start = touch.start;
-		touch.panned |= Vec2::new(ev.x, ev.y).distance(start) > ui.host_config().tuning.touch_slop;
-		if touch.panned {
-			scroll_by(ui, grid, term, id, ev, dy, true);
+		let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
+			return;
+		};
+		if grid.mouse.pointer.is_some() {
+			grid.mouse.pointer = Some(Vec2::new(ev.x, ev.y));
+			term.screen_mut().extend_selection(at, grid.mouse.mode);
+			grid.draw(ui, term);
+			if !grid.mouse.auto && grid.beyond(ui, ev.y).1 > 0.0 {
+				grid.mouse.auto = true;
+				ui.after_for(root, AUTO_MS, move |doc| autoscroll(doc, root));
+			}
+			return;
 		}
-		return;
-	}
-	if grid.mouse.pointer.is_none() && !term.screen().mouse_reporting() {
-		return;
-	}
-	let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
-		return;
-	};
-	if grid.mouse.pointer.is_some() {
-		grid.mouse.pointer = Some(Vec2::new(ev.x, ev.y));
-		term.screen_mut().extend_selection(at, grid.mouse.mode);
-		grid.draw(ui, term);
-		if !grid.mouse.auto && grid.beyond(ui, ev.y).1 > 0.0 {
-			grid.mouse.auto = true;
-			ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id));
-		}
-		return;
-	}
-	let _ = term.mouse(&MouseEvent {
-		action: MouseAction::Motion,
-		button: grid.mouse.held,
-		mods:   term_mods(grid.options.keyboard, ev.mods),
-		col:    at.1,
-		row:    at.0,
-		x:      px.0,
-		y:      px.1,
+		let _ = term.mouse(&MouseEvent {
+			action: MouseAction::Motion,
+			button: grid.mouse.held,
+			mods:   term_mods(grid.options.keyboard, ev.mods),
+			col:    at.1,
+			row:    at.0,
+			x:      px.0,
+			y:      px.1,
+		});
 	});
 }
 
@@ -452,8 +467,8 @@ pub fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 /// say). The link is read again only when the pointer reaches another cell
 /// or output was drawn since. Returns the URL when the pointer just came
 /// onto it.
-fn url_hover<A: 'static>(
-	ui: &mut Ui<A>,
+fn url_hover(
+	ui: &mut Document,
 	grid: &mut Grid,
 	term: &Terminal,
 	ev: &Event,
@@ -496,19 +511,19 @@ fn url_hover<A: 'static>(
 	came
 }
 
-/// [`LINK_REST_MS`] after the pointer came onto `url` in grid `id`: tells
+/// [`LINK_REST_MS`] after the pointer came onto `url` in grid `root`: tells
 /// the host it rests there, unless it moved off since.
-fn link_rest<A: TermHost>(app: &mut A, id: u64, url: &str) {
-	let resting = app
-		.grid(id)
-		.is_some_and(|grid| grid.grid.mouse.tip.as_deref() == Some(url));
+fn link_rest(doc: &mut Document, root: NodeId, url: &str) {
+	let resting = doc
+		.state::<GridNode>(root)
+		.is_some_and(|node| node.grid.mouse.tip.as_deref() == Some(url));
 	if resting {
-		app.link_rested(id, url);
+		doc.emit(root, TermAction::LinkRested(url.to_owned()));
 	}
 }
 
 /// A link's tooltip: its target and, unless a plain click opens it
-/// ([`TermHost::plain_links`]), the modifier that does (as chat links say).
+/// ([`TermPolicy::plain_links`]), the modifier that does (as chat links say).
 fn link_title(url: &str, plain: bool) -> String {
 	if plain {
 		return url.to_owned();
@@ -522,7 +537,7 @@ fn link_title(url: &str, plain: bool) -> String {
 /// Shows the arrow while the program tracks the mouse (`.tv.grabbed`), as
 /// kitty and iTerm2 do: its clicks go to the program, not to a text
 /// selection. ⇧, which selects text past the program, brings the I-beam back.
-pub fn grab_hover<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, ev: &Event) {
+pub fn grab_hover(ui: &mut Document, grid: &mut Grid, term: &Terminal, ev: &Event) {
 	let grabbed = term.screen().mouse_reporting() && !ev.mods.shift;
 	if grabbed != grid.mouse.grabbed {
 		grid.mouse.grabbed = grabbed;
@@ -533,18 +548,16 @@ pub fn grab_hover<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, 
 /// Release: ends a selection drag (telling the host when it selected
 /// text, which becomes the primary selection), opens the URL a plain click
 /// pressed
-/// ([`TermHost::plain_links`]) or clicks the marker it pressed (long
+/// ([`TermPolicy::plain_links`]) or clicks the marker it pressed (long
 /// output folds or unfolds, or the host gets the whole output,
-/// [`TermHost::grid_output`]), or reports the release of a button the
+/// [`TermAction::Output`]), or reports the release of a button the
 /// program saw pressed.
-pub fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
-	if touchsel::lift(app, id, ev) {
+pub fn pointerup(doc: &mut Document, root: NodeId, ev: &Event) {
+	if touchsel::lift(doc, root, ev) {
 		return;
 	}
-	let (selected, link, output) = {
-		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
-			return;
-		};
+	let mut res = (false, None, None);
+	let ran = lend(doc, root, |grid, ui, mut term| {
 		let link = grid.mouse.link.take();
 		let marker = grid.mouse.marker.take();
 		let dragged = grid.mouse.pointer.take().is_some();
@@ -633,15 +646,19 @@ pub fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				y:      px.1,
 			});
 		}
-		(selected, link, output)
-	};
+		res = (selected, link, output);
+	});
+	if !ran {
+		return;
+	}
+	let (selected, link, output) = res;
 	if selected {
-		app.grid_selected(id);
+		doc.emit(root, TermAction::Selected);
 	}
 	if let Some(link) = link {
-		open_link(app, id, &link, ev.mods);
+		open_link(doc, root, &link, ev.mods);
 	}
 	if let Some(text) = output {
-		app.grid_output(id, text);
+		doc.emit(root, TermAction::Output(text));
 	}
 }

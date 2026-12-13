@@ -51,7 +51,7 @@ use stencil_i18n::tr;
 use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint, vrml::World};
 #[cfg(native)]
 use stencil_thread::Qos;
-use stencil_ui::{HasUi, NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 use crate::{Built, ModelFonts, ModelStage, Texture, Textures, Wheel, build};
 
@@ -173,6 +173,8 @@ fn decoded(mesh: &Mesh) -> Textures {
 
 /// One fence's state, kept across rebuilds.
 pub struct State {
+	/// The markdown view root this fence belongs to.
+	root:      NodeId,
 	/// The fence text it was last built from.
 	text:      String,
 	/// Its hash with the format: the key of what it shows.
@@ -206,8 +208,9 @@ pub struct State {
 
 impl State {
 	/// A state with nothing shown.
-	fn fresh(format: Format) -> Self {
+	fn fresh(format: Format, root: NodeId) -> Self {
 		Self {
+			root,
 			text: String::new(),
 			key: 0,
 			format,
@@ -227,18 +230,18 @@ impl State {
 
 	/// Shows `shape`, the model of source `key`, on the stage and its counts
 	/// in the facts.
-	fn show<A: 'static>(&mut self, ui: &mut Ui<A>, key: u64, shape: Shape) {
+	fn show(&mut self, doc: &mut Document, key: u64, shape: Shape) {
 		match shape.world {
 			Some(world) => self
 				.stage
-				.show_world(ui, world, shape.textures, shape.built),
-			None => self.stage.show(ui, Some(shape.built), shape.viewpoint),
+				.show_world(doc, world, shape.textures, shape.built),
+			None => self.stage.show(doc, Some(shape.built), shape.viewpoint),
 		}
 		self.stats = shape.stats;
 		self.undecoded = shape.undecoded;
 		self.shown = Some(key);
-		if let Some(facts) = self.facts.filter(|&f| ui.contains(f)) {
-			ui.set_text(facts, &facts_text(&self.stats));
+		if let Some(facts) = self.facts.filter(|&f| doc.contains(f)) {
+			doc.set_text(facts, &facts_text(&self.stats));
 		}
 	}
 }
@@ -446,7 +449,8 @@ impl Models {
 /// it before capturing a frame so every model is in it.
 ///
 /// Returns whether any was pending: the app's callbacks
-/// ([`stencil_ui::run_callbacks`]) then show them.
+/// ([`Document::run_callbacks`](stencil_ui::Document::run_callbacks)) then show
+/// them.
 pub fn settle_models() -> bool {
 	MODELS.with_borrow_mut(|m| m.receive(true))
 }
@@ -471,8 +475,8 @@ pub enum Fence {
 /// view rooted at `root` draws as, `partial` while the fence is still being
 /// written. A finished source is decided (parsed) here, once per source; a
 /// partial one asks the worker for its model.
-pub fn fence<A: HasUi>(
-	ui: &mut Ui<A>,
+pub fn fence(
+	doc: &mut Document,
 	root: NodeId,
 	at: usize,
 	format: Format,
@@ -489,11 +493,11 @@ pub fn fence<A: HasUi>(
 		}
 	};
 	let state = MODELS.with_borrow_mut(|m| {
-		m.states.retain(|(r, _), _| ui.contains(*r));
+		m.states.retain(|(r, _), _| doc.contains(*r));
 		let state = m
 			.states
 			.entry((root, at))
-			.or_insert_with(|| Rc::new(RefCell::new(State::fresh(format))));
+			.or_insert_with(|| Rc::new(RefCell::new(State::fresh(format, root))));
 		// Another model took this place (the source was replaced, not
 		// appended to): nothing of the old one stands in.
 		let replaced = {
@@ -501,7 +505,7 @@ pub fn fence<A: HasUi>(
 			st.format != format || !text.starts_with(st.text.as_str())
 		};
 		if replaced {
-			*state = Rc::new(RefCell::new(State::fresh(format)));
+			*state = Rc::new(RefCell::new(State::fresh(format, root)));
 		}
 		Rc::clone(state)
 	});
@@ -513,12 +517,12 @@ pub fn fence<A: HasUi>(
 		if let Some(shape) = finished
 			&& st.shown != Some(key)
 		{
-			st.show(ui, key, shape);
+			st.show(doc, key, shape);
 		}
 	}
 	let working = partial || state.borrow().undecoded;
 	if working {
-		step(ui, &state);
+		step(doc, &state);
 	}
 	Fence::Model(state)
 }
@@ -530,10 +534,10 @@ pub fn fence<A: HasUi>(
 /// source; `None` outside a model figure. A host showing the model large (a tap
 /// on the figure on a phone) reads it here ([`crate::fence_source`]), as SVG
 /// figures' are read from [`stencil_diagram_view::figure::source_at`].
-pub fn source_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<(String, String)> {
-	let fig = ui.closest(el, ".m3d")?;
-	let lang = ui.attr(fig, "data-lang")?.text()?.into_owned();
-	let stage = stage_in(ui, fig)?;
+pub fn source_at(doc: &Document, el: NodeId) -> Option<(String, String)> {
+	let fig = doc.closest(el, ".m3d")?;
+	let lang = doc.attr(fig, "data-lang")?.text()?.into_owned();
+	let stage = stage_in(doc, fig)?;
 	let text = MODELS.with_borrow(|m| {
 		m.states
 			.values()
@@ -544,21 +548,21 @@ pub fn source_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<(String, String)>
 }
 
 /// The stage element (`.m3d-stage`) under `node`.
-fn stage_in<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<NodeId> {
-	if ui.has_class(node, "m3d-stage") {
+fn stage_in(doc: &Document, node: NodeId) -> Option<NodeId> {
+	if doc.has_class(node, "m3d-stage") {
 		return Some(node);
 	}
-	ui.children(node)
+	doc.children(node)
 		.iter()
-		.find_map(|&child| stage_in(ui, child))
+		.find_map(|&child| stage_in(doc, child))
 }
 
 /// Makes `stage` draw the model of `state` and `facts` show its counts.
-pub fn mount<A: HasUi>(ui: &mut Ui<A>, state: &RefCell<State>, stage: NodeId, facts: NodeId) {
+pub fn mount(doc: &mut Document, state: &RefCell<State>, stage: NodeId, facts: NodeId) {
 	let mut st = state.borrow_mut();
-	st.stage.mount(ui, stage);
+	st.stage.mount(doc, stage);
 	st.facts = Some(facts);
-	ui.set_text(facts, &facts_text(&st.stats));
+	doc.set_text(facts, &facts_text(&st.stats));
 }
 
 /// The stage of `state` (the header's reset button flies it home).
@@ -569,7 +573,7 @@ pub fn stage(state: &RefCell<State>) -> ModelStage {
 /// Shows what landed for `state` and sends its newest partial source when
 /// due, or its finished source to decode the images it carries; polls again
 /// while a job is in flight or a send waits for its time.
-fn step<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>) {
+fn step(doc: &mut Document, state: &Rc<RefCell<State>>) {
 	MODELS.with_borrow_mut(|m| m.receive(false));
 	let mut st = state.borrow_mut();
 	// A fence still being written shows what landed; a finished one shows
@@ -577,7 +581,7 @@ fn step<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>) {
 	if let Some((key, shape)) = st.landed.take()
 		&& (st.partial || key == st.key)
 	{
-		st.show(ui, key, shape);
+		st.show(doc, key, shape);
 	}
 	let wanted = if st.partial {
 		st.shown != Some(st.key)
@@ -585,15 +589,16 @@ fn step<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>) {
 		st.undecoded
 	};
 	if wanted && st.flying.is_none() && st.tried != Some(st.key) {
-		let now = ui.now;
+		let now = doc.now;
 		let due = if st.partial && st.shown.is_some() {
 			st.sent + STREAM_MS
 		} else {
 			now
 		};
 		if now < due {
+			let owner = st.root;
 			drop(st);
-			schedule(ui, state, due - now);
+			schedule(doc, owner, state, due - now);
 			return;
 		}
 		let (key, format, source) = (st.key, st.format, Arc::from(st.text.as_str()));
@@ -609,24 +614,25 @@ fn step<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>) {
 		}
 	}
 	if st.flying.is_some() {
+		let owner = st.root;
 		drop(st);
-		schedule(ui, state, 0.0);
+		schedule(doc, owner, state, 0.0);
 	}
 }
 
 /// Runs [`step`] for `state` after `delay` ms, unless a poll is scheduled.
-fn schedule<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>, delay: f64) {
+fn schedule(doc: &mut Document, owner: NodeId, state: &Rc<RefCell<State>>, delay: f64) {
 	if std::mem::replace(&mut state.borrow_mut().polling, true) {
 		return;
 	}
 	let weak: Weak<RefCell<State>> = Rc::downgrade(state);
-	ui.after(delay, move |app: &mut A| {
+	doc.after_for(owner, delay, move |doc: &mut Document| {
 		// A replaced fence's poll ends with it.
 		let Some(state) = weak.upgrade() else {
 			return;
 		};
 		state.borrow_mut().polling = false;
-		step(app.ui(), &state);
+		step(doc, &state);
 	});
 }
 
@@ -654,24 +660,12 @@ fn facts_text(stats: &Stats) -> String {
 mod tests {
 	use super::*;
 
-	/// A host of markdown fences.
-	struct App {
-		/// The UI.
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
 	#[test]
 	fn vrml_fences_run_their_world_and_draw_text() {
-		let mut app = App { ui: Ui::new() };
-		let root = app.ui.body();
+		let mut doc = Document::new();
+		let root = doc.body();
 		let wrl = "#VRML V2.0 utf8\nViewpoint { description \"Front\" }\nShape { geometry Box {} }\n";
-		let Fence::Model(state) = fence(&mut app.ui, root, 0, Format::Vrml, wrl, false) else {
+		let Fence::Model(state) = fence(&mut doc, root, 0, Format::Vrml, wrl, false) else {
 			panic!("a model");
 		};
 		let live = stage(&state);
@@ -679,11 +673,11 @@ mod tests {
 		assert!(live.modes().len() > 1, "no NavigationInfo: WALK, then any mode");
 		// Text alone is a model: the app's fonts draw it.
 		stencil_theme_geist::GEIST
-			.register_fonts(&mut app.ui.fonts)
+			.register_fonts(&mut doc.fonts)
 			.expect("the Geist faces parse");
-		crate::adopt_fonts(&app.ui.fonts);
+		crate::adopt_fonts(&doc.fonts);
 		let wrl = "#VRML V2.0 utf8\nShape { geometry Text { string \"Hi\" } }\n";
-		let Fence::Model(state) = fence(&mut app.ui, root, 1, Format::Vrml, wrl, false) else {
+		let Fence::Model(state) = fence(&mut doc, root, 1, Format::Vrml, wrl, false) else {
 			panic!("text draws");
 		};
 		assert!(state.borrow().stats.triangles > 0);

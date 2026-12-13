@@ -32,7 +32,7 @@ use stencil_kit::components::meter::{
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, NodeId, PaintCx, Painted, Retention, SvgElement, Tag, Ui,
+	Document, NodeId, PaintCx, Painted, Retention, SvgElement, Tag,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value as CssValue},
 	gfx,
@@ -158,17 +158,19 @@ fn wave_peaks(raw: &[Value]) -> Vec<f32> {
 #[derive(Default)]
 struct Meter {
 	/// Structure drawn (style, parts count, marks): rebuilt when it changes.
-	drawn: Option<Drawn>,
+	drawn:     Option<Drawn>,
 	/// The fill-bearing elements, one per part (a single fill without parts).
-	fills: Vec<NodeId>,
+	fills:     Vec<NodeId>,
 	/// Label holder.
-	label: Option<NodeId>,
+	label:     Option<NodeId>,
 	/// Total holder.
-	total: Option<NodeId>,
+	total:     Option<NodeId>,
 	/// Number of block cells drawn.
-	cells: Vec<NodeId>,
+	cells:     Vec<NodeId>,
 	/// A wave's painted bars.
-	wave:  Option<NodeId>,
+	wave:      Option<NodeId>,
+	/// Generation counter for `rebuild`.
+	build_seq: u64,
 }
 
 /// The threshold level as the surface's `data-level` attribute.
@@ -230,10 +232,7 @@ pub fn tip(parts: &[Part]) -> String {
 }
 
 /// Builds or patches a `meter`.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let p = Props(node.props());
 	let value = p.num("value");
 	let th = p.obj("thresholds");
@@ -309,7 +308,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				.any(|(a, b)| a.token != b.token || a.hatch != b.hatch || a.label != b.label)
 	});
 	if rebuild {
-		ui.clear_children(el);
+		st.build_seq = st.build_seq.wrapping_add(1);
+		let seq = st.build_seq;
 		ui.set_attr(el, "data-style", next.style.name());
 		ui.set_attr(el, "data-size", next.size.clone());
 		match next.steps {
@@ -318,9 +318,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 		st.cells.clear();
 		st.wave = None;
+		let staging = ui.create(Tag::Div);
 		st.fills = match next.style {
-			Style::Bar => build_bar(ui, el, &next.parts, &next.marks),
-			Style::Ring => build_ring(ui, el, &next),
+			Style::Bar => build_bar(ui, staging, &next.parts, &next.marks),
+			Style::Ring => build_ring(ui, staging, &next),
 			Style::Blocks => {
 				let grid = ui.create(Tag::Div);
 				ui.add_class(grid, "sf-mt-blocks");
@@ -332,7 +333,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					ui.append(grid, cell);
 					st.cells.push(cell);
 				}
-				ui.append(el, grid);
+				ui.append(staging, grid);
 				Vec::new()
 			},
 			Style::Wave => {
@@ -342,19 +343,37 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				ui.set_painted(wave, Wave::default());
 				// Its repaint every swing frame records it alone.
 				ui.set_retention(wave, Retention::FRAGMENT);
-				ui.append(el, wave);
+				ui.append(staging, wave);
 				st.wave = Some(wave);
 				Vec::new()
 			},
 		};
+		let mut children = ui.children(staging).to_vec();
+		for &c in &children {
+			ui.detach(c);
+		}
+		ui.remove(staging);
 		let label = ui.create(Tag::Span);
 		ui.add_class(label, "sf-mt-lbl");
-		ui.append(el, label);
 		st.label = Some(label);
 		let total = ui.create(Tag::Span);
 		ui.add_class(total, "sf-mt-total");
-		ui.append(el, total);
 		st.total = Some(total);
+		children.extend([label, total]);
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		struct MeterPart(u64, usize);
+		ui.reconcile_children(
+			el,
+			children
+				.into_iter()
+				.enumerate()
+				.map(|(i, c)| (el, MeterPart(seq, i), c)),
+			|doc, parent, _, &child| {
+				doc.append(parent, child);
+				child
+			},
+			|_, _, _, _| {},
+		);
 	}
 	let prev_parts = (!rebuild)
 		.then(|| st.drawn.as_ref().map(|d| d.parts.clone()))
@@ -416,8 +435,8 @@ impl Part {
 
 /// Builds a bar: the track with one element per part, then the marks (a
 /// table's meter cells draw theirs with it too, `kinds::data`).
-pub(crate) fn build_bar<A: 'static>(
-	ui: &mut Ui<A>,
+pub(crate) fn build_bar(
+	ui: &mut Document,
 	el: NodeId,
 	parts: &[Part],
 	marks: &[Mark],
@@ -489,7 +508,7 @@ fn icon_gaps(marks: &[Mark]) -> Vec<f64> {
 }
 
 /// Breaks the fills for the icon marks, each in its own coordinates.
-fn gap_fills<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], marks: &[Mark]) {
+fn gap_fills(ui: &mut Document, fills: &[NodeId], parts: &[Part], marks: &[Mark]) {
 	let gaps = icon_gaps(marks);
 	if gaps.is_empty() {
 		return;
@@ -504,7 +523,7 @@ fn gap_fills<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], marks
 }
 
 /// Positions the bar's parts side by side (growing from zero on `grow`).
-pub(crate) fn fill_bar<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], grow: bool) {
+pub(crate) fn fill_bar(ui: &mut Document, fills: &[NodeId], parts: &[Part], grow: bool) {
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
 		#[expect(clippy::cast_possible_truncation, reason = "CSS percentages")]
@@ -526,7 +545,7 @@ pub(crate) fn fill_bar<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Pa
 
 /// Builds a ring: the track circle, one arc per part and the marks as short
 /// radial ticks.
-fn build_ring<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> {
+fn build_ring(ui: &mut Document, el: NodeId, d: &Drawn) -> Vec<NodeId> {
 	let svg = ui.create(Tag::Svg);
 	ui.add_class(svg, "sf-mt-ring");
 	ui.set_attr(svg, "viewBox", "0 0 16 16");
@@ -566,7 +585,7 @@ fn build_ring<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> 
 
 /// Appends a lone ring filled to `value` (0–1) to `parent`, for rows that
 /// draw a meter inline rather than mounting the kind (an agent row's `done`).
-pub(crate) fn inline_ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, value: f64) {
+pub(crate) fn inline_ring(ui: &mut Document, parent: NodeId, value: f64) {
 	let value = value.clamp(0.0, 1.0);
 	let svg = ui.create(Tag::Svg);
 	ui.add_class(svg, "sf-mt-ring");
@@ -586,7 +605,7 @@ pub(crate) fn inline_ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, value: f64
 }
 
 /// A ring circle of class `class`.
-fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
+fn circle(ui: &mut Document, class: &str) -> NodeId {
 	let c = ui.create(Tag::SvgElement(SvgElement::Circle));
 	ui.add_class(c, class);
 	ui.set_attr(c, "cx", 8.0);
@@ -596,7 +615,7 @@ fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
 }
 
 /// Sets the ring's arcs end to end (sweeping from zero on `grow`).
-fn fill_ring<A: 'static>(ui: &mut Ui<A>, arcs: &[NodeId], parts: &[Part], grow: bool) {
+fn fill_ring(ui: &mut Document, arcs: &[NodeId], parts: &[Part], grow: bool) {
 	let mut at = 0.0;
 	for (&arc, part) in arcs.iter().zip(parts) {
 		#[expect(clippy::cast_possible_truncation, reason = "a dash length")]
@@ -620,7 +639,7 @@ fn fill_ring<A: 'static>(ui: &mut Ui<A>, arcs: &[NodeId], parts: &[Part], grow: 
 }
 
 /// Colors the block grid's cells part by part; the rest stay empty.
-fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
+fn fill_blocks(ui: &mut Document, cells: &[NodeId], parts: &[Part]) {
 	let counts = block_counts(parts, cells.len(), |part| part.value);
 	let mut it = cells.iter();
 	for (part, n) in parts.iter().zip(counts) {
@@ -679,7 +698,7 @@ pub struct Wave {
 
 impl Painted for Wave {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let r = cx.content;
+		let r = cx.content.raw();
 		let Some(row) = WaveRow::fit(r, cx.scale) else {
 			return;
 		};
@@ -713,7 +732,7 @@ impl Painted for Wave {
 			cx.scene
 				.fill(gfx::Rect::new(x, mid - h / 2.0, row.bar, h), radii, &paint);
 		}
-		if running && (self.level > 0.0 || shown > WAVE_REST) && cx.in_view(r) {
+		if running && (self.level > 0.0 || shown > WAVE_REST) && cx.in_view(cx.content) {
 			cx.request_frame_at(cx.now + WAVE_REPAINT_MS);
 		}
 	}

@@ -4,7 +4,7 @@
 //! and `-stencil-snapshot-target` choose how its retained capture
 //! ([`stencil_ui::snapshot`]) plays out over the document once the element
 //! is gone ([`DocumentTransitions::transition_subtree`],
-//! [`UiTransitions::transition_subtree_then`]).
+//! [`DocumentTransitions::transition_subtree_then`]).
 //!
 //! Retained snapshots also play
 //! explicitly ([`DocumentTransitions::play_snapshot`]) on the document clock:
@@ -22,7 +22,7 @@ use std::{
 };
 
 use stencil_ui::{
-	Document, ElementExtension, ExtensionDesc, ExtensionId, NodeId, Ui,
+	Document, ElementExtension, ExtensionDesc, ExtensionId, NodeId,
 	css::{
 		self, Absolutize, Invalidation, Length, NativeValue, PResult, Parser, Property, PropertyDesc,
 		Syntax, Value,
@@ -591,10 +591,20 @@ pub trait DocumentTransitions {
 	/// `-stencil-snapshot-transition`, `-stencil-snapshot-duration` and
 	/// `-stencil-snapshot-target` at capture time. Target coordinates are
 	/// viewport CSS pixels; percentages resolve against the viewport.
-	/// Keep the source unchanged until ready, then mutate/remove it. The Ui
-	/// callback form ([`UiTransitions::transition_subtree_then`]) sequences
+	/// Keep the source unchanged until ready, then mutate/remove it. The
+	/// callback form ([`Self::transition_subtree_then`]) sequences
 	/// that boundary without visual Rust parameters.
 	fn transition_subtree(&mut self, node: NodeId) -> Snapshot;
+
+	/// Runs `then` after capturing the source and selecting its CSS-described
+	/// transition ([`DocumentTransitions::snapshot_playback`] has it then).
+	/// Remove/change the source here; no painter or Rust visual effect
+	/// configuration is needed. Releasing the handle cancels the callback.
+	fn transition_subtree_then(
+		&mut self,
+		node: NodeId,
+		then: impl FnOnce(&mut Document, Snapshot) + 'static,
+	) -> Snapshot;
 
 	/// Plays an outgoing retained subtree over the document in its original
 	/// viewport rectangle. Duration is document milliseconds; freeze and seek
@@ -625,6 +635,16 @@ impl DocumentTransitions for Document {
 		snapshot
 	}
 
+	fn transition_subtree_then(
+		&mut self,
+		node: NodeId,
+		then: impl FnOnce(&mut Document, Snapshot) + 'static,
+	) -> Snapshot {
+		let snapshot = self.transition_subtree(node);
+		self.then_captured(snapshot.clone(), then);
+		snapshot
+	}
+
 	fn play_snapshot(
 		&mut self,
 		snapshot: Snapshot,
@@ -645,31 +665,6 @@ impl DocumentTransitions for Document {
 			.iter()
 			.find(|(weak, _)| weak.upgrade().is_some_and(|s| s.ptr_eq(snapshot)))
 			.map(|(_, playback)| playback.clone())
-	}
-}
-
-/// Snapshot transitions sequenced with app callbacks on a [`Ui`].
-pub trait UiTransitions<A> {
-	/// Runs `then` after capturing the source and selecting its CSS-described
-	/// transition ([`DocumentTransitions::snapshot_playback`] has it then).
-	/// Remove/change the source here; no painter or Rust visual effect
-	/// configuration is needed. Releasing the handle cancels the callback.
-	fn transition_subtree_then(
-		&mut self,
-		node: NodeId,
-		then: impl FnOnce(&mut A, Snapshot) + 'static,
-	) -> Snapshot;
-}
-
-impl<A: 'static> UiTransitions<A> for Ui<A> {
-	fn transition_subtree_then(
-		&mut self,
-		node: NodeId,
-		then: impl FnOnce(&mut A, Snapshot) + 'static,
-	) -> Snapshot {
-		let snapshot = DocumentTransitions::transition_subtree(&mut **self, node);
-		self.then_captured(snapshot.clone(), then);
-		snapshot
 	}
 }
 

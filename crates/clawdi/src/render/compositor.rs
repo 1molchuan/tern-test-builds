@@ -288,7 +288,7 @@ impl Compositor {
 	) -> Frame {
 		let _span = tracing::trace_span!("clawdi_record", pose = state.pose.name()).entered();
 		let pose = self.library.pose(state.pose.name());
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut ink = None;
 		Recorder {
 			library: &self.library,
@@ -1167,7 +1167,7 @@ mod tests {
 		fn fill(&mut self, frame: &Frame) -> gfx::Image {
 			let size = frame.size();
 			let (w, h) = (size.w, size.h);
-			let mut scene = gfx::Scene::new();
+			let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fragment(gfx::Rect::new(0.0, 0.0, w, h), &frame.fragment);
 			self.render(&scene, [w.ceil() as u32, h.ceil() as u32])
 		}

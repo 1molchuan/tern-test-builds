@@ -341,9 +341,6 @@ impl Presenter {
 			self.look.clone_from(look);
 		}
 		self.visible = visible;
-		self.sync();
-		let wl = Rc::clone(&self.wl);
-		self.layout(&wl);
 		self.pending = true;
 	}
 
@@ -353,6 +350,7 @@ impl Presenter {
 	pub fn flush(&mut self) {
 		if self.pending {
 			let wl = Rc::clone(&self.wl);
+			self.sync();
 			self.commit(&wl, false);
 		}
 	}
@@ -408,6 +406,9 @@ impl Presenter {
 	/// Commits every strip: the frame's crops when `fresh` (a new frame,
 	/// with a frame callback), else only geometry; the container last.
 	fn commit(&mut self, wl: &Conn, fresh: bool) {
+		if self.pending {
+			self.layout(wl);
+		}
 		let showing = self.showing();
 		let buffer = self.buffer();
 		let (bw, bh) = self.frame_size().unwrap_or((1, 1));

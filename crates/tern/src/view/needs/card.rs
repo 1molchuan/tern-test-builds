@@ -4,9 +4,12 @@
 use stencil_i18n::tr;
 use stencil_term::{Capture, CaptureFormat};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, Ui};
+use stencil_ui::{Document, NodeId, PointerButton, Tag, ui};
 
-use super::super::{Tern, banners, deck, tabbar};
+use super::{
+	super::{Tern, banners, deck, inbox::child, tabbar},
+	Action,
+};
 use crate::{
 	attention::{Answer, AskKind, PromptAction},
 	needs::{Answered, Group, Item, Key, Outcome},
@@ -61,6 +64,23 @@ pub struct Choice {
 impl Choice {
 	fn new(label: impl Into<String>, keys: &str, act: Act) -> Self {
 		Self { label: label.into(), keys: keys.to_owned(), act }
+	}
+
+	fn numbered(&self) -> bool {
+		!self.keys.is_empty() && self.keys.bytes().all(|ch| ch.is_ascii_digit())
+	}
+
+	/// An answer keeps its button when an unrelated option is added or
+	/// its text changes. A numbered choice belongs to the prompt's index.
+	fn identity(&self) -> (std::mem::Discriminant<Act>, Option<u8>) {
+		let answer = match self.act {
+			Act::Answer(Answer::Once) => Some(0),
+			Act::Answer(Answer::Session) => Some(1),
+			Act::Answer(Answer::Deny) => Some(2),
+			Act::Answer(Answer::Option(index)) => Some(index + 3),
+			_ => None,
+		};
+		(std::mem::discriminant(&self.act), answer)
 	}
 }
 
@@ -411,240 +431,165 @@ fn preview(s: &Session, item: &Item) -> Vec<String> {
 	lines
 }
 
-/// A card's nodes.
+/// Identity and geometry needed across motion transactions. The patch
+/// owns all controls, including the reply editor and its live selection.
 #[derive(Debug)]
 pub struct CardNodes {
-	/// Its item (its front, for a folded card): the key it is kept by.
 	pub key:      Key,
-	/// `.tn-nd-card`.
 	pub root:     NodeId,
-	/// The body a click peeks through.
-	pub face:     NodeId,
-	/// The app icon and its badge.
-	pub icon:     NodeId,
-	/// The stack's count on the icon.
-	pub count:    NodeId,
-	/// The eyebrow's row, which opens with it.
-	pub eyebrow:  NodeId,
-	/// "Waiting N min".
-	pub eye:      NodeId,
-	/// What it asks.
-	pub title:    NodeId,
-	/// The ×N pill of folded identical asks.
-	pub fold:     NodeId,
-	/// Where.
-	pub place:    NodeId,
-	/// The third line.
-	pub line:     NodeId,
-	/// The clock.
-	pub time:     NodeId,
-	/// × (Later).
-	pub x:        NodeId,
-	/// › (expand).
-	pub more:     NodeId,
-	/// Options ▾.
-	pub opt:      NodeId,
-	/// The expanded part.
-	pub xp:       NodeId,
-	/// Its preview.
-	pub preview:  NodeId,
-	/// Its rows.
-	pub rows:     NodeId,
-	/// Its reply field.
-	pub reply:    NodeId,
-	/// What an answer did ("Allowed once"), beside its ✓.
-	pub done:     NodeId,
-	/// The selection's hairline ([`super::motion::ring`] glides it).
 	pub ring:     NodeId,
-	/// Whether it stands behind a folded stack's front, as its edge.
 	pub plate:    bool,
-	/// The row buttons, in order.
-	pub row_btns: Vec<NodeId>,
-	/// What it shows.
-	pub shown:    Option<Face>,
-	/// Its clock and eyebrow as shown.
-	pub clock:    (String, String),
-	/// Its tone as shown.
-	pub tone:     Option<Tone>,
-	/// Its place: its stack's, and its own in it.
 	pub spot:     (usize, usize),
-	/// Its buttons and keys take presses from this document time (ms).
 	pub armed_at: f64,
 }
 
-/// Mounts an empty card for item `key` as `parent`'s last child; its buttons
-/// and keys take presses from document time `armed_at`. The caller wires
-/// its handlers and fills it ([`fill`], [`tick`]).
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, key: Key, armed_at: f64) -> CardNodes {
-	let r = stencil_ui::ui!(ui, parent =>
-		<div class="tn-nd-card" role="listitem" aria-expanded="false">
-			<div ref=face class="tn-nd-face">
-				<span ref=icon class="tn-bn-ic tn-nd-ic" aria-hidden="true"/>
-				<span ref=count class="tn-nd-count" aria-hidden="true" hidden/>
-				<div class="tn-nd-tx">
-					<div class="tn-nd-done" aria-live="polite">
-						<div class="tn-nd-di">
-							<span class="tn-nd-tick" aria-hidden="true"><i:check/></span>
-							<span ref=done class="tn-nd-dl"/>
-						</div>
-					</div>
-					<div ref=eyebrow class="tn-nd-eye" hidden><div ref=eye class="tn-nd-eyt"/></div>
-					<div class="tn-nd-hd">
-						<span ref=title class="tn-nd-t"/>
-						<span ref=fold class="tn-nd-fold"/>
-					</div>
-					<div ref=place class="tn-nd-p"/>
-					<div ref=line class="tn-nd-l"/>
-				</div>
-				<span ref=time class="tn-nd-time"/>
-			</div>
-			<button ref=x class="tn-nd-x" tabindex="-1" aria-label={tr!("stage.needs.later")} title={tr!("stage.needs.later")}><i:x/></button>
-			<button ref=more class="tn-nd-more" tabindex="-1" aria-label={tr!("stage.needs.expand")} title={tr!("stage.needs.expand")}><i:chev-r/></button>
-			<button ref=opt class="tn-nd-opt" tabindex="-1" aria-haspopup="menu"><span class="tn-nd-ol">{tr!("stage.needs.options")}</span><i:chev/></button>
-			<div ref=xp class="tn-nd-xp" hidden>
-				<div class="tn-nd-xpi">
-					<div ref=preview class="tn-nd-pre" aria-hidden="true" hidden/>
-					<div ref=rows class="tn-nd-rows" role="group"/>
-					<input ref=reply class="tn-nd-reply" tabindex="-1" autocomplete="off" spellcheck="false"
-						placeholder={tr!("stage.needs.reply")} aria-label={tr!("stage.needs.reply")} hidden/>
-				</div>
-			</div>
-			<span ref=ring class="tn-nd-ring" aria-hidden="true"/>
-		</div>
-	);
+pub fn mount(ui: &mut Document, parent: NodeId, key: Key, armed_at: f64) -> CardNodes {
+	let root = ui.create(Tag::Div);
+	ui.append(parent, root);
 	CardNodes {
 		key,
-		root: r.root,
-		face: r.face,
-		icon: r.icon,
-		count: r.count,
-		eyebrow: r.eyebrow,
-		eye: r.eye,
-		title: r.title,
-		fold: r.fold,
-		place: r.place,
-		line: r.line,
-		time: r.time,
-		x: r.x,
-		more: r.more,
-		opt: r.opt,
-		xp: r.xp,
-		preview: r.preview,
-		rows: r.rows,
-		reply: r.reply,
-		done: r.done,
-		ring: r.ring,
+		root,
+		ring: NodeId::default(),
 		plate: false,
-		row_btns: Vec::new(),
-		shown: None,
-		clock: (String::new(), String::new()),
-		tone: None,
 		spot: (usize::MAX, usize::MAX),
 		armed_at,
 	}
 }
 
-/// Card `c`'s focusable controls in Tab order: ×, ›, Options, its rows, its
-/// reply field while it shows.
-pub fn controls(c: &CardNodes) -> Vec<NodeId> {
-	let mut out = vec![c.x, c.more, c.opt];
-	out.extend(&c.row_btns);
-	if c.shown.as_ref().is_some_and(|f| f.reply) {
-		out.push(c.reply);
+/// Patch the card, returning its stack-count anchor for the join motion.
+pub fn patch(ui: &mut Document, c: &mut CardNodes, face: &Face, stage: bool) -> NodeId {
+	let key = c.key;
+	let mut icon = NodeId::default();
+	let mut count = NodeId::default();
+	let mut x = NodeId::default();
+	let mut xp = NodeId::default();
+	let toggle = if face.expanded {
+		tr!("stage.needs.collapse")
+	} else {
+		tr!("stage.needs.expand")
+	};
+	ui!(patch ui, c.root =>
+		<div class="tn-nd-card" role="listitem" class:done={face.answered.is_some()}
+			class:denied={face.answered == Some(Outcome::Denied)} class:xp={face.expanded}
+			aria-expanded={if face.expanded { "true" } else { "false" }}
+			aria-label={format!("{} · {}", face.title, face.place)}
+			on:pointerenter={Action::Hover(key, true)} on:pointerleave={Action::Hover(key, false)}
+			on:pointerdown={move |doc, ev| {
+				if ev.button == PointerButton::Secondary && !doc.has_class(ev.current, "plate") {
+					ev.prevent();
+					ev.stop();
+					doc.emit(ev.current, Action::Options(key, Some((ev.x, ev.y))));
+				}
+			}}>
+			<div class="tn-nd-face" on:click={Action::Body(key)} on:dblclick={Action::Go(key)}>
+				<span ref={&mut icon} class="tn-bn-ic tn-nd-ic" aria-hidden="true"/>
+				<span ref={&mut count} class="tn-nd-count" aria-hidden="true" hidden={face.count <= 1}>
+					{(face.count > 1).then(|| face.count.to_string())}
+				</span>
+				<div class="tn-nd-tx">
+					<div class="tn-nd-done" aria-live="polite">
+						<div class="tn-nd-di">
+							<span class="tn-nd-tick" aria-hidden="true"><i:check/></span>
+							<span class="tn-nd-dl">{face.answered.map(|o| o.label())}</span>
+						</div>
+					</div>
+					<div class="tn-nd-eye" hidden><div class="tn-nd-eyt"/></div>
+					<div class="tn-nd-hd">
+						<span class="tn-nd-t">{&face.title}</span>
+						<span class="tn-nd-fold">{(face.panes > 1).then(|| format!("×{}", face.panes))}</span>
+					</div>
+					<div class="tn-nd-p">{&face.place}</div>
+					<div class="tn-nd-l">{&face.line}</div>
+				</div>
+				<span class="tn-nd-time"/>
+			</div>
+			<button ref={&mut x} class="tn-nd-x" tabindex="-1" aria-label={tr!("stage.needs.later")}
+				title={tr!("stage.needs.later")} on:click={Action::Later(key)}><i:x/></button>
+			<button class="tn-nd-more" tabindex="-1" aria-label={&*toggle} title={&*toggle}
+				on:click={Action::Expand(key)}><i:chev-r/></button>
+			<button class="tn-nd-opt" tabindex="-1" aria-haspopup="menu" on:click={Action::Options(key, None)}>
+				<span class="tn-nd-ol">{tr!("stage.needs.options")}</span><i:chev/>
+			</button>
+			<div ref={&mut xp} class="tn-nd-xp" hidden={!face.expanded} inert={!face.expanded}/>
+			<span ref={&mut c.ring} class="tn-nd-ring" aria-hidden="true"/>
+		</div>
+	);
+	if stage {
+		ui.set_native_hole(x, true);
 	}
+	banners::icon(ui, icon, face.icon, face.alert);
+	// The contents stay mounted under a closing fold. Reopening retains
+	// the input and patches only what changed in the prompt.
+	if face.expanded {
+		ui!(patch ui, xp =>
+			<div>
+				<div class="tn-nd-xpi">
+					<div class="tn-nd-pre" aria-hidden="true" hidden={face.preview.is_empty()}>
+						for (i, line) in face.preview.iter().enumerate(), key = i {
+							<div class="tn-nd-pl">{line}</div>
+						}
+					</div>
+					<div class="tn-nd-rows" role="group">
+						for (index, row) in face.rows.iter().enumerate(), key = row.identity() {
+							<button class="tn-nd-row" class:numbered={row.numbered()}
+								tabindex="-1" on:click={Action::Row(key, index)}>
+								<span class="tn-nd-rn" aria-hidden="true" hidden={!row.numbered()}>{&row.keys}</span>
+								<span class="tn-nd-rl">{&row.label}</span>
+								<span class="tn-nd-rh" aria-hidden="true" hidden={row.numbered() || row.keys.is_empty()}>{&row.keys}</span>
+							</button>
+						}
+					</div>
+					<input class="tn-nd-reply" tabindex="-1" autocomplete="off" spellcheck="false"
+						placeholder={tr!("stage.needs.reply")} aria-label={tr!("stage.needs.reply")} hidden={!face.reply}/>
+				</div>
+			</div>
+		);
+	}
+	count
+}
+
+fn expanded(ui: &Document, c: &CardNodes) -> Option<NodeId> {
+	ui.has_class(c.root, "xp")
+		.then(|| child(ui, child(ui, c.root, "tn-nd-xp"), "tn-nd-xpi"))
+}
+
+pub fn answers_host(ui: &Document, c: &CardNodes) -> Option<NodeId> {
+	expanded(ui, c).map(|xp| child(ui, xp, "tn-nd-rows"))
+}
+
+pub fn buttons<'a>(ui: &'a Document, c: &CardNodes) -> &'a [NodeId] {
+	answers_host(ui, c).map_or(&[], |host| ui.children(host))
+}
+
+pub fn reply(ui: &Document, c: &CardNodes) -> Option<NodeId> {
+	let field = child(ui, expanded(ui, c)?, "tn-nd-reply");
+	ui.attr(field, "hidden").is_none().then_some(field)
+}
+
+pub fn controls(ui: &Document, c: &CardNodes) -> Vec<NodeId> {
+	let mut out = vec![
+		child(ui, c.root, "tn-nd-x"),
+		child(ui, c.root, "tn-nd-more"),
+		child(ui, c.root, "tn-nd-opt"),
+	];
+	out.extend_from_slice(buttons(ui, c));
+	out.extend(reply(ui, c));
 	out
 }
 
-/// Shows `face` on card `c` (everything but the clock): only what changed
-/// since. New answer rows are mounted bare: the caller wires them.
-pub fn fill(ui: &mut Ui<Tern>, c: &mut CardNodes, face: Face) -> bool {
-	if c.shown.as_ref() == Some(&face) {
-		return false;
-	}
-	let was = c.shown.take();
-	if was.as_ref().map(|w| (w.icon, w.alert)) != Some((face.icon, face.alert)) {
-		banners::icon(ui, c.icon, face.icon, face.alert);
-	}
-	ui.set_text(c.title, &face.title);
-	ui.set_text(
-		c.fold,
-		&if face.panes > 1 {
-			format!("×{}", face.panes)
-		} else {
-			String::new()
-		},
-	);
-	ui.set_text(c.place, &face.place);
-	ui.set_text(c.line, &face.line);
-	ui.set_text(
-		c.count,
-		&if face.count > 1 {
-			face.count.to_string()
-		} else {
-			String::new()
-		},
-	);
-	ui.set_attr(c.count, "hidden", face.count <= 1);
-	ui.set_text(c.done, &face.answered.map_or_default(|o| o.label().into_owned()));
-	ui.toggle_class(c.root, "done", face.answered.is_some());
-	ui.toggle_class(c.root, "denied", face.answered == Some(Outcome::Denied));
-	ui.toggle_class(c.root, "xp", face.expanded);
-	ui.set_attr(c.root, "aria-expanded", if face.expanded { "true" } else { "false" });
-	ui.set_attr(
-		c.more,
-		"aria-label",
-		if face.expanded {
-			tr!("stage.needs.collapse")
-		} else {
-			tr!("stage.needs.expand")
-		},
-	);
-	ui.set_attr(c.xp, "hidden", !face.expanded);
-	ui.set_attr(c.root, "aria-label", format!("{} · {}", face.title, face.place));
-	// Collapsed, what it held stays under the closing fold; expanding fills
-	// it again.
-	if face.expanded {
-		ui.set_attr(c.reply, "hidden", !face.reply);
-		if was
-			.as_ref()
-			.is_none_or(|w| !w.expanded || w.preview != face.preview)
-		{
-			ui.clear_children(c.preview);
-			for line in &face.preview {
-				stencil_ui::ui!(ui, c.preview => <div class="tn-nd-pl">{line.clone()}</div>);
-			}
-			ui.set_attr(c.preview, "hidden", face.preview.is_empty());
-		}
-	}
-	c.shown = Some(face);
-	true
-}
-
-/// Whether the rows card `c` shows differ from `rows` (they are rebuilt).
-pub fn rows_changed(c: &CardNodes, rows: &[Choice]) -> bool {
-	c.row_btns.len() != rows.len() || c.shown.as_ref().is_none_or(|f| f.rows != rows)
-}
-
-/// Shows item `item`'s clock on card `c` at `now`: its time, eyebrow and
-/// tone, only what changed.
-pub fn tick(ui: &mut Ui<Tern>, c: &mut CardNodes, item: &Item, now: f64) {
-	let clock = clock(item, now);
-	if c.clock != clock {
-		ui.set_text(c.time, &clock.0);
-		// Its words stay while its row closes over them.
-		if !clock.1.is_empty() {
-			ui.set_text(c.eye, &clock.1);
-		}
-		ui.set_attr(c.eyebrow, "hidden", clock.1.is_empty());
-		c.clock = clock;
-	}
-	let tone = Tone::of(item, now);
-	if c.tone != Some(tone) {
-		if let Some(was) = c.tone {
-			ui.remove_class(c.root, was.class());
-		}
-		ui.add_class(c.root, tone.class());
-		c.tone = Some(tone);
+/// The clock alone ticks on a collapsed card. Keep the eyebrow's words
+/// under its closing fold.
+pub fn tick(ui: &mut Document, c: &CardNodes, item: &Item, now: f64) {
+	let face = child(ui, c.root, "tn-nd-face");
+	let time = child(ui, face, "tn-nd-time");
+	let eye = child(ui, child(ui, face, "tn-nd-tx"), "tn-nd-eye");
+	let (text, eyebrow) = clock(item, now);
+	ui!(patch ui, c.root => <div class={Tone::of(item, now).class()}/>);
+	ui!(patch ui, time => <span>{text}</span>);
+	ui.set_attr(eye, "hidden", eyebrow.is_empty());
+	if !eyebrow.is_empty() {
+		let caption = child(ui, eye, "tn-nd-eyt");
+		ui!(patch ui, caption => <div>{eyebrow}</div>);
 	}
 }
 

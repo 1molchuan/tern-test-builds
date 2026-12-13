@@ -17,10 +17,11 @@
 //! (`face::agents`): the card, which shows on a rest, lists the rest.
 //!
 //! Reading compares a small model ([`Model`]) built from the session's panes
-//! (no background work); painting updates rows in place while the same
-//! agents keep the same groups (the elapsed times tick each minute without
-//! remounting the tiles, whose working pips keep breathing), and rebuilds
-//! the list when one comes, goes or changes group.
+//! (no background work); painting patches the retained tally and rows keyed
+//! by group and pane, so the elapsed times tick each minute without
+//! remounting the tiles, whose working pips keep breathing, and an agent that
+//! comes, goes or changes group adds, removes or moves only its row. A
+//! click on a row is a typed action the app carries out.
 
 use std::{borrow::Cow, fmt::Write as _};
 
@@ -29,11 +30,7 @@ use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_term::status::Blocker;
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	EventKind, NodeId, Ui,
-	css::{Property, Value},
-	ui,
-};
+use stencil_ui::{Document, NodeId, ui};
 
 use super::{Card, Cx, Tern};
 use crate::{
@@ -75,15 +72,21 @@ struct Row {
 }
 
 impl Row {
-	/// Whether `other` sits in the same place of the list with the same icon,
-	/// so painting it is updating the texts of the row drawn for this one.
-	fn same_slot(&self, other: &Self) -> bool {
-		self.pane == other.pane && self.group == other.group && self.tile == other.tile
+	/// What the row says to assistive technology: its title and group,
+	/// then its tag, line, time and place where it has them.
+	fn label(&self) -> String {
+		let mut label = format!("{}, {}", self.title, self.group.heading().to_lowercase());
+		for part in [self.tag.as_deref().unwrap_or_default(), &self.line, &self.at, &self.place] {
+			if !part.is_empty() {
+				let _ = write!(label, ", {part}");
+			}
+		}
+		label
 	}
 }
 
 /// What the card shows.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(PartialEq)]
 struct Model {
 	/// Every agent, grouped in [`Group::ALL`]'s order.
 	rows: Vec<Row>,
@@ -96,264 +99,143 @@ impl Model {
 	fn count(&self, group: Group) -> usize {
 		self.rows.iter().filter(|r| r.group == group).count()
 	}
+
+	/// The groups with agents, with their counts, in [`Group::ALL`]'s order.
+	fn tally(&self) -> Vec<(Group, usize)> {
+		Group::ALL
+			.into_iter()
+			.map(|g| (g, self.count(g)))
+			.filter(|&(_, n)| n > 0)
+			.collect()
+	}
 }
 
-/// The parts of a drawn row updated in place.
-struct Drawn {
-	/// The row as drawn.
-	row:   Row,
-	/// The row's button.
-	root:  NodeId,
-	/// The title.
-	title: NodeId,
-	/// The tag.
-	tag:   NodeId,
-	/// The line.
-	line:  NodeId,
-	/// The time.
-	at:    NodeId,
-	/// The place.
-	place: NodeId,
+#[derive(Clone, Copy)]
+enum Action {
+	Go(u64),
+	New,
 }
 
-/// The card's skeleton, mounted on the first paint.
-struct Skeleton {
-	/// The head's count.
-	count:  NodeId,
-	/// The tally: the segmented bar and its legend.
-	tally:  NodeId,
-	/// The bar.
-	bar:    NodeId,
-	/// The legend.
-	legend: NodeId,
-	/// The sections.
-	list:   NodeId,
-	/// What the card says with no agent.
-	empty:  NodeId,
-	/// The foot's New agent button's keycaps.
-	keys:   NodeId,
-}
-
-/// The Agents card.
+/// The session data read for the next paint.
 #[derive(Default)]
 struct Agents {
-	/// What the last read took.
-	model: Model,
-	/// The skeleton, once painted.
-	skel:  Option<Skeleton>,
-	/// The rows drawn, in order.
-	drawn: Vec<Drawn>,
-	/// The counts the tally shows.
-	tally: Vec<(Group, usize)>,
-	/// The keycaps the foot shows.
-	keys:  Vec<Cow<'static, str>>,
+	model: Option<Model>,
 }
 
 impl Card for Agents {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let model =
 			Model { rows: rows(&cx.app.session, cx.now), keys: Command::NewAgentBlock.keys() };
-		let changed = model != self.model;
-		if changed {
-			self.model = model;
+		if self.model.as_ref() == Some(&model) {
+			return false;
 		}
-		changed
+		self.model = Some(model);
+		true
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let skel = match self.skel.take() {
-			Some(skel) => skel,
-			None => mount(ui, body),
-		};
-		let total = self.model.rows.len();
-		ui.set_text(skel.count, &total.to_string());
-		ui.toggle_class(body, "wgc-agents-none", total == 0);
-		ui.toggle_class(skel.empty, "off", total != 0);
-		self.paint_tally(ui, &skel);
-		self.paint_rows(ui, skel.list);
-		if self.keys != self.model.keys {
-			ui.clear_children(skel.keys);
-			let keys = self.model.keys.clone();
-			ui!(ui, skel.keys => <Kbds keys={&keys}/>);
-			self.keys = keys;
-		}
-		self.skel = Some(skel);
-	}
-}
-
-impl Agents {
-	/// Brings the tally (bar and legend) to the model's counts.
-	fn paint_tally(&mut self, ui: &mut Ui<Tern>, skel: &Skeleton) {
-		let tally: Vec<(Group, usize)> = Group::ALL
-			.into_iter()
-			.map(|g| (g, self.model.count(g)))
-			.filter(|&(_, n)| n > 0)
-			.collect();
-		if tally == self.tally {
-			return;
-		}
-		ui.clear_children(skel.bar);
-		ui.clear_children(skel.legend);
-		for &(group, n) in &tally {
-			let seg = ui!(ui, skel.bar => <span class="wgc-agents-seg"/>).root;
-			ui.set_attr(seg, "data-group", group.key());
-			ui.style(seg)
-				.set(Property::FlexGrow, Value::Number(n as f32));
-			let item = ui!(ui, skel.legend =>
-				<span class="wgc-agents-lg">
-					<span class="wgc-agents-dot" aria-hidden="true"/>
-					<span class="wgc-agents-n">{n.to_string()}</span>
-					{group.word()}
-				</span>
-			)
-			.root;
-			ui.set_attr(item, "data-group", group.key());
-		}
-		ui.toggle_class(skel.tally, "none", tally.is_empty());
-		self.tally = tally;
-	}
-
-	/// Brings the sections to the model's rows: in place while every row
-	/// keeps its slot, else drawn again.
-	fn paint_rows(&mut self, ui: &mut Ui<Tern>, list: NodeId) {
-		let rows = &self.model.rows;
-		let same = rows.len() == self.drawn.len()
-			&& rows
-				.iter()
-				.zip(&self.drawn)
-				.all(|(r, d)| r.same_slot(&d.row));
-		if same {
-			for (row, drawn) in rows.iter().zip(&mut self.drawn) {
-				if *row != drawn.row {
-					fill(ui, drawn, row);
-				}
-			}
-			return;
-		}
-		ui.clear_children(list);
-		self.drawn.clear();
-		for group in Group::ALL {
-			let n = self.model.count(group);
-			if n == 0 {
-				continue;
-			}
-			let sec = ui!(ui, list =>
-				<div class="wgc-sec wgc-agents-sec" role="group" aria-label={group.heading()}>
-					<div class="wgc-sh">
-						<span>{group.heading()}</span>
-						<span class="wgc-agents-shn">{n.to_string()}</span>
-					</div>
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let Some(model) = &self.model else { return };
+		let total = model.rows.len();
+		let counts = model.tally();
+		doc.memo::<Action, _>(body, (), |doc, body| {
+			doc.on_action::<Action>(body, |doc, &action| {
+				crate::view::defer(doc, move |app| match action {
+					Action::Go(pane) => go(app, pane),
+					Action::New => {
+						super::close(app);
+						Command::NewAgentBlock.run(app);
+					},
+				});
+				true
+			});
+		});
+		ui!(patch doc, body =>
+			<div class={if total == 0 { "wgc-agents-none" } else { "" }}>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:sparkle/></span>
+					<span class="wgc-title">{tr!("widgets.cards_agents.agents")}</span>
+					<span class="wgc-meta">{total}</span>
 				</div>
-			)
-			.root;
-			ui.set_attr(sec, "data-group", group.key());
-			for row in rows.iter().filter(|r| r.group == group) {
-				self.drawn.push(mount_row(ui, sec, row));
-			}
-		}
+				{|doc, parent| tally(doc, parent, &counts)}
+				{|doc, parent| list(doc, parent, model, &counts)}
+				if total == 0 {
+					<div class="wgc-empty wgc-agents-empty">
+						<span class="wgc-agents-et">{tr!("widgets.cards_agents.no_agents_in_any_tab")}</span>
+						<span class="wgc-agents-es">{tr!("widgets.cards_agents.agent_blocks_and_omp_or_claude_started_in_a_shell_show")}</span>
+					</div>
+				}
+				<div class="wgc-foot">
+					<span class="wgc-hint">{tr!("widgets.cards_agents.click_an_agent_to_go_to_it")}</span>
+					<button class="wgc-btn" type="button" on:click={Action::New}>
+						<i:plus/>
+						<span>{tr!("widgets.cards_agents.new_agent")}</span>
+						<span class="wgc-agents-keys"><Kbds keys={&model.keys}/></span>
+					</button>
+				</div>
+			</div>
+		);
 	}
 }
 
-/// Mounts the card's skeleton into `body`: head, tally, list, empty state
-/// and foot.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Skeleton {
-	let head = ui!(ui, body =>
-		<div class="wgc-head">
-			<span class="wgc-ico" aria-hidden="true"><i:sparkle/></span>
-			<span class="wgc-title">{tr!("widgets.cards_agents.agents")}</span>
-			<span ref=count class="wgc-meta"/>
-		</div>
-	);
-	let tally = ui!(ui, body =>
-		<div class="wgc-agents-tally">
-			<div ref=bar class="wgc-agents-bar" aria-hidden="true"/>
-			<div ref=legend class="wgc-agents-legend"/>
-		</div>
-	);
-	let list = ui!(ui, body => <div class="wgc-agents-list"/>).root;
-	let empty = ui!(ui, body =>
-		<div class="wgc-empty wgc-agents-empty">
-			<span class="wgc-agents-et">{tr!("widgets.cards_agents.no_agents_in_any_tab")}</span>
-			<span class="wgc-agents-es">{tr!("widgets.cards_agents.agent_blocks_and_omp_or_claude_started_in_a_shell_show")}</span>
+/// The tally under the head: one segmented bar and its legend, a part per
+/// group with agents. Retained: a count that changes patches its part.
+fn tally(doc: &mut Document, body: NodeId, tally: &[(Group, usize)]) -> NodeId {
+	ui!(retain doc, body =>
+		<div class={if tally.is_empty() { "wgc-agents-tally none" } else { "wgc-agents-tally" }}>
+			<div class="wgc-agents-bar" aria-hidden="true">
+				for &(group, n) in tally, key = group.key() {
+					<span class="wgc-agents-seg" memo={n} data-group={group.key()} style={format!("flex-grow: {n}")}/>
+				}
+			</div>
+			<div class="wgc-agents-legend">
+				for &(group, n) in tally, key = group.key() {
+					<span class="wgc-agents-lg" data-group={group.key()}>
+						<span class="wgc-agents-dot" aria-hidden="true"/>
+						<span class="wgc-agents-n">{n}</span>
+						{group.word()}
+					</span>
+				}
+			</div>
 		</div>
 	)
-	.root;
-	let foot = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span class="wgc-hint">{tr!("widgets.cards_agents.click_an_agent_to_go_to_it")}</span>
-			<button ref=new class="wgc-btn" type="button">
-				<i:plus/>
-				<span>{tr!("widgets.cards_agents.new_agent")}</span>
-				<span ref=keys class="wgc-agents-keys"/>
-			</button>
+}
+
+/// The sections: a group's heading over its agents' rows, keyed by group and
+/// by pane, so an agent that ticks or changes its line keeps its row (and its
+/// tile's breathing pip), and one that changes group moves to its new
+/// section's row. The key scope spans all sections.
+fn list(doc: &mut Document, body: NodeId, model: &Model, counts: &[(Group, usize)]) -> NodeId {
+	ui!(retain doc, body =>
+		<div class="wgc-agents-list">
+			for &(group, count) in counts, key = group.key() {
+				<div class="wgc-sec wgc-agents-sec" role="group" aria-label={group.heading()} data-group={group.key()}>
+					<div class="wgc-sh">
+						<span>{group.heading()}</span>
+						<span class="wgc-agents-shn">{count}</span>
+					</div>
+					for row in model.rows.iter().filter(|r| r.group == group), key = row.pane {
+						<button key-scope=agents class="wgc-agents-row" type="button" data-group={group.key()}
+							aria-label={row.label()} on:click={Action::Go(row.pane)}>
+							<span class="wgc-agents-ic" aria-hidden="true" memo={row.tile}>
+								{|doc, parent| deck::mount(doc, parent, &Deck { cards: vec![row.tile], ..Deck::default() }, None)}
+							</span>
+							<span class="wgc-agents-tx">
+								<span class="wgc-agents-l1">
+									<span class="wgc-agents-t">{row.title.as_str()}</span>
+									<span class="wgc-agents-at">{row.at.as_str()}</span>
+								</span>
+								<span class="wgc-agents-l2">
+									<span class={if row.tag.is_some() { "wgc-agents-tag" } else { "wgc-agents-tag none" }}>{row.tag.as_deref().unwrap_or_default()}</span>
+									<span class="wgc-agents-line">{row.line.as_str()}</span>
+									<span class="wgc-agents-where">{row.place.as_str()}</span>
+								</span>
+							</span>
+						</button>
+					}
+				</div>
+			}
 		</div>
-	);
-	ui.on(foot.new, EventKind::Click, |app: &mut Tern, _| {
-		super::close(app);
-		Command::NewAgentBlock.run(app);
-	});
-	Skeleton {
-		count: head.count,
-		tally: tally.root,
-		bar: tally.bar,
-		legend: tally.legend,
-		list,
-		empty,
-		keys: foot.keys,
-	}
-}
-
-/// Mounts `row` at the end of section `sec`; a click goes to its pane.
-fn mount_row(ui: &mut Ui<Tern>, sec: NodeId, row: &Row) -> Drawn {
-	let r = ui!(ui, sec =>
-		<button class="wgc-agents-row" type="button">
-			<span ref=ic class="wgc-agents-ic" aria-hidden="true"/>
-			<span class="wgc-agents-tx">
-				<span class="wgc-agents-l1">
-					<span ref=title class="wgc-agents-t"/>
-					<span ref=at class="wgc-agents-at"/>
-				</span>
-				<span class="wgc-agents-l2">
-					<span ref=tag class="wgc-agents-tag"/>
-					<span ref=line class="wgc-agents-line"/>
-					<span ref=place class="wgc-agents-where"/>
-				</span>
-			</span>
-		</button>
-	);
-	ui.set_attr(r.root, "data-group", row.group.key());
-	deck::mount(ui, r.ic, &Deck { cards: vec![row.tile], ..Deck::default() }, None);
-	let pane = row.pane;
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| go(app, pane));
-	let mut drawn = Drawn {
-		row:   row.clone(),
-		root:  r.root,
-		title: r.title,
-		tag:   r.tag,
-		line:  r.line,
-		at:    r.at,
-		place: r.place,
-	};
-	fill(ui, &mut drawn, row);
-	drawn
-}
-
-/// Writes `row`'s texts into the row drawn as `drawn`.
-fn fill(ui: &mut Ui<Tern>, drawn: &mut Drawn, row: &Row) {
-	ui.set_text(drawn.title, &row.title);
-	ui.set_text(drawn.tag, row.tag.as_deref().unwrap_or_default());
-	ui.toggle_class(drawn.tag, "none", row.tag.is_none());
-	ui.set_text(drawn.line, &row.line);
-	ui.set_text(drawn.at, &row.at);
-	ui.set_text(drawn.place, &row.place);
-	let mut label = format!("{}, {}", row.title, row.group.heading().to_lowercase());
-	for part in [row.tag.as_deref().unwrap_or_default(), &row.line, &row.at, &row.place] {
-		if !part.is_empty() {
-			let _ = write!(label, ", {part}");
-		}
-	}
-	ui.set_attr(drawn.root, "aria-label", label);
-	drawn.row = row.clone();
+	)
 }
 
 /// Goes to agent pane `pane` (switching tab and session), putting the card

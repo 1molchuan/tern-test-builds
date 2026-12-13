@@ -14,13 +14,16 @@
 //! from shared data without touching the DOM. ⌘E starts and stops a
 //! recording, ⇧⌘E clears.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
+};
 
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_kit::{meter, rows::Rows};
+use stencil_kit::{meter, rows::VirtualList};
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
+	Document, Event, EventKind, Key, NodeId, PaintCx, Painted, Tag, VarColor,
 	color::Rgba,
 	gfx::{Dash, Paint, Radii, Rect, Vec2},
 	ui,
@@ -29,8 +32,8 @@ use stencil_ui::{
 use super::{BUDGET, CHART, MONITOR, Metric, Phase, Request, Why, count};
 use crate::{
 	FrameStats,
-	link::{Request as Top, Tab},
-	view::{Effect, Front, Hosts},
+	link::{Request as Top, Shared, Tab},
+	view::{Effect, FrontState, Hosts, with_front},
 };
 
 /// Height of a frames-table row, in px.
@@ -94,11 +97,6 @@ pub struct Cells {
 	selected: bool,
 }
 
-/// The frames table's rows.
-const fn list(dt: &mut Front) -> &mut Rows<Cells> {
-	&mut dt.panels.perf.frames.list
-}
-
 /// The shared frames-table column declarations.
 fn frame_labels() -> [std::borrow::Cow<'static, str>; 12] {
 	[
@@ -132,7 +130,7 @@ fn frame_columns<'a>(
 
 /// Builds a row's cells.
 fn create_row(
-	ui: &mut Ui<Front>,
+	ui: &mut Document,
 	node: NodeId,
 	columns: &[stencil_kit::table::ColumnGeometry],
 ) -> Cells {
@@ -146,13 +144,21 @@ fn create_row(
 	Cells { spans: cells, shown: None, selected: false }
 }
 
+/// Shared `(take, selected)` state for virtual frame rows.
+#[derive(Clone, Default)]
+struct FrameSelection(Rc<Cell<(u64, Option<usize>)>>);
+
 /// Shows recorded frame `row` in `node`.
-fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Cells, row: usize) {
-	let Front { ui, panels, link, .. } = dt;
+fn fill_row(ui: &mut Document, node: NodeId, slot: &mut Cells, row: usize) {
+	let Some(link) = ui.state::<Shared>(ui.root()).cloned() else {
+		return;
+	};
+	let (take, selected_row) = ui
+		.state::<FrameSelection>(ui.root())
+		.map_or((0, None), |s| s.0.get());
 	let link = link.borrow();
-	let frames = &panels.perf.frames;
-	let (recorded, take): (&[FrameStats], u64) = (&link.model.perf.recorded, frames.take);
-	let selected = frames.selected == Some(row);
+	let recorded: &[FrameStats] = &link.model.perf.recorded;
+	let selected = selected_row == Some(row);
 	if slot.selected != selected {
 		slot.selected = selected;
 		ui.toggle_class(node, "on", selected);
@@ -196,7 +202,7 @@ struct Frames {
 	/// The table section.
 	root:     NodeId,
 	/// Its rows.
-	list:     Rows<Cells>,
+	list:     VirtualList,
 	/// The selected frame.
 	selected: Option<usize>,
 	/// Which recording the table shows (bumped per recording).
@@ -205,6 +211,8 @@ struct Frames {
 	len:      usize,
 	/// The recording shown: its length and first frame's time.
 	shown:    Option<(usize, u64)>,
+	/// Shared row-render state on the document root.
+	state:    FrameSelection,
 }
 
 /// The summary section's elements.
@@ -220,6 +228,9 @@ struct SummaryView {
 	/// The worst frames' list.
 	worst:  NodeId,
 }
+
+#[derive(Clone, Copy, Debug)]
+struct SelectFrame(usize);
 
 /// The mounted Performance panel.
 pub struct Panel {
@@ -267,57 +278,83 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Performance);
 		let reveal_trace = stencil_platform::in_file_manager_label(&tr!("perf.reveal_trace"));
-		let r = ui!(ui, host =>
+		let [
+			mut record,
+			mut trace,
+			mut trace_label,
+			mut saved,
+			mut saved_path,
+			mut saved_size,
+			mut error,
+			mut status,
+			mut fps,
+			mut frame_ms,
+			mut dropped,
+			mut legend_el,
+			mut chart,
+			mut axis_top,
+			mut axis_budget,
+			mut monitor,
+			mut summary,
+			mut totals,
+			mut stats_el,
+			mut why_el,
+			mut worst,
+			mut frames,
+			mut head,
+			mut scroller,
+		] = [NodeId::default(); 24];
+		let root = ui!(retain ui, host =>
 			<div class="dt-perf">
 				<div class="dt-toolbar perf-bar" role="toolbar" aria-label={tr!("perf.performance")}>
-					<button ref=record class="dt-tool perf-rec" title={tr!("perf.record_e")} aria-label={tr!("perf.record")}
+					<button ref={&mut record} class="dt-tool perf-rec" title={tr!("perf.record_e")} aria-label={tr!("perf.record")}
 						aria-pressed="false"
-						on:click={|dt: &mut Front, _| toggle_recording(dt)}><i:record/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| toggle_recording(dt))}><i:record/></button>
 					<button class="dt-tool" title={tr!("perf.clear_e")} aria-label={tr!("perf.clear")}
-						on:click={|dt: &mut Front, _| dt.send(Top::Perf(Request::Clear))}><i:trash/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Top::Perf(Request::Clear)))}><i:trash/></button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<button ref=trace class="perf-trace" aria-pressed="false"
+					<button ref={&mut trace} class="perf-trace" aria-pressed="false"
 						title={tr!("perf.record_a_perfetto_trace_of_every_thread_of_the_process")}
-						on:click={|dt: &mut Front, _| {
+						on:click={|doc, _| with_front(doc, |_, dt| {
 							let on = dt.model().perf.trace.recording.is_none();
 							dt.send(Top::Perf(Request::Trace(on)));
-						}}><i:activity/><span ref=trace_label>{tr!("perf.start_trace")}</span></button>
-					<span ref=saved class="perf-saved" hidden="true">
-						<span ref=saved_path class="perf-path"/>
-						<span ref=saved_size class="perf-size"/>
+						})}><i:activity/><span ref={&mut trace_label}>{tr!("perf.start_trace")}</span></button>
+					<span ref={&mut saved} class="perf-saved" hidden="true">
+						<span ref={&mut saved_path} class="perf-path"/>
+						<span ref={&mut saved_size} class="perf-size"/>
 						<button class="dt-tool sm" title={reveal_trace.clone()} aria-label={reveal_trace}
-							on:click={|dt: &mut Front, _| reveal(dt)}><i:folder-open/></button>
+							on:click={|doc, _| with_front(doc, |_, dt| reveal(dt))}><i:folder-open/></button>
 						<button class="dt-tool sm" title={tr!("perf.open_ui_perfetto_dev")} aria-label={tr!("perf.open_ui_perfetto_dev")}
-							on:click={|dt: &mut Front, _| dt.effect(Effect::Open(PERFETTO.to_owned()))}><i:globe/></button>
+							on:click={|doc, _| with_front(doc, |_, dt| dt.effect(Effect::Open(PERFETTO.to_owned())))}><i:globe/></button>
 					</span>
-					<span ref=error class="perf-error" hidden="true"/>
+					<span ref={&mut error} class="perf-error" hidden="true"/>
 					<span class="dt-fill"/>
-					<span ref=status class="perf-status" role="status"/>
+					<span ref={&mut status} class="perf-status" role="status"/>
 				</div>
 				<div class="perf-body">
 					<section class="perf-live" aria-label={tr!("perf.frames")}>
 						<div class="perf-head">
-							<span class="perf-big"><b ref=fps>"0"</b>{tr!("perf.fps")}</span>
-							<span class="perf-big"><b ref=frame_ms>"0"</b>{tr!("perf.ms_frame")}</span>
-							<span class="perf-big"><b ref=dropped>"0"</b>{tr!("perf.over_budget")}</span>
+							<span class="perf-big"><b ref={&mut fps}>"0"</b>{tr!("perf.fps")}</span>
+							<span class="perf-big"><b ref={&mut frame_ms}>"0"</b>{tr!("perf.ms_frame")}</span>
+							<span class="perf-big"><b ref={&mut dropped}>"0"</b>{tr!("perf.over_budget")}</span>
 							<span class="dt-fill"/>
-							<div ref=legend class="perf-legend"/>
+							<div ref={&mut legend_el} class="perf-legend"/>
 						</div>
 						<div class="perf-plot">
-							<div ref=chart class="perf-chart" role="img"
+							<div ref={&mut chart} class="perf-chart" role="img"
 								aria-label={tr!("perf.frame_times_of_the_last_240_frames_stacked_by_phase")}/>
-							<span ref=axis_top class="perf-axis top">{tr!("perf.33_ms")}</span>
-							<span ref=axis_budget class="perf-axis budget">"16.7"</span>
+							<span ref={&mut axis_top} class="perf-axis top">{tr!("perf.33_ms")}</span>
+							<span ref={&mut axis_budget} class="perf-axis budget">"16.7"</span>
 						</div>
 					</section>
-					<section ref=monitor class="perf-monitor" aria-label={tr!("perf.performance_monitor")}/>
-					<section ref=summary class="perf-summary" aria-label={tr!("perf.recording_summary")} hidden="true">
-						<div ref=totals class="perf-totals"/>
+					<section ref={&mut monitor} class="perf-monitor" aria-label={tr!("perf.performance_monitor")}/>
+					<section ref={&mut summary} class="perf-summary" aria-label={tr!("perf.recording_summary")} hidden="true">
+						<div ref={&mut totals} class="perf-totals"/>
 						<div class="perf-cols">
-							<div ref=stats class="perf-stats" role="grid" aria-label={tr!("perf.phases")}>
+							<div ref={&mut stats_el} class="perf-stats" role="grid" aria-label={tr!("perf.phases")}>
 								<div class="perf-sr head" role="row">
 									<span role="columnheader">{tr!("perf.phase")}</span>
 									<span role="columnheader">"p50"</span>
@@ -327,28 +364,29 @@ impl Panel {
 							</div>
 							<div class="perf-side">
 								<h3 class="perf-h">{tr!("perf.why_frames_ran")}</h3>
-								<div ref=why class="perf-why"/>
+								<div ref={&mut why_el} class="perf-why"/>
 								<h3 class="perf-h">{tr!("perf.slowest_frames")}</h3>
-								<div ref=worst class="perf-worst" role="list"/>
+								<div ref={&mut worst} class="perf-worst" role="list"/>
 							</div>
 						</div>
 					</section>
-					<section ref=frames class="perf-frames" aria-label={tr!("perf.recorded_frames")} hidden="true">
-						<div ref=head class="perf-row head"/>
-						<div ref=scroller class="perf-scroll" role="grid" aria-label={tr!("perf.frames")} tabindex="0"/>
+					<section ref={&mut frames} class="perf-frames" aria-label={tr!("perf.recorded_frames")} hidden="true">
+						<div ref={&mut head} class="perf-row head"/>
+						<div ref={&mut scroller} class="perf-scroll" role="grid" aria-label={tr!("perf.frames")} tabindex="0"/>
 					</section>
 				</div>
 			</div>
 		);
-		let root = r.root;
-		ui.on(root, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
+		ui.on(root, EventKind::KeyDown, |doc, ev| {
+			with_front(doc, |doc, dt| key(doc, dt, ev));
+		});
 
 		let chart_data = Rc::new(RefCell::new(Chart { scale: 33.4, ..Chart::default() }));
-		ui.set_painted(r.chart, ChartPainted(Rc::clone(&chart_data)));
+		ui.set_painted(chart, ChartPainted(Rc::clone(&chart_data)));
 		let legend = Phase::ALL
 			.iter()
 			.map(|phase| {
-				let item = el(ui, r.legend, Tag::Span, "perf-key");
+				let item = el(ui, legend_el, Tag::Span, "perf-key");
 				ui.set_attr(item, "data-phase", phase.key());
 				el(ui, item, Tag::Span, "perf-sw");
 				text(ui, item, "perf-kl", &phase.label());
@@ -358,7 +396,7 @@ impl Panel {
 		let cards = Metric::ALL
 			.iter()
 			.map(|metric| {
-				let card = el(ui, r.monitor, Tag::Div, "perf-m");
+				let card = el(ui, monitor, Tag::Div, "perf-m");
 				ui.set_attr(card, "data-m", metric.key());
 				let top = el(ui, card, Tag::Div, "perf-mt");
 				el(ui, top, Tag::Span, "perf-sw");
@@ -377,7 +415,7 @@ impl Panel {
 			.chain(Phase::ALL.iter().map(|p| p.label()))
 			.enumerate()
 		{
-			let row = el(ui, r.stats, Tag::Div, "perf-sr");
+			let row = el(ui, stats_el, Tag::Div, "perf-sr");
 			ui.set_attr(row, "role", "row");
 			let name = el(ui, row, Tag::Span, "perf-sn");
 			ui.set_attr(name, "role", "rowheader");
@@ -401,7 +439,7 @@ impl Panel {
 			tr!("perf.other"),
 		]
 		.map(|label| {
-			let chip = el(ui, r.why, Tag::Span, "perf-chip");
+			let chip = el(ui, why_el, Tag::Span, "perf-chip");
 			ui.append_text(chip, &label);
 			text(ui, chip, "perf-chip-n", "0")
 		});
@@ -409,49 +447,66 @@ impl Panel {
 		let columns = frame_columns(&labels);
 		let (_, list) = stencil_kit::Table::mount_cached(
 			ui,
-			r.head,
-			r.scroller,
+			head,
+			scroller,
 			&columns,
 			ROW,
 			"dt-rows",
 			"tree-row",
-			list,
 			create_row,
 			fill_row,
 			|_, _, _| {},
 		);
-		ui.on(r.scroller, EventKind::Click, |dt: &mut Front, ev| {
-			let row = dt.panels.perf.frames.list.row_at(&dt.ui, ev.target);
-			if let Some(row) = row {
-				select_frame(dt, row, false);
-			}
+		let frame_state = FrameSelection::default();
+		ui.set_state(ui.root(), frame_state.clone());
+		ui.on(scroller, EventKind::Click, |doc, ev| {
+			let target = ev.target;
+			with_front(doc, |doc, dt| {
+				let row = dt.panels.perf.frames.list.row_at(doc, target);
+				if let Some(row) = row {
+					select_frame(doc, dt, row, false);
+				}
+			});
+		});
+		ui.on_action(worst, |doc, action: &SelectFrame| {
+			let row = action.0;
+			with_front(doc, |doc, dt| select_frame(doc, dt, row, true));
+			true
 		});
 		Self {
 			root,
-			record: r.record,
-			trace: r.trace,
-			trace_label: r.trace_label,
-			saved: r.saved,
-			saved_path: r.saved_path,
-			saved_size: r.saved_size,
-			error: r.error,
-			status: r.status,
-			head: [r.fps, r.frame_ms, r.dropped],
-			chart: r.chart,
+			record,
+			trace,
+			trace_label,
+			saved,
+			saved_path,
+			saved_size,
+			error,
+			status,
+			head: [fps, frame_ms, dropped],
+			chart,
 			chart_data,
-			axis_top: r.axis_top,
-			axis_budget: r.axis_budget,
+			axis_top,
+			axis_budget,
 			legend,
 			cards,
-			summary: SummaryView { root: r.summary, totals: r.totals, stats, why, worst: r.worst },
-			frames: Frames { root: r.frames, list, selected: None, take: 0, len: 0, shown: None },
+			summary: SummaryView { root: summary, totals, stats, why, worst },
+			frames: Frames {
+				root: frames,
+				list,
+				selected: None,
+				take: 0,
+				len: 0,
+				shown: None,
+				state: frame_state,
+			},
 			seen: u64::MAX,
 			saved_shown: None,
 		}
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		if dt.view().tab != Tab::Performance {
 			return;
 		}
@@ -460,24 +515,25 @@ impl Panel {
 			return;
 		}
 		dt.panels.perf.seen = version;
-		let Front { ui, panels, link, .. } = dt;
+		let link = Rc::clone(&dt.link);
 		let link = link.borrow();
 		let model = &link.model.perf;
-		let p = &mut panels.perf;
+		let p = &mut dt.panels.perf;
 		let take = p.frames.take;
 		p.toolbar(ui, model);
 		p.live(ui, model);
 		p.monitor(ui, model);
 		p.summary(ui, model);
+		p.frames.state.0.set((p.frames.take, p.frames.selected));
 		let refill = p.frames.take != take;
 		drop(link);
 		if refill {
-			Rows::refill(dt, list, fill_row);
+			dt.panels.perf.frames.list.refill(ui, fill_row);
 		}
 	}
 
 	/// The toolbar: recording and trace state.
-	fn toolbar(&mut self, ui: &mut Ui<Front>, model: &super::Model) {
+	fn toolbar(&mut self, ui: &mut Document, model: &super::Model) {
 		let recording = model.recording.is_some();
 		ui.toggle_class(self.record, "on", recording);
 		ui.set_attr(self.record, "aria-pressed", if recording { "true" } else { "false" });
@@ -518,7 +574,7 @@ impl Panel {
 	}
 
 	/// The headline numbers, the chart and the legend.
-	fn live(&self, ui: &mut Ui<Front>, model: &super::Model) {
+	fn live(&self, ui: &mut Document, model: &super::Model) {
 		ui.set_text(self.head[0], &format!("{:.0}", model.fps));
 		ui.set_text(self.head[1], &ms(model.frame_ms));
 		ui.set_text(self.head[2], &count(model.dropped));
@@ -552,7 +608,7 @@ impl Panel {
 	}
 
 	/// The performance monitor's cards.
-	fn monitor(&self, ui: &mut Ui<Front>, model: &super::Model) {
+	fn monitor(&self, ui: &mut Document, model: &super::Model) {
 		for ((card, metric), series) in self.cards.iter().zip(Metric::ALL).zip(&model.monitor) {
 			let value = series
 				.last()
@@ -570,13 +626,18 @@ impl Panel {
 	}
 
 	/// The recording's summary and the frames table's length.
-	fn summary(&mut self, ui: &mut Ui<Front>, model: &super::Model) {
+	fn summary(&mut self, ui: &mut Document, model: &super::Model) {
 		let s = &self.summary;
 		let Some(summary) = model.summary.as_ref() else {
 			set_hidden(ui, s.root, true);
 			set_hidden(ui, self.frames.root, true);
 			if self.frames.shown.take().is_some() {
-				ui.clear_children(s.worst);
+				ui.reconcile_children(
+					s.worst,
+					std::iter::empty::<(NodeId, usize, ())>(),
+					|_, _, _, _| unreachable!(),
+					|_, _, _, _| {},
+				);
 				self.frames.len = 0;
 				self.frames.selected = None;
 				self.frames.list.set_len(ui, 0);
@@ -623,30 +684,61 @@ impl Panel {
 		let shown = Some((model.recorded.len(), first.to_bits()));
 		if self.frames.shown != shown {
 			self.frames.shown = shown;
-			ui.clear_children(worst);
-			for &i in &summary.worst {
-				let Some(f) = model.recorded.get(i) else {
-					continue;
-				};
-				let item = el(ui, worst, Tag::Button, "perf-w");
-				ui.set_attr(item, "role", "listitem");
-				ui.set_attr(item, "data-frame", i.to_string());
-				let label = tr!(
-					"perf.worst_frame",
-					number = i + 1,
-					seconds = format!("{:.3}", (f.at - first) / 1000.0),
-					duration = ms(super::cost(f)),
-					reason = Why::label(f)
-				);
-				ui.set_attr(item, "aria-label", label.clone());
-				ui.set_attr(item, "title", label);
-				text(ui, item, "perf-wn", &tr!("perf.frame_number", number = i + 1));
-				let bar = el(ui, item, Tag::Span, "perf-wb");
-				let width = (super::cost(f) / summary.total.max.max(0.001) * 100.0).clamp(2.0, 100.0);
-				ui.set_style(bar, format!("width:{width:.1}%").as_str());
-				text(ui, item, "perf-wv", &tr!("perf.value_ms", value = ms(super::cost(f))));
-				ui.on(item, EventKind::Click, move |dt: &mut Front, _| select_frame(dt, i, true));
-			}
+			let total_max = summary.total.max.max(0.001);
+			let rows: Vec<_> = summary
+				.worst
+				.iter()
+				.filter_map(|&i| model.recorded.get(i).map(|f| (worst, i, f)))
+				.collect();
+			ui.reconcile_children(
+				worst,
+				rows,
+				|doc, parent, &i, f| {
+					let item = el(doc, parent, Tag::Button, "perf-w");
+					doc.set_attr(item, "role", "listitem");
+					doc.set_attr(item, "data-frame", i.to_string());
+					let label = tr!(
+						"perf.worst_frame",
+						number = i + 1,
+						seconds = format!("{:.3}", (f.at - first) / 1000.0),
+						duration = ms(super::cost(f)),
+						reason = Why::label(f)
+					);
+					doc.set_attr(item, "aria-label", label.clone());
+					doc.set_attr(item, "title", label);
+					text(doc, item, "perf-wn", &tr!("perf.frame_number", number = i + 1));
+					let bar = el(doc, item, Tag::Span, "perf-wb");
+					let width = (super::cost(f) / total_max * 100.0).clamp(2.0, 100.0);
+					doc.set_style(bar, format!("width:{width:.1}%").as_str());
+					text(doc, item, "perf-wv", &tr!("perf.value_ms", value = ms(super::cost(f))));
+					doc.on_event(item, EventKind::Click, move |doc, _| {
+						doc.emit(item, SelectFrame(i));
+					});
+					item
+				},
+				|doc, item, &i, f| {
+					let label = tr!(
+						"perf.worst_frame",
+						number = i + 1,
+						seconds = format!("{:.3}", (f.at - first) / 1000.0),
+						duration = ms(super::cost(f)),
+						reason = Why::label(f)
+					);
+					doc.set_attr(item, "aria-label", label.clone());
+					doc.set_attr(item, "title", label);
+					let children = doc.children(item).to_vec();
+					if let Some(&wn) = children.first() {
+						doc.set_text(wn, &tr!("perf.frame_number", number = i + 1));
+					}
+					if let Some(&bar) = children.get(1) {
+						let width = (super::cost(f) / total_max * 100.0).clamp(2.0, 100.0);
+						doc.set_style(bar, format!("width:{width:.1}%").as_str());
+					}
+					if let Some(&wv) = children.get(2) {
+						doc.set_text(wv, &tr!("perf.value_ms", value = ms(super::cost(f))));
+					}
+				},
+			);
 			self.frames.take += 1;
 			self.frames.len = model.recorded.len();
 			self.frames.selected = None;
@@ -656,13 +748,13 @@ impl Panel {
 }
 
 /// Starts or stops the recording (the record button, ⌘E).
-fn toggle_recording(dt: &mut Front) {
+fn toggle_recording(dt: &mut FrontState) {
 	let on = dt.model().perf.recording.is_none();
 	dt.send(Top::Perf(Request::Record(on)));
 }
 
 /// Reveals the saved trace in Finder / Explorer.
-fn reveal(dt: &mut Front) {
+fn reveal(dt: &mut FrontState) {
 	let path = dt.model().perf.trace.saved.as_ref().map(|s| s.path.clone());
 	if let Some(path) = path {
 		dt.effect(Effect::Reveal(path));
@@ -670,7 +762,7 @@ fn reveal(dt: &mut Front) {
 }
 
 /// The panel's keys: ⌘E records, ⇧⌘E clears, ↑↓ move through frames.
-fn key(dt: &mut Front, ev: &mut Event) {
+fn key(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
@@ -684,7 +776,7 @@ fn key(dt: &mut Front, ev: &mut Event) {
 			}
 			true
 		},
-		Key::Down | Key::Up if dt.ui.closest(ev.target, ".perf-scroll").is_some() => {
+		Key::Down | Key::Up if ui.closest(ev.target, ".perf-scroll").is_some() => {
 			let len = dt.panels.perf.frames.len;
 			let at = dt.panels.perf.frames.selected;
 			let next = match (key, at) {
@@ -693,7 +785,7 @@ fn key(dt: &mut Front, ev: &mut Event) {
 				(_, Some(i)) => i.saturating_sub(1),
 			};
 			if len > 0 {
-				select_frame(dt, next, true);
+				select_frame(ui, dt, next, true);
 			}
 			true
 		},
@@ -706,17 +798,22 @@ fn key(dt: &mut Front, ev: &mut Event) {
 }
 
 /// Selects recorded frame `row`, scrolling it into view when `scroll`.
-fn select_frame(dt: &mut Front, row: usize, scroll: bool) {
+fn select_frame(ui: &mut Document, dt: &mut FrontState, row: usize, scroll: bool) {
 	dt.panels.perf.frames.selected = Some(row);
+	dt.panels
+		.perf
+		.frames
+		.state
+		.0
+		.set((dt.panels.perf.frames.take, Some(row)));
 	if scroll {
-		let Front { ui, panels, .. } = dt;
-		panels
+		dt.panels
 			.perf
 			.frames
 			.list
 			.reveal(ui, row, stencil_ui::ScrollBlock::Center);
 	}
-	Rows::refill(dt, list, fill_row);
+	dt.panels.perf.frames.list.refill(ui, fill_row);
 }
 
 /// The chart's painted content: stacked bars right-aligned (newest at the
@@ -724,7 +821,10 @@ fn select_frame(dt: &mut Front, row: usize, scroll: bool) {
 struct ChartPainted(Rc<RefCell<Chart>>);
 
 impl Painted for ChartPainted {
-	fn ink(&self, _border_box: Rect) -> Option<Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 
@@ -735,7 +835,7 @@ impl Painted for ChartPainted {
 			color.sync(cx.style, var);
 		}
 		chart.budget.sync(cx.style, "--perf-budget");
-		let r = cx.content;
+		let r = cx.content.raw();
 		if r.w <= 0.0 || r.h <= 0.0 || chart.scale <= 0.0 {
 			return;
 		}
@@ -776,14 +876,17 @@ impl Painted for ChartPainted {
 struct SparkPainted(Rc<RefCell<Spark>>);
 
 impl Painted for SparkPainted {
-	fn ink(&self, _border_box: Rect) -> Option<Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let mut spark = self.0.borrow_mut();
 		spark.color.sync(cx.style, "--perf-line");
-		let r = cx.content;
+		let r = cx.content.raw();
 		if spark.values.len() < 2 || r.w <= 0.0 || r.h <= 0.0 || spark.top <= 0.0 {
 			return;
 		}
@@ -811,7 +914,7 @@ impl Painted for SparkPainted {
 }
 
 /// A `tag.class` element appended to `parent`.
-pub(crate) fn el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+pub(crate) fn el(ui: &mut stencil_ui::Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let node = ui.create(tag);
 	if !class.is_empty() {
 		ui.add_class(node, class);
@@ -821,14 +924,19 @@ pub(crate) fn el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str) -> N
 }
 
 /// A `span.class` holding `text`, appended to `parent`.
-pub(crate) fn text(ui: &mut Ui<Front>, parent: NodeId, class: &str, text: &str) -> NodeId {
+pub(crate) fn text(
+	ui: &mut stencil_ui::Document,
+	parent: NodeId,
+	class: &str,
+	text: &str,
+) -> NodeId {
 	let node = el(ui, parent, Tag::Span, class);
 	ui.append_text(node, text);
 	node
 }
 
 /// Sets or removes `hidden`.
-pub(crate) fn set_hidden(ui: &mut Ui<Front>, node: NodeId, hidden: bool) {
+pub(crate) fn set_hidden(ui: &mut stencil_ui::Document, node: NodeId, hidden: bool) {
 	if hidden {
 		ui.set_attr(node, "hidden", true);
 	} else {

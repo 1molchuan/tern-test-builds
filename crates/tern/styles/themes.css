@@ -11,12 +11,15 @@
    are the window's less that inset, concentric with it, never under 10px (--tn-card-r: style.css
    picks per corner); between two cards they're square. What nests in a card takes the card's less
    its own padding */
-html {
-	--tn-card-r: max(10px, calc(var(--win-r, 16px) - var(--tn-inset, 0px)));
-}
+@layer defaults;
+
+@scope (html) {
+	:scope {
+		--tn-card-r: max(10px, calc(var(--win-r, 16px) - var(--tn-inset, 0px)));
+	}
 
 /* ---------- tokens from the channels */
-html.tn-themed {
+	:scope.tn-themed {
 	--row-cur: var(--tn-selection-face, var(--l2));
 	--row-press: color-mix(in oklab, var(--row-cur), var(--ink) 8%);
 
@@ -199,7 +202,7 @@ html.tn-themed {
    that face can match the glass and vanish; ink over the glass marks the row on any
    backdrop, a step more in the dark, where the same step reads fainter. `:where` leaves a
    layout's own plate (the dock's) ahead of it */
-:where(html.tn-themed) :is(.pop, .cmpl, .cmdk, .pk-sheet, .sf-ov-card) {
+	:where(:scope.tn-themed) :is(.pop, .cmpl, .cmdk, .pk-sheet, .sf-ov-card) {
 	--row-cur: light-dark(var(--l2), var(--l3));
 	--row-press: light-dark(var(--l3), var(--l4));
 }
@@ -208,7 +211,7 @@ html.tn-themed {
    avatar); every primary button, the hero one included, is the kit's flat accent fill under
    white. Text-bearing gradients retain their hue stops; a theme whose stops cannot share readable
    ink gets a neutral face inside a gradient rim. */
-html.tn-themed {
+	:scope.tn-themed {
 	.pf-mark,
 	.me,
 	.tn-signin-mark.brand,
@@ -223,7 +226,7 @@ html.tn-themed {
 }
 /* Studio primary controls deliberately use the selection's tint instead of
    the accent fill; keep their foreground paired with that surface. */
-html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
+	:scope.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 	color: var(--t1);
 	border-color: transparent;
 	background: var(--row-cur);
@@ -231,21 +234,21 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 
 /* a floating surface that senses its backdrop casts the busy step of the ladder while what lies
    under it is busy; `:where` leaves a surface's own shadow tokens (the dock's ink) ahead of it */
-:where(html.tn-themed) :-stencil-backdrop-busy {
+	:where(:scope.tn-themed) :-stencil-backdrop-busy {
 	--pop-shadow: var(--pop-shadow-busy);
 	--modal-shadow: var(--modal-shadow-busy);
 }
 
 /* a window out of focus recedes: what floats on the shared glass frosts, as Apple's glass shifts
    its appearance when its window loses focus (view/window.rs sets `inactive`) */
-html.tn-themed.inactive {
-	--pop-filter: glass(frosted, var(--glass-tint));
-	--modal-filter: glass(frosted, var(--glass-tint));
-}
+	:scope.tn-themed.inactive {
+		--pop-filter: glass(frosted, var(--glass-tint));
+		--modal-filter: glass(frosted, var(--glass-tint));
+	}
 
-@media (prefers-contrast: more) {
-	html.tn-themed,
-	html.tn-themed.inactive {
+	@media (prefers-contrast: more) {
+		:scope.tn-themed,
+		:scope.tn-themed.inactive {
 		--modal-fill: var(--tn-pop);
 		--pop-fill: var(--tn-pop);
 		--modal-filter: none;
@@ -290,12 +293,14 @@ html.tn-themed.inactive {
 			display: none;
 		}
 	}
+	}
 }
 
 /* ---------- the picker: the palette's glass without the dimmed backdrop,
    so the preview is seen across the whole window; the card follows the font
    size as the palette does (overlays.css) */
-#thm {
+@scope (#thm) {
+	:scope {
 	position: fixed;
 	inset: 0;
 	z-index: 92;
@@ -391,8 +396,9 @@ html.tn-themed.inactive {
 	height: 7px;
 	border-radius: 50%;
 }
-.tn-thm-row[aria-selected='true'] .tn-sw {
-	box-shadow:
-		inset 0 0 0 1px var(--l3),
-		0 0 0 2px rgb(from var(--accent) r g b/22%);
+	.tn-thm-row[aria-selected='true'] .tn-sw {
+		box-shadow:
+			inset 0 0 0 1px var(--l3),
+			0 0 0 2px rgb(from var(--accent) r g b/22%);
+	}
 }

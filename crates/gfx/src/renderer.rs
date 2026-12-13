@@ -637,7 +637,7 @@ pub struct Shared {
 	/// Free render targets any canvas takes on a miss of its own pool.
 	pub(crate) recycler:         Recycler,
 	/// The frame's background, opaque (over black): the scene's
-	/// [`Scene::ground`], else the clear color. What a sensing layer's
+	/// [`Scene::ground`] over the clear color. What a sensing layer's
 	/// statistics take to lie behind where its backdrop root (an isolating
 	/// layer, a fragment canvas) left the backdrop transparent
 	/// ([`crate::sense`]).
@@ -1694,13 +1694,14 @@ fn plan_into(
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
 	let Frame { scene, glyphs, px, scale, clear, stamp, window, compose, encoding } = frame;
-	let [r, g, b, _] = scene.ground().unwrap_or(clear).clamp().premultiply().0;
+	let [r, g, b, a] = Rgba::from(scene.ground()).premultiply().0;
+	let [cr, cg, cb, _] = clear.clamp().premultiply().0;
 	let realized = fragments.realize_drawings(scene);
 	let scene = realized.as_deref().unwrap_or(scene);
 	let shared = shared_mut(sh);
 	shared.begin_frame();
 	shared.path_store.begin_frame(&gpu.device);
-	shared.sense_under = [r, g, b];
+	shared.sense_under = [r + cr * (1.0 - a), g + cg * (1.0 - a), b + cb * (1.0 - a)];
 	shared.window_senses = window;
 	// Kinds another renderer registered since this one's last frame.
 	shared.pipes.sync_custom(&gpu.device);
@@ -2362,8 +2363,9 @@ impl Renderer {
 		self.sh.images.get(&image.0).map(|entry| entry.version)
 	}
 
-	/// Monotonic epoch advanced whenever any image is added, updated, or removed.
-	pub const fn image_epoch(&self) -> u64 {
+	/// Monotonic epoch advanced whenever any image is added, updated, or
+	/// removed.
+	pub fn image_epoch(&self) -> u64 {
 		self.sh.image_epoch
 	}
 
@@ -2559,6 +2561,18 @@ impl Renderer {
 	/// holds them up. A window's first frames, drawn under its setup's
 	/// error scopes, are presented here.
 	pub fn present(&mut self, gpu: &Gpu, surface: &mut Surface) -> Presented {
+		self.present_with(gpu, surface, || {})
+	}
+
+	/// Runs `before_present` once a drawable has been acquired, immediately
+	/// before handing it off. A skipped or unchanged frame commits no native
+	/// child geometry: the platform can carry it on its next parent commit.
+	pub fn present_with(
+		&mut self,
+		gpu: &Gpu,
+		surface: &mut Surface,
+		before_present: impl FnOnce(),
+	) -> Presented {
 		// The final pass follows the work submitted ahead and the previous frame.
 		self.finish_shown();
 		let placement = Placement::of(surface);
@@ -2625,6 +2639,7 @@ impl Renderer {
 			},
 		};
 		drawable.set_damage(damage);
+		before_present();
 		#[cfg(native)]
 		if self.shows_ahead(surface) {
 			self.show_frame(gpu, surface, drawable, drawn);
@@ -3682,7 +3697,7 @@ mod tests {
 		let mut renderer = Renderer::new(&gpu);
 		let size = [16, 16];
 		let placement = Placement { size, origin: None, format: Format::Bgra8, opaque: None };
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(2.0, 2.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 
 		crate::gpu::metal::fail_next_stream_allocation();
@@ -3721,7 +3736,7 @@ mod tests {
 			}
 
 			fn scene(&mut self, key: GlyphKey) -> Option<GlyphScene> {
-				let mut scene = Scene::new();
+				let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 				let color = COLORS
 					.get(key.0 as usize)
 					.map_or(Rgba::new(1.0, 0.0, 0.0, 0.5), |c| {
@@ -3745,7 +3760,7 @@ mod tests {
 		let glyphs: Vec<_> = (0..8)
 			.map(|key| GlyphInstance { key: GlyphKey(key), x: 40.0 * key as f32, y: 30.0 })
 			.collect();
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.glyphs(&glyphs, &Paint::Solid(Rgba::WHITE));
 		let pixels = renderer
 			.render_to_premul_rgba(&gpu, &scene, &mut Squares, [320, 30], 1.0, Rgba::TRANSPARENT)
@@ -3793,7 +3808,7 @@ mod tests {
 		let mut reference = Renderer::new(&gpu);
 		let target = renderer.offscreen_target(&gpu.device, size, placement.format);
 		for key in [1, 2] {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fill(Rect::new(2.0, 2.0, 5.0, 5.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 			scene.glyphs(
 				&[GlyphInstance { key: GlyphKey(key), x: 12.0 + key as f32, y: 12.0 }],
@@ -3845,7 +3860,7 @@ mod tests {
 		let placement =
 			Placement { size, origin: Some([8, 12]), format: Format::Rgba8, opaque: Some(true) };
 
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(16.0, 16.0, 32.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 
 		// First frame: full root redraw -> None (never empty).
@@ -3885,7 +3900,7 @@ mod tests {
 		renderer.submit_and_end(&gpu, &mut { second });
 
 		// Hoisted piece in final pass: conservatively falls back to full (None).
-		let mut frag_scene = Scene::new();
+		let mut frag_scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		frag_scene.fill(
 			Rect::new(0.0, 0.0, 32.0, 32.0),
 			Radii::ZERO,

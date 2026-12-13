@@ -11,7 +11,7 @@
 //! room changed, picking the crumbs that fit ([`shorten`]) and a few class
 //! toggles.
 
-use stencil_ui::{NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 /// Geist's tabular digit advance (em): the facts set in sans with
 /// `tabular-nums`, and what changes their length is mostly digits (`Ln 9`
@@ -42,7 +42,7 @@ impl Step {
 	const ALL: [Self; 4] = [Self::Whole, Self::NoFacts, Self::NoNav, Self::Compact];
 
 	/// Sets the toolbar's classes for this step.
-	pub fn apply<A: 'static>(self, ui: &mut Ui<A>, bar: NodeId) {
+	pub fn apply(self, ui: &mut Document, bar: NodeId) {
 		ui.toggle_class(bar, "no-facts", self != Self::Whole);
 		ui.toggle_class(bar, "no-nav", matches!(self, Self::NoNav | Self::Compact));
 		ui.toggle_class(bar, "compact-mode", self == Self::Compact);
@@ -207,12 +207,14 @@ pub fn shorten(steps: &[f32], gap: f32, room: f32) -> Trail {
 	Trail { lead, gap: true, tail }
 }
 
-/// Measures the toolbar's parts, all shown at their natural widths (the
-/// `measure` class, `file.css`; one forced layout); `None` while the bar
-/// is not laid out. The caller resets the step classes first.
-pub fn measure<A: 'static>(ui: &mut Ui<A>, p: &Parts) -> Option<Widths> {
-	ui.add_class(p.bar, "measure");
-	ui.flush();
+/// Request natural widths, then collect them on the next post-layout fit.
+/// The caller keeps the whole toolbar visible until the measurement lands.
+pub fn measure(ui: &mut Document, p: &Parts) -> Option<Widths> {
+	if !ui.has_class(p.bar, "measure") {
+		ui.add_class(p.bar, "measure");
+		ui.wake_at(ui.now);
+		return None;
+	}
 	let widths = read(ui, p);
 	ui.remove_class(p.bar, "measure");
 	widths
@@ -220,7 +222,7 @@ pub fn measure<A: 'static>(ui: &mut Ui<A>, p: &Parts) -> Option<Widths> {
 
 /// Reads the widths off the measuring layout, in the bar's CSS px (window
 /// px over its `zoom`, so they hold at any zoom).
-fn read<A: 'static>(ui: &Ui<A>, p: &Parts) -> Option<Widths> {
+fn read(ui: &Document, p: &Parts) -> Option<Widths> {
 	let has = |n: NodeId| ui.node(n).layout().has_box;
 	if !has(p.bar) || !has(p.loc) || !has(p.more) {
 		return None;

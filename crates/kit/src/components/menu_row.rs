@@ -1,8 +1,32 @@
 //! A host-skinned menu row renderer for controlled menus.
 
-use stencil_ui::{InlineStyle, NodeId, Tag, Ui, css::Property};
+use stencil_ui::{
+	Document, InlineStyle, NodeId, RetainedComponent, Sheet, Tag, css::Property, sheet,
+};
 
 use super::{MenuData, MenuTextClasses, menu_row_text};
+
+/// The `menu-row` component sheet (`:host`/`::part`).
+pub const MENU_ROW_SHEET: Sheet = sheet!("kit-menu-row.css", "../../styles/menu-row.css");
+
+/// Retained menu row host providing `:host`/`::part()` layout rules.
+pub struct MenuRowHost;
+
+impl RetainedComponent for MenuRowHost {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("menu-row", &MENU_ROW_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, (): ()) -> (NodeId, ()) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, ())
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, _state: &mut (), (): ()) {}
+}
 
 /// CSS classes for a controlled menu row and its slots.
 pub struct MenuRowClasses<'a> {
@@ -32,7 +56,7 @@ pub struct MenuRowOptions {
 	pub has_submenu: bool,
 }
 
-fn element<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn element(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let node = ui.create(tag);
 	ui.add_class(node, class);
 	ui.append(parent, node);
@@ -40,14 +64,14 @@ fn element<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) ->
 }
 
 /// Creates the common command container; each skin supplies its child slots.
-pub(super) fn command_row<A: 'static, C>(
-	ui: &mut Ui<A>,
+pub(super) fn command_row<C>(
+	ui: &mut Document,
 	parent: NodeId,
 	tag: Tag,
 	class: &str,
 	item: &MenuData<C>,
 	command: Option<&str>,
-	content: impl FnOnce(&mut Ui<A>, NodeId),
+	content: impl FnOnce(&mut Document, NodeId),
 ) -> NodeId {
 	let row = element(ui, parent, tag, class);
 	if let Some(command) = command {
@@ -95,7 +119,7 @@ pub struct MenuLevelClasses<'a> {
 }
 
 /// Opens a row's submenu, closing its siblings' submenus.
-pub fn menu_show_submenu<A: 'static>(ui: &mut Ui<A>, row: NodeId) {
+pub fn menu_show_submenu(ui: &mut Document, row: NodeId) {
 	let Some(parent) = ui.parent(row) else {
 		return;
 	};
@@ -111,25 +135,25 @@ pub fn menu_show_submenu<A: 'static>(ui: &mut Ui<A>, row: NodeId) {
 /// Draws nested controlled menu levels and returns their command rows.
 ///
 /// The host owns selection, event mapping and popup visibility.
-pub fn menu_inline_levels<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn menu_inline_levels(
+	ui: &mut Document,
 	parent: NodeId,
 	items: &[MenuData<String>],
 	active: Option<&str>,
 	classes: &MenuLevelClasses<'_>,
-	icon: &impl Fn(&mut Ui<A>, NodeId, &str) -> bool,
+	icon: &impl Fn(&mut Document, NodeId, &str) -> bool,
 ) -> (NodeId, Vec<NodeId>) {
 	fn holds(item: &MenuData<String>, active: &str) -> bool {
 		item.command.as_deref() == Some(active)
 			|| item.submenu.iter().any(|child| holds(child, active))
 	}
-	fn level<A: 'static>(
-		ui: &mut Ui<A>,
+	fn level(
+		ui: &mut Document,
 		parent: NodeId,
 		items: &[MenuData<String>],
 		active: Option<&str>,
 		classes: &MenuLevelClasses<'_>,
-		icon: &impl Fn(&mut Ui<A>, NodeId, &str) -> bool,
+		icon: &impl Fn(&mut Document, NodeId, &str) -> bool,
 		nested: bool,
 		rows: &mut Vec<NodeId>,
 	) -> NodeId {
@@ -190,14 +214,14 @@ pub fn menu_inline_levels<A: 'static>(
 ///
 /// The popup remains inside `anchor`; positioning is expressed in the
 /// anchor's local coordinates, including its zoom.
-pub fn menu_place_inline<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn menu_place_inline(
+	ui: &mut Document,
 	anchor: NodeId,
 	pop: NodeId,
 	end: bool,
 	bounds: stencil_ui::gfx::Rect,
 ) {
-	let anchor_rect = ui.rect_now(anchor);
+	let anchor_rect = ui.rect_now(anchor).raw();
 	let size = ui.box_size(pop);
 	if size.w <= 0.0 || size.h <= 0.0 {
 		return;
@@ -247,18 +271,19 @@ pub fn menu_place_inline<A: 'static>(
 /// Draws one controlled command row. `icon` fills a named visual slot.
 ///
 /// Hosts retain ownership of interaction, marks and submenu visibility.
-pub fn menu_inline_row<A: 'static, C>(
-	ui: &mut Ui<A>,
+pub fn menu_inline_row<C>(
+	ui: &mut Document,
 	parent: NodeId,
 	item: &MenuData<C>,
 	command: &str,
 	options: MenuRowOptions,
 	classes: &MenuRowClasses<'_>,
-	icon: &impl Fn(&mut Ui<A>, NodeId, &str) -> bool,
+	icon: &impl Fn(&mut Document, NodeId, &str) -> bool,
 ) -> NodeId {
-	command_row(ui, parent, Tag::Div, classes.row, item, Some(command), |ui, row| {
+	let row = command_row(ui, parent, Tag::Div, classes.row, item, Some(command), |ui, row| {
 		if options.lead || item.detail.is_some() {
 			let slot = element(ui, row, Tag::Span, classes.lead);
+			ui.set_attr(slot, "part", "lead");
 			ui.set_attr(slot, "aria-hidden", "true");
 			let has_icon = item.icon.is_some();
 			if item.checked.is_some() && (!has_icon || item.detail.is_none()) {
@@ -287,13 +312,17 @@ pub fn menu_inline_row<A: 'static, C>(
 		menu_row_text(ui, row, &item.label, item.detail.as_deref(), &classes.text);
 		if let Some(keys) = item.keys.as_ref().filter(|keys| !keys.is_empty()) {
 			let slot = element(ui, row, Tag::Span, classes.keys);
+			ui.set_attr(slot, "part", "keys");
 			ui.set_attr(slot, "aria-hidden", "true");
 			ui.append_text(slot, keys);
 		}
 		if options.has_submenu {
 			let slot = element(ui, row, Tag::Span, classes.more);
+			ui.set_attr(slot, "part", "more");
 			ui.set_attr(slot, "aria-hidden", "true");
 			icon(ui, slot, "chev-r");
 		}
-	})
+	});
+	ui.attach_component::<MenuRowHost>(row, ());
+	row
 }

@@ -32,10 +32,10 @@ use std::{fmt::Write as _, path::PathBuf};
 use jiff::Timestamp;
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 
-use super::{Card, Cx, Tern, glyph_into};
-use crate::{gitinfo::Summary, view::widgets::draw::Glyph};
+use super::{Card, Cx};
+use crate::{gitinfo::Summary, view::commands::Command};
 
 /// How many commits the card lists, the newest first.
 const RECENT: usize = 4;
@@ -89,104 +89,14 @@ struct Operation {
 	what:   Option<String>,
 }
 
-/// What the card draws, all of it text and flags, so a read compares it
-/// with what it drew.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct View {
-	/// The branch, the detached commit, or `HEAD`.
-	title:    String,
-	/// The title is a commit, not a branch.
-	detached: bool,
-	/// What the copy button copies (empty: no button).
-	copy:     String,
-	/// The repository's name.
-	repo:     String,
-	/// The upstream (`origin/main`).
-	upstream: Option<String>,
-	/// Commits to push and to pull.
-	ahead:    u32,
-	/// Commits to pull.
-	behind:   u32,
-	/// Conflicted, staged, modified and untracked paths.
-	counts:   [u32; 4],
-	/// The operation: its title, detail and the command that goes on.
-	op:       Option<(String, String, String)>,
-	/// The commits: id, subject, its line under the newest (author · age),
-	/// age, unpushed, tooltip.
-	commits:  Vec<CommitView>,
-	/// The commits are being read for the first time.
-	loading:  bool,
-	/// Whether this machine reads the checkout (not a remote host's).
-	here:     bool,
-	/// The stash count.
-	stashes:  usize,
-	/// `Fetched 3h ago`.
-	fetched:  Option<String>,
-}
-
-/// A commit row's text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CommitView {
-	/// Short id.
-	sha:     String,
-	/// Subject.
-	subject: String,
-	/// `Ana Lopez · 2h ago` (the newest one's second line).
-	by:      String,
-	/// `2h`.
-	age:     String,
-	/// Not pushed yet.
-	local:   bool,
-	/// Full id, author and date.
-	title:   String,
-}
-
-/// The card's nodes, mounted on its first paint.
-#[derive(Clone, Copy)]
-struct Nodes {
-	/// The head's title.
-	title:    NodeId,
-	/// The repository's name.
-	repo:     NodeId,
-	/// `›` and the upstream after it.
-	upstream: NodeId,
-	/// The copy button.
-	copy:     NodeId,
-	/// The sync line: its parts.
-	sync:     NodeId,
-	/// The operation's callout.
-	op:       NodeId,
-	/// Its title, detail and hint.
-	op_parts: [NodeId; 3],
-	/// The changes heading's right side.
-	total:    NodeId,
-	/// The split bar's segments, in count order.
-	segs:     [NodeId; 4],
-	/// The legend's items, in count order, and their numbers.
-	legend:   [(NodeId, NodeId); 4],
-	/// The split bar and legend (hidden when clean).
-	split:    NodeId,
-	/// The clean line.
-	clean:    NodeId,
-	/// The commits section.
-	log:      NodeId,
-	/// Its list.
-	list:     NodeId,
-	/// The footer's hint: the stashes and the last fetch.
-	hint:     NodeId,
-}
-
-/// The Branch card's state.
+/// A checkout change retires the previous reader. A summary change for
+/// the same checkout keeps its history visible while refreshing it.
 #[derive(Default)]
 struct Branch {
-	/// What it read last.
-	view:    View,
-	/// What it painted last.
-	painted: Option<View>,
-	/// The nodes.
-	nodes:   Option<Nodes>,
-	/// The checkout the details are of, and the summary they were read at.
-	asked:   Option<(PathBuf, Summary)>,
+	root:    Option<PathBuf>,
+	here:    bool,
+	summary: Option<Summary>,
+	now:     Option<Timestamp>,
 	/// The details read.
 	details: Option<Details>,
 	/// The read under way.
@@ -195,27 +105,47 @@ struct Branch {
 
 impl Card for Branch {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
-		if let Some(rx) = &self.pending
-			&& let Ok(details) = rx.try_recv()
-		{
-			self.details = Some(details);
-			self.pending = None;
-		}
 		let summary = cx.facts.and_then(|f| f.git.as_ref());
 		let place = summary.and_then(|_| crate::view::git::focused_root(cx.app));
 		let here = place
 			.as_ref()
 			.is_some_and(|p| crate::session::hosts::on_this_machine(p.host));
-		if let (Some(summary), Some(place)) = (summary, place.as_ref().filter(|_| here)) {
-			self.ask(cx, &place.root, summary);
-		} else {
-			self.asked = None;
+		let root = place.map(|p| p.root);
+		let moved = self.root != root || self.here != here;
+		let refresh = moved || self.summary.as_ref() != summary;
+		let mut changed = refresh;
+		if moved || summary.is_none() {
 			self.details = None;
 			self.pending = None;
 		}
-		let view = view(cx, summary, place.as_ref().map(|p| &p.root), here, self);
-		let changed = self.painted.as_ref() != Some(&view);
-		self.view = view;
+		if let Some(rx) = &self.pending
+			&& let Ok(details) = rx.try_recv()
+		{
+			self.details = Some(details);
+			self.pending = None;
+			changed = true;
+		}
+		if refresh {
+			self.here = here;
+			self.root = root;
+			self.summary = summary.cloned();
+			self.pending = match (&self.root, summary) {
+				(Some(root), Some(summary)) if here => spawn(cx, root.clone(), summary.clone()),
+				_ => None,
+			};
+		}
+		if !changed
+			&& let (Some(details), Some(now)) = (&self.details, self.now)
+			&& now.as_second() != cx.now.as_second()
+		{
+			changed = details
+				.commits
+				.iter()
+				.map(|c| c.time)
+				.chain(details.fetched)
+				.any(|time| age(now, time) != age(cx.now, time));
+		}
+		self.now = Some(cx.now);
 		changed
 	}
 
@@ -224,31 +154,145 @@ impl Card for Branch {
 		self.pending.is_some()
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let nodes = *self.nodes.get_or_insert_with(|| mount(ui, body));
-		let was = self.painted.take();
-		paint(ui, &nodes, &self.view, was.as_ref());
-		self.painted = Some(self.view.clone());
-	}
-}
-
-impl Branch {
-	/// Reads the details of the checkout at `root` again when it or its
-	/// `summary` changed since they were asked for (the first read asks).
-	fn ask(&mut self, cx: &Cx<'_>, root: &std::path::Path, summary: &Summary) {
-		if self
-			.asked
-			.as_ref()
-			.is_some_and(|(r, s)| r == root && s == summary)
-		{
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let (Some(s), Some(now)) = (&self.summary, self.now) else {
 			return;
-		}
-		if self.asked.as_ref().is_none_or(|(r, _)| r != root) {
-			// Another checkout: what was read is not its.
-			self.details = None;
-		}
-		self.asked = Some((root.to_owned(), summary.clone()));
-		self.pending = spawn(cx, root.to_owned(), summary.clone());
+		};
+		let details = self.details.as_ref();
+		let operation = details.and_then(|d| d.operation.as_ref());
+		let branch = s
+			.branch
+			.as_deref()
+			.or_else(|| operation.and_then(|op| op.branch.as_deref()));
+		let title = branch.unwrap_or_else(|| s.commit.as_deref().map_or("HEAD", short));
+		let copy = s
+			.branch
+			.as_deref()
+			.or(s.commit.as_deref())
+			.unwrap_or_default();
+		let repo = self
+			.root
+			.as_ref()
+			.and_then(|r| r.file_name())
+			.map(|n| n.to_string_lossy());
+		let counts = [s.conflicted, s.staged, s.modified, s.untracked];
+		let total: u32 = counts.iter().sum();
+		let commits = details.map_or(&[][..], |d| d.commits.as_slice());
+		let loading = self.here && details.is_none() && s.commit.is_some();
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head wgc-git-head">
+					<span class="wgc-ico" aria-hidden="true"><i:branch/></span>
+					<div class="wgc-name">
+						<span class="wgc-title wgc-git-br" class:det={branch.is_none()}>{title}</span>
+						<span class="wgc-sub wgc-git-where">
+							<span class="wgc-git-repo">{repo}</span>
+							<span class="wgc-git-up" hidden={s.upstream.is_none()}>{s.upstream.as_deref()}</span>
+						</span>
+					</div>
+					<div class="wgc-tools">
+						if !copy.is_empty() {
+							<CopyBranch props={copy}/>
+						}
+					</div>
+				</div>
+				<div class="wgc-git-sync">
+					if s.upstream.is_none() {
+						<span class="wgc-git-state quiet">
+							<span class="wgc-git-state-ico" aria-hidden="true"><i:push/></span>
+							<span>{tr!("widgets.cards_git.not_published_no_upstream_branch")}</span>
+						</span>
+					} else if s.ahead == 0 && s.behind == 0 {
+						<span class="wgc-git-state ok">
+							<span class="wgc-git-state-ico" aria-hidden="true"><i:check/></span>
+							<span>{tr!("widgets.cards_git.up_to_date_with_its_upstream")}</span>
+						</span>
+					} else {
+						if s.ahead > 0 {
+							<span class="wgc-git-ab up">
+								<span class="wgc-git-state-ico" aria-hidden="true"><i:push/></span>
+								<span class="wgc-git-ab-n">{s.ahead}</span>
+								<span class="wgc-git-ab-what">{tr!("widgets.cards_git.to_push")}</span>
+							</span>
+						}
+						if s.behind > 0 {
+							<span class="wgc-git-ab dn">
+								<span class="wgc-git-state-ico" aria-hidden="true"><i:pull/></span>
+								<span class="wgc-git-ab-n">{s.behind}</span>
+								<span class="wgc-git-ab-what">{tr!("widgets.cards_git.to_pull")}</span>
+							</span>
+						}
+					}
+				</div>
+				if let Some(op) = operation {
+					<div class="wgc-git-op" class:bad={s.conflicted > 0}>
+						<span class="wgc-git-op-ico" aria-hidden="true"><i:merge/></span>
+						<div class="wgc-git-op-text">
+							<span class="wgc-git-op-title">{op.title()}</span>
+							<span class="wgc-git-op-detail">{op.detail(s.conflicted)}</span>
+							<span class="wgc-git-op-hint">{op.hint(s.conflicted)}</span>
+						</div>
+					</div>
+				}
+				<div class="wgc-sec wgc-git-changes" memo={counts}>
+					<div class="wgc-sh"><span>{tr!("widgets.cards_git.changes")}</span><span class="wgc-git-total">{paths(total)}</span></div>
+					<div class="wgc-git-split" hidden={total == 0}>
+						<div class="wgc-git-bar">
+							for (i, (kind, _)) in KINDS.into_iter().enumerate(), key = kind {
+								<span class={format!("wgc-git-seg {kind}")} hidden={counts[i] == 0} style={clip(&counts, i, total)}/>
+							}
+						</div>
+						<div class="wgc-git-legend">
+							for ((kind, label), count) in KINDS.into_iter().zip(counts), key = kind {
+								<span class={format!("wgc-git-count {kind}")} hidden={count == 0}>
+									<span class="wgc-git-n">{count}</span><span class="wgc-git-what">{label}</span>
+								</span>
+							}
+						</div>
+					</div>
+					<div class="wgc-git-clean" hidden={total != 0}>
+						<span class="wgc-git-clean-ico" aria-hidden="true"><i:check/></span>
+						<span>{tr!("widgets.cards_git.nothing_to_commit")}</span>
+					</div>
+				</div>
+				<div class="wgc-sec wgc-git-log" hidden={commits.is_empty() && !loading && self.here}>
+					<div class="wgc-sh"><span>{tr!("widgets.cards_git.recent_commits")}</span></div>
+					<div class="wgc-git-list">
+						if !self.here {
+							<div class="wgc-git-none">{tr!("widgets.cards_git.history_reads_on_the_machine_it_is_on")}</div>
+						} else if loading {
+							for i in 0..RECENT, key = i {
+								<div class="wgc-git-commit skel"><span class="wgc-git-bone"/></div>
+							}
+						} else if commits.is_empty() {
+							<div class="wgc-git-none">{tr!("widgets.cards_git.no_commits_yet")}</div>
+						} else {
+							for (i, commit) in commits.iter().enumerate(), key = commit.id.clone() {
+								<div style="display:contents">
+									<div class="wgc-git-commit" class:local={commit.local} class:head={i == 0} title={commit.title()}>
+										<span class="wgc-git-dot" aria-hidden="true"/>
+										<span class="wgc-git-sha">{short(&commit.id)}</span>
+										<span class="wgc-git-subj">{&commit.subject}</span>
+										<span class="wgc-git-age" hidden={i == 0}>{ago(now, commit.time)}</span>
+									</div>
+									if i == 0 {
+										<div class="wgc-git-by">{commit.by(now)}</div>
+									}
+								</div>
+							}
+						}
+					</div>
+				</div>
+				<div class="wgc-foot">
+					<span class="wgc-hint">{details.map(|d| d.hint(now))}</span>
+					<button class="wgc-btn" title={Command::NewGitBlock.title()}
+						on:click={|doc, _| crate::view::defer(doc, |app| {
+							super::close(app);
+							crate::view::git::open(app);
+						})}><i:open/><span>{tr!("widgets.cards_git.open_in_git")}</span></button>
+				</div>
+			</div>
+		);
 	}
 }
 
@@ -278,112 +322,83 @@ fn spawn(_: &Cx<'_>, _: PathBuf, _: Summary) -> Option<flume::Receiver<Details>>
 	None
 }
 
-/// What the card shows now.
-fn view(
-	cx: &Cx<'_>,
-	summary: Option<&Summary>,
-	root: Option<&PathBuf>,
-	here: bool,
-	card: &Branch,
-) -> View {
-	// Outside a checkout the widget is blank, and its card closes.
-	let Some(s) = summary else {
-		return View::default();
-	};
-	let details = card.details.as_ref();
-	let operation = details.and_then(|d| d.operation.as_ref());
-	let short = |c: &str| c.chars().take(7).collect::<String>();
-	let (title, detached) = match (s.branch.as_ref(), operation.and_then(|o| o.branch.as_ref())) {
-		(Some(branch), _) | (None, Some(branch)) => (branch.clone(), false),
-		(None, None) => (
-			s.commit
-				.as_deref()
-				.map_or_else(|| String::from("HEAD"), short),
-			true,
-		),
-	};
-	let copy = match (&s.branch, &s.commit) {
-		(Some(branch), _) => branch.clone(),
-		(None, Some(commit)) => commit.clone(),
-		(None, None) => String::new(),
-	};
-	let repo = root
-		.and_then(|r| r.file_name())
-		.map_or_default(|n| n.to_string_lossy().into_owned());
-	let op = operation.map(|o| {
-		let mut title = match o.kind {
+fn short(id: &str) -> &str {
+	&id[..id.floor_char_boundary(7)]
+}
+
+impl Operation {
+	fn title(&self) -> String {
+		let mut title = match self.kind {
 			"rebase" => String::from("Rebasing"),
 			"merge" => String::from("Merging"),
 			"cherry-pick" => String::from("Cherry-picking"),
 			_ => String::from("Reverting"),
 		};
-		if let Some((at, of)) = o.step {
+		if let Some((at, of)) = self.step {
 			let _ = write!(title, " · step {at} of {of}");
 		}
-		let detail = match s.conflicted {
-			0 => o
+		title
+	}
+
+	fn detail(&self, conflicts: u32) -> String {
+		match conflicts {
+			0 => self
 				.what
 				.clone()
 				.unwrap_or_else(|| tr!("widgets.cards_git.no_conflicts_left").into_owned()),
 			1 => tr!("widgets.cards_git.label_1_conflict_to_resolve").into_owned(),
 			n => tr!("widgets.cards_git.conflicts_to_resolve", n = stencil_i18n::Arg::display(&n)),
-		};
-		let hint = if s.conflicted > 0 {
-			tr!("widgets.cards_git.then_git_continue", value = stencil_i18n::Arg::display(&o.kind))
+		}
+	}
+
+	fn hint(&self, conflicts: u32) -> String {
+		if conflicts > 0 {
+			tr!("widgets.cards_git.then_git_continue", value = stencil_i18n::Arg::display(&self.kind))
 		} else {
-			tr!("widgets.cards_git.git_continue", value = stencil_i18n::Arg::display(&o.kind))
+			tr!("widgets.cards_git.git_continue", value = stencil_i18n::Arg::display(&self.kind))
+		}
+	}
+}
+
+impl Commit {
+	fn title(&self) -> String {
+		let zoned = self.time.to_zoned(zone());
+		let when = zoned.strftime("%a %-d %b %Y, %H:%M");
+		format!("{}\n{} · {when}", self.id, self.author)
+	}
+
+	fn by(&self, now: Timestamp) -> String {
+		let ago = ago(now, self.time);
+		if ago == "now" {
+			tr!("widgets.cards_git.just_now", value = stencil_i18n::Arg::display(&self.author))
+		} else {
+			tr!(
+				"widgets.cards_git.ago",
+				value = stencil_i18n::Arg::display(&self.author),
+				ago = stencil_i18n::Arg::display(&ago),
+			)
+		}
+	}
+}
+
+impl Details {
+	fn hint(&self, now: Timestamp) -> String {
+		let mut hint = match self.stashes {
+			0 => String::new(),
+			1 => tr!("widgets.cards_git.label_1_stash").into_owned(),
+			s => tr!("widgets.cards_git.stashes", s = stencil_i18n::Arg::display(&s)),
 		};
-		(title, detail, hint)
-	});
-	let commits = details.map_or_default(|d| {
-		d.commits
-			.iter()
-			.map(|c| {
-				let ago = ago(cx.now, c.time);
-				let when = c
-					.time
-					.to_zoned(zone())
-					.strftime("%a %-d %b %Y, %H:%M")
-					.to_string();
-				CommitView {
-					sha:     short(&c.id),
-					subject: c.subject.clone(),
-					by:      if ago == "now" {
-						tr!("widgets.cards_git.just_now", value = stencil_i18n::Arg::display(&c.author))
-					} else {
-						tr!(
-							"widgets.cards_git.ago",
-							value = stencil_i18n::Arg::display(&c.author),
-							ago = stencil_i18n::Arg::display(&ago),
-						)
-					},
-					title:   format!("{}\n{} · {when}", c.id, c.author),
-					age:     ago,
-					local:   c.local,
-				}
-			})
-			.collect()
-	});
-	View {
-		title,
-		detached,
-		copy,
-		repo,
-		upstream: s.upstream.clone(),
-		ahead: s.ahead,
-		behind: s.behind,
-		counts: [s.conflicted, s.staged, s.modified, s.untracked],
-		op,
-		loading: here && details.is_none() && s.commit.is_some(),
-		commits,
-		here,
-		stashes: details.map_or(0, |d| d.stashes),
-		fetched: details
-			.and_then(|d| d.fetched)
-			.map(|at| match ago(cx.now, at).as_str() {
+		if let Some(at) = self.fetched {
+			if !hint.is_empty() {
+				hint.push_str(" · ");
+			}
+			let fetched = match ago(now, at).as_str() {
 				"now" => tr!("widgets.cards_git.fetched_just_now").into_owned(),
 				ago => tr!("widgets.cards_git.fetched_ago", ago = stencil_i18n::Arg::display(&ago)),
-			}),
+			};
+			hint.push_str(&fetched);
+		}
+		hint
 	}
 }
 
@@ -397,295 +412,99 @@ fn zone() -> jiff::tz::TimeZone {
 	}
 }
 
-/// How long before `now` `at` was, compactly: `now`, `5m`, `2h`, `3d`,
-/// `4w`, `6mo`, `2y`.
-fn ago(now: Timestamp, at: Timestamp) -> String {
+/// Age changes only at a visible unit boundary, not on every bar sync.
+fn age(now: Timestamp, at: Timestamp) -> (&'static str, i64) {
 	let s = now.as_second().saturating_sub(at.as_second()).max(0);
 	match s {
-		0..60 => String::from("now"),
-		60..3_600 => tr!("widgets.cards_git.m", value = stencil_i18n::Arg::display(&(s / 60))),
-		3_600..86_400 => tr!("widgets.cards_git.h", value = stencil_i18n::Arg::display(&(s / 3_600))),
-		86_400..1_209_600 => {
-			tr!("widgets.cards_git.d", value = stencil_i18n::Arg::display(&(s / 86_400)),)
-		},
-		1_209_600..2_419_200 => {
-			tr!("widgets.cards_git.w", value = stencil_i18n::Arg::display(&(s / 604_800)),)
-		},
-		2_419_200..31_536_000 => {
-			tr!("widgets.cards_git.mo", value = stencil_i18n::Arg::display(&((s / 2_629_800).max(1))),)
-		},
-		_ => tr!("widgets.cards_git.y", value = stencil_i18n::Arg::display(&(s / 31_536_000))),
+		0..60 => ("now", 0),
+		60..3_600 => ("widgets.cards_git.m", s / 60),
+		3_600..86_400 => ("widgets.cards_git.h", s / 3_600),
+		86_400..1_209_600 => ("widgets.cards_git.d", s / 86_400),
+		1_209_600..2_419_200 => ("widgets.cards_git.w", s / 604_800),
+		2_419_200..31_536_000 => ("widgets.cards_git.mo", (s / 2_629_800).max(1)),
+		_ => ("widgets.cards_git.y", s / 31_536_000),
 	}
 }
 
-/// The counts' kinds, in [`View::counts`]' order: class and label.
+fn ago(now: Timestamp, at: Timestamp) -> String {
+	match age(now, at) {
+		("now", _) => String::from("now"),
+		(key, n) => tr!(key, value = stencil_i18n::Arg::display(&n)),
+	}
+}
+
+/// The counts' kinds in display order: class and label.
 const KINDS: [(&str, &str); 4] =
 	[("bad", "conflicted"), ("stg", "staged"), ("mod", "modified"), ("new", "untracked")];
 
-/// Mounts the card's parts into `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
-	let h = ui!(ui, body =>
-		<div class="wgc-head wgc-git-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<div class="wgc-name">
-				<span ref=title class="wgc-title wgc-git-br"/>
-				<span class="wgc-sub wgc-git-where">
-					<span ref=repo class="wgc-git-repo"/>
-					<span ref=upstream class="wgc-git-up"/>
-				</span>
-			</div>
-			<div class="wgc-tools">
-				<button ref=copy class="wgc-act" title={tr!("widgets.cards_git.copy_branch_name")} aria-label={tr!("widgets.cards_git.copy_branch_name")}>
-					<span ref=copied class="wgc-git-glyph"><i:copy/></span>
-				</button>
-			</div>
-		</div>
-	);
-	glyph_into(ui, h.ico, &Glyph::Icon(Icon::Branch));
-	let slot = h.copied;
-	ui.on(h.copy, EventKind::Click, move |app: &mut Tern, _| copy(app, slot));
-	let sync = ui!(ui, body => <div class="wgc-git-sync"/>).root;
-	let o = ui!(ui, body =>
-		<div class="wgc-git-op" hidden>
-			<span class="wgc-git-op-ico" aria-hidden="true"><i:merge/></span>
-			<div class="wgc-git-op-text">
-				<span ref=title class="wgc-git-op-title"/>
-				<span ref=detail class="wgc-git-op-detail"/>
-				<span ref=hint class="wgc-git-op-hint"/>
-			</div>
-		</div>
-	);
-	let c = ui!(ui, body =>
-		<div class="wgc-sec wgc-git-changes">
-			<div class="wgc-sh"><span>{tr!("widgets.cards_git.changes")}</span><span ref=total class="wgc-git-total"/></div>
-			<div ref=split class="wgc-git-split">
-				<div ref=bar class="wgc-git-bar"/>
-				<div ref=legend class="wgc-git-legend"/>
-			</div>
-			<div ref=clean class="wgc-git-clean">
-				<span class="wgc-git-clean-ico" aria-hidden="true"><i:check/></span>
-				<span>{tr!("widgets.cards_git.nothing_to_commit")}</span>
-			</div>
-		</div>
-	);
-	let segs = KINDS.map(|(kind, _)| {
-		let seg = ui!(ui, c.bar => <span class="wgc-git-seg"/>).root;
-		ui.add_class(seg, kind);
-		seg
-	});
-	let legend = KINDS.map(|(kind, label)| {
-		let l = ui!(ui, c.legend =>
-			<span ref=item class="wgc-git-count">
-				<span ref=n class="wgc-git-n"/>
-				<span class="wgc-git-what">{label.to_owned()}</span>
-			</span>
-		);
-		ui.add_class(l.item, kind);
-		(l.item, l.n)
-	});
-	let l = ui!(ui, body =>
-		<div class="wgc-sec wgc-git-log">
-			<div class="wgc-sh"><span>{tr!("widgets.cards_git.recent_commits")}</span></div>
-			<div ref=list class="wgc-git-list"/>
-		</div>
-	);
-	let f = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span ref=hint class="wgc-hint"/>
-			<button ref=open class="wgc-btn"><i:open/><span>{tr!("widgets.cards_git.open_in_git")}</span></button>
-		</div>
-	);
-	let command = crate::view::commands::Command::NewGitBlock;
-	ui.set_attr(f.open, "title", command.title());
-	ui.on(f.open, EventKind::Click, move |app: &mut Tern, _| {
-		super::close(app);
-		crate::view::git::open(app);
-	});
-	Nodes {
-		title: h.title,
-		repo: h.repo,
-		upstream: h.upstream,
-		copy: h.copy,
-		sync,
-		op: o.root,
-		op_parts: [o.title, o.detail, o.hint],
-		total: c.total,
-		segs,
-		legend,
-		split: c.split,
-		clean: c.clean,
-		log: l.root,
-		list: l.list,
-		hint: f.hint,
-	}
-}
-
-/// The copy button: puts the branch's name (a detached `HEAD`'s commit) on
-/// the clipboard, its glyph (in `slot`) turning to a check for a moment.
-fn copy(app: &mut Tern, slot: NodeId) {
-	let Some(s) = app.widgets.facts.as_ref().and_then(|f| f.git.as_ref()) else {
-		return;
-	};
-	let Some(text) = s.branch.clone().or_else(|| s.commit.clone()) else {
-		return;
-	};
-	app.ui.copy(text);
-	app.ui.clear_children(slot);
-	ui!(&mut app.ui, slot => <i:check/>);
-	app.ui.add_class(slot, "done");
-	app.ui.after(COPIED_MS, move |app: &mut Tern| {
-		if !app.ui.contains(slot) {
-			return;
-		}
-		app.ui.clear_children(slot);
-		ui!(&mut app.ui, slot => <i:copy/>);
-		app.ui.remove_class(slot, "done");
-	});
-}
-
-/// Brings the card's parts up to `v` (`was`: what they showed).
-fn paint(ui: &mut Ui<Tern>, n: &Nodes, v: &View, was: Option<&View>) {
-	ui.set_attr(n.copy, "hidden", v.copy.is_empty());
-	ui.set_text(n.title, &v.title);
-	ui.toggle_class(n.title, "det", v.detached);
-	ui.set_text(n.repo, &v.repo);
-	ui.set_text(n.upstream, v.upstream.as_deref().unwrap_or_default());
-	ui.set_attr(n.upstream, "hidden", v.upstream.is_none());
-	let same = |w: &View| w.upstream == v.upstream && w.ahead == v.ahead && w.behind == v.behind;
-	if !was.is_some_and(same) {
-		sync_line(ui, n.sync, v);
-	}
-	// The operation.
-	match &v.op {
-		Some((title, detail, hint)) => {
-			ui.set_attr(n.op, "hidden", false);
-			ui.toggle_class(n.op, "bad", v.counts[0] > 0);
-			for (node, text) in n.op_parts.into_iter().zip([title, detail, hint]) {
-				ui.set_text(node, text);
-			}
-		},
-		None => ui.set_attr(n.op, "hidden", true),
-	}
-	// The changes.
-	let total: u32 = v.counts.iter().sum();
-	ui.set_attr(n.split, "hidden", total == 0);
-	ui.set_attr(n.clean, "hidden", total != 0);
-	ui.set_text(n.total, &match total {
-		0 => String::from(tr!("widgets.cards_git.clean")),
+fn paths(total: u32) -> String {
+	match total {
+		0 => tr!("widgets.cards_git.clean").into_owned(),
 		1 => tr!("widgets.cards_git.label_1_path").into_owned(),
 		t => tr!("widgets.cards_git.paths", t = stencil_i18n::Arg::display(&t)),
-	});
-	// Each segment spans the bar and shows only [--a, --b] (clip), so shares
-	// move without relayout.
-	let mut at = 0.0_f32;
-	for (i, &count) in v.counts.iter().enumerate() {
-		let (item, num) = n.legend[i];
-		ui.set_attr(item, "hidden", count == 0);
-		ui.set_attr(n.segs[i], "hidden", count == 0);
-		if count > 0 {
-			ui.set_text(num, &count.to_string());
-			#[expect(clippy::cast_precision_loss, reason = "path counts")]
-			let share = count as f32 / total as f32;
-			let end = (at + share).min(1.0);
-			ui.style(n.segs[i]).var("--a", at).var("--b", end);
-			at = end;
-		}
-	}
-	// The commits.
-	if was.is_none_or(|w| w.commits != v.commits || w.loading != v.loading || w.here != v.here) {
-		commits(ui, n.list, v);
-	}
-	ui.set_attr(n.log, "hidden", v.commits.is_empty() && !v.loading && v.here);
-	// The footer.
-	let stashes = match v.stashes {
-		0 => None,
-		1 => Some(tr!("widgets.cards_git.label_1_stash").into_owned()),
-		s => Some(tr!("widgets.cards_git.stashes", s = stencil_i18n::Arg::display(&s))),
-	};
-	let hint: Vec<&str> = stashes
-		.as_deref()
-		.into_iter()
-		.chain(v.fetched.as_deref())
-		.collect();
-	ui.set_text(n.hint, &hint.join(" · "));
-}
-
-/// Fills the sync line: what to push and pull, else up to date, else that
-/// the branch has no upstream.
-fn sync_line(ui: &mut Ui<Tern>, host: NodeId, v: &View) {
-	ui.clear_children(host);
-	if v.upstream.is_none() {
-		ui!(ui, host =>
-			<span class="wgc-git-state quiet">
-				<span class="wgc-git-state-ico" aria-hidden="true"><i:push/></span>
-				<span>{tr!("widgets.cards_git.not_published_no_upstream_branch")}</span>
-			</span>
-		);
-		return;
-	}
-	if v.ahead == 0 && v.behind == 0 {
-		ui!(ui, host =>
-			<span class="wgc-git-state ok">
-				<span class="wgc-git-state-ico" aria-hidden="true"><i:check/></span>
-				<span>{tr!("widgets.cards_git.up_to_date_with_its_upstream")}</span>
-			</span>
-		);
-		return;
-	}
-	for (n, what, push) in [
-		(v.ahead, tr!("widgets.cards_git.to_push"), true),
-		(v.behind, tr!("widgets.cards_git.to_pull"), false),
-	] {
-		if n == 0 {
-			continue;
-		}
-		let r = ui!(ui, host =>
-			<span class="wgc-git-ab">
-				<span ref=ico class="wgc-git-state-ico" aria-hidden="true"/>
-				<span class="wgc-git-ab-n">{n.to_string()}</span>
-				<span class="wgc-git-ab-what">{what.clone()}</span>
-			</span>
-		);
-		ui.add_class(r.root, if push { "up" } else { "dn" });
-		glyph_into(ui, r.ico, &Glyph::Icon(if push { Icon::Push } else { Icon::Pull }));
 	}
 }
 
-/// Rebuilds the commit list: the newest with its author and age under its
-/// subject, then the ones before it; placeholders while they load; a line
-/// for a branch with no commits or a checkout on another machine.
-fn commits(ui: &mut Ui<Tern>, list: NodeId, v: &View) {
-	ui.clear_children(list);
-	if !v.here {
-		ui!(ui, list => <div class="wgc-git-none">{tr!("widgets.cards_git.history_reads_on_the_machine_it_is_on")}</div>);
-		return;
+/// Give each full-width segment its clipping interval so the bar animates
+/// changes without moving its layout.
+fn clip(counts: &[u32; 4], i: usize, total: u32) -> String {
+	if counts[i] == 0 {
+		return String::new();
 	}
-	if v.loading && v.commits.is_empty() {
-		for _ in 0..RECENT {
-			ui!(ui, list => <div class="wgc-git-commit skel"><span class="wgc-git-bone"/></div>);
+	let before: u32 = counts[..i].iter().sum();
+	let ratio = |n| f64::from(n) / f64::from(total);
+	format!("--a:{};--b:{}", ratio(before), ratio(before + counts[i]))
+}
+
+struct CopyBranch {
+	text:   String,
+	copied: bool,
+}
+
+#[derive(Clone, Copy)]
+enum CopyAction {
+	Copy,
+	Reset,
+}
+
+impl RetainedComponent for CopyBranch {
+	type Action = CopyAction;
+	type Props<'a> = &'a str;
+	type State = Self;
+
+	fn mount(doc: &mut Document, parent: NodeId, text: &str) -> (NodeId, Self) {
+		let button = doc.create(Tag::Button);
+		doc.append(parent, button);
+		(button, Self { text: text.to_owned(), copied: false })
+	}
+
+	fn patch(_: &mut Document, _: NodeId, state: &mut Self, text: &str) {
+		if state.text != text {
+			text.clone_into(&mut state.text);
+			state.copied = false;
 		}
-		return;
 	}
-	if v.commits.is_empty() {
-		ui!(ui, list => <div class="wgc-git-none">{tr!("widgets.cards_git.no_commits_yet")}</div>);
-		return;
-	}
-	for (i, c) in v.commits.iter().enumerate() {
-		let r = ui!(ui, list =>
-			<div class="wgc-git-commit">
-				<span class="wgc-git-dot" aria-hidden="true"/>
-				<span class="wgc-git-sha">{c.sha.clone()}</span>
-				<span class="wgc-git-subj">{c.subject.clone()}</span>
-				<span ref=age class="wgc-git-age">{c.age.clone()}</span>
-			</div>
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self) {
+		ui!(patch doc, root =>
+			<button class="wgc-act" title={tr!("widgets.cards_git.copy_branch_name")}
+				aria-label={tr!("widgets.cards_git.copy_branch_name")} on:click={CopyAction::Copy}>
+				<span class="wgc-git-glyph" class:done={state.copied}>
+					<i:{if state.copied { Icon::Check } else { Icon::Copy }}/>
+				</span>
+			</button>
 		);
-		ui.set_attr(r.root, "title", c.title.clone());
-		ui.toggle_class(r.root, "local", c.local);
-		if i == 0 {
-			ui.add_class(r.root, "head");
-			ui.set_attr(r.age, "hidden", true);
-			ui!(ui, list => <div class="wgc-git-by">{c.by.clone()}</div>);
+	}
+
+	fn action(doc: &mut Document, root: NodeId, state: &mut Self, action: &CopyAction) -> bool {
+		state.copied = matches!(action, CopyAction::Copy);
+		if state.copied {
+			doc.copy(state.text.clone());
+			doc.debounce(root, COPIED_MS, move |doc| {
+				doc.emit(root, CopyAction::Reset);
+			});
 		}
+		true
 	}
 }
 

@@ -13,12 +13,9 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{
-	super::draw::{Act, Glyph},
-	Card, Cx, glyph_into,
-};
+use super::{super::draw::Act, Card, Cx};
 use crate::{view::Tern, widgets::Builtin};
 
 /// The Version widget's card.
@@ -26,13 +23,11 @@ pub fn card() -> Box<dyn Card> {
 	Box::new(Version::default())
 }
 
-/// The version card: what it shows, and the nodes it shows it in.
+/// The version card: what it shows.
 #[derive(Default)]
 struct Version {
 	/// What it shows.
 	model: Model,
-	/// Its nodes, once mounted.
-	nodes: Option<Nodes>,
 }
 
 /// What the card shows.
@@ -72,18 +67,6 @@ impl Update {
 	}
 }
 
-/// The nodes the card updates in place.
-struct Nodes {
-	/// The commit beside the version.
-	build:  NodeId,
-	/// The status section, and its line.
-	status: (NodeId, NodeId),
-	/// The update button.
-	update: NodeId,
-	/// What the update button showed.
-	shown:  Option<Update>,
-}
-
 impl Model {
 	/// What the card shows now.
 	fn of(app: &Tern) -> Self {
@@ -116,75 +99,55 @@ impl Model {
 impl Card for Version {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let model = Model::of(cx.app);
-		let changed = self.nodes.is_none() || model != self.model;
+		let changed = model != self.model;
 		self.model = model;
 		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let nodes = self.nodes.get_or_insert_with(|| mount(ui, body));
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
 		let m = &self.model;
-		ui.set_text(nodes.build, &m.build);
-		let (sec, line) = nodes.status;
-		ui.set_attr(sec, "hidden", m.status.is_none());
-		ui.clear_children(line);
-		if let Some((tone, icon, words)) = &m.status {
-			ui.set_attr(line, "data-tone", *tone);
-			Component::<Tern>::mount(*icon, ui, line);
-			ui!(ui, line => <span class="wgc-version-say">{words.clone()}</span>);
-		}
-		ui.set_attr(nodes.update, "hidden", m.update.is_none());
-		if nodes.shown != m.update {
-			nodes.shown = m.update;
-			ui.clear_children(nodes.update);
-			if let Some((_, icon, label)) = m.update.map(Update::parts) {
-				Component::<Tern>::mount(icon, ui, nodes.update);
-				ui.append_text(nodes.update, &label);
-			}
-		}
+		let update = m.update.map(Update::parts);
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:{Builtin::Version.icon()}/></span>
+					<span class="wgc-title">{tr!("widgets.cards_version.tern")}</span>
+				</div>
+				<div class="wgc-hero">
+					<span class="wgc-num">{crate::VERSION}</span>
+					<span class="wgc-cap">{m.build.as_str()}</span>
+				</div>
+				<div class="wgc-sec wgc-version-up" hidden={m.status.is_none()}>
+					<div class="wgc-version-line" data-tone={m.status.as_ref().map(|(tone, ..)| *tone)}>
+						if let Some((_, icon, words)) = &m.status {
+							<i:{*icon}/>
+							<span class="wgc-version-say">{words.as_str()}</span>
+						}
+					</div>
+				</div>
+				<div class="wgc-foot">
+					<span class="wgc-hint"/>
+					<button class="wgc-btn" title={tr!("widgets.cards_version.what_s_new_release_notes")}
+						on:click={|doc, ev| { ev.stop(); crate::view::defer(doc, |app| run(app, "release_notes")); }}>
+						<i:history/>"Release notes"
+					</button>
+					<button class="wgc-btn" hidden={m.update.is_none()}
+						on:click={|doc, ev| {
+							ev.stop();
+							crate::view::defer(doc, |app| {
+								if let Some(update) = Model::of(app).update {
+									run(app, update.parts().0);
+								}
+							});
+						}}>
+						if let Some((_, icon, label)) = update {
+							<i:{icon}/>{label}
+						}
+					</button>
+				</div>
+			</div>
+		);
 	}
-}
-
-/// Mounts the card's parts in `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
-	let head = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">{tr!("widgets.cards_version.tern")}</span>
-		</div>
-	);
-	glyph_into(ui, head.ico, &Glyph::Icon(Builtin::Version.icon()));
-	let hero = ui!(ui, body =>
-		<div class="wgc-hero">
-			<span class="wgc-num">{crate::VERSION.to_owned()}</span>
-			<span ref=build class="wgc-cap"/>
-		</div>
-	);
-	let sec = ui!(ui, body =>
-		<div class="wgc-sec wgc-version-up">
-			<div ref=line class="wgc-version-line"/>
-		</div>
-	);
-	let foot = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span class="wgc-hint"/>
-			<button ref=notes class="wgc-btn" title={tr!("widgets.cards_version.what_s_new_release_notes")}>
-				<i:history/>"Release notes"
-			</button>
-			<button ref=update class="wgc-btn"/>
-		</div>
-	);
-	ui.on(foot.notes, EventKind::Click, |app: &mut Tern, ev| {
-		ev.stop();
-		run(app, "release_notes");
-	});
-	ui.on(foot.update, EventKind::Click, |app: &mut Tern, ev| {
-		ev.stop();
-		if let Some(update) = Model::of(app).update {
-			run(app, update.parts().0);
-		}
-	});
-	Nodes { build: hero.build, status: (sec.root, sec.line), update: foot.update, shown: None }
 }
 
 /// Hides the card and runs command `command`, as the palette does.

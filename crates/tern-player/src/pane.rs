@@ -11,18 +11,18 @@
 //! ([`Pane::fit`]: the grid measures its cell, draws again while the views'
 //! fits move what it lays out).
 
+use std::{cell::RefCell, rc::Rc};
+
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Chat, ChatWidth, Env, Hosts, Intro, Output, Place, Tags, View, view::TAB_WIDTH,
 };
 use stencil_term::{
 	CellSize, Config, Inbox, Link, RevealAt, Screen, SurfaceClock, SurfaceId, SurfaceMode, Terminal,
+	surface::EpochId,
 };
-use stencil_termview::{Align, Cover, Grid, Options, Target, TermHost};
-use stencil_ui::{HasUi, ItemsRevision, NodeId, Tag, Ui, css::Length, text::LineHeight};
-
-/// The grid's key for [`TermHost::grid`]: a player shows one pane.
-pub const GRID: u64 = 1;
+use stencil_termview::{Align, Cover, Grid, GridHandle, Options, Target, TermSource};
+use stencil_ui::{Document, ItemsRevision, NodeId, Tag, css::Length, text::LineHeight};
 /// Tern's default terminal and interface font size (px).
 const FONT: u16 = 13;
 /// Tern's default padding around the cells (px).
@@ -78,13 +78,13 @@ impl Link for Silent {
 /// The pane: its terminal, grid and surface views.
 pub struct Pane {
 	/// The mirror the recording is fed to.
-	pub term: Terminal,
+	term:     Rc<RefCell<Terminal>>,
 	/// Its output queue.
 	inbox:    Inbox,
 	/// The pane's element (`.tp-pane`), which the grid fills.
 	el:       NodeId,
 	/// The grid.
-	pub grid: Grid,
+	grid:     GridHandle,
 	/// The surfaces' views.
 	views:    Views,
 	/// Light or dark palette.
@@ -98,13 +98,14 @@ pub struct Pane {
 
 impl Pane {
 	/// Mounts a pane showing `screen` into `stage`.
-	pub fn mount<A: TermHost>(ui: &mut Ui<A>, stage: NodeId, screen: Screen, dark: bool) -> Self {
+	pub fn mount(doc: &mut Document, stage: NodeId, screen: Screen, dark: bool) -> Self {
 		let inbox = Inbox::new();
-		let term = Terminal::remote(screen, Silent, &inbox);
-		let (el, grid) = mount_grid(ui, stage);
+		let term = Rc::new(RefCell::new(Terminal::remote(screen, Silent, &inbox)));
+		let source = Rc::clone(&term);
+		let (el, grid) = mount_grid(doc, stage, source);
 		let mut pane =
 			Self { term, inbox, el, grid, views: Views::default(), dark, sized: None, measured: None };
-		pane.size(ui);
+		pane.size(doc);
 		pane
 	}
 
@@ -112,36 +113,39 @@ impl Pane {
 	/// what the grid drew start over (nothing of the last screen's scroll
 	/// position or surface blocks carries over); the grid keeps its element
 	/// and measured cell, so the next frame draws at once.
-	pub fn replace<A: TermHost>(&mut self, ui: &mut Ui<A>, screen: Screen) {
+	pub fn replace(&mut self, doc: &mut Document, screen: Screen) {
 		for m in std::mem::take(&mut self.views.mounted) {
-			drop(m.view.unmount(ui));
+			drop(m.view.unmount(doc));
 			if !m.cover {
-				self.grid.drop_block(ui, m.key);
+				self
+					.grid
+					.with_grid(doc, |grid, doc| grid.drop_block(doc, m.key));
 			}
 		}
 		self.views = Views::default();
-		self.grid.reset(ui);
-		self.term = Terminal::remote(screen, Silent, &self.inbox);
-		self.size(ui);
+		self.grid.with_grid(doc, Grid::reset);
+		*self.term.borrow_mut() = Terminal::remote(screen, Silent, &self.inbox);
+		self.size(doc);
 	}
 
 	/// Feeds `bytes` the program wrote at `at` (ms into the recording: the
 	/// TSP surface clock).
 	pub fn feed(&mut self, bytes: &[u8], at: u64) {
-		self.term.set_surface_clock(SurfaceClock::Fixed(at));
+		let mut term = self.term.borrow_mut();
+		term.set_surface_clock(SurfaceClock::Fixed(at));
 		self.inbox.push(bytes);
-		self.term.pump();
-		while self.term.backlogged() {
-			self.term.pump();
+		term.pump();
+		while term.backlogged() {
+			term.pump();
 		}
 		// Titles, bells and notifications are the live window's.
-		drop(self.term.events());
+		drop(term.events());
 	}
 
 	/// The pane resized to `cols`×`rows`.
-	pub fn resize<A: 'static>(&mut self, ui: &mut Ui<A>, cols: u16, rows: u16) {
-		self.term.resize(cols, rows);
-		self.size(ui);
+	pub fn resize(&mut self, doc: &mut Document, cols: u16, rows: u16) {
+		self.term.borrow_mut().resize(cols, rows);
+		self.size(doc);
 	}
 
 	/// Light or dark palette for the surfaces (the grid follows the
@@ -150,61 +154,90 @@ impl Pane {
 		self.dark = dark;
 	}
 
+	/// Current grid dimensions `(cols, rows)`.
+	pub fn cols_rows(&self) -> (u16, u16) {
+		let term = self.term.borrow();
+		let screen = term.screen();
+		(screen.cols(), screen.rows())
+	}
+
+	/// Copies the grid's current selection, returning whether it copied.
+	pub fn copy(&self, doc: &mut Document) -> bool {
+		self
+			.grid
+			.with(doc, |grid, doc, term| grid.copy(doc, term.as_deref()))
+			.unwrap_or(false)
+	}
+
 	/// The measured cell (CSS px), once the grid measured it.
-	pub fn cell(&self) -> Option<Size> {
-		self.grid.cell().map(stencil_termview::Cell::size)
+	pub fn cell(&self, doc: &Document) -> Option<Size> {
+		self
+			.grid
+			.get(doc)
+			.and_then(Grid::cell)
+			.map(stencil_termview::Cell::size)
 	}
 
 	/// The pane's natural size (CSS px): the grid and its padding.
-	pub fn natural(&self) -> Size {
-		let screen = self.term.screen();
-		natural(screen.cols(), screen.rows(), self.cell())
+	pub fn natural(&self, doc: &Document) -> Size {
+		let (cols, rows) = self.cols_rows();
+		natural(cols, rows, self.cell(doc))
 	}
 
 	/// Sizes the pane's element to its natural size: the grid fits the
 	/// screen's cells exactly, never the other way round. Half a pixel more
 	/// keeps rounding from losing a column or row to the fit.
-	fn size<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		let n = self.natural();
-		let size = Size::new(n.w + 0.5, n.h + 0.5);
-		if self.sized == Some(size) {
-			return;
-		}
-		self.sized = Some(size);
-		ui.style(self.el)
-			.var("--tp-w", Length::Px(size.w))
-			.var("--tp-h", Length::Px(size.h));
+	fn size(&mut self, doc: &mut Document) {
+		let size = self.natural(doc);
+		size_el(doc, self.el, &mut self.sized, size);
 	}
 
 	/// The frame's writes: the views diffed with their documents, then the
 	/// grid drawn (Tern's `surface::sync`).
-	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>) {
-		self.views.sync(ui, &mut self.grid, &self.term, self.dark);
-		self.grid.draw(ui, &mut self.term);
+	pub fn sync(&mut self, doc: &mut Document) {
+		self.grid.with(doc, |grid, doc, term| {
+			let Some(term) = term else {
+				return;
+			};
+			self.views.sync(doc, grid, term, self.dark);
+			grid.draw(doc, term);
+		});
 	}
 
 	/// Rebuilds localized surface content, keeping the recording and grid in
 	/// place.
-	pub fn locale_changed<A: HasUi>(&mut self, ui: &mut Ui<A>) {
+	pub fn locale_changed(&mut self, doc: &mut Document) {
 		for m in self.views.mounted.drain(..) {
-			drop(m.view.unmount(ui));
+			drop(m.view.unmount(doc));
 		}
 		self.views.docked = None;
-		self.sync(ui);
+		self.sync(doc);
 	}
 
 	/// App logic: the grid's motion and the views' timers (Tern's
 	/// `stage::tick` for a pane); true while frames are needed.
-	pub fn tick<A: TermHost>(&mut self, ui: &mut Ui<A>) -> bool {
-		let mut frames = self.grid.tick(ui, Some(&mut self.term), false);
-		self.views.sync(ui, &mut self.grid, &self.term, self.dark);
-		frames |= self.views.tick(ui);
-		frames
+	pub fn tick(&mut self, doc: &mut Document) -> bool {
+		self
+			.grid
+			.with(doc, |grid, doc, mut term| {
+				let mut frames = grid.tick(doc, term.as_deref_mut(), false);
+				if let Some(term) = term {
+					self.views.sync(doc, grid, term, self.dark);
+				}
+				frames |= self.views.tick(doc);
+				frames
+			})
+			.unwrap_or(false)
 	}
 
 	/// Whether the next frame drawn needs the app: the views still step.
-	pub fn frame_pending<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		self.views.stepping || self.views.mounted.iter().any(|m| m.view.window_pending(ui))
+	pub fn frame_pending(&self, doc: &Document) -> bool {
+		self.views.stepping
+			|| self
+				.views
+				.mounted
+				.iter()
+				.any(|m| m.view.window_pending(doc))
 	}
 
 	/// The fits once the frame is laid out (Tern's `surface::plan` and
@@ -212,72 +245,88 @@ impl Pane {
 	/// taking only the cell's pixels), draws again when that or its blocks
 	/// moved, and the views fit to the part of their blocks it shows,
 	/// drawing again while their fits move what it lays out.
-	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>) {
-		let fit = self.grid.fit(ui, &self.term);
-		// The grid drops its painted rows when it measures the cell anew (a
-		// zoom to a new device scale, a keyframe of another size): draw them
-		// again even when the screen's size held.
-		let measured = self.grid.cell().map(|cell| (cell.size(), ui.scale));
-		let remeasured = measured != self.measured;
-		self.measured = measured;
-		if let Some(cell) = self.grid.cell() {
-			let Size { w, h } = cell.size();
-			let scale = ui.scale;
-			let px = |v: f32| (v * scale).round() as u32;
-			let screen = self.term.screen();
-			let (cols, rows) = (screen.cols(), screen.rows());
-			self
-				.term
-				.resize_pixels(cols, rows, CellSize::new(px(w), px(h)));
-		}
-		self.size(ui);
-		if remeasured || !self.grid.laid_out(ui) || fit.draw {
-			self.grid.draw(ui, &mut self.term);
-		}
-		let mut draw = self
-			.views
-			.fit(ui, &mut self.grid, &self.term, self.dark, false);
-		let mut rounds = 0;
-		loop {
-			if self.grid.laid_out(ui) && !draw {
-				break;
+	pub fn fit(&mut self, doc: &mut Document) {
+		self.grid.with(doc, |grid, doc, term| {
+			let Some(term) = term else {
+				return;
+			};
+			let fit = grid.fit(doc, term);
+			// The grid drops its painted rows when it measures the cell anew (a
+			// zoom to a new device scale, a keyframe of another size): draw them
+			// again even when the screen's size held.
+			let measured = grid.cell().map(|cell| (cell.size(), doc.scale));
+			let remeasured = measured != self.measured;
+			self.measured = measured;
+			if let Some(cell) = grid.cell() {
+				let Size { w, h } = cell.size();
+				let scale = doc.scale;
+				let px = |v: f32| (v * scale).round() as u32;
+				let screen = term.screen();
+				let (cols, rows) = (screen.cols(), screen.rows());
+				term.resize_pixels(cols, rows, CellSize::new(px(w), px(h)));
 			}
-			// Still settling: the next frame goes on from here.
-			if rounds == DRAW_ROUNDS {
-				let now = ui.now;
-				ui.wake_at(now);
-				break;
+			let screen = term.screen();
+			let n =
+				natural(screen.cols(), screen.rows(), grid.cell().map(stencil_termview::Cell::size));
+			size_el(doc, self.el, &mut self.sized, n);
+			if remeasured || !grid.laid_out(doc) || fit.draw {
+				grid.draw(doc, term);
 			}
-			rounds += 1;
-			self.grid.draw(ui, &mut self.term);
-			draw = self
-				.views
-				.fit(ui, &mut self.grid, &self.term, self.dark, true);
-		}
-		self.views.after_draw(ui, &mut self.grid, &mut self.term);
+			let mut draw = self.views.fit(doc, grid, term, self.dark, false);
+			let mut rounds = 0;
+			loop {
+				if grid.laid_out(doc) && !draw {
+					break;
+				}
+				// Still settling: the next frame goes on from here.
+				if rounds == DRAW_ROUNDS {
+					let now = doc.now;
+					doc.wake_at(now);
+					break;
+				}
+				rounds += 1;
+				grid.draw(doc, term);
+				draw = self.views.fit(doc, grid, term, self.dark, true);
+			}
+			self.views.after_draw(doc, grid, term);
+		});
 	}
+}
+
+/// Writes `n`'s natural size onto `.tp-pane` when it changes.
+fn size_el(doc: &mut Document, el: NodeId, sized: &mut Option<Size>, n: Size) {
+	let size = Size::new(n.w + 0.5, n.h + 0.5);
+	if *sized == Some(size) {
+		return;
+	}
+	*sized = Some(size);
+	doc.style(el)
+		.var("--tp-w", Length::Px(size.w))
+		.var("--tp-h", Length::Px(size.h));
 }
 
 /// Mounts a pane element in `stage` and a grid with Tern's options filling
 /// it.
-fn mount_grid<A: TermHost>(ui: &mut Ui<A>, stage: NodeId) -> (NodeId, Grid) {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, "tp-pane");
-	ui.append(stage, el);
-	let mut grid = Grid::mount(ui, el, GRID);
-	grid.set_options(ui, options());
-	grid.set_font(ui, FONT);
+fn mount_grid(doc: &mut Document, stage: NodeId, source: TermSource) -> (NodeId, GridHandle) {
+	let el = doc.create(Tag::Div);
+	doc.add_class(el, "tp-pane");
+	doc.append(stage, el);
+	let grid = GridHandle::mount(doc, el, source);
+	grid.with_grid(doc, |grid, doc| {
+		grid.set_options(doc, options());
+		grid.set_font(doc, FONT);
+	});
 	(el, grid)
 }
 
 /// What a view of the pane's surfaces syncs and fits with: Tern's default
 /// settings, the pane shown and focused in a focused window.
-fn env<A: 'static>(
+fn env(
 	surfaces: &stencil_term::Surfaces,
 	dark: bool,
 	(cell, advance): (Size, f32),
 	now: f64,
-) -> Env<'_, A> {
+) -> Env<'_> {
 	let font = f32::from(FONT);
 	Env {
 		surfaces,
@@ -367,14 +416,14 @@ struct Views {
 }
 
 /// The live inline view's floor, bare row and slot, with what they were
-/// read at: the surface, its document version and the UI document's
+/// read at: the surface, its document epoch and the UI document's
 /// structure generation.
-type Docked = ((SurfaceId, u64, u64), [Option<NodeId>; 3]);
+type Docked = ((SurfaceId, EpochId, u64), [Option<NodeId>; 3]);
 
 impl Views {
 	/// Mounts views for new surfaces, drops those of gone ones and diffs
 	/// every view with its document.
-	fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, dark: bool) {
+	fn sync(&mut self, ui: &mut Document, grid: &mut Grid, term: &Terminal, dark: bool) {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
 		let chat = Chat::default();
@@ -436,7 +485,7 @@ impl Views {
 			m.remark |= m.view.sync(ui, surface, &env);
 			// The live inline surface's composer floors the pane's dock.
 			if tail == Some(key) {
-				let at = (key, surface.doc().version(), ui.structure_generation());
+				let at = (key, surface.doc().epoch(), ui.structure_generation());
 				let parts = match self.docked {
 					Some((seen, parts)) if seen == at => parts,
 					_ => {
@@ -459,9 +508,9 @@ impl Views {
 	/// only those whose part of their block shown changed since their last
 	/// fit; reads the marks of the views drawn, scrolled or measured anew.
 	/// True when the marks changed: the grid draws its track again.
-	fn fit<A: HasUi>(
+	fn fit(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		grid: &mut Grid,
 		term: &Terminal,
 		dark: bool,
@@ -504,7 +553,7 @@ impl Views {
 
 	/// After the grid drew: scrolls to what the program asked to reveal and
 	/// drops the views' other outputs (a recording answers nothing).
-	fn after_draw<A: 'static>(&mut self, ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal) {
+	fn after_draw(&mut self, ui: &mut Document, grid: &mut Grid, term: &mut Terminal) {
 		let mut reveals = Vec::new();
 		for m in &mut self.mounted {
 			let Some(surface) = term.screen().surfaces().get(m.key) else {
@@ -545,28 +594,28 @@ impl Views {
 	/// Keeps continuous motion on the repaint grid, or asks for the frame
 	/// the next discrete change is due at; true when the next display frame
 	/// is needed.
-	fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
-		let now = ui.now;
+	fn tick(&mut self, doc: &mut Document) -> bool {
+		let now = doc.now;
 		let next = self
 			.mounted
 			.iter_mut()
-			.filter_map(|m| m.view.tick(ui, now))
+			.filter_map(|m| m.view.tick(doc, now))
 			.reduce(f64::min);
 		self.stepping = next.is_some_and(|due| due <= now);
 		let Some(due) = next else {
 			return false;
 		};
 		if self.stepping {
-			let paced = ui
+			let paced = doc
 				.frame_policy()
 				.next_tick(stencil_ui::anim::AnimClass::Repaint, now);
 			let Some(at) = paced else {
 				return true;
 			};
-			ui.wake_at(at);
+			doc.wake_at(at);
 			return false;
 		}
-		ui.wake_at(due);
+		doc.wake_at(due);
 		false
 	}
 }

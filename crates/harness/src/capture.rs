@@ -53,7 +53,6 @@ pub fn capture(
 		pane.update(now);
 	}
 	let doc = pane.doc();
-	doc.flush();
 	let hide = caret == Caret::Hidden;
 	if hide {
 		doc.set_caret_hidden(true);

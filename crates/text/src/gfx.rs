@@ -34,7 +34,7 @@ impl stencil_gfx::GlyphSource for FontSystem {
 		let face = &mut self.faces[font.face as usize];
 		let slot = crate::backend::color::svg_slot(face, font, sized.px, key.glyph(), key.bin())?;
 		let [width, height] = slot.size;
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		if width != 0 && height != 0 {
 			let canvas = Rect::new(0.0, 0.0, width as f32, height as f32);
 			Svg::new(Arc::new(slot.tree)).draw(&mut scene, canvas, &Look::default());

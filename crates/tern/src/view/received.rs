@@ -12,7 +12,7 @@
 //! its prompt as + › Photo Library would ([`super::attach::shared`]).
 //!
 //! Tern launched for the share lists nothing until its hosts connect: the
-//! list fills in as their sessions arrive ([`sync`]), saying meanwhile
+//! list fills in as their sessions arrive, saying meanwhile
 //! which host it waits for. Cancel drops the pictures; their copies stay
 //! where the system put them, which a share a day later clears. Another
 //! share while the chooser shows joins the pictures waiting.
@@ -24,8 +24,8 @@
 use std::path::PathBuf;
 
 use stencil_i18n::tr;
-use stencil_kit::{DialogHandle, Listbox, ListboxHandle, ListboxQuery, ListboxRow};
-use stencil_ui::{Component, Event, EventKind, NodeId, ui};
+use stencil_kit::{DialogHandle, Listbox, ListboxAction, ListboxHandle, ListboxQuery, ListboxRow};
+use stencil_ui::{Document, EventKind, NodeId, ui};
 
 use super::{
 	Tern,
@@ -33,8 +33,41 @@ use super::{
 	phone,
 	phone_sheet::{self, Detent, Dismiss, Spec},
 	phone_switch,
+	reactive::{self, Change, Phase, Reaction},
 };
 use crate::session::{Session, hosts::host_of};
+
+const RECEIVED: stencil_ui::Sheet =
+	stencil_ui::sheet!("received.css", "../../styles/received.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Received>(&mut app.ui, app.stage.root(), ());
+}
+
+impl Reaction for Received {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Effects;
+	const SCREENS: bool = true;
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		let Some(chooser) = &app.received.chooser else {
+			return;
+		};
+		let chats = chats(&app.session);
+		let waiting = chats.is_empty().then(|| match app.session.arriving() {
+			Some(host) => tr!("stage.received.connecting_to", host = &host.name),
+			None => tr!("stage.received.no_chats").into_owned(),
+		});
+		let headed = chats.iter().any(|c| c.space != chats[0].space);
+		match chooser {
+			Chooser::Sheet(page) => sheet(&mut app.ui, *page, &chats, headed, waiting.as_deref()),
+			Chooser::Dialog(dialog, list) => {
+				dialog_rows(&mut app.ui, dialog.body, *list, chats, headed, waiting.as_deref());
+			},
+		}
+	}
+}
 
 /// What Tern's iOS share extension opens to bring Tern forward once it
 /// saved the pictures for it.
@@ -45,33 +78,26 @@ pub const SHARE_URL: &str = "tern://share";
 #[derive(Default)]
 pub struct Received {
 	/// The pictures, in the order they were shared.
-	files:  Vec<PathBuf>,
+	files:   Vec<PathBuf>,
 	/// The chooser on screen.
-	shown:  Option<Shown>,
+	chooser: Option<Chooser>,
 	/// Choosers opened so far: a chooser's close drops the pictures only
 	/// while it is the latest (another share reopens it).
-	opened: u64,
+	opened:  u64,
 }
 
-/// A chooser on screen.
-struct Shown {
-	/// Where it lists the chats.
-	how:   How,
-	/// The chats it lists.
-	chats: Vec<Chat>,
-}
-
-/// The surface a chooser lists the chats on.
-enum How {
+/// The chooser's native surface. The listbox owns its selection and rows.
+enum Chooser {
 	/// The phone sheet's page.
 	Sheet(NodeId),
-	/// A dialog, and its list while it has chats.
-	Dialog(DialogHandle, Option<ListboxHandle<Tern>>),
+	/// The dialog and its keyboard-navigable list.
+	Dialog(DialogHandle, ListboxHandle),
 }
 
 /// A chat the pictures can go to.
-#[derive(Clone, Debug, PartialEq)]
 struct Chat {
+	/// The session's stable identity, independent of its heading.
+	space:   u64,
 	/// Its pane.
 	pane:    u64,
 	/// Its program's icon.
@@ -101,7 +127,6 @@ pub fn received(app: &mut Tern, paths: &[PathBuf]) {
 	app.received.opened += 1;
 	let opened = app.received.opened;
 	dismiss(app);
-	let chats = chats(&app.session);
 	let (title, sub) = heading(&app.received.files);
 	if phone::on(app) {
 		let spec = Spec::new(title)
@@ -111,20 +136,50 @@ pub fn received(app: &mut Tern, paths: &[PathBuf]) {
 			.class("rc-sheet")
 			.on_close(move |app| dropped(app, opened));
 		phone_sheet::open(app, spec, |app, parts| {
-			app.received.shown = Some(Shown { how: How::Sheet(parts.page), chats: Vec::new() });
-			fill(app, chats);
+			app.ui
+				.on_action(parts.page, move |doc, &Choose(pane): &Choose| {
+					super::defer(doc, move |app| choose(app, opened, pane));
+					true
+				});
+			app.received.chooser = Some(Chooser::Sheet(parts.page));
 		});
 	} else {
 		let body = app.ui.body();
 		let dialog = stencil_kit::Dialog::new(title)
 			.subtitle(sub)
 			.dismiss_on_backdrop()
-			.on_close(move |app: &mut Tern| dropped(app, opened))
+			.on_close(move |doc| crate::view::defer(doc, move |app| dropped(app, opened)))
 			.open(&mut app.ui, body);
 		app.ui.add_class(dialog.card, "rc-dialog");
-		app.ui.on(dialog.card, EventKind::KeyDown, key);
-		app.received.shown = Some(Shown { how: How::Dialog(dialog, None), chats: Vec::new() });
-		fill(app, chats);
+		app.ui
+			.attach_component_sheets(dialog.body, "tn-received", &[RECEIVED]);
+		let list = Listbox::new(Vec::new())
+			.class("rc-list")
+			.initial_selection(true)
+			.virtual_rows(false)
+			.mount(&mut app.ui, dialog.body);
+		app.ui
+			.attach_component_sheets(list.root, "tn-received-list", &[
+				stencil_kit::LISTBOX_SHEET,
+				RECEIVED,
+			]);
+		app.ui.on(dialog.card, EventKind::KeyDown, move |doc, ev| {
+			if doc.attr(list.root, "hidden").is_none() && list.key(doc, ev, ListboxQuery::Empty) {
+				ev.prevent();
+			}
+		});
+		app.ui
+			.on_action(list.root, move |doc, action: &ListboxAction| {
+				if let ListboxAction::Activate(i, _) = *action
+					&& let Some(&pane) = doc
+						.state::<Destinations>(list.root)
+						.and_then(|d| d.0.get(i))
+				{
+					super::defer(doc, move |app| choose(app, opened, pane));
+				}
+				true
+			});
+		app.received.chooser = Some(Chooser::Dialog(dialog, list));
 	}
 	app.render();
 }
@@ -133,18 +188,6 @@ pub fn received(app: &mut Tern, paths: &[PathBuf]) {
 /// [`received`]'s event, so it asks for nothing.
 pub fn open_url(url: &str) -> bool {
 	url == SHARE_URL
-}
-
-/// Relists the chats while the chooser shows: hosts connect, chats open,
-/// close and are renamed (each render and screen update).
-pub fn sync(app: &mut Tern) {
-	let Some(shown) = app.received.shown.as_ref() else {
-		return;
-	};
-	let chats = chats(&app.session);
-	if chats != shown.chats {
-		fill(app, chats);
-	}
 }
 
 /// The chooser's title and the line under it: one picture's name, else how
@@ -183,6 +226,7 @@ fn chats(s: &Session) -> Vec<Chat> {
 					continue;
 				};
 				chats.push(Chat {
+					space:   space.id,
 					pane:    id,
 					card:    Card { mark: None, ..Card::of(s, p) },
 					title:   p.label(),
@@ -201,103 +245,100 @@ fn chats(s: &Session) -> Vec<Chat> {
 	chats
 }
 
-/// Lists `chats` in the chooser, in place of what it listed.
-fn fill(app: &mut Tern, chats: Vec<Chat>) {
-	let Some(shown) = app.received.shown.as_mut() else {
-		return;
-	};
-	let ui = &mut app.ui;
-	let waiting = chats.is_empty().then(|| match app.session.arriving() {
-		Some(host) => tr!("stage.received.connecting_to", host = &host.name),
-		None => tr!("stage.received.no_chats").into_owned(),
-	});
-	// Headings only where there is a choice of sessions.
-	let headed = chats.iter().any(|c| c.session != chats[0].session);
-	match &mut shown.how {
-		How::Sheet(page) => {
-			let page = *page;
-			ui.clear_children(page);
-			if let Some(text) = waiting {
-				ui!(ui, page => <p class="pw-none">{text}</p>);
+struct Choose(u64);
+
+fn sheet(ui: &mut Document, page: NodeId, chats: &[Chat], headed: bool, waiting: Option<&str>) {
+	let groups = chats.chunk_by(|a, b| a.space == b.space);
+	ui!(retain ui, page =>
+		<div>
+			if let Some(text) = waiting { <p class="pw-none">{text}</p> }
+			for group in groups, key = group[0].space {
+				<div>
+					if headed { <h3 class="ps-section">{&group[0].session}</h3> }
+					{|doc, parent| chat_group(doc, parent, group)}
+				</div>
 			}
-			let mut current = None;
-			for (i, chat) in chats.iter().enumerate() {
-				let new = i == 0 || chats[i - 1].session != chat.session;
-				let group = match current {
-					Some(group) if !new => group,
-					_ => {
-						if headed {
-							phone_sheet::section(ui, page, &chat.session);
-						}
-						*current.insert(phone_sheet::group(ui, page, &chat.session))
-					},
-				};
-				let deck = Deck { cards: vec![chat.card], ..Deck::default() };
-				let row =
-					phone_switch::item(ui, group, &deck, &chat.title, &chat.place, chat.on, false);
-				let pane = chat.pane;
-				ui.on(row, EventKind::Click, move |app: &mut Tern, _| choose(app, pane));
-			}
-		},
-		How::Dialog(dialog, list) => {
-			let body = dialog.body;
-			ui.clear_children(body);
-			*list = None;
-			if let Some(text) = waiting {
-				ui!(ui, body => <p class="rc-none">{text}</p>);
-			} else {
-				let rows = chats
-					.iter()
-					.map(|c| ListboxRow {
-						group: if headed {
-							c.session.clone()
-						} else {
-							String::new()
-						},
-						label: c.title.clone(),
-						detail: c.place.clone(),
-						selected: c.on,
-						..ListboxRow::default()
-					})
-					.collect();
-				let cards: Vec<Card> = chats.iter().map(|c| c.card).collect();
-				let panes: Vec<u64> = chats.iter().map(|c| c.pane).collect();
-				let listbox = Listbox::new(rows)
-					.class("rc-list")
-					.initial_selection(true)
-					.row_slot(move |ui, row, i| {
-						// The program's icon in the row's lead.
-						if let Some(lead) = ui.children(row).first().copied() {
-							ui.remove_attr(lead, "hidden");
-							deck::mount(
-								ui,
-								lead,
-								&Deck { cards: vec![cards[i]], ..Deck::default() },
-								None,
-							);
-						}
-					})
-					.on_activate(move |app: &mut Tern, &i, _| choose(app, panes[i]));
-				*list = Some(Component::mount(listbox, ui, body));
-			}
-		},
-	}
-	shown.chats = chats;
+		</div>
+	);
 }
 
-/// ↑ ↓ and ↵ in the dialog move through its list and choose.
-fn key(app: &mut Tern, ev: &mut Event) {
-	let Some(&How::Dialog(_, Some(list))) = app.received.shown.as_ref().map(|s| &s.how) else {
-		return;
-	};
-	if list.key(app, ev, ListboxQuery::Empty) {
-		ev.prevent();
+fn chat_group(ui: &mut Document, parent: NodeId, chats: &[Chat]) -> NodeId {
+	let group = ui!(retain ui, parent =>
+		<div class="ps-group" role="group" aria-label={chats[0].session.as_str()}/>
+	);
+	ui.reconcile_children(
+		group,
+		chats.iter().map(|c| (group, c.pane, c)),
+		|doc, parent, &pane, chat| {
+			let deck = Deck { cards: vec![chat.card], ..Deck::default() };
+			let row = phone_switch::item(doc, parent, &deck, &chat.title, &chat.place, chat.on, false);
+			doc.on(row, EventKind::Click, move |doc, ev| {
+				doc.emit(ev.current, Choose(pane));
+			});
+			row
+		},
+		|doc, row, _, chat| {
+			let deck = Deck { cards: vec![chat.card], ..Deck::default() };
+			phone_switch::patch_item(doc, row, &deck, &chat.title, &chat.place, chat.on, false);
+		},
+	);
+	group
+}
+
+/// The listbox activates a source index, not a row's position on screen.
+struct Destinations(Vec<u64>);
+
+fn dialog_rows(
+	ui: &mut Document,
+	body: NodeId,
+	list: ListboxHandle,
+	chats: Vec<Chat>,
+	headed: bool,
+	waiting: Option<&str>,
+) {
+	ui!(retain ui, body => <p class="rc-none" hidden={waiting.is_none()}>{waiting}</p>);
+	ui.set_attr(list.root, "hidden", chats.is_empty());
+	let mut destinations = ui
+		.state_mut::<Destinations>(list.root)
+		.map(|d| std::mem::take(&mut d.0))
+		.unwrap_or_default();
+	destinations.clear();
+	let mut chats = chats;
+	let rows = chats
+		.iter_mut()
+		.map(|c| {
+			destinations.push(c.pane);
+			ListboxRow {
+				group: if headed {
+					std::mem::take(&mut c.session)
+				} else {
+					String::new()
+				},
+				label: std::mem::take(&mut c.title),
+				detail: std::mem::take(&mut c.place),
+				selected: c.on,
+				key: Some(c.pane),
+				..ListboxRow::default()
+			}
+		})
+		.collect();
+	list.set_rows(ui, rows, "");
+	for (index, row) in list.shown_nodes(ui) {
+		if let Some(lead) = ui.children(row).first().copied() {
+			ui.remove_attr(lead, "hidden");
+			let deck = Deck { cards: vec![chats[index].card], ..Deck::default() };
+			ui!(patch ui, lead => <span class="ck-ic">{deck::IconStack(&deck)}</span>);
+		}
 	}
+	ui.set_state(list.root, Destinations(destinations));
 }
 
 /// Shows the chat in pane `pane` and attaches the pictures to its prompt.
-fn choose(app: &mut Tern, pane: u64) {
-	if app.session.pane(pane).is_none() {
+fn choose(app: &mut Tern, opened: u64, pane: u64) {
+	if opened != app.received.opened
+		|| app.received.chooser.is_none()
+		|| !app.session.pane(pane).is_some_and(super::surface::attaches)
+	{
 		return;
 	}
 	let files = std::mem::take(&mut app.received.files);
@@ -310,9 +351,9 @@ fn choose(app: &mut Tern, pane: u64) {
 
 /// Closes the chooser on screen, if any.
 fn dismiss(app: &mut Tern) {
-	match app.received.shown.take().map(|s| s.how) {
-		Some(How::Sheet(_)) => phone_sheet::close(app),
-		Some(How::Dialog(dialog, _)) => dialog.close(&mut app.ui),
+	match app.received.chooser.take() {
+		Some(Chooser::Sheet(_)) => phone_sheet::close(app),
+		Some(Chooser::Dialog(dialog, _)) => dialog.close(&mut app.ui),
 		None => {},
 	}
 }
@@ -322,6 +363,6 @@ fn dismiss(app: &mut Tern) {
 fn dropped(app: &mut Tern, opened: u64) {
 	if app.received.opened == opened {
 		app.received.files.clear();
-		app.received.shown = None;
+		app.received.chooser = None;
 	}
 }

@@ -15,7 +15,7 @@
 
 use stencil_term::{Kind, Node};
 use stencil_ui::{
-	HasUi, InlineStyle,
+	InlineStyle,
 	css::{Keyword, Length, Property, Value},
 };
 
@@ -28,7 +28,7 @@ use crate::{
 /// contents while far from view, when its parent below `main` stacks it
 /// ([`stacks`]): `content-visibility: auto` with its content rows as the
 /// intrinsic height until laid out.
-pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> InlineStyle {
+pub fn skippable(cx: &Cx<'_>, node: &Node, style: InlineStyle) -> InlineStyle {
 	// A hover card floats in the layer, in view whenever it is drawn.
 	if node.is_card() {
 		return style;

@@ -13,7 +13,7 @@
 //! the engine, over the current cell.
 
 use stencil_code::find::{
-	FindBar as SharedFindBar, FindDirection, FindOption, FindSkin, FindTarget, Mode, ReplaceScope,
+	FindAction, FindBar as SharedFindBar, FindDirection, FindOption, FindSkin, Mode, ReplaceScope,
 };
 #[cfg(native)]
 use stencil_db::sqlite::{
@@ -27,7 +27,7 @@ use stencil_db::sqlite::{
 };
 use stencil_i18n::tr;
 use stencil_kit::FieldHandle;
-use stencil_ui::{NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 use super::{SqliteView, tab, with_current};
 use crate::view::Tern;
@@ -59,7 +59,7 @@ pub struct FindBar {
 
 impl FindBar {
 	/// The find text.
-	pub fn query(&self, ui: &Ui<Tern>) -> String {
+	pub fn query(&self, ui: &Document) -> String {
 		if self.open {
 			self.field.value(ui)
 		} else {
@@ -87,13 +87,37 @@ impl FindBar {
 }
 
 /// Mounts block `id`'s find bar into `root`.
-pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> FindBar {
-	let bar = SharedFindBar::mount(ui, root, id, Target, FindSkin::EDITOR);
+pub fn mount(ui: &mut Document, root: NodeId, id: u64) -> FindBar {
+	let bar = SharedFindBar::mount(ui, root, FindSkin::EDITOR, true);
 	let nodes = bar.nodes();
 	ui.set_attr(nodes.within, "hidden", true);
 	ui.set_attr(nodes.word, "title", tr!("sqlite.browse_find.whole_cell"));
 	ui.set_text(nodes.word, &tr!("sqlite.browse_find.whole_cell"));
 	ui.set_attr(nodes.query, "placeholder", tr!("sqlite.browse_find.find_in_the_table"));
+	ui.on_action::<FindAction>(nodes.root, move |doc, action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| match action {
+			FindAction::Changed => live(app, id),
+			FindAction::Toggle(option) => {
+				let index = match option {
+					FindOption::Case => 0,
+					FindOption::Word => 1,
+					FindOption::Regex => 2,
+					FindOption::Within => return,
+				};
+				toggle(app, id, index);
+			},
+			FindAction::Step(direction) => step(app, id, direction == FindDirection::Previous),
+			FindAction::Close => close(app, id),
+			FindAction::Replace(scope) => match scope {
+				ReplaceScope::Current => replace(app, id),
+				ReplaceScope::All => replace_all(app, id),
+			},
+			FindAction::OpenReplace => open(app, id, true),
+			FindAction::SubmitGoto => {},
+		});
+		true
+	});
 	let field_root = ui
 		.parent(nodes.query)
 		.expect("find query belongs to its field");
@@ -118,53 +142,13 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> FindBar {
 	}
 }
 
-fn ui_set_find_label(ui: &mut Ui<Tern>, input: NodeId) {
+fn ui_set_find_label(ui: &mut Document, input: NodeId) {
 	ui.set_attr(input, "placeholder", tr!("sqlite.browse_find.find_in_the_table"));
 	ui.set_attr(input, "aria-label", tr!("sqlite.browse_find.find_in_the_table"));
 }
 
-#[derive(Clone, Copy)]
-struct Target;
-
-impl FindTarget<Tern> for Target {
-	type Id = u64;
-
-	fn changed(self, app: &mut Tern, id: u64) {
-		live(app, id);
-	}
-
-	fn toggle(self, app: &mut Tern, id: u64, option: FindOption) {
-		let index = match option {
-			FindOption::Case => 0,
-			FindOption::Word => 1,
-			FindOption::Regex => 2,
-			FindOption::Within => return,
-		};
-		toggle(app, id, index);
-	}
-
-	fn step(self, app: &mut Tern, id: u64, direction: FindDirection) {
-		step(app, id, direction == FindDirection::Previous);
-	}
-
-	fn close(self, app: &mut Tern, id: u64) {
-		close(app, id);
-	}
-
-	fn replace(self, app: &mut Tern, id: u64, scope: ReplaceScope) {
-		match scope {
-			ReplaceScope::Current => replace(app, id),
-			ReplaceScope::All => replace_all(app, id),
-		}
-	}
-
-	fn open_replace(self, app: &mut Tern, id: u64) {
-		open(app, id, true);
-	}
-}
-
 /// Brings the bar up to date.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
+pub fn sync(ui: &mut Document, view: &mut SqliteView) {
 	let bar = &mut view.browse.find;
 	let key = (bar.open, bar.replacing, bar.options, bar.failed.clone());
 	if bar.shown.as_ref() == Some(&key) {
@@ -185,7 +169,10 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 
 /// Opens the bar (with its replace row) and focuses the find field.
 pub fn open(app: &mut Tern, id: u64, replacing: bool) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let bar = &mut view.browse.find;
@@ -198,7 +185,10 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 
 /// Closes the bar; the grid takes focus back.
 pub fn close(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		let bar = &mut view.browse.find;
 		bar.open = false;
 		bar.bar.hide(&mut app.ui);
@@ -213,7 +203,10 @@ pub fn close(app: &mut Tern, id: u64) {
 /// Flips option `i` (case, whole, regex) and searches again from the
 /// current cell.
 fn toggle(app: &mut Tern, id: u64, i: usize) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		let o = &mut view.browse.find.options;
 		match i {
 			0 => o.case = !o.case,
@@ -237,19 +230,27 @@ pub fn step(app: &mut Tern, id: u64, back: bool) {
 /// The matcher for the bar's text, or the reason it can't be built.
 #[cfg(native)]
 fn matcher(app: &Tern, id: u64) -> Option<Result<Matcher, String>> {
-	let bar = &app.stage.sqlite(id)?.browse.find;
+	let bar = &app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)?
+		.browse
+		.find;
 	let text = bar.field.value(&app.ui);
 	(!text.is_empty()).then(|| Matcher::new(&text, bar.options))
 }
 
 /// The search of block `id`'s current tab from its current cell.
 fn prepare(app: &Tern, id: u64, back: bool, include: bool) -> Option<Search> {
-	let tab = app.stage.sqlite(id).and_then(tab)?;
+	let tab = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)?;
 	let source = tab.model.source()?;
+	let grid = tab.grid.get(&app.ui)?;
 	let cols: Vec<usize> = (0..=tab.meta.columns.len())
-		.filter(|&c| !tab.grid.is_hidden(c))
+		.filter(|&c| !grid.is_hidden(c))
 		.collect();
-	let current = tab.grid.current().unwrap_or_default();
+	let current = grid.current().unwrap_or_default();
 	let start_col = cols.iter().position(|&c| c >= current.col).unwrap_or(0);
 	Some(Search {
 		sql: source.sql.clone(),
@@ -265,7 +266,7 @@ fn prepare(app: &Tern, id: u64, back: bool, include: bool) -> Option<Search> {
 /// Starts a search; its match is selected when it lands (the engine
 /// compiles the pattern: a bad one comes back as the failure).
 fn search(app: &mut Tern, id: u64, back: bool, include: bool) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let pattern = view.browse.find.field.value(&app.ui);
@@ -277,7 +278,10 @@ fn search(app: &mut Tern, id: u64, back: bool, include: bool) {
 	let Some(search) = prepare(app, id, back, include) else {
 		return;
 	};
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(db) = &view.db else {
@@ -290,7 +294,10 @@ fn search(app: &mut Tern, id: u64, back: bool, include: bool) {
 
 /// Sets the bar's failure note (`None` clears it).
 fn set_failed(app: &mut Tern, id: u64, failed: Option<String>) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.browse.find.failed = failed;
 	}
 	app.render();
@@ -298,7 +305,10 @@ fn set_failed(app: &mut Tern, id: u64, failed: Option<String>) {
 
 /// Takes a landed search: selects its match or turns the field red.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let Some(reply) = view.inbox.take(&mut view.browse.find.pending) else {
@@ -314,9 +324,9 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		Ok(Some((row, col))) => {
 			view.browse.find.failed = None;
 			let p = stencil_kit::grid::Pos::new(row, col);
-			with_current(app, id, &mut |ctx| {
-				ctx.grid.select(ctx.ui, p, stencil_kit::SelectMode::Replace);
-				ctx.grid.scroll_to(ctx.ui, ctx.model, p, true);
+			with_current(app, id, |grid, ui, model| {
+				grid.select(ui, p, stencil_kit::SelectMode::Replace);
+				grid.scroll_to(ui, model, p, true);
 			});
 			super::selection_changed(app, id);
 		},
@@ -334,33 +344,41 @@ pub fn replace(app: &mut Tern, id: u64) {
 	let Some(Ok(matcher)) = matcher(app, id) else {
 		return;
 	};
-	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
-		return;
-	};
 	let with = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.map_or_default(|v| v.browse.find.with.value(&app.ui));
-	let Some(p) = tab.grid.current().filter(|p| p.col > 0) else {
-		search(app, id, false, true);
-		return;
-	};
-	let encoding = tab.model.source().and_then(|s| s.encoding);
-	let hit = tab
-		.model
-		.value(p.row, p.col - 1)
-		.and_then(|v| searchable(v, encoding))
-		.filter(|t| matcher.matches(t))
-		.map(|t| matcher.replace(&t, &with).into_owned());
-	let (Some(new), Some(rowid), Some(meta)) =
-		(hit, tab.model.lead(p.row, 0).cloned(), tab.meta.column(p.col))
+	let Some(Some((p, rowid, value))) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+		.map(|tab| {
+			let p = tab
+				.grid
+				.get(&app.ui)
+				.and_then(stencil_kit::Grid::current)
+				.filter(|p| p.col > 0)?;
+			let encoding = tab.model.source().and_then(|s| s.encoding);
+			let hit = tab
+				.model
+				.value(p.row, p.col - 1)
+				.and_then(|v| searchable(v, encoding))
+				.filter(|t| matcher.matches(t))
+				.map(|t| matcher.replace(&t, &with).into_owned());
+			let (Some(new), Some(rowid), Some(meta)) =
+				(hit, tab.model.lead(p.row, 0).cloned(), tab.meta.column(p.col))
+			else {
+				return None;
+			};
+			let value = meta
+				.edit
+				.map_or_else(|| Value::Text(new.clone()), |e| coerce_edit(&new, e));
+			Some((p, rowid, value))
+		})
 	else {
 		search(app, id, false, true);
 		return;
 	};
-	let value = meta
-		.edit
-		.map_or_else(|| Value::Text(new.clone()), |e| coerce_edit(&new, e));
 	super::edit::write_many(
 		app,
 		id,
@@ -375,16 +393,27 @@ pub fn replace(app: &mut Tern, id: u64) {
 /// the next match is found.
 #[cfg(wasm)]
 pub fn replace(app: &mut Tern, id: u64) {
-	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+	let Some(found) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+		.map(|tab| {
+			let p = tab
+				.grid
+				.get(&app.ui)
+				.and_then(stencil_kit::Grid::current)
+				.filter(|p| p.col > 0)?;
+			let source = tab.model.source()?;
+			Some((format!("SELECT * FROM ({}) LIMIT 1 OFFSET {}", source.sql, p.row), p.col))
+		})
+	else {
 		return;
 	};
-	let (Some(p), Some(source)) = (tab.grid.current().filter(|p| p.col > 0), tab.model.source())
-	else {
+	let Some((sql, col)) = found else {
 		search(app, id, false, true);
 		return;
 	};
-	let sql = format!("SELECT * FROM ({}) LIMIT 1 OFFSET {}", source.sql, p.row);
-	submit_replace(app, id, Some((sql, p.col)), &tr!("sqlite.browse_find.replace"));
+	submit_replace(app, id, Some((sql, col)), &tr!("sqlite.browse_find.replace"));
 	search(app, id, false, false);
 }
 
@@ -419,7 +448,10 @@ fn submit_replace(app: &mut Tern, id: u64, cell: Option<(String, usize)>, done: 
 		search.rows = 1;
 		search.start = (0, 0);
 	}
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	if !view.writable() {
@@ -434,7 +466,7 @@ fn submit_replace(app: &mut Tern, id: u64, cell: Option<(String, usize)>, done: 
 	let Some(tab) = view.browse.tab() else {
 		return;
 	};
-	if !super::editable(view, tab) {
+	if !super::editable(view.writable(), &tab) {
 		return;
 	}
 	// Only editable data columns are written.
@@ -451,6 +483,7 @@ fn submit_replace(app: &mut Tern, id: u64, cell: Option<(String, usize)>, done: 
 		.collect();
 	let table = tab.table.clone();
 	let pseudo = tab.meta.pseudo_pk.clone();
+	drop(tab);
 	view.submit(done, true, Op::ReplaceAll {
 		search,
 		pattern,
@@ -466,7 +499,10 @@ fn submit_replace(app: &mut Tern, id: u64, cell: Option<(String, usize)>, done: 
 /// Opens the bar and finds `text` with `options` (`sqlite browse find`).
 pub fn run(app: &mut Tern, id: u64, text: &str, options: Options) {
 	open(app, id, false);
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.browse.find.options = options;
 		let field = view.browse.find.field;
 		field.set_value(&mut app.ui, text);
@@ -478,7 +514,10 @@ pub fn run(app: &mut Tern, id: u64, text: &str, options: Options) {
 /// (`sqlite browse replace`).
 pub fn run_replace(app: &mut Tern, id: u64, with: &str, all: bool) {
 	open(app, id, true);
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		let field = view.browse.find.with;
 		field.set_value(&mut app.ui, with);
 	}

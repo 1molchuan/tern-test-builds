@@ -2,7 +2,10 @@
    signature help bar, inline rename box, quick-fix actions menu, and
    references peek list. Uses semantic Geist Glass tokens; no pixel nudges. */
 
-.lsp-pop {
+@layer defaults;
+
+@scope (.lsp-pop, .lsp-hover, .lsp-sig, .lsp-rename, .lsp-list-pop) {
+	:scope.lsp-pop {
 	position: fixed;
 	z-index: 96;
 	display: flex;
@@ -22,7 +25,7 @@
 }
 
 /* The card scrolls as one document, including its code examples. */
-.lsp-hover {
+	:scope.lsp-hover {
 	/* Even a single signature floats over several lines of source. */
 	--pop-filter: glass(frosted, var(--glass-tint));
 	zoom: var(--tn-zoom, 1);
@@ -111,7 +114,7 @@
 }
 
 /* Signature help bar */
-.lsp-sig {
+	:scope.lsp-sig {
 	max-width: min(560px, calc(100vw - 24px));
 	padding: 5px 10px;
 	pointer-events: none;
@@ -128,7 +131,7 @@
 }
 
 /* Inline rename input */
-.lsp-rename {
+	:scope.lsp-rename {
 	padding: 6px 8px;
 	gap: 6px;
 	min-width: 240px;
@@ -155,7 +158,7 @@
 }
 
 /* Code actions & References list */
-.lsp-list-pop {
+	:scope.lsp-list-pop {
 	min-width: 300px;
 	max-width: min(560px, calc(100vw - 24px));
 }
@@ -208,8 +211,9 @@
 	color: var(--t1);
 }
 
-.lsp-list-meta {
-	flex: none;
-	font: 400 11px/1.3 var(--mono);
-	color: var(--t3);
+	.lsp-list-meta {
+		flex: none;
+		font: 400 11px/1.3 var(--mono);
+		color: var(--t3);
+	}
 }

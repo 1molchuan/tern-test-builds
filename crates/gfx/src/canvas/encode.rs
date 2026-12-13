@@ -743,10 +743,11 @@ impl Canvas {
 		// derivative helper lanes. This is in device pixels, for any MSAA rate.
 		let pad = 0.5 / g.edge + 1.0;
 		for c in &self.bufs.comps[draw.range.start as usize..draw.range.end as usize] {
-			if c.params[2] < 0.0 {
+			let clip = c.params[2].to_bits();
+			if clip == u32::MAX {
 				return scissor;
 			}
-			let clip = c.params[2] as usize;
+			let clip = clip as usize;
 			if self.bufs.data[clip + 3][0] >= 0.5 {
 				// ShapeSet and retained-path records are not rounded-rect bounds.
 				return scissor;

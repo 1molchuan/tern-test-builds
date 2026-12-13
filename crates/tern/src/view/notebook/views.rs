@@ -4,10 +4,9 @@
 use std::{ops::Range, slice::IterMut};
 
 use stencil_hash::HashMap;
-use stencil_ui::{NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 use super::{cells::CellView, model::Model};
-use crate::view::Tern;
 
 /// What a cell's editor marks for the search: its root, the search
 /// revision and the current match.
@@ -61,7 +60,7 @@ impl Views {
 	/// Follows `model`'s cells: views of cells gone or rebuilt (a type
 	/// change, an undo) are removed, new cells' views mounted in `list`, and
 	/// the rest keep their views, now in the model's order.
-	pub fn rebuild(&mut self, ui: &mut Ui<Tern>, list: NodeId, block: u64, model: &Model) {
+	pub fn rebuild(&mut self, doc: &mut Document, list: NodeId, block: u64, model: &Model) {
 		let mut kept: HashMap<u32, (CellView, Option<Mark>)> = HashMap::default();
 		for (cv, mark) in self.list.drain(..).zip(self.marks.drain(..)) {
 			if model
@@ -69,15 +68,31 @@ impl Views {
 				.is_some_and(|c| c.generation == cv.generation)
 			{
 				kept.insert(cv.key, (cv, mark));
-			} else {
-				ui.remove(cv.root);
 			}
 		}
+		let mut fresh: HashMap<u32, CellView> = HashMap::default();
+		doc.reconcile_children(
+			list,
+			model
+				.cells
+				.iter()
+				.map(|cell| (list, (cell.key, cell.generation), cell)),
+			|doc, parent, _key, cell| {
+				if let Some((cv, _)) = kept.get(&cell.key) {
+					return cv.root;
+				}
+				let cv = CellView::mount_doc(doc, parent, block, cell);
+				let root = cv.root;
+				fresh.insert(cell.key, cv);
+				root
+			},
+			|_, _, _, _| {},
+		);
 		self.at.clear();
 		for (i, cell) in model.cells.iter().enumerate() {
 			let (cv, mark) = kept
 				.remove(&cell.key)
-				.unwrap_or_else(|| (CellView::mount(ui, list, block, cell), None));
+				.unwrap_or_else(|| (fresh.remove(&cell.key).expect("mounted cell"), None));
 			self.at.insert(cell.key, i);
 			self.list.push(cv);
 			self.marks.push(mark);

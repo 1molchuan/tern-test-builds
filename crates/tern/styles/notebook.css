@@ -16,15 +16,26 @@
    it (the prompt column, the sources' insets, the column's measure)
    multiply by --nb-zoom. */
 
-.tn-pane.notebook .tn-body {
-	background: var(--tv-bg);
-}
-.tn-stage .tn-pane.pip.notebook .nb-bar {
-	display: none;
+@layer defaults {
+	@scope (.tn-nb) {
+		:scope {
+			--nb-prompt: 76px;
+			--nb-code-x: 10px;
+			--nb-fs: 13px;
+		}
+	}
 }
 
+@scope (.tn-pane.notebook) {
+	.tn-stage :scope.pip .nb-bar {
+		display: none;
+	}
+}
+
+@scope (.tn-nb) {
 /* ---------- toolbar */
 .nb-bar {
+	container: tn-notebook-toolbar / inline-size;
 	flex: none;
 	display: flex;
 	align-items: center;
@@ -196,13 +207,15 @@
 		font-size: 12px;
 	}
 }
-.nb-bar.narrow {
-	.nb-dir,
-	.nb-x {
-		display: none;
-	}
-	.nb-chip-l {
-		max-width: 96px;
+@container tn-notebook-toolbar (width < 624px) {
+	.nb-bar {
+		.nb-dir,
+		.nb-x {
+			display: none;
+		}
+		.nb-chip-l {
+			max-width: 96px;
+		}
 	}
 }
 
@@ -292,11 +305,9 @@
 }
 
 /* ---------- body */
-.tn-nb {
-	--nb-prompt: 76px;
-	--nb-code-x: 10px;
-	--nb-fs: 13px;
+:scope {
 	position: relative;
+	background: var(--tv-bg);
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -769,10 +780,6 @@ pre.nb-raw {
 		transition: box-shadow 0s;
 	}
 }
-/* the code completion's words are code (kit's completion sets them sans) */
-.nb-cmp .cmpl-w {
-	font-family: var(--mono);
-}
 @keyframes nbIn {
 	from {
 		opacity: 0;
@@ -839,23 +846,24 @@ pre.nb-raw {
 .tn-nb.empty .nb-end {
 	display: none;
 }
-.nb-empty-t {
+.nb-empty::part(title) {
 	font: 550 15px/1.3 var(--sans);
 	letter-spacing: -0.014em;
 	color: var(--t1);
 }
-.nb-empty-s {
+.nb-empty::part(body) {
 	max-width: 360px;
 	font-size: 12.5px;
 	line-height: 1.45;
 	color: var(--t3);
 }
-.nb-empty-acts {
+.nb-empty::part(actions) {
 	display: flex;
 	gap: 8px;
 	margin-top: 10px;
 }
-.nb-ring {
+.nb-empty::part(icon),
+.nb-card::part(icon) {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -867,16 +875,15 @@ pre.nb-raw {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/8%);
 	box-shadow: 0 0 0 6px rgb(from var(--accent) r g b/4%);
-	.ico {
-		width: 20px;
-		height: 20px;
-	}
-	&.bad,
-	.nb-card.error & {
-		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 10%, transparent);
-		box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 5%, transparent);
-	}
+}
+.nb-card.error::part(icon) {
+	color: var(--bad);
+	background: color-mix(in srgb, var(--bad) 10%, transparent);
+	box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 5%, transparent);
+}
+.nb-ring .ico {
+	width: 20px;
+	height: 20px;
 }
 
 /* ---------- the right sheet */
@@ -943,7 +950,7 @@ pre.nb-raw {
 			padding: 2px;
 			border-radius: 7px;
 		}
-		button {
+		&::part(segment) {
 			height: 20px;
 			padding: 0 6px;
 			border-radius: 5px;
@@ -1050,7 +1057,7 @@ pre.nb-raw {
 .nb-help .nb-pane-empty > div > div {
 	display: contents;
 }
-.nb-pane-ring {
+.nb-pane-empty::part(icon) {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -1060,16 +1067,16 @@ pre.nb-raw {
 	border-radius: 50%;
 	color: var(--t3);
 	background: var(--l1);
-	.ico {
-		width: 16px;
-		height: 16px;
-	}
 }
-.nb-pane-empty-t {
+.nb-pane-ring .ico {
+	width: 16px;
+	height: 16px;
+}
+.nb-pane-empty::part(title) {
 	font: 550 13px/1.3 var(--sans);
 	color: var(--t1);
 }
-.nb-pane-empty-s {
+.nb-pane-empty::part(body) {
 	max-width: 220px;
 	font-size: 12px;
 	line-height: 1.45;
@@ -1253,7 +1260,7 @@ pre.nb-raw {
 	gap: 2px;
 	padding: 0 2px 0 8px;
 }
-.nb-pp-tag .kit-chip-dismiss {
+.nb-pp-tag::part(dismiss) {
 	display: inline-flex;
 	min-width: 0;
 	min-height: 0;
@@ -1264,10 +1271,6 @@ pre.nb-raw {
 	border-radius: 999px;
 	color: inherit;
 	opacity: 0.65;
-	.ico {
-		width: 9px;
-		height: 9px;
-	}
 	&:hover,
 	&:focus-visible {
 		opacity: 1;
@@ -1463,19 +1466,19 @@ pre.nb-raw {
 	animation: nbIn 0.35s var(--out);
 	zoom: var(--tn-zoom, 1);
 }
-.nb-card-t {
+.nb-card::part(title) {
 	font: 550 15px/1.3 var(--sans);
 	letter-spacing: -0.014em;
 	color: var(--t1);
 	overflow-wrap: anywhere;
 }
-.nb-card-s {
+.nb-card:not(.error)::part(body) {
 	font-size: 12.5px;
 	line-height: 1.45;
 	color: var(--t3);
 	overflow-wrap: anywhere;
 }
-.nb-card-err {
+.nb-card.error::part(body) {
 	max-width: 100%;
 	margin: 4px 0 0;
 	padding: 8px 10px;
@@ -1489,7 +1492,7 @@ pre.nb-raw {
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 18%, transparent);
 	user-select: text;
 }
-.nb-card-acts {
+.nb-card:not(.loading)::part(actions) {
 	display: flex;
 	gap: 8px;
 	margin-top: 6px;
@@ -1522,6 +1525,13 @@ pre.nb-raw {
 	to {
 		background-position: -100% 0;
 	}
+}
+
+}
+
+/* The code completion and inspection card are portalled outside .tn-nb. */
+.nb-cmp .cmpl-w {
+	font-family: var(--mono);
 }
 
 /* ---------- the ⇧⇥ inspection tooltip (view/notebook/inspect.rs): the kernel's
@@ -1559,6 +1569,7 @@ pre.nb-raw {
 	user-select: text;
 }
 
+@scope (.tn-nb) {
 /* ---------- the Help sheet (view/notebook/help.rs): the latest help found */
 .nb-help-name {
 	min-width: 0;
@@ -1584,4 +1595,5 @@ pre.nb-raw {
 	&.off {
 		display: none;
 	}
+}
 }

@@ -48,6 +48,53 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 	})
 }
 
+/// Update the native snapshot in place. Caret and selection-only changes
+/// reuse both its text and its glyphs instead of rebuilding and comparing
+/// every character on every refresh.
+pub fn sync_text_input(
+	doc: &Document,
+	fields: bool,
+	old: &mut Option<platform::TextInput>,
+	lines: &mut Option<stencil_ui::input::FieldLinesKey>,
+) -> bool {
+	let readable = doc
+		.focused()
+		.filter(|&node| fields && (doc.host_text(node).is_some() || doc.takes_handwriting(node)));
+	let key = readable.map(|node| doc.field_lines_key(node));
+	if key.is_some()
+		&& key == *lines
+		&& let (Some(node), Some(caret), Some(input)) = (readable, doc.input().caret(), old.as_mut())
+		&& let Some(field) = input.field.as_mut()
+	{
+		let (caret, frame, selection) = if let Some(text) = doc.host_text(node) {
+			(gfx::Rect { w: caret.w, ..text.caret }, text.frame, text.selection)
+		} else {
+			let state = doc.node(node).input();
+			(caret, doc.rect_now(node).raw(), (state.anchor(), state.caret()))
+		};
+		let autocorrect = doc.spellchecks(node);
+		let secret = doc.password_focused();
+		let changed = caret != input.caret
+			|| autocorrect != input.autocorrect
+			|| secret != input.secret
+			|| selection != field.selection
+			|| frame != field.frame;
+		field.frame = frame;
+		field.selection = selection;
+		input.caret = caret;
+		input.autocorrect = autocorrect;
+		input.secret = secret;
+		return changed;
+	}
+	*lines = key;
+	let next = text_input(doc, fields);
+	if *old == next {
+		return false;
+	}
+	*old = next;
+	true
+}
+
 /// Document → platform edit menu
 /// ([`stencil_ui::HostRequest::EditMenu`]).
 #[cfg(not(hosts))]
@@ -68,7 +115,7 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 	let lines = doc.field_lines(node).iter().map(text_line).collect();
 	platform::TextField {
 		id: a11y::node_id(node).0,
-		frame: doc.rect_now(node),
+		frame: doc.rect_now(node).raw(),
 		text: input.value().to_owned(),
 		selection: (input.anchor(), input.caret()),
 		lines,
@@ -243,6 +290,27 @@ mod tests {
 	use super::*;
 
 	const AT: platform::Vec2 = platform::Vec2 { x: 12.5, y: 40.0 };
+
+	#[test]
+	fn host_field_selection_moves_without_rebuilding_its_glyphs() {
+		let mut doc = Document::new();
+		let field = doc.create(stencil_ui::Tag::Textarea);
+		doc.append(doc.body(), field);
+		doc.set_input_value(field, "abé");
+		doc.focus(field);
+		doc.update(0.0);
+		let (mut old, mut lines) = (None, None);
+		assert!(sync_text_input(&doc, true, &mut old, &mut lines));
+		let first = old.as_ref().unwrap().field.as_ref().unwrap();
+		assert!(!first.lines.is_empty());
+		let stops = first.lines[0].stops.as_ptr();
+		doc.select_input_range(field, 1, 3);
+		doc.update(1.0);
+		assert!(sync_text_input(&doc, true, &mut old, &mut lines));
+		let moved = old.as_ref().unwrap().field.as_ref().unwrap();
+		assert_eq!(moved.selection, (1, 4));
+		assert_eq!(moved.lines[0].stops.as_ptr(), stops, "same glyph snapshot");
+	}
 
 	#[test]
 	fn pointer_events_carry_the_pointer() {

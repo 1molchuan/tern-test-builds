@@ -10,9 +10,9 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};
+use stencil_ui::{Document, EventKind, NodeId, Tag, css::Property as P, top_layer::LayerTier, ui};
 
-use super::{commit_row, fmt, ref_label};
+use super::{avatar::AuthorAvatar, fmt, ref_label};
 use crate::view::Tern;
 
 /// Gap between the card and the viewport edge (px).
@@ -30,8 +30,8 @@ pub struct PeekView {
 /// Opens the peek for commit `commit` of git block `id` under `row`, its
 /// left edge near viewport `x`; false when the commit is not loaded.
 ///
-/// Replaces any open peek or menu. Input outside it closes it
-/// ([`stencil_ui::Ui::light_dismiss`]).
+/// Replaces any open peek or menu. Input outside it closes it via the top
+/// layer light-dismiss policy.
 pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool {
 	let _span = tracing::trace_span!("git_peek", id).entered();
 	let Some(c) =
@@ -41,49 +41,54 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 	};
 	close(app);
 	crate::view::menus::close(app);
+	app.git.avatars.request(&app.session.repos, &c.email);
+	let images = app.git.avatars.images();
 	let body = app.ui.body();
-	let ui = &mut app.ui;
-	let r = ui!(ui, body =>
-		<div class="pop gb-peek" role="dialog" aria-label={tr!("git.peek.commit_value", value = c.short())}>
+	let pop = app.ui.create(Tag::Div);
+	app.ui.append(body, pop);
+	ui!(patch &mut app.ui, pop =>
+		<layer class="pop gb-peek" role="dialog" tier={LayerTier::Popover} dismiss={None}
+			aria-label={tr!("git.peek.commit_value", value = c.short())}>
 			<div class="kpk-head">
-				<span ref=av class="kpk-av"/>
+				<span class="kpk-av">
+					<AuthorAvatar name={c.author.clone()} email={c.email.clone()} class="lg" images={images}/>
+				</span>
 				<div class="kpk-who">
 					<span class="nm">{c.author.clone()}</span>
 					<span class="em">{c.email.clone()}</span>
 				</div>
 				<span class="kpk-date">{fmt::date(c.time)}</span>
 			</div>
-			<div ref=subject class="kpk-subj"/>
-			<div ref=sum class="kpk-sum">{c.summary.clone()}</div>
-			<div ref=refs class="kpk-refs"/>
+			<div class="kpk-subj">{c.subject.clone()}</div>
+			if !c.summary.is_empty() {
+				<div class="kpk-sum">{c.summary.clone()}</div>
+			}
+			if !c.refs.is_empty() {
+				<div class="kpk-refs">
+					for (i, (base, kind, text, icon)) in c.refs.iter()
+						.map(|label| ref_label::describe(label, ref_label::Style::Peek)).enumerate(), key = i {
+						<span class={format!("{base} {kind}")}><i:{icon}/><span class="nm">{text}</span></span>
+					}
+				</div>
+			}
 			<div class="kpk-foot">
 				<span class="kpk-sha">{c.id.clone()}</span>
-				<span ref=local class="kpk-local">{tr!("git.peek.not_pushed")}</span>
+				if c.local {
+					<span class="kpk-local">{tr!("git.peek.not_pushed")}</span>
+				}
 			</div>
-		</div>
+		</layer>
 	);
-	if c.summary.is_empty() {
-		ui.remove(r.sum);
-	}
-	if !c.local {
-		ui.remove(r.local);
-	}
-	if c.refs.is_empty() {
-		ui.remove(r.refs);
-	}
-	for label in &c.refs {
-		ref_label::mount(app, r.refs, label, ref_label::Style::Peek);
-	}
-	commit_row::fill(app, &c, commit_row::Slots {
-		subject:      r.subject,
-		sha:          None,
-		avatar:       r.av,
-		avatar_class: "lg",
+	app.ui
+		.attach_component_sheets(pop, "tn-git-peek", &[super::GRAPH]);
+	app.git.peek.pop = Some(pop);
+	app.ui.on_layer_dismiss(pop, |doc| {
+		crate::view::defer(doc, |app| {
+			close(app);
+		});
 	});
-	place(app, r.root, row, x);
-	app.git.peek.pop = Some(r.root);
-	app.ui.light_dismiss(r.root, None, |app: &mut Tern| {
-		close(app);
+	app.ui.after_layout(pop, move |doc| {
+		place(doc, pop, row, x);
 	});
 	true
 }
@@ -105,73 +110,81 @@ pub fn open_phone(app: &mut Tern, id: u64, commit: &str, row: NodeId) {
 	app.ui.add_class(row, "gp-lift");
 	let groups = super::pages::commit_actions(app, id, commit);
 	let card: super::pages::Card = Box::new(move |app: &mut Tern, stack: NodeId| {
-		let ui = &mut app.ui;
-		let r = ui!(ui, stack =>
+		app.git.avatars.request(&app.session.repos, &c.email);
+		let images = app.git.avatars.images();
+		let card_node = app.ui.create(Tag::Div);
+		app.ui.append(stack, card_node);
+		let mut copy_btn = None;
+		ui!(patch &mut app.ui, card_node =>
 			<div class="gp-peek tp-press" role="button" tabindex="0"
 				aria-label={tr!("git.peek.open_commit_value", value = c.short())}>
 				<div class="kpk-head">
-					<span ref=av class="kpk-av"/>
+					<span class="kpk-av">
+						<AuthorAvatar name={c.author.clone()} email={c.email.clone()} class="lg" images={images}/>
+					</span>
 					<div class="kpk-who">
 						<span class="nm">{c.author.clone()}</span>
 						<span class="em">{c.email.clone()}</span>
 					</div>
 					<span class="kpk-date">{fmt::short_date(c.time, fmt::now())}</span>
 				</div>
-				<div ref=subject class="kpk-subj"/>
-				<div ref=refs class="kpk-refs"/>
+				<div class="kpk-subj">{c.subject.clone()}</div>
+				if !c.refs.is_empty() || c.local {
+					<div class="kpk-refs">
+						for (i, (base, kind, text, icon)) in c.refs.iter()
+							.map(|label| ref_label::describe(label, ref_label::Style::Peek)).enumerate(), key = i {
+							<span class={format!("{base} {kind}")}><i:{icon}/><span class="nm">{text}</span></span>
+						}
+						if c.local {
+							<span class="kpk-local"><i:push/>{tr!("git.peek.not_pushed")}</span>
+						}
+					</div>
+				}
 				<div class="kpk-foot">
 					<span class="kpk-sha">{c.id.clone()}</span>
-					<button ref=copy class="gp-copy-sha" aria-label={tr!("git.peek.copy_sha")} title={tr!("git.peek.copy_sha")}><i:copy/></button>
+					<button ref={&mut copy_btn} class="gp-copy-sha" aria-label={tr!("git.peek.copy_sha")} title={tr!("git.peek.copy_sha")}><i:copy/></button>
 				</div>
 			</div>
 		);
-		for label in &c.refs {
-			ref_label::mount(app, r.refs, label, ref_label::Style::Peek);
-		}
-		if c.local {
-			ui!(&mut app.ui, r.refs => <span class="kpk-local"><i:push/>{tr!("git.peek.not_pushed")}</span>);
-		}
-		if app.ui.children(r.refs).is_empty() {
-			app.ui.remove(r.refs);
-		}
-		commit_row::fill(app, &c, commit_row::Slots {
-			subject:      r.subject,
-			sha:          None,
-			avatar:       r.av,
-			avatar_class: "lg",
-		});
 		let sha = c.id.clone();
-		app.ui
-			.on(r.copy, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+		if let Some(copy) = copy_btn {
+			app.ui.on(copy, EventKind::Click, move |doc, ev| {
 				ev.stop();
-				super::menus::copy(app, &sha);
-				crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
+				let sha = sha.clone();
+				crate::view::defer(doc, move |app| {
+					super::menus::copy(app, &sha);
+					crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
+				});
 			});
+		}
 		let to = c.id.clone();
-		app.ui
-			.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		app.ui.on(card_node, EventKind::Click, move |doc, _| {
+			let to = to.clone();
+			crate::view::defer(doc, move |app| {
 				super::pages::close_layer(app);
 				super::with_repo(app, id, |repo, _| repo.select_commit(&to, false, false));
 				app.render();
 			});
+		});
 	});
 	crate::view::touch::haptic(app, crate::view::touch::Haptic::Medium);
 	super::pages::menu(app, super::pages::Anchor::Peek, Some(card), groups);
 	// The row settles back once the menu is up (it lifted under the finger).
 	app.ui
-		.after(250.0, move |app: &mut Tern| app.ui.remove_class(row, "gp-lift"));
+		.after_for(row, 250.0, move |doc| doc.remove_class(row, "gp-lift"));
 }
 
 /// Positions `pop` under `row` (above it when there is no room below),
-/// starting at `x`, kept on screen.
-fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
-	// Measured by its box: its bounding rect is still scaled down by the
-	// opening animation.
-	let anchor = app.ui.rect(row);
-	app.ui.rect(pop);
-	let size = app.ui.box_size(pop);
+/// starting at `x`, kept on screen. Runs after layout via
+/// [`Document::after_layout`].
+fn place(doc: &mut Document, pop: NodeId, row: NodeId, x: f32) {
+	if !doc.contains(pop) || !doc.contains(row) {
+		return;
+	}
+	let anchor = doc.rect_now(row).raw();
+	let size = doc.box_size(pop);
 	let (w, h) = (size.w, size.h);
-	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
+	let (vw, vh) = (doc.viewport.w, doc.viewport.h);
 	let left = (x - 24.0).min(vw - w - EDGE).max(EDGE);
 	let below = anchor.y + anchor.h + GAP;
 	let top = if below + h > vh - EDGE {
@@ -179,11 +192,10 @@ fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
 	} else {
 		below
 	};
-	app.ui.toggle_class(pop, "above", top < anchor.y);
+	doc.toggle_class(pop, "above", top < anchor.y);
 	// Window px, in the card's zoomed px (`--tn-zoom`).
-	let z = app.ui.zoom_of(pop);
-	app.ui
-		.style(pop)
+	let z = doc.zoom_of(pop);
+	doc.style(pop)
 		.set(P::Left, z.local(left))
 		.set(P::Top, z.local(top));
 }
@@ -192,6 +204,7 @@ fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
 pub fn close(app: &mut Tern) -> bool {
 	match app.git.peek.pop.take() {
 		Some(pop) if app.ui.contains(pop) => {
+			app.ui.hide_top_layer(pop);
 			app.ui.remove(pop);
 			true
 		},

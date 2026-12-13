@@ -45,8 +45,8 @@ use std::{
 };
 
 use stencil_code::{
-	MenuContext, Metrics, TICKS,
-	find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget, Hits, Mode, parse_offset},
+	CodeAction, CodePolicy, MenuContext, Metrics, TICKS,
+	find::{FindAction, FindBar, FindDirection, FindSkin, Hits, Mode, parse_offset},
 	keys::Chord,
 	limits,
 	paint::{self, Frame, Row, ink},
@@ -58,13 +58,13 @@ use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
 use stencil_math::Size;
 use stencil_thread::Wake;
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, ScrollGlide, Ui,
-	WheelScroll,
+	BeforeInput, Document, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton,
+	ScrollGlide, WheelScroll,
 	css::{Length, Property, Value},
 	ui,
 };
 
-use crate::{EditorHost, HexMut};
+use crate::host::{EditorAction, with_state};
 
 mod touch;
 
@@ -647,10 +647,40 @@ impl Count {
 	}
 }
 
+/// Handle to a mounted [`HexView`], identifying its root [`NodeId`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HexHandle {
+	root: NodeId,
+}
+
+impl HexHandle {
+	/// Wraps the root node of a mounted [`HexView`].
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The hex view's root element.
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Borrows the mounted [`HexView`], if still present.
+	pub fn get(self, doc: &Document) -> Option<&HexView> {
+		doc.state::<HexView>(self.root)
+	}
+
+	/// Mutably accesses the mounted [`HexView`], returning `None` if removed.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut HexView) -> R,
+	) -> Option<R> {
+		with_state::<HexView, R>(doc, self.root, f)
+	}
+}
+
 /// One mounted hex view (see the module docs).
 pub struct HexView {
-	/// The host's block id.
-	id:        u64,
 	/// The root (focus node).
 	root:      NodeId,
 	/// The painted rows.
@@ -711,46 +741,48 @@ pub struct HexView {
 }
 
 impl HexView {
-	/// Mounts the hex view of block `id` into `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
-		let probe = "0".repeat(PROBE);
-		let r = ui!(ui, parent =>
+	/// Mounts the hex view into `parent`.
+	pub fn mount(ui: &mut Document, parent: NodeId) -> HexHandle {
+		let probe_text = "0".repeat(PROBE);
+		let (mut text, mut probe, mut bar, mut find) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain ui, parent =>
 			<div class="ed-code ed-hex railed" role="textbox" aria-multiline="true" aria-readonly="true" aria-label={stencil_i18n::tr!("data_hex.region")}>
-				<div ref=text class="ed-text" aria-hidden="true"/>
-				<span ref=probe class="ed-probe" aria-hidden="true">{probe}</span>
-				<div ref=bar class="ed-sbar" aria-hidden="true"/>
-				<div ref=find class="ed-findhost"/>
+				<div ref={&mut text} class="ed-text" aria-hidden="true"/>
+				<span ref={&mut probe} class="ed-probe" aria-hidden="true">{probe_text}</span>
+				<div ref={&mut bar} class="ed-sbar" aria-hidden="true"/>
+				<div ref={&mut find} class="ed-findhost"/>
 			</div>
 		);
-		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: true }));
-		ui.on(r.root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, ev));
-		ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
-		ui.on(r.text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, ev));
-		ui.on(r.root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, ev));
-		ui.on(r.root, EventKind::PointerUp, move |app: &mut A, _| {
-			if let Some(HexMut { view, .. }) = app.hex(id) {
+		ui.set_edit_context(root, Some(EditContext { multiline: true, read_only: true }));
+		ui.on_event(root, EventKind::BeforeInput, move |ui, ev| before_input(ui, root, ev));
+		ui.on_event(root, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
+		ui.on_event(text, EventKind::PointerDown, move |ui, ev| pointerdown(ui, root, ev));
+		ui.on_event(root, EventKind::PointerMove, move |ui, ev| pointermove(ui, root, ev));
+		ui.on_event(root, EventKind::PointerUp, move |ui, _| {
+			HexHandle::from_root(root).with(ui, |_, view| {
 				view.dragging = false;
-			}
+			});
 		});
-		ui.on(r.root, EventKind::Wheel, move |app: &mut A, ev| wheel(app, id, ev));
-		ui.on(r.bar, EventKind::PointerDown, move |app: &mut A, ev| bar_down(app, id, ev));
-		ui.on(r.bar, EventKind::PointerMove, move |app: &mut A, ev| bar_move(app, id, ev));
-		ui.on(r.bar, EventKind::PointerUp, move |app: &mut A, ev| bar_up(app, id, ev));
-		ui.on(r.bar, EventKind::PointerLeave, move |app: &mut A, _| {
-			if let Some(HexMut { ui, view, .. }) = app.hex(id) {
+		ui.on_event(root, EventKind::Wheel, move |ui, ev| wheel(ui, root, ev));
+		ui.on_event(bar, EventKind::PointerDown, move |ui, ev| bar_down(ui, root, ev));
+		ui.on_event(bar, EventKind::PointerMove, move |ui, ev| bar_move(ui, root, ev));
+		ui.on_event(bar, EventKind::PointerUp, move |ui, ev| bar_up(ui, root, ev));
+		ui.on_event(bar, EventKind::PointerLeave, move |ui, _| {
+			HexHandle::from_root(root).with(ui, |ui, view| {
 				rail::hover(ui, view.bar_el, None);
-			}
+			});
 		});
+		ui.receive_action::<FindAction>(root, on_find_action);
 		let frame = Rc::new(RefCell::new(Frame::default()));
-		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
-		rail::install(ui, r.bar, None);
-		let find = FindBar::mount(ui, r.find, id, HexFind, FindSkin::EDITOR);
-		Self {
-			id,
-			root: r.root,
-			text_el: r.text,
-			probe: r.probe,
-			bar_el: r.bar,
+		ui.set_painted(text, paint::TextPainted(Rc::clone(&frame)));
+		rail::install(ui, bar, None);
+		let find = FindBar::mount(ui, find, FindSkin::EDITOR, false);
+		let view = Self {
+			root,
+			text_el: text,
+			probe,
+			bar_el: bar,
 			frame,
 			bytes: Bytes::Whole(Arc::from(Vec::new())),
 			seek: None,
@@ -776,17 +808,14 @@ impl HexView {
 			focused: false,
 			pool: Vec::new(),
 			touch: None,
-		}
+		};
+		ui.set_state(root, view);
+		HexHandle::from_root(root)
 	}
 
 	/// The root element.
 	pub const fn root(&self) -> NodeId {
 		self.root
-	}
-
-	/// The host's block id.
-	pub const fn id(&self) -> u64 {
-		self.id
 	}
 
 	/// The find bar.
@@ -802,18 +831,13 @@ impl HexView {
 
 	/// Shows `bytes` (a binary, or a text file's encoded bytes); `waker`
 	/// wakes the window for background counts.
-	pub fn set_bytes<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, waker: Wake) {
+	pub fn set_bytes(&mut self, ui: &mut Document, bytes: Arc<[u8]>, waker: Wake) {
 		self.replace(ui, Bytes::Whole(bytes), waker);
 	}
 
 	/// Shows the bytes of `source`, paged (see the module docs); `waker`
 	/// wakes the window for pages and counts.
-	pub fn set_source<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		source: Arc<dyn ByteSource>,
-		waker: Wake,
-	) {
+	pub fn set_source(&mut self, ui: &mut Document, source: Arc<dyn ByteSource>, waker: Wake) {
 		self.replace(ui, Bytes::Paged(Pager::new(source)), waker);
 	}
 
@@ -835,7 +859,7 @@ impl HexView {
 	}
 
 	/// Shows `bytes` instead of what showed.
-	fn replace<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Bytes, waker: Wake) {
+	fn replace(&mut self, ui: &mut Document, bytes: Bytes, waker: Wake) {
 		let _span = tracing::debug_span!(
 			"hex_open",
 			bytes = bytes.len(),
@@ -871,7 +895,7 @@ impl HexView {
 	}
 
 	/// Sets the editor font size in CSS px.
-	pub fn set_font<A: 'static>(&mut self, ui: &mut Ui<A>, px: u16) {
+	pub fn set_font(&mut self, ui: &mut Document, px: u16) {
 		if px != self.font {
 			self.font = px;
 			self.metrics = None;
@@ -880,12 +904,12 @@ impl HexView {
 	}
 
 	/// Opens the find bar (⌘F's; a phone's pill Find).
-	pub fn open_find<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn open_find(&mut self, ui: &mut Document) {
 		self.find.show(ui, Mode::Find, false, None);
 	}
 
 	/// Gives the view keyboard focus.
-	pub fn focus<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn focus(&mut self, ui: &mut Document) {
 		if ui.focused() != Some(self.root) {
 			ui.focus(self.root);
 		}
@@ -959,7 +983,7 @@ impl HexView {
 	/// Turns the jump that just centered byte `at` into a glide from offset
 	/// `from` on the document's smooth-scroll curve (a jump in place stays
 	/// where the jump put it).
-	fn glide_from<A: 'static>(&mut self, ui: &mut Ui<A>, from: f64, at: usize) {
+	fn glide_from(&mut self, ui: &mut Document, from: f64, at: usize) {
 		let to = self.offset;
 		if (to - from).abs() < 1.0 {
 			return;
@@ -973,7 +997,7 @@ impl HexView {
 	}
 
 	/// One frame of a jump's glide.
-	fn step_glide<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+	fn step_glide(&mut self, ui: &mut Document, now: f64) {
 		let place = self.centered(self.glide_at);
 		let Some(to) = self.glide.step(now, place) else {
 			return;
@@ -987,7 +1011,7 @@ impl HexView {
 	}
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
-	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+	fn step_wheel(&mut self, ui: &mut Document, now: f64) {
 		let animate = ui.host_config().prefs.smooth_scroll;
 		let dx = self.wheel_x.step(now, animate);
 		let dy = self.wheel_y.step(now, animate);
@@ -1005,48 +1029,19 @@ impl HexView {
 	/// A frame: measures the cell (again when the font size or face
 	/// changed) and the box, pulls the find count, fades the scrollbar.
 	/// Advances discrete wheel glides too. `window`: the window has key focus.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64, window: bool) -> bool {
+	pub fn tick(&mut self, ui: &mut Document, now: f64, window: bool) -> bool {
 		let _span = tracing::trace_span!("hex_tick").entered();
+		if self.metrics.is_none() {
+			let font = f32::from(self.font);
+			ui.style(self.root)
+				.var("--ed-fs", Length::Px(font))
+				.var("--ed-lh", Length::Px((font * 1.42).round()));
+		}
+		let root = self.root;
+		ui.after_layout(root, move |ui| {
+			HexHandle::from_root(root).with(ui, |ui, view| view.fit(ui));
+		});
 		let mut relayout = false;
-		ui.flush();
-		let face = ui
-			.node(self.probe)
-			.style()
-			.computed
-			.get(Property::FontFamily);
-		let refaced = self.face.as_ref() != Some(face);
-		let resized = self.metrics.is_none_or(|m| m.font != f32::from(self.font));
-		if refaced || resized {
-			let h = (f32::from(self.font) * 1.42).round();
-			if resized {
-				ui.style(self.root)
-					.var("--ed-fs", Length::Px(f32::from(self.font)))
-					.var("--ed-lh", Length::Px(h));
-				ui.flush();
-			}
-			let w = ui.box_size(self.probe).w / PROBE as f32;
-			if w > 0.0 {
-				let face = ui
-					.node(self.probe)
-					.style()
-					.computed
-					.get(Property::FontFamily);
-				self.face = Some(face.clone());
-				self.metrics = Some(Metrics { font: f32::from(self.font), w, h });
-				let mut frame = self.frame.borrow_mut();
-				frame.metrics = self.metrics;
-				frame.invalidate();
-				relayout = true;
-			}
-		}
-		let size = ui.box_size(self.root);
-		if size != self.size {
-			self.size = size;
-			relayout = true;
-		}
-		if refaced || resized || relayout {
-			self.clear_wheel();
-		}
 		let focused = window && ui.focused() == Some(self.root);
 		if focused != self.focused {
 			self.focused = focused;
@@ -1083,6 +1078,34 @@ impl HexView {
 		}
 		work::drive(ui);
 		false
+	}
+
+	/// Read the probe and viewport together, after font and pane changes land.
+	fn fit(&mut self, ui: &mut Document) {
+		let face = ui
+			.node(self.probe)
+			.style()
+			.computed
+			.get(Property::FontFamily);
+		let size = ui.box_size(self.root);
+		let refaced = self.face.as_ref() != Some(face);
+		if self.metrics.is_none() || refaced {
+			let w = ui.box_size(self.probe).w / PROBE as f32;
+			if w <= 0.0 {
+				return;
+			}
+			let font = f32::from(self.font);
+			self.face = Some(face.clone());
+			self.metrics = Some(Metrics { font, w, h: (font * 1.42).round() });
+			let mut frame = self.frame.borrow_mut();
+			frame.metrics = self.metrics;
+			frame.invalidate();
+		} else if size == self.size {
+			return;
+		}
+		self.size = size;
+		self.clear_wheel();
+		self.layout(ui);
 	}
 
 	/// Pulls counted matches into the find bar: whether any landed, and
@@ -1129,7 +1152,7 @@ impl HexView {
 	}
 
 	/// Lays out the visible rows, their marks and the scrollbar.
-	pub fn layout<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn layout(&mut self, ui: &mut Document) {
 		if self.touch.is_some() {
 			self.touch_layout(ui);
 			return;
@@ -1276,7 +1299,7 @@ impl HexView {
 	}
 
 	/// Scrolls so byte `at` shows (`center`: mid-view).
-	fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, at: usize, center: bool) {
+	fn reveal(&mut self, ui: &mut Document, at: usize, center: bool) {
 		if self.touch.is_some() {
 			self.touch_reveal(ui, at, center);
 			return;
@@ -1296,7 +1319,7 @@ impl HexView {
 	}
 
 	/// Jumps to byte `offset`, selecting it.
-	pub fn goto<A: 'static>(&mut self, ui: &mut Ui<A>, offset: u64) {
+	pub fn goto(&mut self, ui: &mut Document, offset: u64) {
 		let len = self.len();
 		let at = usize::try_from(offset)
 			.unwrap_or(usize::MAX)
@@ -1307,14 +1330,14 @@ impl HexView {
 	}
 
 	/// Selects every byte.
-	pub fn select_all<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn select_all(&mut self, ui: &mut Document) {
 		self.sel = (0, self.len());
 		self.layout(ui);
 	}
 
 	/// Copies the selected bytes as spaced hex (a paged view: the first
 	/// [`limits::HEX_COPY`] of them); false with nothing selected.
-	pub fn copy<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn copy(&mut self, ui: &mut Document) -> bool {
 		let r = self.selection();
 		if r.is_empty() {
 			return false;
@@ -1342,7 +1365,7 @@ impl HexView {
 	}
 
 	/// Moves the head by `delta` bytes (⇧: `extend`).
-	fn move_by<A: 'static>(&mut self, ui: &mut Ui<A>, delta: i64, extend: bool) {
+	fn move_by(&mut self, ui: &mut Document, delta: i64, extend: bool) {
 		let len = self.len();
 		let head = (self.sel.1 as i64 + delta).clamp(0, len as i64) as usize;
 		self.sel = if extend {
@@ -1355,9 +1378,9 @@ impl HexView {
 
 	/// The byte under viewport (`x`, `y`) (a caret position: past a byte's
 	/// middle is after it).
-	fn hit<A: 'static>(&self, ui: &mut Ui<A>, x: f32, y: f32) -> Option<usize> {
+	fn hit(&self, ui: &mut Document, x: f32, y: f32) -> Option<usize> {
 		let m = self.metrics?;
-		let origin = ui.rect(self.text_el);
+		let origin = ui.rect(self.text_el).raw();
 		let row = ((f64::from(y - origin.y) + self.offset) / f64::from(m.h))
 			.floor()
 			.max(0.0) as usize;
@@ -1367,7 +1390,7 @@ impl HexView {
 	}
 
 	/// The query or options changed: a new pattern, count and current match.
-	pub fn find_changed<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn find_changed(&mut self, ui: &mut Document) {
 		if self.find.mode() == Mode::Goto {
 			self
 				.find
@@ -1413,7 +1436,7 @@ impl HexView {
 	}
 
 	/// The next (`back`: previous) match, wrapping.
-	pub fn find_step<A: 'static>(&mut self, ui: &mut Ui<A>, back: bool) {
+	pub fn find_step(&mut self, ui: &mut Document, back: bool) {
 		let Some(p) = &self.pattern else {
 			return;
 		};
@@ -1454,79 +1477,61 @@ impl HexView {
 	}
 
 	/// Closes the find bar; focus returns to the bytes.
-	pub fn close_find<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn close_find(&mut self, ui: &mut Document) {
 		self.find.hide(ui);
 		self.focus(ui);
 		self.layout(ui);
 	}
 
 	/// Shows the scrollbar for a moment.
-	fn show_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn show_bar(&mut self, ui: &mut Document) {
 		self.bar_until = ui.now + BAR_HOLD_MS;
 		ui.add_class(self.bar_el, "on");
 	}
 }
 
-/// The hex view's find bar ([`FindTarget`]): find, and go to an offset; no
-/// replace.
-#[derive(Clone, Copy, Debug)]
-struct HexFind;
-
-impl<A: EditorHost> FindTarget<A> for HexFind {
-	type Id = u64;
-
-	fn changed(self, app: &mut A, id: u64) {
-		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-			view.find_changed(ui);
-		}
-	}
-
-	fn toggle(self, app: &mut A, id: u64, option: FindOption) {
-		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-			view.find_mut().flip(ui, option);
-			view.find_changed(ui);
-		}
-	}
-
-	fn step(self, app: &mut A, id: u64, direction: FindDirection) {
-		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-			view.find_step(ui, direction == FindDirection::Previous);
-		}
-	}
-
-	fn close(self, app: &mut A, id: u64) {
-		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-			view.close_find(ui);
-		}
-	}
-
-	fn is_goto(self, app: &mut A, id: u64) -> bool {
-		app.hex(id)
-			.is_some_and(|h| h.view.find_mut().mode() == Mode::Goto)
-	}
-
-	fn submit_goto(self, app: &mut A, id: u64) {
-		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-			let input = view.find_mut().query(ui).to_owned();
-			if let Some(offset) = parse_offset(&input) {
+/// Handles [`FindAction`] emitted by the hex view's find bar.
+fn on_find_action(ui: &mut Document, root: NodeId, action: &FindAction) -> bool {
+	HexHandle::from_root(root)
+		.with(ui, |ui, view| match *action {
+			FindAction::Changed => {
+				view.find_changed(ui);
+				true
+			},
+			FindAction::Toggle(option) => {
+				view.find_mut().flip(ui, option);
+				view.find_changed(ui);
+				true
+			},
+			FindAction::Step(direction) => {
+				view.find_step(ui, direction == FindDirection::Previous);
+				true
+			},
+			FindAction::Close => {
 				view.close_find(ui);
-				view.goto(ui, offset);
-			}
-		}
-	}
+				true
+			},
+			FindAction::SubmitGoto => {
+				let input = view.find_mut().query(ui).to_owned();
+				if let Some(offset) = parse_offset(&input) {
+					view.close_find(ui);
+					view.goto(ui, offset);
+				}
+				true
+			},
+			FindAction::Replace(_) | FindAction::OpenReplace => false,
+		})
+		.unwrap_or(false)
 }
 
 /// Motion and copy commands (the view is read-only: edits are refused).
-fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn before_input(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(input) = ev.before_input.clone() else {
 		return;
 	};
 	ev.prevent();
-	let refused = {
-		let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-			return;
-		};
-		match input {
+	let refused = HexHandle::from_root(root)
+		.with(ui, |ui, view| match input {
 			BeforeInput::Command(cmd) => {
 				match cmd {
 					EditCommand::MoveLeft { extend } | EditCommand::MoveWordLeft { extend } => {
@@ -1579,7 +1584,7 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 					| EditCommand::Paste
 					| EditCommand::Yank
 					| EditCommand::Undo
-					| EditCommand::Redo => return app.refused(id),
+					| EditCommand::Redo => return true,
 					// Home / End on a Mac: unbound here (⌘↑ / ⌘↓ reach the ends).
 					EditCommand::ScrollToStart | EditCommand::ScrollToEnd => {},
 				}
@@ -1592,141 +1597,147 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 				false
 			},
 			BeforeInput::Preedit { .. } => false,
-		}
-	};
+		})
+		.unwrap_or(false);
 	if refused {
-		app.refused(id);
+		ui.emit(root, CodeAction::Refused);
 	}
 }
 
 /// Page keys and the find chords.
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.keeps(&press) {
+	let policy = ui.context::<CodePolicy>(root);
+	if policy
+		.as_ref()
+		.and_then(|p| p.keeps.as_ref())
+		.is_some_and(|f| f(ui, root, &press))
+	{
 		return;
 	}
-	let chord = app.chord(&press);
+	let chord = policy
+		.as_ref()
+		.map_or_else(|| stencil_code::keys::chord(&press), |p| (p.chord)(ui, root, &press));
 	let key = press.key;
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	let page = view.page();
-	match key {
-		stencil_ui::Key::PageUp => view.move_by(ui, -page, ev.mods.shift),
-		stencil_ui::Key::PageDown => view.move_by(ui, page, ev.mods.shift),
-		_ => match chord {
-			Some(Chord::Find(_)) => view.find.show(ui, Mode::Find, false, None),
-			Some(Chord::Goto) => {
-				view.find.show(ui, Mode::Goto, false, None);
-				view
-					.find
-					.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
-			},
-			Some(Chord::FindStep(back)) => view.find_step(ui, back),
-			Some(Chord::Escape) if view.find.is_open() => view.close_find(ui),
-			Some(Chord::Escape) if view.touch_dismiss(ui) => {},
-			_ => return,
-		},
+	let handled = HexHandle::from_root(root)
+		.with(ui, |ui, view| {
+			let page = view.page();
+			match key {
+				stencil_ui::Key::PageUp => view.move_by(ui, -page, ev.mods.shift),
+				stencil_ui::Key::PageDown => view.move_by(ui, page, ev.mods.shift),
+				_ => match chord {
+					Some(Chord::Find(_)) => view.find.show(ui, Mode::Find, false, None),
+					Some(Chord::Goto) => {
+						view.find.show(ui, Mode::Goto, false, None);
+						view
+							.find
+							.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
+					},
+					Some(Chord::FindStep(back)) => view.find_step(ui, back),
+					Some(Chord::Escape) if view.find.is_open() => view.close_find(ui),
+					Some(Chord::Escape) if view.touch_dismiss(ui) => {},
+					_ => return false,
+				},
+			}
+			true
+		})
+		.unwrap_or(false);
+	if handled {
+		ev.prevent();
+		ev.stop();
 	}
-	ev.prevent();
-	ev.stop();
 }
 
 /// Press: focus and select from the byte under the pointer (⇧ extends);
 /// the secondary button opens the menu.
-fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let menu = {
-		let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-			return;
-		};
-		view.clear_wheel();
-		view.focus(ui);
-		ev.prevent();
-		let Some(at) = view.hit(ui, ev.x, ev.y) else {
-			return;
-		};
-		if ev.button == PointerButton::Secondary {
-			Some(!view.selection().is_empty())
-		} else {
-			view.sel = if ev.mods.shift {
-				(view.sel.0, at)
+fn pointerdown(ui: &mut Document, root: NodeId, ev: &mut Event) {
+	let menu = HexHandle::from_root(root)
+		.with(ui, |ui, view| {
+			view.clear_wheel();
+			view.focus(ui);
+			ev.prevent();
+			let at = view.hit(ui, ev.x, ev.y)?;
+			if ev.button == PointerButton::Secondary {
+				Some(!view.selection().is_empty())
 			} else {
-				(at, at)
-			};
-			view.dragging = true;
-			view.layout(ui);
-			None
-		}
-	};
+				view.sel = if ev.mods.shift {
+					(view.sel.0, at)
+				} else {
+					(at, at)
+				};
+				view.dragging = true;
+				view.layout(ui);
+				None
+			}
+		})
+		.flatten();
 	if let Some(selection) = menu {
-		app.menu(id, ev.x, ev.y, MenuContext::Hex { selection });
+		ui.emit(root, EditorAction::Menu { x: ev.x, y: ev.y, at: MenuContext::Hex { selection } });
 	}
 }
 
 /// Drag: extends the selection.
-fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	if !view.dragging {
-		return;
-	}
-	if let Some(at) = view.hit(ui, ev.x, ev.y) {
-		view.sel.1 = at;
-		view.reveal(ui, at.min(view.len().saturating_sub(1)), false);
-	}
+fn pointermove(ui: &mut Document, root: NodeId, ev: &Event) {
+	HexHandle::from_root(root).with(ui, |ui, view| {
+		if !view.dragging {
+			return;
+		}
+		if let Some(at) = view.hit(ui, ev.x, ev.y) {
+			view.sel.1 = at;
+			view.reveal(ui, at.min(view.len().saturating_sub(1)), false);
+		}
+	});
 }
 
 /// Wheel and trackpad scrolling.
-fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	if ev.precise {
-		view.clear_wheel();
-	}
-	if stencil_code::within(ui, ev.target, "ed-find") {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	// The user's scrolling takes over from a jump's glide.
-	view.glide.clear();
-	if view.touch.is_some() {
-		let dy = f64::from(ev.delta[1]);
-		touch::wheel(view, ui, if ev.precise { dy } else { dy * NOTCH_ROWS });
-		return;
-	}
-	let (mut dx, mut dy) = (f64::from(ev.delta[0]), f64::from(ev.delta[1]));
-	if ev.mods.shift && dx == 0.0 {
-		(dx, dy) = (dy, 0.0);
-	}
-	if !ev.precise {
-		view.wheel += dy;
-		let notches = (view.wheel / NOTCH_PX).trunc();
-		view.wheel -= notches * NOTCH_PX;
-		dy = notches * NOTCH_ROWS * view.row_h();
-		if dx != 0.0 {
-			view.wheel_x.push(dx, ui.now, view.scroll_x, view.max_x());
+fn wheel(ui: &mut Document, root: NodeId, ev: &mut Event) {
+	HexHandle::from_root(root).with(ui, |ui, view| {
+		if ev.precise {
+			view.clear_wheel();
 		}
-		if dy != 0.0 {
-			view
-				.wheel_y
-				.push(dy, ui.now, view.offset, view.max_offset());
+		if stencil_code::within(ui, ev.target, "ed-find") {
+			return;
 		}
-		view.step_wheel(ui, ui.now);
-		return;
-	}
-	view.offset += dy;
-	view.scroll_x += dx;
-	view.show_bar(ui);
-	view.layout(ui);
+		ev.prevent();
+		ev.stop();
+		// The user's scrolling takes over from a jump's glide.
+		view.glide.clear();
+		if view.touch.is_some() {
+			let dy = f64::from(ev.delta[1]);
+			touch::wheel(view, ui, if ev.precise { dy } else { dy * NOTCH_ROWS });
+			return;
+		}
+		let (mut dx, mut dy) = (f64::from(ev.delta[0]), f64::from(ev.delta[1]));
+		if ev.mods.shift && dx == 0.0 {
+			(dx, dy) = (dy, 0.0);
+		}
+		if !ev.precise {
+			view.wheel += dy;
+			let notches = (view.wheel / NOTCH_PX).trunc();
+			view.wheel -= notches * NOTCH_PX;
+			dy = notches * NOTCH_ROWS * view.row_h();
+			if dx != 0.0 {
+				view.wheel_x.push(dx, ui.now, view.scroll_x, view.max_x());
+			}
+			if dy != 0.0 {
+				view
+					.wheel_y
+					.push(dy, ui.now, view.offset, view.max_offset());
+			}
+			view.step_wheel(ui, ui.now);
+			return;
+		}
+		view.offset += dy;
+		view.scroll_x += dx;
+		view.show_bar(ui);
+		view.layout(ui);
+	});
 }
 
 /// Glides to the find match rail mark `i` stands for, centered.
-fn jump<A: 'static>(ui: &mut Ui<A>, view: &mut HexView, i: usize) {
+fn jump(ui: &mut Document, view: &mut HexView, i: usize) {
 	let at = view.find.tick_starts(TICKS).nth(i);
 	if let Some(at) = at {
 		let from = view.offset;
@@ -1737,140 +1748,99 @@ fn jump<A: 'static>(ui: &mut Ui<A>, view: &mut HexView, i: usize) {
 
 /// Press on the rail: a match centers, the thumb is held to drag, the bare
 /// track pages toward the press.
-fn bar_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn bar_down(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	view.clear_wheel();
-	view.show_bar(ui);
-	match rail::press(ui, view.bar_el, ev) {
-		Some(Hit::Mark(i)) => jump(ui, view, i),
-		Some(Hit::Track(at)) => {
-			let page = f64::from(view.size.h) - view.row_h();
-			view.offset += if at < view.offset { -page } else { page };
-			view.layout(ui);
-		},
-		Some(Hit::Thumb) | None => {},
-	}
+	HexHandle::from_root(root).with(ui, |ui, view| {
+		view.clear_wheel();
+		view.show_bar(ui);
+		match rail::press(ui, view.bar_el, ev) {
+			Some(Hit::Mark(i)) => jump(ui, view, i),
+			Some(Hit::Track(at)) => {
+				let page = f64::from(view.size.h) - view.row_h();
+				view.offset += if at < view.offset { -page } else { page };
+				view.layout(ui);
+			},
+			Some(Hit::Thumb) | None => {},
+		}
+	});
 }
 
 /// The pointer over the rail: a held thumb scrolls to where it is dragged;
 /// a free pointer follows the marks.
-fn bar_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn bar_move(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	if !rail::held(ui, view.bar_el) {
-		rail::hover(ui, view.bar_el, Some(ev.y));
-		return;
-	}
-	let Some(Drag::Thumb(off)) = rail::drag(ui, view.bar_el, ev) else {
-		return;
-	};
-	view.clear_wheel();
-	view.offset = off;
-	view.show_bar(ui);
-	view.layout(ui);
+	HexHandle::from_root(root).with(ui, |ui, view| {
+		if !rail::held(ui, view.bar_el) {
+			rail::hover(ui, view.bar_el, Some(ev.y));
+			return;
+		}
+		let Some(Drag::Thumb(off)) = rail::drag(ui, view.bar_el, ev) else {
+			return;
+		};
+		view.clear_wheel();
+		view.offset = off;
+		view.show_bar(ui);
+		view.layout(ui);
+	});
 }
 
 /// Release of the rail: a click on a match under the thumb centers it.
-fn bar_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn bar_up(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	let Some(HexMut { ui, view, .. }) = app.hex(id) else {
-		return;
-	};
-	if let Some(i) = rail::release(ui, view.bar_el) {
-		jump(ui, view, i);
-	}
+	HexHandle::from_root(root).with(ui, |ui, view| {
+		if let Some(i) = rail::release(ui, view.bar_el) {
+			jump(ui, view, i);
+		}
+	});
 }
 
 #[cfg(test)]
 mod tests {
 	use smallvec::SmallVec;
-	use stencil_code::{CodeHost, CodeMut, Mode as FileMode};
-	use stencil_textbuf::Transaction;
 	use stencil_ui::{
-		HasUi, InputEvent, Pointer, ScrollPhase,
+		InputEvent, Pointer, ScrollPhase,
 		css::{Keyword as K, Property as P},
 	};
 
 	use super::*;
-	use crate::{EditorMut, FileAction, SaveRequest};
 
-	struct App {
-		ui:   Ui<Self>,
-		view: Option<HexView>,
+	struct Harness {
+		doc:  Document,
+		view: HexHandle,
 	}
 
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl CodeHost for App {
-		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-			None
-		}
-
-		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
-	}
-
-	impl EditorHost for App {
-		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-			None
-		}
-
-		fn hex(&mut self, _id: u64) -> Option<HexMut<'_, Self>> {
-			Some(HexMut { ui: &mut self.ui, view: self.view.as_mut()?, doc: None })
-		}
-
-		fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-		fn mode(&mut self, _id: u64, _mode: FileMode) {}
-
-		fn action(&mut self, _id: u64, _action: FileAction) {}
-
-		fn waker(&self) -> Wake {
-			Wake::Noop
-		}
-	}
-
-	fn app() -> App {
-		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
-		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
-		ui.set_viewport(320.0, 200.0, 1.0);
-		let body = ui.body();
-		ui.style(body)
+	fn app() -> Harness {
+		let mut doc = Document::new();
+		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+		stencil_kit::add_sheets(&mut doc, crate::SHEETS);
+		doc.set_viewport(320.0, 200.0, 1.0);
+		let body = doc.body();
+		doc.style(body)
 			.set(P::Display, K::Flex)
 			.set(P::Height, 200.0);
-		let mut view = HexView::mount(&mut ui, body, 1);
-		view.set_bytes(&mut ui, Arc::from(vec![0u8; ROW * 100]), Wake::Noop);
-		let mut app = App { ui, view: Some(view) };
-		frame(&mut app, 0.0);
-		frame(&mut app, 16.0);
-		app
+		let view = HexView::mount(&mut doc, body);
+		view.with(&mut doc, |doc, v| v.set_bytes(doc, Arc::from(vec![0u8; ROW * 100]), Wake::Noop));
+		let mut harness = Harness { doc, view };
+		frame(&mut harness, 0.0);
+		frame(&mut harness, 16.0);
+		harness
 	}
 
-	fn frame(app: &mut App, now: f64) {
-		app.ui.update(now);
-		app.view
-			.as_mut()
-			.expect("mounted")
-			.tick(&mut app.ui, now, true);
-		app.ui.update(now);
+	/// One window frame: due timers, the view's tick, then layout with its
+	/// after-layout callbacks (where the view measures its font and pane).
+	fn frame(app: &mut Harness, now: f64) {
+		app.doc.update(now);
+		app.view.with(&mut app.doc, |doc, v| v.tick(doc, now, true));
+		app.doc.begin_layout_batch();
+		app.doc.update(now);
+		app.doc.finish_layout(|_| {});
 	}
 
-	fn wheel(app: &mut App, dx: f32, dy: f32, precise: bool) {
-		let text = app.view.as_ref().expect("mounted").text_el;
-		let rect = app.ui.rect(text);
-		Ui::handle_input(app, InputEvent::Wheel {
+	fn wheel(app: &mut Harness, dx: f32, dy: f32, precise: bool) {
+		let text = app.view.get(&app.doc).expect("mounted").text_el;
+		let rect = app.doc.rect(text).raw();
+		app.doc.handle_input(InputEvent::Wheel {
 			x: rect.x + rect.w * 0.5,
 			y: rect.y + rect.h * 0.5,
 			dx,
@@ -1885,11 +1855,11 @@ mod tests {
 	#[test]
 	fn wheel_glides_both_axes_reverses_and_clamps_without_edge_debt() {
 		let mut app = app();
-		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+		let travel = 3.0 * app.view.get(&app.doc).expect("mounted").row_h();
 		wheel(&mut app, 80.0, 80.0, false);
-		assert_eq!(app.view.as_ref().expect("mounted").offset, 0.0);
+		assert_eq!(app.view.get(&app.doc).expect("mounted").offset, 0.0);
 		frame(&mut app, 32.0);
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.view.get(&app.doc).expect("mounted");
 		assert!(view.offset > 0.0 && view.offset < 2.0 * travel);
 		assert!(view.scroll_x > 0.0 && view.scroll_x < 80.0);
 		let reverse_x = (view.scroll_x - 10.0).max(0.0);
@@ -1897,7 +1867,7 @@ mod tests {
 		for now in (48..=400).step_by(16) {
 			frame(&mut app, f64::from(now));
 		}
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.view.get(&app.doc).expect("mounted");
 		assert_eq!(view.offset, 0.0);
 		assert!((view.scroll_x - reverse_x).abs() < 1e-9);
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());
@@ -1905,7 +1875,7 @@ mod tests {
 		for now in (416..=800).step_by(16) {
 			frame(&mut app, f64::from(now));
 		}
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.view.get(&app.doc).expect("mounted");
 		assert!((view.offset - travel).abs() < 1e-9);
 		assert!((view.scroll_x - reverse_x - 80.0).abs() < 1e-9);
 	}
@@ -1913,30 +1883,30 @@ mod tests {
 	#[test]
 	fn wheel_is_immediate_without_motion_and_cancels_for_precise_goto_and_thumb_drag() {
 		let mut app = app();
-		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
-		let mut host = *app.ui.host_config();
+		let travel = 3.0 * app.view.get(&app.doc).expect("mounted").row_h();
+		let mut host = *app.doc.host_config();
 		host.prefs.smooth_scroll = false;
-		app.ui.set_host_config(host);
+		app.doc.set_host_config(host);
 		wheel(&mut app, 20.0, 40.0, false);
-		assert!((app.view.as_ref().expect("mounted").offset - travel).abs() < 1e-9);
+		assert!((app.view.get(&app.doc).expect("mounted").offset - travel).abs() < 1e-9);
 		host.prefs.smooth_scroll = true;
-		app.ui.set_host_config(host);
+		app.doc.set_host_config(host);
 		wheel(&mut app, 80.0, 40.0, false);
 		wheel(&mut app, 7.0, 5.0, true);
-		let direct = app.view.as_ref().expect("mounted").offset;
+		let direct = app.view.get(&app.doc).expect("mounted").offset;
 		frame(&mut app, 32.0);
-		assert_eq!(app.view.as_ref().expect("mounted").offset, direct);
+		assert_eq!(app.view.get(&app.doc).expect("mounted").offset, direct);
 		wheel(&mut app, 80.0, 40.0, false);
-		app.view.as_mut().expect("mounted").goto(&mut app.ui, 0);
-		let view = app.view.as_ref().expect("mounted");
+		app.view.with(&mut app.doc, |doc, v| v.goto(doc, 0));
+		let view = app.view.get(&app.doc).expect("mounted");
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());
 		wheel(&mut app, 80.0, 40.0, false);
-		let bar_el = app.view.as_ref().expect("mounted").bar_el;
-		let rect = app.ui.rect(bar_el);
-		let geometry = rail::geometry(&mut app.ui, bar_el).expect("a rail");
+		let bar_el = app.view.get(&app.doc).expect("mounted").bar_el;
+		let rect = app.doc.rect(bar_el).raw();
+		let geometry = rail::geometry(&mut app.doc, bar_el).expect("a rail");
 		let (top, len) = geometry.thumb.expect("scrollbar");
 		let (x, y) = (rect.x + rect.w * 0.5, top + len * 0.5);
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
+		app.doc.handle_input(InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -1944,33 +1914,31 @@ mod tests {
 			pointer: Pointer::default(),
 			mods: Default::default(),
 		});
-		assert!(rail::held(&app.ui, bar_el));
-		Ui::handle_input(&mut app, InputEvent::PointerMove {
+		assert!(rail::held(&app.doc, bar_el));
+		app.doc.handle_input(InputEvent::PointerMove {
 			x,
 			y: y + 30.0,
 			pointer: Pointer::default(),
 			mods: Default::default(),
 		});
-		Ui::handle_input(&mut app, InputEvent::PointerUp {
+		app.doc.handle_input(InputEvent::PointerUp {
 			x,
 			y: y + 30.0,
 			button: PointerButton::Primary,
 			pointer: Pointer::default(),
 			mods: Default::default(),
 		});
-		let dragged = app.view.as_ref().expect("mounted").offset;
+		let dragged = app.view.get(&app.doc).expect("mounted").offset;
 		assert!(dragged > 0.0, "the thumb drag moves the view");
 		for now in (48..=400).step_by(16) {
 			frame(&mut app, f64::from(now));
 		}
-		assert_eq!(app.view.as_ref().expect("mounted").offset, dragged);
+		assert_eq!(app.view.get(&app.doc).expect("mounted").offset, dragged);
 		wheel(&mut app, 80.0, 40.0, false);
-		app.view.as_mut().expect("mounted").set_bytes(
-			&mut app.ui,
-			Arc::from(vec![0u8; ROW * 50]),
-			Wake::Noop,
-		);
-		let view = app.view.as_ref().expect("mounted");
+		app.view.with(&mut app.doc, |doc, v| {
+			v.set_bytes(doc, Arc::from(vec![0u8; ROW * 50]), Wake::Noop);
+		});
+		let view = app.view.get(&app.doc).expect("mounted");
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());
 	}
 

@@ -18,7 +18,10 @@
    .wgc-act                a bare icon button (refresh, open)
    .wgc-empty              what a card says with nothing to show */
 
-.wgc {
+@layer defaults;
+
+@scope (.wgc) {
+	:scope {
 	zoom: var(--tn-zoom, 1);
 	display: flex;
 	flex-direction: column;
@@ -298,8 +301,9 @@
 	overflow-wrap: anywhere;
 }
 
-/* a part a card hides (`hidden`) stays hidden whatever display its own
-   rule gives it */
-.wgc [hidden] {
-	display: none !important;
+	/* a part a card hides (`hidden`) stays hidden whatever display its own
+	   rule gives it */
+	:scope [hidden] {
+		display: none !important;
+	}
 }

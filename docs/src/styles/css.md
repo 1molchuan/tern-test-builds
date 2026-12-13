@@ -27,8 +27,8 @@ The parser never fails a whole sheet. It drops what it cannot use and keeps the 
 | Known property, invalid value | Declaration dropped, error |
 | Ignored property (see below) | Declaration dropped silently |
 | Unsupported selector, pseudo-class or pseudo-element | Whole rule dropped (all its selectors), error |
-| Unsupported at-rule (`@import`, `@supports`, `@container`, …) | At-rule dropped, error `unsupported at-rule` |
-| Unsupported media feature or value | The `@media` block dropped, error |
+| Unsupported at-rule (`@import`, `@supports`, …) | At-rule dropped, error `unsupported at-rule` |
+| Unsupported media or container query | The conditional block dropped, error |
 | `var()` that resolves to nothing, without fallback | Property treated as `unset` for that element (no error) |
 | `var()` that resolves to an invalid value | Property treated as `unset` for that element (no error) |
 
@@ -1003,6 +1003,51 @@ layer); a layer's sublayers rank before its own rules, and unlayered rules rank 
 specificity. For `!important` declarations the order reverses. `@layer` nests in `@media` and `@media` in `@layer`; it
 cannot nest inside a style rule. `revert-layer` is not supported.
 
+### `@scope`
+
+```css
+@scope (.task-list) to (.embedded-panel) {
+    :scope { padding: 8px; }
+    .row { color: var(--t2); }
+}
+```
+
+The scope root is included; a matching limit and its descendants are excluded. Here the task-list selectors
+do not reach into embedded panels. Scope roots and limits do not add specificity.
+When otherwise equal scoping rules match, the nearer scope root wins before source order.
+`:scope` matches the innermost scope root.
+
+### `@container`
+
+```css
+.task-list { container: task-list / inline-size; }
+
+@container task-list (width < 400px) {
+    .task-list .secondary { display: none; }
+}
+```
+
+Queries measure the content box of the nearest eligible ancestor in that container's CSS pixels.
+The container name is optional. Set `container-type: inline-size` to query its inline axis without letting
+descendants determine that size, or `container-type: size` for both axes. `container-name` sets its name
+separately. Conditions support `width`, `height`, `inline-size`, and `block-size` in pixels, `min-` and `max-`
+bounds, comparisons such as `320px <= width < 400px`, and multiple conditions joined by `and`.
+A query cannot style its own container.
+
+### `@starting-style`
+
+```css
+.toast {
+    opacity: 1;
+    transition: opacity 160ms;
+    @starting-style { opacity: 0; }
+}
+```
+
+Use starting styles to supply the initial value for a transition on an element just becoming displayed.
+They can also wrap a group of style rules. They take part in the cascade only for that initial value,
+so place them after ordinary declarations of the same specificity.
+
 ### `@keyframes`
 
 `@keyframes name { from {…} 50%, 70% {…} to {…} }`. Offsets are `from`, `to` and percentages 0–100%. A keyframe may set
@@ -1016,8 +1061,8 @@ Parsed for errors and then ignored: plugins cannot load fonts. It needs `font-fa
 
 ### Everything else
 
-`@import`, `@supports`, `@container`, `@property`, `@namespace`, `@page`, `@scope`, `@starting-style` and
-`@counter-style` are rejected with `unsupported at-rule`.
+`@import`, `@supports`, `@property`, `@namespace`, `@page`, and `@counter-style` are rejected with
+`unsupported at-rule`.
 
 ## Transitions and animations
 

@@ -22,6 +22,16 @@ pub enum Effect {
 	Open(String),
 	/// Put text on the clipboard.
 	Copy(String),
+	/// Change one of the window's own settings a plugin UI may change
+	/// ([`crate::replica::cap::SETTINGS`], `settings.write`, under a gesture
+	/// in that window): sent by the daemon running a browser's VM to that
+	/// browser alone, whose settings they are. `value` is JSON.
+	Setting {
+		/// The key.
+		key:   String,
+		/// Its new value (JSON).
+		value: String,
+	},
 }
 
 #[cfg(test)]

@@ -78,11 +78,11 @@ use std::collections::{HashMap, VecDeque};
 use mlua::Lua;
 use serde_json::{Value as Json, json};
 use stencil_i18n::tr;
-use stencil_kit::browser::{BrowserView, Page};
+use stencil_kit::browser::{Browser, Page};
 use stencil_platform::Host;
 #[cfg(native)]
 use stencil_plugins::vm::Awaitable;
-use stencil_ui::{NodeId, gfx::Size};
+use stencil_ui::{Document, NodeId, TimerId, gfx::Size};
 use stencil_webview::{
 	WebCalls, WebDocument as _, WebEvent, WebNav, WebProfile, WebReport,
 	call::{self as webcall, DialogKind, WebCall, WebPageEvent, WebWorld},
@@ -225,6 +225,8 @@ struct Driven {
 	adopted:  bool,
 	/// The document time (ms) it stays busy until ([`touch`]).
 	busy:     f64,
+	/// The browser view's one pending check for the end of script activity.
+	idle:     Option<(NodeId, TimerId)>,
 }
 
 /// What a script's answer to a held dialog or file chooser consumed: held
@@ -315,11 +317,13 @@ impl Waiting {
 #[derive(Debug)]
 struct Opening {
 	/// The block it made.
-	block: u64,
+	block:   u64,
 	/// Where its answer goes.
-	to:    To,
+	to:      To,
 	/// The address it opened.
-	url:   String,
+	url:     String,
+	/// The opening deadline on the browser view, canceled when answered.
+	timeout: (NodeId, TimerId),
 }
 
 /// The executor's state: the document's web calls and what they are for,
@@ -407,9 +411,10 @@ pub fn cancel(app: &mut Tern, lua: &Lua) {
 		| Waiting::Steps { to, .. } => !to.owns(lua),
 		Waiting::Arm { .. } | Waiting::Own { .. } => true,
 	});
-	app.automation
-		.opening
-		.retain(|opening| !opening.to.owns(lua));
+	for opening in app.automation.opening.extract_if(.., |o| o.to.owns(lua)) {
+		let (owner, timer) = opening.timeout;
+		app.ui.cancel_timer_for(owner, timer);
+	}
 	app.automation.clips.retain(|(to, _)| !to.owns(lua));
 }
 
@@ -662,7 +667,11 @@ fn native_ids(answer: &mut Json) {
 /// Runs op `name` (`op`) from `to` on browser block `block`: its answer, or
 /// `None` when it comes later.
 fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Option<Answer> {
-	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
+	let Some(node) = app
+		.stage
+		.registered::<stencil_kit::browser::Browser>(block)
+		.and_then(|web| web.page(&app.ui))
+	else {
 		return Some(Err(no_block(host_of_caller(to), block)));
 	};
 	let target = Target { to, block, node };
@@ -1070,7 +1079,11 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		app.session.park_pane(block);
 	}
 	app.render();
-	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
+	let Some((root, node)) = app
+		.stage
+		.registered::<Browser>(block)
+		.and_then(|web| web.page(&app.ui).map(|node| (web.root(), node)))
+	else {
 		app.session.close_pane(block);
 		app.render();
 		return Err(Fail::new("failed", tr!("stage.automation.the_browser_block_did_not_mount")));
@@ -1086,11 +1099,12 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	touch(app, block);
 	let arm = app.automation.web.call(node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(arm, Waiting::Arm { block });
+	let timer = app.ui.after_for(root, OPEN_MS, move |doc| {
+		super::defer(doc, move |app| open_timed_out(app, block));
+	});
 	app.automation
 		.opening
-		.push(Opening { block, to: to.clone(), url });
-	app.ui
-		.after(OPEN_MS, move |app: &mut Tern| open_timed_out(app, block));
+		.push(Opening { block, to: to.clone(), url, timeout: (root, timer) });
 	Ok(())
 }
 
@@ -1113,7 +1127,8 @@ fn finish_open_with(app: &mut Tern, block: u64, answer: Option<Fail>) {
 	let Some(at) = app.automation.opening.iter().position(|o| o.block == block) else {
 		return;
 	};
-	let Opening { to, url, .. } = app.automation.opening.swap_remove(at);
+	let Opening { to, url, timeout: (owner, timer), .. } = app.automation.opening.swap_remove(at);
+	app.ui.cancel_timer_for(owner, timer);
 	let answer = answer.map_or_else(|| Ok(json!({ "block": block, "url": url })), Err);
 	reply(app, &to, answer);
 	touch(app, block);
@@ -1144,7 +1159,10 @@ fn block_of(app: &Tern, host: HostId, op: &Json) -> Result<u64, Fail> {
 		.ok_or_else(|| Fail::invalid(tr!("stage.automation.block_names_the_browser_block")))?;
 	let browser = hosts::host_of(block) == host
 		&& app.session.pane(block).and_then(Pane::page).is_some()
-		&& app.stage.web(block).is_some();
+		&& app
+			.stage
+			.registered::<stencil_kit::browser::Browser>(block)
+			.is_some();
 	if browser {
 		Ok(block)
 	} else {
@@ -1162,8 +1180,8 @@ fn no_block(host: HostId, block: u64) -> Fail {
 /// The browser block whose page element is `node`.
 fn block_of_node(app: &Tern, node: NodeId) -> Option<u64> {
 	app.stage
-		.webs()
-		.find(|(_, view)| view.page() == node)
+		.registered_entries::<stencil_kit::browser::Browser>()
+		.find(|(_, web)| web.page(&app.ui) == Some(node))
 		.map(|(block, _)| block)
 }
 
@@ -1199,6 +1217,23 @@ impl Driven {
 			size: None,
 			adopted: false,
 			busy: 0.0,
+			idle: None,
+		}
+	}
+
+	/// Keep one check per browser even when an operation outlasts the busy
+	/// interval.
+	fn check_idle(&mut self, doc: &mut Document, owner: NodeId, wait: f64) {
+		let block = self.block;
+		let timer = doc.after_for(owner, wait, move |doc| {
+			super::defer(doc, move |app| settle(app, block, owner));
+		});
+		self.idle = Some((owner, timer));
+	}
+
+	fn cancel_idle(&self, doc: &mut Document) {
+		if let Some((owner, timer)) = self.idle {
+			doc.cancel_timer_for(owner, timer);
 		}
 	}
 }
@@ -1215,19 +1250,29 @@ fn touch(app: &mut Tern, block: u64) {
 	let woke = driven.busy <= now && !driven.adopted;
 	driven.busy = now + BUSY_MS;
 	if woke {
+		if driven.idle.is_none()
+			&& let Some(web) = app.stage.registered::<Browser>(block)
+		{
+			driven.check_idle(&mut app.ui, web.root(), BUSY_MS);
+		}
 		app.render();
-		app.ui
-			.after(BUSY_MS, move |app: &mut Tern| settle(app, block));
 	}
 }
 
 /// Hides driven block `block` from other tabs once scripts are done with
 /// it ([`touch`]), else looks again when they may be.
-fn settle(app: &mut Tern, block: u64) {
+fn settle(app: &mut Tern, block: u64, owner: NodeId) {
 	let now = app.ui.now;
-	let Some(driven) = app.automation.blocks.iter().find(|d| d.block == block) else {
+	let Some(at) = app
+		.automation
+		.blocks
+		.iter()
+		.position(|d| d.block == block && d.idle.is_some_and(|(node, _)| node == owner))
+	else {
 		return;
 	};
+	let driven = &mut app.automation.blocks[at];
+	driven.idle = None;
 	let wait = if driven.busy > now {
 		driven.busy - now
 	} else if app.automation.busy(block, now) {
@@ -1237,7 +1282,7 @@ fn settle(app: &mut Tern, block: u64) {
 		app.render();
 		return;
 	};
-	app.ui.after(wait, move |app: &mut Tern| settle(app, block));
+	app.automation.blocks[at].check_idle(&mut app.ui, owner, wait);
 }
 
 /// Keeps the pages scripts drive live while their block is not on screen
@@ -1249,12 +1294,15 @@ fn settle(app: &mut Tern, block: u64) {
 pub fn keep_live(app: &mut Tern) {
 	let Tern { automation, stage, session, ui, .. } = app;
 	for driven in &mut automation.blocks {
-		let Some(node) = stage.web(driven.block).map(BrowserView::page) else {
+		let Some(node) = stage
+			.registered::<stencil_kit::browser::Browser>(driven.block)
+			.and_then(|web| web.page(ui))
+		else {
 			continue;
 		};
 		let natural = session.pip(driven.block).and_then(|p| p.natural);
 		if natural.is_none() {
-			let rect = ui.rect(node);
+			let rect = ui.rect(node).raw();
 			if rect.w > 0.0 && rect.h > 0.0 {
 				driven.size = Some(rect.size());
 			}
@@ -1271,7 +1319,7 @@ pub fn keep_live(app: &mut Tern) {
 /// in flight answer `not_found` now (the page's late answers are dropped),
 /// and its events, settings and presets go.
 pub fn forget_gone(app: &mut Tern) {
-	let Tern { automation, session, .. } = app;
+	let Tern { automation, session, ui, .. } = app;
 	let gone = |block: u64| session.pane(block).and_then(Pane::page).is_none();
 	let any_gone = automation.blocks.iter().any(|d| gone(d.block))
 		|| automation.opening.iter().any(|o| gone(o.block))
@@ -1279,7 +1327,9 @@ pub fn forget_gone(app: &mut Tern) {
 	if !any_gone {
 		return;
 	}
-	automation.blocks.retain(|d| !gone(d.block));
+	for driven in automation.blocks.extract_if(.., |d| gone(d.block)) {
+		driven.cancel_idle(ui);
+	}
 	let closed: Vec<Opening> = automation
 		.opening
 		.extract_if(.., |o| gone(o.block))
@@ -1295,7 +1345,8 @@ pub fn forget_gone(app: &mut Tern) {
 			Waiting::Arm { .. } | Waiting::Own { .. } => None,
 		})
 		.collect();
-	for Opening { to, .. } in closed {
+	for Opening { to, timeout: (owner, timer), .. } in closed {
+		app.ui.cancel_timer_for(owner, timer);
 		reply(
 			app,
 			&to,
@@ -1316,7 +1367,7 @@ fn blocks(app: &Tern, host: HostId) -> Json {
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let blocks: Vec<Json> = app
 		.stage
-		.webs()
+		.registered_entries::<stencil_kit::browser::Browser>()
 		.filter(|&(block, _)| hosts::host_of(block) == host)
 		.filter_map(|(block, _)| {
 			let page = app.session.pane(block)?.page()?;
@@ -1338,11 +1389,15 @@ fn blocks(app: &Tern, host: HostId) -> Json {
 /// another tab too), and no overlay hides or covers it.
 fn shown(app: &Tern, visible: &[u64], block: u64) -> bool {
 	(visible.contains(&block) || app.pip.on_screen(block))
-		&& app.stage.web(block).is_some_and(|view| {
-			app.ui
-				.web_slot(view.page())
-				.is_some_and(|s| !s.hidden && !s.covered)
-		})
+		&& app
+			.stage
+			.registered::<stencil_kit::browser::Browser>(block)
+			.and_then(|web| web.page(&app.ui))
+			.is_some_and(|page| {
+				app.ui
+					.web_slot(page)
+					.is_some_and(|s| !s.hidden && !s.covered)
+			})
 }
 
 /// The address `page` shows (`about:blank` while blank).
@@ -1372,6 +1427,11 @@ fn release(app: &mut Tern, block: u64, node: NodeId) -> Json {
 		return json!({});
 	};
 	let driven = app.automation.blocks.swap_remove(at);
+	driven.cancel_idle(&mut app.ui);
+	if app.automation.opening.iter().any(|o| o.block == block) {
+		let failure = Fail::new("failed", "browser automation released before the page opened");
+		finish_open_with(app, block, Some(failure));
+	}
 	let mut calls = Vec::new();
 	if driven.dialog {
 		calls.push(WebCall::Dialog { accept: false, text: None });
@@ -1430,7 +1490,7 @@ fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 	let size = super::pip::expanded_page(app, block)
 		.or_else(|| app.session.pip(block).and_then(|p| p.natural))
 		.or_else(parked)
-		.unwrap_or_else(|| app.ui.rect(node).size());
+		.unwrap_or_else(|| app.ui.rect(node).raw().size());
 	let (width, height) = (f64::from(size.w), f64::from(size.h));
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let shown = shown(app, &visible, block);

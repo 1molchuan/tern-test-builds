@@ -18,7 +18,7 @@ use std::{cell::Cell, rc::Rc};
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P,
+	Document as UiDoc, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag, css::Property as P,
 };
 
 use crate::{
@@ -52,7 +52,7 @@ pub struct Parts {
 impl Parts {
 	/// Shows the grabber while the card is a phone sheet, and Done while it
 	/// also is a read-only panel's.
-	pub fn show<A: 'static>(self, ui: &mut Ui<A>, sheet: bool, done: bool) {
+	pub fn show(self, ui: &mut UiDoc, sheet: bool, done: bool) {
 		ui.toggle_class(self.grab, "sf-hidden", !sheet);
 		ui.toggle_class(self.done, "sf-hidden", !done);
 	}
@@ -73,7 +73,7 @@ struct Drag {
 
 /// Adds the grabber and Done to `card` (its head `head`) of the overlay
 /// whose element is `root`, and hooks the drag.
-pub fn build<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, card: NodeId, head: NodeId) -> Parts {
+pub fn build(cx: &mut Cx<'_>, root: NodeId, card: NodeId, head: NodeId) -> Parts {
 	let ui = &mut *cx.ui;
 	let grab = ui.create(Tag::Div);
 	ui.add_class(grab, "sf-ov-grab");
@@ -101,11 +101,11 @@ pub fn build<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, card: NodeId, head: Nod
 /// The sheet's element is `root` (it carries `--ph-dy`, `.ph-held` and
 /// `.ph-up`): a release past [`DISMISS`] (or a fling down) runs `dismiss`, a
 /// pull up past [`RAISE`] takes the large detent.
-pub fn hook<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub fn hook(
+	cx: &mut Cx<'_>,
 	el: NodeId,
 	root: NodeId,
-	dismiss: impl Fn(&mut State, &mut Ui<A>) + 'static,
+	dismiss: impl Fn(&mut State, &mut UiDoc) + 'static,
 ) {
 	let drag = Rc::new(Cell::new(Drag::default()));
 	let d = Rc::clone(&drag);
@@ -176,7 +176,7 @@ pub struct Strip {
 
 impl Strip {
 	/// Adds the parts to `card` of the strip whose element is `root`.
-	pub fn build<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, card: NodeId) -> Self {
+	pub fn build(cx: &mut Cx<'_>, root: NodeId, card: NodeId) -> Self {
 		let ui = &mut *cx.ui;
 		let head = ui.create(Tag::Div);
 		ui.add_class(head, "ph-strip-head");
@@ -227,7 +227,7 @@ impl Strip {
 
 	/// Shows the parts for a strip of commands (`commands`, else files or
 	/// none) matching `count`.
-	pub fn show<A: 'static>(self, ui: &mut Ui<A>, commands: bool, count: usize) {
+	pub fn show(self, ui: &mut UiDoc, commands: bool, count: usize) {
 		ui.toggle_class(self.head, "sf-hidden", !commands);
 		ui.toggle_class(self.all, "sf-hidden", !commands);
 		let n = count.to_string();
@@ -266,8 +266,8 @@ const STRIP_GAP: f32 = 6.0;
 /// It spans full width over the layer (less [`STRIP_INSET`]), its foot
 /// [`STRIP_GAP`] above `edge` (the composer), growing up to the layer's
 /// top. Lengths in the layer's CSS px (window px over `zoom`).
-pub fn strip_style<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn strip_style(
+	ui: &mut UiDoc,
 	layer: NodeId,
 	edge: NodeId,
 	card: NodeId,
@@ -275,7 +275,7 @@ pub fn strip_style<A: 'static>(
 	zoom: f32,
 ) -> InlineStyle {
 	let css = |v: f32| v / zoom.max(0.01);
-	let (lr, er) = (ui.rect_now(layer), ui.rect_now(edge));
+	let (lr, er) = (ui.rect_now(layer).raw(), ui.rect_now(edge).raw());
 	let foot = css(er.y - lr.y) - STRIP_GAP;
 	let room = (foot - STRIP_INSET).max(0.0);
 	let card_h = ui.box_size(card).h;
@@ -294,7 +294,7 @@ pub fn strip_style<A: 'static>(
 
 /// Moves the sheet `root` holds `dy` CSS px down (none at 0; up rubber-bands
 /// to a third).
-fn follow<A: 'static>(ui: &mut Ui<A>, root: NodeId, dy: f32) {
+fn follow(ui: &mut UiDoc, root: NodeId, dy: f32) {
 	ui.toggle_class(root, "ph-held", dy != 0.0);
 	if dy == 0.0 {
 		ui.set_style(root, InlineStyle::new());
@@ -306,7 +306,7 @@ fn follow<A: 'static>(ui: &mut Ui<A>, root: NodeId, dy: f32) {
 
 /// Whether `target` is in a button inside `el` (a press there clicks it
 /// rather than dragging the sheet).
-fn on_button<A: 'static>(ui: &Ui<A>, target: NodeId, el: NodeId) -> bool {
+fn on_button(ui: &UiDoc, target: NodeId, el: NodeId) -> bool {
 	ui.closest(target, "button,[role=button],[data-role='omp.btn']")
 		.is_some_and(|b| b != el && ui.inclusive_ancestors(b).any(|n| n == el))
 }

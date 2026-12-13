@@ -7,10 +7,14 @@
 //! rename, `Y` retype lvar/function, `=` map lvar, `/` pseudocode comment,
 //! `\` toggle casts), and a full Hex-Rays header toolbar.
 
+use std::rc::Rc;
+
 use stencil_disasm::{DecompiledFunc, DisasmOp, Token, TokenKind};
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, Key, NodeId, PointerButton, ScrollBlock, Ui, ui};
+use stencil_ui::{
+	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, ScrollBlock, Tag, ui,
+};
 
 use super::{ActiveModal, BackendPhase, DisasmView, PendingKind, PseudoState};
 use crate::{
@@ -18,63 +22,681 @@ use crate::{
 	view::{Tern, menus as view_menus},
 };
 
-/// Per-widget UI state attached to `.da-pseudo` via `Ui::set_state`.
-#[derive(Default)]
-struct PseudoDom {
-	/// Whether the decompiler diagnostic / notice banner is collapsed.
-	notice_collapsed: bool,
+#[derive(Clone)]
+enum PseudoAct {
+	SurfacePicker(NodeId, bool),
+	SwitchIl(String, u64),
+	IlMenu {
+		btn:    NodeId,
+		levels: Vec<String>,
+		active: String,
+		ea:     u64,
+	},
+	ToggleCasts,
+	ToggleDecls,
+	Refresh,
+	CloseSplit,
+	ToggleNotice,
+	MakeFuncDecomp(u64, Option<String>),
+	DecompileAt(u64, Option<String>),
+	TokenClick {
+		line_no: u32,
+		line_ea: Option<u64>,
+		ident:   Option<String>,
+		lvar:    Option<String>,
+	},
+	TokenContext {
+		line_no:  u32,
+		line_ea:  Option<u64>,
+		lvar:     Option<String>,
+		tok_text: String,
+		kind:     TokenKind,
+		target:   Option<u64>,
+		x:        f32,
+		y:        f32,
+	},
+	LineClick {
+		line_no: u32,
+		line_ea: Option<u64>,
+	},
+	LineContext {
+		line_no: u32,
+		line_ea: Option<u64>,
+		x:       f32,
+		y:       f32,
+	},
+	Jump(u64),
+}
+
+#[derive(Clone)]
+struct PseudoIlBtn {
+	levels:     Vec<String>,
+	active:     String,
+	default_il: String,
+	alt_il:     String,
+	is_micro:   bool,
+	tip:        String,
+	aria_label: String,
+	target_fea: u64,
+}
+
+#[derive(Clone)]
+struct PseudoTokData {
+	text:      String,
+	kind_cls:  &'static str,
+	is_hl:     bool,
+	is_lock:   bool,
+	is_link:   bool,
+	clickable: bool,
+	ident:     Option<String>,
+	lvar:      Option<String>,
+	kind:      TokenKind,
+	target:    Option<u64>,
+}
+
+#[derive(Clone)]
+struct PseudoLineData {
+	line_no:   u32,
+	ln_text:   String,
+	line_ea:   Option<u64>,
+	is_sync:   bool,
+	is_active: bool,
+	tokens:    Vec<PseudoTokData>,
+}
+
+#[derive(Clone)]
+enum PseudoEmptyKind {
+	Fallback,
+	Waiting,
+	ReadyFunc { fea: u64, label: String, il: Option<String> },
+	ReadyNoFunc { ea: u64, ea_label: String, il: Option<String> },
+	SelectFunc,
+}
+
+#[derive(Clone)]
+enum PseudoBodyData {
+	Loading(String),
+	Empty(PseudoEmptyKind),
+	NoLinesCta {
+		ea:          u64,
+		ea_label:    String,
+		show_create: bool,
+		il:          Option<String>,
+	},
+	Code {
+		notice:           Option<(String, bool)>,
+		notice_collapsed: bool,
+		lines:            Rc<Vec<PseudoLineData>>,
+	},
+}
+
+impl Default for PseudoBodyData {
+	fn default() -> Self {
+		Self::Empty(PseudoEmptyKind::SelectFunc)
+	}
+}
+
+#[derive(Clone, Default)]
+struct PseudoProps {
+	title_text:     String,
+	title_tip:      String,
+	in_split:       bool,
+	in_split_slot:  bool,
+	hide_casts:     bool,
+	collapse_decls: bool,
+	il_btn:         Option<PseudoIlBtn>,
+	body:           PseudoBodyData,
+	scroll_seq:     u64,
+}
+
+struct PseudoPaneState {
+	props:           PseudoProps,
+	body:            NodeId,
+	last_scroll_seq: u64,
+}
+
+struct PseudoPane;
+
+impl RetainedComponent for PseudoPane {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PseudoProps;
+	type State = PseudoPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: PseudoProps) -> (NodeId, PseudoPaneState) {
+		let root = doc.create(Tag::Section);
+		doc.append(parent, root);
+		(root, PseudoPaneState { props, body: NodeId::default(), last_scroll_seq: 0 })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut PseudoPaneState, props: PseudoProps) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut PseudoPaneState) {
+		let p = &state.props;
+		let body_ref = &mut state.body;
+		let in_split_slot = p.in_split_slot;
+
+		ui!(patch doc, root =>
+			<section class="da-pseudo" tabindex="0" aria-label="Pseudocode">
+				<header class="da-pseudo-head">
+					<div class="da-pseudo-title-wrap">
+						<button
+							class="da-pane-title da-pane-switcher da-pseudo-title"
+							aria-haspopup="menu"
+							title={p.title_tip.clone()}
+							on:pointerdown={move |doc, ev| {
+								if ev.button == PointerButton::Primary {
+									ev.stop();
+									ev.prevent();
+									doc.emit(ev.current, PseudoAct::SurfacePicker(ev.current, in_split_slot));
+								}
+							}}
+						>
+							<span class="da-pane-title-lbl">{p.title_text.clone()}</span>
+							<span class="da-pane-chev" aria-hidden="true">{"▾"}</span>
+						</button>
+					</div>
+					<div class="da-pseudo-controls">
+						if let Some(ref il) = p.il_btn {
+							if il.levels.len() == 2 {
+								<button
+									class="btn sm quiet da-pane-act da-pane-toggle da-il-toggle"
+									class:on={il.is_micro}
+									aria-pressed={if il.is_micro { "true" } else { "false" }}
+									title={il.tip.clone()}
+									aria-label={il.aria_label.clone()}
+									on:click={PseudoAct::SwitchIl(
+										if il.is_micro { il.default_il.clone() } else { il.alt_il.clone() },
+										il.target_fea,
+									)}
+								><i:cpu/></button>
+							} else {
+								<button
+									class="btn sm quiet da-pane-act da-pane-toggle da-il-toggle"
+									class:on={il.is_micro}
+									aria-pressed={if il.is_micro { "true" } else { "false" }}
+									title={il.tip.clone()}
+									aria-label={il.aria_label.clone()}
+									on:pointerdown={move |doc, ev| {
+										if ev.button == PointerButton::Primary {
+											ev.stop();
+											ev.prevent();
+											let menu = doc.component_state::<PseudoPane>(root)
+												.and_then(|s| s.props.il_btn.as_ref())
+												.map(|il| PseudoAct::IlMenu {
+													btn: ev.current,
+													levels: il.levels.clone(),
+													active: il.active.clone(),
+													ea: il.target_fea,
+												});
+											if let Some(menu) = menu {
+												doc.emit(ev.current, menu);
+											}
+										}
+									}}
+								><i:cpu/></button>
+							}
+						}
+						<button
+							class="btn sm quiet da-pane-act da-pane-toggle da-pseudo-casts"
+							class:on={!p.hide_casts}
+							class:is-dim={p.hide_casts}
+							aria-pressed={if p.hide_casts { "false" } else { "true" }}
+							title="Toggle explicit type casts (\\)"
+							on:click={PseudoAct::ToggleCasts}
+						>{"Casts"}</button>
+						<button
+							class="btn sm quiet da-pane-act da-pane-toggle da-pseudo-decls"
+							class:on={!p.collapse_decls}
+							class:is-dim={p.collapse_decls}
+							aria-pressed={if p.collapse_decls { "false" } else { "true" }}
+							title="Toggle local variable declarations"
+							on:click={PseudoAct::ToggleDecls}
+						>{"Decls"}</button>
+						<button
+							class="btn sm quiet da-pane-act da-pseudo-refresh"
+							title="Refresh decompilation bypassing cache"
+							aria-label="Refresh decompilation"
+							on:click={PseudoAct::Refresh}
+						><i:refresh/></button>
+						if p.in_split {
+							<button
+								class="btn sm quiet da-pane-act da-pane-close"
+								title="Close split view"
+								aria-label="Close split view"
+								on:click={PseudoAct::CloseSplit}
+							><i:x/></button>
+						}
+					</div>
+				</header>
+				<div ref={body_ref} class="da-pseudo-body">
+					match &p.body {
+						PseudoBodyData::Loading(msg) => <div class="da-pseudo-empty">
+							<span class="da-spinner"/>
+							<span class="da-pseudo-empty-msg">{msg.clone()}</span>
+						</div>,
+						PseudoBodyData::Empty(empty) => match empty {
+							PseudoEmptyKind::Fallback => <div class="da-pseudo-empty">
+								<span class="da-pseudo-empty-msg">
+									{"Decompilation requires an active IDA, Ghidra, or Binary Ninja backend."}
+								</span>
+							</div>,
+							PseudoEmptyKind::Waiting => <div class="da-pseudo-empty">
+								<span class="da-spinner"/>
+								<span class="da-pseudo-empty-msg">{"Waiting for backend analysis…"}</span>
+							</div>,
+							PseudoEmptyKind::ReadyFunc { fea, label, il } => <div class="da-pseudo-empty">
+								<span class="da-pseudo-empty-msg">{format!("Ready to decompile {label}")}</span>
+								<div class="da-pseudo-empty-acts">
+									<button class="btn sm tint" title="Decompile function (F5)"
+										on:click={PseudoAct::DecompileAt(*fea, il.clone())}>
+										{"Decompile (F5)"}
+									</button>
+								</div>
+							</div>,
+							PseudoEmptyKind::ReadyNoFunc { ea, ea_label, il } => <div class="da-pseudo-empty">
+								<span class="da-pseudo-empty-msg">{format!("No function defined at {ea_label}.")}</span>
+								<div class="da-pseudo-empty-acts">
+									<button class="btn sm tint"
+										title="Create a function at the current address and decompile it (P)"
+										on:click={PseudoAct::MakeFuncDecomp(*ea, il.clone())}>
+										{format!("Create function at {ea_label} (P)")}
+									</button>
+									<button class="btn sm quiet"
+										title="Attempt decompilation at the current address (F5)"
+										on:click={PseudoAct::DecompileAt(*ea, il.clone())}>
+										{"Decompile (F5)"}
+									</button>
+								</div>
+							</div>,
+							PseudoEmptyKind::SelectFunc => <div class="da-pseudo-empty">
+								<span class="da-pseudo-empty-msg">{"Select a function to decompile."}</span>
+							</div>,
+						},
+						PseudoBodyData::NoLinesCta { ea, ea_label, show_create, il } => <div class="da-pseudo-empty">
+							<span class="da-pseudo-empty-msg">{"No pseudocode lines returned for this function."}</span>
+							<div class="da-pseudo-empty-acts">
+								<button class="btn sm tint" class:hidden={!*show_create}
+									title="Create a function at the current address and decompile it (P)"
+									on:click={PseudoAct::MakeFuncDecomp(*ea, il.clone())}>
+									{format!("Create function at {ea_label} (P)")}
+								</button>
+								<button class="btn sm quiet" title="Decompile function (F5)"
+									disabled={*ea == 0}
+									on:click={PseudoAct::Refresh}>
+									{"Decompile (F5)"}
+								</button>
+							</div>
+						</div>,
+						PseudoBodyData::Code { notice, notice_collapsed, lines } => <div class="da-pseudo-code-wrap">
+							if let Some((summary, _)) = notice {
+								<div class="da-pseudo-notice" class:is-collapsed={*notice_collapsed} role="status">
+									<span class="da-pseudo-notice-ico"><i:info/></span>
+									<span class="da-pseudo-notice-txt">{summary.clone()}</span>
+									<button class="btn sm quiet da-pane-act" title="Toggle decompiler diagnostic"
+										on:click={PseudoAct::ToggleNotice}>
+										{if *notice_collapsed { "Show ▸" } else { "Hide ▾" }}
+									</button>
+								</div>
+							}
+							<div class="da-pseudo-code">
+								for (line_no, line) in lines.iter().map(|line| (line.line_no, line)), key = line_no {
+									<div class="da-pseudo-line" class:is-sync={line.is_sync} class:is-active={line.is_active}
+										on:click={move |doc, _ev| {
+											if let Some(l) = doc
+												.component_state::<PseudoPane>(root)
+												.and_then(|s| match &s.props.body {
+													PseudoBodyData::Code { lines, .. } => lines.iter().find(|l| l.line_no == line_no),
+													_ => None,
+												})
+											{
+												doc.emit(root, PseudoAct::LineClick { line_no, line_ea: l.line_ea });
+											}
+										}}
+										on:pointerdown={move |doc, ev| {
+											if ev.button == PointerButton::Secondary {
+												ev.stop();
+												ev.prevent();
+												if let Some(l) = doc
+													.component_state::<PseudoPane>(root)
+													.and_then(|s| match &s.props.body {
+														PseudoBodyData::Code { lines, .. } => lines.iter().find(|l| l.line_no == line_no),
+														_ => None,
+													})
+												{
+													doc.emit(root, PseudoAct::LineContext {
+														line_no,
+														line_ea: l.line_ea,
+														x: ev.x,
+														y: ev.y,
+													});
+												}
+											}
+										}}>
+										<span class="da-pseudo-ln">{line.ln_text.clone()}</span>
+										<span class="da-pseudo-tokens">
+											for (t_idx, tok) in line.tokens.iter().enumerate(), key = t_idx {
+												<span
+													class={format!("da-tk {}", tok.kind_cls)}
+													class:is-hl={tok.is_hl}
+													class:is-hl-lock={tok.is_lock}
+													class:is-link={tok.is_link}
+													on:click={move |doc, ev| {
+														if let Some((line_ea, tok)) = doc
+															.component_state::<PseudoPane>(root)
+															.and_then(|s| match &s.props.body {
+																PseudoBodyData::Code { lines, .. } => lines.iter().find(|l| l.line_no == line_no),
+																_ => None,
+															})
+															.and_then(|l| l.tokens.get(t_idx).map(|t| (l.line_ea, t)))
+															.filter(|(_, t)| t.clickable)
+														{
+															ev.stop();
+															doc.emit(ev.current, PseudoAct::TokenClick {
+																line_no,
+																line_ea,
+																ident: tok.ident.clone(),
+																lvar: tok.lvar.clone(),
+															});
+														}
+													}}
+													on:pointerdown={move |doc, ev| {
+														if ev.button == PointerButton::Secondary {
+															ev.stop();
+															ev.prevent();
+															if let Some((line_ea, tok)) = doc
+																.component_state::<PseudoPane>(root)
+																.and_then(|s| match &s.props.body {
+																	PseudoBodyData::Code { lines, .. } => lines.iter().find(|l| l.line_no == line_no),
+																	_ => None,
+																})
+																.and_then(|l| l.tokens.get(t_idx).map(|t| (l.line_ea, t)))
+																.filter(|(_, t)| t.clickable)
+															{
+																doc.emit(ev.current, PseudoAct::TokenContext {
+																	line_no,
+																	line_ea,
+																	lvar: tok.lvar.clone(),
+																	tok_text: tok.text.clone(),
+																	kind: tok.kind,
+																	target: tok.target,
+																	x: ev.x,
+																	y: ev.y,
+																});
+															}
+														}
+													}}
+													on:dblclick={move |doc, ev| {
+														if let Some(target_ea) = doc
+															.component_state::<PseudoPane>(root)
+															.and_then(|s| match &s.props.body {
+																PseudoBodyData::Code { lines, .. } => lines.iter().find(|l| l.line_no == line_no),
+																_ => None,
+															})
+															.and_then(|l| l.tokens.get(t_idx))
+															.and_then(|t| t.target)
+														{
+															ev.stop();
+															doc.emit(ev.current, PseudoAct::Jump(target_ea));
+														}
+													}}
+												>{tok.text.clone()}</span>
+											}
+										</span>
+									</div>
+								}
+							</div>
+						</div>,
+					}
+				</div>
+			</section>
+		);
+
+		if p.scroll_seq != state.last_scroll_seq {
+			state.last_scroll_seq = p.scroll_seq;
+			let body = state.body;
+			doc.after_layout(body, move |doc| {
+				if let Some(code_wrap) = doc.children(body).last().copied()
+					&& let Some(code) = doc
+						.children(code_wrap)
+						.iter()
+						.copied()
+						.find(|&n| doc.has_class(n, "da-pseudo-code"))
+				{
+					let kids = doc.children(code);
+					let target = kids
+						.iter()
+						.copied()
+						.find(|&n| doc.has_class(n, "is-active"))
+						.or_else(|| kids.iter().copied().find(|&n| doc.has_class(n, "is-sync")));
+					if let Some(node) = target {
+						doc.scroll_into_view_within(node, body, ScrollBlock::Nearest);
+					}
+				}
+			});
+		}
+	}
 }
 
 /// Mounts the Pseudocode container inside `parent` and records DOM handles on
 /// `state`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut PseudoState) {
-	let r = ui!(ui, parent =>
-		<section class="da-pseudo" tabindex="0" aria-label="Pseudocode">
-			<header ref=head class="da-pseudo-head"/>
-			<div ref=body class="da-pseudo-body"/>
-		</section>
-	);
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64, state: &mut PseudoState) {
+	let root = ui.mount_component::<PseudoPane>(parent, PseudoProps::default());
 
-	ui.set_state(r.root, PseudoDom::default());
+	ui.on_action::<PseudoAct>(root, move |doc, act| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| handle_action(app, id, &act));
+		true
+	});
 
-	ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev| {
-		if app
-			.stage
-			.disasm(id)
-			.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
-		{
-			return;
-		}
+	ui.on(root, EventKind::KeyDown, move |doc, ev| {
 		let Some(key_ev) = ev.as_key() else {
 			return;
 		};
 		if key_ev.mods.primary || key_ev.mods.alt || key_ev.mods.secondary || key_ev.mods.shift {
 			return;
 		}
-		let handled = match key_ev.key.lowercase() {
-			Key::Char('n') => open_rename_for_selection(app, id),
-			Key::Char('y') => open_retype_for_selection(app, id),
-			Key::Char('=') => open_map_lvar_for_selection(app, id),
-			Key::Char('/') => open_comment_for_active_line(app, id),
-			Key::Char('\\') => {
-				super::toggle_hide_casts(app, id);
-				true
-			},
-			Key::Up => step_pseudo_line(app, id, -1),
-			Key::Down => step_pseudo_line(app, id, 1),
-			Key::Enter => jump_to_active_target(app, id),
-			_ => false,
+		let key = key_ev.key.lowercase();
+		let Some(press) = ev.key_press() else {
+			return;
 		};
-		if handled {
+		if matches!(key, Key::Char('n' | 'y' | '=' | '/' | '\\') | Key::Up | Key::Down | Key::Enter) {
 			ev.stop();
 			ev.prevent();
+			crate::view::defer(doc, move |app| {
+				if app
+					.stage
+					.registered::<crate::view::disasm::DisasmView>(id)
+					.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
+				{
+					return;
+				}
+				let handled = match key {
+					Key::Char('n') => open_rename_for_selection(app, id),
+					Key::Char('y') => open_retype_for_selection(app, id),
+					Key::Char('=') => open_map_lvar_for_selection(app, id),
+					Key::Char('/') => open_comment_for_active_line(app, id),
+					Key::Char('\\') => {
+						super::toggle_hide_casts(app, id);
+						true
+					},
+					Key::Up => step_pseudo_line(app, id, -1),
+					Key::Down => step_pseudo_line(app, id, 1),
+					Key::Enter => jump_to_active_target(app, id),
+					_ => false,
+				};
+				// Without a pseudocode target the key does what it does
+				// anywhere in the block (rename/type at the cursor, row step).
+				if !handled {
+					super::keys::handle_key(app, id, &press);
+				}
+			});
 		}
 	});
 
-	state.root = Some(r.root);
-	state.head = Some(r.head);
-	state.body = Some(r.body);
+	state.root = Some(root);
 	state.rev = 1;
+}
+
+fn handle_action(app: &mut Tern, id: u64, act: &PseudoAct) {
+	match act {
+		PseudoAct::SurfacePicker(btn, in_split_slot) => {
+			let rect = app.ui.rect(*btn).raw();
+			open_surface_picker(app, id, *in_split_slot, rect.x, rect.y + rect.h);
+		},
+		PseudoAct::SwitchIl(next_lvl, target_fea) => {
+			if let Some(pane) = app.session.pane_mut(id)
+				&& let Some(b) = pane.disasm_mut()
+			{
+				b.il_level = Some(next_lvl.clone());
+			}
+			let fea = active_func_ea(app, id).unwrap_or(*target_fea);
+			if fea != 0 {
+				super::request_decompile(app, id, fea, Some(next_lvl.clone()));
+				app.render();
+			}
+		},
+		PseudoAct::IlMenu { btn, levels, active, ea } => {
+			let rect = app.ui.rect(*btn).raw();
+			let target_fea = *ea;
+			let items: Vec<MenuItem> = levels
+				.iter()
+				.map(|lvl| {
+					let is_cur = lvl.eq_ignore_ascii_case(active);
+					let lvl_c = lvl.clone();
+					MenuItem::new(format_il_label(lvl))
+						.checked(is_cur)
+						.on_click(move |doc: &mut Document| {
+							let lvl_c = lvl_c.clone();
+							crate::view::defer(doc, move |app| {
+								if let Some(pane) = app.session.pane_mut(id)
+									&& let Some(b) = pane.disasm_mut()
+								{
+									b.il_level = Some(lvl_c.clone());
+								}
+								let fea = active_func_ea(app, id).unwrap_or(target_fea);
+								if fea != 0 {
+									super::request_decompile(app, id, fea, Some(lvl_c));
+									app.render();
+								}
+							});
+						})
+				})
+				.collect();
+			crate::view::menus::open_at(app, rect.x, rect.y + rect.h + 2.0, items);
+		},
+		PseudoAct::ToggleCasts => super::toggle_hide_casts(app, id),
+		PseudoAct::ToggleDecls => super::toggle_collapse_decls(app, id),
+		PseudoAct::Refresh => super::request_decompile_current(app, id, true),
+		PseudoAct::CloseSplit => super::close_split(app, id),
+		PseudoAct::ToggleNotice => {
+			if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				v.pseudo.notice_collapsed = !v.pseudo.notice_collapsed;
+				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
+			}
+			app.render();
+		},
+		PseudoAct::MakeFuncDecomp(ea, il) => {
+			super::submit_op(app, id, DisasmOp::MakeFunction { ea: *ea }, PendingKind::Mutation);
+			super::request_decompile(app, id, *ea, il.clone());
+			app.render();
+		},
+		PseudoAct::DecompileAt(ea, il) => {
+			super::request_decompile(app, id, *ea, il.clone());
+			app.render();
+		},
+		PseudoAct::TokenClick { line_no, line_ea, ident, lvar } => {
+			let next_hl = ident.as_ref().and_then(|ident_key| {
+				app.stage
+					.registered::<DisasmView>(id)
+					.and_then(|v| v.pseudo.highlight.as_deref())
+					.is_none_or(|cur| cur != ident_key.as_str())
+					.then(|| ident_key.clone())
+			});
+			let focus_node = if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				v.selected_lvar = lvar.clone();
+				v.pseudo.active_line = Some(*line_no);
+				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
+				Some(v.pseudo.root.unwrap_or(v.root))
+			} else {
+				None
+			};
+			if let Some(n) = focus_node {
+				app.ui.focus(n);
+			}
+			if ident.is_some() {
+				super::set_highlight(app, id, next_hl);
+			}
+			if let Some(ea) = line_ea {
+				super::sync_ea(app, id, *ea);
+			} else {
+				app.render();
+			}
+		},
+		PseudoAct::TokenContext { line_no, line_ea, lvar, tok_text, kind, target, x, y } => {
+			let focus_node = if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				v.selected_lvar = lvar.clone();
+				v.pseudo.active_line = Some(*line_no);
+				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
+				Some(v.pseudo.root.unwrap_or(v.root))
+			} else {
+				None
+			};
+			if let Some(n) = focus_node {
+				app.ui.focus(n);
+			}
+			if let Some(ea) = line_ea {
+				super::sync_ea(app, id, *ea);
+			}
+			super::menus::pseudo_line(
+				app,
+				id,
+				*x,
+				*y,
+				*line_ea,
+				Some(tok_text.as_str()),
+				Some(*kind),
+				*target,
+			);
+		},
+		PseudoAct::LineClick { line_no, line_ea } => {
+			let focus_node = if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				v.selected_lvar = None;
+				v.pseudo.active_line = Some(*line_no);
+				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
+				Some(v.pseudo.root.unwrap_or(v.root))
+			} else {
+				None
+			};
+			if let Some(n) = focus_node {
+				app.ui.focus(n);
+			}
+			if let Some(ea) = line_ea {
+				super::sync_ea(app, id, *ea);
+			} else {
+				app.render();
+			}
+		},
+		PseudoAct::LineContext { line_no, line_ea, x, y } => {
+			let focus_node = if let Some(v) = app.stage.registered_mut::<DisasmView>(id) {
+				v.selected_lvar = None;
+				v.pseudo.active_line = Some(*line_no);
+				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
+				Some(v.pseudo.root.unwrap_or(v.root))
+			} else {
+				None
+			};
+			if let Some(n) = focus_node {
+				app.ui.focus(n);
+			}
+			if let Some(ea) = line_ea {
+				super::sync_ea(app, id, *ea);
+			}
+			super::menus::pseudo_line(app, id, *x, *y, *line_ea, None, None, None);
+		},
+		PseudoAct::Jump(ea) => super::jump_to(app, id, *ea),
+	}
 }
 
 /// Recomputes `pseudo.synced_lines` for effective address `ea`.
@@ -101,49 +723,12 @@ pub fn update_synced_lines(pseudo: &mut PseudoState, ea: u64) {
 }
 
 /// Synchronizes the Pseudocode DOM against `view.pseudo` and `block`.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
-	let (Some(root), Some(head), Some(body)) =
-		(view.pseudo.root, view.pseudo.head, view.pseudo.body)
-	else {
+pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
+	let Some(root) = view.pseudo.root else {
 		return;
 	};
-	let notice_collapsed = ui
-		.state::<PseudoDom>(root)
-		.is_some_and(|d| d.notice_collapsed);
-	let sig = stencil_hash::hash((
-		(
-			view.pseudo.rev,
-			view.pseudo.loading_ea,
-			view.current_func_ea,
-			view.pseudo.func.is_none().then_some(view.cursor_ea),
-			&block.il_level,
-			&view.meta.capabilities.il_levels,
-			block.primary_surface,
-			block.split_surface,
-		),
-		(
-			block.split_open,
-			view.decompile_opts.hide_casts,
-			view.decompile_opts.collapse_decls,
-			&view.linear.locked_highlights,
-			&view.selected_lvar,
-			notice_collapsed,
-			matches!(view.phase, BackendPhase::Ready),
-		),
-	));
-	if sig == view.pseudo.rendered_rev {
-		return;
-	}
-	view.pseudo.rendered_rev = sig;
 
-	let id = view.id;
-	render_header(ui, head, view, block, id);
-	render_body(ui, root, body, view, block, id, notice_collapsed);
-}
-
-fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &DisasmBlock, id: u64) {
-	ui.clear_children(head);
-
+	let notice_collapsed = view.pseudo.notice_collapsed;
 	let (title_text, title_tip) = if let Some(func) = &view.pseudo.func {
 		let label = if !func.func_name.is_empty() {
 			func.func_name.clone()
@@ -177,41 +762,9 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 		&& (block.primary_surface == StageSurface::Pseudo
 			|| block.split_surface == StageSurface::Pseudo);
 	let in_split_slot = block.split_open && block.split_surface == StageSurface::Pseudo;
-	let hide_casts = view.decompile_opts.hide_casts;
-	let collapse_decls = view.decompile_opts.collapse_decls;
 
-	let title_wrap = ui!(ui, head =>
-		<div class="da-pseudo-title-wrap">
-			<button
-				ref=title_btn
-				class="da-pane-title da-pane-switcher da-pseudo-title"
-				aria-haspopup="menu"
-				title={title_tip}
-			>
-				<span class="da-pane-title-lbl">{title_text}</span>
-				<span class="da-pane-chev" aria-hidden="true">{"▾"}</span>
-			</button>
-		</div>
-	);
-
-	let title_btn = title_wrap.title_btn;
-	ui.on(title_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		if ev.button != PointerButton::Primary {
-			return;
-		}
-		ev.stop();
-		ev.prevent();
-		let rect = app.ui.rect(title_btn);
-		open_surface_picker(app, id, in_split_slot, rect.x, rect.y + rect.h);
-	});
-
-	let controls = ui!(ui, head => <div class="da-pseudo-controls"/>).root;
-
-	// Single microcode/IR icon toggle when the backend exposes lower IL levels
-	// (2 levels: 1-click toggle Pseudocode <-> Microcode/P-Code; >2 levels like
-	// Binary Ninja HLIL/MLIL/LLIL: opens a compact IL picker menu).
 	let il_levels = &view.meta.capabilities.il_levels;
-	if il_levels.len() > 1 {
+	let il_btn = (il_levels.len() > 1).then(|| {
 		let active_il = view
 			.pseudo
 			.func
@@ -244,144 +797,171 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 		} else {
 			format!("IR level: {active_label}")
 		};
-		let levels_cloned = il_levels.clone();
-		let active_owned = active_il.to_owned();
-		let il_btn = ui!(ui, controls =>
-			<button
-				class="btn sm quiet da-pane-act da-pane-toggle da-il-toggle"
-				class:on={is_micro}
-				aria-pressed={if is_micro { "true" } else { "false" }}
-				title={tip}
-				aria-label={format!("Toggle {alt_label}")}
-			>
-				<i:cpu/>
-			</button>
-		)
-		.root;
-		if levels_cloned.len() == 2 {
-			let next_lvl = if is_micro { default_il } else { alt_il };
-			ui.on(il_btn, EventKind::Click, move |app: &mut Tern, ev| {
-				ev.stop();
-				if let Some(pane) = app.session.pane_mut(id)
-					&& let Some(b) = pane.disasm_mut()
-				{
-					b.il_level = Some(next_lvl.clone());
-				}
-				let fea = active_func_ea(app, id).unwrap_or(target_fea);
-				if fea != 0 {
-					super::request_decompile(app, id, fea, Some(next_lvl.clone()));
-					app.render();
-				}
+		PseudoIlBtn {
+			levels: il_levels.clone(),
+			active: active_il.to_owned(),
+			default_il,
+			alt_il,
+			is_micro,
+			tip,
+			aria_label: format!("Toggle {alt_label}"),
+			target_fea,
+		}
+	});
+
+	let mut scroll_key: u64 = 0;
+	let body = if let Some(loading_ea) = view.pseudo.loading_ea {
+		PseudoBodyData::Loading(format!("Decompiling {}…", view.fmt_ea(loading_ea)))
+	} else if let Some(func) = &view.pseudo.func {
+		let notice = func
+			.notice
+			.as_deref()
+			.filter(|s| !s.is_empty())
+			.map(|notice| {
+				let summary = if notice_collapsed {
+					let first = notice.lines().next().unwrap_or(notice);
+					let short = if first.chars().count() > 72 {
+						let s: String = first.chars().take(71).collect();
+						format!("{s}…")
+					} else {
+						first.to_owned()
+					};
+					format!("Diagnostic: {short}")
+				} else {
+					notice.to_owned()
+				};
+				(summary, notice_collapsed)
 			});
+
+		if func.lines.is_empty() {
+			let ea = if func.func_ea != 0 {
+				func.func_ea
+			} else {
+				view.current_func_ea.unwrap_or(view.cursor_ea)
+			};
+			let ea_label = if ea != 0 {
+				view.fmt_ea(ea)
+			} else {
+				String::from("cursor")
+			};
+			PseudoBodyData::NoLinesCta {
+				ea,
+				ea_label,
+				show_create: ea != 0 && view.current_func_ea.is_none(),
+				il: block.il_level.clone(),
+			}
 		} else {
-			ui.on(il_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
-				if ev.button != PointerButton::Primary {
-					return;
+			let mut first_synced = None;
+			let mut active_line = None;
+			let mut lines = Vec::with_capacity(func.lines.len());
+			for line in &func.lines {
+				let line_no = line.line;
+				let line_ea = resolve_line_ea(func, line_no, line.ea);
+				let is_sync = view.pseudo.synced_lines.contains(&line_no);
+				let is_active = view.pseudo.active_line == Some(line_no);
+				if is_sync && first_synced.is_none() {
+					first_synced = Some(line_no);
 				}
-				ev.stop();
-				ev.prevent();
-				let rect = app.ui.rect(il_btn);
-				let items: Vec<MenuItem<Tern>> = levels_cloned
+				if is_active {
+					active_line = Some(line_no);
+				}
+				let tokens = line
+					.tokens
 					.iter()
-					.map(|lvl| {
-						let is_cur = lvl.eq_ignore_ascii_case(&active_owned);
-						let lvl_c = lvl.clone();
-						MenuItem::new(format_il_label(lvl))
-							.checked(is_cur)
-							.on_click(move |app: &mut Tern| {
-								if let Some(pane) = app.session.pane_mut(id)
-									&& let Some(b) = pane.disasm_mut()
-								{
-									b.il_level = Some(lvl_c.clone());
-								}
-								let fea = active_func_ea(app, id).unwrap_or(target_fea);
-								if fea != 0 {
-									super::request_decompile(app, id, fea, Some(lvl_c.clone()));
-									app.render();
-								}
-							})
+					.map(|tok| {
+						let tok_lvar = resolve_token_lvar(func, tok);
+						let is_active_hl = tok
+							.ident
+							.as_deref()
+							.is_some_and(|i| view.pseudo.highlight.as_deref() == Some(i))
+							|| tok_lvar
+								.as_deref()
+								.is_some_and(|lv| view.selected_lvar.as_deref() == Some(lv));
+						let is_locked_hl = is_token_locked(view, tok, tok_lvar.as_deref());
+						PseudoTokData {
+							text:      tok.text.clone(),
+							kind_cls:  token_class(tok.kind),
+							is_hl:     is_active_hl || is_locked_hl,
+							is_lock:   is_locked_hl,
+							is_link:   tok.target.is_some(),
+							clickable: !tok.text.trim().is_empty(),
+							ident:     tok.ident.clone(),
+							lvar:      tok_lvar,
+							kind:      tok.kind,
+							target:    tok.target,
+						}
 					})
 					.collect();
-				crate::view::menus::open_at(app, rect.x, rect.y + rect.h + 2.0, items);
-			});
+				lines.push(PseudoLineData {
+					line_no,
+					ln_text: format!("{:>4}", line_no + 1),
+					line_ea,
+					is_sync,
+					is_active,
+					tokens,
+				});
+			}
+			let scroll_target = active_line.or(first_synced);
+			scroll_key = stencil_hash::hash((func.func_ea, &func.il_level, scroll_target));
+			PseudoBodyData::Code { notice, notice_collapsed, lines: Rc::new(lines) }
 		}
+	} else {
+		let empty = match &view.phase {
+			BackendPhase::Fallback(_) => PseudoEmptyKind::Fallback,
+			BackendPhase::Starting | BackendPhase::Working(_) => PseudoEmptyKind::Waiting,
+			BackendPhase::Ready => {
+				if let Some(fea) = view.current_func_ea {
+					PseudoEmptyKind::ReadyFunc {
+						fea,
+						label: view.fmt_ea(fea),
+						il: block.il_level.clone(),
+					}
+				} else if view.cursor_ea != 0 {
+					PseudoEmptyKind::ReadyNoFunc {
+						ea:       view.cursor_ea,
+						ea_label: view.fmt_ea(view.cursor_ea),
+						il:       block.il_level.clone(),
+					}
+				} else {
+					PseudoEmptyKind::SelectFunc
+				}
+			},
+		};
+		PseudoBodyData::Empty(empty)
+	};
+
+	if scroll_key != 0 && scroll_key != view.pseudo.last_scroll_key {
+		view.pseudo.last_scroll_key = scroll_key;
+		view.pseudo.scroll_seq = view.pseudo.scroll_seq.wrapping_add(1);
 	}
 
-	let r = ui!(ui, controls =>
-		<button
-			ref=casts_btn
-			class="btn sm quiet da-pane-act da-pane-toggle da-pseudo-casts"
-			class:on={!hide_casts}
-			class:is-dim={hide_casts}
-			aria-pressed={if hide_casts { "false" } else { "true" }}
-			title="Toggle explicit type casts (\\)"
-		>{"Casts"}</button>
-	);
-	ui.on(r.casts_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::toggle_hide_casts(app, id);
+	ui.patch_component::<PseudoPane>(root, PseudoProps {
+		title_text,
+		title_tip,
+		in_split,
+		in_split_slot,
+		hide_casts: view.decompile_opts.hide_casts,
+		collapse_decls: view.decompile_opts.collapse_decls,
+		il_btn,
+		body,
+		scroll_seq: view.pseudo.scroll_seq,
 	});
-
-	let decls_btn = ui!(ui, controls =>
-		<button
-			class="btn sm quiet da-pane-act da-pane-toggle da-pseudo-decls"
-			class:on={!collapse_decls}
-			class:is-dim={collapse_decls}
-			aria-pressed={if collapse_decls { "false" } else { "true" }}
-			title="Toggle local variable declarations"
-		>{"Decls"}</button>
-	)
-	.root;
-	ui.on(decls_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::toggle_collapse_decls(app, id);
-	});
-
-	let refresh_btn = ui!(ui, controls =>
-		<button
-			class="btn sm quiet da-pane-act da-pseudo-refresh"
-			title="Refresh decompilation bypassing cache"
-			aria-label="Refresh decompilation"
-		>
-			<i:refresh/>
-		</button>
-	)
-	.root;
-	ui.on(refresh_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::request_decompile_current(app, id, true);
-	});
-
-	if in_split {
-		let close_btn = ui!(ui, controls =>
-			<button
-				class="btn sm quiet da-pane-act da-pane-close"
-				title="Close split view"
-				aria-label="Close split view"
-			>
-				<i:x/>
-			</button>
-		)
-		.root;
-		ui.on(close_btn, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			super::close_split(app, id);
-		});
-	}
 }
 
 fn open_surface_picker(app: &mut Tern, id: u64, in_split_slot: bool, x: f32, y: f32) {
-	let items: Vec<MenuItem<Tern>> = StageSurface::ALL
+	let items: Vec<MenuItem> = StageSurface::ALL
 		.into_iter()
 		.map(|surface| {
 			let is_cur = surface == StageSurface::Pseudo;
 			let mut item = MenuItem::new(surface.label()).checked(is_cur);
-			item = item.on_click(move |app: &mut Tern| {
-				if in_split_slot {
-					super::set_split_surface(app, id, surface);
-				} else {
-					super::set_primary_surface(app, id, surface);
-				}
+			item = item.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					if in_split_slot {
+						super::set_split_surface(app, id, surface);
+					} else {
+						super::set_primary_surface(app, id, surface);
+					}
+				});
 			});
 			item
 		})
@@ -389,406 +969,18 @@ fn open_surface_picker(app: &mut Tern, id: u64, in_split_slot: bool, x: f32, y: 
 	view_menus::open_at(app, x, y, items);
 }
 
-fn render_body(
-	ui: &mut Ui<Tern>,
-	root: NodeId,
-	body: NodeId,
-	view: &DisasmView,
-	block: &DisasmBlock,
-	id: u64,
-	notice_collapsed: bool,
-) {
-	ui.clear_children(body);
-
-	if let Some(loading_ea) = view.pseudo.loading_ea {
-		let msg = format!("Decompiling {}…", view.fmt_ea(loading_ea));
-		ui!(ui, body =>
-			<div class="da-pseudo-empty">
-				<span class="da-spinner"/>
-				<span class="da-pseudo-empty-msg">{msg}</span>
-			</div>
-		);
-		return;
-	}
-
-	let Some(func) = &view.pseudo.func else {
-		render_empty(ui, body, view, block, id);
-		return;
-	};
-
-	if let Some(notice) = func.notice.as_deref().filter(|s| !s.is_empty()) {
-		let summary = if notice_collapsed {
-			let first = notice.lines().next().unwrap_or(notice);
-			let short = if first.chars().count() > 72 {
-				let s: String = first.chars().take(71).collect();
-				format!("{s}…")
-			} else {
-				first.to_owned()
-			};
-			format!("Diagnostic: {short}")
-		} else {
-			notice.to_owned()
-		};
-		let toggle_lbl = if notice_collapsed {
-			"Show ▸"
-		} else {
-			"Hide ▾"
-		};
-		let n = ui!(ui, body =>
-			<div class="da-pseudo-notice" class:is-collapsed={notice_collapsed} role="status">
-				<span class="da-pseudo-notice-ico"><i:info/></span>
-				<span class="da-pseudo-notice-txt">{summary}</span>
-				<button ref=toggle_btn class="btn sm quiet da-pane-act" title="Toggle decompiler diagnostic">
-					{toggle_lbl}
-				</button>
-			</div>
-		);
-		ui.on(n.toggle_btn, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			if let Some(dom) = app.ui.state_mut::<PseudoDom>(root) {
-				dom.notice_collapsed = !dom.notice_collapsed;
-			}
-			if let Some(v) = app.stage.disasm_mut(id) {
-				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
-			}
-			app.render();
-		});
-	}
-
-	if func.lines.is_empty() {
-		render_no_lines_cta(ui, body, view, block, id, func);
-		return;
-	}
-
-	let code = ui!(ui, body => <div class="da-pseudo-code"/>).root;
-	let mut first_synced: Option<NodeId> = None;
-	let mut active_row_node: Option<NodeId> = None;
-
-	for line in &func.lines {
-		let line_no = line.line;
-		let line_ea = resolve_line_ea(func, line_no, line.ea);
-		let is_sync = view.pseudo.synced_lines.contains(&line_no);
-		let is_active = view.pseudo.active_line == Some(line_no);
-
-		let row = ui!(ui, code =>
-			<div class="da-pseudo-line" class:is-sync={is_sync} class:is-active={is_active}>
-				<span class="da-pseudo-ln">{format!("{:>4}", line_no + 1)}</span>
-				<span ref=tokens class="da-pseudo-tokens"/>
-			</div>
-		);
-		if is_sync && first_synced.is_none() {
-			first_synced = Some(row.root);
-		}
-		if is_active {
-			active_row_node = Some(row.root);
-		}
-
-		for tok in &line.tokens {
-			let tok_lvar = resolve_token_lvar(func, tok);
-			let is_active_hl = tok
-				.ident
-				.as_deref()
-				.is_some_and(|i| view.pseudo.highlight.as_deref() == Some(i))
-				|| tok_lvar
-					.as_deref()
-					.is_some_and(|lv| view.selected_lvar.as_deref() == Some(lv));
-			let is_locked_hl = is_token_locked(view, tok, tok_lvar.as_deref());
-			let is_hl = is_active_hl || is_locked_hl;
-			let is_link = tok.target.is_some();
-			let tk_cls = token_class(tok.kind);
-
-			let span = ui!(ui, row.tokens =>
-				<span
-					class="da-tk"
-					class={tk_cls}
-					class:is-hl={is_hl}
-					class:is-hl-lock={is_locked_hl}
-					class:is-link={is_link}
-				>
-					{tok.text.clone()}
-				</span>
-			)
-			.root;
-
-			let ident = tok.ident.clone();
-			let target = tok.target;
-			let kind = tok.kind;
-			let tok_text = tok.text.clone();
-			let lvar_for_click = tok_lvar.clone();
-			let lvar_for_ctx = tok_lvar;
-			let clickable = !tok_text.trim().is_empty();
-
-			if clickable {
-				let ident_click = ident.clone();
-				ui.on(span, EventKind::Click, move |app: &mut Tern, ev| {
-					ev.stop();
-					let next_hl = ident_click.as_ref().and_then(|ident_key| {
-						app.stage
-							.disasm(id)
-							.and_then(|v| v.pseudo.highlight.as_deref())
-							.is_none_or(|cur| cur != ident_key.as_str())
-							.then(|| ident_key.clone())
-					});
-					let focus_node = if let Some(v) = app.stage.disasm_mut(id) {
-						v.selected_lvar = lvar_for_click.clone();
-						v.pseudo.active_line = Some(line_no);
-						v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
-						Some(v.pseudo.root.unwrap_or(v.root))
-					} else {
-						None
-					};
-					if let Some(n) = focus_node {
-						app.ui.focus(n);
-					}
-					if ident_click.is_some() {
-						super::set_highlight(app, id, next_hl);
-					}
-					if let Some(ea) = line_ea {
-						super::sync_ea(app, id, ea);
-					} else {
-						app.render();
-					}
-				});
-
-				ui.on(span, EventKind::PointerDown, move |app: &mut Tern, ev| {
-					if ev.button != PointerButton::Secondary {
-						return;
-					}
-					ev.stop();
-					ev.prevent();
-					let focus_node = if let Some(v) = app.stage.disasm_mut(id) {
-						v.selected_lvar = lvar_for_ctx.clone();
-						v.pseudo.active_line = Some(line_no);
-						v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
-						Some(v.pseudo.root.unwrap_or(v.root))
-					} else {
-						None
-					};
-					if let Some(n) = focus_node {
-						app.ui.focus(n);
-					}
-					if let Some(ea) = line_ea {
-						super::sync_ea(app, id, ea);
-					}
-					super::menus::pseudo_line(
-						app,
-						id,
-						ev.x,
-						ev.y,
-						line_ea,
-						Some(tok_text.as_str()),
-						Some(kind),
-						target,
-					);
-				});
-			}
-
-			if let Some(target_ea) = target {
-				ui.on(span, EventKind::DblClick, move |app: &mut Tern, ev| {
-					ev.stop();
-					super::jump_to(app, id, target_ea);
-				});
-			}
-		}
-
-		ui.on(row.root, EventKind::Click, move |app: &mut Tern, _| {
-			let focus_node = if let Some(v) = app.stage.disasm_mut(id) {
-				v.selected_lvar = None;
-				v.pseudo.active_line = Some(line_no);
-				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
-				Some(v.pseudo.root.unwrap_or(v.root))
-			} else {
-				None
-			};
-			if let Some(n) = focus_node {
-				app.ui.focus(n);
-			}
-			if let Some(ea) = line_ea {
-				super::sync_ea(app, id, ea);
-			} else {
-				app.render();
-			}
-		});
-
-		ui.on(row.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			if ev.button != PointerButton::Secondary {
-				return;
-			}
-			ev.stop();
-			ev.prevent();
-			let focus_node = if let Some(v) = app.stage.disasm_mut(id) {
-				v.selected_lvar = None;
-				v.pseudo.active_line = Some(line_no);
-				v.pseudo.rev = v.pseudo.rev.wrapping_add(1);
-				Some(v.pseudo.root.unwrap_or(v.root))
-			} else {
-				None
-			};
-			if let Some(n) = focus_node {
-				app.ui.focus(n);
-			}
-			if let Some(ea) = line_ea {
-				super::sync_ea(app, id, ea);
-			}
-			super::menus::pseudo_line(app, id, ev.x, ev.y, line_ea, None, None, None);
-		});
-	}
-
-	if let Some(scroll_node) = active_row_node.or(first_synced) {
-		ui.scroll_into_view_within(scroll_node, body, ScrollBlock::Nearest);
-	}
-}
-
-fn render_no_lines_cta(
-	ui: &mut Ui<Tern>,
-	body: NodeId,
-	view: &DisasmView,
-	block: &DisasmBlock,
-	id: u64,
-	func: &DecompiledFunc,
-) {
-	let ea = if func.func_ea != 0 {
-		func.func_ea
-	} else {
-		view.current_func_ea.unwrap_or(view.cursor_ea)
-	};
-	let ea_label = if ea != 0 {
-		view.fmt_ea(ea)
-	} else {
-		String::from("cursor")
-	};
-	let il_create = block.il_level.clone();
-	let show_create = ea != 0 && view.current_func_ea.is_none();
-	let r = ui!(ui, body =>
-		<div class="da-pseudo-empty">
-			<span class="da-pseudo-empty-msg">
-				{"No pseudocode lines returned for this function."}
-			</span>
-			<div class="da-pseudo-empty-acts">
-				<button
-					ref=create_btn
-					class="btn sm tint"
-					class:hidden={!show_create}
-					title="Create a function at the current address and decompile it (P)"
-				>{format!("Create function at {ea_label} (P)")}</button>
-				<button
-					ref=decomp_btn
-					class="btn sm quiet"
-					title="Decompile function (F5)"
-				>{"Decompile (F5)"}</button>
-			</div>
-		</div>
-	);
-	ui.set_attr(r.decomp_btn, "disabled", ea == 0);
-	if show_create {
-		ui.on(r.create_btn, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			super::submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
-			super::request_decompile(app, id, ea, il_create.clone());
-			app.render();
-		});
-	}
-	ui.on(r.decomp_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::request_decompile_current(app, id, true);
-	});
-}
-
-fn render_empty(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, block: &DisasmBlock, id: u64) {
-	match &view.phase {
-		BackendPhase::Fallback(_) => {
-			ui!(ui, body =>
-				<div class="da-pseudo-empty">
-					<span class="da-pseudo-empty-msg">
-						{"Decompilation requires an active IDA, Ghidra, or Binary Ninja backend."}
-					</span>
-				</div>
-			);
-		},
-		BackendPhase::Starting | BackendPhase::Working(_) => {
-			ui!(ui, body =>
-				<div class="da-pseudo-empty">
-					<span class="da-spinner"/>
-					<span class="da-pseudo-empty-msg">{"Waiting for backend analysis…"}</span>
-				</div>
-			);
-		},
-		BackendPhase::Ready => {
-			if let Some(fea) = view.current_func_ea {
-				let il = block.il_level.clone();
-				let r = ui!(ui, body =>
-					<div class="da-pseudo-empty">
-						<span class="da-pseudo-empty-msg">
-							{format!("Ready to decompile {}", view.fmt_ea(fea))}
-						</span>
-						<div class="da-pseudo-empty-acts">
-							<button ref=btn class="btn sm tint" title="Decompile function (F5)">
-								{"Decompile (F5)"}
-							</button>
-						</div>
-					</div>
-				);
-				ui.on(r.btn, EventKind::Click, move |app: &mut Tern, ev| {
-					ev.stop();
-					super::request_decompile(app, id, fea, il.clone());
-					app.render();
-				});
-			} else if view.cursor_ea != 0 {
-				let ea = view.cursor_ea;
-				let ea_label = view.fmt_ea(ea);
-				let il_create = block.il_level.clone();
-				let il_decomp = block.il_level.clone();
-				let r = ui!(ui, body =>
-					<div class="da-pseudo-empty">
-						<span class="da-pseudo-empty-msg">
-							{format!("No function defined at {ea_label}.")}
-						</span>
-						<div class="da-pseudo-empty-acts">
-							<button
-								ref=create_btn
-								class="btn sm tint"
-								title="Create a function at the current address and decompile it (P)"
-							>{format!("Create function at {ea_label} (P)")}</button>
-							<button
-								ref=decomp_btn
-								class="btn sm quiet"
-								title="Attempt decompilation at the current address (F5)"
-							>{"Decompile (F5)"}</button>
-						</div>
-					</div>
-				);
-				ui.on(r.create_btn, EventKind::Click, move |app: &mut Tern, ev| {
-					ev.stop();
-					super::submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
-					super::request_decompile(app, id, ea, il_create.clone());
-					app.render();
-				});
-				ui.on(r.decomp_btn, EventKind::Click, move |app: &mut Tern, ev| {
-					ev.stop();
-					super::request_decompile(app, id, ea, il_decomp.clone());
-					app.render();
-				});
-			} else {
-				ui!(ui, body =>
-					<div class="da-pseudo-empty">
-						<span class="da-pseudo-empty-msg">{"Select a function to decompile."}</span>
-					</div>
-				);
-			}
-		},
-	}
-}
-
 fn active_func_ea(app: &Tern, id: u64) -> Option<u64> {
-	app.stage.disasm(id).and_then(|v| {
-		v.pseudo
-			.func
-			.as_ref()
-			.map(|f| f.func_ea)
-			.filter(|&ea| ea != 0)
-			.or(v.current_func_ea)
-			.or_else(|| (v.cursor_ea != 0).then_some(v.cursor_ea))
-	})
+	app.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			v.pseudo
+				.func
+				.as_ref()
+				.map(|f| f.func_ea)
+				.filter(|&ea| ea != 0)
+				.or(v.current_func_ea)
+				.or_else(|| (v.cursor_ea != 0).then_some(v.cursor_ea))
+		})
 }
 
 fn resolve_line_ea(func: &DecompiledFunc, line_no: u32, primary: Option<u64>) -> Option<u64> {
@@ -848,7 +1040,7 @@ fn resolve_selected_lvar(view: &DisasmView, func: &DecompiledFunc) -> Option<Str
 
 fn open_rename_for_selection(app: &mut Tern, id: u64) -> bool {
 	let modal = {
-		let Some(view) = app.stage.disasm(id) else {
+		let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) else {
 			return false;
 		};
 		let Some(func) = &view.pseudo.func else {
@@ -876,7 +1068,7 @@ fn open_rename_for_selection(app: &mut Tern, id: u64) -> bool {
 
 fn open_retype_for_selection(app: &mut Tern, id: u64) -> bool {
 	let modal = {
-		let Some(view) = app.stage.disasm(id) else {
+		let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) else {
 			return false;
 		};
 		let Some(func) = &view.pseudo.func else {
@@ -903,11 +1095,15 @@ fn open_retype_for_selection(app: &mut Tern, id: u64) -> bool {
 }
 
 fn open_map_lvar_for_selection(app: &mut Tern, id: u64) -> bool {
-	let Some((func_ea, src_name)) = app.stage.disasm(id).and_then(|view| {
-		let func = view.pseudo.func.as_ref()?;
-		let name = resolve_selected_lvar(view, func)?;
-		Some((func.func_ea, name))
-	}) else {
+	let Some((func_ea, src_name)) = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|view| {
+			let func = view.pseudo.func.as_ref()?;
+			let name = resolve_selected_lvar(view, func)?;
+			Some((func.func_ea, name))
+		})
+	else {
 		return false;
 	};
 	super::open_modal(app, id, ActiveModal::MapLvar { func_ea, src_name, selected: 0 });
@@ -915,16 +1111,20 @@ fn open_map_lvar_for_selection(app: &mut Tern, id: u64) -> bool {
 }
 
 fn open_comment_for_active_line(app: &mut Tern, id: u64) -> bool {
-	let Some(ea) = app.stage.disasm(id).and_then(|view| {
-		let func = view.pseudo.func.as_ref()?;
-		let line_ea = view.pseudo.active_line.and_then(|ln| {
-			let line = func.lines.iter().find(|l| l.line == ln);
-			resolve_line_ea(func, ln, line.and_then(|l| l.ea))
-		});
-		line_ea
-			.or_else(|| (view.cursor_ea != 0).then_some(view.cursor_ea))
-			.or_else(|| (func.func_ea != 0).then_some(func.func_ea))
-	}) else {
+	let Some(ea) = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|view| {
+			let func = view.pseudo.func.as_ref()?;
+			let line_ea = view.pseudo.active_line.and_then(|ln| {
+				let line = func.lines.iter().find(|l| l.line == ln);
+				resolve_line_ea(func, ln, line.and_then(|l| l.ea))
+			});
+			line_ea
+				.or_else(|| (view.cursor_ea != 0).then_some(view.cursor_ea))
+				.or_else(|| (func.func_ea != 0).then_some(func.func_ea))
+		})
+	else {
 		return false;
 	};
 	super::open_comment_modal(app, id, ea, "pseudo");
@@ -933,7 +1133,10 @@ fn open_comment_for_active_line(app: &mut Tern, id: u64) -> bool {
 
 fn step_pseudo_line(app: &mut Tern, id: u64, delta: i32) -> bool {
 	let next_ea = {
-		let Some(view) = app.stage.disasm_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)
+		else {
 			return false;
 		};
 		let Some(func) = &view.pseudo.func else {
@@ -976,29 +1179,32 @@ fn step_pseudo_line(app: &mut Tern, id: u64, delta: i32) -> bool {
 }
 
 fn jump_to_active_target(app: &mut Tern, id: u64) -> bool {
-	let target_ea = app.stage.disasm(id).and_then(|view| {
-		let func = view.pseudo.func.as_ref()?;
-		let line = view
-			.pseudo
-			.active_line
-			.and_then(|ln| func.lines.iter().find(|l| l.line == ln))
-			.or_else(|| {
-				func
-					.lines
+	let target_ea = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|view| {
+			let func = view.pseudo.func.as_ref()?;
+			let line = view
+				.pseudo
+				.active_line
+				.and_then(|ln| func.lines.iter().find(|l| l.line == ln))
+				.or_else(|| {
+					func
+						.lines
+						.iter()
+						.find(|l| view.pseudo.synced_lines.contains(&l.line))
+				})?;
+			if let Some(hl) = view.pseudo.highlight.as_deref()
+				&& let Some(t) = line
+					.tokens
 					.iter()
-					.find(|l| view.pseudo.synced_lines.contains(&l.line))
-			})?;
-		if let Some(hl) = view.pseudo.highlight.as_deref()
-			&& let Some(t) = line
-				.tokens
-				.iter()
-				.find(|tok| tok.ident.as_deref() == Some(hl) && tok.target.is_some())
-				.and_then(|tok| tok.target)
-		{
-			return Some(t);
-		}
-		line.tokens.iter().find_map(|tok| tok.target)
-	});
+					.find(|tok| tok.ident.as_deref() == Some(hl) && tok.target.is_some())
+					.and_then(|tok| tok.target)
+			{
+				return Some(t);
+			}
+			line.tokens.iter().find_map(|tok| tok.target)
+		});
 	let Some(dst) = target_ea else {
 		return false;
 	};

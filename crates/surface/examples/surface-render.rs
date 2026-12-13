@@ -24,7 +24,7 @@ use stencil_surface::{
 	Chat, ChatWidth, Env, Hosts, Intro, Output, Place, Tags, View, view::TAB_WIDTH,
 };
 use stencil_term::{Config, Screen};
-use stencil_ui::{HasUi, NodeId, NodeKind, Plugin, Tag, Ui, gfx};
+use stencil_ui::{Document, NodeId, NodeKind, Plugin, Tag, gfx};
 
 /// `--help`: the options and the input language.
 const USAGE: &str = r#"surface-render [options] FILE...
@@ -104,13 +104,7 @@ body{margin:0;background:var(--panel)}
 /// The render's app.
 struct App {
 	/// Its UI.
-	ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	ui: Document,
 }
 
 /// Parsed command line.
@@ -339,11 +333,13 @@ fn draw(
 	// A fresh document mints its own glyph and layer keys.
 	gfx.renderer.reset_caches();
 	<stencil_effects::Effects as Plugin>::register();
-	let mut app = App { ui: Ui::new() };
+	let mut app = App { ui: Document::new() };
 	let ui = &mut app.ui;
+	<stencil_effects::Effects as Plugin>::install(ui);
 	stencil_kit::install(ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 	stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
 	<stencil_markdown_view::Markdown as Plugin>::register();
+	<stencil_markdown_view::Markdown as Plugin>::install(ui);
 	<stencil_model::Models as Plugin>::register();
 	<stencil_model::Models as Plugin>::install(ui);
 	<stencil_ui_loaders::Files as Plugin>::install(ui);
@@ -369,7 +365,7 @@ fn draw(
 	let pane = ui.create(Tag::Div);
 	ui.add_class(pane, "pane");
 	ui.append(body, pane);
-	let host = |ui: &mut Ui<App>, class: &str| {
+	let host = |ui: &mut Document, class: &str| {
 		let el = ui.create(Tag::Div);
 		ui.add_class(el, class);
 		ui.append(pane, el);
@@ -440,11 +436,11 @@ fn draw(
 	}
 	view.tick(&mut app.ui, now + 1_500.0);
 	app.ui.update(now);
-	if app.ui.rect(dock).h > 0.0 {
+	if app.ui.rect(dock).raw().h > 0.0 {
 		app.ui.add_class(dock, "filled");
 		app.ui.update(now);
 	}
-	let page = app.ui.rect(pane);
+	let page = app.ui.rect(pane).raw();
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "page height in px")]
 	let height = (page.y + page.h).ceil().max(1.0) as u32;
 	#[expect(clippy::cast_precision_loss, reason = "small page sizes")]
@@ -476,7 +472,7 @@ fn settle_images(app: &mut App, view: &View) {
 	while view.pending_images() {
 		let now = app.ui.now + 16.0;
 		app.ui.update(now);
-		stencil_ui::run_callbacks(app);
+		app.ui.run_callbacks();
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}
 }
@@ -491,7 +487,7 @@ fn shoot(
 ) -> Result<(), String> {
 	if stencil_highlight::settle() {
 		app.ui.update(now);
-		stencil_ui::run_callbacks(app);
+		app.ui.run_callbacks();
 	}
 	let ui = &mut app.ui;
 	ui.update(now + 1_500.0);
@@ -513,7 +509,7 @@ fn shoot(
 
 /// Writes `node` and its subtree as indented HTML: tag, classes, attributes,
 /// text (shortened).
-fn outline(ui: &Ui<App>, node: NodeId, depth: usize, out: &mut String) {
+fn outline(ui: &Document, node: NodeId, depth: usize, out: &mut String) {
 	/// Longest text shown (chars).
 	const TEXT: usize = 72;
 	let n = ui.node(node);

@@ -17,7 +17,7 @@
 //! A tap on a header sorts by it (ascending, then descending; numbers as
 //! numbers); a long press offers Copy column and Hide (and Show all
 //! columns once one is hidden). A tap on a row hands its record to the host
-//! ([`EditorHost::record`]), which edits it as a record; the pill's `+`
+//! ([`EditorAction::Record`]), which edits it as a record; the pill's `+`
 //! appends an empty record and hands that over. Edits go through the
 //! document as one undoable edit each ([`set_field`], [`add_row`]), quoted
 //! as the format needs; the table follows the text it shows.
@@ -26,17 +26,17 @@
 //! doubled quotes, separators and line breaks inside them, CRLF or LF line
 //! ends, ragged rows. The first record names the columns.
 
-use std::{borrow::Cow, cmp::Ordering, ops::Range};
+use std::{borrow::Cow, cmp::Ordering, ops::Range, rc::Rc};
 
 use stencil_code::{Document, Feel};
 use stencil_icons::Icon;
-use stencil_kit::MenuItem;
 use stencil_textbuf::{ChangeSet, EditKind};
 use stencil_ui::{
-	EventKind, Items, NodeId, PointerButton, ScrollBlock, Tag, Ui, css::Property as P, ui,
+	Document as UiDocument, EventKind, Items, NodeId, PointerButton, ScrollBlock, Tag,
+	css::Property as P, ui,
 };
 
-use crate::host::{EditorHost, EditorMut};
+use crate::host::{EditorAction, FileHandle, PopupItem, open_popup, with_state};
 
 /// A row's height (px): a finger's.
 const ROW: f32 = 44.0;
@@ -279,87 +279,136 @@ fn tall(text: &str) -> bool {
 	text.contains('\n')
 }
 
-/// Block `id`'s table view (see the module docs).
-pub struct TableView {
-	/// The host's block id.
-	id:      u64,
+/// A mounted [`TableView`] stored on its `.ed-tbl` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TableHandle {
+	root: NodeId,
+}
+
+impl TableHandle {
+	/// Wraps an already-mounted `.ed-tbl` root node.
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
 	/// `.ed-tbl`.
-	root:    NodeId,
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Returns a read borrow of the table view, when mounted.
+	#[must_use]
+	pub fn get(self, doc: &UiDocument) -> Option<&TableView> {
+		doc.state::<TableView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and table view.
+	pub fn with<R>(
+		self,
+		doc: &mut UiDocument,
+		f: impl FnOnce(&mut UiDocument, &mut TableView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
+/// File block's phone table view (see the module docs).
+pub struct TableView {
+	/// The owning `.ed` file block root.
+	file_root: NodeId,
+	/// `.ed-tbl`.
+	root:      NodeId,
 	/// `.tb-find`.
-	find:    NodeId,
+	find:      NodeId,
 	/// The filter field.
-	find_in: NodeId,
+	find_in:   NodeId,
 	/// `.tb-find-n`: how many rows the filter leaves.
-	find_n:  NodeId,
+	find_n:    NodeId,
 	/// `.tb-head`.
-	head:    NodeId,
+	head:      NodeId,
 	/// `.tb-rows`, the virtual container.
-	rows:    NodeId,
+	rows:      NodeId,
 	/// The pill's `+`.
-	add:     NodeId,
+	add:       NodeId,
 	/// The separator.
-	sep:     u8,
+	sep:       u8,
 	/// The document version shown.
-	seen:    Option<u64>,
+	seen:      Option<u64>,
 	/// The records; the first names the columns.
-	records: Vec<Record>,
+	records:   Vec<Record>,
 	/// How many columns (the widest record's).
-	cols:    usize,
+	cols:      usize,
 	/// The columns' widths (px).
-	widths:  Vec<f32>,
+	widths:    Vec<f32>,
 	/// Columns hidden from the header's menu.
-	hidden:  Vec<bool>,
+	hidden:    Vec<bool>,
 	/// The sort: column, ascending.
-	sort:    Option<(usize, bool)>,
+	sort:      Option<(usize, bool)>,
 	/// The filter.
-	query:   String,
+	query:     String,
 	/// The records shown, in order.
-	shown:   Vec<usize>,
+	shown:     Vec<usize>,
 	/// The record the host edits (its row is marked).
-	open:    Option<usize>,
+	open:      Option<usize>,
 }
 
 impl TableView {
 	/// Mounts the view under `parent` (`.ed-body`), its `+` into the pill's
 	/// end `end`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, end: NodeId) -> Self {
-		let r = ui!(ui, parent =>
+	pub fn mount(
+		ui: &mut UiDocument,
+		parent: NodeId,
+		file_root: NodeId,
+		end: NodeId,
+	) -> TableHandle {
+		let (mut find, mut find_in, mut find_n, mut done_btn, mut head, mut rows) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let root = ui!(retain ui, parent =>
 			<div class="ed-tbl" role="table" aria-label={stencil_i18n::tr!("data_table.region")}>
-				<div ref=find class="tb-find" hidden>
+				<div ref={&mut find} class="tb-find" hidden>
 					<i:search/>
-					<input ref=find_in class="tb-find-in" type="search" autocomplete="off"
-						spellcheck="false" placeholder={stencil_i18n::tr!("data_table.filter")} aria-label={stencil_i18n::tr!("data_table.filter")}
-						on:input={move |app: &mut A, _| filtered(app, id)}/>
-					<span ref=find_n class="tb-find-n"/>
-					<button class="tb-find-done tp-press tp-btn" type="button"
-						on:click={move |app: &mut A, _| close_find(app, id)}>{stencil_i18n::tr!("data_table.done")}</button>
+					<input ref={&mut find_in} class="tb-find-in" type="search" autocomplete="off"
+						spellcheck="false" placeholder={stencil_i18n::tr!("data_table.filter")} aria-label={stencil_i18n::tr!("data_table.filter")}/>
+					<span ref={&mut find_n} class="tb-find-n"/>
+					<button ref={&mut done_btn} class="tb-find-done tp-press tp-btn" type="button">{stencil_i18n::tr!("data_table.done")}</button>
 				</div>
 				<div class="tb-scroll">
-					<div ref=head class="tb-head" role="row"/>
-					<div ref=rows class="tb-rows" role="rowgroup"/>
+					<div ref={&mut head} class="tb-head" role="row"/>
+					<div ref={&mut rows} class="tb-rows" role="rowgroup"/>
 				</div>
 			</div>
 		);
-		let add = ui!(ui, end =>
-			<button class="ed-tb-add tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("data_table.add")} hidden
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| add(app, id)}><i:plus/></button>
-		)
-		.root;
+		ui.on_event(find_in, EventKind::Input, move |ui, _| filtered(ui, root));
+		ui.on_event(done_btn, EventKind::Click, move |ui, _| close_find(ui, root));
+		let add_btn = ui.create(Tag::Button);
+		ui.append(end, add_btn);
+		ui!(patch ui, add_btn =>
+			<button class="ed-tb-add tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("data_table.add")} hidden><i:plus/></button>
+		);
+		ui.on_event(add_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(add_btn, EventKind::Click, move |ui, _| add(ui, file_root, root));
 		if let Some(&first) = ui.children(end).first()
-			&& first != add
+			&& first != add_btn
 		{
-			ui.insert_before(end, add, Some(first));
+			ui.insert_before(end, add_btn, Some(first));
 		}
-		Self {
-			id,
-			root: r.root,
-			find: r.find,
-			find_in: r.find_in,
-			find_n: r.find_n,
-			head: r.head,
-			rows: r.rows,
-			add,
+		let view = Self {
+			file_root,
+			root,
+			find,
+			find_in,
+			find_n,
+			head,
+			rows,
+			add: add_btn,
 			sep: b',',
 			seen: None,
 			records: Vec::new(),
@@ -370,7 +419,13 @@ impl TableView {
 			query: String::new(),
 			shown: Vec::new(),
 			open: None,
-		}
+		};
+		ui.set_items(rows, Items {
+			mount:   Box::new(move |ui, i| mount_row(ui, root, i)),
+			unmount: Box::new(|ui, _, node| ui.remove(node)),
+		});
+		ui.set_state(root, view);
+		TableHandle { root }
 	}
 
 	/// `.ed-tbl`.
@@ -380,13 +435,13 @@ impl TableView {
 
 	/// Shows the table or steps it aside (another mode shows): its `+`
 	/// goes with it.
-	pub fn reveal<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+	pub fn reveal(&self, ui: &mut UiDocument, on: bool) {
 		ui.toggle_class(self.root, "ed-off", !on);
 		ui.set_attr(self.add, "hidden", !on);
 	}
 
 	/// Removes the view and its `+`.
-	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+	pub fn unmount(self, ui: &mut UiDocument) {
 		ui.take_items(self.rows);
 		ui.remove(self.add);
 		ui.remove(self.root);
@@ -424,7 +479,7 @@ impl TableView {
 
 	/// Marks the row of `record` as the one the host edits (`None`: none),
 	/// scrolling it into view.
-	pub fn set_open<A: EditorHost>(&mut self, ui: &mut Ui<A>, record: Option<usize>) {
+	pub fn set_open(&mut self, ui: &mut UiDocument, record: Option<usize>) {
 		if self.open == record {
 			return;
 		}
@@ -448,7 +503,7 @@ impl TableView {
 
 	/// Shows `doc`'s text as a table of `sep`-separated values; cheap when
 	/// it is the version shown.
-	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, sep: u8) {
+	pub fn show(&mut self, ui: &mut UiDocument, doc: &Document, sep: u8) {
 		if self.seen == Some(doc.version) && self.sep == sep {
 			return;
 		}
@@ -474,9 +529,9 @@ impl TableView {
 
 	/// Rebuilds the header and the rows from the records, the sort, the
 	/// filter and the hidden columns.
-	fn relayout<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn relayout(&mut self, ui: &mut UiDocument) {
 		self.shown = order(&self.records, &self.query, self.sort);
-		let id = self.id;
+		let root = self.root;
 		let total = NUM_W
 			+ (0..self.cols)
 				.filter(|&c| !self.hidden[c])
@@ -485,44 +540,42 @@ impl TableView {
 		for node in [self.head, self.rows] {
 			ui.style(node).set(P::MinWidth, total);
 		}
-		ui.clear_children(self.head);
-		ui!(ui, self.head => <span class="tb-hn" role="columnheader" aria-label={stencil_i18n::tr!("data_table.row")}>{stencil_i18n::tr!("data_table.row_number")}</span>);
-		let names = self.columns();
-		for (c, name) in names.iter().enumerate() {
-			if self.hidden[c] {
-				continue;
-			}
-			let arrow = match self.sort {
-				Some((s, true)) if s == c => "↑",
-				Some((s, false)) if s == c => "↓",
-				_ => "",
-			};
-			let sort = match self.sort {
-				Some((s, up)) if s == c => {
-					if up {
-						"ascending"
-					} else {
-						"descending"
-					}
-				},
-				_ => "none",
-			};
-			let h = ui!(ui, self.head =>
-				<button class="tb-h tp-press" type="button" role="columnheader" aria-sort={sort}
-					data-col={c.to_string()}
-					on:click={move |app: &mut A, _| sort_by(app, id, c)}
-					on:pointerdown={move |app: &mut A, ev| {
-						if ev.button == PointerButton::Secondary {
-							header_menu(app, id, c, ev.current);
-						}
-					}}>
-					<span class="tb-hl">{name.as_str()}</span>
-					<span class="tb-ha" aria-hidden="true">{arrow}</span>
-				</button>
-			)
-			.root;
-			ui.style(h).set(P::Width, self.widths[c]);
-		}
+		let headers = self
+			.columns()
+			.into_iter()
+			.enumerate()
+			.filter_map(|(c, name)| {
+				if self.hidden[c] {
+					return None;
+				}
+				let (arrow, sort) = match self.sort {
+					Some((s, true)) if s == c => ("↑", "ascending"),
+					Some((s, false)) if s == c => ("↓", "descending"),
+					_ => ("", "none"),
+				};
+				Some((c, name, arrow, sort))
+			});
+		ui!(patch ui, self.head =>
+			<div class="tb-head" role="row">
+				<span class="tb-hn" role="columnheader" aria-label={stencil_i18n::tr!("data_table.row")}>
+					{stencil_i18n::tr!("data_table.row_number")}
+				</span>
+				for (c, name, arrow, sort) in headers, key = c {
+					<button class="tb-h tp-press" type="button" role="columnheader" aria-sort={sort}
+						data-col={c.to_string()}
+						on:click={move |ui, _| sort_by(ui, root, c)}
+						on:pointerdown={move |ui, ev| {
+							if ev.button == PointerButton::Secondary {
+								header_menu(ui, root, c, ev.current);
+							}
+						}}>
+						<span class="tb-hl">{name}</span>
+						<span class="tb-ha" aria-hidden="true">{arrow}</span>
+					</button>
+				}
+			</div>
+		);
+		self.size_cells(ui, self.head);
 		self.refill(ui);
 		let n = self.shown.len();
 		let all = self.records.len().saturating_sub(1);
@@ -534,11 +587,17 @@ impl TableView {
 		ui.set_text(self.find_n, &count);
 	}
 
-	/// Remounts the rows: the virtual container's items, keyed by record.
-	fn refill<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		ui.take_items(self.rows);
-		ui.clear_items(self.rows);
-		ui.clear_children(self.rows);
+	/// The first cell is the row number; all others follow visible column order.
+	fn size_cells(&self, ui: &mut UiDocument, row: NodeId) {
+		for (i, c) in (0..self.cols).filter(|&c| !self.hidden[c]).enumerate() {
+			let cell = ui.children(row)[i + 1];
+			ui.style(cell).set(P::Width, self.widths[c]);
+		}
+	}
+
+	/// Keep mounted records in sync even when only their displayed position
+	/// changed.
+	fn refill(&self, ui: &mut UiDocument) {
 		let zoom = ui.zoom_of(self.rows);
 		let est = |r: usize| {
 			let two = self.records[r].fields.iter().any(|f| tall(&f.text));
@@ -547,86 +606,73 @@ impl TableView {
 		let shown = &self.shown;
 		ui.sync_items(
 			self.rows,
+			stencil_ui::ItemSelection::Widget,
 			shown.iter().map(|&r| (r as u64, self.seen.unwrap_or(0))),
 			|i, _| est(shown[i]),
 		);
-		let id = self.id;
-		ui.set_items(self.rows, Items {
-			mount:   Box::new(move |app: &mut A, i| mount_row(app, id, i)),
-			unmount: Box::new(|app: &mut A, _, node| app.ui().remove(node)),
-		});
-	}
-
-	/// Builds row `i`'s element (detached).
-	fn row<A: EditorHost>(&self, ui: &mut Ui<A>, i: usize) -> NodeId {
-		let row = ui.create(Tag::Div);
-		ui.add_class(row, "tb-row");
-		ui.add_class(row, "tp-press");
-		ui.set_attr(row, "role", "row");
-		let Some(&record) = self.shown.get(i) else {
-			return row;
-		};
-		let r = &self.records[record];
-		ui.set_attr(row, "data-row", i.to_string());
-		ui.toggle_class(row, "two", r.fields.iter().any(|f| tall(&f.text)));
-		ui.toggle_class(row, "sel", self.open == Some(record));
-		let id = self.id;
-		ui.on(row, EventKind::Click, move |app: &mut A, _| tap_row(app, id, record));
-		let n = (i + 1).to_string();
-		ui!(ui, row => <span class="tb-n" role="rowheader">{n}</span>);
-		for c in 0..self.cols {
-			if self.hidden[c] {
-				continue;
-			}
-			let text = r.value(c);
-			let cell = ui!(ui, row => <span class="tb-c" role="cell"/>).root;
-			ui.style(cell).set(P::Width, self.widths[c]);
-			let mut lines = xutf::lines_str(text, xutf::LineEnds::Lf).map(|line| line.text());
-			let first = lines.next().unwrap_or_default();
-			ui!(ui, cell => <span class="tb-l">{first}</span>);
-			if let Some(second) = lines.next() {
-				let more = lines.next().is_some();
-				let second = if more {
-					format!("{second}…")
-				} else {
-					second.to_owned()
-				};
-				ui!(ui, cell => <span class="tb-l">{second}</span>);
+		for place in 0..ui.children(self.rows).len() {
+			let row = ui.children(self.rows)[place];
+			if let Some(i) = ui.item_index(self.rows, row) {
+				self.patch_row(ui, row, i);
 			}
 		}
-		row
+	}
+
+	/// Patches a virtual row in place, keeping cells keyed by source column.
+	fn patch_row(&self, ui: &mut UiDocument, row: NodeId, i: usize) {
+		let record = self.shown[i];
+		let r = &self.records[record];
+		let file_root = self.file_root;
+		let root = self.root;
+		let cells = (0..self.cols).filter(|&c| !self.hidden[c]).map(|c| {
+			let mut lines = xutf::lines_str(r.value(c), xutf::LineEnds::Lf).map(|line| line.text());
+			let first = lines.next().unwrap_or_default();
+			let second = lines.next().map(|line| {
+				if lines.next().is_some() {
+					Cow::Owned(format!("{line}…"))
+				} else {
+					Cow::Borrowed(line)
+				}
+			});
+			(c, first, second)
+		});
+		ui!(patch ui, row =>
+			<div class="tb-row tp-press" role="row" data-row={i.to_string()}
+				class:two={r.fields.iter().any(|f| tall(&f.text))}
+				class:sel={self.open == Some(record)}
+				on:click={move |ui, _| tap_row(ui, file_root, root, record)}>
+				<span class="tb-n" role="rowheader">{(i + 1).to_string()}</span>
+				for (c, first, second) in cells, key = c {
+					<span class="tb-c" role="cell">
+						<span class="tb-l">{first}</span>
+						if let Some(line) = second {
+							<span class="tb-l">{&*line}</span>
+						}
+					</span>
+				}
+			</div>
+		);
+		self.size_cells(ui, row);
 	}
 
 	/// The pill's Find: the filter field shows and takes the keyboard.
-	pub fn open_find<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn open_find(&self, ui: &mut UiDocument) {
 		ui.remove_attr(self.find, "hidden");
 		ui.add_class(self.root, "finding");
 		ui.focus(self.find_in);
 	}
 }
 
-/// Mounts row `i` of block `id`'s table (the virtual container's builder).
-fn mount_row<A: EditorHost>(app: &mut A, id: u64, i: usize) -> NodeId {
-	if let Some(EditorMut { ui, view, .. }) = app.editor(id)
-		&& let Some(table) = view.table()
-	{
-		return table.row(ui, i);
-	}
-	app.ui().create(Tag::Div)
-}
-
-/// The table of block `id` with its UI, if it shows one.
-fn with<A: EditorHost>(app: &mut A, id: u64, f: impl FnOnce(&mut Ui<A>, &mut TableView)) {
-	if let Some(EditorMut { ui, view, .. }) = app.editor(id)
-		&& let Some(table) = view.table_mut()
-	{
-		f(ui, table);
-	}
+/// Mounts row `i` of table `root` (the virtual container's builder).
+fn mount_row(ui: &mut UiDocument, root: NodeId, i: usize) -> NodeId {
+	let row = ui.create(Tag::Div);
+	with_state::<TableView, _>(ui, root, |ui, t| t.patch_row(ui, row, i));
+	row
 }
 
 /// A tap on header `col`: sorts by it, ascending first, then flipping.
-fn sort_by<A: EditorHost>(app: &mut A, id: u64, col: usize) {
-	with(app, id, |ui, t| {
+fn sort_by(ui: &mut UiDocument, root: NodeId, col: usize) {
+	with_state::<TableView, _>(ui, root, |ui, t| {
 		t.sort = match t.sort {
 			Some((c, up)) if c == col => Some((col, !up)),
 			_ => Some((col, true)),
@@ -634,22 +680,29 @@ fn sort_by<A: EditorHost>(app: &mut A, id: u64, col: usize) {
 		tracing::debug!(col, sort = ?t.sort, "table sorted");
 		t.relayout(ui);
 	});
-	app.feel(Feel::Selection);
+	ui.emit(root, EditorAction::Feel(Feel::Selection));
 }
 
 /// A long press on header `col` (`invoker`): Copy column, Hide, and Show
 /// all columns once one is hidden.
-fn header_menu<A: EditorHost>(app: &mut A, id: u64, col: usize, invoker: NodeId) {
-	let Some((visible, hidden)) = app.editor(id).and_then(|e| {
-		e.view
-			.table()
-			.map(|t| (t.hidden.iter().filter(|h| !**h).count(), t.hidden.contains(&true)))
-	}) else {
+fn header_menu(ui: &mut UiDocument, root: NodeId, col: usize, invoker: NodeId) {
+	let Some((visible, hidden)) = ui
+		.state::<TableView>(root)
+		.map(|t| (t.hidden.iter().filter(|h| !**h).count(), t.hidden.contains(&true)))
+	else {
 		return;
 	};
-	let mut items = vec![MenuItem::new(stencil_i18n::tr!("data_table.copy_column")).on_click(
-		move |app: &mut A| {
-			with(app, id, |ui, t| {
+	let mut items = vec![PopupItem::Row {
+		label:    stencil_i18n::tr!("data_table.copy_column").into_owned(),
+		detail:   None,
+		keys:     None,
+		icon:     None,
+		checked:  None,
+		radio:    false,
+		disabled: false,
+		danger:   false,
+		on_click: Rc::new(move |ui| {
+			with_state::<TableView, _>(ui, root, |ui, t| {
 				let mut text = String::new();
 				for &r in std::iter::once(&0).chain(t.shown.iter()) {
 					if let Some(rec) = t.records.get(r) {
@@ -659,53 +712,69 @@ fn header_menu<A: EditorHost>(app: &mut A, id: u64, col: usize, invoker: NodeId)
 				}
 				ui.copy(text);
 			});
-		},
-	)];
+		}),
+	}];
 	if visible > 1 {
-		items.push(MenuItem::new(stencil_i18n::tr!("data_table.hide")).on_click(
-			move |app: &mut A| {
-				with(app, id, |ui, t| {
+		items.push(PopupItem::Row {
+			label:    stencil_i18n::tr!("data_table.hide").into_owned(),
+			detail:   None,
+			keys:     None,
+			icon:     None,
+			checked:  None,
+			radio:    false,
+			disabled: false,
+			danger:   false,
+			on_click: Rc::new(move |ui| {
+				with_state::<TableView, _>(ui, root, |ui, t| {
 					t.hidden[col] = true;
 					if t.sort.is_some_and(|(c, _)| c == col) {
 						t.sort = None;
 					}
 					t.relayout(ui);
 				});
-			},
-		));
+			}),
+		});
 	}
 	if hidden {
-		items.push(MenuItem::new(stencil_i18n::tr!("data_table.show_columns")).on_click(
-			move |app: &mut A| {
-				with(app, id, |ui, t| {
+		items.push(PopupItem::Row {
+			label:    stencil_i18n::tr!("data_table.show_columns").into_owned(),
+			detail:   None,
+			keys:     None,
+			icon:     None,
+			checked:  None,
+			radio:    false,
+			disabled: false,
+			danger:   false,
+			on_click: Rc::new(move |ui| {
+				with_state::<TableView, _>(ui, root, |ui, t| {
 					t.hidden.iter_mut().for_each(|h| *h = false);
 					t.relayout(ui);
 				});
-			},
-		));
+			}),
+		});
 	}
-	let rect = app.ui().rect(invoker);
-	app.feel(Feel::Medium);
-	app.popup(id, rect.x, rect.y + rect.h + 4.0, invoker, items);
+	let rect = ui.rect(invoker).raw();
+	ui.emit(root, EditorAction::Feel(Feel::Medium));
+	open_popup(ui, root, rect.x, rect.y + rect.h + 4.0, Some(invoker), items);
 }
 
 /// A tap on the row of `record`: the host edits it as a record.
-fn tap_row<A: EditorHost>(app: &mut A, id: u64, record: usize) {
-	with(app, id, |ui, t| t.set_open(ui, Some(record)));
-	app.record(id, record);
+fn tap_row(ui: &mut UiDocument, file_root: NodeId, root: NodeId, record: usize) {
+	with_state::<TableView, _>(ui, root, |ui, t| t.set_open(ui, Some(record)));
+	ui.emit(file_root, EditorAction::Record(record));
 }
 
 /// The filter field changed: the rows follow.
-fn filtered<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, t| {
+fn filtered(ui: &mut UiDocument, root: NodeId) {
+	with_state::<TableView, _>(ui, root, |ui, t| {
 		t.query = ui.input_value(t.find_in).to_owned();
 		t.relayout(ui);
 	});
 }
 
 /// The filter's Done: it clears and goes.
-fn close_find<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, t| {
+fn close_find(ui: &mut UiDocument, root: NodeId) {
+	with_state::<TableView, _>(ui, root, |ui, t| {
 		ui.set_attr(t.find, "hidden", true);
 		ui.remove_class(t.root, "finding");
 		ui.set_input_value(t.find_in, "");
@@ -720,56 +789,64 @@ fn close_find<A: EditorHost>(app: &mut A, id: u64) {
 }
 
 /// The pill's `+`: appends an empty record and hands it to the host.
-fn add<A: EditorHost>(app: &mut A, id: u64) {
-	if let Some(record) = add_row(app, id) {
-		with(app, id, |ui, t| t.set_open(ui, Some(record)));
-		app.record(id, record);
+fn add(ui: &mut UiDocument, file_root: NodeId, root: NodeId) {
+	if let Some(record) = add_row(ui, file_root) {
+		with_state::<TableView, _>(ui, root, |ui, t| t.set_open(ui, Some(record)));
+		ui.emit(file_root, EditorAction::Record(record));
 	}
 }
 
-/// Sets value `col` of record `record` of block `id`'s table to `value`,
-/// quoted as needed, as one undoable edit of its document; false when
+/// Sets value `col` of record `record` of file block `file_root`'s table to
+/// `value`, quoted as needed, as one undoable edit of its document; false when
 /// there was nothing to change.
-pub fn set_field<A: EditorHost>(
-	app: &mut A,
-	id: u64,
+pub fn set_field(
+	ui: &mut UiDocument,
+	file_root: NodeId,
 	record: usize,
 	col: usize,
 	value: &str,
 ) -> bool {
-	let edit = {
-		let Some(EditorMut { view, doc: Some(doc), .. }) = app.editor(id) else {
-			return false;
-		};
-		let sep = view.table().map_or(b',', TableView::sep);
-		let text = doc.text.text(0..doc.text.len());
-		field_edit(&text, sep, record, col, value).map(|(range, s)| (doc.text.len(), range, s))
-	};
+	let sep = FileHandle::from_root(file_root)
+		.view(ui)
+		.and_then(|v| v.table())
+		.and_then(|t| t.get(ui))
+		.map_or(b',', TableView::sep);
+	let edit = FileHandle::from_root(file_root)
+		.with(ui, |_, _, doc| {
+			let doc = doc?;
+			let text = doc.text.text(0..doc.text.len());
+			field_edit(&text, sep, record, col, value).map(|(range, s)| (doc.text.len(), range, s))
+		})
+		.flatten();
 	let Some((len, range, s)) = edit else {
 		return false;
 	};
 	tracing::debug!(record, col, "table value edited");
-	crate::host::apply_edit(app, id, ChangeSet::replace(len, range, s), EditKind::Other);
+	crate::host::apply_edit(ui, file_root, ChangeSet::replace(len, range, s), EditKind::Other);
 	true
 }
 
-/// Appends an empty record to block `id`'s table as one undoable edit;
-/// returns its record number.
-pub fn add_row<A: EditorHost>(app: &mut A, id: u64) -> Option<usize> {
-	let (len, at, s, record) = {
-		let EditorMut { view, doc: Some(doc), .. } = app.editor(id)? else {
-			return None;
-		};
-		if doc.read_only() {
-			return None;
-		}
-		let t = view.table()?;
-		let text = doc.text.text(0..doc.text.len());
-		let (at, s) = row_edit(&text, t.sep, t.cols.max(1));
-		(doc.text.len(), at, s, parse(&text, t.sep).len())
-	};
+/// Appends an empty record to file block `file_root`'s table as one undoable
+/// edit; returns its record number.
+pub fn add_row(ui: &mut UiDocument, file_root: NodeId) -> Option<usize> {
+	let (sep, cols) = FileHandle::from_root(file_root)
+		.view(ui)
+		.and_then(|v| v.table())
+		.and_then(|t| t.get(ui))
+		.map(|t| (t.sep, t.cols.max(1)))?;
+	let (len, at, s, record) = FileHandle::from_root(file_root)
+		.with(ui, |_, _, doc| {
+			let doc = doc?;
+			if doc.read_only() {
+				return None;
+			}
+			let text = doc.text.text(0..doc.text.len());
+			let (at, s) = row_edit(&text, sep, cols);
+			Some((doc.text.len(), at, s, parse(&text, sep).len()))
+		})
+		.flatten()?;
 	tracing::debug!(record, "table row added");
-	crate::host::apply_edit(app, id, ChangeSet::insert(len, at, s), EditKind::Other);
+	crate::host::apply_edit(ui, file_root, ChangeSet::insert(len, at, s), EditKind::Other);
 	Some(record)
 }
 

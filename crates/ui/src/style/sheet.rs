@@ -2,11 +2,12 @@
 
 use std::{
 	borrow::Cow,
-	cell::{Cell, OnceCell},
+	cell::{Cell, OnceCell, RefCell},
 	path::{Component, Path, PathBuf},
 	rc::Rc,
 };
 
+use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
 use super::{
@@ -67,6 +68,18 @@ impl Sheet {
 /// A [`Sheet`] named `$name` holding the CSS file at `$path`, which is
 /// relative to the invoking file as `include_str!`'s is.
 ///
+/// Checks the CSS grammar and links `var()` reads at compile time
+/// ([`css::validate_sheet`](crate::css::validate_sheet)). The sheet's own
+/// custom properties are in scope, and with `tokens = "styles/sheets.tokens"`
+/// the provider manifests that file lists
+/// ([`css::manifest`](crate::css::manifest), relative to the invoking crate's
+/// root): each token typed by its syntax and present only within its scope, and
+/// the run-time extension grammar (registered longhands and functions) of the
+/// providers that own it. Every substitution a read may see must parse as the
+/// reading property; a token no provider supplies needs a usable fallback.
+/// `provides = "…"` declares the sheet a provider of that manifest: its
+/// definitions of those tokens must match their syntax.
+///
 /// Shipping builds (`cfg(stencil_shipping)`, or stencil-ui's `strip-css`
 /// feature) embed it without comments ([`css::uncomment`]) and without its
 /// source file. Developer builds embed it verbatim: devtools finds a sheet's
@@ -81,9 +94,10 @@ impl Sheet {
 /// ```
 #[macro_export]
 macro_rules! sheet {
-	($name:literal, $path:literal) => {
+	($name:literal, $path:literal $(, $key:ident = $value:literal)* $(,)?) => {{
+		$crate::__private::validate_sheet!($name, $path $(, $key = $value)*);
 		$crate::__sheet!($name, $path)
-	};
+	}};
 }
 
 /// [`sheet!`] in a developer build: the file verbatim, and where it is.
@@ -216,6 +230,11 @@ pub(super) struct Rule {
 	noted:         Cell<bool>,
 	/// Enclosing `@media` condition.
 	pub media:     Option<MediaQuery>,
+	pub starting:  bool,
+	component:     Option<&'static str>,
+	conditions:    Box<[super::conditions::Condition]>,
+	scopes:        super::conditions::ScopeMask,
+	scope_ids:     SmallVec<[super::conditions::ScopeId; 2]>,
 	/// Origin.
 	pub origin:    SheetOrigin,
 	/// Its cascade layer: an index into its sheet's
@@ -325,6 +344,30 @@ enum Body {
 }
 
 impl Rule {
+	/// Match under this rule's binding and conditions, ignoring @media (so a
+	/// changed media environment can invalidate both entering and leaving
+	/// rules).
+	pub(super) fn proximity(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		selector: &CompiledSelector,
+		proven: bool,
+		trivial: bool,
+	) -> Option<u32> {
+		if self.conditions.is_empty() && self.component.is_none() {
+			return (trivial || selector.matches_candidate(doc, node, proven)).then_some(u32::MAX);
+		}
+		let cx = super::conditions::context(
+			doc,
+			node,
+			self.component,
+			&self.conditions,
+			selector.exposes_part(),
+		)?;
+		(trivial || selector.matches_in_scope(doc, node, cx.root, cx.host)).then_some(cx.hops)
+	}
+
 	/// Its declarations in source order, parsed now if they waited in a
 	/// compiled sheet's text (whose errors are logged then; the sheets'
 	/// tests catch them first).
@@ -381,6 +424,8 @@ pub(super) struct Matched {
 	pub rule:        Rc<Rule>,
 	/// Highest specificity among the rule's matching selectors.
 	pub specificity: u32,
+	/// Fewer hops to an enclosing scope beat a more distant rule.
+	proximity:       u32,
 	/// Pseudo-element the rule styles.
 	pub pseudo:      Option<PseudoElement>,
 	/// Where the rule first matched while collecting, so equal cascade keys
@@ -390,8 +435,8 @@ pub(super) struct Matched {
 
 impl Matched {
 	/// Cascade order key (ascending priority for normal declarations).
-	fn key(&self) -> (u32, u32, (u32, u32, u32)) {
-		(self.rule.rank.get(), self.specificity, self.rule.position())
+	fn key(&self) -> (u32, u32, u32, (u32, u32, u32)) {
+		(self.rule.rank.get(), self.specificity, u32::MAX - self.proximity, self.rule.position())
 	}
 }
 
@@ -399,6 +444,7 @@ impl PartialEq for Matched {
 	fn eq(&self, other: &Self) -> bool {
 		Rc::ptr_eq(&self.rule, &other.rule)
 			&& self.specificity == other.specificity
+			&& self.proximity == other.proximity
 			&& self.pseudo == other.pseudo
 	}
 }
@@ -409,6 +455,9 @@ struct Entry {
 	/// The selector's ancestor features, kept here so the entries an
 	/// element's ancestors rule out are skipped without reading the rule.
 	filter:   AncestorFilter,
+	/// Required `@scope` / component scopes, pruned in O(1) before reading
+	/// `rule`.
+	scopes:   super::conditions::ScopeMask,
 	/// The rule.
 	rule:     Rc<Rule>,
 	/// Selector index within the rule.
@@ -420,6 +469,31 @@ struct Entry {
 	/// Single-compound selector whose subject is already proven: no
 	/// `matches_candidate` call needed after `state` passes.
 	trivial:  bool,
+}
+
+/// The registration boundary follows a slot across editor replacement and
+/// disk reload. Program sheets are untrusted; their transform must run again.
+#[derive(Clone, Debug)]
+enum Binding {
+	Document,
+	Component(&'static str, &'static str),
+	Program(Box<str>),
+}
+impl Binding {
+	fn component(&self) -> Option<&'static str> {
+		match self {
+			Self::Component(name, _) => Some(*name),
+			_ => None,
+		}
+	}
+
+	fn parse(&self, name: &str, source: &str) -> (css::Stylesheet, Vec<css::ParseError>) {
+		let (mut sheet, mut errors) = css::parse_stylesheet(source, name);
+		if let Self::Program(scope) = self {
+			confine(&mut sheet, name, scope, &mut errors);
+		}
+		(sheet, errors)
+	}
 }
 
 /// An author sheet's registration: the rules it filed and the `@keyframes`
@@ -441,11 +515,21 @@ pub(super) struct SheetRecord {
 	/// The text it was parsed from (before a scoped sheet's confinement); a
 	/// compiled sheet's is the binary's own.
 	pub source:    Cow<'static, str>,
+	binding:       Binding,
 	/// The rules it registered.
 	pub rules:     Vec<Rc<Rule>>,
 	/// `@keyframes` defined here, including definitions shadowed by a later
 	/// sheet.
 	pub keyframes: Vec<Rc<css::Keyframes>>,
+}
+
+impl SheetRecord {
+	pub(super) fn component_key(&self) -> Option<(&'static str, &'static str)> {
+		match &self.binding {
+			Binding::Component(host, file) => Some((*host, *file)),
+			_ => None,
+		}
+	}
 }
 
 /// A registered stylesheet as [`Document::sheets`] lists it: what the
@@ -466,6 +550,8 @@ pub struct SheetInfo<'a> {
 	/// The built-in user-agent sheet.
 	pub user_agent: bool,
 }
+
+pub(super) type SheetReader = Box<dyn Fn(&Path) -> Option<String>>;
 
 /// A sheet [`Document::reload_sheets`] found changed on disk or could not
 /// read.
@@ -638,12 +724,16 @@ impl Buckets {
 #[derive(Debug, Default)]
 pub(super) struct RuleIndex {
 	/// By the subject's features.
-	own:       Buckets,
+	own:               Buckets,
 	/// Universal subjects linked by `>` (`.row > *`), by their parent
 	/// compound's features: tested on the children of elements having one.
-	parent:    Buckets,
+	parent:            Buckets,
 	/// Everything else.
-	universal: Bucket,
+	universal:         Bucket,
+	/// Registered `@scope` preludes and component host boundaries.
+	pub(super) scopes: super::conditions::ScopeRegistry,
+	/// Per-epoch cache of active scope masks by ancestor node.
+	scope_cache:       RefCell<super::conditions::ScopeCache>,
 }
 
 impl RuleIndex {
@@ -655,6 +745,7 @@ impl RuleIndex {
 		let trivial = proven && compiled.is_single();
 		let entry = || Entry {
 			filter: filter.clone(),
+			scopes: rule.scopes,
 			rule: Rc::clone(rule),
 			selector,
 			state,
@@ -676,6 +767,31 @@ impl RuleIndex {
 		self.own.retain(&mut keep);
 		self.parent.retain(&mut keep);
 		self.universal.retain(&mut keep);
+		for rule in rules {
+			self.scopes.release(&rule.scope_ids);
+		}
+		self.scope_cache.get_mut().clear_all();
+	}
+
+	pub(super) fn clear_scope_cache(&mut self) {
+		self.scope_cache.get_mut().clear_all();
+	}
+
+	fn active_scopes(&self, doc: &Document, node: NodeId) -> super::conditions::ScopeMask {
+		if self.scopes.is_empty() {
+			return super::conditions::ScopeMask::EMPTY;
+		}
+		if doc.styles.dirty {
+			let mut mask = super::conditions::ScopeMask::EMPTY;
+			for ancestor in doc.inclusive_ancestors(node) {
+				mask |= self.scopes.own(doc, ancestor);
+			}
+			return mask;
+		}
+		self
+			.scope_cache
+			.borrow_mut()
+			.active(&self.scopes, doc, node)
 	}
 }
 
@@ -686,7 +802,17 @@ pub(super) fn load_user_agent(styles: &mut Styles) {
 	debug_assert!(errors.is_empty(), "UA stylesheet errors: {errors:?}");
 	let deferred = |at| Body::Deferred(Lazy { name: UA.name, css: UA.css, at });
 	let (origin, file) = (SheetOrigin::UserAgent, UA.file());
-	add_parsed(styles, UA.name, UA.css.into(), sheet, origin, None, file, deferred);
+	add_parsed(
+		styles,
+		UA.name,
+		UA.css.into(),
+		sheet,
+		origin,
+		None,
+		file,
+		Binding::Document,
+		deferred,
+	);
 }
 
 /// Records in `styles` what `rule`'s declarations declare (the extensions
@@ -732,6 +858,7 @@ fn add_parsed<D>(
 	origin: SheetOrigin,
 	slot: Option<u32>,
 	file: Option<PathBuf>,
+	binding: Binding,
 	mut body: impl FnMut(D) -> Body,
 ) {
 	let slot = slot.unwrap_or_else(|| {
@@ -739,10 +866,15 @@ fn add_parsed<D>(
 		styles.sheet_count - 1
 	});
 	let layered = !sheet.layers.is_empty();
+	let component = binding.component();
+	if let Binding::Component(host, sheet) = &binding {
+		styles.component_sheets.insert((*host, *sheet));
+	}
 	let mut record = SheetRecord {
 		name: name.into(),
 		file,
 		slot,
+		binding,
 		origin,
 		layers: sheet.layers,
 		source,
@@ -764,6 +896,8 @@ fn add_parsed<D>(
 		let layer = rule
 			.layer
 			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
+		let (conditions, scopes, scope_ids) =
+			super::conditions::compile(styles, rule.conditions, component, &rule.selectors);
 		let compiled = Rc::new(Rule {
 			selectors,
 			source: rule.selectors,
@@ -771,6 +905,11 @@ fn add_parsed<D>(
 			deferred,
 			noted: Cell::new(false),
 			media: rule.media,
+			starting: rule.starting,
+			component,
+			conditions,
+			scopes,
+			scope_ids,
 			origin,
 			layer,
 			// Layered rules get theirs from `order_layers` below.
@@ -817,6 +956,7 @@ fn add_parsed<D>(
 		}
 	}
 	styles.sheets.insert(at, record);
+	styles.index.clear_scope_cache();
 	if layered {
 		order_layers(styles);
 	}
@@ -1035,7 +1175,17 @@ impl Document {
 	pub fn add_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name);
 		let (source, origin) = (src.to_owned().into(), SheetOrigin::Author);
-		add_parsed(&mut self.styles, name, source, sheet, origin, None, None, Body::Parsed);
+		add_parsed(
+			&mut self.styles,
+			name,
+			source,
+			sheet,
+			origin,
+			None,
+			None,
+			Binding::Document,
+			Body::Parsed,
+		);
 		self.style_dirty();
 		errors
 	}
@@ -1049,11 +1199,99 @@ impl Document {
 	/// sheet. The errors returned are its rules' and at-rules'; a
 	/// declaration's are logged when its rule first matches.
 	pub fn add_compiled(&mut self, sheet: &Sheet) -> Vec<css::ParseError> {
+		self.register_compiled(None, sheet)
+	}
+
+	/// Makes `root` a host and registers its sheets in order. A component
+	/// may share a pack with other hosts; each (host name, sheet name) has
+	/// one stable slot, including across remounts and live edits.
+	///
+	/// [`crate::RetainedComponent`] attaches its `SHEET` and `SKINS` this
+	/// way. Use this directly for additional roots or an external pack.
+	/// Selectors can refer to ancestors outside the host (including window
+	/// layout classes), but cannot style them. A parent can style a nested
+	/// host itself and its exposed parts, not its private descendants.
+	pub fn attach_component_sheets<'s>(
+		&mut self,
+		root: NodeId,
+		component: &'static str,
+		sheets: impl IntoIterator<Item = &'s Sheet>,
+	) {
+		for sheet in sheets {
+			let errors = self.add_component_sheet(component, sheet);
+			if !errors.is_empty() {
+				tracing::warn!(
+					component,
+					sheet = sheet.name,
+					count = errors.len(),
+					"component stylesheet has parse errors"
+				);
+			}
+		}
+		self.set_attr(root, "data-component", component);
+	}
+
+	/// Registers `sheet` once for all hosts with `data-component=component`.
+	/// `:host` selects that host and ordinary internal rules stop at nested
+	/// component hosts. `host-selector::part(name)` addresses elements whose
+	/// nearest host exports that whitespace-separated `part` name. Editing or
+	/// reloading the sheet keeps its registration boundary and cascade slot.
+	pub fn add_component_sheet(
+		&mut self,
+		component: &'static str,
+		sheet: &Sheet,
+	) -> Vec<css::ParseError> {
+		if self
+			.styles
+			.component_sheets
+			.contains(&(component, sheet.name))
+		{
+			return Vec::new();
+		}
+		self.register_compiled(Some(component), sheet)
+	}
+
+	fn register_compiled(
+		&mut self,
+		component: Option<&'static str>,
+		sheet: &Sheet,
+	) -> Vec<css::ParseError> {
 		let &Sheet { name, css, .. } = sheet;
-		let (parsed, errors) = css::parse_stylesheet_deferred(css, name);
-		let deferred = |at| Body::Deferred(Lazy { name, css, at });
 		let (origin, file) = (SheetOrigin::Author, sheet.file());
-		add_parsed(&mut self.styles, name, css.into(), parsed, origin, None, file, deferred);
+		let binding = component.map_or(Binding::Document, |host| Binding::Component(host, name));
+		let errors = if let (Some(read), Some(path)) = (&self.styles.sheet_reader, &file)
+			&& let Some(source) = read(path)
+			&& source != css
+		{
+			let (parsed, errors) = binding.parse(name, &source);
+			add_parsed(
+				&mut self.styles,
+				name,
+				source.into(),
+				parsed,
+				origin,
+				None,
+				file,
+				binding,
+				Body::Parsed,
+			);
+			errors
+		} else {
+			let (parsed, errors) = css::parse_stylesheet_deferred(css, name);
+			let deferred = |at| Body::Deferred(Lazy { name, css, at });
+			add_parsed(
+				&mut self.styles,
+				name,
+				css.into(),
+				parsed,
+				origin,
+				None,
+				file,
+				binding,
+				deferred,
+			);
+			errors
+		};
 		self.style_dirty();
 		errors
 	}
@@ -1071,8 +1309,8 @@ impl Document {
 	/// ([`SheetOrigin`]): a user's theme over the app's look goes in
 	/// [`SheetOrigin::Override`], where its rules beat the app's of any
 	/// specificity, `!important` ones and normal inline styles (custom
-	/// properties set with [`crate::Ui::style`] too) included. A sheet that
-	/// was in another origin moves to `origin`. Returns the parse errors.
+	/// properties set with [`crate::Document::set_style`] too) included. A sheet
+	/// that was in another origin moves to `origin`. Returns the parse errors.
 	pub fn replace_sheet_in(
 		&mut self,
 		name: &str,
@@ -1085,18 +1323,26 @@ impl Document {
 			.iter()
 			.find(|s| &*s.name == name)
 			.and_then(|s| s.file.clone());
-		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet, origin, file);
-		errors
+		self.replace_source(name, src, origin, file, None)
 	}
 
 	/// [`Document::replace_sheet`] with CSS read from `file`, which
 	/// [`Document::reload_sheets`] reads again from then on: the control
 	/// protocol's `css NAME PATH`.
 	pub fn load_sheet(&mut self, name: &str, src: &str, file: PathBuf) -> Vec<css::ParseError> {
-		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet, SheetOrigin::Author, Some(file));
-		errors
+		self.replace_source(name, src, SheetOrigin::Author, Some(file), None)
+	}
+
+	/// Reloads current sheets and uses the same source lookup for compiled
+	/// sheets mounted later (for example a panel opened after `--css DIR`).
+	/// A missing file leaves the embedded version in use on first mount.
+	pub fn use_sheet_reader<E>(
+		&mut self,
+		read: impl Fn(&Path) -> Result<String, E> + 'static,
+	) -> Vec<Reload<E>> {
+		let reloads = self.reload_sheets(&read);
+		self.styles.sheet_reader = Some(Box::new(move |path| read(path).ok()));
+		reloads
 	}
 
 	/// Reads every sheet that has a file ([`SheetInfo::file`]) again through
@@ -1125,7 +1371,7 @@ impl Document {
 				},
 			};
 			let old = self.styles.remove_sheet_at(at);
-			let (sheet, errors) = css::parse_stylesheet(&src, &name);
+			let (sheet, errors) = old.binding.parse(&name, &src);
 			let slot = Some(old.slot);
 			let (origin, old_file) = (old.origin, old.file);
 			add_parsed(
@@ -1136,6 +1382,7 @@ impl Document {
 				origin,
 				slot,
 				old_file,
+				old.binding,
 				Body::Parsed,
 			);
 			reloads.push(Reload { name, file, outcome: Ok(errors) });
@@ -1159,32 +1406,79 @@ impl Document {
 		src: &str,
 		scope: &str,
 	) -> Vec<css::ParseError> {
-		let (mut sheet, mut errors) = css::parse_stylesheet(src, name);
-		confine(&mut sheet, name, scope, &mut errors);
-		self.replace_parsed(name, src, sheet, SheetOrigin::Author, None);
-		errors
+		self.replace_source(
+			name,
+			src,
+			SheetOrigin::Author,
+			None,
+			Some(Binding::Program(scope.into())),
+		)
 	}
 
-	/// Swaps the sheets named `name` for `sheet` (parsed from `source`, read
-	/// from `file`) of `origin`, in the first one's slot.
-	fn replace_parsed(
+	/// Reparse source under the registration boundary, keeping cascade order.
+	fn replace_source(
 		&mut self,
 		name: &str,
 		source: &str,
-		sheet: css::Stylesheet,
 		origin: SheetOrigin,
 		file: Option<PathBuf>,
-	) {
-		let slot = self
-			.styles
-			.sheets
-			.iter()
-			.find(|s| &*s.name == name)
-			.map(|s| s.slot);
+		binding: Option<Binding>,
+	) -> Vec<css::ParseError> {
+		// Different component types can share one source file. A source
+		// edit replaces every registered instance without collapsing their
+		// independent boundaries or cascade slots.
+		if binding.is_none()
+			&& self
+				.styles
+				.sheets
+				.iter()
+				.any(|s| &*s.name == name && s.component_key().is_some())
+			&& self
+				.styles
+				.sheets
+				.iter()
+				.filter(|s| &*s.name == name)
+				.nth(1)
+				.is_some()
+		{
+			let mut errors = Vec::new();
+			for at in 0..self.styles.sheets.len() {
+				if &*self.styles.sheets[at].name != name {
+					continue;
+				}
+				let old = self.styles.remove_sheet_at(at);
+				let (parsed, issues) = old.binding.parse(name, source);
+				for issue in issues {
+					if !errors.contains(&issue) {
+						errors.push(issue);
+					}
+				}
+				add_parsed(
+					&mut self.styles,
+					name,
+					source.to_owned().into(),
+					parsed,
+					origin,
+					Some(old.slot),
+					file.clone().or(old.file),
+					old.binding,
+					Body::Parsed,
+				);
+			}
+			self.style_dirty();
+			return errors;
+		}
+		let old = self.styles.sheets.iter().find(|s| &*s.name == name);
+		let slot = old.map(|s| s.slot);
+		let binding = binding
+			.or_else(|| old.map(|s| s.binding.clone()))
+			.unwrap_or(Binding::Document);
+		let (sheet, errors) = binding.parse(name, source);
 		self.styles.remove_sheets(name);
 		let source = source.to_owned().into();
-		add_parsed(&mut self.styles, name, source, sheet, origin, slot, file, Body::Parsed);
+		add_parsed(&mut self.styles, name, source, sheet, origin, slot, file, binding, Body::Parsed);
 		self.style_dirty();
+		errors
 	}
 
 	/// Installs the attached SVG `<style>` sheets after registered author
@@ -1218,6 +1512,7 @@ impl Document {
 				SheetOrigin::Author,
 				Some(slot),
 				None,
+				Binding::Document,
 				Body::Parsed,
 			);
 			end += 1;
@@ -1297,6 +1592,7 @@ impl Document {
 
 	/// Schedules a full re-match and recompute after the sheets changed.
 	fn style_dirty(&mut self) {
+		self.styles.container_sizes.get_mut().clear();
 		self.styles.invalidate_all();
 		let root = self.root();
 		self.mark_style(root);
@@ -1312,10 +1608,15 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 	if n.tag().is_none() {
 		return;
 	}
+	let index = &doc.styles.index;
+	let active_scopes = index.active_scopes(doc, node);
 	let env = doc.media_env();
 	let mut consider = |bucket: &Bucket| {
 		for entry in &bucket.entries {
-			if !n.element_state.contains(entry.state) || !entry.filter.admits(bloom) {
+			if !n.element_state.contains(entry.state)
+				|| !active_scopes.contains(entry.scopes)
+				|| !entry.filter.admits(bloom)
+			{
 				continue;
 			}
 			let rule = &entry.rule;
@@ -1325,19 +1626,20 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];
-			if !entry.trivial && !selector.matches_candidate(doc, node, entry.proven) {
+			let Some(proximity) = rule.proximity(doc, node, selector, entry.proven, entry.trivial)
+			else {
 				continue;
-			}
+			};
 			note(&doc.styles, rule);
 			out.push(Matched {
-				rule:        Rc::clone(rule),
+				rule: Rc::clone(rule),
 				specificity: selector.specificity,
-				pseudo:      selector.pseudo_element,
-				seq:         u16::try_from(out.len()).unwrap_or(u16::MAX),
+				proximity,
+				pseudo: selector.pseudo_element,
+				seq: u16::try_from(out.len()).unwrap_or(u16::MAX),
 			});
 		}
 	};
-	let index = &doc.styles.index;
 	index.own.each(doc, node, &mut consider);
 	if let Some(parent) = n.parent {
 		index.parent.each(doc, parent, &mut consider);
@@ -1495,5 +1797,81 @@ mod tests {
 				);
 			}
 		}
+	}
+
+	#[test]
+	fn scope_bitmask_prunes_out_of_scope_rules_and_releases_on_removal() {
+		let mut doc = Document::new();
+		doc.remove_sheet("ua.css");
+		assert!(
+			doc.add_sheet(
+				"scopes.css",
+				"@scope (.card) { :scope { opacity: 0.5 } .item { color: red } }
+				 @scope (.panel) to (.stop) { .item { color: blue } }",
+			)
+			.is_empty()
+		);
+		assert!(!doc.styles.index.scopes.is_empty());
+
+		let card = doc.create(Tag::Div);
+		doc.add_class(card, "card");
+		let card_item = doc.create(Tag::Div);
+		doc.add_class(card_item, "item");
+		let outside = doc.create(Tag::Div);
+		doc.add_class(outside, "item");
+		let panel = doc.create(Tag::Div);
+		doc.add_class(panel, "panel");
+		let stop = doc.create(Tag::Div);
+		doc.add_class(stop, "stop");
+		let stopped_item = doc.create(Tag::Div);
+		doc.add_class(stopped_item, "item");
+		doc.append(doc.body(), card);
+		doc.append(card, card_item);
+		doc.append(doc.body(), outside);
+		doc.append(doc.body(), panel);
+		doc.append(panel, stop);
+		doc.append(stop, stopped_item);
+		restyle(&mut doc);
+
+		let rules = &doc.styles.sheets.last().unwrap().rules;
+		let card_scope_mask = rules[0].scopes;
+		let panel_scope_mask = rules[2].scopes;
+		assert_ne!(card_scope_mask, super::super::conditions::ScopeMask::EMPTY);
+		assert_ne!(panel_scope_mask, super::super::conditions::ScopeMask::EMPTY);
+		assert_ne!(card_scope_mask, panel_scope_mask);
+
+		assert!(
+			doc.styles
+				.index
+				.active_scopes(&doc, card)
+				.contains(card_scope_mask)
+		);
+		assert!(
+			doc.styles
+				.index
+				.active_scopes(&doc, card_item)
+				.contains(card_scope_mask)
+		);
+		assert!(
+			!doc
+				.styles
+				.index
+				.active_scopes(&doc, outside)
+				.contains(card_scope_mask)
+		);
+		assert!(
+			!doc
+				.styles
+				.index
+				.active_scopes(&doc, outside)
+				.contains(panel_scope_mask)
+		);
+		assert_eq!(doc.nodes[card].style.cache.matched.len(), 1);
+		assert_eq!(doc.nodes[card_item].style.cache.matched.len(), 1);
+		assert!(doc.nodes[outside].style.cache.matched.is_empty());
+		assert!(doc.nodes[stopped_item].style.cache.matched.is_empty());
+
+		doc.remove_sheet("scopes.css");
+		assert!(doc.styles.index.scopes.is_empty());
 	}
 }

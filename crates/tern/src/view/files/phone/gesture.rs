@@ -3,19 +3,20 @@
 //! - **Tap** opens what the row stands for ([`activate`]): a folder pushes its
 //!   page, a file opens (files-open's page), a changed file its diff, a branch
 //!   its commits. While selecting it toggles the row's check.
-//! - **Swipe** (files-browse-08, -04, -05): a sideways drag past the slop moves
-//!   the row's content 1:1 over the actions under it (rows are `touch-action:
-//!   pan-y`, so vertical drags still scroll). Let go past half its actions it
-//!   rests open on them; past [`FULL`] of the row's width the outermost action
-//!   stretches to fill and runs on release (a rigid impact as the threshold is
-//!   crossed, either way). Each swipe action is also in the long-press menu. A
-//!   tap elsewhere closes an open row.
+//! - **Swipe** (files-browse-08, -04, -05): a sideways drag the engine's
+//!   gesture arena gives the row (past the slop, only toward a side with
+//!   actions or back toward rest: [`eligible`]) moves the row's content 1:1
+//!   over the actions under it; vertical drags and declined ways still scroll.
+//!   Let go past half its actions it rests open on them; past [`FULL`] of the
+//!   row's width the outermost action stretches to fill and runs on release (a
+//!   rigid impact as the threshold is crossed, either way). Each swipe action
+//!   is also in the long-press menu. A tap elsewhere closes an open row.
 //! - **Long press** (a secondary press, what a held finger sends) lifts the row
 //!   into its preview and menu ([`super::acts::lift`]).
 
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, NodeId, PointerButton,
+	Document, EventKind, NodeId, PointerButton, Tag,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -26,15 +27,13 @@ use crate::view::{
 	touch::{self, Haptic},
 };
 
-/// How far a finger travels sideways before the row follows it (px).
-const SLOP: f32 = 10.0;
 /// Past this share of the row's width a release runs the outermost action.
 const FULL: f32 = 0.6;
 /// One action's width under the row (px).
 const ACT_W: f32 = 88.0;
 
 /// What a row stands for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
 	/// An entry of the folder (root-relative).
 	Entry {
@@ -159,8 +158,6 @@ struct Press {
 	row:     NodeId,
 	/// Where the finger landed.
 	x0:      f32,
-	/// Where the finger landed.
-	y0:      f32,
 	/// The row's offset when the press began (an open row moves on).
 	from:    f32,
 	/// It became a swipe.
@@ -182,40 +179,136 @@ pub struct State {
 	ate:   bool,
 }
 
-/// Listens on the page for taps that close an open row.
-pub fn attach(app: &mut Tern) {
-	let body = app.tree.phone.dom.body;
+/// Actions emitted by a row's pointer/key/timer listeners up to the phone page.
+#[derive(Clone, Debug)]
+pub enum GestureAction {
+	Lift(NodeId),
+	Down { row: NodeId, x: f32 },
+	Moved { row: NodeId, x: f32 },
+	Up { row: NodeId },
+	Cancel,
+	Click(NodeId),
+	Tap(NodeId),
+	Act { row: NodeId, act: Act },
+	Settled { row: NodeId, closed: bool },
+}
+
+/// Marker so [`bind_doc`] attaches listeners at most once per row element.
+struct GestureBound;
+
+/// Currently open swipe row mirrored onto `body` for synchronous `PointerDown`
+/// capture.
+struct OpenSwipe(Option<NodeId>);
+
+fn sync_open_swipe(app: &mut Tern) {
+	let body = super::body_node(app);
+	if body != NodeId::default() {
+		app.ui
+			.set_state(body, OpenSwipe(app.tree.phone.gesture.open.map(|(r, _)| r)));
+	}
+}
+
+/// Listens on the page for taps that close an open row and receives
+/// [`GestureAction`]s.
+pub fn attach(app: &mut Tern, root: NodeId, body: NodeId) {
+	app.ui.on_action::<GestureAction>(root, |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| {
+			handle(app, &action);
+		});
+		true
+	});
+	app.ui.set_state(body, OpenSwipe(None));
 	app.ui
-		.on_capture(body, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-			if let Some((row, _)) = app.tree.phone.gesture.open
-				&& !app.ui.ancestors(ev.target).any(|a| a == row)
+		.on_capture(body, EventKind::PointerDown, move |doc, ev| {
+			if let Some(&OpenSwipe(Some(row))) = doc.state::<OpenSwipe>(body)
+				&& !doc.ancestors(ev.target).any(|a| a == row)
 				&& ev.target != row
 			{
-				close_open(app);
 				ev.stop();
 				ev.prevent();
-				app.tree.phone.gesture.ate = true;
+				crate::view::defer(doc, |app| {
+					close_open(app);
+					app.tree.phone.gesture.ate = true;
+				});
 			}
 		});
 }
 
-/// Binds row `row`'s gestures (its [`Target`] is looked up at the press).
-pub fn bind(app: &mut Tern, row: NodeId) {
-	let ui = &mut app.ui;
-	ui.on(row, EventKind::PointerDown, down);
-	ui.on(row, EventKind::PointerMove, moved);
-	ui.on(row, EventKind::PointerUp, up);
-	ui.on(row, EventKind::PointerCancel, |app: &mut Tern, _: &mut Event| {
-		cancel(app);
+/// Binds row `row`'s gestures idempotently on `doc` (its [`Target`] lives on
+/// `row`).
+pub fn bind_doc(doc: &mut Document, row: NodeId) {
+	if doc.state::<GestureBound>(row).is_some() {
+		return;
+	}
+	doc.set_state(row, GestureBound);
+	doc.on_event(row, EventKind::PointerDown, move |doc, ev| {
+		if ev.button == PointerButton::Secondary {
+			ev.prevent();
+			ev.stop();
+			doc.emit(row, GestureAction::Lift(row));
+			return;
+		}
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		doc.emit(row, GestureAction::Down { row, x: ev.x });
 	});
-	ui.on(row, EventKind::Click, click);
-	ui.on(row, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| {
+	doc.on_event(row, EventKind::PointerMove, move |doc, ev| {
+		doc.emit(row, GestureAction::Moved { row, x: ev.x });
+	});
+	doc.on_event(row, EventKind::PointerUp, move |doc, _ev| {
+		doc.emit(row, GestureAction::Up { row });
+	});
+	doc.on_event(row, EventKind::PointerCancel, move |doc, _ev| {
+		doc.emit(row, GestureAction::Cancel);
+	});
+	doc.on_event(row, EventKind::Click, move |doc, ev| {
+		if doc
+			.ancestors(ev.target)
+			.any(|a| doc.has_class(a, "fb-acts"))
+		{
+			ev.stop();
+			return;
+		}
+		doc.emit(row, GestureAction::Click(row));
+	});
+	doc.on_event(row, EventKind::KeyDown, move |doc, ev| {
 		if ev.key == Some(stencil_ui::Key::Enter) && ev.target == ev.current {
 			ev.prevent();
-			let row = ev.current;
-			tap(app, row);
+			doc.emit(row, GestureAction::Tap(row));
 		}
 	});
+}
+
+/// Dispatches [`GestureAction`]s emitted by rows and swipe settle timers.
+pub fn handle(app: &mut Tern, action: &GestureAction) -> bool {
+	match *action {
+		GestureAction::Lift(row) => {
+			if app.tree.phone.picked.is_none()
+				&& app.tree.phone.rename.is_none()
+				&& let Some(target) = app.ui.state::<Target>(row).cloned()
+			{
+				close_open(app);
+				acts::lift(app, row, target);
+			}
+		},
+		GestureAction::Down { row, x } => down(app, row, x),
+		GestureAction::Moved { row, x } => moved(app, row, x),
+		GestureAction::Up { row } => up(app, row),
+		GestureAction::Cancel => cancel(app),
+		GestureAction::Click(row) => click(app, row),
+		GestureAction::Tap(row) => tap(app, row),
+		GestureAction::Act { row, act } => {
+			app.tree.phone.gesture.ate = false;
+			close_open(app);
+			if let Some(target) = app.ui.state::<Target>(row).cloned() {
+				run(app, row, &target, act, false);
+			}
+		},
+		GestureAction::Settled { row, closed } => settled(app, row, closed),
+	}
+	true
 }
 
 /// Drops every press and open row (a navigation, the page closing).
@@ -225,6 +318,7 @@ pub fn reset(app: &mut Tern) {
 	g.ate = false;
 	if let Some((row, _)) = g.open.take() {
 		settle(app, row, 0.0);
+		sync_open_swipe(app);
 	}
 }
 
@@ -237,22 +331,11 @@ fn slide(app: &Tern, row: NodeId) -> Option<NodeId> {
 		.find(|&c| app.ui.has_class(c, "fb-slide"))
 }
 
-/// A press on a row: a secondary one (a held finger) lifts it.
-fn down(app: &mut Tern, ev: &mut Event) {
-	let row = ev.current;
-	if ev.button == PointerButton::Secondary {
-		ev.prevent();
-		ev.stop();
-		if app.tree.phone.picked.is_none()
-			&& app.tree.phone.rename.is_none()
-			&& let Some(target) = app.tree.phone.targets.get(&row).cloned()
-		{
-			close_open(app);
-			acts::lift(app, row, target);
-		}
-		return;
-	}
-	if ev.button != PointerButton::Primary || app.tree.phone.rename.is_some() {
+/// A primary press on a row.
+fn down(app: &mut Tern, row: NodeId, x: f32) {
+	if app.tree.phone.rename.is_some() {
+		// Renaming, no row swipes.
+		app.ui.remove_attr(row, "data-gesture-drag");
 		return;
 	}
 	let from = match app.tree.phone.gesture.open {
@@ -260,32 +343,53 @@ fn down(app: &mut Tern, ev: &mut Event) {
 		_ => 0.0,
 	};
 	app.tree.phone.gesture.ate = false;
+	let ways = eligible(app, row, from);
+	if ways.is_empty() {
+		app.ui.remove_attr(row, "data-gesture-drag");
+	} else {
+		app.ui.set_attr(row, "data-gesture-drag", ways);
+	}
 	app.tree.phone.gesture.press =
-		Some(Press { row, x0: ev.x, y0: ev.y, from, swiping: false, dx: from, full: false });
+		Some(Press { row, x0: x, from, swiping: false, dx: from, full: false });
 }
 
-/// The finger moving: past the slop sideways, the row follows it.
-fn moved(app: &mut Tern, ev: &mut Event) {
+/// The ways the gesture arena may give row `row` a press (resting at
+/// offset `from`): toward a side with actions under it, or back toward rest
+/// from an open side; none while picking.
+fn eligible(app: &Tern, row: NodeId, from: f32) -> &'static str {
+	let Some(target) = app.ui.state::<Target>(row) else {
+		return "";
+	};
+	if app.tree.phone.picked.is_some() {
+		return "";
+	}
+	let (lead, trail) = acts(target);
+	// A finger moving right shows the leading actions; left, the trailing.
+	match (!lead.is_empty() || from < 0.0, !trail.is_empty() || from > 0.0) {
+		(true, true) => "x",
+		(true, false) => "right",
+		(false, true) => "left",
+		(false, false) => "",
+	}
+}
+
+/// The finger moving: once the arena gave the row the press, the row
+/// follows it.
+fn moved(app: &mut Tern, current: NodeId, x: f32) {
 	let Some(mut press) = app.tree.phone.gesture.press.clone() else {
 		return;
 	};
-	if press.row != ev.current {
+	if press.row != current {
 		return;
 	}
-	let (dx, dy) = (ev.x - press.x0, ev.y - press.y0);
+	let dx = x - press.x0;
 	if !press.swiping {
-		if dx.abs() < SLOP || dx.abs() < dy.abs() || app.tree.phone.picked.is_some() {
+		if !app.ui.gesture_won(press.row) {
 			return;
 		}
-		let Some(target) = app.tree.phone.targets.get(&press.row).cloned() else {
+		let Some(target) = app.ui.state::<Target>(press.row).cloned() else {
 			return;
 		};
-		let (lead, trail) = acts(&target);
-		if (dx > 0.0 && lead.is_empty() && press.from >= 0.0)
-			|| (dx < 0.0 && trail.is_empty() && press.from <= 0.0)
-		{
-			return;
-		}
 		press.swiping = true;
 		if app
 			.tree
@@ -297,12 +401,10 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 			close_open(app);
 		}
 		under(app, press.row, &target);
-		app.ui.set_pointer_capture(press.row);
 		app.ui.add_class(press.row, "swiping");
 	}
-	ev.prevent();
-	let width = app.ui.rect(press.row).w.max(1.0);
-	let Some(target) = app.tree.phone.targets.get(&press.row).cloned() else {
+	let width = app.ui.rect(press.row).raw().w.max(1.0);
+	let Some(target) = app.ui.state::<Target>(press.row).cloned() else {
 		return;
 	};
 	let (lead, trail) = acts(&target);
@@ -346,16 +448,16 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 
 /// The finger lifted: a swipe rests open, closes or runs its outermost
 /// action.
-fn up(app: &mut Tern, ev: &mut Event) {
+fn up(app: &mut Tern, current: NodeId) {
 	let Some(press) = app.tree.phone.gesture.press.take() else {
 		return;
 	};
-	if !press.swiping || press.row != ev.current {
+	if !press.swiping || press.row != current {
 		return;
 	}
 	app.tree.phone.gesture.ate = true;
 	let row = press.row;
-	let Some(target) = app.tree.phone.targets.get(&row).cloned() else {
+	let Some(target) = app.ui.state::<Target>(row).cloned() else {
 		settle(app, row, 0.0);
 		return;
 	};
@@ -365,6 +467,7 @@ fn up(app: &mut Tern, ev: &mut Event) {
 		let act = side[0];
 		settle(app, row, 0.0);
 		app.tree.phone.gesture.open = None;
+		sync_open_swipe(app);
 		run(app, row, &target, act, true);
 		return;
 	}
@@ -377,6 +480,7 @@ fn up(app: &mut Tern, ev: &mut Event) {
 		settle(app, row, 0.0);
 		app.tree.phone.gesture.open = None;
 	}
+	sync_open_swipe(app);
 }
 
 /// The system took the finger: the row goes back where it was.
@@ -389,24 +493,16 @@ fn cancel(app: &mut Tern) {
 }
 
 /// A click on a row: a tap, unless a swipe ended in it.
-fn click(app: &mut Tern, ev: &mut Event) {
+fn click(app: &mut Tern, row: NodeId) {
 	if std::mem::take(&mut app.tree.phone.gesture.ate) {
 		return;
 	}
-	if app
-		.ui
-		.ancestors(ev.target)
-		.any(|a| app.ui.has_class(a, "fb-acts"))
-	{
-		return;
-	}
-	let row = ev.current;
 	tap(app, row);
 }
 
 /// A tap on row `row`.
 fn tap(app: &mut Tern, row: NodeId) {
-	let Some(target) = app.tree.phone.targets.get(&row).cloned() else {
+	let Some(target) = app.ui.state::<Target>(row).cloned() else {
 		return;
 	};
 	if app.tree.phone.rename.is_some() {
@@ -448,42 +544,33 @@ fn under(app: &mut Tern, row: NodeId, target: &Target) {
 	}
 	let first = app.ui.children(row).first().copied();
 	app.ui.add_class(row, "armed");
+	let doc = &mut app.ui;
 	for (side, list) in [("lead", lead), ("trail", trail)] {
 		if list.is_empty() {
 			continue;
 		}
-		let ui = &mut app.ui;
-		let host = ui!(ui, row => <div class="fb-acts"/>).root;
-		ui.add_class(host, side);
-		ui.insert_before(row, host, first);
+		let host = doc.create(Tag::Div);
+		doc.insert_before(row, host, first);
 		// The outermost action sits at the row's edge.
 		let ordered: Vec<Act> = if side == "lead" {
 			list.clone()
 		} else {
 			list.iter().rev().copied().collect()
 		};
-		for act in ordered {
-			let ui = &mut app.ui;
-			let b = ui!(ui, host =>
-				<button class="fb-act" type="button"><span class="fb-act-l">{act.label()}</span></button>
-			)
-			.root;
-			ui.add_class(b, act.tone());
-			if act == list[0] {
-				ui.add_class(b, "outer");
-			}
-			let icon = ui!(ui, b => <span class="fb-act-i" aria-hidden="true"/>).root;
-			stencil_ui::Component::<Tern>::mount(act.icon(), ui, icon);
-			let first_label = ui.children(b).first().copied();
-			ui.insert_before(b, icon, first_label);
-			let target = target.clone();
-			ui.on(b, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-				ev.stop();
-				app.tree.phone.gesture.ate = false;
-				close_open(app);
-				run(app, row, &target, act, false);
-			});
-		}
+		let outer = list[0];
+		ui!(patch doc, host =>
+			<div class={format!("fb-acts {side}")}>
+				for &act in &ordered, key = act as u8 {
+					<button class={format!("fb-act {}", act.tone())} class:outer={act == outer}
+						type="button" on:click={GestureAction::Act { row, act }}>
+						<span class="fb-act-i" aria-hidden="true">
+							<Icon props={act.icon()}/>
+						</span>
+						<span class="fb-act-l">{act.label()}</span>
+					</button>
+				}
+			</div>
+		);
 	}
 }
 
@@ -508,32 +595,38 @@ fn settle(app: &mut Tern, row: NodeId, at: f32) {
 	ui.style(row)
 		.var("--fb-dx", stencil_ui::css::Length::Px(at.abs()));
 	let closed = at == 0.0;
-	app.ui.after(450.0, move |app: &mut Tern| {
-		if app.ui.contains(s) {
-			app.ui.remove_class(s, "settle");
+	app.ui.after_for(row, 450.0, move |doc| {
+		if doc.contains(s) {
+			doc.remove_class(s, "settle");
 		}
-		if closed && app.tree.phone.gesture.open.is_none_or(|(r, _)| r != row) {
-			let gone: Vec<NodeId> = app
-				.ui
-				.children(row)
-				.iter()
-				.copied()
-				.filter(|&c| app.ui.has_class(c, "fb-acts"))
-				.collect();
-			for node in gone {
-				app.ui.remove(node);
-			}
-			if app.ui.contains(row) {
-				app.ui.remove_class(row, "armed");
-			}
-		}
+		doc.emit(row, GestureAction::Settled { row, closed });
 	});
+}
+
+/// Cleans up `.fb-acts` after the row settles closed.
+fn settled(app: &mut Tern, row: NodeId, closed: bool) {
+	if closed && app.tree.phone.gesture.open.is_none_or(|(r, _)| r != row) {
+		let gone: Vec<NodeId> = app
+			.ui
+			.children(row)
+			.iter()
+			.copied()
+			.filter(|&c| app.ui.has_class(c, "fb-acts"))
+			.collect();
+		for node in gone {
+			app.ui.remove(node);
+		}
+		if app.ui.contains(row) {
+			app.ui.remove_class(row, "armed");
+		}
+	}
 }
 
 /// Closes the row resting open.
 pub fn close_open(app: &mut Tern) {
 	if let Some((row, _)) = app.tree.phone.gesture.open.take() {
 		settle(app, row, 0.0);
+		sync_open_swipe(app);
 	}
 }
 

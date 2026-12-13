@@ -10,7 +10,7 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, Tag, ui};
 
 use super::{
 	Tern,
@@ -20,6 +20,19 @@ use super::{
 	tabbar,
 	touch::{self, Haptic},
 };
+
+/// Actions the switcher's buttons emit to `page`.
+#[derive(Clone, Copy)]
+enum SwitchAction {
+	/// Show the pane this row stands for in this tab.
+	Focus(u64),
+	/// Show the session's tab at this index.
+	Select(usize),
+	/// Open New with In tab chosen.
+	AddPane,
+	/// Bring parked pane `pane` back (`own`: into a tab of its own).
+	Unpark { pane: u64, own: bool },
+}
 
 /// Opens the switcher.
 pub fn open(app: &mut Tern) {
@@ -48,8 +61,45 @@ pub fn open_parked(app: &mut Tern) {
 		Spec::new(tr!("phone.switch.parked_for_later"))
 			.class("pw-switch")
 			.at(phone_sheet::Detent::Medium),
-		|app, parts| parked(app, parts.page, false),
+		|app, parts| {
+			wire(&mut app.ui, parts.page);
+			parked(app, parts.page, false);
+		},
 	);
+}
+
+/// Receives the switcher's [`SwitchAction`]s on `page`.
+fn wire(ui: &mut Document, page: NodeId) {
+	ui.on_action::<SwitchAction>(page, |doc, action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| handle(app, action));
+		true
+	});
+}
+
+/// Runs one switch action.
+fn handle(app: &mut Tern, action: SwitchAction) {
+	match action {
+		SwitchAction::Focus(id) => {
+			phone_sheet::close(app);
+			if app.session.focus_id() != Some(id) {
+				touch::haptic(app, Haptic::Selection);
+				app.session.focus(id);
+			}
+			app.render();
+		},
+		SwitchAction::Select(index) => {
+			phone_sheet::close(app);
+			touch::haptic(app, Haptic::Selection);
+			app.session.select_tab(index);
+			app.render();
+		},
+		SwitchAction::AddPane => {
+			phone_sheet::close(app);
+			super::phone_new::open_in_tab(app);
+		},
+		SwitchAction::Unpark { pane, own } => unpark(app, pane, own),
+	}
 }
 
 /// Fills the switcher's page: this tab's panes, the session's other tabs,
@@ -85,15 +135,13 @@ fn fill(app: &mut Tern, page: NodeId) {
 		.into_iter()
 		.filter(|row| row.id != tab_id)
 		.collect();
+	wire(&mut app.ui, page);
 	let ui = &mut app.ui;
-	ui!(ui, page =>
+	ui!(retain ui, page =>
 		<div class="pw-head">
 			<h3 class="ps-section">{if n > 1 { tr!("phone.switch.panes_in_this_tab") } else { tr!("phone.switch.this_tab") }}</h3>
 			<button class="pw-add tp-press tp-btn" type="button" data-key="add-pane"
-				on:click={|app: &mut Tern, _| {
-					phone_sheet::close(app);
-					super::phone_new::open_in_tab(app);
-				}}><i:plus/>{tr!("phone.switch.add_pane")}</button>
+				on:click={SwitchAction::AddPane}><i:plus/>{tr!("phone.switch.add_pane")}</button>
 		</div>
 	);
 	super::phone_peek::switch_row(app, page);
@@ -102,13 +150,8 @@ fn fill(app: &mut Tern, page: NodeId) {
 	for (id, card, label, sub, on, busy) in panes {
 		let deck = Deck { cards: vec![card], ..Deck::default() };
 		let row = item(ui, group, &deck, &label, &sub, on, busy);
-		ui.on(row, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {
-			phone_sheet::close(app);
-			if app.session.focus_id() != Some(id) {
-				touch::haptic(app, Haptic::Selection);
-				app.session.focus(id);
-			}
-			app.render();
+		ui.on_event(row, EventKind::Click, move |doc, _| {
+			doc.emit(row, SwitchAction::Focus(id));
 		});
 	}
 	if !others.is_empty() {
@@ -122,11 +165,8 @@ fn fill(app: &mut Tern, page: NodeId) {
 				row.sub.clone()
 			};
 			let node = item(ui, group, &row.deck, &row.title, &sub, false, false);
-			ui.on(node, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {
-				phone_sheet::close(app);
-				touch::haptic(app, Haptic::Selection);
-				app.session.select_tab(index);
-				app.render();
+			ui.on_event(node, EventKind::Click, move |doc, _| {
+				doc.emit(node, SwitchAction::Select(index));
 			});
 		}
 	}
@@ -150,7 +190,9 @@ fn parked(app: &mut Tern, page: NodeId, headed: bool) {
 	let ui = &mut app.ui;
 	if cards.is_empty() {
 		if !headed {
-			ui!(ui, page => <p class="pw-none">{tr!("phone.switch.nothing_is_parked_park_a_pane_from_or")}</p>);
+			ui!(retain ui, page =>
+				<p class="pw-none">{tr!("phone.switch.nothing_is_parked_park_a_pane_from_or")}</p>
+			);
 		}
 		return;
 	}
@@ -159,19 +201,22 @@ fn parked(app: &mut Tern, page: NodeId, headed: bool) {
 	}
 	let group = phone_sheet::group(ui, page, &tr!("phone.switch.parked_for_later"));
 	for (id, card, label, sub) in cards {
-		let r = ui!(ui, group =>
+		let r = ui.create(Tag::Div);
+		ui.append(group, r);
+		ui!(patch ui, r =>
 			<div class="ps-row lg pw-row pw-parked" role="group" aria-label={label.clone()}>
-				<span ref=dk class="pw-dk" aria-hidden="true"/>
+				<span class="pw-dk" aria-hidden="true">
+					{deck::IconStack(&Deck { cards: vec![card], ..Deck::default() })}
+				</span>
 				<span class="pw-tx"><span class="pw-tt">{label.clone()}</span><span class="pw-sub">{sub}</span></span>
 				<button class="pw-deal tp-press tp-btn" type="button"
 					aria-label={tr!("phone.switch.open_as_tab", label = &label)}
-					on:click={move |app: &mut Tern, _| unpark(app, id, true)}>{tr!("phone.switch.open_tab")}</button>
+					on:click={SwitchAction::Unpark { pane: id, own: true }}>{tr!("phone.switch.open_tab")}</button>
 				<button class="pw-deal pw-in tp-press tp-btn" type="button"
 					aria-label={tr!("phone.switch.open_in_tab", label = &label)}
-					on:click={move |app: &mut Tern, _| unpark(app, id, false)}>{tr!("phone.switch.in_tab")}</button>
+					on:click={SwitchAction::Unpark { pane: id, own: false }}>{tr!("phone.switch.in_tab")}</button>
 			</div>
 		);
-		deck::mount(ui, r.dk, &Deck { cards: vec![card], ..Deck::default() }, None);
 	}
 }
 
@@ -190,7 +235,7 @@ fn unpark(app: &mut Tern, pane: u64, own_tab: bool) {
 /// it shows (`on`) and a live dot while it runs (`busy`). The chats shared
 /// pictures can go to are listed in them too ([`super::received`]).
 pub(super) fn item(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	group: NodeId,
 	deck: &Deck,
 	title: &str,
@@ -198,7 +243,24 @@ pub(super) fn item(
 	on: bool,
 	busy: bool,
 ) -> NodeId {
-	let r = ui!(ui, group =>
+	let root = ui.create(Tag::Button);
+	ui.append(group, root);
+	patch_item(ui, root, deck, title, sub, on, busy);
+	root
+}
+
+/// Patches the row [`item`] made (or one reused across renders) from the
+/// same inputs. Its deck retains the tiles for panes that stay.
+pub(super) fn patch_item(
+	ui: &mut Document,
+	root: NodeId,
+	deck: &Deck,
+	title: &str,
+	sub: &str,
+	on: bool,
+	busy: bool,
+) {
+	ui!(patch ui, root =>
 		<button class="ps-row lg pw-row tp-press" class:on={on} type="button"
 			aria-current={if on { "true" } else { "false" }}
 			aria-label={if sub.is_empty() { title.to_owned() } else { tr!(
@@ -206,17 +268,12 @@ pub(super) fn item(
 				title = title,
 				sub = sub,
 			) }}>
-			<span ref=dk class="pw-dk" aria-hidden="true"/>
-			<span class="pw-tx"><span class="pw-tt">{title.to_owned()}</span><span ref=sub class="pw-sub">{sub.to_owned()}</span></span>
-			<span ref=live class="pw-live" aria-hidden="true"/>
-			<span ref=check class="pw-check" aria-hidden="true"><i:check/></span>
+			<span class="pw-dk" aria-hidden="true">{deck::IconStack(deck)}</span>
+			<span class="pw-tx"><span class="pw-tt">{title}</span><span class="pw-sub" hidden={sub.is_empty()}>{sub}</span></span>
+			<span class="pw-live" aria-hidden="true" hidden={!busy || on}/>
+			<span class="pw-check" aria-hidden="true" hidden={!on}><i:check/></span>
 		</button>
 	);
-	ui.set_attr(r.sub, "hidden", sub.is_empty());
-	ui.set_attr(r.live, "hidden", !busy || on);
-	ui.set_attr(r.check, "hidden", !on);
-	deck::mount(ui, r.dk, deck, None);
-	r.root
 }
 
 /// Session `id`'s actions (its drawer head's `⋯`): rename, note, lock, move,
@@ -245,55 +302,67 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 			let group = phone_sheet::group(ui, parts.page, &tr!("phone.switch.session"));
 			Row::new(tr!("phone.switch.rename"))
 				.icon(Icon::Pen)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					let anchor = super::phone::top_bar(app);
-					super::menus::rename_session(app, id, anchor);
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						let anchor = super::phone::top_bar(app);
+						super::menus::rename_session(app, id, anchor);
+					});
 				})
 				.mount(ui, group);
 			Row::new(tr!("phone.switch.session_note"))
 				.icon(Icon::Note)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					super::phone::close(app);
-					app.session.switch_space(id);
-					Command::SessionNote.run(app);
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						super::phone::close(app);
+						app.session.switch_space(id);
+						Command::SessionNote.run(app);
+					});
 				})
 				.mount(ui, group);
 			Row::new(tr!("phone.switch.locked"))
 				.icon(Icon::Lock)
-				.switch(locked, move |app, on| {
-					app.session.set_locked(id, on);
-					app.render();
+				.switch(locked, move |doc, on| {
+					crate::view::defer(doc, move |app| {
+						app.session.set_locked(id, on);
+						app.render();
+					});
 				})
 				.mount(ui, group);
 			let group = phone_sheet::group(ui, parts.page, &tr!("phone.switch.order"));
 			Row::new(tr!("phone.switch.move_up"))
 				.icon(Icon::ArrowUp)
 				.disabled(first)
-				.on_click(move |app| {
-					app.session.move_space(id, -1);
-					phone_sheet::close(app);
-					app.render();
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						app.session.move_space(id, -1);
+						phone_sheet::close(app);
+						app.render();
+					});
 				})
 				.mount(ui, group);
 			Row::new(tr!("phone.switch.move_down"))
 				.icon(Icon::ArrowDown)
 				.disabled(last)
-				.on_click(move |app| {
-					app.session.move_space(id, 1);
-					phone_sheet::close(app);
-					app.render();
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						app.session.move_space(id, 1);
+						phone_sheet::close(app);
+						app.render();
+					});
 				})
 				.mount(ui, group);
 			let group = phone_sheet::group(ui, parts.page, &tr!("phone.switch.close"));
 			Row::new(tr!("phone.switch.close_session"))
 				.icon(Icon::X)
 				.destructive()
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					super::guard::close(app, super::guard::Target::Space(id));
-					app.render();
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						super::guard::close(app, super::guard::Target::Space(id));
+						app.render();
+					});
 				})
 				.mount(ui, group);
 		},

@@ -53,7 +53,6 @@
 use std::ops::Range;
 
 use stencil_textbuf::{Rope, Selection};
-use stencil_ui::Ui;
 
 use super::{
 	A11Y_MS, Anchor, BRACKET_SCAN, CodeView, Layout,
@@ -61,7 +60,7 @@ use super::{
 	display::Slot,
 	paint, select,
 };
-use crate::{CodeHost, Document, keys::Chord};
+use crate::{CodeAction, Document, keys::Chord};
 
 /// Lines an indent fold reads past its last deeper line before it ends
 /// (blank lines, and lines in strings or comments no deeper than its
@@ -492,7 +491,12 @@ impl CodeView {
 	}
 
 	/// Runs a fold chord: fold, unfold, toggle, fold all, unfold all.
-	pub(crate) fn fold_chord<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, chord: Chord) {
+	pub(crate) fn fold_chord(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &Document,
+		chord: Chord,
+	) {
 		if !self.folding(doc) {
 			return;
 		}
@@ -616,7 +620,7 @@ impl CodeView {
 	/// The folds changed: the scroll anchor and the carets leave hidden
 	/// lines (to the header; its end for carets), and the view lays out,
 	/// revealing the primary caret when `reveal`.
-	fn folds_changed<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, reveal: bool) {
+	fn folds_changed(&mut self, ui: &mut stencil_ui::Document, doc: &Document, reveal: bool) {
 		self.clear_wheel();
 		if let Some(header) = self.text.map.header_of(self.scroll.anchor.line) {
 			self.scroll.anchor = Anchor { line: header, sub: 0, px: 0.0 };
@@ -652,9 +656,9 @@ impl CodeView {
 	/// A press `x` px right of the text element's left edge on visual row
 	/// `row`: on the fold lane of a line with a chevron, toggles its fold.
 	/// True when it did.
-	pub(crate) fn fold_press<A: CodeHost>(
+	pub(crate) fn fold_press(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		row: u64,
 		x: f32,
@@ -685,10 +689,12 @@ impl CodeView {
 
 	/// A press folded or unfolded: the view follows, and the host hears of
 	/// the carets a fold moved.
-	fn pressed_fold<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn pressed_fold(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		self.folds_changed(ui, doc, false);
-		let id = self.id;
-		ui.after(0.0, move |app: &mut A| app.selection_changed(id));
+		let root = self.nodes.root;
+		ui.after_for(root, 0.0, move |doc| {
+			doc.emit(root, CodeAction::SelectionChanged);
+		});
 	}
 
 	/// The closer folded line `header` shows after its chip: the last line
@@ -736,9 +742,9 @@ impl CodeView {
 	/// A press at display column `col` (fractional) of visual row `row`: on
 	/// a folded line's placeholder chip or its closer, unfolds it. True
 	/// when it did.
-	pub(crate) fn placeholder_press<A: CodeHost>(
+	pub(crate) fn placeholder_press(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		row: u64,
 		col: f64,
@@ -753,7 +759,7 @@ impl CodeView {
 
 	/// The pointer is over the gutter (`on`) or left it: foldable lines'
 	/// chevrons show while it is.
-	pub(crate) fn hover_gutter<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub(crate) fn hover_gutter(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		if on != self.input.gutter_hover {
 			self.input.gutter_hover = on;
 			self.rows.stale = true;

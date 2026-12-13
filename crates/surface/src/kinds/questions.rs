@@ -36,8 +36,8 @@
 
 use serde_json::{Map, Value, json};
 use stencil_i18n::tr;
-use stencil_term::Node;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_term::{Node, surface::Derived};
+use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag};
 
 use crate::{
 	icons,
@@ -108,6 +108,8 @@ struct Q {
 	/// Every `.q-other` slot made, by question id: a rebuild moves the slot
 	/// (and the input in it) into the new body instead of the input itself.
 	kept:    Vec<(String, NodeId)>,
+	/// Props epoch last parsed.
+	props:   Derived<()>,
 }
 
 impl Q {
@@ -216,7 +218,7 @@ fn parse_items(p: Props<'_>) -> Vec<Item> {
 }
 
 /// Builds or patches a questionnaire and places its `other` inputs.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first {
 		let id = node.id().to_owned();
@@ -228,7 +230,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		});
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| click(st, ui, ev, &id, el));
 	}
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let q = m.state::<Q>();
+		if force {
+			q.props.clear();
+		}
+		if q.props.get(epoch).is_none() {
+			q.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		let p = Props(node.props());
 		let q = m.state::<Q>();
 		q.items = parse_items(p);
@@ -302,7 +318,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Appends a `<tag class>` to `parent`.
-fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn part(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -310,7 +326,7 @@ fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> No
 }
 
 /// Appends a `span.class` holding `text`.
-fn text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str) -> NodeId {
+fn text(ui: &mut Document, parent: NodeId, class: &str, text: &str) -> NodeId {
 	let el = part(ui, parent, Tag::Span, class);
 	ui.append_text(el, text);
 	el
@@ -318,7 +334,7 @@ fn text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str) -> 
 
 /// Appends question `id`'s `.q-other` slot to `parent`: the one made
 /// before, else a new one.
-fn other_slot<A: 'static>(ui: &mut Ui<A>, parent: NodeId, q: &mut Q, id: &str) {
+fn other_slot(ui: &mut Document, parent: NodeId, q: &mut Q, id: &str) {
 	let slot = if let Some(&(_, slot)) = q.kept.iter().find(|(k, _)| k == id) {
 		ui.append(parent, slot);
 		slot
@@ -331,13 +347,13 @@ fn other_slot<A: 'static>(ui: &mut Ui<A>, parent: NodeId, q: &mut Q, id: &str) {
 }
 
 /// Tags `el` as a click target doing `kind` with `value`.
-fn hit<A: 'static>(ui: &mut Ui<A>, el: NodeId, kind: &str, value: &str) {
+fn hit(ui: &mut Document, el: NodeId, kind: &str, value: &str) {
 	ui.set_attr(el, "data-qk", kind.to_owned());
 	ui.set_attr(el, "data-qv", value.to_owned());
 }
 
 /// Draws the body for `q`'s variant.
-fn draw<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q) {
+fn draw(ui: &mut Document, body: NodeId, q: &mut Q) {
 	if q.items.is_empty() {
 		return;
 	}
@@ -354,7 +370,7 @@ fn count_text(step: usize, n: usize) -> String {
 	format!("{} of {n}", step + 1)
 }
 
-fn draw_steps<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q, step: usize) {
+fn draw_steps(ui: &mut Document, body: NodeId, q: &mut Q, step: usize) {
 	let n = q.items.len();
 	let it = q.items[step].clone();
 	let top = part(ui, body, Tag::Div, "q-top");
@@ -406,13 +422,7 @@ fn draw_steps<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q, step: usize) 
 }
 
 /// A `.sf-button` in `parent`.
-fn btn<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	label: &str,
-	variant: &str,
-	off: bool,
-) -> NodeId {
+fn btn(ui: &mut Document, parent: NodeId, label: &str, variant: &str, off: bool) -> NodeId {
 	let el = part(ui, parent, Tag::Button, "sf-button");
 	let look = button::Look {
 		text: label,
@@ -440,9 +450,11 @@ fn picked(answer: Option<&Value>, value: &str) -> bool {
 }
 
 /// The `1`…`9` keycap of choice `i`.
-fn key<A: 'static>(ui: &mut Ui<A>, parent: NodeId, i: usize) {
+fn key(ui: &mut Document, parent: NodeId, i: usize, before: Option<NodeId>) {
 	if i < 9 {
-		let k = part(ui, parent, Tag::Span, "q-key");
+		let k = ui.create(Tag::Span);
+		ui.add_class(k, "q-key");
+		ui.insert_before(parent, k, before);
 		stencil_kit::Kbd::default()
 			.key((i + 1).to_string())
 			.mount_into(ui, k);
@@ -451,30 +463,29 @@ fn key<A: 'static>(ui: &mut Ui<A>, parent: NodeId, i: usize) {
 }
 
 /// The choices group of `it`.
-fn group<A: 'static>(ui: &mut Ui<A>, parent: NodeId, it: &Item) -> NodeId {
+fn group(ui: &mut Document, parent: NodeId, it: &Item) -> NodeId {
 	let list = part(ui, parent, Tag::Div, "q-choices");
 	ui.set_attr(list, "role", if it.multi { "group" } else { "radiogroup" });
 	ui.set_attr(list, "aria-label", it.prompt.clone());
 	list
 }
 
-/// A choice element, tagged and stated.
-fn choice_el<A: 'static>(ui: &mut Ui<A>, list: NodeId, it: &Item, c: &Choice, on: bool) -> NodeId {
-	let row = part(ui, list, Tag::Div, "q-choice");
+/// Tags a card or chip with its choice and selection state.
+fn choice(ui: &mut Document, row: NodeId, it: &Item, c: &Choice, on: bool) {
 	ui.set_attr(row, "role", if it.multi { "checkbox" } else { "radio" });
 	ui.set_attr(row, "aria-checked", if on { "true" } else { "false" });
 	ui.toggle_class(row, "on", on);
 	ui.set_attr(row, "data-qi", it.id.clone());
 	hit(ui, row, "choice", &c.value);
-	row
 }
 
 /// Choice cards: mark, label and detail, keycap.
-fn cards<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &Q, it: &Item) {
+fn cards(ui: &mut Document, body: NodeId, q: &Q, it: &Item) {
 	let list = group(ui, body, it);
 	let answer = q.answer(&it.id);
 	for (i, c) in it.choices.iter().enumerate() {
-		let row = choice_el(ui, list, it, c, picked(answer, &c.value));
+		let row = part(ui, list, Tag::Div, "q-choice");
+		choice(ui, row, it, c, picked(answer, &c.value));
 		let mark = part(ui, row, Tag::Span, "q-mark");
 		ui.add_class(mark, if it.multi { "q-box" } else { "q-dot" });
 		ui.set_attr(mark, "aria-hidden", "true");
@@ -490,24 +501,27 @@ fn cards<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &Q, it: &Item) {
 		if let Some(d) = &c.detail {
 			text(ui, t, "q-detail", d);
 		}
-		key(ui, row, i);
+		key(ui, row, i, None);
 	}
 }
 
 /// Keyed chips.
-fn chip_row<A: 'static>(ui: &mut Ui<A>, parent: NodeId, q: &Q, it: &Item) {
+fn chip_row(ui: &mut Document, parent: NodeId, q: &Q, it: &Item) {
 	let list = group(ui, parent, it);
 	ui.add_class(list, "q-chips");
 	let answer = q.answer(&it.id);
 	for (i, c) in it.choices.iter().enumerate() {
-		let row = choice_el(ui, list, it, c, picked(answer, &c.value));
-		ui.add_class(row, "q-chip");
-		key(ui, row, i);
-		let chip = stencil_kit::Chip::default()
-			.label(&c.label)
-			.label_slot()
-			.mount_into(ui, row);
-		ui.add_class(chip.label, "q-label");
+		let row = ui.mount_component::<stencil_kit::Chip<()>>(
+			list,
+			stencil_kit::Chip::default()
+				.class("q-choice q-chip")
+				.label(&c.label)
+				.label_slot(true),
+		);
+		choice(ui, row, it, c, picked(answer, &c.value));
+		let label = ui.children(row)[0];
+		ui.add_class(label, "q-label");
+		key(ui, row, i, Some(label));
 		if it.multi {
 			let mark = part(ui, row, Tag::Span, "q-tick");
 			ui.set_attr(mark, "aria-hidden", "true");
@@ -518,7 +532,7 @@ fn chip_row<A: 'static>(ui: &mut Ui<A>, parent: NodeId, q: &Q, it: &Item) {
 	}
 }
 
-fn draw_inline<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q, step: usize) {
+fn draw_inline(ui: &mut Document, body: NodeId, q: &mut Q, step: usize) {
 	let n = q.items.len();
 	let it = q.items[step].clone();
 	let head = part(ui, body, Tag::Div, "q-head");
@@ -583,7 +597,7 @@ fn summary(it: &Item, v: &Value) -> String {
 	}
 }
 
-fn draw_list<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q, step: usize) {
+fn draw_list(ui: &mut Document, body: NodeId, q: &mut Q, step: usize) {
 	let items = q.items.clone();
 	for (i, it) in items.iter().enumerate() {
 		let row = part(ui, body, Tag::Div, "q-q");
@@ -642,7 +656,7 @@ fn q_state<'a>(st: &'a mut State, id: &str) -> Option<&'a mut Q> {
 }
 
 /// A click anywhere in questionnaire `id` (element `root`).
-fn click<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event, id: &str, root: NodeId) {
+fn click(st: &mut State, ui: &Document, ev: &mut Event, id: &str, root: NodeId) {
 	let Some(at) = ui
 		.inclusive_ancestors(ev.target)
 		.take_while(|&n| n != root)

@@ -24,6 +24,7 @@ mod functions;
 mod i18n;
 mod interpolate;
 mod keywords;
+pub mod manifest;
 mod native;
 mod native_interpolate;
 mod native_value;
@@ -48,7 +49,7 @@ pub use crate::{
 	diagnostic::{GrammarError, PResult, invalid},
 	functions::{
 		FilterFnId, FilterIdentity, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs,
-		register_filter_fn, register_image_fn, register_paint_name,
+		filter_fn, image_fn, register_filter_fn, register_image_fn, register_paint_name,
 	},
 	interpolate::{
 		IDENTITY, function_matrix, interpolate, interpolate_matrices, interpolate_property,
@@ -57,9 +58,9 @@ pub use crate::{
 	keywords::Keyword,
 	native_value::{Absolutize, Native, NativeValue},
 	parse::{
-		contains_light_dark, contains_var, for_each_var, parse_expanded, parse_inline,
+		Links, contains_light_dark, contains_var, for_each_var, parse_expanded, parse_inline,
 		parse_stylesheet, parse_stylesheet_deferred, parse_value, pick_light_dark,
-		resolve_unresolved, substitute_vars,
+		resolve_unresolved, substitute_vars, validate_sheet,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
 	registry::{PropertyDesc, Syntax, register_property, registrations},
@@ -243,6 +244,10 @@ pub struct StyleRule<D = Vec<Declaration>> {
 	pub declarations: D,
 	/// Enclosing `@media` conditions, combined.
 	pub media:        Option<MediaQuery>,
+	/// Enclosing selector scopes and size queries, outermost first.
+	pub conditions:   Vec<RuleCondition>,
+	/// Included only in the before-change cascade on first presentation.
+	pub starting:     bool,
 	/// Enclosing cascade layer ([`Stylesheet::layers`] index; `None`:
 	/// unlayered, which outranks every layer).
 	pub layer:        Option<usize>,
@@ -291,6 +296,132 @@ pub enum DeclValue {
 		/// The raw value text (trimmed).
 		value: String,
 	},
+}
+
+/// An enclosing stylesheet condition that depends on the matched element.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RuleCondition {
+	/// The nearest matching ancestor (inclusive), excluding limit subtrees.
+	Scope {
+		/// Selector list introducing a scope, empty for an implicit root.
+		roots:  Vec<Selector>,
+		/// Selector list excluding subtrees within that scope.
+		limits: Vec<Selector>,
+	},
+	/// A size query against the nearest eligible ancestor with the given name.
+	Container(ContainerQuery),
+}
+
+/// Resolves one `@scope` boundary in a host tree. `outer` is the enclosing
+/// root; walking never crosses it. Limits are matched with the chosen root
+/// as `:scope`, and exclude their entire subtree. The distance orders rules
+/// at equal origin, layer and specificity.
+pub fn scoped_ancestor<E: Copy + Eq>(
+	subject: E,
+	outer: E,
+	parent: impl Fn(E) -> Option<E>,
+	introduces: impl Fn(E) -> bool,
+	limit: Option<impl Fn(E, E) -> bool>,
+) -> Option<(E, u32)> {
+	let mut candidate = subject;
+	let mut hops = 0u32;
+	loop {
+		if introduces(candidate) {
+			let mut excluded = false;
+			if let Some(excludes) = &limit {
+				let mut n = subject;
+				while n != candidate {
+					if excludes(n, candidate) {
+						excluded = true;
+						break;
+					}
+					n = parent(n)?;
+				}
+			}
+			if !excluded {
+				return Some((candidate, hops));
+			}
+			// A limit containing :scope may exclude the subject from this
+			// instance without excluding it from a farther matching root.
+		}
+		if candidate == outer {
+			return None;
+		}
+		candidate = parent(candidate)?;
+		hops = hops.saturating_add(1);
+	}
+}
+
+/// A conjunction of size bounds in CSS pixels. Logical axes
+/// follow the query container's writing mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContainerQuery {
+	/// The optional case-sensitive container name.
+	pub name:   Option<String>,
+	/// Feature comparisons in prelude order, in local CSS pixels.
+	pub bounds: Vec<(SizeAxis, SizeComparison, SizeThreshold)>,
+}
+
+/// A size query reads custom properties on the selected container, not on
+/// the descendant the rule styles.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SizeThreshold {
+	/// An absolute length folded at parse time.
+	Px(f32),
+	/// A length expression requiring `var()` substitution.
+	Deferred(String),
+}
+
+/// Relates the container's local CSS size to a threshold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeComparison {
+	/// `<`
+	Less,
+	/// `<=`
+	AtMost,
+	/// `=`
+	Equal,
+	/// `>=`
+	AtLeast,
+	/// `>`
+	Greater,
+}
+
+impl SizeComparison {
+	/// Tests the used size against a threshold in the same units.
+	#[must_use]
+	pub fn matches(self, size: f32, threshold: f32) -> bool {
+		match self {
+			Self::Less => size < threshold,
+			Self::AtMost => size <= threshold,
+			Self::Equal => size == threshold,
+			Self::AtLeast => size >= threshold,
+			Self::Greater => size > threshold,
+		}
+	}
+
+	fn reversed(self) -> Self {
+		match self {
+			Self::Less => Self::Greater,
+			Self::AtMost => Self::AtLeast,
+			Self::Equal => Self::Equal,
+			Self::AtLeast => Self::AtMost,
+			Self::Greater => Self::Less,
+		}
+	}
+}
+
+/// Axis read by a size container feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeAxis {
+	/// Physical width.
+	Width,
+	/// Physical height.
+	Height,
+	/// Size along the text flow.
+	Inline,
+	/// Size perpendicular to the text flow.
+	Block,
 }
 
 /// A supported `@media` condition (all present features must match).

@@ -12,7 +12,6 @@ use std::{fmt, str::FromStr};
 use stencil_canvas::{
 	editor::{Button, Command, Pointer},
 	model::Look,
-	view::CanvasView,
 };
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
@@ -298,7 +297,7 @@ impl Script {
 				run(app, id, Command::Tool(stencil_canvas::editor::Tool::Text));
 				let at = &DVec2::new(*x, *y);
 				let now = app.ui.now;
-				let editing = CanvasView::edit(app, id, |e, m| {
+				let editing = super::view_edit(app, id, |e, m| {
 					e.pointer_down(&pointer(*at, now));
 					e.pointer_up(&pointer(*at, now + 16.0));
 					let editing = e.editing().is_some();
@@ -316,7 +315,7 @@ impl Script {
 			Self::Key(KeyName::Chord(Chord(chord))) => super::run_chord(app, *chord),
 			Self::Key(KeyName::Key(press)) => {
 				let key = press.key();
-				CanvasView::edit(app, id, |e, _| {
+				super::view_edit(app, id, |e, _| {
 					e.key_down(&key, Modifiers::default());
 					e.key_up(&key, Modifiers::default());
 				});
@@ -344,7 +343,7 @@ fn gone() -> CommandError {
 /// Runs `command` in block `id` (one that changes nothing, a tool already
 /// picked, is no error).
 fn run(app: &mut Tern, id: u64, command: Command) {
-	CanvasView::run(app, id, command);
+	super::view_run(app, id, command);
 }
 
 /// A mouse press or move at view point `pos`, time `time`.
@@ -368,7 +367,7 @@ fn pointer(pos: DVec2, time: f64) -> Pointer {
 /// go at the last, a sample every 8 ms (never resting: no hold-to-snap).
 fn drag(app: &mut Tern, id: u64, points: &[DVec2]) {
 	let mut time = app.ui.now;
-	CanvasView::edit(app, id, |e, _| {
+	super::view_edit(app, id, |e, _| {
 		e.pointer_down(&pointer(points[0], time));
 		for &[a, b] in points.array_windows() {
 			let steps = (a.distance(b) / STEP).ceil().max(1.0) as u32;
@@ -384,14 +383,17 @@ fn drag(app: &mut Tern, id: u64, points: &[DVec2]) {
 /// Whether the focused canvas block shows its canvas.
 fn ready(app: &Tern) -> bool {
 	super::focused(app)
-		.and_then(|id| app.stage.canvas(id))
+		.and_then(|id| {
+			app.stage
+				.registered::<crate::view::canvas::CanvasBlockView>(id)
+		})
 		.is_some_and(|v| v.phase != Phase::Loading)
 }
 
 /// Whether every canvas block shows and its host took every edit.
 fn synced(app: &Tern) -> bool {
 	app.stage
-		.canvas_views_ref()
+		.registered_views::<crate::view::canvas::CanvasBlockView>()
 		.all(|v| v.phase != Phase::Loading && v.doc.is_some_and(|d| app.canvases.client.synced(d)))
 }
 
@@ -479,7 +481,9 @@ mod tests {
 		let mut app = app();
 		run(&mut app, "canvas new");
 		until(&mut app, "the canvas to open", |a| {
-			a.stage.canvas_views_ref().any(|v| v.phase == Phase::Ready)
+			a.stage
+				.registered_views::<crate::view::canvas::CanvasBlockView>()
+				.any(|v| v.phase == Phase::Ready)
 		});
 		run(&mut app, "canvas text 40 50 \"Hello there\"");
 		let id = blocks(&app)[0]["id"].as_u64().expect("block id");
@@ -513,7 +517,9 @@ mod tests {
 		let mut app = app();
 		run(&mut app, "canvas new");
 		until(&mut app, "the canvas to open", |a| {
-			a.stage.canvas_views_ref().any(|v| v.phase == Phase::Ready)
+			a.stage
+				.registered_views::<crate::view::canvas::CanvasBlockView>()
+				.any(|v| v.phase == Phase::Ready)
 		});
 		run(&mut app, "canvas text 40 50 \"Hello there\"");
 		let id = blocks(&app)[0]["id"].as_u64().expect("block id");
@@ -557,7 +563,9 @@ mod tests {
 		let mut app = app();
 		run(&mut app, "canvas new");
 		until(&mut app, "the canvas to open", |a| {
-			a.stage.canvas_views_ref().any(|v| v.phase == Phase::Ready)
+			a.stage
+				.registered_views::<crate::view::canvas::CanvasBlockView>()
+				.any(|v| v.phase == Phase::Ready)
 		});
 		run(&mut app, "canvas tool draw");
 		run(&mut app, "canvas draw 20,20 60,40 100,30 140,70");
@@ -575,8 +583,14 @@ mod tests {
 		// Another block on the same canvas opens what the host holds.
 		run(&mut app, "canvas second");
 		until(&mut app, "the second block to open", |a| {
-			a.stage.canvas_views_ref().count() == 2
-				&& a.stage.canvas_views_ref().all(|v| v.phase == Phase::Ready)
+			a.stage
+				.registered_views::<crate::view::canvas::CanvasBlockView>()
+				.count()
+				== 2
+				&& a
+					.stage
+					.registered_views::<crate::view::canvas::CanvasBlockView>()
+					.all(|v| v.phase == Phase::Ready)
 		});
 		let state = blocks(&app);
 		assert_eq!(state.len(), 2);

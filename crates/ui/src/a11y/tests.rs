@@ -1,7 +1,7 @@
 //! Tree mapping (roles, names, pruning, states), change detection and
 //! actions over small laid-out documents.
 
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use accesskit::{
 	Action, ActionData, ActionRequest, Node, Role, TextPosition, TextSelection, Toggled, TreeId,
@@ -12,27 +12,21 @@ use stencil_hash::HashSet;
 
 use super::{Pending, WINDOW, node_id};
 use crate::{
-	AccessibleText, EditContext, Event, EventKind, InlineStyle, InputEvent, Modifiers, NodeId,
-	PointerButton, ScrollPhase, SvgElement, Tag, Ui, css::Property, gfx,
+	AccessibleText, Document, EditContext, Event, EventKind, InlineStyle, InputEvent, Modifiers,
+	NodeId, PointerButton, ScrollPhase, SvgElement, Tag, css::Property, gfx,
 };
 
 struct App {
-	ui:  Ui<Self>,
-	log: Vec<String>,
-}
-
-impl crate::HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	ui:  Document,
+	log: Rc<RefCell<Vec<String>>>,
 }
 
 fn app() -> App {
-	let mut ui = Ui::new();
+	let mut ui = Document::new();
 	let css = "html, body { margin: 0 } .scroll { height: 40px; overflow: auto }";
 	let errors = ui.add_sheet("base.css", css);
 	assert!(errors.is_empty(), "{errors:?}");
-	App { ui, log: Vec::new() }
+	App { ui, log: Rc::new(RefCell::new(Vec::new())) }
 }
 
 /// Appends a `tag` with `attrs` to `parent`.
@@ -71,7 +65,7 @@ fn request(target: NodeId, action: Action, data: Option<ActionData>) -> ActionRe
 
 fn act(app: &mut App, target: NodeId, action: Action, data: Option<ActionData>) -> bool {
 	app.ui.update(0.0);
-	Ui::accessibility_action(app, &request(target, action, data))
+	app.ui.accessibility_action(&request(target, action, data))
 }
 
 /// Ignores a consumer tree's change notifications.
@@ -196,7 +190,7 @@ fn incremental_updates_match_a_complete_build() {
 	let fake_item = el(&mut app, fake, Tag::Div, &[("role", "listitem")]);
 	app.ui.append_text(fake_item, "inside");
 	app.ui
-		.on(fake, EventKind::Click, |_: &mut App, _: &mut Event| {});
+		.on(fake, EventKind::Click, |_: &mut Document, _: &mut Event| {});
 	let para = el(&mut app, main, Tag::P, &[]);
 	app.ui.append_text(para, "Some ");
 	let emphasis = el(&mut app, para, Tag::Span, &[("aria-label", "inline")]);
@@ -273,6 +267,7 @@ fn incremental_updates_match_a_complete_build() {
 	let li = el(&mut app, list, Tag::Li, &[]);
 	let link = el(&mut app, li, Tag::A, &[("href", "#new")]);
 	app.ui.append_text(link, "New");
+	items.push(li);
 	platform.sync(&mut app, "insert subtree");
 	app.ui.remove(items[1]);
 	platform.sync(&mut app, "remove subtree");
@@ -312,7 +307,7 @@ fn incremental_updates_match_a_complete_build() {
 	app.ui.set_attr(fake, "role", "list");
 	platform.sync(&mut app, "leaf role to container");
 	app.ui
-		.on(main, EventKind::PointerDown, |_: &mut App, _: &mut Event| {});
+		.on(main, EventKind::PointerDown, |_: &mut Document, _: &mut Event| {});
 	platform.sync(&mut app, "context menu handler");
 	app.ui.off(main, EventKind::PointerDown);
 	platform.sync(&mut app, "context menu handler removed");
@@ -365,7 +360,11 @@ fn incremental_updates_match_a_complete_build() {
 	app.ui.set_text(title, "After churn");
 	platform.sync(&mut app, "churn");
 
-	app.ui.clear_children(list);
+	for &li in &items {
+		if app.ui.contains(li) {
+			app.ui.remove(li);
+		}
+	}
 	platform.sync(&mut app, "clear children");
 	app.ui.remove(scroller);
 	platform.sync(&mut app, "remove scroller");
@@ -380,7 +379,7 @@ fn check_rects(platform: &Platform, app: &App, nodes: &[NodeId], step: &str) {
 			.node_by_tree_local_id(node_id(id), TreeId::ROOT)
 			.expect("held");
 		let b = held.bounding_box().expect("bounds");
-		let r = app.ui.rect_now(id);
+		let r = app.ui.rect_now(id).raw();
 		let near = |a: f64, b: f32| (a - f64::from(b)).abs() < 1e-3;
 		assert!(
 			near(b.x0, r.x) && near(b.y0, r.y) && near(b.x1, r.right()) && near(b.y1, r.bottom()),
@@ -576,7 +575,7 @@ fn changes_away_from_the_focus_may_wait() {
 	app.ui.set_style(tall, "height:200px;margin:0");
 	app.ui.append_text(tall, "Tall");
 	app.ui.update(0.0);
-	let r = app.ui.rect_now(scroller);
+	let r = app.ui.rect_now(scroller).raw();
 	let wheel = InputEvent::Wheel {
 		x:        r.x + 5.0,
 		y:        r.y + 5.0,
@@ -588,10 +587,10 @@ fn changes_away_from_the_focus_may_wait() {
 		mods:     Modifiers::default(),
 	};
 	// The first tick also moves hover onto the scroller.
-	Ui::handle_input(&mut app, wheel.clone());
+	app.ui.handle_input(wheel.clone());
 	app.ui.update(0.0);
 	app.ui.accessibility_update(Some("T"), false);
-	Ui::handle_input(&mut app, wheel);
+	app.ui.handle_input(wheel);
 	assert_eq!(pending(&mut app, "T"), Pending::None, "scrolling under the wheel");
 	assert!(app.ui.wake.is_some_and(|at| at <= 100.0), "a frame when the scroll pauses");
 	app.ui.update(150.0);
@@ -719,7 +718,7 @@ fn name_precedence_follows_accname() {
 	let attrs =
 		[("aria-labelledby", "cap"), ("aria-label", "From aria-label"), ("title", "From title")];
 	let button = el(&mut app, body, Tag::Button, &attrs);
-	app.ui.append_text(button, "From content");
+	let content = app.ui.append_text(button, "From content");
 	let update = tree(&mut app);
 	assert_eq!(node(&update, button).label(), Some("From labelledby"));
 	assert_eq!(node(&update, button).description(), Some("From title"));
@@ -729,7 +728,7 @@ fn name_precedence_follows_accname() {
 	app.ui.remove_attr(button, "aria-label");
 	let update = tree(&mut app);
 	assert_eq!(node(&update, button).label(), Some("From content"));
-	app.ui.clear_children(button);
+	app.ui.remove(content);
 	let update = tree(&mut app);
 	assert_eq!(node(&update, button).label(), Some("From title"));
 	assert_eq!(node(&update, button).description(), None, "the title became the name");
@@ -909,27 +908,29 @@ fn click_runs_the_click_path() {
 	let button = el(&mut app, body, Tag::Button, &[]);
 	app.ui.append_text(button, "Save");
 	for kind in [EventKind::PointerDown, EventKind::PointerUp, EventKind::Click] {
-		app.ui
-			.on(button, kind, move |app: &mut App, event: &mut Event| {
-				app.log.push(format!("{:?} {:?}", event.kind, event.button));
-			});
+		let log = app.log.clone();
+		app.ui.on(button, kind, move |_, event: &mut Event| {
+			log.borrow_mut()
+				.push(format!("{:?} {:?}", event.kind, event.button));
+		});
 	}
 	let update = tree(&mut app);
 	assert!(node(&update, button).supports_action(Action::Click));
 	assert!(act(&mut app, button, Action::Click, None));
-	assert_eq!(app.log, ["PointerDown Primary", "PointerUp Primary", "Click Primary"]);
+	assert_eq!(*app.log.borrow(), ["PointerDown Primary", "PointerUp Primary", "Click Primary"]);
 	assert_eq!(app.ui.focused(), Some(button), "a click focuses like a press");
 
 	let div = el(&mut app, body, Tag::Div, &[]);
 	app.ui.append_text(div, "row");
+	let log = app.log.clone();
 	app.ui
-		.on(div, EventKind::Click, |app: &mut App, _: &mut Event| app.log.push("row".into()));
+		.on(div, EventKind::Click, move |_, _: &mut Event| log.borrow_mut().push("row".into()));
 	let update = tree(&mut app);
 	assert_eq!(node(&update, div).role(), Role::Group, "clickable generic stays exposed");
 	assert!(node(&update, div).supports_action(Action::Click));
-	app.log.clear();
+	app.log.borrow_mut().clear();
 	assert!(act(&mut app, div, Action::Click, None));
-	assert_eq!(app.log, ["row"]);
+	assert_eq!(*app.log.borrow(), ["row"]);
 	assert!(!act(&mut app, div, Action::SetValue, Some(ActionData::Value("x".into()))));
 }
 
@@ -939,13 +940,14 @@ fn set_value_edits_through_the_field() {
 	let body = app.ui.body();
 	let field = el(&mut app, body, Tag::Input, &[]);
 	app.ui.set_input_value(field, "old");
+	let log = app.log.clone();
 	app.ui
-		.on(field, EventKind::Input, move |app: &mut App, _: &mut Event| {
-			let value = app.ui.input_value(field).to_owned();
-			app.log.push(value);
+		.on(field, EventKind::Input, move |doc, _: &mut Event| {
+			let value = doc.input_value(field).to_owned();
+			log.borrow_mut().push(value);
 		});
 	assert!(act(&mut app, field, Action::SetValue, Some(ActionData::Value("hello world".into()))));
-	assert_eq!(app.log, ["hello world"]);
+	assert_eq!(*app.log.borrow(), ["hello world"]);
 
 	let update = tree(&mut app);
 	let n = node(&update, field);
@@ -983,9 +985,9 @@ fn set_value_edits_through_the_field() {
 		Some(ActionData::Value("bye".into()))
 	));
 	assert_eq!(app.ui.input_value(field), "bye world");
-	assert_eq!(app.log, ["hello world", "bye world"]);
+	assert_eq!(*app.log.borrow(), ["hello world", "bye world"]);
 	assert_eq!(
-		super::field_selection(app.ui.document(), field, 0, 3),
+		super::field_selection(&app.ui, field, 0, 3),
 		Some(TextSelection {
 			anchor: TextPosition { node: n.children()[0], character_index: 0 },
 			focus:  TextPosition { node: n.children()[0], character_index: 3 },
@@ -1000,16 +1002,18 @@ fn context_menu_sends_a_secondary_press() {
 	let list = el(&mut app, body, Tag::Ul, &[]);
 	let item = el(&mut app, list, Tag::Li, &[]);
 	app.ui.append_text(item, "file.txt");
+	let log = app.log.clone();
 	app.ui
-		.on(list, EventKind::PointerDown, move |app: &mut App, event: &mut Event| {
+		.on(list, EventKind::PointerDown, move |_, event: &mut Event| {
 			if event.button == PointerButton::Secondary {
-				app.log.push(format!("menu at {:?}", event.target == item));
+				log.borrow_mut()
+					.push(format!("menu at {:?}", event.target == item));
 			}
 		});
 	let update = tree(&mut app);
 	assert!(node(&update, item).supports_action(Action::ShowContextMenu));
 	assert!(act(&mut app, item, Action::ShowContextMenu, None));
-	assert_eq!(app.log, ["menu at true"]);
+	assert_eq!(*app.log.borrow(), ["menu at true"]);
 	assert_eq!(app.ui.input.pressed(), None, "no button stays down");
 }
 
@@ -1029,14 +1033,15 @@ fn increment_presses_the_arrow_along_the_controls_axis() {
 	for attrs in controls {
 		let control = el(&mut app, body, Tag::Div, attrs);
 		app.ui.append_text(control, "5");
+		let log = app.log.clone();
 		app.ui
-			.on(control, EventKind::KeyDown, |app: &mut App, event: &mut Event| {
-				app.log.push(format!("{:?}", event.key));
+			.on(control, EventKind::KeyDown, move |_, event: &mut Event| {
+				log.borrow_mut().push(format!("{:?}", event.key));
 			});
-		app.log.clear();
+		app.log.borrow_mut().clear();
 		assert!(act(&mut app, control, Action::Increment, None));
 		assert!(act(&mut app, control, Action::Decrement, None));
-		pressed.push(app.log.join(" "));
+		pressed.push(app.log.borrow().join(" "));
 	}
 	assert_eq!(pressed, ["Some(Right) Some(Left)", "Some(Up) Some(Down)", "Some(Up) Some(Down)"]);
 }

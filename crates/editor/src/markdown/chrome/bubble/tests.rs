@@ -26,8 +26,7 @@ impl Clock {
 /// Selects source offsets `anchor..head` and runs frames past the show
 /// delay.
 fn select(app: &mut App, clock: &mut Clock, anchor: usize, head: usize) {
-	let (md, ui, _) = app.parts();
-	md.select(ui, anchor, head);
+	app.with(|md, ui, _| md.select(ui, anchor, head));
 	clock.frame(app);
 	clock.frame(app);
 }
@@ -40,13 +39,12 @@ fn bar(app: &mut App) -> Option<Rect> {
 		return None;
 	}
 	assert!(app.ui.attr(root, "hidden").is_none());
-	Some(app.ui.rect(root))
+	Some(app.ui.rect(root).raw())
 }
 
 /// The pane the bar stays inside.
 fn pane(app: &mut App) -> Rect {
-	let (md, ui, _) = app.parts();
-	super::pane(md, ui)
+	app.with(|md, ui, _| super::pane(md, ui))
 }
 
 /// Asserts `r` lies inside the pane less its margin.
@@ -61,7 +59,7 @@ fn assert_inside(app: &mut App, r: Rect) {
 
 /// Clicks the center of `node`.
 fn click_node(app: &mut App, clock: &mut Clock, node: stencil_ui::NodeId) {
-	let r = app.ui.rect(node);
+	let r = app.ui.rect(node).raw();
 	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	clock.frame(app);
 }
@@ -86,13 +84,14 @@ fn press(app: &mut App, key: Key, mods: Modifiers) {
 
 /// The selection's rects' union (viewport px).
 fn selection(app: &mut App) -> Rect {
-	let (md, ui, _) = app.parts();
-	let mut rects = Vec::new();
-	md.editor.selection_rects(ui, &mut rects);
-	rects
-		.into_iter()
-		.reduce(|a, b| a.union(&b))
-		.expect("a drawn selection")
+	app.with(|md, ui, _| {
+		let mut rects = Vec::new();
+		md.editor.selection_rects(ui, &mut rects);
+		rects
+			.into_iter()
+			.reduce(|a, b| a.union(&b))
+			.expect("a drawn selection")
+	})
 }
 
 #[test]
@@ -113,19 +112,18 @@ fn shows_for_a_text_selection_only() {
 	assert!(bar(&mut app).is_some());
 	// The divider after the first paragraph (its 21 characters and two
 	// boundary tokens).
-	let (md, ui, doc) = app.parts();
-	let mut out = Vec::new();
-	assert!(run(md, ui, doc, &mut out, set_node_selection(23)));
-	assert!(md.editor.state().selection.is_node());
+	app.with(|md, ui, doc| {
+		let mut out = Vec::new();
+		assert!(run(md, ui, doc, &mut out, set_node_selection(23)));
+		assert!(md.editor.state().selection.is_node());
+	});
 	clock.frame(&mut app);
 	assert_eq!(bar(&mut app), None, "not for a selected node");
 	select(&mut app, &mut clock, 5, 10);
-	let (md, ui, _) = app.parts();
-	md.set_editable(ui, false);
+	app.with(|md, ui, _| md.set_editable(ui, false));
 	clock.frame(&mut app);
 	assert_eq!(bar(&mut app), None, "not while read-only");
-	let (md, ui, _) = app.parts();
-	md.set_editable(ui, true);
+	app.with(|md, ui, _| md.set_editable(ui, true));
 	clock.frame(&mut app);
 	clock.frame(&mut app);
 	assert!(bar(&mut app).is_some());
@@ -148,8 +146,7 @@ fn hides_at_once_when_the_selection_or_focus_goes() {
 	};
 	// A click elsewhere in the text: gone before any frame.
 	shown(&mut app, &mut clock);
-	let (md, ui, _) = app.parts();
-	let r = md.editor.coords_at_pos(ui, 18, 1).expect("laid out");
+	let r = app.with(|md, ui, _| md.editor.coords_at_pos(ui, 18, 1).expect("laid out"));
 	app.click(r.x, r.y + r.h / 2.0);
 	assert_eq!(bar(&mut app), None, "a click elsewhere hides it");
 	// ⇧← back to a caret.
@@ -176,7 +173,7 @@ fn hides_at_once_when_the_selection_or_focus_goes() {
 	assert!(bar(&mut app).is_some(), "a new selection brings it back");
 	// A press on the bar itself.
 	let root = app.md().chrome.bubble.bar.as_ref().expect("mounted").root;
-	let r = app.ui.rect(root);
+	let r = app.ui.rect(root).raw();
 	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
 	let (x, y) = (r.x + 2.0, r.y + r.h / 2.0);
 	app.send(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
@@ -212,9 +209,12 @@ fn select_all_then_backspace_hides_it() {
 #[test]
 fn a_drag_shows_it_only_once_the_selection_settles() {
 	let mut app = app("Drag across these words please.\n");
-	let (md, ui, _) = app.parts();
-	let a = md.editor.coords_at_pos(ui, 1, 1).expect("laid out");
-	let b = md.editor.coords_at_pos(ui, 12, 1).expect("laid out");
+	let (a, b) = app.with(|md, ui, _| {
+		(
+			md.editor.coords_at_pos(ui, 1, 1).expect("laid out"),
+			md.editor.coords_at_pos(ui, 12, 1).expect("laid out"),
+		)
+	});
 	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
 	let y = a.y + a.h / 2.0;
 	let mut now = 100.0;
@@ -318,7 +318,7 @@ fn turn_into_changes_the_block() {
 		.map(|&i| app.ui.text_content(i))
 		.collect();
 	assert_eq!(checked, ["Text"], "the selection's kind is checked");
-	let menu_rect = app.ui.rect(menu.root);
+	let menu_rect = app.ui.rect(menu.root).raw();
 	assert_inside(&mut app, menu_rect);
 	let h1 = items
 		.iter()
@@ -369,14 +369,15 @@ fn the_bar_stays_inside_the_pane() {
 	assert_inside(&mut app, r);
 	// Bottom: a selection on the pane's last line still gets the whole bar.
 	let p = pane(&mut app);
-	let (md, ui, _) = app.parts();
-	let at = md
-		.editor
-		.view()
-		.pos_at_coords(ui, sel.x, p.bottom() - 12.0)
-		.expect("a line at the bottom")
-		.pos;
-	let off = md.editor.offset_of(at);
+	let off = app.with(|md, ui, _| {
+		let at = md
+			.editor
+			.view()
+			.pos_at_coords(ui, sel.x, p.bottom() - 12.0)
+			.expect("a line at the bottom")
+			.pos;
+		md.editor.offset_of(at)
+	});
 	select(&mut app, &mut clock, off, off + 3);
 	let r = bar(&mut app).expect("shown");
 	assert_inside(&mut app, r);
@@ -391,13 +392,14 @@ fn the_bar_stays_inside_the_pane() {
 	let root = app.md().root;
 	app.ui.set_scroll(root, 0.0, 2000.0);
 	clock.frame(&mut app);
-	let (md, ui, _) = app.parts();
-	super::scrolled(md, ui);
+	app.with(|md, ui, _| super::scrolled(md, ui));
+	// The bar measures the scrolled selection once the frame is laid out,
+	// before it paints.
+	clock.frame(&mut app);
 	assert_eq!(bar(&mut app), None, "the selection is out of view");
 	app.ui.set_scroll(root, 0.0, 0.0);
 	clock.frame(&mut app);
-	let (md, ui, _) = app.parts();
-	super::scrolled(md, ui);
+	app.with(|md, ui, _| super::scrolled(md, ui));
 	assert!(bar(&mut app).is_some(), "back in view");
 }
 
@@ -410,16 +412,17 @@ fn the_bar_shifts_inside_a_narrow_pane() {
 	let mut clock = Clock(8.0);
 	clock.frame(&mut app);
 	// The last word of the first visual line, at the column's right edge.
-	let (md, ui, _) = app.parts();
-	let start = md.editor.coords_at_pos(ui, 1, 1).expect("laid out");
-	let text = ui.rect_now(md.editor.root());
-	let at = md
-		.editor
-		.view()
-		.pos_at_coords(ui, text.right() - 4.0, start.y + start.h / 2.0)
-		.expect("a position")
-		.pos;
-	let off = md.editor.offset_of(at);
+	let off = app.with(|md, ui, _| {
+		let start = md.editor.coords_at_pos(ui, 1, 1).expect("laid out");
+		let text = ui.rect_now(md.editor.root()).raw();
+		let at = md
+			.editor
+			.view()
+			.pos_at_coords(ui, text.right() - 4.0, start.y + start.h / 2.0)
+			.expect("a position")
+			.pos;
+		md.editor.offset_of(at)
+	});
 	select(&mut app, &mut clock, off - 2, off);
 	let r = bar(&mut app).expect("shown");
 	let sel = selection(&mut app);
@@ -439,9 +442,12 @@ fn a_selection_filling_the_pane_puts_the_bar_over_it() {
 fn hides_while_dragging_and_holds_still_while_composing() {
 	let mut app = app("Drag across these words please.\n");
 	let mut clock = Clock(8.0);
-	let (md, ui, _) = app.parts();
-	let a = md.editor.coords_at_pos(ui, 1, 1).expect("laid out");
-	let b = md.editor.coords_at_pos(ui, 12, 1).expect("laid out");
+	let (a, b) = app.with(|md, ui, _| {
+		(
+			md.editor.coords_at_pos(ui, 1, 1).expect("laid out"),
+			md.editor.coords_at_pos(ui, 12, 1).expect("laid out"),
+		)
+	});
 	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
 	let y = a.y + a.h / 2.0;
 	app.send(InputEvent::PointerDown { x: a.x + 1.0, y, button, clicks: 1, pointer, mods });

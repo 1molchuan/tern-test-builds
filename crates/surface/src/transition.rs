@@ -32,9 +32,9 @@ use stencil_kit::motion::{
 	layout::{self, Carrier, LAYOUT_MS, LAYOUT_MS_MAX, LayoutRun, Travel},
 	timing,
 };
-use stencil_term::{Document, Node};
+use stencil_term::{Document, Node, surface::EpochId};
 use stencil_ui::{
-	HasUi, InlineStyle, NodeId, NodeKind, Ui,
+	Document as UiDocument, ExitTransition, InlineStyle, NodeId, NodeKind,
 	anim::{AnimId, Fill},
 	css::{Length, Property, TimingFunction},
 	gfx::Rect,
@@ -66,7 +66,7 @@ pub struct Transitions {
 	/// Duplicate keys logged, by container id and key.
 	warned:     HashSet<(String, String)>,
 	/// The document version [`collect`] last listed.
-	version:    u64,
+	version:    Option<EpochId>,
 }
 
 impl Transitions {
@@ -151,18 +151,18 @@ fn local(r: Rect, origin: Rect) -> Rect {
 }
 
 /// Element `el`'s laid-out box (window px), when it has a size.
-fn sized<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Rect> {
+fn sized(ui: &UiDocument, el: NodeId) -> Option<Rect> {
 	if !ui.contains(el) || !ui.node(el).layout().has_box {
 		return None;
 	}
-	Some(ui.rect_now(el)).filter(|r| r.w > 0.0 && r.h > 0.0)
+	Some(ui.rect_now(el).raw()).filter(|r| r.w > 0.0 && r.h > 0.0)
 }
 
 /// Takes the boxes the keyed nodes show before the sync changes the
 /// document (see the module docs). Reads the layout as last flushed.
-pub fn before<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub fn before(cx: &mut Cx<'_>) {
 	let ui = &*cx.ui;
-	let version = cx.surface.doc().version();
+	let version = Some(cx.surface.doc().epoch());
 	let off = cx.st.out_of_sight();
 	let t = &mut cx.st.chrome.transitions;
 	if t.scopes.is_empty() || t.before.is_some() || t.version == version || off {
@@ -193,7 +193,7 @@ pub fn before<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Holds keyed element `el`, which the sync lets go of, for [`collect`]:
 /// true when it is held (the caller leaves it alone).
-pub fn leave<A: 'static>(ui: &mut Ui<A>, st: &mut State, el: NodeId) -> bool {
+pub fn leave(ui: &mut UiDocument, st: &mut State, el: NodeId) -> bool {
 	let t = &mut st.chrome.transitions;
 	if t.before.is_none() || ui.parent(el).is_none() {
 		return false;
@@ -221,11 +221,11 @@ fn container_of<'a>(doc: &Document, containers: &'a HashSet<String>, id: &str) -
 /// Lists the containers and keyed boxes drawn now, once a sync drew the
 /// regions or a fit mounted `main`'s window, and settles the held elements
 /// (see the module docs).
-pub fn collect<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub fn collect(cx: &mut Cx<'_>) {
 	let doc = cx.surface.doc();
 	let off = cx.st.out_of_sight();
 	let t = &mut cx.st.chrome.transitions;
-	t.version = doc.version();
+	t.version = Some(doc.epoch());
 	if t.containers.is_empty() && t.scopes.is_empty() && t.held.is_empty() && t.runs.is_empty() {
 		return;
 	}
@@ -315,9 +315,11 @@ pub fn collect<A: HasUi>(cx: &mut Cx<'_, A>) {
 }
 
 /// Lays held element `el` over `container` where it showed (`from`, the
-/// container's px) and fades it out over `ms`.
-fn fade_out<A: 'static>(
-	ui: &mut Ui<A>,
+/// container's px) and has the engine fade it out over `ms`, inert, and
+/// remove it ([`ExitTransition::fade`]): placement leaves an exiting
+/// element where it is.
+fn fade_out(
+	ui: &mut UiDocument,
 	st: &mut State,
 	el: NodeId,
 	container: NodeId,
@@ -328,7 +330,6 @@ fn fade_out<A: 'static>(
 	let border = ui.node(container).layout().border;
 	let (top, left) = (border.top, border.left);
 	ui.remove_attr(el, "data-id");
-	ui.set_attr(el, "inert", "");
 	ui.set_attr(el, "aria-hidden", "true");
 	ui.add_class(el, "sf-ghost");
 	ui.add_class(el, "sf-leaving");
@@ -341,12 +342,7 @@ fn fade_out<A: 'static>(
 			.with(Property::Height, Length::Px(st.css(from.h))),
 	);
 	ui.append(container, el);
-	ui.animate(
-		el,
-		frames([Frame::new().set(Property::Opacity, "1"), Frame::new().set(Property::Opacity, "0")]),
-		timing(ms, stencil_kit::motion::OUT, Fill::Both),
-	);
-	st.linger(ui, el, ms);
+	ui.exit_node(el, ExitTransition::fade(ms));
 }
 
 /// One keyed box of a run.
@@ -363,7 +359,7 @@ struct Mover {
 
 /// Plays the change [`before`] took, now that the host laid it out (see the
 /// module docs).
-pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub fn play(cx: &mut Cx<'_>) {
 	let Some(before) = cx.st.chrome.transitions.before.take() else {
 		return;
 	};
@@ -448,7 +444,7 @@ pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Starts a run's animations: each mover's transform (and fade), and the
 /// counter-scale of the other element children of each that scales.
-fn animate<A: 'static>(ui: &mut Ui<A>, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<AnimId> {
+fn animate(ui: &mut UiDocument, movers: &[Mover], ms: f64, unzoom: f64) -> Vec<AnimId> {
 	let samples = layout::samples(ms);
 	let at = timing(ms, TimingFunction::Linear, Fill::None);
 	let moving: HashSet<NodeId> = movers.iter().map(|m| m.el).collect();

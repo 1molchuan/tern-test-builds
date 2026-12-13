@@ -50,11 +50,13 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 	let Some(pane) = s.focused().filter(|p| !p.is_carly()) else {
 		return Face::Tree(Tree::default());
 	};
+	let ui = &cx.app.ui;
 	let file = cx
 		.app
 		.stage
-		.file(pane.id)
-		.is_some_and(|v| v.image_facts().is_some() || v.model_facts().is_some());
+		.registered::<stencil_editor::FileHandle>(pane.id)
+		.and_then(|handle| handle.view(ui))
+		.is_some_and(|v| v.image_facts(ui).is_some() || v.model_facts(ui).is_some());
 	if file {
 		return super::generic(cx, Builtin::Cwd, "text");
 	}

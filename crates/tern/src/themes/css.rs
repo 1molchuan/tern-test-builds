@@ -70,10 +70,12 @@ impl Sheet {
 		let (sheet, errors) = css::parse_stylesheet(&body, file);
 		let mut vars = BTreeMap::new();
 		let mut dark = None;
-		let roots = sheet
-			.rules
-			.iter()
-			.filter(|r| r.media.is_none() && r.selectors.iter().all(is_root));
+		let roots = sheet.rules.iter().filter(|r| {
+			!r.starting
+				&& r.conditions.is_empty()
+				&& r.media.is_none()
+				&& r.selectors.iter().all(is_root)
+		});
 		for declaration in roots.flat_map(|r| &r.declarations) {
 			match &declaration.value {
 				DeclValue::Custom { name, value } => {

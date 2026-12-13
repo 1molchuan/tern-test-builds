@@ -19,8 +19,8 @@ override built-in commands, route file opens and links, format the tab bar,
 window title, offer widgets to the widget bar, restyle the app with CSS, and
 script the window layout.
 
-A plugin is a folder holding a `plugin.toml` manifest and up to two Luau entry
-files. Put it under `<config>/plugins/` (or link it there with
+A plugin is a folder holding a `plugin.toml` manifest and Luau entry files.
+Put it under `<config>/plugins/` (or link it there with
 `tern plugin link`) and it changes Tern on that machine.
 
 ```toml
@@ -32,14 +32,16 @@ host = "host.luau"
 window = "window.luau"
 ```
 
-### Two halves
+### Where entries run
 
-Every plugin has up to two halves, each running in its own Luau VM:
+The host and window halves run in separate Luau VMs. A block can also ship
+a [restricted UI bundle](guides/blocks.md#client-side-ui-bundles):
 
 | Half | Entry | Runs in | Can do |
 | --- | --- | --- | --- |
 | **Host** | `host = "host.luau"` | The session daemon, or a window that runs panes without one | Blocks, command lenses, pane hooks, the spawn filter, writing to panes |
 | **Window** | `window = "window.luau"` | Each Tern window, on its UI thread | Commands, key binds, overrides, routes, chrome formatters, Files pane buttons, CSS, layout, window events |
+| **Block UI** | `[ui.main] entry = "ui.luau"` | Native replica, or host for the web client | Draw and update a block using its model; send events back to the service |
 
 The host half runs where the panes run, so a block it defines is an ordinary
 pane: every window attached to the session shows it, and it survives a window

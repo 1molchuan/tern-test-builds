@@ -209,7 +209,7 @@ fn begin(app: &mut Tern, host: HostId, files: Vec<Local>, target: Target) {
 		),
 	};
 	let tx = app.uploads.tx.clone();
-	let wake = app.source_wake(super::woken::Source::Upload);
+	let wake = app.service_wake(super::services::Capability::Upload);
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,

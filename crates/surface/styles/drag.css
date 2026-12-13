@@ -6,85 +6,87 @@
    container the slot closes (.sf-gone) and the node shows the child going
    before or after it (.sf-drop-at[.sf-drop-after][.sf-drop-across]): an
    accent bar on that edge. */
-.sf-drag-item {
-	cursor: grab;
-	user-select: none;
-}
-.sf-dragging {
-	cursor: grabbing;
+@scope (.sf-region, .sf-drag-item, .sf-drag-slot, .sf-drop-at) {
 	.sf-drag-item {
+		cursor: grab;
+		user-select: none;
+	}
+	.sf-dragging {
 		cursor: grabbing;
-	}
-}
-.sf-drag-item.sf-lifted {
-	position: absolute;
-	left: 0;
-	top: 0;
-	z-index: 40;
-	margin: 0;
-	pointer-events: none;
-	cursor: grabbing;
-	opacity: 0.97;
-	/* in the air it is opaque paper, under the one shadow of what floats */
-	box-shadow: var(--pop-shadow);
-	transition: none;
-}
-/* what draws no face of its own gets the card's, kinds' own faces win */
-:where(.sf-drag-item.sf-lifted) {
-	background: light-dark(
-		var(--tv-bg, #fff),
-		color-mix(in srgb, var(--tv-bg, #111), var(--t1) 14%)
-	);
-	border-radius: var(--ctl-r);
-}
-.sf-drag-slot {
-	flex: none;
-	border-radius: var(--ctl-r);
-	background: rgb(from var(--accent) r g b/7%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
-	&.sf-gone {
-		display: none;
-	}
-}
-/* gone to another container, until the program's frame moves it */
-.sf-drag-gone {
-	display: none;
-}
-.sf-drop-at {
-	box-shadow: inset 0 2px 0 var(--accent);
-	&.sf-drop-after {
-		box-shadow: inset 0 -2px 0 var(--accent);
-	}
-	&.sf-drop-across {
-		box-shadow: inset 2px 0 0 var(--accent);
-		&.sf-drop-after {
-			box-shadow: inset -2px 0 0 var(--accent);
+		.sf-drag-item {
+			cursor: grabbing;
 		}
 	}
-}
-/* a finger's long press lifts the child: it presses in first */
-html.tn-phone .sf-drag-item {
-	-stencil-hold: var(--tp-hold-wide, 0.97);
-}
-
-/* Throwing a node (the common prop `actions.swipe`; swipe.rs): it grabs (.sf-swipe), follows the
-   pointer once dragged (.sf-swiping: inline `translate` and `rotate`, the drag's progress in
-   --sf-swipe-x / --sf-swipe-y and the side past the threshold in `data-swipe`) and flies off
-   when thrown (.sf-thrown). A finger's drag is the node's, but for vertical pans over one that
-   only throws sideways (.sf-swipe-pan-y). */
-.sf-swipe {
-	cursor: grab;
-	user-select: none;
-	-webkit-user-select: none;
-	touch-action: none;
-	&.sf-swipe-pan-y {
-		touch-action: pan-y;
+	.sf-drag-item.sf-lifted {
+		position: absolute;
+		left: 0;
+		top: 0;
+		z-index: 40;
+		margin: 0;
+		pointer-events: none;
+		cursor: grabbing;
+		opacity: 0.97;
+		/* in the air it is opaque paper, under the one shadow of what floats */
+		box-shadow: var(--pop-shadow);
+		transition: none;
 	}
-}
-.sf-swiping {
-	cursor: grabbing;
-	transition: none;
-}
-.sf-thrown {
-	pointer-events: none;
+	/* what draws no face of its own gets the card's, kinds' own faces win */
+	:where(.sf-drag-item.sf-lifted) {
+		background: light-dark(
+			var(--tv-bg, #fff),
+			color-mix(in srgb, var(--tv-bg, #111), var(--t1) 14%)
+		);
+		border-radius: var(--ctl-r);
+	}
+	.sf-drag-slot {
+		flex: none;
+		border-radius: var(--ctl-r);
+		background: rgb(from var(--accent) r g b/7%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
+		&.sf-gone {
+			display: none;
+		}
+	}
+	/* gone to another container, until the program's frame moves it */
+	.sf-drag-gone {
+		display: none;
+	}
+	.sf-drop-at {
+		box-shadow: inset 0 2px 0 var(--accent);
+		&.sf-drop-after {
+			box-shadow: inset 0 -2px 0 var(--accent);
+		}
+		&.sf-drop-across {
+			box-shadow: inset 2px 0 0 var(--accent);
+			&.sf-drop-after {
+				box-shadow: inset -2px 0 0 var(--accent);
+			}
+		}
+	}
+	/* a finger's long press lifts the child: it presses in first */
+	html.tn-phone .sf-drag-item {
+		-stencil-hold: var(--tp-hold-wide, 0.97);
+	}
+
+	/* Throwing a node (the common prop `actions.swipe`; swipe.rs): it grabs (.sf-swipe), follows the
+	   pointer once dragged (.sf-swiping: inline `translate` and `rotate`, the drag's progress in
+	   --sf-swipe-x / --sf-swipe-y and the side past the threshold in `data-swipe`) and flies off
+	   when thrown (.sf-thrown). A finger's drag is the node's, but for vertical pans over one that
+	   only throws sideways (.sf-swipe-pan-y). */
+	.sf-swipe {
+		cursor: grab;
+		user-select: none;
+		-webkit-user-select: none;
+		touch-action: none;
+		&.sf-swipe-pan-y {
+			touch-action: pan-y;
+		}
+	}
+	.sf-swiping {
+		cursor: grabbing;
+		transition: none;
+	}
+	.sf-thrown {
+		pointer-events: none;
+	}
 }

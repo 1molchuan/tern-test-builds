@@ -17,7 +17,7 @@ pub(in crate::view) fn text_prefs(files: &FileSettings) -> stencil_editor::Prefs
 
 /// Keeps a mounted Files or Quick Look preview in step with editor preferences.
 pub(in crate::view) fn sync_preview(
-	ui: &mut Ui<Tern>,
+	ui: &mut stencil_ui::Document,
 	view: &mut FileView,
 	doc: &Document,
 	files: &FileSettings,
@@ -39,65 +39,82 @@ pub(in crate::view) fn sync_preview(
 	view.set_prefs(ui, Some(doc), prefs);
 }
 
-/// Links hubs, binds blocks to documents and shows each block's state.
-/// Runs at the end of every stage sync.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("file_sync").entered();
-	phone::follow_shell(app);
-	phone::sweep(app);
-	phone::follow_saving(app);
-	link_hosts(app);
-	opening::inspect_routes(app);
-	lsp::sync_config(app);
-	bind_blocks(app);
-	grammars::maybe_auto_download(app);
-	follow_kinds(app);
-	name_notes(app);
-	let now = app.ui.now;
-	let phone_on = crate::view::phone::on(app);
-	if !phone_on {
-		record::leave_tables(app);
-	}
-	let Tern { ui, stage, files, session, system, crumbs, .. } = app;
-	let auto_save = matches!(session.settings.files.auto_save, AutoSave::AfterDelay(_));
-	let mut placed = Vec::new();
-	let mut viewed = Vec::new();
-	let mut want_hex = Vec::new();
-	for shown in &files.blocks {
-		let Some(block) = session.pane(shown.id).and_then(Pane::file) else {
-			continue;
-		};
-		let Some(doc) = files.doc(shown.doc) else {
-			continue;
-		};
-		let Some(view) = stage.file_mut(shown.id) else {
-			continue;
-		};
-		view.set_headless(session.ephemeral());
-		if view.kind() != block.kind {
-			view.set_kind(ui, block.kind, block.mode);
-		} else if view.mode() != block.mode {
-			view.set_mode(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), block.mode);
+/// Service bindings must exist before any editor reads its document, including
+/// when only a notebook or another non-editor block holds a document handle.
+pub(super) struct Documents;
+
+impl Reaction for Documents {
+	type Props = ();
+
+	const PHASE: Phase = Phase::DocumentBindings;
+	const SCREENS: bool = true;
+
+	fn react(app: &mut Tern, owner: NodeId, _: &(), _: Change) {
+		let _span = tracing::trace_span!("file_bind").entered();
+		phone::follow_shell(app);
+		phone::sweep(app);
+		phone::follow_saving(app);
+		link_hosts(app);
+		opening::inspect_routes(app);
+		lsp::sync_config(app);
+		bind_blocks(app);
+		grammars::maybe_auto_download(app);
+		follow_kinds(app);
+		name_notes(app);
+		if !crate::view::phone::on(app) {
+			record::leave_tables(app);
 		}
-		let table = if block.kind == Kind::Data {
-			stencil_db::format::JSONL.names(&block.file.path)
-		} else {
-			record::offers_table(doc)
+		data::publish_access(&mut app.ui, owner, &app.session);
+	}
+}
+
+/// One retained editor per mounted file pane. Its source is shared with the
+/// editor's child views; edits and clean reloads never replace the handle.
+pub(super) struct FilePane;
+
+impl Reaction for FilePane {
+	type Props = (u64, Rc<editor_host::SharedEditorSource>);
+
+	const PHASE: Phase = Phase::FilePanes;
+	const SCREENS: bool = true;
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-file", &FILE_PHONE));
+	const SKINS: &'static [Sheet] = &[
+		crate::view::stage::STAGE,
+		crate::view::workplane::WORKPLANE,
+		PHONE_CODE,
+		PHONE_DIFF,
+		PHONE_HEX,
+		PHONE_MEDIA,
+		PHONE_TABLE,
+	];
+
+	fn react(app: &mut Tern, root: NodeId, (id, source): &Self::Props, _: Change) {
+		let id = *id;
+		let handle = FileHandle::from_root(root);
+		if app.stage.registered::<FileHandle>(id) != Some(&handle) {
+			return;
+		}
+		let phone_on = crate::view::phone::on(app);
+		let Tern { ui, files, session, crumbs, .. } = app;
+		let now = ui.now;
+		let Some(block) = session.pane(id).and_then(Pane::file) else {
+			return;
 		};
-		view.set_table(ui, table);
-		let trail = if block.is_note() {
-			Vec::new()
-		} else {
-			crumbs
-				.trail(&block.file)
-				.into_iter()
-				.map(|s| s.label)
-				.collect()
+		let Some(doc) = files.doc_of_block(id) else {
+			*source.0.borrow_mut() = None;
+			return;
 		};
-		let mut status = status(doc, block, trail, now);
-		status.auto_save = auto_save;
-		view.set_touch(ui, phone_on);
-		view.status(ui, &status, now);
+		source.0.borrow_mut().clone_from(&doc.text);
+		let link_base = (!block.is_note() && crate::session::hosts::on_this_machine(block.file.host))
+			.then(|| block.file.dir());
+		ui.provide(root, editor_host::FileLinkBase(link_base));
+		let lsp_click = session.settings.lsp.enabled
+			&& stencil_lsp::registry::language_id_for_path(&doc.file.path)
+				.zip(files.client.lsp_config())
+				.and_then(|(lang, config)| stencil_lsp::registry::preferred_server(lang, config))
+				.is_some_and(|pref| !matches!(pref, stencil_lsp::registry::ServerPreference::Disabled));
+		ui.provide(handle.root(), super::code_host::LspClickEnabled(lsp_click));
+
 		let settings = &session.settings;
 		let ext = block.file.path.extension().and_then(|e| e.to_str());
 		let lang_name = doc.text.as_ref().and_then(|t| {
@@ -115,7 +132,7 @@ pub fn sync(app: &mut Tern) {
 		});
 		let prose =
 			matches!(block.kind, Kind::Markdown | Kind::Markup) || is_prose(Some(&block.file.path));
-		let ec = files.editorconfigs.get(&shown.doc).and_then(Option::as_ref);
+		let ec = files.editorconfigs.get(&doc.id).and_then(Option::as_ref);
 		let resolved = settings
 			.files
 			.resolve_for(lang_name.as_deref(), ext, prose, ec);
@@ -143,130 +160,171 @@ pub fn sync(app: &mut Tern) {
 			vim_mode: settings.files.vim_mode,
 			..text_prefs(&settings.files)
 		};
-		view.set_prefs(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), prefs);
-		match (&doc.text, &doc.bytes, &doc.pages) {
-			(Some(text), ..) => view.show(ui, Some(&text.borrow())),
-			(None, Some(bytes), _) => view.show_bytes(ui, bytes),
-			(None, None, Some(pages)) => view.show_pages(ui, pages),
-			(None, None, None) => {},
+		let table = if block.kind == Kind::Data {
+			stencil_db::format::JSONL.names(&block.file.path)
+		} else {
+			record::offers_table(doc)
+		};
+		let trail = if block.is_note() {
+			Vec::new()
+		} else {
+			crumbs
+				.trail(&block.file)
+				.into_iter()
+				.map(|s| s.label)
+				.collect()
+		};
+		let mut status = status(doc, block, trail, now);
+		status.auto_save = matches!(settings.files.auto_save, AutoSave::AfterDelay(_));
+		let caps = files.lsp.capabilities(doc.id);
+		let lang_pointer = stencil_code::LanguagePointer {
+			definition:      settings.lsp.enabled && caps.is_some_and(|c| c.definition),
+			type_definition: settings.lsp.enabled && caps.is_some_and(|c| c.type_definition),
+			hover:           settings.lsp.enabled
+				&& settings.lsp.hover
+				&& caps.is_some_and(|c| c.hover || (settings.lsp.inlay_hints && c.inlay_hint)),
+		};
+
+		let text_borrow = doc.text.as_ref().map(|t| t.borrow());
+		let mut want_hex = false;
+		let Some((code_h, model_h)) = handle.with_view(ui, |ui, view| {
+			view.set_headless(ui, session.ephemeral());
+			if view.kind() != block.kind {
+				view.set_kind(ui, block.kind, block.mode);
+			} else if view.mode() != block.mode {
+				view.set_mode(ui, text_borrow.as_deref(), block.mode);
+			}
+			view.set_table(ui, table);
+			view.set_touch(ui, phone_on);
+			view.status(ui, &status, now);
+			view.set_prefs(ui, text_borrow.as_deref(), prefs);
+			match (&text_borrow, &doc.bytes, &doc.pages) {
+				(Some(text), ..) => view.show(ui, Some(text)),
+				(None, Some(bytes), _) => view.show_bytes(ui, bytes),
+				(None, None, Some(pages)) => view.show_pages(ui, pages),
+				(None, None, None) => {},
+			}
+			// Absence means the opening position has not been applied yet.
+			// Record only after placement; a loading view must not overwrite
+			// the session's last saved position.
+			if doc.load == Load::Ready
+				&& let Some(text) = text_borrow.as_deref()
+				&& ui.state::<FirstChange>(root).is_none()
+			{
+				use crate::session::file::Start;
+				let first = match block.start() {
+					Start::Saved if block.view != crate::session::file::ViewState::default() => {
+						view.restore(ui, Some(text), position_of(&text.text, &block.view));
+						FirstChange::Off
+					},
+					Start::Saved | Start::Goto(..) => FirstChange::Off,
+					Start::FirstChange => FirstChange::arm(),
+				};
+				ui.set_state(root, first);
+			}
+			if doc.load == Load::Ready && text_borrow.is_none() {
+				match block.mode {
+					Mode::Audio | Mode::Video if doc.bytes.is_none() => {
+						if crate::session::hosts::on_this_machine(doc.file.host) {
+							view.show_media_path(ui, &doc.file.path);
+						} else if let Some(copy) = &doc.local {
+							view.show_media_path(ui, copy.path());
+						}
+					},
+					Mode::External => {
+						let local = if crate::session::hosts::on_this_machine(doc.file.host) {
+							Some(doc.file.path.as_path())
+						} else {
+							doc.local.as_ref().map(|c| c.0.as_path())
+						};
+						view.show_external(
+							ui,
+							local,
+							&stencil_i18n::tr!(
+								"files_carly.file_bind.files_on_the_host_don_t_open_in_the_browser"
+							),
+						);
+					},
+					Mode::Hex if doc.bytes.is_none() && doc.pages.is_none() && doc.fetch.is_none() => {
+						want_hex = true;
+					},
+					_ => {},
+				}
+			}
+			if let (Some(text), Some((line, col))) = (text_borrow.as_deref(), block.goto)
+				&& doc.load == Load::Ready
+			{
+				view.goto(ui, text, line, col);
+			}
+			if let (Some(text), Some(heading)) = (text_borrow.as_deref(), &block.heading)
+				&& doc.load == Load::Ready
+			{
+				view.goto_anchor(ui, text, heading);
+			}
+			(view.code(), view.model())
+		}) else {
+			return;
+		};
+		drop(text_borrow);
+		if let Some(code) = code_h {
+			code.with_view(ui, |_, code| code.set_language_pointer(lang_pointer));
 		}
-		if let Some(code) = view.code_mut() {
-			let caps = files.lsp.capabilities(doc.id);
-			code.set_language_pointer(stencil_code::LanguagePointer {
-				definition:      settings.lsp.enabled && caps.is_some_and(|c| c.definition),
-				type_definition: settings.lsp.enabled && caps.is_some_and(|c| c.type_definition),
-				hover:           settings.lsp.enabled
-					&& settings.lsp.hover
-					&& caps.is_some_and(|c| c.hover || (settings.lsp.inlay_hints && c.inlay_hint)),
-			});
-		}
-		// Once the text is in: back where the block stood (a reopen, a
-		// restart, a note's Undo), on a caret target, or a new look waits
-		// for the file's first change.
-		if !shown.placed
-			&& doc.load == Load::Ready
-			&& let Some(text) = &doc.text
+		// Consume a target only once its renderer has received it.
+		let placed = doc.load == Load::Ready
+			&& doc.text.is_some()
+			&& (block.goto.is_some() || block.heading.is_some());
+		let viewed = if let (Some(name), Some(model)) = (&block.viewpoint, model_h) {
+			model.with(ui, |ui, model| model.show_viewpoint(ui, name));
+			true
+		} else {
+			false
+		};
+		if (placed || viewed)
+			&& let Some(block) = session.pane_mut(id).and_then(Pane::file_mut)
 		{
-			use crate::session::file::Start;
-			let first = match block.start() {
-				Start::Saved if block.view != crate::session::file::ViewState::default() => {
-					let text = text.borrow();
-					view.restore(ui, Some(&text), position_of(&text.text, &block.view));
-					FirstChange::Off
-				},
-				Start::Saved | Start::Goto(..) => FirstChange::Off,
-				Start::FirstChange => FirstChange::arm(),
-			};
-			placed.push((shown.id, first));
-		}
-		if doc.load == Load::Ready && doc.text.is_none() {
-			match block.mode {
-				Mode::Audio | Mode::Video => {
-					if let Some(bytes) = &doc.bytes {
-						view.show_bytes(ui, bytes);
-					} else if crate::session::hosts::on_this_machine(doc.file.host) {
-						view.show_media_path(ui, &doc.file.path);
-					} else if let Some(copy) = &doc.local {
-						view.show_media_path(ui, copy.path());
-					}
-				},
-				Mode::External => {
-					let local = if crate::session::hosts::on_this_machine(doc.file.host) {
-						Some(doc.file.path.as_path())
-					} else {
-						doc.local.as_ref().map(|c| c.0.as_path())
-					};
-					view.show_external(
-						ui,
-						local,
-						&stencil_i18n::tr!(
-							"files_carly.file_bind.files_on_the_host_don_t_open_in_the_browser"
-						),
-					);
-				},
-				Mode::Hex if doc.bytes.is_none() && doc.pages.is_none() && doc.fetch.is_none() => {
-					want_hex.push(doc.id);
-				},
-				_ => {},
+			if placed {
+				block.goto = None;
+				block.heading = None;
+			}
+			if viewed {
+				block.viewpoint = None;
 			}
 		}
-		if let (Some(text), Some((line, col))) = (&doc.text, block.goto)
-			&& doc.load == Load::Ready
-		{
-			view.goto(ui, &text.borrow(), line, col);
-		}
-		if let (Some(text), Some(heading)) = (&doc.text, &block.heading)
-			&& doc.load == Load::Ready
-		{
-			view.goto_anchor(ui, &text.borrow(), heading);
-		}
-		if let (Some(name), Some(model)) = (&block.viewpoint, view.model_mut()) {
-			model.show_viewpoint(ui, name);
-			viewed.push(shown.id);
+		if want_hex {
+			let doc = doc.id;
+			fetch_hex(app, doc);
 		}
 	}
-	for (id, first) in placed {
-		if let Some(shown) = files.block_mut(id) {
-			shown.placed = true;
-			shown.first = first;
-		}
+}
+
+/// Window effects and cross-document overlays need the editors' new modes,
+/// positions and focus before any other block providers run.
+pub(super) struct FileStatus;
+
+impl Reaction for FileStatus {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Documents;
+	const SCREENS: bool = true;
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		let Tern { session, system, .. } = app;
+		let focused = session
+			.focus_id()
+			.and_then(|id| session.pane(id))
+			.and_then(Pane::file);
+		system.set_represented_path(
+			focused
+				.filter(|b| crate::session::hosts::on_this_machine(b.file.host) && !b.is_note())
+				.map(|b| b.file.path.as_path()),
+		);
+		system.set_edited(focused.is_some_and(|b| b.dirty));
+		session.note_file_focus();
+		crate::view::stage::sync_heads(app);
+		disk::sync(app);
+		data::sync(app);
+		lsp::sync(app);
 	}
-	// Viewpoint targets went to their model views, which bind them once
-	// their scene parsed.
-	for id in viewed {
-		if let Some(block) = session.pane_mut(id).and_then(Pane::file_mut) {
-			block.viewpoint = None;
-		}
-	}
-	// Pending caret targets were applied once their text arrived.
-	for shown in &files.blocks {
-		let ready = files
-			.doc(shown.doc)
-			.is_some_and(|d| d.text.is_some() && d.load == Load::Ready);
-		if ready && let Some(block) = session.pane_mut(shown.id).and_then(Pane::file_mut) {
-			block.goto = None;
-			block.heading = None;
-		}
-	}
-	// The window's proxy icon and edited dot follow the focused file block.
-	let focused = session
-		.focus_id()
-		.and_then(|id| session.pane(id))
-		.and_then(Pane::file);
-	system.set_represented_path(focused.map(|b| b.file.path.as_path()).filter(|_| {
-		focused.is_some_and(|b| crate::session::hosts::on_this_machine(b.file.host) && !b.is_note())
-	}));
-	system.set_edited(focused.is_some_and(|b| b.dirty));
-	session.note_file_focus();
-	for doc in want_hex {
-		fetch_hex(app, doc);
-	}
-	// A mode switch or a newly shown file changed what the toolbar's facts
-	// say (`Ln 12, Col 4` in Source, nothing in Rendered).
-	crate::view::stage::sync_heads(app);
-	disk::sync(app);
-	data::sync(app);
-	lsp::sync(app);
 }
 
 /// Links every attached host's hub through its daemon connection, again
@@ -347,13 +405,7 @@ pub(super) fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> 
 /// their block.
 pub(super) fn bind_blocks(app: &mut Tern) {
 	let Tern { session, files, stage, ui, .. } = app;
-	let blocks: Vec<(u64, u64, FileRef, Kind)> = session
-		.panes
-		.iter()
-		.filter(|p| !files.routes.contains_key(&p.id))
-		.filter_map(|p| p.file().map(|b| (p.id, b.epoch, b.file.clone(), b.kind)))
-		.collect();
-	files.retain_blocks(|s| blocks.iter().any(|(id, ..)| *id == s.id));
+	files.retain_blocks(|s| session.pane(s.id).and_then(Pane::file).is_some());
 	files.choices.retain(|id, (epoch, _)| {
 		session
 			.pane(*id)
@@ -362,27 +414,39 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 	});
 	files.retain_handles(|b| session.pane(b.block).is_some());
 	files.arrived.retain(|(b, ..)| session.pane(*b).is_some());
-	for (id, epoch, file, kind) in blocks {
-		let bound = files.block(id).copied();
-		if bound.is_some_and(|s| s.epoch == epoch) || !files.is_linked(file.host) {
+	for pane in &session.panes {
+		let Some(block) = pane.file() else { continue };
+		let (id, epoch, file) = (pane.id, block.epoch, &block.file);
+		if files.routes.contains_key(&id)
+			|| files.block(id).is_some_and(|s| s.epoch == epoch)
+			|| !files.is_linked(file.host)
+		{
 			continue;
 		}
-		let doc = if let Some(d) = files.docs.iter().find(|d| d.file == file) {
+		let doc = if let Some(d) = files.doc_of(file) {
 			d.id
 		} else {
-			let doc = files.client.open(&file, true);
-			files.push_doc(Doc::new(doc, file.clone(), kind));
+			let doc = files.client.open(file, true);
+			files.push_doc(Doc::new(doc, file.clone(), block.kind));
 			doc
 		};
-		if let Some(view) = stage.file_mut(id) {
-			view.reset(ui);
-			if let Some(d) = files.doc(doc) {
-				let text = d.text.as_ref().map(|t| t.borrow());
-				view.set_git_bases(ui, text.as_deref(), d.git.clone());
-			}
-			if let Some(entries) = files.blame.entries(doc) {
-				view.set_blame(ui, entries.to_vec());
-			}
+		if let Some(handle) = stage.registered::<stencil_editor::FileHandle>(id).copied() {
+			let _ = ui.take_state::<FirstChange>(handle.root());
+			let git = files.doc(doc).map(|d| (d.text.clone(), d.git.clone()));
+			let entries = files
+				.blame
+				.entries(doc)
+				.map(<[stencil_code::BlameEntry]>::to_vec);
+			handle.with_view(ui, |ui, view| {
+				view.reset(ui);
+				if let Some((text, bases)) = git {
+					let text = text.as_ref().map(|t| t.borrow());
+					view.set_git_bases(ui, text.as_deref(), bases);
+				}
+				if let Some(entries) = entries {
+					view.set_blame(ui, entries);
+				}
+			});
 		}
 		if !files.editorconfigs.contains_key(&doc) {
 			let ec = if crate::session::hosts::on_this_machine(file.host) && !file.is_note() {
@@ -392,9 +456,7 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 			};
 			files.editorconfigs.insert(doc, ec);
 		}
-		let shown =
-			Shown { id, epoch, doc, placed: false, first: FirstChange::Off, kind: None, net: false };
-		files.upsert_block(shown);
+		files.upsert_block(DocumentBinding { id, epoch, doc });
 	}
 	files.bind_handles();
 	files.close_unused();
@@ -414,10 +476,8 @@ pub const fn shown_kind(settings: &crate::settings::Settings, kind: Kind) -> Kin
 
 /// Shows every bound block as its document's kind ([`Doc::kind`]): the one
 /// decision of what a file is, so every way of opening it (the palette, the
-/// Files pane, a split, a restore) lands in the same view, a block bound to
-/// a document another block opened included. A block takes the kind once
-/// per change; between changes its own choice ("Open as Text Anyway")
-/// stands.
+/// Files pane, a split, a restore) lands in the same view. An explicit
+/// "Open as Text Anyway" is a choice for the current file epoch.
 pub(super) fn follow_kinds(app: &mut Tern) {
 	let Tern { session, files, .. } = app;
 	let Files { blocks, docs, doc_index, choices, .. } = files;
@@ -428,28 +488,27 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		let choice = choices
 			.get(&shown.id)
 			.filter(|(epoch, _)| *epoch == shown.epoch);
-		let kind = if doc.text.is_some() && choice.is_some_and(|(_, as_text)| *as_text) {
+		let kind = if choice.is_some_and(|(_, as_text)| *as_text) {
 			Kind::Code
 		} else {
 			shown_kind(&session.settings, doc.kind)
 		};
-		if shown.kind != Some(kind) {
-			shown.kind = Some(kind);
-			let rendered = session.settings.files.markdown_rendered;
-			let default = session.pane(shown.id).and_then(Pane::file).and_then(|b| {
-				let opening =
-					|k| crate::session::file::opening_mode(k, &b.file.path, rendered, b.goto.is_some());
-				(b.kind != kind
-					&& choice.is_none()
-					&& !b.saved_view
-					&& b.goto.is_none()
-					&& b.mode == opening(b.kind))
-				.then(|| opening(kind))
-			});
-			session.set_file_kind(shown.id, kind);
-			if let Some(mode) = default {
-				session.set_file_mode(shown.id, mode);
-			}
+		let Some(block) = session.pane(shown.id).and_then(Pane::file) else {
+			continue;
+		};
+		if block.kind == kind {
+			continue;
+		}
+		let rendered = session.settings.files.markdown_rendered;
+		let opening = |k| crate::session::file::opening_mode(k, &block.file.path, rendered, false);
+		let default = (choice.is_none()
+			&& !block.saved_view
+			&& block.goto.is_none()
+			&& block.mode == opening(block.kind))
+		.then(|| opening(kind));
+		session.set_file_kind(shown.id, kind);
+		if let Some(mode) = default {
+			session.set_file_mode(shown.id, mode);
 		}
 	}
 }

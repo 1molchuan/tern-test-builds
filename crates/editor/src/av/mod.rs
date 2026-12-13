@@ -7,16 +7,17 @@ mod video;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use stencil_color::Rgba;
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
+use stencil_kit::decorative_icon;
 use stencil_math::Rect;
 use stencil_ui::{
-	Component, Event, Keymap, NodeId, PaintCx, Painted, PointerButton, Ui, VarColor,
+	Document, Event, Keymap, NodeId, PaintCx, Painted, PointerButton, VarColor,
 	gfx::{self, Radii},
 };
 
 pub use self::{
-	audio::AudioView,
-	video::{VideoView, copy_video_frame},
+	audio::{AudioHandle, AudioView},
+	video::{VideoHandle, VideoView, copy_video_frame},
 };
 
 /// Playback speed steps cycled by the transport speed button.
@@ -170,8 +171,8 @@ pub(crate) fn is_secondary_click(ev: &Event) -> bool {
 
 /// Maps viewport `x` to a normalized `0.0..=1.0` fraction inside `node`'s
 /// horizontal bounds.
-pub(crate) fn fraction_x<A: 'static>(ui: &Ui<A>, node: NodeId, x: f32) -> f32 {
-	let rect = ui.rect_now(node);
+pub(crate) fn fraction_x(doc: &Document, node: NodeId, x: f32) -> f32 {
+	let rect = doc.rect_now(node).raw();
 	if rect.w <= 1e-3 {
 		return 0.0;
 	}
@@ -179,9 +180,13 @@ pub(crate) fn fraction_x<A: 'static>(ui: &Ui<A>, node: NodeId, x: f32) -> f32 {
 }
 
 /// Replaces `button`'s child icon with `icon`.
-pub(crate) fn set_button_icon<A: 'static>(ui: &mut Ui<A>, button: NodeId, icon: Icon) {
-	ui.clear_children(button);
-	Component::<A>::mount(icon, ui, button);
+pub(crate) fn set_button_icon(doc: &mut Document, button: NodeId, icon: Icon) {
+	doc.reconcile_children(
+		button,
+		[(button, (), icon)],
+		|doc, parent, (), icon| decorative_icon(doc, *icon, parent),
+		|doc, node, (), icon| IconHandle { root: node }.show(doc, *icon),
+	);
 }
 
 /// Shared state for [`VolumeBarPainted`].
@@ -211,7 +216,7 @@ impl Painted for VolumeBarPainted {
 			let st = self.state.borrow();
 			(st.volume, st.muted, st.hovered, st.dragging)
 		};
-		let bounds = cx.content;
+		let bounds = cx.content.raw();
 		if bounds.w <= 2.0 || bounds.h <= 2.0 {
 			return;
 		}

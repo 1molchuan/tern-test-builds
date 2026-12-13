@@ -5,13 +5,23 @@
    thumb bar. Classes are prefixed kp-; the desktop never sees them (the pinned hunk bar's host
    stays hidden there). */
 
-.gb-surface .kp-hpin {
-	display: none;
+@layer defaults {
+	@scope (html.tn-phone) {
+		:host {
+			--kp-bg: var(--tv-bg);
+			--kp-face: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
+		}
+	}
 }
 
-html.tn-phone {
-	--kp-bg: var(--tv-bg);
-	--kp-face: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
+@scope (.gb-surface) {
+	.kp-hpin {
+		display: none;
+	}
+}
+
+@scope (html.tn-phone) {
+:scope {
 
 	/* ---------- pages: Changes (the inspector) over the history, the diff over both */
 	.gb-center {
@@ -1179,4 +1189,5 @@ html.tn-phone {
 		opacity: 0.4;
 		filter: blur(3px);
 	}
+}
 }

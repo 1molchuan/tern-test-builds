@@ -1,7 +1,8 @@
 /* The archive view (`.ed-arch`): summary bar, optional password prompt,
    filter input and collapsible entry tree for Archive mode. */
 
-.ed-arch {
+@scope (.ed-arch) {
+:scope {
 	flex: 1;
 	display: flex;
 	flex-direction: column;
@@ -368,4 +369,5 @@
 	text-align: center;
 	font-size: 13px;
 	color: var(--t3);
+}
 }

@@ -67,7 +67,7 @@ fn events(pane: &mut Pane) -> Vec<Value> {
 }
 
 fn dblclick(pane: &mut Pane, el: NodeId) {
-	let r = pane.app.ui.rect(el);
+	let r = pane.app.ui.rect(el).raw();
 	let at = (r.x + 4.0, r.center().y);
 	pane.press(Vec2::from(at), 1);
 	pane.release(Vec2::from(at));

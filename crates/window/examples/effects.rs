@@ -7,7 +7,11 @@
 //! configuration is authored in CSS. `fx-start`, `fx-reverse`, `fx-cancel`,
 //! `fx-seek`, `fx-snapshot`, `fx-caret` and `fx-assert` are deterministic
 //! scenario commands; no secondary render harness.
-use std::fmt;
+use std::{
+	cell::{Cell, RefCell},
+	fmt,
+	rc::Rc,
+};
 
 use serde_json::{Value, json};
 use stencil_effects::{
@@ -15,7 +19,7 @@ use stencil_effects::{
 	glyph::DocumentGlyphEffects,
 	mirror::DocumentMirrors,
 	particles::DocumentParticles,
-	snapshot::{DocumentTransitions, SnapshotPlayback, UiTransitions},
+	snapshot::{DocumentTransitions, SnapshotPlayback},
 };
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCommand};
 use stencil_kit::{
@@ -23,7 +27,7 @@ use stencil_kit::{
 	motion::{self, FlipRect, Spring, SpringAnimation, SpringCallbacks, SpringRun},
 };
 use stencil_ui::{
-	AttrValue, CaretAnimation, EventKind, HasUi, Key, NodeId, Preferences, Tag, Ui,
+	AttrValue, CaretAnimation, Document, EventKind, Key, NodeId, Preferences, Tag,
 	snapshot::{Snapshot, SnapshotStatus},
 };
 use stencil_window::{
@@ -34,10 +38,12 @@ use stencil_window::{
 const SAMPLE: &str = "Resolve cafe\u{301} · 👩🏽‍💻 · שלום";
 const MORPHED: &str = "Resolved cafe\u{301} · 👩🏽‍💻 · مرحبا";
 
+type Actions = Rc<RefCell<Vec<Box<dyn FnOnce(&mut Gallery)>>>>;
+
 /// A retained CSS-authored document and its explicitly requested capture/FLIP
 /// handles.
 pub struct Gallery {
-	ui:                 Ui<Self>,
+	ui:                 Document,
 	theme:              Theme,
 	system_dark:        Option<bool>,
 	reduce_button:      NodeId,
@@ -50,12 +56,12 @@ pub struct Gallery {
 	numeric_up:         bool,
 	caret_input:        NodeId,
 	snapshot_stage:     NodeId,
-	source:             Option<NodeId>,
-	pending_snapshot:   Option<Snapshot>,
-	playback:           Option<SnapshotPlayback>,
+	source:             Rc<Cell<Option<NodeId>>>,
+	pending_snapshot:   Rc<RefCell<Option<Snapshot>>>,
+	playback:           Rc<RefCell<Option<SnapshotPlayback>>>,
 	mirror:             bool,
-	capture_generation: u64,
-	capture_error:      Option<String>,
+	capture_generation: Rc<Cell<u64>>,
+	capture_error:      Rc<RefCell<Option<String>>>,
 	bud:                NodeId,
 	glow:               NodeId,
 	ripple:             NodeId,
@@ -67,17 +73,17 @@ pub struct Gallery {
 	flip:               Option<SpringRun>,
 	flip_endpoints:     Option<(FlipRect, FlipRect)>,
 	expanded:           bool,
-	perceptual:         usize,
-	settled:            usize,
+	perceptual:         Rc<Cell<usize>>,
+	settled:            Rc<Cell<usize>>,
 	cancelled:          usize,
 	status:             NodeId,
-}
-impl HasUi for Gallery {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	actions:            Actions,
 }
 impl Doc for Gallery {
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
 	fn preferences(&mut self, system: Preferences) -> Preferences {
 		if self.system_dark.replace(system.dark) != Some(system.dark) {
 			self.set_theme(if system.dark {
@@ -89,7 +95,17 @@ impl Doc for Gallery {
 		system
 	}
 
+	fn app_frame_pending(&self) -> bool {
+		!self.actions.borrow().is_empty()
+	}
+
+	fn tick(&mut self, _now_ms: f64) -> bool {
+		self.drain_actions();
+		false
+	}
+
 	fn fit(&mut self, _now_ms: f64) -> bool {
+		self.drain_actions();
 		let pressed = if self.ui.reduced_motion {
 			"true"
 		} else {
@@ -101,7 +117,7 @@ impl Doc for Gallery {
 		false
 	}
 }
-fn node(ui: &mut Ui<Gallery>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
+fn node(ui: &mut Document, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
 	let n = ui.create(tag);
 	for class in class.split_whitespace() {
 		ui.add_class(n, class);
@@ -113,7 +129,8 @@ fn node(ui: &mut Ui<Gallery>, parent: NodeId, tag: Tag, class: &str, text: &str)
 	n
 }
 fn button(
-	ui: &mut Ui<Gallery>,
+	ui: &mut Document,
+	actions: &Actions,
 	parent: NodeId,
 	id: impl Into<AttrValue>,
 	label: &'static str,
@@ -122,10 +139,15 @@ fn button(
 	let n = node(ui, parent, Tag::Button, "btn sm", label);
 	ui.set_attr(n, "id", id);
 	ui.set_attr(n, "title", label);
-	ui.on(n, EventKind::Click, move |app, _| action(app));
+	let actions = Rc::clone(actions);
+	let action: Rc<dyn Fn(&mut Gallery)> = Rc::new(action);
+	ui.on(n, EventKind::Click, move |_, _| {
+		let action = Rc::clone(&action);
+		actions.borrow_mut().push(Box::new(move |app| action(app)));
+	});
 	n
 }
-fn tile(ui: &mut Ui<Gallery>, grid: NodeId, title: &str, detail: &str) -> (NodeId, NodeId) {
+fn tile(ui: &mut Document, grid: NodeId, title: &str, detail: &str) -> (NodeId, NodeId) {
 	let card = node(ui, grid, Tag::Section, "fx-tile", "");
 	node(ui, card, Tag::H2, "", title);
 	node(ui, card, Tag::P, "fx-detail", detail);
@@ -152,18 +174,19 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	let mut ui = <Gallery as stencil_window::App>::new_ui();
 	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 	ui.add_sheet("effects.css", include_str!("effects/effects.css"));
+	let actions = Actions::default();
 	let body = ui.body();
 	let top = node(&mut ui, body, Tag::Header, "fx-top", "");
 	node(&mut ui, top, Tag::H1, "", "Effects laboratory");
 	node(&mut ui, top, Tag::Span, "fx-subtitle", "CSS extensions / P1–P9");
 	let tools = node(&mut ui, top, Tag::Div, "fx-main-tools", "");
-	button(&mut ui, tools, "run-all", "Run all", |a| a.start("all"));
-	button(&mut ui, tools, "reverse", "Reverse", Gallery::reverse);
-	button(&mut ui, tools, "cancel", "Cancel · Esc", Gallery::cancel);
-	button(&mut ui, tools, "seek", "Seek 300 ms", |a| a.seek(300.0));
-	button(&mut ui, tools, "reset", "Reset", Gallery::reset);
-	button(&mut ui, tools, "theme", "Light / dark", |a| a.set_theme(a.theme.toggled()));
-	let reduce_button = button(&mut ui, tools, "reduced", "Reduce motion", |a| {
+	button(&mut ui, &actions, tools, "run-all", "Run all", |a| a.start("all"));
+	button(&mut ui, &actions, tools, "reverse", "Reverse", Gallery::reverse);
+	button(&mut ui, &actions, tools, "cancel", "Cancel · Esc", Gallery::cancel);
+	button(&mut ui, &actions, tools, "seek", "Seek 300 ms", |a| a.seek(300.0));
+	button(&mut ui, &actions, tools, "reset", "Reset", Gallery::reset);
+	button(&mut ui, &actions, tools, "theme", "Light / dark", |a| a.set_theme(a.theme.toggled()));
+	let reduce_button = button(&mut ui, &actions, tools, "reduced", "Reduce motion", |a| {
 		let on = !a.ui.reduced_motion;
 		a.ui.set_reduced_motion(on);
 	});
@@ -175,7 +198,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 		"CSS shape-union · rounded + squircle · ten members",
 	);
 	let shape = node(&mut ui, stage, Tag::Div, "fx-union", "");
-	button(&mut ui, t, "shape-toggle", "Join / separate", Gallery::toggle_shapes);
+	button(&mut ui, &actions, t, "shape-toggle", "Join / separate", Gallery::toggle_shapes);
 	let (stage, t) = tile(
 		&mut ui,
 		grid,
@@ -184,7 +207,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	);
 	ui.add_class(stage, "fx-detail-backdrop");
 	let glass = node(&mut ui, stage, Tag::Div, "fx-glass", "");
-	button(&mut ui, t, "glass-toggle", "Change glass geometry", Gallery::toggle_shapes);
+	button(&mut ui, &actions, t, "glass-toggle", "Change glass geometry", Gallery::toggle_shapes);
 	let (stage, t) = tile(
 		&mut ui,
 		grid,
@@ -194,7 +217,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	ui.add_class(stage, "fx-colors");
 	let colors =
 		["fx-color-field", "fx-mesh", "fx-perimeter"].map(|c| node(&mut ui, stage, Tag::Div, c, ""));
-	button(&mut ui, t, "colors-start", "Animate color", |a| a.start("colors"));
+	button(&mut ui, &actions, t, "colors-start", "Animate color", |a| a.start("colors"));
 	let (stage, t) = tile(
 		&mut ui,
 		grid,
@@ -204,9 +227,9 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	ui.add_class(stage, "fx-typography");
 	let glyph = node(&mut ui, stage, Tag::Div, "fx-glyph", SAMPLE);
 	let number = node(&mut ui, stage, Tag::Div, "fx-number", "1298");
-	button(&mut ui, t, "glyph-reveal", "Reveal", |a| a.start("glyphs"));
-	button(&mut ui, t, "glyph-morph", "Morph", |a| a.start("morph"));
-	button(&mut ui, t, "glyph-roll", "Roll ±", |a| a.start("roll"));
+	button(&mut ui, &actions, t, "glyph-reveal", "Reveal", |a| a.start("glyphs"));
+	button(&mut ui, &actions, t, "glyph-morph", "Morph", |a| a.start("morph"));
+	button(&mut ui, &actions, t, "glyph-roll", "Roll ±", |a| a.start("roll"));
 	let (snapshot_stage, t) = tile(
 		&mut ui,
 		grid,
@@ -215,10 +238,10 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	);
 	ui.add_class(snapshot_stage, "fx-snapshot-stage");
 	for kind in ["fade", "blur", "wipe", "genie", "poof", "mirror"] {
-		button(&mut ui, t, format!("snapshot-{kind}"), kind, move |a| a.capture(kind));
+		button(&mut ui, &actions, t, format!("snapshot-{kind}"), kind, move |a| a.capture(kind));
 	}
-	button(&mut ui, t, "filter-warp", "Warp", |a| a.start("warp"));
-	button(&mut ui, t, "filter-dissolve", "Dust", |a| a.start("dissolve"));
+	button(&mut ui, &actions, t, "filter-warp", "Warp", |a| a.start("warp"));
+	button(&mut ui, &actions, t, "filter-dissolve", "Dust", |a| a.start("dissolve"));
 	let (ripple, t) = tile(
 		&mut ui,
 		grid,
@@ -227,7 +250,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	);
 	ui.add_class(ripple, "fx-ripple");
 	node(&mut ui, ripple, Tag::Span, "fx-ripple-label", "A real content layer");
-	button(&mut ui, t, "ripple-start", "Press ripple", |a| a.start("ripple"));
+	button(&mut ui, &actions, t, "ripple-start", "Press ripple", |a| a.start("ripple"));
 	let (stage, t) = tile(
 		&mut ui,
 		grid,
@@ -268,8 +291,8 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	);
 	let particles = ["fx-particles sparks", "fx-particles confetti", "fx-particles poof"]
 		.map(|c| node(&mut ui, stage, Tag::Div, c, ""));
-	button(&mut ui, t, "particles-start", "Burst all", |a| a.start("particles"));
-	button(&mut ui, t, "particles-stop", "Cancel particles", |a| {
+	button(&mut ui, &actions, t, "particles-start", "Burst all", |a| a.start("particles"));
+	button(&mut ui, &actions, t, "particles-stop", "Cancel particles", |a| {
 		for n in a.particles {
 			a.ui.remove_class(n, "run");
 		}
@@ -284,8 +307,8 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	let spring = node(&mut ui, stage, Tag::Div, "fx-spring", "Spring");
 	let flip_node = node(&mut ui, stage, Tag::Div, "fx-flip", "");
 	let flip_content = node(&mut ui, flip_node, Tag::Span, "", "Unscaled type");
-	button(&mut ui, t, "physics-start", "Follow / FLIP", |a| a.start("physics"));
-	button(&mut ui, t, "physics-reverse", "Retarget", Gallery::reverse);
+	button(&mut ui, &actions, t, "physics-start", "Follow / FLIP", |a| a.start("physics"));
+	button(&mut ui, &actions, t, "physics-reverse", "Retarget", Gallery::reverse);
 	let footer = node(&mut ui, body, Tag::Footer, "fx-footer", "");
 	let status = node(&mut ui, footer, Tag::Span, "", "Idle · CSS authors every primary effect");
 	ui.set_attr(status, "role", "status");
@@ -299,7 +322,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 		("Living color", "living"),
 		("Rim glow", "rim"),
 	] {
-		button(&mut ui, footer, format!("effect-{kind}"), label, move |a| a.start(kind));
+		button(&mut ui, &actions, footer, format!("effect-{kind}"), label, move |a| a.start(kind));
 	}
 	let caret_input = node(&mut ui, footer, Tag::Input, "fx-caret", "");
 	for (name, value) in [
@@ -311,10 +334,11 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	] {
 		ui.set_attr(caret_input, name, value);
 	}
-	button(&mut ui, footer, "caret-breathe", "Caret", |a| a.caret("breathing"));
-	ui.on(body, EventKind::KeyDown, |a, e| {
+	button(&mut ui, &actions, footer, "caret-breathe", "Caret", |a| a.caret("breathing"));
+	let q = Rc::clone(&actions);
+	ui.on(body, EventKind::KeyDown, move |_, e| {
 		if e.key == Some(Key::Escape) {
-			a.cancel();
+			q.borrow_mut().push(Box::new(Gallery::cancel));
 			e.prevent();
 		}
 	});
@@ -332,12 +356,12 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 		numeric_up: false,
 		caret_input,
 		snapshot_stage,
-		source: None,
-		pending_snapshot: None,
-		playback: None,
+		source: Rc::default(),
+		pending_snapshot: Rc::default(),
+		playback: Rc::default(),
 		mirror: false,
-		capture_generation: 0,
-		capture_error: None,
+		capture_generation: Rc::default(),
+		capture_error: Rc::default(),
 		bud,
 		glow,
 		ripple,
@@ -349,15 +373,23 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 		flip: None,
 		flip_endpoints: None,
 		expanded: false,
-		perceptual: 0,
-		settled: 0,
+		perceptual: Rc::default(),
+		settled: Rc::default(),
 		cancelled: 0,
 		status,
+		actions,
 	};
 	app.restore_source();
 	Ok(app)
 }
 impl Gallery {
+	fn drain_actions(&mut self) {
+		let actions = std::mem::take(&mut *self.actions.borrow_mut());
+		for action in actions {
+			action(self);
+		}
+	}
+
 	fn set_theme(&mut self, theme: Theme) {
 		self.theme = theme;
 		self.theme.apply(&mut self.ui);
@@ -369,15 +401,16 @@ impl Gallery {
 
 	fn restart(&mut self, node: NodeId, class: &str) {
 		self.ui.remove_class(node, class);
-		self.ui.flush();
+		// Let CSS see the animation end before reapplying its class.
+		self.ui.resolve_pending_styles(node);
 		self.ui.add_class(node, class);
 	}
 
 	fn toggle_shapes(&mut self) {
 		for n in self.shapes {
 			self.ui.remove_class(n, "cancelled");
+			self.ui.resolve_pending_styles(n);
 		}
-		self.ui.flush();
 		self.separated = !self.separated;
 		for n in self.shapes {
 			self.ui.toggle_class(n, "separated", self.separated);
@@ -400,14 +433,13 @@ impl Gallery {
 			"glyphs" => {
 				self.ui.remove_class(self.glyph, "morph");
 				self.ui.remove_class(self.glyph, "reveal");
-				self.ui.flush();
+				self.ui.resolve_pending_styles(self.glyph);
 				self.ui.set_text(self.glyph, SAMPLE);
-				self.restart(self.glyph, "reveal");
+				self.ui.add_class(self.glyph, "reveal");
 			},
 			"morph" => {
 				self.ui.remove_class(self.glyph, "reveal");
 				self.ui.add_class(self.glyph, "morph");
-				self.ui.flush();
 				self.morph_new = !self.morph_new;
 				self
 					.ui
@@ -415,7 +447,6 @@ impl Gallery {
 			},
 			"roll" => {
 				self.ui.add_class(self.number, "numeric");
-				self.ui.flush();
 				self.numeric_up = !self.numeric_up;
 				self
 					.ui
@@ -429,7 +460,7 @@ impl Gallery {
 			"physics" => self.physics(),
 			"bud" | "absorb" | "materialize" => {
 				self.ui.remove_class(self.bud, "cancelled");
-				self.ui.flush();
+				self.ui.resolve_pending_styles(self.bud);
 				for class in ["bud", "absorb", "materialize"] {
 					if class != kind {
 						self.ui.remove_class(self.bud, class);
@@ -450,7 +481,7 @@ impl Gallery {
 			"ripple" => self.restart(self.ripple, "run"),
 			"warp" | "dissolve" => {
 				self.restore_source();
-				let n = self.source.unwrap();
+				let n = self.source.get().unwrap();
 				self.ui.remove_class(n, "warp");
 				self.ui.remove_class(n, "dissolve");
 				self.restart(n, kind);
@@ -460,21 +491,24 @@ impl Gallery {
 		self.note(&format!("CSS {kind} · native motion-at / seek / cancel"));
 	}
 
-	fn callbacks() -> SpringCallbacks<Self> {
+	fn callbacks(&self) -> SpringCallbacks {
+		let (status, perceptual, settled) =
+			(self.status, Rc::clone(&self.perceptual), Rc::clone(&self.settled));
+		let (status2, status3) = (status, status);
 		SpringCallbacks::default()
-			.perceptual(|a: &mut Self| {
-				a.perceptual += 1;
-				a.note("Perceptual completion · physical FLIP tail settling");
+			.perceptual(move |doc| {
+				perceptual.set(perceptual.get() + 1);
+				doc.set_text(status2, "Perceptual completion · physical FLIP tail settling");
 			})
-			.settled(|a| {
-				a.settled += 1;
-				a.note("Settled · finite CSS effects and FLIP");
+			.settled(move |doc| {
+				settled.set(settled.get() + 1);
+				doc.set_text(status3, "Settled · finite CSS effects and FLIP");
 			})
 	}
 
 	fn flip_rect(&mut self) -> FlipRect {
 		use stencil_ui::css::{Property as P, Value};
-		let rect = self.ui.rect(self.flip_node);
+		let rect = self.ui.rect(self.flip_node).raw();
 		let style = &self.ui.node(self.flip_node).style().computed;
 		let cx = style.length_context(rect.w);
 		let radii = [
@@ -491,13 +525,15 @@ impl Gallery {
 	}
 
 	fn physics(&mut self) {
-		self.ui.remove_class(self.follow, "cancelled");
-		self.ui.remove_class(self.spring, "cancelled");
-		self.ui.flush();
+		for node in [self.follow, self.spring] {
+			self.ui.remove_class(node, "cancelled");
+			self.ui.resolve_pending_styles(node);
+		}
 		self.expanded = !self.expanded;
 		self.ui.toggle_class(self.follow, "expanded", self.expanded);
 		self.ui.toggle_class(self.spring, "expanded", self.expanded);
 		let target = if self.expanded { 1.0 } else { 0.0 };
+		let callbacks = self.callbacks();
 		if let (Some(run), Some((from, to))) = (&mut self.flip, self.flip_endpoints) {
 			run.retarget_morph(
 				&mut self.ui,
@@ -506,14 +542,12 @@ impl Gallery {
 				from,
 				to,
 				SpringAnimation::snappy().from_state(Spring::at(0.0), target),
-				Self::callbacks(),
+				callbacks,
 			);
 		} else {
 			self.ui.remove_class(self.flip_node, "expanded");
-			self.ui.flush();
 			let from = self.flip_rect();
 			self.ui.add_class(self.flip_node, "expanded");
-			self.ui.flush();
 			let to = self.flip_rect();
 			self.flip_endpoints = Some((from, to));
 			self.flip = Some(motion::flip_morph_spring(
@@ -523,7 +557,7 @@ impl Gallery {
 				from,
 				to,
 				SpringAnimation::snappy().from_state(Spring::at(0.0), target),
-				Self::callbacks(),
+				callbacks,
 			));
 		}
 	}
@@ -542,11 +576,13 @@ impl Gallery {
 	}
 
 	fn cancel(&mut self) {
-		self.capture_generation += 1;
-		if let Some(s) = self.pending_snapshot.take() {
+		self
+			.capture_generation
+			.set(self.capture_generation.get() + 1);
+		if let Some(s) = self.pending_snapshot.borrow_mut().take() {
 			s.release();
 		}
-		if let Some(p) = self.playback.take() {
+		if let Some(p) = self.playback.borrow_mut().take() {
 			p.cancel();
 		}
 		self.mirror = false;
@@ -570,7 +606,7 @@ impl Gallery {
 			self.ui.remove_class(self.glyph, class);
 		}
 		self.ui.remove_class(self.number, "numeric");
-		if let Some(n) = self.source {
+		if let Some(n) = self.source.get() {
 			self.ui.remove_class(n, "warp");
 			self.ui.remove_class(n, "dissolve");
 		}
@@ -582,7 +618,6 @@ impl Gallery {
 		if let Some(mut run) = self.flip.take() {
 			run.cancel(&mut self.ui);
 		}
-		self.ui.flush();
 		self.cancelled += 1;
 		self.note("Cancelled via CSS · no stale capture or milestone callback");
 	}
@@ -602,12 +637,12 @@ impl Gallery {
 		for n in [self.follow, self.spring, self.flip_node] {
 			self.ui.remove_class(n, "expanded");
 		}
-		self.perceptual = 0;
-		self.settled = 0;
+		self.perceptual.set(0);
+		self.settled.set(0);
 		self.cancelled = 0;
 		self.morph_new = false;
 		self.numeric_up = false;
-		self.capture_error = None;
+		*self.capture_error.borrow_mut() = None;
 		self.note("Idle · CSS authors every primary effect");
 	}
 
@@ -622,7 +657,7 @@ impl Gallery {
 	}
 
 	fn restore_source(&mut self) {
-		if self.source.is_some_and(|n| self.ui.contains(n)) {
+		if self.source.get().is_some_and(|n| self.ui.contains(n)) {
 			return;
 		}
 		let n = node(&mut self.ui, self.snapshot_stage, Tag::Div, "fx-source", "");
@@ -630,16 +665,16 @@ impl Gallery {
 		node(&mut self.ui, n, Tag::Span, "fx-source-title", "Captured subtree");
 		node(&mut self.ui, n, Tag::Span, "", "Real glyphs · clipped child");
 		node(&mut self.ui, n, Tag::Div, "fx-source-dot", "");
-		self.source = Some(n);
+		self.source.set(Some(n));
 	}
 
 	fn capture(&mut self, kind: &str) {
-		self.capture_generation += 1;
-		let generation = self.capture_generation;
-		if let Some(s) = self.pending_snapshot.take() {
+		let generation = self.capture_generation.get() + 1;
+		self.capture_generation.set(generation);
+		if let Some(s) = self.pending_snapshot.borrow_mut().take() {
 			s.release();
 		}
-		if let Some(p) = self.playback.take() {
+		if let Some(p) = self.playback.borrow_mut().take() {
 			p.cancel();
 		}
 		self.restore_source();
@@ -651,43 +686,54 @@ impl Gallery {
 			self.note("CSS mirror extension · retained first-child subtree");
 			return;
 		}
-		let source = self.source.unwrap();
+		let source = self.source.get().unwrap();
 		for class in ["fade", "blur", "wipe", "genie", "poof", "warp", "dissolve"] {
 			self.ui.remove_class(source, class);
 		}
 		self.ui.add_class(source, kind);
-		self.ui.flush();
-		self.capture_error = None;
-		self.pending_snapshot = Some(self.ui.transition_subtree_then(
-			source,
-			move |app, snapshot| {
-				if generation != app.capture_generation {
+		*self.capture_error.borrow_mut() = None;
+		let (cap_gen, pending_snap, playback_slot, source_slot, err_slot, status) = (
+			Rc::clone(&self.capture_generation),
+			Rc::clone(&self.pending_snapshot),
+			Rc::clone(&self.playback),
+			Rc::clone(&self.source),
+			Rc::clone(&self.capture_error),
+			self.status,
+		);
+		let snap = self
+			.ui
+			.transition_subtree_then(source, move |doc, snapshot| {
+				if generation != cap_gen.get() {
 					snapshot.release();
 					return;
 				}
-				app.pending_snapshot = None;
+				*pending_snap.borrow_mut() = None;
 				if snapshot.status() != SnapshotStatus::Ready {
-					app.capture_error = Some(format!("{:?}", snapshot.status()));
-					app.note("Capture failed · inspect state.capture_error");
+					*err_slot.borrow_mut() = Some(format!("{:?}", snapshot.status()));
+					doc.set_text(status, "Capture failed · inspect state.capture_error");
 					return;
 				}
-				app.ui.remove(source);
-				app.source = None;
-				app.playback = app.ui.snapshot_playback(&snapshot);
-				app.note("Source removed · CSS-described snapshot playback");
-			},
-		));
+				doc.remove(source);
+				source_slot.set(None);
+				*playback_slot.borrow_mut() = doc.snapshot_playback(&snapshot);
+				doc.set_text(status, "Source removed · CSS-described snapshot playback");
+			});
+		*self.pending_snapshot.borrow_mut() = Some(snap);
 		self.note("Capture requested · transition reads source CSS");
 	}
 
 	fn running(&self) -> bool {
-		self.pending_snapshot.is_some()
+		self.pending_snapshot.borrow().is_some()
 			|| self.ui.animating()
 			|| self.ui.follow_active(self.follow)
 			|| self.ui.glyph_effects_active(self.glyph)
 			|| self.ui.glyph_effects_active(self.number)
 			|| self.flip.as_ref().is_some_and(|r| r.is_active(&self.ui))
-			|| self.playback.as_ref().is_some_and(SnapshotPlayback::active)
+			|| self
+				.playback
+				.borrow()
+				.as_ref()
+				.is_some_and(SnapshotPlayback::active)
 	}
 
 	#[expect(clippy::needless_pass_by_ref_mut, reason = "the runtime's `state` hook signature")]
@@ -699,10 +745,10 @@ impl Gallery {
 			 "particle_configuration":{"seed":42,"counts":[32,64,32],"clock":"CSS -stencil-time"},
 			 "live_particles":self.particles.map(|n|self.ui.css_particle_count(n)),
 			 "follow":self.ui.follow_sample(self.follow).map(|s|json!({"position":s.position.to_array(),"velocity":s.velocity.to_array(),"acceleration":s.acceleration.to_array()})),
-			 "source_present":self.source.is_some_and(|n|self.ui.contains(n)),"capture_error":self.capture_error,
-			 "snapshot_playback":self.playback.as_ref().map(|p|format!("{:?}",p.status())),
-			 "resources":{"pending_capture":self.pending_snapshot.as_ref().map(|s|format!("{:?}",s.status())),"playing_snapshot":self.playback.as_ref().is_some_and(SnapshotPlayback::active),"mirror_enabled":self.mirror,"mirror_images":self.ui.background_extension_images(),"mirror_captures":self.ui.background_extension_captures()},
-			 "callbacks":{"perceptual":self.perceptual,"settled":self.settled},"cancellations":self.cancelled,
+			 "source_present":self.source.get().is_some_and(|n|self.ui.contains(n)),"capture_error":&*self.capture_error.borrow(),
+			 "snapshot_playback":self.playback.borrow().as_ref().map(|p|format!("{:?}",p.status())),
+			 "resources":{"pending_capture":self.pending_snapshot.borrow().as_ref().map(|s|format!("{:?}",s.status())),"playing_snapshot":self.playback.borrow().as_ref().is_some_and(SnapshotPlayback::active),"mirror_enabled":self.mirror,"mirror_images":self.ui.background_extension_images(),"mirror_captures":self.ui.background_extension_captures()},
+			 "callbacks":{"perceptual":self.perceptual.get(),"settled":self.settled.get()},"cancellations":self.cancelled,
 			 "flip":self.flip.as_ref().map(|s|{let p=s.sample(&self.ui);json!({"position":p.x,"velocity":p.v,"duration_ms":s.duration_ms()})}),
 			 "caret_focused":self.ui.focused()==Some(self.caret_input),"caret_text":self.ui.input_value(self.caret_input)
 		})
@@ -905,20 +951,26 @@ impl WorldCommand for World {
 					Check::Idle => !a.running(),
 					Check::Active => a.running(),
 					Check::Released => {
-						a.pending_snapshot.is_none()
+						a.pending_snapshot.borrow().is_none()
 							&& !a.mirror
 							&& a.ui.background_extension_images() == 0
-							&& !a.playback.as_ref().is_some_and(SnapshotPlayback::active)
+							&& !a
+								.playback
+								.borrow()
+								.as_ref()
+								.is_some_and(SnapshotPlayback::active)
 					},
-					Check::Removed => a.source.is_none(),
-					Check::Source => a.source.is_some_and(|n| a.ui.contains(n)),
+					Check::Removed => a.source.get().is_none(),
+					Check::Source => a.source.get().is_some_and(|n| a.ui.contains(n)),
 					Check::Mirror => a.mirror && a.ui.background_extension_images() == 1,
-					Check::Callbacks => a.perceptual == 1 && a.settled == 1,
+					Check::Callbacks => a.perceptual.get() == 1 && a.settled.get() == 1,
 					Check::Cancelled => {
-						a.cancelled > 0 && a.perceptual == 0 && a.settled == 0 && !a.running()
+						a.cancelled > 0 && a.perceptual.get() == 0 && a.settled.get() == 0 && !a.running()
 					},
 					Check::Captured => {
-						a.pending_snapshot.is_none() && a.capture_error.is_none() && a.source.is_none()
+						a.pending_snapshot.borrow().is_none()
+							&& a.capture_error.borrow().is_none()
+							&& a.source.get().is_none()
 					},
 				};
 				if !ok {

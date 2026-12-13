@@ -6,7 +6,10 @@
    .sheet), a child of the stage beside the panes, its box and pose written
    by the ring (left, top, size, the zoom and the pose as a transform,
    opacity, blur and --wp-fog) */
-.wp-card {
+@layer defaults;
+
+@scope (.wp-card) {
+	:scope {
 	position: absolute;
 	border-radius: 22px;
 	transform-origin: 0 0;
@@ -107,7 +110,7 @@
 }
 
 /* its head: the state dot, Subagent, its task and how long it ran */
-.wp-card .wp-head {
+	:scope .wp-head {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -146,11 +149,11 @@
 		flex: none;
 	}
 }
-.wp-card.live .wp-head .dot {
+	:scope.live .wp-head .dot {
 	background: var(--accent);
 	animation: wp-ring-beat 1.5s ease-out infinite;
 }
-.wp-card.failed .wp-head .dot {
+	:scope.failed .wp-head .dot {
 	background: var(--bad);
 }
 @keyframes wp-ring-beat {
@@ -164,7 +167,7 @@
 }
 
 /* its body: what it was asked, what it runs now, its latest tool events */
-.wp-card .wp-body {
+	:scope .wp-body {
 	flex: 1;
 	min-height: 0;
 	overflow: hidden;
@@ -175,12 +178,12 @@
 	-webkit-mask: linear-gradient(to bottom, #000 calc(100% - 70px), transparent calc(100% - 26px));
 	mask: linear-gradient(to bottom, #000 calc(100% - 70px), transparent calc(100% - 26px));
 }
-.wp-card .wp-ask {
+	:scope .wp-ask {
 	font-size: 15px;
 	line-height: 1.55;
 	color: var(--t1);
 }
-.wp-card .wp-now {
+	:scope .wp-now {
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
@@ -200,7 +203,7 @@
 		text-overflow: ellipsis;
 	}
 }
-.wp-card .wp-evs {
+	:scope .wp-evs {
 	display: flex;
 	flex-direction: column;
 	border-top: 1px solid var(--l1);
@@ -208,7 +211,7 @@
 		display: none;
 	}
 }
-.wp-card .wp-ev {
+	:scope .wp-ev {
 	display: flex;
 	align-items: center;
 	gap: 9px;
@@ -245,7 +248,7 @@
 }
 
 /* its foot: a spinner while it runs, what it does, its tool count */
-.wp-card .wp-foot {
+	:scope .wp-foot {
 	position: absolute;
 	left: 0;
 	right: 0;
@@ -276,10 +279,11 @@
 		flex: none;
 	}
 }
-.wp-card.live .wp-foot .spin {
-	border-color: rgb(from var(--accent) r g b/20%);
-	border-top-color: var(--accent);
-	animation: wp-ring-spin 0.9s linear infinite;
+	:scope.live .wp-foot .spin {
+		border-color: rgb(from var(--accent) r g b/20%);
+		border-top-color: var(--accent);
+		animation: wp-ring-spin 0.9s linear infinite;
+	}
 }
 @keyframes wp-ring-spin {
 	to {
@@ -289,7 +293,8 @@
 
 /* ---------- under the cards (the plane's world layer, plane px): the
    rails, a bead per card, the threads from each subagent's row */
-.wp-ring-draw {
+@scope (.wp-ring-draw) {
+	:scope {
 	position: absolute;
 	left: 0;
 	top: 0;
@@ -354,6 +359,7 @@
 		fill: rgb(from var(--accent) r g b/16%);
 		transition: opacity 0.4s;
 	}
+	}
 }
 @keyframes wp-ring-flow {
 	from {
@@ -366,7 +372,8 @@
 
 /* ---------- above the cards (.tn-wp-over): a new subagent's row flying
    to its card, and the way back to the sheet */
-.tn-wp-over > .wp-ghost {
+@scope (.tn-wp-over) {
+	:scope > .wp-ghost {
 	position: absolute;
 	pointer-events: none;
 	display: flex;
@@ -397,7 +404,7 @@
 		text-overflow: ellipsis;
 	}
 }
-.tn-wp-over > .wp-back {
+	:scope > .wp-back {
 	position: absolute;
 	display: flex;
 	align-items: center;
@@ -425,5 +432,6 @@
 	}
 	&:hover {
 		color: var(--t1);
+	}
 	}
 }

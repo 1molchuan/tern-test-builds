@@ -71,7 +71,9 @@ pub fn ask(
 	let file = match file_of(app, pane, path) {
 		Ok(file) => file,
 		Err(why) => {
-			give(app, pane, surface, id, Err(why));
+			if give(app, pane, surface, id, Err(why)) {
+				app.render();
+			}
 			return;
 		},
 	};
@@ -92,7 +94,8 @@ pub fn stat(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, path: &st
 		return;
 	};
 	// `file::poll` already runs one coalesced `app.render()` after draining all
-	// stat replies in the batch; avoid triggering a full `view_render` per reply.
+	// stat replies in the batch; avoid triggering a full `view_render` per
+	// reply.
 	file::stat(app, &file, move |app, stat| {
 		let kind = match stat.map(|s| s.kind) {
 			Ok(EntryKind::Dir) => FileKind::Dir,
@@ -137,40 +140,44 @@ pub fn poll(app: &mut Tern) {
 	let mut panes: Vec<u64> = surface_reads.asked.iter().map(|a| a.pane).collect();
 	panes.sort_unstable();
 	panes.dedup();
-	let arrived: Vec<_> = panes
-		.into_iter()
-		.flat_map(|pane| file::fetched_bytes_under(app, pane, KEY))
-		.collect();
-	for (key, fetched) in arrived {
-		let Some(at) = app.surface_reads.asked.iter().position(|a| a.key == key) else {
-			continue;
-		};
-		let Asked { pane, surface, id, limit, .. } = app.surface_reads.asked.swap_remove(at);
-		tracing::debug!(pane, read = fetched.is_ok(), "surface file read ended");
-		let text = fetched.and_then(|bytes| {
-			// A read cut short ends at its last whole line.
-			let whole = match limit {
-				Some(limit) if u64::try_from(bytes.len()).is_ok_and(|n| n >= limit) => bytes
-					.iter()
-					.rposition(|&b| b == b'\n')
-					.map_or(&bytes[..0], |end| &bytes[..=end]),
-				_ => &bytes[..],
+	let mut changed = false;
+	for pane in panes {
+		for (key, fetched) in file::fetched_bytes_under(app, pane, KEY) {
+			let Some(at) = app.surface_reads.asked.iter().position(|a| a.key == key) else {
+				continue;
 			};
-			String::from_utf8(whole.to_vec())
-				.map_err(|_| tr!("stage.surface_read.it_is_not_text").into_owned())
-		});
-		give(app, pane, surface, id, text);
+			let Asked { surface, id, limit, .. } = app.surface_reads.asked.swap_remove(at);
+			tracing::debug!(pane, read = fetched.is_ok(), "surface file read ended");
+			let text = fetched.and_then(|bytes| {
+				// A read cut short ends at its last whole line.
+				let whole = match limit {
+					Some(limit) if u64::try_from(bytes.len()).is_ok_and(|n| n >= limit) => bytes
+						.iter()
+						.rposition(|&b| b == b'\n')
+						.map_or(&bytes[..0], |end| &bytes[..=end]),
+					_ => &bytes[..],
+				};
+				String::from_utf8(whole.to_vec())
+					.map_err(|_| tr!("stage.surface_read.it_is_not_text").into_owned())
+			});
+			changed |= give(app, pane, surface, id, text);
+		}
+	}
+	if changed {
+		app.render();
 	}
 }
 
 /// Hands read `id`'s answer to surface `surface` of pane `pane`, when its
 /// view is still there.
-fn give(app: &mut Tern, pane: u64, surface: SurfaceId, id: ReadId, text: Result<String, String>) {
-	let given = app
-		.stage
+fn give(
+	app: &mut Tern,
+	pane: u64,
+	surface: SurfaceId,
+	id: ReadId,
+	text: Result<String, String>,
+) -> bool {
+	app.stage
 		.surfaces_only_mut(pane)
-		.is_some_and(|views| views.file_read(surface, id, text));
-	if given {
-		app.render();
-	}
+		.is_some_and(|views| views.file_read(surface, id, text))
 }

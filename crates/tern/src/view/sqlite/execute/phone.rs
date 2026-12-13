@@ -27,13 +27,16 @@ use stencil_db::sqlite::run::Scope;
 use stencil_i18n::tr;
 use stencil_kit::motion::fling::{VelocityTracker, project};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
 
 use super::{complete, results::Results, run, tabs};
 use crate::view::{
 	Tern,
 	block_pill::{self, Act, Pill},
-	sqlite::{SqliteView, phone_query},
+	sqlite::{
+		SqliteView,
+		phone_query::{self, HeadAction, PageHead},
+	},
 	touch::{self, Haptic},
 };
 
@@ -63,17 +66,6 @@ pub enum Detent {
 	Medium,
 }
 
-impl Detent {
-	/// Its class on `.sqq-res`.
-	const fn class(self) -> &'static str {
-		match self {
-			Self::Down => "down",
-			Self::Peek => "peek",
-			Self::Medium => "medium",
-		}
-	}
-}
-
 /// A drag of the results sheet under way.
 struct Drag {
 	/// The press's y.
@@ -90,236 +82,227 @@ struct Drag {
 	tracker: VelocityTracker,
 }
 
-/// What the page last showed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-	/// The editor has the keyboard.
-	typing:  bool,
-	/// Statements run.
-	running: bool,
-	/// The sheet's detent.
-	detent:  Detent,
-	/// The rows' count.
-	rows:    String,
-	/// The tab.
-	tab:     String,
-	/// SQLite's message after a failed run.
-	error:   Option<String>,
+/// Actions shared by the results sheet and the keyboard accessory.
+#[derive(Clone)]
+enum PhoneExecAct {
+	SaveMenu(NodeId),
+	SetDetent(Detent),
+	AcceptChip(usize),
+	InsertKey(&'static str),
+	Run(Scope),
 }
 
-/// The SQL page's phone parts.
+/// The SQL page's phone state.
 pub struct Phone {
-	/// The page header.
-	head:       phone_query::Head,
-	/// `.sqq-err`.
-	err:        NodeId,
-	/// Its text.
-	err_t:      NodeId,
-	/// `.sqq-keys`.
-	keys:       NodeId,
-	/// The completion chips.
-	chips:      NodeId,
-	/// Run on the key row.
-	run_key:    NodeId,
-	/// `.sqq-res`.
-	sheet:      NodeId,
-	/// Its title: the rows' count.
-	res_t:      NodeId,
-	/// The line under it: the tab.
-	res_s:      NodeId,
-	/// Where the results pane rides.
-	body:       NodeId,
 	/// The action pill.
 	pill:       Pill,
-	/// Where the sheet rests.
+	/// Where the results sheet rests.
 	pub detent: Detent,
-	/// A drag of the sheet.
-	drag:       Option<Drag>,
-	/// What the page last showed.
-	shown:      Option<Shown>,
-	/// What the chips last showed: the tab, the word's start and the labels.
-	chipped:    Option<(u32, usize, Vec<String>)>,
-	/// When the statements running started (`Ui::now`, ms).
+	/// Document time when execution started, in milliseconds.
 	started:    Option<f64>,
-	/// The whole seconds the elapsed time beside Stop last showed.
-	clock:      Option<u64>,
-	/// A timer is due to tick the elapsed time.
-	ticking:    bool,
 }
 
-/// The time statements have run, as the pill shows it: `0:07`, `12:30`.
-fn elapsed_text(secs: u64) -> String {
-	format!("{}:{:02}", secs / 60, secs % 60)
-}
-
-/// Mounts block `id`'s SQL page parts into the area's `root` (the editor's
-/// frame `frame`).
-pub fn mount(ui: &mut Ui<Tern>, root: NodeId, frame: NodeId, id: u64) -> Phone {
-	let head = phone_query::head(ui, root, "SQL", "main");
+fn header(ui: &mut Document, root: NodeId, id: u64, sub: &str) {
+	let head = ui!(retain ui, root =>
+		<PageHead title="SQL" sub={sub} log menu="SQL menu"
+			on:action={move |doc, _, action: &HeadAction| {
+				let action = *action;
+				crate::view::defer(doc, move |app| match action {
+					HeadAction::Log => phone_query::open_log(app, id),
+					HeadAction::Menu(anchor) => super::more_menu_at(app, id, anchor),
+				});
+				true
+			}}/>
+	);
 	let first = ui.children(root).first().copied();
-	ui.insert_before(root, head.root, first);
-	phone_query::head_button(ui, head, Icon::History, "SQL log", move |app, _| {
-		phone_query::open_log(app, id);
-	});
-	phone_query::head_button(ui, head, Icon::More, "SQL menu", move |app, ev| {
-		super::more_menu(app, id, ev);
-	});
-	phone_query::pushable(ui, root);
-	let e = ui!(ui, frame =>
-		<div class="sqq-err" role="alert" hidden="">
+	if first != Some(head) {
+		ui.insert_before(root, head, first);
+	}
+}
+
+fn error_banner(ui: &mut Document, frame: NodeId, error: Option<&str>) {
+	ui!(retain ui, frame =>
+		<div class="sqq-err" role="alert" hidden={error.is_none()}>
 			<span class="sqq-err-ic" aria-hidden="true"><i:warn/></span>
-			<pre ref=text class="sqq-err-t"/>
+			<pre class="sqq-err-t">{error.unwrap_or_default().trim_end()}</pre>
 		</div>
 	);
-	let s = ui!(ui, root =>
-		<section class="sqq-res down" aria-label={tr!("sqlite.execute_phone.results")}>
-			<div ref=grab class="sqq-res-head"
-				on:pointerdown={move |app: &mut Tern, ev| grab_down(app, id, ev)}
-				on:pointermove={move |app: &mut Tern, ev| grab_move(app, id, ev)}
-				on:pointerup={move |app: &mut Tern, ev| grab_up(app, id, ev)}
-				on:pointercancel={move |app: &mut Tern, _| grab_cancel(app, id)}>
+}
+
+/// Return the sheet and the live slot that the desktop results pane moves into.
+fn results_sheet(
+	ui: &mut Document,
+	root: NodeId,
+	detent: Detent,
+	title: &str,
+	sub: &str,
+) -> (NodeId, NodeId) {
+	let mut sheet = NodeId::default();
+	let mut body = NodeId::default();
+	ui!(retain ui, root =>
+		<section ref={&mut sheet} class="sqq-res" aria-label={tr!("sqlite.execute_phone.results")}
+			class:down={detent == Detent::Down} class:peek={detent == Detent::Peek}
+			class:medium={detent == Detent::Medium}>
+			<div class="sqq-res-head"
+				on:pointerdown={move |doc, ev| grab_down_at(doc, sheet, detent, ev)}
+				on:pointermove={move |doc, ev| grab_move_at(doc, sheet, ev)}
+				on:pointerup={move |doc, ev| {
+					if let Some(next) = grab_up_at(doc, sheet, detent, ev) {
+						doc.emit(sheet, PhoneExecAct::SetDetent(next));
+					}
+				}}
+				on:pointercancel={move |doc, _| grab_cancel_at(doc, sheet)}>
 				<span class="sqq-grab" aria-hidden="true"/>
 				<div class="sqq-res-tw">
-					<div ref=title class="sqq-res-t"/>
-					<div ref=sub class="sqq-res-s"/>
+					<div class="sqq-res-t">{title}</div>
+					<div class="sqq-res-s">{sub}</div>
 				</div>
-				<button ref=export class="sqq-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.execute_phone.export_results")}
-					on:click={move |app: &mut Tern, ev| super::results::save_menu(app, id, ev)}><i:share/></button>
-				<button ref=close class="sqq-res-x tp-press tp-btn" type="button"
-					on:click={move |app: &mut Tern, _| set_detent(app, id, Detent::Down)}>{tr!("sqlite.execute_phone.close")}</button>
+				<button class="sqq-hb tp-press tp-btn" type="button"
+					aria-label={tr!("sqlite.execute_phone.export_results")}
+					on:pointerdown={|_, ev| ev.stop()}
+					on:click={|doc, ev| doc.emit(ev.current, PhoneExecAct::SaveMenu(ev.current))}><i:share/></button>
+				<button class="sqq-res-x tp-press tp-btn" type="button"
+					on:pointerdown={|_, ev| ev.stop()}
+					on:click={PhoneExecAct::SetDetent(Detent::Down)}>{tr!("sqlite.execute_phone.close")}</button>
 			</div>
-			<div ref=body class="sqq-res-body"/>
+			<div ref={&mut body} class="sqq-res-body"/>
 		</section>
 	);
-	ui.style(s.root).var("--sqq-peek", &format!("{PEEK}px"));
-	for b in [s.export, s.close] {
-		ui.on(b, EventKind::PointerDown, |_app: &mut Tern, ev| ev.stop());
-	}
-	let k = ui!(ui, root =>
-		<div class="sqq-keys" data-keyrow="" role="toolbar" aria-label={tr!("sqlite.execute_phone.sql_keys")}>
-			<div ref=chips class="sqq-cmp" role="listbox" aria-label={tr!("sqlite.execute_phone.completions")}/>
-			<div ref=row class="sqq-krow"/>
-		</div>
-	);
-	for key in KEYS {
-		let b = ui!(ui, k.row =>
-			<button class="sqq-k tp-press tp-btn" type="button" aria-label={tr!("sqlite.execute_phone.type_key", key = stencil_i18n::Arg::display(&(key)))}>{key}</button>
-		)
-		.root;
-		keep_focus(ui, b);
-		ui.on(b, EventKind::Click, move |app: &mut Tern, _| tabs::insert_text(app, id, key));
-	}
-	let run_key = ui!(ui, k.row =>
-		<button class="sqq-krun tp-press tp-btn" type="button" data-key="run-key">
-			<i:play/><span class="sqq-krun-l">{tr!("sqlite.execute_phone.run")}</span>
-		</button>
-	)
-	.root;
-	ui.on(run_key, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		ev.keep_focus();
-		if ev.button == PointerButton::Secondary {
-			ev.prevent();
-			ev.stop();
-			run_sql(app, id, Scope::Line);
-		}
-	});
-	ui.on(run_key, EventKind::Click, move |app: &mut Tern, _| run_sql(app, id, Scope::All));
-	let pill = block_pill::mount(ui, root);
-	Phone {
-		head,
-		err: e.root,
-		err_t: e.text,
-		keys: k.root,
-		chips: k.chips,
-		run_key,
-		sheet: s.root,
-		res_t: s.title,
-		res_s: s.sub,
-		body: s.body,
-		pill,
-		detent: Detent::Down,
-		drag: None,
-		shown: None,
-		chipped: None,
-		started: None,
-		clock: None,
-		ticking: false,
-	}
+	(sheet, body)
 }
 
-/// A press on `node` leaves keyboard focus where it is (the editor keeps
-/// the keyboard while a key row or chip types into it).
-fn keep_focus(ui: &mut Ui<Tern>, node: NodeId) {
-	ui.on(node, EventKind::PointerDown, |_app: &mut Tern, ev| ev.keep_focus());
+fn keys(ui: &mut Document, root: NodeId, completion: Option<&complete::Completion>, running: bool) {
+	let hits = completion.map_or(&[][..], |c| c.hits.as_slice());
+	let run_label = if running {
+		tr!("sqlite.execute_phone.stop")
+	} else {
+		tr!("sqlite.execute_phone.run")
+	};
+	let run_aria = if running {
+		tr!("sqlite.execute_phone.stop")
+	} else {
+		tr!("sqlite.execute_phone.run_all")
+	};
+	ui!(retain ui, root =>
+		<div class="sqq-keys" class:cmp={completion.is_some()} data-keyrow="" role="toolbar"
+			aria-label={tr!("sqlite.execute_phone.sql_keys")}>
+			<div class="sqq-cmp" role="listbox" aria-label={tr!("sqlite.execute_phone.completions")}>
+				for (i, hit) in hits.iter().take(CHIPS).enumerate(), key = (hit.kind.code(), hit.label.clone()) {
+					<button class="sqq-chip tp-press tp-btn" class:best={i == 0} type="button"
+						role="option" aria-selected={if i == 0 { "true" } else { "false" }}
+						on:pointerdown={|_, ev| ev.keep_focus()}
+						on:click={PhoneExecAct::AcceptChip(i)}>{hit.label.as_str()}</button>
+				}
+			</div>
+			<div class="sqq-krow">
+				for &k in &KEYS, key = k {
+					<button class="sqq-k tp-press tp-btn" type="button"
+						aria-label={tr!("sqlite.execute_phone.type_key", key = stencil_i18n::Arg::display(&k))}
+						on:pointerdown={|_, ev| ev.keep_focus()}
+						on:click={PhoneExecAct::InsertKey(k)}>{k}</button>
+				}
+				<button class="sqq-krun tp-press tp-btn" class:stop={running}
+					type="button" data-key="run-key" aria-label={run_aria}
+					on:pointerdown={|doc, ev| {
+						ev.keep_focus();
+						if ev.button == PointerButton::Secondary {
+							ev.prevent();
+							ev.stop();
+							doc.emit(ev.current, PhoneExecAct::Run(Scope::Line));
+						}
+					}}
+					on:click={PhoneExecAct::Run(Scope::All)}>
+					<i:play/><span class="sqq-krun-l">{run_label}</span>
+				</button>
+			</div>
+		</div>
+	);
+}
+
+/// Mounts block `id`'s SQL page parts into the area's `root`.
+pub fn mount(ui: &mut Document, root: NodeId, frame: NodeId, id: u64) -> Phone {
+	phone_query::pushable(ui, root);
+	header(ui, root, id, "main");
+	error_banner(ui, frame, None);
+	let (sheet, _) = results_sheet(ui, root, Detent::Down, "", "");
+	ui.style(sheet).var("--sqq-peek", &format!("{PEEK}px"));
+	keys(ui, root, None, false);
+	ui.on_action(root, move |doc, act: &PhoneExecAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			PhoneExecAct::SaveMenu(anchor) => {
+				let items = super::results::save_items(app, id);
+				crate::view::menus::toggle_below(app, anchor, items);
+			},
+			PhoneExecAct::SetDetent(next) => {
+				if app
+					.stage
+					.registered::<SqliteView>(id)
+					.is_some_and(|v| v.execute.phone.detent == next)
+				{
+					// A drag may return to its starting detent.
+					app.render();
+				} else {
+					set_detent(app, id, next);
+				}
+			},
+			PhoneExecAct::AcceptChip(idx) => complete::accept(app, id, Some(idx)),
+			PhoneExecAct::InsertKey(k) => tabs::insert_text(app, id, k),
+			PhoneExecAct::Run(scope) => run_sql(app, id, scope),
+		});
+		true
+	});
+	Phone { pill: block_pill::mount(ui, root), detent: Detent::Down, started: None }
 }
 
 /// Brings the page's phone parts up to date (`in_editor`: the editor has
 /// the keyboard).
-pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
+pub fn sync(ui: &mut Document, view: &mut SqliteView, in_editor: bool) {
 	let id = view.id;
 	let x = &mut view.execute;
-	if ui.parent(x.res.root) != Some(x.phone.body) {
-		ui.append(x.phone.body, x.res.root);
-	}
 	let Some(tab) = x.tabs.get(x.current) else {
 		return;
 	};
+	let frame = x.parts(ui).frame;
 	let running = x.running.is_some();
-	let shown = Shown {
-		typing: in_editor,
-		running,
-		detent: x.phone.detent,
-		rows: super::results::count_text(&tab.results),
-		tab: tab.title.clone(),
-		error: tab.message.error.then(|| tab.message.text.clone()),
-	};
-	sync_chips(ui, id, x);
-	let p = &mut x.phone;
-	let now = ui.now;
-	p.started = if running {
-		Some(p.started.unwrap_or(now))
+	let detent = x.phone.detent;
+	let rows = super::results::count_text(&tab.results.borrow());
+	let title = if rows.is_empty() {
+		tr!("sqlite.execute_phone.no_rows").into_owned()
 	} else {
-		None
+		rows
 	};
-	if p.shown.as_ref() == Some(&shown) {
-		tick(ui, id, p);
-		return;
+	let sub = tr!("sqlite.execute_phone.main_value", value = stencil_i18n::Arg::display(&tab.title));
+	header(ui, x.root, id, &sub);
+	error_banner(ui, frame, tab.message.error.then_some(tab.message.text.as_str()));
+	let (_, body) = results_sheet(ui, x.root, detent, &title, &tab.title);
+	if ui.parent(x.res.root) != Some(body) {
+		ui.append(body, x.res.root);
 	}
-	let was = p.shown.replace(shown.clone());
-	ui.toggle_class(x.root, "typing", shown.typing);
-	for d in [Detent::Down, Detent::Peek, Detent::Medium] {
-		ui.toggle_class(p.sheet, d.class(), d == shown.detent);
-	}
-	ui.toggle_class(x.root, "res-medium", shown.detent == Detent::Medium);
-	ui.set_text(
-		p.res_t,
-		&if shown.rows.is_empty() {
-			tr!("sqlite.execute_phone.no_rows")
-		} else {
-			std::borrow::Cow::Borrowed(shown.rows.as_str())
-		},
-	);
-	ui.set_text(p.res_s, &shown.tab);
-	match &shown.error {
-		Some(text) => {
-			ui.remove_attr(p.err, "hidden");
-			ui.set_text(p.err_t, text.trim_end());
-		},
-		None => ui.set_attr(p.err, "hidden", ""),
-	}
-	ui.set_text(
-		p.head.sub,
-		&tr!("sqlite.execute_phone.main_value", value = stencil_i18n::Arg::display(&(shown.tab))),
-	);
-	if was.as_ref().is_none_or(|w| w.running != running) {
-		let acts = if running {
+	keys(ui, x.root, x.completion.as_ref(), running);
+	ui.toggle_class(x.root, "typing", in_editor);
+	ui.toggle_class(x.root, "res-medium", detent == Detent::Medium);
+	let p = &mut x.phone;
+	p.started = running.then_some(p.started.unwrap_or(ui.now));
+	let elapsed = p.started.map(|start| (ui.now - start).max(0.0));
+	let seconds = elapsed.map(|ms| (ms / 1000.0) as u64);
+	ui.memo::<Phone, _>(p.pill.root, (p.started, seconds, stencil_i18n::revision()), |ui, owner| {
+		let acts = if let (Some(ms), Some(secs)) = (elapsed, seconds) {
+			ui.debounce(owner, 1000.0 - ms % 1000.0, |doc| crate::view::defer(doc, Tern::render));
 			vec![
-				Act::note(elapsed_text(0)),
+				Act::timer(
+					format!("{}:{:02}", secs / 60, secs % 60),
+					"sqq-elapsed",
+					tr!(
+						"sqlite.execute_phone.running_for_secs_seconds",
+						secs = stencil_i18n::Arg::display(&secs)
+					),
+				),
 				Act::new(tr!("sqlite.execute_phone.stop"))
 					.icon(Icon::Stop)
 					.primary()
 					.key("stop")
-					.on_click(move |app| run::stop(app, id)),
+					.on_click(move |doc| crate::view::defer(doc, move |app| run::stop(app, id))),
 			]
 		} else {
 			vec![
@@ -327,115 +310,22 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
 					.icon(Icon::Play)
 					.primary()
 					.key("run")
-					.on_click(move |app| run_sql(app, id, Scope::All))
-					.on_hold(move |app| run_sql(app, id, Scope::Line)),
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| run_sql(app, id, Scope::All));
+					})
+					.on_hold(move |doc| {
+						crate::view::defer(doc, move |app| run_sql(app, id, Scope::Line));
+					}),
 			]
 		};
 		block_pill::set(ui, p.pill, acts);
-		p.clock = None;
-		let label = ui
-			.children(p.run_key)
-			.iter()
-			.copied()
-			.find(|&n| ui.has_class(n, "sqq-krun-l"));
-		if let Some(label) = label {
-			ui.set_text(
-				label,
-				&if running {
-					tr!("sqlite.execute_phone.stop")
-				} else {
-					tr!("sqlite.execute_phone.run")
-				},
-			);
-		}
-		ui.set_attr(
-			p.run_key,
-			"aria-label",
-			if running {
-				tr!("sqlite.execute_phone.stop")
-			} else {
-				tr!("sqlite.execute_phone.run_all")
-			},
-		);
-		ui.toggle_class(p.run_key, "stop", running);
-	}
-	tick(ui, id, p);
-}
-
-/// While statements run, the elapsed time beside Stop shows the whole
-/// seconds so far; a timer wakes the page as the next second comes.
-fn tick(ui: &mut Ui<Tern>, id: u64, p: &mut Phone) {
-	let Some(started) = p.started else {
-		return;
-	};
-	let ms = (ui.now - started).max(0.0);
-	let secs = (ms / 1000.0) as u64;
-	if p.clock != Some(secs) {
-		p.clock = Some(secs);
-		let note = ui
-			.children(p.pill.pill)
-			.iter()
-			.copied()
-			.find(|&n| ui.has_class(n, "bp-note"));
-		if let Some(note) = note {
-			ui.add_class(note, "sqq-elapsed");
-			// Spoken once as the run starts, not every second.
-			ui.set_attr(note, "aria-live", "off");
-			ui.set_attr(
-				note,
-				"aria-label",
-				tr!(
-					"sqlite.execute_phone.running_for_secs_seconds",
-					secs = stencil_i18n::Arg::display(&secs)
-				),
-			);
-			ui.set_text(note, &elapsed_text(secs));
-		}
-	}
-	if !p.ticking {
-		p.ticking = true;
-		let next = 1000.0 - ms % 1000.0;
-		ui.after(next, move |app: &mut Tern| {
-			if let Some(v) = app.stage.sqlite_mut(id) {
-				v.execute.phone.ticking = false;
-			}
-			app.render();
-		});
-	}
-}
-
-/// The completion chips for the open completion list, the best match
-/// first and tinted.
-fn sync_chips(ui: &mut Ui<Tern>, id: u64, x: &mut super::ExecuteView) {
-	let want = x
-		.completion
-		.as_ref()
-		.map(|c| (c.tab, c.word.start, c.hits.iter().take(CHIPS).map(|h| h.label.clone()).collect()));
-	if x.phone.chipped == want {
-		return;
-	}
-	ui.clear_children(x.phone.chips);
-	ui.toggle_class(x.phone.keys, "cmp", want.is_some());
-	if let Some((_, _, labels)) = &want {
-		for (i, label) in labels.iter().enumerate() {
-			let b = ui!(ui, x.phone.chips =>
-				<button class="sqq-chip tp-press tp-btn" type="button" role="option"
-					aria-selected={if i == 0 { "true" } else { "false" }}>{label.clone()}</button>
-			)
-			.root;
-			ui.toggle_class(b, "best", i == 0);
-			keep_focus(ui, b);
-			ui.on(b, EventKind::Click, move |app: &mut Tern, _| complete::accept(app, id, Some(i)));
-		}
-	}
-	x.phone.chipped = want;
+	});
 }
 
 /// Off the phone: the results pane goes back under the editor.
-pub fn unsync(ui: &mut Ui<Tern>, x: &mut super::ExecuteView) {
-	if ui.parent(x.res.root) == Some(x.phone.body) {
+pub fn unsync(ui: &mut Document, x: &mut super::ExecuteView) {
+	if ui.parent(x.res.root) != Some(x.lower.first) {
 		ui.append(x.lower.first, x.res.root);
-		x.phone.shown = None;
 	}
 }
 
@@ -444,7 +334,7 @@ pub fn unsync(ui: &mut Ui<Tern>, x: &mut super::ExecuteView) {
 fn run_sql(app: &mut Tern, id: u64, scope: Scope) {
 	if app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| v.execute.running.is_some())
 	{
 		run::stop(app, id);
@@ -452,7 +342,7 @@ fn run_sql(app: &mut Tern, id: u64, scope: Scope) {
 	}
 	let typing = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| super::editor_focused(app, v));
 	if typing {
 		app.ui.blur();
@@ -469,14 +359,18 @@ pub fn started(app: &mut Tern) {
 /// failure keeps it down, plays the error notification and leaves SQLite's
 /// message under the editor.
 pub fn ended(app: &mut Tern, id: u64, failed: bool) {
-	let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute) else {
+	let Some(x) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.execute)
+	else {
 		return;
 	};
 	x.phone.started = None;
 	let rows = x
 		.tabs
 		.get(x.current)
-		.is_some_and(|t| !matches!(t.results, Results::None));
+		.is_some_and(|t| !matches!(*t.results.borrow(), Results::None));
 	if failed {
 		x.phone.detent = Detent::Down;
 		touch::haptic(app, Haptic::Error);
@@ -487,7 +381,11 @@ pub fn ended(app: &mut Tern, id: u64, failed: bool) {
 
 /// Moves block `id`'s results sheet to `detent` on a smooth spring.
 pub fn set_detent(app: &mut Tern, id: u64, detent: Detent) {
-	let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute) else {
+	let Some(x) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.execute)
+	else {
 		return;
 	};
 	if x.phone.detent == detent {
@@ -508,15 +406,11 @@ fn offsets(h: f32) -> (f32, f32) {
 }
 
 /// A press on the sheet's head: it may drag the sheet.
-fn grab_down(app: &mut Tern, id: u64, ev: &Event) {
+fn grab_down_at(doc: &mut Document, sheet: NodeId, detent: Detent, ev: &Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(p) = app.stage.sqlite(id).map(|v| &v.execute.phone) else {
-		return;
-	};
-	let (sheet, detent) = (p.sheet, p.detent);
-	let h = app.ui.rect(sheet).h;
+	let h = doc.rect(sheet).raw().h;
 	let (peek, down) = offsets(h);
 	let at = match detent {
 		Detent::Medium => 0.0,
@@ -525,19 +419,14 @@ fn grab_down(app: &mut Tern, id: u64, ev: &Event) {
 	};
 	let mut tracker = VelocityTracker::default();
 	tracker.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	app.ui.set_pointer_capture(ev.current);
-	if let Some(p) = app.stage.sqlite_mut(id).map(|v| &mut v.execute.phone) {
-		p.drag = Some(Drag { y0: ev.y, at, h, now: at, moved: false, tracker });
-	}
+	doc.set_pointer_capture(ev.current);
+	doc.set_state(sheet, Some(Drag { y0: ev.y, at, h, now: at, moved: false, tracker }));
 }
 
 /// The finger moves: past the slop the sheet follows it 1:1, rubber-banding
 /// above Medium.
-fn grab_move(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(p) = app.stage.sqlite_mut(id).map(|v| &mut v.execute.phone) else {
-		return;
-	};
-	let Some(d) = p.drag.as_mut() else {
+fn grab_move_at(doc: &mut Document, sheet: NodeId, ev: &mut Event) {
+	let Some(Some(d)) = doc.state_mut::<Option<Drag>>(sheet) else {
 		return;
 	};
 	d.tracker.add(ev.time, f64::from(ev.x), f64::from(ev.y));
@@ -548,52 +437,38 @@ fn grab_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	d.moved = true;
 	let raw = d.at + dy;
 	d.now = if raw < 0.0 { -(-raw).sqrt() * 4.0 } else { raw };
-	let (sheet, now) = (p.sheet, d.now);
-	app.ui.add_class(sheet, "drag");
-	app.ui.style(sheet).var("--sqq-y", &format!("{now:.1}px"));
+	let now = d.now;
+	doc.add_class(sheet, "drag");
+	doc.style(sheet).var("--sqq-y", &format!("{now:.1}px"));
 	ev.prevent();
 }
 
 /// The finger lifts: a tap on the peek bar raises the sheet; a drag lands
 /// on the detent its throw reaches, or closes the sheet below the peek bar.
-fn grab_up(app: &mut Tern, id: u64, ev: &Event) {
-	app.ui.release_pointer_capture();
-	let Some(p) = app.stage.sqlite_mut(id).map(|v| &mut v.execute.phone) else {
-		return;
-	};
-	let Some(d) = p.drag.take() else {
-		return;
-	};
-	let sheet = p.sheet;
-	app.ui.remove_class(sheet, "drag");
+fn grab_up_at(doc: &mut Document, sheet: NodeId, detent: Detent, ev: &Event) -> Option<Detent> {
+	doc.release_pointer_capture();
+	let d = doc.state_mut::<Option<Drag>>(sheet)?.take()?;
+	doc.remove_class(sheet, "drag");
 	if !d.moved {
-		if p.detent == Detent::Peek {
-			set_detent(app, id, Detent::Medium);
-		}
-		return;
+		return (detent == Detent::Peek).then_some(Detent::Medium);
 	}
 	let v = d.tracker.velocity(ev.time).y;
 	let to = project(f64::from(d.now), v) as f32;
 	let (peek, _) = offsets(d.h);
-	let detent = if to > peek + CLOSE {
+	Some(if to > peek + CLOSE {
 		Detent::Down
 	} else if to > peek / 2.0 {
 		Detent::Peek
 	} else {
 		Detent::Medium
-	};
-	if p.detent == detent {
-		app.render();
-	}
-	set_detent(app, id, detent);
+	})
 }
 
 /// The system took the pointer: the sheet goes back to its detent.
-fn grab_cancel(app: &mut Tern, id: u64) {
-	if let Some(p) = app.stage.sqlite_mut(id).map(|v| &mut v.execute.phone)
-		&& p.drag.take().is_some()
+fn grab_cancel_at(doc: &mut Document, sheet: NodeId) {
+	if let Some(drag) = doc.state_mut::<Option<Drag>>(sheet)
+		&& drag.take().is_some()
 	{
-		let sheet = p.sheet;
-		app.ui.remove_class(sheet, "drag");
+		doc.remove_class(sheet, "drag");
 	}
 }

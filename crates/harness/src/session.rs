@@ -78,8 +78,7 @@ use stencil_platform as platform;
 use stencil_thread::Wake;
 use stencil_trace::{errln, outln};
 use stencil_ui::{
-	Document, EventKind, HasUi, HostRequest, InputEvent, Modifiers, NodeId, Pointer, PointerButton,
-	Ui,
+	Document, EventKind, HostRequest, InputEvent, Modifiers, NodeId, Pointer, PointerButton,
 	a11y::accesskit::ActionRequest,
 	gfx::{self, Gpu, Renderer},
 };
@@ -743,14 +742,14 @@ impl<A: Harness> Session<A> {
 	fn update_pane(&mut self, i: usize, now: f64, drawn: bool, tick: Option<FrameTick>) -> bool {
 		let (pane, slot, gpu) = self.parts(i);
 		let more = if let Some(tick) = tick {
-			pane.finish_frame(&mut slot.frame_state, now, tick).more
+			pane.finish_frame(&mut slot.frame_state, tick).more
 		} else {
 			slot.frame_state.invalidate();
 			pane.update(now)
 		};
 		let doc = pane.doc();
 		if doc.capture_pending() || (!drawn && doc.fragment_record_pending()) {
-			paint(doc, gpu, &mut slot.renderer);
+			doc.scene(gpu, &mut slot.renderer);
 		}
 		let changed = slot.extensions.updated(pane.doc());
 		if changed {
@@ -906,15 +905,6 @@ impl<A: Harness> Session<A> {
 			.doc()
 			.set_viewport(viewport.width, viewport.height, viewport.scale);
 	}
-}
-
-/// Paints `doc` as the window's next paint would, without drawing it, and
-/// hands the GPU the uploads the paint made ([`Gpu::flush`]): headless
-/// frames draw only for shots, and staged uploads hold their memory until
-/// a submission takes them.
-fn paint(doc: &mut Document, gpu: &Gpu, renderer: &mut Renderer) {
-	doc.scene(gpu, renderer);
-	gpu.flush();
 }
 
 /// Has `doc` sample its animations at `pace`, every frame while

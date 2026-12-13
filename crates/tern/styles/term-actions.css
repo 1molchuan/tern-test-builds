@@ -8,7 +8,10 @@
    over day-headed rows of commands, mono, each with its exit mark and age.
    A row swipes left 1:1 over its Insert and Run buttons. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	.ta-acts {
 		.ps-tiles {
 			grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -215,5 +218,6 @@ html.tn-phone {
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		text-align: right;
+	}
 	}
 }

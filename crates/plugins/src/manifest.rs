@@ -43,9 +43,18 @@ pub struct Manifest {
 	/// Icon name (`stencil_surface::icons::named`).
 	#[serde(default)]
 	pub icon:           Option<String>,
-	/// Host-context entry, relative to the package.
-	#[serde(default)]
+	/// Service entry, relative to the package (`host` in earlier manifests).
+	#[serde(default, alias = "service")]
 	pub host:           Option<String>,
+	/// Restricted UI entries bundled for replicas, by name (`[ui.<name>]`).
+	/// Block types mount theirs in their panes; the window entry mounts any
+	/// in the window's slots with `tern.ui.mount`.
+	#[serde(default)]
+	pub ui:             BTreeMap<String, UiDecl>,
+	/// Native capabilities the window entry asks for (`cx.cap`); reached
+	/// only once the user approved them.
+	#[serde(default)]
+	pub capabilities:   Vec<String>,
 	/// Window-context entry, relative to the package.
 	#[serde(default)]
 	pub window:         Option<String>,
@@ -72,6 +81,40 @@ pub struct Manifest {
 	#[serde(default)]
 	pub l10n:           BTreeMap<String, ManifestL10n>,
 }
+
+/// A `[ui.<name>]` table: one restricted UI entry with its own modules,
+/// messages, styles, slot and capability scope, identified on its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiDecl {
+	/// The Luau entry, relative to the package.
+	pub entry:        String,
+	/// Where a block's pane mounts it (`pane.body` unless specified).
+	#[serde(default)]
+	pub slot:         crate::replica::slots::Slot,
+	/// Sheets confined to this entry's mounts, relative to the package.
+	#[serde(default)]
+	pub styles:       Vec<String>,
+	/// Luau modules this entry may `require` by file stem, relative to the
+	/// package. Nothing else is loadable from it.
+	#[serde(default)]
+	pub modules:      Vec<String>,
+	/// Its own translation catalog directory, relative to the package; the
+	/// package's `ui.*` messages when absent.
+	#[serde(default)]
+	pub locales:      Option<String>,
+	/// The capabilities its instances ask for (`git`, `board.write`,
+	/// `terminal.embed`…); reached only once the user approved them.
+	#[serde(default)]
+	pub capabilities: Vec<String>,
+	/// PNG images its instances may draw, relative to the package, named by
+	/// file stem.
+	#[serde(default)]
+	pub images:       Vec<String>,
+}
+
+/// Native leaves an entry may ask the host to pick for it.
+const EMBEDS: &[&str] = &["terminal.embed", "web.embed"];
 
 /// A `[l10n.<locale>]` table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -117,6 +160,9 @@ pub struct BlockDecl {
 	/// Whether the block has its tab to itself.
 	#[serde(default)]
 	pub fullscreen: bool,
+	/// The `[ui.<name>]` its panes mount (`main` when absent).
+	#[serde(default)]
+	pub ui:         Option<String>,
 }
 
 /// A `[[lenses]]` table.
@@ -175,6 +221,8 @@ pub struct Package {
 	pub manifest:       Manifest,
 	/// Its `styles`, concatenated (≤ 256 KiB).
 	pub css:            String,
+	/// Content-addressed UI entries read once during discovery, by name.
+	pub ui:             Vec<crate::catalog::UiBundle>,
 	/// Its `syntaxes`, absolute paths inside [`Self::dir`] in manifest order.
 	pub syntaxes:       Vec<PathBuf>,
 	/// The translation catalog directory, relative to this package.
@@ -222,6 +270,8 @@ impl Package {
 			version: m.version.clone(),
 			description: m.description.clone(),
 			css: self.css.clone(),
+			ui: self.ui.clone(),
+			legacy_ui: Default::default(),
 			blocks: m
 				.blocks
 				.iter()
@@ -235,6 +285,7 @@ impl Package {
 					files:      b.files.clone(),
 					palette:    b.palette,
 					fullscreen: b.fullscreen,
+					ui:         b.ui.clone(),
 					titles:     BTreeMap::new(),
 				})
 				.collect(),
@@ -245,6 +296,15 @@ impl Package {
 				.collect(),
 			host: m.host.is_some(),
 			window: m.window.is_some(),
+			window_capabilities: if m.window.is_some() {
+				m.capabilities
+					.iter()
+					.filter(|c| crate::replica::cap::known(c))
+					.cloned()
+					.collect()
+			} else {
+				Vec::new()
+			},
 			status,
 			icon,
 			paused: Vec::new(),
@@ -370,11 +430,48 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	if !(1..=64).contains(&name_len) {
 		return Err(tr!("manifest.name_length").into_owned());
 	}
-	if m.host.is_none() && m.window.is_none() && m.syntaxes.is_empty() {
+	if m.host.is_none() && m.window.is_none() && m.ui.is_empty() && m.syntaxes.is_empty() {
 		return Err(tr!("manifest.needs_entry_or_syntaxes").into_owned());
 	}
 	if let Some(host) = &m.host {
 		entry_path("host", host)?;
+	}
+	for cap in &m.capabilities {
+		if !crate::replica::cap::known(cap) && !EMBEDS.contains(&cap.as_str()) {
+			return Err(format!("unknown capability {cap:?}"));
+		}
+	}
+	for (name, ui) in &m.ui {
+		if !valid_id(name) {
+			return Err(format!("invalid UI entry name {name:?}"));
+		}
+		entry_path("ui", &ui.entry)?;
+		if !ui.slot.pane_scoped() {
+			return Err(format!(
+				"slot {:?} is not a pane's: a window entry mounts it with tern.ui.mount",
+				ui.slot.name()
+			));
+		}
+		for style in &ui.styles {
+			relative("style", style)?;
+		}
+		for module in &ui.modules {
+			relative("modules", module)?;
+		}
+		if ui.images.len() > crate::catalog::IMAGE_COUNT {
+			return Err(format!("ui.{name}: more than {} images", crate::catalog::IMAGE_COUNT));
+		}
+		for image in &ui.images {
+			relative("images", image)?;
+		}
+		if let Some(locales) = &ui.locales {
+			relative("locales", locales)?;
+		}
+		for cap in &ui.capabilities {
+			if !crate::replica::cap::known(cap) && !EMBEDS.contains(&cap.as_str()) {
+				return Err(format!("ui.{name}: unknown capability {cap:?}"));
+			}
+		}
 	}
 	if let Some(window) = &m.window {
 		entry_path("window", window)?;
@@ -394,8 +491,19 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	for locale in m.l10n.keys() {
 		parse_locale("l10n", locale)?;
 	}
-	if m.host.is_none() && !m.blocks.is_empty() {
-		return Err(tr!("manifest.blocks_need_host").into_owned());
+	if m.host.is_none() && m.ui.is_empty() && !m.blocks.is_empty() {
+		return Err(tr!("manifest.blocks_need_entry").into_owned());
+	}
+	// A UI package's blocks publish models, so each names an entry to draw.
+	if !m.ui.is_empty() {
+		for block in &m.blocks {
+			let name = block.ui.as_deref().unwrap_or(crate::catalog::MAIN_UI);
+			if !m.ui.contains_key(name) {
+				return Err(format!("block {:?} names no UI entry {name:?}", block.id));
+			}
+		}
+	} else if let Some(block) = m.blocks.iter().find(|b| b.ui.is_some()) {
+		return Err(format!("block {:?} names a UI entry but the package has none", block.id));
 	}
 	if m.host.is_none() && !m.lenses.is_empty() {
 		return Err(tr!("manifest.lenses_need_host").into_owned());
@@ -500,6 +608,174 @@ fn link(file: &Path) -> Result<PathBuf, String> {
 	Ok(dir)
 }
 
+/// [`ui_source`]'s rule for bytes: a bounded regular file beneath the
+/// package.
+fn ui_bytes(dir: &Path, name: &str, limit: usize) -> Result<Vec<u8>, String> {
+	use std::io::Read as _;
+	let root = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+	let file = fs::canonicalize(dir.join(name)).map_err(|e| e.to_string())?;
+	if !file.starts_with(&root) || !file.is_file() {
+		return Err(format!("invalid UI file: {name}"));
+	}
+	let mut bytes = Vec::new();
+	fs::File::open(file)
+		.map_err(|e| e.to_string())?
+		.take(limit as u64 + 1)
+		.read_to_end(&mut bytes)
+		.map_err(|e| e.to_string())?;
+	if bytes.len() > limit {
+		return Err(format!("{name}: larger than {limit} bytes"));
+	}
+	Ok(bytes)
+}
+
+/// Reads only a bounded regular file beneath the package, including symlink
+/// resolution.
+fn ui_source(dir: &Path, name: &str, limit: usize) -> Result<String, String> {
+	use std::io::Read as _;
+	let root = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+	let file = fs::canonicalize(dir.join(name)).map_err(|e| e.to_string())?;
+	if !file.starts_with(&root) || !file.is_file() {
+		return Err(format!("invalid UI source: {name}"));
+	}
+	let mut source = String::new();
+	fs::File::open(file)
+		.map_err(|e| e.to_string())?
+		.take(limit as u64 + 1)
+		.read_to_string(&mut source)
+		.map_err(|e| e.to_string())?;
+	if source.len() > limit {
+		return Err(format!("{name}: UI source limit exceeded"));
+	}
+	Ok(source)
+}
+
+/// UI entry `name` of the package in `dir`: its source, modules, messages
+/// and confined styles within the source and style budgets (`styled` counts
+/// the package's style bytes so far), sealed under its identity.
+fn ui_bundle(
+	dir: &Path,
+	manifest: &Manifest,
+	name: &str,
+	decl: &UiDecl,
+	styled: &mut usize,
+) -> Result<crate::catalog::UiBundle, String> {
+	let source = ui_source(dir, &decl.entry, crate::replica::SOURCE_LIMIT)?;
+	let mut left = crate::replica::SOURCE_LIMIT - source.len();
+	let mut modules = BTreeMap::new();
+	for file in &decl.modules {
+		let text = ui_source(dir, file, left)?;
+		let stem = Path::new(file)
+			.file_stem()
+			.and_then(|s| s.to_str())
+			.ok_or_else(|| format!("invalid UI module: {file}"))?;
+		left -= text.len();
+		if modules.insert(stem.to_owned(), text).is_some() {
+			return Err(format!("{file}: two UI modules named {stem}"));
+		}
+	}
+	// An entry sees its own catalog, or the package's `ui.*` messages; never
+	// the service's.
+	let mut messages = crate::catalog::UiMessages::new();
+	let (rel, own) = match &decl.locales {
+		Some(rel) => (Some(Path::new(rel.as_str())), true),
+		None => (disk::discover(dir, manifest.locales.as_deref().map(Path::new)), false),
+	};
+	if let Some(rel) = rel {
+		for (locale, catalog) in disk::load(dir, rel)? {
+			let ui: BTreeMap<_, _> = catalog
+				.messages
+				.into_iter()
+				.filter(|(k, _)| own || k.starts_with("ui."))
+				.collect();
+			let size = ui.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
+			if size > left {
+				return Err(format!("ui.{name}: messages exceed the UI source limit"));
+			}
+			left -= size;
+			if !ui.is_empty() {
+				messages.insert(locale.tag().to_owned(), ui);
+			}
+		}
+	}
+	let mut styles = String::new();
+	let selector = format!(".plugin-mount[data-plugin=\"{}\"][data-ui=\"{name}\"]", manifest.id);
+	let expected = stencil_ui::css::parse_selectors(&selector).map_err(|e| e.to_string())?;
+	for style in &decl.styles {
+		let text = ui_source(dir, style, STYLES_MAX.saturating_sub(*styled))?;
+		if *styled + text.len() + selector.len() + 16 > STYLES_MAX {
+			return Err(tr!("manifest.styles_size").into_owned());
+		}
+		let mut external = false;
+		let _ = stencil_ui::css::rewrite_urls(&text, &mut |url| {
+			external |= !url.starts_with('#');
+			None
+		});
+		if external {
+			return Err(format!("{style}: pane styles cannot load external resources"));
+		}
+		let (_, errors) = stencil_ui::css::parse_stylesheet_deferred(&text, style);
+		if let Some(error) = errors.first() {
+			return Err(error.to_string());
+		}
+		let start = styles.len();
+		styles.push_str(&format!("\n@scope ({selector}) {{\n"));
+		styles.push_str(&text);
+		styles.push_str("\n}\n");
+		let (sheet, errors) = stencil_ui::css::parse_stylesheet_deferred(&styles[start..], style);
+		if let Some(error) = errors.first() {
+			return Err(error.to_string());
+		}
+		if !sheet.font_faces.is_empty() || sheet.rules.iter().any(|r|!matches!(r.conditions.first(),Some(stencil_ui::css::RuleCondition::Scope{roots,limits}) if *roots==expected && limits.is_empty())){
+			return Err(format!("{style}: rule outside the UI subtree"));
+		}
+		*styled += styles.len() - start;
+	}
+	let mut images = BTreeMap::new();
+	let mut pictured = 0usize;
+	for file in &decl.images {
+		use stencil_encoding::base64::Engine as _;
+		let bytes = ui_bytes(dir, file, crate::catalog::IMAGE_MAX)?;
+		if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+			return Err(format!("{file}: UI images are PNG"));
+		}
+		pictured += bytes.len();
+		if pictured > crate::catalog::IMAGES_MAX {
+			return Err(format!("ui.{name}: images exceed {} bytes", crate::catalog::IMAGES_MAX));
+		}
+		let stem = Path::new(file)
+			.file_stem()
+			.and_then(|s| s.to_str())
+			.ok_or_else(|| format!("invalid UI image: {file}"))?;
+		let encoded = stencil_encoding::base64::STANDARD.encode(&bytes);
+		if images.insert(stem.to_owned(), encoded).is_some() {
+			return Err(format!("{file}: two UI images named {stem}"));
+		}
+	}
+	let native_resources = crate::catalog::NativeResources {
+		terminal: decl.capabilities.iter().any(|c| c == "terminal.embed"),
+		web:      decl.capabilities.iter().any(|c| c == "web.embed"),
+	};
+	Ok(crate::catalog::UiBundle {
+		hash: String::new(),
+		name: name.to_owned(),
+		source,
+		modules,
+		messages,
+		slot: decl.slot,
+		native_resources,
+		capabilities: decl
+			.capabilities
+			.iter()
+			.filter(|c| !EMBEDS.contains(&c.as_str()))
+			.cloned()
+			.collect(),
+		styles,
+		images,
+	}
+	.sealed())
+}
+
 /// The package in `dir`: its manifest, entries and styles, or the problem
 /// that keeps it from loading.
 ///
@@ -532,6 +808,12 @@ pub fn package(dir: &Path) -> Result<Package, String> {
 		}
 		css.push_str(&text);
 	}
+	let mut styled = css.len();
+	let ui = manifest
+		.ui
+		.iter()
+		.map(|(name, decl)| ui_bundle(dir, &manifest, name, decl, &mut styled))
+		.collect::<Result<Vec<_>, _>>()?;
 	let syntaxes = manifest
 		.syntaxes
 		.iter()
@@ -550,7 +832,7 @@ pub fn package(dir: &Path) -> Result<Package, String> {
 		.default_locale
 		.as_deref()
 		.map_or(Ok(Locale::EN), |tag| parse_locale("default_locale", tag))?;
-	Ok(Package { dir: dir.to_path_buf(), manifest, css, syntaxes, locales_dir, default_locale })
+	Ok(Package { dir: dir.to_path_buf(), manifest, css, ui, syntaxes, locales_dir, default_locale })
 }
 
 #[cfg(test)]
@@ -682,7 +964,7 @@ description = "Une grappe"
 		rejects(&base.replace("h.luau", "/abs/h.luau"), "relative path");
 		rejects(&base.replace("h.luau", "h.js"), ".luau or .lua");
 		rejects(&base.replace("\"X\"", "\"\""), "name");
-		rejects(&base.replace("host = \"h.luau\"\n", ""), "host or window");
+		rejects(&base.replace("host = \"h.luau\"\n", ""), "host, window, ui");
 		rejects(
 			&base.replace(
 				"host = \"h.luau\"",
@@ -715,6 +997,26 @@ description = "Une grappe"
 			"duplicate block id",
 		);
 		rejects(&format!("{base}[[lenses]]\nid = \"l\"\nmatch = []\n"), "at least one");
+		rejects(&format!("{base}capabilities = [\"shell\"]\n"), "unknown capability");
+		rejects(
+			&format!("{base}[ui.main]\nentry = \"u.luau\"\ncapabilities = [\"fs.root\"]\n"),
+			"unknown capability",
+		);
+		rejects(&format!("{base}[ui.Main]\nentry = \"u.luau\"\n"), "invalid UI entry name");
+		rejects(&format!("{base}[ui.main]\nentry = \"../u.luau\"\n"), "relative path");
+		rejects(
+			&format!("{base}[ui.side]\nentry = \"u.luau\"\nslot = \"sidebar.panel\"\n"),
+			"not a pane's",
+		);
+		rejects(
+			&format!("{base}[ui.side]\nentry = \"u.luau\"\n[[blocks]]\nid = \"b\"\ntitle = \"B\"\n"),
+			"names no UI entry \"main\"",
+		);
+		rejects(
+			&format!("{base}[[blocks]]\nid = \"b\"\ntitle = \"B\"\nui = \"side\"\n"),
+			"the package has none",
+		);
+		rejects(&format!("{base}ui = \"u.luau\"\n"), "invalid type");
 		rejects(&format!("{base}# {}\n", "x".repeat(65 << 10)), "64 KiB");
 	}
 
@@ -753,6 +1055,45 @@ description = "Une grappe"
 			Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/plugins/examples/zed-syntax");
 		let loaded = package(&example).expect("the example is a valid package");
 		assert_eq!(loaded.syntaxes, [example.join("syntaxes/zed.sublime-syntax")]);
+	}
+
+	#[test]
+	fn named_ui_entries_carry_their_own_identity_scope_styles_and_messages() {
+		let tmp = tempfile::tempdir().unwrap();
+		let dir = tmp.path();
+		write_package(
+			dir,
+			"multi",
+			"[ui.main]\nentry = \"pane.luau\"\nmodules = [\"rows.luau\"]\nstyles = \
+			 [\"pane.css\"]\ncapabilities = [\"git\", \"terminal.embed\"]\n[ui.side]\nentry = \
+			 \"side.luau\"\nlocales = \"side\"\ncapabilities = [\"board\", \
+			 \"board.write\"]\n[[blocks]]\nid = \"a\"\ntitle = \"A\"\n[[blocks]]\nid = \"b\"\ntitle \
+			 = \"B\"\nui = \"side\"\n",
+		);
+		fs::write(dir.join("pane.luau"), "return {}").unwrap();
+		fs::write(dir.join("rows.luau"), "return {}").unwrap();
+		fs::write(dir.join("side.luau"), "return {}").unwrap();
+		fs::write(dir.join("pane.css"), "p{color:red}").unwrap();
+		fs::create_dir_all(dir.join("side")).unwrap();
+		fs::write(dir.join("side/en.json"), r#"{"title":"Side"}"#).unwrap();
+		let loaded = package(dir).unwrap();
+		let [main, side] = &loaded.ui[..] else {
+			panic!("two entries: {:?}", loaded.ui)
+		};
+		assert_eq!((&*main.name, &*side.name), ("main", "side"));
+		assert!(
+			main.modules.contains_key("rows") && side.modules.is_empty(),
+			"modules are per entry"
+		);
+		assert!(main.styles.contains("[data-ui=\"main\"]") && side.styles.is_empty());
+		assert!(loaded.css.is_empty(), "entry styles stay with their entry");
+		assert_eq!(main.capabilities, ["git"], "embeds are native resources, not providers");
+		assert!(main.native_resources.terminal && !side.native_resources.terminal);
+		assert_eq!(side.capabilities, ["board", "board.write"]);
+		assert_ne!(main.hash, side.hash);
+		assert_eq!(main.hash, main.identity());
+		assert_eq!(side.hash, side.identity());
+		assert_eq!(loaded.manifest.blocks[1].ui.as_deref(), Some("side"));
 	}
 
 	fn write_package(dir: &Path, id: &str, extra: &str) {

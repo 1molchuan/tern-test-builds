@@ -4,7 +4,7 @@
 //! (`stencil_archive::Archive` under [`stencil_archive::Limits::DEFAULT`]),
 //! builds a collapsible folder tree ([`ArchiveTree`]) with per-entry and total
 //! sizes/savings ratios, and extracts any clicked file entry on a worker to
-//! open it directly as a file block via [`EditorHost::open_attachment`].
+//! open it directly as a file block via [`EditorAction::OpenAttachment`].
 //! Encrypted archives and entries surface an inline password prompt that
 //! re-opens or re-extracts using the entered password.
 
@@ -16,18 +16,14 @@ use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_icons::{Entry as IconEntry, Icon};
 use stencil_thread::Wake;
-use stencil_ui::{
-	Component, EventKind, Key, NodeId, Ui,
-	css::{Length, Property as P},
-	ui,
-};
+use stencil_ui::{Document, EventKind, Key, NodeId, ui};
 
-use crate::{EditorHost, EditorMut, human_size};
+use crate::{EditorAction, host::with_state, human_size};
 
 /// Indentation per nesting level in the archive tree (CSS px).
-const INDENT_PX: f32 = 16.0;
+const INDENT_PX: usize = 16;
 /// Base left padding for depth-0 rows in the archive tree (CSS px).
-const BASE_PAD_PX: f32 = 14.0;
+const BASE_PAD_PX: usize = 14;
 
 /// One node (directory, file, or symlink) in an [`ArchiveTree`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -480,17 +476,49 @@ struct PasswordPrompt {
 struct ExtractResult {
 	/// Archive-internal path requested.
 	path:         String,
-	/// File name passed to [`EditorHost::open_attachment`].
+	/// File name passed to [`EditorAction::OpenAttachment`].
 	display_name: String,
 	/// Extracted bytes or failure reason.
 	outcome:      Result<Arc<[u8]>, ArchiveFailure>,
 }
 
+/// A mounted [`ArchiveView`] stored on its `.ed-arch` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ArchiveHandle {
+	root: NodeId,
+}
+
+impl ArchiveHandle {
+	/// Wraps an already-mounted `.ed-arch` root node.
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `.ed-arch`.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Returns a read borrow of the archive view, when mounted.
+	#[must_use]
+	pub fn get(self, doc: &Document) -> Option<&ArchiveView> {
+		doc.state::<ArchiveView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and archive view.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut ArchiveView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// Interactive archive explorer shown in [`stencil_code::Mode::Archive`].
 pub struct ArchiveView {
-	/// Block id for host callbacks ([`EditorHost::editor`],
-	/// [`EditorHost::open_attachment`]).
-	id:           u64,
 	/// `div.ed-arch`: focusable root.
 	root:         NodeId,
 	/// `.ed-arch-head`: summary bar (format badge, stats, filter input).
@@ -536,50 +564,62 @@ pub struct ArchiveView {
 }
 
 impl ArchiveView {
-	/// Mounts an empty archive view for block `id` into `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: Wake) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts an empty archive view into `parent`.
+	pub fn mount(ui: &mut Document, parent: NodeId, waker: Wake) -> ArchiveHandle {
+		let (
+			mut head,
+			mut fmt_el,
+			mut stats_el,
+			mut filter_in,
+			mut pw_host,
+			mut banner_host,
+			mut cols,
+			mut tree_el,
+		) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let root = ui!(retain ui, parent =>
 			<div class="ed-arch" tabindex="0" role="region" aria-label={tr!("data_archive.region")}>
-				<div ref=head class="ed-arch-head ed-off">
-					<span ref=fmt_el class="ed-arch-fmt"/>
-					<div ref=stats_el class="ed-arch-stats"/>
-					<input ref=filter_in class="ed-arch-filter" type="search" autocomplete="off"
+				<div ref={&mut head} class="ed-arch-head ed-off">
+					<span ref={&mut fmt_el} class="ed-arch-fmt"/>
+					<div ref={&mut stats_el} class="ed-arch-stats"/>
+					<input ref={&mut filter_in} class="ed-arch-filter" type="search" autocomplete="off"
 						spellcheck="false"
 						placeholder={tr!("data_archive.filter_placeholder")}
 						aria-label={tr!("data_archive.filter_label")}/>
 				</div>
-				<div ref=pw_host class="ed-off"/>
-				<div ref=banner_host class="ed-off"/>
-				<div ref=cols class="ed-arch-cols ed-off" aria-hidden="true">
+				<div ref={&mut pw_host} class="ed-off"/>
+				<div ref={&mut banner_host} class="ed-off"/>
+				<div ref={&mut cols} class="ed-arch-cols ed-off" aria-hidden="true">
 					<span class="ed-arch-col-name">{tr!("data_archive.col_name")}</span>
 					<span class="ed-arch-col-size">{tr!("data_archive.col_size")}</span>
 					<span class="ed-arch-col-packed">{tr!("data_archive.col_packed")}</span>
 					<span class="ed-arch-col-method">{tr!("data_archive.col_method")}</span>
 				</div>
-				<div ref=tree_el class="ed-arch-tree" role="tree" aria-label={tr!("data_archive.region")}/>
+				<div ref={&mut tree_el} class="ed-arch-tree" role="tree" aria-label={tr!("data_archive.region")}/>
 			</div>
 		);
-		let filter_node = r.filter_in;
-		ui.on(filter_node, EventKind::Input, move |app: &mut A, _| {
-			let Some(EditorMut { ui, view, .. }) = app.editor(id) else {
-				return;
-			};
-			let query = ui.input_value(filter_node).to_owned();
-			if let Some(archive) = view.archive_mut() {
-				archive.set_filter(ui, query);
-			}
+		ui.on_event(filter_in, EventKind::Input, move |ui, _| {
+			let query = ui.input_value(filter_in).to_owned();
+			with_state::<ArchiveView, _>(ui, root, |ui, archive| archive.set_filter(ui, query));
 		});
-		Self {
-			id,
-			root: r.root,
-			head: r.head,
-			fmt_el: r.fmt_el,
-			stats_el: r.stats_el,
-			filter_in: r.filter_in,
-			pw_host: r.pw_host,
-			banner_host: r.banner_host,
-			cols: r.cols,
-			tree_el: r.tree_el,
+		let view = Self {
+			root,
+			head,
+			fmt_el,
+			stats_el,
+			filter_in,
+			pw_host,
+			banner_host,
+			cols,
+			tree_el,
 			waker,
 			bytes: None,
 			name: String::new(),
@@ -592,7 +632,9 @@ impl ArchiveView {
 			reading: None,
 			extracting: None,
 			banner_error: None,
-		}
+		};
+		ui.set_state(root, view);
+		ArchiveHandle { root }
 	}
 
 	/// `.ed-arch`.
@@ -632,7 +674,7 @@ impl ArchiveView {
 
 	/// Loads archive `bytes` named `name` on a background worker. No-op when
 	/// the same bytes and name are already shown.
-	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, name: &str) {
+	pub fn show(&mut self, ui: &mut Document, bytes: &Arc<[u8]>, name: &str) {
 		if self.bytes.as_ref().is_some_and(|b| Arc::ptr_eq(b, bytes)) && self.name == name {
 			return;
 		}
@@ -644,7 +686,7 @@ impl ArchiveView {
 
 	/// Per frame: polls listing and extraction workers and updates the DOM when
 	/// results land. Returns whether more frames are needed.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn tick(&mut self, ui: &mut Document) -> bool {
 		let mut busy = false;
 		if let Some(reading) = &self.reading {
 			let mut out = None;
@@ -696,10 +738,10 @@ impl ArchiveView {
 							self.render_pw_prompt(ui);
 							self.render_banner(ui);
 							self.render_rows(ui);
-							let id = self.id;
+							let root = self.root;
 							let name = result.display_name;
-							ui.after(0.0, move |app: &mut A| {
-								app.open_attachment(id, &name, bytes);
+							ui.after_for(root, 0.0, move |ui| {
+								ui.emit(root, EditorAction::OpenAttachment { name, bytes });
 							});
 						},
 						Err(ArchiveFailure::PasswordRequired(detail)) => {
@@ -736,7 +778,7 @@ impl ArchiveView {
 
 	/// Toggles expansion of the directory at `path` and re-renders the visible
 	/// tree rows.
-	pub fn toggle_dir<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &str) {
+	pub fn toggle_dir(&mut self, ui: &mut Document, path: &str) {
 		if !self.expanded.remove(path) {
 			self.expanded.insert(path.to_owned());
 		}
@@ -744,7 +786,7 @@ impl ArchiveView {
 	}
 
 	/// Updates the substring filter and re-renders the visible tree rows.
-	pub fn set_filter<A: EditorHost>(&mut self, ui: &mut Ui<A>, query: String) {
+	pub fn set_filter(&mut self, ui: &mut Document, query: String) {
 		if self.filter == query {
 			return;
 		}
@@ -753,9 +795,9 @@ impl ArchiveView {
 	}
 
 	/// Starts extracting the file entry at `path` (display name `display_name`)
-	/// on a background worker so [`Self::tick`] can pass its bytes to
-	/// [`EditorHost::open_attachment`].
-	pub fn open_entry<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &str, display_name: &str) {
+	/// on a background worker so [`Self::tick`] can emit
+	/// [`EditorAction::OpenAttachment`].
+	pub fn open_entry(&mut self, ui: &mut Document, path: &str, display_name: &str) {
 		if self.extracting.is_some() {
 			return;
 		}
@@ -781,7 +823,7 @@ impl ArchiveView {
 	}
 
 	/// Stores `password` and retries unlocking the archive or pending entry.
-	pub fn submit_password<A: EditorHost>(&mut self, ui: &mut Ui<A>, password: String) {
+	pub fn submit_password(&mut self, ui: &mut Document, password: String) {
 		if password.is_empty() {
 			return;
 		}
@@ -799,13 +841,13 @@ impl ArchiveView {
 	}
 
 	/// Dismisses any visible extraction error banner.
-	fn dismiss_banner<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn dismiss_banner(&mut self, ui: &mut Document) {
 		self.banner_error = None;
 		self.render_banner(ui);
 	}
 
 	/// Spawns the archive listing worker with the current bytes and password.
-	fn spawn_open<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn spawn_open(&mut self, ui: &mut Document) {
 		let Some(bytes) = self.bytes.clone() else {
 			return;
 		};
@@ -824,7 +866,7 @@ impl ArchiveView {
 	}
 
 	/// Resets view state before showing a different archive.
-	fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear(&mut self, ui: &mut Document) {
 		self.reading = None;
 		self.extracting = None;
 		self.tree = None;
@@ -835,21 +877,13 @@ impl ArchiveView {
 		self.expanded.clear();
 		self.filter.clear();
 		ui.set_input_value(self.filter_in, "");
-		ui.clear_children(self.fmt_el);
-		ui.clear_children(self.stats_el);
-		ui.clear_children(self.pw_host);
-		ui.clear_children(self.banner_host);
-		ui.clear_children(self.tree_el);
-		ui.add_class(self.head, "ed-off");
-		ui.add_class(self.pw_host, "ed-off");
-		ui.add_class(self.banner_host, "ed-off");
-		ui.add_class(self.cols, "ed-off");
+		self.render_all(ui);
 		ui.remove_class(self.root, "loading");
 		ui.remove_class(self.root, "failed");
 	}
 
 	/// Re-renders header, password prompt, banner, columns, and tree rows.
-	fn render_all<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn render_all(&mut self, ui: &mut Document) {
 		let has_tree = self.tree.is_some();
 		ui.toggle_class(self.head, "ed-off", !has_tree);
 		ui.toggle_class(self.cols, "ed-off", !has_tree);
@@ -861,236 +895,212 @@ impl ArchiveView {
 	}
 
 	/// Populates the summary header bar from [`Self::tree`].
-	fn render_header<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.clear_children(self.fmt_el);
-		ui.clear_children(self.stats_el);
-		let Some(tree) = &self.tree else {
-			return;
-		};
-		ui!(ui, self.fmt_el => <i:box/>);
-		ui.append_text(self.fmt_el, &tree.format_label);
-
-		let count_text = format_file_count(tree.file_count);
-		let size_text = human_size(tree.total_size);
-		let packed_text = human_size(tree.effective_compressed());
-		let size_pair = format!("{size_text} → {packed_text}");
-		ui!(ui, self.stats_el => <span class="ed-arch-stat">{count_text}</span>);
-		ui!(ui, self.stats_el => <span class="ed-arch-stat">{size_pair}</span>);
-		if let Some(pct) = tree.savings_percent() {
-			let ratio = tr!("data_archive.saved_ratio", pct = pct);
-			ui!(ui, self.stats_el => <span class="ed-arch-stat ratio">{ratio}</span>);
-		}
+	fn render_header(&self, ui: &mut Document) {
+		ui!(patch ui, self.fmt_el =>
+			<span class="ed-arch-fmt">
+				if let Some(tree) = &self.tree {
+					<i:box/>{&tree.format_label}
+				}
+			</span>
+		);
+		ui!(patch ui, self.stats_el =>
+			<div class="ed-arch-stats">
+				if let Some(tree) = &self.tree {
+					<span class="ed-arch-stat">{format_file_count(tree.file_count)}</span>
+					<span class="ed-arch-stat">
+						{format!("{} → {}", human_size(tree.total_size), human_size(tree.effective_compressed()))}
+					</span>
+					if let Some(pct) = tree.savings_percent() {
+						<span class="ed-arch-stat ratio">{tr!("data_archive.saved_ratio", pct = pct)}</span>
+					}
+				}
+			</div>
+		);
 	}
 
 	/// Populates the password prompt card (whole archive) or bar (single entry).
-	fn render_pw_prompt<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		ui.clear_children(self.pw_host);
-		self.pw_input = None;
-		let Some(prompt) = &self.pw_prompt else {
-			ui.add_class(self.pw_host, "ed-off");
-			return;
-		};
-		ui.remove_class(self.pw_host, "ed-off");
-		let is_card = self.tree.is_none();
-		let subtitle = match &prompt.target {
-			PasswordTarget::Archive => tr!("data_archive.password_prompt").into_owned(),
-			PasswordTarget::Entry { display_name, .. } => {
-				tr!("data_archive.password_entry_prompt", name = display_name.as_str())
-			},
-		};
-		let error = prompt.error.clone();
-		let id = self.id;
-		let r = ui!(ui, self.pw_host =>
-			<div class="ed-arch-pw" class:card={is_card} role="dialog" aria-label={tr!("data_archive.password_title")}>
-				<span class="ed-arch-pw-ic"><i:lock/></span>
-				<div ref=copy class="ed-arch-pw-copy">
-					<div class="ed-arch-pw-t">{tr!("data_archive.password_title")}</div>
-					<div class="ed-arch-pw-s">{subtitle}</div>
-				</div>
-				<div class="ed-arch-pw-form">
-					<input ref=pw class="ed-arch-pw-in" type="password" autocomplete="off"
-						placeholder={tr!("data_archive.password_placeholder")}
-						aria-label={tr!("data_archive.password_placeholder")}
-						on:keydown={move |app: &mut A, ev| {
-							if ev.key == Some(Key::Enter) {
-								ev.prevent();
-								ev.stop();
-								submit_password_input(app, id);
+	fn render_pw_prompt(&mut self, ui: &mut Document) {
+		let root = self.root;
+		let mut input: Option<NodeId> = None;
+		ui!(patch ui, self.pw_host =>
+			<div class:ed-off={self.pw_prompt.is_none()}>
+				if let Some(prompt) = &self.pw_prompt {
+					<div class="ed-arch-pw" class:card={self.tree.is_none()} role="dialog" aria-label={tr!("data_archive.password_title")}>
+						<span class="ed-arch-pw-ic"><i:lock/></span>
+						<div class="ed-arch-pw-copy">
+							<div class="ed-arch-pw-t">{tr!("data_archive.password_title")}</div>
+							<div class="ed-arch-pw-s">
+								{match &prompt.target {
+									PasswordTarget::Archive => tr!("data_archive.password_prompt").into_owned(),
+									PasswordTarget::Entry { display_name, .. } =>
+										tr!("data_archive.password_entry_prompt", name = display_name.as_str()),
+								}}
+							</div>
+							if let Some(error) = &prompt.error {
+								<div class="ed-arch-pw-s err" role="alert">{error}</div>
 							}
-						}}/>
-					<button class="btn sm" type="button"
-						on:click={move |app: &mut A, _| submit_password_input(app, id)}>
-						{tr!("data_archive.unlock")}
-					</button>
-				</div>
+						</div>
+						<div class="ed-arch-pw-form">
+							<input ref={&mut input} class="ed-arch-pw-in" type="password" autocomplete="off"
+								placeholder={tr!("data_archive.password_placeholder")}
+								aria-label={tr!("data_archive.password_placeholder")}
+								on:keydown={move |ui, ev| {
+									if ev.key == Some(Key::Enter) {
+										ev.prevent();
+										ev.stop();
+										submit_password_input(ui, root);
+									}
+								}}/>
+							<button class="btn sm" type="button" on:click={move |ui, _| submit_password_input(ui, root)}>
+								{tr!("data_archive.unlock")}
+							</button>
+						</div>
+					</div>
+				}
 			</div>
 		);
-		if let Some(err) = error {
-			ui!(ui, r.copy => <div class="ed-arch-pw-s err" role="alert">{err}</div>);
+		self.pw_input = input;
+		if let Some(pw) = input {
+			ui.set_input_value(pw, "");
+			ui.focus(pw);
 		}
-		self.pw_input = Some(r.pw);
-		ui.focus(r.pw);
 	}
 
 	/// Populates the inline extraction-error banner when present.
-	fn render_banner<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		ui.clear_children(self.banner_host);
-		let Some(message) = &self.banner_error else {
-			ui.add_class(self.banner_host, "ed-off");
-			return;
-		};
-		ui.remove_class(self.banner_host, "ed-off");
-		let id = self.id;
-		ui!(ui, self.banner_host =>
-			<div class="ed-arch-banner" role="alert">
-				<i:warn/>
-				<span class="ed-arch-banner-t">{message.clone()}</span>
-				<button class="icon-btn" type="button" aria-label={tr!("file_actions.close")}
-					on:click={move |app: &mut A, _| {
-						if let Some(EditorMut { ui, view, .. }) = app.editor(id)
-							&& let Some(archive) = view.archive_mut()
-						{
-							archive.dismiss_banner(ui);
-						}
-					}}>
-					<i:x/>
-				</button>
+	fn render_banner(&self, ui: &mut Document) {
+		let root = self.root;
+		ui!(patch ui, self.banner_host =>
+			<div class:ed-off={self.banner_error.is_none()}>
+				if let Some(message) = &self.banner_error {
+					<div class="ed-arch-banner" role="alert">
+						<i:warn/>
+						<span class="ed-arch-banner-t">{message}</span>
+						<button class="icon-btn" type="button" aria-label={tr!("file_actions.close")}
+							on:click={move |ui, _| {
+								with_state::<ArchiveView, _>(ui, root, |ui, archive| archive.dismiss_banner(ui));
+							}}>
+							<i:x/>
+						</button>
+					</div>
+				}
 			</div>
 		);
 	}
 
-	/// Rebuilds the visible rows inside [`Self::tree_el`].
-	fn render_rows<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		ui.clear_children(self.tree_el);
-		let Some(tree) = &self.tree else {
-			return;
-		};
-		let rows = tree.visible_rows(&self.expanded, &self.filter);
-		if rows.is_empty() {
-			let msg = if self.filter.trim().is_empty() {
-				tr!("data_archive.empty")
-			} else {
-				tr!("data_archive.no_matches")
-			};
-			ui!(ui, self.tree_el => <div class="ed-arch-empty">{msg}</div>);
-			return;
-		}
-		let id = self.id;
+	/// Patches the visible rows inside [`Self::tree_el`].
+	fn render_rows(&self, ui: &mut Document) {
+		self.patch_tree(ui, None);
+	}
+
+	fn patch_tree(&self, ui: &mut Document, failure: Option<&str>) {
+		let rows = self
+			.tree
+			.as_ref()
+			.map_or_else(Vec::new, |tree| tree.visible_rows(&self.expanded, &self.filter));
+		let root = self.root;
 		let busy_path = self.extracting.as_ref().map(|(p, _)| p.as_str());
-		for row in rows {
+		let entries = rows.iter().map(|row| {
 			let node = row.node;
 			let is_dir = node.kind == EntryKind::Directory;
-			let is_busy = busy_path == Some(node.path.as_str());
-			let size_text = human_size(node.size);
-			let packed_text = node.compressed.map_or_else(String::new, human_size);
-			let method_text = if is_dir {
-				format_file_count(node.file_count)
+			let kind = if is_dir {
+				IconEntry::Folder { open: row.expanded }
 			} else {
-				format_entry_method(node.size, node.compressed, node.method.as_deref())
+				IconEntry::File { exec: false }
 			};
-			let path = node.path.clone();
-			let display_name = node.name.clone();
-			let name_label = node.name.clone();
-			let link_label = node
-				.link_target
-				.as_ref()
-				.map(|target| format!("→ {target}"));
-			let encrypted = node.encrypted;
-			let r = ui!(ui, self.tree_el =>
-				<button class="ed-arch-row"
-					class:dir={is_dir}
-					class:file={!is_dir}
-					class:encrypted={encrypted}
-					class:busy={is_busy}
-					type="button"
-					role="treeitem"
-					on:click={move |app: &mut A, _| {
-						if let Some(EditorMut { ui, view, .. }) = app.editor(id)
-							&& let Some(archive) = view.archive_mut()
-						{
-							if is_dir {
-								archive.toggle_dir(ui, &path);
-							} else {
-								archive.open_entry(ui, &path, &display_name);
+			(
+				row,
+				node,
+				is_dir,
+				Icon::for_entry(&node.name, kind),
+				node.path.clone(),
+				node.name.clone(),
+			)
+		});
+		ui!(patch ui, self.tree_el =>
+			<div class="ed-arch-tree">
+				if let Some(why) = failure {
+					<div class="ed-err" role="status">
+						<span class="ed-err-ic"><i:box/></span>
+						<div class="ed-err-t">{tr!("data_archive.read_failed")}</div>
+						<div class="ed-err-s">{why}</div>
+					</div>
+				} else if self.tree.is_some() && rows.is_empty() {
+					<div class="ed-arch-empty">
+						{if self.filter.trim().is_empty() {
+							tr!("data_archive.empty")
+						} else {
+							tr!("data_archive.no_matches")
+						}}
+					</div>
+				}
+				for (row, node, is_dir, icon, path, display_name) in entries, key = (node.path.clone(), is_dir) {
+					<button class="ed-arch-row" class:dir={is_dir} class:file={!is_dir}
+						class:encrypted={node.encrypted} class:busy={busy_path == Some(node.path.as_str())}
+						type="button" role="treeitem"
+						aria-expanded={is_dir.then_some(if row.expanded { "true" } else { "false" })}
+						style={format!("padding-left:{}px", BASE_PAD_PX + row.depth * INDENT_PX)}
+						on:click={move |ui, _| {
+							with_state::<ArchiveView, _>(ui, root, |ui, archive| {
+								if is_dir {
+									archive.toggle_dir(ui, &path);
+								} else {
+									archive.open_entry(ui, &path, &display_name);
+								}
+							});
+						}}>
+						<span class="ed-arch-lead">
+							<span class="ed-arch-chev" aria-hidden="true">
+								if is_dir {
+									<i:{if row.expanded { Icon::Chev } else { Icon::ChevR }}/>
+								}
+							</span>
+							<span class="ed-arch-ic" aria-hidden="true"><i:{icon}/></span>
+							<span class="ed-arch-name">{&node.name}</span>
+							if let Some(target) = &node.link_target {
+								<span class="ed-arch-link">{format!("→ {target}")}</span>
 							}
-						}
-					}}>
-					<span ref=lead class="ed-arch-lead">
-						<span ref=chev class="ed-arch-chev" aria-hidden="true"/>
-						<span ref=ic class="ed-arch-ic" aria-hidden="true"/>
-						<span class="ed-arch-name">{name_label}</span>
-					</span>
-					<span class="ed-arch-size">{size_text}</span>
-					<span class="ed-arch-packed">{packed_text}</span>
-					<span class="ed-arch-method">{method_text}</span>
-				</button>
-			);
-			#[expect(clippy::cast_precision_loss, reason = "tree depth in CSS px")]
-			let indent = BASE_PAD_PX + row.depth as f32 * INDENT_PX;
-			ui.style(r.root).set(P::PaddingLeft, Length::Px(indent));
-			if is_dir {
-				ui.set_attr(r.root, "aria-expanded", if row.expanded { "true" } else { "false" });
-				let chevron = if row.expanded {
-					Icon::Chev
-				} else {
-					Icon::ChevR
-				};
-				Component::<A>::mount(chevron, ui, r.chev);
-				let folder_icon = Icon::for_entry(&node.name, IconEntry::Folder { open: row.expanded });
-				Component::<A>::mount(folder_icon, ui, r.ic);
-			} else {
-				let file_icon = Icon::for_entry(&node.name, IconEntry::File { exec: false });
-				Component::<A>::mount(file_icon, ui, r.ic);
-			}
-			if let Some(link) = link_label {
-				ui!(ui, r.lead => <span class="ed-arch-link">{link}</span>);
-			}
-			if encrypted {
-				let lock = ui!(ui, r.lead =>
-					<span class="ed-arch-lock" title={tr!("data_archive.encrypted")} aria-label={tr!("data_archive.encrypted")}>
-						<i:lock/>
-					</span>
-				)
-				.root;
-				let _ = lock;
-			}
-		}
+							if node.encrypted {
+								<span class="ed-arch-lock" title={tr!("data_archive.encrypted")} aria-label={tr!("data_archive.encrypted")}>
+									<i:lock/>
+								</span>
+							}
+						</span>
+						<span class="ed-arch-size">{human_size(node.size)}</span>
+						<span class="ed-arch-packed">{node.compressed.map_or_else(String::new, human_size)}</span>
+						<span class="ed-arch-method">
+							{if is_dir {
+								format_file_count(node.file_count)
+							} else {
+								format_entry_method(node.size, node.compressed, node.method.as_deref())
+							}}
+						</span>
+					</button>
+				}
+			</div>
+		);
 	}
 
 	/// Shows why the archive could not be opened.
-	fn fail<A: 'static>(&self, ui: &mut Ui<A>, why: &str) {
+	fn fail(&mut self, ui: &mut Document, why: &str) {
 		tracing::warn!(error = why, "cannot open archive");
 		ui.remove_class(self.root, "loading");
 		ui.add_class(self.root, "failed");
-		ui.add_class(self.head, "ed-off");
-		ui.add_class(self.pw_host, "ed-off");
-		ui.add_class(self.banner_host, "ed-off");
-		ui.add_class(self.cols, "ed-off");
+		self.pw_prompt = None;
+		self.render_pw_prompt(ui);
 		ui.remove_class(self.tree_el, "ed-off");
-		ui.clear_children(self.tree_el);
-		ui!(ui, self.tree_el =>
-			<div class="ed-err" role="status">
-				<span class="ed-err-ic"><i:box/></span>
-				<div class="ed-err-t">{tr!("data_archive.read_failed")}</div>
-				<div class="ed-err-s">{why.to_owned()}</div>
-			</div>
-		);
+		self.patch_tree(ui, Some(why));
 	}
 }
 
-/// Reads the password input of block `id`'s archive view and submits it.
-fn submit_password_input<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(EditorMut { ui, view, .. }) = app.editor(id) else {
-		return;
-	};
-	let Some(archive) = view.archive_mut() else {
-		return;
-	};
-	let Some(input) = archive.pw_input else {
-		return;
-	};
-	let password = ui.input_value(input).to_owned();
-	archive.submit_password(ui, password);
+/// Reads the password input of archive view `root` and submits it.
+fn submit_password_input(ui: &mut Document, root: NodeId) {
+	with_state::<ArchiveView, _>(ui, root, |ui, archive| {
+		let Some(input) = archive.pw_input else {
+			return;
+		};
+		let password = ui.input_value(input).to_owned();
+		archive.submit_password(ui, password);
+	});
 }
 
 /// Resolves the [`Format`] of `bytes` named `name`.
@@ -1183,7 +1193,7 @@ struct ExtractTask {
 	archive_name: String,
 	/// Normalized entry path inside the archive.
 	entry_path:   String,
-	/// File name passed to [`EditorHost::open_attachment`].
+	/// File name passed to [`EditorAction::OpenAttachment`].
 	display_name: String,
 	/// Optional password supplied by the user.
 	password:     Option<String>,
@@ -1236,58 +1246,19 @@ impl work::Task for ExtractTask {
 
 #[cfg(test)]
 mod tests {
-	use std::time::Duration;
+	use std::{cell::RefCell, rc::Rc, time::Duration};
 
 	use stencil_archive::{Method, zip::Builder};
-	use stencil_code::{CodeHost, CodeMut, Kind, MenuContext, Mode};
-	use stencil_textbuf::Transaction;
-	use stencil_ui::{HasUi, css::Keyword as K};
+	use stencil_code::{Kind, Mode};
+	use stencil_ui::css::{Keyword as K, Property as P};
 
 	use super::*;
-	use crate::{FileAction, FileView, SaveRequest, Status};
+	use crate::{EditorAction, FileHandle, FileView, Status};
 
 	struct TestApp {
-		ui:          Ui<Self>,
-		file:        Option<FileView>,
-		attachments: Vec<(u64, String, Arc<[u8]>)>,
-	}
-
-	impl HasUi for TestApp {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl CodeHost for TestApp {
-		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-			None
-		}
-
-		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-		fn menu(&mut self, _id: u64, _x: f32, _y: f32, _at: MenuContext) {}
-	}
-
-	impl EditorHost for TestApp {
-		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-			Some(EditorMut { ui: &mut self.ui, view: self.file.as_mut()?, doc: None })
-		}
-
-		fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-		fn mode(&mut self, _id: u64, _mode: Mode) {}
-
-		fn action(&mut self, _id: u64, _action: FileAction) {}
-
-		fn waker(&self) -> Wake {
-			Wake::Noop
-		}
-
-		fn open_attachment(&mut self, id: u64, name: &str, bytes: Arc<[u8]>) {
-			self.attachments.push((id, name.to_owned(), bytes));
-		}
+		doc:         Document,
+		file:        FileHandle,
+		attachments: Rc<RefCell<Vec<(String, Arc<[u8]>)>>>,
 	}
 
 	fn sample_zip() -> Vec<u8> {
@@ -1302,40 +1273,50 @@ mod tests {
 	}
 
 	fn mount_archive(name: &str, bytes: Vec<u8>) -> TestApp {
-		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
-		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
-		ui.set_viewport(800.0, 600.0, 1.0);
-		let body = ui.body();
-		ui.style(body)
+		let mut doc = Document::new();
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		doc.style(body)
 			.set(P::Display, K::Flex)
 			.set(P::Height, 600.0);
-		let mut file =
-			FileView::mount(&mut ui, body, 7, Kind::Archive, Mode::Archive, false, Wake::Noop);
+		let source = Rc::new(RefCell::new(None));
+		let file = FileView::mount(&mut doc, body, Kind::Archive, Mode::Archive, false, source);
+		let attachments = Rc::new(RefCell::new(Vec::new()));
+		let att = Rc::clone(&attachments);
+		doc.on_action::<EditorAction>(file.root(), move |_, action| {
+			if let EditorAction::OpenAttachment { name, bytes } = action {
+				att.borrow_mut().push((name.clone(), Arc::clone(bytes)));
+				true
+			} else {
+				false
+			}
+		});
 		let status = Status { path: name.to_owned(), ..Status::default() };
-		file.status(&mut ui, &status, 0.0);
 		let bytes = Arc::<[u8]>::from(bytes);
-		file.show_bytes(&mut ui, &bytes);
-		let mut app = TestApp { ui, file: Some(file), attachments: Vec::new() };
+		file.with_view(&mut doc, |ui, v| {
+			v.status(ui, &status, 0.0);
+			v.show_bytes(ui, &bytes);
+		});
+		let mut app = TestApp { doc, file, attachments };
 		settle(&mut app);
 		app
 	}
 
 	fn settle(app: &mut TestApp) {
-		let base = app.ui.now;
+		let base = app.doc.now;
 		for step in 0..400 {
 			let now = base + f64::from(step) * 16.0;
-			app.ui.update(now);
-			let busy = {
-				let file = app.file.as_mut().expect("mounted");
-				let b = file.tick(&mut app.ui, None, now, true);
-				file.fit(&mut app.ui, None);
-				b
-			};
-			stencil_ui::run_callbacks(app);
-			app.ui.update(now);
-			let settled = app.file.as_ref().expect("mounted").media_settled();
-			if settled && !busy && !app.ui.frame_callbacks_pending() {
+			app.doc.update(now);
+			let busy = app.file.tick(&mut app.doc, now, true);
+			app.file
+				.with_view(&mut app.doc, |ui, file| file.fit(ui, None));
+			app.doc.run_callbacks();
+			app.doc.update(now);
+			let settled = app
+				.file
+				.view(&app.doc)
+				.is_none_or(|v| v.media_settled(&app.doc));
+			if settled && !busy && !app.doc.frame_callbacks_pending() {
 				return;
 			}
 			std::thread::sleep(Duration::from_millis(5));
@@ -1423,20 +1404,22 @@ mod tests {
 	#[test]
 	fn opening_entry_extracts_bytes_and_calls_open_attachment() {
 		let mut app = mount_archive("bundle.zip", sample_zip());
-		let file = app.file.as_ref().expect("file");
-		assert!(file.media_settled());
-		assert!(file.summary().contains("ZIP"));
-		assert!(file.summary().contains("5 files"));
-
-		{
-			let archive = app.file.as_mut().unwrap().archive_mut().unwrap();
-			archive.open_entry(&mut app.ui, "src/nested/util.rs", "util.rs");
-		}
+		let archive_handle = {
+			let file = app.file.view(&app.doc).expect("file");
+			assert!(file.media_settled(&app.doc));
+			let summary = file.summary(&app.doc);
+			assert!(summary.contains("ZIP"));
+			assert!(summary.contains("5 files"));
+			file.archive().expect("archive handle")
+		};
+		archive_handle.with(&mut app.doc, |ui, archive| {
+			archive.open_entry(ui, "src/nested/util.rs", "util.rs");
+		});
 		settle(&mut app);
 
-		assert_eq!(app.attachments.len(), 1);
-		let (block_id, name, payload) = &app.attachments[0];
-		assert_eq!(*block_id, 7);
+		let attachments = app.attachments.borrow();
+		assert_eq!(attachments.len(), 1);
+		let (name, payload) = &attachments[0];
 		assert_eq!(name, "util.rs");
 		assert_eq!(payload.as_ref(), b"pub fn answer() -> u32 { 42 }\n");
 	}
@@ -1447,15 +1430,26 @@ mod tests {
 			.entry(b"secret.txt", b"classified", Method::Stored, 1)
 			.finish(b"");
 		let mut app = mount_archive("locked.zip", encrypted_zip);
-		{
-			let archive = app.file.as_mut().unwrap().archive_mut().unwrap();
+		let archive_handle = app
+			.file
+			.view(&app.doc)
+			.expect("file")
+			.archive()
+			.expect("archive handle");
+		archive_handle.with(&mut app.doc, |ui, archive| {
 			assert!(!archive.password_prompt_visible());
-			archive.open_entry(&mut app.ui, "secret.txt", "secret.txt");
-		}
+			archive.open_entry(ui, "secret.txt", "secret.txt");
+		});
 		settle(&mut app);
 
-		let archive = app.file.as_ref().unwrap().archive().unwrap();
+		let archive_handle = app
+			.file
+			.view(&app.doc)
+			.expect("file")
+			.archive()
+			.expect("archive handle");
+		let archive = archive_handle.get(&app.doc).expect("archive view");
 		assert!(archive.password_prompt_visible());
-		assert!(app.attachments.is_empty());
+		assert!(app.attachments.borrow().is_empty());
 	}
 }

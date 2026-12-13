@@ -15,7 +15,7 @@ impl Pane {
 	/// The middle of node `id`'s element.
 	fn mid(&mut self, id: &str) -> Vec2 {
 		let el = self.el(id).expect("drawn");
-		self.app.ui.rect(el).center()
+		self.app.ui.rect(el).raw().center()
 	}
 
 	/// Node `id`'s `data-swipe`.

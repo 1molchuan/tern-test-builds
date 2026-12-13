@@ -27,7 +27,7 @@ pub struct Thumb(pub Arc<Frame>);
 impl Painted for Thumb {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let frame = &self.0;
-		let area = cx.content;
+		let area = cx.content.raw();
 		let (w, h) = (area.w - 2.0 * PAD, area.h - 2.0 * PAD);
 		let size = frame.size();
 		let (fw, fh) = (size.w, size.h);

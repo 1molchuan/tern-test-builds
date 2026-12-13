@@ -17,8 +17,9 @@ use stencil_git::{
 	repo::OpenMode,
 };
 use stencil_i18n::tr;
+use stencil_kit::{Segmented, SegmentedAction};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, EventKind, NodeId, ui};
+use stencil_ui::{Document, NodeId, ui};
 
 use super::{head, open};
 use crate::view::{
@@ -28,10 +29,17 @@ use crate::view::{
 	touch::{self, Haptic},
 };
 
+#[derive(Clone)]
+struct PickFile {
+	id:    u64,
+	path:  String,
+	scope: Scope,
+}
+
 /// A segmented control in a sheet row labelled `label`: `options` (value,
 /// label), `value` selected, `f` runs with the new value and a tick.
 fn segment(
-	ui: &mut stencil_ui::Ui<Tern>,
+	ui: &mut Document,
 	group: NodeId,
 	label: &str,
 	options: &[(&'static str, std::borrow::Cow<'static, str>)],
@@ -39,20 +47,25 @@ fn segment(
 	f: impl Fn(&mut Tern, &str) + 'static,
 ) {
 	let row = phone_sheet::control_row(ui, group, label, None);
-	let mut seg = stencil_kit::Segmented::default();
+	let mut props = Segmented::default();
 	for (v, l) in options {
-		seg = seg.option(*v, l.as_ref());
+		props = props.option(*v, l.as_ref());
 	}
-	let seg = seg
-		.value(value)
-		.on_change(move |app: &mut Tern, v| {
+	let props = props.value(value);
+	let seg = ui.mount_component::<Segmented>(row, props);
+	ui.add_class(seg, "kp-seg");
+	ui.add_class(seg, "mode-seg");
+	ui.set_attr(seg, "aria-label", label.to_owned());
+	let f = Rc::new(f);
+	ui.on_action::<SegmentedAction>(seg, move |doc, SegmentedAction::Select(v)| {
+		let v = v.clone();
+		let f = Rc::clone(&f);
+		crate::view::defer(doc, move |app| {
 			touch::haptic(app, Haptic::Selection);
-			f(app, v);
-		})
-		.mount(ui, row);
-	ui.add_class(seg.root, "kp-seg");
-	ui.add_class(seg.root, "mode-seg");
-	ui.set_attr(seg.root, "aria-label", label.to_owned());
+			f(app, &v);
+		});
+		true
+	});
 }
 
 /// The View sheet of block `id`'s diff.
@@ -72,6 +85,7 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 	let ws = settings.diff_whitespace;
 	let (wrap, split) = (super::wraps(app), super::splits(app));
 	let spec = Spec::new(tr!("git.diff_sheets.view"))
+		.skins(super::super::PHONE_SKINS)
 		.sub(fmt::split_path(&path).1.to_owned())
 		.at(Detent::Medium);
 	phone_sheet::open(app, spec, move |app, parts| {
@@ -128,26 +142,36 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 		);
 		let group = phone_sheet::group(ui, parts.page, &tr!("git.diff_sheets.layout"));
 		Row::new(tr!("git.diff_sheets.wrap_long_lines"))
-			.switch(wrap, move |app: &mut Tern, _| head::toggle_wrap(app, id))
+			.switch(wrap, move |doc, _| {
+				crate::view::defer(doc, move |app| head::toggle_wrap(app, id));
+			})
 			.mount(ui, group);
 		Row::new(tr!("git.diff_sheets.side_by_side"))
-			.switch(split, move |app: &mut Tern, on| head::set_split(app, on))
+			.switch(split, move |doc, on| {
+				crate::view::defer(doc, move |app| head::set_split(app, on));
+			})
 			.mount(ui, group);
 		let group = phone_sheet::group(ui, parts.page, &tr!("git.diff_sheets.file"));
 		Row::new(tr!("git.diff_sheets.find_in_diff"))
 			.icon(Icon::Search)
-			.on_click(move |app: &mut Tern| {
-				phone_sheet::close(app);
-				super::open_search(app, id);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::open_search(app, id);
+				});
 			})
 			.mount(ui, group);
 		if let (true, Some(o)) = (can_edit, origin.clone()) {
 			let p = path.clone();
 			Row::new(tr!("git.diff_sheets.edit_file"))
 				.icon(Icon::Pen)
-				.on_click(move |app: &mut Tern| {
-					phone_sheet::close(app);
-					editor::start(app, &o, &p);
+				.on_click(move |doc| {
+					let o = o.clone();
+					let p = p.clone();
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						editor::start(app, &o, &p);
+					});
 				})
 				.mount(ui, group);
 		}
@@ -155,10 +179,14 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 			let p = path.clone();
 			Row::new(tr!("git.diff_sheets.stash_file"))
 				.icon(Icon::Stash)
-				.on_click(move |app: &mut Tern| {
-					phone_sheet::close(app);
-					git::run(app, &o, Op::StashFile(p.clone()));
-					app.render();
+				.on_click(move |doc| {
+					let o = o.clone();
+					let p = p.clone();
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						git::run(app, &o, Op::StashFile(p));
+						app.render();
+					});
 				})
 				.mount(ui, group);
 		}
@@ -168,9 +196,12 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 				.to_string();
 			Row::new(tr!("git.diff_sheets.copy_file_path"))
 				.icon(Icon::Copy)
-				.on_click(move |app: &mut Tern| {
-					phone_sheet::close(app);
-					menus::copy(app, &abs);
+				.on_click(move |doc| {
+					let abs = abs.clone();
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						menus::copy(app, &abs);
+					});
 				})
 				.mount(ui, group);
 		}
@@ -184,39 +215,67 @@ pub fn files_sheet(app: &mut Tern, id: u64) {
 	};
 	let n = git::repo(app, id).map_or_default(|r| r.snap.working.files.len());
 	let spec = Spec::new(tr!("git.diff_sheets.changed_files"))
+		.skins(super::super::PHONE_SKINS)
 		.sub(tr!("git.diff_sheets.count_plural_one_file_other_files", count = n))
 		.at(Detent::Large);
 	phone_sheet::open(app, spec, move |app, parts| {
 		let side = Rc::new(Cell::new(staged));
 		let ui = &mut app.ui;
-		let r = ui!(ui, parts.page =>
+		let mut input = NodeId::default();
+		let mut seg = NodeId::default();
+		let mut list = NodeId::default();
+		let seg_props = Segmented::default()
+			.option("unstaged", tr!("git.diff_sheets.unstaged"))
+			.option("staged", tr!("git.diff_sheets.staged"))
+			.value(if staged { "staged" } else { "unstaged" });
+		ui!(retain ui, parts.page =>
 			<div class="kp-fs">
 				<label class="kp-filter">
 					<i:search/>
-					<input ref=input type="search" placeholder={tr!("git.diff_sheets.filter_changed_files")} aria-label={tr!("git.diff_sheets.filter_changed_files")}
+					<input ref={&mut input} type="search"
+						placeholder={tr!("git.diff_sheets.filter_changed_files")}
+						aria-label={tr!("git.diff_sheets.filter_changed_files")}
 						spellcheck="false" autocomplete="off"/>
 				</label>
-				<div ref=seg class="kp-fs-seg"/>
-				<div ref=list class="kp-fs-list"/>
+				<div class="kp-fs-seg">
+					<Segmented ref={&mut seg} props={seg_props} class="kp-seg mode-seg"
+						aria-label={tr!("git.diff_sheets.side")}/>
+				</div>
+				<div ref={&mut list} class="kp-fs-list"/>
 			</div>
 		);
-		let (input, list) = (r.input, r.list);
 		let s = Rc::clone(&side);
-		let seg = stencil_kit::Segmented::default()
-			.option("unstaged", tr!("git.diff_sheets.unstaged"))
-			.option("staged", tr!("git.diff_sheets.staged"))
-			.value(if staged { "staged" } else { "unstaged" })
-			.on_change(move |app: &mut Tern, v| {
+		ui.on_action::<SegmentedAction>(seg, move |doc, SegmentedAction::Select(v)| {
+			let staged = v == "staged";
+			s.set(staged);
+			crate::view::defer(doc, move |app| {
 				touch::haptic(app, Haptic::Selection);
-				s.set(v == "staged");
-				fill(app, id, list, s.get(), input);
-			})
-			.mount(ui, r.seg);
-		ui.add_class(seg.root, "kp-seg");
-		ui.add_class(seg.root, "mode-seg");
-		ui.set_attr(seg.root, "aria-label", tr!("git.diff_sheets.side"));
-		ui.on(input, EventKind::Input, move |app: &mut Tern, _| {
-			fill(app, id, list, side.get(), input);
+				fill(app, id, list, staged, input);
+			});
+			true
+		});
+		ui.on(input, stencil_ui::EventKind::Input, move |doc, _| {
+			let staged = side.get();
+			crate::view::defer(doc, move |app| fill(app, id, list, staged, input));
+		});
+		ui.on_action::<PickFile>(list, move |doc, act| {
+			let act = act.clone();
+			crate::view::defer(doc, move |app| {
+				if !phone_sheet::is_open(app) || !app.ui.contains(list) {
+					return;
+				}
+				phone_sheet::close(app);
+				touch::haptic(app, Haptic::Selection);
+				let request = DiffRequest {
+					path:       act.path,
+					old_path:   None,
+					scope:      act.scope,
+					whitespace: Default::default(),
+				};
+				git::with_repo(app, act.id, |repo, _| repo.open_file(request, OpenMode::Diff));
+				app.render();
+			});
+			true
 		});
 		fill(app, id, list, staged, input);
 	});
@@ -225,15 +284,18 @@ pub fn files_sheet(app: &mut Tern, id: u64) {
 /// Lists the files of block `id`'s working tree on one side (`staged`)
 /// whose paths hold the filter in `input`, into `list`.
 fn fill(app: &mut Tern, id: u64, list: NodeId, staged: bool, input: NodeId) {
-	let query = app.ui.input_value(input).trim().to_lowercase();
-	let Some(repo) = git::repo(app, id) else {
+	if !phone_sheet::is_open(app) || !app.ui.contains(list) {
+		return;
+	}
+	let Some(root) = git::root(app, id) else {
 		return;
 	};
-	let current = repo
-		.open
-		.as_ref()
-		.map(|o| (o.request.path.clone(), o.request.scope.clone()));
-	let mut files: Vec<(String, Option<(u32, u32)>)> = repo
+	let Some(repo) = app.session.repos.get(&root) else {
+		return;
+	};
+	let query = app.ui.input_value(input).trim().to_lowercase();
+	let current = repo.open.as_ref().map(|o| &o.request);
+	let mut files: Vec<_> = repo
 		.snap
 		.working
 		.files
@@ -246,7 +308,7 @@ fn fill(app: &mut Tern, id: u64, list: NodeId, staged: bool, input: NodeId) {
 			};
 			change?;
 			(query.is_empty() || f.path.to_lowercase().contains(&query))
-				.then(|| (f.path.clone(), stat))
+				.then_some((f.path.as_str(), stat))
 		})
 		.collect();
 	files.sort_unstable();
@@ -255,43 +317,32 @@ fn fill(app: &mut Tern, id: u64, list: NodeId, staged: bool, input: NodeId) {
 	} else {
 		Scope::Unstaged
 	};
-	let ui = &mut app.ui;
-	ui.clear_children(list);
-	if files.is_empty() {
-		ui!(ui, list => <p class="kp-fs-none">{tr!("git.diff_sheets.no_files")}</p>);
-		return;
-	}
-	let group = phone_sheet::group(ui, list, &tr!("git.diff_sheets.files"));
-	for (path, stat) in files {
-		let (dir, name) = fmt::split_path(&path);
-		let on = current.as_ref() == Some(&(path.clone(), scope.clone()));
-		let mut row = Row::new(name.to_owned()).tall();
+	let rows = files.iter().map(|&(path, stat)| {
+		let (dir, name) = fmt::split_path(path);
+		let on = current.is_some_and(|req| req.path == path && req.scope == scope);
 		let value = match stat {
 			Some((a, d)) if dir.is_empty() => format!("+{a} −{d}"),
 			Some((a, d)) => format!("{dir} · +{a} −{d}"),
 			None => dir.to_owned(),
 		};
-		if !value.is_empty() {
-			row = row.value(value);
-		}
-		if on {
-			row = row.icon(Icon::Check);
-		}
-		let scope = scope.clone();
-		let node = row
-			.on_click(move |app: &mut Tern| {
-				phone_sheet::close(app);
-				touch::haptic(app, Haptic::Selection);
-				let request = DiffRequest {
-					path:       path.clone(),
-					old_path:   None,
-					scope:      scope.clone(),
-					whitespace: Default::default(),
-				};
-				git::with_repo(app, id, |repo, _| repo.open_file(request, OpenMode::Diff));
-				app.render();
-			})
-			.mount(ui, group);
-		ui.toggle_class(node, "kp-cur", on);
-	}
+		let pick = PickFile { id, path: path.to_owned(), scope: scope.clone() };
+		(pick, name, on, value)
+	});
+	ui!(patch &mut app.ui, list =>
+		<div class="kp-fs-list">
+			if files.is_empty() {
+				<p class="kp-fs-none">{tr!("git.diff_sheets.no_files")}</p>
+			} else {
+				<div class="ps-group" role="group" aria-label={tr!("git.diff_sheets.files")}>
+					for (pick, name, on, value) in rows, key = pick.path.clone() {
+						<button class="ps-row tall" class:kp-cur={on} type="button" on:click={pick}>
+							if on { <i:check aria-hidden="true"/> }
+							<span class="ps-lbl">{name}</span>
+							if !value.is_empty() { <span class="ps-val">{value}</span> }
+						</button>
+					}
+				</div>
+			}
+		</div>
+	);
 }

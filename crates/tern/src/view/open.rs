@@ -13,8 +13,13 @@
 //! place; the files of this machine's own panes are here already.
 
 use stencil_i18n::tr;
+use stencil_ui::NodeId;
 
-use super::{Tern, file};
+use super::{
+	Tern, file,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+};
 use crate::{
 	daemon::open::{Incoming, Place, Replier, Reply, Request, Transfer, Watch},
 	plugins::Origin,
@@ -42,6 +47,29 @@ struct Wait {
 	dirty:     bool,
 	/// One closed with its changes discarded.
 	discarded: bool,
+}
+
+/// The installer the shell calls once, after the mounts and before the
+/// first frame: the reaction that follows the blocks `tern open --wait`
+/// waits on, and the subscription that opens what an Open wake asks for.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.ui.body();
+	reactive::install::<OpenView>(&mut app.ui, owner, ());
+	app.subscribe(owner, &[Capability::Open], poll);
+}
+
+/// The body's render-phase view ([`sync`]): it mounts nothing itself, and
+/// the commands it answers hang off the panes.
+struct OpenView;
+
+impl Reaction for OpenView {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Dialogs;
+
+	fn react(app: &mut Tern, _owner: NodeId, _props: &(), _change: Change) {
+		sync(app);
+	}
 }
 
 /// Opens what `tern open` asked since the last call (on the window's

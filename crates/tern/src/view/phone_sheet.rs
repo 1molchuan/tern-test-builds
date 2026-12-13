@@ -31,12 +31,12 @@
 //! [`undo_toast`] puts an Undo toast at the bottom, over a terminal's key
 //! row or a chat's composer.
 
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_kit::{
-	ToastLevel,
+	ToastLevel, ToastSpec,
 	motion::{
 		Frame, Spring, SpringAnimation, SpringCallbacks, SpringRun,
 		fling::{VelocityTracker, project, rubber_band},
@@ -44,19 +44,55 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, PointerButton, Ui,
+	Document, EventKind, Key, NodeId, PointerButton, Tag,
 	anim::Fill,
 	css::{Property as P, TransformFn},
 	ui,
 };
 
 use super::{
-	Tern, menus, palette, softkeys, stage,
+	Tern, menus, palette,
+	reactive::{self, Change, Phase, Reaction},
+	softkeys, stage,
 	touch::{self, Haptic},
 };
 
-/// How far a press travels up or down before it drags the sheet (px).
-const SLOP: f32 = 6.0;
+pub(in crate::view) const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
+	"phone-sheet.css",
+	"../../styles/phone-sheet.css",
+	tokens = "styles/sheets.tokens"
+);
+
+/// The scrim lives with the presentation slot, not the current page.
+/// Its layer rank is renewed with the dialog on each presentation.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	let owner = ui!(retain ui, body =>
+		<div id="tn-ps-scrim" aria-hidden="true" hidden on:click={SheetAction::Close}/>
+	);
+	ui.on_action(owner, sheet_action);
+	reactive::install::<PhoneSheet>(ui, owner, ());
+}
+
+impl Reaction for PhoneSheet {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-phone-sheet", &SHEET));
+
+	fn react(app: &mut Tern, owner: NodeId, _: &(), _: Change) {
+		if !super::phone::on(app) {
+			if is_open(app) || app.ui.state::<Departure>(owner).is_some() {
+				teardown(app);
+			}
+		} else {
+			follow_window(app);
+		}
+	}
+}
+
 /// The Medium detent's height, as a share of the window's.
 const MEDIUM: f32 = 0.55;
 /// The lowest Medium detent (px).
@@ -110,10 +146,12 @@ pub enum Dismiss {
 
 /// What runs once, after a close or a motion ends.
 type Then = Box<dyn FnOnce(&mut Tern)>;
+/// What runs on [`Document`] once a spring settles.
+type DocThen = Box<dyn FnOnce(&mut Document)>;
 /// What a press on a row or tile does.
-type Tap = Rc<dyn Fn(&mut Tern)>;
+type Tap = Rc<dyn Fn(&mut Document)>;
 /// What flipping a row's switch does, with the new state.
-type Flip = Rc<dyn Fn(&mut Tern, bool)>;
+type Flip = Rc<dyn Fn(&mut Document, bool)>;
 
 /// What a sheet opens as ([`open`]).
 pub struct Spec {
@@ -129,6 +167,8 @@ pub struct Spec {
 	medium:   bool,
 	/// A class for the consumer's own styles.
 	class:    Option<&'static str>,
+	/// Additional styles for the controls mounted in this sheet.
+	skins:    &'static [stencil_ui::Sheet],
 	/// Runs once it closes, however it closes.
 	on_close: Option<Then>,
 }
@@ -143,6 +183,7 @@ impl Spec {
 			detent:   Detent::Large,
 			medium:   true,
 			class:    None,
+			skins:    &[],
 			on_close: None,
 		}
 	}
@@ -182,6 +223,12 @@ impl Spec {
 		self
 	}
 
+	/// Extends the sheet host without putting a boundary around its pages.
+	pub const fn skins(mut self, skins: &'static [stencil_ui::Sheet]) -> Self {
+		self.skins = skins;
+		self
+	}
+
 	/// Runs `f` once the sheet closes, however it closes.
 	pub fn on_close(mut self, f: impl FnOnce(&mut Tern) + 'static) -> Self {
 		self.on_close = Some(Box::new(f));
@@ -215,23 +262,18 @@ pub struct Parts {
 #[derive(Default)]
 pub struct PhoneSheet {
 	/// The sheet that shows.
-	open:    Option<Open>,
-	/// A closed one still leaving: its root and scrim.
-	leaving: Option<(NodeId, NodeId)>,
+	open: Option<Open>,
+}
+
+struct Departure {
+	root: NodeId,
+	runs: Vec<SpringRun>,
 }
 
 /// An open sheet.
 struct Open {
 	/// `.ps-sheet`.
 	root:     NodeId,
-	/// `.ps-scrim`.
-	scrim:    NodeId,
-	/// The header's parts.
-	head:     Head,
-	/// `.ps-body`, the scroller.
-	body:     NodeId,
-	/// `.ps-foot`.
-	foot:     NodeId,
 	/// Its pages, the shown one last.
 	pages:    Vec<Page>,
 	/// Done or Cancel.
@@ -251,33 +293,16 @@ struct Open {
 	typing:   bool,
 	/// Runs once it closes.
 	on_close: Option<Then>,
-	/// A press that may become a drag.
-	press:    Option<Press>,
+	/// Starting y of a press that may become a drag.
+	press:    Option<f32>,
 	/// A drag moving it.
 	drag:     Option<Drag>,
 	/// The springs moving it: the sheet, its foot and the scrim.
 	runs:     Vec<SpringRun>,
 }
 
-/// The header's parts.
-#[derive(Clone, Copy)]
-struct Head {
-	/// Cancel.
-	cancel: NodeId,
-	/// Back, in a pushed page.
-	back:   NodeId,
-	/// Back's label: the page under.
-	back_t: NodeId,
-	/// The title.
-	title:  NodeId,
-	/// The line under it.
-	sub:    NodeId,
-}
-
 /// A page of the sheet.
 struct Page {
-	/// `.ps-page`.
-	node:   NodeId,
 	/// Its title.
 	title:  String,
 	/// The line under it.
@@ -286,18 +311,6 @@ struct Page {
 	scroll: f32,
 	/// Runs when it pops or the sheet closes.
 	leave:  Option<Then>,
-}
-
-/// A press on the sheet that may become a drag.
-#[derive(Clone, Copy)]
-struct Press {
-	/// Where, x.
-	x:    f32,
-	/// Where, y.
-	y:    f32,
-	/// In the body (not the grabber or header): only a drag up at Medium or
-	/// down from its top moves the sheet.
-	body: bool,
 }
 
 /// A drag moving the sheet.
@@ -470,6 +483,64 @@ impl Geom {
 	}
 }
 
+#[derive(Clone, Copy)]
+enum SheetAction {
+	Close,
+	Pop,
+	Escape,
+	Refit,
+}
+
+fn sheet_action(doc: &mut Document, action: &SheetAction) -> bool {
+	match action {
+		SheetAction::Close => super::defer(doc, close),
+		SheetAction::Pop => super::defer(doc, |app| {
+			pop(app);
+		}),
+		SheetAction::Escape => super::defer(doc, |app| {
+			escape(app);
+		}),
+		SheetAction::Refit => super::defer(doc, refit),
+	}
+	true
+}
+
+fn child(ui: &Document, parent: NodeId, class: &str) -> NodeId {
+	ui.children(parent)
+		.iter()
+		.copied()
+		.find(|&node| ui.has_class(node, class))
+		.expect("mounted phone sheet slot")
+}
+
+fn scrim_node(ui: &Document) -> NodeId {
+	ui.get_element_by_id("tn-ps-scrim")
+		.expect("mounted sheet presenter")
+}
+
+fn body_node(ui: &Document, root: NodeId) -> NodeId {
+	child(ui, root, "ps-body")
+}
+
+fn foot_node(ui: &Document, root: NodeId) -> NodeId {
+	child(ui, root, "ps-foot")
+}
+
+fn top_page(ui: &Document, root: NodeId) -> NodeId {
+	let body = body_node(ui, root);
+	ui.children(body).last().copied().unwrap_or(body)
+}
+
+fn sheet_nodes(ui: &Document, root: NodeId) -> (NodeId, NodeId, NodeId) {
+	(root, foot_node(ui, root), scrim_node(ui))
+}
+
+fn schedule_refit(ui: &mut Document, root: NodeId, page: NodeId) {
+	ui.after_layout(page, move |doc| {
+		doc.emit(root, SheetAction::Refit);
+	});
+}
+
 /// Opens a sheet as `spec` says, `build` filling its parts; a sheet already
 /// open goes at once. Phone shell only; the drawer, menus and the palette
 /// close.
@@ -483,69 +554,131 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	super::phone::close(app);
 	let prev = app.ui.focused();
 	let typing = softkeys::engaged(app);
-	let Spec { title, sub, dismiss, detent, medium, class, on_close } = spec;
+	let Spec { title, sub, dismiss, detent, medium, class, skins, on_close } = spec;
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let scrim = ui!(ui, body =>
-		<div class="ps-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| close(app)}/>
-	)
-	.root;
-	let r = ui!(ui, body =>
+	let scrim = scrim_node(ui);
+	ui.add_class(scrim, "ps-scrim");
+	ui.remove_attr(scrim, "hidden");
+	let mut start = NodeId::default();
+	let mut lead = NodeId::default();
+	let mut end = NodeId::default();
+	let mut done = NodeId::default();
+	let mut page = NodeId::default();
+	let mut foot = NodeId::default();
+	let root = ui!(retain ui, body =>
 		<section class="ps-sheet" role="dialog" aria-modal="true" aria-labelledby="ps-title"
-			tabindex="-1" on:keydown={key} on:pointerdown={down} on:pointermove={moved}
-			on:pointerup={up} on:pointercancel={cancelled}>
+			tabindex="-1"
+			on:keydown={|doc, ev| {
+				if ev.key == Some(Key::Escape)
+					&& !(ev.mods.primary || ev.mods.secondary || ev.mods.alt)
+				{
+					ev.prevent();
+					ev.stop();
+					doc.emit(ev.current, SheetAction::Escape);
+				}
+			}}
+			on:pointerdown={|doc, ev| {
+				if ev.button != PointerButton::Primary {
+					return;
+				}
+				// The arena chooses a drag or scroll before delivering the move.
+				let ways = if doc.closest(ev.target, ".ps-grab, .ps-head").is_some() {
+					"y"
+				} else if let Some(body) = doc.closest(ev.target, ".ps-body") {
+					if doc.has_class(ev.current, "ps-mid") {
+						"y"
+					} else if doc.node(body).scroll[1] <= 0.5 {
+						"down"
+					} else {
+						return;
+					}
+				} else {
+					return;
+				};
+				doc.set_attr(ev.current, "data-gesture-drag", ways);
+				let y = ev.y;
+				crate::view::defer(doc, move |app| down(app, y));
+			}}
+			on:pointermove={|doc, ev| {
+				if doc.gesture_won(ev.current) {
+					let (x, y, time) = (ev.x, ev.y, ev.time);
+					crate::view::defer(doc, move |app| moved(app, x, y, time));
+				}
+			}}
+			on:pointerup={|doc, ev| {
+				doc.remove_attr(ev.current, "data-gesture-drag");
+				let time = ev.time;
+				crate::view::defer(doc, move |app| up(app, time));
+			}}
+			on:pointercancel={|doc, ev| {
+				doc.remove_attr(ev.current, "data-gesture-drag");
+				crate::view::defer(doc, cancelled);
+			}}>
 			<div class="ps-grab" aria-hidden="true"><span class="ps-grabber"/></div>
 			<header class="ps-head">
-				<span ref=start class="ps-side ps-start">
-					<button ref=cancel class="ps-cancel" type="button" hidden
-						on:click={|app: &mut Tern, _| close(app)}>{tr!("phone.sheet.cancel")}</button>
-					<button ref=back class="ps-back" type="button" hidden
-						on:click={|app: &mut Tern, _| {
-							pop(app);
-						}}>
-						<i:back/><span ref=back_t class="ps-back-t"/>
+				<span ref={&mut start} class="ps-side ps-start">
+					<button id="ps-cancel" class="ps-cancel" type="button" hidden
+						on:click={SheetAction::Close}>{tr!("phone.sheet.cancel")}</button>
+					<button id="ps-back" class="ps-back" type="button" hidden
+						on:click={SheetAction::Pop}>
+						<i:back/><span id="ps-back-t" class="ps-back-t"/>
 					</button>
-					<span ref=lead class="ps-lead" aria-hidden="true"/>
+					<span ref={&mut lead} class="ps-lead" aria-hidden="true"/>
 				</span>
 				<span class="ps-titles">
-					<h2 ref=title id="ps-title" class="ps-title"/>
-					<span ref=sub class="ps-sub" hidden/>
+					<h2 id="ps-title" class="ps-title"/>
+					<span id="ps-sub" class="ps-sub" hidden/>
 				</span>
-				<span ref=end class="ps-side ps-end">
-					<button ref=done class="ps-done" type="button"
-						on:click={|app: &mut Tern, _| close(app)}>{tr!("phone.sheet.done")}</button>
+				<span ref={&mut end} class="ps-side ps-end">
+					<button ref={&mut done} class="ps-done" type="button"
+						on:click={SheetAction::Close}>{tr!("phone.sheet.done")}</button>
 				</span>
 			</header>
-			<div ref=scroller class="ps-body" on:wheel={wheel}>
-				<div ref=page class="ps-page"/>
+			<div class="ps-body"
+				on:wheel={|doc, ev| {
+					let dy = ev.delta[1];
+					crate::view::defer(doc, move |app| wheel(app, dy));
+				}}>
+				<div ref={&mut page} class="ps-page"/>
 			</div>
-			<footer ref=foot class="ps-foot" hidden/>
+			<footer ref={&mut foot} class="ps-foot" hidden/>
 		</section>
 	);
 	if let Some(class) = class {
-		ui.add_class(r.root, class);
+		ui.add_class(root, class);
 	}
-	ui.observe_size(r.page, |app: &mut Tern, _, _| refit(app));
-	ui.set_attr(r.done, "hidden", dismiss == Dismiss::Cancel);
-	stencil_kit::focus::contain(ui, r.root);
-	let parts = Parts {
-		root:  r.root,
-		start: r.start,
-		end:   r.end,
-		lead:  r.lead,
-		done:  r.done,
-		page:  r.page,
-		foot:  r.foot,
-	};
-	let head =
-		Head { cancel: r.cancel, back: r.back, back_t: r.back_t, title: r.title, sub: r.sub };
-	let o = Open {
-		root: r.root,
+	ui.attach_component_sheets(
+		root,
+		"tn-phone-sheet",
+		[&super::tabbar::TABS, &super::phone::PHONE, &SHEET, &super::phone::AGENT]
+			.into_iter()
+			.chain(skins),
+	);
+	// The scrim and dialog share a host pack. Keep them adjacent so a
+	// consumer skin can pair its scrim with a specific sheet class.
+	ui.insert_before(body, scrim, Some(root));
+	ui.show_top_layer(
 		scrim,
-		head,
-		body: r.scroller,
-		foot: r.foot,
-		pages: vec![Page { node: r.page, title, sub, scroll: 0.0, leave: None }],
+		stencil_ui::top_layer::LayerTier::Sheet,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	ui.show_top_layer(
+		root,
+		stencil_ui::top_layer::LayerTier::Sheet,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	ui.on_layer_dismiss(root, move |doc| {
+		doc.emit(root, SheetAction::Escape);
+	});
+	ui.on_action(root, sheet_action);
+	schedule_refit(ui, root, page);
+	ui.set_attr(done, "hidden", dismiss == Dismiss::Cancel);
+	ui.set_focus_boundary(root, true);
+	let parts = Parts { root, start, end, lead, done, page, foot };
+	let o = Open {
+		root,
+		pages: vec![Page { title, sub, scroll: 0.0, leave: None }],
 		dismiss,
 		medium,
 		detent,
@@ -571,7 +704,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	};
 	// It rises from below the window's foot.
 	o.at = o.geom.out();
-	let nodes = (o.root, o.foot, o.scrim);
+	let nodes = sheet_nodes(&app.ui, o.root);
 	place(&mut app.ui, nodes, o.geom, o.at);
 	app.ui.focus(parts.root);
 	settle(app, Some(detent), 0.0);
@@ -618,23 +751,23 @@ pub fn push(app: &mut Tern, title: impl Into<String>, build: impl FnOnce(&mut Te
 		return;
 	};
 	let ui = &mut app.ui;
-	let body = o.body;
+	let body = body_node(ui, o.root);
 	if let Some(top) = o.pages.last_mut() {
 		top.scroll = ui.node(body).scroll[1];
-		ui.set_attr(top.node, "hidden", true);
+		if let Some(node) = ui.children(body).last().copied() {
+			ui.set_attr(node, "hidden", true);
+		}
 	}
-	let page = ui!(ui, body => <div class="ps-page"/>).root;
+	let page = ui.create(Tag::Div);
+	ui.append(body, page);
+	ui!(patch ui, page => <div class="ps-page"/>);
 	ui.set_scroll(body, 0.0, 0.0);
-	o.pages.push(Page {
-		node:   page,
-		title:  title.into(),
-		sub:    None,
-		scroll: 0.0,
-		leave:  None,
-	});
+	o.pages
+		.push(Page { title: title.into(), sub: None, scroll: 0.0, leave: None });
+	let root = o.root;
 	show_head(ui, o);
 	slide(ui, page, PUSH);
-	ui.observe_size(page, |app: &mut Tern, _, _| refit(app));
+	schedule_refit(ui, root, page);
 	build(app, page);
 	measure(app);
 	set_detent(app, Detent::Large);
@@ -709,11 +842,16 @@ pub fn pop(app: &mut Tern) -> bool {
 		return false;
 	};
 	let ui = &mut app.ui;
-	ui.remove(gone.node);
-	if let Some(top) = o.pages.last() {
-		ui.remove_attr(top.node, "hidden");
-		ui.set_scroll(o.body, 0.0, top.scroll);
-		slide(ui, top.node, -PUSH / 2.0);
+	let body = body_node(ui, o.root);
+	if let Some(node) = ui.children(body).last().copied() {
+		ui.remove(node);
+	}
+	if let Some(top) = o.pages.last()
+		&& let Some(node) = ui.children(body).last().copied()
+	{
+		ui.remove_attr(node, "hidden");
+		ui.set_scroll(body, 0.0, top.scroll);
+		slide(ui, node, -PUSH / 2.0);
 	}
 	show_head(ui, o);
 	if let Some(f) = gone.leave.take() {
@@ -727,18 +865,19 @@ pub fn pop(app: &mut Tern) -> bool {
 /// Follows the window: a sheet goes with the phone shell, and re-measures
 /// its detents when the window's height changes (the keyboard), a field
 /// typing in it taking Large.
-pub fn sync(app: &mut Tern) {
+fn follow_window(app: &mut Tern) {
 	let Some(o) = app.phone_ui.sheet.open.as_ref() else {
 		return;
 	};
-	if !super::phone::on(app) {
-		teardown(app);
-		return;
-	}
-	if o.drag.is_some() || app.ui.viewport.h == o.geom.vh {
+	if o.drag.is_some() {
 		return;
 	}
 	let root = o.root;
+	let page = top_page(&app.ui, root);
+	if app.ui.viewport.h == o.geom.vh {
+		schedule_refit(&mut app.ui, root, page);
+		return;
+	}
 	measure(app);
 	let typing = app
 		.ui
@@ -756,7 +895,8 @@ pub fn sync(app: &mut Tern) {
 	o.at = o.geom.offset(o.detent);
 	app.ui
 		.toggle_class(o.root, "ps-mid", o.geom.floats(o.detent));
-	place(&mut app.ui, (o.root, o.foot, o.scrim), o.geom, o.at);
+	let nodes = sheet_nodes(&app.ui, o.root);
+	place(&mut app.ui, nodes, o.geom, o.at);
 }
 
 /// What the open sheet shows (automation state).
@@ -775,28 +915,32 @@ pub fn state(app: &Tern) -> Value {
 
 /// Shows the header for the shown page: its title and line, Back naming
 /// the page under it (Cancel gives way to it), the lead only on the first.
-fn show_head(ui: &mut Ui<Tern>, o: &Open) {
+fn show_head(ui: &mut Document, o: &Open) {
 	let n = o.pages.len();
 	let Some(top) = o.pages.last() else {
 		return;
 	};
-	let h = o.head;
-	ui.set_text(h.title, &top.title);
-	ui.set_text(h.sub, top.sub.as_deref().unwrap_or_default());
-	ui.set_attr(h.sub, "hidden", top.sub.is_none());
+	let sub = ui.get_element_by_id("ps-sub").expect("sheet subtitle");
+	let title = ui.get_element_by_id("ps-title").expect("sheet title");
+	let cancel = ui.get_element_by_id("ps-cancel").expect("sheet cancel");
+	let back = ui.get_element_by_id("ps-back").expect("sheet back");
 	let pushed = n > 1;
 	ui.toggle_class(o.root, "ps-pushed", pushed);
-	ui.set_attr(h.back, "hidden", !pushed);
-	ui.set_attr(h.cancel, "hidden", pushed || o.dismiss != Dismiss::Cancel);
+	ui.set_attr(back, "hidden", !pushed);
+	ui.set_attr(cancel, "hidden", pushed || o.dismiss != Dismiss::Cancel);
+	ui.set_text(title, &top.title);
+	ui.set_text(sub, top.sub.as_deref().unwrap_or_default());
+	ui.set_attr(sub, "hidden", top.sub.is_none());
 	if let Some(under) = pushed.then(|| &o.pages[n - 2]) {
-		ui.set_text(h.back_t, &under.title);
-		ui.set_attr(h.back, "aria-label", tr!("phone.sheet.back_to", page = &under.title));
+		let label = ui.get_element_by_id("ps-back-t").expect("back label");
+		ui.set_text(label, &under.title);
+		ui.set_attr(back, "aria-label", tr!("phone.sheet.back_to", page = &under.title));
 	}
 }
 
 /// Slides page `page` in from `share` of the window's width on a smooth
 /// spring, fading in.
-fn slide(ui: &mut Ui<Tern>, page: NodeId, share: f32) {
+fn slide(ui: &mut Document, page: NodeId, share: f32) {
 	let from = f64::from(ui.viewport.w * share);
 	SpringAnimation::smooth().run(
 		ui,
@@ -822,11 +966,13 @@ fn measure(app: &mut Tern) {
 	// Laid out, untransformed: the sheet's height at Large, and what it asks
 	// for: the sheet less the body's room plus the page, or its header over
 	// a foot that holds more (Carly's conversation docks in the foot).
-	ui.rect(o.root);
+	ui.rect(o.root).raw();
 	let h = ui.box_size(o.root).h;
-	let page = o.pages.last().map_or(o.body, |p| p.node);
-	let paged = h - ui.content_size(o.body).h + ui.box_size(page).h;
-	let footed = h - ui.client_size(o.body).h + ui.box_size(o.foot).h;
+	let body = body_node(ui, o.root);
+	let foot = foot_node(ui, o.root);
+	let page = ui.children(body).last().copied().unwrap_or(body);
+	let paged = h - ui.content_size(body).h + ui.box_size(page).h;
+	let footed = h - ui.client_size(body).h + ui.box_size(foot).h;
 	let content = paged.max(footed);
 	let was = o.geom.shown();
 	o.geom = Geom::of(vw, vh, h, content, o.medium);
@@ -841,7 +987,7 @@ fn measure(app: &mut Tern) {
 /// Puts the sheet (`nodes`: it, its foot and the scrim) at offset `at`, and
 /// tells it how far that has risen (`--ps-rise`, [`Geom::rise`]: its glass
 /// turns opaque on the way to Large, phone-sheet.css).
-fn place(ui: &mut Ui<Tern>, (root, foot, scrim): (NodeId, NodeId, NodeId), geom: Geom, at: f32) {
+fn place(ui: &mut Document, (root, foot, scrim): (NodeId, NodeId, NodeId), geom: Geom, at: f32) {
 	ui.style(root)
 		.text(P::Transform, &geom.transform(at))
 		.text(P::ClipPath, &geom.clip(at))
@@ -852,7 +998,7 @@ fn place(ui: &mut Ui<Tern>, (root, foot, scrim): (NodeId, NodeId, NodeId), geom:
 }
 
 /// Stops the springs moving the sheet where they are.
-fn stop(ui: &mut Ui<Tern>, o: &mut Open) {
+fn stop(ui: &mut Document, o: &mut Open) {
 	if let Some(run) = o.runs.first() {
 		o.at = run.sample(ui).x as f32;
 	}
@@ -876,7 +1022,7 @@ fn settle(app: &mut Tern, to: Option<Detent>, v: f32) {
 	o.detent = detent;
 	o.at = geom.offset(detent);
 	app.ui.toggle_class(o.root, "ps-mid", geom.floats(detent));
-	let nodes = (o.root, o.foot, o.scrim);
+	let nodes = sheet_nodes(&app.ui, o.root);
 	o.runs = spring(&mut app.ui, nodes, geom, from, v, o.at, SpringAnimation::smooth(), None);
 }
 
@@ -885,24 +1031,24 @@ fn settle(app: &mut Tern, to: Option<Detent>, v: f32) {
 /// runs when the sheet's spring settles. None with nothing to move (`then`
 /// runs at once).
 fn spring(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	nodes: (NodeId, NodeId, NodeId),
 	geom: Geom,
 	from: f32,
 	v: f32,
 	to: f32,
 	track: SpringAnimation,
-	then: Option<Then>,
+	then: Option<DocThen>,
 ) -> Vec<SpringRun> {
 	place(ui, nodes, geom, to);
+	let (root, foot, scrim) = nodes;
 	if (from - to).abs() < 0.5 {
 		if let Some(then) = then {
-			ui.after(0.0, then);
+			ui.after_for(root, 0.0, then);
 		}
 		return Vec::new();
 	}
 	let track = track.from_state(Spring { x: f64::from(from), v: f64::from(v) }, f64::from(to));
-	let (root, foot, scrim) = nodes;
 	let callbacks =
 		then.map_or_else(SpringCallbacks::default, |then| SpringCallbacks::default().settled(then));
 	let sheet = track.run(
@@ -942,11 +1088,10 @@ fn leave(app: &mut Tern, v: f32) {
 	};
 	end_drag(&mut app.ui, &mut o);
 	stop(&mut app.ui, &mut o);
-	let (root, scrim) = (o.root, o.scrim);
-	if let Some((root, scrim)) = app.phone_ui.sheet.leaving.replace((root, scrim)) {
-		remove(&mut app.ui, root, scrim);
-	}
 	let ui = &mut app.ui;
+	let (root, foot, scrim) = sheet_nodes(ui, o.root);
+	ui.retire_top_layer(root);
+	ui.retire_top_layer(scrim);
 	ui.add_class(root, "ps-out");
 	ui.add_class(scrim, "ps-out");
 	ui.set_attr(root, "aria-hidden", "true");
@@ -956,31 +1101,41 @@ fn leave(app: &mut Tern, v: f32) {
 	{
 		ui.blur();
 	}
-	let gone: Box<dyn FnOnce(&mut Tern)> = Box::new(move |app: &mut Tern| {
-		remove(&mut app.ui, root, scrim);
-		if app.phone_ui.sheet.leaving == Some((root, scrim)) {
-			app.phone_ui.sheet.leaving = None;
+	let gone: DocThen = Box::new(move |doc| {
+		if doc
+			.state::<Departure>(scrim)
+			.is_some_and(|exit| exit.root == root)
+		{
+			doc.take_state::<Departure>(scrim);
+			remove(doc, root, scrim);
 		}
 	});
-	let nodes = (root, o.foot, scrim);
+	let nodes = (root, foot, scrim);
 	let track = SpringAnimation::new(EXIT, 0.0);
-	spring(ui, nodes, o.geom, o.at, v, o.geom.out(), track, Some(gone));
+	let runs = spring(ui, nodes, o.geom, o.at, v, o.geom.out(), track, Some(gone));
+	ui.set_state(scrim, Departure { root, runs });
 	finish(app, o);
 }
 
 /// Removes a sheet at once, its close actions still running: another sheet
 /// opening, or the shell going.
 fn teardown(app: &mut Tern) {
-	if let Some((root, scrim)) = app.phone_ui.sheet.leaving.take() {
-		remove(&mut app.ui, root, scrim);
+	let scrim = scrim_node(&app.ui);
+	if let Some(exit) = app.ui.take_state::<Departure>(scrim) {
+		for mut run in exit.runs {
+			run.cancel(&mut app.ui);
+		}
+		remove(&mut app.ui, exit.root, scrim);
 	}
 	let Some(mut o) = app.phone_ui.sheet.open.take() else {
 		return;
 	};
 	end_drag(&mut app.ui, &mut o);
 	stop(&mut app.ui, &mut o);
-	remove(&mut app.ui, o.root, o.scrim);
+	// A borrowed live pane must be returned before its frame is removed.
+	let root = o.root;
 	finish(app, o);
+	remove(&mut app.ui, root, scrim);
 }
 
 /// Runs a closed sheet's pages' leave actions (the shown one first), then
@@ -1008,35 +1163,29 @@ fn finish(app: &mut Tern, mut o: Open) {
 	}
 }
 
-/// Removes a sheet's root and scrim when still there.
-fn remove(ui: &mut Ui<Tern>, root: NodeId, scrim: NodeId) {
-	for node in [root, scrim] {
-		if ui.contains(node) {
-			ui.remove(node);
-		}
+/// Releases this presentation without dropping the scrim's subscription.
+fn remove(ui: &mut Document, root: NodeId, scrim: NodeId) {
+	if !ui.contains(root) {
+		return;
 	}
+	ui.remove(root);
+	ui.hide_top_layer(scrim);
+	ui.remove_class(scrim, "ps-out");
+	ui.remove_class(scrim, "ps-scrim");
+	ui.set_attr(scrim, "hidden", true);
 }
 
 // ------------------------------------------------------------------ input
 
-/// The sheet's keys: Esc pops a page or closes it.
-fn key(app: &mut Tern, ev: &mut Event) {
-	if ev.key == Some(Key::Escape) && !(ev.mods.primary || ev.mods.secondary || ev.mods.alt) {
-		ev.prevent();
-		ev.stop();
-		escape(app);
-	}
-}
-
 /// Scrolling the body at Medium grows the sheet to Large first.
-fn wheel(app: &mut Tern, ev: &mut Event) {
+fn wheel(app: &mut Tern, dy: f32) {
 	if app
 		.phone_ui
 		.sheet
 		.open
 		.as_ref()
 		.is_some_and(|o| o.detent == Detent::Medium && o.geom.medium.is_some() && !o.geom.fit)
-		&& ev.delta[1] > 0.0
+		&& dy > 0.0
 	{
 		set_detent(app, Detent::Large);
 	}
@@ -1045,10 +1194,7 @@ fn wheel(app: &mut Tern, ev: &mut Event) {
 /// A press on the sheet: on the grabber or header, or on the body at
 /// Medium or at its top, it may drag the sheet ([`moved`]). A sheet in
 /// flight is caught where it is.
-fn down(app: &mut Tern, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
+fn down(app: &mut Tern, y: f32) {
 	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
@@ -1056,47 +1202,31 @@ fn down(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let ui = &mut app.ui;
-	let grab = ui.closest(ev.target, ".ps-grab, .ps-head").is_some();
-	let body = !grab && ui.closest(ev.target, ".ps-body").is_some();
-	let top = ui.node(o.body).scroll[1] <= 0.5;
-	if !grab && !(body && (o.geom.floats(o.detent) || top)) {
-		return;
-	}
-	o.press = Some(Press { x: ev.x, y: ev.y, body });
+	o.press = Some(y);
 	if !o.runs.is_empty() {
 		stop(ui, o);
-		place(ui, (o.root, o.foot, o.scrim), o.geom, o.at);
+		let nodes = sheet_nodes(ui, o.root);
+		place(ui, nodes, o.geom, o.at);
 	}
 }
 
-/// The pointer moving after a press: follows a drag, or starts one once the
-/// press went [`SLOP`] px up or down, more than across (from the body: up
-/// only at Medium).
-fn moved(app: &mut Tern, ev: &mut Event) {
+/// Follows a vertical drag awarded to the sheet by the gesture arena.
+fn moved(app: &mut Tern, x: f32, y: f32, time: f64) {
 	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
 	if o.drag.is_some() {
-		follow(app, ev.y, ev.time);
+		follow(app, y, time);
 		return;
 	}
-	let Some(p) = o.press else {
+	let Some(y0) = o.press.take() else {
 		return;
 	};
-	let d = stencil_math::Vec2::new(ev.x, ev.y) - stencil_math::Vec2::new(p.x, p.y);
-	if d.y.abs() < SLOP || d.y.abs() < d.x.abs() {
-		return;
-	}
-	o.press = None;
-	if p.body && d.y < 0.0 && !o.geom.floats(o.detent) {
-		return;
-	}
-	app.ui.set_pointer_capture(ev.current);
 	app.ui.add_class(o.root, "ps-drag");
 	let mut tracker = VelocityTracker::default();
-	tracker.add(ev.time, f64::from(p.x), f64::from(p.y));
-	o.drag = Some(Drag { y0: p.y, from: o.at, at: o.at, tracker });
-	follow(app, ev.y, ev.time);
+	tracker.add(time, f64::from(x), f64::from(y0));
+	o.drag = Some(Drag { y0, from: o.at, at: o.at, tracker });
+	follow(app, y, time);
 }
 
 /// Moves the sheet with the pointer at `y` (document time `t`), rubber
@@ -1123,7 +1253,8 @@ fn follow(app: &mut Tern, y: f32, t: f64) {
 		.geom
 		.detents()
 		.any(|p| (was < p && at >= p) || (was > p && at <= p));
-	place(&mut app.ui, (o.root, o.foot, o.scrim), o.geom, at);
+	let nodes = sheet_nodes(&app.ui, o.root);
+	place(&mut app.ui, nodes, o.geom, at);
 	if crossed {
 		touch::haptic(app, Haptic::Light);
 	}
@@ -1131,7 +1262,7 @@ fn follow(app: &mut Tern, y: f32, t: f64) {
 
 /// The pointer let go: a drag lands where its throw takes it ([`Geom::land`]);
 /// a press that caught the sheet in flight sends it on to its nearest detent.
-fn up(app: &mut Tern, ev: &mut Event) {
+fn up(app: &mut Tern, time: f64) {
 	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
@@ -1144,7 +1275,7 @@ fn up(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	app.ui.remove_class(o.root, "ps-drag");
-	let v = drag.tracker.velocity(ev.time).y as f32;
+	let v = drag.tracker.velocity(time).y as f32;
 	match o.geom.land(drag.at, v) {
 		Some(to) => settle(app, Some(to), v),
 		None => leave(app, v),
@@ -1153,7 +1284,7 @@ fn up(app: &mut Tern, ev: &mut Event) {
 
 /// The system took the pointer: the sheet goes back to its detent, never
 /// treating the cancellation as a throw.
-fn cancelled(app: &mut Tern, _: &mut Event) {
+fn cancelled(app: &mut Tern) {
 	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
@@ -1166,7 +1297,7 @@ fn cancelled(app: &mut Tern, _: &mut Event) {
 }
 
 /// Forgets a drag under way.
-fn end_drag(ui: &mut Ui<Tern>, o: &mut Open) {
+fn end_drag(ui: &mut Document, o: &mut Open) {
 	o.press = None;
 	if o.drag.take().is_some() {
 		ui.remove_class(o.root, "ps-drag");
@@ -1176,13 +1307,17 @@ fn end_drag(ui: &mut Ui<Tern>, o: &mut Open) {
 // ------------------------------------------------------------------ parts
 
 /// A heading over a group (`.ps-section`).
-pub fn section(ui: &mut Ui<Tern>, parent: NodeId, label: &str) -> NodeId {
-	ui!(ui, parent => <h3 class="ps-section">{label.to_owned()}</h3>).root
+pub fn section(ui: &mut Document, parent: NodeId, label: &str) -> NodeId {
+	let node = ui.create(Tag::H3);
+	ui.append(parent, node);
+	ui!(patch ui, node => <h3 class="ps-section">{label}</h3>)
 }
 
 /// A group of rows (`.ps-group`), named `label` for assistive tech.
-pub fn group(ui: &mut Ui<Tern>, parent: NodeId, label: &str) -> NodeId {
-	ui!(ui, parent => <div class="ps-group" role="group" aria-label={label.to_owned()}/>).root
+pub fn group(ui: &mut Document, parent: NodeId, label: &str) -> NodeId {
+	let node = ui.create(Tag::Div);
+	ui.append(parent, node);
+	ui!(patch ui, node => <div class="ps-group" role="group" aria-label={label}/>)
 }
 
 /// A row's trailing part.
@@ -1250,7 +1385,7 @@ impl Row {
 
 	/// A switch at its end, `on` or off; a press flips it and runs `f` with
 	/// the new state.
-	pub fn switch(mut self, on: bool, f: impl Fn(&mut Tern, bool) + 'static) -> Self {
+	pub fn switch(mut self, on: bool, f: impl Fn(&mut Document, bool) + 'static) -> Self {
 		self.trail = Trail::Switch(on);
 		self.toggle = Some(Rc::new(f));
 		self
@@ -1287,58 +1422,47 @@ impl Row {
 	}
 
 	/// What a press does.
-	pub fn on_click(mut self, f: impl Fn(&mut Tern) + 'static) -> Self {
+	pub fn on_click(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.click = Some(Rc::new(f));
 		self
 	}
 
 	/// Appends it to `group`; returns it.
-	pub fn mount(self, ui: &mut Ui<Tern>, group: NodeId) -> NodeId {
-		let row = ui!(ui, group => <button class="ps-row" type="button"/>).root;
-		ui.toggle_class(row, "lg", self.tall);
-		ui.toggle_class(row, "bad", self.bad);
-		if let Some(icon) = self.icon {
-			stencil_kit::decorative_icon(ui, icon, row);
-		}
-		ui!(ui, row => <span class="ps-lbl">{self.label}</span>);
-		if let Some(value) = self.value {
-			ui!(ui, row => <span class="ps-val">{value}</span>);
-		}
-		if let Some(title) = self.title {
-			ui.set_attr(row, "title", title);
-		}
-		if let Some(key) = self.key {
-			ui.set_attr(row, "data-key", key);
-		}
-		let on = Rc::new(Cell::new(false));
-		match self.trail {
-			Trail::None => {},
-			Trail::Chevron => {
-				ui!(ui, row => <span class="ps-chev" aria-hidden="true"><i:chev-r/></span>);
-			},
-			Trail::Switch(checked) => {
-				on.set(checked);
-				ui.set_attr(row, "role", "switch");
-				ui.set_attr(row, "aria-checked", if checked { "true" } else { "false" });
-				ui!(ui, row => <span class="ps-sw" aria-hidden="true"><i/></span>);
-			},
-		}
+	pub fn mount(self, ui: &mut Document, group: NodeId) -> NodeId {
+		let row = ui.create(Tag::Button);
+		ui.append(group, row);
+		let checked = match self.trail {
+			Trail::Switch(on) => Some(if on { "true" } else { "false" }),
+			_ => None,
+		};
+		ui!(patch ui, row =>
+			<button class="ps-row" class:lg={self.tall} class:bad={self.bad} type="button"
+				role={checked.map(|_| "switch")} aria-checked={checked} disabled={self.disabled}
+				title={self.title.as_deref()} data-key={self.key}>
+				if let Some(icon) = self.icon { <i:{icon} aria-hidden="true"/> }
+				<span class="ps-lbl">{self.label}</span>
+				if let Some(value) = self.value { <span class="ps-val">{value}</span> }
+				if self.trail == Trail::Chevron {
+					<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
+				}
+				if checked.is_some() {
+					<span class="ps-sw" aria-hidden="true"><i/></span>
+				}
+			</button>
+		);
 		if self.disabled {
-			ui.set_attr(row, "disabled", true);
 			return row;
 		}
 		let (click, toggle) = (self.click, self.toggle);
-		ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
+		ui.on(row, EventKind::Click, move |doc, _| {
 			if let Some(f) = &toggle {
-				let now = !on.get();
-				on.set(now);
-				app.ui
-					.set_attr(row, "aria-checked", if now { "true" } else { "false" });
-				touch::haptic(app, Haptic::Selection);
-				f(app, now);
+				let now = !matches!(doc.attr(row, "aria-checked"), Some(stencil_ui::AttrValue::Str(v)) if v == "true");
+				doc.set_attr(row, "aria-checked", if now { "true" } else { "false" });
+				crate::view::defer(doc, |app| touch::haptic(app, Haptic::Selection));
+				f(doc, now);
 			}
 			if let Some(f) = &click {
-				f(app);
+				f(doc);
 			}
 		});
 		row
@@ -1347,21 +1471,22 @@ impl Row {
 
 /// A row holding a control of its own (`.ps-row.ps-ctl`: a [`stepper`],
 /// color dots) after its icon and label; returns it, for the control.
-pub fn control_row(ui: &mut Ui<Tern>, group: NodeId, label: &str, icon: Option<Icon>) -> NodeId {
-	let row = ui!(ui, group =>
-		<div class="ps-row ps-ctl" role="group" aria-label={label.to_owned()}/>
+pub fn control_row(ui: &mut Document, group: NodeId, label: &str, icon: Option<Icon>) -> NodeId {
+	let row = ui.create(Tag::Div);
+	ui.append(group, row);
+	ui!(patch ui, row =>
+		<div class="ps-row ps-ctl" role="group" aria-label={label}>
+			if let Some(icon) = icon { <i:{icon} aria-hidden="true"/> }
+			<span class="ps-lbl" aria-hidden="true">{label}</span>
+		</div>
 	)
-	.root;
-	if let Some(icon) = icon {
-		stencil_kit::decorative_icon(ui, icon, row);
-	}
-	ui!(ui, row => <span class="ps-lbl" aria-hidden="true">{label.to_owned()}</span>);
-	row
 }
 
 /// The quick tiles' grid (`.ps-tiles`).
-pub fn tiles(ui: &mut Ui<Tern>, parent: NodeId) -> NodeId {
-	ui!(ui, parent => <div class="ps-tiles"/>).root
+pub fn tiles(ui: &mut Document, parent: NodeId) -> NodeId {
+	let node = ui.create(Tag::Div);
+	ui.append(parent, node);
+	ui!(patch ui, node => <div class="ps-tiles"/>)
 }
 
 /// A quick tile (`.ps-tile`): icon, label, and a line under it.
@@ -1406,30 +1531,27 @@ impl Tile {
 	}
 
 	/// What a press does.
-	pub fn on_click(mut self, f: impl Fn(&mut Tern) + 'static) -> Self {
+	pub fn on_click(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.click = Some(Rc::new(f));
 		self
 	}
 
 	/// Appends it to `tiles`; returns it.
-	pub fn mount(self, ui: &mut Ui<Tern>, tiles: NodeId) -> NodeId {
-		let tile = ui!(ui, tiles => <button class="ps-tile" type="button"/>).root;
-		if let Some(icon) = self.icon {
-			stencil_kit::decorative_icon(ui, icon, tile);
-		}
-		ui!(ui, tile => <span class="ps-tl">{self.label}</span>);
-		if let Some(meta) = self.meta {
-			ui!(ui, tile => <span class="ps-tm">{meta}</span>);
-		}
-		if let Some(key) = self.key {
-			ui.set_attr(tile, "data-key", key);
-		}
+	pub fn mount(self, ui: &mut Document, tiles: NodeId) -> NodeId {
+		let tile = ui.create(Tag::Button);
+		ui.append(tiles, tile);
+		ui!(patch ui, tile =>
+			<button class="ps-tile" type="button" disabled={self.disabled} data-key={self.key}>
+				if let Some(icon) = self.icon { <i:{icon} aria-hidden="true"/> }
+				<span class="ps-tl">{self.label}</span>
+				if let Some(meta) = self.meta { <span class="ps-tm">{meta}</span> }
+			</button>
+		);
 		if self.disabled {
-			ui.set_attr(tile, "disabled", true);
 			return tile;
 		}
 		if let Some(f) = self.click {
-			ui.on(tile, EventKind::Click, move |app: &mut Tern, _| f(app));
+			ui.on(tile, EventKind::Click, move |doc, _| f(doc));
 		}
 		tile
 	}
@@ -1452,39 +1574,45 @@ pub struct Stepper {
 /// to `parent` (a [`control_row`]); − and + run `minus` and `plus`, which
 /// show the new value ([`Stepper::value`]).
 pub fn stepper(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	parent: NodeId,
 	label: &str,
 	value: &str,
-	minus: impl Fn(&mut Tern) + 'static,
-	plus: impl Fn(&mut Tern) + 'static,
+	minus: impl Fn(&mut Document) + 'static,
+	plus: impl Fn(&mut Document) + 'static,
 ) -> Stepper {
-	let r = ui!(ui, parent =>
+	let mut minus_btn = NodeId::default();
+	let mut value_node = NodeId::default();
+	let mut plus_btn = NodeId::default();
+	let root = ui.create(Tag::Span);
+	ui.append(parent, root);
+	ui!(patch ui, root =>
 		<span class="ps-step">
-			<button ref=minus class="ps-step-b" type="button" aria-label={tr!("phone.sheet.less", label = label)}
-				on:click={move |app: &mut Tern, _| minus(app)}><i:minus/></button>
-			<span ref=value class="ps-step-v" role="status" aria-live="polite">{value.to_owned()}</span>
-			<button ref=plus class="ps-step-b" type="button" aria-label={tr!("phone.sheet.more", label = label)}
-				on:click={move |app: &mut Tern, _| plus(app)}><i:plus/></button>
+			<button ref={&mut minus_btn} class="ps-step-b" type="button" aria-label={tr!("phone.sheet.less", label = label)}
+				on:click={move |doc, _| minus(doc)}><i:minus/></button>
+			<span ref={&mut value_node} class="ps-step-v" role="status" aria-live="polite">{value}</span>
+			<button ref={&mut plus_btn} class="ps-step-b" type="button" aria-label={tr!("phone.sheet.more", label = label)}
+				on:click={move |doc, _| plus(doc)}><i:plus/></button>
 		</span>
 	);
-	Stepper { root: r.root, minus: r.minus, value: r.value, plus: r.plus }
+	Stepper { root, minus: minus_btn, value: value_node, plus: plus_btn }
 }
 
 /// The white primary pill (`.ps-primary`) in the sheet's foot `foot`: the
 /// sheet's one primary action.
 pub fn primary(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	foot: NodeId,
 	label: &str,
-	f: impl Fn(&mut Tern) + 'static,
+	f: impl Fn(&mut Document) + 'static,
 ) -> NodeId {
-	ui!(ui, foot =>
-		<button class="ps-primary" type="button" on:click={move |app: &mut Tern, _| f(app)}>
-			{label.to_owned()}
+	let btn = ui.create(Tag::Button);
+	ui.append(foot, btn);
+	ui!(patch ui, btn =>
+		<button class="ps-primary" type="button" on:click={move |doc, _| f(doc)}>
+			{label}
 		</button>
 	)
-	.root
 }
 
 // ------------------------------------------------------------------ undo toast
@@ -1496,32 +1624,24 @@ pub fn primary(
 /// Over the Hosts page's bar of pills it is marked `.ps-over-bar`
 /// (`phone-settings-hosts.css`).
 pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static) {
-	stencil_kit::toast_action(
-		&mut app.ui,
-		ToastLevel::Success,
-		text,
-		"",
-		&tr!("phone.sheet.undo"),
-		"",
-		move |app: &mut Tern| {
+	let undo = Rc::new(undo);
+	let notice = ToastSpec { level: ToastLevel::Success, text, ..ToastSpec::default() };
+	let toast = notice.action(&mut app.ui, &tr!("phone.sheet.undo"), "", move |doc| {
+		let undo = Rc::clone(&undo);
+		crate::view::defer(doc, move |app| {
 			touch::haptic(app, Haptic::Selection);
 			undo(app);
-		},
-	);
+		});
+	});
 	if !super::phone::on(app) {
 		return;
 	}
-	let body = app.ui.body();
-	let Some(toast) = app
-		.ui
-		.children(body)
-		.iter()
-		.rev()
-		.copied()
-		.find(|&n| app.ui.has_class(n, "toast"))
-	else {
-		return;
-	};
+	let Some(toast) = toast else { return };
+	app.ui
+		.attach_component_sheets(toast, stencil_kit::TOAST_HOST, &[
+			SHEET,
+			super::prefs::PHONE_SETTINGS_HOSTS,
+		]);
 	app.ui.add_class(toast, "ps-undo");
 	let over_bar = app
 		.ui
@@ -1549,7 +1669,7 @@ fn clear_of(app: &mut Tern) -> Option<f32> {
 		".ps-sheet .ps-foot:not([hidden])",
 	] {
 		for node in app.ui.query_all(selector).unwrap_or_default() {
-			let r = app.ui.rect(node);
+			let r = app.ui.rect(node).raw();
 			if r.w > 0.0 && r.h > 0.0 && r.y < vh {
 				top = Some(top.map_or(r.y, |t| t.min(r.y)));
 			}

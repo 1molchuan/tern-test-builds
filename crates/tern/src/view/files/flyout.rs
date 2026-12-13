@@ -30,7 +30,7 @@
 //! moving, scrolling and typing mount, render and read nothing.
 
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, PointerButton, PointerType,
+	EventKind, Key, NodeId, PointerButton, PointerType,
 	input::{HoverTiming, HoverWatch},
 };
 
@@ -75,24 +75,51 @@ enum Under {
 	Away,
 }
 
+/// Deferred flyout updates scheduled on `app.tree.root`.
+#[derive(Clone, Copy)]
+enum FlyoutAction {
+	Follow,
+	Due,
+}
+
 /// Attaches the pane's and the document's listeners.
 pub fn attach(app: &mut Tern) {
 	let (root, body) = (app.tree.root, app.ui.body());
-	app.ui.on(root, EventKind::PointerMove, moved);
-	app.ui
-		.on(root, EventKind::PointerLeave, |app: &mut Tern, _: &mut Event| follow(app));
-	app.ui
-		.on(root, EventKind::Wheel, |app: &mut Tern, _: &mut Event| dismiss(app));
-	app.ui.on_capture(body, EventKind::PointerDown, press);
-	app.ui
-		.on_capture(body, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| {
-			app.tree.flyout.pressed = false;
+	app.ui.on_action::<FlyoutAction>(root, |doc, action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| match action {
+			FlyoutAction::Follow => {
+				app.tree.flyout.noted = false;
+				settle(app);
+			},
+			FlyoutAction::Due => settle(app),
 		});
+		true
+	});
+	app.ui.on(root, EventKind::PointerMove, |doc, ev| {
+		let touch = ev.pointer.kind == PointerType::Touch;
+		crate::view::defer(doc, move |app| moved(app, touch));
+	});
 	app.ui
-		.on(body, EventKind::DragEnd, |app: &mut Tern, _: &mut Event| {
-			app.tree.flyout.pressed = false;
-		});
-	app.ui.on_capture(body, EventKind::KeyDown, key);
+		.on(root, EventKind::PointerLeave, |doc, _| crate::view::defer(doc, follow));
+	app.ui
+		.on(root, EventKind::Wheel, |doc, _| crate::view::defer(doc, dismiss));
+	app.ui.on_capture(body, EventKind::PointerDown, |doc, ev| {
+		let touch = ev.pointer.kind == PointerType::Touch;
+		let primary = ev.button == PointerButton::Primary;
+		let target = ev.target;
+		crate::view::defer(doc, move |app| press(app, touch, primary, target));
+	});
+	app.ui.on_capture(body, EventKind::PointerUp, |doc, _| {
+		crate::view::defer(doc, |app| app.tree.flyout.pressed = false);
+	});
+	app.ui.on(body, EventKind::DragEnd, |doc, _| {
+		crate::view::defer(doc, |app| app.tree.flyout.pressed = false);
+	});
+	app.ui.on_capture(body, EventKind::KeyDown, |doc, ev| {
+		let escape = ev.key == Some(Key::Escape);
+		crate::view::defer(doc, move |app| key(app, escape));
+	});
 }
 
 /// Whether no card may show now: a glimpse shows, a pane is dragged, a
@@ -106,8 +133,8 @@ pub fn blocked(app: &Tern) -> bool {
 }
 
 /// A pointer move over the pane or the card.
-fn moved(app: &mut Tern, ev: &mut Event) {
-	app.tree.flyout.touch = ev.pointer.kind == PointerType::Touch;
+fn moved(app: &mut Tern, touch: bool) {
+	app.tree.flyout.touch = touch;
 	follow(app);
 }
 
@@ -117,9 +144,9 @@ pub fn follow(app: &mut Tern) {
 	if std::mem::replace(&mut app.tree.flyout.noted, true) {
 		return;
 	}
-	app.ui.after(0.0, |app: &mut Tern| {
-		app.tree.flyout.noted = false;
-		settle(app);
+	let root = app.tree.root;
+	app.ui.after_for(root, 0.0, move |doc| {
+		doc.emit(root, FlyoutAction::Follow);
 	});
 }
 
@@ -169,27 +196,26 @@ fn settle(app: &mut Tern) {
 		}
 	}
 	if let Some(due) = due.filter(|due| Some(*due) != previous_due) {
-		app.ui.after((due - now).max(0.0), settle);
+		let root = app.tree.root;
+		app.ui.debounce(root, (due - now).max(0.0), move |doc| {
+			doc.emit(root, FlyoutAction::Due);
+		});
 	}
 }
 
 /// What the pointer is over: the card, a file row of the pane (a folder is
 /// none), or anything else.
 fn under(app: &Tern) -> Under {
-	let Some(hovered) = app.ui.input().hovered().filter(|&n| app.ui.contains(n)) else {
-		return Under::Away;
-	};
 	if let Some((card, _)) = quicklook::row_card(app)
-		&& app.ui.inclusive_ancestors(hovered).any(|a| a == card)
+		&& app.ui.hovered_within(card).is_some()
 	{
 		return Under::Card;
 	}
-	let root = app.tree.root;
-	if !app.ui.inclusive_ancestors(hovered).any(|a| a == root) {
+	let Some(hovered) = app.ui.hovered_within(app.tree.root) else {
 		return Under::Away;
-	}
+	};
 	let tree_row = app.ui.closest(hovered, ".ft-row").and_then(|row| {
-		let i = app.ui.item_index(app.tree.items?, row)?;
+		let i = app.ui.item_index(super::items(app)?, row)?;
 		match super::row_path(app, i)? {
 			(host, path, false) => Some((row, FileRef { host, path })),
 			(_, _, true) => None,
@@ -208,8 +234,8 @@ fn under(app: &Tern) -> Under {
 /// Shows `file`'s card out of its row `host` (`warm`: in place of another
 /// row's, whose card moves over).
 fn show(app: &mut Tern, file: &FileRef, host: NodeId, warm: bool) {
-	let at = app.ui.rect(host);
-	let side = app.ui.rect(app.tree.root);
+	let at = app.ui.rect(host).raw();
+	let side = app.ui.rect(app.tree.root).raw();
 	if !quicklook::hover_row(app, file, at, side, warm) {
 		app.tree.flyout.watch.clear();
 		return;
@@ -221,9 +247,9 @@ fn show(app: &mut Tern, file: &FileRef, host: NodeId, warm: bool) {
 		if app.tree.flyout.wired != Some(card) {
 			app.tree.flyout.wired = Some(card);
 			app.ui
-				.on(card, EventKind::PointerMove, |app: &mut Tern, _: &mut Event| follow(app));
+				.on(card, EventKind::PointerMove, |doc, _| crate::view::defer(doc, follow));
 			app.ui
-				.on(card, EventKind::PointerLeave, |app: &mut Tern, _: &mut Event| follow(app));
+				.on(card, EventKind::PointerLeave, |doc, _| crate::view::defer(doc, follow));
 		}
 	}
 }
@@ -261,19 +287,19 @@ pub fn dismiss(app: &mut Tern) {
 
 /// A press anywhere: on the card or its row it stays (the row's click
 /// glimpses it, [`promote`]); anywhere else it hides.
-fn press(app: &mut Tern, ev: &mut Event) {
+fn press(app: &mut Tern, touch: bool, primary: bool, target: NodeId) {
 	// A move the card has not caught up with came before the press: the
 	// press finds the card where that move leaves it.
 	if app.tree.flyout.noted {
 		settle(app);
 	}
-	app.tree.flyout.touch = ev.pointer.kind == PointerType::Touch;
-	app.tree.flyout.pressed = ev.button == PointerButton::Primary;
+	app.tree.flyout.touch = touch;
+	app.tree.flyout.pressed = primary;
 	let Some((card, file)) = quicklook::row_card(app).map(|(n, f)| (n, f.clone())) else {
 		dismiss(app);
 		return;
 	};
-	if app.ui.inclusive_ancestors(ev.target).any(|a| a == card) {
+	if app.ui.inclusive_ancestors(target).any(|a| a == card) {
 		return;
 	}
 	if matches!(under(app), Under::Row(f, _) if f == file) {
@@ -284,9 +310,9 @@ fn press(app: &mut Tern, ev: &mut Event) {
 
 /// A key: hides the card, unless its own text has focus and the key is
 /// not Esc.
-fn key(app: &mut Tern, ev: &mut Event) {
+fn key(app: &mut Tern, escape: bool) {
 	if let Some((card, _)) = quicklook::row_card(app)
-		&& ev.key != Some(Key::Escape)
+		&& !escape
 		&& app
 			.ui
 			.focused()
@@ -307,7 +333,7 @@ pub fn promote(app: &mut Tern, file: &FileRef) -> bool {
 		dismiss(app);
 		return false;
 	};
-	let from = app.ui.rect(card);
+	let from = app.ui.rect(card).raw();
 	glimpse::grow_from(app, from);
 	quicklook::close(app);
 	let fly = &mut app.tree.flyout;

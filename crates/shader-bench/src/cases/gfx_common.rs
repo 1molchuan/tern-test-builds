@@ -48,7 +48,7 @@ const fn elliptic(a: f32, b: f32) -> Radii {
 /// Overlapping rounded fills with elliptical and circular corners under a
 /// four-deep rounded clip chain.
 fn clipped_fills() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_clip(Rect::new(10.0, 10.0, 1260.0, 780.0), Radii::all(40.0));
 	scene.push_clip(Rect::new(30.0, 20.0, 1220.0, 760.0), elliptic(60.0, 30.0));
 	scene.push_clip(Rect::new(20.0, 30.0, 1230.0, 750.0), Radii::all(80.0));
@@ -75,7 +75,7 @@ fn clipped_fills() -> Scene {
 
 /// Blurred outer and inset box shadows.
 fn shadows() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for row in 0..10u32 {
 		for col in 0..16u32 {
 			let rect = Rect::new(col as f32 * 80.0 + 12.0, row as f32 * 80.0 + 12.0, 56.0, 56.0);
@@ -107,7 +107,7 @@ fn stops(n: u32) -> Vec<Stop> {
 /// Linear, radial and conic gradients with 3 to 16 stops, some repeating,
 /// overdrawn four times.
 fn gradients() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for pass in 0..4u32 {
 		let o = pass as f32 * 5.0;
 		for row in 0..4u32 {
@@ -140,7 +140,7 @@ fn gradients() -> Scene {
 /// Dashed and dotted rounded borders (perimeter parameterization), large
 /// and overlapping.
 fn borders() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for pass in 0..3u32 {
 		let o = pass as f32 * 13.0;
 		for row in 0..10u32 {
@@ -169,7 +169,7 @@ fn borders() -> Scene {
 /// stencil-effects' registered perimeter gradient (`border_perimeter`,
 /// `perimeter_lengths`, `paint_stops`) filling large rounded rects, overdrawn.
 fn perimeter_paint() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for pass in 0..3u32 {
 		let o = pass as f32 * 11.0;
 		for row in 0..4u32 {
@@ -196,7 +196,7 @@ fn perimeter_paint() -> Scene {
 
 /// Dense glyph runs under a two-deep rounded clip.
 fn text() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_clip(Rect::new(8.0, 8.0, 1264.0, 784.0), Radii::all(24.0));
 	scene.push_clip(Rect::new(16.0, 4.0, 1250.0, 790.0), elliptic(40.0, 70.0));
 	let glyphs: Vec<GlyphInstance> = (0..400u32)
@@ -217,7 +217,7 @@ fn text() -> Scene {
 /// Layers composited through rounded clips, `ShapeSet` shapes and gradient
 /// masks, under a parent rounded clip.
 fn layers() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_clip(Rect::new(2.0, 2.0, 1276.0, 796.0), Radii::all(48.0));
 	for pass in 0..2u32 {
 		let o = pass as f32 * 9.0;
@@ -291,7 +291,7 @@ fn star(cx: f32, cy: f32, r: f32, arms: u32) -> Path {
 
 /// Retained-path fills (binned winding coverage with supersampled edges).
 fn paths() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for row in 0..6u32 {
 		for col in 0..10u32 {
 			let path =
@@ -314,7 +314,7 @@ fn paths() -> Scene {
 
 /// Rounded fills under retained-path clips.
 fn path_clips() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for row in 0..3u32 {
 		for col in 0..5u32 {
 			let clip = star(

@@ -8,7 +8,7 @@
 
 #![allow(missing_docs)]
 
-use std::{collections::VecDeque, path::PathBuf, sync::Arc};
+use std::{collections::VecDeque, path::PathBuf, rc::Rc, sync::Arc};
 
 use stencil_canvas::camera::Camera;
 use stencil_disasm::{
@@ -20,10 +20,7 @@ use stencil_disasm::{
 	XrefsResult,
 };
 use stencil_hash::{HashMap, HashSet};
-use stencil_thread::Wake;
-use stencil_ui::{NodeId, Ui};
-
-use crate::session::disasm::{DrawerTab, PrimaryMode, SideTab, SplitCompanion, StageSurface};
+use stencil_ui::{Document, NodeId};
 
 /// Maximum navigation history depth (`Esc` / `⌘[` / `⌘]`).
 pub const MAX_NAV_HISTORY: usize = 256;
@@ -246,8 +243,6 @@ pub enum ActiveModal {
 /// id).
 #[derive(Default)]
 pub struct DisasmManager {
-	/// Window waker handed to supervisor threads.
-	pub wake:     Wake,
 	/// Active backend sessions by pane id.
 	#[cfg(native)]
 	pub sessions: HashMap<u64, stencil_disasm::supervisor::DisasmSession>,
@@ -258,11 +253,6 @@ pub struct DisasmManager {
 }
 
 impl DisasmManager {
-	/// Stores the window wake handle for worker notifications.
-	pub fn set_wake(&mut self, wake: Wake) {
-		self.wake = wake;
-	}
-
 	/// Submits an operation to block `id`'s active worker session, recording its
 	/// pending kind.
 	pub fn submit(&mut self, id: u64, op: DisasmOp, kind: PendingKind) -> Option<u64> {
@@ -328,12 +318,10 @@ pub struct LinearState {
 	pub viewport_h:        f32,
 	/// Viewport width in CSS px.
 	pub viewport_w:        f32,
-	/// Mounted container node for linear disassembly.
-	pub root:              Option<NodeId>,
-	/// Paint surface node inside linear disassembly.
-	pub canvas:            Option<NodeId>,
-	/// Overview rail node.
-	pub rail:              Option<NodeId>,
+	/// Scrollbar thumb drag active.
+	pub dragging_thumb:    bool,
+	/// Pointer offset from thumb top when drag started.
+	pub drag_grab_offset:  f32,
 }
 
 impl LinearState {
@@ -368,13 +356,13 @@ impl LinearState {
 /// State for the interactive pan/zoom CFG & Call/Proximity Graph surface.
 pub struct GraphState {
 	/// Active control-flow graph.
-	pub cfg:            Option<CfgGraph>,
+	pub cfg:            Option<Rc<CfgGraph>>,
 	/// Laid-out Sugiyama geometry for `cfg`.
-	pub layout:         CfgLayout,
+	pub layout:         Rc<CfgLayout>,
 	/// Optional proximity / call graph when viewing Call Graph mode.
-	pub proximity:      Option<ProximityGraph>,
+	pub proximity:      Option<Rc<ProximityGraph>>,
 	/// Laid-out geometry for `proximity`.
-	pub prox_layout:    CfgLayout,
+	pub prox_layout:    Rc<CfgLayout>,
 	/// Whether showing proximity/call graph instead of function CFG.
 	pub show_proximity: bool,
 	/// Pan/zoom camera (reuses `stencil-canvas::Camera`).
@@ -393,23 +381,15 @@ pub struct GraphState {
 	pub viewport:       (f32, f32),
 	/// Mounted graph root container.
 	pub root:           Option<NodeId>,
-	/// Main graph paint canvas node.
-	pub canvas:         Option<NodeId>,
-	/// Floating glass minimap container node.
-	pub minimap:        Option<NodeId>,
-	/// Minimap paint surface node.
-	pub minimap_canvas: Option<NodeId>,
-	/// Empty/loading overlay node inside graph.
-	pub empty_node:     Option<NodeId>,
 }
 
 impl Default for GraphState {
 	fn default() -> Self {
 		Self {
 			cfg:            None,
-			layout:         CfgLayout::default(),
+			layout:         Rc::default(),
 			proximity:      None,
-			prox_layout:    CfgLayout::default(),
+			prox_layout:    Rc::default(),
 			show_proximity: false,
 			camera:         Camera::default(),
 			drag:           None,
@@ -419,10 +399,6 @@ impl Default for GraphState {
 			hovered_edge:   None,
 			viewport:       (800.0, 600.0),
 			root:           None,
-			canvas:         None,
-			minimap:        None,
-			minimap_canvas: None,
-			empty_node:     None,
 		}
 	}
 }
@@ -431,102 +407,101 @@ impl Default for GraphState {
 #[derive(Default)]
 pub struct PseudoState {
 	/// Currently displayed decompiled function.
-	pub func:         Option<DecompiledFunc>,
+	pub func:             Option<DecompiledFunc>,
 	/// Function EA currently requested in flight.
-	pub loading_ea:   Option<u64>,
+	pub loading_ea:       Option<u64>,
 	/// Highlighted line indices corresponding to the current synchronized
 	/// `cursor_ea`.
-	pub synced_lines: HashSet<u32>,
+	pub synced_lines:     HashSet<u32>,
 	/// Currently clicked/focused token identifier (for variable/symbol
 	/// highlighting).
-	pub highlight:    Option<String>,
+	pub highlight:        Option<String>,
 	/// Active line cursor inside pseudocode.
-	pub active_line:  Option<u32>,
+	pub active_line:      Option<u32>,
 	/// Mounted pseudocode container node.
-	pub root:         Option<NodeId>,
-	/// Header strip node (signature + IL switcher).
-	pub head:         Option<NodeId>,
-	/// Scrollable code body node.
-	pub body:         Option<NodeId>,
-	/// Revision counter to avoid redundant DOM rebuilds.
-	pub rendered_rev: u64,
+	pub root:             Option<NodeId>,
+	/// Whether the diagnostic notice banner is collapsed.
+	pub notice_collapsed: bool,
+	/// Last scroll target fingerprint to scroll active/synced row once.
+	pub last_scroll_key:  u64,
+	/// Bumped whenever the active or synced row target changes.
+	pub scroll_seq:       u64,
 	/// Revision counter bumped whenever `func`, `synced_lines`, or `highlight`
 	/// changes.
-	pub rev:          u64,
+	pub rev:              u64,
 }
 
 /// State for the synchronized Hex View surface.
 #[derive(Default)]
 pub struct HexState {
 	/// Currently loaded virtual-address byte window.
-	pub chunk:        BytesChunk,
+	pub chunk:             BytesChunk,
 	/// Base EA currently shown at top of hex viewport.
-	pub base_ea:      u64,
+	pub base_ea:           u64,
 	/// Whether showing file offsets instead of virtual addresses.
-	pub file_offsets: bool,
+	pub file_offsets:      bool,
 	/// Selected byte range `(start_ea, end_ea_inclusive)`.
-	pub selection:    Option<(u64, u64)>,
+	pub selection:         Option<(u64, u64)>,
 	/// Mounted hex container node.
-	pub root:         Option<NodeId>,
-	/// Scrollable hex body node.
-	pub body:         Option<NodeId>,
+	pub root:              Option<NodeId>,
 	/// Revision tracking.
-	pub rev:          u64,
-	pub rendered_rev: u64,
+	pub rev:               u64,
+	/// Last chunk edge prefetch requested.
+	pub last_requested_ea: Option<u64>,
+	/// Last chunk base address rendered.
+	pub last_chunk_ea:     u64,
+	/// Last cursor address rendered.
+	pub last_cursor_ea:    u64,
+	/// Monotonic counter bumped when cursor moves to a new address.
+	pub cursor_seq:        u64,
 }
 
 /// State for the left docked Navigator sidebar (all 7 tabs).
 #[derive(Default)]
 pub struct SidebarState {
 	/// Current search/regex filter text.
-	pub filter:           String,
+	pub filter:          String,
 	/// Monotonic filter sequence number (discards stale async replies).
-	pub filter_seq:       u64,
+	pub filter_seq:      u64,
 	/// Active sort key.
-	pub sort:             ListSort,
+	pub sort:            ListSort,
 	/// Loaded functions page + total.
-	pub functions:        Vec<FunctionInfo>,
-	pub functions_total:  u64,
+	pub functions:       Vec<FunctionInfo>,
+	pub functions_total: u64,
 	/// Loaded strings page + total.
-	pub strings:          Vec<StringInfo>,
-	pub strings_total:    u64,
+	pub strings:         Vec<StringInfo>,
+	pub strings_total:   u64,
 	/// Loaded types page + total.
-	pub types:            Vec<TypeSummary>,
-	pub types_total:      u64,
+	pub types:           Vec<TypeSummary>,
+	pub types_total:     u64,
 	/// Expanded / selected local type detail.
-	pub selected_type:    Option<TypeDetail>,
+	pub selected_type:   Option<TypeDetail>,
 	/// Loaded imports page + total.
-	pub imports:          Vec<ImportInfo>,
-	pub imports_total:    u64,
+	pub imports:         Vec<ImportInfo>,
+	pub imports_total:   u64,
 	/// Loaded exports page + total.
-	pub exports:          Vec<ExportInfo>,
-	pub exports_total:    u64,
+	pub exports:         Vec<ExportInfo>,
+	pub exports_total:   u64,
 	/// Loaded segments.
-	pub segments:         Vec<SegmentInfo>,
+	pub segments:        Vec<SegmentInfo>,
 	/// Selected row index in the current tab.
-	pub selected_idx:     usize,
-	/// Mounted DOM nodes.
-	pub root:             Option<NodeId>,
-	pub tabs_row:         Option<NodeId>,
-	pub filter_input:     Option<NodeId>,
-	pub list_host:        Option<NodeId>,
-	pub type_detail_host: Option<NodeId>,
-	pub rev:              u64,
-	pub rendered_rev:     u64,
+	pub selected_idx:    usize,
+	/// Mounted `SidebarPane` component.
+	pub root:            Option<NodeId>,
+	pub rev:             u64,
 }
 
 /// State for the right docked EA Inspector Sheet.
 #[derive(Default)]
 pub struct InspectorState {
 	/// Latest EA info from backend (or synthesized from static fallback).
-	pub ea_info:      Option<EaInfo>,
+	pub ea_info: Option<EaInfo>,
 	/// Latest cross-references for current EA.
-	pub xrefs:        Option<XrefsResult>,
-	/// Mounted DOM nodes.
-	pub root:         Option<NodeId>,
-	pub body:         Option<NodeId>,
-	pub rev:          u64,
-	pub rendered_rev: u64,
+	pub xrefs:   Option<XrefsResult>,
+	/// Mounted DOM root node (`InspectorPane` component).
+	pub root:    Option<NodeId>,
+	/// Revision counter bumped on inspector updates.
+	pub rev:     u64,
 }
 
 /// One transcript entry in the bottom Python REPL / Output drawer.
@@ -546,28 +521,26 @@ pub struct ReplEntry {
 #[derive(Default)]
 pub struct DrawerState {
 	/// Current REPL input text.
-	pub input:        String,
+	pub input:   String,
 	/// REPL command history.
-	pub history:      Vec<String>,
+	pub history: Vec<String>,
 	/// Transcript entries.
-	pub entries:      Vec<ReplEntry>,
+	pub entries: Vec<ReplEntry>,
 	/// Analysis & worker log lines.
-	pub logs:         Vec<String>,
+	pub logs:    Vec<String>,
 	/// Patched bytes list.
-	pub patches:      Vec<PatchedByte>,
-	/// Mounted DOM nodes.
-	pub root:         Option<NodeId>,
-	pub tabs:         Option<NodeId>,
-	pub body:         Option<NodeId>,
-	pub input_node:   Option<NodeId>,
-	pub rev:          u64,
-	pub rendered_rev: u64,
+	pub patches: Vec<PatchedByte>,
+	/// Mounted `DrawerPane` component.
+	pub root:    Option<NodeId>,
+	/// Revision counter bumped on drawer updates.
+	pub rev:     u64,
 }
 
 /// Which draggable resize handle is currently being dragged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ResizeTarget {
 	/// Left navigator sidebar ↔ stage divider.
+	#[default]
 	Side,
 	/// Primary ↔ companion split divider inside `.da-stage`.
 	Stage,
@@ -592,94 +565,45 @@ pub struct ResizeDrag {
 /// Mounted per-pane state for one `DisasmBlock` in Tern's stage.
 pub struct DisasmView {
 	/// Owning pane id.
-	pub id:             u64,
-	/// Root `.da-root` node mounted inside `.tn-body`.
-	pub root:           NodeId,
-	/// Header toolbar `.da-head`.
-	pub head:           NodeId,
-	/// Header status badge / backend pill.
-	pub status_pill:    NodeId,
-	/// Header mode segmented host.
-	pub mode_host:      NodeId,
-	/// Top IDA-style dropdown menubar container in `.da-head`.
-	pub top_menu_bar:   Option<NodeId>,
-	/// Header split toggle button.
-	pub split_btn:      NodeId,
-	/// Header horizontal/vertical split direction toggle button.
-	pub split_dir_btn:  NodeId,
-	/// Header pane swap button (visible while split is open).
-	pub swap_btn:       NodeId,
-	/// Header slice selector host (visible for Fat Mach-O).
-	pub slice_host:     NodeId,
-	/// Header dirty dot & save button.
-	pub save_btn:       NodeId,
+	pub id:           u64,
+	/// Root `DisasmPane` node (`.da-root`) mounted inside `.tn-body`.
+	pub root:         NodeId,
 	/// Navigation band `.da-navband`.
-	pub navband_root:   NodeId,
-	/// Navigation band paint canvas.
-	pub navband_canvas: NodeId,
-	/// Navigation band hover readout label.
-	pub navband_tip:    NodeId,
-	/// Main row `.da-main` (sidebar + stage + inspector).
-	pub main_row:       NodeId,
-	/// Left sidebar slot `.da-side-slot`.
-	pub side_host:      NodeId,
-	/// Sidebar ↔ stage draggable resizer.
-	pub side_resizer:   NodeId,
-	/// Stage `.da-stage` (primary + optional synced split).
-	pub stage:          NodeId,
-	/// Primary stage slot.
-	pub primary_slot:   NodeId,
-	/// Primary ↔ split companion draggable resizer.
-	pub stage_resizer:  NodeId,
-	/// Companion split slot.
-	pub split_slot:     NodeId,
-	/// Stage ↔ inspector draggable resizer.
-	pub insp_resizer:   NodeId,
-	/// Main row ↔ bottom drawer draggable resizer.
-	pub drawer_resizer: NodeId,
+	pub navband_root: NodeId,
 	/// Active resizer pointer drag, if any.
-	pub resize_drag:    Option<ResizeDrag>,
-	/// Floating glass modal overlay host `.da-modal-host`.
-	pub modal_host:     NodeId,
-	/// Footer status bar `.da-foot` (current EA, segment, file offset, function,
-	/// cursor sync).
-	pub foot:           NodeId,
+	pub resize_drag:  Option<ResizeDrag>,
 
 	/// Binary path currently opened.
-	pub path:               PathBuf,
+	pub path:            PathBuf,
 	/// Optional raw binary bytes kept for Tier-0 static view & fast local hex.
-	pub raw_bytes:          Option<Arc<[u8]>>,
+	pub raw_bytes:       Option<Arc<[u8]>>,
 	/// Instant Tier-0 static snapshot.
-	pub static_snap:        Option<StaticSnapshot>,
+	pub static_snap:     Option<StaticSnapshot>,
 	/// Rich metadata (updated from static snapshot first, then backend
 	/// `Opened`).
-	pub meta:               BinaryMeta,
+	pub meta:            BinaryMeta,
 	/// Backend connection/analysis phase.
-	pub phase:              BackendPhase,
+	pub phase:           BackendPhase,
 	/// Active backend id once connected.
-	pub active_backend:     Option<BackendId>,
+	pub active_backend:  Option<BackendId>,
 	/// Whether the database has unsaved mutations.
-	pub dirty:              bool,
+	pub dirty:           bool,
 	/// Navigation band snapshot.
-	pub nav_band:           NavBand,
+	pub nav_band:        NavBand,
 	/// Hovered EA on navigation band.
-	pub nav_hover_ea:       Option<u64>,
+	pub nav_hover_ea:    Option<u64>,
 	/// Navigation history back stack (`Esc` / `⌘[`).
-	pub nav_back:           VecDeque<u64>,
+	pub nav_back:        VecDeque<u64>,
 	/// Navigation history forward stack (`⌘]`).
-	pub nav_forward:        Vec<u64>,
+	pub nav_forward:     Vec<u64>,
 	/// Current synchronized effective address.
-	pub cursor_ea:          u64,
+	pub cursor_ea:       u64,
 	/// Enclosing function start EA for `cursor_ea`, if known.
-	pub current_func_ea:    Option<u64>,
-	/// Last rendered view arrangement tuple for diff-syncing DOM.
-	pub last_layout: (PrimaryMode, bool, SplitCompanion, SideTab, bool, bool, bool, DrawerTab),
-	/// Last reparented `(primary_surface, split_surface, split_open)` triple.
-	pub last_slot_surfaces: Option<(StageSurface, StageSurface, bool)>,
-	/// Last rendered modal revision.
-	pub modal:              ActiveModal,
-	pub modal_rev:          u64,
-	pub modal_rendered:     u64,
+	pub current_func_ea: Option<u64>,
+	/// Active modal dialog state and sync sequence counters.
+	pub modal:           ActiveModal,
+	pub modal_rev:       u64,
+	pub modal_input_seq: u64,
 
 	/// Paginated Names list (`Shift+F4`).
 	pub names:             PagedList<NameInfo>,
@@ -750,13 +674,13 @@ pub struct DisasmView {
 
 impl DisasmView {
 	/// Whether keyboard focus is currently inside this block.
-	pub fn holds_focus(&self, ui: &Ui<crate::view::Tern>) -> bool {
+	pub fn holds_focus(&self, ui: &Document) -> bool {
 		ui.focused()
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
 	/// Gives the disassembler workspace keyboard focus.
-	pub fn focus(&self, ui: &mut Ui<crate::view::Tern>) {
+	pub fn focus(&self, ui: &mut Document) {
 		ui.focus(self.root);
 	}
 

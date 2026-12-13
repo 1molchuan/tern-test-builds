@@ -19,6 +19,7 @@ impl Session {
 		client.scrollback(self.looks.scrollback);
 		client.lenses(self.settings.lenses_disabled.clone());
 		client.native_prompt(self.looks.native_prompt);
+		client.viewer_settings(crate::settings::viewer_projection(&self.settings).to_string());
 		client.prompt_config(self.looks.prompt.clone());
 		if self.looks.preview.is_some() {
 			client.prompt_preview(self.looks.preview.clone());
@@ -146,6 +147,16 @@ impl Session {
 		self.looks.native_prompt = on;
 		for client in self.clients() {
 			client.native_prompt(on);
+		}
+	}
+
+	/// Tells every host's daemon this window's own settings a plugin UI may
+	/// read ([`crate::settings::viewer_projection`]): the VMs it runs for
+	/// this window read them, not the host's.
+	pub(super) fn tell_viewer_settings(&self) {
+		let said = crate::settings::viewer_projection(&self.settings).to_string();
+		for client in self.clients() {
+			client.viewer_settings(said.clone());
 		}
 	}
 

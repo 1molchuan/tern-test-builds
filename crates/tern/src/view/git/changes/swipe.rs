@@ -9,15 +9,16 @@
 //! at once. Each action is also on the row: the trailing button stages, the
 //! long press opens the file's sheet with Stash and Discard.
 //!
-//! A vertical move is the list's: rows are `touch-action: pan-y`, so the
-//! engine pans the list then and the row only sees a cancel; a sideways
-//! move stays the row's.
+//! A vertical move is the list's: the engine's gesture arena gives the row
+//! only a sideways press past the slop, and only toward a side with actions
+//! (or back toward rest from an open side); anything else pans the list and
+//! the row sees a cancel.
 
 use stencil_git::ops::Op;
 use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};
+use stencil_ui::{Document, EventKind, NodeId, Tag, TimerId, css::Property as P, ui};
 
 use super::files::{ListKind, Sheet};
 use crate::view::{
@@ -25,8 +26,6 @@ use crate::view::{
 	touch::{self, Haptic},
 };
 
-/// How far the finger moves sideways before the row follows (px).
-const SLOP: f32 = 8.0;
 /// One revealed action's width (px).
 const ACTION: f32 = 88.0;
 /// The share of the row's width past which a swipe runs its action.
@@ -39,8 +38,6 @@ const SETTLE_MS: f64 = 350.0;
 pub struct Swipe {
 	/// The row (`.kp-row`).
 	row:      NodeId,
-	/// Its actions' layer, once it moved.
-	layer:    Option<NodeId>,
 	/// Its sheet.
 	sheet:    Sheet,
 	/// The row is in the staged list.
@@ -57,7 +54,7 @@ pub struct Swipe {
 	from:     f32,
 	/// The row's width.
 	width:    f32,
-	/// The finger moves the row (past the slop, sideways).
+	/// The finger moves the row (the arena gave it the press).
 	live:     bool,
 	/// The offset is past the full threshold.
 	past:     bool,
@@ -65,9 +62,27 @@ pub struct Swipe {
 	down:     bool,
 }
 
-/// Makes `row` (a working-tree file row of `kind` in `sheet`) swipeable.
+#[derive(Clone, Copy)]
+enum SwipeAction {
+	Stash,
+	Discard,
+}
+
+/// The actions live under the translated row, in its virtual slot. They
+/// belong to that keyed row, not to the next file that occupies the slot.
+struct Layer(NodeId);
+
+struct Settling(TimerId);
+
+pub(super) fn remove_layer(doc: &mut Document, slot: NodeId) {
+	if let Some(Layer(node)) = doc.take_state::<Layer>(slot) {
+		doc.remove(node);
+	}
+}
+
+/// Installed once, when a keyed working-tree file row mounts.
 pub fn attach(
-	app: &mut Tern,
+	doc: &mut Document,
 	sheet: Sheet,
 	row: NodeId,
 	kind: &ListKind,
@@ -76,19 +91,29 @@ pub fn attach(
 ) {
 	let staged = *kind == ListKind::Staged;
 	let path = path.to_owned();
-	app.ui
-		.on(row, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			if ev.button != stencil_ui::PointerButton::Primary {
-				return;
-			}
-			down(app, sheet, row, staged, conflict, &path, ev);
+	// Right stages or unstages; a conflict has no actions to its left.
+	doc.set_attr(row, "data-gesture-drag", if !staged && conflict { "right" } else { "x" });
+	doc.on(row, EventKind::PointerDown, move |doc, ev| {
+		if ev.button != stencil_ui::PointerButton::Primary {
+			return;
+		}
+		let point = Vec2::new(ev.x, ev.y);
+		let path = path.clone();
+		crate::view::defer(doc, move |app| {
+			down(app, sheet, row, staged, conflict, path, point);
 		});
-	app.ui
-		.on(row, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| moved(app, row, ev));
-	app.ui
-		.on(row, EventKind::PointerUp, move |app: &mut Tern, _| up(app, row));
-	app.ui
-		.on(row, EventKind::PointerCancel, move |app: &mut Tern, _| cancel(app, row));
+	});
+	doc.on(row, EventKind::PointerMove, move |doc, ev| {
+		let x = ev.x;
+		let won = doc.gesture_won(row);
+		crate::view::defer(doc, move |app| moved(app, row, x, won));
+	});
+	doc.on(row, EventKind::PointerUp, move |doc, _| {
+		crate::view::defer(doc, move |app| up(app, row));
+	});
+	doc.on(row, EventKind::PointerCancel, move |doc, _| {
+		crate::view::defer(doc, move |app| cancel(app, row));
+	});
 }
 
 /// A finger on a row: another row resting open closes; this one (open or
@@ -99,26 +124,39 @@ fn down(
 	row: NodeId,
 	staged: bool,
 	conflict: bool,
-	path: &str,
-	ev: &Event,
+	path: String,
+	start: Vec2,
 ) {
+	if !app.ui.contains(row) {
+		return;
+	}
+	let Some(slot) = app.ui.parent(row) else {
+		return;
+	};
+	if let Some(Settling(timer)) = app.ui.take_state::<Settling>(row) {
+		app.ui.cancel_timer_for(row, timer);
+		app.ui.remove_class(row, "kp-settle");
+		remove_layer(&mut app.ui, slot);
+		if app.git.changes.swallow == Some(row) {
+			app.git.changes.swallow = None;
+		}
+	}
 	let from = match app.git.changes.swipe.take() {
-		Some(s) if s.row == row && app.ui.contains(row) => s.dx,
+		Some(s) if s.row == row => s.dx,
 		Some(s) => {
 			close(app, s);
 			0.0
 		},
 		None => 0.0,
 	};
-	let width = app.ui.rect(row).w.max(1.0);
+	let width = app.ui.rect_now(row).raw().w.max(1.0);
 	app.git.changes.swipe = Some(Swipe {
 		row,
-		layer: None,
 		sheet,
 		staged,
 		conflict,
-		path: path.to_owned(),
-		start: Vec2::new(ev.x, ev.y),
+		path,
+		start,
 		dx: from,
 		from,
 		width,
@@ -128,20 +166,17 @@ fn down(
 	});
 }
 
-/// The finger moving: past the slop sideways the row follows it.
-fn moved(app: &mut Tern, row: NodeId, ev: &Event) {
-	let Some(mut s) = app
-		.git
-		.changes
-		.swipe
-		.take()
-		.filter(|s| s.row == row && s.down)
-	else {
+/// The finger moving: once the arena gave the row the press, it follows.
+fn moved(app: &mut Tern, row: NodeId, x: f32, won: bool) {
+	let Some(mut s) = app.git.changes.swipe.take_if(|s| s.row == row && s.down) else {
 		return;
 	};
-	let (mx, my) = (ev.x - s.start.x, ev.y - s.start.y);
+	if !app.ui.contains(row) {
+		return;
+	}
+	let mx = x - s.start.x;
 	if !s.live {
-		if mx.abs() < SLOP || mx.abs() < my.abs() {
+		if !won {
 			app.git.changes.swipe = Some(s);
 			return;
 		}
@@ -165,7 +200,7 @@ fn moved(app: &mut Tern, row: NodeId, ev: &Event) {
 			touch::haptic(app, Haptic::Medium);
 		}
 	}
-	layer(app, &mut s);
+	layer(app, &s);
 	app.ui
 		.style(row)
 		.set(P::Transform, stencil_ui::css::TransformFn::translate_x(s.dx));
@@ -173,61 +208,84 @@ fn moved(app: &mut Tern, row: NodeId, ev: &Event) {
 }
 
 /// Shows the actions under the row for the way it is swiped.
-fn layer(app: &mut Tern, s: &mut Swipe) {
+fn layer(app: &mut Tern, s: &Swipe) {
 	let lead = s.dx > 0.0;
 	let Some(slot) = app.ui.parent(s.row) else {
 		return;
 	};
-	let want = if lead { "kp-swl" } else { "kp-swt" };
-	if let Some(l) = s.layer.filter(|&l| app.ui.contains(l)) {
-		if app.ui.has_class(l, want) {
-			app.ui.toggle_class(l, "full", s.past);
+	let doc = &mut app.ui;
+	let row = s.row;
+	let node = if let Some(&Layer(node)) = doc.state::<Layer>(slot) {
+		if doc.has_class(node, "kp-swl") == lead {
+			doc.toggle_class(node, "full", s.past);
 			return;
 		}
-		app.ui.remove(l);
-	}
-	let (sheet, path) = (s.sheet, s.path.clone());
-	let ui = &mut app.ui;
-	let l = if lead {
-		let label = if s.staged {
-			tr!("git.changes_swipe.unstage")
-		} else if s.conflict {
-			tr!("git.changes_swipe.resolved")
-		} else {
-			tr!("git.changes_swipe.stage")
-		};
-		ui!(ui, slot => <div class="kp-swl" aria-hidden="true"><span class="kp-swa ok">{label}</span></div>).root
+		node
 	} else {
-		let r = ui!(ui, slot =>
-			<div class="kp-swt">
-				<button class="kp-swa more" tabindex="-1" on:click={move |app: &mut Tern, ev| {
-					ev.stop();
-					stash(app, sheet, &path);
-				}}><i:stash/>{tr!("git.changes_swipe.stash")}</button>
-			</div>
-		);
-		if !s.staged {
-			let path = s.path.clone();
-			ui!(ui, r.root =>
-				<button class="kp-swa bad" tabindex="-1" on:click={move |app: &mut Tern, ev| {
-					ev.stop();
-					discard(app, sheet, &path);
-				}}><i:trash/>{tr!("git.changes_swipe.discard")}</button>
-			);
-		}
-		r.root
+		let node = doc.create(Tag::Div);
+		// The row is the slot's keyed first child; its z-index keeps this
+		// absolutely positioned sibling behind it during a reveal.
+		doc.append(slot, node);
+		doc.set_state(slot, Layer(node));
+		doc.on_action::<SwipeAction>(node, move |doc, &action| {
+			crate::view::defer(doc, move |app| {
+				let Some(s) = app
+					.git
+					.changes
+					.swipe
+					.as_ref()
+					.filter(|s| s.row == row && !s.down && s.from < 0.0 && app.ui.contains(node))
+				else {
+					return;
+				};
+				let (sheet, path) = (s.sheet, s.path.clone());
+				match action {
+					SwipeAction::Stash => stash(app, sheet, &path),
+					SwipeAction::Discard => discard(app, sheet, &path),
+				}
+			});
+			true
+		});
+		node
 	};
-	ui.toggle_class(l, "full", s.past);
-	ui.insert_before(slot, l, Some(s.row));
-	s.layer = Some(l);
+	ui!(patch doc, node =>
+		<div class:kp-swl={lead} class:kp-swt={!lead} class:full={s.past}
+			aria-hidden={lead.then_some("true")}>
+			if lead {
+				<span class="kp-swa ok">
+					{if s.staged {
+						tr!("git.changes_swipe.unstage")
+					} else if s.conflict {
+						tr!("git.changes_swipe.resolved")
+					} else {
+						tr!("git.changes_swipe.stage")
+					}}
+				</span>
+			} else {
+				<button class="kp-swa more" tabindex="-1" on:click={|doc, ev| {
+					ev.stop();
+					doc.emit(ev.current, SwipeAction::Stash);
+				}}><i:stash/>{tr!("git.changes_swipe.stash")}</button>
+				if !s.staged {
+					<button class="kp-swa bad" tabindex="-1" on:click={|doc, ev| {
+						ev.stop();
+						doc.emit(ev.current, SwipeAction::Discard);
+					}}><i:trash/>{tr!("git.changes_swipe.discard")}</button>
+				}
+			}
+		</div>
+	);
 }
 
 /// The finger lifted: a swipe past the threshold runs its action; a left
 /// swipe past the reveal rests open; anything else settles back.
 fn up(app: &mut Tern, row: NodeId) {
-	let Some(mut s) = app.git.changes.swipe.take().filter(|s| s.row == row) else {
+	let Some(mut s) = app.git.changes.swipe.take_if(|s| s.row == row && s.down) else {
 		return;
 	};
+	if !app.ui.contains(row) {
+		return;
+	}
 	s.down = false;
 	if !s.live {
 		// A tap: an open row closes instead of opening the diff.
@@ -263,7 +321,8 @@ fn up(app: &mut Tern, row: NodeId) {
 
 /// The engine took the finger (the list pans): the row settles back.
 fn cancel(app: &mut Tern, row: NodeId) {
-	if let Some(s) = app.git.changes.swipe.take().filter(|s| s.row == row) {
+	if let Some(mut s) = app.git.changes.swipe.take_if(|s| s.row == row && s.down) {
+		s.down = false;
 		let to = if s.from < 0.0 { s.from } else { 0.0 };
 		settle(app, s, to);
 	}
@@ -287,20 +346,22 @@ fn settle(app: &mut Tern, mut s: Swipe, to: f32) {
 		app.git.changes.swipe = Some(s);
 		return;
 	}
-	let layer = s.layer;
-	// Swallow the click this lift sends.
+	// Swallow the click this lift sends. A new press cancels this cleanup
+	// before it can remove the next gesture's layer.
 	app.git.changes.swallow = Some(row);
-	app.ui.after(SETTLE_MS, move |app: &mut Tern| {
-		if let Some(l) = layer.filter(|&l| app.ui.contains(l)) {
-			app.ui.remove(l);
+	let timer = app.ui.after_for(row, SETTLE_MS, move |doc| {
+		let _ = doc.take_state::<Settling>(row);
+		if let Some(slot) = doc.parent(row) {
+			remove_layer(doc, slot);
 		}
-		if app.ui.contains(row) {
-			app.ui.remove_class(row, "kp-settle");
-		}
-		if app.git.changes.swallow == Some(row) {
-			app.git.changes.swallow = None;
-		}
+		doc.remove_class(row, "kp-settle");
+		crate::view::defer(doc, move |app| {
+			if app.git.changes.swallow == Some(row) {
+				app.git.changes.swallow = None;
+			}
+		});
 	});
+	app.ui.set_state(row, Settling(timer));
 }
 
 /// Closes swipe `s` (another row went down, or the list rebuilt).

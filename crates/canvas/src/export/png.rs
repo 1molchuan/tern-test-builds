@@ -1,6 +1,6 @@
 //! The PNG export: the SVG, its text already outlined so it needs no fonts,
-//! as a [`Picture`] the host draws on the GPU ([`stencil_ui::Ui::picture`]),
-//! and those pixels encoded.
+//! as a [`Picture`] the host draws on the GPU
+//! ([`stencil_ui::Document::picture_for`]), and those pixels encoded.
 
 use stencil_image::PremulBitmap;
 use stencil_media::Svg;

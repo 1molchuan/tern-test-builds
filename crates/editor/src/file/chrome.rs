@@ -5,7 +5,7 @@ use super::*;
 
 impl FileView {
 	/// Crumb `at` of the location (`button.ed-crumb`): what the host's
-	/// browser opens under ([`EditorHost::crumb`]); `None` past the folders.
+	/// browser opens under ([`EditorAction::Crumb`]); `None` past the folders.
 	pub fn crumb(&self, at: Crumb) -> Option<NodeId> {
 		match at {
 			Crumb::File => Some(self.head.loc_name),
@@ -15,62 +15,84 @@ impl FileView {
 
 	/// Puts `crumbs` in the location as folder crumbs (`.ed-step`: the
 	/// button and its chevron), all shown until the bar is fitted again.
-	pub(super) fn mount_crumbs<A: EditorHost>(&mut self, ui: &mut Ui<A>, crumbs: &[String]) {
-		let id = self.id;
+	pub(super) fn mount_crumbs(&mut self, ui: &mut UiDocument, crumbs: &[String]) {
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		enum CrumbKey {
+			Gap,
+			Step(usize),
+		}
+		let root = self.root;
 		let f = &mut self.head.fitting;
 		f.parts.steps.clear();
 		self.head.crumbs.clear();
-		let items = crumbs
-			.iter()
-			.map(|label| Breadcrumb {
-				label:      label.clone(),
-				selectable: true,
-				current:    false,
-				arrive:     false,
-			})
-			.collect();
-		Breadcrumbs::<A>::default().items(items).render_with(
-			ui,
+		ui.add_class(self.head.trail, "kit-breadcrumbs");
+		let rows = std::iter::once((self.head.trail, CrumbKey::Gap, String::new())).chain(
+			crumbs
+				.iter()
+				.enumerate()
+				.map(|(i, label)| (self.head.trail, CrumbKey::Step(i), label.clone())),
+		);
+		let out = std::cell::RefCell::new((NodeId::default(), Vec::new(), Vec::new()));
+		let patch_entry = |ui: &mut UiDocument, node: NodeId, key: &CrumbKey, label: &String| {
+			match *key {
+				CrumbKey::Gap => {
+					ui!(patch ui, node =>
+						<span class="ed-step ed-gap" aria-hidden="true">"…"<i:chev-r class="ed-sep"/></span>
+					);
+					out.borrow_mut().0 = node;
+				},
+				CrumbKey::Step(i) => {
+					let mut crumb = NodeId::default();
+					ui!(patch ui, node =>
+						<span class="ed-step">
+							<button ref={&mut crumb} class="ed-crumb" aria-haspopup="tree" aria-expanded="false"
+								on:pointerdown={|_, ev| ev.stop()}
+								on:click={move |ui, ev| ui.emit(root, EditorAction::Crumb { at: Crumb::Folder(i), node: ev.current })}>
+								{label.clone()}
+							</button>
+							<i:chev-r class="ed-sep"/>
+						</span>
+					);
+					let mut out = out.borrow_mut();
+					out.1.push(node);
+					out.2.push(crumb);
+				},
+			}
+		};
+		ui.reconcile_children(
 			self.head.trail,
-			|ui, parent, i, item| {
-				let r = ui!(ui, parent =>
-					<span class="ed-step">
-						<button ref=crumb class="ed-crumb" aria-haspopup="tree" aria-expanded="false"
-							on:pointerdown={|_app: &mut A, ev| ev.stop()}
-							on:click={move |app: &mut A, ev| app.crumb(id, Crumb::Folder(i), ev.current)}>
-							{item.label.clone()}
-						</button>
-						<i:chev-r class="ed-sep"/>
-					</span>
-				);
-				f.parts.steps.push(r.root);
-				self.head.crumbs.push(r.crumb);
+			rows,
+			|ui, _parent, key, label| {
+				let node = ui.create(stencil_ui::Tag::Span);
+				patch_entry(ui, node, key, label);
+				node
+			},
+			|ui, node, key, label| {
+				patch_entry(ui, node, key, label);
 			},
 		);
-		let gap = ui!(ui, self.head.trail =>
-			<span class="ed-step ed-gap" aria-hidden="true">"…"<i:chev-r class="ed-sep"/></span>
-		)
-		.root;
-		ui.insert_before(self.head.trail, gap, f.parts.steps.first().copied());
+		let (gap, steps, crumb_nodes) = out.into_inner();
 		f.parts.gap = gap;
+		f.parts.steps = steps;
+		self.head.crumbs = crumb_nodes;
 		f.trail = fit::Trail::all(crumbs.len());
 	}
 
 	/// Whether the location field is being edited.
-	pub fn editing_location<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn editing_location(&self, ui: &UiDocument) -> bool {
 		ui.focused() == Some(self.head.loc_in)
 	}
 
 	/// Gives the location field keyboard focus with its text selected (the
 	/// app's ⌘L); in Rules mode the rules view's "check a path" field takes
 	/// it instead.
-	pub fn focus_location<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn focus_location(&self, ui: &mut UiDocument) {
 		if self.mode == Mode::Rules
 			&& self
 				.views
 				.data
-				.as_ref()
-				.is_some_and(|data| data.focus_check(ui))
+				.and_then(|h| h.with(ui, |ui, data| data.focus_check(ui)))
+				.unwrap_or(false)
 		{
 			return;
 		}
@@ -83,7 +105,7 @@ impl FileView {
 
 	/// Gives the location field focus holding `:` (⌃G: type a line, or
 	/// `line:col`).
-	pub fn focus_goto<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn focus_goto(&self, ui: &mut UiDocument) {
 		ui.add_class(self.head.bar, "loc-edit");
 		ui.set_input_value(self.head.loc_in, ":");
 		ui.focus(self.head.loc_in);
@@ -91,13 +113,12 @@ impl FileView {
 	}
 
 	/// Flashes the read-only lock (typing into a read-only file).
-	pub fn flash_lock<A: stencil_ui::HasUi>(&self, ui: &mut Ui<A>) {
+	pub fn flash_lock(&self, ui: &mut UiDocument) {
 		let chips: Vec<NodeId> = ui.children(self.head.chips).to_vec();
 		let lock = chips.into_iter().find(|&c| ui.has_class(c, "lock"));
 		if let Some(lock) = lock {
 			ui.add_class(lock, "flash");
-			ui.after(500.0, move |app: &mut A| {
-				let ui = app.ui();
+			ui.after_for(self.root, 500.0, move |ui| {
 				if ui.contains(lock) {
 					ui.remove_class(lock, "flash");
 				}
@@ -108,7 +129,7 @@ impl FileView {
 	/// Shows `status`: toolbar, chips, bars, cards and the load hairline
 	/// (only what changed since the last call). `now` is the app's clock
 	/// (ms) for the skeleton delay and the chip's fade.
-	pub fn status<A: EditorHost>(&mut self, ui: &mut Ui<A>, status: &Status, now: f64) {
+	pub fn status(&mut self, ui: &mut UiDocument, status: &Status, now: f64) {
 		if self.disk.shown.as_ref() == Some(status) {
 			// The keyboard may have come or gone.
 			self.sync_touch(ui);
@@ -237,32 +258,51 @@ impl FileView {
 	/// frames, background measurements) and the block's own timers (the
 	/// skeleton's delay, the updated chip's fade, the SVG redraw); returns
 	/// whether frames are needed. `window`: the window has focus.
-	pub fn tick<A: EditorHost>(
+	pub fn tick(ui: &mut UiDocument, root: NodeId, now: f64, window: bool) -> bool {
+		FileHandle::from_root(root).tick(ui, now, window)
+	}
+
+	pub(crate) fn tick_with(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut UiDocument,
 		doc: Option<&mut Document>,
 		now: f64,
 		window: bool,
 	) -> bool {
 		let _span = tracing::trace_span!("file_tick").entered();
+		if ui
+			.context::<EditorPolicy>(self.root)
+			.is_some_and(|p| p.waker.is_some())
+		{
+			self.waker = policy_waker(ui, self.root);
+		}
 		let mut more = false;
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
+		let mut md_out = None;
 		if let Some(doc) = doc {
 			// A place waiting for the code view's first layout.
 			if self.fed.pending_anchor.is_some() && text {
 				self.show(ui, Some(doc));
 				more |= self.fed.pending_anchor.is_some();
 			}
-			if let Some(code) = self.views.code.as_mut().filter(|_| text) {
-				more |= code.tick(ui, doc, now, window);
+			if let Some(code) = self.views.code.filter(|_| text) {
+				more |= code
+					.with_data(ui, doc, |ui, c, d| c.tick(ui, d, now, window))
+					.unwrap_or(false);
 			}
 			if let Some(md) = self
 				.views
 				.markdown
-				.as_mut()
 				.filter(|_| self.mode == Mode::Rendered && self.kind != Kind::Markup)
 			{
-				more |= md.tick(ui, doc, now);
+				let mut out = Vec::new();
+				let md_more = md
+					.with_view(ui, |ui, ed| ed.tick(ui, doc, now, &mut out))
+					.unwrap_or(false);
+				more |= md_more;
+				if !out.is_empty() {
+					md_out = Some((md.root(), out));
+				}
 			}
 			self.sync_git_chip(ui);
 			if let Some(since) = self.fed.svg_since {
@@ -295,9 +335,14 @@ impl FileView {
 		} else {
 			self.tick_data(ui, None);
 		}
-		more |= media::tick(ui, &mut [&mut self.views.media], now);
-		if let Some(hex) = self.views.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
-			more |= hex.tick(ui, now, window);
+		if let Some((md_root, out)) = md_out {
+			crate::markdown::report(ui, md_root, out);
+		}
+		more |= crate::media::tick(ui, &mut [&mut self.views.media], now);
+		if let Some(hex) = self.views.hex.filter(|_| self.mode == Mode::Hex) {
+			more |= hex
+				.with(ui, |ui, h| h.tick(ui, now, window))
+				.unwrap_or(false);
 		}
 		if let Some(docx) = self
 			.views
@@ -315,48 +360,28 @@ impl FileView {
 		{
 			more |= markup.tick(ui);
 		}
-		if let Some(pdf) = self.views.pdf.as_mut().filter(|_| self.mode == Mode::Pdf) {
-			more |= pdf.tick(ui, now);
+		if let Some(pdf) = self.views.pdf.filter(|_| self.mode == Mode::Pdf) {
+			more |= pdf.with(ui, |ui, p| p.tick(ui, now)).unwrap_or(false);
 		}
-		if let Some(slides) = self
-			.views
-			.slides
-			.as_mut()
-			.filter(|_| self.mode == Mode::Slides)
-		{
-			more |= slides.tick(ui);
+		if let Some(slides) = self.views.slides.filter(|_| self.mode == Mode::Slides) {
+			more |= slides.with(ui, |ui, s| s.tick(ui)).unwrap_or(false);
 		}
-		if let Some(archive) = self
-			.views
-			.archive
-			.as_mut()
-			.filter(|_| self.mode == Mode::Archive)
-		{
-			more |= archive.tick(ui);
+		if let Some(archive) = self.views.archive.filter(|_| self.mode == Mode::Archive) {
+			more |= archive.with(ui, |ui, a| a.tick(ui)).unwrap_or(false);
 		}
 		if let Some(font) = self.views.font.as_mut().filter(|_| self.mode == Mode::Font) {
 			more |= font.tick(ui);
 		}
-		if let Some(audio) = self
-			.views
-			.audio
-			.as_mut()
-			.filter(|_| self.mode == Mode::Audio)
-		{
+		if let Some(audio) = self.views.audio.filter(|_| self.mode == Mode::Audio) {
 			more |= audio.tick(ui, now);
 		}
-		if let Some(video) = self
-			.views
-			.video
-			.as_mut()
-			.filter(|_| self.mode == Mode::Video)
-		{
+		if let Some(video) = self.views.video.filter(|_| self.mode == Mode::Video) {
 			more |= video.tick(ui, now);
 		}
 		more |= self.tick_facts(ui);
 		self.sync_external(ui);
-		if let Some(compare) = self.views.compare.as_mut() {
-			more |= compare.tick(ui);
+		if let Some(compare) = self.views.compare {
+			more |= compare.with(ui, |ui, c| c.tick(ui)).unwrap_or(false);
 		}
 		more |= self.tick_disk_card(ui);
 		if let Some(at) = self.disk.opening {
@@ -386,35 +411,29 @@ impl FileView {
 	/// ([`crate::markdown::MarkdownEditor::fit`]), and the toolbar gives
 	/// way to the room this frame leaves it. Every host calls it each
 	/// frame it calls [`Self::tick`], which forces no layout of its own.
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
+	pub fn fit(&mut self, ui: &mut UiDocument, doc: Option<&Document>) {
 		if let (Some(md), Some(doc)) = (
 			self
 				.views
 				.markdown
-				.as_mut()
 				.filter(|_| self.mode == Mode::Rendered && self.kind != Kind::Markup),
 			doc,
 		) {
-			md.fit(ui, doc);
+			md.with_view(ui, |ui, md| md.fit(ui, doc));
 		}
-		if let Some(pdf) = self.views.pdf.as_mut().filter(|_| self.mode == Mode::Pdf) {
-			pdf.fit(ui);
+		if let Some(pdf) = self.views.pdf.filter(|_| self.mode == Mode::Pdf) {
+			pdf.with(ui, |ui, p| p.fit(ui));
 		}
-		if let Some(slides) = self
-			.views
-			.slides
-			.as_mut()
-			.filter(|_| self.mode == Mode::Slides)
-		{
-			slides.fit(ui);
+		if let Some(slides) = self.views.slides.filter(|_| self.mode == Mode::Slides) {
+			slides.with(ui, |ui, s| s.fit(ui));
 		}
 		self.fit_bar(ui);
 	}
 
 	/// Relabels the mode control's tooltips from the host's current
-	/// [`EditorHost::mode_keys`]. The app calls this after its keymap
+	/// [`EditorPolicy::mode_keys`]. The app calls this after its keymap
 	/// changes, so a rebind shows at once instead of at the next mount.
-	pub fn refresh_keys<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	pub fn refresh_keys(&mut self, ui: &mut UiDocument) {
 		self.apply_chrome(ui);
 	}
 
@@ -423,7 +442,13 @@ impl FileView {
 	/// the mode control (rebuilt when its options or the host's mode keys
 	/// differ; else only its selection moves). A no-op while the spec and
 	/// keys are the ones applied.
-	pub(super) fn apply_chrome<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn apply_chrome(&mut self, ui: &mut UiDocument) {
+		if ui
+			.context::<EditorPolicy>(self.root)
+			.is_some_and(|p| p.waker.is_some())
+		{
+			self.waker = policy_waker(ui, self.root);
+		}
 		let mut spec = chrome(self.kind, self.mode, self.rendered);
 		if matches!(self.kind, Kind::Model | Kind::Markup) && self.fed.binary {
 			// A binary model or compressed markup file has no text buffer to show.
@@ -458,57 +483,65 @@ impl FileView {
 				_ => {},
 			}
 		}
-		if self.has_external_facts() {
+		if self.has_external_facts(ui) {
 			spec.tools = true;
 		}
 		// The host's mode keys switch the view's own modes, not to its table.
 		let keys = if spec.modes.contains(&Mode::Table) {
-			String::new()
+			""
 		} else {
-			A::mode_keys()
+			ui.context::<EditorPolicy>(self.root)
+				.map_or("⌘E", |p| p.mode_keys.as_str())
 		};
 		let old = self.head.chrome.replace(spec);
-		let keys_old = std::mem::replace(&mut self.head.mode_keys, keys.clone());
-		if old == Some(spec) && keys_old == keys {
+		let keys_changed = self.head.mode_keys != keys;
+		if keys_changed {
+			keys.clone_into(&mut self.head.mode_keys);
+		} else if old == Some(spec) {
 			return;
 		}
 		ui.set_attr(self.root, "data-kind", kind_name(spec.kind));
 		ui.set_attr(self.root, "data-mode", spec.mode.name());
 		ui.toggle_class(self.head.tools, "ed-off", !spec.tools);
 		self.head.fitting.widths = None;
-		self.sync_mode_toggle(ui, spec, &keys);
+		self.sync_mode_toggle(ui, spec, &self.head.mode_keys);
 		if let (Some(old), Some(seg)) = (old, self.head.seg)
 			&& old.modes == spec.modes
-			&& keys_old == keys
+			&& !keys_changed
 		{
 			seg.set_value(ui, spec.mode.name());
 			return;
 		}
-		self.head.seg = None;
-		ui.clear_children(self.head.modes);
+		if let Some(old_seg) = self.head.seg.take() {
+			ui.remove(old_seg.root);
+		}
 		if spec.modes.is_empty() {
 			return;
 		}
-		let id = self.id;
-		let mut seg = Segmented::<A>::default().value(spec.mode.name()).on_change(
-			move |app: &mut A, value: &str| {
-				if let Some(mode) = Mode::parse(value) {
-					app.mode(id, mode);
-				}
-			},
-		);
+		let root = self.root;
+		let mut seg = Segmented::<()>::default().value(spec.mode.name());
 		for &mode in spec.modes {
 			seg = if self.touch.on {
 				// A thumb reads words: Preview | Source, Picture | Source.
 				seg.option(mode.name(), touch_label(spec.kind, mode))
 			} else {
-				let title = mode_title(&mode_label(spec.kind, mode), &keys);
+				let title = mode_title(&mode_label(spec.kind, mode), &self.head.mode_keys);
 				seg.icon_option(mode.name(), mode_icon(spec.kind, mode), title)
 			};
 		}
-		let handle = seg.mount(ui, self.head.modes);
+		let seg_root = ui.mount_component::<Segmented<()>>(self.head.modes, seg);
+		let thumb = ui.children(seg_root)[0];
+		let handle = SegmentedHandle { root: seg_root, thumb };
 		ui.add_class(handle.root, "mode-seg");
 		ui.set_attr(handle.root, "aria-label", tr!("file_toolbar.view"));
+		ui.on_action::<stencil_kit::SegmentedAction>(seg_root, move |ui, action| {
+			let stencil_kit::SegmentedAction::Select(value) = action;
+			let Some(mode) = Mode::parse(value) else {
+				return false;
+			};
+			ui.emit(root, EditorAction::Mode(mode));
+			true
+		});
 		self.head.seg = Some(handle);
 	}
 
@@ -516,28 +549,34 @@ impl FileView {
 	/// not shown (`Show Source`, with the host's keys appended by
 	/// [`mode_title`]), shown instead of the control when the block is
 	/// narrow ([`fit::Step::Compact`]).
-	pub(super) fn sync_mode_toggle<A: EditorHost>(&self, ui: &mut Ui<A>, spec: Chrome, keys: &str) {
-		ui.clear_children(self.head.mode_t);
-		let Some(&next) = spec.modes.iter().find(|&&m| m != spec.mode) else {
-			return;
-		};
-		let id = self.id;
-		let label = show_mode_label(spec.kind, next);
-		let title = mode_title(&label, keys);
-		let r = ui!(ui, self.head.mode_t =>
-			<button class="icon-btn" title={title} aria-label={label}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| app.mode(id, next)}/>
+	pub(super) fn sync_mode_toggle(&self, ui: &mut UiDocument, spec: Chrome, keys: &str) {
+		let root = self.root;
+		let next = spec
+			.modes
+			.iter()
+			.copied()
+			.find(|&m| m != spec.mode)
+			.map(|mode| {
+				let label = show_mode_label(spec.kind, mode);
+				let title = mode_title(&label, keys);
+				(mode, label, title, mode_icon(spec.kind, mode))
+			});
+		ui!(patch ui, self.head.mode_t =>
+			<span class="ed-mode-t">
+				if let Some((next, label, title, ic)) = next {
+					<button class="icon-btn" title={title} aria-label={label}
+						on:pointerdown={|_, ev| ev.stop()}
+						on:click={move |ui, _| { ui.emit(root, EditorAction::Mode(next)); }}>
+						<i:{ic}/>
+					</button>
+				}
+			</span>
 		);
-		Component::<A>::mount(mode_icon(spec.kind, next), ui, r.root);
 	}
 
 	/// Syncs the card (skeleton, failure, metadata) and the load hairline.
-	pub(super) fn sync_load<A: EditorHost>(&mut self, ui: &mut Ui<A>, status: &Status, now: f64) {
-		ui.clear_children(self.frame.card);
+	pub(super) fn sync_load(&mut self, ui: &mut UiDocument, status: &Status, now: f64) {
 		ui.remove_class(self.frame.card, "skeleton-on");
-		ui.remove_class(self.frame.card, "skeleton");
-		let id = self.id;
 		let (width, busy) = match status.load {
 			Load::Opening => (0.0, true),
 			Load::Loading { done, total } if total > 0 => {
@@ -553,61 +592,24 @@ impl FileView {
 		let width = Length::Percent(width as f32);
 		ui.style(self.frame.prog).set(P::Width, width);
 		ui.toggle_class(self.root, "loading", busy && self.shows_skeleton());
+		let mut content = CardContent::Empty;
 		match &status.load {
 			Load::Opening | Load::Loading { .. } if self.shows_skeleton() => {
 				// Skeleton rows at the text's rhythm, shown only past the
 				// delay so quick loads never flash it.
-				ui.add_class(self.frame.card, "skeleton");
 				self.disk.opening = Some(now);
-				let widths = [62.0, 48.0, 71.0, 35.0, 0.0, 58.0, 44.0, 66.0, 27.0, 53.0, 0.0, 40.0];
-				for w in widths {
-					let row = ui!(ui, self.frame.card => <div class="ed-skel"/>).root;
-					ui.style(row).var("--w", Length::Percent(w));
-				}
+				content = CardContent::Skeleton;
 			},
 			Load::Failed(failure) => {
 				self.disk.opening = None;
-				let (title, action) = failure_text(failure, &status.path);
-				// Not found: the title names the file and the location (or the
-				// peek's header) names where, abbreviated; the raw canonical path
-				// would only repeat it as a debug string.
-				let detail = (failure.kind != FailureKind::NotFound).then(|| failure.detail.clone());
-				let r = ui!(ui, self.frame.card =>
-					<div class="ed-err" role="alert">
-						<span class="ed-err-ic"><i:warn/></span>
-						<div class="ed-err-t">{title}</div>
-						<div ref=row class="ed-err-row"/>
-					</div>
-				);
-				if let Some(detail) = detail {
-					let sub = ui!(ui, r.root => <div class="ed-err-s">{detail}</div>).root;
-					ui.insert_before(r.root, sub, Some(r.row));
-				}
-				for (label, action, quiet) in action {
-					// A phone opens elsewhere through the share sheet, and has no
-					// Finder to reveal in.
-					let (label, action) = match action {
-						FileAction::OpenOutside if self.touch.on => {
-							(tr!("file_actions.open_in"), FileAction::Share)
-						},
-						action => (label, action),
-					};
-					if self.touch.on && action == FileAction::Reveal {
-						continue;
-					}
-					let b = ui!(ui, r.row =>
-						<button class="btn sm" class:quiet={quiet} on:click={move |app: &mut A, _| app.action(id, action)}>{label}</button>
-					)
-					.root;
-					let _ = b;
-				}
+				content = CardContent::Failed(failure, &status.path);
 			},
 			Load::Ready
 				if matches!(self.kind, Kind::External | Kind::Unsupported)
 					&& self.mode == Mode::Card =>
 			{
 				self.disk.opening = None;
-				self.metadata_card(ui, status, None);
+				content = CardContent::Metadata { status, reason: None };
 			},
 			Load::Ready if self.mode == Mode::External => {
 				self.disk.opening = None;
@@ -615,16 +617,16 @@ impl FileView {
 					.views
 					.media
 					.external()
-					.and_then(ExternalView::unavailable)
+					.and_then(|h| h.get(ui)?.unavailable())
+					.map(str::to_owned)
 				{
-					let reason = reason.to_owned();
-					self.metadata_card(ui, status, Some(&reason));
+					self.render_card(ui, CardContent::Metadata { status, reason: Some(&reason) });
+					return;
 				}
 			},
 			_ => self.disk.opening = None,
 		}
-		let shown = !ui.children(self.frame.card).is_empty();
-		ui.toggle_class(self.frame.card, "on", shown);
+		self.render_card(ui, content);
 	}
 
 	/// Whether the loading state shows skeleton rows (text) rather than a
@@ -633,15 +635,78 @@ impl FileView {
 		self.mode.is_text() || matches!(self.mode, Mode::Hex)
 	}
 
+	/// Renders the card container (`Empty`, `Skeleton`, `Failed`, or
+	/// `Metadata`).
+	pub(super) fn render_card(&self, ui: &mut UiDocument, content: CardContent<'_>) {
+		const WIDTHS: [f32; 12] =
+			[62.0, 48.0, 71.0, 35.0, 0.0, 58.0, 44.0, 66.0, 27.0, 53.0, 0.0, 40.0];
+		let root = self.root;
+		let skeleton = matches!(content, CardContent::Skeleton);
+		let shown = !matches!(content, CardContent::Empty);
+		let failed = if let CardContent::Failed(failure, path) = content {
+			let (title, actions) = failure_text(failure, path);
+			let detail = (failure.kind != FailureKind::NotFound).then_some(failure.detail.as_str());
+			let buttons = actions
+				.into_iter()
+				.filter_map(|(label, action, quiet)| match action {
+					FileAction::OpenOutside if self.touch.on => {
+						Some((tr!("file_actions.open_in"), FileAction::Share, quiet))
+					},
+					FileAction::Reveal if self.touch.on => None,
+					_ => Some((label, action, quiet)),
+				});
+			Some((title, detail, buttons))
+		} else {
+			None
+		};
+		let mut metadata = NodeId::default();
+		ui!(patch ui, self.frame.card =>
+			<div class="ed-card" class:on={shown} class:skeleton={skeleton}>
+				if skeleton {
+					for i in 0..WIDTHS.len(), key = i {
+						<div class="ed-skel"/>
+					}
+				} else if let Some((title, detail, buttons)) = failed {
+					<div class="ed-err" role="alert">
+						<span class="ed-err-ic"><i:warn/></span>
+						<div class="ed-err-t">{title}</div>
+						if let Some(detail) = detail {
+							<div class="ed-err-s">{detail}</div>
+						}
+						<div class="ed-err-row">
+							for (i, (label, action, quiet)) in buttons.enumerate(), key = i {
+								<button class="btn sm" class:quiet={quiet}
+									on:click={move |ui, _| ui.emit(root, EditorAction::File(action))}>
+									{label}
+								</button>
+							}
+						</div>
+					</div>
+				} else if let CardContent::Metadata { .. } = content {
+					<div ref={&mut metadata} class="ed-meta"/>
+				}
+			</div>
+		);
+		if skeleton {
+			for (i, w) in WIDTHS.into_iter().enumerate() {
+				let row = ui.children(self.frame.card)[i];
+				ui.style(row).var("--w", Length::Percent(w));
+			}
+		} else if let CardContent::Metadata { status, reason } = content {
+			self.render_metadata_card(ui, metadata, status, reason);
+		}
+	}
+
 	/// The metadata card of a file no view here shows (`reason`: why the
 	/// platform's reader or player cannot show it here).
-	pub(super) fn metadata_card<A: EditorHost>(
+	fn render_metadata_card(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut UiDocument,
+		metadata: NodeId,
 		status: &Status,
 		reason: Option<&str>,
 	) {
-		let id = self.id;
+		let root = self.root;
 		let path = Path::new(&status.path);
 		let name = path
 			.file_name()
@@ -670,82 +735,66 @@ impl FileView {
 				None => tr!("file_metadata.no_preview"),
 			},
 		};
-		let card = if self.touch.on {
-			// A phone has no default app or Finder: the share sheet's Open in…
-			// and the bytes.
-			let r = ui!(ui, self.frame.card =>
-				<div class="ed-meta">
-					<div ref=title class="ed-meta-t">{name}</div>
-					<dl ref=dl class="ed-meta-dl"/>
-					<div ref=note_el class="ed-meta-note">{note}</div>
-					<div class="ed-err-row">
-						<button class="btn ed-ph-open tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}>{tr!("file_actions.open_in")}</button>
-						<button class="btn quiet tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
-					</div>
-				</div>
-			);
-			(r.root, r.title, r.dl, r.note_el)
-		} else if A::OPENS_DISASSEMBLER
+		let opens_disassembler = ui
+			.context::<EditorPolicy>(root)
+			.is_some_and(|p| p.opens_disassembler);
+		let disasm = !self.touch.on
+			&& opens_disassembler
 			&& self.kind == Kind::Unsupported
-			&& sheet.is_some_and(|s| s.executable)
-		{
-			let r = ui!(ui, self.frame.card =>
-				<div class="ed-meta">
-					<div ref=title class="ed-meta-t">{name}</div>
-					<dl ref=dl class="ed-meta-dl"/>
-					<div ref=note_el class="ed-meta-note">{note}</div>
+			&& sheet.is_some_and(|s| s.executable);
+		let preview = sheet.and_then(|s| s.text_preview.as_deref());
+		let cover_art = self.facts.cover;
+		let mut cover_node = NodeId::default();
+		let mut dl = NodeId::default();
+		ui!(patch ui, metadata =>
+			<div class="ed-meta">
+				if cover_art.is_some() {
+					<div ref={&mut cover_node} class="ed-meta-cover"/>
+				} else {
+					<span class="ed-meta-ic"><i:file/></span>
+				}
+				<div class="ed-meta-t">{name}</div>
+				<dl ref={&mut dl} class="ed-meta-dl"/>
+				if let Some(preview) = preview {
+					<pre class="ed-meta-pre">{preview.to_owned()}</pre>
+				}
+				<div class="ed-meta-note">{note}</div>
+				if self.touch.on {
 					<div class="ed-err-row">
-						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenInDisassembler)}>{"Open in Disassembler"}</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>{tr!("file_actions.open_in_default_app")}</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>{tr!("file_actions.reveal")}</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
+						<button class="btn ed-ph-open tp-press tp-btn" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Share))}>{tr!("file_actions.open_in")}</button>
+						<button class="btn quiet tp-press tp-btn" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::ViewAsHex))}>{tr!("file_actions.view_as_hex")}</button>
 					</div>
-				</div>
-			);
-			(r.root, r.title, r.dl, r.note_el)
-		} else {
-			let r = ui!(ui, self.frame.card =>
-				<div class="ed-meta">
-					<div ref=title class="ed-meta-t">{name}</div>
-					<dl ref=dl class="ed-meta-dl"/>
-					<div ref=note_el class="ed-meta-note">{note}</div>
+				} else if disasm {
 					<div class="ed-err-row">
-						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>{tr!("file_actions.open_in_default_app")}</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>{tr!("file_actions.reveal")}</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
+						<button class="btn sm" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::OpenInDisassembler))}>{"Open in Disassembler"}</button>
+						<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::OpenOutside))}>{tr!("file_actions.open_in_default_app")}</button>
+						<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Reveal))}>{tr!("file_actions.reveal")}</button>
+						<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::ViewAsHex))}>{tr!("file_actions.view_as_hex")}</button>
 					</div>
-				</div>
-			);
-			(r.root, r.title, r.dl, r.note_el)
-		};
-		let (root, title, dl, note_el) = card;
-		if let Some((key, size)) = self.facts.cover {
-			let cover = ui!(ui, root => <div class="ed-meta-cover"/>).root;
-			ui.set_painted(cover, crate::facts::CoverPaint { key, size });
-			ui.insert_before(root, cover, Some(title));
-		} else {
-			let icon = ui!(ui, root => <span class="ed-meta-ic"><i:file/></span>).root;
-			ui.insert_before(root, icon, Some(title));
+				} else {
+					<div class="ed-err-row">
+						<button class="btn sm" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::OpenOutside))}>{tr!("file_actions.open_in_default_app")}</button>
+						<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Reveal))}>{tr!("file_actions.reveal")}</button>
+						<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::ViewAsHex))}>{tr!("file_actions.view_as_hex")}</button>
+					</div>
+				}
+			</div>
+		);
+		if let Some((key, size)) = cover_art {
+			ui.set_painted(cover_node, crate::facts::CoverPaint { key, size });
 		}
-		for row in rows {
-			ui!(ui, dl => <dt>{row.label}</dt>);
-			ui!(ui, dl => <dd>{row.value}</dd>);
-		}
-		if let Some(preview) = sheet.and_then(|s| s.text_preview.as_deref()) {
-			let pre = ui!(ui, root => <pre class="ed-meta-pre">{preview.to_owned()}</pre>).root;
-			ui.insert_before(root, pre, Some(note_el));
-		}
+		patch_dl_rows(ui, dl, rows.iter().map(|r| (r.label.as_str(), r.value.as_str())));
 	}
 
 	/// Whether External, Audio or Video mode is actively showing media and has
 	/// extracted facts to offer behind its toolbar `ⓘ` button.
-	pub(super) fn has_external_facts(&self) -> bool {
+	pub(super) fn has_external_facts(&self, ui: &UiDocument) -> bool {
 		let active = match self.mode {
 			Mode::External => self
 				.views
 				.media
 				.external()
-				.and_then(ExternalView::unavailable)
+				.and_then(|h| h.get(ui)?.unavailable())
 				.is_none(),
 			Mode::Audio | Mode::Video => true,
 			_ => false,
@@ -837,7 +886,7 @@ impl FileView {
 
 	/// Drains the background facts worker, uploading cover art and updating the
 	/// metadata card and External `ⓘ` button when facts arrive.
-	pub(super) fn tick_facts<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(super) fn tick_facts(&mut self, ui: &mut UiDocument) -> bool {
 		let Some(handle) = &self.facts.handle else {
 			return false;
 		};
@@ -866,16 +915,16 @@ impl FileView {
 	}
 
 	/// Applies a finished [`crate::facts::FactsOutput`] to the view.
-	pub(super) fn apply_facts_output<A: EditorHost>(
+	pub(super) fn apply_facts_output(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut UiDocument,
 		output: crate::facts::FactsOutput,
 	) {
 		if let Some((old_key, _)) = self.facts.cover.take() {
-			ui.remove_image(old_key);
+			ui.release_image_for(self.root, old_key);
 		}
 		if let Some(bmp) = output.cover {
-			let key = ui.add_mipmapped_image(gfx::ImageData {
+			let key = ui.add_mipmapped_image_for(self.root, gfx::ImageData {
 				width:  bmp.width,
 				height: bmp.height,
 				format: gfx::ImageFormat::Rgba8Premul,
@@ -889,7 +938,7 @@ impl FileView {
 	}
 
 	/// Refreshes the metadata card (if shown) and the External `ⓘ` button.
-	fn refresh_facts_ui<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn refresh_facts_ui(&mut self, ui: &mut UiDocument) {
 		if let Some(status) = self.disk.shown.clone()
 			&& status.load == Load::Ready
 		{
@@ -901,15 +950,15 @@ impl FileView {
 						.views
 						.media
 						.external()
-						.and_then(ExternalView::unavailable)
+						.and_then(|h| h.get(ui)?.unavailable())
 						.map(str::to_owned)
 				})
 				.flatten();
 			if card_mode || unavail.is_some() {
-				ui.clear_children(self.frame.card);
-				self.metadata_card(ui, &status, unavail.as_deref());
-				let shown = !ui.children(self.frame.card).is_empty();
-				ui.toggle_class(self.frame.card, "on", shown);
+				self.render_card(ui, CardContent::Metadata {
+					status: &status,
+					reason: unavail.as_deref(),
+				});
 			}
 		}
 		self.sync_facts_info_btn(ui);
@@ -917,19 +966,19 @@ impl FileView {
 	}
 
 	/// Shows or hides the External `ⓘ` toolbar button in `self.head.tools`.
-	pub(super) fn sync_facts_info_btn<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		if self.has_external_facts() {
-			let id = self.id;
+	pub(super) fn sync_facts_info_btn(&mut self, ui: &mut UiDocument) {
+		if self.has_external_facts(ui) {
+			let root = self.root;
 			let btn = *self.facts.info_btn.get_or_insert_with(|| {
 				let btn = IconButton::default()
 					.icon(Icon::Info)
 					.title(tr!("media_common.info_hint"))
-					.mount(ui, self.head.tools);
+					.mount_in(ui, self.head.tools);
 				ui.add_class(btn, "ed-info-btn");
 				ui.set_attr(btn, "aria-expanded", "false");
-				ui.on(btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-				ui.on(btn, EventKind::Click, move |app: &mut A, _| {
-					toggle_facts_popover(app, id);
+				ui.on(btn, EventKind::PointerDown, |_, ev| ev.stop());
+				ui.on(btn, EventKind::Click, move |ui, _| {
+					toggle_facts_popover(ui, root);
 				});
 				self.head.fitting.widths = None;
 				btn
@@ -944,10 +993,10 @@ impl FileView {
 	}
 
 	/// Opens or closes the External `ⓘ` facts popover; returns `(popover,
-	/// button)` when opened so the caller can register light-dismiss.
-	pub(super) fn toggle_facts_info<A: 'static>(
+	/// button)` when opened so the caller can register top-layer light-dismiss.
+	pub(super) fn toggle_facts_info(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut UiDocument,
 	) -> Option<(NodeId, Option<NodeId>)> {
 		if self.facts.popover.is_some() {
 			self.close_facts_info(ui);
@@ -958,34 +1007,45 @@ impl FileView {
 		let title = Path::new(&path)
 			.file_name()
 			.map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
-		let r = ui!(ui, self.frame.body =>
+		let pop = ui.create(stencil_ui::Tag::Div);
+		ui.append(self.frame.body, pop);
+		let mut cover = NodeId::default();
+		let mut dl = NodeId::default();
+		let cover_art = self.facts.cover;
+		ui!(patch ui, pop =>
 			<div class="ed-info ed-facts-info" role="dialog" aria-label={tr!("file_metadata.info_dialog")}>
+				if cover_art.is_some() {
+					<div ref={&mut cover} class="ed-meta-cover"/>
+				}
 				<div class="ed-info-t">{title}</div>
-				<dl ref=dl class="ed-info-dl"/>
+				<dl ref={&mut dl} class="ed-info-dl"/>
 			</div>
 		);
-		if let Some((key, size)) = self.facts.cover {
-			let cover = ui!(ui, r.root => <div class="ed-meta-cover"/>).root;
+		if let Some((key, size)) = cover_art {
 			ui.set_painted(cover, crate::facts::CoverPaint { key, size });
-			ui.insert_before(r.root, cover, Some(r.dl));
 		}
-		for row in &sheet.rows {
-			ui!(ui, r.dl => <dt>{row.label.clone()}</dt>);
-			ui!(ui, r.dl => <dd>{row.value.clone()}</dd>);
-		}
-		self.facts.popover = Some(r.root);
+		patch_dl_rows(
+			ui,
+			dl,
+			sheet
+				.rows
+				.iter()
+				.map(|r| (r.label.as_str(), r.value.as_str())),
+		);
+		self.facts.popover = Some(pop);
 		if let Some(btn) = self.facts.info_btn {
 			ui.set_attr(btn, "aria-expanded", "true");
 			ui.add_class(btn, "on");
 		}
-		Some((r.root, self.facts.info_btn))
+		Some((pop, self.facts.info_btn))
 	}
 
 	/// Closes the External `ⓘ` popover if open.
-	pub(super) fn close_facts_info<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn close_facts_info(&mut self, ui: &mut UiDocument) {
 		if let Some(pop) = self.facts.popover.take()
 			&& ui.contains(pop)
 		{
+			ui.hide_top_layer(pop);
 			ui.remove(pop);
 		}
 		if let Some(btn) = self.facts.info_btn
@@ -998,91 +1058,113 @@ impl FileView {
 
 	/// Releases facts state, cover art upload and popover when resetting the
 	/// view.
-	pub(super) fn clear_facts<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn clear_facts(&mut self, ui: &mut UiDocument) {
 		self.close_facts_info(ui);
-		self.facts.info_btn = None;
+		if let Some(btn) = self.facts.info_btn.take()
+			&& ui.contains(btn)
+		{
+			ui.remove(btn);
+		}
 		self.facts.handle = None;
 		self.facts.sheet = None;
 		self.facts.source = FactsSource::None;
 		if let Some((key, _)) = self.facts.cover.take() {
-			ui.remove_image(key);
+			ui.release_image_for(self.root, key);
 		}
 	}
 
 	/// Syncs the conflict, deleted and save-failed bars.
-	pub(super) fn sync_bar<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		bar: Bar,
-		failed: Option<&SaveFailed>,
-	) {
-		ui.clear_children(self.frame.bars);
+	pub(super) fn sync_bar(&mut self, ui: &mut UiDocument, bar: Bar, failed: Option<&SaveFailed>) {
 		ui.toggle_class(self.root, "barred", bar != Bar::None || failed.is_some());
-		let id = self.id;
-		if let Some(failed) = failed {
-			let r = ui!(ui, self.frame.bars =>
-				<div class="ed-conflict failed" role="alert">
-					<span class="ed-bar-ic"><i:warn/></span>
-					<span class="ed-bar-t">{tr!("file_failure.save")}</span>
-					<span class="ed-bar-d">{failed.message.clone()}</span>
-					<span class="ed-sp"/>
-					<span ref=fix/>
-					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::SaveAs)}>{tr!("file_actions.save_as")}</button>
-				</div>
-			);
-			if failed.missing_parent {
-				ui!(ui, r.fix =>
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::CreateFolders)}>{tr!("file_actions.create_folders")}</button>
-				);
-			} else {
-				ui!(ui, r.fix =>
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Retry)}>{tr!("file_actions.retry")}</button>
-				);
-			}
-		}
-		// A finger's card (or none): the strip only on the desktop.
-		if self.disk_card(ui, if self.touch.on { bar } else { Bar::None }) {
-			return;
-		}
-		match bar {
-			Bar::None => {},
-			Bar::Conflict => {
-				ui!(ui, self.frame.bars =>
-					<div class="ed-conflict" role="alert">
+		let root = self.root;
+		let desktop_bar = if self.touch.on { Bar::None } else { bar };
+		let disk_card = self.prepare_disk_card(if self.touch.on { bar } else { Bar::None });
+		let mut disk_note = NodeId::default();
+		let has_conflict = matches!(disk_card, Some((Bar::Conflict, _)));
+		ui!(patch ui, self.frame.bars =>
+			<div class="ed-bars">
+				if let Some(failed) = failed {
+					<div class="ed-conflict failed" role="alert">
 						<span class="ed-bar-ic"><i:warn/></span>
-						<span class="ed-bar-t">{tr!("file_disk.conflict_bar")}</span>
+						<span class="ed-bar-t">{tr!("file_failure.save")}</span>
+						<span class="ed-bar-d">{failed.message.clone()}</span>
 						<span class="ed-sp"/>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Compare)}>{tr!("file_actions.compare")}</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::KeepMine)}>{tr!("file_actions.keep_mine")}</button>
-						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::UseDisk)}>{tr!("file_actions.use_disk_version")}</button>
+						<span>
+							if failed.missing_parent {
+								<button class="btn sm" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::CreateFolders))}>{tr!("file_actions.create_folders")}</button>
+							} else {
+								<button class="btn sm" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Retry))}>{tr!("file_actions.retry")}</button>
+							}
+						</span>
+						<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::SaveAs))}>{tr!("file_actions.save_as")}</button>
 					</div>
-				);
-			},
-			Bar::Deleted { dirty } => {
-				let r = ui!(ui, self.frame.bars =>
-					<div class="ed-conflict deleted" role="alert">
-						<span class="ed-bar-ic"><i:trash/></span>
-						<span class="ed-bar-t">{tr!("file_disk.deleted_bar")}</span>
-						<span class="ed-sp"/>
-						<span ref=keep/>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>{tr!("file_actions.close")}</button>
-					</div>
-				);
-				// Always offered (quiet while the buffer is clean): the text it
-				// holds can be written back either way.
-				let b = ui!(ui, r.keep =>
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>{tr!("file_actions.recreate")}<Kbds keys={&["⌘", "S"]}/></button>
-				).root;
-				ui.toggle_class(b, "quiet", !dirty);
-			},
-		}
+				}
+				if let Some((card_bar, note_text)) = disk_card {
+					match card_bar {
+						Bar::Conflict => {
+							<div class="ed-disk-card" role="alert">
+								<span class="ed-dc-ic"><i:warn/></span>
+								<div class="ed-dc-text">
+									<div class="ed-dc-t">{tr!("file_disk.conflict_title")}</div>
+									<div ref={&mut disk_note} class="ed-dc-d">{note_text}</div>
+								</div>
+								<div class="ed-dc-acts">
+									<button class="ed-dc-btn tp-press tp-btn" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Compare))}>{tr!("file_actions.compare")}</button>
+									<button class="ed-dc-btn tp-press tp-btn" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::KeepMine))}>{tr!("file_actions.keep_mine")}</button>
+									<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::UseDisk))}>{tr!("file_actions.use_disk")}</button>
+								</div>
+							</div>
+						},
+						Bar::Deleted { dirty } => {
+							<div class="ed-disk-card deleted" role="alert">
+								<span class="ed-dc-ic"><i:warn/></span>
+								<div class="ed-dc-text">
+									<div class="ed-dc-t">{tr!("file_disk.deleted_title")}</div>
+									<div class="ed-dc-d">{if dirty { tr!("file_disk.deleted_dirty") } else { tr!("file_disk.deleted_clean") }}</div>
+								</div>
+								<div class="ed-dc-acts">
+									<button class="ed-dc-btn tp-press tp-btn" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Close))}>{tr!("file_actions.close")}</button>
+									<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Recreate))}>{tr!("file_actions.save_to_recreate")}</button>
+								</div>
+							</div>
+						},
+						Bar::None => {},
+					}
+				}
+				match desktop_bar {
+					Bar::None => {},
+					Bar::Conflict => {
+						<div class="ed-conflict" role="alert">
+							<span class="ed-bar-ic"><i:warn/></span>
+							<span class="ed-bar-t">{tr!("file_disk.conflict_bar")}</span>
+							<span class="ed-sp"/>
+							<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Compare))}>{tr!("file_actions.compare")}</button>
+							<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::KeepMine))}>{tr!("file_actions.keep_mine")}</button>
+							<button class="btn sm" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::UseDisk))}>{tr!("file_actions.use_disk_version")}</button>
+						</div>
+					},
+					Bar::Deleted { dirty } => {
+						<div class="ed-conflict deleted" role="alert">
+							<span class="ed-bar-ic"><i:trash/></span>
+							<span class="ed-bar-t">{tr!("file_disk.deleted_bar")}</span>
+							<span class="ed-sp"/>
+							<span>
+								<button class="btn sm" class:quiet={!dirty} on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Recreate))}>{tr!("file_actions.recreate")}<Kbds keys={&["⌘", "S"]}/></button>
+							</span>
+							<button class="btn sm quiet" on:click={move |ui, _| ui.emit(root, EditorAction::File(FileAction::Close))}>{tr!("file_actions.close")}</button>
+						</div>
+					},
+				}
+			</div>
+		);
+		self.disk.card.set_note(has_conflict.then_some(disk_note));
 	}
 
 	/// Syncs the toolbar chips; returns the "Updated from disk" chip when
 	/// it was mounted now.
-	pub(super) fn sync_chips<A: EditorHost>(
-		&self,
-		ui: &mut Ui<A>,
+	pub(super) fn sync_chips(
+		&mut self,
+		ui: &mut UiDocument,
 		status: &Status,
 		old: Option<&Status>,
 	) -> Option<NodeId> {
@@ -1097,77 +1179,126 @@ impl FileView {
 		if same {
 			return None;
 		}
-		ui.clear_children(self.head.chips);
-		let id = self.id;
-		if let Some(reason) = &status.read_only {
-			let chip = Chip::default()
-				.class("ed-chip")
-				.icon(Icon::Lock)
-				.title(reason.clone())
-				.mount(ui, self.head.chips)
-				.root;
-			ui.add_class(chip, "lock");
-			ui.set_attr(chip, "role", "img");
-			ui.set_attr(chip, "aria-label", tr!("file_status.read_only"));
+		let root = self.root;
+		let mut ro_chip = NodeId::default();
+		let mut updated_chip = NodeId::default();
+		ui!(patch ui, self.head.chips =>
+			<span class="ed-chips">
+				if let Some(reason) = &status.read_only {
+					<Chip ref={&mut ro_chip} props={Chip::default()
+						.class("ed-chip lock")
+						.icon(Icon::Lock)
+						.title(reason.clone())}/>
+				}
+				if status.new_file {
+					<Chip props={Chip::default()
+						.class("ed-chip")
+						.label(tr!("file_status.new_file"))
+						.title(tr!("file_status.new_file_hint"))}/>
+				}
+				if let Some(name) = &status.fallback {
+					<button class="ed-chip warn" on:click={move |ui, ev| encoding_menu(ui, root, ev)}>
+						<Chip props={Chip::default()
+							.tone(ChipTone::Warning)
+							.label(tr!("file_status.opened_as", name = name.as_str()))
+							.title(tr!("file_status.opened_as_hint"))}/>
+						<i:chev/>
+					</button>
+				}
+				if let Some(reason) = &status.large {
+					<Chip props={Chip::default()
+						.class("ed-chip")
+						.label(tr!("file_status.large_file"))
+						.title(reason.clone())}/>
+				}
+				if status.restored {
+					<Chip props={Chip::default()
+						.class("ed-chip accent")
+						.tone(ChipTone::Accent)
+						.label(tr!("file_status.restored"))
+						.title(tr!("file_status.restored_hint"))}/>
+				}
+				if status.updated {
+					<Chip ref={&mut updated_chip} props={Chip::default()
+						.class("ed-chip updated")
+						.label(tr!("file_status.updated"))}/>
+				}
+			</span>
+		);
+		if status.read_only.is_some() {
+			ui.set_attr(ro_chip, "role", "img");
+			ui.set_attr(ro_chip, "aria-label", tr!("file_status.read_only"));
 		}
-		if status.new_file {
-			Chip::default()
-				.class("ed-chip")
-				.label(tr!("file_status.new_file"))
-				.title(tr!("file_status.new_file_hint"))
-				.mount(ui, self.head.chips);
-		}
-		if let Some(name) = &status.fallback {
-			let chip = ui!(ui, self.head.chips =>
-				<button class="ed-chip warn" on:click={move |app: &mut A, ev| encoding_menu(app, id, ev)}/>
-			)
-			.root;
-			Chip::<A>::default()
-				.tone(ChipTone::Warning)
-				.label(tr!("file_status.opened_as", name = name))
-				.title(tr!("file_status.opened_as_hint"))
-				.mount_into(ui, chip);
-			Component::<A>::mount(Icon::Chev, ui, chip);
-		}
-		if let Some(reason) = &status.large {
-			Chip::default()
-				.class("ed-chip")
-				.label(tr!("file_status.large_file"))
-				.title(reason.clone())
-				.mount(ui, self.head.chips);
-		}
-		if status.restored {
-			let chip = Chip::default()
-				.class("ed-chip")
-				.tone(ChipTone::Accent)
-				.label(tr!("file_status.restored"))
-				.title(tr!("file_status.restored_hint"))
-				.mount(ui, self.head.chips)
-				.root;
-			ui.add_class(chip, "accent");
-		}
-		status.updated.then(|| {
-			let chip = Chip::default()
-				.class("ed-chip")
-				.label(tr!("file_status.updated"))
-				.mount(ui, self.head.chips)
-				.root;
-			ui.add_class(chip, "updated");
-			chip
-		})
+		status.updated.then_some(updated_chip)
 	}
 }
 
-/// Opens or closes block `id`'s External `ⓘ` facts popover, wiring
-/// light-dismiss when opened.
-fn toggle_facts_popover<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(EditorMut { ui, view, .. }) = app.editor(id) else {
-		return;
-	};
-	if let Some((pop, btn)) = view.toggle_facts_info(ui) {
-		ui.light_dismiss(pop, btn, move |app: &mut A| {
-			if let Some(EditorMut { ui, view, .. }) = app.editor(id) {
-				view.close_facts_info(ui);
+pub(super) enum CardContent<'a> {
+	Empty,
+	Skeleton,
+	Failed(&'a Failure, &'a str),
+	Metadata { status: &'a Status, reason: Option<&'a str> },
+}
+
+fn patch_dl_rows<'a>(
+	ui: &mut UiDocument,
+	dl: NodeId,
+	rows: impl Iterator<Item = (&'a str, &'a str)>,
+) {
+	let entries: Vec<(NodeId, (usize, bool), String)> = rows
+		.enumerate()
+		.flat_map(|(i, (label, value))| {
+			[(dl, (i, false), label.to_owned()), (dl, (i, true), value.to_owned())]
+		})
+		.collect();
+	ui.reconcile_children(
+		dl,
+		entries,
+		|ui, _parent, &(_i, is_dd), text| {
+			let node = ui.create(if is_dd {
+				stencil_ui::Tag::Dd
+			} else {
+				stencil_ui::Tag::Dt
+			});
+			ui.append_text(node, text);
+			node
+		},
+		|ui, node, _key, text| {
+			ui.set_text(node, text);
+		},
+	);
+}
+
+/// Opens or closes block `root`'s External `ⓘ` facts popover, wiring
+/// top-layer light-dismiss when opened.
+fn toggle_facts_popover(ui: &mut UiDocument, root: NodeId) {
+	let opened = FileHandle::from_root(root)
+		.with_view(ui, |ui, view| view.toggle_facts_info(ui))
+		.flatten();
+	if let Some((pop, btn)) = opened {
+		ui.show_top_layer(
+			pop,
+			stencil_ui::top_layer::LayerTier::Popover,
+			stencil_ui::top_layer::InputTrap::None,
+		);
+		if let Some(btn) = btn {
+			ui.set_layer_anchor(
+				pop,
+				Some(stencil_ui::top_layer::AnchorPlacement {
+					anchor: stencil_ui::top_layer::Anchor::Node(btn),
+					prefer: stencil_ui::placement::Side::Below,
+					gap:    4.0,
+					margin: 8.0,
+				}),
+			);
+		}
+		ui.set_layer_light_dismiss(pop, btn);
+		ui.on(pop, EventKind::Dismiss, move |ui, ev| {
+			if ev.target == pop {
+				ev.prevent();
+				FileHandle::from_root(root).with_view(ui, |ui, view| {
+					view.close_facts_info(ui);
+				});
 			}
 		});
 	}

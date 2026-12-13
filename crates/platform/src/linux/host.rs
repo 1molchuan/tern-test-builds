@@ -112,7 +112,7 @@ impl Host {
 	/// [`App::resized`](crate::App::resized) after the current callback)
 	/// unless the server dictates the size (maximized, full screen, tiled).
 	pub fn set_content_size(&mut self, size: Size) {
-		self.win.set_content_size(size.as_dsize());
+		self.window().submit(Mutation::Size(size));
 	}
 
 	/// Whether the user is resizing the window interactively (the
@@ -199,7 +199,7 @@ impl Host {
 
 	/// Maximizes or restores the window, like double-clicking a title bar.
 	pub fn titlebar_double_click(&mut self) {
-		self.win.toggle_maximized();
+		self.window().mutate(Win::toggle_maximized);
 	}
 
 	/// Who draws the window's decorations: [`Decorations::Server`] once the
@@ -234,12 +234,12 @@ impl Host {
 	/// without `xdg-decoration` (always client-side) ignore it,
 	/// as every window does a repeat of the last request.
 	pub fn request_decorations(&mut self, decorations: Decorations) {
-		self.win.request_decorations(decorations);
+		self.window().submit(Mutation::Decorations(decorations));
 	}
 
 	/// Minimizes the window (the server may ignore it).
 	pub fn minimize(&mut self) {
-		self.win.minimize();
+		self.window().mutate(Win::minimize);
 	}
 
 	/// Brings the window to the front and asks for focus, as far as the
@@ -250,19 +250,19 @@ impl Host {
 
 	/// Gives the front back: minimizes the window (the server may ignore it).
 	pub fn hide_app(&mut self) {
-		self.win.minimize();
+		self.window().mutate(Win::minimize);
 	}
 
 	/// Maximizes or restores the window (not in full screen).
 	pub fn toggle_maximized(&mut self) {
-		self.win.toggle_maximized();
+		self.window().mutate(Win::toggle_maximized);
 	}
 
 	/// Maximizes the window unless it is in full screen or already
 	/// maximized; a window not shown yet (in
 	/// [`attached`](crate::App::attached)) shows maximized.
 	pub fn maximize(&mut self) {
-		self.win.maximize();
+		self.window().mutate(Win::maximize);
 	}
 
 	/// While the window is maximized (not in full screen), where it restores
@@ -278,7 +278,7 @@ impl Host {
 
 	/// Enters or leaves full screen.
 	pub fn toggle_fullscreen(&mut self) {
-		self.win.toggle_fullscreen();
+		self.window().mutate(Win::toggle_fullscreen);
 	}
 
 	/// Opens the server's window menu (move, resize, always on top, …) at
@@ -743,7 +743,7 @@ impl Host {
 	/// Closes this window after the current callback returns, dropping its
 	/// app; the last window closing ends [`run`](crate::run).
 	pub fn close(&mut self) {
-		self.win.close();
+		self.window().mutate(Win::close);
 	}
 
 	/// No-op: the badge of a launcher entry is a D-Bus service of the
@@ -1117,24 +1117,56 @@ pub struct Window {
 	win: Rc<Win>,
 }
 
+enum Mutation {
+	Action(fn(&Win)),
+	Size(Size),
+	Frame(Rect),
+	Position(Vec2),
+	Show(bool),
+	Decorations(Decorations),
+}
+
+pub(crate) struct QueuedCommand(Rc<Win>, Mutation);
+
+impl QueuedCommand {
+	pub(crate) fn apply(self) {
+		let Self(win, mutation) = self;
+		if !win.is_open() {
+			return;
+		}
+		match mutation {
+			Mutation::Action(apply) => apply(&win),
+			Mutation::Size(size) => win.set_content_size(size.as_dsize()),
+			Mutation::Frame(frame) => win.set_frame(frame.as_drect()),
+			Mutation::Position(at) => win.set_position(at.as_dvec2()),
+			Mutation::Show(activate) => win.show(activate),
+			Mutation::Decorations(decorations) => win.request_decorations(decorations),
+		}
+	}
+}
+
 impl Window {
+	fn mutate(&self, action: fn(&Win)) {
+		self.submit(Mutation::Action(action));
+	}
+
+	fn submit(&self, mutation: Mutation) {
+		crate::window_commands::submit(QueuedCommand(Rc::clone(&self.win), mutation));
+	}
+
 	/// Shows the window (X11 maps a hidden one; on Wayland a hidden window
 	/// gets its toplevel, or a layer-shell window its state, and makes the
 	/// commit that maps it): `activate` also asks the server to raise and
 	/// focus it (`xdg_activation`, `_NET_ACTIVE_WINDOW`).
 	pub fn show(&self, activate: bool) {
-		if self.is_open() {
-			self.win.show(activate);
-		}
+		self.submit(Mutation::Show(activate));
 	}
 
 	/// Hides the window: X11 withdraws it, Wayland unmaps it (a toplevel
 	/// goes with its role objects, so no window switcher lists it); its
 	/// frames stop until it shows.
 	pub fn hide(&self) {
-		if self.is_open() {
-			self.win.hide();
-		}
+		self.mutate(Win::hide);
 	}
 
 	/// Gives the window the keyboard. A
@@ -1144,9 +1176,7 @@ impl Window {
 	/// the keyboard on demand (the compositor focuses it as it is clicked);
 	/// other windows are [`show`](Self::show)n with activation.
 	pub fn make_key(&self) {
-		if self.is_open() {
-			self.win.make_key();
-		}
+		self.mutate(Win::make_key);
 	}
 
 	/// Gives the keyboard back after [`make_key`](Self::make_key): the X
@@ -1154,9 +1184,7 @@ impl Window {
 	/// Wayland layer-shell window stops taking the keyboard; for other
 	/// windows the window manager moves focus as the user does.
 	pub fn resign_key(&self) {
-		if self.is_open() {
-			self.win.resign_key();
-		}
+		self.mutate(Win::resign_key);
 	}
 
 	/// Whether the window is open, was shown and is not hidden from view
@@ -1189,9 +1217,13 @@ impl Window {
 	/// output it opened on, other windows only resize (clients cannot place
 	/// toplevels).
 	pub fn set_frame(&self, frame: Rect) {
-		if self.is_open() {
-			self.win.set_frame(frame.as_drect());
-		}
+		self.submit(Mutation::Frame(frame));
+	}
+
+	/// Moves the content's top-left corner where supported, preserving any
+	/// queued resize. Wayland toplevels cannot be placed.
+	pub fn set_position(&self, at: Vec2) {
+		self.submit(Mutation::Position(at));
 	}
 
 	/// Schedules a [`frame`](crate::App::frame) of this window's app.
@@ -1202,9 +1234,7 @@ impl Window {
 	/// Asks the window to close as its close button would: its app may keep
 	/// it open ([`Event::CloseRequested`](crate::Event::CloseRequested)).
 	pub fn request_close(&self) {
-		if self.is_open() {
-			self.win.request_close();
-		}
+		self.mutate(Win::request_close);
 	}
 
 	/// A handle other threads use to wake this window's app.

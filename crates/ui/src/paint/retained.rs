@@ -20,64 +20,62 @@ pub struct Cache {
 	removed: Vec<gfx::FragmentId>,
 }
 
+/// Coordinates and paint inputs the painter sees inside its recording.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Placement {
+	pub(super) version:  u64,
+	pub(super) env:      super::PaintEnvKey,
+	pub(super) phase:    gfx::Vec2,
+	pub(super) geometry: super::geometry::BoxGeom,
+}
+
 /// One retained sub-scene.
 pub struct Entry {
 	/// The renderer canvas its recordings draw into.
-	id:       gfx::FragmentId,
+	id:        gfx::FragmentId,
 	/// Version of the last recording made for `id` (0 before any): the next
 	/// one takes the version after it, so the renderer replans its canvas.
-	recorded: u64,
-	/// The painter's version `last` was recorded at.
-	version:  u64,
-	/// The raster scale `last` was recorded at.
-	scale:    f32,
-	/// Where the node's border box lay in the recording (its offset from the
-	/// whole device pixel the recording starts on).
-	phase:    gfx::Vec2,
+	recorded:  u64,
+	/// Inputs baked into `last`; excludes its external placement.
+	placement: Option<Placement>,
 	/// The last recording.
-	last:     Option<Arc<gfx::Fragment>>,
+	last:      Option<Arc<gfx::Fragment>>,
 	/// The recording before `last` while it records build after build (the
 	/// renderer may still hold `last`; see `Emitter::record`).
-	spare:    Option<Arc<gfx::Fragment>>,
+	spare:     Option<Arc<gfx::Fragment>>,
 	/// The images `last` samples with their versions then.
-	images:   Vec<(gfx::ImageId, Option<u64>)>,
+	images:    Vec<(gfx::ImageId, Option<u64>)>,
 	/// An image `last` samples changed since it was recorded.
-	stale:    bool,
+	stale:     bool,
 	/// The build that last asked for it.
-	used:     u64,
+	used:      u64,
 }
 
 impl Entry {
 	/// A key never recorded.
 	fn new() -> Self {
 		Self {
-			id:       gfx::FragmentId::next(),
-			recorded: 0,
-			version:  0,
-			scale:    0.0,
-			phase:    gfx::Vec2::ZERO,
-			last:     None,
-			spare:    None,
-			images:   Vec::new(),
-			stale:    false,
-			used:     0,
+			id:        gfx::FragmentId::next(),
+			recorded:  0,
+			placement: None,
+			last:      None,
+			spare:     None,
+			images:    Vec::new(),
+			stale:     false,
+			used:      0,
 		}
 	}
 
-	/// The last recording while it shows what version `version` at `scale`,
-	/// `phase` and `size` would.
-	pub(crate) fn current(
+	/// The last recording if its painter inputs, local coordinates and
+	/// sampled resources still match.
+	pub(super) fn current(
 		&self,
-		version: u64,
-		scale: f32,
-		phase: gfx::Vec2,
+		placement: Placement,
 		size: gfx::Size,
 	) -> Option<&Arc<gfx::Fragment>> {
 		self.last.as_ref().filter(|last| {
 			!self.stale
-				&& self.version == version
-				&& self.scale.to_bits() == scale.to_bits()
-				&& self.phase.to_array().map(f32::to_bits) == phase.to_array().map(f32::to_bits)
+				&& self.placement == Some(placement)
 				&& last.size.w.to_bits() == size.w.to_bits()
 				&& last.size.h.to_bits() == size.h.to_bits()
 		})
@@ -93,23 +91,23 @@ impl Entry {
 				(last.scene, None)
 			},
 			held => {
-				let scene = self
-					.spare
-					.take()
-					.and_then(Arc::into_inner)
-					.map_or_default(|spare| spare.scene);
+				let scene = self.spare.take().and_then(Arc::into_inner).map_or_else(
+					|| gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT),
+					|spare| spare.scene,
+				);
 				(scene, held.and_then(Result::err))
 			},
 		}
 	}
 
-	/// Keeps `scene`, recorded for `version` at `scale` and `phase` over
-	/// `size`, sampling `images`; returns the fragment to draw.
-	pub(crate) fn store(
+	/// Keeps `scene` recorded at `placement` over `size`, with the versions
+	/// of its image dependencies; returns the fragment to draw.
+	pub(super) fn store(
 		&mut self,
 		scene: gfx::Scene,
 		spare: Option<Arc<gfx::Fragment>>,
-		(version, scale, phase, size): (u64, f32, gfx::Vec2, gfx::Size),
+		placement: Placement,
+		size: gfx::Size,
 		renderer: &gfx::Renderer,
 	) -> &Arc<gfx::Fragment> {
 		self.images.clear();
@@ -119,9 +117,7 @@ impl Entry {
 			}
 		}
 		self.recorded += 1;
-		self.version = version;
-		self.scale = scale;
-		self.phase = phase;
+		self.placement = Some(placement);
 		self.stale = false;
 		self.spare = spare;
 		self.last.insert(Arc::new(gfx::Fragment {

@@ -41,6 +41,8 @@ pub enum NameKind {
 	Component(TokenStream2),
 	/// `<i:name/>` icon shorthand; holds the dashed icon name.
 	Icon(String),
+	/// `<i:{expr}/>` with a value from the caller's icon set.
+	DynamicIcon(TokenStream2),
 }
 
 /// One attribute: `name`, `ns:name`, optionally followed by `=value`.
@@ -79,6 +81,27 @@ pub enum Child {
 	String(LitStr),
 	/// Child-level control flow.
 	Control(Control),
+	/// `|index, key| <row/>`: the row template of a virtual list or grid.
+	Row(RowTemplate),
+}
+
+/// The lazily bound row of `<VirtualList>` / `<VirtualGrid>`.
+pub struct RowTemplate {
+	/// The closure parameters between the bars.
+	pub params: TokenStream2,
+	/// Span of the opening bar.
+	pub span:   Span,
+	/// The row's root element, or a `match` choosing one per kind of row.
+	pub body:   RowBody,
+}
+
+/// What a row template makes.
+pub enum RowBody {
+	/// One root element for every row.
+	Element(Element),
+	/// `match expr { pattern => <root/>, … }`: each kind of row its own root,
+	/// attributes and handlers. A key stays one kind.
+	Match(MatchControl),
 }
 
 /// Child-level control flow.
@@ -95,6 +118,8 @@ pub enum Control {
 pub struct ForControl {
 	/// `for pat in expr` tokens.
 	pub head: TokenStream2,
+	/// Optional `, key = expression` in a compiled retained loop.
+	pub key:  Option<TokenStream2>,
 	/// Loop body.
 	pub body: Vec<Child>,
 }
@@ -260,6 +285,13 @@ impl Parser {
 			if text != "i" {
 				return Err(syn::Error::new(span, "only `i:name` icon shorthand may contain `:`"));
 			}
+			if let Some(TokenTree::Group(group)) = self.peek()
+				&& group.delimiter() == Delimiter::Brace
+			{
+				let expr = parse_expr_group(group.clone())?;
+				self.at += 1;
+				return Ok(Name { text: "i:{…}".into(), span, kind: NameKind::DynamicIcon(expr) });
+			}
 			let (icon, _) = self.dashed_name("expected an icon name after `i:`")?;
 			return Ok(Name { text: format!("i:{icon}"), span, kind: NameKind::Icon(icon) });
 		}
@@ -341,9 +373,6 @@ impl Parser {
 	}
 
 	fn child(&mut self) -> syn::Result<Child> {
-		let Some(token) = self.peek() else {
-			return Err(syn::Error::new(Span::call_site(), "expected a child"));
-		};
 		if self.punct('<') {
 			return self.element().map(Child::Element);
 		}
@@ -356,7 +385,36 @@ impl Parser {
 		if self.keyword("match") {
 			return self.match_control().map(Child::Control);
 		}
+		if let Some(span) = self.take_punct('|') {
+			let mut params = TokenStream2::new();
+			loop {
+				match self.next() {
+					Some(TokenTree::Punct(bar)) if bar.as_char() == '|' => break,
+					Some(token) => params.extend([token]),
+					None => {
+						return Err(syn::Error::new(span, "expected `|params| <row/>`"));
+					},
+				}
+			}
+			let body = if self.punct('<') {
+				RowBody::Element(self.element()?)
+			} else if self.keyword("match") {
+				let Control::Match(arms) = self.match_control()? else {
+					unreachable!("match_control parses a match");
+				};
+				RowBody::Match(arms)
+			} else {
+				return Err(syn::Error::new(
+					span,
+					"a row template is `|params| <row/>` or `|params| match … { pattern => <row/> }`",
+				));
+			};
+			return Ok(Child::Row(RowTemplate { params, span, body }));
+		}
 
+		let Some(token) = self.peek() else {
+			return Err(syn::Error::new(Span::call_site(), "expected a child"));
+		};
 		match token {
 			TokenTree::Group(group) if group.delimiter() == Delimiter::Brace => {
 				let Some(TokenTree::Group(group)) = self.next() else {
@@ -406,12 +464,32 @@ impl Parser {
 
 	fn for_control(&mut self) -> syn::Result<Control> {
 		let start = self.at;
+		fn key_split(tokens: TokenStream2) -> Option<(TokenStream2, TokenStream2)> {
+			let ts: Vec<_> = tokens.into_iter().collect();
+			let i = ts.windows(3).position(|w| {
+				matches!(&w[0],TokenTree::Punct(c) if c.as_char()==',')
+					&& matches!(&w[1],TokenTree::Ident(k) if k=="key")
+					&& matches!(&w[2],TokenTree::Punct(c) if c.as_char()=='=')
+			})?;
+			Some((ts[..i].iter().cloned().collect(), ts[i + 3..].iter().cloned().collect()))
+		}
 		let (head, body) = self.control_head(
 			start,
-			|tokens| parse2::<ExprForLoop>(tokens).is_ok(),
-			"expected `for pattern in expression { children }`",
+			|tokens| {
+				if parse2::<ExprForLoop>(tokens.clone()).is_ok() {
+					return true;
+				}
+				let mut ts: Vec<_> = tokens.into_iter().collect();
+				ts.pop();
+				key_split(ts.into_iter().collect()).is_some_and(|(head, key)| {
+					parse2::<ExprForLoop>(quote!(#head {})).is_ok() && parse2::<Expr>(key).is_ok()
+				})
+			},
+			"expected `for pattern in expression [, key = expression] { children }`",
 		)?;
-		Ok(Control::For(ForControl { head, body: parse_child_group(body)? }))
+		let (head, key) =
+			key_split(head.clone()).map_or((head, None), |(head, key)| (head, Some(key)));
+		Ok(Control::For(ForControl { head, key, body: parse_child_group(body)? }))
 	}
 
 	fn if_control(&mut self) -> syn::Result<Control> {
@@ -509,8 +587,17 @@ impl Parser {
 	fn attr(&mut self) -> syn::Result<Attr> {
 		let (first, span) = self.dashed_name("expected an attribute name")?;
 		let (ns, name, name_span) = if self.take_punct(':').is_some() {
-			let (name, name_span) =
+			let (mut name, name_span) =
 				self.dashed_name(&format!("expected an attribute name after `{first}:`"))?;
+			// `bind:class:on`, `bind:style:--progress`, `bind:attr:aria-label`.
+			if first == "bind" && self.take_punct(':').is_some() {
+				name.push(':');
+				while self.take_punct('-').is_some() {
+					name.push('-');
+				}
+				let (target, _) = self.dashed_name(&format!("expected a name after `bind:{name}`"))?;
+				name.push_str(&target);
+			}
 			(Some(first), name, name_span)
 		} else {
 			(None, first, span)

@@ -64,6 +64,19 @@ pub(super) enum Hook {
 	Exited(i32),
 }
 
+/// Catalog `json` as a window at protocol `version` reads it: below
+/// [`super::wire::NAMED_UI_LEVEL`] its plugins with named UI entries arrive
+/// failed with the reason, never silently without their UI.
+pub(super) fn catalog_for(json: String, version: u32) -> String {
+	if version >= super::wire::NAMED_UI_LEVEL {
+		return json;
+	}
+	match stencil_plugins::catalog::Catalog::from_json(&json) {
+		Ok(catalog) => catalog.before_named_ui().to_json(),
+		Err(_) => json,
+	}
+}
+
 /// Why a block pane of kind `kind` cannot start.
 fn no_block(kind: &str) -> String {
 	format!("no block type {kind} on this host")
@@ -99,8 +112,16 @@ impl Daemon {
 				.plugin_locale
 				.clone()
 				.unwrap_or_else(stencil_i18n::active_locale);
-			self.hubs.plugins =
-				Some(stencil_i18n::with_locale(locale, || Runtime::load(paths, switches, wake, clock)));
+			let runtime =
+				stencil_i18n::with_locale(locale, || Runtime::load(paths, switches, wake, clock));
+			// Browser VMs lease from the same providers and approvals as
+			// native windows do.
+			runtime.set_approvals(settings.plugin_grants.clone());
+			runtime.set_broker(crate::caps::daemon::broker(
+				Arc::clone(&self.hubs.boards),
+				Arc::clone(&self.hubs.viewers),
+			));
+			self.hubs.plugins = Some(runtime);
 		}
 		#[cfg(not(hosts))]
 		let _ = settings;
@@ -473,9 +494,29 @@ impl Daemon {
 	pub(super) fn reload_plugins(&mut self, from: u64, id: u64, plugin: &str) {
 		let catalog = self.reload_catalog(plugin);
 		tracing::info!(id, plugin, "plugins reloaded");
-		let plugin = plugin.to_owned();
-		self.send(from, &Reply::Plugins { id, catalog: catalog.clone(), plugin: plugin.clone() });
-		self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin });
+		let version = self.clients.get(&from).map_or(0, |c| c.conn.version);
+		let answer = catalog_for(catalog.clone(), version);
+		self.send(from, &Reply::Plugins { id, catalog: answer, plugin: plugin.to_owned() });
+		self.tell_windows_catalog(catalog, plugin);
+	}
+
+	/// Sends every welcomed window the catalog (broadcast id 0) as its
+	/// level reads it ([`catalog_for`]).
+	pub(super) fn tell_windows_catalog(&self, catalog: String, plugin: &str) {
+		let mut frames: [Option<Option<bytes::Bytes>>; 2] = [None, None];
+		for client in self.clients.values() {
+			if !(client.conn.ready && client.conn.kind.is_window()) {
+				continue;
+			}
+			let named = client.conn.version >= super::wire::NAMED_UI_LEVEL;
+			let frame = frames[usize::from(named)].get_or_insert_with(|| {
+				let catalog = catalog_for(catalog.clone(), client.conn.version);
+				super::framed(&Reply::Plugins { id: 0, catalog, plugin: plugin.to_owned() })
+			});
+			if let Some(frame) = frame {
+				let _ = client.conn.tx.send(frame.clone());
+			}
+		}
 	}
 
 	/// The plugin switches changed on disk (a window edited this machine's
@@ -483,7 +524,7 @@ impl Daemon {
 	/// hears the catalog (the broadcast of [`Self::reload_plugins`]).
 	pub(super) fn reload_plugins_everywhere(&mut self) {
 		let catalog = self.reload_catalog("");
-		self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin: String::new() });
+		self.tell_windows_catalog(catalog, "");
 	}
 
 	/// Reloads plugin `plugin` (empty: every plugin) under the settings as
@@ -494,6 +535,10 @@ impl Daemon {
 	)]
 	fn reload_catalog(&mut self, plugin: &str) -> String {
 		let settings = Settings::load();
+		#[cfg(hosts)]
+		if let Some(plugins) = &self.hubs.plugins {
+			plugins.set_approvals(settings.plugin_grants.clone());
+		}
 		#[cfg(hosts)]
 		match &mut self.hubs.plugins {
 			Some(plugins) if plugin.is_empty() => {
@@ -509,6 +554,193 @@ impl Daemon {
 		self
 			.catalog_json()
 			.unwrap_or_else(|| stencil_plugins::catalog::Catalog::default().to_json())
+	}
+
+	/// Window `from` said its own settings a plugin UI may read: only a
+	/// window's, only the allowed keys, kept until it leaves.
+	pub(super) fn viewer_settings(&mut self, from: u64, settings: &str) {
+		#[cfg(hosts)]
+		{
+			if !self
+				.clients
+				.get(&from)
+				.is_some_and(|c| c.conn.ready && c.conn.kind.is_window())
+			{
+				return;
+			}
+			let Ok(serde_json::Value::Object(all)) = serde_json::from_str(settings) else {
+				return;
+			};
+			let kept: serde_json::Map<_, _> = all
+				.into_iter()
+				.filter(|(k, _)| stencil_plugins::replica::cap::SETTINGS.contains(&k.as_str()))
+				.collect();
+			self
+				.hubs
+				.viewers
+				.write()
+				.insert(from, serde_json::Value::Object(kept));
+		}
+		#[cfg(not(hosts))]
+		let _ = (from, settings);
+	}
+
+	/// Rebuilds each window connection's board blocks from the structures
+	/// its window key publishes: the only boards a browser plugin UI's
+	/// `board` lease can bind, by pane id.
+	#[cfg(hosts)]
+	pub(super) fn refresh_board_targets(&self) {
+		use std::collections::HashMap;
+		let mut by_key: HashMap<&str, HashMap<u64, PathBuf>> = HashMap::new();
+		for (key, json) in &self.windows.layouts {
+			let Ok(structure) = serde_json::from_str::<crate::session::attach::Structure>(json) else {
+				continue;
+			};
+			let blocks = structure
+				.panes
+				.into_iter()
+				.filter_map(|p| Some((p.id, p.board?.path)).filter(|(_, path)| path.is_absolute()))
+				.collect();
+			by_key.insert(key.as_str(), blocks);
+		}
+		let by_conn = self
+			.clients
+			.iter()
+			.filter(|(_, c)| c.conn.ready && c.conn.kind.is_window())
+			.filter_map(|(&id, c)| Some((id, by_key.get(c.key.window.as_str())?.clone())))
+			.collect();
+		*self.hubs.boards.write() = by_conn;
+	}
+
+	/// Window `from` asks for directory capability `query` of pane `pane`
+	/// for plugin `plugin`'s UI entry `entry`. This daemon owns the pane, so
+	/// it decides: a window at [`super::wire::NAMED_UI_LEVEL`] that sees the
+	/// pane, a running plugin whose entry declares the name, and this
+	/// machine's own approval of it
+	/// ([`stencil_plugins::replica::cap::authorize`]); the window's checks
+	/// (scope, gesture) are not trusted in its stead beyond the gesture it alone
+	/// can see. The answer is `Reply::CapAnswer`.
+	pub(super) fn cap_call(
+		&mut self,
+		from: u64,
+		ticket: u64,
+		plugin: &str,
+		entry: &str,
+		pane: u64,
+		query: &str,
+	) {
+		let decided = self.cap_authorize(from, plugin, entry, pane, query);
+		let (query, dir) = match decided {
+			Ok(found) => found,
+			Err(error) => {
+				self.send(from, &Reply::CapAnswer { ticket, ok: false, value: error });
+				return;
+			},
+		};
+		let notes = Arc::clone(&self.notes);
+		let spawned =
+			stencil_thread::Builder::new("plugin-cap", stencil_thread::Qos::User).spawn(move || {
+				let result = crate::caps::io::run(&query, &dir).map(|v| v.to_string());
+				notes.send(super::Note::Cap { conn: from, ticket, result });
+			});
+		if let Err(error) = spawned {
+			self.send(from, &Reply::CapAnswer { ticket, ok: false, value: error.to_string() });
+		}
+	}
+
+	/// What [`Self::cap_call`] allows: the query and the pane's directory.
+	fn cap_authorize(
+		&self,
+		from: u64,
+		plugin: &str,
+		entry: &str,
+		pane: u64,
+		query: &str,
+	) -> Result<(crate::caps::Query, PathBuf), String> {
+		let client = self
+			.clients
+			.get(&from)
+			.filter(|c| {
+				c.conn.ready && c.conn.kind.is_window() && c.conn.version >= super::wire::NAMED_UI_LEVEL
+			})
+			.ok_or("not a window that may ask")?;
+		let p = self
+			.panes
+			.get(&pane)
+			.filter(|p| client.key.sees(&p.window))
+			.ok_or("no such pane in this window")?;
+		let query: crate::caps::Query = serde_json::from_str(query).map_err(|e| e.to_string())?;
+		if !query.in_pane_dir() || !query.bounded() {
+			return Err("not a directory capability".into());
+		}
+		#[cfg(hosts)]
+		{
+			let runtime = self.hubs.plugins.as_ref().ok_or("no plugins run here")?;
+			let bundle = runtime
+				.catalog()
+				.ready()
+				.find(|e| e.id == plugin)
+				.and_then(|e| e.ui(entry))
+				.ok_or("no such plugin UI entry on this host")?;
+			let settings = Settings::load();
+			let key = stencil_plugins::replica::cap::approval_key(plugin, entry);
+			let approved = settings
+				.plugin_grants
+				.get(&key)
+				.map_or(&[][..], Vec::as_slice);
+			let names = stencil_plugins::replica::cap::authorize(&bundle.capabilities, approved);
+			let need = query.needs();
+			let base = need.strip_suffix(".write").unwrap_or(need);
+			if !names.iter().any(|n| n == need) || !names.iter().any(|n| n == base) {
+				return Err(format!("{need} is not approved on this host"));
+			}
+			Ok((query, p.dir().to_path_buf()))
+		}
+		#[cfg(not(hosts))]
+		{
+			let _ = (plugin, entry, p);
+			Err("no plugins run here".into())
+		}
+	}
+
+	#[cfg(hosts)]
+	fn may_use_ui(&self, from: u64, pane: u64) -> bool {
+		self
+			.clients
+			.get(&from)
+			.zip(self.panes.get(&pane))
+			.is_some_and(|(c, p)| {
+				c.conn.ready
+					&& c.conn.kind.is_window()
+					&& c.conn.version >= super::wire::PLUGIN_UI_LEVEL
+					&& c.key.sees(&p.window)
+			})
+	}
+
+	pub(super) fn ui_input(&self, from: u64, pane: u64, input: stencil_plugins::replica::UiInput) {
+		#[cfg(hosts)]
+		if self.may_use_ui(from, pane)
+			&& let Some(rt) = &self.hubs.plugins
+		{
+			rt.ui_event(pane, input, self.origin(from));
+		}
+		#[cfg(not(hosts))]
+		let _ = (from, pane, input);
+	}
+
+	pub(super) fn ui_sync(&mut self, from: u64, pane: u64, headless: bool) {
+		#[cfg(hosts)]
+		if self.may_use_ui(from, pane)
+			&& let Some(rt) = &self.hubs.plugins
+		{
+			if headless {
+				rt.ui_subscribe(pane, from);
+			} else if let Some(packet) = rt.ui_checkpoint(pane).and_then(|f| f.encode().ok()) {
+				self.send(from, &Reply::UiFrame { pane, packet: packet.into() });
+			}
+		}
+		#[cfg(not(hosts))]
+		let _ = (from, pane, headless);
 	}
 
 	/// Pane `pane`'s lens block `block` heard `event` (JSON) from window
@@ -630,15 +862,32 @@ impl Daemon {
 			if plugins.stale() && plugins.reload(plugins::switches(&Settings::load())) {
 				let catalog = plugins.catalog_json();
 				tracing::info!("plugins changed on disk; reloaded");
-				self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin: String::new() });
+				self.tell_windows_catalog(catalog, "");
 			}
 			let outs = self.hubs.plugins.as_ref().map_or_default(Runtime::drain);
 			let mut widgets = false;
+			let mut output = None;
 			for out in outs {
+				// Raw metadata and native frames from one pane form one FIFO
+				// run. Pump it before a side effect or another pane's output,
+				// not between every title, open or frame in the run.
+				let next = match &out {
+					Out::PaneBytes { pane, .. } | Out::SurfaceFrame { pane, .. } => Some(*pane),
+					_ => None,
+				};
+				if next != output
+					&& let Some(pane) = output.take()
+				{
+					self.flush_plugin_output(pane);
+				}
+				output = next;
 				match out {
 					Out::Widgets => widgets = true,
 					out => self.apply_out(out),
 				}
+			}
+			if let Some(pane) = output {
+				self.flush_plugin_output(pane);
 			}
 			if widgets {
 				self.tell_windows(&self.widgets_reply());
@@ -673,6 +922,19 @@ impl Daemon {
 		Reply::Widgets { widgets }
 	}
 
+	/// Finish this finite run before broadcasting any effect that followed
+	/// it. Unlike a PTY reader, the worker won't wake us for a parse-budget
+	/// remainder: it already transferred the entire run into the inbox.
+	#[cfg(hosts)]
+	fn flush_plugin_output(&mut self, pane: u64) {
+		loop {
+			self.output(pane);
+			if !self.panes.get(&pane).is_some_and(|p| p.term.backlogged()) {
+				break;
+			}
+		}
+	}
+
 	/// Applies one plugin output.
 	#[cfg(hosts)]
 	fn apply_out(&mut self, out: Out) {
@@ -688,10 +950,71 @@ impl Daemon {
 					self.tell_pane(pane, &Reply::LensView { pane, block, view: json });
 				}
 			},
+			Out::Copy { conn, text } => {
+				// That connection's clipboard alone: never a fallback to the
+				// pane's other windows.
+				if !self.clients.get(&conn).is_some_and(|c| c.conn.ready) {
+					return;
+				}
+				match serde_json::to_string(&[stencil_plugins::effect::Effect::Copy(text)]) {
+					Ok(effects) => self.send(conn, &Reply::Effects { effects }),
+					Err(error) => tracing::warn!(%error, "cannot encode a plugin copy"),
+				}
+			},
+			Out::UiReplica { pane, conn, frame } => {
+				let Some((client, p)) = self.clients.get_mut(&conn).zip(self.panes.get(&pane)) else {
+					return;
+				};
+				if !(client.conn.ready && client.key.sees(&p.window) && client.hears(pane))
+					|| client.metered() && client.pane_paused(pane)
+				{
+					return;
+				}
+				let packet = match frame.encode() {
+					Ok(packet) => packet,
+					Err(error) => {
+						tracing::warn!(pane,%error,"cannot transmit browser UI");
+						return;
+					},
+				};
+				let reply = Reply::UiFrame { pane, packet: packet.into() };
+				if client.metered() {
+					let sent = super::shared_frame(&reply, super::wire::MAX_FRAME + size_of::<u32>())
+						.is_some_and(|bytes| {
+							super::LiveReceipts::default().send(
+								client,
+								pane,
+								&reply,
+								std::iter::empty(),
+								&bytes,
+								super::pane_charge(&bytes),
+							)
+						});
+					if sent {
+						client.view.flow_mut(pane).prefix_sent = true;
+					} else {
+						client.view.pause(pane, u64::MAX);
+					}
+				} else {
+					client.send(&reply);
+				}
+			},
+			Out::UiFrame { pane, frame } => match frame.encode() {
+				Ok(packet) => {
+					self.tell_pane_at(pane, &Reply::UiFrame { pane, packet: packet.into() }, |level| {
+						level >= super::wire::PLUGIN_UI_LEVEL
+					})
+				},
+				Err(error) => tracing::warn!(pane,%error,"cannot transmit plugin UI delta"),
+			},
+			Out::SurfaceFrame { pane, frame } => {
+				if let Some(inbox) = self.panes.get(&pane).and_then(|p| p.inbox.as_ref()) {
+					inbox.push_surface_frame(frame);
+				}
+			},
 			Out::PaneBytes { pane, bytes } => {
 				if let Some(inbox) = self.panes.get(&pane).and_then(|p| p.inbox.as_ref()) {
 					inbox.push_bytes(bytes.into());
-					self.output(pane);
 				}
 			},
 			// The block's link reports the status; the loop reaps it next.

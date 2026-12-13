@@ -141,13 +141,13 @@ use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans, Token};
 use stencil_i18n::tr;
 use stencil_math::Vec2;
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{Document as TermDoc, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_tex::Paint as TexPaint;
 use stencil_textbuf::segment;
 use stencil_ui::{
-	EditCommand, Event, EventKind, FieldLine, HasUi, HostText, InlineStyle, NodeId, NodeKind,
-	PointerButton, ScrollbarPolicy, SvgElement, Tag, TextPos, Ui,
+	Document, EditCommand, Event, EventKind, FieldLine, HostText, InlineStyle, NodeId, NodeKind,
+	PointerButton, ScrollbarPolicy, SvgElement, Tag, TextPos,
 	css::{Keyword, Length, Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
@@ -947,10 +947,10 @@ impl Ed {
 
 	/// The text byte drawn under viewport point `at`; `None` off the text
 	/// (on its prompt, ghost or placeholder) or before it is drawn.
-	fn byte_under<A: 'static>(&self, ui: &Ui<A>, at: Vec2) -> Option<usize> {
+	fn byte_under(&self, ui: &Document, at: Vec2) -> Option<usize> {
 		let d = self.drawn.as_ref()?;
 		let runs = runs(ui, self.text?, d.text.len())?;
-		byte_at(&runs, ui.text_position_at(at)?)
+		byte_at(ui, &runs, ui.text_position_at(at)?)
 	}
 
 	/// Selects from the double-clicked word `origin` through the word at
@@ -972,7 +972,7 @@ impl Ed {
 
 	/// Redraws the text after the native selection or the caret changed
 	/// locally.
-	fn reselect<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
+	fn reselect(&mut self, ui: &mut Document, el: NodeId) {
 		ui.toggle_class(el, "selecting", self.sel.is_some());
 		let (cursor, anchor) = self.selection(ui.now);
 		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_ref()) else {
@@ -1074,13 +1074,13 @@ impl Lit for Ed {
 		&mut self.hl
 	}
 
-	fn land<A: 'static>(&mut self, _ui: &mut Ui<A>, stream: usize, line: usize, spans: Spans) {
+	fn land(&mut self, _ui: &mut Document, stream: usize, line: usize, spans: Spans) {
 		if let Some(l) = self.code.get_mut(line).filter(|_| stream == 0) {
 			l.spans = Some(spans);
 		}
 	}
 
-	fn settle<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn settle(&mut self, ui: &mut Document) {
 		let syntax = self.syntax();
 		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_mut()) else {
 			return;
@@ -1100,10 +1100,7 @@ fn lines(p: Props, key: &str) -> Vec<Vec<Span>> {
 }
 
 /// Builds or patches an `editor` or `input`.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let multi = node.kind() == Kind::Editor;
 	let focused = cx.doc().focus() == Some(node.id());
 	let composer = cx.env.markdown_composer && multi && in_composer(cx.doc(), node);
@@ -1240,6 +1237,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else if edited || ed.preview.is_none() {
 		ed.preview = Some(Preview::parse(text));
 	}
+	if edited || ed.focused != focused {
+		ed.revealed = None;
+	}
 	ed.focused = focused;
 	let cursor = utf16_boundary(text, cursor.min(len));
 	// A selection made over the text expected (the host picking a word
@@ -1362,7 +1362,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ed.lines = lines;
 	}
 	if let Some(epoch) = started {
-		poll::<A, Ed>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
+		poll::<Ed>(cx.ui, Rc::downgrade(cx.rc), el, node.id().to_owned(), epoch);
 	}
 	if let Some(text) = typed {
 		cx.typed(text);
@@ -1371,13 +1371,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Draws IME composition `preedit` at editor `m`'s caret (`None` or empty
 /// text: none); true when what it draws changed.
-pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Preedit>) -> bool {
+pub fn compose(ui: &mut Document, m: &mut Mounted, preedit: Option<&Preedit>) -> bool {
 	let preedit = preedit.filter(|p| !p.text.is_empty());
 	let ed = m.state::<Ed>();
 	if ed.preedit.as_ref() == preedit {
 		return false;
 	}
 	ed.preedit = preedit.cloned();
+	ed.revealed = None;
 	ed.geom = None;
 	let shown = ed.preedit_shown();
 	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
@@ -1394,7 +1395,7 @@ pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Pre
 /// True when the text it draws changed. A picker's search bar shows them
 /// instead ([`view::elide`]); the editor's next frames keep the range
 /// through [`Editing::elided`](view::Editing::elided).
-pub fn elide<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, range: Option<(usize, usize)>) -> bool {
+pub fn elide(ui: &mut Document, m: &mut Mounted, range: Option<(usize, usize)>) -> bool {
 	let el = m.el;
 	ui.toggle_class(el, "elides", range.is_some());
 	let ed = m.state::<Ed>();
@@ -1427,7 +1428,7 @@ pub fn is_secret(m: &Mounted) -> bool {
 /// Whether editor `m` shows blank text: the program's as last drawn or
 /// expected ([`Ed::state`]) is empty or whitespace, and the editor keeps
 /// no typing for it ([`holds`]). False before its first draw.
-pub fn is_blank<A: 'static>(ui: &Ui<A>, m: &Mounted) -> bool {
+pub fn is_blank(ui: &Document, m: &Mounted) -> bool {
 	m.get::<Ed>().is_some_and(|ed| {
 		ed.ahead.kept.is_empty()
 			&& ed
@@ -1459,7 +1460,7 @@ pub fn holds(m: &Mounted) -> bool {
 
 /// Keeps `op` in editor `m` ([`keeps`]): appends typed text, or erases the
 /// last character kept; false when it does not keep `op`.
-pub fn keep<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, op: Op<'_>) -> bool {
+pub fn keep(ui: &mut Document, m: &mut Mounted, op: Op<'_>) -> bool {
 	if !keeps(m, op) {
 		return false;
 	}
@@ -1480,18 +1481,16 @@ pub fn keep<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, op: Op<'_>) -> bool {
 pub fn send_kept(m: &mut Mounted) -> Option<String> {
 	let ed = m.state::<Ed>();
 	// A secret field's own text, not its dots.
-	let text = ed.secret.clone().unwrap_or_else(|| {
-		ed.drawn
-			.as_ref()
-			.map_or_default(|d| d.text.as_str())
-			.to_owned()
-	});
-	ed.ahead.send(&text)
+	let text = ed
+		.secret
+		.as_deref()
+		.unwrap_or_else(|| ed.drawn.as_ref().map_or_default(|d| d.text.as_str()));
+	ed.ahead.send(text)
 }
 
 /// Draws the typing at editor `m`'s caret anew ([`Ed::ahead_shown`]), and
 /// the ghost after it, when it changed; whether it did.
-fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> bool {
+fn redraw_ahead(ui: &mut Document, m: &mut Mounted) -> bool {
 	let el = m.el;
 	let ed = m.state::<Ed>();
 	let Some(text) = ed.drawn.as_ref().map(|d| d.text.as_str()) else {
@@ -1518,7 +1517,7 @@ fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> bool {
 /// characters it draws (the program's `text`, then the typing `ahead` at the
 /// caret) as `--sf-chars` on the composer holding it
 /// (`[data-composer-part=composer]`), for styles that react to typing.
-fn mark_draft<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str, ahead: &str) {
+fn mark_draft(ui: &mut Document, el: NodeId, text: &str, ahead: &str) {
 	ui.toggle_class(el, "empty", text.is_empty() && ahead.is_empty());
 	let composer = ui.ancestors(el).find(|&a| {
 		ui.attr(a, "data-composer-part")
@@ -1540,7 +1539,7 @@ fn queue_prefix(text: &str, decor: &[Decor]) -> Option<Range<usize>> {
 }
 
 /// Whether this editor requests Markdown drawing, directly or on its container.
-fn in_composer(doc: &Document, node: &Node) -> bool {
+fn in_composer(doc: &TermDoc, node: &Node) -> bool {
 	let mut at = Some(node);
 	while let Some(n) = at {
 		if let Some(markdown) = Props(n.props()).bool("markdown") {
@@ -1556,22 +1555,18 @@ fn in_composer(doc: &Document, node: &Node) -> bool {
 
 /// Whether native editing applies `op` to editor `m` now.
 ///
-/// Read from the
-/// layout last flushed (↑/↓ apply only while there is a drawn line to
-/// reach). While that layout is stale (the text redrawn since) ↑/↓ read
-/// logical lines: a logical line past the caret is a drawn one too, so
-/// [`edit`], which lays out first, never finds less than this promised.
-///
-/// It plans on the text and caret the program is expected to have
-/// ([`Ed::state`]); while that is not the text drawn, motions read
-/// logical lines too.
-pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
-	let Some(ed) = m.get::<Ed>().filter(|ed| !ed.modal) else {
-		return false;
-	};
-	let (Some(d), Some(flow), Some((text, cursor))) = (&ed.drawn, ed.text, ed.state(ui.now)) else {
-		return false;
-	};
+/// Uses the same motion and selection rules as [`edit`].
+pub fn accepts(ui: &Document, m: &Mounted, op: Op<'_>) -> bool {
+	edit_plan(ui, m, op).is_some()
+}
+
+/// Plan against the program's expected text and caret. Input dispatch needs
+/// an immediate answer; until layout matches that text, use logical lines.
+fn edit_plan(ui: &Document, m: &Mounted, op: Op<'_>) -> Option<(Plan, Option<Sel>, Option<f32>)> {
+	let ed = m.get::<Ed>().filter(|ed| !ed.modal)?;
+	let d = ed.drawn.as_ref()?;
+	let flow = ed.text?;
+	let (text, cursor) = ed.state(ui.now)?;
 	let current = !ui.styles().dirty && !ui.layout().dirty && d.text == text;
 	let mut goal = ed.goal;
 	let mut drawn_at = |at, m| {
@@ -1579,7 +1574,8 @@ pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 		drawn(ui, runs.as_deref(), text, at, m, &mut goal)
 	};
 	let sel = ed.sel_for(text, op, cursor, ui.now, &mut drawn_at);
-	ed.plan(text, cursor, sel, op, ui.now, drawn_at).is_some()
+	let plan = ed.plan(text, cursor, sel, op, ui.now, drawn_at)?;
+	Some((plan, sel, goal))
 }
 
 /// Applies `op` to editor `id` natively ([`super::editing::plan`]).
@@ -1588,23 +1584,12 @@ pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 /// its selection, or returns the `edit` event and clipboard text the host
 /// passes on. `None` when native editing does not apply (the key goes on to
 /// the program).
-pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -> Option<Edited> {
-	ui.flush();
-	if !accepts(ui, m, op) {
-		return None;
-	}
+pub fn edit(ui: &mut Document, m: &mut Mounted, id: &str, op: Op<'_>) -> Option<Edited> {
+	let (plan, sel, goal) = edit_plan(ui, m, op)?;
 	let el = m.el;
 	let now = ui.now;
 	let ed = m.state::<Ed>();
 	ed.expire_prediction(now);
-	let Echo { text, cursor } = ed.echo(now)?;
-	let flow = ed.text?;
-	let drawn_text = ed.drawn.as_ref().is_some_and(|d| d.text == text);
-	let runs = drawn_text.then(|| runs(ui, flow, text.len())).flatten();
-	let mut goal = ed.goal;
-	let mut drawn_at = |at, m| drawn(ui, runs.as_deref(), &text, at, m, &mut goal);
-	let sel = ed.sel_for(&text, op, cursor, now, &mut drawn_at);
-	let plan = ed.plan(&text, cursor, sel, op, now, drawn_at)?;
 	let upright =
 		matches!(op, Op::Command(c) if Motion::of(c).is_some_and(|(m, _)| m.is_vertical()));
 	ed.goal = goal.filter(|_| upright);
@@ -1623,6 +1608,7 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 		},
 		// The caret moves at once; the program's next frame confirms it.
 		Plan::Caret(at) => {
+			let Echo { text, .. } = ed.echo(now)?;
 			ed.anchor = None;
 			ed.sel = None;
 			ed.cursor = ed.shown_caret(at, now);
@@ -1632,6 +1618,7 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 		// Keys typed before the program answers go to it as usual, landing
 		// after the replacement.
 		Plan::Replace { from, to, text: with, copy } => {
+			let Echo { text, cursor } = ed.echo(now)?;
 			ed.anchor = None;
 			ed.sel = None;
 			out.copy = copy.map(|copy| ed.copied(copy, from, now));
@@ -1657,7 +1644,7 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 /// ([`editing::Predict`]), and the typing expected draws at the caret at
 /// once ([`Ed::expected_typing`]); anything else drops what was expected
 /// (its effect is unknown).
-pub fn sent<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, sent: Sent<'_>) -> bool {
+pub fn sent(ui: &mut Document, m: &mut Mounted, sent: Sent<'_>) -> bool {
 	if m.get::<Ed>().is_none() {
 		return false;
 	}
@@ -1693,7 +1680,7 @@ pub fn heard(m: &mut Mounted, now: f64) -> bool {
 /// Drops what editor `m` expects once its wait is over without a match
 /// ([`editing::Predict::expire`]), and the typing drawn for it; whether the
 /// drawing changed.
-pub fn lapse<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> bool {
+pub fn lapse(ui: &mut Document, m: &mut Mounted) -> bool {
 	if m.get::<Ed>().is_none() {
 		return false;
 	}
@@ -1714,8 +1701,8 @@ pub fn lapse<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> bool {
 /// A caret moves the program's (an `edit` event replacing nothing,
 /// returned while it moved, as a click does); a range becomes the native
 /// selection. `None` when native editing does not apply.
-pub fn select<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn select(
+	ui: &mut Document,
 	m: &mut Mounted,
 	id: &str,
 	anchor: usize,
@@ -1766,7 +1753,7 @@ pub fn select<A: 'static>(
 /// (the program's, or that with the typing expected at its caret,
 /// [`Ed::expected_typing`]), an IME composition draws in it, or layout is
 /// stale and nothing was read yet.
-pub fn host_text<A: 'static>(ui: &Ui<A>, m: &mut Mounted) -> Option<HostText> {
+pub fn host_text(ui: &Document, m: &mut Mounted) -> Option<HostText> {
 	let ed = m.get::<Ed>()?;
 	if ed.modal || ed.secret.is_some() || !ed.ahead.kept.is_empty() {
 		return None;
@@ -1781,15 +1768,15 @@ pub fn host_text<A: 'static>(ui: &Ui<A>, m: &mut Mounted) -> Option<HostText> {
 	};
 	let text = text.to_owned();
 	let selection = (utf16_to_byte(&text, anchor), utf16_to_byte(&text, focus));
-	let frame = ui.rect_now(scroll);
-	let caret = ed.caret.map_or(frame, |c| ui.rect_now(c));
+	let frame = ui.rect_now(scroll).raw();
+	let caret = ed.caret.map_or(frame, |c| ui.rect_now(c).raw());
 	let typed = ed
 		.drawn
 		.as_ref()
 		.filter(|_| ed.preedit.is_none())
 		.and_then(|d| typed_in(d, ed.cursor, &text));
 	let current = !ui.styles().dirty && !ui.layout().dirty;
-	let at = ui.rect_now(flow);
+	let at = ui.rect_now(flow).raw();
 	let ed = m.state::<Ed>();
 	let lines = match (typed, ed.drawn.as_ref()) {
 		(Some(typed), Some(d)) => {
@@ -1826,8 +1813,8 @@ fn typed_in(d: &Drawn, cursor: usize, text: &str) -> Option<usize> {
 /// The text nodes drawing the text expected over drawing `d` ([`runs`]):
 /// the program's, and the `typed` bytes ([`typed_in`]) its
 /// `span.sf-ed-ahead` draws at the caret (`cursor`, UTF-16).
-fn text_runs<A: 'static>(
-	ui: &Ui<A>,
+fn text_runs(
+	ui: &Document,
 	flow: NodeId,
 	d: &Drawn,
 	cursor: usize,
@@ -1856,7 +1843,7 @@ fn text_runs<A: 'static>(
 /// Marks editor `m` as drawn by the host's text interaction (`.hosted`,
 /// [`stencil_ui::HostCaps::text_interaction`]): its own caret and selection
 /// hide.
-pub fn set_hosted<A: 'static>(ui: &mut Ui<A>, m: &Mounted, hosted: bool) {
+pub fn set_hosted(ui: &mut Document, m: &Mounted, hosted: bool) {
 	ui.toggle_class(m.el, "hosted", hosted);
 }
 
@@ -1866,7 +1853,7 @@ pub fn set_hosted<A: 'static>(ui: &mut Ui<A>, m: &Mounted, hosted: bool) {
 /// another line or after a `\n` (which no line holds). Characters drawn as
 /// nothing (Markdown syntax hidden away from the caret) stop where their
 /// line has got to. `None` when layout cannot place the text.
-fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<FieldLine>> {
+fn field_lines(ui: &Document, runs: &[Run], text: &str) -> Option<Vec<FieldLine>> {
 	/// A line being read.
 	struct Open {
 		/// Its box's top.
@@ -1894,7 +1881,7 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 	// one pass over the layout, however long the text.
 	let starts: HashMap<NodeId, usize> = runs.iter().map(|r| (r.node, r.start)).collect();
 	let mut drawn: Vec<(Range<usize>, gfx::Rect)> = ui
-		.char_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
+		.char_rects(pos_of(ui, runs, 0)?, pos_of(ui, runs, text.len())?)
 		.into_iter()
 		.filter_map(|(node, range, rect)| {
 			let start = starts.get(&node)?;
@@ -1906,7 +1893,7 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 	// and end at the caret's place, where its line break (`at`) draws.
 	let bare =
 		|pending: &mut Vec<usize>, at: Option<gfx::Rect>, end: usize, lines: &mut Vec<FieldLine>| {
-			let c = at.or_else(|| ui.caret_rect(pos_of(runs, end)?))?;
+			let c = at.or_else(|| ui.caret_rect(pos_of(ui, runs, end)?))?;
 			let stops = pending.drain(..).map(|b| (b, c.x)).collect();
 			close(Open { y: c.y, h: c.h, stops, right: c.x }, end, lines);
 			Some(())
@@ -1975,12 +1962,7 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 /// The `typo` decoration of editor `m` (node `id`) under viewport point `at`,
 /// with the document's spell checker's guesses for it. `None` off a typo or
 /// without a checker. Needs layout.
-pub fn misspelling_at<A: 'static>(
-	ui: &Ui<A>,
-	m: &Mounted,
-	id: &str,
-	at: Vec2,
-) -> Option<Misspelling> {
+pub fn misspelling_at(ui: &Document, m: &Mounted, id: &str, at: Vec2) -> Option<Misspelling> {
 	let checker = ui.spell_checker()?;
 	let hit = ui.hit_test(at.x, at.y)?;
 	let typo = ui.closest(hit, ".sf-t-typo")?;
@@ -1990,7 +1972,7 @@ pub fn misspelling_at<A: 'static>(
 	let ed = m.get::<Ed>()?;
 	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
 	let runs = runs(ui, flow, d.text.len())?;
-	let off = byte_to_utf16(&d.text, byte_at(&runs, ui.text_position_at(at)?)?);
+	let off = byte_to_utf16(&d.text, byte_at(ui, &runs, ui.text_position_at(at)?)?);
 	let decor = ed
 		.decor
 		.iter()
@@ -2021,7 +2003,7 @@ pub fn replace(m: &Mounted, typo: &Misspelling, with: &str) -> Option<Value> {
 ///
 /// `None` before its first draw, and while native editing steps aside from
 /// it: a modal or `readonly` field, a `secret`, typing kept for its program.
-pub fn content<A: 'static>(ui: &Ui<A>, m: &Mounted) -> Option<(String, usize)> {
+pub fn content(ui: &Document, m: &Mounted) -> Option<(String, usize)> {
 	let ed = m.get::<Ed>()?;
 	if ed.modal || ed.secret.is_some() || !ed.ahead.kept.is_empty() {
 		return None;
@@ -2033,8 +2015,8 @@ pub fn content<A: 'static>(ui: &Ui<A>, m: &Mounted) -> Option<(String, usize)> {
 /// The `edit` event putting `with` in editor `m` (node `id`) in place of all
 /// its text, the caret at `cursor` (UTF-16 into `with`), and expects the
 /// program to show it. `None` where [`content`] is.
-pub fn rewrite<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn rewrite(
+	ui: &mut Document,
 	m: &mut Mounted,
 	id: &str,
 	with: &str,
@@ -2057,7 +2039,7 @@ pub fn rewrite<A: 'static>(
 
 /// Whether editor `m`'s text takes more than one line as last laid out: a
 /// line break, or a line wrapping. False while it is empty.
-pub fn multiline<A: 'static>(ui: &Ui<A>, m: &Mounted) -> bool {
+pub fn multiline(ui: &Document, m: &Mounted) -> bool {
 	let Some(ed) = m.get::<Ed>() else {
 		return false;
 	};
@@ -2101,7 +2083,7 @@ fn edit_event(
 /// word (which stops at every text node, and the caret its first click
 /// placed splits the word into two), and holds it for [`pointer_move`] to
 /// extend until the release.
-fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+fn pointer_down(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
@@ -2148,7 +2130,7 @@ fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 /// the caret ([`drag_hold`]), and a lift without them asks the host for the
 /// field's menu ([`Output::FieldMenu`], [`pointer_up`]). Without native
 /// editing the caret stays where the program has it.
-fn hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+fn hold(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 	// The finger's own press is still down (an assistive context menu
 	// request has none).
 	if ev.button != PointerButton::Secondary
@@ -2181,7 +2163,7 @@ fn hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 /// slop from where it held, it drags the caret, which follows it to the
 /// text under it. Its moves are the field's (the pane would pan under
 /// them). Whether a hold is under way.
-fn drag_hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) -> bool {
+fn drag_hold(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) -> bool {
 	let slop = ui.host_config().tuning.touch_slop;
 	let Some(hold) = st
 		.nodes
@@ -2204,7 +2186,7 @@ fn drag_hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &st
 /// ([`place`]), drawn there at once, and sends the program its `edit`
 /// event when it moved. Nothing off the text, before it is drawn, or while
 /// the program edits modally.
-fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: Vec2) {
+fn caret_under(st: &mut State, ui: &mut Document, id: &str, at: Vec2) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -2217,7 +2199,7 @@ fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: Vec2) {
 		return;
 	};
 	let Some(b) = math_byte_at(ui, flow, &d.md_math, at)
-		.or_else(|| ui.text_position_at(at).and_then(|p| byte_at(&runs, p)))
+		.or_else(|| ui.text_position_at(at).and_then(|p| byte_at(ui, &runs, p)))
 	else {
 		return;
 	};
@@ -2258,7 +2240,7 @@ fn place(ed: &mut Ed, id: &str, shown: usize, now: f64) -> Option<Value> {
 /// The pointer moved over editor `id`: a finger holding it drags the caret
 /// ([`drag_hold`]); while a double click's button stays down, the selection
 /// runs from its word through the word under the pointer.
-fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+fn pointer_move(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str) {
 	if drag_hold(st, ui, ev, id) {
 		return;
 	}
@@ -2284,7 +2266,7 @@ fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 /// window ([`Pointer::activating`](stencil_ui::Pointer::activating)). A
 /// finger that held the field ([`hold`]) and did not drag asks the host for
 /// the field's menu where it lifts.
-fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
+fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
@@ -2359,7 +2341,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 	let mut click = None;
 	if let Some((a, b)) = picked {
 		let reversed = ui.input().selection().is_some_and(
-			|s| matches!((byte_at(&runs, s.anchor), byte_at(&runs, s.focus)), (Some(a), Some(b)) if a > b),
+			|s| matches!((byte_at(ui, &runs, s.anchor), byte_at(ui, &runs, s.focus)), (Some(a), Some(b)) if a > b),
 		);
 		let (anchor, head) = if reversed { (b, a) } else { (a, b) };
 		selection =
@@ -2367,7 +2349,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 		ui.clear_selection();
 	} else if let Some(b) = math_byte_at(ui, flow, &d.md_math, Vec2::new(ev.x, ev.y)).or_else(|| {
 		ui.text_position_at(Vec2::new(ev.x, ev.y))
-			.and_then(|p| byte_at(&runs, p))
+			.and_then(|p| byte_at(ui, &runs, p))
 	}) {
 		click = Some(byte_to_utf16(text, b));
 	} else {
@@ -2392,7 +2374,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 /// The text nodes drawing the editor's text (not its prompt, ghost or
 /// placeholder), in order; `None` when they do not add up to the text's
 /// `len` bytes (a run drawn as other characters).
-fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
+fn runs(ui: &Document, flow: NodeId, len: usize) -> Option<Vec<Run>> {
 	const APART: [&str; 9] = [
 		"sf-ed-prompt",
 		"sf-ed-ghost",
@@ -2428,28 +2410,31 @@ fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
 }
 
 /// The text byte at document position `pos`, when it is in one of `runs`.
-fn byte_at(runs: &[Run], pos: TextPos) -> Option<usize> {
+fn byte_at(ui: &Document, runs: &[Run], pos: TextPos) -> Option<usize> {
+	if !pos.is_current(ui) {
+		return None;
+	}
 	runs
 		.iter()
-		.find(|r| r.node == pos.node)
-		.map(|r| r.start + pos.offset.min(r.len))
+		.find(|r| r.node == pos.node && pos.offset <= r.len)
+		.map(|r| r.start + pos.offset)
 }
 
 /// The document position of text byte `byte`: in the run holding it, the
 /// later one at a boundary (the caret splits the text there); the last run's
 /// end at the text's end.
-fn pos_of(runs: &[Run], byte: usize) -> Option<TextPos> {
+fn pos_of(ui: &Document, runs: &[Run], byte: usize) -> Option<TextPos> {
 	runs
 		.iter()
 		.find(|r| byte < r.start + r.len)
 		.or_else(|| runs.last())
-		.map(|r| TextPos::new(r.node, byte.saturating_sub(r.start).min(r.len)))
+		.map(|r| TextPos::new(ui, r.node, byte.saturating_sub(r.start).min(r.len)))
 }
 
 /// Motion `m` (one of [`Motion::is_drawn`]) from UTF-16 offset `at` in
 /// `text` as drawn: `None` for ↑/↓ past the first or last line.
-fn drawn<A: 'static>(
-	ui: &Ui<A>,
+fn drawn(
+	ui: &Document,
 	runs: Option<&[Run]>,
 	text: &str,
 	at: usize,
@@ -2469,24 +2454,18 @@ fn drawn<A: 'static>(
 /// The start or `end` of the drawn line holding UTF-16 offset `at`. At a soft
 /// wrap the end stops before the break, so the caret stays on the line.
 /// `None` when layout cannot tell (the point lands on a prompt or ghost).
-fn line_edge<A: 'static>(
-	ui: &Ui<A>,
-	runs: &[Run],
-	text: &str,
-	at: usize,
-	end: bool,
-) -> Option<usize> {
+fn line_edge(ui: &Document, runs: &[Run], text: &str, at: usize, end: bool) -> Option<usize> {
 	let r = line_of(ui, runs, text, utf16_to_byte(text, at))?;
 	// The text's highlight has a rect per drawn line and per inline block on
 	// it (an `icon` span, such as an image chip's): this line spans them all.
 	let (left, right) = ui
-		.text_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
+		.text_rects(pos_of(ui, runs, 0)?, pos_of(ui, runs, text.len())?)
 		.into_iter()
 		.filter(|l| (l.center().y - r.center().y).abs() < r.h * 0.5)
 		.map(|l| (l.x, l.x + l.w))
 		.reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?;
 	let x = if end { right - 0.5 } else { left + 0.5 };
-	let mut b = byte_at(runs, ui.text_position_at(Vec2::new(x, r.center().y))?)?;
+	let mut b = byte_at(ui, runs, ui.text_position_at(Vec2::new(x, r.center().y))?)?;
 	if end && line_of(ui, runs, text, b).is_some_and(|l| (l.y - r.y).abs() >= r.h * 0.5) {
 		b = segment::prev_grapheme(text, b);
 	}
@@ -2497,8 +2476,8 @@ fn line_edge<A: 'static>(
 /// the caret on the first of a run of ↑/↓); `None` past the first or last
 /// line. Without a layout to read ([`runs`] failed), logical lines
 /// ([`editing::line`]).
-fn vertical<A: 'static>(
-	ui: &Ui<A>,
+fn vertical(
+	ui: &Document,
 	runs: Option<&[Run]>,
 	text: &str,
 	at: usize,
@@ -2516,7 +2495,7 @@ fn vertical<A: 'static>(
 		r.y - r.h * 0.5
 	};
 	let p = ui.text_position_at(Vec2::new(x, y))?;
-	let b = byte_at(runs, p)?;
+	let b = byte_at(ui, runs, p)?;
 	// A hit on the same line: there is no line past it.
 	let line = line_of(ui, runs, text, b)?;
 	((line.y - r.y).abs() >= r.h * 0.5).then(|| byte_to_utf16(text, b))
@@ -2525,13 +2504,13 @@ fn vertical<A: 'static>(
 /// Where byte `b` of `text` is drawn, as a caret rect spanning its line box:
 /// the left edge of the character at `b` (at a soft wrap, on the line that
 /// character starts), the caret's own at a line's or the text's end.
-fn line_of<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str, b: usize) -> Option<gfx::Rect> {
-	let at = pos_of(runs, b)?;
+fn line_of(ui: &Document, runs: &[Run], text: &str, b: usize) -> Option<gfx::Rect> {
+	let at = pos_of(ui, runs, b)?;
 	let next = segment::next_grapheme(text, b);
 	if next == b || text[b..].starts_with('\n') {
 		return ui.caret_rect(at);
 	}
-	let glyph = *ui.text_rects(at, pos_of(runs, next)?).first()?;
+	let glyph = *ui.text_rects(at, pos_of(ui, runs, next)?).first()?;
 	Some(gfx::Rect::from_origin_size(glyph.origin(), gfx::Size::new(0.0, glyph.h)))
 }
 
@@ -2662,7 +2641,7 @@ impl Btn {
 
 /// Draws `add` into field element `el` anew (see the module docs for where
 /// each part goes), removing the parts drawn before.
-fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons) {
+fn draw_addons(ui: &mut Document, el: NodeId, ed: &mut Ed, add: &Addons) {
 	for part in ed.parts.drain(..) {
 		ui.remove(part);
 	}
@@ -2681,7 +2660,7 @@ fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons
 	let (Some(scroll), Some(mode)) = (ed.scroll, ed.mode) else {
 		return;
 	};
-	let mut put = |ui: &mut Ui<A>, part: NodeId, before: Option<NodeId>| {
+	let mut put = |ui: &mut Document, part: NodeId, before: Option<NodeId>| {
 		ui.insert_before(el, part, before);
 		ed.parts.push(part);
 	};
@@ -2716,7 +2695,7 @@ fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons
 		ui.set_attr(caps, "aria-hidden", "true");
 		// One cap for the chord (⌘F), as a search field's hint.
 		let chord: String = add.keys.iter().map(|k| stencil_kit::keycap(k)).collect();
-		stencil_ui::Component::<A>::mount(stencil_kit::Kbd::default().key(chord), ui, caps);
+		stencil_kit::Kbd::default().key(chord).mount_in(ui, caps);
 		put(ui, caps, Some(mode));
 	}
 	// Attached to the ring, at the end.
@@ -2799,7 +2778,7 @@ fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons
 }
 
 /// A new `<tag class=class>`.
-fn new<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
+fn new(ui: &mut Document, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	ui.add_class(el, class);
 	el
@@ -2807,7 +2786,7 @@ fn new<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
 
 /// A new acting part: `button.<class>.sf-in-act[data-act=act]`, named
 /// `label` (none when empty) for assistive technology and the tooltip.
-fn act_button<A: 'static>(ui: &mut Ui<A>, class: &str, act: &str, label: &str) -> NodeId {
+fn act_button(ui: &mut Document, class: &str, act: &str, label: &str) -> NodeId {
 	let b = new(ui, Tag::Button, class);
 	ui.add_class(b, "sf-in-act");
 	if !act.is_empty() {
@@ -2821,7 +2800,7 @@ fn act_button<A: 'static>(ui: &mut Ui<A>, class: &str, act: &str, label: &str) -
 }
 
 /// The acting addon part (`.sf-in-act`) of field `el` that `target` is in.
-fn part_at<A: 'static>(ui: &Ui<A>, el: NodeId, target: NodeId) -> Option<NodeId> {
+fn part_at(ui: &Document, el: NodeId, target: NodeId) -> Option<NodeId> {
 	ui.inclusive_ancestors(target)
 		.take_while(|&n| n != el)
 		.find(|&n| ui.has_class(n, "sf-in-act"))
@@ -2832,7 +2811,7 @@ fn part_at<A: 'static>(ui: &Ui<A>, el: NodeId, target: NodeId) -> Option<NodeId>
 /// field's eye at once ([`flip_secret`]); inert while the surface does not
 /// listen or the button is disabled or busy, and `clear`, `inc` and `dec`
 /// while the field is `readonly`.
-fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, el: NodeId, id: &str) {
+fn click(st: &mut State, ui: &mut Document, ev: &mut Event, el: NodeId, id: &str) {
 	let Some(part) = part_at(ui, el, ev.target) else {
 		return;
 	};
@@ -2859,7 +2838,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, el: NodeId,
 
 /// Flips secret field `id` between its dots and its text at once, as its
 /// eye does, remembering the choice by the node's key.
-fn flip_secret<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn flip_secret(st: &mut State, ui: &mut Document, id: &str) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -2888,7 +2867,7 @@ fn flip_secret<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 }
 
 /// Draws field `el`'s eye (`eye`) as showing its text or not.
-fn show_eye<A: 'static>(ui: &mut Ui<A>, el: NodeId, eye: Option<NodeId>, showing: bool) {
+fn show_eye(ui: &mut Document, el: NodeId, eye: Option<NodeId>, showing: bool) {
 	ui.toggle_class(el, "revealed", showing);
 	let Some(eye) = eye else {
 		return;
@@ -2908,7 +2887,7 @@ fn mask(text: &str) -> String {
 }
 
 /// Builds the retained elements into `m.el`.
-fn build<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
+fn build(ui: &mut Document, m: &mut Mounted) {
 	let scroll = ui.create(Tag::Div);
 	ui.add_class(scroll, "sf-ed-scroll");
 	let flow = ui.create(Tag::Div);
@@ -2938,7 +2917,7 @@ fn build<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 }
 
 /// Moves editor `m`'s (node `id`) resting thumb along as its text scrolls.
-fn hook_scroll<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &Mounted) {
+fn hook_scroll(cx: &mut Cx<'_>, id: &str, m: &Mounted) {
 	let Some(scroll) = m.get::<Ed>().and_then(|ed| ed.scroll) else {
 		return;
 	};
@@ -2962,7 +2941,7 @@ fn hook_scroll<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &Mounted) {
 /// scrollbar's thumb runs (the document's [`ScrollbarPolicy`]): a long text
 /// shows it holds more before anyone scrolls it, and the overlay's own thumb
 /// draws over it while that shows. `zoom` is the region's.
-fn place_thumb<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &Ed, zoom: f32) {
+fn place_thumb(ui: &mut Document, el: NodeId, ed: &Ed, zoom: f32) {
 	let (Some(scroll), Some(thumb)) = (ed.scroll, ed.thumb) else {
 		return;
 	};
@@ -2987,7 +2966,7 @@ fn place_thumb<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &Ed, zoom: f32) {
 }
 
 /// Redraws the text flow `flow` from `d`, re-inserting the retained `caret`.
-fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
+fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 	if ui.parent(caret).is_some() {
 		ui.detach(caret);
 	}
@@ -3000,7 +2979,11 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 	if let Some(lead) = lead {
 		ui.detach(lead);
 	}
-	ui.clear_children(flow);
+	for c in ui.children(flow).to_vec() {
+		if ui.node(c).pseudo.is_none() {
+			ui.remove(c);
+		}
+	}
 	if let Some(lead) = lead {
 		ui.append(flow, lead);
 	}
@@ -3114,8 +3097,8 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 /// Draws one run `range` of the text ([`draw_text`]), the part of it a
 /// picker's search bar shows ([`elide`]) inside a `span.sf-ed-elided`: in
 /// the text, so every offset holds, and laid out nowhere.
-fn draw_run<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_run(
+	ui: &mut Document,
 	flow: NodeId,
 	d: &Drawn,
 	range: Range<usize>,
@@ -3146,8 +3129,8 @@ fn draw_run<A: 'static>(
 
 /// Draws one run `range` of the text: Markdown looks, then highlighted
 /// token runs, inside a selection span when selected.
-fn draw_text<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_text(
+	ui: &mut Document,
 	flow: NodeId,
 	d: &Drawn,
 	range: Range<usize>,
@@ -3215,7 +3198,7 @@ fn draw_text<A: 'static>(
 }
 
 /// Appends the typeset SVG widget for rendered formula `m` into `parent`.
-fn draw_math<A: 'static>(ui: &mut Ui<A>, parent: NodeId, idx: usize, m: &DrawnMath) {
+fn draw_math(ui: &mut Document, parent: NodeId, idx: usize, m: &DrawnMath) {
 	let span = ui.create(Tag::Span);
 	ui.add_class(span, "sf-ed-math");
 	if m.block {
@@ -3258,12 +3241,7 @@ fn draw_math<A: 'static>(ui: &mut Ui<A>, parent: NodeId, idx: usize, m: &DrawnMa
 /// The byte inside a rendered `.sf-ed-math` formula under viewport point `at`:
 /// clicking a formula places the caret inside its `$$…$$` body (left half at
 /// the body's start, right half at its end) so it turns back to text.
-fn math_byte_at<A: 'static>(
-	ui: &Ui<A>,
-	flow: NodeId,
-	md_math: &[DrawnMath],
-	at: Vec2,
-) -> Option<usize> {
+fn math_byte_at(ui: &Document, flow: NodeId, md_math: &[DrawnMath], at: Vec2) -> Option<usize> {
 	if md_math.is_empty() {
 		return None;
 	}
@@ -3278,7 +3256,7 @@ fn math_byte_at<A: 'static>(
 		.and_then(|s| s.parse().ok())?;
 	let m = md_math.get(idx)?;
 	let target = ui.children(el).first().copied().unwrap_or(el);
-	let r = ui.rect_now(target);
+	let r = ui.rect_now(target).raw();
 	let byte = if at.x < r.x + r.w * 0.5 {
 		(m.range.start + 2).min(m.range.end.saturating_sub(1))
 	} else {
@@ -3288,20 +3266,20 @@ fn math_byte_at<A: 'static>(
 }
 
 /// Draws a gutter outside the text column, positioned after layout.
-fn draw_gutter<A: 'static>(ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize, start: usize) {
+fn draw_gutter(ui: &mut Document, flow: NodeId, d: &Drawn, line: usize, start: usize) {
 	if let Some(el) = draw_line_spans(ui, flow, &d.gutter, line, "sf-ed-gutter") {
 		ui.set_attr(el, "data-offset", start.to_string());
 	}
 }
 
 /// Draws a line's end-of-line virtual text; whether it has any.
-fn draw_virt<A: 'static>(ui: &mut Ui<A>, flow: NodeId, d: &Drawn, line: usize) -> bool {
+fn draw_virt(ui: &mut Document, flow: NodeId, d: &Drawn, line: usize) -> bool {
 	draw_line_spans(ui, flow, &d.virt, line, "sf-ed-virt").is_some()
 }
 
 /// Appends decorative spans without adding them to the editor's text model.
-fn draw_line_spans<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_line_spans(
+	ui: &mut Document,
 	flow: NodeId,
 	lines: &[Vec<Span>],
 	line: usize,
@@ -3326,7 +3304,7 @@ fn preedit_caret(p: &Preedit) -> usize {
 
 /// Reserves a shared gutter column and puts the caret at its place
 /// ([`place_caret`]).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let ed = m.state::<Ed>();
 	if let Some(flow) = ed.text {
@@ -3360,7 +3338,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// keeps the gap, so the text starts after the element and its later lines
 /// run under it. The field is `.leads` meanwhile (Console moves its `❯`
 /// into that gap).
-fn fit_lead<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, flow: NodeId, ed: &mut Ed) {
+fn fit_lead(cx: &mut Cx<'_>, el: NodeId, flow: NodeId, ed: &mut Ed) {
 	let width = lead_width(cx.ui, el, flow);
 	cx.ui.toggle_class(el, "leads", width.is_some());
 	let Some(width) = width else {
@@ -3391,7 +3369,7 @@ fn fit_lead<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, flow: NodeId, ed: &mut Ed)
 /// How far into text flow `flow` (from its content box's left edge, layout
 /// px) the element before field `el` reaches when it is laid over the
 /// field ([`fit_lead`]): positioned absolutely in the row both share.
-fn lead_width<A: 'static>(ui: &Ui<A>, el: NodeId, flow: NodeId) -> Option<f32> {
+fn lead_width(ui: &Document, el: NodeId, flow: NodeId) -> Option<f32> {
 	let row = ui.parent(el)?;
 	let kids = ui.children(row);
 	let over = *kids[..kids.iter().position(|&n| n == el)?].last()?;
@@ -3412,7 +3390,7 @@ fn lead_width<A: 'static>(ui: &Ui<A>, el: NodeId, flow: NodeId) -> Option<f32> {
 
 /// Where the text starts after lead `lead` ([`fit_lead`]) in `flow`: past
 /// its gap, at the top of the first line (from the flow's border box).
-fn lead_end<A: 'static>(ui: &Ui<A>, flow: NodeId, lead: NodeId) -> Option<Vec2> {
+fn lead_end(ui: &Document, flow: NodeId, lead: NodeId) -> Option<Vec2> {
 	(ui.parent(lead) == Some(flow)).then(|| {
 		let l = ui.node(lead).layout();
 		Vec2::new(l.x + l.width + l.margin.right, l.y)
@@ -3422,14 +3400,14 @@ fn lead_end<A: 'static>(ui: &Ui<A>, flow: NodeId, lead: NodeId) -> Option<Vec2> 
 /// Marks field `el` `.scrolled` while it has a lead ([`fit_lead`]) and its
 /// text is scrolled past the top: the element laid over the first line
 /// steps aside (`omp-composer.css`) rather than cover the lines below.
-fn mark_scrolled<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &Ed) {
+fn mark_scrolled(ui: &mut Document, el: NodeId, ed: &Ed) {
 	let on = ed.lead.is_some() && ed.scroll.is_some_and(|s| ui.node(s).scroll.y > 0.0);
 	ui.toggle_class(el, "scrolled", on);
 }
 
 /// Applies program-owned scrolling, otherwise reveals the caret when
 /// enabled; then draws the resting scrollbar thumb ([`place_thumb`]).
-pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn settle(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	scroll_to(cx, node, m);
 	if let Some(ed) = m.get::<Ed>() {
 		place_thumb(cx.ui, m.el, ed, cx.st.zoom);
@@ -3440,7 +3418,7 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Applies program-owned scrolling, otherwise reveals the caret when enabled
 /// and it moved, or the scroller resized while the text was where the last
 /// reveal left it ([`Ed::revealed`]).
-fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn scroll_to(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let multi = node.kind() == Kind::Editor;
 	let top = Props(node.props()).count("topline").filter(|_| multi);
 	let ed = m.state::<Ed>();
@@ -3458,7 +3436,7 @@ fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if ui.parent(caret).is_none() {
 		return;
 	}
-	let s = ui.rect_now(scroll);
+	let s = ui.rect_now(scroll).raw();
 	let at = ui.node(scroll).scroll;
 	let view = ui.client_size(scroll);
 	let content = ui.scroll_size(scroll);
@@ -3482,17 +3460,17 @@ fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	// As in a text field, the caret comes into view when it moves, not on
 	// every fit: text scrolled away from it by finger, wheel or scrollbar
-	// stays where it was put. A resize (the keyboard's height, the pane's)
-	// keeps the caret in view only while the text is where the last reveal
-	// left it or still shows the caret; scrolled away, the text stays put,
-	// the reveal's offset kept so the next resize sees it scrolled away too.
+	// stays where it was put. A resize can change the caret's physical line
+	// without moving its logical cursor. Do not resume following that line
+	// once someone else has scrolled the draft (even back to the same offset).
 	let size = [view.w, view.h];
-	let resized = match &ed.revealed {
-		Some(r) if r.at == ed.at && r.size == size => return,
-		Some(r) if r.at == ed.at => Some(r.scroll),
-		_ => None,
-	};
-	let c = ui.rect_now(caret);
+	if ed.revealed.as_ref().is_some_and(|r| {
+		r.cursor == ed.cursor
+			&& (r.revision != ui.scroll_revision(scroll) || (r.at == ed.at && r.size == size))
+	}) {
+		return;
+	}
+	let c = ui.rect_now(caret).raw();
 	let to = if multi {
 		let top = c.y - s.y + at[1];
 		Vec2::new(at[0], reveal(top, top + c.h, at[1], view.h, content.h))
@@ -3501,30 +3479,25 @@ fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let left = c.x - s.x + at[0];
 		Vec2::new(reveal(left - air, left + c.w + air, at[0], view.w, content.w), at[1])
 	};
-	let moved = |a: Vec2, b: Vec2| (a.x - b.x).abs() > 0.5 || (a.y - b.y).abs() > 0.5;
-	if let Some(left) = resized
-		&& moved(at, left)
-		&& moved(at, to)
-	{
-		ed.revealed = Some(Revealed { at: ed.at, size, scroll: left });
-		return;
-	}
 	ui.set_scroll(scroll, to.x, to.y);
-	ed.revealed = Some(Revealed { at: ed.at, size, scroll: to });
+	ed.revealed =
+		Some(Revealed { at: ed.at, size, cursor: ed.cursor, revision: ui.scroll_revision(scroll) });
 }
 
 /// Where editor [`Ed`]'s caret was last scrolled into view ([`scroll_to`]).
 struct Revealed {
 	/// The caret place ([`Ed::at`]).
-	at:     Vec2,
+	at:       Vec2,
 	/// The scroller's client size (w, h).
-	size:   [f32; 2],
-	/// The scroll offset (x, y) it left the text at.
-	scroll: Vec2,
+	size:     [f32; 2],
+	/// Logical UTF-16 position, independent of reflow.
+	cursor:   usize,
+	/// Offset writer revision after this reveal.
+	revision: u64,
 }
 
 /// Aligns gutter entries with logical line starts, including wrapped lines.
-fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
+fn place_gutters(ui: &mut Document, ed: &Ed, zoom: f32) {
 	let (Some(flow), Some(d)) = (ed.text, ed.drawn.as_ref()) else {
 		return;
 	};
@@ -3534,7 +3507,7 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 	let Some(runs) = runs(ui, flow, d.text.len()) else {
 		return;
 	};
-	let origin = ui.rect_now(flow);
+	let origin = ui.rect_now(flow).raw();
 	let height = ui.client_size(flow).h;
 	let scale = if height > 0.0 { origin.h / height } else { 1.0 };
 	for i in 0..ui.children(flow).len() {
@@ -3546,7 +3519,8 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 			.attr(gutter, "data-offset")
 			.and_then(|value| value.text())
 			.and_then(|offset| offset.parse::<usize>().ok());
-		let rect = offset.and_then(|offset| pos_of(&runs, offset).and_then(|pos| ui.caret_rect(pos)));
+		let rect =
+			offset.and_then(|offset| pos_of(ui, &runs, offset).and_then(|pos| ui.caret_rect(pos)));
 		let top = rect.map_or_default(|rect| (rect.y - origin.y) / (scale * zoom).max(f32::EPSILON));
 		if top != 0.0 || ui.node(gutter).inline.is_some() {
 			ui.style(gutter).set(P::Top, top);
@@ -3556,10 +3530,10 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 
 /// The viewport rect of the start of logical line `line` (0-based) in
 /// editor `ed`, when it is drawn. Needs layout.
-fn line_rect<A: 'static>(ui: &Ui<A>, ed: &Ed, line: usize) -> Option<gfx::Rect> {
+fn line_rect(ui: &Document, ed: &Ed, line: usize) -> Option<gfx::Rect> {
 	let (flow, d) = (ed.text?, ed.drawn.as_ref()?);
 	let runs = runs(ui, flow, d.text.len())?;
-	pos_of(&runs, line_start_byte(&d.text, line)).and_then(|pos| ui.caret_rect(pos))
+	pos_of(ui, &runs, line_start_byte(&d.text, line)).and_then(|pos| ui.caret_rect(pos))
 }
 
 /// The byte index where logical line `line` (0-based) starts in `text`;
@@ -3583,7 +3557,7 @@ fn line_start_byte(text: &str, line: usize) -> usize {
 /// of the flow's content. `zoom` is the region's ([`State::zoom`]).
 ///
 /// [`State::zoom`]: crate::view::State::zoom
-fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
+fn place_caret(ui: &mut Document, ed: &mut Ed, zoom: f32) {
 	let (Some(flow), Some(caret)) = (ed.text, ed.caret) else {
 		return;
 	};
@@ -3617,7 +3591,7 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 /// virtual text follows. `None` with no text either side. Text not laid
 /// out (a hidden prompt, Markdown syntax hidden away from the caret) and
 /// the gutters do not count.
-fn caret_place<A: 'static>(ui: &Ui<A>, flow: NodeId, caret: NodeId) -> Option<gfx::Rect> {
+fn caret_place(ui: &Document, flow: NodeId, caret: NodeId) -> Option<gfx::Rect> {
 	let kids = ui.children(flow);
 	let at = kids.iter().position(|&n| n == caret)?;
 	anchors(ui, &kids[at + 1..], false)
@@ -3627,12 +3601,12 @@ fn caret_place<A: 'static>(ui: &Ui<A>, flow: NodeId, caret: NodeId) -> Option<gf
 			Anchor::Math(el) => Some(Anchor::Math(el)),
 		})
 		.find_map(|a| match a {
-			Anchor::Text(node, ..) => ui.caret_rect(TextPos::new(node, 0)),
+			Anchor::Text(node, ..) => ui.caret_rect(TextPos::new(ui, node, 0)),
 			Anchor::Math(el) => math_caret_rect(ui, el, false),
 		})
 		.or_else(|| {
 			anchors(ui, &kids[..at], true).find_map(|a| match a {
-				Anchor::Text(node, len, _) => ui.caret_rect(TextPos::new(node, len)),
+				Anchor::Text(node, len, _) => ui.caret_rect(TextPos::new(ui, node, len)),
 				Anchor::Math(el) => math_caret_rect(ui, el, true),
 			})
 		})
@@ -3640,9 +3614,9 @@ fn caret_place<A: 'static>(ui: &Ui<A>, flow: NodeId, caret: NodeId) -> Option<gf
 
 /// Caret rect at the left (`!after`) or right (`after`) edge of rendered
 /// formula `el`'s `<svg>`.
-fn math_caret_rect<A: 'static>(ui: &Ui<A>, el: NodeId, after: bool) -> Option<gfx::Rect> {
+fn math_caret_rect(ui: &Document, el: NodeId, after: bool) -> Option<gfx::Rect> {
 	let target = ui.children(el).first().copied().unwrap_or(el);
-	let r = ui.rect_now(target);
+	let r = ui.rect_now(target).raw();
 	if r.w <= 0.0 && r.h <= 0.0 {
 		return None;
 	}
@@ -3661,11 +3635,7 @@ enum Anchor {
 /// The non-empty text nodes and rendered math elements in `nodes` and below,
 /// in document order (`rev`: last first). Gutters and generated content are
 /// left out.
-fn anchors<'a, A: 'static>(
-	ui: &'a Ui<A>,
-	nodes: &[NodeId],
-	rev: bool,
-) -> impl Iterator<Item = Anchor> + 'a {
+fn anchors<'a>(ui: &'a Document, nodes: &[NodeId], rev: bool) -> impl Iterator<Item = Anchor> + 'a {
 	const ASIDES: [&str; 3] = ["sf-ed-ghost", "sf-ed-ph", "sf-ed-virt"];
 	// Popped last first: the next node in order is on top.
 	let push = move |stack: &mut Vec<(NodeId, bool)>, kids: &[NodeId], aside: bool| {

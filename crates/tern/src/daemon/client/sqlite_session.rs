@@ -519,7 +519,7 @@ impl stencil_db::sqlite::ops::Engine for SqliteSession {
 					.push_back((ticket, Event::Done(Box::new(reply))));
 				ticket
 			};
-			shared.mark(Source::Sqlite);
+			shared.notify(Capability::Sqlite);
 			shared.wake();
 			return ticket;
 		}

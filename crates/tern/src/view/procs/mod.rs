@@ -3,30 +3,40 @@
 //!
 //! One sampler per window and machine ([`Procs`]) runs while a task-manager
 //! block of that machine shows in the current tab and the window is in sight:
-//! on this machine `stencil_procs::Monitor` on its own thread, on a remote host
-//! (or a browser tab's host) that host's session daemon
+//! on this machine a lease on the process's one sampler
+//! (`stencil_procs::Hub::shared`, which the widget cards lease too), on a
+//! remote host (or a browser tab's host) that host's session daemon
 //! ([`crate::daemon::client::ProcsSession`]), which also signals the
 //! processes there. Headless runs (shots, `serve`) sample
 //! `stencil_procs`' synthetic table instead of this machine, once as a block
 //! opens and again only when asked (`procs sample`), so shots never show the
 //! machine they run on.
 //!
-//! Every block draws its machine's latest snapshot: the machine's meters
-//! (CPU and GPU with
-//! their last minute, memory, load), a list or tree of the
-//! processes sorted by any column (the block's [`ProcsBlock`], which the
-//! session keeps and every window shares), and the selected processes'
-//! details with Quit and Force Quit. The table is an engine virtual
-//! container ([`stencil_kit::rows`]): only the
-//! rows in view are mounted, refilled when a sample lands. Typing in the
-//! table filters it: a glass pill pops up over its bottom-right corner
-//! with what was typed and goes once the filter is cleared.
+//! Every block keeps a view of its machine's latest snapshot apart from any
+//! mounted rows ([`model::View`]): a list or tree of the processes sorted by
+//! any column (the block's [`ProcsBlock`](crate::session::procs::ProcsBlock),
+//! which the session keeps and every window shares), the filter, the folds and
+//! the selection. Its renderer is one Luau program for the desktop, a narrowing
+//! pane and the phone (`ui.luau`, granted the block's `procs` capability,
+//! [`cap`]): the machine's meters (CPU and GPU with their last minute, memory,
+//! load), the table, which pages through the view one visible window at a time
+//! however many processes run, the selected processes' details with Quit and
+//! Force Quit, and on the phone meter cards that sort, chips, the action pill
+//! and a pushed process page. Typing in the table filters it: a glass pill pops
+//! up over its bottom-right corner with what was typed and goes once the filter
+//! is cleared. A browser runs no Luau: the daemon of the block's host runs
+//! the same program for its connection alone, granted a `procs` capability
+//! over a lease on that daemon's one sampler ([`cap::Hosted`]), and the browser
+//! keeps the keyed tree. Either way what only the window may do (the session's
+//! arrangement, menus, ending processes, profiling, copying) comes back to
+//! it as the renderer's sent actions, checked against its own sample.
 //!
-//! Ending a process asks first (a native message box, [`super::ask`]):
-//! Quit sends SIGTERM (`TerminateProcess` on Windows), Force Quit SIGKILL.
-//! Profile (the row menu, the foot, the palette's Profile process) samples
-//! the selected process's call stacks into a profile block beside the
-//! table ([`super::profiler`]).
+//! Ending a process asks first, here and never in the renderer (a native
+//! message box, [`super::ask`]; the phone's quit sheet): Quit sends SIGTERM
+//! (`TerminateProcess` on Windows), Force Quit SIGKILL. Profile (the row
+//! menu, the foot, the palette's Profile process) samples the selected
+//! process's call stacks into a profile block beside the table
+//! ([`super::profiler`]).
 //!
 //! | keys (the table focused) | action |
 //! |---|---|
@@ -40,37 +50,32 @@
 //! Click selects (⌘ toggles, ⇧ extends), the chevron or a double click
 //! folds, a header sorts (again: the other way), the secondary button opens
 //! the row menu (quit, stop and continue, copy, reveal the executable, filter
-//! to the name); off the rows (meters, column headers, the foot) it opens the
-//! pane menu (`stage::procs_press`).
+//! to the name); off the rows it opens the pane menu. On the phone a tap pushes
+//! the row's page and a row swiped left rests open on Quit and Force.
 
-mod phone;
+pub(crate) mod cap;
 pub(crate) mod table;
 pub(crate) mod units;
 
-use std::{
-	collections::{HashMap, HashSet, VecDeque},
-	fmt::Write as _,
-	sync::Arc,
-	time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
+use serde_json::{Value as Json, json};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
-use stencil_kit::{
-	Kbds, MenuItem, Segmented, SegmentedHandle, SelectMode, ToastLevel, rows as vrows,
-};
-use stencil_math::DVec2;
+use stencil_kit::{MenuItem, ToastLevel};
 use stencil_procs::{Proc, Snapshot};
 use stencil_sys::process::Signal;
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Ui, ui,
-};
+use stencil_ui::{Document, NodeId};
 use stencil_window::grammar::{Grammar, OnOff};
 
-use self::table::{Cells, Fill, Row};
-use super::{Tern, menus};
+use self::cap::Shared;
+use super::{
+	Tern, menus,
+	reactive::{self, Change, Phase, Reaction},
+	services::{self, Capability},
+};
 use crate::{
 	daemon::{
 		client::{Client, ProcsSession},
@@ -79,26 +84,47 @@ use crate::{
 	session::{
 		Pane,
 		hosts::{self, HostId},
-		procs::{Column, ProcsBlock},
+		procs::Column,
 	},
 };
 
+pub(super) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.procs().is_some(),
+	prepare: Some(|app, id| Box::new(prepare(app, id))),
+	mount:   |mut cx| {
+		cx.chrome(Icon::Activity, "procs");
+		let prepared = cx.prepared::<Prepared>();
+		let super::block::MountCx { ui, slots, session, pane, .. } = cx;
+		Box::new(mount(ui, slots.body, session, pane.id, prepared))
+	},
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, ProcsView::holds_focus, ProcsView::focus);
+	}),
+	fit:     None,
+	head:    None,
+	sync:    None,
+	detach:  None,
+	phone:   Some((phone_crumbs, phone_pop)),
+};
+
+/// The block's stylesheet, confined to its renderer host:
+/// the desktop table, the narrowing pane's container queries and the phone's
+/// chrome (`.tn-procs.ph`).
+const SHEET: stencil_ui::Sheet =
+	stencil_ui::sheet!("procs.css", "../../../styles/procs.css", tokens = "styles/sheets.tokens");
+/// The scope [`SHEET`] is confined to.
+const SCOPE: &str = "procs";
+
 /// Samples the meters' traces keep.
 const HISTORY: usize = 60;
-/// A meter card's trace height (px).
-const TRACE_H: f32 = 26.0;
 /// The update intervals offered (ms); [`Procs::default`] takes 2 s.
 const INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
 /// Rows ⇞⇟ move by when the table has no height yet.
 const PAGE_ROWS: usize = 10;
-/// Below this width (the sheet's px, as the columns' widths: window px over
-/// the block's zoom) a block drops its user, threads and disk columns and
-/// its summary (`narrow`).
-const NARROW: f32 = 680.0;
-/// Below this width (the sheet's px) it also drops the id and GPU columns
-/// and keeps only the CPU meter (`tiny`): a picture in picture.
-const TINY: f32 = 480.0;
-/// How long a remote host's feed stays without a block of it after a plugin
+/// A row's height on the desktop and on the phone (px).
+const ROW: f32 = stencil_kit::TREE_ROW;
+const PHONE_ROW: f32 = 50.0;
+/// How long a machine's feed stays without a block of it after a plugin
 /// or Carly last asked for its processes ([`request`]).
 const KEEP: Duration = Duration::from_secs(30);
 
@@ -106,21 +132,29 @@ const KEEP: Duration = Duration::from_secs(30);
 /// processes its blocks show, shared by that machine's blocks.
 pub struct Procs {
 	/// The window's wake (`Doc::waker`), for this machine's sampler.
-	wake:     stencil_thread::Wake,
+	wake:         stencil_thread::Wake,
 	/// Each machine's sampler, by host.
-	feeds:    HashMap<HostId, Feed>,
+	feeds:        HashMap<HostId, Feed>,
 	/// The update interval ([`INTERVALS`] index).
-	interval: usize,
+	interval:     usize,
 	/// Sampling paused by hand.
-	paused:   bool,
+	paused:       bool,
 	/// The window was out of sight at the last [`sync`].
-	hidden:   bool,
-	/// Remote hosts whose feeds stay without a block of them, until when
-	/// ([`request`]).
-	kept:     HashMap<HostId, web_time::Instant>,
+	hidden:       bool,
+	/// Explicit read leases, independent of pane visibility and close.
+	kept:         HashMap<HostId, web_time::Instant>,
+	/// Each task-manager block's model, while its pane lives ([`prepare`]).
+	models:       cap::Models,
+	/// Views of a machine's processes opened apart from any block, through
+	/// the window's `procs` capability ([`cap::Registry`]).
+	standalones:  cap::Standalones,
+	/// Tells the window's `procs` capability a block or a standalone view
+	/// changed.
+	signal:       stencil_plugins::replica::cap::Signal,
+	expiry_armed: bool,
 	/// The sample `procs sample` waits for the focused block to show.
 	#[cfg(native)]
-	awaited:  u64,
+	awaited:      u64,
 }
 
 impl Default for Procs {
@@ -132,15 +166,34 @@ impl Default for Procs {
 			paused:                 false,
 			hidden:                 false,
 			kept:                   HashMap::new(),
+			models:                 cap::Models::default(),
+			standalones:            cap::Standalones::default(),
+			signal:                 stencil_plugins::replica::cap::Signal::default(),
+			expiry_armed:           false,
 			#[cfg(native)]
 			awaited:                0,
 		}
 	}
 }
 
+/// Hands the window's samplers its wake (`Doc::waker`) and grants the
+/// window's `procs` capability ([`cap::Registry`]) to its plugins and the
+/// pane UIs whose manifest names it: standalone views of a machine's
+/// processes, fed by the window's one sampler of that machine.
+pub fn set_wake(app: &mut Tern, wake: stencil_thread::Wake) {
+	app.procs.set_wake(wake.clone());
+	let registry = cap::Registry::new(
+		app.procs.models.clone(),
+		app.procs.standalones.clone(),
+		app.procs.signal.clone(),
+		wake,
+	);
+	app.capabilities.grant("procs", Rc::new(registry));
+}
+
 impl Procs {
-	/// Hands the samplers the window's wake (`Doc::waker`).
-	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
+	/// Hands the samplers the window's wake.
+	fn set_wake(&mut self, wake: stencil_thread::Wake) {
 		for feed in self.feeds.values_mut() {
 			if let Source::Here(live) = &mut feed.source {
 				live.set_wake(wake.clone());
@@ -157,18 +210,21 @@ impl Procs {
 	/// sample answers. So every request adds one sample, and a caller that
 	/// waits for its answer before asking again sees every sample (the
 	/// meters' traces as well), however the sampler thread is scheduled.
-	pub fn request_snapshot(&mut self) -> Option<u64> {
+	pub fn request_snapshot(app: &mut Tern) -> Option<u64> {
 		if !stencil_procs::SUPPORTED {
 			return None;
 		}
-		let every = Duration::from_millis(INTERVALS[self.interval]);
-		let feed = self.here();
+		renew(app, hosts::LOCAL);
+		let every = interval(app);
+		let feed = app.procs.here();
 		let newest = feed.latest().map(|s| s.seq);
+		let answer = newest.map_or(1, |seq| seq + 1);
+		feed.requested = Some(answer);
 		feed.run(true, every);
 		if newest.is_some() {
 			feed.refresh();
 		}
-		Some(newest.map_or(1, |seq| seq + 1))
+		Some(answer)
 	}
 
 	/// Host `host`'s latest process inventory (this machine's for a host on
@@ -199,25 +255,20 @@ impl Procs {
 		}
 		feed
 	}
-
-	/// The snapshot block `id`'s machine's feed shows.
-	fn snapshot_of(&self, id: u64) -> Option<Arc<Snapshot>> {
-		self.feeds.get(&hosts::host_of(id))?.snapshot.clone()
-	}
 }
 
 /// One machine's sampler and what it sampled.
 #[derive(Default)]
 struct Feed {
 	/// Where its samples come from.
-	source:   Source,
+	source:    Source,
+	/// A pull must receive its requested sample even if a pane closes meanwhile.
+	requested: Option<u64>,
 	/// The snapshot its blocks show.
-	snapshot: Option<Arc<Snapshot>>,
-	/// The machine's last [`HISTORY`] CPU, GPU and memory shares (0–1).
-	history:  VecDeque<[f32; 3]>,
+	snapshot:  Option<Arc<Snapshot>>,
 	/// Why its blocks show no processes (the host can't sample them, or
 	/// can't be reached), in place of `tr!("widgets.procs.reading_processes`").
-	note:     Option<String>,
+	note:      Option<String>,
 }
 
 /// Where a feed's samples come from.
@@ -237,12 +288,19 @@ impl Feed {
 	/// goes (a new source numbers its samples afresh).
 	fn switch(&mut self, source: Source) {
 		self.source = source;
+		self.requested = None;
 		self.snapshot = None;
-		self.history.clear();
 	}
 
 	/// Samples every `every` while `on`, else pauses.
 	fn run(&mut self, on: bool, every: Duration) {
+		if self
+			.requested
+			.is_some_and(|seq| self.latest().is_some_and(|s| s.seq >= seq))
+		{
+			self.requested = None;
+		}
+		let on = on || self.requested.is_some();
 		match &mut self.source {
 			Source::None => {},
 			Source::Here(live) => live.run(on, every),
@@ -286,20 +344,6 @@ impl Feed {
 		if self.snapshot.as_ref().is_some_and(|s| s.seq >= snap.seq) {
 			return false;
 		}
-		let t = &snap.totals;
-		let memory = if t.memory_total == 0 {
-			0.0
-		} else {
-			#[expect(clippy::cast_precision_loss, reason = "a meter's share")]
-			let share = t.memory_used as f32 / t.memory_total as f32;
-			share
-		};
-		if self.history.len() == HISTORY {
-			self.history.pop_front();
-		}
-		self
-			.history
-			.push_back([t.cpu / 100.0, t.gpu.unwrap_or(0.0) / 100.0, memory]);
 		self.snapshot = Some(snap);
 		true
 	}
@@ -311,18 +355,19 @@ impl Feed {
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
-	use stencil_procs::{Monitor, Snapshot};
+	use stencil_procs::{Hub, Lease, Snapshot};
 	use stencil_sys::process::Signal;
 
-	/// The sampler thread, while a block shows.
+	/// The window's lease on this process's one sampler of this machine
+	/// ([`Hub::shared`]): every window of the process shares it.
 	#[derive(Default)]
 	pub struct Live {
 		/// The window's wake.
-		wake:    stencil_thread::Wake,
-		/// The sampler.
-		monitor: Option<Monitor>,
+		wake:  stencil_thread::Wake,
+		/// The lease, from the first run (once the window's wake exists).
+		lease: Option<Lease>,
 		/// What it was last told: sampling, every so often.
-		told:    Option<(bool, Duration)>,
+		told:  Option<(bool, Duration)>,
 	}
 
 	impl Live {
@@ -331,47 +376,39 @@ mod live {
 			self.wake = wake;
 		}
 
-		/// Samples every `interval` while `on`; starts the sampler the first
-		/// time (once the window's wake exists).
+		/// Samples every `interval` while `on`; takes the lease the first
+		/// time samples are wanted.
 		pub fn run(&mut self, on: bool, interval: Duration) {
-			if self.monitor.is_none() {
-				if !on {
-					return;
-				}
-				match Monitor::start(interval, self.wake.clone()) {
-					Ok(monitor) => self.monitor = Some(monitor),
-					// Tried again on the next run.
-					Err(error) => tracing::warn!(%error, "cannot start the process sampler"),
-				}
-				self.told = Some((true, interval));
+			if self.told == Some((on, interval)) || (self.lease.is_none() && !on) {
 				return;
 			}
-			if self.told == Some((on, interval)) {
-				return;
+			let lease = self
+				.lease
+				.get_or_insert_with(|| Hub::shared().lease(self.wake.clone()));
+			match lease.run(on, interval) {
+				Ok(()) => self.told = Some((on, interval)),
+				// Tried again on the next run.
+				Err(error) => tracing::warn!(%error, "cannot start the process sampler"),
 			}
-			if let Some(monitor) = &self.monitor {
-				monitor.set_interval(interval);
-				monitor.set_paused(!on);
-			}
-			self.told = Some((on, interval));
 		}
 
 		/// The newest snapshot.
 		pub fn latest(&self) -> Option<Arc<Snapshot>> {
-			self.monitor.as_ref()?.latest()
+			self.lease.as_ref()?.latest()
 		}
 
 		/// Samples at once (after a process was signaled).
 		pub fn refresh(&self) {
-			if let Some(monitor) = &self.monitor {
-				monitor.refresh();
+			if let Some(lease) = &self.lease {
+				lease.refresh();
 			}
 		}
 	}
 
-	/// Sends `signal` to `pid` ([`stencil_procs::signal`]).
-	pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
-		stencil_procs::signal(pid, signal)
+	/// Sends `signal` to `who` while its id still names it
+	/// ([`stencil_procs::signal_exact`]).
+	pub fn signal(who: stencil_procs::Identity, signal: Signal) -> io::Result<()> {
+		stencil_procs::signal_exact(who, signal)
 	}
 }
 
@@ -410,416 +447,748 @@ mod live {
 	}
 
 	/// This platform signals nothing.
-	pub fn signal(_pid: u32, _signal: Signal) -> io::Result<()> {
+	pub fn signal(_who: stencil_procs::Identity, _signal: Signal) -> io::Result<()> {
 		Err(io::ErrorKind::Unsupported.into())
 	}
 }
 
-/// A live trace: the last [`HISTORY`] samples as a line over a faint area,
-/// right-aligned and drawn to the width its box has (observed).
-struct Trace {
-	/// The `<svg>`.
-	svg:    NodeId,
-	/// The area's path.
-	area:   NodeId,
-	/// The line's path.
-	line:   NodeId,
-	/// Its box's width (the sheet's px), once laid out.
-	width:  f32,
-	/// Its height (px).
-	height: f32,
+/// One task-manager block's mounted view: its renderer and, in a native
+/// window, the model it draws.
+/// Totals mirrored from `ui.luau` (`sync`) for `read` (`procs` read cap).
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MirrorTotals {
+	#[serde(default)]
+	cpu:          f32,
+	#[serde(default)]
+	cores:        usize,
+	#[serde(default)]
+	memory_used:  u64,
+	#[serde(default)]
+	memory_total: u64,
+	#[serde(default)]
+	swap_used:    u64,
+	#[serde(default)]
+	swap_total:   u64,
+	#[serde(default)]
+	load:         Option<[f32; 3]>,
 }
 
-impl Trace {
-	/// Mounts an empty trace `height` px tall into `parent`; it draws once
-	/// its box has a width ([`trace_resized`]).
-	fn mount(ui: &mut Ui<Tern>, parent: NodeId, height: f32) -> Self {
-		let t = ui!(ui, parent =>
-			<svg class="pr-trace" aria-hidden="true">
-				<path ref=area class="pr-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
-				<path ref=line class="pr-line" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
-			</svg>
-		);
-		ui.observe_size(t.root, trace_resized);
-		Self { svg: t.root, area: t.area, line: t.line, width: 0.0, height }
-	}
-
-	/// Draws `shares` (0–1, oldest first, at most [`HISTORY`]).
-	fn draw(&self, ui: &mut Ui<Tern>, shares: impl ExactSizeIterator<Item = f32>) {
-		let (w, h) = (f64::from(self.width), f64::from(self.height));
-		if w <= 0.0 {
-			return;
-		}
-		let n = shares.len();
-		let points: Vec<_> = shares
-			.enumerate()
-			.map(|(i, share)| {
-				let x = stencil_kit::meter::at((HISTORY + i).saturating_sub(n), HISTORY);
-				let y = (1.0 + f64::from(share.clamp(0.0, 1.0)) * (h - 2.0)) / h;
-				Some(DVec2::new(x, y))
-			})
-			.collect();
-		let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
-		ui.set_attr(self.svg, "viewBox", format!("0 0 {w} {h}"));
-		ui.set_attr(self.area, "d", area);
-		ui.set_attr(self.line, "d", line);
-	}
+/// One row mirrored from `ui.luau` (`sync`) for `read` and host `select`.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+struct MirrorRow {
+	#[serde(default)]
+	pid:     u32,
+	#[serde(default)]
+	parent:  Option<u32>,
+	#[serde(default)]
+	name:    String,
+	#[serde(default)]
+	user:    Option<String>,
+	#[serde(default)]
+	state:   String,
+	#[serde(default)]
+	cpu:     f32,
+	#[serde(default)]
+	memory:  u64,
+	#[serde(default)]
+	threads: Option<u32>,
+	#[serde(default)]
+	depth:   u16,
 }
 
-/// A meter card in the block's bar: CPU and GPU with their traces, memory
-/// with its bar. On the phone a tap sorts by its column.
-struct Meter {
-	/// `.pr-m`.
-	root:  NodeId,
-	/// Its value.
-	value: NodeId,
-	/// What follows the value (memory: `of 128 GB`).
-	sub:   NodeId,
-	/// Its trace (CPU, GPU).
-	trace: Option<Trace>,
-	/// Its bar (memory).
-	bar:   Option<stencil_kit::MeterHandle>,
+/// What the renderer (`ui.luau`) last synced to its host window: the current
+/// arrangement, selection, totals, capped rows, and pushed phone page.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+struct ProcsMirror {
+	#[serde(default)]
+	sampled:        bool,
+	#[serde(default)]
+	sort:           String,
+	#[serde(default)]
+	descending:     bool,
+	#[serde(default)]
+	tree:           bool,
+	#[serde(default)]
+	filter:         String,
+	#[serde(default)]
+	total:          usize,
+	#[serde(default)]
+	selected:       Vec<u32>,
+	#[serde(default, rename = "selectedCount")]
+	selected_count: usize,
+	#[serde(default)]
+	first:          Option<Target>,
+	#[serde(default)]
+	totals:         Option<MirrorTotals>,
+	#[serde(default)]
+	rows:           Vec<MirrorRow>,
+	#[serde(default)]
+	page:           Option<(u32, String)>,
 }
 
-/// The selection's details under the table.
-struct Foot {
-	/// `.pr-foot`.
-	root:    NodeId,
-	/// The program glyph's host.
-	icon:    NodeId,
-	/// The glyph mounted in `icon`: remounting an unchanged one would
-	/// replace its nodes (and their rasters) on every sync.
-	glyph:   Option<Icon>,
-	/// Name.
-	name:    NodeId,
-	/// Facts (id, parent, user, state, age, threads).
-	facts:   NodeId,
-	/// The command line.
-	cmd:     NodeId,
-	/// Stop or Continue.
-	pause:   NodeId,
-	/// Profile (one process selected, where processes can be sampled).
-	profile: NodeId,
-}
-
-/// One task-manager block's mounted view.
+/// A mounted task-manager block in one stage: its pane body, its renderer
+/// (`ui.luau`), and what the renderer synced for reads, state and world
+/// commands.
 pub struct ProcsView {
 	/// The block.
-	id:       u64,
-	/// `.tn-procs`.
-	root:     NodeId,
-	/// CPU, memory, GPU.
-	meters:   [Meter; 3],
-	/// Load and the process count.
-	summary:  NodeId,
-	/// The filter's floating pill (`.on` while it filters or has focus).
-	find:     NodeId,
-	/// The filter field.
-	filter:   NodeId,
-	/// How many rows the filter keeps.
-	count:    NodeId,
-	/// List or tree.
-	mode:     SegmentedHandle,
-	/// Pause or resume sampling.
-	pause:    NodeId,
-	/// The glyph mounted in `pause` (Pause or Play).
-	paused:   Option<Icon>,
-	/// The update interval button.
-	speed:    NodeId,
-	/// Shared table headers and column geometry.
-	heads:    stencil_kit::Table<Tern>,
-	/// The scrolling table (focusable: it takes the keys).
-	list:     NodeId,
-	/// Loading, empty and unavailable messages over the table.
-	note:     NodeId,
-	/// The rows' virtual container (in `list`).
-	table:    NodeId,
-	/// Each mounted row's elements, by row element.
-	cells:    HashMap<NodeId, Cells>,
-	/// The selection's details.
-	foot:     Foot,
-	/// The phone's parts: chips, the action pill, the process page, a
-	/// swipe.
-	phone:    phone::Parts,
-	/// The rows shown.
-	rows:     Vec<Row>,
-	/// The filter's text, lowercase.
-	query:    String,
-	/// The selected processes.
-	selected: HashSet<u32>,
-	/// The keyboard cursor's process.
-	cursor:   Option<u32>,
-	/// Where ⇧ extends from.
-	anchor:   Option<u32>,
-	/// Folded parents (tree).
-	shut:     HashSet<u32>,
-	/// Bumped by every change of the view's own (filter, folds,
-	/// selection): the rows are arranged again.
-	edits:    u64,
-	/// What the rows were last arranged from: snapshot, block, `edits`.
-	shown:    Option<(u64, ProcsBlock, u64)>,
-	/// The snapshot the meters last showed.
-	metered:  u64,
-	/// The headers' last arrangement.
-	headed:   Option<ProcsBlock>,
-	/// The width the columns were last fitted to (px).
-	width:    f32,
+	id:        u64,
+	/// The pane body the renderer fills.
+	body:      NodeId,
+	/// The raw snapshot and `ui.vlist` index a native renderer reads; a
+	/// browser's renderer reads its daemon's ([`cap::Hosted`]).
+	shared:    Rc<RefCell<Shared>>,
+	/// The Luau renderer (`None` when it failed to mount): held for the
+	/// mount's lifetime, dropping it ends its VM.
+	renderer:  Option<super::bundled::BundledView>,
+	/// Tells a native renderer the snapshot or settings changed.
+	signal:    stencil_plugins::replica::cap::Signal,
+	/// What the renderer sent its window, waiting for the window's thread
+	/// ([`effect`]).
+	effects:   Rc<RefCell<Vec<(String, String)>>>,
+	/// Latest state synced by `ui.luau` (`ui.publish.sync(...)`).
+	mirror:    Rc<RefCell<ProcsMirror>>,
+	/// The settings the renderer last had.
+	settled:   Option<cap::Settings>,
+	/// Backs pressed over its process page ([`cap::Settings::pops`]).
+	pops:      u64,
+	/// The filter the window set last, and how many it set
+	/// ([`cap::Settings::filter`]).
+	filter:    (u64, String),
+	/// The process whose page the renderer pushed, and its name (the
+	/// phone's top bar says "Processes" over it).
+	page:      Option<(u32, String)>,
+	/// The view's and the snapshot's revisions the renderer last heard of.
+	published: (u64, u64),
+}
+
+/// What [`FACTORY`]'s `prepare` hands a mount: the block's model, which
+/// outlives its mounts, and the window's Procs wake.
+struct Prepared {
+	shared: Rc<RefCell<Shared>>,
+	wake:   stencil_thread::Wake,
+	/// The window's haptic feel for its renderers.
+	feel:   Rc<std::cell::Cell<bool>>,
 }
 
 impl ProcsView {
 	/// Whether keyboard focus is inside the block.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+	pub fn holds_focus(&self, ui: &Document) -> bool {
 		ui.focused()
-			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
+			.is_some_and(|f| f == self.body || ui.ancestors(f).any(|a| a == self.body))
 	}
 
 	/// Gives the table keyboard focus.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
-		ui.focus(self.list);
-	}
-
-	/// The processes selected, in table order.
-	fn picked<'a>(&self, snap: &'a Snapshot) -> Vec<&'a Proc> {
-		self
-			.rows
-			.iter()
-			.map(|r| &snap.procs[r.at])
-			.filter(|p| self.selected.contains(&p.pid))
-			.collect()
-	}
-
-	/// The row showing `pid`.
-	fn row_of(&self, snap: &Snapshot, pid: u32) -> Option<usize> {
-		self.rows.iter().position(|r| snap.procs[r.at].pid == pid)
-	}
-
-	/// Selects only `pid` (cursor and anchor).
-	fn select_only(&mut self, pid: u32) {
-		self.selected.clear();
-		self.selected.insert(pid);
-		self.cursor = Some(pid);
-		self.anchor = Some(pid);
-		self.edits += 1;
-	}
-
-	/// Adds or removes `pid` (⌘-click); it becomes cursor and anchor.
-	fn toggle(&mut self, pid: u32) {
-		if !self.selected.remove(&pid) {
-			self.selected.insert(pid);
+	pub fn focus(&self, ui: &mut Document) {
+		if let Some(list) = self.part(ui, ".pr-list") {
+			ui.focus(list);
 		}
-		self.cursor = Some(pid);
-		self.anchor = Some(pid);
-		self.edits += 1;
 	}
 
-	/// Selects the rows from the anchor to `pid` (⇧-click, ⇧↑↓).
-	fn extend(&mut self, snap: &Snapshot, pid: u32) {
-		let anchor = *self.anchor.get_or_insert(pid);
-		let (Some(a), Some(b)) = (self.row_of(snap, anchor), self.row_of(snap, pid)) else {
-			self.select_only(pid);
-			return;
-		};
-		let (lo, hi) = (a.min(b), a.max(b));
-		self.selected = self.rows[lo..=hi]
-			.iter()
-			.map(|r| snap.procs[r.at].pid)
-			.collect();
-		self.cursor = Some(pid);
-		self.edits += 1;
+	/// The renderer's element matching `selector` (the table, the filter
+	/// field).
+	fn part(&self, ui: &Document, selector: &str) -> Option<NodeId> {
+		ui.query_all_in(self.body, selector).ok()?.first().copied()
+	}
+
+	/// The single selected process synced by `ui.luau`, if exactly one is
+	/// selected.
+	fn picked_one(&self) -> Option<Target> {
+		let m = self.mirror.borrow();
+		(m.selected_count == 1).then(|| m.first.clone()).flatten()
 	}
 }
 
-/// Mounts task-manager block `id`'s view into its pane body.
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> ProcsView {
-	let meter = |ui: &mut Ui<Tern>, parent: NodeId, label: &str, column: Column| {
-		let r = ui!(ui, parent =>
-			<div class="pr-m tp-press" on:click={move |app: &mut Tern, _| phone::sort_by(app, id, column)}>
-				<span class="pr-mh">
-					<span class="pr-ml">{label.to_owned()}</span>
-					<span ref=value class="pr-mv"/>
-					<span ref=sub class="pr-mx"/>
-				</span>
-			</div>
-		);
-		ui.add_class(r.root, column.code());
-		let (trace, bar) = if column == Column::Memory {
-			let b = stencil_kit::Meter::new(&tr!("widgets.procs.memory_2"), 0.0).mount(ui, r.root);
-			ui.add_class(b.root, "pr-bar");
-			(None, Some(b))
-		} else {
-			(Some(Trace::mount(ui, r.root, TRACE_H)), None)
-		};
-		Meter { root: r.root, value: r.value, sub: r.sub, trace, bar }
-	};
-	let r = ui!(ui, body =>
-		<div class="tn-procs" role="region" aria-label={tr!("widgets.procs.processes")}>
-			<div ref=bar class="pr-bar-row">
-				<div ref=meters class="pr-meters"/>
-				<span ref=summary class="pr-sum"/>
-				<span class="pr-sp"/>
-				<span ref=modes class="pr-modes"/>
-				<button ref=speed class="btn sm quiet pr-speed" aria-label={tr!("widgets.procs.update_interval")}
-					on:click={move |app: &mut Tern, ev| speed_menu(app, ev)}/>
-				<button ref=pause class="icon-btn pr-pause"
-					on:click={move |app: &mut Tern, _| toggle_paused(app)}/>
-			</div>
-			<div ref=chips class="pr-chips" role="toolbar" aria-label={tr!("widgets.procs.arrange")}/>
-			<div ref=head class="pr-head"/>
-			<div class="pr-table">
-				<div ref=list class="pr-list" role="grid" aria-label={tr!("widgets.procs.processes")} tabindex="0"
-					on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}
-					on:pointerdown={move |app: &mut Tern, ev| press(app, id, ev)}
-					on:pointermove={move |app: &mut Tern, ev| phone::swipe_move(app, id, ev)}
-					on:pointerup={move |app: &mut Tern, ev| phone::swipe_up(app, id, ev)}
-					on:pointercancel={move |app: &mut Tern, _| phone::swipe_cancel(app, id)}
-					on:click={move |app: &mut Tern, ev| phone::tap(app, id, ev)}
-					on:scroll={move |app: &mut Tern, _| phone::scrolled(app, id)}
-					on:dblclick={move |app: &mut Tern, ev| double_click(app, id, ev)}/>
-				<div ref=note class="pr-note"/>
-				<div ref=find_host/>
-			</div>
-			<div ref=foot class="pr-foot">
-				<span ref=icon class="pr-fic" aria-hidden="true"/>
-				<div class="pr-fmain">
-					<div class="pr-ft"><span ref=name class="pr-fn"/><span ref=facts class="pr-ff"/></div>
-					<div ref=cmd class="pr-fcmd"/>
-				</div>
-				<button ref=prof class="btn sm quiet" title={tr!("widgets.procs.sample_its_call_stacks_into_a_flame_graph")}
-					on:click={move |app: &mut Tern, _| profile_selected(app, id)}><i:flame/>{tr!("widgets.procs.profile")}</button>
-				<button ref=stop class="btn sm quiet"
-					on:click={move |app: &mut Tern, _| pause_selected(app, id)}/>
-				<button class="btn sm quiet" title={tr!("widgets.procs.quit")}
-					on:click={move |app: &mut Tern, _| ask_quit(app, id, false)}>{tr!("widgets.procs.quit_2")}<Kbds keys={&["⌫"]}/></button>
-				<button class="btn sm quiet pr-danger" title={tr!("widgets.procs.force_quit")}
-					on:click={move |app: &mut Tern, _| ask_quit(app, id, true)}>{tr!("widgets.procs.force_quit_2")}<Kbds keys={&["⌘", "⌫"]}/></button>
-			</div>
-		</div>
-	);
-	let find = stencil_kit::SearchField::default()
-		.placeholder(tr!("widgets.procs.filter"))
-		.label(tr!("widgets.procs.filter_processes"))
-		.host_escape()
-		.on_input(move |app: &mut Tern, text| set_query(app, id, text))
-		.mount(ui, r.find_host);
-	ui.add_class(find.root, "pr-find");
-	let count = ui.create(stencil_ui::Tag::Span);
-	ui.add_class(count, "pr-count");
-	ui.append(find.root, count);
-	ui.on(find.input, EventKind::KeyDown, move |app: &mut Tern, ev| filter_key(app, id, ev));
-	let meters = [
-		meter(ui, r.meters, &tr!("widgets.procs.cpu_2"), Column::Cpu),
-		meter(ui, r.meters, &tr!("widgets.procs.memory_2"), Column::Memory),
-		meter(ui, r.meters, &tr!("widgets.procs.gpu_2"), Column::Gpu),
-	];
-	let phone = phone::mount(ui, r.root, r.chips, id);
-	let mode = Segmented::default()
-		.option("list", tr!("widgets.procs.list"))
-		.option("tree", tr!("widgets.procs.tree"))
-		.value(if block.tree { "tree" } else { "list" })
-		.on_change(move |app: &mut Tern, value| {
-			app.session.set_procs_tree(id, value == "tree");
-			app.render();
-		})
-		.mount(ui, r.modes);
-	// Tab into the closed pill opens it, as typing does.
-	ui.on(find.input, EventKind::FocusIn, move |app: &mut Tern, _| show_find(app, id));
-	// An empty filter left behind goes (after focus has moved on).
-	ui.on(find.input, EventKind::FocusOut, move |app: &mut Tern, _| {
-		// The filter lands (felt on the phone, where its chip now says it).
-		if app.stage.procs(id).is_some_and(|v| !v.query.is_empty()) {
-			super::touch::haptic(app, super::touch::Haptic::Light);
+impl Reaction for ProcsView {
+	type Props = u64;
+
+	const PHASE: Phase = Phase::Blocks;
+	const SCREENS: bool = true;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some((SCOPE, &SHEET));
+	const SKINS: &'static [stencil_ui::Sheet] = &[super::block_pill::BLOCK_PILL];
+
+	fn react(app: &mut Tern, owner: NodeId, &id: &u64, _: Change) {
+		if app
+			.stage
+			.registered::<Self>(id)
+			.and_then(|view| view.renderer.as_ref())
+			.is_some_and(|renderer| renderer.root() == owner)
+		{
+			sync_view(app, id);
 		}
-		app.ui.after(0.0, move |app: &mut Tern| show_find(app, id));
-	});
-	ui.add_class(mode.root, "mode-seg");
-	ui.set_attr(mode.root, "aria-label", tr!("widgets.procs.show_as"));
-	ui.observe_size(r.root, resized);
-	let labels = Column::ALL.map(table::label);
-	let columns = table::columns(&labels);
-	let table = stencil_kit::Table::mount(
-		ui,
-		r.head,
-		r.list,
-		&columns,
-		stencil_kit::TREE_ROW,
-		Items {
-			mount:   Box::new(move |app: &mut Tern, i| mount_row(app, id, i)),
-			unmount: Box::new(move |app: &mut Tern, _, node| {
-				if let Some(view) = app.stage.procs_mut(id) {
-					view.cells.remove(&node);
-				}
-				app.ui.remove(node);
-			}),
-		},
-		move |app: &mut Tern, col, _| {
-			app.session.sort_procs(id, Column::ALL[col]);
-			app.render();
-		},
-	);
-	for (column, &head) in Column::ALL.into_iter().zip(&table.headers) {
-		ui.add_class(head, column.code());
 	}
-	let body = table.body;
-	let heads = table;
+}
+
+/// Mounts task-manager block `id`'s renderer into its pane body.
+fn mount(
+	ui: &mut Document,
+	body: NodeId,
+	session: &crate::session::Session,
+	id: u64,
+	prepared: Prepared,
+) -> ProcsView {
+	let Prepared { shared, wake, feel } = prepared;
+	shared.borrow_mut().wake = wake.clone();
+	let signal = stencil_plugins::replica::cap::Signal::default();
+	// This block's own `procs` alone, leased under an explicit `Access`: not
+	// the window's registry, which would let it reach another block's processes.
+	let caps = stencil_plugins::replica::cap::Caps::default();
+	caps.grant("procs", Rc::new(cap::ProcsCap::new(shared.clone(), signal.clone())));
+	let access = stencil_plugins::replica::cap::Access::new(
+		"procs.ui",
+		"ui.luau",
+		u64::from(hosts::host_of(id)),
+		Some(id),
+		vec![String::from("procs")],
+	);
+	let grants = super::replica::host(
+		stencil_plugins::replica::NativeLeases::default(),
+		caps.lease(access),
+		&feel,
+	);
+	// What the renderer sends its window (here, or from a browser's VM on
+	// the daemon) lands on the window's thread.
+	let effects: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
+	let inbox = effects.clone();
+	let sink: stencil_plugins::replica::ServiceSink = Rc::new(move |ev| {
+		if ev.key == "procs" {
+			inbox.borrow_mut().push((ev.name.clone(), ev.value.clone()));
+			wake.wake();
+		}
+	});
+	let renderer = super::bundled::BundledView::mount(
+		ui,
+		session,
+		hosts::host_of(id),
+		body,
+		&UI,
+		labels(),
+		sink,
+		grants,
+	)
+	.inspect_err(|error| tracing::warn!(%error, "process renderer failed to mount"))
+	.ok();
+	if let Some(renderer) = &renderer {
+		let owner = renderer.root();
+		reactive::install::<ProcsView>(ui, owner, id);
+		services::subscribe(ui, owner, &[Capability::Procs], move |app| {
+			if let Some(view) = app.stage.registered::<ProcsView>(id)
+				&& view.renderer.as_ref().is_some_and(|r| r.root() == owner)
+				&& !view.effects.borrow().is_empty()
+			{
+				land(app, id);
+			}
+		});
+	}
 	ProcsView {
 		id,
-		root: r.root,
-		meters,
-		summary: r.summary,
-		find: find.root,
-		filter: find.input,
-		count,
-		mode,
-		pause: r.pause,
-		paused: None,
-		speed: r.speed,
-		heads,
-		list: r.list,
-		note: r.note,
-		table: body,
-		cells: HashMap::new(),
-		foot: Foot {
-			root:    r.foot,
-			icon:    r.icon,
-			glyph:   None,
-			name:    r.name,
-			facts:   r.facts,
-			cmd:     r.cmd,
-			pause:   r.stop,
-			profile: r.prof,
-		},
-		phone,
-		rows: Vec::new(),
-		query: String::new(),
-		selected: HashSet::new(),
-		cursor: None,
-		anchor: None,
-		shut: HashSet::new(),
-		edits: 0,
-		shown: None,
-		metered: 0,
-		headed: None,
-		width: 0.0,
+		body,
+		shared,
+		renderer,
+		signal,
+		effects,
+		mirror: Rc::default(),
+		settled: None,
+		pops: 0,
+		filter: (0, String::new()),
+		page: None,
+		published: (0, 0),
 	}
 }
 
-/// Drops columns that don't fit the task-manager block whose root is `root`
-/// (`narrow`, `tiny`) as its pane resizes or the font size changes (its
-/// size observer, [`Ui::observe_size`]).
-fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
-	let z = super::zoom::factor(app);
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.procs_views().find(|v| v.root == root) else {
+/// Block `id`'s model, which outlives its mounts while the pane lives: a
+/// block that leaves the stage and comes back keeps its snapshot and settings.
+fn prepare(app: &mut Tern, id: u64) -> Prepared {
+	let shared = app
+		.procs
+		.models
+		.borrow_mut()
+		.entry(id)
+		.or_insert_with(|| Rc::new(RefCell::new(Shared::new(cap::Settings::default(), own(id)))))
+		.clone();
+	Prepared { shared, wake: app.procs.wake.clone(), feel: app.replica_feel.clone() }
+}
+
+/// The block's renderer: one bundle for every client (the daemon runs it for
+/// a browser, [`super::bundled`]).
+pub static UI: super::bundled::Bundle = super::bundled::Bundle {
+	name: "procs.ui",
+	source: include_str!("ui.luau"),
+	#[cfg(native)]
+	publications: &[("procs", "sync")],
+	daemon: DAEMON,
+};
+
+/// What a daemon grants a browser's view of a block: the `procs` capability
+/// over a lease on its one sampler ([`cap::daemon_grants`]).
+#[cfg(desktop)]
+const DAEMON: Option<super::bundled::DaemonGrants> = Some(cap::daemon_grants);
+/// Process sampling belongs to the desktop daemon, never the client.
+#[cfg(not(desktop))]
+const DAEMON: Option<super::bundled::DaemonGrants> = None;
+
+/// Translated column header label for `column`.
+fn col_label(column: Column) -> std::borrow::Cow<'static, str> {
+	match column {
+		Column::Name => tr!("widgets.procs_table.name"),
+		Column::Pid => tr!("widgets.procs_table.pid"),
+		Column::User => tr!("widgets.procs_table.user"),
+		Column::Cpu => tr!("widgets.procs_table.cpu"),
+		Column::Memory => tr!("widgets.procs_table.memory"),
+		Column::Gpu => tr!("widgets.procs_table.gpu"),
+		Column::Threads => tr!("widgets.procs_table.threads"),
+		Column::Disk => tr!("widgets.procs_table.disk"),
+	}
+}
+
+/// What the renderer is told at mount: its labels, format templates and columns
+/// (the window's settings follow with every sync).
+fn labels() -> Json {
+	let d = |s: &'static str| s;
+	let columns: Vec<Json> = Column::ALL
+		.into_iter()
+		.map(|column| {
+			let label = col_label(column);
+			json!({
+				"code": column.code(),
+				"label": label,
+				"title": tr!(
+					"widgets.procs.sort_by",
+					value = stencil_i18n::Arg::display(&(label.trim_start_matches("% "))),
+				),
+			})
+		})
+		.collect();
+	json!({
+		"columns": columns,
+		"labels": {
+			"processes": tr!("widgets.procs.processes"),
+			"cpu": tr!("widgets.procs.cpu_2"),
+			"memory": tr!("widgets.procs.memory_2"),
+			"gpu": tr!("widgets.procs.gpu_2"),
+			"showAs": tr!("widgets.procs.show_as"),
+			"list": tr!("widgets.procs.list"),
+			"tree": tr!("widgets.procs.tree"),
+			"interval": tr!("widgets.procs.update_interval"),
+			"arrange": tr!("widgets.procs.arrange"),
+			"filter": tr!("widgets.procs.filter"),
+			"filterProcesses": tr!("widgets.procs.filter_processes"),
+			"clearFilter": tr!("widgets.procs_phone.clear_the_filter"),
+			"profile": tr!("widgets.procs.profile"),
+			"profileTitle": tr!("widgets.procs.sample_its_call_stacks_into_a_flame_graph"),
+			"quit": tr!("widgets.procs.quit_2"),
+			"quitTitle": tr!("widgets.procs.quit"),
+			"forceQuit": tr!("widgets.procs.force_quit_2"),
+			"forceQuitTitle": tr!("widgets.procs.force_quit"),
+			"stop": tr!("widgets.procs.stop"),
+			"continue": tr!("widgets.procs.continue"),
+			"stopTitle": tr!("widgets.procs.pause_the_processes_sigstop"),
+			"continueTitle": tr!("widgets.procs.continue_the_stopped_processes_sigcont"),
+			"actions": tr!("phone.block_pill.actions"),
+			"pause": tr!("widgets.procs_phone.pause"),
+			"resume": tr!("widgets.procs_phone.resume"),
+			"paused": tr!("widgets.procs_phone.paused"),
+			"live": tr!("widgets.procs_phone.updated_live"),
+			"quitPage": tr!("widgets.procs_phone.quit_3"),
+			"quitShort": tr!("widgets.procs_phone.quit"),
+			"force": tr!("widgets.procs_phone.force"),
+			"more": tr!("widgets.procs_phone.more"),
+			"facts": tr!("widgets.procs_phone.facts"),
+			"commandLine": tr!("widgets.procs_phone.command_line"),
+			"copy": tr!("widgets.procs_phone.copy"),
+			"pageFacts": [
+				tr!("widgets.procs_phone.memory"),
+				tr!("widgets.procs_phone.helpers"),
+				tr!("widgets.procs_phone.user"),
+				tr!("widgets.procs_phone.state"),
+				tr!("widgets.procs_phone.started"),
+				tr!("widgets.procs_phone.threads"),
+			],
+			"unitB": tr!("widgets.procs_units.b", bytes = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"unitRate": tr!("widgets.procs_units.s", value = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"stateRunning": tr!("widgets.procs.state_running"),
+			"stateSleeping": tr!("widgets.procs.state_sleeping"),
+			"stateIdle": tr!("widgets.procs.state_idle"),
+			"stateStopped": tr!("widgets.procs.state_stopped"),
+			"stateZombie": tr!("widgets.procs.state_zombie"),
+			"stateOther": tr!("widgets.procs.state_other"),
+			"everySec": tr!("widgets.procs.s", value = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"everyFrac": tr!("widgets.procs.s_2", s = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"oneHelper": tr!("widgets.procs_table.label_1_helper"),
+			"nHelpers": tr!("widgets.procs_table.helpers", n = stencil_i18n::Arg::display(&d("__N__"))),
+			"spanOneMin": tr!("widgets.procs_phone.cpu_last_minute"),
+			"spanMin": tr!("widgets.procs_phone.cpu_last_minutes", value = stencil_i18n::Arg::display(&d("__N__"))),
+			"spanSec": tr!("widgets.procs_phone.cpu_last_s", s = stencil_i18n::Arg::display(&d("__N__"))),
+			"factPid": tr!("widgets.procs.pid", value = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"factParent": tr!(
+				"widgets.procs.parent",
+				parent = stencil_i18n::Arg::display(&d("__P__")),
+				name = stencil_i18n::Arg::display(&d("__N__")),
+			),
+			"factStarted": tr!("widgets.procs.started", ago = stencil_i18n::Arg::display(&d("__AGO__"))),
+			"factThreads": tr!("widgets.procs.threads", n = stencil_i18n::Arg::display(&d("__N__"))),
+			"factGpuMem": tr!("widgets.procs.gpu_memory", value = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"factDisk": tr!(
+				"widgets.procs.disk_read_s_write_s",
+				value1 = stencil_i18n::Arg::display(&d("__R__")),
+				value2 = stencil_i18n::Arg::display(&d("__W__")),
+			),
+			"sortByCard": tr!("widgets.procs_phone.sort_by_2", label = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"swapOf": tr!(
+				"widgets.procs.swap_of",
+				value1 = stencil_i18n::Arg::display(&d("__U__")),
+				value2 = stencil_i18n::Arg::display(&d("__T__")),
+			),
+			"memTitle": tr!(
+				"widgets.procs.memory",
+				used = stencil_i18n::Arg::display(&d("__USED__")),
+				swap = stencil_i18n::Arg::display(&d("__SWAP__")),
+			),
+			"procsCount": tr!("widgets.procs.processes_3", value = stencil_i18n::Arg::display(&d("__N__"))),
+			"upTitle": tr!("widgets.procs.up", value = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"cpuTitle": tr!(
+				"widgets.procs.cpu_of_cores",
+				value1 = stencil_i18n::Arg::display(&d("__VAL__")),
+				value2 = stencil_i18n::Arg::display(&d("__C__")),
+			),
+			"gpuTitle": tr!("widgets.procs.gpu", g = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"ofTotal": tr!("widgets.procs.of_2", total = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"selFacts": tr!(
+				"widgets.procs.cpu",
+				value1 = stencil_i18n::Arg::display(&d("__C__")),
+				value2 = stencil_i18n::Arg::display(&d("__M__")),
+			),
+			"withHelpers": tr!(
+				"widgets.procs_phone.with_helpers",
+				memory = stencil_i18n::Arg::display(&d("__M__")),
+				value = stencil_i18n::Arg::display(&d("__ALL__")),
+			),
+			"pagePid": tr!(
+				"widgets.procs_phone.pid_2",
+				value = stencil_i18n::Arg::display(&d("__PID__")),
+				state = stencil_i18n::Arg::display(&d("__ST__")),
+			),
+			"filterOf": tr!("widgets.procs_phone.filter_2", label = stencil_i18n::Arg::display(&d("__VAL__"))),
+			"noMatch": tr!("widgets.procs.no_process_matches_the_filter"),
+			"reading": tr!("widgets.procs.reading_processes"),
+			"pauseUpdates": tr!("widgets.procs.pause_updates"),
+			"resumeUpdates": tr!("widgets.procs.resume_updates"),
+			"sortByTitle": tr!(
+				"widgets.procs_phone.sort_by",
+				by = stencil_i18n::Arg::display(&d("__BY__")),
+				order = stencil_i18n::Arg::display(&d("__ORD__")),
+			),
+			"biggestFirst": tr!("widgets.procs_phone.biggest_first"),
+			"smallestFirst": tr!("widgets.procs_phone.smallest_first"),
+		},
+	})
+}
+
+/// What the window says about block `id` to its renderer (`shown`: it is in
+/// sight).
+fn settings(app: &Tern, view: &ProcsView, shown: bool) -> cap::Settings {
+	let block = app
+		.session
+		.pane(view.id)
+		.and_then(Pane::procs)
+		.copied()
+		.unwrap_or_default();
+	cap::Settings {
+		block,
+		paused: app.procs.paused,
+		interval: app.procs.interval,
+		run: shown && !app.ui.occluded(),
+		phone: super::phone::on(app),
+		profile: profiles(view.id),
+		stoppable: !cfg!(windows),
+		page_rows: page_rows(app, view),
+		pops: view.pops,
+		filter: view.filter.clone(),
+		window_copies: cfg!(native),
+	}
+}
+
+/// Brings block `id`'s renderer up to date: a native one with the window's
+/// sample in its model, a browser's with the window's settings (its daemon
+/// samples).
+fn sync_view(app: &mut Tern, id: u64) {
+	let shown = app.session.tab().is_some_and(|t| t.visible().contains(&id));
+	let Some(view) = app.stage.registered::<ProcsView>(id) else {
 		return;
 	};
-	// In the sheet's px (`.tn-procs` carries the font size's zoom).
-	let width = size.w / z;
-	if width <= 0.0 || (width - view.width).abs() < 1.0 {
+	let settings = settings(app, view, shown);
+	let Tern { ui, session, stage, procs, .. } = app;
+	let Some(view) = stage.registered_mut::<ProcsView>(id) else {
+		return;
+	};
+	if cfg!(wasm) {
+		if view.settled.as_ref() != Some(&settings) {
+			view.settled = Some(settings.clone());
+			if let Some(renderer) = &mut view.renderer {
+				// The whole model: a reload remounts from the last one.
+				let mut data = labels();
+				data["settings"] = json!(settings);
+				renderer.update(ui, session, data);
+			}
+		}
 		return;
 	}
-	view.width = width;
-	ui.toggle_class(view.root, "narrow", width < NARROW);
-	ui.toggle_class(view.root, "tiny", width < TINY);
+	let feed = procs.feeds.get(&hosts::host_of(id));
+	let revisions = {
+		let mut s = view.shared.borrow_mut();
+		s.apply(settings.clone());
+		s.note = feed.and_then(|f| f.note.clone()).or_else(|| {
+			(hosts::on_this_machine(hosts::host_of(id)) && !stencil_procs::SUPPORTED).then(|| {
+				tr!("widgets.procs.this_window_can_t_see_the_processes_of_the_machine_it_s")
+					.into_owned()
+			})
+		});
+		s.sample(feed.and_then(|f| f.snapshot.as_ref()));
+		s.refresh();
+		s.revisions()
+	};
+	view.settled = Some(settings);
+	if view.published == revisions {
+		return;
+	}
+	view.published = revisions;
+	let signal = view.signal.clone();
+	signal.publish(Some(ui));
+	let window = procs.signal.clone();
+	window.publish(Some(ui));
+}
+
+/// Tern's own process among block `id`'s, when they are this machine's.
+fn own(id: u64) -> Option<u32> {
+	hosts::on_this_machine(hosts::host_of(id)).then(std::process::id)
+}
+
+/// Whether block `id`'s processes can be profiled: another host's (its
+/// daemon samples them), or this machine's where processes can be sampled.
+fn profiles(id: u64) -> bool {
+	!hosts::on_this_machine(hosts::host_of(id)) || crate::profiling::SUPPORTED
+}
+
+/// `ms` as the interval button says it (`0.5 s`, `2 s`).
+fn every_label(ms: u64) -> String {
+	if ms.is_multiple_of(1000) {
+		tr!("widgets.procs.s", value = stencil_i18n::Arg::display(&(ms / 1000)))
+	} else {
+		#[expect(clippy::cast_precision_loss, reason = "a few seconds")]
+		let s = ms as f64 / 1000.0;
+		tr!("widgets.procs.s_2", s = stencil_i18n::Arg::display(&s))
+	}
+}
+
+/// Re-syncs block `id`'s view after a change of its own.
+fn resync(app: &mut Tern, id: u64) {
+	sync_view(app, id);
+	#[cfg(native)]
+	crate::plugins::cx::cap::publish(app);
+}
+
+/// Rows a page of `view`'s table holds (⇞⇟).
+fn page_rows(app: &Tern, view: &ProcsView) -> usize {
+	let stride = if super::phone::on(app) {
+		PHONE_ROW
+	} else {
+		ROW
+	};
+	let h = view
+		.part(&app.ui, ".pr-list")
+		.map_or(0.0, |list| app.ui.client_size(list).h / super::zoom::factor(app));
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rows in view")]
+	let rows = (h / stride) as usize;
+	if rows > 1 { rows - 1 } else { PAGE_ROWS }
+}
+
+/// Lands what block `id`'s renderer did since the last poll (`ui.luau` calls
+/// into `Table` and what it sent its window via `ui.send("procs", ...)`).
+fn land(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.registered_mut::<ProcsView>(id) else {
+		return;
+	};
+	let effects = std::mem::take(&mut *view.effects.borrow_mut());
+	for (op, value) in effects {
+		effect(app, id, &op, &value);
+	}
+}
+
+/// Sends a synthetic host event into block `id`'s renderer (`ui.luau`) and
+/// lands any immediate effects.
+fn dispatch_event(app: &mut Tern, id: u64, key: &str, name: &str, value: Json) {
+	let ev = stencil_plugins::replica::UiEvent {
+		key: key.to_owned(),
+		name: name.to_owned(),
+		value: value.to_string(),
+		target: key.to_owned(),
+		..Default::default()
+	};
+	let Tern { ui, session, stage, .. } = app;
+	if let Some(view) = stage.registered_mut::<ProcsView>(id)
+		&& let Some(renderer) = view.renderer.as_mut()
+	{
+		renderer.event(ui, session, &ev);
+	}
+	land(app, id);
+}
+
+fn parse_target(v: &Json) -> Option<Target> {
+	let pid = u32::try_from(v.get("pid")?.as_u64()?).ok()?;
+	let name = v.get("name")?.as_str()?.to_owned();
+	let born = v.get("born").and_then(Json::as_u64).unwrap_or(0);
+	Some(Target { pid, name, born })
+}
+
+fn parse_targets(v: &Json) -> Vec<Target> {
+	v.get("targets")
+		.and_then(Json::as_array)
+		.map(|arr| arr.iter().filter_map(parse_target).collect())
+		.unwrap_or_default()
+}
+
+fn parse_helpers(v: &Json) -> Vec<Target> {
+	v.get("helpers")
+		.and_then(Json::as_array)
+		.map(|arr| {
+			arr.iter()
+				.filter_map(|item| {
+					let tuple = item.as_array()?;
+					let pid = u32::try_from(tuple.first()?.as_u64()?).ok()?;
+					let name = tuple.get(1)?.as_str()?.to_owned();
+					let born = tuple.get(2).and_then(Json::as_u64).unwrap_or(0);
+					Some(Target { pid, name, born })
+				})
+				.collect()
+		})
+		.unwrap_or_default()
+}
+
+fn point(v: &Json) -> (f32, f32) {
+	let at = |k: &str| {
+		#[expect(clippy::cast_possible_truncation, reason = "viewport CSS coordinates")]
+		let coord = v.get(k).and_then(Json::as_f64).unwrap_or_default() as f32;
+		coord
+	};
+	(at("x"), at("y"))
+}
+
+/// Carries out a JSON action block `id`'s renderer sent its window: state sync
+/// for reads/world commands, session arrangement, menus, ending processes after
+/// confirmation, profiling, copying, and haptics.
+fn effect(app: &mut Tern, id: u64, op: &str, value: &str) {
+	if op == "sync" {
+		match serde_json::from_str::<ProcsMirror>(value) {
+			Ok(mirror) => {
+				let mut page_changed = false;
+				if let Some(view) = app.stage.registered_mut::<ProcsView>(id) {
+					if view.page != mirror.page {
+						view.page = mirror.page.clone();
+						page_changed = true;
+					}
+					*view.mirror.borrow_mut() = mirror;
+				}
+				if page_changed {
+					app.render();
+				}
+			},
+			Err(error) => tracing::warn!(%error, "process mirror"),
+		}
+		return;
+	}
+	if op == "pause" {
+		toggle_paused(app);
+		return;
+	}
+	let v: Json = if value.is_empty() {
+		Json::Null
+	} else {
+		match serde_json::from_str(value) {
+			Ok(v) => v,
+			Err(error) => {
+				tracing::debug!(op, %error, "process renderer action invalid json");
+				return;
+			},
+		}
+	};
+	match op {
+		"sort" => {
+			if let Some(column) = v
+				.get("column")
+				.and_then(Json::as_str)
+				.and_then(|c| Column::ALL.into_iter().find(|k| k.code() == c))
+			{
+				sort(app, id, column);
+			}
+		},
+		"tree" => set_tree(app, id, v.get("on").and_then(Json::as_bool).unwrap_or_default()),
+		"interval" => {
+			let (x, y) = point(&v);
+			speed_menu(app, x, y);
+		},
+		"sortMenu" => {
+			let (x, y) = point(&v);
+			sort_menu(app, id, x, y);
+		},
+		"paneMenu" => {
+			let (x, y) = point(&v);
+			menus::pane_menu(app, id, stencil_termview::GridMenu { x, y, ..Default::default() });
+		},
+		"haptic" => {
+			let feel = match v.get("kind").and_then(Json::as_str) {
+				Some("light") => super::touch::Haptic::Light,
+				Some("medium") => super::touch::Haptic::Medium,
+				_ => super::touch::Haptic::Selection,
+			};
+			super::touch::haptic(app, feel);
+		},
+		"menu" => {
+			super::touch::haptic(app, super::touch::Haptic::Medium);
+			let (x, y) = point(&v);
+			row_menu(app, id, &v, x, y);
+		},
+		"quit" => {
+			let targets = parse_targets(&v);
+			let helpers = parse_helpers(&v);
+			let force = v.get("force").and_then(Json::as_bool).unwrap_or_default();
+			ask_quit(app, id, targets, helpers, force);
+		},
+		"stop" => {
+			let targets = parse_targets(&v);
+			if !targets.is_empty() {
+				let stopped = v.get("stopped").and_then(Json::as_bool).unwrap_or_default();
+				let sig = if stopped {
+					Signal::Continue
+				} else {
+					Signal::Stop
+				};
+				signal(app, hosts::host_of(id), targets, sig);
+			}
+		},
+		"profile" => {
+			if let (Some(pid), Some(name)) = (
+				v.get("pid")
+					.and_then(Json::as_u64)
+					.and_then(|n| u32::try_from(n).ok()),
+				v.get("name").and_then(Json::as_str),
+			) {
+				profile(app, id, pid, name);
+			}
+		},
+		"copy" => {
+			if let Some(text) = v.get("text").and_then(Json::as_str) {
+				#[expect(clippy::cast_possible_truncation, reason = "copied row count")]
+				let count = v.get("count").and_then(Json::as_u64).unwrap_or(1) as usize;
+				copy_text(app, text, count);
+			}
+		},
+		"copyLine" => {
+			if let Some(text) = v.get("text").and_then(Json::as_str) {
+				copy_line(app, text);
+			}
+		},
+		_ => tracing::debug!(op, "unknown process renderer action"),
+	}
 }
 
 /// Opens a task-manager block beside the focused pane; its table takes the
@@ -840,7 +1209,7 @@ const fn interval(app: &Tern) -> Duration {
 	Duration::from_millis(INTERVALS[app.procs.interval])
 }
 
-/// Pauses or resumes this machine's sampler as the window goes out of sight or
+/// Pauses or resumes the window's samplers as it goes out of sight or
 /// shows again (an app-frame cause), sampling at once on return.
 pub fn tick(app: &mut Tern) {
 	if app.procs.hidden != app.ui.occluded() && !app.procs.feeds.is_empty() {
@@ -848,13 +1217,33 @@ pub fn tick(app: &mut Tern) {
 	}
 }
 
-/// Brings every process block's view up to date from its machine's sampler.
-///
+/// Stage changes affect sampler leases even when the last pane went away.
+/// Mounted renderers read the resulting feeds in the following block phase.
+pub(super) fn sync_provider(app: &mut Tern) {
+	if !app.procs.feeds.is_empty()
+		|| !app.procs.kept.is_empty()
+		|| !app.procs.standalones.borrow().is_empty()
+		|| app.stage.registered_views::<ProcsView>().next().is_some()
+	{
+		sync_feeds(app);
+		sync_standalones(app);
+	}
+}
+
+/// Sampler and control changes outside a stage render publish immediately.
+fn sync(app: &mut Tern) {
+	sync_feeds(app);
+	for id in app.stage.registered_ids::<ProcsView>() {
+		sync_view(app, id);
+	}
+	sync_standalones(app);
+}
+
 /// Runs each machine's sampler while a task-manager block of that machine
 /// shows in the current tab, the window is in sight and sampling isn't paused
 /// (a remote host's session ends once no block of it is left), and takes what
 /// they sampled and how signals there went.
-pub fn sync(app: &mut Tern) {
+fn sync_feeds(app: &mut Tern) {
 	let _span = tracing::trace_span!("procs_sync").entered();
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let every = interval(app);
@@ -864,22 +1253,29 @@ pub fn sync(app: &mut Tern) {
 	app.procs.hidden = hidden;
 	// The machines with blocks, and whether one of them shows.
 	let mut machines: HashMap<HostId, bool> = HashMap::new();
-	for view in app.stage.procs_views_ref() {
+	// A browser's blocks are sampled by their daemons (`cap::Hosted`, one
+	// sampler shared with every lease there): the window streams no table.
+	for view in app
+		.stage
+		.registered_views::<ProcsView>()
+		.filter(|_| cfg!(native))
+	{
 		*machines.entry(hosts::host_of(view.id)).or_default() |= visible.contains(&view.id);
 	}
-	// This machine's sampler stays (paused) for plugins and Carly, as do
-	// the remote hosts they asked about lately.
+	// A standalone view held through the window's capability samples its
+	// machine as a shown block would; a dropped one lets it go.
+	app.procs
+		.standalones
+		.borrow_mut()
+		.retain(|s| s.model.strong_count() > 0);
+	for s in app.procs.standalones.borrow().iter() {
+		machines.insert(s.host, true);
+	}
+	// Only a mounted pane or a live pull lease keeps an OS worker.
 	let now = web_time::Instant::now();
 	app.procs.kept.retain(|_, until| *until > now);
 	let Procs { feeds, kept, .. } = &mut app.procs;
-	feeds.retain(|host, _| {
-		*host == hosts::LOCAL || machines.contains_key(host) || kept.contains_key(host)
-	});
-	if !machines.contains_key(&hosts::LOCAL)
-		&& let Some(feed) = app.procs.feeds.get_mut(&hosts::LOCAL)
-	{
-		feed.run(false, every);
-	}
+	feeds.retain(|host, _| machines.contains_key(host) || kept.contains_key(host));
 	let asked: Vec<HostId> = app
 		.procs
 		.kept
@@ -896,7 +1292,7 @@ pub fn sync(app: &mut Tern) {
 	for (&host, &shown) in &machines {
 		connect(app, host);
 		if let Some(feed) = app.procs.feeds.get_mut(&host) {
-			let seen = shown && !(hidden && hosts::on_this_machine(host));
+			let seen = shown && !hidden;
 			feed.run(seen && !paused, every);
 		}
 	}
@@ -921,17 +1317,40 @@ pub fn sync(app: &mut Tern) {
 			.collect();
 		report(app, sig, &results);
 	}
-	let on = super::phone::on(app);
-	let Tern { ui, session, stage, procs, .. } = app;
-	for view in stage.procs_views() {
-		let block = session
-			.pane(view.id)
-			.and_then(Pane::procs)
-			.copied()
-			.unwrap_or_default();
-		phone::set_on(ui, view, on);
-		let feed = procs.feeds.get(&hosts::host_of(view.id));
-		sync_view(ui, view, block, procs, feed);
+	// A closed block's model goes with its pane.
+	let Tern { session, procs, .. } = app;
+	procs
+		.models
+		.borrow_mut()
+		.retain(|id, _| session.pane(*id).is_some());
+}
+
+/// Feeds the standalone views their machines' latest samples, and tells
+/// the window's capability when one changed.
+fn sync_standalones(app: &mut Tern) {
+	let Tern { ui, procs, .. } = app;
+	let paused = procs.paused;
+	let interval = procs.interval;
+	let mut changed = false;
+	for s in procs.standalones.borrow().iter() {
+		let Some(model) = s.model.upgrade() else {
+			continue;
+		};
+		let feed = procs.feeds.get(&s.host);
+		let mut m = model.borrow_mut();
+		let before = m.revisions();
+		let settings = cap::Settings { paused, interval, ..m.settings.clone() };
+		m.apply(settings);
+		m.note = feed.and_then(|f| f.note.clone());
+		m.sample(feed.and_then(|f| f.snapshot.as_ref()));
+		m.refresh();
+		changed |= m.revisions() != before;
+	}
+	if changed {
+		let window = procs.signal.clone();
+		window.publish(Some(ui));
+		#[cfg(native)]
+		crate::plugins::cx::cap::publish(app);
 	}
 }
 
@@ -988,6 +1407,34 @@ fn connect(app: &mut Tern, host: HostId) {
 	}
 }
 
+fn arm_expiry(app: &mut Tern) {
+	if app.procs.expiry_armed {
+		return;
+	}
+	let Some(next) = app.procs.kept.values().min() else {
+		return;
+	};
+	let ms = next
+		.saturating_duration_since(web_time::Instant::now())
+		.as_secs_f64()
+		* 1000.0;
+	app.procs.expiry_armed = true;
+	let owner = app.stage.root();
+	app.ui.after_for(owner, ms + 1.0, |doc| {
+		// `sync` publishes to the views it changes: no full presentation.
+		super::defer_tracked(doc, |app| {
+			app.procs.expiry_armed = false;
+			sync(app);
+			arm_expiry(app);
+		});
+	});
+}
+
+fn renew(app: &mut Tern, host: HostId) {
+	app.procs.kept.insert(host, web_time::Instant::now() + KEEP);
+	arm_expiry(app);
+}
+
 /// Starts or refreshes host `host`'s sampler for a plugin's or Carly's
 /// reading, without blocking the window thread.
 ///
@@ -999,11 +1446,11 @@ fn connect(app: &mut Tern, host: HostId) {
 /// Why the host's processes can't be read here.
 pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
 	if hosts::on_this_machine(host) {
-		return app.procs.request_snapshot().map(|_| ()).ok_or_else(|| {
+		return Procs::request_snapshot(app).map(|_| ()).ok_or_else(|| {
 			tr!("widgets.procs.process_sampling_is_unavailable_on_this_platform").into_owned()
 		});
 	}
-	app.procs.kept.insert(host, web_time::Instant::now() + KEEP);
+	renew(app, host);
 	connect(app, host);
 	let every = interval(app);
 	let feed = app.procs.feeds.entry(host).or_default();
@@ -1014,6 +1461,7 @@ pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
 			}),
 		);
 	}
+	feed.requested = Some(feed.latest().map_or(1, |s| s.seq + 1));
 	feed.run(true, every);
 	feed.refresh();
 	Ok(())
@@ -1054,786 +1502,62 @@ impl Rated {
 	}
 }
 
-/// Applies a sample or a signal's outcome that landed since the last sync
-/// (the sampler's or the connection's wake).
-pub fn poll(app: &mut Tern) {
-	if app.procs.feeds.values().any(Feed::fresh) {
-		sync(app);
-	}
-}
-
-/// Brings `view` up to date with `block` and its machine's samples
-/// (`feed`).
-fn sync_view(
-	ui: &mut Ui<Tern>,
-	view: &mut ProcsView,
-	block: ProcsBlock,
-	procs: &Procs,
-	feed: Option<&Feed>,
-) {
-	sync_bar(ui, view, block, procs);
-	phone::sync_bar(ui, view, block, procs);
-	let Some((snap, feed)) = feed.and_then(|f| Some((f.snapshot.as_deref()?, f))) else {
-		let text = match feed.and_then(|f| f.note.as_deref()) {
-			Some(note) => std::borrow::Cow::Borrowed(note),
-			None if hosts::on_this_machine(hosts::host_of(view.id)) && !stencil_procs::SUPPORTED => {
-				tr!("widgets.procs.this_window_can_t_see_the_processes_of_the_machine_it_s")
-			},
-			None => tr!("widgets.procs.reading_processes"),
-		};
-		ui.set_text(view.note, &text);
-		ui.toggle_class(view.root, "noted", true);
-		// The next sample (a new source numbers them afresh) arranges the
-		// rows again.
-		view.shown = None;
-		view.metered = 0;
-		return;
-	};
-	if view.metered != snap.seq {
-		view.metered = snap.seq;
-		sync_meters(ui, view, snap, &feed.history);
-		phone::sampled(ui, view, snap);
-	}
-	let key = (snap.seq, block, view.edits);
-	if view.shown == Some(key) {
-		return;
-	}
-	view.shown = Some(key);
-	view.rows = table::arrange(&snap.procs, block, &view.query, &view.shut);
-	// Processes gone since leave the selection.
-	let alive: HashSet<u32> = view.rows.iter().map(|r| snap.procs[r.at].pid).collect();
-	view.selected.retain(|pid| alive.contains(pid));
-	view.cursor = view.cursor.filter(|pid| alive.contains(pid));
-	if !view.query.is_empty() {
-		let found = view.rows.iter().filter(|r| !r.context).count();
-		ui.set_text(view.count, found.format_into(&mut std::fmt::NumBuffer::new()));
-	}
-	let empty = view.rows.is_empty();
-	ui.toggle_class(view.root, "noted", empty);
-	if empty {
-		ui.set_text(view.note, &tr!("widgets.procs.no_process_matches_the_filter"));
-	}
-	ui.set_uniform_items(view.table, view.rows.len(), phone::stride(view));
-	refill(ui, view, &snap.procs, None);
-	sync_foot(ui, view, snap);
-	phone::recheck(ui, view, snap);
-}
-
-/// Fills the mounted rows of `view` again from `procs` (`only`: that row
-/// element alone, showing that row).
-fn refill(ui: &mut Ui<Tern>, view: &mut ProcsView, procs: &[Proc], only: Option<(NodeId, usize)>) {
-	let memory = view
-		.rows
-		.iter()
-		.map(|r| procs[r.at].memory)
-		.max()
-		.unwrap_or(0);
-	let own = own(view.id);
-	let indent = phone::indent(view);
-	let ProcsView { table, cells, rows, selected, cursor, shut, .. } = view;
-	let fill = Fill { procs, rows, selected, cursor: *cursor, shut, memory, own, indent };
-	if let Some((node, row)) = only {
-		if let Some(slot) = cells.get_mut(&node) {
-			fill.fill(ui, node, slot, row);
-		}
-		return;
-	}
-	for (&node, slot) in cells.iter_mut() {
-		if let Some(row) = ui.item_index(*table, node) {
-			fill.fill(ui, node, slot, row);
-		}
-	}
-}
-
-/// Builds a row of block `id`'s table for the engine to mount, filled
-/// from the latest snapshot.
-fn mount_row(app: &mut Tern, id: u64, row: usize) -> NodeId {
-	let node = vrows::row(&mut app.ui, "tree-row");
-	let snap = app.procs.snapshot_of(id);
-	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.procs_mut(id) {
-		let cells = Fill::create(ui, node, &view.heads.columns);
-		view.cells.insert(node, cells);
-		if let Some(snap) = snap {
-			refill(ui, view, &snap.procs, Some((node, row)));
-		}
-	}
-	node
-}
-
-/// Tern's own process among block `id`'s, when they are this machine's.
-fn own(id: u64) -> Option<u32> {
-	hosts::on_this_machine(hosts::host_of(id)).then(std::process::id)
-}
-
-/// Whether block `id`'s processes can be profiled: another host's (its
-/// daemon samples them), or this machine's where processes can be sampled.
-fn profiles(id: u64) -> bool {
-	!hosts::on_this_machine(hosts::host_of(id)) || crate::profiling::SUPPORTED
-}
-
-/// The bar's controls: the list/tree switch, pause, the interval, the
-/// sort headers.
-fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &Procs) {
-	let (icon, label) = if procs.paused {
-		(Icon::Play, tr!("widgets.procs.resume_updates"))
-	} else {
-		(Icon::Pause, tr!("widgets.procs.pause_updates"))
-	};
-	if view.paused != Some(icon) {
-		view.paused = Some(icon);
-		ui.clear_children(view.pause);
-		Component::<Tern>::mount(icon, ui, view.pause);
-	}
-	ui.set_attr(view.pause, "title", label.clone());
-	ui.set_attr(view.pause, "aria-label", label);
-	ui.toggle_class(view.pause, "on", procs.paused);
-	ui.set_text(view.speed, &every_label(INTERVALS[procs.interval]));
-	ui.set_attr(view.speed, "title", tr!("widgets.procs.update_interval"));
-	if view.headed == Some(block) {
-		return;
-	}
-	view.headed = Some(block);
-	view
-		.mode
-		.set_value(ui, if block.tree { "tree" } else { "list" });
-	ui.toggle_class(view.root, "flat", !block.tree);
-	let index = Column::ALL
-		.iter()
-		.position(|column| *column == block.sort)
-		.unwrap_or(0);
-	let direction = if block.descending {
-		stencil_kit::table::SortDirection::Descending
-	} else {
-		stencil_kit::table::SortDirection::Ascending
-	};
-	view.heads.set_sort(ui, Some((index, direction)));
-	for (column, &head) in Column::ALL.into_iter().zip(&view.heads.headers) {
-		ui.set_attr(
-			head,
-			"title",
-			tr!(
-				"widgets.procs.sort_by",
-				value = stencil_i18n::Arg::display(&(table::label(column).trim_start_matches("% "))),
-			),
-		);
-	}
-}
-
-/// `ms` as the interval button says it (`0.5 s`, `2 s`).
-fn every_label(ms: u64) -> String {
-	if ms.is_multiple_of(1000) {
-		tr!("widgets.procs.s", value = stencil_i18n::Arg::display(&(ms / 1000)))
-	} else {
-		#[expect(clippy::cast_precision_loss, reason = "a few seconds")]
-		let s = ms as f64 / 1000.0;
-		tr!("widgets.procs.s_2", s = stencil_i18n::Arg::display(&s))
-	}
-}
-
-/// The meters: CPU and GPU with their traces, memory with its bar, the
-/// load and the process count.
-fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &VecDeque<[f32; 3]>) {
-	let t = &snap.totals;
-	let [cpu, mem, gpu] = &view.meters;
-	// The `%` is the meter's CSS, so the text rolls up or down as a number.
-	ui.set_text(cpu.value, &format!("{:.0}", t.cpu));
-	ui.set_attr(
-		cpu.root,
-		"title",
-		tr!(
-			"widgets.procs.cpu_of_cores",
-			value1 = format!("{:.1}", t.cpu),
-			value2 = stencil_i18n::Arg::display(&(t.cores.len())),
-		),
-	);
-	draw_meters(ui, view, history);
-	// Until two samples give the traces width, the CPU and GPU cards show their
-	// share as a bar, the way memory does (procs.css `.pr-m.still`).
-	let still = history.len() < 2;
-	for (meter, share) in [(cpu, t.cpu), (gpu, t.gpu.unwrap_or(0.0))] {
-		ui.toggle_class(meter.root, "still", still);
-		ui.style(meter.root)
-			.var("--p", stencil_ui::css::Length::Percent(share.clamp(0.0, 100.0)));
-	}
-	let (used, total) = (units::size(t.memory_used), units::size(t.memory_total));
-	ui.set_text(mem.value, &used);
-	ui.set_text(mem.sub, &tr!("widgets.procs.of_2", total = stencil_i18n::Arg::display(&total)));
-	let used = tr!(
-		"widgets.procs.of",
-		used = stencil_i18n::Arg::display(&used),
-		total = stencil_i18n::Arg::display(&total),
-	);
-	let share = history.back().map_or_default(|h| h[2]);
-	if let Some(bar) = mem.bar {
-		bar.set_value(ui, f64::from(share));
-	}
-	ui.toggle_class(
-		mem.root,
-		"high",
-		stencil_kit::meter::level(Some(f64::from(share)), Some(0.9), None).is_some(),
-	);
-	let swap = if t.swap_total > 0 {
-		tr!(
-			"widgets.procs.swap_of",
-			value1 = stencil_i18n::Arg::display(&(units::size(t.swap_used))),
-			value2 = stencil_i18n::Arg::display(&(units::size(t.swap_total))),
-		)
-	} else {
-		String::new()
-	};
-	ui.set_attr(
-		mem.root,
-		"title",
-		tr!(
-			"widgets.procs.memory",
-			used = stencil_i18n::Arg::display(&used),
-			swap = stencil_i18n::Arg::display(&swap),
-		),
-	);
-	match t.gpu {
-		Some(g) => {
-			ui.toggle_class(gpu.root, "none", false);
-			ui.set_text(gpu.value, &format!("{g:.0}"));
-			ui.set_attr(gpu.root, "title", tr!("widgets.procs.gpu", g = format!("{:.1}", g)));
-		},
-		None => ui.toggle_class(gpu.root, "none", true),
-	}
-	let mut sum =
-		tr!("widgets.procs.processes_3", value = stencil_i18n::Arg::display(&(snap.procs.len())),);
-	if let Some([one, five, fifteen]) = t.load {
-		let _ = write!(sum, " · load {one:.2} {five:.2} {fifteen:.2}");
-	}
-	ui.set_text(view.summary, &sum);
-	if t.uptime >= 60 {
-		ui.set_attr(
-			view.summary,
-			"title",
-			tr!(
-				"widgets.procs.up",
-				value = stencil_i18n::Arg::display(
-					&(stencil_time::ago(
-						i64::try_from(t.uptime).unwrap_or(i64::MAX),
-						0,
-						stencil_time::Format::COMPACT,
-					))
-				)
-			),
-		);
-	}
-}
-
-/// Draws the CPU and GPU cards' traces of `history` (oldest first), a line
-/// over a faint area once two samples give it width.
-fn draw_meters(ui: &mut Ui<Tern>, view: &ProcsView, history: &VecDeque<[f32; 3]>) {
-	let [cpu, _, gpu] = &view.meters;
-	if let Some(trace) = &cpu.trace {
-		trace.draw(ui, history.iter().map(|h| h[0]));
-	}
-	if let Some(trace) = &gpu.trace {
-		trace.draw(ui, history.iter().map(|h| h[1]));
-	}
-}
-
-/// A trace's box took a new size (its observer): it draws again to the
-/// new width.
-fn trace_resized(app: &mut Tern, svg: NodeId, size: stencil_ui::gfx::Size) {
-	let z = super::zoom::factor(app);
-	let Tern { ui, stage, procs, .. } = app;
-	for view in stage.procs_views() {
-		let width = size.w / z;
-		let meter = view
-			.meters
-			.iter_mut()
-			.filter_map(|m| m.trace.as_mut())
-			.find(|t| t.svg == svg);
-		if let Some(trace) = meter {
-			if (trace.width - width).abs() < 0.5 {
-				return;
-			}
-			trace.width = width;
-			if let Some(feed) = procs.feeds.get(&hosts::host_of(view.id)) {
-				draw_meters(ui, view, &feed.history);
-			}
-			return;
-		}
-		if phone::page_trace_resized(ui, view, svg, width) {
-			return;
-		}
-	}
-}
-
-/// The selection's details: one process's name, facts and command line,
-/// or how many are selected with their sums.
-fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
-	let picked = view.picked(snap);
-	let foot = &mut view.foot;
-	ui.toggle_class(foot.root, "on", !picked.is_empty());
-	let Some(first) = picked.first() else {
-		return;
-	};
-	let icon = table::glyph(first);
-	if foot.glyph != Some(icon) {
-		foot.glyph = Some(icon);
-		ui.clear_children(foot.icon);
-		Component::<Tern>::mount(icon, ui, foot.icon);
-	}
-	let stopped = picked
-		.iter()
-		.all(|p| p.state == stencil_procs::State::Stopped);
-	ui.set_text(
-		foot.pause,
-		&if stopped {
-			tr!("widgets.procs.continue")
-		} else {
-			tr!("widgets.procs.stop")
-		},
-	);
-	ui.set_attr(
-		foot.pause,
-		"title",
-		if stopped {
-			tr!("widgets.procs.continue_the_stopped_processes_sigcont")
-		} else {
-			tr!("widgets.procs.pause_the_processes_sigstop")
-		},
-	);
-	ui.toggle_class(foot.pause, "none", cfg!(windows));
-	ui.toggle_class(foot.profile, "none", picked.len() != 1 || !profiles(view.id));
-	if let [p] = picked.as_slice() {
-		ui.set_text(foot.name, &p.name);
-		ui.set_text(foot.facts, &facts(p, snap));
-		let cmd = if p.cmd.is_empty() {
-			p.exe.as_ref().map_or_default(|e| e.display().to_string())
-		} else {
-			p.cmd.join(" ")
-		};
-		ui.set_text(foot.cmd, &cmd);
-		ui.set_attr(foot.cmd, "title", cmd);
-		return;
-	}
-	let cpu: f32 = picked.iter().map(|p| p.cpu).sum();
-	let memory: u64 = picked.iter().map(|p| p.memory).sum();
-	ui.set_text(
-		foot.name,
-		&tr!("widgets.procs.processes_3", value = stencil_i18n::Arg::display(&(picked.len())),),
-	);
-	ui.set_text(
-		foot.facts,
-		&tr!(
-			"widgets.procs.cpu",
-			value1 = stencil_i18n::Arg::display(&(units::share(cpu))),
-			value2 = stencil_i18n::Arg::display(&(units::size(memory))),
-		),
-	);
-	let names: Vec<&str> = picked.iter().take(12).map(|p| p.name.as_str()).collect();
-	ui.set_text(foot.cmd, &names.join(", "));
-	ui.set_attr(foot.cmd, "title", names.join(", "));
-}
-
-/// One process's facts: id, parent, user, state, age, threads, GPU memory
-/// and disk traffic.
-fn facts(p: &Proc, snap: &Snapshot) -> String {
-	let mut out = vec![tr!("widgets.procs.pid", value = stencil_i18n::Arg::display(&p.pid))];
-	if let Some(parent) = p.parent {
-		let name = snap
+/// A sample or signal result, or a standalone lease opening or closing.
+pub(super) fn subscribe(app: &mut Tern, owner: NodeId) {
+	app.subscribe(owner, &[Capability::Procs], |app| {
+		let standalone = app
 			.procs
+			.standalones
+			.borrow()
 			.iter()
-			.find(|q| q.pid == parent)
-			.map_or_default(|q| format!(" ({})", q.name));
-		out.push(tr!(
-			"widgets.procs.parent",
-			parent = stencil_i18n::Arg::display(&parent),
-			name = stencil_i18n::Arg::display(&name),
-		));
-	}
-	if let Some(user) = &p.user {
-		out.push(user.clone());
-	}
-	out.push(
-		(match p.state {
-			stencil_procs::State::Running => tr!("widgets.procs.state_running"),
-			stencil_procs::State::Sleeping => tr!("widgets.procs.state_sleeping"),
-			stencil_procs::State::Idle => tr!("widgets.procs.state_idle"),
-			stencil_procs::State::Stopped => tr!("widgets.procs.state_stopped"),
-			stencil_procs::State::Zombie => tr!("widgets.procs.state_zombie"),
-			stencil_procs::State::Other => tr!("widgets.procs.state_other"),
-		})
-		.into_owned(),
-	);
-	if p.started > 0 {
-		let ago = stencil_time::ago(
-			stencil_time::clock::now().as_second(),
-			i64::try_from(p.started).unwrap_or(i64::MAX),
-			stencil_time::Format::PROSE,
-		);
-		out.push(tr!("widgets.procs.started", ago = stencil_i18n::Arg::display(&ago)));
-	}
-	if let Some(n) = p.threads {
-		out.push(tr!("widgets.procs.threads", n = stencil_i18n::Arg::display(&n)));
-	}
-	if let Some(bytes) = p.gpu_memory.filter(|&b| b > 0) {
-		out.push(tr!(
-			"widgets.procs.gpu_memory",
-			value = stencil_i18n::Arg::display(&(units::size(bytes))),
-		));
-	}
-	if p.disk_read + p.disk_write > 0 {
-		out.push(tr!(
-			"widgets.procs.disk_read_s_write_s",
-			value1 = stencil_i18n::Arg::display(&(units::size(p.disk_read))),
-			value2 = stencil_i18n::Arg::display(&(units::size(p.disk_write))),
-		));
-	}
-	out.join(" · ")
-}
-
-/// The view of block `id` with the snapshot it shows.
-fn view_of(app: &mut Tern, id: u64) -> Option<(&mut ProcsView, Arc<Snapshot>)> {
-	let snap = app.procs.snapshot_of(id)?;
-	Some((app.stage.procs_mut(id)?, snap))
-}
-
-/// Re-syncs block `id`'s view after a change of its own.
-fn resync(app: &mut Tern, id: u64) {
-	let block = app
-		.session
-		.pane(id)
-		.and_then(Pane::procs)
-		.copied()
-		.unwrap_or_default();
-	let Tern { ui, stage, procs, .. } = app;
-	if let Some(view) = stage.procs_mut(id) {
-		let feed = procs.feeds.get(&hosts::host_of(id));
-		sync_view(ui, view, block, procs, feed);
-	}
-}
-
-/// Scrolls block `id`'s table so its cursor row shows.
-fn reveal_cursor(app: &mut Tern, id: u64) {
-	let Some(snap) = app.procs.snapshot_of(id) else {
-		return;
-	};
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.procs_mut(id) else {
-		return;
-	};
-	let Some(row) = view.cursor.and_then(|pid| view.row_of(&snap, pid)) else {
-		return;
-	};
-	ui.reveal_item(view.table, row, ScrollBlock::Nearest);
-}
-
-/// The process of the row under `ev` in block `id`'s table, and that row.
-fn row_under(app: &mut Tern, id: u64, ev: &Event) -> Option<(u32, Row)> {
-	let snap = app.procs.snapshot_of(id)?;
-	let Tern { ui, stage, .. } = app;
-	let view = stage.procs_mut(id)?;
-	let row = *view.rows.get(ui.item_index(view.table, ev.target)?)?;
-	Some((snap.procs[row.at].pid, row))
-}
-
-/// A press in block `id`'s table: select (⌘ toggles, ⇧ extends), the
-/// chevron folds; the secondary button opens the row menu.
-fn press(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((pid, _)) = row_under(app, id, ev) else {
-		return;
-	};
-	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
-	if secondary {
-		ev.prevent();
-		ev.stop();
-		let Some(view) = app.stage.procs_mut(id) else {
-			return;
-		};
-		if !view.selected.contains(&pid) {
-			view.select_only(pid);
+			.any(|s| s.model.strong_count() == 0 || !app.procs.feeds.contains_key(&s.host));
+		if standalone || app.procs.feeds.values().any(Feed::fresh) {
+			sync(app);
 		}
-		let list = view.list;
-		resync(app, id);
-		app.ui.focus(list);
-		phone::close_swipe(app, id);
-		// A long press lifts the row (silent on the desktop).
-		super::touch::haptic(app, super::touch::Haptic::Medium);
-		row_menu(app, id, ev.x, ev.y);
-		return;
-	}
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	// On the phone a tap opens the row's page and a sideways drag swipes
-	// it ([`phone::tap`], [`phone::swipe_move`]); a press alone selects
-	// nothing (a scroll starts with one).
-	if phone::down(app, id, pid, ev) {
-		return;
-	}
-	if app.ui.closest(ev.target, ".tw").is_some() {
-		ev.prevent();
-		fold(app, id, pid, None);
-		return;
-	}
-	let Some((view, snap)) = view_of(app, id) else {
-		return;
-	};
-	match SelectMode::of(ev.mods) {
-		SelectMode::Toggle => view.toggle(pid),
-		SelectMode::Extend => view.extend(&snap, pid),
-		SelectMode::Replace => view.select_only(pid),
-	}
-	resync(app, id);
-}
-
-/// A double click on a row folds or unfolds its children (tree).
-fn double_click(app: &mut Tern, id: u64, ev: &Event) {
-	if let Some((pid, row)) = row_under(app, id, ev)
-		&& row.kids
-	{
-		fold(app, id, pid, None);
-	}
-}
-
-/// Folds (`Some(true)`), unfolds (`Some(false)`) or toggles `pid`'s
-/// children in block `id`'s tree.
-fn fold(app: &mut Tern, id: u64, pid: u32, shut: Option<bool>) {
-	let Some(view) = app.stage.procs_mut(id) else {
-		return;
-	};
-	let now = view.shut.contains(&pid);
-	let want = shut.unwrap_or(!now);
-	if want == now {
-		return;
-	}
-	if want {
-		view.shut.insert(pid);
-	} else {
-		view.shut.remove(&pid);
-	}
-	view.edits += 1;
-	resync(app, id);
-}
-
-/// Keys in block `id`'s table (the table in the module docs).
-fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key else {
-		return;
-	};
-	let m = ev.mods;
-	let Some(list) = app.stage.procs(id).map(|v| v.list) else {
-		return;
-	};
-	let page = {
-		// Window px over the rows' (zoomed) stride.
-		let h = app.ui.client_size(list).h / super::zoom::factor(app);
-		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rows in view")]
-		let rows = (h / stencil_kit::TREE_ROW) as usize;
-		if rows > 1 { rows - 1 } else { PAGE_ROWS }
-	};
-	let Some((view, snap)) = view_of(app, id) else {
-		return;
-	};
-	let len = view.rows.len();
-	let at = view.cursor.and_then(|pid| view.row_of(&snap, pid));
-	let target = |to: usize| to.min(len.saturating_sub(1));
-	let goto = match key {
-		Key::Up if !m.primary => Some(at.map_or_default(|a| a.saturating_sub(1))),
-		Key::Down if !m.primary => Some(at.map_or_default(|a| target(a + 1))),
-		Key::Home => Some(0),
-		Key::End => Some(target(usize::MAX)),
-		Key::PageUp => Some(at.map_or_default(|a| a.saturating_sub(page))),
-		Key::PageDown => Some(at.map_or_default(|a| target(a + page))),
-		_ => None,
-	};
-	if let Some(to) = goto.filter(|_| len > 0) {
-		let pid = snap.procs[view.rows[to].at].pid;
-		if m.shift {
-			view.extend(&snap, pid);
-		} else {
-			view.select_only(pid);
-		}
-		ev.prevent();
-		ev.stop();
-		resync(app, id);
-		reveal_cursor(app, id);
-		return;
-	}
-	let current = at.map(|a| view.rows[a]);
-	match key {
-		Key::Left | Key::Right if !m.primary && !m.alt => {
-			let Some(r) = current else { return };
-			let pid = snap.procs[r.at].pid;
-			let shut = view.shut.contains(&pid);
-			ev.prevent();
-			ev.stop();
-			if key == Key::Right {
-				if r.kids && shut {
-					fold(app, id, pid, Some(false));
-				}
-				return;
-			}
-			if r.kids && !shut {
-				fold(app, id, pid, Some(true));
-				return;
-			}
-			// A child goes to its parent row.
-			let parent = snap.procs[r.at].parent;
-			if let Some(parent) = parent.filter(|&p| view.row_of(&snap, p).is_some()) {
-				view.select_only(parent);
-				resync(app, id);
-				reveal_cursor(app, id);
-			}
-		},
-		Key::Backspace | Key::Delete if !view.selected.is_empty() => {
-			ev.prevent();
-			ev.stop();
-			ask_quit(app, id, m.primary);
-		},
-		Key::Escape if !view.selected.is_empty() => {
-			ev.prevent();
-			ev.stop();
-			view.selected.clear();
-			view.anchor = None;
-			view.edits += 1;
-			resync(app, id);
-		},
-		Key::Char('/') if !m.primary && !m.secondary => {
-			ev.prevent();
-			ev.stop();
-			focus_filter(app);
-		},
-		Key::Char(ch) if !m.primary && !m.secondary && !m.alt && !ch.is_control() && ch != ' ' => {
-			ev.prevent();
-			ev.stop();
-			// Typing filters: the pill pops up with the letter, keys go on there.
-			let filter = view.filter;
-			let text = if m.shift {
-				ch.to_uppercase().collect()
-			} else {
-				ch.to_string()
-			};
-			app.ui.set_input_value(filter, &text);
-			app.ui.focus(filter);
-			set_query(app, id, &text);
-		},
-		_ => {},
-	}
-}
-
-/// Shows block `id`'s filter pill while it filters or has focus.
-fn show_find(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.procs(id) else {
-		return;
-	};
-	let typing = app.ui.focused() == Some(view.filter);
-	let on = !view.query.is_empty() || typing;
-	let find = view.find;
-	app.ui.toggle_class(find, "on", on);
-	// The phone shows the field only while it takes the keyboard; the
-	// Filter chip says the query once it lands.
-	app.ui.toggle_class(find, "typing", typing);
-}
-
-/// Clears block `id`'s filter; the pill goes and the table takes the keys.
-fn clear_filter(app: &mut Tern, id: u64) {
-	let Some((filter, list)) = app.stage.procs(id).map(|v| (v.filter, v.list)) else {
-		return;
-	};
-	app.ui.set_input_value(filter, "");
-	app.ui.focus(list);
-	set_query(app, id, "");
-	show_find(app, id);
-}
-
-/// Sets block `id`'s filter to `text`.
-fn set_query(app: &mut Tern, id: u64, text: &str) {
-	let Some(view) = app.stage.procs_mut(id) else {
-		return;
-	};
-	let query = text.trim().to_lowercase();
-	if view.query != query {
-		view.query = query;
-		view.edits += 1;
-		resync(app, id);
-		if let Some(view) = app.stage.procs_mut(id) {
-			app.ui.set_scroll(view.list, 0.0, 0.0);
-		}
-	}
-	show_find(app, id);
-}
-
-/// Keys in the filter: ↓ and ↵ go to the table (its first row when none is
-/// selected); Esc clears, then goes back to the table.
-fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(key) = ev.key else {
-		return;
-	};
-	let Some(view) = app.stage.procs_mut(id) else {
-		return;
-	};
-	let (filter, list) = (view.filter, view.list);
-	match key {
-		Key::Down | Key::Enter => {
-			ev.prevent();
-			ev.stop();
-			if let Some((view, snap)) = view_of(app, id)
-				&& view.selected.is_empty()
-				&& let Some(first) = view.rows.first()
-			{
-				let pid = snap.procs[first.at].pid;
-				view.select_only(pid);
-				resync(app, id);
-			}
-			app.ui.focus(list);
-		},
-		Key::Escape => {
-			ev.prevent();
-			ev.stop();
-			clear_filter(app, id);
-		},
-		// Erasing the last letter closes the pill, as typing opened it.
-		Key::Backspace if app.ui.input_value(filter).chars().count() <= 1 => {
-			ev.prevent();
-			ev.stop();
-			clear_filter(app, id);
-		},
-		_ => {},
-	}
+	});
 }
 
 /// Gives the focused task-manager block's filter keyboard focus (⌘F); whether
 /// one was focused.
 pub fn focus_filter(app: &mut Tern) -> bool {
-	let Some(view) = app.session.focus_id().and_then(|id| app.stage.procs(id)) else {
+	let Some(view) = app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.registered::<ProcsView>(id))
+	else {
 		return false;
 	};
-	let (id, filter) = (view.id, view.filter);
+	let Some(filter) = view.part(&app.ui, ".pr-find input") else {
+		return false;
+	};
 	app.ui.focus(filter);
-	show_find(app, id);
 	true
 }
 
 /// Copies task-manager block `id`'s selected rows (id, name, command line, one
 /// per line); false when it has none selected or its filter holds focus.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	let Some(filter) = app.stage.procs(id).map(|v| v.filter) else {
+	let Some(view) = app.stage.registered::<ProcsView>(id) else {
 		return false;
 	};
-	if app.ui.focused() == Some(filter) {
+	let filter = view.part(&app.ui, ".pr-find input");
+	if filter.is_some() && app.ui.focused() == filter {
 		return false;
 	}
-	let Some((view, snap)) = view_of(app, id) else {
-		return false;
-	};
-	let lines: Vec<String> = view
-		.picked(&snap)
-		.iter()
-		.map(|p| format!("{}\t{}\t{}", p.pid, p.name, p.cmd.join(" ")))
-		.collect();
-	if lines.is_empty() {
+	if view.mirror.borrow().selected_count == 0 {
 		return false;
 	}
-	let count = lines.len();
-	app.ui.copy(lines.join("\n"));
+	dispatch_event(app, id, "procs", "click", json!({ "cmd": "copy" }));
+	true
+}
+
+/// Copies formatted process lines to the clipboard and toasts how many rows
+/// were copied.
+fn copy_text(app: &mut Tern, text: &str, count: usize) -> bool {
+	if text.is_empty() || count == 0 {
+		return false;
+	}
+	app.ui.copy(text.to_owned());
 	let what =
 		tr!("widgets.procs.count_plural_one_copied_process_other_copied_processes", count = count,);
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &what, "");
@@ -1847,79 +1571,103 @@ pub fn profile_target(app: &Tern) -> Option<(HostId, u32, String)> {
 	if !profiles(id) {
 		return None;
 	}
-	let snap = app.procs.snapshot_of(id)?;
-	match app.stage.procs(id)?.picked(&snap).as_slice() {
-		[p] => Some((hosts::host_of(id), p.pid, p.name.clone())),
-		_ => None,
+	let t = app.stage.registered::<ProcsView>(id)?.picked_one()?;
+	Some((hosts::host_of(id), t.pid, t.name))
+}
+
+/// Profiles block `id`'s process (`pid`, `name`) in a profile block beside it.
+fn profile(app: &mut Tern, id: u64, pid: u32, name: &str) {
+	if profiles(id) {
+		super::profiler::record(app, hosts::host_of(id), pid, name);
 	}
 }
 
-/// Profiles block `id`'s selected process (one) in a profile block beside
-/// it.
-fn profile_selected(app: &mut Tern, id: u64) {
-	if let [(pid, name)] = targets(app, id).as_slice() {
-		let (pid, name) = (*pid, name.clone());
-		super::profiler::record(app, hosts::host_of(id), pid, &name);
+/// A process an action signals: its identity (an id the system has since
+/// given another process is not it) and its name, only said back.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Target {
+	/// Process ID on the block's host.
+	pub pid:  u32,
+	/// Display name shown in the confirmation dialog.
+	pub name: String,
+	/// Its birth ([`Proc::born`]); 0: not known.
+	#[serde(default)]
+	pub born: u64,
+}
+
+impl Target {
+	/// `p` as a target.
+	pub fn of(p: &Proc) -> Self {
+		Self { pid: p.pid, name: p.name.clone(), born: p.born }
 	}
 }
 
-/// The selected processes of block `id` as signal targets: id and name.
-fn targets(app: &mut Tern, id: u64) -> Vec<(u32, String)> {
-	view_of(app, id).map_or_default(|(view, snap)| {
-		view
-			.picked(&snap)
-			.iter()
-			.map(|p| (p.pid, p.name.clone()))
-			.collect()
-	})
+/// What a quit confirmation ends ([`super::ask::quit`]).
+pub enum Targets {
+	/// These processes.
+	Known(Vec<Target>),
 }
 
-/// Asks whether to quit (`force`: force quit) block `id`'s selected
-/// processes ([`super::ask::quit`]).
-fn ask_quit(app: &mut Tern, id: u64, force: bool) {
-	let targets = targets(app, id);
-	if let [(pid, _)] = targets.as_slice()
+impl Targets {
+	/// How many processes.
+	pub fn count(&self) -> usize {
+		match self {
+			Self::Known(targets) => targets.len(),
+		}
+	}
+
+	/// The one process's id and name.
+	pub fn one(&self) -> Option<(u32, &str)> {
+		match self {
+			Self::Known(targets) => match targets.as_slice() {
+				[t] => Some((t.pid, t.name.as_str())),
+				_ => None,
+			},
+		}
+	}
+
+	/// Whether process `pid` (Tern's own) is among them.
+	pub fn holds(&self, pid: u32) -> bool {
+		match self {
+			Self::Known(targets) => targets.iter().any(|t| t.pid == pid),
+		}
+	}
+}
+
+/// Ends confirmed `targets` on host `host` with `sig`.
+pub fn confirmed(app: &mut Tern, host: HostId, targets: Targets, sig: Signal) {
+	match targets {
+		Targets::Known(targets) => signal(app, host, targets, sig),
+	}
+}
+
+/// Asks whether to quit (`force`: force quit) `targets` in block `id`
+/// ([`super::ask::quit`]; the phone's sheet for one, with its helpers).
+fn ask_quit(app: &mut Tern, id: u64, targets: Vec<Target>, helpers: Vec<Target>, force: bool) {
+	if targets.is_empty() {
+		return;
+	}
+	if let [first] = targets.as_slice()
 		&& super::phone::on(app)
 	{
-		phone::confirm_quit(app, id, *pid, force);
+		confirm_quit(app, id, first, &helpers, force);
 		return;
 	}
-	if !targets.is_empty() {
-		super::ask::quit(app, hosts::host_of(id), targets, force);
-	}
+	super::ask::quit(app, hosts::host_of(id), Targets::Known(targets), force);
 }
 
-/// Stops the selected processes of block `id`, or continues them when all
-/// are stopped.
-fn pause_selected(app: &mut Tern, id: u64) {
-	let Some((view, snap)) = view_of(app, id) else {
-		return;
-	};
-	let picked = view.picked(&snap);
-	let stopped = picked
-		.iter()
-		.all(|p| p.state == stencil_procs::State::Stopped);
-	let targets: Vec<(u32, String)> = picked.iter().map(|p| (p.pid, p.name.clone())).collect();
-	let sig = if stopped {
-		Signal::Continue
-	} else {
-		Signal::Stop
-	};
-	signal(app, hosts::host_of(id), targets, sig);
-}
-
-/// Sends `sig` to each of `targets` (id, name) on host `host`: here at
-/// once, on a remote host through its daemon, which answers how it went
-/// ([`report`]). Its sampler samples again at once.
-pub fn signal(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, sig: Signal) {
+/// Sends `sig` to each of `targets` on host `host`, each only while its id
+/// still names it: here at once, on a remote host through its daemon, which
+/// answers how it went ([`report`]). Its sampler samples again at once.
+pub fn signal(app: &mut Tern, host: HostId, targets: Vec<Target>, sig: Signal) {
 	let _span =
 		tracing::debug_span!("process_signal", host, count = targets.len(), kind = ?sig).entered();
 	if hosts::on_this_machine(host) {
 		let results: Vec<_> = targets
 			.into_iter()
-			.map(|(pid, name)| {
-				let error = live::signal(pid, sig).err();
-				(pid, name, error)
+			.map(|t| {
+				let who = stencil_procs::Identity { pid: t.pid, born: t.born };
+				(t.pid, t.name, live::signal(who, sig).err())
 			})
 			.collect();
 		report(app, sig, &results);
@@ -1928,9 +1676,19 @@ pub fn signal(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, sig: Si
 		}
 		return;
 	}
-	// The same id here is another process: only the host may signal it.
+	// The same id here is another process: only the host may signal it,
+	// through a session with its daemon (kept a while for the answer, which
+	// samples nothing unless a block of it shows here).
+	renew(app, host);
+	connect(app, host);
 	if let Some(Source::Daemon(session)) = app.procs.feeds.get(&host).map(|f| &f.source) {
-		session.signal(sig, targets);
+		session.signal(
+			sig,
+			targets
+				.into_iter()
+				.map(|t| (t.pid, t.name, t.born))
+				.collect(),
+		);
 		return;
 	}
 	let name = app
@@ -1964,7 +1722,7 @@ fn report(app: &mut Tern, sig: Signal, results: &[(u32, String, Option<std::io::
 		.map(|(pid, ..)| *pid)
 		.collect();
 	if matches!(sig, Signal::Terminate | Signal::Kill) {
-		phone::ended(app, &ended);
+		self::ended(app, &ended);
 	}
 	let feel = if failed.is_empty() {
 		super::touch::Haptic::Success
@@ -2024,29 +1782,43 @@ fn report(app: &mut Tern, sig: Signal, results: &[(u32, String, Option<std::io::
 	}
 }
 
-/// The row menu over block `id`'s selection at (`x`, `y`).
-fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
-	let Some((view, snap)) = view_of(app, id) else {
+/// The row menu at (`x`, `y`) over the targets `ui.luau` sent in `v`.
+fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
+	let Some(first) = v.get("first") else {
 		return;
 	};
-	let picked = view.picked(&snap);
-	let Some(first) = picked.first() else {
+	let Some(pid) = first
+		.get("pid")
+		.and_then(Json::as_u64)
+		.and_then(|n| u32::try_from(n).ok())
+	else {
 		return;
 	};
-	let one = picked.len() == 1;
-	let stopped = picked
-		.iter()
-		.all(|p| p.state == stencil_procs::State::Stopped);
-	let name = first.name.clone();
+	let Some(name) = first.get("name").and_then(Json::as_str).map(str::to_owned) else {
+		return;
+	};
+	let count = v.get("count").and_then(Json::as_u64).unwrap_or(0);
+	if count == 0 {
+		return;
+	}
+	let one = count == 1;
+	let stopped = v.get("stopped").and_then(Json::as_bool).unwrap_or_default();
 	// A remote host's executable is no path here.
 	let exe = first
-		.exe
-		.clone()
-		.filter(|_| one && hosts::on_this_machine(hosts::host_of(id)));
-	let pid = first.pid;
-	let cmd = first.cmd.join(" ");
+		.get("exe")
+		.and_then(Json::as_str)
+		.filter(|_| one && hosts::on_this_machine(hosts::host_of(id)))
+		.map(std::path::PathBuf::from);
+	let cmd = first
+		.get("cmd")
+		.and_then(Json::as_str)
+		.unwrap_or_default()
+		.to_owned();
+	let targets = parse_targets(v);
+	let helpers = parse_helpers(v);
 	let mut items = Vec::new();
 	if one && profiles(id) {
+		let p_name = name.clone();
 		items.push(
 			MenuItem::new(tr!("widgets.procs.profile"))
 				.lead(Icon::Flame)
@@ -2054,7 +1826,10 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 					"widgets.procs.s",
 					value = stencil_i18n::Arg::display(&(super::profiler::SECONDS))
 				))
-				.on_click(move |app: &mut Tern| profile_selected(app, id)),
+				.on_click(move |doc| {
+					let p_name = p_name.clone();
+					super::defer(doc, move |app| profile(app, id, pid, &p_name));
+				}),
 		);
 		items.push(MenuItem::separator());
 	}
@@ -2066,7 +1841,15 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		})
 		.lead(Icon::X)
 		.sub(crate::view::menus::glyphs("⌫"))
-		.on_click(move |app: &mut Tern| ask_quit(app, id, false)),
+		.on_click({
+			let targets = targets.clone();
+			let helpers = helpers.clone();
+			move |doc| {
+				let targets = targets.clone();
+				let helpers = helpers.clone();
+				super::defer(doc, move |app| ask_quit(app, id, targets, helpers, false));
+			}
+		}),
 		MenuItem::new(if one {
 			tr!("widgets.procs.force_quit_2")
 		} else {
@@ -2074,9 +1857,21 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		})
 		.lead(Icon::Bolt)
 		.sub(crate::view::menus::glyphs("⌘⌫"))
-		.on_click(move |app: &mut Tern| ask_quit(app, id, true)),
+		.on_click({
+			let targets = targets.clone();
+			move |doc| {
+				let targets = targets.clone();
+				let helpers = helpers.clone();
+				super::defer(doc, move |app| ask_quit(app, id, targets, helpers, true));
+			}
+		}),
 	]);
 	if !cfg!(windows) {
+		let sig = if stopped {
+			Signal::Continue
+		} else {
+			Signal::Stop
+		};
 		items.push(
 			MenuItem::new(if stopped {
 				tr!("widgets.procs.continue")
@@ -2084,7 +1879,12 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 				tr!("widgets.procs.stop")
 			})
 			.lead(if stopped { Icon::Play } else { Icon::Pause })
-			.on_click(move |app: &mut Tern| pause_selected(app, id)),
+			.on_click(move |doc| {
+				let targets = targets.clone();
+				super::defer(doc, move |app| {
+					signal(app, hosts::host_of(id), targets, sig);
+				});
+			}),
 		);
 	}
 	items.push(MenuItem::separator());
@@ -2096,23 +1896,25 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		})
 		.lead(Icon::Copy)
 		.sub(crate::view::menus::glyphs("⌘C"))
-		.on_click(move |app: &mut Tern| {
-			copy(app, id);
+		.on_click(move |doc| {
+			super::defer(doc, move |app| {
+				dispatch_event(app, id, "procs", "click", json!({ "cmd": "copy" }));
+			});
 		}),
 	);
 	if one {
 		items.push(
 			MenuItem::new(tr!("widgets.procs.copy_pid"))
 				.lead(Icon::Hash)
-				.on_click(move |app: &mut Tern| {
-					app.ui.copy(pid.to_string());
+				.on_click(move |doc| {
+					doc.copy(pid.to_string());
 				}),
 		);
 		if !cmd.is_empty() {
 			items.push(
 				MenuItem::new(tr!("widgets.procs.copy_command_line"))
 					.lead(Icon::Terminal)
-					.on_click(move |app: &mut Tern| app.ui.copy(cmd.clone())),
+					.on_click(move |doc| doc.copy(cmd.clone())),
 			);
 		}
 	}
@@ -2120,7 +1922,10 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		items.push(
 			MenuItem::new(stencil_platform::reveal_label())
 				.lead(Icon::FolderGo)
-				.on_click(move |app: &mut Tern| app.system.reveal_path(exe.clone())),
+				.on_click(move |doc| {
+					let exe = exe.clone();
+					super::defer(doc, move |app| app.system.reveal_path(exe));
+				}),
 		);
 	}
 	items.push(MenuItem::separator());
@@ -2128,19 +1933,17 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	items.push(
 		MenuItem::new(filter_to)
 			.lead(Icon::Funnel)
-			.on_click(move |app: &mut Tern| {
-				if let Some(view) = app.stage.procs_mut(id) {
-					let filter = view.filter;
-					app.ui.set_input_value(filter, &name);
-				}
-				set_query(app, id, &name);
+			.on_click(move |doc| {
+				let name = name.clone();
+				super::defer(doc, move |app| set_query(app, id, &name));
 			}),
 	);
 	menus::open_at(app, x, y, items);
 }
 
-/// The update interval menu under the button `ev` pressed.
-fn speed_menu(app: &mut Tern, ev: &Event) {
+/// The update interval menu at (`x`, `y`): every interval offered, a check
+/// on the one sampling.
+fn speed_menu(app: &mut Tern, x: f32, y: f32) {
 	let items = INTERVALS
 		.iter()
 		.enumerate()
@@ -2149,9 +1952,12 @@ fn speed_menu(app: &mut Tern, ev: &Event) {
 				"widgets.procs.every",
 				value = stencil_i18n::Arg::display(&(every_label(ms))),
 			))
-			.on_click(move |app: &mut Tern| {
-				app.procs.interval = i;
-				sync(app);
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					app.procs.interval = i;
+					super::touch::haptic(app, super::touch::Haptic::Selection);
+					sync(app);
+				});
 			});
 			if i == app.procs.interval {
 				item = item.lead(Icon::Check);
@@ -2159,7 +1965,199 @@ fn speed_menu(app: &mut Tern, ev: &Event) {
 			item
 		})
 		.collect();
-	menus::toggle_below(app, ev.current, items);
+	menus::open_at(app, x, y, items);
+}
+
+/// The sort menu at (`x`, `y`) (the phone's sort chip): the columns, a
+/// check on the sorted one with its order.
+fn sort_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let block = app
+		.session
+		.pane(id)
+		.and_then(Pane::procs)
+		.copied()
+		.unwrap_or_default();
+	let items = Column::ALL
+		.into_iter()
+		.map(|column| {
+			let mut item = MenuItem::new(col_label(column).trim_start_matches("% "))
+				.on_click(move |doc| super::defer(doc, move |app| sort(app, id, column)));
+			if column == block.sort {
+				item = item
+					.lead(Icon::Check)
+					.sub(if block.descending { "↓" } else { "↑" });
+			}
+			item
+		})
+		.collect();
+	menus::open_at(app, x, y, items);
+}
+
+/// Sorts block `id` by `column` (again: the other way).
+fn sort(app: &mut Tern, id: u64, column: Column) {
+	app.session.sort_procs(id, column);
+	super::touch::haptic(app, super::touch::Haptic::Selection);
+	app.render();
+}
+
+/// Shows block `id` as a tree (`tree`) or a list.
+fn set_tree(app: &mut Tern, id: u64, tree: bool) {
+	if app
+		.session
+		.pane(id)
+		.and_then(Pane::procs)
+		.is_some_and(|b| b.tree == tree)
+	{
+		return;
+	}
+	app.session.set_procs_tree(id, tree);
+	super::touch::haptic(app, super::touch::Haptic::Selection);
+	app.render();
+}
+
+/// Filters block `id`'s rows by `text`; the renderer's field follows.
+fn set_query(app: &mut Tern, id: u64, text: &str) {
+	let Some(view) = app.stage.registered_mut::<ProcsView>(id) else {
+		return;
+	};
+	view.filter = (view.filter.0 + 1, text.to_owned());
+	resync(app, id);
+	dispatch_event(app, id, "procs", "click", json!({ "cmd": "filter", "text": text }));
+}
+
+/// Pushes process `pid`'s page over block `id`'s list (`procs page`, as the
+/// phone's tap on its row does); the phone's top bar goes back
+/// ([`phone_pop`]).
+#[cfg(native)]
+fn open_page(app: &mut Tern, id: u64, pid: u32) {
+	if !super::phone::on(app) {
+		return;
+	}
+	dispatch_event(app, id, "procs", "click", json!({ "cmd": "page", "pid": pid }));
+	app.render();
+}
+
+/// Closes block `id`'s process page: the list shows as it was.
+fn close_page(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.registered_mut::<ProcsView>(id) else {
+		return;
+	};
+	if view.page.take().is_some() {
+		view.pops += 1;
+		view.mirror.borrow_mut().page = None;
+		resync(app, id);
+		dispatch_event(app, id, "procs", "click", json!({ "cmd": "pop_page" }));
+		app.render();
+	}
+}
+
+/// Processes `pids` were ended: pages showing them go back to the list.
+fn ended(app: &mut Tern, pids: &[u32]) {
+	let ids: Vec<u64> = app
+		.stage
+		.registered_views::<ProcsView>()
+		.filter(|v| v.page.as_ref().is_some_and(|(pid, _)| pids.contains(pid)))
+		.map(|v| v.id)
+		.collect();
+	for id in ids {
+		close_page(app, id);
+	}
+}
+
+/// Copies a process page's command line.
+fn copy_line(app: &mut Tern, line: &str) {
+	if line.is_empty() {
+		return;
+	}
+	app.ui.copy(line.to_owned());
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Success,
+		&tr!("widgets.procs_phone.copied_the_command_line"),
+		"",
+	);
+}
+
+/// Asks whether to quit (`force`: force quit) process `first` of block `id`
+/// and its `helpers` (nearest first), in the phone's sheet that says how many
+/// go: Quit, and Force Quit in red.
+fn confirm_quit(app: &mut Tern, id: u64, first: &Target, helpers: &[Target], force: bool) {
+	use super::phone_sheet::{self, Detent, Dismiss, Row, Spec};
+
+	let own = own(id);
+	let pid = first.pid;
+	let name = first.name.clone();
+	let mut targets: Vec<Target> = helpers
+		.iter()
+		.filter(|h| Some(h.pid) != own)
+		.cloned()
+		.collect();
+	let helpers = targets.len();
+	// The helpers go first, the deepest first, so none is gone before its
+	// signal arrives.
+	targets.reverse();
+	targets.push(first.clone());
+	let host = hosts::host_of(id);
+	let scope = match helpers {
+		0 => tr!("widgets.procs_phone.pid", pid = stencil_i18n::Arg::display(&pid)),
+		1 => tr!("widgets.procs_phone.pid_and_its_helper", pid = stencil_i18n::Arg::display(&pid)),
+		n => tr!(
+			"widgets.procs_phone.pid_and_its_helpers",
+			pid = stencil_i18n::Arg::display(&pid),
+			n = stencil_i18n::Arg::display(&n),
+		),
+	};
+	let message = if own == Some(pid) {
+		tr!("widgets.procs_phone.this_is_tern_itself_this_window_closes").into_owned()
+	} else if force {
+		tr!(
+			"widgets.procs_phone.ends_at_once_sigkill_without_saving_anything",
+			scope = stencil_i18n::Arg::display(&scope),
+		)
+	} else {
+		tr!(
+			"widgets.procs_phone.asks_to_exit_sigterm_unsaved_work_in_may_be_lost",
+			scope = stencil_i18n::Arg::display(&scope),
+			name = stencil_i18n::Arg::display(&name),
+		)
+	};
+	let title = if force {
+		tr!("widgets.procs_phone.force_quit", name = stencil_i18n::Arg::display(&name))
+	} else {
+		tr!("widgets.procs_phone.quit_2", name = stencil_i18n::Arg::display(&name))
+	};
+	let spec = Spec::new(title)
+		.dismiss(Dismiss::Cancel)
+		.at(Detent::Medium)
+		.class("pr-quit");
+	phone_sheet::open(app, spec, move |app, parts| {
+		let ui = &mut app.ui;
+		stencil_ui::ui!(retain ui, parts.page => <p class="pr-qmsg">{message}</p>);
+		let group = phone_sheet::group(ui, parts.page, &tr!("widgets.procs_phone.quit"));
+		let go = move |sig: Signal| {
+			let targets = targets.clone();
+			move |doc: &mut Document| {
+				let targets = targets.clone();
+				super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					signal(app, host, targets, sig);
+				});
+			}
+		};
+		if !force {
+			Row::new(tr!("widgets.procs_phone.quit"))
+				.icon(Icon::X)
+				.key("quit")
+				.on_click(go(Signal::Terminate))
+				.mount(ui, group);
+		}
+		Row::new(tr!("widgets.procs_phone.force_quit_sigkill"))
+			.icon(Icon::Bolt)
+			.key("force")
+			.destructive()
+			.on_click(go(Signal::Kill))
+			.mount(ui, group);
+	});
 }
 
 /// Pauses or resumes sampling.
@@ -2218,8 +2216,10 @@ pub enum Script {
 	/// selected process (the phone's tap on its row).
 	#[op("procs page")]
 	Page,
-	/// Swipes the row of the focused task-manager block's selected process
-	/// open on its Quit and Force actions (the phone's swipe left).
+	/// Swipes the focused task-manager block's selected row left with a
+	/// finger, from its center as laid out, past the reveal and short of the
+	/// commit (the phone's native row swipe): it rests open on Quit and
+	/// Force.
 	#[op("procs swipe")]
 	Swipe,
 	/// Samples every so many milliseconds (500, 1000, 2000 or 5000).
@@ -2254,27 +2254,24 @@ impl Script {
 			Self::Open => {},
 			Self::Sort(column) => app.session.sort_procs(id, *column),
 			Self::Tree(on) => app.session.set_procs_tree(id, on.on()),
-			Self::Filter(text) => {
-				if let Some(view) = app.stage.procs_mut(id) {
-					let filter = view.filter;
-					app.ui.set_input_value(filter, text);
-				}
-				set_query(app, id, text);
-			},
+			Self::Filter(text) => set_query(app, id, text),
 			Self::Select(_) | Self::SelectSelf => {
 				let own = stencil_procs::own_pid();
-				let (view, snap) = view_of(app, id).ok_or_else(|| {
-					CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned())
-				})?;
-				let pid = view
+				let Some(view) = app.stage.registered::<ProcsView>(id) else {
+					return Err(CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned()));
+				};
+				let mirror = view.mirror.borrow();
+				if !mirror.sampled {
+					return Err(CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned()));
+				}
+				let pid = mirror
 					.rows
 					.iter()
-					.map(|r| &snap.procs[r.at])
-					.find(|p| match self {
-						Self::Select(name) => p.name == *name,
-						_ => p.pid == own,
+					.find(|r| match self {
+						Self::Select(name) => r.name == *name,
+						_ => r.pid == own,
 					})
-					.map(|p| p.pid)
+					.map(|r| r.pid)
 					.ok_or_else(|| {
 						CommandError::Failed(match self {
 							Self::Select(name) => {
@@ -2283,34 +2280,50 @@ impl Script {
 							_ => tr!("widgets.procs.no_row_is_this_process").into_owned(),
 						})
 					})?;
-				view.select_only(pid);
-				resync(app, id);
-				reveal_cursor(app, id);
+				drop(mirror);
+				dispatch_event(app, id, "procs", "click", json!({ "cmd": "select", "pid": pid }));
 			},
 			Self::Menu => {
 				app.render();
-				let list = app.stage.procs(id).map(|v| v.list);
-				let r = list.map_or_default(|l| app.ui.rect(l));
-				row_menu(app, id, r.x + r.w * 0.4, r.y + 40.0);
+				let list = app
+					.stage
+					.registered::<ProcsView>(id)
+					.and_then(|v| v.part(&app.ui, ".pr-list"));
+				let r = list.map_or_default(|l| app.ui.rect(l).raw());
+				dispatch_event(
+					app,
+					id,
+					"procs",
+					"click",
+					json!({ "cmd": "menu", "x": r.x + r.w * 0.4, "y": r.y + 40.0 }),
+				);
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Quit { force } => ask_quit(app, id, *force),
-			Self::Page | Self::Swipe => {
-				let (view, snap) = view_of(app, id).ok_or_else(|| {
-					CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned())
-				})?;
-				let picked = view.picked(&snap);
-				let [p] = picked.as_slice() else {
-					return Err(CommandError::Failed(
-						tr!("widgets.procs.select_one_process_first").into_owned(),
-					));
-				};
-				let pid = p.pid;
-				if *self == Self::Page {
-					phone::open_page(app, id, pid);
-				} else {
-					phone::reveal_swipe(app, id, pid);
-				}
+			Self::Quit { force } => {
+				dispatch_event(app, id, "procs", "click", json!({ "cmd": "quit", "force": *force }));
+			},
+			Self::Swipe => {
+				let pid = app
+					.stage
+					.registered::<ProcsView>(id)
+					.and_then(ProcsView::picked_one)
+					.map(|t| t.pid)
+					.ok_or_else(|| {
+						CommandError::Failed(tr!("widgets.procs.select_one_process_first").into_owned())
+					})?;
+				swipe_row(app, id, pid)?;
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Page => {
+				let pid = app
+					.stage
+					.registered::<ProcsView>(id)
+					.and_then(ProcsView::picked_one)
+					.map(|t| t.pid)
+					.ok_or_else(|| {
+						CommandError::Failed(tr!("widgets.procs.select_one_process_first").into_owned())
+					})?;
+				open_page(app, id, pid);
 			},
 			Self::Interval(ms) => {
 				app.procs.interval = INTERVALS.iter().position(|i| i == ms).ok_or_else(|| {
@@ -2342,8 +2355,14 @@ impl Script {
 fn resampled(app: &Tern) -> bool {
 	app.session
 		.focus_id()
-		.and_then(|id| app.stage.procs(id))
-		.is_some_and(|v| v.metered >= app.procs.awaited)
+		.and_then(|id| app.stage.registered::<ProcsView>(id))
+		.is_some_and(|v| {
+			v.shared
+				.borrow()
+				.snap
+				.as_ref()
+				.is_some_and(|s| s.seq >= app.procs.awaited)
+		})
 }
 
 /// Whether the focused task-manager block shows a sample.
@@ -2351,8 +2370,55 @@ fn resampled(app: &Tern) -> bool {
 fn sampled(app: &Tern) -> bool {
 	app.session
 		.focus_id()
-		.and_then(|id| app.stage.procs(id))
-		.is_some_and(|v| v.shown.is_some())
+		.and_then(|id| app.stage.registered::<ProcsView>(id))
+		.is_some_and(|v| v.mirror.borrow().sampled)
+}
+
+/// Swipes block `id`'s row of process `pid` left with a finger, from the
+/// center of the row as laid out: far enough to rest open (past the 160px
+/// reveal), short of the commit (60% of its width).
+#[cfg(native)]
+fn swipe_row(app: &mut Tern, id: u64, pid: u32) -> Result<(), CommandError> {
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, PointerType};
+
+	let row = app
+		.stage
+		.registered::<ProcsView>(id)
+		.and_then(|v| v.part(&app.ui, &format!(".pr-row[data-pid=\"{pid}\"]")))
+		.ok_or_else(|| {
+			CommandError::Failed(tr!("widgets.procs.no_row_is_this_process").into_owned())
+		})?;
+	let r = app.ui.rect(row).raw();
+	let start = r.center();
+	let dx = -(r.w * 0.45).max(170.0).min(r.w * 0.58);
+	let pointer = Pointer { kind: PointerType::Touch, id: 7, pressure: 1.0, ..Pointer::MOUSE };
+	let (mods, button) = (Modifiers::default(), PointerButton::Primary);
+	app.ui.handle_input(InputEvent::PointerDown {
+		x: start.x,
+		y: start.y,
+		button,
+		clicks: 1,
+		pointer,
+		mods,
+	});
+	const STEPS: u8 = 8;
+	for step in 1..=STEPS {
+		let t = f32::from(step) / f32::from(STEPS);
+		app.ui.handle_input(InputEvent::PointerMove {
+			x: start.x + dx * t,
+			y: start.y,
+			pointer,
+			mods,
+		});
+	}
+	app.ui.handle_input(InputEvent::PointerUp {
+		x: start.x + dx,
+		y: start.y,
+		button,
+		pointer,
+		mods,
+	});
+	Ok(())
 }
 
 /// Reads a capped process inventory of host `host` from its background
@@ -2449,85 +2515,80 @@ pub fn inspect(app: &mut Tern, host: HostId, caps: &super::read::Caps) -> serde_
 	})
 }
 
-/// Reads the displayed process arrangement and the latest machine sample.
+/// Reads the displayed process arrangement and the latest machine sample
+/// mirrored from `ui.luau`.
 pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
-	use serde_json::json;
-	let Some(v) = app.stage.procs(id) else {
+	let Some(view) = app.stage.registered::<ProcsView>(id) else {
 		return json!({ "sampled": false, "rows": [] });
 	};
-	let block = app
-		.session
-		.pane(id)
-		.and_then(Pane::procs)
-		.copied()
-		.unwrap_or_default();
-	let mut selected: Vec<_> = v.selected.iter().copied().collect();
-	selected.sort_unstable();
-	let snapshot = app.procs.snapshot_of(id);
-	let mut value = json!({
-		"sampled": v.shown.is_some() && snapshot.is_some(),
-		"sort": block.sort.code(), "descending": block.descending,
-		"tree": block.tree, "filter": super::read::prefix(&v.query, caps.chars),
-		"selected": selected,
-		"rows": [],
-	});
-	let Some(snap) = &snapshot else {
-		return value;
-	};
-	let totals = &snap.totals;
-	value["totals"] = json!({
-		"cpu": totals.cpu, "cores": totals.cores,
-		"memory_used": totals.memory_used, "memory_total": totals.memory_total,
-		"swap_used": totals.swap_used, "swap_total": totals.swap_total, "load": totals.load,
-	});
-	let from = caps.from.unwrap_or(1).saturating_sub(1).min(v.rows.len());
-	let shown = v.rows.iter().skip(from).take(caps.rows);
-	let rows: Vec<_> = shown
-		.filter_map(|row| {
-			let p = snap.procs.get(row.at)?;
-			Some(json!({
-				"pid": p.pid, "parent": p.parent, "name": super::read::prefix(&p.name, caps.chars),
-				"user": p.user.as_deref().map(|s| super::read::prefix(s, caps.chars)),
-				"state": format!("{:?}", p.state).to_lowercase(),
-				"cpu": p.cpu, "memory": p.memory, "threads": p.threads, "depth": row.depth,
-			}))
+	read_mirror(&view.mirror.borrow(), caps)
+}
+
+/// Formats `m` (synced by `ui.luau`) for the `procs` read capability, capped
+/// by `caps`.
+fn read_mirror(m: &ProcsMirror, caps: &super::read::Caps) -> Json {
+	if !m.sampled {
+		return json!({ "sampled": false, "rows": [] });
+	}
+	let from = caps.from.unwrap_or(1).saturating_sub(1).min(m.rows.len());
+	let rows: Vec<Json> = m
+		.rows
+		.iter()
+		.skip(from)
+		.take(caps.rows)
+		.map(|r| {
+			json!({
+				"pid": r.pid, "parent": r.parent, "name": super::read::prefix(&r.name, caps.chars),
+				"user": r.user.as_deref().map(|s| super::read::prefix(s, caps.chars)),
+				"state": r.state,
+				"cpu": r.cpu, "memory": r.memory, "threads": r.threads, "depth": r.depth,
+			})
 		})
 		.collect();
-	value["first"] = json!(from + 1);
-	value["total"] = json!(v.rows.len());
-	value["more"] = json!(v.rows.len().saturating_sub(from + rows.len()));
-	value["rows"] = json!(rows);
+	let mut value = json!({
+		"sampled": m.sampled,
+		"sort": m.sort, "descending": m.descending,
+		"tree": m.tree, "filter": super::read::prefix(&m.filter, caps.chars),
+		"selected": m.selected,
+		"selected_count": m.selected_count,
+		"first": from + 1,
+		"total": m.total,
+		"more": m.total.saturating_sub(from + rows.len()),
+		"rows": rows,
+	});
+	if let Some(t) = &m.totals {
+		value["totals"] = json!({
+			"cpu": t.cpu, "cores": t.cores,
+			"memory_used": t.memory_used, "memory_total": t.memory_total,
+			"swap_used": t.swap_used, "swap_total": t.swap_total, "load": t.load,
+		});
+	}
 	value
 }
 
 /// Every task-manager block's view for `state.task_manager_blocks[]`:
-/// arrangement, filter, rows shown and the selection.
-pub fn state(app: &Tern) -> serde_json::Value {
-	let blocks: Vec<serde_json::Value> = app
+/// arrangement, filter, rows shown, the selection and the pushed page.
+pub fn state(app: &Tern) -> Json {
+	let blocks: Vec<Json> = app
 		.stage
-		.procs_views_ref()
-		.map(|v| {
-			let block = app
-				.session
-				.pane(v.id)
-				.and_then(Pane::procs)
-				.copied()
-				.unwrap_or_default();
-			let mut selected: Vec<u32> = v.selected.iter().copied().collect();
-			selected.sort_unstable();
-			serde_json::json!({
-				"id": v.id,
-				"sort": block.sort.code(),
-				"descending": block.descending,
-				"tree": block.tree,
-				"filter": v.query,
-				"rows": v.rows.len(),
-				"selected": selected,
-				"sampled": v.shown.is_some(),
+		.registered_views::<ProcsView>()
+		.map(|view| {
+			let m = view.mirror.borrow();
+			json!({
+				"id": view.id,
+				"sort": m.sort,
+				"descending": m.descending,
+				"tree": m.tree,
+				"filter": m.filter,
+				"rows": m.total,
+				"selected": m.selected,
+				"selected_count": m.selected_count,
+				"sampled": m.sampled,
+				"page": view.page.as_ref().map(|(pid, _)| *pid),
 			})
 		})
 		.collect();
-	serde_json::json!({
+	json!({
 		"blocks": blocks,
 		"paused": app.procs.paused,
 		"interval_ms": INTERVALS[app.procs.interval],
@@ -2536,26 +2597,66 @@ pub fn state(app: &Tern) -> serde_json::Value {
 }
 
 /// The phone's levels above where block `id` is
-/// ([`super::phone_nav`]), root first; empty at its root.
+/// ([`super::phone_nav`]), root first: "Processes" under a process page.
 pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<super::phone_nav::Crumb> {
-	phone::crumbs(app, id)
+	match phone_page(app, id) {
+		Some(_) => {
+			vec![super::phone_nav::Crumb { label: String::from(crate::session::procs::TITLE) }]
+		},
+		None => Vec::new(),
+	}
 }
 
 /// The name of the process whose page block `id` shows on the phone.
 pub fn phone_page(app: &Tern, id: u64) -> Option<String> {
-	phone::page_name(app, id)
+	let view = app.stage.registered::<ProcsView>(id)?;
+	view.page.as_ref().map(|(_, name)| name.clone())
 }
 
 /// Goes up `levels` of block `id`'s [`phone_crumbs`].
 pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
 	if levels > 0 {
-		phone::close_page(app, id);
+		close_page(app, id);
 	}
 }
 
 #[cfg(test)]
 mod tests {
-	use super::Script;
+	use super::{MirrorRow, ProcsMirror, SCOPE, SHEET, Script, read_mirror};
+
+	#[cfg(hosts)]
+	#[test]
+	fn a_browser_read_returns_as_many_rows_as_a_read_may_without_the_table() {
+		let rows = (1..=500)
+			.map(|pid| MirrorRow {
+				pid,
+				name: String::from("p"),
+				state: String::from("running"),
+				..MirrorRow::default()
+			})
+			.collect();
+		let mirror = ProcsMirror {
+			sampled: true,
+			sort: String::from("cpu"),
+			descending: true,
+			total: 700,
+			rows,
+			..ProcsMirror::default()
+		};
+		let caps = crate::view::read::Caps::clamp(&serde_json::json!({ "rows": 9999 }));
+		assert_eq!(caps.rows, 500, "the most a read may ask");
+		let read = read_mirror(&mirror, &caps);
+		assert_eq!(read["rows"].as_array().map(Vec::len), Some(500));
+		assert_eq!(read["total"], 700);
+		assert_eq!(read["more"], 200, "the rest is said, not sent");
+	}
+
+	#[test]
+	fn the_scoped_sheet_parses_whole() {
+		let mut doc = stencil_ui::Document::new();
+		let errors = doc.add_component_sheet(SCOPE, &SHEET);
+		assert!(errors.is_empty(), "{errors:?}");
+	}
 
 	#[test]
 	fn world_commands_print_back_as_they_parse() {

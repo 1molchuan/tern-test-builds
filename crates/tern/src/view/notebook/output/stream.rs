@@ -14,10 +14,9 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use stencil_notebook::ansi::{self, Style};
-use stencil_ui::{InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx};
+use stencil_ui::{Document, InlineStyle, NodeId, Tag, css::Property as P, gfx};
 
 use super::text;
-use crate::view::Tern;
 
 /// Lines per chunk.
 pub const CHUNK_LINES: usize = 64;
@@ -62,10 +61,10 @@ pub struct StreamView {
 
 impl StreamView {
 	/// Mounts an empty stream under `parent`.
-	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId) -> Self {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "nbo-text");
-		ui.append(parent, root);
+	pub fn mount(doc: &mut Document, parent: NodeId) -> Self {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "nbo-text");
+		doc.append(parent, root);
 		Self { root, text: Rc::default(), chunks: Vec::new() }
 	}
 
@@ -75,7 +74,7 @@ impl StreamView {
 	}
 
 	/// Shows `new`, keeping the chunks it still starts with.
-	pub fn set(&mut self, ui: &mut Ui<Tern>, new: &str) {
+	pub fn set(&mut self, doc: &mut Document, new: &str) {
 		let rc = Rc::clone(&self.text);
 		let mut text = rc.borrow_mut();
 		if new == *text {
@@ -84,7 +83,7 @@ impl StreamView {
 		let whole = self.chunks.iter().take_while(|c| c.whole).count();
 		let keep = kept(&text, new, self.chunks[..whole].iter().map(|c| c.range.end));
 		for chunk in self.chunks.drain(keep..) {
-			ui.remove(chunk.node);
+			doc.remove(chunk.node);
 		}
 		new.clone_into(&mut text);
 		let text = &*text;
@@ -98,9 +97,9 @@ impl StreamView {
 		let count = first_new + ranges.len();
 		for (i, (range, lines)) in ranges.into_iter().enumerate() {
 			let index = first_new + i;
-			let node = ui.create(Tag::Div);
-			ui.add_class(node, "nbo-chunk");
-			ui.append(self.root, node);
+			let node = doc.create(Tag::Div);
+			doc.add_class(node, "nbo-chunk");
+			doc.append(self.root, node);
 			// The top of the stream shows first, the tail is where a running
 			// cell writes: those fill at once.
 			let now = !lazy || index * CHUNK_LINES < LAZY_LINES || index + 2 >= count;
@@ -108,10 +107,10 @@ impl StreamView {
 			let mut chunk =
 				Chunk { node, range, lines, whole, end: style, start: style, filled: false };
 			if now {
-				fill(ui, text, &mut chunk);
+				fill(doc, text, &mut chunk);
 			} else {
 				chunk.end = end_style(&text[chunk.range.clone()], style);
-				empty(ui, &chunk, None);
+				empty(doc, &chunk, None);
 			}
 			style = chunk.end;
 			self.chunks.push(chunk);
@@ -120,7 +119,7 @@ impl StreamView {
 
 	/// Fills the chunks near `view` (the visible part of the page, viewport
 	/// px) and empties filled ones far from it; whether anything changed.
-	pub fn reveal(&mut self, ui: &mut Ui<Tern>, view: gfx::Rect) -> bool {
+	pub fn reveal(&mut self, doc: &mut Document, view: gfx::Rect) -> bool {
 		let total: usize = self.chunks.iter().map(|c| c.lines).sum();
 		if total <= LAZY_LINES || view.h <= 0.0 {
 			return false;
@@ -131,12 +130,12 @@ impl StreamView {
 		let mut changed = false;
 		let text = self.text.borrow();
 		for chunk in &mut self.chunks {
-			let rect = ui.rect(chunk.node);
+			let rect = doc.rect(chunk.node).raw();
 			if !chunk.filled && near(rect, FILL_MARGIN) {
-				fill(ui, &text, chunk);
+				fill(doc, &text, chunk);
 				changed = true;
 			} else if chunk.filled && !near(rect, DROP_MARGIN) {
-				empty(ui, chunk, Some(rect.h));
+				empty(doc, chunk, Some(rect.h));
 				chunk.filled = false;
 				changed = true;
 			}
@@ -146,7 +145,7 @@ impl StreamView {
 }
 
 /// Mounts `chunk`'s spans (of the stream's `text`).
-fn fill(ui: &mut Ui<Tern>, all: &str, chunk: &mut Chunk) {
+fn fill(doc: &mut Document, all: &str, chunk: &mut Chunk) {
 	// A chunk's final newline opens no line of its own (as in a browser's
 	// pre-wrap): a chunk is a block, and the next one starts below it.
 	let shown = &all[chunk.range.clone()];
@@ -156,25 +155,24 @@ fn fill(ui: &mut Ui<Tern>, all: &str, chunk: &mut Chunk) {
 		ansi::parse(&(text::sgr(&chunk.start) + shown))
 	};
 	chunk.end = spans.last().map_or(chunk.start, |s| s.style);
-	ui.clear_children(chunk.node);
-	ui.remove_class(chunk.node, "lazy");
-	ui.set_style(chunk.node, InlineStyle::new());
-	text::append_spans(ui, chunk.node, &spans);
+	doc.remove_class(chunk.node, "lazy");
+	doc.set_style(chunk.node, InlineStyle::new());
+	text::set_spans(doc, chunk.node, &spans);
 	chunk.filled = true;
 }
 
 /// Empties `chunk` to a box of `height` window px (`None`: its lines'
 /// height).
-fn empty(ui: &mut Ui<Tern>, chunk: &Chunk, height: Option<f32>) {
-	ui.clear_children(chunk.node);
-	ui.add_class(chunk.node, "lazy");
+fn empty(doc: &mut Document, chunk: &Chunk, height: Option<f32>) {
+	text::set_spans(doc, chunk.node, &[]);
+	doc.add_class(chunk.node, "lazy");
 	let style = match height {
 		// Window px into the chunk's style: over its zoom (the notebook's
 		// text size, notebook-output.css).
-		Some(h) => InlineStyle::new().with(P::Height, ui.zoom_of(chunk.node).local(h)),
+		Some(h) => InlineStyle::new().with(P::Height, doc.zoom_of(chunk.node).local(h)),
 		None => InlineStyle::new().with_var("--n", chunk.lines),
 	};
-	ui.set_style(chunk.node, style);
+	doc.set_style(chunk.node, style);
 }
 
 /// The style `text` ends in, starting in `start`.

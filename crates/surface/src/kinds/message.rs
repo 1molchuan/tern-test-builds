@@ -28,9 +28,9 @@
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
-use stencil_term::Node;
+use stencil_term::{Node, surface::Derived};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, Tag};
 
 use crate::{
 	icons,
@@ -90,10 +90,12 @@ struct Msg {
 	reactions: Vec<Reaction>,
 	/// The actions drawn.
 	actions:   Vec<Action>,
+	/// Props epoch last patched.
+	props:     Derived<()>,
 }
 
 /// Builds or patches a `message` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		build(cx, node.id(), m);
 	}
@@ -102,7 +104,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Some(Value::String(id)) if node.children().iter().any(|c| **c == **id) => Some(id.clone()),
 		_ => None,
 	};
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let s = m.state::<Msg>();
+		if force {
+			s.props.clear();
+		}
+		if s.props.get(epoch).is_none() {
+			s.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		patch(cx, node, m, p, avatar.is_some());
 	}
 	// Children: the avatar into its slot, the rest into the body.
@@ -130,7 +146,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Mounts the message's parts and their handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	ui.set_attr(el, "role", "article");
@@ -202,7 +218,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 }
 
 /// Applies `node`'s props to its drawn parts.
-fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, p: Props<'_>, avatar: bool) {
+fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, p: Props<'_>, avatar: bool) {
 	let el = m.el;
 	let variant = match p.str("variant") {
 		Some("bubble") => "bubble",
@@ -338,42 +354,70 @@ fn label(act: &str) -> String {
 }
 
 /// Draws the action buttons into `row`.
-fn draw_actions<A: 'static>(ui: &mut Ui<A>, row: NodeId, actions: &[Action]) {
-	ui.clear_children(row);
-	for a in actions {
-		let button = part(ui, row, Tag::Button, "sf-msg-act");
-		ui.set_attr(button, "data-act", a.act.clone());
-		ui.set_attr(button, "title", a.title.clone());
-		ui.set_attr(button, "aria-label", a.title.clone());
-		let icon = a
-			.icon
-			.as_deref()
-			.and_then(icons::named)
-			.unwrap_or_else(|| default_icon(&a.act));
-		chips::append_icon(ui, button, icon);
-	}
+fn draw_actions(ui: &mut Document, row: NodeId, actions: &[Action]) {
+	ui.reconcile_children(
+		row,
+		actions.iter().enumerate().map(|(i, a)| (row, i, a)),
+		|ui, parent, _, a| {
+			let button = part(ui, parent, Tag::Button, "sf-msg-act");
+			ui.set_attr(button, "data-act", a.act.clone());
+			ui.set_attr(button, "title", a.title.clone());
+			ui.set_attr(button, "aria-label", a.title.clone());
+			let icon = a
+				.icon
+				.as_deref()
+				.and_then(icons::named)
+				.unwrap_or_else(|| default_icon(&a.act));
+			chips::append_icon(ui, button, icon);
+			button
+		},
+		|ui, button, _, a| {
+			ui.set_attr(button, "data-act", a.act.clone());
+			ui.set_attr(button, "title", a.title.clone());
+			ui.set_attr(button, "aria-label", a.title.clone());
+			let icon = a
+				.icon
+				.as_deref()
+				.and_then(icons::named)
+				.unwrap_or_else(|| default_icon(&a.act));
+			chips::set_icon(ui, button, Some(icon));
+		},
+	);
 }
 
 /// Draws the reaction chips into `row`, each as the user's local flip (else
 /// the program) has it.
-fn draw_reactions<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_reactions(
+	ui: &mut Document,
 	checks: &view::LocalState,
 	row: NodeId,
 	key: &LocalKey<'_>,
 	reactions: &[Reaction],
 ) {
-	ui.clear_children(row);
 	ui.toggle_class(row, "sf-hidden", reactions.is_empty());
-	for (i, r) in reactions.iter().enumerate() {
-		let on = checks.get(&key.part(&r.text)).copied().unwrap_or(r.on);
-		let chip = part(ui, row, Tag::Button, "sf-msg-react");
-		ui.set_attr(chip, "data-i", i);
-		let emoji = part(ui, chip, Tag::Span, "sf-msg-emoji");
-		ui.append_text(emoji, &r.text);
-		let count = part(ui, chip, Tag::Span, "sf-msg-count");
-		draw_chip(ui, chip, count, &r.text, shown_count(r, on), on);
-	}
+	ui.reconcile_children(
+		row,
+		reactions.iter().enumerate().map(|(i, r)| {
+			let on = checks.get(&key.part(&r.text)).copied().unwrap_or(r.on);
+			(row, i, (r, on))
+		}),
+		|ui, parent, &i, (r, on)| {
+			let chip = part(ui, parent, Tag::Button, "sf-msg-react");
+			ui.set_attr(chip, "data-i", i);
+			let emoji = part(ui, chip, Tag::Span, "sf-msg-emoji");
+			ui.append_text(emoji, &r.text);
+			let count = part(ui, chip, Tag::Span, "sf-msg-count");
+			draw_chip(ui, chip, count, &r.text, shown_count(r, *on), *on);
+			chip
+		},
+		|ui, chip, &i, (r, on)| {
+			ui.set_attr(chip, "data-i", i);
+			let kids = ui.children(chip);
+			let (emoji, count) = (kids[0], kids[1]);
+			set_text(ui, emoji, &r.text);
+			draw_chip(ui, chip, count, &r.text, shown_count(r, *on), *on);
+		},
+	);
 }
 
 /// The count chip `r` shows while the user's flip has it `on`: the
@@ -387,14 +431,7 @@ const fn shown_count(r: &Reaction, on: bool) -> usize {
 }
 
 /// Draws chip `chip` (its count element `count`) on or off at `n`.
-fn draw_chip<A: 'static>(
-	ui: &mut Ui<A>,
-	chip: NodeId,
-	count: NodeId,
-	text: &str,
-	n: usize,
-	on: bool,
-) {
+fn draw_chip(ui: &mut Document, chip: NodeId, count: NodeId, text: &str, n: usize, on: bool) {
 	ui.toggle_class(chip, "on", on);
 	ui.set_attr(chip, "aria-pressed", if on { "true" } else { "false" });
 	ui.set_attr(chip, "aria-label", format!("{text} {n}"));
@@ -404,7 +441,7 @@ fn draw_chip<A: 'static>(
 
 /// A click on reaction chip `chip` of message `id`: flips it at once,
 /// remembers the flip and tells the program.
-fn react<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, chip: NodeId) {
+fn react(st: &mut State, ui: &mut Document, id: &str, chip: NodeId) {
 	if !st.host.listens {
 		return;
 	}
@@ -435,7 +472,7 @@ fn react<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, chip: NodeId) {
 }
 
 /// Appends a `<tag>.<class>` to `parent`.
-fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn part(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -443,7 +480,7 @@ fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> No
 }
 
 /// Sets `el`'s text when it differs.
-fn set_text<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str) {
+fn set_text(ui: &mut Document, el: NodeId, text: &str) {
 	if ui.text_content(el) != text {
 		ui.set_text(el, text);
 	}

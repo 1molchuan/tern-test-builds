@@ -11,9 +11,8 @@
 //! [`Opening`](crate::Opening), brings its own). An app that registers none
 //! gets no tooltip overlay, no drawn context menus and no devtools.
 //!
-//! Extensions are generic over the document's app type `A` because what
-//! they mount in the document ([`Ui<A>`]) carries event handlers of that
-//! type; [`Extension<A>`] is object-safe for each `A`.
+//! Extensions are generic over the document's app type `A` so drivers can
+//! pass `A`-typed driver handles; [`Extension<A>`] is object-safe for each `A`.
 //!
 //! Off the web, an extension may also drive the document through its
 //! [`Driver`] (`stencil-devtools`' `Inspect`): it serves after each update
@@ -38,7 +37,7 @@ use stencil_platform::{
 	ClipboardData, Event, Host, Vec2,
 	menu::{Command, Entry},
 };
-use stencil_ui::{Document, HasUi, NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 #[cfg(native)]
 use {
 	crate::{
@@ -88,7 +87,7 @@ trait Served {
 	fn ui(&mut self) -> &mut Document;
 	/// [`Doc::SERVICES`](crate::Doc::SERVICES).
 	fn services(&self) -> &'static [Service];
-	/// [`Ui::native_event`].
+	/// [`Document::native_event`].
 	fn native_event(&mut self, node: NodeId, payload: Rc<dyn Any>) -> bool;
 }
 
@@ -98,7 +97,7 @@ impl<D: crate::Doc> Served for D {
 	}
 
 	fn ui(&mut self) -> &mut Document {
-		HasUi::ui(self)
+		crate::Doc::ui(self)
 	}
 
 	fn services(&self) -> &'static [Service] {
@@ -106,7 +105,7 @@ impl<D: crate::Doc> Served for D {
 	}
 
 	fn native_event(&mut self, node: NodeId, payload: Rc<dyn Any>) -> bool {
-		Ui::native_event(self, node, payload)
+		self.ui().native_event(node, payload)
 	}
 }
 
@@ -136,7 +135,7 @@ impl<'a> Lent<'a> {
 	}
 
 	/// Delivers `payload` to element `node`'s native-view handlers
-	/// ([`Ui::native_event`]): whether a handler ran.
+	/// ([`Document::native_event`]): whether a handler ran.
 	pub fn native_event(&mut self, node: NodeId, payload: impl Any + 'static) -> bool {
 		self.doc.native_event(node, Rc::new(payload))
 	}
@@ -208,25 +207,25 @@ pub trait Extension<A: 'static>: 'static {
 	///
 	/// # Errors
 	/// The extension draws no context menus: `rows` come back.
-	fn popup(&mut self, _ui: &mut Ui<A>, rows: Vec<Entry>, _at: Vec2) -> Result<(), Vec<Entry>> {
+	fn popup(&mut self, _doc: &mut Document, rows: Vec<Entry>, _at: Vec2) -> Result<(), Vec<Entry>> {
 		Err(rows)
 	}
 
 	/// Removes the shown context menu without ending it (the driver does);
 	/// returns whether one was shown.
-	fn close_popup(&mut self, _ui: &mut Ui<A>) -> bool {
+	fn close_popup(&mut self, _doc: &mut Document) -> bool {
 		false
 	}
 
 	/// How the shown context menu ended, once it closed itself or left the
 	/// document; `None` while it shows (or none does).
-	fn popup_ended(&mut self, _ui: &mut Ui<A>) -> Option<PopupEnded> {
+	fn popup_ended(&mut self, _doc: &mut Document) -> Option<PopupEnded> {
 		None
 	}
 
 	/// Where raw host `event` goes while the extension's popup holds the
 	/// input, before the document sees it.
-	fn route(&mut self, _ui: &Ui<A>, _event: &Event) -> Route {
+	fn route(&mut self, _doc: &Document, _event: &Event) -> Route {
 		Route::Pass
 	}
 
@@ -459,9 +458,17 @@ impl<A: 'static> Extensions<A> {
 	/// [`Extension::updated`] of every extension: whether any changed the
 	/// document.
 	pub fn updated(&mut self, doc: &mut Document) -> bool {
+		// Commit late writes (including document_frame_done) together before
+		// paint and hover, even when the window cannot draw this frame.
+		doc.begin_layout_batch();
 		let mut changed = false;
 		for extension in &mut self.list {
 			changed |= extension.updated(doc);
+		}
+		if doc.frame_layout_pending() {
+			changed |= doc.end_layout_batch();
+		} else {
+			doc.end_idle_layout_batch();
 		}
 		changed
 	}
@@ -570,9 +577,9 @@ impl<A: 'static> Extensions<A> {
 	/// Offers `rows` to each extension in turn ([`Extension::popup`]):
 	/// whether one shows them.
 	#[cfg(any(target_os = "linux", target_os = "android"))]
-	pub(crate) fn popup(&mut self, ui: &mut Ui<A>, mut rows: Vec<Entry>, at: Vec2) -> bool {
+	pub(crate) fn popup(&mut self, doc: &mut Document, mut rows: Vec<Entry>, at: Vec2) -> bool {
 		for extension in &mut self.list {
-			match extension.popup(ui, rows, at) {
+			match extension.popup(doc, rows, at) {
 				Ok(()) => return true,
 				Err(back) => rows = back,
 			}
@@ -583,20 +590,20 @@ impl<A: 'static> Extensions<A> {
 	/// [`Extension::close_popup`] of every extension: whether one showed a
 	/// context menu.
 	#[cfg(any(target_os = "linux", target_os = "android"))]
-	pub(crate) fn close_popup(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(crate) fn close_popup(&mut self, doc: &mut Document) -> bool {
 		let mut closed = false;
 		for extension in &mut self.list {
-			closed |= extension.close_popup(ui);
+			closed |= extension.close_popup(doc);
 		}
 		closed
 	}
 
 	/// The first context menu that ended ([`Extension::popup_ended`]).
 	#[cfg(any(target_os = "linux", target_os = "android"))]
-	pub(crate) fn popup_ended(&mut self, ui: &mut Ui<A>) -> Option<PopupEnded> {
+	pub(crate) fn popup_ended(&mut self, doc: &mut Document) -> Option<PopupEnded> {
 		let mut ended = None;
 		for extension in &mut self.list {
-			if let Some(end) = extension.popup_ended(ui) {
+			if let Some(end) = extension.popup_ended(doc) {
 				ended.get_or_insert(end);
 			}
 		}
@@ -606,10 +613,10 @@ impl<A: 'static> Extensions<A> {
 	/// Where `event` goes: the first extension's that does not pass it
 	/// ([`Extension::route`]).
 	#[cfg(any(target_os = "linux", target_os = "android"))]
-	pub(crate) fn route(&mut self, ui: &Ui<A>, event: &Event) -> Route {
+	pub(crate) fn route(&mut self, doc: &Document, event: &Event) -> Route {
 		let mut route = Route::Pass;
 		for extension in &mut self.list {
-			let this = extension.route(ui, event);
+			let this = extension.route(doc, event);
 			if route == Route::Pass {
 				route = this;
 			}

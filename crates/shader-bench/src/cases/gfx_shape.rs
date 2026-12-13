@@ -45,7 +45,7 @@ fn band(y: f32, exponent: f32, count: u8) -> Vec<Shape> {
 /// Eight bands of eight-shape unions, filled full width and overlapping
 /// pairwise, so every pixel evaluates two sets.
 fn sets(exponent: f32, smoothness: f32) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for row in 0..8u8 {
 		let set = ShapeSet::new(band(f32::from(row) * 97.5 - 90.0, exponent, 8), smoothness);
 		let shade = f32::from(row) / 8.0;
@@ -78,7 +78,7 @@ fn two_bands() -> ShapeSet {
 /// opacity 1 draws it inline (shape clip per content draw), below 1 rasters
 /// it (content clip, then the composite's shape coverage).
 fn layer_shape(opacity: f32) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 1280.0, 800.0));
 	layer.opacity = opacity;
 	layer.shape = Some(two_bands());
@@ -91,7 +91,7 @@ fn layer_shape(opacity: f32) -> Scene {
 /// A full-window glass backdrop over stripes within a two-band squircle
 /// set.
 fn glass() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	stripes(&mut scene, 64);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 1280.0, 800.0));
 	layer.shape = Some(two_bands());

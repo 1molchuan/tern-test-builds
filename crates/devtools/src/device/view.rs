@@ -8,15 +8,20 @@
 //! ┌─── [iPhone 15 ▾]  393 × 852  │ DPR 3 │ [☝] [⟲] [↺] ───── window 1440 × 900 @2 ┐
 //! ```
 
+use std::rc::Rc;
+
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_kit::{FloatRange, Menu, MenuItem, NumberField};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, gfx::Size, ui};
+use stencil_kit::{
+	FloatNumber, FloatRange, NumberAction, NumberField,
+	popup::{MenuItemSpec, MenuRow, MenuSpec},
+};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, gfx::Size, ui};
 
 use super::{PRESETS, Request as R};
 use crate::{
 	link::Request,
-	view::{Front, Hosts},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// The mounted Device toolbar panel.
@@ -43,94 +48,107 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
-		let r = ui!(ui, hosts.device =>
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
+		let (
+			mut preset,
+			mut preset_text,
+			mut width_host,
+			mut height_host,
+			mut dpr,
+			mut scale_host,
+			mut touch,
+			mut note,
+		) = Default::default();
+		let root = ui!(retain ui, hosts.device =>
 			<div class="dt-dev" role="toolbar" aria-label={tr!("device.toolbar")}>
 				<span class="dt-fill"/>
-				<button ref=preset class="dt-dev-preset" title={tr!("device.dimensions")} aria-label={tr!("device.dimensions")}
-					aria-haspopup="menu" on:click={|dt: &mut Front, _| presets(dt)}>
-					<span ref=preset_text>{tr!("device.responsive")}</span><i:chev/>
+				<button ref={&mut preset} class="dt-dev-preset" title={tr!("device.dimensions")} aria-label={tr!("device.dimensions")}
+					aria-haspopup="menu" on:click={|doc, _| with_front(doc, |doc, dt| presets(doc, dt))}>
+					<span ref={&mut preset_text}>{tr!("device.responsive")}</span><i:chev/>
 				</button>
-				<span ref=width_host/>
+				<span ref={&mut width_host}/>
 				<span class="dt-dev-x" aria-hidden="true">"×"</span>
-				<span ref=height_host/>
+				<span ref={&mut height_host}/>
 				<span class="dt-sep" aria-hidden="true"/>
-				<label ref=dpr class="dt-dev-dpr">{tr!("device.dpr")}<span ref=scale_host/></label>
+				<label ref={&mut dpr} class="dt-dev-dpr">{tr!("device.dpr")}<span ref={&mut scale_host}/></label>
 				<span class="dt-sep" aria-hidden="true"/>
-				<button ref=touch class="dt-tool"
+				<button ref={&mut touch} class="dt-tool"
 					title={tr!("device.touch_tip")}
 					aria-label={tr!("device.touch")} aria-pressed="false"
-					on:click={|dt: &mut Front, _| {
+					on:click={|doc, _| with_front(doc, |_, dt| {
 						let on = !dt.model().device.touch;
 						dt.send(Request::Device(R::Touch(on)));
-					}}><i:hand/></button>
+					})}><i:hand/></button>
 				<button class="dt-tool" title={tr!("device.rotate")} aria-label={tr!("device.rotate")}
-					on:click={|dt: &mut Front, _| dt.send(Request::Device(R::Rotate))}><i:swap/></button>
+					on:click={|doc, _| with_front(doc, |_, dt| dt.send(Request::Device(R::Rotate)))}><i:swap/></button>
 				<button class="dt-tool" title={tr!("device.reset")} aria-label={tr!("device.reset")}
-					on:click={|dt: &mut Front, _| dt.send(Request::Device(R::Reset))}><i:revert/></button>
+					on:click={|doc, _| with_front(doc, |_, dt| dt.send(Request::Device(R::Reset)))}><i:revert/></button>
 				<span class="dt-fill"/>
-				<span ref=note class="dt-dev-note"/>
+				<span ref={&mut note} class="dt-dev-note"/>
 			</div>
 		);
-		let dimension = |ui: &mut Ui<Front>, host, label| {
-			let handle = NumberField::<Front>::default()
-				.label(label)
-				.live(false)
-				.stepper(false)
-				.on_change(|dt, _| apply(dt))
-				.mount(ui, host);
+		let dimension = |ui: &mut Document, host, label| {
+			let root = ui.mount_component::<NumberField<()>>(
+				host,
+				NumberField::<()>::default()
+					.label(label)
+					.live(false)
+					.stepper(false),
+			);
+			ui.on_action::<NumberAction>(root, |doc, _| {
+				with_front(doc, |doc, dt| apply(doc, dt));
+				true
+			});
+			let handle = ui
+				.component_state::<NumberField<()>>(root)
+				.expect("dimension number field mounted")
+				.handle();
 			ui.add_class(handle.field.root, "dt-dev-num");
 			handle.field.input
 		};
-		let width = dimension(ui, r.width_host, tr!("device.width"));
-		let height = dimension(ui, r.height_host, tr!("device.height"));
+		let width = dimension(ui, width_host, tr!("device.width"));
+		let height = dimension(ui, height_host, tr!("device.height"));
 		let range = FloatRange {
 			min:       f64::from(f32::MIN),
 			max:       f64::from(f32::MAX),
 			step:      0.1,
 			precision: 2,
 		};
-		let scale = NumberField::<Front>::float(0.0, range, |dt, value| {
-			if let Some(input) = dt.ui.focused()
-				&& let Ok(value) = value.to_string().parse::<f32>()
-			{
-				dt.ui.set_input_value(input, &number(value));
+		let scale_root = ui.mount_component::<NumberField<(), FloatNumber>>(
+			scale_host,
+			NumberField::<()>::float(0.0, range)
+				.label(tr!("device.dpr_label"))
+				.sm(true)
+				.live(false)
+				.stepper(false),
+		);
+		let scale_handle = ui
+			.component_state::<NumberField<(), FloatNumber>>(scale_root)
+			.expect("dpr number field mounted")
+			.handle();
+		ui.add_class(scale_handle.field.root, "dt-dev-num");
+		let scale = scale_handle.field.input;
+		ui.on_action::<NumberAction>(scale_root, move |doc, action| {
+			if let NumberAction::Float(value) = action {
+				doc.set_input_value(scale, &value.to_string());
+				with_front(doc, |doc, dt| apply(doc, dt));
 			}
-			apply(dt);
-		})
-		.label(tr!("device.dpr_label"))
-		.live(false)
-		.stepper(false)
-		.mount(ui, r.scale_host);
-		ui.add_class(scale.field.root, "dt-dev-num");
-		let scale = scale.field.input;
-		if let Some(frame) = ui.parent(scale) {
-			ui.add_class(frame, "sm");
-		}
+			true
+		});
 		ui.set_attr(width, "title", tr!("device.width_tip"));
 		ui.set_attr(height, "title", tr!("device.height_tip"));
 		for field in [width, height, scale] {
-			ui.on(field, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
-				key(dt, ev, field);
+			ui.on(field, EventKind::KeyDown, move |doc, ev: &mut Event| {
+				with_front(doc, |doc, dt| key(doc, dt, ev, field));
 			});
-			ui.on(field, EventKind::Blur, |dt: &mut Front, _| apply(dt));
+			ui.on(field, EventKind::Blur, |doc, _| with_front(doc, |doc, dt| apply(doc, dt)));
 		}
-		ui.set_attr(r.dpr, "title", dpr_title(1.0));
-		Self {
-			root: r.root,
-			preset: r.preset,
-			preset_text: r.preset_text,
-			width,
-			height,
-			scale,
-			touch: r.touch,
-			note: r.note,
-			seen: u64::MAX,
-		}
+		ui.set_attr(dpr, "title", dpr_title(1.0));
+		Self { root, preset, preset_text, width, height, scale, touch, note, seen: u64::MAX }
 	}
 
 	/// Renders what the agent published, while the toolbar shows.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		if !dt.view().device {
 			return;
 		}
@@ -143,12 +161,8 @@ impl Panel {
 			return;
 		}
 		panel.seen = version;
-		let ui = &mut dt.ui;
-		let focused = ui.focused();
 		for (field, value) in [(panel.width, width), (panel.height, height), (panel.scale, scale)] {
-			if focused != Some(field) {
-				ui.set_input_value(field, &number(value));
-			}
+			ui.sync_input_value(field, None, &number(value));
 		}
 		let name = preset
 			.and_then(|i| PRESETS.get(i))
@@ -180,9 +194,9 @@ fn number(v: f32) -> String {
 }
 
 /// Sends the fields' size and ratio, when they differ from the viewport.
-fn apply(dt: &mut Front) {
+fn apply(ui: &mut Document, dt: &mut FrontState) {
 	let panel = &dt.panels.device;
-	let read = |node| dt.ui.input_value(node).trim().parse::<f32>().ok();
+	let read = |node| ui.input_value(node).trim().parse::<f32>().ok();
 	let (width, height, scale) = (read(panel.width), read(panel.height), read(panel.scale));
 	let (Size { w, h }, s) = dt.model().device.viewport;
 	let width = width.unwrap_or(w);
@@ -193,16 +207,16 @@ fn apply(dt: &mut Front) {
 	}
 	// Bad input goes back to the viewport's values.
 	dt.panels.device.seen = u64::MAX;
-	Panel::render(dt);
+	Panel::render(ui, dt);
 }
 
 /// Enter applies and Escape restores all fields.
-fn key(dt: &mut Front, ev: &mut Event, _field: NodeId) {
+fn key(ui: &mut Document, dt: &mut FrontState, ev: &mut Event, _field: NodeId) {
 	match ev.key {
 		Some(Key::Enter) => {
 			ev.prevent();
 			ev.stop();
-			apply(dt);
+			apply(ui, dt);
 		},
 		Some(Key::Escape) => {
 			ev.prevent();
@@ -210,9 +224,9 @@ fn key(dt: &mut Front, ev: &mut Event, _field: NodeId) {
 			let (Size { w, h }, s) = dt.model().device.viewport;
 			let panel = &dt.panels.device;
 			for (field, value) in [(panel.width, w), (panel.height, h), (panel.scale, s)] {
-				dt.ui.set_input_value(field, &number(value));
+				ui.set_input_value(field, &number(value));
 			}
-			dt.ui.blur();
+			ui.blur();
 		},
 		_ => {},
 	}
@@ -220,17 +234,25 @@ fn key(dt: &mut Front, ev: &mut Event, _field: NodeId) {
 
 /// The dimensions menu: Responsive (the window's own size), then the
 /// presets.
-fn presets(dt: &mut Front) {
+fn presets(ui: &mut Document, dt: &mut FrontState) {
 	let current = dt.model().device.preset;
-	let mut menu = Menu::<Front>::default()
-		.label(tr!("device.dimensions"))
-		.item(
-			MenuItem::new(tr!("device.responsive"))
-				.radio(current.is_none())
-				.sub(tr!("device.window"))
-				.on_click(|dt: &mut Front| dt.send(Request::Device(R::Reset))),
-		)
-		.item(MenuItem::separator());
+	let mut actions: Vec<Rc<dyn Fn(&mut Document, &mut FrontState)>> = Vec::new();
+	let mut push = |f: Rc<dyn Fn(&mut Document, &mut FrontState)>| -> String {
+		let key = actions.len().to_string();
+		actions.push(f);
+		key
+	};
+	let mut items = vec![
+		MenuItemSpec::Row(MenuRow {
+			key: push(Rc::new(|_, dt| dt.send(Request::Device(R::Reset)))),
+			label: tr!("device.responsive").into_owned(),
+			detail: Some(tr!("device.window").into_owned()),
+			checked: Some(current.is_none()),
+			radio: true,
+			..Default::default()
+		}),
+		MenuItemSpec::Separator,
+	];
 	for (i, p) in PRESETS.iter().enumerate() {
 		let width = number(p.width);
 		let height = number(p.height);
@@ -239,13 +261,17 @@ fn presets(dt: &mut Front) {
 		} else {
 			tr!("device.preset_size", width = width, height = height)
 		};
-		menu = menu.item(
-			MenuItem::new(tr!(p.name_key))
-				.radio(current == Some(i))
-				.sub(size)
-				.on_click(move |dt: &mut Front| dt.send(Request::Device(R::Preset(i)))),
-		);
+		items.push(MenuItemSpec::Row(MenuRow {
+			key: push(Rc::new(move |_, dt| dt.send(Request::Device(R::Preset(i))))),
+			label: tr!(p.name_key).into_owned(),
+			detail: Some(size),
+			checked: Some(current == Some(i)),
+			radio: true,
+			..Default::default()
+		}));
 	}
+	let spec =
+		MenuSpec { items, label: Some(tr!("device.dimensions").into_owned()), ..Default::default() };
 	let anchor = dt.panels.device.preset;
-	dt.open_menu_below(menu, anchor);
+	dt.open_menu_below(ui, spec, actions, anchor);
 }

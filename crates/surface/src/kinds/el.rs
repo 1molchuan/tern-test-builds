@@ -2,8 +2,9 @@
 //! program styles.
 //!
 //! The program's own stylesheets (the view's program sheets) style an `el`,
-//! and its `input`s are pointer-only checkbox and radio controls whose state
-//! the view keeps locally until the program sets it.
+//! and the engine owns editing and composition inside its text inputs and
+//! textareas. Checkboxes and radios remain pointer controls until the program
+//! sets their state.
 //!
 //! DOM: `<tag>.sf.sf-el` with the program's classes and allowed attributes,
 //! its `text` as a text node before the children's elements (`place` leaves
@@ -22,8 +23,9 @@
 //! state's owner.
 
 use serde_json::{Map, Value, json};
-use stencil_term::{Document, Kind, Node};
-use stencil_ui::{Event, EventKind, HasUi, NodeId, SCOPE_ATTR, Tag, Ui};
+use stencil_kit::{CheckAction, Checkbox, CheckboxHandle, CheckboxSkin};
+use stencil_term::{Document, Kind, Node, surface::EpochId};
+use stencil_ui::{Document as UiDoc, Event, EventKind, NodeId, SCOPE_ATTR, Tag};
 
 use crate::{
 	kinds::Children,
@@ -75,6 +77,7 @@ const TAGS: &[&str] = &[
 	"button",
 	"form",
 	"input",
+	"textarea",
 ];
 
 /// Attributes the view owns on every node's element, which `attrs` never set.
@@ -138,7 +141,7 @@ struct El {
 	/// The `text` node, while there is text.
 	text:     Option<NodeId>,
 	/// The node version an unknown tag was reported at.
-	reported: Option<u64>,
+	reported: Option<EpochId>,
 	/// The control, when the element is one.
 	control:  Option<Drawn>,
 }
@@ -183,6 +186,7 @@ pub fn tag(node: &Node) -> Tag {
 	match name(p) {
 		"form" => Tag::Div,
 		"input" if control(node).is_some() => Tag::Span,
+		"input" if matches!(p.str("type"), None | Some("text" | "search" | "password")) => Tag::Input,
 		name if TAGS.contains(&name) && name != "input" => Tag::from_name(name).unwrap_or(Tag::Div),
 		_ => Tag::Div,
 	}
@@ -191,7 +195,7 @@ pub fn tag(node: &Node) -> Tag {
 /// How an `el` node draws its children: none for `input` and `hr`.
 pub fn children(node: &Node) -> Children {
 	match name(Props(node.props())) {
-		"input" | "hr" => Children::None,
+		"input" | "textarea" | "hr" => Children::None,
 		_ => Children::Slot,
 	}
 }
@@ -235,18 +239,50 @@ fn attr_text(value: &Value) -> Option<String> {
 }
 
 /// Builds or patches an `el` (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	let ctl = control(node);
 	let el = m.el;
 	if pass.first {
 		if ctl.is_some() {
+			// The kit checkbox's own click flips it (and queues the change);
+			// this only keeps a click on the control from also reaching a
+			// `label` around it.
+			cx.on(el, EventKind::Click, |_: &mut State, _ui, ev| ev.stop());
+		} else if matches!(tag(node), Tag::Input | Tag::Textarea) {
+			for kind in [EventKind::Input, EventKind::Blur] {
+				let id = node.id().to_owned();
+				cx.on(el,kind,move |st,ui,_| {
+					if st.host.listens {
+						let field=ui.node(el).input();
+						st.event(json!({"ev":"change","id":id,"value":field.value(),"caret":field.caret(),"anchor":field.anchor()}));
+					}
+				});
+			}
 			let id = node.id().to_owned();
-			// A click on a control is the control's even when it cannot
-			// flip (disabled, or a surface that does not listen): it never
-			// reaches a label around it.
-			cx.on(el, EventKind::Click, move |st, ui, ev| {
-				flip(st, ui, &id);
+			cx.on(el, EventKind::Focus, move |st, _, _| {
+				if st.host.listens {
+					st.event(json!({"ev":"focus","id":id}));
+				}
+			});
+			let id = node.id().to_owned();
+			cx.on(el, EventKind::KeyDown, move |st, ui, ev| {
+				if !st.host.listens || ui.node(el).input().preedit().is_some() {
+					return;
+				}
+				let action = match ev.key {
+					Some(stencil_ui::Key::Enter)
+						if ui.node(el).tag() == Some(Tag::Input)
+							|| ev.mods.primary
+							|| ev.mods.secondary =>
+					{
+						"submit"
+					},
+					Some(stencil_ui::Key::Escape) => "escape",
+					_ => return,
+				};
+				st.event(json!({"ev":"action","id":id,"act":action,"value":ui.input_value(el)}));
+				ev.prevent();
 				ev.stop();
 			});
 		} else if name(p) == "label" {
@@ -255,12 +291,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			cx.on(el, EventKind::Click, move |st, ui, ev| click_label(st, ui, el, ev));
 		}
 	}
-	if !pass.props {
-		return;
-	}
-	let version = node.version();
+	let version = cx.doc().node_epoch(node);
 	let tag = name(p);
-	let known = TAGS.contains(&tag) && (tag != "input" || ctl.is_some());
+	let native_field = matches!(self::tag(node), Tag::Input | Tag::Textarea);
+	let known = TAGS.contains(&tag) && (tag != "input" || ctl.is_some() || native_field);
 	let drawn = m.state::<El>();
 	if !known && drawn.reported != Some(version) {
 		drawn.reported = Some(version);
@@ -271,6 +305,35 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		cx.event(json!({ "ev": "error", "id": node.id(), "msg": format!("unknown el tag {what}") }));
 	}
 	let ui = &mut *cx.ui;
+	if native_field {
+		let value = p.str("value").unwrap_or("");
+		let remote_edit = ui.input_value(el) != value;
+		ui.sync_input_value(el, Some(node.id()), value);
+		if remote_edit
+			&& ui.input_value(el) == value
+			&& let Some(byte) = node
+				.props()
+				.get("caret")
+				.and_then(Value::as_u64)
+				.and_then(|byte| usize::try_from(byte).ok())
+			&& let Some(prefix) = value.get(..byte)
+		{
+			let chars = prefix.chars().count();
+			ui.select_input_range(el, chars, chars);
+		}
+		for (attr, value) in [("placeholder", p.str("placeholder")), ("type", p.str("type"))] {
+			if let Some(value) = value {
+				ui.set_attr(el, attr, value.to_owned());
+			} else {
+				ui.remove_attr(el, attr);
+			}
+		}
+		if p.flag("disabled") {
+			ui.set_attr(el, "disabled", true);
+		} else {
+			ui.remove_attr(el, "disabled");
+		}
+	}
 	// Classes: the view's own (`sf`, `sf-*`) stay the view's.
 	let classes: Vec<String> = p
 		.str("class")
@@ -353,6 +416,69 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 	}
 	let on = cx.st.local.checks.get(&c.key).copied().unwrap_or(c.checked);
+	let id = node.id().to_owned();
+	// The kit checkbox carries the role, `aria-checked`, the state classes
+	// and pointer-only focus; surface keeps the `checked` attribute its glyph
+	// reads, radio grouping and the form values. Radio grouping stays here.
+	// The kit's render writes `aria-label` and `title` from its props (and
+	// removes them without), so it carries what the common props drew.
+	let text = |name: &str| {
+		cx.ui
+			.attr(el, name)
+			.and_then(|v| v.text())
+			.map(|t| t.into_owned())
+	};
+	let (aria, title) = (text("aria-label"), text("title"));
+	let props = || {
+		let mut cb = Checkbox::<()>::default();
+		if let Some(aria) = &aria {
+			cb = cb.aria_label(aria.clone());
+		}
+		if let Some(title) = &title {
+			cb = cb.title(title.clone());
+		}
+		cb.decorative(false)
+			.pointer_only(true)
+			.skin(CheckboxSkin {
+				root:  String::new(),
+				mark:  String::new(),
+				dash:  String::new(),
+				label: String::new(),
+			})
+			.checked(on)
+			.disabled(c.disabled)
+	};
+	if pass.first {
+		props().mount_into(cx.ui, el);
+		cx.on_action::<CheckAction>(el, move |st, ui, act| {
+			let CheckAction::Changed(next) = *act;
+			let Some((key, disabled, radio)) = st
+				.nodes
+				.get(&id)
+				.and_then(|m| m.get::<El>())
+				.and_then(|d| d.control.as_ref())
+				.map(|c| (c.key.clone(), c.disabled, c.check == Check::Radio))
+			else {
+				return false;
+			};
+			// The kit flipped itself: an inert or disabled control, or a
+			// checked radio (which stays checked), shows what it showed. Its
+			// props are unchanged, so no sync redraws it.
+			if !st.host.listens || disabled || (radio && !next) {
+				let was = ui.attr(el, "checked").is_some();
+				CheckboxHandle { root: el }.set_state(ui, was);
+				return true;
+			}
+			// The glyph reads `checked`, which the kit does not set.
+			draw_checked(ui, el, next);
+			st.local.checks.insert(key, next);
+			st.flipped(&id);
+			st.dirty = true;
+			true
+		});
+	} else {
+		cx.ui.patch_component::<Checkbox<()>>(el, props());
+	}
 	let ui = &mut *cx.ui;
 	ui.set_attr(
 		el,
@@ -363,7 +489,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			"checkbox"
 		},
 	);
-	draw_checked(ui, el, on);
+	ui.set_attr(el, "checked", on);
 	ui.set_attr(el, "disabled", c.disabled);
 	ui.set_attr(el, "aria-disabled", if c.disabled { "true" } else { "false" });
 	// Named by `aria` (a common prop), else by its label's content.
@@ -378,8 +504,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Draws control element `el` checked or not.
-fn draw_checked<A: 'static>(ui: &mut Ui<A>, el: NodeId, on: bool) {
-	ui.set_attr(el, "aria-checked", if on { "true" } else { "false" });
+fn draw_checked(ui: &mut UiDoc, el: NodeId, on: bool) {
+	CheckboxHandle { root: el }.set_state(ui, on);
 	ui.set_attr(el, "checked", on);
 }
 
@@ -492,7 +618,7 @@ pub fn values(doc: &Document, node: &Node, st: &State) -> Option<Value> {
 /// it is enabled: its element at once, its local state, and a `change`
 /// queued for the next sync ([`changed`]). A checked radio stays checked.
 /// Returns whether the control took the click (flipped, or a checked radio).
-fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) -> bool {
+fn flip(st: &mut State, ui: &mut UiDoc, id: &str) -> bool {
 	if !st.host.listens {
 		return false;
 	}
@@ -519,7 +645,7 @@ fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) -> bool {
 
 /// A click on label element `label`: flips the first control drawn inside
 /// it (a click on a control is the control's, which stops it).
-fn click_label<A: 'static>(st: &mut State, ui: &mut Ui<A>, label: NodeId, ev: &mut Event) {
+fn click_label(st: &mut State, ui: &mut UiDoc, label: NodeId, ev: &mut Event) {
 	let mut stack = vec![label];
 	while let Some(n) = stack.pop() {
 		let id = (n != label)
@@ -544,7 +670,7 @@ fn click_label<A: 'static>(st: &mut State, ui: &mut Ui<A>, label: NodeId, ev: &m
 
 /// Reports control `node`'s flip (resolved on the sync after the click):
 /// a checked radio unchecks its group, then `change` with the form's values.
-pub fn changed<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node) {
+pub fn changed(cx: &mut Cx<'_>, node: &Node) {
 	let Some(c) = control(node) else {
 		return;
 	};

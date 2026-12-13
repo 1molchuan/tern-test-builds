@@ -105,17 +105,17 @@ fn stop_mix(s0: vec4f, s1: vec4f, t: f32) -> f32 {
 fn comp_clip(in: COut, c: Comp, px: f32) -> f32 {
 	var cov = 1.0;
 	if SHAPE_CLIPS && c.shape.z < 0.0 {
-		if c.sr0.x >= 0.0 {
-			cov *= edge_cov(shape_sample(u32(c.sr0.x), in.edge).z / px);
+		if bitcast<u32>(c.sr0.x) != NONE {
+			cov *= edge_cov(shape_sample(bitcast<u32>(c.sr0.x), in.edge).z / px);
 		}
-		if c.sr0.y >= 0.0 {
-			cov *= clip_cov_at_scale(u32(c.sr0.y), in.edge, 1.0 / px);
+		if bitcast<u32>(c.sr0.y) != NONE {
+			cov *= clip_cov_at_scale(bitcast<u32>(c.sr0.y), in.edge, 1.0 / px);
 		}
 	} else if c.shape.z > 0.0 {
 		cov *= edge_cov(rrect_sd(in.edge, c.shape, c.sr0, c.sr1, 2.0) / px);
 	}
-	if c.params.z >= 0.0 {
-		cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
+	if bitcast<u32>(c.params.z) != NONE {
+		cov *= clip_cov(bitcast<u32>(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
 	}
 	return cov;
 }
@@ -147,12 +147,12 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	// measurably. Where `SHAPE_CLIPS` is on, `clip_cov` would inline path
 	// and shape coverage a second time (a larger shader, slower for every
 	// composite), so clipped layers take the general path there.
-	if mode == 0u && c.shape.z == 0.0 && c.params.w < 0.5 && (!SHAPE_CLIPS || c.params.z < 0.0) {
+	if mode == 0u && c.shape.z == 0.0 && c.params.w < 0.5 && (!SHAPE_CLIPS || bitcast<u32>(c.params.z) == NONE) {
 		let uv = (lp - c.src.xy) * uv_step;
 		let color = sample_image(uv, -c.params.w, dx * uv_step, dy * uv_step);
 		var cov = comp_source_cov(ep, c.src, dx, dy);
-		if !SHAPE_CLIPS && c.params.z >= 0.0 {
-			cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
+		if !SHAPE_CLIPS && bitcast<u32>(c.params.z) != NONE {
+			cov *= clip_cov(bitcast<u32>(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
 		}
 		return color * (c.params.x * cov);
 	}

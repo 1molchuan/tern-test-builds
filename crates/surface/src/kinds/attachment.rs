@@ -31,13 +31,13 @@ use serde_json::Value;
 use stencil_filetype::{Class, FileType, mime};
 use stencil_i18n::tr;
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document, EventKind, InlineStyle, NodeId, PointerButton, Tag};
 
 use crate::{
 	icons,
 	kinds::{chips, media},
 	props::Props,
-	view::{Cx, Mounted, Pass, State, run_action},
+	view::{self, Cx, Mounted, Pass, State, run_action},
 };
 
 /// The look picked by `variant`.
@@ -110,12 +110,9 @@ struct Drawn {
 }
 
 /// Builds or patches an `attachment` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		listen(cx, node, m.el);
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let look = Look::read(p);
@@ -148,7 +145,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Lets go of the thumbnail when the node unmounts.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
+pub fn unmount(ui: &mut Document, st: &mut State, m: &Mounted) {
 	let id = ui
 		.node(m.el)
 		.attr("data-id".into())
@@ -165,7 +162,7 @@ fn thumb_key(id: &str) -> String {
 }
 
 /// Clicks: an action button sends its act, the rest opens.
-fn listen<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
+fn listen(cx: &mut Cx<'_>, node: &Node, el: NodeId) {
 	cx.on(el, EventKind::PointerDown, |_: &mut State, _ui, ev| {
 		if ev.button == PointerButton::Primary {
 			ev.keep_focus();
@@ -377,12 +374,7 @@ fn middle(name: &str, max: usize) -> String {
 
 /// Draws `look` into `el` (see the module docs); returns the thumbnail's
 /// host and corner radius when the look has one.
-fn draw<A: 'static>(
-	ui: &mut Ui<A>,
-	el: NodeId,
-	look: &Look,
-	s: &mut Drawn,
-) -> Option<(NodeId, f32)> {
+fn draw(ui: &mut Document, el: NodeId, look: &Look, s: &mut Drawn) -> Option<(NodeId, f32)> {
 	let variant = match look.variant {
 		Variant::Chip => "chip",
 		Variant::Tile => "tile",
@@ -405,85 +397,123 @@ fn draw<A: 'static>(
 		title = format!("{title} · {}", look.error);
 	}
 	ui.set_attr(el, "title", title);
-	ui.clear_children(el);
 	s.fill = None;
 	s.meta = None;
 	let ext = look.ext.to_ascii_uppercase();
-	let host = match look.variant {
-		Variant::Chip => {
-			let tile = div(ui, el, "att-tile");
-			ui.set_attr(tile, "aria-hidden", "true");
-			let badge = span(ui, tile, "att-ext");
-			if ext.is_empty() {
-				icon(ui, badge, kind_icon(look.kind));
-			} else {
-				ui.append_text(badge, &ext);
-			}
-			let body = div(ui, el, "att-body");
-			name(ui, body, look, &look.name);
-			let meta = span(ui, body, "att-meta");
-			ui.append_text(meta, &look.status(s.progress));
-			s.meta = Some(meta);
-			acts(ui, el, look, false);
-			Some((tile, 8.0))
-		},
-		Variant::Tile => {
-			let tile = div(ui, el, "att-tile");
-			let face = div(ui, tile, "att-face");
-			ui.set_attr(face, "aria-hidden", "true");
-			icon(ui, face, kind_icon(look.kind));
-			if !ext.is_empty() {
-				let badge = span(ui, face, "att-ext");
-				ui.append_text(badge, &ext);
-			}
-			if look.phase.busy() {
-				bar(ui, tile, s);
-			}
-			acts(ui, tile, look, true);
-			name(ui, el, look, &middle(&look.name, 10));
-			if look.phase.busy() {
-				// The tile's status is its bar: say it to assistive tech.
-				let meta = span(ui, el, "att-meta");
-				ui.add_class(meta, "att-sr");
-				ui.append_text(meta, &look.status(s.progress));
-				s.meta = Some(meta);
-			}
-			Some((tile, 10.0))
-		},
-		Variant::Pill => {
-			let ic = span(ui, el, "att-ic");
-			ui.set_attr(ic, "aria-hidden", "true");
-			icon(ui, ic, kind_icon(look.kind));
-			name(ui, el, look, &middle(&look.name, 24));
-			acts(ui, el, look, false);
-			None
-		},
-	};
-	if look.variant != Variant::Tile && look.phase.busy() {
-		bar(ui, el, s);
+	let mut host = None;
+	let tile = look.variant == Variant::Tile;
+	let chip = look.variant == Variant::Chip;
+	let busy = look.phase.busy();
+	let parts = [
+		Some(if tile || chip {
+			(Tag::Div, "att-tile")
+		} else {
+			(Tag::Span, "att-ic")
+		}),
+		Some(if chip {
+			(Tag::Div, "att-body")
+		} else {
+			(Tag::Span, "att-name")
+		}),
+		(tile && busy).then_some((Tag::Span, "att-meta att-sr")),
+		(!tile && !look.acts.is_empty()).then_some((Tag::Div, "att-acts")),
+		(!tile && busy).then_some((Tag::Div, "att-bar")),
+	];
+	for (node, part) in view::slots(ui, el, parts.into_iter().flatten()) {
+		match part {
+			"att-tile" => {
+				host = Some((node, if tile { 10.0 } else { 8.0 }));
+				if chip {
+					ui.set_attr(node, "aria-hidden", "true");
+				} else {
+					ui.remove_attr(node, "aria-hidden");
+				}
+				acts(ui, node, look, true);
+				let face = [
+					Some(if chip {
+						(Tag::Span, "att-ext")
+					} else {
+						(Tag::Div, "att-face")
+					}),
+					(tile && busy).then_some((Tag::Div, "att-bar")),
+				];
+				for (child, class) in view::slots(ui, node, face.into_iter().flatten()) {
+					match class {
+						"att-bar" => bar(ui, child, s),
+						"att-face" => {
+							ui.set_attr(child, "aria-hidden", "true");
+							let parts = std::iter::once(("icon", ()))
+								.chain((!ext.is_empty()).then_some(("ext", ())));
+							ui.reconcile_children(
+								child,
+								parts.map(|(key, ())| (child, key, ())),
+								|ui, _, &key, _| {
+									if key == "icon" {
+										chips::append_icon(ui, child, glyph(kind_icon(look.kind)))
+									} else {
+										let badge = ui.create(Tag::Span);
+										ui.add_class(badge, "att-ext");
+										ui.set_text(badge, &ext);
+										badge
+									}
+								},
+								|ui, el, &key, _| {
+									if key == "icon" {
+										chips::patch_icon_node(ui, el, glyph(kind_icon(look.kind)));
+									} else {
+										ui.set_text(el, &ext);
+									}
+								},
+							);
+						},
+						_ if ext.is_empty() => {
+							chips::set_icon(ui, child, Some(glyph(kind_icon(look.kind))))
+						},
+						_ => ui.set_text(child, &ext),
+					}
+				}
+			},
+			"att-body" => {
+				for (child, class) in
+					view::slots(ui, node, [(Tag::Span, "att-name"), (Tag::Span, "att-meta")])
+				{
+					if class == "att-name" {
+						name(ui, child, look, &look.name);
+					} else {
+						s.meta = Some(child);
+					}
+				}
+			},
+			"att-name" => name(ui, node, look, &middle(&look.name, if tile { 10 } else { 24 })),
+			"att-meta att-sr" => s.meta = Some(node),
+			"att-acts" => acts(ui, node, look, false),
+			"att-bar" => bar(ui, node, s),
+			_ => {
+				ui.set_attr(node, "aria-hidden", "true");
+				chips::set_icon(ui, node, Some(glyph(kind_icon(look.kind))));
+			},
+		}
 	}
 	patch_progress(ui, s, look);
 	host
 }
 
 /// The name, shimmering while busy.
-fn name<A: 'static>(ui: &mut Ui<A>, parent: NodeId, look: &Look, text: &str) {
-	let n = span(ui, parent, "att-name");
+fn name(ui: &mut Document, n: NodeId, look: &Look, text: &str) {
 	ui.toggle_class(n, "sf-fx-shimmer", look.phase.busy());
-	ui.append_text(n, text);
+	ui.set_text(n, text);
 }
 
 /// The progress line (`div.att-bar > i`).
-fn bar<A: 'static>(ui: &mut Ui<A>, parent: NodeId, s: &mut Drawn) {
-	let b = div(ui, parent, "att-bar");
+fn bar(ui: &mut Document, b: NodeId, s: &mut Drawn) {
 	ui.set_attr(b, "role", "progressbar");
-	let fill = ui.create(Tag::I);
-	ui.append(b, fill);
-	s.fill = Some(fill);
+	s.fill = view::slots(ui, b, [(Tag::I, "")])
+		.next()
+		.map(|(fill, _)| fill);
 }
 
 /// Moves the progress line and the meta's percentage to `s.progress`.
-fn patch_progress<A: 'static>(ui: &mut Ui<A>, s: &Drawn, look: &Look) {
+fn patch_progress(ui: &mut Document, s: &Drawn, look: &Look) {
 	if let Some(fill) = s.fill {
 		let bar = ui.parent(fill);
 		if let Some(v) = s.progress {
@@ -502,61 +532,41 @@ fn patch_progress<A: 'static>(ui: &mut Ui<A>, s: &Drawn, look: &Look) {
 		}
 	}
 	if let Some(meta) = s.meta {
-		ui.clear_children(meta);
-		ui.append_text(meta, &look.status(s.progress));
+		ui.set_text(meta, &look.status(s.progress));
 	}
 }
 
 /// The action buttons; `corner` draws only a tile's corner ×, retry on
 /// the face and the rest nowhere (a tile has no room).
-fn acts<A: 'static>(ui: &mut Ui<A>, parent: NodeId, look: &Look, corner: bool) {
-	if look.acts.is_empty() {
-		return;
-	}
-	let row = if corner {
-		parent
-	} else {
-		div(ui, parent, "att-acts")
-	};
-	for a in &look.acts {
-		let class = match (corner, a.act.as_str()) {
-			(true, "remove") => "att-x",
-			(true, "retry") => "att-retry",
-			(true, _) => continue,
-			(false, _) => "att-act",
-		};
+fn acts(ui: &mut Document, parent: NodeId, look: &Look, corner: bool) {
+	let actions = look.acts.iter().filter(|a| {
+		!corner || (look.variant == Variant::Tile && matches!(a.act.as_str(), "remove" | "retry"))
+	});
+	let buttons = view::keyed_rows(ui, parent, actions.map(|a| (a.act.clone(), a)), |ui, &a| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "att-act");
-		ui.add_class(b, class);
+		if corner {
+			ui.add_class(
+				b,
+				if a.act == "remove" {
+					"att-x"
+				} else {
+					"att-retry"
+				},
+			);
+		}
 		ui.set_attr(b, "data-act", a.act.clone());
+		b
+	});
+	for (b, a) in buttons {
 		ui.set_attr(b, "title", a.title.clone());
 		ui.set_attr(b, "aria-label", a.title.clone());
-		icon(ui, b, &a.icon);
-		ui.append(row, b);
+		chips::set_icon(ui, b, Some(glyph(&a.icon)));
 	}
 }
 
-/// Appends icon `name` (a file icon when unknown).
-fn icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, name: &str) {
-	if let Some(ic) = icons::named(name).or_else(|| icons::named("file")) {
-		chips::append_icon(ui, parent, ic);
-	}
-}
-
-/// Appends a `div.<class>` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
-}
-
-/// Appends a `span.<class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
+fn glyph(name: &str) -> stencil_tern_icons::Icon {
+	icons::named(name).unwrap_or(stencil_tern_icons::Icon::File)
 }
 
 #[cfg(test)]

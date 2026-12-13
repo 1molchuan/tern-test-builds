@@ -20,7 +20,7 @@ use stencil_markdown_view::Picture;
 use stencil_math::Size;
 use stencil_media::{Svg, SvgFonts};
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, ImageKey, Ui, gfx, text::FontSystem};
+use stencil_ui::{Document, ImageKey, NodeId, gfx, text::FontSystem};
 
 /// Raster images wider than this (device px) are scaled down on decode:
 /// the column never shows more. SVGs remain vector images.
@@ -50,6 +50,8 @@ enum Decoded {
 
 /// The pictures of one view (see the module docs).
 pub struct Pictures {
+	/// Node whose lifetime owns uploaded raster images.
+	owner:    NodeId,
 	/// Images by source as written.
 	by_src:   HashMap<String, Asset>,
 	/// Sources to ask the host for.
@@ -63,10 +65,11 @@ pub struct Pictures {
 }
 
 impl Pictures {
-	/// No pictures yet; `waker` wakes the window when a decode lands (then
-	/// call [`Self::land`]).
-	pub(crate) fn new(waker: Wake, fonts: &mut FontSystem) -> Self {
+	/// No pictures yet; `owner` owns uploaded raster images and `waker` wakes
+	/// the window when a decode lands (then call [`Self::land`]).
+	pub(crate) fn new(owner: NodeId, waker: Wake, fonts: &mut FontSystem) -> Self {
 		Self {
+			owner,
 			by_src: HashMap::default(),
 			requests: Vec::new(),
 			landed: HashSet::default(),
@@ -120,7 +123,7 @@ impl Pictures {
 
 	/// Lands finished decodes, uploading rasters; true while some are still
 	/// decoding.
-	pub(crate) fn land<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(crate) fn land(&mut self, doc: &mut Document) -> bool {
 		let mut busy = false;
 		for (src, asset) in &mut self.by_src {
 			let Asset::Decoding(handle) = asset else {
@@ -130,7 +133,7 @@ impl Pictures {
 			let done = handle.drain(|d| out = Some(d));
 			*asset = match out {
 				Some(Ok(Decoded::Raster(bitmap, size))) => {
-					let key = ui.add_mipmapped_image(gfx::ImageData {
+					let key = doc.add_mipmapped_image_for(self.owner, gfx::ImageData {
 						width:  bitmap.width,
 						height: bitmap.height,
 						format: gfx::ImageFormat::Rgba8Premul,
@@ -153,7 +156,7 @@ impl Pictures {
 		}
 		#[cfg(wasm)]
 		if busy {
-			work::drive(ui);
+			work::drive(doc);
 		}
 		busy
 	}
@@ -164,10 +167,10 @@ impl Pictures {
 	}
 
 	/// Frees the uploaded images (call before dropping the view).
-	pub(crate) fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn release(&mut self, doc: &mut Document) {
 		for (_, asset) in self.by_src.drain() {
 			if let Asset::Ready(key, _) = asset {
-				ui.remove_image(key);
+				doc.release_image_for(self.owner, key);
 			}
 		}
 		self.requests.clear();

@@ -288,8 +288,8 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			watched(app, doc, stat);
 			false
 		},
-		FileEvent::Found { ticket, root, files, done, capped } => {
-			if !crate::view::search::found(app, ticket, &root, &files, done, capped) {
+		FileEvent::Found { ticket, root, mut files, done, capped } => {
+			if !crate::view::search::found(app, ticket, &root, &mut files, done, capped) {
 				crate::view::palette::found(app, ticket, &root, files, done, capped);
 			}
 			false
@@ -555,8 +555,17 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			let Tern { ui, stage, files, .. } = app;
 			let text = files.doc(doc).and_then(|d| d.text.clone());
 			for shown in files.blocks.iter().filter(|s| s.doc == doc) {
-				if let Some(view) = stage.file_mut(shown.id) {
-					view.set_git_bases(ui, text.as_ref().map(|t| t.borrow()).as_deref(), bases.clone());
+				if let Some(handle) = stage
+					.registered::<stencil_editor::FileHandle>(shown.id)
+					.copied()
+				{
+					handle.with_view(ui, |ui, view| {
+						view.set_git_bases(
+							ui,
+							text.as_ref().map(|t| t.borrow()).as_deref(),
+							bases.clone(),
+						);
+					});
 				}
 			}
 			match staged {

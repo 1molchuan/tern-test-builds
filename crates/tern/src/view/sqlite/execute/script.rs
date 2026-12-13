@@ -233,12 +233,20 @@ impl Script {
 			done: crate::view::sqlite::settled,
 			then: crate::view::sqlite::world::SETTLE_MS,
 		};
-		if app.stage.sqlite(id).is_none_or(|v| !v.is_open()) {
+		if app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.is_none_or(|v| !v.is_open())
+		{
 			return Err(CommandError::Failed(
 				tr!("sqlite.execute_script.the_database_isn_t_open").into_owned(),
 			));
 		}
-		if app.stage.sqlite(id).is_some_and(|v| !v.execute.loaded) {
+		if app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.is_some_and(|v| !v.execute.loaded)
+		{
 			tabs::load(app, id);
 		}
 		match self {
@@ -260,7 +268,7 @@ impl Script {
 			Self::Tab(i) => {
 				let key = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.execute.tabs.get(*i).map(|t| t.key))
 					.ok_or_else(|| {
 						CommandError::Failed(tr!(
@@ -327,7 +335,7 @@ impl Script {
 #[cfg(native)]
 fn current_key(app: &Tern, id: u64) -> Result<u32, CommandError> {
 	app.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.execute.tab().map(|t| t.key))
 		.ok_or_else(|| CommandError::Failed(tr!("sqlite.execute_script.no_sql_tab").into_owned()))
 }

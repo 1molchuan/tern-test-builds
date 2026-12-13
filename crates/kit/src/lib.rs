@@ -5,13 +5,13 @@
 //! system, then overlays): their fonts, their token sheets, kit's base
 //! skins, their skin sheets and the widget sheets in cascade order, and the
 //! light theme on `:root`. A theme defines the custom properties kit's
-//! sheets read ([`TOKENS`]) and may swap the glyphs and swatches kit's
+//! sheets read ([`tokens`]) and may swap the glyphs and swatches kit's
 //! widgets draw ([`Glyphs`], [`Swatches`]). Apps add their own sheets after
 //! it with [`add_sheets`]; the cascade orders sheets as they are added.
 //!
 //! [`browser::BrowserView`] embeds web pages: a toolbar over an element the
 //! window's native web view fills (`stencil-window` drives the view; apps
-//! implement [`browser::BrowserHost`] for their policy).
+//! receive its [`browser::BrowserAction`]s for their policy).
 
 extern crate self as stencil_kit;
 
@@ -35,9 +35,9 @@ mod tokens;
 
 pub use components::*;
 pub use sheets::{SHEETS, add_sheets};
-use stencil_ui::{Plugin, Sheet, Ui};
+use stencil_ui::{Document, Plugin, Sheet};
 pub use theme::{FallbackFace, FontFace, Glyphs, Installed, Theme, ThemePack};
-pub use tokens::{TOKENS, Token, TokenKind, missing_tokens};
+pub use tokens::{CONTRACT, Token, ValueSyntax, missing_tokens, tokens};
 
 /// Kit's CSS longhands as a [`Plugin`]: the [`rail`]'s colors.
 ///
@@ -60,9 +60,9 @@ impl Plugin for Kit {
 ///
 /// # Panics
 /// If a compiled-in font does not parse (see [`ThemePack::register_fonts`]).
-pub fn install<A: 'static>(ui: &mut Ui<A>, packs: &[&ThemePack]) {
+pub fn install(doc: &mut Document, packs: &[&ThemePack]) {
 	let cascade: Vec<Sheet> = pack_sheets(packs).copied().collect();
-	install_with(ui, packs, &cascade);
+	install_with(doc, packs, &cascade);
 }
 
 /// [`install`] with `sheets` as the whole cascade.
@@ -73,20 +73,20 @@ pub fn install<A: 'static>(ui: &mut Ui<A>, packs: &[&ThemePack]) {
 ///
 /// # Panics
 /// If a compiled-in font does not parse (see [`ThemePack::register_fonts`]).
-pub fn install_with<A: 'static>(ui: &mut Ui<A>, packs: &[&ThemePack], sheets: &[Sheet]) {
+pub fn install_with(doc: &mut Document, packs: &[&ThemePack], sheets: &[Sheet]) {
 	let _span = tracing::debug_span!("install_kit", packs = packs.len()).entered();
 	for pack in packs {
-		if let Err(err) = pack.register_fonts(&mut ui.fonts) {
+		if let Err(err) = pack.register_fonts(&mut doc.fonts) {
 			panic!("stencil-kit: cannot load the theme's fonts: {err}");
 		}
 	}
-	add_sheets(ui, sheets);
+	add_sheets(doc, sheets);
 	let ours = sheets
 		.iter()
 		.map(|sheet| sheet.name)
 		.filter(|&name| pack_sheets(packs).any(|sheet| sheet.name == name));
-	Installed::record(ui, packs, ours);
-	Theme::Light.apply(ui);
+	Installed::record(doc, packs, ours);
+	Theme::Light.apply(doc);
 }
 
 /// The sheets of `packs` and kit's in [`install`]'s cascade order: every
@@ -104,7 +104,7 @@ fn pack_sheets(packs: &[&ThemePack]) -> impl Iterator<Item = &'static Sheet> {
 ///
 /// For windows opened with `WindowOptions::material`; apps set their own
 /// `--panel` under it. Offscreen captures skip it: nothing is behind them.
-pub fn set_glass<A: 'static>(ui: &mut Ui<A>) {
-	let root = ui.root();
-	ui.add_class(root, "glass");
+pub fn set_glass(doc: &mut Document) {
+	let root = doc.root();
+	doc.add_class(root, "glass");
 }

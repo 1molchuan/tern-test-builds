@@ -37,11 +37,11 @@
 //! cell lifts for its menu, success when a restarted kernel is back.
 
 use stencil_i18n::tr;
-use stencil_kit::{MenuItem, Segmented, SegmentedHandle, ToastLevel};
+use stencil_kit::{MenuItem, Segmented, SegmentedAction, ToastLevel};
 use stencil_notebook::{CellKind, kernel::RequestId};
 use stencil_platform::Key;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, InputEvent, NodeId, Physical, Ui, ui};
+use stencil_ui::{Document, InputEvent, NodeId, Physical, Tag, ui};
 
 use super::{
 	NotebookView, Phase, chord_in, contents, kernel,
@@ -81,22 +81,91 @@ fn keys() -> [(&'static str, std::borrow::Cow<'static, str>, Option<char>); 9] {
 	]
 }
 
+/// Actions emitted by the chip bar.
+#[derive(Clone, Copy, Debug)]
+enum ChipsAction {
+	KernelSheet,
+	Inspector(Pane),
+}
+
+/// The pane projects the same live kernel as its desktop toolbar.
+pub(super) fn chips(doc: &mut Document, parent: NodeId, chip: kernel::Chip, label: &str) -> NodeId {
+	let aria = tr!("blocks.notebook.kernel_label_state", label = label, state = state(chip));
+	ui!(retain doc, parent =>
+			<div class="nb-pchips" role="toolbar" aria-label={tr!("blocks.notebook.notebook")}>
+				<button class="nb-pc nb-pc-k tp-press tp-btn" type="button"
+					aria-haspopup="dialog"
+					aria-label={aria}
+					class:off={chip == kernel::Chip::NotStarted}
+					class:starting={chip == kernel::Chip::Starting}
+					class:idle={chip == kernel::Chip::Idle}
+					class:busy={chip == kernel::Chip::Busy}
+					class:dead={chip == kernel::Chip::Dead}
+					on:click={ChipsAction::KernelSheet}>
+					<span class="nb-pc-dot" aria-hidden="true"/>
+					<span class="nb-pc-l">{label}</span>
+				</button>
+				<button class="nb-pc nb-pc-o tp-press tp-btn" type="button" aria-haspopup="dialog"
+					on:click={ChipsAction::Inspector(Pane::Outline)}>
+					<i:list/><span class="nb-pc-l">{tr!("blocks.notebook.outline")}</span>
+				</button>
+				<button class="nb-pc nb-pc-v tp-press tp-btn" type="button" aria-haspopup="dialog"
+					on:click={ChipsAction::Inspector(Pane::Variables)}>
+					<i:braces/><span class="nb-pc-l">{tr!("blocks.notebook.variables")}</span>
+				</button>
+			</div>
+	)
+}
+
+#[derive(Clone, Copy, Debug)]
+enum KeysAction {
+	Pick(usize),
+	Type(Option<char>),
+	RunEdited,
+}
+
+/// A press on the key row leaves the editor focused: the keyboard stays.
+fn key_row(doc: &mut Document, root: NodeId, typing: bool, matches: &[String]) {
+	ui!(retain doc, root =>
+			<div class="nb-keys" role="toolbar" aria-label={tr!("blocks.notebook.code_keys")}
+				hidden={(!typing).then_some("")}
+				class:cmp={!matches.is_empty()}
+				on:pointerdown={|_doc, ev| ev.keep_focus()}>
+				<div class="nb-kcmp" role="group" aria-label={tr!("blocks.notebook.completions")}>
+					for (i, text) in matches.iter().enumerate(), key = (i, text.clone()) {
+						<button class="nb-kc tp-press tp-btn" type="button"
+							on:click={KeysAction::Pick(i)}>{text.as_str()}</button>
+					}
+				</div>
+				<div class="nb-krow">
+					<div class="nb-kscroll">
+						for (i, (label, name, typed)) in keys().into_iter().enumerate(), key = i {
+							<button class="nb-k tp-press tp-btn" type="button" aria-label={name}
+								on:click={KeysAction::Type(typed)}>{label}</button>
+						}
+					</div>
+					<button class="nb-k nb-k-run tp-press tp-btn" type="button"
+						aria-label={tr!("blocks.notebook.run_cell")}
+						on:click={KeysAction::RunEdited}><i:play/>{tr!("blocks.notebook.run")}</button>
+				</div>
+			</div>
+	);
+}
+
+/// Inputs last pushed to the action pill (`block_pill::set`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PillState {
+	view_ready: bool,
+	ready:      bool,
+	busy:       bool,
+	first:      bool,
+	last:       bool,
+}
+
 /// A notebook block's phone chrome (a field of [`NotebookView`]).
 pub struct Phone {
-	/// The kernel chip.
-	kernel:     NodeId,
-	/// Its label.
-	label:      NodeId,
 	/// The action pill.
 	pill:       block_pill::Pill,
-	/// What the pill and the chip show.
-	shown:      Option<Shown>,
-	/// `.nb-keys`.
-	keys:       NodeId,
-	/// Its completion chips.
-	completes:  NodeId,
-	/// The completions the chips show.
-	chips:      Vec<String>,
 	/// The cell lifted under its menu.
 	lifted:     Option<u32>,
 	/// Failed runs seen (the error haptic plays as the count grows).
@@ -106,23 +175,6 @@ pub struct Phone {
 	restarting: bool,
 	/// The open inspector sheet.
 	inspector:  Option<Inspector>,
-}
-
-/// What the chip and the pill show, to skip unchanged syncs.
-#[derive(Clone, Debug, PartialEq)]
-struct Shown {
-	/// The kernel chip.
-	chip:   (kernel::Chip, String),
-	/// The notebook loaded with cells.
-	ready:  bool,
-	/// Something runs or waits.
-	busy:   bool,
-	/// The selection starts at the first cell.
-	first:  bool,
-	/// The selection ends at the last cell.
-	last:   bool,
-	/// A code cell is edited (the key row shows instead of the pill).
-	typing: bool,
 }
 
 /// The inspector sheet's panes.
@@ -165,98 +217,96 @@ impl Pane {
 	}
 }
 
+/// All actions are delivered through the current inspector page, including
+/// those from rows retained across selection and kernel updates.
+#[derive(Clone)]
+enum InspectorAction {
+	Switch(Pane),
+	Refresh,
+	Go(u32),
+	Peek(String),
+	AddTags(u32, Vec<String>),
+	RemoveTag(u32, String),
+}
+
+fn inspector_head(doc: &mut Document, page: NodeId, pane: Pane) {
+	ui!(retain doc, page =>
+			<div class="nb-insp-head">
+				<Segmented class:mode-seg={true}
+					aria-label={tr!("blocks.notebook.inspector")}
+					on:action={|doc, node, act: &SegmentedAction| {
+						let SegmentedAction::Select(val) = act;
+						if let Some(pane) = Pane::from_code(val) {
+							doc.emit(node, InspectorAction::Switch(pane));
+						}
+						true
+					}}
+					props={Segmented::default()
+						.options(vec![
+							(Pane::Outline.code().to_owned(), tr!("blocks.notebook.outline").into_owned()),
+							(Pane::Variables.code().to_owned(), tr!("blocks.notebook.variables").into_owned()),
+							(Pane::Cell.code().to_owned(), tr!("blocks.notebook.cell").into_owned()),
+						])
+						.value(pane.code())}/>
+				<button class="nb-insp-refresh tp-press tp-btn" type="button"
+					hidden={(pane != Pane::Variables).then_some("")}
+					aria-label={tr!("blocks.notebook.refresh_variables")}
+					on:click={InspectorAction::Refresh}><i:refresh/></button>
+			</div>
+	);
+}
+
 /// The open inspector sheet.
 struct Inspector {
 	/// The pane showing.
 	pane:    Pane,
-	/// The segmented switch.
-	seg:     SegmentedHandle,
-	/// Refresh (the variables).
-	refresh: NodeId,
-	/// The pane's rows.
-	body:    NodeId,
-	/// What the body shows.
-	shown:   Option<String>,
+	/// The sheet's independently mounted page.
+	page:    NodeId,
 	/// What the variables listing was last asked after
 	/// ([`variables::stamp`]).
 	asked:   Option<(Option<u32>, Option<u32>)>,
 	/// The listing asked for.
 	pending: Option<RequestId>,
 	/// A variable's value pushed over the pane.
-	value:   Option<Value>,
+	value:   Option<OutputArea>,
 }
 
-/// A variable's value page, pushed in the inspector sheet.
-struct Value {
-	/// Its state line (evaluating, nothing shown).
-	status: NodeId,
-	/// The value as it displays.
-	area:   OutputArea,
-	/// The outputs and the answer it shows.
-	shown:  Option<(usize, bool)>,
-}
-
-/// Mounts block `id`'s phone chrome into its root `root`: the chips before
-/// `before`, the action pill, the key row and the scrim. The desktop hides
-/// them all (`notebook-phone.css`).
-pub fn mount(ui: &mut Ui<Tern>, root: NodeId, before: NodeId, id: u64) -> Phone {
-	let c = ui!(ui, root =>
-		<div class="nb-pchips" role="toolbar" aria-label={tr!("blocks.notebook.notebook")}>
-			<button ref=kernel class="nb-pc nb-pc-k tp-press tp-btn" type="button" aria-haspopup="dialog"
-				on:click={move |app: &mut Tern, _| kernel_sheet(app, id)}>
-				<span class="nb-pc-dot" aria-hidden="true"/><span ref=label class="nb-pc-l"/>
-			</button>
-			<button class="nb-pc nb-pc-o tp-press tp-btn" type="button" aria-haspopup="dialog"
-				on:click={move |app: &mut Tern, _| inspector(app, id, Pane::Outline)}>
-				<i:list/><span class="nb-pc-l">{tr!("blocks.notebook.outline")}</span>
-			</button>
-			<button class="nb-pc nb-pc-v tp-press tp-btn" type="button" aria-haspopup="dialog"
-				on:click={move |app: &mut Tern, _| inspector(app, id, Pane::Variables)}>
-				<i:braces/><span class="nb-pc-l">{tr!("blocks.notebook.variables")}</span>
-			</button>
-		</div>
-	);
-	ui.insert_before(root, c.root, Some(before));
-	ui!(ui, root => <div class="nb-scrim" aria-hidden="true"/>);
-	let pill = block_pill::mount(ui, root);
-	// A press on the key row leaves the editor focused: the keyboard stays.
-	let k = ui!(ui, root =>
-		<div class="nb-keys" role="toolbar" aria-label={tr!("blocks.notebook.code_keys")} hidden
-			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.keep_focus()}>
-			<div ref=completes class="nb-kcmp" role="group" aria-label={tr!("blocks.notebook.completions")}/>
-			<div ref=row class="nb-krow"><div ref=scroll class="nb-kscroll"/></div>
-		</div>
-	);
-	// The keys scroll sideways under a narrow width; Run stays pinned.
-	for (label, name, typed) in keys() {
-		ui!(ui, k.scroll =>
-			<button class="nb-k tp-press tp-btn" type="button" aria-label={name}
-				on:click={move |app: &mut Tern, _| key(app, typed)}>{label}</button>
-		);
-	}
-	ui!(ui, k.row =>
-		<button class="nb-k nb-k-run tp-press tp-btn" type="button" aria-label={tr!("blocks.notebook.run_cell")}
-			on:click={move |app: &mut Tern, _| run_edited(app, id)}><i:play/>{tr!("blocks.notebook.run")}</button>
-	);
-	Phone {
-		kernel: c.kernel,
-		label: c.label,
-		pill,
-		shown: None,
-		keys: k.root,
-		completes: k.completes,
-		chips: Vec::new(),
-		lifted: None,
-		failures: 0,
-		restarting: false,
-		inspector: None,
-	}
+/// The controls share the pane's lifetime; the inspector owns its page.
+pub fn mount(doc: &mut Document, root: NodeId, id: u64) -> Phone {
+	doc.on_action::<ChipsAction>(root, move |doc, act| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			ChipsAction::KernelSheet => kernel_sheet(app, id),
+			ChipsAction::Inspector(pane) => inspector(app, id, pane),
+		});
+		true
+	});
+	ui!(retain doc, root => <div class="nb-scrim" aria-hidden="true"/>);
+	let pill = block_pill::mount(doc, root);
+	doc.on_action::<KeysAction>(root, move |doc, act| {
+		let act = *act;
+		let focus = doc.focused();
+		crate::view::defer(doc, move |app| {
+			if app.ui.focused() != focus || !app.ui.contains(root) {
+				return;
+			}
+			match act {
+				KeysAction::Pick(i) => super::complete::pick(app, id, i),
+				KeysAction::Type(ch) => key(app, ch),
+				KeysAction::RunEdited => run_edited(app, id),
+			}
+		});
+		true
+	});
+	Phone { pill, lifted: None, failures: 0, restarting: false, inspector: None }
 }
 
 impl Phone {
-	/// The kernel chip (the interpreter picker opens under it).
-	pub const fn kernel_chip(&self) -> NodeId {
-		self.kernel
+	/// A pushed variable may contain images, just like an inline result.
+	pub(super) fn refresh_images(&mut self, doc: &mut Document) {
+		if let Some(area) = self.inspector.as_mut().and_then(|ins| ins.value.as_mut()) {
+			area.refresh_images(doc);
+		}
 	}
 
 	/// The cell lifted under its menu.
@@ -275,26 +325,24 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let mut feel = None;
 	{
 		let Tern { ui, stage, .. } = &mut *app;
-		let Some(view) = stage.notebook_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 			return;
 		};
 		let editing = view.editing(ui);
 		let model = view.model.as_ref();
 		let selected = model.map(|m| m.selected());
 		let count = model.map_or(0, |m| m.cells.len());
-		let (chip, label, _) = view.kernel.chip();
-		let shown = Shown {
-			chip:   (chip, label),
-			ready:  view.phase == Phase::Ready && count > 0,
-			busy:   view.busy(),
-			first:  selected.as_ref().is_none_or(|s| s.start == 0),
-			last:   selected.as_ref().is_none_or(|s| s.end >= count),
-			typing: editing.is_some_and(|key| {
-				model
-					.and_then(|m| m.get(key))
-					.is_some_and(|c| c.kind == CellKind::Code)
-			}),
-		};
+		let chip = view.kernel.chip_state();
+		let view_ready = view.phase == Phase::Ready;
+		let ready = view_ready && count > 0;
+		let busy = view.busy();
+		let first = selected.as_ref().is_none_or(|s| s.start == 0);
+		let last = selected.as_ref().is_none_or(|s| s.end >= count);
+		let typing = editing.is_some_and(|key| {
+			model
+				.and_then(|m| m.get(key))
+				.is_some_and(|c| c.kind == CellKind::Code)
+		});
 		if view.phone.failures != view.kernel.failures {
 			if view.kernel.failures > view.phone.failures {
 				feel = Some(Haptic::Error);
@@ -305,11 +353,11 @@ pub fn sync(app: &mut Tern, id: u64) {
 			view.phone.restarting = false;
 			feel = Some(Haptic::Success);
 		}
-		if view.phone.shown.as_ref() != Some(&shown) {
-			sync_chrome(ui, view, id, &shown);
-			view.phone.shown = Some(shown);
-		}
-		sync_chips(ui, view, id);
+		let state = PillState { view_ready, ready, busy, first, last };
+		let pill = view.phone.pill;
+		ui.memo::<PillState, _>(pill.root, state, |doc, _| sync_pill(doc, &pill, id, state));
+		ui.toggle_class(view.root, "nb-typing", typing);
+		key_row(ui, view.root, typing, &view.complete.matches(CHIPS));
 	}
 	sync_inspector(app, id);
 	if let Some(h) = feel {
@@ -317,61 +365,48 @@ pub fn sync(app: &mut Tern, id: u64) {
 	}
 }
 
-/// The chip, the pill and the key row's showing.
-fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, shown: &Shown) {
-	let phone = &view.phone;
-	let (chip, label) = &shown.chip;
-	for (class, on) in [
-		("off", *chip == kernel::Chip::NotStarted),
-		("starting", *chip == kernel::Chip::Starting),
-		("idle", *chip == kernel::Chip::Idle),
-		("busy", *chip == kernel::Chip::Busy),
-		("dead", *chip == kernel::Chip::Dead),
-	] {
-		ui.toggle_class(phone.kernel, class, on);
-	}
-	ui.set_text(phone.label, label);
-	ui.set_attr(
-		phone.kernel,
-		"aria-label",
-		tr!("blocks.notebook.kernel_label_state", label = label, state = state(*chip)),
-	);
-	let run = if shown.busy {
+/// Updates the action pill's buttons.
+fn sync_pill(doc: &mut Document, pill: &block_pill::Pill, id: u64, state: PillState) {
+	let run = if state.busy {
 		Act::new(tr!("blocks.notebook.interrupt"))
 			.primary()
 			.key("interrupt")
-			.on_click(move |app| chord_in(app, id, Chord::Interrupt))
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| chord_in(app, id, Chord::Interrupt))
+			})
 	} else {
 		Act::new(tr!("blocks.notebook.run"))
 			.icon(Icon::Play)
 			.primary()
 			.key("run")
-			.off(!shown.ready)
-			.on_click(move |app| run_next(app, id))
-			.on_hold(move |app| run_menu(app, id))
+			.off(!state.ready)
+			.on_click(move |doc| crate::view::defer(doc, move |app| run_next(app, id)))
+			.on_hold(move |doc| crate::view::defer(doc, move |app| run_menu(app, id)))
 	};
-	block_pill::set(ui, phone.pill, vec![
+	block_pill::set(doc, *pill, vec![
 		Act::new(tr!("blocks.notebook.cell"))
 			.icon(Icon::Plus)
 			.key("cell")
-			.off(view.phase != Phase::Ready)
-			.on_click(move |app| add_menu(app, id)),
+			.off(!state.view_ready)
+			.on_click(move |doc| crate::view::defer(doc, move |app| add_menu(app, id))),
 		Act::new(tr!("blocks.notebook.move_cell_up"))
 			.icon(Icon::ArrowUp)
 			.bare()
 			.key("up")
-			.off(!shown.ready || shown.first)
-			.on_click(move |app| move_cell(app, id, Chord::MoveUp)),
+			.off(!state.ready || state.first)
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| move_cell(app, id, Chord::MoveUp))
+			}),
 		Act::new(tr!("blocks.notebook.move_cell_down"))
 			.icon(Icon::ArrowDown)
 			.bare()
 			.key("down")
-			.off(!shown.ready || shown.last)
-			.on_click(move |app| move_cell(app, id, Chord::MoveDown)),
+			.off(!state.ready || state.last)
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| move_cell(app, id, Chord::MoveDown))
+			}),
 		run,
 	]);
-	ui.toggle_class(view.root, "nb-typing", shown.typing);
-	ui.set_attr(phone.keys, "hidden", !shown.typing);
 }
 
 /// What the kernel chip's state is called.
@@ -383,23 +418,6 @@ fn state(chip: kernel::Chip) -> std::borrow::Cow<'static, str> {
 		kernel::Chip::Busy => tr!("blocks.notebook.busy_2"),
 		kernel::Chip::Dead => tr!("blocks.notebook.dead_2"),
 	}
-}
-
-/// The key row's completion chips: the open completion's matches.
-fn sync_chips(ui: &mut Ui<Tern>, view: &mut NotebookView, id: u64) {
-	let chips = view.complete.matches(CHIPS);
-	if chips == view.phone.chips {
-		return;
-	}
-	ui.clear_children(view.phone.completes);
-	for (i, text) in chips.iter().enumerate() {
-		ui!(ui, view.phone.completes =>
-			<button class="nb-kc tp-press tp-btn" type="button"
-				on:click={move |app: &mut Tern, _| super::complete::pick(app, id, i)}>{text.clone()}</button>
-		);
-	}
-	ui.toggle_class(view.phone.keys, "cmp", !chips.is_empty());
-	view.phone.chips = chips;
 }
 
 /// The action pill's Run: runs the selection and selects the cell after
@@ -414,7 +432,7 @@ fn run_next(app: &mut Tern, id: u64) {
 pub fn run_cell(app: &mut Tern, id: u64, key: u32) {
 	let waiting = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.model.as_ref()?.get(key))
 		.is_some_and(|c| c.run != Run::Idle);
 	if waiting {
@@ -442,7 +460,9 @@ fn move_cell(app: &mut Tern, id: u64, chord: Chord) {
 
 /// Makes cell `key` of block `id` the selection.
 fn select(app: &mut Tern, id: u64, key: u32) {
-	if let Some(view) = app.stage.notebook_mut(id)
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		&& let Some(model) = &mut view.model
 		&& let Some(index) = model.index(key)
 	{
@@ -454,19 +474,26 @@ fn select(app: &mut Tern, id: u64, key: u32) {
 /// presses Tab (indent, or the kernel's completions after a word).
 fn key(app: &mut Tern, typed: Option<char>) {
 	if let Some(c) = typed {
-		Ui::handle_input(app, InputEvent::Text(c.to_string()));
+		app.ui.handle_input(InputEvent::Text(c.to_string()));
 	} else {
 		let (code, unshifted) = Key::Tab.us_physical();
 		let physical = Physical { code, unshifted };
 		let mods = stencil_ui::Modifiers::default();
-		Ui::handle_input(app, InputEvent::KeyDown { key: Key::Tab, mods, repeat: false, physical });
-		Ui::handle_input(app, InputEvent::KeyUp { key: Key::Tab, mods, physical });
+		app.ui
+			.handle_input(InputEvent::KeyDown { key: Key::Tab, mods, repeat: false, physical });
+		app.ui
+			.handle_input(InputEvent::KeyUp { key: Key::Tab, mods, physical });
 	}
 }
 
 /// The pill's action named `key` (its `data-key`), in block `id`.
 fn pill_button(app: &Tern, id: u64, key: &str) -> Option<NodeId> {
-	let pill = app.stage.notebook(id)?.phone.pill.pill;
+	let pill = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)?
+		.phone
+		.pill
+		.pill;
 	app.ui.children(pill).iter().copied().find(|&b| {
 		app.ui
 			.attr(b, "data-key")
@@ -477,12 +504,14 @@ fn pill_button(app: &Tern, id: u64, key: &str) -> Option<NodeId> {
 
 /// Opens `items` over `anchor` (a control of the pill), its left edge (or
 /// its right with `right`) on the anchor's.
-fn menu_above(app: &mut Tern, anchor: Option<NodeId>, items: Vec<MenuItem<Tern>>, right: bool) {
-	let r = anchor.map_or_default(|a| app.ui.rect(a));
+fn menu_above(app: &mut Tern, anchor: Option<NodeId>, items: Vec<MenuItem>, right: bool) {
+	let r = anchor.map_or_default(|a| app.ui.rect(a).raw());
 	let menu = menus::open_at(app, r.x, r.y, items);
+	app.ui
+		.attach_component_sheets(menu.root, stencil_kit::POPUP_HOST, &[super::PHONE]);
 	app.ui.add_class(menu.root, "nb-pmenu");
 	let size = {
-		app.ui.rect(menu.root);
+		app.ui.rect(menu.root).raw();
 		app.ui.box_size(menu.root)
 	};
 	let x = if right { r.x + r.w - size.w } else { r.x };
@@ -493,9 +522,11 @@ fn menu_above(app: &mut Tern, anchor: Option<NodeId>, items: Vec<MenuItem<Tern>>
 fn add_menu(app: &mut Tern, id: u64) {
 	let anchor = pill_button(app, id, "cell");
 	let insert = move |kind: CellKind| {
-		move |app: &mut Tern| {
-			ops::insert(app, id, Place::Below, kind, false);
-			app.render();
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				ops::insert(app, id, Place::Below, kind, false);
+				app.render();
+			});
 		}
 	};
 	let items = vec![
@@ -514,9 +545,11 @@ fn run_menu(app: &mut Tern, id: u64) {
 	let anchor = pill_button(app, id, "run");
 	touch::haptic(app, Haptic::Medium);
 	let run = move |chord: Chord| {
-		move |app: &mut Tern| {
-			chord_in(app, id, chord);
-			touch::haptic(app, Haptic::Light);
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				chord_in(app, id, chord);
+				touch::haptic(app, Haptic::Light);
+			});
 		}
 	};
 	let items = vec![
@@ -528,30 +561,27 @@ fn run_menu(app: &mut Tern, id: u64) {
 		MenuItem::separator(),
 		MenuItem::new(tr!("blocks.notebook.restart_and_run_all"))
 			.lead(Icon::FastForward)
-			.on_click(move |app: &mut Tern| restart(app, id, kernel::After::RunAll)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| restart(app, id, kernel::After::RunAll));
+			}),
 	];
 	menu_above(app, anchor, items, true);
 }
 
-/// A secondary press (a long press on touch) in block `id` on the phone:
-/// on a cell, its menu; whether it took it.
-pub fn held(app: &mut Tern, id: u64, ev: &Event) -> bool {
-	if !phone::on(app) || app.ui.closest(ev.target, "input,textarea").is_some() {
+/// A long press at `target` (cell body or an output row): opens the enclosing
+/// cell's menu when on a phone.
+pub(super) fn held_at(app: &mut Tern, id: u64, target: NodeId) -> bool {
+	if !phone::on(app) || app.ui.closest(target, "input,textarea").is_some() {
 		return false;
 	}
-	let Some(cell) = app.ui.closest(ev.target, ".nb-cell") else {
+	let Some(cell) = app.ui.closest(target, ".nb-cell") else {
 		return false;
 	};
 	// In the editor being edited a long press is the text's (selection).
-	if app.ui.has_class(cell, "edit") && app.ui.closest(ev.target, ".ed-code").is_some() {
+	if app.ui.has_class(cell, "edit") && app.ui.closest(target, ".ed-code").is_some() {
 		return false;
 	}
-	let key = app
-		.stage
-		.notebook(id)
-		.and_then(|v| v.views.values().find(|cv| cv.root == cell))
-		.map(|cv| cv.key);
-	let Some(key) = key else {
+	let Some(key) = super::cells::key(&app.ui, cell) else {
 		return false;
 	};
 	cell_menu(app, id, key, true);
@@ -566,15 +596,23 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 	select(app, id, key);
 	// The press may have put the caret in the cell's editor: the menu
 	// closes back to the cells, not to the keyboard.
-	if let Some(scroll) = app.stage.notebook(id).map(|v| v.scroll) {
+	if let Some(scroll) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.map(|v| v.scroll(&app.ui))
+	{
 		app.ui.focus(scroll);
 	}
 	app.render();
-	let Some((root, cell, kind, prompt)) = app.stage.notebook(id).and_then(|v| {
-		let cv = v.views.get(key)?;
-		let c = v.model.as_ref()?.get(key)?;
-		Some((v.root, cv.root, c.kind, super::cells::prompt(c)))
-	}) else {
+	let Some((root, cell, kind, prompt)) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| {
+			let cv = v.views.get(key)?;
+			let c = v.model.as_ref()?.get(key)?;
+			Some((v.root, cv.root, c.kind, super::cells::prompt(c)))
+		})
+	else {
 		return;
 	};
 	if held {
@@ -582,41 +620,56 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 	}
 	app.ui.add_class(cell, "nb-lift");
 	app.ui.add_class(root, "lifting");
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.phone.lifted = Some(key);
 	}
-	let act = move |chord: Chord| {
-		move |app: &mut Tern| {
+	#[derive(Clone, Copy)]
+	struct CellTileAction(Chord);
+	let ui = &mut app.ui;
+	let tiles = ui.create(Tag::Span);
+	ui.on_action::<CellTileAction>(tiles, move |doc, CellTileAction(chord)| {
+		let chord = *chord;
+		crate::view::defer(doc, move |app| {
 			select(app, id, key);
 			chord_in(app, id, chord);
+			touch::haptic(app, Haptic::Light);
+		});
+		true
+	});
+	ui!(patch ui, tiles =>
+		<span class="nb-tiles">
+			<button class="nb-tile tp-press" type="button" role="menuitem"
+				on:click={CellTileAction(Chord::Run)}>
+				<i:play/><span class="nb-tile-l">{tr!("blocks.notebook.run")}</span>
+			</button>
+			<button class="nb-tile tp-press" type="button" role="menuitem"
+				on:click={CellTileAction(Chord::RunAbove)}>
+				<i:arrow-up/><span class="nb-tile-l">{tr!("blocks.notebook.run_above")}</span>
+			</button>
+			<button class="nb-tile tp-press" type="button" role="menuitem"
+				on:click={CellTileAction(Chord::RunBelow)}>
+				<i:arrow-down/><span class="nb-tile-l">{tr!("blocks.notebook.run_below")}</span>
+			</button>
+		</span>
+	);
+	let insert = move |kind: CellKind| {
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				select(app, id, key);
+				ops::insert(app, id, Place::Below, kind, false);
+				app.render();
+			});
 		}
 	};
-	let ui = &mut app.ui;
-	let tiles = ui.create(stencil_ui::Tag::Span);
-	ui.add_class(tiles, "nb-tiles");
-	for (label, icon, chord) in [
-		(tr!("blocks.notebook.run"), Icon::Play, Chord::Run),
-		(tr!("blocks.notebook.run_above"), Icon::ArrowUp, Chord::RunAbove),
-		(tr!("blocks.notebook.run_below"), Icon::ArrowDown, Chord::RunBelow),
-	] {
-		let run = act(chord);
-		let tile = ui!(ui, tiles =>
-			<button class="nb-tile tp-press" type="button" role="menuitem"
-				on:click={move |app: &mut Tern, _| { run(app); touch::haptic(app, Haptic::Light); }}>
-				<span class="nb-tile-l">{label}</span>
-			</button>
-		)
-		.root;
-		let lead = ui.children(tile)[0];
-		let glyph = ui.create(stencil_ui::Tag::Span);
-		ui.insert_before(tile, glyph, Some(lead));
-		stencil_kit::decorative_icon(ui, icon, glyph);
-	}
-	let insert = move |kind: CellKind| {
-		move |app: &mut Tern| {
-			select(app, id, key);
-			ops::insert(app, id, Place::Below, kind, false);
-			app.render();
+	let act = move |chord: Chord| {
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				select(app, id, key);
+				chord_in(app, id, chord);
+			});
 		}
 	};
 	let (turn, into) = if kind == CellKind::Code {
@@ -643,29 +696,35 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 			.on_click(act(into)),
 		MenuItem::new(tr!("blocks.notebook.move_up"))
 			.lead(Icon::ArrowUp)
-			.on_click(move |app: &mut Tern| {
-				select(app, id, key);
-				move_cell(app, id, Chord::MoveUp);
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					select(app, id, key);
+					move_cell(app, id, Chord::MoveUp);
+				});
 			}),
 		MenuItem::new(tr!("blocks.notebook.move_down"))
 			.lead(Icon::ArrowDown)
-			.on_click(move |app: &mut Tern| {
-				select(app, id, key);
-				move_cell(app, id, Chord::MoveDown);
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					select(app, id, key);
+					move_cell(app, id, Chord::MoveDown);
+				});
 			}),
 		MenuItem::separator(),
 		MenuItem::new(tr!("blocks.notebook.copy"))
 			.lead(Icon::Copy)
-			.on_click(move |app: &mut Tern| {
-				select(app, id, key);
-				if ops::copy(app, id, false) {
-					stencil_kit::toast_level(
-						&mut app.ui,
-						ToastLevel::Info,
-						&tr!("blocks.notebook.copied_the_cell"),
-						"",
-					);
-				}
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					select(app, id, key);
+					if ops::copy(app, id, false) {
+						stencil_kit::toast_level(
+							&mut app.ui,
+							ToastLevel::Info,
+							&tr!("blocks.notebook.copied_the_cell"),
+							"",
+						);
+					}
+				});
 			}),
 	];
 	if kind == CellKind::Code {
@@ -683,41 +742,48 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 	items.extend([
 		MenuItem::new(tr!("blocks.notebook.tags"))
 			.lead(Icon::Tag)
-			.on_click(move |app: &mut Tern| {
-				select(app, id, key);
-				inspector(app, id, Pane::Cell);
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					select(app, id, key);
+					inspector(app, id, Pane::Cell);
+				});
 			}),
 		MenuItem::new(tr!("blocks.notebook.delete_cell"))
 			.lead(Icon::Trash)
 			.danger()
-			.on_click(move |app: &mut Tern| {
-				select(app, id, key);
-				chord_in(app, id, Chord::Delete);
-				touch::haptic(app, Haptic::Light);
-				phone_sheet::undo_toast(
-					app,
-					&tr!("blocks.notebook.deleted_what", what = stencil_i18n::Arg::display(&what)),
-					move |app| {
-						chord_in(app, id, Chord::Undo);
-					},
-				);
+			.on_click(move |doc: &mut Document| {
+				let what = what.clone();
+				crate::view::defer(doc, move |app| {
+					select(app, id, key);
+					chord_in(app, id, Chord::Delete);
+					touch::haptic(app, Haptic::Light);
+					phone_sheet::undo_toast(
+						app,
+						&tr!("blocks.notebook.deleted_what", what = stencil_i18n::Arg::display(&what)),
+						move |app| {
+							chord_in(app, id, Chord::Undo);
+						},
+					);
+				});
 			}),
 	]);
-	let mut r = app.ui.rect(cell);
+	let mut r = app.ui.rect(cell).raw();
 	let menu = menus::open_at(app, r.x + 16.0, r.y + r.h + 8.0, items);
+	app.ui
+		.attach_component_sheets(menu.root, stencil_kit::POPUP_HOST, &[super::PHONE]);
 	app.ui.add_class(menu.root, "nb-cmenu");
 	// Beside the cell: under it where it fits, else over it; where neither
 	// fits the cell scrolls to the top first, then the menu goes under it
 	// (or at the screen's foot over its lower part).
 	let size = {
-		app.ui.rect(menu.root);
+		app.ui.rect(menu.root).raw();
 		app.ui.box_size(menu.root)
 	};
 	let vh = app.ui.viewport.h;
 	if r.y + r.h + 8.0 + size.h > vh - 16.0 && r.y - 8.0 - size.h < 8.0 {
 		app.ui
 			.scroll_into_view(cell, stencil_ui::ScrollBlock::Start);
-		r = app.ui.rect(cell);
+		r = app.ui.rect(cell).raw();
 	}
 	let y = if r.y + r.h + 8.0 + size.h <= vh - 16.0 {
 		r.y + r.h + 8.0
@@ -734,7 +800,10 @@ pub fn unlift(app: &mut Tern, id: u64) {
 	if menus::is_open(app) {
 		return;
 	}
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let Some(key) = view.phone.lifted.take() else {
@@ -751,7 +820,10 @@ pub fn unlift(app: &mut Tern, id: u64) {
 /// Restarts block `id`'s kernel (asking first, as the settings say), then
 /// `after`; success plays once it is back.
 fn restart(app: &mut Tern, id: u64, after: kernel::After) {
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.phone.restarting = view.kernel.started();
 	}
 	kernel::ask_restart(app, id, after);
@@ -762,7 +834,10 @@ fn restart(app: &mut Tern, id: u64, after: kernel::After) {
 
 /// The kernel chip's sheet: what the kernel is doing and what to do to it.
 pub fn kernel_sheet(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.notebook(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let (chip, label, _) = view.kernel.chip();
@@ -793,55 +868,65 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 		.at(Detent::Medium)
 		.class("nb-ksheet");
 	phone_sheet::open(app, spec, move |app, parts| {
-		let ui = &mut app.ui;
-		let g = phone_sheet::group(ui, parts.page, &tr!("blocks.notebook.kernel"));
+		let doc = &mut app.ui;
+		let g = phone_sheet::group(doc, parts.page, &tr!("blocks.notebook.kernel"));
 		Row::new(tr!("blocks.notebook.interrupt"))
 			.icon(Icon::Stop)
 			.key("interrupt")
 			.disabled(!busy)
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				chord_in(app, id, Chord::Interrupt);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					chord_in(app, id, Chord::Interrupt);
+				});
 			})
-			.mount(ui, g);
+			.mount(doc, g);
 		Row::new(tr!("blocks.notebook.restart"))
 			.icon(Icon::Repeat)
 			.key("restart")
 			.disabled(!started)
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				restart(app, id, kernel::After::Nothing);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					restart(app, id, kernel::After::Nothing);
+				});
 			})
-			.mount(ui, g);
+			.mount(doc, g);
 		Row::new(tr!("blocks.notebook.restart_and_run_all"))
 			.icon(Icon::FastForward)
 			.key("restart-run")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				restart(app, id, kernel::After::RunAll);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					restart(app, id, kernel::After::RunAll);
+				});
 			})
-			.mount(ui, g);
-		let g = phone_sheet::group(ui, parts.page, &tr!("blocks.notebook.interpreter"));
+			.mount(doc, g);
+		let g = phone_sheet::group(doc, parts.page, &tr!("blocks.notebook.interpreter"));
 		Row::new(tr!("blocks.notebook.change_kernel"))
 			.icon(Icon::AppPython)
 			.key("change")
 			.value(python)
 			.chevron()
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				kernel::open_picker(app, id);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					kernel::open_picker(app, id);
+				});
 			})
-			.mount(ui, g);
+			.mount(doc, g);
 		Row::new(tr!("blocks.notebook.shut_down"))
 			.icon(Icon::Power)
 			.key("shutdown")
 			.destructive()
 			.disabled(!started)
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				chord_in(app, id, Chord::Shutdown);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					chord_in(app, id, Chord::Shutdown);
+				});
 			})
-			.mount(ui, g);
+			.mount(doc, g);
 	});
 }
 
@@ -854,7 +939,10 @@ pub fn inspector(app: &mut Tern, id: u64, pane: Pane) {
 		return;
 	}
 	app.session.focus(id);
-	let Some(view) = app.stage.notebook(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let name = app
@@ -877,47 +965,58 @@ pub fn inspector(app: &mut Tern, id: u64, pane: Pane) {
 		.sub(sub)
 		.at(Detent::Medium)
 		.class("nb-insp")
+		.skins(&[super::OUTPUT, super::PHONE])
 		.on_close(move |app| {
-			if let Some(view) = app.stage.notebook_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+			{
 				view.phone.inspector = None;
 				view.kernel.peek = None;
 			}
 		});
 	phone_sheet::open(app, spec, move |app, parts| {
-		let ui = &mut app.ui;
-		let head = ui!(ui, parts.page => <div class="nb-insp-head"/>).root;
-		let seg = Segmented::default()
-			.options(vec![
-				(Pane::Outline.code().to_owned(), tr!("blocks.notebook.outline").into_owned()),
-				(Pane::Variables.code().to_owned(), tr!("blocks.notebook.variables").into_owned()),
-				(Pane::Cell.code().to_owned(), tr!("blocks.notebook.cell").into_owned()),
-			])
-			.value(pane.code())
-			.on_change(move |app: &mut Tern, value| {
-				if let Some(pane) = Pane::from_code(value) {
-					switch(app, id, pane);
+		let page = parts.page;
+		app.ui.on_action::<InspectorAction>(page, move |doc, act| {
+			let act = act.clone();
+			crate::view::defer(doc, move |app| {
+				let Some(view) = app.stage.registered::<NotebookView>(id) else {
+					return;
+				};
+				if view
+					.phone
+					.inspector
+					.as_ref()
+					.is_none_or(|ins| ins.page != page)
+				{
+					return;
 				}
-			})
-			.mount(ui, head);
-		ui.add_class(seg.root, "mode-seg");
-		ui.set_attr(seg.root, "aria-label", tr!("blocks.notebook.inspector"));
-		let refresh = ui!(ui, head =>
-			<button class="nb-insp-refresh tp-press tp-btn" type="button" aria-label={tr!("blocks.notebook.refresh_variables")}
-				on:click={move |app: &mut Tern, _| refresh(app, id)}><i:refresh/></button>
-		)
-		.root;
-		let body = ui!(ui, parts.page => <div class="nb-insp-body"/>).root;
-		if let Some(view) = app.stage.notebook_mut(id) {
-			view.phone.inspector = Some(Inspector {
-				pane,
-				seg,
-				refresh,
-				body,
-				shown: None,
-				asked: None,
-				pending: None,
-				value: None,
+				let current = view.model.as_ref().map(|m| m.selection.active);
+				match act {
+					InspectorAction::Switch(pane) => switch(app, id, pane),
+					InspectorAction::Refresh => refresh(app, id),
+					InspectorAction::Go(cell) => {
+						phone_sheet::close(app);
+						contents::go(app, id, cell);
+					},
+					InspectorAction::Peek(name) => push_value(app, id, &name),
+					InspectorAction::AddTags(key, tags) => {
+						if current == Some(key) {
+							properties::add_tags(app, id, &tags);
+						}
+					},
+					InspectorAction::RemoveTag(key, tag) => {
+						if current == Some(key) {
+							properties::remove_tag(app, id, &tag);
+						}
+					},
+				}
 			});
+			true
+		});
+		if let Some(view) = app.stage.registered_mut::<NotebookView>(id) {
+			view.phone.inspector =
+				Some(Inspector { pane, page, asked: None, pending: None, value: None });
 		}
 	});
 	app.render();
@@ -927,11 +1026,10 @@ pub fn inspector(app: &mut Tern, id: u64, pane: Pane) {
 fn switch(app: &mut Tern, id: u64, pane: Pane) {
 	if let Some(ins) = app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.phone.inspector.as_mut())
 	{
 		ins.pane = pane;
-		ins.shown = None;
 	}
 	touch::haptic(app, Haptic::Selection);
 	app.render();
@@ -939,41 +1037,33 @@ fn switch(app: &mut Tern, id: u64, pane: Pane) {
 
 /// Refresh: asks the kernel for its variables again.
 fn refresh(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.notebook_mut(id)
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		&& let Some(kernel) = view.kernel.kernel_mut()
 	{
 		let request = kernel.variables();
 		if let Some(ins) = &mut view.phone.inspector {
 			ins.pending = Some(request);
-			ins.shown = None;
 		}
 	}
 	app.render();
 }
 
-/// Brings the open inspector sheet up to date: asks for the variables on
-/// showing them and after runs, refills the pane when what it shows
-/// changed, and the pushed value as it arrives.
+/// Ask for variables on entry and after runs; patch the current page and
+/// any pushed result as the kernel responds.
 fn sync_inspector(app: &mut Tern, id: u64) {
-	let images = app.notebooks.images.clone();
-	let dir = app
-		.session
-		.pane(id)
-		.and_then(crate::session::Pane::notebook)
-		.and_then(|b| b.path.parent().map(std::path::Path::to_path_buf))
-		.unwrap_or_default();
-	let Tern { ui, stage, .. } = &mut *app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Tern { ui, stage, session, notebooks, .. } = &mut *app;
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let Some(mut ins) = view.phone.inspector.take() else {
 		return;
 	};
-	if !ui.contains(ins.body) {
+	if !ui.contains(ins.page) {
 		return;
 	}
-	ins.seg.set_value(ui, ins.pane.code());
-	ui.set_attr(ins.refresh, "hidden", ins.pane != Pane::Variables);
+	inspector_head(ui, ins.page, ins.pane);
 	if ins.pane == Pane::Variables
 		&& let Some(now) = variables::stamp(view)
 		&& ins.asked != Some(now)
@@ -983,48 +1073,47 @@ fn sync_inspector(app: &mut Tern, id: u64) {
 			ins.pending = Some(kernel.variables());
 		}
 	}
-	let what = match ins.pane {
-		Pane::Outline => outline_key(view),
-		Pane::Variables => variables_key(view, &ins),
-		Pane::Cell => cell_key(view),
-	};
-	if ins.shown.as_ref() != Some(&what) {
-		ui.clear_children(ins.body);
-		match ins.pane {
-			Pane::Outline => fill_outline(ui, view, id, ins.body),
-			Pane::Variables => fill_variables(ui, view, id, &ins),
-			Pane::Cell => fill_cell(ui, view, id, ins.body),
-		}
-		ins.shown = Some(what);
-	}
-	if let Some(value) = &mut ins.value {
-		let peek = view.kernel.peek.as_ref();
-		let now = peek.map(|p| (p.outputs.items().len(), p.done));
-		if value.shown != now {
-			value.shown = now;
-			let status = match peek {
-				None => tr!("blocks.notebook.the_kernel_isn_t_running_run_a_cell_first"),
-				Some(p) if !p.done => tr!("blocks.notebook.evaluating"),
-				Some(p) if p.outputs.items().is_empty() => tr!("blocks.notebook.it_shows_nothing"),
-				Some(_) => std::borrow::Cow::Borrowed(""),
-			};
-			ui.set_text(value.status, &status);
-			ui.set_attr(value.status, "hidden", status.is_empty());
-			if let Some(p) = peek {
-				#[cfg(desktop)]
-				let runtime = crate::notebook::host::runtime_dir();
-				#[cfg(not(desktop))]
-				let runtime = std::path::PathBuf::new();
-				let mut cx = output::Context {
-					block:            id,
-					dir:              &dir,
-					scroll:           output::Scroll::Off,
-					interactive_html: false,
-					images:           &images,
-					runtime:          &runtime,
-				};
-				value.area.sync(ui, &p.outputs, &mut cx);
+	ui!(retain ui, ins.page =>
+		<div class="nb-insp-body">
+			if ins.pane == Pane::Outline {
+				{|doc, parent| outline(doc, parent, view)}
+			} else if ins.pane == Pane::Variables {
+				{|doc, parent| listing(doc, parent, view)}
+			} else {
+				{|doc, parent| cell_details(doc, parent, view)}
 			}
+		</div>
+	);
+	if let Some(area) = &mut ins.value
+		&& let Some(page) = ui.parent(area.root())
+	{
+		let peek = view.kernel.peek.as_ref();
+		let status = match peek {
+			None => tr!("blocks.notebook.the_kernel_isn_t_running_run_a_cell_first"),
+			Some(p) if !p.done => tr!("blocks.notebook.evaluating"),
+			Some(p) if p.outputs.items().is_empty() => tr!("blocks.notebook.it_shows_nothing"),
+			Some(_) => std::borrow::Cow::Borrowed(""),
+		};
+		value_status(ui, page, &status);
+		if let Some(p) = peek {
+			#[cfg(desktop)]
+			let runtime = crate::notebook::host::runtime_dir();
+			#[cfg(not(desktop))]
+			let runtime = std::path::PathBuf::new();
+			let dir = session
+				.pane(id)
+				.and_then(crate::session::Pane::notebook)
+				.and_then(|b| b.path.parent())
+				.unwrap_or_else(|| std::path::Path::new(""));
+			let mut cx = output::Context {
+				block: id,
+				dir,
+				scroll: output::Scroll::Off,
+				interactive_html: false,
+				images: &notebooks.images,
+				runtime: &runtime,
+			};
+			area.sync(ui, &p.outputs, &mut cx);
 		}
 	}
 	view.phone.inspector = Some(ins);
@@ -1047,88 +1136,71 @@ pub fn waiting(view: &NotebookView) -> bool {
 	listing || view.kernel.peek.as_ref().is_some_and(|p| !p.done)
 }
 
-/// What the Outline pane shows.
-fn outline_key(view: &NotebookView) -> String {
-	view
-		.model
-		.as_ref()
-		.map_or_default(|m| format!("{:?}", contents::model_entries(m)))
-}
-
-/// The headings, indented by depth; a press goes to one: the sheet drops
-/// and the notebook scrolls there.
-fn fill_outline(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
+fn outline(doc: &mut Document, parent: NodeId, view: &NotebookView) -> NodeId {
 	let entries = view.model.as_ref().map_or_default(contents::model_entries);
 	if entries.is_empty() {
-		empty(
-			ui,
-			body,
+		return empty(
+			doc,
+			parent,
 			&tr!("blocks.notebook.no_headings"),
 			&tr!("blocks.notebook.markdown_headings_list_here"),
 		);
-		return;
 	}
-	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.outline"));
-	for entry in entries.into_iter().filter(|e| !e.hidden) {
-		let cell = entry.cell;
-		let row = Row::new(entry.heading.text.clone())
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				contents::go(app, id, cell);
-			})
-			.mount(ui, g);
-		ui.add_class(row, "nb-ol");
-		ui.toggle_class(row, "on", entry.current);
-		ui.set_attr(row, "data-depth", entry.depth.min(5).to_string());
-	}
+	ui!(retain doc, parent =>
+		<div class="ps-group" role="group" aria-label={tr!("blocks.notebook.outline")}>
+			for entry in entries.iter().filter(|e| !e.hidden), key = (entry.cell, entry.heading.level, entry.number.clone()) {
+				<button class="ps-row nb-ol" type="button" class:on={entry.current}
+					data-depth={entry.depth.min(5).to_string()} on:click={InspectorAction::Go(entry.cell)}>
+					<span class="ps-lbl">{entry.heading.text.as_str()}</span>
+				</button>
+			}
+		</div>
+	)
 }
 
-/// What the Variables pane shows.
-fn variables_key(view: &NotebookView, ins: &Inspector) -> String {
-	let listing = view.kernel.variables.as_ref().map(|(r, _)| *r);
-	format!("{}|{:?}|{:?}", view.kernel.started(), listing, ins.pending)
-}
-
-/// The variables: name, type and size; a press pushes the value.
-fn fill_variables(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, ins: &Inspector) {
+fn listing(doc: &mut Document, parent: NodeId, view: &NotebookView) -> NodeId {
 	if !view.kernel.started() {
-		empty(
-			ui,
-			ins.body,
+		return empty(
+			doc,
+			parent,
 			&tr!("blocks.notebook.no_kernel_yet"),
 			&tr!("blocks.notebook.run_a_cell_to_see_its_variables"),
 		);
-		return;
 	}
 	let Some((_, vars)) = view.kernel.variables.as_ref() else {
-		empty(ui, ins.body, &tr!("blocks.notebook.listing_the_variables"), "");
-		return;
+		return empty(doc, parent, &tr!("blocks.notebook.listing_the_variables"), "");
 	};
 	if vars.is_empty() {
-		empty(
-			ui,
-			ins.body,
+		return empty(
+			doc,
+			parent,
 			&tr!("blocks.notebook.no_variables"),
 			&tr!("blocks.notebook.run_a_cell_that_defines_some"),
 		);
-		return;
 	}
-	let g = phone_sheet::group(ui, ins.body, &tr!("blocks.notebook.variables"));
-	for v in vars {
-		let name = v.name.clone();
-		let value = match &v.size {
-			Some(size) => format!("{} · {size}", v.kind),
-			None => v.kind.clone(),
-		};
-		let row = Row::new(v.name.clone())
-			.value(value)
-			.chevron()
-			.title(v.summary.clone())
-			.on_click(move |app| push_value(app, id, &name))
-			.mount(ui, g);
-		ui.add_class(row, "nb-var");
-		ui.set_attr(row, "data-key", v.name.clone());
-	}
+	ui!(retain doc, parent =>
+		<div class="ps-group" role="group" aria-label={tr!("blocks.notebook.variables")}>
+			for var in vars, key = var.name.clone() {
+				<button class="ps-row nb-var" type="button" title={var.summary.as_str()} data-key={var.name.as_str()}
+					on:click={InspectorAction::Peek(var.name.clone())}>
+					<span class="ps-lbl">{var.name.as_str()}</span>
+					<span class="ps-val">
+						{var.kind.as_str()}
+						if let Some(size) = &var.size {
+							{format!(" · {size}")}
+						}
+					</span>
+					<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
+				</button>
+			}
+		</div>
+	)
+}
+
+fn value_status(doc: &mut Document, page: NodeId, status: &str) {
+	ui!(retain doc, page =>
+		<p class="nb-val-s" role="status" hidden={status.is_empty().then_some("")}>{status}</p>
+	);
 }
 
 /// Pushes variable `name`'s value over the Variables pane, asking the
@@ -1136,20 +1208,23 @@ fn fill_variables(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, ins: &Inspect
 fn push_value(app: &mut Tern, id: u64, name: &str) {
 	kernel::peek(app, id, name);
 	phone_sheet::push(app, name, move |app, page| {
-		let ui = &mut app.ui;
-		ui.add_class(page, "nb-val");
-		let status = ui!(ui, page => <p class="nb-val-s" role="status"/>).root;
-		let area = OutputArea::mount(ui, page, id, u32::MAX);
+		let doc = &mut app.ui;
+		doc.add_class(page, "nb-val");
+		value_status(doc, page, "");
+		let area = OutputArea::mount(doc, page, id, u32::MAX);
 		if let Some(ins) = app
 			.stage
-			.notebook_mut(id)
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
 			.and_then(|v| v.phone.inspector.as_mut())
 		{
-			ins.value = Some(Value { status, area, shown: None });
+			ins.value = Some(area);
 		}
 	});
 	phone_sheet::on_leave(app, move |app| {
-		if let Some(view) = app.stage.notebook_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		{
 			view.kernel.peek = None;
 			if let Some(ins) = &mut view.phone.inspector {
 				ins.value = None;
@@ -1159,77 +1234,70 @@ fn push_value(app: &mut Tern, id: u64, name: &str) {
 	app.render();
 }
 
-/// What the Cell pane shows.
-fn cell_key(view: &NotebookView) -> String {
-	view
-		.model
-		.as_ref()
-		.and_then(|m| m.get(m.selection.active))
-		.map_or_default(|c| format!("{}|{:?}|{}|{:?}", c.key, c.kind, c.id, c.metadata))
-}
-
-/// The selected cell: its kind and id, its tags (✕ removes one, the field
-/// adds), its metadata.
-fn fill_cell(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
+/// The field survives updates to the same cell, never a selection change.
+fn cell_details(doc: &mut Document, parent: NodeId, view: &NotebookView) -> NodeId {
 	let Some(cell) = view.model.as_ref().and_then(|m| m.get(m.selection.active)) else {
-		empty(ui, body, &tr!("blocks.notebook.no_cell_selected"), "");
-		return;
+		return empty(doc, parent, &tr!("blocks.notebook.no_cell_selected"), "");
 	};
-	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.cell"));
+	let key = cell.key;
 	let kind = match cell.kind {
 		CellKind::Code => tr!("blocks.notebook.code"),
 		CellKind::Markdown => tr!("blocks.notebook.markdown"),
 		CellKind::Raw => tr!("blocks.notebook.raw"),
 	};
-	Row::new(tr!("blocks.notebook.type"))
-		.value(kind)
-		.mount(ui, g);
-	let row = Row::new(tr!("blocks.notebook.id_2"))
-		.value(cell.id.clone())
-		.mount(ui, g);
-	ui.add_class(row, "nb-id");
-	phone_sheet::section(ui, body, &tr!("blocks.notebook.tags_2"));
-	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.tags_2"));
-	for tag in cell.tags() {
-		let gone = tag.clone();
-		let row = Row::new(tag)
-			.on_click(move |app| properties::remove_tag(app, id, &gone))
-			.mount(ui, g);
-		ui.add_class(row, "nb-tag-row");
-		let x = ui.create(stencil_ui::Tag::Span);
-		ui.add_class(x, "nb-tag-x");
-		ui.set_attr(x, "aria-label", tr!("blocks.notebook.remove"));
-		stencil_kit::decorative_icon(ui, Icon::X, x);
-		ui.append(row, x);
-	}
-	let add = phone_sheet::control_row(ui, g, &tr!("blocks.notebook.add"), Some(Icon::Tag));
-	let field = ui!(ui, add =>
-		<input class="nb-tag-f" placeholder={tr!("blocks.notebook.tag_another")} autocomplete="off" spellcheck="false"
-			aria-label={tr!("blocks.notebook.add_tags")} enterkeyhint="done"/>
+	ui!(retain doc, parent =>
+		<div>
+			<div class="ps-group" role="group" aria-label={tr!("blocks.notebook.cell")}>
+				<button type="button" class="ps-row">
+					<span class="ps-lbl">{tr!("blocks.notebook.type")}</span>
+					<span class="ps-val">{kind}</span>
+				</button>
+				<button type="button" class="ps-row nb-id">
+					<span class="ps-lbl">{tr!("blocks.notebook.id_2")}</span>
+					<span class="ps-val">{cell.id.as_str()}</span>
+				</button>
+			</div>
+			<h3 class="ps-section">{tr!("blocks.notebook.tags_2")}</h3>
+			<div class="ps-group" role="group" aria-label={tr!("blocks.notebook.tags_2")}>
+				for (i, tag) in cell.tags().into_iter().enumerate(), key = (i, tag.clone()) {
+					<button class="ps-row nb-tag-row" type="button"
+						on:click={InspectorAction::RemoveTag(key, tag.clone())}>
+						<span class="ps-lbl">{tag.as_str()}</span>
+						<span class="nb-tag-x" aria-label={tr!("blocks.notebook.remove")}><i:x/></span>
+					</button>
+				}
+				for cell_key in std::iter::once(key), key = cell_key {
+					<div class="ps-row ps-ctl">
+						<i:tag/><span class="ps-lbl">{tr!("blocks.notebook.add")}</span>
+						<input class="nb-tag-f" placeholder={tr!("blocks.notebook.tag_another")} autocomplete="off" spellcheck="false"
+							aria-label={tr!("blocks.notebook.add_tags")} enterkeyhint="done"
+							on:keydown={move |doc, ev| {
+								if ev.key == Some(Key::Enter) {
+									ev.prevent();
+									ev.stop();
+									let tags = properties::typed_tags(doc.input_value(ev.current));
+									doc.set_input_value(ev.current, "");
+									if !tags.is_empty() {
+										doc.emit(ev.current, InspectorAction::AddTags(cell_key, tags));
+									}
+								}
+							}}/>
+					</div>
+				}
+			</div>
+			if !cell.metadata.is_empty() {
+				<h3 class="ps-section">{tr!("blocks.notebook.metadata")}</h3>
+				<pre class="nb-meta-json">{serde_json::to_string_pretty(&cell.metadata).unwrap_or_default()}</pre>
+			}
+		</div>
 	)
-	.root;
-	ui.on(field, stencil_ui::EventKind::KeyDown, move |app: &mut Tern, ev| {
-		if ev.key == Some(stencil_ui::Key::Enter) {
-			ev.prevent();
-			ev.stop();
-			let tags = properties::typed_tags(app.ui.input_value(field));
-			app.ui.set_input_value(field, "");
-			properties::add_tags(app, id, &tags);
-		}
-	});
-	if !cell.metadata.is_empty() {
-		phone_sheet::section(ui, body, &tr!("blocks.notebook.metadata"));
-		let text = serde_json::to_string_pretty(&cell.metadata).unwrap_or_default();
-		ui!(ui, body => <pre class="nb-meta-json">{text}</pre>);
-	}
 }
 
-/// A pane's empty state: `title` over `line`.
-fn empty(ui: &mut Ui<Tern>, parent: NodeId, title: &str, line: &str) {
-	ui!(ui, parent =>
+fn empty(doc: &mut Document, parent: NodeId, title: &str, line: &str) -> NodeId {
+	ui!(retain doc, parent =>
 		<div class="nb-insp-empty">
-			<p class="nb-insp-et">{title.to_owned()}</p>
-			<p class="nb-insp-es">{line.to_owned()}</p>
+			<p class="nb-insp-et">{title}</p>
+			<p class="nb-insp-es">{line}</p>
 		</div>
-	);
+	)
 }

@@ -54,14 +54,15 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Chip, ColorPicker, ColorPickerHandle, Empty, MenuItem, Select, SelectHandle, SelectOption,
+	Chip, ColorPicker, ColorPickerHandle, MenuChild, MenuItem, Select, SelectAction, SelectOption,
 	ToastLevel,
 };
 use stencil_math::{Rect, Size, Vec2};
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, InlineStyle, NodeId, SvgElement, Tag, Ui, css::Property as P, ui,
+	Document, EventKind, InlineStyle, NodeId, PointerButton, RetainedComponent, Tag,
+	css::Property as P, ui,
 };
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
@@ -99,6 +100,9 @@ impl<'a> Rows<'a> {
 /// What a grid shows, for plotting: `browse::plot_feed` and
 /// `execute::plot_feed` answer it.
 pub struct Feed<'a> {
+	/// The live tab and result generation. A fresh query can restart `seq`
+	/// at the same value as the previous result, including zero for dense rows.
+	pub source:  (u32, u64),
 	/// The browsed table, whose plot settings persist (`None`: results).
 	pub table:   Option<&'a ObjectId>,
 	/// The model's columns.
@@ -161,6 +165,7 @@ struct Drag {
 #[derive(Clone, Debug, PartialEq)]
 struct Built {
 	origin:   Origin,
+	source:   (u32, u64),
 	seq:      u64,
 	settings: PlotSettings,
 	null:     String,
@@ -170,61 +175,479 @@ struct Built {
 #[derive(Clone, Debug, PartialEq)]
 struct Drawn {
 	built:    u64,
-	size:     [i32; 2],
+	size:     Size,
+	locale:   u64,
 	zoom:     Zoom,
 	options:  Options,
 	selected: Span<usize>,
 	hover:    Option<(usize, usize)>,
 }
 
+/// Actions emitted by the plot toolbar and its column rows.
+#[derive(Clone)]
+enum PlotAct {
+	LoadAll,
+	AskSave,
+	OptionsMenu(NodeId),
+	SetLine(LineStyle),
+	SetShape(PointShape),
+	SetX(String),
+	ToggleY(YAxis, String),
+	PickColor(YAxis, String, NodeId),
+}
+
+struct ChartLayerProps {
+	series: usize,
+	color:  String,
+	bars:   String,
+	line:   String,
+	points: String,
+	filled: bool,
+}
+
+#[derive(Clone, PartialEq)]
+struct ChartTickProps {
+	transform: Option<String>,
+	class:     &'static str,
+	anchor:    &'static str,
+	x:         String,
+	y:         String,
+	text:      String,
+}
+
+struct ChartLegendProps {
+	color: String,
+	label: String,
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct ChartReadoutProps {
+	color:     String,
+	series:    String,
+	coords:    String,
+	row_label: String,
+	px:        f32,
+	py:        f32,
+	fy:        f32,
+	sw:        f32,
+	sh:        f32,
+}
+
+#[derive(Default)]
+struct PlotChartProps {
+	view_box:    String,
+	grid:        String,
+	frame:       Option<(String, String, String, String)>,
+	layers:      Vec<ChartLayerProps>,
+	marks:       String,
+	cursor:      String,
+	ticks:       Vec<ChartTickProps>,
+	show_legend: bool,
+	legend:      Vec<ChartLegendProps>,
+	readout:     Option<ChartReadoutProps>,
+	hint:        String,
+}
+
+/// A span drag repaints just its overlay, not the chart's paths and axes.
+#[derive(Clone, Copy, PartialEq)]
+struct DragBand(Option<Rect>);
+
+fn watch_band(doc: &mut Document, root: NodeId) {
+	doc.watch_context::<DragBand>(root, |doc, root| {
+		let rect = doc.context::<DragBand>(root).and_then(|band| band.0);
+		doc.toggle_class(root, "on", rect.is_some());
+		if let Some(r) = rect {
+			doc.set_style(
+				root,
+				InlineStyle::new()
+					.with(P::Left, r.x.round())
+					.with(P::Top, r.y.round())
+					.with(P::Width, r.w.round())
+					.with(P::Height, r.h.round()),
+			);
+		}
+	});
+}
+
+struct PlotChart;
+
+impl RetainedComponent for PlotChart {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PlotChartProps;
+	type State = PlotChartProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-pl-chart");
+		doc.set_attr(root, "tabindex", "0");
+		doc.set_attr(root, "role", "img");
+		doc.set_attr(root, "aria-label", tr!("sqlite.plot.plot"));
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
+		let mut readout = NodeId::default();
+		let mut band = NodeId::default();
+		let (frame_on, fx, fy, fw, fh) = match &p.frame {
+			Some((x, y, w, h)) => {
+				(true, Some(x.clone()), Some(y.clone()), Some(w.clone()), Some(h.clone()))
+			},
+			None => (false, None, None, None, None),
+		};
+		ui!(patch doc, root =>
+			<div class="sq-pl-chart" tabindex="0" role="img" aria-label={tr!("sqlite.plot.plot")}>
+				<svg class="sq-pl-svg" aria-hidden="true" viewBox={(!p.view_box.is_empty()).then_some(p.view_box.as_str())}>
+					<path class="sq-pl-grid" d={p.grid.as_str()}/>
+					<rect class="sq-pl-frame" class:on={frame_on} x={fx} y={fy} width={fw} height={fh}/>
+					<g>
+						for layer in &p.layers, key = layer.series {
+							<g>
+								if !layer.bars.is_empty() {
+									<path class="sq-pl-bars" d={layer.bars.as_str()} stroke={layer.color.as_str()} fill={layer.color.as_str()}/>
+								}
+								if !layer.line.is_empty() {
+									<path class="sq-pl-line" d={layer.line.as_str()} stroke={layer.color.as_str()}/>
+								}
+								if !layer.points.is_empty() {
+									<path class="sq-pl-pts" d={layer.points.as_str()} stroke={layer.color.as_str()} fill={layer.filled.then_some(layer.color.as_str())}/>
+								}
+							</g>
+						}
+					</g>
+					<path class="sq-pl-marks" d={p.marks.as_str()}/>
+					<path class="sq-pl-cursor" d={p.cursor.as_str()}/>
+					<g class="sq-pl-ticks">
+						for (i, t) in p.ticks.iter().enumerate(), key = i {
+							<g transform={t.transform.clone()}>
+								<text class={t.class} text-anchor={t.anchor} x={t.x.clone()} y={t.y.clone()}>{t.text.clone()}</text>
+							</g>
+						}
+					</g>
+				</svg>
+				<div ref={&mut band} class="sq-pl-band"/>
+				<div class="sq-pl-legend" class:on={p.show_legend}>
+					for (i, lg) in p.legend.iter().enumerate(), key = i {
+						<span class="sq-pl-lg"><i class="sq-pl-dot" style={format!("--c:{}", lg.color)}/>{lg.label.as_str()}</span>
+					}
+				</div>
+				<div ref={&mut readout} class="sq-pl-readout" class:on={p.readout.is_some()} role="status">
+					if let Some(rd) = &p.readout {
+						<span class="sq-pl-rd">
+							<i class="sq-pl-dot" style={format!("--c:{}", rd.color)}/>
+							<b>{rd.series.clone()}</b>
+							<span>{rd.coords.clone()}</span>
+							<span class="sq-pl-rn">{rd.row_label.clone()}</span>
+						</span>
+					}
+				</div>
+				<div class="sq-pl-hint" class:on={!p.hint.is_empty()}>{p.hint.clone()}</div>
+			</div>
+		);
+		doc.memo::<DragBand, _>(band, (), watch_band);
+		if let Some(rd) = &p.readout {
+			let (px, py, fy, sw, sh) = (rd.px, rd.py, rd.fy, rd.sw, rd.sh);
+			doc.set_style(readout, "left:4px;top:4px");
+			doc.after_layout(readout, move |doc| {
+				let r = doc.local_rect(readout).raw();
+				let (rw, rh) = (r.w, r.h);
+				let left = (px + 12.0).min(sw - rw - 4.0).max(4.0);
+				let above = py - rh - 10.0;
+				let top = if above >= fy { above } else { py + 12.0 };
+				let top = top.min(sh - rh - 4.0).max(4.0);
+				let style = InlineStyle::new()
+					.with(P::Left, left.round())
+					.with(P::Top, top.round());
+				doc.set_style(readout, style);
+			});
+		}
+	}
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PlotColumnsProps {
+	columns:  Vec<Column>,
+	settings: PlotSettings,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PlotColumnRowProps {
+	index:       usize,
+	name:        String,
+	ty:          ColumnType,
+	is_x:        bool,
+	has_other_x: bool,
+	y1_on:       bool,
+	y1_color:    String,
+	y2_on:       bool,
+	y2_color:    String,
+}
+
+impl PlotColumnRowProps {
+	fn from_col(index: usize, col: &Column, settings: &PlotSettings, has_x: bool) -> Self {
+		let is_x = settings.x_axis == col.name;
+		let y1 = settings.y1.get(&col.name).filter(|s| s.active);
+		let y2 = settings.y2.get(&col.name).filter(|s| s.active);
+		Self {
+			index,
+			name: col.name.clone(),
+			ty: col.ty,
+			is_x,
+			has_other_x: has_x && !is_x,
+			y1_on: y1.is_some(),
+			y1_color: y1.map_or_default(|s| s.color.clone()),
+			y2_on: y2.is_some(),
+			y2_color: y2.map_or_default(|s| s.color.clone()),
+		}
+	}
+}
+
+struct PlotColumnRow;
+
+impl RetainedComponent for PlotColumnRow {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PlotColumnRowProps;
+	type State = PlotColumnRowProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-pl-row");
+		doc.set_attr(root, "role", "row");
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
+		let numeric = p.ty == ColumnType::Numeric;
+		let chip = Chip::<()>::default()
+			.class(format!("sq-pl-ty {}", type_code(p.ty)))
+			.label(p.ty.display_label());
+		let x_title = if p.has_other_x {
+			tr!("sqlite.plot.plot_against_name", name = stencil_i18n::Arg::display(&p.name))
+		} else {
+			tr!("sqlite.plot.x_axis_name", name = stencil_i18n::Arg::display(&p.name))
+		};
+		let n_x = p.name.clone();
+		let n_y1_t = p.name.clone();
+		let n_y1_c = p.name.clone();
+		let n_y2_t = p.name.clone();
+		let n_y2_c = p.name.clone();
+		ui!(patch doc, root =>
+			<div class="sq-pl-row" role="row" style={format!("--i:{}", p.index)}>
+				<span class="sq-pl-name" role="cell" title={p.name.clone()}>
+					<span class="sq-pl-n">{p.name.clone()}</span>
+					<Chip props={chip}/>
+				</span>
+				<span class="sq-pl-c" role="cell">
+					<button class="sq-pl-x" class:on={p.is_x} role="radio"
+						aria-checked={if p.is_x { "true" } else { "false" }}
+						aria-label={tr!("sqlite.plot.x_axis_name", name = stencil_i18n::Arg::display(&p.name))}
+						title={x_title}
+						on:click={PlotAct::SetX(n_x)}><span class="sq-pl-ring"/></button>
+				</span>
+				<span class="sq-pl-c" role="cell">
+					if numeric {
+						<span class="sq-pl-y" class:on={p.y1_on}
+							style={if p.y1_on { format!("--c:{}", p.y1_color) } else { String::new() }}>
+							<button class="sq-pl-tg" role="checkbox"
+								aria-checked={if p.y1_on { "true" } else { "false" }}
+								aria-label={format!("Y1: {}", p.name)}
+								title={tr!("sqlite.plot.plot_name_on_axis_name", name = stencil_i18n::Arg::display(&p.name), axis_name = stencil_i18n::Arg::display(&"Y1"))}
+								on:click={PlotAct::ToggleY(YAxis::Y1, n_y1_t)}><i:check/></button>
+							<button class="sq-pl-sw"
+								aria-label={tr!("sqlite.plot.name_color", name = stencil_i18n::Arg::display(&p.name))}
+								title={tr!("sqlite.plot.choose_an_axis_color")}
+								on:click={move |doc, ev| doc.emit(ev.current, PlotAct::PickColor(YAxis::Y1, n_y1_c.clone(), ev.current))}/>
+						</span>
+					}
+				</span>
+				<span class="sq-pl-c" role="cell">
+					if numeric {
+						<span class="sq-pl-y" class:on={p.y2_on}
+							style={if p.y2_on { format!("--c:{}", p.y2_color) } else { String::new() }}>
+							<button class="sq-pl-tg" role="checkbox"
+								aria-checked={if p.y2_on { "true" } else { "false" }}
+								aria-label={format!("Y2: {}", p.name)}
+								title={tr!("sqlite.plot.plot_name_on_axis_name", name = stencil_i18n::Arg::display(&p.name), axis_name = stencil_i18n::Arg::display(&"Y2"))}
+								on:click={PlotAct::ToggleY(YAxis::Y2, n_y2_t)}><i:check/></button>
+							<button class="sq-pl-sw"
+								aria-label={tr!("sqlite.plot.name_color", name = stencil_i18n::Arg::display(&p.name))}
+								title={tr!("sqlite.plot.choose_an_axis_color")}
+								on:click={move |doc, ev| doc.emit(ev.current, PlotAct::PickColor(YAxis::Y2, n_y2_c.clone(), ev.current))}/>
+						</span>
+					}
+				</span>
+			</div>
+		);
+	}
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PlotPaneProps {
+	phone:         bool,
+	has_columns:   bool,
+	empty_title:   String,
+	empty_body:    String,
+	caption:       String,
+	caption_title: String,
+	partial:       bool,
+	load_title:    String,
+	bars:          bool,
+	line:          LineStyle,
+	shape:         PointShape,
+	columns_props: PlotColumnsProps,
+}
+
+struct PlotPaneState {
+	props: PlotPaneProps,
+	chart: NodeId,
+	page:  phone::Page,
+}
+
+struct PlotPane;
+
+impl RetainedComponent for PlotPane {
+	type Action = PlotAct;
+	type Props<'a> = PlotPaneProps;
+	type State = PlotPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Section);
+		doc.add_class(root, "sq-sheet-pane");
+		doc.add_class(root, "sq-plot");
+		doc.set_attr(root, "aria-label", tr!("sqlite.plot.plot"));
+		doc.append(parent, root);
+		let chart = doc.mount_component::<PlotChart>(root, PlotChartProps::default());
+		let page = phone::mount(doc, root);
+		(root, PlotPaneState { props, chart, page })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let p = &state.props;
+		let line_opts: Vec<SelectOption<String>> = LineStyle::ALL
+			.iter()
+			.enumerate()
+			.map(|(i, s)| SelectOption::new(i.to_string(), display_line_label(*s)))
+			.collect();
+		let line_idx = LineStyle::ALL
+			.iter()
+			.position(|&s| s == p.line)
+			.unwrap_or(1);
+		let line_sel = Select::default()
+			.options(line_opts)
+			.value(line_idx.to_string())
+			.label(tr!("sqlite.plot.line_type"))
+			.sm(true)
+			.disabled(p.bars);
+		let shape_opts: Vec<SelectOption<String>> = PointShape::CHOICES
+			.iter()
+			.enumerate()
+			.map(|(i, s)| SelectOption::new(i.to_string(), display_shape_label(*s)))
+			.collect();
+		let shape_idx = PointShape::CHOICES
+			.iter()
+			.position(|&s| s == p.shape)
+			.unwrap_or(0);
+		let shape_sel = Select::default()
+			.options(shape_opts)
+			.value(shape_idx.to_string())
+			.label(tr!("sqlite.plot.point_shape"))
+			.sm(true)
+			.disabled(p.bars);
+		let cols = &p.columns_props.columns;
+		let settings = &p.columns_props.settings;
+		let has_x = cols.iter().any(|c| c.name == settings.x_axis);
+		let mut list = NodeId::default();
+		let load_dis = (!p.partial).then_some("");
+		let mut line = NodeId::default();
+		let mut shape = NodeId::default();
+		ui!(patch doc, root =>
+			<section class="sq-sheet-pane sq-plot" aria-label={tr!("sqlite.plot.plot")}>
+				<div class="sq-empty" class:off={p.has_columns}>
+					<span class="sq-ring"><i:chart/></span>
+					<div class="sq-empty-t">{p.empty_title.clone()}</div>
+					<div class="sq-empty-s">{p.empty_body.clone()}</div>
+				</div>
+				<div class="sq-pl" class:on={p.has_columns}>
+					<div class="sq-pl-head">
+						<span class="sq-pl-cap" title={p.caption_title.clone()}>{p.caption.clone()}</span>
+						<span class="sq-sp"/>
+						<button class="btn sm quiet sq-pl-load" class:warn={p.partial}
+							disabled={load_dis} title={p.load_title.clone()}
+							on:click={PlotAct::LoadAll}><i:download/>{tr!("sqlite.plot.load_all")}</button>
+						<button class="icon-btn sq-hb" aria-label={tr!("sqlite.plot.save_plot")}
+							title={tr!("sqlite.plot.save_plot_as_png_jpg_pdf_bmp")}
+							on:click={PlotAct::AskSave}><i:save/></button>
+						<button class="icon-btn sq-hb" aria-label={tr!("sqlite.plot.plot_options")}
+							title={tr!("sqlite.plot.plot_options")}
+							on:click={move |doc, ev| doc.emit(ev.current, PlotAct::OptionsMenu(ev.current))}><i:more/></button>
+					</div>
+					{(!p.phone).then_some(state.chart)}
+					<div class="sq-pl-opts">
+						<Select ref={&mut line} props={line_sel}
+							on:action={move |doc, node, act: &SelectAction| {
+								let SelectAction::Change(v) = act;
+								if let Ok(idx) = v.parse::<usize>()
+									&& let Some(&s) = LineStyle::ALL.get(idx)
+								{
+									doc.emit(node, PlotAct::SetLine(s));
+								}
+								true
+							}}/>
+						<Select ref={&mut shape} props={shape_sel}
+							on:action={move |doc, node, act: &SelectAction| {
+								let SelectAction::Change(v) = act;
+								if let Ok(idx) = v.parse::<usize>()
+									&& let Some(&s) = PointShape::CHOICES.get(idx)
+								{
+									doc.emit(node, PlotAct::SetShape(s));
+								}
+								true
+							}}/>
+					</div>
+					<div class="sq-pl-cols" role="table" aria-label={tr!("sqlite.plot.plot_columns")}>
+						<div class="sq-pl-row hd" role="row">
+							<span class="sq-pl-name" role="columnheader">{tr!("sqlite.plot.column")}</span>
+							<span class="sq-pl-c" role="columnheader">"X"</span>
+							<span class="sq-pl-c" role="columnheader">"Y1"</span>
+							<span class="sq-pl-c" role="columnheader">"Y2"</span>
+						</div>
+						<div ref={&mut list} class="sq-pl-list" role="radiogroup" aria-label={tr!("sqlite.plot.x_axis")}>
+							for (i, col) in cols.iter().enumerate(), key = col.index {
+								<PlotColumnRow props={PlotColumnRowProps::from_col(i, col, settings, has_x)}/>
+							}
+						</div>
+					</div>
+				</div>
+				{state.page.root}
+			</section>
+		);
+		doc.memo::<PlotColumnRow, _>(list, (), |doc, list| {
+			stencil_kit::focus::roving(doc, list, stencil_kit::focus::Axis::Column);
+		});
+		doc.set_attr(line, "title", tr!("sqlite.plot.line_type_how_points_connect"));
+		doc.set_attr(shape, "title", tr!("sqlite.plot.point_shape_the_marker_at_each_point"));
+	}
+}
+
 /// The Plot sheet.
 pub struct PlotView {
-	/// `.sq-sheet-pane.sq-plot`.
+	/// `.sq-sheet-pane.sq-plot` (`PlotPane`).
 	pub root:  NodeId,
 	/// The block.
 	id:        u64,
-	/// The empty state.
-	empty:     NodeId,
-	/// Its text.
-	empty_t:   NodeId,
-	/// Its detail.
-	empty_s:   NodeId,
-	/// Everything else.
-	main:      NodeId,
-	/// The source line.
-	caption:   NodeId,
-	/// Load all.
-	load:      NodeId,
-	/// The chart box.
-	chart:     NodeId,
-	/// Its `<svg>`.
-	svg:       NodeId,
-	/// The grid.
-	grid:      NodeId,
-	/// The frame.
-	frame:     NodeId,
-	/// The series' paths.
-	layers:    NodeId,
-	/// Selected points.
-	marks:     NodeId,
-	/// The hovered point.
-	cursor:    NodeId,
-	/// Tick and axis labels.
-	ticks:     NodeId,
-	/// The ⇧-drag span.
-	band:      NodeId,
-	/// The legend.
-	legend:    NodeId,
-	/// The hover readout.
-	readout:   NodeId,
-	/// The note over an empty chart.
-	hint:      NodeId,
-	/// Line type.
-	line_sel:  SelectHandle<Tern, LineStyle>,
-	/// Point shape.
-	shape_sel: SelectHandle<Tern, PointShape>,
-	/// The column rows.
-	list:      NodeId,
 	/// What the plot shows now.
 	origin:    Option<Origin>,
 	/// The settings in force.
@@ -241,10 +664,6 @@ pub struct PlotView {
 	built_seq: u64,
 	/// The last build's inputs.
 	built:     Option<Built>,
-	/// The last draw's inputs.
-	drawn:     Option<Drawn>,
-	/// The column list's inputs.
-	listed:    Option<(Vec<Column>, PlotSettings)>,
 	/// The laid-out chart.
 	scene:     Option<Scene>,
 	/// Zoom and pan.
@@ -269,9 +688,20 @@ pub struct PlotView {
 	phone:     phone::Phone,
 }
 
+impl PlotView {
+	fn parts<'a>(&self, doc: &'a Document) -> &'a PlotPaneState {
+		doc.component_state::<PlotPane>(self.root)
+			.expect("mounted plot")
+	}
+}
+
 /// What block `id`'s plot page plots, for Back: the table's name.
 pub fn phone_source(app: &Tern, id: u64) -> String {
-	match app.stage.sqlite(id).and_then(|v| v.plot.origin.as_ref()) {
+	match app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.plot.origin.as_ref())
+	{
 		Some(Origin::Table(t)) => t.name.clone(),
 		_ => tr!("sqlite.plot.results").into_owned(),
 	}
@@ -284,133 +714,78 @@ pub fn phone_readout(app: &mut Tern, id: u64, row: Option<usize>) {
 }
 
 /// Mounts block `id`'s Plot sheet into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
-	let r = ui!(ui, parent =>
-		<section class="sq-sheet-pane sq-plot" aria-label={tr!("sqlite.plot.plot")}>
-			<div ref=empty class="sq-empty"/>
-			<div ref=main class="sq-pl">
-				<div class="sq-pl-head">
-					<span ref=caption class="sq-pl-cap"/>
-					<span class="sq-sp"/>
-					<button ref=load class="btn sm quiet sq-pl-load"
-						on:click={move |app: &mut Tern, _| load_all(app, id)}><i:download/>{tr!("sqlite.plot.load_all")}</button>
-					<button ref=save class="icon-btn sq-hb" aria-label={tr!("sqlite.plot.save_plot")} title={tr!("sqlite.plot.save_plot_as_png_jpg_pdf_bmp")}
-						on:click={move |app: &mut Tern, _| ask_save(app, id)}><i:save/></button>
-					<button class="icon-btn sq-hb" aria-label={tr!("sqlite.plot.plot_options")} title={tr!("sqlite.plot.plot_options")}
-						on:click={move |app: &mut Tern, ev| options_menu(app, id, ev)}><i:more/></button>
-				</div>
-				<div ref=chart class="sq-pl-chart" tabindex="0" role="img" aria-label={tr!("sqlite.plot.plot")}
-					on:pointerdown={move |app: &mut Tern, ev| down(app, id, ev)}
-					on:pointermove={move |app: &mut Tern, ev| moved(app, id, ev)}
-					on:pointerup={move |app: &mut Tern, ev| up(app, id, ev)}
-					on:pointerleave={move |app: &mut Tern, _| left(app, id)}
-					on:wheel={move |app: &mut Tern, ev| wheel(app, id, ev)}
-					on:dblclick={move |app: &mut Tern, _| reset_view(app, id)}>
-					<svg ref=svg class="sq-pl-svg" aria-hidden="true">
-						<path ref=grid class="sq-pl-grid"/>
-						<rect ref=frame class="sq-pl-frame"/>
-						<g ref=layers/>
-						<path ref=marks class="sq-pl-marks"/>
-						<path ref=cursor class="sq-pl-cursor"/>
-						<g ref=ticks class="sq-pl-ticks"/>
-					</svg>
-					<div ref=band class="sq-pl-band"/>
-					<div ref=legend class="sq-pl-legend"/>
-					<div ref=readout class="sq-pl-readout" role="status"/>
-					<div ref=hint class="sq-pl-hint"/>
-				</div>
-				<div ref=opts class="sq-pl-opts"/>
-				<div class="sq-pl-cols" role="table" aria-label={tr!("sqlite.plot.plot_columns")}>
-					<div class="sq-pl-row hd" role="row">
-						<span class="sq-pl-name" role="columnheader">{tr!("sqlite.plot.column")}</span>
-						<span class="sq-pl-c" role="columnheader">"X"</span>
-						<span class="sq-pl-c" role="columnheader">"Y1"</span>
-						<span class="sq-pl-c" role="columnheader">"Y2"</span>
-					</div>
-					<div ref=list class="sq-pl-list"/>
-				</div>
-			</div>
-		</section>
-	);
-	Empty::<Tern>::default()
-		.icon(Icon::Chart)
-		.title(tr!("sqlite.plot.nothing_to_plot"))
-		.body(tr!("sqlite.plot.browse_a_table_or_run_a_query"))
-		.skin(stencil_kit::EmptySkin {
-			root: "sq-empty",
-			icon: "sq-ring",
-			title: "sq-empty-t",
-			body: "sq-empty-s",
-			..Default::default()
-		})
-		.mount_into(ui, r.empty);
-	let empty_t = ui
-		.children(r.empty)
-		.iter()
-		.copied()
-		.find(|&node| ui.has_class(node, "sq-empty-t"))
-		.expect("empty title");
-	let empty_s = ui
-		.children(r.empty)
-		.iter()
-		.copied()
-		.find(|&node| ui.has_class(node, "sq-empty-s"))
-		.expect("empty body");
-	let line_sel = Select::default()
-		.options(
-			LineStyle::ALL
-				.iter()
-				.map(|s| SelectOption::new(*s, display_line_label(*s)))
-				.collect(),
-		)
-		.value(LineStyle::Line)
-		.label(tr!("sqlite.plot.line_type"))
-		.sm(true)
-		.on_change(move |app: &mut Tern, style: &LineStyle| set_line(app, id, *style))
-		.mount(ui, r.opts);
-	let shape_sel = Select::default()
-		.options(
-			PointShape::CHOICES
-				.iter()
-				.map(|s| SelectOption::new(*s, display_shape_label(*s)))
-				.collect(),
-		)
-		.value(PointShape::Disc)
-		.label(tr!("sqlite.plot.point_shape"))
-		.sm(true)
-		.on_change(move |app: &mut Tern, shape: &PointShape| set_shape(app, id, *shape))
-		.mount(ui, r.opts);
-	ui.set_attr(line_sel.root(), "title", tr!("sqlite.plot.line_type_how_points_connect"));
-	ui.set_attr(shape_sel.root(), "title", tr!("sqlite.plot.point_shape_the_marker_at_each_point"));
-	// The X choices are one radio group: one Tab stop, ↑↓ choose.
-	ui.set_attr(r.list, "role", "radiogroup");
-	ui.set_attr(r.list, "aria-label", tr!("sqlite.plot.x_axis"));
-	stencil_kit::focus::roving(ui, r.list, stencil_kit::focus::Axis::Column);
-	let phone = phone::mount(ui, r.root, id);
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> PlotView {
+	let props = PlotPaneProps {
+		empty_title: tr!("sqlite.plot.nothing_to_plot").into_owned(),
+		empty_body: tr!("sqlite.plot.browse_a_table_or_run_a_query").into_owned(),
+		line: LineStyle::Line,
+		shape: PointShape::Disc,
+		..PlotPaneProps::default()
+	};
+	let root = ui.mount_component::<PlotPane>(parent, props);
+	let pane = ui.component_state::<PlotPane>(root).expect("mounted plot");
+	let (chart, page) = (pane.chart, pane.page);
+	phone::wire(ui, page, id);
+	ui.on_action(root, move |doc, act: &PlotAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			PlotAct::LoadAll => load_all(app, id),
+			PlotAct::AskSave => ask_save(app, id),
+			PlotAct::OptionsMenu(anchor) => {
+				let items = menu_items(app, id);
+				crate::view::menus::toggle_below(app, anchor, items);
+			},
+			PlotAct::SetLine(style) => set_line(app, id, style),
+			PlotAct::SetShape(shape) => set_shape(app, id, shape),
+			PlotAct::SetX(name) => set_x(app, id, &name),
+			PlotAct::ToggleY(axis, name) => toggle_y(app, id, axis, &name),
+			PlotAct::PickColor(axis, name, anchor) => pick_color(app, id, axis, &name, anchor),
+		});
+		true
+	});
+	ui.on(chart, EventKind::PointerDown, move |doc, ev| {
+		let (btn, x, y, shift) = (ev.button, ev.x, ev.y, ev.mods.shift);
+		if btn == PointerButton::Secondary {
+			ev.prevent();
+			ev.stop();
+			crate::view::defer(doc, move |app| context_at(app, id, x, y));
+		} else if btn == PointerButton::Primary {
+			doc.focus(chart);
+			doc.set_pointer_capture(chart);
+			ev.prevent();
+			crate::view::defer(doc, move |app| down_at(app, id, x, y, shift));
+		}
+	});
+	ui.on(chart, EventKind::PointerMove, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| moved_at(app, id, x, y));
+	});
+	ui.on(chart, EventKind::PointerUp, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| up_at(app, id, x, y));
+	});
+	ui.on(chart, EventKind::PointerLeave, move |doc, _| {
+		crate::view::defer(doc, move |app| left(app, id));
+	});
+	ui.on(chart, EventKind::Wheel, move |doc, ev| {
+		let (x, y, delta, alt, shift) = (ev.x, ev.y, ev.delta, ev.mods.alt, ev.mods.shift);
+		ev.prevent();
+		crate::view::defer(doc, move |app| wheel_at(app, id, x, y, delta, alt, shift));
+	});
+	ui.on(chart, EventKind::DblClick, move |doc, _| {
+		crate::view::defer(doc, move |app| reset_view(app, id));
+	});
+	ui.on(chart, EventKind::PointerCancel, move |doc, _| {
+		doc.provide(chart, DragBand(None));
+		crate::view::defer(doc, move |app| {
+			if let Some(view) = app.stage.registered_mut::<SqliteView>(id) {
+				view.plot.drag = None;
+			}
+		});
+	});
 	PlotView {
-		root: r.root,
+		root,
 		id,
-		empty: r.empty,
-		empty_t,
-		empty_s,
-		main: r.main,
-		caption: r.caption,
-		load: r.load,
-		chart: r.chart,
-		svg: r.svg,
-		grid: r.grid,
-		frame: r.frame,
-		layers: r.layers,
-		marks: r.marks,
-		cursor: r.cursor,
-		ticks: r.ticks,
-		band: r.band,
-		legend: r.legend,
-		readout: r.readout,
-		hint: r.hint,
-		line_sel,
-		shape_sel,
-		list: r.list,
 		origin: None,
 		settings: PlotSettings::default(),
 		results: PlotSettings::default(),
@@ -419,8 +794,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 		rows: Vec::new(),
 		built_seq: 0,
 		built: None,
-		drawn: None,
-		listed: None,
 		scene: None,
 		zoom: Zoom::default(),
 		size: Size::ZERO,
@@ -431,7 +804,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 		picker: None,
 		line: LineStyle::Line,
 		shape: PointShape::Disc,
-		phone,
+		phone: phone::Phone::default(),
 	}
 }
 
@@ -501,13 +874,13 @@ fn display_shape_label(shape: PointShape) -> std::borrow::Cow<'static, str> {
 	}
 }
 
-/// The feed of the grid block `view` plots: the results while Execute SQL
-/// shows, else the browsed table.
-fn feed(view: &SqliteView, area: Area) -> Option<Feed<'_>> {
+/// Reads the feed of the grid block `view` plots with `f`: the results
+/// while Execute SQL shows, else the browsed table.
+fn read_feed<R>(view: &SqliteView, area: Area, f: impl FnOnce(&Feed<'_>) -> R) -> Option<R> {
 	if area == Area::Execute {
-		super::execute::plot_feed(view)
+		super::execute::plot_feed(view, f)
 	} else {
-		super::browse::plot_feed(view)
+		super::browse::plot_feed(view, f)
 	}
 }
 
@@ -606,13 +979,13 @@ fn build(
 
 /// Brings the sheet up to date with the view and its block.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
 	// Read the feed while the view is borrowed whole, then apply.
-	let read = feed(view, block.area).map(|f| {
+	let read = read_feed(view, block.area, |f| {
 		let origin = f
 			.table
 			.map_or(Origin::Results, |t| Origin::Table(t.clone()));
@@ -620,29 +993,39 @@ pub fn sync(
 		let wanted = settings_of(plot, block, &origin);
 		let key = Built {
 			origin:   origin.clone(),
+			source:   f.source,
 			seq:      f.seq,
 			settings: wanted.clone(),
 			null:     settings.null_text.clone(),
 		};
-		let loaded = (f.rows.each().count(), f.total);
 		if plot.built.as_ref() == Some(&key) {
-			return (origin, key, loaded, None);
+			return (origin, key, (plot.loaded.0, f.total), None);
 		}
-		let cols = columns(&f);
-		let built = build(&f, &cols, &wanted, &settings.null_text);
+		let loaded = (f.rows.each().count(), f.total);
+		let cols = columns(f);
+		let built = build(f, &cols, &wanted, &settings.null_text);
 		(origin, key, loaded, Some((cols, built)))
 	});
 	let plot = &mut view.plot;
 	match read {
 		None => {
 			plot.origin = None;
-			plot.built = None;
+			if plot.built.take().is_some() {
+				plot.built_seq += 1;
+			}
+			plot.loaded = (0, None);
 			plot.data = None;
+			plot.hover = None;
 			plot.columns.clear();
 			plot.rows.clear();
 		},
 		Some((origin, key, loaded, fresh)) => {
-			if plot.origin.as_ref() != Some(&origin) {
+			if plot.origin.as_ref() != Some(&origin)
+				|| plot
+					.built
+					.as_ref()
+					.is_some_and(|prior| prior.source != key.source)
+			{
 				tracing::debug!(
 					block = plot.id,
 					results = origin == Origin::Results,
@@ -650,6 +1033,11 @@ pub fn sync(
 				);
 				plot.zoom = Zoom::default();
 				plot.hover = None;
+				plot.phone.held = None;
+				if plot.drag.take().is_some() {
+					let chart = plot.parts(ui).chart;
+					ui.provide(chart, DragBand(None));
+				}
 			}
 			plot.loaded = loaded;
 			plot.settings = key.settings.clone();
@@ -669,13 +1057,23 @@ pub fn sync(
 			plot.origin = Some(origin);
 		},
 	}
-	// The persisted choices, unless a plotted series has its own (`show`).
-	plot.line = default_line(settings);
-	plot.shape = default_shape(settings);
-	show(ui, plot);
-	if super::phone_query::on(ui) {
-		phone::sync(ui, plot);
-	}
+	// Follow an active series, or the user's defaults for the next one.
+	(plot.line, plot.shape) = plot
+		.settings
+		.y1
+		.values()
+		.chain(plot.settings.y2.values())
+		.find(|s| s.active)
+		.map_or_else(
+			|| (default_line(settings), default_shape(settings)),
+			|s| (s.line_style, s.point_shape),
+		);
+	let phone = super::phone_query::on(ui);
+	let chrome =
+		(plot.built_seq, plot.loaded, plot.line, plot.shape, phone, stencil_i18n::revision());
+	ui.memo::<PlotPane, _>(plot.root, chrome, |ui, _| show(ui, plot, phone));
+	phone::sync(ui, plot, phone);
+	draw(ui, plot);
 }
 
 /// The line type new series get (DB4S `PlotDock/lineType`).
@@ -698,13 +1096,14 @@ fn default_shape(settings: &SqliteSettings) -> PointShape {
 /// whether frames are needed.
 pub fn tick(app: &mut Tern, id: u64) -> bool {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	if !ui.has_class(view.plot.root, "on") || view.plot.data.is_none() {
 		return false;
 	}
-	let size = chart_size(ui, view.plot.chart);
+	let chart = view.plot.parts(ui).chart;
+	let size = chart_size(ui, chart);
 	if (size.w - view.plot.size.w).abs() >= 1.0 || (size.h - view.plot.size.h).abs() >= 1.0 {
 		draw(ui, &mut view.plot);
 		return true;
@@ -713,10 +1112,8 @@ pub fn tick(app: &mut Tern, id: u64) -> bool {
 }
 
 /// The sheet's chrome, list and chart for its state.
-fn show(ui: &mut Ui<Tern>, plot: &mut PlotView) {
+fn show(ui: &mut Document, plot: &mut PlotView, phone: bool) {
 	let has_columns = !plot.columns.is_empty();
-	ui.toggle_class(plot.empty, "off", has_columns);
-	ui.toggle_class(plot.main, "on", has_columns);
 	if !has_columns {
 		let (t, s) = match plot.origin {
 			None => {
@@ -727,8 +1124,15 @@ fn show(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 				tr!("sqlite.plot.the_table_or_result_is_empty_there"),
 			),
 		};
-		ui.set_text(plot.empty_t, &t);
-		ui.set_text(plot.empty_s, &s);
+		ui.patch_component::<PlotPane>(plot.root, PlotPaneProps {
+			phone,
+			has_columns: false,
+			empty_title: t.into_owned(),
+			empty_body: s.into_owned(),
+			line: plot.line,
+			shape: plot.shape,
+			..PlotPaneProps::default()
+		});
 		return;
 	}
 	// Caption: the source and the rows.
@@ -745,120 +1149,38 @@ fn show(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 		),
 		_ => tr!("sqlite.plot.loaded_row_value", loaded = loaded),
 	};
-	ui.set_text(plot.caption, &format!("{source} · {rows}"));
-	ui.set_attr(
-		plot.caption,
-		"title",
-		tr!(
-			"sqlite.plot.source_plotting_rows",
-			source = stencil_i18n::Arg::display(&(source)),
-			rows = stencil_i18n::Arg::display(&(rows))
-		),
+	let caption = format!("{source} · {rows}");
+	let caption_title = tr!(
+		"sqlite.plot.source_plotting_rows",
+		source = stencil_i18n::Arg::display(&(source)),
+		rows = stencil_i18n::Arg::display(&(rows))
 	);
 	let partial = total.is_some_and(|t| t > loaded);
-	ui.toggle_class(plot.load, "warn", partial);
-	ui.set_attr(
-		plot.load,
-		"title",
-		if partial {
-			tr!("sqlite.plot.load_all_data_and_redraw_plot_warning")
-		} else {
-			tr!("sqlite.plot.load_all_data_and_redraw_plot")
-		},
-	);
-	if partial {
-		ui.remove_attr(plot.load, "disabled");
+	let load_title = if partial {
+		tr!("sqlite.plot.load_all_data_and_redraw_plot_warning")
 	} else {
-		ui.set_attr(plot.load, "disabled", "");
+		tr!("sqlite.plot.load_all_data_and_redraw_plot")
 	}
+	.into_owned();
 	// The combos follow the series; bars take neither.
 	let bars = plot.data.as_ref().is_some_and(Data::bars);
-	plot.line_sel.set_disabled(ui, bars);
-	plot.shape_sel.set_disabled(ui, bars);
-	if let Some(s) = plot
-		.settings
-		.y1
-		.values()
-		.chain(plot.settings.y2.values())
-		.find(|s| s.active)
-	{
-		plot.line = s.line_style;
-		plot.shape = s.point_shape;
-	}
-	plot.line_sel.set_value(ui, Some(plot.line));
-	plot.shape_sel.set_value(ui, Some(plot.shape));
-	list(ui, plot);
-	draw(ui, plot);
-}
-
-/// The column rows: name and type, the X radio, the Y1 and Y2 boxes with
-/// their colors.
-fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
-	let key = (plot.columns.clone(), plot.settings.clone());
-	if plot.listed.as_ref() == Some(&key) {
-		return;
-	}
-	plot.listed = Some(key);
-	let id = plot.id;
-	let had_focus = super::tabs_focused(ui, plot.list);
-	ui.clear_children(plot.list);
-	let x_type = plot
-		.columns
-		.iter()
-		.find(|c| c.name == plot.settings.x_axis)
-		.map(|c| c.ty);
-	for (i, col) in plot.columns.iter().enumerate() {
-		let name = col.name.clone();
-		let is_x = plot.settings.x_axis == col.name;
-		let numeric = col.ty == ColumnType::Numeric;
-		let row = ui!(ui, plot.list =>
-			<div class="sq-pl-row" role="row" style={InlineStyle::new().with_var("--i", i)}>
-				<span ref=name class="sq-pl-name" role="cell" title={col.name.clone()}>
-					<span class="sq-pl-n">{col.name.clone()}</span>
-				</span>
-				<span ref=x class="sq-pl-c" role="cell"/>
-				<span ref=y1 class="sq-pl-c" role="cell"/>
-				<span ref=y2 class="sq-pl-c" role="cell"/>
-			</div>
-		);
-		let ty = Chip::default()
-			.class("sq-pl-ty")
-			.label(col.ty.display_label())
-			.mount(ui, row.name);
-		ui.add_class(ty.root, type_code(col.ty));
-		let n = name.clone();
-		ui!(ui, row.x =>
-			<button class="sq-pl-x" class:on={is_x} role="radio" aria-checked={if is_x { "true" } else { "false" }}
-				aria-label={tr!("sqlite.plot.x_axis_name", name = stencil_i18n::Arg::display(&(name)))}
-				title={if x_type.is_some() && !is_x { tr!("sqlite.plot.plot_against_name", name = stencil_i18n::Arg::display(&(name))) } else { tr!("sqlite.plot.x_axis_name", name = stencil_i18n::Arg::display(&(name))) }}
-				on:click={move |app: &mut Tern, _| set_x(app, id, &n)}><span class="sq-pl-ring"/></button>
-		);
-		for (cell, axis, map) in
-			[(row.y1, YAxis::Y1, &plot.settings.y1), (row.y2, YAxis::Y2, &plot.settings.y2)]
-		{
-			if !numeric {
-				continue;
-			}
-			let series = map.get(&col.name).filter(|s| s.active);
-			let on = series.is_some();
-			let color = series.map_or_default(|s| s.color.clone());
-			let axis_name = if axis == YAxis::Y1 { "Y1" } else { "Y2" };
-			let (n1, n2) = (name.clone(), name.clone());
-			let r = ui!(ui, cell =>
-				<span class="sq-pl-y" class:on={on}>
-					<button class="sq-pl-tg" role="checkbox" aria-checked={if on { "true" } else { "false" }}
-						aria-label={format!("{axis_name}: {name}")} title={tr!("sqlite.plot.plot_name_on_axis_name", name = stencil_i18n::Arg::display(&(name)), axis_name = stencil_i18n::Arg::display(&(axis_name)))}
-						on:click={move |app: &mut Tern, _| toggle_y(app, id, axis, &n1)}><i:check/></button>
-					<button class="sq-pl-sw" aria-label={tr!("sqlite.plot.name_color", name = stencil_i18n::Arg::display(&(name)))} title={tr!("sqlite.plot.choose_an_axis_color")}
-						on:click={move |app: &mut Tern, ev| pick_color(app, id, axis, &n2, ev.current)}/>
-				</span>
-			);
-			if on {
-				ui.style(r.root).var("--c", &color);
-			}
-		}
-	}
-	super::tabs_rebuilt(ui, plot.list, had_focus);
+	ui.patch_component::<PlotPane>(plot.root, PlotPaneProps {
+		phone,
+		has_columns: true,
+		empty_title: String::new(),
+		empty_body: String::new(),
+		caption,
+		caption_title,
+		partial,
+		load_title,
+		bars,
+		line: plot.line,
+		shape: plot.shape,
+		columns_props: PlotColumnsProps {
+			columns:  plot.columns.clone(),
+			settings: plot.settings.clone(),
+		},
+	});
 }
 
 /// A column type's chip class (beside `.sq-pl-ty`).
@@ -874,139 +1196,112 @@ const fn type_code(ty: ColumnType) -> &'static str {
 /// (`--tn-zoom`), so window px over the chart's zoom. The chart lays out in
 /// these px and the `<svg>`'s `viewBox` maps them onto the box, so its
 /// ticks, titles and marks scale with the sheet.
-fn chart_size(ui: &mut Ui<Tern>, chart: NodeId) -> Size {
+fn chart_size(ui: &mut Document, chart: NodeId) -> Size {
 	let size = ui.box_size(chart);
 	ui.zoom_of(chart).local_size(size)
 }
 
 /// Lays the chart out and puts it in the `<svg>` when anything it shows
 /// changed.
-fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
+fn draw(ui: &mut Document, plot: &mut PlotView) {
 	let _span = tracing::trace_span!("plot_draw").entered();
-	let size = chart_size(ui, plot.chart);
+	let chart = plot.parts(ui).chart;
+	let size = chart_size(ui, chart);
 	plot.size = size;
 	let options = options(&plot.settings);
 	let key = Drawn {
 		built: plot.built_seq,
-		size: [size.w as i32, size.h as i32],
+		size,
+		locale: stencil_i18n::revision(),
 		zoom: plot.zoom,
 		options,
 		selected: plot.selected.clone(),
 		hover: plot.hover,
 	};
-	if plot.drawn.as_ref() == Some(&key) {
-		return;
-	}
-	plot.drawn = Some(key);
-	ui.clear_children(plot.layers);
-	ui.clear_children(plot.ticks);
-	ui.clear_children(plot.legend);
+	ui.memo::<PlotChart, _>(chart, key, |ui, chart| {
+		draw_scene(ui, chart, plot, options, size);
+	});
+}
+
+fn draw_scene(ui: &mut Document, chart: NodeId, plot: &mut PlotView, options: Options, size: Size) {
 	let hint = match (&plot.data, plot.settings.x_axis.is_empty()) {
-		(None, true) => tr!("sqlite.plot.choose_the_x_column_below"),
-		(None, false) => tr!("sqlite.plot.its_x_column_is_gone_choose_another"),
-		(Some(d), _) if d.series.is_empty() => tr!("sqlite.plot.choose_a_y1_or_y2_column_below"),
-		_ => std::borrow::Cow::Borrowed(""),
+		(None, true) => tr!("sqlite.plot.choose_the_x_column_below").into_owned(),
+		(None, false) => tr!("sqlite.plot.its_x_column_is_gone_choose_another").into_owned(),
+		(Some(d), _) if d.series.is_empty() => {
+			tr!("sqlite.plot.choose_a_y1_or_y2_column_below").into_owned()
+		},
+		_ => String::new(),
 	};
-	ui.set_text(plot.hint, &hint);
-	ui.toggle_class(plot.hint, "on", !hint.is_empty());
 	let Some(data) = plot
 		.data
 		.as_ref()
 		.filter(|_| size.w > 40.0 && size.h > 40.0)
 	else {
 		plot.scene = None;
-		for node in [plot.grid, plot.marks, plot.cursor] {
-			ui.set_attr(node, "d", "");
-		}
-		ui.toggle_class(plot.frame, "on", false);
-		ui.toggle_class(plot.readout, "on", false);
+		ui.patch_component::<PlotChart>(chart, PlotChartProps { hint, ..PlotChartProps::default() });
 		return;
 	};
 	let scene = chart::scene(data, options, plot.zoom, size);
-	ui.set_attr(plot.svg, "viewBox", format!("0 0 {:.0} {:.0}", size.w, size.h));
-	ui.set_attr(plot.grid, "d", scene.grid.clone());
 	let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
-	for (k, v) in [("x", fx), ("y", fy), ("width", fw), ("height", fh)] {
-		ui.set_attr(plot.frame, k, format!("{v:.1}"));
-	}
-	ui.toggle_class(plot.frame, "on", true);
-	for layer in &scene.layers {
-		let g = ui.create(Tag::SvgElement(SvgElement::G));
-		ui.append(plot.layers, g);
-		ui.style(g).var("--c", &layer.color);
-		for (d, class) in
-			[(&layer.bars, "sq-pl-bars"), (&layer.line, "sq-pl-line"), (&layer.points, "sq-pl-pts")]
-		{
-			if d.is_empty() {
-				continue;
-			}
-			let path = ui.create(Tag::SvgElement(SvgElement::Path));
-			ui.add_class(path, class);
-			ui.set_attr(path, "d", d.clone());
-			ui.set_attr(path, "stroke", layer.color.clone());
-			if class == "sq-pl-bars" || (class == "sq-pl-pts" && layer.filled) {
-				ui.set_attr(path, "fill", layer.color.clone());
-			}
-			ui.append(g, path);
-		}
-	}
+	let layers = scene
+		.layers
+		.iter()
+		.map(|layer| ChartLayerProps {
+			series: layer.series,
+			color:  layer.color.clone(),
+			bars:   layer.bars.clone(),
+			line:   layer.line.clone(),
+			points: layer.points.clone(),
+			filled: layer.filled,
+		})
+		.collect();
 	// Ticks and titles.
 	let base = fy + fh;
-	let text = |ui: &mut Ui<Tern>,
-	            parent: NodeId,
-	            x: f32,
-	            y: f32,
-	            anchor: &str,
-	            rotate: Option<f32>,
-	            s: &str,
-	            class: &str| {
-		let g = ui.create(Tag::SvgElement(SvgElement::G));
-		ui.append(parent, g);
-		let t = ui.create(Tag::SvgElement(SvgElement::Text));
-		ui.add_class(t, class);
-		ui.set_attr(t, "text-anchor", anchor.to_owned());
-		if let Some(deg) = rotate {
-			ui.set_attr(g, "transform", format!("translate({x:.1} {y:.1}) rotate({deg})"));
-			ui.set_attr(t, "x", "0");
-			ui.set_attr(t, "y", "0");
-		} else {
-			ui.set_attr(t, "x", format!("{x:.1}"));
-			ui.set_attr(t, "y", format!("{y:.1}"));
-		}
-		ui.set_text(t, s);
-		ui.append(g, t);
-	};
+	let mut ticks = Vec::new();
+	let mut push_text =
+		|x: f32, y: f32, anchor: &'static str, rotate: Option<f32>, s: &str, class: &'static str| {
+			if let Some(deg) = rotate {
+				ticks.push(ChartTickProps {
+					transform: Some(format!("translate({x:.1} {y:.1}) rotate({deg})")),
+					class,
+					anchor,
+					x: String::from("0"),
+					y: String::from("0"),
+					text: s.to_owned(),
+				});
+			} else {
+				ticks.push(ChartTickProps {
+					transform: None,
+					class,
+					anchor,
+					x: format!("{x:.1}"),
+					y: format!("{y:.1}"),
+					text: s.to_owned(),
+				});
+			}
+		};
 	for t in &scene.x_ticks {
 		if scene.rotate {
-			text(ui, plot.ticks, t.at + 3.0, base + 10.0, "end", Some(-60.0), &t.text, "tk");
+			push_text(t.at + 3.0, base + 10.0, "end", Some(-60.0), &t.text, "tk");
 		} else {
 			let mut parts = t.text.splitn(2, ' ');
 			let first = parts.next().unwrap_or_default();
-			text(ui, plot.ticks, t.at, base + 15.0, "middle", None, first, "tk");
+			push_text(t.at, base + 15.0, "middle", None, first, "tk");
 			if let Some(second) = parts.next() {
-				text(ui, plot.ticks, t.at, base + 28.0, "middle", None, second, "tk");
+				push_text(t.at, base + 28.0, "middle", None, second, "tk");
 			}
 		}
 	}
 	for t in &scene.y1_ticks {
-		text(ui, plot.ticks, fx - 6.0, t.at + 3.5, "end", None, &t.text, "tk");
+		push_text(fx - 6.0, t.at + 3.5, "end", None, &t.text, "tk");
 	}
 	for t in &scene.y2_ticks {
-		text(ui, plot.ticks, fx + fw + 6.0, t.at + 3.5, "start", None, &t.text, "tk");
+		push_text(fx + fw + 6.0, t.at + 3.5, "start", None, &t.text, "tk");
 	}
-	text(ui, plot.ticks, fx + fw / 2.0, size.h - 6.0, "middle", None, &scene.x_label, "ttl");
-	text(ui, plot.ticks, 12.0, fy + fh / 2.0, "middle", Some(-90.0), &scene.y1_label, "ttl");
+	push_text(fx + fw / 2.0, size.h - 6.0, "middle", None, &scene.x_label, "ttl");
+	push_text(12.0, fy + fh / 2.0, "middle", Some(-90.0), &scene.y1_label, "ttl");
 	if scene.y2.is_some() {
-		text(
-			ui,
-			plot.ticks,
-			size.w - 8.0,
-			fy + fh / 2.0,
-			"middle",
-			Some(90.0),
-			&scene.y2_label,
-			"ttl",
-		);
+		push_text(size.w - 8.0, fy + fh / 2.0, "middle", Some(90.0), &scene.y2_label, "ttl");
 	}
 	// Selected rows' points.
 	let mut marks = String::new();
@@ -1032,9 +1327,9 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			}
 		}
 	}
-	ui.set_attr(plot.marks, "d", marks);
 	// Hover.
 	let mut cursor = String::new();
+	let mut readout = None;
 	if let Some((s, row)) = plot
 		.hover
 		.and_then(|(s, row)| Some((data.series.get(s)?, row)))
@@ -1058,50 +1353,53 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 				chart::format_x(data.x[row], data.x_type, options.fixed, scene.x.range)
 			};
 			let y_text = chart::format_number(s.y[row], options.fixed, ys.range);
-			ui.clear_children(plot.readout);
 			let model_row = plot.rows.get(row).copied().unwrap_or(row) + 1;
-			ui!(ui, plot.readout =>
-				<span class="sq-pl-rd">
-					<i class="sq-pl-dot" style={InlineStyle::new().with_var("--c", &s.color)}/>
-					<b>{s.name.clone()}</b>
-					<span>{format!("{x_text}, {y_text}")}</span>
-					<span class="sq-pl-rn">{tr!("sqlite.plot.row_model_row", model_row = stencil_i18n::Arg::display(&(model_row)))}</span>
-				</span>
-			);
-			// Measure it where it may take the chart's width (its CSS caps
-			// that and wraps long labels), then keep it inside the chart:
-			// right of the point, else left; above it, else below.
-			ui.set_style(plot.readout, "left:4px;top:4px");
-			ui.toggle_class(plot.readout, "on", true);
-			let r = ui.local_rect(plot.readout);
-			let (rw, rh) = (r.w, r.h);
-			let left = (px + 12.0).min(size.w - rw - 4.0).max(4.0);
-			let above = py - rh - 10.0;
-			let top = if above >= fy { above } else { py + 12.0 };
-			let top = top.min(size.h - rh - 4.0).max(4.0);
-			let style = InlineStyle::new()
-				.with(P::Left, left.round())
-				.with(P::Top, top.round());
-			ui.set_style(plot.readout, style);
+			readout = Some(ChartReadoutProps {
+				color: s.color.clone(),
+				series: s.name.clone(),
+				coords: format!("{x_text}, {y_text}"),
+				row_label: tr!(
+					"sqlite.plot.row_model_row",
+					model_row = stencil_i18n::Arg::display(&(model_row))
+				),
+				px,
+				py,
+				fy,
+				sw: size.w,
+				sh: size.h,
+			});
 		}
 	}
-	let hovering = !cursor.is_empty();
-	ui.set_attr(plot.cursor, "d", cursor);
-	ui.toggle_class(plot.readout, "on", hovering);
-	// Legend.
-	ui.toggle_class(plot.legend, "on", options.legend && !data.series.is_empty());
-	if options.legend {
-		for s in &data.series {
-			let axis = if s.axis == YAxis::Y2 && data.has_y2() {
-				" (Y2)"
-			} else {
-				""
-			};
-			ui!(ui, plot.legend =>
-				<span class="sq-pl-lg"><i class="sq-pl-dot" style={InlineStyle::new().with_var("--c", &s.color)}/>{format!("{}{axis}", s.name)}</span>
-			);
-		}
-	}
+	let show_legend = options.legend && !data.series.is_empty();
+	let legend = if options.legend {
+		data
+			.series
+			.iter()
+			.map(|s| {
+				let axis = if s.axis == YAxis::Y2 && data.has_y2() {
+					" (Y2)"
+				} else {
+					""
+				};
+				ChartLegendProps { color: s.color.clone(), label: format!("{}{axis}", s.name) }
+			})
+			.collect()
+	} else {
+		Vec::new()
+	};
+	ui.patch_component::<PlotChart>(chart, PlotChartProps {
+		view_box: format!("0 0 {:.0} {:.0}", size.w, size.h),
+		grid: scene.grid.clone(),
+		frame: Some((format!("{fx:.1}"), format!("{fy:.1}"), format!("{fw:.1}"), format!("{fh:.1}"))),
+		layers,
+		marks,
+		cursor,
+		ticks,
+		show_legend,
+		legend,
+		readout,
+		hint,
+	});
 	plot.scene = Some(scene);
 }
 
@@ -1119,7 +1417,10 @@ const fn options(settings: &PlotSettings) -> Options {
 /// Changes block `id`'s plot settings with `f`: a table's in its project,
 /// the results' in the view.
 fn edit(app: &mut Tern, id: u64, f: impl FnOnce(&mut PlotSettings)) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	match view.plot.origin.clone() {
@@ -1226,13 +1527,15 @@ pub fn set_color(app: &mut Tern, id: u64, axis: YAxis, name: &str, color: Option
 /// The line type and point shape a new series of block `id` gets: what
 /// the combos show, else the persisted choices.
 fn new_series_style(app: &Tern, id: u64) -> (LineStyle, PointShape) {
-	app.stage.sqlite(id).map_or_else(
-		|| {
-			let s = &app.session.settings.sqlite;
-			(default_line(s), default_shape(s))
-		},
-		|v| (v.plot.line, v.plot.shape),
-	)
+	app.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map_or_else(
+			|| {
+				let s = &app.session.settings.sqlite;
+				(default_line(s), default_shape(s))
+			},
+			|v| (v.plot.line, v.plot.shape),
+		)
 }
 
 /// Persists the combos' line type and point shape as the choices new
@@ -1259,25 +1562,35 @@ fn remember(app: &mut Tern, line: Option<LineStyle>, shape: Option<PointShape>) 
 /// Opens the color picker for `name` on `axis` under `anchor` (DB4S's
 /// double-click on a Y cell, "Choose an axis color").
 fn pick_color(app: &mut Tern, id: u64, axis: YAxis, name: &str, anchor: NodeId) {
-	let current = app.stage.sqlite(id).and_then(|v| {
-		let map = if axis == YAxis::Y1 {
-			&v.plot.settings.y1
-		} else {
-			&v.plot.settings.y2
-		};
-		map.get(name).filter(|s| s.active).map(|s| s.color.clone())
-	});
+	let current = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| {
+			let map = if axis == YAxis::Y1 {
+				&v.plot.settings.y1
+			} else {
+				&v.plot.settings.y2
+			};
+			map.get(name).filter(|s| s.active).map(|s| s.color.clone())
+		});
 	let recent: Vec<String> = PALETTE.iter().map(|c| (*c).to_owned()).collect();
 	let name = name.to_owned();
-	let handle = ColorPicker::default()
+	let Some(handle) = ColorPicker::default()
 		.value(current)
 		.none("Don't plot")
 		.recent(recent)
-		.on_pick(move |app: &mut Tern, color: &Option<String>| {
-			set_color(app, id, axis, &name, color.clone());
+		.on_pick(move |doc: &mut Document, color: &Option<String>| {
+			let name = name.clone();
+			let color = color.clone();
+			crate::view::defer(doc, move |app| set_color(app, id, axis, &name, color));
 		})
-		.open_below(&mut app.ui, anchor);
-	if let Some(view) = app.stage.sqlite_mut(id)
+		.open_below(&mut app.ui, anchor)
+	else {
+		return;
+	};
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		&& let Some(old) = view.plot.picker.replace(handle)
 	{
 		old.close(&mut app.ui);
@@ -1287,10 +1600,13 @@ fn pick_color(app: &mut Tern, id: u64, axis: YAxis, name: &str, anchor: NodeId) 
 /// Sets every series' line type (DB4S's combo); unsorted X warns that
 /// only None and Line apply to curves.
 pub fn set_line(app: &mut Tern, id: u64, style: LineStyle) {
-	let unsorted = app.stage.sqlite_mut(id).is_some_and(|v| {
-		v.plot.line = style;
-		v.plot.data.as_ref().is_some_and(|d| !d.sorted && !d.bars())
-	});
+	let unsorted = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| {
+			v.plot.line = style;
+			v.plot.data.as_ref().is_some_and(|d| !d.sorted && !d.bars())
+		});
 	if unsorted && !matches!(style, LineStyle::None | LineStyle::Line) {
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -1309,7 +1625,10 @@ pub fn set_line(app: &mut Tern, id: u64, style: LineStyle) {
 
 /// Sets every series' point shape.
 pub fn set_shape(app: &mut Tern, id: u64, shape: PointShape) {
-	if let Some(v) = app.stage.sqlite_mut(id) {
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		v.plot.shape = shape;
 	}
 	remember(app, None, Some(shape));
@@ -1398,7 +1717,10 @@ pub fn set_toggle(app: &mut Tern, id: u64, toggle: Toggle, on: Option<bool>) {
 
 /// Fits the chart to its data again.
 fn reset_zoom(app: &mut Tern, id: u64) {
-	if let Some(v) = app.stage.sqlite_mut(id) {
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		v.plot.zoom = Zoom::default();
 		v.plot.hover = None;
 	}
@@ -1428,7 +1750,10 @@ pub fn load_all(app: &mut Tern, id: u64) {
 /// Selects model `rows` in the grid the plot follows (DB4S
 /// `selectTableLines`).
 fn select_rows(app: &mut Tern, id: u64, rows: Span<usize>) {
-	if let Some(v) = app.stage.sqlite_mut(id) {
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		v.plot.selected = rows.clone();
 	}
 	match app
@@ -1447,7 +1772,9 @@ fn select_rows(app: &mut Tern, id: u64, rows: Span<usize>) {
 /// Block `id`'s grid selected `rows`: their points light up (the grids
 /// call it as their selection changes).
 pub fn follow_selection(app: &mut Tern, id: u64, rows: Span<usize>) {
-	if let Some(view) = app.stage.sqlite_mut(id)
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		&& view.plot.selected != rows
 	{
 		view.plot.selected = rows;
@@ -1456,57 +1783,50 @@ pub fn follow_selection(app: &mut Tern, id: u64, rows: Span<usize>) {
 }
 
 /// The pointer in chart px ([`chart_size`]'s: window px over its zoom).
-fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<Vec2> {
-	let chart = app.stage.sqlite(id)?.plot.chart;
-	let r = app.ui.rect(chart);
+fn local(app: &mut Tern, id: u64, x: f32, y: f32) -> Option<Vec2> {
+	let chart = app
+		.stage
+		.registered::<SqliteView>(id)?
+		.plot
+		.parts(&app.ui)
+		.chart;
+	let r = app.ui.rect(chart).raw();
 	let z = app.ui.zoom_of(chart);
-	Some((Vec2::new(ev.x, ev.y) - r.origin()).map(|v| z.local(v)))
+	Some((Vec2::new(x, y) - r.origin()).map(|v| z.local(v)))
 }
 
 /// Press on the chart: a drag starts (⇧: a span to select).
-fn down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button == stencil_ui::PointerButton::Secondary {
-		context(app, id, ev);
-		return;
-	}
-	if ev.button != stencil_ui::PointerButton::Primary {
-		return;
-	}
-	let Some(at) = local(app, id, ev) else {
+fn down_at(app: &mut Tern, id: u64, x: f32, y: f32, shift: bool) {
+	let Some(at) = local(app, id, x, y) else {
 		return;
 	};
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	if view.plot.scene.is_none() {
 		return;
 	}
-	view.plot.drag = Some(Drag {
-		start: at,
-		last:  at,
-		span:  ev.mods.shift,
-		moved: false,
-		zoom:  view.plot.zoom,
-	});
-	let chart = view.plot.chart;
-	app.ui.focus(chart);
-	app.ui.set_pointer_capture(chart);
-	ev.prevent();
+	view.plot.drag =
+		Some(Drag { start: at, last: at, span: shift, moved: false, zoom: view.plot.zoom });
 }
 
 /// Pointer moves: pans or spans a drag, else reads out the nearest point.
-fn moved(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(at) = local(app, id, ev) else {
+fn moved_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some(at) = local(app, id, x, y) else {
 		return;
 	};
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let plot = &mut view.plot;
 	let (Some(scene), Some(data)) = (plot.scene.as_ref(), plot.data.as_ref()) else {
 		return;
 	};
+	let chart = plot.parts(ui).chart;
 	if let Some(drag) = plot.drag.as_mut() {
 		drag.last = at;
 		drag.moved |= (at - drag.start).abs().element_sum() > 3.0;
@@ -1516,15 +1836,7 @@ fn moved(app: &mut Tern, id: u64, ev: &Event) {
 		if drag.span {
 			let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
 			let (a, b) = (drag.start.x.min(at.x).max(fx), drag.start.x.max(at.x).min(fx + fw));
-			ui.set_style(
-				plot.band,
-				InlineStyle::new()
-					.with(P::Left, a.round())
-					.with(P::Top, fy.round())
-					.with(P::Width, (b - a).max(1.0).round())
-					.with(P::Height, fh.round()),
-			);
-			ui.toggle_class(plot.band, "on", true);
+			ui.provide(chart, DragBand(Some(Rect { x: a, y: fy, w: (b - a).max(1.0), h: fh })));
 		} else {
 			let d = at - drag.start;
 			// Pan from the ranges at the press, through that layout's scales.
@@ -1548,19 +1860,22 @@ fn moved(app: &mut Tern, id: u64, ev: &Event) {
 
 /// Release: a click selects the nearest point's row, a ⇧-drag the rows
 /// across its span.
-fn up(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(at) = local(app, id, ev) else {
+fn up_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some(at) = local(app, id, x, y) else {
 		return;
 	};
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(drag) = view.plot.drag.take() else {
 		return;
 	};
-	let band = view.plot.band;
-	app.ui.toggle_class(band, "on", false);
-	let Some(view) = app.stage.sqlite(id) else {
+	let chart = view.plot.parts(&app.ui).chart;
+	app.ui.provide(chart, DragBand(None));
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let (Some(scene), Some(data)) = (view.plot.scene.as_ref(), view.plot.data.as_ref()) else {
@@ -1586,7 +1901,7 @@ fn up(app: &mut Tern, id: u64, ev: &Event) {
 /// The pointer left the chart: no readout.
 fn left(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.sqlite_mut(id)
+	if let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		&& view.plot.hover.take().is_some()
 		&& view.plot.drag.is_none()
 	{
@@ -1596,12 +1911,12 @@ fn left(app: &mut Tern, id: u64) {
 
 /// The wheel zooms X and Y about the pointer (⇧: X only, ⌥: Y only, as
 /// DB4S zooms the selected axis alone).
-fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(at) = local(app, id, ev) else {
+fn wheel_at(app: &mut Tern, id: u64, x: f32, y: f32, delta_v: Vec2, alt: bool, shift: bool) {
+	let Some(at) = local(app, id, x, y) else {
 		return;
 	};
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let plot = &mut view.plot;
@@ -1609,13 +1924,13 @@ fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	// ⇧ may turn a vertical wheel into a horizontal one.
-	let delta = if ev.delta[1] == 0.0 {
-		ev.delta[0]
+	let delta = if delta_v[1] == 0.0 {
+		delta_v[0]
 	} else {
-		ev.delta[1]
+		delta_v[1]
 	};
 	let factor = (f64::from(delta) * 0.002).exp().clamp(0.5, 2.0);
-	let (x, y) = (!ev.mods.alt, !ev.mods.shift);
+	let (x, y) = (!alt, !shift);
 	plot.zoom = Zoom {
 		x:  Some(if x {
 			scene.x.zoomed(at[0], factor)
@@ -1633,7 +1948,6 @@ fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 	};
 	plot.hover = None;
 	draw(ui, plot);
-	ev.prevent();
 }
 
 /// How far a pinch zooms in on the phone: X spans at least this share of the
@@ -1644,7 +1958,11 @@ const PINCH_IN: f64 = 1.0 / 50.0;
 /// between the data's own X span (out) and [`PINCH_IN`] of it (in);
 /// whether it pressed against either limit.
 pub fn pinch_zoom(app: &mut Tern, id: u64, factor: f64) -> bool {
-	let Some(plot) = app.stage.sqlite(id).map(|v| &v.plot) else {
+	let Some(plot) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &v.plot)
+	else {
 		return false;
 	};
 	let (Some(scene), Some(data)) = (plot.scene.as_ref(), plot.data.as_ref()) else {
@@ -1677,7 +1995,7 @@ pub fn pinch_zoom(app: &mut Tern, id: u64, factor: f64) -> bool {
 /// Zooms the chart by `factor` about its center (< 1 zooms in).
 pub fn zoom_by(app: &mut Tern, id: u64, factor: f64) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let plot = &mut view.plot;
@@ -1694,21 +2012,13 @@ pub fn zoom_by(app: &mut Tern, id: u64, factor: f64) {
 }
 
 /// The plot's context menu at the pointer.
-fn context(app: &mut Tern, id: u64, ev: &mut Event) {
+fn context_at(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let items = menu_items(app, id);
-	crate::view::menus::open_at(app, ev.x, ev.y, items);
-	ev.prevent();
-	ev.stop();
-}
-
-/// The ⋯ menu under its button.
-fn options_menu(app: &mut Tern, id: u64, ev: &Event) {
-	let items = menu_items(app, id);
-	crate::view::menus::toggle_below(app, ev.current, items);
+	crate::view::menus::open_at(app, x, y, items);
 }
 
 /// A chord's keycaps for a menu's `.sub`.
-fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
+fn caps(chord: Chord) -> MenuChild {
 	let caps = crate::view::keymap::shown_caps(&crate::view::keymap::Action::Sqlite(
 		crate::view::keymap::SqliteChord::Plot(chord),
 	));
@@ -1716,8 +2026,8 @@ fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
 }
 
 /// The plot's menu (DB4S's context menu, plus save, load all and reset).
-fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let Some(view) = app.stage.sqlite(id) else {
+fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
 	let plot = &view.plot;
@@ -1729,24 +2039,28 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.lead(Icon::Copy)
 			.sub(caps(Chord::Copy))
 			.disabled(!drawn)
-			.on_click(move |app: &mut Tern| copy_image(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| copy_image(app, id))
+			}),
 		MenuItem::new(tr!("sqlite.plot.save_plot"))
 			.lead(Icon::Save)
 			.sub(caps(Chord::Save))
 			.disabled(!drawn)
-			.on_click(move |app: &mut Tern| ask_save(app, id)),
+			.on_click(move |doc: &mut Document| crate::view::defer(doc, move |app| ask_save(app, id))),
 	];
 	items.extend([
 		MenuItem::new(tr!("sqlite.plot.load_all_data"))
 			.lead(Icon::Download)
 			.sub(caps(Chord::LoadAll))
 			.disabled(!partial)
-			.on_click(move |app: &mut Tern| load_all(app, id)),
+			.on_click(move |doc: &mut Document| crate::view::defer(doc, move |app| load_all(app, id))),
 		MenuItem::new(tr!("sqlite.plot.reset_view"))
 			.lead(Icon::Fit)
 			.sub(caps(Chord::Reset))
 			.disabled(plot.zoom == Zoom::default())
-			.on_click(move |app: &mut Tern| reset_view(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| reset_view(app, id))
+			}),
 		MenuItem::separator(),
 	]);
 	for toggle in Toggle::ALL {
@@ -1760,7 +2074,9 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 						|| (toggle == Toggle::LogX && bars),
 				)
 				.sub(caps(chord))
-				.on_click(move |app: &mut Tern| set_toggle(app, id, toggle, None)),
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| set_toggle(app, id, toggle, None));
+				}),
 		);
 	}
 	items
@@ -1769,15 +2085,19 @@ fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 /// Save plot…: asks where (PNG, JPG, PDF, BMP or SVG by extension; DB4S's
 /// dialog); a browser tab downloads it as PNG.
 pub fn ask_save(app: &mut Tern, id: u64) {
-	if app.stage.sqlite(id).is_none_or(|v| v.plot.scene.is_none()) {
+	if app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_none_or(|v| v.plot.scene.is_none())
+	{
 		return;
 	}
 	let name = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| match &v.plot.origin {
 			Some(Origin::Table(t)) => {
-				Some(tr!("sqlite.plot.value_plot_png", value = stencil_i18n::Arg::display(&(t.name))))
+				Some(tr!("sqlite.plot.value_plot_png", value = stencil_i18n::Arg::display(&t.name)))
 			},
 			_ => None,
 		})
@@ -1905,7 +2225,7 @@ fn render(
 	if matches!(format, Format::Svg | Format::Pdf) {
 		// Vector formats draw the laid-out scene.
 		let colors = palette(app);
-		let Some(view) = app.stage.sqlite(id) else {
+		let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 			return;
 		};
 		let (Some(scene), Some(data)) = (view.plot.scene.as_ref(), view.plot.data.as_ref()) else {
@@ -1981,9 +2301,9 @@ pub fn copy_image(app: &mut Tern, id: u64) {
 fn capture(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern, stencil_image::Bitmap) + 'static) {
 	let Some(chart) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.plot.scene.is_some())
-		.map(|v| v.plot.chart)
+		.map(|v| v.plot.parts(&app.ui).chart)
 	else {
 		return;
 	};
@@ -1997,9 +2317,12 @@ fn capture(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern, stencil_image::
 	};
 	app.ui.screenshot(
 		move |capture| framing.compose(capture),
-		move |app: &mut Tern, image| {
-			let r = app.ui.rect(chart);
-			let vw = app.ui.viewport.w.max(1.0);
+		move |doc, image| {
+			if !doc.contains(chart) {
+				return;
+			}
+			let r = doc.rect(chart).raw();
+			let vw = doc.viewport.w.max(1.0);
 			let scale = image.width as f32 / vw;
 			let x0 = ((r.x * scale).round().max(0.0) as u32).min(image.width);
 			let y0 = ((r.y * scale).round().max(0.0) as u32).min(image.height);
@@ -2023,7 +2346,9 @@ fn capture(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern, stencil_image::
 					pixels.push(stencil_color::Rgba8([blend(r, br), blend(g, bgc), blend(b, bb), 255]));
 				}
 			}
-			then(app, stencil_image::Bitmap { width: w, height: h, pixels });
+			crate::view::defer(doc, move |app| {
+				then(app, stencil_image::Bitmap { width: w, height: h, pixels })
+			});
 		},
 	);
 	app.render();
@@ -2031,13 +2356,10 @@ fn capture(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern, stencil_image::
 
 /// ⌘C while the chart has focus copies it; whether it did.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	let focused = app.stage.sqlite(id).is_some_and(|v| {
-		v.plot.scene.is_some()
-			&& app
-				.ui
-				.focused()
-				.is_some_and(|f| f == v.plot.chart || app.ui.ancestors(f).any(|a| a == v.plot.root))
-	});
+	let focused = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| v.plot.scene.is_some() && app.ui.focused_within(v.plot.root).is_some());
 	if focused {
 		copy_image(app, id);
 	}
@@ -2238,7 +2560,7 @@ impl Script {
 		let failed = |m: &str| CommandError::Failed(m.to_owned());
 		let column = |app: &Tern, name: &str| {
 			app.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.is_some_and(|v| v.plot.columns.iter().any(|c| c.name == name))
 				.ok_or_else(|| {
 					CommandError::Failed(tr!(
@@ -2252,7 +2574,7 @@ impl Script {
 				column(app, name)?;
 				if app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.is_some_and(|v| v.plot.settings.x_axis != *name)
 				{
 					set_x(app, id, name);
@@ -2273,7 +2595,7 @@ impl Script {
 			Self::Hover(row) | Self::Pick(row) => {
 				let view = app
 					.stage
-					.sqlite_mut(id)
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
 					.ok_or_else(|| failed(&tr!("sqlite.plot.no_plot")))?;
 				let at = view
 					.plot
@@ -2294,11 +2616,14 @@ impl Script {
 				if matches!(self, Self::Pick(_)) {
 					select_rows(app, id, *row..*row + 1);
 				}
-				if let Some(view) = app.stage.sqlite_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
 					view.plot.hover = Some((series, at));
 				}
 				let Tern { ui, stage, .. } = app;
-				if let Some(view) = stage.sqlite_mut(id) {
+				if let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) {
 					draw(ui, &mut view.plot);
 				}
 			},

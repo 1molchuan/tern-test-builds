@@ -12,8 +12,8 @@
 //! items are not mounted as nodes: rows are one line plus [`ROW_PAD`] tall, or
 //! as tall as the tallest row drawn when a stylesheet makes them taller, the
 //! item slot is an engine virtual container
-//! ([`stencil_ui::Ui::set_uniform_items`]) and the rows it wants are drawn
-//! from item data cached in the list's state.
+//! ([`stencil_ui::Document::set_uniform_items`]) and the rows it wants are
+//! drawn from item data cached in the list's state.
 //! Clicks send `select`, double clicks `activate`, except a ⌘-click
 //! on a link in the item, which opens it; the program owns the selection and
 //! answers with `selected`, which the list keeps in view. On the phone a
@@ -32,19 +32,25 @@
 //!   (icon, tinted by `tone`) + span.sf-item-label (`mark.sf-mark` hits) +
 //!   span.sf-item-detail (dim, truncating; the flexible filler) +
 //!   span.sf-item-value (right) + span.sf-item-hint.kbds (keycaps)`.
-//! - `tabs`: `div.sf-tabs(role=tablist)[.seg] > div.sf-tab(role=tab,
-//!   aria-selected, data-tab, .on)`; `.seg` is `variant:"segmented"` (a well of
-//!   pills sized to its tabs) over the default underline strip. A strip a
-//!   stylesheet lets scroll sideways (`overflow-x: auto`) keeps its active tab
-//!   in view, inside the strip's `scroll-padding`.
+//! - `tabs`: the kit's retained tablist (`.kit-tabs`/`.kit-tab`, its roving
+//!   focus and its `Select` action) inside the node's `.sf-tabs`, which also
+//!   carries the surface's skin (`div.sf-tab(role=tab, aria-selected, data-tab,
+//!   .on)`); `.seg` (on the node and the list) is `variant:"segmented"`. A
+//!   strip a stylesheet lets scroll sideways (`overflow-x: auto`) keeps its
+//!   active tab in view, inside the strip's `scroll-padding`.
 
 use std::ops::Range;
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
-use stencil_kit::Kbds;
-use stencil_term::{Document, Kind, Node, RevealAt};
-use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui, css::Property as P};
+use stencil_kit::{Kbds, Tab, Tabs, TabsAction};
+use stencil_term::{
+	Document, Kind, Node, RevealAt,
+	surface::{Derived, EpochId},
+};
+use stencil_ui::{
+	Document as UiDoc, Event, EventKind, NodeId, ScrollBehavior, Tag, css::Property as P,
+};
 
 use crate::{
 	files, icons,
@@ -66,26 +72,26 @@ pub const NODE_ITEMS_MAX: usize = 200;
 const ROW_PAD: f32 = 6.0;
 
 /// Builds or patches a `list`, `item` or `tabs`.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	match node.kind() {
 		Kind::List => render_list(cx, node, m),
-		Kind::Item if pass.props => render_item(cx, node, m),
-		Kind::Tabs if pass.props => render_tabs(cx, node, m),
+		Kind::Item => render_item(cx, node, m),
+		Kind::Tabs => render_tabs(cx, node, m),
 		_ => {},
 	}
 }
 
 /// After layout: a list keeps its selected item in view and mounts the rows
 /// its virtual container wants; a `tabs` strip keeps its active tab in view.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
-		Kind::List => fit_list(cx, m),
+		Kind::List => fit_list(cx, node, m),
 		Kind::Tabs => reveal_tab(cx.ui, m),
 		_ => {},
 	}
 }
 
-fn fit_list<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+fn fit_list(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let ls = m.state::<ListState>();
 	// A smaller room can hide an unchanged selection. Reveal it once when
 	// the budget tightens; ordinary wheel scrolling must not snap back.
@@ -104,34 +110,27 @@ fn fit_list<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 		ls.popup_rows = rows;
 	}
 	if let Some(item) = ls.reveal.take() {
-		scroll_to_item(cx.ui, &cx.st.nodes, ls, &item, RevealAt::Nearest);
+		scroll_to_item(cx, node.id(), ls, &item, RevealAt::Nearest);
 	}
-	// Rows just drawn are measured at once: the layout they get settles this
-	// fit (the view records it as seen), so a later fit would not run for
-	// them, and a row a stylesheet gives a second line would overlap the next.
+	// Rows this fit drew have no committed geometry yet: refit the list once
+	// the host lays them out, when the next settle measures real heights
+	// rather than placeholder ones.
 	if refill(cx, ls) {
-		cx.ui.flush();
-		if ls.measure(cx.ui, cx.st.zoom) {
-			refill(cx, ls);
-		}
+		cx.st.refit.push(node.id().to_owned());
+	} else if !cx.ui.needs_flush() && ls.measure(cx.ui, cx.st.zoom) {
+		refill(cx, ls);
 	}
 	m.fit = Some(ls.fit_when());
 }
 
 /// Scrolls list `node`'s own scroller so `item` shows at `at` (the view
 /// calls this for `reveal` ops; the host scrolls the pane itself).
-pub fn reveal<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	m: &mut Mounted,
-	item: &str,
-	at: RevealAt,
-) {
+pub fn reveal(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, item: &str, at: RevealAt) {
 	if node.kind() != Kind::List {
 		return;
 	}
 	let ls = m.state::<ListState>();
-	if scroll_to_item(cx.ui, &cx.st.nodes, ls, item, at) {
+	if scroll_to_item(cx, node.id(), ls, item, at) {
 		refill(cx, ls);
 	}
 }
@@ -291,7 +290,7 @@ struct ItemView {
 
 impl ItemView {
 	/// Builds the parts inside row `el`.
-	fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Self {
+	fn build(ui: &mut UiDoc, el: NodeId) -> Self {
 		let mut part = |class: &str| {
 			let s = ui.create(Tag::Span);
 			ui.add_class(s, class);
@@ -314,13 +313,7 @@ impl ItemView {
 
 	/// Draws `new` (marked by `filter`), touching only what differs from
 	/// `old` (the data and filter drawn last; `None` draws everything).
-	fn draw<A: 'static>(
-		&self,
-		ui: &mut Ui<A>,
-		new: &ItemData,
-		old: Option<(&ItemData, &str)>,
-		filter: &str,
-	) {
+	fn draw(&self, ui: &mut UiDoc, new: &ItemData, old: Option<(&ItemData, &str)>, filter: &str) {
 		if old.is_none_or(|(o, f)| o.label != new.label || f != filter) {
 			draw_label(ui, self.label, &new.label, filter);
 		}
@@ -338,9 +331,13 @@ impl ItemView {
 			ui.toggle_class(self.value, "sf-hidden", new.value.is_empty());
 		}
 		if old.is_none_or(|(o, _)| o.hint != new.hint) {
-			ui.clear_children(self.hint);
-			let keys: Vec<&str> = new.hint.iter().map(String::as_str).collect();
-			Kbds::default().named_keys(&keys).mount_into(ui, self.hint);
+			if !new.hint.is_empty() || ui.component_state::<Kbds>(self.hint).is_some() {
+				if ui.component_state::<Kbds>(self.hint).is_none() {
+					ui.attach_component::<Kbds>(self.hint, Kbds::default());
+				}
+				let keys: Vec<&str> = new.hint.iter().map(String::as_str).collect();
+				ui.patch_component::<Kbds>(self.hint, Kbds::default().named_keys(&keys));
+			}
 			ui.toggle_class(self.hint, "sf-hidden", new.hint.is_empty());
 		}
 		if old.is_none_or(|(o, _)| o.disabled != new.disabled) {
@@ -357,7 +354,7 @@ impl ItemView {
 }
 
 /// Sets or removes attribute `name`.
-fn set_attr_opt<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, value: Option<&str>) {
+fn set_attr_opt(ui: &mut UiDoc, el: NodeId, name: &str, value: Option<&str>) {
 	match value {
 		Some(v) => ui.set_attr(el, name, v.to_owned()),
 		None => ui.remove_attr(el, name),
@@ -366,23 +363,57 @@ fn set_attr_opt<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, value: Optio
 
 /// Replaces `el`'s children with label `spans`, the runs matching `filter`
 /// wrapped in `mark.sf-mark`.
-fn draw_label<A: 'static>(ui: &mut Ui<A>, el: NodeId, spans: &[Span], filter: &str) {
+fn draw_label(ui: &mut UiDoc, el: NodeId, spans: &[Span], filter: &str) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct LabelPart(u64, usize);
+	struct LabelSeq(u64);
 	let ranges = marks(&text::plain(spans), filter);
 	if ranges.is_empty() {
+		ui.reconcile_children::<LabelPart, NodeId>(
+			el,
+			[],
+			|_, _, _, _| unreachable!(),
+			|_, _, _, _| {},
+		);
 		text::render(ui, el, spans);
 		return;
 	}
-	ui.clear_children(el);
+	text::render(ui, el, &[]);
+	let seq = if let Some(s) = ui.state_mut::<LabelSeq>(el) {
+		s.0 = s.0.wrapping_add(1);
+		s.0
+	} else {
+		ui.set_state(el, LabelSeq(1));
+		1
+	};
+	let staging = ui.create(Tag::Div);
 	for (marked, run) in split_marks(spans, &ranges) {
 		if marked {
 			let mark = ui.create(Tag::Mark);
 			ui.add_class(mark, "sf-mark");
-			ui.append(el, mark);
+			ui.append(staging, mark);
 			text::append(ui, mark, &run);
 		} else {
-			text::append(ui, el, &run);
+			text::append(ui, staging, &run);
 		}
 	}
+	let kids = ui.children(staging).to_vec();
+	for &k in &kids {
+		ui.detach(k);
+	}
+	ui.remove(staging);
+	ui.reconcile_children(
+		el,
+		kids
+			.into_iter()
+			.enumerate()
+			.map(|(i, k)| (el, LabelPart(seq, i), k)),
+		|doc, parent, _, &k| {
+			doc.append(parent, k);
+			k
+		},
+		|_, _, _, _| {},
+	);
 }
 
 /// A drawn `item` node.
@@ -403,7 +434,7 @@ struct ItemState {
 }
 
 /// Builds or patches an `item` node.
-fn render_item<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn render_item(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let doc = cx.surface.doc();
 	let list = node
 		.parent()
@@ -454,7 +485,7 @@ fn render_item<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Whether `e`, on row element `row`, is a finger's on the phone in a
 /// command block's lens, whose tap opens the row (see the module docs).
-fn tap_opens<A: 'static>(st: &State, ui: &Ui<A>, row: NodeId, e: &Event) -> bool {
+fn tap_opens(st: &State, ui: &UiDoc, row: NodeId, e: &Event) -> bool {
 	st.host.phone
 		&& ui.direct(e.pointer)
 		&& ui
@@ -466,9 +497,9 @@ fn tap_opens<A: 'static>(st: &State, ui: &Ui<A>, row: NodeId, e: &Event) -> bool
 /// double click) sends for `e` on row element `row`: a lone tap that opens
 /// ([`tap_opens`]) sends `activate`, and the taps after it and the double
 /// tap they make send nothing (`None`), so one double tap opens once.
-fn tapped<A: 'static>(
+fn tapped(
 	st: &State,
-	ui: &Ui<A>,
+	ui: &UiDoc,
 	row: NodeId,
 	e: &Event,
 	kind_ev: &'static str,
@@ -515,9 +546,9 @@ struct Row {
 	/// Item node id.
 	id:      String,
 	/// The node version read.
-	version: u64,
+	version: EpochId,
 	/// Rich content is parsed only when this row enters the window.
-	data:    Option<ItemData>,
+	data:    Derived<ItemData>,
 }
 
 /// A mounted row element of a virtual list.
@@ -558,8 +589,9 @@ struct ListState {
 	filter:     String,
 	/// `empty` drawn.
 	empty:      Vec<Span>,
-	/// Virtual: the items.
+	/// Virtual: the items and the revision of the list subtree they describe.
 	rows:       Vec<Row>,
+	rows_epoch: Option<EpochId>,
 	/// Virtual: bumps when rows, filter or row height change (rows redraw).
 	generation: u64,
 	/// Virtual: the mounted rows, items `first..first + drawn.len()`.
@@ -584,7 +616,7 @@ impl ListState {
 	/// Raises a virtual list's row height to its tallest drawn row (a
 	/// stylesheet giving rows a second line), so rows never overlap; true
 	/// when it changed.
-	fn measure<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: f32) -> bool {
+	fn measure(&mut self, ui: &mut UiDoc, zoom: f32) -> bool {
 		let Some(dom) = self.dom.filter(|_| self.virt) else {
 			return false;
 		};
@@ -599,19 +631,34 @@ impl ListState {
 		self.row_h = tallest;
 		self.row_css = tallest / zoom;
 		self.generation += 1;
-		ui.set_uniform_items(dom.slot, self.rows.len(), self.row_h);
+		ui.set_uniform_items(
+			dom.slot,
+			stencil_ui::ItemSelection::Widget,
+			self.rows.len(),
+			self.row_h,
+		);
 		true
 	}
 
-	/// Re-reads the items `ids` from `doc`; true when anything changed.
-	fn refresh_rows(&mut self, doc: &Document, ids: &[std::sync::Arc<str>]) -> bool {
-		let same =
-			self.rows.len() == ids.len()
-				&& self.rows.iter().zip(ids).all(|(r, id)| {
-					*r.id == **id && doc.get(id).is_some_and(|n| n.version() == r.version)
-				});
-		if same {
+	/// Re-reads only new row revisions. Edits that preserve order need no
+	/// map rebuild; an unchanged subtree needs no walk at all.
+	fn refresh_rows(&mut self, doc: &Document, node: &Node) -> bool {
+		let epoch = doc.subtree_epoch(node);
+		if self.rows_epoch == Some(epoch) {
 			return false;
+		}
+		self.rows_epoch = Some(epoch);
+		let ids = node.children();
+		if self.rows.len() == ids.len() && self.rows.iter().zip(ids).all(|(r, id)| *r.id == **id) {
+			let mut changed = false;
+			for row in &mut self.rows {
+				let next = doc.node_epoch(doc.get(&row.id).expect("indexed list child"));
+				if row.version != next {
+					row.version = next;
+					changed = true;
+				}
+			}
+			return changed;
 		}
 		let mut old: HashMap<String, Row> = self.rows.drain(..).map(|r| (r.id.clone(), r)).collect();
 		self.rows = ids
@@ -619,8 +666,15 @@ impl ListState {
 			.filter_map(|id| {
 				let n = doc.get(id)?;
 				Some(match old.remove(&**id) {
-					Some(r) if r.version == n.version() => r,
-					_ => Row { id: id.to_string(), version: n.version(), data: None },
+					Some(mut r) => {
+						r.version = doc.node_epoch(n);
+						r
+					},
+					None => Row {
+						id:      id.to_string(),
+						version: doc.node_epoch(n),
+						data:    Derived::default(),
+					},
 				})
 			})
 			.collect();
@@ -629,7 +683,7 @@ impl ListState {
 
 	/// Mounts the rows the slot's virtual container wants, in order,
 	/// keeping rows that stay; true when the DOM changed.
-	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
+	fn fill(&mut self, ui: &mut UiDoc, doc: &Document) -> bool {
 		let Some(dom) = self.dom else { return false };
 		let wanted = ui.wanted_items(dom.slot);
 		let mut changed = wanted != (self.first..self.first + self.drawn.len());
@@ -673,12 +727,11 @@ impl ListState {
 			if row.generation != self.generation {
 				ui.style(el).set(P::MinHeight, self.row_css);
 				ui.set_attr(el, "data-item", item.id.clone());
-				if item.data.is_none() {
-					item.data = doc.get(&item.id).map(ItemData::read);
-				}
-				if let Some(data) = &item.data {
-					row.view.draw(ui, data, None, &self.filter);
-				}
+				let node = doc.get(&item.id).expect("projected list child");
+				let data = item
+					.data
+					.update(doc.node_epoch(node), |_| ItemData::read(node));
+				row.view.draw(ui, data, None, &self.filter);
 				row.generation = self.generation;
 				changed = true;
 			}
@@ -694,7 +747,7 @@ impl ListState {
 	}
 
 	/// Removes the mounted rows.
-	fn clear_rows<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear_rows(&mut self, ui: &mut UiDoc) {
 		for row in self.drawn.drain(..) {
 			ui.remove(row.view.el);
 		}
@@ -720,7 +773,7 @@ fn max_css(p: Props<'_>) -> Option<String> {
 }
 
 /// Builds or patches a `list` and places its items.
-fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn render_list(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let doc = cx.surface.doc();
 	let p = Props(node.props());
 	let el = m.el;
@@ -788,6 +841,7 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		if !virt {
 			ls.clear_rows(ui);
 			ls.rows.clear();
+			ls.rows_epoch = None;
 			ui.clear_items(dom.slot);
 		}
 	}
@@ -798,10 +852,11 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			m.kids = cx.place_children(dom.slot, &[] as &[&str]);
 		}
 		let ls = m.state::<ListState>();
-		if ls.refresh_rows(doc, ids) {
+		if ls.refresh_rows(doc, node) {
 			ls.generation += 1;
 		}
-		cx.ui.set_uniform_items(dom.slot, ls.rows.len(), ls.row_h);
+		cx.ui
+			.set_uniform_items(dom.slot, stencil_ui::ItemSelection::Widget, ls.rows.len(), ls.row_h);
 		cx.st.track_items(dom.slot);
 	} else {
 		let kids = cx.place_children(dom.slot, ids);
@@ -863,7 +918,7 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Builds a list's elements and handlers inside `el`.
-fn build_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) -> ListDom {
+fn build_list(cx: &mut Cx<'_>, node: &Node, el: NodeId) -> ListDom {
 	let ui = &mut *cx.ui;
 	let mut div = |parent: NodeId, class: &str| {
 		let d = ui.create(Tag::Div);
@@ -908,17 +963,19 @@ fn build_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) -> ListDom 
 
 /// Scrolls `ls`'s own scroller so `item` shows at `at`; false when the list
 /// does not scroll itself or does not show `item`.
-fn scroll_to_item<A: 'static>(
-	ui: &mut Ui<A>,
-	nodes: &HashMap<String, Mounted>,
-	ls: &ListState,
-	item: &str,
-	at: RevealAt,
-) -> bool {
+fn scroll_to_item(cx: &mut Cx<'_>, id: &str, ls: &mut ListState, item: &str, at: RevealAt) -> bool {
 	let Some(dom) = ls.dom.filter(|_| ls.own) else {
 		return false;
 	};
-	ui.flush();
+	// A row this fit drew has no committed layout yet: bring the item into
+	// view once it lands, when the batch refits this list.
+	if cx.ui.needs_flush() {
+		ls.reveal = Some(item.to_owned());
+		cx.st.refit.push(id.to_owned());
+		return false;
+	}
+	let ui = &mut *cx.ui;
+	let nodes = &cx.st.nodes;
 	let span = if ls.virt {
 		ls.rows
 			.iter()
@@ -944,7 +1001,7 @@ fn scroll_to_item<A: 'static>(
 
 /// Mounts the rows a virtual list's container wants (as of the last
 /// layout); true when it drew any.
-fn refill<A: HasUi>(cx: &mut Cx<'_, A>, ls: &mut ListState) -> bool {
+fn refill(cx: &mut Cx<'_>, ls: &mut ListState) -> bool {
 	if !ls.virt || !ls.fill(cx.ui, cx.surface.doc()) {
 		return false;
 	}
@@ -954,97 +1011,124 @@ fn refill<A: HasUi>(cx: &mut Cx<'_, A>, ls: &mut ListState) -> bool {
 
 // ---------------------------------------------------------------- tabs
 
-/// One drawn tab.
-struct Tab {
-	/// Tab id.
-	id:    String,
-	/// Its element.
-	el:    NodeId,
-	/// Label drawn.
-	label: Vec<Span>,
-}
-
-/// A drawn `tabs` strip.
+/// What a `tabs` strip keeps: the kit list's root, each tab's button with
+/// the label spans drawn into it, and the active id (to keep it in view).
 #[derive(Default)]
 struct TabsState {
-	/// Tabs in order.
-	tabs:   Vec<Tab>,
-	/// Active id drawn.
+	/// The kit [`Tabs`] root (`.kit-tabs`), present once mounted.
+	root:   Option<NodeId>,
+	/// Each tab's label slot, in order, with the spans drawn into it.
+	tabs:   Vec<(NodeId, Vec<Span>)>,
+	/// The active id drawn.
 	active: Option<String>,
-	/// Click handler attached.
-	bound:  bool,
 }
 
-/// Builds or patches a `tabs` strip.
-fn render_tabs<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+/// The kit props for a `tabs` strip: its items (plain labels; the spans are
+/// drawn onto the buttons after), the active selection and the surface's
+/// skin classes.
+fn tabs_props(items: &[(String, Vec<Span>)], active: &str) -> Tabs<()> {
+	Tabs::<()>::default()
+		.bare(true)
+		.tabs(
+			items
+				.iter()
+				.map(|(id, label)| Tab::new(id.clone(), text::plain(label)).label_slot())
+				.collect(),
+		)
+		.selected(active)
+		.class("sf-tabs")
+		.tab_class("sf-tab")
+}
+
+/// Builds or patches a `tabs` strip on the kit's retained [`Tabs`]: the
+/// list, its roving focus, its selection and its `select` action are kit's;
+/// the surface keeps its `sf-tabs`/`sf-tab` skin, draws the label spans (the
+/// kit label is plain text) and turns the kit's [`TabsAction::Select`] into
+/// the `select` event.
+fn render_tabs(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
-	let items: Vec<(&str, Vec<Span>)> = p
+	let items: Vec<(String, Vec<Span>)> = p
 		.arr("items")
 		.iter()
 		.filter_map(|t| {
 			let t = Props(t.as_object()?);
-			Some((t.str("id")?, t.text("label")))
+			Some((t.str("id")?.to_owned(), t.text("label")))
 		})
 		.collect();
+	let active = p.str("active").unwrap_or_default().to_owned();
+	let seg = p.str("variant") == Some("segmented");
 	let el = m.el;
-	let ts = m.state::<TabsState>();
+	let id = node.id().to_owned();
+	let existing = m.state::<TabsState>().root;
+	let root = match existing {
+		Some(root) => {
+			cx.ui
+				.patch_component::<Tabs<()>>(root, tabs_props(&items, &active));
+			root
+		},
+		None => {
+			// The kit tab list lives on the node's own element, so its tabs
+			// are the node's children (`.sf-tabs > .sf-tab`), as the
+			// surface's and programs' sheets and selectors expect.
+			let root = el;
+			cx.ui.set_attr(root, "role", "tablist");
+			cx.ui
+				.attach_component::<Tabs<()>>(root, stencil_kit::TabsState::default());
+			cx.ui
+				.patch_component::<Tabs<()>>(root, tabs_props(&items, &active));
+			cx.on_action::<TabsAction>(root, move |st, _ui, action: &TabsAction| {
+				let TabsAction::Select(item) = action else {
+					return false;
+				};
+				st.event(json!({ "ev": "select", "id": id, "item": item }));
+				true
+			});
+			m.state::<TabsState>().root = Some(root);
+			root
+		},
+	};
 	let ui = &mut *cx.ui;
-	ui.toggle_class(el, "seg", p.str("variant") == Some("segmented"));
-	let same =
-		ts.tabs.len() == items.len() && ts.tabs.iter().zip(&items).all(|(t, (id, _))| t.id == *id);
-	if same {
-		for (tab, (_, label)) in ts.tabs.iter_mut().zip(&items) {
-			if tab.label != *label {
-				text::render(ui, tab.el, label);
-				tab.label.clone_from(label);
-			}
+	let ts = m.state::<TabsState>();
+	// `seg` sits on the node, which is the kit root holding the tabs (what
+	// the surface's sheets and programs target).
+	ui.toggle_class(root, "seg", seg);
+	// The kit label is its fallback text in `span.kit-tab-label`; draw the
+	// surface's spans into that slot (never clearing the button, whose icon,
+	// badge and close are siblings) and add the `data-tab` an author targets,
+	// re-drawing only the tabs whose content (or slot) changed.
+	let labels: Vec<(NodeId, NodeId)> = ui
+		.children(root)
+		.iter()
+		.copied()
+		.filter(|&b| ui.has_class(b, "kit-tab"))
+		.map(|button| {
+			let slot = ui
+				.children(button)
+				.iter()
+				.copied()
+				.find(|&n| ui.has_class(n, "kit-tab-label"))
+				.unwrap_or(button);
+			(button, slot)
+		})
+		.collect();
+	ts.tabs.truncate(labels.len());
+	for (i, &(button, slot)) in labels.iter().enumerate() {
+		if ts.tabs.len() <= i {
+			ts.tabs.push((slot, Vec::new()));
 		}
-	} else {
-		for tab in ts.tabs.drain(..) {
-			ui.remove(tab.el);
+		let (drawn_slot, drawn) = &mut ts.tabs[i];
+		if *drawn_slot != slot {
+			*drawn_slot = slot;
+			drawn.clear();
 		}
-		for (id, label) in &items {
-			let tab = ui.create(Tag::Div);
-			ui.add_class(tab, "kit-tab");
-			ui.add_class(tab, "sf-tab");
-			ui.set_attr(tab, "role", "tab");
-			ui.set_attr(tab, "aria-selected", "false");
-			ui.set_attr(tab, "data-tab", (*id).to_owned());
-			text::render(ui, tab, label);
-			ui.append(el, tab);
-			ts.tabs
-				.push(Tab { id: (*id).to_owned(), el: tab, label: label.clone() });
+		let (tab_id, label) = &items[i];
+		ui.set_attr(button, "data-tab", tab_id.clone());
+		if *drawn != *label {
+			text::render(ui, slot, label);
+			drawn.clone_from(label);
 		}
-		ts.active = None;
 	}
-	let active = p.str("active");
-	if !same || ts.active.as_deref() != active {
-		for tab in &ts.tabs {
-			let on = Some(tab.id.as_str()) == active;
-			ui.toggle_class(tab.el, "on", on);
-			ui.set_attr(tab.el, "aria-selected", if on { "true" } else { "false" });
-		}
-		ts.active = active.map(str::to_owned);
-	}
-	if !ts.bound {
-		ts.bound = true;
-		ui.add_class(el, "kit-tabs");
-		ui.set_attr(el, "role", "tablist");
-		let id = node.id().to_owned();
-		cx.on(el, EventKind::Click, move |st: &mut State, ui, e: &mut Event| {
-			let tab = ui
-				.inclusive_ancestors(e.target)
-				.take_while(|&n| n != el)
-				.find_map(|n| {
-					ui.attr(n, "data-tab")
-						.and_then(|v| v.text())
-						.map(|v| v.into_owned())
-				});
-			let Some(tab) = tab else { return };
-			e.stop();
-			st.event(json!({ "ev": "select", "id": id, "item": tab }));
-		});
-	}
+	ts.active = (!active.is_empty()).then_some(active);
 	// What the strip shows changed, or the region's width will: the active tab
 	// stays in view ([`reveal_tab`]).
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
@@ -1053,14 +1137,18 @@ fn render_tabs<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// Scrolls a strip the user can scroll sideways so its active tab shows
 /// whole, inside the strip's `scroll-padding` (where a stylesheet fades its
 /// ends). Only the strip moves: one out of sight never pulls the pane to it.
-fn reveal_tab<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
+fn reveal_tab(ui: &mut UiDoc, m: &mut Mounted) {
 	let strip = m.el;
 	let ts = m.state::<TabsState>();
-	let Some(tab) = ts
-		.tabs
-		.iter()
-		.find(|t| Some(&t.id) == ts.active.as_ref())
-		.map(|t| t.el)
+	let Some(root) = ts.root else {
+		return;
+	};
+	let active = ts.active.clone();
+	let Some(tab) = ui
+		.children(root)
+		.to_vec()
+		.into_iter()
+		.find(|&b| ui.attr(b, "data-tab").and_then(|v| v.text()).as_deref() == active.as_deref())
 	else {
 		return;
 	};

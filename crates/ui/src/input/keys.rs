@@ -8,7 +8,7 @@ use super::{
 	BeforeInput, EditCommand, Event, EventKind, FieldBehavior, Key, KeyPress, Modifiers, Physical,
 	Preedit, assist, dispatch::dispatch, edit, field, focus, select,
 };
-use crate::{Document, HasUi, NodeId, Tag};
+use crate::{Document, NodeId, Tag};
 
 /// The focused `<button>`, if any.
 fn focused_button(doc: &Document) -> Option<NodeId> {
@@ -18,15 +18,21 @@ fn focused_button(doc: &Document) -> Option<NodeId> {
 
 /// A key event of `kind` at the focused element (or body).
 fn key_event(doc: &Document, kind: EventKind, key: Key, mods: Modifiers) -> Event {
-	let mut event = Event::new(kind, doc.focused().unwrap_or_else(|| doc.body()));
+	let mut event = Event::new(
+		kind,
+		doc.focused()
+			.filter(|&n| doc.layer_allows(n))
+			.or_else(|| doc.modal_root())
+			.unwrap_or_else(|| doc.body()),
+	);
 	event.key = Some(key);
 	event.mods = mods;
 	event
 }
 
 /// Activates `button` from the keyboard (a Click with `clicks == 0`).
-fn activate<A: HasUi>(app: &mut A, button: NodeId) {
-	dispatch(app, &mut Event::new(EventKind::Click, button));
+fn activate(doc: &mut Document, button: NodeId) {
+	dispatch(doc, &mut Event::new(EventKind::Click, button));
 }
 
 /// Whether the focused edit context's or field's IME composition is open.
@@ -45,29 +51,29 @@ fn composing(doc: &Document) -> bool {
 /// default action runs. While the focused field's or edit context's IME
 /// composition is open, keys without ⌘ or ⌃ belong to the IME and are not
 /// dispatched: the IME may still pass the key back ([`command`]).
-pub(super) fn down<A: HasUi>(app: &mut A, key: Key, mods: Modifiers, physical: Physical) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn down(doc: &mut Document, key: Key, mods: Modifiers, physical: Physical) -> bool {
 	focus::key_pressed(doc, mods.secondary, mods.alt, mods.primary);
 	let press = KeyPress { key, mods, physical };
 	if composing(doc) && !mods.primary && !mods.secondary {
 		doc.input.ime_key = Some(press);
 		return false;
 	}
-	pressed(app, press)
+	pressed(doc, press)
 }
 
 /// Dispatches key press `press` and runs its default action ([`down`]).
-fn pressed<A: HasUi>(app: &mut A, press: KeyPress) -> bool {
+fn pressed(doc: &mut Document, press: KeyPress) -> bool {
 	let mods = press.mods;
-	let doc: &mut Document = app.ui();
 	let editing = focus::edit_context(doc);
 	let mut event = key_event(doc, EventKind::KeyDown, press.key, mods);
 	event.physical = press.physical;
-	let ran = dispatch(app, &mut event);
+	let ran = dispatch(doc, &mut event);
 	if event.is_prevented() {
 		return true;
 	}
-	let doc: &mut Document = app.ui();
+	if press.key == Key::Escape && mods == Modifiers::default() && doc.top_layer().is_some() {
+		return doc.dismiss_top_layer();
+	}
 	if doc.native_keyboard() {
 		return false;
 	}
@@ -87,7 +93,7 @@ fn pressed<A: HasUi>(app: &mut A, press: KeyPress) -> bool {
 			textarea.is_some_and(|node| field::command(doc, node, EditCommand::InsertNewline))
 		},
 		Key::Enter if let Some(button) = button => {
-			activate(app, button);
+			activate(doc, button);
 			true
 		},
 		// Space activates on release; swallow the press.
@@ -95,23 +101,23 @@ fn pressed<A: HasUi>(app: &mut A, press: KeyPress) -> bool {
 		Key::Char('c') if mods.primary && !in_field => select::copy(doc),
 		_ => false,
 	};
-	default || (ran && !in_field)
+	default || ((ran || doc.modal_root().is_some()) && !in_field)
 }
 
 /// Key released; Space activates a focused button.
-pub(super) fn up<A: HasUi>(app: &mut A, key: Key, mods: Modifiers, physical: Physical) -> bool {
-	let mut event = key_event(app.ui(), EventKind::KeyUp, key, mods);
+pub(super) fn up(doc: &mut Document, key: Key, mods: Modifiers, physical: Physical) -> bool {
+	let mut event = key_event(doc, EventKind::KeyUp, key, mods);
 	event.physical = physical;
-	let ran = dispatch(app, &mut event);
+	let ran = dispatch(doc, &mut event);
 	if event.is_prevented() {
 		return true;
 	}
 	let plain = !mods.primary && !mods.secondary && !mods.alt;
 	if key == Key::Space
 		&& plain
-		&& let Some(button) = focused_button(app.ui())
+		&& let Some(button) = focused_button(doc)
 	{
-		activate(app, button);
+		activate(doc, button);
 		return true;
 	}
 	ran
@@ -119,15 +125,14 @@ pub(super) fn up<A: HasUi>(app: &mut A, key: Key, mods: Modifiers, physical: Phy
 
 /// Committed (IME or typed) or pasted text for the focused edit context or
 /// field.
-pub(super) fn text<A: HasUi>(app: &mut A, text: String, paste: bool) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn text(doc: &mut Document, text: String, paste: bool) -> bool {
 	if let Some(node) = focus::edit_context(doc) {
 		let input = if paste {
 			BeforeInput::Paste(text)
 		} else {
 			BeforeInput::Insert(text)
 		};
-		edit::deliver(app, node, input);
+		edit::deliver(doc, node, input);
 		return true;
 	}
 	let Some(node) = focus::focused_field(doc) else {
@@ -148,11 +153,10 @@ pub(super) fn text<A: HasUi>(app: &mut A, text: String, paste: bool) -> bool {
 }
 
 /// IME marked text for the focused edit context or field.
-pub(super) fn preedit<A: HasUi>(app: &mut A, preedit: Preedit) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn preedit(doc: &mut Document, preedit: Preedit) -> bool {
 	if let Some(node) = focus::edit_context(doc) {
 		let Preedit { text, cursor } = preedit;
-		edit::deliver(app, node, BeforeInput::Preedit { text, cursor });
+		edit::deliver(doc, node, BeforeInput::Preedit { text, cursor });
 		return true;
 	}
 	let Some(node) = focus::focused_field(doc) else {
@@ -173,21 +177,19 @@ pub(super) fn preedit<A: HasUi>(app: &mut A, preedit: Preedit) -> bool {
 /// that key press first, now that nothing composes, as if it went down now,
 /// so a terminal sends Return and a form submits. The command applies only
 /// when they leave the key.
-pub(super) fn command<A: HasUi>(app: &mut A, command: EditCommand) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn command(doc: &mut Document, command: EditCommand) -> bool {
 	if let Some(press) = doc.input.ime_key.take()
 		&& !composing(doc)
-		&& pressed(app, press)
+		&& pressed(doc, press)
 	{
 		return true;
 	}
-	let doc: &mut Document = app.ui();
 	if let Some(node) = focus::edit_context(doc) {
 		if command == EditCommand::Paste {
 			return false;
 		}
-		let event = edit::deliver(app, node, BeforeInput::Command(command));
-		return event.is_prevented() || (command == EditCommand::Copy && select::copy(app.ui()));
+		let event = edit::deliver(doc, node, BeforeInput::Command(command));
+		return event.is_prevented() || (command == EditCommand::Copy && select::copy(doc));
 	}
 	let menu_field = doc.input.menu_field.take();
 	match focus::focused_field(doc) {
@@ -195,7 +197,7 @@ pub(super) fn command<A: HasUi>(app: &mut A, command: EditCommand) -> bool {
 		// selected value, offering Copy and Cut.
 		Some(node) if command == EditCommand::SelectAll && menu_field == Some(node) => {
 			let ran = field::command(doc, node, command);
-			let r = doc.rect_now(node);
+			let r = doc.rect_now(node).raw();
 			assist::field_menu(doc, node, r);
 			ran
 		},

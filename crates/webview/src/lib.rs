@@ -3,10 +3,9 @@
 //! as a `stencil-window` extension ([`WebViews`]).
 //!
 //! The document side ([`WebDocument`], implemented for
-//! [`Document`](stencil_ui::Document) and so for every
-//! [`Ui`](stencil_ui::Ui)) keeps one [`WebSlot`] per element showing a page
-//! as that element's native view slot: the address to show, the page's
-//! store, zoom and isolation, what the app asks of it (history, focus, a
+//! [`Document`](stencil_ui::Document)) keeps one [`WebSlot`] per element
+//! showing a page as that element's native view slot: the address to show, the
+//! page's store, zoom and isolation, what the app asks of it (history, focus, a
 //! still, the Web Inspector) and what it reported last. What a page reports
 //! reaches its element as [`EventKind::Native`](stencil_ui::EventKind::Native)
 //! carrying a [`WebEvent`] ([`WebEvent::of`]).

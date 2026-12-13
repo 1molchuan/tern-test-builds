@@ -21,15 +21,15 @@
 //! | ⌘. | apply the schema's fix |
 //! | ⇧F10, the menu key | the context menu |
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use serde_json::{Map as JsonMap, Value as Json};
+use stencil_code::{CodePolicy, Mode};
 use stencil_data::{Format, NodeId, Seg, Tree, Value, schema::Fix};
 use stencil_i18n::tr;
-use stencil_kit::MenuItem;
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, Key, NodeId as El, PointerButton, Tag, Ui,
+	BeforeInput, Document, EditCommand, Event, EventKind, Key, NodeId as El, PointerButton, Tag,
 };
 
 use super::{
@@ -38,7 +38,10 @@ use super::{
 	ops::{self, Step, Val},
 	outline,
 };
-use crate::{EditorHost, EditorMut};
+use crate::{
+	data::DataHandle,
+	host::{EditorAction, FileHandle, PopupItem, apply_edit, open_popup},
+};
 
 /// Edits to make and the path to select after them.
 type Edit = (Vec<Step>, Option<Vec<Seg>>);
@@ -61,53 +64,49 @@ pub(super) struct Nodes {
 
 /// Wires the outline's listeners (one set per element; rows delegate to
 /// the list).
-pub(super) fn wire<A: EditorHost>(ui: &mut Ui<A>, id: u64, n: &Nodes) {
-	ui.on(n.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
-	ui.on(n.root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, ev));
-	ui.on(n.root, EventKind::PointerUp, move |app: &mut A, ev| drag_end(app, id, ev));
-	ui.on(n.list, EventKind::PointerDown, move |app: &mut A, ev| pointer_down(app, id, ev));
-	ui.on(n.list, EventKind::Click, move |app: &mut A, ev| click(app, id, ev));
-	ui.on(n.list, EventKind::DblClick, move |app: &mut A, ev| double(app, id, ev));
-	ui.on(n.list, EventKind::PointerMove, move |app: &mut A, ev| drag_move(app, id, ev));
-	ui.on(n.find_in, EventKind::Input, move |app: &mut A, _| filtered(app, id));
-	ui.on(n.find_in, EventKind::KeyDown, move |app: &mut A, ev| find_key(app, id, ev));
-	ui.on(n.find_x, EventKind::Click, move |app: &mut A, _| close_find(app, id));
-	ui.on(n.edit_in, EventKind::KeyDown, move |app: &mut A, ev| edit_key(app, id, ev));
-	ui.on(n.edit_in, EventKind::Input, move |app: &mut A, _| edit_input(app, id));
-	ui.on(n.edit_in, EventKind::Blur, move |app: &mut A, _| {
-		if outline(app, id)
-			.is_some_and(|(_, o)| o.editing.as_ref().is_some_and(|e| e.expanded.is_none()))
+pub(super) fn wire(doc: &mut Document, n: &Nodes) {
+	let root = n.root;
+	doc.on(n.root, EventKind::KeyDown, move |doc, ev| keydown(doc, root, ev));
+	doc.on(n.root, EventKind::BeforeInput, move |doc, ev| before_input(doc, root, ev));
+	doc.on(n.root, EventKind::PointerUp, move |doc, ev| drag_end(doc, root, ev));
+	doc.on(n.list, EventKind::PointerDown, move |doc, ev| pointer_down(doc, root, ev));
+	doc.on(n.list, EventKind::Click, move |doc, ev| click(doc, root, ev));
+	doc.on(n.list, EventKind::DblClick, move |doc, ev| double(doc, root, ev));
+	doc.on(n.list, EventKind::PointerMove, move |doc, ev| drag_move(doc, root, ev));
+	doc.on(n.find_in, EventKind::Input, move |doc, _| filtered(doc, root));
+	doc.on(n.find_in, EventKind::KeyDown, move |doc, ev| find_key(doc, root, ev));
+	doc.on(n.find_x, EventKind::Click, move |doc, _| close_find(doc, root));
+	doc.on(n.edit_in, EventKind::KeyDown, move |doc, ev| edit_key(doc, root, ev));
+	doc.on(n.edit_in, EventKind::Input, move |doc, _| edit_input(doc, root));
+	doc.on(n.edit_in, EventKind::Blur, move |doc, _| {
+		if outline(doc, root, |_, o| o.editing.as_ref().is_some_and(|e| e.expanded.is_none()))
+			== Some(true)
 		{
-			commit(app, id, None, false);
+			commit(doc, root, None, false);
 		}
 	});
-	ui.on(n.pop, EventKind::PointerDown, move |app: &mut A, ev| pop_press(app, id, ev));
-	ui.on(n.pop_link, EventKind::Click, move |app: &mut A, ev| {
-		let url = app
-			.ui()
+	doc.on(n.pop, EventKind::PointerDown, move |doc, ev| pop_press(doc, root, ev));
+	doc.on(n.pop_link, EventKind::Click, move |doc, ev| {
+		let url = doc
 			.attr(ev.current, "data-url")
 			.and_then(|v| v.text().map(|t| t.into_owned()));
 		if let Some(url) = url {
-			app.open_url(&url);
+			doc.emit(root, EditorAction::OpenUrl(url));
 		}
 	});
-	ui.on(n.ribbon_go, EventKind::Click, move |app: &mut A, _| go_error(app, id));
-	ui.on(n.card_go, EventKind::Click, move |app: &mut A, _| go_error(app, id));
+	doc.on(n.ribbon_go, EventKind::Click, move |doc, _| go_error(doc, root));
+	doc.on(n.card_go, EventKind::Click, move |doc, _| go_error(doc, root));
 }
 
 /// Mounts row `i` (the virtual container's builder).
-pub(super) fn mount_row<A: EditorHost>(app: &mut A, id: u64, i: usize) -> El {
-	match outline(app, id) {
-		Some((ui, o)) => o.row_el(ui, i),
-		None => app.ui().create(Tag::Div),
-	}
+pub(super) fn mount_row(doc: &mut Document, root: El, i: usize) -> El {
+	outline(doc, root, |doc, o| o.row_el(doc, i)).unwrap_or_else(|| doc.create(Tag::Div))
 }
 
 /// Takes row `i`'s element back (the virtual container's releaser).
-pub(super) fn unmount_row<A: EditorHost>(app: &mut A, id: u64, i: usize, el: El) {
-	match outline(app, id) {
-		Some((_, o)) => o.release(i, el),
-		None => app.ui().remove(el),
+pub(super) fn unmount_row(doc: &mut Document, root: El, i: usize, el: El) {
+	if outline(doc, root, |_, o| o.release(i, el)).is_none() {
+		doc.remove(el);
 	}
 }
 
@@ -135,14 +134,17 @@ pub(super) enum Act {
 }
 
 /// Keys on the rows (see the module docs).
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown(doc: &mut Document, root: El, ev: &mut Event) {
 	if ev.target != ev.current {
 		return;
 	}
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.keeps(&press) {
+	let keeps = doc
+		.context::<CodePolicy>(root)
+		.and_then(|p| p.keeps.as_ref().map(Rc::clone));
+	if keeps.is_some_and(|f| f(doc, root, &press)) {
 		return;
 	}
 	let m = press.mods;
@@ -174,17 +176,17 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		_ => return,
 	};
 	if act == Act::Escape
-		&& !outline(app, id).is_some_and(|(_, o)| !o.query.is_empty() || o.drag.is_some())
+		&& outline(doc, root, |_, o| !o.query.is_empty() || o.drag.is_some()) != Some(true)
 	{
 		return;
 	}
 	ev.prevent();
 	ev.stop();
-	act_on(app, id, act);
+	act_on(doc, root, act);
 }
 
 /// Typed text, Copy and Paste on the rows.
-fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn before_input(doc: &mut Document, root: El, ev: &mut Event) {
 	if ev.target != ev.current {
 		return;
 	}
@@ -195,21 +197,21 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		BeforeInput::Insert(text) => {
 			ev.prevent();
 			if text.chars().any(|c| !c.is_control()) && text != " " {
-				type_to_edit(app, id, &text);
+				type_to_edit(doc, root, &text);
 			}
 		},
 		BeforeInput::Paste(text) => {
 			ev.prevent();
-			paste(app, id, &text);
+			paste(doc, root, &text);
 		},
 		BeforeInput::Command(EditCommand::Copy) => {
 			ev.prevent();
-			act_on(app, id, Act::CopyValue);
+			act_on(doc, root, Act::CopyValue);
 		},
 		BeforeInput::Command(EditCommand::Cut) => {
 			ev.prevent();
-			act_on(app, id, Act::CopyValue);
-			act_on(app, id, Act::Delete);
+			act_on(doc, root, Act::CopyValue);
+			act_on(doc, root, Act::Delete);
 		},
 		BeforeInput::Command(EditCommand::SelectAll) | BeforeInput::Preedit { .. } => ev.prevent(),
 		_ => {},
@@ -230,15 +232,12 @@ fn place(tree: &Tree, id: NodeId) -> Option<(Vec<Seg>, Vec<Seg>, usize)> {
 }
 
 /// Carries out `act` on the selection.
-pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
+pub(super) fn act_on(doc: &mut Document, root: El, act: Act) {
 	let mut edit: Option<Edit> = None;
 	let mut after: Option<Target> = None;
-	{
-		let Some((ui, o)) = outline(app, id) else {
-			return;
-		};
+	let handled = outline(doc, root, |doc, o| {
 		let Some(shown) = o.shown.clone() else {
-			return;
+			return false;
 		};
 		let tree = &*shown.tree;
 		let sel = selected(o);
@@ -252,7 +251,7 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 			Act::Step(by) => {
 				let n = o.rows.rows.len();
 				if n == 0 {
-					return;
+					return false;
 				}
 				let from = sel.map_or(if by > 0 { -1 } else { n as isize }, |(i, _)| i as isize);
 				let mut to = (from + by).clamp(0, n as isize - 1) as usize;
@@ -265,19 +264,19 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 					}
 					to = next as usize;
 				}
-				o.select(ui, Some(to), true);
+				o.select(doc, Some(to), true);
 			},
 			Act::First => {
 				let to = o.rows.rows.iter().position(model::selectable);
-				o.select(ui, to, true);
+				o.select(doc, to, true);
 			},
 			Act::Last => {
 				let to = o.rows.rows.iter().rposition(model::selectable);
-				o.select(ui, to, true);
+				o.select(doc, to, true);
 			},
 			Act::Left | Act::Right => {
 				let Some((i, row)) = sel else {
-					return;
+					return false;
 				};
 				let foldable = matches!(row.kind, Kind::Entry { node } if tree.node(node).value.is_container()
 					&& model::shape(tree, node) != model::Shape::Chips);
@@ -286,19 +285,19 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 				match act {
 					Act::Left if open && !o.unfold_matches() => {
 						o.folds.set(row.hash, row.depth as usize, tree, false);
-						o.relayout(ui);
+						o.relayout(doc);
 					},
 					Act::Left => {
 						let parent = (0..i).rev().find(|&k| {
 							o.rows.rows[k].depth < row.depth && model::selectable(&o.rows.rows[k])
 						});
 						if parent.is_some() {
-							o.select(ui, parent, true);
+							o.select(doc, parent, true);
 						}
 					},
 					Act::Right if foldable && !open => {
 						o.folds.set(row.hash, row.depth as usize, tree, true);
-						o.relayout(ui);
+						o.relayout(doc);
 					},
 					_ => {
 						if open
@@ -306,14 +305,14 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 							&& next.depth > row.depth
 						{
 							let to = o.selectable_near(i + 1);
-							o.select(ui, Some(to), true);
+							o.select(doc, Some(to), true);
 						}
 					},
 				}
 			},
 			Act::Activate => {
 				let Some((i, row)) = sel else {
-					return;
+					return false;
 				};
 				match row.kind {
 					Kind::Entry { node } => match &tree.node(node).value {
@@ -328,25 +327,25 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 						},
 						v if v.is_container() => {
 							if model::shape(tree, node) == model::Shape::Chips {
-								o.begin(ui, Target::Chip { list: tree.path(node), index: None }, None);
+								o.begin(doc, Target::Chip { list: tree.path(node), index: None }, None);
 							} else if !o.unfold_matches() {
 								let open = o.folds.open(row.hash, row.depth as usize, tree);
 								o.folds.set(row.hash, row.depth as usize, tree, !open);
-								o.relayout(ui);
+								o.relayout(doc);
 							}
 						},
-						_ => o.begin(ui, Target::Value(tree.path(node)), None),
+						_ => o.begin(doc, Target::Value(tree.path(node)), None),
 					},
 					Kind::GridRow { item, .. } => {
-						o.begin(ui, Target::Cell { item: tree.path(item), column: 0 }, None);
+						o.begin(doc, Target::Cell { item: tree.path(item), column: 0 }, None);
 					},
 					Kind::GridAdd { list } if editable => {
 						let (steps, select, then) = new_record(tree, list);
 						edit = Some((steps, select));
 						after = then;
 					},
-					Kind::AddOption { map, .. } => o.begin(ui, Target::AddOption(tree.path(map)), None),
-					Kind::Inherited { index } => o.begin(ui, Target::Inherited(index as usize), None),
+					Kind::AddOption { map, .. } => o.begin(doc, Target::AddOption(tree.path(map)), None),
+					Kind::Inherited { index } => o.begin(doc, Target::Inherited(index as usize), None),
 					_ => {},
 				}
 				let _ = i;
@@ -355,13 +354,13 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 				if let Some(n) = node
 					&& tree.node(n).key.is_some()
 				{
-					o.begin(ui, Target::Key(tree.path(n)), None);
+					o.begin(doc, Target::Key(tree.path(n)), None);
 				}
 			},
 			Act::Insert if editable => {
 				let (steps, then) = insert_after(o, tree);
 				if let Some(t) = then {
-					o.begin(ui, t, None);
+					o.begin(doc, t, None);
 				}
 				if let Some(steps) = steps {
 					edit = Some(steps);
@@ -413,12 +412,12 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 			},
 			Act::Comment if editable => {
 				if let Some(n) = node {
-					o.begin(ui, Target::Comment(tree.path(n)), None);
+					o.begin(doc, Target::Comment(tree.path(n)), None);
 				}
 			},
 			Act::CopyPath => {
 				if let Some(path) = sel.and_then(|(_, r)| o.row_path(&r)) {
-					ui.copy(model::dotted(&path));
+					doc.copy(model::dotted(&path));
 				}
 			},
 			Act::CopyValue => {
@@ -440,7 +439,7 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 					} else {
 						v.to_string()
 					};
-					ui.copy(text);
+					doc.copy(text);
 				}
 			},
 			Act::Fix if editable => {
@@ -466,49 +465,54 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 					}
 				}
 			},
-			Act::Find => o.open_find(ui),
+			Act::Find => o.open_find(doc),
 			Act::Escape => {
 				if o.drag.take().is_some() {
-					ui.remove_class(o.root, "dragging");
-					ui.set_attr(o.drop, "hidden", true);
+					doc.remove_class(o.root, "dragging");
+					doc.set_attr(o.drop, "hidden", true);
 				} else {
-					close_find_in(ui, o);
+					close_find_in(doc, o);
 				}
 			},
 			Act::Menu => {},
 			Act::Insert | Act::Duplicate | Act::MoveBy(_) | Act::Delete | Act::Comment | Act::Fix => {
 			},
 		}
+		true
+	});
+	if handled != Some(true) {
+		return;
 	}
 	if act == Act::Menu {
-		let at = outline(app, id).and_then(|(ui, o)| {
+		let at = outline(doc, root, |doc, o| {
 			let i = o.sel?;
 			let el = o.mounted.iter().find(|(k, _)| *k == i).map(|&(_, e)| e)?;
-			let r = ui.rect(el);
+			let r = doc.rect(el).raw();
 			Some((r.x + 40.0, r.y + r.h, el))
-		});
+		})
+		.flatten();
 		if let Some((x, y, el)) = at {
-			menu(app, id, x, y, el);
+			menu(doc, root, x, y, el);
 		}
 		return;
 	}
 	if let Some((steps, select)) = edit {
-		let _ = apply(app, id, &steps, select);
-		if let Some(t) = after
-			&& let Some((ui, o)) = outline(app, id)
-		{
-			o.pending = Some(t.clone());
-			if o
-				.shown
-				.as_ref()
-				.is_some_and(|s| s.tree.find(target_path(&t)).is_some())
-			{
-				o.pending = None;
-				o.begin(ui, t, None);
-			}
+		let _ = apply(doc, root, &steps, select);
+		if let Some(t) = after {
+			outline(doc, root, |doc, o| {
+				o.pending = Some(t.clone());
+				if o
+					.shown
+					.as_ref()
+					.is_some_and(|s| s.tree.find(target_path(&t)).is_some())
+				{
+					o.pending = None;
+					o.begin(doc, t, None);
+				}
+			});
 		}
 	}
-	app.selection_changed(id);
+	doc.emit(root, EditorAction::SelectionChanged);
 }
 
 /// The path a target's row is found by.
@@ -645,44 +649,72 @@ fn new_record_at(
 	(vec![Step::Insert { parent, index, key: None, value }], Some(item), Some(then))
 }
 
-/// Applies `steps` to block `id`'s text as one undoable edit, selecting
+/// Returns the outline's current tree and text from its backing document,
+/// falling back to the shown snapshot when mounted standalone.
+fn current_tree_text(doc: &mut Document, root: El) -> Option<(Arc<Tree>, Arc<str>)> {
+	if let (Some(file_root), Some(data_root)) =
+		(doc.closest(root, ".ed"), doc.closest(root, ".ed-data"))
+		&& let Some(res) = FileHandle::from_root(file_root)
+			.with(doc, |doc, _, text_doc| {
+				let text_doc = text_doc?;
+				DataHandle::from_root(data_root).with(doc, |_, data| data.current(text_doc))
+			})
+			.flatten()
+	{
+		return Some(res);
+	}
+	outline(doc, root, |_, o| {
+		let s = o.shown.as_ref()?;
+		Some((Arc::clone(&s.tree), Arc::clone(&s.text)))
+	})
+	.flatten()
+}
+
+/// Applies `steps` to `root`'s text as one undoable edit, selecting
 /// `select` after; an error shows in the foot. True when the text
 /// changed.
-fn apply<A: EditorHost>(
-	app: &mut A,
-	id: u64,
+fn apply(
+	doc: &mut Document,
+	root: El,
 	steps: &[Step],
 	select: Option<Vec<Seg>>,
 ) -> Result<bool, String> {
-	let (len, splices) = {
-		let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id) else {
-			return Ok(false);
-		};
-		let Some(data) = view.data_mut() else {
-			return Ok(false);
-		};
-		let (tree, text) = data.current(&doc);
-		let result = match &doc.meta.read_only {
-			Some(reason) => Err(reason.clone()),
-			None => ops::run(&tree, &text, steps).map_err(|e| e.to_string()),
-		};
-		let Some(o) = data.outline_mut() else {
-			return Ok(false);
-		};
-		match result {
-			Err(msg) => {
-				tracing::debug!(%msg, "outline edit refused");
-				o.status = Some(msg.clone());
-				o.foot(ui);
-				return Err(msg);
-			},
-			Ok(splices) => {
-				if let Some(path) = &select {
-					o.sel_hash = Some(model::path_hash(path));
-				}
-				(doc.text.len(), splices)
-			},
-		}
+	let (Some(file_root), Some(data_root)) =
+		(doc.closest(root, ".ed"), doc.closest(root, ".ed-data"))
+	else {
+		return Ok(false);
+	};
+	let prep = FileHandle::from_root(file_root)
+		.with(doc, |doc, _, text_doc| {
+			let text_doc = text_doc?;
+			let len = text_doc.text.len();
+			let read_only = text_doc.meta.read_only.clone();
+			let (tree, text) =
+				DataHandle::from_root(data_root).with(doc, |_, data| data.current(text_doc))?;
+			let result = match &read_only {
+				Some(reason) => Err(reason.clone()),
+				None => ops::run(&tree, &text, steps).map_err(|e| e.to_string()),
+			};
+			outline(doc, root, |doc, o| match result {
+				Err(msg) => {
+					tracing::debug!(%msg, "outline edit refused");
+					o.status = Some(msg.clone());
+					o.foot(doc);
+					Err(msg)
+				},
+				Ok(splices) => {
+					if let Some(path) = &select {
+						o.sel_hash = Some(model::path_hash(path));
+					}
+					Ok((len, splices))
+				},
+			})
+		})
+		.flatten();
+	let (len, splices) = match prep {
+		None => return Ok(false),
+		Some(Err(msg)) => return Err(msg),
+		Some(Ok(v)) => v,
 	};
 	if splices.is_empty() {
 		return Ok(false);
@@ -698,53 +730,47 @@ fn apply<A: EditorHost>(
 		},
 	};
 	tracing::debug!(steps = steps.len(), "outline edit");
-	crate::host::apply_edit(app, id, changes, EditKind::Other);
-	if let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id)
-		&& let Some(data) = view.data_mut()
-	{
-		data.resync(ui, &doc);
-	}
+	apply_edit(doc, file_root, changes, EditKind::Other);
+	FileHandle::from_root(file_root).with(doc, |doc, _, text_doc| {
+		if let Some(text_doc) = text_doc {
+			DataHandle::from_root(data_root).with(doc, |doc, data| data.resync(doc, text_doc));
+		}
+	});
 	Ok(true)
 }
 
 /// Typing on a row starts editing its value with what was typed.
-fn type_to_edit<A: EditorHost>(app: &mut A, id: u64, typed: &str) {
-	let Some((ui, o)) = outline(app, id) else {
-		return;
-	};
-	let Some(shown) = o.shown.clone() else {
-		return;
-	};
-	let tree = &*shown.tree;
-	let target = match selected(o).map(|(_, r)| r.kind) {
-		Some(Kind::Entry { node }) => match &tree.node(node).value {
-			Value::Map | Value::List if model::shape(tree, node) == model::Shape::Chips => {
-				Target::Chip { list: tree.path(node), index: None }
+fn type_to_edit(doc: &mut Document, root: El, typed: &str) {
+	outline(doc, root, |doc, o| {
+		let Some(shown) = o.shown.clone() else {
+			return;
+		};
+		let tree = &*shown.tree;
+		let target = match selected(o).map(|(_, r)| r.kind) {
+			Some(Kind::Entry { node }) => match &tree.node(node).value {
+				Value::Map | Value::List if model::shape(tree, node) == model::Shape::Chips => {
+					Target::Chip { list: tree.path(node), index: None }
+				},
+				v if v.is_container() => return,
+				_ => Target::Value(tree.path(node)),
 			},
-			v if v.is_container() => return,
-			_ => Target::Value(tree.path(node)),
-		},
-		Some(Kind::GridRow { item, .. }) => Target::Cell { item: tree.path(item), column: 0 },
-		Some(Kind::Inherited { index }) => Target::Inherited(index as usize),
-		Some(Kind::AddOption { map, .. }) => Target::AddOption(tree.path(map)),
-		_ => return,
-	};
-	o.begin(ui, target, Some(typed));
+			Some(Kind::GridRow { item, .. }) => Target::Cell { item: tree.path(item), column: 0 },
+			Some(Kind::Inherited { index }) => Target::Inherited(index as usize),
+			Some(Kind::AddOption { map, .. }) => Target::AddOption(tree.path(map)),
+			_ => return,
+		};
+		o.begin(doc, target, Some(typed));
+	});
 }
 
 /// ⌘V: pasted JSON (else text as a string) as the selected value, or as
 /// siblings after it (a list item; an object's members beside a member).
-fn paste<A: EditorHost>(app: &mut A, id: u64, text: &str) {
-	let plan = {
-		let Some((_, o)) = outline(app, id) else {
-			return;
-		};
+fn paste(doc: &mut Document, root: El, text: &str) {
+	let plan = outline(doc, root, |_, o| {
 		if o.read_only || o.error.is_some() {
-			return;
+			return None;
 		}
-		let Some(shown) = o.shown.clone() else {
-			return;
-		};
+		let shown = o.shown.clone()?;
 		let tree = &*shown.tree;
 		let json = serde_json::from_str::<Json>(text.trim())
 			.unwrap_or_else(|_| Json::String(text.trim_end_matches(['\n', '\r']).to_owned()));
@@ -798,29 +824,30 @@ fn paste<A: EditorHost>(app: &mut A, id: u64, text: &str) {
 			}),
 			_ => None,
 		}
-	};
+	})
+	.flatten();
 	if let Some((steps, select)) = plan {
-		let _ = apply(app, id, &steps, select);
+		let _ = apply(doc, root, &steps, select);
 	}
 }
 
 /// Finds the row and the action part under event target `target`.
-fn hit<A: 'static>(ui: &Ui<A>, target: El) -> Option<(El, usize, Option<Part>)> {
+fn hit(doc: &Document, target: El) -> Option<(El, usize, Option<Part>)> {
 	let mut act = None;
-	for el in ui.inclusive_ancestors(target) {
+	for el in doc.inclusive_ancestors(target) {
 		if act.is_none()
-			&& let Some(a) = ui
+			&& let Some(a) = doc
 				.attr(el, "data-act")
 				.and_then(|v| v.text().map(|t| t.into_owned()))
 		{
-			let n = match ui.attr(el, "data-n") {
+			let n = match doc.attr(el, "data-n") {
 				Some(stencil_ui::AttrValue::Num(n)) => *n as usize,
 				_ => 0,
 			};
 			act = Some((a, n));
 		}
-		if ui.has_class(el, "ed-dt-row") {
-			let i = match ui.attr(el, "data-row") {
+		if doc.has_class(el, "ed-dt-row") {
+			let i = match doc.attr(el, "data-row") {
 				Some(stencil_ui::AttrValue::Num(n)) => *n as usize,
 				_ => return None,
 			};
@@ -832,43 +859,39 @@ fn hit<A: 'static>(ui: &Ui<A>, target: El) -> Option<(El, usize, Option<Part>)> 
 
 /// A press on a row selects it (the secondary button opens the menu, the
 /// grip starts a drag).
-fn pointer_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let menu_at = {
-		let Some((ui, o)) = outline(app, id) else {
-			return;
-		};
-		let Some((el, i, act)) = hit(ui, ev.target) else {
-			return;
-		};
-		let Some(row) = o.rows.rows.get(i).copied() else {
-			return;
-		};
+fn pointer_down(doc: &mut Document, root: El, ev: &mut Event) {
+	let Some(menu_at) = outline(doc, root, |doc, o| {
+		let (el, i, act) = hit(doc, ev.target)?;
+		let row = o.rows.rows.get(i).copied()?;
 		if model::selectable(&row) {
-			o.select(ui, Some(i), false);
+			o.select(doc, Some(i), false);
 		}
 		if o.editing.is_none() {
-			ui.focus(o.root);
+			doc.focus(o.root);
 		}
 		if ev.button == PointerButton::Secondary {
 			ev.prevent();
-			Some((ev.x, ev.y, el))
+			Some(Some((ev.x, ev.y, el)))
 		} else {
 			if act.as_ref().is_some_and(|(a, _)| a == "grip") && !o.read_only && o.error.is_none() {
 				ev.prevent();
 				o.drag = Some(Drag { row: i, target: None });
-				ui.add_class(o.root, "dragging");
+				doc.add_class(o.root, "dragging");
 			}
-			None
+			Some(None)
 		}
+	})
+	.flatten() else {
+		return;
 	};
-	app.selection_changed(id);
+	doc.emit(root, EditorAction::SelectionChanged);
 	if let Some((x, y, el)) = menu_at {
-		menu(app, id, x, y, el);
+		menu(doc, root, x, y, el);
 	}
 }
 
 /// A click on a row's part: chevron, switch, chip, cell, actions, links.
-fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn click(doc: &mut Document, root: El, ev: &Event) {
 	enum Then {
 		Act(Act),
 		Edit(Vec<Step>, Option<Vec<Seg>>),
@@ -876,27 +899,18 @@ fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 		Beside(std::path::PathBuf, Vec<String>),
 		None,
 	}
-	let then = {
-		let Some((ui, o)) = outline(app, id) else {
-			return;
-		};
-		let Some((el, i, act)) = hit(ui, ev.target) else {
-			return;
-		};
-		let Some(row) = o.rows.rows.get(i).copied() else {
-			return;
-		};
-		let Some(shown) = o.shown.clone() else {
-			return;
-		};
+	let Some(then) = outline(doc, root, |doc, o| {
+		let (el, i, act) = hit(doc, ev.target)?;
+		let row = o.rows.rows.get(i).copied()?;
+		let shown = o.shown.clone()?;
 		let tree = &*shown.tree;
 		let editable = !o.read_only && o.error.is_none();
 		let act = act.as_ref().map(|(a, n)| (a.as_str(), *n));
-		match (act, row.kind) {
+		Some(match (act, row.kind) {
 			(Some(("tw", _)), Kind::Entry { .. }) if !o.unfold_matches() => {
 				let open = o.folds.open(row.hash, row.depth as usize, tree);
 				o.folds.set(row.hash, row.depth as usize, tree, !open);
-				o.relayout(ui);
+				o.relayout(doc);
 				Then::None
 			},
 			(Some(("switch", _)), Kind::Entry { node }) if editable => match tree.node(node).value {
@@ -914,17 +928,17 @@ fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 					Kind::Entry { node } => Target::Value(tree.path(node)),
 					Kind::GridRow { item, .. } => Target::Cell { item: tree.path(item), column: n },
 					Kind::Inherited { index } => Target::Inherited(index as usize),
-					_ => return,
+					_ => return None,
 				};
-				o.edit_target(ui, target, EditStart::Expand);
+				o.edit_target(doc, target, EditStart::Expand);
 				Then::None
 			},
 			(Some(("chip", n)), Kind::Entry { node }) => {
-				o.begin(ui, Target::Chip { list: tree.path(node), index: Some(n) }, None);
+				o.begin(doc, Target::Chip { list: tree.path(node), index: Some(n) }, None);
 				Then::None
 			},
 			(Some(("add-chip", _)), Kind::Entry { node }) => {
-				o.begin(ui, Target::Chip { list: tree.path(node), index: None }, None);
+				o.begin(doc, Target::Chip { list: tree.path(node), index: None }, None);
 				Then::None
 			},
 			(Some(("cell", col)), Kind::GridRow { list, item }) => {
@@ -944,7 +958,7 @@ fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 						Some(tree.path(item)),
 					),
 					_ => {
-						o.begin(ui, Target::Cell { item: tree.path(item), column: col }, None);
+						o.begin(doc, Target::Cell { item: tree.path(item), column: col }, None);
 						Then::None
 					},
 				}
@@ -956,7 +970,7 @@ fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 			},
 			(Some(("ins", _)), _) => Then::Act(Act::Insert),
 			(Some(("more", _)), _) => {
-				let r = ui.rect(ev.target);
+				let r = doc.rect(ev.target).raw();
 				Then::Menu(r.x, r.y + r.h + 4.0, el)
 			},
 			(Some(("fix", _)), _) => Then::Act(Act::Fix),
@@ -975,51 +989,55 @@ fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 				})
 			},
 			(_, Kind::AddOption { map, .. }) => {
-				o.begin(ui, Target::AddOption(tree.path(map)), None);
+				o.begin(doc, Target::AddOption(tree.path(map)), None);
 				Then::None
 			},
 			_ => Then::None,
-		}
+		})
+	})
+	.flatten() else {
+		return;
 	};
 	match then {
-		Then::Act(a) => act_on(app, id, a),
+		Then::Act(a) => act_on(doc, root, a),
 		Then::Edit(steps, select) => {
-			let _ = apply(app, id, &steps, select);
-			if let Some((ui, o)) = outline(app, id)
-				&& let Some(t) = o.pending.take()
-			{
-				o.begin(ui, t, None);
-			}
+			let _ = apply(doc, root, &steps, select);
+			outline(doc, root, |doc, o| {
+				if let Some(t) = o.pending.take() {
+					o.begin(doc, t, None);
+				}
+			});
 		},
-		Then::Menu(x, y, el) => menu(app, id, x, y, el),
-		Then::Beside(path, key) => app.open_beside(id, &path, &key),
+		Then::Menu(x, y, el) => menu(doc, root, x, y, el),
+		Then::Beside(path, key) => {
+			doc.emit(root, EditorAction::OpenBeside { path, key });
+		},
 		Then::None => {},
 	}
 }
 
 /// A double click edits the value (the key on the key).
-fn double<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn double(doc: &mut Document, root: El, ev: &Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let on_key = {
-		let Some((ui, _)) = outline(app, id) else {
-			return;
-		};
-		if hit(ui, ev.target).is_some_and(|(_, _, a)| a.is_some()) {
-			return;
-		}
-		ui.inclusive_ancestors(ev.target)
-			.any(|e| ui.has_class(e, "ed-dt-k"))
-	};
-	act_on(app, id, if on_key { Act::Rename } else { Act::Activate });
+	if hit(doc, ev.target).is_some_and(|(_, _, a)| a.is_some()) {
+		return;
+	}
+	if outline(doc, root, |_, _| ()).is_none() {
+		return;
+	}
+	let on_key = doc
+		.inclusive_ancestors(ev.target)
+		.any(|e| doc.has_class(e, "ed-dt-k"));
+	act_on(doc, root, if on_key { Act::Rename } else { Act::Activate });
 }
 
 /// Where a dragged row would land under viewport `y`: a row index and
 /// whether below its middle.
-fn drop_at<A: 'static>(ui: &mut Ui<A>, o: &OutlineView, y: f32) -> Option<(usize, bool)> {
-	let top = ui.rect(o.list).y;
-	let stride = ui.zoom_of(o.list).window(model::ROW);
+fn drop_at(doc: &mut Document, o: &OutlineView, y: f32) -> Option<(usize, bool)> {
+	let top = doc.rect(o.list).raw().y;
+	let stride = doc.zoom_of(o.list).window(model::ROW);
 	let at = ((y - top) / stride).max(0.0);
 	let i = (at as usize).min(o.rows.rows.len().checked_sub(1)?);
 	Some((i, at.fract() > 0.5))
@@ -1047,143 +1065,156 @@ fn drop_index(
 }
 
 /// A dragged row follows the pointer: the drop line shows where it lands.
-fn drag_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	let Some((ui, o)) = outline(app, id) else {
-		return;
-	};
-	let Some(drag) = o.drag else {
-		return;
-	};
-	let target = drop_at(ui, o, ev.y);
-	let valid = target.filter(|&t| drop_index(o, drag.row, t).is_some());
-	o.drag = Some(Drag { target: valid, ..drag });
-	match valid {
-		Some((i, below)) => {
-			ui.style(o.drop).var("--i", i + usize::from(below));
-			ui.style(o.drop)
-				.var("--d", usize::from(o.rows.rows[drag.row].depth));
-			ui.remove_attr(o.drop, "hidden");
-		},
-		None => ui.set_attr(o.drop, "hidden", true),
-	}
+fn drag_move(doc: &mut Document, root: El, ev: &Event) {
+	outline(doc, root, |doc, o| {
+		let Some(drag) = o.drag else {
+			return;
+		};
+		let target = drop_at(doc, o, ev.y);
+		let valid = target.filter(|&t| drop_index(o, drag.row, t).is_some());
+		o.drag = Some(Drag { target: valid, ..drag });
+		match valid {
+			Some((i, below)) => {
+				doc.style(o.drop).var("--i", i + usize::from(below));
+				doc.style(o.drop)
+					.var("--d", usize::from(o.rows.rows[drag.row].depth));
+				doc.remove_attr(o.drop, "hidden");
+			},
+			None => doc.set_attr(o.drop, "hidden", true),
+		}
+	});
 }
 
 /// The drag ends: the row moves where the line showed.
-fn drag_end<A: EditorHost>(app: &mut A, id: u64, _ev: &mut Event) {
-	let step = {
-		let Some((ui, o)) = outline(app, id) else {
-			return;
-		};
-		let Some(drag) = o.drag.take() else {
-			return;
-		};
-		ui.remove_class(o.root, "dragging");
-		ui.set_attr(o.drop, "hidden", true);
+fn drag_end(doc: &mut Document, root: El, _ev: &mut Event) {
+	let step = outline(doc, root, |doc, o| {
+		let drag = o.drag.take()?;
+		doc.remove_class(o.root, "dragging");
+		doc.set_attr(o.drop, "hidden", true);
 		drag.target.and_then(|t| drop_index(o, drag.row, t))
-	};
+	})
+	.flatten();
 	if let Some((at, index)) = step {
-		let _ = apply(app, id, &[Step::Move { at, index }], None);
-		app.selection_changed(id);
+		let _ = apply(doc, root, &[Step::Move { at, index }], None);
+		doc.emit(root, EditorAction::SelectionChanged);
 	}
 }
 
 /// The context menu of the selected row at viewport (`x`, `y`).
-fn menu<A: EditorHost>(app: &mut A, id: u64, x: f32, y: f32, invoker: El) {
-	let Some((_, o)) = outline(app, id) else {
+fn menu(doc: &mut Document, root: El, x: f32, y: f32, invoker: El) {
+	let Some((editable, fix, has_key, has_node, can_comment, can_copy_value)) =
+		outline(doc, root, |_, o| {
+			let (_, row) = selected(o)?;
+			let shown = o.shown.clone()?;
+			let tree = &*shown.tree;
+			let editable = !o.read_only && o.error.is_none();
+			let node = match row.kind {
+				Kind::Entry { node } if node != NodeId::ROOT => Some(node),
+				Kind::GridRow { item, .. } => Some(item),
+				_ => None,
+			};
+			let fix = o.schema.problems(row.hash).any(|p| p.fix.is_some());
+			let has_key = node.is_some_and(|n| tree.node(n).key.is_some());
+			let can_comment = o.format.and_then(Format::comment).is_some();
+			let can_copy_value = node.is_some() || matches!(row.kind, Kind::Inherited { .. });
+			Some((editable, fix, has_key, node.is_some(), can_comment, can_copy_value))
+		})
+		.flatten()
+	else {
 		return;
 	};
-	let Some((_, row)) = selected(o) else {
-		return;
-	};
-	let Some(shown) = o.shown.clone() else {
-		return;
-	};
-	let tree = &*shown.tree;
-	let editable = !o.read_only && o.error.is_none();
-	let node = match row.kind {
-		Kind::Entry { node } if node != NodeId::ROOT => Some(node),
-		Kind::GridRow { item, .. } => Some(item),
-		_ => None,
-	};
-	let fix = o.schema.problems(row.hash).any(|p| p.fix.is_some());
-	let item = |label: std::borrow::Cow<'static, str>, keys: &str, act: Act| {
-		MenuItem::new(label.into_owned())
-			.keys(keys)
-			.on_click(move |app: &mut A| act_on(app, id, act))
-	};
+	let item =
+		|label: std::borrow::Cow<'static, str>, keys: &str, act: Act, danger: bool| PopupItem::Row {
+			label: label.into_owned(),
+			detail: None,
+			keys: Some(keys.to_owned()),
+			icon: None,
+			checked: None,
+			radio: false,
+			disabled: false,
+			danger,
+			on_click: Rc::new(move |doc| act_on(doc, root, act)),
+		};
 	let mut items = Vec::new();
 	if editable && fix {
-		items.push(item(tr!("data_outline.menu_fix"), "⌘.", Act::Fix));
-		items.push(MenuItem::separator());
+		items.push(item(tr!("data_outline.menu_fix"), "⌘.", Act::Fix, false));
+		items.push(PopupItem::Separator);
 	}
 	if editable {
-		items.push(item(tr!("data_outline.menu_edit"), "⏎", Act::Activate));
-		if node.is_some_and(|n| tree.node(n).key.is_some()) {
-			items.push(item(tr!("data_outline.menu_rename"), "F2", Act::Rename));
+		items.push(item(tr!("data_outline.menu_edit"), "⏎", Act::Activate, false));
+		if has_key {
+			items.push(item(tr!("data_outline.menu_rename"), "F2", Act::Rename, false));
 		}
-		items.push(item(tr!("data_outline.menu_insert"), "⌘⏎", Act::Insert));
-		if node.is_some() {
-			items.push(item(tr!("data_outline.menu_duplicate"), "⌘D", Act::Duplicate));
-			items.push(item(tr!("data_outline.menu_move_up"), "⌘↑", Act::MoveBy(-1)));
-			items.push(item(tr!("data_outline.menu_move_down"), "⌘↓", Act::MoveBy(1)));
-			if o.format.and_then(Format::comment).is_some() {
-				items.push(item(tr!("data_outline.menu_comment"), "⌥⏎", Act::Comment));
+		items.push(item(tr!("data_outline.menu_insert"), "⌘⏎", Act::Insert, false));
+		if has_node {
+			items.push(item(tr!("data_outline.menu_duplicate"), "⌘D", Act::Duplicate, false));
+			items.push(item(tr!("data_outline.menu_move_up"), "⌘↑", Act::MoveBy(-1), false));
+			items.push(item(tr!("data_outline.menu_move_down"), "⌘↓", Act::MoveBy(1), false));
+			if can_comment {
+				items.push(item(tr!("data_outline.menu_comment"), "⌥⏎", Act::Comment, false));
 			}
 		}
-		items.push(MenuItem::separator());
+		items.push(PopupItem::Separator);
 	}
-	items.push(item(tr!("data_outline.menu_copy_path"), "⇧⌘C", Act::CopyPath));
-	if node.is_some() || matches!(row.kind, Kind::Inherited { .. }) {
-		items.push(item(tr!("data_outline.menu_copy_value"), "⌘C", Act::CopyValue));
+	items.push(item(tr!("data_outline.menu_copy_path"), "⇧⌘C", Act::CopyPath, false));
+	if can_copy_value {
+		items.push(item(tr!("data_outline.menu_copy_value"), "⌘C", Act::CopyValue, false));
 	}
 	if editable {
-		items.push(
-			MenuItem::new(tr!("data_outline.menu_paste"))
-				.keys("⌘V")
-				.on_click(move |app: &mut A| app.request_paste(id)),
-		);
-		if node.is_some() {
-			items.push(MenuItem::separator());
-			items.push(item(tr!("data_outline.menu_delete"), "⌫", Act::Delete).danger());
+		items.push(PopupItem::Row {
+			label:    tr!("data_outline.menu_paste").into_owned(),
+			detail:   None,
+			keys:     Some(String::from("⌘V")),
+			icon:     None,
+			checked:  None,
+			radio:    false,
+			disabled: false,
+			danger:   false,
+			on_click: Rc::new(move |doc| {
+				doc.emit(root, EditorAction::RequestPaste);
+			}),
+		});
+		if has_node {
+			items.push(PopupItem::Separator);
+			items.push(item(tr!("data_outline.menu_delete"), "⌫", Act::Delete, true));
 		}
 	}
-	app.popup(id, x, y, invoker, items);
+	open_popup(doc, root, x, y, Some(invoker), items);
 }
 
 /// The filter changed: the rows follow.
-fn filtered<A: EditorHost>(app: &mut A, id: u64) {
-	let Some((ui, o)) = outline(app, id) else {
-		return;
-	};
-	let input = ui.input_value(o.find_in).trim();
-	let q = if o.format == Some(Format::Jsonl)
-		&& (model::jq_program(input).is_some() || model::field_filter(input).is_some())
-	{
-		input.to_owned()
-	} else {
-		input.to_lowercase()
-	};
-	if q == o.query {
-		return;
-	}
-	o.query = q;
-	if o.query.is_empty() {
-		ui.set_text(o.find_n, "");
-	}
-	o.sel_hash = None;
-	o.sel = None;
-	o.relayout(ui);
-	let first = o
-		.rows
-		.rows
-		.iter()
-		.position(|r| r.hit)
-		.or_else(|| o.rows.rows.iter().position(model::selectable));
-	o.select(ui, first, true);
+fn filtered(doc: &mut Document, root: El) {
+	outline(doc, root, |doc, o| {
+		let input = doc.input_value(o.find_in).trim();
+		let q = if o.format == Some(Format::Jsonl)
+			&& (model::jq_program(input).is_some() || model::field_filter(input).is_some())
+		{
+			input.to_owned()
+		} else {
+			input.to_lowercase()
+		};
+		if q == o.query {
+			return;
+		}
+		o.query = q;
+		if o.query.is_empty() {
+			doc.set_text(o.find_n, "");
+		}
+		o.sel_hash = None;
+		o.sel = None;
+		o.relayout(doc);
+		let first = o
+			.rows
+			.rows
+			.iter()
+			.position(|r| r.hit)
+			.or_else(|| o.rows.rows.iter().position(model::selectable));
+		o.select(doc, first, true);
+	});
 }
 
 /// Keys in the filter: Esc closes it, ⏎ and ↓ go to the rows.
-fn find_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn find_key(doc: &mut Document, root: El, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -1191,53 +1222,50 @@ fn find_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		Key::Escape => {
 			ev.prevent();
 			ev.stop();
-			close_find(app, id);
+			close_find(doc, root);
 		},
 		Key::Enter | Key::Down => {
 			ev.prevent();
 			ev.stop();
-			if let Some((ui, o)) = outline(app, id) {
-				ui.focus(o.root);
-			}
+			outline(doc, root, |doc, o| {
+				doc.focus(o.root);
+			});
 		},
 		_ => ev.stop(),
 	}
 }
 
 /// Closes the filter, showing every row again.
-fn close_find<A: EditorHost>(app: &mut A, id: u64) {
-	if let Some((ui, o)) = outline(app, id) {
-		close_find_in(ui, o);
-	}
+fn close_find(doc: &mut Document, root: El) {
+	outline(doc, root, close_find_in);
 }
 
 /// See [`close_find`].
-fn close_find_in<A: EditorHost>(ui: &mut Ui<A>, o: &mut OutlineView) {
-	ui.set_attr(o.find, "hidden", o.format != Some(Format::Jsonl));
-	ui.remove_class(o.root, "finding");
-	ui.set_input_value(o.find_in, "");
+fn close_find_in(doc: &mut Document, o: &mut OutlineView) {
+	doc.set_attr(o.find, "hidden", o.format != Some(Format::Jsonl));
+	doc.remove_class(o.root, "finding");
+	doc.set_input_value(o.find_in, "");
 	if o.format != Some(Format::Jsonl) {
-		ui.set_text(o.find_n, "");
+		doc.set_text(o.find_n, "");
 	}
 	if !o.query.is_empty() {
 		o.query.clear();
-		o.relayout(ui);
+		o.relayout(doc);
 		let sel = o.sel;
-		o.select(ui, sel, true);
+		o.select(doc, sel, true);
 	}
-	ui.focus(o.root);
+	doc.focus(o.root);
 }
 
 /// The broken-source ribbon's Go to line: Source, at the error.
-fn go_error<A: EditorHost>(app: &mut A, id: u64) {
-	let at = outline(app, id).and_then(|(_, o)| o.error.as_ref().map(|e| e.0));
-	if let Some(at) = at {
-		crate::file::source_at(app, id, at);
+fn go_error(doc: &mut Document, root: El) {
+	if outline(doc, root, |_, o| o.error.is_some()) == Some(true) {
+		doc.emit(root, EditorAction::Mode(Mode::Source));
 	}
 }
 
 /// Keys in the inline editor.
-fn edit_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn edit_key(doc: &mut Document, root: El, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -1245,19 +1273,19 @@ fn edit_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	match press.key {
 		Key::Enter if !press.mods.primary && !press.mods.alt => {
 			ev.prevent();
-			commit(app, id, None, true);
+			commit(doc, root, None, true);
 		},
 		Key::Escape => {
 			ev.prevent();
-			cancel_edit(app, id);
+			cancel_edit(doc, root);
 		},
 		Key::Tab => {
 			ev.prevent();
-			commit(app, id, Some(!press.mods.shift), false);
+			commit(doc, root, Some(!press.mods.shift), false);
 		},
 		Key::Up | Key::Down => {
-			if let Some((ui, o)) = outline(app, id)
-				&& o.pop_step(ui, if press.key == Key::Up { -1 } else { 1 })
+			if outline(doc, root, |doc, o| o.pop_step(doc, if press.key == Key::Up { -1 } else { 1 }))
+				== Some(true)
 			{
 				ev.prevent();
 			}
@@ -1267,71 +1295,60 @@ fn edit_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Discards the current field edit and returns focus to the outline.
-pub(super) fn cancel_edit<A: EditorHost>(app: &mut A, id: u64) {
-	if let Some((ui, o)) = outline(app, id) {
-		o.close_edit(ui);
-		ui.focus(o.root);
-	}
+pub(super) fn cancel_edit(doc: &mut Document, root: El) {
+	outline(doc, root, |doc, o| {
+		o.close_edit(doc);
+		doc.focus(o.root);
+	});
 }
 
 /// The inline editor's text changed: the popover filters, a literal is
 /// checked.
-fn edit_input<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
-		return;
-	};
-	let Some(data) = view.data_mut() else {
-		return;
-	};
-	let current = doc.map(|d| data.current(&d));
-	let Some(o) = data.outline_mut() else {
-		return;
-	};
-	let input = ui.input_value(o.edit_in).to_owned();
-	o.filter_pop(ui, &input);
-	let Some(ed) = &o.editing else {
-		return;
-	};
-	let Some(format) = o.format else {
-		return;
-	};
-	let mut error = None;
-	if let Target::Value(path) = &ed.target
-		&& let Typed::Literal(lit) = model::convert(&input, ed.was.as_ref(), format, &ed.types)
-		&& let Some((tree, text)) = &current
-	{
-		let step = Step::Set { at: path.clone(), value: Val::Typed(Typed::Literal(lit)) };
-		if let Err(e) = ops::run(tree, text, &[step]) {
-			error = Some(e.to_string());
+fn edit_input(doc: &mut Document, root: El) {
+	let current = current_tree_text(doc, root);
+	outline(doc, root, |doc, o| {
+		let input = doc.input_value(o.edit_in).to_owned();
+		o.filter_pop(doc, &input);
+		let Some(ed) = &o.editing else {
+			return;
+		};
+		let Some(format) = o.format else {
+			return;
+		};
+		let mut error = None;
+		if let Target::Value(path) = &ed.target
+			&& let Typed::Literal(lit) = model::convert(&input, ed.was.as_ref(), format, &ed.types)
+			&& let Some((tree, text)) = &current
+		{
+			let step = Step::Set { at: path.clone(), value: Val::Typed(Typed::Literal(lit)) };
+			if let Err(e) = ops::run(tree, text, &[step]) {
+				error = Some(e.to_string());
+			}
 		}
-	}
-	ui.toggle_class(o.edit, "bad", error.is_some());
-	ui.set_text(o.edit_err, error.as_deref().unwrap_or(""));
+		doc.toggle_class(o.edit, "bad", error.is_some());
+		doc.set_text(o.edit_err, error.as_deref().unwrap_or(""));
+	});
 }
 
 /// A press on a popover row chooses it (the editor keeps the keyboard).
-fn pop_press<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn pop_press(doc: &mut Document, root: El, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
-	let n = {
-		let Some((ui, o)) = outline(app, id) else {
-			return;
-		};
-		let row = ui
+	let ok = outline(doc, root, |doc, o| {
+		let row = doc
 			.inclusive_ancestors(ev.target)
-			.find(|&e| ui.has_class(e, "ed-dt-pi"));
-		let n = row.and_then(|r| match ui.attr(r, "data-n") {
+			.find(|&e| doc.has_class(e, "ed-dt-pi"));
+		let n = row.and_then(|r| match doc.attr(r, "data-n") {
 			Some(stencil_ui::AttrValue::Num(n)) => Some(*n as usize),
 			_ => None,
-		});
-		let Some(n) = n else {
-			return;
-		};
+		})?;
 		o.pop_sel = Some(n);
-		n
-	};
-	let _ = n;
-	commit(app, id, None, true);
+		Some(())
+	})
+	.flatten();
+	if ok.is_some() {
+		commit(doc, root, None, true);
+	}
 }
 
 /// What committing the inline editor does.
@@ -1346,22 +1363,12 @@ enum Plan {
 
 /// Commits the inline editor (`pick`: take the popover's highlighted row);
 /// `advance` then edits the next (`true`) or previous value.
-fn commit<A: EditorHost>(app: &mut A, id: u64, advance: Option<bool>, pick: bool) {
-	let (plan, target, input, next) = {
-		let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id) else {
-			return;
-		};
-		let Some(data) = view.data_mut() else {
-			return;
-		};
-		let (tree, text) = data.current(&doc);
-		let Some(o) = data.outline_mut() else {
-			return;
-		};
-		let Some(ed) = o.editing.as_ref() else {
-			return;
-		};
-		let input = ui.input_value(o.edit_in).to_owned();
+fn commit(doc: &mut Document, root: El, advance: Option<bool>, pick: bool) {
+	let current = current_tree_text(doc, root);
+	let Some((plan, target, input, next)) = outline(doc, root, |doc, o| {
+		let (tree, text) = current?;
+		let ed = o.editing.as_ref()?;
+		let input = doc.input_value(o.edit_in).to_owned();
 		let picked = pick
 			.then(|| {
 				o.pop_sel
@@ -1373,87 +1380,90 @@ fn commit<A: EditorHost>(app: &mut A, id: u64, advance: Option<bool>, pick: bool
 		let next = advance.and_then(|forward| next_target(o, ed, forward));
 		let plan = plan(o, &tree, &text, ed, &input, picked);
 		let target = ed.target.clone();
-		o.close_edit(ui);
-		ui.focus(o.root);
-		(plan, target, input, next)
+		o.close_edit(doc);
+		doc.focus(o.root);
+		Some((plan, target, input, next))
+	})
+	.flatten() else {
+		return;
 	};
-	let reopen = |app: &mut A, msg: Option<String>| {
-		if let Some((ui, o)) = outline(app, id) {
-			o.begin(ui, target.clone(), Some(&input));
+	let reopen = |doc: &mut Document, msg: Option<String>| {
+		outline(doc, root, |doc, o| {
+			o.begin(doc, target.clone(), Some(&input));
 			if let Some(msg) = msg {
-				ui.add_class(o.edit, "bad");
-				ui.set_text(o.edit_err, &msg);
+				doc.add_class(o.edit, "bad");
+				doc.set_text(o.edit_err, &msg);
 			}
-		}
+		});
 	};
 	match plan {
 		Plan::Nothing => {
-			if let Some(t) = next
-				&& let Some((ui, o)) = outline(app, id)
-			{
-				o.begin(ui, t, None);
+			if let Some(t) = next {
+				outline(doc, root, |doc, o| o.begin(doc, t, None));
 			}
 		},
 		Plan::Next(t) => {
-			if let Some((ui, o)) = outline(app, id) {
-				o.begin(ui, t, None);
-			}
+			outline(doc, root, |doc, o| o.begin(doc, t, None));
 		},
 		Plan::Steps(steps, select) => {
-			if let Some((_, o)) = outline(app, id) {
-				o.pending.clone_from(&next);
-			}
-			match apply(app, id, &steps, select) {
+			outline(doc, root, |_, o| o.pending.clone_from(&next));
+			match apply(doc, root, &steps, select) {
 				Ok(true) => {},
 				Ok(false) => {
-					if let Some((ui, o)) = outline(app, id)
-						&& let Some(t) = o.pending.take()
-					{
-						o.begin(ui, t, None);
-					}
+					outline(doc, root, |doc, o| {
+						if let Some(t) = o.pending.take() {
+							o.begin(doc, t, None);
+						}
+					});
 				},
 				Err(msg) => {
-					if let Some((_, o)) = outline(app, id) {
-						o.pending = None;
-					}
-					reopen(app, Some(msg));
+					outline(doc, root, |_, o| o.pending = None);
+					reopen(doc, Some(msg));
 				},
 			}
 		},
 	}
-	app.selection_changed(id);
+	doc.emit(root, EditorAction::SelectionChanged);
+}
+
+/// Finds the `.ed-dt` outline element at or beneath `root`.
+fn outline_root(doc: &Document, root: El) -> Option<El> {
+	if doc.state::<OutlineView>(root).is_some() {
+		return Some(root);
+	}
+	for &child in doc.children(root) {
+		if let Some(found) = outline_root(doc, child) {
+			return Some(found);
+		}
+	}
+	None
 }
 
 /// Applies the host editor's draft as one undoable outline edit.
 ///
 /// # Errors
 /// Returns the source-format or read-only error if the value cannot be saved.
-pub fn save_value<A: EditorHost>(app: &mut A, id: u64, input: &Rope) -> Result<(), String> {
-	let plan = {
-		let Some(EditorMut { view, doc: Some(doc), .. }) = app.editor(id) else {
-			return Ok(());
-		};
-		let Some(data) = view.data_mut() else {
-			return Ok(());
-		};
-		let (tree, text) = data.current(&doc);
-		let Some(o) = data.outline_mut() else {
-			return Ok(());
-		};
-		let Some(ed) = o.editing.as_ref() else {
-			return Ok(());
-		};
-		let Some(original) = ed.expanded.as_ref() else {
-			return Ok(());
-		};
+pub fn save_value(doc: &mut Document, root: El, input: &Rope) -> Result<(), String> {
+	let Some(root) = outline_root(doc, root) else {
+		return Ok(());
+	};
+	let Some((tree, text)) = current_tree_text(doc, root) else {
+		return Ok(());
+	};
+	let Some(plan) = outline(doc, root, |_, o| {
+		let ed = o.editing.as_ref()?;
+		let original = ed.expanded.as_ref()?;
 		if input == original {
-			return Ok(());
+			return None;
 		}
-		plan(o, &tree, &text, ed, &input.to_string(), None)
+		Some(plan(o, &tree, &text, ed, &input.to_string(), None))
+	})
+	.flatten() else {
+		return Ok(());
 	};
 	if let Plan::Steps(steps, select) = plan {
-		apply(app, id, &steps, select)?;
-		app.selection_changed(id);
+		apply(doc, root, &steps, select)?;
+		doc.emit(root, EditorAction::SelectionChanged);
 	}
 	Ok(())
 }

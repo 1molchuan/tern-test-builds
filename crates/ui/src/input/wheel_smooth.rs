@@ -197,6 +197,7 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 		}
 		let next = anim.position.as_vec2();
 		if next != old {
+			doc.note_scroll_intent(anim.node);
 			doc.set_scroll_offset(anim.node, next.x, next.y);
 			doc.node_mut(anim.node).input.last_scroll = now;
 			if !doc.input.scrolling.contains(&anim.node) {

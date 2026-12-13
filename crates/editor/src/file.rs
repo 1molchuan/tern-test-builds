@@ -10,7 +10,7 @@
 //! hidden until there is history; the location, `nav.ed-loc`: the folders
 //! as crumbs separated by chevrons, giving way in the middle, and the
 //! strong name that never does, with the dirty dot — a click on a crumb asks
-//! the host to browse beside it ([`EditorHost::crumb`]), a secondary press on
+//! the host to browse beside it ([`EditorAction::Crumb`]), a secondary press on
 //! a folder crumb for that folder's menu, anywhere else on the bar for the
 //! block's ([`bar_press`]); the location field,
 //! an `input` while editing (⌘L, ⌃G); the chips; a spacer; the view's own
@@ -29,9 +29,9 @@
 //! ([`Status`]: loading, failures, disk conflicts, read-only reasons,
 //! history) and pushes it with [`FileView::status`]; the view renders only
 //! what changed. Buttons the app must carry out come back as
-//! [`FileAction`]s through [`EditorHost::action`]; mode switches through
-//! [`EditorHost::mode`], the crumbs through [`EditorHost::crumb`], the
-//! location field through [`stencil_code::CodeHost::open`].
+//! [`FileAction`]s through [`EditorAction::File`]; mode switches through
+//! [`EditorAction::Mode`], the crumbs through [`EditorAction::Crumb`], the
+//! location field through [`EditorAction::Open`].
 
 mod chrome;
 mod data;
@@ -43,7 +43,7 @@ mod merge;
 mod tests;
 mod views;
 
-use std::{borrow::Cow, path::Path, sync::Arc};
+use std::{borrow::Cow, path::Path, rc::Rc, sync::Arc};
 
 pub use data::source_at;
 use location::{close_location, location_key};
@@ -51,39 +51,42 @@ pub use location::{
 	drive_path, fragment_position, has_scheme, location_target, path_link, split_position,
 };
 use stencil_code::{
-	Anchor, BlameEntry, CodeView, Document, Kind, Layout as CodeLayout, LineNumberMode, MenuContext,
-	Mode, OpenTarget, WhitespaceMode, WrapMode, git, work,
+	Anchor, BlameEntry, CodeHandle, CodeView, Document, Kind, Layout as CodeLayout, LineNumberMode,
+	MenuContext, Mode, OpenTarget, WhitespaceMode, WrapMode, git, work,
 };
 use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
-	Breadcrumb, Breadcrumbs, Chip, ChipTone, IconButton, Kbds, Segmented, SegmentedHandle, Toolbar,
-	caret::CursorStyle,
+	Chip, ChipTone, IconButton, Kbds, Segmented, SegmentedHandle, Toolbar, caret::CursorStyle,
 };
 use stencil_math::Size;
 use stencil_textbuf::Rope;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component, Event, EventKind, Key, Keymap, NodeId, PointerButton, Ui,
+	Document as UiDocument, Event, EventKind, Key, Keymap, NodeId, PointerButton, Tag,
 	css::{Length, Property as P},
 	gfx, ui,
 };
 use stencil_webview::WebDocument as _;
 
 use crate::{
-	FileAction,
-	archive_view::ArchiveView,
-	av::{AudioView, VideoView},
-	compare::CompareView,
+	EditorAction, EditorPolicy, EditorSource, FileAction, FileHandle,
+	archive_view::{ArchiveHandle, ArchiveView},
+	av::{AudioHandle, AudioView, VideoHandle, VideoView},
+	compare::{CompareHandle, CompareView},
 	diagram_file::DiagramFileView,
 	docx::DocxView,
 	font_file::FontView,
-	hex::HexView,
-	host::{Crumb, EditorHost, EditorMut, MenuEntry, encoding_entries, line_ending_entries},
+	hex::{HexHandle, HexView},
+	host::{
+		CodeSourceAdapter, Crumb, MenuEntry, encoding_entries, line_ending_entries, policy_waker,
+	},
 	markup::MarkupView,
-	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
-	pdf::{PdfFacts, PdfView},
-	slides::SlidesView,
+	media::{
+		ExternalHandle, ImageHandle, ImageView, Media, MediaView, ModelHandle, ModelView, Shown,
+	},
+	pdf::{PdfFacts, PdfHandle, PdfView},
+	slides::{SlidesHandle, SlidesView},
 };
 
 /// How long a load may take before the skeleton shows (ms): quick loads
@@ -279,7 +282,7 @@ pub struct Status {
 	/// The file's path (the location's tooltip, the location field).
 	pub path:        String,
 	/// The folders the location names before the file's name, outermost
-	/// first, each a crumb ([`EditorHost::crumb`]): where they start is the
+	/// first, each a crumb ([`EditorAction::Crumb`]): where they start is the
 	/// app's choice (Tern: below the file's checkout, else from `~` or the
 	/// root).
 	pub crumbs:      Vec<String>,
@@ -331,44 +334,44 @@ pub struct Status {
 
 /// A file block's view (see the module docs).
 pub struct FileView {
-	/// Block id (the host's key).
-	id:       u64,
 	/// `.ed`.
-	root:     NodeId,
+	root:              NodeId,
+	/// Shared source document paired with this view.
+	pub(crate) source: EditorSource,
 	/// The toolbar.
-	head:     Head,
+	head:              Head,
 	/// The frame nodes below the toolbar.
-	frame:    Frame,
+	frame:             Frame,
 	/// What the file is.
-	kind:     Kind,
+	kind:              Kind,
 	/// How it is shown.
-	mode:     Mode,
+	mode:              Mode,
 	/// Markdown opens rendered (the mode control lists that first).
-	rendered: bool,
+	rendered:          bool,
 	/// The host shows the file as a table too ([`Self::set_table`]).
-	table:    bool,
+	table:             bool,
 	/// The views that show the file.
-	views:    Views,
+	views:             Views,
 	/// What the views were last fed.
-	fed:      Fed,
+	fed:               Fed,
 	/// The window's waker, for the views' background work.
-	waker:    Wake,
+	waker:             Wake,
 	/// The host's text settings (applied to text views as they mount).
-	prefs:    Option<Prefs>,
+	prefs:             Option<Prefs>,
 	/// The git bases and chip.
-	git:      GitState,
+	git:               GitState,
 	/// The host's atoms (applied to the code view as it mounts).
-	atoms:    Vec<stencil_code::Atom>,
+	atoms:             Vec<stencil_code::Atom>,
 	/// The finger-driven toolbar.
-	touch:    Touch,
+	touch:             Touch,
 	/// Load and disk state.
-	disk:     Disk,
+	disk:              Disk,
 	/// Metadata-card and External `ⓘ` facts extracted off the UI thread.
-	facts:    FactsState,
+	facts:             FactsState,
 	/// Whether media players run silently against a deterministic headless sink.
-	headless: bool,
+	headless:          bool,
 	/// The data views' state and toolbar parts.
-	data:     data::DataState,
+	data:              data::DataState,
 }
 
 /// The toolbar: its nodes, the crumbs, the mode control and how it fits.
@@ -418,7 +421,7 @@ struct Head {
 	/// The toolbar spec last applied.
 	chrome:    Option<Chrome>,
 	/// The host's mode-toggle keys label last shown on the toolbar
-	/// ([`EditorHost::mode_keys`]); a change re-applies the chrome.
+	/// ([`EditorPolicy::mode_keys`]); a change re-applies the chrome.
 	mode_keys: String,
 	/// When the "Updated from disk" chip appeared, and the chip.
 	updated:   Option<(f64, NodeId)>,
@@ -445,11 +448,11 @@ struct Views {
 	media:    MediaView,
 	/// The code view (text, Markdown and SVG source), mounted on first
 	/// need.
-	code:     Option<CodeView>,
+	code:     Option<CodeHandle>,
 	/// The rendered Markdown editor.
-	markdown: Option<crate::markdown::MarkdownEditor>,
+	markdown: Option<crate::markdown::MarkdownHandle>,
 	/// The hex view (binaries, "View as hex"), mounted on first need.
-	hex:      Option<HexView>,
+	hex:      Option<HexHandle>,
 	/// The Word document view (Document mode), mounted on first need.
 	docx:     Option<DocxView>,
 	/// The read-only markup view (`Kind::Markup` in Rendered mode), mounted on
@@ -459,25 +462,25 @@ struct Views {
 	/// preview beside Source mode), mounted on first need.
 	diagram:  Option<DiagramFileView>,
 	/// The native GPU PDF viewer (PDF mode), mounted on first need.
-	pdf:      Option<PdfView>,
+	pdf:      Option<PdfHandle>,
 	/// The presentation slides viewer (Slides mode), mounted on first need.
-	slides:   Option<SlidesView>,
+	slides:   Option<SlidesHandle>,
 	/// The archive explorer (Archive mode), mounted on first need.
-	archive:  Option<ArchiveView>,
+	archive:  Option<ArchiveHandle>,
 	/// The native font inspector (Font mode), mounted on first need.
 	font:     Option<FontView>,
 	/// The native GPU audio player (Audio mode), mounted on first need.
-	audio:    Option<AudioView>,
+	audio:    Option<AudioHandle>,
 	/// The native GPU video player (Video mode), mounted on first need.
-	video:    Option<VideoView>,
+	video:    Option<VideoHandle>,
 	/// The phone's table (CSV in Table mode under a finger), mounted on
 	/// first need.
-	csv:      Option<crate::table::TableView>,
+	csv:      Option<crate::table::TableHandle>,
 	/// Compare with the disk version, while open.
-	compare:  Option<CompareView>,
+	compare:  Option<CompareHandle>,
 	/// The data views (Outline, Form and Packages modes), mounted on first
 	/// need.
-	data:     Option<crate::data::DataView>,
+	data:     Option<crate::data::DataHandle>,
 }
 
 /// What the views were last fed: document versions, bytes and a pending anchor.
@@ -585,136 +588,195 @@ enum FactsSource {
 }
 
 impl FileView {
-	/// Mounts a view of block `id` showing a `kind` file in `mode` under
-	/// `parent` (`rendered`: Markdown's default mode is Rendered).
-	pub fn mount<A: EditorHost>(
-		ui: &mut Ui<A>,
+	/// Mounts a view showing a `kind` file in `mode` under `parent`
+	/// (`rendered`: Markdown's default mode is Rendered) backed by `source`,
+	/// returning its [`FileHandle`].
+	pub fn mount(
+		ui: &mut UiDocument,
 		parent: NodeId,
-		id: u64,
 		kind: Kind,
 		mode: Mode,
 		rendered: bool,
-		waker: Wake,
-	) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="ed"
-				on:focusin={move |app: &mut A, _| app.activate(id)}
-				on:focusout={move |app: &mut A, _| app.focus_left(id)}
-				on:pointerdown={move |app: &mut A, _| app.activate(id)}>
-				<div ref=bar class="ed-bar" role="toolbar" aria-label={tr!("file_toolbar.file")}>
-					<span ref=nav/>
-					<nav ref=loc class="ed-loc" aria-label={tr!("file_toolbar.location")}>
-						<span ref=trail class="ed-trail">
-							<span ref=gap class="ed-step ed-gap" aria-hidden="true">"…"<i:chev-r class="ed-sep"/></span>
-						</span>
-						<button ref=loc_name class="ed-crumb ed-loc-name" aria-haspopup="tree" aria-expanded="false"
-							on:pointerdown={|_app: &mut A, ev| ev.stop()}
-							on:click={move |app: &mut A, ev| app.crumb(id, Crumb::File, ev.current)}/>
-						<span ref=loc_dot class="ed-dirty" aria-hidden="true"/>
-						<span ref=keys class="ed-keys"/>
-					</nav>
-					<input ref=loc_in class="ed-loc-in" autocomplete="off" spellcheck="false"
-						aria-label={tr!("file_toolbar.location_input")}
-						placeholder={tr!("file_toolbar.location_placeholder")}
-						on:keydown={move |app: &mut A, ev| location_key(app, id, ev)}
-						on:blur={move |app: &mut A, _| close_location(app, id)}/>
-					<span ref=chips class="ed-chips"/>
-					<button ref=git_chip class="ed-chip git"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| step_change(app, id, false)}/>
-					<span ref=spacer class="ed-sp"/>
-					<span ref=tools class="ed-tools"/>
-					<span ref=dchips class="ed-chips ed-dchips"/>
-					<span ref=facts class="ed-facts"/>
-					<span ref=modes class="ed-modes"/>
-					<span ref=mode_t class="ed-mode-t"/>
-					<span ref=menu/>
+		source: EditorSource,
+	) -> FileHandle {
+		let mut bars = NodeId::default();
+		let mut body = NodeId::default();
+		let mut card = NodeId::default();
+		let mut prog = NodeId::default();
+		let root = ui!(retain ui, parent =>
+			<div class="ed">
+				<div ref={&mut bars} class="ed-bars"/>
+				<div ref={&mut body} class="ed-body">
+					<div ref={&mut card} class="ed-card"/>
 				</div>
-				<div ref=bars class="ed-bars"/>
-				<div ref=body class="ed-body">
-					<div ref=card class="ed-card"/>
-				</div>
-				<div ref=prog class="ed-prog"/>
+				<div ref={&mut prog} class="ed-prog"/>
 			</div>
 		);
-		let toolbar = Toolbar::default()
-			.class("ed-bar")
-			.label(tr!("file_toolbar.file"))
-			.mount(ui, r.root);
-		ui.insert_before(r.root, toolbar.root, Some(r.bar));
-		ui.append(toolbar.lead, r.nav);
-		for node in [r.loc, r.loc_in, r.chips, r.git_chip, r.spacer] {
-			ui.append(toolbar.title, node);
-		}
-		for node in [r.tools, r.dchips, r.facts, r.modes, r.mode_t] {
-			ui.append(toolbar.actions, node);
-		}
-		ui.append(toolbar.menu, r.menu);
-		ui.remove(r.bar);
-		let git_steps = crate::touch_git::mount_steps(ui, id, toolbar.title, r.spacer);
-		let touch_parts = mount_touch_parts(ui, id, toolbar.lead, toolbar.root);
+		ui.on(root, EventKind::FocusIn, move |ui, _| {
+			ui.emit(root, EditorAction::Activate);
+		});
+		ui.on(root, EventKind::FocusOut, move |ui, _| {
+			ui.emit(root, EditorAction::FocusLeft);
+		});
+		ui.on(root, EventKind::PointerDown, move |ui, _| {
+			ui.emit(root, EditorAction::Activate);
+		});
+		let toolbar_root = ui.mount_component::<Toolbar>(
+			root,
+			Toolbar::default()
+				.class("ed-bar")
+				.label(tr!("file_toolbar.file")),
+		);
+		let toolbar = *ui
+			.component_state::<Toolbar>(toolbar_root)
+			.expect("mounted Toolbar state");
+		ui.insert_before(root, toolbar.root, Some(bars));
+
+		let nav = ui.create(Tag::Span);
+		ui.append(toolbar.lead, nav);
+
+		let loc = ui.create(Tag::Nav);
+		ui.append(toolbar.title, loc);
+		let mut trail = NodeId::default();
+		let mut loc_name = NodeId::default();
+		let mut loc_dot = NodeId::default();
+		let mut keys = NodeId::default();
+		ui!(patch ui, loc =>
+			<nav class="ed-loc" aria-label={tr!("file_toolbar.location")}>
+				<span ref={&mut trail} class="ed-trail"/>
+				<button ref={&mut loc_name} class="ed-crumb ed-loc-name" aria-haspopup="tree" aria-expanded="false"
+					on:pointerdown={|_, ev| ev.stop()}
+					on:click={move |ui, ev| {
+						ui.emit(root, EditorAction::Crumb { at: Crumb::File, node: ev.current });
+					}}/>
+				<span ref={&mut loc_dot} class="ed-dirty" aria-hidden="true"/>
+				<span ref={&mut keys} class="ed-keys"/>
+			</nav>
+		);
+
+		let loc_in = ui.create(Tag::Input);
+		ui.append(toolbar.title, loc_in);
+		ui!(patch ui, loc_in =>
+			<input class="ed-loc-in" autocomplete="off" spellcheck="false"
+				aria-label={tr!("file_toolbar.location_input")}
+				placeholder={tr!("file_toolbar.location_placeholder")}
+				on:keydown={move |ui, ev| location_key(ui, root, ev)}
+				on:blur={move |ui, _| close_location(ui, root)}/>
+		);
+
+		let chips = ui.create(Tag::Span);
+		ui.append(toolbar.title, chips);
+		ui.add_class(chips, "ed-chips");
+
+		let git_chip = ui.create(Tag::Button);
+		ui.append(toolbar.title, git_chip);
+		ui.add_class(git_chip, "ed-chip");
+		ui.add_class(git_chip, "git");
+		ui.on_event(git_chip, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(git_chip, EventKind::Click, move |ui, _| step_change(ui, root, false));
+
+		let spacer = ui.create(Tag::Span);
+		ui.append(toolbar.title, spacer);
+		ui.add_class(spacer, "ed-sp");
+
+		let tools = ui.create(Tag::Span);
+		ui.append(toolbar.actions, tools);
+		ui.add_class(tools, "ed-tools");
+
+		let dchips = ui.create(Tag::Span);
+		ui.append(toolbar.actions, dchips);
+		ui.add_class(dchips, "ed-chips");
+		ui.add_class(dchips, "ed-dchips");
+
+		let facts = ui.create(Tag::Span);
+		ui.append(toolbar.actions, facts);
+		ui.add_class(facts, "ed-facts");
+
+		let modes = ui.create(Tag::Span);
+		ui.append(toolbar.actions, modes);
+		ui.add_class(modes, "ed-modes");
+
+		let mode_t = ui.create(Tag::Span);
+		ui.append(toolbar.actions, mode_t);
+		ui.add_class(mode_t, "ed-mode-t");
+
+		let menu = ui.create(Tag::Span);
+		ui.append(toolbar.menu, menu);
+
+		let git_steps = crate::touch_git::mount_steps(ui, root, toolbar.title, spacer);
+		let touch_parts = mount_touch_parts(ui, root, toolbar.lead, toolbar.root);
 		let back = IconButton::default()
 			.icon(Icon::Back)
 			.label(tr!("file_toolbar.back"))
-			.mount(ui, r.nav);
+			.mount_in(ui, nav);
 		let forward = IconButton::default()
 			.icon(Icon::ChevR)
 			.label(tr!("file_toolbar.forward"))
-			.mount(ui, r.nav);
+			.mount_in(ui, nav);
 		for button in [back, forward] {
 			ui.add_class(button, "ed-nav");
-			ui.on(button, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+			ui.on(button, EventKind::PointerDown, |_, ev| ev.stop());
 		}
-		ui.on(back, EventKind::Click, move |app: &mut A, _| {
-			app.history(id, false);
+		ui.on(back, EventKind::Click, move |ui, _| {
+			if let Some(history) = ui
+				.context::<EditorPolicy>(root)
+				.and_then(|p| p.history.clone())
+			{
+				history(ui, root, false);
+			}
 		});
-		ui.on(forward, EventKind::Click, move |app: &mut A, _| {
-			app.history(id, true);
+		ui.on(forward, EventKind::Click, move |ui, _| {
+			if let Some(history) = ui
+				.context::<EditorPolicy>(root)
+				.and_then(|p| p.history.clone())
+			{
+				history(ui, root, true);
+			}
 		});
 		let more = IconButton::default()
 			.icon(Icon::More)
 			.label(tr!("file_toolbar.more"))
-			.mount(ui, r.menu);
+			.mount_in(ui, menu);
 		ui.add_class(more, "ed-more");
 		ui.set_attr(more, "aria-haspopup", "menu");
-		ui.on(more, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(more, EventKind::Click, move |app: &mut A, ev| more_menu(app, id, ev));
-		Chip::<A>::default().mount_into(ui, r.git_chip);
-		ui.on_capture(toolbar.root, EventKind::PointerDown, move |app: &mut A, ev| {
-			bar_press(app, id, ev);
+		ui.on(more, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on(more, EventKind::Click, move |ui, ev| more_menu(ui, root, ev));
+		ui.on_capture(toolbar.root, EventKind::PointerDown, move |ui, ev| {
+			bar_press(ui, root, ev);
 		});
+		let waker = policy_waker(ui, parent);
 		let mut view = Self {
-			id,
-			root: r.root,
+			root,
+			source,
 			head: Head {
 				bar: toolbar.root,
 				menu: toolbar.menu,
 				back,
 				forward,
-				loc: r.loc,
-				trail: r.trail,
+				loc,
+				trail,
 				crumbs: Vec::new(),
-				loc_name: r.loc_name,
-				loc_dot: r.loc_dot,
-				loc_in: r.loc_in,
-				chips: r.chips,
-				git_chip: r.git_chip,
+				loc_name,
+				loc_dot,
+				loc_in,
+				chips,
+				git_chip,
 				git_steps,
-				tools: r.tools,
-				modes: r.modes,
+				tools,
+				modes,
 				seg: None,
-				mode_t: r.mode_t,
-				facts: r.facts,
+				mode_t,
+				facts,
 				fitting: Fitting {
 					parts:  fit::Parts {
 						bar: toolbar.root,
 						back,
-						loc: r.loc,
+						loc,
 						steps: Vec::new(),
-						gap: r.gap,
-						facts: r.facts,
-						modes: r.modes,
-						toggle: r.mode_t,
+						gap: NodeId::default(),
+						facts,
+						modes,
+						toggle: mode_t,
 						more,
 						close: None,
 					},
@@ -728,13 +790,13 @@ impl FileView {
 				mode_keys: String::new(),
 				updated: None,
 			},
-			frame: Frame { bars: r.bars, body: r.body, card: r.card, prog: r.prog },
+			frame: Frame { bars, body, card, prog },
 			kind,
 			mode,
 			rendered,
 			table: false,
 			views: Views {
-				media:    MediaView::new(r.body, r.tools, id).without_external_card(),
+				media:    MediaView::new(body, tools).without_external_card(),
 				code:     None,
 				markdown: None,
 				hex:      None,
@@ -779,17 +841,24 @@ impl FileView {
 			},
 			facts: FactsState::default(),
 			headless: false,
-			data: data::DataState::new(r.keys, r.dchips),
+			data: data::DataState::new(keys, dchips),
 		};
+		view.mount_crumbs(ui, &[]);
 		view.apply_chrome(ui);
 		// Views mounted on first need show as the mode says.
 		view.views.media.reveal(ui, view.media_shown());
-		view
+		ui.set_state(root, view);
+		FileHandle::from_root(root)
 	}
 
 	/// `.ed`, the view's root.
 	pub const fn root(&self) -> NodeId {
 		self.root
+	}
+
+	/// This view's [`FileHandle`].
+	pub const fn handle(&self) -> FileHandle {
+		FileHandle::from_root(self.root)
 	}
 
 	/// `.ed-body`, where the shown view mounts.
@@ -798,18 +867,31 @@ impl FileView {
 	}
 
 	/// The media viewer (the image, model and external views).
+	pub const fn media(&self) -> &MediaView {
+		&self.views.media
+	}
+
+	/// The media viewer (the image, model and external views).
 	pub const fn media_mut(&mut self) -> &mut MediaView {
 		&mut self.views.media
 	}
 
-	/// The image view, when mounted.
-	pub const fn image_mut(&mut self) -> Option<&mut ImageView> {
-		self.views.media.image_mut()
+	/// The active image or model root node, if mounted.
+	pub fn media_root(&self) -> Option<NodeId> {
+		match self.mode {
+			Mode::Model => self.views.media.model().map(ModelHandle::root),
+			_ => self.views.media.image().map(ImageHandle::root),
+		}
+	}
+
+	/// The image view handle, when mounted.
+	pub const fn image(&self) -> Option<ImageHandle> {
+		self.views.media.image()
 	}
 
 	/// Mounts the image view into the body (and its controls into the
 	/// tools slot) unless it is there.
-	pub fn ensure_image<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ImageView {
+	pub fn ensure_image(&mut self, ui: &mut UiDocument) -> ImageHandle {
 		if self.views.media.image().is_none() {
 			// Its controls join the bar.
 			self.head.fitting.widths = None;
@@ -817,25 +899,25 @@ impl FileView {
 		self.views.media.ensure_image(ui)
 	}
 
-	/// The model view, when mounted.
-	pub const fn model_mut(&mut self) -> Option<&mut ModelView> {
-		self.views.media.model_mut()
+	/// The model view handle, when mounted.
+	pub const fn model(&self) -> Option<ModelHandle> {
+		self.views.media.model()
 	}
 
 	/// Mounts the model view into the body (and its controls into the
 	/// tools slot) unless it is there.
-	fn ensure_model<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn ensure_model(&mut self, ui: &mut UiDocument) -> ModelHandle {
 		if self.views.media.model().is_none() {
 			// Its controls join the bar.
 			self.head.fitting.widths = None;
 		}
-		self.views.media.ensure_model(ui);
+		self.views.media.ensure_model(ui)
 	}
 
 	/// Shows a text model's `doc` in the model view once it loaded, unless
 	/// that version shows already (a reload parses again; the camera
 	/// stays).
-	fn show_model_text<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn show_model_text(&mut self, ui: &mut UiDocument, doc: &Document) {
 		self.ensure_model(ui);
 		let loaded = self
 			.disk
@@ -857,7 +939,7 @@ impl FileView {
 
 	/// Shows a text document's `doc` (e.g. `.eml`, `.mbox`, `.rtf`) in the
 	/// document view once it loaded, unless that version shows already.
-	fn show_document_text<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn show_document_text(&mut self, ui: &mut UiDocument, doc: &Document) {
 		self.ensure_docx(ui);
 		let loaded = self
 			.disk
@@ -883,14 +965,8 @@ impl FileView {
 		self.disk.shown.as_ref().map_or_default(|s| s.path.clone())
 	}
 
-	/// The external view, when mounted.
-	pub const fn external_mut(&mut self) -> Option<&mut ExternalView> {
-		self.views.media.external_mut()
-	}
-
-	/// The external view, when mounted (the app's covering and focus policy
-	/// for its page).
-	pub const fn external(&self) -> Option<&ExternalView> {
+	/// The external view handle, when mounted.
+	pub const fn external(&self) -> Option<ExternalHandle> {
 		self.views.media.external()
 	}
 
@@ -898,12 +974,7 @@ impl FileView {
 	/// itself on this machine, or the host's copy of a remote one; `None`:
 	/// none to hand over, and the External card says `reason`). Cheap when
 	/// nothing changed.
-	pub fn show_external<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		local: Option<&Path>,
-		reason: &str,
-	) {
+	pub fn show_external(&mut self, ui: &mut UiDocument, local: Option<&Path>, reason: &str) {
 		self.sync_views(ui);
 		if self.mode != Mode::External {
 			return;
@@ -916,15 +987,17 @@ impl FileView {
 		let fresh = self.views.media.external().is_none();
 		let external = self.views.media.ensure_external(ui);
 		let url = local.and_then(stencil_os::path::file_url);
-		let same = !fresh
-			&& url
-				.as_deref()
-				.is_some_and(|u| ui.web_slot(external.page()).is_some_and(|s| s.url == u))
-			|| url.is_none() && external.unavailable() == Some(reason)
-			|| url.as_deref().is_some_and(|u| external.failed_on(u));
-		if !same {
-			external.show(ui, local, &name, reason);
-		}
+		external.with(ui, |ui, external| {
+			let same = !fresh
+				&& url
+					.as_deref()
+					.is_some_and(|u| ui.web_slot(external.page()).is_some_and(|s| s.url == u))
+				|| url.is_none() && external.unavailable() == Some(reason)
+				|| url.as_deref().is_some_and(|u| external.failed_on(u));
+			if !same {
+				external.show(ui, local, &name, reason);
+			}
+		});
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(local) = local {
 			self.start_facts_local(local);
@@ -934,57 +1007,73 @@ impl FileView {
 
 	/// Swaps the External card in or out when the external view's
 	/// availability changed (the engine failed, or a local copy arrived).
-	fn sync_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let Some(external) = self.views.media.external_mut() else {
+	fn sync_external(&mut self, ui: &mut UiDocument) {
+		let Some(external) = self.views.media.external() else {
 			return;
 		};
-		if !external.take_changed() {
+		let Some(reason) = external
+			.with(ui, |_, ext| {
+				if ext.take_changed() {
+					Some(ext.unavailable().map(str::to_owned))
+				} else {
+					None
+				}
+			})
+			.flatten()
+		else {
 			return;
-		}
-		let reason = external.unavailable().map(str::to_owned);
+		};
 		// The view hides while unavailable.
 		self.sync_views(ui);
 		self.apply_chrome(ui);
 		if let Some(status) = self.disk.shown.clone()
 			&& status.load == Load::Ready
 		{
-			ui.clear_children(self.frame.card);
 			if let Some(reason) = reason {
-				self.metadata_card(ui, &status, Some(&reason));
+				self.render_card(ui, chrome::CardContent::Metadata {
+					status: &status,
+					reason: Some(&reason),
+				});
+			} else {
+				self.render_card(ui, chrome::CardContent::Empty);
 			}
-			let shown = !ui.children(self.frame.card).is_empty();
-			ui.toggle_class(self.frame.card, "on", shown);
 		}
 	}
 
 	/// Mounts the external view into the body unless it is there.
-	pub fn ensure_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ExternalView {
+	pub fn ensure_external(&mut self, ui: &mut UiDocument) -> ExternalHandle {
 		self.views.media.ensure_external(ui)
 	}
 
-	/// The block's code view, when mounted.
-	pub const fn code(&self) -> Option<&CodeView> {
-		self.views.code.as_ref()
+	/// The block's code view handle, when mounted.
+	pub const fn code(&self) -> Option<CodeHandle> {
+		self.views.code
 	}
 
-	/// The block's code view, when mounted.
-	pub const fn code_mut(&mut self) -> Option<&mut CodeView> {
-		self.views.code.as_mut()
+	/// The rendered Markdown editor handle, when mounted.
+	pub const fn markdown(&self) -> Option<crate::markdown::MarkdownHandle> {
+		self.views.markdown
 	}
 
-	/// The rendered Markdown editor, when mounted.
-	pub const fn markdown_mut(&mut self) -> Option<&mut crate::markdown::MarkdownEditor> {
-		self.views.markdown.as_mut()
+	/// The rendered Markdown editor's root element, when mounted.
+	pub fn markdown_root(&self) -> Option<NodeId> {
+		self
+			.views
+			.markdown
+			.map(crate::markdown::MarkdownHandle::root)
 	}
 
 	/// Mounts the block's code view into the body unless it is there, its
 	/// rail a column beside the text (the git block's: changes, matches).
-	pub fn ensure_code<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut CodeView {
-		let (body, id, touch) = (self.frame.body, self.id, self.touch.on);
-		self.views.code.get_or_insert_with(|| {
-			let mut code = CodeView::mount(ui, body, id, 0, CodeLayout::Block);
-			code.set_railed(ui, true);
-			code.set_touch(ui, touch);
+	pub fn ensure_code(&mut self, ui: &mut UiDocument) -> CodeHandle {
+		let (body, touch) = (self.frame.body, self.touch.on);
+		*self.views.code.get_or_insert_with(|| {
+			let source = Rc::new(CodeSourceAdapter(Rc::clone(&self.source)));
+			let code = CodeHandle::mount(ui, body, source, CodeLayout::Block);
+			code.with_view(ui, |ui, code| {
+				code.set_railed(ui, true);
+				code.set_touch(ui, touch);
+			});
 			code
 		})
 	}
@@ -994,9 +1083,9 @@ impl FileView {
 	/// changes): the code view shows the changes inline and rendered
 	/// Markdown marks changed blocks in its margin, against the baseline
 	/// [`stencil_code::git::pick_first`] picks, named by the toolbar's chip.
-	pub fn set_git_bases<A: EditorHost>(
+	pub fn set_git_bases(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut UiDocument,
 		doc: Option<&Document>,
 		bases: Option<git::Bases>,
 	) {
@@ -1004,82 +1093,77 @@ impl FileView {
 		let Some(doc) = doc else {
 			return;
 		};
-		if let Some(code) = self.views.code.as_mut() {
-			code.set_git_bases(ui, doc, self.git.bases.clone());
+		if let Some(code) = self.views.code {
+			code.with_view(ui, |ui, code| code.set_git_bases(ui, doc, self.git.bases.clone()));
 		}
-		if let Some(md) = self.views.markdown.as_mut() {
-			md.set_git_bases(ui, doc, self.git.bases.clone());
+		if let Some(md) = self.views.markdown {
+			md.with_view(ui, |_, md| md.set_git_bases(self.git.bases.clone()));
 		}
 	}
 
 	/// Feeds per-line git blame entries to the code view (and keeps them for
 	/// a code view mounted later on a mode switch).
-	pub fn set_blame<A: 'static>(&mut self, ui: &mut Ui<A>, entries: Vec<BlameEntry>) {
+	pub fn set_blame(&mut self, ui: &mut UiDocument, entries: Vec<BlameEntry>) {
 		self.git.blame = entries;
-		if let Some(code) = self.views.code.as_mut() {
-			code.set_blame(ui, self.git.blame.clone());
+		if let Some(code) = self.views.code {
+			code.with_view(ui, |ui, code| code.set_blame(ui, self.git.blame.clone()));
 		}
 	}
 
 	/// Clears any git blame data from this view.
-	pub fn clear_blame<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn clear_blame(&mut self, ui: &mut UiDocument) {
 		self.git.blame.clear();
-		if let Some(code) = self.views.code.as_mut() {
-			code.clear_blame(ui);
+		if let Some(code) = self.views.code {
+			code.with_view(ui, |ui, code| code.clear_blame(ui));
 		}
 	}
 
 	/// Sets the labels the code view edits and draws as atoms
 	/// ([`CodeView::set_atoms`]), now and on a code view mounted later (a
 	/// mode switch).
-	pub fn set_atoms<A: 'static>(
+	pub fn set_atoms(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut UiDocument,
 		doc: Option<&Document>,
 		atoms: Vec<stencil_code::Atom>,
 	) {
 		self.atoms = atoms;
-		if let (Some(code), Some(doc)) = (self.views.code.as_mut(), doc) {
-			code.set_atoms(ui, doc, self.atoms.clone());
+		if let (Some(code), Some(doc)) = (self.views.code, doc) {
+			code.with_view(ui, |ui, code| code.set_atoms(ui, doc, self.atoms.clone()));
 		}
 	}
 
 	/// Moves to the next git change (`back`: the previous one), wrapping;
 	/// false without changes.
-	pub fn step_change<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		doc: &Document,
-		back: bool,
-	) -> bool {
+	pub fn step_change(&mut self, ui: &mut UiDocument, doc: &Document, back: bool) -> bool {
 		match self.mode {
 			Mode::Text | Mode::Source => self
 				.views
 				.code
-				.as_mut()
-				.is_some_and(|c| c.step_change(ui, doc, back)),
+				.and_then(|c| c.with_view(ui, |ui, c| c.step_change(ui, doc, back)))
+				.unwrap_or(false),
 			Mode::Rendered => self
 				.views
 				.markdown
-				.as_mut()
-				.is_some_and(|md| md.step_change(ui, doc, back)),
+				.and_then(|md| md.with_view(ui, |ui, md| md.step_change(ui, doc, back)))
+				.unwrap_or(false),
 			_ => false,
 		}
 	}
 
 	/// Whether the shown view's git changes are current for `doc` (its diff
 	/// ran on this version and landed; trivially without bases).
-	pub fn git_settled(&self, doc: &Document) -> bool {
+	pub fn git_settled(&self, ui: &UiDocument, doc: &Document) -> bool {
 		match self.mode {
 			Mode::Text | Mode::Source => self
 				.views
 				.code
-				.as_ref()
+				.and_then(|h| h.view(ui))
 				.is_none_or(|c| c.changes().settled(doc)),
 			Mode::Rendered => self
 				.views
 				.markdown
-				.as_ref()
+				.and_then(|h| h.view(ui))
 				.is_none_or(|m| m.changes().settled(doc)),
 			_ => true,
 		}
@@ -1087,13 +1171,17 @@ impl FileView {
 
 	/// The shown view's git changes against its baseline, in text order
 	/// (empty in views that mark none: images, hex, a table).
-	pub fn git_hunks(&self) -> &[git::Hunk] {
+	pub fn git_hunks<'a>(&self, ui: &'a UiDocument) -> &'a [git::Hunk] {
 		let changes = match self.mode {
-			Mode::Text | Mode::Source => self.views.code.as_ref().map(CodeView::changes),
+			Mode::Text | Mode::Source => self
+				.views
+				.code
+				.and_then(|h| h.view(ui))
+				.map(CodeView::changes),
 			Mode::Rendered => self
 				.views
 				.markdown
-				.as_ref()
+				.and_then(|h| h.view(ui))
 				.map(crate::markdown::MarkdownEditor::changes),
 			_ => None,
 		};
@@ -1105,9 +1193,9 @@ impl FileView {
 
 	/// The 0-based line the shown view's first git change starts on in
 	/// `doc` (a deletion at the end: the last line); `None` without changes.
-	pub fn first_change(&self, doc: &Document) -> Option<u32> {
+	pub fn first_change(&self, ui: &UiDocument, doc: &Document) -> Option<u32> {
 		let last = doc.text.len_lines().saturating_sub(1);
-		let line = self.git_hunks().first()?.new.start.min(last);
+		let line = self.git_hunks(ui).first()?.new.start.min(last);
 		u32::try_from(line).ok()
 	}
 
@@ -1115,43 +1203,79 @@ impl FileView {
 	/// image decoded and on screen (or failed), the SVG drawing redrawn
 	/// after edits, the hex view's pages read and its find counted, Compare's
 	/// diff landed.
-	pub fn media_settled(&self) -> bool {
+	pub fn media_settled(&self, ui: &UiDocument) -> bool {
 		let image =
 			self.mode == Mode::Image || (self.kind == Kind::Vector && self.mode == Mode::Source);
 		let image = !image
 			|| (self.fed.svg_since.is_none()
-				&& self.views.media.image().is_some_and(ImageView::settled));
-		let hex = self.mode != Mode::Hex || self.views.hex.as_ref().is_none_or(HexView::settled);
-		let model =
-			self.mode != Mode::Model || self.views.media.model().is_some_and(ModelView::settled);
+				&& self
+					.views
+					.media
+					.image()
+					.and_then(|h| h.get(ui))
+					.is_some_and(ImageView::settled));
+		let hex = self.mode != Mode::Hex
+			|| self
+				.views
+				.hex
+				.and_then(|h| h.get(ui))
+				.is_none_or(HexView::settled);
+		let model = self.mode != Mode::Model
+			|| self
+				.views
+				.media
+				.model()
+				.and_then(|h| h.get(ui))
+				.is_some_and(ModelView::settled);
 		let docx =
 			self.mode != Mode::Document || self.views.docx.as_ref().is_some_and(DocxView::settled);
 		let markup = !(self.mode == Mode::Rendered && self.kind == Kind::Markup)
 			|| self.views.markup.as_ref().is_some_and(MarkupView::settled);
-		let pdf = self.mode != Mode::Pdf || self.views.pdf.as_ref().is_some_and(PdfView::settled);
-		let slides =
-			self.mode != Mode::Slides || self.views.slides.as_ref().is_some_and(SlidesView::settled);
+		let pdf = self.mode != Mode::Pdf
+			|| self
+				.views
+				.pdf
+				.and_then(|h| h.get(ui))
+				.is_some_and(PdfView::settled);
+		let slides = self.mode != Mode::Slides
+			|| self
+				.views
+				.slides
+				.and_then(|h| h.get(ui))
+				.is_some_and(SlidesView::settled);
 		let archive = self.mode != Mode::Archive
 			|| self
 				.views
 				.archive
-				.as_ref()
+				.and_then(|h| h.get(ui))
 				.is_some_and(ArchiveView::settled);
 		let font = self.mode != Mode::Font || self.views.font.as_ref().is_some_and(FontView::settled);
-		let audio =
-			self.mode != Mode::Audio || self.views.audio.as_ref().is_some_and(AudioView::settled);
-		let video =
-			self.mode != Mode::Video || self.views.video.as_ref().is_some_and(VideoView::settled);
+		let audio = self.mode != Mode::Audio
+			|| self
+				.views
+				.audio
+				.and_then(|h| h.get(ui))
+				.is_some_and(AudioView::settled);
+		let video = self.mode != Mode::Video
+			|| self
+				.views
+				.video
+				.and_then(|h| h.get(ui))
+				.is_some_and(VideoView::settled);
 		let diagram = !(self.kind == Kind::Diagram && self.mode == Mode::Source && !self.touch.on)
 			|| self.fed.diagram_since.is_none();
 		let facts = self.facts.handle.is_none();
-		let compare = self.views.compare.as_ref().is_none_or(CompareView::settled);
+		let compare = self
+			.views
+			.compare
+			.and_then(|h| ui.state::<CompareView>(h.root()))
+			.is_none_or(CompareView::settled);
 		let data = !data::data_mode(self.mode)
 			|| self
 				.views
 				.data
-				.as_ref()
-				.is_none_or(crate::data::DataView::settled);
+				.and_then(|h| h.view(ui))
+				.is_none_or(|d| d.settled(ui));
 		image
 			&& hex
 			&& model
@@ -1171,31 +1295,44 @@ impl FileView {
 
 	/// Whether the shown code view knows every wrapped line's rows
 	/// ([`CodeView::measured`]); true in other views.
-	pub fn measured(&self) -> bool {
+	pub fn measured(&self, ui: &UiDocument) -> bool {
 		!matches!(self.mode, Mode::Text | Mode::Source)
-			|| self.views.code.as_ref().is_none_or(CodeView::measured)
+			|| self
+				.views
+				.code
+				.and_then(|h| h.view(ui))
+				.is_none_or(CodeView::measured)
 	}
 
 	/// Whether the shown view waits on the document clock: an edit's re-diff
 	/// or the SVG drawing's redraw for the typing to pause, a live SVG source
 	/// to render once it does, wrapping for a new width to hold.
-	pub fn clock_due(&self) -> bool {
+	pub fn clock_due(&self, ui: &UiDocument) -> bool {
 		let changes = match self.mode {
-			Mode::Text | Mode::Source => self.views.code.as_ref().map(CodeView::changes),
+			Mode::Text | Mode::Source => self
+				.views
+				.code
+				.and_then(|h| h.view(ui))
+				.map(CodeView::changes),
 			Mode::Rendered => self
 				.views
 				.markdown
-				.as_ref()
+				.and_then(|h| h.view(ui))
 				.map(crate::markdown::MarkdownEditor::changes),
 			_ => None,
 		};
+		let image = self.views.media.image().and_then(|h| h.get(ui));
 		changes.is_some_and(git::Changes::debouncing)
 			|| self.fed.svg_since.is_some()
 			|| self.fed.diagram_since.is_some()
-			|| self.views.media.image().is_some_and(ImageView::debouncing)
+			|| image.is_some_and(ImageView::debouncing)
 			|| (matches!(self.mode, Mode::Text | Mode::Source)
-				&& self.views.code.as_ref().is_some_and(CodeView::resizing))
-			|| (self.mode == Mode::Image && self.views.media.image().is_some_and(ImageView::unshown))
+				&& self
+					.views
+					.code
+					.and_then(|h| h.view(ui))
+					.is_some_and(CodeView::resizing))
+			|| (self.mode == Mode::Image && image.is_some_and(ImageView::unshown))
 	}
 
 	/// The shown view's git baseline and change count, as the chip shows
@@ -1206,13 +1343,17 @@ impl FileView {
 
 	/// Syncs the git chip with the shown view's changes: "vs index" or
 	/// "vs HEAD" and how many changes; hidden without any.
-	fn sync_git_chip<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn sync_git_chip(&mut self, ui: &mut UiDocument) {
 		let changes = match self.mode {
-			Mode::Text | Mode::Source => self.views.code.as_ref().map(CodeView::changes),
+			Mode::Text | Mode::Source => self
+				.views
+				.code
+				.and_then(|h| h.view(ui))
+				.map(CodeView::changes),
 			Mode::Rendered => self
 				.views
 				.markdown
-				.as_ref()
+				.and_then(|h| h.view(ui))
 				.map(crate::markdown::MarkdownEditor::changes),
 			_ => None,
 		};
@@ -1224,63 +1365,72 @@ impl FileView {
 		}
 		self.git.shown = now;
 		self.head.fitting.widths = None;
-		ui.toggle_class(self.head.git_chip, "on", now.is_some());
-		ui.clear_children(self.head.git_chip);
-		ui.set_attr(self.head.git_steps, "hidden", !(self.touch.on && now.is_some()));
-		let Some((baseline, n)) = now else {
-			return;
-		};
-		if self.touch.on {
-			crate::touch_git::fill_chip(ui, self.head.git_chip, n);
-			return;
+		self.patch_git_chip(ui);
+	}
+
+	fn patch_git_chip(&self, ui: &mut UiDocument) {
+		let now = self.git.shown;
+		let touch = self.touch.on;
+		ui.set_attr(self.head.git_steps, "hidden", !(touch && now.is_some()));
+		if let Some((baseline, n)) = now {
+			let title = match baseline {
+				_ if touch => tr!("file_git.phone_hint", count = n),
+				git::Baseline::Index => tr!("file_git.unstaged_hint", count = n),
+				git::Baseline::Head => tr!("file_git.staged_hint", count = n),
+			};
+			ui.set_attr(self.head.git_chip, "title", title);
+		} else {
+			ui.remove_attr(self.head.git_chip, "title");
 		}
-		let title = match baseline {
-			git::Baseline::Index => tr!("file_git.unstaged_hint", count = n),
-			git::Baseline::Head => tr!("file_git.staged_hint", count = n),
-		};
-		ui.set_attr(self.head.git_chip, "title", title);
-		ui!(ui, self.head.git_chip => <span class="ed-chip-n">{n.to_string()}</span>);
-		ui!(ui, self.head.git_chip => <span>{baseline.label()}</span>);
+		ui!(patch ui, self.head.git_chip =>
+			<button class="ed-chip git" class:on={now.is_some()}>
+				if let Some((baseline, n)) = now {
+					if touch {
+						<span class="ed-chip-dot" aria-hidden="true">"●"</span>
+					}
+					<span class="ed-chip-n">{n.to_string()}</span>
+					if touch {
+						<span>{tr!("file_git.change", count = n)}</span>
+					} else {
+						<span>{baseline.label()}</span>
+					}
+				}
+			</button>
+		);
 	}
 
-	/// The hex view, when mounted.
-	pub const fn hex_mut(&mut self) -> Option<&mut HexView> {
-		self.views.hex.as_mut()
+	/// The hex view handle, when mounted.
+	pub const fn hex(&self) -> Option<HexHandle> {
+		self.views.hex
 	}
 
-	/// The hex view, when mounted.
-	pub const fn hex(&self) -> Option<&HexView> {
-		self.views.hex.as_ref()
+	/// The phone's table view handle, when mounted.
+	pub const fn table(&self) -> Option<crate::table::TableHandle> {
+		self.views.csv
 	}
 
-	/// The phone's table view, when mounted.
-	pub const fn table(&self) -> Option<&crate::table::TableView> {
-		self.views.csv.as_ref()
-	}
-
-	/// The phone's table view, when mounted.
-	pub const fn table_mut(&mut self) -> Option<&mut crate::table::TableView> {
-		self.views.csv.as_mut()
-	}
-
-	/// The data views (Outline, Form, Packages), when mounted.
-	pub const fn data(&self) -> Option<&crate::data::DataView> {
-		self.views.data.as_ref()
-	}
-
-	/// The data views (Outline, Form, Packages), when mounted: what their
-	/// event handlers reach through [`EditorHost::editor`].
-	pub const fn data_mut(&mut self) -> Option<&mut crate::data::DataView> {
-		self.views.data.as_mut()
+	/// The data views handle (Outline, Form, Packages), when mounted.
+	pub const fn data(&self) -> Option<crate::data::DataHandle> {
+		self.views.data
 	}
 
 	/// Mounts the Word document view into the body unless it is there.
-	fn ensure_docx<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut DocxView {
-		let (body, id, waker) = (self.frame.body, self.id, &self.waker);
+	fn ensure_docx(&mut self, ui: &mut UiDocument) -> &mut DocxView {
+		let (body, waker) = (self.frame.body, &self.waker);
 		self
 			.views
 			.docx
-			.get_or_insert_with(|| DocxView::mount(ui, body, id, waker))
+			.get_or_insert_with(|| DocxView::mount(ui, body, waker))
+	}
+
+	/// The Word document view, when mounted.
+	pub const fn docx(&self) -> Option<&DocxView> {
+		self.views.docx.as_ref()
+	}
+
+	/// The Word document view, when mounted.
+	pub const fn docx_mut(&mut self) -> Option<&mut DocxView> {
+		self.views.docx.as_mut()
 	}
 
 	/// The read-only markup view, when mounted.
@@ -1294,12 +1444,12 @@ impl FileView {
 	}
 
 	/// Mounts the read-only markup view into the body unless it is there.
-	fn ensure_markup<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut MarkupView {
-		let (body, id) = (self.frame.body, self.id);
+	fn ensure_markup(&mut self, ui: &mut UiDocument) -> &mut MarkupView {
+		let body = self.frame.body;
 		self
 			.views
 			.markup
-			.get_or_insert_with(|| MarkupView::mount(ui, body, id))
+			.get_or_insert_with(|| MarkupView::mount(ui, body))
 	}
 
 	/// The native diagram view, when mounted.
@@ -1313,7 +1463,7 @@ impl FileView {
 	}
 
 	/// Mounts the native diagram view into the body unless it is there.
-	fn ensure_diagram<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut DiagramFileView {
+	fn ensure_diagram(&mut self, ui: &mut UiDocument) -> &mut DiagramFileView {
 		let body = self.frame.body;
 		self
 			.views
@@ -1321,76 +1471,61 @@ impl FileView {
 			.get_or_insert_with(|| DiagramFileView::mount(ui, body))
 	}
 
-	/// The PDF view, when mounted.
-	pub const fn pdf(&self) -> Option<&PdfView> {
-		self.views.pdf.as_ref()
-	}
-
-	/// The PDF view, when mounted.
-	pub const fn pdf_mut(&mut self) -> Option<&mut PdfView> {
-		self.views.pdf.as_mut()
+	/// The PDF view handle, when mounted.
+	pub const fn pdf(&self) -> Option<PdfHandle> {
+		self.views.pdf
 	}
 
 	/// Mounts the PDF view into the body (and its controls into the tools slot)
 	/// unless it is there.
-	pub fn ensure_pdf<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut PdfView {
+	pub fn ensure_pdf(&mut self, ui: &mut UiDocument) -> PdfHandle {
 		if self.views.pdf.is_none() {
 			self.head.fitting.widths = None;
 		}
-		let (body, tools, id, waker) = (self.frame.body, self.head.tools, self.id, &self.waker);
-		self
+		let (body, tools, waker) = (self.frame.body, self.head.tools, &self.waker);
+		*self
 			.views
 			.pdf
-			.get_or_insert_with(|| PdfView::mount(ui, body, tools, id, waker))
+			.get_or_insert_with(|| PdfView::mount(ui, body, tools, waker))
 	}
 
-	/// The Slides view, when mounted.
-	pub const fn slides(&self) -> Option<&SlidesView> {
-		self.views.slides.as_ref()
-	}
-
-	/// The Slides view, when mounted.
-	pub const fn slides_mut(&mut self) -> Option<&mut SlidesView> {
-		self.views.slides.as_mut()
+	/// The Slides view handle, when mounted.
+	pub const fn slides(&self) -> Option<SlidesHandle> {
+		self.views.slides
 	}
 
 	/// Mounts the Slides view into the body (and its controls into the tools
 	/// slot) unless it is there.
-	pub fn ensure_slides<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut SlidesView {
+	pub fn ensure_slides(&mut self, ui: &mut UiDocument) -> SlidesHandle {
 		if self.views.slides.is_none() {
 			self.head.fitting.widths = None;
 		}
-		let (body, tools, id, waker) = (self.frame.body, self.head.tools, self.id, &self.waker);
-		self
+		let (body, tools, waker) = (self.frame.body, self.head.tools, &self.waker);
+		*self
 			.views
 			.slides
-			.get_or_insert_with(|| SlidesView::mount(ui, body, tools, id, waker))
+			.get_or_insert_with(|| SlidesView::mount(ui, body, tools, waker))
 	}
 
 	/// The PDF's status facts while PDF mode is active; `None` in other modes.
-	pub fn pdf_facts(&self) -> Option<PdfFacts> {
+	pub fn pdf_facts(&self, ui: &UiDocument) -> Option<PdfFacts> {
 		(self.mode == Mode::Pdf)
-			.then(|| self.views.pdf.as_ref().and_then(PdfView::facts))
+			.then(|| self.views.pdf.and_then(|h| h.get(ui)?.facts()))
 			.flatten()
 	}
 
-	/// The archive view, when mounted.
-	pub const fn archive(&self) -> Option<&ArchiveView> {
-		self.views.archive.as_ref()
-	}
-
-	/// The archive view, when mounted.
-	pub const fn archive_mut(&mut self) -> Option<&mut ArchiveView> {
-		self.views.archive.as_mut()
+	/// The archive view handle, when mounted.
+	pub const fn archive(&self) -> Option<ArchiveHandle> {
+		self.views.archive
 	}
 
 	/// Mounts the archive view into the body unless it is there.
-	fn ensure_archive<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ArchiveView {
-		let (body, id, waker) = (self.frame.body, self.id, self.waker.clone());
-		self
+	fn ensure_archive(&mut self, ui: &mut UiDocument) -> ArchiveHandle {
+		let (body, waker) = (self.frame.body, self.waker.clone());
+		*self
 			.views
 			.archive
-			.get_or_insert_with(|| ArchiveView::mount(ui, body, id, waker))
+			.get_or_insert_with(|| ArchiveView::mount(ui, body, waker))
 	}
 
 	/// The native font inspector, when mounted.
@@ -1404,84 +1539,78 @@ impl FileView {
 	}
 
 	/// Mounts the native font inspector into the body unless it is there.
-	fn ensure_font<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut FontView {
-		let (body, id) = (self.frame.body, self.id);
+	fn ensure_font(&mut self, ui: &mut UiDocument) -> &mut FontView {
+		let body = self.frame.body;
 		self
 			.views
 			.font
-			.get_or_insert_with(|| FontView::mount(ui, body, id))
+			.get_or_insert_with(|| FontView::mount(ui, body))
 	}
 
 	/// Sets whether audio and video players run silently against a deterministic
 	/// headless sink (`false` by default on desktop).
-	pub const fn set_headless(&mut self, headless: bool) {
+	pub fn set_headless(&mut self, ui: &mut UiDocument, headless: bool) {
 		self.headless = headless;
-		if let Some(audio) = self.views.audio.as_mut() {
-			audio.set_headless(headless);
+		if let Some(audio) = self.views.audio {
+			audio.with(ui, |_, audio| audio.set_headless(headless));
 		}
-		if let Some(video) = self.views.video.as_mut() {
-			video.set_headless(headless);
+		if let Some(video) = self.views.video {
+			video.with(ui, |_, video| video.set_headless(headless));
 		}
 	}
 
-	/// The native audio player, when mounted.
-	pub const fn audio(&self) -> Option<&AudioView> {
-		self.views.audio.as_ref()
-	}
-
-	/// The native audio player, when mounted.
-	pub const fn audio_mut(&mut self) -> Option<&mut AudioView> {
-		self.views.audio.as_mut()
+	/// The native audio player handle, when mounted.
+	pub const fn audio(&self) -> Option<AudioHandle> {
+		self.views.audio
 	}
 
 	/// Mounts the native audio player into the body unless it is there.
-	pub fn ensure_audio<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut AudioView {
-		let (body, id, waker, headless) = (self.frame.body, self.id, &self.waker, self.headless);
-		self.views.audio.get_or_insert_with(|| {
-			let mut v = AudioView::mount(ui, body, id, waker);
-			v.set_headless(headless);
+	pub fn ensure_audio(&mut self, ui: &mut UiDocument) -> AudioHandle {
+		let (body, waker, headless) = (self.frame.body, &self.waker, self.headless);
+		*self.views.audio.get_or_insert_with(|| {
+			let v = AudioHandle::mount(ui, body, waker);
+			v.with(ui, |_, audio| audio.set_headless(headless));
 			v
 		})
 	}
 
-	/// The native video player, when mounted.
-	pub const fn video(&self) -> Option<&VideoView> {
-		self.views.video.as_ref()
+	/// The native video player handle, when mounted.
+	pub const fn video(&self) -> Option<VideoHandle> {
+		self.views.video
 	}
 
-	/// The native video player, when mounted.
-	pub const fn video_mut(&mut self) -> Option<&mut VideoView> {
-		self.views.video.as_mut()
+	/// The native video player's root node, when mounted.
+	pub fn video_root(&self) -> Option<NodeId> {
+		self.views.video.map(VideoHandle::root)
 	}
 
 	/// Mounts the native video player into the body unless it is there.
-	pub fn ensure_video<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut VideoView {
-		let (body, id, waker, headless) = (self.frame.body, self.id, &self.waker, self.headless);
-		self.views.video.get_or_insert_with(|| {
-			let mut v = VideoView::mount(ui, body, id, waker);
-			v.set_headless(headless);
+	pub fn ensure_video(&mut self, ui: &mut UiDocument) -> VideoHandle {
+		let (body, waker, headless) = (self.frame.body, &self.waker, self.headless);
+		*self.views.video.get_or_insert_with(|| {
+			let v = VideoHandle::mount(ui, body, waker);
+			v.with(ui, |_, video| video.set_headless(headless));
 			v
 		})
 	}
 
 	/// Mounts the hex view into the body unless it is there.
-	pub fn ensure_hex<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut HexView {
-		let (body, id, touch) = (self.frame.body, self.id, self.touch.on);
-		self.views.hex.get_or_insert_with(|| {
-			let mut hex = HexView::mount(ui, body, id);
-			hex.set_touch(ui, touch);
+	pub fn ensure_hex(&mut self, ui: &mut UiDocument) -> HexHandle {
+		let (body, touch) = (self.frame.body, self.touch.on);
+		*self.views.hex.get_or_insert_with(|| {
+			let hex = HexView::mount(ui, body);
+			hex.with(ui, |ui, hex| hex.set_touch(ui, touch));
 			hex
 		})
 	}
 
 	/// Jumps the hex view to byte `offset` (the phone's Jump sheet); false
 	/// while hex is not shown.
-	pub fn hex_goto<A: EditorHost>(&mut self, ui: &mut Ui<A>, offset: u64) -> bool {
-		match self.views.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
-			Some(hex) => {
-				hex.goto_offset(ui, offset);
-				true
-			},
+	pub fn hex_goto(&mut self, ui: &mut UiDocument, offset: u64) -> bool {
+		match self.views.hex.filter(|_| self.mode == Mode::Hex) {
+			Some(hex) => hex
+				.with(ui, |ui, hex| hex.goto_offset(ui, offset))
+				.is_some(),
 			None => false,
 		}
 	}
@@ -1494,7 +1623,7 @@ impl FileView {
 	/// Shows the host's facts about the file in the toolbar (`Ln 12, Col
 	/// 4`, `1920 × 1080`; empty for none), between the view's tools and
 	/// the mode control. The first to give way to a narrow block.
-	pub fn set_facts<A: 'static>(&mut self, ui: &mut Ui<A>, facts: &str) {
+	pub fn set_facts(&mut self, ui: &mut UiDocument, facts: &str) {
 		let n = cells(facts);
 		// The slot has no box while empty: its showing or going changes
 		// the gaps around it, so the bar is measured again.
@@ -1511,7 +1640,7 @@ impl FileView {
 	/// layout as it stands: [`Self::fit`] calls it on the frame's own, so a
 	/// resize or a pane's new size is fitted in the frame that shows it,
 	/// at no forced layout.
-	fn fit_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn fit_bar(&mut self, ui: &mut UiDocument) {
 		// The pill shows what it has: nothing folds.
 		if self.touch.on {
 			return;
@@ -1562,21 +1691,16 @@ impl FileView {
 	/// (`.ed-close`), for a view that is a block of its own, and returns it
 	/// for the host to wire. The host's sheets may hide it; the bar fits
 	/// either way.
-	pub fn add_close<A: EditorHost>(&mut self, ui: &mut Ui<A>, label: &str) -> NodeId {
+	pub fn add_close(&mut self, ui: &mut UiDocument, label: &str) -> NodeId {
 		let close = IconButton::default()
 			.icon(Icon::X)
 			.label(label)
-			.mount(ui, self.head.menu);
+			.mount_in(ui, self.head.menu);
 		ui.add_class(close, "ed-close");
 		let f = &mut self.head.fitting;
 		f.parts.close = Some(close);
 		f.widths = None;
 		close
-	}
-
-	/// The block id.
-	pub const fn id(&self) -> u64 {
-		self.id
 	}
 
 	/// What the file is.
@@ -1594,39 +1718,40 @@ impl FileView {
 	///
 	/// Unlike [`Self::position`], this does not measure or move the scroll
 	/// anchor.
-	pub fn text_selection(&self) -> Option<(stencil_textbuf::Selection, usize)> {
+	pub fn text_selection(&self, ui: &UiDocument) -> Option<(stencil_textbuf::Selection, usize)> {
 		match self.mode {
-			Mode::Text | Mode::Source => self
-				.views
-				.code
-				.as_ref()
-				.map(|code| (code.selections().primary(), code.selections().len())),
-			Mode::Rendered => self.views.markdown.as_ref().map(|md| (md.selection(), 1)),
+			Mode::Text | Mode::Source => {
+				let selections = self.code()?.view(ui)?.selections();
+				Some((selections.primary(), selections.len()))
+			},
+			Mode::Rendered => Some((self.markdown()?.view(ui)?.selection(), 1)),
 			_ => None,
 		}
 	}
 
 	/// The shown code editor's display tab width, when a code editor is active.
-	pub fn text_tab_width(&self) -> Option<u32> {
+	pub fn text_tab_width(&self, ui: &UiDocument) -> Option<u32> {
 		match self.mode {
-			Mode::Text | Mode::Source => self.views.code.as_ref().map(CodeView::tab_width),
+			Mode::Text | Mode::Source => self.code()?.view(ui).map(CodeView::tab_width),
 			_ => None,
 		}
 	}
 
 	/// The selected byte range while the hex editor is shown.
-	pub fn hex_selection(&self) -> Option<std::ops::Range<usize>> {
-		(self.mode == Mode::Hex)
-			.then(|| self.views.hex.as_ref().map(HexView::selection))
-			.flatten()
+	pub fn hex_selection(&self, ui: &UiDocument) -> Option<std::ops::Range<usize>> {
+		self
+			.hex()
+			.filter(|_| self.mode == Mode::Hex)?
+			.get(ui)
+			.map(HexView::selection)
 	}
 
 	/// The shown view's one-line summary for the toolbar's facts: where the
 	/// caret is (`Ln 12, Col 4`), the image's size (`1920 × 1080`), the
 	/// hex offset; empty while nothing is shown.
-	pub fn summary(&self) -> String {
+	pub fn summary(&self, ui: &UiDocument) -> String {
 		match self.mode {
-			Mode::Text | Mode::Source => self.views.code.as_ref().map(|code| {
+			Mode::Text | Mode::Source => self.code().and_then(|h| h.view(ui)).map(|code| {
 				// `Ln 12, Col 4 · UTF-8 · LF`: where the caret is, then how the
 				// file is stored (what Reopen with Encoding and Line Endings
 				// change).
@@ -1644,19 +1769,24 @@ impl FileView {
 				facts
 			}),
 			Mode::Rendered => self
-				.views
-				.markdown
-				.as_ref()
+				.markdown()
+				.and_then(|h| h.view(ui))
 				.map(|md| md.summary().to_owned()),
-			Mode::Image => self.views.media.image().map(ImageView::summary),
-			Mode::Model => self.views.media.model().map(ModelView::summary),
-			Mode::Hex => self.views.hex.as_ref().map(HexView::summary),
-			Mode::Pdf => self.views.pdf.as_ref().map(PdfView::summary),
-			Mode::Slides => self.views.slides.as_ref().map(SlidesView::summary),
-			Mode::Archive => self.views.archive.as_ref().map(ArchiveView::summary),
-			Mode::Font => self.views.font.as_ref().map(FontView::summary),
-			Mode::Audio => self.views.audio.as_ref().map(AudioView::summary),
-			Mode::Video => self.views.video.as_ref().map(VideoView::summary),
+			Mode::Image => self.image().and_then(|h| h.get(ui)).map(ImageView::summary),
+			Mode::Model => self.model().and_then(|h| h.get(ui)).map(ModelView::summary),
+			Mode::Hex => self.hex().and_then(|h| h.get(ui)).map(HexView::summary),
+			Mode::Pdf => self.pdf().and_then(|h| h.get(ui)).map(PdfView::summary),
+			Mode::Slides => self
+				.slides()
+				.and_then(|h| h.get(ui))
+				.map(SlidesView::summary),
+			Mode::Archive => self
+				.archive()
+				.and_then(|h| h.get(ui))
+				.map(ArchiveView::summary),
+			Mode::Font => self.font().map(FontView::summary),
+			Mode::Audio => self.audio().and_then(|h| h.get(ui)).map(AudioView::summary),
+			Mode::Video => self.video().and_then(|h| h.get(ui)).map(VideoView::summary),
 			Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules => self.data_summary(),
 			Mode::External | Mode::Card | Mode::Table | Mode::Document | Mode::Diagram => None,
 		}
@@ -1666,36 +1796,42 @@ impl FileView {
 	/// The image's status facts while the image is shown (the status bar's
 	/// file variant for images: `1920 × 1080` · `PNG · 8-bit RGBA` ·
 	/// `2.4 MB` · `150%` · `812, 330  #3B6CFFFF`); `None` in other modes.
-	pub fn image_facts(&self) -> Option<crate::ImageFacts> {
-		(self.mode == Mode::Image)
-			.then(|| self.views.media.image().map(ImageView::facts))
-			.flatten()
+	pub fn image_facts(&self, ui: &UiDocument) -> Option<crate::ImageFacts> {
+		self
+			.image()
+			.filter(|_| self.mode == Mode::Image)?
+			.get(ui)
+			.map(ImageView::facts)
 	}
 
 	/// The model's status facts while the model is shown (the status bar's
 	/// file variant for models: `OBJ · 245 KB` · `12,345 vertices` ·
 	/// `24,576 triangles`); `None` in other modes.
-	pub fn model_facts(&self) -> Option<crate::ModelFacts> {
-		(self.mode == Mode::Model)
-			.then(|| self.views.media.model().map(ModelView::facts))
-			.flatten()
+	pub fn model_facts(&self, ui: &UiDocument) -> Option<crate::ModelFacts> {
+		self
+			.model()
+			.filter(|_| self.mode == Mode::Model)?
+			.get(ui)
+			.map(ModelView::facts)
 	}
 
 	/// The model's size and materials while the model is shown (the phone's
 	/// `ⓘ` sheet); `None` in other modes.
-	pub fn model_details(&self) -> Option<crate::ModelDetails> {
-		(self.mode == Mode::Model)
-			.then(|| self.views.media.model().map(ModelView::details))
-			.flatten()
+	pub fn model_details(&self, ui: &UiDocument) -> Option<crate::ModelDetails> {
+		self
+			.model()
+			.filter(|_| self.mode == Mode::Model)?
+			.get(ui)
+			.map(ModelView::details)
 	}
 
 	/// The image's or video's size at 100% in CSS px, so a picture-in-picture
 	/// keeps its aspect; `None` for other kinds.
-	pub fn intrinsic(&self) -> Option<Size> {
+	pub fn intrinsic(&self, ui: &UiDocument) -> Option<Size> {
 		if self.mode == Mode::Image || self.kind == Kind::Image {
-			self.views.media.image().and_then(ImageView::intrinsic)
+			self.image()?.get(ui)?.intrinsic()
 		} else if self.mode == Mode::Video || self.kind == Kind::Video {
-			self.views.video.as_ref().and_then(VideoView::intrinsic)
+			self.video()?.get(ui)?.intrinsic()
 		} else {
 			None
 		}
@@ -1703,8 +1839,8 @@ impl FileView {
 
 	/// Offers the host's Table view in the mode control: alongside Text
 	/// for tabular files, or alongside Outline and Source for structured
-	/// records. The host carries out [`Mode::Table`] via [`EditorHost::mode`].
-	pub fn set_table<A: EditorHost>(&mut self, ui: &mut Ui<A>, table: bool) {
+	/// records. The host carries out [`Mode::Table`] via [`EditorAction::Mode`].
+	pub fn set_table(&mut self, ui: &mut UiDocument, table: bool) {
 		if self.table == table {
 			return;
 		}
@@ -1715,7 +1851,7 @@ impl FileView {
 
 	/// Puts the mode control back on the mode shown, after a choice the
 	/// host did not carry out (yet): Table asks about unsaved text first.
-	pub fn reset_mode_control<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn reset_mode_control(&self, ui: &mut UiDocument) {
 		if let Some(seg) = self.head.seg {
 			seg.set_value(ui, self.mode.name());
 		}
@@ -1726,26 +1862,26 @@ impl FileView {
 	/// mode switch with words for its options, the changes chip, and Edit or
 	/// Save), it never folds its controls to fit, and the views take taps
 	/// and long presses for hover and force click.
-	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, ui: &mut UiDocument, on: bool) {
 		if self.touch.on == on {
 			return;
 		}
 		self.touch.on = on;
 		ui.toggle_class(self.root, "touch", on);
-		if let Some(code) = self.views.code.as_mut() {
-			code.set_touch(ui, on);
+		if let Some(code) = self.views.code {
+			code.with_view(ui, |ui, code| code.set_touch(ui, on));
 		}
-		if let Some(hex) = self.views.hex.as_mut() {
-			hex.set_touch(ui, on);
+		if let Some(hex) = self.views.hex {
+			hex.with(ui, |ui, hex| hex.set_touch(ui, on));
 		}
-		if let Some(md) = self.views.markdown.as_mut() {
-			md.set_touch(ui, on);
+		if let Some(md) = self.views.markdown {
+			md.with_view(ui, |ui, md| md.set_touch(ui, on));
 		}
 		self.views.media.set_touch(ui, on);
 		// SVG source shows full width, without the drawing beside it.
 		self.sync_views(ui);
-		if let Some(compare) = self.views.compare.as_mut() {
-			compare.set_touch(ui, on);
+		if let Some(compare) = self.views.compare {
+			compare.with(ui, |ui, compare| compare.set_touch(ui, on));
 		}
 		if !on {
 			self.drop_merge(ui);
@@ -1760,7 +1896,7 @@ impl FileView {
 		self.apply_chrome(ui);
 		self.head.fitting.widths = None;
 		// The git chip changes its words (`● 3 changes` on a phone).
-		self.git.shown = None;
+		self.patch_git_chip(ui);
 		if on {
 			fit::Step::Whole.apply(ui, self.head.bar);
 		}
@@ -1781,7 +1917,7 @@ impl FileView {
 	/// while a view that searches shows, Edit while its text can be edited
 	/// and the keyboard isn't in it, Save in Edit's place while there is
 	/// unsaved text the host won't save by itself.
-	fn sync_touch<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn sync_touch(&self, ui: &mut UiDocument) {
 		let p = self.touch.parts;
 		let status = self.disk.shown.as_ref();
 		let ready = status.is_none_or(|s| s.load == Load::Ready);
@@ -1799,10 +1935,11 @@ impl FileView {
 		let editing = self.touch.on && self.editing(ui);
 		ui.toggle_class(self.root, "editing", editing);
 		// The Markdown key strip rides the keyboard while it is in the text.
-		if let Some(md) = self.views.markdown.as_ref()
-			&& let Some(keys) = md.keys()
+		if let Some(md) = self.views.markdown
+			&& let Some(keys) = md.keys(ui)
+			&& let Some(ed) = md.view(ui)
 		{
-			let typing = editing && self.mode == Mode::Rendered && md.editable();
+			let typing = editing && self.mode == Mode::Rendered && ed.editable();
 			ui.set_attr(keys, "hidden", !typing);
 		}
 		let save = editable && status.is_some_and(|s| s.dirty && !s.auto_save);
@@ -1816,8 +1953,8 @@ impl FileView {
 
 /// Applies `prefs` to `code` (Markdown source gets the prose line height
 /// and wraps with prose).
-fn apply_prefs<A: 'static>(
-	ui: &mut Ui<A>,
+fn apply_prefs(
+	ui: &mut UiDocument,
 	code: &mut CodeView,
 	doc: &Document,
 	prefs: &Prefs,
@@ -1881,7 +2018,7 @@ struct Fitting {
 
 impl Fitting {
 	/// Shows the folder crumbs `trail` says, `…` in place of the rest.
-	fn show_trail<A: 'static>(&mut self, ui: &mut Ui<A>, trail: fit::Trail) {
+	fn show_trail(&mut self, ui: &mut UiDocument, trail: fit::Trail) {
 		if self.trail == trail {
 			return;
 		}
@@ -1960,7 +2097,7 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 }
 
 /// Tooltip `base` (the mode control's wording) with the host's mode-toggle
-/// keys `keys` appended ([`EditorHost::mode_keys`]): `Rendered or source
+/// keys `keys` appended ([`EditorPolicy::mode_keys`]): `Rendered or source
 /// Ctrl+E`, or `base` alone when no key runs the toggle.
 fn mode_title(base: &str, keys: &str) -> String {
 	if keys.is_empty() {
@@ -2041,16 +2178,11 @@ fn touch_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 /// Mounts the phone's parts of the toolbar ([`TouchParts`], hidden until
 /// [`FileView::set_touch`]): Find into its lead `lead`, Save and Edit at
 /// the end of `bar`.
-fn mount_touch_parts<A: EditorHost>(
-	ui: &mut Ui<A>,
-	id: u64,
-	lead: NodeId,
-	bar: NodeId,
-) -> TouchParts {
+fn mount_touch_parts(ui: &mut UiDocument, root: NodeId, lead: NodeId, bar: NodeId) -> TouchParts {
 	let find = IconButton::default()
 		.icon(Icon::Search)
 		.label(tr!("file_toolbar.find"))
-		.mount(ui, lead);
+		.mount_in(ui, lead);
 	ui.add_class(find, "ed-ph");
 	ui.add_class(find, "ed-ph-find");
 	ui.set_attr(find, "hidden", true);
@@ -2059,80 +2191,93 @@ fn mount_touch_parts<A: EditorHost>(
 	{
 		ui.insert_before(lead, find, Some(first));
 	}
-	ui.on(find, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-	ui.on(find, EventKind::Click, move |app: &mut A, _| touch_find(app, id));
-	let r = ui!(ui, bar =>
+	ui.on(find, EventKind::PointerDown, |_, ev| ev.stop());
+	ui.on(find, EventKind::Click, move |ui, _| touch_find(ui, root));
+	let mut share = NodeId::default();
+	let mut info = NodeId::default();
+	let mut save = NodeId::default();
+	let mut edit = NodeId::default();
+	let ph_end = ui.create(Tag::Span);
+	ui.append(bar, ph_end);
+	ui!(patch ui, ph_end =>
 		<span class="ed-ph ed-ph-end">
-			<button ref=share class="ed-ph-share" hidden aria-label={tr!("file_toolbar.share")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}><i:share/></button>
-			<button ref=info class="ed-ph-info" hidden aria-label={tr!("file_mode.info")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| app.action(id, FileAction::Info)}><i:info/></button>
-			<button ref=save class="ed-ph-save" hidden aria-label={tr!("file_actions.save")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| app.action(id, FileAction::Save)}>{tr!("file_actions.save")}</button>
-			<button ref=edit class="ed-ph-edit" hidden aria-label={tr!("file_toolbar.edit")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| touch_edit(app, id)}><i:pen/>{tr!("file_toolbar.edit")}</button>
+			<button ref={&mut share} class="ed-ph-share" hidden aria-label={tr!("file_toolbar.share")}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={move |ui, _| { ui.emit(root, EditorAction::File(FileAction::Share)); }}><i:share/></button>
+			<button ref={&mut info} class="ed-ph-info" hidden aria-label={tr!("file_mode.info")}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={move |ui, _| { ui.emit(root, EditorAction::File(FileAction::Info)); }}><i:info/></button>
+			<button ref={&mut save} class="ed-ph-save" hidden aria-label={tr!("file_actions.save")}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={move |ui, _| { ui.emit(root, EditorAction::File(FileAction::Save)); }}>{tr!("file_actions.save")}</button>
+			<button ref={&mut edit} class="ed-ph-edit" hidden aria-label={tr!("file_toolbar.edit")}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={move |ui, _| touch_edit(ui, root)}><i:pen/>{tr!("file_toolbar.edit")}</button>
 		</span>
 	);
-	TouchParts { find, save: r.save, edit: r.edit, info: r.info, share: r.share }
+	TouchParts { find, save, edit, info, share }
 }
 
 /// The pill's Find: the shown view's find bar, with its replace row in an
 /// editable text.
-fn touch_find<A: EditorHost>(app: &mut A, id: u64) {
-	let text = {
-		let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
-			return;
-		};
+fn touch_find(ui: &mut UiDocument, root: NodeId) {
+	let Some(found) = FileHandle::from_root(root).with(ui, |ui, view, doc| {
 		if matches!(view.mode, Mode::Text | Mode::Source) {
-			Some(
-				view
-					.disk
-					.shown
-					.as_ref()
-					.is_none_or(|s| s.read_only.is_none()),
-			)
+			let replace = view
+				.disk
+				.shown
+				.as_ref()
+				.is_none_or(|s| s.read_only.is_none());
+			Some((view.views.code, replace))
 		} else {
 			view.open_find(ui, doc.as_deref());
 			None
 		}
+	}) else {
+		return;
 	};
-	if let Some(replace) = text {
-		app.feel(stencil_code::Feel::Light);
-		stencil_code::run_chord(app, id, 0, stencil_code::keys::Chord::Find(replace));
+	if let Some((Some(code), replace)) = found {
+		ui.emit(root, EditorAction::Feel(stencil_code::Feel::Light));
+		code.run_chord(ui, stencil_code::keys::Chord::Find(replace));
 	}
 }
 
-/// Undoes (`redo`: redoes) block `id`'s last edit in the shown text view,
+/// Undoes (`redo`: redoes) block `root`'s last edit in the shown text view,
 /// as ⌘Z (⇧⌘Z) does: a phone's Undo and Redo in its top bar.
-pub fn undo<A: EditorHost>(app: &mut A, id: u64, redo: bool) {
-	let rendered = app
-		.editor(id)
-		.is_some_and(|e| e.view.mode == Mode::Rendered && e.view.kind != Kind::Markup);
-	if rendered {
-		crate::markdown::history_step(app, id, redo);
-	} else {
-		let chord = if redo {
-			stencil_code::keys::Chord::Redo
-		} else {
-			stencil_code::keys::Chord::Undo
-		};
-		stencil_code::run_chord(app, id, 0, chord);
+pub fn undo(ui: &mut UiDocument, root: NodeId, redo: bool) {
+	let Some(target) = FileHandle::from_root(root).view(ui).map(|v| {
+		(v.mode == Mode::Rendered && v.kind != Kind::Markup, v.views.markdown, v.views.code)
+	}) else {
+		return;
+	};
+	match target {
+		(true, Some(md), _) => crate::markdown::history_step(ui, md.root(), redo),
+		(false, _, Some(code)) => {
+			let chord = if redo {
+				stencil_code::keys::Chord::Redo
+			} else {
+				stencil_code::keys::Chord::Undo
+			};
+			code.run_chord(ui, chord);
+		},
+		_ => {},
 	}
 }
 
 /// The pill's Edit: the caret at the top line, the keyboard up.
-fn touch_edit<A: EditorHost>(app: &mut A, id: u64) {
-	{
-		let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id) else {
-			return;
-		};
-		view.begin_edit(ui, &doc);
+fn touch_edit(ui: &mut UiDocument, root: NodeId) {
+	let edited = FileHandle::from_root(root)
+		.with(ui, |ui, view, doc| {
+			let Some(doc) = doc else {
+				return false;
+			};
+			view.begin_edit(ui, doc);
+			true
+		})
+		.unwrap_or(false);
+	if edited {
+		ui.emit(root, EditorAction::Feel(stencil_code::Feel::Light));
 	}
-	app.feel(stencil_code::Feel::Light);
 }
 
 /// A mode's name: the mode control's tooltips, the `⋯` menu's rows (a
@@ -2299,30 +2444,30 @@ pub fn human_size(bytes: u64) -> String {
 }
 
 /// Replaces element `node`'s text (no text node while empty).
-fn set_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: &str) {
-	ui.clear_children(node);
-	if !text.is_empty() {
-		ui.append_text(node, text);
-	}
+fn set_text(ui: &mut UiDocument, node: NodeId, text: &str) {
+	ui.set_text(node, text);
 }
 
-/// Moves block `id` to its next git change (`back`: the previous one),
+/// Moves block `root` to its next git change (`back`: the previous one),
 /// wrapping: the git chip and the host's palette commands.
-pub fn step_change<A: EditorHost>(app: &mut A, id: u64, back: bool) {
-	let moved = match app.editor(id) {
-		Some(crate::EditorMut { ui, view, doc: Some(doc) }) => view.step_change(ui, &doc, back),
-		_ => false,
-	};
+pub fn step_change(ui: &mut UiDocument, root: NodeId, back: bool) {
+	let moved = FileHandle::from_root(root)
+		.with(ui, |ui, view, doc| doc.is_some_and(|doc| view.step_change(ui, doc, back)))
+		.unwrap_or(false);
 	if moved {
-		app.selection_changed(id);
+		ui.emit(root, EditorAction::SelectionChanged);
 	}
 }
 
 /// The `⋯` button: the host shows [`FileView::more_entries`] under it, and
 /// the button toggles it.
-fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	let rect = app.ui().rect(ev.current);
-	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::More { invoker: Some(ev.current) });
+fn more_menu(ui: &mut UiDocument, root: NodeId, ev: &Event) {
+	let rect = ui.rect(ev.current).raw();
+	ui.emit(root, EditorAction::Menu {
+		x:  rect.x,
+		y:  rect.y + rect.h + 4.0,
+		at: MenuContext::More { invoker: Some(ev.current) },
+	});
 }
 
 /// A secondary press on the toolbar (⌃-click on Apple systems) asks the
@@ -2331,7 +2476,7 @@ fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 /// the capture phase, ahead of the controls that keep their presses, and
 /// takes the press so nothing under it also acts on it; the location field
 /// keeps its own.
-fn bar_press<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn bar_press(ui: &mut UiDocument, root: NodeId, ev: &mut Event) {
 	let secondary = ev.button == PointerButton::Secondary
 		|| (Keymap::HOST.ctrl_click_is_secondary()
 			&& ev.button == PointerButton::Primary
@@ -2339,26 +2484,30 @@ fn bar_press<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if !secondary {
 		return;
 	}
-	let Some(EditorMut { ui, view, .. }) = app.editor(id) else {
-		return;
-	};
 	if ui.closest(ev.target, "input").is_some() {
 		return;
 	}
-	let folder = ui
-		.closest(ev.target, ".ed-crumb")
-		.and_then(|crumb| view.head.crumbs.iter().position(|&c| c == crumb));
+	let Some(folder) = FileHandle::from_root(root).view(ui).map(|view| {
+		ui.closest(ev.target, ".ed-crumb")
+			.and_then(|crumb| view.head.crumbs.iter().position(|&c| c == crumb))
+	}) else {
+		return;
+	};
 	ev.stop();
 	ev.prevent();
 	ui.deny_click();
-	app.menu(id, ev.x, ev.y, folder.map_or(MenuContext::Block, MenuContext::Folder));
+	ui.emit(root, EditorAction::Menu {
+		x:  ev.x,
+		y:  ev.y,
+		at: folder.map_or(MenuContext::Block, MenuContext::Folder),
+	});
 }
 
 impl FileView {
 	/// The `⋯` menu's rows for the file's kind and mode: the mode
 	/// control's choices first (radio rows; the control may be folded),
 	/// then the file's actions.
-	pub fn more_entries(&self, doc: Option<&Document>) -> Vec<MenuEntry> {
+	pub fn more_entries(&self, ui: &UiDocument, doc: Option<&Document>) -> Vec<MenuEntry> {
 		let mut rows = Vec::new();
 		if let Some(spec) = self.head.chrome.filter(|c| !c.modes.is_empty()) {
 			for &mode in spec.modes {
@@ -2405,7 +2554,10 @@ impl FileView {
 				tr!("file_actions.line_endings"),
 				line_ending_entries(stored.map(|m| m.eol)),
 			));
-			let wraps = self.views.code.as_ref().is_some_and(CodeView::wraps);
+			let wraps = self
+				.code()
+				.and_then(|h| h.view(ui))
+				.is_some_and(CodeView::wraps);
 			rows.push(
 				MenuEntry::new(tr!("file_actions.wrap_lines"), FileAction::ToggleWrap).checked(wraps),
 			);
@@ -2532,59 +2684,64 @@ pub fn encoding_name(encoding: &'static stencil_textbuf::encoding::Encoding) -> 
 		.map_or(Cow::Borrowed(name), |&(_, key)| tr!(key))
 }
 
-/// Converts every line break of block `id`'s text to `eol` as one
+/// Converts every line break of block `root`'s text to `eol` as one
 /// undoable edit, and makes `eol` what Enter inserts from now on
 /// ([`FileAction::LineEndings`]).
-pub fn convert_eol<A: EditorHost>(app: &mut A, id: u64, eol: stencil_textbuf::encoding::Eol) {
+pub fn convert_eol(ui: &mut UiDocument, root: NodeId, eol: stencil_textbuf::encoding::Eol) {
 	use stencil_textbuf::{ChangeSet, EditKind, encoding::Eol};
-	let _span = tracing::debug_span!("convert_eol", id, crlf = eol == Eol::CrLf).entered();
-	let Some(mut e) = app.editor(id) else {
-		return;
-	};
-	let Some(doc) = e.doc.as_mut() else {
-		return;
-	};
-	let want = if eol == Eol::CrLf { "\r\n" } else { "\n" };
-	let text = &doc.text;
-	let mut changes = ChangeSet::builder(text.len());
-	for line in 0..text.len_lines() {
-		let end = text.line_range(line).end;
-		let len = text.line_end_len(line);
-		if len == 0 {
-			continue;
-		}
-		let is = if len == 2 {
-			"\r\n"
-		} else if text.byte(end) == b'\r' {
-			"\r"
-		} else {
-			"\n"
-		};
-		if is != want {
-			changes.replace(end..end + len, want);
-		}
+	let _span = tracing::debug_span!("convert_eol", ?root, crlf = eol == Eol::CrLf).entered();
+	let tx = FileHandle::from_root(root)
+		.with(ui, |ui, _, doc| {
+			let doc = doc?;
+			let want = if eol == Eol::CrLf { "\r\n" } else { "\n" };
+			let text = &doc.text;
+			let mut changes = ChangeSet::builder(text.len());
+			for line in 0..text.len_lines() {
+				let end = text.line_range(line).end;
+				let len = text.line_end_len(line);
+				if len == 0 {
+					continue;
+				}
+				let is = if len == 2 {
+					"\r\n"
+				} else if text.byte(end) == b'\r' {
+					"\r"
+				} else {
+					"\n"
+				};
+				if is != want {
+					changes.replace(end..end + len, want);
+				}
+			}
+			let changes = changes.finish();
+			doc.meta.stored.eol = eol;
+			if changes.is_empty() {
+				return None;
+			}
+			// One undo group; views map their carets through the document's log.
+			let tx = stencil_textbuf::Transaction {
+				changes,
+				before: stencil_textbuf::Selections::default(),
+				after: stencil_textbuf::Selections::default(),
+				kind: EditKind::Other,
+				at_ms: ui.now,
+			};
+			doc.apply(&tx);
+			Some(tx)
+		})
+		.flatten();
+	if let Some(tx) = tx {
+		ui.emit(root, EditorAction::Edited(tx));
 	}
-	let changes = changes.finish();
-	doc.meta.stored.eol = eol;
-	if changes.is_empty() {
-		return;
-	}
-	// One undo group; views map their carets through the document's log.
-	let tx = stencil_textbuf::Transaction {
-		changes,
-		before: stencil_textbuf::Selections::default(),
-		after: stencil_textbuf::Selections::default(),
-		kind: EditKind::Other,
-		at_ms: e.ui.now,
-	};
-	doc.apply(&tx);
-	drop(e);
-	app.edited(id, &tx);
 }
 
 /// The encoding chip: the host's reopen menu under it, which the chip
 /// toggles.
-fn encoding_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	let rect = app.ui().rect(ev.current);
-	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::Encoding { invoker: Some(ev.current) });
+fn encoding_menu(ui: &mut UiDocument, root: NodeId, ev: &Event) {
+	let rect = ui.rect(ev.current).raw();
+	ui.emit(root, EditorAction::Menu {
+		x:  rect.x,
+		y:  rect.y + rect.h + 4.0,
+		at: MenuContext::Encoding { invoker: Some(ev.current) },
+	});
 }

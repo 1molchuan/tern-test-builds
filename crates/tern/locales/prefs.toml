@@ -54223,3 +54223,9 @@ en = "Git blame gutter"
 
 [prefs.files.git_blame_gutter_hint]
 en = "Show an age-tinted blame column in the gutter with commit hover cards."
+
+[prefs.plugins.grant_read]
+en = "Let {part} read this. Nothing is granted until you turn it on."
+
+[prefs.plugins.grant_write]
+en = "Let {part} change this when you click or press a key in it."

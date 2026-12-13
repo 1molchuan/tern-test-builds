@@ -1,5 +1,5 @@
 //! The phone's Undo for an edit a finger made at once in a file's code view
-//! ([`stencil_code::CodeHost::undoable`]): Replace All, a reverted change.
+//! (`CodeAction::Undoable`): Replace All, a reverted change.
 //! A toast names the scope (`Replaced 2 in sample.rs`) and its Undo runs
 //! the view's own undo.
 
@@ -13,6 +13,7 @@ use crate::view::{
 /// Shows the Undo toast for `what` in code view `slot` of file block `id`
 /// (the phone only).
 pub(super) fn offer(app: &mut Tern, id: u64, slot: u32, what: Undoable) {
+	let _ = slot;
 	if !phone::on(app) {
 		return;
 	}
@@ -24,7 +25,9 @@ pub(super) fn offer(app: &mut Tern, id: u64, slot: u32, what: Undoable) {
 		.map_or_else(|| "the file".to_owned(), |n| n.to_string_lossy().into_owned());
 	let text = scope(what, &name);
 	phone_sheet::undo_toast(app, &text, move |app| {
-		stencil_code::run_chord(app, id, slot, Chord::Undo);
+		if let Some(code) = super::views::code_handle(app, id) {
+			stencil_code::run_chord(&mut app.ui, code, Chord::Undo);
+		}
 		touch::haptic(app, Haptic::Light);
 	});
 }

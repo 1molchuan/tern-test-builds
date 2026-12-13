@@ -40,32 +40,30 @@ use std::cell::Ref;
 use serde_json::{Value, json};
 use stencil_canvas::{
 	camera::Camera,
-	editor::{CLIP_TYPE, Clip, Command, Editor},
+	editor::{CLIP_TYPE, Clip, Command, Editor, Measure},
 	export,
 	geom::DRect,
 	model::{Change, Ids, Look, Op, Paper, Snapshot},
-	view::{
-		CanvasEvent, CanvasHost, CanvasView, Export, Feel, ImageFormat, MenuCommand, MoreFacts,
-		Options,
-	},
+	view::{CanvasEvent, CanvasView, Export, Feel, ImageFormat, MenuCommand, MoreFacts, Options},
 };
 use stencil_i18n::tr;
-use stencil_kit::{MenuData, MenuItem, Theme, ToastLevel};
+use stencil_kit::{MenuData, MenuItem, Segmented, SegmentedAction, Theme, ToastLevel};
 use stencil_math::DVec2;
 use stencil_system::{DialogResult, FileFilter, OpenDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, NodeId, Ui,
+	Document, NodeId, RetainedComponent, Sheet, Tag,
 	picture::{self as pictures, Picture},
-	ui,
+	sheet, ui,
 };
 use stencil_window::{Clipboard, ClipboardData};
 
 use super::{
-	Tern,
+	ShellMode, Tern,
 	annotate::{self, Annotator},
 	keymap::CanvasChord,
 	phone_sheet::{self, Detent, Dismiss, Row, Spec},
+	services::Capability,
 	stage::Stage,
 	touch::{self, Haptic},
 };
@@ -79,6 +77,15 @@ use crate::{
 		hosts::{self, HostId},
 	},
 };
+
+const BLOCK: Sheet =
+	sheet!("canvas-block.css", "../../../styles/canvas-block.css", tokens = "styles/sheets.tokens");
+const PHONE: Sheet =
+	sheet!("canvas-phone.css", "../../../styles/canvas-phone.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Canvases], poll);
+}
 
 /// How long a closed canvas can come back (its Undo toast), ms: as long as
 /// a closed note's.
@@ -195,14 +202,104 @@ impl Phase {
 	}
 }
 
+/// Actions emitted by a canvas block's retained state card and scoped timers.
+#[derive(Clone, Copy)]
+enum CanvasAction {
+	Retry,
+	SaveCamera,
+}
+
+/// The renderer stays mounted through opening, retry and document handoff.
+struct CanvasPane {
+	id:   u64,
+	view: CanvasView,
+}
+
+impl RetainedComponent for CanvasPane {
+	type Action = CanvasAction;
+	type Props<'a> = (u64, &'a CanvasBlock, u64);
+	type State = Self;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> =
+		Some(("tn-canvas", &stencil_canvas::view::SHEET));
+	const SKINS: &'static [Sheet] = &[BLOCK, PHONE];
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self) {
+		let (id, block, seed) = props;
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		let mut editor = Editor::new(Snapshot::default(), seed);
+		if let Some(c) = block.camera {
+			editor.set_camera(Camera { origin: DVec2::new(c.x, c.y), zoom: c.zoom });
+		}
+		let view = CanvasView::mount(doc, root, editor, Options { keys: false, chrome: true });
+		let mut pane = Self { id, view };
+		Self::patch(doc, root, &mut pane, props);
+		Self::present(doc, &pane.view, &Phase::Loading);
+		doc.on_action::<CanvasEvent>(root, move |doc, event| {
+			let event = event.clone();
+			super::defer(doc, move |app| canvas_event(app, id, event));
+			true
+		});
+		doc.watch_context::<Theme>(pane.view.root(), |doc, node| {
+			if let Some(view) = CanvasView::from_node(doc, node) {
+				view.refresh(doc);
+			}
+		});
+		(root, pane)
+	}
+
+	fn patch(doc: &mut Document, _: NodeId, pane: &mut Self, (_, block, _): Self::Props<'_>) {
+		pane.view.set_minimap(doc, block.minimap);
+	}
+
+	fn render(doc: &mut Document, root: NodeId, pane: &mut Self) {
+		let phone = doc
+			.use_context::<ShellMode>(root)
+			.is_some_and(|mode| mode.phone);
+		pane.view.set_phone(doc, phone);
+	}
+
+	fn action(doc: &mut Document, _: NodeId, pane: &mut Self, action: &CanvasAction) -> bool {
+		let id = pane.id;
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			CanvasAction::Retry => retry(app, id),
+			CanvasAction::SaveCamera => save_camera(app, id),
+		});
+		true
+	}
+}
+
+impl CanvasPane {
+	fn present(doc: &mut Document, view: &CanvasView, phase: &Phase) {
+		let root = doc.parent(view.root()).expect("mounted canvas pane");
+		let failure = match phase {
+			Phase::Failed(reason) => Some(reason.as_str()),
+			_ => None,
+		};
+		ui!(patch doc, root =>
+			<div class={if failure.is_some() { "tn-canvas noted" } else { "tn-canvas" }}>
+				{view.root()}
+				if let Some(reason) = failure {
+					<div class="cb-state">
+						<div class="cb-card" role="alert">
+							<span class="cb-ring"><i:sketch/></span>
+							<div class="cb-t">{tr!("blocks.canvas.couldn_t_open_this_canvas")}</div>
+							<div class="cb-err">{reason}</div>
+							<button class="btn" on:click={CanvasAction::Retry}>{tr!("blocks.canvas.try_again")}</button>
+						</div>
+					</div>
+				}
+			</div>
+		);
+	}
+}
+
 /// One canvas block's mounted view.
 pub struct CanvasBlockView {
 	/// The block.
 	pub id: u64,
-	/// `.tn-canvas`.
-	root:   NodeId,
-	/// `.cb-state`, the card over a canvas that can't show.
-	state:  NodeId,
 	/// The canvas.
 	view:   CanvasView,
 	/// The block's host.
@@ -213,10 +310,6 @@ pub struct CanvasBlockView {
 	doc:    Option<u64>,
 	/// Where the canvas stands.
 	phase:  Phase,
-	/// The phase the state card shows.
-	shown:  Option<Phase>,
-	/// The theme the canvas last drew in.
-	dark:   Option<bool>,
 	/// A save of the camera is due.
 	saving: bool,
 	/// Edits made before the document opened.
@@ -224,13 +317,22 @@ pub struct CanvasBlockView {
 }
 
 impl CanvasBlockView {
+	fn set_phase(&mut self, doc: &mut Document, phase: Phase) -> bool {
+		if self.phase == phase {
+			return false;
+		}
+		CanvasPane::present(doc, &self.view, &phase);
+		self.phase = phase;
+		true
+	}
+
 	/// Whether keyboard focus is inside the block.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+	pub fn holds_focus(&self, ui: &Document) -> bool {
 		self.view.holds_focus(ui)
 	}
 
 	/// Gives the canvas the keys.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
+	pub fn focus(&self, ui: &mut Document) {
 		self.view.focus(ui);
 	}
 }
@@ -242,50 +344,64 @@ fn view_of<'a>(stage: &'a Stage, annotator: &'a Annotator, key: u64) -> Option<&
 	if key == annotate::KEY {
 		annotator.view()
 	} else {
-		stage.canvas(key).map(|v| &v.view)
+		stage
+			.registered::<crate::view::canvas::CanvasBlockView>(key)
+			.map(|v| &v.view)
 	}
 }
 
-impl CanvasHost for Tern {
-	fn canvas(&mut self, key: u64) -> Option<&mut CanvasView> {
-		if key == annotate::KEY {
-			return self.annotator.view_mut();
-		}
-		self.stage.canvas_mut(key).map(|v| &mut v.view)
-	}
+/// Cloned handle to canvas `key`'s view.
+pub(super) fn view_cloned(app: &Tern, key: u64) -> Option<CanvasView> {
+	view_of(&app.stage, &app.annotator, key).cloned()
+}
 
-	fn canvas_event(&mut self, key: u64, event: CanvasEvent) {
-		if key == annotate::KEY && annotate::canvas_event(self, &event) {
-			return;
-		}
-		match event {
-			CanvasEvent::Changed(changes) => push(self, key, changes),
-			CanvasEvent::Menu { x, y, facts } => {
-				let items = object_menu(key, stencil_canvas::view::menu_items(&facts));
-				super::menus::open_at(self, x, y, items);
-			},
-			CanvasEvent::Copied(clip) => put_clip(self, key, clip, None),
-			CanvasEvent::CopyAs(ImageFormat::Png) => copy_png(self, key),
-			CanvasEvent::CopyAs(ImageFormat::Svg) => copy_svg(self, key),
-			CanvasEvent::Paste { at } => {
-				self.canvases.paste_at = Some((key, at, false));
-				self.input.paste = Some(super::Paste::Pane);
-			},
-			CanvasEvent::PickImage { at } => pick_image(self, key, at),
-			CanvasEvent::Export(what) => export_dialog(self, key, what),
-			CanvasEvent::Focus(_) => {},
-			CanvasEvent::Minimap(on) => {
-				self.session.set_canvas_minimap(key, on);
-				self.session.publish();
-			},
-			CanvasEvent::Styling(on) => style_sheet(self, key, on),
-			CanvasEvent::Feel(feel) => touch::haptic(self, match feel {
-				Feel::Selection => Haptic::Selection,
-				Feel::Snap => Haptic::Light,
-				Feel::Limit => Haptic::Rigid,
-			}),
-			CanvasEvent::More(facts) => more_sheet(self, key, facts),
-		}
+/// Runs `f` on canvas `key`'s editor if mounted.
+pub(super) fn view_edit<R>(
+	app: &mut Tern,
+	key: u64,
+	f: impl FnOnce(&mut Editor, &mut dyn Measure) -> R,
+) -> Option<R> {
+	let view = view_cloned(app, key)?;
+	Some(view.edit(&mut app.ui, f))
+}
+
+/// Runs `command` on canvas `key` if mounted; whether it applied.
+pub(super) fn view_run(app: &mut Tern, key: u64, command: Command) -> bool {
+	view_cloned(app, key).is_some_and(|v| v.run(&mut app.ui, command))
+}
+
+/// Handles a [`CanvasEvent`] emitted by canvas `key`'s mounted [`CanvasView`].
+pub(super) fn canvas_event(app: &mut Tern, key: u64, event: CanvasEvent) {
+	if key == annotate::KEY && annotate::canvas_event(app, &event) {
+		return;
+	}
+	match event {
+		CanvasEvent::Changed(changes) => push(app, key, changes),
+		CanvasEvent::Menu { x, y, facts } => {
+			let items = object_menu(key, stencil_canvas::view::menu_items(&facts));
+			super::menus::open_at(app, x, y, items);
+		},
+		CanvasEvent::Copied(clip) => put_clip(app, key, clip, None),
+		CanvasEvent::CopyAs(ImageFormat::Png) => copy_png(app, key),
+		CanvasEvent::CopyAs(ImageFormat::Svg) => copy_svg(app, key),
+		CanvasEvent::Paste { at } => {
+			app.canvases.paste_at = Some((key, at, false));
+			app.input.paste = Some(super::Paste::Pane);
+		},
+		CanvasEvent::PickImage { at } => pick_image(app, key, at),
+		CanvasEvent::Export(what) => export_dialog(app, key, what),
+		CanvasEvent::Focus(_) => {},
+		CanvasEvent::Minimap(on) => {
+			app.session.set_canvas_minimap(key, on);
+			app.session.publish();
+		},
+		CanvasEvent::Styling(on) => style_sheet(app, key, on),
+		CanvasEvent::Feel(feel) => touch::haptic(app, match feel {
+			Feel::Selection => Haptic::Selection,
+			Feel::Snap => Haptic::Light,
+			Feel::Limit => Haptic::Rigid,
+		}),
+		CanvasEvent::More(facts) => more_sheet(app, key, facts),
 	}
 }
 
@@ -300,31 +416,47 @@ fn style_sheet(app: &mut Tern, key: u64, on: bool) {
 		}
 		return;
 	}
-	let sub = CanvasView::selection_name(app, key);
+	if !super::phone::on(app) {
+		return;
+	}
+	let sub = view_cloned(app, key)
+		.map(|v| v.selection_name())
+		.unwrap_or_default();
+	// The dock escapes the pane while this sheet is open. Give it its own
+	// phone skin without changing the renderer's host when it returns.
+	let layer = app.ui.create(Tag::Div);
 	let spec = Spec::new(tr!("blocks.canvas.style"))
+		.skins(&[PHONE])
 		.sub(sub)
 		.dismiss(Dismiss::Done)
 		.at(Detent::Medium)
 		.class("cb-style")
 		.on_close(move |app: &mut Tern| {
-			CanvasView::unmount_style(app, key);
+			if let Some(v) = view_cloned(app, key) {
+				v.unmount_style();
+			}
 			if app.canvases.styling == Some(key) {
 				app.canvases.styling = None;
 			}
 			let Tern { stage, ui, .. } = app;
-			if let Some(view) = stage.canvas(key) {
+			if let Some(view) = stage.registered::<CanvasBlockView>(key) {
 				view.view.lift_tools(ui, None);
 			}
+			ui.remove(layer);
 		});
 	phone_sheet::open(app, spec, move |app, parts| {
-		CanvasView::mount_style(app, key, parts.page);
+		if let Some(v) = view_cloned(app, key) {
+			v.mount_style(&mut app.ui, parts.page);
+		}
+		let ui = &mut app.ui;
+		ui.append(ui.body(), layer);
+		ui!(patch ui, layer => <div style="display:contents"/>);
+		ui.attach_component_sheets(layer, "tn-canvas-tools", &[PHONE]);
+		if let Some(view) = app.stage.registered::<CanvasBlockView>(key) {
+			view.view.lift_tools(ui, Some(layer));
+		}
+		app.canvases.styling = Some(key);
 	});
-	app.canvases.styling = Some(key);
-	let Tern { stage, ui, .. } = app;
-	if let Some(view) = stage.canvas(key) {
-		let body = ui.body();
-		view.view.lift_tools(ui, Some(body));
-	}
 }
 
 /// The looks the phone's "…" sheet offers: value, look, label.
@@ -353,6 +485,7 @@ fn papers() -> [(&'static str, Paper, std::borrow::Cow<'static, str>); 4] {
 /// the switch apply in place.
 fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 	let spec = Spec::new(tr!("blocks.canvas.canvas"))
+		.skins(&[PHONE])
 		.class("cb-more")
 		.at(Detent::Medium);
 	phone_sheet::open(app, spec, move |app, parts| {
@@ -362,9 +495,11 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 			for (tool, icon, label) in facts.tools {
 				let row = Row::new(label)
 					.icon(Icon::from(icon))
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						CanvasView::run(app, key, Command::Tool(tool));
+					.on_click(move |doc| {
+						super::defer(doc, move |app| {
+							phone_sheet::close(app);
+							view_run(app, key, Command::Tool(tool));
+						});
 					})
 					.mount(ui, group);
 				if tool == facts.tool {
@@ -375,9 +510,11 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 			if facts.image {
 				Row::new(tr!("blocks.canvas.insert_image"))
 					.icon(Icon::Image)
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						CanvasView::run(app, key, Command::InsertImage);
+					.on_click(move |doc| {
+						super::defer(doc, move |app| {
+							phone_sheet::close(app);
+							view_run(app, key, Command::InsertImage);
+						});
 					})
 					.mount(ui, group);
 			}
@@ -396,7 +533,7 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 			look,
 			move |app, v| {
 				if let Some(&(_, look, _)) = looks().iter().find(|l| l.0 == v) {
-					CanvasView::run(app, key, Command::Look(look));
+					view_run(app, key, Command::Look(look));
 				}
 			},
 		);
@@ -413,14 +550,16 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 			paper,
 			move |app, v| {
 				if let Some(&(_, paper, _)) = papers().iter().find(|p| p.0 == v) {
-					CanvasView::run(app, key, Command::Paper(paper));
+					view_run(app, key, Command::Paper(paper));
 				}
 			},
 		);
 		Row::new(tr!("blocks.canvas.keep_tool_after_drawing"))
 			.icon(Icon::Lock)
-			.switch(facts.locked, move |app, _| {
-				CanvasView::run(app, key, Command::ToggleToolLock);
+			.switch(facts.locked, move |doc, _| {
+				super::defer(doc, move |app| {
+					view_run(app, key, Command::ToggleToolLock);
+				});
 			})
 			.mount(ui, group);
 		let group = phone_sheet::group(ui, parts.page, &tr!("blocks.canvas.share"));
@@ -431,9 +570,11 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 		] {
 			Row::new(label)
 				.icon(Icon::Download)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					export_dialog(app, key, what);
+				.on_click(move |doc| {
+					super::defer(doc, move |app| {
+						phone_sheet::close(app);
+						export_dialog(app, key, what);
+					});
 				})
 				.mount(ui, group);
 		}
@@ -443,12 +584,14 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 		] {
 			Row::new(label)
 				.icon(Icon::Copy)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					match format {
-						ImageFormat::Png => copy_png(app, key),
-						ImageFormat::Svg => copy_svg(app, key),
-					}
+				.on_click(move |doc| {
+					super::defer(doc, move |app| {
+						phone_sheet::close(app);
+						match format {
+							ImageFormat::Png => copy_png(app, key),
+							ImageFormat::Svg => copy_svg(app, key),
+						}
+					});
 				})
 				.mount(ui, group);
 		}
@@ -459,7 +602,7 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 /// `options` (value, label), `value` selected; `f` runs with the new value
 /// and a tick.
 fn segment(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	group: NodeId,
 	label: &str,
 	options: &[(&'static str, std::borrow::Cow<'static, str>)],
@@ -467,20 +610,26 @@ fn segment(
 	f: impl Fn(&mut Tern, &str) + 'static,
 ) {
 	let row = phone_sheet::control_row(ui, group, label, None);
-	let mut seg = stencil_kit::Segmented::default();
+	let mut seg = Segmented::<()>::default();
 	for (v, l) in options {
 		seg = seg.option(*v, l.as_ref());
 	}
-	let seg = seg
-		.value(value)
-		.on_change(move |app: &mut Tern, v| {
+	let seg = seg.value(value);
+	let root = ui.mount_component::<Segmented<()>>(row, seg);
+	ui.add_class(root, "mode-seg");
+	ui.add_class(root, "cb-seg");
+	ui.set_attr(root, "aria-label", label.to_owned());
+	let f = std::rc::Rc::new(f);
+	ui.on_action::<SegmentedAction>(root, move |doc, action| {
+		let SegmentedAction::Select(v) = action;
+		let v = v.clone();
+		let f = std::rc::Rc::clone(&f);
+		super::defer(doc, move |app| {
 			touch::haptic(app, Haptic::Selection);
-			f(app, v);
-		})
-		.mount(ui, row);
-	ui.add_class(seg.root, "mode-seg");
-	ui.add_class(seg.root, "cb-seg");
-	ui.set_attr(seg.root, "aria-label", label.to_owned());
+			f(app, &v);
+		});
+		true
+	});
 }
 
 /// The editor's id seed for block `id`: random in a window, the block's
@@ -495,32 +644,24 @@ pub const fn seed(app: &Tern, id: u64) -> u64 {
 
 /// Mounts canvas block `id`'s view into its pane `body`; the canvas opens
 /// on the next sync. Where the view last looked comes back.
-pub fn mount(
-	ui: &mut Ui<Tern>,
+fn mount(
+	ui: &mut Document,
 	body: NodeId,
 	id: u64,
 	block: &CanvasBlock,
 	seed: u64,
 ) -> CanvasBlockView {
-	let r = ui!(ui, body => <div class="tn-canvas"/>);
-	let mut editor = Editor::new(Snapshot::default(), seed);
-	if let Some(c) = block.camera {
-		editor.set_camera(Camera { origin: DVec2::new(c.x, c.y), zoom: c.zoom });
-	}
-	let view = CanvasView::mount(ui, r.root, id, editor, Options { keys: false, chrome: true });
-	view.set_minimap(ui, block.minimap);
-	let state = ui!(ui, r.root => <div class="cb-state" hidden/>).root;
+	let root = ui.mount_component::<CanvasPane>(body, (id, block, seed));
+	let pane = ui
+		.component_state::<CanvasPane>(root)
+		.expect("mounted canvas pane");
 	CanvasBlockView {
 		id,
-		root: r.root,
-		state,
-		view,
+		view: pane.view.clone(),
 		host: hosts::host_of(id),
 		canvas: block.canvas.clone(),
 		doc: None,
 		phase: Phase::Loading,
-		shown: None,
-		dark: None,
 		saving: false,
 		outbox: Vec::new(),
 	}
@@ -542,7 +683,9 @@ fn keys_in(app: &Tern) -> Option<u64> {
 		return annotate::holds_keys(app).then_some(annotate::KEY);
 	}
 	let id = focused(app)?;
-	let view = app.stage.canvas(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::canvas::CanvasBlockView>(id)?;
 	let f = app.ui.focused()?;
 	(view.phase == Phase::Ready
 		&& view.holds_focus(&app.ui)
@@ -588,16 +731,18 @@ fn link_hosts(app: &mut Tern) {
 /// Opens each block's canvas (again when another window pointed the block
 /// at another one) and closes the documents no block shows.
 fn bind(app: &mut Tern) {
-	let Tern { session, stage, canvases, .. } = app;
+	let Tern { session, stage, canvases, ui, .. } = app;
 	let Canvases { client, open, .. } = canvases;
 	open.retain(|&(block, doc)| {
-		let shown = stage.canvas(block).is_some_and(|v| v.doc == Some(doc));
+		let shown = stage
+			.registered::<crate::view::canvas::CanvasBlockView>(block)
+			.is_some_and(|v| v.doc == Some(doc));
 		if !shown {
 			client.close(doc);
 		}
 		shown
 	});
-	for view in stage.canvas_views() {
+	for view in stage.registered_views_mut::<crate::view::canvas::CanvasBlockView>() {
 		let name = session
 			.pane(view.id)
 			.and_then(Pane::canvas)
@@ -610,7 +755,7 @@ fn bind(app: &mut Tern) {
 				open.retain(|&(_, d)| d != doc);
 			}
 			view.canvas = name.to_owned();
-			view.phase = Phase::Loading;
+			view.set_phase(ui, Phase::Loading);
 		}
 		if view.doc.is_none() {
 			let doc = client.open(view.host, &view.canvas);
@@ -623,56 +768,56 @@ fn bind(app: &mut Tern) {
 	}
 }
 
-/// Links hosts, opens and closes canvases, and brings each block's theme
-/// and state card up to date. Runs with every stage sync.
-pub fn sync(app: &mut Tern) {
+/// The canvas block's stage registration: its views sync together, and the
+/// documents of closed ones close on the sync after.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.canvas().is_some(),
+	prepare: Some(|app, id| Box::new(seed(app, id)) as Box<dyn std::any::Any>),
+	mount:   |mut cx| {
+		cx.chrome(Icon::Sketch, "canvas");
+		let seed: u64 = cx.prepared();
+		let block = cx.pane.canvas().expect("a canvas block");
+		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, block, seed))
+	},
+	sync:    None,
+	detach:  Some(|app, id| {
+		if app.canvases.styling == Some(id) {
+			phone_sheet::close(app);
+		}
+	}),
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, CanvasBlockView::holds_focus, CanvasBlockView::focus);
+	}),
+	fit:     None,
+	head:    None,
+	phone:   None,
+};
+
+/// Links hosts and binds documents, including closing the last one after
+/// its pane leaves the stage.
+pub(in crate::view) fn sync_provider(app: &mut Tern) {
+	if app.canvases.open.is_empty()
+		&& app
+			.stage
+			.registered_views::<CanvasBlockView>()
+			.next()
+			.is_none()
+	{
+		return;
+	}
 	let _span = tracing::trace_span!("canvas_sync").entered();
 	link_hosts(app);
 	bind(app);
-	let dark = app.theme == Theme::Dark;
-	let phone = super::phone::on(app);
-	let ids: Vec<u64> = app.stage.canvas_views_ref().map(|v| v.id).collect();
-	for id in ids {
-		let Some(view) = app.stage.canvas_mut(id) else {
-			continue;
-		};
-		view.view.set_phone(&mut app.ui, phone);
-		let flip = view.dark.replace(dark).is_some_and(|d| d != dark);
-		if view.shown.as_ref() != Some(&view.phase) {
-			view.shown = Some(view.phase.clone());
-			let (root, state, phase) = (view.root, view.state, view.phase.clone());
-			show_state(&mut app.ui, id, root, state, &phase);
-		}
-		if flip {
-			CanvasView::refresh(app, id);
-		}
-	}
-}
-
-/// The card over a canvas that can't show (none while it loads or shows).
-fn show_state(ui: &mut Ui<Tern>, id: u64, root: NodeId, card: NodeId, phase: &Phase) {
-	ui.clear_children(card);
-	let failed = matches!(phase, Phase::Failed(_));
-	ui.toggle_class(root, "noted", failed);
-	ui.set_attr(card, "hidden", !failed);
-	if let Phase::Failed(reason) = phase {
-		let reason = reason.clone();
-		ui!(ui, card =>
-			<div class="cb-card" role="alert">
-				<span class="cb-ring"><i:sketch/></span>
-				<div class="cb-t">{tr!("blocks.canvas.couldn_t_open_this_canvas")}</div>
-				<div class="cb-err">{reason}</div>
-				<button class="btn" on:click={move |app: &mut Tern, _| retry(app, id)}>{tr!("blocks.canvas.try_again")}</button>
-			</div>
-		);
-	}
 }
 
 /// Opens block `id`'s canvas afresh after it failed.
 fn retry(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.canvas_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::canvas::CanvasBlockView>(id)
+	{
 		view.doc = None;
-		view.phase = Phase::Loading;
+		view.set_phase(&mut app.ui, Phase::Loading);
 	}
 	app.render();
 }
@@ -687,7 +832,7 @@ fn block_of(app: &Tern, doc: u64) -> Option<u64> {
 }
 
 /// Applies what the hubs said: snapshots, other windows' edits, failures.
-pub fn poll(app: &mut Tern) {
+fn poll(app: &mut Tern) {
 	let events: Vec<client::CanvasEvent> = app.canvases.client.poll().collect();
 	if events.is_empty() {
 		return;
@@ -709,9 +854,11 @@ fn apply(app: &mut Tern, event: client::CanvasEvent) -> bool {
 			let Some(id) = block_of(app, doc) else {
 				return false;
 			};
-			CanvasView::reset(app, id, snapshot);
-			for change in &replay {
-				CanvasView::receive(app, id, change);
+			if let Some(v) = view_cloned(app, id) {
+				v.reset(&mut app.ui, snapshot);
+				for change in &replay {
+					v.receive(&mut app.ui, change);
+				}
 			}
 			if first && let Some(at) = app.canvases.imports.iter().position(|(b, _)| *b == id) {
 				let (_, snapshot) = app.canvases.imports.remove(at);
@@ -720,10 +867,12 @@ fn apply(app: &mut Tern, event: client::CanvasEvent) -> bool {
 			set_phase(app, id, Phase::Ready)
 		},
 		E::Changed { doc, change, replay, .. } => {
-			if let Some(id) = block_of(app, doc) {
-				CanvasView::receive(app, id, &change);
+			if let Some(id) = block_of(app, doc)
+				&& let Some(v) = view_cloned(app, id)
+			{
+				v.receive(&mut app.ui, &change);
 				for change in &replay {
-					CanvasView::receive(app, id, change);
+					v.receive(&mut app.ui, change);
 				}
 			}
 			false
@@ -755,7 +904,11 @@ fn apply(app: &mut Tern, event: client::CanvasEvent) -> bool {
 /// Restart session daemon brings it up to date, on a remote host an update
 /// of its Tern.
 fn needs_newer_daemon(app: &mut Tern, id: u64) {
-	let Some(host) = app.stage.canvas(id).map(|v| v.host) else {
+	let Some(host) = app
+		.stage
+		.registered::<crate::view::canvas::CanvasBlockView>(id)
+		.map(|v| v.host)
+	else {
 		return;
 	};
 	#[cfg(native)]
@@ -770,7 +923,7 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 				sub,
 				&tr!("blocks.canvas.restart"),
 				"",
-				super::daemon::restart,
+				|doc| super::defer(doc, super::daemon::restart),
 			);
 		} else {
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, text, sub);
@@ -787,7 +940,7 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 		&old.detail,
 		&tr!("blocks.canvas.update"),
 		"",
-		move |app: &mut Tern| super::hosts::update::start(app, host),
+		move |doc| super::defer(doc, move |app| super::hosts::update::start(app, host)),
 	);
 	#[cfg(not(desktop))]
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &old.title, &old.detail);
@@ -795,12 +948,13 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 
 /// Moves block `id` to `phase`; whether it changed.
 fn set_phase(app: &mut Tern, id: u64, phase: Phase) -> bool {
-	let Some(view) = app.stage.canvas_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::canvas::CanvasBlockView>(id)
+	else {
 		return false;
 	};
-	let changed = view.phase != phase;
-	view.phase = phase;
-	changed
+	view.set_phase(&mut app.ui, phase)
 }
 
 /// Puts `snapshot`'s records on block `id`'s fresh canvas (document `doc`)
@@ -811,15 +965,17 @@ fn land(app: &mut Tern, id: u64, doc: u64, snapshot: Snapshot) {
 		.chain(snapshot.shapes.into_iter().map(Op::Put))
 		.collect();
 	let change = Change { ops };
-	CanvasView::receive(app, id, &change);
+	if let Some(v) = view_cloned(app, id) {
+		v.receive(&mut app.ui, &change);
+	}
 	app.canvases.client.push(doc, &change);
-	CanvasView::run(app, id, Command::ZoomToFit);
+	view_run(app, id, Command::ZoomToFit);
 }
 
 /// Block `key`'s edits go to its host (or wait for its document).
 fn push(app: &mut Tern, key: u64, changes: Vec<Change>) {
 	let Tern { stage, canvases, .. } = app;
-	let Some(view) = stage.canvas_mut(key) else {
+	let Some(view) = stage.registered_mut::<crate::view::canvas::CanvasBlockView>(key) else {
 		return;
 	};
 	match view.doc {
@@ -838,7 +994,7 @@ fn push(app: &mut Tern, key: u64, changes: Vec<Change>) {
 /// A flight may not have displaced its camera until the first paint.
 pub fn tick(app: &mut Tern) {
 	let Tern { stage, session, ui, .. } = app;
-	for view in stage.canvas_views() {
+	for view in stage.registered_views_mut::<crate::view::canvas::CanvasBlockView>() {
 		if view.saving {
 			continue;
 		}
@@ -849,8 +1005,10 @@ pub fn tick(app: &mut Tern) {
 			.and_then(|b| b.camera);
 		if editor.moving() || moved(saved, editor.camera()) {
 			view.saving = true;
-			let id = view.id;
-			ui.after(CAMERA_MS, move |app: &mut Tern| save_camera(app, id));
+			let root = view.view.root();
+			ui.after_for(root, CAMERA_MS, move |doc| {
+				doc.emit(root, CanvasAction::SaveCamera);
+			});
 		}
 	}
 }
@@ -868,7 +1026,10 @@ const fn stored(camera: Camera) -> model::Camera {
 
 /// Saves where block `id`'s view looks, unless it still moves.
 fn save_camera(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.canvas_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::canvas::CanvasBlockView>(id)
+	else {
 		return;
 	};
 	let (camera, moving) = {
@@ -876,8 +1037,10 @@ fn save_camera(app: &mut Tern, id: u64) {
 		(editor.camera(), editor.moving())
 	};
 	if moving {
-		app.ui
-			.after(CAMERA_MS, move |app: &mut Tern| save_camera(app, id));
+		let root = view.view.root();
+		app.ui.after_for(root, CAMERA_MS, move |doc| {
+			doc.emit(root, CanvasAction::SaveCamera);
+		});
 		return;
 	}
 	view.saving = false;
@@ -893,7 +1056,10 @@ fn save_camera(app: &mut Tern, id: u64) {
 /// or redo, and copy and cut with a selection, so the keys they share
 /// reach what comes after them otherwise.
 pub fn applies(app: &Tern, chord: CanvasChord) -> bool {
-	let Some(view) = keys_in(app).and_then(|id| app.stage.canvas(id)) else {
+	let Some(view) = keys_in(app).and_then(|id| {
+		app.stage
+			.registered::<crate::view::canvas::CanvasBlockView>(id)
+	}) else {
 		return false;
 	};
 	let editor = view.view.editor();
@@ -915,7 +1081,7 @@ pub fn run_chord(app: &mut Tern, chord: CanvasChord) {
 	let _span = tracing::debug_span!("canvas_chord", id, chord = chord.id()).entered();
 	match chord {
 		CanvasChord::Run(command) => {
-			CanvasView::run(app, id, command);
+			view_run(app, id, command);
 		},
 		CanvasChord::Copy => {
 			copy(app, id);
@@ -932,7 +1098,10 @@ pub fn run_chord(app: &mut Tern, chord: CanvasChord) {
 /// The chords the palette lists while a canvas block has focus.
 pub fn palette_chords(app: &Tern) -> Vec<CanvasChord> {
 	let ready = focused(app)
-		.and_then(|id| app.stage.canvas(id))
+		.and_then(|id| {
+			app.stage
+				.registered::<crate::view::canvas::CanvasBlockView>(id)
+		})
 		.is_some_and(|v| v.phase == Phase::Ready);
 	if ready {
 		CanvasChord::all()
@@ -946,7 +1115,7 @@ pub fn palette_chords(app: &Tern) -> Vec<CanvasChord> {
 pub fn editor(app: &Tern, id: u64) -> Result<Ref<'_, Editor>, String> {
 	let view = app
 		.stage
-		.canvas(id)
+		.registered::<crate::view::canvas::CanvasBlockView>(id)
 		.ok_or_else(|| tr!("blocks.canvas.block_id_is_no_canvas_block", id = id))?;
 	match &view.phase {
 		Phase::Ready => Ok(view.view.editor()),
@@ -981,7 +1150,7 @@ pub fn shot(
 	let picture = {
 		let Tern { stage, ui, .. } = app;
 		let editor = stage
-			.canvas(id)
+			.registered::<crate::view::canvas::CanvasBlockView>(id)
 			.ok_or_else(|| tr!("blocks.canvas.block_id_is_no_canvas_block", id = id))?
 			.view
 			.editor();
@@ -990,9 +1159,12 @@ pub fn shot(
 			.map_err(|e| e.to_string())?
 	};
 	let size = picture.size;
-	app.ui.picture(picture, move |app: &mut Tern, pixels| {
-		then(app, export::png(size, pixels).map_err(|e| e.to_string()));
-	});
+	// The agent still needs its answer if the source pane closes before paint.
+	app.ui
+		.picture_for(app.stage.root(), picture, move |doc, pixels| {
+			let png = export::png(size, pixels).map_err(|e| e.to_string());
+			super::defer(doc, move |app| then(app, png));
+		});
 	Ok(())
 }
 
@@ -1040,12 +1212,14 @@ fn put_clip(app: &mut Tern, id: u64, clip: Clip, picture: Option<Picture>) {
 	#[cfg(native)]
 	let plain = data.clone();
 	let scale = f64::from(export::SCALE);
-	pictures::copy(app, picture, scale, data, move |app: &mut Tern, data| {
-		#[cfg(native)]
-		let data = data.or(Some(plain));
-		if let Some(data) = data {
-			app.system.set_clipboard(data);
-		}
+	pictures::copy(&mut app.ui, app.stage.root(), picture, scale, data, move |doc, data| {
+		super::defer(doc, move |app| {
+			#[cfg(native)]
+			let data = data.or(Some(plain));
+			if let Some(data) = data {
+				app.system.set_clipboard(data);
+			}
+		});
 	});
 }
 
@@ -1056,7 +1230,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	if keys_in(app) != Some(id) {
 		return false;
 	}
-	let Some(clip) = CanvasView::copy(app, id) else {
+	let Some(clip) = view_cloned(app, id).and_then(|v| v.copy()) else {
 		return false;
 	};
 	put_clip(app, id, clip, None);
@@ -1080,7 +1254,7 @@ fn cut(app: &mut Tern, id: u64) -> bool {
 		return false;
 	}
 	let picture = picture(app, id, Some(&ids));
-	let Some(clip) = CanvasView::cut(app, id) else {
+	let Some(clip) = view_cloned(app, id).and_then(|v| v.cut(&mut app.ui)) else {
 		return false;
 	};
 	put_clip(app, id, clip, picture);
@@ -1123,12 +1297,12 @@ pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
 	else {
 		return false;
 	};
-	CanvasView::paste_board(app, id, clipboard, at, in_place)
+	view_cloned(app, id).is_some_and(|v| v.paste_board(&mut app.ui, clipboard, at, in_place))
 }
 
 /// The object menu `entries` of block `key` as the house popover's rows.
 /// The web client saves no files, so it leaves Export As out.
-fn object_menu(key: u64, mut entries: Vec<MenuData<MenuCommand>>) -> Vec<MenuItem<Tern>> {
+fn object_menu(key: u64, mut entries: Vec<MenuData<MenuCommand>>) -> Vec<MenuItem> {
 	fn prepare(entries: &mut Vec<MenuData<MenuCommand>>) {
 		let exports = |e: &MenuData<MenuCommand>| matches!(e.command, Some(MenuCommand::ExportAs(_)));
 		entries.retain(|entry| !cfg!(wasm) || !(exports(entry) || entry.submenu.iter().any(exports)));
@@ -1140,8 +1314,8 @@ fn object_menu(key: u64, mut entries: Vec<MenuData<MenuCommand>>) -> Vec<MenuIte
 		}
 	}
 	prepare(&mut entries);
-	stencil_kit::menu_items(entries, move |app: &mut Tern, command| {
-		menu_command(app, key, command);
+	stencil_kit::menu_items(entries, move |doc, command| {
+		super::defer(doc, move |app| menu_command(app, key, command));
 	})
 }
 
@@ -1167,12 +1341,14 @@ fn menu_command(app: &mut Tern, key: u64, command: MenuCommand) {
 			cut(app, key);
 		},
 		MenuCommand::Copy => {
-			if let Some(clip) = CanvasView::copy(app, key) {
+			if let Some(clip) = view_cloned(app, key).and_then(|v| v.copy()) {
 				put_clip(app, key, clip, None);
 			}
 		},
 		command => {
-			CanvasView::menu_command(app, key, command);
+			if let Some(v) = view_cloned(app, key) {
+				v.menu_command(&mut app.ui, command);
+			}
 		},
 	}
 }
@@ -1287,7 +1463,9 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 				std::iter::empty()
 			};
 			let bytes = read.chain(blobs.iter().map(|b| b.bytes.to_vec())).collect();
-			CanvasView::paste_images(app, block, bytes, Some(at));
+			if let Some(v) = view_cloned(app, block) {
+				v.paste_images(&mut app.ui, bytes, Some(at));
+			}
 		},
 		#[cfg(native)]
 		(Ask::Export(block, what), DialogResult::Save(Some(path))) => {
@@ -1391,12 +1569,13 @@ fn write_export(app: &mut Tern, id: u64, what: Export, path: &std::path::Path) {
 		Ok(Exported::Picture(picture)) => {
 			let size = picture.size;
 			let path = path.to_owned();
-			app.ui.picture(picture, move |app: &mut Tern, pixels| {
-				let written = export::png(size, pixels)
-					.map_err(|error| error.to_string())
-					.and_then(|bytes| save_export(&path, &bytes));
-				export_written(app, &path, written);
-			});
+			app.ui
+				.picture_for(app.stage.root(), picture, move |doc, pixels| {
+					let written = export::png(size, pixels)
+						.map_err(|error| error.to_string())
+						.and_then(|bytes| save_export(&path, &bytes));
+					super::defer(doc, move |app| export_written(app, &path, written));
+				});
 		},
 		Err(error) => export_written(app, path, Err(error)),
 	}
@@ -1436,19 +1615,25 @@ fn copy_png(app: &mut Tern, id: u64) {
 		return;
 	};
 	let scale = f64::from(export::SCALE);
-	pictures::copy(app, picture, scale, ClipboardData::default(), |app: &mut Tern, data| {
-		if let Some(data) = data {
-			app.system.set_clipboard(data);
-		} else {
-			nothing_to_copy(app);
-		}
+	let data = ClipboardData::default();
+	pictures::copy(&mut app.ui, app.stage.root(), picture, scale, data, |doc, data| {
+		super::defer(doc, move |app| {
+			if let Some(data) = data {
+				app.system.set_clipboard(data);
+			} else {
+				nothing_to_copy(app);
+			}
+		});
 	});
 }
 
 /// The pane menu's canvas rows for block `id`: export and copy as a
 /// picture.
-pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let Some(view) = app.stage.canvas(id) else {
+pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::canvas::CanvasBlockView>(id)
+	else {
 		return Vec::new();
 	};
 	let empty = view.phase != Phase::Ready || view.view.editor().doc().paint_order().is_empty();
@@ -1459,7 +1644,7 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			MenuItem::new(label)
 				.lead(icon)
 				.disabled(disabled)
-				.on_click(move |app: &mut Tern| export_dialog(app, id, what))
+				.on_click(move |doc| super::defer(doc, move |app| export_dialog(app, id, what)))
 		};
 		items.push(export(&tr!("blocks.canvas.export_as_png"), Icon::Image, Export::Png, empty));
 		items.push(export(&tr!("blocks.canvas.export_as_svg"), Icon::Download, Export::Svg, empty));
@@ -1474,13 +1659,13 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		MenuItem::new(tr!("blocks.canvas.copy_as_png"))
 			.lead(Icon::Copy)
 			.disabled(empty)
-			.on_click(move |app: &mut Tern| copy_png(app, id)),
+			.on_click(move |doc| super::defer(doc, move |app| copy_png(app, id))),
 	);
 	items.push(
 		MenuItem::new(tr!("blocks.canvas.copy_as_svg"))
 			.lead(Icon::Copy)
 			.disabled(empty)
-			.on_click(move |app: &mut Tern| copy_svg(app, id)),
+			.on_click(move |doc| super::defer(doc, move |app| copy_svg(app, id))),
 	);
 	items.push(MenuItem::separator());
 	items
@@ -1530,7 +1715,7 @@ pub fn close_block(app: &mut Tern, id: u64) -> bool {
 	let shared = app.session.canvas_blocks(host, &block.canvas).len() > 1;
 	let empty = app
 		.stage
-		.canvas(id)
+		.registered::<crate::view::canvas::CanvasBlockView>(id)
 		.is_some_and(|v| v.phase == Phase::Ready && v.view.editor().doc().paint_order().is_empty());
 	app.session.close_pane(id);
 	app.render();
@@ -1555,21 +1740,26 @@ pub fn close_block(app: &mut Tern, id: u64) -> bool {
 		"",
 		&tr!("blocks.canvas.undo"),
 		&keys,
-		move |app: &mut Tern| reopen(app, &undo),
+		move |doc| {
+			let undo = undo.clone();
+			super::defer(doc, move |app| reopen(app, &undo));
+		},
 	);
-	app.ui.after(UNDO_MS, move |app: &mut Tern| {
-		let Some(at) = app
-			.canvases
-			.closing
-			.iter()
-			.position(|c| c.block.canvas == canvas)
-		else {
-			return;
-		};
-		let Closed { host, block } = app.canvases.closing.remove(at);
-		if app.session.canvas_blocks(host, &block.canvas).is_empty() {
-			app.canvases.client.delete(host, &block.canvas);
-		}
+	app.ui.after_for(app.stage.root(), UNDO_MS, move |doc| {
+		super::defer(doc, move |app| {
+			let Some(at) = app
+				.canvases
+				.closing
+				.iter()
+				.position(|c| c.block.canvas == canvas)
+			else {
+				return;
+			};
+			let Closed { host, block } = app.canvases.closing.remove(at);
+			if app.session.canvas_blocks(host, &block.canvas).is_empty() {
+				app.canvases.client.delete(host, &block.canvas);
+			}
+		});
 	});
 	true
 }
@@ -1636,7 +1826,10 @@ pub fn quit(app: &mut Tern) {
 /// What one canvas block shows, for reads: the canvas, its state, how
 /// many shapes, the tool, the look and the selection's size.
 pub fn read(app: &Tern, id: u64) -> Value {
-	let Some(view) = app.stage.canvas(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::canvas::CanvasBlockView>(id)
+	else {
 		return json!({ "phase": "loading" });
 	};
 	let editor = view.view.editor();
@@ -1662,7 +1855,7 @@ pub fn read(app: &Tern, id: u64) -> Value {
 pub fn state(app: &Tern) -> Value {
 	let blocks: Vec<Value> = app
 		.stage
-		.canvas_views_ref()
+		.registered_views::<crate::view::canvas::CanvasBlockView>()
 		.map(|v| {
 			let editor = v.view.editor();
 			let mut value = editor.state();

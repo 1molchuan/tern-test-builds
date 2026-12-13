@@ -31,7 +31,7 @@ fn paint(size: Size, heat: f32) -> stencil_gfx::Paint {
 
 /// Rows of level bars cycling through the six heat rungs.
 fn bars() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for row in 0..30u8 {
 		for col in 0..4u8 {
 			let heat = f32::from((row + col) % 6) / 5.0;
@@ -45,7 +45,7 @@ fn bars() -> Scene {
 
 /// One window-sized fill.
 fn full(heat: f32) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 1280.0, 800.0),
 		Radii::all(0.0),

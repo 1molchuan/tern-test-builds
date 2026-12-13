@@ -17,7 +17,7 @@ const FLIP_TRIES: u8 = 4;
 
 /// Custom property `name` of `el` as a time in ms (`120ms`, `.3s`); `None`
 /// unless set and positive.
-fn var_ms<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<f64> {
+fn var_ms(ui: &stencil_ui::Document, el: NodeId, name: &str) -> Option<f64> {
 	let text = ui.node(el).style().computed.var(name)?.trim();
 	let ms = match text.strip_suffix("ms") {
 		Some(ms) => ms.trim().parse::<f64>().ok()?,
@@ -26,47 +26,75 @@ fn var_ms<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<f64> {
 	(ms > 0.0).then_some(ms)
 }
 
-/// How long dropped `el` leaves for ([`Ghost`]): its `--sf-exit` when it is
-/// laid out in the dock or the layer (a sheet such as a phone picker) of a
-/// view in sight ([`Host::visible`]).
-pub(super) fn exit_ms<A: 'static>(ui: &Ui<A>, st: &State, el: NodeId) -> Option<f64> {
-	if !st.host.visible || !ui.contains(el) || !ui.node(el).layout().has_box {
-		return None;
-	}
-	let ms = var_ms(ui, el, "--sf-exit")?;
-	ui.ancestors(el)
-		.any(|a| a == st.regions[1] || a == st.regions[2])
-		.then_some(ms)
+/// Whether dropped `el` leaves as a [`Ghost`]: it declares an exit
+/// (`--sf-exit`, zero under reduced motion) and is laid out in the dock or
+/// the layer (a sheet such as a phone picker) of a view in sight
+/// ([`Host::visible`]). How long it takes is the stylesheet's alone.
+pub(super) fn exits(ui: &stencil_ui::Document, st: &State, el: NodeId) -> bool {
+	st.host.visible
+		&& ui.contains(el)
+		&& ui.node(el).layout().has_box
+		&& var_ms(ui, el, "--sf-exit").is_some()
+		&& ui
+			.ancestors(el)
+			.any(|a| a == st.regions[1] || a == st.regions[2])
 }
 
-/// Turns dropped node `id`'s element `el` into a [`Ghost`] leaving over
-/// `exit` ms.
-pub(super) fn ghost<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, el: NodeId, exit: f64) {
+/// Turns dropped node `id`'s element `el` into a [`Ghost`]: the engine
+/// plays its exit (`.sf-ghost`, whose rules play it out) and removes it
+/// once they have, or once its `--sf-exit` is over, whichever comes first:
+/// what else still plays in it (an entrance under way) never keeps it
+/// longer than it declares ([`reap`]). A ghost that held up what follows
+/// (`--sf-glide-out`) asks, as it goes, for `main` to glide from where it
+/// showed then.
+pub(super) fn ghost(ui: &mut stencil_ui::Document, st: &mut State, id: &str, el: NodeId) {
 	let glide = var_ms(ui, el, "--sf-glide-out");
+	let until = ui.now + var_ms(ui, el, "--sf-exit").unwrap_or_default();
 	ui.remove_attr(el, "data-id");
-	ui.set_attr(el, "inert", "");
 	ui.set_attr(el, "aria-hidden", "true");
-	ui.add_class(el, "sf-ghost");
-	let until = ui.now + exit;
-	st.dock_motion.ghosts.push(Ghost {
-		id: Some(id.to_owned()),
-		el,
-		until,
-		pass: st.walk.pass,
-		glide,
+	let main = st.regions[0];
+	let gone = Rc::clone(&st.dock_motion.gone);
+	ui.exit_then(el, ExitTransition::class("sf-ghost"), move |doc| {
+		leave(doc, el, main, glide, &gone);
 	});
+	if ui.contains(el) {
+		st.dock_motion
+			.ghosts
+			.push(Ghost { id: id.to_owned(), el, pass: st.walk.pass, until, glide });
+		let now = ui.now;
+		ui.wake_at(until.max(now));
+	}
+}
+
+/// Removes ghost `el`, its exit over: what it held up (`glide`) glides from
+/// where `main` shows as it goes (the removal is not laid out yet).
+fn leave(
+	doc: &mut stencil_ui::Document,
+	el: NodeId,
+	main: NodeId,
+	glide: Option<f64>,
+	gone: &RefCell<Vec<(f32, f64)>>,
+) {
+	if let Some(ms) = glide.filter(|_| doc.node(el).layout().has_box)
+		&& doc.contains(main)
+	{
+		gone.borrow_mut().push((doc.rect_now(main).raw().y, ms));
+	}
+	doc.remove(el);
+	let now = doc.now;
+	doc.wake_at(now);
 }
 
 /// Ends the exit of a [`Ghost`] of node `id` begun in an earlier sync (one
 /// begun in this sync is the old element of a node drawn anew under its id,
 /// its kind changed: it keeps leaving): removes it. True when it still took
 /// room, which the new element takes over (no reveal, nothing moves).
-pub(super) fn revive<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
+pub(super) fn revive(ui: &mut stencil_ui::Document, st: &mut State, id: &str) -> bool {
 	let Some(at) = st
 		.dock_motion
 		.ghosts
 		.iter()
-		.position(|g| g.pass != st.walk.pass && g.id.as_deref() == Some(id))
+		.position(|g| g.pass != st.walk.pass && g.id == id)
 	else {
 		return false;
 	};
@@ -84,12 +112,17 @@ pub(super) fn revive<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bo
 /// shows nowhere to glide from: its view is out of sight
 /// ([`Host::visible`]), or that layout gave it no box (a pane just laid
 /// out again, whose transcript would glide in from the window's top).
-pub(super) fn arm_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, ms: Option<f64>) {
+pub(super) fn arm_flip(ui: &mut stencil_ui::Document, st: &mut State, ms: Option<f64>) {
+	let from = ui.rect_now(st.regions[0]).raw().y;
+	arm_flip_from(ui, st, from, ms);
+}
+
+/// [`arm_flip`] from `from`, where `main` showed (viewport px).
+fn arm_flip_from(ui: &mut stencil_ui::Document, st: &mut State, from: f32, ms: Option<f64>) {
 	let main = st.regions[0];
 	if !st.host.visible || !ui.node(main).layout().has_box {
 		return;
 	}
-	let from = ui.rect_now(main).y;
 	if let Some(anim) = st.dock_motion.flip_anim.take() {
 		ui.anim_cancel(anim);
 	}
@@ -99,7 +132,7 @@ pub(super) fn arm_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, ms: Option<f6
 /// Plays an armed [`Flip`] once the host has moved `main` (read from the
 /// layout as it is, never forcing one): `main` slides from where it showed
 /// to its new place on `transform` alone. True while it still waits.
-pub(super) fn settle_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
+pub(super) fn settle_flip(ui: &mut stencil_ui::Document, st: &mut State) -> bool {
 	let Some(mut flip) = st.dock_motion.flip.take() else {
 		return false;
 	};
@@ -107,7 +140,7 @@ pub(super) fn settle_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
 		return false;
 	};
 	let main = st.regions[0];
-	let by = flip.from - ui.rect_now(main).y;
+	let by = flip.from - ui.rect_now(main).raw().y;
 	if by.abs() < 0.5 {
 		flip.tries = flip.tries.saturating_sub(1);
 		st.dock_motion.flip = (flip.tries > 0).then_some(flip);
@@ -128,31 +161,33 @@ pub(super) fn settle_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
 	false
 }
 
-/// Removes the [`Ghost`]s whose time is up (or whose element went with its
-/// parent), arming the glide of what one held up, and plays a [`Flip`] the
-/// host's layout has made due; returns when the next is due (document ms).
-pub(super) fn reap<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+/// Ends the [`Ghost`]s whose `--sf-exit` is over while the engine still
+/// keeps them, forgets those it removed (or whose element went with its
+/// parent), arms the glide of what the last ones held up from where `main`
+/// showed as they went and plays a [`Flip`] the host's layout has made due;
+/// returns when the next is due (document ms).
+pub(super) fn reap(ui: &mut stencil_ui::Document, st: &mut State, now: f64) -> Option<f64> {
 	let mut next: Option<f64> = None;
 	let mut due = |t: f64| next = Some(next.map_or(t, |n: f64| n.min(t)));
-	let mut gone = None;
-	st.dock_motion.ghosts.retain(|g| {
+	let main = st.regions[0];
+	for g in &st.dock_motion.ghosts {
 		if !ui.contains(g.el) {
-			return false;
+			continue;
 		}
-		if now >= g.until {
-			if let Some(ms) = g.glide.filter(|_| ui.node(g.el).layout().has_box) {
-				gone = Some(gone.map_or(ms, |m: f64| m.max(ms)));
-			}
-			ui.remove(g.el);
-			return false;
+		if g.until > now {
+			due(g.until);
+		} else if ui.cancel_exit(g.el) {
+			leave(ui, g.el, main, g.glide, &st.dock_motion.gone);
 		}
-		due(g.until);
-		true
-	});
-	// The removals are not laid out yet: `main` shows where it was, and what
-	// they held up glides down from there.
-	if gone.is_some() {
-		arm_flip(ui, st, gone);
+	}
+	st.dock_motion.ghosts.retain(|g| ui.contains(g.el));
+	// What the gone ghosts held up glides down from where `main` showed as
+	// the first of them went, on the longest of their springs.
+	let gone = std::mem::take(&mut *st.dock_motion.gone.borrow_mut());
+	let from = gone.first().map(|&(from, _)| from);
+	let ms = gone.iter().map(|&(_, ms)| ms).reduce(f64::max);
+	if let (Some(from), Some(ms)) = (from, ms) {
+		arm_flip_from(ui, st, from, Some(ms));
 	}
 	if settle_flip(ui, st) || st.dock_motion.flip.is_some() {
 		due(now);
@@ -164,7 +199,7 @@ pub(super) fn reap<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Opti
 /// out, upward from their bottom edge (`clip-path` and `transform`, their
 /// layout boxes put), and gives the [`Flip`] armed when they arrived its
 /// spring, so what they pushed up glides there.
-pub(super) fn glide_in<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn glide_in(cx: &mut Cx<'_>) {
 	let mut ms = None;
 	for el in std::mem::take(&mut cx.st.dock_motion.arrivals) {
 		let ui = &mut *cx.ui;
@@ -208,10 +243,15 @@ pub(super) fn glide_in<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// the new one in (an animation restarts on its new name). A shorter new
 /// text narrows `el` on a smooth spring of [`SWAP_GLIDE_MS`] rather than at
 /// once, so what sits beside it glides. A swap still under way is cut
-/// short. Returns the `span.sf-was` and how long it stays, for
-/// [`State::linger`]; `None`, `el` untouched, where the CSS asks for no swap.
-pub fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeId, f64)> {
-	let ms = var_ms(ui, el, "--sf-swap")?;
+/// short. The `span.sf-was` is the engine's to remove: once laid out (it
+/// has a box to play out from), it leaves as an exit that ends when the
+/// stylesheet's swap animation in it has settled
+/// ([`ExitTransition::class`]); removing it first (the next swap) cancels
+/// that. False, `el` untouched, where the CSS asks for no swap.
+pub fn swap_text(ui: &mut stencil_ui::Document, el: NodeId) -> bool {
+	if var_ms(ui, el, "--sf-swap").is_none() {
+		return false;
+	}
 	let node = ui.node(el);
 	// Layout is in window px; the region's zoom (`--sf-zoom`) unzooms it.
 	let zoom = node
@@ -252,10 +292,12 @@ pub fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeId, f64)
 		}
 	}
 	ui.append(el, was);
+	ui.set_attr(was, "aria-hidden", "true");
+	ui.after_layout(was, move |doc| doc.exit_node(was, ExitTransition::class("sf-was")));
 	let a = ui.has_class(el, "sf-swap-a");
 	ui.toggle_class(el, "sf-swap-a", !a);
 	ui.toggle_class(el, "sf-swap-b", a);
-	Some((was, ms))
+	true
 }
 
 impl State {
@@ -265,18 +307,5 @@ impl State {
 	/// as arrived.
 	pub(crate) const fn out_of_sight(&self) -> bool {
 		!self.host.visible
-	}
-
-	/// Keeps `el`, a part of a drawn node its CSS plays out (a label's old
-	/// text), for `ms` before removing it ([`Ghost`]).
-	pub(crate) fn linger<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId, ms: f64) {
-		ui.set_attr(el, "aria-hidden", "true");
-		self.dock_motion.ghosts.push(Ghost {
-			id: None,
-			el,
-			until: ui.now + ms,
-			pass: self.walk.pass,
-			glide: None,
-		});
 	}
 }

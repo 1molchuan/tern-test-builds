@@ -958,18 +958,23 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 	match control {
 		Control::Dump(selector) => {
 			let page = shot_target().map_or("app", |(_, page)| page);
-			now(dump::dump_json(window.pane().doc(), page, "live", selector.as_deref()).map(Some))
+			now(
+				dump::dump_json(window.pane().inspect_document(), page, "live", selector.as_deref())
+					.map(Some),
+			)
 		},
 		Control::Tree(selector) => {
-			now(dump::tree_json(window.pane().doc(), selector.as_deref()).map(Some))
+			now(dump::tree_json(window.pane().inspect_document(), selector.as_deref()).map(Some))
 		},
-		Control::Pick(at) => now(Ok(Some(dump::pick_json(window.pane().doc(), at.x, at.y)))),
+		Control::Pick(at) => {
+			now(Ok(Some(dump::pick_json(window.pane().inspect_document(), at.x, at.y))))
+		},
 		Control::State => now(Ok(Some(window.state()))),
 		Control::Stats => now(Ok(Some(stats(window)))),
 		Control::Layers => now(Ok(Some(control::layers_json(window.pane().doc())))),
 		Control::A11y => {
 			let title = window.title().to_owned();
-			now(Ok(Some(control::a11y_json(window.pane().doc(), Some(&title)))))
+			now(Ok(Some(control::a11y_json(window.pane().inspect_document(), Some(&title)))))
 		},
 		Control::Menus => now(Ok(Some(
 			window
@@ -1023,7 +1028,9 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 fn aim(window: &mut dyn ChannelWindow, target: &ClickTarget) -> Result<Vec2, String> {
 	match target {
 		ClickTarget::At(at) => Ok(*at),
-		ClickTarget::Selector(selector) => dump::center_of(window.pane().doc(), selector),
+		ClickTarget::Selector(selector) => {
+			dump::center_of(window.pane().inspect_document(), selector)
+		},
 	}
 }
 
@@ -1072,7 +1079,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			let focused = dump::focused_json(window.pane().doc());
 			done(Ok(Some(json!({ "at": at.to_array(), "focused": focused }))))
 		},
-		Op::Hover(selector) => match dump::center_of(window.pane().doc(), selector) {
+		Op::Hover(selector) => match dump::center_of(window.pane().inspect_document(), selector) {
 			Ok(at) => {
 				let held = live(window).held;
 				move_to(window, host, at, 1, held);
@@ -1269,10 +1276,11 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			}
 		},
 		Op::A11y { action, selector, data } => {
-			let request = match dump::a11y_request(window.pane().doc(), selector, *action, data) {
-				Ok(request) => request,
-				Err(message) => return done(Err(message)),
-			};
+			let request =
+				match dump::a11y_request(window.pane().inspect_document(), selector, *action, data) {
+					Ok(request) => request,
+					Err(message) => return done(Err(message)),
+				};
 			if window.inject(host, Event::AccessibilityAction(request)) {
 				done(Ok(Some(json!({ "focused": dump::focused_json(window.pane().doc()) }))))
 			} else {

@@ -177,9 +177,8 @@ pub(super) fn spot_of(app: &Tern, id: u64, override_offset: Option<usize>) -> Op
 	let file = app.session.pane(id).and_then(Pane::file)?.file.clone();
 	let doc = app.files.doc_of_block(id).and_then(|d| d.text.as_ref());
 	let offset = override_offset.or_else(|| {
-		app.stage
-			.file(id)
-			.and_then(FileView::code)
+		code_handle(app, id)
+			.and_then(|c| c.view(&app.ui))
 			.map(|c| c.selections().primary().head)
 	});
 	match (doc, offset) {
@@ -249,14 +248,12 @@ pub fn step(app: &mut Tern, forward: bool) -> bool {
 			.doc_of(&spot.file)
 			.filter(|d| d.load == Load::Ready)
 			.and_then(|d| d.text.clone());
-		if let (Some(view), Some(doc)) = (app.stage.file_mut(id), doc)
-			&& let Some(code) = view.code_mut()
-		{
+		if let (Some(code), Some(doc)) = (code_handle(app, id), doc) {
 			let doc = doc.borrow();
 			let at = doc.text.floor_char(spot.offset.min(doc.text.len()));
 			let line = doc.text.byte_to_line(at);
 			let col = doc.text.byte_to_point(at).col;
-			code.goto(&mut app.ui, &doc, line + 1, Some(col + 1));
+			code.with_view(&mut app.ui, |ui, code| code.goto(ui, &doc, line + 1, Some(col + 1)));
 		}
 	}
 	app.files.jumps.jumping = false;

@@ -1,21 +1,22 @@
 /* Canvas blocks (view/canvas): stencil-canvas's `.cv` (painter, tool bar,
    style panel, zoom pill; stencil_canvas::view::SHEET) filling the pane
-   body, and the card over a canvas its host can't show. The paper is the
-   canvas's own color, so the body under it takes no terminal background. */
+   body, and the card over a canvas its host can't show. */
 
-.tn-pane.canvas .tn-body {
-	background: var(--panel);
-}
-/* A picture in picture shows the drawing, not the chrome. */
-.tn-stage .tn-pane.pip.canvas .cv {
-	.cv-tools,
-	.cv-nav,
-	.cv-style {
-		display: none;
+@layer defaults;
+
+@scope (.tn-pane.canvas) {
+	/* A picture in picture shows the drawing, not the chrome. */
+	.tn-stage :scope.pip .cv {
+		.cv-tools,
+		.cv-nav,
+		.cv-style {
+			display: none;
+		}
 	}
 }
 
-.tn-canvas {
+@scope (.tn-canvas) {
+:scope {
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -31,9 +32,6 @@
 		justify-content: center;
 		padding: 24px;
 		background: var(--panel);
-		&[hidden] {
-			display: none;
-		}
 	}
 	.cb-card {
 		display: flex;
@@ -75,4 +73,5 @@
 		background: var(--l1);
 		user-select: text;
 	}
+}
 }

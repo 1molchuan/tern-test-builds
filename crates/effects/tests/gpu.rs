@@ -19,7 +19,7 @@ const fn shape(rect: Rect) -> Shape {
 	Shape { rect, radii: Radii::all(8.0), exponent: 2.0 }
 }
 fn filtered(filter: Filter, color: Rgba) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(8.0, 8.0, 48.0, 40.0);
 	let mut layer = Layer::new(bounds);
 	layer.filters.push(filter);
@@ -39,7 +39,7 @@ fn glyph_burst_blends_the_mark_across_a_partial_cell() {
 	// Halfway through landing, the right end of the bar traverses the
 	// same 9×18 cell. A center-point test would show only two states.
 	let light = |x| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let bounds = Rect::new(0.0, 0.0, 96.0, 180.0);
 		let paint = gpu::omp_intro(&gpu::IntroPaint {
 			size:    Size::new(bounds.w, bounds.h),
@@ -74,7 +74,7 @@ fn transformed_shared_shape_clips_content_and_backdrop() {
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(0.0, 0.0, 24.0, 24.0);
 	let set = ShapeSet::new(vec![shape(bounds)], 0.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 96.0, 64.0),
 		Radii::ZERO,
@@ -104,7 +104,7 @@ fn variable_blur_samples_mask_and_invalidates_on_mask_update() {
 		format: ImageFormat::A8,
 		bytes:  vec![0, 255],
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 64.0, 48.0));
 	layer.filters.push(gpu::variable_blur(mask, 4.0, None));
 	scene.push_layer(layer);
@@ -138,7 +138,7 @@ fn variable_blur_uses_rgba_alpha_not_luminance() {
 		bytes:  vec![255],
 	});
 	let make = |mask| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut layer = Layer::new(Rect::new(0.0, 0.0, 48.0, 48.0));
 		layer.filters.push(gpu::variable_blur(mask, 3.0, None));
 		scene.push_layer(layer);
@@ -183,7 +183,7 @@ fn nonzero_ripple_moves_pixels_and_damages_cached_layers() {
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
 	let make = |filter: Option<Filter>| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut layer = Layer::new(bounds);
 		layer.filters.extend(filter);
 		scene.push_layer(layer);
@@ -250,7 +250,7 @@ fn scene_image_revisions_track_only_sampled_resources() {
 	let image = ImageData { width: 1, height: 1, format: ImageFormat::A8, bytes: vec![255] };
 	let sampled = renderer.upload_image(&gpu, &image);
 	let unrelated = renderer.upload_image(&gpu, &image);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 16.0, 16.0));
 	layer.filters.push(gpu::variable_blur(sampled, 2.0, None));
 	scene.push_layer(layer);

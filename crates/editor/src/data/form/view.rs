@@ -1,6 +1,5 @@
-//! The form's DOM: built again from the form's state whenever it changes
-//! (a manifest holds tens of rows, not thousands); the selection alone only
-//! moves a class.
+//! Retained manifest sections. A patch refreshes the keyboard order and
+//! editor bindings while keeping the fields and keyed rows in place.
 
 use stencil_deps::{
 	cargo, npm,
@@ -8,61 +7,51 @@ use stencil_deps::{
 };
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_ui::{EventKind, NodeId, Tag, Ui, ui};
+use stencil_ui::{Document, Event, EventKind, NodeId, Tag, ui};
 
 use super::{
-	Chip, Editing, FormView, Sel, Target, activate, add_dep, bump_latest, dep_menu, edit,
-	editor_input, editor_key, enable_menu, install, model,
+	Chip, FormView, Sel, Target, activate, add_dep, bump_latest, dep_menu, edit, editor_input,
+	editor_key, enable_menu, install, model,
 	model::{Group, Manifest, Origin, Preview, Recipe, Row},
 	run_script, set_range, short, submit, version_menu, with,
 };
-use crate::{EditorHost, data::ScriptState};
+use crate::{data::ScriptState, host::EditorAction};
 
 /// An element of `tag` with `class` (space-separated) appended to `parent`.
-pub(in crate::data) fn el<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	tag: Tag,
-	class: &str,
-) -> NodeId {
-	let node = ui.create(tag);
+pub(in crate::data) fn el(doc: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let node = doc.create(tag);
 	for c in class.split_whitespace() {
-		ui.add_class(node, c);
+		doc.add_class(node, c);
 	}
-	ui.append(parent, node);
+	doc.append(parent, node);
 	node
 }
 
 /// A `span` of `class` reading `text`.
-pub(in crate::data) fn text<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	class: &str,
-	text: &str,
-) -> NodeId {
-	let node = el(ui, parent, Tag::Span, class);
-	ui.set_text(node, text);
+pub(in crate::data) fn text(doc: &mut Document, parent: NodeId, class: &str, text: &str) -> NodeId {
+	let node = el(doc, parent, Tag::Span, class);
+	doc.set_text(node, text);
 	node
 }
 
 /// A button of `class` reading `label` that runs `f` on a click (the click
 /// goes no further).
-pub(in crate::data) fn button<A: EditorHost>(
-	ui: &mut Ui<A>,
+pub(in crate::data) fn button(
+	doc: &mut Document,
 	parent: NodeId,
 	class: &str,
 	label: &str,
-	f: impl Fn(&mut A, NodeId) + 'static,
+	f: impl Fn(&mut Document, NodeId) + 'static,
 ) -> NodeId {
-	let node = el(ui, parent, Tag::Button, class);
-	ui.add_class(node, "tp-press");
-	ui.set_attr(node, "type", "button");
+	let node = el(doc, parent, Tag::Button, class);
+	doc.add_class(node, "tp-press");
+	doc.set_attr(node, "type", "button");
 	if !label.is_empty() {
-		ui.set_text(node, label);
+		doc.set_text(node, label);
 	}
-	ui.on(node, EventKind::Click, move |app: &mut A, ev| {
+	doc.on(node, EventKind::Click, move |doc, ev| {
 		ev.stop();
-		f(app, ev.current);
+		f(doc, ev.current);
 	});
 	node
 }
@@ -109,124 +98,112 @@ fn jump_label(jump: Jump) -> Option<String> {
 	)
 }
 
+/// Output slots in display order. Kept apart from the model so the templates
+/// can iterate the manifest and dependencies by reference.
+#[derive(Default)]
+struct Bindings {
+	marks:  Vec<(Sel, NodeId)>,
+	inputs: Vec<NodeId>,
+	texts:  Vec<String>,
+	pop:    Option<NodeId>,
+}
+
+impl Bindings {
+	fn mark(&mut self, sel: Sel) -> &mut NodeId {
+		self.marks.push((sel, NodeId::default()));
+		&mut self.marks.last_mut().unwrap().1
+	}
+
+	fn input(&mut self, initial: &str) -> &mut NodeId {
+		if self.inputs.len() == self.texts.len() {
+			self.texts.push(initial.to_owned());
+		}
+		self.inputs.push(NodeId::default());
+		self.inputs.last_mut().unwrap()
+	}
+}
+
+/// A row's own binding, even when the target was a nested icon or label.
+fn clicked(doc: &mut Document, root: NodeId, ev: &Event, double: bool) {
+	let Some(sel) = with(doc, root, |doc, f| {
+		let sel = f.marks.iter().find(|(_, n)| *n == ev.current)?.0.clone();
+		if !double {
+			// A click elsewhere leaves an open editor unwritten.
+			if f.editing.take().is_some() {
+				f.pop = None;
+				f.sel = Some(sel.clone());
+				f.render(doc);
+			} else {
+				f.set_sel(doc, Some(sel.clone()));
+			}
+			doc.focus(f.root);
+		}
+		Some(sel)
+	})
+	.flatten() else {
+		return;
+	};
+	if double || ev.mods.primary {
+		activate(doc, root, &sel);
+	}
+}
+
+fn activate_button(doc: &mut Document, root: NodeId, ev: &mut Event, sel: Sel) {
+	ev.stop();
+	with(doc, root, |doc, f| f.set_sel(doc, Some(sel.clone())));
+	activate(doc, root, &sel);
+}
+
 impl FormView {
-	/// Builds the whole form again from its state.
-	pub(super) fn render<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		// Keep what the inline editor holds across the rebuild.
-		let focused = ui.focused();
-		if let Some(e) = &mut self.editing
-			&& !e.inputs.is_empty()
-		{
-			e.texts = e
-				.inputs
-				.iter()
-				.map(|&n| ui.input_value(n).to_owned())
-				.collect();
+	pub(super) fn render(&mut self, doc: &mut Document) {
+		let mut b = Bindings { marks: std::mem::take(&mut self.marks), ..Bindings::default() };
+		b.marks.clear();
+		if let Some(e) = &mut self.editing {
+			let focused = doc.focused();
 			if let Some(i) = e.inputs.iter().position(|&n| Some(n) == focused) {
 				e.at = i;
 			}
-			e.inputs.clear();
+			for (&n, text) in e.inputs.iter().zip(&mut e.texts) {
+				let value = doc.input_value(n);
+				if value != text.as_str() {
+					value.clone_into(text);
+				}
+			}
+			b.inputs = std::mem::take(&mut e.inputs);
+			b.inputs.clear();
+			b.texts = std::mem::take(&mut e.texts);
 		}
-		if let Some(pop) = &mut self.pop {
-			pop.el = None;
-		}
-		for region in [self.head, self.side, self.main] {
-			ui.clear_children(region);
-		}
-		self.marks.clear();
-		let recipe = self.recipe;
-		ui.toggle_class(self.root, "npm", recipe == Some(Recipe::Npm));
-		ui.toggle_class(self.root, "cargo", recipe == Some(Recipe::Cargo));
-		ui.toggle_class(self.root, "broken", self.manifest.is_none());
-		if self.manifest.is_none() {
-			let note = el(ui, self.main, Tag::Div, "ed-df-broken");
-			ui!(ui, note => <i:warn/>);
-			text(ui, note, "", &tr!("data_form.broken"));
-			return;
-		}
-		self.render_head(ui);
-		match recipe {
-			Some(Recipe::Npm) => self.render_scripts(ui),
-			Some(Recipe::Cargo) => self.render_features(ui),
-			None => {},
-		}
-		self.render_members(ui);
-		self.render_more(ui);
-		self.render_deps(ui);
-		self.paint_sel(ui);
-		if let Some(e) = &self.editing {
-			for (i, &n) in e.inputs.iter().enumerate() {
-				if let Some(t) = e.texts.get(i) {
-					ui.set_input_value(n, t);
+		doc.toggle_class(self.root, "npm", self.recipe == Some(Recipe::Npm));
+		doc.toggle_class(self.root, "cargo", self.recipe == Some(Recipe::Cargo));
+		doc.toggle_class(self.root, "broken", self.manifest.is_none());
+		self.render_head(doc, &mut b);
+		self.render_side(doc, &mut b);
+		self.render_deps(doc, &mut b);
+		self.marks = b.marks;
+		self.paint_sel(doc);
+		if let Some(e) = &mut self.editing {
+			e.inputs = b.inputs;
+			e.texts = b.texts;
+			let root = self.root;
+			for (field, &n) in e.inputs.iter().enumerate() {
+				ui!(patch doc, n =>
+					<input type="text" spellcheck="false" autocomplete="off"
+						on:keydown={move |doc, ev| editor_key(doc, root, field, ev)}
+						on:input={move |doc, _| editor_input(doc, root)}
+						on:click={|_, ev| ev.stop()}/>
+				);
+				if doc.input_value(n) != e.texts[field].as_str() {
+					doc.set_input_value(n, &e.texts[field]);
 				}
 			}
 			if let Some(&n) = e.inputs.get(e.at).or_else(|| e.inputs.first()) {
-				ui.focus(n);
+				doc.focus(n);
 			}
 		}
-		if self.pop.is_some() {
-			self.render_pop(ui);
+		if let Some(pop) = &mut self.pop {
+			pop.el = b.pop;
+			self.render_pop(doc);
 		}
-	}
-
-	/// Registers `node` as the row of `sel`: a click selects it, a double
-	/// click (or ⌘-click) does what ⏎ does.
-	fn mark<A: EditorHost>(&mut self, ui: &mut Ui<A>, node: NodeId, sel: Sel) {
-		let id = self.id;
-		let on = sel.clone();
-		ui.on(node, EventKind::Click, move |app: &mut A, ev| {
-			with(app, id, |ui, f| {
-				// A click elsewhere leaves an open editor unwritten.
-				if f.editing.take().is_some() {
-					f.pop = None;
-					f.sel = Some(on.clone());
-					f.render(ui);
-				} else {
-					f.set_sel(ui, Some(on.clone()));
-				}
-				ui.focus(f.root);
-			});
-			if ev.mods.primary {
-				activate(app, id, &on);
-			}
-		});
-		let on = sel.clone();
-		ui.on(node, EventKind::DblClick, move |app: &mut A, _| activate(app, id, &on));
-		self.marks.push((sel, node));
-	}
-
-	/// An inline editor's field holding `value`.
-	fn input<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		class: &str,
-		value: &str,
-		hint: &str,
-	) -> NodeId {
-		let id = self.id;
-		let node = el(ui, parent, Tag::Input, "ed-df-in");
-		for c in class.split_whitespace() {
-			ui.add_class(node, c);
-		}
-		ui.set_attr(node, "type", "text");
-		ui.set_attr(node, "spellcheck", "false");
-		ui.set_attr(node, "autocomplete", "off");
-		ui.set_attr(node, "placeholder", hint.to_owned());
-		ui.set_attr(node, "aria-label", hint.to_owned());
-		ui.set_input_value(node, value);
-		let e = self.editing.get_or_insert_with(|| Editing {
-			target: Target::Dep,
-			inputs: Vec::new(),
-			texts:  Vec::new(),
-			at:     0,
-		});
-		let field = e.inputs.len();
-		e.inputs.push(node);
-		ui.on(node, EventKind::KeyDown, move |app: &mut A, ev| editor_key(app, id, field, ev));
-		ui.on(node, EventKind::Input, move |app: &mut A, _| editor_input(app, id));
-		ui.on(node, EventKind::Click, |_: &mut A, ev| ev.stop());
-		node
 	}
 
 	/// Whether the inline editor writes `target`.
@@ -235,13 +212,8 @@ impl FormView {
 	}
 
 	/// The head: icon, name, version, description and chips.
-	fn render_head<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let head = self.head;
-		let icon = el(ui, head, Tag::Div, "ed-df-icon");
-		ui!(ui, icon => <i:cube/>);
-		let ident = el(ui, head, Tag::Div, "ed-df-id");
-		let line = el(ui, ident, Tag::Div, "ed-df-line");
+	fn render_head(&self, doc: &mut Document, b: &mut Bindings) {
+		let root = self.root;
 		let (name, version, description) = match &self.manifest {
 			Some(Manifest::Npm(m)) => (
 				m.name.clone(),
@@ -265,89 +237,28 @@ impl FormView {
 			},
 			None => (None, None, None),
 		};
-		// Name.
-		if self.editing(&Target::Field(Sel::Name)) {
-			let hint = tr!("data_form.name_hint");
-			self.input(ui, line, "ed-df-name-in", name.as_deref().unwrap_or_default(), &hint);
-		} else {
-			let shown = name
-				.clone()
-				.unwrap_or_else(|| tr!("data_form.unnamed").into_owned());
-			let n = text(ui, line, "ed-df-name", &shown);
-			ui.toggle_class(n, "none", name.is_none());
-			self.mark(ui, n, Sel::Name);
-		}
-		// Version.
-		if self.editing(&Target::Field(Sel::Version)) {
-			let hint = tr!("data_form.version_hint");
-			let v = version.as_ref().map_or("", |(v, _)| v.as_str());
-			self.input(ui, line, "ed-df-ver-in mono", v, &hint);
-		} else if let Some((v, linked)) = &version {
-			let pill = button(ui, line, "ed-df-ver", "", move |app: &mut A, node| {
-				let inherited = with(app, id, |ui, f| {
-					f.set_sel(ui, Some(Sel::Version));
-					f.beside(&Sel::Version)
-				})
-				.flatten();
-				match inherited {
-					Some((path, key)) => app.open_beside(id, &path, &key),
-					None => version_menu(app, id, node),
-				}
-			});
-			text(ui, pill, "mono", v);
-			if *linked {
-				ui!(ui, pill => <i:link/>);
-				text(ui, pill, "ed-df-ws", &tr!("data_form.workspace"));
-			} else {
-				ui!(ui, pill => <i:chev/>);
-			}
-			self.marks.push((Sel::Version, pill));
-		}
-		// Description.
-		if self.editing(&Target::Field(Sel::Description)) {
-			let hint = tr!("data_form.description_hint");
-			let d = description.as_ref().map_or("", |(d, _)| d.as_str());
-			self.input(ui, ident, "ed-df-desc-in", d, &hint);
-		} else {
-			let row = el(ui, ident, Tag::Div, "ed-df-desc");
-			if let Some((d, linked)) = &description {
-				text(ui, row, "", d);
-				if *linked {
-					ui!(ui, row => <i:link/>);
-				}
-			} else {
-				ui.add_class(row, "none");
-				text(ui, row, "", &tr!("data_form.description_hint"));
-			}
-			self.mark(ui, row, Sel::Description);
-		}
-		// Chips.
-		let chips = el(ui, head, Tag::Div, "ed-df-chips");
-		match self.manifest.clone() {
+		let mut chips = Vec::new();
+		let mut rust = None;
+		let mut license = None;
+		match &self.manifest {
 			Some(Manifest::Npm(m)) => {
 				let private = if m.private {
 					tr!("data_form.private")
 				} else {
 					tr!("data_form.public")
 				};
-				let c = self.chip(ui, chips, Chip::Private, &private, false);
-				ui.toggle_class(c, "off", !m.private);
-				if m.private {
-					let lock = ui!(ui, c => <i:lock/>).root;
-					let first = ui.children(c).first().copied();
-					ui.insert_before(c, lock, first);
-				}
+				chips.push((Chip::Private, "", private.into_owned(), false));
 				let module = if m.module.as_deref() == Some("module") {
 					tr!("data_form.esm")
 				} else {
 					tr!("data_form.commonjs")
 				};
-				self.chip(ui, chips, Chip::Module, &module, false);
+				chips.push((Chip::Module, "", module.into_owned(), false));
 				if let Some(pm) = &m.package_manager {
-					self.chip(ui, chips, Chip::Manager, &super::manager_label(pm), false);
+					chips.push((Chip::Manager, "", super::manager_label(pm), false));
 				}
 				for (name, range) in &m.engines {
-					self.chip(ui, chips, Chip::Engines, &super::engine_label(name, range), false);
+					chips.push((Chip::Engines, name.as_str(), super::engine_label(name, range), false));
 				}
 			},
 			Some(Manifest::Cargo(m)) => {
@@ -359,42 +270,23 @@ impl FormView {
 					},
 					_ => None,
 				};
-				let edition = resolve(pkg.map(|p| &p.edition), "edition");
-				let rust = resolve(pkg.map(|p| &p.rust_version), "rust-version");
-				let license = resolve(pkg.map(|p| &p.license), "license");
-				if let Some((e, linked)) = edition {
-					self.chip(
-						ui,
-						chips,
+				if let Some((e, linked)) = resolve(pkg.map(|p| &p.edition), "edition") {
+					chips.push((
 						Chip::Edition,
-						&tr!("data_form.edition", edition = e.as_str()),
+						"",
+						tr!("data_form.edition", edition = e.as_str()),
 						linked,
-					);
+					));
 				}
-				if self.editing(&Target::Field(Sel::Chip(Chip::Rust))) {
-					let v = rust.as_ref().map_or("", |(v, _)| v.as_str());
-					self.input(ui, chips, "ed-df-chip-in mono", v, &tr!("data_form.rust_hint"));
-				} else if let Some((v, linked)) = rust {
-					self.chip(
-						ui,
-						chips,
-						Chip::Rust,
-						&tr!("data_form.rust", version = v.as_str()),
-						linked,
-					);
-				}
-				if self.editing(&Target::Field(Sel::Chip(Chip::License))) {
-					let v = license.as_ref().map_or("", |(v, _)| v.as_str());
-					self.input(ui, chips, "ed-df-chip-in", v, &tr!("data_form.license_hint"));
-				} else if let Some((v, linked)) = license {
-					self.chip(ui, chips, Chip::License, &v, linked);
-				}
+				rust = resolve(pkg.map(|p| &p.rust_version), "rust-version");
+				license = resolve(pkg.map(|p| &p.license), "license");
 			},
 			None => {},
 		}
+		let private = matches!(&self.manifest, Some(Manifest::Npm(m)) if m.private);
 		// The workspace a member belongs to, named by its root package or
 		// folder.
-		let root = self.ws_member().map(|ws| {
+		let ws_name = self.ws_member().map(|ws| {
 			ws.members
 				.iter()
 				.find(|m| m.dir.is_empty())
@@ -406,399 +298,447 @@ impl FormView {
 				})
 				.unwrap_or_default()
 		});
-		if let Some(name) = root {
-			let label = tr!("data_form.member_of", name = name.as_str());
-			let c = self.chip(ui, chips, Chip::Root, &label, true);
-			ui.add_class(c, "root");
-		}
+		ui!(patch doc, self.head =>
+			<div class="ed-df-head">
+				if self.manifest.is_some() {
+					<div class="ed-df-icon"><i:cube/></div>
+					<div class="ed-df-id">
+						<div class="ed-df-line">
+							if self.editing(&Target::Field(Sel::Name)) {
+								<input ref={b.input(name.as_deref().unwrap_or_default())} class="ed-df-in ed-df-name-in"
+									placeholder={tr!("data_form.name_hint")} aria-label={tr!("data_form.name_hint")}/>
+							} else {
+								<span ref={b.mark(Sel::Name)} class="ed-df-name" class:none={name.is_none()}
+									on:click={move |doc, ev| clicked(doc, root, ev, false)}
+									on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
+									if let Some(name) = &name { {name} } else { {tr!("data_form.unnamed")} }
+								</span>
+							}
+							if self.editing(&Target::Field(Sel::Version)) {
+								<input ref={b.input(version.as_ref().map_or("", |(v, _)| v.as_str()))}
+									class="ed-df-in ed-df-ver-in mono" placeholder={tr!("data_form.version_hint")}
+									aria-label={tr!("data_form.version_hint")}/>
+							} else if let Some((v, linked)) = &version {
+								<button ref={b.mark(Sel::Version)} class="ed-df-ver tp-press" type="button"
+									on:click={move |doc, ev| {
+										ev.stop();
+										let inherited = with(doc, root, |doc, f| {
+											f.set_sel(doc, Some(Sel::Version));
+											f.beside(&Sel::Version)
+										}).flatten();
+										if let Some((path, key)) = inherited {
+											doc.emit(root, EditorAction::OpenBeside { path, key });
+										} else {
+											version_menu(doc, root, ev.current);
+										}
+									}}>
+									<span class="mono">{v}</span>
+									if *linked { <i:link/><span class="ed-df-ws">{tr!("data_form.workspace")}</span> }
+									else { <i:chev/> }
+								</button>
+							}
+						</div>
+						if self.editing(&Target::Field(Sel::Description)) {
+							<input ref={b.input(description.as_ref().map_or("", |(d, _)| d.as_str()))}
+								class="ed-df-in ed-df-desc-in" placeholder={tr!("data_form.description_hint")}
+								aria-label={tr!("data_form.description_hint")}/>
+						} else {
+							<div ref={b.mark(Sel::Description)} class="ed-df-desc" class:none={description.is_none()}
+								on:click={move |doc, ev| clicked(doc, root, ev, false)}
+								on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
+								if let Some((d, linked)) = &description {
+									<span>{d}</span>
+									if *linked { <i:link/> }
+								} else { <span>{tr!("data_form.description_hint")}</span> }
+							</div>
+						}
+					</div>
+					<div class="ed-df-chips">
+						for (chip, key, label, linked) in chips, key = (chip, key.to_owned()) {
+							<button ref={b.mark(Sel::Chip(chip))} class="ed-df-chip tp-press" type="button"
+								class:off={chip == Chip::Private && !private} class:linked={linked}
+								on:click={move |doc, ev| activate_button(doc, root, ev, Sel::Chip(chip))}>
+								if chip == Chip::Private && private { <i:lock/> }
+								<span>{label}</span>
+								if linked { <i:link/> }
+							</button>
+						}
+						if self.editing(&Target::Field(Sel::Chip(Chip::Rust))) {
+							<input ref={b.input(rust.as_ref().map_or("", |(v, _)| v.as_str()))}
+								class="ed-df-in ed-df-chip-in mono" placeholder={tr!("data_form.rust_hint")}
+								aria-label={tr!("data_form.rust_hint")}/>
+						} else if let Some((v, linked)) = rust {
+							<button ref={b.mark(Sel::Chip(Chip::Rust))} class="ed-df-chip tp-press" type="button"
+								class:linked={linked} on:click={move |doc, ev| activate_button(doc, root, ev, Sel::Chip(Chip::Rust))}>
+								<span>{tr!("data_form.rust", version = v.as_str())}</span>
+								if linked { <i:link/> }
+							</button>
+						}
+						if self.editing(&Target::Field(Sel::Chip(Chip::License))) {
+							<input ref={b.input(license.as_ref().map_or("", |(v, _)| v.as_str()))}
+								class="ed-df-in ed-df-chip-in" placeholder={tr!("data_form.license_hint")}
+								aria-label={tr!("data_form.license_hint")}/>
+						} else if let Some((v, linked)) = license {
+							<button ref={b.mark(Sel::Chip(Chip::License))} class="ed-df-chip tp-press" type="button"
+								class:linked={linked} on:click={move |doc, ev| activate_button(doc, root, ev, Sel::Chip(Chip::License))}>
+								<span>{v}</span>
+								if linked { <i:link/> }
+							</button>
+						}
+						if let Some(name) = ws_name {
+							<button ref={b.mark(Sel::Chip(Chip::Root))} class="ed-df-chip tp-press linked root" type="button"
+								on:click={move |doc, ev| activate_button(doc, root, ev, Sel::Chip(Chip::Root))}>
+								<span>{tr!("data_form.member_of", name = name.as_str())}</span><i:link/>
+							</button>
+						}
+					</div>
+				}
+			</div>
+		);
 	}
 
-	/// A head chip; `linked`: the workspace sets it.
-	fn chip<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		chip: Chip,
-		label: &str,
-		linked: bool,
-	) -> NodeId {
-		let id = self.id;
-		let sel = Sel::Chip(chip);
-		let on = sel.clone();
-		let node = button(ui, parent, "ed-df-chip", "", move |app: &mut A, _| {
-			with(app, id, |ui, f| f.set_sel(ui, Some(on.clone())));
-			activate(app, id, &on);
-		});
-		text(ui, node, "", label);
-		if linked {
-			ui!(ui, node => <i:link/>);
-			ui.add_class(node, "linked");
-		}
-		self.marks.push((sel, node));
-		node
-	}
-
-	/// npm scripts.
-	fn render_scripts<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let Some(Manifest::Npm(m)) = self.manifest.clone() else {
-			return;
+	fn render_side(&self, doc: &mut Document, b: &mut Bindings) {
+		let root = self.root;
+		let now = doc.now;
+		let selected = match &self.sel {
+			Some(Sel::Feature(f)) => Some(f),
+			_ => None,
 		};
-		let id = self.id;
-		let sec = self.section(ui, &tr!("data_form.scripts"), Some(Sel::AddScript));
-		let now = ui.now;
-		for (name, command) in &m.scripts {
-			let row = el(ui, sec, Tag::Div, "ed-df-script");
+		let npm = self.recipe == Some(Recipe::Npm);
+		let state = |name: &String| {
 			let state = self.scripts.get(name).copied().unwrap_or(ScriptState::Idle);
-			let run_name = name.clone();
-			let run =
-				button(ui, row, "ed-df-run", "", move |app: &mut A, _| run_script(app, id, &run_name));
-			ui.set_attr(run, "aria-label", tr!("data_form.run", name = name.as_str()));
 			match state {
-				ScriptState::Running { .. } => {
-					ui.add_class(row, "running");
-					ui!(ui, run => <i:stop/>);
-				},
-				_ => {
-					ui!(ui, run => <i:play/>);
-				},
-			}
-			text(ui, row, "ed-df-sname", name);
-			let editing = self.editing(&Target::Field(Sel::Script(name.clone())));
-			if editing {
-				self.input(ui, row, "ed-df-cmd-in mono", command, &tr!("data_form.command_hint"));
-			} else {
-				let c = text(ui, row, "ed-df-cmd mono", command);
-				ui.set_attr(c, "title", command.clone());
-			}
-			let (class, label) = match state {
 				ScriptState::Idle => ("", String::new()),
 				ScriptState::Running { since } => {
 					("ok", tr!("data_form.running", time = short(now - since)))
 				},
 				ScriptState::Passed { at } => ("", tr!("data_form.passed", time = short(now - at))),
 				ScriptState::Failed { at } => ("bad", tr!("data_form.failed", time = short(now - at))),
-			};
-			if !editing && !label.is_empty() {
-				text(ui, row, &format!("ed-df-state {class}"), &label);
 			}
-			self.mark(ui, row, Sel::Script(name.clone()));
-		}
-		if self.editing(&Target::Script) {
-			let row = el(ui, sec, Tag::Div, "ed-df-script new");
-			el(ui, row, Tag::Span, "ed-df-run-gap");
-			self.input(ui, row, "ed-df-sname-in", "", &tr!("data_form.name_hint"));
-			self.input(ui, row, "ed-df-cmd-in mono", "", &tr!("data_form.command_hint"));
-		}
-	}
-
-	/// A workspace root's members: name, version and folder, each opening
-	/// its manifest beside.
-	fn render_members<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let Some(ws) = self.ws_root() else { return };
-		let members: Vec<_> = ws
-			.members
-			.iter()
-			.filter(|m| !m.dir.is_empty())
-			.cloned()
-			.collect();
-		let sec = self.section(ui, &tr!("data_form.members"), None);
-		if let Some(&head) = ui.children(sec).first() {
-			text(ui, head, "ed-df-sec-n", &members.len().to_string());
-		}
-		if members.is_empty() {
-			text(ui, sec, "ed-df-nomember", &tr!("data_form.no_members"));
-			return;
-		}
-		for m in members {
-			let row = el(ui, sec, Tag::Div, "ed-df-member");
-			ui!(ui, row => <i:cube/>);
-			let shown = m
-				.name
-				.clone()
-				.unwrap_or_else(|| tr!("data_form.unnamed").into_owned());
-			let n = text(ui, row, "ed-df-mname", &shown);
-			ui.toggle_class(n, "none", m.name.is_none());
-			if let Some(v) = &m.version {
-				text(ui, row, "ed-df-mver mono", v);
-			}
-			let d = text(ui, row, "ed-df-mdir mono", &m.dir);
-			ui.set_attr(d, "title", m.dir.clone());
-			ui!(ui, row => <i:chev-r/>);
-			self.mark(ui, row, Sel::Member(m.dir));
-		}
-	}
-
-	/// A left-column section headed `title`, with a `+` adding `add`.
-	fn section<A: EditorHost>(&mut self, ui: &mut Ui<A>, title: &str, add: Option<Sel>) -> NodeId {
-		let id = self.id;
-		let sec = el(ui, self.side, Tag::Section, "ed-df-sec");
-		let head = el(ui, sec, Tag::Div, "ed-df-sec-head");
-		text(ui, head, "ed-df-sec-title", title);
-		if let Some(add) = add {
-			let on = add.clone();
-			let b = button(ui, head, "ed-df-plus", "", move |app: &mut A, _| {
-				with(app, id, |ui, f| f.set_sel(ui, Some(on.clone())));
-				activate(app, id, &on);
-			});
-			ui.set_attr(b, "aria-label", title.to_owned());
-			ui!(ui, b => <i:plus/>);
-			self.marks.push((add, b));
-		}
-		sec
-	}
-
-	/// Cargo features: what each turns on, and what the selected one pulls
-	/// in.
-	fn render_features<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let Some(Manifest::Cargo(m)) = self.manifest.clone() else {
-			return;
 		};
-		let id = self.id;
-		let sec = self.section(ui, &tr!("data_form.features"), Some(Sel::AddFeature));
-		let selected = match &self.sel {
-			Some(Sel::Feature(f)) => Some(f.clone()),
-			_ => None,
-		};
-		for feature in &m.features {
-			let row = el(ui, sec, Tag::Div, "ed-df-feat");
-			text(ui, row, "ed-df-fname mono", &feature.name);
-			let chips = el(ui, row, Tag::Div, "ed-df-enables");
-			if feature.enables.is_empty() && selected.as_ref() != Some(&feature.name) {
-				text(ui, chips, "ed-df-nothing", &tr!("data_form.nothing_else"));
-			}
-			for (i, e) in feature.enables.iter().enumerate() {
-				let class = match e {
-					cargo::Enable::Feature(_) => "feature",
-					cargo::Enable::Dep(_) => "dep",
-					cargo::Enable::DepFeature { .. } => "depf",
-				};
-				let label = model::enable_text(e);
-				let (name, l) = (feature.name.clone(), label.clone());
-				button(
-					ui,
-					chips,
-					&format!("ed-df-en mono {class}"),
-					&label,
-					move |app: &mut A, node| {
-						enable_menu(app, id, name.clone(), i, l.clone(), node);
-					},
-				);
-			}
-			if self.editing(&Target::Enable(feature.name.clone())) {
-				self.input(ui, chips, "ed-df-en-in mono", "", &tr!("data_form.enable_hint"));
-			} else if selected.as_ref() == Some(&feature.name) {
-				let name = feature.name.clone();
-				let b = button(ui, chips, "ed-df-en-add", "", move |app: &mut A, _| {
-					edit(app, id, Target::Enable(name.clone()));
-				});
-				ui.set_attr(b, "aria-label", tr!("data_form.enable_hint"));
-				ui!(ui, b => <i:plus/>);
-			}
-			self.mark(ui, row, Sel::Feature(feature.name.clone()));
-		}
-		if self.editing(&Target::Feature) {
-			let row = el(ui, sec, Tag::Div, "ed-df-feat new");
-			self.input(ui, row, "ed-df-fname-in mono", "", &tr!("data_form.feature_hint"));
-		}
-		if let Some(f) = &selected {
-			self.render_pulls(ui, sec, &m, f);
-		}
+		let members = self
+			.ws_root()
+			.map(|ws| ws.members.iter().filter(|m| !m.dir.is_empty()));
+		ui!(patch doc, self.side =>
+			<div class="ed-df-side">
+				if let Some(Manifest::Npm(m)) = &self.manifest {
+					<section class="ed-df-sec">
+						<div class="ed-df-sec-head">
+							<span class="ed-df-sec-title">{tr!("data_form.scripts")}</span>
+							<button ref={b.mark(Sel::AddScript)} type="button" class="ed-df-plus tp-press"
+								aria-label={tr!("data_form.scripts")}
+								on:click={move |doc, ev| activate_button(doc, root, ev, Sel::AddScript)}><i:plus/></button>
+						</div>
+						for ((name, command), (class, label), run_name) in m.scripts.iter().map(|pair| (pair, state(&pair.0), pair.0.clone())), key = name.clone() {
+							<div ref={b.mark(Sel::Script(name.clone()))} class="ed-df-script" class:running={class == "ok"}
+								on:click={move |doc, ev| clicked(doc, root, ev, false)}
+								on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
+								<button class="ed-df-run tp-press" type="button" aria-label={tr!("data_form.run", name = name.as_str())}
+									on:click={move |doc, ev| { ev.stop(); run_script(doc, root, &run_name); }}>
+									if class == "ok" { <i:stop/> } else { <i:play/> }
+								</button>
+								<span class="ed-df-sname">{name}</span>
+								if self.editing(&Target::Field(Sel::Script(name.clone()))) {
+									<input ref={b.input(command)} class="ed-df-in ed-df-cmd-in mono"
+										placeholder={tr!("data_form.command_hint")} aria-label={tr!("data_form.command_hint")}/>
+								} else {
+									<span class="ed-df-cmd mono" title={command}>{command}</span>
+									if !label.is_empty() { <span class={format!("ed-df-state {class}")}>{label}</span> }
+								}
+							</div>
+						}
+						if self.editing(&Target::Script) {
+							<div class="ed-df-script new">
+								<span class="ed-df-run-gap"/>
+								<input ref={b.input("")} class="ed-df-in ed-df-sname-in"
+									placeholder={tr!("data_form.name_hint")} aria-label={tr!("data_form.name_hint")}/>
+								<input ref={b.input("")} class="ed-df-in ed-df-cmd-in mono"
+									placeholder={tr!("data_form.command_hint")} aria-label={tr!("data_form.command_hint")}/>
+							</div>
+						}
+					</section>
+				}
+				if let Some(Manifest::Cargo(m)) = &self.manifest {
+					<section class="ed-df-sec">
+						<div class="ed-df-sec-head">
+							<span class="ed-df-sec-title">{tr!("data_form.features")}</span>
+							<button ref={b.mark(Sel::AddFeature)} type="button" class="ed-df-plus tp-press"
+								aria-label={tr!("data_form.features")}
+								on:click={move |doc, ev| activate_button(doc, root, ev, Sel::AddFeature)}><i:plus/></button>
+						</div>
+						for feature in &m.features, key = feature.name.clone() {
+							<div ref={b.mark(Sel::Feature(feature.name.clone()))} class="ed-df-feat"
+								on:click={move |doc, ev| clicked(doc, root, ev, false)}
+								on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
+								<span class="ed-df-fname mono">{&feature.name}</span>
+								<div class="ed-df-enables">
+									if feature.enables.is_empty() && selected != Some(&feature.name) {
+										<span class="ed-df-nothing">{tr!("data_form.nothing_else")}</span>
+									}
+									for (i, e, name, label) in feature.enables.iter().enumerate().map(|(i, e)| (i, e, feature.name.clone(), model::enable_text(e))), key = i {
+										<button type="button" class="ed-df-en mono tp-press"
+											class:feature={matches!(e, cargo::Enable::Feature(_))}
+											class:dep={matches!(e, cargo::Enable::Dep(_))}
+											class:depf={matches!(e, cargo::Enable::DepFeature { .. })}
+											on:click={move |doc, ev| {
+												ev.stop();
+												enable_menu(doc, root, name.clone(), i, label.clone(), ev.current);
+											}}>{model::enable_text(e)}</button>
+									}
+									if self.editing(&Target::Enable(feature.name.clone())) {
+										<input ref={b.input("")} class="ed-df-in ed-df-en-in mono"
+											placeholder={tr!("data_form.enable_hint")} aria-label={tr!("data_form.enable_hint")}/>
+									} else if let Some(name) = selected.filter(|n| *n == &feature.name).cloned() {
+										<button class="ed-df-en-add tp-press" type="button" aria-label={tr!("data_form.enable_hint")}
+											on:click={move |doc, ev| { ev.stop(); edit(doc, root, Target::Enable(name.clone())); }}><i:plus/></button>
+									}
+								</div>
+							</div>
+						}
+						if self.editing(&Target::Feature) {
+							<div class="ed-df-feat new">
+								<input ref={b.input("")} class="ed-df-in ed-df-fname-in mono"
+									placeholder={tr!("data_form.feature_hint")} aria-label={tr!("data_form.feature_hint")}/>
+							</div>
+						}
+						if let Some(f) = selected { {|doc, parent| self.render_pulls(doc, parent, m, f)} }
+					</section>
+				}
+				if self.manifest.is_some() {
+					if let Some(members) = members {
+						<section class="ed-df-sec">
+							<div class="ed-df-sec-head">
+								<span class="ed-df-sec-title">{tr!("data_form.members")}</span>
+								<span class="ed-df-sec-n">{members.clone().count()}</span>
+							</div>
+							if members.clone().next().is_none() {
+								<span class="ed-df-nomember">{tr!("data_form.no_members")}</span>
+							}
+							for m in members, key = m.dir.clone() {
+								<div ref={b.mark(Sel::Member(m.dir.clone()))} class="ed-df-member"
+									on:click={move |doc, ev| clicked(doc, root, ev, false)}
+									on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
+									<i:cube/>
+									<span class="ed-df-mname" class:none={m.name.is_none()}>
+										if let Some(name) = &m.name { {name} } else { {tr!("data_form.unnamed")} }
+									</span>
+									if let Some(v) = &m.version { <span class="ed-df-mver mono">{v}</span> }
+									<span class="ed-df-mdir mono" title={&m.dir}>{&m.dir}</span><i:chev-r/>
+								</div>
+							}
+						</section>
+					}
+					if npm || !self.more.is_empty() {
+						<section class="ed-df-sec ed-df-moresec">
+							<div class="ed-df-sec-head">
+								<span class="ed-df-sec-title">{if npm { tr!("data_form.more_fields") } else { tr!("data_form.more") }}</span>
+							</div>
+							for (i, (path, label, preview)) in self.more.iter().enumerate(), key = path.clone() {
+								<div ref={b.mark(Sel::More(i))} class="ed-df-more"
+									on:click={move |doc, ev| clicked(doc, root, ev, false)}
+									on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
+									<i:chev-r/><span class="ed-df-mkey">{label}</span>
+									if let Preview::Text(t) = preview { <span class="ed-df-mval mono">{t}</span> }
+									else { <span class="ed-df-mval ws"><i:link/><span>{tr!("data_form.workspace")}</span></span> }
+								</div>
+							}
+							if npm {
+								if self.editing(&Target::NewField) {
+									<div class="ed-df-more new">
+										<input ref={b.input("")} class="ed-df-in ed-df-mkey-in"
+											placeholder={tr!("data_form.field_hint")} aria-label={tr!("data_form.field_hint")}/>
+									</div>
+								} else {
+									<div ref={b.mark(Sel::AddField)} class="ed-df-addline"
+										on:click={move |doc, ev| clicked(doc, root, ev, false)}
+										on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}>
+										<i:plus/><span>{tr!("data_form.add_field")}</span>
+									</div>
+								}
+							}
+						</section>
+					}
+				}
+			</div>
+		);
 	}
 
 	/// "Pulls in a, b and N crates under them" for feature `name`.
-	fn render_pulls<A: EditorHost>(
+	fn render_pulls(
 		&self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		parent: NodeId,
 		m: &cargo::Manifest,
 		name: &str,
-	) {
+	) -> NodeId {
 		let deps = model::enabled_deps(&m.features, name);
-		let line = el(ui, parent, Tag::P, "ed-df-pulls");
-		if deps.is_empty() {
-			text(ui, line, "", &tr!("data_form.pulls_nothing"));
-			return;
-		}
-		let under = self.lock.as_ref().map_or(0, |lock| {
-			let direct: Vec<usize> = deps
-				.iter()
-				.filter_map(|d| self.rows.iter().find(|r| &r.name == d))
-				.filter_map(|r| self.locked(r))
-				.filter_map(|p| lock.find(&p.name, &p.version))
-				.collect();
-			lock
-				.closure(&direct)
-				.iter()
-				.filter(|i| !direct.contains(i))
-				.count()
-		});
+		let under = self
+			.lock
+			.as_ref()
+			.filter(|_| !deps.is_empty())
+			.map_or(0, |lock| {
+				let direct: Vec<usize> = deps
+					.iter()
+					.filter_map(|d| self.rows.iter().find(|r| &r.name == d))
+					.filter_map(|r| self.locked(r))
+					.filter_map(|p| lock.find(&p.name, &p.version))
+					.collect();
+				lock
+					.closure(&direct)
+					.iter()
+					.filter(|i| !direct.contains(i))
+					.count()
+			});
 		// The names stand out: split the sentence around them.
 		let sentence = tr!("data_form.pulls", deps = "\u{1}", n = under);
-		let mut parts = sentence.splitn(2, '\u{1}');
-		text(ui, line, "", parts.next().unwrap_or_default());
-		for (i, d) in deps.iter().enumerate() {
-			if i > 0 {
-				text(ui, line, "", ", ");
-			}
-			text(ui, line, "ed-df-pull", d);
-		}
-		text(ui, line, "", parts.next().unwrap_or_default());
-	}
-
-	/// "More fields": what the form doesn't show, opening the outline.
-	fn render_more<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let npm = self.recipe == Some(Recipe::Npm);
-		if self.more.is_empty() && !npm {
-			return;
-		}
-		let title = if npm {
-			tr!("data_form.more_fields")
-		} else {
-			tr!("data_form.more")
-		};
-		let sec = self.section(ui, &title, None);
-		ui.add_class(sec, "ed-df-moresec");
-		for (i, (_, label, preview)) in self.more.clone().iter().enumerate() {
-			let row = el(ui, sec, Tag::Div, "ed-df-more");
-			ui!(ui, row => <i:chev-r/>);
-			text(ui, row, "ed-df-mkey", label);
-			match preview {
-				Preview::Text(t) => {
-					text(ui, row, "ed-df-mval mono", t);
-				},
-				Preview::Workspace => {
-					let v = el(ui, row, Tag::Span, "ed-df-mval ws");
-					ui!(ui, v => <i:link/>);
-					text(ui, v, "", &tr!("data_form.workspace"));
-				},
-			}
-			self.mark(ui, row, Sel::More(i));
-		}
-		if npm {
-			if self.editing(&Target::NewField) {
-				let row = el(ui, sec, Tag::Div, "ed-df-more new");
-				self.input(ui, row, "ed-df-mkey-in", "", &tr!("data_form.field_hint"));
-			} else {
-				let row = el(ui, sec, Tag::Div, "ed-df-addline");
-				ui!(ui, row => <i:plus/>);
-				text(ui, row, "", &tr!("data_form.add_field"));
-				self.mark(ui, row, Sel::AddField);
-			}
-		}
+		let (prefix, suffix) = sentence.split_once('\u{1}').unwrap_or((&sentence, ""));
+		ui!(retain doc, parent =>
+			<p class="ed-df-pulls">
+				if deps.is_empty() { <span>{tr!("data_form.pulls_nothing")}</span> }
+				else {
+					<span>{prefix}</span>
+					for (i, d) in deps.iter().enumerate(), key = d.clone() {
+						<span>
+							if i > 0 { ", " }
+							<span class="ed-df-pull">{d}</span>
+						</span>
+					}
+					<span>{suffix}</span>
+				}
+			</p>
+		)
 	}
 
 	/// The dependency tables: tabs, lock state, rows, "Add package…".
-	fn render_deps<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let Some(recipe) = self.recipe else { return };
-		let id = self.id;
-		let bar = el(ui, self.main, Tag::Div, "ed-df-bar");
-		let tabs = el(ui, bar, Tag::Div, "ed-df-tabs");
-		ui.set_attr(tabs, "role", "tablist");
-		for (group, n) in self.groups.clone() {
-			let g = group.clone();
-			let tab = button(ui, tabs, "ed-df-tab", "", move |app: &mut A, _| {
-				with(app, id, |ui, f| f.show_group(ui, g.clone()));
-			});
-			ui.set_attr(tab, "role", "tab");
-			let on = self.group.as_ref() == Some(&group);
-			ui.toggle_class(tab, "on", on);
-			ui.set_attr(tab, "aria-selected", on);
-			text(ui, tab, "", &group_label(&group));
-			text(ui, tab, "n", &n.to_string());
-		}
-		el(ui, bar, Tag::Span, "ed-df-gap");
-		self.render_lock_state(ui, bar, recipe);
-		let online = self.net.cache.is_some() && recipe == Recipe::Npm;
-		let table = el(ui, self.main, Tag::Div, "ed-df-table");
-		ui.toggle_class(table, "latest", online);
-		ui.set_attr(table, "role", "table");
-		let thead = el(ui, table, Tag::Div, "ed-df-thead");
-		ui.set_attr(thead, "role", "row");
-		let cols: &[&str] = match (recipe, online) {
-			(Recipe::Npm, true) => &[
-				"data_form.col_package",
-				"data_form.col_range",
-				"data_form.col_locked",
-				"data_form.col_latest",
-			],
-			(Recipe::Npm, false) => {
-				&["data_form.col_package", "data_form.col_range", "data_form.col_locked"]
-			},
-			(Recipe::Cargo, _) => &[
-				"data_form.col_crate",
-				"data_form.col_requires",
-				"data_form.col_locked",
-				"data_form.col_features",
-			],
+	fn render_deps(&self, doc: &mut Document, b: &mut Bindings) {
+		let root = self.root;
+		let online = self.net.cache.is_some() && self.recipe == Some(Recipe::Npm);
+		let columns = |recipe| -> &'static [&'static str] {
+			match (recipe, online) {
+				(Recipe::Npm, true) => &[
+					"data_form.col_package",
+					"data_form.col_range",
+					"data_form.col_locked",
+					"data_form.col_latest",
+				],
+				(Recipe::Npm, false) => {
+					&["data_form.col_package", "data_form.col_range", "data_form.col_locked"]
+				},
+				(Recipe::Cargo, _) => &[
+					"data_form.col_crate",
+					"data_form.col_requires",
+					"data_form.col_locked",
+					"data_form.col_features",
+				],
+			}
 		};
-		for &c in cols {
-			let h = text(ui, thead, "ed-df-c", &tr!(c));
-			ui.set_attr(h, "role", "columnheader");
-		}
-		el(ui, thead, Tag::Span, "ed-df-c acts");
-		let Some(group) = self.group.clone() else {
+		let first_row = b.marks.len();
+		let rows = || {
+			self
+				.rows
+				.iter()
+				.filter(|r| self.group.as_ref() == Some(&r.group))
+		};
+		ui!(patch doc, self.main =>
+			<div class="ed-df-main">
+				if self.manifest.is_none() {
+					<div class="ed-df-broken"><i:warn/><span>{tr!("data_form.broken")}</span></div>
+				} else if let Some(recipe) = self.recipe {
+					<div class="ed-df-bar">
+						<div class="ed-df-tabs" role="tablist">
+							for (group, n, on, g) in self.groups.iter().map(|(g, n)| (g, *n, self.group.as_ref() == Some(g), g.clone())), key = group.clone() {
+								<button class="ed-df-tab tp-press" class:on={on} role="tab" aria-selected={on} type="button"
+									on:click={move |doc, ev| {
+										ev.stop();
+										with(doc, root, |doc, f| f.show_group(doc, g.clone()));
+									}}>
+									<span>{group_label(group)}</span><span class="n">{n}</span>
+								</button>
+							}
+						</div>
+						<span class="ed-df-gap"/>
+						if let Some((state, label)) = self.lock_state(recipe) {
+							<span class={format!("ed-df-lock {state}")}>
+								if state == "ok" { <i:check/> } else { <span class="dot"/> }
+								<span>{label}</span>
+							</span>
+							if state == "warn" && recipe == Recipe::Npm {
+								<button class="ed-df-install tp-press" type="button"
+									on:click={move |doc, ev| { ev.stop(); install(doc, root); }}>{tr!("data_form.install")}</button>
+							}
+						}
+					</div>
+					<div class="ed-df-table" class:latest={online} role="table">
+						<div class="ed-df-thead" role="row">
+							for &c in columns(recipe), key = c {
+								<span class="ed-df-c" role="columnheader">{tr!(c)}</span>
+							}
+							<span class="ed-df-c acts"/>
+						</div>
+						for row in rows(), key = (row.group.clone(), row.name.clone()) {
+							<div ref={b.mark(Sel::Dep(row.group.clone(), row.name.clone()))} class="ed-df-row" role="row"
+								on:click={move |doc, ev| clicked(doc, root, ev, false)}
+								on:dblclick={move |doc, ev| clicked(doc, root, ev, true)}/>
+						}
+						if self.group.is_some() {
+							if self.editing(&Target::Dep) {
+								<div class="ed-df-addrow open">
+									<i:search/>
+									<input ref={b.input("")} class="ed-df-in ed-df-add-in"
+										placeholder={if recipe == Recipe::Npm { tr!("data_form.package_hint") } else { tr!("data_form.crate_hint") }}
+										aria-label={if recipe == Recipe::Npm { tr!("data_form.package_hint") } else { tr!("data_form.crate_hint") }}/>
+									if !self.hits.is_empty() {
+										<div class="ed-df-hits">
+											for (i, hit) in self.hits.iter().enumerate(), key = hit.name.clone() {
+												<div class="ed-df-hit tp-press" class:on={self.hit == Some(i)}
+													on:click={move |doc, ev| {
+														ev.stop();
+														with(doc, root, |_, f| f.hit = Some(i));
+														submit(doc, root);
+													}}>
+													<span class="ed-df-hname">{&hit.name}</span>
+													<span class="ed-df-hver mono">{&hit.version}</span>
+													if let Some(d) = &hit.description { <span class="ed-df-hdesc">{d}</span> }
+												</div>
+											}
+										</div>
+									}
+								</div>
+							} else {
+								<div ref={b.mark(Sel::AddDep)} class="ed-df-addrow" on:click={move |doc, _| add_dep(doc, root)}>
+									<i:plus/>
+									<span class="ed-df-add-label">{if recipe == Recipe::Npm { tr!("data_form.add_package") } else { tr!("data_form.add_crate") }}</span>
+									<span class="ed-df-kbd">"⌘N"</span>
+								</div>
+							}
+						}
+					</div>
+				}
+			</div>
+		);
+		let (Some(manifest), Some(recipe)) = (&self.manifest, self.recipe) else {
 			return;
 		};
-		let highlight = match (&self.sel, &self.manifest) {
-			(Some(Sel::Feature(f)), Some(Manifest::Cargo(m))) => {
-				Some((f.clone(), model::enabled_deps(&m.features, f)))
+		let highlight = match (&self.sel, manifest) {
+			(Some(Sel::Feature(f)), Manifest::Cargo(m)) => {
+				Some((f, model::enabled_deps(&m.features, f)))
 			},
 			_ => None,
 		};
-		for row in self.rows.clone().iter().filter(|r| r.group == group) {
+		for (i, row) in rows().enumerate() {
 			let lit = highlight
 				.as_ref()
 				.filter(|(_, deps)| deps.contains(&row.name))
 				.map(|(f, _)| f.as_str());
-			self.render_row(ui, table, recipe, row, online, lit);
-		}
-		// Add package….
-		if self.editing(&Target::Dep) {
-			let add = el(ui, table, Tag::Div, "ed-df-addrow open");
-			let hint = match recipe {
-				Recipe::Npm => tr!("data_form.package_hint"),
-				Recipe::Cargo => tr!("data_form.crate_hint"),
-			};
-			ui!(ui, add => <i:search/>);
-			self.input(ui, add, "ed-df-add-in", "", &hint);
-			if !self.hits.is_empty() {
-				let list = el(ui, add, Tag::Div, "ed-df-hits");
-				for (i, hit) in self.hits.clone().iter().enumerate() {
-					let h = el(ui, list, Tag::Div, "ed-df-hit tp-press");
-					ui.toggle_class(h, "on", self.hit == Some(i));
-					text(ui, h, "ed-df-hname", &hit.name);
-					text(ui, h, "ed-df-hver mono", &hit.version);
-					if let Some(d) = &hit.description {
-						text(ui, h, "ed-df-hdesc", d);
-					}
-					ui.on(h, EventKind::Click, move |app: &mut A, ev| {
-						ev.stop();
-						with(app, id, |_, f| f.hit = Some(i));
-						submit(app, id);
-					});
-				}
-			}
-		} else {
-			let add = el(ui, table, Tag::Div, "ed-df-addrow");
-			ui!(ui, add => <i:plus/>);
-			let label = match recipe {
-				Recipe::Npm => tr!("data_form.add_package"),
-				Recipe::Cargo => tr!("data_form.add_crate"),
-			};
-			text(ui, add, "ed-df-add-label", &label);
-			text(ui, add, "ed-df-kbd", "⌘N");
-			ui.on(add, EventKind::Click, move |app: &mut A, _| add_dep(app, id));
-			self.marks.push((Sel::AddDep, add));
+			self.render_row(doc, b.marks[first_row + i].1, recipe, row, lit, b);
 		}
 	}
 
-	/// The lockfile's state beside the tabs, with Install when npm's is
-	/// behind.
-	fn render_lock_state<A: EditorHost>(&self, ui: &mut Ui<A>, bar: NodeId, recipe: Recipe) {
+	/// The lockfile's state beside the tabs.
+	fn lock_state(&self, recipe: Recipe) -> Option<(&'static str, String)> {
 		if self.lock_job.is_some() && self.lock.is_none() {
-			return;
+			return None;
 		}
-		let id = self.id;
 		let name = self
 			.lock_path
 			.as_deref()
@@ -814,49 +754,31 @@ impl FormView {
 			})
 			.unwrap_or_default();
 		let (state, label) = match &self.lock {
-			None if self.rows.is_empty() => return,
+			None if self.rows.is_empty() => return None,
 			None => ("warn", tr!("data_form.lock_missing", lock = name.as_str())),
 			Some(lock) if !model::stale(recipe, &self.rows, lock, self.owner).is_empty() => {
 				("warn", tr!("data_form.lock_stale", lock = name.as_str()))
 			},
 			Some(_) => ("ok", tr!("data_form.lock_sync", lock = name.as_str())),
 		};
-		let s = el(ui, bar, Tag::Span, &format!("ed-df-lock {state}"));
-		if state == "ok" {
-			ui!(ui, s => <i:check/>);
-		} else {
-			el(ui, s, Tag::Span, "dot");
-		}
-		text(ui, s, "", &label);
-		if state == "warn" && recipe == Recipe::Npm {
-			button(ui, bar, "ed-df-install", &tr!("data_form.install"), move |app: &mut A, _| {
-				install(app, id);
-			});
-		}
+		Some((state, label))
 	}
 
 	/// A dependency row; `lit`: the selected feature turns it on.
-	fn render_row<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		table: NodeId,
+	fn render_row(
+		&self,
+		doc: &mut Document,
+		tr_: NodeId,
 		recipe: Recipe,
 		row: &Row,
-		online: bool,
 		lit: Option<&str>,
+		b: &mut Bindings,
 	) {
-		let id = self.id;
+		let root = self.root;
+		let online = recipe == Recipe::Npm && self.net.cache.is_some();
 		let flavor = recipe.flavor();
 		let sel = Sel::Dep(row.group.clone(), row.name.clone());
-		let tr_ = el(ui, table, Tag::Div, "ed-df-row");
-		ui.set_attr(tr_, "role", "row");
 		let edited = self.edited.contains(&(row.group.clone(), row.name.clone()));
-		ui.toggle_class(tr_, "edited", edited);
-		ui.toggle_class(tr_, "hl", lit.is_some());
-		let name = text(ui, tr_, "ed-df-c ed-df-pkg", &row.name);
-		if row.package != row.name {
-			ui.set_attr(name, "title", row.package.clone());
-		}
 		let locked = self.locked(row).map(|p| p.version.clone());
 		let locked_v = locked.as_deref().and_then(Version::parse);
 		let info = self.info(&row.package).cloned();
@@ -866,140 +788,117 @@ impl FormView {
 			.map(|r| r.version.clone());
 		// Range or requirement.
 		let editing = self.editing(&Target::Field(sel.clone()));
-		match &row.origin {
-			origin if !origin.registry() => self.render_origin(ui, tr_, row, origin, &sel),
-			_ if editing => {
-				let c = el(ui, tr_, Tag::Span, "ed-df-c ed-df-req open");
-				let value = row.req.clone().unwrap_or_default();
-				self.input(ui, c, "ed-df-range-in mono", &value, &tr!("data_form.range_hint"));
-				if let Some(pop) = &mut self.pop {
-					let p = el(ui, c, Tag::Div, "ed-df-pop");
-					ui.on(p, EventKind::Click, |_: &mut A, ev| ev.stop());
-					pop.el = Some(p);
-				}
-			},
-			_ => {
-				let req = row.req.clone().unwrap_or_else(|| String::from("*"));
-				let c = text(ui, tr_, "ed-df-c ed-df-req mono", &req);
-				ui.toggle_class(c, "edited", edited);
-				let on = sel.clone();
-				ui.on(c, EventKind::Click, move |app: &mut A, ev| {
-					ev.stop();
-					with(app, id, |ui, f| f.set_sel(ui, Some(on.clone())));
-					edit(app, id, Target::Field(on.clone()));
-				});
-			},
-		}
-		// Locked.
-		let lc = text(ui, tr_, "ed-df-c ed-df-locked mono", locked.as_deref().unwrap_or("—"));
 		let behind = locked
 			.as_deref()
 			.is_some_and(|v| model::outside(row, flavor, v));
-		ui.toggle_class(lc, "warn", behind);
-		ui.toggle_class(lc, "none", locked.is_none());
-		// Latest (npm) or features (Cargo).
-		let mut update = false;
-		match recipe {
-			Recipe::Npm if online => {
-				let c = el(ui, tr_, Tag::Span, "ed-df-c ed-df-latest mono");
-				if let Some(l) = latest.as_ref().filter(|_| row.origin.registry()) {
-					// A dist-tag follows its tag: nothing to bump.
-					let allowed = model::tag(row.req.as_deref().unwrap_or_default()).is_some()
-						|| row
-							.range
-							.as_deref()
-							.and_then(|r| semver::Range::parse(r, flavor))
-							.is_some_and(|r| r.matches(l));
-					if locked_v.as_ref() == Some(l) {
-						ui!(ui, c => <i:check/>);
-					} else if allowed {
-						ui.add_class(c, "newer");
-						text(ui, c, "", &l.to_string());
-						ui!(ui, c => <i:arrow-up/>);
-					} else {
-						text(ui, c, "", &l.to_string());
-						let from = locked_v.or_else(|| row.range.as_deref().and_then(model::floor));
-						if let Some(j) = from.and_then(|f| jump_label(semver::jump(&f, l))) {
-							text(ui, c, "ed-df-jump", &j);
-						}
-					}
-					update = !allowed;
-				}
-			},
-			Recipe::Npm => {},
-			Recipe::Cargo => {
-				let c = el(ui, tr_, Tag::Span, "ed-df-c ed-df-feats");
-				for f in &row.features {
-					text(ui, c, "ed-df-fchip mono", f);
-				}
-				el(ui, c, Tag::Span, "ed-df-gap");
-				let also = self
-					.lock
-					.as_ref()
-					.zip(locked.as_deref())
-					.map_or_else(Vec::new, |(lock, v)| model::also(lock, &row.package, v));
-				let unify = also
-					.first()
-					.and_then(|other| model::unify(row.range.as_deref()?, flavor, other));
-				if let Some(feature) = lit {
-					text(ui, c, "ed-df-lit", feature);
-				} else if let (Some(other), Some(req)) = (also.first(), unify) {
-					let label = tr!("data_form.also", versions = *other, req = req.as_str());
-					let (g, n) = (row.group.clone(), row.name.clone());
-					button(ui, c, "ed-df-also", &label, move |app: &mut A, _| {
-						set_range(app, id, &g, &n, &req);
-					});
-				} else if row.optional {
-					text(ui, c, "ed-df-note", &tr!("data_form.optional"));
-				} else if !row.defaults {
-					text(ui, c, "ed-df-note", &tr!("data_form.no_defaults"));
-				}
-				update = latest.as_ref().is_some_and(|l| {
-					row.range
-						.as_deref()
-						.and_then(|r| semver::Range::parse(r, flavor))
-						.is_some_and(|r| !r.matches(l))
-				});
-			},
-		}
-		// Actions.
-		let acts = el(ui, tr_, Tag::Span, "ed-df-c acts");
-		if update && row.origin.registry() && row.range.is_some() {
-			let (g, n) = (row.group.clone(), row.name.clone());
-			let b = button(ui, acts, "ed-df-act up", "", move |app: &mut A, _| {
-				bump_latest(app, id, &g, &n);
-			});
-			let label = tr!(
-				"data_form.bump_latest",
-				version = latest
-					.as_ref()
-					.map_or_else(String::new, ToString::to_string)
-			);
-			ui.set_attr(b, "aria-label", label.clone());
-			ui.set_attr(b, "title", label);
-			ui!(ui, b => <i:arrow-up/>);
-		}
+		let matches = latest
+			.as_ref()
+			.and_then(|l| semver::Range::parse(row.range.as_deref()?, flavor).map(|r| r.matches(l)));
+		let allowed =
+			model::tag(row.req.as_deref().unwrap_or_default()).is_some() || matches == Some(true);
+		let update = match recipe {
+			Recipe::Npm => online && latest.is_some() && !allowed,
+			Recipe::Cargo => matches == Some(false),
+		};
+		let unify = || {
+			let also = model::also(self.lock.as_ref()?, &row.package, locked.as_deref()?);
+			let other = *also.first()?;
+			let req = model::unify(row.range.as_deref()?, flavor, other)?;
+			Some((
+				tr!("data_form.also", versions = other, req = req.as_str()),
+				req,
+				row.group.clone(),
+				row.name.clone(),
+			))
+		};
 		let (g, n) = (row.group.clone(), row.name.clone());
-		let b = button(ui, acts, "ed-df-act", "", move |app: &mut A, node| {
-			dep_menu(app, id, g.clone(), n.clone(), node);
-		});
-		ui.set_attr(b, "aria-label", tr!("data_form.actions"));
-		ui!(ui, b => <i:more/>);
-		self.mark(ui, tr_, sel);
+		ui!(patch doc, tr_ =>
+			<div class:edited={edited} class:hl={lit.is_some()}>
+				<span class="ed-df-c ed-df-pkg" title={(row.package != row.name).then_some(&row.package)}>{&row.name}</span>
+				if !row.origin.registry() {
+					{|doc, parent| self.render_origin(doc, parent, row, &row.origin, &sel)}
+				} else if editing {
+					<span class="ed-df-c ed-df-req open">
+						<input ref={b.input(row.req.as_deref().unwrap_or_default())} class="ed-df-in ed-df-range-in mono"
+							placeholder={tr!("data_form.range_hint")} aria-label={tr!("data_form.range_hint")}/>
+						if self.pop.is_some() { <div ref={&mut b.pop} class="ed-df-pop" on:click={|_, ev| ev.stop()}/> }
+					</span>
+				} else {
+					<span class="ed-df-c ed-df-req mono" class:edited={edited}
+						on:click={move |doc, ev| {
+							ev.stop();
+							with(doc, root, |doc, f| f.set_sel(doc, Some(sel.clone())));
+							edit(doc, root, Target::Field(sel.clone()));
+						}}>{row.req.as_deref().unwrap_or("*")}</span>
+				}
+				<span class="ed-df-c ed-df-locked mono" class:warn={behind} class:none={locked.is_none()}>
+					{locked.as_deref().unwrap_or("—")}
+				</span>
+				if online {
+					<span class="ed-df-c ed-df-latest mono" class:newer={row.origin.registry() && allowed && latest.is_some() && locked_v != latest}>
+						if let Some(l) = latest.as_ref().filter(|_| row.origin.registry()) {
+							if locked_v.as_ref() == Some(l) { <i:check/> }
+							else {
+								<span>{l.to_string()}</span>
+								if allowed { <i:arrow-up/> }
+								else if let Some(j) = locked_v.or_else(|| row.range.as_deref().and_then(model::floor)).and_then(|f| jump_label(semver::jump(&f, l))) {
+									<span class="ed-df-jump">{j}</span>
+								}
+							}
+						}
+					</span>
+				} else if recipe == Recipe::Cargo {
+					<span class="ed-df-c ed-df-feats">
+						for (i, f) in row.features.iter().enumerate(), key = i {
+							<span class="ed-df-fchip mono">{f}</span>
+						}
+						<span class="ed-df-gap"/>
+						if let Some(feature) = lit { <span class="ed-df-lit">{feature}</span> }
+						else if let Some((label, req, group, name)) = unify() {
+							<button class="ed-df-also tp-press" type="button" on:click={move |doc, ev| {
+								ev.stop();
+								set_range(doc, root, &group, &name, &req);
+							}}>{label}</button>
+						} else if row.optional { <span class="ed-df-note">{tr!("data_form.optional")}</span> }
+						else if !row.defaults { <span class="ed-df-note">{tr!("data_form.no_defaults")}</span> }
+					</span>
+				}
+				<span class="ed-df-c acts">
+					if update && row.origin.registry() && row.range.is_some() {
+						{|doc, parent| {
+							let label = tr!("data_form.bump_latest", version = latest.as_ref().map_or_else(String::new, ToString::to_string));
+							let (group, name) = (row.group.clone(), row.name.clone());
+							ui!(retain doc, parent =>
+								<button class="ed-df-act up tp-press" type="button" aria-label={&label} title={&label}
+									on:click={move |doc, ev| {
+										ev.stop();
+										bump_latest(doc, root, &group, &name);
+									}}><i:arrow-up/></button>
+							)
+						}}
+					}
+					<button class="ed-df-act tp-press" type="button" aria-label={tr!("data_form.actions")}
+						on:click={move |doc, ev| {
+							ev.stop();
+							dep_menu(doc, root, g.clone(), n.clone(), ev.current);
+						}}><i:more/></button>
+				</span>
+			</div>
+		);
 	}
 
 	/// The read-only cell of a dependency no registry range governs: where
 	/// it comes from. Workspace and catalog cells open the manifest setting
 	/// them beside; the rest are edited in the outline.
-	fn render_origin<A: EditorHost>(
+	fn render_origin(
 		&self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		tr_: NodeId,
 		row: &Row,
 		origin: &Origin,
 		sel: &Sel,
-	) {
-		let id = self.id;
+	) -> NodeId {
+		let root = self.root;
 		let written = row.req.as_deref().unwrap_or_default();
 		let (class, label, detail) = match origin {
 			Origin::Workspace => {
@@ -1032,57 +931,46 @@ impl FormView {
 			Origin::Jsr => ("jsr", Some(String::from("jsr")), row.range.clone()),
 			Origin::Registry | Origin::Other => ("other", None, Some(written.to_owned())),
 		};
-		let c = el(ui, tr_, Tag::Span, &format!("ed-df-c ed-df-req chip {class}"));
-		match origin {
-			Origin::Workspace => {
-				ui!(ui, c => <i:link/>);
-			},
-			Origin::Catalog(_) => {
-				ui!(ui, c => <i:layers/>);
-			},
-			Origin::Path(_) => {
-				ui!(ui, c => <i:folder/>);
-			},
-			Origin::Git { .. } => {
-				ui!(ui, c => <i:branch/>);
-			},
-			Origin::Url(_) => {
-				ui!(ui, c => <i:download/>);
-			},
-			Origin::Jsr => {
-				ui!(ui, c => <i:package/>);
-			},
-			Origin::Registry | Origin::Other => {
-				ui!(ui, c => <i:help/>);
-			},
-		}
-		if let Some(label) = &label {
-			text(ui, c, "lbl", label);
-		}
-		if let Some(detail) = &detail {
-			text(ui, c, if label.is_some() { "mono dim" } else { "mono" }, detail);
-		}
+		let icon = match origin {
+			Origin::Workspace => Icon::Link,
+			Origin::Catalog(_) => Icon::Layers,
+			Origin::Path(_) => Icon::Folder,
+			Origin::Git { .. } => Icon::Branch,
+			Origin::Url(_) => Icon::Download,
+			Origin::Jsr => Icon::Package,
+			Origin::Registry | Origin::Other => Icon::Help,
+		};
 		let title = match origin {
 			Origin::Git { repo, at: Some(at) } => format!("{repo}#{at}"),
 			Origin::Git { repo, at: None } => repo.clone(),
 			_ if !written.is_empty() => written.to_owned(),
-			_ => label.or(detail).unwrap_or_default(),
+			_ => label
+				.as_ref()
+				.or(detail.as_ref())
+				.cloned()
+				.unwrap_or_default(),
 		};
-		ui.set_attr(c, "title", title);
-		if class.ends_with("link") {
-			let on = sel.clone();
-			ui.on(c, EventKind::Click, move |app: &mut A, ev| {
-				ev.stop();
-				with(app, id, |ui, f| f.set_sel(ui, Some(on.clone())));
-				activate(app, id, &on);
-			});
-		}
+		let on = sel.clone();
+		ui!(retain doc, tr_ =>
+			<span class={format!("ed-df-c ed-df-req chip {class}")} title={title}
+				on:click={move |doc, ev| {
+					if class.ends_with("link") {
+						ev.stop();
+						with(doc, root, |doc, f| f.set_sel(doc, Some(on.clone())));
+						activate(doc, root, &on);
+					}
+				}}>
+				<Icon props={icon}/>
+				if let Some(label) = &label { <span class="lbl">{label}</span> }
+				if let Some(detail) = &detail { <span class="mono" class:dim={label.is_some()}>{detail}</span> }
+			</span>
+		)
 	}
 
 	/// Fills the version popover: style segments, releases, the line ⏎
 	/// writes.
-	pub(super) fn render_pop<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		let id = self.id;
+	pub(super) fn render_pop(&self, doc: &mut Document) {
+		let root = self.root;
 		let Some(recipe) = self.recipe else { return };
 		let Some(name) = self.editing.as_ref().and_then(|e| match &e.target {
 			Target::Field(Sel::Dep(_, n)) => Some(n.clone()),
@@ -1090,106 +978,98 @@ impl FormView {
 		}) else {
 			return;
 		};
-		let typed = self.editing_text(ui, 0).unwrap_or_default();
+		let typed = self.editing_text(doc, 0).unwrap_or_default();
 		let writes = self.pop_writes(&typed).unwrap_or_default();
 		let Some(pop) = &self.pop else { return };
-		let Some(root) = pop.el else { return };
-		ui.clear_children(root);
-		let top = el(ui, root, Tag::Div, "ed-df-pop-top");
-		let seg = el(ui, top, Tag::Div, "ed-df-seg");
-		for (style, mark) in [(Style::Caret, "^"), (Style::Tilde, "~"), (Style::Exact, "=")] {
-			let b = button(ui, seg, "ed-df-segb mono", mark, move |app: &mut A, _| {
-				with(app, id, |ui, f| {
-					if let Some(pop) = &mut f.pop {
-						pop.style = style;
-						pop.typed = false;
-					}
-					f.render_pop(ui);
-					if let Some(&n) = f.editing.as_ref().and_then(|e| e.inputs.first()) {
-						ui.focus(n);
-					}
-				});
-			});
-			ui.toggle_class(b, "on", pop.style == style && !pop.typed);
-		}
-		text(ui, top, "ed-df-pop-hint", &tr!("data_form.cycles"));
-		let locked = pop
+		let Some(pop_el) = pop.el else { return };
+		let base = pop
 			.choices
 			.iter()
 			.find(|c| c.locked)
-			.map(|c| c.version.clone());
-		for (i, c) in pop.choices.iter().enumerate() {
-			let row = el(ui, root, Tag::Div, "ed-df-choice tp-press");
-			ui.toggle_class(row, "on", pop.pick == Some(i));
-			text(ui, row, "mono", &c.version.to_string());
-			let tags = el(ui, row, Tag::Span, "ed-df-ctags");
-			if let Some(tag) = &c.tag {
-				text(ui, tags, "ed-df-tag", tag);
-			}
-			if c.latest {
-				text(ui, tags, "ed-df-tag latest", &tr!("data_form.latest"));
-			}
-			if c.locked {
-				let l = el(ui, tags, Tag::Span, "ed-df-lockd");
-				ui!(ui, l => <i:check/>);
-				text(ui, l, "", &tr!("data_form.locked"));
-			}
-			let right = el(ui, row, Tag::Span, "ed-df-cright");
-			let base = locked
-				.as_ref()
-				.or_else(|| pop.choices.iter().find(|x| x.latest).map(|x| &x.version));
-			match (c.tag.is_some(), base) {
-				(true, Some(b)) => {
-					if let Some(j) = jump_label(semver::jump(b, &c.version)) {
-						text(ui, right, "ed-df-jumpt", &j);
-					}
-				},
-				_ => {
-					if let Some(w) = c.when {
-						text(ui, right, "", &super::age(w));
-					}
-				},
-			}
-			ui.on(row, EventKind::Click, move |app: &mut A, ev| {
-				ev.stop();
-				with(app, id, |_, f| {
-					if let Some(pop) = &mut f.pop {
-						pop.pick = Some(i);
-						pop.typed = false;
-					}
-				});
-				submit(app, id);
-			});
-		}
-		if !pop.older.is_empty() {
-			let line = el(ui, root, Tag::Div, "ed-df-older mono");
-			for (i, v) in pop.older.iter().enumerate() {
-				if i > 0 {
-					text(ui, line, "sep", " · ");
-				}
-				let version = v.clone();
-				button(ui, line, "ed-df-oldv", &v.to_string(), move |app: &mut A, _| {
-					let version = version.clone();
-					with(app, id, |_, f| {
-						if let Some(pop) = &mut f.pop {
-							pop.choices.push(super::Choice {
-								version,
-								tag: None,
-								latest: false,
-								locked: false,
-								when: None,
-							});
-							pop.pick = Some(pop.choices.len() - 1);
-							pop.typed = false;
+			.or_else(|| pop.choices.iter().find(|c| c.latest))
+			.map(|c| &c.version);
+		let styles = [(Style::Caret, "^"), (Style::Tilde, "~"), (Style::Exact, "=")];
+		ui!(patch doc, pop_el =>
+			<div class="ed-df-pop">
+				<div class="ed-df-pop-top">
+					<div class="ed-df-seg">
+						for (style, mark) in styles, key = style {
+							<button type="button" class="ed-df-segb mono tp-press" class:on={pop.style == style && !pop.typed}
+								on:click={move |doc, ev| {
+									ev.stop();
+									with(doc, root, |doc, f| {
+										if let Some(pop) = &mut f.pop {
+											pop.style = style;
+											pop.typed = false;
+										}
+										f.render_pop(doc);
+										if let Some(&n) = f.editing.as_ref().and_then(|e| e.inputs.first()) {
+											doc.focus(n);
+										}
+									});
+								}}>{mark}</button>
 						}
-					});
-					submit(app, id);
-				});
-			}
-			text(ui, line, "sep", " …");
-		}
-		let foot = el(ui, root, Tag::Div, "ed-df-pop-foot");
-		text(ui, foot, "", &tr!("data_form.writes"));
-		text(ui, foot, "mono", &model::writes(recipe, &name, &writes));
+					</div>
+					<span class="ed-df-pop-hint">{tr!("data_form.cycles")}</span>
+				</div>
+				for (i, c) in pop.choices.iter().enumerate(), key = (c.version.clone(), c.tag.clone()) {
+					<div class="ed-df-choice tp-press" class:on={pop.pick == Some(i)}
+						on:click={move |doc, ev| {
+							ev.stop();
+							with(doc, root, |_, f| {
+								if let Some(pop) = &mut f.pop {
+									pop.pick = Some(i);
+									pop.typed = false;
+								}
+							});
+							submit(doc, root);
+						}}>
+						<span class="mono">{c.version.to_string()}</span>
+						<span class="ed-df-ctags">
+							if let Some(tag) = &c.tag { <span class="ed-df-tag">{tag}</span> }
+							if c.latest { <span class="ed-df-tag latest">{tr!("data_form.latest")}</span> }
+							if c.locked { <span class="ed-df-lockd"><i:check/><span>{tr!("data_form.locked")}</span></span> }
+						</span>
+						<span class="ed-df-cright">
+							if let (Some(_), Some(v)) = (&c.tag, base) {
+								if let Some(j) = jump_label(semver::jump(v, &c.version)) { <span class="ed-df-jumpt">{j}</span> }
+							} else if let Some(w) = c.when { <span>{super::age(w)}</span> }
+						</span>
+					</div>
+				}
+				if !pop.older.is_empty() {
+					<div class="ed-df-older mono">
+						for (i, version, label) in pop.older.iter().enumerate().map(|(i, v)| (i, v.clone(), v.to_string())), key = version.clone() {
+							<span>
+								if i > 0 { <span class="sep">" · "</span> }
+								<button class="ed-df-oldv tp-press" type="button"
+									on:click={move |doc, ev| {
+										ev.stop();
+										with(doc, root, |_, f| {
+											if let Some(pop) = &mut f.pop {
+												pop.choices.push(super::Choice {
+													version: version.clone(),
+													tag: None,
+													latest: false,
+													locked: false,
+													when: None,
+												});
+												pop.pick = Some(pop.choices.len() - 1);
+												pop.typed = false;
+											}
+										});
+										submit(doc, root);
+									}}>{label}</button>
+							</span>
+						}
+						<span class="sep">" …"</span>
+					</div>
+				}
+				<div class="ed-df-pop-foot">
+					<span>{tr!("data_form.writes")}</span>
+					<span class="mono">{model::writes(recipe, &name, &writes)}</span>
+				</div>
+			</div>
+		);
 	}
 }

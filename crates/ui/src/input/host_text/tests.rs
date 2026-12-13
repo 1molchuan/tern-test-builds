@@ -3,21 +3,15 @@
 //! field paints, and the selection and focus requests.
 
 use super::super::handle;
-use crate::{InputEvent, NodeId, Tag, Ui, gfx};
+use crate::{Document, InputEvent, NodeId, Tag, gfx};
 
 struct App {
-	ui: Ui<Self>,
-}
-
-impl crate::HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	ui: Document,
 }
 
 /// An app styled by `css` after unpadded, borderless block fields.
 fn app(css: &str) -> App {
-	let mut app = App { ui: Ui::new() };
+	let mut app = App { ui: Document::new() };
 	let sheet =
 		format!("html,body{{margin:0}}input,textarea{{display:block;padding:0;border:0}}{css}");
 	let errors = app.ui.add_sheet("t.css", &sheet);
@@ -34,7 +28,7 @@ fn field(app: &mut App, tag: Tag) -> NodeId {
 
 /// Sends `event` hit tested against the laid-out document.
 fn send(app: &mut App, event: InputEvent) -> bool {
-	handle(app, event, &crate::paint::hits)
+	handle(&mut app.ui, event, &crate::paint::hits)
 }
 
 fn select(anchor: usize, focus: usize) -> InputEvent {

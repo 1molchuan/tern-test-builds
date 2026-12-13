@@ -11,9 +11,17 @@
    (text outputs, JSON values, HTML pre blocks) thickens with the terminal's
    Thicken text (--tv-thicken); prompts, notices and rich HTML prose do not. */
 
-.nbo {
-	--nbo-lh: 18px;
-	--nbo-bg: var(--panel);
+@layer defaults {
+	@scope (.nbo) {
+		:scope {
+			--nbo-lh: 18px;
+			--nbo-bg: var(--panel);
+		}
+	}
+}
+
+@scope (.nbo) {
+:scope {
 	position: relative;
 	display: flex;
 	flex-direction: column;
@@ -587,4 +595,5 @@
 	.nbo-web.dragging &::after {
 		background: rgb(from var(--accent) r g b/55%);
 	}
+}
 }

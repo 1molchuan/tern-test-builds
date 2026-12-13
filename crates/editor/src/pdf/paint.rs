@@ -159,7 +159,7 @@ impl Painted for PdfStagePainted {
 		let hit_color = read_color(hit_tok, "--ed-pdf-hit", Rgba::new(0.96, 0.72, 0.10, 0.34));
 		let cur_color = read_color(cur_tok, "--ed-pdf-hit-cur", Rgba::new(0.98, 0.56, 0.06, 0.56));
 
-		let origin = cx.content.origin();
+		let origin = cx.content.raw().origin();
 		let radii = Radii::all(PAGE_RADIUS);
 		let shadow = Shadow {
 			offset: Vec2::new(0.0, 2.0),
@@ -233,7 +233,7 @@ impl Painted for PdfStagePainted {
 		};
 
 		if let Some((ratio, _, _, t)) = live_xform {
-			let mut layer = Layer::new(cx.content.outset(SHADOW_MARGIN));
+			let mut layer = Layer::new(cx.content.raw().outset(SHADOW_MARGIN));
 			layer.transform = Mat4::from_cols(
 				Vec4::new(ratio, 0.0, 0.0, 0.0),
 				Vec4::new(0.0, ratio, 0.0, 0.0),
@@ -249,7 +249,7 @@ impl Painted for PdfStagePainted {
 			let page = &scene.pages[page_idx];
 			let rect = page.rect.translate(origin.x, origin.y);
 			let cull = rect.outset(SHADOW_MARGIN);
-			if !cx.in_view(to_screen(cull)) {
+			if !cx.in_view(stencil_ui::PxRect::new(to_screen(cull))) {
 				continue;
 			}
 
@@ -282,7 +282,7 @@ impl Painted for PdfStagePainted {
 						continue;
 					}
 					let strip_rect = Rect::new(rect.x, rect.y + y_off, rect.w, strip_h);
-					if !cx.in_view(to_screen(strip_rect)) {
+					if !cx.in_view(stencil_ui::PxRect::new(to_screen(strip_rect))) {
 						continue;
 					}
 
@@ -294,8 +294,8 @@ impl Painted for PdfStagePainted {
 						[strip_rect.right(), strip_rect.bottom()].map(|v| (v * dpr).ceil() / dpr);
 					let strip_clip = Rect::new(0.0, 0.0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
 
-					cx.retained(key, version, strip_rect, |rcx| {
-						let local = page_local.translate(rcx.content.x, rcx.content.y);
+					cx.retained(key, version, stencil_ui::PxRect::new(strip_rect), |rcx| {
+						let local = page_local.translate(rcx.content.raw().x, rcx.content.raw().y);
 						rcx.scene.push_clip(strip_clip, Radii::ZERO);
 						rcx.scene.push_clip(local, radii);
 						if rotation == 0 {

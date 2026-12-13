@@ -111,7 +111,11 @@ pub fn raster_scale(ideal: f32, device: f32, previous: Option<f32>, settled: boo
 	};
 	let clamped = ideal.clamp(device * MIN_FACTOR, device * MAX_FACTOR);
 	if settled {
-		return clamped;
+		// Subpixel matrix noise must not turn a settled raster into a new
+		// glyph/cache key. Preserve its bits when it already fits.
+		return previous
+			.filter(|&p| (p - clamped).abs() <= clamped * 1e-4)
+			.unwrap_or(clamped);
 	}
 	if let Some(p) = previous
 		&& p > 0.0

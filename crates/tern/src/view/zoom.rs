@@ -9,7 +9,7 @@
 //! sheet, and what pops up over them (the palette and pickers, menus, find,
 //! completions, quick look, peek labels, toasts, tooltips). The sheets give
 //! those roots `zoom:var(--tn-zoom)`, that size over [`DEFAULT_FONT`]
-//! ([`sync`]), so a sheet's px read as drawn at the default size. Surfaces
+//! ([`factor`]), so a sheet's px read as drawn at the default size. Surfaces
 //! (`stencil_surface::View`) zoom their regions by the same ratio (their
 //! sheets are drawn for the same default), so equal px read equal in a
 //! surface and in a block beside it; their text in the terminal's face
@@ -24,12 +24,12 @@
 //! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
 //! window px, while a px length written into a zoomed element's style is
 //! multiplied by its zoom: writers read an element's rect in its own px
-//! (`Ui::local_rect`) or convert window px with its zoom (`Ui::zoom_of`:
-//! `Zoom::local`, or [`factor`] where a root is known to carry
-//! `--tn-zoom`), and a sheet's px constant mirrored in code is multiplied by
-//! it (`Zoom::window`; uniform virtual rows take their stride in the sheet's
-//! px: `Ui::set_uniform_items_css`). A frame length the stage must clear is
-//! a window-px variable (`--tn-bar`, layouts.css) rather than a mirror in
+//! (`Document::local_rect`) or convert window px with its zoom
+//! (`Document::zoom_of`: `Zoom::local`, or [`factor`] where a root is known to
+//! carry `--tn-zoom`), and a sheet's px constant mirrored in code is multiplied
+//! by it (`Zoom::window`; uniform virtual rows take their stride in the sheet's
+//! px: `Document::set_uniform_items_css`). A frame length the stage must clear
+//! is a window-px variable (`--tn-bar`, layouts.css) rather than a mirror in
 //! code.
 //!
 //! Two fingers on a touch screen (a trackpad pinch too) scale the grid's font
@@ -39,8 +39,10 @@
 //! [`PAGE_STEPS`] within [`PAGE_RANGE`], kept with the block's page.
 //! Phaseless steps (Ctrl+wheel) are left to the page.
 
+use std::convert::Infallible;
+
 use stencil_code::Mode;
-use stencil_ui::{Event, EventKind, ScrollPhase};
+use stencil_ui::{Document, Event, EventKind, NodeId, RetainedComponent, ScrollPhase};
 
 use super::Tern;
 use crate::{session::Pane, settings::DEFAULT_FONT};
@@ -56,35 +58,51 @@ pub const PAGE_STEPS: f32 = 20.0;
 // `--tn-zoom`: one design size, or a surface outsizes the block beside it.
 const _: () = assert!(stencil_surface::view::DESIGN_FONT == DEFAULT_FONT as f32);
 
-/// A pinch in progress: the font it started from and the scale so far, and
-/// the zoom last synced.
+/// A pinch in progress: the font or page zoom it started from and the scale so
+/// far.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Zoom {
-	/// The `--tn-zoom` [`sync`] last set.
-	synced: f32,
 	/// `(font px at the start, cumulative scale)` while fingers pinch.
-	pinch:  Option<(u16, f32)>,
+	pinch: Option<(u16, f32)>,
 	/// `(browser block, its page zoom at the start, cumulative scale)`
 	/// while fingers pinch its page.
-	page:   Option<(u64, f32, f32)>,
+	page:  Option<(u64, f32, f32)>,
 }
+
+/// Interface zoom scale provided on the document root for [`Zoom`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct UiZoom(pub f32);
 
 /// `--tn-zoom`: the interface's font size over [`DEFAULT_FONT`].
 pub fn factor(app: &Tern) -> f32 {
 	f32::from(app.session.settings.ui_size()) / f32::from(DEFAULT_FONT)
 }
 
-/// Sets `--tn-zoom` on `<html>` (unchanged values restyle nothing). A new
-/// zoom tells the size observers again: the blocks fitting their chrome to
-/// their width read it in the zoomed sheet's px.
-pub fn sync(app: &mut Tern) {
-	let zoom = factor(app);
-	if (zoom - app.zoom.synced).abs() > f32::EPSILON {
-		app.zoom.synced = zoom;
-		app.ui.renotify_sizes();
-	}
+pub(in crate::view) fn install(app: &mut Tern) {
 	let html = app.ui.root();
-	app.ui.style(html).var("--tn-zoom", zoom);
+	app.ui.mount_component::<Zoom>(html, ());
+}
+
+impl RetainedComponent for Zoom {
+	type Action = Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	fn mount(_doc: &mut Document, html: NodeId, (): ()) -> (NodeId, ()) {
+		(html, ())
+	}
+
+	fn patch(_doc: &mut Document, _html: NodeId, _state: &mut (), (): ()) {}
+
+	fn render(doc: &mut Document, html: NodeId, _state: &mut ()) {
+		// Blocks fitting their chrome to their width measure in zoomed CSS px.
+		// A new scale changes that measurement even at the same window width.
+		let zoom = doc.use_context::<UiZoom>(html).map_or(1.0, |z| z.0);
+		doc.memo::<Self, _>(html, zoom, |doc, root| {
+			doc.style(root).var("--tn-zoom", zoom);
+			doc.renotify_sizes();
+		});
+	}
 }
 
 /// The size keys target the topmost active editor, not the pane underneath it.
@@ -97,7 +115,7 @@ fn editor_active(app: &Tern) -> bool {
 			if let Some(file) = pane.file() {
 				return Some(file.mode);
 			}
-			let view = app.stage.explorer(pane.id)?.preview.view.as_ref()?;
+			let view = super::explorer::editor(app, pane.id)?;
 			view.contains_focus(&app.ui).then(|| view.mode())
 		});
 	matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex))
@@ -130,20 +148,26 @@ pub fn step_font(app: &mut Tern, by: Option<i16>) {
 /// Listens for pinches anywhere in the window.
 pub fn mount(app: &mut Tern) {
 	let body = app.ui.body();
-	app.ui.on(body, EventKind::Magnify, magnify);
+	app.ui.on_event(body, EventKind::Magnify, |doc, ev| {
+		// A pinch over a picture in picture resizes it instead.
+		if ev.is_prevented() {
+			return;
+		}
+		let (phase, scale) = (ev.phase, ev.scale);
+		if matches!(phase, ScrollPhase::Began | ScrollPhase::Changed) {
+			ev.prevent();
+		}
+		super::defer(doc, move |app| magnify(app, phase, scale));
+	});
 }
 
 /// One pinch step: the font follows the pinch's total scale, the
 /// interface's by as much.
-fn magnify(app: &mut Tern, ev: &mut Event) {
-	// A pinch over a picture in picture resizes it instead.
-	if ev.is_prevented() {
-		return;
-	}
-	let (font, scale) = match ev.phase {
-		ScrollPhase::Began => (app.session.settings.font_size, ev.scale),
+fn magnify(app: &mut Tern, phase: ScrollPhase, ev_scale: f32) {
+	let (font, scale) = match phase {
+		ScrollPhase::Began => (app.session.settings.font_size, ev_scale),
 		ScrollPhase::Changed => match app.zoom.pinch {
-			Some((font, scale)) => (font, scale * ev.scale),
+			Some((font, scale)) => (font, scale * ev_scale),
 			None => return,
 		},
 		ScrollPhase::Ended | ScrollPhase::Canceled => {
@@ -152,7 +176,6 @@ fn magnify(app: &mut Tern, ev: &mut Event) {
 		},
 		ScrollPhase::None => return,
 	};
-	ev.prevent();
 	app.zoom.pinch = Some((font, scale));
 	let px = sized(font, scale);
 	if px != app.session.settings.font_size {

@@ -38,19 +38,20 @@
 use std::{cmp::Reverse, sync::Arc};
 
 use stencil_code::{Atom, AtomHover, AtomKind, Mode};
-use stencil_editor::Position;
+use stencil_editor::{FileHandle, Position};
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_surface::{Attachment, AttachmentKind, Wave};
 use stencil_textbuf::{ChangeSet, EditKind, Selection, Selections, Transaction};
 use stencil_ui::{
-	Event, EventKind, ImageKey, NodeId, PaintCx, Painted, TimerId, gfx,
-	gfx::{ImageData, ImageFormat},
+	Document, Event, EventKind, ImageKey, NodeId, PaintCx, Painted, RetainedComponent, Tag, TimerId,
+	gfx::{self, ImageData, ImageFormat},
+	top_layer::{InputTrap, LayerTier},
 	ui,
 };
 
-use super::super::{Tern, woken::Source};
+use super::super::{Tern, services::Capability};
 
 /// How long the pointer rests on a pill before its peek shows (ms).
 const PEEK_MS: f64 = 350.0;
@@ -71,40 +72,179 @@ pub(super) struct Attach {
 	list:     Vec<Attachment>,
 	/// The live surface's frame they were read at.
 	seq:      Option<u64>,
-	/// The foot (`.tn-gl-foot`), `.has-strip` while a card shows.
-	foot:     NodeId,
 	/// The strip (`.tn-draft-strip`).
 	strip:    NodeId,
-	/// Its cards, in the list's order.
-	cards:    Vec<Card>,
 	/// Labels [`Attach::unfold`] replaced with their pasted text: their
 	/// cards hide while the label is gone.
 	expanded: HashSet<String>,
 	/// Decoded pictures by blob id.
 	thumbs:   HashMap<String, Thumb>,
+	/// Dropping the draft disconnects in-flight results, even if a new draft
+	/// happens to use the same blob id.
+	decoder:  Option<(flume::Sender<Decoded>, flume::Receiver<Decoded>)>,
 	/// The peek.
 	peek:     Peek,
 	/// A paste or drop the program has yet to take.
 	watch:    Option<Watch>,
 }
 
-/// One strip card.
-struct Card {
-	/// Its attachment's label.
-	label: String,
-	/// Its `.tn-draft-att`.
-	root:  NodeId,
-	/// Its main button, titled by what a click does.
-	main:  NodeId,
-	/// Whether it shows as gone (its label out of the text).
-	gone:  bool,
+/// Visual content shown inside a strip card or peek tooltip.
+#[derive(Clone, PartialEq)]
+enum CardVisual {
+	Wave(Vec<u8>),
+	Pic(Pic),
+	Lines(String),
+	None,
+}
+
+/// Domain inputs for one strip card (`DraftCard`).
+#[derive(Clone, PartialEq)]
+struct CardProps {
+	label:   String,
+	caption: Option<String>,
+	visual:  CardVisual,
+	gone:    bool,
+	off:     bool,
+}
+
+impl CardVisual {
+	fn paint(&self, doc: &mut Document, node: NodeId) {
+		match self {
+			Self::Wave(peaks) => doc.set_painted(node, Wave::from_u8_peaks(peaks)),
+			Self::Pic(pic) => doc.set_painted(node, *pic),
+			Self::Lines(_) | Self::None => doc.clear_painted(node),
+		}
+	}
+}
+
+/// Actions emitted by strip cards and scoped timers on the strip node.
+#[derive(Clone)]
+enum AttachAction {
+	Pick(String),
+	ShowPeek { label: String, rect: gfx::Rect },
+	Expired,
+}
+
+/// Retained strip card for one attachment chip.
+struct DraftCard;
+
+impl RetainedComponent for DraftCard {
+	type Action = AttachAction;
+	type Props<'a> = CardProps;
+	type State = CardProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: CardProps) -> (NodeId, CardProps) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut CardProps, props: CardProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, props: &mut CardProps) {
+		let title = if props.gone {
+			tr!("blocks.draft.label_is_not_in_the_text_it_is_dropped", label = &props.label)
+		} else {
+			tr!("blocks.draft.select_label_in_the_text", label = &props.label)
+		};
+		let pic_class = match &props.visual {
+			CardVisual::Wave(_) => "tn-draft-att-pic wave",
+			CardVisual::Pic(_) => "tn-draft-att-pic has-pic",
+			CardVisual::Lines(_) => "tn-draft-att-pic lines",
+			CardVisual::None => "tn-draft-att-pic none",
+		};
+		let pic_text = match &props.visual {
+			CardVisual::Lines(lines) => Some(lines.as_str()),
+			_ => None,
+		};
+		let mut pic_node = NodeId::default();
+		ui!(patch doc, root =>
+			<div class="tn-draft-att" class:off={props.off} class:gone={props.gone} role="listitem">
+				<button class="tn-draft-att-main" title={title}
+					on:click={AttachAction::Pick(props.label.clone())}>
+					<span ref={&mut pic_node} class={pic_class} aria-hidden="true">{pic_text}</span>
+					<span class="tn-draft-att-text">
+						<span class="tn-draft-att-label">{props.label.as_str()}</span>
+						if let Some(caption) = &props.caption {
+							<span class="tn-draft-att-cap">{caption.as_str()}</span>
+						}
+					</span>
+				</button>
+			</div>
+		);
+		props.visual.paint(doc, pic_node);
+	}
+}
+
+/// Domain inputs for the pill peek tooltip (`PeekCard`).
+#[derive(Clone, PartialEq)]
+struct PeekProps {
+	label:   String,
+	caption: Option<String>,
+	visual:  CardVisual,
+	style:   String,
+}
+
+/// Retained peek popover for a hovered attachment pill.
+struct PeekCard;
+
+impl RetainedComponent for PeekCard {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PeekProps;
+	type State = PeekProps;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-draft-peek", &super::DRAFT));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: PeekProps) -> (NodeId, PeekProps) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut PeekProps, props: PeekProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, props: &mut PeekProps) {
+		let pic_class = match &props.visual {
+			CardVisual::Wave(_) => "tn-draft-peek-pic wave",
+			CardVisual::Pic(_) => "tn-draft-peek-pic has-pic",
+			CardVisual::Lines(_) => "tn-draft-peek-pic lines",
+			CardVisual::None => "tn-draft-peek-pic none",
+		};
+		let pic_text = match &props.visual {
+			CardVisual::Lines(lines) => Some(lines.as_str()),
+			_ => None,
+		};
+		let pic_style = match &props.visual {
+			CardVisual::Pic(pic) if pic.w > 0.0 && pic.h > 0.0 => {
+				let s = (PEEK_BOX.0 / pic.w).min(PEEK_BOX.1 / pic.h).min(1.0);
+				format!("width:{:.1}px;height:{:.1}px", pic.w * s, pic.h * s)
+			},
+			_ => String::new(),
+		};
+		let mut pic_node = NodeId::default();
+		ui!(patch doc, root =>
+			<div class="tn-draft-peek" role="tooltip" style={props.style.as_str()}>
+				<span ref={&mut pic_node} class={pic_class} style={pic_style.as_str()} role="img"
+					aria-label={props.label.as_str()}>{pic_text}</span>
+				if let Some(caption) = &props.caption {
+					<span class="tn-draft-peek-cap">{caption.as_str()}</span>
+				}
+			</div>
+		);
+		props.visual.paint(doc, pic_node);
+	}
 }
 
 /// A blob's picture.
 enum Thumb {
-	/// Decoding; these nodes paint it once it lands.
-	Loading(Vec<NodeId>),
-	/// Uploaded.
+	/// Decoding in flight.
+	Loading,
+	/// Uploaded, owned by `strip`.
 	Ready(Pic),
 	/// No such blob, or no picture.
 	Missing,
@@ -119,8 +259,6 @@ struct Peek {
 	timer: Option<TimerId>,
 	/// Its popover.
 	node:  Option<NodeId>,
-	/// Its picture element, sized once the picture lands.
-	pic:   Option<NodeId>,
 }
 
 /// A paste or drop handed to the program.
@@ -144,12 +282,8 @@ struct Raster {
 	pixels: Vec<u8>,
 }
 
-/// The decoders' channel, made at the first decode.
-#[derive(Default)]
-pub struct Decoder(Option<(flume::Sender<Decoded>, flume::Receiver<Decoded>)>);
-
 /// An uploaded picture painted contained in its element, centered.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Pic {
 	/// The image.
 	key: ImageKey,
@@ -164,7 +298,7 @@ impl Painted for Pic {
 		let Some(image) = cx.image(self.key) else {
 			return;
 		};
-		let r = cx.content;
+		let r = cx.content.raw();
 		if self.w <= 0.0 || self.h <= 0.0 || r.w <= 0.0 || r.h <= 0.0 {
 			return;
 		}
@@ -177,17 +311,15 @@ impl Painted for Pic {
 }
 
 impl Attach {
-	/// The attachments `list` of an editor whose foot is `foot` and strip
-	/// `strip`, before [`start`] shows them.
-	pub(super) fn new(foot: NodeId, strip: NodeId, list: Vec<Attachment>) -> Self {
+	/// The attachments `list` before [`start`] shows them.
+	pub(super) fn new(strip: NodeId, list: Vec<Attachment>) -> Self {
 		Self {
 			list,
 			seq: None,
-			foot,
 			strip,
-			cards: Vec::new(),
 			expanded: HashSet::default(),
 			thumbs: HashMap::default(),
+			decoder: None,
 			peek: Peek::default(),
 			watch: None,
 		}
@@ -227,12 +359,13 @@ impl Attach {
 /// What the control protocol's `state` says of the attachments: each card's
 /// label, kind, whether it is gone from the text and whether it shows, and
 /// the label whose peek shows.
-pub(super) fn state(ui: &stencil_ui::Ui<Tern>, att: &Attach) -> serde_json::Value {
+pub(super) fn state(att: &Attach, text: &str) -> serde_json::Value {
 	let cards: Vec<serde_json::Value> = att
 		.list
 		.iter()
-		.zip(&att.cards)
-		.map(|(a, card)| {
+		.map(|a| {
+			let gone = !text.contains(&a.label);
+			let off = gone && att.expanded.contains(&a.label);
 			serde_json::json!({
 				"label": a.label,
 				"kind": match a.kind {
@@ -241,8 +374,8 @@ pub(super) fn state(ui: &stencil_ui::Ui<Tern>, att: &Attach) -> serde_json::Valu
 					AttachmentKind::Audio => "audio",
 					AttachmentKind::Text => "text",
 				},
-				"gone": card.gone,
-				"shown": !ui.has_class(card.root, "off"),
+				"gone": gone,
+				"shown": !off,
 			})
 		})
 		.collect();
@@ -263,26 +396,40 @@ const fn atom_kind(kind: AttachmentKind) -> AtomKind {
 /// Shows the just opened editor's attachments: pills, strip, its drops.
 pub(super) fn start(app: &mut Tern, root: NodeId) {
 	let ui = &mut app.ui;
-	ui.on(root, EventKind::DragEnter, |app: &mut Tern, ev: &mut Event| drag_over(app, ev));
-	ui.on(root, EventKind::DragOver, |app: &mut Tern, ev: &mut Event| drag_over(app, ev));
-	ui.on(root, EventKind::Drop, |app: &mut Tern, ev: &mut Event| dropped(app, ev));
-	if let Some(open) = app.draft.open.as_mut() {
+	ui.on(root, EventKind::DragEnter, |_doc, ev| drag_over(ev));
+	ui.on(root, EventKind::DragOver, |_doc, ev| drag_over(ev));
+	ui.on(root, EventKind::Drop, |doc, ev| dropped(doc, ev));
+	let pane_and_strip = app.draft.open.as_mut().map(|open| {
 		open.att.seq = seq(app.session.pane(open.pane));
+		open.att.strip
+	});
+	if let Some(strip) = pane_and_strip {
+		ui.on_action::<AttachAction>(strip, move |doc, action| {
+			let action = action.clone();
+			super::super::defer(doc, move |app| {
+				if app.draft.open.as_ref().is_none_or(|o| o.att.strip != strip) {
+					return;
+				}
+				match action {
+					AttachAction::Pick(label) => pick(app, &label),
+					AttachAction::ShowPeek { label, rect } => show_peek(app, &label, rect),
+					AttachAction::Expired => expired(app),
+				}
+			});
+			true
+		});
 	}
 	relist(app);
 }
 
-/// The open editor is closing: its timers stop, its peek and pictures go.
-pub(super) fn close(ui: &mut stencil_ui::Ui<Tern>, att: &mut Attach) {
-	hide_peek(ui, &mut att.peek);
+/// The open editor is closing: its timers stop and its peek goes.
+/// Images owned by `att.strip` via `add_image_for` release with `open.root`.
+pub(super) fn close(ui: &mut stencil_ui::Document, att: &mut Attach) {
+	hide_peek(ui, att.strip, &mut att.peek);
 	if let Some(watch) = att.watch.take() {
-		ui.cancel_timer(watch.timer);
+		ui.cancel_timer_for(att.strip, watch.timer);
 	}
-	for (_, thumb) in att.thumbs.drain() {
-		if let Thumb::Ready(pic) = thumb {
-			ui.remove_image(pic.key);
-		}
-	}
+	att.thumbs.clear();
 }
 
 /// The live surface's last frame in pane `pane`, if it shows one.
@@ -321,7 +468,7 @@ pub(super) fn sync(app: &mut Tern) {
 		&& let Some(composer) = open.composer.as_mut()
 		&& let Some(watch) = open.att.watch.take_if(|w| w.before != text)
 	{
-		app.ui.cancel_timer(watch.timer);
+		app.ui.cancel_timer_for(open.att.strip, watch.timer);
 		landed = Some(inserted(&watch.before, &text).to_owned());
 		// The composer holds what it inserted too, wherever its caret was:
 		// the close puts the draft back whatever it holds then.
@@ -375,65 +522,75 @@ fn inserted<'a>(before: &str, now: &'a str) -> &'a str {
 	&is[..is.len() - end]
 }
 
+/// Resolves the visual representation for attachment `a` from cached thumbs.
+fn card_visual(thumbs: &HashMap<String, Thumb>, a: &Attachment) -> CardVisual {
+	match (a.kind, &a.blob, &a.preview) {
+		(AttachmentKind::Audio, ..) => CardVisual::Wave(a.peaks.clone()),
+		(_, Some(blob), _) => match thumbs.get(blob) {
+			Some(Thumb::Ready(pic)) => CardVisual::Pic(*pic),
+			_ => CardVisual::None,
+		},
+		(_, None, Some(lines)) => CardVisual::Lines(lines.clone()),
+		(_, None, None) => CardVisual::None,
+	}
+}
+
+/// Patches the retained strip cards in `open.att.strip`.
+fn sync_strip(ui: &mut stencil_ui::Document, open: &super::Open) {
+	let att = &open.att;
+	let text = (!att.list.is_empty()).then(|| open.doc.borrow().text.to_string());
+	let mut shown = false;
+	let cards = att.list.iter().map(|a| {
+		let gone = !text.as_deref().is_some_and(|text| text.contains(&a.label));
+		let off = gone && att.expanded.contains(&a.label);
+		shown |= !off;
+		CardProps {
+			label: a.label.clone(),
+			caption: a.caption.clone(),
+			visual: card_visual(&att.thumbs, a),
+			gone,
+			off,
+		}
+	});
+	ui!(patch ui, att.strip =>
+		<div class="tn-draft-strip" role="list" aria-label={tr!("stage.draft.attachments")}>
+			for card in cards, key = card.label.clone() {
+				<DraftCard props={card}/>
+			}
+		</div>
+	);
+	if let Some(foot) = ui.parent(att.strip) {
+		ui.toggle_class(foot, "has-strip", shown);
+	}
+}
+
 /// Sets the pills and builds the strip from the attachments list.
 fn relist(app: &mut Tern) {
-	let Tern { ui, draft, .. } = app;
-	let Some(open) = draft.open.as_mut() else {
-		return;
+	let blobs: Vec<String> = {
+		let Tern { ui, draft, .. } = app;
+		let Some(open) = draft.open.as_mut() else {
+			return;
+		};
+		let atoms = open
+			.att
+			.list
+			.iter()
+			.map(|a| Atom { label: a.label.clone(), kind: atom_kind(a.kind) })
+			.collect();
+		let doc = open.doc.borrow();
+		open
+			.view
+			.with_view(ui, |ui, v| v.set_atoms(ui, Some(&doc), atoms));
+		drop(doc);
+		open
+			.att
+			.list
+			.iter()
+			.filter_map(|a| a.blob.clone())
+			.collect()
 	};
-	let atoms = open
-		.att
-		.list
-		.iter()
-		.map(|a| Atom { label: a.label.clone(), kind: atom_kind(a.kind) })
-		.collect();
-	open.view.set_atoms(ui, Some(&open.doc), atoms);
-	for card in open.att.cards.drain(..) {
-		if ui.contains(card.root) {
-			ui.remove(card.root);
-		}
-	}
-	let strip = open.att.strip;
-	let mut pics = Vec::new();
-	for a in &open.att.list {
-		let label = a.label.clone();
-		let r = ui!(ui, strip =>
-			<div class="tn-draft-att" role="listitem">
-				<button ref=main class="tn-draft-att-main"
-					on:click={move |app: &mut Tern, _: &mut Event| pick(app, &label)}>
-					<span ref=pic class="tn-draft-att-pic" aria-hidden="true"/>
-					<span class="tn-draft-att-text">
-						<span class="tn-draft-att-label">{a.label.as_str()}</span>
-						<span ref=cap class="tn-draft-att-cap"/>
-					</span>
-				</button>
-			</div>
-		);
-		match (a.kind, &a.blob, &a.preview) {
-			(AttachmentKind::Audio, ..) => {
-				ui.add_class(r.pic, "wave");
-				ui.set_painted(r.pic, Wave::from_u8_peaks(&a.peaks));
-			},
-			(_, Some(blob), _) => pics.push((blob.clone(), r.pic)),
-			(_, None, Some(lines)) => {
-				ui.add_class(r.pic, "lines");
-				ui.set_text(r.pic, lines);
-			},
-			(_, None, None) => ui.add_class(r.pic, "none"),
-		}
-		match &a.caption {
-			Some(caption) => ui.set_text(r.cap, caption),
-			None => ui.remove(r.cap),
-		}
-		open.att.cards.push(Card {
-			label: a.label.clone(),
-			root:  r.root,
-			main:  r.main,
-			gone:  true,
-		});
-	}
-	for (blob, node) in pics {
-		paint(app, &blob, node);
+	for blob in blobs {
+		ensure_thumb(app, &blob);
 	}
 	marks(app);
 }
@@ -443,7 +600,7 @@ fn relist(app: &mut Tern) {
 pub(super) fn edited(app: &mut Tern) {
 	let Tern { ui, draft, .. } = app;
 	if let Some(open) = draft.open.as_mut() {
-		hide_peek(ui, &mut open.att.peek);
+		hide_peek(ui, open.att.strip, &mut open.att.peek);
 	}
 	marks(app);
 }
@@ -455,26 +612,7 @@ fn marks(app: &mut Tern) {
 	let Some(open) = draft.open.as_mut() else {
 		return;
 	};
-	let text = open.doc.text.to_string();
-	let mut shown = false;
-	for card in &mut open.att.cards {
-		let gone = !text.contains(&card.label);
-		let off = gone && open.att.expanded.contains(&card.label);
-		ui.toggle_class(card.root, "off", off);
-		shown |= !off;
-		if gone == card.gone {
-			continue;
-		}
-		card.gone = gone;
-		ui.toggle_class(card.root, "gone", gone);
-		let title = if gone {
-			tr!("blocks.draft.label_is_not_in_the_text_it_is_dropped", label = &card.label)
-		} else {
-			tr!("blocks.draft.select_label_in_the_text", label = &card.label)
-		};
-		ui.set_attr(card.main, "title", title);
-	}
-	ui.toggle_class(open.att.foot, "has-strip", shown);
+	sync_strip(ui, open);
 }
 
 /// A card's click: selects its label in the text and scrolls to it, or
@@ -485,10 +623,12 @@ fn pick(app: &mut Tern, label: &str) {
 		let Some(open) = draft.open.as_mut() else {
 			return;
 		};
-		let text = open.doc.text.to_string();
+		let doc = open.doc.borrow();
+		let text = doc.text.to_string();
 		let caret = open
 			.view
-			.position(ui, &open.doc)
+			.with_view(ui, |ui, v| v.position(ui, &doc))
+			.flatten()
 			.map_or(0, |p| p.selection.head.min(text.len()));
 		let at = text
 			.get(caret..)
@@ -497,7 +637,7 @@ fn pick(app: &mut Tern, label: &str) {
 			.or_else(|| text.find(label));
 		at.map(|at| {
 			let sel = Selection::new(at, at + label.len());
-			select(ui, open, sel);
+			select(ui, open.view, &doc, sel);
 		})
 	};
 	if place.is_none() {
@@ -507,19 +647,26 @@ fn pick(app: &mut Tern, label: &str) {
 }
 
 /// Selects `sel` in the open editor, scrolled to, the keys its.
-fn select(ui: &mut stencil_ui::Ui<Tern>, open: &mut super::Open, sel: Selection) {
-	if matches!(open.view.mode(), Mode::Source | Mode::Text)
-		&& let Some(code) = open.view.code_mut()
-	{
-		code.set_selections(ui, &open.doc, Selections::single(sel));
-		code.reveal(ui, &open.doc, sel.anchor, true);
-	} else {
-		let y = open.view.position(ui, &open.doc).map_or(0.0, |p| p.y);
-		open
-			.view
-			.restore(ui, Some(&open.doc), Position { selection: sel, top: sel.anchor, y });
-	}
-	open.view.focus(ui);
+fn select(
+	ui: &mut stencil_ui::Document,
+	view: FileHandle,
+	doc: &stencil_code::Document,
+	sel: Selection,
+) {
+	view.with_view(ui, |ui, v| {
+		if matches!(v.mode(), Mode::Source | Mode::Text)
+			&& let Some(code) = v.code()
+		{
+			code.with_view(ui, |ui, code| {
+				code.set_selections(ui, doc, Selections::single(sel));
+				code.reveal(ui, doc, sel.anchor, true);
+			});
+		} else {
+			let y = v.position(ui, doc).map_or(0.0, |p| p.y);
+			v.restore(ui, Some(doc), Position { selection: sel, top: sel.anchor, y });
+		}
+		v.focus(ui);
+	});
 }
 
 /// Inserts `text` at the caret (over the selection) as one undo step, a
@@ -530,10 +677,12 @@ fn insert(app: &mut Tern, text: &str, kind: EditKind) {
 		let Some(open) = draft.open.as_mut() else {
 			return;
 		};
-		let all = open.doc.text.to_string();
+		let doc = open.doc.borrow();
+		let all = doc.text.to_string();
 		let sel = open
 			.view
-			.position(ui, &open.doc)
+			.with_view(ui, |ui, v| v.position(ui, &doc))
+			.flatten()
 			.map_or_else(|| Selection::caret(all.len()), |p| p.selection);
 		let (from, to) =
 			(sel.anchor.min(sel.head).min(all.len()), sel.anchor.max(sel.head).min(all.len()));
@@ -562,7 +711,13 @@ fn apply(app: &mut Tern, changes: ChangeSet, after: Selection, kind: EditKind) {
 		let Some(open) = draft.open.as_mut() else {
 			return;
 		};
-		let pos = open.view.position(ui, &open.doc);
+		let pos = {
+			let doc = open.doc.borrow();
+			open
+				.view
+				.with_view(ui, |ui, v| v.position(ui, &doc))
+				.flatten()
+		};
 		let before = pos.map_or_else(|| Selection::caret(0), |p| p.selection);
 		let tx = Transaction {
 			changes,
@@ -571,44 +726,34 @@ fn apply(app: &mut Tern, changes: ChangeSet, after: Selection, kind: EditKind) {
 			kind,
 			at_ms: ui.now,
 		};
-		if matches!(open.view.mode(), Mode::Source | Mode::Text)
-			&& let Some(code) = open.view.code_mut()
-		{
-			code.apply(ui, &mut open.doc, &tx);
-		} else {
-			open.doc.apply(&tx);
-			let y = pos.map_or(0.0, |p| p.y);
-			open
-				.view
-				.restore(ui, Some(&open.doc), Position { selection: after, top: after.head, y });
-		}
-		open.view.focus(ui);
+		let mut doc = open.doc.borrow_mut();
+		open.view.with_view(ui, |ui, v| {
+			if matches!(v.mode(), Mode::Source | Mode::Text)
+				&& let Some(code) = v.code()
+			{
+				code.with_view(ui, |ui, code| code.apply(ui, &mut doc, &tx));
+			} else {
+				doc.apply(&tx);
+				let y = pos.map_or(0.0, |p| p.y);
+				v.restore(ui, Some(&doc), Position { selection: after, top: after.head, y });
+			}
+			v.focus(ui);
+		});
 	}
 	super::edited(app);
 }
 
 // ------------------------------------------------------------ pictures
 
-/// Paints blob `blob`'s picture in `node` (`.has-pic`) now when decoded,
-/// else once it is (decoding it the first time).
-fn paint(app: &mut Tern, blob: &str, node: NodeId) {
-	let wake = app.source_wake(Source::Drafts);
-	let Tern { ui, draft, session, .. } = app;
+/// Ensures blob `blob`'s picture is decoded or queued for decoding.
+fn ensure_thumb(app: &mut Tern, blob: &str) {
+	let wake = app.service_wake(Capability::Draft);
+	let Tern { draft, session, .. } = app;
 	let Some(open) = draft.open.as_mut() else {
 		return;
 	};
-	match open.att.thumbs.get_mut(blob) {
-		Some(Thumb::Ready(pic)) => {
-			ui.set_painted(node, *pic);
-			ui.add_class(node, "has-pic");
-			return;
-		},
-		Some(Thumb::Loading(nodes)) => {
-			nodes.push(node);
-			return;
-		},
-		Some(Thumb::Missing) => return,
-		None => {},
+	if open.att.thumbs.contains_key(blob) {
+		return;
 	}
 	let bytes = session
 		.pane(open.pane)
@@ -623,11 +768,8 @@ fn paint(app: &mut Tern, blob: &str, node: NodeId) {
 		open.att.thumbs.insert(blob.to_owned(), Thumb::Missing);
 		return;
 	};
-	open
-		.att
-		.thumbs
-		.insert(blob.to_owned(), Thumb::Loading(vec![node]));
-	let (tx, _) = draft.decoder.0.get_or_insert_with(flume::unbounded);
+	open.att.thumbs.insert(blob.to_owned(), Thumb::Loading);
+	let (tx, _) = open.att.decoder.get_or_insert_with(flume::unbounded);
 	let (tx, id) = (tx.clone(), blob.to_owned());
 	let job = move || {
 		let _span = tracing::debug_span!("draft_thumb").entered();
@@ -661,29 +803,26 @@ fn decode(bytes: &Arc<[u8]>) -> Option<Raster> {
 	})
 }
 
-/// Takes in decoded pictures: uploads them and paints the cards and the
-/// peek waiting on them.
-pub fn poll(app: &mut Tern) {
+/// Takes in decoded pictures: uploads them and re-patches the strip and
+/// any open peek waiting on them.
+pub(super) fn poll(app: &mut Tern) {
 	let Tern { ui, draft, .. } = app;
-	let Some((_, rx)) = draft.decoder.0.as_ref() else {
-		return;
-	};
-	let landed: Vec<Decoded> = rx.try_iter().collect();
-	if landed.is_empty() {
-		return;
-	}
 	let Some(open) = draft.open.as_mut() else {
 		return;
 	};
-	for (blob, raster) in landed {
-		let Some(Thumb::Loading(nodes)) = open.att.thumbs.remove(&blob) else {
+	let Some((_, rx)) = open.att.decoder.as_ref() else {
+		return;
+	};
+	let mut any_ready = false;
+	for (blob, raster) in rx.try_iter() {
+		if !matches!(open.att.thumbs.get(&blob), Some(Thumb::Loading)) {
 			continue;
-		};
+		}
 		let Some(raster) = raster else {
 			open.att.thumbs.insert(blob, Thumb::Missing);
 			continue;
 		};
-		let key = ui.add_image(ImageData {
+		let key = ui.add_image_for(open.att.strip, ImageData {
 			width:  raster.w,
 			height: raster.h,
 			format: ImageFormat::Rgba8Premul,
@@ -691,54 +830,63 @@ pub fn poll(app: &mut Tern) {
 		});
 		#[expect(clippy::cast_precision_loss, reason = "a picture's side, well under 2^24")]
 		let pic = Pic { key, w: raster.w as f32, h: raster.h as f32 };
-		for node in nodes {
-			ui.set_painted(node, pic);
-			ui.add_class(node, "has-pic");
-			if open.att.peek.pic == Some(node) {
-				size_peek(ui, node, pic);
-			}
+		open.att.thumbs.insert(blob.clone(), Thumb::Ready(pic));
+		any_ready = true;
+		if let Some(node) = open.att.peek.node
+			&& let Some(label) = open.att.peek.label.as_deref()
+			&& let Some(a) = open.att.list.iter().find(|a| a.label == label)
+			&& a.blob.as_deref() == Some(blob.as_str())
+		{
+			ui.update_component::<PeekCard, _>(node, |_, props| {
+				props.visual = card_visual(&open.att.thumbs, a);
+			});
 		}
-		open.att.thumbs.insert(blob, Thumb::Ready(pic));
 	}
-	app.render();
+	if any_ready {
+		sync_strip(ui, open);
+		app.render();
+	}
 }
 
 // ------------------------------------------------------------ peek
 
 /// The pointer moved onto a pill (`Some`) or off it: a rest shows its peek,
 /// leaving hides it.
-pub fn atom_hover(app: &mut Tern, hover: Option<AtomHover>) {
+pub(super) fn atom_hover(app: &mut Tern, hover: Option<AtomHover>) {
 	let Tern { ui, draft, .. } = app;
 	let Some(open) = draft.open.as_mut() else {
 		return;
 	};
+	let strip = open.att.strip;
 	let peek = &mut open.att.peek;
 	if let Some(h) = &hover
 		&& peek.label.as_deref() == Some(h.label.as_str())
 	{
 		return;
 	}
-	hide_peek(ui, peek);
+	hide_peek(ui, strip, peek);
 	let Some(AtomHover { label, rect, .. }) = hover else {
 		app.render();
 		return;
 	};
 	peek.label = Some(label.clone());
-	peek.timer = Some(ui.after(PEEK_MS, move |app: &mut Tern| show_peek(app, &label, rect)));
+	peek.timer = Some(ui.after_for(strip, PEEK_MS, move |doc| {
+		doc.emit(strip, AttachAction::ShowPeek { label, rect });
+	}));
 }
 
 /// Hides the peek and stops its rest.
-fn hide_peek(ui: &mut stencil_ui::Ui<Tern>, peek: &mut Peek) {
+fn hide_peek(ui: &mut stencil_ui::Document, strip: NodeId, peek: &mut Peek) {
 	if let Some(timer) = peek.timer.take() {
-		ui.cancel_timer(timer);
+		ui.cancel_timer_for(strip, timer);
 	}
 	if let Some(node) = peek.node.take()
 		&& ui.contains(node)
 	{
+		ui.hide_top_layer(node);
 		ui.remove(node);
 	}
 	peek.label = None;
-	peek.pic = None;
 }
 
 /// Shows pill `label`'s peek by its box `rect` (viewport): above it where
@@ -750,64 +898,35 @@ fn show_peek(app: &mut Tern, label: &str, rect: gfx::Rect) {
 		let Some(open) = draft.open.as_mut() else {
 			return;
 		};
+		if open.att.peek.label.as_deref() != Some(label) {
+			return;
+		}
 		open.att.peek.timer = None;
-		let Some(a) = open.att.list.iter().find(|a| a.label == label).cloned() else {
+		let Some(a) = open.att.list.iter().find(|a| a.label == label) else {
 			return;
 		};
-		let s = ui.rect(stage);
-		let name = a.label.clone();
-		let r = ui!(ui, stage =>
-			<div class="tn-draft-peek" role="tooltip">
-				<span ref=pic class="tn-draft-peek-pic" role="img" aria-label={name}/>
-				<span ref=cap class="tn-draft-peek-cap"/>
-			</div>
-		);
+		let s = ui.rect(stage).raw();
 		let left = (rect.x - s.x).clamp(8.0, (s.w - PEEK_BOX.0 - 8.0).max(8.0));
 		let style = if rect.y - s.y > PEEK_BOX.1 + 40.0 {
 			format!("left:{left:.1}px;bottom:{:.1}px", s.y + s.h - rect.y + 6.0)
 		} else {
 			format!("left:{left:.1}px;top:{:.1}px", rect.y + rect.h - s.y + 6.0)
 		};
-		ui.set_style(r.root, style);
-		match (a.kind, &a.blob, &a.preview) {
-			(AttachmentKind::Audio, ..) => {
-				ui.add_class(r.pic, "wave");
-				ui.set_painted(r.pic, Wave::from_u8_peaks(&a.peaks));
-			},
-			(_, Some(_), _) => {},
-			(_, None, Some(lines)) => {
-				ui.add_class(r.pic, "lines");
-				ui.set_text(r.pic, lines);
-			},
-			(_, None, None) => ui.add_class(r.pic, "none"),
-		}
-		match &a.caption {
-			Some(caption) => ui.set_text(r.cap, caption),
-			None => ui.remove(r.cap),
-		}
-		open.att.peek.node = Some(r.root);
-		a.blob.map(|blob| (blob, r.pic))
+		let props = PeekProps {
+			label: a.label.clone(),
+			caption: a.caption.clone(),
+			visual: card_visual(&open.att.thumbs, a),
+			style,
+		};
+		let node = ui.mount_component::<PeekCard>(stage, props);
+		ui.show_top_layer(node, LayerTier::Tooltip, InputTrap::None);
+		open.att.peek.node = Some(node);
+		a.blob.clone()
 	};
-	if let Some((blob, node)) = blob {
-		if let Some(open) = app.draft.open.as_mut() {
-			open.att.peek.pic = Some(node);
-		}
-		paint(app, &blob, node);
-		let Tern { ui, draft, .. } = app;
-		if let Some(Thumb::Ready(pic)) = draft.open.as_ref().and_then(|o| o.att.thumbs.get(&blob)) {
-			size_peek(ui, node, *pic);
-		}
+	if let Some(blob) = blob {
+		ensure_thumb(app, &blob);
 	}
 	app.render();
-}
-
-/// Sizes the peek's picture element to `pic` fitted in [`PEEK_BOX`].
-fn size_peek(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, pic: Pic) {
-	if pic.w <= 0.0 || pic.h <= 0.0 {
-		return;
-	}
-	let s = (PEEK_BOX.0 / pic.w).min(PEEK_BOX.1 / pic.h).min(1.0);
-	ui.set_style(node, format!("width:{:.1}px;height:{:.1}px", pic.w * s, pic.h * s));
 }
 
 // ------------------------------------------------------------ paste, drop
@@ -832,8 +951,8 @@ pub fn paste(app: &mut Tern, data: stencil_window::ClipboardData) -> bool {
 
 /// A drag over the editor: files (or pictures by their bytes) are its to
 /// attach.
-fn drag_over(app: &Tern, ev: &mut Event) {
-	if app.draft.open.is_none() || ev.kinds.files == 0 {
+fn drag_over(ev: &mut Event) {
+	if ev.kinds.files == 0 {
 		return;
 	}
 	ev.stop();
@@ -843,10 +962,7 @@ fn drag_over(app: &Tern, ev: &mut Event) {
 /// Files or pictures dropped on the editor: the files go to the program
 /// as a drop on its pane hands them over, pictures by their bytes as a
 /// pasted image; the editor watches for what it inserts.
-fn dropped(app: &mut Tern, ev: &mut Event) {
-	let Some(pane) = app.draft.open.as_ref().map(|o| o.pane) else {
-		return;
-	};
+fn dropped(doc: &mut stencil_ui::Document, ev: &mut Event) {
 	let Some(data) = ev.data.as_ref() else {
 		return;
 	};
@@ -864,14 +980,29 @@ fn dropped(app: &mut Tern, ev: &mut Event) {
 	}
 	ev.stop();
 	ev.prevent();
+	let root = ev.current;
+	super::super::defer(doc, move |app| {
+		if app.draft.open.as_ref().is_some_and(|o| o.root == root) {
+			dropped_files(app, files, pictures);
+		}
+	});
+}
+
+/// Delivers files or pictures dropped on the open draft editor to its pane.
+fn dropped_files(
+	app: &mut Tern,
+	#[allow(unused_variables)] files: Vec<std::path::PathBuf>,
+	pictures: Vec<(String, Vec<u8>)>,
+) {
+	let Some(pane) = app.draft.open.as_ref().map(|o| o.pane) else {
+		return;
+	};
 	watch(app);
 	// A browser's dropped files have no path; only their pictures attach.
 	#[cfg(native)]
 	if !files.is_empty() {
 		super::super::window::paste_files(app, pane, files);
 	}
-	#[cfg(not(native))]
-	drop(files);
 	for picture in pictures {
 		app.paste_into(pane, "", vec![picture]);
 	}
@@ -896,14 +1027,17 @@ fn watch(app: &mut Tern) {
 	let Some(composer) = open.composer.as_ref() else {
 		return;
 	};
+	let strip = open.att.strip;
 	let before = match open.att.watch.take() {
 		Some(w) => {
-			ui.cancel_timer(w.timer);
+			ui.cancel_timer_for(strip, w.timer);
 			w.before
 		},
 		None => before.unwrap_or_else(|| composer.was.0.clone()),
 	};
-	let timer = ui.after(WATCH_MS, expired);
+	let timer = ui.after_for(strip, WATCH_MS, move |doc| {
+		doc.emit(strip, AttachAction::Expired);
+	});
 	open.att.watch = Some(Watch { before, timer });
 }
 

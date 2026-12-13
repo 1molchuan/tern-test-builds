@@ -20,7 +20,7 @@ pub fn cases() -> Vec<Case> {
 
 /// Eight stacked full-window layers, each dissolved, so the pass dominates.
 fn dissolved(progress: f32) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(0.0, 0.0, 1280.0, 800.0);
 	for i in 0..8u8 {
 		let mut layer = Layer::new(bounds);

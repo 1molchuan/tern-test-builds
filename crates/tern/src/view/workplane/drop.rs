@@ -73,7 +73,7 @@ pub fn landing(app: &Tern, id: u64, over: u64, dragged: Dragged, at: Vec2) -> Op
 	}
 	let held = app
 		.stage
-		.workplane(id)?
+		.registered::<crate::view::workplane::WorkplaneView>(id)?
 		.to_plane(local(app, id, at.x, at.y)?);
 	let near = held + Vec2::new(0.0, sheet::SIZE.h / 2.0 - HELD);
 	Some(Landing::Sheet(sheet::spot(&tab.sheets, near)))
@@ -90,7 +90,10 @@ pub fn show(app: &mut Tern, id: u64, landing: Option<Landing>) {
 				(tab_of(app, id)?.sheet(sheet)?.frame(), tr!("stage.panedrag.tile"))
 			},
 		};
-		let lens = app.stage.workplane(id)?.lens();
+		let lens = app
+			.stage
+			.registered::<crate::view::workplane::WorkplaneView>(id)?
+			.lens();
 		let corner = lens.to_stage(Vec2::new(frame.x, frame.y));
 		let stage = app.ui.box_size(app.stage.root());
 		(stage.w > 0.0 && stage.h > 0.0).then(|| {
@@ -127,7 +130,7 @@ pub fn commit(app: &mut Tern, id: u64, dragged: Dragged, landing: Landing) -> bo
 	if matches!(landing, Landing::Sheet(_))
 		&& let Some(known) = app
 			.stage
-			.workplane_mut(id)
+			.registered_mut::<crate::view::workplane::WorkplaneView>(id)
 			.and_then(|view| view.known.as_mut())
 	{
 		known.push(came);
@@ -143,7 +146,7 @@ pub fn commit(app: &mut Tern, id: u64, dragged: Dragged, landing: Landing) -> bo
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{DragData, DragOps, DropOp, InputEvent, Modifiers, Ui, input::DragKinds};
+	use stencil_ui::{DragData, DragOps, DropOp, InputEvent, Modifiers, input::DragKinds};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -171,11 +174,15 @@ mod tests {
 		panedrag::begin(app, Dragged::Pane(pane));
 		let (mods, allowed) = (Modifiers::default(), DragOps::MOVE);
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
-		Ui::handle_input(app, InputEvent::DragEnter { x, y, kinds, allowed, mods });
+		app.ui
+			.handle_input(InputEvent::DragEnter { x, y, kinds, allowed, mods });
+		app.drain_deferred();
 		let answer = app.ui.input().drop_operation();
 		let text = Some(format!("{}{pane}", panedrag::PAYLOAD));
 		let data = DragData { text, ..DragData::default() };
-		Ui::handle_input(app, InputEvent::Drop { x, y, data, op: DropOp::Move });
+		app.ui
+			.handle_input(InputEvent::Drop { x, y, data, op: DropOp::Move });
+		app.drain_deferred();
 		settle(app);
 		answer
 	}
@@ -188,22 +195,30 @@ mod tests {
 			let now = app.ui.now;
 			app.ui.update(now + 1000.0);
 			app.ui.begin_layout_batch();
-			stencil_ui::finish_layout(app, |_| {});
-			stencil_ui::run_callbacks(app);
+			app.ui.finish_layout(|_| {});
+			app.ui.run_callbacks();
+			app.drain_deferred();
 		}
 	}
 
 	#[test]
 	fn a_terminal_lies_where_it_is_dropped_and_a_pane_hangs_off_the_sheet_it_is_dropped_on() {
 		let (mut app, [first, second], plane) = window();
-		let surface = app.stage.workplane(plane).expect("the view").root;
-		let r = app.ui.rect(surface);
+		let surface = app
+			.stage
+			.registered::<crate::view::workplane::WorkplaneView>(plane)
+			.expect("the view")
+			.root;
+		let r = app.ui.rect(surface).raw();
 		let (x, y) = (r.x + r.w * 0.3, r.y + r.h * 0.2);
 		assert_eq!(drop_at(&mut app, first, x, y), Some(DropOp::Move), "the plane takes it");
 		let tab = tab_of(&app, plane).expect("the Workplane's tab");
 		assert_eq!(tab.sheets.iter().map(|s| s.pane).collect::<Vec<_>>(), [first]);
 		// The pointer holds the middle of its header.
-		let card = app.ui.rect(app.stage.pane_root(first).expect("its view"));
+		let card = app
+			.ui
+			.rect(app.stage.pane_root(first).expect("its view"))
+			.raw();
 		assert!((card.center().x - x).abs() < 1.5, "{card:?} is centered under {x}");
 		assert!((y - card.y - HELD).abs() < 1.5, "{card:?} hangs by its header from {y}");
 
@@ -220,7 +235,13 @@ mod tests {
 		let (mut app, _, plane) = window();
 		let r = app
 			.ui
-			.rect(app.stage.workplane(plane).expect("the view").root);
+			.rect(
+				app.stage
+					.registered::<crate::view::workplane::WorkplaneView>(plane)
+					.expect("the view")
+					.root,
+			)
+			.raw();
 		let at = Vec2::new(r.x + r.w * 0.4, r.y + r.h * 0.3);
 		let terminal = Dragged::Block(Command::NewShellBlock);
 		let on_plane = landing(&app, plane, plane, terminal, at).expect("a place");
@@ -249,7 +270,13 @@ mod tests {
 		let (mut app, [first, second], plane) = window();
 		let r = app
 			.ui
-			.rect(app.stage.workplane(plane).expect("the view").root);
+			.rect(
+				app.stage
+					.registered::<crate::view::workplane::WorkplaneView>(plane)
+					.expect("the view")
+					.root,
+			)
+			.raw();
 		let at = Vec2::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
 		let browser = Dragged::Block(Command::NewBrowserBlock);
 		let on_plane = |app: &Tern, dragged| landing(app, plane, plane, dragged, at);

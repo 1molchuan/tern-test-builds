@@ -52,7 +52,7 @@ use stencil_platform::{Chrome, Display, Host, Level, Material, Rect, Size, Vec2,
 use stencil_term::Prompt;
 use stencil_termview::{ContentFit, Grid};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, NodeId, ui};
+use stencil_ui::ui;
 
 use super::{Tern, commands::Command, keymap};
 use crate::{layout::Node, settings::QuickStyle};
@@ -82,6 +82,11 @@ const MIN: Size = Size::new(320.0, 24.0);
 /// The smallest Drop its structure keeps and reopens (points; windows'
 /// smallest is larger: [`crate::session::Session::set_min_window`]).
 pub const MIN_KEPT: (u32, u32) = (320, 120);
+
+/// The quick terminal window's stylesheet: the unroll, Summon's card and its
+/// foot, registered on the window root and the stage and peek it styles.
+const QUICK: stencil_ui::Sheet =
+	stencil_ui::sheet!("quick.css", "../../styles/quick.css", tokens = "styles/sheets.tokens");
 /// How fast Summon's height follows its content: the time constant of its
 /// exponential ease (ms).
 const EASE_MS: f64 = 45.0;
@@ -145,29 +150,6 @@ pub struct Quick {
 	/// The vibrancy clip set last (the reveal, macOS).
 	#[cfg(target_os = "macos")]
 	clip:     Option<(Rect, f64)>,
-	/// Summon's foot.
-	foot:     Option<Foot>,
-	/// Summon's earlier pill.
-	pill:     Option<Pill>,
-}
-
-/// Summon's earlier pill: over a chat's latest exchange, it names the
-/// prompts before it and shows them all ([`unfold`]).
-struct Pill {
-	/// Its label.
-	label: NodeId,
-	/// The count it reads.
-	read:  usize,
-}
-
-/// Summon's foot: what its keys are.
-struct Foot {
-	/// Keep as a tab's keycaps.
-	keep:  NodeId,
-	/// Clear's keycaps.
-	clear: NodeId,
-	/// What they read last.
-	read:  (String, String),
 }
 
 /// The quick terminal's window options.
@@ -205,35 +187,12 @@ pub fn options() -> WindowOptions {
 /// earlier pill, and a Files pane of its own, hidden.
 pub fn mount(app: &mut Tern) {
 	app.tree.own = Some(false);
-	let keep_keys = keymap::command_label(Command::KeepQuick, "cmd+enter");
-	let clear_keys = keymap::command_label(Command::Clear, "shift+cmd+k");
 	let ui = &mut app.ui;
-	let body = ui.body();
-	let foot = ui!(ui, body =>
-		<div id="tn-quick-foot" role="toolbar" aria-label={tr!("stage.quick.quick_terminal_2")}>
-			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.keep_this_terminal_as_a_tab_of")}
-				on:click={|app: &mut Tern, _: &mut Event| Command::KeepQuick.run(app)}>
-				<i:tabs-h/><span class="tn-qf-lbl">{tr!("stage.quick.keep_tab")}</span>
-				<span ref=keep class="kbd">{keep_keys.as_str()}</span>
-			</button>
-			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.clear_the_screen_and_scrollback")}
-				on:click={|app: &mut Tern, _: &mut Event| Command::Clear.run(app)}>
-				<i:eraser/><span class="tn-qf-lbl">{tr!("stage.quick.clear")}</span>
-				<span ref=clear class="kbd">{clear_keys.as_str()}</span>
-			</button>
-		</div>
-	);
-	let pill = ui!(ui, body =>
-		<button id="tn-quick-earlier" title={tr!("stage.quick.show_the_whole_chat")}
-			on:click={|app: &mut Tern, ev: &mut Event| { ev.stop(); unfold(app); }}>
-			<i:arrow-up/><span ref=label></span>
-		</button>
-	);
-	app.desktop.quick = Some(Quick {
-		foot: Some(Foot { keep: foot.keep, clear: foot.clear, read: (keep_keys, clear_keys) }),
-		pill: Some(Pill { label: pill.label, read: 0 }),
-		..Quick::default()
-	});
+	let root = ui.root();
+	ui.attach_component_sheets(root, "tn-quick", &[QUICK]);
+	ui.add_component_sheet(super::stage::STAGE_HOST, &QUICK);
+	ui.add_component_sheet("tn-peek", &QUICK);
+	app.desktop.quick = Some(Quick::default());
 	sync_classes(app);
 }
 
@@ -245,7 +204,7 @@ pub fn mount(app: &mut Tern) {
 /// `tn-quick-earlier` while its earlier pill does, `tn-quick-staged` in
 /// scenarios), the foot's keycaps the keymap, the pill's label the count.
 pub fn sync_classes(app: &mut Tern) {
-	let Some(quick) = app.desktop.quick.as_mut() else {
+	let Some(quick) = app.desktop.quick.as_ref() else {
 		return;
 	};
 	let style = app.session.settings.quick_style;
@@ -263,25 +222,28 @@ pub fn sync_classes(app: &mut Tern) {
 	app.ui
 		.toggle_class(html, "tn-quick-chat", summon && quick.talking);
 	app.ui.toggle_class(html, "tn-quick-staged", quick.staged);
-	if let Some(pill) = &mut quick.pill
-		&& quick.earlier > 0
-		&& pill.read != quick.earlier
-	{
-		app.ui
-			.set_text(pill.label, &tr!("stage.quick.earlier", count = quick.earlier));
-		pill.read = quick.earlier;
-	}
-	if let Some(foot) = &mut quick.foot {
-		let read = (
-			keymap::command_label(Command::KeepQuick, "cmd+enter"),
-			keymap::command_label(Command::Clear, "shift+cmd+k"),
-		);
-		if read != foot.read {
-			app.ui.set_text(foot.keep, &read.0);
-			app.ui.set_text(foot.clear, &read.1);
-			foot.read = read;
-		}
-	}
+	let ui = &mut app.ui;
+	let body = ui.body();
+	ui!(retain ui, body =>
+		<div id="tn-quick-foot" role="toolbar" aria-label={tr!("stage.quick.quick_terminal_2")}>
+			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.keep_this_terminal_as_a_tab_of")}
+				on:click={|doc, _| crate::view::defer(doc, |app| Command::KeepQuick.run(app))}>
+				<i:tabs-h/><span class="tn-qf-lbl">{tr!("stage.quick.keep_tab")}</span>
+				<span class="kbd">{keymap::command_label(Command::KeepQuick, "cmd+enter")}</span>
+			</button>
+			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.clear_the_screen_and_scrollback")}
+				on:click={|doc, _| crate::view::defer(doc, |app| Command::Clear.run(app))}>
+				<i:eraser/><span class="tn-qf-lbl">{tr!("stage.quick.clear")}</span>
+				<span class="kbd">{keymap::command_label(Command::Clear, "shift+cmd+k")}</span>
+			</button>
+		</div>
+	);
+	ui!(retain ui, body =>
+		<button id="tn-quick-earlier" title={tr!("stage.quick.show_the_whole_chat")}
+			on:click={|doc, ev| { ev.stop(); crate::view::defer(doc, unfold); }}>
+			<i:arrow-up/><span>{tr!("stage.quick.earlier", count = quick.earlier)}</span>
+		</button>
+	);
 }
 
 /// Asks the quick terminal in window `app` to show (a click on an agent's
@@ -647,7 +609,7 @@ fn chat(app: &Tern) -> Option<Chat> {
 	if screen.alt_screen() || screen.owning_anchor().is_none() {
 		return None;
 	}
-	let fit = app.stage.grid(id)?.content_fit(&app.ui)?;
+	let fit = app.stage.grid(&app.ui, id)?.content_fit(&app.ui)?;
 	Some(Chat { id, fit, float: app.stage.float_height(&app.ui, id) })
 }
 
@@ -696,17 +658,21 @@ fn fold(app: &mut Tern, chat: Option<Chat>) -> usize {
 		q.unfolded = false;
 		return 0;
 	};
-	let follows = app.stage.grid(id).is_none_or(Grid::follows);
+	let follows = app.stage.grid(&app.ui, id).is_none_or(Grid::follows);
 	let q = quick_mut(app);
 	let asked = fit.marks > q.prompts;
 	q.prompts = fit.marks;
 	if asked && q.unfolded {
 		q.unfolded = false;
 		let Tern { ui, session, stage, .. } = app;
-		if let Some(grid) = stage.grid_mut(id)
+		if let Some(handle) = stage.grid_handle(id)
 			&& let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut())
 		{
-			grid.scroll_to_end(ui, term);
+			handle.with_term(ui, Some(term), |grid, ui, term| {
+				if let Some(term) = term {
+					grid.scroll_to_end(ui, term);
+				}
+			});
 		}
 	} else if !q.unfolded && !follows {
 		q.unfolded = true;
@@ -743,10 +709,10 @@ fn show_top(app: &mut Tern, chat: Option<(u64, f32)>) -> bool {
 	let was = std::mem::replace(&mut q.topped, chat.map(|(id, _)| id));
 	let mut moved = false;
 	if let Some(was) = was.filter(|&w| chat.is_none_or(|(id, _)| id != w)) {
-		moved |= app.stage.show_top(was, None);
+		moved |= app.stage.show_top(&mut app.ui, was, None);
 	}
 	if let Some((id, h)) = chat {
-		moved |= app.stage.show_top(id, Some(h));
+		moved |= app.stage.show_top(&mut app.ui, id, Some(h));
 	}
 	moved
 }
@@ -761,7 +727,7 @@ fn show_top(app: &mut Tern, chat: Option<(u64, f32)>) -> bool {
 /// once anything sits above a terminal's prompt (its shell's prompt mark,
 /// else the cursor's row); never for a chat, whose Keep as a tab and Clear
 /// float at the card's corner (`quick.css`).
-fn summon_content(app: &mut Tern, chat: Option<Chat>) -> (f32, bool) {
+fn summon_content(app: &Tern, chat: Option<Chat>) -> (f32, bool) {
 	let max = quick(app).panel;
 	if crowded(app) {
 		return (max, chat.is_none());
@@ -795,14 +761,15 @@ fn summon_content(app: &mut Tern, chat: Option<Chat>) -> (f32, bool) {
 		let Some((row, prompt)) = cursor else {
 			return (max, true);
 		};
-		let Some(grid) = app.stage.grid(id) else {
+		let Some(grid) = app.stage.grid(&app.ui, id) else {
 			return (max, true);
 		};
-		let (Some(first), Some(last)) =
-			(grid.cell_rect(&mut app.ui, 0, 0, 1), grid.cell_rect(&mut app.ui, row, 0, 1))
+		let (Some((n1, r1)), Some((n2, r2))) =
+			(grid.cell_anchor(&app.ui, 0, 0, 1), grid.cell_anchor(&app.ui, row, 0, 1))
 		else {
 			return (max, true);
 		};
+		let (first, last) = (app.ui.map_box_rect(n1, r1).raw(), app.ui.map_box_rect(n2, r2).raw());
 		top = top.min(first.y);
 		bottom = bottom.max(last.bottom());
 		above |= prompt > 0;
@@ -900,14 +867,15 @@ fn unroll(app: &mut Tern, down: bool) {
 	if down {
 		app.ui.add_class(html, "tn-quick-rest");
 		app.ui.add_class(html, "tn-quick-away");
-		app.ui.flush();
-		app.ui.remove_class(html, "tn-quick-rest");
-		app.ui.remove_class(html, "tn-quick-away");
+		app.ui.after_layout(html, move |doc| {
+			doc.remove_class(html, "tn-quick-rest");
+			doc.remove_class(html, "tn-quick-away");
+		});
 	} else {
-		app.ui.flush();
-		app.ui.add_class(html, "tn-quick-away");
+		app.ui.after_layout(html, move |doc| {
+			doc.add_class(html, "tn-quick-away");
+		});
 	}
-	app.ui.flush();
 }
 
 /// Whether the unroll or the roll up still runs.
@@ -962,10 +930,9 @@ fn sync_clip(app: &mut Tern, host: &mut Host) {
 /// The body's clip as it stands: its rect (viewport points) and corner
 /// radius; `None` without one.
 #[cfg(target_os = "macos")]
-fn shape(app: &mut Tern) -> Option<(Rect, f64)> {
+fn shape(app: &Tern) -> Option<(Rect, f64)> {
 	use stencil_ui::css::{BasicClipGeometry, Property as P, Value};
 
-	app.ui.flush();
 	let body = app.ui.body();
 	let viewport = Rect::from_origin_size(stencil_math::Vec2::ZERO, app.ui.viewport);
 	let style = &app.ui.node(body).style().computed;

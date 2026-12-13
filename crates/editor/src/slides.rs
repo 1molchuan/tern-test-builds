@@ -17,7 +17,7 @@ use stencil_archive::{Limits, zip::Archive};
 use stencil_color::{Rgb8, Rgba8, css as color_css};
 use stencil_hash::HashMap;
 use stencil_mesh::resolve;
-pub use view::SlidesView;
+pub use view::{SlidesHandle, SlidesView};
 
 /// Most XML elements read from one part: past this the part is rejected.
 const MAX_ELEMENTS: usize = 1_000_000;

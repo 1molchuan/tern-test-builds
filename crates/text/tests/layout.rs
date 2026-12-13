@@ -332,6 +332,47 @@ fn path_ellipsis_cuts_whole_segments_and_keeps_the_leaf() {
 	assert!(shown(path, &end).ends_with('\u{2026}'));
 }
 
+/// Under every `overflow-wrap` and wrapping `white-space`, min-content
+/// never exceeds max-content, max-content lays out without a soft wrap,
+/// and at min-content no line overflows unless a word may not break.
+#[test]
+fn intrinsic_widths_keep_min_content_within_max_content_under_any_overflow_wrap() {
+	let mut fonts = fonts();
+	let texts = [
+		LOREM,
+		"see folded_work_blocks_mount_as_stubs",
+		"ab\tcdefgh\tij   klm",
+		"\tlead\ttab",
+		"two\nlines of text",
+		"  spaced   out  ",
+		"x",
+	];
+	for style in [sans(13.0), mono(13.0)] {
+		for overflow_wrap in [OverflowWrap::Normal, OverflowWrap::BreakWord, OverflowWrap::Anywhere] {
+			for white_space in [WhiteSpace::Normal, WhiteSpace::PreWrap] {
+				let para = ParagraphStyle { overflow_wrap, white_space, ..ParagraphStyle::default() };
+				for source in texts {
+					let items = text(source, &style);
+					let free = layout(&mut fonts, &items, None, &para);
+					let (min, max) = (free.min_content, free.max_content);
+					let case = format!("{overflow_wrap:?} {white_space:?} {source:?}");
+					assert!(min <= max, "{case}: min-content {min} > max-content {max}");
+					let at_max = layout(&mut fonts, &items, Some(max), &para);
+					assert_eq!(at_max.lines.len(), free.lines.len(), "{case}: max-content wrapped");
+					if overflow_wrap != OverflowWrap::Normal || white_space == WhiteSpace::Normal {
+						let at_min = layout(&mut fonts, &items, Some(min), &para);
+						assert!(
+							widest(&at_min) <= min + 0.01,
+							"{case}: a line {} overflows min-content {min}",
+							widest(&at_min)
+						);
+					}
+				}
+			}
+		}
+	}
+}
+
 #[test]
 fn break_word_keeps_min_content_whole_but_breaks_a_word_too_long_for_its_line() {
 	let mut fonts = fonts();
@@ -1479,7 +1520,7 @@ fn opentype_svg_glyphs_draw_in_color_on_the_gpu() {
 		} else {
 			(key, Rgba::BLACK)
 		};
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let instance =
 			gfx::GlyphInstance { key: gfx::GlyphKey(key.0), x: 40.0 + origin, y: 80.0 };
 		scene.glyphs(&[instance], &gfx::Paint::Solid(paint));

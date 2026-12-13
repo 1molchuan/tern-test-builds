@@ -27,7 +27,7 @@ use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_window::ClipboardData;
 
-use super::{Tern, woken::Source};
+use super::{Tern, services::Capability};
 use crate::{
 	daemon::{
 		client::Client,
@@ -116,6 +116,10 @@ fn is_link(url: &str) -> bool {
 pub struct Lookups {
 	/// Each worker's answer, with the link it looked up.
 	asks: Vec<Receiver<(Link, Found)>>,
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::SessionLink], poll);
 }
 
 /// What the daemon said of a link's session.
@@ -282,7 +286,7 @@ fn find(app: &Tern, host: HostId, link: &Link) -> Option<u64> {
 /// answer.
 fn ask_daemon(app: &mut Tern, link: Link) {
 	let (tx, rx) = flume::bounded(1);
-	let wake = app.source_wake(Source::SessionLinks);
+	let wake = app.service_wake(Capability::SessionLink);
 	let spawned = stencil_thread::Builder::new("tern-session-link", stencil_thread::Qos::User)
 		.spawn(move || {
 			let _span = tracing::debug_span!("session_link_lookup").entered();
@@ -350,7 +354,7 @@ fn running(panes: &[PaneInfo], link: &Link) -> Option<u64> {
 
 /// Takes the daemon's answers ([`ask_daemon`]): a session no pane runs any
 /// more resumes here.
-pub fn poll(app: &mut Tern) {
+fn poll(app: &mut Tern) {
 	let mut answers = Vec::new();
 	app.desktop
 		.session_links

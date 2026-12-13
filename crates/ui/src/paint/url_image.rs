@@ -222,7 +222,7 @@ impl UrlCache {
 			entry.vector_tiles.push(tile);
 			return Some(image);
 		}
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let [w, h] = dims;
 		let rect = gfx::Rect::new(0.0, 0.0, w as f32, h as f32);
 		svg.drawing().draw(&mut scene, rect, &Look::default());

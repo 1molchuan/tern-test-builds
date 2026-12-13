@@ -35,7 +35,7 @@ use stencil_kit::{
 };
 use stencil_math::{Rect, Size, Vec2};
 use stencil_term::Document;
-use stencil_ui::{Event, EventKind, NodeId, Ui, css::Property, ui};
+use stencil_ui::{Document as UiDoc, Event, EventKind, NodeId, RetainedComponent, Tag, ui};
 
 use self::{
 	card::Card,
@@ -77,20 +77,58 @@ pub(super) struct Rings {
 	last:  Option<f64>,
 	/// The cards are hidden: the Workplane is out of sight.
 	off:   bool,
-	/// The back chip in `view.over`, once a ring turned.
-	chip:  Option<Chip>,
+	/// The back chip (`BackChip`) in `view.over`, once a ring turned.
+	chip:  Option<NodeId>,
 	/// How many turns away from a sheet there were: the order of the last
 	/// one on each ring ([`Ring::turned`]).
 	turns: u64,
 }
 
-/// The back chip's nodes.
-#[derive(Clone, Copy, Debug)]
-struct Chip {
-	/// `.wp-back`.
-	root:  NodeId,
-	/// The label.
-	label: NodeId,
+#[derive(Clone, Copy)]
+enum RingAction {
+	Back,
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct BackChipProps {
+	on:   bool,
+	left: f32,
+	top:  f32,
+	text: String,
+}
+
+/// Retained back chip (`esc Back to <agent>`) shown over the surface.
+struct BackChip;
+
+impl RetainedComponent for BackChip {
+	type Action = RingAction;
+	type Props<'a> = BackChipProps;
+	type State = BackChipProps;
+
+	fn mount(doc: &mut UiDoc, parent: NodeId, props: BackChipProps) -> (NodeId, BackChipProps) {
+		let root = doc.create(Tag::Button);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut UiDoc, _root: NodeId, state: &mut BackChipProps, props: BackChipProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut UiDoc, root: NodeId, state: &mut BackChipProps) {
+		let style = format!("left:{:.1}px;top:{:.1}px", state.left, state.top);
+		ui!(patch doc, root =>
+			<button class="wp-back" class:on={state.on} type="button" style={style.as_str()}
+				memo={state.clone()}
+				on:click={|doc: &mut UiDoc, ev: &mut Event| {
+					ev.stop();
+					doc.emit(ev.current, RingAction::Back);
+				}}>
+				<Kbd key="esc"/>
+				<span class="label">{state.text.as_str()}</span>
+			</button>
+		);
+	}
 }
 
 /// One sheet's ring.
@@ -209,7 +247,7 @@ impl Ring {
 	}
 
 	/// Takes what it mounted away.
-	fn remove(&self, ui: &mut Ui<Tern>) {
+	fn remove(&self, ui: &mut UiDoc) {
 		for m in &self.members {
 			if ui.contains(m.card.root) {
 				ui.remove(m.card.root);
@@ -299,12 +337,12 @@ impl Rings {
 	}
 
 	/// Takes the cards it mounted on the stage away, as its Workplane goes.
-	pub(super) fn release(&self, ui: &mut Ui<Tern>) {
+	pub(super) fn release(&self, ui: &mut UiDoc) {
 		for ring in &self.list {
 			ring.remove(ui);
 		}
-		if let Some(chip) = self.chip.filter(|c| ui.contains(c.root)) {
-			ui.remove(chip.root);
+		if let Some(chip) = self.chip.filter(|&c| ui.contains(c)) {
+			ui.remove(chip);
 		}
 	}
 
@@ -326,7 +364,9 @@ impl Rings {
 
 /// Workplane `id`'s rings, to change.
 fn rings_mut(app: &mut Tern, id: u64) -> Option<&mut Rings> {
-	app.stage.workplane_mut(id).map(|v| &mut v.rings)
+	app.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+		.map(|v| &mut v.rings)
 }
 
 /// Steps Workplane `id`'s rings at app time `now` and writes what moved;
@@ -341,7 +381,10 @@ pub(super) fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 		.pane_root(id)
 		.is_some_and(|root| !app.ui.has_class(root, "off"));
 	let Tern { ui, stage, .. } = app;
-	let Some(rings) = stage.workplane_mut(id).map(|v| &mut v.rings) else {
+	let Some(rings) = stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+		.map(|v| &mut v.rings)
+	else {
 		return false;
 	};
 	let dt = ((now - rings.last.unwrap_or(now)) / 1000.0).clamp(0.0, 0.05);
@@ -404,7 +447,11 @@ fn read(app: &mut Tern, id: u64, sheet: u64, now: f64) {
 		.and_then(|p| p.term.as_ref())
 		.and_then(|term| term.screen().surfaces().live())
 		.map(|s| (discover::stamp(s.key(), s.doc()), s.doc()));
-	let Some(rings) = app.stage.workplane(id).map(|v| &v.rings) else {
+	let Some(rings) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.map(|v| &v.rings)
+	else {
 		return;
 	};
 	let Some(ring) = rings.of(sheet) else {
@@ -432,7 +479,7 @@ fn follow(
 ) {
 	let stage_root = app.stage.root();
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.workplane_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::workplane::WorkplaneView>(id) else {
 		return;
 	};
 	let world = view.world;
@@ -515,19 +562,22 @@ fn follow(
 /// Wires subagent `agent`'s card `root` on sheet `sheet`'s ring: a click
 /// turns the ring to it, or goes into it once in front; the pointer over it
 /// lifts it unless it is in front.
-fn listen(ui: &mut Ui<Tern>, root: NodeId, id: u64, sheet: u64, agent: &str) {
+fn listen(ui: &mut UiDoc, root: NodeId, id: u64, sheet: u64, agent: &str) {
 	let a = agent.to_owned();
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(root, EventKind::Click, move |doc, ev| {
 		ev.stop();
-		click(app, id, sheet, &a);
+		let a = a.clone();
+		super::super::defer(doc, move |app| click(app, id, sheet, &a));
 	});
 	let a = agent.to_owned();
-	ui.on(root, EventKind::PointerEnter, move |app: &mut Tern, _: &mut Event| {
-		hover(app, id, sheet, &a, true);
+	ui.on(root, EventKind::PointerEnter, move |doc, _| {
+		let a = a.clone();
+		super::super::defer(doc, move |app| hover(app, id, sheet, &a, true));
 	});
 	let a = agent.to_owned();
-	ui.on(root, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
-		hover(app, id, sheet, &a, false);
+	ui.on(root, EventKind::PointerLeave, move |doc, _| {
+		let a = a.clone();
+		super::super::defer(doc, move |app| hover(app, id, sheet, &a, false));
 	});
 }
 
@@ -535,7 +585,7 @@ fn listen(ui: &mut Ui<Tern>, root: NodeId, id: u64, sheet: u64, agent: &str) {
 fn click(app: &mut Tern, id: u64, sheet: u64, agent: &str) {
 	let front = app
 		.stage
-		.workplane(id)
+		.registered::<crate::view::workplane::WorkplaneView>(id)
 		.and_then(|v| v.rings.of(sheet))
 		.is_some_and(|r| r.front.as_deref() == Some(agent));
 	if front {
@@ -550,7 +600,10 @@ fn click(app: &mut Tern, id: u64, sheet: u64, agent: &str) {
 /// The pointer came over subagent `agent`'s card (`on`) or left it.
 fn hover(app: &mut Tern, id: u64, sheet: u64, agent: &str, on: bool) {
 	let Tern { ui, stage, .. } = app;
-	let Some(ring) = stage.workplane_mut(id).and_then(|v| v.rings.of_mut(sheet)) else {
+	let Some(ring) = stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+		.and_then(|v| v.rings.of_mut(sheet))
+	else {
 		return;
 	};
 	let front = ring.front.as_deref() == Some(agent);
@@ -564,7 +617,7 @@ fn hover(app: &mut Tern, id: u64, sheet: u64, agent: &str, on: bool) {
 }
 
 /// Marks what is in front of `ring`: `.front` on its card.
-fn update_front(ui: &mut Ui<Tern>, ring: &mut Ring) {
+fn update_front(ui: &mut UiDoc, ring: &mut Ring) {
 	for m in &mut ring.members {
 		let front = ring.front.as_deref() == Some(m.found.id.as_str());
 		ui.toggle_class(m.card.root, "front", front);
@@ -582,7 +635,11 @@ fn draw_rings(app: &mut Tern, id: u64, now: f64) -> bool {
 	let Some(tab) = tab_of(app, id) else {
 		return false;
 	};
-	let Some(view) = app.stage.workplane(id).filter(|v| v.measured) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.filter(|v| v.measured)
+	else {
 		return false;
 	};
 	let sheets = view.sheets(tab);
@@ -592,7 +649,7 @@ fn draw_rings(app: &mut Tern, id: u64, now: f64) -> bool {
 	// Each subagent's row: where its thread starts.
 	let rows = rows(app, id, &sheets);
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.workplane_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::workplane::WorkplaneView>(id) else {
 		return false;
 	};
 	let over = view.over;
@@ -683,14 +740,17 @@ fn draw_rings(app: &mut Tern, id: u64, now: f64) -> bool {
 /// and its box. Measured against the sheet's pane in the same layout, so
 /// the camera's moves between frames leave it right.
 fn rows(app: &mut Tern, id: u64, sheets: &[Sheet]) -> Vec<(u64, String, Rect)> {
-	let wanted: Vec<(u64, Vec<String>)> = app.stage.workplane(id).map_or_default(|v| {
-		v.rings
-			.list
-			.iter()
-			.filter(|r| !r.members.is_empty())
-			.map(|r| (r.sheet, r.members.iter().map(|m| m.found.node.clone()).collect()))
-			.collect()
-	});
+	let wanted: Vec<(u64, Vec<String>)> = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.map_or_default(|v| {
+			v.rings
+				.list
+				.iter()
+				.filter(|r| !r.members.is_empty())
+				.map(|r| (r.sheet, r.members.iter().map(|m| m.found.node.clone()).collect()))
+				.collect()
+		});
 	let Tern { ui, stage, session, .. } = app;
 	let mut out = Vec::new();
 	for (pane, nodes) in wanted {
@@ -705,7 +765,7 @@ fn rows(app: &mut Tern, id: u64, sheets: &[Sheet]) -> Vec<(u64, String, Rect)> {
 		let Some(view) = stage.surfaces(pane).and_then(|v| v.live(term)) else {
 			continue;
 		};
-		let r = ui.rect(root);
+		let r = ui.rect(root).raw();
 		if r.w <= 0.0 {
 			continue;
 		}
@@ -737,7 +797,7 @@ pub(super) fn sync(app: &mut Tern, id: u64) {
 	};
 	let now = app.ui.now;
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.workplane_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::workplane::WorkplaneView>(id) else {
 		return;
 	};
 	let rings = &mut view.rings;
@@ -762,7 +822,9 @@ pub(super) fn sync(app: &mut Tern, id: u64) {
 /// The stage box subagent `agent`'s card on sheet `sheet`'s ring shows in,
 /// where a surface going into it grows from ([`super::xp`]).
 pub(super) fn card(app: &Tern, id: u64, sheet: u64, agent: &str) -> Option<Rect> {
-	let view = app.stage.workplane(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)?;
 	let tab = tab_of(app, id)?;
 	let sheets = view.sheets(tab);
 	let s = sheets.iter().find(|s| s.pane == sheet)?;
@@ -784,7 +846,7 @@ pub(super) fn card(app: &Tern, id: u64, sheet: u64, agent: &str) -> Option<Rect>
 pub(super) fn set_open(app: &mut Tern, id: u64, sheet: u64, agent: &str, open: bool) {
 	let Tern { ui, stage, .. } = app;
 	let Some(m) = stage
-		.workplane_mut(id)
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
 		.and_then(|v| v.rings.of_mut(sheet))
 		.and_then(|r| r.member_mut(agent))
 	else {
@@ -798,14 +860,17 @@ pub(super) fn set_open(app: &mut Tern, id: u64, sheet: u64, agent: &str, open: b
 /// Escape on the plane: turns a ring turned to a subagent back to its
 /// sheet (the one turned last); whether one turned.
 pub(super) fn back(app: &mut Tern, id: u64) -> bool {
-	let sheet = app.stage.workplane(id).and_then(|v| {
-		v.rings
-			.list
-			.iter()
-			.filter(|r| r.front.is_some())
-			.max_by_key(|r| r.turned)
-			.map(|r| r.sheet)
-	});
+	let sheet = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.and_then(|v| {
+			v.rings
+				.list
+				.iter()
+				.filter(|r| r.front.is_some())
+				.max_by_key(|r| r.turned)
+				.map(|r| r.sheet)
+		});
 	sheet.is_some_and(|sheet| turn(app, id, sheet, None).is_ok())
 }
 
@@ -814,7 +879,7 @@ pub(super) fn back(app: &mut Tern, id: u64) -> bool {
 pub(super) fn press_sheet(app: &mut Tern, id: u64, sheet: u64) -> bool {
 	let turned = app
 		.stage
-		.workplane(id)
+		.registered::<crate::view::workplane::WorkplaneView>(id)
 		.and_then(|v| v.rings.of(sheet))
 		.is_some_and(|r| r.front.is_some());
 	turned && turn(app, id, sheet, None).is_ok()
@@ -831,7 +896,7 @@ pub(super) fn turn(app: &mut Tern, id: u64, sheet: u64, agent: Option<&str>) -> 
 	let sheet_root = app.stage.pane_root(sheet);
 	let Tern { ui, stage, .. } = app;
 	let rings = stage
-		.workplane_mut(id)
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
 		.map(|v| &mut v.rings)
 		.ok_or_else(missing)?;
 	rings.turns += 1;
@@ -860,12 +925,10 @@ pub(super) fn turn(app: &mut Tern, id: u64, sheet: u64, agent: Option<&str>) -> 
 
 /// Sweeps the glint of `el` (a card, or a sheet's pane), the parent of
 /// its `.wp-glint`, as the ring brings it to the front.
-fn sweep(ui: &mut Ui<Tern>, el: NodeId) {
+fn sweep(ui: &mut UiDoc, el: NodeId) {
 	ui.add_class(el, "glint");
-	ui.after(GLINT_MS, move |app: &mut Tern| {
-		if app.ui.contains(el) {
-			app.ui.remove_class(el, "glint");
-		}
+	ui.after_for(el, GLINT_MS, move |doc| {
+		doc.remove_class(el, "glint");
 	});
 }
 
@@ -873,60 +936,63 @@ fn sweep(ui: &mut Ui<Tern>, el: NodeId) {
 /// surface's top left while one of its rings shows a subagent in front,
 /// naming the agent of the sheet turned last.
 fn chip(app: &mut Tern, id: u64) {
-	let turned = app.stage.workplane(id).and_then(|v| {
-		v.rings
-			.list
-			.iter()
-			.filter(|r| r.front.is_some())
-			.max_by_key(|r| r.turned)
-			.map(|r| r.sheet)
-	});
+	let turned = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.and_then(|v| {
+			v.rings
+				.list
+				.iter()
+				.filter(|r| r.front.is_some())
+				.max_by_key(|r| r.turned)
+				.map(|r| r.sheet)
+		});
 	let name = turned.map(|sheet| {
-		let card = app.stage.workplane(id).and_then(|v| v.chrome.title(sheet));
+		let card = super::chrome::title(app, sheet);
 		card
 			.or_else(|| app.session.pane(sheet).and_then(|p| p.title()))
 			.filter(|t| !t.is_empty())
 			.map_or_else(|| tr!("stage.workplane_ring.agent").into_owned(), str::to_owned)
 	});
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.workplane_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::workplane::WorkplaneView>(id) else {
 		return;
 	};
 	let Some(name) = name else {
-		if let Some(chip) = view.rings.chip {
-			ui.remove_class(chip.root, "on");
+		if let Some(chip) = view.rings.chip.filter(|&c| ui.contains(c)) {
+			let prev = ui
+				.component_state::<BackChip>(chip)
+				.cloned()
+				.unwrap_or_default();
+			ui.patch_component::<BackChip>(chip, BackChipProps { on: false, ..prev });
 		}
 		return;
 	};
-	let chip = if let Some(chip) = view.rings.chip.filter(|c| ui.contains(c.root)) {
-		chip
-	} else {
-		let r = ui!(ui, view.over =>
-			<button class="wp-back" type="button">
-				<Kbd key="esc"/>
-				<span ref=label class="label"/>
-			</button>
-		);
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			back(app, id);
-		});
-		let chip = Chip { root: r.root, label: r.label };
-		view.rings.chip = Some(chip);
-		chip
+	let props = BackChipProps {
+		on:   true,
+		left: view.origin.x + CHIP_AT,
+		top:  view.origin.y + CHIP_AT,
+		text: tr!("stage.workplane_ring.back", agent = name),
 	};
-	ui.style(chip.root)
-		.set(Property::Left, stencil_ui::css::Length::Px(view.origin.x + CHIP_AT))
-		.set(Property::Top, stencil_ui::css::Length::Px(view.origin.y + CHIP_AT));
-	ui.set_text(chip.label, &tr!("stage.workplane_ring.back", agent = name));
-	ui.add_class(chip.root, "on");
+	if let Some(chip) = view.rings.chip.filter(|&c| ui.contains(c)) {
+		ui.patch_component::<BackChip>(chip, props);
+	} else {
+		let chip = ui.mount_component::<BackChip>(view.over, props);
+		ui.on_action::<RingAction>(chip, move |doc, _| {
+			super::super::defer(doc, move |app| {
+				back(app, id);
+			});
+			true
+		});
+		view.rings.chip = Some(chip);
+	}
 }
 
 /// How many subagent cards Workplane `id`'s rings show.
 #[cfg(native)]
 pub(super) fn cards(app: &Tern, id: u64) -> usize {
 	app.stage
-		.workplane(id)
+		.registered::<crate::view::workplane::WorkplaneView>(id)
 		.map_or(0, |v| v.rings.list.iter().map(|r| r.members.len()).sum())
 }
 
@@ -935,7 +1001,10 @@ pub(super) fn cards(app: &Tern, id: u64) -> usize {
 #[cfg(native)]
 pub(super) fn turned(app: &Tern) -> Awaiting {
 	let moving = super::shown(app)
-		.and_then(|id| app.stage.workplane(id))
+		.and_then(|id| {
+			app.stage
+				.registered::<crate::view::workplane::WorkplaneView>(id)
+		})
 		.is_some_and(|v| v.rings.moving());
 	if moving {
 		Awaiting::Clock

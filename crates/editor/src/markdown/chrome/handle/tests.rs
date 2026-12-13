@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use stencil_math::Vec2;
 use stencil_ui::{
-	EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Ui, gfx::Rect,
+	Document, EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, gfx::Rect,
 };
 
 use super::{Op, TURNS, Turn, op_command, picked};
@@ -43,8 +43,7 @@ fn dom_at(app: &mut App, pos: usize) -> NodeId {
 
 /// `el`'s rect as drawn (viewport px, transforms included).
 fn rect(app: &mut App, el: NodeId) -> Rect {
-	app.ui.flush();
-	app.ui.rect_now(el)
+	app.ui.rect_now(el).raw()
 }
 
 /// Sends a pointer event.
@@ -124,7 +123,7 @@ fn esc(app: &mut App) {
 }
 
 /// Whether `el` or an element under it has class `class`.
-fn has_class_under(ui: &Ui<App>, el: NodeId, class: &str) -> bool {
+fn has_class_under(ui: &Document, el: NodeId, class: &str) -> bool {
 	ui.has_class(el, class)
 		|| ui
 			.children(el)
@@ -303,34 +302,35 @@ fn assert_menu_inside(app: &mut App, what: &str) -> Vec<NodeId> {
 	let menu = app.md().chrome.handle.menu.expect("a menu is open");
 	let root = stencil_ui::Handle::root(&menu);
 	let r = rect(app, root);
-	let (md, ui, _) = app.parts();
-	let pane = super::super::place::pane(ui, md.root);
-	assert!(
-		r.x >= pane.x - 0.5
-			&& r.y >= pane.y - 0.5
-			&& r.right() <= pane.right() + 0.5
-			&& r.bottom() <= pane.bottom() + 0.5,
-		"{what} {r:?} inside the pane {pane:?}"
-	);
-	let mut rows = Vec::new();
-	collect(ui, root, "mi", &mut rows);
-	assert!(!rows.is_empty(), "{what} lists entries");
-	for &row in &rows {
-		let b = ui.rect_now(row);
+	app.with(|md, ui, _| {
+		let pane = super::super::place::pane(ui, md.root);
 		assert!(
-			b.x >= r.x - 0.5
-				&& b.y >= r.y - 0.5
-				&& b.right() <= r.right() + 0.5
-				&& b.bottom() <= r.bottom() + 0.5,
-			"{what}: row {:?} {b:?} inside its glass {r:?}",
-			ui.text_content(row)
+			r.x >= pane.x - 0.5
+				&& r.y >= pane.y - 0.5
+				&& r.right() <= pane.right() + 0.5
+				&& r.bottom() <= pane.bottom() + 0.5,
+			"{what} {r:?} inside the pane {pane:?}"
 		);
-	}
-	rows
+		let mut rows = Vec::new();
+		collect(ui, root, "mi", &mut rows);
+		assert!(!rows.is_empty(), "{what} lists entries");
+		for &row in &rows {
+			let b = ui.rect_now(row).raw();
+			assert!(
+				b.x >= r.x - 0.5
+					&& b.y >= r.y - 0.5
+					&& b.right() <= r.right() + 0.5
+					&& b.bottom() <= r.bottom() + 0.5,
+				"{what}: row {:?} {b:?} inside its glass {r:?}",
+				ui.text_content(row)
+			);
+		}
+		rows
+	})
 }
 
 /// The elements with class `class` under `el`, in order.
-fn collect(ui: &Ui<App>, el: NodeId, class: &str, out: &mut Vec<NodeId>) {
+fn collect(ui: &Document, el: NodeId, class: &str, out: &mut Vec<NodeId>) {
 	for &c in ui.children(el) {
 		if ui.has_class(c, class) {
 			out.push(c);
@@ -350,10 +350,7 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 	let root = app.md().root;
 	app.ui.set_scroll(root, 0.0, 900.0);
 	clock.run(&mut app, 16.0);
-	let pane = {
-		let (md, ui, _) = app.parts();
-		super::super::place::pane(ui, md.root)
-	};
+	let pane = app.with(|md, ui, _| super::super::place::pane(ui, md.root));
 	// A block near the pane's bottom, then one near its top.
 	let mut near = [None, None];
 	for i in 0..60 {
@@ -402,15 +399,16 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 	clock.run(&mut app, 16.0);
 	let pos = near[0].expect("a block");
 	let el = dom_at(&mut app, pos);
-	let (md, ui, _) = app.parts();
-	let r = ui.rect_now(el);
-	let pane = super::super::place::pane(ui, md.root);
-	let dy = r.y - (pane.y + pane.h / 2.0);
-	let (sx, sy) = {
-		let s = ui.node(md.root).scroll;
-		(s.x, s.y)
-	};
-	ui.set_scroll(md.root, sx, sy + dy);
+	app.with(|md, ui, _| {
+		let r = ui.rect_now(el).raw();
+		let pane = super::super::place::pane(ui, md.root);
+		let dy = r.y - (pane.y + pane.h / 2.0);
+		let (sx, sy) = {
+			let s = ui.node(md.root).scroll;
+			(s.x, s.y)
+		};
+		ui.set_scroll(md.root, sx, sy + dy);
+	});
 	clock.run(&mut app, 16.0);
 	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, pos);
 	pointer(&mut app, "down", gx, gy);
@@ -425,20 +423,22 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 	let menu = app.md().chrome.handle.menu.expect("Turn into open");
 	let glass = stencil_ui::Handle::root(&menu);
 	let r = rect(&mut app, glass);
-	let (md, ui, _) = app.parts();
-	let pane = super::super::place::pane(ui, md.root);
-	assert!(r.y >= pane.y - 0.5 && r.bottom() <= pane.bottom() + 0.5, "{r:?} in {pane:?}");
-	assert!(ui.scroll_size(glass).h > ui.client_size(glass).h + 1.0, "its rows scroll");
-	assert!(ui.user_scrollable(glass)[1], "the glass is the scroller");
+	app.with(|md, ui, _| {
+		let pane = super::super::place::pane(ui, md.root);
+		assert!(r.y >= pane.y - 0.5 && r.bottom() <= pane.bottom() + 0.5, "{r:?} in {pane:?}");
+		assert!(ui.scroll_size(glass).h > ui.client_size(glass).h + 1.0, "its rows scroll");
+		assert!(ui.user_scrollable(glass)[1], "the glass is the scroller");
+	});
 }
 
 /// Runs block menu entry `op` on top-level block `i`.
 fn run(app: &mut App, i: usize, op: Op) -> bool {
 	let from = pos_of(app, i);
 	let to = from + app.md().editor.state().doc.child(i).node_size();
-	let (md, ui, doc) = app.parts();
-	let mut out = Vec::new();
-	super::source::run(md, ui, doc, &mut out, op_command((from, to), op))
+	app.with(|md, ui, doc| {
+		let mut out = Vec::new();
+		super::source::run(md, ui, doc, &mut out, op_command((from, to), op))
+	})
 }
 
 #[test]
@@ -491,9 +491,16 @@ fn turn_into_makes_every_kind() {
 	let mut app = app("- one\n- two\n");
 	let item = 1;
 	let to = item + app.md().editor.state().doc.child(0).child(0).node_size();
-	let (md, ui, doc) = app.parts();
-	let mut out = Vec::new();
-	assert!(super::source::run(md, ui, doc, &mut out, op_command((item, to), Op::Turn(Turn::Text))));
+	app.with(|md, ui, doc| {
+		let mut out = Vec::new();
+		assert!(super::source::run(
+			md,
+			ui,
+			doc,
+			&mut out,
+			op_command((item, to), Op::Turn(Turn::Text))
+		));
+	});
 	assert_eq!(app.text(), "one\n\n- two\n");
 }
 
@@ -531,7 +538,7 @@ fn copy_link_to_heading_and_plus() {
 }
 
 /// The first `button` under `el` whose text is `text`.
-fn find_text(ui: &Ui<App>, el: NodeId, text: &str) -> Option<NodeId> {
+fn find_text(ui: &Document, el: NodeId, text: &str) -> Option<NodeId> {
 	if ui.node(el).tag() == Some(stencil_ui::Tag::Button) && ui.text_content(el).contains(text) {
 		return Some(el);
 	}

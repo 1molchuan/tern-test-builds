@@ -7,13 +7,14 @@
 //! (`span.sf-menu-note`). Picking a variant activates it, as a double click on
 //! its row would; the keyboard's selection on a variant lights the chevron.
 
-use std::rc::Rc;
-
 use serde_json::json;
 use stencil_i18n::tr;
 use stencil_term::{Document, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{
+	Document as UiDoc, Event, EventKind, NodeId, PointerButton, Tag,
+	top_layer::{InputTrap, LayerTier},
+};
 
 use crate::{
 	kinds::{chips, menu},
@@ -90,8 +91,8 @@ pub(super) struct More {
 /// Draws split list `node`'s chevron into its action's row `lead` (`None`:
 /// no split, or no row yet), the menu listing `variants` (item id and plain
 /// label), the chevron lit when `selected` is one of them.
-pub(super) fn draw<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub(super) fn draw(
+	cx: &mut Cx<'_>,
 	node: &Node,
 	more: &mut Option<More>,
 	lead: Option<NodeId>,
@@ -124,20 +125,36 @@ pub(super) fn draw<A: HasUi>(
 		.map(|(id, label)| menu::Item::new(id.clone(), note(label).0.to_owned()))
 		.collect();
 	let (list, root, trigger) = (node.id().to_owned(), m.root, m.trigger);
-	let pick = move |st: &mut State, ui: &mut Ui<A>, item: &str, _: Option<bool>| {
-		show(ui, root, trigger, false);
+	let pick = move |st: &mut State, ui: &mut UiDoc, item: &str, _: Option<bool>| {
+		let pop = ui
+			.children(root)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-menu-pop"));
+		show(ui, root, pop, trigger, false);
 		st.event(json!({ "ev": "activate", "id": list, "item": item }));
 		st.dirty = true;
 	};
 	let opts = menu::Opts { variant: menu::Variant::Default, active: None, end: false };
 	let pop = menu::open(cx, root, &items, opts, pick);
 	notes(cx.ui, pop, &variants);
+	cx.on(pop, EventKind::Dismiss, move |st: &mut State, ui, ev| {
+		if ev.target != pop {
+			return;
+		}
+		ev.prevent();
+		show(ui, root, Some(pop), trigger, false);
+		st.dirty = true;
+	});
+	if cx.ui.has_class(root, "open") && cx.st.host.listens {
+		show(cx.ui, root, Some(pop), trigger, true);
+	}
 	m.pop = Some(pop);
 	m.drawn = variants;
 }
 
 /// Builds the chevron and its handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>) -> More {
+fn build(cx: &mut Cx<'_>) -> More {
 	let ui = &mut *cx.ui;
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "sf-menu");
@@ -159,39 +176,38 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>) -> More {
 			e.keep_focus();
 		}
 	});
-	let rc = Rc::clone(cx.rc);
 	cx.on(trigger, EventKind::Click, move |st: &mut State, ui, e: &mut Event| {
 		e.stop();
 		if !st.host.listens {
 			return;
 		}
 		let open = !ui.has_class(root, "open");
-		show(ui, root, trigger, open);
-		if open {
-			let rc = Rc::clone(&rc);
-			ui.light_dismiss(root, Some(trigger), move |app: &mut A| {
-				let ui = app.ui();
-				if !ui.contains(root) || !ui.has_class(root, "open") {
-					return;
-				}
-				show(ui, root, trigger, false);
-				if let Ok(mut st) = rc.try_borrow_mut() {
-					st.dirty = true;
-				}
-			});
-		}
+		let pop = ui
+			.children(root)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-menu-pop"));
+		show(ui, root, pop, trigger, open);
 	});
 	More { root, trigger, pop: None, drawn: Vec::new() }
 }
 
 /// Shows or hides the menu under `root`.
-fn show<A: 'static>(ui: &mut Ui<A>, root: NodeId, trigger: NodeId, open: bool) {
+fn show(ui: &mut UiDoc, root: NodeId, pop: Option<NodeId>, trigger: NodeId, open: bool) {
 	ui.toggle_class(root, "open", open);
 	ui.set_attr(trigger, "aria-expanded", if open { "true" } else { "false" });
+	if let Some(pop) = pop {
+		if open {
+			ui.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+			ui.set_layer_light_dismiss(pop, Some(trigger));
+		} else {
+			ui.hide_top_layer(pop);
+		}
+	}
 }
 
 /// Writes each variant's `(…)` note at the end of its menu row in `pop`.
-fn notes<A: 'static>(ui: &mut Ui<A>, pop: NodeId, variants: &[(String, String)]) {
+fn notes(ui: &mut UiDoc, pop: NodeId, variants: &[(String, String)]) {
 	let mut stack = vec![pop];
 	while let Some(n) = stack.pop() {
 		let act = ui

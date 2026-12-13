@@ -1,15 +1,14 @@
 //! Words people type for a setting that its label and hint don't say, added to
 //! what Settings search matches.
 
-use stencil_ui::AttrValue;
-
-use crate::view::Tern;
+use stencil_kit::prefs;
+use stencil_ui::{AttrValue, Document};
 
 /// Words people type for a setting that its label and hint don't say ("dark
 /// mode" for Appearance), added to what Settings search matches on the rows
 /// the page just built (search results build every page in turn). English:
 /// a translated label keeps these.
-pub(super) fn tag(app: &mut Tern) {
+pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 	let table = [
 		(
 			stencil_i18n::tr!("prefs.appearance.appearance"),
@@ -42,10 +41,10 @@ pub(super) fn tag(app: &mut Tern) {
 	let table = table.map(|(label, words)| (label.to_lowercase(), words));
 	// The page just built: a search builds every page in turn, and the
 	// window's document holds every pane's elements besides.
-	let page = app.prefs.kit.target();
-	for row in app.ui.query_all_in(page, ".pf-row").unwrap_or_default() {
+	let page = prefs.target(doc);
+	for row in doc.query_all_in(page, ".pf-row").unwrap_or_default() {
 		let tagged = {
-			let Some(q) = app.ui.attr(row, "data-q").and_then(AttrValue::text) else {
+			let Some(q) = doc.attr(row, "data-q").and_then(AttrValue::text) else {
 				continue;
 			};
 			let Some((_, words)) = table.iter().find(|(label, words)| {
@@ -57,6 +56,6 @@ pub(super) fn tag(app: &mut Tern) {
 			};
 			format!("{q} {words}")
 		};
-		app.ui.set_attr(row, "data-q", tagged);
+		doc.set_attr(row, "data-q", tagged);
 	}
 }

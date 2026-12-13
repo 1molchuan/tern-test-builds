@@ -1,494 +1,407 @@
-//! The code views' host ([`CodeHost`] for the window), routing SQLite and
-//! notebook cells to their blocks.
+//! The code views' host policy and action dispatch (`CodePolicy` /
+//! `CodeAction` for file blocks).
+
+use std::rc::Rc;
+
+use stencil_code::{CodeAction, CodePolicy};
 
 use super::*;
 
-impl CodeHost for Tern {
-	fn code(&mut self, id: u64, slot: u32) -> Option<stencil_code::CodeMut<'_, Self>> {
-		if crate::view::sqlite::code_of(id).is_some() {
-			return crate::view::sqlite::code(self, id);
-		}
-		if crate::view::notebook::code_of(id).is_some() {
-			return crate::view::notebook::code(self, id);
-		}
-		if slot != 0 {
-			return None;
-		}
-		let EditorMut { ui, view, doc } = self.editor(id)?;
-		let doc = doc?;
-		Some(stencil_code::CodeMut { ui, view: view.code_mut()?, doc })
-	}
+/// Synced on a file view's root so [`CodePolicy::lsp_click`] only intercepts
+/// ⌘-clicks when LSP is active for the block.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct LspClickEnabled(pub(super) bool);
 
-	fn edited(&mut self, id: u64, tx: &Transaction) {
-		if crate::view::sqlite::code_of(id).is_some() {
-			crate::view::sqlite::edited(self, id, tx);
-			return;
-		}
-		if crate::view::notebook::code_of(id).is_some() {
-			crate::view::notebook::edited(self, id, tx);
-			return;
-		}
-		// A draft is the view's own text until it goes back to its composer.
-		if id == crate::view::draft::BLOCK {
-			crate::view::draft::edited(self);
-			return;
-		}
-		let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) else {
-			return;
-		};
-		self.files.client.edit(doc, &tx.changes);
-		predict::on_edited(self, id);
-		nav::remap_doc(self, doc, &tx.changes);
-		// A note is never dirty (its hub saves it by itself).
-		let dirty = self.files.client.dirty(doc);
-		edited_for_auto_save(self, doc, dirty);
-		let already = self
-			.session
+/// Attaches [`CodePolicy`] and a [`CodeAction`] receiver on `root` for file
+/// block `id` (`slot == 0` for the primary code view).
+pub(in crate::view) fn wire(doc: &mut stencil_ui::Document, root: NodeId, id: u64, slot: u32) {
+	doc.provide(root, policy(id));
+	doc.on_action::<CodeAction>(root, move |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| {
+			if file_handle(app, id) == Some(FileHandle::from_root(root)) {
+				dispatch(app, id, slot, action);
+			}
+		});
+		true
+	});
+}
+
+/// Returns the [`CodePolicy`] provided at file block `id`'s view root.
+pub(in crate::view) fn policy(id: u64) -> CodePolicy {
+	CodePolicy {
+		keeps: Some(Rc::new(crate::view::keys::kept_in_file)),
+		chord: crate::view::keys::code_chord,
+		lsp_key: Some(Rc::new(move |doc, root, press| {
+			if !lsp::takes_key(doc, root, id, press) {
+				return false;
+			}
+			let press = press.clone();
+			crate::view::defer(doc, move |app| {
+				lsp::on_key(app, id, &press);
+			});
+			true
+		})),
+		lsp_click: Some(Rc::new(move |doc, root, byte, mods, fallback| {
+			if !doc.context::<LspClickEnabled>(root).is_some_and(|c| c.0) {
+				return false;
+			}
+			let fallback = fallback.cloned();
+			crate::view::defer(doc, move |app| {
+				if !lsp::on_cmd_click(app, id, byte, mods, fallback.as_ref()) {
+					if let Some(target) = fallback {
+						open(app, id, &target, mods);
+					} else if let Some(code) = code_handle(app, id) {
+						code.with(&mut app.ui, |ui, view, doc| view.set_caret(ui, doc, byte));
+						selection_changed(app, id);
+					}
+				}
+			});
+			true
+		})),
+		peek: Some(Rc::new(move |doc, _root, target, at| {
+			let target = target.clone();
+			crate::view::defer(doc, move |app| {
+				peek(app, id, &target, at);
+			});
+			true
+		})),
+		jump_nav: Some(Rc::new(move |doc, _root, forward| {
+			crate::view::defer(doc, move |app| {
+				nav::step(app, forward);
+			});
+			true
+		})),
+		..CodePolicy::default()
+	}
+}
+
+/// Dispatches one [`CodeAction`] emitted from file block `id`'s view.
+pub(in crate::view) fn dispatch(app: &mut Tern, id: u64, slot: u32, action: CodeAction) {
+	match action {
+		CodeAction::Edited(tx) => edited(app, id, &tx),
+		CodeAction::FontSize(px) => set_font_size(app, id, px),
+		CodeAction::ToggleWrap => toggle_wrap(app, id),
+		CodeAction::Open { target, mods } => open(app, id, &target, mods),
+		CodeAction::Menu { x, y, at } => menu(app, id, x, y, &at),
+		CodeAction::Stage(hunk) => stage(app, id, hunk),
+		CodeAction::SelectionChanged => selection_changed(app, id),
+		CodeAction::Refused => refused(app, id),
+		CodeAction::Feel(f) => feel(app, f),
+		CodeAction::Undoable(what) => undoable(app, id, slot, what),
+		CodeAction::Exit(exit) => code_exit(app, id, slot, exit),
+		CodeAction::AtomHover(hover) => atom_hover(app, id, slot, hover),
+		CodeAction::RunTarget(runnable) => run_target(app, id, &runnable),
+		CodeAction::LspHover(point) => lsp::hover::moved(app, id, point),
+		CodeAction::LspTyped(text) => lsp::on_typed(app, id, &text),
+		CodeAction::LspBlur => lsp::dismiss_completion_for(app, id),
+		CodeAction::InlineAiSubmit(request) => inline_ai::submit(app, id, slot, request),
+		CodeAction::InlineAiCancel => inline_ai::cancel(app, id, slot),
+		CodeAction::VimEx(cmd) => vim_ex(app, id, cmd),
+		CodeAction::JumpRecord(offset) => nav::record_offset(app, id, offset),
+		CodeAction::OpenCommit(sha) => super::blame::open_commit(app, id, &sha),
+	}
+}
+
+/// Forwards a local edit in file block `id` to the hub, prediction, jump list,
+/// auto-save, note naming, and sibling views on the same document.
+pub(in crate::view) fn edited(app: &mut Tern, id: u64, tx: &Transaction) {
+	let Some(doc) = app.files.doc_of_block(id).map(|d| d.id) else {
+		return;
+	};
+	app.files.client.edit(doc, &tx.changes);
+	predict::on_edited(app, id);
+	nav::remap_doc(app, doc, &tx.changes);
+	// A note is never dirty (its hub saves it by itself).
+	let dirty = app.files.client.dirty(doc);
+	edited_for_auto_save(app, doc, dirty);
+	let already = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.is_some_and(|b| b.dirty == dirty && !(dirty && b.preview));
+	// A note's first line names it: the header and tab follow as it is
+	// typed.
+	let title = |app: &Tern| {
+		app.session
 			.pane(id)
 			.and_then(Pane::file)
-			.is_some_and(|b| b.dirty == dirty && !(dirty && b.preview));
-		// A note's first line names it: the header and tab follow as it is
-		// typed.
-		let title = |app: &Self| {
-			app.session
-				.pane(id)
-				.and_then(Pane::file)
-				.and_then(|b| b.title.clone())
-		};
-		let before = title(self);
-		name_notes(self);
-		let retitled = title(self) != before;
-		if !already || retitled {
-			mark_dirty(self, doc, dirty);
-			self.render();
-		} else {
-			// Other blocks on the same document repaint; the header is as
-			// it was.
-			let others: Vec<u64> = self
+			.and_then(|b| b.title.clone())
+	};
+	let before = title(app);
+	name_notes(app);
+	let retitled = title(app) != before;
+	if !already || retitled {
+		mark_dirty(app, doc, dirty);
+		app.render();
+	} else {
+		// Other blocks on the same document repaint; the header is as
+		// it was.
+		if let Some(text) = app.files.doc(doc).and_then(|d| d.text.as_ref()) {
+			let text = text.borrow();
+			for other in app
 				.files
 				.blocks
 				.iter()
 				.filter(|s| s.doc == doc && s.id != id)
-				.map(|s| s.id)
-				.collect();
-			let text = self.files.doc(doc).and_then(|d| d.text.clone());
-			if let Some(text) = text {
-				for other in others {
-					if let Some(view) = self.stage.file_mut(other) {
-						view.show(&mut self.ui, Some(&text.borrow()));
-					}
+			{
+				if let Some(&handle) = app.stage.registered::<FileHandle>(other.id) {
+					handle.with_view(&mut app.ui, |ui, view| view.show(ui, Some(&text)));
 				}
 			}
 		}
 	}
+}
 
-	fn open(&mut self, id: u64, target: &OpenTarget, mods: Modifiers) {
-		// A line of the draft goes in the draft's view.
-		if id == crate::view::draft::BLOCK
-			&& let OpenTarget::Path { path, line: Some(line), col, .. } = target
-			&& path.is_empty()
-		{
-			crate::view::draft::goto(self, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
-			return;
-		}
-		// A link in the peek opens as one in the block it peeks from, one
-		// in the draft from its composer's pane.
-		let id = if id == crate::view::quicklook::BLOCK {
-			crate::view::quicklook::owner(self).unwrap_or(id)
-		} else if id == crate::view::draft::BLOCK {
-			crate::view::draft::owner(self).unwrap_or(id)
-		} else {
-			id
-		};
-		match target {
-			OpenTarget::Path { path, line, col, .. } if path.is_empty() => {
-				if let Some(line) = line {
-					goto(self, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
+/// Opens a link, path, or in-document anchor clicked in file block `id`.
+pub(in crate::view) fn open(app: &mut Tern, id: u64, target: &OpenTarget, mods: Modifiers) {
+	match target {
+		OpenTarget::Path { path, line, col, .. } if path.is_empty() => {
+			if let Some(line) = line {
+				goto(app, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
+			}
+		},
+		OpenTarget::Path { path, line, col, fragment } => {
+			let Some(file) = linked_file(app, id, path) else {
+				return;
+			};
+			let how = if mods.alt {
+				Where::Beside
+			} else {
+				Where::Replace(id)
+			};
+			let open = Open { file, line: *line, col: *col, how };
+			let opened = open_from(app, open, plugins::Origin::Link);
+			// A Markdown file scrolls to the heading its text names once
+			// that arrives; a scene's viewpoint binds once its model view
+			// parsed it.
+			if let (Some(name), Some(block)) = (
+				fragment,
+				opened
+					.block()
+					.and_then(|b| app.session.pane_mut(b))
+					.and_then(Pane::file_mut),
+			) {
+				if block.kind == Kind::Markdown {
+					block.heading = Some(name.clone());
+				} else {
+					block.viewpoint = Some(name.clone());
 				}
-			},
-			OpenTarget::Path { path, line, col, fragment } => {
-				let Some(file) = linked_file(self, id, path) else {
-					return;
-				};
-				let how = if mods.alt {
+				app.render();
+			}
+		},
+		OpenTarget::Url(url) => {
+			if crate::view::routed_link(app, id, url, mods) {
+				return;
+			}
+			if mods.alt {
+				app.session.focus(id);
+				crate::view::browser::open(app, url);
+			} else {
+				app.system.open_url(url.clone());
+			}
+		},
+		OpenTarget::Anchor(anchor) => {
+			let Tern { ui, stage, files, .. } = app;
+			if let (Some(handle), Some(text)) = (
+				stage.registered::<stencil_editor::FileHandle>(id).copied(),
+				files.doc_of_block(id).and_then(|d| d.text.clone()),
+			) {
+				handle.with_view(ui, |ui, view| view.goto_anchor(ui, &text.borrow(), anchor));
+			}
+		},
+	}
+}
+
+/// Applies font size `px` to editor settings.
+pub(in crate::view) fn set_font_size(app: &mut Tern, _id: u64, px: u16) {
+	app.session.set_editor_font(px);
+	app.render();
+}
+
+/// Toggles soft wrap on file block `id`.
+pub(in crate::view) fn toggle_wrap(app: &mut Tern, id: u64) {
+	super::editor_host::action(app, id, FileAction::ToggleWrap);
+}
+
+/// Updates heads, widgets, LSP popups, predictions, and view recording after a
+/// selection change in file block `id`.
+pub(in crate::view) fn selection_changed(app: &mut Tern, id: u64) {
+	crate::view::stage::sync_heads(app);
+	crate::view::widgets::sync(app);
+	lsp::dismiss_completion_for(app, id);
+	lsp::hover::dismiss_for(app, id);
+	predict::on_selection_changed(app, id);
+	record_soon(app);
+}
+
+/// Stages a unified-diff hunk into the git index for file block `id`.
+pub(in crate::view) fn stage(app: &mut Tern, id: u64, hunk: String) {
+	let Some(doc) = app.files.block(id).map(|s| s.doc) else {
+		return;
+	};
+	app.files.client.stage(doc, hunk);
+	if let Some(d) = app.files.doc_mut(doc) {
+		d.staging += 1;
+	}
+}
+
+/// Force-click / long-press Quick Look peek for `target` at `at`.
+pub(in crate::view) fn peek(
+	app: &mut Tern,
+	id: u64,
+	target: &OpenTarget,
+	at: stencil_ui::gfx::Rect,
+) -> bool {
+	// On the phone a long press on a path lifts Quick Look with its menu.
+	if crate::view::phone::on(app)
+		&& let OpenTarget::Path { path, line, .. } = target
+		&& !path.is_empty()
+		&& let Some(file) = linked_file(app, id, path)
+	{
+		return quick_look(app, file, *line, at, None);
+	}
+	crate::view::quicklook::open(app, id, target, at)
+}
+
+fn code_exit(_app: &mut Tern, _id: u64, _slot: u32, _exit: stencil_code::Exit) {}
+
+/// Plays the haptic feel for a meaningful editor moment.
+pub(in crate::view) fn feel(app: &mut Tern, feel: stencil_code::Feel) {
+	use crate::view::touch::Haptic;
+	let h = match feel {
+		stencil_code::Feel::Selection => Haptic::Selection,
+		stencil_code::Feel::Light => Haptic::Light,
+		stencil_code::Feel::Medium => Haptic::Medium,
+		stencil_code::Feel::Success => Haptic::Success,
+		stencil_code::Feel::Warning => Haptic::Warning,
+		stencil_code::Feel::Error => Haptic::Error,
+	};
+	crate::view::touch::haptic(app, h);
+}
+
+fn atom_hover(_app: &mut Tern, _id: u64, _slot: u32, _hover: Option<stencil_code::AtomHover>) {}
+
+/// Offers an Undo toast for a bulk edit on the phone.
+pub(in crate::view) fn undoable(app: &mut Tern, id: u64, slot: u32, what: stencil_code::Undoable) {
+	undo::offer(app, id, slot, what);
+}
+
+/// Runs a gutter runnable target beside file block `id`.
+pub(in crate::view) fn run_target(app: &mut Tern, id: u64, runnable: &stencil_code::Runnable) {
+	let Some(file) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+	else {
+		return;
+	};
+	let mut cwd = file.dir();
+	// For Cargo targets, walk up to the nearest crate directory holding
+	// `Cargo.toml` so `cargo test` / `cargo run` executes in the right root.
+	if runnable.command.starts_with("cargo ") {
+		let mut dir = cwd.as_path();
+		loop {
+			if dir.join("Cargo.toml").is_file() {
+				cwd = dir.to_path_buf();
+				break;
+			}
+			let Some(parent) = dir.parent() else {
+				break;
+			};
+			dir = parent;
+		}
+	}
+	super::data::run_script(app, id, &runnable.symbol, &runnable.command, &cwd);
+}
+
+/// Flashes the read-only lock and shows the read-only toast once for block
+/// `id`.
+pub(in crate::view) fn refused(app: &mut Tern, id: u64) {
+	if let Some(handle) = file_handle(app, id) {
+		handle.with_view(&mut app.ui, |ui, view| view.flash_lock(ui));
+	}
+	if app.files.told.contains(&id) {
+		return;
+	}
+	app.files.told.push(id);
+	let Some(name) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.name().to_owned())
+	else {
+		return;
+	};
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		&stencil_i18n::tr!(
+			"files_carly.file_code_host.name_is_read_only",
+			name = stencil_i18n::Arg::display(&name)
+		),
+		&stencil_i18n::tr!("files_carly.file_code_host.save_as_to_keep_changes_s"),
+	);
+}
+
+/// Executes a Vim Ex command targeting file block `id`.
+pub(in crate::view) fn vim_ex(app: &mut Tern, id: u64, cmd: stencil_vim::ExCommand) {
+	use stencil_vim::ExCommand;
+	match cmd {
+		ExCommand::Write { path: None } => save(app, id),
+		ExCommand::Write { path: Some(path) } => {
+			if let Some(doc) = app.files.doc_of_block(id).map(|d| d.id) {
+				let resolved = linked_file(app, id, &path)
+					.map(|f| f.path)
+					.unwrap_or_else(|| PathBuf::from(path));
+				let version = app
+					.files
+					.doc(doc)
+					.and_then(|d| d.text.as_ref())
+					.map_or_default(|t| t.borrow().version);
+				super::editor_host::save(app, id, SaveRequest {
+					version,
+					as_path: Some(resolved),
+					ask: false,
+				});
+			}
+		},
+		ExCommand::Quit { force: true } => {
+			close_now(app, id);
+		},
+		ExCommand::Quit { force: false } => {
+			crate::view::guard::close(app, crate::view::guard::Target::Pane(id));
+		},
+		ExCommand::WriteQuit => {
+			save(app, id);
+			crate::view::guard::close(app, crate::view::guard::Target::Pane(id));
+		},
+		ExCommand::Edit(path) => {
+			if let Some(file) = linked_file(app, id, &path) {
+				open_from(app, Open::new(file, Where::Replace(id)), plugins::Origin::Link);
+			}
+		},
+		ExCommand::Split { vertical, path } => {
+			let target = path
+				.as_deref()
+				.and_then(|p| linked_file(app, id, p))
+				.or_else(|| {
+					app.session
+						.pane(id)
+						.and_then(Pane::file)
+						.map(|b| b.file.clone())
+				});
+			if let Some(file) = target {
+				let how = if vertical {
 					Where::Beside
 				} else {
-					Where::Replace(id)
+					Where::Below
 				};
-				let open = Open { file, line: *line, col: *col, how };
-				let opened = open_from(self, open, plugins::Origin::Link);
-				// A Markdown file scrolls to the heading its text names once
-				// that arrives; a scene's viewpoint binds once its model view
-				// parsed it.
-				if let (Some(name), Some(block)) = (
-					fragment,
-					opened
-						.block()
-						.and_then(|b| self.session.pane_mut(b))
-						.and_then(Pane::file_mut),
-				) {
-					if block.kind == Kind::Markdown {
-						block.heading = Some(name.clone());
-					} else {
-						block.viewpoint = Some(name.clone());
-					}
-					self.render();
-				}
-			},
-			OpenTarget::Url(url) => {
-				if crate::view::routed_link(self, id, url, mods) {
-					return;
-				}
-				if mods.alt {
-					self.session.focus(id);
-					crate::view::browser::open(self, url);
-				} else {
-					self.system.open_url(url.clone());
-				}
-			},
-			OpenTarget::Anchor(anchor) => {
-				let Self { ui, stage, files, .. } = self;
-				if let (Some(view), Some(text)) =
-					(stage.file_mut(id), files.doc_of_block(id).and_then(|d| d.text.clone()))
-				{
-					view.goto_anchor(ui, &text.borrow(), anchor);
-				}
-			},
-		}
-	}
-
-	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
-		if id == crate::view::draft::BLOCK {
-			crate::view::draft::menu(self, x, y, &at);
-			return;
-		}
-		if crate::view::surface_media::owns(id) {
-			if let MenuContext::Image { pixel } = at {
-				crate::view::surface_media::menu(self, id, x, y, pixel.is_some());
+				super::open(app, Open::new(file, how));
 			}
-			return;
-		}
-		if crate::view::sqlite::code_of(id).is_some() {
-			crate::view::sqlite::editor_menu(self, id, x, y, &at);
-			return;
-		}
-		if crate::view::notebook::code_of(id).is_some() {
-			crate::view::notebook::editor_menu(self, id, x, y, &at);
-			return;
-		}
-		if id == crate::view::lightbox::BLOCK {
-			if let MenuContext::Image { pixel } = at {
-				crate::view::lightbox::menu(self, x, y, pixel.is_some());
-			}
-			return;
-		}
-		if crate::view::git::editor::hosts(self, id) {
-			crate::view::git::editor::menu(self, id, x, y, at);
-			return;
-		}
-		menu(self, id, x, y, &at);
+		},
+		ExCommand::SetOption(_) | ExCommand::NoHlSearch => {},
 	}
-
-	fn keeps(&self, press: &KeyPress) -> bool {
-		if crate::view::git::editor::keeps(self, press) {
-			return true;
-		}
-		if crate::view::sqlite::keeps(self, press) {
-			return true;
-		}
-		if crate::view::notebook::keeps(self, press) {
-			return true;
-		}
-		crate::view::lightbox::keeps(self, &press.key, press.mods)
-			|| crate::view::keys::kept_in_file(self, press)
-	}
-
-	fn chord(&self, press: &KeyPress) -> Option<stencil_code::keys::Chord> {
-		crate::view::keys::code_chord(self, press)
-	}
-
-	fn set_font_size(&mut self, id: u64, px: u16) {
-		if crate::view::git::editor::hosts(self, id) {
-			crate::view::git::diff::set_font_size(self, id, px);
-			return;
-		}
-		if crate::view::sqlite::code_of(id).is_some() {
-			crate::view::sqlite::set_font_size(self, id, px);
-			return;
-		}
-		if crate::view::notebook::code_of(id).is_some() {
-			crate::view::notebook::set_font_size(self, id, px);
-			return;
-		}
-		self.session.set_editor_font(px);
-		self.render();
-	}
-
-	fn toggle_wrap(&mut self, id: u64) {
-		EditorHost::action(self, id, FileAction::ToggleWrap);
-	}
-
-	fn selection_changed(&mut self, id: u64) {
-		if id == crate::view::draft::BLOCK {
-			crate::view::draft::facts(self);
-			return;
-		}
-		if crate::view::git::editor::hosts(self, id) {
-			crate::view::git::editor::selection_changed(self, id);
-			return;
-		}
-		if crate::view::sqlite::code_of(id).is_some() {
-			crate::view::sqlite::selection_changed(self, id);
-			return;
-		}
-		if crate::view::notebook::code_of(id).is_some() {
-			crate::view::notebook::selection_changed(self, id);
-			return;
-		}
-		crate::view::stage::sync_heads(self);
-		crate::view::widgets::sync(self);
-		lsp::dismiss_completion_for(self, id);
-		lsp::hover::dismiss_for(self, id);
-		predict::on_selection_changed(self, id);
-		record_soon(self);
-	}
-
-	fn open_commit(&mut self, id: u64, sha: &str) {
-		super::blame::open_commit(self, id, sha);
-	}
-
-	fn stage(&mut self, id: u64, hunk: String) {
-		if crate::view::git::editor::hosts(self, id) {
-			crate::view::git::editor::stage(self, id, hunk);
-			return;
-		}
-		let Some(doc) = self.files.block(id).map(|s| s.doc) else {
-			return;
-		};
-		self.files.client.stage(doc, hunk);
-		if let Some(d) = self.files.doc_mut(doc) {
-			d.staging += 1;
-		}
-	}
-
-	fn peek(&mut self, id: u64, target: &OpenTarget, at: stencil_ui::gfx::Rect) -> bool {
-		if id == crate::view::quicklook::BLOCK || id == crate::view::draft::BLOCK {
-			return false;
-		}
-		// On the phone a long press on a path lifts Quick Look with its menu.
-		if crate::view::phone::on(self)
-			&& let OpenTarget::Path { path, line, .. } = target
-			&& !path.is_empty()
-			&& let Some(file) = linked_file(self, id, path)
-		{
-			return quick_look(self, file, *line, at, None);
-		}
-		crate::view::quicklook::open(self, id, target, at)
-	}
-
-	fn code_exit(&mut self, id: u64, _slot: u32, exit: stencil_code::Exit) {
-		if crate::view::notebook::code_of(id).is_some() {
-			crate::view::notebook::code_exit(self, id, exit);
-		}
-	}
-
-	fn feel(&mut self, feel: stencil_code::Feel) {
-		use crate::view::touch::Haptic;
-		let h = match feel {
-			stencil_code::Feel::Selection => Haptic::Selection,
-			stencil_code::Feel::Light => Haptic::Light,
-			stencil_code::Feel::Medium => Haptic::Medium,
-			stencil_code::Feel::Success => Haptic::Success,
-			stencil_code::Feel::Warning => Haptic::Warning,
-			stencil_code::Feel::Error => Haptic::Error,
-		};
-		crate::view::touch::haptic(self, h);
-	}
-
-	fn atom_hover(&mut self, id: u64, _slot: u32, hover: Option<stencil_code::AtomHover>) {
-		// The draft's attachment labels peek at their attachment.
-		if id == crate::view::draft::BLOCK {
-			crate::view::draft::atom_hover(self, hover);
-		}
-	}
-
-	fn inline_ai_submit(&mut self, id: u64, slot: u32, request: stencil_code::InlineAiRequest) {
-		inline_ai::submit(self, id, slot, request);
-	}
-
-	fn inline_ai_cancel(&mut self, id: u64, slot: u32) {
-		inline_ai::cancel(self, id, slot);
-	}
-
-	fn undoable(&mut self, id: u64, slot: u32, what: stencil_code::Undoable) {
-		// A draft offers no Undo toast: ⌘Z undoes in it.
-		if id == crate::view::draft::BLOCK {
-			return;
-		}
-		undo::offer(self, id, slot, what);
-	}
-
-	fn run_target(&mut self, id: u64, runnable: &stencil_code::Runnable) {
-		let Some(file) = self
-			.session
-			.pane(id)
-			.and_then(Pane::file)
-			.map(|b| b.file.clone())
-		else {
-			return;
-		};
-		let mut cwd = file.dir();
-		// For Cargo targets, walk up to the nearest crate directory holding
-		// `Cargo.toml` so `cargo test` / `cargo run` executes in the right root.
-		if runnable.command.starts_with("cargo ") {
-			let mut dir = cwd.as_path();
-			loop {
-				if dir.join("Cargo.toml").is_file() {
-					cwd = dir.to_path_buf();
-					break;
-				}
-				let Some(parent) = dir.parent() else {
-					break;
-				};
-				dir = parent;
-			}
-		}
-		super::data::run_script(self, id, &runnable.symbol, &runnable.command, &cwd);
-	}
-
-	fn refused(&mut self, id: u64) {
-		if id == crate::view::draft::BLOCK {
-			return;
-		}
-		if crate::view::git::editor::hosts(self, id) {
-			crate::view::git::editor::refused(self, id);
-			return;
-		}
-		if crate::view::sqlite::code_of(id).is_some() {
-			crate::view::sqlite::refused(self, id);
-			return;
-		}
-		if crate::view::notebook::code_of(id).is_some() {
-			return;
-		}
-		if let Some(view) = self.stage.file(id) {
-			view.flash_lock(&mut self.ui);
-		}
-		if self.files.told.contains(&id) {
-			return;
-		}
-		self.files.told.push(id);
-		let Some(name) = self
-			.session
-			.pane(id)
-			.and_then(Pane::file)
-			.map(|b| b.file.name().to_owned())
-		else {
-			return;
-		};
-		stencil_kit::toast_level(
-			&mut self.ui,
-			stencil_kit::ToastLevel::Info,
-			&stencil_i18n::tr!(
-				"files_carly.file_code_host.name_is_read_only",
-				name = stencil_i18n::Arg::display(&name)
-			),
-			&stencil_i18n::tr!("files_carly.file_code_host.save_as_to_keep_changes_s"),
-		);
-	}
-
-	fn lsp_key(&mut self, id: u64, press: &KeyPress) -> bool {
-		lsp::on_key(self, id, press)
-	}
-
-	fn lsp_click(
-		&mut self,
-		id: u64,
-		byte: usize,
-		mods: Modifiers,
-		fallback: Option<&OpenTarget>,
-	) -> bool {
-		lsp::on_cmd_click(self, id, byte, mods, fallback)
-	}
-
-	fn lsp_hover(&mut self, id: u64, point: Option<stencil_ui::gfx::Vec2>) {
-		lsp::hover::moved(self, id, point);
-	}
-
-	fn lsp_blur(&mut self, id: u64) {
-		lsp::dismiss_completion_for(self, id);
-	}
-
-	fn lsp_typed(&mut self, id: u64, text: &str) {
-		lsp::on_typed(self, id, text);
-	}
-
-	fn vim_ex(&mut self, id: u64, cmd: stencil_vim::ExCommand) {
-		use stencil_vim::ExCommand;
-		match cmd {
-			ExCommand::Write { path: None } => save(self, id),
-			ExCommand::Write { path: Some(path) } => {
-				if let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) {
-					let resolved = linked_file(self, id, &path)
-						.map(|f| f.path)
-						.unwrap_or_else(|| PathBuf::from(path));
-					let version = self
-						.files
-						.doc(doc)
-						.and_then(|d| d.text.as_ref())
-						.map_or_default(|t| t.borrow().version);
-					EditorHost::save(self, id, SaveRequest {
-						version,
-						as_path: Some(resolved),
-						ask: false,
-					});
-				}
-			},
-			ExCommand::Quit { force: true } => {
-				close_now(self, id);
-			},
-			ExCommand::Quit { force: false } => {
-				crate::view::guard::close(self, crate::view::guard::Target::Pane(id));
-			},
-			ExCommand::WriteQuit => {
-				save(self, id);
-				crate::view::guard::close(self, crate::view::guard::Target::Pane(id));
-			},
-			ExCommand::Edit(path) => {
-				if let Some(file) = linked_file(self, id, &path) {
-					open_from(self, Open::new(file, Where::Replace(id)), plugins::Origin::Link);
-				}
-			},
-			ExCommand::Split { vertical, path } => {
-				let target = path
-					.as_deref()
-					.and_then(|p| linked_file(self, id, p))
-					.or_else(|| {
-						self
-							.session
-							.pane(id)
-							.and_then(Pane::file)
-							.map(|b| b.file.clone())
-					});
-				if let Some(file) = target {
-					let how = if vertical {
-						Where::Beside
-					} else {
-						Where::Below
-					};
-					open(self, Open::new(file, how));
-				}
-			},
-			ExCommand::SetOption(_) | ExCommand::NoHlSearch => {},
-		}
-		self.render();
-	}
-
-	fn jump_record(&mut self, id: u64, offset: usize) {
-		nav::record_offset(self, id, offset);
-	}
-
-	fn jump_nav(&mut self, _id: u64, forward: bool) -> bool {
-		nav::step(self, forward)
-	}
+	app.render();
 }

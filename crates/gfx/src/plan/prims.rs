@@ -211,14 +211,6 @@ impl Canvas {
 		at
 	}
 
-	/// Appends a clip record at the next row its `f32` name holds exactly
-	/// ([`exact_row`]), the rows skipped zero.
-	pub(super) fn push_clip_data(&mut self, rows: &[[f32; 4]; 4]) -> u32 {
-		let at = exact_row(self.bufs.data.len());
-		self.bufs.data.resize(at, [0.0; 4]);
-		self.push_data(rows)
-	}
-
 	/// Rounded-rect clips need neither retained-path coverage nor `ShapeSet`s.
 	/// Links only point backward, as in the shader's clip walk.
 	pub(super) fn pathless_clip(&self, mut clip: u32) -> bool {
@@ -227,10 +219,11 @@ impl Canvas {
 			if record[0] > 0.5 {
 				return false;
 			}
-			if record[1] < 0.0 || record[1] as u32 >= clip {
+			let parent = record[1].to_bits();
+			if parent >= clip {
 				break;
 			}
-			clip = record[1] as u32;
+			clip = parent;
 		}
 		true
 	}
@@ -272,7 +265,7 @@ impl Canvas {
 	/// clips are rounded rects.
 	pub(super) fn comp_pipe(&self, surf: &Surf, pipe: Pipe, comp: &Comp) -> Pipe {
 		if pipe == Pipe::Comp(BlendMode::Normal)
-			&& (comp.params[2] < 0.0 || self.pathless_clip(comp.params[2] as u32))
+			&& self.pathless_clip(comp.params[2].to_bits())
 			&& comp.shape.w >= 0.0
 		{
 			if self.blit_comp(surf, comp) {
@@ -307,11 +300,7 @@ impl Canvas {
 			return false;
 		}
 		let bounds = c.src + shift;
-		let clip = if c.params[2] < 0.0 {
-			NONE
-		} else {
-			c.params[2] as u32
-		};
+		let clip = c.params[2].to_bits();
 		surf.pixel_aligned(bounds) && self.square_clips_contain(clip, bounds)
 	}
 
@@ -328,10 +317,11 @@ impl Canvas {
 			{
 				return false;
 			}
-			if record[1] < 0.0 || record[1] as u32 >= clip {
+			let parent = record[1].to_bits();
+			if parent >= clip {
 				break;
 			}
-			clip = record[1] as u32;
+			clip = parent;
 		}
 		true
 	}
@@ -432,9 +422,9 @@ impl Canvas {
 			None => (rect, radii.clamped(&rect)),
 		};
 		let (a, b) = radii4(&radii);
-		let data = self.push_clip_data(&[rect.to_array(), a, b, [
+		let data = self.push_data(&[rect.to_array(), a, b, [
 			0.0,
-			surf.clip_f(),
+			surf.packed_clip(),
 			0.0,
 			radii.drawn_exponent(),
 		]]);
@@ -527,9 +517,10 @@ impl Canvas {
 		base: Vec2,
 		support: Rect,
 		scale: f32,
-		parent: f32,
-	) -> f32 {
-		let empty = [Rect::ZERO.to_array(), [0.0; 4], [0.0; 4], [2.0, parent, -1.0, 0.0]];
+		parent: u32,
+	) -> u32 {
+		let parent = row_bits(parent);
+		let empty = [Rect::ZERO.to_array(), [0.0; 4], [0.0; 4], [2.0, parent, row_bits(NONE), 0.0]];
 		let rows = match clip {
 			crate::LayerOutputClip::Rounded(rect, radii) => {
 				let rect = *rect - base;
@@ -546,11 +537,11 @@ impl Canvas {
 				self
 					.push_path_in(path, (*rule, Edges::Smooth), None, transform, support, scale)
 					.map_or(empty, |(rect, i)| {
-						[rect.to_array(), [0.0; 4], [0.0; 4], [2.0, parent, i as f32, 0.0]]
+						[rect.to_array(), [0.0; 4], [0.0; 4], [2.0, parent, row_bits(i), 0.0]]
 					})
 			},
 		};
-		self.push_clip_data(&rows) as f32
+		self.push_data(&rows)
 	}
 
 	pub(super) fn path_clip(
@@ -564,14 +555,10 @@ impl Canvas {
 		let (rect, path_data) = self
 			.push_path(surf, path, coverage, None, transform)
 			.unwrap_or_else(|| (Rect::default(), NONE));
-		let data = self.push_clip_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
+		let data = self.push_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
 			2.0,
-			surf.clip_f(),
-			if path_data == NONE {
-				-1.0
-			} else {
-				path_data as f32
-			},
+			surf.packed_clip(),
+			row_bits(path_data),
 			0.0,
 		]]);
 		let hash = mix(surf.clip_hash(), hash);
@@ -624,10 +611,10 @@ impl Canvas {
 	pub(super) fn push_shape_clip(&mut self, surf: &mut Surf, shape: &ShapeSet) {
 		let shape_index = self.push_shape(shape, surf.offset);
 		let rect = (shape.bounds() + surf.offset).intersect(&surf.visible());
-		let data = self.push_clip_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
+		let data = self.push_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
 			1.0,
-			surf.clip_f(),
-			shape_index as f32,
+			surf.packed_clip(),
+			row_bits(shape_index),
 			0.0,
 		]]);
 		let hash = mix(surf.clip_hash(), hash_of(shape));

@@ -1,5 +1,6 @@
 /* preferences page (prefs) — a full page over the panel: page nav, search, document of sections and rows, the controls, kit-only */
 /* page: the app places .pf (a flex child of its page region, or absolutely over its panel); .on shows it */
+@scope (.pf) {
 .pf {
 	display: none;
 	flex: 1;
@@ -164,12 +165,6 @@
 	padding: 46px 48px 120px;
 	&.arrive {
 		animation: pfIn 0.45s var(--out);
-	}
-}
-@keyframes pfIn {
-	from {
-		opacity: 0;
-		transform: translateY(6px);
 	}
 }
 
@@ -918,11 +913,6 @@
 	background: var(--accent);
 	animation: pfDot 0.2s var(--out);
 }
-@keyframes pfDot {
-	from {
-		transform: scale(0);
-	}
-}
 .pf-lbl {
 	.t .ico.pf-warn-ic {
 		width: 13px;
@@ -1001,9 +991,7 @@
 	background: rgb(from var(--accent) r g b/20%);
 }
 
-/* popup choice: the current value as a button, the options in a kit .pop under it. Long options wrap: the menu is
-   capped at 420px and at the room its host measures left of the button (--pf-room); `.pop.pf-menu .mi` outranks the
-   apps' fixed `.pop .mi` heights so wrapped rows grow */
+/* In-flow choice forms position their popup locally. Retained menus use the top-layer anchor. */
 .pf-pop {
 	position: relative;
 }
@@ -1022,16 +1010,17 @@
 	}
 }
 .pf-menu {
-	position: absolute;
-	top: calc(100% + 4px);
-	right: 0;
-	left: auto;
-	/* hangs from its button's right end: it opens from that corner */
 	transform-origin: 100% 0;
 	max-width: min(420px, var(--pf-room, 420px));
 	max-height: 340px;
 	overflow-y: auto;
 	scrollbar-width: thin;
+}
+.pf-pop > .pf-menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	right: 0;
+	left: auto;
 }
 .pop.pf-menu .mi {
 	height: auto;
@@ -1227,19 +1216,13 @@
 /* sheet (Form::Sheet): docked beside a live surface, which the app sizes and places; a header (title, close, search, the pages
    as an icon tab strip over a hairline) over a narrow document whose rows wrap their controls under the label when short of room;
    stacked (.stack, a phone): the pages as a full-screen list (.listing), each page pushed over it under a back button (.searching: results);
-   closed, the root keeps .leaving for --leave (default 120ms): a host that still gives the sheet a box can draw its exit */
+   closed, the root keeps .leaving (inert) until the exit a host's sheet draws on it ends: a host that still gives the sheet a box can draw its exit */
 .pf.sheet {
 	flex-direction: column;
 	background: light-dark(var(--raise), var(--panel));
 	box-shadow: inset 1px 0 0 var(--l2);
 	&.on {
 		animation: pfSheet 0.32s var(--out);
-	}
-}
-@keyframes pfSheet {
-	from {
-		opacity: 0;
-		transform: translateX(14px);
 	}
 }
 .pf.sheet {
@@ -2221,6 +2204,24 @@
 	}
 	.pf-crumb + .pf-sec-t {
 		display: none;
+	}
+}
+}
+@keyframes pfIn {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+@keyframes pfDot {
+	from {
+		transform: scale(0);
+	}
+}
+@keyframes pfSheet {
+	from {
+		opacity: 0;
+		transform: translateX(14px);
 	}
 }
 @keyframes pfFlash {

@@ -17,6 +17,29 @@
 //! frame; elsewhere a long press or double tap there selects a word and
 //! its selection shows drag handles ([`super::handles`]).
 
+use std::rc::{Rc, Weak};
+
+/// Identity of native field glyph geometry sent to the input method. A weak
+/// layout identity survives allocator reuse without retaining shaped text.
+#[derive(Debug)]
+pub struct FieldLinesKey {
+	node:      NodeId,
+	value:     u64,
+	host:      bool,
+	paragraph: Weak<crate::text::Paragraph>,
+	origin:    gfx::Vec2,
+}
+
+impl PartialEq for FieldLinesKey {
+	fn eq(&self, other: &Self) -> bool {
+		self.node == other.node
+			&& self.host == other.host
+			&& self.value == other.value
+			&& self.origin == other.origin
+			&& self.paragraph.ptr_eq(&other.paragraph)
+	}
+}
+
 use stencil_textbuf::segment;
 
 use super::{
@@ -24,7 +47,7 @@ use super::{
 	glyphs::{self, LineGeom},
 };
 use crate::{
-	Atom, Document, HasUi, NodeId, Tag,
+	Atom, Document, NodeId, Tag,
 	css::{Keyword, Property},
 	gfx, paint,
 };
@@ -103,7 +126,29 @@ impl Document {
 			text.selection = (floor(text.selection.0), floor(text.selection.1));
 			text
 		});
-		if n.input.host_text.as_deref() != text.as_ref() {
+		let (value, lines, changed) = match (n.input.host_text.as_deref(), text.as_ref()) {
+			(None, None) => return,
+			(Some(old), Some(new)) => {
+				let value = old.text != new.text;
+				let lines = value || old.lines != new.lines;
+				(
+					value,
+					lines,
+					lines
+						|| old.selection != new.selection
+						|| old.caret != new.caret
+						|| old.frame != new.frame,
+				)
+			},
+			_ => (true, true, true),
+		};
+		if changed {
+			if value {
+				n.input.host_value_revision = n.input.host_value_revision.wrapping_add(1);
+			}
+			if lines {
+				n.input.host_lines_revision = n.input.host_lines_revision.wrapping_add(1);
+			}
 			n.input.host_text = text.map(Box::new);
 			// Its selection may show handles, which go where it is now.
 			if self.host.caps.selection_handles != crate::SelectionHandles::None {
@@ -163,7 +208,7 @@ impl Document {
 				n.tag().is_some_and(Tag::is_text_field) && self.takes_handwriting(*node)
 			})
 			.filter_map(|(node, _)| {
-				let frame = self.rect_now(node);
+				let frame = self.rect_now(node).raw();
 				let shown = frame.intersect(&rect);
 				if shown.is_empty() {
 					return None;
@@ -178,27 +223,46 @@ impl Document {
 			.collect()
 	}
 
-	/// The visual lines of text field `node`'s value with the left edge of
-	/// each character, in viewport CSS px. Empty before layout and while the
-	/// value is empty (the placeholder shows) or composing.
-	pub fn field_lines(&self, node: NodeId) -> Vec<FieldLine> {
-		let Some(para) = glyphs::paragraph(self, node) else {
-			return Vec::new();
-		};
+	/// Whether cached host glyphs may be reused across selection-only changes:
+	/// the value, shaped paragraph and its viewport origin determine them.
+	pub fn field_lines_key(&self, node: NodeId) -> FieldLinesKey {
 		let n = self.node(node);
-		let value = n.input.field().value.as_str();
-		let origin = n
-			.layout
-			.inline
-			.as_ref()
-			.map_or_default(|inline| inline.origin);
+		if n.input.host_text.is_some() {
+			return FieldLinesKey {
+				node,
+				value: n.input.host_lines_revision,
+				host: true,
+				paragraph: Weak::new(),
+				origin: gfx::Vec2::ZERO,
+			};
+		}
+		let value = self.field_generations(node).0;
+		let (paragraph, origin) = self
+			.field_line_layout(node)
+			.map_or_else(|| (Weak::new(), gfx::Vec2::ZERO), |(p, at)| (Rc::downgrade(p), at));
+		FieldLinesKey { node, value, host: false, paragraph, origin }
+	}
+
+	fn field_line_layout(&self, node: NodeId) -> Option<(&Rc<crate::text::Paragraph>, gfx::Vec2)> {
+		let n = self.node(node);
+		let inline = n.layout.inline.as_ref()?;
+		let para = glyphs::paragraph(self, node)?;
 		let scroll = if n.tag() == Some(Tag::Textarea) {
 			n.scroll
 		} else {
 			field::input_scroll(n.input.scroll_x, para.writing_mode)
 		};
-		let border = self.rect_now(node);
-		let d = border.origin() + origin - scroll;
+		Some((&inline.paragraph, self.rect_now(node).raw().origin() + inline.origin - scroll))
+	}
+
+	/// The visual lines of text field `node`'s value with the left edge of
+	/// each character, in viewport CSS px. Empty before layout and while the
+	/// value is empty (the placeholder shows) or composing.
+	pub fn field_lines(&self, node: NodeId) -> Vec<FieldLine> {
+		let Some((para, d)) = self.field_line_layout(node) else {
+			return Vec::new();
+		};
+		let value = self.input_value(node);
 		let vertical = para.writing_mode.is_vertical();
 		let offset = if vertical { d.y } else { d.x };
 		let mut geom = LineGeom::default();
@@ -237,10 +301,9 @@ impl Document {
 /// boundaries), or of the text the app keeps for the focused input
 /// ([`HostText`]), which hears of it as [`BeforeInput::Select`]. Returns
 /// whether an input took it.
-pub(super) fn select<A: HasUi>(app: &mut A, anchor: usize, focus_at: usize) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn select(doc: &mut Document, anchor: usize, focus_at: usize) -> bool {
 	if let Some(node) = doc.focused().filter(|&n| doc.host_text(n).is_some()) {
-		edit::deliver(app, node, BeforeInput::Select { anchor, focus: focus_at });
+		edit::deliver(doc, node, BeforeInput::Select { anchor, focus: focus_at });
 		return true;
 	}
 	let Some(node) = focus::focused_field(doc) else {
@@ -278,15 +341,15 @@ pub(super) fn offset_at(lines: &[FieldLine], pos: gfx::Vec2) -> Option<usize> {
 /// keeps for input `node` ([`HostText`]): the app hears of it as
 /// [`BeforeInput::Select`]. Returns the word's byte range; `None` (nothing
 /// delivered) without host text or its lines.
-pub(super) fn select_word<A: HasUi>(
-	app: &mut A,
+pub(super) fn select_word(
+	doc: &mut Document,
 	node: NodeId,
 	pos: gfx::Vec2,
 ) -> Option<(usize, usize)> {
-	let text = app.ui().host_text(node)?;
+	let text = doc.host_text(node)?;
 	let at = offset_at(&text.lines, pos)?;
 	let (anchor, focus) = segment::word_at(text.text.as_str(), at);
-	edit::deliver(app, node, BeforeInput::Select { anchor, focus });
+	edit::deliver(doc, node, BeforeInput::Select { anchor, focus });
 	Some((anchor, focus))
 }
 
@@ -294,13 +357,7 @@ pub(super) fn select_word<A: HasUi>(
 /// host text moved to `pos`: the selection grows by words to the one
 /// there, keeping `origin`, and the app hears of each change as
 /// [`BeforeInput::Select`].
-pub(super) fn drag_words<A: HasUi>(
-	app: &mut A,
-	node: NodeId,
-	origin: (usize, usize),
-	pos: gfx::Vec2,
-) {
-	let doc: &mut Document = app.ui();
+pub(super) fn drag_words(doc: &mut Document, node: NodeId, origin: (usize, usize), pos: gfx::Vec2) {
 	if doc.input.focused != Some(node) {
 		return;
 	}
@@ -317,7 +374,7 @@ pub(super) fn drag_words<A: HasUi>(
 		(origin.0, b.max(origin.1))
 	};
 	if text.selection != (anchor, focus) {
-		edit::deliver(app, node, BeforeInput::Select { anchor, focus });
+		edit::deliver(doc, node, BeforeInput::Select { anchor, focus });
 	}
 }
 

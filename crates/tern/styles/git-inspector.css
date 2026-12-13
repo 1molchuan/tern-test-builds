@@ -4,6 +4,9 @@
    one showing a working tree (lists, AI staging banner, commit composer) is .ki-wip. Classes are prefixed ki-; every rule
    is scoped to its sheet. */
 
+@layer defaults;
+
+@scope (.gb) {
 /* ---------- the block's sheet: beside the graph while something is selected (.gb.insp-open, width --insp, view/git/mod.rs) */
 .gb-inspector {
 	position: relative;
@@ -260,6 +263,8 @@
 }
 
 /* ---------- the Changes tab's sheet: fills the Files pane's tab body (files.css .ft-tab) */
+}
+@scope (.gb-changes, .gb-inspector, .ki) {
 .gb-changes {
 	flex: 1;
 	min-height: 0;
@@ -1997,4 +2002,5 @@
 	.ki-ai-ic .ico-w {
 		display: flex;
 	}
+}
 }

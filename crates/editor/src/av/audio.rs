@@ -19,10 +19,11 @@ use stencil_code::{
 };
 use stencil_color::Rgba;
 use stencil_icons::Icon;
+use stencil_kit::decorative_icon;
 use stencil_math::{Rect, Size};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Event, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton, Ui, VarColor,
+	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton, VarColor,
 	gfx::{self, Radii, Sampling},
 	ui,
 };
@@ -32,7 +33,7 @@ use super::{
 	format_sample_rate, format_time_pair, format_timecode, fraction_x, is_secondary_click,
 	media_extension, next_rate, set_button_icon,
 };
-use crate::{AudioMut, EditorHost};
+use crate::{EditorAction, host::with_state};
 
 /// Number of amplitude bins extracted for the GPU waveform bar graph.
 const WAVEFORM_BINS: usize = 240;
@@ -127,7 +128,7 @@ impl Painted for CoverArtPainted {
 		let Some(img) = cx.image(key) else {
 			return;
 		};
-		let bounds = cx.content;
+		let bounds = cx.content.raw();
 		if bounds.w <= 1.0 || bounds.h <= 1.0 || size.w <= 0.0 || size.h <= 0.0 {
 			return;
 		}
@@ -163,7 +164,7 @@ impl WaveformPainted {
 impl Painted for WaveformPainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let st = self.state.borrow();
-		let bounds = cx.content;
+		let bounds = cx.content.raw();
 		if bounds.w <= 4.0 || bounds.h <= 4.0 {
 			return;
 		}
@@ -263,6 +264,58 @@ impl Painted for WaveformPainted {
 	}
 }
 
+/// Handle to a mounted [`AudioView`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AudioHandle {
+	pub(crate) root: NodeId,
+}
+
+impl AudioHandle {
+	/// Mounts an [`AudioView`] inside `parent`.
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> Self {
+		AudioView::mount(doc, parent, waker)
+	}
+
+	/// Wraps an already-mounted `.ed-audio` root node.
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `.ed-audio`.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Borrows the mounted [`AudioView`].
+	#[must_use]
+	pub fn get(self, doc: &Document) -> Option<&AudioView> {
+		doc.state(self.root)
+	}
+
+	/// Borrows the mounted [`AudioView`] mutably alongside `doc`.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut AudioView) -> R,
+	) -> Option<R> {
+		with_state::<AudioView, R>(doc, self.root, f)
+	}
+
+	/// Advances one frame of playback; see [`AudioView::tick`].
+	pub fn tick(self, doc: &mut Document, now: f64) -> bool {
+		self.with(doc, |doc, v| v.tick(doc, now)).unwrap_or(false)
+	}
+
+	/// Releases playback resources and removes the `.ed-audio` root node.
+	pub fn unmount(self, doc: &mut Document) {
+		if let Some(view) = doc.take_state::<AudioView>(self.root) {
+			view.unmount(doc);
+		}
+	}
+}
+
 /// Native GPU audio player view (`Mode::Audio`).
 pub struct AudioView {
 	root:          NodeId,
@@ -303,108 +356,136 @@ pub struct AudioView {
 }
 
 impl AudioView {
-	/// Mounts an [`AudioView`] for file block `id` inside `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="ed-audio" tabindex="0" role="region" aria-label="Audio player"
-				on:keydown={move |app: &mut A, ev| on_keydown(app, id, ev)}
-				on:pointerdown={move |app: &mut A, ev| on_root_down(app, id, ev)}>
-				<div ref=card class="ed-audio-card">
+	/// Mounts an [`AudioView`] inside `parent`.
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> AudioHandle {
+		let (mut card, mut art, mut emblem, mut title_el, mut sub_el, mut badge_el) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let (mut wave, mut rewind_btn, mut play_btn, mut fwd_btn, mut time_el) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let (mut rate_btn, mut loop_btn, mut mute_btn, mut vol_bar) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let (mut error_box, mut err_ic, mut error_detail) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
+			<div class="ed-audio" tabindex="0" role="region" aria-label="Audio player">
+				<div ref={&mut card} class="ed-audio-card">
 					<div class="ed-audio-head">
-						<div ref=art class="ed-audio-art">
-							<span ref=emblem class="ed-audio-emblem"><i:wave/></span>
+						<div ref={&mut art} class="ed-audio-art">
+							<span ref={&mut emblem} class="ed-audio-emblem"/>
 						</div>
 						<div class="ed-audio-meta">
-							<div ref=title_el class="ed-audio-title">"Audio"</div>
-							<div ref=sub_el class="ed-audio-sub"/>
-							<div ref=badge_el class="ed-audio-badge"/>
+							<div ref={&mut title_el} class="ed-audio-title">"Audio"</div>
+							<div ref={&mut sub_el} class="ed-audio-sub"/>
+							<div ref={&mut badge_el} class="ed-audio-badge"/>
 						</div>
 					</div>
-					<div ref=wave class="ed-audio-wave" role="slider" aria-label="Seek timeline"
-						on:pointerdown={move |app: &mut A, ev| on_wave_down(app, id, ev)}
-						on:pointermove={move |app: &mut A, ev| on_wave_move(app, id, ev)}
-						on:pointerup={move |app: &mut A, ev| on_wave_up(app, id, ev)}
-						on:pointercancel={move |app: &mut A, _| on_wave_cancel(app, id)}
-						on:pointerleave={move |app: &mut A, _| on_wave_leave(app, id)}/>
+					<div ref={&mut wave} class="ed-audio-wave" role="slider" aria-label="Seek timeline"/>
 					<div class="ed-audio-controls">
 						<div class="ed-av-group">
-							<button class="ed-av-btn" title="Back 10s" aria-label="Back 10 seconds"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_audio(app, id, |ui, v| v.seek_delta(ui, -10.0))}>
-								<i:rewind/>
-							</button>
-							<button ref=play_btn class="ed-av-play" title="Play" aria-label="Play"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_audio(app, id, |ui, v| v.toggle(ui))}>
-								<i:play/>
-							</button>
-							<button class="ed-av-btn" title="Forward 10s" aria-label="Forward 10 seconds"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_audio(app, id, |ui, v| v.seek_delta(ui, 10.0))}>
-								<i:fast-forward/>
-							</button>
+							<button ref={&mut rewind_btn} class="ed-av-btn" title="Back 10s" aria-label="Back 10 seconds"/>
+							<button ref={&mut play_btn} class="ed-av-play" title="Play" aria-label="Play"/>
+							<button ref={&mut fwd_btn} class="ed-av-btn" title="Forward 10s" aria-label="Forward 10 seconds"/>
 						</div>
-						<span ref=time_el class="ed-av-time">"00:00 / 00:00"</span>
+						<span ref={&mut time_el} class="ed-av-time">"00:00 / 00:00"</span>
 						<span class="ed-av-sp"/>
 						<div class="ed-av-group">
-							<button ref=rate_btn class="ed-av-rate" title="Playback speed" aria-label="Playback speed"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_audio(app, id, |ui, v| v.cycle_rate(ui))}>
-								"1×"
-							</button>
-							<button ref=loop_btn class="ed-av-btn" title="Loop" aria-label="Toggle loop"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_audio(app, id, |ui, v| v.toggle_loop(ui))}>
-								<i:repeat/>
-							</button>
-							<button ref=mute_btn class="ed-av-btn" title="Mute" aria-label="Toggle mute"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_audio(app, id, |ui, v| v.toggle_mute(ui))}>
-								<i:volume/>
-							</button>
-							<div ref=vol_bar class="ed-av-vol" role="slider" aria-label="Volume"
-								on:pointerdown={move |app: &mut A, ev| on_vol_down(app, id, ev)}
-								on:pointermove={move |app: &mut A, ev| on_vol_move(app, id, ev)}
-								on:pointerup={move |app: &mut A, ev| on_vol_up(app, id, ev)}
-								on:pointercancel={move |app: &mut A, _| on_vol_cancel(app, id)}
-								on:pointerenter={move |app: &mut A, _| on_vol_hover(app, id, true)}
-								on:pointerleave={move |app: &mut A, _| on_vol_hover(app, id, false)}/>
+							<button ref={&mut rate_btn} class="ed-av-rate" title="Playback speed" aria-label="Playback speed">"1×"</button>
+							<button ref={&mut loop_btn} class="ed-av-btn" title="Loop" aria-label="Toggle loop"/>
+							<button ref={&mut mute_btn} class="ed-av-btn" title="Mute" aria-label="Toggle mute"/>
+							<div ref={&mut vol_bar} class="ed-av-vol" role="slider" aria-label="Volume"/>
 						</div>
 					</div>
 				</div>
-				<div ref=error_box class="ed-av-error ed-off" role="alert">
-					<span class="ed-av-error-ic"><i:warn/></span>
+				<div ref={&mut error_box} class="ed-av-error ed-off" role="alert">
+					<span ref={&mut err_ic} class="ed-av-error-ic"/>
 					<div class="ed-av-error-t">"Cannot play audio"</div>
-					<div ref=error_detail class="ed-av-error-s"/>
+					<div ref={&mut error_detail} class="ed-av-error-s"/>
 				</div>
 			</div>
 		);
+
+		decorative_icon(doc, Icon::Wave, emblem);
+		decorative_icon(doc, Icon::Rewind, rewind_btn);
+		set_button_icon(doc, play_btn, Icon::Play);
+		decorative_icon(doc, Icon::FastForward, fwd_btn);
+		decorative_icon(doc, Icon::Repeat, loop_btn);
+		set_button_icon(doc, mute_btn, Icon::Volume);
+		decorative_icon(doc, Icon::Warn, err_ic);
+
+		doc.on(root, EventKind::KeyDown, move |doc, ev| on_keydown(doc, root, ev));
+		doc.on(root, EventKind::PointerDown, move |doc, ev| on_root_down(doc, root, ev));
+
+		doc.on(wave, EventKind::PointerDown, move |doc, ev| on_wave_down(doc, root, ev));
+		doc.on(wave, EventKind::PointerMove, move |doc, ev| on_wave_move(doc, root, ev));
+		doc.on(wave, EventKind::PointerUp, move |doc, ev| on_wave_up(doc, root, ev));
+		doc.on(wave, EventKind::PointerCancel, move |doc, _| on_wave_cancel(doc, root));
+		doc.on(wave, EventKind::PointerLeave, move |doc, _| on_wave_leave(doc, root));
+
+		for btn in [rewind_btn, play_btn, fwd_btn, rate_btn, loop_btn, mute_btn] {
+			doc.on(btn, EventKind::PointerDown, |_, ev| ev.stop());
+		}
+		doc.on(rewind_btn, EventKind::Click, move |doc, _| {
+			with_audio(doc, root, |doc, v| v.seek_delta(doc, -10.0));
+		});
+		doc.on(play_btn, EventKind::Click, move |doc, _| {
+			with_audio(doc, root, |doc, v| v.toggle(doc));
+		});
+		doc.on(fwd_btn, EventKind::Click, move |doc, _| {
+			with_audio(doc, root, |doc, v| v.seek_delta(doc, 10.0));
+		});
+		doc.on(rate_btn, EventKind::Click, move |doc, _| {
+			with_audio(doc, root, |doc, v| v.cycle_rate(doc));
+		});
+		doc.on(loop_btn, EventKind::Click, move |doc, _| {
+			with_audio(doc, root, |doc, v| v.toggle_loop(doc));
+		});
+		doc.on(mute_btn, EventKind::Click, move |doc, _| {
+			with_audio(doc, root, |doc, v| v.toggle_mute(doc));
+		});
+
+		doc.on(vol_bar, EventKind::PointerDown, move |doc, ev| on_vol_down(doc, root, ev));
+		doc.on(vol_bar, EventKind::PointerMove, move |doc, ev| on_vol_move(doc, root, ev));
+		doc.on(vol_bar, EventKind::PointerUp, move |doc, ev| on_vol_up(doc, root, ev));
+		doc.on(vol_bar, EventKind::PointerCancel, move |doc, _| on_vol_cancel(doc, root));
+		doc.on(vol_bar, EventKind::PointerEnter, move |doc, _| on_vol_hover(doc, root, true));
+		doc.on(vol_bar, EventKind::PointerLeave, move |doc, _| on_vol_hover(doc, root, false));
 
 		let wave_state = Rc::new(RefCell::new(WaveformState::default()));
 		let cover_state = Rc::new(RefCell::new(CoverArtState::default()));
 		let vol_state = Rc::new(RefCell::new(VolumeBarState { volume: 1.0, ..Default::default() }));
 
-		ui.set_painted(r.wave, WaveformPainted::new(&wave_state));
-		ui.set_painted(r.art, CoverArtPainted::new(&cover_state));
-		ui.set_painted(r.vol_bar, VolumeBarPainted::new(&vol_state));
+		doc.set_painted(wave, WaveformPainted::new(&wave_state));
+		doc.set_painted(art, CoverArtPainted::new(&cover_state));
+		doc.set_painted(vol_bar, VolumeBarPainted::new(&vol_state));
 
-		Self {
-			root: r.root,
-			card: r.card,
-			art: r.art,
-			emblem: r.emblem,
-			title_el: r.title_el,
-			sub_el: r.sub_el,
-			badge_el: r.badge_el,
-			wave: r.wave,
-			play_btn: r.play_btn,
-			time_el: r.time_el,
-			rate_btn: r.rate_btn,
-			loop_btn: r.loop_btn,
-			mute_btn: r.mute_btn,
-			vol_bar: r.vol_bar,
-			error_box: r.error_box,
-			error_detail: r.error_detail,
+		let view = Self {
+			root,
+			card,
+			art,
+			emblem,
+			title_el,
+			sub_el,
+			badge_el,
+			wave,
+			play_btn,
+			time_el,
+			rate_btn,
+			loop_btn,
+			mute_btn,
+			vol_bar,
+			error_box,
+			error_detail,
 			waker: waker.clone(),
 			headless: false,
 			source_key: AudioSourceKey::None,
@@ -424,7 +505,9 @@ impl AudioView {
 			last_pos_secs: 0.0,
 			duration_secs: None,
 			scrubbing_vol: false,
-		}
+		};
+		doc.set_state(root, view);
+		AudioHandle { root }
 	}
 
 	/// The `.ed-audio` root element.
@@ -433,8 +516,16 @@ impl AudioView {
 	}
 
 	/// Gives the player keyboard focus.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(self.root);
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(self.root);
+	}
+
+	/// Releases playback resources and removes the `.ed-audio` root node.
+	pub fn unmount(mut self, doc: &mut Document) {
+		self.release(doc);
+		if doc.contains(self.root) {
+			doc.remove(self.root);
+		}
 	}
 
 	/// Sets whether new streams open against a silent deterministic headless
@@ -452,7 +543,7 @@ impl AudioView {
 
 	/// Streams an audio file directly from disk at `path`. Cheap no-op when
 	/// `path` is already loaded or opening.
-	pub fn show_path<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &Path, name: &str) {
+	pub fn show_path(&mut self, doc: &mut Document, path: &Path, name: &str) {
 		if let AudioSourceKey::Path(prev) = &self.source_key
 			&& prev.as_path() == path
 		{
@@ -464,12 +555,12 @@ impl AudioView {
 			name.to_owned()
 		};
 		self.source_key = AudioSourceKey::Path(path.to_path_buf());
-		self.open_source(ui, MediaSource::path(path), display_name);
+		self.open_source(doc, MediaSource::path(path), display_name);
 	}
 
 	/// Loads an audio file from in-memory `bytes` (remote files, `QuickLook`,
 	/// tests). Cheap no-op when `bytes` points to the same allocation.
-	pub fn show_bytes<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, name: &str) {
+	pub fn show_bytes(&mut self, doc: &mut Document, bytes: &Arc<[u8]>, name: &str) {
 		if let AudioSourceKey::Bytes(prev) = &self.source_key
 			&& Arc::ptr_eq(prev, bytes)
 		{
@@ -477,13 +568,13 @@ impl AudioView {
 		}
 		self.source_key = AudioSourceKey::Bytes(Arc::clone(bytes));
 		let ext = media_extension(name);
-		self.open_source(ui, MediaSource::bytes(Arc::clone(bytes), ext), name.to_owned());
+		self.open_source(doc, MediaSource::bytes(Arc::clone(bytes), ext), name.to_owned());
 	}
 
 	/// Starts background opening of `source` after clearing any previous
 	/// playback state.
-	fn open_source<A: 'static>(&mut self, ui: &mut Ui<A>, source: MediaSource, name: String) {
-		self.clear_active(ui);
+	fn open_source(&mut self, doc: &mut Document, source: MediaSource, name: String) {
+		self.clear_active(doc);
 		self.name = name;
 		self.error = None;
 		self.info = None;
@@ -491,13 +582,13 @@ impl AudioView {
 		self.last_pos_secs = 0.0;
 
 		let title = file_display_name(&self.name, "Audio");
-		ui.set_text(self.title_el, &title);
-		ui.set_text(self.sub_el, "");
-		ui.set_text(self.badge_el, "");
-		ui.add_class(self.error_box, "ed-off");
-		ui.remove_class(self.card, "ed-off");
-		ui.add_class(self.root, "loading");
-		ui.remove_class(self.emblem, "ed-off");
+		doc.set_text(self.title_el, &title);
+		doc.set_text(self.sub_el, "");
+		doc.set_text(self.badge_el, "");
+		doc.add_class(self.error_box, "ed-off");
+		doc.remove_class(self.card, "ed-off");
+		doc.add_class(self.root, "loading");
+		doc.remove_class(self.emblem, "ed-off");
 
 		{
 			let mut ws = self.wave_state.borrow_mut();
@@ -508,8 +599,8 @@ impl AudioView {
 			ws.loading = true;
 			ws.has_source = true;
 		}
-		ui.mark_paint(self.wave);
-		ui.mark_paint(self.art);
+		doc.mark_paint(self.wave);
+		doc.mark_paint(self.art);
 
 		let wake = self.waker.clone();
 		let headless = self.headless;
@@ -521,7 +612,7 @@ impl AudioView {
 
 	/// Polls background open completion and live playback state; returns `true`
 	/// while loading or playing so the frame loop keeps advancing.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, _now: f64) -> bool {
+	pub fn tick(&mut self, doc: &mut Document, _now: f64) -> bool {
 		let mut open_result = None;
 		if let Some(handle) = &self.opening {
 			let done = handle.drain(|res| open_result = Some(res));
@@ -529,12 +620,12 @@ impl AudioView {
 				self.opening = None;
 			} else {
 				#[cfg(wasm)]
-				work::drive(ui);
+				work::drive(doc);
 			}
 		}
 
 		if let Some(res) = open_result {
-			self.apply_open_result(ui, res);
+			self.apply_open_result(doc, res);
 		}
 
 		let Some(player) = &self.player else {
@@ -556,12 +647,12 @@ impl AudioView {
 			let old_progress = self.wave_state.borrow().progress;
 			if moved || (old_progress - progress).abs() > 1e-4 {
 				self.wave_state.borrow_mut().progress = progress;
-				ui.mark_paint(self.wave);
+				doc.mark_paint(self.wave);
 			}
-			self.sync_timecode(ui, pos, st.duration_secs);
+			self.sync_timecode(doc, pos, st.duration_secs);
 		}
 
-		self.sync_controls(ui, st.playing, st.muted, st.looping, st.rate, st.volume);
+		self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 		st.playing || self.opening.is_some()
 	}
 
@@ -598,23 +689,23 @@ impl AudioView {
 
 	/// Stops playback, drops the worker thread, and releases uploaded GPU cover
 	/// art.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		self.clear_active(ui);
+	pub fn release(&mut self, doc: &mut Document) {
+		self.clear_active(doc);
 		self.source_key = AudioSourceKey::None;
 	}
 
 	/// Drops the active player, open handle, and cover texture.
-	fn clear_active<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear_active(&mut self, doc: &mut Document) {
 		self.opening = None;
 		self.player = None;
 		if let Some((key, _)) = self.cover_state.borrow_mut().image.take() {
-			ui.remove_image(key);
+			doc.release_image_for(self.art, key);
 		}
 	}
 
 	/// Applies the completed background open result to DOM and painters.
-	fn apply_open_result<A: 'static>(&mut self, ui: &mut Ui<A>, res: AudioOpenResult) {
-		ui.remove_class(self.root, "loading");
+	fn apply_open_result(&mut self, doc: &mut Document, res: AudioOpenResult) {
+		doc.remove_class(self.root, "loading");
 		match res.player {
 			Ok(player) => {
 				let st = player.state();
@@ -628,7 +719,7 @@ impl AudioView {
 					.as_deref()
 					.filter(|s| !s.trim().is_empty())
 					.map_or_else(|| file_display_name(&self.name, "Audio"), str::to_owned);
-				ui.set_text(self.title_el, &title);
+				doc.set_text(self.title_el, &title);
 
 				let sub = match (
 					info
@@ -647,7 +738,7 @@ impl AudioView {
 					(None, Some(b)) => b.to_owned(),
 					(None, None) => String::new(),
 				};
-				ui.set_text(self.sub_el, &sub);
+				doc.set_text(self.sub_el, &sub);
 
 				let mut badge_parts = Vec::with_capacity(4);
 				let codec = display_codec_name(&info.codec, &self.name);
@@ -665,10 +756,10 @@ impl AudioView {
 				{
 					badge_parts.push(format!("{kbps} kbps"));
 				}
-				ui.set_text(self.badge_el, &badge_parts.join(" · "));
+				doc.set_text(self.badge_el, &badge_parts.join(" · "));
 
 				if let Some(bmp) = res.cover {
-					let key = ui.add_mipmapped_image(gfx::ImageData {
+					let key = doc.add_mipmapped_image_for(self.art, gfx::ImageData {
 						width:  bmp.width,
 						height: bmp.height,
 						format: gfx::ImageFormat::Rgba8Premul,
@@ -676,12 +767,12 @@ impl AudioView {
 					});
 					let size = Size::new(bmp.width as f32, bmp.height as f32);
 					if let Some((old, _)) = self.cover_state.borrow_mut().image.replace((key, size)) {
-						ui.remove_image(old);
+						doc.release_image_for(self.art, old);
 					}
-					ui.add_class(self.emblem, "ed-off");
-					ui.mark_paint(self.art);
+					doc.add_class(self.emblem, "ed-off");
+					doc.mark_paint(self.art);
 				} else {
-					ui.remove_class(self.emblem, "ed-off");
+					doc.remove_class(self.emblem, "ed-off");
 				}
 
 				{
@@ -691,38 +782,38 @@ impl AudioView {
 					ws.progress = 0.0;
 					ws.has_source = true;
 				}
-				ui.mark_paint(self.wave);
+				doc.mark_paint(self.wave);
 
 				self.info = Some(info);
 				self.player = Some(player);
 				self.error = None;
-				ui.add_class(self.error_box, "ed-off");
-				ui.remove_class(self.card, "ed-off");
-				self.sync_timecode(ui, st.position_secs, self.duration_secs);
-				self.sync_controls(ui, st.playing, st.muted, st.looping, st.rate, st.volume);
+				doc.add_class(self.error_box, "ed-off");
+				doc.remove_class(self.card, "ed-off");
+				self.sync_timecode(doc, st.position_secs, self.duration_secs);
+				self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 			},
 			Err(msg) => {
 				self.error = Some(msg.clone());
 				self.player = None;
 				self.wave_state.borrow_mut().loading = false;
-				ui.set_text(self.error_detail, &msg);
-				ui.add_class(self.card, "ed-off");
-				ui.remove_class(self.error_box, "ed-off");
+				doc.set_text(self.error_detail, &msg);
+				doc.add_class(self.card, "ed-off");
+				doc.remove_class(self.error_box, "ed-off");
 			},
 		}
 	}
 
-	fn sync_timecode<A: 'static>(&mut self, ui: &mut Ui<A>, pos: f64, dur: Option<f64>) {
+	fn sync_timecode(&mut self, doc: &mut Document, pos: f64, dur: Option<f64>) {
 		let label = format_time_pair(pos, dur);
 		if label != self.shown_time {
 			self.shown_time = label;
-			ui.set_text(self.time_el, &self.shown_time);
+			doc.set_text(self.time_el, &self.shown_time);
 		}
 	}
 
-	fn sync_controls<A: 'static>(
+	fn sync_controls(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		playing: bool,
 		muted: bool,
 		looping: bool,
@@ -731,28 +822,28 @@ impl AudioView {
 	) {
 		if playing != self.shown_playing {
 			self.shown_playing = playing;
-			set_button_icon(ui, self.play_btn, if playing { Icon::Pause } else { Icon::Play });
+			set_button_icon(doc, self.play_btn, if playing { Icon::Pause } else { Icon::Play });
 			let label = if playing { "Pause" } else { "Play" };
-			ui.set_attr(self.play_btn, "title", label);
-			ui.set_attr(self.play_btn, "aria-label", label);
-			ui.toggle_class(self.play_btn, "playing", playing);
+			doc.set_attr(self.play_btn, "title", label);
+			doc.set_attr(self.play_btn, "aria-label", label);
+			doc.toggle_class(self.play_btn, "playing", playing);
 		}
 		if muted != self.shown_muted {
 			self.shown_muted = muted;
-			set_button_icon(ui, self.mute_btn, if muted { Icon::VolumeX } else { Icon::Volume });
-			ui.toggle_class(self.mute_btn, "on", muted);
+			set_button_icon(doc, self.mute_btn, if muted { Icon::VolumeX } else { Icon::Volume });
+			doc.toggle_class(self.mute_btn, "on", muted);
 			let label = if muted { "Unmute" } else { "Mute" };
-			ui.set_attr(self.mute_btn, "title", label);
-			ui.set_attr(self.mute_btn, "aria-label", label);
+			doc.set_attr(self.mute_btn, "title", label);
+			doc.set_attr(self.mute_btn, "aria-label", label);
 		}
 		if looping != self.shown_looping {
 			self.shown_looping = looping;
-			ui.toggle_class(self.loop_btn, "on", looping);
+			doc.toggle_class(self.loop_btn, "on", looping);
 		}
 		let rate_str = format_rate(rate);
 		if rate_str != self.shown_rate {
 			self.shown_rate = rate_str;
-			ui.set_text(self.rate_btn, &self.shown_rate);
+			doc.set_text(self.rate_btn, &self.shown_rate);
 		}
 		let vol_changed = {
 			let mut vs = self.vol_state.borrow_mut();
@@ -765,19 +856,19 @@ impl AudioView {
 			}
 		};
 		if vol_changed {
-			ui.mark_paint(self.vol_bar);
+			doc.mark_paint(self.vol_bar);
 		}
 	}
 
-	fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn toggle(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			player.toggle();
 			let st = player.state();
-			self.sync_controls(ui, st.playing, st.muted, st.looping, st.rate, st.volume);
+			self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 		}
 	}
 
-	fn seek_delta<A: 'static>(&mut self, ui: &mut Ui<A>, delta_secs: f64) {
+	fn seek_delta(&mut self, doc: &mut Document, delta_secs: f64) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let target = (st.position_secs + delta_secs).max(0.0);
@@ -788,56 +879,56 @@ impl AudioView {
 				&& d > 0.0
 			{
 				self.wave_state.borrow_mut().progress = (target / d).clamp(0.0, 1.0) as f32;
-				ui.mark_paint(self.wave);
+				doc.mark_paint(self.wave);
 			}
-			self.sync_timecode(ui, target, st.duration_secs);
+			self.sync_timecode(doc, target, st.duration_secs);
 		}
 	}
 
-	fn seek_fraction<A: 'static>(&mut self, ui: &mut Ui<A>, frac: f32) {
+	fn seek_fraction(&mut self, doc: &mut Document, frac: f32) {
 		let frac = frac.clamp(0.0, 1.0);
 		self.wave_state.borrow_mut().progress = frac;
-		ui.mark_paint(self.wave);
+		doc.mark_paint(self.wave);
 		if let Some(dur) = self.duration_secs
 			&& dur > 0.0
 		{
 			let target = f64::from(frac) * dur;
 			self.last_pos_secs = target;
-			self.sync_timecode(ui, target, Some(dur));
+			self.sync_timecode(doc, target, Some(dur));
 			if let Some(player) = &self.player {
 				player.seek(target);
 			}
 		}
 	}
 
-	fn cycle_rate<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn cycle_rate(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = next_rate(st.rate);
 			player.set_rate(next);
-			self.sync_controls(ui, st.playing, st.muted, st.looping, next, st.volume);
+			self.sync_controls(doc, st.playing, st.muted, st.looping, next, st.volume);
 		}
 	}
 
-	fn toggle_loop<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn toggle_loop(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = !st.looping;
 			player.set_looping(next);
-			self.sync_controls(ui, st.playing, st.muted, next, st.rate, st.volume);
+			self.sync_controls(doc, st.playing, st.muted, next, st.rate, st.volume);
 		}
 	}
 
-	fn toggle_mute<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn toggle_mute(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = !st.muted;
 			player.set_muted(next);
-			self.sync_controls(ui, st.playing, next, st.looping, st.rate, st.volume);
+			self.sync_controls(doc, st.playing, next, st.looping, st.rate, st.volume);
 		}
 	}
 
-	fn adjust_volume<A: 'static>(&mut self, ui: &mut Ui<A>, delta: f32) {
+	fn adjust_volume(&mut self, doc: &mut Document, delta: f32) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = (st.volume + delta).clamp(0.0, 1.0);
@@ -846,11 +937,11 @@ impl AudioView {
 				player.set_muted(muted);
 			}
 			player.set_volume(next);
-			self.sync_controls(ui, st.playing, muted, st.looping, st.rate, next);
+			self.sync_controls(doc, st.playing, muted, st.looping, st.rate, next);
 		}
 	}
 
-	fn set_volume_fraction<A: 'static>(&mut self, ui: &mut Ui<A>, frac: f32) {
+	fn set_volume_fraction(&mut self, doc: &mut Document, frac: f32) {
 		let vol = frac.clamp(0.0, 1.0);
 		if let Some(player) = &self.player {
 			let st = player.state();
@@ -859,14 +950,14 @@ impl AudioView {
 				player.set_muted(muted);
 			}
 			player.set_volume(vol);
-			self.sync_controls(ui, st.playing, muted, st.looping, st.rate, vol);
+			self.sync_controls(doc, st.playing, muted, st.looping, st.rate, vol);
 		} else {
 			{
 				let mut vs = self.vol_state.borrow_mut();
 				vs.volume = vol;
 				vs.muted = vol <= 0.001;
 			}
-			ui.mark_paint(self.vol_bar);
+			doc.mark_paint(self.vol_bar);
 		}
 	}
 }
@@ -885,25 +976,23 @@ fn display_codec_name(codec: &str, name: &str) -> String {
 	codec.to_owned()
 }
 
-fn with_audio<A: EditorHost>(app: &mut A, id: u64, f: impl FnOnce(&mut Ui<A>, &mut AudioView)) {
-	if let Some(AudioMut { ui, view }) = app.audio(id) {
-		f(ui, view);
-	}
+fn with_audio(doc: &mut Document, root: NodeId, f: impl FnOnce(&mut Document, &mut AudioView)) {
+	with_state::<AudioView, _>(doc, root, f);
 }
 
-fn on_root_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_root_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if is_secondary_click(ev) {
 		ev.prevent();
 		ev.stop();
-		app.menu(id, ev.x, ev.y, MenuContext::Block);
+		doc.emit(root, EditorAction::Menu { x: ev.x, y: ev.y, at: MenuContext::Block });
 		return;
 	}
 	if ev.button == PointerButton::Primary {
-		with_audio(app, id, |ui, v| v.focus(ui));
+		with_audio(doc, root, |doc, v| v.focus(doc));
 	}
 }
 
-fn on_keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.alt || ev.mods.secondary {
 		return;
 	}
@@ -912,14 +1001,14 @@ fn on_keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	};
 	let shift = ev.mods.shift;
 	let mut handled = true;
-	with_audio(app, id, |ui, v| match key.lowercase() {
-		Key::Space => v.toggle(ui),
-		Key::Left => v.seek_delta(ui, if shift { -15.0 } else { -5.0 }),
-		Key::Right => v.seek_delta(ui, if shift { 15.0 } else { 5.0 }),
-		Key::Up => v.adjust_volume(ui, 0.05),
-		Key::Down => v.adjust_volume(ui, -0.05),
-		Key::Char('m') => v.toggle_mute(ui),
-		Key::Char('l') => v.toggle_loop(ui),
+	with_audio(doc, root, |doc, v| match key.lowercase() {
+		Key::Space => v.toggle(doc),
+		Key::Left => v.seek_delta(doc, if shift { -15.0 } else { -5.0 }),
+		Key::Right => v.seek_delta(doc, if shift { 15.0 } else { 5.0 }),
+		Key::Up => v.adjust_volume(doc, 0.05),
+		Key::Down => v.adjust_volume(doc, -0.05),
+		Key::Char('m') => v.toggle_mute(doc),
+		Key::Char('l') => v.toggle_loop(doc),
 		_ => handled = false,
 	});
 	if handled {
@@ -928,11 +1017,11 @@ fn on_keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 }
 
-fn on_wave_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_wave_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if is_secondary_click(ev) {
 		ev.prevent();
 		ev.stop();
-		app.menu(id, ev.x, ev.y, MenuContext::Block);
+		doc.emit(root, EditorAction::Menu { x: ev.x, y: ev.y, at: MenuContext::Block });
 		return;
 	}
 	if ev.button != PointerButton::Primary {
@@ -941,62 +1030,62 @@ fn on_wave_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	let (x, target) = (ev.x, ev.current);
-	with_audio(app, id, |ui, v| {
-		v.focus(ui);
-		ui.set_pointer_capture(target);
-		let frac = fraction_x(ui, v.wave, x);
+	with_audio(doc, root, |doc, v| {
+		v.focus(doc);
+		doc.set_pointer_capture(target);
+		let frac = fraction_x(doc, v.wave, x);
 		{
 			let mut ws = v.wave_state.borrow_mut();
 			ws.scrubbing = true;
 			ws.hover = Some(frac);
 		}
-		v.seek_fraction(ui, frac);
+		v.seek_fraction(doc, frac);
 	});
 }
 
-fn on_wave_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_wave_move(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_audio(app, id, |ui, v| {
-		let frac = fraction_x(ui, v.wave, x);
+	with_audio(doc, root, |doc, v| {
+		let frac = fraction_x(doc, v.wave, x);
 		let scrubbing = {
 			let mut ws = v.wave_state.borrow_mut();
 			ws.hover = Some(frac);
 			ws.scrubbing
 		};
 		if scrubbing {
-			v.seek_fraction(ui, frac);
+			v.seek_fraction(doc, frac);
 		} else {
-			ui.mark_paint(v.wave);
+			doc.mark_paint(v.wave);
 		}
 	});
 }
 
-fn on_wave_up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_wave_up(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_audio(app, id, |ui, v| {
+	with_audio(doc, root, |doc, v| {
 		let was = v.wave_state.borrow().scrubbing;
 		if was {
-			ui.release_pointer_capture();
-			let frac = fraction_x(ui, v.wave, x);
+			doc.release_pointer_capture();
+			let frac = fraction_x(doc, v.wave, x);
 			v.wave_state.borrow_mut().scrubbing = false;
-			v.seek_fraction(ui, frac);
+			v.seek_fraction(doc, frac);
 		}
 	});
 }
 
-fn on_wave_cancel<A: EditorHost>(app: &mut A, id: u64) {
-	with_audio(app, id, |ui, v| {
+fn on_wave_cancel(doc: &mut Document, root: NodeId) {
+	with_audio(doc, root, |doc, v| {
 		let was = v.wave_state.borrow().scrubbing;
 		if was {
-			ui.release_pointer_capture();
+			doc.release_pointer_capture();
 			v.wave_state.borrow_mut().scrubbing = false;
-			ui.mark_paint(v.wave);
+			doc.mark_paint(v.wave);
 		}
 	});
 }
 
-fn on_wave_leave<A: EditorHost>(app: &mut A, id: u64) {
-	with_audio(app, id, |ui, v| {
+fn on_wave_leave(doc: &mut Document, root: NodeId) {
+	with_audio(doc, root, |doc, v| {
 		let cleared = {
 			let mut ws = v.wave_state.borrow_mut();
 			if !ws.scrubbing && ws.hover.is_some() {
@@ -1007,70 +1096,70 @@ fn on_wave_leave<A: EditorHost>(app: &mut A, id: u64) {
 			}
 		};
 		if cleared {
-			ui.mark_paint(v.wave);
+			doc.mark_paint(v.wave);
 		}
 	});
 }
 
-fn on_vol_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_vol_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
 	let (x, target) = (ev.x, ev.current);
-	with_audio(app, id, |ui, v| {
-		ui.set_pointer_capture(target);
+	with_audio(doc, root, |doc, v| {
+		doc.set_pointer_capture(target);
 		v.scrubbing_vol = true;
 		v.vol_state.borrow_mut().dragging = true;
-		let frac = fraction_x(ui, v.vol_bar, x);
-		v.set_volume_fraction(ui, frac);
+		let frac = fraction_x(doc, v.vol_bar, x);
+		v.set_volume_fraction(doc, frac);
 	});
 }
 
-fn on_vol_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_vol_move(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_audio(app, id, |ui, v| {
+	with_audio(doc, root, |doc, v| {
 		if v.scrubbing_vol {
-			let frac = fraction_x(ui, v.vol_bar, x);
-			v.set_volume_fraction(ui, frac);
+			let frac = fraction_x(doc, v.vol_bar, x);
+			v.set_volume_fraction(doc, frac);
 		}
 	});
 }
 
-fn on_vol_up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_vol_up(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_audio(app, id, |ui, v| {
+	with_audio(doc, root, |doc, v| {
 		if v.scrubbing_vol {
-			ui.release_pointer_capture();
+			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
 			v.vol_state.borrow_mut().dragging = false;
-			let frac = fraction_x(ui, v.vol_bar, x);
-			v.set_volume_fraction(ui, frac);
-			ui.mark_paint(v.vol_bar);
+			let frac = fraction_x(doc, v.vol_bar, x);
+			v.set_volume_fraction(doc, frac);
+			doc.mark_paint(v.vol_bar);
 		}
 	});
 }
 
-fn on_vol_cancel<A: EditorHost>(app: &mut A, id: u64) {
-	with_audio(app, id, |ui, v| {
+fn on_vol_cancel(doc: &mut Document, root: NodeId) {
+	with_audio(doc, root, |doc, v| {
 		if v.scrubbing_vol {
-			ui.release_pointer_capture();
+			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
 			v.vol_state.borrow_mut().dragging = false;
-			ui.mark_paint(v.vol_bar);
+			doc.mark_paint(v.vol_bar);
 		}
 	});
 }
 
-fn on_vol_hover<A: EditorHost>(app: &mut A, id: u64, hovered: bool) {
-	with_audio(app, id, |ui, v| {
+fn on_vol_hover(doc: &mut Document, root: NodeId, hovered: bool) {
+	with_audio(doc, root, |doc, v| {
 		let changed = {
 			let mut vs = v.vol_state.borrow_mut();
 			std::mem::replace(&mut vs.hovered, hovered) != hovered
 		};
 		if changed {
-			ui.mark_paint(v.vol_bar);
+			doc.mark_paint(v.vol_bar);
 		}
 	});
 }

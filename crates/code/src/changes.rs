@@ -2,19 +2,24 @@
 //! inline as phantom rows or in the gutter lane, stepping between them, and
 //! the hunk hover bar and peek.
 
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Transaction};
-use stencil_ui::{Ui, css::Property as P, ui};
+use stencil_ui::{
+	EventKind, NodeId, Tag,
+	css::Property as P,
+	top_layer::{InputTrap, LayerTier},
+	ui,
+};
 
-use crate::{CodeHost, CodeView, Document, Slot, git, input};
+use crate::{CodeView, Document, Slot, git, host, input};
 
 impl CodeView {
 	/// Sets the stored versions git markers compare against (the index and
 	/// `HEAD`, from the host's repository; [`git::pick_first`] picks one);
 	/// `None` removes the markers.
-	pub fn set_git_bases<A: 'static>(
+	pub fn set_git_bases(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		bases: Option<git::Bases>,
 	) {
@@ -31,9 +36,9 @@ impl CodeView {
 
 	/// Shows `hunks` of the text against `base`: a diff the host already
 	/// has (a review's hunk), taken as it is ([`git::Changes::set_diff`]).
-	pub fn set_git_diff<A: 'static>(
+	pub fn set_git_diff(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		base: Rope,
 		hunks: Vec<git::Hunk>,
@@ -50,7 +55,7 @@ impl CodeView {
 	/// Shows every hunk's base lines inline by default (`on`), not only
 	/// deletions' (a review shows what a change removed); the git marker
 	/// still hides and shows them per hunk.
-	pub fn set_old_lines_open<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, on: bool) {
+	pub fn set_old_lines_open(&mut self, ui: &mut stencil_ui::Document, doc: &Document, on: bool) {
 		if on == self.git.old_open {
 			return;
 		}
@@ -72,7 +77,7 @@ impl CodeView {
 	}
 
 	/// Shows git changes inline, or in the gutter lane alone.
-	pub fn set_git_inline<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, on: bool) {
+	pub fn set_git_inline(&mut self, ui: &mut stencil_ui::Document, doc: &Document, on: bool) {
 		if on == self.git.inline {
 			return;
 		}
@@ -162,7 +167,7 @@ impl CodeView {
 	}
 
 	/// Shows or hides hunk `i`'s base lines inline.
-	pub fn toggle_old_lines<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) {
+	pub fn toggle_old_lines(&mut self, ui: &mut stencil_ui::Document, doc: &Document, i: usize) {
 		let Some(key) = self
 			.git
 			.changes
@@ -187,7 +192,12 @@ impl CodeView {
 	/// Moves the caret to the next change after it (`back`: the one before),
 	/// wrapping around, centered with the goto flash, gliding there; false
 	/// without changes.
-	pub fn step_change<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
+	pub fn step_change(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &Document,
+		back: bool,
+	) -> bool {
 		let line = doc.text.byte_to_line(self.sels.primary().head);
 		let Some(target) = git::step(self.git.changes.hunks(), line, doc.text.len_lines() - 1, back)
 		else {
@@ -200,7 +210,7 @@ impl CodeView {
 	/// Moves the caret to git change `k` (the first non-blank of its first
 	/// line), centered with the goto flash, gliding there; false without
 	/// that change.
-	pub fn goto_change<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, k: usize) -> bool {
+	pub fn goto_change(&mut self, ui: &mut stencil_ui::Document, doc: &Document, k: usize) -> bool {
 		let last = doc.text.len_lines() - 1;
 		let Some(line) = self
 			.git
@@ -216,7 +226,7 @@ impl CodeView {
 	}
 
 	/// [`Self::goto`] 0-based `line`, gliding there ([`Self::glide_from`]).
-	fn goto_gliding<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize) {
+	fn goto_gliding(&mut self, ui: &mut stencil_ui::Document, doc: &Document, line: usize) {
 		let from = self.offset();
 		self.goto(ui, doc, line + 1, None);
 		self.glide_from(ui, doc, from, self.sels.primary().head);
@@ -261,7 +271,7 @@ impl CodeView {
 
 	/// Shows the hover bar of hunk `i` (`None`: hides it): Revert, Stage
 	/// when the host stages, and the deleted lines' toggle inline.
-	pub fn hover_hunk<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: Option<usize>) {
+	pub fn hover_hunk(&mut self, ui: &mut stencil_ui::Document, doc: &Document, i: Option<usize>) {
 		let key = i
 			.and_then(|i| self.git.changes.hunks().get(i))
 			.map(|h| (h.new.start, h.old.start));
@@ -273,11 +283,13 @@ impl CodeView {
 			return;
 		};
 		let h = self.git.changes.hunks()[i].clone();
-		let (id, slot) = (self.id, self.slot);
-		let r = ui!(ui, self.nodes.root =>
-			<div class="ed-hunk" role="toolbar" aria-label={stencil_i18n::tr!("changes.change")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}/>
+		let root = self.nodes.root;
+		let hover_root = ui.create(Tag::Div);
+		ui.append(root, hover_root);
+		ui!(patch ui, hover_root =>
+			<div class="ed-hunk" role="toolbar" aria-label={stencil_i18n::tr!("changes.change")}/>
 		);
+		ui.on_event(hover_root, EventKind::PointerDown, |_, ev| ev.stop());
 		if self.inline_shown() && !h.old.is_empty() {
 			let shown = self.expanded(&h);
 			let title = if shown {
@@ -285,38 +297,50 @@ impl CodeView {
 			} else {
 				stencil_i18n::tr!("changes.show_title")
 			};
-			let b = ui!(ui, r.root =>
-				<button class="ed-hb quiet"
-					on:click={move |app: &mut A, _| input::toggle_key(app, id, slot, key)}>{if shown { stencil_i18n::tr!("changes.hide_old") } else { stencil_i18n::tr!("changes.show_old") }}</button>
-			)
-			.root;
+			let b = ui.create(Tag::Button);
+			ui.add_class(b, "ed-hb");
+			ui.add_class(b, "quiet");
 			ui.set_attr(b, "title", title);
+			ui.append_text(
+				b,
+				&if shown {
+					stencil_i18n::tr!("changes.hide_old")
+				} else {
+					stencil_i18n::tr!("changes.show_old")
+				},
+			);
+			ui.append(hover_root, b);
+			ui.on_event(b, EventKind::Click, move |ui, _| input::toggle_key(ui, root, key));
 		}
 		if self.git.changes.can_stage() {
-			ui!(ui, r.root =>
-				<button class="ed-hb" title={stencil_i18n::tr!("changes.stage_title")}
-					on:click={move |app: &mut A, _| input::stage_key(app, id, slot, key)}>{stencil_i18n::tr!("changes.stage")}</button>
-			);
+			let b = ui.create(Tag::Button);
+			ui.add_class(b, "ed-hb");
+			ui.set_attr(b, "title", stencil_i18n::tr!("changes.stage_title"));
+			ui.append_text(b, &stencil_i18n::tr!("changes.stage"));
+			ui.append(hover_root, b);
+			ui.on_event(b, EventKind::Click, move |ui, _| input::stage_key(ui, root, key));
 		}
 		if !doc.read_only() {
-			ui!(ui, r.root =>
-				<button class="ed-hb" title={stencil_i18n::tr!("changes.revert_title")}
-					on:click={move |app: &mut A, _| input::revert_key(app, id, slot, key)}>{stencil_i18n::tr!("changes.revert")}</button>
-			);
+			let b = ui.create(Tag::Button);
+			ui.add_class(b, "ed-hb");
+			ui.set_attr(b, "title", stencil_i18n::tr!("changes.revert_title"));
+			ui.append_text(b, &stencil_i18n::tr!("changes.revert"));
+			ui.append(hover_root, b);
+			ui.on_event(b, EventKind::Click, move |ui, _| input::revert_key(ui, root, key));
 		}
-		self.git.hover = Some((key, r.root));
+		self.git.hover = Some((key, hover_root));
 		self.place_hover(ui, doc);
 	}
 
 	/// Removes the hunk hover bar.
-	pub(crate) fn close_hover<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn close_hover(&mut self, ui: &mut stencil_ui::Document) {
 		if let Some((_, node)) = self.git.hover.take() {
 			ui.remove(node);
 		}
 	}
 
 	/// Rebuilds the hover bar for its hunk (its buttons changed).
-	fn refresh_hover<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn refresh_hover(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let Some((key, _)) = self.git.hover else {
 			return;
 		};
@@ -328,7 +352,7 @@ impl CodeView {
 	/// Keeps the hover bar on its hunk as the view scrolls: centered on the
 	/// hunk's first row, held at the top edge while the rest of the hunk
 	/// is still in view.
-	pub(crate) fn place_hover<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn place_hover(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		/// The bar's height (px, `.ed-hunk`).
 		const BAR_H: f64 = 24.0;
 		let Some((key, node)) = self.git.hover else {
@@ -370,65 +394,81 @@ impl CodeView {
 
 	/// Opens the peek of the hunk at document line `line`: the base's old
 	/// lines under it, with "Revert change". Input outside it closes it
-	/// ([`Ui::light_dismiss`]).
-	pub fn open_peek<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize) {
+	/// ([`stencil_ui::Document::set_layer_light_dismiss`]).
+	pub fn open_peek(&mut self, ui: &mut stencil_ui::Document, doc: &Document, line: usize) {
 		self.close_peek(ui);
 		let (Some(base), Some(hunk)) =
 			(self.git.changes.base(), git::at(self.git.changes.hunks(), line).cloned())
 		else {
 			return;
 		};
-		let (id, slot) = (self.id, self.slot);
+		let root = self.nodes.root;
 		let kind = match hunk.kind {
 			git::Kind::Added => stencil_i18n::tr!("changes.added"),
 			git::Kind::Modified => stencil_i18n::tr!("changes.modified"),
 			git::Kind::Deleted => stencil_i18n::tr!("changes.deleted"),
 		};
-		let r = ui!(ui, self.nodes.root =>
-			<div class="ed-peek" role="dialog" aria-label={stencil_i18n::tr!("changes.change")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}>
-				<div ref=lines class="ed-peek-lines"/>
+		let (mut lines, mut kind_el, mut revert, mut close) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let peek_root = ui.create(Tag::Div);
+		ui.append(root, peek_root);
+		ui!(patch ui, peek_root =>
+			<div class="ed-peek" role="dialog" aria-label={stencil_i18n::tr!("changes.change")}>
+				<div ref={&mut lines} class="ed-peek-lines"/>
 				<div class="ed-peek-bar">
-					<span class="ed-peek-kind">{kind}</span>
+					<span ref={&mut kind_el} class="ed-peek-kind"/>
 					<span class="sp"/>
-					<button class="ed-rb" title={stencil_i18n::tr!("changes.revert_change")}
-						on:click={move |app: &mut A, _| input::revert(app, id, slot)}>{stencil_i18n::tr!("changes.revert_change")}</button>
-					<button class="ed-fb" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}
-						on:click={move |app: &mut A, _| {
-							if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
-								view.close_peek(ui);
-							}
-						}}><i:x/></button>
+					<button ref={&mut revert} class="ed-rb" title={stencil_i18n::tr!("changes.revert_change")}/>
+					<button ref={&mut close} class="ed-fb" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}/>
 				</div>
 			</div>
 		);
+		ui.append_text(kind_el, &kind);
+		ui.append_text(revert, &stencil_i18n::tr!("changes.revert_change"));
+		IconHandle::mount(Icon::X, ui, close);
+		ui.on_event(peek_root, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(revert, EventKind::Click, move |ui, _| input::revert(ui, root));
+		ui.on_event(close, EventKind::Click, move |ui, _| {
+			host::run_view(ui, root, |ui, view, _| view.close_peek(ui));
+		});
 		const MAX_LINES: usize = 200;
 		if hunk.old.is_empty() {
-			ui!(ui, r.lines => <div class="ed-peek-l none">{stencil_i18n::tr!("changes.empty")}</div>);
+			let el = ui.create(Tag::Div);
+			ui.add_class(el, "ed-peek-l");
+			ui.add_class(el, "none");
+			ui.append_text(el, &stencil_i18n::tr!("changes.empty"));
+			ui.append(lines, el);
 		}
 		for line in hunk.old.clone().take(MAX_LINES) {
 			let text = base.line(line);
 			let text: &str = &text;
-			ui!(ui, r.lines => <div class="ed-peek-l">{text}</div>);
+			let el = ui.create(Tag::Div);
+			ui.add_class(el, "ed-peek-l");
+			ui.append_text(el, text);
+			ui.append(lines, el);
 		}
-		self.git.peek = Some((hunk, r.root));
+		self.git.peek = Some((hunk, peek_root));
 		self.place_peek(ui, doc);
-		ui.light_dismiss(r.root, None, move |app: &mut A| {
-			if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
-				view.close_peek(ui);
+		ui.show_top_layer(peek_root, LayerTier::Popover, InputTrap::None);
+		ui.set_layer_light_dismiss(peek_root, None);
+		ui.on_event(peek_root, EventKind::Dismiss, move |ui, ev| {
+			if ev.target == peek_root {
+				ev.prevent();
+				host::run_view(ui, root, |ui, view, _| view.close_peek(ui));
 			}
 		});
 	}
 
 	/// Closes the hunk peek.
-	pub fn close_peek<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn close_peek(&mut self, ui: &mut stencil_ui::Document) {
 		if let Some((_, node)) = self.git.peek.take() {
+			ui.hide_top_layer(node);
 			ui.remove(node);
 		}
 	}
 
 	/// Keeps the peek under its hunk as the view scrolls.
-	pub(crate) fn place_peek<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn place_peek(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let Some((hunk, node)) = &self.git.peek else {
 			return;
 		};
@@ -439,7 +479,7 @@ impl CodeView {
 			.text
 			.line_range(below.min(doc.text.len_lines() - 1))
 			.start;
-		let root = ui.rect(self.nodes.root);
+		let root = ui.rect(self.nodes.root).raw();
 		let y = self
 			.row_viewport(ui, doc, at)
 			.map_or(-10_000.0, |(top, bottom)| {
@@ -452,9 +492,9 @@ impl CodeView {
 
 	/// Reverts the peeked hunk to the base's lines (one undoable edit);
 	/// returns the transaction for the host.
-	pub fn revert_hunk<A: 'static>(
+	pub fn revert_hunk(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 	) -> Option<Transaction> {
 		let (hunk, _) = self.git.peek.clone()?;
@@ -474,7 +514,12 @@ impl CodeView {
 
 	/// Starts or finishes the git diff: debounced after edits, on a worker,
 	/// Full tier only. True when new hunks landed.
-	pub(crate) fn pull_git<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) -> bool {
+	pub(crate) fn pull_git(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &Document,
+		now: f64,
+	) -> bool {
 		let pull = self.git.changes.pull(doc, now);
 		if let Some(at) = pull.wake_at {
 			ui.wake_at(at);

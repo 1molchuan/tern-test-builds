@@ -82,7 +82,7 @@ fn a_rendered_markdown_file_shows_its_images() {
 	let file = file_in(&dir, "doc.md", &text);
 	open(&mut app, Open::new(file, Where::Default)).expect("a block");
 
-	fn images(ui: &Ui<Tern>, id: NodeId, out: &mut Vec<NodeId>) {
+	fn images(ui: &stencil_ui::Document, id: NodeId, out: &mut Vec<NodeId>) {
 		if ui.has_class(id, "md-img") {
 			out.push(id);
 		}
@@ -130,18 +130,19 @@ fn a_rendered_markdown_file_shows_its_images() {
 		poll(&mut app);
 		app.render();
 		crate::view::stage::tick(&mut app);
-		stencil_ui::run_callbacks(&mut app);
+		app.ui.run_callbacks();
+		app.drain_deferred();
 		app.ui.update(0.0);
 		thread::sleep(Duration::from_millis(5));
 	}
 
 	let mut found = Vec::new();
 	images(&app.ui, app.ui.body(), &mut found);
-	let wide = app.ui.rect(found[1]);
+	let wide = app.ui.rect(found[1]).raw();
 	let column = app
 		.ui
 		.parent(found[1])
-		.map(|p| app.ui.rect(p))
+		.map(|p| app.ui.rect(p).raw())
 		.expect("its paragraph");
 	assert!(wide.w > 0.0 && wide.w <= column.w, "fits the column: {wide:?} in {column:?}");
 	assert!((wide.w / wide.h - 10.0).abs() < 0.2, "keeps its ratio: {wide:?}");
@@ -223,7 +224,11 @@ fn owning_hub_routes_the_contents_not_the_suffix_and_never_promotes_markup() {
 		r#"{"cells":[],"nbformat":4,"nbformat_minor":5,"metadata":{}}"#,
 	);
 	let nb = open(&mut app, Open::new(file, Where::Tab)).expect("block");
-	until(&mut app, "renamed notebook", |app| app.stage.notebook(nb).is_some());
+	until(&mut app, "renamed notebook", |app| {
+		app.stage
+			.registered::<crate::view::notebook::NotebookView>(nb)
+			.is_some()
+	});
 
 	let database = dir.path().join("report.ipynb");
 	stencil_db::sqlite::conn::Conn::new()
@@ -232,7 +237,9 @@ fn owning_hub_routes_the_contents_not_the_suffix_and_never_promotes_markup() {
 	let file = FileRef::local(database.canonicalize().expect("canonical"));
 	let db = open(&mut app, Open::new(file.clone(), Where::Tab)).expect("block");
 	until(&mut app, "renamed database", |app| {
-		app.stage.sqlite(db).is_some()
+		app.stage
+			.registered::<crate::view::sqlite::SqliteView>(db)
+			.is_some()
 			&& app
 				.session
 				.pane(db)
@@ -528,7 +535,9 @@ fn a_text_named_mesh_uses_the_model_renderer_unless_source_was_chosen() {
 				.and_then(Pane::file)
 				.is_some_and(|b| b.kind == Kind::Model)
 		});
-		let view = app.stage.file_mut(id).expect("file view");
+		let view = super::views::file_handle(&app, id)
+			.and_then(|h| h.view(&app.ui))
+			.expect("file view");
 		assert_eq!(view.mode(), if source { Mode::Text } else { Mode::Model });
 	}
 }
@@ -546,10 +555,10 @@ fn a_text_named_image_reaches_the_file_blocks_image_renderer() {
 		poll(&mut app);
 		app.render();
 		views::tick(&mut app, &[id], true);
-		if let Some(view) = app.stage.file_mut(id)
+		if let Some(view) = super::views::file_handle(&app, id).and_then(|h| h.view(&app.ui))
 			&& view.mode() == Mode::Image
 			&& view
-				.image_facts()
+				.image_facts(&app.ui)
 				.is_some_and(|f| (f.width, f.height) == (2, 1))
 		{
 			break;
@@ -585,13 +594,12 @@ fn a_peek_renders_the_inspected_image_on_its_own_host() {
 		loop {
 			poll(&mut app);
 			quicklook::tick(&mut app, true);
-			if quicklook::editor(&mut app).is_some_and(|e| {
-				e.view.mode() == Mode::Image
-					&& e
-						.view
-						.image_facts()
-						.is_some_and(|f| (f.width, f.height, f.bytes) == (128, 64, pixels.len() as u64))
-			}) {
+			if let Some(view) = quicklook::editor(&app).and_then(|h| h.view(&app.ui))
+				&& view.mode() == Mode::Image
+				&& view
+					.image_facts(&app.ui)
+					.is_some_and(|f| (f.width, f.height, f.bytes) == (128, 64, pixels.len() as u64))
+			{
 				break;
 			}
 			assert!(Instant::now() < deadline, "{name} did not render as the complete image");
@@ -627,11 +635,16 @@ fn a_utf16_peek_shows_decoded_text_instead_of_hex() {
 	loop {
 		poll(&mut app);
 		quicklook::tick(&mut app, true);
-		if let Some(editor) = quicklook::editor(&mut app)
-			&& let Some(doc) = editor.doc
+		if let Some(editor) = quicklook::editor(&app)
+			&& editor.with(&mut app.ui, |_, view, doc| {
+				let Some(doc) = doc else {
+					return false;
+				};
+				assert_eq!(view.mode(), Mode::Text);
+				assert_eq!(doc.text.text(0..doc.text.len()).as_ref(), text);
+				true
+			}) == Some(true)
 		{
-			assert_eq!(editor.view.mode(), Mode::Text);
-			assert_eq!(doc.text.text(0..doc.text.len()).as_ref(), text);
 			break;
 		}
 		assert!(Instant::now() < deadline, "the preview never decoded UTF-16 text");
@@ -657,7 +670,7 @@ fn the_explorer_inspector_reads_a_text_named_picture_beyond_the_text_limit() {
 		.update_explorer(id, |block| block.preview_open = true);
 	app.render();
 	app.stage
-		.explorer_mut(id)
+		.registered_mut::<crate::view::explorer::ExplorerView>(id)
 		.expect("Files pane")
 		.pending_select = Some(path);
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -665,13 +678,12 @@ fn the_explorer_inspector_reads_a_text_named_picture_beyond_the_text_limit() {
 		poll(&mut app);
 		explorer::poll(&mut app);
 		explorer::sync(&mut app, id);
-		if explorer::editor(&mut app, id).is_some_and(|e| {
-			e.view.mode() == Mode::Image
-				&& e
-					.view
-					.image_facts()
-					.is_some_and(|f| (f.width, f.height, f.bytes) == (640, 600, bytes.len() as u64))
-		}) {
+		if let Some(view) = explorer::editor(&app, id)
+			&& view.mode() == Mode::Image
+			&& view
+				.image_facts(&app.ui)
+				.is_some_and(|f| (f.width, f.height, f.bytes) == (640, 600, bytes.len() as u64))
+		{
 			break;
 		}
 		assert!(Instant::now() < deadline, "the inspector did not render the complete picture");
@@ -808,7 +820,11 @@ fn lsp_definition_lands_on_the_symbol_in_loaded_and_unopened_files() {
 		let pos = Position::new(line, character);
 		Location { uri: path_to_uri(&file.path), range: Range::new(pos, pos) }
 	};
-	let head = |app: &Tern, id| app.stage.file(id)?.code().map(|code| code.primary_head());
+	let head = |app: &Tern, id| {
+		super::views::code_handle(app, id)?
+			.view(&app.ui)
+			.map(|code| code.primary_head())
+	};
 
 	lsp::jump_to_location(&mut app, origin, LOCAL, &location(0, 12), false);
 	let target = focused(&app).unwrap();
@@ -861,6 +877,53 @@ fn project_search_lists_matching_lines_and_opens_the_file_at_one() {
 		.find(|b| b.file.name() == "notes.txt")
 		.expect("the file opened");
 	assert_eq!(opened.goto, Some((1, 5)));
+}
+
+#[test]
+fn search_cycles_only_open_fields_and_routes_their_edits_after_a_patch() {
+	use stencil_ui::{InputEvent, Key, Modifiers};
+
+	use super::super::search as search_view;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	search_view::open(&mut app, true, Some("needle".into()));
+	let pane = app.session.panes.iter().find(|p| p.is_search()).unwrap().id;
+	let replace = app.ui.focused().expect("Replace on a seeded search");
+	app.ui.handle_input(InputEvent::Text("thread".into()));
+	app.drain_deferred();
+	let block = app.session.pane(pane).and_then(Pane::search).unwrap();
+	assert_eq!(block.replacement, "thread");
+	assert_eq!(block.query, "needle");
+
+	let tab = |app: &mut Tern, mods| {
+		app.ui.handle_input(InputEvent::KeyDown {
+			key: Key::Tab,
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		app.drain_deferred();
+	};
+	tab(&mut app, Modifiers::default());
+	let query = app
+		.ui
+		.focused()
+		.expect("Tab wraps past the closed glob fields");
+	assert_eq!(app.ui.input_value(query), "needle");
+	tab(&mut app, Modifiers { shift: true, ..Modifiers::default() });
+	assert_eq!(app.ui.focused(), Some(replace));
+	app.ui.handle_input(InputEvent::Text("s".into()));
+	app.drain_deferred();
+	assert_eq!(
+		app.session
+			.pane(pane)
+			.and_then(Pane::search)
+			.unwrap()
+			.replacement,
+		"threads"
+	);
 }
 
 #[test]
@@ -923,6 +986,40 @@ fn persistent_search_pane_streams_results_and_workspace_symbols_jump() {
 		.find(|b| b.file.name() == "engine.rs")
 		.expect("engine.rs opened");
 	assert_eq!(opened.goto.map(|(line, _)| line), Some(2));
+}
+
+/// The Project Search pane's options live in its session block, reached
+/// through [`Pane::search`] / [`Pane::search_mut`]: every toolbar toggle and
+/// the toolbar's key handler read and write the block through them, so the
+/// pane and the block must agree.
+#[test]
+fn project_search_options_round_trip_through_the_pane() {
+	use stencil_files::search::CaseMode;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut session = Session::new(settings, dir.path().to_path_buf(), true);
+	let id = session.open_search(true, Some(String::from("needle")));
+	let block = session
+		.pane(id)
+		.and_then(Pane::search)
+		.expect("a search block");
+	assert!(block.replace_open, "the Replace row opened");
+	assert_eq!(block.query, "needle");
+	let block = session
+		.pane_mut(id)
+		.and_then(Pane::search_mut)
+		.expect("a search block");
+	block.case_mode = CaseMode::Sensitive;
+	block.whole_word = true;
+	block.regex = true;
+	let block = session
+		.pane(id)
+		.and_then(Pane::search)
+		.expect("a search block");
+	assert_eq!(block.case_mode, CaseMode::Sensitive);
+	assert!(block.whole_word && block.regex);
+	assert!(session.pane(id).is_some_and(Pane::is_search));
 }
 
 /// One block holds a document on each of two files, each saving its

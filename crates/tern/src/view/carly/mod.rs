@@ -63,7 +63,7 @@ pub mod tools;
 #[cfg(desktop)]
 pub mod world;
 
-use std::time::Duration;
+use std::{borrow::Cow, rc::Rc, time::Duration};
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -72,21 +72,27 @@ use stencil_carly::{
 	history::Exchange,
 	prompt::{Asked, Mention, MentionKind},
 };
-use stencil_kit::{Button, ToastLevel};
+use stencil_kit::{Button, Composer, ToastLevel};
 use stencil_markdown_view::{Fence, MarkdownHandle, MarkdownView};
 use stencil_surface::clock::{self, Format};
-use stencil_termview::TermHost as _;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component as _, Event as UiEvent, EventKind, Key, NodeId, PointerButton, Tag, Ui,
-	css::{Property as P, TransformFn},
+	Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag,
+	top_layer::{InputTrap, LayerTier},
 	ui,
 };
 use web_time::Instant;
 
 use self::brain::{Brain, HostBrain};
-use super::Tern;
+use super::{Tern, services::Capability};
+
+const CARLY: stencil_ui::Sheet =
+	stencil_ui::sheet!("carly.css", "../../../styles/carly.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.carly.root, &[Capability::Carly], poll_news);
+}
 
 /// The notification a heartbeat alert posts (its click opens Carly).
 pub const NOTIFICATION: &str = "carly";
@@ -100,8 +106,8 @@ const WAIT_TICK: Duration = Duration::from_millis(150);
 /// Carly in the window (a [`Tern`] field).
 #[derive(Default)]
 pub struct Carly {
-	/// The mounted DOM.
-	nodes: Nodes,
+	/// `#carly` ([`CarlyPill`] root).
+	root: NodeId,
 	/// She shows.
 	open: bool,
 	/// An unsolicited task peek, without keyboard focus.
@@ -119,17 +125,12 @@ pub struct Carly {
 	pub(super) aside: Option<String>,
 	/// Where she thinks: in this process or on her host (none headless).
 	brain: Option<Brain>,
-	/// The first summon asked for permission to post notifications.
-	asked_permission: bool,
 	/// The conversation's turns, oldest first: the card shows the last one
 	/// this window had, Carly blocks every one ([`block`]); one under way
 	/// keeps taking its events when a later one shows.
 	turns: Vec<Turn>,
 	/// The next turn's id.
 	next_turn: u64,
-	/// Counts changes to which turns there are (one added, earlier ones
-	/// loaded, the conversation reset): Carly blocks lay them out again.
-	epoch: u64,
 	/// Where the conversation omp kept before this window stands.
 	past: Past,
 	/// `send_input` calls waiting for output, by call id.
@@ -145,23 +146,12 @@ pub struct Carly {
 	/// The one timer re-polling window-kind awaits.
 	#[cfg(native)]
 	pub(crate) pending_timer: Option<Instant>,
-	/// Wakes this window when Carly's VM workers complete.
-	#[cfg(native)]
-	wake: Wake,
 	/// When the poll timer fires.
 	timer: Option<Instant>,
 	/// The realtime voice.
 	voice: VoiceView,
 	/// Space held in a field and the dictation it started.
 	dictation: dictate::State,
-	/// Questions asked, oldest first (↑ recalls them).
-	pub(crate) history: Vec<String>,
-	/// The question ↑ shows.
-	recall: Option<usize>,
-	/// Draft saved when browsing history.
-	recall_draft: String,
-	/// What the user pasted as attachments, their tokens in the field.
-	attached: Vec<attach::Attached>,
 	/// A problem shown under the pill (omp missing, the voice failed).
 	notice: Option<String>,
 	/// The field's placeholder (it names the block she knows).
@@ -171,9 +161,17 @@ pub struct Carly {
 	/// A `carly tool` world command's `send_input` waiting for output.
 	#[cfg(desktop)]
 	world: Option<tools::Pending>,
-	/// What the root's attributes last showed: the phase, the voice, the
-	/// field held by a notice.
-	shown: Option<(String, bool, bool)>,
+}
+
+impl Carly {
+	fn pill<'a>(&self, doc: &'a Document) -> &'a PillState {
+		doc.component_state::<CarlyPill>(self.root)
+			.expect("mounted Carly pill")
+	}
+
+	fn input(&self, doc: &Document) -> NodeId {
+		composer_input(doc, self.pill(doc).editor.expect("pill composer"))
+	}
 }
 
 /// Where the conversation omp kept before this window stands for Carly
@@ -189,31 +187,6 @@ enum Past {
 	Loaded,
 	/// omp could not say, and why.
 	Failed(String),
-}
-
-/// The pill's and card's nodes.
-#[derive(Clone, Copy, Debug, Default)]
-struct Nodes {
-	/// `#carly`.
-	root:   NodeId,
-	/// The orb button.
-	orb:    NodeId,
-	/// The glass sphere the pill folds into while the voice talks.
-	sphere: NodeId,
-	/// The question field.
-	input:  NodeId,
-	/// The microphone button.
-	mic:    NodeId,
-	/// The card under the pill.
-	card:   NodeId,
-	/// The turns.
-	log:    NodeId,
-	/// The notice line.
-	notice: NodeId,
-	/// Why a hosted Carly is out of reach, its text and **Use here**.
-	link:   NodeId,
-	link_t: NodeId,
-	take:   NodeId,
 }
 
 /// The realtime voice as the pill shows it.
@@ -280,18 +253,13 @@ struct Turn {
 	/// The user showed what Tern sent with it, in Carly blocks.
 	revealed: bool,
 	/// The agent's reply (Markdown).
-	reply:    String,
+	reply:    Rc<String>,
 	/// What the voice said.
-	said:     String,
+	said:     Rc<String>,
 	/// Why it failed.
 	error:    Option<String>,
 	/// It ended.
 	done:     bool,
-	/// Its DOM in the card, once drawn.
-	dom:      Option<TurnDom>,
-	/// Counts its changes: a view whose drawing is of an older one redraws
-	/// it.
-	rev:      u64,
 }
 
 impl Turn {
@@ -311,23 +279,20 @@ impl Turn {
 			worked: None,
 			unfolded: false,
 			revealed: false,
-			reply: String::new(),
-			said: String::new(),
+			reply: Rc::default(),
+			said: Rc::default(),
 			error: None,
 			done: false,
-			dom: None,
-			rev: 1,
 		}
-	}
-
-	/// Marks a change for the views to draw.
-	const fn touch(&mut self) {
-		self.rev += 1;
 	}
 
 	/// What the card shows as the answer: the voice's words, else the
 	/// agent's reply.
 	fn answer(&self) -> &str {
+		self.answer_source().as_str()
+	}
+
+	fn answer_source(&self) -> &Rc<String> {
 		if self.said.is_empty() {
 			&self.reply
 		} else {
@@ -358,92 +323,387 @@ struct Step {
 	command: bool,
 }
 
-/// A turn's steps (`.cy-steps`).
-struct StepsDom {
-	root:   NodeId,
-	/// The head folding two or more.
-	head:   NodeId,
-	/// The head's label ("Worked for 31.0s"), the steps it holds while
-	/// others show ("+3") and the failure count.
-	label:  NodeId,
-	more:   NodeId,
-	failed: NodeId,
-	/// The rows' parent.
-	list:   NodeId,
-	/// The rows drawn, in step order: row, icon slot, the state shown.
-	rows:   Vec<(NodeId, NodeId, ToolState)>,
+/// Action emitted when a turn's steps head is clicked to fold/unfold.
+#[derive(Clone, Copy)]
+pub(super) struct FoldSteps(pub(super) u64);
+
+/// View model for one tool call step.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct StepItem {
+	pub id:      String,
+	pub label:   String,
+	pub state:   ToolState,
+	pub command: bool,
 }
 
-/// A turn's nodes.
-struct TurnDom {
-	/// `.cy-turn`.
-	root:    NodeId,
-	/// What the voice heard (`.cy-heard`), over a spoken turn's answer.
-	heard:   NodeId,
-	content: TurnContent,
-	/// The turn's [`Turn::rev`] drawn.
-	rev:     u64,
+/// Props for [`StepsList`], shared by [`CarlyPill`] and
+/// [`block::CarlyBlockPane`].
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct StepsProps {
+	pub turn_id:  u64,
+	pub steps:    Vec<StepItem>,
+	pub unfolded: bool,
+	pub done:     bool,
+	pub worked:   Option<(Timestamp, Timestamp)>,
 }
 
-/// Shared steps, streamed answer and error, with surface-specific chrome.
-struct TurnContent {
-	steps:  StepsDom,
-	reply:  MarkdownHandle<Tern>,
-	shown:  String,
-	answer: Option<NodeId>,
-	error:  NodeId,
-	warn:   bool,
+impl StepsProps {
+	fn from_turn(turn: &Turn, unfolded: bool) -> Self {
+		Self {
+			turn_id: turn.id,
+			steps: turn
+				.steps
+				.iter()
+				.map(|s| StepItem {
+					id:      s.id.clone(),
+					label:   s.label.clone(),
+					state:   s.state,
+					command: s.command,
+				})
+				.collect(),
+			unfolded,
+			done: turn.done,
+			worked: turn.worked,
+		}
+	}
 }
 
-impl TurnContent {
-	/// The chrome supplies the reply and error slots after the steps, plus
-	/// any surface-specific nodes it needs to retain; `fences`: the reply
-	/// records its code blocks for controls of the chrome's own
-	/// ([`MarkdownHandle::take_fences`]).
-	fn mount<C>(
-		ui: &mut Ui<Tern>,
-		parent: NodeId,
-		fences: bool,
-		chrome: impl FnOnce(&mut Ui<Tern>, NodeId) -> (NodeId, NodeId, bool, Option<NodeId>, C),
-	) -> (Self, C) {
-		let steps = StepsDom::mount(ui, parent);
-		let (body, error, warn, answer, extra) = chrome(ui, parent);
-		let reply = super::lightbox::hooked(
-			MarkdownView::<Tern>::default()
-				.streaming(true)
-				.fences(fences),
-		)
-		.mount(ui, body);
-		(Self { steps, reply, shown: String::new(), answer, error, warn }, extra)
+/// Retained component rendering a turn's tool call steps (`.cy-steps`).
+pub(super) struct StepsList;
+
+impl RetainedComponent for StepsList {
+	type Action = FoldSteps;
+	type Props<'a> = StepsProps;
+	type State = StepsProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: StepsProps) -> (NodeId, StepsProps) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, props)
 	}
 
-	fn draw(
-		&mut self,
-		ui: &mut Ui<Tern>,
-		turn: &Turn,
-		unfolded: bool,
-		quiet: bool,
-		error: Option<&str>,
-	) {
-		draw_steps(ui, &mut self.steps, turn, unfolded);
-		let answer = turn.answer();
-		if let Some(slot) = self.answer {
-			ui.set_attr(slot, "hidden", answer.is_empty() || quiet);
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut StepsProps, props: StepsProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut StepsProps) {
+		let steps = &state.steps;
+		let folds = steps.len() > 1;
+		let held = match (folds && !state.unfolded, state.done) {
+			(false, _) => 0,
+			(true, true) => steps.len(),
+			(true, false) => steps.len().saturating_sub(RECENT),
+		};
+		let label = if !folds {
+			String::new()
+		} else if !state.done {
+			stencil_i18n::tr!("files_carly.carly_mod.working").into_owned()
+		} else if let Some((start, end)) = state.worked {
+			let ms = (end.duration_since(start).as_secs_f64() * 1000.0).max(100.0);
+			stencil_i18n::tr!(
+				"files_carly.carly_mod.worked_for",
+				duration = clock::format(ms, Format::Short)
+			)
+		} else {
+			stencil_i18n::tr!("files_carly.carly_mod.worked").into_owned()
+		};
+		let shows_more = held > 0 && held < steps.len();
+		let failed = steps
+			.iter()
+			.filter(|s| s.state == ToolState::Failed)
+			.count();
+		let turn_id = state.turn_id;
+		let (expanded, title) = if state.unfolded {
+			("true", stencil_i18n::tr!("files_carly.carly_mod.hide_the_steps"))
+		} else {
+			("false", stencil_i18n::tr!("files_carly.carly_mod.show_the_steps"))
+		};
+		ui!(patch doc, root =>
+			<div class="cy-steps" class:single={!folds} hidden={steps.is_empty()}>
+				<button class="cy-steps-head" aria-expanded={expanded} title={title}
+					hidden={!folds} on:click={FoldSteps(turn_id)}>
+					<span class="lbl">{label}</span>
+					<span class="meta more" hidden={!shows_more}>{format!("+{held}")}</span>
+					<span class="meta failed" hidden={failed == 0}>{
+						stencil_i18n::tr!("files_carly.carly_mod.failed_failed", failed = failed)
+					}</span>
+					<span class="chev" aria-hidden="true"><i:chev/></span>
+				</button>
+				<div class="cy-steps-list" hidden={held > 0 && held == steps.len()}>
+					for (at, step) in steps.iter().enumerate(), key = step.id.clone() {
+						<div class="cy-step"
+							class:cmd={step.command}
+							class:run={step.state == ToolState::Running}
+							class:ok={step.state == ToolState::Done}
+							class:bad={step.state == ToolState::Failed}
+							hidden={at < held && held < steps.len()}
+							title={step.label.as_str()}>
+							<span class="ic" aria-hidden="true"><Icon props={tone_icon(step.state)}/></span>
+							<span class="lbl">{step.label.as_str()}</span>
+						</div>
+					}
+				</div>
+			</div>
+		);
+	}
+}
+
+/// The keyed turn owns the Markdown tree, including streamed images and fences.
+struct Reply;
+
+impl RetainedComponent for Reply {
+	type Action = std::convert::Infallible;
+	type Props<'a> = (&'a str, bool, bool);
+	type State = MarkdownHandle;
+
+	fn mount(
+		doc: &mut Document,
+		parent: NodeId,
+		props: Self::Props<'_>,
+	) -> (NodeId, MarkdownHandle) {
+		let (source, done, fences) = props;
+		let mut handle = super::lightbox::hooked(
+			MarkdownView::default()
+				.streaming(!done)
+				.fences(fences)
+				.source(source),
+		)
+		.mount(doc, parent);
+		if done && fences {
+			Self::offer_commands(doc, &mut handle);
 		}
-		if self.shown != answer {
-			self.reply.set_streaming(!turn.done);
-			self.reply.set_source(ui, answer);
-			answer.clone_into(&mut self.shown);
+		(handle.root, handle)
+	}
+
+	fn patch(doc: &mut Document, _: NodeId, handle: &mut MarkdownHandle, props: Self::Props<'_>) {
+		let (source, done, fences) = props;
+		handle.set_streaming(!done);
+		if let Some(delta) = source.strip_prefix(handle.source()) {
+			handle.append(doc, delta);
+		} else {
+			handle.set_source(doc, source);
 		}
-		ui.set_attr(self.error, "hidden", error.is_none());
-		if let Some(error) = error {
-			if self.warn {
-				ui.clear_children(self.error);
-				Icon::Warn.mount(ui, self.error);
-				ui.append_text(self.error, error);
-			} else {
-				ui.set_text(self.error, error);
+		if done && fences {
+			Self::offer_commands(doc, handle);
+		}
+	}
+}
+
+impl Reply {
+	fn offer_commands(doc: &mut Document, handle: &mut MarkdownHandle) {
+		let fences = handle.take_fences();
+		if !fences.is_empty() {
+			crate::view::defer(doc, move |app| run_in(app, fences));
+		}
+	}
+}
+
+/// Actions emitted by [`CarlyPill`].
+#[derive(Clone)]
+enum PillAction {
+	Orb,
+	ToggleVoice,
+	Stop,
+	Close,
+	UseHere,
+	Escape,
+	PeekTimeout(u64),
+	Poll,
+}
+
+/// View model for the current turn shown inside [`CarlyPill`].
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PillTurnProps {
+	id:     u64,
+	done:   bool,
+	alert:  bool,
+	task:   bool,
+	spoken: bool,
+	asked:  String,
+	heard:  bool,
+	steps:  StepsProps,
+	answer: Rc<String>,
+	error:  Option<String>,
+}
+
+/// Inputs for [`CarlyPill`].
+#[derive(Clone, Default)]
+struct PillProps {
+	open:            bool,
+	live:            bool,
+	phase:           String,
+	placeholder:     String,
+	orb_title:       Cow<'static, str>,
+	mic_hidden:      bool,
+	mic_pressed:     bool,
+	mic_title:       Cow<'static, str>,
+	dictation_phase: Option<String>,
+	notice:          Option<String>,
+	link:            Option<(String, bool)>,
+	turn:            Option<PillTurnProps>,
+	answers:         bool,
+	shows_card:      bool,
+}
+
+/// Retained state of [`CarlyPill`].
+struct PillState {
+	props:            PillProps,
+	asked_permission: bool,
+	editor:           Option<NodeId>,
+	sphere:           Option<NodeId>,
+	log:              Option<NodeId>,
+}
+
+/// Retained DOM component for `#carly` (the pill and card).
+struct CarlyPill;
+
+impl RetainedComponent for CarlyPill {
+	type Action = PillAction;
+	type Props<'a> = PillProps;
+	type State = PillState;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-carly", &CARLY));
+	const SKINS: &'static [stencil_ui::Sheet] =
+		&[super::phone_sheet::SHEET, super::attention::ATTENTION];
+
+	fn mount(doc: &mut Document, parent: NodeId, props: PillProps) -> (NodeId, PillState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, PillState { props, asked_permission: false, editor: None, sphere: None, log: None })
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut PillState, props: PillProps) {
+		let input = composer_input(doc, state.editor.expect("pill composer"));
+		let sphere = state.sphere.expect("voice sphere");
+		if props.live != state.props.live {
+			if props.live && doc.focused() == Some(input) {
+				doc.focus(sphere);
+			} else if !props.live && doc.focused() == Some(sphere) {
+				doc.focus(input);
 			}
+		}
+		let held = props.phase == "thinking" || props.link.is_some();
+		if held && doc.focused() == Some(input) {
+			doc.focus(root);
+		}
+		doc.set_attr(input, "disabled", held);
+		if state.props.placeholder != props.placeholder {
+			doc.set_attr(input, "placeholder", props.placeholder.clone());
+		}
+		if !held
+			&& doc.focused() == Some(root)
+			&& (state.props.phase == "thinking" || state.props.link.is_some())
+		{
+			doc.focus(input);
+			doc.select_input(input);
+		}
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut PillState) {
+		let p = &state.props;
+		let (mut pill, mut close, mut card) = (None, None, None);
+		let editor_ref = &mut state.editor;
+		let sphere_ref = &mut state.sphere;
+		let log_ref = &mut state.log;
+		let (link_text, link_take) = p.link.clone().unwrap_or_default();
+
+		ui!(patch doc, root =>
+			<div id="carly" class="tn-carly" class:live={p.live} role="dialog"
+				aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")}
+				tabindex="-1" hidden={!p.open}
+				data-phase={p.phase.as_str()}
+				on:keydown={|doc, ev| {
+					if ev.key == Some(Key::Escape) {
+						ev.prevent();
+						ev.stop();
+						doc.emit(ev.current, PillAction::Escape);
+					}
+				}}>
+				<div ref={&mut pill} class="cy-pill">
+					<span class="cy-glow" aria-hidden="true"/>
+					<div class="cy-face">
+						<button class="cy-orb" title={p.orb_title.clone()}
+							aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")}
+							on:click={PillAction::Orb}>
+							<span class="cy-blob a" aria-hidden="true"/>
+							<span class="cy-blob b" aria-hidden="true"/>
+							<span class="cy-blob c" aria-hidden="true"/>
+						</button>
+						<div class="cy-editor">
+							<Composer ref={editor_ref} props={composer(false)}/>
+						</div>
+						<button class="cy-mic"
+							hidden={p.mic_hidden}
+							title={p.mic_title.clone()}
+							aria-label={stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")}
+							aria-pressed={if p.mic_pressed { "true" } else { "false" }}
+							data-dictation={p.dictation_phase.as_deref()}
+							on:click={PillAction::ToggleVoice}>
+							<i:mic/>
+						</button>
+						<button class="cy-spin"
+							title={stencil_i18n::tr!("files_carly.carly_mod.stop_carly")}
+							aria-label={stencil_i18n::tr!("files_carly.carly_mod.stop_carly")}
+							on:click={PillAction::Stop}>
+							<span class="cy-stop" aria-hidden="true"><span class="cb-square"/></span>
+							for i in 0..SPIN_TICKS, key = i {
+								<span class="cy-tick" style={format!("transform: rotate({}deg); --i: {i}", f32::from(i) * 360.0 / f32::from(SPIN_TICKS))}/>
+							}
+						</button>
+					</div>
+					<button ref={sphere_ref} class="cy-sphere"
+						title={stencil_i18n::tr!("files_carly.carly_mod.stop_talking")}
+						aria-label={stencil_i18n::tr!("files_carly.carly_mod.stop_talking")}
+						on:click={PillAction::ToggleVoice}>
+						<span class="cy-horizon" aria-hidden="true"/>
+					</button>
+				</div>
+				<button ref={&mut close} class="cy-close"
+					title={stencil_i18n::tr!("files_carly.carly_mod.close_esc")}
+					aria-label={stencil_i18n::tr!("files_carly.carly_mod.close_carly")}
+					on:click={PillAction::Close}>
+					<i:x/>
+				</button>
+				<div ref={&mut card} class="cy-card" hidden={!p.shows_card}>
+					<div class="cy-link" role="status" hidden={p.link.is_none()}>
+						<span class="cy-link-t">{link_text}</span>
+						<button class="btn sm cy-take" hidden={!link_take}
+							on:click={PillAction::UseHere}>
+							{stencil_i18n::tr!("files_carly.carly_mod.use_here")}
+						</button>
+					</div>
+					<div ref={log_ref} class="cy-log" role="log" aria-live="polite" hidden={!p.answers}>
+						for t in p.turn.iter(), key = t.id {
+							<div class="cy-turn"
+								class:done={t.done}
+								class:alert={t.alert}
+								class:spoken={t.spoken}>
+								if t.alert || t.task {
+									<div class="cy-head"><span class="cy-ic"><i:bell/></span>{t.asked.as_str()}</div>
+								}
+								<div class="cy-heard" class:partial={!t.heard}
+									hidden={!(t.spoken && !t.asked.is_empty())}>
+									{t.asked.as_str()}
+								</div>
+								<StepsList props={t.steps.clone()}/>
+								<div class="cy-reply">
+									<Reply props={(t.answer.as_str(), t.done, true)}/>
+								</div>
+								<div class="cy-error" hidden={t.error.is_none()}>
+									{t.error.as_deref().unwrap_or("")}
+								</div>
+							</div>
+						}
+					</div>
+					<div class="cy-notice" hidden={p.notice.is_none()}>
+						{p.notice.as_deref().unwrap_or("")}
+					</div>
+				</div>
+			</div>
+		);
+		for hole in [pill, card, close].into_iter().flatten() {
+			doc.set_native_hole(hole, true);
 		}
 	}
 }
@@ -452,85 +712,62 @@ impl TurnContent {
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
-	// The root takes focus from a press on her card, so Esc and ⌘C stay hers.
-	let r = ui!(ui, body =>
-		<div id="carly" class="tn-carly" role="dialog" aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")} tabindex="-1" hidden
-			data-phase="idle" on:keydown={escape}>
-			<div ref=pill class="cy-pill">
-				<span class="cy-glow" aria-hidden="true"></span>
-				<div class="cy-face">
-					<button ref=orb class="cy-orb" title={stencil_i18n::tr!("files_carly.carly_mod.carly")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")}
-						on:click={|app: &mut Tern, _| orb(app)}>
-						<span class="cy-blob a" aria-hidden="true"></span>
-						<span class="cy-blob b" aria-hidden="true"></span>
-						<span class="cy-blob c" aria-hidden="true"></span>
-					</button>
-					<div ref=editor class="cy-editor"/>
-					<button ref=mic class="cy-mic" title={stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")} aria-pressed="false"
-						on:click={|app: &mut Tern, _| toggle_voice(app)}>
-						<i:mic/>
-					</button>
-					<button ref=spin class="cy-spin" title={stencil_i18n::tr!("files_carly.carly_mod.stop_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.stop_carly")}
-						on:click={|app: &mut Tern, _| stop(app)}>
-						<span class="cy-stop" aria-hidden="true"><span class="cb-square"/></span>
-					</button>
-				</div>
-				<button ref=sphere class="cy-sphere" title={stencil_i18n::tr!("files_carly.carly_mod.stop_talking")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.stop_talking")}
-					on:click={|app: &mut Tern, _| toggle_voice(app)}>
-					<span class="cy-horizon" aria-hidden="true"></span>
-				</button>
-			</div>
-			<button ref=close class="cy-close" title={stencil_i18n::tr!("files_carly.carly_mod.close_esc")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.close_carly")}
-				on:click={|app: &mut Tern, _| close(app)}>
-				<i:x/>
-			</button>
-			<div ref=card class="cy-card" hidden>
-				<div ref=link class="cy-link" role="status" hidden>
-					<span ref=link_t class="cy-link-t"></span>
-					<button ref=take class="btn sm cy-take" hidden
-						on:click={|app: &mut Tern, _| use_here(app)}>{stencil_i18n::tr!("files_carly.carly_mod.use_here")}</button>
-				</div>
-				<div ref=log class="cy-log" role="log" aria-live="polite"></div>
-				<div ref=notice class="cy-notice" hidden></div>
-			</div>
-		</div>
-	);
-	let input = composer(ui, r.editor, None);
-	ui.set_native_hole(r.pill, true);
-	ui.set_native_hole(r.card, true);
-	ui.set_native_hole(r.close, true);
-	// The ticks go round the ring; `--i` staggers their fade (carly.css).
-	for i in 0..SPIN_TICKS {
-		let tick = ui.create(Tag::Span);
-		ui.add_class(tick, "cy-tick");
-		let angle = f32::from(i) * 360.0 / f32::from(SPIN_TICKS);
-		ui.style(tick)
-			.set(P::Transform, TransformFn::rotate(angle))
-			.var("--i", f32::from(i));
-		ui.append(r.spin, tick);
-	}
-	links(ui, r.log, None);
-	app.carly.nodes = Nodes {
-		root: r.root,
-		orb: r.orb,
-		sphere: r.sphere,
-		input,
-		mic: r.mic,
-		card: r.card,
-		log: r.log,
-		notice: r.notice,
-		link: r.link,
-		link_t: r.link_t,
-		take: r.take,
+	ui.set_state(body, Questions(Vec::new()));
+	ui.set_state(body, Recall::default());
+	let initial = PillProps {
+		phase: String::from("idle"),
+		orb_title: stencil_i18n::tr!("files_carly.carly_mod.carly"),
+		mic_title: stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly"),
+		..PillProps::default()
 	};
+	let root = ui.mount_component::<CarlyPill>(body, initial);
+	app.carly.root = root;
+	let state = app.carly.pill(ui);
+	let editor = state.editor.expect("pill composer");
+	let log = state.log.expect("pill log");
+	bind_composer(ui, editor, None);
+	links(ui, log, None);
+	ui.on(root, EventKind::Dismiss, |doc, _| crate::view::defer(doc, dismissed));
 	// Before whatever in her takes the press: a press on her while she
 	// peeks gives her the keys.
-	ui.on_capture(r.root, EventKind::PointerDown, |app: &mut Tern, _| {
-		if app.carly.open && app.carly.peek {
-			app.carly.peek = false;
-			app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
-			open(app);
-		}
+	ui.on_capture(root, EventKind::PointerDown, |doc, _| {
+		crate::view::defer(doc, |app| {
+			if app.carly.open && app.carly.peek {
+				app.carly.peek = false;
+				app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
+				open(app);
+			}
+		});
+	});
+	ui.on_action::<PillAction>(root, |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| match action {
+			PillAction::Orb => orb(app),
+			PillAction::ToggleVoice => toggle_voice(app),
+			PillAction::Stop => stop(app),
+			PillAction::Close | PillAction::Escape => close(app),
+			PillAction::UseHere => use_here(app),
+			PillAction::PeekTimeout(epoch) => {
+				if app.carly.peek && app.carly.peek_epoch == epoch {
+					close(app);
+				}
+			},
+			PillAction::Poll => {
+				app.carly.timer = None;
+				poll(app);
+			},
+		});
+		true
+	});
+	ui.on_action::<FoldSteps>(root, |doc, FoldSteps(id)| {
+		let id = *id;
+		crate::view::defer(doc, move |app| {
+			if let Some(turn) = app.carly.turns.iter_mut().find(|t| t.id == id) {
+				turn.unfolded = !turn.unfolded;
+				sync(app);
+			}
+		});
+		true
 	});
 }
 
@@ -544,59 +781,62 @@ fn dismissed(app: &mut Tern) {
 	if app.carly.peek || !working(app) {
 		close(app);
 	} else {
-		let root = app.carly.nodes.root;
-		app.ui.light_dismiss(root, None, dismissed);
+		let root = app.carly.root;
+		app.ui.set_layer_light_dismiss(root, None);
 	}
 }
 
 /// Makes the links in Carly's replies under `root` work as a pane's do: a
-/// click opens one ([`stencil_termview::TermHost::open_url`]: a web page
-/// where Settings › General › Links says, a path in a file block), unless
-/// it ended a text selection; a secondary press (⌃-click on macOS) opens
-/// its menu, to open or copy it. A path resolves against `pane` (the Carly
-/// block's), else the focused pane.
-fn links(ui: &mut Ui<Tern>, root: NodeId, pane: Option<u64>) {
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev| {
-		let Some(url) = stencil_termview::link_at(&app.ui, ev.target) else {
+/// click opens one ([`super::open_url`]: a web page where
+/// Settings › General › Links says, a path in a file block), unless it ended
+/// a text selection; a secondary press (⌃-click on macOS) opens its menu, to
+/// open or copy it. A path resolves against `pane` (the Carly block's), else
+/// the focused pane.
+fn links(ui: &mut Document, root: NodeId, pane: Option<u64>) {
+	ui.on(root, EventKind::Click, move |doc, ev| {
+		let Some(url) = stencil_termview::link_at(doc, ev.target) else {
 			return;
 		};
-		if !stencil_ui::input::selection_text(&app.ui).is_empty() {
+		if !stencil_ui::input::selection_text(doc).is_empty() {
 			return;
 		}
 		ev.prevent();
 		ev.stop();
-		let id = pane.or_else(|| app.session.focus_id()).unwrap_or_default();
-		app.open_url(id, &url, ev.mods);
+		let mods = ev.mods;
+		crate::view::defer(doc, move |app| {
+			let id = pane.or_else(|| app.session.focus_id()).unwrap_or_default();
+			super::open_url(app, id, &url, mods);
+		});
 	});
-	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+	ui.on(root, EventKind::PointerDown, move |doc, ev| {
 		let ctrl_click = cfg!(target_os = "macos") && ev.mods.secondary;
 		if ev.button != PointerButton::Secondary && !ctrl_click {
 			return;
 		}
-		let Some(url) = stencil_termview::link_at(&app.ui, ev.target) else {
+		let Some(url) = stencil_termview::link_at(doc, ev.target) else {
 			return;
 		};
 		// The pane's own menu would open over it.
 		ev.prevent();
 		ev.stop();
-		let id = pane.or_else(|| app.session.focus_id()).unwrap_or_default();
-		let target = app.session.settings.link_target;
-		let mut items = super::menus::link_items(app, id, url, false, target);
-		// Its closing separator.
-		items.pop();
-		let menu = super::menus::open_at(app, ev.x, ev.y, items);
-		// Over Carly, who sits above the other menus.
-		app.ui.add_class(menu.root, "cy-menu");
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| {
+			let id = pane.or_else(|| app.session.focus_id()).unwrap_or_default();
+			let target = app.session.settings.link_target;
+			let mut items = super::menus::link_items(app, id, url, false, target);
+			// Its closing separator.
+			items.pop();
+			let menu = super::menus::open_at(app, x, y, items);
+			// Over Carly, who sits above the other menus.
+			app.ui.add_class(menu.root, "cy-menu");
+			app.ui.attach_component_sheets(menu.root, "popup", [&CARLY]);
+		});
 	});
 }
 
 /// Gives Carly her brain once the window can be woken, unless it keeps no
 /// state (headless runs never start omp).
 pub fn set_wake(app: &mut Tern, wake: Wake) {
-	#[cfg(native)]
-	{
-		app.carly.wake = wake.clone();
-	}
 	if app.session.ephemeral() || app.carly.brain.is_some() {
 		return;
 	}
@@ -750,7 +990,7 @@ pub const fn is_open(app: &Tern) -> bool {
 /// Carly's bottom edge from the current layout (window px), for post-layout
 /// banner placement.
 pub fn bottom(app: &Tern) -> Option<f32> {
-	let r = app.ui.rect_now(app.carly.nodes.root);
+	let r = app.ui.rect_now(app.carly.root).raw();
 	(r.h > 0.0).then_some(r.y + r.h)
 }
 
@@ -779,8 +1019,11 @@ pub fn summon(app: &mut Tern) {
 		super::attention::open(app, true);
 		return;
 	}
-	if !app.carly.asked_permission {
-		app.carly.asked_permission = true;
+	if !app.carly.pill(&app.ui).asked_permission {
+		app.ui
+			.update_component::<CarlyPill, _>(app.carly.root, |_, state| {
+				state.asked_permission = true;
+			});
 		app.system.request_notifications();
 	}
 	take(app);
@@ -806,7 +1049,7 @@ pub fn open(app: &mut Tern) {
 			.or_else(|| app.palette.handle.and_then(|handle| handle.opener(&app.ui)));
 		show(app);
 	}
-	let Nodes { root, input, .. } = app.carly.nodes;
+	let (root, input) = (app.carly.root, app.carly.input(&app.ui));
 	// While she works the field is disabled: her root takes the keys (Esc).
 	if app.ui.attr(input, "disabled").is_some() {
 		app.ui.focus(root);
@@ -829,16 +1072,14 @@ fn show(app: &mut Tern) {
 			|| stencil_i18n::tr!("files_carly.carly_mod.ask_carly").into_owned(),
 			|p| format!("Ask Carly about “{}”", clip(&p.label(), 32)),
 		);
-	let (root, input) = (c.nodes.root, c.nodes.input);
-	// While she thinks the field says so ([`sync`]).
-	if app.ui.attr(input, "disabled").is_none() {
-		app.ui.set_attr(input, "placeholder", placeholder.clone());
-	}
+	let root = c.root;
 	c.placeholder = placeholder;
 	app.ui.remove_attr(root, "hidden");
 	// In the phone's Attention sheet she goes with it.
 	if !super::attention::holds_carly(app) {
-		app.ui.light_dismiss(root, None, dismissed);
+		app.ui
+			.show_top_layer(root, LayerTier::Popover, InputTrap::None);
+		app.ui.set_layer_light_dismiss(root, None);
 	}
 	sync(app);
 }
@@ -853,7 +1094,7 @@ pub(super) fn reveal(app: &mut Tern) {
 
 /// Carly's root, for the phone's Attention sheet to dock her at its foot.
 pub(super) const fn root(app: &Tern) -> NodeId {
-	app.carly.nodes.root
+	app.carly.root
 }
 
 /// How many turns her conversation holds (one more: she was just asked).
@@ -865,7 +1106,7 @@ pub(super) const fn turns(app: &Tern) -> usize {
 pub(super) fn ask_about(app: &mut Tern, pane: u64, text: &str) {
 	reveal(app);
 	app.carly.target = Some(pane);
-	app.ui.set_input_value(app.carly.nodes.input, text);
+	app.ui.set_input_value(app.carly.input(&app.ui), text);
 	submit(app);
 }
 
@@ -884,11 +1125,14 @@ pub fn close(app: &mut Tern) {
 	c.open = false;
 	c.peek = false;
 	c.peek_epoch = c.peek_epoch.wrapping_add(1);
-	c.recall = None;
-	let root = c.nodes.root;
+	reset_recall(&mut app.ui);
+	let root = c.root;
 	let moved = c.target != app.session.focus_id();
 	let restore = c.restore.take();
+	app.ui.hide_top_layer(root);
 	app.ui.set_attr(root, "hidden", true);
+	app.ui
+		.update_component::<CarlyPill, _>(root, |_, s| s.props.open = false);
 	if app
 		.ui
 		.focused()
@@ -905,7 +1149,7 @@ pub fn ask(app: &mut Tern, text: &str) {
 		super::attention::open(app, false);
 	}
 	open(app);
-	app.ui.set_input_value(app.carly.nodes.input, text);
+	app.ui.set_input_value(app.carly.input(&app.ui), text);
 	submit(app);
 }
 
@@ -914,7 +1158,7 @@ pub fn ask(app: &mut Tern, text: &str) {
 /// (↑ recalls the question); `/new` starts a new conversation instead, and
 /// an empty field is a click on the microphone.
 fn submit(app: &mut Tern) {
-	let input = app.carly.nodes.input;
+	let input = app.carly.input(&app.ui);
 	let (text, attached) = attach::take(app, input);
 	let text = text.trim().to_owned();
 	if text.is_empty() {
@@ -926,9 +1170,6 @@ fn submit(app: &mut Tern) {
 		new_conversation(app);
 		return;
 	}
-	app.carly.history.push(text.clone());
-	// The field is empty: ↑ recalls the question just asked.
-	app.carly.recall = None;
 	let target = app.carly.target.or_else(|| app.session.focus_id());
 	send(app, text, attached, target);
 }
@@ -937,6 +1178,12 @@ fn submit(app: &mut Tern) {
 /// (`None`: the window alone, as from a Carly block): the question shows at
 /// once in her card and Carly blocks, before omp says anything.
 fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: Option<u64>) {
+	app.ui
+		.state_mut::<Questions>(app.ui.body())
+		.expect("Carly history")
+		.0
+		.push(text.clone());
+	reset_recall(&mut app.ui);
 	app.carly.notice = None;
 	let mut context = tools::context(app, target);
 	if let Some(aside) = &app.carly.aside {
@@ -963,7 +1210,7 @@ fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: 
 	sync(app);
 	// Asked from the phone's Attention sheet: her answer is a page there.
 	if super::attention::holds_carly(app) {
-		super::attention::sync(app);
+		super::attention::asked(app);
 	}
 	poll(app);
 }
@@ -1031,15 +1278,10 @@ pub fn new_conversation(app: &mut Tern) {
 	if let Some(brain) = &mut app.carly.brain {
 		brain.new_conversation();
 	}
-	for turn in std::mem::take(&mut app.carly.turns) {
-		if let Some(dom) = turn.dom {
-			app.ui.remove(dom.root);
-		}
-	}
+	app.carly.turns.clear();
 	// A new conversation has nothing before it: history omp may still send
 	// for the old one is dropped.
 	app.carly.past = Past::Loaded;
-	app.carly.epoch += 1;
 	app.carly.notice = None;
 	#[cfg(native)]
 	if let Some(state) = app.carly.lua.take() {
@@ -1123,7 +1365,6 @@ fn apply(app: &mut Tern, event: Event) {
 			}
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.started = true;
-				turn.touch();
 			}
 		},
 		Event::Started(Origin::Task(id)) => {
@@ -1150,14 +1391,12 @@ fn apply(app: &mut Tern, event: Event) {
 				.find(|t| t.kind == Kind::Asked && !t.started && !t.done);
 			if let Some(turn) = turn {
 				turn.started = true;
-				turn.touch();
 			}
 		},
 		Event::Started(Origin::Flush) => {},
 		Event::Reply(text) => {
 			if let Some(turn) = current(app) {
-				turn.reply = text;
-				turn.touch();
+				turn.reply = Rc::new(text);
 			}
 		},
 		Event::Tool(id, label, state) => record(app, Step { id, label, state, command: false }),
@@ -1204,7 +1443,6 @@ fn apply(app: &mut Tern, event: Event) {
 			if let Some(turn) = settling(app, true).and_then(|at| app.carly.turns.get_mut(at)) {
 				turn.error = Some(why.clone());
 				turn.done = true;
-				turn.touch();
 			}
 			app.carly.notice = Some(why);
 		},
@@ -1215,7 +1453,6 @@ fn apply(app: &mut Tern, event: Event) {
 		Event::History(Err(why)) => {
 			tracing::warn!(error = %why, "carly's earlier messages did not load");
 			app.carly.past = Past::Failed(why);
-			app.carly.epoch += 1;
 		},
 	}
 }
@@ -1236,7 +1473,6 @@ fn remember(app: &mut Tern, exchanges: Vec<Exchange>) {
 	}
 	app.carly.turns.splice(0..0, past);
 	app.carly.past = Past::Loaded;
-	app.carly.epoch += 1;
 }
 
 /// Exchange `e` of the conversation omp kept, as a turn: a scheduled run
@@ -1277,7 +1513,7 @@ fn remembered(e: Exchange) -> Turn {
 		.into_iter()
 		.map(|s| Step { id: s.id, label: s.label, state: s.state, command: false })
 		.collect();
-	turn.reply = if quiet { String::new() } else { e.reply };
+	turn.reply = Rc::new(if quiet { String::new() } else { e.reply });
 	turn.error = e.error;
 	turn
 }
@@ -1294,6 +1530,7 @@ fn finish_arrangement(app: &mut Tern, origin: Origin) {
 	if before == app.session.snapshot() {
 		return;
 	}
+	let before = Rc::new(before);
 	let sub = format!("{} tabs · restores splits, names, colors and order", app.session.tabs.len());
 	stencil_kit::toast_action(
 		&mut app.ui,
@@ -1302,19 +1539,22 @@ fn finish_arrangement(app: &mut Tern, origin: Origin) {
 		&sub,
 		"Undo",
 		"",
-		move |app: &mut Tern| {
-			if let Err(why) = app.session.restore(&before) {
-				stencil_kit::toast_level(
-					&mut app.ui,
-					ToastLevel::Info,
-					&stencil_i18n::tr!("files_carly.carly_mod.could_not_undo_rearrangement"),
-					why,
-				);
-			}
-			app.render();
-			// Restored tabs are not newly opened tabs: show their titles and
-			// selected fill now.
-			super::tabbar::end_motion(app);
+		move |doc: &mut Document| {
+			let before = Rc::clone(&before);
+			crate::view::defer(doc, move |app| {
+				if let Err(why) = app.session.restore(&before) {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						ToastLevel::Info,
+						&stencil_i18n::tr!("files_carly.carly_mod.could_not_undo_rearrangement"),
+						why,
+					);
+				}
+				app.render();
+				// Restored tabs are not newly opened tabs: show their titles and
+				// selected fill now.
+				super::tabbar::end_motion(app);
+			});
 		},
 	);
 }
@@ -1364,7 +1604,6 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.asked = text;
 				turn.heard = last;
-				turn.touch();
 			}
 		},
 		Voice::Said(text, last) => {
@@ -1377,9 +1616,8 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 				push(app, Turn::new(Kind::Spoken, String::new()));
 			}
 			if let Some(turn) = app.carly.turns.last_mut() {
-				turn.said = text;
+				turn.said = Rc::new(text);
 				turn.done |= last;
-				turn.touch();
 			}
 		},
 		Voice::Ended(error) => {
@@ -1389,7 +1627,6 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			for turn in &mut app.carly.turns {
 				if turn.kind == Kind::Spoken && !turn.done {
 					turn.done = true;
-					turn.touch();
 				}
 			}
 		},
@@ -1397,9 +1634,16 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 }
 
 /// Shows the voice's loudness `level` (0–1): the pill's orb and glow
-/// (`--cy-level` on `#carly`) and Carly blocks' waveforms breathe with it.
+/// and Carly blocks' waveforms breathe with it. Opacity and transform
+/// functions take scalar numbers, not CSS length calculations.
 fn show_level(app: &mut Tern, level: f32) {
-	app.ui.style(app.carly.nodes.root).var("--cy-level", level);
+	app.ui
+		.style(app.carly.root)
+		.var("--cy-glow-opacity", 0.5 + level * 0.35)
+		.var("--cy-glow-scale", 0.45 + level * 1.2)
+		.var("--cy-orb-scale", 1.0 + level * 0.07)
+		.var("--cy-speech-opacity", 0.6 + level * 0.3)
+		.var("--cy-speech-scale", 0.8 + level * 1.8);
 	block::show_level(app, level);
 }
 
@@ -1426,24 +1670,22 @@ fn settle_task(
 		.iter_mut()
 		.find(|t| t.task == Some(id) && !t.done);
 	if let Some(turn) = turn {
-		turn.reply = if quiet {
+		turn.reply = Rc::new(if quiet {
 			String::new()
 		} else {
 			text.to_owned()
-		};
+		});
 		turn.error.clone_from(&error);
 		turn.done = true;
-		turn.touch();
 		if !quiet {
 			turn.kind = Kind::Alert;
 		}
 	}
 	if quiet {
 		let epoch = app.carly.peek_epoch;
-		app.ui.after(1200.0, move |app: &mut Tern| {
-			if app.carly.peek && app.carly.peek_epoch == epoch {
-				close(app);
-			}
+		let root = app.carly.root;
+		app.ui.after_for(root, 1200.0, move |doc| {
+			doc.emit(root, PillAction::PeekTimeout(epoch));
 		});
 	} else {
 		if !app.carly.open && !block::shows(app) {
@@ -1457,7 +1699,7 @@ fn settle_task(
 fn task_alert(app: &mut Tern, id: stencil_carly::schedule::TaskId, title: &str, text: &str) {
 	let mut turn = Turn::new(Kind::Alert, title.to_owned());
 	turn.task = Some(id);
-	text.clone_into(&mut turn.reply);
+	turn.reply = Rc::new(text.to_owned());
 	turn.started = true;
 	turn.done = true;
 	push(app, turn);
@@ -1493,18 +1735,12 @@ fn task_notification(text: &str) -> Option<stencil_system::Notification> {
 /// blocks after the others.
 fn push(app: &mut Tern, mut turn: Turn) {
 	let Tern { ui, carly, .. } = app;
-	for t in &mut carly.turns {
-		if let Some(dom) = t.dom.take() {
-			ui.remove(dom.root);
-		}
-	}
 	turn.id = carly.next_turn;
 	carly.next_turn += 1;
 	turn.at.get_or_insert_with(stencil_time::clock::now);
 	carly.turns.push(turn);
-	carly.epoch += 1;
 	// The new answer reads from its top.
-	ui.set_scroll(carly.nodes.log, 0.0, 0.0);
+	ui.set_scroll(carly.pill(ui).log.expect("pill log"), 0.0, 0.0);
 }
 
 /// The running turn, never a user's not-yet-started queued question.
@@ -1524,7 +1760,6 @@ fn record(app: &mut Tern, step: Step) {
 	}
 	let now = stencil_time::clock::now();
 	turn.worked = Some((turn.worked.map_or(now, |(start, _)| start), now));
-	turn.touch();
 }
 
 /// Where the turn an end settles is: for a question or action (`asked`),
@@ -1552,11 +1787,10 @@ fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<Strin
 		return;
 	};
 	if !text.is_empty() {
-		turn.reply = text;
+		turn.reply = Rc::new(text);
 	}
 	turn.error = error;
 	turn.done = true;
-	turn.touch();
 	if !shown && asked {
 		let sub = summary(turn);
 		stencil_kit::toast_click(
@@ -1564,9 +1798,7 @@ fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<Strin
 			ToastLevel::Info,
 			&stencil_i18n::tr!("files_carly.carly_mod.carly"),
 			&sub,
-			|app: &mut Tern| {
-				open(app);
-			},
+			|doc: &mut Document| crate::view::defer(doc, open),
 		);
 	}
 }
@@ -1588,7 +1820,7 @@ fn orb(app: &mut Tern) {
 	if app.carly.brain.as_ref().is_some_and(Brain::busy) {
 		stop(app);
 	} else {
-		app.ui.focus(app.carly.nodes.input);
+		app.ui.focus(app.carly.input(&app.ui));
 	}
 }
 
@@ -1629,85 +1861,151 @@ fn toggle_voice(app: &mut Tern) {
 	sync(app);
 }
 
-/// Esc anywhere in Carly (her field, a button, the card) closes her.
-fn escape(app: &mut Tern, ev: &mut UiEvent) {
-	if ev.key == Some(Key::Escape) {
-		close(app);
-		ev.prevent();
-		ev.stop();
+/// The pill and conversation blocks share the window's questions. Keep
+/// them available during dispatch: only a successful recall owns the key.
+struct Questions(Vec<String>);
+
+pub(crate) fn history(doc: &Document) -> &[String] {
+	&doc.state::<Questions>(doc.body()).expect("Carly history").0
+}
+
+#[derive(Default)]
+struct Recall {
+	at:    Option<usize>,
+	draft: String,
+}
+
+fn reset_recall(doc: &mut Document) {
+	doc.state_mut::<Recall>(doc.body())
+		.expect("Carly recall")
+		.at = None;
+}
+
+impl Recall {
+	fn step<'a>(
+		&'a mut self,
+		questions: &'a [String],
+		current: &str,
+		direction: stencil_kit::HistoryDirection,
+	) -> Option<&'a str> {
+		use stencil_kit::HistoryDirection;
+
+		if self.at.is_some_and(|at| questions[at] != current) {
+			self.at = None;
+		}
+		match direction {
+			HistoryDirection::Older => {
+				let at = match self.at {
+					Some(at) => at.saturating_sub(1),
+					None => {
+						let last = questions.len().checked_sub(1)?;
+						current.clone_into(&mut self.draft);
+						last
+					},
+				};
+				self.at = Some(at);
+				Some(&questions[at])
+			},
+			HistoryDirection::Newer => {
+				let next = self.at? + 1;
+				self.at = (next < questions.len()).then_some(next);
+				Some(questions.get(next).unwrap_or(&self.draft))
+			},
+		}
 	}
 }
 
-/// Mounts the shared composer used by the pill and conversation blocks.
-fn composer(ui: &mut Ui<Tern>, parent: NodeId, block: Option<u64>) -> NodeId {
-	use stencil_kit::{Composer, HistoryDirection, SubmitPolicy};
-
-	let (label, rows, spellcheck, class) = if block.is_some() {
-		(stencil_i18n::tr!("files_carly.carly_mod.message_carly"), 8, true, "cb-input")
+fn composer(block: bool) -> Composer {
+	let label = if block {
+		stencil_i18n::tr!("files_carly.carly_mod.message_carly")
 	} else {
-		(stencil_i18n::tr!("files_carly.carly_mod.ask_carly"), 1, false, "cy-input")
+		stencil_i18n::tr!("files_carly.carly_mod.ask_carly")
 	};
-	let handle = Composer::<Tern>::default()
+	Composer::default()
 		.placeholder(label.clone())
 		.label(label)
-		.max_rows(rows)
-		.spellcheck(spellcheck)
-		.submit_policy(SubmitPolicy::Enter)
-		.on_key(move |app, ev| dictate::key(app, ev, block))
-		.on_submit(move |app, _| {
+		.max_rows(if block { 8 } else { 1 })
+		.spellcheck(block)
+		.submit_policy(stencil_kit::SubmitPolicy::Enter)
+}
+
+fn composer_input(doc: &Document, root: NodeId) -> NodeId {
+	doc.component_state::<Composer>(root)
+		.expect("mounted composer")
+		.area()
+		.input
+}
+
+fn bind_composer(ui: &mut Document, comp_root: NodeId, block: Option<u64>) {
+	use stencil_kit::{ComposerAction, HistoryDirection};
+
+	let input = composer_input(ui, comp_root);
+	// ::placeholder and ::highlight belong to the native field itself;
+	// they cannot be chained onto the composer's ::part(input).
+	let skin = if block.is_some() {
+		&block::CARLY_BLOCK
+	} else {
+		&CARLY
+	};
+	ui.attach_component_sheets(comp_root, "composer", [skin]);
+	ui.add_class(
+		input,
+		if block.is_some() {
+			block::INPUT
+		} else {
+			"cy-input"
+		},
+	);
+	if let Some(row) = ui.parent(input) {
+		ui.set_attr(row, "part", "row");
+	}
+	ui.on_action::<ComposerAction>(comp_root, move |doc, action| match action {
+		ComposerAction::Submit(_) => {
+			crate::view::defer(doc, move |app| {
+				if let Some(id) = block {
+					block::submit(app, id);
+				} else {
+					submit(app);
+				}
+			});
+			true
+		},
+		ComposerAction::Input(_) => {
 			if let Some(id) = block {
-				block::submit(app, id);
-			} else {
-				submit(app);
+				crate::view::defer(doc, move |app| block::refresh(app, id));
 			}
-		})
-		.on_input(move |app, _| {
-			if let Some(id) = block {
-				block::refresh(app, id);
-			}
-		})
-		.history(|app, direction, current| {
-			if app
-				.carly
-				.recall
-				.is_some_and(|at| app.carly.history.get(at).is_none_or(|text| text != current))
-			{
-				app.carly.recall = None;
-			}
-			match direction {
-				HistoryDirection::Older if !app.carly.history.is_empty() => {
-					if app.carly.recall.is_none() {
-						current.clone_into(&mut app.carly.recall_draft);
-					}
-					let at = app
-						.carly
-						.recall
-						.map_or(app.carly.history.len() - 1, |n| n.saturating_sub(1));
-					app.carly.recall = Some(at);
-					Some(app.carly.history[at].clone())
-				},
-				HistoryDirection::Newer if app.carly.recall.is_some() => {
-					let next = app.carly.recall? + 1;
-					app.carly.recall = (next < app.carly.history.len()).then_some(next);
-					Some(
-						app.carly
-							.history
-							.get(next)
-							.cloned()
-							.unwrap_or_else(|| app.carly.recall_draft.clone()),
-					)
-				},
-				_ => None,
-			}
-		})
-		.mount(ui, parent);
-	let input = handle.area.input;
-	ui.add_class(input, class);
-	ui.on(input, EventKind::KeyUp, |app: &mut Tern, ev: &mut UiEvent| {
-		dictate::key_up(app, ev);
+			false
+		},
+		_ => false,
 	});
-	ui.on(input, EventKind::FocusOut, move |app: &mut Tern, _| dictate::blurred(app, input));
-	input
+	dictate::bind(ui, input, block);
+	ui.on(input, EventKind::KeyDown, move |doc, ev| {
+		let m = ev.mods;
+		if m.shift || m.alt || m.primary || m.secondary {
+			return;
+		}
+		let state = doc.node(input).input();
+		let caret = state.caret();
+		if caret != state.anchor() {
+			return;
+		}
+		let direction = match ev.key {
+			Some(Key::Up) if !state.value()[..caret].contains('\n') => HistoryDirection::Older,
+			Some(Key::Down) if !state.value()[caret..].contains('\n') => HistoryDirection::Newer,
+			_ => return,
+		};
+		let recalled = doc.with_node_state::<Recall, _>(doc.body(), |doc, recall| {
+			recall
+				.step(history(doc), doc.input_value(input), direction)
+				.map(str::to_owned)
+		});
+		if let Some(Some(text)) = recalled {
+			ev.prevent();
+			ev.stop();
+			doc.set_input_value(input, &text);
+			doc.emit(comp_root, ComposerAction::Input(text));
+		}
+	});
 }
 
 /// Why a hosted Carly can't take questions now (a desktop window's never
@@ -1725,105 +2023,61 @@ fn link(app: &Tern) -> Option<&brain::Notice> {
 pub fn sync(app: &mut Tern) {
 	let phase = phase(app);
 	let link = link(app).cloned();
-	let shown = (phase.clone(), app.carly.voice.on, link.is_some());
-	let n = app.carly.nodes;
-	if app.carly.shown.as_ref() != Some(&shown) {
-		let busy = shown.0 == "thinking";
-		let was = app
-			.carly
-			.shown
-			.as_ref()
-			.map_or_default(|(p, _, held)| (p == "thinking", *held));
-		// While the voice talks the pill is the orb: the keys go from the
-		// folded field to it and back (before a held field takes them).
-		app.ui.toggle_class(n.root, "live", shown.1);
-		let focused = app.ui.focused();
-		if shown.1 && focused == Some(n.input) {
-			app.ui.focus(n.sphere);
-		} else if !shown.1 && focused == Some(n.sphere) {
-			app.ui.focus(n.input);
-		}
-		if (busy, shown.2) != was {
-			// A notice holds the field as thinking does.
-			hold_field(app, busy || shown.2);
-			// The dimmed field tells thinking from waiting for a question.
-			let placeholder = if busy {
-				stencil_i18n::tr!("files_carly.carly_mod.thinking").into_owned()
-			} else {
-				app.carly.placeholder.clone()
-			};
-			app.ui.set_attr(n.input, "placeholder", placeholder);
-		}
-		app.ui.set_attr(n.root, "data-phase", phase);
-		app.ui
-			.set_attr(n.mic, "aria-pressed", if shown.1 { "true" } else { "false" });
-		app.ui.set_attr(
-			n.mic,
-			"title",
-			if shown.1 {
-				stencil_i18n::tr!("files_carly.carly_mod.stop_talking")
-			} else {
-				stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")
-			},
-		);
-		let orb = if working(app) {
-			stencil_i18n::tr!("files_carly.carly_mod.stop_carly")
-		} else {
-			stencil_i18n::tr!("files_carly.carly_mod.carly")
-		};
-		app.ui.set_attr(n.orb, "title", orb);
-		app.carly.shown = Some(shown);
-	}
+	let busy = phase == "thinking";
+	let live = app.carly.voice.on;
+	let root = app.carly.root;
+	let input = app.carly.input(&app.ui);
+	let orb_title = if working(app) {
+		stencil_i18n::tr!("files_carly.carly_mod.stop_carly")
+	} else {
+		stencil_i18n::tr!("files_carly.carly_mod.carly")
+	};
+	let mic_title = if live {
+		stencil_i18n::tr!("files_carly.carly_mod.stop_talking")
+	} else {
+		stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")
+	};
 	let notice = app.carly.notice.clone();
-	app.ui.set_attr(n.notice, "hidden", notice.is_none());
-	if let Some(notice) = &notice {
-		app.ui.set_text(n.notice, notice);
-	}
-	app.ui.set_attr(n.link, "hidden", link.is_none());
-	app.ui
-		.set_attr(n.take, "hidden", !link.as_ref().is_some_and(brain::Notice::offers_take));
-	if let Some(link) = &link {
-		app.ui.set_text(n.link_t, &link.text());
-	}
-	// Only an in-process Carly has the realtime voice.
-	let hidden = !thinks_here(app);
-	app.ui.set_attr(n.mic, "hidden", hidden);
-	// Space held in the field: the microphone shows the dictation.
-	match app.carly.dictation.phase(n.input).map(str::to_owned) {
-		Some(phase) => app.ui.set_attr(n.mic, "data-dictation", phase),
-		None => app.ui.remove_attr(n.mic, "data-dictation"),
-	}
-	// The card shows the last turn this window had, never one omp kept from
-	// before.
-	let last = app.carly.turns.len().checked_sub(1).filter(|&i| {
-		let turn = &app.carly.turns[i];
-		!turn.past && turn.dom.as_ref().is_none_or(|d| d.rev != turn.rev)
+	let mic_hidden = !thinks_here(app);
+	let dictation_phase = app.carly.dictation.phase(input).map(str::to_owned);
+	let last_turn = app.carly.turns.last().filter(|t| !t.past);
+	let answers = last_turn.is_some_and(Turn::shows);
+	let shows_card = answers || notice.is_some() || link.is_some();
+	let turn_props = last_turn.map(|t| PillTurnProps {
+		id:     t.id,
+		done:   t.done,
+		alert:  t.kind == Kind::Alert,
+		task:   t.kind == Kind::Task,
+		spoken: t.kind == Kind::Spoken,
+		asked:  t.asked.clone(),
+		heard:  t.heard,
+		steps:  StepsProps::from_turn(t, t.unfolded),
+		answer: Rc::clone(t.answer_source()),
+		error:  t.error.clone(),
 	});
-	if let Some(i) = last {
-		draw(app, i);
-	}
-	// The log's padding would leave a gap over a notice or link shown alone.
-	let answers = app.carly.turns.last().is_some_and(|t| !t.past && t.shows());
-	app.ui.set_attr(n.log, "hidden", !answers);
-	let shows = answers || notice.is_some() || link.is_some();
-	app.ui.set_attr(n.card, "hidden", !shows);
-	block::sync(app);
-}
+	let props = PillProps {
+		open: app.carly.open,
+		live,
+		phase,
+		placeholder: if busy {
+			stencil_i18n::tr!("files_carly.carly_mod.thinking").into_owned()
+		} else {
+			app.carly.placeholder.clone()
+		},
+		orb_title,
+		mic_hidden,
+		mic_pressed: live,
+		mic_title,
+		dictation_phase,
+		notice,
+		link: link.map(|l| (l.text(), l.offers_take())),
+		turn: turn_props,
+		answers,
+		shows_card,
+	};
+	app.ui.patch_component::<CarlyPill>(root, props);
 
-/// Disables the field (dimmed) while she works on its question, her root
-/// taking the keys meanwhile (Esc); the field takes them back once she is
-/// done.
-fn hold_field(app: &mut Tern, busy: bool) {
-	let Nodes { root, input, .. } = app.carly.nodes;
-	let focused = app.ui.focused();
-	if busy && focused == Some(input) {
-		app.ui.focus(root);
-	}
-	app.ui.set_attr(input, "disabled", busy);
-	if !busy && focused == Some(root) {
-		app.ui.focus(input);
-		app.ui.select_input(input);
-	}
+	block::sync(app);
 }
 
 /// The orb's phase: the voice's, else thinking while a turn runs, else
@@ -1840,59 +2094,6 @@ fn phase(app: &Tern) -> String {
 		return String::from("thinking");
 	}
 	String::from("idle")
-}
-
-/// Draws turn `i` (mounting it the first time).
-fn draw(app: &mut Tern, i: usize) {
-	let log = app.carly.nodes.log;
-	if app.carly.turns[i].dom.is_none() {
-		let ui = &mut app.ui;
-		// An alert, which nobody asked for, says where it came from.
-		let turn = &app.carly.turns[i];
-		let (alert, head) = (matches!(turn.kind, Kind::Alert | Kind::Task), turn.asked.clone());
-		let r = ui!(ui, log =>
-			<div class="cy-turn">
-				if alert {
-					<div class="cy-head"><span class="cy-ic"><i:bell/></span>{head}</div>
-				}
-			</div>
-		);
-		let heard = ui!(ui, r.root => <div class="cy-heard" hidden></div>).root;
-		let (content, ()) = TurnContent::mount(ui, r.root, true, |ui, parent| {
-			let body = ui!(ui, parent => <div class="cy-reply"></div>).root;
-			let error = ui!(ui, parent => <div class="cy-error" hidden></div>).root;
-			(body, error, false, None, ())
-		});
-		ui.on(content.steps.head, EventKind::Click, fold);
-		app.carly.turns[i].dom = Some(TurnDom { root: r.root, heard, content, rev: 0 });
-	}
-	let Tern { ui, carly, .. } = app;
-	let turn = &mut carly.turns[i];
-	let Some(mut dom) = turn.dom.take() else {
-		return;
-	};
-	dom.rev = turn.rev;
-	ui.toggle_class(dom.root, "done", turn.done);
-	ui.toggle_class(dom.root, "alert", turn.kind == Kind::Alert);
-	ui.toggle_class(dom.root, "spoken", turn.kind == Kind::Spoken);
-	// Her words under the orb follow what she heard as it firms up.
-	let heard = turn.kind == Kind::Spoken && !turn.asked.is_empty();
-	ui.set_attr(dom.heard, "hidden", !heard);
-	if heard {
-		ui.set_text(dom.heard, &turn.asked);
-		ui.toggle_class(dom.heard, "partial", !turn.heard);
-	}
-	dom.content
-		.draw(ui, turn, turn.unfolded, false, turn.error.as_deref());
-	// Her code cards take their controls once she is done: a card she is
-	// still writing may not hold the whole command yet.
-	let fences = if turn.done {
-		dom.content.reply.take_fences()
-	} else {
-		Vec::new()
-	};
-	turn.dom = Some(dom);
-	run_in(app, fences);
 }
 
 /// Fence languages whose code a shell runs: her code cards in them offer
@@ -1923,7 +2124,8 @@ fn run_in(app: &mut Tern, fences: Vec<Fence>) {
 		}
 		let code = code.to_owned();
 		let ui = &mut app.ui;
-		let run = stencil_ui::Component::<Tern>::mount(
+		let run = ui.mount_component::<Button>(
+			fence.head,
 			Button::default()
 				.label(format!("Run in {}", clip(&name, 16)))
 				.icon(Some(Icon::Play))
@@ -1933,43 +2135,14 @@ fn run_in(app: &mut Tern, fences: Vec<Fence>) {
 				))
 				.sm(true)
 				.quiet(true),
-			ui,
-			fence.head,
-		)
-		.root;
+		);
 		ui.add_class(run, "cy-run");
 		ui.insert_before(fence.head, run, Some(fence.copy));
-		ui.on(run, EventKind::Click, move |app: &mut Tern, ev| {
+		ui.on(run, EventKind::Click, move |doc, ev| {
+			let code = code.clone();
 			ev.stop();
-			super::attention::run_in(app, pane, &code);
+			crate::view::defer(doc, move |app| super::attention::run_in(app, pane, &code));
 		});
-	}
-}
-
-impl StepsDom {
-	/// Mounts empty, hidden steps (`.cy-steps`) into `parent`; the caller
-	/// listens for clicks on the head, which fold and unfold them.
-	fn mount(ui: &mut Ui<Tern>, parent: NodeId) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="cy-steps" hidden>
-				<button ref=head class="cy-steps-head" aria-expanded="false" hidden>
-					<span ref=label class="lbl"/>
-					<span ref=more class="meta more"/>
-					<span ref=failed class="meta failed"/>
-					<span class="chev" aria-hidden="true"><i:chev/></span>
-				</button>
-				<div ref=list class="cy-steps-list"></div>
-			</div>
-		);
-		Self {
-			root:   r.root,
-			head:   r.head,
-			label:  r.label,
-			more:   r.more,
-			failed: r.failed,
-			list:   r.list,
-			rows:   Vec::new(),
-		}
 	}
 }
 
@@ -1977,112 +2150,13 @@ impl StepsDom {
 /// under way last.
 const RECENT: usize = 5;
 
-/// Draws `turn`'s steps as omp's work fold draws a run: a row arrives once
-/// and changes state in place. Two or more go under a head saying how long
-/// she worked: while she works it shows the [`RECENT`] last rows and counts
-/// the ones it holds ("+3"), once she is done it holds them all; `unfolded`
-/// shows every row. One step stands alone.
-fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn, unfolded: bool) {
-	let steps = &turn.steps;
-	ui.set_attr(dom.root, "hidden", steps.is_empty());
-	for (at, step) in steps.iter().enumerate() {
-		if let Some((row, icon, shown)) = dom.rows.get_mut(at) {
-			if *shown != step.state {
-				*shown = step.state;
-				tone(ui, *row, *icon, step.state);
-			}
-			continue;
-		}
-		let label = step.label.clone();
-		let r = ui!(ui, dom.list =>
-			<div class="cy-step" title={label.clone()}>
-				<span ref=icon class="ic" aria-hidden="true"/>
-				<span class="lbl">{label}</span>
-			</div>
-		);
-		ui.toggle_class(r.root, "cmd", step.command);
-		tone(ui, r.root, r.icon, step.state);
-		dom.rows.push((r.root, r.icon, step.state));
+/// The icon representing a step's state.
+const fn tone_icon(state: ToolState) -> Icon {
+	match state {
+		ToolState::Running => Icon::Sparkle,
+		ToolState::Done => Icon::Check,
+		ToolState::Failed => Icon::Warn,
 	}
-	let folds = steps.len() > 1;
-	ui.toggle_class(dom.root, "single", !folds);
-	ui.set_attr(dom.head, "hidden", !folds);
-	let held = match (folds && !unfolded, turn.done) {
-		(false, _) => 0,
-		(true, true) => steps.len(),
-		(true, false) => steps.len().saturating_sub(RECENT),
-	};
-	ui.set_attr(dom.list, "hidden", held > 0 && held == steps.len());
-	// Held while others show, a row leaves; all held, the list folds whole.
-	for (at, (row, ..)) in dom.rows.iter().enumerate() {
-		ui.set_attr(*row, "hidden", at < held && held < steps.len());
-	}
-	if !folds {
-		return;
-	}
-	let label = if !turn.done {
-		stencil_i18n::tr!("files_carly.carly_mod.working").into_owned()
-	} else if let Some((start, end)) = turn.worked {
-		// Steps a few ms apart read "0.1s", never "0.0s", as omp's work fold.
-		let ms = (end.duration_since(start).as_secs_f64() * 1000.0).max(100.0);
-		stencil_i18n::tr!(
-			"files_carly.carly_mod.worked_for",
-			duration = clock::format(ms, Format::Short)
-		)
-	} else {
-		stencil_i18n::tr!("files_carly.carly_mod.worked").into_owned()
-	};
-	ui.set_text(dom.label, &label);
-	let shows = held > 0 && held < steps.len();
-	ui.set_attr(dom.more, "hidden", !shows);
-	ui.set_text(dom.more, &format!("+{held}"));
-	let failed = steps
-		.iter()
-		.filter(|s| s.state == ToolState::Failed)
-		.count();
-	ui.set_attr(dom.failed, "hidden", failed == 0);
-	ui.set_text(
-		dom.failed,
-		&stencil_i18n::tr!("files_carly.carly_mod.failed_failed", failed = failed),
-	);
-	let (expanded, title) = if unfolded {
-		("true", stencil_i18n::tr!("files_carly.carly_mod.hide_the_steps"))
-	} else {
-		("false", stencil_i18n::tr!("files_carly.carly_mod.show_the_steps"))
-	};
-	ui.set_attr(dom.head, "aria-expanded", expanded);
-	ui.set_attr(dom.head, "title", title);
-}
-
-/// Gives `el` `state`'s tone class and puts its icon in `slot`.
-fn tone(ui: &mut Ui<Tern>, el: NodeId, slot: NodeId, state: ToolState) {
-	let (class, icon) = match state {
-		ToolState::Running => ("run", Icon::Sparkle),
-		ToolState::Done => ("ok", Icon::Check),
-		ToolState::Failed => ("bad", Icon::Warn),
-	};
-	for tone in ["run", "ok", "bad"] {
-		ui.toggle_class(el, tone, tone == class);
-	}
-	ui.clear_children(slot);
-	icon.mount(ui, slot);
-}
-
-/// A click (or ⏎/Space) on a turn's steps head folds or unfolds them.
-fn fold(app: &mut Tern, ev: &mut UiEvent) {
-	let head = ev.current;
-	let Some(i) = app
-		.carly
-		.turns
-		.iter()
-		.position(|t| t.dom.as_ref().is_some_and(|d| d.content.steps.head == head))
-	else {
-		return;
-	};
-	let turn = &mut app.carly.turns[i];
-	turn.unfolded = !turn.unfolded;
-	turn.touch();
-	draw(app, i);
 }
 
 /// Sends a hosted Carly the schedule's changes, and schedules a poll for
@@ -2116,9 +2190,9 @@ fn schedule(app: &mut Tern) {
 	}
 	app.carly.timer = Some(due);
 	let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
-	app.ui.after(ms, |app: &mut Tern| {
-		app.carly.timer = None;
-		poll(app);
+	let root = app.carly.root;
+	app.ui.after_for(root, ms, move |doc| {
+		doc.emit(root, PillAction::Poll);
 	});
 }
 
@@ -2161,8 +2235,8 @@ pub fn state(app: &Tern) -> Value {
 		"tasks": tasks::info(app),
 		"phase": phase(app),
 		"target": c.target,
-		"field": app.ui.input_value(c.nodes.input),
-		"attachments": attach::state(app, c.nodes.input),
+		"field": app.ui.input_value(c.input(&app.ui)),
+		"attachments": attach::state(app, c.input(&app.ui)),
 		"placeholder": c.placeholder,
 		"notice": c.notice,
 		"voice": c.voice.on.then(|| json!({ "phase": c.voice.phase, "level": c.voice.level })),
@@ -2189,6 +2263,36 @@ mod tests {
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn history_leaves_selections_alone_and_recalls_before_dispatch_finishes() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		world::Script::Queue(String::from("earlier"))
+			.run(&mut app)
+			.unwrap();
+		world::Script::Reply(String::from("done"))
+			.run(&mut app)
+			.unwrap();
+		open(&mut app);
+		let input = app.carly.input(&app.ui);
+		let arrow = |key| stencil_ui::InputEvent::KeyDown {
+			key,
+			mods: Default::default(),
+			repeat: false,
+			physical: Default::default(),
+		};
+		app.ui.set_input_value(input, "draft");
+		app.ui.select_input(input);
+		app.ui.handle_input(arrow(Key::Up));
+		app.drain_deferred();
+		assert_eq!(app.ui.input_value(input), "draft");
+
+		app.ui.select_input_range(input, 5, 5);
+		assert!(app.ui.handle_input(arrow(Key::Up)));
+		assert_eq!(app.ui.input_value(input), "earlier");
+		assert!(app.ui.handle_input(arrow(Key::Down)));
+		assert_eq!(app.ui.input_value(input), "draft");
+	}
 
 	#[test]
 	fn a_task_that_said_nothing_posts_nothing() {
@@ -2516,31 +2620,37 @@ done
 
 	#[test]
 	fn a_held_space_dictates_after_the_word_and_sends_on_release_while_a_tap_types() {
-		use stencil_ui::{InputEvent, Modifiers, run_callbacks};
+		use stencil_ui::{InputEvent, Modifiers};
 
 		let dir = tempfile::tempdir().expect("a temporary directory");
 		let mut app = with_local_carly(dir.path(), DICTATING_OMP);
-		let input = app.carly.nodes.input;
+		let input = app.carly.input(&app.ui);
 		open(&mut app);
 		let press = |app: &mut Tern| {
 			let mods = Modifiers::default();
 			let physical = Default::default();
-			Ui::handle_input(app, InputEvent::KeyDown {
+			app.ui.handle_input(InputEvent::KeyDown {
 				key: Key::Space,
 				mods,
 				repeat: false,
 				physical,
 			});
-			Ui::handle_input(app, InputEvent::Text(String::from(" ")));
+			app.ui.handle_input(InputEvent::Text(String::from(" ")));
+			app.ui.run_callbacks();
+			app.drain_deferred();
 		};
 		let release = |app: &mut Tern| {
 			let (mods, physical) = (Modifiers::default(), Default::default());
-			Ui::handle_input(app, InputEvent::KeyUp { key: Key::Space, mods, physical });
+			app.ui
+				.handle_input(InputEvent::KeyUp { key: Key::Space, mods, physical });
+			app.ui.run_callbacks();
+			app.drain_deferred();
 		};
 		let wait = |app: &mut Tern, ms: f64| {
 			let now = app.ui.now + ms;
 			app.ui.update(now);
-			run_callbacks(app);
+			app.ui.run_callbacks();
+			app.drain_deferred();
 		};
 
 		app.ui.set_input_value(input, "fix");
@@ -2570,10 +2680,10 @@ done
 		let mut app = with_local_carly(dir.path(), SLOW_OMP);
 
 		app.ui
-			.set_input_value(app.carly.nodes.input, "What failed?");
+			.set_input_value(app.carly.input(&app.ui), "What failed?");
 		submit(&mut app);
 		until(&mut app, "the question to start", |app| {
-			app.carly.turns[0].started && app.carly.turns[0].reply == "Partial"
+			app.carly.turns[0].started && app.carly.turns[0].reply.as_str() == "Partial"
 		});
 		let pane = app.session.focus_id().expect("a focused block");
 		act(&mut app, pane, r#"{"act":"retry"}"#);

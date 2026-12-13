@@ -1,7 +1,10 @@
 /* ---------- The in-app scanner (`view/scan.rs`): a sheet from the bottom, as
    the phone's palette is, its top the camera's picture edge to edge. Phone
    chrome: it keeps its size whatever the font size. */
-.tn-sc-back {
+@layer defaults;
+
+@scope (.tn-sc-back) {
+	:scope {
 	position: fixed;
 	inset: 0;
 	z-index: 97;
@@ -148,5 +151,6 @@
 		.btn[hidden] {
 			display: none;
 		}
+	}
 	}
 }

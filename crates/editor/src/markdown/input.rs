@@ -5,21 +5,20 @@
 //! undo and redo to the document, and the context menu's commands.
 //!
 //! Every handler re-borrows the editor and its document through
-//! [`EditorHost::editor`] ([`with`]), catching the editor up with the
-//! document first, and gives the borrow back before telling the host what
-//! happened ([`report`]: `edited`, `selection_changed`, `refused`, `open`,
-//! `menu`).
+//! [`MarkdownHandle::with`] ([`with`]), catching the editor up with the
+//! document first, and gives the borrow back before emitting actions
+//! ([`report`]: [`EditorAction`], [`CodeAction::Refused`]).
 
-use stencil_code::{Document, MenuContext, OpenTarget};
+use stencil_code::{CodeAction, CodePolicy, Document, MenuContext, OpenTarget};
 use stencil_math::Vec2;
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton, Ui,
+	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton,
 };
 
-use super::{MarkdownEditor, chrome, hooks, keys::Chord, overlay};
-use crate::{EditorHost, EditorMut};
+use super::{MarkdownEditor, MarkdownHandle, chrome, hooks, keys::Chord};
+use crate::host::{EditorAction, EditorPolicy};
 
-/// What a handler did, reported to the host after the borrow.
+/// What a handler did, emitted as actions after the borrow.
 pub enum Did {
 	/// Nothing.
 	Nothing,
@@ -33,70 +32,85 @@ pub enum Did {
 	Open(OpenTarget, bool),
 	/// Show the context menu at viewport point.
 	Menu(Vec2),
-	/// Ask the host for a clipboard image.
+	/// Ask the host policy for a clipboard image.
 	PasteImage,
-	/// Ask the host's picker for an image to insert at the selection (the
-	/// slash palette's Image); without a picker, an image whose path the
-	/// user types goes in.
+	/// Ask the host policy's picker for an image to insert at the selection
+	/// (the slash palette's Image); without a picker, an image whose path
+	/// the user types goes in.
 	PickImage,
+	/// Request an asset from the host.
+	Asset(String),
 }
 
-/// Runs `f` on block `id`'s editor and document, the editor caught up with
+/// Runs `f` on `root`'s editor and document, the editor caught up with
 /// the document first; the status summary is remade after.
-pub fn with<A: EditorHost, R>(
-	app: &mut A,
-	id: u64,
-	f: impl FnOnce(&mut MarkdownEditor, &mut Ui<A>, &mut Document) -> R,
+pub fn with<R>(
+	ui: &mut stencil_ui::Document,
+	root: NodeId,
+	f: impl FnOnce(&mut MarkdownEditor, &mut stencil_ui::Document, &mut Document) -> R,
 ) -> Option<R> {
-	let EditorMut { ui, view, doc } = app.editor(id)?;
-	let mut doc = doc?;
-	let ed = view.markdown_mut()?;
-	ed.show(ui, &doc);
-	let r = f(ed, ui, &mut doc);
-	chrome::after(ed, ui);
-	ed.note_summary(&doc);
-	Some(r)
+	MarkdownHandle::from_root(root)
+		.with(ui, |ui, ed, doc| {
+			let doc = doc?;
+			ed.show(ui, doc);
+			let r = f(ed, ui, doc);
+			chrome::after(ed, ui);
+			ed.note_summary(doc);
+			Some(r)
+		})
+		.flatten()
 }
 
-/// Undoes (`redo`: redoes) the last edit of block `id`'s rendered editor,
+/// Undoes (`redo`: redoes) the last edit of `root`'s rendered editor,
 /// as ⌘Z does (a phone's Undo in the top bar).
-pub fn history_step<A: EditorHost>(app: &mut A, id: u64, redo: bool) {
-	if let Some(did) = with(app, id, |ed, ui, doc| ed.history(ui, doc, redo)) {
-		report(app, id, vec![did]);
+pub fn history_step(ui: &mut stencil_ui::Document, root: NodeId, redo: bool) {
+	if let Some(did) = with(ui, root, |ed, ui, doc| ed.history(ui, doc, redo)) {
+		report(ui, root, vec![did]);
 	}
 }
 
-/// Tells the host what a handler did, after what the editor's last tick
-/// did (already in the document before it).
-pub fn report<A: EditorHost>(app: &mut A, id: u64, dids: Vec<Did>) {
-	let parked = app
-		.editor(id)
-		.and_then(|EditorMut { view, .. }| view.markdown_mut())
-		.map_or_default(|ed| std::mem::take(&mut ed.parked));
-	for did in parked.into_iter().chain(dids) {
+/// Emits the edits in the order the borrowed document committed them.
+pub fn report(ui: &mut stencil_ui::Document, root: NodeId, dids: Vec<Did>) {
+	for did in dids {
 		match did {
 			Did::Nothing => {},
-			Did::Moved => app.selection_changed(id),
-			Did::Edited(tx) => {
-				app.edited(id, &tx);
-				app.selection_changed(id);
+			Did::Moved => {
+				ui.emit(root, EditorAction::SelectionChanged);
 			},
-			Did::Refused => app.refused(id),
+			Did::Edited(tx) => {
+				ui.emit(root, EditorAction::Edited(tx));
+				ui.emit(root, EditorAction::SelectionChanged);
+			},
+			Did::Refused => {
+				ui.emit(root, CodeAction::Refused);
+			},
 			Did::Open(target, beside) => {
 				let mods = Modifiers { primary: true, alt: beside, ..Modifiers::default() };
-				app.open(id, &target, mods);
+				ui.emit(root, EditorAction::Open { target, mods });
 			},
 			Did::Menu(..) => {},
 			Did::PasteImage => {
-				app.paste_image(id);
+				if let Some(paste) = ui
+					.context::<EditorPolicy>(root)
+					.and_then(|p| p.paste_image.clone())
+				{
+					paste(ui, root);
+				}
 			},
 			Did::PickImage => {
-				if !app.pick_image(id)
-					&& let Some(txs) = with(app, id, |ed, ui, doc| ed.insert_image(ui, doc, ""))
+				let picked = ui
+					.context::<EditorPolicy>(root)
+					.and_then(|p| p.pick_image.clone())
+					.is_some_and(|pick| pick(ui, root));
+				if !picked
+					&& let Some(txs) = with(ui, root, |ed, ui, doc| ed.insert_image(ui, doc, ""))
 					&& !txs.is_empty()
 				{
-					report(app, id, txs.into_iter().map(Did::Edited).collect());
+					report(ui, root, txs.into_iter().map(Did::Edited).collect());
 				}
+			},
+			Did::Asset(path) => {
+				ui.emit(root, EditorAction::Asset(path));
 			},
 		}
 	}
@@ -105,51 +119,51 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, dids: Vec<Did>) {
 /// Attaches the editor's handlers: input to the focus node (`view`, the
 /// editor's root), the pointer to the scroller (`root`: a press beside the
 /// column lands on its line).
-pub fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, view: NodeId, id: u64) {
-	ui.on(root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, ev));
-	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
-	ui.on(root, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, ev));
-	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, ev));
-	ui.on(root, EventKind::PointerUp, move |app: &mut A, _ev| pointerup(app, id));
-	ui.on(root, EventKind::Click, move |app: &mut A, ev| tap(app, id, ev));
-	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _ev| {
-		let _ = with(app, id, |ed, ui, _| chrome::leave(ed, ui));
+pub fn wire(ui: &mut stencil_ui::Document, root: NodeId, view: NodeId) {
+	ui.on_event(root, EventKind::BeforeInput, move |ui, ev| before_input(ui, root, ev));
+	ui.on_event(root, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
+	ui.on_event(root, EventKind::PointerDown, move |ui, ev| pointerdown(ui, root, ev));
+	ui.on_event(root, EventKind::PointerMove, move |ui, ev| pointermove(ui, root, ev));
+	ui.on_event(root, EventKind::PointerUp, move |ui, _ev| pointerup(ui, root));
+	ui.on_event(root, EventKind::Click, move |ui, ev| tap(ui, root, ev));
+	ui.on_event(root, EventKind::PointerLeave, move |ui, _ev| {
+		let _ = with(ui, root, |ed, ui, _| chrome::leave(ed, ui));
 	});
-	ui.on(root, EventKind::Scroll, move |app: &mut A, _ev| {
-		let _ = with(app, id, |ed, ui, _| {
+	ui.on_event(root, EventKind::Scroll, move |ui, _ev| {
+		let _ = with(ui, root, |ed, ui, _| {
 			chrome::scrolled(ed, ui);
 			// The IME window follows the caret.
-			overlay::update(ed, ui);
+			ed.dirty = true;
 		});
 	});
-	ui.on(view, EventKind::Focus, move |app: &mut A, _ev| {
-		let _ = with(app, id, |ed, ui, _| {
+	ui.on_event(view, EventKind::Focus, move |ui, _ev| {
+		let _ = with(ui, root, |ed, ui, _| {
 			ed.epoch = ui.now;
-			overlay::update(ed, ui);
+			ed.dirty = true;
 		});
 	});
-	ui.on(view, EventKind::Blur, move |app: &mut A, _ev| {
+	ui.on_event(view, EventKind::Blur, move |ui, _ev| {
 		let mut out = Vec::new();
-		let _ = with(app, id, |ed, ui, doc| {
-			ed.editor
-				.close_math(ui, &mut ed.kit.views(&hooks::<A>(ed.id)));
+		let _ = with(ui, root, |ed, ui, doc| {
+			let hooks = hooks(ui, root);
+			ed.editor.close_math(ui, &mut ed.kit.views(&hooks));
 			ed.drain(ui, doc, &mut out);
-			overlay::update(ed, ui);
+			ed.dirty = true;
 		});
-		report(app, id, out);
+		report(ui, root, out);
 	});
-	ui.on(root, EventKind::DragOver, move |app: &mut A, ev| {
-		let _ = with(app, id, |ed, ui, _| chrome::drag_over(ed, ui, ev));
+	ui.on_event(root, EventKind::DragOver, move |ui, ev| {
+		let _ = with(ui, root, |ed, ui, _| chrome::drag_over(ed, ui, ev));
 	});
-	ui.on(root, EventKind::DragLeave, move |app: &mut A, _ev| {
-		let _ = with(app, id, |ed, ui, _| chrome::drag_leave(ed, ui));
+	ui.on_event(root, EventKind::DragLeave, move |ui, _ev| {
+		let _ = with(ui, root, |ed, ui, _| chrome::drag_leave(ed, ui));
 	});
-	ui.on(root, EventKind::Drop, move |app: &mut A, ev| chrome::drop(app, id, ev));
+	ui.on_event(root, EventKind::Drop, move |ui, ev| chrome::drop(ui, root, ev));
 }
 
 /// Whether `target` is a field of the chrome (its keys and text are its
 /// own).
-fn in_field<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
+fn in_field(ui: &stencil_ui::Document, target: NodeId) -> bool {
 	ui.closest(target, "input,textarea").is_some()
 }
 
@@ -183,9 +197,9 @@ impl MarkdownEditor {
 	/// Text input from the edit context: undo and redo are the document's,
 	/// a paste without text asks the host for an image, the rest is the
 	/// editor's. Whether it was handled.
-	pub(super) fn input<A: EditorHost>(
+	pub(super) fn input(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		input: &BeforeInput,
 		out: &mut Vec<Did>,
@@ -219,24 +233,24 @@ impl MarkdownEditor {
 				{
 					return true;
 				}
-				let handled =
-					self
-						.editor
-						.before_input(ui, input, &mut self.kit.views(&hooks::<A>(self.id)));
+				let hooks = hooks(ui, self.root);
+				let handled = self
+					.editor
+					.before_input(ui, input, &mut self.kit.views(&hooks));
 				self.drain(ui, doc, out);
-				overlay::update(self, ui);
+				self.dirty = true;
 				return handled;
 			},
 		}
-		overlay::update(self, ui);
+		self.dirty = true;
 		true
 	}
 
 	/// A key press: the chrome's menus first, then Esc closes the find bar,
 	/// then the editor's keymap. Whether it was handled.
-	fn key<A: EditorHost>(
+	fn key(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		press: &KeyPress,
 		out: &mut Vec<Did>,
@@ -245,93 +259,100 @@ impl MarkdownEditor {
 			// What a menu ran on the key (a slash choice) reaches the
 			// document.
 			self.drain(ui, doc, out);
-			overlay::update(self, ui);
+			self.dirty = true;
 			return true;
 		}
 		if press.key == Key::Escape && press.mods == Modifiers::default() && self.find.is_open() {
 			self.close_find(ui);
 			return true;
 		}
-		let handled = self
-			.editor
-			.key_down(ui, press, &mut self.kit.views(&hooks::<A>(self.id)));
+		let hooks = hooks(ui, self.root);
+		let handled = self.editor.key_down(ui, press, &mut self.kit.views(&hooks));
 		self.drain(ui, doc, out);
 		if handled {
-			overlay::update(self, ui);
+			self.dirty = true;
 		}
 		handled
 	}
 }
 
 /// `BeforeInput`: typing, composition, commands, paste.
-fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	if in_field(app.ui(), ev.target) {
+fn before_input(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	if in_field(ui, ev.target) {
 		return;
 	}
 	let Some(input) = ev.before_input.take() else {
 		return;
 	};
 	let mut out = Vec::new();
-	let handled = with(app, id, |ed, ui, doc| ed.input(ui, doc, &input, &mut out));
+	let handled = with(ui, root, |ed, ui, doc| ed.input(ui, doc, &input, &mut out));
 	if handled == Some(true) {
 		ev.prevent();
 	} else {
 		ev.before_input = Some(input);
 	}
-	report(app, id, out);
+	report(ui, root, out);
 }
 
 /// Key presses: the host's own keys stay the host's; Markdown chords and
 /// the editor's keymap act before the text system's commands.
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.keeps(&press) || in_field(app.ui(), ev.target) {
+	let keeps = ui
+		.context::<CodePolicy>(root)
+		.and_then(|p| p.keeps.clone())
+		.is_some_and(|f| f(ui, root, &press));
+	if keeps || in_field(ui, ev.target) {
 		return;
 	}
-	if let Some(chord) = app.markdown_chord(&press)
-		&& run_chord(app, id, chord)
+	if let Some(chord) = ui
+		.context::<EditorPolicy>(root)
+		.and_then(|p| (p.markdown_chord)(ui, root, &press))
+		&& run_chord(ui, root, chord)
 	{
 		ev.prevent();
 		return;
 	}
 	// Find's keys are the code view's (⌘F, ⌘G / ⇧⌘G).
-	if let Some(chord) = app.chord(&press)
-		&& super::find_chord(app, id, chord)
+	if let Some(chord) = ui
+		.context::<CodePolicy>(root)
+		.and_then(|p| (p.chord)(ui, root, &press))
+		&& super::find_chord(ui, root, chord)
 	{
 		ev.prevent();
 		return;
 	}
 	let mut out = Vec::new();
-	if with(app, id, |ed, ui, doc| ed.key(ui, doc, &press, &mut out)) == Some(true) {
+	if with(ui, root, |ed, ui, doc| ed.key(ui, doc, &press, &mut out)) == Some(true) {
 		ev.prevent();
 	}
-	report(app, id, out);
+	report(ui, root, out);
 }
 
-/// The key strip's ⇥ (`out`: ⇤) on block `id`: Tab (⇧Tab) as a hardware
+/// The key strip's ⇥ (`out`: ⇤) on `root`: Tab (⇧Tab) as a hardware
 /// keyboard presses it, so it nests (lifts) the list item at the caret, or
 /// moves to the next (previous) table cell; a read-only document refuses it.
-pub fn indent<A: EditorHost>(app: &mut A, id: u64, out: bool) {
+pub fn indent(ui: &mut stencil_ui::Document, root: NodeId, out: bool) {
 	let press = KeyPress::new(Key::Tab, Modifiers { shift: out, ..Modifiers::default() });
 	let mut dids = Vec::new();
-	let _ = with(app, id, |ed, ui, doc| {
+	let _ = with(ui, root, |ed, ui, doc| {
 		if ed.editor.editable() {
 			ed.key(ui, doc, &press, &mut dids);
 		} else {
 			dids.push(Did::Refused);
 		}
 	});
-	report(app, id, dids);
+	report(ui, root, dids);
 }
 
 /// Runs a Markdown chord, returning whether the selection accepts it
 /// (⌘D duplicates only in block selection, else the key stays the
 /// host's).
-pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, chord: Chord) -> bool {
+pub fn run_chord(ui: &mut stencil_ui::Document, root: NodeId, chord: Chord) -> bool {
 	let mut out = Vec::new();
-	let ran = with(app, id, |ed, ui, doc| {
+	let ran = with(ui, root, |ed, ui, doc| {
 		let state = ed.editor.state();
 		if chord == Chord::Duplicate
 			&& stencil_markdown::edit::commands::blocks::block_selection(&state.doc, state.selection)
@@ -343,35 +364,36 @@ pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, chord: Chord) -> bool {
 			out.push(Did::Refused);
 			return true;
 		}
+		let hooks = hooks(ui, root);
 		let ran = ed
 			.editor
-			.run_chord(ui, chord.id(), &mut ed.kit.views(&hooks::<A>(id)));
+			.run_chord(ui, chord.id(), &mut ed.kit.views(&hooks));
 		ed.drain(ui, doc, &mut out);
-		overlay::update(ed, ui);
+		ed.dirty = true;
 		ran
 	});
-	report(app, id, out);
+	report(ui, root, out);
 	ran == Some(true)
 }
 
 /// A press ([`press`]), taken unless a finger's: its primary press waits
 /// for the tap ([`tap`]), so a pan from it scrolls the document and a long
 /// press opens the context menu instead of selecting as it goes.
-fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	if app.ui().direct(ev.pointer) && ev.button == PointerButton::Primary {
+fn pointerdown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
 		// Focus stays where it is: scrolling brings up no keyboard.
 		ev.keep_focus();
 		return;
 	}
-	if press(app, id, ev) {
+	if press(ui, root, ev) {
 		ev.prevent();
 	}
 }
 
 /// A finger's tap: the primary press it held back ([`pointerdown`]).
-fn tap<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	if app.ui().direct(ev.pointer) {
-		press(app, id, ev);
+fn tap(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
+	if ui.direct(ev.pointer) {
+		press(ui, root, ev);
 	}
 }
 
@@ -379,16 +401,18 @@ fn tap<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 /// ⌘-click links, the margin); a link opens on any click while read-only;
 /// secondary: the context menu, after a finger's long press selected the
 /// word under it. Whether the editor took the press.
-fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
+fn press(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) -> bool {
 	let (x, y, button, clicks, mods, target) =
 		(ev.x, ev.y, ev.button, ev.clicks, ev.mods, ev.target);
 	if !matches!(button, PointerButton::Primary | PointerButton::Secondary) {
 		return false;
 	}
-	let touch = app.ui().direct(ev.pointer);
-	let adds_languages = app.adds_languages();
+	let touch = ui.direct(ev.pointer);
+	let adds_languages = ui
+		.context::<EditorPolicy>(root)
+		.is_some_and(|p| p.adds_languages);
 	let mut out = Vec::new();
-	let took = with(app, id, |ed, ui, doc| {
+	let took = with(ui, root, |ed, ui, doc| {
 		// Kit's buttons (figures' Copy and Open) and the chrome take their
 		// own presses.
 		if ui.closest(target, "button,input,textarea").is_some()
@@ -405,10 +429,11 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		}
 		// Beside the column (its padding, the scroller's sides) a press
 		// lands on the line there; left of the text it selects blocks.
-		let r = ui.rect_now(ed.editor.root());
+		let r = ui.rect_now(ed.editor.root()).raw();
 		let x = if x > r.x { x.min(r.x + r.w - 1.0) } else { x };
 		let y = y.clamp(r.y + 1.0, (r.y + r.h - 1.0).max(r.y + 1.0));
-		let views = &mut ed.kit.views(&hooks::<A>(id));
+		let hooks = hooks(ui, root);
+		let views = &mut ed.kit.views(&hooks);
 		if touch && button == PointerButton::Secondary {
 			ed.editor.select_word_at(ui, x, y, views);
 		}
@@ -426,12 +451,12 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 			}
 		}
 		ed.epoch = ui.now;
-		overlay::update(ed, ui);
+		ed.dirty = true;
 		took
 	});
 	for did in &mut out {
 		if let Did::Menu(pos) = *did {
-			let at = with(app, id, |ed, ui, _| MenuContext::Text {
+			let at = MarkdownHandle::from_root(root).with_view(ui, |ui, ed| MenuContext::Text {
 				selection: !ed.editor.state().selection.empty(),
 				target:    link_target(ui, target),
 				read_only: !ed.editor.editable(),
@@ -439,37 +464,37 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 				diagram:   ed.chrome.clipboard.menu.diagram.is_some(),
 			});
 			if let Some(at) = at {
-				app.menu(id, pos.x, pos.y, at);
+				ui.emit(root, EditorAction::Menu { x: pos.x, y: pos.y, at });
 			}
 			*did = Did::Nothing;
 		}
 	}
-	report(app, id, out);
+	report(ui, root, out);
 	took == Some(true)
 }
 
 /// Pointer moves: a drag extends the selection; otherwise the chrome's
 /// hover affordances.
-fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn pointermove(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
 	let (x, y, target) = (ev.x, ev.y, ev.target);
 	let mut out = Vec::new();
-	let _ = with(app, id, |ed, ui, doc| {
+	let _ = with(ui, root, |ed, ui, doc| {
 		if !ed.editor.dragging() {
 			chrome::hover(ed, ui, x, y, target);
 			return;
 		}
 		ed.drag_at = Some(Vec2::new(x, y));
-		ed.editor
-			.pointer_move(ui, x, y, &mut ed.kit.views(&hooks::<A>(id)));
+		let hooks = hooks(ui, root);
+		ed.editor.pointer_move(ui, x, y, &mut ed.kit.views(&hooks));
 		ed.drain(ui, doc, &mut out);
-		overlay::update(ed, ui);
+		ed.dirty = true;
 	});
-	report(app, id, out);
+	report(ui, root, out);
 }
 
 /// Release: ends a drag.
-fn pointerup<A: EditorHost>(app: &mut A, id: u64) {
-	let _ = with(app, id, |ed, ui, _| {
+fn pointerup(ui: &mut stencil_ui::Document, root: NodeId) {
+	let _ = with(ui, root, |ed, ui, _| {
 		if ed.editor.pointer_up() {
 			ui.release_pointer_capture();
 		}
@@ -478,7 +503,7 @@ fn pointerup<A: EditorHost>(app: &mut A, id: u64) {
 }
 
 /// The link target under `node`, if any.
-fn link_target<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<OpenTarget> {
+fn link_target(ui: &stencil_ui::Document, node: NodeId) -> Option<OpenTarget> {
 	let a = ui.closest(node, "a")?;
 	let href = ui.attr(a, "href")?.text()?.into_owned();
 	Some(target_of(&href))

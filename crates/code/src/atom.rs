@@ -23,7 +23,7 @@
 //!
 //! Atoms paint as pills behind their text in a tone per [`AtomKind`]
 //! ([`super::paint`]); the pointer resting on one is reported to the host
-//! ([`crate::CodeHost::atom_hover`]). A view without atoms pays nothing.
+//! ([`crate::CodeAction::AtomHover`]). A view without atoms pays nothing.
 
 use std::ops::Range;
 
@@ -31,7 +31,6 @@ use stencil_textbuf::{
 	Bias, ChangeSet, Rope, Selection, Selections,
 	search::{Matcher, Query},
 };
-use stencil_ui::Ui;
 
 use crate::{CodeView, Document, host::AtomHover};
 
@@ -332,7 +331,7 @@ impl Atoms {
 }
 
 /// A change of the atom under the pointer, for the host
-/// ([`crate::CodeHost::atom_hover`]): the one now (`None`: none).
+/// ([`crate::CodeAction::AtomHover`]): the one now (`None`: none).
 pub struct Hovered(pub Option<AtomHover>);
 
 /// Whether `range` of `text` reads `label`, without copying it.
@@ -350,9 +349,9 @@ fn equals(text: &Rope, range: Range<usize>, label: &str) -> bool {
 impl CodeView {
 	/// Replaces the view's atoms (empty clears them): every occurrence of
 	/// each label edits and draws as one token, and the host hears when
-	/// the pointer rests on one ([`crate::CodeHost::atom_hover`]). They
+	/// the pointer rests on one ([`crate::CodeAction::AtomHover`]). They
 	/// follow later edits until the next call.
-	pub fn set_atoms<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, atoms: Vec<Atom>) {
+	pub fn set_atoms(&mut self, ui: &mut stencil_ui::Document, doc: &Document, atoms: Vec<Atom>) {
 		self.catch_up(doc);
 		self.atoms.set(atoms, &doc.text);
 		self.snap_selections(None);
@@ -390,9 +389,9 @@ impl CodeView {
 
 	/// The pointer at viewport (`x`, `y`) (`None`: it left): the atom under
 	/// it, when that changed since the last report.
-	pub(crate) fn hover_atom<A: 'static>(
+	pub(crate) fn hover_atom(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		at: Option<(f32, f32)>,
 	) -> Option<Hovered> {

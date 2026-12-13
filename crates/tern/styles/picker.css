@@ -6,7 +6,10 @@
    card is the palette's .tn-cmdk and follows the font size with it
    (overlays.css); picker.rs places an anchored card over its zoom. */
 
-#pick {
+@layer defaults;
+
+@scope (#pick) {
+	:scope {
 	position: fixed;
 	inset: 0;
 	z-index: 95;
@@ -121,8 +124,9 @@
 		height: 14px;
 	}
 }
-.tn-pk-empty {
-	padding: 30px 16px;
-	font-size: 13px;
-	color: var(--t3);
+	.tn-pk-empty {
+		padding: 30px 16px;
+		font-size: 13px;
+		color: var(--t3);
+	}
 }

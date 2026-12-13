@@ -7,14 +7,13 @@ use std::ops::Range;
 use smallvec::SmallVec;
 use stencil_kit::rail;
 use stencil_ui::{
-	Ui,
 	css::{Length, Property as P},
 	gfx,
 };
 
 use crate::{
-	CodeHost, CodeView, Document, Layout, Measure, Metrics, PRIMARY_MS, PROBE, SETTLE_MS, edit,
-	within, work,
+	CodeAction, CodeView, Document, Layout, Measure, Metrics, PRIMARY_MS, SETTLE_MS, edit, within,
+	work,
 };
 
 impl CodeView {
@@ -23,9 +22,9 @@ impl CodeView {
 	/// blinks the caret, fades the scrollbar and refreshes the accessibility
 	/// text. `window`: the window has key focus. True while frames are
 	/// needed.
-	pub fn tick<A: CodeHost>(
+	pub fn tick(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		now: f64,
 		window: bool,
@@ -83,8 +82,10 @@ impl CodeView {
 			self.reveal(ui, doc, head, center);
 			// The caret is laid out only now: the host's facts (`Ln 212,
 			// Col 9`) follow.
-			let id = self.id;
-			ui.after(0.0, move |app: &mut A| app.selection_changed(id));
+			let root = self.nodes.root;
+			ui.after_for(root, 0.0, move |doc| {
+				doc.emit(root, CodeAction::SelectionChanged);
+			});
 		} else if relayout || self.rows.stale {
 			self.layout(ui, doc);
 		}
@@ -127,7 +128,7 @@ impl CodeView {
 	/// ⇧-arrow over a huge selection copies nothing until it stops, then at
 	/// most [`limits::PRIMARY_BYTES`](crate::limits::PRIMARY_BYTES). Carets
 	/// leave the primary selection as it was.
-	fn settle_primary<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) {
+	fn settle_primary(&mut self, ui: &mut stencil_ui::Document, doc: &Document, now: f64) {
 		if self.sels != self.work.primary_seen {
 			self.work.primary_seen.clone_from(&self.sels);
 			self.work.primary_due = now + PRIMARY_MS;
@@ -270,48 +271,31 @@ impl CodeView {
 	/// Measures the cell at the editor's font size and computed `font-family`
 	/// and follows the box size; true when the layout must be redone.
 	///
-	/// An inline view fills its rows around the window's viewport, so it
-	/// reads where it lies on a layout brought up to date here. A block
-	/// view reads its own styles and box alone: the styles are resolved
-	/// when a pending change may reach them, and the box is the last
-	/// layout's (a newer one is followed as the frame makes it,
-	/// [`Self::follow_box`]), so its tick forces no layout unless the cell
-	/// is measured anew.
-	fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) -> bool {
+	/// The painted element's styled zero advance is cached by the document,
+	/// including fallback, font features and font registry changes. Read the
+	/// last box here; [`Self::follow_box`] follows the frame's new layout.
+	fn fit(&mut self, ui: &mut stencil_ui::Document, doc: &Document, now: f64) -> bool {
 		let mut changed = false;
-		self.font.zoom = if self.layout == Layout::Inline {
-			ui.current_zoom(self.nodes.root)
-		} else {
-			ui.resolve_pending_styles(self.nodes.probe);
-			ui.node(self.nodes.root).style().computed.zoom()
-		};
+		let text = self.nodes.text;
+		ui.resolve_pending_styles(text);
+		self.font.zoom = ui.node(self.nodes.root).style().computed.zoom();
 		let px = f32::from(self.font.size) * self.font.zoom;
-		let face = ui
-			.node(self.nodes.probe)
-			.style()
-			.computed
-			.get(P::FontFamily);
-		let refaced = self.font.face.as_ref() != Some(face);
-		let resized = self.font.metrics.is_none_or(|m| m.font != px);
-		if refaced || resized {
-			let h = (px * self.font.line_height).round();
-			if resized {
-				// Both are multiplied by the zoom: the row is `h` window px.
-				ui.style(self.nodes.root)
-					.var("--ed-fs", Length::Px(f32::from(self.font.size)))
-					.var("--ed-lh", Length::Px(h / self.font.zoom));
-			}
-			// The probe as the face and the size now lay it out.
-			ui.flush();
-			let w = ui.box_size(self.nodes.probe).w / PROBE as f32;
-			if w <= 0.0 {
-				return false;
-			}
-			let face = ui
-				.node(self.nodes.probe)
-				.style()
-				.computed
-				.get(P::FontFamily);
+		let h = (px * self.font.line_height).round();
+		let resized = self.font.metrics.is_none_or(|m| m.font != px || m.h != h);
+		if resized {
+			// Both are multiplied by the zoom: the row is `h` window px.
+			ui.style(self.nodes.root)
+				.var("--ed-fs", Length::Px(f32::from(self.font.size)))
+				.var("--ed-lh", Length::Px(h / self.font.zoom));
+		}
+		let Some(w) = ui.terminal_cell_advance(text, px).filter(|&w| w > 0.0) else {
+			return false;
+		};
+		let face = ui.node(text).style().computed.get(P::FontFamily);
+		if resized
+			|| self.font.face.as_ref() != Some(face)
+			|| self.font.metrics.is_some_and(|m| m.w != w)
+		{
 			self.font.face = Some(face.clone());
 			self.font.metrics = Some(Metrics { font: px, w, h });
 			{
@@ -383,8 +367,7 @@ impl CodeView {
 		changed
 	}
 
-	/// Follows the box this frame's layout gave a block view (its size
-	/// observer), as its tick did on a layout it forced: re-wraps and
+	/// Follows the box this frame's layout gave the view: re-wraps and
 	/// refills the rows before the frame draws them, and asks for a frame
 	/// so the tick carries on from there (measurement, highlighting).
 	///
@@ -393,9 +376,9 @@ impl CodeView {
 	/// tick reads this layout. One waiting to reveal a place, or behind on
 	/// its text, leaves the box to its next tick, which a frame is asked
 	/// for.
-	pub(crate) fn follow_box<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn follow_box(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let gfx::Size { w, h } = ui.box_size(self.nodes.text);
-		if !self.work.waker_set || w <= 0.0 || h <= 0.0 {
+		if !self.work.waker_set || w <= 0.0 || (self.layout == Layout::Block && h <= 0.0) {
 			return;
 		}
 		let now = ui.now;

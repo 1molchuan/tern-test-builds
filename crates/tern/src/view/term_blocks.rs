@@ -17,17 +17,36 @@ use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_termview::Control;
 use stencil_tern_icons::Icon;
+use stencil_ui::TimerId;
 
 use super::{
 	Tern, git, menus, phone,
 	touch::{self, Haptic},
 };
 
+/// The phone's command block stylesheet (`styles/term-blocks.css`): the
+/// grid's own bar, lens and pills (`.sf-block*`), drawn in every terminal
+/// pane; the phone shell (`html.tn-phone`) gates it.
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
+	"term-blocks.css",
+	"../../styles/term-blocks.css",
+	tokens = "styles/sheets.tokens"
+);
+
+/// Registers the command block [stylesheet](SHEET) with the window, once: the
+/// grid draws it in every pane, so the policy is window-wide.
+pub(in crate::view) fn install(app: &mut Tern) {
+	stencil_kit::add_sheets(&mut app.ui, &[SHEET]);
+}
+
 /// How long [`open_commit_in_git`] waits between looks for the commit in
 /// the repository it opens (ms), while the graph loads.
 const SELECT_RETRY_MS: f64 = 150.0;
 /// How many looks it takes before giving up (about 6 seconds).
 const SELECT_TRIES: u32 = 40;
+
+/// The pending selection on a mounted Git block. A new request supersedes it.
+struct SelectRetry(TimerId);
 
 /// The haptic of a touch control over the cells
 /// ([`stencil_termview::TermHost::grid_control`]): a selection tick per
@@ -59,12 +78,15 @@ pub fn sha_menu(app: &mut Tern, pane: u64, x: f32, y: f32) -> bool {
 	let items = vec![
 		MenuItem::new(tr!("stage.term_blocks.open_in_git"))
 			.lead(Icon::Branch)
-			.on_click(move |app: &mut Tern| open_commit_in_git(app, pane, &open)),
+			.on_click(move |doc| {
+				let open = open.clone();
+				super::defer(doc, move |app| open_commit_in_git(app, pane, &open));
+			}),
 		MenuItem::new(tr!("stage.term_blocks.copy_sha"))
 			.lead(Icon::Hash)
-			.on_click(move |app: &mut Tern| {
-				app.ui.copy(sha.clone());
-				touch::haptic(app, Haptic::Success);
+			.on_click(move |doc| {
+				doc.copy(sha.clone());
+				super::defer(doc, |app| touch::haptic(app, Haptic::Success));
 			}),
 	];
 	menus::open_at(app, x, y, items);
@@ -116,6 +138,12 @@ pub fn open_commit_in_git(app: &mut Tern, pane: u64, sha: &str) {
 /// [`SELECT_RETRY_MS`] later (`tries` more times) while the repository
 /// loads.
 fn select(app: &mut Tern, block: u64, sha: String, tries: u32) {
+	let Some(owner) = git::view(app, block).map(|view| view.regions.root) else {
+		return;
+	};
+	if let Some(SelectRetry(timer)) = app.ui.take_state(owner) {
+		app.ui.cancel_timer_for(owner, timer);
+	}
 	let mut found = false;
 	git::with_repo(app, block, |repo, _| {
 		let full = repo
@@ -132,8 +160,14 @@ fn select(app: &mut Tern, block: u64, sha: String, tries: u32) {
 	if found {
 		app.render();
 	} else if tries > 0 {
-		app.ui
-			.after(SELECT_RETRY_MS, move |app: &mut Tern| select(app, block, sha, tries - 1));
+		let timer = app.ui.after_for(owner, SELECT_RETRY_MS, move |doc| {
+			super::defer(doc, move |app| {
+				if git::view(app, block).is_some_and(|view| view.regions.root == owner) {
+					select(app, block, sha, tries - 1);
+				}
+			});
+		});
+		app.ui.set_state(owner, SelectRetry(timer));
 	} else {
 		tracing::info!(sha = %sha, "commit not in the git block's graph");
 	}

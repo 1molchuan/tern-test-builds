@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Traverses the immutable XML tree directly, without copying names or nodes.
-struct SvgSelectorTree<'a, 'input>(std::marker::PhantomData<Node<'a, 'input>>);
+struct SvgSelectorTree<'a, 'input>(Option<Node<'a, 'input>>);
 
 impl<'a, 'input> SelectorTree for SvgSelectorTree<'a, 'input> {
 	type Element = Node<'a, 'input>;
@@ -101,19 +101,21 @@ impl ParsedSelectorTree for SvgSelectorTree<'_, '_> {
 		)
 	}
 
-	fn matches_state(&self, _: Self::Element, _: &PseudoClass) -> bool {
-		false
+	fn matches_state(&self, n: Self::Element, state: &PseudoClass) -> bool {
+		*state == PseudoClass::Scope && self.0.map_or_else(|| self.is_root(n), |scope| scope == n)
 	}
 }
 
+#[cfg(test)]
 fn matches_selector(node: Node<'_, '_>, selector: &Selector) -> bool {
-	SelectorMatcher(SvgSelectorTree(std::marker::PhantomData)).matches_selector(selector, node, None)
+	SelectorMatcher(SvgSelectorTree(None)).matches_selector(selector, node, None)
 }
 
 struct Rule {
 	selector:     Selector,
 	declarations: Rc<[Declaration]>,
 	media:        Option<MediaQuery>,
+	scopes:       Option<Rc<[stencil_css::RuleCondition]>>,
 	tier:         u8,
 }
 
@@ -175,9 +177,18 @@ impl StyleIndex {
 	fn add_sheet(&mut self, text: &str, tier: u8) {
 		let (sheet, _) = parse_stylesheet(text, "");
 		for rule in sheet.rules {
-			if rule.declarations.is_empty() {
+			// A static image has no first-presentation animation timeline and
+			// its SVG shape tree contains no CSS query-container layout boxes.
+			if rule.declarations.is_empty()
+				|| rule.starting
+				|| rule
+					.conditions
+					.iter()
+					.any(|c| matches!(c, stencil_css::RuleCondition::Container(_)))
+			{
 				continue;
 			}
+			let scopes = (!rule.conditions.is_empty()).then(|| Rc::from(rule.conditions));
 			let declarations: Rc<[_]> = rule.declarations.into();
 			for selector in rule.selectors {
 				let Some((_, subject)) = selector.parts.last() else {
@@ -200,6 +211,7 @@ impl StyleIndex {
 					selector,
 					declarations: Rc::clone(&declarations),
 					media: rule.media,
+					scopes: scopes.clone(),
 					tier,
 				});
 			}
@@ -210,7 +222,7 @@ impl StyleIndex {
 		&'a self,
 		node: Node<'_, '_>,
 		media: &MediaEnv,
-		mut visit: impl FnMut(usize, &'a Rule),
+		mut visit: impl FnMut(usize, &'a Rule, u32),
 	) {
 		if self.rules.is_empty() {
 			return;
@@ -218,10 +230,46 @@ impl StyleIndex {
 		let mut match_bucket = |bucket: &[usize]| {
 			for &i in bucket {
 				let rule = &self.rules[i];
-				if rule.media.is_none_or(|query| query.matches(media))
-					&& matches_selector(node, &rule.selector)
-				{
-					visit(i, rule);
+				if rule.media.is_some_and(|q| !q.matches(media)) {
+					continue;
+				}
+				let mut root = None;
+				let mut proximity = 0;
+				let mut included = true;
+				for condition in rule.scopes.as_deref().unwrap_or_default() {
+					let stencil_css::RuleCondition::Scope { roots, limits } = condition else {
+						unreachable!()
+					};
+					let outer = root.unwrap_or_else(|| node.document().root_element());
+					let selector = SelectorMatcher(SvgSelectorTree(root));
+					let found = stencil_css::scoped_ancestor(
+						node,
+						outer,
+						|n| n.parent_element(),
+						|n| {
+							roots.is_empty() && outer == n
+								|| roots.iter().any(|s| selector.matches_selector(s, n, None))
+						},
+						(!limits.is_empty()).then_some(|n, r| {
+							limits.iter().any(|s| {
+								SelectorMatcher(SvgSelectorTree(Some(r))).matches_selector(s, n, None)
+							})
+						}),
+					);
+					let Some((r, hops)) = found else {
+						included = false;
+						break;
+					};
+					root = Some(r);
+					proximity = u32::MAX - hops;
+				}
+				if included
+					&& SelectorMatcher(SvgSelectorTree(root)).matches_selector(
+						&rule.selector,
+						node,
+						None,
+					) {
+					visit(i, rule, proximity);
 				}
 			}
 		};
@@ -788,15 +836,16 @@ impl ComputedStyle {
 			})
 		};
 		inline = text.map_or_else(Vec::new, |text| parse_inline(text, None));
-		index.for_each_match(node, &media, |order, rule| {
+		index.for_each_match(node, &media, |order, rule, proximity| {
 			cascade.declarations(
 				Declarations::Rule(&rule.declarations),
 				rule.tier,
 				rule.selector.specificity,
+				proximity,
 				order,
 			);
 		});
-		cascade.declarations(Declarations::Inline(&inline), 3, 0, 0);
+		cascade.declarations(Declarations::Inline(&inline), 3, 0, 0, 0);
 		let custom = (!cascade.custom.is_empty())
 			.then(|| Rc::new(compute_custom(&cascade.custom, &parent.custom_props)));
 		let custom = custom.as_ref().unwrap_or(&parent.custom_props);
@@ -960,12 +1009,19 @@ struct Rank {
 	important:   bool,
 	tier:        u8,
 	specificity: u32,
+	proximity:   u32,
 	rule:        usize,
 	declaration: usize,
 }
 
-const PRESENTATION: Rank =
-	Rank { important: false, tier: 0, specificity: 0, rule: 0, declaration: 0 };
+const PRESENTATION: Rank = Rank {
+	important:   false,
+	tier:        0,
+	specificity: 0,
+	proximity:   0,
+	rule:        0,
+	declaration: 0,
+};
 
 #[derive(Clone, Copy)]
 struct Ranked<T> {
@@ -1014,7 +1070,7 @@ pub(super) fn root_dimensions(
 		}
 	}
 	declarations = inline.map_or_else(Vec::new, |text| parse_inline(text, None));
-	cascade.declarations(Declarations::Inline(&declarations), 3, 0, 0);
+	cascade.declarations(Declarations::Inline(&declarations), 3, 0, 0, 0);
 	let custom = compute_custom(&cascade.custom, &HashMap::default());
 	let mut selected = Selected::new(&cascade, &custom, MediaEnv::default().color_scheme);
 	let inherited = units;
@@ -1139,13 +1195,21 @@ impl<'a, const SIZING_ONLY: bool> Cascade<'a, SIZING_ONLY> {
 		}
 	}
 
-	fn declarations(&mut self, source: Declarations<'a>, tier: u8, specificity: u32, rule: usize) {
+	fn declarations(
+		&mut self,
+		source: Declarations<'a>,
+		tier: u8,
+		specificity: u32,
+		proximity: u32,
+		rule: usize,
+	) {
 		let declarations: &[Declaration] = match source {
 			Declarations::Inline(decls) => decls,
 			Declarations::Rule(decls) => decls,
 		};
 		for (declaration, decl) in declarations.iter().enumerate() {
-			let rank = Rank { important: decl.important, tier, specificity, rule, declaration };
+			let rank =
+				Rank { important: decl.important, tier, specificity, proximity, rule, declaration };
 			let input = match source {
 				Declarations::Inline(_) => Input::Inline(decl),
 				Declarations::Rule(decls) => Input::Rule(decls, declaration),
@@ -1839,6 +1903,23 @@ mod tests {
 			eval::paint(&resolve(&doc, &index, "presentation"), P::Fill),
 			solid(Rgb8::new(17, 34, 51))
 		);
+	}
+
+	#[test]
+	fn static_svg_respects_scope_and_excludes_nonrenderable_conditions() {
+		let doc = Document::parse(r#"<svg><style>
+			rect {fill:red} @scope (.group) to (.hole) { :scope > rect {fill:blue} rect {fill:blue} }
+			@container (min-width:0px) {rect {fill:lime !important}}
+			@starting-style {rect {fill:lime !important}}
+		</style><g class="group"><rect id="in"/><g class="hole"><rect id="hole"/></g></g><rect id="out"/></svg>"#).unwrap();
+		let index = StyleIndex::new(&doc, None);
+		for (id, color) in [
+			("in", Rgb8::new(0, 0, 255)),
+			("hole", Rgb8::new(255, 0, 0)),
+			("out", Rgb8::new(255, 0, 0)),
+		] {
+			assert_eq!(eval::paint(&resolve(&doc, &index, id), P::Fill), solid(color));
+		}
 	}
 
 	#[test]

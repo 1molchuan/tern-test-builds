@@ -3,10 +3,9 @@
 //! Markdown renderer in a reading column (`div.ed-docx > .ed-docx-col > .md`);
 //! its pictures decode on workers ([`Pictures`]), filling in as they land. When
 //! an importer returns a table of contents or attachments, they render above
-//! the body (TOC items scroll to heading anchors; attachment buttons call
-//! [`EditorHost::open_attachment`]). Links open through the host
-//! ([`stencil_code::CodeHost::open`]); a document that does not read shows why
-//! in a card.
+//! the body (TOC items scroll to heading anchors; attachment buttons emit
+//! [`EditorAction::OpenAttachment`]). Links emit [`EditorAction::Open`]; a
+//! document that does not read shows why in a card.
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -16,14 +15,12 @@ use stencil_highlight::Fill;
 use stencil_icons::Icon;
 use stencil_markdown_view::{Builder, Hooks, Images};
 use stencil_thread::Wake;
-use stencil_ui::{EventKind, Modifiers, NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, Modifiers, NodeId, ui};
 
-use crate::{EditorHost, doc_import::ImportedDoc, pictures::Pictures};
+use crate::{EditorAction, doc_import::ImportedDoc, pictures::Pictures};
 
 /// A document shown read-only in Document mode (see the module docs).
 pub struct DocxView {
-	/// Block id (for host callbacks such as [`EditorHost::open_attachment`]).
-	id:         u64,
 	/// `div.ed-docx`: the scroller, focusable.
 	root:       NodeId,
 	/// `.ed-docx-col`: the reading column.
@@ -45,18 +42,17 @@ pub struct DocxView {
 }
 
 impl DocxView {
-	/// Mounts an empty view of block `id` into `parent`; `waker` wakes the
-	/// window when a read or a picture lands.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts an empty view into `parent`; `waker` wakes the window when a
+	/// read or a picture lands.
+	pub fn mount(ui: &mut Document, parent: NodeId, waker: &Wake) -> Self {
+		let mut col = NodeId::default();
+		let root = ui!(retain ui, parent =>
 			<div class="ed-docx" tabindex="0" role="document" aria-label={stencil_i18n::tr!("data_docx.document")}>
-				<div ref=col class="ed-docx-col"/>
+				<div ref={&mut col} class="ed-docx-col"/>
 			</div>
 		);
-		let scroller = r.root;
-		let col = r.col;
-		ui.on(r.root, EventKind::Click, move |app: &mut A, ev| {
-			let ui = app.ui();
+		let scroller = root;
+		ui.on_event(root, EventKind::Click, move |ui, ev| {
 			let Some(href) = ui
 				.closest(ev.target, "a[href]")
 				.and_then(|a| ui.attr(a, "href")?.text().map(|t| t.into_owned()))
@@ -68,18 +64,20 @@ impl DocxView {
 				crate::markup::scroll_to_anchor(ui, scroller, col, slug);
 			} else if crate::file::has_scheme(&href) {
 				ev.stop();
-				app.open(id, &OpenTarget::Url(href), Modifiers::default());
+				ui.emit(scroller, EditorAction::Open {
+					target: OpenTarget::Url(href),
+					mods:   Modifiers::default(),
+				});
 			}
 		});
 		Self {
-			id,
-			root: r.root,
-			col: r.col,
+			root,
+			col,
 			bytes: None,
 			name: String::new(),
 			reading: None,
 			media: HashMap::default(),
-			pictures: Rc::new(RefCell::new(Pictures::new(waker.clone(), &mut ui.fonts))),
+			pictures: Rc::new(RefCell::new(Pictures::new(root, waker.clone(), &mut ui.fonts))),
 			images: Images::default(),
 			highlights: Vec::new(),
 		}
@@ -93,7 +91,7 @@ impl DocxView {
 	/// Shows the document `bytes` at `name`: imported on a worker via
 	/// [`crate::doc_import::import`], drawn by [`Self::tick`] once read. Cheap
 	/// when they are the bytes and name already shown.
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, name: &str, waker: &Wake) {
+	pub fn show(&mut self, ui: &mut Document, bytes: &Arc<[u8]>, name: &str, waker: &Wake) {
 		if self.bytes.as_ref().is_some_and(|b| Arc::ptr_eq(b, bytes)) && self.name == name {
 			return;
 		}
@@ -120,7 +118,7 @@ impl DocxView {
 	/// Per frame: draws the document once read, answers its pictures from
 	/// the package and draws them in as they decode. Returns whether more
 	/// is on its way.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn tick(&mut self, ui: &mut Document) -> bool {
 		let mut busy = false;
 		if let Some(reading) = &self.reading {
 			let mut out = None;
@@ -161,15 +159,15 @@ impl DocxView {
 
 	/// Frees the pictures' uploads (the host calls it before removing the
 	/// view).
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, ui: &mut Document) {
 		self.pictures.borrow_mut().release(ui);
 	}
 
 	/// The renderer's hooks: pictures from [`Self::pictures`].
-	fn hooks<A: 'static>(&self) -> Hooks<A> {
+	fn hooks(&self) -> Hooks {
 		let pictures = Rc::clone(&self.pictures);
 		Hooks {
-			on_image: Some(Rc::new(move |_: &mut Ui<A>, src: &str| {
+			on_image: Some(Rc::new(move |_: &mut Document, src: &str| {
 				pictures.borrow_mut().picture(src).into()
 			})),
 			..Hooks::default()
@@ -177,70 +175,45 @@ impl DocxView {
 	}
 
 	/// Drops what shows.
-	fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear(&mut self, ui: &mut Document) {
 		self.release(ui);
 		self.reading = None;
 		self.media.clear();
 		self.images = Images::default();
-		ui.clear_children(self.col);
+		self.highlights.clear();
+		patch_col(ui, self.col, self.root, Col::Empty);
 		ui.remove_class(self.root, "loading");
 		ui.remove_class(self.root, "failed");
 	}
 
 	/// Draws the imported document (optional TOC, optional attachments, body).
-	fn draw<A: EditorHost>(&mut self, ui: &mut Ui<A>, imported: ImportedDoc) {
+	fn draw(&mut self, ui: &mut Document, imported: ImportedDoc) {
 		let _span = tracing::debug_span!("docx_draw", bytes = imported.markdown.len()).entered();
 		ui.remove_class(self.root, "loading");
 		self.media = imported.media;
-		let md = ui.create(stencil_ui::Tag::Div);
-		ui.add_class(md, "md");
+		let scroller = self.root;
+		let attachments = imported
+			.attachments
+			.into_iter()
+			.map(|att| {
+				let size = crate::human_size(att.bytes.len() as u64);
+				(att.name.clone(), size, att.name, att.bytes)
+			})
+			.collect();
+		let (md, nav_list) =
+			patch_col(ui, self.col, scroller, Col::Doc { toc: !imported.toc.is_empty(), attachments });
 		if !imported.toc.is_empty() {
-			let scroller = self.root;
-			let nav = ui!(ui, self.col =>
-				<nav class="ed-docx-toc" aria-label={stencil_i18n::tr!("data_docx.contents")}>
-					<div class="ed-docx-toc-h">{stencil_i18n::tr!("data_docx.contents")}</div>
-					<div ref=list class="ed-docx-toc-list"/>
-				</nav>
-			);
-			for entry in imported.toc {
-				let anchor = entry.anchor;
-				let level = entry.level.clamp(1, 6).to_string();
-				ui!(ui, nav.list =>
-					<button class="ed-docx-toc-item" data-level={level}
-						on:click={move |app: &mut A, _| {
-							crate::markup::scroll_to_anchor(app.ui(), scroller, md, &anchor);
-						}}>
-						{entry.title}
-					</button>
-				);
-			}
-		}
-		if !imported.attachments.is_empty() {
-			let id = self.id;
-			let bar = ui!(ui, self.col =>
-				<div class="ed-docx-att-bar" role="region" aria-label={stencil_i18n::tr!("data_docx.attachments")}>
-					<div class="ed-docx-att-h">{stencil_i18n::tr!("data_docx.attachments")}</div>
-					<div ref=list class="ed-docx-att-list"/>
+			ui!(patch ui, nav_list =>
+				<div class="ed-docx-toc-list">
+					for (i, entry) in imported.toc.into_iter().enumerate(), key = i {
+						<button class="ed-docx-toc-item" data-level={entry.level.clamp(1, 6).to_string()}
+							on:click={move |ui, _| crate::markup::scroll_to_anchor(ui, scroller, md, &entry.anchor)}>
+							{entry.title}
+						</button>
+					}
 				</div>
 			);
-			for att in imported.attachments {
-				let size = crate::human_size(att.bytes.len() as u64);
-				let name = att.name;
-				let bytes = att.bytes;
-				let label = name.clone();
-				ui!(ui, bar.list =>
-					<button class="ed-docx-att"
-						on:click={move |app: &mut A, _| {
-							app.open_attachment(id, &name, Arc::clone(&bytes));
-						}}>
-						<i:file class="ed-docx-att-ic"/>
-						<span class="ed-docx-att-name">{label}</span>
-						<span class="ed-docx-att-size">{size}</span>
-					</button>
-				);
-			}
 		}
-		ui.append(self.col, md);
 		let opts = stencil_markdown::Options {
 			math: stencil_markdown::Math::Off,
 			..stencil_markdown::Options::default()
@@ -254,23 +227,79 @@ impl DocxView {
 	}
 
 	/// Shows why the document could not be read.
-	#[expect(
-		clippy::needless_pass_by_ref_mut,
-		reason = "`ui!` builds the error children through `ui` mutably; clippy does not see into \
-		          the macro"
-	)]
-	fn fail<A: 'static>(&mut self, ui: &mut Ui<A>, why: &str) {
+	fn fail(&self, ui: &mut Document, why: &str) {
 		tracing::warn!(error = why, "cannot read a document");
 		ui.remove_class(self.root, "loading");
 		ui.add_class(self.root, "failed");
-		ui!(ui, self.col =>
-			<div class="ed-err" role="status">
-				<span class="ed-err-ic"><i:doc/></span>
-				<div class="ed-err-t">{stencil_i18n::tr!("data_docx.read_failed")}</div>
-				<div class="ed-err-s">{why.to_owned()}</div>
-			</div>
-		);
+		patch_col(ui, self.col, self.root, Col::Failed(why));
 	}
+}
+
+/// An attachment button's label, size, file name and bytes.
+type Attachment = (String, String, String, Arc<[u8]>);
+
+/// What the reading column shows.
+enum Col<'a> {
+	/// Nothing: cleared, or a read under way.
+	Empty,
+	/// An imported document: its TOC frame (when it has one), its
+	/// attachments and the body.
+	Doc { toc: bool, attachments: Vec<Attachment> },
+	/// Why the document could not be read.
+	Failed(&'a str),
+}
+
+/// Patches `col` (`.ed-docx-col`) to show `shown` from one site, so each
+/// state retires the nodes of the one before it; `scroller` receives the
+/// attachments' actions. Returns the body (`.md`) and the TOC list, default
+/// ids where the state has none.
+fn patch_col(ui: &mut Document, col: NodeId, scroller: NodeId, shown: Col<'_>) -> (NodeId, NodeId) {
+	let (failed, drawn) = match shown {
+		Col::Empty => (None, None),
+		Col::Doc { toc, attachments } => (None, Some((toc, attachments))),
+		Col::Failed(why) => (Some(why), None),
+	};
+	let mut md = NodeId::default();
+	let mut nav_list = NodeId::default();
+	ui!(patch ui, col =>
+		<div class="ed-docx-col">
+			if let Some(why) = failed {
+				<div class="ed-err" role="status">
+					<span class="ed-err-ic"><i:doc/></span>
+					<div class="ed-err-t">{stencil_i18n::tr!("data_docx.read_failed")}</div>
+					<div class="ed-err-s">{why}</div>
+				</div>
+			}
+			if let Some((toc, attachments)) = drawn {
+				if toc {
+					<nav class="ed-docx-toc" aria-label={stencil_i18n::tr!("data_docx.contents")}>
+						<div class="ed-docx-toc-h">{stencil_i18n::tr!("data_docx.contents")}</div>
+						<div ref={&mut nav_list} class="ed-docx-toc-list"/>
+					</nav>
+				}
+				if !attachments.is_empty() {
+					<div class="ed-docx-att-bar" role="region" aria-label={stencil_i18n::tr!("data_docx.attachments")}>
+						<div class="ed-docx-att-h">{stencil_i18n::tr!("data_docx.attachments")}</div>
+						<div class="ed-docx-att-list">
+							for (i, (label, size, name, bytes)) in attachments.into_iter().enumerate(), key = i {
+								<button class="ed-docx-att" on:click={move |ui, _| {
+									ui.emit(scroller, EditorAction::OpenAttachment {
+										name: name.clone(), bytes: Arc::clone(&bytes),
+									});
+								}}>
+									<i:file class="ed-docx-att-ic"/>
+									<span class="ed-docx-att-name">{label}</span>
+									<span class="ed-docx-att-size">{size}</span>
+								</button>
+							}
+						</div>
+					</div>
+				}
+				<div ref={&mut md} class="md"/>
+			}
+		</div>
+	);
+	(md, nav_list)
 }
 
 /// Imports a document on a worker.

@@ -4,8 +4,10 @@
 //! [`stencil_system::SystemEvent::GlobalInput`] (see [`Pet::key_down`],
 //! [`Pet::scroll`]).
 
+use std::{cell::RefCell, rc::Rc};
+
 use stencil_math::{DRect, DVec2, Vec2};
-use stencil_ui::{Event, EventKind, PointerButton, Ui};
+use stencil_ui::{Document, EventKind, PointerButton};
 
 use super::{Pet, place};
 use crate::{
@@ -32,25 +34,90 @@ pub struct Drag {
 	stretching:  bool,
 }
 
+/// Pointer events queued by DOM listeners on `body` until [`Pet`] drains them.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum QueuedPointer {
+	Down { x: f32, y: f32, button: PointerButton },
+	Move { x: f32, y: f32 },
+	Up,
+}
+
+/// Snapshot of the cat's hit region for `PointerDown` `ev.prevent()` decisions.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct HitSnapshot {
+	pub(super) rect:      DRect,
+	pub(super) stretched: bool,
+}
+
+/// Queue of pointer events delivered to [`Pet`] in `menus` / `tick` / `sync`.
+pub(super) type PointerQueue = Rc<RefCell<Vec<QueuedPointer>>>;
+
 impl Pet {
 	/// Subscribes the pet's pointer handlers on `body`.
-	pub(super) fn install_input(ui: &mut Ui<Self>) {
-		let body = ui.body();
-		ui.on(body, EventKind::PointerDown, Self::pointer_down);
-		ui.on(body, EventKind::PointerMove, Self::pointer_move);
-		ui.on(body, EventKind::PointerUp, Self::pointer_up);
-		ui.on(body, EventKind::PointerCancel, Self::pointer_up);
+	pub(super) fn install_input(
+		doc: &mut Document,
+		queue: &PointerQueue,
+		hit: &Rc<std::cell::Cell<HitSnapshot>>,
+	) {
+		let body = doc.body();
+		let q = Rc::clone(queue);
+		let h = Rc::clone(hit);
+		doc.on(body, EventKind::PointerDown, move |_, ev| {
+			let snap = h.get();
+			let at = Vec2::new(ev.x, ev.y).as_dvec2();
+			match ev.button {
+				PointerButton::Secondary => ev.prevent(),
+				PointerButton::Primary if CatHitTester::is_cat_hit(at, snap.rect, snap.stretched) => {
+					ev.prevent();
+				},
+				_ => {},
+			}
+			q.borrow_mut()
+				.push(QueuedPointer::Down { x: ev.x, y: ev.y, button: ev.button });
+		});
+		let q = Rc::clone(queue);
+		doc.on(body, EventKind::PointerMove, move |_, ev| {
+			q.borrow_mut()
+				.push(QueuedPointer::Move { x: ev.x, y: ev.y });
+		});
+		let q = Rc::clone(queue);
+		doc.on(body, EventKind::PointerUp, move |_, _| {
+			q.borrow_mut().push(QueuedPointer::Up);
+		});
+		let q = Rc::clone(queue);
+		doc.on(body, EventKind::PointerCancel, move |_, _| {
+			q.borrow_mut().push(QueuedPointer::Up);
+		});
+	}
+
+	/// Runs queued pointer events from `body` against `self`.
+	pub(super) fn drain_pointer(&mut self) {
+		let events = std::mem::take(&mut *self.pointer_queue.borrow_mut());
+		for event in events {
+			match event {
+				QueuedPointer::Down { x, y, button } => self.pointer_down(x, y, button),
+				QueuedPointer::Move { x, y } => self.pointer_move(x, y),
+				QueuedPointer::Up => self.pointer_up(),
+			}
+		}
+	}
+
+	/// Updates the cat hit-test snapshot read by the `PointerDown` listener.
+	pub(super) fn sync_hit_snapshot(&self) {
+		self.hit_snapshot.set(HitSnapshot {
+			rect:      self.cat_rect(),
+			stretched: self.state.pose == PetPose::StretchEnd,
+		});
 	}
 
 	/// A press: the context menu (secondary), or a drag of the cat.
-	fn pointer_down(&mut self, ev: &mut Event) {
+	fn pointer_down(&mut self, x: f32, y: f32, button: PointerButton) {
 		self.stamp_now();
-		let at = Vec2::new(ev.x, ev.y).as_dvec2();
-		match ev.button {
+		let at = Vec2::new(x, y).as_dvec2();
+		match button {
 			PointerButton::Secondary => {
-				ev.prevent();
 				if self.now - self.last_drag_ended_at >= MENU_AFTER_DRAG {
-					self.open_context_menu(ev.x, ev.y);
+					self.open_context_menu(x, y);
 				}
 			},
 			PointerButton::Primary => {
@@ -58,7 +125,6 @@ impl Pet {
 				if !CatHitTester::is_cat_hit(at, self.cat_rect(), stretched) {
 					return;
 				}
-				ev.prevent();
 				self.drag = Some(Drag {
 					start_mouse: self.to_screen(at),
 					start_frame: self.frame,
@@ -73,11 +139,11 @@ impl Pet {
 	/// An arriving pointer wakes tracking on this frame, without waiting
 	/// for a timer to sample the system cursor. During a window drag use
 	/// the screen cursor instead (the window under the pointer is moving).
-	fn pointer_move(&mut self, ev: &mut Event) {
+	fn pointer_move(&mut self, x: f32, y: f32) {
 		if self.windowed && self.drag.is_some() {
 			return;
 		}
-		let at = self.to_screen(Vec2::new(ev.x, ev.y).as_dvec2());
+		let at = self.to_screen(Vec2::new(x, y).as_dvec2());
 		self.mouse = at;
 		if !self.windowed {
 			self.drag_to(at);
@@ -86,7 +152,7 @@ impl Pet {
 
 	/// The press ends: the lift springs back and a moved window's position
 	/// is saved.
-	fn pointer_up(&mut self, _ev: &mut Event) {
+	fn pointer_up(&mut self) {
 		self.stamp_now();
 		let Some(drag) = self.drag.take() else {
 			return;

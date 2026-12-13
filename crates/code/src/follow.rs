@@ -5,7 +5,6 @@ use std::{ops::Range, sync::Arc};
 
 use stencil_highlight::Lines;
 use stencil_textbuf::{Rope, Selection, encoding::Indent};
-use stencil_ui::Ui;
 
 use crate::{
 	CodeView, Document, Layout, RangeLines,
@@ -15,7 +14,7 @@ use crate::{
 impl CodeView {
 	/// Follows document changes and lays out only when the view's inputs
 	/// changed.
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn show(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		// Indentation can be detected after loading without changing the text
 		// version.
 		let unit = match doc.meta.indent {

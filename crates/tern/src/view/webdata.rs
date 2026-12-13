@@ -111,7 +111,7 @@ pub fn menu(app: &mut Tern, id: u64, chip: NodeId) {
 	let Some(current) = app.session.page_store(id) else {
 		return;
 	};
-	let mut items: Vec<MenuItem<Tern>> = Vec::new();
+	let mut items: Vec<MenuItem> = Vec::new();
 	for store in choices(&app.session, id, &current) {
 		if store == Store::Private {
 			items.push(MenuItem::separator());
@@ -124,13 +124,16 @@ pub fn menu(app: &mut Tern, id: u64, chip: NodeId) {
 			item = item.sub(sub);
 		}
 		let profile = store.profile();
-		items.push(item.on_click(move |app: &mut Tern| switch(app, id, profile.clone())));
+		items.push(item.on_click(move |doc| {
+			let profile = profile.clone();
+			super::defer(doc, move |app| switch(app, id, profile));
+		}));
 	}
 	items.push(MenuItem::separator());
 	items.push(
 		MenuItem::new(tr!("stage.webdata.new_profile"))
 			.lead(Icon::Plus)
-			.on_click(move |app: &mut Tern| menus::new_profile(app, id, chip)),
+			.on_click(move |doc| super::defer(doc, move |app| menus::new_profile(app, id, chip))),
 	);
 	if current != Store::Private {
 		let (profile, label) = (current.profile(), app.session.store_label(&current));
@@ -138,7 +141,10 @@ pub fn menu(app: &mut Tern, id: u64, chip: NodeId) {
 			MenuItem::new(tr!("stage.webdata.clear_website_data"))
 				.lead(Icon::Trash)
 				.danger()
-				.on_click(move |app: &mut Tern| ask::clear_web_data(app, profile.clone(), &label)),
+				.on_click(move |doc| {
+					let (profile, label) = (profile.clone(), label.clone());
+					super::defer(doc, move |app| ask::clear_web_data(app, profile, &label));
+				}),
 		);
 	}
 	menus::toggle_below(app, chip, items);
@@ -190,14 +196,12 @@ pub fn delete_profile(app: &mut Tern, name: &str) {
 /// profiles.
 fn save(app: &mut Tern) {
 	app.session.save_settings();
-	stencil_kit::prefs::refresh(app);
+	super::prefs::refresh(app);
 	app.render();
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_kit::browser::BrowserHost;
-
 	use super::*;
 	use crate::{session::file::Where, settings::Settings};
 
@@ -212,7 +216,7 @@ mod tests {
 		let opener = app.session.new_browser("https://example.com/", Where::Tab);
 		for profile in [WebProfile::Private, WebProfile::Named(String::from("Work"))] {
 			switch(&mut app, opener, profile.clone());
-			app.new_window(opener, 0, "https://example.com/popup");
+			crate::view::browser::new_window(&mut app, opener, 0, "https://example.com/popup");
 			let popup = app.session.focus_id().expect("the popup takes focus");
 			assert_ne!(popup, opener);
 			let page = app

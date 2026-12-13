@@ -82,11 +82,11 @@ mod table;
 #[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 mod tests;
 mod tree;
-
 use std::rc::Rc;
 
 use slotmap::SlotMap;
 pub use stencil_layout::AvailableSpace;
+pub(crate) use tree::{place_layer_anchors, place_over, release_placement};
 
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
@@ -557,6 +557,7 @@ impl Document {
 	/// Records a published geometry change along the DOM ancestor chain.
 	/// Each ancestor is visited at most once per layout pass.
 	fn changed_layout(&mut self, node: NodeId) {
+		self.container_geometry_changed(node);
 		let revision = self.layout.pass;
 		let mut at = Some(node);
 		while let Some(n) = at {

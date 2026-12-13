@@ -9,12 +9,19 @@
    a widget this build lacks) hides outside the editor. `spacer` takes the
    row's slack. */
 
-.wg-row {
-	flex: 1;
-	display: flex;
-	align-items: center;
-	min-width: 0;
-}
+@layer defaults;
+
+@scope (#widgetbar, .wg-pv, .wg-ghost) {
+	.wg-row {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		min-width: 0;
+	}
+	/* A widget's popover slot is its sibling, not another item in the row. */
+	.wg-host {
+		display: contents;
+	}
 .wg {
 	position: relative;
 	display: inline-flex;
@@ -315,21 +322,25 @@
 		transform: scale(0.97);
 	}
 }
-:where(#widgetbar) .wg-seg {
-	border-radius: 2px;
+	:where(:scope#widgetbar) .wg-seg {
+		border-radius: 2px;
+	}
 }
 
 /* ---------- the editor: the bar lifts over a scrim, its row wears a faint
    dashed accent outline, each widget a remove button and a grab; an empty
    bar says what to do. Blanks and flexible spaces show, to be moved or
    removed. */
-.wg-scrim {
-	position: fixed;
-	inset: 0;
-	z-index: 40;
-	background: rgba(0, 0, 0, 0.22);
+@scope (.wg-scrim) {
+	:scope {
+		position: fixed;
+		inset: 0;
+		z-index: 40;
+		background: rgba(0, 0, 0, 0.22);
+	}
 }
-html.tn-widgets #widgetbar.editing {
+@scope (#widgetbar, .wg-pv, .wg-ghost) {
+	html.tn-widgets :scope#widgetbar.editing {
 	z-index: 41;
 	background: rgb(from var(--panel) r g b / 1);
 	pointer-events: auto;
@@ -377,8 +388,8 @@ html.tn-widgets #widgetbar.editing {
 }
 /* a flexible space in the editor, on its tile and lifted: a dimension line
    across the room it takes, a tick at each end */
-:where(#widgetbar.editing, .wg-pv, .wg-ghost) .wg[data-widget='spacer'],
-.wg-gap.flex {
+	:where(:scope#widgetbar.editing, :scope.wg-pv, :scope.wg-ghost) .wg[data-widget='spacer'],
+	.wg-gap.flex {
 	--wg-dim: var(--l4);
 	min-width: 44px;
 	height: 10px;
@@ -438,15 +449,17 @@ html.tn-widgets #widgetbar.editing {
 		width: 7px;
 		height: 7px;
 	}
-	&:hover {
-		color: #fff;
-		background: var(--bad);
+		&:hover {
+			color: #fff;
+			background: var(--bad);
+		}
 	}
 }
 
 /* ---------- the gallery: the house glass card above the bar, at the
    frame's zoom; its sections hold tiles, each a live preview over its name */
-#wg-gallery {
+@scope (#wg-gallery) {
+	:scope {
 	position: fixed;
 	z-index: 42;
 	left: 50%;
@@ -590,13 +603,14 @@ html.tn-widgets #widgetbar.editing {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.wg-ta {
-	font-size: 11px;
-	line-height: 1.3;
-	color: var(--t3);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	.wg-ta {
+		font-size: 11px;
+		line-height: 1.3;
+		color: var(--t3);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 }
 
 /* ---------- the lifted copy: the widget as a card, the popover's color
@@ -604,7 +618,8 @@ html.tn-widgets #widgetbar.editing {
    bar's row as a lifted tab does and following the pointer off it (placed
    by an inline transform, in window px), faded and struck while it would
    be removed. Pills and outlines lift as capsules */
-.wg-ghost {
+@scope (#widgetbar, .wg-ghost) {
+	:scope.wg-ghost {
 	position: fixed;
 	left: 0;
 	top: 0;
@@ -635,23 +650,23 @@ html.tn-widgets #widgetbar.editing {
 		text-decoration: line-through;
 	}
 }
-html:is(.tn-wl-pills, .tn-wl-outline) .wg-ghost > .wg:not([data-widget='spacer']) {
-	height: 22px;
-	padding: 0 9px;
-	border-radius: 999px;
-}
+	html:is(.tn-wl-pills, .tn-wl-outline) :scope.wg-ghost > .wg:not([data-widget='spacer']) {
+		height: 22px;
+		padding: 0 9px;
+		border-radius: 999px;
+	}
 
-/* ---------- the bar's looks (html.tn-wl-*: Settings › Appearance › Widget
-   bar style, the editor's header): plain widgets stand an even space apart;
-   pills sit each on a soft capsule and outline each in a hairline one, 6px
-   apart; divided ones have a hairline between them (`.next`: a widget
-   shown after another, no space between). A hovered or open widget fills its
-   capsule instead of growing the plate around it. */
-#widgetbar .wg-row {
-	gap: 18px;
-}
-html.tn-wl-pills #widgetbar,
-html.tn-wl-outline #widgetbar {
+	/* ---------- the bar's looks (html.tn-wl-*: Settings › Appearance › Widget
+	   bar style, the editor's header): plain widgets stand an even space apart;
+	   pills sit each on a soft capsule and outline each in a hairline one, 6px
+	   apart; divided ones have a hairline between them (`.next`: a widget
+	   shown after another, no space between). A hovered or open widget fills its
+	   capsule instead of growing the plate around it. */
+	:scope#widgetbar .wg-row {
+		gap: 18px;
+	}
+	html.tn-wl-pills :scope#widgetbar,
+	html.tn-wl-outline :scope#widgetbar {
 	.wg-row {
 		gap: 6px;
 	}
@@ -678,7 +693,7 @@ html.tn-wl-pills #widgetbar .wg:not([data-widget='spacer']) {
 		background: var(--l3);
 	}
 }
-html.tn-wl-outline #widgetbar .wg:not([data-widget='spacer']) {
+	html.tn-wl-outline :scope#widgetbar .wg:not([data-widget='spacer']) {
 	box-shadow: inset 0 0 0 1px var(--l3);
 	&.on:hover,
 	&.carded:hover,
@@ -694,19 +709,20 @@ html.tn-wl-outline #widgetbar .wg:not([data-widget='spacer']) {
 			inset 0 0 0 20px var(--l2);
 	}
 }
-html.tn-wl-divided #widgetbar {
+	html.tn-wl-divided :scope#widgetbar {
 	--wg-sep: 21px;
 	.wg-row {
 		gap: var(--wg-sep);
 	}
 	/* the 1px hairline, centered in the gap before the widget */
-	.wg.next::before {
-		content: '';
-		position: absolute;
-		left: calc((var(--wg-sep) + 1px) / -2);
-		top: 4px;
-		bottom: 4px;
-		width: 1px;
-		background: var(--l2);
+		.wg.next::before {
+			content: '';
+			position: absolute;
+			left: calc((var(--wg-sep) + 1px) / -2);
+			top: 4px;
+			bottom: 4px;
+			width: 1px;
+			background: var(--l2);
+		}
 	}
 }

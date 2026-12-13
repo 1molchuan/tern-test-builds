@@ -17,9 +17,37 @@
 //! [`Settings::secure_input_indication`]: crate::settings::Settings::secure_input_indication
 
 use stencil_term::Terminal;
-use stencil_ui::Event;
+use stencil_ui::{Event, NodeId};
 
-use super::{Tern, prefs};
+use super::{
+	Tern, prefs,
+	reactive::{self, Change, Input, Phase, Reaction},
+};
+
+/// The installer the shell calls once, after the mounts and before the
+/// first frame: the window's own view of Secure Keyboard Entry.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.ui.root();
+	reactive::install::<SecureEntry>(&mut app.ui, owner, ());
+}
+
+/// The window root's render-phase view ([`sync`]): as the window's security
+/// state is the window's, it is attached to the window root.
+struct SecureEntry;
+
+impl Reaction for SecureEntry {
+	type Props = ();
+
+	const INPUTS: &'static [Input] = &[Input::Session, Input::Pane, Input::Local];
+	const PHASE: Phase = Phase::Details;
+	/// A password prompt starts or ends without a full render; the screens
+	/// pass keeps the window's wish in step.
+	const SCREENS: bool = true;
+
+	fn react(app: &mut Tern, _owner: NodeId, _props: &(), _change: Change) {
+		sync(app);
+	}
+}
 
 /// The badge's tooltip and accessible name.
 pub fn badge() -> std::borrow::Cow<'static, str> {
@@ -62,7 +90,7 @@ pub fn sync(app: &mut Tern) {
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let focus = app.session.focus_id();
 	let Tern { ui, session, stage, .. } = app;
-	for (id, root, grid) in stage.grids_mut() {
+	for (id, root, handle) in stage.grid_handles() {
 		// Hidden grids draw nothing: they catch up on the render that
 		// shows them.
 		if visible.contains(&id) {
@@ -70,7 +98,7 @@ pub fn sync(app: &mut Tern) {
 				.pane(id)
 				.and_then(|p| p.term.as_ref())
 				.is_some_and(Terminal::password_input);
-			grid.set_password_input(ui, password);
+			handle.with_grid(ui, |grid, doc| grid.set_password_input(doc, password));
 		}
 		ui.toggle_class(root, "secure", badge && focus == Some(id));
 	}

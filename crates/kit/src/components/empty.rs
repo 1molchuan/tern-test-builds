@@ -1,12 +1,14 @@
 //! Empty, loading and error states with an action slot.
 
-use std::marker::PhantomData;
-
-use stencil_icons::{AnyIcon, IconSet};
+use stencil_icons::{AnyIcon, IconHandle, IconSet};
 use stencil_ui::{
-	Component, Handle, NodeId, Tag, Ui,
+	Document, Handle, NodeId, RetainedComponent, Sheet, Tag,
 	css::{Length, Property as P},
+	sheet,
 };
+
+/// The [`Empty`] component sheet (`:host`/`::part`).
+pub const EMPTY_SHEET: Sheet = sheet!("kit-empty.css", "../../styles/empty.css");
 
 /// The size and layout of an empty state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,7 +35,10 @@ pub enum EmptyKind {
 }
 
 /// An empty, loading or error state; mount actions in [`EmptyHandle::actions`].
-pub struct Empty<A: 'static> {
+/// It builds in any document ([`Empty::mount`]), so document-owned slots
+/// (a listbox's empty result) mount it as markup does.
+#[derive(Default)]
+pub struct Empty {
 	icon:  Option<AnyIcon>,
 	title: String,
 	body:  String,
@@ -41,25 +46,9 @@ pub struct Empty<A: 'static> {
 	kind:  EmptyKind,
 	skin:  EmptySkin,
 	slots: bool,
-	app:   PhantomData<fn() -> A>,
 }
 
-impl<A: 'static> Default for Empty<A> {
-	fn default() -> Self {
-		Self {
-			icon:  None,
-			title: String::new(),
-			body:  String::new(),
-			size:  EmptySize::Center,
-			kind:  EmptyKind::Empty,
-			skin:  EmptySkin::default(),
-			slots: false,
-			app:   PhantomData,
-		}
-	}
-}
-
-impl<A: 'static> Empty<A> {
+impl Empty {
 	/// Sets the decorative leading icon.
 	pub fn icon(mut self, icon: impl IconSet) -> Self {
 		self.icon = Some(icon.any());
@@ -97,14 +86,36 @@ impl<A: 'static> Empty<A> {
 	}
 
 	/// Creates all content slots, including those without initial content.
-	pub const fn slots(mut self) -> Self {
-		self.slots = true;
+	#[must_use]
+	pub const fn slots(mut self, slots: bool) -> Self {
+		self.slots = slots;
 		self
 	}
 
 	/// Builds the state inside an existing root node.
-	pub fn mount_into(self, ui: &mut Ui<A>, root: NodeId) -> EmptyHandle {
-		self.build(ui, root)
+	pub fn mount_into(self, doc: &mut Document, root: NodeId) -> EmptyHandle {
+		let mut state = EmptyHandle {
+			root,
+			inner: root,
+			copy: root,
+			icon: None,
+			title: None,
+			body: None,
+			actions: root,
+			skin: EmptySkin::default(),
+			slots: false,
+		};
+		self.apply(doc, &mut state);
+		doc.attach_component::<Empty>(root, state);
+		state
+	}
+
+	/// Creates the state under `parent`.
+	pub fn mount(self, doc: &mut Document, parent: NodeId) -> EmptyHandle {
+		let root = doc.create(Tag::Div);
+		let handle = self.mount_into(doc, root);
+		doc.append(parent, root);
+		handle
 	}
 }
 
@@ -151,13 +162,13 @@ pub struct PlaceholderHandle {
 	pub shapes: Vec<NodeId>,
 }
 
-impl<A: 'static> Empty<A> {
+impl Empty {
 	/// Builds decorative loading shapes in a root, using a stable
 	/// caller-provided seed.
 	///
 	/// The caller owns the root's skin and accessible label.
 	pub fn placeholder(
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		root: NodeId,
 		shape: PlaceholderShape,
 		seed: u64,
@@ -228,7 +239,7 @@ impl<A: 'static> Empty<A> {
 	}
 }
 
-fn placeholder_bar<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn placeholder_bar(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::I);
 	ui.add_class(el, "sk-b");
 	ui.add_class(el, class);
@@ -236,7 +247,7 @@ fn placeholder_bar<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> N
 	el
 }
 
-fn placeholder_div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn placeholder_div(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -263,6 +274,10 @@ impl PlaceholderSeed {
 pub struct EmptyHandle {
 	/// The state container.
 	pub root:    NodeId,
+	/// The inner grouping container (the root when the skin names none).
+	inner:       NodeId,
+	/// The copy grouping container (the inner when the skin names none).
+	copy:        NodeId,
 	/// The decorative icon slot, when present.
 	pub icon:    Option<NodeId>,
 	/// The title slot, when present.
@@ -271,6 +286,10 @@ pub struct EmptyHandle {
 	pub body:    Option<NodeId>,
 	/// The action slot for buttons or other children.
 	pub actions: NodeId,
+	/// The skin applied last, so a changed alias replaces the old class.
+	skin:        EmptySkin,
+	/// Whether the last apply created the caller-owned `slots()` parts.
+	slots:       bool,
 }
 impl Handle for EmptyHandle {
 	fn root(&self) -> NodeId {
@@ -278,84 +297,326 @@ impl Handle for EmptyHandle {
 	}
 }
 
-impl<A: 'static> Empty<A> {
-	fn build(self, ui: &mut Ui<A>, root: NodeId) -> EmptyHandle {
+impl Empty {
+	/// Applies these props to an existing handle, creating, reusing or
+	/// removing only the parts that changed. Children a caller mounted in the
+	/// action slot stay attached with their nodes, focus and events.
+	fn apply(self, ui: &mut Document, state: &mut EmptyHandle) {
+		let root = state.root;
+		let old_skin = state.skin;
+		// Whether this apply moves a part between Kit-owned and caller-owned.
+		let flipped = state.slots != self.slots;
 		ui.add_class(root, "kit-empty");
-		if self.skin.root.is_empty() {
-			ui.add_class(root, "standard");
-		}
-		if self.size == EmptySize::Inline {
-			ui.add_class(root, "inline");
-		}
-		if !self.skin.root.is_empty() {
-			ui.add_class(root, self.skin.root);
-		}
+		ui.toggle_class(root, "standard", self.skin.root.is_empty());
+		ui.toggle_class(root, "inline", self.size == EmptySize::Inline);
+		swap_class(ui, root, old_skin.root, self.skin.root);
 		ui.set_attr(root, "role", match self.kind {
 			EmptyKind::Presentation => "presentation",
 			EmptyKind::Error => "alert",
 			EmptyKind::Empty | EmptyKind::Loading => "status",
 		});
-		if self.kind == EmptyKind::Error {
-			ui.add_class(root, "error");
-		}
+		ui.toggle_class(root, "error", self.kind == EmptyKind::Error);
 		if self.kind == EmptyKind::Loading {
 			ui.set_attr(root, "aria-busy", "true");
+		} else {
+			ui.remove_attr(root, "aria-busy");
 		}
-		let part = |ui: &mut Ui<A>, parent, tag, class: &str| {
-			let node = ui.create(tag);
-			if !class.is_empty() {
-				ui.add_class(node, class);
+
+		// The inner grouping: the skin's wrapper under the root, or the root.
+		let inner = if self.skin.inner.is_empty() {
+			if state.inner != root && ui.contains(state.inner) {
+				let stale = state.inner;
+				let kids: Vec<NodeId> = ui.children(stale).to_vec();
+				for kid in kids {
+					ui.insert_before(root, kid, None);
+				}
+				ui.remove(stale);
+				state.inner = root;
 			}
-			ui.append(parent, node);
+			root
+		} else if state.inner != root && ui.contains(state.inner) {
+			swap_class(ui, state.inner, old_skin.inner, self.skin.inner);
+			state.inner
+		} else {
+			let node = ui.create(Tag::Div);
+			ui.add_class(node, self.skin.inner);
+			ui.append(root, node);
+			state.inner = node;
 			node
 		};
-		let inner = if self.skin.inner.is_empty() {
-			root
-		} else {
-			part(ui, root, Tag::Div, self.skin.inner)
-		};
-		let icon = if self.icon.is_some() || self.slots {
-			let node = part(ui, inner, Tag::Span, self.skin.icon);
-			ui.add_class(node, "kit-empty-icon");
-			ui.set_attr(node, "aria-hidden", "true");
-			if let Some(icon) = self.icon {
-				super::decorative_icon(ui, icon, node);
-			}
-			Some(node)
-		} else {
-			None
-		};
+
+		// The copy grouping: the skin's wrapper inside the inner, or the inner.
 		let copy = if self.skin.copy.is_empty() {
+			if state.copy != root && state.copy != inner && ui.contains(state.copy) {
+				let stale = state.copy;
+				let kids: Vec<NodeId> = ui.children(stale).to_vec();
+				let before =
+					(state.actions != root && ui.contains(state.actions)).then_some(state.actions);
+				for kid in kids {
+					ui.insert_before(inner, kid, before);
+				}
+				ui.remove(stale);
+			}
+			state.copy = inner;
 			inner
+		} else if state.copy != root && state.copy != inner && ui.contains(state.copy) {
+			swap_class(ui, state.copy, old_skin.copy, self.skin.copy);
+			state.copy
 		} else {
-			part(ui, inner, Tag::Div, self.skin.copy)
+			let node = ui.create(Tag::Div);
+			ui.add_class(node, self.skin.copy);
+			ui.append(inner, node);
+			state.copy = node;
+			node
 		};
-		let mut text_part = |text: &str, class: &str, extra: &str| {
-			if text.is_empty() && !self.slots {
-				return None;
+
+		// The parts: the icon, title and body follow the props; the action
+		// slot is the caller's, so it is only created and kept in place.
+		state.icon = part_node(
+			ui,
+			state.icon,
+			self.icon.is_some() || self.slots,
+			Tag::Span,
+			old_skin.icon,
+			self.skin.icon,
+			"kit-empty-icon",
+			"icon",
+		);
+		state.title = part_node(
+			ui,
+			state.title,
+			!self.title.is_empty() || self.slots,
+			Tag::Div,
+			old_skin.title,
+			self.skin.title,
+			"kit-empty-title",
+			"title",
+		);
+		state.body = part_node(
+			ui,
+			state.body,
+			!self.body.is_empty() || self.slots,
+			Tag::Div,
+			old_skin.body,
+			self.skin.body,
+			"kit-empty-body",
+			"body",
+		);
+		let current = (state.actions != root).then_some(state.actions);
+		state.actions = part_node(
+			ui,
+			current,
+			true,
+			Tag::Div,
+			old_skin.actions,
+			self.skin.actions,
+			"kit-empty-actions",
+			"actions",
+		)
+		.expect("the action slot always exists");
+		if let Some(node) = state.icon {
+			ui.set_attr(node, "aria-hidden", "true");
+		}
+
+		// The skin's grouping order: icon, copy (or title and body), actions.
+		// Stacked, no allocation, and only a misplaced part moves.
+		let mut inner_want = [None; 4];
+		let mut n = 0;
+		if let Some(node) = state.icon {
+			inner_want[n] = Some(node);
+			n += 1;
+		}
+		if copy == inner {
+			if let Some(node) = state.title {
+				inner_want[n] = Some(node);
+				n += 1;
 			}
-			let node = part(ui, copy, Tag::Div, extra);
-			ui.add_class(node, class);
-			if !text.is_empty() {
-				ui.append_text(node, text);
+			if let Some(node) = state.body {
+				inner_want[n] = Some(node);
+				n += 1;
 			}
-			Some(node)
-		};
-		let title = text_part(&self.title, "kit-empty-title", self.skin.title);
-		let body = text_part(&self.body, "kit-empty-body", self.skin.body);
-		let actions = part(ui, inner, Tag::Div, self.skin.actions);
-		ui.add_class(actions, "kit-empty-actions");
-		EmptyHandle { root, icon, title, body, actions }
+		} else {
+			inner_want[n] = Some(copy);
+			n += 1;
+		}
+		inner_want[n] = Some(state.actions);
+		order(ui, inner, &inner_want[..=n]);
+		if copy != inner {
+			let mut copy_want = [None; 2];
+			let mut n = 0;
+			if let Some(node) = state.title {
+				copy_want[n] = Some(node);
+				n += 1;
+			}
+			if let Some(node) = state.body {
+				copy_want[n] = Some(node);
+				n += 1;
+			}
+			order(ui, copy, &copy_want[..n]);
+		}
+
+		// Content the component owns: written only when the props carry it or
+		// the part just changed owner, so a leaf change never clears external
+		// content and a Kit-owned part never keeps a stale caller's.
+		if let Some(node) = state.icon {
+			if flipped {
+				for child in ui.children(node).to_vec() {
+					ui.remove(child);
+				}
+			}
+			if let Some(icon) = self.icon {
+				match ui.children(node).first().copied() {
+					Some(svg) => {
+						let handle = IconHandle { root: svg };
+						if handle.current(ui) != Some(icon) {
+							handle.show(ui, icon);
+						}
+					},
+					None => {
+						super::decorative_icon(ui, icon, node);
+					},
+				}
+			}
+		}
+		if let Some(node) = state.title {
+			if flipped {
+				for child in ui.children(node).to_vec() {
+					ui.remove(child);
+				}
+			}
+			if !self.title.is_empty() && ui.text_content(node) != self.title {
+				ui.set_text(node, &self.title);
+			}
+		}
+		if let Some(node) = state.body {
+			if flipped {
+				for child in ui.children(node).to_vec() {
+					ui.remove(child);
+				}
+			}
+			if !self.body.is_empty() && ui.text_content(node) != self.body {
+				ui.set_text(node, &self.body);
+			}
+		}
+
+		state.skin = self.skin;
+		state.slots = self.slots;
 	}
 }
 
-impl<A: 'static> Component<A> for Empty<A> {
-	type Handle = EmptyHandle;
+/// Replaces a retained part's skin alias when a changed skin names another,
+/// so no stale selector is left behind.
+fn swap_class(ui: &mut Document, node: NodeId, old: &str, new: &str) {
+	if old == new {
+		return;
+	}
+	if !old.is_empty() {
+		ui.remove_class(node, old);
+	}
+	if !new.is_empty() {
+		ui.add_class(node, new);
+	}
+}
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> EmptyHandle {
-		let root = ui.create(Tag::Div);
-		let handle = self.build(ui, root);
-		ui.append(parent, root);
-		handle
+/// Places `want` in order under `parent`, moving a child only when its parent
+/// or position differs, so a stable slot keeps its node (and focus).
+fn order(ui: &mut Document, parent: NodeId, want: &[Option<NodeId>]) {
+	for (i, node) in want.iter().flatten().copied().enumerate() {
+		let at = ui.children(parent).get(i).copied();
+		if at == Some(node) {
+			continue;
+		}
+		ui.insert_before(parent, node, at);
+	}
+}
+
+/// The part node `current` when it is still mounted, else a fresh `tag` node
+/// carrying the `new_class` alias, `kit_class` and `part=part`. A reused node
+/// swaps its old alias for the new one.
+fn part_node(
+	ui: &mut Document,
+	current: Option<NodeId>,
+	want: bool,
+	tag: Tag,
+	old_class: &str,
+	new_class: &str,
+	kit_class: &str,
+	part: &'static str,
+) -> Option<NodeId> {
+	if !want {
+		if let Some(node) = current.filter(|&n| ui.contains(n)) {
+			ui.remove(node);
+		}
+		return None;
+	}
+	if let Some(node) = current.filter(|&n| ui.contains(n)) {
+		swap_class(ui, node, old_class, new_class);
+		return Some(node);
+	}
+	let node = ui.create(tag);
+	if !new_class.is_empty() {
+		ui.add_class(node, new_class);
+	}
+	ui.add_class(node, kit_class);
+	if !part.is_empty() {
+		ui.set_attr(node, "part", part);
+	}
+	Some(node)
+}
+
+impl RetainedComponent for Empty {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Empty;
+	type State = EmptyHandle;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("empty", &EMPTY_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Empty) -> (NodeId, EmptyHandle) {
+		let root = doc.create(Tag::Div);
+		let mut state = EmptyHandle {
+			root,
+			inner: root,
+			copy: root,
+			icon: None,
+			title: None,
+			body: None,
+			actions: root,
+			skin: EmptySkin::default(),
+			slots: false,
+		};
+		props.apply(doc, &mut state);
+		doc.append(parent, root);
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, _root: NodeId, state: &mut EmptyHandle, props: Empty) {
+		props.apply(doc, state);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{Document, Tag};
+
+	use super::{Empty, EmptyKind};
+
+	#[test]
+	fn a_patch_reuses_the_action_slot_and_keeps_an_authored_child() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let root = doc.mount_component::<Empty>(body, Empty::default().title("first"));
+		let actions = doc.component_state::<Empty>(root).unwrap().actions;
+		let action = doc.create(Tag::Button);
+		doc.append(actions, action);
+		doc.focus(action);
+		assert_eq!(doc.focused(), Some(action));
+
+		doc.patch_component::<Empty>(root, Empty::default().title("second").kind(EmptyKind::Error));
+
+		let state = doc.component_state::<Empty>(root).unwrap();
+		assert_eq!(state.actions, actions, "the action slot keeps its node");
+		assert_eq!(doc.parent(action), Some(actions), "an authored action stays put");
+		assert_eq!(doc.focused(), Some(action), "and keeps focus");
+		assert_eq!(doc.text_content(state.title.unwrap()), "second", "the title patches");
 	}
 }

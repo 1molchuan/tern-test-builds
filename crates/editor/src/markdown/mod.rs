@@ -9,13 +9,13 @@
 //! - **Text.** The file is a [`Document`] (a rope with one undo history shared
 //!   with Source mode, other windows and git gutters). Every change the editor
 //!   reports ([`EditorEvent::Changed`]) becomes a [`Transaction`] applied to
-//!   the document and told to the host ([`stencil_code::CodeHost::edited`]);
-//!   every change from elsewhere (Source mode, undo/redo, another window, a
-//!   reload) is replayed into the editor from [`Document::since`]
-//!   ([`Editor::read_text`]), which re-reads only the blocks it touched.
-//! - **Input.** The scroller's handlers re-borrow the editor through
-//!   [`EditorHost::editor`] ([`input`]): key presses, text input and the
-//!   pointer go to the editor; undo and redo are the document's.
+//!   the document and emitted via [`EditorAction::Edited`]; every change from
+//!   elsewhere (Source mode, undo/redo, another window, a reload) is replayed
+//!   into the editor from [`Document::since`] ([`Editor::read_text`]), which
+//!   re-reads only the blocks it touched.
+//! - **Input.** The scroller's handlers re-borrow the editor and its document
+//!   through [`MarkdownHandle::with`] ([`input`]): key presses, text input and
+//!   the pointer go to the editor; undo and redo are the document's.
 //! - **Node views.** Math, figures, images and code highlighting are kit's
 //!   ([`nodes::KitViews`]).
 //! - **Painting.** The caret (in the host's caret style, with its glide, blink,
@@ -70,11 +70,12 @@ use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 pub(crate) use chrome::clipboard::{menu_command, menu_copy_markdown, menu_diagram};
 pub use find::find_chord;
+pub(crate) use input::{Did, report};
 pub use input::{history_step, run_chord};
 use stencil_code::{
-	Document, Mode,
+	Document,
 	document::{Change, Since},
-	find::FindBar,
+	find::{FindAction, FindBar},
 };
 use stencil_kit::caret::{self, CursorStyle};
 pub use stencil_markdown::edit::editor::Parsed;
@@ -89,10 +90,10 @@ use stencil_markdown_view::Hooks;
 use stencil_math::{Size, Vec2};
 use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
 use stencil_thread::Wake;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{NodeId, Tag, ui};
 
-use self::{find::MarkdownFind, input::Did, nodes::KitViews, overlay::Overlay};
-use crate::{EditorHost, EditorMut};
+use self::{nodes::KitViews, overlay::Overlay};
+use crate::host::{EditorAction, EditorPolicy, EditorSource, with_state};
 
 /// Where the rendered and source views line up across the ⌘E toggle.
 ///
@@ -106,10 +107,143 @@ pub struct Anchor {
 	pub y:      f32,
 }
 
+/// State stored on `div.mde` (`MarkdownEditor` + its [`EditorSource`]).
+pub(crate) struct MarkdownNode {
+	pub(crate) view:   MarkdownEditor,
+	pub(crate) source: EditorSource,
+}
+
+/// Handle to a mounted [`MarkdownEditor`] stored on its `div.mde` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MarkdownHandle {
+	root: NodeId,
+}
+
+impl MarkdownHandle {
+	/// Mounts a [`MarkdownEditor`] into `parent` and returns its handle.
+	pub fn mount(
+		doc: &mut stencil_ui::Document,
+		parent: NodeId,
+		source: EditorSource,
+		waker: Wake,
+	) -> Self {
+		MarkdownEditor::mount(doc, parent, source, waker)
+	}
+
+	/// Constructs a handle from an existing `div.mde` root node.
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `div.mde` root node.
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Replaces the document source paired with this mounted view.
+	pub fn set_source(self, doc: &mut stencil_ui::Document, source: EditorSource) {
+		let _ = with_state::<MarkdownNode, _>(doc, self.root, |_, node| {
+			node.source = source;
+		});
+	}
+
+	/// Borrows the [`MarkdownEditor`] stored on `self.root`.
+	pub fn view<'a>(self, doc: &'a stencil_ui::Document) -> Option<&'a MarkdownEditor> {
+		doc.state::<MarkdownNode>(self.root).map(|node| &node.view)
+	}
+
+	/// Runs `f` with the [`stencil_ui::Document`] and [`MarkdownEditor`].
+	pub fn with_view<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut MarkdownEditor) -> R,
+	) -> Option<R> {
+		with_state::<MarkdownNode, _>(doc, self.root, |doc, node| f(doc, &mut node.view))
+	}
+
+	/// Runs `f` with the [`stencil_ui::Document`], [`MarkdownEditor`], and its
+	/// [`EditorSource`]'s document.
+	pub fn with<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut MarkdownEditor, Option<&mut Document>) -> R,
+	) -> Option<R> {
+		let mut f = Some(f);
+		let mut out = None;
+		let _ = with_state::<MarkdownNode, _>(doc, self.root, |doc, node| {
+			let _ = node.source.with_doc(&mut |data| {
+				if let Some(f) = f.take() {
+					out = Some(f(doc, &mut node.view, data));
+				}
+			});
+		});
+		out
+	}
+
+	/// Runs `f` with `data` already borrowed by the caller.
+	pub fn with_data<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		data: Option<&mut Document>,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut MarkdownEditor, Option<&mut Document>) -> R,
+	) -> Option<R> {
+		with_state::<MarkdownNode, _>(doc, self.root, |doc, node| f(doc, &mut node.view, data))
+	}
+
+	/// Per-frame tick, emitting any resulting editor actions after releasing the
+	/// state borrow.
+	pub fn tick(self, doc: &mut stencil_ui::Document, now: f64) -> bool {
+		let mut out = Vec::new();
+		let more = self
+			.with(doc, |doc, ed, data| data.is_some_and(|d| ed.tick(doc, d, now, &mut out)))
+			.unwrap_or(false);
+		input::report(doc, self.root, out);
+		more
+	}
+
+	/// Post-layout pass (`MarkdownEditor::fit`).
+	pub fn fit(self, doc: &mut stencil_ui::Document) {
+		let _ = self.with(doc, |doc, ed, data| {
+			if let Some(d) = data {
+				ed.fit(doc, d);
+			}
+		});
+	}
+
+	/// Focuses the editor.
+	pub fn focus(self, doc: &mut stencil_ui::Document) {
+		let _ = self.with_view(doc, |doc, ed| ed.focus(doc));
+	}
+
+	/// The find bar's host element.
+	pub fn find_host(self, doc: &stencil_ui::Document) -> Option<NodeId> {
+		self.view(doc).map(MarkdownEditor::find_host)
+	}
+
+	/// The touch key strip, if mounted.
+	pub fn keys(self, doc: &stencil_ui::Document) -> Option<NodeId> {
+		self.view(doc).and_then(MarkdownEditor::keys)
+	}
+
+	/// Frees uploaded images and tears down auxiliary nodes.
+	pub fn release(self, doc: &mut stencil_ui::Document) {
+		let _ = self.with_view(doc, |doc, ed| ed.release(doc));
+	}
+}
+
+/// Marker stored on `div.ed-findhost` pointing back to its `div.mde` root.
+#[derive(Clone, Copy)]
+struct FindRoot(NodeId);
+
+fn on_find_action(ui: &mut stencil_ui::Document, find_host: NodeId, action: &FindAction) -> bool {
+	let Some(&FindRoot(root)) = ui.state::<FindRoot>(find_host) else {
+		return false;
+	};
+	find::on_action(ui, root, action)
+}
+
 /// The rendered Markdown editor of one file block (see the module docs).
 pub struct MarkdownEditor {
-	/// The host's block id.
-	id:          u64,
 	/// `div.mde`, the scroller.
 	root:        NodeId,
 	/// `div.mde-col`, the column.
@@ -140,8 +274,10 @@ pub struct MarkdownEditor {
 	travel_head: Option<usize>,
 	/// The marked text of an IME composition (`span.mde-preedit`).
 	preedit_el:  Option<NodeId>,
-	/// The scroller's size, as last laid out while shown ([`resized`]).
+	/// The scroller's size, as last laid out while shown.
 	size:        Size,
+	/// Tree position and desired viewport y (None centers the caret).
+	placement:   Option<(usize, Option<f32>)>,
 	/// The overlay needs recomputing at the next [`Self::fit`].
 	dirty:       bool,
 	/// New git hunks landed: the change marks are laid out anew at the
@@ -182,80 +318,73 @@ pub struct MarkdownEditor {
 	folded:      Option<Node>,
 	/// The blocks [`wraps::apply`] last aligned or folded.
 	wrapped:     Vec<NodeId>,
-	/// What a [`Self::tick`] did, already in the document, for the host:
-	/// [`input::report`] tells it before anything done after.
-	parked:      Vec<Did>,
 }
 
-/// Kit's hooks for block `id`: figures' Open shows the diagram large on
-/// hosts that do.
-fn hooks<A: EditorHost>(id: u64) -> Hooks<A> {
+/// Kit's hooks for `root`: figures' Open shows the diagram large on
+/// hosts whose policy allows it.
+fn hooks(ui: &stencil_ui::Document, root: NodeId) -> Hooks {
+	let views_diagrams = ui
+		.context::<EditorPolicy>(root)
+		.is_some_and(|p| p.views_diagrams);
 	Hooks {
-		on_open: A::VIEWS_DIAGRAMS.then(|| {
-			Rc::new(move |app: &mut A, _: usize, source: &str, _: NodeId| app.view_diagram(id, source))
-				as stencil_markdown_view::OnOpen<A>
+		on_open: views_diagrams.then(|| {
+			Rc::new(move |ui: &mut stencil_ui::Document, _: usize, source: &str, _: NodeId| {
+				ui.emit(root, EditorAction::ViewDiagram(source.to_owned()));
+			}) as stencil_markdown_view::OnOpen
 		}),
-		on_details: Some(Rc::new(move |app: &mut A, details: NodeId, open: bool| {
-			let _ = input::with(app, id, |ed, ui, _| ed.details_toggled(ui, details, open));
-		})),
+		on_details: Some(Rc::new(
+			move |ui: &mut stencil_ui::Document, details: NodeId, open: bool| {
+				let _ = MarkdownHandle::from_root(root).with_view(ui, |ui, ed| {
+					ed.details_toggled(ui, details, open);
+				});
+			},
+		)),
 		..Hooks::default()
 	}
 }
 
-/// Block `id`'s scroller laid out at `size` (its size observer, registered
-/// by [`MarkdownEditor::mount`]). While the view shows (Rendered mode) a new
-/// size dirties the overlay; observers run before the host's `Doc::fit`, so
-/// [`MarkdownEditor::fit`] lays it out anew in the same frame. In another
-/// mode the scroller is `display: none` and keeps its last box, so the
-/// first layout back is told only when the size moved meanwhile. During the
-/// `PiP` morph the size is recorded too and `fit` applies it once the morph
-/// lands (the tick keeps the overlay dirty until then).
-fn resized<A: EditorHost>(app: &mut A, id: u64, size: stencil_ui::gfx::Size) {
-	let Some(EditorMut { view, .. }) = app.editor(id) else {
-		return;
-	};
-	if view.mode() != Mode::Rendered {
-		return;
-	}
-	let Some(md) = view.markdown_mut() else {
-		return;
-	};
-	if size != md.size {
-		md.size = size;
-		md.dirty = true;
-	}
-}
-
 impl MarkdownEditor {
-	/// Mounts the editor of block `id` into `parent`; `waker` wakes the
-	/// window when an image decode or a highlight lands. It shows nothing
+	/// Mounts a [`MarkdownEditor`] into `parent` with `source`; `waker` wakes
+	/// the window when an image decode or a highlight lands. It shows nothing
 	/// until [`Self::show`] and is read-only until [`Self::set_editable`].
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: Wake) -> Self {
-		let r = ui!(ui, parent =>
+	pub fn mount(
+		ui: &mut stencil_ui::Document,
+		parent: NodeId,
+		source: EditorSource,
+		waker: Wake,
+	) -> MarkdownHandle {
+		let root = ui.create(Tag::Div);
+		ui.append(parent, root);
+		let mut col = NodeId::default();
+		ui!(patch ui, root =>
 			<div class="mde" aria-label={stencil_i18n::tr!("markdown_editor.document")} spellcheck="false">
-				<div ref=col class="mde-col"/>
+				<div ref={&mut col} class="mde-col"/>
 			</div>
 		);
-		let mut kit = KitViews::new(waker, &mut ui.fonts);
-		let mut editor = Editor::mount(ui, r.col, "", &mut kit.views(&hooks::<A>(id)));
+		let mut kit = KitViews::new(root, waker, &mut ui.fonts);
+		let hooks = hooks(ui, root);
+		let mut editor = Editor::mount(ui, col, "", &mut kit.views(&hooks));
 		editor.set_triggers(vec![stencil_markdown::edit::Trigger {
 			id:    "slash".into(),
 			text:  "/".into(),
 			start: stencil_markdown::edit::TriggerStart::SpaceStart,
 		}]);
 		editor.set_editable(ui, false);
-		let over = ui!(ui, r.col => <div class="mde-over" aria-hidden="true"/>).root;
+		let over = ui.create(Tag::Div);
+		ui.append(col, over);
+		ui!(patch ui, over => <div class="mde-over" aria-hidden="true"/>);
 		let overlay = Rc::new(RefCell::new(Overlay::default()));
 		ui.set_painted(over, overlay::OverlayPainted(Rc::clone(&overlay)));
-		input::wire(ui, r.root, editor.root(), id);
-		let find_host = ui!(ui, parent => <div class="ed-findhost"/>).root;
-		let find =
-			FindBar::mount(ui, find_host, id, MarkdownFind, stencil_code::find::FindSkin::EDITOR);
-		ui.observe_size(r.root, move |app: &mut A, _, size| resized(app, id, size));
-		Self {
-			id,
-			root: r.root,
-			col: r.col,
+		input::wire(ui, root, editor.root());
+		let find_host = ui.create(Tag::Div);
+		ui.append(parent, find_host);
+		ui!(patch ui, find_host => <div class="ed-findhost"/>);
+		let find = FindBar::mount(ui, find_host, stencil_code::find::FindSkin::EDITOR, false);
+		ui.set_state(find_host, FindRoot(root));
+		ui.receive_action::<FindAction>(find_host, on_find_action);
+		let view = Self {
+			root,
+			col,
 			over,
 			overlay,
 			editor,
@@ -268,6 +397,7 @@ impl MarkdownEditor {
 			travel_head: None,
 			preedit_el: None,
 			size: Size::new(0.0, 0.0),
+			placement: None,
 			dirty: true,
 			marks_due: false,
 			fade: None,
@@ -285,8 +415,9 @@ impl MarkdownEditor {
 			keys: None,
 			folded: None,
 			wrapped: Vec::new(),
-			parked: Vec::new(),
-		}
+		};
+		ui.set_state(root, MarkdownNode { view, source });
+		MarkdownHandle::from_root(root)
 	}
 
 	/// Whether a finger drives the view (a phone's shell): mounts the key
@@ -294,7 +425,7 @@ impl MarkdownEditor {
 	/// keyboard is in the text, [`Self::keys`]), whose ⇥ and ⇤ nest and lift
 	/// list items (the next and previous table cell) as Tab and ⇧Tab do.
 	/// Its keys keep the keyboard up.
-	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		if on == self.keys.is_some() {
 			return;
 		}
@@ -305,26 +436,32 @@ impl MarkdownEditor {
 		let Some(parent) = ui.parent(self.root) else {
 			return;
 		};
-		let id = self.id;
-		let r = ui!(ui, parent =>
-			<div class="ed-keys mde-keys" role="toolbar" aria-label={stencil_i18n::tr!("markdown_editor.markdown_keys")} hidden
-				on:pointerdown={|_app: &mut A, ev| {
-					// The keyboard stays up.
-					ev.keep_focus();
-					ev.stop();
-				}}/>
+		let root = self.root;
+		let keys = ui.create(Tag::Div);
+		ui.append(parent, keys);
+		ui!(patch ui, keys =>
+			<div class="ed-keys mde-keys" role="toolbar" aria-label={stencil_i18n::tr!("markdown_editor.markdown_keys")} hidden/>
 		);
+		ui.on_event(keys, stencil_ui::EventKind::PointerDown, |_, ev| {
+			// The keyboard stays up.
+			ev.keep_focus();
+			ev.stop();
+		});
 		// Tab and ⇧Tab are missing from the phone's keyboard.
 		for (out, label, name) in [
 			(false, "⇥", stencil_i18n::tr!("markdown_editor.indent")),
 			(true, "⇤", stencil_i18n::tr!("markdown_editor.outdent")),
 		] {
-			ui!(ui, r.root =>
-				<button class="ed-key tp-press tp-btn" aria-label={name}
-					on:click={move |app: &mut A, _| input::indent(app, id, out)}>{label}</button>
+			let btn = ui.create(Tag::Button);
+			ui.append(keys, btn);
+			ui!(patch ui, btn =>
+				<button class="ed-key tp-press tp-btn" aria-label={name}>{label}</button>
 			);
+			ui.on_event(btn, stencil_ui::EventKind::Click, move |ui, _| {
+				input::indent(ui, root, out);
+			});
 		}
-		self.keys = Some(r.root);
+		self.keys = Some(keys);
 	}
 
 	/// The key strip ([`Self::set_touch`]): the host shows it while the
@@ -385,14 +522,13 @@ impl MarkdownEditor {
 
 	/// Allows or refuses edits (read-only documents): a read-only editor
 	/// still moves its selection and copies; the caret shows while editable.
-	pub fn set_editable<A: EditorHost>(&mut self, ui: &mut Ui<A>, editable: bool) {
+	pub fn set_editable(&mut self, ui: &mut stencil_ui::Document, editable: bool) {
 		if self.editor.editable() == editable {
 			return;
 		}
 		if !editable {
-			self
-				.editor
-				.close_math(ui, &mut self.kit.views(&hooks::<A>(self.id)));
+			let hooks = hooks(ui, self.root);
+			self.editor.close_math(ui, &mut self.kit.views(&hooks));
 		}
 		self.editor.set_editable(ui, editable);
 		ui.toggle_class(self.root, "editable", editable);
@@ -401,7 +537,7 @@ impl MarkdownEditor {
 
 	/// Sets the host's caret style: the caret's shape, blink, glide and the
 	/// trails and pulses it leaves (focused).
-	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
+	pub fn set_cursor(&mut self, ui: &mut stencil_ui::Document, style: CursorStyle) {
 		if style == self.cursor {
 			return;
 		}
@@ -416,21 +552,21 @@ impl MarkdownEditor {
 	}
 
 	/// Turns input methods (IME) on or off ([`stencil_ui::Document::set_ime`]).
-	pub fn set_ime<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_ime(&self, ui: &mut stencil_ui::Document, on: bool) {
 		ui.set_ime(self.editor.root(), on);
 	}
 
 	/// Shows `doc`: replays its changes since the version last shown into
 	/// the editor (which re-reads only the blocks they touched).
-	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn show(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		self.sync(ui, doc, None);
 	}
 
 	/// Catches the editor up with `doc`; `selection` (offsets in the new
 	/// text, an undo's) replaces the mapped selection.
-	fn sync<A: EditorHost>(
+	fn sync(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		selection: Option<(usize, usize)>,
 	) {
@@ -438,6 +574,7 @@ impl MarkdownEditor {
 			return;
 		}
 		let _span = tracing::trace_span!("md_show", version = doc.version).entered();
+		self.placement = None;
 		let edits = match self.version.map(|v| doc.since(v)) {
 			Some(Since::Current) => Some(Vec::new()),
 			Some(Since::Changes(changes)) => outside_edits(changes.map(|(_, c)| c)),
@@ -456,7 +593,7 @@ impl MarkdownEditor {
 			let keep = (a.min(src.len()), h.min(src.len()));
 			(vec![(0..self.editor.text().len(), src.len())], selection.or(Some(keep)))
 		};
-		let hooks = hooks::<A>(self.id);
+		let hooks = hooks(ui, self.root);
 		self
 			.editor
 			.read_text(ui, &edits, &src, selection, &mut self.kit.views(&hooks));
@@ -468,13 +605,14 @@ impl MarkdownEditor {
 	/// parsed tree, and `doc`'s text is not parsed here. An editor already
 	/// showing, or a `parsed` that is not of `doc`'s text as it stands, is
 	/// shown the usual way.
-	pub fn show_parsed<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, parsed: Parsed) {
+	pub fn show_parsed(&mut self, ui: &mut stencil_ui::Document, doc: &Document, parsed: Parsed) {
 		if self.version.is_some() || doc.text.text(0..doc.text.len()) != parsed.text() {
 			self.show(ui, doc);
 			return;
 		}
 		let _span = tracing::trace_span!("md_show", version = doc.version).entered();
-		let hooks = hooks::<A>(self.id);
+		self.placement = None;
+		let hooks = hooks(ui, self.root);
 		// A fresh view's caret starts at the top.
 		self
 			.editor
@@ -483,7 +621,7 @@ impl MarkdownEditor {
 	}
 
 	/// The editor's tree is `doc`'s text as it stands: what follows a read.
-	fn caught_up<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn caught_up(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		self.version = Some(doc.version);
 		self.find.edited();
 		self.settle(ui);
@@ -495,7 +633,7 @@ impl MarkdownEditor {
 	/// by the host, an outside change read): selection changes are dropped
 	/// (the host reads the selection when told), the slash trigger's go to
 	/// the palette, which follows the trigger's range or closes with it.
-	fn settle<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn settle(&mut self, ui: &mut stencil_ui::Document) {
 		for ev in self.editor.take_events() {
 			debug_assert!(!matches!(ev, EditorEvent::Changed(_)), "a text change went unapplied");
 			if matches!(ev, EditorEvent::Trigger { .. } | EditorEvent::TriggerExit { .. }) {
@@ -506,7 +644,7 @@ impl MarkdownEditor {
 
 	/// Takes the events the editor queued: text changes go to `doc` (and
 	/// the host, through `out`), the rest to the chrome and the host.
-	fn drain<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, out: &mut Vec<Did>) {
+	fn drain(&mut self, ui: &mut stencil_ui::Document, doc: &mut Document, out: &mut Vec<Did>) {
 		let events = self.editor.take_events();
 		if events.is_empty() {
 			return;
@@ -547,9 +685,9 @@ impl MarkdownEditor {
 	/// Applies one of the editor's changes to `doc`: its history records it
 	/// (a forced group break first when the change asks for one). The
 	/// transaction applied, for the host.
-	fn commit<A: 'static>(
+	fn commit(
 		&mut self,
-		ui: &Ui<A>,
+		ui: &stencil_ui::Document,
 		doc: &mut Document,
 		change: &Output,
 	) -> Option<Transaction> {
@@ -596,7 +734,7 @@ impl MarkdownEditor {
 
 	/// Undo (`redo` false) or redo: the document's history; the editor
 	/// reads the change back with the selection it restores.
-	fn history<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, redo: bool) -> Did {
+	fn history(&mut self, ui: &mut stencil_ui::Document, doc: &mut Document, redo: bool) -> Did {
 		if !self.editor.editable() || doc.read_only() {
 			return Did::Refused;
 		}
@@ -612,40 +750,32 @@ impl MarkdownEditor {
 
 	/// Moves the caret (a collapsed selection) to `offset` and centers it
 	/// in the viewport (⌃G, a find match, a git change).
-	pub fn goto<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, offset: usize) {
+	pub fn goto(&mut self, ui: &mut stencil_ui::Document, doc: &Document, offset: usize) {
 		self.show(ui, doc);
 		let at = offset.min(self.editor.text().len());
 		self.select(ui, at, at);
-		let head = self.editor.state().selection.head();
-		let h = self
-			.editor
-			.coords_at_pos(ui, head, 1)
-			.map_or_default(|r| r.h);
-		let view = self.viewport(ui);
-		self.place(ui, head, (view.h - h) / 2.0);
-		overlay::update(self, ui);
+		self.placement = Some((self.editor.state().selection.head(), None));
 		self.epoch = ui.now;
 		self.note_summary(doc);
 	}
 
 	/// Selects `anchor..head` (source offsets), scrolling the head into
 	/// view.
-	fn select<A: EditorHost>(&mut self, ui: &mut Ui<A>, anchor: usize, head: usize) {
-		let hooks = hooks::<A>(self.id);
+	fn select(&mut self, ui: &mut stencil_ui::Document, anchor: usize, head: usize) {
+		let hooks = hooks(ui, self.root);
 		self
 			.editor
 			.select_offsets(ui, anchor, head, &mut self.kit.views(&hooks));
 		self.settle(ui);
 		self.dirty = true;
-		overlay::update(self, ui);
 	}
 
 	/// Scrolls to the heading link fragment `slug` names (a `#slug` link,
 	/// as GitHub anchors headings: [`anchor`]) and puts the caret there;
 	/// false when the document has none.
-	pub fn goto_anchor<A: EditorHost>(
+	pub fn goto_anchor(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		slug: &str,
 	) -> bool {
@@ -667,8 +797,7 @@ impl MarkdownEditor {
 		};
 		let at = self.editor.offset_of(pos);
 		self.select(ui, at, at);
-		self.place(ui, pos, 16.0);
-		overlay::update(self, ui);
+		self.placement = Some((pos, Some(16.0)));
 		self.epoch = ui.now;
 		self.note_summary(doc);
 		true
@@ -677,7 +806,7 @@ impl MarkdownEditor {
 	/// The user toggled README `<details>` element `details` (drawn by an
 	/// HTML block's view) to `open`: it stays so when drawn again, and the
 	/// blocks it folds follow at the next tick ([`wraps`]).
-	fn details_toggled<A: 'static>(&mut self, ui: &Ui<A>, details: NodeId, open: bool) {
+	fn details_toggled(&mut self, ui: &stencil_ui::Document, details: NodeId, open: bool) {
 		let view = self.editor.view();
 		let Some(pos) = view.node_from_dom(ui, details) else {
 			return;
@@ -700,14 +829,14 @@ impl MarkdownEditor {
 	/// [`stencil_ui::MARKDOWN_FLAVOR`]) over plain text: the editor has
 	/// focus and the selection is not inside code, where text pastes as
 	/// it is.
-	pub fn takes_markdown<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn takes_markdown(&self, ui: &stencil_ui::Document) -> bool {
 		let state = self.editor.state();
 		ui.focused() == Some(self.editor.root())
 			&& !state.selection.rfrom(&state.doc).parent().kind().is_code()
 	}
 
 	/// Gives the editor keyboard focus.
-	pub fn focus<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn focus(&mut self, ui: &mut stencil_ui::Document) {
 		if ui.focused() != Some(self.editor.root()) {
 			ui.focus(self.editor.root());
 		}
@@ -724,7 +853,7 @@ impl MarkdownEditor {
 	}
 
 	/// Places a selection taken over from the other mode.
-	fn place_taken<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn place_taken(&mut self, ui: &mut stencil_ui::Document) {
 		if let Some(sel) = self.taken.take() {
 			let len = self.editor.text().len();
 			self.select(ui, sel.anchor.min(len), sel.head.min(len));
@@ -732,14 +861,13 @@ impl MarkdownEditor {
 	}
 
 	/// The scroller's viewport (viewport px).
-	fn viewport<A: 'static>(&self, ui: &Ui<A>) -> stencil_ui::gfx::Rect {
-		ui.rect_now(self.root)
+	fn viewport(&self, ui: &stencil_ui::Document) -> stencil_ui::gfx::Rect {
+		ui.rect_now(self.root).raw()
 	}
 
 	/// Where the view stands for the mode toggle (⌘E): the caret when it is
 	/// on screen, else the top visible block.
-	pub fn anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> Anchor {
-		ui.flush();
+	pub fn anchor(&mut self, ui: &mut stencil_ui::Document) -> Anchor {
 		let view = self.viewport(ui);
 		let head = self.editor.state().selection.head();
 		if let Some(rect) = self.editor.coords_at_pos(ui, head, 1)
@@ -754,10 +882,9 @@ impl MarkdownEditor {
 
 	/// The start of the textblock at the viewport's top (source offset) and
 	/// its distance below the viewport's top.
-	fn top_block<A: 'static>(&self, ui: &mut Ui<A>) -> (usize, f32) {
-		ui.flush();
+	fn top_block(&self, ui: &mut stencil_ui::Document) -> (usize, f32) {
 		let view = self.viewport(ui);
-		let left = ui.rect_now(self.editor.root()).x + 1.0;
+		let left = ui.rect_now(self.editor.root()).raw().x + 1.0;
 		let doc = &self.editor.state().doc;
 		let Some(at) = self.editor.view().pos_at_coords(ui, left, view.y + 1.0) else {
 			return (0, 0.0);
@@ -780,7 +907,7 @@ impl MarkdownEditor {
 	/// toggle's 150 ms cross-fade. A
 	/// selection taken over is placed; without a range selection the caret
 	/// goes to the anchor.
-	pub fn set_anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
+	pub fn set_anchor(&mut self, ui: &mut stencil_ui::Document, doc: &Document, anchor: Anchor) {
 		self.show(ui, doc);
 		self.place_taken(ui);
 		let at = anchor.offset.min(self.editor.text().len());
@@ -788,35 +915,44 @@ impl MarkdownEditor {
 			self.select(ui, at, at);
 		}
 		let pos = self.editor.pos_of(at);
-		self.place(ui, pos, anchor.y);
+		self.placement = Some((pos, Some(anchor.y)));
 		ui.remove_class(self.root, "mde-enter");
 		ui.add_class(self.root, "mde-enter");
 		self.fade = Some(ui.now);
-		overlay::update(self, ui);
+		self.dirty = true;
 		self.note_summary(doc);
 	}
 
-	/// Scrolls so position `pos` sits `y` below the viewport's top: the
-	/// sections it passes lay out on the way (`content-visibility`), so it
-	/// measures again until it stands.
-	fn place<A: 'static>(&self, ui: &mut Ui<A>, pos: usize, y: f32) {
+	/// Crossing a deferred section can change its height: scrolls, lays
+	/// out and measures again until the position stands where asked, now,
+	/// so a scroll the user makes after it is theirs. Stops at either edge;
+	/// still moving after a few rounds, it tries again next frame.
+	fn place(&mut self, ui: &mut stencil_ui::Document) {
+		let Some((pos, y)) = self.placement.take() else {
+			return;
+		};
 		for _ in 0..4 {
-			ui.flush();
-			let Some(rect) = self.editor.coords_at_pos(ui, pos, 1) else {
-				let doc = self.editor.state().doc.clone();
-				view_input::reveal(self.editor.view(), ui, &doc, pos);
-				continue;
-			};
-			let dy = rect.y - self.viewport(ui).y - y;
-			if dy.abs() < 0.25 {
+			// Measured on the layout the last scroll produced.
+			self.editor.view().flush(ui);
+			let scroll = ui.node(self.root).scroll;
+			if let Some(rect) = self.editor.coords_at_pos(ui, pos, 1) {
+				let view = self.viewport(ui);
+				let dy = rect.y - view.y - y.unwrap_or((view.h - rect.h) / 2.0);
+				if dy.abs() < 0.25 {
+					return;
+				}
+				ui.set_scroll(self.root, scroll.x, (scroll.y + dy).max(0.0));
+			} else {
+				let doc = &self.editor.state().doc;
+				view_input::reveal(self.editor.view(), ui, doc, pos);
+			}
+			if ui.node(self.root).scroll == scroll {
 				return;
 			}
-			let (sx, sy) = {
-				let s = ui.node(self.root).scroll;
-				(s.x, s.y)
-			};
-			ui.set_scroll(self.root, sx, (sy + dy).max(0.0));
 		}
+		self.placement = Some((pos, y));
+		self.dirty = true;
+		ui.wake_at(ui.now);
 	}
 
 	/// The status summary: the block the caret is in and its position
@@ -861,12 +997,12 @@ impl MarkdownEditor {
 		}
 	}
 
-	/// The host's answer to [`EditorHost::asset`]: the bytes of image
+	/// The host's answer to [`EditorAction::Asset`]: the bytes of image
 	/// `path` (as written in the document), or why there are none. Decoding
 	/// runs off the UI thread; the image shows once ready ([`Self::tick`]).
-	pub fn asset<A: EditorHost>(
+	pub fn asset(
 		&mut self,
-		_ui: &mut Ui<A>,
+		_ui: &mut stencil_ui::Document,
 		path: &str,
 		bytes: Result<Arc<[u8]>, String>,
 	) {
@@ -875,17 +1011,17 @@ impl MarkdownEditor {
 
 	/// Inserts an image of `path` (relative to the document) at the
 	/// selection: the host's answer to a pasted or picked image
-	/// ([`EditorHost::paste_image`], [`EditorHost::pick_image`]). The
+	/// ([`EditorPolicy::paste_image`], [`EditorPolicy::pick_image`]). The
 	/// transactions applied to `doc`, in order, for the host to forward.
-	pub fn insert_image<A: EditorHost>(
+	pub fn insert_image(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		path: &str,
 	) -> Vec<Transaction> {
 		self.show(ui, doc);
 		let image = Image { src: path.to_owned(), alt: String::new(), title: None, tag: None };
-		let hooks = hooks::<A>(self.id);
+		let hooks = hooks(ui, self.root);
 		if self
 			.editor
 			.run(ui, blocks::set_image(image), &mut self.kit.views(&hooks))
@@ -895,7 +1031,7 @@ impl MarkdownEditor {
 		}
 		let mut out = Vec::new();
 		self.drain(ui, doc, &mut out);
-		overlay::update(self, ui);
+		self.dirty = true;
 		// Every change is in `doc` already: the host hears of each.
 		out.into_iter()
 			.filter_map(|d| match d {
@@ -907,7 +1043,7 @@ impl MarkdownEditor {
 
 	/// Frees the uploaded images (the host calls it before dropping the
 	/// view).
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, ui: &mut stencil_ui::Document) {
 		self.kit.release(ui);
 		if let Some(keys) = self.keys.take() {
 			ui.remove(keys);
@@ -917,14 +1053,9 @@ impl MarkdownEditor {
 	/// Sets the stored versions the margin's change marks compare against
 	/// (see [`stencil_code::CodeView::set_git_bases`]); `None` removes the
 	/// marks.
-	pub fn set_git_bases<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		doc: &Document,
-		bases: Option<stencil_code::git::Bases>,
-	) {
+	pub fn set_git_bases(&mut self, bases: Option<stencil_code::git::Bases>) {
 		self.git.set_bases(bases);
-		overlay::update_marks(self, ui, &doc.text);
+		self.marks_due = true;
 	}
 
 	/// The git changes (baseline, hunks).
@@ -934,9 +1065,9 @@ impl MarkdownEditor {
 
 	/// Moves the caret to the next git change's first line (`back`: the
 	/// previous one's), wrapping; false without changes.
-	pub fn step_change<A: EditorHost>(
+	pub fn step_change(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		back: bool,
 	) -> bool {
@@ -955,7 +1086,13 @@ impl MarkdownEditor {
 	/// decoded images, highlights and git hunks, keeps a drag's autoscroll
 	/// going and blinks the caret. The overlay follows once the frame is
 	/// laid out ([`Self::fit`]). Returns whether more frames are needed.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, now: f64) -> bool {
+	pub(crate) fn tick(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &mut Document,
+		now: f64,
+		outbox: &mut Vec<Did>,
+	) -> bool {
 		let _span = tracing::trace_span!("md_tick").entered();
 		let mut more = false;
 		if let Some(t) = self.fade
@@ -983,16 +1120,10 @@ impl MarkdownEditor {
 		if self.find.tick(ui, now) {
 			self.dirty = true;
 		}
-		let hooks = hooks::<A>(self.id);
+		let hooks = hooks(ui, self.root);
 		more |= self.kit.tick(ui, self.editor.view_mut(), &hooks);
-		let requests = self.kit.take_requests();
-		if !requests.is_empty() {
-			let id = self.id;
-			ui.after(0.0, move |app: &mut A| {
-				for path in requests {
-					app.asset(id, &path);
-				}
-			});
+		for path in self.kit.take_requests() {
+			outbox.push(Did::Asset(path));
 		}
 		if self.editor.dragging()
 			&& let Some(at) = self.drag_at
@@ -1002,25 +1133,12 @@ impl MarkdownEditor {
 				.pointer_move(ui, at.x, at.y, &mut self.kit.views(&hooks));
 			more = true;
 		}
-		let mut dids = Vec::new();
-		self.drain(ui, doc, &mut dids);
+		self.drain(ui, doc, outbox);
 		let shown = &self.editor.state().doc;
 		if self.kit.take_folds() || !self.folded.as_ref().is_some_and(|d| d.ptr_eq(shown)) {
 			let shown = shown.clone();
 			wraps::apply(ui, self.editor.view(), &shown, &mut self.wrapped);
 			self.folded = Some(shown);
-		}
-		dids.retain(|d| !matches!(d, Did::Nothing));
-		// The host has no part in a tick: its changes wait for the next
-		// report, which tells them first (a press handled before the timer
-		// reported a later change first, and the file's replica took it
-		// against a text it did not have).
-		if !dids.is_empty() {
-			if self.parked.is_empty() {
-				let id = self.id;
-				ui.after(0.0, move |app: &mut A| input::report(app, id, Vec::new()));
-			}
-			self.parked.extend(dids);
 		}
 		more |= chrome::tick(self, ui, now);
 		let pull = self.git.pull(doc, now);
@@ -1028,7 +1146,6 @@ impl MarkdownEditor {
 			ui.wake_at(at);
 		}
 		self.marks_due |= pull.landed;
-		self.schedule_a11y(ui, doc, now);
 		// A glance hides the overlay: nothing to blink.
 		if !stencil_code::within(ui, self.root, "pip-glance") {
 			overlay::blink(self, ui, now);
@@ -1041,16 +1158,21 @@ impl MarkdownEditor {
 	/// lays the caret, selection, find marks and change marks over the text
 	/// where this frame draws it, and steps the caret's glide. Measured in
 	/// [`Self::tick`], before layout, they would trail text that a resize
-	/// or an animated split reflows by a frame. A resize is not read here:
-	/// the scroller's size observer ([`resized`]) marks the overlay dirty
-	/// before this runs; what stays per frame is laying out what is due and
-	/// the glide's step.
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	/// or an animated split reflows by a frame.
+	pub fn fit(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let _span = tracing::trace_span!("md_fit").entered();
 		// The morph lays the pane out at its final size once it lands.
 		if stencil_code::within(ui, self.root, "pip-moving") {
 			return;
 		}
+		let size = ui.box_size(self.root);
+		if self.size != size {
+			self.size = size;
+			self.dirty = true;
+		}
+		self.place(ui);
+		chrome::slash::follow(self, ui);
+		self.schedule_a11y(ui, doc, ui.now);
 		if self.dirty {
 			self.dirty = false;
 			self.marks_due = false;
@@ -1071,7 +1193,7 @@ impl MarkdownEditor {
 
 	/// Publishes the accessibility window once the selection, the text,
 	/// the scroll position and the size have held for [`a11y::A11Y_MS`].
-	fn schedule_a11y<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) {
+	fn schedule_a11y(&mut self, ui: &mut stencil_ui::Document, doc: &Document, now: f64) {
 		let of = (self.editor.state().selection, doc.version, ui.node(self.root).scroll, self.size);
 		if self.a11y_of != Some(of) {
 			self.a11y_of = Some(of);
@@ -1087,9 +1209,9 @@ impl MarkdownEditor {
 
 	/// An assistive technology selected `anchor..focus` in the window
 	/// (byte offsets into its text): the editor's selection.
-	fn select_window<A: EditorHost>(
+	fn select_window(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		anchor: usize,
 		focus: usize,
@@ -1102,11 +1224,11 @@ impl MarkdownEditor {
 		let sel = TreeSelection::between(&state.doc, a, h, None);
 		let mut tr = state.tr();
 		tr.set_selection(sel);
-		let hooks = hooks::<A>(self.id);
+		let hooks = hooks(ui, self.root);
 		self.editor.dispatch(ui, tr, &mut self.kit.views(&hooks));
 		self.drain(ui, doc, out);
 		self.epoch = ui.now;
-		overlay::update(self, ui);
+		self.dirty = true;
 	}
 }
 

@@ -29,9 +29,9 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
-use stencil_term::Node;
+use stencil_term::{Node, surface::Derived};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, Tag};
 
 use crate::{
 	clock::{self, Format, Timer},
@@ -55,28 +55,33 @@ const HUES: u64 = 6;
 #[derive(Default)]
 struct Trace {
 	/// The fold holding lines, body and sources.
-	fold:    Option<NodeId>,
+	fold:      Option<NodeId>,
 	/// The head (when drawn).
-	head:    Option<NodeId>,
+	head:      Option<NodeId>,
 	/// The prose slot (children not keyed to a line).
-	prose:   Option<NodeId>,
+	prose:     Option<NodeId>,
 	/// Line id → its element, its row and its content slot.
-	lines:   HashMap<String, (NodeId, NodeId, NodeId)>,
+	lines:     HashMap<String, (NodeId, NodeId, NodeId)>,
 	/// Local open choices by line id (`""`: the head).
-	local:   HashMap<String, bool>,
+	local:     HashMap<String, bool>,
 	/// The program's `open` last drawn, by line id (`""`: the head).
-	prop:    HashMap<String, Option<bool>>,
+	prop:      HashMap<String, Option<bool>>,
 	/// Line id → (sent `age`, surface clock it arrived at): a resent equal
 	/// age keeps counting.
-	anchors: HashMap<String, (f64, u64)>,
+	anchors:   HashMap<String, (f64, u64)>,
 	/// The timer keys this trace holds in the view's table.
-	timers:  Vec<String>,
+	timers:    Vec<String>,
 	/// Children placed, by slot, in the last pass.
-	kids:    Vec<String>,
+	kids:      Vec<String>,
 	/// Whether the head folds the trace.
-	folds:   bool,
+	folds:     bool,
 	/// The variant's open default for the head.
-	open_by: bool,
+	open_by:   bool,
+	/// Props epoch last built.
+	props:     Derived<()>,
+	/// Monotonic build generation so `reconcile_children` replaces `el_`'s
+	/// parts.
+	build_seq: u64,
 }
 
 impl Trace {
@@ -92,7 +97,7 @@ impl Trace {
 }
 
 /// Creates a `tag` element with `class` under `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	ui.append(parent, e);
@@ -110,8 +115,22 @@ fn status(p: Props<'_>) -> &'static str {
 }
 
 /// Builds or patches a trace (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if pass.props {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = pass.first || {
+		let s = m.state::<Trace>();
+		if force {
+			s.props.clear();
+		}
+		if s.props.get(epoch).is_none() {
+			s.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		build(cx, node, m, pass.first);
 	}
 	place(cx, node, m);
@@ -138,7 +157,7 @@ struct Line<'a> {
 
 /// Draws everything from props (children are placed after, by [`place`]).
 #[expect(clippy::too_many_lines, reason = "one pass over the trace's parts")]
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let id = node.id().to_owned();
 	let variant = p
@@ -187,11 +206,45 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	s.folds = variant != "rail";
 	s.open_by = variant != "summary";
 	s.lines.clear();
+	s.build_seq = s.build_seq.wrapping_add(1);
+	let build_seq = s.build_seq;
 	let (folds, open_by) = (s.folds, s.open_by);
 	let head_open = !folds || s.open("", open_by);
 
 	let ui = &mut *cx.ui;
-	ui.clear_children(el_);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum TopPart {
+		Head(u64),
+		Fold(u64),
+	}
+	let has_head = !(variant == "rail" && p.text("title").is_empty());
+	let mut top_rows = Vec::with_capacity(2);
+	if has_head {
+		top_rows.push((el_, TopPart::Head(build_seq), ()));
+	}
+	top_rows.push((el_, TopPart::Fold(build_seq), ()));
+	let mut head = None;
+	let mut fold_el = None;
+	ui.reconcile_children(
+		el_,
+		top_rows,
+		|ui, parent, part, _| {
+			let node = ui.create(Tag::Div);
+			match part {
+				TopPart::Head(_) => {
+					ui.add_class(node, "sf-trace-head");
+					head = Some(node);
+				},
+				TopPart::Fold(_) => {
+					ui.add_class(node, "sf-trace-fold");
+					fold_el = Some(node);
+				},
+			}
+			ui.append(parent, node);
+			node
+		},
+		|_, _, _, _| {},
+	);
 	for v in VARIANTS {
 		ui.toggle_class(el_, v, *v == variant);
 	}
@@ -222,10 +275,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 
 	// Head.
 	let title = p.text("title");
-	let head = if variant == "rail" && title.is_empty() {
-		None
-	} else {
-		let h = el(ui, el_, Tag::Div, "sf-trace-head");
+	let head = head.map(|h| {
 		let g = el(ui, h, Tag::Span, "sf-trace-g");
 		ui.set_attr(g, "aria-hidden", "true");
 		let t = el(ui, h, Tag::Span, "sf-trace-title");
@@ -282,11 +332,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			ui.set_attr(h, "role", "button");
 			ui.set_attr(h, "aria-expanded", if head_open { "true" } else { "false" });
 		}
-		Some(h)
-	};
+		h
+	});
 
 	// Fold: lines, prose, sources.
-	let fold = el(ui, el_, Tag::Div, "sf-trace-fold");
+	let fold = fold_el.expect("fold element");
 	let inner = el(ui, fold, Tag::Div, "sf-trace-in");
 	let mut drawn: Vec<(String, NodeId, NodeId, NodeId)> = Vec::with_capacity(lines.len());
 	let mut chips_out: Vec<(NodeId, String)> = Vec::new();
@@ -410,7 +460,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 }
 
 /// `(child id, its line id when keyed to a line of `node`)`, in order.
-fn child_keys<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Vec<(String, Option<String>)> {
+fn child_keys(cx: &Cx<'_>, node: &Node) -> Vec<(String, Option<String>)> {
 	let line_ids: Vec<String> = Props(node.props())
 		.arr("lines")
 		.iter()
@@ -442,7 +492,7 @@ fn child_keys<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Vec<(String, Option<Stri
 
 /// Places the children: those keyed to a line under it, the rest in the
 /// prose slot.
-fn place<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn place(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let keys = child_keys(cx, node);
 	let s = m.state::<Trace>();
 	let slots: Vec<(String, NodeId)> = s
@@ -476,7 +526,7 @@ fn place<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Subscribes a click on `target` to flip `item` (`None`: the head).
-fn on_toggle<A: HasUi>(cx: &mut Cx<'_, A>, target: NodeId, id: &str, item: Option<String>) {
+fn on_toggle(cx: &mut Cx<'_>, target: NodeId, id: &str, item: Option<String>) {
 	let id = id.to_owned();
 	cx.on(target, EventKind::Click, move |st: &mut State, ui, ev| {
 		if ev.mods.primary || view::click_selected(ui) {
@@ -487,7 +537,7 @@ fn on_toggle<A: HasUi>(cx: &mut Cx<'_, A>, target: NodeId, id: &str, item: Optio
 }
 
 /// Flips `item` of trace `id` as a click does: at once, remembered, told.
-fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: Option<&str>) {
+fn flip(st: &mut State, ui: &mut Document, id: &str, item: Option<&str>) {
 	if !st.host.listens {
 		return;
 	}
@@ -526,7 +576,7 @@ fn flip<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: Option<&str>
 
 /// Fills glyph holder `g`: the status's own glyph (running ring, error
 /// cross), else `icon`, else a check or a hollow dot.
-fn status_glyph<A: 'static>(ui: &mut Ui<A>, g: NodeId, status: &str, icon: Option<Icon>) {
+fn status_glyph(ui: &mut Document, g: NodeId, status: &str, icon: Option<Icon>) {
 	match (status, icon) {
 		("running", None) => {
 			el(ui, g, Tag::I, "sf-trace-spin");
@@ -549,8 +599,8 @@ fn status_glyph<A: 'static>(ui: &mut Ui<A>, g: NodeId, status: &str, icon: Optio
 
 /// Appends a row of source chips for `list` under `parent` (`label`: led by
 /// "Sources"); returns the chips that link somewhere and their `href`.
-fn sources<A: 'static>(
-	ui: &mut Ui<A>,
+fn sources(
+	ui: &mut Document,
 	parent: NodeId,
 	list: &[Value],
 	label: bool,

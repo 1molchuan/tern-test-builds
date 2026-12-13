@@ -40,13 +40,12 @@
 //! `repeating-linear-gradient` background sized `--d × 14px` (`tree.css`), so
 //! a row's depth is its only per-row guide state.
 
-use std::{
-	hash::{Hash, Hasher},
-	rc::Rc,
-};
+use std::hash::{Hash, Hasher};
 
 use stencil_icons::{AnyIcon, IconSet};
-use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, ScrollBlock, Tag, Ui};
+use stencil_ui::{
+	Document, EventKind, Handle, Key, NodeId, RetainedComponent, ScrollBlock, Sheet, Tag, sheet,
+};
 
 use super::{Selection, TypeAhead};
 
@@ -95,14 +94,14 @@ pub struct TreeDriver<'a, K> {
 
 impl<K: Eq + Hash + Clone> TreeDriver<'_, K> {
 	/// Returns the number of rows in the scroller's viewport.
-	pub fn page<A>(&self, ui: &Ui<A>) -> usize {
+	pub fn page(&self, ui: &Document) -> usize {
 		((ui.client_size(self.scroller).h / self.stride).floor() as usize).max(1)
 	}
 
 	/// Applies an action to selection, focus, disclosure ARIA and reveal.
-	pub fn apply<A: 'static>(
+	pub fn apply(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		selection: &mut Selection<K>,
 		action: TreeNavAction,
 	) -> TreeNavAction {
@@ -173,9 +172,9 @@ impl<K: Eq + Hash + Clone> TreeDriver<'_, K> {
 	}
 
 	/// Updates one mounted row's selection, disclosure and focus attributes.
-	fn sync_row<A: 'static>(
+	fn sync_row(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		selection: &Selection<K>,
 		i: usize,
 		node: NodeId,
@@ -209,7 +208,7 @@ impl<K: Eq + Hash + Clone> TreeDriver<'_, K> {
 	}
 
 	/// Finds the mounted node for a visible row.
-	fn node<A>(&self, ui: &Ui<A>, at: usize) -> Option<NodeId> {
+	fn node(&self, ui: &Document, at: usize) -> Option<NodeId> {
 		match self.nodes {
 			TreeNodes::Roving(nodes) | TreeNodes::Active(nodes) => nodes.get(at).copied(),
 			TreeNodes::Virtual(container) => ui.item_element(container, at),
@@ -253,7 +252,7 @@ pub struct DisclosureRow {
 
 impl DisclosureRow {
 	/// Creates a detached treeitem, with its slots and accessible roles.
-	pub fn new<A: 'static>(ui: &mut Ui<A>, id: &str, classes: &DisclosureClasses<'_>) -> Self {
+	pub fn new(ui: &mut Document, id: &str, classes: &DisclosureClasses<'_>) -> Self {
 		let node = ui.create(Tag::Div);
 		ui.add_class(node, classes.node);
 		ui.set_attr(node, "role", "treeitem");
@@ -287,13 +286,13 @@ impl DisclosureRow {
 	}
 
 	/// Updates depth and its accessible level.
-	pub fn set_depth<A: 'static>(&self, ui: &mut Ui<A>, depth: usize) {
+	pub fn set_depth(&self, ui: &mut Document, depth: usize) {
 		ui.style(self.node).var("--d", depth);
 		ui.set_attr(self.node, "aria-level", (depth + 1).to_string());
 	}
 
 	/// Updates whether this row has a disclosure.
-	pub fn set_parent<A: 'static>(&self, ui: &mut Ui<A>, parent: bool, hidden: &str) {
+	pub fn set_parent(&self, ui: &mut Document, parent: bool, hidden: &str) {
 		ui.toggle_class(self.row, "leaf", !parent);
 		ui.toggle_class(self.group, hidden, !parent);
 		if parent {
@@ -307,7 +306,7 @@ impl DisclosureRow {
 	}
 
 	/// Updates disclosure state and the button's accessible name.
-	pub fn set_open<A: 'static>(&self, ui: &mut Ui<A>, open: bool) {
+	pub fn set_open(&self, ui: &mut Document, open: bool) {
 		ui.toggle_class(self.node, "shut", !open);
 		ui.set_attr(self.node, "aria-expanded", if open { "true" } else { "false" });
 		let label = if open {
@@ -418,16 +417,18 @@ pub const TREE_ROW: f32 = 24.0;
 /// Indent per depth level in CSS px (`--d * 14px`).
 pub const TREE_INDENT: f32 = 14.0;
 
-/// Selection / activation callback, with the node id.
-type OnId<A> = Rc<dyn Fn(&mut A, &str)>;
-/// Toggle callback, with the node id and whether it is now open.
-type OnToggle<A> = Rc<dyn Fn(&mut A, &str, bool)>;
+/// The trees' component sheet: a row's disclosure, icon, label, meta and
+/// badge, the child group, and the pane's filter, body and foot as `::part()`
+/// points. The `.tree`/`.tree-row` skin stays in `tree.css` for every caller
+/// of the classes.
+pub const TREE_SHEET: Sheet = sheet!("kit-tree-host.css", "../../styles/tree-host.css");
 
 /// One node of a [`Tree`]: a leaf, a parent (non-empty `children`) or a
 /// section head.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeItem {
-	/// Stable id (`data-id`), unique among its siblings; callbacks receive it.
+	/// Stable id (`data-id`), unique among its siblings: the row's key and
+	/// what a [`TreeAction`] names it by.
 	pub id:       String,
 	/// Row label (also the node's accessible name).
 	pub label:    String,
@@ -527,35 +528,42 @@ impl TreeItem {
 
 /// A docked tree. Mount it into a scroll container (a [`TreePane`]'s body, or
 /// any `overflow:auto` box).
-pub struct Tree<A: 'static> {
+///
+/// Retained: the DOM is the tree's, its rows are keyed by [`TreeItem::id`] (a
+/// row kept across a [`Document::patch_component`] keeps its node, its focus
+/// and the user's fold), and what the user does leaves the root as a
+/// [`TreeAction`]. Mount it with [`Tree::mount`].
+pub struct Tree {
 	/// The nodes.
-	items:       Vec<TreeItem>,
+	items:    Vec<TreeItem>,
 	/// Accessible name of the tree.
-	label:       String,
+	label:    String,
 	/// Initially selected id.
-	selected:    Option<String>,
-	/// Called when a click or a keyboard move selects a node.
-	on_select:   Option<OnId<A>>,
-	/// Called when a leaf is activated (⏎, double click).
-	on_activate: Option<OnId<A>>,
-	/// Called when the user opens or closes a node.
-	on_toggle:   Option<OnToggle<A>>,
+	selected: Option<String>,
 }
 
-impl<A: 'static> Default for Tree<A> {
+impl Default for Tree {
 	fn default() -> Self {
-		Self {
-			items:       Vec::new(),
-			label:       String::new(),
-			selected:    None,
-			on_select:   None,
-			on_activate: None,
-			on_toggle:   None,
-		}
+		Self { items: Vec::new(), label: String::new(), selected: None }
 	}
 }
 
-impl<A: 'static> Tree<A> {
+/// What a retained [`Tree`] emits from its root ([`Document::emit`]) for its
+/// host: the selection moved, a leaf was activated, or a node's disclosure
+/// changed. Owners receive it in the document
+/// ([`Document::receive_action`]) or at the application edge
+/// ([`stencil_ui::Document::on_action`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeAction {
+	/// The selection moved to this node id (a click or a keyboard move).
+	Select(String),
+	/// This leaf was activated (⏎ or double click); parents fold instead.
+	Activate(String),
+	/// This node's disclosure changed, and whether it is now open.
+	Toggle(String, bool),
+}
+
+impl Tree {
 	/// Sets the nodes.
 	#[must_use]
 	pub fn items(mut self, items: Vec<TreeItem>) -> Self {
@@ -577,27 +585,12 @@ impl<A: 'static> Tree<A> {
 		self
 	}
 
-	/// Sets the selection callback: every click and keyboard move, with the
-	/// node id (sections included).
-	#[must_use]
-	pub fn on_select(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_select = Some(Rc::new(f));
-		self
-	}
-
-	/// Sets the activation callback: ⏎ or double click on a leaf.
-	#[must_use]
-	pub fn on_activate(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_activate = Some(Rc::new(f));
-		self
-	}
-
-	/// Sets the toggle callback (the user opened or closed a node), to persist
-	/// open state.
-	#[must_use]
-	pub fn on_toggle(mut self, f: impl Fn(&mut A, &str, bool) + 'static) -> Self {
-		self.on_toggle = Some(Rc::new(f));
-		self
+	/// Mounts the tree under `parent` and returns its handle.
+	pub fn mount(self, doc: &mut Document, parent: NodeId) -> TreeHandle {
+		let root = doc.mount_component::<Self>(parent, self);
+		*doc
+			.component_state::<Self>(root)
+			.expect("a just-mounted tree has state")
 	}
 }
 
@@ -615,208 +608,217 @@ impl Handle for TreeHandle {
 }
 
 impl TreeHandle {
-	/// Reconciles the nodes with `items` by id: moves, adds and removes nodes,
-	/// rebuilds only rows whose content changed, and keeps open state and the
-	/// selection of surviving nodes.
-	pub fn set_items<A: 'static>(self, ui: &mut Ui<A>, items: &[TreeItem]) {
-		sync_children(ui, self.root, items, 0);
-		if self.selected_node(ui).is_none() {
-			roving(ui, self.root, None);
+	/// Sets the nodes. Rows are keyed by [`TreeItem::id`]: a surviving node
+	/// keeps its element (and the user's fold, focus and selection); a row
+	/// whose content changed is refilled, an absent one removed.
+	pub fn set_items(self, doc: &mut Document, items: &[TreeItem]) {
+		sync_children(doc, self.root, items, 0);
+		if self.selected_node(doc).is_none() {
+			roving(doc, self.root, None);
 		}
 	}
 
-	/// Selects the node `id` (`None` clears), without calling back.
-	pub fn select<A: 'static>(self, ui: &mut Ui<A>, id: Option<&str>) {
-		let node = id.and_then(|id| find(ui, self.root, id));
-		select_node(ui, self.root, node);
+	/// Selects the node `id` (`None` clears), without emitting.
+	pub fn select(self, doc: &mut Document, id: Option<&str>) {
+		let node = id.and_then(|id| find(doc, self.root, id));
+		select_node(doc, self.root, node);
 	}
 
 	/// The selected node's id.
-	pub fn selected<A: 'static>(self, ui: &Ui<A>) -> Option<String> {
-		self.selected_node(ui).map(|n| node_id(ui, n))
+	pub fn selected(self, doc: &Document) -> Option<String> {
+		self.selected_node(doc).map(|n| node_id(doc, n))
 	}
 
-	/// Opens or closes the node `id`, without calling back.
-	pub fn set_open<A: 'static>(self, ui: &mut Ui<A>, id: &str, open: bool) {
-		if let Some(node) = find(ui, self.root, id) {
-			set_open(ui, node, open);
+	/// Opens or closes the node `id`, without emitting.
+	pub fn set_open(self, doc: &mut Document, id: &str, open: bool) {
+		if let Some(node) = find(doc, self.root, id) {
+			set_open(doc, node, open);
 		}
 	}
 
 	/// Whether the node `id` is open.
-	pub fn is_open<A: 'static>(self, ui: &Ui<A>, id: &str) -> bool {
-		find(ui, self.root, id).is_some_and(|n| is_parent(ui, n) && !ui.has_class(n, "shut"))
+	pub fn is_open(self, doc: &Document, id: &str) -> bool {
+		find(doc, self.root, id).is_some_and(|n| is_parent(doc, n) && !doc.has_class(n, "shut"))
 	}
 
 	/// Filters by label (case-insensitive substring; empty clears): matches
 	/// stay with their ancestors, a matching parent keeps its subtree, and
 	/// every parent shows open while filtering.
-	pub fn set_filter<A: 'static>(self, ui: &mut Ui<A>, query: &str) {
+	pub fn set_filter(self, doc: &mut Document, query: &str) {
 		let query = query.trim().to_lowercase();
-		ui.toggle_class(self.root, "filtering", !query.is_empty());
-		filter(ui, self.root, &query);
+		doc.toggle_class(self.root, "filtering", !query.is_empty());
+		filter(doc, self.root, &query);
 	}
 
 	/// Focuses the selected node (or the first visible one).
-	pub fn focus<A: 'static>(self, ui: &mut Ui<A>) {
+	pub fn focus(self, doc: &mut Document) {
 		let node = self
-			.selected_node(ui)
-			.or_else(|| visible(ui, self.root).first().copied());
+			.selected_node(doc)
+			.or_else(|| visible(doc, self.root).first().copied());
 		if let Some(node) = node {
-			ui.focus(node);
+			doc.focus(node);
 		}
 	}
 
 	/// The selected `.tree-node`.
-	fn selected_node<A: 'static>(self, ui: &Ui<A>) -> Option<NodeId> {
-		nodes(ui, self.root)
+	fn selected_node(self, doc: &Document) -> Option<NodeId> {
+		nodes(doc, self.root)
 			.into_iter()
-			.find(|&n| ui.has_class(row(ui, n), "on"))
+			.find(|&n| doc.has_class(row(doc, n), "on"))
 	}
 }
 
-impl<A: HasUi> Component<A> for Tree<A> {
-	type Handle = TreeHandle;
+impl RetainedComponent for Tree {
+	type Action = TreeAction;
+	type Props<'a> = Self;
+	type State = TreeHandle;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> TreeHandle {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "tree");
-		ui.set_attr(root, "role", "tree");
-		if !self.label.is_empty() {
-			ui.set_attr(root, "aria-label", self.label);
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tree", &TREE_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, TreeHandle) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "tree");
+		doc.set_attr(root, "role", "tree");
+		doc.set_attr(root, "part", "tree");
+		if !props.label.is_empty() {
+			doc.set_attr(root, "aria-label", props.label.clone());
 		}
-		ui.append(parent, root);
+		doc.append(parent, root);
 		let handle = TreeHandle { root };
-		ui.set_state(root, TreeNav::default());
-		sync_children(ui, root, &self.items, 0);
-		handle.select(ui, self.selected.as_deref());
-
-		let on_select = self.on_select;
-		let on_activate = self.on_activate;
-		let on_toggle = self.on_toggle;
-		{
-			let (on_select, on_toggle) = (on_select.clone(), on_toggle.clone());
-			ui.on(root, EventKind::Click, move |app: &mut A, ev| {
-				let ui = app.ui();
-				let Some(node) = node_of(ui, root, ev.target) else {
-					return;
-				};
-				let changed = handle.selected_node(ui) != Some(node);
-				select_node(ui, root, Some(node));
-				ui.focus(node);
-				let id = node_id(ui, node);
-				let toggled = is_parent(ui, node).then(|| {
-					let open = ui.has_class(node, "shut");
-					set_open(ui, node, open);
-					open
-				});
-				if let (Some(open), Some(f)) = (toggled, &on_toggle) {
-					f(app, &id, open);
-				}
-				if changed && let Some(f) = &on_select {
-					f(app, &id);
-				}
-			});
-		}
-		{
-			let on_activate = on_activate.clone();
-			ui.on(root, EventKind::DblClick, move |app: &mut A, ev| {
-				let ui = app.ui();
-				let Some(node) = node_of(ui, root, ev.target) else {
-					return;
-				};
-				if is_parent(ui, node) {
-					return;
-				}
-				let id = node_id(ui, node);
-				if let Some(f) = &on_activate {
-					f(app, &id);
-				}
-			});
-		}
-		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| {
-			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
-				return;
-			}
-			let Some(key) = ev.key else { return };
-			let ui = app.ui();
-			let Some(node) = node_of(ui, root, ev.target) else {
-				return;
-			};
-			let shown = visible(ui, root);
-			let at = shown.iter().position(|&n| n == node);
-			let labels: Vec<String> = shown.iter().map(|&n| label(ui, n)).collect();
-			let rows: Vec<_> = shown
-				.iter()
-				.enumerate()
-				.map(|(i, &n)| TreeNavRow {
-					depth:        ui
-						.attr(n, "aria-level")
-						.and_then(|v| v.text()?.parse::<usize>().ok())
-						.unwrap_or(1),
-					has_children: is_parent(ui, n),
-					open:         !ui.has_class(n, "shut"),
-					label:        &labels[i],
-				})
-				.collect();
-			let keys: Vec<String> = shown.iter().map(|&n| node_id(ui, n)).collect();
-			let driver = TreeDriver {
-				root,
-				scroller: parent,
-				stride: ui.zoom_of(root).window(TREE_ROW),
-				nodes: TreeNodes::Roving(&shown),
-				keys: &keys,
-				rows: &rows,
-				mode: TreeSelectMode::Replace,
-			};
-			let page = driver.page(ui);
-			let Some(nav) = ui.state_mut::<TreeNav>(root) else {
-				return;
-			};
-			let action = nav.key(key, &rows, at, page, ev.time);
-			if action == TreeNavAction::Ignored {
-				return;
-			}
-			ev.prevent();
-			ev.stop();
-			let action = if action == TreeNavAction::Activate && is_parent(ui, node) {
-				TreeNavAction::Fold(ui.has_class(node, "shut"))
-			} else {
-				action
-			};
-			let mut selection = Selection::new();
-			selection.select_only(node_id(ui, node));
-			let selected = handle.selected_node(ui);
-			let action = driver.apply(ui, &mut selection, action);
-			if let TreeNavAction::Fold(open) = action {
-				set_open(ui, node, open);
-				let id = node_id(ui, node);
-				if let Some(f) = &on_toggle {
-					f(app, &id, open);
-				}
-				return;
-			}
-			if action == TreeNavAction::Activate {
-				let id = node_id(ui, node);
-				if let Some(f) = &on_activate {
-					f(app, &id);
-				}
-				return;
-			}
-			let TreeNavAction::Move(to) = action else {
-				return;
-			};
-			let next = shown[to];
-			select_node(ui, root, Some(next));
-			let id = node_id(ui, next);
-			if selected != Some(next)
-				&& let Some(f) = &on_select
-			{
-				f(app, &id);
-			}
-		});
-		handle
+		doc.set_state(root, TreeNav::default());
+		sync_children(doc, root, &props.items, 0);
+		handle.select(doc, props.selected.as_deref());
+		wire(doc, root, parent);
+		(root, handle)
 	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut TreeHandle, props: Self) {
+		if props.label.is_empty() {
+			doc.remove_attr(root, "aria-label");
+		} else if doc
+			.attr(root, "aria-label")
+			.and_then(|v| v.text())
+			.as_deref()
+			!= Some(props.label.as_str())
+		{
+			doc.set_attr(root, "aria-label", props.label.clone());
+		}
+		// `set_items` keeps every surviving row (and its fold and selection);
+		// the prop's selection seeds a tree the user has not chosen in yet.
+		state.set_items(doc, &props.items);
+		if state.selected(doc).is_none()
+			&& let Some(id) = props.selected.as_deref()
+		{
+			state.select(doc, Some(id));
+		}
+	}
+}
+
+/// Wires a tree's root handlers: click selects and folds, double click and ⏎
+/// activate a leaf, and the keyboard follows [`TreeNav`] over the visible
+/// rows. Every effect leaves the tree as a [`TreeAction`].
+fn wire(doc: &mut Document, root: NodeId, scroller: NodeId) {
+	let handle = TreeHandle { root };
+	doc.on_event(root, EventKind::Click, move |doc, ev| {
+		let Some(node) = node_of(doc, root, ev.target) else {
+			return;
+		};
+		let changed = handle.selected_node(doc) != Some(node);
+		select_node(doc, root, Some(node));
+		doc.focus(node);
+		let id = node_id(doc, node);
+		let fold = is_parent(doc, node).then(|| {
+			let open = doc.has_class(node, "shut");
+			set_open(doc, node, open);
+			open
+		});
+		if let Some(open) = fold {
+			doc.emit(root, TreeAction::Toggle(id.clone(), open));
+		}
+		if changed {
+			doc.emit(root, TreeAction::Select(id));
+		}
+	});
+	doc.on_event(root, EventKind::DblClick, move |doc, ev| {
+		let Some(node) = node_of(doc, root, ev.target) else {
+			return;
+		};
+		if is_parent(doc, node) {
+			return;
+		}
+		doc.emit(root, TreeAction::Activate(node_id(doc, node)));
+	});
+	doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
+		if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+			return;
+		}
+		let Some(key) = ev.key else { return };
+		let Some(node) = node_of(doc, root, ev.target) else {
+			return;
+		};
+		let shown = visible(doc, root);
+		let at = shown.iter().position(|&n| n == node);
+		let labels: Vec<String> = shown.iter().map(|&n| label(doc, n)).collect();
+		let rows: Vec<_> = shown
+			.iter()
+			.enumerate()
+			.map(|(i, &n)| TreeNavRow {
+				depth:        doc
+					.attr(n, "aria-level")
+					.and_then(|v| v.text()?.parse::<usize>().ok())
+					.unwrap_or(1),
+				has_children: is_parent(doc, n),
+				open:         !doc.has_class(n, "shut"),
+				label:        &labels[i],
+			})
+			.collect();
+		let keys: Vec<String> = shown.iter().map(|&n| node_id(doc, n)).collect();
+		let driver = TreeDriver {
+			root,
+			scroller,
+			stride: doc.zoom_of(root).window(TREE_ROW),
+			nodes: TreeNodes::Roving(&shown),
+			keys: &keys,
+			rows: &rows,
+			mode: TreeSelectMode::Replace,
+		};
+		let page = driver.page(doc);
+		let Some(nav) = doc.state_mut::<TreeNav>(root) else {
+			return;
+		};
+		let action = nav.key(key, &rows, at, page, ev.time);
+		if action == TreeNavAction::Ignored {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		let action = if action == TreeNavAction::Activate && is_parent(doc, node) {
+			TreeNavAction::Fold(doc.has_class(node, "shut"))
+		} else {
+			action
+		};
+		let mut selection = Selection::new();
+		selection.select_only(node_id(doc, node));
+		let selected = handle.selected_node(doc);
+		let action = driver.apply(doc, &mut selection, action);
+		if let TreeNavAction::Fold(open) = action {
+			set_open(doc, node, open);
+			doc.emit(root, TreeAction::Toggle(node_id(doc, node), open));
+			return;
+		}
+		if action == TreeNavAction::Activate {
+			doc.emit(root, TreeAction::Activate(node_id(doc, node)));
+			return;
+		}
+		let TreeNavAction::Move(to) = action else {
+			return;
+		};
+		let next = shown[to];
+		select_node(doc, root, Some(next));
+		if selected != Some(next) {
+			doc.emit(root, TreeAction::Select(node_id(doc, next)));
+		}
+	});
 }
 
 /// A flush tree pane for `#panel`, the docked sidebar shape.
@@ -830,14 +832,14 @@ impl<A: HasUi> Component<A> for Tree<A> {
 /// <nav class="tree-pane"><label class="tree-filter"><svg/><input/></label>
 ///   <div class="tree-body">tree</div><div class="tree-foot"></div></nav>
 /// ```
-pub struct TreePane<A: 'static> {
+pub struct TreePane {
 	/// Filter placeholder (and accessible name).
 	placeholder: String,
 	/// The tree.
-	tree:        Tree<A>,
+	tree:        Tree,
 }
 
-impl<A: 'static> Default for TreePane<A> {
+impl Default for TreePane {
 	fn default() -> Self {
 		Self {
 			placeholder: stencil_i18n::tr!("field.filter").into_owned(),
@@ -846,7 +848,7 @@ impl<A: 'static> Default for TreePane<A> {
 	}
 }
 
-impl<A: 'static> TreePane<A> {
+impl TreePane {
 	/// Sets the filter placeholder (default `Filter`).
 	#[must_use]
 	pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
@@ -856,9 +858,17 @@ impl<A: 'static> TreePane<A> {
 
 	/// Sets the tree.
 	#[must_use]
-	pub fn tree(mut self, tree: Tree<A>) -> Self {
+	pub fn tree(mut self, tree: Tree) -> Self {
 		self.tree = tree;
 		self
+	}
+
+	/// Mounts the pane under `parent` and returns its handle.
+	pub fn mount(self, doc: &mut Document, parent: NodeId) -> TreePaneHandle {
+		let root = doc.mount_component::<Self>(parent, self);
+		*doc
+			.component_state::<Self>(root)
+			.expect("a just-mounted pane has state")
 	}
 }
 
@@ -879,9 +889,9 @@ pub struct TreePaneHandle {
 
 impl TreePaneHandle {
 	/// Clears the filter field and the tree's filter.
-	pub fn clear_filter<A: 'static>(self, ui: &mut Ui<A>) {
-		ui.set_input_value(self.input, "");
-		self.tree.set_filter(ui, "");
+	pub fn clear_filter(self, doc: &mut Document) {
+		doc.set_input_value(self.input, "");
+		self.tree.set_filter(doc, "");
 	}
 }
 
@@ -895,50 +905,81 @@ impl Handle for TreePaneHandle {
 	}
 }
 
-impl<A: HasUi> Component<A> for TreePane<A> {
-	type Handle = TreePaneHandle;
+impl RetainedComponent for TreePane {
+	type Action = TreeAction;
+	type Props<'a> = Self;
+	type State = TreePaneHandle;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> TreePaneHandle {
-		let root = ui.create(Tag::Nav);
-		ui.add_class(root, "tree-pane");
-		let head = ui.create(Tag::Label);
-		ui.add_class(head, "tree-filter");
-		ui.append(root, head);
-		super::decorative_glyph(ui, |g| g.filter, head);
-		let input = ui.create(Tag::Input);
-		ui.set_attr(input, "placeholder", self.placeholder.clone());
-		ui.set_attr(input, "aria-label", self.placeholder);
-		ui.set_attr(input, "autocomplete", "off");
-		ui.set_attr(input, "spellcheck", "false");
-		ui.append(head, input);
-		let body = ui.create(Tag::Div);
-		ui.add_class(body, "tree-body");
-		ui.append(root, body);
-		let foot = ui.create(Tag::Div);
-		ui.add_class(foot, "tree-foot");
-		ui.append(root, foot);
-		ui.append(parent, root);
-		let tree = Component::mount(self.tree, ui, body);
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("treepane", &TREE_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, TreePaneHandle) {
+		let root = doc.create(Tag::Nav);
+		doc.add_class(root, "tree-pane");
+		doc.set_attr(root, "part", "pane");
+		let head = doc.create(Tag::Label);
+		doc.add_class(head, "tree-filter");
+		doc.append(root, head);
+		super::decorative_glyph(doc, |g| g.filter, head);
+		let input = doc.create(Tag::Input);
+		doc.set_attr(input, "placeholder", props.placeholder.clone());
+		doc.set_attr(input, "aria-label", props.placeholder);
+		doc.set_attr(input, "autocomplete", "off");
+		doc.set_attr(input, "spellcheck", "false");
+		doc.set_attr(input, "part", "filter");
+		doc.append(head, input);
+		let body = doc.create(Tag::Div);
+		doc.add_class(body, "tree-body");
+		doc.set_attr(body, "part", "body");
+		doc.append(root, body);
+		let foot = doc.create(Tag::Div);
+		doc.add_class(foot, "tree-foot");
+		doc.set_attr(foot, "part", "foot");
+		doc.append(root, foot);
+		doc.append(parent, root);
+		let tree = TreeHandle { root: doc.mount_component::<Tree>(body, props.tree) };
 		let handle = TreePaneHandle { root, input, body, foot, tree };
-		ui.on(input, EventKind::Input, move |app: &mut A, ev| {
-			let ui = app.ui();
-			let query = ui.input_value(ev.target).to_owned();
-			tree.set_filter(ui, &query);
+		doc.on_event(input, EventKind::Input, move |doc, _| {
+			let query = doc.input_value(input).to_owned();
+			tree.set_filter(doc, &query);
 		});
-		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev| match ev.key {
+		doc.on_event(input, EventKind::KeyDown, move |doc, ev| match ev.key {
 			Some(Key::Escape) => {
-				handle.clear_filter(app.ui());
+				handle.clear_filter(doc);
 				ev.prevent();
 				ev.stop();
 			},
 			Some(Key::Down) => {
-				tree.focus(app.ui());
+				tree.focus(doc);
 				ev.prevent();
 				ev.stop();
 			},
 			_ => {},
 		});
-		handle
+		(root, handle)
+	}
+
+	fn slot(_doc: &Document, _root: NodeId, state: &Self::State) -> NodeId {
+		state.foot
+	}
+
+	fn patch(doc: &mut Document, _root: NodeId, state: &mut TreePaneHandle, props: Self) {
+		if doc
+			.attr(state.input, "placeholder")
+			.and_then(|v| v.text())
+			.as_deref()
+			!= Some(props.placeholder.as_str())
+		{
+			doc.set_attr(state.input, "aria-label", props.placeholder.clone());
+			doc.set_attr(state.input, "placeholder", props.placeholder);
+		}
+		// The live query is the input's value, not a prop: read it, patch the
+		// tree in place (kept keys keep their node, fold, selection and focus),
+		// then re-apply the query so rows the new items add respect the filter.
+		let query = doc.input_value(state.input).to_owned();
+		doc.patch_component::<Tree>(state.tree.root, props.tree);
+		if !query.trim().is_empty() || doc.has_class(state.tree.root, "filtering") {
+			state.tree.set_filter(doc, &query);
+		}
 	}
 }
 
@@ -959,7 +1000,7 @@ impl FlatRow<'_> {
 	/// also sizes the row's indent
 	/// guides (`tree.css`: one 1px line per ancestor level). Selection (`.on`)
 	/// stays the caller's.
-	pub fn sync<A: 'static>(&self, ui: &mut Ui<A>, row: NodeId) {
+	pub fn sync(&self, ui: &mut Document, row: NodeId) {
 		ui.add_class(row, "tree-row");
 		ui.style(row).var("--d", self.depth);
 		fill_row(ui, row, self.item);
@@ -989,30 +1030,25 @@ pub fn flatten<'a>(items: &'a [TreeItem], open: &dyn Fn(&TreeItem) -> bool) -> V
 	rows
 }
 
-/// Reconciles the `.tree-node` children of `container` with `items`.
-fn sync_children<A: 'static>(ui: &mut Ui<A>, container: NodeId, items: &[TreeItem], depth: usize) {
-	let mut old: Vec<(String, NodeId)> = child_nodes(ui, container)
-		.map(|n| (node_id(ui, n), n))
-		.collect();
-	for (i, item) in items.iter().enumerate() {
-		let node = match old.iter().position(|(id, _)| *id == item.id) {
-			Some(at) => old.swap_remove(at).1,
-			None => create_node(ui, item, depth),
-		};
-		let before = child_nodes(ui, container).nth(i);
-		if before != Some(node) {
-			ui.insert_before(container, node, before);
-		}
-		sync_node(ui, node, item, depth);
-	}
-	for (_, node) in old {
-		ui.remove(node);
-	}
+/// Reconciles the `.tree-node` children of `container` with `items`, keyed by
+/// [`TreeItem::id`]: a kept key keeps its element (focus, fold and selection
+/// with it), a gone key unmounts its node, a new one mounts.
+fn sync_children(ui: &mut Document, container: NodeId, items: &[TreeItem], depth: usize) {
+	ui.reconcile_children(
+		container,
+		items.iter().map(|item| (container, item.id.clone(), item)),
+		|ui, _, _, item| {
+			let node = create_node(ui, item, depth);
+			sync_node(ui, node, item, depth);
+			node
+		},
+		|ui, node, _, item| sync_node(ui, node, item, depth),
+	);
 }
 
 /// A new, empty `.tree-node` for `item` (its row and children come from
 /// [`sync_node`]).
-fn create_node<A: 'static>(ui: &mut Ui<A>, item: &TreeItem, depth: usize) -> NodeId {
+fn create_node(ui: &mut Document, item: &TreeItem, depth: usize) -> NodeId {
 	let node = ui.create(Tag::Div);
 	ui.add_class(node, "tree-node");
 	ui.set_attr(node, "role", "treeitem");
@@ -1023,6 +1059,7 @@ fn create_node<A: 'static>(ui: &mut Ui<A>, item: &TreeItem, depth: usize) -> Nod
 	ui.style(node).var("--d", depth);
 	let row = ui.create(Tag::Div);
 	ui.add_class(row, "tree-row");
+	ui.set_attr(row, "part", "row");
 	ui.append(node, row);
 	ui.toggle_class(node, "shut", !item.open);
 	node
@@ -1030,7 +1067,7 @@ fn create_node<A: 'static>(ui: &mut Ui<A>, item: &TreeItem, depth: usize) -> Nod
 
 /// Brings an existing `node` up to date with `item`: row content, name,
 /// spacing, children, and the open classes.
-fn sync_node<A: 'static>(ui: &mut Ui<A>, node: NodeId, item: &TreeItem, depth: usize) {
+fn sync_node(ui: &mut Document, node: NodeId, item: &TreeItem, depth: usize) {
 	let row = row(ui, node);
 	fill_row(ui, row, item);
 	if ui
@@ -1049,6 +1086,7 @@ fn sync_node<A: 'static>(ui: &mut Ui<A>, node: NodeId, item: &TreeItem, depth: u
 			let kids = ui.create(Tag::Div);
 			ui.add_class(kids, "tree-kids");
 			ui.set_attr(kids, "role", "group");
+			ui.set_attr(kids, "part", "group");
 			let inner = ui.create(Tag::Div);
 			ui.append(kids, inner);
 			ui.append(node, kids);
@@ -1066,34 +1104,42 @@ fn sync_node<A: 'static>(ui: &mut Ui<A>, node: NodeId, item: &TreeItem, depth: u
 
 /// Rebuilds `row`'s content and static classes from `item` when what it
 /// paints changed (`data-sig`).
-fn fill_row<A: 'static>(ui: &mut Ui<A>, row: NodeId, item: &TreeItem) {
+fn fill_row(ui: &mut Document, row: NodeId, item: &TreeItem) {
 	let sig = item.signature().to_string();
 	if ui.attr(row, "data-sig").and_then(|v| v.text()).as_deref() == Some(sig.as_str()) {
 		return;
 	}
 	ui.set_attr(row, "data-sig", sig);
-	ui.clear_children(row);
+	for child in ui.children(row).to_vec() {
+		ui.remove(child);
+	}
 	if item.disclosure() {
 		let chev = super::decorative_glyph(ui, |g| g.chev, row);
 		ui.add_class(chev, "tw");
+		ui.set_attr(chev, "part", "toggle");
 	} else {
 		let spacer = ui.create(Tag::Span);
 		ui.add_class(spacer, "tw");
 		ui.append(row, spacer);
 	}
 	if let Some(icon) = item.icon {
-		super::decorative_icon(ui, icon, row);
+		let svg = super::decorative_icon(ui, icon, row);
+		ui.set_attr(svg, "part", "icon");
 	}
 	let lbl = ui.create(Tag::Span);
 	ui.add_class(lbl, "lbl");
+	ui.set_attr(lbl, "part", "label");
 	ui.append_text(lbl, &item.label);
 	ui.append(row, lbl);
-	for (text, class) in [(&item.meta, "meta"), (&item.badge, "badge rv-count")] {
+	for (text, class, part) in
+		[(&item.meta, "meta", "meta"), (&item.badge, "badge rv-count", "badge")]
+	{
 		if !text.is_empty() {
 			let span = ui.create(Tag::Span);
 			for c in class.split(' ') {
 				ui.add_class(span, c);
 			}
+			ui.set_attr(span, "part", part);
 			ui.append_text(span, text);
 			ui.append(row, span);
 		}
@@ -1107,7 +1153,7 @@ fn fill_row<A: 'static>(ui: &mut Ui<A>, row: NodeId, item: &TreeItem) {
 /// its children), `.shut` on the row turns the chevron, `aria-expanded` for
 /// parents. An empty section's chevron shows shut but keeps the intent, so it
 /// opens once children arrive.
-fn set_open<A: 'static>(ui: &mut Ui<A>, node: NodeId, open: bool) {
+fn set_open(ui: &mut Document, node: NodeId, open: bool) {
 	let parent = is_parent(ui, node);
 	let row = row(ui, node);
 	ui.toggle_class(node, "shut", !open);
@@ -1126,7 +1172,7 @@ fn set_open<A: 'static>(ui: &mut Ui<A>, node: NodeId, open: bool) {
 
 /// Moves the selection to `node` (`None` clears): `.on` on its row,
 /// `aria-selected`, and the roving `tabindex`.
-fn select_node<A: 'static>(ui: &mut Ui<A>, root: NodeId, node: Option<NodeId>) {
+fn select_node(ui: &mut Document, root: NodeId, node: Option<NodeId>) {
 	for n in nodes(ui, root) {
 		let on = Some(n) == node;
 		let r = row(ui, n);
@@ -1140,7 +1186,7 @@ fn select_node<A: 'static>(ui: &mut Ui<A>, root: NodeId, node: Option<NodeId>) {
 
 /// Makes `node` (or, without one, the first node) the tree's single
 /// `tabindex="0"` stop.
-fn roving<A: 'static>(ui: &mut Ui<A>, root: NodeId, node: Option<NodeId>) {
+fn roving(ui: &mut Document, root: NodeId, node: Option<NodeId>) {
 	let all = nodes(ui, root);
 	let stop = node.or_else(|| all.first().copied());
 	for n in all {
@@ -1154,7 +1200,7 @@ fn roving<A: 'static>(ui: &mut Ui<A>, root: NodeId, node: Option<NodeId>) {
 /// Hides nodes not matching `query` under `container`; returns whether any
 /// stayed visible.
 #[expect(clippy::needless_collect, reason = "the loop mutates the nodes it walks")]
-fn filter<A: 'static>(ui: &mut Ui<A>, container: NodeId, query: &str) -> bool {
+fn filter(ui: &mut Document, container: NodeId, query: &str) -> bool {
 	let mut any = false;
 	for node in child_nodes(ui, container).collect::<Vec<_>>() {
 		let hit = query.is_empty() || label(ui, node).to_lowercase().contains(query);
@@ -1171,7 +1217,7 @@ fn filter<A: 'static>(ui: &mut Ui<A>, container: NodeId, query: &str) -> bool {
 }
 
 /// Every `.tree-node` under `container`, in document order.
-fn nodes<A: 'static>(ui: &Ui<A>, container: NodeId) -> Vec<NodeId> {
+fn nodes(ui: &Document, container: NodeId) -> Vec<NodeId> {
 	let mut out = Vec::new();
 	walk(ui, container, &mut out, &|_, _| true);
 	out
@@ -1179,7 +1225,7 @@ fn nodes<A: 'static>(ui: &Ui<A>, container: NodeId) -> Vec<NodeId> {
 
 /// The nodes a user sees under `root`, in order: not filtered out, and every
 /// ancestor open (or the tree filtering).
-fn visible<A: 'static>(ui: &Ui<A>, root: NodeId) -> Vec<NodeId> {
+fn visible(ui: &Document, root: NodeId) -> Vec<NodeId> {
 	let filtering = ui.has_class(root, "filtering");
 	let mut out = Vec::new();
 	walk(ui, root, &mut out, &|ui, n| {
@@ -1191,11 +1237,11 @@ fn visible<A: 'static>(ui: &Ui<A>, root: NodeId) -> Vec<NodeId> {
 
 /// Depth-first walk of the nodes under `container`, descending into a node's
 /// children when `descend` says so.
-fn walk<A: 'static>(
-	ui: &Ui<A>,
+fn walk(
+	ui: &Document,
 	container: NodeId,
 	out: &mut Vec<NodeId>,
-	descend: &dyn Fn(&Ui<A>, NodeId) -> bool,
+	descend: &dyn Fn(&Document, NodeId) -> bool,
 ) {
 	for node in child_nodes(ui, container) {
 		out.push(node);
@@ -1209,7 +1255,7 @@ fn walk<A: 'static>(
 }
 
 /// The `.tree-node` with `data-id == id` under `container`.
-fn find<A: 'static>(ui: &Ui<A>, container: NodeId, id: &str) -> Option<NodeId> {
+fn find(ui: &Document, container: NodeId, id: &str) -> Option<NodeId> {
 	nodes(ui, container)
 		.into_iter()
 		.find(|&n| ui.attr(n, "data-id").and_then(|v| v.text()).as_deref() == Some(id))
@@ -1217,7 +1263,7 @@ fn find<A: 'static>(ui: &Ui<A>, container: NodeId, id: &str) -> Option<NodeId> {
 
 /// The `.tree-node` children of `container` (skipping generated boxes such as
 /// the guide's `::before`).
-fn child_nodes<A: 'static>(ui: &Ui<A>, container: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+fn child_nodes(ui: &Document, container: NodeId) -> impl Iterator<Item = NodeId> + '_ {
 	ui.children(container)
 		.iter()
 		.copied()
@@ -1225,31 +1271,31 @@ fn child_nodes<A: 'static>(ui: &Ui<A>, container: NodeId) -> impl Iterator<Item 
 }
 
 /// The `.tree-node` containing `target`, below `root`.
-fn node_of<A: 'static>(ui: &Ui<A>, root: NodeId, target: NodeId) -> Option<NodeId> {
+fn node_of(ui: &Document, root: NodeId, target: NodeId) -> Option<NodeId> {
 	std::iter::successors(Some(target), |&n| ui.parent(n))
 		.take_while(|&n| n != root)
 		.find(|&n| ui.has_class(n, "tree-node"))
 }
 
 /// The node's `.tree-row`.
-fn row<A: 'static>(ui: &Ui<A>, node: NodeId) -> NodeId {
+fn row(ui: &Document, node: NodeId) -> NodeId {
 	ui.children(node)[0]
 }
 
 /// Whether the node has children.
-fn is_parent<A: 'static>(ui: &Ui<A>, node: NodeId) -> bool {
+fn is_parent(ui: &Document, node: NodeId) -> bool {
 	ui.children(node).len() > 1
 }
 
 /// The node's `data-id`.
-fn node_id<A: 'static>(ui: &Ui<A>, node: NodeId) -> String {
+fn node_id(ui: &Document, node: NodeId) -> String {
 	ui.attr(node, "data-id")
 		.and_then(|v| v.text())
 		.map_or_default(|v| v.into_owned())
 }
 
 /// The node's label (`aria-label`).
-fn label<A: 'static>(ui: &Ui<A>, node: NodeId) -> String {
+fn label(ui: &Document, node: NodeId) -> String {
 	ui.attr(node, "aria-label")
 		.and_then(|v| v.text())
 		.map_or_default(|v| v.into_owned())
@@ -1257,9 +1303,14 @@ fn label<A: 'static>(ui: &Ui<A>, node: NodeId) -> String {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Component, HasUi, InputEvent, Key, Modifiers, Ui};
+	use std::{cell::RefCell, rc::Rc};
 
-	use super::{Tree, TreeHandle, TreeItem, TreeNav, TreeNavAction, TreeNavRow, flatten};
+	use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag};
+
+	use super::{
+		Tree, TreeAction, TreeHandle, TreeItem, TreeNav, TreeNavAction, TreeNavRow, TreePane,
+		TreePaneHandle, flatten,
+	};
 
 	#[test]
 	fn navigation_respects_depth_and_fold_boundaries() {
@@ -1290,20 +1341,6 @@ mod tests {
 		assert_eq!(nav.key(Key::PageDown, &rows, Some(1), 2, 0.0), TreeNavAction::Move(2));
 	}
 
-	/// Minimal app hosting a tree and logging its callbacks.
-	struct App {
-		/// The UI under test.
-		ui:  Ui<Self>,
-		/// `select:<id>`, `open:<id>`, `shut:<id>`, `activate:<id>` in order.
-		log: Vec<String>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
 	/// History · Branches (feature ▸ x, main) · empty Remotes.
 	fn items() -> Vec<TreeItem> {
 		vec![
@@ -1316,45 +1353,75 @@ mod tests {
 		]
 	}
 
-	/// Mounts `items` with every callback logging, styled by `tree.css` (whose
+	/// Mounts `items`, logging every typed action, styled by `tree.css` (whose
 	/// guide `::before` boxes sit among the nodes).
-	fn mount(items: Vec<TreeItem>) -> (App, TreeHandle) {
-		let mut app = App { ui: Ui::new(), log: Vec::new() };
-		let errors = app
-			.ui
-			.add_sheet("tree.css", include_str!("../../styles/tree.css"));
+	fn mount(items: Vec<TreeItem>) -> (Document, TreeHandle, Rc<RefCell<Vec<String>>>) {
+		let mut doc = Document::new();
+		let log: Rc<RefCell<Vec<String>>> = Rc::default();
+		let errors = doc.add_sheet("tree.css", include_str!("../../styles/tree.css"));
 		assert!(errors.is_empty(), "{errors:?}");
-		app.ui.set_viewport(240.0, 400.0, 1.0);
-		let body = app.ui.body();
-		let tree = Tree::default()
-			.items(items)
-			.on_select(|app: &mut App, id| app.log.push(format!("select:{id}")))
-			.on_activate(|app: &mut App, id| app.log.push(format!("activate:{id}")))
-			.on_toggle(|app: &mut App, id, open| {
-				app.log
-					.push(format!("{}:{id}", if open { "open" } else { "shut" }));
-			});
-		let handle = Component::mount(tree, &mut app.ui, body);
-		app.ui.update(0.0);
-		(app, handle)
+		doc.set_viewport(240.0, 400.0, 1.0);
+		let body = doc.body();
+		let handle = Tree::default().items(items).mount(&mut doc, body);
+		let actions = Rc::clone(&log);
+		doc.on_action::<TreeAction>(handle.root, move |_, action| {
+			let mut log = actions.borrow_mut();
+			match action {
+				TreeAction::Select(id) => log.push(format!("select:{id}")),
+				TreeAction::Activate(id) => log.push(format!("activate:{id}")),
+				TreeAction::Toggle(id, open) => {
+					log.push(format!("{}:{id}", if *open { "open" } else { "shut" }));
+				},
+			}
+			true
+		});
+		doc.update(0.0);
+		(doc, handle, log)
+	}
+
+	/// Clicks the centre of the visible row `id`.
+	fn click(doc: &mut Document, tree: TreeHandle, id: &str) {
+		let node = super::find(doc, tree.root, id).expect("the row is mounted");
+		let row = super::row(doc, node);
+		let r = doc.rect(row).raw();
+		let at = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		for event in [
+			InputEvent::PointerDown {
+				x:       at.0,
+				y:       at.1,
+				button:  PointerButton::Primary,
+				clicks:  1,
+				pointer: Pointer::MOUSE,
+				mods:    Modifiers::default(),
+			},
+			InputEvent::PointerUp {
+				x:       at.0,
+				y:       at.1,
+				button:  PointerButton::Primary,
+				pointer: Pointer::MOUSE,
+				mods:    Modifiers::default(),
+			},
+		] {
+			doc.handle_input(event);
+		}
 	}
 
 	/// Presses `key` on the focused node.
-	fn press(app: &mut App, key: Key) {
+	fn press(doc: &mut Document, key: Key) {
 		let event = InputEvent::KeyDown {
 			key,
 			mods: Modifiers::default(),
 			repeat: false,
 			physical: Default::default(),
 		};
-		Ui::handle_input(app, event);
+		doc.handle_input(event);
 	}
 
 	#[test]
 	fn keys_walk_visible_rows_and_fold() {
-		let (mut app, tree) = mount(items());
-		tree.select(&mut app.ui, Some("history"));
-		tree.focus(&mut app.ui);
+		let (mut doc, tree, log) = mount(items());
+		tree.select(&mut doc, Some("history"));
+		tree.focus(&mut doc);
 		for key in [
 			Key::Down,  // branches
 			Key::Down,  // feature (closed: x is skipped)
@@ -1369,9 +1436,9 @@ mod tests {
 			Key::Up,    // main
 			Key::Enter, // activates the leaf
 		] {
-			press(&mut app, key);
+			press(&mut doc, key);
 		}
-		assert_eq!(app.log, [
+		assert_eq!(*log.borrow(), [
 			"select:branches",
 			"select:feature",
 			"select:main",
@@ -1384,31 +1451,53 @@ mod tests {
 			"select:main",
 			"activate:main",
 		]);
-		assert_eq!(tree.selected(&app.ui).as_deref(), Some("main"));
+		assert_eq!(tree.selected(&doc).as_deref(), Some("main"));
+	}
+
+	#[test]
+	fn click_selects_and_folds() {
+		let (mut doc, tree, log) = mount(items());
+		click(&mut doc, tree, "history");
+		click(&mut doc, tree, "feature"); // shut parent: unfolds, then selects
+		click(&mut doc, tree, "main"); // leaf: selects
+		click(&mut doc, tree, "main"); // same row: nothing
+		click(&mut doc, tree, "branches"); // open parent: folds
+		assert_eq!(*log.borrow(), [
+			"select:history",
+			"open:feature",
+			"select:feature",
+			"select:main",
+			"shut:branches",
+			"select:branches",
+		]);
+		assert!(tree.is_open(&doc, "feature"), "the shut parent unfolded");
+		assert!(!tree.is_open(&doc, "branches"), "the open parent folded");
+		assert_eq!(tree.selected(&doc).as_deref(), Some("branches"));
 	}
 
 	#[test]
 	fn set_items_keeps_toggles_and_selection() {
-		let (mut app, tree) = mount(items());
-		tree.set_open(&mut app.ui, "branches", false);
-		tree.select(&mut app.ui, Some("main"));
+		let (mut doc, tree, _) = mount(items());
+		tree.set_open(&mut doc, "branches", false);
+		tree.select(&mut doc, Some("main"));
+		let kept = super::find(&doc, tree.root, "main").expect("main");
 		let mut next = items();
 		next[1].children[1].label = "main*".to_owned();
 		next[1].children.push(TreeItem::new("dev", "dev"));
-		tree.set_items(&mut app.ui, &next);
-		assert!(!tree.is_open(&app.ui, "branches"), "the user's fold survives");
-		assert_eq!(tree.selected(&app.ui).as_deref(), Some("main"));
-		let main = super::find(&app.ui, tree.root, "main").expect("main");
-		assert_eq!(app.ui.text_content(super::row(&app.ui, main)), "main*");
+		tree.set_items(&mut doc, &next);
+		assert_eq!(super::find(&doc, tree.root, "main"), Some(kept), "a kept key keeps its node");
+		assert!(!tree.is_open(&doc, "branches"), "the user's fold survives");
+		assert_eq!(tree.selected(&doc).as_deref(), Some("main"));
+		let main = super::find(&doc, tree.root, "main").expect("main");
+		assert_eq!(doc.text_content(super::row(&doc, main)), "main*");
 
 		next[1].children.remove(1);
-		tree.set_items(&mut app.ui, &next);
-		assert_eq!(tree.selected(&app.ui), None);
-		assert!(super::find(&app.ui, tree.root, "dev").is_some());
-		let first = app.ui.children(tree.root)[0];
+		tree.set_items(&mut doc, &next);
+		assert_eq!(tree.selected(&doc), None);
+		assert!(super::find(&doc, tree.root, "dev").is_some());
+		let first = doc.children(tree.root)[0];
 		assert_eq!(
-			app.ui
-				.attr(first, "tabindex")
+			doc.attr(first, "tabindex")
 				.and_then(|v| v.text())
 				.as_deref(),
 			Some("0")
@@ -1417,39 +1506,107 @@ mod tests {
 
 	#[test]
 	fn empty_section_opens_when_children_arrive() {
-		let (mut app, tree) = mount(items());
-		assert!(!tree.is_open(&app.ui, "remotes"));
+		let (mut doc, tree, _) = mount(items());
+		assert!(!tree.is_open(&doc, "remotes"));
 		let mut next = items();
 		next[2].children.push(TreeItem::new("origin", "origin"));
-		tree.set_items(&mut app.ui, &next);
-		assert!(tree.is_open(&app.ui, "remotes"));
-		let remotes = super::find(&app.ui, tree.root, "remotes").expect("remotes");
-		assert!(!app.ui.has_class(super::row(&app.ui, remotes), "shut"));
-		assert!(!app.ui.has_class(super::row(&app.ui, remotes), "dim"));
+		tree.set_items(&mut doc, &next);
+		assert!(tree.is_open(&doc, "remotes"));
+		let remotes = super::find(&doc, tree.root, "remotes").expect("remotes");
+		assert!(!doc.has_class(super::row(&doc, remotes), "shut"));
+		assert!(!doc.has_class(super::row(&doc, remotes), "dim"));
 	}
 
 	#[test]
 	fn filter_keeps_matches_with_their_ancestors() {
-		let (mut app, tree) = mount(items());
-		let hidden = |ui: &Ui<App>| {
-			super::nodes(ui, tree.root)
+		let (mut doc, tree, _) = mount(items());
+		let hidden = |doc: &Document| {
+			super::nodes(doc, tree.root)
 				.into_iter()
-				.filter(|&n| ui.has_class(n, "hide"))
-				.map(|n| super::node_id(ui, n))
+				.filter(|&n| doc.has_class(n, "hide"))
+				.map(|n| super::node_id(doc, n))
 				.collect::<Vec<_>>()
 		};
-		tree.set_filter(&mut app.ui, "X");
-		assert_eq!(hidden(&app.ui), ["history", "main", "remotes"]);
+		tree.set_filter(&mut doc, "X");
+		assert_eq!(hidden(&doc), ["history", "main", "remotes"]);
 		assert_eq!(
-			super::visible(&app.ui, tree.root)
+			super::visible(&doc, tree.root)
 				.into_iter()
-				.map(|n| super::node_id(&app.ui, n))
+				.map(|n| super::node_id(&doc, n))
 				.collect::<Vec<_>>(),
 			["branches", "feature", "feature/x"],
 			"closed parents show open while filtering"
 		);
-		tree.set_filter(&mut app.ui, "");
-		assert!(hidden(&app.ui).is_empty());
+		tree.set_filter(&mut doc, "");
+		assert!(hidden(&doc).is_empty());
+	}
+
+	/// Mounts a `TreePane` with `items` and a child mounted into its foot slot.
+	fn mount_pane(items: Vec<TreeItem>) -> (Document, TreePaneHandle, NodeId) {
+		let mut doc = Document::new();
+		doc.set_viewport(240.0, 400.0, 1.0);
+		let body = doc.body();
+		let pane = TreePane::default()
+			.tree(Tree::default().items(items))
+			.mount(&mut doc, body);
+		let foot_child = doc.create(Tag::Span);
+		doc.append(pane.foot, foot_child);
+		doc.update(0.0);
+		(doc, pane, foot_child)
+	}
+
+	#[test]
+	fn patch_keeps_fold_selection_query_and_foot() {
+		let (mut doc, pane, foot_child) = mount_pane(items());
+		// The user folds a section, selects another row and types a query.
+		pane.tree.set_open(&mut doc, "branches", false);
+		pane.tree.select(&mut doc, Some("main"));
+		doc.set_input_value(pane.input, "x");
+		pane.tree.set_filter(&mut doc, "x");
+		let kept = super::find(&doc, pane.tree.root, "main").expect("main");
+		let foot = pane.foot;
+
+		let mut next = items();
+		next[1].children[1].label = "main*".to_owned();
+		next[1].children.push(TreeItem::new("dev", "dev"));
+		next.push(TreeItem::new("extra", "extra x"));
+		doc.patch_component::<TreePane>(
+			pane.root,
+			TreePane::default()
+				.placeholder("Find")
+				.tree(Tree::default().items(next).selected("history")),
+		);
+
+		assert_eq!(pane.foot, foot, "the foot slot stays the same node");
+		assert!(doc.contains(foot_child) && doc.parent(foot_child) == Some(foot));
+		assert_eq!(
+			doc.attr(pane.input, "placeholder")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some("Find")
+		);
+		assert_eq!(
+			doc.attr(pane.input, "aria-label")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some("Find")
+		);
+		assert_eq!(doc.input_value(pane.input), "x", "the query survives");
+		assert_eq!(super::find(&doc, pane.tree.root, "main"), Some(kept), "kept node");
+		assert_eq!(doc.text_content(super::row(&doc, kept)), "main*", "the kept row refills");
+		assert!(!pane.tree.is_open(&doc, "branches"), "the user's fold survives");
+		assert_eq!(
+			pane.tree.selected(&doc).as_deref(),
+			Some("main"),
+			"the user's selection survives the patch"
+		);
+		let hidden: Vec<String> = super::nodes(&doc, pane.tree.root)
+			.into_iter()
+			.filter(|&n| doc.has_class(n, "hide"))
+			.map(|n| super::node_id(&doc, n))
+			.collect();
+		assert!(hidden.contains(&"dev".to_owned()), "a new non-match is filtered out");
+		assert!(!hidden.contains(&"extra".to_owned()), "a new match stays visible");
 	}
 
 	#[test]

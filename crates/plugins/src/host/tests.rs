@@ -162,17 +162,23 @@ fn fixture_lens_end_to_end() {
 	drop(lens);
 }
 
-/// All `PaneBytes` of `pane` in `outs`, joined.
-fn bytes(outs: &[Out], pane: u64) -> String {
+fn has_frame(outs: &[Out], pane: u64) -> bool {
 	outs
 		.iter()
-		.filter_map(|o| match o {
-			Out::PaneBytes { pane: p, bytes } if *p == pane => {
-				Some(String::from_utf8_lossy(bytes).into_owned())
-			},
-			_ => None,
-		})
-		.collect()
+		.any(|out| matches!(out, Out::SurfaceFrame { pane: p, .. } if *p == pane))
+}
+
+/// What an external window or recording receives for this pane.
+fn bytes(outs: &[Out], pane: u64) -> String {
+	let mut wire = Vec::new();
+	for out in outs {
+		match out {
+			Out::PaneBytes { pane: p, bytes } if *p == pane => wire.extend_from_slice(bytes),
+			Out::SurfaceFrame { pane: p, frame } if *p == pane => frame.write_tsp(&mut wire),
+			_ => {},
+		}
+	}
+	String::from_utf8_lossy(&wire).into_owned()
 }
 
 fn state(outs: &[Out]) -> Option<&str> {
@@ -193,7 +199,7 @@ fn counter_block_runs_saves_and_restarts() {
 		Some("no block type hello.nope on this host")
 	);
 	let mut link = rt.start_block(9, &launch, 80, 24).expect("starts");
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 9).contains("tsp;f;"));
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 9));
 	let started = bytes(&outs, 9);
 	assert!(started.starts_with("\x1b_tsp;q;"), "{started:?}");
 	// No `features`: every key stays the block's (no native editing).
@@ -203,6 +209,8 @@ fn counter_block_runs_saves_and_restarts() {
 	assert!(started.contains("\"t\":\"0\""), "{started:?}");
 	assert!(started.contains("\x1b]2;Counter 0\x1b\\"), "{started:?}");
 	assert_eq!(state(&outs), Some(r#"{"count":0}"#));
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	crate::block::feed_screen(&mut screen, 9, &outs);
 
 	link.write(b"+");
 	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
@@ -212,10 +220,8 @@ fn counter_block_runs_saves_and_restarts() {
 	assert!(frame.contains("Counter 1"), "{frame:?}");
 	assert_eq!(state(&outs), Some(r#"{"count":1}"#));
 
-	// The bytes drive a real screen: the block's surface holds the view.
-	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-	screen.feed(started.as_bytes());
-	screen.feed(frame.as_bytes());
+	// The host's native frame updates the same terminal surface it opened.
+	crate::block::feed_screen(&mut screen, 9, &outs);
 	let surface = screen
 		.surfaces()
 		.iter()
@@ -235,7 +241,7 @@ fn counter_block_runs_saves_and_restarts() {
 	assert_eq!(state(&outs), Some(r#"{"count":2}"#));
 	assert!(!rt.reload(Switches::default()), "same plugins, same catalog");
 	ready(&rt, "hello");
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 9).contains("tsp;f;"));
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 9));
 	let restarted = bytes(&outs, 9);
 	assert!(restarted.contains("tsp;o;"), "{restarted:?}");
 	assert!(restarted.contains("\"t\":\"2\""), "{restarted:?}");
@@ -267,7 +273,7 @@ fn a_block_reorders_and_moves_children_from_drag_events() {
 	let rt = runtime(&fixtures(), tmp.path());
 	let launch = BlockLaunch { kind: "hello.layers".into(), ..BlockLaunch::default() };
 	let mut link = rt.start_block(11, &launch, 80, 24).expect("starts");
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 11).contains("tsp;f;"));
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 11));
 	let started = bytes(&outs, 11);
 	assert!(started.contains(r#""drag":"reorder-layer""#), "{started:?}");
 	assert!(started.contains(r#""drop":"move-fact""#), "{started:?}");
@@ -432,6 +438,215 @@ fn plugin(root: &Path, id: &str, extra: &str, host: &str) {
 }
 
 #[test]
+fn replicas_have_private_events_replay_checkpoints_and_retire_on_reload() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"model",
+		"[ui.main]\nentry=\"ui.luau\"\n[[blocks]]\nid=\"demo\"\ntitle=\"Demo\"",
+		r#"tern.block.define("demo",{init=function(_,_,saved) return {n=saved or 0} end,
+		model=function(s)return s.n end, event=function(s,e) if e.ev=="increment" then s.n+=1 end end,
+		save=function(s)return s.n end, unmount=function() tern.kv.set("retired",true) end})"#,
+	);
+	fs::write(plugins.join("model/ui.luau"),r#"
+		local local_count=0
+		return {mount=function(ui,data) ui.el("n","","button");ui.text("n",tostring(data));ui.bind("n","click") end,
+		update=function(ui,data)ui.text("n",tostring(data)) end,
+		event=function(ui,ev) if ev.value=="local" then local_count+=1;ui.text(ev.key,"local "..local_count) else ui.send(ev.key,"increment","") end end}
+	"#).unwrap();
+	let mut rt = runtime(&plugins, &tmp.path().join("data"));
+	let launch = BlockLaunch { kind: "model.demo".into(), ..Default::default() };
+	let link = rt.start_block(1, &launch, 80, 24).unwrap();
+	let first = collect(&rt, Duration::from_secs(2), |out| {
+		out.iter().any(|o| matches!(o, Out::UiFrame { .. }))
+	});
+	assert!(first.iter().all(|o| !matches!(
+		o,
+		Out::PaneBytes { .. } | Out::SurfaceFrame { .. } | Out::UiReplica { .. }
+	)));
+	let epoch = rt.ui_checkpoint(1).unwrap().epoch;
+	let snapshot = |rt: &Runtime, conn: u64| {
+		rt.ui_subscribe(1, conn);
+		collect(rt, Duration::from_secs(2), |o| {
+			o.iter()
+				.any(|o| matches!(o,Out::UiReplica{conn:c,..} if *c==conn))
+		})
+		.into_iter()
+		.find_map(|o| {
+			if let Out::UiReplica { conn: c, frame, .. } = o
+				&& c == conn
+			{
+				Some(frame)
+			} else {
+				None
+			}
+		})
+		.unwrap()
+	};
+	let click = |rt: &Runtime, conn: u64, epoch: u64, value: &str| {
+		rt.ui_event(
+			1,
+			crate::replica::UiInput::new(
+				epoch,
+				true,
+				crate::replica::UiEvent::named("n", "click", value),
+			),
+			Some(Origin { conn, window: format!("window-{conn}") }),
+		);
+	};
+	let a = snapshot(&rt, 10);
+	let b = snapshot(&rt, 11);
+	click(&rt, 10, epoch, "local");
+	let delta = collect(&rt, Duration::from_secs(2), |o| {
+		o.iter().any(|o| matches!(o, Out::UiReplica { .. }))
+	});
+	assert!(
+		delta
+			.iter()
+			.any(|o| matches!(o,Out::UiReplica{conn:10,frame,..} if frame.base==a.revision))
+	);
+	assert!(
+		!delta
+			.iter()
+			.any(|o| matches!(o, Out::UiReplica { conn: 11, .. }))
+	);
+	let local = snapshot(&rt, 10);
+	assert_eq!(local.base, 0);
+	let replay = crate::replica::Frame::decode(&local.encode().unwrap()).unwrap();
+	assert!(
+		replay
+			.ops
+			.contains(&crate::replica::UiOp::Text("n".into(), "local 1".into()))
+	);
+	assert_eq!(snapshot(&rt, 11).ops, b.ops);
+	click(&rt, 10, epoch, "global");
+	let changed = collect(&rt, Duration::from_secs(2), |outs| {
+		outs
+			.iter()
+			.any(|o| matches!(o,Out::PaneState{state,..} if state=="1"))
+	});
+	assert!(
+		changed
+			.iter()
+			.any(|o| matches!(o,Out::UiFrame{frame,..} if frame.data==serde_json::json!(1)))
+	);
+	rt.ui_disconnect(10);
+	assert_eq!(snapshot(&rt, 10).data, serde_json::json!(1));
+	rt.reload(Switches::default());
+	collect(&rt, Duration::from_secs(2), |out| {
+		out.iter()
+			.any(|o| matches!(o,Out::UiFrame{frame,..} if frame.epoch!=epoch))
+	});
+	assert_ne!(rt.ui_checkpoint(1).unwrap().epoch, epoch);
+	let persisted: serde_json::Value =
+		serde_json::from_slice(&fs::read(tmp.path().join("data/model/kv.json")).unwrap()).unwrap();
+	assert_eq!(persisted["retired"], true);
+	click(&rt, 10, epoch, "global");
+	assert_eq!(
+		rt.ui_checkpoint(1).unwrap().data,
+		serde_json::json!(1),
+		"queued old-instance input was rejected"
+	);
+	drop(link);
+	assert!(rt.ui_checkpoint(1).is_none());
+}
+
+#[test]
+fn browser_vms_reach_only_approved_same_connection_grants_through_the_broker() {
+	use std::{rc::Rc, sync::Arc};
+
+	use crate::replica::cap::{Access, Capability, Caps, Signal};
+	struct Who(Signal);
+	impl Capability for Who {
+		fn request(
+			&self,
+			cx: &Access,
+			_: &str,
+			_: &serde_json::Value,
+		) -> Result<serde_json::Value, String> {
+			Ok(serde_json::json!({ "conn": cx.host, "pane": cx.pane }))
+		}
+
+		fn signal(&self) -> &Signal {
+			&self.0
+		}
+	}
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"grants",
+		"[ui.main]\nentry=\"ui.luau\"\ncapabilities=[\"git\", \
+		 \"files\"]\n[[blocks]]\nid=\"b\"\ntitle=\"B\"",
+		r#"tern.block.define("b",{init=function() return {} end, model=function() return 0 end})"#,
+	);
+	fs::write(
+		plugins.join("grants/ui.luau"),
+		r#"return {mount=function(ui)
+			ui.el("t","","p")
+			local ok, r = pcall(ui.cap.request, "git", "who")
+			local files = pcall(ui.cap.request, "files", "who")
+			ui.text("t", (ok and ("conn=" .. r.conn .. " pane=" .. r.pane) or "denied") .. (files and " files" or ""))
+		end}"#,
+	)
+	.unwrap();
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	let built = Arc::new(parking_lot::Mutex::new(Vec::<(u64, Vec<String>)>::new()));
+	let log = built.clone();
+	rt.set_broker(Arc::new(move |access: &Rc<Access>, _: super::BrokerCx| {
+		log.lock().push((access.host, access.names().to_vec()));
+		let caps = Caps::default();
+		caps.grant("git", Rc::new(Who(Signal::default())));
+		caps.grant("files", Rc::new(Who(Signal::default())));
+		super::BrokerGrant { caps, pump: None }
+	}));
+	let _link = rt
+		.start_block(1, &BlockLaunch { kind: "grants.b".into(), ..Default::default() }, 80, 24)
+		.unwrap();
+	collect(&rt, Duration::from_secs(2), |out| out.iter().any(|o| matches!(o, Out::UiFrame { .. })));
+	let shown = |rt: &Runtime, conn: u64, subscribe: bool| {
+		if subscribe {
+			rt.ui_subscribe(1, conn);
+		}
+		let outs = collect(rt, Duration::from_secs(2), |o| {
+			o.iter()
+				.any(|o| matches!(o, Out::UiReplica { conn: c, .. } if *c == conn))
+		});
+		outs
+			.into_iter()
+			.find_map(|o| match o {
+				Out::UiReplica { conn: c, frame, .. } if c == conn => Some(format!("{:?}", frame.ops)),
+				_ => None,
+			})
+			.unwrap()
+	};
+	let denied = shown(&rt, 10, true);
+	assert!(denied.contains("denied"), "declared but unapproved: {denied}");
+	assert!(built.lock().is_empty(), "nothing is built for an unapproved entry");
+
+	let approvals = |names: &[&str]| {
+		[("grants/main".to_owned(), names.iter().map(|n| (*n).to_owned()).collect())]
+			.into_iter()
+			.collect()
+	};
+	rt.set_approvals(approvals(&["git", "db"]));
+	let granted = shown(&rt, 10, false);
+	assert!(granted.contains("conn=10 pane=1"), "{granted}");
+	assert!(
+		!granted.contains("files"),
+		"an approved name the entry never declared or a declared one never approved stays out"
+	);
+	assert_eq!(built.lock().last().cloned(), Some((10, vec!["git".to_owned()])));
+	let other = shown(&rt, 11, true);
+	assert!(other.contains("conn=11 pane=1"), "each connection leases for itself: {other}");
+
+	rt.set_approvals(approvals(&[]));
+	let withdrawn = shown(&rt, 10, false);
+	assert!(withdrawn.contains("denied"), "a withdrawn approval re-leases at once: {withdrawn}");
+}
+
+#[test]
 fn undefined_declarations_fail_the_plugin() {
 	let tmp = tempfile::tempdir().unwrap();
 	let plugins = tmp.path().join("plugins");
@@ -494,9 +709,9 @@ fn a_block_opens_its_surface_in_its_font() {
 
 	let launch = BlockLaunch { kind: "dash.dash".into(), ..BlockLaunch::default() };
 	let _link = rt.start_block(5, &launch, 80, 24).expect("starts");
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 5));
 	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-	screen.feed(bytes(&outs, 5).as_bytes());
+	crate::block::feed_screen(&mut screen, 5, &outs);
 	let surface = screen
 		.surfaces()
 		.iter()
@@ -521,9 +736,10 @@ fn a_block_opts_into_native_editing_and_hears_its_edits() {
 			view = function(s)
 				return { main = tern.ui.col({ tern.ui.node("editor", { text = s.text }) }) }
 			end,
-			event = function(s, ev)
+			event = function(s, ev, cx)
 				if ev.ev == "edit" then
 					s.text = s.text:sub(1, ev.from) .. ev.text .. s.text:sub(ev.to + 1)
+					cx:frame({{"focus", "main.0"}})
 				end
 			end,
 			save = function(s) return s.text end,
@@ -557,11 +773,11 @@ fn a_block_opts_into_native_editing_and_hears_its_edits() {
 
 	let launch = BlockLaunch { kind: "pad.pad".into(), ..BlockLaunch::default() };
 	let mut link = rt.start_block(5, &launch, 80, 24).expect("starts");
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 5));
 	let started = bytes(&outs, 5);
 	assert!(started.contains("\"features\":[\"edit\",\"undo\"]"), "{started:?}");
 	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-	screen.feed(started.as_bytes());
+	crate::block::feed_screen(&mut screen, 5, &outs);
 	let features = screen.surfaces().features();
 	assert!(features.edit && features.undo, "{features:?}");
 
@@ -571,6 +787,11 @@ fn a_block_opts_into_native_editing_and_hears_its_edits() {
 	);
 	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
 	assert_eq!(state(&outs), Some("\"bye\""));
+	crate::block::feed_screen(&mut screen, 5, &outs);
+	let surface = screen.surfaces().iter().find(|s| s.is_open()).unwrap();
+	assert_eq!(surface.doc().node_text("main.0"), Some("bye"));
+	assert_eq!(surface.doc().focus(), Some("main.0"));
+	assert_eq!(surface.seq(), 3); // initial view, edited view, authored focus frame
 }
 
 #[test]
@@ -623,11 +844,11 @@ fn a_chat_block_opens_inline_and_hears_sends_only_when_it_takes_them() {
 
 	let launch = BlockLaunch { kind: "talk.chat".into(), ..BlockLaunch::default() };
 	let mut link = rt.start_block(5, &launch, 80, 24).expect("starts");
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 5));
 	let started = bytes(&outs, 5);
 	assert!(started.contains("\"features\":[\"send\"]"), "{started:?}");
 	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-	screen.feed(started.as_bytes());
+	crate::block::feed_screen(&mut screen, 5, &outs);
 	assert!(screen.surfaces().features().send);
 	let surface = screen
 		.surfaces()
@@ -638,14 +859,14 @@ fn a_chat_block_opens_inline_and_hears_sends_only_when_it_takes_them() {
 	link.write(send);
 	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
 	assert_eq!(state(&outs), Some(r#"{"seen":"send:hi,"}"#));
-	screen.feed(bytes(&outs, 5).as_bytes());
+	crate::block::feed_screen(&mut screen, 5, &outs);
 	// Clearing erases the inline surface's anchor: it opens again, at the
 	// top, with the whole view, and the old one goes.
 	link.clear();
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 5));
 	let cleared = bytes(&outs, 5);
 	assert!(cleared.starts_with("\x1b[H\x1b[2J\x1b[3J\x1b_tsp;o;"), "{cleared:?}");
-	screen.feed(cleared.as_bytes());
+	crate::block::feed_screen(&mut screen, 5, &outs);
 	assert_eq!(screen.surfaces().iter().count(), 1);
 	let surface = screen
 		.surfaces()
@@ -656,7 +877,7 @@ fn a_chat_block_opens_inline_and_hears_sends_only_when_it_takes_them() {
 
 	let launch = BlockLaunch { kind: "talk.quiet".into(), ..BlockLaunch::default() };
 	let mut link = rt.start_block(6, &launch, 80, 24).expect("starts");
-	collect(&rt, Duration::from_secs(5), |o| bytes(o, 6).contains("tsp;f;"));
+	collect(&rt, Duration::from_secs(5), |o| has_frame(o, 6));
 	link.write(send);
 	link.write(action);
 	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
@@ -715,8 +936,8 @@ fn a_block_status_ends_with_it_unless_it_finished_or_failed() {
 	let launch = BlockLaunch { kind: "st.job".into(), ..BlockLaunch::default() };
 	let mut link = rt.start_block(7, &launch, 80, 24).expect("starts");
 	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 7).contains("tsp;f;"));
-	screen.feed(bytes(&outs, 7).as_bytes());
+	let outs = collect(&rt, Duration::from_secs(5), |o| has_frame(o, 7));
+	crate::block::feed_screen(&mut screen, 7, &outs);
 
 	link.write(act("bad").as_bytes());
 	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
@@ -733,7 +954,7 @@ fn a_block_status_ends_with_it_unless_it_finished_or_failed() {
 
 	link.write(act("work").as_bytes());
 	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 7).contains("\x1b]7501;"));
-	screen.feed(bytes(&outs, 7).as_bytes());
+	crate::block::feed_screen(&mut screen, 7, &outs);
 	let record = screen.status().current().cloned().expect("a record");
 	assert_eq!(
 		(record.state, record.progress, record.msg.as_deref(), record.app.as_deref()),
@@ -741,17 +962,17 @@ fn a_block_status_ends_with_it_unless_it_finished_or_failed() {
 	);
 	link.write(act("end").as_bytes());
 	let outs = collect(&rt, Duration::from_secs(5), |o| exited(o, 7));
-	screen.feed(bytes(&outs, 7).as_bytes());
+	crate::block::feed_screen(&mut screen, 7, &outs);
 	assert!(screen.status().is_empty(), "{:?}", screen.status().current());
 
 	let mut link = rt.start_block(8, &launch, 80, 24).expect("starts");
 	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
-	collect(&rt, Duration::from_secs(5), |o| bytes(o, 8).contains("tsp;f;"));
+	collect(&rt, Duration::from_secs(5), |o| has_frame(o, 8));
 	link.write(act("work").as_bytes());
 	link.write(act("done").as_bytes());
 	link.write(act("end").as_bytes());
 	let outs = collect(&rt, Duration::from_secs(5), |o| exited(o, 8));
-	screen.feed(bytes(&outs, 8).as_bytes());
+	crate::block::feed_screen(&mut screen, 8, &outs);
 	let record = screen.status().current().cloned().expect("the done record");
 	assert_eq!((record.state, record.msg.as_deref()), (State::Done, Some("Built")));
 }
@@ -1160,7 +1381,7 @@ tern.block.define("hello", {
 			.map(|v| v.text)
 	};
 	let initial = collect(&rt, Duration::from_secs(2), |outs| {
-		text().as_deref() == Some("en startup") && bytes(outs, 9).contains("tsp;f;")
+		text().as_deref() == Some("en startup") && has_frame(outs, 9)
 	});
 	let started = bytes(&initial, 9);
 	assert!(started.contains("\"t\":\"Hello\""), "{started:?}; {:?}", toasts(&initial));
@@ -1169,7 +1390,7 @@ tern.block.define("hello", {
 	let ar = Locale::parse("ar").unwrap();
 	rt.set_locale(ar);
 	let outs = collect(&rt, Duration::from_secs(2), |outs| {
-		text().as_deref() == Some("ar en>ar:rtl") && bytes(outs, 9).contains("tsp;f;")
+		text().as_deref() == Some("ar en>ar:rtl") && has_frame(outs, 9)
 	});
 	let rendered = bytes(&outs, 9);
 	assert!(rendered.contains("\"t\":\"مرحبا بالعالم\""), "{rendered:?}");

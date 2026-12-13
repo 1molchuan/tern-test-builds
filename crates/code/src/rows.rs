@@ -6,7 +6,7 @@ use std::{ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
 use stencil_textbuf::encoding::Indent;
-use stencil_ui::{Ui, css::Property as P};
+use stencil_ui::css::Property as P;
 
 use crate::{
 	Anchor, CodeView, Document, Layout, LongRows, LongRowsRun, Metrics, Slot,
@@ -20,7 +20,7 @@ use crate::{
 impl CodeView {
 	/// Rebuilds the frame's rows for the current anchor (reusing rows that
 	/// stay), then the marks and the scrollbar.
-	pub fn layout<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn layout(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		self.catch_up(doc);
 		let Some(m) = self.font.metrics else {
 			return;
@@ -161,7 +161,7 @@ impl CodeView {
 	/// edge it is past when off screen), rows of `h` px; every row when
 	/// it has no more than the overscan (they all fill wherever it is, so
 	/// its place need not be laid out).
-	fn inline_band<A: 'static>(&self, ui: &Ui<A>, h: f64) -> Range<u64> {
+	fn inline_band(&self, ui: &stencil_ui::Document, h: f64) -> Range<u64> {
 		let rows = self.text.map.rows();
 		if rows <= limits::OVERSCAN as u64 {
 			return 0..rows;
@@ -177,7 +177,7 @@ impl CodeView {
 	/// window's viewport left the ones it holds. [`CodeView::tick`] checks
 	/// too; a host calling this from its scroll container's `Scroll` keeps
 	/// long views filled in the frame the page moved.
-	pub fn page_scrolled<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub fn page_scrolled(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		if self.layout == Layout::Inline && self.band_moved(ui) {
 			self.layout(ui, doc);
 		}
@@ -185,7 +185,7 @@ impl CodeView {
 
 	/// Whether an inline view's viewport band came within half the
 	/// overscan of the rows it holds (the page scrolled): time to refill.
-	pub(crate) fn band_moved<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub(crate) fn band_moved(&self, ui: &stencil_ui::Document) -> bool {
 		let Some(m) = self.font.metrics else {
 			return false;
 		};
@@ -353,10 +353,7 @@ impl CodeView {
 		}
 		let k = k - ghost_n;
 		// 2. The inline AI prompt block's room: blank.
-		let ai_room = self
-			.inline_ai
-			.as_ref()
-			.map_or(0, |ai| ai.room_above(line));
+		let ai_room = self.inline_ai.as_ref().map_or(0, |ai| ai.room_above(line));
 		if k < ai_room {
 			row.phantom_kind = crate::paint::PHANTOM_ROOM;
 			row.dirty = true;

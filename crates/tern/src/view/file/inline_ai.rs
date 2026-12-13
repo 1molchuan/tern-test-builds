@@ -17,7 +17,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_code::{CodeHost as _, InlineAiRequest};
+use stencil_code::InlineAiRequest;
 
 use super::predict::is_sensitive_path;
 use crate::{session::Pane, settings::Settings, view::Tern};
@@ -135,10 +135,7 @@ pub fn open(app: &mut Tern) {
 	}
 	let label = provider_label(&app.session.settings);
 	let doc_rc = app.files.doc_of_block(id).and_then(|d| d.text.clone());
-	let (Some(doc_rc), Some(view)) = (doc_rc, app.stage.file_mut(id)) else {
-		return;
-	};
-	let Some(code) = view.code_mut() else {
+	let (Some(doc_rc), Some(code)) = (doc_rc, super::views::code_handle(app, id)) else {
 		return;
 	};
 	let doc = doc_rc.borrow();
@@ -152,11 +149,11 @@ pub fn open(app: &mut Tern) {
 		return;
 	}
 	app.files.predict.cancel();
-	code.open_inline_ai(&mut app.ui, &doc, &label);
+	code.with_view(&mut app.ui, |ui, code| code.open_inline_ai(ui, &doc, &label));
 	// Rendering re-syncs the block, which borrows the buffer mutably.
 	drop(doc);
 	// The selection gave way to a caret at the range's start.
-	app.selection_changed(id);
+	super::code_host::selection_changed(app, id);
 	app.render();
 }
 
@@ -171,7 +168,7 @@ pub fn available(app: &Tern) -> bool {
 	if !block.mode.is_text() {
 		return false;
 	}
-	app.stage.file(id).and_then(|v| v.code()).is_some()
+	super::views::code_handle(app, id).is_some()
 }
 
 /// Cancels any active Inline AI stream for `(id, slot)`.
@@ -191,13 +188,15 @@ pub fn submit(app: &mut Tern, id: u64, slot: u32, request: InlineAiRequest) {
 		.map(|b| b.file.path.clone());
 	if path.as_deref().is_some_and(is_sensitive_path) {
 		if let Some(doc_rc) = app.files.doc_of_block(id).and_then(|d| d.text.clone())
-			&& let Some(code) = app.stage.file_mut(id).and_then(|v| v.code_mut())
+			&& let Some(code) = super::views::code_handle(app, id)
 		{
-			code.fail_inline_ai(
-				&mut app.ui,
-				&doc_rc.borrow(),
-				"Sensitive files are never sent to AI providers.",
-			);
+			code.with_view(&mut app.ui, |ui, code| {
+				code.fail_inline_ai(
+					ui,
+					&doc_rc.borrow(),
+					"Sensitive files are never sent to AI providers.",
+				);
+			});
 		}
 		return;
 	}
@@ -302,18 +301,16 @@ pub fn tick(app: &mut Tern) -> bool {
 			.files
 			.doc_of_block(env.block_id)
 			.and_then(|d| d.text.clone());
-		let (Some(doc_rc), Some(view)) = (doc_rc, app.stage.file_mut(env.block_id)) else {
-			continue;
-		};
-		let Some(code) = view.code_mut() else {
+		let (Some(doc_rc), Some(code)) = (doc_rc, super::views::code_handle(app, env.block_id))
+		else {
 			continue;
 		};
 		let doc = doc_rc.borrow();
-		match env.event {
-			StreamEvent::Chunk(chunk) => code.push_inline_ai_chunk(&mut app.ui, &doc, &chunk),
-			StreamEvent::Done => code.finish_inline_ai(&mut app.ui, &doc),
-			StreamEvent::Error(err) => code.fail_inline_ai(&mut app.ui, &doc, &err),
-		}
+		code.with_view(&mut app.ui, |ui, code| match env.event {
+			StreamEvent::Chunk(chunk) => code.push_inline_ai_chunk(ui, &doc, &chunk),
+			StreamEvent::Done => code.finish_inline_ai(ui, &doc),
+			StreamEvent::Error(err) => code.fail_inline_ai(ui, &doc, &err),
+		});
 		changed = true;
 	}
 	changed

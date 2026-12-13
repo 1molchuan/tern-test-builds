@@ -19,17 +19,22 @@
 //!   `span.wg-v` with what the editor calls it.
 
 use stencil_i18n::tr;
+use stencil_icons::IconHandle;
 use stencil_kit::{DotState, StatusDot};
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, EventKind, NodeId, Ui,
+	Atom, Document, NodeId, RetainedComponent,
 	css::{Length, Property, Value as CssValue},
 	ui,
 };
 
 use super::{super::place::GitPart, pane::Run, tree::El};
-use crate::{gitinfo::Summary, plugins::Segment, widgets::Style};
+use crate::{
+	gitinfo::Summary,
+	plugins::Segment,
+	widgets::{Placed, Style},
+};
 
 /// Samples a graph spans: its newest on the right edge.
 pub const SPAN: usize = 40;
@@ -48,7 +53,7 @@ pub enum Glyph {
 
 impl Glyph {
 	/// The icon it names, if any.
-	fn icon(&self) -> Option<Icon> {
+	pub(super) fn icon(&self) -> Option<Icon> {
 		match self {
 			Self::Icon(icon) => Some(*icon),
 			Self::Named(name) => stencil_surface::icons::named(name),
@@ -161,236 +166,179 @@ impl Face {
 	}
 }
 
-/// The parts of a mounted face that change in place.
-#[derive(Clone, Copy)]
-pub enum Parts {
-	/// A blank's or the directory's text.
-	Text(NodeId),
-	/// The spacer: nothing.
-	Spacer,
-	/// The branch.
-	Git(GitPart),
-	/// The last command: its live dot and words.
-	Run {
-		/// `.wg-run`.
-		run: NodeId,
-		/// The live dot.
-		dot: NodeId,
-		/// `.wg-say`.
-		say: NodeId,
-	},
-	/// Plugins' segments (rebuilt on change).
-	Segments,
-	/// A meter.
-	Meter(MeterParts),
-	/// A skin's elements (the widget element's children).
-	Tree,
-}
+/// The displayed face is also the command/drag payload and, for custom
+/// skins, the renderer input used to update an existing SVG/HTML tree.
+impl RetainedComponent for Face {
+	type Action = ();
+	type Props<'a> = (&'a Placed, Option<Face>);
+	type State = Option<Face>;
 
-/// A mounted meter's parts.
-#[derive(Clone, Copy)]
-pub struct MeterParts {
-	/// The icon's slot (`span.wg-ico`, its svg remounted when the icon
-	/// changes).
-	ico:   NodeId,
-	/// The gauge: a bar's fill, a ring's arc, a graph's `[area, line]`.
-	gauge: Gauge,
-	/// `span.wg-v`.
-	text:  NodeId,
-}
+	fn mount(
+		doc: &mut Document,
+		parent: NodeId,
+		(placed, face): Self::Props<'_>,
+	) -> (NodeId, Self::State) {
+		let root = doc.create(stencil_ui::Tag::Div);
+		doc.append(parent, root);
+		ui!(patch doc, root => <div class="wg" data-widget={placed.id.as_str()} data-style={super::style_of(placed)}/>);
+		super::attach_skin(doc, root, placed);
+		if let Some(face) = &face {
+			paint(doc, root, None, face);
+		}
+		(root, face)
+	}
 
-/// A meter's gauge.
-#[derive(Clone, Copy)]
-enum Gauge {
-	/// Text alone.
-	None,
-	/// `.wg-fill`.
-	Bar(NodeId),
-	/// The ring's arc.
-	Ring(NodeId),
-	/// The graph's area and line.
-	Graph(NodeId, NodeId),
-}
-
-/// Whether `parts` (mounted for `was`) can show `face` in place.
-fn fits(was: &Face, face: &Face) -> bool {
-	match (was, face) {
-		(Face::Meter(_, sa), Face::Meter(_, sb)) => sa == sb,
-		_ => std::mem::discriminant(was) == std::mem::discriminant(face),
+	fn patch(
+		doc: &mut Document,
+		root: NodeId,
+		state: &mut Self::State,
+		(placed, face): Self::Props<'_>,
+	) {
+		doc.patch_attr(root, "data-style", super::style_of(placed));
+		if let Some(face) = face {
+			paint(doc, root, state.as_ref(), &face);
+			*state = Some(face);
+		}
 	}
 }
 
-/// Draws `face` into widget element `root`, whose `parts` showed `was`
-/// (`None`: nothing mounted yet). Returns its parts now.
-pub fn draw(
-	ui: &mut Ui<super::Tern>,
-	root: NodeId,
-	parts: Option<Parts>,
-	was: Option<&Face>,
-	face: &Face,
-) -> Parts {
-	let parts = match (parts, was) {
-		(Some(parts), Some(was)) if fits(was, face) => parts,
-		_ => {
-			ui.clear_children(root);
-			mount(ui, root, face)
-		},
-	};
-	fill(ui, root, parts, was.filter(|w| fits(w, face)), face);
-	parts
-}
-
-/// Mounts the parts `face` needs into `root`.
-fn mount(ui: &mut Ui<super::Tern>, root: NodeId, face: &Face) -> Parts {
+fn paint(doc: &mut Document, root: NodeId, previous: Option<&Face>, face: &Face) {
+	if let Some(Face::Tree(old)) = previous
+		&& !matches!(face, Face::Tree(_))
+	{
+		super::tree::sync(doc, root, Some(&old.els), &[]);
+	}
+	let first_run = !matches!(previous, Some(Face::Run(_)));
+	let (mut fill, mut arc, mut paths) = (None::<NodeId>, None::<NodeId>, None::<NodeId>);
+	ui!(patch doc, root =>
+		<div class:blank={face.blank()}>
+			if let Face::Blank(name) = face { <span class="wg-v">{name.as_str()}</span> }
+			if let Face::Cwd(line) = face { <span class="wg-v">{line.text.as_str()}</span> }
+			if let Face::Git(summary) = face { <Branch props={summary.as_ref()}/> }
+			if let Face::Run(r) = face {
+				<span class="wg-run" class:snap={r.snap || first_run} class:idle={!r.live}
+					class:ok={r.tone == Some("ok")} class:bad={r.tone == Some("bad")}>
+					<StatusDot props={StatusDot::new(if r.live { DotState::Live } else { DotState::Idle }).title("Running")}
+						aria-hidden={if r.live { "false" } else { "true" }}/>
+					<span class="wg-say">{r.line.text.as_str()}</span>
+				</span>
+			}
+			if let Face::Meter(m, style) = face {
+				<span class="wg-ico" class:none={m.icon.is_none()} aria-hidden="true">
+					if let Some(icon) = m.icon.as_ref().and_then(Glyph::icon) { <FittedIcon props={icon}/> }
+				</span>
+				if *style == Style::Bar {
+					<span class="wg-bar" aria-hidden="true"><span ref={&mut fill} class="wg-fill"/></span>
+				}
+				if *style == Style::Ring {
+					<svg class="wg-ring" viewBox="0 0 16 16" aria-hidden="true">
+						<circle class="wg-track" cx="8" cy="8" r="6"/>
+						<circle ref={&mut arc} class="wg-arc" cx="8" cy="8" r="6" pathLength="1" transform="rotate(-90 8 8)"/>
+					</svg>
+				}
+				if *style == Style::Graph {
+					<svg ref={&mut paths} class="wg-graph" viewBox="0 0 36 12" aria-hidden="true"/>
+				}
+				<span class="wg-v" class:none={m.text.is_empty()}>{m.text.as_str()}</span>
+			}
+		</div>
+	);
+	if let Face::Segments(segments) = face {
+		segments_into(doc, root, segments);
+	} else if matches!(previous, Some(Face::Segments(_))) {
+		segments_into(doc, root, &[]);
+	}
 	match face {
-		Face::Blank(_) | Face::Cwd(_) => Parts::Text(ui!(ui, root => <span class="wg-v"/>).root),
-		Face::Spacer => Parts::Spacer,
-		Face::Git(_) => {
-			let host = ui!(ui, root => <span class="tn-git" style="display:none"/>).root;
-			Parts::Git(GitPart::mount(ui, host))
-		},
-		Face::Run(_) => {
-			let r = ui!(ui, root => <span class="wg-run idle"><span ref=say class="wg-say"/></span>);
-			let dot = StatusDot::new(DotState::Idle)
-				.title("Running")
-				.mount(ui, r.root)
-				.root;
-			ui.insert_before(r.root, dot, Some(r.say));
-			ui.set_attr(dot, "aria-hidden", "true");
-			Parts::Run { run: r.root, dot, say: r.say }
-		},
-		Face::Segments(_) => Parts::Segments,
-		Face::Tree(_) => Parts::Tree,
-		Face::Meter(_, style) => {
-			let ico = ui!(ui, root => <span class="wg-ico" aria-hidden="true"/>).root;
-			let gauge = match style {
-				Style::Text => Gauge::None,
-				Style::Bar => {
-					let r = ui!(ui, root =>
-						<span class="wg-bar" aria-hidden="true"><span ref=fill class="wg-fill"/></span>
-					);
-					Gauge::Bar(r.fill)
-				},
-				Style::Ring => {
-					let r = ui!(ui, root =>
-						<svg class="wg-ring" viewBox="0 0 16 16" aria-hidden="true">
-							<circle class="wg-track" cx="8" cy="8" r="6"/>
-							<circle ref=arc class="wg-arc" cx="8" cy="8" r="6" pathLength="1" transform="rotate(-90 8 8)"/>
-						</svg>
-					);
-					Gauge::Ring(r.arc)
-				},
-				Style::Graph => {
-					let viewbox = format!("0 0 {} {}", GRAPH.w, GRAPH.h);
-					let r = ui!(ui, root =>
-						<svg class="wg-graph" viewBox={viewbox} aria-hidden="true">
-							<path ref=area class="wg-area" fill="currentColor" fill-opacity="0.16" stroke="none"/>
-							<path ref=line class="wg-line" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-						</svg>
-					);
-					Gauge::Graph(r.area, r.line)
-				},
-			};
-			let text = ui!(ui, root => <span class="wg-v"/>).root;
-			Parts::Meter(MeterParts { ico, gauge, text })
-		},
-	}
-}
-
-/// Shows `face` in `parts` (mounted for it; `was`: what they showed, when
-/// it fits them).
-fn fill(ui: &mut Ui<super::Tern>, root: NodeId, parts: Parts, was: Option<&Face>, face: &Face) {
-	match (parts, face) {
-		(Parts::Text(node), Face::Blank(name)) => {
-			ui.set_text(node, name);
-			ui.set_attr(
+		Face::Meter(m, _) => {
+			let v = m.value.unwrap_or(0.0).clamp(0.0, 1.0);
+			if let Some(fill) = fill {
+				doc.style(fill).var("--v", v);
+			}
+			if let Some(arc) = arc {
+				let dash = CssValue::Dashes(vec![Length::Px(v), Length::Px(1.0)]);
+				doc.style(arc).set(Property::StrokeDasharray, dash);
+				doc.toggle_class(arc, "empty", v <= 0.0);
+			}
+			if let Some(svg) = paths
+				&& !matches!(previous, Some(Face::Meter(old, Style::Graph)) if old.series == m.series)
+			{
+				let (line, area) = graph(&m.series);
+				ui!(patch doc, svg =>
+					<svg>
+						<path class="wg-area" d={area} fill="currentColor" fill-opacity="0.16" stroke="none"/>
+						<path class="wg-line" d={line} fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+					</svg>
+				);
+			}
+			root_into(
+				doc,
 				root,
-				"title",
-				tr!("widgets.draw.not_available", name = stencil_i18n::Arg::display(&name),),
+				&m.title,
+				m.level,
+				m.tone.as_deref(),
+				m.plugin.as_deref(),
+				m.click.is_some(),
 			);
 		},
-		(Parts::Text(node), Face::Cwd(line)) => {
-			ui.set_text(node, &line.text);
-			ui.set_attr(root, "title", line.title.clone());
-		},
-		(Parts::Git(part), Face::Git(summary)) => part.sync(ui, summary.as_ref()),
-		(Parts::Run { run, dot, say }, Face::Run(r)) => {
-			ui.toggle_class(run, "snap", r.snap || was.is_none());
-			ui.toggle_class(run, "idle", !r.live);
-			ui.toggle_class(dot, "live", r.live);
-			ui.set_attr(dot, "aria-hidden", if r.live { "false" } else { "true" });
-			ui.toggle_class(run, "ok", r.tone == Some("ok"));
-			ui.toggle_class(run, "bad", r.tone == Some("bad"));
-			ui.set_text(say, &r.line.text);
-			ui.set_attr(root, "title", r.line.title.clone());
-		},
-		(Parts::Segments, Face::Segments(segments)) => segments_into(ui, root, segments),
-		(Parts::Tree, Face::Tree(t)) => {
-			let old = match was {
+		Face::Tree(tree) => {
+			let old = match previous {
 				Some(Face::Tree(old)) => Some(old.els.as_slice()),
 				_ => None,
 			};
-			super::tree::sync(ui, root, old, &t.els);
-			let on = t.click.is_some();
-			root_into(ui, root, &t.title, t.level, t.tone.as_deref(), None, on);
+			super::tree::sync(doc, root, old, &tree.els);
+			root_into(
+				doc,
+				root,
+				&tree.title,
+				tree.level,
+				tree.tone.as_deref(),
+				None,
+				tree.click.is_some(),
+			);
 		},
-		(Parts::Meter(p), Face::Meter(m, _)) => {
-			let old = match was {
-				Some(Face::Meter(old, _)) => Some(old),
-				_ => None,
-			};
-			meter_into(ui, root, p, old, m);
-		},
-		_ => {},
-	}
-}
-
-/// Shows meter `m` in its parts `p` (`old`: what they showed).
-fn meter_into(
-	ui: &mut Ui<super::Tern>,
-	root: NodeId,
-	p: MeterParts,
-	old: Option<&Meter>,
-	m: &Meter,
-) {
-	if old.is_none_or(|o| o.icon != m.icon) {
-		ui.clear_children(p.ico);
-		if let Some(glyph) = &m.icon {
-			glyph_into(ui, p.ico, glyph);
-		}
-		ui.toggle_class(p.ico, "none", m.icon.is_none());
-	}
-	let value = m.value.map(|v| v.clamp(0.0, 1.0));
-	match p.gauge {
-		Gauge::None => {},
-		Gauge::Bar(fill) => {
-			ui.style(fill).var("--v", value.unwrap_or(0.0));
-		},
-		Gauge::Ring(arc) => {
-			let v = value.unwrap_or(0.0);
-			let dash = CssValue::Dashes(vec![Length::Px(v), Length::Px(1.0)]);
-			ui.style(arc).set(Property::StrokeDasharray, dash);
-			ui.toggle_class(arc, "empty", v <= 0.0);
-		},
-		Gauge::Graph(area, line) => {
-			if old.is_none_or(|o| o.series != m.series) {
-				let (l, a) = graph(&m.series);
-				ui.set_attr(area, "d", a);
-				ui.set_attr(line, "d", l);
+		_ => {
+			if matches!(previous, Some(Face::Meter(..) | Face::Tree(_))) {
+				root_into(doc, root, "", None, None, None, false);
+			}
+			match face {
+				Face::Blank(name) => doc.set_attr(
+					root,
+					"title",
+					tr!("widgets.draw.not_available", name = stencil_i18n::Arg::display(&name)),
+				),
+				Face::Cwd(line) => doc.patch_attr(root, "title", &line.title),
+				Face::Run(r) => doc.patch_attr(root, "title", &r.line.title),
+				_ => doc.remove_attr(root, "title"),
 			}
 		},
 	}
-	ui.set_text(p.text, &m.text);
-	ui.toggle_class(p.text, "none", m.text.is_empty());
-	let on = m.click.is_some();
-	root_into(ui, root, &m.title, m.level, m.tone.as_deref(), m.plugin.as_deref(), on);
+}
+
+/// The same live branch renderer that the pane header uses.
+struct Branch;
+
+impl RetainedComponent for Branch {
+	type Action = ();
+	type Props<'a> = Option<&'a Summary>;
+	type State = GitPart;
+
+	fn mount(doc: &mut Document, parent: NodeId, summary: Self::Props<'_>) -> (NodeId, GitPart) {
+		let root = ui!(retain doc, parent => <span class="tn-git"/>);
+		let part = GitPart::mount(doc, root);
+		part.sync(doc, summary);
+		(root, part)
+	}
+
+	fn patch(doc: &mut Document, _: NodeId, part: &mut GitPart, summary: Self::Props<'_>) {
+		part.sync(doc, summary);
+	}
 }
 
 /// Sets what widget element `root` itself carries: its tooltip `title`,
 /// `data-level`, `data-tone`, `data-plugin`, and whether a click acts on it
 /// (`on`).
 fn root_into(
-	ui: &mut Ui<super::Tern>,
+	doc: &mut Document,
 	root: NodeId,
 	title: &str,
 	level: Option<&'static str>,
@@ -398,30 +346,53 @@ fn root_into(
 	plugin: Option<&str>,
 	on: bool,
 ) {
-	ui.set_attr(root, "title", title.to_owned());
+	doc.patch_attr(root, "title", title);
 	for (name, value) in [("data-level", level), ("data-tone", tone), ("data-plugin", plugin)] {
-		match value {
-			Some(value) => ui.set_attr(root, name, value.to_owned()),
-			None => ui.remove_attr(root, name),
-		}
+		doc.patch_attr(root, name, value);
 	}
 	// A widget a click acts on is a button (outside the editor, which
 	// takes its clicks: `super::slot_click`), as is one a click shows the
 	// card of (`.carded`).
-	ui.toggle_class(root, "on", on);
+	doc.toggle_class(root, "on", on);
 	if on {
-		ui.set_attr(root, "role", "button");
-	} else if !super::editing_root(ui, root) && !ui.has_class(root, "carded") {
-		ui.remove_attr(root, "role");
+		doc.set_attr(root, "role", "button");
+	} else if !super::editing_root(doc, root) && !doc.has_class(root, "carded") {
+		doc.remove_attr(root, "role");
 	}
 }
 
-/// Mounts `glyph`'s icon into `host`, sized by the sheet: a brand logo
-/// comes sized to its viewBox, so its own size is cleared.
-pub fn glyph_into(ui: &mut Ui<super::Tern>, host: NodeId, glyph: &Glyph) {
+/// Brand marks have an intrinsic size. The widget sheet sets their display
+/// size, even when an existing mark changes to another icon set.
+pub(super) struct FittedIcon;
+
+impl RetainedComponent for FittedIcon {
+	type Action = ();
+	type Props<'a> = Icon;
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, icon: Icon) -> (NodeId, ()) {
+		let root = IconHandle::mount(icon, doc, parent).root;
+		doc.style(root)
+			.clear(Property::Width)
+			.clear(Property::Height);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, _: &mut (), icon: Icon) {
+		let handle = IconHandle { root };
+		if handle.current(doc) != Some(icon.any()) {
+			handle.show(doc, icon);
+			doc.style(root)
+				.clear(Property::Width)
+				.clear(Property::Height);
+		}
+	}
+}
+
+/// Mounts `glyph`'s icon into `host`, sized by the sheet.
+pub fn glyph_into(doc: &mut Document, host: NodeId, glyph: &Glyph) {
 	if let Some(icon) = glyph.icon() {
-		let svg = Component::<super::Tern>::mount(icon, ui, host).root;
-		ui.style(svg).clear(Property::Width).clear(Property::Height);
+		doc.mount_component::<FittedIcon>(host, icon);
 	}
 }
 
@@ -442,39 +413,57 @@ fn graph(series: &[f32]) -> (String, String) {
 	stencil_kit::meter::paths(&points, w, h, h)
 }
 
-/// Rebuilds plugins' status `segments` in `host`: `.wg-seg` spans (with
-/// `data-plugin` and `data-tone`), a click running a segment's command.
-pub fn segments_into(ui: &mut Ui<super::Tern>, host: NodeId, segments: &[Segment]) {
-	ui.clear_children(host);
-	for segment in segments {
-		let span = ui!(ui, host => <span class="wg-seg" data-plugin={segment.plugin.clone()}/>).root;
-		if let Some(tone) = &segment.tone {
-			ui.set_attr(span, "data-tone", tone.clone());
-		}
-		if let Some(icon) = segment
-			.icon
-			.as_deref()
-			.and_then(stencil_surface::icons::named)
-		{
-			let svg = icon.mount(ui, span).root;
-			ui.style(svg).clear(Property::Width).clear(Property::Height);
-		}
-		ui.append_text(span, &segment.text);
-		let Some(command) = &segment.command else {
-			continue;
-		};
-		ui.add_class(span, "on");
-		ui.set_attr(span, "role", "button");
-		ui.set_attr(span, "title", command.clone());
-		let command = command.clone();
-		ui.on(span, EventKind::Click, move |app: &mut super::Tern, ev| {
-			if super::editing(app) {
-				return;
+#[derive(Clone)]
+struct SegmentCmd(String);
+
+/// The bar widget, not a gallery preview, consumes plugin commands.
+pub fn attach(doc: &mut Document, host: NodeId) {
+	doc.on_action::<SegmentCmd>(host, |doc, act| {
+		let cmd = act.0.clone();
+		crate::view::defer(doc, move |app| {
+			if !super::editing(app) {
+				super::act(app, &Act::Command(cmd));
 			}
-			ev.stop();
-			super::act(app, &Act::Command(command.clone()));
 		});
-	}
+		true
+	});
+}
+
+/// The same plugin may supply more than one segment; retain each of its
+/// spans as other plugins appear and disappear.
+pub fn segments_into(doc: &mut Document, host: NodeId, segments: &[Segment]) {
+	let rows = segments.iter().enumerate().map(|(i, segment)| {
+		let occurrence = segments[..i]
+			.iter()
+			.filter(|s| s.plugin == segment.plugin)
+			.count();
+		((Atom::new(&segment.plugin), occurrence), segment)
+	});
+	ui!(patch doc, host =>
+		<div>
+			for (key, segment) in rows, key = key {
+				<span class="wg-seg" data-plugin={segment.plugin.as_str()} data-tone={segment.tone.as_deref()}
+					class:on={segment.command.is_some()} role={segment.command.as_ref().map(|_| "button")}
+					title={segment.command.as_deref()}
+					on:click={move |doc, ev| {
+						// A preview belongs to its gallery button; only the live
+						// widget can take that button's click for a command.
+						if doc.closest(host, "#widgetbar:not(.editing)").is_none() {
+							return;
+						}
+						if let Some(command) = doc.attr(ev.current, "title").and_then(|v| v.text()) {
+							ev.stop();
+							doc.emit(host, SegmentCmd(command.into_owned()));
+						}
+					}}>
+					if let Some(icon) = segment.icon.as_deref().and_then(stencil_surface::icons::named) {
+						<FittedIcon props={icon}/>
+					}
+					{segment.text.as_str()}
+				</span>
+			}
+		</div>
+	);
 }
 
 #[cfg(test)]

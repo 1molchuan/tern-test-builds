@@ -148,7 +148,7 @@ pub use shader_patch::{ShaderPatch, set_shader_patch};
 pub use slots::{SlotId, SlotValue};
 pub use stencil_math::{Insets, Rect, Size, Vec2};
 pub use stencil_path::{FillRule, LineCap, LineJoin, Path, PathBuilder, StrokeStyle};
-pub use surface::{Presented, Surface};
+pub use surface::{PresentationMode, Presented, Surface};
 pub use timing::FrameTimings;
 pub use turbulence::{Turbulence, TurbulenceColorMatrix, TurbulenceDesc};
 /// Keeps what the GPU's API compiles in `dir` between launches.

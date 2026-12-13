@@ -36,7 +36,10 @@ use serde_json::{Value, json};
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui, gfx};
+use stencil_ui::{
+	Document, EventKind, NodeId, PointerButton, Tag, gfx,
+	top_layer::{InputTrap, LayerTier},
+};
 
 pub use crate::view::{MenuItem as Item, MenuRow as Row};
 use crate::{
@@ -99,12 +102,12 @@ pub(crate) struct Opts<'a> {
 /// to close). A click on a choosable row while the surface listens flips its
 /// mark in place and calls `pick`; it does not close the popover (the
 /// caller does). Resting on a submenu row opens its submenu.
-pub(crate) fn open<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub(crate) fn open(
+	cx: &mut Cx<'_>,
 	anchor: NodeId,
 	items: &[Item],
 	opts: Opts<'_>,
-	pick: impl Fn(&mut State, &mut Ui<A>, &str, Option<bool>) + 'static,
+	pick: impl Fn(&mut State, &mut Document, &str, Option<bool>) + 'static,
 ) -> NodeId {
 	cx.ui.add_class(anchor, "sf-menu-anchor");
 	let pop = level(cx, anchor, items, opts);
@@ -216,7 +219,7 @@ fn menu_data(item: &Item) -> stencil_kit::MenuData<String> {
 }
 
 /// Draws a controlled menu through kit's nested-level renderer.
-fn level<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId, items: &[Item], opts: Opts<'_>) -> NodeId {
+fn level(cx: &mut Cx<'_>, parent: NodeId, items: &[Item], opts: Opts<'_>) -> NodeId {
 	let items: Vec<_> = items.iter().map(menu_data).collect();
 	let classes = stencil_kit::MenuLevelClasses {
 		menu:      "sf-menu-pop",
@@ -264,7 +267,7 @@ fn level<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId, items: &[Item], opts: Opt
 }
 
 /// Draws check or radio row `row` checked or not.
-fn set_mark<A: 'static>(ui: &mut Ui<A>, row: NodeId, on: bool) {
+fn set_mark(ui: &mut Document, row: NodeId, on: bool) {
 	ui.toggle_class(row, "on", on);
 	ui.set_attr(row, "aria-checked", if on { "true" } else { "false" });
 }
@@ -273,13 +276,13 @@ fn set_mark<A: 'static>(ui: &mut Ui<A>, row: NodeId, on: bool) {
 /// viewport, and inside the overlay card holding `root` when there is one:
 /// the card clips, so a menu in a sheet's foot (plan review's dock) opens
 /// upward instead of under the card's edge.
-pub(crate) fn fit<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
+pub(crate) fn fit(ui: &mut Document, root: NodeId) {
 	let viewport = ui.viewport;
 	let mut bounds = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, viewport);
 	let mut up = ui.parent(root);
 	while let Some(node) = up {
 		if ui.has_class(node, "sf-ov-card") {
-			bounds = bounds.intersect(&ui.rect_now(node));
+			bounds = bounds.intersect(&ui.rect_now(node).raw());
 			break;
 		}
 		up = ui.parent(node);
@@ -308,7 +311,7 @@ pub(crate) fn fit<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 }
 
 /// Appends a `<tag class=class>` to `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let n = ui.create(tag);
 	ui.add_class(n, class);
 	ui.append(parent, n);
@@ -331,6 +334,9 @@ struct Local {
 struct Menu {
 	/// The trigger button.
 	trigger: Option<NodeId>,
+	/// Retained trigger parts.
+	button:  button::Btn,
+	caret:   Option<NodeId>,
 	/// The popover drawn.
 	pop:     Option<NodeId>,
 	/// The pointer's choices (shared with the handlers).
@@ -366,13 +372,28 @@ fn apply(items: &mut [Item], local: &Local) {
 }
 
 /// Opens or closes `menu` node element `root` as the pointer did.
-fn show<A: 'static>(ui: &mut Ui<A>, root: NodeId, trigger: NodeId, open: bool) {
+fn show(
+	ui: &mut Document,
+	root: NodeId,
+	pop: Option<NodeId>,
+	trigger: NodeId,
+	open: bool,
+	present: bool,
+) {
 	ui.toggle_class(root, "open", open);
 	ui.set_attr(trigger, "aria-expanded", if open { "true" } else { "false" });
+	if let Some(pop) = pop {
+		if open && present {
+			ui.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+			ui.set_layer_light_dismiss(pop, Some(trigger));
+		} else {
+			ui.hide_top_layer(pop);
+		}
+	}
 }
 
 /// Builds or patches a `menu` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let root = m.el;
 	let id = node.id().to_owned();
 	if pass.first {
@@ -387,7 +408,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				ev.keep_focus();
 			}
 		});
-		let rc = Rc::clone(cx.rc);
 		let tid = id.clone();
 		cx.on(trigger, EventKind::Click, move |st, ui, ev| {
 			ev.stop();
@@ -396,16 +416,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 			let open = !ui.has_class(root, "open");
 			local.borrow_mut().open = Some(open);
-			show(ui, root, trigger, open);
+			let pop = st
+				.nodes
+				.get(&tid)
+				.and_then(|m| m.get::<Menu>())
+				.and_then(|m| m.pop);
+			show(ui, root, pop, trigger, open, true);
 			st.event(json!({ "ev": "toggle", "id": tid, "open": open }));
 			st.dirty = true;
-			if open {
-				dismiss(ui, &rc, &local, root, trigger, &tid);
-			}
 		});
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let mut items = items(p.arr("items"));
@@ -429,7 +448,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		menu.checked = drawn;
 	}
 	apply(&mut items, &local.borrow());
-	let old_pop = menu.pop.take();
+	if let Some(pop) = menu.pop.take() {
+		cx.ui.remove(pop);
+	}
 	let is_open = local
 		.borrow()
 		.open
@@ -448,7 +469,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if look.text.is_empty() && look.icon.is_none() {
 		look.icon = icons::named("more");
 	}
-	button::draw(cx.ui, trigger, &look);
+	let title = button::tooltip(&look, p.str("title"), button::disabled(p));
+	button::sync(cx.ui, trigger, &look, title, &mut menu.button, pass.first);
 	if look.text.is_empty() {
 		cx.ui.set_attr(
 			trigger,
@@ -459,28 +481,27 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else {
 		cx.ui.remove_attr(trigger, "aria-label");
 	}
-	if p.flag("caret")
-		&& let Some(icon) = icons::named("chev")
-	{
-		let caret = el(cx.ui, trigger, Tag::Span, "sf-menu-caret");
-		cx.ui.set_attr(caret, "aria-hidden", "true");
-		chips::append_icon(cx.ui, caret, icon);
-	}
-	show(cx.ui, root, trigger, is_open);
-
-	if let Some(old) = old_pop {
-		cx.ui.remove(old);
+	if p.flag("caret") {
+		if menu.caret.is_none()
+			&& let Some(icon) = icons::named("chev")
+		{
+			let caret = el(cx.ui, trigger, Tag::Span, "sf-menu-caret");
+			cx.ui.set_attr(caret, "aria-hidden", "true");
+			chips::append_icon(cx.ui, caret, icon);
+			menu.caret = Some(caret);
+		}
+	} else if let Some(caret) = menu.caret.take() {
+		cx.ui.remove(caret);
 	}
 	let opts = Opts {
 		variant: Variant::from_prop(p.str("variant")),
 		active:  p.str("active"),
 		end:     p.str("align") == Some("end"),
 	};
-	// Radio rows' groups, to remember a pick by group.
 	let mut groups = HashMap::default();
 	radio_groups(&items, &mut groups);
 	let (pid, plocal) = (id.clone(), Rc::clone(&local));
-	let pick = move |st: &mut State, ui: &mut Ui<A>, act: &str, checked: Option<bool>| {
+	let pick = move |st: &mut State, ui: &mut Document, act: &str, checked: Option<bool>| {
 		{
 			let mut l = plocal.borrow_mut();
 			if let Some(on) = checked {
@@ -500,15 +521,33 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ev["checked"] = json!(on);
 		}
 		st.event(ev);
-		show(ui, root, trigger, false);
+		let pop = st
+			.nodes
+			.get(&pid)
+			.and_then(|m| m.get::<Menu>())
+			.and_then(|m| m.pop);
+		show(ui, root, pop, trigger, false, false);
 		st.event(json!({ "ev": "toggle", "id": pid, "open": false }));
 		st.dirty = true;
 	};
 	let pop = open(cx, root, &items, opts, pick);
+	let (dl, did) = (Rc::clone(&local), id);
+	cx.on(pop, EventKind::Dismiss, move |st, ui, ev| {
+		if ev.target != pop {
+			return;
+		}
+		ev.prevent();
+		if !ui.has_class(root, "open") {
+			ui.hide_top_layer(pop);
+			return;
+		}
+		dl.borrow_mut().open = Some(false);
+		show(ui, root, Some(pop), trigger, false, false);
+		st.event(json!({ "ev": "toggle", "id": did, "open": false }));
+		st.dirty = true;
+	});
 	m.state::<Menu>().pop = Some(pop);
-	if is_open && cx.st.host.listens {
-		dismiss(cx.ui, cx.rc, &local, root, trigger, &id);
-	}
+	show(cx.ui, root, Some(pop), trigger, is_open, cx.st.host.listens);
 }
 
 /// Every radio row's group, by id.
@@ -519,29 +558,4 @@ fn radio_groups(items: &[Item], out: &mut HashMap<String, String>) {
 		}
 		radio_groups(&i.items, out);
 	}
-}
-
-/// Closes open menu `root` on a press outside it (and outside its trigger),
-/// as the pointer closing it would.
-fn dismiss<A: HasUi>(
-	ui: &mut Ui<A>,
-	rc: &Rc<RefCell<State>>,
-	local: &Rc<RefCell<Local>>,
-	root: NodeId,
-	trigger: NodeId,
-	id: &str,
-) {
-	let (rc, local, id) = (Rc::clone(rc), Rc::clone(local), id.to_owned());
-	ui.light_dismiss(root, Some(trigger), move |app: &mut A| {
-		let ui = app.ui();
-		if !ui.contains(root) || !ui.has_class(root, "open") {
-			return;
-		}
-		local.borrow_mut().open = Some(false);
-		show(ui, root, trigger, false);
-		if let Ok(mut st) = rc.try_borrow_mut() {
-			st.event(json!({ "ev": "toggle", "id": id, "open": false }));
-			st.dirty = true;
-		}
-	});
 }

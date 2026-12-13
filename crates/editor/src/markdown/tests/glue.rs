@@ -89,9 +89,10 @@ fn the_accessibility_window_reads_the_blocks_on_screen_with_the_selection() {
 	// An assistive technology selects `bold` in the window: the editor's
 	// selection, in the source.
 	let at = value.find("bold").expect("in the window");
-	let (md, ui, doc) = app.parts();
 	let mut out = Vec::new();
-	assert!(md.input(ui, doc, &BeforeInput::Select { anchor: at, focus: at + 4 }, &mut out));
+	assert!(app.with(|md, ui, doc| {
+		md.input(ui, doc, &BeforeInput::Select { anchor: at, focus: at + 4 }, &mut out)
+	}));
 	let selected = |app: &mut App| {
 		let state = app.md().editor.state();
 		let (from, to) = (state.selection.from(), state.selection.to());
@@ -101,8 +102,9 @@ fn the_accessibility_window_reads_the_blocks_on_screen_with_the_selection() {
 	assert_eq!(app.md().selection().head, bold + 4);
 	// An atom selected from the window: the formula.
 	let x = value.find('\u{fffc}').expect("an object");
-	let (md, ui, doc) = app.parts();
-	md.input(ui, doc, &BeforeInput::Select { anchor: x, focus: x + 3 }, &mut out);
+	app.with(|md, ui, doc| {
+		md.input(ui, doc, &BeforeInput::Select { anchor: x, focus: x + 3 }, &mut out);
+	});
 	assert_eq!(selected(&mut app), ("\u{fffc}".to_owned(), 1), "the formula");
 }
 
@@ -129,8 +131,7 @@ fn the_accessibility_window_follows_the_scroll_and_stays_capped() {
 	let first = lines[0].trim_end();
 	assert!(text.contains(first), "{first:?} is document text");
 	// The code block: thousands of lines, the window at most its cap.
-	let (md, ui, doc) = app.parts();
-	md.goto(ui, doc, text.len() - 400);
+	app.with(|md, ui, doc| md.goto(ui, doc, text.len() - 400));
 	published(&mut app);
 	let (code, lines, focus) = window(&mut app);
 	assert!(
@@ -156,14 +157,16 @@ fn a_pip_morph_defers_reading_and_measuring_until_it_lands() {
 	after(&mut app, 16.0);
 	let rebuilt = app.md().rebuilt();
 	// Another window inserts text while the pane morphs.
-	let cs = stencil_textbuf::ChangeSet::insert(app.doc.text.len(), 0, "beta\n\n");
-	app.doc.apply_remote(&cs);
+	let len = app.doc.borrow().text.len();
+	let cs = stencil_textbuf::ChangeSet::insert(len, 0, "beta\n\n");
+	app.doc.borrow_mut().apply_remote(&cs);
 	let mut now = app.ui.now;
 	for _ in 0..5 {
 		now += 16.0;
 		app.ui.take_flush_times();
-		let (md, ui, doc) = app.parts();
-		md.tick(ui, doc, now);
+		app.with(|md, ui, doc| {
+			md.tick(ui, doc, now, &mut Vec::new());
+		});
 		assert_eq!(app.ui.flush_times().laid_out, 0, "the morph's frames measure nothing");
 	}
 	assert_eq!(app.md().editor.text(), "alpha\n", "the change waits");
@@ -178,18 +181,22 @@ fn a_pip_morph_defers_reading_and_measuring_until_it_lands() {
 fn a_glance_shows_no_caret_and_needs_no_frames() {
 	let mut app = app("alpha\n");
 	let over = app.md().over;
-	let (md, ui, doc) = app.parts();
-	let now = ui.now + 16.0;
-	assert!(!md.tick(ui, doc, now), "a focused caret blinks on a timer, not on every frame");
+	let now = app.ui.now + 16.0;
+	assert!(
+		!app.with(|md, ui, doc| md.tick(ui, doc, now, &mut Vec::new())),
+		"a focused caret blinks on a timer, not on every frame"
+	);
 	assert!(app.ui.next_timer_due().is_some(), "it wakes for its next phase");
 	let body = app.ui.body();
 	app.ui.add_class(body, "pip-glance");
 	after(&mut app, 16.0);
-	let (md, ui, doc) = app.parts();
-	let now = ui.now + 600.0;
-	assert!(!md.tick(ui, doc, now), "nothing to blink at a glance");
+	let now = app.ui.now + 600.0;
+	assert!(
+		!app.with(|md, ui, doc| md.tick(ui, doc, now, &mut Vec::new())),
+		"nothing to blink at a glance"
+	);
 	app.ui.update(now);
-	let r = app.ui.rect_now(over);
+	let r = app.ui.rect_now(over).raw();
 	assert!(r.w == 0.0 && r.h == 0.0, "the overlay is hidden: {r:?}");
 }
 
@@ -205,7 +212,7 @@ fn an_ime_composition_shows_marked_text_then_commits_once() {
 	let el = app.md().preedit_el.expect("the marked text shows");
 	assert_eq!(app.ui.text_content(el), "にほ");
 	assert_eq!(app.text(), text, "composing writes nothing");
-	let r = app.ui.rect_now(el);
+	let r = app.ui.rect_now(el).raw();
 	assert!((r.x - before.x).abs() < 1.0, "at the caret: {r:?} {before:?}");
 	app.send(InputEvent::Text("日本".into()));
 	after(&mut app, 16.0);
@@ -229,7 +236,7 @@ fn the_caret_moves_with_text_a_resize_reflows_in_the_same_frame() {
 		after(&mut app, 16.0);
 		let over = app.md().over;
 		let cell = app.md().overlay.borrow().caret.expect("a caret");
-		let o = app.ui.rect_now(over);
+		let o = app.ui.rect_now(over).raw();
 		let drawn = cell.translate(o.x, o.y);
 		let text = app.caret().expect("a caret");
 		assert!(
@@ -249,8 +256,7 @@ fn the_host_caret_style_shapes_the_caret() {
 		shape: Some(stencil_kit::caret::CaretShape::Block),
 		..stencil_kit::caret::CursorStyle::PLAIN
 	};
-	let (md, ui, _) = app.parts();
-	md.set_cursor(ui, block);
+	app.with(|md, ui, _| md.set_cursor(ui, block));
 	after(&mut app, 16.0);
 	let w = app.md().overlay.borrow().caret.map_or_default(|c| c.w);
 	assert!(w > 6.0, "a block as wide as `W`: {w}");
@@ -261,14 +267,10 @@ fn git_changes_mark_the_margin_and_the_caret_steps_between_them() {
 	let base = "- one\n- two\n- three\n- gone\n- four\n";
 	let text = "- one\n- TWO\n- three\n- four\n- added\n";
 	let mut app = app(text);
-	let (md, ui, doc) = app.parts();
 	let bases = git::Bases { index: Some(Rope::from(base)), head: None, stage: false };
-	md.set_git_bases(ui, doc, Some(bases));
+	app.with(|md, _, _| md.set_git_bases(Some(bases)));
 	// The diff runs on a worker; frames land it.
-	while !{
-		let (md, _, doc) = app.parts();
-		md.changes().settled(doc)
-	} {
+	while !app.with(|md, _, doc| md.changes().settled(doc)) {
 		after(&mut app, 16.0);
 		std::thread::yield_now();
 	}
@@ -296,10 +298,9 @@ fn git_changes_mark_the_margin_and_the_caret_steps_between_them() {
 	goto(&mut app, 0);
 	let mut lines = Vec::new();
 	let mut step = |app: &mut App, back: bool| {
-		let (md, ui, doc) = app.parts();
-		assert!(md.step_change(ui, doc, back));
+		assert!(app.with(|md, ui, doc| md.step_change(ui, doc, back)));
 		let head = app.head();
-		lines.push(app.doc.text.byte_to_line(head));
+		lines.push(app.doc.borrow().text.byte_to_line(head));
 	};
 	for _ in 0..4 {
 		step(&mut app, false);
@@ -327,8 +328,7 @@ fn the_status_summary_names_the_block_and_the_place() {
 	assert_eq!(at(&mut app, "code", 0), "Code · Ln 13, Col 1");
 	assert_eq!(at(&mut app, "c |", 0), "Table · Ln 18, Col 3");
 	let plain = text.find("Plain").expect("plain");
-	let (md, ui, _) = app.parts();
-	md.select(ui, plain, plain + 5);
+	app.with(|md, ui, _| md.select(ui, plain, plain + 5));
 	after(&mut app, 16.0);
 	assert_eq!(app.md().summary(), "Text · 5 selected");
 	// Esc (the text system's cancel) selects the block.

@@ -200,6 +200,114 @@ fn display_caret(input: &FieldState) -> usize {
 			.map_or_default(|p| p.cursor.map_or(p.text.len(), |c| c.1))
 }
 
+/// Identity of a controlled draft. Numeric model keys compare directly;
+/// borrowed text keys are copied only when binding a different draft.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FieldIdentity<'a> {
+	/// The node itself identifies the field.
+	Stable,
+	/// One of a model's numbered drafts.
+	Number(u64),
+	/// A named draft.
+	Text(Cow<'a, str>),
+}
+
+impl FieldIdentity<'_> {
+	fn owned(self) -> FieldIdentity<'static> {
+		match self {
+			Self::Stable => FieldIdentity::Stable,
+			Self::Number(id) => FieldIdentity::Number(id),
+			Self::Text(id) => FieldIdentity::Text(Cow::Owned(id.into_owned())),
+		}
+	}
+}
+
+impl<'a> From<Option<&'a str>> for FieldIdentity<'a> {
+	fn from(key: Option<&'a str>) -> Self {
+		key.map_or(Self::Stable, Self::from)
+	}
+}
+impl<'a> From<&'a str> for FieldIdentity<'a> {
+	fn from(key: &'a str) -> Self {
+		Self::Text(Cow::Borrowed(key))
+	}
+}
+impl<'a> From<&'a String> for FieldIdentity<'a> {
+	fn from(key: &'a String) -> Self {
+		Self::from(key.as_str())
+	}
+}
+impl From<u64> for FieldIdentity<'_> {
+	fn from(key: u64) -> Self {
+		Self::Number(key)
+	}
+}
+impl From<&u64> for FieldIdentity<'_> {
+	fn from(key: &u64) -> Self {
+		Self::Number(*key)
+	}
+}
+impl<'a, 'b: 'a, T: ?Sized> From<&'a &'b T> for FieldIdentity<'a>
+where
+	Self: From<&'a T>,
+{
+	fn from(key: &'a &'b T) -> Self {
+		Self::from(*key)
+	}
+}
+
+/// Model shadow allocated only for a controlled field.
+#[derive(Debug)]
+pub(super) struct Controlled {
+	key:       FieldIdentity<'static>,
+	/// Only while the field is locally edited: the last value its model
+	/// published. Synced fields keep their text exactly once.
+	published: Option<String>,
+}
+
+fn before_local_edit(field: &mut FieldState) {
+	if let Some(model) = &mut field.controlled
+		&& model.published.is_none()
+	{
+		model.published = Some(field.value.clone());
+	}
+}
+
+/// A captured UTF-8 byte span in one revision of one field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldSpan {
+	node:     NodeId,
+	revision: u64,
+	start:    usize,
+	end:      usize,
+}
+
+impl FieldSpan {
+	/// The captured range, only while its original bytes are current.
+	pub fn range(self, doc: &Document, node: NodeId) -> Option<Range<usize>> {
+		(node == self.node
+			&& doc.contains(node)
+			&& doc.node(node).input.field().generation == self.revision)
+			.then_some(self.start..self.end)
+	}
+}
+
+fn request_reveal(doc: &mut Document, node: NodeId) {
+	if doc.focused() == Some(node) {
+		doc.input.reveal = Some(node);
+		doc.input.following_caret = Some(node);
+	}
+}
+
+pub(super) fn flush_reveal(doc: &mut Document) {
+	if let Some(node) = doc.input.reveal.take()
+		&& doc.focused() == Some(node)
+	{
+		doc.flush();
+		reveal(doc, node, true);
+	}
+}
+
 /// Restarts the blink, schedules caret reveal and invalidates the field.
 fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 	let now = doc.now;
@@ -212,7 +320,7 @@ fn touched(doc: &mut Document, node: NodeId, value_changed: bool) {
 	} else {
 		doc.mark_paint(node);
 	}
-	doc.input.reveal = true;
+	request_reveal(doc, node);
 }
 
 /// Moves caret and anchor (no value change), each where the field's
@@ -241,8 +349,7 @@ pub(super) fn select(doc: &mut Document, node: NodeId, caret: usize, anchor: usi
 	}
 	spelling::caret_moving(doc, node, caret, anchor);
 	let input = doc.node_mut(node).input.field_mut();
-	input.caret = caret;
-	input.anchor = anchor;
+	input.set_selection(caret, anchor);
 	touched(doc, node, false);
 }
 
@@ -292,13 +399,14 @@ fn splice(
 	if from == to && text.is_empty() {
 		return false;
 	}
+	before_local_edit(input);
 	record(input, group, limit);
 	input.value.replace_range(from..to, text);
 	if let Some(behavior) = input.behavior.as_deref_mut() {
 		behavior.edited(from, to, text.len());
 	}
-	input.caret = from + text.len();
-	input.anchor = input.caret;
+	let after = from + text.len();
+	input.set_selection(after, after);
 	input.goal_x = None;
 	let typing = matches!(group, Group::Typing | Group::DeletingBackward | Group::DeletingForward);
 	spelling::edited(doc, node, from, to, text, typing);
@@ -450,6 +558,11 @@ fn undo(doc: &mut Document, node: NodeId, redo: bool) {
 	let Some(snapshot) = from.pop() else {
 		return;
 	};
+	if let Some(model) = &mut input.controlled
+		&& model.published.is_none()
+	{
+		model.published = Some(input.value.clone());
+	}
 	to.push(Snapshot {
 		value:    std::mem::replace(&mut input.value, snapshot.value),
 		caret:    input.caret,
@@ -460,8 +573,7 @@ fn undo(doc: &mut Document, node: NodeId, redo: bool) {
 		behavior.restore(snapshot.behavior);
 	}
 	history.group = Group::None;
-	input.caret = snapshot.caret;
-	input.anchor = snapshot.anchor;
+	input.set_selection(snapshot.caret, snapshot.anchor);
 	input.preedit = None;
 	spelling::replaced(doc, node);
 	touched(doc, node, true);
@@ -874,8 +986,7 @@ pub(super) fn pointer_down(
 	// The caret shows at once, as a browser's does, even when the press left
 	// it where it was (a click into the field that already had focus).
 	touched(doc, node, false);
-	let generation = doc.node(node).input.field().generation;
-	Some(Drag::Field { node, unit, origin, generation })
+	Some(Drag::Field { unit, origin: doc.field_span(node, origin.0..origin.1)? })
 }
 
 /// A touch's long press selects the word at viewport point `pos` in field
@@ -885,28 +996,19 @@ pub(super) fn select_word(doc: &mut Document, node: NodeId, pos: gfx::Vec2) -> O
 	let offset = offset_at(doc, node, pos)?;
 	let (a, b) = unit_at(doc, node, Unit::Word, offset);
 	select(doc, node, b, a);
-	let generation = doc.node(node).input.field().generation;
-	Some(Drag::Field { node, unit: Unit::Word, origin: (a, b), generation })
+	Some(Drag::Field { unit: Unit::Word, origin: doc.field_span(node, a..b)? })
 }
 
 /// Pointer moved to `pos` while selecting in field `node` from `origin`, a
-/// range of the value at `generation`. A value changed since (typing, an
+/// range of the captured value. A value changed since (typing, an
 /// app setting it, undo) ends the drag: `origin` indexes text that is gone.
-pub(super) fn drag(
-	doc: &mut Document,
-	node: NodeId,
-	unit: Unit,
-	origin: (usize, usize),
-	generation: u64,
-	pos: gfx::Vec2,
-) {
-	if !is_field(doc, node) {
-		return;
-	}
-	if doc.node(node).input.field().generation != generation {
+pub(super) fn drag(doc: &mut Document, unit: Unit, origin: FieldSpan, pos: gfx::Vec2) {
+	let node = origin.node;
+	let Some(Range { start, end }) = origin.range(doc, node) else {
 		doc.input.drag = None;
 		return;
-	}
+	};
+	let origin = (start, end);
 	let Some(offset) = offset_at(doc, node, pos) else {
 		return;
 	};
@@ -929,7 +1031,7 @@ pub(super) fn drag(
 /// Field `node` gained focus (it is spell-checked from now on).
 pub(super) fn focused(doc: &mut Document, node: NodeId) {
 	doc.node_mut(node).input.field_mut().caret_epoch = doc.now;
-	doc.input.reveal = true;
+	request_reveal(doc, node);
 	doc.mark_paint(node);
 	relayout_cut(doc, node);
 	spelling::focused(doc, node);
@@ -1019,7 +1121,7 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	scroll = scroll.clamp(0.0, (text_width + CARET_WIDTH - width).max(0.0));
 	let origin = inline.origin;
 	let old = n.input.scroll_x;
-	let rect = doc.rect_now(node);
+	let rect = doc.rect_now(node).raw();
 	let at = rect.origin() + origin - input_scroll(scroll, para.writing_mode);
 	doc.input.caret = Some(caret + at);
 	if scroll != old {
@@ -1073,15 +1175,135 @@ fn reveal_textarea(doc: &mut Document, node: NodeId, follow: bool) {
 		);
 		scroll = gfx::Vec2::new(scroll[0].clamp(0.0, max[0]), scroll[1].clamp(0.0, max[1]));
 	}
-	let rect = doc.rect_now(node);
+	let rect = doc.rect_now(node).raw();
 	doc.input.caret = Some(caret + rect.origin() + origin - scroll);
 	if scroll != old {
-		doc.set_scroll(node, scroll[0], scroll[1]);
+		doc.input.cancel_wheel(node);
+		doc.set_scroll_offset(node, scroll[0], scroll[1]);
 		queue(doc, EventKind::Scroll, node);
 	}
 }
 
 impl Document {
+	/// Capture a delayed edit's range, rejecting invalid UTF-8 boundaries.
+	pub fn field_span(&self, node: NodeId, range: Range<usize>) -> Option<FieldSpan> {
+		let field = self.node(node).input.field();
+		(is_field(self, node) && field.value.get(range.clone()).is_some()).then_some(FieldSpan {
+			node,
+			revision: field.generation,
+			start: range.start,
+			end: range.end,
+		})
+	}
+
+	/// Value and selection revisions. Moving the caret does not change the
+	/// value revision used by cached text segmentation and delayed edits.
+	pub fn field_generations(&self, node: NodeId) -> (u64, u64) {
+		let f = self.node(node).input.field();
+		(f.generation, f.selection_generation)
+	}
+
+	/// Replace a previously captured field span as an ordinary edit. A span
+	/// from another field or a superseded model revision is not applied.
+	pub fn replace_field_span(&mut self, node: NodeId, span: FieldSpan, value: &str) -> bool {
+		let Some(range) = span.range(self, node) else {
+			return false;
+		};
+		if !writable(self, node) {
+			return false;
+		}
+		self.node_mut(node).input.field_mut().preedit = None;
+		replace(self, node, range.start, range.end, value);
+		true
+	}
+
+	/// Reconcile a model value without replaying it on each render. An echo
+	/// leaves composition, caret and undo untouched. A changed model edits
+	/// the differing span; a changed logical key starts a fresh draft.
+	pub fn sync_input_value<'a>(
+		&mut self,
+		node: NodeId,
+		key: impl Into<FieldIdentity<'a>>,
+		value: &str,
+	) {
+		let key = key.into();
+		let value = if is_textarea(self, node) {
+			clean(true, value)
+		} else {
+			Cow::Borrowed(value)
+		};
+		let old = self.node(node).input.field();
+		let rekey = old.controlled.as_ref().is_some_and(|s| s.key != key);
+		if old
+			.controlled
+			.as_ref()
+			.is_some_and(|s| !rekey && s.published.as_deref().unwrap_or(&old.value) == value.as_ref())
+		{
+			return;
+		}
+		let limit = self.host.tuning.undo_limit;
+		let now = self.now;
+		let field = self.node_mut(node).input.field_mut();
+		if let Some(model) = &mut field.controlled {
+			if rekey {
+				model.key = key.owned();
+			}
+			model.published = None;
+		} else {
+			field.controlled = Some(Box::new(Controlled { key: key.owned(), published: None }));
+		}
+		if !rekey && field.value == value {
+			return;
+		}
+		if rekey {
+			field.history = None;
+			field.preedit = None;
+			if let Some(b) = field.behavior.as_deref_mut() {
+				b.edited(0, field.value.len(), value.len());
+			}
+			field.set_selection(value.len(), value.len());
+		} else {
+			let start = field
+				.value
+				.chars()
+				.zip(value.chars())
+				.take_while(|(a, b)| a == b)
+				.map(|(c, _)| c.len_utf8())
+				.sum::<usize>();
+			let suffix = field.value[start..]
+				.chars()
+				.rev()
+				.zip(value[start..].chars().rev())
+				.take_while(|(a, b)| a == b)
+				.map(|(c, _)| c.len_utf8())
+				.sum::<usize>();
+			let (before, after) = (field.value.len() - suffix, value.len() - suffix);
+			let map = |at: usize| {
+				if at >= before {
+					after + (at - before)
+				} else {
+					at.min(start)
+				}
+			};
+			if field.history.is_some() {
+				record(field, Group::None, limit);
+			}
+			if let Some(b) = field.behavior.as_deref_mut() {
+				b.edited(start, before, after - start);
+			}
+			field.set_selection(map(field.caret), map(field.anchor));
+		}
+		value.as_ref().clone_into(&mut field.value);
+		field.goal_x = None;
+		field.caret_epoch = now;
+		field.generation = field.generation.wrapping_add(1);
+		spelling::replaced(self, node);
+		self.mark_layout(node);
+		if rekey || self.input.following_caret == Some(node) {
+			request_reveal(self, node);
+		}
+	}
+
 	/// The value of text field (`<input>` / `<textarea>`) `node` (DOM
 	/// `input.value`).
 	pub fn input_value(&self, node: NodeId) -> &str {
@@ -1122,9 +1344,9 @@ impl Document {
 		if let Some(behavior) = input.behavior.as_deref_mut() {
 			behavior.edited(0, input.value.len(), value.len());
 		}
+		before_local_edit(input);
 		(*value).clone_into(&mut input.value);
-		input.caret = value.len();
-		input.anchor = input.caret;
+		input.set_selection(value.len(), value.len());
 		input.preedit = None;
 		input.history = None;
 		input.goal_x = None;
@@ -1132,7 +1354,7 @@ impl Document {
 		input.generation = input.generation.wrapping_add(1);
 		spelling::replaced(self, node);
 		self.mark_layout(node);
-		self.input.reveal = true;
+		request_reveal(self, node);
 	}
 
 	/// Inserts `text` over the selection of text field `node` (see

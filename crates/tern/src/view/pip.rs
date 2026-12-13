@@ -51,7 +51,7 @@
 //! per axis stepped each frame, and eases back when the pointer leaves or
 //! presses. Any motion that carries the card drops its lean first.
 
-use std::{borrow::Cow, fmt::Write as _, num::NonZero, str::FromStr};
+use std::{borrow::Cow, fmt::Write as _, num::NonZero, rc::Rc, str::FromStr};
 
 use stencil_hash::HashMap;
 use stencil_kit::{
@@ -65,7 +65,7 @@ use stencil_kit::{
 use stencil_math::{DVec2, Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, NodeId, PointerButton, ScrollPhase, Ui,
+	Document, Event, EventKind, InlineStyle, NodeId, PointerButton, ScrollPhase,
 	anim::{AnimId, Fill},
 	css::{Calc, Length, Position, Property, TimingFunction, TransformFn, Value},
 	gfx, ui,
@@ -152,6 +152,11 @@ const FADE_MS: f64 = 120.0;
 /// Glance tilt at the frame's side (deg, `rotateY`) when the layout sets no
 /// `--pip-tilt-y`.
 pub const TILT_Y: f32 = 9.0;
+
+/// The PiP cards' stylesheet: their stage cards and guides, the deck's badge
+/// (deck SKINS) and the tab peek's thumbnail (peek SKINS).
+pub(in crate::view) const PIP: stencil_ui::Sheet =
+	stencil_ui::sheet!("pip.css", "../../styles/pip.css", tokens = "styles/sheets.tokens");
 /// Glance tilt at the frame's top or bottom (deg, `rotateX`) when the
 /// layout sets no `--pip-tilt-x`.
 pub const TILT_X: f32 = 3.5;
@@ -422,10 +427,6 @@ pub struct Pips {
 	hot_corner:    Option<Corner>,
 	/// `.tn-pip-tabs`, the stash tabs' host.
 	tabs:          NodeId,
-	/// Pooled stash tabs and the `PiP` each shows.
-	tab_pool:      Vec<(NodeId, Option<u64>)>,
-	/// Pooled deck chips.
-	chip_pool:     Vec<NodeId>,
 	/// The placement being applied this sync.
 	next:          Vec<Placed>,
 	/// Stash tabs being applied this sync.

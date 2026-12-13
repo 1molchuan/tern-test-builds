@@ -26,10 +26,9 @@ pub(super) mod slash;
 pub(super) mod source;
 
 use stencil_markdown::edit::EditorEvent;
-use stencil_ui::{Event, KeyPress, NodeId, Ui};
+use stencil_ui::{Document, Event, KeyPress, NodeId};
 
 use super::{MarkdownEditor, input::Did};
-use crate::EditorHost;
 
 /// The chrome's state: one field per feature.
 #[derive(Default)]
@@ -52,11 +51,7 @@ pub(super) struct Chrome {
 
 /// An editor event, before the adapter's own handling: whether the chrome
 /// consumed it (slash menu, bubble bar, link card).
-pub(super) fn event<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	ev: &EditorEvent,
-) -> bool {
+pub(super) fn event(ed: &mut MarkdownEditor, ui: &mut Document, ev: &EditorEvent) -> bool {
 	bubble::event(ed, ui, ev);
 	if matches!(ev, EditorEvent::SelectionChanged | EditorEvent::Changed(_)) {
 		handle::event(ed, ui);
@@ -76,9 +71,9 @@ pub(super) fn edit_group(ed: &MarkdownEditor) -> Option<(usize, f64)> {
 /// A key press, before the host's chords and the editor's keymap: whether
 /// an open menu or popover took it. What it asks of the host after the
 /// borrow goes to `out` (the editor's own events are drained after).
-pub(super) fn key<A: EditorHost>(
+pub(super) fn key(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	press: &KeyPress,
 	out: &mut Vec<Did>,
 ) -> bool {
@@ -91,10 +86,10 @@ pub(super) fn key<A: EditorHost>(
 
 /// A primary or secondary press on `target`, before the editor's: whether
 /// the chrome took it (a handle, a chip, an atom opening its source).
-/// `adds_languages`: the host's [`EditorHost::adds_languages`].
-pub(super) fn press<A: EditorHost>(
+/// `adds_languages`: [`EditorPolicy::adds_languages`].
+pub(super) fn press(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	target: NodeId,
 	adds_languages: bool,
 ) -> bool {
@@ -105,27 +100,20 @@ pub(super) fn press<A: EditorHost>(
 
 /// The pointer moved to viewport (`x`, `y`) over `target` with no drag on
 /// (hover affordances).
-pub(super) fn hover<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	x: f32,
-	y: f32,
-	target: NodeId,
-) {
+pub(super) fn hover(ed: &mut MarkdownEditor, ui: &mut Document, x: f32, y: f32, target: NodeId) {
 	link_card::hover(ed, ui, target);
 	language::hover(ed, ui, target);
 	handle::hover(ed, ui, x, y, target);
 }
 
 /// The pointer left the scroller.
-pub(super) fn leave<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn leave(ed: &mut MarkdownEditor, ui: &mut Document) {
 	link_card::leave(ed, ui);
 	handle::leave(ed, ui);
 }
 
 /// The scroller scrolled (floating chrome follows or closes).
-pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
-	slash::follow(ed, ui);
+pub(super) fn scrolled(ed: &mut MarkdownEditor, ui: &mut Document) {
 	link_card::scrolled(ed, ui);
 	source::scrolled(ed, ui);
 	language::scrolled(ed, ui);
@@ -135,31 +123,29 @@ pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 
 /// A system drag moves over the document: accepting it is the chrome's
 /// (it sets the drop operation and prevents the event).
-pub(super) fn drag_over<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, ev: &mut Event) {
+pub(super) fn drag_over(ed: &mut MarkdownEditor, ui: &mut Document, ev: &mut Event) {
 	clipboard::drag_over(ed, ui, ev);
 }
 
 /// A system drag left the document (or dropped).
-pub(super) fn drag_leave<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn drag_leave(ed: &MarkdownEditor, ui: &mut Document) {
 	clipboard::drag_leave(ed, ui);
 }
 
-/// Something was dropped on block `id` (the chrome asks the host how to
-/// link dropped files, so it takes the app).
-pub(super) fn drop<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	clipboard::drop(app, id, ev);
+/// Something was dropped on `root`.
+pub(super) fn drop(ui: &mut Document, root: NodeId, ev: &mut Event) {
+	clipboard::drop(ui, root, ev);
 }
 
 /// After every input handler that reached the editor (keys, text, the
 /// pointer, focus and blur, scrolling, menu commands): chrome that follows
 /// the selection, focus or document checks them again.
-pub(super) fn after<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn after(ed: &mut MarkdownEditor, ui: &mut Document) {
 	bubble::sync(ed, ui);
 }
 
 /// Per frame (timers, animations): whether more frames are needed.
-pub(super) fn tick<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool {
-	slash::follow(ed, ui);
+pub(super) fn tick(ed: &mut MarkdownEditor, ui: &mut Document, now: f64) -> bool {
 	bubble::sync(ed, ui);
 	let more = handle::tick(ed, ui, now);
 	link_card::tick(ed, ui, now) || more

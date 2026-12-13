@@ -27,7 +27,7 @@ use std::{
 };
 
 use smallvec::SmallVec;
-use stencil_color::Rgba;
+use stencil_color::{Rgba, Rgba8};
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::{Affine2, Mat4, Vec2, Vec4};
 use stencil_path::{DecorationGeometry, DecorationLine, DecorationStyle, FillRule, PathBuilder};
@@ -408,27 +408,13 @@ struct Emit {
 /// Raster and vertical snapping parameters a [`Replay`] is valid for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ReplayAt {
-	dx:      u32,
-	scale:   u32,
-	ox:      u32,
-	oy:      u32,
-	snap_y:  u32,
-	/// Whether vibrant ink was open: a paragraph emitted whole outside it
-	/// may hold color glyph runs, which emitted again inside it would miss
-	/// their duotone ([`Emitter::open_duotone`]).
-	vibrant: bool,
+	dx:  u32,
+	env: super::PaintEnvKey,
 }
 
 impl ReplayAt {
-	const fn new(e: &Emitter<'_>, dx: f32) -> Self {
-		Self {
-			dx:      dx.to_bits(),
-			scale:   e.scale.to_bits(),
-			ox:      e.offset.x.to_bits(),
-			oy:      e.offset.y.to_bits(),
-			snap_y:  e.snap.y.to_bits(),
-			vibrant: e.duotone.is_some(),
-		}
+	fn new(e: &Emitter<'_>, dx: f32) -> Self {
+		Self { dx: dx.to_bits(), env: e.env(e.scale, e.offset, e.snap) }
 	}
 }
 
@@ -602,7 +588,7 @@ impl ParagraphPaint {
 			return true;
 		}
 		let keep = !moved && std::mem::replace(&mut replay.still, true);
-		let mut kept = keep.then(gfx::Scene::default);
+		let mut kept = keep.then(|| gfx::Scene::new(Rgba8::TRANSPARENT));
 		let doc_scale = e.doc.scale;
 		let scene = kept.as_mut().unwrap_or(&mut *e.scene);
 		for emit in &mut replay.emits {
@@ -1651,8 +1637,7 @@ fn vertical_layer(
 ) {
 	let mut layer = gfx::Layer::new(bounds);
 	layer.transform = layer_map(map);
-	layer.raster_scale = Some(scale);
-	layer.raster_offset = Some(Vec2::ZERO);
+	layer.set_raster_grid(scale, Vec2::ZERO);
 	scene.push_layer(layer);
 	draw(scene);
 	scene.pop_layer();
@@ -2859,8 +2844,7 @@ fn field_overlays(
 	let mut layer = gfx::Layer::new(r.outset(1.0));
 	layer.opacity = opacity;
 	layer.slot = Some(slot);
-	layer.raster_scale = Some(e.scale);
-	layer.raster_offset = Some(Vec2::from(e.offset.to_array()));
+	layer.set_raster_grid(e.scale, e.offset);
 	e.scene.push_layer(layer);
 	e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 	e.scene.pop_layer();
@@ -3027,7 +3011,7 @@ mod tests {
 			doc.append(doc.body(), t);
 			doc.append_text(t, "HHH");
 			doc.update(0.0);
-			let baseline = doc.rect(t).bottom();
+			let baseline = doc.rect(t).raw().bottom();
 			doc.scene(&gpu, &mut renderer);
 			let (scene, glyphs) = doc.last_frame();
 			let image = renderer.render_to_image(&gpu, scene, glyphs, 160, 100, 2.0, Rgba::WHITE);

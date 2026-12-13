@@ -15,7 +15,7 @@ pub(super) fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
 	else {
 		return;
 	};
-	let o = app.ui.rect(app.stage.root());
+	let o = app.ui.rect(app.stage.root()).raw();
 	let b = p.bx;
 	let along =
 		|at: f32, lo: f32, len: f32| ((at - lo - len / 2.0) / (len / 2.0).max(1.0)).clamp(-1.0, 1.0);
@@ -199,8 +199,9 @@ pub(super) fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms
 pub(super) fn lift(app: &mut Tern, root: NodeId, pane: u64, ms: f64) {
 	app.ui.add_class(root, "pip-lift");
 	app.ui.add_class(root, "pip-moving");
-	app.ui
-		.after(ms, move |app: &mut Tern| settle(app, root, pane));
+	app.ui.after_for(root, ms, move |doc| {
+		super::super::defer(doc, move |app| settle(app, root, pane));
+	});
 }
 
 /// [`lift`] until morph `anim` finishes (its start waits for the frame that
@@ -208,8 +209,9 @@ pub(super) fn lift(app: &mut Tern, root: NodeId, pane: u64, ms: f64) {
 pub(super) fn lift_until(app: &mut Tern, root: NodeId, pane: u64, anim: AnimId) {
 	app.ui.add_class(root, "pip-lift");
 	app.ui.add_class(root, "pip-moving");
-	app.ui
-		.on_finish(anim, move |app: &mut Tern| settle(app, root, pane));
+	app.ui.on_finish(anim, move |doc| {
+		super::super::defer(doc, move |app| settle(app, root, pane));
+	});
 }
 
 /// A lifted card's motion ended: unless another flight or the pointer
@@ -225,10 +227,9 @@ pub(super) fn settle(app: &mut Tern, root: NodeId, pane: u64) {
 		return;
 	}
 	app.ui.remove_class(root, "pip-moving");
-	app.ui.after(LIFT_LINGER_MS, move |app: &mut Tern| {
-		let busy = app.ui.has_class(root, "pip-moving");
-		if app.ui.contains(root) && !busy {
-			app.ui.remove_class(root, "pip-lift");
+	app.ui.after_for(root, LIFT_LINGER_MS, move |doc| {
+		if !doc.has_class(root, "pip-moving") {
+			doc.remove_class(root, "pip-lift");
 		}
 	});
 }
@@ -319,12 +320,14 @@ pub(super) fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		)
 	};
 	let pane = b.pane;
-	app.ui.after(ms, move |app: &mut Tern| {
-		if let Some(at) = app.pip.exits.iter().position(|e| e.pane == pane) {
-			let exit = app.pip.exits.remove(at);
-			app.ui.anim_cancel(exit.anim);
-		}
-		app.render();
+	app.ui.after_for(root, ms, move |doc| {
+		super::super::defer(doc, move |app| {
+			if let Some(at) = app.pip.exits.iter().position(|e| e.pane == pane) {
+				let exit = app.pip.exits.remove(at);
+				app.ui.anim_cancel(exit.anim);
+			}
+			app.render();
+		});
 	});
 	app.pip.exits.push(Exit { pane: b.pane, anim });
 }
@@ -383,13 +386,19 @@ pub(super) fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 	}
 	freeze(app, p.pane, true);
 	let pane = p.pane;
-	app.ui.on_finish(anim, move |app: &mut Tern| {
-		app.pip.morphs.retain(|m| m.pane != pane);
-		freeze(app, pane, false);
-		// A shrink lays the card out at its new size now.
-		if !grows {
-			app.render();
-		}
+	app.ui.on_finish(anim, move |doc| {
+		super::super::defer(doc, move |app| {
+			if let Some(at) = app.pip.morphs.iter().position(|m| m.anim == anim) {
+				app.pip.morphs.remove(at);
+			} else {
+				return;
+			}
+			freeze(app, pane, false);
+			// A shrink lays the card out at its new size now.
+			if !grows {
+				app.render();
+			}
+		});
 	});
 	lift_until(app, root, pane, anim);
 	app.pip
@@ -454,22 +463,31 @@ pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 	app.ui.anim_defer_start(anim);
 	freeze(app, p.pane, true);
 	let pane = p.pane;
-	app.ui.on_finish(anim, move |app: &mut Tern| {
-		if let Some(at) = app.pip.morphs.iter().position(|m| m.pane == pane) {
-			let m = app.pip.morphs.remove(at);
-			app.ui.anim_cancel(m.anim);
-		}
-		if let Some(root) = app.stage.pane_root(pane) {
-			app.ui
-				.style(root)
-				.set(Property::TransformOrigin, Value::Position(Position::center()));
-			// Laid out at PiP size now: the tilt comes in from flat.
-			if let Some(p) = app.pip.laid.iter().find(|p| p.pane == pane).cloned() {
-				tilt_in(app, root, &p);
+	app.ui.on_finish(anim, move |doc| {
+		super::super::defer(doc, move |app| {
+			if let Some(at) = app
+				.pip
+				.morphs
+				.iter()
+				.position(|m| m.pane == pane && m.anim == anim)
+			{
+				app.pip.morphs.remove(at);
+				app.ui.anim_cancel(anim);
+			} else {
+				return;
 			}
-		}
-		freeze(app, pane, false);
-		app.render();
+			if let Some(root) = app.stage.pane_root(pane) {
+				app.ui
+					.style(root)
+					.set(Property::TransformOrigin, Value::Position(Position::center()));
+				// Laid out at PiP size now: the tilt comes in from flat.
+				if let Some(p) = app.pip.laid.iter().find(|p| p.pane == pane).cloned() {
+					tilt_in(app, root, &p);
+				}
+			}
+			freeze(app, pane, false);
+			app.render();
+		});
 	});
 	lift_until(app, root, pane, anim);
 	app.pip.morphs.push(Morph { pane, hold: Some(from), anim });
@@ -545,14 +563,16 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 	app.ui.anim_defer_start(anim);
 	freeze(app, b.pane, true);
 	let pane = b.pane;
-	app.ui.on_finish(anim, move |app: &mut Tern| {
-		if let Some(root) = app.stage.pane_root(pane) {
-			app.ui
-				.style(root)
-				.set(Property::TransformOrigin, Value::Position(Position::center()));
-		}
-		freeze(app, pane, false);
-		app.render();
+	app.ui.on_finish(anim, move |doc| {
+		super::super::defer(doc, move |app| {
+			if let Some(root) = app.stage.pane_root(pane) {
+				app.ui
+					.style(root)
+					.set(Property::TransformOrigin, Value::Position(Position::center()));
+			}
+			freeze(app, pane, false);
+			app.render();
+		});
 	});
 }
 
@@ -560,11 +580,13 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 /// view while a morph scales or crops it; back to the live page after.
 pub(super) fn freeze(app: &mut Tern, pane: u64, on: bool) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.web_mut(pane) {
-		if on {
-			view.freeze(ui);
-		} else {
-			view.thaw(ui);
-		}
+	if let Some(&web) = stage.registered::<stencil_kit::browser::Browser>(pane) {
+		web.with(ui, |ui, view| {
+			if on {
+				view.freeze(ui);
+			} else {
+				view.thaw(ui);
+			}
+		});
 	}
 }

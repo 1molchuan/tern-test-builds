@@ -2,12 +2,14 @@
 //! the extension registry: grammar, playback on the document clock, capture
 //! sequencing and mirror raster reuse.
 
+use std::{cell::RefCell, rc::Rc};
+
 use stencil_effects::{
 	mirror::{self, DocumentMirrors},
-	snapshot::{self, DocumentTransitions, PlaybackStatus, SnapshotTransition, UiTransitions},
+	snapshot::{self, DocumentTransitions, PlaybackStatus, SnapshotTransition},
 };
 use stencil_ui::{
-	Document, HasUi, Tag, Ui,
+	Document, Tag,
 	color::Rgba,
 	css::{Property, parse_value},
 	gfx,
@@ -128,66 +130,54 @@ fn playback_follows_the_document_clock() {
 
 #[test]
 fn css_capture_sequences_mutation_and_does_not_double_the_capture_frame() {
-	struct App {
-		ui:       Ui<Self>,
-		captured: Option<Snapshot>,
-	}
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
-	let mut app = App { ui: Ui::new(), captured: None };
-	app.ui.set_viewport(40.0, 40.0, 1.0);
+	let mut doc = Document::new();
+	let captured: Rc<RefCell<Option<Snapshot>>> = Rc::default();
+	doc.set_viewport(40.0, 40.0, 1.0);
 	assert!(
-		app.ui
-			.add_sheet(
-				"css-capture.css",
-				"body{margin:0}.source{position:absolute;left:10px;top:10px;width:12px;height:12px;
+		doc.add_sheet(
+			"css-capture.css",
+			"body{margin:0}.source{position:absolute;left:10px;top:10px;width:12px;height:12px;
 				background:#f00;opacity:.5;-stencil-snapshot-transition:fade;
 				-stencil-snapshot-duration:100ms}"
-			)
-			.is_empty()
+		)
+		.is_empty()
 	);
-	let source = app.ui.create(Tag::Div);
-	app.ui.add_class(source, "source");
-	let body = app.ui.body();
-	app.ui.append(body, source);
-	app.ui
-		.transition_subtree_then(source, move |app: &mut App, snapshot| {
-			assert_eq!(snapshot.status(), SnapshotStatus::Ready);
-			app.ui.remove(source);
-			app.captured = Some(snapshot);
-		});
-	app.ui.update(0.0);
-	stencil_ui::run_callbacks(&mut app);
-	assert!(app.ui.contains(source), "mutation waits for this request's capture");
-	let (scene, glyphs) = app.ui.frame(&gpu, &mut renderer);
+	let source = doc.create(Tag::Div);
+	doc.add_class(source, "source");
+	let body = doc.body();
+	doc.append(body, source);
+	let slot = Rc::clone(&captured);
+	doc.transition_subtree_then(source, move |doc, snapshot| {
+		assert_eq!(snapshot.status(), SnapshotStatus::Ready);
+		doc.remove(source);
+		*slot.borrow_mut() = Some(snapshot);
+	});
+	doc.update(0.0);
+	doc.run_callbacks();
+	assert!(doc.contains(source), "mutation waits for this request's capture");
+	let (scene, glyphs) = doc.frame(&gpu, &mut renderer);
 	let image = renderer.render_to_image(&gpu, scene, glyphs, 40, 40, 1.0, Rgba::TRANSPARENT);
 	assert!(
 		(127..=128).contains(&image.pixel(12, 12).0[3]),
 		"auto playback must not overlay the still-mounted source in its capture frame"
 	);
-	stencil_ui::run_callbacks(&mut app);
-	assert!(!app.ui.contains(source));
-	let snapshot = app.captured.clone().unwrap();
-	let playback = app
-		.ui
-		.snapshot_playback(&snapshot)
-		.expect("CSS selected fade");
+	doc.run_callbacks();
+	assert!(!doc.contains(source));
+	let snapshot = captured.borrow().clone().unwrap();
+	let playback = doc.snapshot_playback(&snapshot).expect("CSS selected fade");
 	assert!(playback.active());
-	app.ui.update(100.0);
+	doc.update(100.0);
 	assert_eq!(
 		playback.status(),
 		PlaybackStatus::Finished,
 		"clock advancement retires before paint"
 	);
-	app.ui.scene(&gpu, &mut renderer);
+	doc.scene(&gpu, &mut renderer);
 }
 
 fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {

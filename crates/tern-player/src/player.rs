@@ -19,8 +19,7 @@ use std::{cell::RefCell, rc::Rc};
 use stencil_kit::Theme;
 use stencil_math::Size;
 use stencil_term::{Corrupt, Screen};
-use stencil_termview::{GridMenu, GridMut, TermHost};
-use stencil_ui::{EditCommand, HasUi, InputEvent, Modifiers, Plugin, Preferences, Tag, Ui};
+use stencil_ui::{Document, EditCommand, InputEvent, Plugin, Preferences, Tag};
 use stencil_window::{Doc, Event, Host, Wake};
 
 use crate::pane::{self, Pane};
@@ -167,7 +166,7 @@ struct Zoom {
 /// The player's document: one replayed Tern pane.
 pub struct Player {
 	/// Its UI.
-	ui:     Ui<Self>,
+	ui:     Document,
 	/// The pane.
 	pane:   Pane,
 	/// What it shares with the page.
@@ -187,7 +186,7 @@ impl Player {
 		<stencil_effects::Effects as Plugin>::register();
 		<stencil_kit::Kit as Plugin>::register();
 		<stencil_markdown_view::Markdown as Plugin>::register();
-		let mut ui = Ui::<Self>::new();
+		let mut ui = Document::new();
 		<stencil_markdown_view::Markdown as Plugin>::install(&mut ui);
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 		stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
@@ -269,12 +268,11 @@ impl Player {
 			self.zoom.set = None;
 		}
 		let (host, scale) = self.zoom.host;
-		let natural = self.pane.natural();
+		let natural = self.pane.natural(&self.ui);
 		if host.w <= 0.0 || host.h <= 0.0 || natural.w <= 0.0 || natural.h <= 0.0 {
 			return;
 		}
-		let screen = self.pane.term.screen();
-		let grid = (screen.cols(), screen.rows());
+		let grid = self.pane.cols_rows();
 		let k = (host.w / natural.w).min(host.h / natural.h);
 		if let Some((_, set)) = self.zoom.set
 			&& self.zoom.grid == grid
@@ -340,27 +338,11 @@ fn unzoom(input: &mut InputEvent, k: f32) {
 	}
 }
 
-impl HasUi for Player {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Player {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
-}
 
-impl TermHost for Player {
-	fn grid(&mut self, id: u64) -> Option<GridMut<'_, Self>> {
-		(id == pane::GRID).then_some(GridMut {
-			ui:   &mut self.ui,
-			grid: &mut self.pane.grid,
-			term: Some(&mut self.pane.term),
-		})
-	}
-
-	fn grid_menu(&mut self, _id: u64, _menu: GridMenu) {}
-
-	fn open_url(&mut self, _id: u64, _url: &str, _mods: Modifiers) {}
-}
-
-impl Doc for Player {
 	fn locale_changed(&mut self) {
 		self.ui.sync_locale();
 		self.pane.locale_changed(&mut self.ui);
@@ -390,7 +372,7 @@ impl Doc for Player {
 	/// rows and columns away from what it shows.
 	fn host_event(&mut self, _host: &mut Host, event: &Event) -> bool {
 		if matches!(event, Event::Command(EditCommand::Copy)) {
-			return self.pane.grid.copy(&mut self.ui, Some(&self.pane.term));
+			return self.pane.copy(&mut self.ui);
 		}
 		let k = self.factor();
 		if k == 1.0 || !positioned(event) {
@@ -400,12 +382,12 @@ impl Doc for Player {
 			return false;
 		};
 		unzoom(&mut input, k);
-		Ui::handle_input(self, input)
+		self.ui.handle_input(input)
 	}
 
 	fn fit(&mut self, _now_ms: f64) -> bool {
 		self.pane.fit(&mut self.ui);
-		self.shared.borrow_mut().cell = self.pane.cell();
+		self.shared.borrow_mut().cell = self.pane.cell(&self.ui);
 		false
 	}
 

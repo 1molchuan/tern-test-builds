@@ -93,7 +93,7 @@ impl Origin {
 	/// The center of `node`'s part on screen: inside the viewport and the
 	/// nearest scroll container around it. `None` when none of it shows.
 	fn shown(doc: &Document, node: NodeId) -> Option<Self> {
-		let rect = doc.rect_now(node);
+		let rect = doc.rect_now(node).raw();
 		if rect.w <= 0.0 || rect.h <= 0.0 {
 			return None;
 		}
@@ -102,7 +102,7 @@ impl Origin {
 			.inclusive_ancestors(node)
 			.skip(1)
 			.find(|&n| super::scroll::scroller(doc, n).is_some())
-			.map_or(view, |n| doc.rect_now(n).intersect(&view));
+			.map_or(view, |n| doc.rect_now(n).raw().intersect(&view));
 		let shown = rect.intersect(&clip);
 		if shown.is_empty() {
 			return None;

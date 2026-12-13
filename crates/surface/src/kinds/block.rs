@@ -45,9 +45,9 @@
 //! [span.sf-badge + span.sf-block-took]`.
 
 use stencil_i18n::tr;
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{Document, Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document as UiDocument, EventKind, NodeId, Tag};
 
 use crate::{
 	clock::{self, Format},
@@ -138,10 +138,12 @@ struct Block {
 	shown:  Option<Icon>,
 	/// Whether a native view exists and the raw output shows, as drawn.
 	drawn:  Option<(bool, bool)>,
+	/// Props epoch last applied by [`chrome`].
+	props:  Derived<()>,
 }
 
 /// Builds or patches a `block` node (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		build(cx, node.id(), m);
 	}
@@ -149,7 +151,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let (raw, native) = parts(cx.doc(), node);
 	let key = local_key(node);
 	let show_raw = shows_raw(cx.st, &key, native, cx.env.native_output);
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let b = m.state::<Block>();
+		if force {
+			b.props.clear();
+		}
+		if b.props.get(epoch).is_none() {
+			b.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		chrome(cx.ui, m, p);
 	}
 	let el = m.el;
@@ -211,7 +227,7 @@ pub(crate) fn shown_native<'n>(
 }
 
 /// Mounts the toolbar, body and foot, and hooks the toolbar's buttons.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 	let el = m.el;
 	let phone = cx.env.phone;
 	let ui = &mut *cx.ui;
@@ -257,19 +273,20 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	ui.append(bar, seg);
 	// A phone's options are glyphs (its header row stays compact), named
 	// for assistive tech; the desktop's are words.
-	let option = |ui: &mut Ui<A>, text: &str, title: std::borrow::Cow<'static, str>, icon: Icon| {
-		let button = ui.create(Tag::Button);
-		ui.add_class(button, "sf-block-opt");
-		ui.set_attr(button, "title", title);
-		if phone {
-			ui.set_attr(button, "aria-label", text.to_owned());
-			chips::append_icon(ui, button, icon);
-		} else {
-			ui.append_text(button, text);
-		}
-		ui.append(seg, button);
-		button
-	};
+	let option =
+		|ui: &mut UiDocument, text: &str, title: std::borrow::Cow<'static, str>, icon: Icon| {
+			let button = ui.create(Tag::Button);
+			ui.add_class(button, "sf-block-opt");
+			ui.set_attr(button, "title", title);
+			if phone {
+				ui.set_attr(button, "aria-label", text.to_owned());
+				chips::append_icon(ui, button, icon);
+			} else {
+				ui.append_text(button, text);
+			}
+			ui.append(seg, button);
+			button
+		};
 	let native = option(ui, &tr!("block.native"), tr!("block.native_view"), Icon::Grid);
 	let raw = option(ui, &tr!("block.raw"), tr!("block.raw_output"), Icon::Terminal);
 	let copy = ui.create(Tag::Button);
@@ -324,7 +341,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 
 /// Draws the props: role and state, the lens label, the exit badge and the
 /// duration.
-fn chrome<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
+fn chrome(ui: &mut UiDocument, m: &mut Mounted, p: Props<'_>) {
 	let el = m.el;
 	let lens = p.str("lens").unwrap_or_default();
 	let role = p
@@ -350,8 +367,7 @@ fn chrome<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
 		.unwrap_or(cmd);
 	let b = m.state::<Block>();
 	if let Some(label) = b.label {
-		ui.clear_children(label);
-		ui.append_text(label, &label_of(line));
+		ui.set_text(label, &label_of(line));
 	}
 	if let Some(lens) = b.lens {
 		ui.set_attr(lens, "title", cmd.to_owned());
@@ -370,29 +386,25 @@ fn chrome<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
 		ui.toggle_class(badge, "sf-hidden", exit.is_none());
 	}
 	if let Some(el) = b.took {
-		ui.clear_children(el);
-		if let Some(text) = &took {
-			ui.append_text(el, text);
-		}
+		ui.set_text(el, took.as_deref().unwrap_or(""));
 		ui.toggle_class(el, "sf-hidden", took.is_none());
 	}
 	if let Some(foot) = b.foot {
 		ui.toggle_class(foot, "sf-hidden", exit.is_none() && took.is_none());
 	}
 	if let (Some(fail), Some(text)) = (b.fail, b.failed) {
-		ui.clear_children(text);
-		if let Some(code) = exit {
-			let line = took
+		let line = exit.map_or_else(String::new, |code| {
+			took
 				.as_ref()
-				.map_or_else(|| code.to_string(), |took| format!("{code} · {took}"));
-			ui.append_text(text, &line);
-		}
+				.map_or_else(|| code.to_string(), |took| format!("{code} · {took}"))
+		});
+		ui.set_text(text, &line);
 		ui.toggle_class(fail, "sf-hidden", exit.is_none());
 	}
 }
 
 /// Shows which of Native/Raw is on.
-fn pressed<A: 'static>(ui: &mut Ui<A>, b: &Block, show_raw: bool) {
+fn pressed(ui: &mut UiDocument, b: &Block, show_raw: bool) {
 	if let Some(seg) = b.seg {
 		ui.set_attr(seg, "data-on", if show_raw { "raw" } else { "native" });
 	}
@@ -406,7 +418,7 @@ fn pressed<A: 'static>(ui: &mut Ui<A>, b: &Block, show_raw: bool) {
 
 /// The user picked Native (`show_raw` false) or Raw on block `id`: remembers
 /// it, shows it on the control at once and redraws the block.
-fn choose<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, show_raw: bool) {
+fn choose(st: &mut State, ui: &mut UiDocument, id: &str, show_raw: bool) {
 	let Some(b) = st.nodes.get(id).and_then(|m| m.get::<Block>()) else {
 		return;
 	};

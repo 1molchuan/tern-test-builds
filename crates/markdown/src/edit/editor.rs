@@ -35,12 +35,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::{ops::Range, sync::Arc};
+use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
 use stencil_textbuf::EditKind;
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Key, KeyPress, Modifiers, NodeId, PointerButton,
-	ScrollBehavior, Tag, Ui,
+	BeforeInput, Document, EditCommand, EditContext, Key, KeyPress, Modifiers, NodeId,
+	PointerButton, ScrollBehavior, ScrollBlock, Tag,
 	gfx::{Rect, Size, Vec2},
 };
 
@@ -59,7 +59,7 @@ use crate::{
 		state::{EditorState, Selection, Transaction, UiEvent, gap_cursor_valid},
 		transform::{Mappable, Mapping, MarkRemoval, Step},
 		view::{
-			DocView, NodeViews,
+			Caret, DocView, NodeViews,
 			input::{self, Unit, ViewLayout},
 		},
 	},
@@ -147,8 +147,8 @@ pub enum EditorEvent {
 	Trigger {
 		/// The host-supplied trigger identifier.
 		id:    String,
-		/// The trigger's document range.
-		range: Range<usize>,
+		/// Token resolving to the trigger's range only in this active revision.
+		range: TriggerRange,
 		/// What was typed after the trigger.
 		query: String,
 	},
@@ -224,9 +224,35 @@ pub struct Trigger {
 	pub start: TriggerStart,
 }
 
+/// Handle to the active editor completion. Its document positions are exposed
+/// only if the editor, document revision and active trigger still match.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TriggerRange {
+	editor:   NodeId,
+	revision: u64,
+}
+
+impl TriggerRange {
+	/// The still-current document (model, not UTF-8 byte) range to replace.
+	pub fn resolve(self, editor: &Editor) -> Option<Range<usize>> {
+		let slash = &editor.slash;
+		(self.editor == editor.root()
+			&& self.revision == slash.revision
+			&& slash.active
+			&& slash
+				.doc
+				.as_ref()
+				.is_some_and(|doc| doc.ptr_eq(&editor.state.doc)))
+		.then(|| slash.range.clone())
+	}
+}
+
 /// The slash menu's trigger state.
 #[derive(Clone, Debug, Default)]
 struct Slash {
+	/// The immutable document on which the active range was computed.
+	doc:       Option<Node>,
+	revision:  u64,
 	/// A trigger is active.
 	active:    bool,
 	/// Identifier of the active trigger.
@@ -268,57 +294,94 @@ struct CleanMath {
 	backward: Mapping,
 }
 
-/// The rich Markdown editor: state, view, source
-/// sync, keymap, input rules and slash trigger.
+/// One selection head per layout. Typing, input rules and composition can
+/// all replace it in the same frame; only the final DOM anchor is measured.
+#[derive(Clone, Copy)]
+struct Head {
+	caret:  Caret,
+	scroll: bool,
+	block:  Option<NodeId>,
+}
+
+#[derive(Default)]
+struct HeadLayout {
+	pending: Cell<Option<Head>>,
+	target:  Cell<Option<Rect>>,
+}
+
+impl HeadLayout {
+	fn publish(&self, ui: &mut Document, root: NodeId) {
+		let Some(Head { caret, scroll, block }) = self.pending.take() else {
+			return;
+		};
+		let mut rect = caret.rect(ui);
+		if scroll {
+			if rect.is_none()
+				&& let Some(block) = block
+			{
+				ui.scroll_into_view(block, ScrollBlock::Nearest);
+				rect = caret.rect(ui);
+			}
+			if let Some(r) = rect
+				&& let Some(s) = input::scroller(ui, root)
+			{
+				input::scroll_rect_into_view(ui, s, r, SCROLL_MARGIN);
+				rect = caret.rect(ui);
+			}
+			self.target.set(rect);
+		}
+		if let Some(r) = rect {
+			let rect = Rect::from_origin_size(r.origin(), r.size().max(Size::new(1.0, 1.0)));
+			ui.set_edit_caret(root, rect);
+		}
+	}
+}
+
+/// The editor over the view.
 ///
-/// Not tied to an app type: every call that touches the [`Ui`] is generic
-/// over its app `A` and takes the host's [`NodeViews`] for it (as
-/// [`DocView`] does), so a host stores the editor in a plain field.
+/// Not tied to an app type: every call that touches the [`Document`] takes
+/// `&mut Document` and the host's [`NodeViews`] (as [`DocView`] does), so a
+/// host stores the editor in a plain field.
 pub struct Editor {
 	/// The current state.
-	state:         EditorState,
+	state:       EditorState,
 	/// The view drawing it.
-	view:          DocView,
+	view:        DocView,
 	/// The text's block spans (tree ↔ text).
-	source:        Source,
+	source:      Source,
 	/// The text the source describes.
-	text:          String,
+	text:        String,
 	/// The key bindings.
-	keymap:        Keymap,
+	keymap:      Keymap,
 	/// Whether `Mod` is ⌘.
-	mac:           bool,
+	mac:         bool,
 	/// Whether the text may change.
-	editable:      bool,
+	editable:    bool,
 	/// Caret motion memory.
-	motion:        Motion,
+	motion:      Motion,
 	/// The drag selecting, if any.
-	drag:          Option<Drag>,
+	drag:        Option<Drag>,
 	/// The IME composition, if any.
-	preedit:       Option<Preedit>,
+	preedit:     Option<Preedit>,
 	/// The id of the last composition.
-	composition:   u32,
+	composition: u32,
 	/// Registered completion triggers, in precedence order.
-	triggers:      Vec<Trigger>,
+	triggers:    Vec<Trigger>,
 	/// The active trigger.
-	slash:         Slash,
+	slash:       Slash,
 	/// A math atom currently unpacked in place as `$$…$$` text for editing.
-	open_math:     Option<OpenMath>,
-	/// The head's rect after the last scroll into view, until taken.
-	scroll_target: Option<Rect>,
+	open_math:   Option<OpenMath>,
+	/// The selection head's post-layout work and last scroll target.
+	head:        Rc<HeadLayout>,
 	/// Events not yet taken.
-	events:        Vec<EditorEvent>,
+	events:      Vec<EditorEvent>,
 }
 
 impl Editor {
 	/// An editor of Markdown `src` in a new view appended to `parent`. The
 	/// view's root becomes a multi-line edit context (the host focuses it
 	/// and routes its input here); the caret starts at the document's start.
-	pub fn mount<A: 'static>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		src: &str,
-		views: &mut dyn NodeViews<A>,
-	) -> Self {
+	pub fn mount(ui: &mut Document, parent: NodeId, src: &str, views: &mut dyn NodeViews) -> Self {
 		let _span = tracing::debug_span!("md_editor_mount", bytes = src.len()).entered();
 		let (doc, source) = Source::open(src);
 		let mut view = DocView::mount(ui, parent);
@@ -340,13 +403,13 @@ impl Editor {
 			triggers: Vec::new(),
 			slash: Slash::default(),
 			open_math: None,
-			scroll_target: None,
+			head: Rc::default(),
 			events: Vec::new(),
 		}
 	}
 
 	/// Removes the view (telling `views` of every node view it drew).
-	pub fn destroy<A: 'static>(self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
+	pub fn destroy(self, ui: &mut Document, views: &mut dyn NodeViews) {
 		self.view.destroy(ui, views);
 	}
 
@@ -388,7 +451,7 @@ impl Editor {
 
 	/// The commands' view of the layout, for running commands outside
 	/// [`Self::run`].
-	pub fn layout<'a, A: 'static>(&'a self, ui: &'a mut Ui<A>) -> ViewLayout<'a> {
+	pub fn layout<'a>(&'a self, ui: &'a Document) -> ViewLayout<'a> {
 		ViewLayout::new(&self.view, ui)
 	}
 
@@ -399,7 +462,7 @@ impl Editor {
 
 	/// Makes the text changeable or not: a read-only editor still moves
 	/// its selection and copies; the edit context reports the flag.
-	pub fn set_editable<A: 'static>(&mut self, ui: &mut Ui<A>, editable: bool) {
+	pub fn set_editable(&mut self, ui: &mut Document, editable: bool) {
 		if self.editable == editable {
 			return;
 		}
@@ -422,11 +485,11 @@ impl Editor {
 	/// transaction asking for input rules
 	/// ([`Meta::apply_input_rules`](crate::edit::state::Meta)) runs them
 	/// after.
-	pub fn dispatch<A: 'static>(
+	pub fn dispatch(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		tr: Transaction,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> Output {
 		let meta = tr.meta.apply_input_rules.clone();
 		let kind = kind_of(&tr);
@@ -437,15 +500,16 @@ impl Editor {
 
 	/// Runs `cmd` with the view's layout and dispatches its transaction
 	/// `None` when it does not apply.
-	pub fn run<A: 'static>(
+	pub fn run(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		cmd: impl Fn(&mut Cx<'_>) -> bool,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> Option<Output> {
 		if !self.editable {
 			return None;
 		}
+		self.view.flush(ui);
 		let tr = commands::run(&self.state, cmd, Some(&ViewLayout::new(&self.view, ui)))?;
 		Some(self.dispatch(ui, tr, views))
 	}
@@ -458,12 +522,7 @@ impl Editor {
 	/// Runs one of the old editor's chord ids ([`keymap::chord_action`]):
 	/// its command, or the link card ([`EditorEvent::LinkCard`]). Whether
 	/// the id is known and acted on.
-	pub fn run_chord<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		id: &str,
-		views: &mut dyn NodeViews<A>,
-	) -> bool {
+	pub fn run_chord(&mut self, ui: &mut Document, id: &str, views: &mut dyn NodeViews) -> bool {
 		match keymap::chord_action(id) {
 			Some(ChordAction::Run(handler)) => self.run(ui, |cx| handler(cx), views).is_some(),
 			Some(ChordAction::LinkCard) => {
@@ -502,13 +561,13 @@ impl Editor {
 	/// so the selection maps; `selection` (offsets `(anchor, head)` in
 	/// `new_src`, e.g. an undo's) replaces it. Reports no
 	/// [`EditorEvent::Changed`] (the text is already the host's).
-	pub fn read_text<A: 'static>(
+	pub fn read_text(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		edits: &[(Range<usize>, usize)],
 		new_src: &str,
 		selection: Option<(usize, usize)>,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		let _span = tracing::trace_span!("md_editor_read_text", edits = edits.len()).entered();
 		if let Some(open) = self.open_math.take()
@@ -539,12 +598,12 @@ impl Editor {
 	/// tree and index are taken as parsed, and nothing is parsed here. The
 	/// text replaces all the editor held (a file's first showing);
 	/// `selection` is as there.
-	pub fn read_parsed<A: 'static>(
+	pub fn read_parsed(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		parsed: Parsed,
 		selection: Option<(usize, usize)>,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		let _span =
 			tracing::trace_span!("md_editor_read_parsed", bytes = parsed.text.len()).entered();
@@ -569,7 +628,7 @@ impl Editor {
 	/// Closes any math formula currently unpacked as `$$…$$` text (re-rendering
 	/// it when still closed, or restoring it cleanly when unedited). Called on
 	/// blur and when switching to read-only.
-	pub fn close_math<A: 'static>(&mut self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
+	pub fn close_math(&mut self, ui: &mut Document, views: &mut dyn NodeViews) {
 		if self.open_math.is_some() {
 			self.close_open_math(ui, views, false);
 		}
@@ -579,13 +638,13 @@ impl Editor {
 	/// `selection`, offsets in the new text, replaces the mapped one), and
 	/// brings the view, the caret and the listeners up to it. `old` is the
 	/// state before the change.
-	fn land<A: 'static>(
+	fn land(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		old: &EditorState,
 		mut tr: Transaction,
 		selection: Option<(usize, usize)>,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		tr.meta.add_to_history = Some(false);
 		tr.meta.prevent_clear_document = true;
@@ -599,7 +658,7 @@ impl Editor {
 		self.motion = Motion::default();
 		self.map_held(&trs);
 		self.view.update(ui, &self.state.doc, views);
-		self.sync_caret(ui);
+		self.sync_caret(ui, false);
 		if self.state.selection != old.selection || !self.state.doc.ptr_eq(&old.doc) {
 			self.events.push(EditorEvent::SelectionChanged);
 		}
@@ -611,11 +670,11 @@ impl Editor {
 	/// swallows text and edits but still moves the selection and copies.
 	/// [`BeforeInput::Select`] (offsets into the host's accessibility text
 	/// window) is the host's to map: it calls [`Self::select_offsets`].
-	pub fn before_input<A: 'static>(
+	pub fn before_input(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		input: &BeforeInput,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> bool {
 		match input {
 			BeforeInput::Insert(text) => {
@@ -647,11 +706,11 @@ impl Editor {
 	/// handled (the host prevents the key then, and no command follows).
 	/// While a slash menu is open the host routes ↑ ↓ ⏎ Tab to its menu
 	/// first.
-	pub fn key_down<A: 'static>(
+	pub fn key_down(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		press: &KeyPress,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> bool {
 		if self.preedit.is_some() {
 			return false;
@@ -677,6 +736,7 @@ impl Editor {
 			self.apply_run(ui, run, views);
 			return true;
 		}
+		self.view.flush(ui);
 		let tr = self
 			.keymap
 			.handle(&self.state, press, Some(&ViewLayout::new(&self.view, ui)));
@@ -704,15 +764,15 @@ impl Editor {
 	/// three the whole text of the textblock (a block without text is
 	/// node-selected), and a drag follows ([`Self::pointer_move`]).
 	#[allow(clippy::too_many_arguments, reason = "a pointer event's fields")]
-	pub fn pointer_down<A: 'static>(
+	pub fn pointer_down(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		x: f32,
 		y: f32,
 		button: PointerButton,
 		clicks: u32,
 		mods: Modifiers,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> bool {
 		let root = self.view.root();
 		let doc = self.state.doc.clone();
@@ -761,7 +821,7 @@ impl Editor {
 			}
 		}
 		ui.focus(root);
-		let column = ui.rect_now(root);
+		let column = ui.rect_now(root).raw();
 		let margin = x < column.x;
 		let Some(at) = self
 			.view
@@ -794,7 +854,7 @@ impl Editor {
 				.is_some_and(|n| matches!(n.kind(), NodeType::InlineMath | NodeType::MathBlock))
 		{
 			let from_end = self.view.node_dom(from).is_none_or(|dom| {
-				let r = ui.rect_now(dom);
+				let r = ui.rect_now(dom).raw();
 				x >= r.x + r.w * 0.5
 			});
 			let is_block = self
@@ -821,13 +881,7 @@ impl Editor {
 	/// node-selected); a point inside a range selection keeps it. A finger's
 	/// long press does this before its context menu, as iOS selects on a
 	/// hold.
-	pub fn select_word_at<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		x: f32,
-		y: f32,
-		views: &mut dyn NodeViews<A>,
-	) {
+	pub fn select_word_at(&mut self, ui: &mut Document, x: f32, y: f32, views: &mut dyn NodeViews) {
 		let Some(at) = self.view.pos_at_coords(ui, x, y) else {
 			return;
 		};
@@ -848,12 +902,12 @@ impl Editor {
 	/// scrolling the scroll container when the point is past its edge. The
 	/// host sends the last point again every frame while [`Self::dragging`]
 	/// for the autoscroll to continue. Whether a drag is on.
-	pub fn pointer_move<A: 'static>(
+	pub fn pointer_move(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		x: f32,
 		y: f32,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> bool {
 		let Some(drag) = self.drag else {
 			return false;
@@ -908,14 +962,14 @@ impl Editor {
 	/// The caret (viewport px, zero width, as tall as its line) of an empty
 	/// text selection; `None` for other selections or when it is not laid
 	/// out.
-	pub fn caret_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<Rect> {
+	pub fn caret_rect(&self, ui: &Document) -> Option<Rect> {
 		let head = self.state.selection.cursor()?;
 		self.view.coords_at_pos(ui, head, self.motion.assoc)
 	}
 
 	/// Appends the rects (viewport px) of a visible range selection (text,
 	/// or everything) to `out`.
-	pub fn selection_rects<A: 'static>(&self, ui: &mut Ui<A>, out: &mut Vec<Rect>) {
+	pub fn selection_rects(&self, ui: &Document, out: &mut Vec<Rect>) {
 		let sel = self.state.selection;
 		if sel.visible() && !sel.empty() {
 			self.view.selection_rects(ui, sel.from(), sel.to(), out);
@@ -923,7 +977,7 @@ impl Editor {
 	}
 
 	/// The gap cursor (a zero-height line between blocks, viewport px).
-	pub fn gap_cursor_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<Rect> {
+	pub fn gap_cursor_rect(&self, ui: &Document) -> Option<Rect> {
 		match self.state.selection {
 			Selection::Gap { pos } => self.view.coords_at_pos(ui, pos, 1),
 			_ => None,
@@ -931,20 +985,16 @@ impl Editor {
 	}
 
 	/// The border box (viewport px) of the selected node.
-	pub fn node_selection_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<Rect> {
+	pub fn node_selection_rect(&self, ui: &Document) -> Option<Rect> {
 		match self.state.selection {
-			Selection::Node { from, .. } => {
-				let dom = self.view.node_dom(from)?;
-				ui.flush();
-				Some(ui.rect_now(dom))
-			},
+			Selection::Node { from, .. } => Caret::Node(self.view.node_dom(from)?).rect(ui),
 			_ => None,
 		}
 	}
 
 	/// The screen rect of document position `pos` ([`DocView::coords_at_pos`]),
 	/// to place menus (the slash menu at its range's start).
-	pub fn coords_at_pos<A: 'static>(&self, ui: &mut Ui<A>, pos: usize, side: i8) -> Option<Rect> {
+	pub fn coords_at_pos(&self, ui: &Document, pos: usize, side: i8) -> Option<Rect> {
 		self.view.coords_at_pos(ui, pos, side)
 	}
 
@@ -989,12 +1039,12 @@ impl Editor {
 
 	/// Selects from text offset `anchor` to `head` (the nearest caret
 	/// positions), scrolling the head into view.
-	pub fn select_offsets<A: 'static>(
+	pub fn select_offsets(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		anchor: usize,
 		head: usize,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		let doc = self.state.doc.clone();
 		let (a, h) = (self.pos_of(anchor), self.pos_of(head));
@@ -1004,8 +1054,8 @@ impl Editor {
 	/// The selection head's rect (viewport px) after the last scroll into
 	/// view, once: the host may bring it into view in containers outside
 	/// its own scroll container.
-	pub const fn scroll_target(&mut self) -> Option<Rect> {
-		self.scroll_target.take()
+	pub fn scroll_target(&mut self) -> Option<Rect> {
+		self.head.target.take()
 	}
 
 	/// The selection as the rendered document reads (the plain text Copy
@@ -1030,13 +1080,13 @@ impl Editor {
 
 	/// Applies `tr` (and what the state's hooks append): new state, text
 	/// edits through the source, view update, scroll, events.
-	fn apply<A: 'static>(
+	fn apply(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		tr: Transaction,
 		kind: EditKind,
 		motion: Motion,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> Output {
 		let before = self.selection_offsets();
 		let old = self.state.clone();
@@ -1077,10 +1127,7 @@ impl Editor {
 		if changed {
 			self.view.update(ui, &self.state.doc, views);
 		}
-		if scroll {
-			self.scroll_head(ui);
-		}
-		self.sync_caret(ui);
+		self.sync_caret(ui, scroll);
 		let out = Output { edits, kind, break_group, before, after: self.selection_offsets() };
 		if !out.edits.is_empty() {
 			self.events.push(EditorEvent::Changed(out.clone()));
@@ -1095,7 +1142,7 @@ impl Editor {
 
 	/// Applies an input rule's run: the typed text (typing), then the
 	/// conversion (its own group).
-	fn apply_run<A: 'static>(&mut self, ui: &mut Ui<A>, run: RuleRun, views: &mut dyn NodeViews<A>) {
+	fn apply_run(&mut self, ui: &mut Document, run: RuleRun, views: &mut dyn NodeViews) {
 		if let Some(typed) = run.typed {
 			self.apply(ui, typed, EditKind::Insert, Motion::default(), views);
 		}
@@ -1105,11 +1152,11 @@ impl Editor {
 	}
 
 	/// Runs the input rules over text a transaction inserted at a position.
-	fn follow_rules<A: 'static>(
+	fn follow_rules(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		meta: Option<(usize, String)>,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		let Some((from, text)) = meta else {
 			return;
@@ -1124,18 +1171,17 @@ impl Editor {
 
 	/// Sets the selection (with the motion memory to keep), scrolling its
 	/// head into view.
-	fn select<A: 'static>(
+	fn select(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		sel: Selection,
 		motion: Motion,
 		pointer: bool,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		if sel == self.state.selection {
 			self.motion = motion;
-			self.scroll_head(ui);
-			self.sync_caret(ui);
+			self.sync_caret(ui, true);
 			return;
 		}
 		let mut tr = self.state.tr();
@@ -1149,7 +1195,7 @@ impl Editor {
 	// Input
 
 	/// Typed (or AT-inserted) text.
-	fn insert<A: 'static>(&mut self, ui: &mut Ui<A>, text: &str, views: &mut dyn NodeViews<A>) {
+	fn insert(&mut self, ui: &mut Document, text: &str, views: &mut dyn NodeViews) {
 		if self.preedit.is_some() {
 			self.commit(ui, text, views);
 			return;
@@ -1173,7 +1219,7 @@ impl Editor {
 	/// Typing at a gap cursor first puts the block text goes in there (a
 	/// paragraph) and the caret in it (`prosemirror-gapcursor`'s
 	/// `beforeinput`).
-	fn fill_gap<A: 'static>(&mut self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
+	fn fill_gap(&mut self, ui: &mut Document, views: &mut dyn NodeViews) {
 		let Selection::Gap { pos } = self.state.selection else {
 			return;
 		};
@@ -1194,12 +1240,12 @@ impl Editor {
 
 	/// An IME composition update: it starts (deleting a range selection),
 	/// changes, or (empty) is canceled.
-	fn compose<A: 'static>(
+	fn compose(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		text: &str,
 		cursor: Option<(usize, usize)>,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		if text.is_empty() {
 			if self.preedit.take().is_some() {
@@ -1223,7 +1269,7 @@ impl Editor {
 	}
 
 	/// The composition's committed text goes in, then the input rules run.
-	fn commit<A: 'static>(&mut self, ui: &mut Ui<A>, text: &str, views: &mut dyn NodeViews<A>) {
+	fn commit(&mut self, ui: &mut Document, text: &str, views: &mut dyn NodeViews) {
 		self.preedit = None;
 		if !text.is_empty() {
 			let mut tr = self.state.tr();
@@ -1238,7 +1284,7 @@ impl Editor {
 	}
 
 	/// Pasted text: Markdown parsed into a slice (inside code, plain text).
-	fn paste<A: 'static>(&mut self, ui: &mut Ui<A>, text: &str, views: &mut dyn NodeViews<A>) {
+	fn paste(&mut self, ui: &mut Document, text: &str, views: &mut dyn NodeViews) {
 		self.fill_gap(ui, views);
 		let mut tr = self.state.tr();
 		let sel = self.state.selection;
@@ -1264,7 +1310,7 @@ impl Editor {
 
 	/// Copy (and Cut): the selection's text ([`Self::copy_text`]) goes to
 	/// the clipboard, with its Markdown and that Markdown's HTML.
-	fn copy<A: 'static>(&mut self, ui: &mut Ui<A>, cut: bool, views: &mut dyn NodeViews<A>) -> bool {
+	fn copy(&mut self, ui: &mut Document, cut: bool, views: &mut dyn NodeViews) -> bool {
 		let sel = self.state.selection;
 		if sel.empty() {
 			return false;
@@ -1285,12 +1331,7 @@ impl Editor {
 
 	/// An editing command: the keymap by key name, else the native motion
 	/// or deletion.
-	fn command<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		cmd: EditCommand,
-		views: &mut dyn NodeViews<A>,
-	) -> bool {
+	fn command(&mut self, ui: &mut Document, cmd: EditCommand, views: &mut dyn NodeViews) -> bool {
 		use EditCommand as C;
 		match cmd {
 			C::Copy => return self.copy(ui, false, views),
@@ -1337,6 +1378,7 @@ impl Editor {
 		if self.editable
 			&& let Some(name) = keymap::edit_command_key(cmd, self.mac)
 		{
+			self.view.flush(ui);
 			let tr =
 				self
 					.keymap
@@ -1393,7 +1435,7 @@ impl Editor {
 	/// Esc: closes the slash trigger, else selects the block around the
 	/// selection (the old editor's layers; the host closes its own menus
 	/// first). Not handled when a block is already selected.
-	fn cancel<A: 'static>(&mut self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) -> bool {
+	fn cancel(&mut self, ui: &mut Document, views: &mut dyn NodeViews) -> bool {
 		if self.slash.active {
 			self.update_slash(&[], true);
 			return true;
@@ -1421,12 +1463,7 @@ impl Editor {
 
 	/// A press left of the column: the block around position `pos` is
 	/// node-selected (block selection).
-	fn pick_block_at<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		pos: usize,
-		views: &mut dyn NodeViews<A>,
-	) -> bool {
+	fn pick_block_at(&mut self, ui: &mut Document, pos: usize, views: &mut dyn NodeViews) -> bool {
 		let doc = self.state.doc.clone();
 		let mut tr = self.state.tr();
 		tr.set_selection(caret_near(&doc, pos));
@@ -1441,11 +1478,7 @@ impl Editor {
 	/// ⌫ / ⌦ on a block selection (a selected block, or a text selection
 	/// over whole sibling blocks, more than one) deletes the blocks
 	/// ([`blocks::delete_blocks`]); whether it did.
-	fn delete_picked_blocks<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		views: &mut dyn NodeViews<A>,
-	) -> bool {
+	fn delete_picked_blocks(&mut self, ui: &mut Document, views: &mut dyn NodeViews) -> bool {
 		let doc = &self.state.doc;
 		let sel = self.state.selection;
 		let picked = blocks::block_selection(doc, sel)
@@ -1461,7 +1494,7 @@ impl Editor {
 	}
 
 	/// The target of the link drawn by element `a`.
-	fn link_href<A: 'static>(&self, ui: &Ui<A>, a: NodeId) -> Option<String> {
+	fn link_href(&self, ui: &Document, a: NodeId) -> Option<String> {
 		let pos = self.view.pos_from_dom(ui, a, 0, 1)?;
 		let node = self.state.doc.resolve(pos).node_after()?;
 		match &node.marks().get(MarkType::Link)?.attrs {
@@ -1474,13 +1507,13 @@ impl Editor {
 	// Native motion and deletion
 
 	/// ← / → by grapheme or word.
-	fn move_h<A: 'static>(
+	fn move_h(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		dir: i8,
 		unit: Unit,
 		extend: bool,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) {
 		let sel =
 			input::horizontal(&self.view, &self.state.doc, self.state.selection, dir, unit, extend);
@@ -1503,13 +1536,7 @@ impl Editor {
 	}
 
 	/// ⌘← / ⌘→: the visual line's edge.
-	fn move_line<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		dir: i8,
-		extend: bool,
-		views: &mut dyn NodeViews<A>,
-	) {
+	fn move_line(&mut self, ui: &mut Document, dir: i8, extend: bool, views: &mut dyn NodeViews) {
 		let doc = self.state.doc.clone();
 		let sel = self.state.selection;
 		let head = if extend {
@@ -1532,13 +1559,7 @@ impl Editor {
 	}
 
 	/// ↑ / ↓ with the goal column.
-	fn move_v<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		dir: i8,
-		extend: bool,
-		views: &mut dyn NodeViews<A>,
-	) {
+	fn move_v(&mut self, ui: &mut Document, dir: i8, extend: bool, views: &mut dyn NodeViews) {
 		let doc = self.state.doc.clone();
 		let m = self.motion;
 		let v = input::vertical(
@@ -1573,12 +1594,12 @@ impl Editor {
 	/// text in place with the caret inside (`from_end`: at the end of the TeX
 	/// body, else at its start). Does not touch `self.text` or `self.source`
 	/// until the user edits.
-	fn open_math_node<A: 'static>(
+	fn open_math_node(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		pos: usize,
 		from_end: bool,
-		views: &mut dyn NodeViews<A>,
+		views: &mut dyn NodeViews,
 	) -> bool {
 		if !self.editable {
 			return false;
@@ -1645,15 +1666,14 @@ impl Editor {
 		self.state = next_state;
 		self.motion = Motion::default();
 		self.view.update(ui, &self.state.doc, views);
-		self.scroll_head(ui);
-		self.sync_caret(ui);
+		self.sync_caret(ui, true);
 		self.events.push(EditorEvent::SelectionChanged);
 		self.update_slash(&trs, false);
 		true
 	}
 
 	/// Closes `self.open_math` once the selection leaves its range.
-	fn settle_open_math<A: 'static>(&mut self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
+	fn settle_open_math(&mut self, ui: &mut Document, views: &mut dyn NodeViews) {
 		let Some(open) = &self.open_math else {
 			return;
 		};
@@ -1676,12 +1696,7 @@ impl Editor {
 	/// Folds `self.open_math` back into a rendered math atom (or restores the
 	/// untouched document when unedited, or strips `MarkType::Math` if the `$$`
 	/// delimiters were broken).
-	fn close_open_math<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		views: &mut dyn NodeViews<A>,
-		exit_after: bool,
-	) {
+	fn close_open_math(&mut self, ui: &mut Document, views: &mut dyn NodeViews, exit_after: bool) {
 		let Some(open) = self.open_math.take() else {
 			return;
 		};
@@ -1702,7 +1717,7 @@ impl Editor {
 			};
 			self.state = EditorState::with_selection(clean.doc, mapped);
 			self.view.update(ui, &self.state.doc, views);
-			self.sync_caret(ui);
+			self.sync_caret(ui, false);
 			self.events.push(EditorEvent::SelectionChanged);
 			return;
 		}
@@ -1776,13 +1791,7 @@ impl Editor {
 	}
 
 	/// ⌘↑ / ⌘↓: the document's start or end.
-	fn move_doc<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		dir: i8,
-		extend: bool,
-		views: &mut dyn NodeViews<A>,
-	) {
+	fn move_doc(&mut self, ui: &mut Document, dir: i8, extend: bool, views: &mut dyn NodeViews) {
 		let doc = self.state.doc.clone();
 		let target = if dir < 0 {
 			Selection::at_start(&doc)
@@ -1798,13 +1807,7 @@ impl Editor {
 	}
 
 	/// Page up / down.
-	fn move_page<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		dir: i8,
-		extend: bool,
-		views: &mut dyn NodeViews<A>,
-	) {
+	fn move_page(&mut self, ui: &mut Document, dir: i8, extend: bool, views: &mut dyn NodeViews) {
 		let doc = self.state.doc.clone();
 		let sel = self.state.selection;
 		let s = input::scroller(ui, self.view.root());
@@ -1821,13 +1824,7 @@ impl Editor {
 
 	/// A deletion no keymap command handled: the browser's own (a
 	/// grapheme, a word, to the visual line's edge, an inline leaf).
-	fn delete<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		dir: i8,
-		unit: Unit,
-		views: &mut dyn NodeViews<A>,
-	) {
+	fn delete(&mut self, ui: &mut Document, dir: i8, unit: Unit, views: &mut dyn NodeViews) {
 		let sel = self.state.selection;
 		if !sel.is_text() {
 			return;
@@ -1853,43 +1850,35 @@ impl Editor {
 	// -----------------------------------------------------------------
 	// Geometry
 
-	/// The selection head's rect: the caret, the selected node's box, the
-	/// gap cursor's line.
-	fn head_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<Rect> {
-		match self.state.selection {
+	/// Scroll and report the selection head to the IME against the layout
+	/// containing the edit. Selection-only moves can use the current frame.
+	fn sync_caret(&self, ui: &mut Document, scroll: bool) {
+		let sel = self.state.selection;
+		let caret = match sel {
 			Selection::Node { from, .. } => {
-				let dom = self.view.node_dom(from)?;
-				ui.flush();
-				Some(ui.rect_now(dom))
+				let Some(node) = self.view.node_dom(from) else {
+					self.head.pending.set(None);
+					return;
+				};
+				Caret::Node(node)
 			},
-			sel => self.view.coords_at_pos(ui, sel.head(), self.motion.assoc),
-		}
-	}
-
-	/// Scrolls the selection's head into view (its block first when it is
-	/// not laid out).
-	fn scroll_head<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		let rect = if let Some(r) = self.head_rect(ui) {
-			r
-		} else {
-			input::reveal(&self.view, ui, &self.state.doc, self.state.selection.head());
-			let Some(r) = self.head_rect(ui) else {
-				return;
-			};
-			r
+			_ => self.view.caret(ui, sel.head(), self.motion.assoc),
 		};
-		if let Some(s) = input::scroller(ui, self.view.root()) {
-			input::scroll_rect_into_view(ui, s, rect, SCROLL_MARGIN);
+		let root = self.view.root();
+		let block = if scroll {
+			input::reveal_target(&self.view, ui, &self.state.doc, sel.head())
+		} else {
+			None
+		};
+		let head = Head { caret, scroll, block };
+		if self.head.pending.replace(Some(head)).is_some() {
+			return;
 		}
-		self.scroll_target = self.head_rect(ui);
-	}
-
-	/// Reports the caret to the edit context (the IME's candidate window
-	/// opens beside it).
-	fn sync_caret<A: 'static>(&self, ui: &mut Ui<A>) {
-		if let Some(r) = self.head_rect(ui) {
-			let rect = Rect::from_origin_size(r.origin(), r.size().max(Size::new(1.0, 1.0)));
-			ui.set_edit_caret(self.view.root(), rect);
+		if ui.needs_flush() {
+			let head = Rc::clone(&self.head);
+			ui.after_layout(root, move |ui| head.publish(ui, root));
+		} else {
+			self.head.publish(ui, root);
 		}
 	}
 
@@ -1939,6 +1928,7 @@ impl Editor {
 			}
 		}
 		if !next.active {
+			next.doc = None;
 			next.range = 0..0;
 			next.query.clear();
 		}
@@ -1951,11 +1941,17 @@ impl Editor {
 			&& (!prev.active
 				|| prev.id != next.id
 				|| prev.range != next.range
-				|| prev.query != next.query)
+				|| prev.query != next.query
+				|| prev
+					.doc
+					.as_ref()
+					.is_none_or(|doc| !doc.ptr_eq(&self.state.doc)))
 		{
+			next.revision = next.revision.wrapping_add(1);
+			next.doc = Some(self.state.doc.clone());
 			self.events.push(EditorEvent::Trigger {
 				id:    next.id.clone(),
-				range: next.range.clone(),
+				range: TriggerRange { editor: self.root(), revision: next.revision },
 				query: next.query.clone(),
 			});
 		}

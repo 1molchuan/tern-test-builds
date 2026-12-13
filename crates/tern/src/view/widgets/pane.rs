@@ -107,16 +107,17 @@ pub struct Facts {
 /// The pane widgets' facts now; `was`: the last ones shown (the same
 /// pane's command line morphs into how it ended).
 pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
-	if let Some(view) = app
-		.session
-		.focus_id()
-		.and_then(|id| app.stage.file(id).map(|v| (id, v)))
-	{
+	if let Some(view) = app.session.focus_id().and_then(|id| {
+		app.stage
+			.registered::<stencil_editor::FileHandle>(id)
+			.and_then(|handle| handle.view(&app.ui))
+			.map(|v| (id, v))
+	}) {
 		let (id, view) = view;
-		if let Some(image) = view.image_facts() {
+		if let Some(image) = view.image_facts(&app.ui) {
 			return image_facts(id, &image);
 		}
-		if let Some(model) = view.model_facts() {
+		if let Some(model) = view.model_facts(&app.ui) {
 			return model_facts(id, &model);
 		}
 	}

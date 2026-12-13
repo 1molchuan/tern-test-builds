@@ -3,7 +3,7 @@
 use serde_json::json;
 use stencil_lsp::types::Hover;
 use stencil_markdown_view::{Builder, Hooks};
-use stencil_ui::{EventKind, NodeId, TimerId, Ui, css::Property as P, gfx, ui};
+use stencil_ui::{Document, NodeId, TimerId, css::Property as P, gfx, ui};
 
 use super::{Pending, caret_rect_of, focused_code_context};
 use crate::view::Tern;
@@ -28,18 +28,32 @@ enum Body {
 
 #[derive(Default)]
 pub(super) struct State {
-	dwell:  Option<(u64, TimerId)>,
+	dwell:  Option<(u64, NodeId, TimerId)>,
 	active: Option<Active>,
+}
+
+impl State {
+	pub(super) fn has_active(&self) -> bool {
+		self.active.is_some()
+	}
+}
+
+/// Actions emitted by the documentation card.
+#[derive(Clone, Copy)]
+enum HoverAction {
+	Stay,
+	Leave,
+	Hide,
 }
 
 /// Moving inside a target keeps both its request and its scroll position.
 pub(in crate::view::file) fn moved(app: &mut Tern, block: u64, point: Option<gfx::Vec2>) {
 	let state = &mut app.files.lsp.hover;
-	if let Some((_, timer)) = state
+	if let Some((_, owner, timer)) = state
 		.dwell
-		.take_if(|(id, _)| *id == block || point.is_some())
+		.take_if(|(id, ..)| *id == block || point.is_some())
 	{
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(owner, timer);
 	}
 	if let Some(active) = &state.active {
 		if active.block == block && point.is_some_and(|p| active.anchor.contains(p)) {
@@ -51,32 +65,45 @@ pub(in crate::view::file) fn moved(app: &mut Tern, block: u64, point: Option<gfx
 		}
 	}
 	if let Some(point) = point {
-		let timer = app.ui.after(DWELL_MS, move |app: &mut Tern| {
-			app.files.lsp.hover.dwell = None;
-			dwell(app, block, point);
+		let owner = app.stage.pane_root(block).unwrap_or_else(|| app.ui.body());
+		let timer = app.ui.after_for(owner, DWELL_MS, move |doc| {
+			crate::view::defer(doc, move |app| {
+				app.files.lsp.hover.dwell = None;
+				dwell(app, block, point);
+			});
 		});
-		app.files.lsp.hover.dwell = Some((block, timer));
+		app.files.lsp.hover.dwell = Some((block, owner, timer));
 	}
 }
 
 fn dwell(app: &mut Tern, block: u64, point: gfx::Vec2) {
+	let Some(code) = super::super::views::code_handle(app, block) else {
+		return;
+	};
 	let Some(doc) = app.files.doc_of_block(block) else {
 		return;
 	};
 	let Some(text) = &doc.text else { return };
-	let Some(view) = app.stage.file(block).and_then(|v| v.code()) else {
-		return;
-	};
 	let text = text.borrow();
-	let Some(hit) = view.hover_target(&mut app.ui, &text, point) else {
+	let Some((byte, rect, inlay)) = code
+		.with_view(&mut app.ui, |ui, view| {
+			let hit = view.hover_target(ui, &text, point)?;
+			let inlay = hit
+				.markdown
+				.map(|markdown| card(ui, block, hit.rect, markdown));
+			Some((hit.byte, hit.rect, inlay))
+		})
+		.flatten()
+	else {
 		return;
 	};
 	let id = doc.id;
 	drop(text);
-	if let Some(markdown) = hit.markdown {
-		app.files.lsp.hover.active = Some(card(&mut app.ui, block, hit.rect, markdown));
+	if let Some(inlay) = inlay {
+		app.files.lsp.hover.active = Some(inlay);
+		super::publish_requests(app);
 	} else {
-		request(app, block, id, hit.byte, hit.rect);
+		request(app, block, id, byte, rect);
 	}
 }
 
@@ -109,6 +136,7 @@ fn request(app: &mut Tern, block: u64, doc: u64, byte: usize, anchor: gfx::Rect)
 		app.files.lsp.pending.insert(ticket, Pending::Hover);
 		app.files.lsp.hover.active =
 			Some(Active { block, anchor, body: Body::Request { ticket, doc, version } });
+		super::publish_requests(app);
 	}
 }
 
@@ -126,24 +154,29 @@ pub(super) fn response(app: &mut Tern, payload: &str) -> bool {
 				.as_ref()
 				.is_some_and(|t| t.borrow().version == version)
 	}) {
+		super::publish_requests(app);
 		return false;
 	}
 	let Ok(hover) = serde_json::from_str::<Hover>(payload) else {
+		super::publish_requests(app);
 		return false;
 	};
 	let markdown = hover.contents.to_markdown();
 	if markdown.trim().is_empty() {
+		super::publish_requests(app);
 		return false;
 	}
 	app.files.lsp.hover.active = Some(card(&mut app.ui, block, anchor, &markdown));
+	super::publish_requests(app);
 	true
 }
 
 fn stay(app: &mut Tern) {
-	if let Some(Active { body: Body::Card { leave, .. }, .. }) = &mut app.files.lsp.hover.active
+	if let Some(Active { body: Body::Card { root, leave }, .. }) = &mut app.files.lsp.hover.active
 		&& let Some(timer) = leave.take()
 	{
-		app.ui.cancel_timer(timer);
+		let root = *root;
+		app.ui.cancel_timer_for(root, timer);
 	}
 }
 
@@ -155,8 +188,13 @@ fn leave(app: &mut Tern) {
 	};
 	match &mut active.body {
 		Body::Request { .. } => hide(app),
-		Body::Card { leave, .. } => {
-			leave.get_or_insert_with(|| app.ui.after(LEAVE_MS, hide));
+		Body::Card { root, leave } => {
+			let card_root = *root;
+			leave.get_or_insert_with(|| {
+				app.ui.after_for(card_root, LEAVE_MS, move |doc| {
+					doc.emit(card_root, HoverAction::Hide);
+				})
+			});
 		},
 	}
 }
@@ -165,6 +203,7 @@ fn hide(app: &mut Tern) {
 	let Some(active) = app.files.lsp.hover.active.take() else {
 		return;
 	};
+	super::publish_requests(app);
 	match active.body {
 		Body::Request { ticket, .. } => {
 			app.files.lsp.pending.remove(&ticket);
@@ -172,7 +211,7 @@ fn hide(app: &mut Tern) {
 		},
 		Body::Card { root, leave } => {
 			if let Some(timer) = leave {
-				app.ui.cancel_timer(timer);
+				app.ui.cancel_timer_for(root, timer);
 			}
 			app.ui.remove(root);
 		},
@@ -183,7 +222,7 @@ fn hide(app: &mut Tern) {
 pub(in crate::view::file) fn dismiss_for(app: &mut Tern, block: u64) {
 	let state = &app.files.lsp.hover;
 	if state.active.as_ref().is_some_and(|a| a.block == block)
-		|| state.dwell.is_some_and(|(id, _)| id == block)
+		|| state.dwell.is_some_and(|(id, ..)| id == block)
 	{
 		close(app);
 	}
@@ -191,35 +230,45 @@ pub(in crate::view::file) fn dismiss_for(app: &mut Tern, block: u64) {
 
 /// Cancels even an unfired dwell; only a request or open card consumes Esc.
 pub(super) fn close(app: &mut Tern) -> bool {
-	if let Some((_, timer)) = app.files.lsp.hover.dwell.take() {
-		app.ui.cancel_timer(timer);
+	if let Some((_, owner, timer)) = app.files.lsp.hover.dwell.take() {
+		app.ui.cancel_timer_for(owner, timer);
 	}
 	let active = app.files.lsp.hover.active.is_some();
 	hide(app);
 	active
 }
 
-fn card(ui: &mut Ui<Tern>, block: u64, anchor: gfx::Rect, markdown: &str) -> Active {
+fn card(ui: &mut Document, block: u64, anchor: gfx::Rect, markdown: &str) -> Active {
 	let parent = ui.root();
-	let r = ui!(ui, parent =>
-		<div class="lsp-pop lsp-hover" role="tooltip">
-			<div ref=body class="lsp-hover-body md"/>
+	let mut body = NodeId::default();
+	let root = ui!(retain ui, parent =>
+		<div class="lsp-pop lsp-hover" role="tooltip"
+			on:pointerenter={HoverAction::Stay}
+			on:pointerleave={HoverAction::Leave}>
+			<div ref={&mut body} class="lsp-hover-body md"/>
 		</div>
 	);
-	ui.on(r.root, EventKind::PointerEnter, |app: &mut Tern, _| stay(app));
-	ui.on(r.root, EventKind::PointerLeave, |app: &mut Tern, _| leave(app));
+	ui.attach_component_sheets(root, "tn-lsp", &[super::LSP]);
+	ui.on_action::<HoverAction>(root, |doc, &action| {
+		crate::view::defer(doc, move |app| match action {
+			HoverAction::Stay => stay(app),
+			HoverAction::Leave => leave(app),
+			HoverAction::Hide => hide(app),
+		});
+		true
+	});
 	// Highlight fenced code without resolving images from server content.
 	let mut fills = Vec::new();
 	Builder::new(ui, &Hooks::default(), &mut fills)
-		.build(r.body, &stencil_markdown::parse(markdown, &Default::default()));
+		.build(body, &stencil_markdown::parse(markdown, &Default::default()));
 	if !fills.is_empty() {
-		ui.set_state(r.body, fills);
+		ui.set_state(body, fills);
 	}
 
 	// Measure at the card's natural width before choosing a side. Prefer
 	// above when it fits; a longer document gets the side with more room.
-	let size = ui.rect(r.root);
-	let z = ui.zoom_of(r.root);
+	let size = ui.rect(root).raw();
+	let z = ui.zoom_of(root);
 	let edge = z.window(8.0);
 	let gfx::Size { w, h } = ui.viewport;
 	let left = anchor.x.min(w - edge - size.w).max(edge);
@@ -231,16 +280,16 @@ fn card(ui: &mut Ui<Tern>, block: u64, anchor: gfx::Rect, markdown: &str) -> Act
 	} else {
 		(P::Top, top, below)
 	};
-	ui.style(r.root)
+	ui.style(root)
 		.set(P::Left, z.local(left))
 		.set(side, z.local(inset))
 		.set(P::MaxHeight, z.local(room).clamp(0.0, MAX_HEIGHT));
-	Active { block, anchor, body: Body::Card { root: r.root, leave: None } }
+	Active { block, anchor, body: Body::Card { root, leave: None } }
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{InputEvent, Pointer, ScrollPhase, run_callbacks};
+	use stencil_ui::{InputEvent, Pointer, ScrollPhase};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -255,22 +304,24 @@ mod tests {
 		app.files.lsp.hover.active = Some(card(&mut app.ui, 1, anchor, &markdown));
 		app.ui.update(0.0);
 		let root = app.ui.query_all(".lsp-hover").unwrap()[0];
-		let rect = app.ui.rect(root);
+		let rect = app.ui.rect(root).raw();
 		assert!(rect.bottom() <= anchor.y && rect.y >= 0.0 && rect.right() <= 640.0, "{rect:?}");
 		assert!(!app.ui.query_all(".lsp-hover pre code").unwrap().is_empty());
 		assert!(!app.ui.query_all(".lsp-hover strong").unwrap().is_empty());
 		let advance = |app: &mut Tern, ms| {
 			app.ui.update(ms);
-			run_callbacks(app);
+			app.ui.run_callbacks();
+			app.drain_deferred();
 		};
 		let point = rect.center();
 		let move_to = |app: &mut Tern, p: gfx::Vec2| {
-			Ui::handle_input(app, InputEvent::PointerMove {
+			app.ui.handle_input(InputEvent::PointerMove {
 				x:       p.x,
 				y:       p.y,
 				pointer: Pointer::MOUSE,
 				mods:    Default::default(),
 			});
+			app.drain_deferred();
 		};
 		moved(&mut app, 1, Some(anchor.center()));
 		moved(&mut app, 1, None);
@@ -278,7 +329,7 @@ mod tests {
 		move_to(&mut app, point);
 		advance(&mut app, 500.0);
 		assert!(app.ui.contains(root));
-		Ui::handle_input(&mut app, InputEvent::Wheel {
+		app.ui.handle_input(InputEvent::Wheel {
 			x:        point.x,
 			y:        point.y,
 			dx:       0.0,
@@ -288,6 +339,7 @@ mod tests {
 			momentum: ScrollPhase::None,
 			mods:     Default::default(),
 		});
+		app.drain_deferred();
 		advance(&mut app, 550.0);
 		assert!(app.ui.node(root).scroll.y > 0.0);
 		move_to(&mut app, anchor.center());

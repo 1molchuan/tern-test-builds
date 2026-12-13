@@ -1,0 +1,20 @@
+# What kit supplies to the sheets of apps built on it, beyond the theme
+# contract it reads.
+@use theme.tokens
+
+--kit-web-bar-h <length> "The height of a web view block's bar."
+--tree-row-h    <length> "The row pitch of a tree pane."
+
+# The scroll rail's paint (`stencil_kit::rail`), registered at run time.
+@property -stencil-rail-add <color>
+@property -stencil-rail-del <color>
+@property -stencil-rail-edge <color>
+@property -stencil-rail-error <color>
+@property -stencil-rail-find <color>
+@property -stencil-rail-hover <color>
+@property -stencil-rail-lit <color>
+@property -stencil-rail-mark <color>
+@property -stencil-rail-mod <color>
+@property -stencil-rail-occur <color>
+@property -stencil-rail-thumb <color>
+@property -stencil-rail-warn <color>

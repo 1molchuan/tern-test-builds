@@ -1,10 +1,10 @@
 /* scoped modal dialogs (mdl-) and form layout (fm-) for their bodies and sheets, kit-only */
 
 /* the layer covers only its scope (a positioned pane), dims and lightly blurs it, and takes its input */
+@scope (.mdl-layer) {
 .mdl-layer {
 	position: absolute;
 	inset: 0;
-	z-index: 90;
 	display: flex;
 	align-items: flex-start;
 	justify-content: center;
@@ -43,28 +43,6 @@
 	}
 	&.mdl-lg {
 		max-width: 820px;
-	}
-}
-@keyframes mdlMove {
-	from {
-		transform: translateY(10px) scale(0.97);
-	}
-}
-.mdl.shake {
-	animation: mdlShake 0.4s var(--ease);
-}
-@keyframes mdlShake {
-	20% {
-		transform: translateX(-8px);
-	}
-	40% {
-		transform: translateX(7px);
-	}
-	60% {
-		transform: translateX(-4px);
-	}
-	80% {
-		transform: translateX(2px);
 	}
 }
 
@@ -176,12 +154,6 @@
 		overflow-wrap: anywhere;
 	}
 }
-@keyframes mdlErr {
-	from {
-		opacity: 0;
-		transform: translateY(-4px);
-	}
-}
 .mdl-foot {
 	display: flex;
 	align-items: center;
@@ -219,11 +191,6 @@
 			border-right-color: transparent;
 			animation: mdlSpin 0.7s linear infinite;
 		}
-	}
-}
-@keyframes mdlSpin {
-	to {
-		transform: rotate(360deg);
 	}
 }
 
@@ -310,8 +277,26 @@
 		min-width: 0;
 	}
 }
+}
+@keyframes mdlMove {
+	from {
+		transform: translateY(10px) scale(0.97);
+	}
+}
+@keyframes mdlErr {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+}
+@keyframes mdlSpin {
+	to {
+		transform: rotate(360deg);
+	}
+}
 
 /* forms: label column beside controls (prefs metrics), help/error under the control */
+@scope (.fm-sec, .fm-row, .fm-cols, .fm-help, .fm-error) {
 .fm-sec {
 	display: flex;
 	flex-direction: column;
@@ -430,4 +415,5 @@
 	&[hidden] {
 		display: none;
 	}
+}
 }

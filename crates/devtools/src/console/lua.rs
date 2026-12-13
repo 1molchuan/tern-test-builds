@@ -713,7 +713,7 @@ impl UserData for El {
 			})
 		});
 		methods.add_method("rect", |lua, this, ()| {
-			let r = on_el(lua, this.0, |_, cx, n| Ok(cx.doc().rect(n)))?;
+			let r = on_el(lua, this.0, |_, cx, n| Ok(cx.doc().rect(n).raw()))?;
 			let t = lua.create_table()?;
 			t.set("x", r.x)?;
 			t.set("y", r.y)?;
@@ -776,7 +776,7 @@ impl UserData for El {
 /// shorthand's as CSSOM serializes it, [`Property::shorthand_css`]) on
 /// element `node`.
 fn computed(doc: &mut Document, node: NodeId, property: &str) -> mlua::Result<Option<String>> {
-	doc.flush();
+	doc.resolve_pending_styles(node);
 	let style = &doc.node(node).style().computed;
 	if property.starts_with("--") {
 		return Ok(style.vars.get(property).map(|v| v.to_string()));

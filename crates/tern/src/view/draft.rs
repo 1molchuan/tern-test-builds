@@ -27,46 +27,44 @@
 //!
 //! [`Command::EditDraft`]: super::commands::Command::EditDraft
 
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
-use stencil_code::{DocMut, Document, FileMeta, Kind, MenuContext, Mode};
+use stencil_code::{CodeAction, Document, FileMeta, Kind, MenuContext, Mode};
 use stencil_editor::{
-	ContextCommand, EditorHost, EditorMut, FileAction, FileView, Load, Position, Prefs, Status,
-	context_command,
+	ContextCommand, EditorAction, EditorPolicy, EditorSource, FileAction, FileHandle, FileView,
+	Load, Position, Prefs, Status, context_command,
 	data::outline::{OutlineView, ValueDraft, save_value},
 };
 use stencil_i18n::tr;
-use stencil_kit::{AttachedPopover, Kbd, MenuItem};
+use stencil_kit::{AttachedPopover, Kbd, MenuItem, Popover, PopoverDismiss};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{Bias, Rope, Selection};
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId, Ui,
+	Document as UiDocument, EventKind, InlineStyle, Key, NodeId,
 	css::{Length, Property},
 	ui,
 };
 
-pub use self::attach::{atom_hover, paste, poll};
-use super::{Tern, file, glimpse};
+pub use self::attach::paste;
+use super::{Tern, file, glimpse, services::Capability};
 use crate::settings::Settings;
 
 mod attach;
 
-/// The draft editor's block id in the editor host (reserved, as
-/// [`super::quicklook::BLOCK`] is).
-pub const BLOCK: u64 = u64::MAX - 5;
-/// The name its view gives the text (its grammar, its location).
+const DRAFT: stencil_ui::Sheet =
+	stencil_ui::sheet!("draft.css", "../../styles/draft.css", tokens = "styles/sheets.tokens");
+
+/// The name the draft editor's view gives the text (its grammar, its location).
 const NAME: &str = "Draft";
 
 /// The draft editor's view state.
 #[derive(Default)]
 pub struct DraftEditor {
 	/// Its `.tn-gl-scrim`.
-	scrim:   NodeId,
+	scrim: NodeId,
 	/// The draft being edited.
-	open:    Option<Open>,
-	/// Its pictures' decoders' channel.
-	decoder: attach::Decoder,
+	open:  Option<Open>,
 }
 
 /// A draft being edited.
@@ -78,9 +76,9 @@ struct Open {
 	/// Its `.tn-pane.tn-draft`.
 	root:     NodeId,
 	/// The editor.
-	view:     FileView,
+	view:     FileHandle,
 	/// The text being edited.
-	doc:      Document,
+	doc:      Rc<RefCell<Document>>,
 	/// Its light dismiss.
 	layer:    Option<AttachedPopover>,
 	/// A hidden owner has already requested dismissal after stage sync.
@@ -95,19 +93,16 @@ struct Composer {
 	was:  (String, usize),
 }
 
-/// The shared glimpse shell for a scratch file view.
-struct Card {
-	root:  NodeId,
-	body:  NodeId,
-	foot:  NodeId,
-	strip: NodeId,
+/// Listen once on the persistent scrim; each draft owns its own decode results.
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.draft.scrim, &[Capability::Draft], attach::poll);
 }
 
 /// Mounts the scrim into the stage.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
-	app.draft.scrim = ui!(ui, stage => <div class="tn-gl-scrim" aria-hidden="true"/>).root;
+	app.draft.scrim = ui!(retain ui, stage => <div class="tn-gl-scrim" aria-hidden="true"/>);
 }
 
 /// Whether the draft editor is open.
@@ -119,7 +114,8 @@ pub const fn is_open(app: &Tern) -> bool {
 /// closed or the keys are elsewhere.
 pub fn focused(app: &Tern) -> Option<Mode> {
 	let open = app.draft.open.as_ref()?;
-	open.view.contains_focus(&app.ui).then(|| open.view.mode())
+	let view = open.view.view(&app.ui)?;
+	view.contains_focus(&app.ui).then(|| view.mode())
 }
 
 /// Whether ⌃G is the draft editor's: it is open, or the focused grid's
@@ -148,10 +144,29 @@ fn composer_open(app: &Tern) -> bool {
 
 /// The structured value editor has focus, rather than the file behind it.
 pub fn value_focused(app: &Tern) -> bool {
-	app.draft
-		.open
-		.as_ref()
-		.is_some_and(|o| o.composer.is_none() && o.view.contains_focus(&app.ui))
+	app.draft.open.as_ref().is_some_and(|o| {
+		o.composer.is_none()
+			&& o
+				.view
+				.view(&app.ui)
+				.is_some_and(|v| v.contains_focus(&app.ui))
+	})
+}
+
+/// Runs code chord `chord` on the open draft editor (routing find chords to
+/// rendered Markdown first when applicable).
+pub fn run_code_chord(app: &mut Tern, chord: stencil_code::keys::Chord) {
+	let Some(handle) = app.draft.open.as_ref().map(|o| o.view) else {
+		return;
+	};
+	if let Some(md) = handle.view(&app.ui).and_then(FileView::markdown)
+		&& stencil_editor::markdown::find_chord(&mut app.ui, md.root(), chord)
+	{
+		return;
+	}
+	if let Some(code) = handle.view(&app.ui).and_then(FileView::code) {
+		stencil_code::run_chord(&mut app.ui, code, chord);
+	}
 }
 
 /// ⌃G: puts an open draft back in its composer, else opens the focused
@@ -188,11 +203,11 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 		.session
 		.pane(pane)
 		.map_or_default(crate::session::Pane::label);
-	let waker = EditorHost::waker(app);
+	let waker = file::editor_host::waker(app);
 	let name = tr!("stage.draft.draft");
 	let label = tr!("stage.draft.draft_program", name = &name, program = program.as_str());
-	let card = mount_card(app, &name, &program, label.into(), Header::Composer);
-	let mut att = attach::Attach::new(card.foot, card.strip, draft.attachments);
+	let (root, body, strip) = mount_card(app, &name, &program, label.into(), Header::Composer);
+	let mut att = attach::Attach::new(strip, draft.attachments);
 	let unfold = att.unfold(&draft.text);
 	let mut text = draft.text;
 	unfold.apply_to_string(&mut text);
@@ -205,12 +220,12 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 		stencil_textbuf::encoding::Meta::default(),
 		false,
 	);
-	let doc = Document::new(Rope::from(text.as_str()), meta, &waker);
-	let view = mount_file(app, &card, &doc, String::from(NAME), caret, Mode::Source);
+	let doc = Rc::new(RefCell::new(Document::new(Rope::from(text.as_str()), meta, &waker)));
+	let view = mount_file(app, body, &doc, String::from(NAME), caret, Mode::Source);
 	present(app, Open {
 		pane,
 		composer: Some(Composer { node: draft.node, was: (text, caret) }),
-		root: card.root,
+		root,
 		view,
 		doc,
 		layer: None,
@@ -238,20 +253,12 @@ pub fn open_value(app: &mut Tern, pane: u64, draft: ValueDraft) -> bool {
 	};
 	let mut meta = FileMeta::new("", Kind::Code, text.len() as u64, stored, false);
 	meta.read_only = read_only;
-	let doc = Document::new(text, meta, &EditorHost::waker(app));
-	let card = mount_card(app, &title, &file, title.clone(), header);
-	let view = mount_file(app, &card, &doc, path, caret, Mode::Text);
-	let att = attach::Attach::new(card.foot, card.strip, Vec::new());
-	present(app, Open {
-		pane,
-		composer: None,
-		root: card.root,
-		view,
-		doc,
-		layer: None,
-		hidden: false,
-		att,
-	});
+	let waker = file::editor_host::waker(app);
+	let doc = Rc::new(RefCell::new(Document::new(text, meta, &waker)));
+	let (root, body, strip) = mount_card(app, &title, &file, title.clone(), header);
+	let view = mount_file(app, body, &doc, path, caret, Mode::Text);
+	let att = attach::Attach::new(strip, Vec::new());
+	present(app, Open { pane, composer: None, root, view, doc, layer: None, hidden: false, att });
 	true
 }
 
@@ -268,85 +275,171 @@ fn mount_card(
 	detail: &str,
 	label: Cow<'static, str>,
 	header: Header,
-) -> Card {
+) -> (NodeId, NodeId, NodeId) {
 	let composer = matches!(header, Header::Composer);
 	let editable = !matches!(header, Header::ReadOnly);
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
-	let r = ui!(ui, stage =>
+	let icon = if composer { Icon::Markdown } else { Icon::File };
+	let mut body = NodeId::default();
+	let mut strip = NodeId::default();
+	let root = ui!(retain ui, stage =>
 		<section class="tn-pane file glimpse headed on tn-float-card tn-draft" class:tn-value={!composer} role="dialog"
 			aria-label={label}>
-			<header class="tn-head" on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}>
-				<span ref=glyph class="tn-glyph" aria-hidden="true"/>
+			<header class="tn-head" on:pointerdown={|_, ev| ev.stop()}>
+				<span class="tn-glyph" aria-hidden="true"><i:{icon}/></span>
 				<span class="tn-title">{title}</span>
 				<span class="tn-cwd">{detail}</span>
 				<span class="tn-sp"/>
-				<button ref=discard class="btn sm quiet tn-draft-discard" type="button" hidden={!editable}
-					on:click={|app: &mut Tern, _: &mut Event| {
-						if shut(app, Exit::Discard) { app.render(); }
-					}}>{tr!("stage.annotate.discard")}</button>
+				if editable {
+					<button class="btn sm quiet tn-draft-discard" type="button"
+						on:click={|doc, _| super::defer(doc, |app| {
+							if shut(app, Exit::Discard) { app.render(); }
+						})}>{tr!("stage.annotate.discard")}</button>
+				}
 			</header>
-			<div ref=body class="tn-body"/>
-			<footer ref=foot class="tn-gl-foot tn-draft-foot">
-				<div ref=strip class="tn-draft-strip" role="list" aria-label={tr!("stage.draft.attachments")}/>
+			<div ref={&mut body} class="tn-body"/>
+			<footer class="tn-gl-foot tn-draft-foot">
+				<div ref={&mut strip} class="tn-draft-strip" role="list" aria-label={tr!("stage.draft.attachments")}/>
 				<span class="tn-draft-hint">{tr!("stage.draft.click_outside_or_press")}<Kbd key="esc"/>{tr!("stage.draft.to_put_it_back_in_the_composer")}</span>
 			</footer>
 			<div class="tn-draft-edge" aria-hidden="true"/>
 		</section>
 	);
-	let icon = if composer { Icon::Markdown } else { Icon::File };
-	icon.mount(ui, r.glyph);
-	if !editable {
-		ui.remove(r.discard);
-	}
+	ui.attach_component_sheets(root, "tn-draft", &[
+		super::stage::STAGE,
+		super::place::PLACE,
+		glimpse::GLIMPSE,
+		DRAFT,
+	]);
 	if matches!(header, Header::Value) {
-		ui.on_capture(r.root, EventKind::KeyDown, |app: &mut Tern, ev| {
+		ui.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
 			if ev.key == Some(Key::Enter) && (ev.mods.primary || ev.mods.secondary) {
 				ev.prevent();
 				ev.stop();
-				close(app);
+				super::defer(doc, |app| {
+					close(app);
+				});
 			}
 		});
 	}
 	let crate::layout::Rect { x, y, w, h } = glimpse::RECT;
 	ui.set_style(
-		r.root,
+		root,
 		InlineStyle::new()
 			.with(Property::Left, Length::Percent(x * 100.0))
 			.with(Property::Top, Length::Percent(y * 100.0))
 			.with(Property::Width, Length::Percent(w * 100.0))
 			.with(Property::Height, Length::Percent(h * 100.0)),
 	);
-	Card { root: r.root, body: r.body, foot: r.foot, strip: r.strip }
+	(root, body, strip)
 }
 
 fn mount_file(
 	app: &mut Tern,
-	card: &Card,
-	doc: &Document,
+	body: NodeId,
+	doc: &Rc<RefCell<Document>>,
 	path: String,
 	caret: usize,
 	mode: Mode,
-) -> FileView {
-	let waker = EditorHost::waker(app);
-	let prefs = prefs(&app.session.settings, doc.meta.kind);
-	let y = app.ui.rect(app.stage.root()).h * glimpse::RECT.h / 3.0;
+) -> FileHandle {
+	let waker = file::editor_host::waker(app);
+	let mode_keys = file::editor_host::mode_keys();
+	let (kind, size, read_only) = {
+		let doc = doc.borrow();
+		(doc.meta.kind, doc.meta.size, doc.meta.read_only.clone())
+	};
+	let prefs = prefs(&app.session.settings, kind);
+	let y = app.ui.rect(app.stage.root()).raw().h * glimpse::RECT.h / 3.0;
 	let ui = &mut app.ui;
-	let mut view = FileView::mount(ui, card.body, BLOCK, doc.meta.kind, mode, false, waker);
+	let source: EditorSource = Rc::clone(doc) as EditorSource;
+	let handle = FileHandle::mount(ui, body, kind, mode, false, source);
+	let root = handle.root();
+	ui.provide(root, EditorPolicy {
+		mode_keys,
+		waker: Some(Rc::new(move |_, _| waker.clone())),
+		markdown_chord: super::keys::markdown_chord,
+		..EditorPolicy::default()
+	});
+	ui.provide(root, super::keys::code_policy());
+	ui.on_action::<EditorAction>(root, move |doc, action| {
+		let action = action.clone();
+		super::defer(doc, move |app| {
+			if app.draft.open.as_ref().is_some_and(|o| o.view == handle) {
+				dispatch_editor(app, action);
+			}
+		});
+		true
+	});
+	ui.on_action::<CodeAction>(root, move |doc, action| {
+		let action = action.clone();
+		super::defer(doc, move |app| {
+			if app.draft.open.as_ref().is_some_and(|o| o.view == handle) {
+				dispatch_code(app, action);
+			}
+		});
+		true
+	});
 	let status = Status {
 		path,
 		note: true,
 		load: Load::Ready,
-		size: Some(doc.meta.size),
-		read_only: doc.meta.read_only.clone(),
+		size: Some(size),
+		read_only,
 		..Status::default()
 	};
-	view.status(ui, &status, ui.now);
-	view.set_prefs(ui, Some(doc), prefs);
+	let doc_ref = doc.borrow();
 	let at = Position { selection: Selection::caret(caret), top: caret, y };
-	view.restore(ui, Some(doc), at);
-	view.focus(ui);
-	view
+	handle.with_view(ui, |ui, view| {
+		view.status(ui, &status, ui.now);
+		view.set_prefs(ui, Some(&doc_ref), prefs);
+		view.restore(ui, Some(&doc_ref), at);
+		view.focus(ui);
+	});
+	handle
+}
+
+fn dispatch_editor(app: &mut Tern, action: EditorAction) {
+	match action {
+		EditorAction::Save(_) => {
+			close(app);
+		},
+		EditorAction::Mode(m) => mode(app, m),
+		EditorAction::File(what) => self::action(app, what),
+		EditorAction::Edited(_) => edited(app),
+		EditorAction::SelectionChanged => facts(app),
+		EditorAction::Menu { x, y, at } => menu(app, x, y, &at),
+		EditorAction::Feel(f) => file::code_host::feel(app, f),
+		EditorAction::Open { target, mods } => {
+			if let Some(pane) = owner(app) {
+				file::code_host::open(app, pane, &target, mods);
+			}
+		},
+		EditorAction::CopyText(text) => {
+			app.ui.copy(text.clone());
+			stencil_kit::toast(&mut app.ui, &tr!("files_carly.file_actions.copied"), &text);
+		},
+		EditorAction::CopyImage(data) => file::editor_host::copy_image(app, 0, data),
+		_ => {},
+	}
+}
+
+fn dispatch_code(app: &mut Tern, action: CodeAction) {
+	match action {
+		CodeAction::Edited(_) => edited(app),
+		CodeAction::FontSize(px) => file::code_host::set_font_size(app, 0, px),
+		CodeAction::ToggleWrap => self::action(app, FileAction::ToggleWrap),
+		CodeAction::AtomHover(hover) => attach::atom_hover(app, hover),
+		CodeAction::Open { target, mods } => {
+			if let Some(pane) = owner(app) {
+				file::code_host::open(app, pane, &target, mods);
+			}
+		},
+		CodeAction::Menu { x, y, at } => menu(app, x, y, &at),
+		CodeAction::SelectionChanged => facts(app),
+		CodeAction::Feel(f) => file::code_host::feel(app, f),
+		_ => {},
+	}
 }
 
 fn present(app: &mut Tern, mut open: Open) {
@@ -362,18 +455,20 @@ fn present(app: &mut Tern, mut open: Open) {
 	app.render();
 }
 
-fn dismissible(ui: &mut Ui<Tern>, root: NodeId) -> AttachedPopover {
-	super::card::dismissible(
-		ui,
-		root,
-		None,
-		|app| {
-			close(app);
-		},
-		|app| {
-			close(app);
-		},
-	)
+fn dismissible(ui: &mut UiDocument, root: NodeId) -> AttachedPopover {
+	Popover::new()
+		.layer(
+			stencil_ui::top_layer::LayerTier::StageOverlay,
+			stencil_ui::top_layer::InputTrap::OverStage,
+		)
+		.dismiss(PopoverDismiss::Light { invoker: None })
+		.attach_with(ui, root, move |doc| {
+			super::defer(doc, move |app| {
+				if app.draft.open.as_ref().is_some_and(|o| o.root == root) {
+					close(app);
+				}
+			});
+		})
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -393,12 +488,18 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 	}
 	if exit == Exit::Apply
 		&& open.composer.is_none()
-		&& !open.doc.read_only()
-		&& let Err(error) = save_value(app, open.pane, &open.doc.text)
-	{
+		&& !open.doc.borrow().read_only()
+		&& let Some(file_root) = app
+			.stage
+			.registered::<FileHandle>(open.pane)
+			.map(|h| h.root())
+		&& let Err(error) = {
+			let doc = open.doc.borrow();
+			save_value(&mut app.ui, file_root, &doc.text)
+		} {
 		// Light dismiss takes its registration before calling back.
 		open.layer = Some(dismissible(&mut app.ui, open.root));
-		open.view.focus(&mut app.ui);
+		open.view.with_view(&mut app.ui, |ui, v| v.focus(ui));
 		app.draft.open = Some(open);
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -416,14 +517,16 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 		.take()
 		.filter(|_| exit == Exit::Apply)
 		.map(|composer| {
-			let text = open.doc.text.to_string();
+			let doc = open.doc.borrow();
+			let text = doc.text.to_string();
 			let caret = open
 				.view
-				.position(&mut app.ui, &open.doc)
+				.with_view(&mut app.ui, |ui, v| v.position(ui, &doc))
+				.flatten()
 				.map_or(text.len(), |p| p.selection.head);
 			(composer, text, caret)
 		});
-	open.view.reset(&mut app.ui);
+	open.view.with_view(&mut app.ui, |ui, v| v.reset(ui));
 	if app.ui.contains(open.root) {
 		app.ui.remove(open.root);
 	}
@@ -432,16 +535,15 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 	if !from_composer {
 		let focused = app.session.focus_id() == Some(pane);
 		let Tern { ui, stage, .. } = app;
-		if let Some(view) = stage.file_mut(pane) {
-			if let Some(outline) = view
-				.data_mut()
-				.and_then(stencil_editor::data::DataView::outline_mut)
-			{
-				outline.dismiss_expanded(ui);
-			}
-			if focused {
-				view.focus(ui);
-			}
+		if let Some(handle) = stage.registered::<FileHandle>(pane).copied() {
+			handle.with_view(ui, |ui, view| {
+				if let Some(data) = view.data() {
+					data.with(ui, |ui, d| d.with_outline(ui, |ui, o| o.dismiss_expanded(ui)));
+				}
+				if focused {
+					view.focus(ui);
+				}
+			});
 		}
 		return true;
 	}
@@ -452,16 +554,15 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 		let told = session
 			.pane_mut(pane)
 			.and_then(|p| p.term.as_mut())
-			.zip(stage.surfaces_mut(pane))
-			.is_some_and(|(term, (_, views))| views.redraft(ui, term, &composer.node, &text, caret));
+			.zip(stage.surfaces_only_mut(pane))
+			.is_some_and(|(term, views)| views.redraft(ui, term, &composer.node, &text, caret));
 		if !told {
 			tracing::debug!(pane, "draft editor closed: its composer is gone");
 		}
 	}
 	if app.session.focus_id() == Some(pane) {
-		let Tern { ui, stage, .. } = app;
-		if let Some(grid) = stage.grid_mut(pane) {
-			grid.focus(ui);
+		if let Some(handle) = app.stage.grid_handle(pane) {
+			handle.focus(&mut app.ui);
 		}
 		super::composer::publish(app);
 	}
@@ -491,17 +592,23 @@ pub fn sync(app: &mut Tern) {
 		.is_some_and(|root| !app.ui.has_class(root, "off"));
 	let active_value = || {
 		app.stage
-			.file(pane)
+			.registered::<FileHandle>(pane)
+			.and_then(|h| h.view(&app.ui))
 			.and_then(FileView::data)
-			.and_then(stencil_editor::data::DataView::outline)
+			.and_then(|d| d.view(&app.ui))
+			.and_then(|d| d.outline(&app.ui))
 			.is_some_and(OutlineView::has_expanded)
 	};
 	if !composer && !active_value() {
 		shut(app, Exit::Discard);
 	} else if shown {
 		open.hidden = false;
-		let prefs = prefs(&app.session.settings, open.doc.meta.kind);
-		open.view.set_prefs(&mut app.ui, Some(&open.doc), prefs);
+		let prefs = prefs(&app.session.settings, open.doc.borrow().meta.kind);
+		let doc = open.doc.borrow();
+		open
+			.view
+			.with_view(&mut app.ui, |ui, v| v.set_prefs(ui, Some(&doc), prefs));
+		drop(doc);
 		if composer {
 			attach::sync(app);
 		}
@@ -511,15 +618,17 @@ pub fn sync(app: &mut Tern) {
 		open.hidden = true;
 		let root = open.root;
 		// Applying a source edit can render; let this stage sync finish first.
-		app.ui.after(0.0, move |app: &mut Tern| {
-			if app
-				.draft
-				.open
-				.as_ref()
-				.is_some_and(|o| o.root == root && o.hidden)
-			{
-				close(app);
-			}
+		app.ui.after_for(root, 0.0, move |doc| {
+			super::defer(doc, move |app| {
+				if app
+					.draft
+					.open
+					.as_ref()
+					.is_some_and(|o| o.root == root && o.hidden)
+				{
+					close(app);
+				}
+			});
 		});
 	}
 }
@@ -527,28 +636,20 @@ pub fn sync(app: &mut Tern) {
 /// Advances the editor's view (caret blink, highlighting, background
 /// work); whether it needs frames.
 pub fn tick(app: &mut Tern, window: bool) -> bool {
+	let Some(view) = app.draft.open.as_ref().map(|o| o.view) else {
+		return false;
+	};
 	let now = app.ui.now;
-	let Tern { ui, draft, .. } = app;
-	draft
-		.open
-		.as_mut()
-		.is_some_and(|open| open.view.tick(ui, Some(&mut open.doc), now, window))
+	view.tick(&mut app.ui, now, window)
 }
 
 /// Fits the editor's view to the frame's layout ([`FileView::fit`]).
 pub fn fit(app: &mut Tern) {
 	let Tern { ui, draft, .. } = app;
-	if let Some(open) = draft.open.as_mut() {
-		open.view.fit(ui, Some(&open.doc));
+	if let Some(open) = draft.open.as_ref() {
+		let doc = open.doc.borrow();
+		open.view.with_view(ui, |ui, v| v.fit(ui, Some(&doc)));
 	}
-}
-
-/// The editor's view and text, for
-/// [`EditorHost::editor`](stencil_editor::EditorHost::editor).
-pub fn editor(app: &mut Tern) -> Option<EditorMut<'_, Tern>> {
-	let Tern { ui, draft, .. } = app;
-	let open = draft.open.as_mut()?;
-	Some(EditorMut { ui, view: &mut open.view, doc: Some(DocMut::from(&mut open.doc)) })
 }
 
 /// The pane the draft came from (links in it open from there).
@@ -583,38 +684,45 @@ pub fn edited(app: &mut Tern) {
 /// The toolbar's facts (line and column) follow the caret and the text.
 pub fn facts(app: &mut Tern) {
 	let Tern { ui, draft, .. } = app;
-	if let Some(open) = draft.open.as_mut() {
-		let facts = open.view.summary();
-		open.view.set_facts(ui, &facts);
+	if let Some(open) = draft.open.as_ref() {
+		open.view.with_view(ui, |ui, v| {
+			let facts = v.summary(ui);
+			v.set_facts(ui, &facts);
+		});
 	}
 }
 
 /// Opens the file editor's line/column location field.
 pub fn focus_goto(app: &mut Tern) {
 	if let Some(open) = app.draft.open.as_ref() {
-		open.view.focus_goto(&mut app.ui);
+		open.view.with_view(&mut app.ui, |ui, v| v.focus_goto(ui));
 	}
 }
 
 /// Moves the caret to 0-based `line`, `col` (a `:line` link in the draft).
 pub fn goto(app: &mut Tern, line: u32, col: u32) {
 	let Tern { ui, draft, .. } = app;
-	if let Some(open) = draft.open.as_mut() {
-		open.view.goto(ui, &open.doc, line, col);
+	if let Some(open) = draft.open.as_ref() {
+		let doc = open.doc.borrow();
+		open.view.with_view(ui, |ui, v| v.goto(ui, &doc, line, col));
 	}
 }
 
 /// The view's mode control (Source or Rendered).
 pub fn mode(app: &mut Tern, mode: Mode) {
 	let Tern { ui, draft, .. } = app;
-	let Some(open) = draft.open.as_mut() else {
+	let Some(open) = draft.open.as_ref() else {
 		return;
 	};
 	if open.composer.is_none() && mode != Mode::Text {
 		return;
 	}
-	open.view.set_mode(ui, Some(&open.doc), mode);
-	open.view.focus(ui);
+	let doc = open.doc.borrow();
+	open.view.with_view(ui, |ui, v| {
+		v.set_mode(ui, Some(&doc), mode);
+		v.focus(ui);
+	});
+	drop(doc);
 	facts(app);
 	app.render();
 }
@@ -631,7 +739,7 @@ pub fn action(app: &mut Tern, what: FileAction) {
 		},
 		FileAction::Show(m) => mode(app, m),
 		FileAction::ToggleWrap => {
-			let Some(kind) = app.draft.open.as_ref().map(|o| o.doc.meta.kind) else {
+			let Some(kind) = app.draft.open.as_ref().map(|o| o.doc.borrow().meta.kind) else {
 				return;
 			};
 			let files = &mut app.session.settings.files;
@@ -655,13 +763,16 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 	let Some(open) = app.draft.open.as_ref() else {
 		return;
 	};
+	let view_root = open.view.root();
 	let edit = |label: &str, icon: Icon, keys: &str, what: ContextCommand| {
 		MenuItem::new(label)
 			.lead(icon)
 			.sub(super::menus::spelled(keys))
-			.on_click(move |app: &mut Tern| {
-				context_command(app, BLOCK, what);
-				app.render();
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					context_command(&mut app.ui, view_root, what);
+					app.render();
+				});
 			})
 	};
 	let (items, invoker) = match at {
@@ -712,11 +823,11 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 			let file = &app.session.settings.files;
 			let mut items = Vec::new();
 			let wraps = if open.composer.is_some() {
-				let current = open.view.mode();
+				let current = open.view.view(&app.ui).map_or(Mode::Source, FileView::mode);
 				let show = |label: &str, m: Mode| {
 					MenuItem::new(label)
 						.radio(current == m)
-						.on_click(move |app: &mut Tern| mode(app, m))
+						.on_click(move |doc| super::defer(doc, move |app| mode(app, m)))
 				};
 				items.extend([
 					show(&tr!("stage.draft.source"), Mode::Source),
@@ -730,7 +841,7 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 			items.push(
 				MenuItem::new(tr!("stage.draft.wrap_lines"))
 					.checked(wraps)
-					.on_click(|app: &mut Tern| action(app, FileAction::ToggleWrap)),
+					.on_click(|doc| super::defer(doc, |app| action(app, FileAction::ToggleWrap))),
 			);
 			(items, *invoker)
 		},
@@ -750,18 +861,26 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 /// caret (bytes) and the attachments ([`attach::state`]).
 pub fn state(app: &mut Tern) -> Value {
 	let Tern { ui, draft, .. } = app;
-	let Some(open) = draft.open.as_mut() else {
+	let Some(open) = draft.open.as_ref() else {
 		return Value::Null;
 	};
-	let caret = open.view.position(ui, &open.doc).map(|p| p.selection.head);
+	let doc = open.doc.borrow();
+	let caret = open
+		.view
+		.with_view(ui, |ui, v| v.position(ui, &doc))
+		.flatten()
+		.map(|p| p.selection.head);
+	let text = doc.text.to_string();
+	drop(doc);
+	let view = open.view.view(ui);
 	json!({
 		"pane": open.pane,
 		"node": open.composer.as_ref().map(|c| &c.node),
-		"text": open.doc.text.to_string(),
+		"text": text,
 		"caret": caret,
-		"mode": open.view.mode().name(),
-		"focused": open.view.contains_focus(ui),
-		"attachments": attach::state(ui, &open.att),
+		"mode": view.map_or("", |v| v.mode().name()),
+		"focused": view.is_some_and(|v| v.contains_focus(ui)),
+		"attachments": attach::state(&open.att, &text),
 	})
 }
 
@@ -785,7 +904,7 @@ mod tests {
 		app.render();
 		app.ui.update(1000.0);
 		let id = app.session.focus_id().expect("a pane");
-		let input = app.stage.grid(id).expect("its grid").input();
+		let input = app.stage.grid(&app.ui, id).expect("its grid").input();
 		app.ui.focus(input);
 		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 		let press = KeyPress::new(Key::Char('g'), ctrl);

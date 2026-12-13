@@ -16,10 +16,10 @@
 //! store it as an [`AnyIcon`].
 //!
 //! ```ignore
-//! use stencil_icons::Icon;
+//! use stencil_icons::{Icon, IconHandle};
 //! // In markup, `<i:chev-r/>` lowers to `Icon::ChevR`: whichever `Icon` is
 //! // in scope (this crate's or the app's own set).
-//! let svg = Component::mount(Icon::Check, ui, button).root;
+//! let svg = IconHandle::mount(Icon::Check, doc, button).root;
 //! ```
 //!
 //! Adding an icon: drop `svg/<kebab-name>.svg` in (root `viewBox`; a root
@@ -159,28 +159,33 @@ impl fmt::Debug for AnyIcon {
 	}
 }
 
-/// Makes icon set `$set` a `stencil-ui` component and markup child: an
-/// `<svg>` drawn by [`IconHandle`]. Generated sets invoke it.
+/// Implements the retained `<svg>` component for a generated icon set.
 #[macro_export]
 macro_rules! icon_component {
 	($set:ty) => {
-		/// Dynamic icons as markup children: `<button
-		/// class="nav-row">{icon}…</button>`.
-		impl<A: 'static> $crate::__ui::IntoChild<A> for $set {
-			fn mount_child(self, ui: &mut $crate::__ui::Ui<A>, parent: $crate::__ui::NodeId) {
-				$crate::IconHandle::mount(self, ui, parent);
-			}
-		}
-
-		impl<A: 'static> $crate::__ui::Component<A> for $set {
-			type Handle = $crate::IconHandle;
+		impl $crate::__ui::RetainedComponent for $set {
+			type Action = ::std::convert::Infallible;
+			type Props<'a> = Self;
+			type State = ();
 
 			fn mount(
-				self,
-				ui: &mut $crate::__ui::Ui<A>,
+				doc: &mut $crate::__ui::Document,
 				parent: $crate::__ui::NodeId,
-			) -> $crate::IconHandle {
-				$crate::IconHandle::mount(self, ui, parent)
+				icon: Self,
+			) -> ($crate::__ui::NodeId, ()) {
+				($crate::IconHandle::mount(icon, doc, parent).root, ())
+			}
+
+			fn patch(
+				doc: &mut $crate::__ui::Document,
+				root: $crate::__ui::NodeId,
+				_: &mut (),
+				icon: Self,
+			) {
+				let handle = $crate::IconHandle { root };
+				if handle.current(doc) != Some($crate::IconSet::any(icon)) {
+					handle.show(doc, icon);
+				}
 			}
 		}
 	};

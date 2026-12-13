@@ -51,7 +51,7 @@ use stencil_math::Size;
 use stencil_media::{Drawing, Error as SvgError, Look, Svg, WriteOptions};
 #[cfg(native)]
 use stencil_thread::Qos;
-use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, picture::Picture};
+use stencil_ui::{ComputedStyle, Document, NodeId, PaintCx, Painted, VarColor, picture::Picture};
 
 use self::pen::Pen;
 pub use self::source::{Palette, TOKENS, label, repair, root_size, size};
@@ -398,8 +398,8 @@ pub enum Fence {
 ///
 /// A finished source is checked (parsed) here, once per source:
 /// one that does not parse is code.
-pub fn fence<A: 'static>(ui: &Ui<A>, root: NodeId, at: usize, text: &str, partial: bool) -> Fence {
-	crate::adopt_fonts(&ui.fonts);
+pub fn fence(doc: &Document, root: NodeId, at: usize, text: &str, partial: bool) -> Fence {
+	crate::adopt_fonts(&doc.fonts);
 	let (source, size) = if partial {
 		let repaired = repair(text);
 		let size = repaired.as_deref().and_then(root_size);
@@ -414,7 +414,7 @@ pub fn fence<A: 'static>(ui: &Ui<A>, root: NodeId, at: usize, text: &str, partia
 	};
 	let source = source.map(|s: Arc<str>| (hash(&*s), s));
 	let state = FIGURES.with_borrow_mut(|f| {
-		f.states.retain(|(r, _), _| ui.contains(*r));
+		f.states.retain(|(r, _), _| doc.contains(*r));
 		let state = f
 			.states
 			.entry((root, at))
@@ -429,7 +429,7 @@ pub fn fence<A: 'static>(ui: &Ui<A>, root: NodeId, at: usize, text: &str, partia
 	{
 		let mut st = state.borrow_mut();
 		if st.text != text {
-			st.built = ui.now;
+			st.built = doc.now;
 		}
 		text.clone_into(&mut st.text);
 		st.source = source;
@@ -467,9 +467,25 @@ fn fresh() -> State {
 }
 
 /// Makes `svg` draw the figure of `state`, `size` CSS px large.
-pub fn attach<A: 'static>(ui: &mut Ui<A>, svg: NodeId, state: Rc<RefCell<State>>, size: Size) {
-	ui.set_intrinsic(svg, Some(size));
-	ui.set_painted(svg, FigurePaint(state));
+pub fn attach(doc: &mut Document, svg: NodeId, state: Rc<RefCell<State>>, size: Size) {
+	doc.set_intrinsic(svg, Some(size));
+	doc.set_painted(svg, FigurePaint(state));
+}
+
+/// Installs a complete, instance-owned display list. Like markdown figures it
+/// resolves theme palette variables at paint and prepares geometry off the UI
+/// thread; the owner need not create a streaming markdown fence or manage a
+/// figure cache key.
+pub fn attach_source(doc: &mut Document, node: NodeId, source: &str) -> Result<(), &'static str> {
+	let size = size(source).ok_or("invalid SVG display list")?;
+	crate::adopt_fonts(&doc.fonts);
+	let mut state = fresh();
+	state.text = source.to_owned();
+	state.source = Some((hash(source), Arc::from(source)));
+	state.fig = Some(node);
+	state.built = doc.now;
+	attach(doc, node, Rc::new(RefCell::new(state)), size);
+	Ok(())
 }
 
 /// A figure element's content: its [`State`], shared with the figure map
@@ -501,7 +517,7 @@ impl Painted for FigurePaint {
 		}
 		if let Some((_, drawing)) = shown {
 			let look = Look { current: palette.fg().into(), ..Look::default() };
-			let rect = cx.content;
+			let rect = cx.content.raw();
 			match reveal {
 				Some(reveal) => drawing.draw_revealed(cx.scene, rect, &look, reveal),
 				None if *partial || flying.is_some() => drawing.draw(cx.scene, rect, &look),
@@ -571,9 +587,9 @@ fn request(st: &mut State, f: &mut Figures, palette: Palette, now: f64) -> Optio
 
 /// The source of the figure element `el` is in (the whole fence as
 /// written, finished or not), or `None` when it is in none.
-pub fn source_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<String> {
+pub fn source_at(doc: &Document, el: NodeId) -> Option<String> {
 	FIGURES.with_borrow(|f| {
-		ui.inclusive_ancestors(el).find_map(|n| {
+		doc.inclusive_ancestors(el).find_map(|n| {
 			f.states
 				.values()
 				.find(|s| s.borrow().fig == Some(n))
@@ -584,9 +600,9 @@ pub fn source_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<String> {
 
 /// The palette the figure element `el` is in draws with (its
 /// `--fig-<token>` properties); `None` when it is in no figure.
-pub fn palette_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Palette> {
+pub fn palette_at(doc: &Document, el: NodeId) -> Option<Palette> {
 	FIGURES.with_borrow(|f| {
-		ui.inclusive_ancestors(el).find_map(|n| {
+		doc.inclusive_ancestors(el).find_map(|n| {
 			f.states
 				.values()
 				.find(|s| s.borrow().fig == Some(n))
@@ -619,7 +635,7 @@ pub fn to_svg(source: &str, palette: &Palette, background: Rgba8) -> Option<Stri
 /// Image), or `None` when it does not parse.
 ///
 /// `scale` device px per CSS px (capped at 16 Mpx) over `background`;
-/// parsed on this thread, drawn by [`Ui::picture`].
+/// parsed on this thread, drawn by [`stencil_ui::Document::picture_for`].
 pub fn picture(source: &str, palette: &Palette, scale: f32, background: Rgba8) -> Option<Picture> {
 	let picture = Picture::for_copy(standalone(source, palette)?, scale)?;
 	Some(Picture { background: Some(background), current_color: palette.fg().rgb(), ..picture })

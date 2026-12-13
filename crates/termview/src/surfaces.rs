@@ -25,27 +25,29 @@ impl Grid {
 	/// transform. It repaints with the grid until [`Grid::unmirror`]. While
 	/// the grid is covered ([`Grid::set_cover`]) it shows only its copy of
 	/// the cover ([`Grid::mirror_cover`]).
-	pub fn mirror<A: 'static>(&mut self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
+	pub fn mirror(&mut self, doc: &mut Document, parent: NodeId) -> NodeId {
 		let padding = self.options.padding;
-		let node = ui!(ui, parent => <div class="tv-mirror" aria-hidden="true"/>).root;
-		ui.set_style(
+		let node = doc.create(Tag::Div);
+		doc.append(parent, node);
+		ui!(patch doc, node => <div class="tv-mirror" aria-hidden="true"/>);
+		doc.set_style(
 			node,
 			InlineStyle::new()
 				.with(P::Left, padding.x)
 				.with(P::Top, padding.y),
 		);
-		let covered = ui.has_class(self.root, "covered");
-		ui.toggle_class(node, "covered", covered);
-		ui.set_painted(node, Mirror(self.drawn.rows_el));
+		let covered = doc.has_class(self.root, "covered");
+		doc.toggle_class(node, "covered", covered);
+		doc.set_painted(node, Mirror(self.drawn.rows_el));
 		self.drawn.mirrors.push(node);
 		node
 	}
 
 	/// Removes mirror `node` ([`Grid::mirror`]).
-	pub fn unmirror<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId) {
+	pub fn unmirror(&mut self, doc: &mut Document, node: NodeId) {
 		if let Some(at) = self.drawn.mirrors.iter().position(|&m| m == node) {
 			self.drawn.mirrors.swap_remove(at);
-			ui.remove(node);
+			doc.remove(node);
 			for block in &mut self.surfaces.blocks {
 				block.copies.retain(|&(mirror, _)| mirror != node);
 			}
@@ -57,12 +59,14 @@ impl Grid {
 	/// place at the host's natural height (the grid sets its width and top,
 	/// and hides it while the anchor is not on the main screen). Hosts
 	/// mount the surface's view into it, then [`Grid::draw`] measures it.
-	pub fn block<A: 'static>(&mut self, ui: &mut Ui<A>, key: SurfaceId) -> NodeId {
+	pub fn block(&mut self, doc: &mut Document, key: SurfaceId) -> NodeId {
 		if let Some(block) = self.surfaces.blocks.iter().find(|b| b.key == key) {
 			return block.el;
 		}
 		let parent = self.surfaces.blocks_el;
-		let el = ui!(ui, parent => <div class="tv-block gone"/>).root;
+		let el = doc.create(Tag::Div);
+		doc.append(parent, el);
+		ui!(patch doc, el => <div class="tv-block gone"/>);
 		self.surfaces.blocks.push(Block {
 			key,
 			el,
@@ -93,9 +97,9 @@ impl Grid {
 	/// view of the surface mounts here), created on first use; `None` when
 	/// `mirror` is not one of this grid's mirrors or the surface has no
 	/// block.
-	pub fn mirror_block<A: 'static>(
+	pub fn mirror_block(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		mirror: NodeId,
 		key: SurfaceId,
 	) -> Option<NodeId> {
@@ -108,10 +112,12 @@ impl Grid {
 		}
 		// Placed where the block was last drawn: the next draw moves it
 		// only when the block moves.
-		let el = ui!(ui, mirror => <div class="tv-block gone"/>).root;
+		let el = doc.create(Tag::Div);
+		doc.append(mirror, el);
+		ui!(patch doc, el => <div class="tv-block gone"/>);
 		if let Some((top, _)) = block.shown {
-			ui.remove_class(el, "gone");
-			place_block(ui, el, top);
+			doc.remove_class(el, "gone");
+			place_block(doc, el, top);
 		}
 		block.copies.push((mirror, el));
 		Some(el)
@@ -121,21 +127,23 @@ impl Grid {
 	/// views of screen-mode surfaces mount here), created on first use and
 	/// shown while the grid is covered; `None` when `mirror` is not one of
 	/// this grid's mirrors.
-	pub fn mirror_cover<A: 'static>(&mut self, ui: &mut Ui<A>, mirror: NodeId) -> Option<NodeId> {
+	pub fn mirror_cover(&mut self, doc: &mut Document, mirror: NodeId) -> Option<NodeId> {
 		if !self.drawn.mirrors.contains(&mirror) {
 			return None;
 		}
-		if let Some(&el) = ui
+		if let Some(&el) = doc
 			.children(mirror)
 			.iter()
-			.find(|&&node| ui.has_class(node, "tv-cover"))
+			.find(|&&node| doc.has_class(node, "tv-cover"))
 		{
 			return Some(el);
 		}
 		// Inset like the cover: the mirror already starts past the padding.
 		let padding = self.options.padding;
-		let el = ui!(ui, mirror => <div class="tv-cover"/>).root;
-		ui.set_style(
+		let el = doc.create(Tag::Div);
+		doc.append(mirror, el);
+		ui!(patch doc, el => <div class="tv-cover"/>);
+		doc.set_style(
 			el,
 			InlineStyle::new()
 				.with(P::Left, 0.0)
@@ -148,13 +156,13 @@ impl Grid {
 
 	/// Removes surface `key`'s block and its mirror copies (the surface is
 	/// gone); hosts unmount its views first.
-	pub fn drop_block<A: 'static>(&mut self, ui: &mut Ui<A>, key: SurfaceId) {
+	pub fn drop_block(&mut self, doc: &mut Document, key: SurfaceId) {
 		if let Some(at) = self.surfaces.blocks.iter().position(|b| b.key == key) {
 			let block = self.surfaces.blocks.swap_remove(at);
 			for (_, el) in block.copies {
-				ui.remove(el);
+				doc.remove(el);
 			}
-			ui.remove(block.el);
+			doc.remove(block.el);
 			if self.view.spot.is_some_and(|hold| hold.key == key) {
 				self.view.spot = None;
 			}
@@ -189,13 +197,13 @@ impl Grid {
 	/// Shows the cover (a screen-mode surface) over the grid, the grid, or
 	/// the grid with the cover laid out unseen over it ([`Cover`]). Mirrors
 	/// show their copy of the cover only while it is [`Cover::On`].
-	pub fn set_cover<A: 'static>(&mut self, ui: &mut Ui<A>, cover: Cover) {
+	pub fn set_cover(&mut self, doc: &mut Document, cover: Cover) {
 		let on = cover == Cover::On;
-		ui.toggle_class(self.root, "covered", on);
-		ui.toggle_class(self.root, "warming", cover == Cover::Warming);
+		doc.toggle_class(self.root, "covered", on);
+		doc.toggle_class(self.root, "warming", cover == Cover::Warming);
 		for &mirror in &self.drawn.mirrors {
-			if ui.contains(mirror) {
-				ui.toggle_class(mirror, "covered", on);
+			if doc.contains(mirror) {
+				doc.toggle_class(mirror, "covered", on);
 			}
 		}
 	}
@@ -213,10 +221,10 @@ impl Grid {
 
 	/// Places every block at its anchor row (and its mirror copies), or hides
 	/// it while its anchor is not on the main screen.
-	pub(super) fn layout_blocks<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn layout_blocks(&mut self, doc: &mut Document) {
 		for block in &mut self.surfaces.blocks {
 			for el in std::iter::once(block.el).chain(block.copies.iter().map(|&(_, el)| el)) {
-				window_content(ui, el);
+				window_content(doc, el);
 			}
 			let span = self
 				.surfaces
@@ -231,9 +239,9 @@ impl Grid {
 			block.shown = shown;
 			let els = std::iter::once(block.el).chain(block.copies.iter().map(|&(_, el)| el));
 			for el in els {
-				ui.toggle_class(el, "gone", shown.is_none());
+				doc.toggle_class(el, "gone", shown.is_none());
 				if let Some((top, _)) = shown {
-					place_block(ui, el, top);
+					place_block(doc, el, top);
 				}
 			}
 		}
@@ -245,11 +253,11 @@ impl Grid {
 /// what shows: moving the host with the scroll ([`place_block`]) then only
 /// places their recordings anew, the content as it was not painted again,
 /// however tall it is.
-fn window_content<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
-	for i in 0..ui.children(el).len() {
-		let child = ui.children(el)[i];
-		if !ui.node(child).is_text() {
-			ui.set_retention(child, Retention::WINDOWED);
+fn window_content(doc: &mut Document, el: NodeId) {
+	for i in 0..doc.children(el).len() {
+		let child = doc.children(el)[i];
+		if !doc.node(child).is_text() {
+			doc.set_retention(child, Retention::WINDOWED);
 		}
 	}
 }
@@ -257,6 +265,6 @@ fn window_content<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 /// Puts block host `el` at viewport y `top`. Never a custom property that
 /// changes with the scroll: every element of the block would inherit it and
 /// restyle each frame (a block's chrome keeps in sight with `sticky`).
-fn place_block<A: 'static>(ui: &mut Ui<A>, el: NodeId, top: f32) {
-	ui.style(el).set(P::Top, top);
+fn place_block(doc: &mut Document, el: NodeId, top: f32) {
+	doc.style(el).set(P::Top, top);
 }

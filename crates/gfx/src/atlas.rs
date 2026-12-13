@@ -683,7 +683,7 @@ impl Painter {
 		} else {
 			let mut layer = Layer::new(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32));
 			layer.filters.push(Filter::ColorMatrix(WHITE));
-			let mut white = Scene::new();
+			let mut white = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			white.push_layer(layer);
 			white.append(&mut scene);
 			white.pop_layer();

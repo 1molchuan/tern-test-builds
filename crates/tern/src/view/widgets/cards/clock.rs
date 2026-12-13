@@ -1,157 +1,49 @@
-//! The Clock widget's card: the time to the second, the date and the time
-//! zone, a month calendar with today marked, and the instant in the forms a
-//! terminal asks for (ISO 8601, UTC, Unix seconds), each copied with a click.
-//!
-//! The bar's clock turns per minute; the card shows seconds, so while it
-//! shows it asks the bar to read again at each second's turn ([`tick`]), and
-//! stops when it hides. A headless run, whose clock the harness pinned,
-//! tells the time in UTC and never ticks, as the bar's clock does.
-//!
-//! The calendar steps through months (‹ ›, the dot back to this one) and a
-//! click on a day copies its date; both go through [`Shared`], the state the
-//! card's handlers and the card keep together.
+//! The Clock widget's card: local time to the second, a calendar and
+//! copyable timestamps. Only a visible, unpinned clock asks for ticks.
 
-use std::{
-	cell::{Cell, RefCell},
-	rc::Rc,
-};
+use std::rc::Rc;
 
 use jiff::{Timestamp, ToSpan, Zoned, civil::Date, tz::TimeZone};
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{Card, Glyph, glyph_into};
-use crate::{
-	view::{Tern, widgets::face::Cx},
-	widgets::Builtin,
-};
+use super::Card;
+use crate::{view::widgets::face::Cx, widgets::Builtin};
 
-/// The calendar's rows: always six, so stepping months never changes the
-/// card's height.
-const WEEKS: usize = 6;
-/// How long (ms) the foot says what a click copied.
+/// Keep the calendar the same height when stepping months.
+const WEEKS: i64 = 6;
 const COPIED_MS: f64 = 1600.0;
 /// How far (months) the calendar steps from this month either way.
 const MONTHS: i32 = 1200;
 
-/// The card's state its handlers change.
 #[derive(Default)]
-struct Shared {
-	/// The month the calendar shows, in months from this one.
-	months: Cell<i32>,
-	/// The calendar's first cell's date (a click on cell `i` copies this
-	/// plus `i` days).
-	first:  Cell<Option<Date>>,
-	/// What a click copied last, while the foot says so.
-	copied: RefCell<Option<String>>,
-	/// Counts copies, so only the latest one's timer clears the foot.
-	copies: Cell<u64>,
-}
-
-/// The forms of the instant the card copies.
-#[derive(Clone, Copy)]
-enum Form {
-	/// ISO 8601 in the local zone.
-	Iso,
-	/// ISO 8601 in UTC.
-	Utc,
-	/// Seconds since the Unix epoch.
-	Unix,
-}
-
-/// What the card shows.
-#[derive(Clone, PartialEq, Eq, Default)]
-struct Model {
-	/// `14:05`.
-	clock:   String,
-	/// `:32`.
-	seconds: String,
-	/// `Thursday, 12 November`.
-	date:    String,
-	/// `Week 46`.
-	week:    String,
-	/// The zone's abbreviation and offset: `CET · UTC+1`.
-	offset:  String,
-	/// The zone's name: `Europe/Berlin`.
-	zone:    String,
-	/// The time in UTC (`13:05:32`, `−1d` when its day differs), when the
-	/// local zone isn't UTC.
-	utc:     Option<String>,
-	/// ISO 8601, local.
-	iso:     String,
-	/// Unix seconds.
-	unix:    i64,
-	/// Today.
-	today:   Date,
-	/// The first of the month the calendar shows.
-	month:   Date,
-	/// Today's day of the year, and the year's days.
-	day:     (i16, i16),
-	/// What a click copied, while the foot says so.
-	copied:  Option<String>,
-}
-
-/// The nodes the card updates in place.
-struct Nodes {
-	/// The head's title (the date).
-	date:    NodeId,
-	/// The head's meta (the week).
-	week:    NodeId,
-	/// The hero's hours and minutes.
-	clock:   NodeId,
-	/// The hero's seconds.
-	seconds: NodeId,
-	/// The zone's abbreviation and offset.
-	offset:  NodeId,
-	/// The zone's name.
-	zone:    NodeId,
-	/// The calendar's month heading.
-	month:   NodeId,
-	/// The button back to this month.
-	here:    NodeId,
-	/// The week numbers, one per row.
-	weeks:   Vec<NodeId>,
-	/// The days, row by row.
-	days:    Vec<NodeId>,
-	/// The ISO row's value.
-	iso:     NodeId,
-	/// The UTC row, and its value.
-	utc:     (NodeId, NodeId),
-	/// The Unix row's value.
-	unix:    NodeId,
-	/// The foot's check, text and copied value.
-	foot:    (NodeId, NodeId, NodeId),
-}
-
-/// The Clock widget's card.
 struct Clock {
-	/// The state its handlers share.
-	shared:  Rc<Shared>,
-	/// What it shows.
-	model:   Model,
-	/// What it drew, once mounted.
-	nodes:   Option<Nodes>,
-	/// The calendar's month and today it drew.
-	drawn:   Option<(Date, Date)>,
-	/// The second a timer waits to turn, so a paint asks for one tick per
-	/// second.
-	waiting: Option<i64>,
+	now: Option<Timestamp>,
+}
+
+/// Interaction state belongs to this opening of the card.
+struct Calendar {
+	today:  Date,
+	months: i32,
+	copied: Option<Rc<str>>,
+}
+
+#[derive(Clone, Copy)]
+enum ClockAction {
+	Step(Option<i32>),
+	Day(Date),
+	Iso,
+	Utc,
+	Unix,
 }
 
 /// The Clock widget's card.
 pub fn card() -> Box<dyn Card> {
-	Box::new(Clock {
-		shared:  Rc::default(),
-		model:   Model::default(),
-		nodes:   None,
-		drawn:   None,
-		waiting: None,
-	})
+	Box::new(Clock::default())
 }
 
-/// The zone the clock tells: UTC in a headless run (its clock pinned, so its
-/// shots match everywhere), else the system's — as the bar's clock does.
+/// As in the bar, an instant pinned by the harness is shown in UTC.
 fn zone() -> TimeZone {
 	if stencil_time::clock::pinned().is_some() {
 		TimeZone::UTC
@@ -160,8 +52,6 @@ fn zone() -> TimeZone {
 	}
 }
 
-/// `+01:00` as `UTC+1`, `+05:30` as `UTC+5:30`, `-03:00` as `UTC−3`, and
-/// zero as `UTC`.
 fn offset(seconds: i32) -> String {
 	if seconds == 0 {
 		return String::from("UTC");
@@ -175,7 +65,6 @@ fn offset(seconds: i32) -> String {
 	}
 }
 
-/// `at` in ISO 8601, `Z` for UTC.
 fn iso(at: &Zoned) -> String {
 	if at.offset().seconds() == 0 {
 		at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
@@ -184,193 +73,195 @@ fn iso(at: &Zoned) -> String {
 	}
 }
 
-/// `now` in `form`.
-fn form(now: Timestamp, which: Form) -> String {
-	match which {
-		Form::Iso => iso(&now.to_zoned(zone())),
-		Form::Utc => iso(&now.to_zoned(TimeZone::UTC)),
-		Form::Unix => now.as_second().to_string(),
-	}
-}
-
-/// The calendar's first cell for the month starting `first`: the Monday on
-/// or before it.
-fn grid_start(first: Date) -> Date {
-	let back = i64::from(first.weekday().to_monday_zero_offset());
-	first.checked_sub(back.days()).unwrap_or(first)
-}
-
-impl Model {
-	/// What the card shows at `now`, its calendar `months` from this month.
-	fn at(now: Timestamp, months: i32, copied: Option<String>) -> Self {
-		let local = now.to_zoned(zone());
-		let today = local.date();
-		let seconds = local.offset().seconds();
-		let abbr = local.strftime("%Z").to_string();
-		let off = offset(seconds);
-		let name = local
-			.time_zone()
-			.iana_name()
-			.map_or_else(|| tr!("widgets.cards_clock.local_time").into_owned(), str::to_owned);
-		let utc = (seconds != 0).then(|| {
-			let utc = now.to_zoned(TimeZone::UTC);
-			let time = utc.strftime("%H:%M:%S").to_string();
-			match (utc.date() - today).get_days() {
-				0 => time,
-				d if d > 0 => tr!(
-					"widgets.cards_clock.d_2",
-					time = stencil_i18n::Arg::display(&time),
-					d = stencil_i18n::Arg::display(&d),
-				),
-				d => tr!(
-					"widgets.cards_clock.d",
-					time = stencil_i18n::Arg::display(&time),
-					value = stencil_i18n::Arg::display(&(d.unsigned_abs())),
-				),
-			}
-		});
-		let this = today.first_of_month();
-		let month = this.checked_add(months.months()).unwrap_or(this);
-		Self {
-			clock: local.strftime("%H:%M").to_string(),
-			seconds: local.strftime(":%S").to_string(),
-			date: local.strftime("%A, %-d %B").to_string(),
-			week: tr!(
-				"widgets.cards_clock.week",
-				value = stencil_i18n::Arg::display(&(today.iso_week_date().week())),
-			),
-			offset: if abbr.is_empty() || abbr == off || name == "UTC" {
-				off
-			} else {
-				format!("{abbr} · {off}")
-			},
-			zone: if name == "UTC" {
-				tr!("widgets.cards_clock.coordinated_universal_time").into_owned()
-			} else {
-				name
-			},
-			utc,
-			iso: iso(&local),
-			unix: now.as_second(),
-			today,
-			month,
-			day: (today.day_of_year(), today.days_in_year()),
-			copied,
-		}
+fn utc_time(now: Timestamp, today: Date) -> String {
+	let utc = now.to_zoned(TimeZone::UTC);
+	let time = utc.strftime("%H:%M:%S").to_string();
+	match (utc.date() - today).get_days() {
+		0 => time,
+		d if d > 0 => tr!(
+			"widgets.cards_clock.d_2",
+			time = stencil_i18n::Arg::display(&time),
+			d = stencil_i18n::Arg::display(&d),
+		),
+		d => tr!(
+			"widgets.cards_clock.d",
+			time = stencil_i18n::Arg::display(&time),
+			value = stencil_i18n::Arg::display(&(d.unsigned_abs())),
+		),
 	}
 }
 
 impl Card for Clock {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
-		let copied = self.shared.copied.borrow().clone();
-		let model = Model::at(cx.now, self.shared.months.get(), copied);
-		let changed = self.nodes.is_none() || model != self.model;
-		self.model = model;
-		changed
+		if self
+			.now
+			.is_some_and(|now| now.as_second() == cx.now.as_second())
+		{
+			return false;
+		}
+		self.now = Some(cx.now);
+		true
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let nodes = match self.nodes.take() {
-			Some(nodes) => nodes,
-			None => mount(ui, body, &self.shared),
-		};
-		let m = &self.model;
-		ui.set_text(nodes.date, &m.date);
-		ui.set_text(nodes.week, &m.week);
-		ui.set_text(nodes.clock, &m.clock);
-		ui.set_text(nodes.seconds, &m.seconds);
-		ui.set_text(nodes.offset, &m.offset);
-		ui.set_text(nodes.zone, &m.zone);
-		ui.set_text(nodes.iso, &m.iso);
-		ui.set_attr(nodes.utc.0, "hidden", m.utc.is_none());
-		ui.set_text(nodes.utc.1, m.utc.as_deref().unwrap_or_default());
-		ui.set_text(nodes.unix, &m.unix.to_string());
-		let (ok, text, value) = nodes.foot;
-		ui.set_attr(ok, "hidden", m.copied.is_none());
-		ui.set_attr(value, "hidden", m.copied.is_none());
-		ui.toggle_class(text, "copied", m.copied.is_some());
-		if let Some(what) = &m.copied {
-			ui.set_text(text, &tr!("widgets.cards_clock.copied"));
-			ui.set_text(value, what);
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let Some(now) = self.now else { return };
+		let local = now.to_zoned(zone());
+		let today = local.date();
+		if let Some(cal) = doc.state_mut::<Calendar>(body) {
+			cal.today = today;
 		} else {
-			let (day, of) = m.day;
-			let left = of - day;
-			let note = tr!(
-				"widgets.cards_clock.day_of_left_plural_one_day_other_days_left_this_year",
-				day = day,
-				of = of,
-				left = left,
-			);
-			ui.set_text(text, &note);
+			doc.set_state(body, Calendar { today, months: 0, copied: None });
+			doc.on_action::<ClockAction>(body, move |doc, &action| {
+				act(doc, body, action);
+				true
+			});
 		}
-		if self.drawn != Some((m.month, m.today)) {
-			self.drawn = Some((m.month, m.today));
-			calendar(ui, &nodes, m.month, m.today);
-			self.shared.first.set(Some(grid_start(m.month)));
+		let seconds = local.offset().seconds();
+		let abbr = local.strftime("%Z").to_string();
+		let off = offset(seconds);
+		let name = match local.time_zone().iana_name() {
+			Some(name) => std::borrow::Cow::Borrowed(name),
+			None => tr!("widgets.cards_clock.local_time"),
+		};
+		let offset = if abbr.is_empty() || abbr == off || name == "UTC" {
+			off
+		} else {
+			format!("{abbr} · {off}")
+		};
+		ui!(retain doc, body =>
+			<div class="wgc-head" memo={today}>
+				<span class="wgc-ico" aria-hidden="true"><i:{Builtin::Clock.icon()}/></span>
+				<span class="wgc-title">{local.strftime("%A, %-d %B").to_string()}</span>
+				<span class="wgc-meta">{tr!("widgets.cards_clock.week", value = stencil_i18n::Arg::display(&(today.iso_week_date().week())),)}</span>
+			</div>
+		);
+		ui!(retain doc, body =>
+			<div class="wgc-hero wgc-clock-hero">
+				<span class="wgc-clock-time">
+					<span class="wgc-num" memo={(local.hour(), local.minute())}>{local.strftime("%H:%M").to_string()}</span>
+					<span class="wgc-clock-sec">{local.strftime(":%S").to_string()}</span>
+				</span>
+				<span class="wgc-clock-zone">
+					<span class="wgc-clock-off">{offset}</span>
+					<span class="wgc-clock-name">{if name == "UTC" { tr!("widgets.cards_clock.coordinated_universal_time") } else { name }}</span>
+				</span>
+			</div>
+		);
+		calendar(doc, body);
+		ui!(retain doc, body =>
+			<div class="wgc-sec wgc-clock-forms">
+				<div class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_iso_8601")} on:click={ClockAction::Iso}>
+					<span class="wgc-k">{tr!("widgets.cards_clock.iso_8601")}</span>
+					<span class="wgc-v">{iso(&local)}</span>
+					<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
+				</div>
+				<div class="wgc-row wgc-clock-row" role="button" hidden={seconds == 0} title={tr!("widgets.cards_clock.copy_utc_as_iso_8601")} on:click={ClockAction::Utc}>
+					<span class="wgc-k">{tr!("widgets.cards_clock.utc")}</span>
+					<span class="wgc-v">{(seconds != 0).then(|| utc_time(now, today))}</span>
+					<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
+				</div>
+				<div class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_unix_seconds")} on:click={ClockAction::Unix}>
+					<span class="wgc-k">{tr!("widgets.cards_clock.unix")}</span>
+					<span class="wgc-v">{now.as_second()}</span>
+					<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
+				</div>
+			</div>
+		);
+		foot(doc, body);
+		if stencil_time::clock::pinned().is_none() {
+			let into = 1000 - stencil_time::clock::now().subsec_millisecond();
+			doc.debounce(body, f64::from(into) + 4.0, |doc| {
+				crate::view::defer(doc, |app| {
+					if super::shown(app) == Some(Builtin::Clock.id()) {
+						crate::view::widgets::sync(app);
+					}
+				});
+			});
 		}
-		ui.toggle_class(nodes.here, "away", m.month != m.today.first_of_month());
-		self.nodes = Some(nodes);
-		tick(ui, &mut self.waiting, m.unix);
 	}
 }
 
-/// Asks the bar to read again when second `unix` turns, once per second,
-/// while the clock runs on the system's; the card read then shows the next.
-fn tick(ui: &mut Ui<Tern>, waiting: &mut Option<i64>, unix: i64) {
-	if stencil_time::clock::pinned().is_some() || *waiting == Some(unix) {
+fn act(doc: &mut Document, body: NodeId, action: ClockAction) {
+	let text = match action {
+		ClockAction::Step(by) => {
+			let Some(cal) = doc.state_mut::<Calendar>(body) else {
+				return;
+			};
+			cal.months = by.map_or(0, |by| (cal.months + by).clamp(-MONTHS, MONTHS));
+			calendar(doc, body);
+			return;
+		},
+		ClockAction::Day(date) => date.to_string(),
+		ClockAction::Iso => iso(&stencil_time::clock::now().to_zoned(zone())),
+		ClockAction::Utc => iso(&stencil_time::clock::now().to_zoned(TimeZone::UTC)),
+		ClockAction::Unix => stencil_time::clock::now().as_second().to_string(),
+	};
+	let Some(cal) = doc.state_mut::<Calendar>(body) else {
 		return;
-	}
-	*waiting = Some(unix);
-	let into = 1000 - stencil_time::clock::now().subsec_millisecond();
-	ui.after(f64::from(into) + 4.0, |app: &mut Tern| {
-		if super::shown(app) == Some(Builtin::Clock.id()) {
-			crate::view::widgets::sync(app);
+	};
+	cal.copied = Some(Rc::from(text.as_str()));
+	doc.copy(text);
+	crate::view::defer(doc, |app| {
+		crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection)
+	});
+	foot(doc, body);
+	doc.debounce(body, COPIED_MS, move |doc| {
+		if let Some(cal) = doc.state_mut::<Calendar>(body) {
+			cal.copied = None;
+			foot(doc, body);
 		}
 	});
 }
 
-/// Mounts the card's skeleton into `body`, wiring its handlers to `shared`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId, shared: &Rc<Shared>) -> Nodes {
-	let head = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span ref=date class="wgc-title"/>
-			<span ref=week class="wgc-meta"/>
+fn foot(doc: &mut Document, body: NodeId) {
+	let Some(cal) = doc.state::<Calendar>(body) else {
+		return;
+	};
+	let (today, copied) = (cal.today, cal.copied.clone());
+	ui!(retain doc, body =>
+		<div class="wgc-foot wgc-clock-foot" memo={(today, copied.clone())}>
+			<span class="wgc-clock-ok" hidden={copied.is_none()} aria-hidden="true"><i:check/></span>
+			<span class="wgc-clock-note" class:copied={copied.is_some()}>{if copied.is_some() {
+				tr!("widgets.cards_clock.copied").into_owned()
+			} else {
+				let day = today.day_of_year();
+				let of = today.days_in_year();
+				let left = of - day;
+				tr!("widgets.cards_clock.day_of_left_plural_one_day_other_days_left_this_year", day = day, of = of, left = left,)
+			}}</span>
+			<span class="wgc-clock-copied" hidden={copied.is_none()}>{copied.as_deref()}</span>
 		</div>
 	);
-	glyph_into(ui, head.ico, &Glyph::Icon(Builtin::Clock.icon()));
-	let hero = ui!(ui, body =>
-		<div class="wgc-hero wgc-clock-hero">
-			<span class="wgc-clock-time">
-				<span ref=clock class="wgc-num"/>
-				<span ref=seconds class="wgc-clock-sec"/>
-			</span>
-			<span class="wgc-clock-zone">
-				<span ref=offset class="wgc-clock-off"/>
-				<span ref=zone class="wgc-clock-name"/>
-			</span>
-		</div>
-	);
-	let cal = ui!(ui, body =>
-		<div class="wgc-sec wgc-clock-cal">
+}
+
+fn calendar(doc: &mut Document, body: NodeId) {
+	let Some(cal) = doc.state::<Calendar>(body) else {
+		return;
+	};
+	let today = cal.today;
+	let this = today.first_of_month();
+	let month = this.checked_add(cal.months.months()).unwrap_or(this);
+	ui!(retain doc, body =>
+		<div class="wgc-sec wgc-clock-cal" memo={(month, today)}>
 			<div class="wgc-sh">
-				<span ref=month class="wgc-clock-month"/>
+				<span class="wgc-clock-month">{month.strftime("%B %Y").to_string()}</span>
 				<span class="wgc-tools">
-					<button ref=prev class="wgc-act" title={tr!("widgets.cards_clock.previous_month")} aria-label={tr!("widgets.cards_clock.previous_month")}><i:back/></button>
-					<button ref=here class="wgc-act wgc-clock-here" title={tr!("widgets.cards_clock.this_month")} aria-label={tr!("widgets.cards_clock.this_month")}>
+					<button class="wgc-act" title={tr!("widgets.cards_clock.previous_month")} aria-label={tr!("widgets.cards_clock.previous_month")} on:click={ClockAction::Step(Some(-1))}><i:back/></button>
+					<button class="wgc-act wgc-clock-here" class:away={month != this} title={tr!("widgets.cards_clock.this_month")} aria-label={tr!("widgets.cards_clock.this_month")} on:click={ClockAction::Step(None)}>
 						<span class="wgc-clock-dot"/>
 					</button>
-					<button ref=next class="wgc-act wgc-clock-next" title={tr!("widgets.cards_clock.next_month")} aria-label={tr!("widgets.cards_clock.next_month")}><i:chev-r/></button>
+					<button class="wgc-act wgc-clock-next" title={tr!("widgets.cards_clock.next_month")} aria-label={tr!("widgets.cards_clock.next_month")} on:click={ClockAction::Step(Some(1))}><i:chev-r/></button>
 				</span>
 			</div>
-			<div ref=grid class="wgc-clock-grid" role="grid"/>
+			{|doc, parent| grid(doc, parent, month, today)}
 		</div>
 	);
-	step(ui, cal.prev, shared, Some(-1));
-	step(ui, cal.here, shared, None);
-	step(ui, cal.next, shared, Some(1));
-	ui!(ui, cal.grid => <span class="wgc-clock-wk wgc-clock-wd" aria-hidden="true"/>);
-	for name in [
+}
+
+/// A boxless week keeps the number and seven buttons in the same CSS
+/// grid. Weeks shared by consecutive months keep their day buttons.
+fn grid(doc: &mut Document, parent: NodeId, month: Date, today: Date) -> NodeId {
+	let names = [
 		tr!("widgets.cards_clock.mo"),
 		tr!("widgets.cards_clock.tu"),
 		tr!("widgets.cards_clock.we"),
@@ -378,125 +269,27 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shared: &Rc<Shared>) -> Nodes {
 		tr!("widgets.cards_clock.fr"),
 		tr!("widgets.cards_clock.sa"),
 		tr!("widgets.cards_clock.su"),
-	] {
-		ui!(ui, cal.grid => <span class="wgc-clock-wd" role="columnheader">{name}</span>);
-	}
-	let mut weeks = Vec::with_capacity(WEEKS);
-	let mut days = Vec::with_capacity(WEEKS * 7);
-	for _ in 0..WEEKS {
-		weeks.push(ui!(ui, cal.grid => <span class="wgc-clock-wk" aria-hidden="true"/>).root);
-		for weekday in 0..7 {
-			let cell = ui!(ui, cal.grid => <button class="wgc-clock-day" role="gridcell"/>).root;
-			ui.toggle_class(cell, "weekend", weekday >= 5);
-			let index = days.len();
-			let shared = Rc::clone(shared);
-			ui.on(cell, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-				let Some(first) = shared.first.get() else {
-					return;
-				};
-				let ahead = i64::try_from(index).unwrap_or_default();
-				if let Ok(date) = first.checked_add(ahead.days()) {
-					copy(app, &shared, date.to_string());
-				}
-			});
-			days.push(cell);
-		}
-	}
-	let rows = ui!(ui, body =>
-		<div class="wgc-sec wgc-clock-forms">
-			<div ref=iso_row class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_iso_8601")}>
-				<span class="wgc-k">{tr!("widgets.cards_clock.iso_8601")}</span>
-				<span ref=iso class="wgc-v"/>
-				<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
-			</div>
-			<div ref=utc_row class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_utc_as_iso_8601")}>
-				<span class="wgc-k">{tr!("widgets.cards_clock.utc")}</span>
-				<span ref=utc class="wgc-v"/>
-				<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
-			</div>
-			<div ref=unix_row class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_unix_seconds")}>
-				<span class="wgc-k">{tr!("widgets.cards_clock.unix")}</span>
-				<span ref=unix class="wgc-v"/>
-				<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
-			</div>
+	];
+	let back = i64::from(month.weekday().to_monday_zero_offset());
+	let first = month.checked_sub(back.days()).unwrap_or(month);
+	let weeks = (0..WEEKS).filter_map(|i| first.checked_add((i * 7).days()).ok());
+	ui!(retain doc, parent =>
+		<div class="wgc-clock-grid" role="grid">
+			<span class="wgc-clock-wk wgc-clock-wd" aria-hidden="true"/>
+			for (day, name) in names.into_iter().enumerate(), key = day {
+				<span class="wgc-clock-wd" role="columnheader">{name}</span>
+			}
+			for monday in weeks, key = monday {
+				<div style="display:contents" role="row">
+					<span class="wgc-clock-wk" aria-hidden="true">{monday.iso_week_date().week()}</span>
+					for date in (0_i64..7).filter_map(|i| monday.checked_add(i.days()).ok()), key = date {
+						<button class="wgc-clock-day" role="gridcell" class:weekend={date.weekday().to_monday_zero_offset() >= 5}
+							class:out={date.first_of_month() != month} class:today={date == today}
+							aria-label={date.strftime("%A %-d %B %Y").to_string()} aria-current={if date == today { "date" } else { "false" }}
+							on:click={ClockAction::Day(date)}>{date.day()}</button>
+					}
+				</div>
+			}
 		</div>
-	);
-	let forms = [(rows.iso_row, Form::Iso), (rows.utc_row, Form::Utc), (rows.unix_row, Form::Unix)];
-	for (row, which) in forms {
-		let shared = Rc::clone(shared);
-		ui.on(row, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-			copy(app, &shared, form(stencil_time::clock::now(), which));
-		});
-	}
-	let foot = ui!(ui, body =>
-		<div class="wgc-foot wgc-clock-foot">
-			<span ref=ok class="wgc-clock-ok" aria-hidden="true"><i:check/></span>
-			<span ref=text class="wgc-clock-note"/>
-			<span ref=value class="wgc-clock-copied"/>
-		</div>
-	);
-	Nodes {
-		date: head.date,
-		week: head.week,
-		clock: hero.clock,
-		seconds: hero.seconds,
-		offset: hero.offset,
-		zone: hero.zone,
-		month: cal.month,
-		here: cal.here,
-		weeks,
-		days,
-		iso: rows.iso,
-		utc: (rows.utc_row, rows.utc),
-		unix: rows.unix,
-		foot: (foot.ok, foot.text, foot.value),
-	}
-}
-
-/// Steps the calendar by `by` months on a click of `button`, or back to this
-/// month (`None`).
-fn step(ui: &mut Ui<Tern>, button: NodeId, shared: &Rc<Shared>, by: Option<i32>) {
-	let shared = Rc::clone(shared);
-	ui.on(button, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-		let months = by.map_or(0, |by| (shared.months.get() + by).clamp(-MONTHS, MONTHS));
-		if months != shared.months.get() {
-			shared.months.set(months);
-			crate::view::widgets::sync(app);
-		}
-	});
-}
-
-/// Puts `text` on the clipboard, the foot saying so for [`COPIED_MS`].
-fn copy(app: &mut Tern, shared: &Rc<Shared>, text: String) {
-	app.ui.copy(text.clone());
-	crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
-	*shared.copied.borrow_mut() = Some(text);
-	let copies = shared.copies.get() + 1;
-	shared.copies.set(copies);
-	let shared = Rc::clone(shared);
-	app.ui.after(COPIED_MS, move |app: &mut Tern| {
-		if shared.copies.get() == copies {
-			shared.copied.borrow_mut().take();
-			crate::view::widgets::sync(app);
-		}
-	});
-	crate::view::widgets::sync(app);
-}
-
-/// Fills the calendar with the month starting `month`, `today` marked.
-fn calendar(ui: &mut Ui<Tern>, nodes: &Nodes, month: Date, today: Date) {
-	ui.set_text(nodes.month, &month.strftime("%B %Y").to_string());
-	let start = grid_start(month);
-	let mut date = start;
-	for (row, &week) in nodes.weeks.iter().enumerate() {
-		ui.set_text(week, &date.iso_week_date().week().to_string());
-		for &cell in &nodes.days[row * 7..row * 7 + 7] {
-			ui.set_text(cell, &date.day().to_string());
-			ui.toggle_class(cell, "out", date.first_of_month() != month);
-			ui.toggle_class(cell, "today", date == today);
-			ui.set_attr(cell, "aria-label", date.strftime("%A %-d %B %Y").to_string());
-			ui.set_attr(cell, "aria-current", if date == today { "date" } else { "false" });
-			date = date.tomorrow().unwrap_or(date);
-		}
-	}
+	)
 }

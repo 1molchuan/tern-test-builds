@@ -27,8 +27,7 @@
 //!
 //! A pointer move with the modifier held reuses the row it read (the row's
 //! characters and columns, read again only when the row, the scroll or the
-//! screen changed) and the resolved path of the link it is still on: the
-//! steady state allocates nothing. Rows the terminal autowrapped are read
+//! screen changed). Rows the terminal autowrapped are read
 //! as one line (at most [`MAX_ROWS`] of them), so a path wrapped across
 //! rows links whole and is underlined on each row it covers.
 //!
@@ -44,29 +43,33 @@
 
 use std::{
 	fmt::Write as _,
-	ops::Range,
 	path::{Path, PathBuf},
 };
 
 use serde_json::{Value, json};
 use stencil_math::Vec2;
 use stencil_term::{Screen, SurfaceMode, SurfaceState};
-use stencil_termview::{Grid, TermHost};
+use stencil_termview::Grid;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Modifiers, NodeId, PointerButton, Ui, css::Property as P,
-	gfx::Rect, ui,
+	Document, EventKind, Modifiers, NodeId, PointerButton, Tag, css::Property as P, gfx::Rect, ui,
 };
 
 use super::{
 	Tern,
 	file::{self, FileRef, Open, Where},
 	phone,
+	services::Capability,
 };
 use crate::{
 	files::wire::EntryKind,
 	pathlink::{self, Kind},
 	session::hosts::{self, HostId},
 };
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	// Remote paths are asked of the Files service: its answers wake it.
+	app.subscribe(app.stage.root(), &[Capability::Termlinks, Capability::Files], poll);
+}
 
 /// How long a click on a path whose existence is still being checked waits
 /// to open it (ms).
@@ -90,38 +93,31 @@ pub struct TermLinks {
 	held:               bool,
 	/// The pane body under the pointer.
 	over:               Option<Over>,
-	/// Bumped when screens may have changed (a stage sync): rows read
-	/// before are read again.
-	epoch:              u64,
-	/// The row last read.
-	row:                Row,
-	/// The link under the pointer.
+	/// The path under the pointer, if any.
 	target:             Target,
-	/// The underline showing: its pane body, node and place.
-	shown:              Option<Shown>,
-	/// What the link under the pointer was last looked for in, while the
-	/// modifier is held ([`follow`]).
-	placed:             Option<Placed>,
-	/// A click waiting for its path's existence: until when, and whether
-	/// ⌥ was held.
-	armed:              Option<(f64, bool)>,
+	/// A click owns its destination until the stat request completes.
+	armed:              Option<PendingOpen>,
 	/// Existence answers and the worker.
 	exists:             pathlink::Exists,
 	/// This machine's home directory (`~`), once needed.
 	home:               Option<PathBuf>,
 	/// Scratch: the path as written.
 	written:            String,
-	/// The phone's marks, a pane each ([`fit`]).
-	marks:              Vec<PaneMarks>,
-	/// Bumped as existence answers arrive: marks waiting on them are placed
-	/// again.
-	answers:            u64,
 	/// Scratch: a line the marks read.
 	line:               Row,
-	/// Scratch: the panes with grids, and their roots.
-	grids:              Vec<(u64, NodeId)>,
+	/// Reusable tooltip text.
+	title:              String,
 	/// The phone's link preview ([`super::path_preview`]).
 	pub(super) preview: super::path_preview::Preview,
+}
+
+struct PendingOpen {
+	until:  f64,
+	pane:   u64,
+	file:   FileRef,
+	line:   Option<u32>,
+	col:    Option<u32>,
+	beside: bool,
 }
 
 /// A link the phone marks: a path that exists or a URL ([`held`]).
@@ -154,7 +150,7 @@ struct Mark {
 	row:   u16,
 	/// The screen's width in columns.
 	width: u16,
-	/// First cell ([`RowKey::cell`]).
+	/// First cell relative to the beginning of the wrapped line.
 	start: u32,
 	/// Cell after the last.
 	end:   u32,
@@ -162,46 +158,11 @@ struct Mark {
 	link:  Link,
 }
 
-/// What a pane's marks were read from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ScanKey {
-	/// [`Screen::version`].
-	version: u64,
-	/// The scroll offset.
-	offset:  usize,
-	/// The history length.
-	history: usize,
-	/// Columns.
-	cols:    u16,
-	/// Rows.
-	rows:    u16,
-}
-
-/// Where a pane's marks were placed from.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PlaceKey {
-	/// [`TermLinks::answers`].
-	answers: u64,
-	/// The body's viewport rect.
-	body:    Rect,
-	/// The first visible cell's viewport rect (the grid's scroll).
-	first:   Rect,
-}
-
-/// One pane's marks on the phone.
+/// Parsed links and hit targets live on the pane's underline layer.
+#[derive(Default)]
 struct PaneMarks {
-	/// The pane.
-	pane:    u64,
-	/// Its `.tn-body`.
-	body:    NodeId,
-	/// The underlines' layer in it.
-	layer:   NodeId,
-	/// What the marks were read from (`None`: none read).
-	scan:    Option<ScanKey>,
-	/// The directory paths resolved against.
+	/// The base used to resolve the parsed paths.
 	cwd:     PathBuf,
-	/// Where they were placed from.
-	place:   Option<PlaceKey>,
 	/// The links found, shown or not.
 	marks:   Vec<Mark>,
 	/// The underline segments shown: the mark each is under, and its cells'
@@ -220,8 +181,6 @@ struct Over {
 	pane:  u64,
 	/// Its `.tn-body`.
 	body:  NodeId,
-	/// Its underline.
-	line:  NodeId,
 	/// Viewport point.
 	x:     f32,
 	/// Viewport point.
@@ -230,33 +189,12 @@ struct Over {
 	cells: bool,
 }
 
-/// What a line read depends on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RowKey {
-	/// The pane.
-	pane:    u64,
-	/// First visible row of the line.
-	row:     u16,
-	/// Visible rows it spans (autowrapped ones joined).
-	rows:    u16,
-	/// The screen's width in columns.
-	width:   u16,
-	/// The screen's scroll offset.
-	offset:  usize,
-	/// The screen's history length (output scrolled it).
-	history: usize,
-	/// [`TermLinks::epoch`] when read.
-	epoch:   u64,
-}
-
 /// A visible line's text, across the rows it autowrapped over.
 #[derive(Default)]
 struct Row {
-	/// What it was read for.
-	key:   Option<RowKey>,
 	/// Its characters.
 	chars: Vec<char>,
-	/// The first cell of each character ([`RowKey::cell`]), then where the
+	/// The first cell of each character, then where the
 	/// last one ends.
 	cells: Vec<u32>,
 }
@@ -264,13 +202,12 @@ struct Row {
 /// The link under the pointer.
 #[derive(Default)]
 struct Target {
-	/// There is one.
-	on:    bool,
-	/// The line it was found in.
-	key:   Option<RowKey>,
-	/// Its characters in the line.
-	span:  Range<usize>,
-	/// First cell ([`RowKey::cell`]).
+	/// The pane containing the active path.
+	pane:  Option<u64>,
+	/// Origin and stride of the wrapped line containing the path.
+	row:   u16,
+	width: u16,
+	/// First cell relative to the beginning of the wrapped line.
 	start: u32,
 	/// Cell after the last.
 	end:   u32,
@@ -284,39 +221,14 @@ struct Target {
 	col:   Option<u32>,
 }
 
-/// The layout and screen the link under the pointer was looked for in: when
-/// either changes, it is looked for again ([`follow`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Placed {
-	/// The pane.
-	pane:    u64,
-	/// Its body's viewport rect.
-	body:    Rect,
-	/// The first visible cell's viewport rect (the grid's scroll, its
-	/// columns' width).
-	first:   Rect,
-	/// [`Screen::version`].
-	version: u64,
-	/// The screen's scroll offset.
-	offset:  usize,
-	/// The screen's width in columns.
-	cols:    u16,
-}
-
-/// The underline on screen: the grid draws it under the link's cells
-/// ([`Grid::set_links`]), breaking around descenders.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Shown {
-	/// Its pane.
-	pane:  u64,
-	/// Its pane's `.tn-body`.
-	body:  NodeId,
-	/// The pane's link layer (the hand-pointer state).
-	line:  NodeId,
-	/// The link's cells on each row it covers: (row, column, columns).
-	cells: [(u16, u16, u16); MAX_ROWS as usize],
-	/// Rows in use.
-	n:     u8,
+#[derive(Clone, Copy)]
+enum Input {
+	Move(Over, Modifiers),
+	Leave,
+	Wheel,
+	Down(Over, PointerButton, Modifiers, u32, bool),
+	Lift(bool),
+	Tap(f32, f32),
 }
 
 /// Whether `mods` hold the link modifier (the grid's own for URLs): the
@@ -328,49 +240,69 @@ const fn link_mod(mods: Modifiers) -> bool {
 
 /// Mounts pane `pane`'s underline into its body and listens there (the
 /// phone's marks mount theirs once [`fit`] places some).
-pub fn attach(ui: &mut Ui<Tern>, body: NodeId, pane: u64) {
-	let line = ui!(ui, body => <div class="tn-link" aria-hidden="true"/>).root;
-	ui.on(body, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		let cells = on_cells(&app.ui, ev.target);
-		app.links.over = Some(Over { pane, body, line, x: ev.x, y: ev.y, cells });
-		let held = link_mod(ev.mods);
-		if held != app.links.held {
-			set_held(app, held);
-		} else if held {
-			update(app);
-		}
+pub fn attach(ui: &mut Document, body: NodeId, pane: u64) {
+	underline(ui, body, false);
+	ui.on_action(body, move |doc, &input: &Input| {
+		super::defer(doc, move |app| match input {
+			Input::Move(over, mods) => {
+				hover(app, Some(over));
+				let held = link_mod(mods);
+				if held != app.links.held {
+					set_held(app, held);
+				} else if held {
+					update(app);
+				}
+			},
+			Input::Leave if app.links.over.is_some_and(|o| o.body == body) => hover(app, None),
+			Input::Wheel if app.links.held => update(app),
+			Input::Leave | Input::Wheel => {},
+			Input::Down(over, button, mods, clicks, direct) => {
+				if button == PointerButton::Primary && direct {
+					touch_down(app, pane, over.x, over.y);
+				}
+				press(app, over, button, mods, clicks);
+			},
+			Input::Lift(kept) => lift(app, pane, kept),
+			Input::Tap(x, y) => tap(app, pane, x, y),
+		});
+		true
 	});
-	ui.on(body, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
-		if app.links.over.is_some_and(|o| o.pane == pane) {
-			app.links.over = None;
-			update(app);
-		}
+	let over = move |doc: &Document, ev: &stencil_ui::Event| Over {
+		pane,
+		body,
+		x: ev.x,
+		y: ev.y,
+		cells: on_cells(doc, ev.target),
+	};
+	ui.on_event(body, EventKind::PointerMove, move |doc, ev| {
+		doc.emit(body, Input::Move(over(doc, ev), ev.mods));
 	});
-	ui.on(body, EventKind::Wheel, |app: &mut Tern, _: &mut Event| {
-		if app.links.held {
-			update(app);
-		}
+	ui.on_event(body, EventKind::PointerLeave, move |doc, _| {
+		doc.emit(body, Input::Leave);
 	});
-	ui.on(body, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		if ev.button == PointerButton::Primary && app.ui.direct(ev.pointer) {
-			touch_down(app, pane, ev.x, ev.y);
-		}
-		press(
-			app,
-			Over { pane, body, line, x: ev.x, y: ev.y, cells: on_cells(&app.ui, ev.target) },
-			ev,
+	ui.on_event(body, EventKind::Wheel, move |doc, _| {
+		doc.emit(body, Input::Wheel);
+	});
+	ui.on_event(body, EventKind::PointerDown, move |doc, ev| {
+		doc.emit(
+			body,
+			Input::Down(over(doc, ev), ev.button, ev.mods, ev.clicks, doc.direct(ev.pointer)),
 		);
 	});
-	ui.on(body, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| lift(app, pane, true));
-	ui.on(body, EventKind::PointerCancel, move |app: &mut Tern, _: &mut Event| {
-		lift(app, pane, false);
+	ui.on_event(body, EventKind::PointerUp, move |doc, _| {
+		doc.emit(body, Input::Lift(true));
 	});
-	ui.on(body, EventKind::Click, move |app: &mut Tern, ev: &mut Event| tap(app, pane, ev));
+	ui.on_event(body, EventKind::PointerCancel, move |doc, _| {
+		doc.emit(body, Input::Lift(false));
+	});
+	ui.on_event(body, EventKind::Click, move |doc, ev| {
+		doc.emit(body, Input::Tap(ev.x, ev.y));
+	});
 }
 
 /// Whether `target` is the grid's cells rather than surface content, the
 /// scrollbar, the back-to-live pill or a touch control over the cells.
-fn on_cells(ui: &Ui<Tern>, target: NodeId) -> bool {
+fn on_cells(ui: &Document, target: NodeId) -> bool {
 	for node in ui.inclusive_ancestors(target) {
 		if ["tv-block", "tv-dock", "tv-layer", "tv-cover", "tv-bar", "tv-back", "tv-chip", "tv-step"]
 			.iter()
@@ -404,11 +336,16 @@ fn set_held(app: &mut Tern, held: bool) {
 	update(app);
 }
 
-/// Screens may have changed (the stage synced): rows are read again, and a
-/// showing underline follows.
+/// Stage changes can retire a grid or turn the phone shell off.
 pub fn sync(app: &mut Tern) {
-	app.links.epoch += 1;
-	if app.links.held || app.links.shown.is_some() {
+	if !phone::on(app) {
+		for (_, root, _) in app.stage.grid_handles() {
+			if let Some(layer) = marks_layer(&app.ui, root) {
+				app.ui.remove(layer);
+			}
+		}
+	}
+	if app.links.held {
 		update(app);
 	}
 }
@@ -442,28 +379,29 @@ pub fn answer(app: &mut Tern, ticket: u64, kind: Option<EntryKind>) -> bool {
 /// An existence answer arrived: a click that waited opens, and the
 /// underline follows.
 fn answered(app: &mut Tern) {
-	app.links.answers += 1;
-	place_waiting(app);
-	let t = &app.links.target;
-	if let Some((until, alt)) = app.links.armed
-		&& t.on
-		&& let Some(kind) = app.links.exists.get(t.host, &t.path)
+	if let Some(open) = &app.links.armed
+		&& let Some(kind) = app.links.exists.get(open.file.host, &open.file.path)
+		&& let Some(open) = app.links.armed.take()
+		&& app.ui.now <= open.until
+		&& app.session.pane(open.pane).is_some()
 	{
-		app.links.armed = None;
-		if app.ui.now <= until {
-			open(app, kind, alt);
-		}
+		open_path(app, open.pane, open.file, (open.line, open.col), kind, open.beside);
 	}
-	update(app);
+	if phone::on(app) {
+		fit(app);
+	}
+	if app.links.held {
+		update(app);
+	}
 }
 
 /// A press on pane `over.pane`'s body: with the link modifier, on a path
 /// that exists, opens it.
-fn press(app: &mut Tern, over: Over, ev: &Event) {
-	if ev.button != PointerButton::Primary || !link_mod(ev.mods) || ev.clicks > 1 {
+fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, clicks: u32) {
+	if button != PointerButton::Primary || !link_mod(mods) || clicks > 1 {
 		return;
 	}
-	app.links.over = Some(over);
+	hover(app, Some(over));
 	if app.links.held {
 		update(app);
 	} else {
@@ -471,25 +409,25 @@ fn press(app: &mut Tern, over: Over, ev: &Event) {
 	}
 	let links = &app.links;
 	let t = &links.target;
-	if !t.on || t.key.is_none_or(|k| k.pane != over.pane) {
+	if t.pane != Some(over.pane) {
 		return;
 	}
-	match links.exists.get(t.host, &t.path) {
-		Some(kind) => open(app, kind, ev.mods.alt),
-		None => app.links.armed = Some((app.ui.now + ARM_MS, ev.mods.alt)),
-	}
-}
-
-/// Opens the target: a file in a file block (`beside`: a split beside the
-/// pane), a directory in the Files pane.
-fn open(app: &mut Tern, kind: Kind, beside: bool) {
-	let t = &app.links.target;
-	let Some(pane) = t.key.map(|k| k.pane) else {
-		return;
-	};
 	let file = FileRef { host: t.host, path: t.path.clone() };
 	let (line, col) = (t.line, t.col);
-	open_path(app, pane, file, (line, col), kind, beside);
+	app.links.armed = None;
+	match app.links.exists.get(file.host, &file.path) {
+		Some(kind) => open_path(app, over.pane, file, (line, col), kind, mods.alt),
+		None => {
+			app.links.armed = Some(PendingOpen {
+				until: app.ui.now + ARM_MS,
+				pane: over.pane,
+				file,
+				line,
+				col,
+				beside: mods.alt,
+			})
+		},
+	}
 }
 
 /// Opens `file`, linked in pane `pane`, as ⌘-click does: a file in a file
@@ -519,171 +457,150 @@ pub(super) fn open_path(
 	}
 }
 
-/// Finds the link under the pointer and shows its underline when its path
-/// exists (asking the worker when unknown); hides it otherwise.
+fn underline(ui: &mut Document, body: NodeId, active: bool) {
+	ui!(retain ui, body => <div class="tn-link" class:on={active} aria-hidden="true"/>);
+	ui.toggle_class(body, "link", active);
+	if !active {
+		ui.remove_attr(body, "title");
+	}
+}
+
+fn hover(app: &mut Tern, next: Option<Over>) {
+	if let Some(old) = app.links.over
+		&& next.is_none_or(|o| o.body != old.body)
+	{
+		clear(app, old);
+	}
+	app.links.over = next;
+}
+
+fn clear(app: &mut Tern, over: Over) {
+	app.links.target.pane = None;
+	if app.ui.contains(over.body) && app.ui.has_class(over.body, "link") {
+		underline(&mut app.ui, over.body, false);
+		if let Some(handle) = app.stage.grid_handle(over.pane) {
+			handle.with_grid(&mut app.ui, |grid, ui| grid.set_links(ui, &[]));
+		}
+	}
+}
+
+/// The grid owns the painted cells. A fresh hit test also tracks layout-only
+/// changes such as a split moving underneath a stationary pointer.
 fn update(app: &mut Tern) {
-	let shown = find(app).and_then(|over| {
-		let Tern { stage, links, session, files, .. } = app;
-		match links.exists.get(links.target.host, &links.target.path) {
-			Some(Kind::File | Kind::Dir) => {
-				stage.grid(over.pane)?;
-				let t = &links.target;
-				let key = t.key?;
-				let width = u32::from(key.width);
-				let mut shown = Shown {
-					pane:  over.pane,
-					body:  over.body,
-					line:  over.line,
-					cells: [(0, 0, 0); MAX_ROWS as usize],
-					n:     0,
-				};
-				// One segment per row the path covers.
-				let mut at = t.start;
-				while at < t.end {
-					let (row, col) = (at / width, at % width);
-					let stop = t.end.min((row + 1) * width);
-					shown.cells[usize::from(shown.n)] = (
-						key.row + u16::try_from(row).ok()?,
-						u16::try_from(col).ok()?,
-						u16::try_from(stop - at).ok()?,
-					);
-					shown.n += 1;
-					at = stop;
+	let Some(over) = app.links.over else { return };
+	if !app.ui.contains(over.body) {
+		hover(app, None);
+		return;
+	}
+	if !app.links.held || !over.cells || find(app, over).is_none() {
+		clear(app, over);
+		return;
+	}
+	let Tern { stage, links, ui, session, files, .. } = app;
+	let t = &links.target;
+	match links.exists.get(t.host, &t.path) {
+		Some(Kind::File | Kind::Dir) => {
+			let Some(handle) = stage.grid_handle(over.pane) else {
+				return;
+			};
+			let mut cells = [(0, 0, 0); MAX_ROWS as usize];
+			let mut count = 0;
+			let width = u32::from(t.width);
+			let mut at = t.start;
+			while at < t.end {
+				let (row, col) = (at / width, at % width);
+				let stop = t.end.min((row + 1) * width);
+				cells[count] = (t.row + row as u16, col as u16, (stop - at) as u16);
+				count += 1;
+				at = stop;
+			}
+			handle.with_grid(ui, |grid, ui| grid.set_links(ui, &cells[..count]));
+			underline(ui, over.body, true);
+			let title = &mut links.title;
+			title.clear();
+			let _ = write!(title, "{}", t.path.display());
+			if let Some(line) = t.line {
+				let _ = write!(title, ":{line}");
+				if let Some(col) = t.col {
+					let _ = write!(title, ":{col}");
 				}
-				Some(shown)
-			},
-			Some(Kind::Missing) => None,
-			None => {
+			}
+			ui.patch_attr(over.body, "title", title.as_str());
+		},
+		kind => {
+			if kind.is_none() {
 				#[cfg(native)]
 				if !links.exists.started() {
-					let wake = session.waker_for(super::woken::Source::Termlinks);
-					links.exists.start(wake);
+					links.exists.start(session.waker_for(Capability::Termlinks));
 				}
 				let _ = session;
-				let host = links.target.host;
-				links.exists.ask(host, &links.target.path, |path| {
-					files.stat(&FileRef { host, path: path.to_path_buf() })
-				});
-				None
-			},
-		}
-	});
-	show(app, shown);
-}
-
-/// Marks an in-app file target with its underline and native arrow, or
-/// takes the mark away. URLs retain the grid's own link pointer.
-fn show(app: &mut Tern, shown: Option<Shown>) {
-	let Tern { ui, stage, .. } = app;
-	if let Some(old) = app.links.shown
-		&& shown.is_none_or(|s| s.line != old.line)
-		&& ui.contains(old.line)
-	{
-		ui.remove_class(old.line, "on");
-		ui.remove_class(old.body, "link");
-		ui.remove_attr(old.body, "title");
-		if let Some(grid) = stage.grid_mut(old.pane) {
-			grid.set_links(ui, &[]);
-		}
-	}
-	if let Some(s) = shown
-		&& app.links.shown != shown
-	{
-		// The grid underlines each row the path covers.
-		if let Some(grid) = stage.grid_mut(s.pane) {
-			grid.set_links(ui, &s.cells[..usize::from(s.n)]);
-		}
-		ui.add_class(s.line, "on");
-		ui.add_class(s.body, "link");
-		// Resting on it shows where it leads: the path as resolved.
-		let t = &app.links.target;
-		let mut title = t.path.display().to_string();
-		if let Some(line) = t.line {
-			let _ = write!(title, ":{line}");
-			if let Some(col) = t.col {
-				let _ = write!(title, ":{col}");
+				let host = t.host;
+				links
+					.exists
+					.ask(host, &t.path, |path| files.stat(&FileRef { host, path: path.to_path_buf() }));
 			}
-		}
-		ui.set_attr(s.body, "title", title);
+			if ui.has_class(over.body, "link") {
+				underline(ui, over.body, false);
+				if let Some(handle) = stage.grid_handle(over.pane) {
+					handle.with_grid(ui, |grid, ui| grid.set_links(ui, &[]));
+				}
+			}
+		},
 	}
-	app.links.shown = shown;
 }
 
-/// Finds the link under the pointer into [`TermLinks::target`] (kept
-/// while the pointer stays on it); the pane it is in, or `None` when there
-/// is none.
-fn find(app: &mut Tern) -> Option<Over> {
+/// Cache the parser's scratch on this body, not the last visual location.
+fn find(app: &mut Tern, over: Over) -> Option<()> {
 	let Tern { ui, stage, session, links, .. } = app;
-	let over = links.over.filter(|o| links.held && o.cells);
-	let Some(over) = over else {
-		links.target.on = false;
+	let handle = stage.grid_handle(over.pane)?;
+	let pane = session.pane(over.pane)?;
+	// A directory on yet another machine (ssh from the pane): nothing
+	// here can reach its files.
+	if pane.dir.host.is_some() {
 		return None;
-	};
-	let found = (|| {
-		let grid = stage.grid(over.pane)?;
-		let pane = session.pane(over.pane)?;
-		// A directory on yet another machine (ssh from the pane): nothing
-		// here can reach its files.
-		if pane.dir.host.is_some() {
-			return None;
-		}
-		let host = hosts::host_of(pane.id);
-		let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
-		let (row, col) = cell_at(ui, grid, screen, over.x, over.y)?;
-		let (first, rows) = wrapped_span(screen, row);
-		let key = RowKey {
-			pane: over.pane,
-			row: first,
-			rows,
-			width: screen.cols(),
-			offset: screen.display_offset(),
-			history: screen.history_len(),
-			epoch: links.epoch,
-		};
-		if links.row.key != Some(key) {
-			links.row.read(screen, key);
-		}
-		let i = links.row.index(key.cell(row, col))?;
-		let t = &mut links.target;
-		if t.on && t.key == Some(key) && t.span.contains(&i) {
-			return Some(());
-		}
-		t.on = false;
-		let link = stencil_termview::pathlink::at(&links.row.chars, i)?;
-		// A URL (plain or OSC 8) is the grid's to open.
-		if screen.url_at(row, col).is_some() {
-			return None;
-		}
-		links.written.clear();
-		links.written.extend(&links.row.chars[link.path.clone()]);
-		// Another machine's `~` stays as written: its hub expands it.
-		let home = if hosts::on_this_machine(host) {
-			links
-				.home
-				.get_or_insert_with(crate::session::home_dir)
-				.as_path()
-		} else {
-			Path::new("~")
-		};
-		pathlink::resolve_in(&mut t.path, host, &links.written, &pane.dir.path, home);
-		let cells = &links.row.cells;
-		*t = Target {
-			on: true,
-			key: Some(key),
-			start: cells[link.span.start],
-			end: cells[link.span.end],
-			span: link.span,
-			host,
-			path: std::mem::take(&mut t.path),
-			line: link.line,
-			col: link.col,
-		};
-		Some(())
-	})();
-	if found.is_none() {
-		links.target.on = false;
 	}
-	found.map(|()| over)
+	let host = hosts::host_of(pane.id);
+	let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
+	let (row, col) = handle
+		.with_grid(ui, |grid, ui| cell_at(ui, grid, screen, over.x, over.y))
+		.flatten()?;
+	// A URL (plain or OSC 8) is the grid's to open.
+	if screen.url_at(row, col).is_some() {
+		return None;
+	}
+	let (first, rows) = wrapped_span(screen, row);
+	let width = screen.cols();
+	ui.memo::<Row, _>(over.body, (screen.version(), screen.display_offset(), first), |ui, body| {
+		if ui.state::<Row>(body).is_none() {
+			ui.set_state(body, Row::default());
+		}
+		ui.state_mut::<Row>(body).unwrap().read(screen, first, rows);
+	});
+	let text = ui.state::<Row>(over.body)?;
+	let i = text.index(u32::from(row - first) * u32::from(width) + u32::from(col))?;
+	let link = stencil_termview::pathlink::at(&text.chars, i)?;
+	links.written.clear();
+	links.written.extend(&text.chars[link.path.clone()]);
+	// Another machine's `~` stays as written: its hub expands it.
+	let home = if hosts::on_this_machine(host) {
+		links
+			.home
+			.get_or_insert_with(crate::session::home_dir)
+			.as_path()
+	} else {
+		Path::new("~")
+	};
+	let t = &mut links.target;
+	pathlink::resolve_in(&mut t.path, host, &links.written, &pane.dir.path, home);
+	t.pane = Some(over.pane);
+	t.row = first;
+	t.width = width;
+	t.start = text.cells[link.span.start];
+	t.end = text.cells[link.span.end];
+	t.host = host;
+	t.line = link.line;
+	t.col = link.col;
+	Some(())
 }
 
 /// The visible rows of the line visible row `row` is on, joining rows the
@@ -700,16 +617,8 @@ fn wrapped_span(screen: &Screen, row: u16) -> (u16, u16) {
 	(first, last - first + 1)
 }
 
-impl RowKey {
-	/// Visible cell (`row`, `col`) of the line as one offset: rows run on
-	/// from each other's ends.
-	fn cell(self, row: u16, col: u16) -> u32 {
-		u32::from(row - self.row) * u32::from(self.width) + u32::from(col)
-	}
-}
-
 /// The visible cell under viewport point (`x`, `y`) of `grid`.
-fn cell_at(ui: &mut Ui<Tern>, grid: &Grid, screen: &Screen, x: f32, y: f32) -> Option<(u16, u16)> {
+fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> Option<(u16, u16)> {
 	let (rows, cols) = (screen.rows(), screen.cols());
 	let first = grid.cell_rect(ui, 0, 0, 1)?;
 	if first.w <= 0.0 || first.h <= 0.0 || rows == 0 {
@@ -719,7 +628,7 @@ fn cell_at(ui: &mut Ui<Tern>, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 	if col < 0.0 || col >= f32::from(cols) {
 		return None;
 	}
-	let on = |ui: &mut Ui<Tern>, row: u16| {
+	let on = |ui: &mut Document, row: u16| {
 		grid
 			.cell_rect(ui, row, 0, 1)
 			.map(|r| (r.y <= y, y < r.y + r.h))
@@ -747,18 +656,17 @@ fn cell_at(ui: &mut Ui<Tern>, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 }
 
 impl Row {
-	/// Reads the line `key` names: its visible rows, one after another.
-	fn read(&mut self, screen: &Screen, key: RowKey) {
-		self.key = Some(key);
+	/// Reads the visible rows of a wrapped line, one after another.
+	fn read(&mut self, screen: &Screen, first: u16, rows: u16) {
 		self.chars.clear();
 		self.cells.clear();
 		let mut next = 0u32;
-		for r in 0..key.rows {
+		for r in 0..rows {
 			// A row's unreported tail (the blank a wide character left when it
 			// wrapped) is not text: the next row's text follows on directly.
-			let base = u32::from(r) * u32::from(key.width);
+			let base = u32::from(r) * u32::from(screen.cols());
 			next = next.max(base);
-			for run in screen.runs(key.row + r) {
+			for run in screen.runs(first + r) {
 				let col = base + u32::from(run.col);
 				// Cells no run reports (a wide block's others) read as blanks.
 				while next < col {
@@ -794,7 +702,7 @@ impl Row {
 		self.cells.push(next);
 	}
 
-	/// The character at `cell` ([`RowKey::cell`]).
+	/// The character at the given cell of this line.
 	fn index(&self, cell: u32) -> Option<usize> {
 		let starts = &self.cells[..self.chars.len()];
 		let i = starts.partition_point(|&c| c <= cell).checked_sub(1)?;
@@ -813,8 +721,16 @@ const fn zero_width(c: char) -> bool {
 pub fn pending(app: &Tern) -> bool {
 	let links = &app.links;
 	let t = &links.target;
-	(links.held && t.on && links.exists.get(t.host, &t.path).is_none())
-		|| links.marks.iter().any(|m| m.waiting)
+	(links.held && t.pane.is_some() && links.exists.get(t.host, &t.path).is_none())
+		|| links
+			.armed
+			.as_ref()
+			.is_some_and(|open| app.ui.now <= open.until)
+		|| app.stage.grid_handles().any(|(_, root, _)| {
+			marks_layer(&app.ui, root)
+				.and_then(|layer| app.ui.state::<PaneMarks>(layer))
+				.is_some_and(|m| m.waiting)
+		})
 }
 
 /// The link under the pointer for the `state` JSON: its pane, path,
@@ -822,13 +738,13 @@ pub fn pending(app: &Tern) -> bool {
 pub fn state(app: &Tern) -> Value {
 	let links = &app.links;
 	let t = &links.target;
-	if !links.held || !t.on {
+	let Some(pane) = t.pane.filter(|_| links.held) else {
 		return Value::Null;
-	}
-	let width = t.key.map_or(1, |k| u32::from(k.width).max(1));
+	};
+	let width = u32::from(t.width).max(1);
 	json!({
-		"pane": t.key.map(|k| k.pane),
-		"row": t.key.map(|k| u32::from(k.row) + t.start / width),
+		"pane": pane,
+		"row": u32::from(t.row) + t.start / width,
 		"from": t.start % width,
 		"cols": t.end - t.start,
 		"rows": (t.end.max(t.start + 1) - 1) / width - t.start / width + 1,
@@ -837,42 +753,11 @@ pub fn state(app: &Tern) -> Value {
 		"col": t.col,
 		"host": t.host,
 		"kind": links.exists.get(t.host, &t.path).map(|k| format!("{k:?}").to_lowercase()),
-		"underlined": links.shown.is_some(),
+		"underlined": links.over.is_some_and(|o| app.ui.contains(o.body) && app.ui.has_class(o.body, "link")),
 	})
 }
 
 impl PaneMarks {
-	/// No marks yet for pane `pane`, its body and underline layer.
-	const fn new(pane: u64, body: NodeId, layer: NodeId) -> Self {
-		Self {
-			pane,
-			body,
-			layer,
-			scan: None,
-			cwd: PathBuf::new(),
-			place: None,
-			marks: Vec::new(),
-			segs: Vec::new(),
-			waiting: false,
-			pressed: None,
-		}
-	}
-
-	/// Takes every mark away (the pane hid, or its program took the screen
-	/// or the mouse).
-	fn clear(&mut self, ui: &mut Ui<Tern>) {
-		if self.scan.is_none() && self.segs.is_empty() {
-			return;
-		}
-		ui.clear_children(self.layer);
-		self.scan = None;
-		self.place = None;
-		self.marks.clear();
-		self.segs.clear();
-		self.waiting = false;
-		self.pressed = None;
-	}
-
 	/// The mark under viewport point (`x`, `y`), give or take [`SLOP`].
 	fn at(&self, x: f32, y: f32) -> Option<usize> {
 		self
@@ -896,11 +781,10 @@ impl PaneMarks {
 
 	/// Marks mark `k` (or none) as the one a finger is on: its underline
 	/// brightens.
-	fn press(&mut self, ui: &mut Ui<Tern>, k: Option<usize>) {
+	fn press(&mut self, ui: &mut Document, layer: NodeId, k: Option<usize>) {
 		self.pressed = k;
 		for (i, &(m, _)) in self.segs.iter().enumerate() {
-			let seg = ui.children(self.layer).get(i).copied();
-			if let Some(seg) = seg {
+			if let Some(seg) = ui.children(layer).get(i).copied() {
 				ui.toggle_class(seg, "down", k == Some(m));
 			}
 		}
@@ -909,10 +793,9 @@ impl PaneMarks {
 	/// Places an underline under every mark whose path exists and every
 	/// URL, a segment per row it covers; notes whether a path is still
 	/// being checked.
-	fn place(&mut self, ui: &mut Ui<Tern>, grid: &Grid, exists: &pathlink::Exists) {
+	fn place(&mut self, ui: &mut Document, grid: &Grid, exists: &pathlink::Exists, offset: usize) {
 		self.segs.clear();
 		self.waiting = false;
-		let offset = self.scan.map_or(0, |key| key.offset);
 		for (k, mark) in self.marks.iter().enumerate() {
 			if let Link::Path { file, .. } = &mark.link {
 				match exists.get(file.host, &file.path) {
@@ -945,26 +828,6 @@ impl PaneMarks {
 				at = stop;
 			}
 		}
-		let b = ui.rect(self.body);
-		while ui.children(self.layer).len() < self.segs.len() {
-			ui!(ui, self.layer => <span/>);
-		}
-		for i in 0..ui.children(self.layer).len() {
-			let seg = ui.children(self.layer)[i];
-			let Some(&(k, r)) = self.segs.get(i) else {
-				ui.set_style(seg, "display:none");
-				continue;
-			};
-			ui.set_style(
-				seg,
-				InlineStyle::new()
-					.with(P::Left, r.x - b.x)
-					.with(P::Top, r.y - b.y + r.h * (1.0 - UNDERLINE_LIFT))
-					.with(P::Width, r.w),
-			);
-			ui.toggle_class(seg, "url", matches!(self.marks[k].link, Link::Url { .. }));
-			ui.toggle_class(seg, "down", self.pressed == Some(k));
-		}
 		if self.pressed.is_some_and(|k| k >= self.marks.len()) {
 			self.pressed = None;
 		}
@@ -972,175 +835,146 @@ impl PaneMarks {
 }
 
 /// The viewport rect of `cols` cells from column `col` of visible row `row`.
-fn cells(ui: &mut Ui<Tern>, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
+fn cells(ui: &mut Document, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
 	grid.cell_rect(ui, row, u16::try_from(col).ok()?, u16::try_from(cols).ok()?)
 }
 
-/// Marks the links in the visible rows of each pane's grid on the phone.
-///
-/// None elsewhere: the marks go when the phone shell does, and the link
-/// under the pointer is looked for again when the layout or its screen
-/// changed ([`follow`]). Runs after
-/// every frame's layout: a pane's rows are read again when its screen,
-/// scroll or directory changed, its marks placed again when the grid
-/// moved or existence answers arrived; otherwise it reads two rects.
+/// Marks in this pane are released with their grid. A stage can also move
+/// a pane without replacing it, so no window-side registry is needed.
+fn body_of(ui: &Document, root: NodeId) -> Option<NodeId> {
+	ui.children(root)
+		.iter()
+		.copied()
+		.find(|&n| ui.has_class(n, "tn-body"))
+}
+
+fn marks_layer(ui: &Document, root: NodeId) -> Option<NodeId> {
+	let body = body_of(ui, root)?;
+	ui.children(body)
+		.iter()
+		.copied()
+		.find(|&n| ui.has_class(n, "tn-marks"))
+}
+
+fn layer_of(app: &Tern, pane: u64) -> Option<NodeId> {
+	marks_layer(&app.ui, app.stage.pane_root(pane)?)
+}
+
+/// Lay out the visible links after the grid follows its viewport. Parsing
+/// depends only on terminal text and scrolling, not on this frame's geometry.
 pub fn fit(app: &mut Tern) {
 	if !phone::on(app) {
-		for m in std::mem::take(&mut app.links.marks) {
-			if app.ui.contains(m.layer) {
-				app.ui.remove(m.layer);
-			}
+		if app.links.held && app.links.over.is_some() {
+			update(app);
 		}
-		follow(app);
 		return;
 	}
-	let mut grids = std::mem::take(&mut app.links.grids);
-	grids.clear();
-	grids.extend(app.stage.grids_mut().map(|(id, root, _)| (id, root)));
-	let Tern { ui, links, .. } = app;
-	links.marks.retain(|m| {
-		let keep = grids.iter().any(|&(id, _)| id == m.pane) && ui.contains(m.body);
-		if !keep && ui.contains(m.layer) {
-			ui.remove(m.layer);
-		}
-		keep
-	});
-	for &(id, root) in &grids {
-		fit_pane(app, id, root);
-	}
-	app.links.grids = grids;
-}
-
-/// While the link modifier is held over a pane (or an underline shows),
-/// looks for the link under the pointer again once the frame's layout or
-/// the pane's screen changed since it was last looked for: a pane resized
-/// or moved (a file opening beside it), output reflowed or scrolled. The
-/// underline then follows the link to its new cells, or goes, and is not
-/// left where the link was; otherwise this reads two rects.
-fn follow(app: &mut Tern) {
-	let links = &app.links;
-	let over = links.over.filter(|_| links.held || links.shown.is_some());
-	let placed = over.and_then(|over| {
-		let Tern { ui, stage, session, .. } = &mut *app;
-		let pane = session.pane(over.pane)?;
-		let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
-		let grid = stage.grid(over.pane)?;
-		Some(Placed {
-			pane:    over.pane,
-			body:    ui.rect(over.body),
-			first:   grid.cell_rect(ui, 0, 0, 1)?,
-			version: screen.version(),
-			offset:  screen.display_offset(),
-			cols:    screen.cols(),
-		})
-	});
-	if placed == app.links.placed {
-		return;
-	}
-	app.links.placed = placed;
-	if placed.is_some() || app.links.shown.is_some() {
-		// The rows read before may be stale.
-		app.links.epoch += 1;
-		update(app);
-	}
-}
-
-/// Places again the phone's marks that waited on existence answers (one
-/// arrived): the paths found to exist get their underlines now, not at the
-/// next frame something else causes.
-fn place_waiting(app: &mut Tern) {
-	let Tern { ui, stage, links, .. } = app;
-	let TermLinks { marks, exists, answers, .. } = links;
-	for m in marks.iter_mut().filter(|m| m.waiting) {
-		let Some(grid) = stage.grid(m.pane) else {
+	let Tern { stage, ui, session, links, files, .. } = app;
+	for (id, root, handle) in stage.grid_handles() {
+		let Some(body) = body_of(ui, root) else {
 			continue;
 		};
-		m.place(ui, grid, exists);
-		if let Some(place) = &mut m.place {
-			place.answers = *answers;
-		}
-	}
-}
-
-/// [`fit`] for pane `id` (its `.tn-pane` is `root`).
-fn fit_pane(app: &mut Tern, id: u64, root: NodeId) {
-	let at = if let Some(at) = app.links.marks.iter().position(|m| m.pane == id) {
-		at
-	} else {
-		let ui = &mut app.ui;
-		let Some(body) = ui
-			.children(root)
-			.iter()
-			.copied()
-			.find(|&n| ui.has_class(n, "tn-body"))
-		else {
-			return;
+		let b = ui.rect(body).raw();
+		let vp = ui.viewport;
+		let visible =
+			b.w > 0.0 && b.h > 0.0 && b.x < vp.w && b.y < vp.h && b.x + b.w > 0.0 && b.y + b.h > 0.0;
+		let target = session.pane(id).filter(|_| visible).and_then(|pane| {
+			let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
+			marked(screen).then_some((pane, screen))
+		});
+		let Some((pane, screen)) = target else {
+			if let Some(layer) = marks_layer(ui, root) {
+				ui.remove(layer);
+			}
+			continue;
 		};
-		let layer = ui!(ui, body => <div class="tn-marks" aria-hidden="true"/>).root;
-		app.links.marks.push(PaneMarks::new(id, body, layer));
-		app.links.marks.len() - 1
-	};
-	let Tern { ui, stage, session, links, files, .. } = app;
-	let TermLinks { marks, exists, home, line, written, answers, .. } = links;
-	let m = &mut marks[at];
-	let b = ui.rect(m.body);
-	let vp = ui.viewport;
-	let visible =
-		b.w > 0.0 && b.h > 0.0 && b.x < vp.w && b.y < vp.h && b.x + b.w > 0.0 && b.y + b.h > 0.0;
-	let pane = session.pane(id);
-	let term = pane.and_then(|p| p.term.as_ref().or(p.ended.as_ref()));
-	let (Some(pane), Some(term), Some(grid), true) = (pane, term, stage.grid(id), visible) else {
-		m.clear(ui);
-		return;
-	};
-	let screen = term.screen();
-	if !marked(screen) {
-		m.clear(ui);
-		return;
-	}
-	let key = ScanKey {
-		version: screen.version(),
-		offset:  screen.display_offset(),
-		history: screen.history_len(),
-		cols:    screen.cols(),
-		rows:    screen.rows(),
-	};
-	if m.scan != Some(key) || m.cwd != pane.dir.path {
+		let layer = ui!(retain ui, body => <div class="tn-marks" aria-hidden="true"/>);
+		if ui.state::<PaneMarks>(layer).is_none() {
+			super::path_preview::attach(ui, layer);
+			ui.set_state(layer, PaneMarks::default());
+		}
+		let mut m = std::mem::take(ui.state_mut::<PaneMarks>(layer).unwrap());
 		let host = hosts::host_of(id);
-		// Another machine's `~` stays as written: its hub expands it.
 		let home = if hosts::on_this_machine(host) {
-			home.get_or_insert_with(crate::session::home_dir).as_path()
+			links
+				.home
+				.get_or_insert_with(crate::session::home_dir)
+				.as_path()
 		} else {
 			Path::new("~")
 		};
-		// A directory on yet another machine (ssh from the pane): its paths
-		// link nothing; URLs still do.
 		let cwd = pane.dir.host.is_none().then_some(pane.dir.path.as_path());
-		scan(&mut m.marks, line, written, screen, key, host, cwd, home);
-		m.cwd.clone_from(&pane.dir.path);
-		m.scan = Some(key);
-		m.place = None;
-		#[cfg(native)]
-		if !exists.started() && m.marks.iter().any(|k| matches!(k.link, Link::Path { .. })) {
-			exists.start(session.waker_for(super::woken::Source::Termlinks));
+		let offset = screen.display_offset();
+		let parsed =
+			ui.memo::<PaneMarks, _>(layer, (screen.version(), offset, cwd.is_some()), |_, _| {
+				scan(&mut m.marks, &mut links.line, &mut links.written, screen, host, cwd, home);
+			});
+		// An OSC 7 change can leave every run unchanged. Re-resolve the
+		// parsed paths without scanning any rows or re-reading URLs.
+		if let Some(cwd) = cwd
+			&& m.cwd != cwd
+		{
+			if !parsed {
+				for mark in &mut m.marks {
+					if let Link::Path { file, written, .. } = &mut mark.link {
+						pathlink::resolve_in(&mut file.path, host, written, cwd, home);
+					}
+				}
+			}
+			m.cwd.clone_from(&pane.dir.path);
 		}
 		for mark in &m.marks {
-			if let Link::Path { file, .. } = &mark.link {
-				let host = file.host;
-				exists.ask(host, &file.path, |path| {
+			if let Link::Path { file, .. } = &mark.link
+				&& links.exists.get(host, &file.path).is_none()
+			{
+				#[cfg(native)]
+				if !links.exists.started() {
+					links.exists.start(session.waker_for(Capability::Termlinks));
+				}
+				links.exists.ask(host, &file.path, |path| {
 					files.stat(&FileRef { host, path: path.to_path_buf() })
 				});
 			}
 		}
+		if !m.marks.is_empty() || parsed {
+			handle.with_grid(ui, |grid, ui| m.place(ui, grid, &links.exists, offset));
+			segments(ui, layer, b, &m);
+		}
+		ui.set_state(layer, m);
 	}
-	let Some(first) = grid.cell_rect(ui, 0, 0, 1) else {
-		return;
+}
+
+/// One retained segment per occupied row of a mark. Geometry is expressed
+/// relative to the body; hit testing stays in viewport coordinates.
+fn segments(ui: &mut Document, layer: NodeId, body: Rect, marks: &PaneMarks) {
+	let patch = |ui: &mut Document, node, _: &(u16, u32, usize), &(k, r): &(usize, Rect)| {
+		ui!(patch ui, node =>
+			<span class:url={matches!(marks.marks[k].link, Link::Url { .. })}
+				class:down={marks.pressed == Some(k)}/>
+		);
+		ui.style(node)
+			.set(P::Left, r.x - body.x)
+			.set(P::Top, r.y - body.y + r.h * (1.0 - UNDERLINE_LIFT))
+			.set(P::Width, r.w);
 	};
-	let place = PlaceKey { answers: *answers, body: b, first };
-	if m.place != Some(place) {
-		m.place(ui, grid, exists);
-		m.place = Some(place);
-	}
+	let mut previous = None;
+	let mut line = 0;
+	ui.reconcile_children(
+		layer,
+		marks.segs.iter().map(|&(k, r)| {
+			line = if previous == Some(k) { line + 1 } else { 0 };
+			previous = Some(k);
+			let mark = &marks.marks[k];
+			(layer, (mark.row, mark.start, line), (k, r))
+		}),
+		|ui, parent, key, r| {
+			let node = ui.create(Tag::Span);
+			ui.append(parent, node);
+			patch(ui, node, key, r);
+			node
+		},
+		patch,
+	);
 }
 
 /// Whether the phone marks the links in `screen`'s rows: not for a
@@ -1157,45 +991,34 @@ fn marked(screen: &Screen) -> bool {
 		})
 }
 
-/// Reads `screen`'s visible rows (`key`) into `out`: each URL, and each
+/// Reads `screen`'s visible rows into `out`: each URL, and each
 /// path (resolved against `cwd` and `home` on `host`; none without `cwd`)
 /// that reads as one, a separator or a position in it. At most
 /// [`MAX_MARKS`].
-#[expect(clippy::too_many_arguments, reason = "the scratch buffers and the pane's facts")]
 fn scan(
 	out: &mut Vec<Mark>,
 	line: &mut Row,
 	written: &mut String,
 	screen: &Screen,
-	key: ScanKey,
 	host: HostId,
 	cwd: Option<&Path>,
 	home: &Path,
 ) {
 	out.clear();
-	let rows = key.rows;
-	let width = u32::from(key.cols.max(1));
+	let rows = screen.rows();
+	let width = u32::from(screen.cols().max(1));
 	let mut r = 0;
 	while r < rows && out.len() < MAX_MARKS {
 		let mut last = r;
 		while last + 1 < rows && last - r + 1 < MAX_ROWS && screen.wrapped(last) {
 			last += 1;
 		}
-		let rk = RowKey {
-			pane:    0,
-			row:     r,
-			rows:    last - r + 1,
-			width:   key.cols,
-			offset:  key.offset,
-			history: key.history,
-			epoch:   0,
-		};
-		line.read(screen, rk);
+		line.read(screen, r, last - r + 1);
 		let chars = &line.chars;
 		let cells = &line.cells;
 		let mark = |start: usize, end: usize, link: Link| Mark {
 			row: r,
-			width: key.cols,
+			width: screen.cols(),
 			start: cells[start],
 			end: cells[end],
 			link,
@@ -1314,37 +1137,46 @@ fn breaks(c: char) -> bool {
 /// A finger landed at (`x`, `y`) on pane `pane`'s body: the mark under it
 /// brightens.
 fn touch_down(app: &mut Tern, pane: u64, x: f32, y: f32) {
-	let Tern { ui, links, .. } = app;
-	if let Some(m) = links.marks.iter_mut().find(|m| m.pane == pane) {
+	let Some(layer) = layer_of(app, pane) else {
+		return;
+	};
+	if let Some(mut m) = app.ui.take_state::<PaneMarks>(layer) {
 		let k = m.at(x, y);
-		m.press(ui, k);
+		m.press(&mut app.ui, layer, k);
+		app.ui.set_state(layer, m);
 	}
 }
 
 /// The finger lifted (`kept`: as a tap may, the click to come opens the
 /// mark) or panned away: the underline dims back.
 fn lift(app: &mut Tern, pane: u64, kept: bool) {
-	let Tern { ui, links, .. } = app;
-	if let Some(m) = links.marks.iter_mut().find(|m| m.pane == pane)
-		&& let Some(k) = m.pressed
-	{
-		m.press(ui, None);
-		if kept {
-			m.pressed = Some(k);
+	let Some(layer) = layer_of(app, pane) else {
+		return;
+	};
+	if let Some(mut m) = app.ui.take_state::<PaneMarks>(layer) {
+		if let Some(k) = m.pressed {
+			m.press(&mut app.ui, layer, None);
+			if kept {
+				m.pressed = Some(k);
+			}
 		}
+		app.ui.set_state(layer, m);
 	}
 }
 
 /// A tap on pane `pane`'s body: on the mark the finger went down on, opens
 /// it.
-fn tap(app: &mut Tern, pane: u64, ev: &Event) {
-	let Some(m) = app.links.marks.iter_mut().find(|m| m.pane == pane) else {
+fn tap(app: &mut Tern, pane: u64, x: f32, y: f32) {
+	let Some(layer) = layer_of(app, pane) else {
+		return;
+	};
+	let Some(m) = app.ui.state_mut::<PaneMarks>(layer) else {
 		return;
 	};
 	let Some(k) = m.pressed.take() else {
 		return;
 	};
-	if m.at(ev.x, ev.y) != Some(k) {
+	if m.at(x, y) != Some(k) {
 		return;
 	}
 	let link = m.marks[k].link.clone();
@@ -1359,8 +1191,10 @@ pub(super) fn open_link(app: &mut Tern, pane: u64, link: &Link) {
 			let kind = kind(app, file).unwrap_or(Kind::File);
 			open_path(app, pane, file.clone(), (*line, *col), kind, false);
 		},
-		Link::Url { url, hyperlink: true } => app.open_hyperlink(pane, url, Modifiers::default()),
-		Link::Url { url, hyperlink: false } => app.open_url(pane, url, Modifiers::default()),
+		Link::Url { url, hyperlink: true } => {
+			super::open_hyperlink(app, pane, url, Modifiers::default())
+		},
+		Link::Url { url, hyperlink: false } => super::open_url(app, pane, url, Modifiers::default()),
 	}
 }
 
@@ -1373,7 +1207,7 @@ pub(super) fn kind(app: &Tern, file: &FileRef) -> Option<Kind> {
 /// pane `id` whose path (as written) or URL holds `text` (scenarios hold
 /// it).
 pub fn mark_point(app: &Tern, id: u64, text: &str) -> Option<Vec2> {
-	let m = app.links.marks.iter().find(|m| m.pane == id)?;
+	let m = app.ui.state::<PaneMarks>(layer_of(app, id)?)?;
 	m.segs.iter().find_map(|&(k, r)| {
 		let found = match &m.marks[k].link {
 			Link::Path { written, .. } => written.contains(text),
@@ -1383,14 +1217,27 @@ pub fn mark_point(app: &Tern, id: u64, text: &str) -> Option<Vec2> {
 	})
 }
 
+/// Whether the phone marks a link at viewport point (`x`, `y`) of the grid
+/// rooted at `grid`, as [`held`] finds it: read while a long press is
+/// dispatched, before the grid selects the word there.
+pub(super) fn marked_at(doc: &Document, grid: NodeId, x: f32, y: f32) -> bool {
+	doc.closest(grid, ".tn-pane")
+		.and_then(|pane| marks_layer(doc, pane))
+		.and_then(|layer| doc.state::<PaneMarks>(layer))
+		.is_some_and(|m| m.at(x, y).is_some())
+}
+
 /// The link the phone marks under viewport point (`x`, `y`) of pane `id`,
 /// and the viewport rect around its cells; the finger's press on it ends.
 pub fn held(app: &mut Tern, id: u64, x: f32, y: f32) -> Option<(Link, Rect)> {
-	let Tern { ui, links, .. } = app;
-	let m = links.marks.iter_mut().find(|m| m.pane == id)?;
-	m.press(ui, None);
-	let k = m.at(x, y)?;
-	Some((m.marks[k].link.clone(), m.rect(k)?))
+	let layer = layer_of(app, id)?;
+	let mut m = app.ui.take_state::<PaneMarks>(layer)?;
+	m.press(&mut app.ui, layer, None);
+	let hit = m
+		.at(x, y)
+		.and_then(|k| Some((m.marks[k].link.clone(), m.rect(k)?)));
+	app.ui.set_state(layer, m);
+	hit
 }
 
 #[cfg(test)]
@@ -1411,22 +1258,15 @@ mod tests {
 			.collect()
 	}
 
-	/// The marks the phone draws over `screen`'s rows, as [`fit_pane`]
+	/// The marks the phone draws over `screen`'s rows, as [`fit`]
 	/// reads them.
 	fn scanned(screen: &Screen) -> Vec<Mark> {
 		let mut out = Vec::new();
 		if !marked(screen) {
 			return out;
 		}
-		let key = ScanKey {
-			version: 0,
-			offset:  0,
-			history: 0,
-			cols:    screen.cols(),
-			rows:    screen.rows(),
-		};
 		let (mut line, mut written) = (Row::default(), String::new());
-		scan(&mut out, &mut line, &mut written, screen, key, hosts::LOCAL, None, Path::new("/"));
+		scan(&mut out, &mut line, &mut written, screen, hosts::LOCAL, None, Path::new("/"));
 		out
 	}
 

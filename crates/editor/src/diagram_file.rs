@@ -6,13 +6,13 @@
 //! [`stencil_diagram_view::DiagramView`] so diagrams follow the host's
 //! `--fig-*` theme tokens and retain crisp vector geometry.
 
-use std::{borrow::Cow, path::Path};
+use std::path::Path;
 
 use stencil_code::Document;
 use stencil_diagram::DiagramKind;
 use stencil_diagram_view::{DiagramFit, DiagramHandle, DiagramView};
 use stencil_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document as UiDocument, NodeId, ui};
 
 /// Native diagram view for `.mmd`, `.mermaid`, `.dot`, and `.gv` files.
 pub struct DiagramFileView {
@@ -25,13 +25,19 @@ pub struct DiagramFileView {
 	seen:   Option<(u64, String)>,
 }
 
+enum Content<'a> {
+	Empty,
+	Diagram { source: String, label: &'a str },
+	Error(&'a str),
+}
+
 impl DiagramFileView {
 	/// Mounts an empty diagram view into `parent`.
-	pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> Self {
-		let r = ui!(ui, parent =>
+	pub fn mount(ui: &mut UiDocument, parent: NodeId) -> Self {
+		let root = ui!(retain ui, parent =>
 			<div class="ed-diagram" tabindex="0" role="document" aria-label={stencil_i18n::tr!("data_diagram.document")}/>
 		);
-		Self { root: r.root, handle: None, seen: None }
+		Self { root, handle: None, seen: None }
 	}
 
 	/// `.ed-diagram`.
@@ -46,62 +52,63 @@ impl DiagramFileView {
 
 	/// Renders `doc` (named `name`), re-rendering automatically whenever
 	/// `doc.version` or `name` changes.
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, name: &str) {
+	pub fn show(&mut self, ui: &mut UiDocument, doc: &Document, name: &str) {
 		if !self.needs_update(doc, name) {
 			return;
 		}
 		self.seen = Some((doc.version, name.to_owned()));
 		let text = doc.text.text(0..doc.text.len());
 		let kind = DiagramKind::from_path(Path::new(name)).unwrap_or(DiagramKind::Mermaid);
-		let mermaid: Cow<'_, str> = match kind {
-			DiagramKind::Mermaid => Cow::Borrowed(&text),
+		let source = match kind {
+			DiagramKind::Mermaid => text.into_owned(),
 			DiagramKind::Dot => match stencil_diagram::dot_to_mermaid(&text) {
-				Ok(mmd) => Cow::Owned(mmd),
+				Ok(mmd) => mmd,
 				Err(error) => {
-					self.show_error(ui, &error);
+					tracing::debug!(%error, "cannot parse DOT diagram");
+					self.render(ui, Content::Error(&error));
 					return;
 				},
 			},
 		};
-		ui.remove_class(self.root, "failed");
-		if let Some(handle) = self.handle.as_mut() {
-			handle.set_source(ui, &mermaid);
-		} else {
-			ui.clear_children(self.root);
-			let label = Path::new(name)
-				.file_name()
-				.and_then(|n| n.to_str())
-				.unwrap_or(name)
-				.to_owned();
-			let handle = DiagramView::default()
-				.source(mermaid.into_owned())
-				.fit(DiagramFit::Contain)
-				.label(label)
-				.mount(ui, self.root);
-			self.handle = Some(handle);
-		}
+		let label = Path::new(name)
+			.file_name()
+			.and_then(|n| n.to_str())
+			.unwrap_or(name);
+		self.render(ui, Content::Diagram { source, label });
 	}
 
 	/// Releases the mounted diagram before the view is removed.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		self.handle = None;
+	pub fn release(&mut self, ui: &mut UiDocument) {
 		self.seen = None;
-		ui.clear_children(self.root);
+		self.render(ui, Content::Empty);
 	}
 
-	/// Shows a parse error card when Graphviz DOT translation fails.
-	fn show_error<A: 'static>(&mut self, ui: &mut Ui<A>, detail: &str) {
-		tracing::debug!(error = detail, "cannot parse DOT diagram");
-		self.handle = None;
-		ui.clear_children(self.root);
-		ui.add_class(self.root, "failed");
-		ui!(ui, self.root =>
-			<div class="ed-err" role="status">
-				<span class="ed-err-ic"><i:diagram/></span>
-				<div class="ed-err-t">{stencil_i18n::tr!("data_diagram.parse_failed")}</div>
-				<div class="ed-err-s">{detail.to_owned()}</div>
+	fn render(&mut self, ui: &mut UiDocument, content: Content<'_>) {
+		let failed = matches!(content, Content::Error(_));
+		let showing = matches!(content, Content::Diagram { .. });
+		let mut diagram = NodeId::default();
+		ui!(patch ui, self.root =>
+			<div class="ed-diagram" class:failed={failed} tabindex="0" role="document" aria-label={stencil_i18n::tr!("data_diagram.document")}>
+				match content {
+					Content::Empty => {},
+					Content::Diagram { source, label } => {
+						<DiagramView ref={&mut diagram} source={source} fit={DiagramFit::Contain} label={label}/>
+					},
+					Content::Error(detail) => {
+						<div class="ed-err" role="status">
+							<span class="ed-err-ic"><i:diagram/></span>
+							<div class="ed-err-t">{stencil_i18n::tr!("data_diagram.parse_failed")}</div>
+							<div class="ed-err-s">{detail}</div>
+						</div>
+					},
+				}
 			</div>
 		);
+		self.handle = if showing {
+			ui.component_state::<DiagramView>(diagram).copied()
+		} else {
+			None
+		};
 	}
 }
 
@@ -113,11 +120,9 @@ mod tests {
 
 	use super::*;
 
-	struct TestApp;
-
 	#[test]
 	fn diagram_file_view_renders_mermaid_and_dot_and_handles_errors() {
-		let mut ui = Ui::<TestApp>::new();
+		let mut ui = UiDocument::new();
 		let root = ui.root();
 		let mut view = DiagramFileView::mount(&mut ui, root);
 		assert!(ui.has_class(view.root(), "ed-diagram"));

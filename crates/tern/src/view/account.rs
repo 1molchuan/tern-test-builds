@@ -41,10 +41,18 @@ use serde_json::{Value, json};
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Button, Chip, Dialog, DialogHandle, DotState, Kbd, StatusDot, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, ui};
+use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, fixture::Fixture, menus, palette, picture::Source};
+#[cfg(desktop)]
+use super::services::Capability;
+use super::{
+	Tern,
+	fixture::Fixture,
+	menus, palette,
+	picture::Source,
+	reactive::{self, Change, Reaction},
+};
 #[cfg(desktop)]
 use crate::account::{self, Check, Flow, SignIn, Stored, Worker};
 
@@ -83,10 +91,10 @@ impl Phase {
 	}
 }
 
-/// What the card last rendered: the phase, who and where.
-type Shown = (Phase, Option<String>, Option<String>);
+const SIGNIN: Sheet =
+	sheet!("signin.css", "../../styles/signin.css", tokens = "styles/sheets.tokens");
 
-/// The account's state and the card's nodes.
+/// The account's state and the active sign-in flow.
 #[derive(Default)]
 pub struct View {
 	/// The open sign-in dialog.
@@ -111,8 +119,6 @@ pub struct View {
 	/// The current sign-in's id (older sign-ins' results are ignored).
 	#[cfg(desktop)]
 	flow:      u64,
-	/// What was rendered last.
-	shown:     Option<Shown>,
 	/// Cancels the sign-in being waited for.
 	#[cfg(desktop)]
 	cancel:    Option<Arc<AtomicBool>>,
@@ -177,61 +183,83 @@ pub fn profile() -> (String, String) {
 	(host, format!("{origin}/settings"))
 }
 
-/// Shows the card for the phase, rebuilding it when what it shows changed;
-/// takes focus when it appears and gives it back when it goes.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("signin_sync").entered();
-	let key = (app.account.phase.clone(), app.account.handle.clone(), app.account.url.clone());
-	if app.account.shown.as_ref() == Some(&key) {
-		return;
-	}
-	let was = app
-		.account
-		.shown
-		.as_ref()
-		.is_some_and(|(p, ..)| *p != Phase::Off);
-	app.account.shown = Some(key);
-	if app.account.phase == Phase::Off {
-		if let Some(dialog) = app.account.dialog.take() {
-			dialog.close(&mut app.ui);
-		}
-		return;
-	}
-	if !was {
-		palette::close(app);
-		menus::close(app);
-	}
-	let phase = app.account.phase.clone();
-	let handle = app.account.handle.clone();
-	let issuer = issuer(app);
-	if let Some(dialog) = app.account.dialog.filter(|dialog| dialog.is_open(&app.ui)) {
-		app.ui
-			.toggle_class(dialog.card, "tn-signin-waiting", phase == Phase::Waiting);
-		build(&mut app.ui, dialog.body, phase, handle, issuer);
-		dialog.focus_first(&mut app.ui);
-		return;
-	}
-	let waiting = phase == Phase::Waiting;
-	let scope = app.ui.body();
-	let dialog = Dialog::new(stencil_i18n::tr!("core.account_view.stencil_account"))
-		.no_cancel()
-		.on_close(|app: &mut Tern| {
-			app.account.dialog = None;
-			if app.account.phase == Phase::Waiting {
-				cancel(app);
-			} else {
-				dismiss(app);
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	reactive::install::<View>(&mut app.ui, owner, ());
+	#[cfg(desktop)]
+	app.subscribe(owner, &[Capability::Account], poll);
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+	SignIn,
+	Switch,
+	Waitlist,
+	Cancel,
+	Reopen,
+}
+
+impl Reaction for View {
+	type Props = ();
+
+	const PHASE: reactive::Phase = reactive::Phase::Effects;
+
+	fn react(app: &mut Tern, _: NodeId, (): &(), _: Change) {
+		let _span = tracing::trace_span!("signin_sync").entered();
+		if !is_shown(app) {
+			if let Some(dialog) = app.account.dialog.take() {
+				dialog.close(&mut app.ui);
 			}
-		})
-		.body(move |ui, body| {
-			build(ui, body, phase, handle, issuer);
-		})
-		.open(&mut app.ui, scope);
-	app.ui.add_class(dialog.layer, "tn-signin-layer");
-	app.ui.add_class(dialog.card, "tn-signin-card");
-	app.ui
-		.toggle_class(dialog.card, "tn-signin-waiting", waiting);
-	app.account.dialog = Some(dialog);
+			return;
+		}
+		let current = app.account.dialog.filter(|dialog| dialog.is_open(&app.ui));
+		let dialog = current.unwrap_or_else(|| {
+			palette::close(app);
+			menus::close(app);
+			let scope = app.ui.body();
+			let dialog = Dialog::new(stencil_i18n::tr!("core.account_view.stencil_account"))
+				.no_cancel()
+				.on_close(|doc| {
+					crate::view::defer(doc, |app| {
+						app.account.dialog = None;
+						if app.account.phase == Phase::Waiting {
+							cancel(app);
+						} else {
+							dismiss(app);
+						}
+					});
+				})
+				.open(&mut app.ui, scope);
+			app.ui
+				.attach_component_sheets(dialog.layer, stencil_kit::DIALOG_HOST, &[SIGNIN]);
+			app.ui.add_class(dialog.layer, "tn-signin-layer");
+			app.ui.add_class(dialog.card, "tn-signin-card");
+			app.ui.on_action::<Action>(dialog.body, |doc, &action| {
+				crate::view::defer(doc, move |app| match action {
+					Action::SignIn => sign_in(app, false),
+					Action::Switch => sign_in(app, true),
+					Action::Waitlist => {
+						app.system.open_url(waitlist_url());
+					},
+					Action::Cancel => cancel(app),
+					Action::Reopen => reopen(app),
+				});
+				true
+			});
+			app.account.dialog = Some(dialog);
+			dialog
+		});
+		let issuer = issuer(app);
+		let ui = &mut app.ui;
+		let focus = ui.focused();
+		ui.toggle_class(dialog.card, "tn-signin-waiting", app.account.phase == Phase::Waiting);
+		build(ui, dialog.body, &app.account.phase, app.account.handle.as_deref(), &issuer);
+		// Changing phase can retire the focused action. A background render must
+		// not move focus off the secondary action the user tabbed to.
+		if current.is_none() || focus.is_none_or(|node| !ui.contains(node)) {
+			dialog.focus_first(ui);
+		}
+	}
 }
 
 /// The issuer host the sign-in goes through (`auth.stencil.so`).
@@ -265,160 +293,114 @@ fn waitlist_url() -> String {
 	}
 }
 
-/// Fills the dialog body for the current phase.
-fn build(
-	ui: &mut stencil_ui::Ui<Tern>,
-	card: NodeId,
-	phase: Phase,
-	handle: Option<String>,
-	issuer: String,
-) {
-	ui.clear_children(card);
-	let head = |ui: &mut stencil_ui::Ui<Tern>, tone: &str, icon: Icon, pill: &str| {
-		let r = ui!(ui, card =>
+/// Patches the card in place, keeping the actions of each phase together.
+fn build(ui: &mut Document, body: NodeId, phase: &Phase, handle: Option<&str>, issuer: &str) {
+	use stencil_i18n::tr;
+
+	let (tone, icon, pill, title) = match phase {
+		Phase::Off => return,
+		Phase::Welcome => (
+			"brand",
+			Icon::Tern,
+			tr!("core.account_view.welcome"),
+			tr!("core.account_view.sign_in_to_stencil"),
+		),
+		Phase::Waiting => (
+			"brand live",
+			Icon::Tern,
+			tr!("core.account_view.signing_in"),
+			tr!("core.account_view.finish_signing_in_in_your_browser"),
+		),
+		Phase::Waitlisted => (
+			"wait",
+			Icon::Clock,
+			tr!("core.account_view.on_the_waitlist"),
+			tr!("core.account_view.you_re_on_the_waitlist"),
+		),
+		Phase::Failed(_) => (
+			"bad",
+			Icon::Warn,
+			tr!("core.account_view.not_signed_in"),
+			tr!("core.account_view.couldn_t_sign_in"),
+		),
+	};
+	ui!(patch ui, body =>
+		<div class="mdl-body">
 			<div class="tn-signin-head">
-				<span ref=mark class="tn-signin-mark" aria-hidden="true"/>
-				<span ref=pill/>
+				<span class={format!("tn-signin-mark {tone}")} aria-hidden="true"><Icon props={icon}/></span>
+				<Chip props={Chip::default().class("tn-signin-pill").label(pill)}/>
 			</div>
-		);
-		let chip = Chip::<Tern>::default()
-			.class("tn-signin-pill")
-			.label(pill)
-			.mount(ui, r.root);
-		ui.insert_before(r.root, chip.root, Some(r.pill));
-		ui.remove(r.pill);
-		for tone in tone.split(' ') {
-			ui.add_class(r.mark, tone);
-		}
-		Component::<Tern>::mount(icon, ui, r.mark);
-	};
-	let body = |ui: &mut stencil_ui::Ui<Tern>, title: &str, lead: String| {
-		ui!(ui, card =>
-			<h1 id="signin-title" class="tn-signin-t">{title.to_owned()}</h1>
-		);
-		ui!(ui, card => <p class="tn-signin-s">{lead}</p>);
-	};
-	let by = |ui: &mut stencil_ui::Ui<Tern>| {
-		ui!(ui, card =>
-			<div class="tn-signin-by">
-				{stencil_i18n::tr!("core.account_view.stencil_account")}<span class="sep" aria-hidden="true">"·"</span><span class="host">{issuer.clone()}</span>
-			</div>
-		);
-	};
-	match phase {
-		Phase::Off => {},
-		Phase::Welcome => {
-			head(ui, "brand", Icon::Tern, &stencil_i18n::tr!("core.account_view.welcome"));
-			body(
-				ui,
-				&stencil_i18n::tr!("core.account_view.sign_in_to_stencil"),
-				stencil_i18n::tr!("core.account_view.tern_works_without_an_account_signed_in_it_keeps")
-					.into_owned(),
-			);
-			ui!(ui, card =>
-				<div class="tn-signin-acts">
-					<Button accent icon={Some(Icon::LogIn)} label={stencil_i18n::tr!("core.account_view.sign_in_with_stencil")}
-						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
-				</div>
-			);
-			by(ui);
-		},
-		Phase::Waiting => {
-			head(ui, "brand live", Icon::Tern, &stencil_i18n::tr!("core.account_view.signing_in"));
-			body(
-				ui,
-				&stencil_i18n::tr!("core.account_view.finish_signing_in_in_your_browser"),
-				stencil_i18n::tr!(
-					"core.account_view.tern_opened_issuer_in_your_browser_approve_tern_there",
-					issuer = issuer.as_str()
-				),
-			);
-			ui!(ui, card =>
-				<div class="tn-signin-wait" role="status">
-					<StatusDot state={DotState::Live}/>{stencil_i18n::tr!("core.account_view.waiting_for_your_browser")}
-				</div>
-			);
-			ui!(ui, card =>
-				<div class="tn-signin-acts">
-					<button class="btn" on:click={|app: &mut Tern, _| cancel(app)}>{stencil_i18n::tr!("core.account_view.cancel")}<Kbd key="esc"/></button>
-				</div>
-			);
-			ui!(ui, card =>
-				<div class="tn-signin-alt">
-					{stencil_i18n::tr!("core.account_view.browser_didn_t_open")}
-					<button class="tn-signin-link" title={stencil_i18n::tr!("core.account_view.open_the_sign_in_page_again")} on:click={|app: &mut Tern, _| reopen(app)}>
-						{stencil_i18n::tr!("core.account_view.open_the_page_again")}<i:open/>
-					</button>
-				</div>
-			);
-			by(ui);
-		},
-		Phase::Waitlisted => {
-			head(ui, "wait", Icon::Clock, &stencil_i18n::tr!("core.account_view.on_the_waitlist"));
-			ui!(ui, card => <h1 id="signin-title" class="tn-signin-t">{stencil_i18n::tr!("core.account_view.you_re_on_the_waitlist")}</h1>);
-			let lead = ui!(ui, card => <p class="tn-signin-s"/>).root;
-			match handle {
-				Some(h) => {
-					ui!(ui, lead => <span class="who">{h}</span>);
-					ui.append_text(
-						lead,
-						&stencil_i18n::tr!("core.account_view.doesn_t_have_beta_access_yet"),
-					);
+			<h1 id="signin-title" class="tn-signin-t">{title}</h1>
+			<p class="tn-signin-s">
+				match phase {
+					Phase::Welcome => {
+						{tr!("core.account_view.tern_works_without_an_account_signed_in_it_keeps")}
+					},
+					Phase::Waiting => {
+						{tr!("core.account_view.tern_opened_issuer_in_your_browser_approve_tern_there", issuer = issuer)}
+					},
+					Phase::Waitlisted => {
+						if let Some(who) = handle {
+							<span class="who">{who}</span>{tr!("core.account_view.doesn_t_have_beta_access_yet")}
+						} else {
+							{tr!("core.account_view.this_stencil_account_doesn_t_have_beta_access_yet")}
+						}
+						{tr!("core.account_view.tern_works_without_it_but_updates_and_stencil_cloud")}
+					},
+					Phase::Failed(_) => {
+						{tr!("core.account_view.tern_couldn_t_finish_signing_you_in_to_stencil")}
+					},
+					Phase::Off => {},
+				}
+			</p>
+			match phase {
+				Phase::Welcome => {
+					<div class="tn-signin-acts">
+						<Button accent icon={Some(Icon::LogIn)} label={tr!("core.account_view.sign_in_with_stencil")}
+							on:click={Action::SignIn}/>
+					</div>
 				},
-				None => {
-					ui.append_text(
-						lead,
-						&stencil_i18n::tr!(
-							"core.account_view.this_stencil_account_doesn_t_have_beta_access_yet"
-						),
-					);
+				Phase::Waiting => {
+					<div class="tn-signin-wait" role="status">
+						<StatusDot props={StatusDot::new(DotState::Live)}/>
+						{tr!("core.account_view.waiting_for_your_browser")}
+					</div>
+					<div class="tn-signin-acts">
+						<button class="btn" on:click={Action::Cancel}>{tr!("core.account_view.cancel")}<Kbd key="esc"/></button>
+					</div>
+					<div class="tn-signin-alt">
+						{tr!("core.account_view.browser_didn_t_open")}
+						<button class="tn-signin-link" title={tr!("core.account_view.open_the_sign_in_page_again")}
+							on:click={Action::Reopen}>{tr!("core.account_view.open_the_page_again")}<i:open/></button>
+					</div>
 				},
+				Phase::Waitlisted => {
+					<div class="tn-signin-acts">
+						<Button accent icon={Some(Icon::Open)} label={tr!("core.account_view.join_the_waitlist")}
+							on:click={Action::Waitlist}/>
+						<Button icon={Some(Icon::Repeat)} label={tr!("core.account_view.check_again")}
+							on:click={Action::SignIn}/>
+					</div>
+					<div class="tn-signin-alt">
+						{tr!("core.account_view.access_on_another_account")}
+						<button class="tn-signin-link" title={tr!("core.account_view.sign_in_with_another_stencil_account")}
+							on:click={Action::Switch}>{tr!("core.account_view.use_another_account")}</button>
+					</div>
+				},
+				Phase::Failed(message) => {
+					<div class="tn-signin-err">{message.as_str()}</div>
+					<div class="tn-signin-acts">
+						<Button accent icon={Some(Icon::LogIn)} label={tr!("core.account_view.try_again")}
+							on:click={Action::SignIn}/>
+					</div>
+				},
+				Phase::Off => {},
 			}
-			ui.append_text(
-				lead,
-				&stencil_i18n::tr!(
-					"core.account_view.tern_works_without_it_but_updates_and_stencil_cloud"
-				),
-			);
-			ui!(ui, card =>
-				<div class="tn-signin-acts">
-					<Button accent icon={Some(Icon::Open)} label={stencil_i18n::tr!("core.account_view.join_the_waitlist")}
-						on:click={|app: &mut Tern, _| {
-							let url = waitlist_url();
-							app.system.open_url(url);
-						}}/>
-					<Button icon={Some(Icon::Repeat)} label={stencil_i18n::tr!("core.account_view.check_again")}
-						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
-				</div>
-			);
-			ui!(ui, card =>
-				<div class="tn-signin-alt">
-					{stencil_i18n::tr!("core.account_view.access_on_another_account")}
-					<button class="tn-signin-link" title={stencil_i18n::tr!("core.account_view.sign_in_with_another_stencil_account")} on:click={|app: &mut Tern, _| sign_in(app, true)}>
-						{stencil_i18n::tr!("core.account_view.use_another_account")}
-					</button>
-				</div>
-			);
-			by(ui);
-		},
-		Phase::Failed(message) => {
-			head(ui, "bad", Icon::Warn, &stencil_i18n::tr!("core.account_view.not_signed_in"));
-			body(
-				ui,
-				&stencil_i18n::tr!("core.account_view.couldn_t_sign_in"),
-				stencil_i18n::tr!("core.account_view.tern_couldn_t_finish_signing_you_in_to_stencil")
-					.into_owned(),
-			);
-			ui!(ui, card => <div class="tn-signin-err">{message}</div>);
-			ui!(ui, card =>
-				<div class="tn-signin-acts">
-					<Button accent icon={Some(Icon::LogIn)} label={stencil_i18n::tr!("core.account_view.try_again")}
-						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
-				</div>
-			);
-			by(ui);
-		},
-	}
+			<div class="tn-signin-by">
+				{tr!("core.account_view.stencil_account")}<span class="sep" aria-hidden="true">"·"</span><span class="host">{issuer}</span>
+			</div>
+		</div>
+	);
 }
 
 /// Starts a sign-in: listens on the loopback, opens the authorize page in

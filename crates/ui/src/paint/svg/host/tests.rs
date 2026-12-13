@@ -221,7 +221,7 @@ fn svg_client_rect_projects_the_local_box_without_enlarging_hits() {
 	doc.set_style(ellipse, "transform-origin:0 0;transform:skewX(45deg)");
 	doc.update(0.0);
 
-	let rect = doc.rect(ellipse);
+	let rect = doc.rect(ellipse).raw();
 	assert!((rect.x - 25.0).abs() < 0.001 && (rect.w - 30.0).abs() < 0.001, "{rect:?}");
 	assert_eq!((rect.y, rect.h), (15.0, 10.0));
 	assert_eq!(doc.hit_test(40.0, 20.0), Some(ellipse));
@@ -256,8 +256,8 @@ fn anonymous_use_instances_measure_their_inherited_strokes_separately() {
 	});
 	doc.update(0.0);
 
-	assert_eq!(doc.rect(thin), Rect::new(22.0, 10.0, 20.0, 10.0));
-	assert_eq!(doc.rect(thick), Rect::new(90.0, 10.0, 20.0, 10.0));
+	assert_eq!(doc.rect(thin).raw(), Rect::new(22.0, 10.0, 20.0, 10.0));
+	assert_eq!(doc.rect(thick).raw(), Rect::new(90.0, 10.0, 20.0, 10.0));
 	assert_eq!(doc.hit_test(24.0, 15.0), Some(thin));
 	assert_eq!(doc.hit_test(106.0, 15.0), Some(thick));
 	assert_ne!(doc.hit_test(84.0, 15.0), Some(thick));
@@ -278,7 +278,7 @@ fn svg_transform_box_changes_positions_for_hits_and_bounds() {
 		"transform-box:fill-box;transform-origin:0 0;transform:scale(2) translateX(50%)",
 	);
 	doc.update(0.0);
-	assert_eq!(doc.rect(node), Rect::new(40.0, 10.0, 40.0, 20.0));
+	assert_eq!(doc.rect(node).raw(), Rect::new(40.0, 10.0, 40.0, 20.0));
 	assert_eq!(doc.hit_test(41.0, 11.0), Some(node));
 
 	doc.set_style(
@@ -287,7 +287,7 @@ fn svg_transform_box_changes_positions_for_hits_and_bounds() {
 		 0;transform:scale(2) translateX(50%)",
 	);
 	doc.update(1.0);
-	assert_eq!(doc.rect(node), Rect::new(46.0, 12.0, 40.0, 20.0));
+	assert_eq!(doc.rect(node).raw(), Rect::new(46.0, 12.0, 40.0, 20.0));
 	assert_ne!(doc.hit_test(41.0, 11.0), Some(node));
 	assert_eq!(doc.hit_test(49.0, 15.0), Some(node));
 }

@@ -17,23 +17,26 @@
 //! modes (the SVG preview beside its source included), Tern's git compare
 //! (two viewers on one [`Link`], the old and new side), and Tern's host for
 //! the Tern Surface Protocol's `media` nodes. Hosts tick their viewers with
-//! [`tick`], which moves linked pictures as one ([`super::link`]); the
-//! views' event handlers reach their viewer through
-//! [`EditorHost::media`] (and [`EditorHost::image`]) by the id it was made
-//! with.
+//! [`tick`] or [`tick_handles`], which moves linked pictures as one
+//! ([`super::link`]); views store their own state on their DOM nodes and
+//! emit [`EditorAction`](crate::EditorAction).
 
 use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
 };
 
-use stencil_code::Kind;
-use stencil_icons::{AnyIcon, Icon};
+use stencil_code::{Feel, Kind};
+use stencil_icons::{AnyIcon, Icon, IconHandle};
+use stencil_kit::decorative_icon;
 use stencil_thread::Wake;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{ExternalView, ImageFacts, ImageView, Link, ModelFacts, ModelView, link};
-use crate::{AudioView, EditorHost, VideoView};
+use super::{
+	ExternalHandle, ImageFacts, ImageHandle, ImageView, Link, ModelFacts, ModelHandle, ModelView,
+	link,
+};
+use crate::{AudioHandle, AudioView, EditorAction, VideoHandle, VideoView, host::with_state};
 
 /// What a [`MediaView`] shows.
 #[derive(Clone, Copy, Debug)]
@@ -141,28 +144,23 @@ struct Card {
 
 impl Card {
 	/// Mounts an empty card into `parent`.
-	fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> Self {
-		let r = ui!(ui, parent =>
+	fn mount(doc: &mut Document, parent: NodeId) -> Self {
+		let (mut body, mut icon, mut title, mut detail) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
 			<div class="ed-mcard">
-				<div ref=body class="ed-meta" role="status">
-					<span ref=icon class="ed-meta-ic"/>
-					<div ref=title class="ed-meta-t"/>
-					<div ref=detail class="ed-meta-note"/>
+				<div ref={&mut body} class="ed-meta" role="status">
+					<span ref={&mut icon} class="ed-meta-ic"/>
+					<div ref={&mut title} class="ed-meta-t"/>
+					<div ref={&mut detail} class="ed-meta-note"/>
 				</div>
 			</div>
 		);
-		Self {
-			root:   r.root,
-			body:   r.body,
-			icon:   r.icon,
-			title:  r.title,
-			detail: r.detail,
-			shown:  None,
-		}
+		Self { root, body, icon, title, detail, shown: None }
 	}
 
 	/// Shows `icon`, `title` and `detail` unless they show already.
-	fn set<A: 'static>(&mut self, ui: &mut Ui<A>, icon: AnyIcon, title: &str, detail: &str) {
+	fn set(&mut self, doc: &mut Document, icon: AnyIcon, title: &str, detail: &str) {
 		if self
 			.shown
 			.as_ref()
@@ -170,11 +168,15 @@ impl Card {
 		{
 			return;
 		}
-		ui.clear_children(self.icon);
-		Component::<A>::mount(icon, ui, self.icon);
-		ui.set_text(self.title, title);
-		ui.set_text(self.detail, detail);
-		ui.set_attr(
+		doc.reconcile_children(
+			self.icon,
+			[(self.icon, (), icon)],
+			|doc, parent, (), icon| decorative_icon(doc, *icon, parent),
+			|doc, node, (), icon| IconHandle { root: node }.show(doc, *icon),
+		);
+		doc.set_text(self.title, title);
+		doc.set_text(self.detail, detail);
+		doc.set_attr(
 			self.body,
 			"aria-label",
 			stencil_i18n::tr!("media_preview.card_aria", title = title, detail = detail),
@@ -183,24 +185,78 @@ impl Card {
 	}
 }
 
+/// Handle to a [`MediaView`] stored on its container node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MediaHandle {
+	pub(crate) root: NodeId,
+}
+
+impl MediaHandle {
+	/// Mounts an empty [`MediaView`] on `parent` with toolbar controls in
+	/// `tools`.
+	pub fn mount(doc: &mut Document, parent: NodeId, tools: NodeId) -> Self {
+		Self::mount_view(doc, MediaView::new(parent, tools))
+	}
+
+	/// Stores `view` as state on its container node (`parent`) and returns its
+	/// handle.
+	pub fn mount_view(doc: &mut Document, view: MediaView) -> Self {
+		let root = view.parent;
+		doc.set_state(root, view);
+		Self { root }
+	}
+
+	/// Wraps an already-mounted media container node.
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The container node (`parent`) passed to [`MediaView::new`].
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Borrows the mounted [`MediaView`].
+	#[must_use]
+	pub fn get(self, doc: &Document) -> Option<&MediaView> {
+		doc.state(self.root)
+	}
+
+	/// Borrows the mounted [`MediaView`] mutably alongside `doc`.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut MediaView) -> R,
+	) -> Option<R> {
+		with_state::<MediaView, R>(doc, self.root, f)
+	}
+
+	/// Unmounts the viewer's child views and cards (preserving `root`).
+	pub fn unmount(self, doc: &mut Document) {
+		if let Some(view) = doc.take_state::<MediaView>(self.root) {
+			view.unmount(doc);
+		}
+	}
+}
+
 /// The common media viewer (see the module docs).
 pub struct MediaView {
-	/// The host's id for the views (their handlers ask the host with it).
-	id:            u64,
 	/// Where the views mount.
 	parent:        NodeId,
 	/// Where their controls mount (zoom menu, `ⓘ`).
 	tools:         NodeId,
 	/// The image view, mounted on first need.
-	image:         Option<ImageView>,
+	image:         Option<ImageHandle>,
 	/// The model view, mounted on first need.
-	model:         Option<ModelView>,
+	model:         Option<ModelHandle>,
 	/// The external view, mounted on first need.
-	external:      Option<ExternalView>,
+	external:      Option<ExternalHandle>,
 	/// The audio player, mounted on first need.
-	audio:         Option<AudioView>,
+	audio:         Option<AudioHandle>,
 	/// The video player, mounted on first need.
-	video:         Option<VideoView>,
+	video:         Option<VideoHandle>,
 	/// The players play into a silent deterministic sink (a host's ephemeral
 	/// session: headless shots).
 	headless:      bool,
@@ -232,12 +288,10 @@ pub struct MediaView {
 }
 
 impl MediaView {
-	/// An empty viewer for host id `id` ([`EditorHost::media`] and
-	/// [`EditorHost::image`] are asked with it): views mount into `parent`
-	/// on first need, their controls (zoom menu, `ⓘ`) into `tools`.
-	pub const fn new(parent: NodeId, tools: NodeId, id: u64) -> Self {
+	/// An empty viewer: views mount into `parent` on first need, their
+	/// controls (zoom menu, `ⓘ`) into `tools`.
+	pub const fn new(parent: NodeId, tools: NodeId) -> Self {
 		Self {
-			id,
 			parent,
 			tools,
 			image: None,
@@ -281,23 +335,23 @@ impl MediaView {
 	/// Whether a finger drives the views (a phone): the image's and the
 	/// model's phone parts in the tools slot ([`ImageView::set_touch`],
 	/// [`ModelView::set_touch`]), now and as they mount.
-	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, doc: &mut Document, on: bool) {
 		if self.touch == on {
 			return;
 		}
 		self.touch = on;
-		let id = self.id;
-		if let Some(image) = self.image.as_mut() {
-			image.set_touch(ui, on, id);
+		if let Some(image) = self.image {
+			image.with(doc, |doc, img| img.set_touch(doc, on));
 		}
-		if let Some(model) = self.model.as_mut() {
-			model.set_touch(ui, on);
+		if let Some(model) = self.model {
+			model.with(doc, |doc, mdl| mdl.set_touch(doc, on));
 		}
 	}
 
 	/// The file view shows its own metadata card for an external file the
 	/// platform cannot show here, so the viewer shows none.
-	pub(crate) const fn without_external_card(mut self) -> Self {
+	#[must_use]
+	pub const fn without_external_card(mut self) -> Self {
 		self.external_card = false;
 		self
 	}
@@ -306,26 +360,21 @@ impl MediaView {
 	/// labels; models resolve their sibling files against it); cheap when it
 	/// is what shows already ([`Arc::ptr_eq`] on bytes, the same path, the
 	/// same card text). Hides the other views (they keep their state).
-	pub fn show<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		media: Media<'_>,
-		name: &str,
-		waker: &Wake,
-	) {
+	pub fn show(&mut self, doc: &mut Document, media: Media<'_>, name: &str, waker: &Wake) {
 		match media {
 			Media::Picture(bytes) => {
-				self.reveal(ui, Shown::Picture);
+				self.reveal(doc, Shown::Picture);
 				if self.picture.as_ref().is_some_and(|s| Arc::ptr_eq(s, bytes)) {
 					return;
 				}
 				self.picture = Some(Arc::clone(bytes));
+				let bytes = Arc::clone(bytes);
 				self
-					.ensure_image(ui)
-					.load(ui, Arc::clone(bytes), name, waker);
+					.ensure_image(doc)
+					.with(doc, |doc, img| img.load(doc, bytes, name, waker));
 			},
 			Media::Model(bytes) => {
-				self.reveal(ui, Shown::Model);
+				self.reveal(doc, Shown::Model);
 				if self
 					.model_bytes
 					.as_ref()
@@ -334,34 +383,37 @@ impl MediaView {
 					return;
 				}
 				self.model_bytes = Some(Arc::clone(bytes));
+				let bytes = Arc::clone(bytes);
 				self
-					.ensure_model(ui)
-					.load(ui, Arc::clone(bytes), name, waker);
+					.ensure_model(doc)
+					.with(doc, |doc, mdl| mdl.load(doc, bytes, name, waker));
 			},
 			Media::External(path) => {
-				self.reveal(ui, Shown::External);
+				self.reveal(doc, Shown::External);
 				if self.external.is_some() && self.path.as_deref() == Some(path) {
 					return;
 				}
 				self.path = Some(path.to_owned());
 				name.clone_into(&mut self.name);
-				self.ensure_external(ui).show(
-					ui,
-					Some(path),
-					name,
-					&stencil_i18n::tr!("media_preview.not_local"),
-				);
-				self.sync_external(ui);
+				let fallback = stencil_i18n::tr!("media_preview.not_local");
+				self
+					.ensure_external(doc)
+					.with(doc, |doc, ext| ext.show(doc, Some(path), name, &fallback));
+				self.sync_external(doc);
 			},
 			Media::Audio(path) => {
-				self.reveal(ui, Shown::Audio);
+				self.reveal(doc, Shown::Audio);
 				name.clone_into(&mut self.name);
-				self.ensure_audio(ui, waker).show_path(ui, path, name);
+				self
+					.ensure_audio(doc, waker)
+					.with(doc, |doc, audio| audio.show_path(doc, path, name));
 			},
 			Media::Video(path) => {
-				self.reveal(ui, Shown::Video);
+				self.reveal(doc, Shown::Video);
 				name.clone_into(&mut self.name);
-				self.ensure_video(ui, waker).show_path(ui, path);
+				self
+					.ensure_video(doc, waker)
+					.with(doc, |doc, video| video.show_path(doc, path));
 			},
 			Media::NoPreview(kind) => {
 				let (icon, detail) = match kind {
@@ -378,26 +430,20 @@ impl MediaView {
 					Kind::Audio | Kind::Video => (kind.icon().any(), kind.label()),
 					_ => (kind.icon().any(), stencil_i18n::tr!("media_preview.unsupported")),
 				};
-				self.show_card(ui, icon, &stencil_i18n::tr!("media_preview.title"), &detail);
+				self.show_card(doc, icon, &stencil_i18n::tr!("media_preview.title"), &detail);
 			},
-			Media::Card { icon, title, detail } => self.show_card(ui, icon, title, detail),
+			Media::Card { icon, title, detail } => self.show_card(doc, icon, title, detail),
 		}
 	}
 
 	/// Mounts or updates the metadata card and clears the previous source.
-	fn show_card<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		icon: AnyIcon,
-		title: &str,
-		detail: &str,
-	) {
+	fn show_card(&mut self, doc: &mut Document, icon: AnyIcon, title: &str, detail: &str) {
 		let parent = self.parent;
 		self
 			.card
-			.get_or_insert_with(|| Card::mount(ui, parent))
-			.set(ui, icon, title, detail);
-		self.reveal(ui, Shown::Card);
+			.get_or_insert_with(|| Card::mount(doc, parent))
+			.set(doc, icon, title, detail);
+		self.reveal(doc, Shown::Card);
 		// A card stands in for whatever showed: showing that again
 		// loads it again.
 		self.picture = None;
@@ -407,54 +453,62 @@ impl MediaView {
 
 	/// Hides everything (the host shows something else in `parent`, e.g.
 	/// the file view's text modes).
-	pub fn hide<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		self.reveal(ui, Shown::None);
+	pub fn hide(&mut self, doc: &mut Document) {
+		self.reveal(doc, Shown::None);
 	}
 
 	/// Shows view `shown`, hiding the others (they keep their state); views
 	/// not mounted yet take their visibility as they mount.
-	pub(crate) fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, shown: Shown) {
+	pub(crate) fn reveal(&mut self, doc: &mut Document, shown: Shown) {
 		if self.shown != shown {
 			// A hidden player falls silent.
 			if self.shown == Shown::Audio
-				&& let Some(audio) = &self.audio
+				&& let Some(audio) = self.audio
 			{
-				audio.pause();
+				audio.with(doc, |_, v| v.pause());
 			}
 			if self.shown == Shown::Video
-				&& let Some(video) = &self.video
+				&& let Some(video) = self.video
 			{
-				video.pause();
+				video.with(doc, |_, v| v.pause());
 			}
 			self.shown = shown;
 			self.facts_changed = true;
 		}
-		self.apply(ui);
+		self.apply(doc);
 	}
 
 	/// Toggles every mounted view's `ed-off` by what shows.
-	fn apply<A: 'static>(&self, ui: &mut Ui<A>) {
-		if let Some(image) = &self.image {
-			off(ui, [image.root(), image.tools()], self.shown != Shown::Picture);
+	fn apply(&self, doc: &mut Document) {
+		if let Some((root, tools)) = self
+			.image
+			.and_then(|h| h.get(doc))
+			.map(|v| (v.root(), v.tools()))
+		{
+			off(doc, [root, tools], self.shown != Shown::Picture);
 		}
-		if let Some(model) = &self.model {
-			off(ui, [model.root(), model.tools()], self.shown != Shown::Model);
+		if let Some((root, tools)) = self
+			.model
+			.and_then(|h| h.get(doc))
+			.map(|v| (v.root(), v.tools()))
+		{
+			off(doc, [root, tools], self.shown != Shown::Model);
 		}
 		let unavailable = self
 			.external
-			.as_ref()
+			.and_then(|h| h.get(doc))
 			.is_some_and(|e| e.unavailable().is_some());
-		if let Some(external) = &self.external {
-			ui.toggle_class(external.root(), "ed-off", self.shown != Shown::External || unavailable);
+		if let Some(external) = self.external {
+			doc.toggle_class(external.root(), "ed-off", self.shown != Shown::External || unavailable);
 		}
-		if let Some(audio) = &self.audio {
-			ui.toggle_class(audio.root(), "ed-off", self.shown != Shown::Audio);
+		if let Some(audio) = self.audio {
+			doc.toggle_class(audio.root(), "ed-off", self.shown != Shown::Audio);
 		}
-		if let Some(video) = &self.video {
-			ui.toggle_class(video.root(), "ed-off", self.shown != Shown::Video);
+		if let Some(video) = self.video {
+			doc.toggle_class(video.root(), "ed-off", self.shown != Shown::Video);
 		}
 		if let Some(card) = &self.card {
-			ui.toggle_class(card.root, "ed-off", !self.card_shown(unavailable));
+			doc.toggle_class(card.root, "ed-off", !self.card_shown(unavailable));
 		}
 	}
 
@@ -466,22 +520,17 @@ impl MediaView {
 
 	/// Joins `link` (pan/zoom compare; `None`: on its own again); applies to
 	/// the picture now and when it mounts later.
-	pub fn link(&mut self, link: Option<&Link>) {
+	pub fn link(&mut self, doc: &mut Document, link: Option<&Link>) {
 		self.link = link.cloned();
-		if let Some(image) = self.image.as_mut() {
-			image.link(link);
+		if let Some(image) = self.image {
+			image.with(doc, |_, img| img.link(link));
 		}
 	}
 
-	/// The image view, when mounted.
-	pub const fn image(&self) -> Option<&ImageView> {
-		self.image.as_ref()
-	}
-
-	/// The image view, when mounted (hosts: [`EditorHost::image`], the SVG
-	/// source preview, menus).
-	pub const fn image_mut(&mut self) -> Option<&mut ImageView> {
-		self.image.as_mut()
+	/// Handle to the mounted image view, if mounted.
+	#[must_use]
+	pub const fn image(&self) -> Option<ImageHandle> {
+		self.image
 	}
 
 	/// The bytes of the picture showing (Tern's surface media open them in
@@ -495,147 +544,147 @@ impl MediaView {
 	}
 
 	/// Mounts the image view (on the viewer's link) unless it is there.
-	pub fn ensure_image<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ImageView {
-		let (parent, tools, id, readout) = (self.parent, self.tools, self.id, self.readout);
-		let fresh = self.image.is_none();
-		let link = self.link.as_ref();
-		let image = self.image.get_or_insert_with(|| {
-			let mut view = ImageView::mount(ui, parent, tools, id);
-			view.link(link);
-			view.set_readout(readout);
-			view
-		});
-		if fresh {
-			off(ui, [image.root(), image.tools()], self.shown != Shown::Picture);
-			if self.touch {
-				image.set_touch(ui, true, id);
-			}
+	pub fn ensure_image(&mut self, doc: &mut Document) -> ImageHandle {
+		if let Some(handle) = self.image {
+			return handle;
 		}
-		image
+		let handle = ImageView::mount(doc, self.parent, self.tools);
+		let link = self.link.clone();
+		let readout = self.readout;
+		let touch = self.touch;
+		let hidden = self.shown != Shown::Picture;
+		let tools = handle
+			.with(doc, |doc, img| {
+				img.link(link.as_ref());
+				img.set_readout(readout);
+				if touch {
+					img.set_touch(doc, true);
+				}
+				img.tools()
+			})
+			.expect("mounted image view");
+		off(doc, [handle.root(), tools], hidden);
+		self.image = Some(handle);
+		handle
 	}
 
-	/// The model view, when mounted.
-	pub const fn model(&self) -> Option<&ModelView> {
-		self.model.as_ref()
-	}
-
-	/// The model view, when mounted.
-	pub const fn model_mut(&mut self) -> Option<&mut ModelView> {
-		self.model.as_mut()
+	/// Handle to the mounted model view, if mounted.
+	#[must_use]
+	pub const fn model(&self) -> Option<ModelHandle> {
+		self.model
 	}
 
 	/// Mounts the model view unless it is there.
-	pub(crate) fn ensure_model<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ModelView {
-		let (parent, tools, id) = (self.parent, self.tools, self.id);
-		let fresh = self.model.is_none();
-		let model = self
-			.model
-			.get_or_insert_with(|| ModelView::mount(ui, parent, tools, id));
-		if fresh {
-			off(ui, [model.root(), model.tools()], self.shown != Shown::Model);
-			if self.touch {
-				model.set_touch(ui, true);
-			}
+	pub(crate) fn ensure_model(&mut self, doc: &mut Document) -> ModelHandle {
+		if let Some(handle) = self.model {
+			return handle;
 		}
-		model
+		let handle = ModelView::mount(doc, self.parent, self.tools);
+		let touch = self.touch;
+		let hidden = self.shown != Shown::Model;
+		let tools = handle
+			.with(doc, |doc, mdl| {
+				if touch {
+					mdl.set_touch(doc, true);
+				}
+				mdl.tools()
+			})
+			.expect("mounted model view");
+		off(doc, [handle.root(), tools], hidden);
+		self.model = Some(handle);
+		handle
 	}
 
-	/// The external view, when mounted (the host's covering and focus policy
-	/// for its page).
-	pub const fn external(&self) -> Option<&ExternalView> {
-		self.external.as_ref()
-	}
-
-	/// The external view, when mounted.
-	pub const fn external_mut(&mut self) -> Option<&mut ExternalView> {
-		self.external.as_mut()
+	/// Handle to the mounted external view, if mounted.
+	#[must_use]
+	pub const fn external(&self) -> Option<ExternalHandle> {
+		self.external
 	}
 
 	/// Mounts the external view unless it is there.
-	pub(crate) fn ensure_external<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ExternalView {
-		let (parent, id) = (self.parent, self.id);
-		let fresh = self.external.is_none();
-		let shown = self.shown == Shown::External;
-		let external = self
-			.external
-			.get_or_insert_with(|| ExternalView::mount(ui, parent, id));
-		if fresh {
-			ui.toggle_class(external.root(), "ed-off", !shown);
+	pub(crate) fn ensure_external(&mut self, doc: &mut Document) -> ExternalHandle {
+		if let Some(handle) = self.external {
+			return handle;
 		}
-		external
+		let handle = ExternalHandle::mount(doc, self.parent);
+		doc.toggle_class(handle.root(), "ed-off", self.shown != Shown::External);
+		self.external = Some(handle);
+		handle
 	}
 
-	/// The audio player, when mounted (hosts: [`EditorHost::audio`]).
-	pub const fn audio_mut(&mut self) -> Option<&mut AudioView> {
-		self.audio.as_mut()
+	/// Handle to the mounted audio player, if mounted.
+	#[must_use]
+	pub const fn audio(&self) -> Option<AudioHandle> {
+		self.audio
 	}
 
 	/// Mounts the audio player unless it is there.
-	fn ensure_audio<A: EditorHost>(&mut self, ui: &mut Ui<A>, waker: &Wake) -> &mut AudioView {
-		let (parent, id, headless) = (self.parent, self.id, self.headless);
-		let fresh = self.audio.is_none();
-		let shown = self.shown == Shown::Audio;
-		let audio = self.audio.get_or_insert_with(|| {
-			let mut view = AudioView::mount(ui, parent, id, waker);
-			view.set_headless(headless);
-			view
-		});
-		if fresh {
-			ui.toggle_class(audio.root(), "ed-off", !shown);
+	fn ensure_audio(&mut self, doc: &mut Document, waker: &Wake) -> AudioHandle {
+		if let Some(handle) = self.audio {
+			return handle;
 		}
-		audio
+		let handle = AudioView::mount(doc, self.parent, waker);
+		let headless = self.headless;
+		handle.with(doc, |_, audio| audio.set_headless(headless));
+		doc.toggle_class(handle.root(), "ed-off", self.shown != Shown::Audio);
+		self.audio = Some(handle);
+		handle
 	}
 
-	/// The video player, when mounted (hosts: [`EditorHost::video`]).
-	pub const fn video_mut(&mut self) -> Option<&mut VideoView> {
-		self.video.as_mut()
+	/// Handle to the mounted video player, if mounted.
+	#[must_use]
+	pub const fn video(&self) -> Option<VideoHandle> {
+		self.video
 	}
 
 	/// Mounts the video player unless it is there.
-	fn ensure_video<A: EditorHost>(&mut self, ui: &mut Ui<A>, waker: &Wake) -> &mut VideoView {
-		let (parent, id, headless) = (self.parent, self.id, self.headless);
-		let fresh = self.video.is_none();
-		let shown = self.shown == Shown::Video;
-		let video = self.video.get_or_insert_with(|| {
-			let mut view = VideoView::mount(ui, parent, id, waker);
-			view.set_headless(headless);
-			view
-		});
-		if fresh {
-			ui.toggle_class(video.root(), "ed-off", !shown);
+	fn ensure_video(&mut self, doc: &mut Document, waker: &Wake) -> VideoHandle {
+		if let Some(handle) = self.video {
+			return handle;
 		}
-		video
+		let handle = VideoView::mount(doc, self.parent, waker);
+		let headless = self.headless;
+		handle.with(doc, |_, video| video.set_headless(headless));
+		doc.toggle_class(handle.root(), "ed-off", self.shown != Shown::Video);
+		self.video = Some(handle);
+		handle
 	}
 
 	/// Swaps the card in or out when the external view's availability
 	/// changed (the engine failed, or a page loaded); not for hosts showing
 	/// their own card.
-	fn sync_external<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn sync_external(&mut self, doc: &mut Document) {
 		if !self.external_card {
 			return;
 		}
-		let Some(external) = self.external.as_mut() else {
+		let Some(external) = self.external else {
 			return;
 		};
-		if !external.take_changed() {
+		let reason = external
+			.with(doc, |_, ext| {
+				ext.take_changed()
+					.then(|| ext.unavailable().map(str::to_owned))
+			})
+			.flatten();
+		let Some(reason) = reason else {
 			return;
-		}
-		if let Some(reason) = external.unavailable() {
+		};
+		if let Some(reason) = reason {
 			let parent = self.parent;
 			self
 				.card
-				.get_or_insert_with(|| Card::mount(ui, parent))
-				.set(ui, Icon::File.any(), &self.name, reason);
+				.get_or_insert_with(|| Card::mount(doc, parent))
+				.set(doc, Icon::File.any(), &self.name, &reason);
 		}
-		self.apply(ui);
+		self.apply(doc);
 	}
 
 	/// The shown card's `.ed-meta` node (hosts may add an action row, e.g.
 	/// "Pull LFS objects"); `None` while no card shows.
-	pub fn card(&self) -> Option<NodeId> {
+	pub fn card(&self, doc: &Document) -> Option<NodeId> {
 		let unavailable = self
 			.external
-			.as_ref()
+			.and_then(|h| h.get(doc))
 			.is_some_and(|e| e.unavailable().is_some());
 		self
 			.card
@@ -645,37 +694,40 @@ impl MediaView {
 	}
 
 	/// A model's sibling file arrived (the host's answer to
-	/// [`EditorHost::asset`]; `Err`: why it could not be read), as
+	/// [`EditorAction::Asset`]; `Err`: why it could not be read), as
 	/// [`ModelView::asset`]. Ignored without a model view.
-	pub fn asset<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		path: &str,
-		bytes: Result<Arc<[u8]>, String>,
-	) {
-		if let Some(model) = self.model.as_mut() {
-			model.asset(ui, path, bytes);
+	pub fn asset(&mut self, doc: &mut Document, path: &str, bytes: Result<Arc<[u8]>, String>) {
+		if let Some(model) = self.model {
+			model.with(doc, |doc, mdl| mdl.asset(doc, path, bytes));
 		}
 	}
 
 	/// The facts of what shows ([`ImageView::facts`], [`ModelView::facts`]);
 	/// `None` for externals, audio, video, cards and nothing.
-	pub fn facts(&self) -> Option<MediaFacts> {
+	pub fn facts(&self, doc: &Document) -> Option<MediaFacts> {
 		match self.shown {
-			Shown::Picture => self.image.as_ref().map(|v| MediaFacts::Image(v.facts())),
-			Shown::Model => self.model.as_ref().map(|v| MediaFacts::Model(v.facts())),
+			Shown::Picture => self
+				.image
+				.and_then(|h| h.get(doc))
+				.map(|v| MediaFacts::Image(v.facts())),
+			Shown::Model => self
+				.model
+				.and_then(|h| h.get(doc))
+				.map(|v| MediaFacts::Model(v.facts())),
 			Shown::None | Shown::External | Shown::Audio | Shown::Video | Shown::Card => None,
 		}
 	}
 
 	/// Whether [`Self::facts`] changed since the last call (another view
 	/// shows, a zoom, a frame, a pointer readout, a model parsed).
-	pub fn take_facts_changed(&mut self) -> bool {
+	pub fn take_facts_changed(&mut self, doc: &mut Document) -> bool {
 		let mut changed = std::mem::replace(&mut self.facts_changed, false);
 		if self.shown == Shown::Picture
-			&& let Some(image) = self.image.as_mut()
+			&& let Some(image) = self.image
 		{
-			changed |= image.take_facts_changed();
+			changed |= image
+				.with(doc, |_, img| img.take_facts_changed())
+				.unwrap_or(false);
 		}
 		changed
 	}
@@ -684,82 +736,89 @@ impl MediaView {
 	/// and on screen or failed ([`ImageView::settled`]), the model parsed
 	/// with its files ([`ModelView::settled`]), the external page loaded or
 	/// unavailable; trivially for cards and nothing.
-	pub fn settled(&self) -> bool {
+	pub fn settled(&self, doc: &Document) -> bool {
 		match self.shown {
-			Shown::Picture => self.image.as_ref().is_none_or(ImageView::settled),
-			Shown::Model => self.model.as_ref().is_some_and(ModelView::settled),
+			Shown::Picture => self
+				.image
+				.and_then(|h| h.get(doc))
+				.is_none_or(ImageView::settled),
+			Shown::Model => self
+				.model
+				.and_then(|h| h.get(doc))
+				.is_some_and(ModelView::settled),
 			Shown::External => self
 				.external
-				.as_ref()
+				.and_then(|h| h.get(doc))
 				.is_none_or(|e| e.loaded() || e.unavailable().is_some()),
-			Shown::Audio => self.audio.as_ref().is_none_or(AudioView::settled),
-			Shown::Video => self.video.as_ref().is_none_or(VideoView::settled),
+			Shown::Audio => self
+				.audio
+				.and_then(|h| h.get(doc))
+				.is_none_or(AudioView::settled),
+			Shown::Video => self
+				.video
+				.and_then(|h| h.get(doc))
+				.is_none_or(VideoView::settled),
 			Shown::None | Shown::Card => true,
 		}
 	}
 
 	/// Unmounts every view and the card, releasing textures.
-	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+	pub fn unmount(self, doc: &mut Document) {
 		if let Some(image) = self.image {
-			image.unmount(ui);
+			image.unmount(doc);
 		}
 		if let Some(model) = self.model {
-			model.unmount(ui);
+			model.unmount(doc);
 		}
 		if let Some(external) = self.external {
-			external.unmount(ui);
+			external.unmount(doc);
 		}
-		if let Some(mut audio) = self.audio {
-			audio.release(ui);
-			if ui.contains(audio.root()) {
-				ui.remove(audio.root());
-			}
+		if let Some(audio) = self.audio {
+			audio.unmount(doc);
 		}
-		if let Some(mut video) = self.video {
-			video.release(ui);
-			if ui.contains(video.root()) {
-				ui.remove(video.root());
-			}
+		if let Some(video) = self.video {
+			video.unmount(doc);
 		}
 		if let Some(card) = self.card
-			&& ui.contains(card.root)
+			&& doc.contains(card.root)
 		{
-			ui.remove(card.root);
+			doc.remove(card.root);
 		}
 	}
 
 	/// Advances what shows other than the picture ([`tick`] ticks pictures
 	/// together): the model view, its facts, the external card swap.
-	fn tick_own<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
+	fn tick_own(&mut self, doc: &mut Document, now: f64) -> bool {
 		let mut more = false;
 		if self.shown == Shown::Model
-			&& let Some(model) = self.model.as_mut()
+			&& let Some(model) = self.model
 		{
-			more |= model.tick(ui, now);
-			let facts = model.facts();
-			if self.model_facts.as_ref() != Some(&facts) {
+			more |= model.tick(doc, now);
+			if let Some(facts) = model.get(doc).map(ModelView::facts)
+				&& self.model_facts.as_ref() != Some(&facts)
+			{
 				self.model_facts = Some(facts);
 				self.facts_changed = true;
 			}
 		}
 		if self.shown == Shown::Audio
-			&& let Some(audio) = self.audio.as_mut()
+			&& let Some(audio) = self.audio
 		{
-			more |= audio.tick(ui, now);
+			more |= audio.tick(doc, now);
 		}
 		if self.shown == Shown::Video
-			&& let Some(video) = self.video.as_mut()
+			&& let Some(video) = self.video
 		{
-			more |= video.tick(ui, now);
+			more |= video.tick(doc, now);
 		}
-		self.sync_external(ui);
+		self.sync_external(doc);
 		more
 	}
 
 	/// The image view while it shows (the one [`tick`] ticks).
-	fn ticking(view: &mut Self) -> Option<&mut ImageView> {
-		if view.shown == Shown::Picture {
-			view.image.as_mut()
+	const fn ticking(view: &Self) -> Option<ImageHandle> {
+		if matches!(view.shown, Shown::Picture) {
+			view.image
 		} else {
 			None
 		}
@@ -767,29 +826,62 @@ impl MediaView {
 }
 
 /// Toggles `ed-off` on `nodes`.
-fn off<A: 'static>(ui: &mut Ui<A>, nodes: [NodeId; 2], hidden: bool) {
+fn off(doc: &mut Document, nodes: [NodeId; 2], hidden: bool) {
 	for node in nodes {
-		ui.toggle_class(node, "ed-off", hidden);
+		doc.toggle_class(node, "ed-off", hidden);
+	}
+}
+
+/// Emits [`EditorAction::Feel`] on the first image that crossed a touch detent.
+fn emit_detent(doc: &mut Document, images: impl IntoIterator<Item = ImageHandle>) {
+	let mut detent = None;
+	for image in images {
+		if image.with(doc, |_, img| img.take_detent()).unwrap_or(false) && detent.is_none() {
+			detent = Some(image.root());
+		}
+	}
+	if let Some(root) = detent {
+		doc.after_for(root, 0.0, move |doc| {
+			doc.emit(root, EditorAction::Feel(Feel::Light));
+		});
 	}
 }
 
 /// Ticks `views` to `now` (ms): models, external cards, and the shown
-/// pictures, linked ones moving together as [`link::tick`] moves them.
+/// pictures, linked ones moving together as [`link::tick_handles`] moves them.
 /// Returns whether frames are needed.
-pub fn tick<A: EditorHost>(ui: &mut Ui<A>, views: &mut [&mut MediaView], now: f64) -> bool {
+pub fn tick(doc: &mut Document, views: &mut [&mut MediaView], now: f64) -> bool {
 	let mut more = false;
 	for view in views.iter_mut() {
-		more |= view.tick_own(ui, now);
+		more |= view.tick_own(doc, now);
 	}
-	more |= link::tick_by(ui, views, now, |view| MediaView::ticking(view));
-	// A touch zoom passed or landed on Fit or 100%: a light tick.
-	if views
-		.iter_mut()
-		.filter_map(|view| view.image.as_mut())
-		.fold(false, |any, image| image.take_detent() | any)
-	{
-		ui.after(0.0, |app: &mut A| app.feel(stencil_code::Feel::Light));
+	more |= link::tick_by_handle(doc, views, now, |view| MediaView::ticking(view));
+	emit_detent(doc, views.iter().filter_map(|view| view.image));
+	more
+}
+
+/// Ticks mounted [`MediaHandle`]s to `now` (ms): models, external cards, and
+/// the shown pictures, linked ones moving together as [`link::tick_handles`]
+/// moves them. Returns whether frames are needed.
+pub fn tick_handles(doc: &mut Document, handles: &[MediaHandle], now: f64) -> bool {
+	let mut more = false;
+	let mut ticking = Vec::new();
+	let mut images = Vec::new();
+	for &handle in handles {
+		more |= handle
+			.with(doc, |doc, view| {
+				if let Some(image) = MediaView::ticking(view) {
+					ticking.push(image);
+				}
+				if let Some(image) = view.image {
+					images.push(image);
+				}
+				view.tick_own(doc, now)
+			})
+			.unwrap_or(false);
 	}
+	more |= link::tick_handles(doc, &ticking, now);
+	emit_detent(doc, images);
 	more
 }
 

@@ -173,13 +173,16 @@ fn file_of(app: &Tern, id: u64) -> Option<(FileRef, bool)> {
 
 /// Block `id`'s loaded file.
 fn file_mut(app: &mut Tern, id: u64) -> Option<&mut File> {
-	app.stage.notebook_mut(id)?.file.as_mut()
+	app.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)?
+		.file
+		.as_mut()
 }
 
 /// Whether block `id`'s notebook has a checkpoint.
 pub fn has_checkpoint(app: &Tern, id: u64) -> bool {
 	app.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.is_some_and(|f| f.checkpoint.is_some())
 }
@@ -187,7 +190,7 @@ pub fn has_checkpoint(app: &Tern, id: u64) -> bool {
 /// Whether a save of block `id` is in flight.
 fn saving(app: &Tern, id: u64) -> bool {
 	app.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.is_some_and(|f| f.saving.is_some())
 }
@@ -196,14 +199,17 @@ fn saving(app: &Tern, id: u64) -> bool {
 fn handle(app: &mut Tern, id: u64, file: &FileRef) -> DocHandle {
 	if let Some(f) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.filter(|f| f.at == *file)
 	{
 		return f.handle;
 	}
 	let handle = file::open_document(app, id, file, false);
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.file = Some(File::new(handle, file.clone()));
 	}
 	handle
@@ -215,9 +221,12 @@ pub fn load(app: &mut Tern, id: u64) -> bool {
 	let Some((file, untitled)) = file_of(app, id) else {
 		return false;
 	};
-	let waker = <Tern as stencil_editor::EditorHost>::waker(app);
+	let waker = crate::view::file::editor_host::waker(app);
 	if untitled {
-		let Some(view) = app.stage.notebook_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		else {
 			return false;
 		};
 		let model = Model::new(Notebook::new(), &waker);
@@ -264,7 +273,10 @@ pub fn load(app: &mut Tern, id: u64) -> bool {
 				.map_err(|e| e.to_string())
 		},
 	};
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return false;
 	};
 	match result {
@@ -313,10 +325,13 @@ fn stat_checkpoint(app: &mut Tern, id: u64, file: &FileRef) {
 
 /// Try again on the error card.
 pub fn retry(app: &mut Tern, id: u64) {
-	let open = app.stage.notebook_mut(id).and_then(|view| {
-		view.phase = Phase::Loading;
-		view.file.take()
-	});
+	let open = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+		.and_then(|view| {
+			view.phase = Phase::Loading;
+			view.file.take()
+		});
 	if let Some(f) = open {
 		file::close_document(app, f.handle);
 	}
@@ -326,7 +341,9 @@ pub fn retry(app: &mut Tern, id: u64) {
 /// The notebook to write for block `id`: its cells, with the kernel's
 /// `language_info` and a `kernelspec` when it ran.
 fn notebook_of(app: &Tern, id: u64) -> Option<Notebook> {
-	let view = app.stage.notebook(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)?;
 	let mut nb = view.model.as_ref()?.to_notebook();
 	if let Some(info) = &view.kernel.info {
 		nb.metadata.insert(
@@ -352,7 +369,10 @@ pub fn save(app: &mut Tern, id: u64, checkpoint_too: bool) {
 		ask_save_as(app, id, false);
 		return;
 	}
-	let Some(view) = app.stage.notebook(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	if view.phase != Phase::Ready {
@@ -395,7 +415,7 @@ fn write(app: &mut Tern, id: u64, again: Again, over: Option<u64>) -> bool {
 	};
 	let Some((h, at)) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.map(|f| (f.handle, f.at.path.clone()))
 	else {
@@ -406,7 +426,10 @@ fn write(app: &mut Tern, id: u64, again: Again, over: Option<u64>) -> bool {
 	let to = again.to.clone().filter(|to| *to != at);
 	file::replace_document(app, h, &json);
 	file::save_document(app, h, to, over, false);
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		// Saved as asked; a save that fails makes it dirty again.
 		if let Some(model) = &mut view.model {
 			model.mark_saved();
@@ -422,7 +445,10 @@ fn write(app: &mut Tern, id: u64, again: Again, over: Option<u64>) -> bool {
 
 /// Block `id`'s save ended as `state`.
 fn saved(app: &mut Tern, id: u64, state: SaveState) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let Some(f) = &mut view.file else {
@@ -487,7 +513,10 @@ fn saved(app: &mut Tern, id: u64, state: SaveState) {
 /// Block `id`'s save of `json` didn't go through: it is dirty again, and a
 /// close waiting on it stops.
 fn unsaved(app: &mut Tern, id: u64, json: String) {
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		if let Some(model) = &mut view.model {
 			model.changed = true;
 		}
@@ -678,7 +707,7 @@ fn write_checkpoint(app: &mut Tern, id: u64, file: &FileRef, json: &str) {
 fn poll_checkpoint(app: &mut Tern, id: u64) -> bool {
 	let Some(h) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.and_then(|f| f.writing)
 	else {
@@ -805,10 +834,17 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 		// Nothing was open: the document is the new file's.
 		let file = FileRef { host: old.host, path: path.clone() };
 		let handle = file::open_document(app, id, &file, true);
-		if let Some(f) = app.stage.notebook_mut(id).and_then(|v| v.file.take()) {
+		if let Some(f) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+			.and_then(|v| v.file.take())
+		{
 			file::close_document(app, f.handle);
 		}
-		if let Some(view) = app.stage.notebook_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		{
 			view.file = Some(File::new(handle, file));
 		}
 	}
@@ -820,7 +856,7 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 pub fn ask_revert(app: &mut Tern, id: u64) {
 	let Some(written) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.and_then(|f| f.checkpoint)
 	else {
@@ -873,7 +909,7 @@ fn revert(app: &mut Tern, id: u64) {
 fn poll_revert(app: &mut Tern, id: u64) -> bool {
 	let Some(h) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.and_then(|f| f.revert)
 	else {
@@ -900,10 +936,13 @@ fn poll_revert(app: &mut Tern, id: u64) -> bool {
 		f.revert = None;
 	}
 	file::close_document(app, h);
-	let waker = <Tern as stencil_editor::EditorHost>::waker(app);
+	let waker = crate::view::file::editor_host::waker(app);
 	match result {
 		Ok(nb) => {
-			if let Some(view) = app.stage.notebook_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+			{
 				let mut model = Model::new(nb, &waker);
 				model.changed = true;
 				view.model = Some(model);
@@ -929,7 +968,7 @@ fn poll_revert(app: &mut Tern, id: u64) -> bool {
 pub fn ask_reload(app: &mut Tern, id: u64) {
 	if !app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.is_some_and(super::NotebookView::dirty)
 	{
 		reload(app, id);
@@ -957,7 +996,7 @@ pub fn ask_reload(app: &mut Tern, id: u64) {
 fn reload(app: &mut Tern, id: u64) {
 	let open = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.map(|f| f.handle);
 	if let Some(h) = open
@@ -969,7 +1008,10 @@ fn reload(app: &mut Tern, id: u64) {
 			f.reverting = Some(state.disk_seq);
 		}
 	}
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.phase = Phase::Loading;
 	}
 	app.render();
@@ -1184,7 +1226,11 @@ pub fn open_dialog(app: &mut Tern) {
 /// unsaved changes; our own saves change nothing). Whether it did
 /// anything.
 pub fn poll_file(app: &mut Tern, id: u64) -> bool {
-	let Some(phase) = app.stage.notebook(id).map(|v| v.phase.clone()) else {
+	let Some(phase) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.map(|v| v.phase.clone())
+	else {
 		return false;
 	};
 	match phase {
@@ -1194,7 +1240,7 @@ pub fn poll_file(app: &mut Tern, id: u64) -> bool {
 	}
 	let Some((h, in_flight)) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.map(|f| (f.handle, f.saving.is_some()))
 	else {
@@ -1217,11 +1263,13 @@ pub fn poll_file(app: &mut Tern, id: u64) -> bool {
 /// disk ([`poll_disk`]: reloaded, or asking about it).
 #[cfg(native)]
 pub(super) fn disks_taken(app: &Tern) -> bool {
-	app.stage.notebook_views_ref().all(|v| {
-		v.file.as_ref().is_none_or(|f| {
-			file::document(app, f.handle).is_none_or(|state| state.disk_seq == f.disk_seq)
+	app.stage
+		.registered_views::<crate::view::notebook::NotebookView>()
+		.all(|v| {
+			v.file.as_ref().is_none_or(|f| {
+				file::document(app, f.handle).is_none_or(|state| state.disk_seq == f.disk_seq)
+			})
 		})
-	})
 }
 
 /// Block `id`'s document (`h`) changed from the disk; whether it did
@@ -1230,7 +1278,10 @@ fn poll_disk(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 	let Some(state) = file::document(app, h) else {
 		return false;
 	};
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return false;
 	};
 	let dirty = view.dirty();
@@ -1296,7 +1347,11 @@ pub fn blocks_of(app: &Tern, target: guard::Target) -> Vec<u64> {
 		guard::Target::Window => in_tabs(&|_| true),
 	};
 	ids.into_iter()
-		.filter(|id| app.stage.notebook(*id).is_some())
+		.filter(|id| {
+			app.stage
+				.registered::<crate::view::notebook::NotebookView>(*id)
+				.is_some()
+		})
 		.collect()
 }
 
@@ -1308,7 +1363,10 @@ pub fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 	let continuing = std::mem::take(&mut app.notebooks.continuing);
 	if !continuing {
 		for &id in blocks {
-			if let Some(view) = app.stage.notebook_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+			{
 				view.settled = false;
 				view.closing = None;
 			}
@@ -1327,7 +1385,7 @@ pub fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 		.iter()
 		.filter(|&&id| {
 			app.stage
-				.notebook(id)
+				.registered::<crate::view::notebook::NotebookView>(id)
 				.is_some_and(|v| !v.settled && v.dirty())
 		})
 		.map(|&id| (id, name_of(app, id)))
@@ -1367,7 +1425,10 @@ pub fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 	};
 	let ids: Vec<u64> = dirty.iter().map(|(id, _)| *id).collect();
 	for &id in &ids {
-		if let Some(view) = app.stage.notebook_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		{
 			view.closing = Some(then);
 		}
 	}
@@ -1379,7 +1440,10 @@ pub fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 fn answer_close(app: &mut Tern, blocks: &[u64], then: Then, button: usize) {
 	if button > 1 {
 		for &id in blocks {
-			if let Some(view) = app.stage.notebook_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+			{
 				view.closing = None;
 			}
 		}
@@ -1400,7 +1464,10 @@ fn answer_close(app: &mut Tern, blocks: &[u64], then: Then, button: usize) {
 				// Where to save is a dialog of its own: the block stays open
 				// until it is answered and closing is asked for again.
 				ask_save_as(app, id, false);
-				if let Some(view) = app.stage.notebook_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::notebook::NotebookView>(id)
+				{
 					view.closing = None;
 				}
 				return;
@@ -1410,7 +1477,10 @@ fn answer_close(app: &mut Tern, blocks: &[u64], then: Then, button: usize) {
 				return;
 			}
 			saves.push(id);
-		} else if let Some(view) = app.stage.notebook_mut(id) {
+		} else if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		{
 			view.settled = true;
 			view.closing = None;
 		}
@@ -1436,7 +1506,10 @@ fn cancel_close(app: &mut Tern, id: u64) {
 	}
 	if let Some((blocks, _)) = app.notebooks.after_saves.take() {
 		for id in blocks {
-			if let Some(view) = app.stage.notebook_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+			{
 				view.closing = None;
 			}
 		}
@@ -1505,7 +1578,10 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			_ => {},
 		},
 		(Ask::Changed(block), DialogResult::Message { button, .. }) => {
-			if let Some(view) = app.stage.notebook_mut(block) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(block)
+			{
 				view.asking_disk = false;
 				if *button == 0 {
 					view.phase = Phase::Loading;
@@ -1515,7 +1591,10 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			}
 		},
 		(Ask::Changed(block), _) => {
-			if let Some(view) = app.stage.notebook_mut(block) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(block)
+			{
 				view.asking_disk = false;
 			}
 		},

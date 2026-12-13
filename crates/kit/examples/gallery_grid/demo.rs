@@ -8,18 +8,17 @@
 //! the row numbers, frozen column and header staying put →
 //! `target/kit-gallery-grid-scrolled-<theme>.png`.
 
-use std::{borrow::Cow, ops::Range, path::Path};
+use std::{borrow::Cow, cell::RefCell, ops::Range, path::Path, rc::Rc};
 
+use stencil_hash::HashMap;
 use stencil_kit::{
-	Grid, GridEvent, GridHost, GridModel, SelectMode, Theme,
-	grid::{Cell, CellKind, CellStyle, GridCtx, GridPolicy, Header, Pos, Sort},
+	Grid, GridEvent, GridHandle, GridModel, SelectMode, Theme,
+	grid::{Cell, CellKind, CellStyle, EditStart, GridPolicy, GridSource, Header, Pos, Sort},
 };
-use stencil_ui::{HasUi, Tag, Ui, color::Rgba, gfx};
+use stencil_ui::{Document, NodeId, color::Rgba, gfx, ui};
 
 /// Window size in CSS px.
 const SIZE: (u32, u32) = (1280, 720);
-/// Device pixels per CSS px.
-const SCALE: f32 = 2.0;
 /// Rows.
 const ROWS: usize = 100_000;
 /// Columns.
@@ -74,6 +73,8 @@ const fn mix(row: usize, col: usize) -> usize {
 struct Demo {
 	/// Rows loaded so far.
 	loaded: Range<usize>,
+	/// Only cells the user has changed need storage.
+	edits:  HashMap<(usize, usize), String>,
 }
 
 impl GridModel for Demo {
@@ -104,13 +105,17 @@ impl GridModel for Demo {
 	}
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
+		let kind = match col {
+			1..=3 | 5 => CellKind::Plain,
+			6 => CellKind::Binary,
+			7 => CellKind::Formatted,
+			_ => CellKind::Number,
+		};
+		if let Some(text) = self.edits.get(&(row, col)) {
+			return Cell::new(text.as_str(), kind);
+		}
 		if !self.loaded.contains(&row) {
-			return Cell::loading(match col {
-				1..=3 | 5 => CellKind::Plain,
-				6 => CellKind::Binary,
-				7 => CellKind::Formatted,
-				_ => CellKind::Number,
-			});
+			return Cell::loading(kind);
 		}
 		let h = mix(row, col);
 		match col {
@@ -148,40 +153,13 @@ impl GridModel for Demo {
 	}
 
 	fn edit_text(&self, row: usize, col: usize) -> Cow<'_, str> {
-		if col == 5 {
+		if col == 5 && !self.edits.contains_key(&(row, col)) {
 			return Cow::Borrowed(
 				"Prefers async reviews;\nships on Fridays.\nAsk about the compiler.",
 			);
 		}
 		self.cell(row, col).text
 	}
-}
-
-/// The demo document.
-struct App {
-	/// Its UI.
-	ui:    Ui<Self>,
-	/// The grid.
-	grid:  Option<Grid>,
-	/// Its data.
-	model: Demo,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-impl GridHost for App {
-	fn with_grid(&mut self, _: u128, f: &mut dyn FnMut(GridCtx<'_, Self>)) {
-		let Self { ui, grid, model } = self;
-		if let Some(grid) = grid {
-			f(GridCtx { ui, grid, model });
-		}
-	}
-
-	fn grid_event(&mut self, _: u128, _: GridEvent) {}
 }
 
 /// What a gallery page shows beyond the grid at rest.
@@ -197,84 +175,90 @@ enum Shot {
 
 /// Builds the browse page: heading, then the grid in a card, fitted and
 /// filtered, with a range selected (and the editor open, or scrolled).
-fn build(app: &mut App, shot: Shot) {
-	let ui = &mut app.ui;
-	let body = ui.body();
-	ui.set_style(body, "margin:0");
-	let page = ui.create(Tag::Div);
-	ui.add_class(page, "demo");
-	ui.append(body, page);
-	let head = ui.create(Tag::Div);
-	ui.add_class(head, "demo-head");
-	ui.append(page, head);
-	let t = ui.create(Tag::Span);
-	ui.add_class(t, "demo-t");
-	ui.append_text(t, "users");
-	ui.append(head, t);
-	let m = ui.create(Tag::Span);
-	ui.add_class(m, "demo-m");
-	ui.append_text(m, "100,000 rows · 50 columns");
-	ui.append(head, m);
-	let card = ui.create(Tag::Div);
-	ui.add_class(card, "demo-card");
-	ui.append(page, card);
+fn build(doc: &mut Document, shot: Shot) {
+	let loaded = if shot == Shot::Scrolled {
+		79_980..80_016
+	} else {
+		0..18
+	};
+	let model = Rc::new(RefCell::new(Demo { loaded, edits: HashMap::default() }));
+	let source: GridSource = model.clone();
+	let body = doc.body();
+	doc.set_style(body, "margin:0");
+	let mut root = NodeId::default();
+	ui!(retain doc, body =>
+		<div class="demo">
+			<div class="demo-head">
+				<span class="demo-t">"users"</span>
+				<span class="demo-m">"100,000 rows · 50 columns"</span>
+			</div>
+			<div class="demo-card">
+				<Grid ref={&mut root} props={source} on:action={move |doc, root, event| {
+					match event {
+						GridEvent::EditOpened { col: 5, slot, .. } => suggestions(doc, *slot),
+						GridEvent::Commit { row, col, text } => {
+							model.borrow_mut().edits.insert((*row, *col), text.clone());
+							let changed = *row..*row + 1;
+							GridHandle::from_root(root).refresh_rows(doc, std::slice::from_ref(&changed));
+						},
+						_ => return false,
+					}
+					true
+				}}/>
+			</div>
+		</div>
+	);
+	let grid = GridHandle::from_root(root);
+	let g = grid.get_mut(doc).expect("mounted grid");
+	g.set_frozen(1);
+	g.set_extra_row(true);
+	g.set_policy(GridPolicy { autofit_cap: Some(300.0) });
+	grid.refresh(doc);
+	doc.after_layout(root, move |doc| {
+		grid
+			.with(doc, |grid, doc, model| {
+				grid.fit_all(doc, model);
+				for col in 0..8 {
+					let Some(slot) = grid.extra_slot(col) else {
+						continue;
+					};
+					let input = ui!(retain doc, slot =>
+						<input class="demo-f" placeholder="Filter" spellcheck="false"/>
+					);
+					if col == 4 {
+						doc.set_input_value(input, ">= 80");
+					}
+				}
+				grid.select(doc, Pos::new(3, 1), SelectMode::Replace);
+				grid.select(doc, Pos::new(7, 4), SelectMode::Extend);
+				grid.select(doc, Pos::new(11, 2), SelectMode::Toggle);
+				grid.focus(doc);
+				match shot {
+					Shot::Rest => {},
+					Shot::Scrolled => grid.scroll_to(doc, model, Pos::new(80_000, 30), true),
+					Shot::Edit => {
+						let EditStart::Opened { slot, .. } = grid.edit(doc, model, Pos::new(9, 5), None)
+						else {
+							panic!("the notes cell must be editable");
+						};
+						suggestions(doc, slot);
+					},
+				}
+			})
+			.expect("connected grid");
+		doc.after_layout(root, move |doc| grid.sync(doc));
+	});
+}
 
-	let mut grid = Grid::mount(ui, card, 1);
-	grid.set_frozen(1);
-	grid.set_extra_row(true);
-	grid.set_policy(GridPolicy { autofit_cap: Some(300.0) });
-	app.grid = Some(grid);
-	let App { ui, grid, model } = app;
-	let grid = grid.as_mut().expect("mounted");
-	grid.refresh(ui, model);
-	ui.update(0.0);
-	grid.refresh(ui, model);
-	grid.fit_all(ui, model);
-	for col in 0..8 {
-		let Some(slot) = grid.extra_slot(col) else {
-			continue;
-		};
-		let input = ui.create(Tag::Input);
-		ui.add_class(input, "demo-f");
-		ui.set_attr(input, "placeholder", "Filter");
-		ui.set_attr(input, "spellcheck", "false");
-		ui.append(slot, input);
-		if col == 4 {
-			ui.set_input_value(input, ">= 80");
-		}
-	}
-	grid.select(ui, Pos::new(3, 1), SelectMode::Replace);
-	grid.select(ui, Pos::new(7, 4), SelectMode::Extend);
-	grid.select(ui, Pos::new(11, 2), SelectMode::Toggle);
-	grid.focus(ui);
-	if shot == Shot::Scrolled {
-		grid.scroll_to(ui, model, Pos::new(80_000, 30), true);
-	}
-	if shot == Shot::Edit
-		&& let stencil_kit::grid::EditStart::Opened { slot, .. } =
-			grid.edit(ui, model, Pos::new(9, 5), None)
-	{
-		let pop = ui.create(Tag::Div);
-		ui.add_class(pop, "demo-pop");
-		ui.append(slot, pop);
-		for (i, s) in ["Prefers async reviews", "Prefers pairing", "Prefers email"]
-			.into_iter()
-			.enumerate()
-		{
-			let row = ui.create(Tag::Div);
-			if i == 0 {
-				ui.add_class(row, "on");
-			}
-			ui.append_text(row, s);
-			ui.append(pop, row);
-		}
-	}
-	Ui::dispatch_pending(app);
-	let App { ui, grid, model } = app;
-	ui.update(0.0);
-	grid.as_mut().expect("mounted").sync(ui, model);
-	// Mount the rows in view, as a frame's callbacks do.
-	stencil_ui::settle_items(app);
+/// The suggestions slot below the grid's own multi-line notes editor.
+fn suggestions(doc: &mut Document, slot: NodeId) {
+	ui!(retain doc, slot =>
+		<div class="demo-pop">
+			<div class="on">"Prefers async reviews"</div>
+			<div>"Prefers pairing"</div>
+			<div>"Prefers email"</div>
+		</div>
+	);
 }
 
 /// Renders the grid pages in both themes into `out`.
@@ -284,42 +268,16 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 	{
 		for theme in [Theme::Light, Theme::Dark] {
 			let mut renderer = gfx::Renderer::new(gpu);
-			let loaded = if shot == Shot::Scrolled {
-				79_980..80_016
-			} else {
-				0..18
-			};
-			let mut app = App { ui: Ui::new(), grid: None, model: Demo { loaded } };
-			stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-			let errors = app.ui.add_sheet("gallery-grid.css", CSS);
+			let mut doc = Document::new();
+			stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+			let errors = doc.add_sheet("gallery-grid.css", CSS);
 			assert!(errors.is_empty(), "{errors:?}");
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
-			app.ui.set_viewport(SIZE.0 as f32, SIZE.1 as f32, SCALE);
-			crate::restyle(&mut app.ui);
-			theme.apply(&mut app.ui);
-			build(&mut app, shot);
+			doc.set_viewport(SIZE.0 as f32, SIZE.1 as f32, crate::SCALE);
+			theme.apply(&mut doc);
+			build(&mut doc, shot);
 			let path = out.join(format!("kit-gallery-{name}-{}.png", theme.name()));
-			let ui = &mut app.ui;
-			ui.update(0.0);
-			ui.update(2_000.0);
-			stencil_ui::settle_items(&mut app);
-			let ui = &mut app.ui;
-			ui.update(2_000.0);
-			let scene = ui.scene(gpu, &mut renderer).clone();
-			let canvas = ui.canvas_color();
-			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "scale 2")]
-			let px = |css: u32| (css as f32 * SCALE) as u32;
-			let image = renderer.render_to_image(
-				gpu,
-				&scene,
-				&mut ui.fonts,
-				px(SIZE.0),
-				px(SIZE.1),
-				SCALE,
-				canvas,
-			);
-			stencil_image::write_png(&path, image.width, image.height, &image.pixels)
-				.expect("write png");
+			crate::shoot(&mut doc, gpu, &mut renderer, SIZE, theme, 0.0, &path);
 			println!("{name} {}: {}", theme.name(), path.display());
 		}
 	}

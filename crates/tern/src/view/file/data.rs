@@ -132,19 +132,40 @@ pub(super) fn open_beside(app: &mut Tern, block: u64, path: &Path, key: &[String
 	}
 }
 
-/// What the data views may fetch now: online when the setting allows it
-/// and the session is no headless one, which neither fetches nor reads
-/// earlier answers (its shots stay the same on every machine).
-fn net_now(session: &crate::session::Session, cache: Option<PathBuf>) -> Net {
-	let headless = session.ephemeral();
-	Net {
-		online: session.settings.files.online && !headless,
-		cache:  if headless { None } else { cache },
-	}
+/// A headless window neither fetches nor reads earlier answers. An offline
+/// window may still read its cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Access {
+	online: bool,
+	cache:  bool,
+}
+
+pub(super) fn online(session: &crate::session::Session) -> bool {
+	session.settings.files.online && !session.ephemeral()
+}
+
+pub(super) fn publish_access(
+	ui: &mut UiDocument,
+	owner: stencil_ui::NodeId,
+	session: &crate::session::Session,
+) {
+	ui.provide(owner, Access { online: online(session), cache: !session.ephemeral() });
+}
+
+/// FileView keeps the actual policy across mode changes and document resets.
+pub(super) fn watch_access(ui: &mut UiDocument, root: stencil_ui::NodeId) {
+	ui.watch_context::<Access>(root, |ui, root| {
+		let Some(&access) = ui.context::<Access>(root) else {
+			return;
+		};
+		let net =
+			Net { online: access.online, cache: if access.cache { cache_dir() } else { None } };
+		FileHandle::from_root(root).with_view(ui, |ui, view| view.set_net(ui, net));
+	});
 }
 
 /// Where the data views cache schemas and registry answers.
-fn cache_dir() -> Option<PathBuf> {
+pub(super) fn cache_dir() -> Option<PathBuf> {
 	#[cfg(native)]
 	{
 		stencil_sys::user::Env::current()
@@ -157,40 +178,11 @@ fn cache_dir() -> Option<PathBuf> {
 	}
 }
 
-/// Keeps the data views in step, at the end of every file sync: what they
-/// may fetch, the run state of the scripts they started, the commands still
-/// to type in their panes and the keys to reveal in files opened beside
-/// them.
+/// Deliver outstanding commands, script results and key reveals once the
+/// corresponding views are ready.
 pub(super) fn sync(app: &mut Tern) {
-	sync_net(app);
 	sync_runs(app);
 	sync_reveals(app);
-}
-
-/// Tells every bound file block what it may fetch: each newly bound one,
-/// and all of them when the setting or the session changed.
-fn sync_net(app: &mut Tern) {
-	let Tern { ui, stage, files, session, .. } = app;
-	let online = session.settings.files.online && !session.ephemeral();
-	if files.net.as_ref().is_none_or(|n| n.online != online) {
-		let cache = match files.net.take() {
-			Some(net) => net.cache,
-			None => cache_dir(),
-		};
-		files.net = Some(net_now(session, cache));
-		for shown in &mut files.blocks {
-			shown.net = false;
-		}
-	}
-	let Some(net) = &files.net else {
-		return;
-	};
-	for shown in files.blocks.iter_mut().filter(|s| !s.net) {
-		if let Some(view) = stage.file_mut(shown.id) {
-			view.set_net(ui, net.clone());
-			shown.net = true;
-		}
-	}
 }
 
 /// Types pending command lines once their pane's shell shows its prompt,
@@ -207,9 +199,13 @@ fn sync_runs(app: &mut Tern) {
 			// Its pane closed (or its shell ended): a run under way is no
 			// longer followed; a finished one keeps its result.
 			if matches!(run.state, ScriptState::Running { .. })
-				&& let (Some(name), Some(view)) = (&run.script, stage.file_mut(run.block))
-			{
-				view.set_script(ui, name, ScriptState::Idle);
+				&& let (Some(name), Some(handle)) = (
+					&run.script,
+					stage
+						.registered::<stencil_editor::FileHandle>(run.block)
+						.copied(),
+				) {
+				handle.with_view(ui, |ui, view| view.set_script(ui, name, ScriptState::Idle));
 			}
 			return false;
 		};
@@ -242,8 +238,13 @@ fn sync_runs(app: &mut Tern) {
 		};
 		if state != run.state {
 			run.state = state;
-			if let (Some(name), Some(view)) = (&run.script, stage.file_mut(run.block)) {
-				view.set_script(ui, name, state);
+			if let (Some(name), Some(handle)) = (
+				&run.script,
+				stage
+					.registered::<stencil_editor::FileHandle>(run.block)
+					.copied(),
+			) {
+				handle.with_view(ui, |ui, view| view.set_script(ui, name, state));
 			}
 		}
 		session.pane(run.block).is_some()
@@ -274,7 +275,10 @@ fn sync_reveals(app: &mut Tern) {
 		let (Load::Ready, Some(text)) = (&doc.load, &doc.text) else {
 			return true;
 		};
-		let Some(view) = stage.file_mut(reveal.block) else {
+		let Some(handle) = stage
+			.registered::<stencil_editor::FileHandle>(reveal.block)
+			.copied()
+		else {
 			return true;
 		};
 		let Some(format) = Format::from_path(&block.file.path) else {
@@ -286,9 +290,14 @@ fn sync_reveals(app: &mut Tern) {
 			tracing::debug!(key = ?reveal.key, "no entry at the key a file opened beside asked for");
 			return false;
 		};
-		let data = matches!(block.mode, Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules);
-		if let Some(data) = view.data_mut().filter(|_| data) {
-			data.reveal_path(ui, &path);
+		let data_mode =
+			matches!(block.mode, Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules);
+		let data_h = handle
+			.view(ui)
+			.and_then(stencil_editor::FileView::data)
+			.filter(|_| data_mode);
+		if let Some(data) = data_h {
+			data.with(ui, |ui, data| data.reveal_path(ui, &path));
 		} else {
 			let at = tree.node(node).entry.start.min(text.text.len());
 			let line = text.text.byte_to_line(at);
@@ -299,7 +308,7 @@ fn sync_reveals(app: &mut Tern) {
 				.count();
 			let line = u32::try_from(line).unwrap_or(u32::MAX);
 			let col = u32::try_from(col).unwrap_or(u32::MAX);
-			view.goto(ui, &text, line, col);
+			handle.with_view(ui, |ui, view| view.goto(ui, &text, line, col));
 		}
 		false
 	});

@@ -50,6 +50,8 @@ mod i18n;
 #[cfg(desktop)]
 mod gpu;
 #[cfg(desktop)]
+mod hub;
+#[cfg(desktop)]
 mod monitor;
 #[cfg(desktop)]
 mod sampler;
@@ -66,6 +68,8 @@ mod vitals;
 #[cfg(target_os = "macos")]
 mod vm;
 
+#[cfg(desktop)]
+pub use hub::{Hub, Lease};
 #[cfg(desktop)]
 pub use monitor::Monitor;
 #[cfg(desktop)]
@@ -93,6 +97,53 @@ pub fn signal(pid: u32, signal: stencil_sys::process::Signal) -> std::io::Result
 		));
 	}
 	stencil_sys::process::signal(pid, signal)
+}
+
+/// A process as an action names it: its id and its birth ([`Proc::born`];
+/// 0 when unknown). An id the system has since given to another process is
+/// not this one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Identity {
+	/// Process id.
+	pub pid:  u32,
+	/// Its birth ([`stencil_sys::process::birth`]); 0: not known, and
+	/// [`signal_exact`] refuses it.
+	pub born: u64,
+}
+
+impl Identity {
+	/// `p`'s identity.
+	pub const fn of(p: &Proc) -> Self {
+		Self { pid: p.pid, born: p.born }
+	}
+}
+
+/// Sends `signal` to `who` only while its id still names the process born
+/// when `who` says ([`stencil_sys::process::signal_born`], whose docs say how
+/// firmly each platform holds to it): a process confirmed a moment ago whose
+/// id the system has since reused is left alone, as one that is gone. A
+/// process of the synthetic table is answered as [`signal`] answers it (no
+/// signal goes out). One whose birth isn't known is refused: by its id alone
+/// it could be any process; a caller that means a bare id (a child it
+/// started) calls [`signal`].
+///
+/// # Errors
+/// - [`std::io::ErrorKind::InvalidInput`]: `who`'s birth isn't known.
+/// - [`std::io::ErrorKind::NotFound`]: `who` is gone or its id names another
+///   process.
+/// - Else as [`signal`].
+#[cfg(desktop)]
+pub fn signal_exact(who: Identity, signal: stencil_sys::process::Signal) -> std::io::Result<()> {
+	if synthetic() && is_synthetic(who.pid) {
+		return self::signal(who.pid, signal);
+	}
+	if who.born == 0 {
+		return Err(std::io::Error::new(
+			std::io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("signal.unconfirmed").into_owned(),
+		));
+	}
+	stencil_sys::process::signal_born(who.pid, who.born, signal)
 }
 
 /// Whether this target can sample processes ([`Sampler`] and [`Monitor`]
@@ -176,6 +227,15 @@ pub struct Proc {
 	pub threads:    Option<u32>,
 	/// Start time in unix seconds.
 	pub started:    u64,
+	/// Birth: the system's token of its creation, fine enough that no two
+	/// processes that held the same id share it
+	/// ([`stencil_sys::process::birth`]); 0 when not known (the synthetic
+	/// table, a platform that keeps none, a read that fell in another second
+	/// than the table's start, a sample from an older daemon). An action
+	/// names its target by it, and refuses one without
+	/// ([`signal_exact`]).
+	#[serde(default)]
+	pub born:       u64,
 }
 
 /// Whole-machine figures in a [`Snapshot`].
@@ -213,4 +273,48 @@ pub struct Snapshot {
 	pub totals: Totals,
 	/// How long sampling took.
 	pub took:   Duration,
+}
+
+#[cfg(all(test, desktop, any(target_os = "linux", target_os = "macos")))]
+mod identity_tests {
+	use std::process::Command;
+
+	use stencil_sys::process::{Signal, birth};
+
+	use super::{Identity, Sampler, signal_exact};
+
+	#[test]
+	fn a_signal_reaches_only_the_process_its_sampled_identity_names() {
+		let mut child = Command::new("sleep")
+			.arg("30")
+			.spawn()
+			.expect("sleep starts");
+		let pid = child.id();
+		let sampled = Sampler::new()
+			.sample()
+			.procs
+			.into_iter()
+			.find(|p| p.pid == pid)
+			.expect("the child is sampled");
+		let who = Identity::of(&sampled);
+		assert_eq!(Some(who.born), birth(pid));
+		// The same id with another birth: what a confirmed target looks like
+		// once its process ended and the system reused the id.
+		let reused = Identity { pid, born: who.born + 1 };
+		let refused = signal_exact(reused, Signal::Terminate).expect_err("another process");
+		assert_eq!(refused.kind(), std::io::ErrorKind::NotFound);
+		assert!(child.try_wait().expect("waits").is_none(), "left running");
+		let unknown = Identity { pid, born: 0 };
+		let refused = signal_exact(unknown, Signal::Terminate).expect_err("unconfirmed");
+		assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput, "fails closed, not by id");
+		assert!(child.try_wait().expect("waits").is_none(), "left running");
+		signal_exact(who, Signal::Terminate).expect("its own process");
+		child.wait().expect("ends");
+		assert_eq!(
+			signal_exact(who, Signal::Terminate)
+				.expect_err("expired")
+				.kind(),
+			std::io::ErrorKind::NotFound
+		);
+	}
 }

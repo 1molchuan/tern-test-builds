@@ -33,7 +33,7 @@ pub struct New {
 	in_tab: bool,
 	/// The folder it starts in (`None`: the focused pane's).
 	dir:    Option<PathBuf>,
-	/// The sheet's first page, rebuilt as the choices change.
+	/// The sheet's first page, whose scope bar tracks the choices.
 	page:   NodeId,
 }
 
@@ -46,6 +46,13 @@ enum Kind {
 	Agent,
 	/// Any other block, which its command opens.
 	Block(Command),
+}
+
+#[derive(Clone, Copy)]
+enum NewAction {
+	PickFolder,
+	Place(bool),
+	Create(Kind),
 }
 
 /// Opens New with New tab chosen.
@@ -86,15 +93,12 @@ fn folder(app: &Tern) -> PathBuf {
 		.unwrap_or_else(|| app.session.start_dir())
 }
 
-/// Fills the sheet's first page from the choices.
-fn fill(app: &mut Tern) {
+/// Only the scope bar changes when a folder or landing place is chosen.
+fn scope_bar(app: &mut Tern) {
 	let page = app.phone_ui.bar.new.page;
 	let in_tab = app.phone_ui.bar.new.in_tab;
 	let dir = display_path(&folder(app));
-	let git = git_line(app);
-	let agent = app.session.settings.agent_command.trim().to_owned();
 	let ui = &mut app.ui;
-	ui.clear_children(page);
 	let (new_tab, here) = (tr!("phone.new.new_tab"), tr!("phone.new.in_tab"));
 	let (now, next, place_icon) = if in_tab {
 		(&here, &new_tab, Icon::Split)
@@ -102,18 +106,35 @@ fn fill(app: &mut Tern) {
 		(&new_tab, &here, Icon::TabsH)
 	};
 	let place = tr!("phone.new.place_toggle", now = now, next = next);
-	ui!(ui, page =>
+	ui!(retain ui, page =>
 		<div class="pn-bar">
 			<button class="pn-dir tp-press tp-btn" type="button" aria-haspopup="dialog"
 				aria-label={tr!("phone.new.starts_in", dir = &dir)}
-				on:click={|app: &mut Tern, _| pick_folder(app)}>
+				on:click={NewAction::PickFolder}>
 				<i:folder/><span class="pn-dl">{dir}</span><i:chev class="pn-chev"/>
 			</button>
-			<button class="pn-place tp-press tp-btn" type="button" title={place.clone()}
-				aria-label={place}
-				on:click={move |app: &mut Tern, _| choose_place(app, !in_tab)}>{place_icon}</button>
+			<button class="pn-place tp-press tp-btn" type="button" title={place.as_str()}
+				aria-label={place.as_str()}
+				on:click={NewAction::Place(!in_tab)}><i:{place_icon}/></button>
 		</div>
 	);
+}
+
+/// Mounts the first page once; each choice keeps its press and focus.
+fn fill(app: &mut Tern) {
+	scope_bar(app);
+	let page = app.phone_ui.bar.new.page;
+	let git = git_line(app);
+	let agent = app.session.settings.agent_command.trim().to_owned();
+	let ui = &mut app.ui;
+	ui.on_action::<NewAction>(page, |doc, &action| {
+		super::defer(doc, move |app| match action {
+			NewAction::PickFolder => pick_folder(app),
+			NewAction::Place(in_tab) => choose_place(app, in_tab),
+			NewAction::Create(kind) => create(app, kind),
+		});
+		true
+	});
 	let tiles = phone_sheet::tiles(ui, page);
 	let common = [
 		(
@@ -161,7 +182,9 @@ fn fill(app: &mut Tern) {
 		Tile::new(label, icon)
 			.meta(meta)
 			.key(key)
-			.on_click(move |app| create(app, kind))
+			.on_click(move |doc| {
+				doc.emit(page, NewAction::Create(kind));
+			})
 			.mount(ui, tiles);
 	}
 	phone_sheet::section(ui, page, &tr!("phone.new.workspace_blocks"));
@@ -199,7 +222,9 @@ fn fill(app: &mut Tern) {
 		Row::new(label)
 			.icon(icon)
 			.value(value)
-			.on_click(move |app| create(app, Kind::Block(command)))
+			.on_click(move |doc| {
+				doc.emit(page, NewAction::Create(Kind::Block(command)));
+			})
 			.mount(ui, group);
 	}
 }
@@ -229,7 +254,7 @@ fn choose_place(app: &mut Tern, in_tab: bool) {
 	}
 	app.phone_ui.bar.new.in_tab = in_tab;
 	touch::haptic(app, Haptic::Selection);
-	fill(app);
+	scope_bar(app);
 }
 
 /// Pushes the folder picker: where the focused pane is and the folders
@@ -252,11 +277,14 @@ fn pick_folder(app: &mut Tern) {
 			if dir == chosen {
 				row = row.value("✓");
 			}
-			row.on_click(move |app| {
-				app.phone_ui.bar.new.dir = Some(dir.clone());
-				touch::haptic(app, Haptic::Selection);
-				phone_sheet::pop(app);
-				fill(app);
+			row.on_click(move |doc| {
+				let dir = dir.clone();
+				super::defer(doc, move |app| {
+					app.phone_ui.bar.new.dir = Some(dir);
+					touch::haptic(app, Haptic::Selection);
+					phone_sheet::pop(app);
+					scope_bar(app);
+				});
 			})
 			.mount(ui, group);
 		}

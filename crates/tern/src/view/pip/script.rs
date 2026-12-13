@@ -254,7 +254,7 @@ impl Script {
 				let r = app
 					.stage
 					.pane_root(id)
-					.map(|n| app.ui.rect(n))
+					.map(|n| app.ui.rect(n).raw())
 					.ok_or_else(missing)?;
 				pip_menu(app, id, None, r.center().x, r.y + 12.0);
 			},
@@ -281,7 +281,7 @@ pub(super) fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::Comma
 		.ok_or_else(fail)?;
 	let caught = catch(app, id);
 	let grabbed = caught.map_or_default(|(x, _)| x);
-	let o = app.ui.rect(app.stage.root());
+	let o = app.ui.rect(app.stage.root()).raw();
 	let start = o.origin() + base.origin() + Vec2::from(base.size()) * 0.5;
 	let mut tracker = VelocityTracker::default();
 	tracker.add(app.ui.now, f64::from(start.x), f64::from(start.y));

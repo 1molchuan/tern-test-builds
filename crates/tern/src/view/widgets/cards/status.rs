@@ -26,11 +26,11 @@ use std::{borrow::Cow, path::Path};
 use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 
 use super::{
-	super::draw::{Act, Glyph},
-	Card, Cx, glyph_into,
+	super::draw::{Act, FittedIcon},
+	Card, Cx,
 };
 use crate::{
 	plugins::{PaneInput, Segment, StatusSource},
@@ -46,23 +46,11 @@ pub fn card() -> Box<dyn Card> {
 	Box::new(Status::default())
 }
 
-/// The status card: what it shows, and the nodes it shows it in.
+/// The status card: what it shows.
 #[derive(Default)]
 struct Status {
 	/// What the last read took.
-	model:   Model,
-	/// The view the sections were last built for.
-	painted: Option<View>,
-	/// The mounted skeleton.
-	nodes:   Option<Nodes>,
-}
-
-/// The card's skeleton, mounted on the first paint.
-struct Nodes {
-	/// The head's line under the title (the pane the segments are for).
-	sub:  NodeId,
-	/// Everything under the head, rebuilt when the view changes.
-	main: NodeId,
+	model: Model,
 }
 
 /// What the card shows.
@@ -86,6 +74,8 @@ struct View {
 /// One plugin's segments.
 #[derive(Clone, Debug, PartialEq)]
 struct Group {
+	/// The plugin's id.
+	id:     String,
 	/// The plugin's name.
 	name:   String,
 	/// Its icon.
@@ -123,50 +113,146 @@ struct Run {
 impl Card for Status {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let model = Model { pane: cx.pane.as_ref().map(pane), view: view(cx) };
-		let changed = model != self.model || self.nodes.is_none();
+		let changed = model != self.model;
 		self.model = model;
 		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let nodes = self.nodes.get_or_insert_with(|| mount(ui, body));
-		let (sub, main) = (nodes.sub, nodes.main);
-		ui.clear_children(sub);
-		match &self.model.pane {
-			Some((program, place)) => {
-				ui.append_text(sub, &tr!("widgets.cards_status.for"));
-				ui!(ui, sub => <span class="wgc-status-m">{program.clone()}</span>);
-				if !place.is_empty() {
-					ui.append_text(sub, &tr!("widgets.cards_status.in_place"));
-					ui!(ui, sub => <span class="wgc-status-m">{place.clone()}</span>);
-				}
-			},
-			None => {
-				ui.append_text(sub, &tr!("widgets.cards_status.for_focused_pane"));
-			},
-		}
-		if self.painted.as_ref() == Some(&self.model.view) {
-			return;
-		}
-		ui.clear_children(main);
-		sections(ui, main, &self.model.view);
-		self.painted = Some(self.model.view.clone());
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let View { groups, quiet } = &self.model.view;
+		let runs = groups
+			.iter()
+			.flat_map(|g| &g.rows)
+			.any(|r| r.command.is_some());
+		let hint = if runs {
+			tr!("widgets.cards_status.click_a_segment_to_run_it")
+		} else {
+			tr!("widgets.cards_status.updates_as_the_pane_changes")
+		};
+		let quiet_line = (!groups.is_empty() && !quiet.is_empty()).then(|| {
+			let verb = if quiet.len() == 1 { "has" } else { "have" };
+			tr!(
+				"widgets.cards_status.nothing_for_this_pane",
+				value = stencil_i18n::Arg::display(&(names(quiet))),
+				verb = stencil_i18n::Arg::display(&verb),
+			)
+		});
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:puzzle/></span>
+					<div class="wgc-name">
+						<span class="wgc-title">{tr!("widgets.cards_status.plugin_segments")}</span>
+						<span class="wgc-sub">
+							if let Some((program, place)) = &self.model.pane {
+								{tr!("widgets.cards_status.for")}
+								<span class="wgc-status-m">{program.as_str()}</span>
+								if !place.is_empty() {
+									{tr!("widgets.cards_status.in_place")}
+									<span class="wgc-status-m">{place.as_str()}</span>
+								}
+							} else {
+								{tr!("widgets.cards_status.for_focused_pane")}
+							}
+						</span>
+					</div>
+				</div>
+				<div class="wgc-status-main">
+					for group in groups, key = group.id.clone() {
+						<div class="wgc-sec wgc-status-group">
+							<div class="wgc-sh">
+								<span class="wgc-status-who">
+									<span class="wgc-status-pico" aria-hidden="true">
+										<FittedIcon props={group.icon.as_deref().and_then(stencil_surface::icons::named).unwrap_or(Icon::Puzzle)}/>
+									</span>
+									<span class="wgc-status-name">{group.name.as_str()}</span>
+									if group.paused {
+										<span class="wgc-status-paused">{tr!("widgets.cards_status.paused")}</span>
+									}
+								</span>
+							</div>
+							if group.paused {
+								<div class="wgc-status-note">
+									{tr!("widgets.cards_status.its_formatter_ran_over_its_4_ms_budget_it_resumes_short")}
+								</div>
+							}
+							for (i, r) in group.rows.iter().enumerate(), key = (i, r.command.is_some()) {
+								<Seg props={r}/>
+							}
+						</div>
+					}
+					if let Some(line) = &quiet_line {
+						<div class="wgc-sec wgc-status-quiet">{line.as_str()}</div>
+					}
+					<div class="wgc-foot">
+						<span class="wgc-hint">{hint}</span>
+						<button class="wgc-btn" title={tr!("widgets.cards_status.settings_plugins")}
+							on:click={|doc, ev| { ev.stop(); crate::view::defer(doc, settings); }}>"Plugins"<i:chev-r/></button>
+					</div>
+				</div>
+			</div>
+		);
 	}
 }
 
-/// Mounts the head and the region under it in `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
-	let h = ui!(ui, body =>
-		<div class="wgc-head">
-			<span class="wgc-ico" aria-hidden="true"><i:puzzle/></span>
-			<div class="wgc-name">
-				<span class="wgc-title">{tr!("widgets.cards_status.plugin_segments")}</span>
-				<span ref=sub class="wgc-sub"/>
-			</div>
+/// One segment row: a button running its command when it has one.
+struct Seg;
+
+impl RetainedComponent for Seg {
+	type Action = ();
+	type Props<'a> = &'a Row;
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, row: &Row) -> (NodeId, ()) {
+		let root = doc.create(if row.command.is_some() {
+			Tag::Button
+		} else {
+			Tag::Div
+		});
+		doc.append(parent, root);
+		paint_seg(doc, root, row);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, _: &mut (), row: &Row) {
+		paint_seg(doc, root, row);
+	}
+}
+
+/// Draws segment `r` into `root`: its tile, text and, with a command, the
+/// command's label and keys, running it on a click.
+fn paint_seg(doc: &mut Document, root: NodeId, r: &Row) {
+	let action = r.command.as_ref().map(|run| run.action.clone());
+	ui!(patch doc, root =>
+		<div class="wgc-status-seg" class:run={r.command.is_some()} data-tone={r.tone.as_deref()}
+			title={r.command.as_ref().map(|run| format!("{} · {}", run.label, run.action))}
+			on:click={move |doc, ev| {
+				let Some(action) = action.clone() else { return };
+				ev.stop();
+				crate::view::defer(doc, move |app| {
+					super::close(app);
+					super::super::act(app, &Act::Command(action));
+				});
+			}}>
+			<span class="wgc-status-tile" aria-hidden="true">
+				if let Some(icon) = r.icon.as_deref().and_then(stencil_surface::icons::named) {
+					<FittedIcon props={icon}/>
+				} else {
+					<span class="wgc-status-dot"/>
+				}
+			</span>
+			<span class="wgc-status-text">{r.text.as_str()}</span>
+			if let Some(run) = &r.command {
+				<span class="wgc-status-cmd">
+					<span class="wgc-status-label">{run.label.as_str()}</span>
+					if !run.keys.is_empty() {
+						<Kbds keys={&run.keys}/>
+					}
+					<span class="wgc-status-chev" aria-hidden="true"><i:chev-r/></span>
+				</span>
+			}
 		</div>
 	);
-	let main = ui!(ui, body => <div class="wgc-status-main"/>).root;
-	Nodes { sub: h.sub, main }
 }
 
 /// The pane's program (else its title, else its kind) and its directory's
@@ -216,7 +302,13 @@ fn view(cx: &Cx<'_>) -> View {
 
 /// `source`'s section of `rows`.
 fn group(source: &StatusSource, rows: Vec<Row>) -> Group {
-	Group { name: source.name.clone(), icon: source.icon.clone(), paused: source.paused, rows }
+	Group {
+		id: source.id.clone(),
+		name: source.name.clone(),
+		icon: source.icon.clone(),
+		paused: source.paused,
+		rows,
+	}
 }
 
 /// Segment `s` as a row, its command labeled as the palette labels it.
@@ -241,120 +333,6 @@ fn row(app: &Tern, s: &Segment) -> Row {
 		Run { action: action.clone(), label, keys }
 	});
 	Row { text: s.text.clone(), icon: s.icon.clone(), tone: s.tone.clone(), command }
-}
-
-/// Draws `view`'s sections, the quiet plugins' line and the footer in
-/// `host`.
-fn sections(ui: &mut Ui<Tern>, host: NodeId, view: &View) {
-	let View { groups, quiet } = view;
-	for group in groups {
-		let sec = ui!(ui, host =>
-			<div class="wgc-sec wgc-status-group">
-				<div class="wgc-sh">
-					<span ref=who class="wgc-status-who">
-						<span ref=ico class="wgc-status-pico" aria-hidden="true"/>
-						<span class="wgc-status-name">{group.name.clone()}</span>
-					</span>
-				</div>
-			</div>
-		);
-		let icon = group
-			.icon
-			.as_deref()
-			.and_then(stencil_surface::icons::named);
-		glyph_into(ui, sec.ico, &Glyph::Icon(icon.unwrap_or(Icon::Puzzle)));
-		if group.paused {
-			ui!(ui, sec.who => <span class="wgc-status-paused">{tr!("widgets.cards_status.paused")}</span>);
-			ui!(ui, sec.root =>
-				<div class="wgc-status-note">
-					{tr!("widgets.cards_status.its_formatter_ran_over_its_4_ms_budget_it_resumes_short")}
-				</div>
-			);
-		}
-		for r in &group.rows {
-			segment(ui, sec.root, r);
-		}
-	}
-	if !groups.is_empty() && !quiet.is_empty() {
-		let verb = if quiet.len() == 1 { "has" } else { "have" };
-		let line = tr!(
-			"widgets.cards_status.nothing_for_this_pane",
-			value = stencil_i18n::Arg::display(&(names(quiet))),
-			verb = stencil_i18n::Arg::display(&verb),
-		);
-		ui!(ui, host => <div class="wgc-sec wgc-status-quiet">{line}</div>);
-	}
-	let runs = groups
-		.iter()
-		.flat_map(|g| &g.rows)
-		.any(|r| r.command.is_some());
-	let hint = if runs {
-		tr!("widgets.cards_status.click_a_segment_to_run_it")
-	} else {
-		tr!("widgets.cards_status.updates_as_the_pane_changes")
-	};
-	let f = ui!(ui, host =>
-		<div class="wgc-foot">
-			<span class="wgc-hint">{hint.clone()}</span>
-			<button ref=more class="wgc-btn" title={tr!("widgets.cards_status.settings_plugins")}>
-				"Plugins"<i:chev-r/>
-			</button>
-		</div>
-	);
-	ui.on(f.more, EventKind::Click, |app: &mut Tern, ev| {
-		ev.stop();
-		settings(app);
-	});
-}
-
-/// Draws segment `r` as a row in `host`: a button running its command when
-/// it has one.
-fn segment(ui: &mut Ui<Tern>, host: NodeId, r: &Row) {
-	let (root, tile) = if r.command.is_some() {
-		let s = ui!(ui, host =>
-			<button class="wgc-status-seg run">
-				<span ref=tile class="wgc-status-tile" aria-hidden="true"/>
-				<span class="wgc-status-text">{r.text.clone()}</span>
-			</button>
-		);
-		(s.root, s.tile)
-	} else {
-		let s = ui!(ui, host =>
-			<div class="wgc-status-seg">
-				<span ref=tile class="wgc-status-tile" aria-hidden="true"/>
-				<span class="wgc-status-text">{r.text.clone()}</span>
-			</div>
-		);
-		(s.root, s.tile)
-	};
-	if let Some(tone) = &r.tone {
-		ui.set_attr(root, "data-tone", tone.clone());
-	}
-	match r.icon.as_deref().and_then(stencil_surface::icons::named) {
-		Some(icon) => glyph_into(ui, tile, &Glyph::Icon(icon)),
-		None => {
-			ui!(ui, tile => <span class="wgc-status-dot"/>);
-		},
-	}
-	let Some(run) = &r.command else {
-		return;
-	};
-	let c = ui!(ui, root =>
-		<span class="wgc-status-cmd">
-			<span class="wgc-status-label">{run.label.clone()}</span>
-		</span>
-	);
-	if !run.keys.is_empty() {
-		ui!(ui, c.root => <Kbds keys={&run.keys}/>);
-	}
-	ui!(ui, c.root => <span class="wgc-status-chev" aria-hidden="true"><i:chev-r/></span>);
-	ui.set_attr(root, "title", format!("{} · {}", run.label, run.action));
-	let action = run.action.clone();
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::close(app);
-		super::super::act(app, &Act::Command(action.clone()));
-	});
 }
 
 /// Hides the card and opens Settings › Plugins.

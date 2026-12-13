@@ -168,6 +168,38 @@ fn a_line_update_keeps_its_drawn_parts() {
 	assert_eq!(all(&pane, "[data-id=\"ln\"] .lgi").len(), 2);
 }
 
+/// A point's hover column keeps its element as the series moves on, so the
+/// tooltip under the pointer stays and reads the new value.
+#[test]
+fn a_line_update_keeps_its_hover_columns_and_retitles_them() {
+	let mut pane =
+		pane(json!([{"id": "ln", "k": "chart", "p": {"kind": "line", "series": [1, 2, 3]}}]));
+	let before = all(&pane, "[data-id=\"ln\"] .col");
+	assert_eq!(before.len(), 3);
+	pane.frame(json!([["set", "ln", {"series": [1, 5, 3, 4]}]]));
+	pane.sync();
+	let after = all(&pane, "[data-id=\"ln\"] .col");
+	assert_eq!(after.len(), 4);
+	assert_eq!(after[..3], before[..]);
+	let title = attr(&pane, after[1], "title").expect("a tooltip");
+	assert!(title.ends_with('5'), "{title}");
+}
+
+/// A heatmap's cells keep their elements through new values, each taking
+/// its new level.
+#[test]
+fn a_heatmap_update_keeps_its_cells_and_relevels_them() {
+	let mut pane = pane(json!([{"id": "hm", "k": "chart", "p": {"kind": "heatmap",
+		"rows": ["a", "b"], "cells": [[0, 4], [4, 4]]}}]));
+	let before = all(&pane, "[data-id=\"hm\"] .c");
+	let level = attr(&pane, before[0], "data-l");
+	pane.frame(json!([["set", "hm", {"cells": [[4, 4], [4, 4]]}]]));
+	pane.sync();
+	assert_eq!(all(&pane, "[data-id=\"hm\"] .c"), before);
+	assert_ne!(attr(&pane, before[0], "data-l"), level);
+	assert_eq!(attr(&pane, before[0], "data-l"), attr(&pane, before[1], "data-l"));
+}
+
 #[test]
 fn a_donut_splits_its_ring_by_share_and_totals_in_the_middle() {
 	let mut pane = pane(json!([{"id": "dn", "k": "chart", "p": {"kind": "donut",

@@ -37,7 +37,7 @@ impl Framing {
 		let (fw, fh) = (w + 2.0 * pad, h + 2.0 * pad);
 		let bounds = gfx::Rect::new(pad, pad, w, h);
 		let radii = gfx::Radii::all(self.radius);
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let backdrop = gfx::Rect::new(0.0, 0.0, fw, fh);
 		for layer in &self.backdrop {
 			scene.fill(backdrop, gfx::Radii::ZERO, layer);

@@ -22,10 +22,10 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_math::{Size, Vec2};
-use stencil_ui::{HasUi, Ui};
+use stencil_ui::Document;
 
 use super::{
-	ImageView,
+	ImageHandle, ImageView,
 	camera::{Camera, Pose},
 };
 
@@ -150,14 +150,14 @@ impl Member {
 ///
 /// Views that ticked before a later one published tick again. Returns
 /// whether frames are needed (as [`ImageView::tick`]).
-pub fn tick<A: HasUi>(ui: &mut Ui<A>, views: &mut [&mut ImageView], now: f64) -> bool {
-	tick_by(ui, views, now, |view| Some(&mut **view))
+pub fn tick(doc: &mut Document, views: &mut [&mut ImageView], now: f64) -> bool {
+	tick_by(doc, views, now, |view| Some(&mut **view))
 }
 
 /// [`tick`] over the image views `image` finds in `views` (the media
 /// viewers' shown pictures).
-pub(super) fn tick_by<A: HasUi, T>(
-	ui: &mut Ui<A>,
+pub(super) fn tick_by<T>(
+	doc: &mut Document,
 	views: &mut [T],
 	now: f64,
 	image: fn(&mut T) -> Option<&mut ImageView>,
@@ -165,14 +165,45 @@ pub(super) fn tick_by<A: HasUi, T>(
 	let mut more = false;
 	for view in views.iter_mut() {
 		if let Some(view) = image(view) {
-			more |= view.tick(ui, now);
+			more |= view.tick(doc, now);
 		}
 	}
 	for view in views.iter_mut() {
 		if let Some(view) = image(view)
 			&& view.link_behind()
 		{
-			more |= view.tick(ui, now);
+			more |= view.tick(doc, now);
+		}
+	}
+	more
+}
+
+/// Ticks linked `handles` to `now` (ms), followers in the leader's frame.
+///
+/// Views that ticked before a later one published tick again. Returns
+/// whether frames are needed (as [`ImageHandle::tick`]).
+pub fn tick_handles(doc: &mut Document, handles: &[ImageHandle], now: f64) -> bool {
+	tick_by_handle(doc, handles, now, |handle| Some(*handle))
+}
+
+/// [`tick_handles`] over the image handles `image` finds in `views`.
+pub(super) fn tick_by_handle<T>(
+	doc: &mut Document,
+	views: &[T],
+	now: f64,
+	image: fn(&T) -> Option<ImageHandle>,
+) -> bool {
+	let mut more = false;
+	for view in views {
+		if let Some(handle) = image(view) {
+			more |= handle.tick(doc, now);
+		}
+	}
+	for view in views {
+		if let Some(handle) = image(view)
+			&& handle.get(doc).is_some_and(ImageView::link_behind)
+		{
+			more |= handle.tick(doc, now);
 		}
 	}
 	more

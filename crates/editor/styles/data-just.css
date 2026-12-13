@@ -1,6 +1,7 @@
 /* A justfile's recipes (`.ed-dj-*`): the Tasks kind's Form mode. */
 
-.ed-dj {
+@scope (.ed-dj) {
+:scope {
 	flex: 1;
 	display: flex;
 	flex-direction: column;
@@ -510,4 +511,5 @@
 		font-size: 11px;
 		color: var(--t3);
 	}
+}
 }

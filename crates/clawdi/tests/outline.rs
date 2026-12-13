@@ -24,7 +24,7 @@ const CLEAR: Rgba8 = Rgba8([0, 0, 0, 0]);
 /// `fill` over `square` in a layer bounded by the square with an outline
 /// of `radius` in `color`.
 fn outlined(square: Rect, fill: Rgba, radius: f32, color: Rgba) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(square);
 	layer.filters = vec![outline(radius, color)];
 	scene.push_layer(layer);

@@ -20,9 +20,14 @@ use flume::Receiver;
 use stencil_image::{Format, Limits, PixelRect, PremulBitmap};
 #[cfg(native)]
 use stencil_ui::gfx::{ImageData, ImageFormat};
-use stencil_ui::{ImageKey, NodeId, PaintCx, Painted, Ui, gfx};
+use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted, gfx};
 
-use super::{Tern, account};
+#[cfg(native)]
+use super::services::Capability;
+use super::{
+	Tern, account,
+	reactive::{self, Change, Phase, Reaction},
+};
 
 /// The largest picture file or download read, in bytes.
 #[cfg(native)]
@@ -59,18 +64,41 @@ pub struct Picture {
 	/// The decoded levels of [`Self::source`], until they arrive.
 	#[cfg(native)]
 	loading: Option<Receiver<Option<Vec<PremulBitmap>>>>,
-	/// Wakes the window when they do.
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	reactive::install::<Picture>(&mut app.ui, owner, ());
 	#[cfg(native)]
-	wake:    stencil_thread::Wake,
+	app.subscribe(owner, &[Capability::Picture], poll);
+}
+
+impl Reaction for Picture {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Layout;
+
+	fn react(app: &mut Tern, owner: NodeId, _: &(), _: Change) {
+		let wanted = account::picture(app);
+		if app.picture.source.as_ref() == wanted {
+			return;
+		}
+		let wanted = wanted.cloned();
+		for &(_, key) in app.picture.levels.iter() {
+			app.ui.release_image_for(owner, key);
+		}
+		app.picture.levels = Rc::new([]);
+		#[cfg(native)]
+		{
+			app.picture.loading = wanted
+				.clone()
+				.map(|source| start(source, app.service_wake(Capability::Picture)));
+		}
+		app.picture.source = wanted;
+	}
 }
 
 impl Picture {
-	/// Takes the window's wake for the loads to come.
-	#[cfg(native)]
-	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
-		self.wake = wake;
-	}
-
 	/// What the avatars show: the uploaded picture's first image, if any
 	/// (it changes with the picture).
 	pub fn shown(&self) -> Option<ImageKey> {
@@ -79,12 +107,12 @@ impl Picture {
 
 	/// Paints the picture over avatar `node` (`.tn-peer-av.tn-me`), its initial
 	/// hidden; nothing until there is one.
-	pub fn paint(&self, ui: &mut Ui<Tern>, node: NodeId) {
+	pub fn paint(&self, doc: &mut Document, node: NodeId) {
 		if self.levels.is_empty() {
 			return;
 		}
-		ui.add_class(node, "has-img");
-		ui.set_painted(node, Avatar(Rc::clone(&self.levels)));
+		doc.add_class(node, "has-img");
+		doc.set_painted(node, Avatar(Rc::clone(&self.levels)));
 	}
 }
 
@@ -93,7 +121,7 @@ struct Avatar(Rc<[(u32, ImageKey)]>);
 
 impl Painted for Avatar {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let size = cx.content.w.min(cx.content.h);
+		let size = cx.content.raw().w.min(cx.content.raw().h);
 		let device = size * cx.scale;
 		let Some(&(_, key)) = self
 			.0
@@ -107,51 +135,35 @@ impl Painted for Avatar {
 		let Some(image) = cx.image(key) else {
 			return;
 		};
-		let rect = gfx::Rect::from_origin_size(cx.content.origin(), gfx::Size::new(size, size));
+		let rect = gfx::Rect::from_origin_size(cx.content.raw().origin(), gfx::Size::new(size, size));
 		cx.scene
 			.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
 	}
 }
 
-/// Follows the window's account: drops the picture of an account no longer
-/// signed in and starts loading the new one's.
-pub fn sync(app: &mut Tern) {
-	let wanted = account::picture(app);
-	if app.picture.source.as_ref() == wanted {
-		return;
-	}
-	let wanted = wanted.cloned();
-	for &(_, key) in app.picture.levels.iter() {
-		app.ui.remove_image(key);
-	}
-	app.picture.levels = Rc::new([]);
-	#[cfg(native)]
-	{
-		app.picture.loading = wanted.clone().map(|source| {
-			let (tx, rx) = flume::unbounded();
-			let wake = app.picture.wake.clone();
-			stencil_thread::Builder::new("stencil-account-picture", stencil_thread::Qos::User)
-				.spawn(move || {
-					let _span = tracing::debug_span!("account_picture").entered();
-					let levels = load(&source)
-						.inspect_err(|e| match &source {
-							Source::File(path) => tracing::warn!(
-								path = %path.display(), error = %e, "cannot load account picture"
-							),
-							Source::Url(url) => tracing::warn!(
-								error = %e.replace(url, "[picture URL]"), "cannot load account picture"
-							),
-						})
-						.ok();
-					if tx.send(levels).is_ok() {
-						wake.wake();
-					}
+/// Replacing the receiver cancels delivery of a previous account's result.
+#[cfg(native)]
+fn start(source: Source, wake: stencil_thread::Wake) -> Receiver<Option<Vec<PremulBitmap>>> {
+	let (tx, rx) = flume::bounded(1);
+	stencil_thread::Builder::new("stencil-account-picture", stencil_thread::Qos::User)
+		.spawn(move || {
+			let _span = tracing::debug_span!("account_picture").entered();
+			let levels = load(&source)
+				.inspect_err(|e| match &source {
+					Source::File(path) => tracing::warn!(
+						path = %path.display(), error = %e, "cannot load account picture"
+					),
+					Source::Url(url) => tracing::warn!(
+						error = %e.replace(url, "[picture URL]"), "cannot load account picture"
+					),
 				})
-				.expect("failed to spawn thread");
-			rx
-		});
-	}
-	app.picture.source = wanted;
+				.ok();
+			if tx.send(levels).is_ok() {
+				wake.wake();
+			}
+		})
+		.expect("failed to spawn thread");
+	rx
 }
 
 /// Whether the account's picture has loaded (or failed to), or it has none.
@@ -164,7 +176,7 @@ pub fn settled(app: &Tern) -> bool {
 
 /// Uploads the picture once it loaded and shows it.
 #[cfg(native)]
-pub fn poll(app: &mut Tern) {
+fn poll(app: &mut Tern) {
 	let Some(rx) = &app.picture.loading else {
 		return;
 	};
@@ -180,10 +192,11 @@ pub fn poll(app: &mut Tern) {
 	let Some(levels) = levels else {
 		return;
 	};
+	let owner = app.stage.root();
 	app.picture.levels = levels
 		.into_iter()
 		.map(|level| {
-			let key = app.ui.add_image(ImageData {
+			let key = app.ui.add_image_for(owner, ImageData {
 				width:  level.width,
 				height: level.height,
 				format: ImageFormat::Rgba8Premul,

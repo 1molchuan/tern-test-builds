@@ -7,14 +7,11 @@
 //! A tap on a row pushes its row page; a tap on a header steps its sort
 //! (↑ ↓ off); a long press on a header lifts the column menu.
 
-use stencil_db::sqlite::{
-	ObjectId,
-	query::{Direction, OrderBy},
-};
+use stencil_db::sqlite::query::{Direction, OrderBy};
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, grid::Pos};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui, css::Length, ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, PointerType, Tag, css::Length, ui};
 
 use super::super::{
 	SqliteView,
@@ -40,42 +37,21 @@ const FOOT: f32 = 96.0;
 
 /// The table page's parts over the grid.
 pub struct TablePage {
-	/// `.sqp-tbar`: the header and the chips.
-	#[cfg(native)]
-	pub root: NodeId,
-	/// The title.
-	title:    NodeId,
-	/// `N of M rows`.
-	sub:      NodeId,
-	/// The chips.
-	chips:    NodeId,
-	/// The row index chip.
-	idx:      NodeId,
-	/// Its text.
-	idx_t:    NodeId,
-	/// The one-based row number currently written on the chip.
-	idx_row:  usize,
+	/// The retained header and chips, also the column menu anchor.
+	root:     NodeId,
 	/// Its action pill.
 	pub pill: Pill,
-	/// What the chips last showed.
-	shown:    Option<ChipsKey>,
-	/// The grids whose touch input is wired (their slots).
-	wired:    Vec<u32>,
-	/// A finger dragging the index chip.
-	drag:     Option<Drag>,
 }
 
-/// What the chips show.
-#[derive(Clone, Debug, PartialEq)]
-struct ChipsKey {
-	/// The table.
-	table:   ObjectId,
-	/// Its filters.
-	filters: Vec<(String, String)>,
-	/// Its sort.
-	sort:    Vec<(String, bool)>,
-	/// Columns shown of all.
-	columns: (usize, usize),
+#[derive(Clone)]
+enum TableBarAct {
+	More(NodeId),
+	OpenFilter,
+	EditFilter(String, String),
+	ClearFilter(String),
+	FlipSort(String),
+	ClearSort,
+	OpenColumns,
 }
 
 /// A drag of the index chip.
@@ -93,84 +69,77 @@ struct Drag {
 
 /// Mounts block `id`'s table page into the Browse area `parent`, its
 /// header over the grids' `body`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, body: NodeId, id: u64) -> TablePage {
-	let r = ui!(ui, parent =>
-		<div class="sqp-tbar">
-			<div class="sqp-head">
-				<span class="sqp-hb-w"/>
-				<div class="sqp-ht-w">
-					<div ref=title class="sqp-ht" role="heading" aria-level="2"/>
-					<div ref=sub class="sqp-hs"/>
-				</div>
-				<span class="sqp-hb-w end">
-					<button class="sqp-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.phone_table.table_actions")}
-						on:click={move |app: &mut Tern, ev| more(app, id, ev)}><i:more/></button>
-				</span>
-			</div>
-			<div ref=chips class="sqp-chips" role="toolbar" aria-label={tr!("sqlite.phone_table.filters_and_columns")}/>
-		</div>
-	);
-	ui.insert_before(parent, r.root, Some(body));
-	let idx = ui!(ui, body =>
-		<div class="sqp-idx" role="button" tabindex="0" aria-label={tr!("sqlite.phone_table.go_to_row")}
-			on:pointerdown={move |app: &mut Tern, ev| idx_down(app, id, ev)}
-			on:pointermove={move |app: &mut Tern, ev| idx_move(app, id, ev)}
-			on:pointerup={move |app: &mut Tern, _| idx_up(app, id)}
-			on:pointercancel={move |app: &mut Tern, _| idx_cancel(app, id)}>
-			<span ref=t class="sqp-idx-t"/>
-		</div>
-	);
+pub fn mount(ui: &mut Document, parent: NodeId, body: NodeId, id: u64) -> TablePage {
+	let bar = ui.create(Tag::Div);
+	ui.add_class(bar, "sqp-tbar");
+	ui.on_action(bar, move |doc, act: &TableBarAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			TableBarAct::More(anchor) => more(app, id, anchor),
+			TableBarAct::OpenFilter => super::open_filter(app, id, None),
+			TableBarAct::EditFilter(c, t) => {
+				let col = column_of(app, id, &c);
+				super::sheets::open_filter(app, id, col, Some(t));
+			},
+			TableBarAct::ClearFilter(c) => {
+				if let Some(col) = column_of(app, id, &c) {
+					filters::set_filter(app, id, col, "");
+					touch::haptic(app, Haptic::Light);
+				}
+			},
+			TableBarAct::FlipSort(flip) => {
+				if let Some(col) = column_of(app, id, &flip) {
+					header_tap(app, id, col);
+				}
+			},
+			TableBarAct::ClearSort => set_sort(app, id, Vec::new()),
+			TableBarAct::OpenColumns => super::sheets::open_columns(app, id),
+		});
+		true
+	});
+	ui.insert_before(parent, bar, Some(body));
 	let pill = block_pill::mount(ui, parent);
 	block_pill::set(ui, pill, vec![
 		Act::new(tr!("sqlite.phone_table.find"))
 			.icon(Icon::Search)
 			.bare()
 			.key("find")
-			.on_click(move |app| browse::find::open(app, id, false)),
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| browse::find::open(app, id, false))
+			}),
 		Act::new(tr!("sqlite.phone_table.plot"))
 			.icon(Icon::Chart)
 			.key("plot")
-			.on_click(move |app| phone_query::open_plot(app, id)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| phone_query::open_plot(app, id))),
 		Act::new(tr!("sqlite.phone_table.record"))
 			.icon(Icon::Plus)
 			.primary()
 			.key("record")
-			.on_click(move |app| super::row::push_new(app, id)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| super::row::push_new(app, id))),
 	]);
-	TablePage {
-		#[cfg(native)]
-		root: r.root,
-		title: r.title,
-		sub: r.sub,
-		chips: r.chips,
-		idx: idx.root,
-		idx_t: idx.t,
-		idx_row: 0,
-		pill,
-		shown: None,
-		wired: Vec::new(),
-		drag: None,
-	}
+	TablePage { root: bar, pill }
 }
 
 /// The table page arrives (pushed from the database page): it slides in.
 pub fn arrive(app: &mut Tern, id: u64) {
-	let Some(root) = app.stage.sqlite(id).map(|v| v.browse.root) else {
+	let Some(root) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.browse.root)
+	else {
 		return;
 	};
 	super::push_in(&mut app.ui, root);
 }
 
 /// Brings the page up to date with the current tab.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
-	let id = view.id;
-	let _ = block;
-	wire(ui, view);
+pub fn sync(ui: &mut Document, view: &mut SqliteView, _block: &SqliteBlock) {
 	let Some(tab) = view.browse.tab() else {
 		return;
 	};
-	let name = tab.table.name.clone();
-	let total = view.structure.row_count(&name);
+	wire(ui, tab.grid.root(), view.id);
+	let name = &tab.table.name;
+	let total = view.structure.row_count(name);
 	let shown = match tab.model.count() {
 		RowCount::Complete(n) | RowCount::Partial(n) => Some(n),
 		RowCount::Unknown => None,
@@ -187,88 +156,71 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 		(Some(n), _) => format!("{} rows", browse::thousands(n)),
 		(None, _) => tr!("sqlite.phone_table.counting_rows").into_owned(),
 	};
-	let page = &view.phone.table;
-	ui.set_text(page.title, &name);
-	ui.set_text(page.sub, &sub);
 	let cols = tab.query.columns.len();
-	let hidden = (1..=cols).filter(|&c| tab.grid.is_hidden(c)).count();
-	let key = ChipsKey {
-		table:   tab.table.clone(),
-		filters: tab
-			.settings
-			.filters
-			.iter()
-			.map(|(k, v)| (k.clone(), v.clone()))
-			.collect(),
-		sort:    tab
-			.settings
-			.sort
-			.iter()
-			.map(|o| (o.expr.clone(), o.direction == Direction::Descending))
-			.collect(),
-		columns: (cols - hidden, cols),
+	let hidden = tab
+		.grid
+		.get(ui)
+		.map_or(0, |g| (1..=cols).filter(|&c| g.is_hidden(c)).count());
+	let shown = cols - hidden;
+	let cols_text = if shown == cols {
+		cols.to_string()
+	} else {
+		format!("{shown}/{cols}")
 	};
-	if view.phone.table.shown.as_ref() != Some(&key) {
-		chips(ui, view.phone.table.chips, id, &key);
-		view.phone.table.shown = Some(key);
+	// The desktop template places its own slots first when it patches.
+	let bar = view.phone.table.root;
+	let body = view.browse.body(ui);
+	if !ui
+		.children(view.browse.root)
+		.windows(2)
+		.any(|pair| pair == [bar, body])
+	{
+		ui.insert_before(view.browse.root, bar, Some(body));
 	}
-	place_idx(ui, view);
-}
-
-/// Rebuilds the chips: Filter, each filter (✕ clears it), the sort (✕
-/// clears it), Columns.
-fn chips(ui: &mut Ui<Tern>, host: NodeId, id: u64, key: &ChipsKey) {
-	ui.clear_children(host);
-	let f = ui!(ui, host =>
-		<button class="sqp-chip tp-press tp-btn" type="button" data-key="filter"
-			on:click={move |app: &mut Tern, _| super::open_filter(app, id, None)}>
-			<i:funnel/><span>{tr!("sqlite.phone_table.filter")}</span>
-		</button>
+	ui!(patch ui, bar =>
+		<div class="sqp-tbar">
+			<div class="sqp-head">
+				<span class="sqp-hb-w"/>
+				<div class="sqp-ht-w">
+					<div class="sqp-ht" role="heading" aria-level="2">{name.as_str()}</div>
+					<div class="sqp-hs">{sub}</div>
+				</div>
+				<span class="sqp-hb-w end">
+					<button class="sqp-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.phone_table.table_actions")}
+						on:click={|doc, ev| doc.emit(ev.current, TableBarAct::More(ev.current))}><i:more/></button>
+				</span>
+			</div>
+			<div class="sqp-chips" role="toolbar" aria-label={tr!("sqlite.phone_table.filters_and_columns")}>
+				<button class="sqp-chip tp-press tp-btn" type="button" data-key="filter" on:click={TableBarAct::OpenFilter}>
+					<i:funnel/><span>{tr!("sqlite.phone_table.filter")}</span>
+				</button>
+				for (column, text) in tab.settings.filters.iter(), key = column.clone() {
+					<span class="sqp-chip on" data-key="filter-on">
+						<button class="sqp-chip-b" type="button"
+							on:click={TableBarAct::EditFilter(column.clone(), text.clone())}>{chip_text(column, text)}</button>
+						<button class="sqp-chip-x" type="button"
+							aria-label={tr!("sqlite.phone_table.clear_the_filter_on_column", column = stencil_i18n::Arg::display(column))}
+							on:click={TableBarAct::ClearFilter(column.clone())}><i:x/></button>
+					</span>
+				}
+				if let Some(sort) = tab.settings.sort.first() {
+					<span class="sqp-chip on" data-key="sort">
+						<button class="sqp-chip-b" type="button" on:click={TableBarAct::FlipSort(sort.expr.clone())}>
+							{if sort.direction == Direction::Descending { "↓ " } else { "↑ " }}{sort.expr.as_str()}
+						</button>
+						<button class="sqp-chip-x" type="button" aria-label={tr!("sqlite.phone_table.clear_the_sort")}
+							on:click={TableBarAct::ClearSort}><i:x/></button>
+					</span>
+				}
+				<button class="sqp-chip tp-press tp-btn" type="button" data-key="columns"
+					on:click={TableBarAct::OpenColumns}>
+					<i:columns/><span>{tr!("sqlite.phone_table.columns")}</span><span class="n">{cols_text}</span>
+				</button>
+			</div>
+		</div>
 	);
-	let _ = f;
-	for (column, text) in &key.filters {
-		let (c1, c2, t) = (column.clone(), column.clone(), text.clone());
-		let r = ui!(ui, host =>
-			<span class="sqp-chip on" data-key="filter-on">
-				<button ref=body class="sqp-chip-b" type="button"
-					on:click={move |app: &mut Tern, _| {
-						let col = column_of(app, id, &c1);
-						super::sheets::open_filter(app, id, col, Some(t.clone()));
-					}}>{chip_text(column, text)}</button>
-				<button class="sqp-chip-x" type="button" aria-label={tr!("sqlite.phone_table.clear_the_filter_on_column", column = stencil_i18n::Arg::display(&(column)))}
-					on:click={move |app: &mut Tern, _| {
-						if let Some(col) = column_of(app, id, &c2) {
-							filters::set_filter(app, id, col, "");
-							touch::haptic(app, Haptic::Light);
-						}
-					}}><i:x/></button>
-			</span>
-		);
-		let _ = r.body;
-	}
-	if let Some((column, desc)) = key.sort.first() {
-		let label = format!("{} {column}", if *desc { "↓" } else { "↑" });
-		let flip = column.clone();
-		ui!(ui, host =>
-			<span class="sqp-chip on" data-key="sort">
-				<button class="sqp-chip-b" type="button"
-					on:click={move |app: &mut Tern, _| {
-						if let Some(col) = column_of(app, id, &flip) {
-							header_tap(app, id, col);
-						}
-					}}>{label}</button>
-				<button class="sqp-chip-x" type="button" aria-label={tr!("sqlite.phone_table.clear_the_sort")}
-					on:click={move |app: &mut Tern, _| set_sort(app, id, Vec::new())}><i:x/></button>
-			</span>
-		);
-	}
-	let (shown, all) = key.columns;
-	ui!(ui, host =>
-		<button class="sqp-chip tp-press tp-btn" type="button" data-key="columns"
-			on:click={move |app: &mut Tern, _| super::sheets::open_columns(app, id)}>
-			<i:columns/><span>{tr!("sqlite.phone_table.columns")}</span><span class="n">{if shown == all { all.to_string() } else { format!("{shown}/{all}") }}</span>
-		</button>
-	);
+	drop(tab);
+	let _ = place_idx(ui, view);
 }
 
 /// A filter as its chip reads: `album_id < 4`, `name ~ salt`.
@@ -280,7 +232,7 @@ pub fn chip_text(column: &str, text: &str) -> String {
 /// Grid column of `name` in block `id`'s current tab.
 fn column_of(app: &Tern, id: u64, name: &str) -> Option<usize> {
 	app.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.tab())
 		.and_then(|t| t.meta.columns.iter().position(|c| c.name == name))
 		.map(|i| i + 1)
@@ -290,7 +242,7 @@ fn column_of(app: &Tern, id: u64, name: &str) -> Option<usize> {
 fn set_sort(app: &mut Tern, id: u64, sort: Vec<OrderBy>) {
 	let Some(table) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.tab())
 		.map(|t| t.table.clone())
 	else {
@@ -309,7 +261,7 @@ pub fn header_tap(app: &mut Tern, id: u64, col: usize) {
 	};
 	let now = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.tab())
 		.and_then(|t| match t.settings.sort.as_slice() {
 			[only] if only.expr == name => Some(only.direction),
@@ -330,201 +282,191 @@ pub fn column_menu(app: &mut Tern, id: u64, name: &str) -> bool {
 	let Some(col) = column_of(app, id, name) else {
 		return false;
 	};
-	let Some(bar) = app.stage.sqlite(id).map(|v| v.phone.table.root) else {
+	let Some(bar) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.phone.table.root)
+	else {
 		return false;
 	};
-	let r = app.ui.rect(bar);
+	let r = app.ui.rect(bar).raw();
 	super::lifted(app);
 	browse::columns::header_menu(app, id, Some(col), r.x + r.w * 0.4, r.y + r.h + HEAD);
 	true
 }
 
 /// ⋯ in the header: the table's other actions.
-fn more(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(tab) = app.stage.sqlite(id).and_then(|v| v.browse.tab()) else {
+fn more(app: &mut Tern, id: u64, anchor: NodeId) {
+	let Some(tab) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.browse.tab())
+	else {
 		return;
 	};
 	let table = tab.table.clone();
 	let is_view = tab.meta.is_view;
+	drop(tab);
 	let (t1, t2) = (table.clone(), table);
 	let items = vec![
 		MenuItem::new(tr!("sqlite.phone_table.columns_2"))
 			.lead(Icon::Columns)
-			.on_click(move |app: &mut Tern| super::sheets::open_columns(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| super::sheets::open_columns(app, id));
+			}),
 		MenuItem::new(tr!("sqlite.phone_table.clear_filters"))
 			.lead(Icon::FunnelX)
-			.on_click(move |app: &mut Tern| filters::clear(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| filters::clear(app, id));
+			}),
 		MenuItem::new(tr!("sqlite.phone_table.refresh"))
 			.lead(Icon::Repeat)
-			.on_click(move |app: &mut Tern| browse::refresh(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| browse::refresh(app, id));
+			}),
 		MenuItem::separator(),
 		MenuItem::new(tr!("sqlite.phone_table.export_csv_json"))
 			.lead(Icon::Share)
-			.on_click(move |app: &mut Tern| {
-				dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![t1.clone()]);
+			.on_click(move |doc: &mut Document| {
+				let t1 = t1.clone();
+				crate::view::defer(doc, move |app| {
+					dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![t1]);
+				});
 			}),
 		MenuItem::new(tr!("sqlite.phone_table.modify_table"))
 			.lead(Icon::Pen)
 			.disabled(is_view)
-			.on_click(move |app: &mut Tern| phone_query::open_schema(app, id, Some(t2.clone()))),
+			.on_click(move |doc: &mut Document| {
+				let t2 = t2.clone();
+				crate::view::defer(doc, move |app| phone_query::open_schema(app, id, Some(t2)));
+			}),
 	];
-	menus::toggle_below(app, ev.current, items);
+	menus::toggle_below(app, anchor, items);
 }
 
 /// Wires the touch input of grids not wired yet: a finger pressed on a
 /// cell pans rather than drags a selection, and a tap pushes its row.
-fn wire(ui: &mut Ui<Tern>, view: &mut SqliteView) {
-	let id = view.id;
-	for tab in &view.browse.tabs {
-		if view.phone.table.wired.contains(&tab.uid) {
-			continue;
+fn wire(ui: &mut Document, root: NodeId, id: u64) {
+	struct TouchGrid;
+	if ui.state::<TouchGrid>(root).is_some() {
+		return;
+	}
+	ui.set_state(root, TouchGrid);
+	ui.on(root, EventKind::PointerDown, move |doc, ev| {
+		if phone_query::on(doc)
+			&& ev.pointer.kind == PointerType::Touch
+			&& ev.button == PointerButton::Primary
+		{
+			// The grid captured the press for a selection drag: a finger pans
+			// instead.
+			doc.release_pointer_capture();
 		}
-		view.phone.table.wired.push(tab.uid);
-		let root = tab.grid.root();
-		ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			let phone = app.stage.sqlite(id).is_some_and(|v| v.phone.on);
-			if phone && ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
-				// The grid captured the press for a selection drag: a
-				// finger pans instead.
-				app.ui.release_pointer_capture();
-			}
-		});
-		ui.on(root, EventKind::Click, move |app: &mut Tern, ev| {
-			let phone = app.stage.sqlite(id).is_some_and(|v| v.phone.on);
-			if !phone
-				|| ev.button != PointerButton::Primary
-				|| app.ui.closest(ev.target, ".gr-row").is_none()
-			{
-				return;
-			}
+	});
+	ui.on(root, EventKind::Click, move |doc, ev| {
+		if !phone_query::on(doc)
+			|| ev.button != PointerButton::Primary
+			|| doc.closest(ev.target, ".gr-row").is_none()
+		{
+			return;
+		}
+		crate::view::defer(doc, move |app| {
 			let row = app
 				.stage
-				.sqlite(id)
+				.registered::<SqliteView>(id)
 				.and_then(|v| v.browse.tab())
-				.and_then(|t| t.grid.current())
+				.and_then(|t| t.grid.get(&app.ui)?.current())
 				.map(|p: Pos| p.row);
 			if let Some(row) = row {
 				super::open_row(app, id, row);
 			}
 		});
-	}
+	});
 }
 
 /// Puts the index chip beside the rows in view, at the scroll's share of
 /// the grid's height, naming the first row in view.
-fn place_idx(ui: &mut Ui<Tern>, view: &mut SqliteView) {
-	let idx = view.phone.table.idx;
-	let Some(tab) = view.browse.tab() else {
-		ui.add_class(idx, "off");
-		return;
-	};
-	let scroller = tab.grid.scroller();
-	let client = ui.client_size(scroller).h;
-	let full = ui.scroll_size(scroller).h;
-	let max = (full - client).max(0.0);
-	if max < 1.0 || tab.model.rows() == 0 {
-		ui.add_class(idx, "off");
-		return;
-	}
-	ui.remove_class(idx, "off");
-	let top = ui.node(scroller).scroll[1];
-	let room = (client - HEAD - CHIP_H - FOOT).max(0.0);
-	let y = HEAD + 6.0 + room * (top / max).clamp(0.0, 1.0);
-	ui.style(idx).var("--sqp-idx-y", Length::Px(y));
-	let first = tab.grid.visible_rows().start + 1;
-	let page = &mut view.phone.table;
-	if page.idx_row != first {
-		ui.set_text(page.idx_t, &browse::thousands(first));
-		page.idx_row = first;
-	}
+fn place_idx(ui: &mut Document, view: &SqliteView) -> Option<(NodeId, usize)> {
+	let body = view.browse.body(ui);
+	let id = view.id;
+	let position = view.browse.tab().and_then(|tab| {
+		let grid = tab.grid.get(ui)?;
+		let scroller = grid.scroller();
+		let client = ui.client_size(scroller).h;
+		let max = ui.scroll_size(scroller).h - client;
+		if max < 1.0 || tab.model.rows() == 0 {
+			return None;
+		}
+		let top = ui.node(scroller).scroll[1];
+		let room = (client - HEAD - CHIP_H - FOOT).max(0.0);
+		let y = HEAD + 6.0 + room * (top / max).clamp(0.0, 1.0);
+		Some((scroller, grid.visible_rows().start, y))
+	});
+	let row = position.map(|(scroller, first, _)| (scroller, first));
+	let chip = ui!(retain ui, body =>
+		<div class="sqp-idx" class:off={row.is_none()} role="button" tabindex="0"
+			memo={(row, stencil_i18n::revision())} aria-label={tr!("sqlite.phone_table.go_to_row")}
+			on:pointerdown={move |doc, ev| {
+				if let Some((scroller, first)) = row && ev.button == PointerButton::Primary {
+					ev.prevent();
+					ev.stop();
+					doc.set_pointer_capture(ev.current);
+					let top0 = doc.node(scroller).scroll[1];
+					doc.set_state(ev.current, Drag { y0: ev.y, top0, moved: false, bucket: first / 100 });
+				}
+			}}
+			on:pointermove={move |doc, ev| {
+				if let Some((scroller, _)) = row {
+					idx_move_at(doc, scroller, ev.current, ev.y);
+				}
+			}}
+			on:pointerup={move |doc, ev| {
+				doc.release_pointer_capture();
+				if doc.take_state::<Drag>(ev.current).is_some_and(|d| !d.moved) {
+					crate::view::defer(doc, move |app| super::sheets::open_goto(app, id));
+				}
+			}}
+			on:pointercancel={|doc, ev| {
+				doc.release_pointer_capture();
+				doc.take_state::<Drag>(ev.current);
+			}}>
+			if let Some((_, first)) = row {
+				<span class="sqp-idx-t">{browse::thousands(first + 1)}</span>
+			}
+		</div>
+	);
+	let (_, first, y) = position?;
+	ui.style(chip).var("--sqp-idx-y", Length::Px(y));
+	Some((chip, first))
 }
 
-/// The grid followed its viewport. Move the chip and, while a finger
-/// scrubs it, tick on the hundred the grid actually reached.
+/// Tick on the hundred the grid actually reached while a finger scrubs it.
 pub(in crate::view::sqlite) fn follow_idx(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
-		return;
-	};
-	place_idx(&mut app.ui, view);
-	let page = &mut view.phone.table;
-	let bucket = page.idx_row.saturating_sub(1) / 100;
-	if let Some(d) = page.drag.as_mut()
+	if let Some(view) = app.stage.registered::<SqliteView>(id)
+		&& let Some((chip, first)) = place_idx(&mut app.ui, view)
+		&& let Some(d) = app.ui.state_mut::<Drag>(chip)
 		&& d.moved
-		&& d.bucket != bucket
+		&& d.bucket != first / 100
 	{
-		d.bucket = bucket;
+		d.bucket = first / 100;
 		touch::haptic(app, Haptic::Selection);
 	}
 }
 
-/// A press on the index chip: it may drag.
-fn idx_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	let Some(scroller) = app
-		.stage
-		.sqlite(id)
-		.and_then(|v| v.browse.tab())
-		.map(|t| t.grid.scroller())
-	else {
+/// The chip follows the finger 1:1; the rows scroll by the same share.
+fn idx_move_at(ui: &mut Document, scroller: NodeId, chip: NodeId, y: f32) {
+	let Some(d) = ui.state_mut::<Drag>(chip) else {
 		return;
 	};
-	ev.prevent();
-	ev.stop();
-	let top0 = app.ui.node(scroller).scroll[1];
-	app.ui.set_pointer_capture(ev.current);
-	let first = app
-		.stage
-		.sqlite(id)
-		.and_then(|v| v.browse.tab())
-		.map_or(0, |t| t.grid.visible_rows().start);
-	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.phone.table.drag = Some(Drag { y0: ev.y, top0, moved: false, bucket: first / 100 });
-	}
-}
-
-/// The chip follows the finger 1:1; the rows scroll by the same share,
-/// with a selection tick every hundred rows.
-fn idx_move(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
-		return;
-	};
-	let Some(d) = view.phone.table.drag.as_mut() else {
-		return;
-	};
-	let Some(tab) = view.browse.tab() else {
-		return;
-	};
-	let scroller = tab.grid.scroller();
-	let dy = ev.y - d.y0;
+	let dy = y - d.y0;
 	if !d.moved && dy.abs() < 4.0 {
 		return;
 	}
-	let client = app.ui.client_size(scroller).h;
-	let max = (app.ui.scroll_size(scroller).h - client).max(0.0);
-	let room = (client - HEAD - CHIP_H - FOOT).max(1.0);
-	let top = (d.top0 + dy / room * max).clamp(0.0, max);
-	let left = app.ui.node(scroller).scroll[0];
 	d.moved = true;
-	app.ui
-		.scroll_to(scroller, left, top, stencil_ui::ScrollBehavior::Auto);
-}
-
-/// The finger lifts: a tap opens Go to row.
-fn idx_up(app: &mut Tern, id: u64) {
-	let drag = app
-		.stage
-		.sqlite_mut(id)
-		.and_then(|v| v.phone.table.drag.take());
-	if drag.is_some_and(|d| !d.moved) {
-		super::sheets::open_goto(app, id);
-	}
-}
-
-/// The press was cancelled.
-fn idx_cancel(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.phone.table.drag = None;
-	}
+	let top0 = d.top0;
+	let client = ui.client_size(scroller).h;
+	let max = (ui.scroll_size(scroller).h - client).max(0.0);
+	let room = (client - HEAD - CHIP_H - FOOT).max(1.0);
+	let top = (top0 + dy / room * max).clamp(0.0, max);
+	let left = ui.node(scroller).scroll[0];
+	ui.scroll_to(scroller, left, top, stencil_ui::ScrollBehavior::Auto);
 }

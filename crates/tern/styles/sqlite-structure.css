@@ -3,8 +3,11 @@
    the tools' dialogs (view/sqlite/{structure,pragmas,tools}.rs). Loaded
    after sqlite.css, whose listing rules it builds on. */
 
-/* toolbar: create · modify/delete (labels follow the selection) │ counts · refresh */
-.sq-st-bar {
+@layer defaults;
+
+@scope (.tn-sql) {
+	/* toolbar: create · modify/delete (labels follow the selection) │ counts · refresh */
+	.sq-st-bar {
 	flex: none;
 	display: flex;
 	align-items: center;
@@ -84,16 +87,16 @@
 	margin: 0 2px;
 	background: var(--l2);
 }
-.tn-sql.narrow {
-	.sq-tb .lbl {
-		display: none;
+	@container sqlite (width < 720px) {
+		.sq-tb .lbl {
+			display: none;
+		}
+		.sq-tb {
+			width: 28px;
+			padding: 0;
+			justify-content: center;
+		}
 	}
-	.sq-tb {
-		width: 28px;
-		padding: 0;
-		justify-content: center;
-	}
-}
 
 /* the structure font (Settings › Databases, DB4S db/fontsize) scales rows */
 .sq-st-list {
@@ -469,14 +472,15 @@
 			pointer-events: none;
 		}
 	}
-	.kbd {
-		height: 17px;
-		min-width: 17px;
-		margin-left: 6px;
-		margin-right: -4px;
-		font-size: 10.5px;
-		&.off {
-			display: none;
+		.kbd {
+			height: 17px;
+			min-width: 17px;
+			margin-left: 6px;
+			margin-right: -4px;
+			font-size: 10.5px;
+			&.off {
+				display: none;
+			}
 		}
 	}
 }

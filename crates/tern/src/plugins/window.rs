@@ -35,7 +35,7 @@ use stencil_plugins::{
 	watch::Watcher,
 	widget::{self, WidgetView},
 };
-use stencil_ui::Ui;
+use stencil_ui::Document;
 
 use super::{
 	Command, Decision, Event, FilesButton, FilesInput, Formatters, LinkRequest, OpenRequest,
@@ -44,6 +44,7 @@ use super::{
 use crate::{session::Toast, view::Tern};
 
 pub mod carly;
+mod mounts;
 mod secrets;
 
 /// The budget of a chrome formatter or an `available` check.
@@ -94,6 +95,8 @@ pub struct Window {
 	/// What reaches outside the VMs: the wake, the watcher, Carly's queued
 	/// questions and the processes that outlive a reload.
 	host:     Host,
+	/// The `tern.ui` mounts in the window.
+	mounts:   mounts::Live,
 }
 
 /// The loaded plugins and their (re)load lifecycle.
@@ -211,6 +214,8 @@ struct WindowPlugin {
 	dir:      PathBuf,
 	/// What its entry registered.
 	handlers: Rc<RefCell<Handlers>>,
+	/// Its `[ui.<name>]` entries, which `tern.ui.mount` mounts by name.
+	ui:       Vec<Rc<stencil_plugins::catalog::UiBundle>>,
 }
 
 /// What a plugin's window entry registered.
@@ -251,6 +256,8 @@ struct Handlers {
 	carly_pending: Vec<carly::Pending>,
 	/// `tern.css` sheets not installed yet: name, source.
 	sheets:        Vec<(String, String)>,
+	/// `tern.ui.mount` mounts it wants shown.
+	mounts:        mounts::Requests,
 	/// Rows, binds, formatters or widgets changed since the window last read
 	/// them.
 	changed:       bool,
@@ -329,6 +336,16 @@ impl Window {
 	/// The plugins' Files pane header buttons, in plugin order.
 	pub fn files_buttons(&self) -> &[FilesButton] {
 		&self.contrib.files
+	}
+
+	/// Plugin `plugin`'s live window mount `id`, for granting it native
+	/// leaves (`view::replica::providers`).
+	pub(crate) fn mount_mut(
+		&mut self,
+		plugin: &str,
+		id: &str,
+	) -> Option<&mut crate::view::replica::mount::Mount> {
+		self.mounts.get_mut(plugin, id)
 	}
 
 	/// This window's local plugins with their status and the window hooks
@@ -653,6 +670,8 @@ impl WindowPlugin {
 			clock:   Clock::default(),
 		})?;
 		vm.join(children);
+		vm.lua()
+			.set_app_data(cx::cap::Grants(package.manifest.capabilities.clone()));
 		Vm::set_process_env(vm.lua(), crate::daemon::identity::WINDOW_KEY_ENV, key);
 		// No pane runs them: a pane this window's process was started from
 		// must not take `tern` commands to that pane's window
@@ -660,9 +679,16 @@ impl WindowPlugin {
 		Vm::set_process_env(vm.lua(), crate::daemon::identity::PANE_ENV, "");
 		Vm::set_process_env(vm.lua(), crate::daemon::identity::PANE_SOCKET_ENV, "");
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
+		let entries: Rc<[String]> = package.ui.iter().map(|b| b.name.clone()).collect();
+		mounts::install(&vm, &handlers, wake.clone(), entries).map_err(|e| e.to_string())?;
 		install(&vm, &handlers, wake).map_err(|e| e.to_string())?;
 		vm.run(&package.path(entry))?;
-		Ok(Self { vm, dir: package.dir.clone(), handlers })
+		Ok(Self {
+			vm,
+			dir: package.dir.clone(),
+			handlers,
+			ui: package.ui.iter().cloned().map(Rc::new).collect(),
+		})
 	}
 }
 
@@ -1218,6 +1244,7 @@ fn unload(p: &WindowPlugin, app: &mut Tern) {
 	for func in &handlers(p, "unload") {
 		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
 	}
+	cx::cap::cancel(app, p.vm.lua());
 }
 
 /// Hands plugin `p`'s `process_exit` handlers the ends of children an
@@ -1346,11 +1373,12 @@ fn settle(app: &mut Tern) {
 		app.session
 			.set_plugin_icons(app.plugins.contrib.program_icons.clone());
 	}
+	mounts::sync(app);
 }
 
 /// Puts sheet `name` (`src`) in place, last in the cascade the first time,
 /// and remembers it in `names`.
-fn install_sheet(ui: &mut Ui<Tern>, names: &mut Vec<String>, name: &str, src: &str) {
+fn install_sheet(ui: &mut Document, names: &mut Vec<String>, name: &str, src: &str) {
 	let errors = ui.replace_sheet(name, src);
 	if !errors.is_empty() {
 		tracing::warn!(sheet = name, errors = ?errors, "plugin style sheet has errors");
@@ -1419,6 +1447,7 @@ pub fn reload(app: &mut Tern) {
 	for p in &old.registry.plugins {
 		unload(p, app);
 	}
+	old.mounts.retire_all(app);
 	carly::reload(&old);
 	for name in &old.registry.sheets {
 		app.ui.remove_sheet(name);
@@ -1558,6 +1587,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 	}
 	let _span = tracing::debug_span!("plugins_window_reload_one", plugin = id).entered();
 	let mut window = std::mem::take(&mut app.plugins);
+	window.mounts.retire_plugin(app, id);
 	if let Some(at) = window.registry.plugins.iter().position(|p| p.vm.id() == id) {
 		let old = window.registry.plugins.remove(at);
 		unload(&old, app);
@@ -2038,6 +2068,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	if app.plugins.registry.live && (dirty || app.plugins.registry.reload_asked) {
 		reload(app);
 	}
+	mounts::deliver(app);
+	mounts::refresh(app);
 	let failures = app.plugins.chrome.failures.take();
 	let mut events = std::mem::take(&mut app.session.plugin.events);
 	agent_states(app, &mut events);

@@ -9,7 +9,7 @@ mod tests {
 	use stencil_i18n::{Locale, with_locale};
 
 	use super::CATALOG;
-	use crate::{AttrValue, Document, Shortcut, Tag, Ui, a11y, style, text::Direction};
+	use crate::{AttrValue, Document, Shortcut, Tag, a11y, style, text::Direction};
 
 	#[test]
 	fn catalog_validates() {
@@ -34,7 +34,7 @@ mod tests {
 
 	#[test]
 	fn document_syncs_locale_without_dirtying_an_unchanged_root() {
-		let mut ui = with_locale(Locale::EN, Ui::<()>::new);
+		let mut ui = with_locale(Locale::EN, Document::new);
 		let root = ui.root();
 		let body = ui.body();
 		let input = ui.create(Tag::Input);

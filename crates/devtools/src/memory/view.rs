@@ -5,11 +5,11 @@
 //! and the largest canvases by element), the per-tag table (sortable by any
 //! column) and the detached subtrees.
 
-use std::collections::HashMap;
+use std::rc::Rc;
 
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_ui::{EventKind, Items, NodeId, Tag, Ui, ui};
+use stencil_ui::{Document, EventKind, ItemSelection, NodeId, Tag, ui};
 
 use super::{GpuSnapshot, Request, Snapshot};
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
 		count,
 		view::{bytes, el, set_hidden, text},
 	},
-	view::{Front, Hosts},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// A per-tag table column.
@@ -92,9 +92,8 @@ struct Card {
 }
 
 /// One per-tag row's cells.
+#[derive(Clone, Copy)]
 struct TagRow {
-	/// The row.
-	row:   NodeId,
 	/// Tag name, count bar, count, change, detached.
 	cells: [NodeId; 5],
 }
@@ -154,15 +153,9 @@ pub struct Panel {
 	/// Pooled canvas rows.
 	canvas_rows: Vec<CanvasRow>,
 	/// The per-tag table's headers and column geometry.
-	heads:       stencil_kit::Table<Front>,
+	heads:       stencil_kit::Table,
 	/// The per-tag table's virtual row container.
 	tag_list:    NodeId,
-	/// Mounted per-tag row caches.
-	tag_rows:    HashMap<NodeId, TagRow>,
-	/// Sorted per-tag data.
-	tag_data:    Vec<(String, usize, Option<i128>, usize)>,
-	/// Largest tag count, for the meter scale.
-	tag_most:    usize,
 	/// The detached list's heading count.
 	roots_head:  NodeId,
 	/// The detached list.
@@ -177,109 +170,94 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Memory);
-		let r = ui!(ui, host =>
+		let [
+			mut status,
+			mut empty,
+			mut body,
+			mut cards_el,
+			mut gpu,
+			mut gpu_head,
+			mut gpu_cards_el,
+			mut kind_list,
+			mut canvas_head,
+			mut canvas_list,
+			mut head,
+			mut tag_list_el,
+			mut roots_head,
+			mut root_list,
+		] = [NodeId::default(); 14];
+		let root = ui!(retain ui, host =>
 			<div class="dt-memory">
 				<div class="dt-toolbar mem-bar" role="toolbar" aria-label={tr!("memory.memory")}>
 					<button class="dt-tool" title={tr!("memory.take_snapshot_s")} aria-label={tr!("memory.take_snapshot")}
-						on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Snapshot))}><i:database/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Top::Memory(Request::Snapshot)))}><i:database/></button>
 					<button class="dt-tool" title={tr!("memory.clear_snapshots")} aria-label={tr!("memory.clear_snapshots")}
-						on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Clear))}><i:trash/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Top::Memory(Request::Clear)))}><i:trash/></button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<span ref=status class="mem-status" role="status"/>
+					<span ref={&mut status} class="mem-status" role="status"/>
 				</div>
-				<div ref=empty class="dt-empty mem-empty">
+				<div ref={&mut empty} class="dt-empty mem-empty">
 					<div class="mem-empty-in">
 						<p class="mem-empty-t">{tr!("memory.no_snapshot_yet")}</p>
 						<p class="mem-empty-d">{tr!("memory.a_snapshot_counts_the_document_s_nodes_listeners_images_and_stylesheets_finds_detached_subtrees_still_held_in_memory_and_breaks_down_what_the_renderer_holds_on_the_gpu")}</p>
 						<button class="mem-take" title={tr!("memory.take_snapshot_s")}
-							on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Snapshot))}>{tr!("memory.take_snapshot")}</button>
+							on:click={|doc, _| with_front(doc, |_, dt| dt.send(Top::Memory(Request::Snapshot)))}>{tr!("memory.take_snapshot")}</button>
 					</div>
 				</div>
-				<div ref=body class="mem-body" hidden="true">
-					<section ref=cards class="mem-cards" aria-label={tr!("memory.totals")}/>
-					<section ref=gpu class="mem-gpu" aria-label={tr!("memory.gpu_memory")}>
-						<h3 ref=gpu_head class="mem-h">{tr!("memory.gpu_memory")}</h3>
-						<div ref=gpu_cards class="mem-cards"/>
+				<div ref={&mut body} class="mem-body" hidden="true">
+					<section ref={&mut cards_el} class="mem-cards" aria-label={tr!("memory.totals")}/>
+					<section ref={&mut gpu} class="mem-gpu" aria-label={tr!("memory.gpu_memory")}>
+						<h3 ref={&mut gpu_head} class="mem-h">{tr!("memory.gpu_memory")}</h3>
+						<div ref={&mut gpu_cards_el} class="mem-cards"/>
 						<div class="mem-cols">
 							<section class="mem-kinds" aria-label={tr!("memory.gpu_memory_by_kind")}>
 								<h3 class="mem-h">{tr!("memory.by_kind")}</h3>
-								<div ref=kind_list class="mem-list" role="list"/>
+								<div ref={&mut kind_list} class="mem-list" role="list"/>
 							</section>
 							<section class="mem-roots" aria-label={tr!("memory.largest_canvases")}>
-								<h3 ref=canvas_head class="mem-h">{tr!("memory.largest_canvases")}</h3>
-								<div ref=canvas_list class="mem-list" role="list"/>
+								<h3 ref={&mut canvas_head} class="mem-h">{tr!("memory.largest_canvases")}</h3>
+								<div ref={&mut canvas_list} class="mem-list" role="list"/>
 							</section>
 						</div>
 					</section>
 					<div class="mem-cols">
 						<section class="mem-tags" aria-label={tr!("memory.elements_by_tag")}>
-							<div ref=head class="mem-row head"/>
-							<div ref=tag_list class="mem-list" role="grid" aria-label={tr!("memory.elements_by_tag")}/>
+							<div ref={&mut head} class="mem-row head"/>
+							<div ref={&mut tag_list_el} class="mem-list" role="grid" aria-label={tr!("memory.elements_by_tag")}/>
 						</section>
 						<section class="mem-roots" aria-label={tr!("memory.detached_subtrees")}>
-							<h3 ref=roots_head class="mem-h">{tr!("memory.detached_subtrees")}</h3>
-							<div ref=root_list class="mem-list" role="list"/>
+							<h3 ref={&mut roots_head} class="mem-h">{tr!("memory.detached_subtrees")}</h3>
+							<div ref={&mut root_list} class="mem-list" role="list"/>
 						</section>
 					</div>
 				</div>
 			</div>
 		);
-		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
+		ui.on(root, EventKind::KeyDown, |doc, ev| {
 			let cmd = ev.mods.primary;
 			if cmd && matches!(ev.key, Some(stencil_ui::Key::Char('s' | 'S'))) {
-				dt.send(Top::Memory(Request::Snapshot));
+				with_front(doc, |_, dt| dt.send(Top::Memory(Request::Snapshot)));
 				ev.prevent();
 				ev.stop();
 			}
 		});
-		let cards = card_row(ui, r.cards, totals(&Snapshot::default()).map(|(label, ..)| label));
+		let cards = card_row(ui, cards_el, totals(&Snapshot::default()).map(|(label, ..)| label));
 		let gpu_cards =
-			card_row(ui, r.gpu_cards, gpu_totals(&GpuSnapshot::default()).map(|(label, ..)| label));
-		ui.on(r.canvas_list, EventKind::PointerLeave, |dt: &mut Front, _| {
-			dt.send(Top::Highlight(None));
+			card_row(ui, gpu_cards_el, gpu_totals(&GpuSnapshot::default()).map(|(label, ..)| label));
+		ui.on(canvas_list, EventKind::PointerLeave, |doc, _| {
+			with_front(doc, |_, dt| dt.send(Top::Highlight(None)));
 		});
 		let labels = Col::ALL.map(Col::label);
 		let columns = tag_columns(&labels);
-		let table = stencil_kit::Table::mount(
+		let table = stencil_kit::Table::mount_pull_with(
 			ui,
-			r.head,
-			r.tag_list,
+			head,
+			tag_list_el,
 			&columns,
 			20.0,
-			Items {
-				mount:   Box::new(|dt: &mut Front, index| {
-					let node = stencil_kit::rows::row(&mut dt.ui, "mem-row");
-					stencil_kit::table::row(&mut dt.ui, node);
-					let columns = &dt.panels.memory.heads.columns;
-					let cells = std::array::from_fn(|i| {
-						let cell =
-							el(&mut dt.ui, node, Tag::Span, if i == 1 { "mem-meter" } else { "mem-c" });
-						if i == 1 {
-							dt.ui.set_attr(cell, "aria-hidden", "true");
-						} else {
-							let column = if i == 0 { 0 } else { i - 1 };
-							stencil_kit::table::cell(&mut dt.ui, cell, columns[column]);
-						}
-						cell
-					});
-					let slot = TagRow { row: node, cells };
-					fill_tag(
-						&mut dt.ui,
-						&slot,
-						dt.panels.memory.tag_data.get(index),
-						dt.panels.memory.tag_most,
-					);
-					dt.panels.memory.tag_rows.insert(node, slot);
-					node
-				}),
-				unmount: Box::new(|dt: &mut Front, _, node| {
-					dt.panels.memory.tag_rows.remove(&node);
-					dt.ui.remove(node);
-				}),
-			},
-			|dt: &mut Front, index, _| sort_by(dt, Col::ALL[index]),
+			|doc, index, _| with_front(doc, |doc, dt| sort_by(doc, dt, Col::ALL[index])),
 		);
 		for (&head, col) in table.headers.iter().zip(Col::ALL) {
 			ui.set_attr(head, "aria-label", col.name());
@@ -287,28 +265,52 @@ impl Panel {
 			ui.set_attr(head, "data-col", col.label());
 		}
 		let tag_list = table.body;
+		ui.sync_items(tag_list, ItemSelection::Widget, [], |_, _| 20.0);
+		let columns = table.columns.clone();
+		ui.on_item_demand(tag_list, move |doc, body| {
+			let Some(data) = doc.state::<Rc<TagData>>(body).cloned() else {
+				return;
+			};
+			doc.bind_item_rows(body, |doc, index, _, old| {
+				let row = old.unwrap_or_else(|| {
+					let row = stencil_kit::rows::row(doc, "mem-row");
+					stencil_kit::table::row(doc, row);
+					let cells = std::array::from_fn(|i| {
+						let c = el(doc, row, Tag::Span, if i == 1 { "mem-meter" } else { "mem-c" });
+						if i == 1 {
+							doc.set_attr(c, "aria-hidden", "true");
+						} else {
+							stencil_kit::table::cell(doc, c, columns[i.saturating_sub(1)]);
+						}
+						c
+					});
+					doc.set_state(row, TagRow { cells });
+					row
+				});
+				let slot = *doc.state::<TagRow>(row).expect("bound tag row");
+				fill_tag(doc, &slot, &data.rows[index], data.most);
+				row
+			});
+		});
 		let heads = table;
 		Self {
-			root: r.root,
-			status: r.status,
-			empty: r.empty,
-			body: r.body,
+			root,
+			status,
+			empty,
+			body,
 			cards,
-			gpu: r.gpu,
-			gpu_head: r.gpu_head,
+			gpu,
+			gpu_head,
 			gpu_cards,
-			kind_list: r.kind_list,
+			kind_list,
 			kind_rows: Vec::new(),
-			canvas_head: r.canvas_head,
-			canvas_list: r.canvas_list,
+			canvas_head,
+			canvas_list,
 			canvas_rows: Vec::new(),
 			heads,
 			tag_list,
-			tag_rows: HashMap::new(),
-			tag_data: Vec::new(),
-			tag_most: 1,
-			roots_head: r.roots_head,
-			root_list: r.root_list,
+			roots_head,
+			root_list,
 			root_rows: Vec::new(),
 			sort: (Col::Count, true),
 			seen: u64::MAX,
@@ -316,7 +318,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		if dt.view().tab != Tab::Memory {
 			return;
 		}
@@ -325,16 +327,16 @@ impl Panel {
 			return;
 		}
 		dt.panels.memory.seen = version;
-		let Front { ui, panels, link, .. } = dt;
+		let link = Rc::clone(&dt.link);
 		let link = link.borrow();
 		let model = &link.model.memory;
-		panels
+		dt.panels
 			.memory
 			.show(ui, model.current.as_ref(), model.previous.as_ref());
 	}
 
 	/// Shows `now` compared with `before`.
-	fn show(&mut self, ui: &mut Ui<Front>, now: Option<&Snapshot>, before: Option<&Snapshot>) {
+	fn show(&mut self, ui: &mut Document, now: Option<&Snapshot>, before: Option<&Snapshot>) {
 		set_hidden(ui, self.empty, now.is_some());
 		set_hidden(ui, self.body, now.is_none());
 		let Some(now) = now else {
@@ -355,7 +357,7 @@ impl Panel {
 	}
 
 	/// The GPU memory section: `now` compared with `before`.
-	fn gpu(&mut self, ui: &mut Ui<Front>, now: Option<&GpuSnapshot>, before: Option<&GpuSnapshot>) {
+	fn gpu(&mut self, ui: &mut Document, now: Option<&GpuSnapshot>, before: Option<&GpuSnapshot>) {
 		set_hidden(ui, self.gpu, now.is_none());
 		let Some(now) = now else {
 			return;
@@ -373,7 +375,7 @@ impl Panel {
 	}
 
 	/// Bytes by kind, most first.
-	fn kinds(&mut self, ui: &mut Ui<Front>, now: &GpuSnapshot, before: Option<&GpuSnapshot>) {
+	fn kinds(&mut self, ui: &mut Document, now: &GpuSnapshot, before: Option<&GpuSnapshot>) {
 		let was = before.map(GpuSnapshot::kinds);
 		let mut rows: Vec<_> = now
 			.kinds()
@@ -430,7 +432,7 @@ impl Panel {
 
 	/// The fragment canvases holding the most: each one's element, size,
 	/// whether it shows, and what it holds.
-	fn canvases(&mut self, ui: &mut Ui<Front>, now: &GpuSnapshot) {
+	fn canvases(&mut self, ui: &mut Document, now: &GpuSnapshot) {
 		let groups = now.shown.count + now.hidden.count;
 		ui.set_text(
 			self.canvas_head,
@@ -446,14 +448,18 @@ impl Panel {
 				el(ui, row, Tag::Span, "mem-rt"),
 				el(ui, row, Tag::Span, "mem-rs"),
 			];
-			ui.on(row, EventKind::PointerEnter, move |dt: &mut Front, _| {
-				let node = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node);
-				dt.send(Top::Highlight(node.map(Highlight::Node)));
+			ui.on(row, EventKind::PointerEnter, move |doc, _| {
+				with_front(doc, |_, dt| {
+					let node = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node);
+					dt.send(Top::Highlight(node.map(Highlight::Node)));
+				});
 			});
-			ui.on(row, EventKind::Click, move |dt: &mut Front, _| {
-				if let Some(node) = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node) {
-					dt.reveal_node(node);
-				}
+			ui.on(row, EventKind::Click, move |doc, _| {
+				with_front(doc, |doc, dt| {
+					if let Some(node) = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node) {
+						dt.reveal_node(doc, node);
+					}
+				});
 			});
 			self.canvas_rows.push(CanvasRow { row, cells, node: None });
 		}
@@ -506,7 +512,7 @@ impl Panel {
 	}
 
 	/// The per-tag table, sorted.
-	fn tags(&mut self, ui: &mut Ui<Front>, now: &Snapshot, before: Option<&Snapshot>) {
+	fn tags(&mut self, ui: &mut Document, now: &Snapshot, before: Option<&Snapshot>) {
 		let delta = |tag: &str| {
 			before.map(|b| {
 				let n = i128::try_from(now.tag(tag)).unwrap_or(0);
@@ -545,22 +551,29 @@ impl Panel {
 			stencil_kit::table::SortDirection::Ascending
 		};
 		self.heads.set_sort(ui, Some((index, direction)));
-		self.tag_most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
-		self.tag_data = rows
-			.into_iter()
-			.map(|(tag, n, delta, detached)| (tag.to_owned(), n, delta, detached))
-			.collect();
-		ui.set_uniform_items(self.tag_list, self.tag_data.len(), 20.0);
-		for slot in self.tag_rows.values() {
-			let data = ui
-				.item_index(self.tag_list, slot.row)
-				.and_then(|index| self.tag_data.get(index));
-			fill_tag(ui, slot, data, self.tag_most);
-		}
+		let most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
+		ui.sync_items(
+			self.tag_list,
+			ItemSelection::Widget,
+			rows.iter().map(|&(tag, n, delta, detached)| {
+				(stencil_hash::hash(tag), stencil_hash::hash((n, delta, detached, most)))
+			}),
+			|_, _| 20.0,
+		);
+		ui.set_state(
+			self.tag_list,
+			Rc::new(TagData {
+				most,
+				rows: rows
+					.into_iter()
+					.map(|(tag, n, d, detached)| (tag.to_owned(), n, d, detached))
+					.collect(),
+			}),
+		);
 	}
 
 	/// The detached subtrees' list.
-	fn roots(&mut self, ui: &mut Ui<Front>, now: &Snapshot) {
+	fn roots(&mut self, ui: &mut Document, now: &Snapshot) {
 		let head = if now.root_count > now.roots.len() {
 			tr!("memory.subtrees_capped", total = count(now.root_count), shown = now.roots.len())
 		} else {
@@ -604,7 +617,7 @@ impl Panel {
 }
 
 /// Sorts the per-tag table by `col` (again: flips the direction).
-fn sort_by(dt: &mut Front, col: Col) {
+fn sort_by(ui: &mut Document, dt: &mut FrontState, col: Col) {
 	let p = &mut dt.panels.memory;
 	p.sort = if p.sort.0 == col {
 		(col, !p.sort.1)
@@ -612,12 +625,12 @@ fn sort_by(dt: &mut Front, col: Col) {
 		(col, col != Col::Tag)
 	};
 	p.seen = u64::MAX;
-	Panel::render(dt);
+	Panel::render(ui, dt);
 }
 
 /// A summary card per label in `labels`, appended to `parent`.
 fn card_row<const N: usize>(
-	ui: &mut Ui<Front>,
+	ui: &mut Document,
 	parent: NodeId,
 	labels: [std::borrow::Cow<'static, str>; N],
 ) -> Vec<Card> {
@@ -636,7 +649,7 @@ fn card_row<const N: usize>(
 
 /// Shows `now`'s values in `cards`, each with its change since `before`.
 fn fill_cards<const N: usize>(
-	ui: &mut Ui<Front>,
+	ui: &mut Document,
 	cards: &[Card],
 	now: &[(std::borrow::Cow<'static, str>, u64, String); N],
 	before: Option<&[(std::borrow::Cow<'static, str>, u64, String); N]>,
@@ -706,16 +719,18 @@ fn signed_bytes(d: i128) -> String {
 	signed_as(d, bytes)
 }
 
-/// Fills an app-rendered tag row from the current sorted data.
+struct TagData {
+	rows: Vec<(String, usize, Option<i128>, usize)>,
+	most: usize,
+}
+
 fn fill_tag(
-	ui: &mut Ui<Front>,
+	ui: &mut Document,
 	slot: &TagRow,
-	data: Option<&(String, usize, Option<i128>, usize)>,
+	data: &(String, usize, Option<i128>, usize),
 	most: usize,
 ) {
-	let Some((tag, n, d, detached)) = data else {
-		return;
-	};
+	let (tag, n, d, detached) = data;
 	ui.set_text(slot.cells[0], tag);
 	let width = n * 100 / most;
 	ui.set_style(slot.cells[1], format!("--w:{width}%"));

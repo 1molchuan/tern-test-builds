@@ -16,9 +16,6 @@ use std::num::NonZeroU32;
 ))]
 use std::{ffi::c_void, ptr::NonNull};
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use objc2_quartz_core::CAMetalLayer;
-
 #[cfg(native)]
 use crate::canvas::Showing;
 use crate::{
@@ -40,6 +37,57 @@ pub enum Presented {
 	/// Skipped: no drawable came in time, or the surface stayed outdated.
 	/// Nothing else asks for the next frame, so the caller should.
 	Late,
+}
+
+/// Owner of drawable presentation on an Apple window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PresentationMode {
+	/// Metal may schedule a present off the window thread.
+	AsyncCourier,
+	/// Present on the thread committing the Core Animation transaction.
+	SyncTransaction,
+}
+
+impl PresentationMode {
+	/// Live resizing presents inside the window's transaction.
+	pub const fn for_resize(live: bool) -> Self {
+		if live {
+			Self::SyncTransaction
+		} else {
+			Self::AsyncCourier
+		}
+	}
+
+	#[cfg(any(test, target_os = "macos", target_os = "ios"))]
+	pub(crate) fn transition(
+		self,
+		next: Self,
+		drain: impl FnOnce(),
+		switch: impl FnOnce(Self),
+	) -> Self {
+		if self != next {
+			drain();
+			switch(next);
+		}
+		next
+	}
+}
+
+#[cfg(test)]
+#[test]
+fn presentation_mode_drains_before_switching_and_never_for_the_same_mode() {
+	use std::cell::Cell;
+	let step = Cell::new(0);
+	let switched = PresentationMode::AsyncCourier.transition(
+		PresentationMode::SyncTransaction,
+		|| assert_eq!(step.replace(1), 0),
+		|next| {
+			assert_eq!(next, PresentationMode::SyncTransaction);
+			assert_eq!(step.replace(2), 1);
+		},
+	);
+	assert_eq!((step.get(), switched), (2, PresentationMode::SyncTransaction));
+	switched.transition(switched, || panic!("already synchronous"), |_| panic!("unexpected toggle"));
 }
 
 /// What [`Surface::acquire`] got.
@@ -72,9 +120,6 @@ pub struct Surface {
 	/// ([`Self::settle`]).
 	#[cfg(native)]
 	showing:               parking_lot::Mutex<Option<Showing>>,
-	/// The `CAMetalLayer` backing the surface.
-	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	layer:                 NonNull<c_void>,
 }
 
 impl Surface {
@@ -93,7 +138,7 @@ impl Surface {
 		// SAFETY: the caller guarantees `layer` is a live CAMetalLayer that
 		// outlives the surface.
 		let inner = unsafe { gpu.device.surface(SurfaceTarget::Layer(layer)) }?;
-		Self::new(inner, layer)
+		Self::new(inner)
 	}
 
 	/// Wraps the client area of the Win32 window `hwnd`: a `DirectComposition`
@@ -201,10 +246,7 @@ impl Surface {
 	/// An unconfigured (zero-size) surface over `inner` (every platform
 	/// constructor ends here): the first 8-bit format it offers, the default
 	/// [`RenderOptions`]' presentation, opaque.
-	fn new(
-		inner: gpu::Surface,
-		#[cfg(any(target_os = "macos", target_os = "ios"))] layer: NonNull<c_void>,
-	) -> Result<Self, Error> {
+	fn new(inner: gpu::Surface) -> Result<Self, Error> {
 		let caps = inner.caps();
 		// Prefer the internal format on Android so a direct pass can share
 		// its pipelines.
@@ -245,8 +287,6 @@ impl Surface {
 			pacings: caps.pacings,
 			#[cfg(native)]
 			showing: parking_lot::Mutex::new(None),
-			#[cfg(any(target_os = "macos", target_os = "ios"))]
-			layer,
 		})
 	}
 
@@ -342,20 +382,16 @@ impl Surface {
 	}
 
 	/// Toggles `CAMetalLayer.presentsWithTransaction` (synchronous presentation
-	/// during live resize): the surface reads the flag from the layer on
-	/// every present and presents inside the Core Animation transaction.
+	/// during live resize): each drawable inherits the mode it was acquired in.
 	/// A change first settles the courier. Before turning transactions on,
 	/// it also waits out the presents already handed to Metal: they read
 	/// the flag when their scheduled handlers call `present`, not at submit.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	pub fn set_present_with_transaction(&mut self, on: bool) {
-		// SAFETY: `from_metal_layer`'s contract keeps the layer alive and it
-		// is a CAMetalLayer.
-		let layer = unsafe { self.layer.cast::<CAMetalLayer>().as_ref() };
-		if layer.presentsWithTransaction() != on {
-			self.settle();
-			layer.setPresentsWithTransaction(on);
-		}
+	pub fn set_presentation_mode(&mut self, mode: PresentationMode) {
+		let showing = &self.showing;
+		self
+			.inner
+			.set_presentation_mode(mode, || Self::settle_showing(showing));
 	}
 
 	/// Whether a frame drawn now could take one of the surfaces macOS windows
@@ -382,14 +418,11 @@ impl Surface {
 	}
 
 	/// Whether the next frame presents inside the Core Animation transaction
-	/// ([`Self::set_present_with_transaction`]): on the thread committing it,
+	/// ([`Self::set_presentation_mode`]): on the thread committing it,
 	/// never on the renderer's courier thread.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	pub(crate) fn presents_with_transaction(&self) -> bool {
-		// SAFETY: `from_metal_layer`'s contract keeps the layer alive and it
-		// is a CAMetalLayer.
-		let layer = unsafe { self.layer.cast::<CAMetalLayer>().as_ref() };
-		layer.presentsWithTransaction()
+	pub(crate) const fn presents_with_transaction(&self) -> bool {
+		matches!(self.inner.presentation_mode(), PresentationMode::SyncTransaction)
 	}
 
 	/// Whether the next frame presents inside a Core Animation transaction:
@@ -461,7 +494,12 @@ impl Surface {
 	/// Waits only until the courier has handed the frame to the graphics API.
 	#[cfg(native)]
 	fn settle_courier(&self) {
-		let frame = self.showing.lock().take();
+		Self::settle_showing(&self.showing);
+	}
+
+	#[cfg(native)]
+	fn settle_showing(showing: &parking_lot::Mutex<Option<Showing>>) {
+		let frame = showing.lock().take();
 		if let Some(frame) = frame {
 			frame.wait();
 		}

@@ -6,19 +6,24 @@
    block toolbar in the pane header. Column widths arrive as --kg-refs /
    --kg-lanes / --kg-msg / --kg-min on .kg. */
 
-/* ---------- lane colors (graph.rs paints with the same palette) */
-:root {
-	--lane-0: light-dark(#3d6fff, #5b8dff);
-	--lane-1: light-dark(#a86af4, #b98cff);
-	--lane-2: light-dark(#2fae74, #3ecf8e);
-	--lane-3: light-dark(#e8552d, #ff7a4d);
-	--lane-4: light-dark(#16a3c4, #35c7e6);
-	--lane-5: light-dark(#d98a0b, #f5b13d);
-	--lane-6: light-dark(#e0457b, #ff6b9e);
-	--lane-7: light-dark(#5b8c2a, #8fcf4f);
-	--lane-8: light-dark(#7c5cff, #9d86ff);
-	--lane-9: light-dark(#b0703a, #d99a62);
+@layer defaults {
+	@scope (.gb, .gb-changes, .drag-ghost, .pop.gb-peek, .ks) {
+		:scope {
+			--lane-0: light-dark(#3d6fff, #5b8dff);
+			--lane-1: light-dark(#a86af4, #b98cff);
+			--lane-2: light-dark(#2fae74, #3ecf8e);
+			--lane-3: light-dark(#e8552d, #ff7a4d);
+			--lane-4: light-dark(#16a3c4, #35c7e6);
+			--lane-5: light-dark(#d98a0b, #f5b13d);
+			--lane-6: light-dark(#e0457b, #ff6b9e);
+			--lane-7: light-dark(#5b8c2a, #8fcf4f);
+			--lane-8: light-dark(#7c5cff, #9d86ff);
+			--lane-9: light-dark(#b0703a, #d99a62);
+		}
+	}
 }
+
+@scope (.gb, .drag-ghost, .pop.gb-peek) {
 .l0 {
 	--lc: var(--lane-0);
 }
@@ -49,7 +54,9 @@
 .l9 {
 	--lc: var(--lane-9);
 }
+}
 
+@scope (.gb) {
 /* ---------- graph */
 
 .kg {
@@ -845,6 +852,8 @@
 }
 
 /* ---------- avatars (initials until the picture arrives) */
+}
+@scope (.gb, .pop.gb-peek) {
 .av-img {
 	width: 20px;
 	height: 20px;
@@ -878,7 +887,9 @@
 }
 
 /* ---------- dragging refs */
-.drag-ghost {
+}
+@scope (.drag-ghost) {
+:scope {
 	position: fixed;
 	z-index: 120;
 	pointer-events: none;
@@ -899,7 +910,7 @@
 	animation: popIn 0.18s var(--out);
 }
 /* follows the font size (view/zoom.rs); refdrag.rs places it in its zoomed px */
-.drag-ghost {
+:scope {
 	zoom: var(--tn-zoom, 1);
 	.ico {
 		width: 13px;
@@ -915,13 +926,17 @@
 		transform: scale(0.96);
 	}
 }
+}
+@scope (.gb, .ks) {
 .drop-target {
 	box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%) !important;
 	background: rgb(from var(--accent) r g b/10%) !important;
 }
+}
 
 /* ---------- commit peek (force click / Space on a graph row) */
-.pop.gb-peek {
+@scope (.pop.gb-peek) {
+:scope {
 	width: 360px;
 	padding: 11px 12px 10px;
 	display: flex;
@@ -1085,6 +1100,8 @@
 
 /* ---------- back / forward swipe (travel.rs): the edge chevron in the
    block, the surface following the fingers, its settle and the arrival */
+}
+@scope (.gb) {
 .gb-swipe {
 	position: absolute;
 	z-index: 60;
@@ -1369,4 +1386,5 @@ html.glass .gb {
 		transform 0.3s spring(300ms, 0.15),
 		clip-path 0.3s spring(300ms, 0.15),
 		opacity 0s;
+}
 }

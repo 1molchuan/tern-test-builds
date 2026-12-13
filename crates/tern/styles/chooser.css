@@ -4,11 +4,10 @@
    the number key that opens it) wrapping to the pane's width, the selected
    one in the accent's tint, and a quiet note at the foot whose link opens
    Settings › General. The block follows the font size (view/zoom.rs). */
-.tn-pane.chooser .tn-body {
-	background: var(--tv-bg);
-}
+@layer defaults;
 
-.tn-chooser {
+:host {
+	background: var(--tv-bg);
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -166,7 +165,7 @@
 }
 
 /* The phone: taps, no number keys; tiles take two to a row. */
-html.tn-phone .tn-chooser {
+html.tn-phone :host {
 	.ch-in {
 		margin: 0 auto auto;
 		padding: 20px 16px calc(var(--tn-home, 0px) + 16px);

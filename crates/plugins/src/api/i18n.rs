@@ -189,7 +189,10 @@ fn option<T: mlua::FromLua>(options: Option<&Table>, key: &str) -> mlua::Result<
 	options.map_or(Ok(None), |table| table.raw_get(key))
 }
 
-fn with_args<T>(table: Option<&Table>, f: impl FnOnce(&[(&str, Arg<'_>)]) -> T) -> mlua::Result<T> {
+pub(crate) fn with_args<T>(
+	table: Option<&Table>,
+	f: impl FnOnce(&[(&str, Arg<'_>)]) -> T,
+) -> mlua::Result<T> {
 	let Some(table) = table else {
 		return Ok(f(&[]));
 	};

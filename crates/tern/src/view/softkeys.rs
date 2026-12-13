@@ -32,9 +32,18 @@
 
 use serde_json::{Value, json};
 use stencil_math::Vec2;
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui};
+use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, PointerType};
 
-use super::Tern;
+use super::{
+	Tern,
+	reactive::{self, Change, Phase, Reaction},
+};
+
+const EXTRA_KEYS: stencil_ui::Sheet = stencil_ui::sheet!(
+	"extrakeys.css",
+	"../../styles/extrakeys.css",
+	tokens = "styles/sheets.tokens"
+);
 
 /// What takes typing: text fields (a surface's one-line inputs too), a
 /// chat's composer (its parts, `[data-composer-part]`, omp's editor and its
@@ -49,63 +58,110 @@ const TYPING: &str = "input,textarea,[contenteditable],.sf-editor,.sf-input,.sf-
 /// chat's dock, overlays.
 const SURFACE: &str = ".tv-cover,.tv-dock,.tv-layer";
 
-/// Where the keyboard stands with the user (a field of the app).
-#[derive(Debug, Default)]
-pub struct SoftKeys {
+/// The pane's input policy. The capture phase reads it on the hit grid,
+/// including for panes other than the focused one.
+struct PluginGrid;
+
+/// One press state for capture, bubble and programmatic focus changes.
+#[derive(Clone, Copy, Default)]
+struct Press {
 	/// The user's last press landed on what takes typing.
-	engaged:   bool,
+	engaged: bool,
 	/// The touch press under way: whether typing was engaged before it, and
 	/// where it touched down.
-	was:       Option<(bool, Vec2)>,
+	was:     Option<(bool, Vec2)>,
 	/// The touch press under way doesn't type, though typing was engaged:
 	/// the field lets go when it ends ([`released`], [`scrolled`]).
-	leaving:   bool,
-	/// Whether `#panel.ph-typing` is set.
-	typing:    bool,
-	/// Whether `#panel.ph-chat` is set.
-	chat:      bool,
+	leaving: bool,
+}
+
+fn press_state(doc: &Document) -> Press {
+	doc.state::<Press>(doc.body()).copied().unwrap_or_default()
+}
+
+fn set_press(doc: &mut Document, state: Press) {
+	doc.set_state(doc.body(), state);
+}
+
+/// The phone shell's accessory row for the software keyboard.
+#[derive(Debug, Default)]
+pub struct SoftKeys {
 	/// The key row the phone shell draws over the keyboard.
 	pub extra: super::extrakeys::ExtraKeys,
 }
 
-/// Marks `#panel.ph-chat` and `#panel.ph-typing` (after each press and render).
-///
-/// `ph-chat` holds while the focused pane is a chat; `ph-typing` while a
-/// touch client types: typing engaged and what takes it ([`TYPING`]: a
-/// pane's input, a surface's field) holding focus.
-pub fn sync(app: &mut Tern) {
+pub(in crate::view) fn install(app: &mut Tern) {
+	// Browser clients have no key row; the panel still folds the composer.
+	let owner = app.ui.get_element_by_id("tn-ph-keys");
+	if let Some(row) = owner {
+		app.ui
+			.attach_component_sheets(row, "tn-extrakeys", &[EXTRA_KEYS]);
+	}
+	reactive::install::<SoftKeys>(&mut app.ui, owner.unwrap_or(app.regions.panel), ());
+}
+
+impl Reaction for SoftKeys {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		if touch_client(app) {
+			for pane in &app.session.panes {
+				let Some(tv) = app
+					.stage
+					.grid(&app.ui, pane.id)
+					.map(stencil_termview::Grid::root)
+				else {
+					continue;
+				};
+				if pane.plugin.is_some() {
+					if app.ui.state::<PluginGrid>(tv).is_none() {
+						app.ui.set_state(tv, PluginGrid);
+					}
+				} else {
+					app.ui.take_state::<PluginGrid>(tv);
+				}
+			}
+		}
+		follow_focus(app);
+	}
+}
+
+/// Focus also changes outside a render, e.g. after queued input handlers.
+pub(in crate::view) fn follow_focus(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let typing = touch_client(app)
-		&& app.phone_ui.softkeys.engaged
+		&& engaged(app)
 		&& !engaging(app)
 		&& app
 			.ui
 			.focused()
 			.is_some_and(|f| app.ui.closest(f, TYPING).is_some());
-	if typing != app.phone_ui.softkeys.typing {
-		app.phone_ui.softkeys.typing = typing;
-		app.ui.toggle_class(panel, "ph-typing", typing);
-	}
+	app.ui.toggle_class(panel, "ph-typing", typing);
 	let chatting = app
 		.session
 		.focus_id()
-		.and_then(|id| app.stage.grid(id))
+		.and_then(|id| app.stage.grid(&app.ui, id))
 		.is_some_and(|grid| chat(&app.ui, grid.root()));
-	if chatting != app.phone_ui.softkeys.chat {
-		app.phone_ui.softkeys.chat = chatting;
-		app.ui.toggle_class(panel, "ph-chat", chatting);
-	}
-	super::phone::edge_yields(app, typing && chatting);
+	app.ui.toggle_class(panel, "ph-chat", chatting);
 	super::extrakeys::sync(app, typing, chatting);
 }
 
 /// Listens to presses over the window.
 pub fn mount(app: &mut Tern) {
 	let body = app.ui.body();
+	for kind in [EventKind::FocusIn, EventKind::FocusOut] {
+		app.ui.on_capture_event(body, kind, |doc, _| {
+			if doc.has_class(doc.root(), "tn-touch") {
+				super::defer(doc, follow_focus);
+			}
+		});
+	}
 	app.ui.on_capture(body, EventKind::PointerDown, press);
 	app.ui.on(body, EventKind::PointerDown, pressed);
 	app.ui
-		.on_capture(body, EventKind::PointerCancel, |app: &mut Tern, _: &mut Event| scrolled(app));
+		.on_capture(body, EventKind::PointerCancel, |doc, _: &mut Event| scrolled(doc));
 	app.ui.on_capture(body, EventKind::PointerMove, moved);
 	app.ui.on_capture(body, EventKind::PointerUp, released);
 	super::extrakeys::mount(app);
@@ -119,26 +175,27 @@ const fn touch_client(app: &Tern) -> bool {
 
 /// Whether panes may take keyboard focus by themselves: anywhere but a
 /// touch client, and there only while the user is typing.
-pub const fn may_focus(app: &Tern) -> bool {
-	!touch_client(app) || app.phone_ui.softkeys.engaged
+pub fn may_focus(app: &Tern) -> bool {
+	!touch_client(app) || engaged(app)
 }
 
 /// Whether the touch press under way is what engaged typing (a finger down
 /// on a chat's folded composer, on a terminal's cells).
 ///
 /// Until it lands the
-/// shell keeps its layout (`#panel.ph-typing` waits, [`sync`]) and a chat's
-/// composer stays folded (`stage::typed_in`), so a hold opens what it holds
-/// over the pill as it was, and a tap opens the composer as it lifts.
-pub const fn engaging(app: &Tern) -> bool {
-	app.phone_ui.softkeys.engaged && matches!(app.phone_ui.softkeys.was, Some((false, _)))
+/// shell keeps its layout (`#panel.ph-typing` waits, [`follow_focus`]) and a
+/// chat's composer stays folded (`stage::typed_in`), so a hold opens what it
+/// holds over the pill as it was, and a tap opens the composer as it lifts.
+pub fn engaging(app: &Tern) -> bool {
+	let st = press_state(&app.ui);
+	st.engaged && matches!(st.was, Some((false, _)))
 }
 
 /// Whether the user is typing (a touch client's keyboard is theirs, up): a
 /// surface that takes the keys for a while (a phone sheet) notes it as it
 /// opens, to put it back as it closes ([`resume`]).
-pub const fn engaged(app: &Tern) -> bool {
-	app.phone_ui.softkeys.engaged
+pub fn engaged(app: &Tern) -> bool {
+	press_state(&app.ui).engaged
 }
 
 /// Puts typing back as [`engaged`] read it before a surface took the keys.
@@ -152,11 +209,13 @@ pub fn resume(app: &mut Tern, engaged: bool) {
 	if !touch_client(app) {
 		return;
 	}
-	app.phone_ui.softkeys.engaged = engaged;
+	let mut st = press_state(&app.ui);
+	st.engaged = engaged;
+	set_press(&mut app.ui, st);
 	if !engaged {
 		let_go(app);
 	}
-	sync(app);
+	follow_focus(app);
 }
 
 /// Lets go of what the panes may not keep while [`may_focus`] says no
@@ -190,33 +249,20 @@ pub fn let_go(app: &mut Tern) {
 /// editor) is picked, as a button is pressed, not typed into. The key row's
 /// caps type into the pane. A plugin block's pane types only into its
 /// fields: a press on its region or in the margin around it does not.
-fn types(app: &Tern, target: NodeId) -> bool {
-	let ui = &app.ui;
-	if ui.closest(target, "[role=option]").is_some() {
+fn types(doc: &Document, target: NodeId) -> bool {
+	if doc.closest(target, "[role=option]").is_some() {
 		return false;
 	}
-	if ui.closest(target, TYPING).is_some() || ui.closest(target, "#tn-ph-keys").is_some() {
+	if doc.closest(target, TYPING).is_some() || doc.closest(target, "#tn-ph-keys").is_some() {
 		return true;
 	}
-	let Some(tv) = ui.closest(target, ".tv") else {
+	let Some(tv) = doc.closest(target, ".tv") else {
 		return false;
 	};
-	ui.closest(target, SURFACE).is_none()
-		&& ui.closest(target, "button").is_none()
-		&& !block_pane(app, tv)
-		&& (ui.closest(target, ".tv-block").is_none() || !chat(ui, tv))
-}
-
-/// Whether grid `tv` is a plugin block pane's (a block running in place of
-/// a program), which takes typing only through its fields.
-fn block_pane(app: &Tern, tv: NodeId) -> bool {
-	app.session.panes.iter().any(|pane| {
-		pane.plugin.is_some()
-			&& app
-				.stage
-				.grid(pane.id)
-				.is_some_and(|grid| grid.root() == tv)
-	})
+	doc.closest(target, SURFACE).is_none()
+		&& doc.closest(target, "button").is_none()
+		&& doc.state::<PluginGrid>(tv).is_none()
+		&& (doc.closest(target, ".tv-block").is_none() || !chat(doc, tv))
 }
 
 /// Whether grid `tv` shows a chat: a dock (its composer) under the cells.
@@ -224,7 +270,7 @@ fn block_pane(app: &Tern, tv: NodeId) -> bool {
 /// Every inline surface mounts a region into the dock, so a terminal whose
 /// commands showed one (`ls`'s listing) has regions there too, all empty: only
 /// one holding nodes docks something.
-pub fn chat(ui: &Ui<Tern>, tv: NodeId) -> bool {
+pub fn chat(ui: &Document, tv: NodeId) -> bool {
 	ui.children(tv)
 		.iter()
 		.filter(|&&n| ui.has_class(n, "tv-dock"))
@@ -237,20 +283,24 @@ pub fn chat(ui: &Ui<Tern>, tv: NodeId) -> bool {
 /// else as the press ends ([`released`], [`scrolled`]), the field keeping
 /// focus until then; a mouse or trackpad press (an iPad's pointer) goes back
 /// to the desktop's rules.
-fn press(app: &mut Tern, ev: &mut Event) {
-	if !touch_client(app) || ev.button != PointerButton::Primary {
+fn press(doc: &mut Document, ev: &mut Event) {
+	let mut st = press_state(doc);
+	if !doc.has_class(doc.root(), "tn-touch") || ev.button != PointerButton::Primary {
 		return;
 	}
 	if ev.pointer.kind == PointerType::Mouse {
-		app.phone_ui.softkeys.engaged = true;
+		st.engaged = true;
+		set_press(doc, st);
+		crate::view::defer(doc, follow_focus);
 		return;
 	}
-	let typing = types(app, ev.target);
-	let keys = &mut app.phone_ui.softkeys;
-	keys.was = Some((keys.engaged, Vec2::new(ev.x, ev.y)));
-	keys.leaving = keys.engaged && !typing;
-	keys.engaged |= typing;
-	if app.phone_ui.softkeys.leaving && field_focused(app) {
+	let typing = types(doc, ev.target) || (st.engaged && doc.preserves_focus(ev.target));
+	st.was = Some((st.engaged, Vec2::new(ev.x, ev.y)));
+	st.leaving = st.engaged && !typing;
+	st.engaged |= typing;
+	let leaving = st.leaving;
+	set_press(doc, st);
+	if leaving && field_focused_doc(doc) {
 		ev.keep_focus();
 	}
 }
@@ -258,13 +308,14 @@ fn press(app: &mut Tern, ev: &mut Event) {
 /// The finger or pen moves: past the slop, its press is a scroll
 /// ([`scrolled`]), which a terminal's cells take as moves rather than a
 /// canceled press.
-fn moved(app: &mut Tern, ev: &mut Event) {
-	let Some((_, at)) = app.phone_ui.softkeys.was else {
+fn moved(doc: &mut Document, ev: &mut Event) {
+	let st = press_state(doc);
+	let Some((_, at)) = st.was else {
 		return;
 	};
-	let slop = app.ui.host_config().tuning.touch_slop;
+	let slop = doc.host_config().tuning.touch_slop;
 	if ev.pointer.kind != PointerType::Mouse && Vec2::new(ev.x, ev.y).distance(at) > slop {
-		scrolled(app);
+		scrolled(doc);
 	}
 }
 
@@ -273,20 +324,20 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 /// (one leaving typing lets go as it ends); one that types keeps the field
 /// the pane focused (a finger's press on the cells isn't prevented, and its
 /// default would move focus to the cells, which take none).
-fn pressed(app: &mut Tern, ev: &mut Event) {
-	if app.phone_ui.softkeys.was.is_none() {
+fn pressed(doc: &mut Document, ev: &mut Event) {
+	let st = press_state(doc);
+	if st.was.is_none() {
 		return;
 	}
-	if !app.phone_ui.softkeys.engaged {
-		blur_field(app);
-	} else if app
-		.ui
+	if !st.engaged {
+		blur_field_doc(doc);
+	} else if doc
 		.focused()
-		.is_some_and(|f| app.ui.closest(f, TYPING).is_some())
+		.is_some_and(|f| doc.closest(f, TYPING).is_some())
 	{
 		ev.keep_focus();
 	}
-	sync(app);
+	crate::view::defer(doc, follow_focus);
 }
 
 /// The press under way opened a menu by being held (the phone composer's,
@@ -296,33 +347,31 @@ pub fn held(app: &mut Tern) {
 	if !touch_client(app) {
 		return;
 	}
-	scrolled(app);
+	scrolled(&mut app.ui);
 	// Lifted already: what it engaged lets go all the same while nothing
 	// that takes typing holds the keys.
 	let typing = app
 		.ui
 		.focused()
 		.is_some_and(|f| app.ui.closest(f, TYPING).is_some());
-	if app.phone_ui.softkeys.engaged && !typing {
-		app.phone_ui.softkeys.engaged = false;
-		sync(app);
+	if engaged(app) && !typing {
+		resume(app, false);
 	}
 }
 
 /// The press became a scroll or a pinch: a field it focused lets go, and so
 /// does one a press that doesn't type leaves.
-fn scrolled(app: &mut Tern) {
-	let leaving = std::mem::take(&mut app.phone_ui.softkeys.leaving);
-	let gave = app
-		.phone_ui
-		.softkeys
-		.was
-		.take()
-		.is_some_and(|(was, _)| !was);
+fn scrolled(doc: &mut Document) {
+	let mut st = press_state(doc);
+	let leaving = std::mem::take(&mut st.leaving);
+	let gave = st.was.take().is_some_and(|(was, _)| !was);
 	if leaving || gave {
-		app.phone_ui.softkeys.engaged = false;
-		blur_field(app);
-		sync(app);
+		st.engaged = false;
+		set_press(doc, st);
+		blur_field_doc(doc);
+		crate::view::defer(doc, follow_focus);
+	} else {
+		set_press(doc, st);
 	}
 }
 
@@ -331,35 +380,42 @@ fn scrolled(app: &mut Tern) {
 /// the finger touched, and a field its click focuses keeps focus; one that
 /// engaged typing ([`engaging`]) shows it now, the composer opening. The
 /// secondary button a long press's context menu lifts ends no press.
-fn released(app: &mut Tern, ev: &mut Event) {
+fn released(doc: &mut Document, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let engaged = engaging(app);
-	app.phone_ui.softkeys.was = None;
-	if std::mem::take(&mut app.phone_ui.softkeys.leaving) {
-		app.phone_ui.softkeys.engaged = false;
-		blur_field(app);
-		sync(app);
-	} else if engaged {
-		sync(app);
-		app.render();
+	let mut st = press_state(doc);
+	let engaged = st.engaged && matches!(st.was, Some((false, _)));
+	st.was = None;
+	let leaving = std::mem::take(&mut st.leaving);
+	if leaving {
+		st.engaged = false;
+		set_press(doc, st);
+		blur_field_doc(doc);
+		crate::view::defer(doc, follow_focus);
+	} else {
+		set_press(doc, st);
+		if engaged {
+			crate::view::defer(doc, |app| {
+				follow_focus(app);
+				app.render();
+			});
+		} else {
+			crate::view::defer(doc, follow_focus);
+		}
 	}
 }
 
 /// Whether a text field (the keyboard's reason to show) holds focus.
-fn field_focused(app: &Tern) -> bool {
-	app.ui.focused().is_some_and(|f| {
-		app.ui
-			.closest(f, "input,textarea,[contenteditable]")
-			.is_some()
-	})
+fn field_focused_doc(doc: &Document) -> bool {
+	doc.focused()
+		.is_some_and(|f| doc.closest(f, "input,textarea,[contenteditable]").is_some())
 }
 
 /// Drops focus off a text field.
-fn blur_field(app: &mut Tern) {
-	if field_focused(app) {
-		app.ui.blur();
+fn blur_field_doc(doc: &mut Document) {
+	if field_focused_doc(doc) {
+		doc.blur();
 	}
 }
 
@@ -370,7 +426,11 @@ fn blur_field(app: &mut Tern) {
 /// its completion sheet, which they type on in, with nothing covering the
 /// pane.
 pub fn key_row(app: &Tern) -> bool {
-	let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid(id)) else {
+	let Some(grid) = app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.grid(&app.ui, id))
+	else {
 		return false;
 	};
 	// The welcome (no host yet) covers the panes: no terminal takes keys.
@@ -389,7 +449,7 @@ fn completing(app: &Tern) -> bool {
 /// Where the keyboard stands (automation state).
 pub fn state(app: &Tern) -> Value {
 	json!({
-		"typing": app.phone_ui.softkeys.engaged,
+		"typing": engaged(app),
 		"key_row": key_row(app),
 		"extra_keys": super::extrakeys::state(app),
 	})
@@ -401,7 +461,7 @@ mod tests {
 
 	use stencil_math::Vec2;
 	use stencil_ui::{
-		EventKind, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui, ui,
+		EventKind, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Tag, ui,
 	};
 
 	use super::super::{Tern, phone};
@@ -424,16 +484,18 @@ mod tests {
 			.expect("the phone client");
 		let body = app.ui.body();
 		let ui = &mut app.ui;
-		let r = ui!(ui, body =>
+		let mut field = NodeId::default();
+		let mut button = NodeId::default();
+		ui!(retain ui, body =>
 			<div>
-				<input ref=field style="position:fixed;left:20px;top:200px;width:200px;height:30px;z-index:999"/>
-				<button ref=button style="position:fixed;left:20px;top:300px;width:200px;height:40px;z-index:999">"Close"</button>
+				<input ref={&mut field} style="position:fixed;left:20px;top:200px;width:200px;height:30px;z-index:999"/>
+				<button ref={&mut button} style="position:fixed;left:20px;top:300px;width:200px;height:40px;z-index:999">"Close"</button>
 			</div>
 		);
 		let clicked = Rc::new(Cell::new(false));
 		let seen = Rc::clone(&clicked);
 		app.ui
-			.on(r.button, EventKind::Click, move |_: &mut Tern, _| seen.set(true));
+			.on(button, EventKind::Click, move |_, _| seen.set(true));
 		app.render();
 		app.ui.update(1000.0);
 
@@ -444,21 +506,24 @@ mod tests {
 			primary: true,
 			..Pointer::MOUSE
 		};
-		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
-		let center = |app: &mut Tern, node: NodeId| app.ui.rect(node).center();
+		let (pbutton, mods) = (PointerButton::Primary, Modifiers::default());
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
+		let center = |app: &mut Tern, node: NodeId| app.ui.rect(node).raw().center();
 
-		let Vec2 { x, y } = center(&mut app, r.field);
-		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
-		assert_eq!(app.ui.focused(), Some(r.field), "a tap on the field types");
+		let Vec2 { x, y } = center(&mut app, field);
+		input(&mut app, InputEvent::PointerDown { x, y, button: pbutton, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button: pbutton, pointer, mods });
+		assert_eq!(app.ui.focused(), Some(field), "a tap on the field types");
 
-		let Vec2 { x, y } = center(&mut app, r.button);
-		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-		assert_eq!(app.ui.focused(), Some(r.field), "the field keeps focus while the finger is down");
-		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		let Vec2 { x, y } = center(&mut app, button);
+		input(&mut app, InputEvent::PointerDown { x, y, button: pbutton, clicks: 1, pointer, mods });
+		assert_eq!(app.ui.focused(), Some(field), "the field keeps focus while the finger is down");
+		input(&mut app, InputEvent::PointerUp { x, y, button: pbutton, pointer, mods });
 		assert!(clicked.get(), "the tap clicked the button");
-		assert_ne!(app.ui.focused(), Some(r.field), "the field let go once the tap landed");
+		assert_ne!(app.ui.focused(), Some(field), "the field let go once the tap landed");
 	}
 
 	/// A finger picking a choice in the question omp asks in place of its
@@ -473,12 +538,15 @@ mod tests {
 			.expect("the phone client");
 		let body = app.ui.body();
 		let ui = &mut app.ui;
-		let r = ui!(ui, body =>
+		let mut field = NodeId::default();
+		let mut choice = NodeId::default();
+		let mut rest = NodeId::default();
+		ui!(retain ui, body =>
 			<div>
-				<input ref=field style="position:fixed;left:20px;top:200px;width:200px;height:30px;z-index:999"/>
+				<input ref={&mut field} style="position:fixed;left:20px;top:200px;width:200px;height:30px;z-index:999"/>
 				<div data-composer-part="composer" style="position:fixed;left:20px;top:300px;width:200px;height:80px;z-index:999">
-					<div ref=choice role="option" style="height:40px">"Delete them"</div>
-					<div ref=rest style="height:40px">"Which files?"</div>
+					<div ref={&mut choice} role="option" style="height:40px">"Delete them"</div>
+					<div ref={&mut rest} style="height:40px">"Which files?"</div>
 				</div>
 			</div>
 		);
@@ -493,21 +561,24 @@ mod tests {
 			..Pointer::MOUSE
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		let tap = |app: &mut Tern, node: NodeId| {
-			let r = app.ui.rect(node);
+			let r = app.ui.rect(node).raw();
 			let Vec2 { x, y } = r.center();
 			input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 			input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		};
 
-		tap(&mut app, r.field);
-		assert_eq!(app.ui.focused(), Some(r.field), "a tap on the field types");
-		tap(&mut app, r.choice);
-		assert!(!app.phone_ui.softkeys.engaged, "a choice takes no typing");
-		assert_ne!(app.ui.focused(), Some(r.field), "the field let go once the choice was picked");
-		tap(&mut app, r.rest);
-		assert!(app.phone_ui.softkeys.engaged, "the question's own text is the editor's");
+		tap(&mut app, field);
+		assert_eq!(app.ui.focused(), Some(field), "a tap on the field types");
+		tap(&mut app, choice);
+		assert!(!super::engaged(&app), "a choice takes no typing");
+		assert_ne!(app.ui.focused(), Some(field), "the field let go once the choice was picked");
+		tap(&mut app, rest);
+		assert!(super::engaged(&app), "the question's own text is the editor's");
 	}
 
 	/// A terminal whose command showed an inline surface (`ls`'s listing)
@@ -519,17 +590,19 @@ mod tests {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let body = app.ui.body();
 		let ui = &mut app.ui;
-		let r = ui!(ui, body =>
-			<div ref=tv class="tv">
+		let mut tv = NodeId::default();
+		let mut region = NodeId::default();
+		ui!(retain ui, body =>
+			<div ref={&mut tv} class="tv">
 				<div class="tv-dock">
-					<div ref=region class="sf-region sf-dock"/>
+					<div ref={&mut region} class="sf-region sf-dock"/>
 				</div>
 			</div>
 		);
-		assert!(!super::chat(&app.ui, r.tv), "a lens's empty dock region");
+		assert!(!super::chat(&app.ui, tv), "a lens's empty dock region");
 		let ui = &mut app.ui;
-		ui!(ui, r.region => <div data-composer-part="composer"/>);
-		assert!(super::chat(&app.ui, r.tv), "a docked composer");
+		ui!(retain ui, region => <div data-composer-part="composer"/>);
+		assert!(super::chat(&app.ui, tv), "a docked composer");
 	}
 
 	/// A plugin block's pane takes typing only through its fields: a press
@@ -544,8 +617,8 @@ mod tests {
 			.expect("the phone client");
 		app.render();
 		let id = app.session.focus_id().expect("a pane");
-		let tv = app.stage.grid(id).expect("its grid").root();
-		assert!(super::types(&app, tv), "a terminal's cells type");
+		let tv = app.stage.grid(&app.ui, id).expect("its grid").root();
+		assert!(super::types(&app.ui, tv), "a terminal's cells type");
 
 		app.session.pane_mut(id).expect("the pane").plugin = Some(PluginPane {
 			kind:       String::from("hello.rail"),
@@ -554,10 +627,13 @@ mod tests {
 			icon:       String::from("puzzle"),
 			fullscreen: false,
 		});
-		assert!(!super::types(&app, tv), "a block's margin takes no typing");
+		app.render();
+		let tv = app.stage.grid(&app.ui, id).expect("its grid").root();
+		assert!(!super::types(&app.ui, tv), "a block's margin takes no typing");
 		let ui = &mut app.ui;
-		let field = ui!(ui, tv => <input/>).root;
-		assert!(super::types(&app, field), "a block's field types");
+		let field = ui.create(Tag::Input);
+		ui.append(tv, field);
+		assert!(super::types(&app.ui, field), "a block's field types");
 	}
 
 	/// A surface's field (`.sf-input`: omp's `/btw` follow-up) focused while
@@ -571,16 +647,13 @@ mod tests {
 			.expect("the phone client");
 		let body = app.ui.body();
 		let ui = &mut app.ui;
-		let field = ui!(ui, body =>
+		let field = ui!(retain ui, body =>
 			<div class="sf-input" role="textbox" tabindex="0"
 				style="position:fixed;left:20px;top:200px;width:200px;height:30px;z-index:999"/>
-		)
-		.root;
+		);
 		app.render();
-		app.phone_ui.softkeys.engaged = true;
 		app.ui.focus(field);
-		super::sync(&mut app);
-		assert!(app.phone_ui.softkeys.typing, "the field types");
+		super::resume(&mut app, true);
 		assert!(app.ui.has_class(app.regions.panel, "ph-typing"));
 	}
 }

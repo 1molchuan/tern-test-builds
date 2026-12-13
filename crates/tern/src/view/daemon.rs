@@ -257,7 +257,7 @@ fn offer_restart(app: &mut Tern, keeps_programs: bool) {
 		&sub,
 		&tr!("stage.daemon.restart"),
 		"",
-		move |app: &mut Tern| restart_with(app, told(keeps_programs)),
+		move |doc| super::defer(doc, move |app| restart_with(app, told(keeps_programs))),
 	);
 }
 
@@ -338,7 +338,7 @@ pub fn refuse_window(app: &mut Tern) {
 		&tr!("stage.daemon.the_session_daemon_runs_an_older_tern_2"),
 		&tr!("stage.daemon.restart"),
 		"",
-		restart,
+		|doc| super::defer(doc, restart),
 	);
 }
 
@@ -425,10 +425,11 @@ fn mount_renew(app: &mut Tern) -> NodeId {
 	};
 	let body = tr!("stage.daemon.renew_detail", programs = &programs);
 	let ui = &mut app.ui;
-	let r = ui!(ui, stack =>
+	let mut card = NodeId::default();
+	let root = ui!(retain ui, stack =>
 		<div class="tn-bn tn-renew">
 			<div class="tn-bn-in">
-				<div ref=card class="tn-bn-card" role="alert" aria-label={tr!("stage.daemon.restart_the_session_daemon")}>
+				<div ref={&mut card} class="tn-bn-card" role="alert" aria-label={tr!("stage.daemon.restart_the_session_daemon")}>
 					<span class="tn-bn-ic tn-renew-ic" aria-hidden="true"><i:warn/></span>
 					<div class="tn-bn-tx">
 						<div class="tn-bn-hd">
@@ -436,16 +437,16 @@ fn mount_renew(app: &mut Tern) -> NodeId {
 						</div>
 						<div class="tn-renew-b">{body}</div>
 						<div class="tn-renew-do">
-							<button class="btn sm quiet" on:click={|app: &mut Tern, _| later(app)}>{tr!("stage.daemon.later")}</button>
-							<button class="btn sm accent" on:click={|app: &mut Tern, _| renew_daemon(app)}>{tr!("stage.daemon.restart")}</button>
+							<button class="btn sm quiet" on:click={|doc, _| super::defer(doc, later)}>{tr!("stage.daemon.later")}</button>
+							<button class="btn sm accent" on:click={|doc, _| super::defer(doc, renew_daemon)}>{tr!("stage.daemon.restart")}</button>
 						</div>
 					</div>
 				</div>
 			</div>
 		</div>
 	);
-	ui.set_native_hole(r.card, true);
-	r.root
+	ui.set_native_hole(card, true);
+	root
 }
 
 /// Later: the card goes for the rest of this window's life.

@@ -59,7 +59,7 @@ use stencil_markdown::edit::{
 };
 use stencil_markdown_view::{Builder, Drawing, Hooks, is_embed};
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, NodeId, Tag, Ui, text::FontSystem};
+use stencil_ui::{Document, NodeId, Tag, text::FontSystem};
 
 use crate::pictures::Pictures;
 
@@ -363,11 +363,12 @@ pub struct KitViews {
 }
 
 impl KitViews {
-	/// The views' state; `waker` wakes the window when an image decode or a
-	/// code highlight lands (then call [`Self::tick`]).
-	pub fn new(waker: Wake, fonts: &mut FontSystem) -> Self {
+	/// The views' state; `owner` owns uploaded raster images, and `waker` wakes
+	/// the window when an image decode or a code highlight lands (then call
+	/// [`Self::tick`]).
+	pub fn new(owner: NodeId, waker: Wake, fonts: &mut FontSystem) -> Self {
 		Self {
-			assets:  Rc::new(RefCell::new(Pictures::new(waker.clone(), fonts))),
+			assets:  Rc::new(RefCell::new(Pictures::new(owner, waker.clone(), fonts))),
 			code:    Highlighter {
 				waker,
 				blocks: HashMap::default(),
@@ -383,9 +384,8 @@ impl KitViews {
 		}
 	}
 
-	/// The image sources seen for the first time since the last call: ask
-	/// the host for each (`EditorHost::asset`), whose answer goes to
-	/// [`Self::asset`].
+	/// The image sources seen for the first time since the last call: emit
+	/// `EditorAction::Asset` for each, whose answer goes to [`Self::asset`].
 	pub fn take_requests(&mut self) -> Vec<String> {
 		self.assets.borrow_mut().take_requests()
 	}
@@ -401,10 +401,10 @@ impl KitViews {
 	/// figures: `on_open`, `on_copy`, `on_zoom`, `sources`; images resolve
 	/// through [`Self::asset`] whatever `on_image` says), for one call of
 	/// [`DocView::update`], [`DocView::redraw`] or [`DocView::destroy`].
-	pub fn views<'a, A: HasUi>(&'a mut self, hooks: &Hooks<A>) -> KitNodeViews<'a, A> {
+	pub fn views<'a>(&'a mut self, hooks: &Hooks) -> KitNodeViews<'a> {
 		let images = Rc::clone(&self.assets);
 		let hooks = Hooks {
-			on_image: Some(Rc::new(move |_: &mut Ui<A>, src: &str| {
+			on_image: Some(Rc::new(move |_: &mut Document, src: &str| {
 				images.borrow_mut().picture(src).into()
 			})),
 			on_prose: None,
@@ -421,7 +421,7 @@ impl KitViews {
 	/// highlighting, and draws the nodes showing them again in `view`
 	/// ([`DocView::redraw`], with the host's `hooks` as [`Self::views`]).
 	/// Returns whether some are still on their way.
-	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, view: &mut DocView, hooks: &Hooks<A>) -> bool {
+	pub fn tick(&mut self, ui: &mut Document, view: &mut DocView, hooks: &Hooks) -> bool {
 		let _span = tracing::trace_span!("md_views_tick").entered();
 		let images_busy = self.assets.borrow_mut().land(ui);
 		let (code_busy, landed) = self.code.land();
@@ -433,7 +433,7 @@ impl KitViews {
 		let doc = view.doc().clone();
 		let mut live = HashSet::default();
 		let mut redraw = Vec::new();
-		let shown: &Ui<A> = ui;
+		let shown: &Document = ui;
 		self.drawn.retain(|&dom, drawn| {
 			if !shown.contains(dom) {
 				return false;
@@ -497,28 +497,28 @@ impl KitViews {
 
 	/// Frees the uploaded images (the host calls it before dropping the
 	/// views).
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, ui: &mut Document) {
 		self.assets.borrow_mut().release(ui);
 	}
 }
 
 /// [`KitViews`] drawing with the host's hooks ([`KitViews::views`]): the
 /// editor's [`NodeViews`].
-pub struct KitNodeViews<'a, A: 'static> {
+pub struct KitNodeViews<'a> {
 	/// The state.
 	kit:   &'a mut KitViews,
 	/// The builder's hooks: the host's for figures, the image hook over
 	/// [`KitViews::asset`]'s images.
-	hooks: Hooks<A>,
+	hooks: Hooks,
 }
 
-impl<A: HasUi> KitNodeViews<'_, A> {
+impl KitNodeViews<'_> {
 	/// Builds one piece with kit's builder (`build` appends it to the
 	/// parent it is given): returns it detached.
 	fn build(
 		&mut self,
-		ui: &mut Ui<A>,
-		build: impl FnOnce(&mut Builder<'_, A>, NodeId) -> NodeId,
+		ui: &mut Document,
+		build: impl FnOnce(&mut Builder<'_>, NodeId) -> NodeId,
 	) -> NodeId {
 		// A holder of its own per piece: kit keys a figure's state by the
 		// `.md` root it is drawn under, so every figure gets a fresh one.
@@ -531,7 +531,7 @@ impl<A: HasUi> KitNodeViews<'_, A> {
 
 	/// Code block `node` of figure language `lang`: its figure, or its code
 	/// block when its source draws none.
-	fn fence(&mut self, ui: &mut Ui<A>, node: &Node, figure: Figure, lang: &str) -> NodeView {
+	fn fence(&mut self, ui: &mut Document, node: &Node, figure: Figure, lang: &str) -> NodeView {
 		let text = code_text(node);
 		let el = self.build(ui, |b, holder| match figure {
 			Figure::Mermaid => b.mermaid(holder, 0, &text),
@@ -558,10 +558,10 @@ impl<A: HasUi> KitNodeViews<'_, A> {
 	}
 }
 
-impl<A: HasUi> KitNodeViews<'_, A> {
+impl KitNodeViews<'_> {
 	/// HTML block `node` drawn as README HTML, when kit draws its source
 	/// so ([`Builder::markup`]).
-	fn markup(&mut self, ui: &mut Ui<A>, node: &Node) -> Option<NodeView> {
+	fn markup(&mut self, ui: &mut Document, node: &Node) -> Option<NodeView> {
 		let text = code_text(node);
 		let holder = ui.create(Tag::Div);
 		let el = Builder::new(ui, &self.hooks, &mut self.kit.fills).markup(holder, &text);
@@ -590,7 +590,7 @@ impl<A: HasUi> KitNodeViews<'_, A> {
 
 /// `div.code > div.code-head > span(lang)` and `pre > code` (the content
 /// element), as the view draws a code block.
-fn code_block<A: 'static>(ui: &mut Ui<A>, lang: &str) -> NodeView {
+fn code_block(ui: &mut Document, lang: &str) -> NodeView {
 	let dom = ui.create(Tag::Div);
 	ui.add_class(dom, "code");
 	let head = ui.create(Tag::Div);
@@ -607,7 +607,7 @@ fn code_block<A: 'static>(ui: &mut Ui<A>, lang: &str) -> NodeView {
 }
 
 /// The elements with `class` at or under `root`, in document order.
-pub(super) fn descendants_with<A: 'static>(ui: &Ui<A>, root: NodeId, class: &str) -> Vec<NodeId> {
+pub(super) fn descendants_with(ui: &Document, root: NodeId, class: &str) -> Vec<NodeId> {
 	let mut out = Vec::new();
 	let mut stack = vec![root];
 	while let Some(node) = stack.pop() {
@@ -620,15 +620,15 @@ pub(super) fn descendants_with<A: 'static>(ui: &Ui<A>, root: NodeId, class: &str
 }
 
 /// The first child of `parent` with `class`.
-fn child_with<A: 'static>(ui: &Ui<A>, parent: NodeId, class: &str) -> Option<NodeId> {
+fn child_with(ui: &Document, parent: NodeId, class: &str) -> Option<NodeId> {
 	ui.children(parent)
 		.iter()
 		.copied()
 		.find(|&c| ui.has_class(c, class))
 }
 
-impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
-	fn render(&mut self, ui: &mut Ui<A>, node: &Node) -> Option<NodeView> {
+impl NodeViews for KitNodeViews<'_> {
+	fn render(&mut self, ui: &mut Document, node: &Node) -> Option<NodeView> {
 		let (dom, drawn) = match (node.kind(), node.attrs()) {
 			(NodeType::MathBlock, Attrs::Tex(tex)) => {
 				(self.build(ui, |b, holder| b.math_block(holder, tex)), Drawn::Math(Arc::clone(tex)))
@@ -654,7 +654,7 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 		Some(NodeView { dom, content_dom: None })
 	}
 
-	fn update(&mut self, _ui: &mut Ui<A>, view: &NodeView, node: &Node) -> bool {
+	fn update(&mut self, _ui: &mut Document, view: &NodeView, node: &Node) -> bool {
 		match (self.kit.drawn.get(&view.dom), node.attrs()) {
 			(Some(Drawn::Math(tex)), Attrs::Tex(now)) => tex == now,
 			(Some(Drawn::Image(img)), Attrs::Image(now)) => img == now,
@@ -668,7 +668,7 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 		}
 	}
 
-	fn decorate(&mut self, ui: &mut Ui<A>, node: &Node, dom: NodeId) {
+	fn decorate(&mut self, ui: &mut Document, node: &Node, dom: NodeId) {
 		match (node.kind(), node.attrs()) {
 			(NodeType::CodeBlock, attrs) => {
 				if attrs.language().is_none()
@@ -687,8 +687,7 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 					// (no caret, no keyboard), and one on the open card's head
 					// (its label row, not its lines) folds them again. Its lines
 					// take the caret as any text does.
-					ui.on(dom, stencil_ui::EventKind::Click, |app: &mut A, ev| {
-						let ui = app.ui();
+					ui.on_event(dom, stencil_ui::EventKind::Click, |ui, ev| {
 						let open = ui.has_class(ev.current, "open");
 						let folds =
 							ui.direct(ev.pointer) && ui.closest(ev.current, ".ed.touch").is_some();
@@ -731,7 +730,7 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 		self.kit.code.highlights(node)
 	}
 
-	fn destroy(&mut self, _ui: &mut Ui<A>, dom: NodeId) {
+	fn destroy(&mut self, _ui: &mut Document, dom: NodeId) {
 		self.kit.drawn.remove(&dom);
 	}
 }

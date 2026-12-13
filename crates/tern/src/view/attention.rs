@@ -38,9 +38,7 @@ use std::{
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Component, Event, EventKind, NodeId, PointerButton, TimerId, css::Property as P, ui,
-};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, Tag, css::Property as P, ui};
 
 use super::{
 	Tern, carly,
@@ -48,6 +46,7 @@ use super::{
 	inbox::{Row, look},
 	menus, phone,
 	phone_sheet::{self, Detent, Spec},
+	reactive::{self, Change, Phase, Reaction},
 	stage,
 	touch::{self, Haptic},
 };
@@ -56,14 +55,46 @@ use crate::{
 	session::{Alert, Session},
 };
 
+pub(in crate::view) const ATTENTION: stencil_ui::Sheet = stencil_ui::sheet!(
+	"attention.css",
+	"../../styles/attention.css",
+	tokens = "styles/sheets.tokens"
+);
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let top = phone::top_bar(app);
+	reactive::install::<Attention>(&mut app.ui, top, ());
+	// Undo outlives the sheet it came from.
+	app.ui.on_action(top, |doc, act: &WatchCancel| {
+		let id = act.id;
+		let undone = Rc::clone(&act.undone);
+		super::defer(doc, move |app| {
+			if !undone.get() {
+				carly::tasks::cancel(app, id);
+				app.render();
+			}
+		});
+		true
+	});
+}
+
+impl Reaction for Attention {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Effects;
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync_sight(app);
+		sync_sheet(app);
+	}
+}
+
 /// How long the tab icon wears its check after a finish in sight (ms).
 const CHECK_MS: f64 = 1_600.0;
 /// How long a stopped watch can come back (ms): the Undo toast's life.
 const UNDO_MS: f64 = 5_500.0;
 /// The width of one swipe action under a row (px).
 const LANE: f32 = 84.0;
-/// Pointer travel before a press on a row swipes it (px).
-const SLOP: f32 = 8.0;
 /// How far a swipe goes, as a share of the row's width, to commit its
 /// furthest action.
 const COMMIT: f32 = 0.6;
@@ -72,16 +103,21 @@ const TAIL: usize = 12;
 /// How long Copy says Copied (ms).
 const COPIED_MS: f64 = 1_500.0;
 
+#[derive(Clone, Copy)]
+enum AttentionAction {
+	Tap(u64),
+	Open(u64),
+	Dismiss(u64),
+	Mute(u64),
+	Stop(stencil_carly::schedule::TaskId),
+	Tasks,
+}
+
 /// The phone's attention (a field of the app).
 #[derive(Default)]
 pub struct Attention {
 	/// The pane in sight and how many turns its program finished.
 	sight: Option<(u64, u32)>,
-	/// The check on the top bar's tab icon and the glint along its foot,
-	/// once mounted.
-	done:  Option<(NodeId, NodeId)>,
-	/// Takes the check away.
-	clear: Option<TimerId>,
 	/// The Attention sheet, while it shows.
 	sheet: Option<Sheet>,
 }
@@ -98,18 +134,8 @@ impl std::fmt::Debug for Attention {
 struct Sheet {
 	/// `.ps-sheet`.
 	root:   NodeId,
-	/// The list.
-	list:   NodeId,
-	/// An entry page's bar.
-	bar:    NodeId,
-	/// Clear, leading the header.
-	clear:  NodeId,
-	/// ⋯ on an entry's page.
-	more:   NodeId,
-	/// What the list shows.
-	shown:  Option<List>,
-	/// The rows: their swiped part, entry and pane.
-	rows:   Vec<RowRef>,
+	/// The page retained beneath the detail and answer pages.
+	page:   NodeId,
 	/// The entry whose page shows.
 	entry:  Option<Row>,
 	/// Carly's page shows.
@@ -124,19 +150,6 @@ struct Sheet {
 	home:   Option<NodeId>,
 }
 
-/// A row in the list.
-#[derive(Clone, Copy)]
-struct RowRef {
-	/// `.at-row`.
-	row:  NodeId,
-	/// The part a swipe moves.
-	face: NodeId,
-	/// The entry.
-	seq:  u64,
-	/// Its pane.
-	pane: u64,
-}
-
 /// A press on a row's face.
 #[derive(Clone, Copy)]
 struct Swipe {
@@ -144,13 +157,11 @@ struct Swipe {
 	seq:     u64,
 	/// Where it went down.
 	x0:      f32,
-	/// Where it went down.
-	y0:      f32,
 	/// The row's offset when it went down.
 	base:    f32,
 	/// The row's offset now.
 	at:      f32,
-	/// It moves the row (past [`SLOP`], sideways).
+	/// It moves the row (the gesture arena gave it the press, sideways).
 	claimed: bool,
 	/// It went past the commit point.
 	past:    bool,
@@ -254,6 +265,7 @@ pub fn open(app: &mut Tern, ask: bool) {
 			app,
 			Spec::new(tr!("phone.attention.needs_you"))
 				.class("at-sheet")
+				.skins(&[super::banners::SHEET, ATTENTION])
 				.at(Detent::Medium)
 				.on_close(closed),
 			build,
@@ -289,50 +301,60 @@ pub fn hold(app: &mut Tern) {
 /// and Carly docked at the foot.
 fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 	let ui = &mut app.ui;
-	let clear = ui!(ui, parts.root =>
-		<button class="at-clear" type="button" title={tr!("phone.attention.clear_what_s_listed")}
-			on:click={|app: &mut Tern, _| clear_all(app)}>{tr!("phone.attention.clear")}</button>
-	)
-	.root;
-	let chat = ui!(ui, parts.root =>
+	ui.on_action(parts.root, |doc, action: &AttentionAction| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			AttentionAction::Tap(seq) => tap(app, seq),
+			AttentionAction::Open(pane) => open_pane(app, pane),
+			AttentionAction::Dismiss(seq) => dismiss(app, seq),
+			AttentionAction::Mute(pane) => mute(app, pane),
+			AttentionAction::Stop(id) => stop_watch(app, id),
+			AttentionAction::Tasks => {
+				phone_sheet::close(app);
+				super::prefs::open_carly_tasks(app);
+			},
+		});
+		true
+	});
+	let clear = ui!(retain ui, parts.root =>
+		<button id="tn-at-clear" class="at-clear" type="button" title={tr!("phone.attention.clear_what_s_listed")}
+			on:click={|doc, _| crate::view::defer(doc, clear_all)}>{tr!("phone.attention.clear")}</button>
+	);
+	let chat = ui!(retain ui, parts.root =>
 		<button class="at-hb at-chat" type="button" title={tr!("phone.attention.carly_s_whole_conversation")}
-			on:click={|app: &mut Tern, _| chat(app)}>{tr!("phone.attention.chat")}</button>
-	)
-	.root;
-	let more = ui!(ui, parts.root =>
+			on:click={|doc, _| crate::view::defer(doc, chat)}>{tr!("phone.attention.chat")}</button>
+	);
+	let more = ui!(retain ui, parts.root =>
 		<button class="at-hb at-more" type="button" aria-label={tr!("phone.attention.more")} title={tr!("phone.attention.more")}
-			aria-haspopup="menu" on:click={more_menu}><i:more/></button>
-	)
-	.root;
+			aria-haspopup="menu" on:click={|doc, ev| {
+				ev.stop();
+				let anchor = ev.current;
+				super::defer(doc, move |app| more_menu(app, anchor));
+			}}><i:more/></button>
+	);
 	let first = ui.children(parts.start).first().copied();
 	ui.insert_before(parts.start, clear, first);
 	ui.insert_before(parts.end, chat, Some(parts.done));
 	ui.insert_before(parts.end, more, Some(parts.done));
-	let list = ui!(ui, parts.page => <div class="at-list"/>).root;
-	let d = ui!(ui, parts.foot =>
+	let dock = ui!(retain ui, parts.foot =>
 		<div class="at-dock">
-			<div ref=bar class="at-bar" hidden>
-				<button class="at-tb tp-press" type="button" on:click={|app: &mut Tern, _| dismiss_shown(app)}>{tr!("phone.attention.dismiss")}</button>
-				<button class="at-qb tp-press tp-btn" type="button" on:click={|app: &mut Tern, _| ask_shown(app)}>
+			<div class="at-bar">
+				<button class="at-tb tp-press" type="button" on:click={|doc, _| crate::view::defer(doc, dismiss_shown)}>{tr!("phone.attention.dismiss")}</button>
+				<button class="at-qb tp-press tp-btn" type="button" on:click={|doc, _| crate::view::defer(doc, ask_shown)}>
 					<i:sparkle/>{tr!("phone.attention.ask_carly")}
 				</button>
-				<button class="ps-primary at-open" type="button" on:click={|app: &mut Tern, _| open_shown(app)}>{tr!("phone.attention.open_pane")}</button>
+				<button class="ps-primary at-open" type="button" on:click={|doc, _| crate::view::defer(doc, open_shown)}>{tr!("phone.attention.open_pane")}</button>
 			</div>
 		</div>
 	);
 	// Carly docks at the foot; she goes back where she was once it closes.
 	let carly = carly::root(app);
 	let home = app.ui.parent(carly);
-	app.ui.append(d.root, carly);
+	app.ui.append(dock, carly);
 	app.ui.add_class(carly, "at-in");
 	app.phone_ui.attention.sheet = Some(Sheet {
 		root: parts.root,
-		list,
-		bar: d.bar,
-		clear,
-		more,
-		shown: None,
-		rows: Vec::new(),
+		page: parts.page,
 		entry: None,
 		carly: false,
 		turns: carly::turns(app),
@@ -363,10 +385,16 @@ fn closed(app: &mut Tern) {
 
 // ------------------------------------------------------------------ sync
 
-/// Brings the phone's attention up to date (each render).
-pub fn sync(app: &mut Tern) {
-	sync_sight(app);
-	sync_sheet(app);
+/// A question sent from the docked pill opens its answer immediately.
+pub(super) fn asked(app: &mut Tern) {
+	let turns = carly::turns(app);
+	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
+		let push = turns > sheet.turns && !sheet.carly;
+		sheet.turns = turns;
+		if push {
+			push_carly(app);
+		}
+	}
 }
 
 /// Follows the inbox while the sheet shows, and Carly's answers.
@@ -378,28 +406,9 @@ fn sync_sheet(app: &mut Tern) {
 		closed(app);
 		return;
 	}
-	// Asked from her pill: her answer is a page.
-	let turns = carly::turns(app);
-	if turns > sheet.turns && !sheet.carly {
-		push_carly(app);
-	}
-	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
-		sheet.turns = turns;
-	}
-	let want = list(app);
-	if app
-		.phone_ui
-		.attention
-		.sheet
-		.as_ref()
-		.and_then(|s| s.shown.as_ref())
-		!= Some(&want)
-	{
-		fill(app, &want);
-		if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
-			sheet.shown = Some(want);
-		}
-	}
+	asked(app);
+	let entries = list(app);
+	fill(app, &entries);
 }
 
 /// What the list shows now.
@@ -466,31 +475,33 @@ fn fill(app: &mut Tern, want: &List) {
 	let Some(sheet) = app.phone_ui.attention.sheet.as_mut() else {
 		return;
 	};
-	let (list, clear) = (sheet.list, sheet.clear);
-	sheet.rows.clear();
-	sheet.opened = None;
-	sheet.swipe = None;
+	let page = sheet.page;
+	let contains = |seq| {
+		want
+			.groups
+			.iter()
+			.any(|(_, items)| items.iter().any(|i| i.row.seq == seq))
+	};
+	sheet.opened = sheet.opened.filter(|&(seq, _)| contains(seq));
+	sheet.swipe = sheet.swipe.filter(|s| contains(s.seq));
 	let total: usize = want.groups.iter().map(|(_, items)| items.len()).sum();
 	let ui = &mut app.ui;
-	ui.clear_children(list);
-	ui.set_attr(clear, "disabled", total == 0);
-	if total == 0 {
-		empty(app, list, want);
-	} else {
-		for (group, items) in &want.groups {
-			let ui = &mut app.ui;
-			let title =
-				tr!("phone.attention.group_count", heading = group.title(), count = items.len());
-			ui!(ui, list => <h3 class="ps-section at-sec">{group.title().into_owned()}<span class="at-n">{items.len().to_string()}</span></h3>);
-			let g = phone_sheet::group(ui, list, &title);
-			for item in items {
-				let r = mount_row(app, g, item);
-				if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
-					sheet.rows.push(r);
-				}
-			}
-		}
+	if let Some(clear) = ui.get_element_by_id("tn-at-clear") {
+		ui.set_attr(clear, "disabled", total == 0);
 	}
+	ui!(retain ui, page =>
+		<div class="at-list">
+			if total == 0 {
+				{|doc, parent| empty(doc, parent, want)}
+			}
+			for (group, items) in &want.groups, key = *group as u8 {
+				<div>
+					<h3 class="ps-section at-sec">{group.title()}<span class="at-n">{items.len()}</span></h3>
+					{|doc, parent| entry_group(doc, parent, *group, items)}
+				</div>
+			}
+		</div>
+	);
 	// The title counts what's listed.
 	let sub = match (total, want.spaces) {
 		(0, _) => None,
@@ -524,65 +535,71 @@ fn aside(groups: &[(Group, Vec<Item>)]) -> String {
 
 /// The empty sheet: nothing needs you, then what Carly is watching and the
 /// scheduled tasks' last outcomes.
-fn empty(app: &mut Tern, list: NodeId, want: &List) {
-	let ui = &mut app.ui;
-	ui!(ui, list =>
-		<div class="at-empty" role="status">
-			<span class="at-empty-ic" aria-hidden="true"><i:check/></span>
-			<h3 class="at-empty-t">{tr!("phone.attention.nothing_needs_you")}</h3>
-			<p class="at-empty-s">{tr!("phone.attention.agents_waiting_on_you_failed_exits_long_commands")}</p>
-		</div>
-	);
-	if !want.watches.is_empty() {
-		ui!(ui, list => <h3 class="ps-section at-sec">{tr!("phone.attention.carly_is_watching")}<span class="at-n">{want.watches.len().to_string()}</span></h3>);
-		let g = phone_sheet::group(ui, list, &tr!("phone.attention.carly_is_watching"));
-		for w in &want.watches {
-			let id = w.id;
-			let r = ui!(ui, g =>
-				<div class="at-task">
-					<span class="at-task-ic watch" aria-hidden="true"><i:eye/></span>
-					<span class="at-task-tx">
-						<span class="at-task-t">{w.title.clone()}</span>
-						<span class="at-task-s">{w.when.clone()}</span>
-					</span>
-					<button class="at-stop tp-press tp-btn" type="button"
-						aria-label={tr!("phone.attention.stop_watching_pane", title = &w.title)}
-						on:click={move |app: &mut Tern, _| stop_watch(app, id)}>{tr!("phone.attention.stop")}</button>
+fn empty(ui: &mut Document, list: NodeId, want: &List) -> NodeId {
+	ui!(retain ui, list =>
+		<div>
+			<div class="at-empty" role="status">
+				<span class="at-empty-ic" aria-hidden="true"><i:check/></span>
+				<h3 class="at-empty-t">{tr!("phone.attention.nothing_needs_you")}</h3>
+				<p class="at-empty-s">{tr!("phone.attention.agents_waiting_on_you_failed_exits_long_commands")}</p>
+			</div>
+			if !want.watches.is_empty() {
+				<h3 class="ps-section at-sec">{tr!("phone.attention.carly_is_watching")}<span class="at-n">{want.watches.len()}</span></h3>
+				<div class="ps-group" role="group" aria-label={tr!("phone.attention.carly_is_watching")}>
+					for w in &want.watches, key = w.id.0 {
+						<div class="at-task">
+							<span class="at-task-ic watch" aria-hidden="true"><i:eye/></span>
+							<span class="at-task-tx">
+								<span class="at-task-t">{&w.title}</span>
+								<span class="at-task-s">{&w.when}</span>
+							</span>
+							<button class="at-stop tp-press tp-btn" type="button"
+								aria-label={tr!("phone.attention.stop_watching_pane", title = &w.title)}
+								on:click={AttentionAction::Stop(w.id)}>{tr!("phone.attention.stop")}</button>
+						</div>
+					}
 				</div>
-			);
-			let _ = r;
-		}
-	}
-	if !want.tasks.is_empty() {
-		ui!(ui, list => <h3 class="ps-section at-sec">{tr!("phone.attention.scheduled")}<span class="at-n">{want.tasks.len().to_string()}</span></h3>);
-		let g = phone_sheet::group(ui, list, &tr!("phone.attention.scheduled"));
-		for t in &want.tasks {
-			let last = t
-				.last
-				.clone()
-				.map_or_else(|| t.when.clone(), |l| tr!("phone.attention.last_run", time = l));
-			let r = ui!(ui, g =>
-				<button class="at-task tp-press" type="button"
-					on:click={|app: &mut Tern, _| {
-						phone_sheet::close(app);
-						super::prefs::open_carly_tasks(app);
-					}}>
-					<span class="at-task-ic" aria-hidden="true"><i:calendar/></span>
-					<span class="at-task-tx">
-						<span class="at-task-t">{t.title.clone()}<span class="at-task-w">{t.when.clone()}</span></span>
-						<span ref=last class="at-task-s">{last}</span>
-					</span>
-					<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
-				</button>
-			);
-			ui.toggle_class(r.last, "bad", t.bad);
-		}
-	}
+			}
+			if !want.tasks.is_empty() {
+				<h3 class="ps-section at-sec">{tr!("phone.attention.scheduled")}<span class="at-n">{want.tasks.len()}</span></h3>
+				<div class="ps-group" role="group" aria-label={tr!("phone.attention.scheduled")}>
+					for t in &want.tasks, key = t.id.0 {
+						<button class="at-task tp-press" type="button" on:click={AttentionAction::Tasks}>
+							<span class="at-task-ic" aria-hidden="true"><i:calendar/></span>
+							<span class="at-task-tx">
+								<span class="at-task-t">{&t.title}<span class="at-task-w">{&t.when}</span></span>
+								<span class="at-task-s" class:bad={t.bad}>
+									{t.last.as_ref().map_or_else(|| t.when.clone(), |l| tr!("phone.attention.last_run", time = l))}
+								</span>
+							</span>
+							<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
+						</button>
+					}
+				</div>
+			}
+		</div>
+	)
 }
 
-/// One entry's row in `group`: the pane's icon wearing the alert's badge,
-/// its label, session and age, what happened; the swipe actions under it.
-fn mount_row(app: &mut Tern, group: NodeId, item: &Item) -> RowRef {
+fn entry_group(ui: &mut Document, parent: NodeId, group: Group, items: &[Item]) -> NodeId {
+	let title = tr!("phone.attention.group_count", heading = group.title(), count = items.len());
+	let root = ui!(retain ui, parent => <div class="ps-group" role="group" aria-label={title}/>);
+	ui.reconcile_children(
+		root,
+		items.iter().map(|item| (root, item.row.seq, item)),
+		|doc, parent, _, item| {
+			let node = doc.create(Tag::Div);
+			doc.append(parent, node);
+			patch_row(doc, node, item);
+			node
+		},
+		|doc, node, _, item| patch_row(doc, node, item),
+	);
+	root
+}
+
+/// One entry, including the lanes behind its swiping face.
+fn patch_row(ui: &mut Document, root: NodeId, item: &Item) {
 	let row = &item.row;
 	let (kind, tone) = look(row.alert);
 	let (line, _) = row.line();
@@ -590,88 +607,84 @@ fn mount_row(app: &mut Tern, group: NodeId, item: &Item) -> RowRef {
 		.face
 		.as_ref()
 		.map_or_else(|| row.label.clone(), |f| f.beside(row.label.clone()));
-	let ui = &mut app.ui;
-	let r = ui!(ui, group =>
-		<div class="at-row">
-			<div class="at-lane at-lane-r" aria-hidden="true">
-				<button ref=mu class="at-act mute" type="button" tabindex="-1">{tr!("phone.attention.mute")}</button>
-			</div>
-			<div class="at-lane at-lane-l" aria-hidden="true">
-				<button ref=open class="at-act open" type="button" tabindex="-1">{tr!("phone.attention.open")}</button>
-				<button ref=dis class="at-act dismiss" type="button" tabindex="-1">{tr!("phone.attention.dismiss")}</button>
-			</div>
-			<button ref=face class="at-face tp-press" type="button">
-				<span ref=icon class="at-ic" aria-hidden="true"/>
-				<span class="at-tx">
-					<span class="at-hd">
-						<span class="at-t">{label.clone()}</span>
-						<span ref=ses class="at-ses"/>
-						<span ref=ago class="at-ago"/>
-					</span>
-					<span ref=det class="at-det">{line.clone()}</span>
-				</span>
-				<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
-			</button>
-		</div>
-	);
-	if let Some(face) = &item.face {
-		deck::mount(ui, r.icon, &Deck { cards: vec![*face], ..Deck::default() }, None);
-	}
-	let badge = ui!(ui, r.icon => <span class="tn-bn-k"/>).root;
-	ui.add_class(badge, tone);
-	Component::<Tern>::mount(kind, ui, badge);
-	ui.set_text(r.ses, &item.session);
+	let (seq, pane) = (row.seq, row.pane);
+	let deck = item
+		.face
+		.map(|card| Deck { cards: vec![card], ..Deck::default() });
 	let mut meta = String::new();
 	if row.count > 1 {
 		meta.push_str(&tr!("phone.attention.repeated", count = row.count));
 		meta.push(' ');
 	}
-	if let Some(ago) = &row.ago {
-		meta.push_str(ago);
+	if let Some(ago_str) = &row.ago {
+		meta.push_str(ago_str);
 	}
-	ui.set_text(r.ago, meta.trim());
-	ui.set_attr(r.root, "data-seq", row.seq.to_string());
-	ui.set_attr(
-		r.face,
-		"aria-label",
-		tr!(
-			"phone.attention.item_accessibility",
-			label = &label,
-			line = &line,
-			phrase = phrase(row.alert)
-		),
+	let spoken = tr!(
+		"phone.attention.item_accessibility",
+		label = &label,
+		line = &line,
+		phrase = phrase(row.alert)
 	);
-	let (seq, pane) = (row.seq, row.pane);
-	let face = r.face;
-	ui.on(face, EventKind::Click, move |app: &mut Tern, _| tap(app, seq));
-	ui.on(face, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		press(app, seq, ev);
-	});
-	ui.on(face, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		drag(app, ev);
-	});
-	ui.on(face, EventKind::PointerUp, move |app: &mut Tern, _| release(app));
-	ui.on(face, EventKind::PointerCancel, move |app: &mut Tern, _| {
-		settle(app, seq, 0.0);
-	});
-	ui.on(r.open, EventKind::Click, move |app: &mut Tern, _| open_pane(app, pane));
-	ui.on(r.dis, EventKind::Click, move |app: &mut Tern, _| dismiss(app, seq));
-	ui.on(r.mu, EventKind::Click, move |app: &mut Tern, _| mute(app, pane));
-	RowRef { row: r.root, face, seq, pane }
+	ui!(patch ui, root =>
+		<div id={format!("tn-at-row-{seq}")} class="at-row" data-seq={seq.to_string()}>
+			<div class="at-lane at-lane-r" aria-hidden="true">
+				<button class="at-act mute" type="button" tabindex="-1" on:click={AttentionAction::Mute(pane)}>{tr!("phone.attention.mute")}</button>
+			</div>
+			<div class="at-lane at-lane-l" aria-hidden="true">
+				<button class="at-act open" type="button" tabindex="-1" on:click={AttentionAction::Open(pane)}>{tr!("phone.attention.open")}</button>
+				<button class="at-act dismiss" type="button" tabindex="-1" on:click={AttentionAction::Dismiss(seq)}>{tr!("phone.attention.dismiss")}</button>
+			</div>
+			<button class="at-face tp-press" type="button" aria-label={spoken} data-gesture-drag="x"
+				on:click={AttentionAction::Tap(seq)}
+				on:pointerdown={move |doc, ev| {
+					let (button, x, y) = (ev.button, ev.x, ev.y);
+					if button == PointerButton::Secondary {
+						ev.prevent();
+						ev.stop();
+					}
+					super::defer(doc, move |app| press(app, seq, button, x, y));
+				}}
+				on:pointermove={|doc, ev| {
+					let won = doc.gesture_won(ev.current);
+					if won {
+						ev.prevent();
+						ev.stop();
+					}
+					let x = ev.x;
+					super::defer(doc, move |app| drag(app, x, won));
+				}}
+				on:pointerup={|doc, _| super::defer(doc, release)}
+				on:pointercancel={move |doc, _| super::defer(doc, move |app| settle(app, seq, 0.0))}>
+				<span class="at-ic" aria-hidden="true">
+					if let Some(stack) = &deck { {deck::IconStack(stack)} }
+					<span class={format!("tn-bn-k {tone}")}><Icon props={kind}/></span>
+				</span>
+				<span class="at-tx">
+					<span class="at-hd">
+						<span class="at-t">{label}</span>
+						<span class="at-ses">{&item.session}</span>
+						<span class="at-ago">{meta.trim()}</span>
+					</span>
+					<span class="at-det">{line}</span>
+				</span>
+				<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
+			</button>
+		</div>
+	);
 }
 
 // ------------------------------------------------------------------ rows
 
-/// The row of entry `seq`.
-fn row_of(app: &Tern, seq: u64) -> Option<RowRef> {
-	app.phone_ui
-		.attention
-		.sheet
-		.as_ref()?
-		.rows
+/// Resolve only the row a finger is moving. The keyed list owns its nodes.
+fn row_of(app: &Tern, seq: u64) -> Option<(NodeId, NodeId)> {
+	let row = app.ui.get_element_by_id(&format!("tn-at-row-{seq}"))?;
+	let face = app
+		.ui
+		.children(row)
 		.iter()
-		.find(|r| r.seq == seq)
 		.copied()
+		.find(|&n| app.ui.has_class(n, "at-face"))?;
+	Some((row, face))
 }
 
 /// A tap on a row: its page, unless it closes a row left open (a swipe's
@@ -688,14 +701,12 @@ fn tap(app: &mut Tern, seq: u64) {
 }
 
 /// A press on a row's face: a long one opens its menu, a sideways one swipes.
-fn press(app: &mut Tern, seq: u64, ev: &mut Event) {
-	if ev.button == PointerButton::Secondary {
-		ev.prevent();
-		ev.stop();
-		row_menu(app, seq, ev.x, ev.y);
+fn press(app: &mut Tern, seq: u64, button: PointerButton, x: f32, y: f32) {
+	if button == PointerButton::Secondary {
+		row_menu(app, seq, x, y);
 		return;
 	}
-	if ev.button != PointerButton::Primary {
+	if button != PointerButton::Primary {
 		return;
 	}
 	let Some(sheet) = app.phone_ui.attention.sheet.as_mut() else {
@@ -705,14 +716,14 @@ fn press(app: &mut Tern, seq: u64, ev: &mut Event) {
 		.opened
 		.filter(|(s, _)| *s == seq)
 		.map_or(0.0, |(_, at)| at);
-	sheet.swipe =
-		Some(Swipe { seq, x0: ev.x, y0: ev.y, base, at: base, claimed: false, past: false });
+	sheet.swipe = Some(Swipe { seq, x0: x, base, at: base, claimed: false, past: false });
 }
 
-/// The finger moving on a row: past [`SLOP`] sideways it takes the row
-/// along, the lanes showing under it (and another row left open closes);
-/// up or down it leaves the press to the sheet, which drags or scrolls.
-fn drag(app: &mut Tern, ev: &mut Event) {
+/// The finger moving on a row: once the gesture arena gave the row the
+/// press (sideways past the slop) it takes the row along, the lanes showing
+/// under it (and another row left open closes); up or down it leaves the
+/// press to the sheet, which drags or scrolls.
+fn drag(app: &mut Tern, x: f32, won: bool) {
 	let Some(mut s) = app
 		.phone_ui
 		.attention
@@ -722,22 +733,14 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 	else {
 		return;
 	};
-	let (dx, dy) = (ev.x - s.x0, ev.y - s.y0);
+	let dx = x - s.x0;
 	if !s.claimed {
-		if dy.abs() >= SLOP && dy.abs() >= dx.abs() {
-			if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
-				sheet.swipe = None;
-			}
-			return;
-		}
-		if dx.abs() < SLOP || dx.abs() < dy.abs() * 1.2 {
+		// Won, the row keeps the pointer wherever it goes and its lift
+		// clicks nothing.
+		if !won {
 			return;
 		}
 		s.claimed = true;
-		// The row keeps the pointer wherever it goes, and its lift clicks
-		// nothing.
-		app.ui.set_pointer_capture(ev.current);
-		app.ui.deny_click();
 		let other = app
 			.phone_ui
 			.attention
@@ -749,23 +752,21 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 			settle(app, open, 0.0);
 		}
 	}
-	ev.prevent();
-	ev.stop();
-	let Some(r) = row_of(app, s.seq) else {
+	let Some((row, face)) = row_of(app, s.seq) else {
 		return;
 	};
-	let w = app.ui.rect(r.row).w.max(1.0);
+	let w = app.ui.rect(row).raw().w.max(1.0);
 	s.at = (s.base + dx).clamp(-w, w);
 	let past = s.at.abs() > w * COMMIT;
 	if past != s.past {
 		s.past = past;
 		touch::haptic(app, Haptic::Light);
 	}
-	app.ui.add_class(r.row, "swiping");
-	app.ui.toggle_class(r.row, "left", s.at < 0.0);
-	app.ui.toggle_class(r.row, "full", past);
+	app.ui.add_class(row, "swiping");
+	app.ui.toggle_class(row, "left", s.at < 0.0);
+	app.ui.toggle_class(row, "full", past);
 	app.ui
-		.style(r.face)
+		.style(face)
 		.text(P::Transform, &format!("translateX({:.1}px)", s.at));
 	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.swipe = Some(s);
@@ -788,14 +789,12 @@ fn release(app: &mut Tern) {
 	if !s.claimed {
 		return;
 	}
-	let Some(r) = row_of(app, s.seq) else {
-		return;
-	};
 	if s.past {
 		if s.at < 0.0 {
 			dismiss(app, s.seq);
-		} else {
-			mute(app, r.pane);
+		} else if let Some(entry) = app.session.inbox.entries().iter().find(|e| e.seq == s.seq) {
+			let pane = entry.pane;
+			mute(app, pane);
 		}
 		return;
 	}
@@ -811,7 +810,7 @@ fn release(app: &mut Tern) {
 
 /// Puts row `seq` at `at` (0: closed) on a smooth spring (`.at-settle`).
 fn settle(app: &mut Tern, seq: u64, at: f32) {
-	let Some(r) = row_of(app, seq) else {
+	let Some((row, face)) = row_of(app, seq) else {
 		return;
 	};
 	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
@@ -819,14 +818,14 @@ fn settle(app: &mut Tern, seq: u64, at: f32) {
 		sheet.opened = (at != 0.0).then_some((seq, at));
 	}
 	let ui = &mut app.ui;
-	ui.remove_class(r.row, "swiping");
-	ui.remove_class(r.row, "full");
-	ui.toggle_class(r.row, "left", at < 0.0);
-	ui.toggle_class(r.row, "opened", at != 0.0);
+	ui.remove_class(row, "swiping");
+	ui.remove_class(row, "full");
+	ui.toggle_class(row, "left", at < 0.0);
+	ui.toggle_class(row, "opened", at != 0.0);
 	if at == 0.0 {
-		ui.style(r.face).clear(P::Transform);
+		ui.style(face).clear(P::Transform);
 	} else {
-		ui.style(r.face)
+		ui.style(face)
 			.text(P::Transform, &format!("translateX({at:.1}px)"));
 	}
 }
@@ -849,17 +848,20 @@ fn row_menu(app: &mut Tern, seq: u64, x: f32, y: f32) {
 	let items = vec![
 		MenuItem::new(tr!("phone.attention.open_pane"))
 			.lead(Icon::Open)
-			.on_click(move |app: &mut Tern| open_pane(app, pane)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| open_pane(app, pane))),
 		MenuItem::new(tr!("phone.attention.dismiss"))
 			.lead(Icon::X)
-			.on_click(move |app: &mut Tern| dismiss(app, seq)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| dismiss(app, seq))),
 		MenuItem::new(tr!("phone.attention.mute_tab"))
 			.lead(Icon::Bell)
-			.on_click(move |app: &mut Tern| mute(app, pane)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| mute(app, pane))),
 		MenuItem::separator(),
 		MenuItem::new(tr!("phone.attention.copy_detail"))
 			.lead(Icon::Copy)
-			.on_click(move |app: &mut Tern| copy(app, detail.clone())),
+			.on_click(move |doc| {
+				let detail = detail.clone();
+				crate::view::defer(doc, move |app| copy(app, detail));
+			}),
 	];
 	menus::open_at(app, x, y, items);
 }
@@ -961,12 +963,15 @@ fn stop_watch(app: &mut Tern, id: stencil_carly::schedule::TaskId) {
 		carly::tasks::set_paused(app, id, false);
 		app.render();
 	});
-	app.ui.after(UNDO_MS, move |app: &mut Tern| {
-		if !undone.get() {
-			carly::tasks::cancel(app, id);
-			app.render();
-		}
+	let top = phone::top_bar(app);
+	app.ui.after_for(top, UNDO_MS, move |doc| {
+		doc.emit(top, WatchCancel { id, undone });
 	});
+}
+
+struct WatchCancel {
+	id:     stencil_carly::schedule::TaskId,
+	undone: Rc<Cell<bool>>,
 }
 
 // ------------------------------------------------------------------ pages
@@ -977,11 +982,10 @@ fn mark_page(app: &mut Tern) {
 	let Some(sheet) = app.phone_ui.attention.sheet.as_ref() else {
 		return;
 	};
-	let (root, bar, entry, carly) = (sheet.root, sheet.bar, sheet.entry.is_some(), sheet.carly);
+	let (root, entry, carly) = (sheet.root, sheet.entry.is_some(), sheet.carly);
 	let ui = &mut app.ui;
 	ui.toggle_class(root, "at-entry-page", entry && !carly);
 	ui.toggle_class(root, "at-carly-page", carly);
-	ui.set_attr(bar, "hidden", !entry || carly);
 }
 
 /// Pushes entry `seq`'s page.
@@ -1061,9 +1065,11 @@ fn entry_page(app: &mut Tern, page: NodeId, row: &Row) {
 		Alert::Bell => tr!("phone.attention.status_bell").into_owned(),
 	};
 	let ui = &mut app.ui;
-	let chips = ui!(ui, page => <div class="at-chips"/>).root;
-	let chip = |ui: &mut stencil_ui::Ui<Tern>, text: &str, class: &str| {
-		let c = ui!(ui, chips => <span class="at-chip">{text.to_owned()}</span>).root;
+	let chips = ui!(retain ui, page => <div class="at-chips"/>);
+	let chip = |ui: &mut Document, text: &str, class: &str| {
+		let c = ui.create(Tag::Span);
+		ui.append(chips, c);
+		ui!(patch ui, c => <span class="at-chip">{text.to_owned()}</span>);
 		ui.add_class(c, class);
 	};
 	chip(ui, &what, tone);
@@ -1082,38 +1088,43 @@ fn entry_page(app: &mut Tern, page: NodeId, row: &Row) {
 	// The program's own words, whole (a waiting agent's question, a message).
 	if command.is_none() {
 		let (line, _) = row.line();
-		ui!(ui, page => <p class="at-msg">{line}</p>);
+		ui!(retain ui, page => <p class="at-msg">{line}</p>);
 	}
 	if let Some(command) = &command {
 		phone_sheet::section(ui, page, &tr!("phone.attention.command"));
 		let pane_id = row.pane;
 		let run_line = command.clone();
 		let copy_line = command.clone();
-		let c = ui!(ui, page =>
+		let mut run = NodeId::default();
+		let mut cp = NodeId::default();
+		let mut cpl = NodeId::default();
+		ui!(retain ui, page =>
 			<div class="at-code">
 				<div class="at-code-hd">
 					<span class="at-code-l">"sh"</span>
 					<span class="at-sp"/>
-					<button ref=run class="at-code-b tp-press" type="button"
-						on:click={move |app: &mut Tern, _| run_in(app, pane_id, &run_line)}>
+					<button ref={&mut run} class="at-code-b tp-press" type="button"
+						on:click={move |doc, _| {
+							let line = run_line.clone();
+							crate::view::defer(doc, move |app| run_in(app, pane_id, &line));
+						}}>
 						<i:play/>{tr!("phone.attention.run_again")}
 					</button>
-					<button ref=cp class="at-code-b tp-press" type="button">
-						<i:copy/><span ref=cpl>{tr!("phone.attention.copy")}</span>
+					<button ref={&mut cp} class="at-code-b tp-press" type="button">
+						<i:copy/><span ref={&mut cpl}>{tr!("phone.attention.copy")}</span>
 					</button>
 				</div>
 				<pre class="at-code-x">{command.clone()}</pre>
 			</div>
 		);
-		ui.set_attr(c.run, "hidden", busy);
-		let label = c.cpl;
-		ui.on(c.cp, EventKind::Click, move |app: &mut Tern, _| {
-			copy(app, copy_line.clone());
-			app.ui.set_text(label, &tr!("phone.attention.copied"));
-			app.ui.after(COPIED_MS, move |app: &mut Tern| {
-				if app.ui.contains(label) {
-					app.ui.set_text(label, &tr!("phone.attention.copy"));
-				}
+		ui.set_attr(run, "hidden", busy);
+		let label = cpl;
+		ui.on(cp, EventKind::Click, move |doc, _| {
+			let line = copy_line.clone();
+			crate::view::defer(doc, move |app| copy(app, line));
+			doc.set_text(label, &tr!("phone.attention.copied"));
+			doc.debounce(label, COPIED_MS, move |doc| {
+				doc.set_text(label, &tr!("phone.attention.copy"));
 			});
 		});
 	}
@@ -1122,8 +1133,8 @@ fn entry_page(app: &mut Tern, page: NodeId, row: &Row) {
 		let shown = lines.len().min(TAIL);
 		let tail = lines[lines.len() - shown..].join("\n");
 		let h = phone_sheet::section(ui, page, &tr!("phone.attention.last_output"));
-		ui!(ui, h => <span class="at-n">{tr!("phone.attention.shown_lines", shown = shown, count = lines.len())}</span>);
-		ui!(ui, page => <pre class="at-out">{tail}</pre>);
+		ui!(retain ui, h => <span class="at-n">{tr!("phone.attention.shown_lines", shown = shown, count = lines.len())}</span>);
+		ui!(retain ui, page => <pre class="at-out">{tail}</pre>);
 	}
 }
 
@@ -1191,8 +1202,7 @@ fn ask_shown(app: &mut Tern) {
 }
 
 /// ⋯ on an entry's page: Copy output · Mute alerts from its tab · Dismiss.
-fn more_menu(app: &mut Tern, ev: &mut Event) {
-	ev.stop();
+fn more_menu(app: &mut Tern, more: NodeId) {
 	let Some(row) = app
 		.phone_ui
 		.attention
@@ -1200,9 +1210,6 @@ fn more_menu(app: &mut Tern, ev: &mut Event) {
 		.as_ref()
 		.and_then(|s| s.entry.clone())
 	else {
-		return;
-	};
-	let Some(more) = app.phone_ui.attention.sheet.as_ref().map(|s| s.more) else {
 		return;
 	};
 	let output = app
@@ -1220,26 +1227,33 @@ fn more_menu(app: &mut Tern, ev: &mut Event) {
 		items.push(
 			MenuItem::new(tr!("phone.attention.copy_output"))
 				.lead(Icon::Copy)
-				.on_click(move |app: &mut Tern| copy(app, output.clone())),
+				.on_click(move |doc| {
+					let output = output.clone();
+					crate::view::defer(doc, move |app| copy(app, output));
+				}),
 		);
 	}
 	items.push(
 		MenuItem::new(tr!("phone.attention.mute_alerts", tab = &tab))
 			.lead(Icon::Bell)
-			.on_click(move |app: &mut Tern| {
-				phone_sheet::pop(app);
-				mute(app, pane);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::pop(app);
+					mute(app, pane);
+				});
 			}),
 	);
 	items.push(
 		MenuItem::new(tr!("phone.attention.dismiss"))
 			.lead(Icon::X)
-			.on_click(move |app: &mut Tern| {
-				phone_sheet::pop(app);
-				dismiss(app, seq);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::pop(app);
+					dismiss(app, seq);
+				});
 			}),
 	);
-	let r = app.ui.rect(more);
+	let r = app.ui.rect(more).raw();
 	menus::open_at(app, r.right(), r.bottom() + 4.0, items);
 }
 
@@ -1291,43 +1305,31 @@ fn finish_in_sight(app: &mut Tern) {
 	let Some((check, glint)) = check_parts(app) else {
 		return;
 	};
-	if let Some(t) = app.phone_ui.attention.clear.take() {
-		app.ui.cancel_timer(t);
-	}
 	let ui = &mut app.ui;
 	ui.remove_class(check, "on");
 	ui.remove_class(glint, "on");
-	// The classes come back on a fresh style, so their runs restart.
-	ui.flush();
-	ui.add_class(check, "on");
-	ui.add_class(glint, "on");
-	app.phone_ui.attention.clear = Some(app.ui.after(CHECK_MS, move |app: &mut Tern| {
-		app.phone_ui.attention.clear = None;
-		app.ui.remove_class(check, "on");
-		app.ui.remove_class(glint, "on");
-	}));
+	// The classes come back after layout on a fresh style, so their runs
+	// restart.
+	ui.after_layout(check, move |doc| {
+		doc.add_class(check, "on");
+		doc.add_class(glint, "on");
+	});
+	ui.debounce(check, CHECK_MS, move |doc| {
+		doc.remove_class(check, "on");
+		doc.remove_class(glint, "on");
+	});
 	touch::haptic(app, Haptic::Success);
 }
 
 /// The check and the glint, mounted into the top bar on first use.
 fn check_parts(app: &mut Tern) -> Option<(NodeId, NodeId)> {
-	if let Some(parts) = app
-		.phone_ui
-		.attention
-		.done
-		.filter(|(c, _)| app.ui.contains(*c))
-	{
-		return Some(parts);
-	}
-	let first = |app: &Tern, sel: &str| app.ui.query_all(sel).ok()?.first().copied();
-	let (menu, top) = (first(app, "#tn-ph-top .ph-menu")?, first(app, "#tn-ph-top")?);
+	let top = phone::top_bar(app);
+	let menu = app.ui.parent(phone::deck_icon(app))?;
 	let ui = &mut app.ui;
-	let check = ui!(ui, menu =>
+	let check = ui!(retain ui, menu =>
 		<span class="at-check" aria-hidden="true"><span class="at-ring"/><span class="at-tick"><i:check/></span></span>
-	)
-	.root;
-	let glint = ui!(ui, top => <span class="at-glint" aria-hidden="true"/>).root;
-	app.phone_ui.attention.done = Some((check, glint));
+	);
+	let glint = ui!(retain ui, top => <span class="at-glint" aria-hidden="true"/>);
 	Some((check, glint))
 }
 
@@ -1341,7 +1343,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 			serde_json::json!({
 				"page": if s.carly { "carly" } else if s.entry.is_some() { "entry" } else { "list" },
 				"entry": s.entry.as_ref().map(|r| r.seq),
-				"rows": s.rows.iter().map(|r| r.seq).collect::<Vec<_>>(),
+				"rows": list(app).groups.into_iter().flat_map(|(_, rows)| rows.into_iter().map(|item| item.row.seq)).collect::<Vec<_>>(),
 				"opened": s.opened.map(|(seq, _)| seq),
 			})
 		})

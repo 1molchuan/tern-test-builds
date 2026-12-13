@@ -778,7 +778,7 @@ mod tests {
 		doc.append(doc.body(), pane);
 		doc.append(pane, target);
 		doc.append(pane, list);
-		doc.set_uniform_items(list, 100, 24.0);
+		doc.set_uniform_items(list, crate::ItemSelection::Mount, 100, 24.0);
 		doc.append(list, row);
 		doc.set_mounted_items(list, 0, &[row]);
 		super::super::invalidate(&mut doc, 1);

@@ -1693,7 +1693,7 @@ mod tests {
 		let plain = Layer::new(Rect::new(0.0, 0.0, 10.0, 10.0));
 		let mut glass = plain.clone();
 		glass.backdrop.push(Filter::Blur(2.0));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.pop_layer(); // An unmatched pop does not open a subtree.
 		scene.push_layer(plain.clone()); // 1: contains glass at 3.
 		scene.push_layer(plain.clone()); // 2: contains glass at 3.
@@ -1713,7 +1713,11 @@ mod tests {
 			assert_eq!(hashes.end[at], end, "layer {at}");
 			assert_eq!(hashes.backdrop_below[at], backdrop, "layer {at}");
 		}
-		hashes.compute(&Scene::new(), &HashMap::default(), &crate::slots::Slots::default());
+		hashes.compute(
+			&Scene::new(stencil_color::Rgba8::TRANSPARENT),
+			&HashMap::default(),
+			&crate::slots::Slots::default(),
+		);
 		assert!(hashes.end.is_empty());
 		assert!(hashes.backdrop_below.is_empty());
 	}
@@ -1725,7 +1729,7 @@ mod tests {
 		// The hashes of a run (its command, its layer's content) drawn in a
 		// layer at `at`.
 		let hash = |glyphs: &[GlyphInstance], at: f32| {
-			let mut s = Scene::new();
+			let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			s.push_layer(Layer::new(Rect::new(at, at, 100.0, 20.0)));
 			let moved: Vec<GlyphInstance> = glyphs
 				.iter()
@@ -1764,7 +1768,7 @@ mod tests {
 	#[test]
 	fn layer_hash_ignores_composite_params_but_sees_content() {
 		let build = |x: f32, opacity: f32| {
-			let mut s = Scene::new();
+			let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			let mut l = Layer::new(Rect::new(0.0, 0.0, 10.0, 10.0));
 			l.opacity = opacity;
 			s.push_layer(l);
@@ -1785,7 +1789,7 @@ mod tests {
 	fn slot_values_change_the_composite_hash_not_the_raster_hash() {
 		use crate::{SlotId, SlotValue, slots::Slots};
 		let id = SlotId::next();
-		let mut s = Scene::new();
+		let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut l = Layer::new(Rect::new(0.0, 0.0, 10.0, 10.0));
 		l.slot = Some(id);
 		s.push_layer(l);
@@ -1843,7 +1847,7 @@ mod tests {
 		let paint = Paint::Solid(Rgba::BLACK);
 		let at = Rect::new(4.0, 6.0, 10.0, 10.0);
 		let run = [GlyphInstance { key: GlyphKey(1), x: 5.0, y: 9.0 }];
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(at, Radii::ZERO, &paint);
 		let mut layer = Layer::new(at);
 		layer.slot = Some(id);
@@ -1861,7 +1865,7 @@ mod tests {
 		scene.extend_glyphs(&run, &paint);
 		hashes.compute(&scene, &HashMap::default(), &slots);
 		assert_eq!(all(&hashes), first(&scene, &slots), "a run joined in place: as many commands");
-		scene.clear();
+		scene.clear(stencil_color::Rgba8::TRANSPARENT);
 		for x in (0..6_u8).map(f32::from) {
 			scene.fill(Rect::new(x, 0.0, 3.0, 3.0), Radii::ZERO, &paint);
 		}
@@ -1881,11 +1885,11 @@ mod tests {
 			GlyphInstance { key: GlyphKey(2), x: 16.0 + STEP * 0.375, y: 7.0 },
 			GlyphInstance { key: GlyphKey(3), x: 21.0 + 1.0 / 3.0, y: 7.0 },
 		];
-		let mut chunk = Scene::new();
+		let mut chunk = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		chunk.glyphs(&run, &paint);
 		let chunk = std::sync::Arc::new(chunk);
 		let tile = |x, spliced| {
-			let mut s = Scene::new();
+			let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			let rect = Rect::new(x, 0.0, 40.0, 20.0);
 			s.push_layer(Layer::new(rect));
 			if spliced {
@@ -1926,20 +1930,20 @@ mod tests {
 			s.pop_layer();
 			s.pop_layer();
 		};
-		let mut direct = Scene::new();
+		let mut direct = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		begin(&mut direct);
 		bridge(&mut direct);
 		end(&mut direct);
 
-		let mut inner = Scene::new();
+		let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		bridge(&mut inner);
-		let mut outer = Scene::new();
+		let mut outer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		begin(&mut outer);
 		outer.append_cached(&std::sync::Arc::new(inner));
-		let mut suffix = Scene::new();
+		let mut suffix = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		suffix.append_cached(&std::sync::Arc::new(outer));
 		end(&mut suffix);
-		let mut composed = Scene::new();
+		let mut composed = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		composed.append(&mut suffix);
 
 		let a = hashes_of(&direct);
@@ -1957,21 +1961,21 @@ mod tests {
 		let paint = Paint::Solid(Rgba::BLACK);
 		let rect = Rect::new(4.25, 6.5, 20.0, 12.0);
 		let glyph = GlyphInstance { key: GlyphKey(1), x: 11.0, y: 14.0 };
-		let mut chunk = Scene::new();
+		let mut chunk = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		chunk.fill(rect, Radii::ZERO, &paint);
 		chunk.push_layer(Layer::new(rect));
 		chunk.fill(rect, Radii::ZERO, &paint);
 		chunk.pop_layer();
 		chunk.glyphs(&[glyph], &paint);
 		let cached = std::sync::Arc::new(chunk.clone());
-		let mut ink = Scene::new();
+		let mut ink = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		ink.fill(rect, Radii::ZERO, &paint);
 		ink.glyphs(&[glyph], &paint);
 		let cached_ink = std::sync::Arc::new(ink.clone());
 
 		for under_layer in [true, false, true] {
 			let joined = |shared: bool| {
-				let mut scene = Scene::new();
+				let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 				if under_layer {
 					scene.push_layer(Layer::new(Rect::new(1.0, 2.0, 50.0, 40.0)));
 				}
@@ -2032,12 +2036,15 @@ mod tests {
 				s.pop_clip();
 			}
 		};
-		let mut direct = Scene::new();
-		let mut joined = Scene::new();
-		let mut chunk = Scene::new();
+		let mut direct = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		let mut joined = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		let mut chunk = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		draw(&mut direct, &mut joined, 1.0);
 		draw(&mut direct, &mut chunk, 2.0);
-		joined.append_cached(&std::sync::Arc::new(std::mem::take(&mut chunk)));
+		joined.append_cached(&std::sync::Arc::new(std::mem::replace(
+			&mut chunk,
+			crate::Scene::new(stencil_color::Rgba8::TRANSPARENT),
+		)));
 		draw(&mut direct, &mut chunk, 3.0);
 		joined.append(&mut chunk);
 		assert_eq!(hashes_of(&joined).cmd, hashes_of(&direct).cmd);
@@ -2068,7 +2075,7 @@ mod tests {
 		let y = |thirds: u16| at[1] + f32::from(thirds) / 3.0;
 		let rect = |l: f32, t: f32, r: f32, b: f32| Rect::new(l, t, r - l, b - t);
 		let paint = Paint::Solid(Rgba::BLACK);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut layer = Layer::new(rect(at[0], at[1], x(270, FIXED), y(120)));
 		layer.clip = Some((rect(x(1, 0), y(1), x(200, FIXED), y(100)), Radii::ZERO));
 		scene.push_layer(layer);
@@ -2130,7 +2137,7 @@ mod tests {
 		let paint = Paint::Solid(Rgba::BLACK);
 		// A fill, a glyph run and a layer with a fill, all starting at `x`.
 		let top = |x: f32| {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fill(Rect::new(x, 3.0, 5.0, 5.0), Radii::ZERO, &paint);
 			scene.glyphs(&[GlyphInstance { key: GlyphKey(1), x, y: 9.0 }], &paint);
 			scene.push_layer(Layer::new(Rect::new(x, 20.0, 8.0, 8.0)));
@@ -2153,12 +2160,12 @@ mod tests {
 
 		use crate::scene::Fragment;
 		let fragment = || {
-			let (id, scene) = (FragmentId::next(), Scene::new());
+			let (id, scene) = (FragmentId::next(), Scene::new(stencil_color::Rgba8::TRANSPARENT));
 			Arc::new(Fragment { id, version: 1, size: Size::new(8.0, 8.0), origin: Vec2::ZERO, scene })
 		};
 		let (inside, nested, outside) = (fragment(), fragment(), fragment());
 		let at = Rect::new(0.0, 0.0, 8.0, 8.0);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_layer(Layer::new(at)); // 0
 		scene.fragment(at, &inside);
 		scene.push_layer(Layer::new(at)); // 2
@@ -2187,7 +2194,7 @@ mod tests {
 		hashes.compute(&scene, &HashMap::default(), &crate::slots::Slots::default());
 		assert_eq!(showing(&hashes, Some(nested.id)), deep, "hashed again unchanged");
 		// Its reference lies where the first scene had none.
-		let mut other = Scene::new();
+		let mut other = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		other.push_layer(Layer::new(at));
 		other.fill(at, Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 		other.fragment(at, &inside);

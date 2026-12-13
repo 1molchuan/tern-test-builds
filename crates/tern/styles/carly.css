@@ -12,13 +12,25 @@
    bright horizon that moves with the sound, the card under it showing what
    she heard and what she says.
    `#carly[data-phase]` is idle, thinking, or the voice's connecting,
-   listening, speaking, working, muted or error; `--cy-level` (0–1) is the
+   listening, speaking, working, muted or error; the voice level (0–1) is the
    louder of the microphone and the speaker while the voice is on. The whole
    thing scales with the font (`--tn-zoom`); its top clears the layout's bar
    (`--tn-bar`, window px). */
 
-#carly.tn-carly {
-	--cy-level: 0;
+@layer defaults {
+	@scope (#carly.tn-carly) {
+		:scope {
+			--cy-glow-opacity: 0.5;
+			--cy-glow-scale: 0.45;
+			--cy-orb-scale: 1;
+			--cy-speech-opacity: 0.6;
+			--cy-speech-scale: 0.8;
+		}
+	}
+}
+
+@scope (#carly.tn-carly) {
+:scope {
 	position: fixed;
 	z-index: 96;
 	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px);
@@ -206,7 +218,7 @@
 			background: none;
 			box-shadow: none;
 		}
-		.fld-area-row {
+		.fld-area::part(row) {
 			height: 100%;
 		}
 	}
@@ -217,7 +229,7 @@
 	.cy-input::highlight(carly-attachment) {
 		color: var(--accent-ink);
 	}
-	.cy-input {
+	.cy-editor .fld-area::part(input) {
 		position: relative;
 		z-index: 2;
 		flex: 1;
@@ -243,16 +255,16 @@
 		color: var(--t1);
 		caret-color: var(--carly-pink);
 		transition: opacity 0.2s var(--ease);
+	}
 
-		&::placeholder {
-			font-weight: 400;
-			color: var(--t3);
-		}
+	.cy-input::placeholder {
+		font-weight: 400;
+		color: var(--t3);
+	}
 
-		/* She is working on it: the question stays, dimmed, until she is done. */
-		&[disabled] {
-			color: var(--t3);
-		}
+	/* She is working on it: the question stays, dimmed, until she is done. */
+	.cy-input[disabled] {
+		color: var(--t3);
 	}
 
 	.cy-mic {
@@ -760,7 +772,7 @@
 			);
 			/* below the horizon only: the dusk above stays clear */
 			mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, #000 64%);
-			opacity: calc(0.5 + var(--cy-level) * 0.35);
+			opacity: var(--cy-glow-opacity);
 			-stencil-time: 0s;
 			animation: cyLive 60s linear infinite;
 			transition: opacity 0.12s var(--ease);
@@ -822,7 +834,7 @@
 				rgba(79, 140, 255, 0) 100%
 			);
 		mix-blend-mode: plus-lighter;
-		transform: scaleY(calc(0.45 + var(--cy-level) * 1.2));
+		transform: scaleY(var(--cy-glow-scale));
 		transition: transform 0.12s var(--ease);
 	}
 
@@ -849,7 +861,7 @@
 			/* the orb: clear glass, her colors the only thing on it */
 			/* controls-lint: allow Carly orb pill: floating glass bar */
 			backdrop-filter: glass(clear);
-			transform: scale(calc(1 + var(--cy-level) * 0.07));
+			transform: scale(var(--cy-orb-scale));
 		}
 
 		.cy-face {
@@ -900,11 +912,11 @@
 		/* Speaking: her colors and the horizon rise with her voice. */
 		&[data-phase='speaking'] {
 			.cy-sphere::before {
-				opacity: calc(0.6 + var(--cy-level) * 0.3);
+				opacity: var(--cy-speech-opacity);
 			}
 
 			.cy-horizon {
-				transform: scaleY(calc(0.8 + var(--cy-level) * 1.8));
+				transform: scaleY(var(--cy-speech-scale));
 			}
 		}
 
@@ -1191,9 +1203,13 @@
 
 /* A link's menu opened from her replies (view/carly/mod.rs `links`): over
    her, who sits above the other menus (`.pop` is 95). */
-.pop.cy-menu {
+}
+@scope (.pop.cy-menu) {
+:scope {
 	z-index: 97;
 }
+}
+@scope (#carly.tn-carly) {
 
 @keyframes cyDrift {
 	from {
@@ -1270,4 +1286,5 @@ html.tn-phone #carly.tn-carly .cy-pill {
 	&:-stencil-backdrop-light:where([data-theme='dark'] *) {
 		color-scheme: light;
 	}
+}
 }

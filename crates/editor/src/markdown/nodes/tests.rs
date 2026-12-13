@@ -8,21 +8,9 @@ use std::{sync::Arc, time::Duration};
 use stencil_markdown::edit::{Node, NodeType, source::parse, view::DocView};
 use stencil_markdown_view::{Hooks, MarkdownView, Picture};
 use stencil_thread::Wake;
-use stencil_ui::{Component, HasUi, NodeId, NodeKind, Tag, Ui, gfx};
+use stencil_ui::{Document, Handle as _, NodeId, NodeKind, Tag, gfx};
 
 use super::KitViews;
-
-/// The test app.
-struct App {
-	/// The UI.
-	ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
 
 /// A document with every kit-drawn node.
 const DOC: &str = r#"$$
@@ -97,60 +85,59 @@ fn png() -> Arc<[u8]> {
 	Arc::from(bytes)
 }
 
-/// An app with the editor's sheets on a tall viewport (every block of
+/// A document with the editor's sheets on a tall viewport (every block of
 /// [`DOC`] laid out).
-fn app() -> App {
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
+fn doc() -> Document {
+	let mut ui = Document::new();
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
 	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
 	<stencil_model::Models as stencil_ui::Plugin>::register();
-	<stencil_model::Models as stencil_ui::Plugin>::install(&mut app.ui);
-	stencil_kit::add_sheets(&mut app.ui, crate::SHEETS);
-	app.ui.set_viewport(1280.0, 4000.0, 1.0);
-	app
+	<stencil_model::Models as stencil_ui::Plugin>::install(&mut ui);
+	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
+	ui.set_viewport(1280.0, 4000.0, 1.0);
+	ui
 }
 
 /// The host's hooks: kit's defaults.
-fn hooks() -> Hooks<App> {
+fn hooks() -> Hooks {
 	Hooks::default()
 }
 
 /// The editor's view of `src` with kit's views, mounted in a 4000 px tall
 /// scroller.
-fn editor(app: &mut App, src: &str) -> (DocView, KitViews, Node) {
-	let body = app.ui.body();
-	let scroll = app.ui.create(Tag::Div);
-	app.ui
-		.set_style(scroll, "width:700px;height:4000px;overflow-y:auto");
-	app.ui.append(body, scroll);
-	let mut view = DocView::mount(&mut app.ui, scroll);
-	let mut views = KitViews::new(Wake::Noop, &mut app.ui.fonts);
+fn editor(ui: &mut Document, src: &str) -> (DocView, KitViews, Node) {
+	let body = ui.body();
+	let scroll = ui.create(Tag::Div);
+	ui.set_style(scroll, "width:700px;height:4000px;overflow-y:auto");
+	ui.append(body, scroll);
+	let mut view = DocView::mount(ui, scroll);
+	let mut views = KitViews::new(scroll, Wake::Noop, &mut ui.fonts);
 	let doc = parse(src).doc;
-	view.update(&mut app.ui, &doc, &mut views.views(&hooks()));
-	app.ui.update(0.0);
+	view.update(ui, &doc, &mut views.views(&hooks()));
+	ui.update(0.0);
 	(view, views, doc)
 }
 
 /// Runs frames until the views and kit's highlight fills have nothing on
 /// their way.
-fn settle(app: &mut App, view: &mut DocView, views: &mut KitViews) {
+fn settle(ui: &mut Document, view: &mut DocView, views: &mut KitViews) {
 	for _ in 0..2000 {
 		let fills = stencil_highlight::settle();
-		app.ui.update(0.0);
-		stencil_ui::run_callbacks(app);
-		let busy = views.tick(&mut app.ui, view, &hooks());
+		ui.update(0.0);
+		ui.run_callbacks();
+		let busy = views.tick(ui, view, &hooks());
 		if !busy && !fills {
 			break;
 		}
 		std::thread::sleep(Duration::from_millis(2));
 	}
-	app.ui.update(0.0);
+	ui.update(0.0);
 }
 
 /// Every element under `id` (itself included) with `class`, in document
 /// order.
-fn with_class(ui: &Ui<App>, id: NodeId, class: &str) -> Vec<NodeId> {
+fn with_class(ui: &Document, id: NodeId, class: &str) -> Vec<NodeId> {
 	let mut out = Vec::new();
 	if ui.has_class(id, class) {
 		out.push(id);
@@ -164,7 +151,7 @@ fn with_class(ui: &Ui<App>, id: NodeId, class: &str) -> Vec<NodeId> {
 /// Element `id`'s tag, sorted classes and element children, as a string:
 /// an `svg` keeps its classes only (icons and formulas draw alike), a
 /// diagram host (`.mmd`) too (its content arrives asynchronously).
-fn shape(ui: &Ui<App>, id: NodeId) -> String {
+fn shape(ui: &Document, id: NodeId) -> String {
 	let node = ui.node(id);
 	let NodeKind::Element(tag) = &node.kind else {
 		return String::new();
@@ -190,7 +177,7 @@ fn shape(ui: &Ui<App>, id: NodeId) -> String {
 }
 
 /// The `(class, text)` of every highlighted run under `id`.
-fn runs(ui: &Ui<App>, id: NodeId) -> Vec<(String, String)> {
+fn runs(ui: &Document, id: NodeId) -> Vec<(String, String)> {
 	let mut out = Vec::new();
 	let node = ui.node(id);
 	if let Some(class) = node
@@ -210,14 +197,14 @@ fn runs(ui: &Ui<App>, id: NodeId) -> Vec<(String, String)> {
 
 /// Kit's read-only rendering of `src` (images: `pic.png` ready, the rest
 /// missing; task boxes toggles), its root.
-fn kit(app: &mut App, src: &str) -> NodeId {
-	let key = app.ui.add_image(gfx::ImageData {
+fn kit(ui: &mut Document, src: &str) -> NodeId {
+	let body = ui.body();
+	let key = ui.add_image_for(body, gfx::ImageData {
 		width:  2,
 		height: 2,
 		format: gfx::ImageFormat::Rgba8Premul,
 		bytes:  vec![255; 16],
 	});
-	let body = app.ui.body();
 	let view = MarkdownView::default()
 		.source(src)
 		.on_image(move |_, src| {
@@ -228,35 +215,35 @@ fn kit(app: &mut App, src: &str) -> NodeId {
 			}
 		})
 		.on_task(|_, _| {});
-	let root = Component::mount(view, &mut app.ui, body).root;
-	app.ui.update(0.0);
+	let root = view.mount(ui, body).root();
+	ui.update(0.0);
 	root
 }
 
 /// The editor's [`DOC`] with its images answered and everything landed.
-fn shown() -> (App, DocView, KitViews, Node) {
-	let mut app = app();
-	let (mut view, mut views, doc) = editor(&mut app, DOC);
+fn shown() -> (Document, DocView, KitViews, Node) {
+	let mut ui = doc();
+	let (mut view, mut views, doc) = editor(&mut ui, DOC);
 	assert_eq!(views.take_requests(), ["pic.png", "gone.png"]);
 	assert!(views.take_requests().is_empty(), "asked once");
 	views.asset("pic.png", Ok(png()));
 	views.asset("gone.png", Err(String::from("no such file")));
-	settle(&mut app, &mut view, &mut views);
-	(app, view, views, doc)
+	settle(&mut ui, &mut view, &mut views);
+	(ui, view, views, doc)
 }
 
 #[test]
 fn nodes_draw_as_kits_renderer_draws_them() {
-	let (mut app, view, _views, _) = shown();
+	let (mut ui, view, _views, _) = shown();
 	let ed = view.root();
-	let ro = kit(&mut app, DOC);
+	let ro = kit(&mut ui, DOC);
 	{
 		let fills = stencil_highlight::settle();
-		app.ui.update(0.0);
-		stencil_ui::run_callbacks(&mut app);
+		ui.update(0.0);
+		ui.run_callbacks();
 		assert!(fills || !stencil_highlight::settle());
 	}
-	let ui = &app.ui;
+	let ui = &ui;
 	let same = |class: &str, count: usize| {
 		let ours = with_class(ui, ed, class);
 		let theirs = with_class(ui, ro, class);
@@ -317,7 +304,7 @@ fn units(doc: &Node) -> Vec<(usize, Node)> {
 
 #[test]
 fn atoms_are_one_caret_stop_and_positions_round_trip_around_them() {
-	let (mut app, view, _views, doc) = shown();
+	let (ui, view, _views, doc) = shown();
 	let units = units(&doc);
 	let kinds: Vec<NodeType> = units.iter().map(|(_, n)| n.kind()).collect();
 	assert_eq!(kinds, [
@@ -336,29 +323,29 @@ fn atoms_are_one_caret_stop_and_positions_round_trip_around_them() {
 		let (pos, end) = (*pos, pos + node.node_size());
 		assert!(view.is_unit(pos), "{pos} {:?}: one caret stop", node.kind());
 		let dom = view.node_dom(pos).expect("drawn");
-		assert_eq!(view.node_from_dom(&app.ui, dom), Some(pos));
+		assert_eq!(view.node_from_dom(&ui, dom), Some(pos));
 		// A click on it is in it, at one of its edges.
-		let r = app.ui.rect_now(dom);
+		let r = ui.rect_now(dom).raw();
 		assert!(r.w > 0.0 && r.h > 0.0, "{pos}: laid out {r:?}");
 		let hit = view
-			.pos_at_coords(&mut app.ui, r.x + r.w / 2.0, r.y + r.h / 2.0)
+			.pos_at_coords(&ui, r.x + r.w / 2.0, r.y + r.h / 2.0)
 			.expect("a position");
 		assert_eq!(hit.inside, Some(pos), "{pos} {:?}", node.kind());
 		assert!(hit.pos == pos || hit.pos == end, "{pos}: {hit:?}");
 		// The carets at its edges map back to those edges.
 		if node.is_inline() {
 			for (at, side) in [(pos, 1), (end, -1)] {
-				let c = view.coords_at_pos(&mut app.ui, at, side).expect("laid out");
+				let c = view.coords_at_pos(&ui, at, side).expect("laid out");
 				assert!(c.h > 5.0, "{at}: {c:?}");
 				let back = view
-					.pos_at_coords(&mut app.ui, c.x, c.y + c.h / 2.0)
+					.pos_at_coords(&ui, c.x, c.y + c.h / 2.0)
 					.expect("a position")
 					.pos;
 				assert_eq!(back, at, "{at} ({side}) at {c:?}");
 			}
 		} else {
-			let before = view.coords_at_pos(&mut app.ui, pos, 1).expect("laid out");
-			let after = view.coords_at_pos(&mut app.ui, end, -1).expect("laid out");
+			let before = view.coords_at_pos(&ui, pos, 1).expect("laid out");
+			let after = view.coords_at_pos(&ui, end, -1).expect("laid out");
 			assert!(
 				before.y <= r.y + 1.0 && after.y >= r.bottom() - 1.0,
 				"{before:?} {r:?} {after:?}"
@@ -376,9 +363,9 @@ fn atoms_are_one_caret_stop_and_positions_round_trip_around_them() {
 		{
 			continue;
 		}
-		let c = view.coords_at_pos(&mut app.ui, pos, 1).expect("laid out");
+		let c = view.coords_at_pos(&ui, pos, 1).expect("laid out");
 		let back = view
-			.pos_at_coords(&mut app.ui, c.x, c.y + c.h / 2.0)
+			.pos_at_coords(&ui, c.x, c.y + c.h / 2.0)
 			.expect("a position")
 			.pos;
 		assert_eq!(back, pos, "{c:?}");
@@ -387,71 +374,68 @@ fn atoms_are_one_caret_stop_and_positions_round_trip_around_them() {
 
 #[test]
 fn a_late_image_draws_its_node_again() {
-	let mut app = app();
-	let (mut view, mut views, doc) = editor(&mut app, "Look: ![pic](pic.png)\n");
+	let mut ui = doc();
+	let (mut view, mut views, doc) = editor(&mut ui, "Look: ![pic](pic.png)\n");
 	let (pos, _) = units(&doc)[0];
 	let before = view.node_dom(pos).expect("drawn");
-	assert!(app.ui.has_class(before, "loading"), "{}", shape(&app.ui, before));
-	assert!(
-		!views.tick(&mut app.ui, &mut view, &hooks()),
-		"nothing on its way before the host answers"
-	);
+	assert!(ui.has_class(before, "loading"), "{}", shape(&ui, before));
+	assert!(!views.tick(&mut ui, &mut view, &hooks()), "nothing on its way before the host answers");
 	assert_eq!(views.take_requests(), ["pic.png"]);
 	views.asset("pic.png", Ok(png()));
-	settle(&mut app, &mut view, &mut views);
+	settle(&mut ui, &mut view, &mut views);
 	let after = view.node_dom(pos).expect("drawn");
 	assert_ne!(after, before, "drawn again");
-	assert!(!app.ui.contains(before));
-	assert_eq!(shape(&app.ui, after), "span.framed.md-img[img.md-img-frame]");
+	assert!(!ui.contains(before));
+	assert_eq!(shape(&ui, after), "span.framed.md-img[img.md-img-frame]");
 	assert!(view.is_unit(pos));
-	views.release(&mut app.ui);
+	views.release(&mut ui);
 }
 
 #[test]
 fn typed_code_keeps_the_colors_of_untouched_lines_until_its_own_land() {
-	let mut app = app();
+	let mut ui = doc();
 	let one = "```rust\nfn main() {}\nlet x = 1;\n```\n";
-	let (mut view, mut views, _) = editor(&mut app, one);
-	let code = |app: &App, view: &DocView| with_class(&app.ui, view.root(), "code")[0];
-	assert!(runs(&app.ui, code(&app, &view)).is_empty(), "plain until highlighted");
-	settle(&mut app, &mut view, &mut views);
-	let lit = runs(&app.ui, code(&app, &view));
+	let (mut view, mut views, _) = editor(&mut ui, one);
+	let code = |ui: &Document, view: &DocView| with_class(ui, view.root(), "code")[0];
+	assert!(runs(&ui, code(&ui, &view)).is_empty(), "plain until highlighted");
+	settle(&mut ui, &mut view, &mut views);
+	let lit = runs(&ui, code(&ui, &view));
 	assert!(lit.contains(&(String::from("tk-keyword"), String::from("fn"))), "{lit:?}");
 	assert!(lit.contains(&(String::from("tk-keyword"), String::from("let"))), "{lit:?}");
 
 	// A keystroke on the second line: the first keeps its colors at once.
 	let two = parse("```rust\nfn main() {}\nlet xy = 1;\n```\n").doc;
-	view.update(&mut app.ui, &two, &mut views.views(&hooks()));
-	let now = runs(&app.ui, code(&app, &view));
+	view.update(&mut ui, &two, &mut views.views(&hooks()));
+	let now = runs(&ui, code(&ui, &view));
 	assert!(now.contains(&(String::from("tk-keyword"), String::from("fn"))), "{now:?}");
 	assert!(!now.iter().any(|(_, t)| t == "let"), "the typed line waits: {now:?}");
-	settle(&mut app, &mut view, &mut views);
-	let now = runs(&app.ui, code(&app, &view));
+	settle(&mut ui, &mut view, &mut views);
+	let now = runs(&ui, code(&ui, &view));
 	assert!(now.contains(&(String::from("tk-keyword"), String::from("let"))), "{now:?}");
 	assert_eq!(views.code.blocks.len(), 1, "the text typed over is dropped");
 }
 
 #[test]
 fn front_matter_is_the_properties_card_highlighted_as_yaml() {
-	let mut app = app();
-	let (mut view, mut views, _) = editor(&mut app, "---\ntitle: Notes\n---\n\nText.\n");
-	settle(&mut app, &mut view, &mut views);
-	let card = with_class(&app.ui, view.root(), "mde-meta");
+	let mut ui = doc();
+	let (mut view, mut views, _) = editor(&mut ui, "---\ntitle: Notes\n---\n\nText.\n");
+	settle(&mut ui, &mut view, &mut views);
+	let card = with_class(&ui, view.root(), "mde-meta");
 	assert_eq!(card.len(), 1);
-	assert!(app.ui.has_class(card[0], "code"));
-	assert!(!runs(&app.ui, card[0]).is_empty(), "highlighted");
+	assert!(ui.has_class(card[0], "code"));
+	assert!(!runs(&ui, card[0]).is_empty(), "highlighted");
 }
 
 #[test]
 fn an_svg_fence_that_does_not_parse_is_its_editable_code_block() {
-	let mut app = app();
-	let (mut view, mut views, doc) = editor(&mut app, "```svg\n<svg oops\n```\n");
-	settle(&mut app, &mut view, &mut views);
+	let mut ui = doc();
+	let (mut view, mut views, doc) = editor(&mut ui, "```svg\n<svg oops\n```\n");
+	settle(&mut ui, &mut view, &mut views);
 	assert!(!view.is_unit(0), "edited in place");
 	let dom = view.node_dom(0).expect("drawn");
-	assert!(app.ui.has_class(dom, "code"));
-	assert!(with_class(&app.ui, view.root(), "mfig").is_empty());
-	assert_eq!(app.ui.text_content(app.ui.children(dom)[1]), "<svg oops");
+	assert!(ui.has_class(dom, "code"));
+	assert!(with_class(&ui, view.root(), "mfig").is_empty());
+	assert_eq!(ui.text_content(ui.children(dom)[1]), "<svg oops");
 
 	// Fixed, it is the figure.
 	let fixed = parse(
@@ -459,43 +443,42 @@ fn an_svg_fence_that_does_not_parse_is_its_editable_code_block() {
 	)
 	.doc;
 	assert_ne!(fixed, doc);
-	view.update(&mut app.ui, &fixed, &mut views.views(&hooks()));
+	view.update(&mut ui, &fixed, &mut views.views(&hooks()));
 	assert!(view.is_unit(0));
-	assert_eq!(with_class(&app.ui, view.root(), "sfig").len(), 1);
+	assert_eq!(with_class(&ui, view.root(), "sfig").len(), 1);
 }
 
 #[test]
 fn math_that_does_not_typeset_and_latex_that_is_not_math_are_editable_code() {
-	let mut app = app();
-	let (mut view, mut views, _) = editor(&mut app, "```math\n\\frac{1}\n```\n");
-	settle(&mut app, &mut view, &mut views);
+	let mut ui = doc();
+	let (mut view, mut views, _) = editor(&mut ui, "```math\n\\frac{1}\n```\n");
+	settle(&mut ui, &mut view, &mut views);
 	assert!(!view.is_unit(0), "edited in place");
-	assert!(app.ui.has_class(view.node_dom(0).expect("drawn"), "code"));
+	assert!(ui.has_class(view.node_dom(0).expect("drawn"), "code"));
 
 	// Fixed, it is the formula.
 	let fixed = parse("```math\n\\frac{1}{2}\n```\n").doc;
-	view.update(&mut app.ui, &fixed, &mut views.views(&hooks()));
+	view.update(&mut ui, &fixed, &mut views.views(&hooks()));
 	assert!(view.is_unit(0));
-	assert_eq!(with_class(&app.ui, view.root(), "math-display").len(), 1);
+	assert_eq!(with_class(&ui, view.root(), "math-display").len(), 1);
 
-	let (view, ..) = editor(&mut app, "```latex\n\\section{Intro}\nSome text.\n```\n");
+	let (view, ..) = editor(&mut ui, "```latex\n\\section{Intro}\nSome text.\n```\n");
 	assert!(!view.is_unit(0), "a LaTeX document is code");
 }
 
 #[test]
 fn toggled_task_boxes_are_drawn_again_with_their_check() {
-	let mut app = app();
-	let (mut view, mut views, _) = editor(&mut app, "- [ ] open\n");
-	let cb = with_class(&app.ui, view.root(), "cb")[0];
-	assert_eq!(shape(&app.ui, cb), "span.cb.toggle");
-	let label = app
-		.ui
+	let mut ui = doc();
+	let (mut view, mut views, _) = editor(&mut ui, "- [ ] open\n");
+	let cb = with_class(&ui, view.root(), "cb")[0];
+	assert_eq!(shape(&ui, cb), "span.cb.toggle");
+	let label = ui
 		.attr(cb, "aria-label")
 		.and_then(|v| v.text().map(|t| t.into_owned()));
 	assert_eq!(label.as_deref(), Some("open"));
-	assert_eq!(view.node_from_dom(&app.ui, cb), Some(1), "the item's position");
+	assert_eq!(view.node_from_dom(&ui, cb), Some(1), "the item's position");
 	let done = parse("- [x] open\n").doc;
-	view.update(&mut app.ui, &done, &mut views.views(&hooks()));
-	let cb = with_class(&app.ui, view.root(), "cb")[0];
-	assert_eq!(shape(&app.ui, cb), "span.cb.on.toggle[svg.ico]");
+	view.update(&mut ui, &done, &mut views.views(&hooks()));
+	let cb = with_class(&ui, view.root(), "cb")[0];
+	assert_eq!(shape(&ui, cb), "span.cb.on.toggle[svg.ico]");
 }

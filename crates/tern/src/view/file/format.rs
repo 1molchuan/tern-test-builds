@@ -36,10 +36,8 @@ pub fn format_document(app: &mut Tern, id: u64) {
 /// Formats the primary selection of file block `id` (falls back to the whole
 /// document if no text is selected).
 pub fn format_selection(app: &mut Tern, id: u64) {
-	let selection = app
-		.stage
-		.file(id)
-		.and_then(|v| v.code())
+	let selection = code_handle(app, id)
+		.and_then(|c| c.view(&app.ui))
 		.map(|code| {
 			let primary = code.selections().primary();
 			primary.range()
@@ -165,11 +163,11 @@ pub(super) fn formatted(
 				});
 			if let Some(changes) = diff
 				&& !changes.is_empty()
+				&& let Some(code) = code_handle(app, pending.block)
 			{
 				stencil_code::apply_changes(
-					app,
-					pending.block,
-					0,
+					&mut app.ui,
+					code.root(),
 					changes,
 					stencil_textbuf::EditKind::Replace,
 				);

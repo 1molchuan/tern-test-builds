@@ -3,14 +3,10 @@
 //! first two levels open, a click on a container row folds or unfolds it,
 //! and containers list [`PAGE`] children at a time.
 
-use std::{cell::RefCell, rc::Rc};
-
 use serde_json::Value;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_ui::{EventKind, InlineStyle, NodeId, Tag, Ui};
-
-use crate::view::Tern;
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 
 /// Children a container lists before a "more" row.
 pub const PAGE: usize = 100;
@@ -150,131 +146,156 @@ fn walk(
 	rows.push(Row::Close { depth, array });
 }
 
+/// Action emitted when a JSON container or "more" row is clicked.
+#[derive(Clone)]
+enum JsonAction {
+	Noop,
+	Toggle(String),
+	More(String),
+}
+
+/// Retained state for a mounted JSON output tree.
+struct JsonState {
+	value: Value,
+	tree:  State,
+}
+
+/// Retained JSON output tree component.
+struct JsonOutput;
+
+impl RetainedComponent for JsonOutput {
+	type Action = JsonAction;
+	type Props<'a> = Value;
+	type State = JsonState;
+
+	fn mount(doc: &mut Document, parent: NodeId, value: Value) -> (NodeId, JsonState) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "nbo-json");
+		doc.set_attr(root, "role", "tree");
+		doc.append(parent, root);
+		(root, JsonState { value, tree: State::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut JsonState, value: Value) {
+		state.value = value;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut JsonState) {
+		let rows = flatten(&state.value, &|p, d| state.tree.open(p, d), &|p| state.tree.limit(p));
+		ui!(patch doc, root =>
+			<div class="nbo-json" role="tree">
+				for (i, row) in rows.into_iter().enumerate(), key = i {
+					<div class="nbo-jrow"
+						class:box={matches!(row, Row::Open { .. })}
+						class:open={matches!(row, Row::Open { open: true, .. })}
+						class:more={matches!(row, Row::More { .. })}
+						role={matches!(row, Row::Open { .. }).then_some("treeitem")}
+						aria-expanded={match &row {
+							Row::Open { open, .. } => Some(if *open { "true" } else { "false" }),
+							_ => None,
+						}}
+						style={format!("--d:{}", row_depth(&row))}
+						on:click={row_action(&row)}>
+						match row {
+							Row::Open { key, array, count, open, .. } => {
+								<span class="car" aria-hidden="true"/>
+								if let Some(key) = key {
+									<span class="k">{key}</span>
+									<span class="c">":"</span>
+								}
+								if open {
+									<span class="p">{if array { "[" } else { "{" }}</span>
+								} else {
+									<span class="p">{closed_bracket(array, count)}</span>
+									<span class="m">{closed_count(array, count)}</span>
+								}
+							},
+							Row::Close { array, .. } => {
+								<span class="p">{if array { "]" } else { "}" }}</span>
+							},
+							Row::Leaf { key, text, class, .. } => {
+								if let Some(key) = key {
+									<span class="k">{key}</span>
+									<span class="c">":"</span>
+								}
+								<span class={class}>{text}</span>
+							},
+							Row::More { hidden, .. } => {
+								<span class="m">{format!("{} more…", hidden.min(PAGE))}</span>
+								if hidden > PAGE {
+									<span class="m">
+										{tr!("blocks.notebook.of_hidden", hidden = stencil_i18n::Arg::display(&hidden))}
+									</span>
+								}
+							},
+						}
+					</div>
+				}
+			</div>
+		);
+	}
+
+	fn action(
+		_doc: &mut Document,
+		_root: NodeId,
+		state: &mut JsonState,
+		action: &JsonAction,
+	) -> bool {
+		match action {
+			JsonAction::Noop => return false,
+			JsonAction::Toggle(path) => {
+				if !state.tree.flipped.remove(path) {
+					state.tree.flipped.insert(path.clone());
+				}
+			},
+			JsonAction::More(path) => {
+				let next = state.tree.limit(path) + PAGE;
+				state.tree.limits.insert(path.clone(), next);
+			},
+		}
+		true
+	}
+}
+
 /// Mounts the tree of `value` under `parent`; returns its root.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, value: Value) -> NodeId {
-	let root = ui.create(Tag::Div);
-	ui.add_class(root, "nbo-json");
-	ui.set_attr(root, "role", "tree");
-	ui.append(parent, root);
-	let state = Rc::new(RefCell::new(State::default()));
-	let value = Rc::new(value);
-	render(ui, root, &value, &state.borrow());
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev| {
-		let Some(row) = app.ui.closest(ev.target, ".nbo-jrow[data-path]") else {
-			return;
-		};
-		let Some(path) = app
-			.ui
-			.attr(row, "data-path")
-			.and_then(|v| v.text())
-			.map(|p| p.to_string())
-		else {
-			return;
-		};
-		{
-			let mut s = state.borrow_mut();
-			if app.ui.has_class(row, "more") {
-				let next = s.limit(&path) + PAGE;
-				s.limits.insert(path, next);
-			} else if !s.flipped.remove(&path) {
-				s.flipped.insert(path);
-			}
-		}
-		render(&mut app.ui, root, &value, &state.borrow());
-		ev.stop();
-	});
-	root
+pub fn mount(doc: &mut Document, parent: NodeId, value: Value) -> NodeId {
+	doc.mount_component::<JsonOutput>(parent, value)
 }
 
-/// Rebuilds the rows under `root`.
-fn render(ui: &mut Ui<Tern>, root: NodeId, value: &Value, state: &State) {
-	ui.clear_children(root);
-	let rows = flatten(value, &|p, d| state.open(p, d), &|p| state.limit(p));
-	for row in rows {
-		let el = ui.create(Tag::Div);
-		ui.add_class(el, "nbo-jrow");
-		let depth = match &row {
-			Row::Open { depth, .. }
-			| Row::Close { depth, .. }
-			| Row::Leaf { depth, .. }
-			| Row::More { depth, .. } => *depth,
-		};
-		ui.set_style(el, InlineStyle::new().with_var("--d", depth));
-		match row {
-			Row::Open { key, path, array, count, open, .. } => {
-				ui.set_attr(el, "data-path", path);
-				ui.set_attr(el, "role", "treeitem");
-				ui.set_attr(el, "aria-expanded", if open { "true" } else { "false" });
-				ui.add_class(el, "box");
-				ui.toggle_class(el, "open", open);
-				let caret = span(ui, el, "car", "");
-				ui.set_attr(caret, "aria-hidden", "true");
-				label(ui, el, key.as_deref());
-				let (a, b) = if array { ("[", "]") } else { ("{", "}") };
-				if open {
-					span(ui, el, "p", a);
-				} else {
-					span(ui, el, "p", &format!("{a}{}{b}", if count > 0 { "…" } else { "" }));
-					let noun = match (array, count) {
-						(true, 1) => "item",
-						(true, _) => "items",
-						(false, 1) => "key",
-						(false, _) => "keys",
-					};
-					span(
-						ui,
-						el,
-						"m",
-						&tr!(
-							"blocks.notebook.count_noun",
-							count = count,
-							noun = stencil_i18n::Arg::display(&noun)
-						),
-					);
-				}
-			},
-			Row::Close { array, .. } => {
-				span(ui, el, "p", if array { "]" } else { "}" });
-			},
-			Row::Leaf { key, text, class, .. } => {
-				label(ui, el, key.as_deref());
-				span(ui, el, class, &text);
-			},
-			Row::More { path, hidden, .. } => {
-				ui.set_attr(el, "data-path", path);
-				ui.add_class(el, "more");
-				span(ui, el, "m", &format!("{} more…", hidden.min(PAGE)));
-				if hidden > PAGE {
-					span(
-						ui,
-						el,
-						"m",
-						&tr!("blocks.notebook.of_hidden", hidden = stencil_i18n::Arg::display(&hidden)),
-					);
-				}
-			},
-		}
-		ui.append(root, el);
+fn row_depth(row: &Row) -> usize {
+	match *row {
+		Row::Open { depth, .. }
+		| Row::Close { depth, .. }
+		| Row::Leaf { depth, .. }
+		| Row::More { depth, .. } => depth,
 	}
 }
 
-/// Appends a `span` of `class` holding `text`.
-fn span(ui: &mut Ui<Tern>, parent: NodeId, class: &str, text: &str) -> NodeId {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, class);
-	if !text.is_empty() {
-		ui.append_text(el, text);
+fn row_action(row: &Row) -> JsonAction {
+	match row {
+		Row::Open { path, .. } => JsonAction::Toggle(path.clone()),
+		Row::More { path, .. } => JsonAction::More(path.clone()),
+		Row::Close { .. } | Row::Leaf { .. } => JsonAction::Noop,
 	}
-	ui.append(parent, el);
-	el
 }
 
-/// Appends a row's key (`key: `), when it has one.
-fn label(ui: &mut Ui<Tern>, parent: NodeId, key: Option<&str>) {
-	if let Some(key) = key {
-		span(ui, parent, "k", key);
-		span(ui, parent, "c", ":");
+fn closed_bracket(array: bool, count: usize) -> &'static str {
+	match (array, count > 0) {
+		(true, true) => "[…]",
+		(true, false) => "[]",
+		(false, true) => "{…}",
+		(false, false) => "{}",
 	}
+}
+
+fn closed_count(array: bool, count: usize) -> String {
+	let noun = match (array, count) {
+		(true, 1) => "item",
+		(true, _) => "items",
+		(false, 1) => "key",
+		(false, _) => "keys",
+	};
+	tr!("blocks.notebook.count_noun", count = count, noun = stencil_i18n::Arg::display(&noun))
 }
 
 #[cfg(test)]

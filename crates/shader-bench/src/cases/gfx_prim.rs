@@ -66,14 +66,14 @@ fn grid(w: f32, h: f32, layers: u32, mut f: impl FnMut(Rect, u32)) {
 }
 
 fn fills(radii: Radii) -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(64.0, 40.0, 6, |r, i| s.fill(r, radii, &Paint::Solid(color(i))));
 	s
 }
 
 /// Pane-sized rounded outlines, drawn both as borders and as CSS inset shadows.
 fn panel_outlines() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(600.0, 360.0, 8, |r, i| {
 		let radii = Radii::all(10.0);
 		if i % 2 == 0 {
@@ -92,7 +92,7 @@ fn panel_outlines() -> Scene {
 }
 
 fn borders() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(80.0, 50.0, 3, |r, i| {
 		let c = color(i);
 		match i % 4 {
@@ -112,7 +112,7 @@ fn borders() -> Scene {
 }
 
 fn shadows(blur: f32, inset: bool) -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(96.0, 72.0, 2, |r, i| {
 		let shadow = Shadow {
 			offset: Vec2::new(0.0, 4.0),
@@ -141,7 +141,7 @@ fn stops(i: u32) -> Vec<Stop> {
 }
 
 fn gradients() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(80.0, 60.0, 4, |r, i| {
 		let paint = if i % 2 == 0 {
 			linear(r.origin(), r.max(), i)
@@ -166,7 +166,7 @@ fn linear(start: Vec2, end: Vec2, i: u32) -> Paint {
 
 #[expect(clippy::while_float, reason = "lays out by float px steps that always advance")]
 fn text() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for layer in 0..4u32 {
 		let mut glyphs = Vec::new();
 		let mut y = 8.0 + layer as f32;
@@ -196,7 +196,7 @@ fn images(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scene
 		format: ImageFormat::Rgba8Premul,
 		bytes,
 	});
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(128.0, 96.0, 4, |r, i| {
 		let sampling = if i % 4 == 0 {
 			Sampling::Nearest
@@ -209,7 +209,7 @@ fn images(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scene
 }
 
 fn strokes() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(120.0, 80.0, 2, |r, i| {
 		let pts: Vec<Vec2> = (0..8)
 			.map(|k| {
@@ -223,7 +223,7 @@ fn strokes() -> Scene {
 }
 
 fn paths() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(100.0, 80.0, 2, |r, i| {
 		let mut p = PathBuilder::new();
 		let start = Vec2::new(r.x, r.y + r.h * 0.5);
@@ -242,7 +242,7 @@ fn paths() -> Scene {
 }
 
 fn ui() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let shadow = Shadow {
 		offset: Vec2::new(0.0, 2.0),
 		blur:   8.0,
@@ -271,7 +271,7 @@ fn ui() -> Scene {
 /// Cards under rounded clips that cut through every primitive, so each one
 /// takes the clip coverage path.
 fn clipped() -> Scene {
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let shadow = Shadow {
 		offset: Vec2::new(0.0, 2.0),
 		blur:   8.0,
@@ -318,7 +318,7 @@ fn effects(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scen
 		format: ImageFormat::A8,
 		bytes,
 	});
-	let mut s = Scene::new();
+	let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	grid(160.0, 100.0, 1, |r, i| {
 		s.mask(
 			Rect::from_origin_size(r.origin(), Size::new(60.0, 60.0)),

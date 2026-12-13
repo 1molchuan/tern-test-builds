@@ -1,7 +1,6 @@
 use std::fs;
 
-use stencil_code::{CodeHost, CodeMut};
-use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
+use stencil_textbuf::{ChangeSet, EditKind};
 use stencil_window::Driver as _;
 
 use super::{Group, Request, disk, view};
@@ -84,24 +83,19 @@ fn navigator_groups_sheets_by_origin() {
 fn an_edit_typed_in_the_editor_applies_and_shows_in_changes() {
 	let mut p = pair();
 	p.front.show_drawer(Some(DrawerTab::Changes));
-	view::reveal(&mut p.front, "app.css", 2, 2);
-	let id = p.front.panels.sources.files[0].id;
+	{
+		let mut state = p.front.state.borrow_mut();
+		view::reveal(&mut p.front.ui, &mut state, "app.css", 2, 2);
+	}
 	let at = APP.find("red").unwrap();
 	let changes = ChangeSet::replace(APP.len(), at..at + 3, "green");
-	let tx = Transaction {
-		changes,
-		before: Selections::caret(at),
-		after: Selections::caret(at + 5),
-		kind: EditKind::Replace,
-		at_ms: 0.0,
-	};
+	let code = p.front.state.borrow().panels.sources.files[0].code;
+	code.apply_changes(&mut p.front.ui, changes, EditKind::Replace);
+	assert!(p.front.state.borrow().panels.sources.files[0].dirty(), "the tab shows unsaved changes");
 	{
-		let CodeMut { ui, view, mut doc } = p.front.code(id, 0).unwrap();
-		view.apply(ui, &mut doc, &tx);
+		let mut state = p.front.state.borrow_mut();
+		view::apply_pending(&mut p.front.ui, &mut state);
 	}
-	p.front.edited(id, &tx);
-	assert!(p.front.panels.sources.files[0].dirty(), "the tab shows unsaved changes");
-	view::apply_pending(&mut p.front);
 	p.settle();
 
 	let model = p.front.model();
@@ -125,7 +119,10 @@ fn an_edit_typed_in_the_editor_applies_and_shows_in_changes() {
 fn revert_restores_the_original_and_empties_changes() {
 	let mut p = pair();
 	p.front.show_drawer(Some(DrawerTab::Changes));
-	view::reveal(&mut p.front, "app.css", 1, 1);
+	{
+		let mut state = p.front.state.borrow_mut();
+		view::reveal(&mut p.front.ui, &mut state, "app.css", 1, 1);
+	}
 	let source = APP.replace("4px", "8px");
 	p.send(LinkRequest::Sources(Request::Apply { sheet: "app.css".into(), source }));
 	p.settle();
@@ -141,8 +138,9 @@ fn revert_restores_the_original_and_empties_changes() {
 	assert!(texts(&p, ".dt-chg-file").is_empty());
 	let empty = p.front.ui.query_all(".dt-chg-empty.hidden").unwrap();
 	assert!(empty.is_empty(), "the empty state shows");
-	let file = &p.front.panels.sources.files[0];
-	assert!(file.doc.text == *APP, "the open editor follows the revert");
+	let state = p.front.state.borrow();
+	let file = &state.panels.sources.files[0];
+	assert!(file.doc.borrow().text == *APP, "the open editor follows the revert");
 }
 
 #[test]
@@ -187,12 +185,22 @@ fn disk_lookup_picks_the_unique_identical_file() {
 #[test]
 fn running_a_snippet_sends_its_code_to_the_console() {
 	let mut p = pair();
-	view::new_snippet(&mut p.front);
-	view::rename_snippet(&mut p.front, "probe");
+	{
+		let mut state = p.front.state.borrow_mut();
+		view::new_snippet(&mut p.front.ui, &mut state);
+		view::rename_snippet(&mut p.front.ui, &mut state, "probe");
+	}
 	assert_eq!(texts(&p, ".tree-node[data-id=\"snip:1\"] .lbl"), ["probe"]);
-	let code = p.front.panels.sources.files[0].doc.text.to_string();
+	let code = p.front.state.borrow().panels.sources.files[0]
+		.doc
+		.borrow()
+		.text
+		.to_string();
 	p.front.link.borrow_mut().requests.clear();
-	view::run(&mut p.front);
+	{
+		let mut state = p.front.state.borrow_mut();
+		view::run(&mut p.front.ui, &mut state);
+	}
 	let link = p.front.link.borrow();
 	assert!(matches!(
 		link.requests.as_slice(),
@@ -200,7 +208,11 @@ fn running_a_snippet_sends_its_code_to_the_console() {
 	));
 	assert_eq!(link.view.drawer, Some(DrawerTab::Console));
 	drop(link);
-	view::delete_snippet(&mut p.front);
-	assert!(p.front.panels.sources.snippets.is_empty());
-	assert!(p.front.panels.sources.files.is_empty());
+	{
+		let mut state = p.front.state.borrow_mut();
+		view::delete_snippet(&mut p.front.ui, &mut state);
+	}
+	let state = p.front.state.borrow();
+	assert!(state.panels.sources.snippets.is_empty());
+	assert!(state.panels.sources.files.is_empty());
 }

@@ -4,7 +4,6 @@
 use std::{ops::Range, sync::Arc};
 
 use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
-use stencil_ui::Ui;
 
 use crate::{
 	A11Y_MS, BRACKET_SCAN, COPIED_MS, CodeView, Document, Facts, Layout, comments, edit, eol_str,
@@ -25,9 +24,9 @@ impl CodeView {
 	/// Expand selection (`shrink` false: every selection grows to the next
 	/// larger enclosing range, [`expand`]) or shrink selection (back to the
 	/// selections the last expand replaced).
-	pub(crate) fn expand_selection<A: 'static>(
+	pub(crate) fn expand_selection(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		shrink: bool,
 	) {
@@ -62,7 +61,12 @@ impl CodeView {
 
 	/// Replaces the selections (a motion, a click, find), keeping the carets
 	/// on screen and restarting the blink.
-	pub fn set_selections<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, sels: Selections) {
+	pub fn set_selections(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &Document,
+		sels: Selections,
+	) {
 		self.catch_up(doc);
 		let prev = std::mem::replace(&mut self.sels, sels);
 		self.sels.clamp(&doc.text);
@@ -86,15 +90,15 @@ impl CodeView {
 	}
 
 	/// Places a single caret at byte `at`.
-	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize) {
+	pub fn set_caret(&mut self, ui: &mut stencil_ui::Document, doc: &Document, at: usize) {
 		self.set_selections(ui, doc, Selections::caret(at));
 	}
 
 	/// Goes to 1-based `line` and `col` (display column; `None`: the first
 	/// non-blank), centers it and flashes it for [`FLASH_MS`](crate::FLASH_MS).
-	pub fn goto<A: 'static>(
+	pub fn goto(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		line: usize,
 		col: Option<u32>,
@@ -122,7 +126,7 @@ impl CodeView {
 
 	/// Reveals and flashes an exact byte position, independent of wrapping and
 	/// tab width.
-	pub fn goto_byte<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize) {
+	pub fn goto_byte(&mut self, ui: &mut stencil_ui::Document, doc: &Document, at: usize) {
 		self.catch_up(doc);
 		let at = doc.text.floor_char(at.min(doc.text.len()));
 		let line = doc.text.byte_to_line(at);
@@ -130,7 +134,7 @@ impl CodeView {
 		self.land_at(ui, doc, line, at);
 	}
 
-	fn land_at<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize, at: usize) {
+	fn land_at(&mut self, ui: &mut stencil_ui::Document, doc: &Document, line: usize, at: usize) {
 		self.sels = Selections::caret(at);
 		self.snap_selections(None);
 		self.carets.epoch = ui.now;
@@ -195,7 +199,7 @@ impl CodeView {
 
 	/// Copies the selections (or the carets' lines) to the clipboard with a
 	/// copy flash; false when there is nothing to copy.
-	pub fn copy<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
+	pub fn copy(&mut self, ui: &mut stencil_ui::Document, doc: &Document) -> bool {
 		self.catch_up(doc);
 		let text = edit::copied(&doc.text, &self.sels);
 		if text.is_empty() {
@@ -210,8 +214,8 @@ impl CodeView {
 	/// Applies a local transaction built from this view's selections: the
 	/// document changes, the view follows (its own carets become the
 	/// transaction's `after`), the caret stays visible. The caller tells
-	/// the host ([`CodeHost::edited`](crate::CodeHost::edited)).
-	pub fn apply<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &mut Document, tx: &Transaction) {
+	/// the host ([`CodeAction::Edited`](crate::CodeAction::Edited)).
+	pub fn apply(&mut self, ui: &mut stencil_ui::Document, doc: &mut Document, tx: &Transaction) {
 		let _span = tracing::trace_span!("code_edit").entered();
 		doc.apply(tx);
 		self.vim.state.on_changes(&tx.changes);
@@ -232,7 +236,7 @@ impl CodeView {
 
 	/// After a change the view made: blink restarts, the caret shows, the
 	/// accessibility window refreshes soon.
-	pub(crate) fn after_edit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn after_edit(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		self.carets.epoch = ui.now;
 		self.search.find.edited();
 		let head = self.sels.primary().head;
@@ -244,9 +248,9 @@ impl CodeView {
 	/// starting an interactive tabstop session (with mirrored tabstops, choices,
 	/// and `Tab` / `⇧Tab` navigation). Ready for both LSP completions and the
 	/// Command Palette.
-	pub fn insert_snippet<A: 'static>(
+	pub fn insert_snippet(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		body: &str,
 		env: &snippet::SnippetEnv,
@@ -258,9 +262,9 @@ impl CodeView {
 	/// Replaces the completion range and applies any additional edits (such as
 	/// imports) against the same snapshot in one undo step. Snippet stops are
 	/// placed in the *result*, including shifts from edits before the main one.
-	pub fn replace_completion<A: 'static>(
+	pub fn replace_completion(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		range: Range<usize>,
 		body: &str,
@@ -339,7 +343,7 @@ impl CodeView {
 	}
 
 	/// Exits active snippet tabstop mode, keeping the current carets.
-	pub fn cancel_snippet<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
+	pub fn cancel_snippet(&mut self, ui: &mut stencil_ui::Document, doc: &Document) -> bool {
 		if self.snippet.take().is_some() {
 			self.marks(doc);
 			ui.mark_paint(self.nodes.text);
@@ -351,7 +355,12 @@ impl CodeView {
 
 	/// Steps to the next (`back == false`, `Tab`) or previous (`back == true`,
 	/// `⇧Tab`) snippet tabstop. Returns true when handled.
-	pub fn snippet_step<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) -> bool {
+	pub fn snippet_step(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &Document,
+		back: bool,
+	) -> bool {
 		let Some(session) = &mut self.snippet else {
 			return false;
 		};
@@ -374,9 +383,9 @@ impl CodeView {
 	}
 
 	/// Cycles to the next choice on an active choice tabstop (`${1|a,b,c|}`).
-	pub fn snippet_cycle_choice<A: 'static>(
+	pub fn snippet_cycle_choice(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 	) -> Option<Transaction> {
 		let session = self.snippet.as_ref()?;
@@ -394,10 +403,10 @@ impl CodeView {
 
 	/// Inserts `s` at every selection (an app's insert path, host actions);
 	/// returns the transaction for
-	/// [`CodeHost::edited`](crate::CodeHost::edited), `None` when read-only.
-	pub fn insert_text<A: 'static>(
+	/// [`CodeAction::Edited`](crate::CodeAction::Edited), `None` when read-only.
+	pub fn insert_text(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		s: &str,
 	) -> Option<Transaction> {

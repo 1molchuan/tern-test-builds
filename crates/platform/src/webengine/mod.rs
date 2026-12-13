@@ -385,9 +385,8 @@ impl Web {
 	/// Lays the page out for where it shows with `look`, in a window drawn
 	/// at `scale` device px per point: at the look's page box (else its
 	/// rectangle over its zoom) over its page zoom, drawn at the window's
-	/// scale times both zooms. While `look` moves ([`WebViewLook::moving`]),
-	/// a look that only changes the device scale keeps the page's current
-	/// layout ([`page_layout`]).
+	/// compositor density times its page zoom. Standalone host placements
+	/// without a compositor density hold the page's scale during motion.
 	pub fn relayout(&self, look: &WebViewLook, scale: f64) {
 		let rect = self.present.borrow().page();
 		let zoom = if look.zoom > 0.0 { look.zoom } else { 1.0 };
@@ -401,7 +400,11 @@ impl Web {
 		} else {
 			rect.size() / zoom
 		} / page_zoom;
-		let layout = page_layout(look.moving, self.layout.get(), css, scale * zoom * page_zoom);
+		let density = look.density.unwrap_or(scale * zoom);
+		// Ordered paint items already hold and settle their chosen density.
+		// Only standalone host placements need the legacy scale-only hold.
+		let hold = look.density.is_none() && look.moving;
+		let layout = page_layout(hold, self.layout.get(), css, density * page_zoom);
 		if self.layout.replace(layout) != layout {
 			self.with_page(|page| page.resize(layout.0, layout.1, layout.2));
 		}

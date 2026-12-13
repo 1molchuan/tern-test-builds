@@ -202,7 +202,7 @@ fn gpu() -> Option<gfx::Gpu> {
 
 /// The same SVG source, loaded as a static media drawing instead of mounted.
 fn static_svg(gpu: &gfx::Gpu, doc: &mut Document, svg: &Svg, w: u32, h: u32) -> gfx::Image {
-	let mut scene = gfx::Scene::new();
+	let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.drawing()
 		.draw(&mut scene, gfx::Rect::new(0.0, 0.0, w as f32, h as f32), &Look::default());
 	gfx::Renderer::new(gpu).render_to_image(
@@ -422,7 +422,7 @@ fn write_oracle_rects(out: &Path, name: &str, source: &str, doc: &mut Document) 
 		let &[node] = nodes.as_slice() else {
 			panic!("expected exactly one #{id}")
 		};
-		let gfx::Rect { x, y, w, h } = doc.rect(node);
+		let gfx::Rect { x, y, w, h } = doc.rect(node).raw();
 		writeln!(rects, "{id}\t{x}\t{y}\t{w}\t{h}").unwrap();
 	}
 	std::fs::write(out.join(format!("{name}.rects.tsv")), rects).unwrap();
@@ -814,43 +814,47 @@ fn hit_testing_follows_geometry() {
 
 #[test]
 fn inline_svg_styles_follow_text_and_document_order() {
-	let mut ui = stencil_ui::Ui::<()>::new();
+	let mut ui = stencil_ui::Document::new();
 	let body = ui.body();
 	let target = ui.create(Tag::Div);
 	ui.append(body, target);
-	let mounted = stencil_ui::ui!(&mut ui, body => <svg>
-		<style ref=first>"div { opacity: 0.25 }"</style>
-		<style ref=second>"div { opacity: 0.5 }"</style>
+	let (mut root, mut first, mut second) =
+		(NodeId::default(), NodeId::default(), NodeId::default());
+	stencil_ui::ui!(retain &mut ui, body => <svg ref={&mut root}>
+		<style ref={&mut first}>"div { opacity: 0.25 }"</style>
+		<style ref={&mut second}>"div { opacity: 0.5 }"</style>
 	</svg>);
-	let opacity = |ui: &mut stencil_ui::Ui<()>| {
-		ui.flush();
+	let opacity = |ui: &mut stencil_ui::Document| {
+		ui.update(ui.now);
 		ui.node(target).style().computed.number(Property::Opacity)
 	};
 
 	assert_eq!(opacity(&mut ui), Some(0.5), "the SVG sheet styles HTML");
-	ui.set_text(mounted.second, "div { opacity: 0.75 }");
+	ui.set_text(second, "div { opacity: 0.75 }");
 	assert_eq!(opacity(&mut ui), Some(0.75));
-	ui.insert_before(mounted.root, mounted.second, Some(mounted.first));
+	ui.insert_before(root, second, Some(first));
 	assert_eq!(opacity(&mut ui), Some(0.25), "tree order, not creation order");
 	let wrapper = ui.create(Tag::SvgElement(SvgElement::G));
-	ui.append(mounted.root, wrapper);
-	ui.append(wrapper, mounted.first);
-	let css = ui.children(mounted.first)[0];
+	ui.append(root, wrapper);
+	ui.append(wrapper, first);
+	let css = ui.children(first)[0];
 	ui.detach(wrapper);
 	assert_eq!(opacity(&mut ui), Some(0.75), "detaching a style-bearing subtree drops its sheet");
 	ui.set_text(css, "div { opacity: 0.125 }");
 	assert_eq!(opacity(&mut ui), Some(0.75), "detached text does not reach the document");
-	ui.append(mounted.root, wrapper);
+	ui.append(root, wrapper);
 	assert_eq!(opacity(&mut ui), Some(0.125), "reattach publishes the new source");
 	ui.append(target, css);
 	assert_eq!(opacity(&mut ui), Some(0.75), "moving text out of style removes the sheet");
-	ui.append(mounted.first, css);
+	ui.append(first, css);
 	assert_eq!(opacity(&mut ui), Some(0.125), "moving text back restores the sheet");
-	ui.detach(mounted.root);
+	ui.detach(root);
 	assert_eq!(opacity(&mut ui), Some(1.0), "an ancestor disconnects both sheets");
-	ui.append(body, mounted.root);
+	ui.append(body, root);
 	assert_eq!(opacity(&mut ui), Some(0.125));
-	ui.clear_children(mounted.root);
+	for child in ui.children(root).to_vec() {
+		ui.remove(child);
+	}
 	assert_eq!(opacity(&mut ui), Some(1.0));
 }
 
@@ -894,12 +898,13 @@ fn live_svg_embedded_png_draws_without_a_url_loader() {
 /// `ui!` creates SVG elements by their SVG names.
 #[test]
 fn ui_macro_builds_svg_elements() {
-	let mut ui = stencil_ui::Ui::<()>::new();
+	let mut ui = stencil_ui::Document::new();
 	let body = ui.body();
-	let r = stencil_ui::ui!(ui, body =>
-		<svg ref=svg viewBox="0 0 10 10">
+	let (mut svg, mut grad, mut path) = (NodeId::default(), NodeId::default(), NodeId::default());
+	stencil_ui::ui!(retain &mut ui, body =>
+		<svg ref={&mut svg} viewBox="0 0 10 10">
 			<defs>
-				<linearGradient ref=grad id="g"><stop offset="0"/></linearGradient>
+				<linearGradient ref={&mut grad} id="g"><stop offset="0"/></linearGradient>
 				<radialGradient/>
 				<clipPath/>
 				<pattern/>
@@ -907,16 +912,16 @@ fn ui_macro_builds_svg_elements() {
 				<marker/>
 			</defs>
 			<g transform="rotate(5)">
-				<path ref=path d="M0 0L10 10"/><circle r="2"/><ellipse/>
+				<path ref={&mut path} d="M0 0L10 10"/><circle r="2"/><ellipse/>
 				<line/><polygon/><polyline/><rect/><text><tspan>"hi"</tspan></text>
 			</g>
 			<use/>
 			<mask/>
 		</svg>
 	);
-	assert_eq!(ui.node(r.svg).tag(), Some(Tag::Svg));
-	assert_eq!(ui.node(r.grad).tag(), Some(Tag::SvgElement(SvgElement::LinearGradient)));
-	assert_eq!(ui.node(r.path).tag(), Some(Tag::SvgElement(SvgElement::Path)));
+	assert_eq!(ui.node(svg).tag(), Some(Tag::Svg));
+	assert_eq!(ui.node(grad).tag(), Some(Tag::SvgElement(SvgElement::LinearGradient)));
+	assert_eq!(ui.node(path).tag(), Some(Tag::SvgElement(SvgElement::Path)));
 	assert_eq!(Tag::SvgElement(SvgElement::LinearGradient).name(), "linearGradient");
 }
 
@@ -991,13 +996,13 @@ fn client_rects_are_transformed_object_bounding_boxes() {
 		);
 	};
 	// user → CSS: ×0.5 (viewBox) ×2 (transform) = ×1, offset (10, 20).
-	close(doc.rect(dot), gfx::Rect::new(40.0, 40.0, 20.0, 20.0));
+	close(doc.rect(dot).raw(), gfx::Rect::new(40.0, 40.0, 20.0, 20.0));
 	// Cubic extrema: y reaches 50 - 0.75·50 = 12.5.
-	close(doc.rect(path), gfx::Rect::new(110.0, 32.5, 100.0, 37.5));
-	close(doc.rect(g), gfx::Rect::new(110.0, 32.5, 100.0, 77.5));
-	assert_eq!(doc.rect(doc.children(hidden)[0]), gfx::Rect::default());
+	close(doc.rect(path).raw(), gfx::Rect::new(110.0, 32.5, 100.0, 37.5));
+	close(doc.rect(g).raw(), gfx::Rect::new(110.0, 32.5, 100.0, 77.5));
+	assert_eq!(doc.rect(doc.children(hidden)[0]).raw(), gfx::Rect::default());
 	let stop = doc.children(doc.children(defs)[0])[0];
-	assert_eq!(doc.rect(stop), gfx::Rect::default());
+	assert_eq!(doc.rect(stop).raw(), gfx::Rect::default());
 }
 
 /// An `svg` a fraction of a px tall draws at its size wherever its box
@@ -1205,7 +1210,7 @@ fn svg_tspan_positions_baselines_and_glyph_strokes() {
 		.copied()
 		.find(|&node| doc.node(node).tag() == Some(Tag::SvgElement(SvgElement::Tspan)))
 		.unwrap();
-	let bounds = doc.rect(span);
+	let bounds = doc.rect(span).raw();
 	assert!(!bounds.is_empty(), "the positioned span has its own bounds");
 	assert_eq!(doc.hit_test(bounds.x + 2.0, bounds.center().y), Some(span));
 	let any = |xs: std::ops::Range<u32>, ys: std::ops::Range<u32>, color: fn(Rgba8) -> bool| {

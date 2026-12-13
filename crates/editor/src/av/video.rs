@@ -20,11 +20,12 @@ use stencil_code::{
 };
 use stencil_color::Rgba;
 use stencil_icons::Icon;
-use stencil_kit::toast;
+use stencil_kit::{decorative_icon, toast};
 use stencil_math::{Rect, Size};
 use stencil_thread::Wake;
 use stencil_ui::{
-	ClipboardData, Event, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton, Ui, VarColor,
+	ClipboardData, Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted,
+	PointerButton, VarColor,
 	gfx::{self, Radii, Sampling},
 	ui,
 };
@@ -33,7 +34,7 @@ use super::{
 	VolumeBarPainted, VolumeBarState, format_fps, format_rate, format_time_pair, format_timecode,
 	fraction_x, is_secondary_click, media_extension, next_rate, set_button_icon,
 };
-use crate::{EditorHost, VideoMut};
+use crate::{EditorAction, host::with_state};
 
 /// Identifies the source currently loaded or opening in [`VideoView`].
 #[derive(Default)]
@@ -89,7 +90,7 @@ impl VideoStagePainted {
 
 impl Painted for VideoStagePainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let bounds = cx.content;
+		let bounds = cx.content.raw();
 		if bounds.w <= 0.0 || bounds.h <= 0.0 {
 			return;
 		}
@@ -152,7 +153,7 @@ impl Painted for TimelinePainted {
 			let st = self.state.borrow();
 			(st.progress, st.hover, st.scrubbing)
 		};
-		let bounds = cx.content;
+		let bounds = cx.content.raw();
 		if bounds.w <= 4.0 || bounds.h <= 2.0 {
 			return;
 		}
@@ -228,6 +229,58 @@ impl Painted for TimelinePainted {
 	}
 }
 
+/// Handle to a mounted [`VideoView`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VideoHandle {
+	pub(crate) root: NodeId,
+}
+
+impl VideoHandle {
+	/// Mounts a [`VideoView`] inside `parent`.
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> Self {
+		VideoView::mount(doc, parent, waker)
+	}
+
+	/// Wraps an already-mounted `.ed-video` root node.
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `.ed-video`.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Borrows the mounted [`VideoView`].
+	#[must_use]
+	pub fn get(self, doc: &Document) -> Option<&VideoView> {
+		doc.state(self.root)
+	}
+
+	/// Borrows the mounted [`VideoView`] mutably alongside `doc`.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut VideoView) -> R,
+	) -> Option<R> {
+		with_state::<VideoView, R>(doc, self.root, f)
+	}
+
+	/// Advances one frame of playback; see [`VideoView::tick`].
+	pub fn tick(self, doc: &mut Document, now: f64) -> bool {
+		self.with(doc, |doc, v| v.tick(doc, now)).unwrap_or(false)
+	}
+
+	/// Releases playback resources and removes the `.ed-video` root node.
+	pub fn unmount(self, doc: &mut Document) {
+		if let Some(view) = doc.take_state::<VideoView>(self.root) {
+			view.unmount(doc);
+		}
+	}
+}
+
 /// Native GPU video player view (`Mode::Video`).
 pub struct VideoView {
 	root:           NodeId,
@@ -264,96 +317,121 @@ pub struct VideoView {
 }
 
 impl VideoView {
-	/// Mounts a [`VideoView`] for file block `id` inside `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="ed-video" tabindex="0" role="region" aria-label="Video player"
-				on:keydown={move |app: &mut A, ev| on_keydown(app, id, ev)}>
-				<div ref=stage class="ed-video-stage"
-					on:pointerdown={move |app: &mut A, ev| on_stage_down(app, id, ev)}/>
-				<div ref=hud class="ed-video-hud"
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}>
-					<div ref=scrub class="ed-video-scrub" role="slider" aria-label="Seek timeline"
-						on:pointerdown={move |app: &mut A, ev| on_scrub_down(app, id, ev)}
-						on:pointermove={move |app: &mut A, ev| on_scrub_move(app, id, ev)}
-						on:pointerup={move |app: &mut A, ev| on_scrub_up(app, id, ev)}
-						on:pointercancel={move |app: &mut A, _| on_scrub_cancel(app, id)}
-						on:pointerleave={move |app: &mut A, _| on_scrub_leave(app, id)}/>
+	/// Mounts a [`VideoView`] inside `parent`.
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> VideoHandle {
+		let (mut stage, mut hud, mut scrub, mut play_btn, mut prev_btn, mut next_btn) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let (mut time_el, mut rate_btn, mut loop_btn, mut mute_btn, mut vol_bar) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let (mut error_box, mut err_ic, mut error_detail) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
+			<div class="ed-video" tabindex="0" role="region" aria-label="Video player">
+				<div ref={&mut stage} class="ed-video-stage"/>
+				<div ref={&mut hud} class="ed-video-hud">
+					<div ref={&mut scrub} class="ed-video-scrub" role="slider" aria-label="Seek timeline"/>
 					<div class="ed-video-controls">
 						<div class="ed-av-group">
-							<button ref=play_btn class="ed-av-play" title="Play" aria-label="Play"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_video(app, id, |ui, v| v.toggle(ui))}>
-								<i:play/>
-							</button>
-							<button class="ed-av-btn" title="Previous frame (,)" aria-label="Previous frame"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_video(app, id, |ui, v| v.step_frame(ui, -1))}>
-								<i:frame-prev/>
-							</button>
-							<button class="ed-av-btn" title="Next frame (.)" aria-label="Next frame"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_video(app, id, |ui, v| v.step_frame(ui, 1))}>
-								<i:frame-next/>
-							</button>
-							<span ref=time_el class="ed-av-time">"00:00 / 00:00"</span>
+							<button ref={&mut play_btn} class="ed-av-play" title="Play" aria-label="Play"/>
+							<button ref={&mut prev_btn} class="ed-av-btn" title="Previous frame (,)" aria-label="Previous frame"/>
+							<button ref={&mut next_btn} class="ed-av-btn" title="Next frame (.)" aria-label="Next frame"/>
+							<span ref={&mut time_el} class="ed-av-time">"00:00 / 00:00"</span>
 						</div>
 						<span class="ed-av-sp"/>
 						<div class="ed-av-group">
-							<button ref=rate_btn class="ed-av-rate" title="Playback speed" aria-label="Playback speed"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_video(app, id, |ui, v| v.cycle_rate(ui))}>
-								"1×"
-							</button>
-							<button ref=loop_btn class="ed-av-btn" title="Loop" aria-label="Toggle loop"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_video(app, id, |ui, v| v.toggle_loop(ui))}>
-								<i:repeat/>
-							</button>
-							<button ref=mute_btn class="ed-av-btn" title="Mute" aria-label="Toggle mute"
-								on:pointerdown={|_app: &mut A, ev| ev.stop()}
-								on:click={move |app: &mut A, _| with_video(app, id, |ui, v| v.toggle_mute(ui))}>
-								<i:volume/>
-							</button>
-							<div ref=vol_bar class="ed-av-vol" role="slider" aria-label="Volume"
-								on:pointerdown={move |app: &mut A, ev| on_vol_down(app, id, ev)}
-								on:pointermove={move |app: &mut A, ev| on_vol_move(app, id, ev)}
-								on:pointerup={move |app: &mut A, ev| on_vol_up(app, id, ev)}
-								on:pointercancel={move |app: &mut A, _| on_vol_cancel(app, id)}
-								on:pointerenter={move |app: &mut A, _| on_vol_hover(app, id, true)}
-								on:pointerleave={move |app: &mut A, _| on_vol_hover(app, id, false)}/>
+							<button ref={&mut rate_btn} class="ed-av-rate" title="Playback speed" aria-label="Playback speed">"1×"</button>
+							<button ref={&mut loop_btn} class="ed-av-btn" title="Loop" aria-label="Toggle loop"/>
+							<button ref={&mut mute_btn} class="ed-av-btn" title="Mute" aria-label="Toggle mute"/>
+							<div ref={&mut vol_bar} class="ed-av-vol" role="slider" aria-label="Volume"/>
 						</div>
 					</div>
 				</div>
-				<div ref=error_box class="ed-av-error ed-off" role="alert">
-					<span class="ed-av-error-ic"><i:warn/></span>
+				<div ref={&mut error_box} class="ed-av-error ed-off" role="alert">
+					<span ref={&mut err_ic} class="ed-av-error-ic"/>
 					<div class="ed-av-error-t">"Cannot play video"</div>
-					<div ref=error_detail class="ed-av-error-s"/>
+					<div ref={&mut error_detail} class="ed-av-error-s"/>
 				</div>
 			</div>
 		);
+
+		set_button_icon(doc, play_btn, Icon::Play);
+		decorative_icon(doc, Icon::FramePrev, prev_btn);
+		decorative_icon(doc, Icon::FrameNext, next_btn);
+		decorative_icon(doc, Icon::Repeat, loop_btn);
+		set_button_icon(doc, mute_btn, Icon::Volume);
+		decorative_icon(doc, Icon::Warn, err_ic);
+
+		doc.on(root, EventKind::KeyDown, move |doc, ev| on_keydown(doc, root, ev));
+		doc.on(stage, EventKind::PointerDown, move |doc, ev| on_stage_down(doc, root, ev));
+		doc.on(hud, EventKind::PointerDown, |_, ev| ev.stop());
+
+		doc.on(scrub, EventKind::PointerDown, move |doc, ev| on_scrub_down(doc, root, ev));
+		doc.on(scrub, EventKind::PointerMove, move |doc, ev| on_scrub_move(doc, root, ev));
+		doc.on(scrub, EventKind::PointerUp, move |doc, ev| on_scrub_up(doc, root, ev));
+		doc.on(scrub, EventKind::PointerCancel, move |doc, _| on_scrub_cancel(doc, root));
+		doc.on(scrub, EventKind::PointerLeave, move |doc, _| on_scrub_leave(doc, root));
+
+		for btn in [play_btn, prev_btn, next_btn, rate_btn, loop_btn, mute_btn] {
+			doc.on(btn, EventKind::PointerDown, |_, ev| ev.stop());
+		}
+		doc.on(play_btn, EventKind::Click, move |doc, _| {
+			with_video(doc, root, |doc, v| v.toggle(doc));
+		});
+		doc.on(prev_btn, EventKind::Click, move |doc, _| {
+			with_video(doc, root, |doc, v| v.step_frame(doc, -1));
+		});
+		doc.on(next_btn, EventKind::Click, move |doc, _| {
+			with_video(doc, root, |doc, v| v.step_frame(doc, 1));
+		});
+		doc.on(rate_btn, EventKind::Click, move |doc, _| {
+			with_video(doc, root, |doc, v| v.cycle_rate(doc));
+		});
+		doc.on(loop_btn, EventKind::Click, move |doc, _| {
+			with_video(doc, root, |doc, v| v.toggle_loop(doc));
+		});
+		doc.on(mute_btn, EventKind::Click, move |doc, _| {
+			with_video(doc, root, |doc, v| v.toggle_mute(doc));
+		});
+
+		doc.on(vol_bar, EventKind::PointerDown, move |doc, ev| on_vol_down(doc, root, ev));
+		doc.on(vol_bar, EventKind::PointerMove, move |doc, ev| on_vol_move(doc, root, ev));
+		doc.on(vol_bar, EventKind::PointerUp, move |doc, ev| on_vol_up(doc, root, ev));
+		doc.on(vol_bar, EventKind::PointerCancel, move |doc, _| on_vol_cancel(doc, root));
+		doc.on(vol_bar, EventKind::PointerEnter, move |doc, _| on_vol_hover(doc, root, true));
+		doc.on(vol_bar, EventKind::PointerLeave, move |doc, _| on_vol_hover(doc, root, false));
 
 		let stage_state = Rc::new(RefCell::new(VideoStageState::default()));
 		let timeline_state = Rc::new(RefCell::new(TimelineState::default()));
 		let vol_state = Rc::new(RefCell::new(VolumeBarState { volume: 1.0, ..Default::default() }));
 
-		ui.set_painted(r.stage, VideoStagePainted::new(&stage_state));
-		ui.set_painted(r.scrub, TimelinePainted::new(&timeline_state));
-		ui.set_painted(r.vol_bar, VolumeBarPainted::new(&vol_state));
+		doc.set_painted(stage, VideoStagePainted::new(&stage_state));
+		doc.set_painted(scrub, TimelinePainted::new(&timeline_state));
+		doc.set_painted(vol_bar, VolumeBarPainted::new(&vol_state));
 
-		Self {
-			root: r.root,
-			stage: r.stage,
-			hud: r.hud,
-			scrub: r.scrub,
-			play_btn: r.play_btn,
-			time_el: r.time_el,
-			rate_btn: r.rate_btn,
-			loop_btn: r.loop_btn,
-			mute_btn: r.mute_btn,
-			vol_bar: r.vol_bar,
-			error_box: r.error_box,
-			error_detail: r.error_detail,
+		let view = Self {
+			root,
+			stage,
+			hud,
+			scrub,
+			play_btn,
+			time_el,
+			rate_btn,
+			loop_btn,
+			mute_btn,
+			vol_bar,
+			error_box,
+			error_detail,
 			waker: waker.clone(),
 			headless: false,
 			source_key: VideoSourceKey::None,
@@ -373,7 +451,9 @@ impl VideoView {
 			last_pos_secs: 0.0,
 			duration_secs: None,
 			scrubbing_vol: false,
-		}
+		};
+		doc.set_state(root, view);
+		VideoHandle { root }
 	}
 
 	/// The `.ed-video` root element.
@@ -382,8 +462,16 @@ impl VideoView {
 	}
 
 	/// Gives the player keyboard focus.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(self.root);
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(self.root);
+	}
+
+	/// Releases playback resources and removes the `.ed-video` root node.
+	pub fn unmount(mut self, doc: &mut Document) {
+		self.release(doc);
+		if doc.contains(self.root) {
+			doc.remove(self.root);
+		}
 	}
 
 	/// Sets whether new streams open muted with deterministic headless pacing.
@@ -400,19 +488,19 @@ impl VideoView {
 
 	/// Streams a video file straight from disk at `path`. Cheap no-op when
 	/// `path` is already loaded or opening.
-	pub fn show_path<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &Path) {
+	pub fn show_path(&mut self, doc: &mut Document, path: &Path) {
 		if let VideoSourceKey::Path(prev) = &self.source_key
 			&& prev.as_path() == path
 		{
 			return;
 		}
 		self.source_key = VideoSourceKey::Path(path.to_path_buf());
-		self.open_source(ui, MediaSource::path(path));
+		self.open_source(doc, MediaSource::path(path));
 	}
 
 	/// Loads a video from in-memory `bytes` (remote files, `QuickLook`, tests).
 	/// Cheap no-op when `bytes` points to the same allocation.
-	pub fn show_bytes<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, name: &str) {
+	pub fn show_bytes(&mut self, doc: &mut Document, bytes: &Arc<[u8]>, name: &str) {
 		if let VideoSourceKey::Bytes(prev) = &self.source_key
 			&& Arc::ptr_eq(prev, bytes)
 		{
@@ -420,22 +508,22 @@ impl VideoView {
 		}
 		self.source_key = VideoSourceKey::Bytes(Arc::clone(bytes));
 		let ext = media_extension(name);
-		self.open_source(ui, MediaSource::bytes(Arc::clone(bytes), ext));
+		self.open_source(doc, MediaSource::bytes(Arc::clone(bytes), ext));
 	}
 
 	/// Starts background opening of `source` after releasing any previous
 	/// player and GPU texture.
-	fn open_source<A: 'static>(&mut self, ui: &mut Ui<A>, source: MediaSource) {
-		self.clear_active(ui);
+	fn open_source(&mut self, doc: &mut Document, source: MediaSource) {
+		self.clear_active(doc);
 		self.error = None;
 		self.info = None;
 		self.duration_secs = None;
 		self.last_pos_secs = 0.0;
 		self.last_frame_seq = 0;
 
-		ui.add_class(self.error_box, "ed-off");
-		ui.remove_class(self.hud, "ed-off");
-		ui.add_class(self.root, "loading");
+		doc.add_class(self.error_box, "ed-off");
+		doc.remove_class(self.hud, "ed-off");
+		doc.add_class(self.root, "loading");
 
 		{
 			let mut ts = self.timeline_state.borrow_mut();
@@ -443,8 +531,8 @@ impl VideoView {
 			ts.hover = None;
 			ts.scrubbing = false;
 		}
-		ui.mark_paint(self.stage);
-		ui.mark_paint(self.scrub);
+		doc.mark_paint(self.stage);
+		doc.mark_paint(self.scrub);
 
 		let wake = self.waker.clone();
 		let headless = self.headless;
@@ -457,7 +545,7 @@ impl VideoView {
 	/// Polls background open completion, uploads newly decoded frames with zero
 	/// relayout, and syncs transport HUD state. Returns `true` while loading,
 	/// awaiting frame 0, or playing.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, _now: f64) -> bool {
+	pub fn tick(&mut self, doc: &mut Document, _now: f64) -> bool {
 		let mut open_result = None;
 		if let Some(handle) = &self.opening {
 			let done = handle.drain(|res| open_result = Some(res));
@@ -465,12 +553,12 @@ impl VideoView {
 				self.opening = None;
 			} else {
 				#[cfg(wasm)]
-				work::drive(ui);
+				work::drive(doc);
 			}
 		}
 
 		if let Some(res) = open_result {
-			self.apply_open_result(ui, res);
+			self.apply_open_result(doc, res);
 		}
 
 		let Some(player) = &self.player else {
@@ -484,7 +572,7 @@ impl VideoView {
 			&& seq != self.last_frame_seq
 		{
 			self.last_frame_seq = seq;
-			self.upload_frame(ui, frame);
+			self.upload_frame(doc, frame);
 		}
 
 		self.duration_secs = st.duration_secs;
@@ -504,12 +592,12 @@ impl VideoView {
 			let old_progress = self.timeline_state.borrow().progress;
 			if moved || (old_progress - progress).abs() > 1e-4 {
 				self.timeline_state.borrow_mut().progress = progress;
-				ui.mark_paint(self.scrub);
+				doc.mark_paint(self.scrub);
 			}
-			self.sync_timecode(ui, pos, st.duration_secs);
+			self.sync_timecode(doc, pos, st.duration_secs);
 		}
 
-		self.sync_controls(ui, st.playing, st.muted, st.looping, st.rate, st.volume);
+		self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 		st.playing || self.opening.is_some() || (self.last_frame_seq == 0 && !st.ready)
 	}
 
@@ -574,19 +662,23 @@ impl VideoView {
 	}
 
 	/// Stops playback, drops the player, and releases the active GPU image.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		self.clear_active(ui);
+	pub fn release(&mut self, doc: &mut Document) {
+		self.clear_active(doc);
 		self.source_key = VideoSourceKey::None;
 	}
 
 	/// Drops the active player, open task, and GPU texture.
-	fn clear_active<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear_active(&mut self, doc: &mut Document) {
 		self.opening = None;
 		self.player = None;
 		self.last_frame_seq = 0;
 		let mut st = self.stage_state.borrow_mut();
 		if let Some(key) = st.image.take() {
-			ui.remove_image(key);
+			if st.is_external {
+				doc.remove_image(key);
+			} else {
+				doc.release_image_for(self.stage, key);
+			}
 		}
 		st.width = 0;
 		st.height = 0;
@@ -595,8 +687,8 @@ impl VideoView {
 
 	/// Applies the completed background open result and immediately pulls frame
 	/// 0 if already decoded.
-	fn apply_open_result<A: 'static>(&mut self, ui: &mut Ui<A>, res: Result<VideoPlayer, String>) {
-		ui.remove_class(self.root, "loading");
+	fn apply_open_result(&mut self, doc: &mut Document, res: Result<VideoPlayer, String>) {
+		doc.remove_class(self.root, "loading");
 		match res {
 			Ok(player) => {
 				let st = player.state();
@@ -604,37 +696,41 @@ impl VideoView {
 				self.last_pos_secs = st.position_secs;
 				self.info = Some(st.info.clone());
 				self.error = None;
-				ui.add_class(self.error_box, "ed-off");
-				ui.remove_class(self.hud, "ed-off");
+				doc.add_class(self.error_box, "ed-off");
+				doc.remove_class(self.hud, "ed-off");
 				if let Some((seq, frame)) = player.latest_frame() {
 					self.last_frame_seq = seq;
-					self.upload_frame(ui, frame);
+					self.upload_frame(doc, frame);
 				}
 				self.player = Some(player);
-				self.sync_timecode(ui, st.position_secs, self.duration_secs);
-				self.sync_controls(ui, st.playing, st.muted, st.looping, st.rate, st.volume);
+				self.sync_timecode(doc, st.position_secs, self.duration_secs);
+				self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 			},
 			Err(msg) => {
 				self.error = Some(msg.clone());
 				self.player = None;
-				ui.set_text(self.error_detail, &msg);
-				ui.add_class(self.hud, "ed-off");
-				ui.remove_class(self.error_box, "ed-off");
+				doc.set_text(self.error_detail, &msg);
+				doc.add_class(self.hud, "ed-off");
+				doc.remove_class(self.error_box, "ed-off");
 			},
 		}
 	}
 
 	/// Uploads or updates `frame` on the GPU and marks only `.ed-video-stage`
 	/// paint-dirty (zero relayout per video frame).
-	fn upload_frame<A: 'static>(&self, ui: &mut Ui<A>, frame: VideoFrame) {
+	fn upload_frame(&self, doc: &mut Document, frame: VideoFrame) {
 		{
 			let mut st = self.stage_state.borrow_mut();
 			match frame {
 				#[cfg(target_os = "macos")]
 				VideoFrame::External { image, width, height, .. } => {
-					let key = ui.add_external_image(image);
+					let key = doc.add_external_image(image);
 					if let Some(prev) = st.image.replace(key) {
-						ui.remove_image(prev);
+						if st.is_external {
+							doc.remove_image(prev);
+						} else {
+							doc.release_image_for(self.stage, prev);
+						}
 					}
 					st.width = width;
 					st.height = height;
@@ -649,21 +745,25 @@ impl VideoView {
 						&& st.width == width
 						&& st.height == height
 					{
-						ui.update_image(
+						doc.update_image(
 							key,
 							gfx::ImageRegion { x: 0, y: 0, width, height },
 							&pixels,
 							width as usize * 4,
 						);
 					} else {
-						let key = ui.add_image(gfx::ImageData {
+						let key = doc.add_image_for(self.stage, gfx::ImageData {
 							width,
 							height,
 							format: gfx::ImageFormat::Rgba8Premul,
 							bytes: pixels.to_vec(),
 						});
 						if let Some(prev) = st.image.replace(key) {
-							ui.remove_image(prev);
+							if st.is_external {
+								doc.remove_image(prev);
+							} else {
+								doc.release_image_for(self.stage, prev);
+							}
 						}
 						st.width = width;
 						st.height = height;
@@ -672,20 +772,20 @@ impl VideoView {
 				},
 			}
 		}
-		ui.mark_paint(self.stage);
+		doc.mark_paint(self.stage);
 	}
 
-	fn sync_timecode<A: 'static>(&mut self, ui: &mut Ui<A>, pos: f64, dur: Option<f64>) {
+	fn sync_timecode(&mut self, doc: &mut Document, pos: f64, dur: Option<f64>) {
 		let label = format_time_pair(pos, dur);
 		if label != self.shown_time {
 			self.shown_time = label;
-			ui.set_text(self.time_el, &self.shown_time);
+			doc.set_text(self.time_el, &self.shown_time);
 		}
 	}
 
-	fn sync_controls<A: 'static>(
+	fn sync_controls(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		playing: bool,
 		muted: bool,
 		looping: bool,
@@ -694,28 +794,28 @@ impl VideoView {
 	) {
 		if playing != self.shown_playing {
 			self.shown_playing = playing;
-			set_button_icon(ui, self.play_btn, if playing { Icon::Pause } else { Icon::Play });
+			set_button_icon(doc, self.play_btn, if playing { Icon::Pause } else { Icon::Play });
 			let label = if playing { "Pause" } else { "Play" };
-			ui.set_attr(self.play_btn, "title", label);
-			ui.set_attr(self.play_btn, "aria-label", label);
-			ui.toggle_class(self.play_btn, "playing", playing);
+			doc.set_attr(self.play_btn, "title", label);
+			doc.set_attr(self.play_btn, "aria-label", label);
+			doc.toggle_class(self.play_btn, "playing", playing);
 		}
 		if muted != self.shown_muted {
 			self.shown_muted = muted;
-			set_button_icon(ui, self.mute_btn, if muted { Icon::VolumeX } else { Icon::Volume });
-			ui.toggle_class(self.mute_btn, "on", muted);
+			set_button_icon(doc, self.mute_btn, if muted { Icon::VolumeX } else { Icon::Volume });
+			doc.toggle_class(self.mute_btn, "on", muted);
 			let label = if muted { "Unmute" } else { "Mute" };
-			ui.set_attr(self.mute_btn, "title", label);
-			ui.set_attr(self.mute_btn, "aria-label", label);
+			doc.set_attr(self.mute_btn, "title", label);
+			doc.set_attr(self.mute_btn, "aria-label", label);
 		}
 		if looping != self.shown_looping {
 			self.shown_looping = looping;
-			ui.toggle_class(self.loop_btn, "on", looping);
+			doc.toggle_class(self.loop_btn, "on", looping);
 		}
 		let rate_str = format_rate(rate);
 		if rate_str != self.shown_rate {
 			self.shown_rate = rate_str;
-			ui.set_text(self.rate_btn, &self.shown_rate);
+			doc.set_text(self.rate_btn, &self.shown_rate);
 		}
 		let vol_changed = {
 			let mut vs = self.vol_state.borrow_mut();
@@ -728,19 +828,19 @@ impl VideoView {
 			}
 		};
 		if vol_changed {
-			ui.mark_paint(self.vol_bar);
+			doc.mark_paint(self.vol_bar);
 		}
 	}
 
-	fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn toggle(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			player.toggle();
 			let st = player.state();
-			self.sync_controls(ui, st.playing, st.muted, st.looping, st.rate, st.volume);
+			self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 		}
 	}
 
-	fn seek_delta<A: 'static>(&mut self, ui: &mut Ui<A>, delta_secs: f64) {
+	fn seek_delta(&mut self, doc: &mut Document, delta_secs: f64) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let target = (st.position_secs + delta_secs).max(0.0);
@@ -751,65 +851,65 @@ impl VideoView {
 				&& d > 0.0
 			{
 				self.timeline_state.borrow_mut().progress = (target / d).clamp(0.0, 1.0) as f32;
-				ui.mark_paint(self.scrub);
+				doc.mark_paint(self.scrub);
 			}
-			self.sync_timecode(ui, target, st.duration_secs);
+			self.sync_timecode(doc, target, st.duration_secs);
 		}
 	}
 
-	fn seek_fraction<A: 'static>(&mut self, ui: &mut Ui<A>, frac: f32) {
+	fn seek_fraction(&mut self, doc: &mut Document, frac: f32) {
 		let frac = frac.clamp(0.0, 1.0);
 		self.timeline_state.borrow_mut().progress = frac;
-		ui.mark_paint(self.scrub);
+		doc.mark_paint(self.scrub);
 		if let Some(dur) = self.duration_secs
 			&& dur > 0.0
 		{
 			let target = f64::from(frac) * dur;
 			self.last_pos_secs = target;
-			self.sync_timecode(ui, target, Some(dur));
+			self.sync_timecode(doc, target, Some(dur));
 			if let Some(player) = &self.player {
 				player.seek(target);
 			}
 		}
 	}
 
-	fn step_frame<A: 'static>(&mut self, ui: &mut Ui<A>, delta: i32) {
+	fn step_frame(&mut self, doc: &mut Document, delta: i32) {
 		if let Some(player) = &self.player {
 			player.pause();
 			player.step_frame(delta);
 			let st = player.state();
-			self.sync_controls(ui, st.playing, st.muted, st.looping, st.rate, st.volume);
+			self.sync_controls(doc, st.playing, st.muted, st.looping, st.rate, st.volume);
 		}
 	}
 
-	fn cycle_rate<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn cycle_rate(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = next_rate(st.rate);
 			player.set_rate(next);
-			self.sync_controls(ui, st.playing, st.muted, st.looping, next, st.volume);
+			self.sync_controls(doc, st.playing, st.muted, st.looping, next, st.volume);
 		}
 	}
 
-	fn toggle_loop<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn toggle_loop(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = !st.looping;
 			player.set_looping(next);
-			self.sync_controls(ui, st.playing, st.muted, next, st.rate, st.volume);
+			self.sync_controls(doc, st.playing, st.muted, next, st.rate, st.volume);
 		}
 	}
 
-	fn toggle_mute<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn toggle_mute(&mut self, doc: &mut Document) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = !st.muted;
 			player.set_muted(next);
-			self.sync_controls(ui, st.playing, next, st.looping, st.rate, st.volume);
+			self.sync_controls(doc, st.playing, next, st.looping, st.rate, st.volume);
 		}
 	}
 
-	fn adjust_volume<A: 'static>(&mut self, ui: &mut Ui<A>, delta: f32) {
+	fn adjust_volume(&mut self, doc: &mut Document, delta: f32) {
 		if let Some(player) = &self.player {
 			let st = player.state();
 			let next = (st.volume + delta).clamp(0.0, 1.0);
@@ -818,11 +918,11 @@ impl VideoView {
 				player.set_muted(muted);
 			}
 			player.set_volume(next);
-			self.sync_controls(ui, st.playing, muted, st.looping, st.rate, next);
+			self.sync_controls(doc, st.playing, muted, st.looping, st.rate, next);
 		}
 	}
 
-	fn set_volume_fraction<A: 'static>(&mut self, ui: &mut Ui<A>, frac: f32) {
+	fn set_volume_fraction(&mut self, doc: &mut Document, frac: f32) {
 		let vol = frac.clamp(0.0, 1.0);
 		if let Some(player) = &self.player {
 			let st = player.state();
@@ -831,22 +931,36 @@ impl VideoView {
 				player.set_muted(muted);
 			}
 			player.set_volume(vol);
-			self.sync_controls(ui, st.playing, muted, st.looping, st.rate, vol);
+			self.sync_controls(doc, st.playing, muted, st.looping, st.rate, vol);
 		} else {
 			{
 				let mut vs = self.vol_state.borrow_mut();
 				vs.volume = vol;
 				vs.muted = vol <= 0.001;
 			}
-			ui.mark_paint(self.vol_bar);
+			doc.mark_paint(self.vol_bar);
 		}
 	}
 }
 
-/// Copies the current frame of block `id`'s [`VideoView`] to the clipboard via
-/// [`EditorHost::copy_image`].
-pub fn copy_video_frame<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(bitmap) = app.video(id).and_then(|v| v.view.copy_frame_bitmap()) else {
+/// Resolves a `.ed-video` root from either `video_root` or a `MediaView` root.
+fn resolve_video_root(doc: &Document, video_root: NodeId) -> NodeId {
+	if doc.state::<VideoView>(video_root).is_some() {
+		return video_root;
+	}
+	doc.state::<crate::media::MediaView>(video_root)
+		.and_then(|m| m.video().map(VideoHandle::root))
+		.unwrap_or(video_root)
+}
+
+/// Copies the current frame of `video_root` to the clipboard via
+/// [`EditorAction::CopyImage`].
+pub fn copy_video_frame(doc: &mut Document, video_root: NodeId) {
+	let root = resolve_video_root(doc, video_root);
+	let Some(bitmap) = doc
+		.state::<VideoView>(root)
+		.and_then(VideoView::copy_frame_bitmap)
+	else {
 		return;
 	};
 	let (width, height) = (bitmap.width, bitmap.height);
@@ -858,37 +972,39 @@ pub fn copy_video_frame<A: EditorHost>(app: &mut A, id: u64) {
 		template: false,
 	};
 	let data = ClipboardData { image: Some(image), ..ClipboardData::default() };
-	app.copy_image(id, data);
+	doc.emit(root, EditorAction::CopyImage(data));
 	toast(
-		app.ui(),
+		doc,
 		&stencil_i18n::tr!("media_image.copied_image"),
 		&stencil_i18n::tr!("media_common.dimensions", width = width, height = height),
 	);
 }
 
-fn with_video<A: EditorHost>(app: &mut A, id: u64, f: impl FnOnce(&mut Ui<A>, &mut VideoView)) {
-	if let Some(VideoMut { ui, view }) = app.video(id) {
-		f(ui, view);
-	}
+fn with_video(doc: &mut Document, root: NodeId, f: impl FnOnce(&mut Document, &mut VideoView)) {
+	with_state::<VideoView, _>(doc, root, f);
 }
 
-fn on_stage_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_stage_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if is_secondary_click(ev) {
 		ev.prevent();
 		ev.stop();
-		app.menu(id, ev.x, ev.y, MenuContext::Image { pixel: None });
+		doc.emit(root, EditorAction::Menu {
+			x:  ev.x,
+			y:  ev.y,
+			at: MenuContext::Image { pixel: None },
+		});
 		return;
 	}
 	if ev.button == PointerButton::Primary {
 		ev.prevent();
-		with_video(app, id, |ui, v| {
-			v.focus(ui);
-			v.toggle(ui);
+		with_video(doc, root, |doc, v| {
+			v.focus(doc);
+			v.toggle(doc);
 		});
 	}
 }
 
-fn on_keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.alt || ev.mods.secondary {
 		return;
 	}
@@ -896,17 +1012,17 @@ fn on_keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	};
 	let mut handled = true;
-	with_video(app, id, |ui, v| match key.lowercase() {
-		Key::Space | Key::Char('k') => v.toggle(ui),
-		Key::Char('j') => v.seek_delta(ui, -10.0),
-		Key::Char('l') => v.seek_delta(ui, 10.0),
-		Key::Left => v.seek_delta(ui, -5.0),
-		Key::Right => v.seek_delta(ui, 5.0),
-		Key::Char(',') => v.step_frame(ui, -1),
-		Key::Char('.') => v.step_frame(ui, 1),
-		Key::Char('m') => v.toggle_mute(ui),
-		Key::Up => v.adjust_volume(ui, 0.05),
-		Key::Down => v.adjust_volume(ui, -0.05),
+	with_video(doc, root, |doc, v| match key.lowercase() {
+		Key::Space | Key::Char('k') => v.toggle(doc),
+		Key::Char('j') => v.seek_delta(doc, -10.0),
+		Key::Char('l') => v.seek_delta(doc, 10.0),
+		Key::Left => v.seek_delta(doc, -5.0),
+		Key::Right => v.seek_delta(doc, 5.0),
+		Key::Char(',') => v.step_frame(doc, -1),
+		Key::Char('.') => v.step_frame(doc, 1),
+		Key::Char('m') => v.toggle_mute(doc),
+		Key::Up => v.adjust_volume(doc, 0.05),
+		Key::Down => v.adjust_volume(doc, -0.05),
 		_ => handled = false,
 	});
 	if handled {
@@ -915,69 +1031,69 @@ fn on_keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 }
 
-fn on_scrub_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_scrub_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
 	let (x, target) = (ev.x, ev.current);
-	with_video(app, id, |ui, v| {
-		v.focus(ui);
-		ui.set_pointer_capture(target);
-		let frac = fraction_x(ui, v.scrub, x);
+	with_video(doc, root, |doc, v| {
+		v.focus(doc);
+		doc.set_pointer_capture(target);
+		let frac = fraction_x(doc, v.scrub, x);
 		{
 			let mut ts = v.timeline_state.borrow_mut();
 			ts.scrubbing = true;
 			ts.hover = Some(frac);
 		}
-		v.seek_fraction(ui, frac);
+		v.seek_fraction(doc, frac);
 	});
 }
 
-fn on_scrub_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_scrub_move(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_video(app, id, |ui, v| {
-		let frac = fraction_x(ui, v.scrub, x);
+	with_video(doc, root, |doc, v| {
+		let frac = fraction_x(doc, v.scrub, x);
 		let scrubbing = {
 			let mut ts = v.timeline_state.borrow_mut();
 			ts.hover = Some(frac);
 			ts.scrubbing
 		};
 		if scrubbing {
-			v.seek_fraction(ui, frac);
+			v.seek_fraction(doc, frac);
 		} else {
-			ui.mark_paint(v.scrub);
+			doc.mark_paint(v.scrub);
 		}
 	});
 }
 
-fn on_scrub_up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_scrub_up(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_video(app, id, |ui, v| {
+	with_video(doc, root, |doc, v| {
 		let was = v.timeline_state.borrow().scrubbing;
 		if was {
-			ui.release_pointer_capture();
-			let frac = fraction_x(ui, v.scrub, x);
+			doc.release_pointer_capture();
+			let frac = fraction_x(doc, v.scrub, x);
 			v.timeline_state.borrow_mut().scrubbing = false;
-			v.seek_fraction(ui, frac);
+			v.seek_fraction(doc, frac);
 		}
 	});
 }
 
-fn on_scrub_cancel<A: EditorHost>(app: &mut A, id: u64) {
-	with_video(app, id, |ui, v| {
+fn on_scrub_cancel(doc: &mut Document, root: NodeId) {
+	with_video(doc, root, |doc, v| {
 		let was = v.timeline_state.borrow().scrubbing;
 		if was {
-			ui.release_pointer_capture();
+			doc.release_pointer_capture();
 			v.timeline_state.borrow_mut().scrubbing = false;
-			ui.mark_paint(v.scrub);
+			doc.mark_paint(v.scrub);
 		}
 	});
 }
 
-fn on_scrub_leave<A: EditorHost>(app: &mut A, id: u64) {
-	with_video(app, id, |ui, v| {
+fn on_scrub_leave(doc: &mut Document, root: NodeId) {
+	with_video(doc, root, |doc, v| {
 		let cleared = {
 			let mut ts = v.timeline_state.borrow_mut();
 			if !ts.scrubbing && ts.hover.is_some() {
@@ -988,70 +1104,70 @@ fn on_scrub_leave<A: EditorHost>(app: &mut A, id: u64) {
 			}
 		};
 		if cleared {
-			ui.mark_paint(v.scrub);
+			doc.mark_paint(v.scrub);
 		}
 	});
 }
 
-fn on_vol_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn on_vol_down(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
 	let (x, target) = (ev.x, ev.current);
-	with_video(app, id, |ui, v| {
-		ui.set_pointer_capture(target);
+	with_video(doc, root, |doc, v| {
+		doc.set_pointer_capture(target);
 		v.scrubbing_vol = true;
 		v.vol_state.borrow_mut().dragging = true;
-		let frac = fraction_x(ui, v.vol_bar, x);
-		v.set_volume_fraction(ui, frac);
+		let frac = fraction_x(doc, v.vol_bar, x);
+		v.set_volume_fraction(doc, frac);
 	});
 }
 
-fn on_vol_move<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_vol_move(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_video(app, id, |ui, v| {
+	with_video(doc, root, |doc, v| {
 		if v.scrubbing_vol {
-			let frac = fraction_x(ui, v.vol_bar, x);
-			v.set_volume_fraction(ui, frac);
+			let frac = fraction_x(doc, v.vol_bar, x);
+			v.set_volume_fraction(doc, frac);
 		}
 	});
 }
 
-fn on_vol_up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+fn on_vol_up(doc: &mut Document, root: NodeId, ev: &Event) {
 	let x = ev.x;
-	with_video(app, id, |ui, v| {
+	with_video(doc, root, |doc, v| {
 		if v.scrubbing_vol {
-			ui.release_pointer_capture();
+			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
 			v.vol_state.borrow_mut().dragging = false;
-			let frac = fraction_x(ui, v.vol_bar, x);
-			v.set_volume_fraction(ui, frac);
-			ui.mark_paint(v.vol_bar);
+			let frac = fraction_x(doc, v.vol_bar, x);
+			v.set_volume_fraction(doc, frac);
+			doc.mark_paint(v.vol_bar);
 		}
 	});
 }
 
-fn on_vol_cancel<A: EditorHost>(app: &mut A, id: u64) {
-	with_video(app, id, |ui, v| {
+fn on_vol_cancel(doc: &mut Document, root: NodeId) {
+	with_video(doc, root, |doc, v| {
 		if v.scrubbing_vol {
-			ui.release_pointer_capture();
+			doc.release_pointer_capture();
 			v.scrubbing_vol = false;
 			v.vol_state.borrow_mut().dragging = false;
-			ui.mark_paint(v.vol_bar);
+			doc.mark_paint(v.vol_bar);
 		}
 	});
 }
 
-fn on_vol_hover<A: EditorHost>(app: &mut A, id: u64, hovered: bool) {
-	with_video(app, id, |ui, v| {
+fn on_vol_hover(doc: &mut Document, root: NodeId, hovered: bool) {
+	with_video(doc, root, |doc, v| {
 		let changed = {
 			let mut vs = v.vol_state.borrow_mut();
 			std::mem::replace(&mut vs.hovered, hovered) != hovered
 		};
 		if changed {
-			ui.mark_paint(v.vol_bar);
+			doc.mark_paint(v.vol_bar);
 		}
 	});
 }

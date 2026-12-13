@@ -37,7 +37,7 @@ use stencil_term::{Kind, Node};
 use stencil_termview::mini::Mini;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, NodeId, Tag, Ui,
+	Document, EventKind, NodeId, Tag,
 	css::{Length, Property as P},
 };
 
@@ -94,7 +94,7 @@ pub(crate) struct Panel {
 impl Panel {
 	/// Mounts an empty panel into `parent`, with an "N more lines" note
 	/// when `more`; its output selects like the grid ([`Mini`]).
-	pub fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, more: bool, tab_width: u8) -> Self {
+	pub fn mount(ui: &mut Document, parent: NodeId, more: bool, tab_width: u8) -> Self {
 		let clip = ui.create(Tag::Div);
 		ui.add_class(clip, "sf-term-clip");
 		ui.append(parent, clip);
@@ -125,12 +125,7 @@ impl Panel {
 	/// Draws the output in the terminal's `font`, `cell` and face `advance`
 	/// (px, [`crate::Env::advance`]), undoing the region's `zoom`: the grid
 	/// is the terminal's, in window px.
-	pub fn look<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		(font, cell, advance): (f32, Size, f32),
-		zoom: f32,
-	) {
+	pub fn look(&mut self, ui: &mut Document, (font, cell, advance): (f32, Size, f32), zoom: f32) {
 		self.mini.set_cell(ui, font_px(font), cell, advance);
 		ui.style(self.mini.root()).set(P::Zoom, zoom.recip());
 	}
@@ -148,9 +143,9 @@ impl Panel {
 	/// (`zoom`: the region's, [`State::css`]). Inside a disclosure the user
 	/// `opened` the preview gives way: a preview applies while folded.
 	/// Returns whether its geometry moved.
-	pub fn fit<A: 'static>(
+	pub fn fit(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		opened: bool,
 		zoom: f32,
 		tab_width: u8,
@@ -218,9 +213,9 @@ impl Panel {
 	/// `visible` (px from `el`'s top; `None`: all of it), once the fits'
 	/// geometry is laid out. A block that `scrolls` and follows its output
 	/// stays at its tail unless the user scrolled away from it.
-	pub fn settle<A: 'static>(
+	pub fn settle(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		el: NodeId,
 		visible: Option<(f32, f32)>,
 		scrolls: bool,
@@ -267,13 +262,10 @@ struct Term {
 }
 
 /// Builds or patches an `ansi` or `rows` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let rows = node.kind() == Kind::Rows;
 	if pass.first {
 		build(cx, node.id(), m, rows);
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let el = m.el;
@@ -321,7 +313,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Mounts the clip, the mini terminal and the affordances, and hooks the
 /// pointer.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
+fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted, rows: bool) {
 	let el = m.el;
 	let ui = &mut *cx.ui;
 	let mut t = Term::default();
@@ -395,7 +387,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		let Some(panel) = m.state::<Term>().panel.as_mut() else {
 			return;
 		};
-		let r = ui.rect(panel.mini.root());
+		let r = ui.rect(panel.mini.root()).raw();
 		if let Some(url) = panel.mini.link_at(ev.x - r.x, ev.y - r.y) {
 			ev.stop();
 			st.out.push(Output::Open { target: url, mods: ev.mods });
@@ -449,7 +441,7 @@ const fn font_px(font: f32) -> u16 {
 }
 
 /// Fits columns and preview height; [`settle`] paints the resulting viewport.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let opened = cx.opened(node);
 	let fold = cx.folded(node);
 	let zoom = cx.st.zoom;
@@ -462,7 +454,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Paints the output window after all sibling blocks applied their geometry.
-pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+pub fn settle(cx: &mut Cx<'_>, m: &mut Mounted) {
 	let el = m.el;
 	let visible = cx.ui.visible_part(el).map(|[top, bottom]| (top, bottom));
 	let scrolls = cx.ui.has_class(el, "scroll");
@@ -473,7 +465,7 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 
 /// Moves `more` right before `clip` (`above`) or right after it, when it is
 /// not there already.
-fn place_note<A: 'static>(ui: &mut Ui<A>, clip: NodeId, more: NodeId, above: bool) {
+fn place_note(ui: &mut Document, clip: NodeId, more: NodeId, above: bool) {
 	let Some(parent) = ui.parent(clip) else {
 		return;
 	};
@@ -495,9 +487,19 @@ fn place_note<A: 'static>(ui: &mut Ui<A>, clip: NodeId, more: NodeId, above: boo
 
 /// Draws the preview's button (`(note, tail)`; a tail preview's "N more
 /// lines" reads "N earlier lines"), `None` hides it.
-fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(Note, bool)>) {
-	ui.clear_children(more);
+fn more_note(ui: &mut Document, more: NodeId, note: Option<(Note, bool)>) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum Part {
+		Label,
+		Chev,
+	}
 	let Some((note, tail)) = note else {
+		ui.reconcile_children(
+			more,
+			std::iter::empty::<(NodeId, Part, ())>(),
+			|_, _, _, ()| unreachable!(),
+			|_, _, _, ()| {},
+		);
 		ui.add_class(more, "sf-hidden");
 		return;
 	};
@@ -509,11 +511,29 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(Note, bool)
 		(Note::More(n), false) => tr!("term.more_lines", count = n),
 	};
 	let open = note == Note::Less;
-	ui.append_text(more, &label);
-	let chev = chips::append_icon(ui, more, Icon::Chev);
+	ui.reconcile_children(
+		more,
+		[(more, Part::Label, ()), (more, Part::Chev, ())],
+		|doc, p, part, ()| match part {
+			Part::Label => {
+				let t = doc.create_text(&label);
+				doc.append(p, t);
+				t
+			},
+			Part::Chev => {
+				let chev = chips::append_icon(doc, p, Icon::Chev);
+				doc.add_class(chev, "chev");
+				chev
+			},
+		},
+		|doc, node, part, ()| {
+			if matches!(part, Part::Label) {
+				doc.set_text(node, &label);
+			}
+		},
+	);
 	ui.toggle_class(more, "open", open);
 	ui.toggle_class(more, "tail", tail);
-	ui.add_class(chev, "chev");
 	ui.set_attr(
 		more,
 		"title",

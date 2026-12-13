@@ -4,6 +4,7 @@
 //! worker's row starts), and an inline view of many such lines goes idle.
 
 use std::{
+	cell::RefCell,
 	fmt::Write as _,
 	rc::Rc,
 	sync::{
@@ -14,15 +15,16 @@ use std::{
 };
 
 use stencil_math::Vec2;
-use stencil_textbuf::{ChangeSet, Rope, Selection, Selections, Transaction, encoding};
+use stencil_textbuf::{ChangeSet, Rope, Selection, Selections, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
-	EditCommand, HasUi, HostRequest, InputEvent, Pointer, PointerButton, ScrollPhase, Ui,
+	Document as UiDocument, EditCommand, HostRequest, InputEvent, Pointer, PointerButton,
+	ScrollPhase,
 	css::{Keyword as K, Property as P},
 };
 
 use super::{CodeView, Layout, WrapMode};
-use crate::{CodeHost, CodeMut, DocMut, Document, FileMeta, Kind, limits};
+use crate::{CodeAction, CodeHandle, Document, FileMeta, Kind, limits};
 
 /// The host requests the view made since the last call.
 fn requests(app: &mut App) -> Vec<HostRequest> {
@@ -41,44 +43,16 @@ fn offered_primary(app: &mut App) -> Option<String> {
 
 /// A host with one code view over one document.
 struct App {
-	/// The UI.
-	ui:     Ui<Self>,
-	/// The view.
-	view:   Option<CodeView>,
+	/// The UI document.
+	ui:     UiDocument,
+	/// The code view handle.
+	code:   CodeHandle,
 	/// The document.
-	doc:    Document,
+	doc:    Rc<RefCell<Document>>,
 	/// The atom hovers the view reported, in order.
-	hovers: Vec<Option<crate::AtomHover>>,
+	hovers: Rc<RefCell<Vec<Option<crate::AtomHover>>>>,
 	/// The gutter runnables the view asked the host to execute, in order.
-	runs:   Vec<crate::Runnable>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-impl CodeHost for App {
-	fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-		Some(CodeMut {
-			ui:   &mut self.ui,
-			view: self.view.as_mut()?,
-			doc:  DocMut::Ref(&mut self.doc),
-		})
-	}
-
-	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-	fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-	fn atom_hover(&mut self, _id: u64, _slot: u32, hover: Option<crate::AtomHover>) {
-		self.hovers.push(hover);
-	}
-
-	fn run_target(&mut self, _id: u64, runnable: &crate::Runnable) {
-		self.runs.push(runnable.clone());
-	}
+	runs:   Rc<RefCell<Vec<crate::Runnable>>>,
 }
 
 /// A code view laid out as `layout` over `text` named `path` in a `w`×`h`
@@ -90,22 +64,30 @@ fn app_as(path: &str, text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<A
 		counter.fetch_add(1, Ordering::Relaxed);
 	});
 	let meta = FileMeta::new(path, Kind::Code, text.len() as u64, encoding::Meta::default(), false);
-	let doc = Document::new(Rope::from(text), meta, &waker);
-	let mut app = App { ui: Ui::new(), view: None, doc, hovers: Vec::new(), runs: Vec::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, &[stencil_highlight::SHEET]);
+	let doc = Rc::new(RefCell::new(Document::new(Rope::from(text), meta, &waker)));
+	let mut ui = UiDocument::new();
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut ui, &[stencil_highlight::SHEET, crate::SHEET]);
 	<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
-	stencil_kit::add_sheets(&mut app.ui, &[crate::SHEET]);
-	app.ui.set_viewport(w, h, 1.0);
-	let body = app.ui.body();
+	ui.set_viewport(w, h, 1.0);
+	let body = ui.body();
 	if layout == Layout::Block {
-		app.ui
-			.style(body)
-			.set(P::Display, K::Flex)
-			.set(P::Height, h);
+		ui.style(body).set(P::Display, K::Flex).set(P::Height, h);
 	}
-	app.view = Some(CodeView::mount(&mut app.ui, body, 1, 0, layout));
-	(app, wakes)
+	let code = CodeHandle::mount(&mut ui, body, Rc::clone(&doc) as _, layout);
+	let hovers = Rc::new(RefCell::new(Vec::new()));
+	let runs = Rc::new(RefCell::new(Vec::new()));
+	let hovers_out = Rc::clone(&hovers);
+	let runs_out = Rc::clone(&runs);
+	ui.on_action::<CodeAction>(code.root(), move |_, action| {
+		match action {
+			CodeAction::AtomHover(hover) => hovers_out.borrow_mut().push(hover.clone()),
+			CodeAction::RunTarget(runnable) => runs_out.borrow_mut().push(runnable.clone()),
+			_ => {},
+		}
+		true
+	});
+	(App { ui, code, doc, hovers, runs }, wakes)
 }
 
 /// A code view laid out as `layout` over `text` in a `w`×`h` viewport,
@@ -118,17 +100,15 @@ fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
 /// One frame: layout, the view's tick, layout again.
 fn frame(app: &mut App, now: f64) {
 	app.ui.update(now);
-	if let Some(view) = &mut app.view {
-		view.tick(&mut app.ui, &mut app.doc, now, true);
-	}
+	app.code.tick(&mut app.ui, now, true);
 	app.ui.update(now);
 }
 
 /// A real wheel event over the code text.
 fn wheel(app: &mut App, dx: f32, dy: f32, precise: bool) {
-	let text = app.view.as_ref().expect("mounted").nodes.text;
-	let rect = app.ui.rect(text);
-	Ui::handle_input(app, InputEvent::Wheel {
+	let text = app.code.view(&app.ui).expect("mounted").nodes.text;
+	let rect = app.ui.rect(text).raw();
+	app.ui.handle_input(InputEvent::Wheel {
 		x: rect.x + rect.w * 0.5,
 		y: rect.y + rect.h * 0.5,
 		dx,
@@ -146,11 +126,11 @@ fn wheel_glides_both_axes_reverses_and_finishes_at_the_target() {
 	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+	let travel = 3.0 * app.code.view(&app.ui).expect("mounted").row_h();
 	wheel(&mut app, 80.0, 80.0, false);
-	assert_eq!(app.view.as_ref().expect("mounted").offset(), 0.0);
+	assert_eq!(app.code.view(&app.ui).expect("mounted").offset(), 0.0);
 	frame(&mut app, 32.0);
-	let view = app.view.as_ref().expect("mounted");
+	let view = app.code.view(&app.ui).expect("mounted");
 	assert!(view.offset() > 0.0 && view.offset() < 2.0 * travel);
 	assert!(view.scroll.x > 0.0 && view.scroll.x < 80.0);
 	let reverse_x = (view.scroll.x - 10.0).max(0.0);
@@ -158,7 +138,7 @@ fn wheel_glides_both_axes_reverses_and_finishes_at_the_target() {
 	for now in (48..=400).step_by(16) {
 		frame(&mut app, f64::from(now));
 	}
-	let view = app.view.as_ref().expect("mounted");
+	let view = app.code.view(&app.ui).expect("mounted");
 	assert_eq!(view.offset(), 0.0, "reversal discards old travel and clamps to the top");
 	assert!((view.scroll.x - reverse_x).abs() < 1e-9, "horizontal reversal discards old travel");
 	assert!(!view.scroll.wheel_x.active() && !view.scroll.wheel_y.active());
@@ -166,7 +146,7 @@ fn wheel_glides_both_axes_reverses_and_finishes_at_the_target() {
 	for now in (416..=800).step_by(16) {
 		frame(&mut app, f64::from(now));
 	}
-	let view = app.view.as_ref().expect("mounted");
+	let view = app.code.view(&app.ui).expect("mounted");
 	assert!((view.offset() - travel).abs() < 1e-4, "three-row target");
 	assert!((view.scroll.x - reverse_x - 80.0).abs() < 1e-9, "horizontal pixel target");
 }
@@ -177,35 +157,32 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+	let travel = 3.0 * app.code.view(&app.ui).expect("mounted").row_h();
 	let mut host = *app.ui.host_config();
 	host.prefs.smooth_scroll = false;
 	app.ui.set_host_config(host);
 	wheel(&mut app, 20.0, 40.0, false);
-	assert!((app.view.as_ref().expect("mounted").offset() - travel).abs() < 1e-4);
+	assert!((app.code.view(&app.ui).expect("mounted").offset() - travel).abs() < 1e-4);
 	let mut host = *app.ui.host_config();
 	host.prefs.smooth_scroll = true;
 	app.ui.set_host_config(host);
 	wheel(&mut app, 80.0, 40.0, false);
 	wheel(&mut app, 7.0, 5.0, true);
-	let direct = app.view.as_ref().expect("mounted").offset();
+	let direct = app.code.view(&app.ui).expect("mounted").offset();
 	frame(&mut app, 32.0);
-	assert!((app.view.as_ref().expect("mounted").offset() - direct).abs() < 1e-4);
+	assert!((app.code.view(&app.ui).expect("mounted").offset() - direct).abs() < 1e-4);
 	wheel(&mut app, 80.0, 40.0, false);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.reveal(ui, doc, 0, false);
 		assert!(!view.scroll.wheel_x.active() && !view.scroll.wheel_y.active());
-	}
+	});
 	wheel(&mut app, 80.0, 40.0, false);
-	let bar_el = app.view.as_ref().expect("mounted").nodes.bar;
-	let rect = app.ui.rect(bar_el);
+	let bar_el = app.code.view(&app.ui).expect("mounted").nodes.bar;
+	let rect = app.ui.rect(bar_el).raw();
 	let geometry = stencil_kit::rail::geometry(&mut app.ui, bar_el).expect("a rail");
 	let (top, len) = geometry.thumb.expect("scrollbar");
 	let (x, y) = (rect.x + rect.w * 0.5, top + len * 0.5);
-	Ui::handle_input(&mut app, InputEvent::PointerDown {
+	app.ui.handle_input(InputEvent::PointerDown {
 		x,
 		y,
 		button: PointerButton::Primary,
@@ -214,25 +191,25 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 		mods: Default::default(),
 	});
 	assert!(stencil_kit::rail::held(&app.ui, bar_el));
-	Ui::handle_input(&mut app, InputEvent::PointerMove {
+	app.ui.handle_input(InputEvent::PointerMove {
 		x,
 		y: y + 30.0,
 		pointer: Pointer::default(),
 		mods: Default::default(),
 	});
-	Ui::handle_input(&mut app, InputEvent::PointerUp {
+	app.ui.handle_input(InputEvent::PointerUp {
 		x,
 		y: y + 30.0,
 		button: PointerButton::Primary,
 		pointer: Pointer::default(),
 		mods: Default::default(),
 	});
-	let dragged = app.view.as_ref().expect("mounted").offset();
+	let dragged = app.code.view(&app.ui).expect("mounted").offset();
 	assert!(dragged > 0.0, "the thumb drag moves the view");
 	for now in (48..=400).step_by(16) {
 		frame(&mut app, f64::from(now));
 	}
-	assert!((app.view.as_ref().expect("mounted").offset() - dragged).abs() < 1e-4);
+	assert!((app.code.view(&app.ui).expect("mounted").offset() - dragged).abs() < 1e-4);
 }
 
 /// A railed view stands its rail beside the text (the text's box is the
@@ -246,29 +223,26 @@ fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
 	});
 	let base = Rope::from(text.replace("line 150\n", "old 150\n").as_str());
 	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.set_railed(ui, true);
 		let hunks = crate::git::hunks(&base, &doc.text);
 		view.set_git_diff(ui, doc, base, hunks);
-	}
+	});
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	let view = app.view.as_ref().expect("mounted");
+	let view = app.code.view(&app.ui).expect("mounted");
 	let (root, text_el, bar_el, width) =
 		(view.nodes.root, view.nodes.text, view.nodes.bar, view.text.size[0]);
-	let text_w = app.ui.rect(text_el).w;
-	assert!(text_w < app.ui.rect(root).w, "the text stops short of the rail");
+	let text_w = app.ui.rect(text_el).raw().w;
+	assert!(text_w < app.ui.rect(root).raw().w, "the text stops short of the rail");
 	assert!((width - text_w).abs() < 0.5, "and is the view's box");
 	let geometry = stencil_kit::rail::geometry(&mut app.ui, bar_el).expect("a rail");
 	let &[(top, len)] = geometry.marks.as_slice() else {
 		panic!("one change: {:?}", geometry.marks)
 	};
-	let rect = app.ui.rect(bar_el);
+	let rect = app.ui.rect(bar_el).raw();
 	let (x, y) = (rect.x + rect.w * 0.5, top + len * 0.5);
-	Ui::handle_input(&mut app, InputEvent::PointerDown {
+	app.ui.handle_input(InputEvent::PointerDown {
 		x,
 		y,
 		button: PointerButton::Primary,
@@ -276,26 +250,33 @@ fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
 		pointer: Pointer::default(),
 		mods: Default::default(),
 	});
-	Ui::handle_input(&mut app, InputEvent::PointerUp {
+	app.ui.handle_input(InputEvent::PointerUp {
 		x,
 		y,
 		button: PointerButton::Primary,
 		pointer: Pointer::default(),
 		mods: Default::default(),
 	});
-	let App { view: Some(view), doc, .. } = &mut app else {
-		panic!("mounted")
-	};
-	assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 150, "the caret is on the change");
-	let head = view.sels.primary().head;
-	let place = view.centered(doc, head);
-	assert!(place > 0.0 && view.offset() == 0.0, "it glides from where the view was");
+	let place = app
+		.code
+		.with(&mut app.ui, |_, view, doc| {
+			assert_eq!(
+				doc.text.byte_to_line(view.sels.primary().head),
+				150,
+				"the caret is on the change"
+			);
+			let head = view.sels.primary().head;
+			let place = view.centered(doc, head);
+			assert!(place > 0.0 && view.offset() == 0.0, "it glides from where the view was");
+			place
+		})
+		.expect("mounted");
 	let now = app.ui.now;
 	frame(&mut app, now + 120.0);
-	let mid = app.view.as_ref().expect("mounted").offset();
+	let mid = app.code.view(&app.ui).expect("mounted").offset();
 	assert!(mid > 0.0 && mid < place, "{mid} on the way to {place}");
 	frame(&mut app, now + 2000.0);
-	let landed = app.view.as_ref().expect("mounted").offset();
+	let landed = app.code.view(&app.ui).expect("mounted").offset();
 	assert!((landed - place).abs() < 0.5, "{landed} lands on {place}");
 }
 
@@ -357,37 +338,34 @@ fn rows_shown_follow_their_line_as_its_rows_are_measured() {
 	let (mut app, _) = app(&format!("{line}\nshort\n"), Layout::Block, 1440.0, 900.0);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	let App { ui, view: Some(view), doc, .. } = &mut app else {
-		panic!("mounted");
-	};
-	view.set_wrap(ui, doc, WrapMode::Whitespace);
-	assert_eq!(view.text.map.line_rows(0), 1, "not counted yet");
-	assert_rows_agree(view, doc, "uncounted");
-	// The background count lands first (the worker's row starts are
-	// canceled to come after it).
-	view.work.long_rows.clear();
-	view.schedule_measure(doc);
-	pull_until(view, doc, |v| v.work.measuring.is_none());
-	view.layout(ui, doc);
-	let n = view.text.map.line_rows(0);
-	assert!(n > 100, "{n} rows");
-	assert!(!view.text.map.touch_rows(0), "stand-in rows");
-	assert_rows_agree(view, doc, "counted");
-	// Then the worker's row starts: same count, rows broken at words.
-	pull_until(view, doc, |v| v.work.long_rows.is_empty());
-	view.layout(ui, doc);
-	assert!(view.text.map.touch_rows(0), "the worker's row starts");
-	assert_eq!(view.text.map.line_rows(0), n, "the count held");
-	assert_rows_agree(view, doc, "measured");
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		view.set_wrap(ui, doc, WrapMode::Whitespace);
+		assert_eq!(view.text.map.line_rows(0), 1, "not counted yet");
+		assert_rows_agree(view, doc, "uncounted");
+		// The background count lands first (the worker's row starts are
+		// canceled to come after it).
+		view.work.long_rows.clear();
+		view.schedule_measure(doc);
+		pull_until(view, doc, |v| v.work.measuring.is_none());
+		view.layout(ui, doc);
+		let n = view.text.map.line_rows(0);
+		assert!(n > 100, "{n} rows");
+		assert!(!view.text.map.touch_rows(0), "stand-in rows");
+		assert_rows_agree(view, doc, "counted");
+		// Then the worker's row starts: same count, rows broken at words.
+		pull_until(view, doc, |v| v.work.long_rows.is_empty());
+		view.layout(ui, doc);
+		assert!(view.text.map.touch_rows(0), "the worker's row starts");
+		assert_eq!(view.text.map.line_rows(0), n, "the count held");
+		assert_rows_agree(view, doc, "measured");
+	});
 }
 
 /// Sets the selections to the byte ranges `ranges` (the first primary).
 fn select_ranges(app: &mut App, ranges: &[(usize, usize)]) {
-	let App { ui, view: Some(view), doc, .. } = app else {
-		panic!("mounted");
-	};
-	let sels = ranges.iter().map(|&(a, b)| Selection::new(a, b));
-	view.set_selections(ui, doc, Selections::new(sels, 0));
+	let sels: Vec<_> = ranges.iter().map(|&(a, b)| Selection::new(a, b)).collect();
+	app.code
+		.with(&mut app.ui, |ui, view, doc| view.set_selections(ui, doc, Selections::new(sels, 0)));
 }
 
 #[test]
@@ -397,8 +375,8 @@ fn a_lone_caret_boxes_the_pair_beside_or_around_it_and_several_carets_none() {
 	let boxes = |app: &mut App, ranges: &[(usize, usize)], now: f64| {
 		select_ranges(app, ranges);
 		frame(app, now);
-		app.view
-			.as_ref()
+		app.code
+			.view(&app.ui)
 			.expect("mounted")
 			.rows
 			.frame
@@ -423,33 +401,29 @@ fn a_view_handed_a_document_changed_since_its_last_tick_follows_it_first() {
 	let (mut app, _) = app("日本語\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	select_ranges(&mut app, &[(3, 3)]);
-	let App { ui, view: Some(view), doc, .. } = &mut app else {
-		panic!("mounted");
-	};
-	doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, "a"));
-	// The file's git state lands before the next tick.
-	view.set_git_bases(ui, doc, None);
-	assert_eq!(view.selections().primary().head, 4, "the caret moved with the edit");
-	let facts = view.facts(doc);
-	assert_eq!((facts.line, facts.col), (1, 4), "past `a` and the wide `日`");
-	// A position saved before the edit, now inside `日`.
-	view.place(ui, doc, 2, 0.0);
-	assert_eq!(view.offset(), 0.0);
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, "a"));
+		// The file's git state lands before the next tick.
+		view.set_git_bases(ui, doc, None);
+		assert_eq!(view.selections().primary().head, 4, "the caret moved with the edit");
+		let facts = view.facts(doc);
+		assert_eq!((facts.line, facts.col), (1, 4), "past `a` and the wide `日`");
+		// A position saved before the edit, now inside `日`.
+		view.place(ui, doc, 2, 0.0);
+		assert_eq!(view.offset(), 0.0);
+	});
 }
 
 #[test]
 fn a_focused_selection_becomes_the_primary_selection_once_it_settles() {
 	let (mut app, _) = app("alpha beta\ngamma\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
-	assert!(!app.view.as_ref().expect("mounted").focused(&app.ui));
+	assert!(!app.code.view(&app.ui).expect("mounted").focused(&app.ui));
 	select_ranges(&mut app, &[(0, 5)]);
 	frame(&mut app, 16.0);
 	frame(&mut app, 400.0);
 	assert_eq!(offered_primary(&mut app), None, "an unfocused view offers nothing");
-	let App { ui, view: Some(view), .. } = &mut app else {
-		panic!("mounted");
-	};
-	view.focus(ui);
+	app.code.focus(&mut app.ui);
 	// Changing again before it settles restarts the wait: one copy, of the
 	// last selections.
 	select_ranges(&mut app, &[(0, 3)]);
@@ -477,8 +451,8 @@ fn settle(app: &mut App, wakes: &AtomicU64, now: &mut f64) -> bool {
 		frame(app, *now);
 		let woken = wakes.load(Ordering::Relaxed);
 		let busy = app
-			.view
-			.as_ref()
+			.code
+			.view(&app.ui)
 			.is_some_and(|v| v.work.measuring.is_some() || !v.work.long_rows.is_empty());
 		if woken != seen || busy {
 			(seen, quiet) = (woken, Instant::now());
@@ -503,12 +477,12 @@ fn an_inline_view_of_many_long_lines_goes_idle() {
 	}
 	for (w, h, all) in [(800.0, 600.0, false), (400_000.0, 4_000.0, true)] {
 		let (mut app, wakes) = app(&text, Layout::Inline, w, h);
-		if let App { ui, view: Some(view), doc, .. } = &mut app {
+		app.code.with(&mut app.ui, |ui, view, doc| {
 			view.set_range(ui, doc, 0..doc.text.len() - 1);
 			view.set_hang(ui, doc, true);
 			view.set_wrap(ui, doc, WrapMode::Whitespace);
 			view.show(ui, doc);
-		}
+		});
 		let mut now = 0.0;
 		assert!(settle(&mut app, &wakes, &mut now), "{w} px: the background work ends");
 		let before = wakes.load(Ordering::Relaxed);
@@ -517,40 +491,43 @@ fn an_inline_view_of_many_long_lines_goes_idle() {
 			frame(&mut app, now);
 			std::thread::sleep(Duration::from_millis(5));
 		}
-		let App { view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
-		assert_eq!(wakes.load(Ordering::Relaxed) - before, 0, "{w} px: idle once measured");
-		assert!(view.work.long_rows.is_empty(), "{w} px: nothing measured again");
-		let mut shown: Vec<usize> = view
-			.rows
-			.frame
-			.borrow()
-			.rows
-			.iter()
-			.filter(|r| r.line != usize::MAX)
-			.map(|r| r.line)
-			.collect();
-		shown.dedup();
-		if all {
-			assert_eq!(shown.len(), 20, "the wide view shows every line");
-		}
-		for &line in &shown {
-			assert!(view.text.map.touch_rows(line), "{w} px: line {line} shown with its row starts");
-		}
-		assert_rows_agree(view, doc, if all { "wide" } else { "narrow" });
+		app.code.with(&mut app.ui, |_, view, doc| {
+			assert_eq!(wakes.load(Ordering::Relaxed) - before, 0, "{w} px: idle once measured");
+			assert!(view.work.long_rows.is_empty(), "{w} px: nothing measured again");
+			let mut shown: Vec<usize> = view
+				.rows
+				.frame
+				.borrow()
+				.rows
+				.iter()
+				.filter(|r| r.line != usize::MAX)
+				.map(|r| r.line)
+				.collect();
+			shown.dedup();
+			if all {
+				assert_eq!(shown.len(), 20, "the wide view shows every line");
+			}
+			for &line in &shown {
+				assert!(
+					view.text.map.touch_rows(line),
+					"{w} px: line {line} shown with its row starts"
+				);
+			}
+			assert_rows_agree(view, doc, if all { "wide" } else { "narrow" });
+		});
 	}
 }
 
 /// The primary head's (line, column, screen row) after `cmd`.
 fn after(app: &mut App, cmd: EditCommand) -> (usize, u32, i64) {
-	super::command(app, 1, 0, cmd);
-	let App { view: Some(view), doc, .. } = app else {
-		panic!("mounted")
-	};
-	let (line, row, col) = view.text.map.point(&doc.text, view.sels.primary().head);
-	let top = (view.offset() / view.row_h()).round() as i64;
-	(line, col, row as i64 - top)
+	app.code.command(&mut app.ui, cmd);
+	app.code
+		.with(&mut app.ui, |_, view, doc| {
+			let (line, row, col) = view.text.map.point(&doc.text, view.sels.primary().head);
+			let top = (view.offset() / view.row_h()).round() as i64;
+			(line, col, row as i64 - top)
+		})
+		.expect("mounted")
 }
 
 #[test]
@@ -562,22 +539,22 @@ fn page_keys_move_a_viewport_of_rows_keep_the_screen_row_and_stop_at_the_ends() 
 	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	let rows = {
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
-		view.set_caret(ui, doc, 2);
-		(f64::from(view.text.size[1]) / view.row_h()).floor() as usize - 1
-	};
+	let rows = app
+		.code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.set_caret(ui, doc, 2);
+			(f64::from(view.text.size[1]) / view.row_h()).floor() as usize - 1
+		})
+		.expect("mounted");
 	assert!(rows > 3, "a viewport of several rows: {rows}");
 	let down = EditCommand::PageDown { extend: false };
 	let (line, col, screen) = after(&mut app, down);
 	assert_eq!((line, col), (rows, 2), "a page less one row of overlap, at the goal column");
 	assert_eq!(after(&mut app, down), (2 * rows, 2, screen), "the view scrolls with the caret");
 
-	let anchor = app.view.as_ref().expect("mounted").sels.primary().head;
+	let anchor = app.code.view(&app.ui).expect("mounted").sels.primary().head;
 	let (line, ..) = after(&mut app, EditCommand::PageUp { extend: true });
-	let sel = app.view.as_ref().expect("mounted").sels.primary();
+	let sel = app.code.view(&app.ui).expect("mounted").sels.primary();
 	assert_eq!((sel.anchor, line), (anchor, rows), "⇧ keeps the anchor");
 
 	let mut presses = 0;
@@ -585,10 +562,14 @@ fn page_keys_move_a_viewport_of_rows_keep_the_screen_row_and_stop_at_the_ends() 
 		presses += 1;
 		assert!(presses < 20, "reaches the last line");
 	}
-	let head = app.view.as_ref().expect("mounted").sels.primary().head;
-	assert_eq!(head, app.doc.text.line_to_byte(99) + 2, "stops on the last line at the goal column");
+	let head = app.code.view(&app.ui).expect("mounted").sels.primary().head;
+	assert_eq!(
+		head,
+		app.doc.borrow().text.line_to_byte(99) + 2,
+		"stops on the last line at the goal column"
+	);
 	after(&mut app, down);
-	let head = app.view.as_ref().expect("mounted").sels.primary().head;
+	let head = app.code.view(&app.ui).expect("mounted").sels.primary().head;
 	assert_eq!(head, text.len(), "then goes on to the document's end");
 }
 
@@ -611,10 +592,11 @@ mod pointer {
 	/// The viewport point a fifth into display cell `(row, col)` of the
 	/// text: it hits the boundary before that cell.
 	fn cell(app: &mut App, (row, col): (u32, u32)) -> Vec2 {
-		let view = app.view.as_ref().expect("mounted");
-		let m = view.font.metrics.expect("measured");
-		let rect = app.ui.rect(view.nodes.text);
-		let left = rect.x + view.gutter_cols(&app.doc) as f32 * m.w;
+		let view = app.code.view(&app.ui).expect("mounted");
+		let (text, m) = (view.nodes.text, view.font.metrics.expect("measured"));
+		let rect = app.ui.rect(text).raw();
+		let doc = app.doc.borrow();
+		let left = rect.x + app.code.view(&app.ui).expect("mounted").gutter_cols(&doc) as f32 * m.w;
 		Vec2::new(left + (col as f32 + 0.2) * m.w, rect.y + (row as f32 + 0.5) * m.h)
 	}
 
@@ -634,18 +616,14 @@ mod pointer {
 				markdown: "parameter".into(),
 			}],
 		}];
-		app.view
-			.as_mut()
-			.unwrap()
-			.set_inlay_hints(&mut app.ui, &app.doc, hints);
+		app.code
+			.with(&mut app.ui, |ui, view, doc| view.set_inlay_hints(ui, doc, hints));
 		let at = |app: &mut App, col| {
 			let point = cell(app, (0, col));
-			let hover = app
-				.view
-				.as_ref()
-				.unwrap()
-				.hover_target(&mut app.ui, &app.doc, point)?;
-			Some((hover.byte, hover.rect, hover.markdown.map(str::to_owned)))
+			app.code.with(&mut app.ui, |ui, view, doc| {
+				let hover = view.hover_target(ui, doc, point)?;
+				Some((hover.byte, hover.rect, hover.markdown.map(str::to_owned)))
+			})?
 		};
 		let (_, wide, doc) = at(&mut app, 7).unwrap();
 		assert_eq!(doc.as_deref(), Some("wide"));
@@ -657,10 +635,8 @@ mod pointer {
 		assert!(word.contains(cell(&mut app, (0, 14))));
 		assert!(!word.contains(cell(&mut app, (0, 9))));
 		assert!(at(&mut app, 15).is_none());
-		app.view
-			.as_mut()
-			.unwrap()
-			.set_inlay_hints(&mut app.ui, &app.doc, Vec::new());
+		app.code
+			.with(&mut app.ui, |ui, view, doc| view.set_inlay_hints(ui, doc, Vec::new()));
 		assert_eq!(at(&mut app, 5).unwrap().0, 5);
 		assert!(at(&mut app, 10).is_none());
 	}
@@ -670,7 +646,7 @@ mod pointer {
 		let at = cell(app, at);
 		let pointer = Pointer::MOUSE;
 		let event = InputEvent::PointerDown { x: at.x, y: at.y, button, clicks, pointer, mods };
-		Ui::handle_input(app, event);
+		app.ui.handle_input(event);
 	}
 
 	/// Moves the pointer over cell `at`.
@@ -678,14 +654,14 @@ mod pointer {
 		let at = cell(app, at);
 		let mods = Modifiers::default();
 		let event = InputEvent::PointerMove { x: at.x, y: at.y, pointer: Pointer::MOUSE, mods };
-		Ui::handle_input(app, event);
+		app.ui.handle_input(event);
 	}
 
 	/// Releases `button` over cell `at`.
 	fn up(app: &mut App, at: (u32, u32), button: PointerButton, mods: Modifiers) {
 		let at = cell(app, at);
 		let event = InputEvent::PointerUp { x: at.x, y: at.y, button, pointer: Pointer::MOUSE, mods };
-		Ui::handle_input(app, event);
+		app.ui.handle_input(event);
 	}
 
 	/// A primary click of `clicks` over cell `at`.
@@ -695,27 +671,27 @@ mod pointer {
 	}
 
 	fn select(app: &mut App, anchor: usize, head: usize) {
-		let App { ui, view: Some(view), doc, .. } = app else {
-			panic!("mounted")
-		};
-		view.set_selections(ui, doc, Selections::single(Selection::new(anchor, head)));
+		app.code.with(&mut app.ui, |ui, view, doc| {
+			view.set_selections(ui, doc, Selections::single(Selection::new(anchor, head)));
+		});
 	}
 
 	/// The primary selection as (anchor, head).
 	fn primary(app: &App) -> (usize, usize) {
-		let s = app.view.as_ref().expect("mounted").sels.primary();
+		let s = app.code.view(&app.ui).expect("mounted").sels.primary();
 		(s.anchor, s.head)
 	}
 
 	fn text(app: &App) -> String {
-		app.doc.text.text(0..app.doc.text.len()).into_owned()
+		let doc = app.doc.borrow();
+		doc.text.text(0..doc.text.len()).into_owned()
 	}
 
 	#[test]
 	fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
 		let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let send = |app: &mut App, event: InputEvent| Ui::handle_input(app, event);
+		let send = |app: &mut App, event: InputEvent| app.ui.handle_input(event);
 		let down = |at: Vec2| InputEvent::PointerDown {
 			x: at.x,
 			y: at.y,
@@ -736,7 +712,7 @@ mod pointer {
 		}
 		send(&mut long, up(Vec2::new(at.x, at.y - 150.0)));
 		frame(&mut long, 32.0);
-		let scrolled = long.view.as_ref().expect("mounted").offset();
+		let scrolled = long.code.view(&long.ui).expect("mounted").offset();
 		assert!(scrolled >= 100.0, "the drag scrolled the file by {scrolled}");
 		assert_eq!(primary(&long), (0, 0), "the drag selected nothing");
 
@@ -752,7 +728,7 @@ mod pointer {
 		short
 			.ui
 			.update(48.0 + stencil_ui::InputTuning::default().long_press_ms);
-		stencil_ui::run_callbacks(&mut short);
+		short.ui.run_callbacks();
 		send(&mut short, up(at));
 		frame(&mut short, 600.0);
 		assert_eq!(primary(&short), (6, 10), "the hold selected the word");
@@ -782,16 +758,17 @@ mod pointer {
 	#[test]
 	fn a_line_pick_on_a_folded_header_takes_the_fold_along() {
 		let mut app = mounted("fn a() {\n    one\n    two\n}\nfn b() {\n    three\n}\n");
-		{
-			let App { ui, view: Some(view), doc, .. } = &mut app else {
-				panic!("mounted")
-			};
+		app.code.with(&mut app.ui, |ui, view, doc| {
 			view.fold_chord(ui, doc, crate::keys::Chord::FoldAll);
-		}
+		});
 		click(&mut app, (0, 2), 3, Modifiers::default());
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.code.view(&app.ui).expect("mounted");
 		assert_eq!(view.text.map.folds(), [(0, 3), (4, 6)], "no fold opened");
-		assert_eq!(primary(&app), (0, app.doc.text.line_to_byte(4)), "through the hidden lines");
+		assert_eq!(
+			primary(&app),
+			(0, app.doc.borrow().text.line_to_byte(4)),
+			"through the hidden lines"
+		);
 	}
 
 	#[test]
@@ -805,14 +782,21 @@ mod pointer {
 		drag(&mut app, (0, 3));
 		assert_eq!(primary(&app), (0, 5), "the selection stays while dragged");
 		drag(&mut app, (0, 16));
-		let drop = app.view.as_ref().expect("mounted").rows.frame.borrow().drop;
+		let drop = app
+			.code
+			.view(&app.ui)
+			.expect("mounted")
+			.rows
+			.frame
+			.borrow()
+			.drop;
 		assert_eq!(drop.map(|c| c.col), Some(16), "the drop caret follows");
 		up(&mut app, (0, 16), PointerButton::Primary, none);
 		assert_eq!(text(&app), " beta gammaalpha\n");
 		assert_eq!(primary(&app), (11, 16), "the moved text selected");
 		assert!(
-			app.view
-				.as_ref()
+			app.code
+				.view(&app.ui)
 				.expect("mounted")
 				.rows
 				.frame
@@ -836,8 +820,8 @@ mod pointer {
 		drag(&mut app, (0, 14));
 		assert_eq!(primary(&app), (2, 14), "a new selection from the press");
 		assert!(
-			app.view
-				.as_ref()
+			app.code
+				.view(&app.ui)
 				.expect("mounted")
 				.rows
 				.frame
@@ -871,7 +855,7 @@ mod pointer {
 		down(&mut app, (0, 1), PointerButton::Auxiliary, 1, none);
 		drag(&mut app, (2, 4));
 		up(&mut app, (2, 4), PointerButton::Auxiliary, none);
-		let sels = &app.view.as_ref().expect("mounted").sels;
+		let sels = &app.code.view(&app.ui).expect("mounted").sels;
 		let boxed: Vec<_> = sels.iter().map(|s| (s.anchor, s.head)).collect();
 		assert_eq!(boxed, [(1, 4), (8, 11), (15, 18)]);
 		assert!(!requests(&mut app).contains(&HostRequest::PastePrimary), "a drag pastes nothing");
@@ -888,19 +872,17 @@ mod pointer {
 
 		fn mounted_with(labels: &[&str]) -> App {
 			let mut app = mounted(TEXT);
-			let App { ui, view: Some(view), doc, .. } = &mut app else {
-				panic!("mounted")
-			};
 			let atoms = labels
 				.iter()
 				.map(|l| Atom { label: (*l).to_owned(), kind: AtomKind::Image })
 				.collect();
-			view.set_atoms(ui, doc, atoms);
+			app.code
+				.with(&mut app.ui, |ui, view, doc| view.set_atoms(ui, doc, atoms));
 			app
 		}
 
 		fn ranges(app: &App) -> Vec<std::ops::Range<usize>> {
-			let view = app.view.as_ref().expect("mounted");
+			let view = app.code.view(&app.ui).expect("mounted");
 			view.atom_ranges().map(|(r, _)| r).collect()
 		}
 
@@ -913,7 +895,7 @@ mod pointer {
 		}
 
 		fn run(app: &mut App, cmd: EditCommand) {
-			super::super::super::command(app, 1, 0, cmd);
+			app.code.command(&mut app.ui, cmd);
 		}
 
 		#[test]
@@ -993,16 +975,19 @@ mod pointer {
 			let mut app = mounted_with(&["📷 #1", "📷 #2"]);
 			caret(&mut app, TEXT.len() - 1);
 			for s in ["📷", " ", "#", "2"] {
-				crate::input::type_text(&mut app, 1, 0, s);
+				crate::input::type_text(&mut app.ui, app.code.root(), s);
 			}
 			let end = TEXT.len() - 1;
 			assert_eq!(ranges(&app), vec![ATOM, end..end + 7]);
-			let view = app.view.as_ref().expect("mounted");
+			let view = app.code.view(&app.ui).expect("mounted");
 			let label = view.atom_ranges().nth(1).map(|(_, a)| a.label.clone());
 			assert_eq!(label.as_deref(), Some("📷 #2"));
 			// An edit splitting the first label (a remote's: the caret can't).
-			let doc = &mut app.doc;
-			doc.apply_remote(&ChangeSet::insert(doc.text.len(), 9, "x"));
+			{
+				let mut doc = app.doc.borrow_mut();
+				let end = doc.text.len();
+				doc.apply_remote(&ChangeSet::insert(end, 9, "x"));
+			}
 			frame(&mut app, 32.0);
 			assert_eq!(ranges(&app), vec![end + 1..end + 8], "only the typed label is left");
 		}
@@ -1011,8 +996,8 @@ mod pointer {
 		fn atom_hover_reports_the_label_and_its_box() {
 			let mut app = mounted_with(&["📷 #1"]);
 			drag(&mut app, (0, 7));
-			let Some(Some(hover)) = app.hovers.last().cloned() else {
-				panic!("no hover: {:?}", app.hovers)
+			let Some(Some(hover)) = app.hovers.borrow().last().cloned() else {
+				panic!("no hover: {:?}", app.hovers.borrow())
 			};
 			assert_eq!(hover.label, "📷 #1");
 			assert_eq!(hover.kind, AtomKind::Image);
@@ -1022,9 +1007,9 @@ mod pointer {
 			let covers = |p: Vec2| r.x <= p.x && p.x < r.x + r.w && r.y <= p.y && p.y < r.y + r.h;
 			assert!(covers(first) && covers(last) && !covers(past), "{r:?}");
 			drag(&mut app, (0, 8));
-			assert_eq!(app.hovers.len(), 1, "moving within it reports nothing");
+			assert_eq!(app.hovers.borrow().len(), 1, "moving within it reports nothing");
 			drag(&mut app, (0, 1));
-			assert_eq!(app.hovers.last(), Some(&None), "leaving it reports none");
+			assert_eq!(app.hovers.borrow().last(), Some(&None), "leaving it reports none");
 		}
 	}
 }
@@ -1042,23 +1027,22 @@ mod folding {
 		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
 		frame(&mut app, 0.0);
 		frame(&mut app, 16.0);
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
-		let lines = doc.text.len_lines() as u64;
-		view.set_caret(ui, doc, doc.text.line_to_byte(2) + 4);
-		view.fold_chord(ui, doc, Chord::Fold);
-		assert_eq!(view.text.map.folds(), [(0, 3)], "the innermost range around the caret");
-		assert_eq!(view.sels.primary().head, doc.text.line_range(0).end, "at the header's end");
-		assert_eq!(view.text.map.rows(), lines - 3);
-		view.fold_chord(ui, doc, Chord::FoldAll);
-		assert_eq!(view.text.map.folds(), [(0, 3), (4, 6)]);
-		assert_eq!(view.text.map.rows(), lines - 5);
-		view.fold_chord(ui, doc, Chord::ToggleFold);
-		assert_eq!(view.text.map.folds(), [(4, 6)], "the caret's fold opened");
-		view.fold_chord(ui, doc, Chord::UnfoldAll);
-		assert!(view.text.map.folds().is_empty());
-		assert_eq!(view.text.map.rows(), lines);
+		app.code.with(&mut app.ui, |ui, view, doc| {
+			let lines = doc.text.len_lines() as u64;
+			view.set_caret(ui, doc, doc.text.line_to_byte(2) + 4);
+			view.fold_chord(ui, doc, Chord::Fold);
+			assert_eq!(view.text.map.folds(), [(0, 3)], "the innermost range around the caret");
+			assert_eq!(view.sels.primary().head, doc.text.line_range(0).end, "at the header's end");
+			assert_eq!(view.text.map.rows(), lines - 3);
+			view.fold_chord(ui, doc, Chord::FoldAll);
+			assert_eq!(view.text.map.folds(), [(0, 3), (4, 6)]);
+			assert_eq!(view.text.map.rows(), lines - 5);
+			view.fold_chord(ui, doc, Chord::ToggleFold);
+			assert_eq!(view.text.map.folds(), [(4, 6)], "the caret's fold opened");
+			view.fold_chord(ui, doc, Chord::UnfoldAll);
+			assert!(view.text.map.folds().is_empty());
+			assert_eq!(view.text.map.rows(), lines);
+		});
 	}
 
 	#[test]
@@ -1066,20 +1050,19 @@ mod folding {
 		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
 		frame(&mut app, 0.0);
 		frame(&mut app, 16.0);
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
-		view.fold_chord(ui, doc, Chord::FoldAll);
-		view.set_caret(ui, doc, 0);
-		view.insert_text(ui, doc, "// x\n");
-		assert_eq!(view.text.map.folds(), [(1, 4), (5, 7)], "both moved down a line");
-		// Go to line 3 (inside the first fold): it opens, the other stays.
-		view.goto(ui, doc, 3, None);
-		assert_eq!(view.text.map.folds(), [(5, 7)]);
-		assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 2);
-		// A caret placed inside the other (find, git changes) opens it.
-		view.set_caret(ui, doc, doc.text.line_to_byte(6) + 2);
-		assert!(view.text.map.folds().is_empty());
+		app.code.with(&mut app.ui, |ui, view, doc| {
+			view.fold_chord(ui, doc, Chord::FoldAll);
+			view.set_caret(ui, doc, 0);
+			view.insert_text(ui, doc, "// x\n");
+			assert_eq!(view.text.map.folds(), [(1, 4), (5, 7)], "both moved down a line");
+			// Go to line 3 (inside the first fold): it opens, the other stays.
+			view.goto(ui, doc, 3, None);
+			assert_eq!(view.text.map.folds(), [(5, 7)]);
+			assert_eq!(doc.text.byte_to_line(view.sels.primary().head), 2);
+			// A caret placed inside the other (find, git changes) opens it.
+			view.set_caret(ui, doc, doc.text.line_to_byte(6) + 2);
+			assert!(view.text.map.folds().is_empty());
+		});
 	}
 
 	#[test]
@@ -1087,28 +1070,26 @@ mod folding {
 		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
 		frame(&mut app, 0.0);
 		frame(&mut app, 16.0);
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
-		view.set_caret(ui, doc, doc.text.line_to_byte(1) + 4);
-		view.fold_chord(ui, doc, Chord::Fold);
-		assert_eq!(view.text.map.folds(), [(0, 3)], "through the closer's line");
+		app.code.with(&mut app.ui, |ui, view, doc| {
+			view.set_caret(ui, doc, doc.text.line_to_byte(1) + 4);
+			view.fold_chord(ui, doc, Chord::Fold);
+			assert_eq!(view.text.map.folds(), [(0, 3)], "through the closer's line");
+		});
 		frame(&mut app, 32.0);
-		let App { view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
-		{
-			let frame = view.rows.frame.borrow();
-			let rows = frame.rows.iter().filter(|r| r.line != usize::MAX);
-			let shown: Vec<_> = rows.map(|r| (r.line, r.chip, r.closer.as_str())).collect();
-			assert_eq!(shown[..2], [(0, Some(8), "}"), (4, None, "")], "`fn a() {{⋯}}`");
-		}
-		// `fn a() {` ends at column 8: the chip, then the closer at 11.
-		let row = view.text.map.row_of(0);
-		assert_eq!(view.chip_at(doc, row, 9.5), Some(0), "on the chip");
-		assert_eq!(view.chip_at(doc, row, 11.5), Some(0), "on the closer");
-		assert_eq!(view.chip_at(doc, row, 12.5), None, "past it");
-		assert_eq!(view.chip_at(doc, view.text.map.row_of(4), 9.5), None, "an unfolded line");
+		app.code.with(&mut app.ui, |_, view, doc| {
+			{
+				let frame = view.rows.frame.borrow();
+				let rows = frame.rows.iter().filter(|r| r.line != usize::MAX);
+				let shown: Vec<_> = rows.map(|r| (r.line, r.chip, r.closer.as_str())).collect();
+				assert_eq!(shown[..2], [(0, Some(8), "}"), (4, None, "")], "`fn a() {{⋯}}`");
+			}
+			// `fn a() {` ends at column 8: the chip, then the closer at 11.
+			let row = view.text.map.row_of(0);
+			assert_eq!(view.chip_at(doc, row, 9.5), Some(0), "on the chip");
+			assert_eq!(view.chip_at(doc, row, 11.5), Some(0), "on the closer");
+			assert_eq!(view.chip_at(doc, row, 12.5), None, "past it");
+			assert_eq!(view.chip_at(doc, view.text.map.row_of(4), 9.5), None, "an unfolded line");
+		});
 	}
 }
 
@@ -1121,7 +1102,7 @@ mod occurrences {
 
 	/// (line, start column, end column) of every tinted occurrence shown.
 	fn tinted(app: &App) -> Vec<(usize, u32, u32)> {
-		let frame = app.view.as_ref().expect("mounted").rows.frame.borrow();
+		let frame = app.code.view(&app.ui).expect("mounted").rows.frame.borrow();
 		let rows = frame.rows.iter().filter(|r| r.line != usize::MAX);
 		rows
 			.flat_map(|r| r.occur.iter().map(|&(a, b)| (r.line, a, b)))
@@ -1136,8 +1117,8 @@ mod occurrences {
 			*now += 16.0;
 			frame(app, *now);
 			if app
-				.view
-				.as_ref()
+				.code
+				.view(&app.ui)
 				.expect("mounted")
 				.search
 				.occur
@@ -1174,26 +1155,24 @@ mod occurrences {
 		frame(&mut app, now);
 		select_ranges(&mut app, &[(4, 8)]);
 		frame(&mut app, 16.0);
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.code.view(&app.ui).expect("mounted");
 		assert_eq!(view.search.occur.tick_starts(64).count(), 0, "nothing counted before the pause");
 		now = 16.0;
 		assert!(counted(&mut app, &mut now), "the count lands");
 		let starts: Vec<_> = app
-			.view
-			.as_ref()
+			.code
+			.view(&app.ui)
 			.expect("mounted")
 			.search
 			.occur
 			.tick_starts(64)
 			.collect();
 		assert_eq!(starts, [4, 17, 39], "every whole-word occurrence, its own included");
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
-		view.insert_text(ui, doc, "x");
+		app.code
+			.with(&mut app.ui, |ui, view, doc| view.insert_text(ui, doc, "x"));
 		now += 16.0;
 		frame(&mut app, now);
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.code.view(&app.ui).expect("mounted");
 		assert!(
 			tinted(&app).is_empty() && view.search.occur.tick_starts(64).next().is_none(),
 			"a caret"
@@ -1205,8 +1184,8 @@ mod occurrences {
 		assert_eq!(tinted(&app), [(2, 0, 3)], "`let` in the edited text");
 		assert!(counted(&mut app, &mut now), "counted again");
 		let starts: Vec<_> = app
-			.view
-			.as_ref()
+			.code
+			.view(&app.ui)
 			.expect("mounted")
 			.search
 			.occur
@@ -1224,13 +1203,11 @@ mod occurrences {
 		frame(&mut app, 16.0);
 		now = 16.0;
 		assert!(counted(&mut app, &mut now));
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted")
-		};
-		view.search(ui, doc, "tags", true, false);
+		app.code
+			.with(&mut app.ui, |ui, view, doc| view.search(ui, doc, "tags", true, false));
 		now += 16.0;
 		frame(&mut app, now);
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.code.view(&app.ui).expect("mounted");
 		assert!(tinted(&app).is_empty(), "find marks the matches instead");
 		assert!(view.search.occur.tick_starts(64).next().is_none(), "and ticks them");
 	}
@@ -1242,7 +1219,8 @@ mod kill_buffer {
 
 	/// The document's text.
 	fn text(app: &App) -> String {
-		app.doc.text.text(0..app.doc.text.len()).into_owned()
+		let doc = app.doc.borrow();
+		doc.text.text(0..doc.text.len()).into_owned()
 	}
 
 	#[test]
@@ -1250,17 +1228,18 @@ mod kill_buffer {
 		let (mut app, _) = app("one\ntwo\nthree\n", Layout::Block, 320.0, 200.0);
 		frame(&mut app, 0.0);
 		for _ in 0..3 {
-			super::super::run_chord(&mut app, 1, 0, Chord::KillLine);
+			app.code.run_chord(&mut app.ui, Chord::KillLine);
 		}
 		assert_eq!(text(&app), "\nthree\n");
-		super::super::run_chord(&mut app, 1, 0, Chord::Yank);
+		app.code.run_chord(&mut app.ui, Chord::Yank);
 		assert_eq!(text(&app), "one\ntwo\nthree\n", "one piece: what all three took");
 		// The caret moved: the next kill replaces the buffer.
-		super::super::command(&mut app, 1, 0, EditCommand::MoveDown { extend: false });
-		super::super::run_chord(&mut app, 1, 0, Chord::KillLine);
+		app.code
+			.command(&mut app.ui, EditCommand::MoveDown { extend: false });
+		app.code.run_chord(&mut app.ui, Chord::KillLine);
 		assert_eq!(text(&app), "one\ntwo\nthr\n");
-		super::super::command(&mut app, 1, 0, EditCommand::Yank);
-		super::super::command(&mut app, 1, 0, EditCommand::Yank);
+		app.code.command(&mut app.ui, EditCommand::Yank);
+		app.code.command(&mut app.ui, EditCommand::Yank);
 		assert_eq!(text(&app), "one\ntwo\nthreeee\n");
 	}
 }
@@ -1270,26 +1249,24 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	let (mut app, _) = app("a\nB\nC\nd\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	let hunk = crate::git::Hunk { kind: crate::git::Kind::Modified, new: 1..3, old: 1..3 };
-	{
-		let App { ui, view, doc, .. } = &mut app;
-		let view = view.as_mut().expect("mounted");
-		view.set_git_diff(ui, doc, Rope::from("a\nb\nc\nd\n"), vec![hunk]);
-	}
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		view.set_git_diff(ui, doc, Rope::from("a\nb\nc\nd\n"), vec![hunk])
+	});
 	frame(&mut app, 16.0);
 	let rows_of = |app: &App| {
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.code.view(&app.ui).expect("mounted");
 		(view.text.map.row_of(1), view.text.map.row_of(2), view.text.map.row_of(3))
 	};
 	let before = rows_of(&app);
-	let opened = {
-		let App { ui, view, doc, .. } = &mut app;
-		view.as_mut().expect("mounted").tap_hunk(ui, doc, 0)
-	};
+	let opened = app
+		.code
+		.with(&mut app.ui, |ui, view, doc| view.tap_hunk(ui, doc, 0))
+		.expect("mounted");
 	assert!(opened, "a tap on a closed hunk opens its bar");
 	frame(&mut app, 32.0);
 	let room = app
-		.view
-		.as_ref()
+		.code
+		.view(&app.ui)
 		.and_then(|v| v.input.hunk_bar.as_ref())
 		.map(|b| b.rows)
 		.expect("the bar is open");
@@ -1299,7 +1276,7 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	assert_eq!(second, before.1 + u64::from(room), "the next line moves down by the room");
 	assert_eq!(third, before.2 + u64::from(room));
 	{
-		let view = app.view.as_ref().expect("mounted");
+		let view = app.code.view(&app.ui).expect("mounted");
 		let frame = view.rows.frame.borrow();
 		let blank: Vec<_> = frame
 			.rows
@@ -1313,10 +1290,10 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 				.all(|r| r.text.is_empty() && r.tint == 0 && r.git == 0)
 		);
 	}
-	let opened = {
-		let App { ui, view, doc, .. } = &mut app;
-		view.as_mut().expect("mounted").tap_hunk(ui, doc, 0)
-	};
+	let opened = app
+		.code
+		.with(&mut app.ui, |ui, view, doc| view.tap_hunk(ui, doc, 0))
+		.expect("mounted");
 	assert!(!opened, "a second tap folds it");
 	frame(&mut app, 48.0);
 	assert_eq!(rows_of(&app), before, "the room is gone with the bar");
@@ -1339,101 +1316,102 @@ fn guide_levels_match_rope_scans_across_row_and_blank_boundaries() {
 		source.push_str(" \t\u{a0}\r\n");
 		source.push_str(edge);
 		let (mut app, _) = app(&source, Layout::Block, 320.0, 200.0);
-		let view = app.view.as_mut().expect("mounted");
-		let text = &app.doc.text;
-		for (tab, unit) in [(1, 0), (4, 3), (8, 4)] {
-			view.text.map.set_tab(tab);
-			view.rows.frame.borrow_mut().unit = unit;
-			// The previous implementation, independent of each displayed row's
-			// text.
-			let level = |line: usize| {
-				let mut col = 0u32;
-				for c in text.chars_at(text.line_range(line).start) {
-					match c {
-						' ' => col += 1,
-						'\t' => col += tab - col % tab,
-						'\n' | '\r' => return None,
-						_ => return Some((col / unit.max(1)) as u16),
+		app.code.with(&mut app.ui, |_, view, doc| {
+			let text = &doc.text;
+			for (tab, unit) in [(1, 0), (4, 3), (8, 4)] {
+				view.text.map.set_tab(tab);
+				view.rows.frame.borrow_mut().unit = unit;
+				// The previous implementation, independent of each displayed row's
+				// text.
+				let level = |line: usize| {
+					let mut col = 0u32;
+					for c in text.chars_at(text.line_range(line).start) {
+						match c {
+							' ' => col += 1,
+							'\t' => col += tab - col % tab,
+							'\n' | '\r' => return None,
+							_ => return Some((col / unit.max(1)) as u16),
+						}
+						if col > 4096 {
+							break;
+						}
 					}
-					if col > 4096 {
-						break;
-					}
-				}
-				None
-			};
-			let expected: Vec<_> = (0..text.len_lines())
-				.map(|line| {
-					level(line).unwrap_or_else(|| {
-						let above = (line.saturating_sub(64)..line)
-							.rev()
-							.find_map(&level)
-							.unwrap_or(0);
-						let below = (line + 1..(line + 64).min(text.len_lines()))
-							.find_map(&level)
-							.unwrap_or(0);
-						above.min(below)
+					None
+				};
+				let expected: Vec<_> = (0..text.len_lines())
+					.map(|line| {
+						level(line).unwrap_or_else(|| {
+							let above = (line.saturating_sub(64)..line)
+								.rev()
+								.find_map(&level)
+								.unwrap_or(0);
+							let below = (line + 1..(line + 64).min(text.len_lines()))
+								.find_map(&level)
+								.unwrap_or(0);
+							above.min(below)
+						})
 					})
-				})
-				.collect();
-			for variant in 0..5 {
-				let mut rows = Vec::new();
-				for line in 0..text.len_lines() {
-					let mut ghost = Row::default();
-					ghost.line = line;
-					ghost.ghost = Some(0);
-					ghost.text = "phantom".into();
-					ghost.guides = u16::MAX;
-					rows.push(ghost);
-					let mut row = Row::default();
-					row.line = line;
-					row.text = text.text(text.line_range(line)).into_owned();
-					let indent = row.text.len() - row.text.trim_start_matches([' ', '\t']).len();
-					match variant {
-						1 | 2 if indent > 0 => {
-							if variant == 1 {
-								let mut first = Row::default();
-								first.line = line;
-								first.text = row.text[..indent].into();
-								rows.push(first);
-							}
-							// Also test a viewport starting at a continuation row.
-							row.text.drain(..indent);
-							row.byte0 = indent;
-							row.sub = 1;
-						},
-						3 => {
-							row.text.drain(..indent);
-							row.byte0 = indent;
-							row.window = true;
-						},
-						4 => {
-							row.text.insert(0, 'x');
-							row.preedit = Some((0, 1));
-						},
-						_ => {},
+					.collect();
+				for variant in 0..5 {
+					let mut rows = Vec::new();
+					for line in 0..text.len_lines() {
+						let mut ghost = Row::default();
+						ghost.line = line;
+						ghost.ghost = Some(0);
+						ghost.text = "phantom".into();
+						ghost.guides = u16::MAX;
+						rows.push(ghost);
+						let mut row = Row::default();
+						row.line = line;
+						row.text = text.text(text.line_range(line)).into_owned();
+						let indent = row.text.len() - row.text.trim_start_matches([' ', '\t']).len();
+						match variant {
+							1 | 2 if indent > 0 => {
+								if variant == 1 {
+									let mut first = Row::default();
+									first.line = line;
+									first.text = row.text[..indent].into();
+									rows.push(first);
+								}
+								// Also test a viewport starting at a continuation row.
+								row.text.drain(..indent);
+								row.byte0 = indent;
+								row.sub = 1;
+							},
+							3 => {
+								row.text.drain(..indent);
+								row.byte0 = indent;
+								row.window = true;
+							},
+							4 => {
+								row.text.insert(0, 'x');
+								row.preedit = Some((0, 1));
+							},
+							_ => {},
+						}
+						rows.push(row);
 					}
-					rows.push(row);
-				}
-				let mut invalid = Row::default();
-				invalid.line = usize::MAX;
-				invalid.guides = u16::MAX;
-				rows.push(invalid);
-				view.rows.frame.borrow_mut().rows = rows;
-				view.guides(&app.doc);
-				for row in &view.rows.frame.borrow().rows {
-					let want = if row.ghost.is_some() || row.line == usize::MAX {
-						u16::MAX
-					} else {
-						expected[row.line]
-					};
-					assert_eq!(
-						row.guides, want,
-						"line {}, sub {}, variant {variant}, tab {tab}, unit {unit}",
-						row.line, row.sub
-					);
+					let mut invalid = Row::default();
+					invalid.line = usize::MAX;
+					invalid.guides = u16::MAX;
+					rows.push(invalid);
+					view.rows.frame.borrow_mut().rows = rows;
+					view.guides(doc);
+					for row in &view.rows.frame.borrow().rows {
+						let want = if row.ghost.is_some() || row.line == usize::MAX {
+							u16::MAX
+						} else {
+							expected[row.line]
+						};
+						assert_eq!(
+							row.guides, want,
+							"line {}, sub {}, variant {variant}, tab {tab}, unit {unit}",
+							row.line, row.sub
+						);
+					}
 				}
 			}
-		}
+		});
 	}
 }
 
@@ -1441,36 +1419,35 @@ fn guide_levels_match_rope_scans_across_row_and_blank_boundaries() {
 fn show_keeps_unchanged_rows_but_rebuilds_after_read_side_catch_up() {
 	let (mut app, _) = app("日本語\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
-	let App { ui, view: Some(view), doc, .. } = &mut app else {
-		panic!("mounted");
-	};
-	// An unchanged show must leave the shared painted frame untouched: layout
-	// needs its exclusive borrow to refill rows and replace the marks.
-	let painted = Rc::clone(&view.rows.frame);
-	{
-		let held = painted.borrow();
-		view.show(ui, doc);
-		assert_eq!(held.rows[0].text, "日本語");
-	}
-	for prefix in ["a", "b"] {
-		doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, prefix));
-		if prefix == "a" {
-			view.facts(doc);
-		} else {
-			view.source_anchor(doc);
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		// An unchanged show must leave the shared painted frame untouched: layout
+		// needs its exclusive borrow to refill rows and replace the marks.
+		let painted = Rc::clone(&view.rows.frame);
+		{
+			let held = painted.borrow();
+			view.show(ui, doc);
+			assert_eq!(held.rows[0].text, "日本語");
 		}
-		assert_eq!(view.rows.seen, Some(doc.version), "the getter already followed the edit");
+		for prefix in ["a", "b"] {
+			doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, prefix));
+			if prefix == "a" {
+				view.facts(doc);
+			} else {
+				view.source_anchor(doc);
+			}
+			assert_eq!(view.rows.seen, Some(doc.version), "the getter already followed the edit");
+			view.show(ui, doc);
+			assert_eq!(painted.borrow().rows[0].text, doc.text.line(0).trim_end());
+			assert!(!view.rows.stale);
+		}
+		// Detected indentation arrives after loading, without a new text version.
+		doc.meta.indent = encoding::Indent::Spaces(2);
 		view.show(ui, doc);
-		assert_eq!(painted.borrow().rows[0].text, doc.text.line(0).trim_end());
-		assert!(!view.rows.stale);
-	}
-	// Detected indentation arrives after loading, without a new text version.
-	doc.meta.indent = encoding::Indent::Spaces(2);
-	view.show(ui, doc);
-	assert_eq!(painted.borrow().unit, 2);
-	view.set_line_numbers(ui, false);
-	view.show(ui, doc);
-	assert_eq!(painted.borrow().gutter, 0);
+		assert_eq!(painted.borrow().unit, 2);
+		view.set_line_numbers(ui, false);
+		view.show(ui, doc);
+		assert_eq!(painted.borrow().gutter, 0);
+	});
 }
 
 #[cfg(native)]
@@ -1488,6 +1465,7 @@ pub fn demo() {
 	let (mut app, _) = app_as("demo.rs", src, Layout::Block, 480.0, 240.0);
 	assert!(
 		app.doc
+			.borrow_mut()
 			.ast_mut()
 			.unwrap()
 			.wait_for(0, Duration::from_secs(5))
@@ -1496,36 +1474,57 @@ pub fn demo() {
 
 	// AST FoldAll folds both the consecutive imports (0..=1) and `fn demo`
 	// (3..=6).
-	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::FoldAll);
+	app.code.run_chord(&mut app.ui, crate::keys::Chord::FoldAll);
 	frame(&mut app, 16.0);
-	let folds = app.view.as_ref().unwrap().text.map.folds().to_vec();
+	let folds = app.code.view(&app.ui).unwrap().text.map.folds().to_vec();
 	assert!(folds.contains(&(0, 1)), "imports fold present: {folds:?}");
 	assert!(folds.contains(&(3, 6)), "function fold present: {folds:?}");
-	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::UnfoldAll);
+	app.code
+		.run_chord(&mut app.ui, crate::keys::Chord::UnfoldAll);
 
 	// Smart AST expand & shrink selection starting inside `"hello world"`.
 	let pos = src.find("hello").unwrap() + 1;
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
-		view.set_caret(ui, doc, pos);
-	}
-	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Expand);
-	let r1 = app.view.as_ref().unwrap().selections().primary().range();
+	app.code
+		.with(&mut app.ui, |ui, view, doc| view.set_caret(ui, doc, pos));
+	app.code.run_chord(&mut app.ui, crate::keys::Chord::Expand);
+	let r1 = app
+		.code
+		.view(&app.ui)
+		.unwrap()
+		.selections()
+		.primary()
+		.range();
 	assert_eq!(&src[r1.clone()], "hello");
 
-	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Expand);
-	let r2 = app.view.as_ref().unwrap().selections().primary().range();
+	app.code.run_chord(&mut app.ui, crate::keys::Chord::Expand);
+	let r2 = app
+		.code
+		.view(&app.ui)
+		.unwrap()
+		.selections()
+		.primary()
+		.range();
 	assert_eq!(&src[r2.clone()], "hello world");
 
-	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Expand);
-	let r3 = app.view.as_ref().unwrap().selections().primary().range();
+	app.code.run_chord(&mut app.ui, crate::keys::Chord::Expand);
+	let r3 = app
+		.code
+		.view(&app.ui)
+		.unwrap()
+		.selections()
+		.primary()
+		.range();
 	assert_eq!(&src[r3.clone()], "\"hello world\"");
 
 	// Shrink retraces back to the inner string contents.
-	crate::run_chord(&mut app, 1, 0, crate::keys::Chord::Shrink);
-	let back = app.view.as_ref().unwrap().selections().primary().range();
+	app.code.run_chord(&mut app.ui, crate::keys::Chord::Shrink);
+	let back = app
+		.code
+		.view(&app.ui)
+		.unwrap()
+		.selections()
+		.primary()
+		.range();
 	assert_eq!(back, r2);
 }
 
@@ -1541,6 +1540,7 @@ fn sticky_scroll_pins_enclosing_scopes_and_click_jumps_to_header() {
 	let (mut app, _) = app_as("engine.rs", &src, Layout::Block, 600.0, 260.0);
 	assert!(
 		app.doc
+			.borrow_mut()
 			.ast_mut()
 			.unwrap()
 			.wait_for(0, Duration::from_secs(5))
@@ -1548,19 +1548,25 @@ fn sticky_scroll_pins_enclosing_scopes_and_click_jumps_to_header() {
 	frame(&mut app, 0.0);
 
 	// At top of file, no sticky rows are pinned.
-	assert_eq!(app.view.as_ref().unwrap().rows.frame.borrow().sticky_len, 0);
+	assert_eq!(
+		app.code
+			.view(&app.ui)
+			.unwrap()
+			.rows
+			.frame
+			.borrow()
+			.sticky_len,
+		0
+	);
 
 	// Scroll down inside `fn run` (past line 10).
-	let row_h = app.view.as_ref().unwrap().font.metrics.unwrap().h;
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	let row_h = app.code.view(&app.ui).unwrap().font.metrics.unwrap().h;
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.scroll_by(ui, doc, 0.0, f64::from(row_h) * 12.0);
-	}
+	});
 	frame(&mut app, 16.0);
 	{
-		let frame = app.view.as_ref().unwrap().rows.frame.borrow();
+		let frame = app.code.view(&app.ui).unwrap().rows.frame.borrow();
 		assert_eq!(frame.sticky_len, 3, "mod + impl + fn pinned");
 		assert_eq!(frame.sticky[0].line, 0);
 		assert_eq!(frame.sticky[1].line, 1);
@@ -1569,8 +1575,11 @@ fn sticky_scroll_pins_enclosing_scopes_and_click_jumps_to_header() {
 
 	// Clicking the second sticky row (`impl Worker` at line 1) jumps caret to
 	// line 1.
-	let text_rect = app.ui.rect(app.view.as_ref().unwrap().nodes.text);
-	Ui::handle_input(&mut app, InputEvent::PointerDown {
+	let text_rect = app
+		.ui
+		.rect(app.code.view(&app.ui).unwrap().nodes.text)
+		.raw();
+	app.ui.handle_input(InputEvent::PointerDown {
 		pointer: Pointer::MOUSE,
 		x:       text_rect.x + 80.0,
 		y:       text_rect.y + row_h * 1.5,
@@ -1580,19 +1589,25 @@ fn sticky_scroll_pins_enclosing_scopes_and_click_jumps_to_header() {
 	});
 	let caret_line = app
 		.doc
+		.borrow()
 		.text
-		.byte_to_line(app.view.as_ref().unwrap().selections().primary().head);
+		.byte_to_line(app.code.view(&app.ui).unwrap().selections().primary().head);
 	assert_eq!(caret_line, 1, "clicked sticky header jumps to impl Worker");
 
 	// Disabling sticky scroll clears pinned rows.
-	{
-		let App { ui, view: Some(view), .. } = &mut app else {
-			panic!("mounted");
-		};
-		view.set_sticky_scroll(ui, false);
-	}
+	app.code
+		.with_view(&mut app.ui, |ui, view| view.set_sticky_scroll(ui, false));
 	frame(&mut app, 32.0);
-	assert_eq!(app.view.as_ref().unwrap().rows.frame.borrow().sticky_len, 0);
+	assert_eq!(
+		app.code
+			.view(&app.ui)
+			.unwrap()
+			.rows
+			.frame
+			.borrow()
+			.sticky_len,
+		0
+	);
 }
 
 #[cfg(native)]
@@ -1607,6 +1622,7 @@ fn adds_two() {
 	let (mut app, _) = app_as("math.rs", src, Layout::Block, 480.0, 200.0);
 	assert!(
 		app.doc
+			.borrow_mut()
 			.ast_mut()
 			.unwrap()
 			.wait_for(0, Duration::from_secs(5))
@@ -1614,11 +1630,12 @@ fn adds_two() {
 	frame(&mut app, 0.0);
 
 	let (text_rect, m) = {
-		let v = app.view.as_ref().unwrap();
-		(app.ui.rect(v.nodes.text), v.font.metrics.unwrap())
+		let v = app.code.view(&app.ui).unwrap();
+		let (node, m) = (v.nodes.text, v.font.metrics.unwrap());
+		(app.ui.rect(node).raw(), m)
 	};
 	assert!(
-		app.view.as_ref().unwrap().rows.frame.borrow().rows[1].runnable,
+		app.code.view(&app.ui).unwrap().rows.frame.borrow().rows[1].runnable,
 		"fn adds_two row has gutter runnable marker"
 	);
 
@@ -1626,7 +1643,7 @@ fn adds_two() {
 	// adds_two`).
 	let click_x = text_rect.x + crate::paint::run_lane_x(m.w) + crate::paint::run_lane_w(m.w) * 0.5;
 	let click_y = text_rect.y + m.h * 1.5;
-	Ui::handle_input(&mut app, InputEvent::PointerDown {
+	app.ui.handle_input(InputEvent::PointerDown {
 		pointer: Pointer::MOUSE,
 		x:       click_x,
 		y:       click_y,
@@ -1634,10 +1651,11 @@ fn adds_two() {
 		mods:    stencil_ui::Modifiers::default(),
 		clicks:  1,
 	});
-	assert_eq!(app.runs.len(), 1);
-	assert_eq!(app.runs[0].kind, crate::RunnableKind::Test);
-	assert_eq!(app.runs[0].symbol, "adds_two");
-	assert_eq!(app.runs[0].command, "cargo test adds_two -- --exact --nocapture");
+	let runs = app.runs.borrow();
+	assert_eq!(runs.len(), 1);
+	assert_eq!(runs[0].kind, crate::RunnableKind::Test);
+	assert_eq!(runs[0].symbol, "adds_two");
+	assert_eq!(runs[0].command, "cargo test adds_two -- --exact --nocapture");
 }
 
 fn inlay(byte: usize, label: &str) -> crate::InlayHint {
@@ -1655,27 +1673,26 @@ fn inlay(byte: usize, label: &str) -> crate::InlayHint {
 fn inlay_gaps_exclude_source_marks_and_keep_tabs_on_source_stops() {
 	let (mut app, _) = app("a\t=>z", Layout::Block, 480.0, 200.0);
 	frame(&mut app, 0.0);
-	let App { ui, view: Some(view), doc, .. } = &mut app else {
-		panic!("mounted");
-	};
-	view.set_tab_width(ui, doc, 4);
-	view.set_selections(ui, doc, Selections::single(Selection::new(0, 5)));
-	view.set_diagnostics(ui, doc, vec![crate::Diagnostic::error(0..5, "invalid expression")]);
-	let mut wide = inlay(1, "名");
-	wide.padding_right = true;
-	view.set_inlay_hints(ui, doc, vec![inlay(3, ":"), wide, inlay(1, "a:")]);
-	{
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		view.set_tab_width(ui, doc, 4);
+		view.set_selections(ui, doc, Selections::single(Selection::new(0, 5)));
+		view.set_diagnostics(ui, doc, vec![crate::Diagnostic::error(0..5, "invalid expression")]);
+		let mut wide = inlay(1, "名");
+		wide.padding_right = true;
+		view.set_inlay_hints(ui, doc, vec![inlay(3, ":"), wide, inlay(1, "a:")]);
+		{
+			let painted = view.rows.frame.borrow();
+			let row = &painted.rows[0];
+			// Five label cells before the three-cell tab, one between '=' and '>'.
+			assert_eq!(&row.sel[..], &[(0, 1, false), (6, 10, false), (11, 13, false)]);
+			assert_eq!(&row.diags[..], &[(0, 1, 0), (6, 10, 0), (11, 13, 0)]);
+			assert_eq!(painted.carets[0].col, 13);
+		}
+		view.set_inlay_hints(ui, doc, Vec::new());
 		let painted = view.rows.frame.borrow();
-		let row = &painted.rows[0];
-		// Five label cells before the three-cell tab, one between '=' and '>'.
-		assert_eq!(&row.sel[..], &[(0, 1, false), (6, 10, false), (11, 13, false)]);
-		assert_eq!(&row.diags[..], &[(0, 1, 0), (6, 10, 0), (11, 13, 0)]);
-		assert_eq!(painted.carets[0].col, 13);
-	}
-	view.set_inlay_hints(ui, doc, Vec::new());
-	let painted = view.rows.frame.borrow();
-	assert_eq!(&painted.rows[0].diags[..], &[(0, 7, 0)]);
-	assert_eq!(painted.carets[0].col, 7);
+		assert_eq!(&painted.rows[0].diags[..], &[(0, 7, 0)]);
+		assert_eq!(painted.carets[0].col, 7);
+	});
 }
 
 #[test]
@@ -1687,19 +1704,21 @@ fn inlay_reveal_reaches_the_last_glyph_even_on_wrapped_and_windowed_rows() {
 	] {
 		let (mut app, _) = app(&"a".repeat(len), Layout::Block, 260.0, 160.0);
 		frame(&mut app, 0.0);
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
-		view.set_wrap(ui, doc, wrap);
-		view.set_inlay_hints(ui, doc, vec![inlay(1, &"b".repeat(300))]);
-		view.set_caret(ui, doc, len);
-		let text = ui.rect(view.nodes.text);
-		let last = view.byte_rect(ui, doc, len - 1).expect("last source glyph");
-		assert!(last.x >= text.x && last.right() <= text.right(), "{len} {wrap:?}: {last:?}");
-		let painted = view.rows.frame.borrow();
-		assert_eq!(painted.carets[0].col, len as u32 + 300);
-		drop(painted);
-		assert_eq!(view.offset_at(ui, doc, last.x + last.w * 0.25, last.center().y), Some(len - 1));
+		app.code.with(&mut app.ui, |ui, view, doc| {
+			view.set_wrap(ui, doc, wrap);
+			view.set_inlay_hints(ui, doc, vec![inlay(1, &"b".repeat(300))]);
+			view.set_caret(ui, doc, len);
+			let text = ui.rect(view.nodes.text).raw();
+			let last = view.byte_rect(ui, doc, len - 1).expect("last source glyph");
+			assert!(last.x >= text.x && last.right() <= text.right(), "{len} {wrap:?}: {last:?}");
+			let painted = view.rows.frame.borrow();
+			assert_eq!(painted.carets[0].col, len as u32 + 300);
+			drop(painted);
+			assert_eq!(
+				view.offset_at(ui, doc, last.x + last.w * 0.25, last.center().y),
+				Some(len - 1)
+			);
+		});
 	}
 }
 
@@ -1707,17 +1726,14 @@ fn inlay_reveal_reaches_the_last_glyph_even_on_wrapped_and_windowed_rows() {
 fn ghost_text_single_line_pushes_trailing_chars_without_mutating_doc() {
 	let (mut app, _) = app("fn foo() {}\n", Layout::Block, 480.0, 200.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.set_caret(ui, doc, 7); // between '(' and ')'
 		view.set_ghost_text(ui, doc, Some("x: i32, y: i32"));
-	}
+	});
 	frame(&mut app, 16.0);
 	// Document bytes must stay completely untouched while ghost text is shown.
-	assert_eq!(app.doc.text.to_string(), "fn foo() {}\n");
-	let view = app.view.as_ref().expect("mounted");
+	assert_eq!(app.doc.borrow().text.to_string(), "fn foo() {}\n");
+	let view = app.code.view(&app.ui).expect("mounted");
 	assert_eq!(view.ghost_text(), Some("x: i32, y: i32"));
 	let painted = view.rows.frame.borrow();
 	assert_eq!(painted.rows[0].text, "fn foo(x: i32, y: i32) {}");
@@ -1733,15 +1749,12 @@ fn ghost_text_single_line_pushes_trailing_chars_without_mutating_doc() {
 fn ghost_text_multiline_creates_phantom_rows_including_eof_without_shifting_doc_lines() {
 	let (mut state, _) = app("fn main() {\n}\n", Layout::Block, 480.0, 240.0);
 	frame(&mut state, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut state else {
-			panic!("mounted");
-		};
+	state.code.with(&mut state.ui, |ui, view, doc| {
 		view.set_caret(ui, doc, 11); // end of line 0 ("fn main() {")
 		view.set_ghost_text(ui, doc, Some("\n    let x = 1;\n    println!(\"{x}\");"));
-	}
+	});
 	frame(&mut state, 16.0);
-	let view = state.view.as_ref().expect("mounted");
+	let view = state.code.view(&state.ui).expect("mounted");
 	// 3 document lines + 2 continuation phantom rows = 5 visual rows.
 	assert_eq!(view.text.map.rows(), 5);
 	assert_eq!(view.text.map.slot(0), crate::Slot::Text(0, 0));
@@ -1764,15 +1777,12 @@ fn ghost_text_multiline_creates_phantom_rows_including_eof_without_shifting_doc_
 	// file (EOF phantoms).
 	let (mut eof_app, _) = app("let a = 1", Layout::Block, 480.0, 240.0);
 	frame(&mut eof_app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut eof_app else {
-			panic!("mounted");
-		};
+	eof_app.code.with(&mut eof_app.ui, |ui, view, doc| {
 		view.set_caret(ui, doc, 9);
 		view.set_ghost_text(ui, doc, Some(";\nlet b = 2;\nlet c = 3;"));
-	}
+	});
 	frame(&mut eof_app, 16.0);
-	let view = eof_app.view.as_ref().expect("mounted");
+	let view = eof_app.code.view(&eof_app.ui).expect("mounted");
 	assert_eq!(view.text.map.rows(), 3);
 	assert_eq!(view.text.map.slot(0), crate::Slot::Text(0, 0));
 	assert_eq!(view.text.map.slot(1), crate::Slot::Phantom(1, 0));
@@ -1787,83 +1797,72 @@ fn ghost_text_multiline_creates_phantom_rows_including_eof_without_shifting_doc_
 fn ghost_text_prefix_typing_shrinks_seamlessly_and_mismatch_clears() {
 	let (mut app, _) = app("let ", Layout::Block, 480.0, 200.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.focus(ui);
 		view.set_caret(ui, doc, 4);
 		view.set_ghost_text(ui, doc, Some("count = 42;"));
-	}
+	});
 	frame(&mut app, 16.0);
 	// Type 'c' — matches prefix, so ghost shrinks without flickering/clearing.
-	Ui::handle_input(&mut app, InputEvent::Text("c".into()));
-	assert_eq!(app.doc.text.to_string(), "let c");
-	assert_eq!(app.view.as_ref().unwrap().ghost_text(), Some("ount = 42;"));
+	app.ui.handle_input(InputEvent::Text("c".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "let c");
+	assert_eq!(app.code.view(&app.ui).unwrap().ghost_text(), Some("ount = 42;"));
 	// Type 'ou' — shrinks further.
-	Ui::handle_input(&mut app, InputEvent::Text("ou".into()));
-	assert_eq!(app.doc.text.to_string(), "let cou");
-	assert_eq!(app.view.as_ref().unwrap().ghost_text(), Some("nt = 42;"));
+	app.ui.handle_input(InputEvent::Text("ou".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "let cou");
+	assert_eq!(app.code.view(&app.ui).unwrap().ghost_text(), Some("nt = 42;"));
 	// Type non-matching 'x' — clears ghost text.
-	Ui::handle_input(&mut app, InputEvent::Text("x".into()));
-	assert_eq!(app.doc.text.to_string(), "let coux");
-	assert_eq!(app.view.as_ref().unwrap().ghost_text(), None);
+	app.ui.handle_input(InputEvent::Text("x".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "let coux");
+	assert_eq!(app.code.view(&app.ui).unwrap().ghost_text(), None);
 }
 
 #[test]
 fn ghost_text_accept_all_accept_word_cycle_dismiss_and_undo() {
 	let (mut app, _) = app("let x = ", Layout::Block, 480.0, 200.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.focus(ui);
 		view.set_caret(ui, doc, 8);
 		view.set_ghost_candidates(ui, doc, vec![
 			"alpha beta\n    gamma".into(),
 			"delta epsilon".into(),
 		]);
-	}
+	});
 	frame(&mut app, 16.0);
 	// Cycle forward & backward through candidates.
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		assert_eq!(view.ghost_text(), Some("alpha beta\n    gamma"));
 		assert!(view.cycle_ghost_text(ui, doc, true));
 		assert_eq!(view.ghost_text(), Some("delta epsilon"));
 		assert!(view.cycle_ghost_text(ui, doc, false));
 		assert_eq!(view.ghost_text(), Some("alpha beta\n    gamma"));
-	}
+	});
 	// Accept next word via MoveWordRight command (⌥→).
-	crate::command(&mut app, 1, 0, EditCommand::MoveWordRight { extend: false });
-	assert_eq!(app.doc.text.to_string(), "let x = alpha");
-	assert_eq!(app.view.as_ref().unwrap().ghost_text(), Some(" beta\n    gamma"));
+	app.code
+		.command(&mut app.ui, EditCommand::MoveWordRight { extend: false });
+	assert_eq!(app.doc.borrow().text.to_string(), "let x = alpha");
+	assert_eq!(app.code.view(&app.ui).unwrap().ghost_text(), Some(" beta\n    gamma"));
 	// Accept full remaining completion via InsertTab command (Tab).
-	crate::command(&mut app, 1, 0, EditCommand::InsertTab);
-	assert_eq!(app.doc.text.to_string(), "let x = alpha beta\n    gamma");
-	assert_eq!(app.view.as_ref().unwrap().ghost_text(), None);
+	app.code.command(&mut app.ui, EditCommand::InsertTab);
+	assert_eq!(app.doc.borrow().text.to_string(), "let x = alpha beta\n    gamma");
+	assert_eq!(app.code.view(&app.ui).unwrap().ghost_text(), None);
 	// Undo reverts the Tab accept cleanly in one step.
-	assert!(app.doc.undo().is_some());
-	assert_eq!(app.doc.text.to_string(), "let x = alpha");
+	assert!(app.doc.borrow_mut().undo().is_some());
+	assert_eq!(app.doc.borrow().text.to_string(), "let x = alpha");
 
 	// Esc dismisses ghost text without mutating text; Tab without ghost text
 	// indents normally.
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.set_caret(ui, doc, doc.text.len());
 		view.set_ghost_text(ui, doc, Some("_unused"));
-	}
-	crate::command(&mut app, 1, 0, EditCommand::Cancel);
-	assert_eq!(app.view.as_ref().unwrap().ghost_text(), None);
-	assert_eq!(app.doc.text.to_string(), "let x = alpha");
+	});
+	app.code.command(&mut app.ui, EditCommand::Cancel);
+	assert_eq!(app.code.view(&app.ui).unwrap().ghost_text(), None);
+	assert_eq!(app.doc.borrow().text.to_string(), "let x = alpha");
 	// Normal Tab inserts indentation when no ghost text is active.
-	crate::command(&mut app, 1, 0, EditCommand::InsertTab);
-	assert_ne!(app.doc.text.to_string(), "let x = alpha");
+	app.code.command(&mut app.ui, EditCommand::InsertTab);
+	assert_ne!(app.doc.borrow().text.to_string(), "let x = alpha");
 }
 
 #[test]
@@ -1871,10 +1870,7 @@ fn inline_ai_streaming_diff_hunks_selective_accept_reject_and_single_undo() {
 	let original = "fn a() {\n    let x = 1;\n    let y = 2;\n    let z = 3;\n}\n";
 	let (mut app, _) = app(original, Layout::Block, 640.0, 320.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.set_selections(ui, doc, Selections::single(Selection::new(0, doc.text.len())));
 		view.open_inline_ai(ui, doc, "Carly (@smol)");
 		let req = view
@@ -1889,13 +1885,13 @@ fn inline_ai_streaming_diff_hunks_selective_accept_reject_and_single_undo() {
 		assert!(!view.inline_ai().unwrap().hunks.is_empty());
 		view.push_inline_ai_chunk(ui, doc, "    let y = 2;\n    let z = 30;\n}\n```");
 		view.finish_inline_ai(ui, doc);
-	}
+	});
 	frame(&mut app, 16.0);
 	// Document must stay untouched during review while red/green inline diff
 	// hunks display.
-	assert_eq!(app.doc.text.to_string(), original);
+	assert_eq!(app.doc.borrow().text.to_string(), original);
 	{
-		let view = app.view.as_ref().unwrap();
+		let view = app.code.view(&app.ui).unwrap();
 		let session = view.inline_ai().unwrap();
 		assert_eq!(session.status, crate::InlineAiStatus::Review);
 		assert_eq!(session.hunks.len(), 2);
@@ -1918,24 +1914,21 @@ fn inline_ai_streaming_diff_hunks_selective_accept_reject_and_single_undo() {
 		);
 	}
 	// Accept hunk 0 (x = 10) and reject hunk 1 (keep z = 3).
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		assert!(view.accept_inline_ai_hunk(ui, doc, 0).is_none(), "hunk 1 still pending");
 		let tx = view
 			.reject_inline_ai_hunk(ui, doc, 1)
 			.expect("final hunk resolution commits accepted hunks as one Transaction");
 		assert_eq!(tx.kind, stencil_textbuf::EditKind::Replace);
 		assert!(!view.has_inline_ai());
-	}
+	});
 	assert_eq!(
-		app.doc.text.to_string(),
+		app.doc.borrow().text.to_string(),
 		"fn a() {\n    let x = 10;\n    let y = 2;\n    let z = 3;\n}\n"
 	);
 	// One single undo step restores the entire original text.
-	assert!(app.doc.undo().is_some());
-	assert_eq!(app.doc.text.to_string(), original);
+	assert!(app.doc.borrow_mut().undo().is_some());
+	assert_eq!(app.doc.borrow().text.to_string(), original);
 }
 
 #[test]
@@ -1943,10 +1936,7 @@ fn inline_ai_accept_all_followup_refinement_and_reject_all() {
 	let original = "let v = 1;\n";
 	let (mut app, _) = app(original, Layout::Block, 640.0, 240.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.open_inline_ai(ui, doc, "OpenAI");
 		let _ = view.submit_inline_ai(ui, doc, "bump to 2");
 		view.push_inline_ai_chunk(ui, doc, "let v = 2;\n");
@@ -1962,21 +1952,18 @@ fn inline_ai_accept_all_followup_refinement_and_reject_all() {
 			.accept_all_inline_ai(ui, doc)
 			.expect("accept all commits");
 		assert_eq!(tx.kind, stencil_textbuf::EditKind::Replace);
-	}
-	assert_eq!(app.doc.text.to_string(), "const V: i32 = 3;\n");
+	});
+	assert_eq!(app.doc.borrow().text.to_string(), "const V: i32 = 3;\n");
 	// Reject all leaves document untouched.
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.open_inline_ai(ui, doc, "OpenAI");
 		let _ = view.submit_inline_ai(ui, doc, "delete");
 		view.push_inline_ai_chunk(ui, doc, "");
 		view.finish_inline_ai(ui, doc);
 		view.reject_all_inline_ai(ui, doc);
 		assert!(!view.has_inline_ai());
-	}
-	assert_eq!(app.doc.text.to_string(), "const V: i32 = 3;\n");
+	});
+	assert_eq!(app.doc.borrow().text.to_string(), "const V: i32 = 3;\n");
 }
 
 #[test]
@@ -1984,10 +1971,7 @@ fn inline_ai_streaming_leaves_the_lines_it_has_not_reached_pending() {
 	let original = "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n";
 	let (mut app, _) = app(original, Layout::Block, 640.0, 320.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.set_selections(ui, doc, Selections::single(Selection::new(0, doc.text.len())));
 		view.open_inline_ai(ui, doc, "Carly (@smol)");
 		view.submit_inline_ai(ui, doc, "rename x").expect("submits");
@@ -1998,10 +1982,10 @@ fn inline_ai_streaming_leaves_the_lines_it_has_not_reached_pending() {
 		assert_eq!(session.reached, 3);
 		assert_eq!(session.hunks.len(), 1);
 		assert_eq!(session.hunks[0].old_lines, 1..2);
-	}
+	});
 	frame(&mut app, 16.0);
 	{
-		let view = app.view.as_ref().unwrap();
+		let view = app.code.view(&app.ui).unwrap();
 		let painted = view.rows.frame.borrow();
 		let line = |l: usize| {
 			painted
@@ -2022,16 +2006,13 @@ fn inline_ai_streaming_leaves_the_lines_it_has_not_reached_pending() {
 			"the prompt block takes rows of room above the range"
 		);
 	}
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.push_inline_ai_chunk(ui, doc, "() {\n    y();\n}\n");
 		view.finish_inline_ai(ui, doc);
 		let session = view.inline_ai().unwrap();
 		assert_eq!(session.reached, 6);
 		assert_eq!(session.hunks.len(), 1, "only `x` changed");
-	}
+	});
 }
 
 #[test]
@@ -2039,19 +2020,18 @@ fn inline_ai_stop_keeps_the_answer_so_far_and_the_lines_it_had_not_reached() {
 	let original = "a\nb\nc\nd\n";
 	let (mut app, _) = app(original, Layout::Block, 640.0, 240.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.set_selections(ui, doc, Selections::single(Selection::new(0, doc.text.len())));
 		view.open_inline_ai(ui, doc, "OpenAI");
-		view.submit_inline_ai(ui, doc, "capitalize b").expect("submits");
+		view
+			.submit_inline_ai(ui, doc, "capitalize b")
+			.expect("submits");
 		view.push_inline_ai_chunk(ui, doc, "a\nB\nc\n");
 		view.stop_inline_ai(ui, doc);
 		assert_eq!(view.inline_ai().unwrap().status, crate::InlineAiStatus::Review);
 		view.accept_all_inline_ai(ui, doc).expect("accepts");
-	}
-	assert_eq!(app.doc.text.to_string(), "a\nB\nc\nd\n");
+	});
+	assert_eq!(app.doc.borrow().text.to_string(), "a\nB\nc\nd\n");
 }
 
 #[test]
@@ -2061,10 +2041,7 @@ fn vim_mode_updates_caret_shape_facts_and_edits() {
 
 	let (mut app, _) = app("alpha beta\ngamma delta\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		view.focus(ui);
 		view.set_vim_mode(ui, true);
 		assert_eq!(view.effective_cursor_shape(), Some(CaretShape::Block));
@@ -2072,74 +2049,78 @@ fn vim_mode_updates_caret_shape_facts_and_edits() {
 		let f = view.facts(doc);
 		assert_eq!(f.vim.as_ref().map(|v| v.mode), Some(crate::VimMode::Normal));
 		assert!(view.summary().starts_with("NORMAL"));
-	}
+	});
 
 	// Send `dw` in Normal mode through Vim keydown handler.
 	let press = |c: char| KeyPress::new(Key::Char(c), Modifiers::default());
-	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &press('d')));
+	assert!(crate::vim::handle_keydown(&mut app.ui, app.code.root(), &press('d')));
 	{
-		let view = app.view.as_ref().expect("view");
+		let view = app.code.view(&app.ui).expect("view");
 		assert_eq!(view.effective_cursor_shape(), Some(CaretShape::Underline));
 		assert_eq!(view.vim_status().unwrap().pending, "d");
 	}
-	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &press('w')));
-	assert_eq!(app.doc.text.text(0..app.doc.text.len()), "beta\ngamma delta\n");
+	assert!(crate::vim::handle_keydown(&mut app.ui, app.code.root(), &press('w')));
+	{
+		let doc = app.doc.borrow();
+		assert_eq!(doc.text.text(0..doc.text.len()), "beta\ngamma delta\n");
+	}
 
 	// Enter Insert mode (`i`) -> Bar caret; Escape -> Block caret.
-	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &press('i')));
-	assert_eq!(app.view.as_ref().unwrap().effective_cursor_shape(), Some(CaretShape::Bar));
+	assert!(crate::vim::handle_keydown(&mut app.ui, app.code.root(), &press('i')));
+	assert_eq!(app.code.view(&app.ui).unwrap().effective_cursor_shape(), Some(CaretShape::Bar));
 	let esc = KeyPress::new(Key::Escape, Modifiers::default());
-	assert!(crate::vim::handle_keydown(&mut app, 1, 0, &esc));
-	assert_eq!(app.view.as_ref().unwrap().effective_cursor_shape(), Some(CaretShape::Block));
+	assert!(crate::vim::handle_keydown(&mut app.ui, app.code.root(), &esc));
+	assert_eq!(app.code.view(&app.ui).unwrap().effective_cursor_shape(), Some(CaretShape::Block));
 }
 
 #[test]
 fn completion_rejects_unsupported_transform_without_inserting_its_import() {
 	let (mut app, _) = app("pr", Layout::Block, 320.0, 200.0);
-	let App { ui, view: Some(view), doc, .. } = &mut app else {
-		panic!("mounted")
-	};
-	let tx = view.replace_completion(
-		ui,
-		doc,
-		0..2,
-		"${1/name/NAME/}",
-		Some(&crate::SnippetEnv::default()),
-		vec![(0..0, "use print;\n".into())],
-	);
-	assert!(tx.is_none());
-	assert_eq!(doc.text.text(0..doc.text.len()), "pr");
-	assert!(doc.undo().is_none());
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		let tx = view.replace_completion(
+			ui,
+			doc,
+			0..2,
+			"${1/name/NAME/}",
+			Some(&crate::SnippetEnv::default()),
+			vec![(0..0, "use print;\n".into())],
+		);
+		assert!(tx.is_none());
+		assert_eq!(doc.text.text(0..doc.text.len()), "pr");
+		assert!(doc.undo().is_none());
+	});
 }
 
 #[test]
 fn completion_applies_import_and_snippet_as_one_undo_step() {
 	let (mut app, _) = app("fn é() {\n  pr\n}\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
-	let App { ui, view: Some(view), doc, .. } = &mut app else {
-		panic!("mounted")
-	};
-	let start = "fn é() {\n  ".len();
-	let import = "use example::print;\n";
-	view.set_selections(ui, doc, Selections::caret(start + 2));
-	view
-		.replace_completion(
-			ui,
-			doc,
-			start..start + 2,
-			"print(${1:é})$0",
-			Some(&crate::SnippetEnv::default()),
-			vec![(0..0, import.into())],
-		)
-		.expect("completion");
-	assert_eq!(doc.text.text(0..doc.text.len()), "use example::print;\nfn é() {\n  print(é)\n}\n");
-	let stop = import.len() + start + "print(".len();
-	assert_eq!(view.selections().primary().range(), stop..stop + "é".len());
-	assert!(view.snippet_step(ui, doc, false));
-	assert_eq!(view.primary_head(), stop + "é)".len());
-	let undo = doc.undo().expect("undo");
-	assert_eq!(doc.text.text(0..doc.text.len()), "fn é() {\n  pr\n}\n");
-	assert_eq!(undo.after.primary().head, start + 2);
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		let start = "fn é() {\n  ".len();
+		let import = "use example::print;\n";
+		view.set_selections(ui, doc, Selections::caret(start + 2));
+		view
+			.replace_completion(
+				ui,
+				doc,
+				start..start + 2,
+				"print(${1:é})$0",
+				Some(&crate::SnippetEnv::default()),
+				vec![(0..0, import.into())],
+			)
+			.expect("completion");
+		assert_eq!(
+			doc.text.text(0..doc.text.len()),
+			"use example::print;\nfn é() {\n  print(é)\n}\n"
+		);
+		let stop = import.len() + start + "print(".len();
+		assert_eq!(view.selections().primary().range(), stop..stop + "é".len());
+		assert!(view.snippet_step(ui, doc, false));
+		assert_eq!(view.primary_head(), stop + "é)".len());
+		let undo = doc.undo().expect("undo");
+		assert_eq!(doc.text.text(0..doc.text.len()), "fn é() {\n  pr\n}\n");
+		assert_eq!(undo.after.primary().head, start + 2);
+	});
 }
 
 #[test]
@@ -2147,10 +2128,7 @@ fn snippet_session_mirrors_edits_and_steps_tabstops() {
 	let (mut app, _) = app("", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	let env = crate::SnippetEnv::default();
-	{
-		let App { ui, view: Some(view), doc, .. } = &mut app else {
-			panic!("mounted");
-		};
+	app.code.with(&mut app.ui, |ui, view, doc| {
 		let tx = view
 			.insert_snippet(ui, doc, "<${1:div}>$2</$1>$0", &env)
 			.expect("snippet tx");
@@ -2173,5 +2151,5 @@ fn snippet_session_mirrors_edits_and_steps_tabstops() {
 		assert!(view.snippet_step(ui, doc, false));
 		assert!(!view.snippet_active());
 		assert_eq!(view.selections().primary().head, 13);
-	}
+	});
 }

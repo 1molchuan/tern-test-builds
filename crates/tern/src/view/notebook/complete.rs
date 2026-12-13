@@ -15,14 +15,14 @@
 //! newer one replaced are dropped.
 
 use stencil_i18n::tr;
-use stencil_kit::{Completion as CompletionList, ListboxReveal, ListboxRow};
+use stencil_kit::{Completion as CompletionList, ListboxAction, ListboxReveal, ListboxRow};
 use stencil_notebook::{
 	CellKind,
 	kernel::{Completion, Completions, RequestId},
 };
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
-use stencil_ui::{Event, Key, KeyPress};
+use stencil_ui::{Document, Key, KeyPress, NodeId};
 
 use super::{Phase, code_id, kernel};
 use crate::view::Tern;
@@ -72,7 +72,7 @@ struct Open {
 	/// Indices of the matches listed (what's typed narrows them).
 	shown:   Vec<usize>,
 	/// The popover.
-	list:    CompletionList<Tern>,
+	list:    CompletionList,
 }
 
 impl Completer {
@@ -99,7 +99,7 @@ impl Completer {
 	}
 
 	/// What `state` reports.
-	pub fn state(&self) -> serde_json::Value {
+	pub fn state(&self, doc: &Document) -> serde_json::Value {
 		let open = self.open.as_ref().map(|o| {
 			serde_json::json!({
 				"cell": o.cell,
@@ -108,7 +108,7 @@ impl Completer {
 					"kind": o.matches[i].kind,
 				})).collect::<Vec<_>>(),
 				"count": o.shown.len(),
-				"selected": o.shown.get(o.list.sel()).map(|&i| o.matches[i].text.clone()),
+				"selected": o.shown.get(o.list.sel(doc)).map(|&i| o.matches[i].text.clone()),
 			})
 		});
 		serde_json::json!({ "asking": self.asked.is_some(), "open": open })
@@ -143,7 +143,9 @@ fn byte_of(text: &str, chars: usize) -> usize {
 /// The focused block's edited code cell: its key, text and caret (bytes),
 /// when the editor holds one caret and no selection.
 pub(super) fn caret(app: &Tern, id: u64) -> Option<(u32, String, usize)> {
-	let view = app.stage.notebook(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)?;
 	if view.phase != Phase::Ready {
 		return None;
 	}
@@ -152,12 +154,18 @@ pub(super) fn caret(app: &Tern, id: u64) -> Option<(u32, String, usize)> {
 	if cell.kind != CellKind::Code {
 		return None;
 	}
-	let sels = view.views.get(key)?.code.as_ref()?.selections();
+	let sels = view
+		.views
+		.get(key)?
+		.code?
+		.view(&app.ui)?
+		.selections()
+		.clone();
 	let primary = sels.primary();
 	if sels.len() != 1 || !primary.is_empty() {
 		return None;
 	}
-	Some((key, cell.doc.text.to_string(), primary.head))
+	Some((key, cell.doc.borrow().text.to_string(), primary.head))
 }
 
 /// Whether ⇥ completes in the focused block: its edited code cell has
@@ -167,7 +175,11 @@ pub fn wants_tab(app: &Tern) -> bool {
 	let Some(id) = super::focused(app) else {
 		return false;
 	};
-	if app.stage.notebook(id).is_some_and(|v| v.complete.is_open()) {
+	if app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.is_some_and(|v| v.complete.is_open())
+	{
 		return true;
 	}
 	caret(app, id).is_some_and(|(_, code, head)| {
@@ -179,7 +191,11 @@ pub fn wants_tab(app: &Tern) -> bool {
 /// ⇥ in block `id`: inserts the selected match while the list is open,
 /// else asks the kernel.
 pub fn tab(app: &mut Tern, id: u64) {
-	if app.stage.notebook(id).is_some_and(|v| v.complete.is_open()) {
+	if app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.is_some_and(|v| v.complete.is_open())
+	{
 		accept(app, id, None);
 	} else {
 		request(app, id, true);
@@ -195,7 +211,7 @@ pub fn request(app: &mut Tern, id: u64, explicit: bool) {
 	let cursor = code[..head].chars().count();
 	if app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.is_some_and(|v| v.kernel.kernel_mut().is_none())
 	{
 		if !explicit {
@@ -204,7 +220,10 @@ pub fn request(app: &mut Tern, id: u64, explicit: bool) {
 		}
 		kernel::start(app, id);
 	}
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let request = view.kernel.kernel_mut().map(|k| k.complete(&code, cursor));
@@ -216,7 +235,10 @@ pub fn request(app: &mut Tern, id: u64, explicit: bool) {
 /// reply to the current one; whether anything changed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let reply = {
-		let Some(view) = app.stage.notebook_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		else {
 			return false;
 		};
 		let Some(asked) = view.complete.asked.as_mut() else {
@@ -240,7 +262,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	};
 	let Some(asked) = app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.complete.asked.take())
 	else {
 		return false;
@@ -280,11 +302,15 @@ fn answer(app: &mut Tern, id: u64, asked: &Asked, reply: Completions) {
 	}
 	let Some(caret_box) = ({
 		let Tern { ui, stage, .. } = &mut *app;
-		stage.notebook_mut(id).and_then(|v| {
-			let cv = v.views.get_mut(cell)?;
-			let doc = &v.model.as_ref()?.get(cell)?.doc;
-			cv.code.as_mut()?.caret_box(ui, doc)
-		})
+		stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+			.and_then(|v| {
+				let cv = v.views.get_mut(cell)?;
+				let doc = v.model.as_ref()?.get(cell)?.doc.borrow();
+				cv.code?
+					.with_view(ui, |ui, view| view.caret_box(ui, &doc))
+					.flatten()
+			})
 	}) else {
 		return;
 	};
@@ -295,14 +321,17 @@ fn answer(app: &mut Tern, id: u64, asked: &Asked, reply: Completions) {
 		&tr!("blocks.notebook.completions"),
 		&rows,
 		caret_box,
-		move |app: &mut Tern, i| accept(app, id, Some(i)),
-		move |app: &mut Tern, i| select(app, id, i, false),
 	);
+	hear(&mut app.ui, id, list.root());
 	let open = Open { cell, start, head: at, tail, matches: reply.matches, shown, list };
 	sync_doc(&mut app.ui, &open);
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.complete.open = Some(open);
 	}
+	super::sync_assist(app, id);
 }
 
 /// The matches `typed` starts (ignoring case), by index, in the kernel's
@@ -352,31 +381,61 @@ fn icon(kind: &str, text: &str) -> Icon {
 	}
 }
 
+/// Takes block `id`'s list's pointer picks and highlight changes.
+fn hear(doc: &mut Document, id: u64, root: NodeId) {
+	doc.attach_component_sheets(root, stencil_kit::COMPLETION_HOST, &[
+		super::NOTEBOOK,
+		super::PHONE,
+	]);
+	doc.on_action(root, move |doc, action: &ListboxAction| {
+		let action = *action;
+		crate::view::defer(doc, move |app| match action {
+			ListboxAction::Select(_) => selected(app, id),
+			ListboxAction::Activate(i, _) => accept(app, id, Some(i)),
+		});
+		true
+	});
+}
+
+/// The highlight of block `id`'s list moved: its signature follows.
+fn selected(app: &mut Tern, id: u64) {
+	let Tern { ui, stage, .. } = app;
+	if let Some(open) = stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.complete.open.as_ref())
+	{
+		sync_doc(ui, open);
+	}
+}
+
 /// Shows the selected match's signature under the list.
-fn sync_doc(ui: &mut stencil_ui::Ui<Tern>, open: &Open) {
+fn sync_doc(ui: &mut Document, open: &Open) {
 	let signature = open
 		.shown
-		.get(open.list.sel())
+		.get(open.list.sel(ui))
 		.and_then(|&i| open.matches[i].signature.as_deref());
 	open.list.set_doc(ui, signature);
 }
 
 /// Closes block `id`'s list and forgets its request.
 pub fn close(app: &mut Tern, id: u64) {
-	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.notebook_mut(id) {
-		view.complete.asked = None;
-		if let Some(open) = view.complete.open.take() {
-			open.list.remove(ui);
+	{
+		let Tern { ui, stage, .. } = app;
+		if let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) {
+			view.complete.asked = None;
+			if let Some(open) = view.complete.open.take() {
+				open.list.remove(ui);
+			}
 		}
 	}
+	super::sync_assist(app, id);
 }
 
 /// Selects row `i` (`reveal`: scrolls it into view).
 fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 	let Tern { ui, stage, .. } = app;
 	if let Some(open) = stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.complete.open.as_mut())
 		&& open.list.select(
 			ui,
@@ -395,9 +454,9 @@ fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 fn step(app: &mut Tern, id: u64, by: isize) {
 	if let Some(to) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.complete.open.as_ref())
-		.map(|o| o.list.step_to(by))
+		.map(|o| o.list.step_to(&app.ui, by))
 	{
 		select(app, id, to, true);
 	}
@@ -413,14 +472,15 @@ pub fn pick(app: &mut Tern, id: u64, i: usize) {
 fn accept(app: &mut Tern, id: u64, i: Option<usize>) {
 	let Some(open) = app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.complete.open.take())
 	else {
 		return;
 	};
+	super::sync_assist(app, id);
 	let text = open
 		.shown
-		.get(i.unwrap_or_else(|| open.list.sel()))
+		.get(i.unwrap_or_else(|| open.list.sel(&app.ui)))
 		.map(|&m| open.matches[m].text.clone());
 	open.list.remove(&mut app.ui);
 	let (Some(text), Some((cell, code, head))) = (text, caret(app, id)) else {
@@ -437,26 +497,30 @@ fn accept(app: &mut Tern, id: u64, i: Option<usize>) {
 fn insert(app: &mut Tern, id: u64, cell: u32, start: usize, end: usize, text: &str) {
 	let tx = {
 		let Tern { ui, stage, .. } = app;
-		let Some(view) = stage.notebook_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 			return;
 		};
 		let (Some(cv), Some(model)) = (view.views.get_mut(cell), view.model.as_mut()) else {
 			return;
 		};
-		let (Some(code), Some(c)) = (cv.code.as_mut(), model.get_mut(cell)) else {
+		let (Some(code), Some(c)) = (cv.code, model.get_mut(cell)) else {
 			return;
 		};
-		let len = c.doc.text.len();
+		let mut cell_doc = c.doc.borrow_mut();
+		let len = cell_doc.text.len();
 		let end = end.min(len);
 		let start = start.min(end);
+		let before = code
+			.view(ui)
+			.map_or_else(|| Selections::caret(len), |v| v.selections().clone());
 		let tx = Transaction {
 			changes: ChangeSet::replace(len, start..end, text),
-			before:  code.selections().clone(),
-			after:   Selections::caret(start + text.len()),
-			kind:    EditKind::Replace,
-			at_ms:   ui.now,
+			before,
+			after: Selections::caret(start + text.len()),
+			kind: EditKind::Replace,
+			at_ms: ui.now,
 		};
-		code.apply(ui, &mut c.doc, &tx);
+		code.with_data(ui, &mut *cell_doc, |ui, view, d| view.apply(ui, d, &tx));
 		tx
 	};
 	super::edited(app, code_id(id, cell), &tx);
@@ -466,7 +530,10 @@ fn insert(app: &mut Tern, id: u64, cell: u32, start: usize, end: usize, text: &s
 /// again once the typing left the word); with the typing setting, typing
 /// an identifier character or a `.` opens it after a pause.
 pub fn edited(app: &mut Tern, id: u64, cell: u32, tx: &Transaction) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	view.complete.typed += 1;
@@ -497,18 +564,31 @@ pub fn edited(app: &mut Tern, id: u64, cell: u32, tx: &Transaction) {
 		.last()
 		.and_then(|e| e.text.chars().last())
 		.is_some_and(|c| ident_char(c) || c == '.');
-	if opens {
-		app.ui.after(DEBOUNCE_MS, move |app: &mut Tern| {
-			let current = app.stage.notebook(id).map(|v| v.complete.typed);
-			if current == Some(typed_now)
-				&& app
-					.stage
-					.notebook(id)
-					.is_some_and(|v| !v.complete.is_open())
-			{
-				request(app, id, false);
-			}
+	if opens
+		&& let Some(root) = app
+			.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+			.map(|v| v.root)
+	{
+		app.ui.debounce(root, DEBOUNCE_MS, move |doc| {
+			doc.emit(root, super::NotebookAction::Complete(typed_now));
 		});
+	}
+}
+
+/// Opens completion after typing rests, when no newer edit overtook it.
+pub(super) fn due_complete(app: &mut Tern, id: u64, typed_now: u64) {
+	let current = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.map(|v| v.complete.typed);
+	if current == Some(typed_now)
+		&& app
+			.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+			.is_some_and(|v| !v.complete.is_open())
+	{
+		request(app, id, false);
 	}
 }
 
@@ -517,24 +597,31 @@ pub fn edited(app: &mut Tern, id: u64, cell: u32, tx: &Transaction) {
 fn narrow_open(app: &mut Tern, id: u64, typed: &str) {
 	let Some(open) = app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.complete.open.take())
 	else {
 		return;
 	};
+	super::sync_assist(app, id);
 	let shown = narrow(&open.matches, typed);
 	open.list.remove(&mut app.ui);
 	if shown.is_empty() {
+		super::sync_assist(app, id);
 		return;
 	}
 	let Some(caret_box) = ({
 		let Tern { ui, stage, .. } = &mut *app;
-		stage.notebook_mut(id).and_then(|v| {
-			let cv = v.views.get_mut(open.cell)?;
-			let doc = &v.model.as_ref()?.get(open.cell)?.doc;
-			cv.code.as_mut()?.caret_box(ui, doc)
-		})
+		stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+			.and_then(|v| {
+				let cv = v.views.get_mut(open.cell)?;
+				let doc = v.model.as_ref()?.get(open.cell)?.doc.borrow();
+				cv.code?
+					.with_view(ui, |ui, view| view.caret_box(ui, &doc))
+					.flatten()
+			})
 	}) else {
+		super::sync_assist(app, id);
 		return;
 	};
 	let rows = rows(&open.matches, &shown, typed);
@@ -544,21 +631,24 @@ fn narrow_open(app: &mut Tern, id: u64, typed: &str) {
 		&tr!("blocks.notebook.completions"),
 		&rows,
 		caret_box,
-		move |app: &mut Tern, i| accept(app, id, Some(i)),
-		move |app: &mut Tern, i| select(app, id, i, false),
 	);
+	hear(&mut app.ui, id, list.root());
 	let open = Open { list, shown, ..open };
 	sync_doc(&mut app.ui, &open);
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.complete.open = Some(open);
 	}
+	super::sync_assist(app, id);
 }
 
 /// The caret moved in block `id`: a list whose word it left closes.
 pub fn caret_moved(app: &mut Tern, id: u64) {
 	let Some((cell, start, opened)) = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.complete.open.as_ref())
 		.map(|o| (o.cell, o.start, o.head))
 	else {
@@ -573,13 +663,17 @@ pub fn caret_moved(app: &mut Tern, id: u64) {
 
 /// Every sync: a list (or a request) whose cell's editor lost focus goes.
 pub fn sync(app: &mut Tern, id: u64) {
-	let Some(cell) = app.stage.notebook(id).and_then(|v| {
-		v.complete
-			.open
-			.as_ref()
-			.map(|o| o.cell)
-			.or_else(|| v.complete.asked.as_ref().map(|a| a.cell))
-	}) else {
+	let Some(cell) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| {
+			v.complete
+				.open
+				.as_ref()
+				.map(|o| o.cell)
+				.or_else(|| v.complete.asked.as_ref().map(|a| a.cell))
+		})
+	else {
 		return;
 	};
 	if caret(app, id).is_none_or(|(key, ..)| key != cell) {
@@ -587,41 +681,34 @@ pub fn sync(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Whether the focused block keeps `press` from its cell editor (the
-/// list's keys while it is open).
-pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
-	let open = super::focused(app)
-		.and_then(|id| app.stage.notebook(id))
-		.is_some_and(|v| v.complete.is_open());
+/// Handles `key` while the completion list is open.
+pub(super) fn handle_key(app: &mut Tern, id: u64, key: Key) {
+	if app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.is_none_or(|v| !v.complete.is_open())
+	{
+		return;
+	}
+	match key {
+		Key::Up => step(app, id, -1),
+		Key::Down => step(app, id, 1),
+		Key::PageUp => step(app, id, -8),
+		Key::PageDown => step(app, id, 8),
+		Key::Enter | Key::Tab => accept(app, id, None),
+		Key::Escape => close(app, id),
+		_ => {},
+	}
+}
+
+/// Whether `press` belongs to an open completion list.
+pub(super) fn takes_key(press: &KeyPress) -> bool {
 	let m = press.mods;
-	open
-		&& !(m.primary || m.secondary || m.alt || m.shift)
+	!(m.primary || m.secondary || m.alt || m.shift)
 		&& matches!(
 			press.key,
 			Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Tab | Key::Escape
 		)
-}
-
-/// A key bubbling out of block `id`'s cell editor while the list is open:
-/// ↑ ↓ ⇞ ⇟ move, ⏎ ⇥ insert, Esc closes; whether it took it.
-pub fn key(app: &mut Tern, id: u64, ev: &Event) -> bool {
-	if app.stage.notebook(id).is_none_or(|v| !v.complete.is_open()) {
-		return false;
-	}
-	let m = ev.mods;
-	if m.primary || m.secondary || m.alt || m.shift {
-		return false;
-	}
-	match ev.key {
-		Some(Key::Up) => step(app, id, -1),
-		Some(Key::Down) => step(app, id, 1),
-		Some(Key::PageUp) => step(app, id, -8),
-		Some(Key::PageDown) => step(app, id, 8),
-		Some(Key::Enter | Key::Tab) => accept(app, id, None),
-		Some(Key::Escape) => close(app, id),
-		_ => return false,
-	}
-	true
 }
 
 #[cfg(test)]

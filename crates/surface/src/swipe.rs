@@ -29,7 +29,7 @@ use stencil_kit::motion::{Frame, frames, timing};
 use stencil_math::Vec2;
 use stencil_term::Node;
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, Modifiers, NodeId, PointerButton, PointerType, Ui,
+	Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, PointerType,
 	anim::{AnimId, Fill},
 	css::{Length, Property, TimingFunction, TransformFn},
 };
@@ -210,7 +210,7 @@ struct Thrown {
 
 /// Records node `node`'s `actions.swipe` (from the common props) and hooks
 /// its pointer handlers once.
-pub fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let id = node.id();
 	let sides = Props(node.props())
 		.obj("actions")
@@ -270,7 +270,7 @@ pub fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// A press on node `id`: arms its drag (a primary press of any pointer that
 /// does not land in a control inside it).
-fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &Event) {
+fn press(st: &mut State, ui: &mut Document, id: &str, ev: &Event) {
 	if !st.host.listens || ev.button != PointerButton::Primary {
 		return;
 	}
@@ -303,7 +303,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &Event) {
 			sw.spring = Some((spring_el, anim));
 		}
 	}
-	let r = ui.rect(el);
+	let r = ui.rect(el).raw();
 	let reach = |len: f32| (len * THRESHOLD_SHARE).clamp(THRESHOLD_MIN, THRESHOLD_MAX);
 	let at = Vec2::new(ev.x, ev.y);
 	st.chrome.swipe.held = Some(Held {
@@ -323,7 +323,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &Event) {
 }
 
 /// The pointer moved over node `id`: past the dead zone the node follows it.
-fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+fn follow(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let now = ui.now;
 	let Some(h) = st
 		.chrome
@@ -365,7 +365,7 @@ fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) 
 
 /// The release over node `id`: a node that followed the pointer is thrown or
 /// springs home (a press that never moved was a click).
-fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+fn release(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let Some(h) = st
 		.chrome
 		.swipe
@@ -432,7 +432,7 @@ fn past(progress: Vec2, sides: &Sides) -> Option<Side> {
 
 /// Puts the held node under the pointer, tilted, and tells the sheets how
 /// far it went.
-fn show<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn show(st: &mut State, ui: &mut Document) {
 	let Some(h) = st.chrome.swipe.held.as_mut().filter(|h| h.follows) else {
 		return;
 	};
@@ -466,7 +466,7 @@ fn show<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 }
 
 /// Takes the drag's inline translation, tilt and progress off `el`.
-fn unstyle<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+fn unstyle(ui: &mut Document, el: NodeId) {
 	ui.style(el)
 		.clear(Property::Translate)
 		.clear(Property::Rotate)
@@ -488,7 +488,7 @@ fn pose(by: Vec2, tilt: f32, opacity: f32) -> Frame {
 }
 
 /// Ends the drag under way: the node springs home.
-fn cancel<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn cancel(st: &mut State, ui: &mut Document) {
 	let Some(h) = st.chrome.swipe.held.take() else {
 		return;
 	};
@@ -499,7 +499,7 @@ fn cancel<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 }
 
 /// Springs released node `h` from where it shows back home.
-fn spring<A: 'static>(st: &mut State, ui: &mut Ui<A>, h: &Held) {
+fn spring(st: &mut State, ui: &mut Document, h: &Held) {
 	if !ui.contains(h.el) {
 		return;
 	}
@@ -513,7 +513,7 @@ fn spring<A: 'static>(st: &mut State, ui: &mut Ui<A>, h: &Held) {
 }
 
 /// Glides `el` from keyframe `from` home, with a little bounce.
-fn home<A: 'static>(ui: &mut Ui<A>, el: NodeId, from: Frame) -> AnimId {
+fn home(ui: &mut Document, el: NodeId, from: Frame) -> AnimId {
 	#[expect(clippy::cast_possible_truncation, reason = "a spring's seconds")]
 	let easing = TimingFunction::Spring { duration: (SPRING_MS / 1000.0) as f32, bounce: 0.2 };
 	ui.animate(el, frames([from, pose(Vec2::ZERO, 0.0, 1.0)]), timing(SPRING_MS, easing, Fill::None))
@@ -522,7 +522,7 @@ fn home<A: 'static>(ui: &mut Ui<A>, el: NodeId, from: Frame) -> AnimId {
 /// Throws released node `h` toward `side`: it flies off from where it
 /// shows, and its action runs once it is gone (at once under reduced
 /// motion).
-fn throw<A: 'static>(st: &mut State, ui: &mut Ui<A>, h: &Held, side: Side, mods: Modifiers) {
+fn throw(st: &mut State, ui: &mut Document, h: &Held, side: Side, mods: Modifiers) {
 	let Some(act) = st
 		.chrome
 		.swipe
@@ -540,7 +540,7 @@ fn throw<A: 'static>(st: &mut State, ui: &mut Ui<A>, h: &Held, side: Side, mods:
 	let d = h.drag();
 	let from = Vec2::new(z.local(d.x), z.local(d.y));
 	// Well past its own size that way: out of whatever clips it.
-	let r = ui.rect(h.el);
+	let r = ui.rect(h.el).raw();
 	let far = z.local(r.w.max(r.h)) * 1.5;
 	let to = from + side.unit() * far;
 	let tilt = h.tilt();
@@ -575,7 +575,7 @@ fn throw<A: 'static>(st: &mut State, ui: &mut Ui<A>, h: &Held, side: Side, mods:
 }
 
 /// Runs the thrown node's action, once.
-fn fire<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn fire(st: &mut State, ui: &mut Document) {
 	let Some((id, (act, mods))) = st
 		.chrome
 		.swipe
@@ -589,7 +589,7 @@ fn fire<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 }
 
 /// Brings back the thrown node the program kept.
-fn back<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn back(st: &mut State, ui: &mut Document) {
 	let Some(t) = st.chrome.swipe.thrown.take() else {
 		return;
 	};
@@ -606,7 +606,7 @@ fn back<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 /// Before the regions draw a new document: a drag whose node the frame
 /// redraws (or drops) springs home, a thrown node the frame dropped is
 /// done with and one it redraws after its action ran comes back.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub fn sync(cx: &mut Cx<'_>) {
 	let sw = &cx.st.chrome.swipe;
 	if sw.sides.is_empty() && sw.held.is_none() && sw.thrown.is_none() {
 		return;
@@ -615,7 +615,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let force = cx.st.look.force;
 	// Whether node `id` is gone from the document, or drawn again.
 	let state = |st: &State, id: &str| match (doc.get(id), st.nodes.get(id)) {
-		(Some(node), Some(m)) => (false, force || node.subtree() != m.subtree),
+		(Some(node), Some(m)) => (false, force || Some(doc.subtree_epoch(node)) != m.subtree),
 		_ => (true, true),
 	};
 	if let Some(h) = &cx.st.chrome.swipe.held
@@ -639,7 +639,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Runs the thrown node's action once it flew off, and brings it back when
 /// the program left it; returns when that is (document ms) while it waits.
-pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+pub fn tick(ui: &mut Document, st: &mut State, now: f64) -> Option<f64> {
 	let t = st.chrome.swipe.thrown.as_ref()?;
 	if t.act.is_some() {
 		if now < t.fires {

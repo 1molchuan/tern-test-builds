@@ -23,7 +23,7 @@ stencil-encoding.workspace = true
 stencil-gfx.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
-# Popover menus and HasUi-based components of the view's chrome.
+# Popover menus and retained components of the view's chrome.
 stencil-kit.workspace = true
 stencil-math = { workspace = true, features = ["serde"] }
 stencil-media.workspace = true

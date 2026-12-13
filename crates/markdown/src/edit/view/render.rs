@@ -5,7 +5,7 @@
 
 use std::{ops::Range, rc::Rc};
 
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, Tag};
 
 use crate::edit::model::{Attrs, Mark, MarkAttrs, MarkType, Node, NodeType};
 
@@ -34,10 +34,10 @@ pub struct Highlight {
 /// Math typesetting, diagrams and SVG or model figures, images, code
 /// highlighting, icons and the task box's toggle. Every method has a
 /// default, so `PlainViews` draws everything the plain way.
-pub trait NodeViews<A: 'static> {
+pub trait NodeViews {
 	/// Draws `node` (detached; the view inserts it), or `None` for the
 	/// default DOM. Text is never offered.
-	fn render(&mut self, ui: &mut Ui<A>, node: &Node) -> Option<NodeView> {
+	fn render(&mut self, ui: &mut Document, node: &Node) -> Option<NodeView> {
 		let _ = (ui, node);
 		None
 	}
@@ -45,7 +45,7 @@ pub trait NodeViews<A: 'static> {
 	/// Brings `view` (made by [`Self::render`] for a node of the same type)
 	/// up to date with `node`; false draws it again. Its children, when it
 	/// has a content element, update after it.
-	fn update(&mut self, ui: &mut Ui<A>, view: &NodeView, node: &Node) -> bool {
+	fn update(&mut self, ui: &mut Document, view: &NodeView, node: &Node) -> bool {
 		let _ = (ui, view, node);
 		false
 	}
@@ -53,7 +53,7 @@ pub trait NodeViews<A: 'static> {
 	/// The host's additions to `node`'s default DOM `dom`, just drawn (a
 	/// callout's icon, a task box's toggle, a code block's copy button).
 	/// Elements it adds must stay outside the node's content element.
-	fn decorate(&mut self, ui: &mut Ui<A>, node: &Node, dom: NodeId) {
+	fn decorate(&mut self, ui: &mut Document, node: &Node, dom: NodeId) {
 		let _ = (ui, node, dom);
 	}
 
@@ -67,7 +67,7 @@ pub trait NodeViews<A: 'static> {
 
 	/// `dom`, drawn by [`Self::render`], left the document view (its
 	/// element is removed by the view).
-	fn destroy(&mut self, ui: &mut Ui<A>, dom: NodeId) {
+	fn destroy(&mut self, ui: &mut Document, dom: NodeId) {
 		let _ = (ui, dom);
 	}
 }
@@ -77,7 +77,7 @@ pub trait NodeViews<A: 'static> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlainViews;
 
-impl<A: 'static> NodeViews<A> for PlainViews {}
+impl NodeViews for PlainViews {}
 
 /// The text a text node of a textblock draws: its bytes, a soft line break
 /// (`\n` outside code) drawn as a space so offsets match one for one.
@@ -94,7 +94,7 @@ pub(super) fn display_text(text: &str, code: bool) -> std::borrow::Cow<'_, str> 
 pub(super) const HACK_TEXT: &str = "\u{200b}";
 
 /// An element of `tag` with `classes`.
-fn el<A: 'static>(ui: &mut Ui<A>, tag: Tag, classes: &[&str]) -> NodeId {
+fn el(ui: &mut Document, tag: Tag, classes: &[&str]) -> NodeId {
 	let node = ui.create(tag);
 	for class in classes {
 		ui.add_class(node, class);
@@ -103,14 +103,14 @@ fn el<A: 'static>(ui: &mut Ui<A>, tag: Tag, classes: &[&str]) -> NodeId {
 }
 
 /// A child element of `parent`.
-fn child<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, classes: &[&str]) -> NodeId {
+fn child(ui: &mut Document, parent: NodeId, tag: Tag, classes: &[&str]) -> NodeId {
 	let node = el(ui, tag, classes);
 	ui.append(parent, node);
 	node
 }
 
 /// The default DOM of `node` (not text): its element and content element.
-pub(super) fn node_dom<A: 'static>(ui: &mut Ui<A>, node: &Node) -> (NodeId, Option<NodeId>) {
+pub(super) fn node_dom(ui: &mut Document, node: &Node) -> (NodeId, Option<NodeId>) {
 	let attrs = node.attrs();
 	match node.kind() {
 		NodeType::Doc => {
@@ -252,7 +252,7 @@ fn file_name(src: &str) -> &str {
 }
 
 /// The element of `mark` (its own content element).
-pub(super) fn mark_dom<A: 'static>(ui: &mut Ui<A>, mark: &Mark) -> NodeId {
+pub(super) fn mark_dom(ui: &mut Document, mark: &Mark) -> NodeId {
 	match (&mark.kind, &mark.attrs) {
 		(MarkType::Link, MarkAttrs::Link { href, title }) => {
 			let a = el(ui, Tag::A, &[]);

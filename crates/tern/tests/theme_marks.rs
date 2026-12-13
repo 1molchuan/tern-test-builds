@@ -3,15 +3,20 @@
 //! live color, so groups 2 and 3 never read as one.
 
 use stencil_tern::themes::Themes;
-use stencil_ui::{Ui, sheet};
+use stencil_ui::{Document, sheet};
 
 #[test]
 fn themed_mark_groups_take_the_accent_and_the_live_color() {
-	let mut ui = Ui::<()>::new();
+	let mut ui = Document::new();
 	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 	stencil_kit::add_sheets(&mut ui, &[
 		stencil_termview::SHEET,
-		sheet!("themes.css", "../styles/themes.css"),
+		sheet!(
+			"themes.css",
+			"../styles/themes.css",
+			tokens = "styles/sheets.tokens",
+			provides = "../theme-geist/styles/geist.tokens"
+		),
 	]);
 	let root = ui.root();
 	ui.add_class(root, "tn-themed");

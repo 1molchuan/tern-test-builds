@@ -33,7 +33,7 @@ use stencil_notebook::{
 	python::Interpreter,
 };
 use stencil_system::{FileFilter, MessageBox, MessageKind};
-use stencil_ui::{Event, NodeId};
+use stencil_ui::{Document, NodeId};
 use web_time::Instant;
 
 use super::{
@@ -244,7 +244,10 @@ pub struct Peek {
 /// execute without a count, history or input), replacing the last ask; its
 /// outputs land in [`Runner::peek`].
 pub fn peek(app: &mut Tern, id: u64, name: &str) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let request = view.kernel.kernel_mut().map(|kernel| {
@@ -435,7 +438,10 @@ fn folder(app: &Tern, id: u64) -> PathBuf {
 /// gets the reason as a death.
 pub fn start(app: &mut Tern, id: u64) {
 	if app.session.pane(id).and_then(Pane::notebook).is_none()
-		|| app.stage.notebook(id).is_none_or(|v| v.kernel.started())
+		|| app
+			.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+			.is_none_or(|v| v.kernel.started())
 	{
 		return;
 	}
@@ -468,8 +474,10 @@ fn start_on_host(
 	figure_format: FigureFormat,
 ) {
 	let Tern { session, stage, .. } = app;
-	let (Some(client), Some(view)) = (session.screen_client(host_of(id)), stage.notebook_mut(id))
-	else {
+	let (Some(client), Some(view)) = (
+		session.screen_client(host_of(id)),
+		stage.registered_mut::<crate::view::notebook::NotebookView>(id),
+	) else {
 		return;
 	};
 	let kernel = Arc::clone(
@@ -506,7 +514,10 @@ fn start_here(
 	figure_format: FigureFormat,
 ) {
 	let wake = app.notebooks.wake();
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let (tx, rx) = flume::bounded(1);
@@ -534,7 +545,10 @@ pub fn run(app: &mut Tern, id: u64, keys: &[u32]) {
 	let stop_on_error = app.session.settings.notebook.stop_on_error;
 	let mut needs_start = false;
 	{
-		let Some(view) = app.stage.notebook_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		else {
 			return;
 		};
 		let Some(model) = &mut view.model else {
@@ -580,7 +594,10 @@ pub fn run(app: &mut Tern, id: u64, keys: &[u32]) {
 /// Sends the cells waiting for block `id`'s kernel, once it is up.
 fn send_waiting(app: &mut Tern, id: u64, stop_on_error: bool) {
 	let record = app.session.settings.notebook.record_timing;
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let (Some(kernel), Some(model)) = (view.kernel.kernel.as_mut(), view.model.as_mut()) else {
@@ -630,7 +647,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	listed(app, id);
 	{
 		let Tern { session, stage, .. } = &mut *app;
-		let Some(view) = stage.notebook_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 			return false;
 		};
 		let host = session
@@ -742,7 +759,10 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 /// worker lands.
 #[cfg(desktop)]
 fn listed(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let Some(Ok(list)) = view.kernel.listing.as_ref().map(flume::Receiver::try_recv) else {
@@ -755,7 +775,10 @@ fn listed(app: &mut Tern, id: u64) {
 /// Moves every kernel session with `host` to its new connection `client`
 /// (S6, [`crate::view::reconnect`]).
 pub(super) fn reattach(app: &mut Tern, host: HostId, client: &Client) {
-	for view in app.stage.notebook_views() {
+	for view in app
+		.stage
+		.registered_views_mut::<crate::view::notebook::NotebookView>()
+	{
 		if host_of(view.id) == host
 			&& let Some(kernel) = &view.kernel.session
 		{
@@ -778,7 +801,7 @@ fn connect(app: &mut Tern, id: u64) {
 	let Some(client) = session.screen_client(host).filter(|c| c.runs_notebooks()) else {
 		return;
 	};
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	if view.kernel.session.is_some() {
@@ -940,7 +963,10 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 /// by itself.
 fn on_death(app: &mut Tern, id: u64, message: &str, was_running: bool) {
 	let again = {
-		let Some(view) = app.stage.notebook_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		else {
 			return;
 		};
 		view.kernel.shutdown();
@@ -997,13 +1023,13 @@ fn on_death(app: &mut Tern, id: u64, message: &str, was_running: bool) {
 /// text.
 pub fn reply_input(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let Some(input) = view.kernel.input.take() else {
 		return;
 	};
-	let Some(field) = view.views.get(input.cell).map(|c| c.stdin_field) else {
+	let Some(field) = view.views.get(input.cell).and_then(|c| c.stdin_field(ui)) else {
 		return;
 	};
 	let value = ui.input_value(field).to_owned();
@@ -1029,7 +1055,10 @@ pub fn interrupt(app: &mut Tern, id: u64) {
 	if let Some((title, detail)) = note(app, id) {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &detail);
 	}
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	if let Some(kernel) = &mut view.kernel.kernel {
@@ -1048,7 +1077,10 @@ pub fn interrupt(app: &mut Tern, id: u64) {
 /// Restart (asking first unless the setting is off), then `after`.
 pub fn ask_restart(app: &mut Tern, id: u64, after: After) {
 	if !app.session.settings.notebook.ask_restart
-		|| app.stage.notebook(id).is_none_or(|v| !v.kernel.started())
+		|| app
+			.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+			.is_none_or(|v| !v.kernel.started())
 	{
 		restart(app, id, after);
 		return;
@@ -1082,7 +1114,10 @@ pub fn ask_restart(app: &mut Tern, id: u64, after: After) {
 
 /// Restarts block `id`'s kernel at once, then `after`.
 pub fn restart(app: &mut Tern, id: u64, after: After) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	if view.phase != Phase::Ready {
@@ -1103,7 +1138,7 @@ pub fn restart(app: &mut Tern, id: u64, after: After) {
 		After::RunAll => {
 			let keys: Vec<u32> = app
 				.stage
-				.notebook(id)
+				.registered::<crate::view::notebook::NotebookView>(id)
 				.and_then(|v| v.model.as_ref())
 				.map_or_default(|m| m.cells.iter().map(|c| c.key).collect());
 			run(app, id, &keys);
@@ -1114,7 +1149,10 @@ pub fn restart(app: &mut Tern, id: u64, after: After) {
 
 /// Shuts block `id`'s kernel down (the next run starts another).
 pub fn shut_down(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.kernel.shutdown();
 		view.kernel.dead = None;
 		if let Some(model) = &mut view.model {
@@ -1129,8 +1167,14 @@ pub fn shut_down(app: &mut Tern, id: u64) {
 /// kernel restarts on it.
 pub fn set_python(app: &mut Tern, id: u64, python: Option<PathBuf>) {
 	app.session.set_notebook_python(id, python);
-	let running = app.stage.notebook(id).is_some_and(|v| v.kernel.started());
-	if let Some(view) = app.stage.notebook_mut(id) {
+	let running = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.is_some_and(|v| v.kernel.started());
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.kernel.shutdown();
 		view.kernel.dead = None;
 		view.kernel.python = None;
@@ -1148,15 +1192,14 @@ pub fn set_python(app: &mut Tern, id: u64, python: Option<PathBuf>) {
 
 /// The interpreter picker: the interpreters `found` on the block's host,
 /// Use automatic, Choose….
-fn picker_items(
-	app: &Tern,
-	id: u64,
-	found: Result<Vec<Interpreter>, String>,
-) -> Vec<MenuItem<Tern>> {
+fn picker_items(app: &Tern, id: u64, found: Result<Vec<Interpreter>, String>) -> Vec<MenuItem> {
 	let block = app.session.pane(id).and_then(Pane::notebook);
 	let own = block.and_then(|b| b.python.clone());
-	let running = app.stage.notebook(id).and_then(|v| v.kernel.python.clone());
-	let mut items: Vec<MenuItem<Tern>> = match found {
+	let running = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.kernel.python.clone());
+	let mut items: Vec<MenuItem> = match found {
 		Ok(found) => found
 			.into_iter()
 			.map(|interp| {
@@ -1166,7 +1209,10 @@ fn picker_items(
 				MenuItem::new(interp.label)
 					.sub(crate::session::display_path(&path))
 					.checked(on)
-					.on_click(move |app: &mut Tern| set_python(app, id, Some(path.clone())))
+					.on_click(move |doc: &mut Document| {
+						let path = path.clone();
+						crate::view::defer(doc, move |app| set_python(app, id, Some(path)));
+					})
 			})
 			.collect(),
 		Err(why) => vec![
@@ -1182,36 +1228,37 @@ fn picker_items(
 	items.push(
 		MenuItem::new(tr!("blocks.notebook.use_automatic"))
 			.checked(own.is_none())
-			.on_click(move |app: &mut Tern| set_python(app, id, None)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| set_python(app, id, None));
+			}),
 	);
-	items.push(
-		MenuItem::new(tr!("blocks.notebook.choose")).on_click(move |app: &mut Tern| choose(app, id)),
-	);
+	items.push(MenuItem::new(tr!("blocks.notebook.choose")).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| choose(app, id));
+	}));
 	items
 }
 
 /// The kernel chip's menu under it, or closing it when it shows.
-pub fn chip_menu(app: &mut Tern, id: u64, ev: &Event) {
-	if menus::untoggle(app, ev.current) {
+pub fn chip_menu(app: &mut Tern, id: u64, anchor: NodeId) {
+	if menus::untoggle(app, anchor) {
 		return;
 	}
 	app.session.focus(id);
-	let r = app.ui.rect(ev.current);
-	list_interpreters(app, id, Vec2::new(r.x, r.y + r.h + 4.0), Some(ev.current));
+	let r = app.ui.rect(anchor).raw();
+	list_interpreters(app, id, Vec2::new(r.x, r.y + r.h + 4.0), Some(anchor));
 }
 
 /// The interpreter picker under block `id`'s chip (the palette's Change
 /// interpreter…; on the phone, the kernel chip's).
 pub fn open_picker(app: &mut Tern, id: u64) {
-	let phone = crate::view::phone::on(app);
 	let Some(chip) = app
 		.stage
-		.notebook(id)
-		.map(|v| if phone { v.phone.kernel_chip() } else { v.chip })
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.map(|v| v.chip(&app.ui))
 	else {
 		return;
 	};
-	let r = app.ui.rect(chip);
+	let r = app.ui.rect(chip).raw();
 	list_interpreters(app, id, Vec2::new(r.x, r.y + r.h + 4.0), None);
 }
 
@@ -1221,7 +1268,10 @@ pub fn open_picker(app: &mut Tern, id: u64) {
 fn list_interpreters(app: &mut Tern, id: u64, at: Vec2, chip: Option<NodeId>) {
 	let host = host_of(id);
 	let dir = folder(app, id);
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	view.kernel.picking = Some((at, chip));
@@ -1235,7 +1285,11 @@ fn list_interpreters(app: &mut Tern, id: u64, at: Vec2, chip: Option<NodeId>) {
 		let asked = io::ask_host(app, host, io::HostAsk::Interpreters(id), |ticket| {
 			NotebookRequest::Interpreters { ticket, dir }
 		});
-		if !asked && let Some(view) = app.stage.notebook_mut(id) {
+		if !asked
+			&& let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+		{
 			view.kernel.picking = None;
 		}
 	}
@@ -1254,7 +1308,10 @@ fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 		});
 	match spawned {
 		Ok(_) => {
-			if let Some(view) = app.stage.notebook_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+			{
 				view.kernel.listing = Some(rx);
 			}
 		},
@@ -1267,7 +1324,7 @@ fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 pub fn interpreters_found(app: &mut Tern, id: u64, found: Result<Vec<Interpreter>, String>) {
 	let Some((at, chip)) = app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.kernel.picking.take())
 	else {
 		return;

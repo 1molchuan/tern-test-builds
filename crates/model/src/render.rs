@@ -1674,7 +1674,7 @@ mod tests {
 	fn plan(gpu: &stencil_gfx::Gpu, renderer: &mut Renderer, models: &[&Arc<Model>]) {
 		let rect = Rect::new(0.0, 0.0, 16.0, 16.0);
 		let studio = Arc::default();
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		for model in models {
 			ModelNode::new().draw(&mut scene, rect, Radii::ZERO, model, &view(0.0), &studio);
 		}
@@ -1790,7 +1790,7 @@ mod tests {
 		            shown: Option<(&Arc<ModelNode>, &Arc<Model>)>,
 		            spin: f32,
 		            scale: f32| {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			if let Some((node, model)) = shown {
 				node.draw(&mut scene, rect, Radii::ZERO, model, &view(spin), &studio);
 			}

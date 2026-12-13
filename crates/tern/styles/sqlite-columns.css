@@ -2,8 +2,11 @@
    toolbar, find column bar, filter grammar popover, conditional formats
    manager (view/sqlite/browse/{columns,filters,formats,condformats}.rs). */
 
-/* Column tools in the Browse toolbar. */
-.sq-coltools {
+@layer defaults;
+
+@scope (.sq-browse) {
+	/* Column tools in the Browse toolbar. */
+	.sq-coltools {
 	display: flex;
 	align-items: center;
 	gap: 2px;
@@ -32,15 +35,17 @@
 	min-width: 0;
 	&.fld.sm {
 		padding: 0 5px;
-		.fld-in {
+		.fld-in,
+		&::part(input) {
 			font-size: 11.5px;
 		}
 	}
-	&.bad input {
+	&.bad input,
+	&.bad::part(input) {
 		color: var(--bad);
 	}
 }
-html:not(.tn-phone) .sq-filter.fld {
+	html:not(.tn-phone) :scope .sq-filter.fld {
 	background: none;
 	box-shadow: none;
 	transition:
@@ -119,69 +124,73 @@ html:not(.tn-phone) .sq-filter.fld {
 	min-width: 64px;
 	margin-left: 6px;
 	font: 12px var(--sans);
-	font-variant-numeric: tabular-nums;
-	color: var(--t3);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+	}
 }
 
 /* Filter grammar popover (What's this?): over the block, following the font size (filters.rs places it in its zoomed px). */
-.sq-help {
-	position: absolute;
-	z-index: 40;
-	zoom: var(--tn-zoom, 1);
-	width: 320px;
-	padding: 12px 14px;
-	border-radius: var(--r-card);
-	background: var(--pop-fill);
-	backdrop-filter: var(--pop-filter);
-	box-shadow: var(--pop-shadow);
-	animation: sq-help-in 0.22s var(--out);
-	outline: none;
-}
-@keyframes sq-help-in {
-	from {
-		opacity: 0;
-		transform: translateY(4px);
+@scope (.sq-help) {
+	:scope {
+		position: absolute;
+		z-index: 40;
+		zoom: var(--tn-zoom, 1);
+		width: 320px;
+		padding: 12px 14px;
+		border-radius: var(--r-card);
+		background: var(--pop-fill);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		animation: sq-help-in 0.22s var(--out);
+		outline: none;
 	}
-	to {
-		opacity: 1;
-		transform: none;
+	@keyframes sq-help-in {
+		from {
+			opacity: 0;
+			transform: translateY(4px);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
 	}
-}
-.sq-help-t {
-	font: 550 13px/1.3 var(--sans);
-	color: var(--t1);
-	margin-bottom: 4px;
-}
-.sq-help-s {
-	margin: 2px 0 6px;
-	font-size: 12px;
-	line-height: 1.45;
-	color: var(--t2);
-}
-.sq-help-rows {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	margin: 4px 0 6px;
-}
-.sq-help-row {
-	display: flex;
-	align-items: baseline;
-	gap: 10px;
-	code {
-		flex: none;
-		width: 68px;
-		font: 12px var(--mono);
-		color: var(--accent-ink);
+	.sq-help-t {
+		font: 550 13px/1.3 var(--sans);
+		color: var(--t1);
+		margin-bottom: 4px;
 	}
-	span {
+	.sq-help-s {
+		margin: 2px 0 6px;
 		font-size: 12px;
+		line-height: 1.45;
 		color: var(--t2);
+	}
+	.sq-help-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		margin: 4px 0 6px;
+	}
+	.sq-help-row {
+		display: flex;
+		align-items: baseline;
+		gap: 10px;
+		code {
+			flex: none;
+			width: 68px;
+			font: 12px var(--mono);
+			color: var(--accent-ink);
+		}
+		span {
+			font-size: 12px;
+			color: var(--t2);
+		}
 	}
 }
 
 /* Conditional formats manager. */
-.sq-cf-list {
+@scope (.mdl.sq-dlg) {
+	.sq-cf-list {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
@@ -255,11 +264,12 @@ html:not(.tn-phone) .sq-filter.fld {
 	color: var(--bad);
 	background: color-mix(in srgb, var(--bad) 10%, transparent);
 }
-.sq-cf-empty {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 6px;
-	padding: 28px 16px;
-	text-align: center;
+	.sq-cf-empty {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		padding: 28px 16px;
+		text-align: center;
+	}
 }

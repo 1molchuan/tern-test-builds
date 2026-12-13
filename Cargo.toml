@@ -889,8 +889,11 @@ windows-core = { version = "0.62.2", default-features = false }
 # tree), stencil-term's ConPTY panes (exit and foreground process), the
 # console a command-line `tern.exe` borrows (stencil-platform),
 # stencil-tern-console, the `tern.com` launcher (a job object), and
-# stencil-gfx's interactive-desktop check (window stations).
+# stencil-gfx's interactive-desktop check (window stations), and Tern's
+# file and SQLite capabilities (`NtCreateFile` relative to a folder handle).
 windows-sys = { version = "0.61.2", features = [
+	"Wdk_Foundation",
+	"Wdk_Storage_FileSystem",
 	"Win32_Foundation",
 	"Win32_Globalization",
 	"Win32_Graphics_Dwm",

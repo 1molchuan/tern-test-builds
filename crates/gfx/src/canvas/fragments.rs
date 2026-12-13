@@ -314,7 +314,7 @@ impl WindowGraph {
 		inputs: GraphFrame,
 		sh: &Shared,
 		newest: &HashMap<FragmentId, Arc<Fragment>>,
-		repeats: Option<&RepeatPlan>,
+		repeats: Option<&repeats::RepeatPlan>,
 		out: &mut Schedule,
 	) -> ReuseGraph {
 		if !self.versions_known {
@@ -1355,7 +1355,8 @@ impl FragCanvas {
 		kids: &[FragmentId],
 		map: &HashMap<FragmentId, Box<Self>>,
 	) -> bool {
-		// Fast path: `composited` is usually recorded in the same order as `kids`.
+		// Fast path: `composited` is usually recorded in the same order as
+		// `kids`.
 		if self.composited.len() == kids.len()
 			&& self
 				.composited
@@ -1631,13 +1632,9 @@ pub(super) fn raster_of(
 		ideal
 	};
 	let near = |a: f32, b: f32| (a - b).abs() <= b * 1e-4;
-	let scale = match prev.filter(|&(_, raster)| raster > 0.0) {
-		Some((before, raster)) if !near(before, ideal) => {
-			crate::raster_scale(ideal, device, Some(raster), false)
-		},
-		Some((_, raster)) if near(raster, crate::raster_scale(ideal, device, None, true)) => raster,
-		_ => crate::raster_scale(ideal, device, None, true),
-	};
+	let prev = prev.filter(|&(_, raster)| raster > 0.0);
+	let settled = prev.is_none_or(|(before, _)| near(before, ideal));
+	let scale = crate::raster_scale(ideal, device, prev.map(|(_, raster)| raster), settled);
 	let fit = (max / w).min(max / h);
 	let scale = scale.min(device * MAX_MAGNIFY).min(fit);
 	let px = [

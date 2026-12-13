@@ -7,8 +7,6 @@
 //!
 //! [`Block::Code`]: stencil_markdown::Block::Code
 
-use std::any::{Any, TypeId};
-
 use parking_lot::Mutex;
 
 use super::*;
@@ -26,9 +24,9 @@ pub struct EmbedFence<'a> {
 	pub partial: bool,
 }
 
-/// A renderer of fences in some languages for app type `A`
-/// ([`register_embed`]).
-pub struct Embed<A: 'static> {
+/// A renderer of fences in some languages ([`register_embed`]).
+#[derive(Clone, Copy)]
+pub struct Embed {
 	/// The fence languages it draws (ASCII case-insensitive).
 	pub langs:  &'static [&'static str],
 	/// The class of the figures it draws, which fence positions count
@@ -36,79 +34,58 @@ pub struct Embed<A: 'static> {
 	pub class:  &'static str,
 	/// Draws fence `fence` under `parent`; None: the fence shows as its
 	/// code block.
-	pub render: fn(&mut Builder<'_, A>, NodeId, &EmbedFence<'_>) -> Option<NodeId>,
+	pub render: fn(&mut Builder<'_>, NodeId, &EmbedFence<'_>) -> Option<NodeId>,
 	/// The extent of the figure's body (CSS px, its header aside) a lazy
 	/// box stands in by before the figure is laid out; None: the fence is
 	/// estimated as its code block.
 	pub height: fn(&EmbedFence<'_>) -> Option<f32>,
 }
 
-impl<A: 'static> Clone for Embed<A> {
-	fn clone(&self) -> Self {
-		*self
-	}
-}
-
-impl<A: 'static> Copy for Embed<A> {}
-
-/// A registered [`Embed`]: its app type, its languages and the `Embed<A>`.
-type Entry = (TypeId, &'static [&'static str], Box<dyn Any + Send + Sync>);
-
 /// Every registered [`Embed`].
-static EMBEDS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static EMBEDS: Mutex<Vec<Embed>> = Mutex::new(Vec::new());
 
-/// Registers `embed` for markdown views of app type `A` on every thread.
+/// Registers `embed` for markdown views on every thread.
 ///
 /// Fences in its languages draw through it. Registering the same languages
 /// again replaces the earlier renderer; a language two renderers claim
 /// draws through the later one.
-pub fn register_embed<A: 'static>(embed: Embed<A>) {
-	let id = TypeId::of::<A>();
+pub fn register_embed(embed: Embed) {
 	let mut embeds = EMBEDS.lock();
-	embeds.retain(|(t, langs, _)| *t != id || *langs != embed.langs);
-	embeds.push((id, embed.langs, Box::new(embed)));
+	embeds.retain(|e| e.langs != embed.langs);
+	embeds.push(embed);
 }
 
-/// Whether a renderer of any app type draws fence language `lang`
-/// ([`register_embed`]): for views that draw fences for whichever app hosts
-/// them (an editor deciding which code blocks are figures).
+/// Whether a renderer draws fence language `lang` ([`register_embed`]): for
+/// views that draw fences for whichever app hosts them (an editor deciding
+/// which code blocks are figures).
 pub fn is_embed(lang: &str) -> bool {
 	!lang.is_empty()
 		&& EMBEDS
 			.lock()
 			.iter()
-			.any(|(_, langs, _)| langs.iter().any(|l| l.eq_ignore_ascii_case(lang)))
+			.any(|e| e.langs.iter().any(|l| l.eq_ignore_ascii_case(lang)))
 }
 
-/// The renderer of fence language `lang` for app type `A` (none for an
-/// empty language: indented code and bare fences).
-pub fn embed<A: 'static>(lang: &str) -> Option<Embed<A>> {
+/// The renderer of fence language `lang` (none for an empty language:
+/// indented code and bare fences).
+pub fn embed(lang: &str) -> Option<Embed> {
 	if lang.is_empty() {
 		return None;
 	}
-	let id = TypeId::of::<A>();
 	EMBEDS
 		.lock()
 		.iter()
 		.rev()
-		.filter(|(t, langs, _)| *t == id && langs.iter().any(|l| l.eq_ignore_ascii_case(lang)))
-		.find_map(|(_, _, e)| e.downcast_ref::<Embed<A>>())
+		.find(|e| e.langs.iter().any(|l| l.eq_ignore_ascii_case(lang)))
 		.copied()
 }
 
-/// The figure classes of app type `A`'s renderers.
-pub fn classes<A: 'static>() -> Vec<&'static str> {
-	let id = TypeId::of::<A>();
-	EMBEDS
-		.lock()
-		.iter()
-		.filter(|(t, ..)| *t == id)
-		.filter_map(|(_, _, e)| e.downcast_ref::<Embed<A>>())
-		.map(|e| e.class)
-		.collect()
+/// The figure classes of registered renderers.
+pub fn classes() -> Vec<&'static str> {
+	EMBEDS.lock().iter().map(|e| e.class).collect()
 }
 
-impl<A: HasUi> Builder<'_, A> {
+impl Builder<'_> {
 	/// Draws embed fence `source` in language `lang` (`closed` once its
 	/// fence ended), the source map's block `index`, through the renderer
 	/// registered for its language ([`register_embed`]); without one, or in
@@ -121,13 +98,13 @@ impl<A: HasUi> Builder<'_, A> {
 		source: &str,
 		closed: bool,
 	) -> NodeId {
-		let Some(embed) = embed::<A>(lang).filter(|_| self.sink.is_none()) else {
+		let Some(embed) = embed(lang).filter(|_| self.sink.is_none()) else {
 			let block = CodeBlock { block: index, lang, text: source };
 			let hooked = self
 				.hooks
 				.on_code
 				.clone()
-				.and_then(|f| f(self.ui, &block, parent));
+				.and_then(|f| f(self.doc, &block, parent));
 			return hooked.unwrap_or_else(|| self.code(parent, lang, source, true));
 		};
 		let fence = EmbedFence { index, lang, source, partial: self.streaming && !closed };

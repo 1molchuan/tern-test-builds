@@ -9,7 +9,8 @@ body {
 	letter-spacing: -0.003em;
 }
 
-.dt {
+@scope (.dt) {
+:scope {
 	--dt-row: 20px;
 	--dt-code: 11.5px;
 	--dt-tag: light-dark(#881280, #5db0d7);
@@ -269,4 +270,5 @@ body {
 	.dt-value {
 		color: var(--dt-value);
 	}
+}
 }

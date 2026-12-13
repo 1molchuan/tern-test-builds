@@ -33,7 +33,7 @@
 //! keys are read as the physical keys ([`Keyboard`]): Ctrl chords go to the
 //! program (Ctrl+C is `^C`), Ctrl+Shift+C copies, and the Windows/Super
 //! key's chords stay with the app. Input the host holds back from a program
-//! not ready for it ([`TermHost::grid_holds`]) waits in the grid with what
+//! not ready for it ([`TermPolicy::holds`]) waits in the grid with what
 //! is typed after it, its text drawn at the cursor as a composition is,
 //! until [`release_ready`] or [`release_held`] sends it in order. The mouse
 //! selects (drag, double-click word, triple-click line, shift-click extends)
@@ -43,7 +43,7 @@
 //! content too
 //! ([`Document::paste_primary`](stencil_ui::Document::paste_primary);
 //! Linux, the host reads it). ⌘-click (Ctrl-click on PCs) opens a URL, a
-//! plain click too when the host asks for it ([`TermHost::plain_links`]),
+//! plain click too when the host asks for it ([`TermPolicy::plain_links`]),
 //! and the context menu learns the URL under the press ([`GridMenu::link`]);
 //! the wheel scrolls the scrollback or sends arrows to full-screen programs. A
 //! finger (or a pen where pens touch the screen,
@@ -81,18 +81,14 @@
 //! `--tv-sel-a`/`--tv-sel-b` tint the selection with a vertical gradient
 //! between them ([`contrast::selection_tint`]) instead of the flat `--tv-sel`.
 //!
-//! The app owns the grids and terminals and implements [`TermHost`] so the
-//! grid's handlers can reach them by id:
+//! The app mounts a grid through [`GridHandle::mount`] with a
+//! [`TermSource`], optionally provides a [`TermPolicy`] on its root or an
+//! ancestor ([`Document::provide`]), and receives [`TermAction`]s emitted
+//! from [`GridHandle::root`]:
 //!
 //! ```ignore
-//! impl TermHost for App {
-//! 	fn grid(&mut self, id: u64) -> Option<GridMut<'_, Self>> {
-//! 		let pane = self.panes.get_mut(&id)?;
-//! 		Some(GridMut { ui: &mut self.ui, grid: &mut pane.grid, term: pane.term.as_mut() })
-//! 	}
-//! 	fn grid_menu(&mut self, id: u64, menu: GridMenu) { … }
-//! }
-//! let grid = Grid::mount(&mut app.ui, parent, id);
+//! let grid = GridHandle::mount(&mut doc, parent, source);
+//! doc.provide(grid.root(), policy);
 //! ```
 //!
 //! Each frame the app calls [`Grid::tick`] (blinks the cursor, reports
@@ -198,9 +194,9 @@ mod track;
 mod typing;
 mod wheel;
 
-use std::{collections::VecDeque, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, fmt, rc::Rc};
 
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{
 	caret::{self, CaretShape, CursorStyle},
 	cell::CellAdjust,
@@ -215,9 +211,9 @@ use stencil_term::{
 	prompt_bar::{BarLook, BarState},
 };
 use stencil_ui::{
-	AccessibleText, Atom, CARET_BLINK_TIMEOUT_MS, Component, Document, Event, EventKind, HasUi,
-	InlineStyle, KeyPress, Keymap, Modifiers, NodeId, PaintCx, Painted, PointerButton, Retention,
-	ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
+	AccessibleText, Atom, CARET_BLINK_TIMEOUT_MS, Document, Event, EventKind, InlineStyle, KeyPress,
+	Keymap, Modifiers, NodeId, PaintCx, Painted, PointerButton, Retention, ScrollPhase, Sheet, Tag,
+	TimerId, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::Preedit,
@@ -226,6 +222,16 @@ use stencil_ui::{
 	text, ui,
 };
 
+use self::{
+	compose::Composition,
+	keys::{Press, page_scrollback, press, send_key, term_mods},
+	look::cell_text,
+	paint::{Face, Frame, Row, Source},
+	pointer::{pointerdown, pointermove, pointerup},
+	segments::{Layout, Pos, Span},
+	track::{bar_move, bar_up},
+	wheel::wheel,
+};
 pub use self::{
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
@@ -235,21 +241,15 @@ pub use self::{
 	track::bar_down,
 	typing::{keydown, release_held, release_ready},
 };
-use self::{
-	compose::Composition,
-	keys::{Press, page_scrollback, press, send_key, term_mods},
-	look::cell_text,
-	paint::{Face, Frame, Row, Source},
-	pointer::{pointerdown, pointermove, pointerup},
-	segments::{Layout, Pos, Span},
-	track::{bar_move, bar_up},
-	typing::input,
-	wheel::wheel,
-};
 
 /// The grid stylesheet: palette tokens for both themes, rows, runs, cursor,
 /// IME field and the back-to-live pill. Apps add it after kit's sheets.
-pub const SHEET: Sheet = sheet!("termview.css", "../styles/termview.css");
+pub const SHEET: Sheet = sheet!(
+	"termview.css",
+	"../styles/termview.css",
+	tokens = "styles/sheets.tokens",
+	provides = "styles/termview.tokens"
+);
 
 /// Registers the Nerd Fonts symbols as `fonts`' private-use fallback.
 ///
@@ -268,7 +268,7 @@ pub const FONT_RANGE: (u16, u16) = (8, 32);
 /// Most arrow presses or wheel reports one wheel event sends to a program.
 const WHEEL_MAX: i32 = 24;
 /// How long the pointer rests on a URL before the host hears of it
-/// ([`TermHost::link_rested`], ms): passing over a link is no rest.
+/// ([`TermAction::LinkRested`], ms): passing over a link is no rest.
 const LINK_REST_MS: f64 = 80.0;
 /// How long a glide to a mark takes (ms).
 const GLIDE_MS: f64 = 420.0;
@@ -344,170 +344,298 @@ impl Resize {
 	}
 }
 
-/// The app document hosting grids: gives the grid's handlers the grid and
-/// its terminal by id, and receives what only the app can do (menus,
-/// typing and selection bookkeeping, opening URLs).
-///
-/// Which of several grids is active is the app's to tell from the events
-/// reaching each grid's container (a press, focus moving in).
-pub trait TermHost: HasUi + Sized + 'static {
-	/// Grid `id` with the document and its terminal (`None` while no program
-	/// runs); `None` when the grid is gone.
-	fn grid(&mut self, id: u64) -> Option<GridMut<'_, Self>>;
+/// Where a mounted grid reads its terminal: `None` while no program runs.
+pub trait TermData {
+	/// Lends the current terminal (`None` while no program runs) to `f` and
+	/// returns true; false when the source is disconnected (gone or currently
+	/// borrowed elsewhere), in which case the grid does nothing.
+	fn with_term(&self, f: &mut dyn FnMut(Option<&mut Terminal>)) -> bool;
+}
 
-	/// The secondary button (or ⌃-click on macOS) on grid `id`: the host
-	/// opens its context menu for `menu`.
-	fn grid_menu(&mut self, id: u64, menu: GridMenu);
+impl TermData for RefCell<Terminal> {
+	fn with_term(&self, f: &mut dyn FnMut(Option<&mut Terminal>)) -> bool {
+		let Ok(mut term) = self.try_borrow_mut() else {
+			return false;
+		};
+		f(Some(&mut term));
+		true
+	}
+}
 
-	/// The glyphs prompt bars draw the language runtimes' segments with,
-	/// read when a grid or [`PromptSample`] mounts: an app with its own
-	/// logos supplies them (Tern: its Python, Node and Go marks).
-	fn prompt_glyphs() -> PromptGlyphs {
-		PromptGlyphs::default()
+impl TermData for RefCell<Option<Terminal>> {
+	fn with_term(&self, f: &mut dyn FnMut(Option<&mut Terminal>)) -> bool {
+		let Ok(mut term) = self.try_borrow_mut() else {
+			return false;
+		};
+		f(term.as_mut());
+		true
+	}
+}
+
+/// A grid's terminal source ([`TermData`]).
+pub type TermSource = Rc<dyn TermData>;
+
+/// Synchronous policy and conventions provided for a grid via
+/// [`Document::provide`].
+#[derive(Clone, Default)]
+pub struct TermPolicy {
+	/// The glyphs prompt bars draw language runtimes' segments with (Tern:
+	/// its Python, Node and Go marks).
+	pub prompt_glyphs: PromptGlyphs,
+	/// Whether a plain click on a URL in the cells opens it, beside ⌘-click
+	/// (unless the program tracks the mouse or ⇧ is held).
+	pub plain_links:   bool,
+	/// Whether a finger selects cells the touch way (iOS's): a long press
+	/// selects the word under it with handles to drag.
+	pub touch_select:  bool,
+	/// Whether pastes (and multi-line/control IME commits) are emitted as
+	/// [`TermAction::Paste`] for the host to confirm/rewrite instead of
+	/// pasting straight into the terminal.
+	pub custom_paste:  bool,
+	/// Keys the app keeps while a grid has focus, beyond ⌘/Super chords.
+	pub keeps:         Option<Rc<dyn Fn(&Document, NodeId, &KeyPress) -> bool>>,
+	/// Whether plain `PageUp`/`PageDown` page the scrollback while a
+	/// program runs, as at a shell prompt.
+	pub pages:         Option<Rc<dyn Fn(&Document, NodeId) -> bool>>,
+	/// Whether the program is not ready for `input` yet (the grid holds it
+	/// in typing order, drawn at the cursor, until [`release_ready`] or
+	/// [`release_held`]).
+	pub holds:         Option<Rc<dyn Fn(&mut Document, NodeId, Sending<'_>) -> bool>>,
+	/// Text typed, committed by an IME, or pasted into the grid before it
+	/// goes to the program: true when the host took it instead.
+	pub take_text:     Option<Rc<dyn Fn(&mut Document, NodeId, &str) -> bool>>,
+	/// A key or text is about to go to the program.
+	pub sending:       Option<Rc<dyn Fn(&mut Document, NodeId, Sending<'_>)>>,
+	/// The host's text system moved the selection in the reported input text
+	/// (`anchor..focus` bytes); true when the app took it.
+	pub select_text:   Option<Rc<dyn Fn(&mut Document, NodeId, usize, usize) -> bool>>,
+	/// A finger's long press at viewport (`x`, `y`) before touch selection
+	/// selects the word there; true when the host handled it itself.
+	pub hold_gesture:  Option<Rc<dyn Fn(&mut Document, NodeId, f32, f32) -> bool>>,
+}
+
+fn rc_eq<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+	match (a, b) {
+		(None, None) => true,
+		(Some(a), Some(b)) => Rc::ptr_eq(a, b),
+		_ => false,
+	}
+}
+
+impl PartialEq for TermPolicy {
+	fn eq(&self, other: &Self) -> bool {
+		self.prompt_glyphs == other.prompt_glyphs
+			&& self.plain_links == other.plain_links
+			&& self.touch_select == other.touch_select
+			&& self.custom_paste == other.custom_paste
+			&& rc_eq(&self.keeps, &other.keeps)
+			&& rc_eq(&self.pages, &other.pages)
+			&& rc_eq(&self.holds, &other.holds)
+			&& rc_eq(&self.take_text, &other.take_text)
+			&& rc_eq(&self.sending, &other.sending)
+			&& rc_eq(&self.select_text, &other.select_text)
+			&& rc_eq(&self.hold_gesture, &other.hold_gesture)
+	}
+}
+
+impl fmt::Debug for TermPolicy {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("TermPolicy")
+			.field("prompt_glyphs", &self.prompt_glyphs)
+			.field("plain_links", &self.plain_links)
+			.field("touch_select", &self.touch_select)
+			.field("custom_paste", &self.custom_paste)
+			.field("keeps", &self.keeps.as_ref().map(|_| ".."))
+			.field("pages", &self.pages.as_ref().map(|_| ".."))
+			.field("holds", &self.holds.as_ref().map(|_| ".."))
+			.field("take_text", &self.take_text.as_ref().map(|_| ".."))
+			.field("sending", &self.sending.as_ref().map(|_| ".."))
+			.field("select_text", &self.select_text.as_ref().map(|_| ".."))
+			.field("hold_gesture", &self.hold_gesture.as_ref().map(|_| ".."))
+			.finish()
+	}
+}
+
+/// What a grid reports to the app: typed actions emitted from its root
+/// ([`GridHandle::root`]) via [`Document::emit`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum TermAction {
+	/// Secondary button (or ⌃-click on macOS), or a touch menu trigger.
+	Menu(GridMenu),
+	/// Mouse Back side button not taken by the program.
+	Back,
+	/// Key or text went to the program (or was held for it).
+	Typed,
+	/// A selection gesture finished with text selected.
+	Selected,
+	/// A detected or surface link was clicked.
+	OpenUrl {
+		/// Target URL or path.
+		url:  String,
+		/// Modifiers held at the click.
+		mods: Modifiers,
+	},
+	/// Pointer rested on a URL for [`LINK_REST_MS`].
+	LinkRested(String),
+	/// An OSC 8 hyperlink was clicked.
+	OpenHyperlink {
+		/// Hyperlink URI.
+		url:  String,
+		/// Modifiers held at the click.
+		mods: Modifiers,
+	},
+	/// Click on an over-budget command output marker asked for its full text.
+	Output(String),
+	/// A touch control over the cells acted.
+	Control(Control),
+	/// Touch selection chrome/gesture changed state.
+	TouchSelect(TouchSelect),
+	/// Turn rail scrubber grabbed or crossed to another turn.
+	Scrubbed(Scrub),
+	/// Text committed as a paste when [`TermPolicy::custom_paste`] is true.
+	Paste(String),
+}
+
+/// What a grid's root node holds: its [`Grid`] state and [`TermSource`].
+pub(crate) struct GridNode {
+	/// The grid.
+	pub(crate) grid:   Grid,
+	/// Where its terminal comes from.
+	pub(crate) source: TermSource,
+}
+
+/// A mounted terminal grid: the handle the app uses to reach its [`Grid`]
+/// and [`TermSource`]. A `Copy` of its root; every call does nothing (or
+/// returns `None`) once the root is removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GridHandle {
+	root: NodeId,
+}
+
+impl GridHandle {
+	/// Mounts a terminal grid under `parent` reading `source`.
+	///
+	/// Emits [`TermAction`]s from [`GridHandle::root`] and reads
+	/// [`TermPolicy`] from its document context.
+	pub fn mount(doc: &mut Document, parent: NodeId, source: TermSource) -> Self {
+		let grid = Grid::mount(doc, parent);
+		let root = grid.root;
+		doc.set_state(root, GridNode { grid, source });
+		doc.watch_context::<TermPolicy>(root, |doc, root| {
+			let glyphs = policy(doc, root).prompt_glyphs;
+			if let Some(mut node) = doc.take_state::<GridNode>(root) {
+				node.grid.drawn.bars.set_glyphs(doc, glyphs);
+				doc.set_state(root, node);
+			}
+		});
+		Self { root }
 	}
 
-	/// The mouse's Back side button on grid `id` where its program does not
-	/// take it (no mouse reporting, or a press on surface content): hosts
-	/// go back (Tern: omp's subagent view to the main session).
-	fn grid_back(&mut self, _id: u64) {}
-
-	/// Keys the app keeps while a grid has focus, beyond the ⌘ (on PCs the
-	/// Windows/Super key's) chords that stay with it unless the program
-	/// speaks the kitty keyboard protocol.
-	fn grid_keeps(&self, _press: &KeyPress) -> bool {
-		false
+	/// `.tv`: fills its box; receive [`TermAction`]s and provide
+	/// [`TermPolicy`] here.
+	pub const fn root(self) -> NodeId {
+		self.root
 	}
 
-	/// Whether plain `PageUp` and `PageDown` page grid `id`'s scrollback while a
-	/// program runs, as they do at a shell prompt (Tern: in a chat's
-	/// composer, whose transcript scrolls with the pane).
-	fn grid_pages(&self, _id: u64) -> bool {
-		false
+	/// The grid's state when mounted and not currently lent out.
+	pub fn get(self, doc: &Document) -> Option<&Grid> {
+		doc.state::<GridNode>(self.root).map(|n| &n.grid)
 	}
 
-	/// Text typed, committed by an IME or pasted into grid `id`, before it
-	/// goes to the program: true when the host took it instead (Tern: over
-	/// a native selection in a program's composer).
-	fn grid_text(&mut self, _id: u64, _text: &str) -> bool {
-		false
+	/// The grid's state, mutably, when mounted and not currently lent out.
+	pub fn get_mut(self, doc: &mut Document) -> Option<&mut Grid> {
+		doc.state_mut::<GridNode>(self.root).map(|n| &mut n.grid)
 	}
 
-	/// Whether grid `id`'s program is not ready for `input` yet (Tern: an
-	/// agent still starting, which takes keys only once it draws and a Return
-	/// only once its composer submits). The grid keeps it, and whatever is
-	/// typed after it, in typing order, its text drawn at the cursor; never a
-	/// paste or a key that signals. The host sends what it lets go with
-	/// [`release_ready`], which asks again of each, and everything with
-	/// [`release_held`] ahead of input it sends the program itself.
-	fn grid_holds(&mut self, _id: u64, _input: Sending<'_>) -> bool {
-		false
-	}
-
-	/// Pastes `text` into grid `id`'s program, bracketed when it asked: a
-	/// paste into the grid's input, or an input method committing several
-	/// characters with a line break or control character at once. Hosts may
-	/// rewrite or confirm it first (Tern:
-	/// kitty's `paste_actions`).
-	fn grid_paste(&mut self, id: u64, text: &str) {
-		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(id) {
-			term.paste(text, Vec::new());
-			grid.show_input(ui, term);
+	/// Replaces the terminal source (e.g. a restarted program or mirror).
+	pub fn set_source(self, doc: &mut Document, source: TermSource) {
+		if let Some(node) = doc.state_mut::<GridNode>(self.root) {
+			node.source = source;
 		}
 	}
 
-	/// A key or text the user typed (`input`) is about to go to grid `id`'s
-	/// program: hosts first send it what they held back from it, so it
-	/// reads both in typing order (Tern: what a field kept while the program
-	/// could not read input), and may expect what it does (Tern: the text
-	/// a composer will show).
-	fn grid_sending(&mut self, _id: u64, _input: Sending<'_>) {}
-
-	/// The host's text system moved the selection of the text grid `id`'s
-	/// input field reports for the app (`stencil_ui::HostText`): bytes
-	/// `anchor..focus` into the text last reported. True when the app took
-	/// it (Tern: a program's composer).
-	fn grid_select(&mut self, _id: u64, _anchor: usize, _focus: usize) -> bool {
-		false
+	/// Calls `f` with the grid, the document, and the current terminal
+	/// (`None` while no program runs); `None` when the grid is gone or its
+	/// source is disconnected.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Grid, &mut Document, Option<&mut Terminal>) -> R,
+	) -> Option<R> {
+		let mut out = None;
+		lend(doc, self.root, |grid, doc, term| out = Some(f(grid, doc, term)));
+		out
 	}
 
-	/// The user typed into grid `id` (a key or text went to its program):
-	/// hosts hide chrome that would distract while typing (Tern's floating
-	/// tab pill).
-	fn grid_typed(&mut self, _id: u64) {}
-
-	/// A selection gesture on grid `id` finished with text selected (a drag,
-	/// a double or triple click, a shift-click): hosts that copy on select
-	/// call [`Grid::copy`] here.
-	fn grid_selected(&mut self, _id: u64) {}
-
-	/// ⌘-click (⌃-click off macOS) on a URL in grid `id`, or a plain click
-	/// under [`TermHost::plain_links`], with the modifiers held (`mods`):
-	/// opens it. Hosts route it to the platform (e.g.
-	/// `stencil_system::System::open_url`), or elsewhere by their settings
-	/// and the modifiers (Tern: a browser block, ⌥ the other place).
-	fn open_url(&mut self, id: u64, url: &str, mods: Modifiers);
-
-	/// The pointer came to rest on URL `url` in grid `id` (for 80 ms, with
-	/// or without ⌘): a click may open it next.
-	/// Hosts that open links in pages of their own may ready the page's
-	/// server (`stencil_webview::WebDocument::warm_web`). Nothing by
-	/// default.
-	fn link_rested(&mut self, _id: u64, _url: &str) {}
-
-	/// [`TermHost::open_url`] for an OSC 8 hyperlink, whose text need not
-	/// show where it goes: hosts may confirm first (kitty's
-	/// `allow_hyperlinks ask`). Opens it by default.
-	fn open_hyperlink(&mut self, id: u64, url: &str, mods: Modifiers) {
-		self.open_url(id, url, mods);
+	/// Calls `f` with the grid and the document without borrowing the
+	/// terminal source; `None` when the grid is gone.
+	pub fn with_grid<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Grid, &mut Document) -> R,
+	) -> Option<R> {
+		let mut node = doc.take_state::<GridNode>(self.root)?;
+		let out = f(&mut node.grid, doc);
+		doc.set_state(self.root, node);
+		Some(out)
 	}
 
-	/// Whether a plain click on a URL in the cells opens it, beside
-	/// ⌘-click: the release of a press that did not drag, without ⇧ (which
-	/// extends a selection), unless the program tracks the mouse (it gets
-	/// the click). Off, only ⌘-click opens.
-	fn plain_links(&self) -> bool {
-		false
+	/// [`GridHandle::with`] over `term`, which the caller already holds
+	/// borrowed; `None` when the grid is gone.
+	pub fn with_term<R>(
+		self,
+		doc: &mut Document,
+		term: Option<&mut Terminal>,
+		f: impl FnOnce(&mut Grid, &mut Document, Option<&mut Terminal>) -> R,
+	) -> Option<R> {
+		let mut node = doc.take_state::<GridNode>(self.root)?;
+		let out = f(&mut node.grid, doc, term);
+		doc.set_state(self.root, node);
+		Some(out)
 	}
 
-	/// A click on the marker of output past its command's budget in grid
-	/// `id` asked for that command's whole output, `text`, which the
-	/// scrollback holds only in part: hosts show it (Tern: in the editor).
-	/// Does nothing by default.
-	fn grid_output(&mut self, _id: u64, _text: String) {}
-
-	/// A touch control grid `id` draws over its cells ([`Grid::set_touch`])
-	/// did what it does: hosts answer with feedback (Tern: a haptic). Does
-	/// nothing by default.
-	fn grid_control(&mut self, _id: u64, _control: Control) {}
-
-	/// Whether a finger selects cells the touch way (iOS's): a long
-	/// press selects the word under it with handles to drag, a drag only
-	/// scrolls and a tap off the selection clears it. Off (the default), a
-	/// long press opens the context menu (Tern: on the phone shell only).
-	fn touch_select(&self) -> bool {
-		false
+	/// Gives the grid keyboard focus.
+	pub fn focus(self, doc: &mut Document) {
+		self.with_grid(doc, |grid, doc| grid.focus(doc));
 	}
-
-	/// A finger's long press at viewport (`x`, `y`) on grid `id`, before
-	/// [`TermHost::touch_select`] selects the word there (a URL the cells
-	/// recognize still opens the context menu with it): true when the host
-	/// handled the press itself (Tern: a path it recognizes), which ends it.
-	fn grid_hold(&mut self, _id: u64, _x: f32, _y: f32) -> bool {
-		false
-	}
-
-	/// The touch selection on grid `id` changed (`what`): hosts play the
-	/// moment's haptic and show, hide or drop their edit menu, mounted in
-	/// [`Grid::selection_anchor`]. Does nothing by default.
-	fn grid_touch_select(&mut self, _id: u64, _what: TouchSelect) {}
-
-	/// A finger scrubbing grid `id`'s turn rail grabbed it or reached
-	/// another turn ([`Scrub`]): hosts with an actuator play a haptic.
-	/// Does nothing by default.
-	fn grid_scrubbed(&mut self, _id: u64, _scrub: Scrub) {}
 }
 
-/// What happened to a grid's touch selection ([`TermHost::grid_touch_select`]).
+/// The active [`TermPolicy`] for `root` (or [`TermPolicy::default`]).
+pub(crate) fn policy(doc: &Document, root: NodeId) -> TermPolicy {
+	doc.context::<TermPolicy>(root).cloned().unwrap_or_default()
+}
+
+/// Lends grid `root`'s state, the document, and its terminal to `f`.
+/// Returns false when the grid is gone or its source is disconnected.
+pub(crate) fn lend(
+	doc: &mut Document,
+	root: NodeId,
+	f: impl FnOnce(&mut Grid, &mut Document, Option<&mut Terminal>),
+) -> bool {
+	let Some(mut node) = doc.take_state::<GridNode>(root) else {
+		return false;
+	};
+	let source = Rc::clone(&node.source);
+	let mut f = Some(f);
+	let ran = source.with_term(&mut |term| {
+		if let Some(f) = f.take() {
+			f(&mut node.grid, doc, term);
+		}
+	});
+	doc.set_state(root, node);
+	ran
+}
+
+/// [`lend`] for handlers that touch only grid/DOM state (not `Terminal`).
+pub(crate) fn run_bare(doc: &mut Document, root: NodeId, f: impl FnOnce(&mut Grid, &mut Document)) {
+	let Some(mut node) = doc.take_state::<GridNode>(root) else {
+		return;
+	};
+	f(&mut node.grid, doc);
+	doc.set_state(root, node);
+}
+
+/// What happened to a grid's touch selection ([`TermAction::TouchSelect`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchSelect {
 	/// A long press selected a word: the handles are up.
@@ -524,19 +652,19 @@ pub enum TouchSelect {
 	Cleared,
 }
 
-/// What is about to go to a grid's program ([`TermHost::grid_sending`]).
+/// What is about to go to a grid's program ([`TermPolicy::sending`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sending<'a> {
 	/// Text typed or committed by an input method, written as typed.
 	Text(&'a str),
 	/// Text an input method committed going as a paste
-	/// ([`TermHost::grid_paste`]).
+	/// ([`TermPolicy::custom_paste`] / [`TermAction::Paste`]).
 	Paste(&'a str),
 	/// A key with its modifiers, encoded for the program.
 	Key(TermKey, Mods),
 }
 
-/// A context-menu request on a grid ([`TermHost::grid_menu`]).
+/// A context-menu request on a grid ([`TermAction::Menu`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GridMenu {
 	/// Viewport x of the press.
@@ -549,7 +677,7 @@ pub struct GridMenu {
 	/// in surface content ([`link_at`]).
 	pub link:          Option<String>,
 	/// [`GridMenu::link`] is a cell's OSC 8 hyperlink
-	/// ([`TermHost::open_hyperlink`]).
+	/// ([`TermAction::OpenHyperlink`]).
 	pub hyperlink:     bool,
 	/// The URL the selected text is, when it is exactly one
 	/// ([`stencil_term::Screen::selection_url`]): offered like
@@ -564,7 +692,7 @@ pub struct GridMenu {
 /// markdown link to a workspace document, `docs/a.md`: a path) or
 /// `code.md-loc[data-go]` (a file location chip: a path and `#L12`). Surfaces
 /// open it on ⌘-click; the context menu offers it ([`GridMenu::link`]).
-pub fn link_at<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<String> {
+pub fn link_at(ui: &Document, node: NodeId) -> Option<String> {
 	let el = ui.closest(node, "[data-href],a[href],.ilink[data-go],code.md-loc[data-go]")?;
 	ui.attr(el, "data-href")
 		.or_else(|| ui.attr(el, "href"))
@@ -666,32 +794,19 @@ impl Default for Options {
 	}
 }
 
-/// A grid borrowed from its [`TermHost`] with the document and terminal.
-pub struct GridMut<'a, A: 'static> {
-	/// The document.
-	pub ui:   &'a mut Ui<A>,
-	/// The grid.
-	pub grid: &'a mut Grid,
-	/// Its terminal, `None` while no program runs.
-	pub term: Option<&'a mut Terminal>,
-}
-
-/// The host's id of the grid whose root holds it (node state), for
-/// [`resized`].
-struct GridKey(u64);
-
-/// A grid's root changed size ([`Ui::observe_size`]): the next
+/// A grid's root changed size ([`Document::observe_size`]): the next
 /// [`Grid::fit`] fits the new box, and the dock's content reads the pane's
 /// height as `--tv-h` (px; a composer keeps to its share of it).
-fn resized<A: TermHost>(app: &mut A, root: NodeId, size: gfx::Size) {
-	let Some(&GridKey(id)) = app.ui().state::<GridKey>(root) else {
-		return;
+fn resized(doc: &mut Document, root: NodeId, size: gfx::Size) {
+	let dock = {
+		let Some(node) = doc.state_mut::<GridNode>(root) else {
+			return;
+		};
+		let old = node.grid.sizing.size.replace(size);
+		(old.is_none_or(|old| old.h.to_bits() != size.h.to_bits())).then_some(node.grid.dock.el)
 	};
-	if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
-		let old = grid.sizing.size.replace(size);
-		if old.is_none_or(|old| old.h.to_bits() != size.h.to_bits()) {
-			ui.style(grid.dock.el).var("--tv-h", Length::Px(size.h));
-		}
+	if let Some(dock) = dock {
+		doc.style(dock).var("--tv-h", Length::Px(size.h));
 	}
 }
 
@@ -778,7 +893,10 @@ impl Painted for Cells {
 	}
 
 	/// As [`Frame`]'s: kitty pictures may lie past the element's box.
-	fn ink(&self, _: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 
@@ -813,11 +931,14 @@ struct Effects(Vec<caret::Shape>);
 impl Painted for Effects {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let ink = cx.style.color(P::Color);
-		caret::draw(cx.scene, &self.0, ink, [cx.content.x, cx.content.y].into());
+		caret::draw(cx.scene, &self.0, ink, [cx.content.raw().x, cx.content.raw().y].into());
 	}
 
 	/// Trails run wherever the caret went: never culled.
-	fn ink(&self, _: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -825,8 +946,6 @@ impl Painted for Effects {
 /// One mounted terminal grid (see the crate docs).
 #[derive(Default)]
 pub struct Grid {
-	/// The host's id for this grid.
-	id:        u64,
 	/// Drawing and key options.
 	options:   Options,
 	/// `.tv`: pointer and wheel target, measured for the grid size.
@@ -958,7 +1077,7 @@ struct Typing {
 	/// ([`Grid::composition`]).
 	preedit: Option<Preedit>,
 	/// Typing held back from the program, in typing order
-	/// ([`TermHost::grid_holds`]).
+	/// ([`TermPolicy::holds`]).
 	held:    VecDeque<typing::Held>,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict: predict::Predictor,
@@ -989,6 +1108,8 @@ struct Sizing {
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:        f32,
+	/// Requested width before clamping to the latest pane size.
+	aside_want:   Option<f32>,
 	/// Width reserved at the right edge for a sheet in the layer (px,
 	/// [`Grid::set_aside`]).
 	aside:        f32,
@@ -1172,7 +1293,7 @@ struct Mouse {
 	/// A primary press on surface content is down (its release may finish
 	/// a document text selection).
 	surface_press: bool,
-	/// The URL a plain press landed on ([`TermHost::plain_links`]): its
+	/// The URL a plain press landed on ([`TermPolicy::plain_links`]): its
 	/// release opens it unless the press dragged a selection.
 	link:          Option<CellUrl>,
 	/// The marker row of folded or over-budget output a plain press landed
@@ -1210,7 +1331,7 @@ struct Fingers {
 	/// A flick coasting on after the finger lifted ([`coast`](wheel::coast)).
 	coast:  Option<Coast>,
 	/// The touch selection's handles, loupe and menu anchor, once a long
-	/// press made one ([`TermHost::touch_select`]).
+	/// press made one ([`TermPolicy::touch_select`]).
 	tsel:   Option<touchsel::TouchSel>,
 	/// The touch controls over the cells, while the host wants them
 	/// ([`Grid::set_touch`]).
@@ -1507,142 +1628,163 @@ pub enum Target {
 }
 
 impl Grid {
-	/// Mounts grid `id` (the host's key for [`TermHost::grid`]) into
-	/// `parent`, which it fills.
-	pub fn mount<A: TermHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="tv"
-				on:pointerdown={move |app: &mut A, ev| pointerdown(app, id, ev)}
-				on:pointermove={move |app: &mut A, ev| pointermove(app, id, ev)}
-				on:pointerup={move |app: &mut A, ev| pointerup(app, id, ev)}
-				on:wheel={move |app: &mut A, ev| wheel(app, id, ev)}>
-				<div ref=body class="tv-grid">
-					<div ref=rows class="tv-rows" aria-label={stencil_i18n::tr!("grid.label")}/>
-					<div ref=pbars class="tv-pbars" aria-hidden="true"/>
-					<div ref=blocks class="tv-blocks"/>
-					<div ref=flashes class="tv-flashes" aria-hidden="true"/>
-					<span ref=chip class="tv-copied" aria-hidden="true">
-						<i:check/>{stencil_i18n::tr!("grid.copied")}
-					</span>
-					<div ref=pulse class="tv-hitpulse" aria-hidden="true"/>
-					<div ref=fx class="tv-fx" aria-hidden="true"/>
-					<div ref=cursor class="tv-cursor gone"/>
-					<textarea ref=input class="tv-input"
+	/// Mounts a grid into `parent`, which it fills.
+	pub(crate) fn mount(doc: &mut Document, parent: NodeId) -> Self {
+		let [
+			mut body,
+			mut rows,
+			mut pbars,
+			mut blocks,
+			mut flashes,
+			mut chip,
+			mut pulse,
+			mut fx,
+			mut cursor,
+			mut input,
+			mut pill,
+			mut back,
+			mut turn,
+			mut dock,
+			mut fx_top,
+			mut cover,
+			mut layer,
+			mut bar,
+			mut grip,
+			mut grip_title,
+			mut grip_sub,
+		] = [NodeId::default(); 21];
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		ui!(patch doc, root =>
+			<div class="tv">
+				<div ref={&mut body} class="tv-grid">
+					<div ref={&mut rows} class="tv-rows" aria-label={stencil_i18n::tr!("grid.label")}/>
+					<div ref={&mut pbars} class="tv-pbars" aria-hidden="true"/>
+					<div ref={&mut blocks} class="tv-blocks"/>
+					<div ref={&mut flashes} class="tv-flashes" aria-hidden="true"/>
+					<span ref={&mut chip} class="tv-copied" aria-hidden="true"/>
+					<div ref={&mut pulse} class="tv-hitpulse" aria-hidden="true"/>
+					<div ref={&mut fx} class="tv-fx" aria-hidden="true"/>
+					<div ref={&mut cursor} class="tv-cursor gone"/>
+					<textarea ref={&mut input} class="tv-input"
 						aria-label={stencil_i18n::tr!("grid.input")} spellcheck="false"
-						autocomplete="off"
-						on:keydown={move |app: &mut A, ev| keydown(app, id, ev)}
-						on:input={move |app: &mut A, ev| input(app, id, ev)}/>
+						autocomplete="off"/>
 				</div>
-				<button ref=pill class="tv-back" aria-label={stencil_i18n::tr!("grid.back_to_live")}
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, ev| {
-						if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
-							if ui.direct(ev.pointer) {
-								grid.glide_to_end(ui, term);
-							} else {
-								grid.scroll_to_end(ui, term);
-							}
-						}
-					}}>
-					<i:arrow-down/><span ref=back class="lbl"/>
+				<button ref={&mut pill} class="tv-back" aria-label={stencil_i18n::tr!("grid.back_to_live")}>
+					<span ref={&mut back} class="lbl"/>
 					<span class="latest">{stencil_i18n::tr!("grid.latest")}</span>
-					<span ref=turn class="turn"/>
+					<span ref={&mut turn} class="turn"/>
 				</button>
-				<div ref=dock class="tv-dock"/>
-				<div ref=fx_top class="tv-fx top" aria-hidden="true"/>
-				<div ref=cover class="tv-cover"/>
-				<div ref=layer class="tv-layer"/>
-				<div ref=bar class="tv-bar" aria-hidden="true"
-					on:pointerdown={move |app: &mut A, ev| bar_down(app, id, ev)}
-					on:pointermove={move |app: &mut A, ev| bar_move(app, id, ev)}
-					on:pointerup={move |app: &mut A, ev| bar_up(app, id, ev)}>
-					<div ref=grip class="tv-grip">
+				<div ref={&mut dock} class="tv-dock"/>
+				<div ref={&mut fx_top} class="tv-fx top" aria-hidden="true"/>
+				<div ref={&mut cover} class="tv-cover"/>
+				<div ref={&mut layer} class="tv-layer"/>
+				<div ref={&mut bar} class="tv-bar" aria-hidden="true">
+					<div ref={&mut grip} class="tv-grip">
 						<div class="tv-knob"/>
-						<div class="tv-bubble"><b ref=grip_title/><span ref=grip_sub/></div>
+						<div class="tv-bubble"><b ref={&mut grip_title}/><span ref={&mut grip_sub}/></div>
 					</div>
 				</div>
 			</div>
 		);
+		IconHandle::mount(Icon::Check, doc, chip);
+		doc.append_text(chip, &stencil_i18n::tr!("grid.copied"));
+		let pill_icon = IconHandle::mount(Icon::ArrowDown, doc, pill).root;
+		doc.insert_before(pill, pill_icon, Some(back));
+		doc.on_event(root, EventKind::PointerDown, move |doc, ev| pointerdown(doc, root, ev));
+		doc.on_event(root, EventKind::PointerMove, move |doc, ev| pointermove(doc, root, ev));
+		doc.on_event(root, EventKind::PointerUp, move |doc, ev| pointerup(doc, root, ev));
+		doc.on_event(root, EventKind::Wheel, move |doc, ev| wheel(doc, root, ev));
+		doc.on_event(input, EventKind::KeyDown, move |doc, ev| keydown(doc, root, ev));
+		doc.on_event(input, EventKind::Input, move |doc, ev| typing::input(doc, root, ev));
+		doc.on_event(pill, EventKind::PointerDown, |_, ev| ev.stop());
+		doc.on_event(pill, EventKind::Click, move |doc, ev| {
+			lend(doc, root, |grid, doc, term| {
+				if let Some(term) = term {
+					if doc.direct(ev.pointer) {
+						grid.glide_to_end(doc, term);
+					} else {
+						grid.scroll_to_end(doc, term);
+					}
+				}
+			});
+		});
+		doc.on_event(bar, EventKind::PointerDown, move |doc, ev| bar_down(doc, root, ev));
+		doc.on_event(bar, EventKind::PointerMove, move |doc, ev| bar_move(doc, root, ev));
+		doc.on_event(bar, EventKind::PointerUp, move |doc, ev| bar_up(doc, root, ev));
 		// The host's text system selecting in the text the app reports for
-		// the field ([`TermHost::grid_select`]).
-		ui.on(r.input, EventKind::BeforeInput, move |app: &mut A, ev: &mut Event| {
+		// the field ([`TermPolicy::select_text`]).
+		doc.on_event(input, EventKind::BeforeInput, move |doc, ev| {
 			if let Some(stencil_ui::BeforeInput::Select { anchor, focus }) = ev.before_input
-				&& app.grid_select(id, anchor, focus)
+				&& policy(doc, root)
+					.select_text
+					.as_ref()
+					.is_some_and(|f| f(doc, root, anchor, focus))
 			{
 				ev.prevent();
 			}
 		});
 		// A contact the system took away (a pinch, an OS gesture) ends the
 		// finger's pan.
-		ui.on(r.root, EventKind::PointerCancel, move |app: &mut A, _: &mut Event| {
-			if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
+		doc.on_event(root, EventKind::PointerCancel, move |doc, _| {
+			run_bare(doc, root, |grid, doc| {
 				grid.fingers.touch = None;
-				touchsel::cancel(ui, grid);
-			}
+				touchsel::cancel(doc, grid);
+			});
 		});
 		// A tap on a touch control over the cells, or on surface content
 		// asking for the menu (`[data-grid-menu]`).
-		ui.on(r.root, EventKind::Click, move |app: &mut A, ev: &mut Event| {
-			inline::click(app, id, ev);
+		doc.on_event(root, EventKind::Click, move |doc, ev| {
+			inline::click(doc, root, ev);
 		});
-		ui.on(r.bar, EventKind::PointerCancel, move |app: &mut A, _: &mut Event| {
-			if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
-				rail::cancel(ui, grid);
-				overview::release(ui, grid.track.bar);
-			}
+		doc.on_event(bar, EventKind::PointerCancel, move |doc, _| {
+			run_bare(doc, root, |grid, doc| {
+				rail::cancel(doc, grid);
+				overview::release(doc, grid.track.bar);
+			});
 		});
-		ui.on(r.bar, EventKind::PointerLeave, move |app: &mut A, _: &mut Event| {
-			if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
-				overview::hover(ui, grid.track.bar, None);
-			}
+		doc.on_event(bar, EventKind::PointerLeave, move |doc, _| {
+			run_bare(doc, root, |grid, doc| {
+				overview::hover(doc, grid.track.bar, None);
+			});
 		});
-		overview::install(ui, r.bar, None);
-		ui.set_painted(r.rows, Cells::default());
-		ui.set_painted(r.fx, Effects::default());
-		ui.set_painted(r.fx_top, Effects::default());
-		ui.set_painted(r.cursor, paint::CursorSprite(None));
-		ui.set_state(r.root, GridKey(id));
-		ui.observe_size(r.root, resized::<A>);
+		overview::install(doc, bar, None);
+		doc.set_painted(rows, Cells::default());
+		doc.set_painted(fx, Effects::default());
+		doc.set_painted(fx_top, Effects::default());
+		doc.set_painted(cursor, paint::CursorSprite(None));
+		doc.observe_size(root, resized);
+		let glyphs = policy(doc, root).prompt_glyphs;
 		let mut grid = Self {
-			id,
 			options: Options::default(),
-			root: r.root,
-			body: r.body,
-			cursor: Cursor { el: r.cursor, fx: r.fx, blinks: true, window: true, ..Cursor::default() },
-			editor: Editor { fx_top: r.fx_top, ..Editor::default() },
-			typing: Typing { input: r.input, ..Typing::default() },
+			root,
+			body,
+			cursor: Cursor { el: cursor, fx, blinks: true, window: true, ..Cursor::default() },
+			editor: Editor { fx_top, ..Editor::default() },
+			typing: Typing { input, ..Typing::default() },
 			sizing: Sizing { font: 12, ..Sizing::default() },
-			drawn: Drawn {
-				rows_el: r.rows,
-				bars: prompt::Bars::new(r.pbars, A::prompt_glyphs()),
-				..Drawn::default()
-			},
+			drawn: Drawn { rows_el: rows, bars: prompt::Bars::new(pbars, glyphs), ..Drawn::default() },
 			view: Viewport::default(),
 			scrolling: Scrolling::default(),
-			surfaces: Surfaces {
-				blocks_el: r.blocks,
-				layer: r.layer,
-				cover: r.cover,
-				..Surfaces::default()
-			},
-			dock: Dock { el: r.dock, ..Dock::default() },
+			surfaces: Surfaces { blocks_el: blocks, layer, cover, ..Surfaces::default() },
+			dock: Dock { el: dock, ..Dock::default() },
 			track: Track {
-				bar: r.bar,
-				grip: rail::Grip { el: r.grip, title: r.grip_title, sub: r.grip_sub },
+				bar,
+				grip: rail::Grip { el: grip, title: grip_title, sub: grip_sub },
 				..Track::default()
 			},
-			pill: Pill { el: r.pill, back: r.back, turn: r.turn, ..Pill::default() },
+			pill: Pill { el: pill, back, turn, ..Pill::default() },
 			mouse: Mouse::default(),
 			fingers: Fingers::default(),
-			flash: Flash { flashes: r.flashes, chip: r.chip, pulse: r.pulse, ..Flash::default() },
+			flash: Flash { flashes, chip, pulse, ..Flash::default() },
 		};
-		grid.set_options(ui, Options::default());
+		grid.set_options(doc, Options::default());
 		grid
 	}
 
 	/// Applies `options`; a padding change refits on the next
 	/// [`Grid::fit`], a color change redraws every row.
-	pub fn set_options<A: 'static>(&mut self, ui: &mut Ui<A>, options: Options) {
+	pub fn set_options(&mut self, ui: &mut Document, options: Options) {
 		if self.options == options && self.sizing.metrics.is_some() {
 			return;
 		}
@@ -1698,11 +1840,6 @@ impl Grid {
 	/// dock, the program's composer ([`Grid::set_caret`]).
 	pub const fn at_composer(&self) -> bool {
 		self.editor.composer
-	}
-
-	/// The host's id for this grid.
-	pub const fn id(&self) -> u64 {
-		self.id
 	}
 }
 

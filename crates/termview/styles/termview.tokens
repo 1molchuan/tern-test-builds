@@ -1,0 +1,26 @@
+# The terminal view's palette (`termview.css`; a theme may redefine it), and
+# the type scale its host app supplies (`--tp-*`, Tern's touch metrics).
+
+--ansi0    <color>
+--ansi1    <color>
+--ansi10   <color>
+--ansi11   <color>
+--ansi12   <color>
+--ansi13   <color>
+--ansi14   <color>
+--ansi15   <color>
+--ansi2    <color>
+--ansi3    <color>
+--ansi4    <color>
+--ansi5    <color>
+--ansi6    <color>
+--ansi7    <color>
+--ansi8    <color>
+--ansi9    <color>
+--tp-ctl   <length>
+--tp-meta  <length>
+--tp-text  <length>
+--tp-tint  <color>
+--tv-bg    <color>
+--tv-fg    <color>
+--tv-sel-a <color>  inline

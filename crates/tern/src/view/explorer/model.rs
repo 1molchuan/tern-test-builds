@@ -485,7 +485,10 @@ pub fn local_volumes(host: HostId) -> Vec<PlaceItem> {
 	if !hosts::on_this_machine(host) {
 		return Vec::new();
 	}
+	#[cfg(desktop)]
 	let mut out = Vec::new();
+	#[cfg(not(desktop))]
+	let out = Vec::new();
 	#[cfg(target_os = "macos")]
 	{
 		out.push(PlaceItem {
@@ -558,20 +561,11 @@ pub fn local_volumes(host: HostId) -> Vec<PlaceItem> {
 
 /// Computes the ancestor base root for Miller Columns mode: uses `repo` if
 /// `dir` lies inside it, else `home` if inside it, else the filesystem root.
-pub fn columns_base(dir: &Path, repo: Option<&Path>, home: Option<&Path>) -> PathBuf {
-	if let Some(repo) = repo
-		&& dir.starts_with(repo)
-	{
-		return repo.to_path_buf();
-	}
-	if let Some(home) = home
-		&& dir.starts_with(home)
-	{
-		return home.to_path_buf();
-	}
-	dir.ancestors()
-		.last()
-		.map_or_else(|| dir.to_path_buf(), Path::to_path_buf)
+pub fn columns_base<'a>(dir: &'a Path, repo: Option<&'a Path>, home: Option<&'a Path>) -> &'a Path {
+	repo
+		.filter(|root| dir.starts_with(root))
+		.or_else(|| home.filter(|root| dir.starts_with(root)))
+		.unwrap_or_else(|| dir.ancestors().last().unwrap_or(dir))
 }
 
 #[cfg(test)]

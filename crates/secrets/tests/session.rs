@@ -7,24 +7,22 @@ use serde_json::json;
 use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform as platform;
 use stencil_secrets::{Accounts, Secrets};
-use stencil_ui::{EventKind, HasUi, Ui};
+use stencil_ui::{Document, EventKind};
 use stencil_window::{App, Doc, Extensions, Mode};
 
 /// A document that keeps a secret from a button.
 struct Keeper {
 	/// The UI.
-	ui:      Ui<Self>,
+	ui:      Document,
 	/// Its secure storage, taken at boot.
 	secrets: Secrets,
 }
 
-impl HasUi for Keeper {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Keeper {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl Doc for Keeper {}
 
 impl Harness for Keeper {
 	type World = NoWorld<Self>;
@@ -44,18 +42,20 @@ impl App for Keeper {
 
 	fn boot(_: &[String], mode: Mode) -> Result<Self, String> {
 		stencil_secrets::boot(mode);
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet("keeper.css", "div{height:50px}");
 		let body = ui.body();
 		let keep = ui.create(stencil_ui::Tag::Div);
 		ui.append(body, keep);
 		ui.add_class(keep, "keep");
-		ui.on(keep, EventKind::Click, |app: &mut Self, _| {
-			app.secrets
+		let secrets = stencil_secrets::secrets();
+		let store = secrets.clone();
+		ui.on(keep, EventKind::Click, move |_, _| {
+			store
 				.set("token", b"s3cret")
 				.expect("the headless store takes it");
 		});
-		Ok(Self { ui, secrets: stencil_secrets::secrets() })
+		Ok(Self { ui, secrets })
 	}
 }
 

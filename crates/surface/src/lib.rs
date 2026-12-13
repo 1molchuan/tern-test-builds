@@ -143,70 +143,103 @@ pub use self::{
 /// ([`stencil_kit::add_sheets`]) after kit's and termview's, before their own.
 ///
 /// The kinds in both themes come first, then the `omp.*` role sheets, then
-/// one sheet per [`Chat`] style (each scoped to its region class), so a later
-/// sheet's rule beats an earlier one's of equal specificity. The phone's
+/// one sheet per [`Chat`] style, so a later sheet's rule beats an earlier
+/// one's of equal specificity. Each chat style is an `@scope` rooted at its
+/// region class and limited by the other two (`@scope (.sf-chat-reader) to
+/// (.sf-chat-spine, .sf-chat-console)`), so a region of one style inside
+/// another's takes none of the outer style's rules, and the nearest region's
+/// win. The role sheets' region-rooted rules (`.sf-main …`, `.sf-region.sf-dock
+/// …`) are `@scope (.sf-main)` / `@scope (.sf-region)` with `:scope` keeping
+/// their specificity: on one region element every scope has the same
+/// proximity, so source order still settles them against the chat styles.
+/// A scoped rule beats an unscoped one of equal specificity wherever it
+/// stands, so a region rule a later unscoped rule overrides at equal
+/// specificity stays unscoped. Their own tokens (`--rd-*`, `--sp-*`, `--cn-*`)
+/// and the transcript's rhythm (`--sf-turn-gap`, `--sf-work-gap`) are scoped
+/// defaults in the `defaults` cascade layer: any unlayered rule, a chat style's
+/// or the host app's, sets them at any specificity. The phone's
 /// (`html.tn-phone`) come last: on a phone they win over every chat style.
 pub const SHEETS: &[Sheet] = &[
-	sheet!("surface.css", "../styles/surface.css"),
-	sheet!("surface-crash.css", "../styles/crash.css"),
-	sheet!("surface-content.css", "../styles/content.css"),
-	sheet!("surface-doc.css", "../styles/doc.css"),
-	sheet!("surface-data.css", "../styles/data.css"),
-	sheet!("surface-list.css", "../styles/list.css"),
-	sheet!("surface-input.css", "../styles/input.css"),
-	sheet!("surface-controls.css", "../styles/controls.css"),
-	sheet!("surface-lens.css", "../styles/lens.css"),
-	sheet!("surface-el.css", "../styles/el.css"),
-	sheet!("surface-attachment.css", "../styles/attachment.css"),
-	sheet!("surface-avatar.css", "../styles/avatar.css"),
-	sheet!("surface-breadcrumb.css", "../styles/breadcrumb.css"),
-	sheet!("surface-buttons.css", "../styles/buttons.css"),
-	sheet!("surface-calendar.css", "../styles/calendar.css"),
-	sheet!("surface-carousel.css", "../styles/carousel.css"),
-	sheet!("surface-cite.css", "../styles/cite.css"),
-	sheet!("surface-drag.css", "../styles/drag.css"),
-	sheet!("surface-empty.css", "../styles/empty.css"),
-	sheet!("surface-field.css", "../styles/field.css"),
-	sheet!("surface-menu.css", "../styles/menu.css"),
-	sheet!("surface-menubar.css", "../styles/menubar.css"),
-	sheet!("surface-message.css", "../styles/message.css"),
-	sheet!("surface-nav.css", "../styles/nav.css"),
-	sheet!("surface-otp.css", "../styles/otp.css"),
-	sheet!("surface-pager.css", "../styles/pager.css"),
-	sheet!("surface-questions.css", "../styles/questions.css"),
-	sheet!("surface-scroll.css", "../styles/scroll.css"),
-	sheet!("surface-select.css", "../styles/select.css"),
-	sheet!("surface-skeleton.css", "../styles/skeleton.css"),
-	sheet!("surface-slider.css", "../styles/slider.css"),
-	sheet!("surface-split.css", "../styles/split.css"),
-	sheet!("surface-stacktrace.css", "../styles/stacktrace.css"),
-	sheet!("surface-suggestions.css", "../styles/suggestions.css"),
-	sheet!("surface-switch.css", "../styles/switch.css"),
-	sheet!("surface-trace.css", "../styles/trace.css"),
-	sheet!("surface-web.css", "../styles/web.css"),
-	sheet!("omp.css", "../styles/omp.css"),
-	sheet!("omp-pickers.css", "../styles/omp-pickers.css"),
-	sheet!("omp-prefs.css", "../styles/omp-prefs.css"),
-	sheet!("omp-transcript.css", "../styles/omp-transcript.css"),
-	sheet!("surface-work-review.css", "../styles/work-review.css"),
-	sheet!("surface-work-review-inspector.css", "../styles/work-review-inspector.css"),
-	sheet!("surface-work-review-patch.css", "../styles/work-review-patch.css"),
-	sheet!("omp-tools.css", "../styles/omp-tools.css"),
-	sheet!("omp-composer.css", "../styles/omp-composer.css"),
-	sheet!("omp-agents.css", "../styles/omp-agents.css"),
-	sheet!("omp-panels.css", "../styles/omp-panels.css"),
-	sheet!("omp-apps.css", "../styles/omp-apps.css"),
-	sheet!("omp-tray.css", "../styles/omp-tray.css"),
-	sheet!("omp-fleet.css", "../styles/omp-fleet.css"),
-	sheet!("omp-tape.css", "../styles/omp-tape.css"),
-	sheet!("omp-chat-reader.css", "../styles/omp-chat-reader.css"),
-	sheet!("omp-chat-spine.css", "../styles/omp-chat-spine.css"),
-	sheet!("omp-chat-console.css", "../styles/omp-chat-console.css"),
-	sheet!("omp-phone.css", "../styles/omp-phone.css"),
-	sheet!("omp-phone-pickers.css", "../styles/omp-phone-pickers.css"),
-	sheet!("omp-phone-panels.css", "../styles/omp-phone-panels.css"),
-	sheet!("omp-phone-forms.css", "../styles/omp-phone-forms.css"),
-	sheet!("omp-chat-rewind.css", "../styles/omp-chat-rewind.css"),
-	sheet!("omp-chat-touch.css", "../styles/omp-chat-touch.css"),
-	sheet!("omp-compact.css", "../styles/omp-compact.css"),
+	sheet!("surface.css", "../styles/surface.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-crash.css", "../styles/crash.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-content.css", "../styles/content.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-doc.css", "../styles/doc.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-data.css", "../styles/data.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-list.css", "../styles/list.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-input.css", "../styles/input.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-controls.css", "../styles/controls.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-lens.css", "../styles/lens.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-el.css", "../styles/el.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-attachment.css", "../styles/attachment.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-avatar.css", "../styles/avatar.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-breadcrumb.css", "../styles/breadcrumb.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-buttons.css", "../styles/buttons.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-calendar.css", "../styles/calendar.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-carousel.css", "../styles/carousel.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-cite.css", "../styles/cite.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-drag.css", "../styles/drag.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-empty.css", "../styles/empty.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-field.css", "../styles/field.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-menu.css", "../styles/menu.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-menubar.css", "../styles/menubar.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-message.css", "../styles/message.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-nav.css", "../styles/nav.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-otp.css", "../styles/otp.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-pager.css", "../styles/pager.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-questions.css", "../styles/questions.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-scroll.css", "../styles/scroll.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-select.css", "../styles/select.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-skeleton.css", "../styles/skeleton.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-slider.css", "../styles/slider.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-split.css", "../styles/split.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-stacktrace.css", "../styles/stacktrace.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-suggestions.css", "../styles/suggestions.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-switch.css", "../styles/switch.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-trace.css", "../styles/trace.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-web.css", "../styles/web.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp.css", "../styles/omp.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-pickers.css", "../styles/omp-pickers.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-prefs.css", "../styles/omp-prefs.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-transcript.css", "../styles/omp-transcript.css", tokens = "styles/sheets.tokens"),
+	sheet!("surface-work-review.css", "../styles/work-review.css", tokens = "styles/sheets.tokens"),
+	sheet!(
+		"surface-work-review-inspector.css",
+		"../styles/work-review-inspector.css",
+		tokens = "styles/sheets.tokens"
+	),
+	sheet!(
+		"surface-work-review-patch.css",
+		"../styles/work-review-patch.css",
+		tokens = "styles/sheets.tokens"
+	),
+	sheet!("omp-tools.css", "../styles/omp-tools.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-composer.css", "../styles/omp-composer.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-agents.css", "../styles/omp-agents.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-panels.css", "../styles/omp-panels.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-apps.css", "../styles/omp-apps.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-tray.css", "../styles/omp-tray.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-fleet.css", "../styles/omp-fleet.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-tape.css", "../styles/omp-tape.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-chat-reader.css", "../styles/omp-chat-reader.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-chat-spine.css", "../styles/omp-chat-spine.css", tokens = "styles/sheets.tokens"),
+	sheet!(
+		"omp-chat-console.css",
+		"../styles/omp-chat-console.css",
+		tokens = "styles/sheets.tokens"
+	),
+	sheet!("omp-phone.css", "../styles/omp-phone.css", tokens = "styles/sheets.tokens"),
+	sheet!(
+		"omp-phone-pickers.css",
+		"../styles/omp-phone-pickers.css",
+		tokens = "styles/sheets.tokens"
+	),
+	sheet!(
+		"omp-phone-panels.css",
+		"../styles/omp-phone-panels.css",
+		tokens = "styles/sheets.tokens"
+	),
+	sheet!("omp-phone-forms.css", "../styles/omp-phone-forms.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-chat-rewind.css", "../styles/omp-chat-rewind.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-chat-touch.css", "../styles/omp-chat-touch.css", tokens = "styles/sheets.tokens"),
+	sheet!("omp-compact.css", "../styles/omp-compact.css", tokens = "styles/sheets.tokens"),
 ];

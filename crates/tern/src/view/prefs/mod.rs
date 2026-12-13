@@ -80,23 +80,58 @@ mod prompt;
 mod remote;
 mod segments;
 
-use std::borrow::Cow;
 #[cfg(native)]
 use std::path::PathBuf;
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 pub use remote::At;
 use serde_json::{Value, json};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
-use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
+use stencil_kit::prefs::{self as kit, Form, Group, PrefsAction, PrefsModel, PrefsPolicy};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, ui,
+	Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock,
+	Sheet, Tag, sheet, ui,
 };
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, fixture::Fixture, menus, palette, stage, zoom};
+use super::{
+	Tern, defer,
+	fixture::Fixture,
+	menus, palette,
+	reactive::{self, Change, Phase, Reaction},
+	stage, zoom,
+};
 use crate::settings::Settings;
+
+const PREFS: Sheet =
+	sheet!("tern-prefs.css", "../../../styles/prefs.css", tokens = "styles/sheets.tokens");
+const PHONE_SETTINGS: Sheet = sheet!(
+	"phone-settings.css",
+	"../../../styles/phone-settings.css",
+	tokens = "styles/sheets.tokens"
+);
+pub(in crate::view) const PHONE_SETTINGS_APPEARANCE: Sheet = sheet!(
+	"phone-settings-appearance.css",
+	"../../../styles/phone-settings-appearance.css",
+	tokens = "styles/sheets.tokens"
+);
+const PHONE_SETTINGS_CARDS: Sheet = sheet!(
+	"phone-settings-cards.css",
+	"../../../styles/phone-settings-cards.css",
+	tokens = "styles/sheets.tokens"
+);
+pub(in crate::view) const PHONE_SETTINGS_HOSTS: Sheet = sheet!(
+	"phone-settings-hosts.css",
+	"../../../styles/phone-settings-hosts.css",
+	tokens = "styles/sheets.tokens"
+);
+pub(in crate::view) const PHONE_SETTINGS_PAIR: Sheet = sheet!(
+	"phone-settings-pair.css",
+	"../../../styles/phone-settings-pair.css",
+	tokens = "styles/sheets.tokens"
+);
 
 /// The window's width at the default font size (px; `--tn-pf-w` in
 /// `prefs.css`).
@@ -334,72 +369,310 @@ impl kit::Page for Page {
 /// remote host with its settings ([`remote::key`]), and what the Agents
 /// page says about notifications reaching a phone ([`agents::push_line`])
 /// and whether it offers Live Activity.
-type Shape = (
-	Vec<(u8, String)>,
-	bool,
-	bool,
-	Option<git::Key>,
-	(u64, u64),
-	u64,
-	u64,
-	Option<(u8, u64, Vec<(String, At)>)>,
-	Option<crate::session::hosts::HostId>,
-	(Option<String>, bool),
-);
+#[derive(PartialEq)]
+pub struct Shape {
+	hosts:     Rc<[HostSnapshot]>,
+	attached:  bool,
+	dark_slot: bool,
+	widgets:   bool,
+	git:       Option<git::Key>,
+	plugins:   (u64, u64),
+	tasks:     u64,
+	agents:    u64,
+	remote:    Option<remote::RowsKey>,
+	host:      Option<crate::session::hosts::HostId>,
+	push:      (Option<String>, bool),
+	samples:   Option<(u32, prompt::Look)>,
+}
+
+/// Snapshot of a host entry stored in [`TernPrefsModel`].
+#[derive(PartialEq)]
+pub(super) struct HostSnapshot {
+	pub(super) id:             crate::session::hosts::HostId,
+	pub(super) name:           String,
+	pub(super) address:        String,
+	pub(super) state:          crate::session::hosts::HostState,
+	pub(super) retry_at:       Option<web_time::Instant>,
+	pub(super) identity:       Option<String>,
+	pub(super) local:          bool,
+	pub(super) shared:         Vec<crate::daemon::wire::SharedHost>,
+	pub(super) changed:        Option<String>,
+	pub(super) quiet:          bool,
+	pub(super) can_move_up:    bool,
+	pub(super) can_move_down:  bool,
+	pub(super) attached_here:  Vec<(String, String, String)>,
+	#[cfg(desktop)]
+	pub(super) service:        Option<crate::daemon::remote::Service>,
+	#[cfg(desktop)]
+	pub(super) update_status:  Option<crate::view::hosts::update::Status>,
+	#[cfg(desktop)]
+	pub(super) update_offered: Option<crate::daemon::remote::Upgrade>,
+}
+
+/// Snapshot of a theme catalog entry stored in [`TernPrefsModel`].
+#[derive(Clone)]
+pub(super) struct ThemeSnapshot {
+	pub(super) name:     String,
+	pub(super) variant:  crate::themes::Variant,
+	pub(super) dark:     bool,
+	pub(super) has_path: bool,
+}
+
+/// Shared handle to [`TernPrefsModel`] stored on `kit.root`.
+#[derive(Clone)]
+struct ModelRef(Rc<RefCell<TernPrefsModel>>);
+
+/// Pure-Document model backing [`stencil_kit::prefs::Prefs`].
+#[derive(Default)]
+pub struct TernPrefsModel {
+	/// The kit page that owns this model's controls.
+	kit: kit::Prefs,
+	/// Client settings mirrored from `app.session.settings`.
+	pub(super) settings: Settings,
+	/// The rows' machines while the focused tab runs on a remote host.
+	remote: remote::Remote,
+	/// Focused remote host id, if any.
+	pub(super) remote_host: Option<crate::session::hosts::HostId>,
+	/// Focused remote host's `(rev, settings)` snapshot.
+	pub(super) host_prefs: Option<(u64, Option<Settings>)>,
+	/// Whether remote host settings have already been requested.
+	pub(super) host_prefs_asked: bool,
+	/// Host whose subpage shows over Hosts on the phone.
+	pub(super) host: Option<crate::session::hosts::HostId>,
+	/// Snapshotted session hosts.
+	pub(super) hosts: Rc<[HostSnapshot]>,
+	/// Host alias suggestions from `~/.ssh/config`.
+	pub(super) ssh_suggestions: Vec<String>,
+	/// Hosts offered by connected peers.
+	#[cfg(native)]
+	pub(super) shared_hosts: Vec<crate::session::hosts::Offered>,
+	/// Optional override for pinned `known_hosts` (automation fixture).
+	#[cfg(native)]
+	pub(super) known: Option<PathBuf>,
+	/// Whether this session is ephemeral (headless).
+	pub(super) ephemeral: bool,
+	/// Whether this window is attached to the session daemon.
+	pub(super) attached: bool,
+	/// Window `(sessions, tabs, blocks)` counts.
+	pub(super) session_counts: (usize, usize, usize),
+	/// Whether the phone layout is active.
+	pub(super) phone: bool,
+	/// Whether this client is a phone/mobile build.
+	pub(super) phone_client: bool,
+	/// Where focus was outside the sheet as it opened.
+	pub(super) scope: Option<NodeId>,
+	/// Whether the active slot is in dark appearance.
+	pub(super) dark_slot: bool,
+	/// Whether the window has a widget bar.
+	pub(super) has_widget_bar: bool,
+	/// Active GPU adapter info, once reported.
+	pub(super) gpu: Option<stencil_ui::gfx::GpuInfo>,
+	/// Whether renderer changed since startup.
+	#[cfg(desktop)]
+	pub(super) restart_pending: bool,
+	/// GPUs recorded as hung.
+	#[cfg(desktop)]
+	pub(super) hung_gpus: Vec<String>,
+	/// Windows file/app registration status.
+	#[cfg(windows)]
+	pub(super) windows_registered: bool,
+	/// Merged local plugins catalog.
+	pub(super) local_plugins: Vec<stencil_plugins::catalog::Entry>,
+	/// Remote hosts' plugin catalogs.
+	pub(super) remote_plugins: Vec<(String, Vec<stencil_plugins::catalog::Entry>)>,
+	/// Version of session plugin state for rebuild key.
+	pub(super) plugin_catalog_version: u64,
+	/// Version of window plugin state for rebuild key.
+	pub(super) plugin_window_version: u64,
+	/// Whether a plugin install is currently running.
+	#[cfg(desktop)]
+	pub(super) install_busy: bool,
+	/// Current plugin Install… source string.
+	#[cfg(desktop)]
+	pub(super) install_source: String,
+	/// Plugin key bindings `(chord, command)`.
+	pub(super) plugin_binds: Vec<(String, String)>,
+	/// Whether Live Activity push is offered.
+	pub(super) push_live_offered: bool,
+	/// Push status line for phone Agents page.
+	pub(super) push_line: Option<String>,
+	/// Whether omp is installed.
+	#[cfg(desktop)]
+	pub(super) agents_omp: bool,
+	/// Discovered ACP agents.
+	#[cfg(desktop)]
+	pub(super) agents_list: Vec<stencil_acp::catalog::Agent>,
+	/// Active/failed agent install/remove jobs.
+	#[cfg(desktop)]
+	pub(super) agents_jobs: Vec<crate::agents::Job>,
+	/// Agent discovery revision for rebuild key.
+	#[cfg(desktop)]
+	pub(super) agents_rev: u64,
+	/// Whether the E2B API key is saved in keychain.
+	#[cfg(cloud)]
+	pub(super) api_key_saved: Option<bool>,
+	/// Whether an E2B API key keychain operation is running.
+	#[cfg(cloud)]
+	pub(super) api_key_busy: bool,
+	/// Scheduled task disclosures and inline editor state.
+	carly: carly::TaskPrefs,
+	/// Whether Carly thinks on this machine.
+	pub(super) carly_thinks_here: bool,
+	/// Scheduled task rows snapshot.
+	pub(super) carly_rows: Vec<crate::view::carly::tasks::TaskRow>,
+	/// Scheduled task digest for rebuild key.
+	pub(super) carly_digest: u64,
+	/// Theme catalog snapshots.
+	pub(super) themes: Vec<ThemeSnapshot>,
+	/// Saved dark theme catalog index.
+	pub(super) saved_theme_dark: usize,
+	/// Saved light theme catalog index.
+	pub(super) saved_theme_light: usize,
+	/// omp default dark theme catalog index.
+	pub(super) omp_theme_dark: usize,
+	/// omp default light theme catalog index.
+	pub(super) omp_theme_light: usize,
+	/// Whether omp config configures any theme.
+	pub(super) omp_has_themes: bool,
+	/// Source `(dir, profile)` of omp themes.
+	pub(super) theme_source: Option<(String, Option<String>)>,
+	/// The phone's Appearance page: Recent themes and the peek.
+	pub(super) look: appearance::Look,
+	/// The window held see-through.
+	peek: Peek,
+	/// The theme the gallery previews (catalog index).
+	pub(super) preview: Option<usize>,
+	/// The background colors the prompt samples draw on.
+	prompt_look: prompt::Look,
+	/// Current interface font zoom.
+	pub(super) zoom: f32,
+	/// The Terminal page's prompt segment designer.
+	pub(super) segments: segments::Designer,
+	/// Focused git repository state for the Git page.
+	pub(super) git_repo: Option<(String, Option<stencil_git::model::RepoPrefs>)>,
+	/// Git page rebuild key.
+	pub(super) git_key: git::Key,
+}
+
+impl TernPrefsModel {
+	/// Mounted kit handle.
+	pub(super) const fn prefs(&self) -> kit::Prefs {
+		self.kit
+	}
+
+	/// Whether notices from `addr` are quieted.
+	pub(super) fn host_quiet(&self, addr: &str) -> bool {
+		self.settings.quiet_hosts.iter().any(|q| q == addr)
+	}
+
+	/// Marks notices from `addr` quiet or audible in the local settings copy.
+	pub(super) fn set_host_quiet(&mut self, addr: &str, quiet: bool) {
+		if quiet {
+			if !self.settings.quiet_hosts.iter().any(|q| q == addr) {
+				self.settings.quiet_hosts.push(addr.to_owned());
+			}
+		} else {
+			self.settings.quiet_hosts.retain(|q| q != addr);
+		}
+	}
+
+	/// Whether `addr` stays private to this machine.
+	pub(super) fn host_private(&self, addr: &str) -> bool {
+		self.settings.private_hosts.iter().any(|p| p == addr)
+	}
+
+	/// Keeps `addr` private to this machine or shares it in the local settings
+	/// copy.
+	pub(super) fn set_host_private(&mut self, addr: &str, private: bool) {
+		if private {
+			if !self.settings.private_hosts.iter().any(|p| p == addr) {
+				self.settings.private_hosts.push(addr.to_owned());
+			}
+		} else {
+			self.settings.private_hosts.retain(|p| p != addr);
+		}
+	}
+
+	/// Saved catalog theme index for `dark`.
+	pub(super) const fn saved_theme(&self, dark: bool) -> usize {
+		if dark {
+			self.saved_theme_dark
+		} else {
+			self.saved_theme_light
+		}
+	}
+
+	/// omp's catalog theme index for `dark`.
+	pub(super) const fn omp_theme(&self, dark: bool) -> usize {
+		if dark {
+			self.omp_theme_dark
+		} else {
+			self.omp_theme_light
+		}
+	}
+
+	/// Updates the pinned theme in the local settings copy for immediate UI
+	/// sync.
+	pub(super) fn set_theme_local(&mut self, dark: bool, index: usize, name: String) {
+		if dark {
+			self.settings.theme_dark = Some(name);
+			self.saved_theme_dark = index;
+		} else {
+			self.settings.theme_light = Some(name);
+			self.saved_theme_light = index;
+		}
+	}
+
+	/// Clears pinned themes in the local settings copy to follow omp.
+	pub(super) fn follow_omp_local(&mut self) {
+		self.settings.theme_dark = None;
+		self.settings.theme_light = None;
+		self.saved_theme_dark = self.omp_theme_dark;
+		self.saved_theme_light = self.omp_theme_light;
+	}
+}
+
+fn model_cell(doc: &Document, prefs: kit::Prefs) -> &Rc<RefCell<TernPrefsModel>> {
+	&doc
+		.state::<ModelRef>(prefs.root())
+		.expect("mounted preferences")
+		.0
+}
+
+/// Runs `f` with a mutable borrow of [`TernPrefsModel`] mounted on
+/// `prefs.root`.
+pub(super) fn with_model<R>(
+	doc: &Document,
+	prefs: kit::Prefs,
+	f: impl FnOnce(&mut TernPrefsModel) -> R,
+) -> R {
+	f(&mut model_cell(doc, prefs).borrow_mut())
+}
 
 /// The mounted preferences.
 #[derive(Default)]
 pub struct Prefs {
 	/// The kit page.
-	kit:            kit::Prefs<Tern>,
-	/// The rows' machines while the focused tab runs on a remote host.
-	remote:         remote::Remote,
-	/// The theme the gallery previews (catalog index).
-	preview:        Option<usize>,
-	/// The phone's Appearance page: Recent themes and the peek.
-	look:           appearance::Look,
-	/// The settings as the page last saw them (text fields aside): a
-	/// change from elsewhere rebuilds the page.
-	seen:           Option<Settings>,
+	pub(super) kit:   kit::Prefs,
+	/// Pure-Document model shared with `kit`.
+	pub(super) model: Rc<RefCell<TernPrefsModel>>,
 	/// Where the Hosts page reads pinned keys instead of Tern's
 	/// `known_hosts` (automation: a fixture).
 	#[cfg(native)]
-	known:          Option<PathBuf>,
-	/// The dim under the window (`.tn-pf-scrim`).
-	scrim:          NodeId,
-	/// The window held see-through.
-	peek:           Peek,
-	/// The font zoom the sheet's content was last laid out at (0 before
-	/// the first sync).
-	zoom:           f32,
-	/// The host whose page shows over Hosts on the phone (a level inside it).
-	host:           Option<crate::session::hosts::HostId>,
-	/// The phone's Hosts page as it last showed the hosts: a change
-	/// rebuilds it.
-	hosts_seen:     Option<host::Seen>,
-	/// A phone host page's countdown to its link's next try.
-	countdown:      host::Countdown,
-	/// The phone's edge pull (Back's twin).
-	edge:           phone::Edge,
-	/// The Terminal page's prompt style and shape pickers.
-	prompt:         prompt::Picker,
-	/// The Terminal page's prompt segment designer.
-	segments:       segments::Designer,
-	/// What the prompt pickers preview on every terminal.
-	prompt_preview: prompt::Preview,
+	known:            Option<PathBuf>,
 	/// The adapter the window renders with, once the driver said
 	/// ([`set_gpu`]).
-	gpu:            Option<stencil_ui::gfx::GpuInfo>,
+	gpu:              Option<stencil_ui::gfx::GpuInfo>,
 	/// The Git page's path pickers and AI key field.
-	pub(crate) git: git::GitPrefs,
-	/// Scheduled task disclosures and the unsaved inline editor.
-	carly:          carly::TaskPrefs,
+	pub(crate) git:   git::GitPrefs,
 	/// The Plugins page's Install… field and running install.
 	#[cfg(desktop)]
-	install:        plugins::Install,
+	install:          plugins::Install,
 	/// Whether the Hosts › Cloud section's self-hosted API key is saved.
 	#[cfg(desktop)]
-	api_key:        hosts::ApiKey,
+	api_key:          hosts::ApiKey,
+	/// Stable suggest callback for [`PrefsPolicy`].
+	suggest:          Option<Rc<dyn Fn(&str, &str) -> Vec<String>>>,
 }
 
 /// Reports a finished Plugins › Install… and applies a finished Hosts ›
@@ -449,27 +722,76 @@ fn discrete(settings: &Settings) -> Settings {
 /// leaves `id` out: a click takes `id` out of the list or puts it in, and
 /// saves.
 fn off_switch(
-	app: &mut Tern,
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
 	ctl: NodeId,
 	label: &str,
 	id: String,
 	off: fn(&mut Settings) -> &mut Vec<String>,
 ) {
-	let at = remote::place(app, ctl, &|s| {
+	let at = remote::place(doc, prefs, model, ctl, &|s| {
 		flip(off(s), &id);
 	});
-	let on = !off(remote::settings(app, at)).contains(&id);
-	stencil_ui::Component::mount(
+	let on = !off(remote::settings(model, at)).contains(&id);
+	let sw = doc.mount_component::<stencil_kit::Switch>(
+		ctl,
 		stencil_kit::Switch::default()
 			.checked(on)
-			.aria_label(label.to_owned())
-			.on_change(move |app: &mut Tern, _| {
-				flip(off(remote::settings(app, at)), &id);
-				PrefsApp::save_settings(app, at);
-			}),
-		&mut app.ui,
-		ctl,
+			.aria_label(label.to_owned()),
 	);
+	doc.on_action(sw, move |doc, act: &stencil_kit::SwitchAction| {
+		let stencil_kit::SwitchAction::Changed(_) = act;
+		with_model(doc, prefs, |m| {
+			flip(off(remote::settings(m, at)), &id);
+		});
+		kit::save_with::<TernPrefsModel>(doc, prefs, at);
+		true
+	});
+}
+
+/// A switch in row slot `ctl` that approves capability `cap` for plugin UI
+/// entry `key` (`<plugin>/<entry>`, `plugin_grants`): the only way a
+/// declared capability is granted. A click approves or withdraws it and
+/// saves; withdrawing revokes every live lease of it.
+fn grant_switch(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
+	ctl: NodeId,
+	label: &str,
+	key: String,
+	cap: String,
+) {
+	let approve = |s: &mut Settings, key: &str, cap: &str| {
+		let list = s.plugin_grants.entry(key.to_owned()).or_default();
+		let on = !flip(list, cap);
+		if list.is_empty() {
+			s.plugin_grants.remove(key);
+		}
+		on
+	};
+	let at = remote::place(doc, prefs, model, ctl, &|s| {
+		approve(s, &key, &cap);
+	});
+	let on = remote::settings(model, at)
+		.plugin_grants
+		.get(&key)
+		.is_some_and(|l| l.contains(&cap));
+	let sw = doc.mount_component::<stencil_kit::Switch>(
+		ctl,
+		stencil_kit::Switch::default()
+			.checked(on)
+			.aria_label(label.to_owned()),
+	);
+	doc.on_action(sw, move |doc, act: &stencil_kit::SwitchAction| {
+		let stencil_kit::SwitchAction::Changed(_) = act;
+		with_model(doc, prefs, |m| {
+			approve(remote::settings(m, at), &key, &cap);
+		});
+		kit::save_with::<TernPrefsModel>(doc, prefs, at);
+		true
+	});
 }
 
 /// Takes `id` out of the id list `list` or puts it in; true when it took it
@@ -484,7 +806,7 @@ fn flip(list: &mut Vec<String>, id: &str) -> bool {
 	}
 }
 
-impl PrefsApp for Tern {
+impl PrefsModel for TernPrefsModel {
 	type Key = Shape;
 	type Page = Page;
 	type Place = At;
@@ -492,129 +814,106 @@ impl PrefsApp for Tern {
 
 	const OWN: At = At::Client;
 
-	fn title(&self) -> Option<std::borrow::Cow<'static, str>> {
+	fn title(&self) -> Option<Cow<'static, str>> {
 		Some(stencil_i18n::tr!("prefs.mod.settings"))
-	}
-
-	fn prefs(&mut self) -> &mut kit::Prefs<Self> {
-		&mut self.prefs.kit
 	}
 
 	fn settings(&mut self, at: At) -> &mut Settings {
 		remote::settings(self, at)
 	}
 
-	fn place(&mut self, ctl: NodeId, probe: &dyn Fn(&mut Settings)) -> At {
-		remote::place(self, ctl, probe)
+	fn place(&mut self, doc: &mut Document, ctl: NodeId, probe: &dyn Fn(&mut Settings)) -> At {
+		remote::place(doc, self.prefs(), self, ctl, probe)
 	}
 
-	fn save_settings(&mut self, at: At) {
-		if at == At::Host && remote::save(self) {
+	fn save_settings(&mut self, doc: &mut Document, at: At) {
+		if at == At::Host
+			&& let Some(host) = self.remote_host
+		{
+			let host_settings = self.host_prefs.as_ref().and_then(|(_, s)| s.clone());
+			defer(doc, move |app| {
+				if let Some(s) = host_settings
+					&& let Some(dst) = app.session.host_prefs_mut(host)
+				{
+					*dst = s;
+					app.session.save_host_prefs(host);
+				}
+				app.render();
+			});
 			return;
 		}
-		// Choosing auto-save after a delay shows its Delay row (and hides
-		// it again); toggling LSP shows or hides its feature rows: the page
-		// rebuilds.
-		let delay =
-			|s: &Settings| matches!(s.files.auto_save, crate::settings::AutoSave::AfterDelay(_));
-		let rows = self.prefs.seen.as_ref().is_some_and(|seen| {
-			delay(seen) != delay(&self.session.settings)
-				|| seen.lsp.enabled != self.session.settings.lsp.enabled
+		let next = self.settings.clone();
+		defer(doc, move |app| {
+			let old = &app.session.settings;
+			let keys = old.keymap != next.keymap
+				|| old.keymap_prefix != next.keymap_prefix
+				|| old.swap_ctrl_cmd != next.swap_ctrl_cmd
+				|| old.keybinds != next.keybinds;
+			let plugins = old.plugins != next.plugins
+				|| old.plugins_disabled != next.plugins_disabled
+				|| old.plugin_grants != next.plugin_grants;
+			let delay =
+				|s: &Settings| matches!(s.files.auto_save, crate::settings::AutoSave::AfterDelay(_));
+			#[cfg(desktop)]
+			let cloud = old.cloud.provider != next.cloud.provider
+				|| old.cloud.self_hosted.insecure() != next.cloud.self_hosted.insecure();
+			#[cfg(not(desktop))]
+			let cloud = false;
+			let rebuild = keys
+				|| plugins
+				|| cloud
+				|| delay(old) != delay(&next)
+				|| old.lsp.enabled != next.lsp.enabled
+				|| old.renderer != next.renderer;
+			app.session.settings = next;
+			app.session.save_settings();
+			if keys {
+				super::keys::apply(app);
+			}
+			if plugins {
+				app.session.reload_plugins();
+				crate::plugins::reload(app);
+			}
+			// Keyboard rows read the live keymap, not just the edited preset.
+			if rebuild {
+				kit::refresh(&mut app.ui, app.prefs.kit);
+			}
+			app.render();
 		});
-		// A new preset, prefix or modifier swap changes every Keyboard row.
-		let keymap = |s: &Settings| (s.keymap, s.keymap_prefix.clone(), s.swap_ctrl_cmd);
-		let keys = self
-			.prefs
-			.seen
-			.as_ref()
-			.is_some_and(|seen| keymap(seen) != keymap(&self.session.settings));
-		// Plugins turned on or off reload in the daemon and this window.
-		let switches = |s: &Settings| (s.plugins, s.plugins_disabled.clone());
-		let plugins = self
-			.prefs
-			.seen
-			.as_ref()
-			.is_some_and(|seen| switches(seen) != switches(&self.session.settings));
-		// Another renderer shows (or hides) the Restart row.
-		let renderer = self
-			.prefs
-			.seen
-			.as_ref()
-			.is_some_and(|seen| seen.renderer != self.session.settings.renderer);
-		// Choosing a cloud provider shows (or hides) the self-hosted rows
-		// (typing an http:// URL rebuilds through `sync`'s discrete check).
-		#[cfg(desktop)]
-		let cloud = self
-			.prefs
-			.seen
-			.as_ref()
-			.is_some_and(|seen| seen.cloud.provider != self.session.settings.cloud.provider);
-		#[cfg(not(desktop))]
-		let cloud = false;
-		seen(self);
-		self.session.save_settings();
-		if keys {
-			super::keys::apply(self);
-		}
-		if plugins {
-			self.session.reload_plugins();
-			crate::plugins::reload(self);
-		}
-		if rows || keys || plugins || renderer || cloud {
-			kit::refresh(self);
-		}
 	}
 
-	fn render(&mut self) {
-		Self::render(self);
-	}
-
-	fn key(&self) -> Shape {
-		let hosts = self
-			.session
-			.hosts()
-			.iter()
-			.map(|h| {
-				#[cfg(desktop)]
-				let update = (
-					super::hosts::update::status(self, h.id),
-					super::hosts::update::offered(self, h.id),
-				);
-				#[cfg(not(desktop))]
-				let update = ();
-				(
-					h.id,
-					format!(
-						"{} {:?} {:?} {:?} {update:?} {:?}",
-						h.address(),
-						h.link.state,
-						h.link.identity.as_ref().map(ToString::to_string),
-						h.service(),
-						h.shared(),
-					),
-				)
-			})
-			.collect();
-		let attached = self.session.attached();
-		let git = (self.prefs.kit.page() == Some(Page::Git) || !self.prefs.kit.query().is_empty())
-			.then(|| git::key(self));
-		let plugins = (self.session.plugin.version, self.plugins.version());
-		let tasks = super::carly::tasks::digest(self);
+	fn key(&self, doc: &Document, prefs: kit::Prefs) -> Shape {
+		let search = !prefs.query(doc).is_empty();
+		let page = prefs.page::<Page>(doc);
+		let git = (page == Some(Page::Git) || search).then(|| self.git_key.clone());
+		let plugins = (self.plugin_catalog_version, self.plugin_window_version);
+		let tasks = self.carly_digest;
 		#[cfg(desktop)]
-		let agents = self.session.agents.rev();
+		let agents = self.agents_rev;
 		#[cfg(not(desktop))]
 		let agents = 0;
 		let remote = remote::key(self);
-		#[cfg(native)]
-		let push = (agents::push_line(self), crate::view::push::live_offered(self));
-		#[cfg(wasm)]
-		let push = (None, false);
-		let host = self.prefs.host;
-		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents, remote, host, push)
+		let push = (self.push_line.clone(), self.push_live_offered);
+		let host = self.host;
+		Shape {
+			hosts: Rc::clone(&self.hosts),
+			attached: self.attached,
+			dark_slot: self.dark_slot,
+			widgets: self.has_widget_bar,
+			git,
+			plugins,
+			tasks,
+			agents,
+			remote,
+			host,
+			push,
+			samples: (page == Some(Page::Terminal) || search)
+				.then_some((self.zoom.to_bits(), self.prompt_look)),
+		}
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {
-		if super::phone::on(self) {
+		if self.phone {
 			return phone::groups();
 		}
 		const SYSTEM: [Page; 3] = [Page::Sessions, Page::Hosts, Page::Advanced];
@@ -628,97 +927,299 @@ impl PrefsApp for Tern {
 		]
 	}
 
-	fn build(&mut self, page: Page) {
+	fn build(&mut self, doc: &mut Document, prefs: kit::Prefs, page: Page) {
 		match page {
-			Page::General => pages::general(self),
-			Page::Agents => agents::build(self),
-			Page::Appearance => appearance::build(self),
-			Page::Files => files::build(self),
-			Page::Terminal => pages::terminal(self),
-			Page::Lenses => lenses::build(self),
-			Page::Databases => databases::build(self),
-			Page::Disassembler => disasm::build(self),
-			Page::Notebooks => notebooks::build(self),
-			Page::Carly => carly::build(self),
-			Page::Keyboard => keyboard::build(self),
-			Page::Git => git::build(self),
-			Page::Plugins => plugins::build(self),
-			Page::Sessions => pages::sessions(self),
-			Page::Hosts if super::phone::on(self) => host::build(self),
-			Page::Hosts => hosts::build(self),
-			Page::Advanced => pages::advanced(self),
+			Page::General => pages::general(doc, prefs, self),
+			Page::Agents => agents::build(doc, prefs, self),
+			Page::Appearance => appearance::build(doc, prefs, self),
+			Page::Files => files::build(doc, prefs, self),
+			Page::Terminal => pages::terminal(doc, prefs, self),
+			Page::Lenses => lenses::build(doc, prefs, self),
+			Page::Databases => databases::build(doc, prefs, self),
+			Page::Disassembler => disasm::build(doc, prefs, self),
+			Page::Notebooks => notebooks::build(doc, prefs, self),
+			Page::Carly => carly::build(doc, prefs, self),
+			Page::Keyboard => keyboard::build(doc, prefs, self),
+			Page::Git => git::build(doc, prefs, self),
+			Page::Plugins => plugins::build(doc, prefs, self),
+			Page::Sessions => pages::sessions(doc, prefs, self),
+			Page::Hosts if self.phone => host::build(doc, prefs, self),
+			Page::Hosts => hosts::build(doc, prefs, self),
+			Page::Advanced => pages::advanced(doc, prefs, self),
 		}
 		// The phone's host list and pages hold machines, not settings.
-		if !(page == Page::Hosts && super::phone::on(self)) {
-			remote::mark_rest(self);
+		if !(page == Page::Hosts && self.phone) {
+			remote::mark_rest(doc, prefs, self);
 		}
-		keywords::tag(self);
+		keywords::tag(doc, prefs);
 	}
 
-	fn showing(&mut self, page: Page) {
-		self.prefs.host = None;
+	fn showing(&mut self, doc: &mut Document, page: Page) {
+		self.host = None;
 		if page == Page::Git {
-			git::showing(self);
+			defer(doc, git::showing);
 		}
 	}
 
-	/// Forgets the prompt pickers here rather than in each page's build: the
-	/// search results build every page, and the pages after Terminal would
-	/// drop its pickers before they drew.
-	fn clearing(&mut self) {
-		self.prefs.prompt = prompt::Picker::default();
-		git::clearing(self);
+	fn clearing(&mut self, doc: &mut Document) {
+		prompt::clearing(doc, self.kit);
 		remote::clearing(self);
+		defer(doc, git::clearing);
 	}
 
 	fn subpage(&self) -> Option<String> {
-		let id = self.prefs.host?;
-		self.session.host(id).map(|h| h.name.clone())
+		let id = self.host?;
+		self
+			.hosts
+			.iter()
+			.find(|h| h.id == id)
+			.map(|h| h.name.clone())
 	}
 
-	fn leave_subpage(&mut self) {
-		self.prefs.host = None;
+	fn leave_subpage(&mut self, _doc: &mut Document) {
+		self.host = None;
 	}
 
-	fn nav_row(&mut self, page: Page, row: NodeId) {
-		phone::nav_row(self, page, row);
+	fn nav_row(&mut self, doc: &mut Document, page: Page, row: NodeId) {
+		phone::nav_row(doc, self, page, row);
 	}
 
-	fn nav_group(&mut self, label: &str, items: NodeId) {
-		phone::nav_group(self, label, items);
+	fn nav_group(&mut self, doc: &mut Document, label: &str, items: NodeId) {
+		phone::nav_group(doc, label, items);
 	}
 
 	fn suggest(&mut self, label: &str, value: &str) -> Vec<String> {
 		phone::suggest(label, value)
 	}
 
-	fn feel(&mut self, feel: kit::Feel) {
-		phone::feel(self, feel);
+	fn feel(&mut self, doc: &mut Document, feel: kit::Feel) {
+		phone::feel(doc, feel);
 	}
 
-	fn closed(&mut self) {
-		self.prefs.peek = Peek::default();
-		sync_look(self);
-		self.prefs.host = None;
-		prompt::end_preview(self);
-		self.prefs.seen = None;
-		self.prefs.prompt = prompt::Picker::default();
-		if self.prefs.preview.take().is_some() {
-			Self::render(self);
-		}
-		stage::focus_grid(self);
+	fn closed(&mut self, doc: &mut Document) {
+		self.peek = Peek::default();
+		sync_look_values(doc, self.prefs(), self.phone, false, false);
+		self.host = None;
+		let was_preview = self.preview.take().is_some();
+		defer(doc, move |app| {
+			prompt::end_preview(app);
+			if was_preview {
+				Tern::render(app);
+			}
+			stage::focus_grid(app);
+		});
 	}
 }
 
-/// Records the settings as the page's own controls left them, so the next
-/// sync doesn't rebuild the page for its own change.
-fn seen(app: &mut Tern) {
-	app.prefs.seen = Some(discrete(&app.session.settings));
+/// Populates [`TernPrefsModel`] from live `app` state before `kit::sync` or
+/// page builds.
+fn sync_from_app(app: &mut Tern, force_git: bool) {
+	let kit = app.prefs.kit;
+	let stacked = super::phone::on(app);
+	let git_needed =
+		force_git || kit.page::<Page>(&app.ui) == Some(Page::Git) || !kit.query(&app.ui).is_empty();
+	let git_repo = git_needed.then(|| git::repo_state(app)).flatten();
+	let git_key = if git_needed {
+		git::key(app)
+	} else {
+		git::Key::default()
+	};
+	let remote_host = remote::host(app);
+	let hosts: Rc<[HostSnapshot]> = app
+		.session
+		.hosts()
+		.iter()
+		.map(|h| HostSnapshot {
+			id: h.id,
+			name: h.name.clone(),
+			address: h.address().to_owned(),
+			state: h.link.state.clone(),
+			retry_at: h.link.retry_at,
+			identity: h.link.identity.as_ref().map(ToString::to_string),
+			local: h.is_local(),
+			shared: h.shared().to_vec(),
+			changed: h.changed_key.clone(),
+			quiet: app.session.host_quiet(h.address()),
+			can_move_up: app.session.can_move_host(h.id, true),
+			can_move_down: app.session.can_move_host(h.id, false),
+			attached_here: crate::view::hosts::attached_here(app, h.id),
+			#[cfg(desktop)]
+			service: h.service(),
+			#[cfg(desktop)]
+			update_status: super::hosts::update::status(app, h.id),
+			#[cfg(desktop)]
+			update_offered: super::hosts::update::offered(app, h.id),
+		})
+		.collect();
+	let ssh_suggestions = if stacked {
+		crate::view::hosts::ssh_suggestions(app)
+	} else {
+		Vec::new()
+	};
+	#[cfg(native)]
+	let shared_hosts = app.session.shared_hosts();
+	#[cfg(native)]
+	let known = app.prefs.known.clone();
+	let local_host_plugins = app
+		.session
+		.hosts()
+		.iter()
+		.find(|h| h.is_local())
+		.map(|h| h.plugins.catalog.plugins.as_slice())
+		.unwrap_or(&[]);
+	let local_plugins = plugins::merge(local_host_plugins, &app.plugins.loaded());
+	let remote_plugins = app
+		.session
+		.hosts()
+		.iter()
+		.filter(|h| !h.is_local() && !h.plugins.catalog.plugins.is_empty())
+		.map(|h| (h.name.clone(), h.plugins.catalog.plugins.clone()))
+		.collect();
+	#[cfg(desktop)]
+	let agents_list = app.session.agents.list().to_vec();
+	#[cfg(desktop)]
+	let agents_jobs = agents_list
+		.iter()
+		.filter_map(|a| app.session.agents.job(&a.id).cloned())
+		.collect();
+	let carly_rows = crate::view::carly::tasks::rows(app);
+	let themes: Vec<ThemeSnapshot> = app
+		.session
+		.themes
+		.iter()
+		.map(|t| ThemeSnapshot {
+			name:     t.name.clone(),
+			variant:  t.variant,
+			dark:     t.dark,
+			has_path: t.path.is_some(),
+		})
+		.collect();
+	let omp_choice = app.session.themes.omp();
+	let theme_source = app
+		.session
+		.themes
+		.source()
+		.map(|s| (s.dir.display().to_string(), s.profile.clone()));
+	let switched = app.prefs.model.borrow().remote_host != remote_host;
+	if switched {
+		// A pending text save reads its destination from the model. Capture
+		// the edit before replacing that host and its settings snapshot.
+		kit::flush(&mut app.ui, kit);
+	}
+	let mut m = app.prefs.model.borrow_mut();
+	let host_prefs = remote_host.and_then(|id| app.session.host(id)?.prefs.as_ref());
+	m.host_prefs_asked = host_prefs.is_some() || (!switched && m.host_prefs_asked);
+	if switched || m.host_prefs.as_ref().map(|(rev, _)| *rev) != host_prefs.map(|p| p.rev) {
+		m.host_prefs = host_prefs.map(|p| (p.rev, p.settings.clone()));
+	}
+	m.remote_host = remote_host;
+	m.hosts = hosts;
+	m.ssh_suggestions = ssh_suggestions;
+	#[cfg(native)]
+	{
+		m.shared_hosts = shared_hosts;
+		m.known = known;
+	}
+	m.ephemeral = app.session.ephemeral();
+	m.attached = app.session.attached();
+	m.session_counts = (app.session.spaces.len(), app.session.tabs.len(), app.session.panes.len());
+	m.phone = stacked;
+	m.phone_client = super::phone::client(app);
+	m.dark_slot = app.dark_slot();
+	m.has_widget_bar = super::widgets::has_bar(app);
+	m.gpu = app.prefs.gpu.clone();
+	#[cfg(desktop)]
+	{
+		m.restart_pending = super::hangs::restart_pending(app);
+		super::hangs::hung(app).clone_into(&mut m.hung_gpus);
+	}
+	#[cfg(windows)]
+	{
+		m.windows_registered = crate::firstrun::registered();
+	}
+	m.local_plugins = local_plugins;
+	m.remote_plugins = remote_plugins;
+	m.plugin_catalog_version = app.session.plugin.version;
+	m.plugin_window_version = app.plugins.version();
+	#[cfg(desktop)]
+	{
+		m.install_busy = app.prefs.install.busy();
+	}
+	m.plugin_binds = app.plugins.binds().to_vec();
+	#[cfg(native)]
+	{
+		m.push_live_offered = crate::view::push::live_offered(app);
+		m.push_line = agents::push_line(app);
+	}
+	#[cfg(not(native))]
+	{
+		m.push_live_offered = false;
+		m.push_line = None;
+	}
+	#[cfg(desktop)]
+	{
+		m.agents_omp = app.session.agents.omp();
+		m.agents_list = agents_list;
+		m.agents_jobs = agents_jobs;
+		m.agents_rev = app.session.agents.rev();
+	}
+	#[cfg(cloud)]
+	{
+		let (saved, busy) = app.prefs.api_key.status();
+		m.api_key_saved = saved;
+		m.api_key_busy = busy;
+	}
+	m.carly_thinks_here = super::carly::thinks_here(app);
+	m.carly_rows = carly_rows;
+	m.carly_digest = super::carly::tasks::digest(app);
+	m.themes = themes;
+	m.saved_theme_dark = app.session.theme(true);
+	m.saved_theme_light = app.session.theme(false);
+	m.omp_theme_dark = app.session.themes.chosen(true, None);
+	m.omp_theme_light = app.session.themes.chosen(false, None);
+	m.omp_has_themes = omp_choice.dark.is_some() || omp_choice.light.is_some();
+	m.theme_source = theme_source;
+	m.zoom = zoom::factor(app);
+	m.prompt_look = prompt::look(app);
+	m.git_repo = git_repo;
+	m.git_key = git_key;
+	drop(m);
+	// A render unrelated to settings must not overwrite edits waiting for
+	// the kit's text-field debounce. Publish only a new upstream value.
+	if app
+		.ui
+		.context::<ClientSettings>(kit.root())
+		.is_none_or(|s| s.0 != app.session.settings)
+	{
+		app.ui
+			.provide(kit.root(), ClientSettings(app.session.settings.clone()));
+	}
+}
+
+#[derive(PartialEq)]
+struct ClientSettings(Settings);
+
+fn settings_changed(doc: &mut Document, root: NodeId) {
+	let Some(ClientSettings(next)) = doc.context::<ClientSettings>(root) else {
+		return;
+	};
+	let kit = kit::Prefs::from_root(root);
+	let external = with_model(doc, kit, |model| {
+		if model.settings == *next {
+			return false;
+		}
+		let rebuild = kit.is_open(doc) && discrete(&model.settings) != discrete(next);
+		model.settings.clone_from(next);
+		rebuild
+	});
+	if external {
+		kit::refresh(doc, kit);
+	}
 }
 
 /// Whether the sheet shows.
-pub const fn is_open(app: &Tern) -> bool {
-	app.prefs.kit.is_open()
+pub fn is_open(app: &Tern) -> bool {
+	app.prefs.kit.is_open(&app.ui)
 }
 
 /// Whether keyboard focus is in the sheet (else its keys are the
@@ -736,25 +1237,55 @@ pub fn has_focus(app: &Tern) -> bool {
 pub fn open(app: &mut Tern, page: Option<Page>) {
 	menus::close(app);
 	palette::close(app);
-	if super::phone::on(app) {
+	let kit = app.prefs.kit;
+	let sheet = kit.root();
+	let scope = app
+		.ui
+		.focused()
+		.filter(|&focus| !app.ui.inclusive_ancestors(focus).any(|a| a == sheet));
+	if let Some(focus) = scope {
+		app.prefs.model.borrow_mut().scope = Some(focus);
+	}
+	if page == Some(Page::Git) {
+		git::showing(app);
+	}
+	let stacked = super::phone::on(app);
+	let exit = if stacked {
+		super::tabbar::active_title(app).unwrap_or_else(|| app.session.current_space().name.clone())
+	} else {
+		String::new()
+	};
+	sync_from_app(app, page == Some(Page::Git));
+	let suggest = app.prefs.suggest.clone();
+	let wide = if !stacked {
+		roomy(app, zoom::factor(app))
+	} else {
+		false
+	};
+	app.ui.provide(sheet, PrefsPolicy {
+		title: Some(stencil_i18n::tr!("prefs.mod.settings")),
+		exit_label: exit.clone(),
+		stacked,
+		wide,
+		suggest,
+	});
+	if stacked {
 		app.ui.blur();
-		kit::set_stacked(app, true);
-		let exit = super::tabbar::active_title(app)
-			.unwrap_or_else(|| app.session.current_space().name.clone());
-		kit::set_exit(app, &exit);
+		kit::set_stacked(&mut app.ui, kit, true);
+		kit::set_exit(&mut app.ui, kit, &exit);
 		match page {
-			Some(page) => kit::show(app, page),
-			None => kit::list(app),
+			Some(page) => kit::show(&mut app.ui, kit, page),
+			None => kit::list(&mut app.ui, kit),
 		}
-		kit::focus(app);
+		kit::focus(&mut app.ui, kit);
 		return;
 	}
 	let page = page
-		.or_else(|| app.prefs.kit.page())
+		.or_else(|| kit.page::<Page>(&app.ui))
 		.unwrap_or(Page::General);
 	app.ui.blur();
-	kit::show(app, page);
-	kit::focus_search(app);
+	kit::show(&mut app.ui, kit, page);
+	kit::focus_search(&mut app.ui, kit);
 }
 
 /// Opens host `id`'s page.
@@ -766,15 +1297,20 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 pub fn open_host(app: &mut Tern, id: crate::session::hosts::HostId) {
 	open(app, Some(Page::Hosts));
 	if super::phone::on(app) && app.session.host(id).is_some() {
-		app.prefs.host = Some(id);
+		app.prefs.model.borrow_mut().host = Some(id);
 		app.render();
 	}
 }
 
 /// Shows host `id`'s page over Hosts (the phone's host rows push it).
-fn push_host(app: &mut Tern, id: crate::session::hosts::HostId) {
-	app.prefs.host = Some(id);
-	app.render();
+pub(super) fn push_host(doc: &mut Document, prefs: kit::Prefs, id: crate::session::hosts::HostId) {
+	with_model(doc, prefs, |m| m.host = Some(id));
+	defer(doc, |app| app.render());
+}
+
+/// Clears the phone host subpage selection.
+pub(super) fn clear_host(app: &mut Tern) {
+	app.prefs.model.borrow_mut().host = None;
 }
 
 /// Settings' shortcut (⌘, / Ctrl+,): open with focus, it closes the sheet;
@@ -790,7 +1326,7 @@ pub fn toggle(app: &mut Tern) {
 /// Opens Carly's scheduled task management and reveals its section.
 pub fn open_carly_tasks(app: &mut Tern) {
 	open(app, Some(Page::Carly));
-	kit::sync(app);
+	kit::sync(&mut app.ui, app.prefs.kit);
 	let section = app
 		.ui
 		.query_all("#carly-scheduled")
@@ -805,14 +1341,15 @@ pub fn open_carly_tasks(app: &mut Tern) {
 /// Left list.
 pub fn open_prompt_segments(app: &mut Tern) {
 	open(app, Some(Page::Terminal));
-	kit::sync(app);
+	kit::sync(&mut app.ui, app.prefs.kit);
 	segments::focus_designer(app);
 }
 
 /// Closes the sheet (saving pending edits) and gives the terminal focus
 /// back; no-op while closed.
 pub fn close(app: &mut Tern) {
-	kit::close(app);
+	kit::close(&mut app.ui, app.prefs.kit);
+	app.drain_deferred();
 }
 
 /// `.pf`, the sheet's root (the phone shell lays it over the whole window).
@@ -822,7 +1359,9 @@ pub const fn root(app: &Tern) -> NodeId {
 
 /// Esc: clears the search, else closes the page; `false` while closed.
 pub fn escape(app: &mut Tern) -> bool {
-	kit::escape(app)
+	let handled = kit::escape(&mut app.ui, app.prefs.kit);
+	app.drain_deferred();
+	handled
 }
 
 /// The sheet's chords while focus is in it: ⌘W closes it, ⌘F searches.
@@ -835,8 +1374,26 @@ pub fn key(app: &mut Tern, key: &Key, m: Modifiers) -> bool {
 			close(app);
 			true
 		},
-		Key::Char('f' | 'F') => kit::focus_search(app),
+		Key::Char('f' | 'F') => kit::focus_search(&mut app.ui, app.prefs.kit),
 		_ => false,
+	}
+}
+
+/// Handles actions emitted by the mounted [`kit::Prefs`] root.
+fn on_prefs_action(doc: &mut Document, stage: NodeId, prefs: kit::Prefs, action: &PrefsAction) {
+	match action {
+		// The kit can open or close locally without a new window presentation.
+		// Showing precedes the kit setting its page, so is_open is not yet true.
+		PrefsAction::Showing(_) => {
+			let window = !with_model(doc, prefs, |m| m.phone);
+			dim(doc, stage, window);
+		},
+		PrefsAction::Save => prompt::relayout(doc, prefs),
+		PrefsAction::Closed => {
+			dim(doc, stage, false);
+			sync_look(doc, prefs);
+		},
+		_ => {},
 	}
 }
 
@@ -847,56 +1404,83 @@ pub fn key(app: &mut Tern, key: &Key, m: Modifiers) -> bool {
 /// close button.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
-	let ui = &mut app.ui;
-	app.prefs.scrim = ui!(ui, stage =>
-		<div class="tn-pf-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| close(app)}/>
-	)
-	.root;
-	kit::mount(app, stage, kit::Options {
-		title:  stencil_i18n::tr!("prefs.mod.settings"),
-		search: true,
-		form:   Form::Sheet,
+	let scrim = dim(&mut app.ui, stage, false);
+	app.ui
+		.attach_component_sheets(scrim, "tn-pf-scrim", [&PREFS]);
+	let suggest: Rc<dyn Fn(&str, &str) -> Vec<String>> = Rc::new(phone::suggest);
+	app.prefs.suggest = Some(Rc::clone(&suggest));
+	let model_rc = Rc::clone(&app.prefs.model);
+	let kit = kit::Prefs::mount_model(
+		&mut app.ui,
+		stage,
+		kit::Options {
+			title:  stencil_i18n::tr!("prefs.mod.settings"),
+			search: true,
+			form:   Form::Sheet,
+		},
+		Rc::clone(&model_rc),
+	);
+	app.prefs.kit = kit;
+	let root = kit.root();
+	model_rc.borrow_mut().kit = kit;
+	app.ui.set_state(root, ModelRef(model_rc));
+	app.ui
+		.watch_context::<ClientSettings>(root, settings_changed);
+	app.ui
+		.provide(root, ClientSettings(app.session.settings.clone()));
+	app.ui.provide(root, PrefsPolicy {
+		title:      Some(stencil_i18n::tr!("prefs.mod.settings")),
+		exit_label: String::new(),
+		stacked:    false,
+		wide:       false,
+		suggest:    Some(suggest),
 	});
-	let root = app.prefs.kit.root();
-	phone::mount(app, root);
-	let Some(close) = appearance::find(&app.ui, root, "pf-close") else {
+	app.ui
+		.on_event(scrim, EventKind::Click, move |doc, _| kit::close(doc, kit));
+	app.ui.on_action(root, move |doc, act: &PrefsAction| {
+		on_prefs_action(doc, stage, kit, act);
+		true
+	});
+	phone::mount(&mut app.ui, kit);
+	let Some(close_btn) = appearance::find(&app.ui, root, "pf-close") else {
 		return;
 	};
-	let Some(brand) = app.ui.parent(close) else {
+	let Some(brand) = app.ui.parent(close_btn) else {
 		return;
 	};
-	let ui = &mut app.ui;
-	let eye = ui!(ui, brand =>
+	let doc = &mut app.ui;
+	let eye = doc.create(Tag::Button);
+	doc.append(brand, eye);
+	ui!(patch doc, eye =>
 		<button class="icon-btn tn-pf-eye" title={stencil_i18n::tr!("prefs.mod.hold_to_see_behind_settings")}
 			aria-label={stencil_i18n::tr!("prefs.mod.see_behind_settings")}
-			on:pointerdown={|app: &mut Tern, ev: &mut Event| {
+			on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
 				if ev.button == PointerButton::Primary {
-					app.ui.set_pointer_capture(ev.current);
-					peek(app, true);
+					doc.set_pointer_capture(ev.current);
+					peek(doc, kit, true);
 				}
 			}}
-			on:pointerup={|app: &mut Tern, _| peek(app, false)}
-			on:pointercancel={|app: &mut Tern, _| peek(app, false)}
-			on:focusout={|app: &mut Tern, _| peek(app, false)}
-			on:keydown={|app: &mut Tern, ev: &mut Event| eye_key(app, ev, true)}><i:eye/></button>
-	)
-	.root;
-	app.ui
-		.on(eye, EventKind::KeyUp, |app: &mut Tern, ev: &mut Event| eye_key(app, ev, false));
-	app.ui.insert_before(brand, eye, Some(close));
+			on:pointerup={move |doc: &mut Document, _| peek(doc, kit, false)}
+			on:pointercancel={move |doc: &mut Document, _| peek(doc, kit, false)}
+			on:focusout={move |doc: &mut Document, _| peek(doc, kit, false)}
+			on:keydown={move |doc: &mut Document, ev: &mut Event| eye_key(doc, kit, ev, true)}><i:eye/></button>
+	);
+	doc.on_event(eye, EventKind::KeyUp, move |doc, ev| eye_key(doc, kit, ev, false));
+	doc.insert_before(brand, eye, Some(close_btn));
 	// The column of pages' foot (wide only, `prefs.css`): this build, and
 	// the file every setting here lives in.
-	let Some(nav) = app.ui.parent(brand) else {
+	let Some(nav) = doc.parent(brand) else {
 		return;
 	};
-	let ui = &mut app.ui;
-	ui!(ui, nav =>
+	let foot = doc.create(Tag::Div);
+	doc.append(nav, foot);
+	ui!(patch doc, foot =>
 		<div class="tn-pf-foot">
 			<span class="v" title={format!("Tern {}", crate::VERSION)}>{format!("v{}", crate::VERSION)}</span>
 			<button class="btn tn-pf-json" title={super::commands::Command::OpenConfig.title()}
-				on:click={|app: &mut Tern, _| {
-					kit::close(app);
-					super::commands::Command::OpenConfig.run(app);
+				on:click={move |doc: &mut Document, _| {
+					kit::close(doc, kit);
+					defer(doc, |app| super::commands::Command::OpenConfig.run(app));
 				}}><i:braces/>"settings.json"</button>
 		</div>
 	);
@@ -904,33 +1488,52 @@ pub fn mount(app: &mut Tern) {
 
 /// Space or ⏎ on the eye: down holds the window see-through, up shows it
 /// again.
-fn eye_key(app: &mut Tern, ev: &mut Event, down: bool) {
+fn eye_key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event, down: bool) {
 	if !matches!(ev.key, Some(Key::Space | Key::Enter)) {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
-	peek(app, down);
+	peek(doc, prefs, down);
 }
 
 /// Holds the window see-through (the panes behind it show whole, in the
 /// theme the gallery tries on if any), or shows it again.
-fn peek(app: &mut Tern, on: bool) {
-	if app.prefs.peek.on != on {
-		app.prefs.peek.on = on;
-		sync_look(app);
+pub(super) fn peek(doc: &mut Document, prefs: kit::Prefs, on: bool) {
+	let changed = with_model(doc, prefs, |m| {
+		if m.peek.on != on {
+			m.peek.on = on;
+			true
+		} else {
+			false
+		}
+	});
+	if changed {
+		sync_look(doc, prefs);
 	}
 }
 
 /// Marks `<html>` while the window is held see-through (`tn-pf-peek`) and
 /// while that, or a theme tried on, lifts its dim (`tn-pf-try`).
-fn sync_look(app: &mut Tern) {
-	let window = is_open(app) && !super::phone::on(app);
-	let peek = window && app.prefs.peek.on;
-	let trying = peek || (window && app.prefs.preview.is_some());
-	let html = app.ui.root();
-	app.ui.toggle_class(html, "tn-pf-peek", peek);
-	app.ui.toggle_class(html, "tn-pf-try", trying);
+pub(super) fn sync_look(doc: &mut Document, prefs: kit::Prefs) {
+	let (phone, peek_on, has_preview) =
+		with_model(doc, prefs, |m| (m.phone, m.peek.on, m.preview.is_some()));
+	sync_look_values(doc, prefs, phone, peek_on, has_preview);
+}
+
+fn sync_look_values(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	phone: bool,
+	peek_on: bool,
+	has_preview: bool,
+) {
+	let window = prefs.is_open(doc) && !phone;
+	let peek = window && peek_on;
+	let trying = peek || (window && has_preview);
+	let html = doc.root();
+	doc.toggle_class(html, "tn-pf-peek", peek);
+	doc.toggle_class(html, "tn-pf-try", trying);
 }
 
 /// Whether the stage has room for the window with its pages as a labeled
@@ -954,8 +1557,18 @@ pub fn stage_resized(app: &mut Tern) {
 		return;
 	}
 	let wide = roomy(app, zoom::factor(app));
-	if app.prefs.kit.wide() != wide {
-		kit::set_wide(app, wide);
+	let kit = app.prefs.kit;
+	if kit.wide(&app.ui) != wide {
+		kit::set_wide(&mut app.ui, kit, wide);
+		let exit_label = String::new();
+		let suggest = app.prefs.suggest.clone();
+		app.ui.provide(kit.root(), PrefsPolicy {
+			title: Some(stencil_i18n::tr!("prefs.mod.settings")),
+			exit_label,
+			stacked: false,
+			wide,
+			suggest,
+		});
 		app.render();
 	}
 }
@@ -963,48 +1576,90 @@ pub fn stage_resized(app: &mut Tern) {
 /// Rebuilds the mounted settings with the latest translations.
 pub(super) fn refresh(app: &mut Tern) {
 	if is_open(app) {
-		seen(app);
+		sync_from_app(app, false);
 	}
-	kit::refresh(app);
+	kit::refresh(&mut app.ui, app.prefs.kit);
 }
 
-/// Shows the window's dim, gives the sheet its column of pages when there
-/// is room, rebuilds it when a setting changed elsewhere, then syncs it.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("prefs_sync").entered();
+fn dim(doc: &mut Document, stage: NodeId, on: bool) -> NodeId {
+	ui!(retain doc, stage =>
+		<div class="tn-pf-scrim" class:on={on} aria-hidden="true"/>
+	)
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.prefs.kit.root();
+	reactive::install::<Prefs>(&mut app.ui, owner, ());
+	// The long-press theme preview opens a kit menu outside the sheet.
+	let _ = app
+		.ui
+		.add_component_sheet(stencil_kit::MENU_HOST, &PHONE_SETTINGS_APPEARANCE);
+}
+
+impl Reaction for Prefs {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+	// Extend the kit's identity: standalone and embedded pages use the same
+	// host.
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((kit::PREFS_HOST, &PREFS));
+	const SKINS: &'static [Sheet] = &[
+		PHONE_SETTINGS,
+		PHONE_SETTINGS_APPEARANCE,
+		PHONE_SETTINGS_CARDS,
+		PHONE_SETTINGS_HOSTS,
+		PHONE_SETTINGS_PAIR,
+		super::hosts::HOSTS,
+		super::disasm::DISASM,
+		super::git::PREFS,
+		super::git::DIALOG,
+	];
+
+	fn react(app: &mut Tern, _: NodeId, (): &(), _: Change) {
+		let _span = tracing::trace_span!("prefs_sync").entered();
+		present(app);
+	}
+}
+
+fn present(app: &mut Tern) {
 	let stacked = super::phone::on(app);
-	kit::set_stacked(app, stacked);
+	let kit = app.prefs.kit;
+	kit::set_stacked(&mut app.ui, kit, stacked);
 	let open = is_open(app);
 	let window = open && !stacked;
-	let scrim = app.prefs.scrim;
-	app.ui.toggle_class(scrim, "on", window);
-	sync_look(app);
+	dim(&mut app.ui, app.stage.root(), window);
 	let zoom = zoom::factor(app);
-	if window {
+	let wide = if window {
 		let wide = roomy(app, zoom);
-		kit::set_wide(app, wide);
-	}
+		kit::set_wide(&mut app.ui, kit, wide);
+		wide
+	} else {
+		false
+	};
 	// The font size changed: the document's scroll offset (window px)
 	// scales with its content, so the same rows stay in view.
-	let rescroll = (open && app.prefs.zoom > 0.0 && (app.prefs.zoom - zoom).abs() > f32::EPSILON)
-		.then(|| scroller(app).map(|s| (s, app.ui.node(s).scroll[1] * zoom / app.prefs.zoom)))
+	let old_zoom = app.prefs.model.borrow().zoom;
+	let rescroll = (open && old_zoom > 0.0 && (old_zoom - zoom).abs() > f32::EPSILON)
+		.then(|| scroller(&app.ui, kit).map(|s| (s, app.ui.node(s).scroll[1] * zoom / old_zoom)))
 		.flatten();
-	app.prefs.zoom = zoom;
-	host::sync(app);
 	if open {
-		let now = discrete(&app.session.settings);
-		if app.prefs.seen.as_ref() != Some(&now) {
-			if app.prefs.seen.is_some() {
-				kit::refresh(app);
-			}
-			app.prefs.seen = Some(now);
-		}
+		sync_from_app(app, false);
 	}
-	kit::sync(app);
-	if open {
-		prompt::sync(app);
-		segments::sync(app);
-	}
+	let exit_label = if stacked {
+		super::tabbar::active_title(app).unwrap_or_else(|| app.session.current_space().name.clone())
+	} else {
+		String::new()
+	};
+	let suggest = app.prefs.suggest.clone();
+	app.ui.provide(kit.root(), PrefsPolicy {
+		title: Some(stencil_i18n::tr!("prefs.mod.settings")),
+		exit_label,
+		stacked,
+		wide,
+		suggest,
+	});
+	sync_look(&mut app.ui, kit);
+	kit::sync(&mut app.ui, kit);
 	if let Some((scroll, top)) = rescroll {
 		app.ui.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
 		let focused = app
@@ -1018,28 +1673,28 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// The sheet's scrolling document (`.pf-scroll`).
-fn scroller(app: &Tern) -> Option<NodeId> {
-	let root = app.prefs.kit.root();
-	app.ui
-		.children(root)
+pub(super) fn scroller(doc: &Document, prefs: kit::Prefs) -> Option<NodeId> {
+	let root = prefs.root();
+	doc.children(root)
 		.iter()
 		.copied()
-		.find(|&n| app.ui.has_class(n, "pf-scroll"))
+		.find(|&n| doc.has_class(n, "pf-scroll"))
 }
 
 /// omp's themes changed ([`super::theme_picker::catalog`]): the
 /// gallery's tiles and preview name catalog indices, so the preview goes
 /// and the page rebuilds (the Appearance page also says what omp chooses).
 pub fn catalog_changed(app: &mut Tern) {
-	app.prefs.preview = None;
-	kit::refresh(app);
+	app.prefs.model.borrow_mut().preview = None;
+	refresh(app);
 }
 
 /// The window renders with `info` ([`stencil_window::Doc::gpu`]): the
 /// Rendering section names it, and warns when it draws on the CPU.
 pub fn set_gpu(app: &mut Tern, info: &stencil_ui::gfx::GpuInfo) {
 	app.prefs.gpu = Some(info.clone());
-	kit::refresh(app);
+	app.prefs.model.borrow_mut().gpu = Some(info.clone());
+	kit::refresh(&mut app.ui, app.prefs.kit);
 }
 
 /// The adapter the window renders with, once the driver said.
@@ -1048,25 +1703,29 @@ pub const fn gpu(app: &Tern) -> Option<&stencil_ui::gfx::GpuInfo> {
 }
 
 /// The theme the gallery previews, if any ([`super::theme_picker::shown`]).
-pub const fn preview(app: &Tern) -> Option<usize> {
-	app.prefs.preview
+pub fn preview(app: &Tern) -> Option<usize> {
+	app.prefs.model.borrow().preview
 }
 
 /// What the page shows (automation state).
 pub fn state(app: &Tern) -> Value {
 	let p = &app.prefs;
-	match p.kit.page() {
+	let kit = p.kit;
+	match kit.page::<Page>(&app.ui) {
 		None => Value::Null,
-		Some(page) => json!({
-			"page": page.to_string(),
-			"listing": p.kit.listing(),
-			"wide": p.kit.wide(),
-			"query": p.kit.query(),
-			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
-			"peek": p.peek.on,
-			"prompt_preview": prompt::state(app),
-			"look": appearance::state(app),
-		}),
+		Some(page) => {
+			let m = p.model.borrow();
+			json!({
+				"page": page.to_string(),
+				"listing": kit.listing(&app.ui),
+				"wide": kit.wide(&app.ui),
+				"query": kit.query(&app.ui),
+				"preview": m.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
+				"peek": m.peek.on,
+				"prompt_preview": prompt::state(app),
+				"look": appearance::state(app),
+			})
+		},
 	}
 }
 
@@ -1108,7 +1767,7 @@ impl Script {
 				if !is_open(app) {
 					open(app, None);
 				}
-				kit::set_query(app, query);
+				kit::set_query(&mut app.ui, app.prefs.kit, query);
 			},
 			Self::Preview(name) => {
 				let index = app
@@ -1126,8 +1785,9 @@ impl Script {
 				std::fs::copy(file.path(), &copy).map_err(|e| {
 					CommandError::Failed(format!("cannot copy {}: {e}", file.path().display()))
 				})?;
-				app.prefs.known = Some(copy);
-				kit::refresh(app);
+				app.prefs.known = Some(copy.clone());
+				app.prefs.model.borrow_mut().known = Some(copy);
+				kit::refresh(&mut app.ui, app.prefs.kit);
 				app.render();
 			},
 			Self::Close => close(app),

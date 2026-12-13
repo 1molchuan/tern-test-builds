@@ -43,25 +43,8 @@ pub fn set_mask(
 	mask.setPath(Some(path));
 }
 
-/// The scale a page shown at `scale` (its px to view points; the larger
-/// axis of a transformed page's bounding box) is rasterized at on a display
-/// of `dpr` device px per point: the power of two at or above the device px
-/// it shows at, between half the display's scale and the display's own.
-/// The rasterizing pass draws `WebKit`'s tiles (linear filtered) at no less
-/// than half their size, which bilinear filtering still averages without
-/// dropping text pixels; the surface's own trilinear filter does the rest.
-/// It is redrawn only when the scale crosses a power of two.
-pub fn raster_scale(scale: f64, dpr: f64) -> f64 {
-	let px = scale * dpr;
-	if px.is_finite() {
-		px.max(dpr / 2.0).log2().ceil().exp2().min(dpr)
-	} else {
-		dpr
-	}
-}
-
 /// Draws the page under `layer` (a web view's own layer) at `raster`
-/// ([`raster_scale`]): rasterized as one surface, mipmapped (trilinear), or
+/// texels per point: rasterized as one surface, mipmapped (trilinear), or
 /// live again at full size (`None`).
 ///
 /// Tilted, `WebKit`'s tiles would each meet the scale and the transform on

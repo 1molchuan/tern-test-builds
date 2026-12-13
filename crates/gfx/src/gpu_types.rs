@@ -152,8 +152,9 @@ pub struct Comp {
 	pub sr1:    [f32; 4],
 	/// Mask geometry (local): linear `x0 y0 x1 y1` or radial `cx cy rx ry`.
 	pub mask:   [f32; 4],
-	/// Opacity, mode, clip data index (-1 none), mask kind (0 none, 1 linear, 2
-	/// radial, 3 conic) or the negative of a standalone image's sampling mode.
+	/// Opacity, mode, bitcast u32 clip data index (`NONE` if absent), mask kind
+	/// (0 none, 1 linear, 2 radial, 3 conic) or the negative of a standalone
+	/// image's sampling mode.
 	pub params: [f32; 4],
 	/// Used-extent / texture-size ratio (xy), mask stop data index, mask stop
 	/// count.

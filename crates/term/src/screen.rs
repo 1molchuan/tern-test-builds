@@ -894,6 +894,49 @@ impl Screen {
 		self.version
 	}
 
+	/// Update a read-only mirror of the visible cells, not the parser, PTY,
+	/// scrollback, shell metadata or surface documents. Local selection stays
+	/// anchored to absolute lines while they remain in the viewport.
+	pub fn mirror_cells(&mut self, source: &Self) {
+		if self.cols != source.cols || self.rows != source.rows {
+			*self = Self::with_config(source.cols(), source.rows(), self.config.clone());
+		}
+		let top = source.shown().abs_row(0);
+		let frozen = source.held().filter(|_| source.display_offset() == 0);
+		let src_at = |row| match frozen {
+			Some(frame) => frame.lines.get(row),
+			None => source.visible_line(row),
+		};
+		let selected = self.selection.range().and_then(|s| {
+			if s.start.line < top || s.end.line >= top + self.rows as u64 {
+				self.clear_selection();
+				return None;
+			}
+			let changed = (s.start.line..=s.end.line).any(|line| {
+				let at = usize::try_from(line - top).expect("viewport row");
+				self
+					.line_at_abs(line)
+					.zip(src_at(at))
+					.is_none_or(|(a, b)| a.stamp() != b.stamp() || a.wrapped != b.wrapped)
+			});
+			changed.then(|| self.selection_text()).flatten()
+		});
+		self.scroll.pushed = top;
+		for (row, dst) in self.grid.iter_mut().enumerate() {
+			if let Some(src) = src_at(row) {
+				dst.mirror_cells(src);
+			} else {
+				dst.reset(self.cols);
+			}
+		}
+		if let Some(expected) = selected
+			&& self.selection_text().as_deref() != Some(expected.as_str())
+		{
+			self.clear_selection();
+		}
+		self.touch();
+	}
+
 	/// Takes a new [`Screen::version`] and invalidates the occupied row count.
 	fn touch(&mut self) {
 		self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
@@ -918,9 +961,12 @@ impl Screen {
 
 	/// Whether the output fed so far stopped inside an escape sequence or a
 	/// character, so more of it must follow.
-	#[cfg(native)]
 	pub(crate) fn mid_sequence(&self) -> bool {
 		self.parser.mid_sequence()
+	}
+
+	pub(crate) fn continuation_len(&self, bytes: &[u8]) -> usize {
+		self.parser.continuation_len(bytes)
 	}
 
 	/// [`Screen::feed`], also appending the output parsed so far to the

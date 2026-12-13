@@ -8,7 +8,7 @@
 //!   (`OSC 133;D`, [`stencil_term::prompt_bar::RowBar::status`]) and the
 //!   duration the next prompt's shell state reported, when it did (the prompt
 //!   bar's `s` message, [`stencil_term::prompt_bar::PromptBar::shell_state`]).
-//!   Tapping it opens the grid's menu there ([`TermHost::grid_menu`]). A
+//!   Tapping it opens the grid's menu there ([`crate::TermAction::Menu`]). A
 //!   command whose output a lens block shows has its own (the block's header).
 //! - A fold of long output carries a pill over its marker row
 //!   (`.tv-chip.fold`): `248 lines folded · Unfold`, or `248 lines · Fold` once
@@ -19,20 +19,20 @@
 //!   lines that arrived below meanwhile (`⤓ 38 new`). It stands in for the
 //!   back-to-live pill (`.tv-back`), which `.tv.touch` hides.
 //!
-//! Each tells the host what it did ([`TermHost::grid_control`]) for its
+//! Each tells the host what it did ([`crate::TermAction::Control`]) for its
 //! feedback. Surface content may ask for the grid's menu too: a tap on an
 //! element marked `data-grid-menu` opens it ([`click`]).
 //!
 //! DOM: `.tv-grid > div.tv-chips > button.tv-chip(.fail|.fold)[data-row] >
 //! span.tv-chip-pill > …` and `.tv > div.tv-step > button.tv-step-btn × 3`.
 
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_term::{MarkerClick, Screen, Terminal, prompt_bar::RowBar};
-use stencil_ui::{Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
+use stencil_ui::{Document, Event, EventKind, InlineStyle, NodeId, Tag, css::Property as P, ui};
 
-use crate::{Grid, GridMenu, GridMut, Metrics, TermHost, px};
+use crate::{Grid, GridMenu, Metrics, TermAction, lend, px};
 
-/// What a touch control did ([`TermHost::grid_control`]).
+/// What a touch control did ([`crate::TermAction::Control`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
 	/// The stepper moved the view to the previous or next prompt.
@@ -122,36 +122,40 @@ pub struct Inline {
 }
 
 impl Inline {
-	/// Mounts the controls of grid `id` into its `.tv-grid` (`body`) and its
-	/// root.
-	fn mount<A: TermHost>(ui: &mut Ui<A>, body: NodeId, root: NodeId, id: u64) -> Self {
+	/// Mounts the controls of grid `grid_root` into its `.tv-grid` (`body`)
+	/// and `grid_root`.
+	fn mount(ui: &mut Document, body: NodeId, grid_root: NodeId) -> Self {
 		let host = ui.create(Tag::Div);
 		ui.add_class(host, "tv-chips");
 		ui.append(body, host);
-		let r = ui!(ui, root =>
-			<div class="tv-step" role="toolbar" aria-label={stencil_i18n::tr!("prompt.toolbar")}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}>
-				<button class="tv-step-btn" title={stencil_i18n::tr!("prompt.previous")}
-					aria-label={stencil_i18n::tr!("prompt.previous")}
-					on:click={move |app: &mut A, _| step_prompt(app, id, -1)}>
-					<i:arrow-up/>
-				</button>
-				<button class="tv-step-btn" title={stencil_i18n::tr!("prompt.next")}
-					aria-label={stencil_i18n::tr!("prompt.next")}
-					on:click={move |app: &mut A, _| step_prompt(app, id, 1)}>
-					<i:arrow-down/>
-				</button>
-				<button class="tv-step-btn live" title={stencil_i18n::tr!("grid.back_to_live")}
-					on:click={move |app: &mut A, _| to_live(app, id)}>
-					<i:pull/><span ref=live class="lbl">{stencil_i18n::tr!("prompt.live")}</span>
+		let (mut prev, mut next, mut live_btn, mut live) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let step = ui.create(Tag::Div);
+		ui.append(grid_root, step);
+		ui!(patch ui, step =>
+			<div class="tv-step" role="toolbar" aria-label={stencil_i18n::tr!("prompt.toolbar")}>
+				<button ref={&mut prev} class="tv-step-btn" title={stencil_i18n::tr!("prompt.previous")}
+					aria-label={stencil_i18n::tr!("prompt.previous")}/>
+				<button ref={&mut next} class="tv-step-btn" title={stencil_i18n::tr!("prompt.next")}
+					aria-label={stencil_i18n::tr!("prompt.next")}/>
+				<button ref={&mut live_btn} class="tv-step-btn live" title={stencil_i18n::tr!("grid.back_to_live")}>
+					<span ref={&mut live} class="lbl">{stencil_i18n::tr!("prompt.live")}</span>
 				</button>
 			</div>
 		);
+		IconHandle::mount(Icon::ArrowUp, ui, prev);
+		IconHandle::mount(Icon::ArrowDown, ui, next);
+		let pull = IconHandle::mount(Icon::Pull, ui, live_btn).root;
+		ui.insert_before(live_btn, pull, Some(live));
+		ui.on_event(step, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(prev, EventKind::Click, move |doc, _| step_prompt(doc, grid_root, -1));
+		ui.on_event(next, EventKind::Click, move |doc, _| step_prompt(doc, grid_root, 1));
+		ui.on_event(live_btn, EventKind::Click, move |doc, _| to_live(doc, grid_root));
 		Self {
 			host,
 			chips: Vec::new(),
-			step: r.root,
-			live: r.live,
+			step,
+			live,
 			shown: stencil_i18n::tr!("prompt.live").into_owned(),
 			odd: false,
 			away: None,
@@ -163,7 +167,7 @@ impl Inline {
 	}
 
 	/// Hides every pill (a reset grid).
-	pub fn hide<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn hide(&mut self, ui: &mut Document) {
 		for chip in &mut self.chips {
 			if chip.top.take().is_some() {
 				ui.add_class(chip.el, "gone");
@@ -173,7 +177,7 @@ impl Inline {
 	}
 
 	/// Unmounts the controls.
-	fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+	fn unmount(self, ui: &mut Document) {
 		ui.remove(self.host);
 		ui.remove(self.step);
 	}
@@ -199,7 +203,7 @@ impl Inline {
 	}
 
 	/// Shows `wants` (in any order), reusing the pills' elements.
-	fn place<A: 'static>(&mut self, ui: &mut Ui<A>, wants: Vec<Want>) {
+	fn place(&mut self, ui: &mut Document, wants: Vec<Want>) {
 		let n = wants.len();
 		for (i, want) in wants.into_iter().enumerate() {
 			if i == self.chips.len() {
@@ -237,7 +241,7 @@ impl Inline {
 
 	/// Shows `new` lines arrived below on the live button (`Live` for
 	/// none), rolling the count in when it changes.
-	fn count<A: 'static>(&mut self, ui: &mut Ui<A>, new: u64) {
+	fn count(&mut self, ui: &mut Document, new: u64) {
 		let text = if new == 0 {
 			stencil_i18n::tr!("prompt.live").into_owned()
 		} else {
@@ -257,7 +261,7 @@ impl Inline {
 }
 
 /// Mounts pill element of `kind` in `host`.
-fn build<A: 'static>(ui: &mut Ui<A>, host: NodeId, kind: Kind) -> Chip {
+fn build(ui: &mut Document, host: NodeId, kind: Kind) -> Chip {
 	let el = ui.create(Tag::Button);
 	ui.add_class(el, "tv-chip");
 	ui.add_class(el, "gone");
@@ -343,13 +347,13 @@ impl Grid {
 	/// screen, e.g. a phone) or takes them away: pills on failed commands'
 	/// prompt rows and on folds' markers, and a prompt stepper in place of
 	/// the back-to-live pill (see `inline.rs`). Off by default.
-	pub fn set_touch<A: TermHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, ui: &mut Document, on: bool) {
 		if on == self.fingers.inline.is_some() {
 			return;
 		}
 		ui.toggle_class(self.root, "touch", on);
 		if on {
-			self.fingers.inline = Some(Inline::mount(ui, self.body, self.root, self.id));
+			self.fingers.inline = Some(Inline::mount(ui, self.body, self.root));
 		} else if let Some(inline) = self.fingers.inline.take() {
 			inline.unmount(ui);
 		}
@@ -360,7 +364,7 @@ impl Grid {
 	/// Glides the view to content y `to` as a smooth wheel step does, or
 	/// jumps there where the view scrolls by whole rows; `end`: `to` is the
 	/// live end, which output arriving on the way moves along.
-	fn glide_view<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, to: f64, end: bool) {
+	fn glide_view(&mut self, ui: &mut Document, term: &mut Terminal, to: f64, end: bool) {
 		let from = self.view.scroll;
 		if !self.view.pixels || (to - from).abs() < 1.0 {
 			if end {
@@ -381,7 +385,7 @@ impl Grid {
 
 /// Places `grid`'s touch controls for the frame just drawn from `screen`
 /// with cell metrics `m`.
-pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Metrics) {
+pub fn sync(grid: &mut Grid, ui: &mut Document, screen: &Screen, m: Metrics) {
 	let Some(mut inline) = grid.fingers.inline.take() else {
 		return;
 	};
@@ -460,39 +464,43 @@ pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Met
 	grid.fingers.inline = Some(inline);
 }
 
-/// The stepper's ↑ (`delta` -1) or ↓ (1) on grid `id`: the view moves to the
+/// The stepper's ↑ (`delta` -1) or ↓ (1) on grid `root`: the view moves to the
 /// previous or next prompt, gliding there.
-fn step_prompt<A: TermHost>(app: &mut A, id: u64, delta: i32) {
-	let moved = {
-		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+fn step_prompt(doc: &mut Document, root: NodeId, delta: i32) {
+	let mut moved = false;
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
 			return;
 		};
 		let from = grid.view.scroll;
-		let moved = grid.scroll_to_prompt(ui, term, delta);
+		moved = grid.scroll_to_prompt(ui, term, delta);
 		if moved && grid.view.pixels {
 			// Back where it was, then on there smoothly.
 			let to = grid.view.scroll;
 			grid.scroll_to(ui, term, from);
 			grid.glide_view(ui, term, to, false);
 		}
-		moved
-	};
+	});
 	if moved {
-		app.grid_control(id, Control::Step);
+		doc.emit(root, TermAction::Control(Control::Step));
 	}
 }
 
-/// The stepper's live button on grid `id`: the view glides back to the live
+/// The stepper's live button on grid `root`: the view glides back to the live
 /// end.
-fn to_live<A: TermHost>(app: &mut A, id: u64) {
-	{
-		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+fn to_live(doc: &mut Document, root: NodeId) {
+	let mut ok = false;
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
 			return;
 		};
 		let end = grid.tail();
 		grid.glide_view(ui, term, end, true);
+		ok = true;
+	});
+	if ok {
+		doc.emit(root, TermAction::Control(Control::Live));
 	}
-	app.grid_control(id, Control::Live);
 }
 
 /// What a tap on a touch control asks of the host.
@@ -503,16 +511,14 @@ enum Tapped {
 	Did(Control),
 }
 
-/// A click on grid `id`: a fold's pill folds or unfolds its output; a failed
+/// A click on grid `root`: a fold's pill folds or unfolds its output; a failed
 /// command's pill, or surface content marked `data-grid-menu`, opens the
 /// grid's menu where it landed.
-pub fn click<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+pub fn click(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let (x, y) = (ev.x, ev.y);
-	let done = {
-		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-			return;
-		};
-		if ui
+	let mut done = None;
+	lend(doc, root, |grid, ui, term| {
+		done = if ui
 			.closest(ev.target, "[data-grid-menu],.tv-chip.fail")
 			.is_some()
 		{
@@ -537,16 +543,16 @@ pub fn click<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			}
 		} else {
 			None
-		}
-	};
+		};
+	});
 	match done {
 		Some(Tapped::Menu) => {
 			ev.stop();
-			app.grid_menu(id, GridMenu { x, y, ..GridMenu::default() });
+			doc.emit(root, TermAction::Menu(GridMenu { x, y, ..GridMenu::default() }));
 		},
 		Some(Tapped::Did(control)) => {
 			ev.stop();
-			app.grid_control(id, control);
+			doc.emit(root, TermAction::Control(control));
 		},
 		None => {},
 	}

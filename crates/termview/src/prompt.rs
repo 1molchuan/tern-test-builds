@@ -18,9 +18,14 @@
 //! A [`PromptSample`] draws a prompt the same way outside a terminal (a
 //! prompt style picker's preview).
 
-use std::sync::Arc;
+use std::{
+	cell::RefCell,
+	hash::{Hash, Hasher},
+	rc::Rc,
+	sync::Arc,
+};
 
-use stencil_icons::{AnyIcon, Icon};
+use stencil_icons::{AnyIcon, Icon, IconHandle};
 use stencil_kit::Chip;
 use stencil_term::{
 	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
@@ -30,12 +35,14 @@ use stencil_term::{
 	},
 };
 use stencil_ui::{
-	Component, InlineStyle, NodeId, Tag, Ui,
+	Document, InlineStyle, NodeId, Tag,
 	css::{Length, Property as P},
+	style::text_style,
+	text::{self, InlineItem, ParagraphStyle, WhiteSpace},
 };
 
 use crate::{
-	Metrics, TermHost,
+	Metrics, TermPolicy,
 	paint::{Face, Frame, Row},
 	shape::{self, Plates, Slab, Strip},
 };
@@ -562,7 +569,7 @@ const fn pen(style: &StyledRun) -> Pen {
 /// The glyphs of prompt segments stencil-icons has no mark for, the language
 /// runtimes' logos.
 ///
-/// An app supplies its own ([`TermHost::prompt_glyphs`]); by default each is
+/// An app supplies its own ([`TermPolicy::prompt_glyphs`]); by default each is
 /// the code glyph other `*_version` and `*env` segments show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PromptGlyphs {
@@ -778,9 +785,20 @@ pub struct Bars {
 	/// The app's glyphs for the chips.
 	glyphs: PromptGlyphs,
 	/// Bar elements, shown or kept for reuse.
-	slots:  Vec<Slot>,
+	slots:  Vec<Rc<RefCell<Slot>>>,
 	/// Last viewport height applied to the clipping host.
 	height: Option<f32>,
+}
+
+/// The immutable prompt that supplied a side's chips. A live prompt
+/// becoming a past one changes the bar's styling, not its contents.
+#[derive(PartialEq, Eq)]
+struct BarKey(Arc<PromptBar>);
+
+impl Hash for BarKey {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		self.0.json().hash(state);
+	}
 }
 
 /// One bar element.
@@ -795,7 +813,7 @@ struct Slot {
 	top:   Option<f32>,
 	/// The row width it was fitted to (px).
 	width: f32,
-	/// The cell width it was measured at; `None` before measuring.
+	/// The cell width requested for the current measurement.
 	cell:  Option<f32>,
 	/// Its measurements.
 	fit:   Option<Measure>,
@@ -813,8 +831,19 @@ impl Bars {
 		Self { host, glyphs, slots: Vec::new(), height: None }
 	}
 
+	/// Update runtime icons in place, keeping each bar's size observer.
+	pub fn set_glyphs(&mut self, doc: &mut Document, glyphs: PromptGlyphs) {
+		if self.glyphs == glyphs {
+			return;
+		}
+		for slot in &self.slots {
+			slot.borrow_mut().update_icons(doc, self.glyphs, glyphs);
+		}
+		self.glyphs = glyphs;
+	}
+
 	/// Clips scrolling bars to the viewport above the dock.
-	pub fn clip<A: 'static>(&mut self, ui: &mut Ui<A>, height: f32) {
+	pub fn clip(&mut self, ui: &mut Document, height: f32) {
 		if self.height == Some(height) {
 			return;
 		}
@@ -825,82 +854,89 @@ impl Bars {
 	/// Shows `shown` (each native bar's top in px and the bar) in gaps
 	/// `width` px wide of `cell` px cells. A bar keeps its element (and
 	/// needs no measuring) while it stays on screen.
-	pub fn sync<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		shown: &[(f32, RowBar)],
-		width: f32,
-		cell: f32,
-	) {
-		for slot in &mut self.slots {
-			slot.used = false;
+	pub fn sync(&mut self, ui: &mut Document, shown: &[(f32, RowBar)], width: f32, cell: f32) {
+		for slot in &self.slots {
+			slot.borrow_mut().used = false;
 		}
 		let mut at: Vec<Option<usize>> = Vec::with_capacity(shown.len());
 		for (_, bar) in shown {
 			let found = self.slots.iter().position(|s| {
+				let s = s.borrow();
 				!s.used
 					&& ((Arc::ptr_eq(&s.bar.bar, &bar.bar) && s.bar.state == bar.state) || s.bar == *bar)
 			});
 			if let Some(i) = found {
-				self.slots[i].used = true;
+				self.slots[i].borrow_mut().used = true;
 			}
 			at.push(found);
 		}
-		let mut fresh = false;
 		for ((_, bar), found) in shown.iter().zip(&mut at) {
 			if found.is_some() {
 				continue;
 			}
-			let i = self.slots.iter().position(|s| !s.used).unwrap_or_else(|| {
-				let el = ui.create(Tag::Div);
-				ui.add_class(el, "tv-pb");
-				ui.append(self.host, el);
-				self.slots.push(Slot {
-					el,
-					bar: bar.clone(),
-					used: false,
-					top: None,
-					width: 0.0,
-					cell: None,
-					fit: None,
-					dir: Vec::new(),
-					right: Vec::new(),
-					plan: None,
+			let i = self
+				.slots
+				.iter()
+				.position(|s| !s.borrow().used)
+				.unwrap_or_else(|| {
+					let el = ui.create(Tag::Div);
+					ui.add_class(el, "tv-pb");
+					ui.append(self.host, el);
+					let slot = Rc::new(RefCell::new(Slot {
+						el,
+						bar: bar.clone(),
+						used: false,
+						top: None,
+						width: 0.0,
+						cell: None,
+						fit: None,
+						dir: Vec::new(),
+						right: Vec::new(),
+						plan: None,
+					}));
+					self.slots.push(Rc::clone(&slot));
+					// A hidden tab waits for the box it gets when it becomes
+					// visible. Reuse before then measures only the latest bar.
+					ui.observe_size(el, move |ui, _, size| {
+						let mut slot = slot.borrow_mut();
+						if slot.used
+							&& slot.fit.is_none()
+							&& size.w > 0.0
+							&& size.h > 0.0
+							&& let Some(cell) = slot.cell
+						{
+							slot.measure(ui, cell);
+							slot.apply_plan(ui);
+						}
+					});
+					self.slots.len() - 1
 				});
-				self.slots.len() - 1
-			});
-			let slot = &mut self.slots[i];
+			let mut slot = self.slots[i].borrow_mut();
 			slot.used = true;
-			slot.bar = bar.clone();
-			slot.build(ui, self.glyphs);
+			slot.show(ui, bar, self.glyphs);
 			*found = Some(i);
-			fresh = true;
-		}
-		let stale = |s: &Slot| s.used && s.cell.map(f32::to_bits) != Some(cell.to_bits());
-		if fresh || self.slots.iter().any(stale) {
-			for slot in self.slots.iter_mut().filter(|s| stale(s)) {
-				slot.unfit(ui);
-			}
-			ui.flush();
-			// A grid not laid out (a hidden tab's) measures on a later draw.
-			if ui.box_size(self.host).w > 0.0 {
-				for slot in self.slots.iter_mut().filter(|s| stale(s)) {
-					slot.measure(ui, cell);
-				}
-			}
 		}
 		for ((top, _), found) in shown.iter().zip(&at) {
 			let Some(i) = *found else { continue };
-			self.slots[i].place(ui, *top, width);
+			let mut slot = self.slots[i].borrow_mut();
+			if slot.cell.map(f32::to_bits) != Some(cell.to_bits()) {
+				slot.cell = Some(cell);
+				slot.fit = None;
+				slot.unfit(ui);
+				ui.renotify_size(slot.el);
+			}
+			slot.place(ui, *top, width);
 		}
-		for slot in self.slots.iter_mut().filter(|s| !s.used && s.top.is_some()) {
-			slot.top = None;
-			ui.add_class(slot.el, "gone");
+		for slot in &self.slots {
+			let mut slot = slot.borrow_mut();
+			if !slot.used && slot.top.take().is_some() {
+				ui.add_class(slot.el, "gone");
+			}
 		}
 	}
 
 	/// Hides every bar (a reset grid).
-	pub fn hide<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn hide(&mut self, ui: &mut Document) {
 		self.sync(ui, &[], 0.0, 0.0);
 	}
 }
@@ -908,7 +944,7 @@ impl Bars {
 impl Slot {
 	/// Lays the element out whole for [`Slot::measure`]: every segment,
 	/// the directory in full.
-	fn unfit<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn unfit(&mut self, ui: &mut Document) {
 		ui.add_class(self.el, "measure");
 		ui.remove_class(self.el, "gone");
 		self.top = None;
@@ -924,45 +960,104 @@ impl Slot {
 		}
 	}
 
-	/// Rebuilds the element for its bar, its chips drawn with `glyphs`.
-	fn build<A: 'static>(&mut self, ui: &mut Ui<A>, glyphs: PromptGlyphs) {
+	/// Runtime glyphs vary by context, but each segment keeps the same
+	/// leading icon slot. Only a changed icon can affect its chip's width.
+	fn update_icons(&mut self, ui: &mut Document, old: PromptGlyphs, glyphs: PromptGlyphs) {
+		let BarLook::Native { left, right } = &self.bar.bar.look else {
+			return;
+		};
+		let mut changed = false;
+		for (side, segments) in [(0, left), (2, right)] {
+			let group = ui.children(self.el)[side];
+			for (i, segment) in segments.iter().enumerate() {
+				if let Some(next) = icon(segment, glyphs)
+					&& Some(next) != icon(segment, old)
+				{
+					let chip = ui.children(group)[i];
+					let root = ui.children(chip)[0];
+					IconHandle { root }.show(ui, next);
+					changed = true;
+				}
+			}
+		}
+		if changed {
+			self.fit = None;
+			if let Some(top) = self.top {
+				self.unfit(ui);
+				self.place(ui, top, self.width);
+				ui.renotify_size(self.el);
+			} else {
+				self.cell = None;
+			}
+		}
+	}
+
+	/// Show `bar`, reusing the chips while its prompt stays the same.
+	fn show(&mut self, ui: &mut Document, bar: &RowBar, glyphs: PromptGlyphs) {
 		let el = self.el;
-		ui.clear_children(el);
+		let same = self.bar.bar == bar.bar && !ui.children(el).is_empty();
+		self.bar = bar.clone();
 		ui.toggle_class(el, "past", !self.bar.live());
 		self.cell = None;
 		self.fit = None;
+		if same {
+			return;
+		}
 		self.plan = None;
 		self.width = 0.0;
 		self.dir.clear();
 		self.right.clear();
 		let BarLook::Native { left, right } = &self.bar.bar.look else {
+			ui.reconcile_children(
+				el,
+				std::iter::empty::<(NodeId, (Option<BarKey>, u8), &'static str)>(),
+				|_, _, _, _| unreachable!(),
+				|_, _, _, _| {},
+			);
 			return;
 		};
-		let (l, rule, r) = (ui.create(Tag::Div), ui.create(Tag::Div), ui.create(Tag::Div));
-		ui.add_class(l, "tv-pb-l");
-		ui.add_class(rule, "tv-pb-rule");
-		ui.add_class(r, "tv-pb-r");
-		for side in [l, rule, r] {
-			ui.append(el, side);
-		}
-		for segment in left {
-			chip(ui, l, segment, glyphs, &mut self.dir);
-		}
-		for segment in right {
-			let c = chip(ui, r, segment, glyphs, &mut self.dir);
-			self.right.push(c);
-		}
+		let key = || Some(BarKey(Arc::clone(&self.bar.bar)));
+		let dir = &mut self.dir;
+		let right_nodes = &mut self.right;
+		ui.reconcile_children(
+			el,
+			[
+				(el, (key(), 0u8), "tv-pb-l"),
+				(el, (None, 1u8), "tv-pb-rule"),
+				(el, (key(), 2u8), "tv-pb-r"),
+			],
+			|doc, parent, &(_, side), &class| {
+				let node = doc.create(Tag::Div);
+				doc.add_class(node, class);
+				doc.append(parent, node);
+				match side {
+					0 => {
+						for segment in left {
+							chip(doc, node, segment, glyphs, dir);
+						}
+					},
+					2 => {
+						for segment in right {
+							let c = chip(doc, node, segment, glyphs, dir);
+							right_nodes.push(c);
+						}
+					},
+					_ => {},
+				}
+				node
+			},
+			|_, _, _, _| {},
+		);
 	}
 
 	/// Measures the built element (laid out in `.measure`) at `cell` px
 	/// cells. The chips are set in the proportional UI face, so each
 	/// shortened directory is laid out and measured, not counted in cells.
-	fn measure<A: 'static>(&mut self, ui: &mut Ui<A>, cell: f32) {
+	fn measure(&mut self, ui: &mut Document, cell: f32) {
 		self.plan = None;
 		let (Some(&l), Some(&r)) = (ui.children(self.el).first(), ui.children(self.el).last()) else {
 			return;
 		};
-		self.cell = Some(cell);
 		let BarLook::Native { right, .. } = &self.bar.bar.look else {
 			ui.remove_class(self.el, "measure");
 			return;
@@ -981,24 +1076,32 @@ impl Slot {
 			0.0
 		};
 		let spans: Vec<Span> = self.dir.iter().map(|(s, _)| s.clone()).collect();
-		let mut left = Vec::with_capacity(components(&spans).len() + 1);
-		left.push(ui.box_size(l).w);
-		for cut in 1..=components(&spans).len() {
-			for ((span, node), text) in self.dir.iter().zip(shorten(&spans, cut)) {
-				if span.is("path") {
-					ui.set_text(*node, &text);
+		let cuts = components(&spans).len();
+		let mut left = Vec::with_capacity(cuts + 1);
+		let whole = ui.box_size(l).w;
+		left.push(whole);
+		if cuts > 0 {
+			// Keep the laid-out chip padding, icons and gaps. Shape only the
+			// directory alternatives, without rewriting the live DOM per cut.
+			let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..Default::default() };
+			let mut items = Vec::with_capacity(spans.len());
+			let mut directory = |cut| {
+				items.clear();
+				for (span, ((_, node), text)) in (0..).zip(self.dir.iter().zip(shorten(&spans, cut))) {
+					let style = text_style(&ui.node(*node).style().computed);
+					items.push(InlineItem::Text { text, style, span });
 				}
-			}
-			ui.flush();
-			left.push(ui.box_size(l).w);
+				text::layout(&mut ui.fonts, &items, None, &para).width
+			};
+			let fixed = whole - directory(0);
+			left.extend((1..=cuts).map(|cut| fixed + directory(cut)));
 		}
-		// `place` writes the planned directory back.
 		ui.remove_class(self.el, "measure");
 		self.fit = Some(Measure { left, right: widths, gap, space: SPACE_CELLS * cell });
 	}
 
 	/// Puts the element at `top` px, `width` px wide, and fits it.
-	fn place<A: 'static>(&mut self, ui: &mut Ui<A>, top: f32, width: f32) {
+	fn place(&mut self, ui: &mut Document, top: f32, width: f32) {
 		let resized = self.width.to_bits() != width.to_bits();
 		if resized || self.top.map(f32::to_bits) != Some(top.to_bits()) {
 			if self.top.is_none() {
@@ -1011,8 +1114,14 @@ impl Slot {
 			return;
 		}
 		self.width = width;
+		self.apply_plan(ui);
+	}
+
+	/// Apply the latest available width, including a resize before the
+	/// first layout of a newly built bar.
+	fn apply_plan(&mut self, ui: &mut Document) {
 		let Some(fit) = &self.fit else { return };
-		let plan = plan(fit, width);
+		let plan = plan(fit, self.width);
 		if self.plan.as_ref() == Some(&plan) {
 			return;
 		}
@@ -1073,15 +1182,13 @@ pub struct PromptSample {
 impl PromptSample {
 	/// Mounts a sample of `bar` into `parent` at font size `font` px and
 	/// rows `line` times as tall, its chips in the host's glyphs
-	/// ([`TermHost::prompt_glyphs`]). It draws once [`PromptSample::fit`]
+	/// ([`TermPolicy::prompt_glyphs`]). It draws once [`PromptSample::fit`]
 	/// measures it.
-	pub fn mount<A: TermHost>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		bar: PromptBar,
-		font: u16,
-		line: f32,
-	) -> Self {
+	pub fn mount(ui: &mut Document, parent: NodeId, bar: PromptBar, font: u16, line: f32) -> Self {
+		let glyphs = ui
+			.context::<TermPolicy>(parent)
+			.map(|p| p.prompt_glyphs)
+			.unwrap_or_default();
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "tv-mini");
 		ui.add_class(root, "tv-sample");
@@ -1105,7 +1212,7 @@ impl PromptSample {
 		Self {
 			rows_el,
 			cursor,
-			bars: Bars::new(host, A::prompt_glyphs()),
+			bars: Bars::new(host, glyphs),
 			bar: Arc::new(bar),
 			font,
 			line_height: line,
@@ -1116,16 +1223,51 @@ impl PromptSample {
 		}
 	}
 
+	/// Mounts or updates a self-fitting sample inside `parent` at `font` px
+	/// (scaled down by `1 / zoom` on the sample root). When `full` is set, the
+	/// sample root's `min-width` tracks the bar's natural width so the whole
+	/// prompt stays visible.
+	pub fn show(
+		doc: &mut Document,
+		parent: NodeId,
+		bar: PromptBar,
+		font: u16,
+		line: f32,
+		zoom: f32,
+		full: bool,
+	) {
+		if let Some(sample) = doc.state::<Rc<RefCell<Self>>>(parent).cloned() {
+			sample.borrow_mut().set_bar(doc, bar);
+			return;
+		}
+		let sample = Self::mount(doc, parent, bar, font, line);
+		let el = sample.el();
+		let root = doc.parent(el).expect("sample rows have a renderer");
+		doc.style(root).set(P::Zoom, 1.0 / zoom);
+		let sample = Rc::new(RefCell::new(sample));
+		doc.set_state(parent, Rc::clone(&sample));
+		doc.observe_size(el, move |doc, _, _| {
+			let mut sample = sample.borrow_mut();
+			if sample.fit(doc)
+				&& full
+				&& let Some(need) = sample.natural_width(doc)
+			{
+				let width = doc.zoom_of(root).at_least(f32::EPSILON).local(need.ceil());
+				doc.style(root).set(P::MinWidth, Length::Px(width));
+			}
+		});
+	}
+
 	/// The element it fits ([`PromptSample::fit`]): the one to observe the
-	/// size of ([`Ui::observe_size`]).
+	/// size of ([`Document::observe_size`]).
 	pub const fn el(&self) -> NodeId {
 		self.rows_el
 	}
 
 	/// Draws `bar` instead, at the next [`PromptSample::fit`]: the element's
 	/// size observer is told again after the next layout
-	/// ([`Ui::renotify_size`]).
-	pub fn set_bar<A: 'static>(&mut self, ui: &mut Ui<A>, bar: PromptBar) {
+	/// ([`Document::renotify_size`]).
+	pub fn set_bar(&mut self, ui: &mut Document, bar: PromptBar) {
 		if *self.bar == bar {
 			return;
 		}
@@ -1147,13 +1289,13 @@ impl PromptSample {
 
 	/// [`PromptSample::natural_cols`] in px, once the cell is measured
 	/// (after the element is laid out).
-	pub fn natural_width<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<f32> {
+	pub fn natural_width(&mut self, ui: &mut Document) -> Option<f32> {
 		let m = self.metrics(ui)?;
 		Some(f32::from(self.natural_cols()) * m.w)
 	}
 
 	/// The horizontal advance of a shaped `0` in the painted rows' font.
-	fn metrics<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<Metrics> {
+	fn metrics(&mut self, ui: &mut Document) -> Option<Metrics> {
 		let cascade = ui.fonts.cascade_generation();
 		if self.metrics.is_some()
 			&& self.font_cascade == cascade
@@ -1180,11 +1322,15 @@ impl PromptSample {
 	}
 
 	/// Lays the prompt out for the element's width as last laid out
-	/// (measuring the cell first; flush before fitting, once for a batch of
-	/// samples); nothing to do while the width holds the same columns. False
-	/// while the element has no size (not laid out yet).
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	/// (measuring the cell first); nothing to do while the width holds the
+	/// same columns. False while the element has no size (not laid out yet).
+	pub fn fit(&mut self, ui: &mut Document) -> bool {
 		let _span = tracing::trace_span!("prompt_fit").entered();
+		let glyphs = ui
+			.context::<TermPolicy>(self.rows_el)
+			.map(|p| p.prompt_glyphs)
+			.unwrap_or_default();
+		self.bars.set_glyphs(ui, glyphs);
 		let Some(m) = self.metrics(ui) else {
 			return false;
 		};
@@ -1259,15 +1405,18 @@ impl PromptSample {
 /// Appends a chip for `segment` to `parent`, its icon from `glyphs` where
 /// the app supplies it; a `dir` segment's spans and their elements go to
 /// `dir`.
-fn chip<A: 'static>(
-	ui: &mut Ui<A>,
+fn chip(
+	ui: &mut Document,
 	parent: NodeId,
 	segment: &Segment,
 	glyphs: PromptGlyphs,
 	dir: &mut Vec<(Span, NodeId)>,
 ) -> NodeId {
-	let chip = Component::mount(Chip::<A>::default().class("tv-pb-chip").label_slot(), ui, parent);
-	let el = chip.root;
+	let el = ui.mount_component::<Chip<()>>(
+		parent,
+		Chip::<()>::default().class("tv-pb-chip").label_slot(true),
+	);
+	let text = ui.children(el)[0];
 	ui.add_class(el, &format!("k-{}", segment.kind.replace('_', "-")));
 	let tone = match segment.tone {
 		Some(tone) => tone,
@@ -1276,17 +1425,16 @@ fn chip<A: 'static>(
 	};
 	ui.add_class(el, &format!("t-{}", tone.name()));
 	if let Some(icon) = icon(segment, glyphs) {
-		let svg = Component::<A>::mount(icon, ui, el).root;
+		let svg = IconHandle::mount(icon, ui, el).root;
 		ui.set_attr(svg, "aria-hidden", "true");
-		ui.insert_before(el, svg, Some(chip.label));
+		ui.insert_before(el, svg, Some(text));
 	}
-	let text = chip.label;
 	ui.add_class(text, "tv-pb-t");
 	let vcs = segment.kind == "vcs";
 	let mut first = true;
 	for span in &segment.spans {
 		if span.is("lock") {
-			let svg = Component::<A>::mount(Icon::Lock, ui, el).root;
+			let svg = IconHandle::mount(Icon::Lock, ui, el).root;
 			ui.set_attr(svg, "aria-hidden", "true");
 			ui.add_class(svg, "lock");
 			continue;

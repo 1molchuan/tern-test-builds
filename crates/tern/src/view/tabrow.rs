@@ -1,184 +1,238 @@
-//! Shared tab-row chrome and layout-specific content slots.
+//! A keyed tab button, shared by the horizontal strip and vertical list.
+//! Events carry a tab id: neither a reorder nor a move to another session
+//! invalidates the listeners on a retained button.
 
-use stencil_i18n::tr;
-use stencil_kit::{NavGroup, NavGroupHandle, NavRow};
+use stencil_kit::Kbd;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, Event, EventKind, Key, Modifiers, NodeId, PointerButton, Tag, ui};
 
-use super::Tern;
+use super::{
+	deck::{self, Card, Deck},
+	panedrag, tabbar, tabcard,
+	tabdrag::{self, List},
+};
+use crate::{limits::Limits, session::TabColor};
 
-/// The layout hosting a tab row.
-pub(super) enum Layout {
-	Bar,
-	Vertical,
-	Phone,
-	Overview,
-	Tmux,
+#[derive(Clone, Copy)]
+struct Target {
+	tab: u64,
+	nth: Option<usize>,
 }
 
-/// The mounted row and its layout-specific slots.
-pub(super) enum Row {
-	Bar {
-		root:   NodeId,
-		icon:   NodeId,
-		title:  NodeId,
-		sub:    NodeId,
-		limits: NodeId,
-		meta:   NodeId,
-	},
-	Vertical(stencil_kit::NavRowHandle),
-	Phone {
-		root:  NodeId,
-		icon:  NodeId,
-		title: NodeId,
-		sub:   NodeId,
-	},
-	Overview {
-		root:  NodeId,
-		view:  NodeId,
-		title: NodeId,
-		meta:  NodeId,
-	},
-	Tmux {
-		root:  NodeId,
-		title: NodeId,
-		meta:  NodeId,
-	},
+pub(super) fn id(doc: &Document, root: NodeId) -> Option<u64> {
+	doc.state::<Target>(root).map(|target| target.tab)
 }
 
-/// Session group layouts, with a caller-supplied vertical group and heading
-/// slots.
-pub(super) enum GroupLayout<'a> {
-	Vertical(NavGroup<Tern>),
-	Phone { name: &'a str, count: usize, current: bool },
-	Overview { name: &'a str, counts: &'a str },
+pub(super) fn number(doc: &Document, root: NodeId) -> Option<usize> {
+	doc.state::<Target>(root)?.nth
 }
 
-/// The nodes exposed by a session group.
-pub(super) enum Group {
-	Vertical(NavGroupHandle),
-	Phone {
-		tabs:   NodeId,
-		select: NodeId,
-		add:    NodeId,
-	},
-	Overview {
-		root:    NodeId,
-		tabs:    NodeId,
-		current: NodeId,
-		machine: NodeId,
-		dot:     NodeId,
-		host:    NodeId,
-	},
+pub(super) fn keys(doc: &Document, root: NodeId) -> String {
+	number(doc, root).map_or_default(tabbar::hint)
 }
 
-/// Mounts a session heading and the container for its tab rows.
-pub(super) fn group(ui: &mut Ui<Tern>, parent: NodeId, layout: GroupLayout<'_>) -> Group {
-	match layout {
-		GroupLayout::Vertical(group) => Group::Vertical(group.mount(ui, parent)),
-		GroupLayout::Phone { name, count, current } => {
-			let r = ui!(ui, parent =>
-				<section class="dw-space" class:on={current}>
-					<div class="dw-sh">
-						<button ref=select class="dw-sn" aria-current={if current { "true" } else { "false" }}>
-							<span class="lbl">{name.to_owned()}</span>
-							<span class="meta">{count.to_string()}</span>
-							<span class="dw-chev" aria-hidden="true"><i:chev/></span>
-						</button>
-						<button ref=add class="icon-btn dw-sadd" aria-label={tr!(
-							"stage.tabrow.new_tab_in",
-							name = AsRef::<str>::as_ref(&name),
-						)}
-							title={tr!(
-								"stage.tabrow.new_tab_in",
-								name = AsRef::<str>::as_ref(&name),
-							)}><i:plus/></button>
-					</div>
-					<div ref=tabs class="dw-tabs" role="list"/>
-				</section>
-			);
-			Group::Phone { tabs: r.tabs, select: r.select, add: r.add }
-		},
-		GroupLayout::Overview { name, counts } => {
-			let r = ui!(ui, parent =>
-				<section class="tp-group" aria-label={tr!(
-					"stage.tabrow.session",
-					name = AsRef::<str>::as_ref(&name),
-				)}>
-					<h3 class="tp-gh">
-						<span class="tp-gn">{name.to_owned()}</span>
-						<span ref=current class="tp-gc">{tr!("stage.tabrow.current")}</span>
-						<span ref=machine class="tp-gm">
-							<span ref=dot aria-hidden="true"/><span ref=host class="nm"/>
-						</span>
-						<span class="tp-gk">{counts.to_owned()}</span>
-					</h3>
-					<div ref=tabs class="tp-tabs"/>
-				</section>
-			);
-			Group::Overview {
-				root:    r.root,
-				tabs:    r.tabs,
-				current: r.current,
-				machine: r.machine,
-				dot:     r.dot,
-				host:    r.host,
+enum Action {
+	Click(u64, Modifiers),
+	Activate(u64),
+	Close(u64),
+}
+
+pub(super) fn listen(doc: &mut Document, owner: NodeId) {
+	doc.on_action::<Action>(owner, |doc, action| {
+		match action {
+			&Action::Click(tab, mods) => super::defer(doc, move |app| {
+				if let Some(index) = app.session.tab_index(tab) {
+					tabbar::click(app, index, mods);
+				}
+			}),
+			&Action::Activate(tab) => super::defer(doc, move |app| {
+				if let Some(index) = app.session.tab_index(tab) {
+					app.session.select_tab(index);
+					app.render();
+					super::stage::focus_grid(app);
+				}
+			}),
+			&Action::Close(tab) => super::defer(doc, move |app| tabbar::close_tab(app, tab)),
+		}
+		true
+	});
+}
+
+fn press(doc: &mut Document, ev: &mut Event, tab: u64, list: List) {
+	if ev.button == PointerButton::Auxiliary {
+		ev.prevent();
+		ev.stop();
+	} else if ev.button == PointerButton::Secondary
+		|| (cfg!(target_os = "macos") && ev.mods.secondary)
+	{
+		ev.stop();
+	}
+	let mut event = ev.clone();
+	super::defer(doc, move |app| {
+		if let Some(index) = app.session.tab_index(tab) {
+			tabbar::tab_press(app, index, &mut event);
+			if list == List::Vertical {
+				tabdrag::arm(app, list, tab, &event);
 			}
-		},
+		}
+	});
+}
+
+pub(super) fn mount(doc: &mut Document, parent: NodeId, tab: u64, list: List) -> NodeId {
+	let root = doc.create(Tag::Button);
+	doc.append(parent, root);
+	if list == List::Vertical {
+		doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
+			let m = ev.mods;
+			if matches!(ev.key, Some(Key::Enter | Key::Space)) && !(m.primary || m.secondary || m.alt)
+			{
+				ev.prevent();
+				ev.stop();
+				doc.emit(root, Action::Activate(tab));
+			}
+		});
+	}
+	doc.on_event(root, EventKind::PointerDown, move |doc, ev| {
+		if list == List::Bar
+			&& ev.button == PointerButton::Primary
+			&& !(cfg!(target_os = "macos") && ev.mods.secondary)
+		{
+			// The strip selects on click, unless the press becomes a drag.
+			let event = ev.clone();
+			super::defer(doc, move |app| tabdrag::arm(app, list, tab, &event));
+		} else if !doc.direct(ev.pointer) || ev.button != PointerButton::Primary {
+			// A finger on the vertical list may be starting a pan.
+			press(doc, ev, tab, list);
+		}
+	});
+	doc.on_event(root, EventKind::Click, move |doc, ev| {
+		if list == List::Bar {
+			doc.emit(root, Action::Click(tab, ev.mods));
+		} else if doc.direct(ev.pointer) {
+			press(doc, ev, tab, list);
+		}
+	});
+	tabcard::watch(doc, root, tab, list);
+	panedrag::attach_tab(doc, root, tab);
+	root
+}
+
+pub(super) enum Content<'a> {
+	Bar { faces: &'a [Card], sub: &'a str, post: bool, peer: u32 },
+	Vertical { hits: &'a [usize] },
+}
+
+pub(super) struct Row<'a> {
+	pub tab:     u64,
+	pub title:   &'a str,
+	pub named:   bool,
+	pub labels:  &'a [String],
+	pub color:   Option<TabColor>,
+	pub limits:  &'a Limits,
+	pub deck:    &'a Deck,
+	pub on:      bool,
+	pub picked:  bool,
+	pub nth:     Option<usize>,
+	pub content: Content<'a>,
+}
+
+pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) {
+	let (tab, nth) = (row.tab, row.nth);
+	doc.set_state(root, Target { tab, nth });
+	let keys = keys(doc, root);
+	let limited = tabbar::limits_text(row.limits);
+	let title = tabbar::tooltip(row.named.then_some(row.title), &keys, row.labels, row.deck.mark());
+	let (bar, faces, sub, post, peer, hits) = match row.content {
+		Content::Bar { faces, sub, post, peer } => (true, faces, sub, post, peer, &[][..]),
+		Content::Vertical { hits } => (false, &[][..], "", false, 0, hits),
+	};
+	let cards = if faces.is_empty() {
+		&row.deck.cards[..]
+	} else {
+		faces
+	};
+	let spoken =
+		format!("{}{}{}", row.title, deck::spoken(cards), tabbar::spoken_limits(limited.as_deref()));
+	let mut fc = None;
+	let mut cap = None;
+	ui!(patch doc, root =>
+		<button class={if bar { "tt kit-tab" } else { "nav-row" }} class:on={row.on}
+			class:picked={row.picked} class:working={row.deck.working()} class:post={post}
+			class:tn-pc={peer > 0} class:odd={peer % 2 == 1} data-tc={row.color.map(TabColor::key)}
+			role={bar.then_some("tab")} aria-current={(!bar && row.on).then_some("page")}
+			aria-selected={bar.then_some(if row.on { "true" } else { "false" })}
+			title={title} aria-label={spoken}>
+			{deck::IconStack(row.deck)}
+			if bar {
+				<span ref={&mut fc} class="fc" aria-hidden="true"/>
+				<span class="tx"><span class="nm">{row.title}</span><span class="sub">{sub}</span></span>
+			} else {
+				<span class="lbl">
+					if hits.is_empty() {
+						{row.title}
+					} else {
+						for (start, run, hit) in runs(row.title, hits), key = start {
+							<span>if hit { <mark>{run}</mark> } else { {run} }</span>
+						}
+					}
+				</span>
+			}
+			if bar || limited.is_some() {
+				<span class="tn-lim" aria-hidden="true" hidden={limited.is_none().then_some(true)}
+					title={limited.as_deref().map(tabbar::gauge_title)}><i:gauge/></span>
+			}
+			if let Some(n) = nth.filter(|&n| n < 9) {
+				<Kbd ref={&mut cap} props={Kbd::default().key((n + 1).to_string())} class="tn-num"/>
+			}
+			<span class={if bar { "mk" } else { "meta" }} class:keys={!keys.is_empty()}>
+				if !keys.is_empty() { <span class="hint">{&keys}</span> }
+			</span>
+			<span class="tn-tc" aria-hidden="true"/>
+			<button class="tn-tx" tabindex="-1" title={stencil_i18n::tr!("core.tabbar.close_tab")}
+				aria-label={stencil_i18n::tr!("core.tabbar.close_tab")} on:pointerdown={|_, ev| ev.stop()}
+				on:click={move |doc, ev| { ev.stop(); doc.emit(root, Action::Close(tab)); }}><i:x/></button>
+		</button>
+	);
+	if let Some(cap) = cap {
+		doc.patch_attr(cap, "aria-hidden", "true");
+	}
+	if let Some(fc) = fc {
+		doc.reconcile_children(
+			fc,
+			faces
+				.iter()
+				.enumerate()
+				.map(|(i, card)| (fc, card.pane, (card, faces.len() - i - 1))),
+			|doc, parent, _, &(card, ahead)| {
+				let node = deck::face(doc, parent, card);
+				wave(doc, node, ahead);
+				node
+			},
+			|doc, node, _, &(card, ahead)| {
+				deck::paint_face(doc, node, card, false);
+				wave(doc, node, ahead);
+			},
+		);
 	}
 }
 
-/// Mounts a row; callers own its content, state, actions and layout-specific
-/// hooks.
-pub(super) fn mount(ui: &mut Ui<Tern>, parent: NodeId, layout: Layout) -> Row {
-	match layout {
-		Layout::Bar => {
-			let r = ui!(ui, parent =>
-				<button class="tt kit-tab" role="tab">
-					<span ref=icon class="fc" aria-hidden="true"/>
-					<span class="tx"><span ref=title class="nm"/><span ref=sub class="sub"/></span>
-					<span ref=limits class="tn-lim" aria-hidden="true" hidden><i:gauge/></span>
-					<span ref=meta class="mk"/>
-					<span class="tn-tc" aria-hidden="true"/>
-				</button>
-			);
-			Row::Bar {
-				root:   r.root,
-				icon:   r.icon,
-				title:  r.title,
-				sub:    r.sub,
-				limits: r.limits,
-				meta:   r.meta,
-			}
-		},
-		Layout::Vertical => Row::Vertical(NavRow::<Tern>::default().label("").mount(ui, parent)),
-		Layout::Phone => {
-			let r = ui!(ui, parent =>
-				<button class="dw-tab" role="listitem">
-					<span ref=icon class="dw-dk"/>
-					<span class="dw-tx"><span ref=title class="dw-tt"/><span ref=sub class="dw-sub"/></span>
-					<span class="tn-tc" aria-hidden="true"/>
-				</button>
-			);
-			Row::Phone { root: r.root, icon: r.icon, title: r.title, sub: r.sub }
-		},
-		Layout::Overview => {
-			let r = ui!(ui, parent =>
-				<div class="tp-tab" role="group">
-					<div ref=view class="tp-tv"/>
-					<div class="tp-cap">
-						<span class="tn-tc" aria-hidden="true"/>
-						<span ref=title class="tp-t"/><span ref=meta class="tp-ck"/>
-					</div>
-				</div>
-			);
-			Row::Overview { root: r.root, view: r.view, title: r.title, meta: r.meta }
-		},
-		Layout::Tmux => {
-			let r = ui!(ui, parent =>
-				<button class="tn-tmux-win"><span ref=title class="tn-tmux-lbl"/><span ref=meta class="tn-tmux-fl"/></button>
-			);
-			Row::Tmux { root: r.root, title: r.title, meta: r.meta }
-		},
+fn wave(doc: &mut Document, node: NodeId, ahead: usize) {
+	doc.toggle_class(node, "lead", ahead == 0);
+	if ahead == 0 {
+		doc.style(node).clear_var("--ahead");
+	} else {
+		doc.style(node).var("--ahead", ahead);
 	}
+}
+
+/// The filter returns character indices, while Rust slices use byte offsets.
+fn runs<'a>(title: &'a str, hits: &'a [usize]) -> impl Iterator<Item = (usize, &'a str, bool)> {
+	let mut chars = title.char_indices().enumerate().peekable();
+	std::iter::from_fn(move || {
+		let (i, (start, _)) = chars.next()?;
+		let hit = hits.contains(&i);
+		while chars.next_if(|(i, _)| hits.contains(i) == hit).is_some() {}
+		let end = chars.peek().map_or(title.len(), |(_, (byte, _))| *byte);
+		Some((start, &title[start..end], hit))
+	})
 }

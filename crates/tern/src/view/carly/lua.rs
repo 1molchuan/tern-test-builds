@@ -276,7 +276,7 @@ fn create(app: &Tern) -> Result<State, String> {
 			..Owner::default()
 		},
 		data,
-		wake: app.carly.wake.clone(),
+		wake: app.service_wake(super::Capability::Carly),
 		profile: Profile::Carly,
 		clock: Clock::default(),
 	})?);
@@ -716,7 +716,6 @@ fn process_steps(app: &mut Tern, vm: &Vm, n: u64) {
 					} else {
 						ToolState::Failed
 					};
-					turn.touch();
 					changed = true;
 					break;
 				}

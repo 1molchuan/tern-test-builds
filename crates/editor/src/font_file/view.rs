@@ -13,24 +13,25 @@
 //! - Metrics grid and OpenType `name` table metadata.
 //! - Filterable, paginated glyph grid rendered from live `skrifa` outlines.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_code::work;
 use stencil_gfx::{FillRule, Paint, Path, Radii, Rect, Size};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_kit::{ContinuousSliderHandle, Select, SelectOption, Slider};
+use stencil_kit::{
+	ContinuousSliderAction, ContinuousSliderHandle, SLIDER_SHEET, Select, SelectAction,
+	SelectOption, Slider,
+};
 use stencil_math::{Affine2, Vec2};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component as _, Document, EventKind, NodeId, PaintCx, Painted, Ui, css::Property as P,
-	layout::AvailableSpace, ui,
+	Document, NodeId, PaintCx, Painted, Tag, css::Property as P, layout::AvailableSpace, ui,
 };
 
 use super::{
 	FontDocument, FontFaceInfo, SampleLayout, build_glyph_cell_outline, build_sample_layout,
 };
-use crate::EditorHost;
 
 /// Default pangram shown in the editable specimen field.
 const DEFAULT_SAMPLE: &str = "The quick brown fox jumps over the lazy dog 0123456789";
@@ -62,26 +63,8 @@ struct FontState {
 	glyph_query:   String,
 	/// Current 0-based page in the filtered glyph grid.
 	glyph_page:    usize,
-	/// Root container for the active face's sections (rebuilt on face switch).
-	face_host:     Option<NodeId>,
-	/// Specimen `<input>` node (updated when clicking a glyph cell).
-	sample_input:  Option<NodeId>,
-	/// Specimen `.ed-font-specimen-canvas` node.
-	specimen_node: Option<NodeId>,
-	/// Size preset buttons in the specimen toolbar.
-	size_buttons:  Vec<(f32, NodeId)>,
-	/// Variable-axis slider handles and value labels for Reset.
-	axis_controls: Vec<(ContinuousSliderHandle, NodeId, f32)>,
-	/// Glyph grid container (`.ed-font-glyphs-grid`).
-	glyph_grid:    Option<NodeId>,
-	/// Currently mounted `.ed-font-glyph-vec` nodes on the visible page.
+	/// Visible glyph canvases to repaint when a variation changes.
 	glyph_nodes:   Vec<NodeId>,
-	/// Pager label (`"1 / 8"`).
-	pager_label:   Option<NodeId>,
-	/// Previous page button.
-	pager_prev:    Option<NodeId>,
-	/// Next page button.
-	pager_next:    Option<NodeId>,
 }
 
 impl FontState {
@@ -96,16 +79,7 @@ impl FontState {
 			variation_gen: 0,
 			glyph_query:   String::new(),
 			glyph_page:    0,
-			face_host:     None,
-			sample_input:  None,
-			specimen_node: None,
-			size_buttons:  Vec::new(),
-			axis_controls: Vec::new(),
-			glyph_grid:    None,
 			glyph_nodes:   Vec::new(),
-			pager_label:   None,
-			pager_prev:    None,
-			pager_next:    None,
 		}
 	}
 
@@ -187,20 +161,15 @@ pub struct FontView {
 }
 
 impl FontView {
-	/// Mounts an empty font view of block `id` into `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, _id: u64) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts an empty font view into `parent`.
+	pub fn mount(ui: &mut Document, parent: NodeId) -> Self {
+		let mut col = NodeId::default();
+		let root = ui!(retain ui, parent =>
 			<div class="ed-font" tabindex="0" role="region" aria-label={tr!("data_font.region")}>
-				<div ref=col class="ed-font-col"/>
+				<div ref={&mut col} class="ed-font-col"/>
 			</div>
 		);
-		Self {
-			root:    r.root,
-			col:     r.col,
-			bytes:   None,
-			reading: None,
-			state:   Rc::new(RefCell::new(FontState::new())),
-		}
+		Self { root, col, bytes: None, reading: None, state: Rc::new(RefCell::new(FontState::new())) }
 	}
 
 	/// `.ed-font`, the view's root node.
@@ -210,7 +179,7 @@ impl FontView {
 
 	/// Inspects font `bytes` on a background worker (`work::spawn`); cheap when
 	/// the exact same `Arc` is already shown.
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, waker: &Wake) {
+	pub fn show(&mut self, ui: &mut Document, bytes: &Arc<[u8]>, waker: &Wake) {
 		if self.bytes.as_ref().is_some_and(|b| Arc::ptr_eq(b, bytes)) {
 			return;
 		}
@@ -246,7 +215,7 @@ impl FontView {
 	}
 
 	/// Advances background parsing and mounts the inspector once ready.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn tick(&mut self, ui: &mut Document) -> bool {
 		let mut busy = false;
 		if let Some(reading) = &self.reading {
 			let mut out = None;
@@ -275,12 +244,12 @@ impl FontView {
 	}
 
 	/// Releases resources before the view is unmounted or reset.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, ui: &mut Document) {
 		self.clear(ui);
 		self.bytes = None;
 	}
 
-	fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear(&mut self, ui: &mut Document) {
 		self.reading = None;
 		{
 			let mut st = self.state.borrow_mut();
@@ -289,331 +258,256 @@ impl FontView {
 			st.variations.clear();
 			st.glyph_query.clear();
 			st.glyph_page = 0;
-			st.face_host = None;
-			st.sample_input = None;
-			st.specimen_node = None;
-			st.size_buttons.clear();
-			st.axis_controls.clear();
-			st.glyph_grid = None;
 			st.glyph_nodes.clear();
-			st.pager_label = None;
-			st.pager_prev = None;
-			st.pager_next = None;
 		}
-		ui.clear_children(self.col);
+		self.patch_column(ui, None);
 		ui.remove_class(self.root, "loading");
 		ui.remove_class(self.root, "failed");
 	}
 
-	fn draw<A: EditorHost>(&self, ui: &mut Ui<A>, doc: FontDocument) {
+	fn draw(&self, ui: &mut Document, doc: FontDocument) {
 		ui.remove_class(self.root, "loading");
-		ui.clear_children(self.col);
-
-		let face_count = doc.faces.len();
-		let face_options: Vec<SelectOption<usize>> = doc
-			.faces
-			.iter()
-			.enumerate()
-			.map(|(i, f)| {
-				let mut opt = SelectOption::new(i, f.display_label());
-				if !f.axes.is_empty() {
-					opt = opt.detail("VF");
-				}
-				opt
-			})
-			.collect();
-
 		{
 			let mut st = self.state.borrow_mut();
 			st.doc = Some(doc);
-			st.face_index = 0;
-			st.glyph_query.clear();
-			st.glyph_page = 0;
 			st.reset_variations_for_active_face();
 		}
-
-		// Collection face picker bar when the font contains multiple faces.
-		if face_count > 1 {
-			let bar = ui!(ui, self.col =>
-				<div class="ed-font-coll">
-					<span class="ed-font-coll-lbl">{tr!("data_font.face")}</span>
-					<span ref=picker class="ed-font-coll-pick"/>
-					<span class="ed-font-coll-n">{tr!("data_font.faces", count = face_count)}</span>
-				</div>
-			);
-			let state_cb = Rc::clone(&self.state);
-			Select::<A, usize>::default()
-				.options(face_options)
-				.value(0)
-				.label(tr!("data_font.face"))
-				.sm(true)
-				.on_change(move |app: &mut A, &idx: &usize| {
-					{
-						let mut st = state_cb.borrow_mut();
-						if st.face_index == idx {
-							return;
-						}
-						st.face_index = idx;
-						st.glyph_page = 0;
-						st.reset_variations_for_active_face();
-					}
-					rebuild_face(app.ui(), &state_cb);
-				})
-				.mount(ui, bar.picker);
-		}
-
-		let host = ui!(ui, self.col => <div class="ed-font-face"/>).root;
-		self.state.borrow_mut().face_host = Some(host);
-		rebuild_face(ui, &self.state);
+		self.patch_column(ui, None);
 	}
 
-	fn fail<A: 'static>(&self, ui: &mut Ui<A>, why: &str) {
+	fn fail(&self, ui: &mut Document, why: &str) {
 		tracing::warn!(error = why, "cannot read font");
 		ui.remove_class(self.root, "loading");
 		ui.add_class(self.root, "failed");
-		ui.clear_children(self.col);
-		ui!(ui, self.col =>
-			<div class="ed-err" role="status">
-				<span class="ed-err-ic"><i:type/></span>
-				<div class="ed-err-t">{tr!("data_font.read_failed")}</div>
-				<div class="ed-err-s">{why.to_owned()}</div>
+		self.patch_column(ui, Some(why));
+	}
+
+	/// One template owns the loading, failed and loaded branches. Dropping
+	/// the loaded branch retires the picker and its face's handlers together.
+	fn patch_column(&self, ui: &mut Document, error: Option<&str>) {
+		let st = self.state.borrow();
+		let mut host = None;
+		let mut picker = None;
+		ui!(patch ui, self.col =>
+			<div class="ed-font-col">
+				if let Some(why) = error {
+					<div class="ed-err" role="status">
+						<span class="ed-err-ic"><i:type/></span>
+						<div class="ed-err-t">{tr!("data_font.read_failed")}</div>
+						<div class="ed-err-s">{why}</div>
+					</div>
+				} else if let Some(doc) = &st.doc {
+					if doc.faces.len() > 1 {
+						<div class="ed-font-coll">
+							<span class="ed-font-coll-lbl">{tr!("data_font.face")}</span>
+							<span class="ed-font-coll-pick">
+								<Select ref={&mut picker} props={Select::default()
+									.options(doc.faces.iter().enumerate().map(|(i, face)| {
+										let option = SelectOption::new(i.to_string(), face.display_label());
+										if face.axes.is_empty() { option } else { option.detail("VF") }
+									}).collect::<Vec<_>>())
+									.value(st.face_index.to_string())
+									.label(tr!("data_font.face"))
+									.sm(true)}/>
+							</span>
+							<span class="ed-font-coll-n">{tr!("data_font.faces", count = doc.faces.len())}</span>
+						</div>
+					}
+					<div ref={&mut host} class="ed-font-face"/>
+				}
 			</div>
 		);
+		drop(st);
+		let Some(host) = host else {
+			return;
+		};
+		if let Some(picker) = picker {
+			let state = Rc::clone(&self.state);
+			ui.on_action::<SelectAction>(picker, move |ui, action| {
+				let SelectAction::Change(value) = action;
+				let Ok(idx) = value.parse::<usize>() else {
+					return true;
+				};
+				{
+					let mut st = state.borrow_mut();
+					if st.face_index == idx {
+						return true;
+					}
+					st.face_index = idx;
+					st.glyph_page = 0;
+					st.reset_variations_for_active_face();
+				}
+				patch_face(ui, host, &state);
+				true
+			});
+		}
+		patch_face(ui, host, &self.state);
 	}
 }
 
-/// Rebuilds all face-specific inspector sections (hero, specimen, variable
-/// axes, metrics, metadata names, glyph grid) inside `state.face_host`.
-fn rebuild_face<A: EditorHost>(ui: &mut Ui<A>, state: &Rc<RefCell<FontState>>) {
-	let (host, format, face, sample_text, sample_size, variations) = {
+#[derive(Clone, Copy)]
+enum FontAction {
+	Sample,
+	Size(f32),
+	Reset,
+	Filter,
+	Previous,
+	Next,
+	Append(Option<char>),
+}
+
+/// Nodes shared by the face's actions. The receiver on the face owns these,
+/// not the parsed font or a particular page of glyphs.
+#[derive(Default)]
+struct FaceControls {
+	sample: NodeId,
+	canvas: NodeId,
+	sizes:  NodeId,
+	axes:   Vec<(ContinuousSliderHandle, NodeId, f32)>,
+	filter: NodeId,
+	prev:   NodeId,
+	label:  NodeId,
+	next:   NodeId,
+	grid:   NodeId,
+}
+
+impl FaceControls {
+	fn act(&self, ui: &mut Document, state: &Rc<RefCell<FontState>>, action: FontAction) {
 		let mut st = state.borrow_mut();
-		let Some(host) = st.face_host else {
-			return;
-		};
-		let Some(doc) = st.doc.as_ref() else {
-			return;
-		};
-		let Some(face) = doc.faces.get(st.face_index).cloned() else {
-			return;
-		};
-		let format = doc.format;
-		let sample_text = st.sample_text.clone();
-		let sample_size = st.sample_size;
-		let variations = st.variations.clone();
-		st.size_buttons.clear();
-		st.axis_controls.clear();
-		st.glyph_nodes.clear();
-		st.specimen_node = None;
-		st.sample_input = None;
-		st.glyph_grid = None;
-		st.pager_label = None;
-		st.pager_prev = None;
-		st.pager_next = None;
-		(host, format, face, sample_text, sample_size, variations)
-	};
-
-	ui.clear_children(host);
-
-	// 1. Hero header: family name, subfamily, format badge.
-	let title = if !face.family.is_empty() {
-		face.family.clone()
-	} else if !face.full_name.is_empty() {
-		face.full_name.clone()
-	} else {
-		face.display_label()
-	};
-	let fmt_badge = face.format_label(format);
-	let hero = ui!(ui, host =>
-		<div class="ed-font-hero">
-			<div class="ed-font-hero-main">
-				<div class="ed-font-title">{title}</div>
-				<span ref=sub class="ed-font-sub"/>
-			</div>
-			<div class="ed-font-badges">
-				<span class="ed-font-badge">{fmt_badge}</span>
-				<span class="ed-font-badge muted">{tr!("data_font.glyphs_count", count = face.glyph_count)}</span>
-			</div>
-		</div>
-	);
-	if !face.subfamily.is_empty() {
-		ui.set_text(hero.sub, &face.subfamily);
-	}
-
-	// 2. Editable specimen preview rendered directly from `skrifa` outlines.
-	let spec_sec = ui!(ui, host =>
-		<section class="ed-font-sec">
-			<div class="ed-font-sec-head">
-				<span class="ed-font-sec-t">{tr!("data_font.specimen")}</span>
-				<div ref=sizes class="ed-font-sizes"/>
-			</div>
-			<div class="ed-font-spec-card">
-				<input ref=sample_in class="ed-font-sample-in" autocomplete="off" spellcheck="false"
-					aria-label={tr!("data_font.sample_input")}
-					placeholder={tr!("data_font.sample_placeholder")}/>
-				<div ref=canvas class="ed-font-specimen-canvas"/>
-			</div>
-		</section>
-	);
-	ui.set_input_value(spec_sec.sample_in, &sample_text);
-	ui.set_painted(spec_sec.canvas, SpecimenPainted::new(state));
-
-	{
-		let state_in = Rc::clone(state);
-		let sample_in = spec_sec.sample_in;
-		ui.on(sample_in, EventKind::Input, move |app: &mut A, _| {
-			let ui = app.ui();
-			let text = ui.input_value(sample_in).to_owned();
-			let canvas = {
-				let mut st = state_in.borrow_mut();
-				st.sample_text = text;
-				st.specimen_gen = st.specimen_gen.wrapping_add(1);
-				st.specimen_node
-			};
-			if let Some(canvas) = canvas {
-				ui.update_painted::<SpecimenPainted, _>(canvas, |_| {});
-			}
-		});
-	}
-
-	let mut size_buttons = Vec::with_capacity(SAMPLE_SIZES.len());
-	for &sz in SAMPLE_SIZES {
-		let state_sz = Rc::clone(state);
-		let active = (sz - sample_size).abs() < 0.5;
-		let label = format!("{}px", sz as u32);
-		let btn = ui!(ui, spec_sec.sizes =>
-			<button class="ed-font-sz" class:on={active}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| {
-					let ui = app.ui();
-					let (canvas, buttons) = {
-						let mut st = state_sz.borrow_mut();
-						st.sample_size = sz;
-						st.specimen_gen = st.specimen_gen.wrapping_add(1);
-						(st.specimen_node, st.size_buttons.clone())
-					};
-					for (b_sz, b_node) in buttons {
-						ui.toggle_class(b_node, "on", (b_sz - sz).abs() < 0.5);
-					}
-					if let Some(canvas) = canvas {
-						ui.update_painted::<SpecimenPainted, _>(canvas, |_| {});
-					}
-				}}>{label}</button>
-		)
-		.root;
-		size_buttons.push((sz, btn));
-	}
-
-	{
-		let mut st = state.borrow_mut();
-		st.sample_input = Some(spec_sec.sample_in);
-		st.specimen_node = Some(spec_sec.canvas);
-		st.size_buttons = size_buttons;
-	}
-
-	// 3. Live variable axis sliders (when the face is a variable font).
-	if !face.axes.is_empty() {
-		let state_reset = Rc::clone(state);
-		let axes_sec = ui!(ui, host =>
-			<section class="ed-font-sec">
-				<div class="ed-font-sec-head">
-					<span class="ed-font-sec-t">{tr!("data_font.axes")}</span>
-					<button class="ed-font-reset"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| {
-							let ui = app.ui();
-							let (controls, canvas, glyph_nodes) = {
-								let mut st = state_reset.borrow_mut();
-								st.reset_variations_for_active_face();
-								(
-									st.axis_controls.clone(),
-									st.specimen_node,
-									st.glyph_nodes.clone(),
-								)
-							};
-							for (handle, val_node, def) in controls {
-								handle.set_value(ui, f64::from(def));
-								ui.set_text(val_node, &format_axis_value(def));
-							}
-							if let Some(canvas) = canvas {
-								ui.update_painted::<SpecimenPainted, _>(canvas, |_| {});
-							}
-							for node in glyph_nodes {
-								ui.mark_paint(node);
-							}
-						}}>{tr!("data_font.reset_axes")}</button>
-				</div>
-				<div ref=list class="ed-font-axes"/>
-			</section>
-		);
-
-		let mut axis_controls = Vec::with_capacity(face.axes.len());
-		for (axis_idx, axis) in face.axes.iter().enumerate() {
-			let cur = variations.get(axis_idx).map_or(axis.default, |&(_, v)| v);
-			let row = ui!(ui, axes_sec.list =>
-				<div class="ed-font-axis">
-					<div class="ed-font-axis-meta">
-						<span class="ed-font-axis-name">{axis.name.clone()}</span>
-						<span class="ed-font-axis-tag">{axis.tag_str.clone()}</span>
-					</div>
-					<span ref=slider_slot class="ed-font-axis-sld"/>
-					<span ref=val_node class="ed-font-axis-val">{format_axis_value(cur)}</span>
-				</div>
-			);
-			let state_ax = Rc::clone(state);
-			let val_node = row.val_node;
-			let min = f64::from(axis.min);
-			let max = f64::from(axis.max);
-			let span = (max - min).abs();
-			let handle = Slider::<A>::continuous(axis.name.clone(), min, max, f64::from(cur))
-				.on_input(move |app: &mut A, &val: &f64| {
-					let snapped = if span >= 50.0 {
-						val.round() as f32
-					} else {
-						((val * 10.0).round() / 10.0) as f32
-					};
-					let ui = app.ui();
-					ui.set_text(val_node, &format_axis_value(snapped));
-					let (canvas, glyph_nodes) = {
-						let mut st = state_ax.borrow_mut();
-						if let Some(slot) = st.variations.get_mut(axis_idx) {
-							slot.1 = snapped;
-						}
-						st.variation_gen = st.variation_gen.wrapping_add(1);
-						st.specimen_gen = st.specimen_gen.wrapping_add(1);
-						(st.specimen_node, st.glyph_nodes.clone())
-					};
-					if let Some(canvas) = canvas {
-						ui.update_painted::<SpecimenPainted, _>(canvas, |_| {});
-					}
-					for node in glyph_nodes {
-						ui.mark_paint(node);
-					}
-				})
-				.mount(ui, row.slider_slot);
-			axis_controls.push((handle, val_node, axis.default));
+		match action {
+			FontAction::Sample => ui.input_value(self.sample).clone_into(&mut st.sample_text),
+			FontAction::Size(size) => {
+				st.sample_size = size;
+				patch_sizes(ui, self.sizes, size);
+			},
+			FontAction::Reset => {
+				st.reset_variations_for_active_face();
+				for &(handle, value, default) in &self.axes {
+					handle.set_value(ui, f64::from(default));
+					ui.set_text(value, &format_axis_value(default));
+				}
+				repaint_variations(ui, self.canvas, &st);
+				return;
+			},
+			FontAction::Append(Some(ch)) => {
+				st.sample_text.push(ch);
+				ui.set_input_value(self.sample, &st.sample_text);
+			},
+			FontAction::Append(None) => return,
+			FontAction::Filter | FontAction::Previous | FontAction::Next => {
+				if matches!(action, FontAction::Filter) {
+					ui.input_value(self.filter).clone_into(&mut st.glyph_query);
+					st.glyph_page = 0;
+				} else if matches!(action, FontAction::Previous) {
+					st.glyph_page = st.glyph_page.saturating_sub(1);
+				} else {
+					st.glyph_page += 1;
+				}
+				drop(st);
+				self.patch_glyph_page(ui, state);
+				return;
+			},
 		}
-		state.borrow_mut().axis_controls = axis_controls;
+		st.specimen_gen = st.specimen_gen.wrapping_add(1);
+		ui.update_painted::<SpecimenPainted, _>(self.canvas, |_| {});
 	}
 
-	// 4. Metrics & Metadata side-by-side grid.
-	let info_sec = ui!(ui, host =>
-		<div class="ed-font-info-grid">
-			<section class="ed-font-sec">
-				<div class="ed-font-sec-head">
-					<span class="ed-font-sec-t">{tr!("data_font.metrics")}</span>
-				</div>
-				<div ref=metrics class="ed-font-metrics"/>
-			</section>
-			<section class="ed-font-sec">
-				<div class="ed-font-sec-head">
-					<span class="ed-font-sec-t">{tr!("data_font.names")}</span>
-				</div>
-				<dl ref=names class="ed-font-dl"/>
-			</section>
+	/// Key by the face and glyph, not the filtered position. Surviving
+	/// glyphs keep their painted outlines when the query changes.
+	fn patch_glyph_page(&self, ui: &mut Document, state: &Rc<RefCell<FontState>>) {
+		let mut st = state.borrow_mut();
+		let indices = st.filtered_glyph_indices();
+		let pages = indices.len().div_ceil(GLYPHS_PER_PAGE).max(1);
+		st.glyph_page = st.glyph_page.min(pages - 1);
+		let page = st.glyph_page;
+		let start = page * GLYPHS_PER_PAGE;
+		let visible = &indices[start..(start + GLYPHS_PER_PAGE).min(indices.len())];
+		ui.set_text(self.label, &tr!("data_font.page_of", page = page + 1, pages = pages));
+		ui.set_attr(self.prev, "disabled", page == 0);
+		ui.set_attr(self.next, "disabled", page + 1 >= pages);
+
+		let mut nodes = std::mem::take(&mut st.glyph_nodes);
+		nodes.resize(visible.len(), NodeId::default());
+		let face = st.active_face().expect("mounted font face");
+		let cells = visible.iter().enumerate().map(|(slot, &idx)| {
+			let glyph = &face.glyphs[idx];
+			let gid = glyph.id;
+			let cp = glyph
+				.codepoint
+				.map_or_else(|| format!("#{gid}"), |ch| format!("U+{:04X}", u32::from(ch)));
+			let name = glyph
+				.name
+				.as_deref()
+				.map_or_else(|| Cow::Owned(format!("gid {gid}")), Cow::Borrowed);
+			let tip = if let Some(ch) = glyph.codepoint {
+				format!("{ch}  {cp}  {name} (#{gid})")
+			} else {
+				format!("{name} (#{gid})")
+			};
+			(slot, glyph, cp, name, tip)
+		});
+		ui!(patch ui, self.grid =>
+			<div class="ed-font-glyphs-grid">
+				if visible.is_empty() {
+					<div class="ed-font-empty">{tr!("data_font.no_glyphs")}</div>
+				}
+				for (slot, glyph, cp, name, tip) in cells, key = (face.index, glyph.id) {
+					<button class="ed-font-glyph" title={tip}
+						on:pointerdown={|_, ev| ev.stop()} on:click={FontAction::Append(glyph.codepoint)}>
+						<div ref={&mut nodes[slot]} class="ed-font-glyph-vec"/>
+						<span class="ed-font-glyph-cp">{cp}</span>
+						<span class="ed-font-glyph-nm">{name}</span>
+					</button>
+				}
+			</div>
+		);
+		for (&node, &idx) in nodes.iter().zip(visible) {
+			if ui.painted::<GlyphCellPainted>(node).is_none() {
+				ui.set_painted(node, GlyphCellPainted::new(state, face.glyphs[idx].id));
+			}
+		}
+		st.glyph_nodes = nodes;
+	}
+}
+
+fn patch_sizes(ui: &mut Document, sizes: NodeId, selected: f32) {
+	ui!(patch ui, sizes =>
+		<div class="ed-font-sizes">
+			for &size in SAMPLE_SIZES, key = size.to_bits() {
+				<button class="ed-font-sz" class:on={(size - selected).abs() < 0.5}
+					on:pointerdown={|_, ev| ev.stop()} on:click={FontAction::Size(size)}>
+					{format!("{}px", size as u32)}
+				</button>
+			}
 		</div>
 	);
+}
 
-	let metric_items: Vec<(std::borrow::Cow<'static, str>, String)> = vec![
+fn repaint_variations(ui: &mut Document, canvas: NodeId, st: &FontState) {
+	ui.update_painted::<SpecimenPainted, _>(canvas, |_| {});
+	for &node in &st.glyph_nodes {
+		ui.mark_paint(node);
+	}
+}
+
+/// Switching faces patches the same specimen and filter. Only the axes and
+/// glyphs belong to a specific face in the collection.
+fn patch_face(ui: &mut Document, host: NodeId, state: &Rc<RefCell<FontState>>) {
+	let st = state.borrow();
+	let doc = st.doc.as_ref().expect("loaded font");
+	let face = &doc.faces[st.face_index];
+	let title = if !face.family.is_empty() {
+		Cow::Borrowed(face.family.as_str())
+	} else if !face.full_name.is_empty() {
+		Cow::Borrowed(face.full_name.as_str())
+	} else {
+		Cow::Owned(face.display_label())
+	};
+	let fmt_badge = face.format_label(doc.format);
+	let mut controls = FaceControls::default();
+	let mut axis_slots = vec![(NodeId::default(), NodeId::default()); face.axes.len()];
+	let mut names = NodeId::default();
+	let metrics = [
 		(tr!("data_font.upem"), face.upem.to_string()),
 		(tr!("data_font.ascender"), format_metric(face.ascender)),
 		(tr!("data_font.descender"), format_metric(face.descender)),
@@ -633,16 +527,131 @@ fn rebuild_face<A: EditorHost>(ui: &mut Ui<A>, state: &Rc<RefCell<FontState>>) {
 		(tr!("data_font.glyph_count"), face.glyph_count.to_string()),
 		(tr!("data_font.format"), String::from(fmt_badge)),
 	];
-	for (label, value) in metric_items {
-		ui!(ui, info_sec.metrics =>
-			<div class="ed-font-metric">
-				<span class="ed-font-metric-l">{label}</span>
-				<span class="ed-font-metric-v">{value}</span>
+
+	ui!(patch ui, host =>
+		<div class="ed-font-face">
+			<div class="ed-font-hero">
+				<div class="ed-font-hero-main">
+					<div class="ed-font-title">{title}</div>
+					<span class="ed-font-sub">{face.subfamily.as_str()}</span>
+				</div>
+				<div class="ed-font-badges">
+					<span class="ed-font-badge">{fmt_badge}</span>
+					<span class="ed-font-badge muted">{tr!("data_font.glyphs_count", count = face.glyph_count)}</span>
+				</div>
 			</div>
-		);
+			<section class="ed-font-sec">
+				<div class="ed-font-sec-head">
+					<span class="ed-font-sec-t">{tr!("data_font.specimen")}</span>
+					<div ref={&mut controls.sizes} class="ed-font-sizes"/>
+				</div>
+				<div class="ed-font-spec-card">
+					<input ref={&mut controls.sample} class="ed-font-sample-in" autocomplete="off" spellcheck="false"
+						aria-label={tr!("data_font.sample_input")} on:input={FontAction::Sample}
+						placeholder={tr!("data_font.sample_placeholder")}/>
+					<div ref={&mut controls.canvas} class="ed-font-specimen-canvas"/>
+				</div>
+			</section>
+			if !face.axes.is_empty() {
+				<section class="ed-font-sec">
+					<div class="ed-font-sec-head">
+						<span class="ed-font-sec-t">{tr!("data_font.axes")}</span>
+						<button class="ed-font-reset" on:pointerdown={|_, ev| ev.stop()}
+							on:click={FontAction::Reset}>{tr!("data_font.reset_axes")}</button>
+					</div>
+					<div class="ed-font-axes">
+						for (i, axis) in face.axes.iter().enumerate(), key = (face.index, i) {
+							<div class="ed-font-axis">
+								<div class="ed-font-axis-meta">
+									<span class="ed-font-axis-name">{axis.name.as_str()}</span>
+									<span class="ed-font-axis-tag">{axis.tag_str.as_str()}</span>
+								</div>
+								<span ref={&mut axis_slots[i].0} class="ed-font-axis-sld"/>
+								<span ref={&mut axis_slots[i].1} class="ed-font-axis-val">{format_axis_value(st.variations[i].1)}</span>
+							</div>
+						}
+					</div>
+				</section>
+			}
+			<div class="ed-font-info-grid">
+				<section class="ed-font-sec">
+					<div class="ed-font-sec-head">
+						<span class="ed-font-sec-t">{tr!("data_font.metrics")}</span>
+					</div>
+					<div class="ed-font-metrics">
+						for (i, (label, value)) in metrics.into_iter().enumerate(), key = i {
+							<div class="ed-font-metric">
+								<span class="ed-font-metric-l">{label}</span>
+								<span class="ed-font-metric-v">{value}</span>
+							</div>
+						}
+					</div>
+				</section>
+				<section class="ed-font-sec">
+					<div class="ed-font-sec-head">
+						<span class="ed-font-sec-t">{tr!("data_font.names")}</span>
+					</div>
+					<dl ref={&mut names} class="ed-font-dl"/>
+				</section>
+			</div>
+			<section class="ed-font-sec">
+				<div class="ed-font-sec-head ed-font-glyphs-head">
+					<span class="ed-font-sec-t">{tr!("data_font.glyphs")}</span>
+					<input ref={&mut controls.filter} class="ed-font-filter" autocomplete="off" spellcheck="false"
+						aria-label={tr!("data_font.filter_glyphs")} on:input={FontAction::Filter}
+						placeholder={tr!("data_font.filter_glyphs")}/>
+					<div class="ed-font-pager">
+						<button ref={&mut controls.prev} class="ed-font-pg-btn" on:pointerdown={|_, ev| ev.stop()}
+							on:click={FontAction::Previous}>{tr!("data_font.prev_page")}</button>
+						<span ref={&mut controls.label} class="ed-font-pg-lbl"/>
+						<button ref={&mut controls.next} class="ed-font-pg-btn" on:pointerdown={|_, ev| ev.stop()}
+							on:click={FontAction::Next}>{tr!("data_font.next_page")}</button>
+					</div>
+				</div>
+				<div ref={&mut controls.grid} class="ed-font-glyphs-grid"/>
+			</section>
+		</div>
+	);
+	patch_sizes(ui, controls.sizes, st.sample_size);
+	ui.set_input_value(controls.sample, &st.sample_text);
+	ui.set_input_value(controls.filter, &st.glyph_query);
+	let canvas = controls.canvas;
+	if ui.painted::<SpecimenPainted>(canvas).is_none() {
+		ui.set_painted(canvas, SpecimenPainted::new(state));
+	} else {
+		ui.update_painted::<SpecimenPainted, _>(canvas, |_| {});
 	}
 
-	let name_rows: Vec<(std::borrow::Cow<'static, str>, &str)> = vec![
+	controls.axes.reserve(face.axes.len());
+	for (i, (axis, (slot, value))) in face.axes.iter().zip(axis_slots).enumerate() {
+		let min = f64::from(axis.min);
+		let max = f64::from(axis.max);
+		let span = (max - min).abs();
+		let handle = Slider::<()>::continuous(&axis.name, min, max, f64::from(st.variations[i].1))
+			.render(ui, slot);
+		ui.attach_component_sheets(handle.root, "slider", [&SLIDER_SHEET]);
+		let state = Rc::clone(state);
+		ui.on_action::<ContinuousSliderAction>(handle.root, move |ui, action| {
+			let ContinuousSliderAction::Input(val) = *action else {
+				return false;
+			};
+			let snapped = if span >= 50.0 {
+				val.round() as f32
+			} else {
+				((val * 10.0).round() / 10.0) as f32
+			};
+			ui.set_text(value, &format_axis_value(snapped));
+			let mut st = state.borrow_mut();
+			st.variations[i].1 = snapped;
+			st.variation_gen = st.variation_gen.wrapping_add(1);
+			st.specimen_gen = st.specimen_gen.wrapping_add(1);
+			repaint_variations(ui, canvas, &st);
+			true
+		});
+		controls.axes.push((handle, value, axis.default));
+	}
+
+	let name_rows = [
 		(tr!("data_font.family"), &face.family),
 		(tr!("data_font.subfamily"), &face.subfamily),
 		(tr!("data_font.full_name"), &face.full_name),
@@ -653,181 +662,35 @@ fn rebuild_face<A: EditorHost>(ui: &mut Ui<A>, state: &Rc<RefCell<FontState>>) {
 		(tr!("data_font.license"), &face.license),
 		(tr!("data_font.copyright"), &face.copyright),
 	];
-	for (label, value) in name_rows {
-		if value.is_empty() {
-			continue;
-		}
-		ui!(ui, info_sec.names => <dt>{label}</dt>);
-		ui!(ui, info_sec.names => <dd>{value.to_owned()}</dd>);
-	}
-
-	// 5. Filterable, paginated Glyph Grid.
-	let state_prev = Rc::clone(state);
-	let state_next = Rc::clone(state);
-	let glyph_sec = ui!(ui, host =>
-		<section class="ed-font-sec">
-			<div class="ed-font-sec-head ed-font-glyphs-head">
-				<span class="ed-font-sec-t">{tr!("data_font.glyphs")}</span>
-				<input ref=filter class="ed-font-filter" autocomplete="off" spellcheck="false"
-					aria-label={tr!("data_font.filter_glyphs")}
-					placeholder={tr!("data_font.filter_glyphs")}/>
-				<div class="ed-font-pager">
-					<button ref=prev class="ed-font-pg-btn"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| {
-							let moved = {
-								let mut st = state_prev.borrow_mut();
-								if st.glyph_page > 0 {
-									st.glyph_page -= 1;
-									true
-								} else {
-									false
-								}
-							};
-							if moved {
-								rebuild_glyph_page(app.ui(), &state_prev);
-							}
-						}}>{tr!("data_font.prev_page")}</button>
-					<span ref=pg_lbl class="ed-font-pg-lbl"/>
-					<button ref=next class="ed-font-pg-btn"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| {
-							let moved = {
-								let mut st = state_next.borrow_mut();
-								let total = st.filtered_glyph_indices().len();
-								let pages = total.div_ceil(GLYPHS_PER_PAGE).max(1);
-								if st.glyph_page + 1 < pages {
-									st.glyph_page += 1;
-									true
-								} else {
-									false
-								}
-							};
-							if moved {
-								rebuild_glyph_page(app.ui(), &state_next);
-							}
-						}}>{tr!("data_font.next_page")}</button>
-				</div>
-			</div>
-			<div ref=grid class="ed-font-glyphs-grid"/>
-		</section>
+	// A definition list needs two sibling nodes per populated field.
+	ui.reconcile_children(
+		names,
+		name_rows
+			.iter()
+			.enumerate()
+			.filter(|(_, (_, value))| !value.is_empty())
+			.flat_map(|(i, (label, value))| {
+				[(names, (i, Tag::Dt), label.as_ref()), (names, (i, Tag::Dd), value.as_str())]
+			}),
+		|ui, parent, &(_, tag), text| {
+			let node = ui.create(tag);
+			ui.append(parent, node);
+			ui.set_text(node, text);
+			node
+		},
+		|ui, node, _, text| {
+			ui.set_text(node, text);
+		},
 	);
-
-	{
-		let state_filter = Rc::clone(state);
-		let filter_node = glyph_sec.filter;
-		let initial_q = state.borrow().glyph_query.clone();
-		ui.set_input_value(filter_node, &initial_q);
-		ui.on(filter_node, EventKind::Input, move |app: &mut A, _| {
-			let q = app.ui().input_value(filter_node).to_owned();
-			{
-				let mut st = state_filter.borrow_mut();
-				st.glyph_query = q;
-				st.glyph_page = 0;
-			}
-			rebuild_glyph_page(app.ui(), &state_filter);
-		});
-	}
-
-	{
-		let mut st = state.borrow_mut();
-		st.glyph_grid = Some(glyph_sec.grid);
-		st.pager_label = Some(glyph_sec.pg_lbl);
-		st.pager_prev = Some(glyph_sec.prev);
-		st.pager_next = Some(glyph_sec.next);
-	}
-	rebuild_glyph_page(ui, state);
+	drop(st);
+	controls.patch_glyph_page(ui, state);
+	let state = Rc::clone(state);
+	ui.on_action::<FontAction>(host, move |ui, action| {
+		controls.act(ui, &state, *action);
+		true
+	});
 }
 
-/// Populates the current page of `.ed-font-glyphs-grid` with live-painted
-/// vector glyph cards.
-fn rebuild_glyph_page<A: EditorHost>(ui: &mut Ui<A>, state: &Rc<RefCell<FontState>>) {
-	let (grid, pg_lbl, prev, next, page, pages, items) = {
-		let mut st = state.borrow_mut();
-		let Some(grid) = st.glyph_grid else {
-			return;
-		};
-		let indices = st.filtered_glyph_indices();
-		let pages = indices.len().div_ceil(GLYPHS_PER_PAGE).max(1);
-		if st.glyph_page >= pages {
-			st.glyph_page = pages - 1;
-		}
-		let start = st.glyph_page * GLYPHS_PER_PAGE;
-		let end = (start + GLYPHS_PER_PAGE).min(indices.len());
-		let items: Vec<(u32, Option<char>, Option<String>)> =
-			st.active_face().map_or_else(Vec::new, |face| {
-				indices[start..end]
-					.iter()
-					.map(|&idx| {
-						let g = &face.glyphs[idx];
-						(g.id, g.codepoint, g.name.clone())
-					})
-					.collect()
-			});
-		st.glyph_nodes.clear();
-		(grid, st.pager_label, st.pager_prev, st.pager_next, st.glyph_page, pages, items)
-	};
-
-	ui.clear_children(grid);
-	if let Some(lbl) = pg_lbl {
-		ui.set_text(lbl, &tr!("data_font.page_of", page = page + 1, pages = pages));
-	}
-	if let Some(prev) = prev {
-		ui.set_attr(prev, "disabled", page == 0);
-	}
-	if let Some(next) = next {
-		ui.set_attr(next, "disabled", page + 1 >= pages);
-	}
-
-	if items.is_empty() {
-		ui!(ui, grid => <div class="ed-font-empty">{tr!("data_font.no_glyphs")}</div>);
-		return;
-	}
-
-	let mut glyph_nodes = Vec::with_capacity(items.len());
-	for (gid, codepoint, name) in items {
-		let cp_text =
-			codepoint.map_or_else(|| format!("#{gid}"), |ch| format!("U+{:04X}", u32::from(ch)));
-		let sub_text = name.unwrap_or_else(|| format!("gid {gid}"));
-		let tip = if let Some(ch) = codepoint {
-			format!("{ch}  {cp_text}  {sub_text} (#{gid})")
-		} else {
-			format!("{sub_text} (#{gid})")
-		};
-		let state_click = Rc::clone(state);
-		let cell = ui!(ui, grid =>
-			<button class="ed-font-glyph" title={tip}
-				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| {
-					let Some(ch) = codepoint else {
-						return;
-					};
-					let ui = app.ui();
-					let (input, canvas, new_text) = {
-						let mut st = state_click.borrow_mut();
-						st.sample_text.push(ch);
-						st.specimen_gen = st.specimen_gen.wrapping_add(1);
-						(st.sample_input, st.specimen_node, st.sample_text.clone())
-					};
-					if let Some(input) = input {
-						ui.set_input_value(input, &new_text);
-					}
-					if let Some(canvas) = canvas {
-						ui.update_painted::<SpecimenPainted, _>(canvas, |_| {});
-					}
-				}}>
-				<div ref=vec_box class="ed-font-glyph-vec"/>
-				<span class="ed-font-glyph-cp">{cp_text}</span>
-				<span class="ed-font-glyph-nm">{sub_text}</span>
-			</button>
-		);
-		ui.set_painted(cell.vec_box, GlyphCellPainted::new(state, gid));
-		glyph_nodes.push(cell.vec_box);
-	}
-	state.borrow_mut().glyph_nodes = glyph_nodes;
-}
-
-/// Formats an axis coordinate cleanly without trailing `.0` noise.
 fn format_axis_value(v: f32) -> String {
 	if (v - v.round()).abs() < 0.05 {
 		format!("{}", v.round() as i32)
@@ -921,15 +784,15 @@ impl Painted for SpecimenPainted {
 	}
 
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		self.ensure_layout(cx.content.w);
+		self.ensure_layout(cx.content.raw().w);
 		let Some(layout) = self.layout.as_ref() else {
 			return;
 		};
-		let origin = cx.content.origin();
+		let origin = cx.content.raw().origin();
 		let ink = cx.style.color(P::Color);
 		let base_guide = Paint::Solid(ink.with_alpha(ink.a() * 0.12));
 		let ext_guide = Paint::Solid(ink.with_alpha(ink.a() * 0.06));
-		let line_w = (cx.content.w - 16.0).max(0.0);
+		let line_w = (cx.content.raw().w - 16.0).max(0.0);
 
 		for line in &layout.lines {
 			let base_y = origin.y + line.baseline_y;
@@ -977,8 +840,8 @@ impl GlyphCellPainted {
 
 impl Painted for GlyphCellPainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let w = cx.content.w;
-		let h = cx.content.h;
+		let w = cx.content.raw().w;
+		let h = cx.content.raw().h;
 		if w <= 2.0 || h <= 2.0 {
 			return;
 		}
@@ -1000,7 +863,7 @@ impl Painted for GlyphCellPainted {
 		}
 		if let Some(path) = &self.path {
 			let ink = cx.style.color(P::Color);
-			let origin = cx.content.origin();
+			let origin = cx.content.raw().origin();
 			cx.scene.fill_path(
 				path,
 				FillRule::NonZero,

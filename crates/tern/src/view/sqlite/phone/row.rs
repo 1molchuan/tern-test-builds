@@ -15,7 +15,7 @@ use stencil_db::sqlite::{
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, SelectMode, grid::Pos};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Document, NodeId, PointerButton, RetainedComponent, Tag, ui};
 
 use super::{
 	super::{
@@ -34,24 +34,10 @@ use crate::view::{
 
 /// The row page.
 pub struct RowPage {
-	/// `.sqp-row`.
+	/// `.sqp-row` (`RowPagePane` root).
 	pub root: NodeId,
-	/// The title (the record's name).
-	title:    NodeId,
-	/// `rowid 1 · 1 of 20`.
-	sub:      NodeId,
-	/// ⌃ and ⌄.
-	steps:    [NodeId; 2],
-	/// `7 columns`.
-	count:    NodeId,
-	/// The fields.
-	fields:   NodeId,
-	/// SQLite's refusal of an Insert.
-	error:    NodeId,
 	/// Its action pill.
 	pub pill: Pill,
-	/// What the page last showed.
-	shown:    Option<Shown>,
 	/// Which pill it offers: a new record's (Insert) or a record's.
 	new:      Option<bool>,
 	/// The referenced rows' names a foreign key's link shows, by table,
@@ -88,102 +74,192 @@ impl RowPage {
 				i += 1;
 			}
 		}
-		if landed {
-			self.shown = None;
-		}
 		landed
 	}
 }
 
-/// What the page shows, to skip unchanged syncs.
-#[derive(Clone, Debug, PartialEq)]
-struct Shown {
-	/// The level.
-	level: RowLevel,
-	/// The rows' version.
-	seq:   u64,
-	/// The pending changes.
-	edits: usize,
-	/// The draft.
-	draft: Option<Draft>,
+#[derive(Clone, PartialEq, Eq)]
+struct RowFieldItem {
+	idx:       usize,
+	name:      String,
+	pk:        bool,
+	has_fk:    bool,
+	marks:     Option<String>,
+	value:     String,
+	null:      bool,
+	pending:   bool,
+	fk_button: Option<(String, String)>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct RowPageProps {
+	on:         bool,
+	title:      String,
+	sub:        String,
+	disable_up: bool,
+	disable_dn: bool,
+	count_text: String,
+	error:      String,
+	fields:     Vec<RowFieldItem>,
+}
+
+#[derive(Clone)]
+enum RowPageAct {
+	Step(isize),
+	CopySql,
+	ClickField(String),
+	FieldMenu { name: String, x: f32, y: f32 },
+	FollowFk(usize),
+}
+
+struct RowPagePane;
+
+impl RetainedComponent for RowPagePane {
+	type Action = RowPageAct;
+	type Props<'a> = RowPageProps;
+	type State = (RowPageProps, bool);
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sqp-page");
+		doc.add_class(root, "sqp-row");
+		doc.set_attr(root, "aria-label", tr!("sqlite.phone_row.record"));
+		doc.append(parent, root);
+		(root, (props, true))
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.0 != props {
+			state.0 = props;
+			state.1 = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.1 {
+			return;
+		}
+		state.1 = false;
+		let p = &state.0;
+		ui!(patch doc, root =>
+			<div class="sqp-page sqp-row" class:on={p.on} aria-label={tr!("sqlite.phone_row.record")}>
+				<div class="sqp-head">
+					<span class="sqp-hb-w"/>
+					<div class="sqp-ht-w">
+						<div class="sqp-ht" role="heading" aria-level="2">{p.title.clone()}</div>
+						<div class="sqp-hs">{p.sub.clone()}</div>
+					</div>
+					<span class="sqp-hb-w end">
+						<button class="sqp-hb tp-press tp-btn" type="button"
+							aria-label={tr!("sqlite.phone_row.previous_row")}
+							disabled={p.disable_up}
+							on:click={move |doc, _| doc.emit(root, RowPageAct::Step(-1))}><i:chev-up/></button>
+						<button class="sqp-hb tp-press tp-btn" type="button"
+							aria-label={tr!("sqlite.phone_row.next_row")}
+							disabled={p.disable_dn}
+							on:click={move |doc, _| doc.emit(root, RowPageAct::Step(1))}><i:chev/></button>
+					</span>
+				</div>
+				<div class="sqp-scroll">
+					<div class="sqp-sec-h row">
+						<span>{p.count_text.clone()}</span>
+						<button class="sqp-link tp-press" type="button"
+							on:click={move |doc, _| doc.emit(root, RowPageAct::CopySql)}>{tr!("sqlite.phone_row.copy_as_sql")}</button>
+					</div>
+					<div class="sqp-group sqp-fields" role="list">
+						for (f, i, name) in p.fields.iter().map(|f| (f, f.idx, f.name.clone())), key = f.name.clone() {
+							<div class="sqp-field tp-press" class:warn={f.pending} role="listitem" tabindex="0" data-key={f.name.as_str()}
+								on:click={RowPageAct::ClickField(f.name.clone())}
+								on:pointerdown={move |doc, ev| {
+									if ev.button == PointerButton::Secondary {
+										ev.prevent();
+										ev.stop();
+										doc.emit(root, RowPageAct::FieldMenu { name: name.clone(), x: ev.x, y: ev.y });
+									}
+								}}>
+								<div class="sqp-flbl">
+									if f.pk {
+										<span class="sqp-mark pk"><i:key/></span>
+									} else if f.has_fk {
+										<span class="sqp-mark fk"><i:link/></span>
+									}
+									<span class="nm">{f.name.clone()}</span>
+									if f.pk {
+										<span class="sqp-pk">"PK"</span>
+									}
+									if let Some(marks) = &f.marks {
+										<span class="sqp-ftype">{marks.clone()}</span>
+									}
+								</div>
+								<div class="sqp-fline">
+									<div class="sqp-fval" class:null={f.null}>{f.value.clone()}</div>
+									<span class="sqp-fend">
+										if let Some((label, table_name)) = &f.fk_button {
+											<button class="sqp-fk tp-press" type="button"
+												aria-label={tr!(
+													"sqlite.phone_row.open_label_in_value",
+													label = stencil_i18n::Arg::display(label),
+													value = stencil_i18n::Arg::display(table_name)
+												)}
+												on:click={move |doc, ev| {
+													ev.stop();
+													doc.emit(root, RowPageAct::FollowFk(i));
+												}}>
+												<span>{label.clone()}</span><i:chev-r/>
+											</button>
+										}
+									</span>
+								</div>
+							</div>
+						}
+					</div>
+					<div class="sqp-err" class:on={!p.error.is_empty()} role="alert">{p.error.clone()}</div>
+				</div>
+			</div>
+		);
+	}
 }
 
 /// Mounts block `id`'s row page into the Browse area `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> RowPage {
-	let r = ui!(ui, parent =>
-		<div class="sqp-page sqp-row" aria-label={tr!("sqlite.phone_row.record")}>
-			<div class="sqp-head">
-				<span class="sqp-hb-w"/>
-				<div class="sqp-ht-w">
-					<div ref=title class="sqp-ht" role="heading" aria-level="2"/>
-					<div ref=sub class="sqp-hs"/>
-				</div>
-				<span class="sqp-hb-w end">
-					<button ref=up class="sqp-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.phone_row.previous_row")}
-						on:click={move |app: &mut Tern, _| step(app, id, -1)}><i:chev-up/></button>
-					<button ref=down class="sqp-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.phone_row.next_row")}
-						on:click={move |app: &mut Tern, _| step(app, id, 1)}><i:chev/></button>
-				</span>
-			</div>
-			<div class="sqp-scroll">
-				<div class="sqp-sec-h row">
-					<span ref=count/>
-					<button class="sqp-link tp-press" type="button"
-						on:click={move |app: &mut Tern, _| copy_sql(app, id)}>{tr!("sqlite.phone_row.copy_as_sql")}</button>
-				</div>
-				<div ref=fields class="sqp-group sqp-fields" role="list"/>
-				<div ref=error class="sqp-err" role="alert"/>
-			</div>
-		</div>
-	);
-	let pill = block_pill::mount(ui, r.root);
-	RowPage {
-		root: r.root,
-		title: r.title,
-		sub: r.sub,
-		steps: [r.up, r.down],
-		count: r.count,
-		fields: r.fields,
-		error: r.error,
-		pill,
-		shown: None,
-		new: None,
-		names: HashMap::new(),
-		asked: Vec::new(),
-	}
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> RowPage {
+	let root = ui.mount_component::<RowPagePane>(parent, RowPageProps::default());
+	ui.on_action(root, move |doc, act: &RowPageAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			RowPageAct::Step(dir) => step(app, id, dir),
+			RowPageAct::CopySql => copy_sql(app, id),
+			RowPageAct::ClickField(name) => {
+				edit_field(app, id, &name);
+			},
+			RowPageAct::FieldMenu { name, x, y } => {
+				super::lifted(app);
+				field_menu(app, id, &name, x, y);
+			},
+			RowPageAct::FollowFk(i) => follow_fk(app, id, i),
+		});
+		true
+	});
+	let pill = block_pill::mount(ui, root);
+	RowPage { root, pill, new: None, names: HashMap::new(), asked: Vec::new() }
 }
 
 /// Brings the page up to date with the top row level.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
+pub fn sync(ui: &mut Document, view: &mut SqliteView) {
 	let id = view.id;
 	let root = view.phone.row.root;
 	let Some(level) = view.phone.rows.last().cloned() else {
-		ui.remove_class(root, "on");
-		view.phone.row.shown = None;
-		// The next row page asks again: the referenced rows may have changed.
 		view.phone.row.names.clear();
 		view.phone.row.asked.clear();
+		ui.patch_component::<RowPagePane>(root, RowPageProps::default());
 		return;
 	};
-	ui.add_class(root, "on");
 	let Some(tab) = view.browse.tab() else {
 		return;
 	};
-	let shown = Shown {
-		level: level.clone(),
-		seq:   tab.model.seq(),
-		edits: view.phone.edits.list.len(),
-		draft: view.phone.draft.clone(),
-	};
-	if view.phone.row.shown.as_ref() == Some(&shown) {
-		return;
-	}
-	view.phone.row.shown = Some(shown);
 	if view.phone.row.new != Some(level.new) {
 		view.phone.row.new = Some(level.new);
 		block_pill::set(ui, view.phone.row.pill, acts(id, level.new));
 	}
-	let page = &view.phone.row;
 	let (title, sub) = if level.new {
 		(
 			tr!("sqlite.phone_row.new_record").into_owned(),
@@ -202,7 +278,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			RowCount::Unknown => String::from("…"),
 		};
 		(
-			title_of(tab, level.row),
+			title_of(&tab, level.row),
 			tr!(
 				"sqlite.phone_row.rowid_rowid_value_of_of",
 				rowid = stencil_i18n::Arg::display(&(rowid)),
@@ -211,25 +287,14 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			),
 		)
 	};
-	ui.set_text(page.title, &title);
-	ui.set_text(page.sub, &sub);
 	let last = tab.model.rows().saturating_sub(1);
-	let ends = [level.new || level.row == 0, level.new || level.row >= last];
-	for (node, end) in page.steps.into_iter().zip(ends) {
-		if end || level.jump.is_some() {
-			ui.set_attr(node, "disabled", "");
-		} else {
-			ui.remove_attr(node, "disabled");
-		}
-	}
+	let disable_up = level.new || level.row == 0 || level.jump.is_some();
+	let disable_dn = level.new || level.row >= last || level.jump.is_some();
 	let n = tab.meta.columns.len();
-	ui.set_text(
-		page.count,
-		&tr!(
-			"sqlite.phone_row.n_column_value",
-			n = stencil_i18n::Arg::display(&n),
-			value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" }))
-		),
+	let count_text = tr!(
+		"sqlite.phone_row.n_column_value",
+		n = stencil_i18n::Arg::display(&n),
+		value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" }))
 	);
 	let error = view
 		.phone
@@ -237,12 +302,9 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		.as_ref()
 		.and_then(|d| d.error.clone())
 		.unwrap_or_default();
-	ui.set_text(page.error, &error);
-	ui.toggle_class(page.error, "on", !error.is_empty());
-	let fields = page.fields;
-	ui.clear_children(fields);
 	let table = view.schema.table(&tab.table);
 	let mut lookups: Vec<RowName> = Vec::new();
+	let mut fields = Vec::with_capacity(tab.meta.columns.len());
 	for (i, meta) in tab.meta.columns.iter().enumerate() {
 		let value = if level.new {
 			view
@@ -275,29 +337,6 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 					.iter()
 					.any(|e| e.table == tab.table && e.column == meta.name && e.key == *k)
 			});
-		let name = meta.name.clone();
-		let r = ui!(ui, fields =>
-			<div class="sqp-field tp-press" role="listitem" tabindex="0" data-key={name.clone()}>
-				<div ref=lbl class="sqp-flbl"><span class="nm">{name.clone()}</span></div>
-				<div class="sqp-fline">
-					<div ref=val class="sqp-fval"/>
-					<span ref=end class="sqp-fend"/>
-				</div>
-			</div>
-		);
-		if meta.pk {
-			let k = ui!(ui, r.lbl => <span class="sqp-mark pk"><i:key/></span>).root;
-			let first = ui.children(r.lbl).first().copied();
-			ui.insert_before(r.lbl, k, first);
-			ui!(ui, r.lbl => <span class="sqp-pk">"PK"</span>);
-		} else if meta.fk.is_some() {
-			let k = ui!(ui, r.lbl => <span class="sqp-mark fk"><i:link/></span>).root;
-			let first = ui.children(r.lbl).first().copied();
-			ui.insert_before(r.lbl, k, first);
-		}
-		if !marks.is_empty() {
-			ui!(ui, r.lbl => <span class="sqp-ftype">{marks.join(" · ")}</span>);
-		}
 		let (text, null) = match &value {
 			None if level.new => (String::from("default"), true),
 			None => (String::from("…"), true),
@@ -305,10 +344,8 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			Some(Value::Blob(b)) => (format!("{} bytes", b.len()), true),
 			Some(v) => (v.text().chars().take(400).collect(), false),
 		};
-		ui.set_text(r.val, &text);
-		ui.toggle_class(r.val, "null", null);
-		ui.toggle_class(r.root, "warn", pending);
-		if let Some((ref_table, ref_col)) = meta.fk.clone().filter(|_| !level.new && !null)
+		let fk_button = if let Some((ref_table, ref_col)) =
+			meta.fk.clone().filter(|_| !level.new && !null)
 			&& let Some(v) = &value
 		{
 			let key = (ref_table.clone(), ref_col, ident::literal(v));
@@ -321,31 +358,33 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 					format!("{} {}", ref_table.name, v.text())
 				},
 			};
-			let b = ui!(ui, r.end =>
-				<button class="sqp-fk tp-press" type="button"
-					aria-label={tr!("sqlite.phone_row.open_label_in_value", label = stencil_i18n::Arg::display(&(label)), value = stencil_i18n::Arg::display(&(ref_table.name)))}>
-					<span>{label}</span><i:chev-r/>
-				</button>
-			)
-			.root;
-			ui.on(b, EventKind::Click, move |app: &mut Tern, ev| {
-				ev.stop();
-				follow_fk(app, id, i);
-			});
-		}
-		let (n1, n2) = (name.clone(), name);
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-			edit_field(app, id, &n1);
-		});
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			if ev.button == PointerButton::Secondary {
-				ev.prevent();
-				ev.stop();
-				super::lifted(app);
-				field_menu(app, id, &n2, ev.x, ev.y);
-			}
+			Some((label, ref_table.name))
+		} else {
+			None
+		};
+		fields.push(RowFieldItem {
+			idx: i,
+			name: meta.name.clone(),
+			pk: meta.pk,
+			has_fk: meta.fk.is_some(),
+			marks: (!marks.is_empty()).then(|| marks.join(" · ")),
+			value: text,
+			null,
+			pending,
+			fk_button,
 		});
 	}
+	drop(tab);
+	ui.patch_component::<RowPagePane>(root, RowPageProps {
+		on: true,
+		title,
+		sub,
+		disable_up,
+		disable_dn,
+		count_text,
+		error,
+		fields,
+	});
 	for key in lookups {
 		ask_name(view, key);
 	}
@@ -382,28 +421,28 @@ fn acts(id: u64, new: bool) -> Vec<Act> {
 		return vec![
 			Act::new(tr!("sqlite.phone_row.cancel"))
 				.key("cancel")
-				.on_click(move |app| super::phone_pop(app, id, 1)),
+				.on_click(move |doc| crate::view::defer(doc, move |app| super::phone_pop(app, id, 1))),
 			Act::new(tr!("sqlite.phone_row.insert"))
 				.icon(Icon::Plus)
 				.primary()
 				.key("insert")
-				.on_click(move |app| insert(app, id)),
+				.on_click(move |doc| crate::view::defer(doc, move |app| insert(app, id))),
 		];
 	}
 	vec![
 		Act::new(tr!("sqlite.phone_row.duplicate"))
 			.icon(Icon::Copy)
 			.key("duplicate")
-			.on_click(move |app| duplicate(app, id)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| duplicate(app, id))),
 		Act::new(tr!("sqlite.phone_row.filter_like_this"))
 			.icon(Icon::Funnel)
 			.key("filter")
-			.on_click(move |app| filter_like(app, id)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| filter_like(app, id))),
 		Act::new(tr!("sqlite.phone_row.delete"))
 			.icon(Icon::Trash)
 			.bare()
 			.key("delete")
-			.on_click(move |app| delete(app, id)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| delete(app, id))),
 	]
 }
 
@@ -428,19 +467,21 @@ fn title_of(tab: &browse::Tab, row: usize) -> String {
 
 /// Selects grid row `row` (the record ops act on the selection).
 fn select(app: &mut Tern, id: u64, row: usize) {
-	browse::with_current(app, id, &mut |ctx| {
-		let col = ctx.grid.current().map_or(1, |p| p.col.max(1));
-		ctx.grid
-			.select(ctx.ui, Pos::new(row, col), SelectMode::Replace);
+	browse::with_current(app, id, |grid, ui, _| {
+		let col = grid.current().map_or(1, |p| p.col.max(1));
+		grid.select(ui, Pos::new(row, col), SelectMode::Replace);
 	});
 }
 
 /// Pushes the row page of grid row `row` (`jump`: a foreign key's).
 pub fn push(app: &mut Tern, id: u64, row: usize, jump: Option<Jump>) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
-	let title = view.browse.tab().map_or_default(|t| title_of(t, row));
+	let title = view.browse.tab().map_or_default(|t| title_of(&t, row));
 	view
 		.phone
 		.rows
@@ -453,7 +494,11 @@ pub fn push(app: &mut Tern, id: u64, row: usize, jump: Option<Jump>) {
 
 /// + Record: the row page of a new record, its values waiting for Insert.
 pub fn push_new(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	let Some(tab) = view.browse.tab() else {
@@ -464,6 +509,7 @@ pub fn push_new(app: &mut Tern, id: u64) {
 		values: vec![None; tab.meta.columns.len()],
 		error:  None,
 	});
+	drop(tab);
 	view.phone.rows.push(RowLevel {
 		row:   DRAFT_ROW,
 		title: tr!("sqlite.phone_row.new_record").into_owned(),
@@ -477,23 +523,30 @@ pub fn push_new(app: &mut Tern, id: u64) {
 
 /// After a pop: the grid keeps the row the page showed in view.
 pub fn restore(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	if !view.phone.rows.is_empty() {
 		return;
 	}
-	let Some(p) = view.browse.tab().and_then(|t| t.grid.current()) else {
+	let Some(p) = view
+		.browse
+		.tab()
+		.and_then(|t| t.grid.get(&app.ui)?.current())
+	else {
 		return;
 	};
-	browse::with_current(app, id, &mut |ctx| {
-		ctx.grid.scroll_to(ctx.ui, ctx.model, p, false);
+	browse::with_current(app, id, |grid, ui, model| {
+		grid.scroll_to(ui, model, p, false);
 	});
 }
 
 /// ⌃ ⌄: the previous or next row in the grid's order.
 fn step(app: &mut Tern, id: u64, by: isize) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let rows = view.browse.tab().map_or(0, |t| t.model.rows());
@@ -510,7 +563,7 @@ fn step(app: &mut Tern, id: u64, by: isize) {
 	};
 	level.row = row;
 	if let Some(t) = view.browse.tab() {
-		level.title = title_of(t, row);
+		level.title = title_of(&t, row);
 	}
 	select(app, id, row);
 	touch::haptic(app, Haptic::Selection);
@@ -520,7 +573,7 @@ fn step(app: &mut Tern, id: u64, by: isize) {
 /// The cell editor on field `name` of the top row page; whether it has
 /// one.
 pub fn edit_field(app: &mut Tern, id: u64, name: &str) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let Some(level) = view.phone.rows.last().cloned() else {
@@ -585,6 +638,7 @@ pub fn edit_field(app: &mut Tern, id: u64, name: &str) -> bool {
 		));
 	}
 	let sub = sub.join(" · ");
+	drop(tab);
 	if !level.new && level.jump.is_none() {
 		select(app, id, level.row);
 	}
@@ -596,7 +650,10 @@ pub fn edit_field(app: &mut Tern, id: u64, name: &str) -> bool {
 /// column (scenarios); whether it has one.
 #[cfg(native)]
 pub fn set_field(app: &mut Tern, id: u64, name: &str, text: &str) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let Some(level) = view.phone.rows.last().cloned() else {
@@ -623,7 +680,7 @@ pub fn set_field(app: &mut Tern, id: u64, name: &str, text: &str) -> bool {
 /// A foreign key's link on field `i`: the referenced row, through a Data
 /// Browser tab filtered to it.
 fn follow_fk(app: &mut Tern, id: u64, i: usize) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(level) = view.phone.rows.last() else {
@@ -643,6 +700,7 @@ fn follow_fk(app: &mut Tern, id: u64, i: usize) {
 	else {
 		return;
 	};
+	drop(tab);
 	let from = view.browse.current;
 	let title = view
 		.phone
@@ -662,7 +720,10 @@ fn follow_fk(app: &mut Tern, id: u64, i: usize) {
 			.insert(column.clone(), filter.clone());
 	});
 	browse::new_tab(app, id, Some(table.clone()));
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	view.phone.rows.push(RowLevel {
@@ -678,7 +739,7 @@ fn follow_fk(app: &mut Tern, id: u64, i: usize) {
 
 /// A value's long-press menu: Edit, Copy, Set to NULL, Use as filter.
 fn field_menu(app: &mut Tern, id: u64, name: &str, x: f32, y: f32) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(level) = view.phone.rows.last().filter(|l| !l.new) else {
@@ -692,40 +753,52 @@ fn field_menu(app: &mut Tern, id: u64, name: &str, x: f32, y: f32) {
 	};
 	let value = tab.model.value(level.row, i).cloned().unwrap_or_default();
 	let can = view.writable() && tab.meta.editable && !tab.meta.columns[i].generated;
+	drop(tab);
 	let row = level.row;
-	let (n1, v1, v2) = (name.to_owned(), value.clone(), value);
+	let n1 = name.to_owned();
+	let v1 = value.text().into_owned();
+	let filter_text = match &value {
+		Value::Null => String::from("=NULL"),
+		v => format!("={}", v.text()),
+	};
 	let items = vec![
 		MenuItem::section(name.to_owned()),
 		MenuItem::new(tr!("sqlite.phone_row.edit"))
 			.lead(Icon::Pen)
 			.disabled(!can)
-			.on_click(move |app: &mut Tern| {
-				edit_field(app, id, &n1);
+			.on_click(move |doc: &mut Document| {
+				let n1 = n1.clone();
+				crate::view::defer(doc, move |app| {
+					edit_field(app, id, &n1);
+				});
 			}),
 		MenuItem::new(tr!("sqlite.phone_row.copy"))
 			.lead(Icon::Copy)
-			.on_click(move |app: &mut Tern| app.ui.copy(v1.text().into_owned())),
+			.on_click(move |doc: &mut Document| {
+				doc.copy(v1.clone());
+			}),
 		MenuItem::new(tr!("sqlite.phone_row.set_to_null"))
 			.lead(Icon::SlashCircle)
 			.disabled(!can)
-			.on_click(move |app: &mut Tern| {
-				if let Some(key) = app
-					.stage
-					.sqlite(id)
-					.and_then(|v| v.browse.tab())
-					.and_then(|t| t.model.lead(row, 0).cloned())
-				{
-					edit::write_cell(app, id, row, i + 1, &key, Value::Null);
-				}
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					if let Some(key) = app
+						.stage
+						.registered::<crate::view::sqlite::SqliteView>(id)
+						.and_then(|v| v.browse.tab())
+						.and_then(|t| t.model.lead(row, 0).cloned())
+					{
+						edit::write_cell(app, id, row, i + 1, &key, Value::Null);
+					}
+				});
 			}),
 		MenuItem::new(tr!("sqlite.phone_row.use_as_filter"))
 			.lead(Icon::Funnel)
-			.on_click(move |app: &mut Tern| {
-				let text = match &v2 {
-					Value::Null => String::from("=NULL"),
-					v => format!("={}", v.text()),
-				};
-				super::sheets::open_filter(app, id, Some(i + 1), Some(text));
+			.on_click(move |doc: &mut Document| {
+				let text = filter_text.clone();
+				crate::view::defer(doc, move |app| {
+					super::sheets::open_filter(app, id, Some(i + 1), Some(text));
+				});
 			}),
 	];
 	menus::open_at(app, x, y, items);
@@ -733,7 +806,7 @@ fn field_menu(app: &mut Tern, id: u64, name: &str, x: f32, y: f32) {
 
 /// Copy as SQL: the record as an `INSERT`.
 fn copy_sql(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(level) = view.phone.rows.last().filter(|l| !l.new) else {
@@ -774,7 +847,7 @@ fn copy_sql(app: &mut Tern, id: u64) {
 fn duplicate(app: &mut Tern, id: u64) {
 	let Some(row) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.phone.rows.last())
 		.map(|l| l.row)
 	else {
@@ -787,7 +860,7 @@ fn duplicate(app: &mut Tern, id: u64) {
 
 /// Filter like this: the filter sheet on the record's name, set to it.
 fn filter_like(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(level) = view.phone.rows.last() else {
@@ -801,6 +874,7 @@ fn filter_like(app: &mut Tern, id: u64) {
 		Some(Value::Null) | None => String::from("=NULL"),
 		Some(v) => format!("={}", v.text()),
 	};
+	drop(tab);
 	super::sheets::open_filter(app, id, Some(col), Some(text));
 }
 
@@ -808,7 +882,7 @@ fn filter_like(app: &mut Tern, id: u64) {
 fn delete(app: &mut Tern, id: u64) {
 	let Some(row) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.writable())
 		.and_then(|v| v.phone.rows.last())
 		.map(|l| l.row)
@@ -827,7 +901,10 @@ fn delete(app: &mut Tern, id: u64) {
 /// Insert: the new record's values go in (pending until Write); SQLite's
 /// refusal stays under the fields.
 fn insert(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(draft) = view.phone.draft.clone() else {
@@ -843,6 +920,7 @@ fn insert(app: &mut Tern, id: u64) {
 		.zip(&draft.values)
 		.filter_map(|(c, v)| Some((ident::quote(&c.name), ident::literal(v.as_ref()?))))
 		.collect();
+	drop(tab);
 	let table = ident::quote(&draft.table.name);
 	let sql = if set.is_empty() {
 		format!("INSERT INTO {table} DEFAULT VALUES;")
@@ -858,7 +936,10 @@ fn insert(app: &mut Tern, id: u64) {
 				Some(tr!("sqlite.phone_row.unexpected_reply_other", other = format!("{:?}", other)))
 			},
 		};
-		let Some(view) = app.stage.sqlite_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		else {
 			return;
 		};
 		match failed {
@@ -884,7 +965,7 @@ fn insert(app: &mut Tern, id: u64) {
 pub fn filter_text(app: &Tern, id: u64, col: usize) -> Option<String> {
 	let name = filters::column_name(app, id, col)?;
 	app.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.tab())
 		.and_then(|t| t.settings.filters.get(&name).cloned())
 }

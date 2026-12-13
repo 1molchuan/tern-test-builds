@@ -1,6 +1,8 @@
 /* A GitHub workflow's form (`.ed-dw-*`): triggers, the job graph, steps and runs. */
 
-.ed-dw {
+@scope (.ed-dw) {
+:scope {
+	container: ed-workflow / inline-size;
 	flex: 1;
 	display: flex;
 	flex-direction: column;
@@ -676,7 +678,7 @@
 	}
 
 	/* Narrow blocks and phones: one column. */
-	&.narrow {
+	@container ed-workflow (width < 600px) {
 		.ed-dw-head {
 			flex-wrap: wrap;
 		}
@@ -692,4 +694,5 @@
 			box-shadow: inset 0 1px 0 var(--l2);
 		}
 	}
+}
 }

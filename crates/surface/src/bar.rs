@@ -46,7 +46,7 @@
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	Atom, EventKind, HasUi, NodeId, Tag, Ui,
+	Atom, Document as UiDocument, EventKind, NodeId, Tag,
 	css::{Keyword, Length, Property},
 };
 
@@ -88,12 +88,27 @@ pub struct Bar {
 	/// (a new look): the next fit runs even if nothing else moved.
 	pub due:     bool,
 	/// The bar element last fitted, its width (px) and its node's subtree
-	/// stamp.
-	fitted:      Option<(NodeId, f32, u64)>,
+	/// revision.
+	fitted:      Option<(NodeId, f32, stencil_term::surface::EpochId)>,
+	/// Measurement to consume on the next layout of this same subtree.
+	trial:       Option<Trial>,
 	/// The caption and its last written inset, in CSS px.
 	caption_end: Option<(NodeId, Option<f32>)>,
 	/// The effort glyph merged into the model chip, while drawn.
 	merged:      Option<Merged>,
+}
+
+enum Trial {
+	/// The remaining steps after an earlier cut (or all items at natural width).
+	Cut { from: usize, merged: bool },
+	/// Compare the full path with the space its last directory occupied.
+	Place { leaf: f32 },
+	/// Use the ordinary flex layout to end the caption and fit the facts.
+	Caption,
+}
+
+pub(crate) fn fitting(st: &view::State) -> bool {
+	st.composer.bar.trial.is_some()
 }
 
 /// The effort glyph leading the model chip once the effort chip gave way.
@@ -108,7 +123,7 @@ struct Merged {
 
 /// Fits omp's composer bar to its width (see the module docs); true when the
 /// DOM changed.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub fn fit(cx: &mut Cx<'_>) -> bool {
 	let doc = cx.doc();
 	let bar = view::composer_bar(cx.st, doc)
 		.filter(|n| Props(n.props()).bool("responsive").unwrap_or(true))
@@ -123,12 +138,24 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return true;
 	};
 	let width = cx.ui.box_size(el).w;
-	let key = (el, width, bar.subtree());
-	if width <= 0.0 || (!cx.st.composer.bar.due && cx.st.composer.bar.fitted == Some(key)) {
+	let key = (el, width, doc.subtree_epoch(bar));
+	let state = &mut cx.st.composer.bar;
+	if width <= 0.0 {
+		state.trial = None;
+		state.fitted = None;
 		return false;
 	}
-	cx.st.composer.bar.due = false;
-	cx.st.composer.bar.fitted = Some(key);
+	let trial = if state.due || state.fitted != Some(key) {
+		state.due = false;
+		state.fitted = Some(key);
+		state.trial = None;
+		None
+	} else {
+		let Some(trial) = state.trial.take() else {
+			return false;
+		};
+		Some(trial)
+	};
 	let before = cx.ui.generation();
 	let drawn = |role: &str| {
 		child(doc, bar, role)
@@ -150,7 +177,31 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let [place, ..] = steps;
 	let extras = child(doc, bar, "extras");
 	let cut = Atom::new("sf-cut");
-	if cx.st.composer.bar.merged.is_none()
+	if let Some(trial) = trial {
+		match trial {
+			Trial::Cut { from, merged } => {
+				let model = drawn("model");
+				let effort = child(doc, bar, "effort");
+				let give = extras.map_or(0.0, |x| give(cx, x, steps[FACTS]));
+				cut_items(cx, el, steps, from, merged, model.zip(effort), give);
+			},
+			Trial::Place { leaf } => {
+				if let Some(place) = place {
+					fit_place(cx, el, place, leaf);
+				}
+				finish_measure(cx, el);
+			},
+			Trial::Caption => {
+				end_caption(cx, bar, el, steps[USAGE]);
+				if let Some(extras) = extras {
+					cx.st.refit.push(extras.id().to_owned());
+				}
+			},
+		}
+		return cx.ui.generation() != before;
+	}
+	if !cx.ui.has_class(el, "sf-measure")
+		&& cx.st.composer.bar.merged.is_none()
 		&& extras.is_none_or(|n| n.kind() == Kind::Status)
 		&& steps
 			.iter()
@@ -170,12 +221,13 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	// Without items to give way there is nothing to measure.
 	if extras.is_none() && cx.st.composer.bar.merged.is_none() && steps.iter().all(Option::is_none) {
-		end_caption(cx, bar, el, None);
+		if cx.ui.has_class(el, "sf-measure") {
+			finish_measure(cx, el);
+		} else {
+			end_caption(cx, bar, el, None);
+		}
 		return cx.ui.generation() != before;
 	}
-	let model = drawn("model");
-	let effort = child(doc, bar, "effort");
-
 	// Everything back at its natural width.
 	for &item in steps.iter().flatten() {
 		if cx.ui.node(item).has_class(cut) {
@@ -193,17 +245,29 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		view::with_mounted(cx, extras.id(), kinds::unfit);
 	}
 	cx.ui.add_class(el, "sf-measure");
-	cx.ui.flush_layout();
+	cx.st.composer.bar.trial = Some(Trial::Cut { from: 0, merged: false });
+	cx.ui.generation() != before
+}
 
-	let give = extras.map_or(0.0, |x| give(cx, x, steps[FACTS]));
+/// Cut every item known to be necessary from this snapshot. Merging can
+/// change the model width, so wait for its layout before deciding on usage.
+fn cut_items(
+	cx: &mut Cx<'_>,
+	el: NodeId,
+	steps: [Option<NodeId>; STEPS.len()],
+	from: usize,
+	mut merged: bool,
+	pair: Option<(NodeId, &Node)>,
+	give: f32,
+) {
 	let gap = cx.ui.node(el).style().computed.px(Property::ColumnGap, 0.0);
 	let mut over = overflow(cx.ui, el) - give;
 	let mut remaining = steps
 		.into_iter()
 		.enumerate()
+		.skip(from)
 		.filter_map(|(step, item)| item.map(|item| (step, item)))
 		.peekable();
-	let mut merged = false;
 	while let Some((step, item)) = remaining.next() {
 		if over <= SLACK {
 			break;
@@ -216,65 +280,62 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		};
 		cx.ui.add_class(item, "sf-cut");
 		if step == MERGE
-			&& let (Some(model), Some(effort)) = (model, effort)
+			&& let Some((model, effort)) = pair
 		{
 			merged = merge(cx, model, effort);
 		}
-		// Once the last item gives way, only the final, non-measuring
-		// geometry matters. Skip intermediate flushes when cutting a non-merge
-		// item cannot mathematically resolve the remaining overflow.
-		if remaining.peek().is_some() {
-			if step != MERGE && over - save > SLACK {
-				over -= save;
-			} else {
-				cx.ui.flush_layout();
-				over = overflow(cx.ui, el) - give;
-			}
+		over -= save;
+		if remaining.peek().is_some() && (step == MERGE || over <= SLACK) {
+			cx.st.composer.bar.trial = Some(Trial::Cut { from: step + 1, merged });
+			return;
 		}
 	}
-	if let Some(place) = place {
-		cx.ui.remove_class(place, "sf-leaf");
-		if !cx.ui.node(place).has_class(cut) {
-			// Its last measured width was for the last directory alone.
-			let leaf = cx.ui.box_size(place).w;
-			cx.ui.flush_layout();
-			let over = overflow(cx.ui, el);
-			if over > SLACK {
-				let room = cx.ui.box_size(place).w - over;
-				// Ellipsized leading directories need an `…` and the `/`,
-				// a mono cell each, beside the last one.
-				let sep = cx
-					.ui
-					.children(place)
-					.iter()
-					.find(|&&c| cx.ui.has_class(c, "sf-place-sep"))
-					.map_or(0.0, |&c| cx.ui.box_size(c).w);
-				if room < leaf + 2.0 * sep {
-					cx.ui.add_class(place, "sf-leaf");
-				} else {
-					let width = cx.st.css(room);
-					cx.ui.style(place).set(Property::MaxWidth, width);
-				}
-			}
-		}
-	}
-	cx.ui.remove_class(el, "sf-measure");
 	if !merged
 		&& let Some(m) = cx.st.composer.bar.merged.take()
 		&& cx.ui.contains(m.el)
 	{
 		cx.ui.remove(m.el);
 	}
-	end_caption(cx, bar, el, steps[USAGE]);
-	// The facts were measured whole: fit them to the room they now have.
-	if let Some(extras) = extras {
-		cx.st.refit.push(extras.id().to_owned());
+	if let Some(place) = steps[0] {
+		let leaf = cx.ui.box_size(place).w;
+		cx.ui.remove_class(place, "sf-leaf");
+		if !cx.ui.has_class(place, "sf-cut") {
+			cx.st.composer.bar.trial = Some(Trial::Place { leaf });
+			return;
+		}
 	}
-	cx.ui.generation() != before
+	finish_measure(cx, el);
+}
+
+fn fit_place(cx: &mut Cx<'_>, el: NodeId, place: NodeId, leaf: f32) {
+	let over = overflow(cx.ui, el);
+	if over <= SLACK {
+		return;
+	}
+	let room = cx.ui.box_size(place).w - over;
+	// Ellipsized leading directories need an `…` and the `/`,
+	// a mono cell each, beside the last one.
+	let sep = cx
+		.ui
+		.children(place)
+		.iter()
+		.find(|&&c| cx.ui.has_class(c, "sf-place-sep"))
+		.map_or(0.0, |&c| cx.ui.box_size(c).w);
+	if room < leaf + 2.0 * sep {
+		cx.ui.add_class(place, "sf-leaf");
+	} else {
+		let width = cx.st.css(room);
+		cx.ui.style(place).set(Property::MaxWidth, width);
+	}
+}
+
+fn finish_measure(cx: &mut Cx<'_>, el: NodeId) {
+	cx.ui.remove_class(el, "sf-measure");
+	cx.st.composer.bar.trial = Some(Trial::Caption);
 }
 
 /// The drawn dictation control (`omp.composer.dictation`) of bar `bar`.
-fn dictation<A: HasUi>(cx: &Cx<'_, A>, bar: &Node) -> Option<NodeId> {
+fn dictation(cx: &Cx<'_>, bar: &Node) -> Option<NodeId> {
 	cx.doc()
 		.children(bar)
 		.find(|n| Props(n.props()).str("role") == Some("omp.composer.dictation"))
@@ -286,9 +347,9 @@ fn dictation<A: HasUi>(cx: &Cx<'_, A>, bar: &Node) -> Option<NodeId> {
 /// usage shows in the caption (composer.rs `sync_status`), where
 /// `dictation` does, else at the bar's end: its `--sf-caption-end`, the CSS
 /// px from the bar's right padding edge to that item's left edge. None while
-/// the usage is cut or absent (the sheet's default). Lays the bar out first:
-/// the fit measured it with nothing shrinking.
-fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, bar: &Node, el: NodeId, usage: Option<NodeId>) {
+/// the usage is cut or absent (the sheet's default). Read only after the
+/// ordinary flex layout has replaced the natural-width measurement.
+fn end_caption(cx: &mut Cx<'_>, bar: &Node, el: NodeId, usage: Option<NodeId>) {
 	let caption_class = Atom::new("sf-caption");
 	let Some(caption) = cx
 		.ui
@@ -307,9 +368,6 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, bar: &Node, el: NodeId, usage: Opti
 	};
 	let end = match bound {
 		Some(bound) => {
-			if cx.ui.needs_flush() {
-				cx.ui.flush_layout();
-			}
 			let l = cx.ui.node(el).layout();
 			let end = l.width - l.border.right - cx.ui.node(bound).layout().x;
 			Some(cx.st.css(end.max(0.0)))
@@ -332,14 +390,14 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, bar: &Node, el: NodeId, usage: Opti
 /// The ordinary flex layout can hide overflow by shrinking the place or
 /// facts. Reuse it only if even their unclipped text fits and no fact was
 /// dropped; a bar's in-flow right edge alone cannot prove that.
-fn fits_whole<A: 'static>(ui: &Ui<A>, bar: NodeId) -> bool {
-	!ui.needs_flush() && overflow(ui, bar) <= SLACK && shows_whole(ui, bar, Atom::new("sf-drop"))
+fn fits_whole(ui: &UiDocument, bar: NodeId) -> bool {
+	overflow(ui, bar) <= SLACK && shows_whole(ui, bar, Atom::new("sf-drop"))
 }
 
 /// Looks through flex items whose own boxes can fit while their contents
 /// do not: a fact group aligned to the right can overflow to the left,
 /// and the text layout may already show only an ellipsis.
-fn shows_whole<A: 'static>(ui: &Ui<A>, el: NodeId, drop: Atom) -> bool {
+fn shows_whole(ui: &UiDocument, el: NodeId, drop: Atom) -> bool {
 	let l = ui.node(el).layout();
 	let left = l.border.left + l.padding.left;
 	let right = l.width - l.border.right - l.padding.right;
@@ -372,7 +430,7 @@ fn child<'d>(doc: &'d Document, bar: &'d Node, part: &str) -> Option<&'d Node> {
 
 /// How many px facts strip `extras` (drawn as `el`, measured whole) gives up
 /// by dropping its facts down to its narrowest one; 0 without a fact.
-fn give<A: HasUi>(cx: &Cx<'_, A>, extras: &Node, el: Option<NodeId>) -> f32 {
+fn give(cx: &Cx<'_>, extras: &Node, el: Option<NodeId>) -> f32 {
 	let Some(el) = el else { return 0.0 };
 	cx.doc()
 		.children(extras)
@@ -390,7 +448,7 @@ const SLACK: f32 = 0.5;
 /// How far bar `el`'s items in flow reach past its content box's right edge
 /// (px, 0 or less when they fit; exact while they overflow, as no free space
 /// is left to spread).
-fn overflow<A: 'static>(ui: &Ui<A>, el: NodeId) -> f32 {
+fn overflow(ui: &UiDocument, el: NodeId) -> f32 {
 	let l = ui.node(el).layout();
 	let right = l.width - l.border.right - l.padding.right;
 	ui.children(el)
@@ -406,7 +464,7 @@ fn overflow<A: 'static>(ui: &Ui<A>, el: NodeId) -> f32 {
 /// Leads model chip `model` with effort chip `effort`'s glyph at its level;
 /// false when `effort` draws none (an omp that draws the level as a meter:
 /// the chip just goes).
-fn merge<A: HasUi>(cx: &mut Cx<'_, A>, model: NodeId, effort: &Node) -> bool {
+fn merge(cx: &mut Cx<'_>, model: NodeId, effort: &Node) -> bool {
 	let doc = cx.doc();
 	let Some(level) = doc
 		.children(effort)
@@ -441,7 +499,7 @@ fn merge<A: HasUi>(cx: &mut Cx<'_, A>, model: NodeId, effort: &Node) -> bool {
 
 /// A new merged glyph, styled as omp's folded one; a click on it runs the
 /// effort chip's action ([`Merged::effort`]), not the model chip's.
-fn glyph<A: HasUi>(cx: &mut Cx<'_, A>) -> NodeId {
+fn glyph(cx: &mut Cx<'_>) -> NodeId {
 	let el = cx.ui.create(Tag::Span);
 	cx.ui.add_class(el, "sf-deco");
 	cx.ui.add_class(el, "sf-effort");
@@ -464,7 +522,7 @@ mod tests {
 
 	#[test]
 	fn a_bar_that_fits_its_boxes_may_still_hide_or_truncate_facts() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = UiDocument::new();
 		let css = ".bar{display:flex;width:300px}
 			.facts{flex:1 1 0;min-width:0;overflow:hidden}
 			.fact{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -482,20 +540,20 @@ mod tests {
 		let fact = append(facts, "fact");
 		append(bar, "usage");
 		ui.append_text(fact, "87% cached");
-		ui.flush();
+		ui.update(ui.now);
 		assert!(fits_whole(&ui, bar), "everything fits at its natural width");
 
 		ui.style(bar).set(Property::Width, 81.0);
-		ui.flush();
+		ui.update(ui.now);
 		assert!(overflow(&ui, bar) <= SLACK, "flex shrank the facts' box to fit");
 		assert!(!fits_whole(&ui, bar), "an ellipsized fact needs measurement");
 
 		ui.style(bar).set(Property::Width, 300.0);
 		ui.add_class(fact, "sf-drop");
-		ui.flush();
+		ui.update(ui.now);
 		assert!(!fits_whole(&ui, bar), "a hidden fact must be reconsidered");
 		ui.remove_class(fact, "sf-drop");
-		ui.flush();
+		ui.update(ui.now);
 		assert!(fits_whole(&ui, bar));
 	}
 }

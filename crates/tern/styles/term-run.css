@@ -4,7 +4,10 @@
    pane, the crashed pane's bar. Springs: smooth (.5s, 0); exits take half
    the entrance. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	/* ---------- the bars at a pane's foot (exited, crashed): glass in the
 	   thumb's reach, over the home indicator */
 	.ta-bar {
@@ -384,6 +387,7 @@ html.tn-phone {
 		.ta-q {
 			background-color: var(--l2);
 		}
+	}
 	}
 }
 

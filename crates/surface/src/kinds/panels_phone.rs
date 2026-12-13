@@ -41,8 +41,8 @@ use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, Modifiers, NodeId, PointerButton, ScrollBehavior,
-	ScrollBlock, Tag, Ui, css::Length, input::EditMenu,
+	Document as UiDoc, Event, EventKind, InlineStyle, Modifiers, NodeId, PointerButton,
+	ScrollBehavior, ScrollBlock, Tag, css::Length, input::EditMenu,
 };
 
 use crate::{
@@ -189,12 +189,7 @@ impl Kind4 {
 
 /// Draws the phone parts of overlay `node` (element `el`, card `card`,
 /// head `head`, body `body`) when it is one of the four panels.
-pub fn render<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	panel: &Panel,
-	[el, card, head, body]: [NodeId; 4],
-) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, panel: &Panel, [el, card, head, body]: [NodeId; 4]) {
 	let Some(kind) = Props(node.props()).str("role").and_then(Kind4::of) else {
 		return;
 	};
@@ -238,18 +233,14 @@ pub fn render<A: HasUi>(
 }
 
 /// Builds the parts into the card and hooks their controls.
-fn build<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	rc: &Rc<RefCell<Inner>>,
-	[el, card, head, body]: [NodeId; 4],
-) -> Parts {
+fn build(cx: &mut Cx<'_>, rc: &Rc<RefCell<Inner>>, [el, card, head, body]: [NodeId; 4]) -> Parts {
 	let ui = &mut *cx.ui;
-	let div = |ui: &mut Ui<A>, class: &str| {
+	let div = |ui: &mut UiDoc, class: &str| {
 		let d = ui.create(Tag::Div);
 		ui.add_class(d, class);
 		d
 	};
-	let button = |ui: &mut Ui<A>, class: &str| {
+	let button = |ui: &mut UiDoc, class: &str| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, class);
 		ui.add_class(b, "tp-press");
@@ -332,7 +323,7 @@ fn build<A: HasUi>(
 	};
 	let pick = |f: fn(&Inner) -> Option<Act>| {
 		let rc = Rc::clone(rc);
-		move |st: &mut State, ui: &mut Ui<A>, ev: &mut Event| {
+		move |st: &mut State, ui: &mut UiDoc, ev: &mut Event| {
 			ev.stop();
 			let act = f(&rc.borrow());
 			if let Some(act) = act {
@@ -399,8 +390,8 @@ fn build<A: HasUi>(
 /// `touch-action: pan-x`) and a press's moves come here: down they pull,
 /// up they scroll the body, which hands pans back to the engine once off
 /// the top ([`pull_top`]).
-fn pull_to_refresh<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn pull_to_refresh(
+	cx: &mut Cx<'_>,
 	rc: &Rc<RefCell<Inner>>,
 	card: NodeId,
 	body: NodeId,
@@ -408,7 +399,7 @@ fn pull_to_refresh<A: HasUi>(
 ) {
 	// Where a pull started (px), once it is one.
 	let from: Rc<Cell<Option<f32>>> = Rc::new(Cell::new(None));
-	let set = move |ui: &mut Ui<A>, dy: f32| {
+	let set = move |ui: &mut UiDoc, dy: f32| {
 		let shown = (dy * 0.5).clamp(0.0, PULL_SHOWN);
 		ui.style(card).var("--pp-pull", Length::Px(shown));
 		ui.toggle_class(card, "pp-pulling", dy > 0.0);
@@ -484,7 +475,7 @@ fn pull_to_refresh<A: HasUi>(
 
 /// Marks `body` `.pp-top` while it can pull (`refresh`) and rests at its
 /// top: a finger's vertical moves come to [`pull_to_refresh`] there.
-fn pull_top<A: 'static>(ui: &mut Ui<A>, body: NodeId, refresh: bool) {
+fn pull_top(ui: &mut UiDoc, body: NodeId, refresh: bool) {
 	let top = refresh && ui.node(body).scroll[1] <= 0.5;
 	if ui.has_class(body, "pp-top") != top {
 		ui.toggle_class(body, "pp-top", top);
@@ -492,12 +483,12 @@ fn pull_top<A: 'static>(ui: &mut Ui<A>, body: NodeId, refresh: bool) {
 }
 
 /// Shows or hides `el`.
-fn show<A: 'static>(ui: &mut Ui<A>, el: NodeId, on: bool) {
+fn show(ui: &mut UiDoc, el: NodeId, on: bool) {
 	ui.toggle_class(el, "sf-hidden", !on);
 }
 
 /// Sets the head's title and subtitle.
-fn heading<A: 'static>(ui: &mut Ui<A>, p: Parts, title: &str, sub: &str) {
+fn heading(ui: &mut UiDoc, p: Parts, title: &str, sub: &str) {
 	if ui.text_content(p.title) != title {
 		ui.set_text(p.title, title);
 	}
@@ -508,14 +499,14 @@ fn heading<A: 'static>(ui: &mut Ui<A>, p: Parts, title: &str, sub: &str) {
 }
 
 /// Sets a control's label when it changed.
-fn label<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str) {
+fn label(ui: &mut UiDoc, el: NodeId, text: &str) {
 	if ui.text_content(el) != text {
 		ui.set_text(el, text);
 	}
 }
 
 /// Runs `act`.
-fn run<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<Inner>>, p: Parts, act: &Act) {
+fn run(st: &mut State, ui: &mut UiDoc, rc: &Rc<RefCell<Inner>>, p: Parts, act: &Act) {
 	match act {
 		Act::Activate { list, item } => {
 			st.event(json!({ "ev": "activate", "id": list, "item": item }));
@@ -531,14 +522,13 @@ fn run<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<Inner>>, p: Par
 			// omp notes the section its Contents has selected on `a`.
 			st.event(json!({ "ev": "select", "id": toc, "item": item }));
 			let weak = rc.borrow().state.clone();
-			ui.after(NOTE_KEY_MS, move |app: &mut A| {
+			ui.after_for(p.el, NOTE_KEY_MS, move |ui| {
 				if let Some(rc) = weak.upgrade()
 					&& let Ok(mut st) = rc.try_borrow_mut()
 				{
 					st.out.push(Output::Typed("a".to_owned()));
 					st.dirty = true;
 				}
-				let ui = app.ui();
 				let now = ui.now;
 				ui.wake_at(now);
 			});
@@ -564,7 +554,7 @@ fn run<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<Inner>>, p: Par
 		},
 		Act::Paste { field } => {
 			let zoom = st.zoom.max(0.01);
-			let r = ui.rect_now(*field);
+			let r = ui.rect_now(*field).raw();
 			ui.show_edit_menu(EditMenu {
 				rect: stencil_ui::gfx::Rect::from_origin_size(r.origin() / zoom, r.size() / zoom),
 				paste: true,
@@ -574,15 +564,35 @@ fn run<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<Inner>>, p: Par
 	}
 }
 
+/// Replaces `parent`'s children cleanly using `reconcile_children`.
+fn replace_children(ui: &mut UiDoc, parent: NodeId, children: Vec<NodeId>) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct Slot(u64, usize);
+	struct Seq(u64);
+	let seq = if let Some(s) = ui.state_mut::<Seq>(parent) {
+		s.0 = s.0.wrapping_add(1);
+		s.0
+	} else {
+		ui.set_state(parent, Seq(1));
+		1
+	};
+	ui.reconcile_children(
+		parent,
+		children
+			.into_iter()
+			.enumerate()
+			.map(|(i, c)| (parent, Slot(seq, i), c)),
+		|doc, p, _, &c| {
+			doc.append(p, c);
+			c
+		},
+		|_, _, _, _| {},
+	);
+}
+
 /// Opens the menu with `rows`: over the footer, or `top` CSS px down the
 /// card (under a long press).
-fn open_menu<A: 'static>(
-	ui: &mut Ui<A>,
-	rc: &Rc<RefCell<Inner>>,
-	p: Parts,
-	rows: Vec<Row>,
-	top: Option<f32>,
-) {
+fn open_menu(ui: &mut UiDoc, rc: &Rc<RefCell<Inner>>, p: Parts, rows: Vec<Row>, top: Option<f32>) {
 	if rows.is_empty() {
 		return;
 	}
@@ -590,23 +600,24 @@ fn open_menu<A: 'static>(
 		let row = rows.get(i);
 		show(ui, el, row.is_some());
 		let Some(row) = row else { continue };
-		ui.clear_children(el);
+		let mut parts = Vec::with_capacity(3);
 		let label = ui.create(Tag::Span);
 		ui.add_class(label, "pp-row-l");
 		ui.set_text(label, &row.label);
-		ui.append(el, label);
+		parts.push(label);
 		if let Some(detail) = &row.detail {
 			let d = ui.create(Tag::Span);
 			ui.add_class(d, "pp-row-d");
 			ui.set_text(d, detail);
-			ui.append(el, d);
+			parts.push(d);
 		}
 		if let Some(icon) = row.icon {
 			let ic = ui.create(Tag::Span);
 			ui.add_class(ic, "pp-row-ic");
 			chips::set_icon(ui, ic, Some(icon));
-			ui.append(el, ic);
+			parts.push(ic);
 		}
+		replace_children(ui, el, parts);
 	}
 	let style = top.map_or_else(InlineStyle::new, |top| {
 		InlineStyle::new().with(stencil_ui::css::Property::Top, top.max(0.0))
@@ -619,7 +630,7 @@ fn open_menu<A: 'static>(
 }
 
 /// Closes the menu.
-fn close_menu<A: 'static>(ui: &mut Ui<A>, inner: &mut Inner, p: Parts) {
+fn close_menu(ui: &mut UiDoc, inner: &mut Inner, p: Parts) {
 	show(ui, p.menu, false);
 	show(ui, p.dim, false);
 	inner.menu.clear();
@@ -700,13 +711,7 @@ fn plan_sub(prompt: &str) -> String {
 }
 
 /// Plan review.
-fn plan<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	rc: &Rc<RefCell<Inner>>,
-	inner: &mut Inner,
-	p: Parts,
-) {
+fn plan(cx: &mut Cx<'_>, node: &Node, rc: &Rc<RefCell<Inner>>, inner: &mut Inner, p: Parts) {
 	let doc = cx.doc();
 	let prompt = find(doc, node, "omp.plan.prompt").map(|n| shown(doc, n));
 	heading(cx.ui, p, &tr!("panels_phone.plan"), &plan_sub(prompt.as_deref().unwrap_or_default()));
@@ -762,7 +767,6 @@ fn plan<A: HasUi>(
 		.collect();
 	let toc_id = toc.map(|t| t.id().to_owned());
 	if labels != inner.chips {
-		cx.ui.clear_children(p.chips);
 		let mut els = Vec::with_capacity(items.len());
 		for (_, l, n) in &items {
 			let chip = cx.ui.create(Tag::Button);
@@ -778,9 +782,9 @@ fn plan<A: HasUi>(
 				cx.ui.set_text(c, n);
 				cx.ui.append(chip, c);
 			}
-			cx.ui.append(p.chips, chip);
 			els.push(chip);
 		}
+		replace_children(cx.ui, p.chips, els.clone());
 		for (&chip, (item, ..)) in els.iter().zip(&items) {
 			let r = Rc::clone(rc);
 			let (toc, item) = (toc_id.clone(), item.clone());
@@ -873,7 +877,7 @@ fn plan<A: HasUi>(
 			ev.stop();
 			ev.prevent();
 			st.out.push(Output::Haptic(Haptic::Medium));
-			let top = (ev.y - ui.rect_now(p.card).y) / st.zoom.max(0.01);
+			let top = (ev.y - ui.rect_now(p.card).raw().y) / st.zoom.max(0.01);
 			open_menu(ui, &r, p, rows, Some(top));
 		});
 	}
@@ -895,27 +899,30 @@ fn plan<A: HasUi>(
 }
 
 /// The body's first child.
-fn ui_first<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<NodeId> {
+fn ui_first(ui: &UiDoc, el: NodeId) -> Option<NodeId> {
 	ui.children(el).first().copied()
 }
 
 /// Scrolls the reading column to section `el`.
-fn jump<A: 'static>(ui: &mut Ui<A>, zoom: f32, p: Parts, el: NodeId) {
-	ui.flush();
-	let top = ui.offset_in(el, p.body)[1] - 8.0 * zoom;
-	ui.scroll_to(p.body, 0.0, top.max(0.0), ScrollBehavior::Smooth);
+fn jump(ui: &mut UiDoc, zoom: f32, p: Parts, el: NodeId) {
+	// A section just drawn has no committed layout: take its place up once
+	// the frame lays out, then read the boxes the host published.
+	ui.after_layout(p.body, move |ui| {
+		let top = ui.offset_in(el, p.body)[1] - 8.0 * zoom;
+		ui.scroll_to(p.body, 0.0, top.max(0.0), ScrollBehavior::Smooth);
+	});
 }
 
 /// Tints the chip of the section being read: the last one whose top is
 /// above a third of the column.
-fn reading<A: 'static>(ui: &mut Ui<A>, inner: &Inner, p: Parts) {
-	let b = ui.rect_now(p.body);
+fn reading(ui: &mut UiDoc, inner: &Inner, p: Parts) {
+	let b = ui.rect_now(p.body).raw();
 	let line = b.y + b.h / 3.0;
 	let at = inner
 		.sections
 		.iter()
 		.filter(|s| s.chip.is_some())
-		.take_while(|s| ui.rect_now(s.el).y <= line)
+		.take_while(|s| ui.rect_now(s.el).raw().y <= line)
 		.last()
 		.or_else(|| inner.sections.iter().find(|s| s.chip.is_some()))
 		.and_then(|s| s.chip);
@@ -948,13 +955,7 @@ fn job_meta(title: &str, time: &str) -> String {
 }
 
 /// Background jobs.
-fn jobs<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	rc: &Rc<RefCell<Inner>>,
-	inner: &mut Inner,
-	p: Parts,
-) {
+fn jobs(cx: &mut Cx<'_>, node: &Node, rc: &Rc<RefCell<Inner>>, inner: &mut Inner, p: Parts) {
 	let doc = cx.doc();
 	let detail = find(doc, node, "omp.jobs.detail");
 	if detail.is_none() {
@@ -1043,13 +1044,7 @@ fn jobs<A: HasUi>(
 // ---------------------------------------------------------------- usage
 
 /// Usage and quotas.
-fn usage<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	rc: &Rc<RefCell<Inner>>,
-	inner: &mut Inner,
-	p: Parts,
-) {
+fn usage(cx: &mut Cx<'_>, node: &Node, rc: &Rc<RefCell<Inner>>, inner: &mut Inner, p: Parts) {
 	let doc = cx.doc();
 	// The subtitle holds omp's own freshness row (it ticks), not text.
 	label(cx.ui, p.title, &tr!("panels_phone.usage"));
@@ -1131,13 +1126,7 @@ fn provider(head: &str) -> &str {
 }
 
 /// Provider sign-in.
-fn login<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	node: &Node,
-	rc: &Rc<RefCell<Inner>>,
-	inner: &mut Inner,
-	p: Parts,
-) {
+fn login(cx: &mut Cx<'_>, node: &Node, rc: &Rc<RefCell<Inner>>, inner: &mut Inner, p: Parts) {
 	let doc = cx.doc();
 	let head = text::plain(&Props(node.props()).text("head"));
 	let who = provider(&head).to_owned();
@@ -1198,8 +1187,7 @@ fn login<A: HasUi>(
 			st.out.push(Output::Copy { text, node: None });
 			st.out.push(Output::Haptic(Haptic::Success));
 			ui.add_class(el, "pp-copied");
-			ui.after(COPIED_MS, move |app: &mut A| {
-				let ui = app.ui();
+			ui.after_for(el, COPIED_MS, move |ui| {
 				if ui.contains(el) {
 					ui.remove_class(el, "pp-copied");
 				}

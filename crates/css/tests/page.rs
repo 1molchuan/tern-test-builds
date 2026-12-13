@@ -378,12 +378,15 @@ fn structural_pseudo_classes_parse_with_specificity() {
 	assert_eq!(pseudo(":only-child"), PseudoClass::OnlyChild);
 	assert_eq!(pseudo(":nth-child(odd)"), PseudoClass::NthChild(Nth { a: 2, b: 1 }, None));
 	assert!(parse_selectors(":nth-child(2x)").is_err());
-	// An unsupported functional pseudo-class is named, not failed on its
-	// arguments.
-	for src in [".a:host(.b)", ".a:not(:host(> .b))"] {
-		let error = parse_selectors(src).expect_err(src);
-		assert!(error.message.contains("`:host()`"), "{src}: {}", error.message);
-	}
+	// `:host(.b)` is the host test plus its compound argument, counted as
+	// a pseudo-class plus that argument.
+	let host = first(".a:host(.b)");
+	let [(_, compound)] = host.parts.as_slice() else {
+		panic!("one compound")
+	};
+	assert_eq!(compound.pseudo[0], PseudoClass::Host);
+	assert!(matches!(&compound.pseudo[1], PseudoClass::Is(args) if args.len() == 1));
+	assert_eq!(host.specificity, pack_specificity((0, 3, 0)));
 
 	let even = Nth { a: 2, b: 0 };
 	assert!(even.matches(2) && even.matches(4) && !even.matches(1) && !even.matches(3));

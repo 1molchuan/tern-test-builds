@@ -354,6 +354,8 @@ mod power;
 pub mod secrets;
 #[cfg(feature = "share")]
 mod share;
+#[cfg(any(test, windows, target_os = "macos", target_os = "linux"))]
+mod window_commands;
 // The Linux host's CPU renderer setup; its discovery is tested everywhere.
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only its tests run off Linux"))]

@@ -22,9 +22,9 @@ use stencil_db::sqlite::{
 	schema::Schema,
 };
 use stencil_i18n::tr;
-use stencil_kit::{Completion as CompletionList, ListboxReveal, ListboxRow};
+use stencil_kit::{Completion as CompletionList, ListboxAction, ListboxReveal, ListboxRow};
 use stencil_tern_icons::Icon;
-use stencil_ui::Ui;
+use stencil_ui::Document;
 
 use crate::{settings::sqlite::KeywordCase, view::Tern};
 
@@ -402,18 +402,18 @@ pub struct Completion {
 	pub asked: bool,
 	/// The popover, its rows parallel to `hits` (`None` on the phone: the
 	/// hits show as chips over the SQL key row).
-	list:      Option<CompletionList<Tern>>,
+	list:      Option<CompletionList>,
 }
 
 impl Completion {
 	/// The candidate chosen now.
-	pub fn chosen(&self) -> Option<&Candidate> {
-		self.hits.get(self.sel())
+	pub fn chosen(&self, doc: &Document) -> Option<&Candidate> {
+		self.hits.get(self.sel(doc))
 	}
 
 	/// The chosen row (the best match without a popover).
-	fn sel(&self) -> usize {
-		self.list.as_ref().map_or(0, CompletionList::sel)
+	fn sel(&self, doc: &Document) -> usize {
+		self.list.map_or(0, |list| list.sel(doc))
 	}
 }
 
@@ -434,14 +434,19 @@ pub fn show(
 		return;
 	}
 	if crate::view::phone::on(app) {
-		if let Some(view) = app.stage.sqlite_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		{
 			view.execute.completion = Some(Completion { tab, word, hits, asked, list: None });
+			let eds = view.execute.eds;
+			app.ui.set_state(eds, super::CompletionOpen(true));
 		}
 		app.render();
 		return;
 	}
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let typed = word.prefix.chars().count();
@@ -455,18 +460,20 @@ pub fn show(
 			..Default::default()
 		})
 		.collect();
-	let list = CompletionList::mount(
-		ui,
-		"sq-cmp",
-		"SQL completions",
-		&rows,
-		caret,
-		move |app: &mut Tern, i| accept(app, id, Some(i)),
-		move |app: &mut Tern, i| select(app, id, i, false),
-	);
+	let list = CompletionList::mount(ui, "sq-cmp", "SQL completions", &rows, caret);
+	ui.on_action(list.root(), move |doc, action: &ListboxAction| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| match action {
+			ListboxAction::Select(_) => selected(app, id),
+			ListboxAction::Activate(i, _) => accept(app, id, Some(i)),
+		});
+		true
+	});
 	let completion = Completion { tab, word, hits, asked, list: Some(list) };
 	sync_doc(ui, &completion);
 	view.execute.completion = Some(completion);
+	let eds = view.execute.eds;
+	ui.set_state(eds, super::CompletionOpen(true));
 }
 
 /// The first line of a candidate's detail for its row.
@@ -477,16 +484,32 @@ fn short_detail(c: &Candidate) -> String {
 	}
 }
 
+/// The highlight of block `id`'s list moved (keys or the pointer): the
+/// documentation follows.
+fn selected(app: &mut Tern, id: u64) {
+	let Tern { ui, stage, .. } = app;
+	if let Some(c) = stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.execute.completion.as_ref())
+	{
+		sync_doc(ui, c);
+	}
+}
+
 /// Shows the selected function's documentation under the list.
-fn sync_doc(ui: &mut Ui<Tern>, c: &Completion) {
-	let doc = c.chosen().filter(|c| c.kind == Kind::Function);
+fn sync_doc(ui: &mut Document, c: &Completion) {
+	let doc = c.chosen(ui).filter(|c| c.kind == Kind::Function);
 	if let Some(list) = &c.list {
 		list.set_doc(ui, doc.map(|c| c.detail.as_str()));
 	}
 }
 
-/// Unmounts a completion list taken from its view.
-pub fn remove(ui: &mut Ui<Tern>, c: Completion) {
+/// Release the editor's keys together with the list, including on focus loss.
+pub(super) fn remove(ui: &mut Document, execute: &mut super::ExecuteView) {
+	let Some(c) = execute.completion.take() else {
+		return;
+	};
+	ui.set_state(execute.eds, super::CompletionOpen(false));
 	if let Some(list) = c.list {
 		list.remove(ui);
 	}
@@ -495,18 +518,15 @@ pub fn remove(ui: &mut Ui<Tern>, c: Completion) {
 /// Closes block `id`'s completion list.
 pub fn close(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(c) = stage
-		.sqlite_mut(id)
-		.and_then(|v| v.execute.completion.take())
-	{
-		remove(ui, c);
+	if let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) {
+		remove(ui, &mut view.execute);
 	}
 }
 
 /// Selects row `i` (`reveal`: scrolls it into view).
 pub fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(c) = view.execute.completion.as_mut() else {
@@ -517,7 +537,7 @@ pub fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 	} else {
 		ListboxReveal::None
 	};
-	if c.list.as_mut().is_some_and(|l| l.select(ui, i, reveal)) {
+	if c.list.is_some_and(|l| l.select(ui, i, reveal)) {
 		sync_doc(ui, c);
 	}
 }
@@ -526,10 +546,10 @@ pub fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 pub fn step(app: &mut Tern, id: u64, by: isize) {
 	let Some(to) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.execute.completion.as_ref())
-		.and_then(|c| c.list.as_ref())
-		.map(|l| l.step_to(by))
+		.and_then(|c| c.list)
+		.map(|l| l.step_to(&app.ui, by))
 	else {
 		return;
 	};
@@ -538,11 +558,15 @@ pub fn step(app: &mut Tern, id: u64, by: isize) {
 
 /// Inserts candidate `i` (`None`: the selected one) over the typed start.
 pub fn accept(app: &mut Tern, id: u64, i: Option<usize>) {
-	let Some((tab, start, insert)) = app.stage.sqlite(id).and_then(|v| {
-		let c = v.execute.completion.as_ref()?;
-		let hit = c.hits.get(i.unwrap_or_else(|| c.sel()))?;
-		Some((c.tab, c.word.start, hit.insert.clone()))
-	}) else {
+	let Some((tab, start, insert)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| {
+			let c = v.execute.completion.as_ref()?;
+			let hit = c.hits.get(i.unwrap_or_else(|| c.sel(&app.ui)))?;
+			Some((c.tab, c.word.start, hit.insert.clone()))
+		})
+	else {
 		close(app, id);
 		return;
 	};

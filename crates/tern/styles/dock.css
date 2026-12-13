@@ -32,6 +32,8 @@
 
 /* The panel and its neck keep their geometry across tool switches. Only
    the face belongs to the incoming tool; it resolves inside the moving box. */
+@layer defaults;
+
 @keyframes dockFace {
 	from {
 		opacity: 0;
@@ -41,7 +43,8 @@
 	}
 }
 
-html.lay-dock {
+@scope (html.lay-dock) {
+	:scope {
 	--tn-bar: max(28px, calc(28px * var(--tn-zoom, 1)));
 	&:not(.tn-widgets, .csd, .csd-tl, .tl-sys) {
 		--tn-bar: 0px;
@@ -651,5 +654,6 @@ html.lay-dock {
 	.tn-stage > .pf.sheet.wide > .pf-nav,
 	.tn-pane.foot .sf-prefs.sf-window > .pf > .pf-nav {
 		background: var(--dock-ink);
+	}
 	}
 }

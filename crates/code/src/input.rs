@@ -8,9 +8,9 @@
 //! (kit's rail: its marks go to a change or a match, its thumb drags).
 //! The key table is [`crate::keys`].
 //!
-//! Every handler re-borrows the view and its document through
-//! [`CodeHost::code`] and returns the borrow before calling back into the
-//! host (`edited`, `selection_changed`, `refused`, `open`, `menu`).
+//! Every handler borrows the view through [`host`] (`CodeNode`) and
+//! its document through [`crate::CodeData`], returning the borrow before
+//! emitting [`CodeAction`] or invoking [`crate::CodePolicy`] hooks.
 
 use smallvec::SmallVec;
 use stencil_kit::{
@@ -22,7 +22,7 @@ use stencil_math::{DVec2, Vec2};
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Keymap, Modifiers, NodeId,
-	PointerButton, ScrollPhase, Ui,
+	PointerButton, ScrollPhase,
 	css::{Property as P, TransformFn},
 	gfx,
 };
@@ -32,78 +32,79 @@ use super::{
 	edit::{self, Outcome, Reach},
 	select::{self, Motion, Unit},
 };
-use crate::{CodeHost, CodeHover, CodeMut, MenuContext, OpenTarget, cells, find, keys::Chord};
+use crate::{
+	CodeAction, CodeHover, CodePolicy, MenuContext, OpenTarget, cells, find, host, keys::Chord,
+};
 
 /// Attaches the view's handlers.
-pub fn wire<A: CodeHost>(
-	ui: &mut Ui<A>,
+pub fn wire(
+	doc: &mut stencil_ui::Document,
 	root: NodeId,
 	text: NodeId,
 	bar: NodeId,
 	minimap: NodeId,
-	id: u64,
-	slot: u32,
 ) {
-	ui.on(root, EventKind::BeforeInput, move |app: &mut A, ev| before_input(app, id, slot, ev));
-	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, slot, ev));
-	ui.on(root, EventKind::Blur, move |app: &mut A, _| {
+	doc.on_event(root, EventKind::BeforeInput, move |ui, ev| before_input(ui, root, ev));
+	doc.on_event(root, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
+	doc.on_event(root, EventKind::Blur, move |ui, _| {
 		// Focus notifications are queued. A palette command can already have
 		// returned focus to this editor and opened its completion list.
-		if app.code(id, slot).is_some_and(|cx| !cx.view.focused(cx.ui)) {
-			app.lsp_blur(id);
+		if ui
+			.state::<host::CodeNode>(root)
+			.is_some_and(|n| !n.view.focused(ui))
+		{
+			ui.emit(root, CodeAction::LspBlur);
 		}
 	});
-	ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| modifiers(app, id, slot, ev.mods));
-	ui.on(text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, slot, ev));
-	ui.on(text, EventKind::Click, move |app: &mut A, ev| tap(app, id, slot, ev));
-	ui.on(root, EventKind::PointerCancel, move |app: &mut A, _| {
-		if let Some(CodeMut { view, .. }) = app.code(id, slot) {
-			view.input.pan = None;
+	doc.on_event(root, EventKind::KeyUp, move |ui, ev| modifiers(ui, root, ev.mods));
+	doc.on_event(text, EventKind::PointerDown, move |ui, ev| pointerdown(ui, root, ev));
+	doc.on_event(text, EventKind::Click, move |ui, ev| tap(ui, root, ev));
+	doc.on_event(root, EventKind::PointerCancel, move |ui, _| {
+		if let Some(n) = ui.state_mut::<host::CodeNode>(root) {
+			n.view.input.pan = None;
 		}
 	});
-	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, slot, ev));
-	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _| {
-		let atom = {
-			let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-				return;
-			};
+	doc.on_event(root, EventKind::PointerMove, move |ui, ev| pointermove(ui, root, ev));
+	doc.on_event(root, EventKind::PointerLeave, move |ui, _| {
+		host::run(ui, root, |ui, view, doc, out| {
 			view.close_hover(ui);
-			view.hover_blame(ui, &doc, None);
-			view.hover_diagnostic(ui, &doc, None);
+			view.hover_blame(ui, doc, None);
+			view.hover_diagnostic(ui, doc, None);
 			view.input.pointer = None;
-			view.set_link(ui, &doc, None);
+			view.set_link(ui, doc, None);
 			ui.remove_class(view.nodes.text, "gutter");
 			view.hover_gutter(ui, false);
 			view.hover_sticky(ui, None);
 			view.hover_runnable(ui, None);
-			view.hover_atom(ui, &doc, None)
-		};
-		app.lsp_hover(id, None);
-		if let Some(atom::Hovered(hover)) = atom {
-			app.atom_hover(id, slot, hover);
+			let atom = view.hover_atom(ui, doc, None);
+			out.push(CodeAction::LspHover(None));
+			if let Some(atom::Hovered(hover)) = atom {
+				out.push(CodeAction::AtomHover(hover));
+			}
+		});
+	});
+	doc.on_event(root, EventKind::DragOver, move |ui, ev| drag_over(ui, root, ev));
+	doc.on_event(root, EventKind::Drop, move |ui, ev| dropped(ui, root, ev));
+	doc.on_event(root, EventKind::PointerUp, move |ui, ev| pointerup(ui, root, ev));
+	doc.on_event(root, EventKind::Wheel, move |ui, ev| wheel(ui, root, ev));
+	doc.on_event(root, EventKind::Magnify, move |ui, ev| magnify(ui, root, ev));
+	doc.on_event(text, EventKind::ForceClick, move |ui, ev| force_click(ui, root, ev));
+	doc.on_event(bar, EventKind::PointerDown, move |ui, ev| bar_down(ui, root, ev));
+	doc.on_event(bar, EventKind::PointerMove, move |ui, ev| bar_move(ui, root, ev));
+	doc.on_event(bar, EventKind::PointerUp, move |ui, ev| bar_up(ui, root, ev));
+	doc.on_event(bar, EventKind::PointerLeave, move |ui, _| {
+		if let Some(bar_node) = ui.state::<host::CodeNode>(root).map(|n| n.view.nodes.bar) {
+			rail::hover(ui, bar_node, None);
 		}
 	});
-	ui.on(root, EventKind::DragOver, move |app: &mut A, ev| drag_over(app, id, slot, ev));
-	ui.on(root, EventKind::Drop, move |app: &mut A, ev| dropped(app, id, slot, ev));
-	ui.on(root, EventKind::PointerUp, move |app: &mut A, ev| pointerup(app, id, slot, ev));
-	ui.on(root, EventKind::Wheel, move |app: &mut A, ev| wheel(app, id, slot, ev));
-	ui.on(root, EventKind::Magnify, move |app: &mut A, ev| magnify(app, id, slot, ev));
-	ui.on(text, EventKind::ForceClick, move |app: &mut A, ev| force_click(app, id, slot, ev));
-	ui.on(bar, EventKind::PointerDown, move |app: &mut A, ev| bar_down(app, id, slot, ev));
-	ui.on(bar, EventKind::PointerMove, move |app: &mut A, ev| bar_move(app, id, slot, ev));
-	ui.on(bar, EventKind::PointerUp, move |app: &mut A, ev| bar_up(app, id, slot, ev));
-	ui.on(bar, EventKind::PointerLeave, move |app: &mut A, _| {
-		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
-			rail::hover(ui, view.nodes.bar, None);
-		}
-	});
-	ui.on(minimap, EventKind::PointerDown, move |app: &mut A, ev| minimap_down(app, id, slot, ev));
-	ui.on(minimap, EventKind::PointerMove, move |app: &mut A, ev| minimap_move(app, id, slot, ev));
-	ui.on(minimap, EventKind::PointerUp, move |app: &mut A, ev| minimap_up(app, id, slot, ev));
-	ui.on(minimap, EventKind::PointerLeave, move |app: &mut A, _| {
-		if let Some(CodeMut { ui, view, .. }) = app.code(id, slot) {
-			view.minimap.borrow_mut().hovered = false;
-			ui.mark_paint(view.nodes.minimap);
+	doc.on_event(minimap, EventKind::PointerDown, move |ui, ev| minimap_down(ui, root, ev));
+	doc.on_event(minimap, EventKind::PointerMove, move |ui, ev| minimap_move(ui, root, ev));
+	doc.on_event(minimap, EventKind::PointerUp, move |ui, ev| minimap_up(ui, root, ev));
+	doc.on_event(minimap, EventKind::PointerLeave, move |ui, _| {
+		if let Some(n) = ui.state_mut::<host::CodeNode>(root) {
+			n.view.minimap.borrow_mut().hovered = false;
+			let node = n.view.nodes.minimap;
+			ui.mark_paint(node);
 		}
 	});
 }
@@ -111,23 +112,25 @@ pub fn wire<A: CodeHost>(
 /// A drag over the view: dragged text (a name from a schema tree, a
 /// snippet) is accepted as a copy into an editable document; files and
 /// other data go on to the host.
-fn drag_over<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	let Some(CodeMut { doc, .. }) = app.code(id, slot) else {
-		return;
-	};
+fn drag_over(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	let text = ev
 		.data
 		.as_ref()
 		.is_some_and(|d| d.text.is_some() && d.files.is_empty());
-	if text && !doc.read_only() {
-		ev.set_drop_operation(Some(stencil_ui::DropOp::Copy));
-		ev.prevent();
+	if !text {
+		return;
 	}
+	host::lend(ui, root, |_, _, doc| {
+		if !doc.read_only() {
+			ev.set_drop_operation(Some(stencil_ui::DropOp::Copy));
+			ev.prevent();
+		}
+	});
 }
 
 /// Dropped text goes in at the point it was dropped on, selected, as one
 /// undo step.
-fn dropped<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn dropped(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	let Some(text) = ev
 		.data
 		.as_ref()
@@ -138,28 +141,25 @@ fn dropped<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	};
 	ev.prevent();
 	ev.stop();
-	let did = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
-		if doc.read_only() {
+	host::run(ui, root, |ui, view, doc, out| {
+		let did = if doc.read_only() {
 			Did::Refused
 		} else {
 			let at = view
-				.hit_at(ui, &doc, ev.x, ev.y)
+				.hit_at(ui, doc, ev.x, ev.y)
 				.map_or_else(|| view.sels.primary().head, |(at, ..)| at);
-			view.set_selections(ui, &doc, Selections::caret(at));
+			view.set_selections(ui, doc, Selections::caret(at));
 			view.focus(ui);
-			match view.insert_text(ui, &mut doc, &text) {
+			match view.insert_text(ui, doc, &text) {
 				Some(tx) => Did::Edited(tx),
 				None => Did::Nothing,
 			}
-		}
-	};
-	report(app, id, did);
+		};
+		report_into(out, did);
+	});
 }
 
-/// What an editing handler did, reported to the host after the borrow.
+/// What an editing handler did, queued into actions after the borrow.
 enum Did {
 	/// Nothing.
 	Nothing,
@@ -171,47 +171,44 @@ enum Did {
 	Refused,
 }
 
-/// Reports `did` to the host.
-fn report<A: CodeHost>(app: &mut A, id: u64, did: Did) {
+/// Queues actions for `did`.
+fn report_into(out: &mut Vec<CodeAction>, did: Did) {
 	match did {
 		Did::Nothing => {},
-		Did::Moved => app.selection_changed(id),
+		Did::Moved => out.push(CodeAction::SelectionChanged),
 		Did::Edited(tx) => {
-			app.edited(id, &tx);
-			app.selection_changed(id);
+			out.push(CodeAction::Edited(tx));
+			out.push(CodeAction::SelectionChanged);
 		},
-		Did::Refused => app.refused(id),
+		Did::Refused => out.push(CodeAction::Refused),
 	}
 }
 
 /// Runs editing operation `op` on the view's selections and applies what it
 /// produced.
-fn run<A: CodeHost>(app: &mut A, id: u64, slot: u32, op: impl FnOnce(&edit::Ctx<'_>) -> Outcome) {
-	run_edit(app, id, slot, op);
+fn run(ui: &mut stencil_ui::Document, root: NodeId, op: impl FnOnce(&edit::Ctx<'_>) -> Outcome) {
+	run_edit(ui, root, op);
 }
 
-fn run_edit<A: CodeHost>(
-	app: &mut A,
-	id: u64,
-	slot: u32,
+fn run_edit(
+	ui: &mut stencil_ui::Document,
+	root: NodeId,
 	op: impl FnOnce(&edit::Ctx<'_>) -> Outcome,
 ) -> bool {
-	let did = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return false;
-		};
-		view.edit(ui, &mut doc, op)
-	};
-	let edited = matches!(did, Did::Edited(_));
-	report(app, id, did);
+	let mut edited = false;
+	host::run(ui, root, |ui, view, doc, out| {
+		let did = view.edit(ui, doc, op);
+		edited = matches!(did, Did::Edited(_));
+		report_into(out, did);
+	});
 	edited
 }
 
 impl CodeView {
 	/// Runs `op` and applies its outcome (see [`run`]).
-	fn edit<A: 'static>(
+	fn edit(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &mut crate::Document,
 		op: impl FnOnce(&edit::Ctx<'_>) -> Outcome,
 	) -> Did {
@@ -237,9 +234,9 @@ impl CodeView {
 	}
 
 	/// Moves the carets by `motion` (⇧: `extend`).
-	fn motion<A: 'static>(
+	fn motion(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		motion: Motion,
 		extend: bool,
@@ -251,7 +248,13 @@ impl CodeView {
 	/// ⇞/⇟ (`down`): moves the carets a viewport of rows less one of overlap
 	/// and scrolls a block view by the rows the primary caret moved, so it
 	/// keeps its screen row.
-	fn page<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, down: bool, extend: bool) {
+	fn page(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &crate::Document,
+		down: bool,
+		extend: bool,
+	) {
 		let h = self.row_h();
 		let rows = ((f64::from(self.text.size[1]) / h).floor() as i64 - 1).max(1);
 		let motion = Motion::Page(if down { rows } else { -rows });
@@ -268,9 +271,9 @@ impl CodeView {
 	/// The link or path at byte `at` ([`link_at`]) with the viewport box of
 	/// its text on the row where it starts (to anchor a peek); `None` when
 	/// there is none or the cell is not measured yet.
-	pub fn link_box<A: 'static>(
+	pub fn link_box(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		at: usize,
 	) -> Option<(OpenTarget, stencil_ui::gfx::Rect)> {
@@ -281,9 +284,9 @@ impl CodeView {
 	/// The viewport box of document bytes `range` on the row where it
 	/// starts (to the row's end when it wraps); `None` before the cell is
 	/// measured.
-	pub(crate) fn range_box<A: 'static>(
+	pub(crate) fn range_box(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		range: std::ops::Range<usize>,
 	) -> Option<stencil_ui::gfx::Rect> {
@@ -307,9 +310,9 @@ impl CodeView {
 
 	/// The viewport box of the primary caret (a popover anchored to it: a
 	/// completion list); `None` before the cell is measured.
-	pub fn caret_box<A: 'static>(
+	pub fn caret_box(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 	) -> Option<stencil_ui::gfx::Rect> {
 		let mut rect = self.caret_rect(ui, doc)?;
@@ -319,9 +322,9 @@ impl CodeView {
 
 	/// The document byte under viewport point (`x`, `y`) (a drop's
 	/// target); `None` before the cell is measured.
-	pub fn offset_at<A: 'static>(
+	pub fn offset_at(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		x: f32,
 		y: f32,
@@ -332,9 +335,9 @@ impl CodeView {
 	/// The document byte under viewport point (`x`, `y`) and its visual
 	/// row and display column (fractional, mapped back to logical column when
 	/// inline inlay hints are present); `None` before the cell is measured.
-	pub(crate) fn hit_at<A: 'static>(
+	pub(crate) fn hit_at(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		x: f32,
 		y: f32,
@@ -354,9 +357,9 @@ impl CodeView {
 		Some((self.text.map.hit(&doc.text, row, col), row, col))
 	}
 
-	fn visual_column<A: 'static>(
+	fn visual_column(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		x: f32,
 	) -> Option<f64> {
@@ -366,9 +369,9 @@ impl CodeView {
 
 	/// The inlay part or identifier actually painted under `point`. Unlike a
 	/// caret hit, the right half of a glyph still belongs to that glyph.
-	pub fn hover_target<A: 'static>(
+	pub fn hover_target(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		point: Vec2,
 	) -> Option<CodeHover<'_>> {
@@ -426,9 +429,9 @@ impl CodeView {
 	/// Viewport rectangle of document byte `byte` (one cell wide, one row tall),
 	/// accounting for inline inlay hints, for anchoring popups (autocomplete,
 	/// hover, signature help, inline rename).
-	pub fn byte_rect<A: 'static>(
+	pub fn byte_rect(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		byte: usize,
 	) -> Option<stencil_ui::gfx::Rect> {
@@ -447,9 +450,9 @@ impl CodeView {
 		self.cell_rect(ui, doc, vis_row, col, 1)
 	}
 
-	fn cell_rect<A: 'static>(
+	fn cell_rect(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		row: u64,
 		col: u32,
@@ -457,16 +460,16 @@ impl CodeView {
 	) -> Option<gfx::Rect> {
 		let m = self.font.metrics?;
 		let x = f64::from(self.text_left(ui, doc)) + f64::from(col) * f64::from(m.w) - self.scroll.x;
-		let y = f64::from(ui.rect(self.nodes.text).y)
+		let y = f64::from(ui.rect(self.nodes.text).raw().y)
 			+ (row as f64).mul_add(f64::from(m.h), -self.offset())
 			+ f64::from(self.scroll.band.over);
 		Some(gfx::Rect::new(x as f32, y as f32, cells as f32 * m.w, m.h))
 	}
 
 	/// Viewport rectangle of the primary caret.
-	pub fn caret_rect<A: 'static>(
+	pub fn caret_rect(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 	) -> Option<stencil_ui::gfx::Rect> {
 		let head = self.sels.primary().head;
@@ -508,9 +511,9 @@ impl CodeView {
 
 	/// The visual row under viewport y `y` (clamped to the rows); `None`
 	/// before the cell is measured.
-	fn row_at<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> Option<u64> {
+	fn row_at(&self, ui: &mut stencil_ui::Document, y: f32) -> Option<u64> {
 		let m = self.font.metrics?;
-		let dy = f64::from(y - ui.rect(self.nodes.text).y) + self.offset()
+		let dy = f64::from(y - ui.rect(self.nodes.text).raw().y) + self.offset()
 			- f64::from(self.scroll.band.over);
 		Some(
 			(dy / f64::from(m.h))
@@ -521,9 +524,9 @@ impl CodeView {
 
 	/// Scrolls by `dx`/`dy` px (a host's scroll request); the scrollbar
 	/// shows.
-	pub fn scroll_by<A: 'static>(
+	pub fn scroll_by(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		dx: f64,
 		dy: f64,
@@ -533,7 +536,12 @@ impl CodeView {
 	}
 
 	/// Scrolls to the document's start or `end`.
-	pub fn scroll_to_edge<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, end: bool) {
+	pub fn scroll_to_edge(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &crate::Document,
+		end: bool,
+	) {
 		self.clear_wheel();
 		let to = if end { self.max_offset() } else { 0.0 };
 		let dy = to - self.offset();
@@ -561,9 +569,9 @@ impl CodeView {
 
 	/// One frame of a jump's glide ([`CodeView::glide_from`]), toward its
 	/// byte's centered place as the rows stand now.
-	pub(super) fn step_glide<A: 'static>(
+	pub(super) fn step_glide(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		now: f64,
 	) {
@@ -585,9 +593,9 @@ impl CodeView {
 
 	/// One frame of a finger's flick: it scrolls on as the finger did until
 	/// it stops or meets an end, where the band takes the rest.
-	pub(super) fn step_flick<A: CodeHost>(
+	pub(super) fn step_flick(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		now: f64,
 	) {
@@ -595,7 +603,7 @@ impl CodeView {
 			return;
 		};
 		let (travel, on) = flick.step(now);
-		let moved = pan(ui, self, doc, travel, ScrollPhase::Changed);
+		let moved = pan(ui, self, doc, self.nodes.root, travel, ScrollPhase::Changed);
 		if moved && on && self.scroll.band.over == 0.0 {
 			self.input.flick = Some(flick);
 			ui.wake_at(now);
@@ -603,9 +611,9 @@ impl CodeView {
 	}
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
-	pub(super) fn step_wheel<A: 'static>(
+	pub(super) fn step_wheel(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		now: f64,
 	) {
@@ -627,9 +635,9 @@ impl CodeView {
 
 	/// Scrolls by `dy`/`dx` px; returns whether the vertical travel hit an
 	/// end (for the rubber band).
-	fn scroll_px<A: 'static>(
+	fn scroll_px(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		dx: f64,
 		dy: f64,
@@ -654,9 +662,9 @@ impl CodeView {
 
 	/// Selects from the drag's origin to `at` (visual `row`, display column
 	/// `col`) by the drag's mode.
-	fn drag_to<A: 'static>(
+	fn drag_to(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		at: usize,
 		row: u64,
@@ -691,7 +699,7 @@ impl CodeView {
 	/// pick's, else the click's unit (one to four clicks: caret, word, line,
 	/// everything; the gutter picks lines) is picked. The drag that follows
 	/// extends it.
-	fn press<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, p: Press) {
+	fn press(&mut self, ui: &mut stencil_ui::Document, doc: &crate::Document, p: Press) {
 		let text = &doc.text;
 		let clicks = if p.gutter { 3 } else { p.clicks.max(1) };
 		let (shift, alt) = (p.mods.shift, p.mods.alt && !p.gutter);
@@ -731,7 +739,7 @@ impl CodeView {
 
 	/// Follows the dragging pointer at viewport (`x`, `y`): extends the
 	/// selection, or moves the drop caret of dragged text.
-	fn drag_over<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document, x: f32, y: f32) {
+	fn drag_over(&mut self, ui: &mut stencil_ui::Document, doc: &crate::Document, x: f32, y: f32) {
 		let Some(mode) = self.input.drag.as_ref().map(|d| d.mode) else {
 			return;
 		};
@@ -765,10 +773,10 @@ impl CodeView {
 
 	/// Ends the drag in progress (released, or Esc): its timer stops, the
 	/// drop caret and the drag cursor go. Returns it.
-	fn end_drag<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) -> Option<Drag> {
+	fn end_drag(&mut self, ui: &mut stencil_ui::Document, doc: &crate::Document) -> Option<Drag> {
 		let drag = self.input.drag.take()?;
 		if let Some(t) = drag.timer {
-			ui.cancel_timer(t);
+			ui.cancel_timer_for(self.nodes.root, t);
 		}
 		if matches!(drag.mode, DragMode::Move(_)) {
 			ui.remove_class(self.nodes.text, "moving");
@@ -781,14 +789,14 @@ impl CodeView {
 
 	/// Where dragged text would drop under viewport (`x`, `y`): `None` off
 	/// the text or on the dragged selection, where a release does nothing.
-	fn drop_at<A: 'static>(
+	fn drop_at(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		x: f32,
 		y: f32,
 	) -> Option<usize> {
-		let r = ui.rect(self.nodes.text);
+		let r = ui.rect(self.nodes.text).raw();
 		let inside = x >= self.text_left(ui, doc) && x <= r.x + r.w && (r.y..=r.y + r.h).contains(&y);
 		let (at, ..) = self.hit_at(ui, doc, x, y).filter(|_| inside)?;
 		let sel = self.sels.primary().range();
@@ -796,19 +804,19 @@ impl CodeView {
 	}
 
 	/// The viewport x where the text starts (the gutter's right edge).
-	fn text_left<A: 'static>(&self, ui: &mut Ui<A>, doc: &crate::Document) -> f32 {
+	fn text_left(&self, ui: &mut stencil_ui::Document, doc: &crate::Document) -> f32 {
 		let gutter = self
 			.font
 			.metrics
 			.map_or_default(|m| self.gutter_cols(doc) as f32 * m.w);
-		ui.rect(self.nodes.text).x + gutter
+		ui.rect(self.nodes.text).raw().x + gutter
 	}
 
 	/// The link or path under viewport (`x`, `y`): its text and target; none
 	/// past the line's end.
-	fn link_under<A: 'static>(
+	fn link_under(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		x: f32,
 		y: f32,
@@ -831,9 +839,9 @@ impl CodeView {
 	/// the arrow over the gutter, and with ⌘ (PC: Ctrl) the link under the
 	/// pointer underlined with the pointing hand.
 	/// Returns whether the pointer is over the gutter.
-	fn point_at<A: 'static>(
+	fn point_at(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		x: f32,
 		y: f32,
@@ -849,7 +857,7 @@ impl CodeView {
 		}
 		self.hover_sticky(ui, None);
 		let gutter = x < self.text_left(ui, doc);
-		let origin_x = ui.rect(self.nodes.text).x;
+		let origin_x = ui.rect(self.nodes.text).raw().x;
 		let runnable_line = if gutter {
 			self
 				.row_at(ui, y)
@@ -891,9 +899,9 @@ impl CodeView {
 	}
 
 	/// Shows `link` as the ⌘-hovered link (`None`: none).
-	fn set_link<A: 'static>(
+	fn set_link(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &crate::Document,
 		link: Option<std::ops::Range<usize>>,
 	) {
@@ -922,8 +930,8 @@ impl CodeView {
 	/// auto-scroll's direction and speed. Sideways it counts from the
 	/// gutter's edge, and only while the text scrolls that way (never with
 	/// soft wrap).
-	fn beyond<A: 'static>(&self, ui: &mut Ui<A>, doc: &crate::Document, x: f32, y: f32) -> Vec2 {
-		let r = ui.rect(self.nodes.text);
+	fn beyond(&self, ui: &mut stencil_ui::Document, doc: &crate::Document, x: f32, y: f32) -> Vec2 {
+		let r = ui.rect(self.nodes.text).raw();
 		let dy = if y < r.y {
 			y - r.y
 		} else if y > r.y + r.h {
@@ -991,7 +999,7 @@ const fn copies(mods: Modifiers) -> bool {
 
 /// `BeforeInput`: typing, composition, the text system's commands, pastes,
 /// assistive-technology selections.
-fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn before_input(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	let Some(input) = ev.before_input.clone() else {
 		return;
 	};
@@ -1012,79 +1020,77 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		BeforeInput::Paste(_) | BeforeInput::Select { .. } => false,
 	};
 	if typing {
-		hide_pointer(app, id, slot);
+		ui.hide_pointer();
 	}
 	match input {
 		BeforeInput::Insert(s) => {
-			let (allow, vim_on, overwrite) = match app.code(id, slot) {
-				Some(CodeMut { view, .. }) => {
-					(view.vim_allows_text_input(), view.vim_mode(), view.carets.overwrite)
-				},
+			let (allow, vim_on, overwrite) = match ui.state::<host::CodeNode>(root) {
+				Some(n) => (n.view.vim_allows_text_input(), n.view.vim_mode(), n.view.carets.overwrite),
 				None => return,
 			};
 			if !allow {
 				return;
 			}
-			clear_preedit(app, id, slot);
+			clear_preedit(ui, root);
 			// Preserve active ghost text across prefix-matching typing so it
 			// shrinks smoothly without flickering.
-			let saved_ghost =
-				match app.code(id, slot) {
-					Some(CodeMut { view, .. }) => {
-						if !overwrite
-							&& view.sels.len() == 1
-							&& view.sels.primary().is_empty()
-							&& view.ghost.active.as_ref().is_some_and(|g| {
-								g.anchor == view.sels.primary().head && g.matches_prefix(&s)
-							}) {
-							view.ghost.active.take()
-						} else {
-							None
-						}
-					},
-					None => None,
-				};
-			if vim_on && let Some(CodeMut { view, .. }) = app.code(id, slot) {
+			let saved_ghost = ui.state_mut::<host::CodeNode>(root).and_then(|n| {
+				let view = &mut n.view;
+				if !overwrite
+					&& view.sels.len() == 1
+					&& view.sels.primary().is_empty()
+					&& view
+						.ghost
+						.active
+						.as_ref()
+						.is_some_and(|g| g.anchor == view.sels.primary().head && g.matches_prefix(&s))
+				{
+					view.ghost.active.take()
+				} else {
+					None
+				}
+			});
+			if vim_on && let Some(n) = ui.state_mut::<host::CodeNode>(root) {
 				if s == "\n" || s == "\r" {
-					view
+					n.view
 						.vim
 						.state
 						.record_insert_special(stencil_vim::VimKey::Enter);
 				} else {
-					view.vim.state.record_insert_text(&s);
+					n.view.vim.state.record_insert_text(&s);
 				}
 			}
 			let edited = if s == "\n" || s == "\r" {
-				run_edit(app, id, slot, edit::newline)
+				run_edit(ui, root, edit::newline)
 			} else if overwrite {
-				run_edit(app, id, slot, |cx| edit::overwrite(cx, &s))
+				run_edit(ui, root, |cx| edit::overwrite(cx, &s))
 			} else {
-				run_edit(app, id, slot, |cx| edit::insert(cx, &s))
+				run_edit(ui, root, |cx| edit::insert(cx, &s))
 			};
 			if edited {
-				app.lsp_typed(id, &s);
+				ui.emit(root, CodeAction::LspTyped(s));
 			}
-			if let Some(mut ghost) = saved_ghost
-				&& let Some(CodeMut { ui, view, doc }) = app.code(id, slot)
-				&& view.sels.len() == 1
-				&& view.sels.primary().is_empty()
-			{
-				let head = view.sels.primary().head;
-				if head >= ghost.anchor && head <= doc.text.len() {
-					let inserted = doc.text.text(ghost.anchor..head);
-					let new_line = doc.text.byte_to_line(head);
-					match ghost.advance_prefix(&inserted, head, new_line, doc.version) {
-						crate::GhostAdvance::Shrank => {
-							view.ghost.active = Some(ghost);
-							view.refresh_ghost(ui, &doc, Some(head));
-						},
-						crate::GhostAdvance::Consumed | crate::GhostAdvance::Mismatch => {},
+			if let Some(mut ghost) = saved_ghost {
+				host::lend(ui, root, |ui, view, doc| {
+					if view.sels.len() == 1 && view.sels.primary().is_empty() {
+						let head = view.sels.primary().head;
+						if head >= ghost.anchor && head <= doc.text.len() {
+							let inserted = doc.text.text(ghost.anchor..head);
+							let new_line = doc.text.byte_to_line(head);
+							match ghost.advance_prefix(&inserted, head, new_line, doc.version) {
+								crate::GhostAdvance::Shrank => {
+									view.ghost.active = Some(ghost);
+									view.refresh_ghost(ui, doc, Some(head));
+								},
+								crate::GhostAdvance::Consumed | crate::GhostAdvance::Mismatch => {},
+							}
+						}
 					}
-				}
+				});
 			}
 		},
 		BeforeInput::Preedit { text, cursor } => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+			host::lend(ui, root, |ui, view, doc| {
 				if doc.read_only() || !view.vim_allows_text_input() {
 					return;
 				}
@@ -1098,16 +1104,13 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				}
 				view.carets.epoch = ui.now;
 				// Composing brings the caret into view, as typing does.
-				view.reveal(ui, &doc, head, false);
-			}
+				view.reveal(ui, doc, head, false);
+			});
 		},
-		BeforeInput::Command(cmd) => command(app, id, slot, cmd),
-		BeforeInput::Paste(s) => run(app, id, slot, |cx| edit::paste(cx, &s)),
+		BeforeInput::Command(cmd) => command(ui, root, cmd),
+		BeforeInput::Paste(s) => run(ui, root, |cx| edit::paste(cx, &s)),
 		BeforeInput::Select { anchor, focus } => {
-			let did = {
-				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-					return;
-				};
+			host::run(ui, root, |ui, view, doc, out| {
 				let first = {
 					let frame = view.rows.frame.borrow();
 					frame
@@ -1120,32 +1123,24 @@ fn before_input<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				let len = doc.text.len();
 				view.set_selections(
 					ui,
-					&doc,
+					doc,
 					Selections::single(Selection::new(
 						(base + anchor).min(len),
 						(base + focus).min(len),
 					)),
 				);
-				Did::Moved
-			};
-			report(app, id, did);
+				report_into(out, Did::Moved);
+			});
 		},
 	}
 }
 
-/// Typing: the host hides the pointer until the mouse moves.
-fn hide_pointer<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	if let Some(CodeMut { ui, .. }) = app.code(id, slot) {
-		ui.hide_pointer();
-	}
-}
-
 /// Drops a composition in progress (a commit replaces it).
-fn clear_preedit<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	if let Some(CodeMut { view, .. }) = app.code(id, slot)
-		&& view.input.preedit.take().is_some()
+fn clear_preedit(ui: &mut stencil_ui::Document, root: NodeId) {
+	if let Some(n) = ui.state_mut::<host::CodeNode>(root)
+		&& n.view.input.preedit.take().is_some()
 	{
-		for row in &mut view.rows.frame.borrow_mut().rows {
+		for row in &mut n.view.rows.frame.borrow_mut().rows {
 			if row.preedit.is_some() {
 				row.line = usize::MAX;
 			}
@@ -1155,89 +1150,85 @@ fn clear_preedit<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 
 /// The text system's editing commands (also the context menu's Cut, Copy
 /// and Select all).
-pub fn command<A: CodeHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
+pub(crate) fn command(ui: &mut stencil_ui::Document, root: NodeId, cmd: EditCommand) {
 	match cmd {
-		EditCommand::MoveLeft { extend } => motion(app, id, slot, Motion::Left, extend),
-		EditCommand::MoveRight { extend } => motion(app, id, slot, Motion::Right, extend),
-		EditCommand::MoveWordLeft { extend } => motion(app, id, slot, Motion::WordLeft, extend),
+		EditCommand::MoveLeft { extend } => motion(ui, root, Motion::Left, extend),
+		EditCommand::MoveRight { extend } => motion(ui, root, Motion::Right, extend),
+		EditCommand::MoveWordLeft { extend } => motion(ui, root, Motion::WordLeft, extend),
 		EditCommand::MoveWordRight { extend } => {
-			if !extend && accept_ghost(app, id, slot, true) {
+			if !extend && accept_ghost(ui, root, true) {
 				return;
 			}
-			motion(app, id, slot, Motion::WordRight, extend);
+			motion(ui, root, Motion::WordRight, extend);
 		},
 		EditCommand::MoveLineStart { extend } | EditCommand::MoveParagraphBackward { extend } => {
-			motion(app, id, slot, Motion::RowStart, extend);
+			motion(ui, root, Motion::RowStart, extend);
 		},
 		EditCommand::MoveLineEnd { extend } | EditCommand::MoveParagraphForward { extend } => {
-			if !extend && accept_ghost(app, id, slot, true) {
+			if !extend && accept_ghost(ui, root, true) {
 				return;
 			}
-			motion(app, id, slot, Motion::RowEnd, extend);
+			motion(ui, root, Motion::RowEnd, extend);
 		},
-		EditCommand::MoveUp { extend } => vertical_or_exit(app, id, slot, false, extend),
-		EditCommand::MoveDown { extend } => vertical_or_exit(app, id, slot, true, extend),
-		EditCommand::MoveDocStart { extend } => motion(app, id, slot, Motion::DocStart, extend),
-		EditCommand::MoveDocEnd { extend } => motion(app, id, slot, Motion::DocEnd, extend),
-		EditCommand::PageUp { extend } => page(app, id, slot, false, extend),
-		EditCommand::PageDown { extend } => page(app, id, slot, true, extend),
+		EditCommand::MoveUp { extend } => vertical_or_exit(ui, root, false, extend),
+		EditCommand::MoveDown { extend } => vertical_or_exit(ui, root, true, extend),
+		EditCommand::MoveDocStart { extend } => motion(ui, root, Motion::DocStart, extend),
+		EditCommand::MoveDocEnd { extend } => motion(ui, root, Motion::DocEnd, extend),
+		EditCommand::PageUp { extend } => page(ui, root, false, extend),
+		EditCommand::PageDown { extend } => page(ui, root, true, extend),
 		// Home / End: the code-editor convention (smart line start, line end)
 		// over AppKit's scroll to the document's ends.
-		EditCommand::ScrollToStart => motion(app, id, slot, Motion::RowStart, false),
-		EditCommand::ScrollToEnd => motion(app, id, slot, Motion::RowEnd, false),
-		EditCommand::DeleteBackward => delete(app, id, slot, false, Reach::Grapheme),
-		EditCommand::DeleteForward => delete(app, id, slot, true, Reach::Grapheme),
-		EditCommand::DeleteWordBackward => delete(app, id, slot, false, Reach::Word),
-		EditCommand::DeleteWordForward => delete(app, id, slot, true, Reach::Word),
-		EditCommand::DeleteToLineStart => delete(app, id, slot, false, Reach::LineStart),
-		EditCommand::DeleteToLineEnd => delete_to_row_end(app, id, slot),
-		EditCommand::InsertNewline => run(app, id, slot, edit::newline),
+		EditCommand::ScrollToStart => motion(ui, root, Motion::RowStart, false),
+		EditCommand::ScrollToEnd => motion(ui, root, Motion::RowEnd, false),
+		EditCommand::DeleteBackward => delete(ui, root, false, Reach::Grapheme),
+		EditCommand::DeleteForward => delete(ui, root, true, Reach::Grapheme),
+		EditCommand::DeleteWordBackward => delete(ui, root, false, Reach::Word),
+		EditCommand::DeleteWordForward => delete(ui, root, true, Reach::Word),
+		EditCommand::DeleteToLineStart => delete(ui, root, false, Reach::LineStart),
+		EditCommand::DeleteToLineEnd => delete_to_row_end(ui, root),
+		EditCommand::InsertNewline => run(ui, root, edit::newline),
 		EditCommand::InsertTab => {
-			if accept_ghost(app, id, slot, false) {
+			if accept_ghost(ui, root, false) {
 				return;
 			}
-			run(app, id, slot, |cx| edit::indent(cx, false));
+			run(ui, root, |cx| edit::indent(cx, false));
 		},
 		EditCommand::Cancel => {
-			escape(app, id, slot);
+			escape(ui, root);
 		},
 		EditCommand::SelectAll => {
-			let did = {
-				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-					return;
-				};
-				let whole = view.whole(&doc);
+			host::run(ui, root, |ui, view, doc, out| {
+				let whole = view.whole(doc);
 				view.sels = Selections::single(Selection::new(whole.start, whole.end));
-				view.layout(ui, &doc);
-				Did::Moved
-			};
-			report(app, id, did);
+				view.layout(ui, doc);
+				report_into(out, Did::Moved);
+			});
 		},
 		EditCommand::Copy => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.copy(ui, &doc);
-			}
+			host::lend(ui, root, |ui, view, doc| {
+				view.copy(ui, doc);
+			});
 		},
 		EditCommand::Cut => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				if doc.read_only() {
-					view.copy(ui, &doc);
-					return;
-				}
-				view.copy(ui, &doc);
+			let mut ro = false;
+			host::lend(ui, root, |ui, view, doc| {
+				ro = doc.read_only();
+				view.copy(ui, doc);
+			});
+			if !ro {
+				run(ui, root, edit::cut);
 			}
-			run(app, id, slot, edit::cut);
 		},
 		EditCommand::Paste => {},
-		EditCommand::Yank => yank(app, id, slot),
-		EditCommand::Undo => history(app, id, slot, false),
-		EditCommand::Redo => history(app, id, slot, true),
+		EditCommand::Yank => yank(ui, root),
+		EditCommand::Undo => history(ui, root, false),
+		EditCommand::Redo => history(ui, root, true),
 	}
 }
 
 /// Deletes from every caret by `reach` (selections delete themselves).
-fn delete<A: CodeHost>(app: &mut A, id: u64, slot: u32, forward: bool, reach: Reach) {
-	run(app, id, slot, |cx| {
+fn delete(ui: &mut stencil_ui::Document, root: NodeId, forward: bool, reach: Reach) {
+	run(ui, root, |cx| {
 		let text = cx.text;
 		edit::delete(cx, forward, reach, &|at, fwd, reach| step(text, at, fwd, reach))
 	});
@@ -1245,18 +1236,18 @@ fn delete<A: CodeHost>(app: &mut A, id: u64, slot: u32, forward: bool, reach: Re
 
 /// ⌘⌦: deletes from every caret to its visual row's end; at the end, on as
 /// ⌃K does (the rest of a wrapped line, else the line break).
-fn delete_to_row_end<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
+fn delete_to_row_end(ui: &mut stencil_ui::Document, root: NodeId) {
 	// Each caret's row end, by caret (ascending).
-	let ends: SmallVec<[(usize, usize); 1]> = {
-		let Some(CodeMut { view, doc, .. }) = app.code(id, slot) else {
-			return;
-		};
+	let mut ends: SmallVec<[(usize, usize); 1]> = SmallVec::new();
+	if !host::lend(ui, root, |_, view, doc| {
 		let carets = view.sels.iter().filter(|s| s.is_empty());
-		carets
+		ends = carets
 			.map(|s| (s.head, select::row_end(&doc.text, &mut view.text.map, s.head)))
-			.collect()
-	};
-	run(app, id, slot, |cx| {
+			.collect();
+	}) {
+		return;
+	}
+	run(ui, root, |cx| {
 		let text = cx.text;
 		edit::delete(cx, true, Reach::LineEnd, &|at, fwd, reach| match ends
 			.binary_search_by_key(&at, |&(head, _)| head)
@@ -1269,20 +1260,13 @@ fn delete_to_row_end<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 
 /// ⌃K: deletes to every caret's line end, keeping what went in the kill
 /// buffer ([`kill`](super::kill)).
-fn kill<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	let did = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
-		let spot = |version: u64, sels: &Selections| super::kill::Spot {
-			id,
-			slot,
-			version,
-			sels: sels.clone(),
-		};
+fn kill(ui: &mut stencil_ui::Document, root: NodeId) {
+	host::run(ui, root, |ui, view, doc, out| {
+		let spot =
+			|version: u64, sels: &Selections| super::kill::Spot { root, version, sels: sels.clone() };
 		let before = spot(doc.version, &view.sels);
 		let mut killed = SmallVec::new();
-		let did = view.edit(ui, &mut doc, |cx| {
+		let did = view.edit(ui, doc, |cx| {
 			let text = cx.text;
 			let (outcome, pieces) = edit::kill(cx, &|at, fwd, reach| step(text, at, fwd, reach));
 			killed = pieces;
@@ -1291,15 +1275,14 @@ fn kill<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 		if matches!(did, Did::Edited(_)) {
 			super::kill::store(&before, killed, spot(doc.version, &view.sels));
 		}
-		did
-	};
-	report(app, id, did);
+		report_into(out, did);
+	});
 }
 
 /// ⌃Y: inserts the kill buffer at every caret.
-fn yank<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
+fn yank(ui: &mut stencil_ui::Document, root: NodeId) {
 	let pieces = super::kill::pieces();
-	run(app, id, slot, |cx| edit::yank(cx, &pieces));
+	run(ui, root, |cx| edit::yank(cx, &pieces));
 }
 
 /// The boundary a deletion from `at` reaches.
@@ -1335,35 +1318,24 @@ fn step(text: &stencil_textbuf::Rope, at: usize, forward: bool, reach: Reach) ->
 }
 
 /// Moves the carets.
-fn motion<A: CodeHost>(app: &mut A, id: u64, slot: u32, m: Motion, extend: bool) {
-	let did = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
-		view.motion(ui, &doc, m, extend);
-		Did::Moved
-	};
-	report(app, id, did);
+fn motion(ui: &mut stencil_ui::Document, root: NodeId, m: Motion, extend: bool) {
+	host::run(ui, root, |ui, view, doc, out| {
+		view.motion(ui, doc, m, extend);
+		report_into(out, Did::Moved);
+	});
 }
 
 /// ⇞/⇟ (`down`): the carets and the view move a page.
-fn page<A: CodeHost>(app: &mut A, id: u64, slot: u32, down: bool, extend: bool) {
-	let did = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
-		view.page(ui, &doc, down, extend);
-		Did::Moved
-	};
-	report(app, id, did);
+fn page(ui: &mut stencil_ui::Document, root: NodeId, down: bool, extend: bool) {
+	host::run(ui, root, |ui, view, doc, out| {
+		view.page(ui, doc, down, extend);
+		report_into(out, Did::Moved);
+	});
 }
 
 /// ↑/↓, handing the caret back to the host at an inline view's edges.
-fn vertical_or_exit<A: CodeHost>(app: &mut A, id: u64, slot: u32, down: bool, extend: bool) {
-	let exit = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
+fn vertical_or_exit(ui: &mut stencil_ui::Document, root: NodeId, down: bool, extend: bool) {
+	host::run(ui, root, |ui, view, doc, out| {
 		let (_, row, _) = view.text.map.point(&doc.text, view.sels.primary().head);
 		let first_row = view.text.map.row_of(view.text.map.lines().start);
 		let edge = if down {
@@ -1372,210 +1344,192 @@ fn vertical_or_exit<A: CodeHost>(app: &mut A, id: u64, slot: u32, down: bool, ex
 			row == first_row
 		};
 		if view.layout == Layout::Inline && edge && !extend && view.sels.len() == 1 {
-			true
+			out.push(CodeAction::Exit(if down { Exit::Down } else { Exit::Up }));
 		} else {
-			view.motion(ui, &doc, if down { Motion::Down } else { Motion::Up }, extend);
-			false
+			view.motion(ui, doc, if down { Motion::Down } else { Motion::Up }, extend);
+			out.push(CodeAction::SelectionChanged);
 		}
-	};
-	if exit {
-		app.code_exit(id, slot, if down { Exit::Down } else { Exit::Up });
-	} else {
-		app.selection_changed(id);
-	}
+	});
 }
 
 /// Undo (`redo` false) or redo.
-fn history<A: CodeHost>(app: &mut A, id: u64, slot: u32, redo: bool) {
-	let did = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
-		if doc.read_only() {
+fn history(ui: &mut stencil_ui::Document, root: NodeId, redo: bool) {
+	host::run(ui, root, |ui, view, doc, out| {
+		let did = if doc.read_only() {
 			Did::Refused
 		} else {
 			let tx = if redo { doc.redo() } else { doc.undo() };
 			match tx {
 				Some(tx) => {
-					view.follow(&doc);
+					view.follow(doc);
 					view.sels = tx.after.clone();
 					// History keeps the selections of its time; edits since (another
 					// window's, a remote's) may have moved the text under them.
 					view.sels.clamp(&doc.text);
 					view.snap_selections(None);
-					view.after_edit(ui, &doc);
+					view.after_edit(ui, doc);
 					Did::Edited(tx)
 				},
 				None => Did::Nothing,
 			}
-		}
-	};
-	report(app, id, did);
+		};
+		report_into(out, did);
+	});
 }
 
 /// Types `s` at every selection, as the keyboard would (a phone's key
 /// strip).
-pub fn type_text<A: CodeHost>(app: &mut A, id: u64, slot: u32, s: &str) {
-	if run_edit(app, id, slot, |cx| edit::insert(cx, s)) {
-		app.lsp_typed(id, s);
+pub(crate) fn type_text(ui: &mut stencil_ui::Document, root: NodeId, s: &str) {
+	if run_edit(ui, root, |cx| edit::insert(cx, s)) {
+		ui.emit(root, CodeAction::LspTyped(s.to_owned()));
 	}
 }
 
 /// "Revert change" in the hunk peek: one undoable edit back to the base.
-pub fn revert<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	let did = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
-		if doc.read_only() {
+pub(crate) fn revert(ui: &mut stencil_ui::Document, root: NodeId) {
+	host::run(ui, root, |ui, view, doc, out| {
+		let did = if doc.read_only() {
 			Did::Refused
 		} else {
-			view
-				.revert_hunk(ui, &mut doc)
-				.map_or(Did::Nothing, Did::Edited)
-		}
-	};
-	report(app, id, did);
+			view.revert_hunk(ui, doc).map_or(Did::Nothing, Did::Edited)
+		};
+		report_into(out, did);
+	});
 }
 
 /// The hunk hover bar's Revert: hunk `key` back to its base lines as one
 /// undoable edit.
-pub fn revert_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
-	let changes = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
+pub(crate) fn revert_key(ui: &mut stencil_ui::Document, root: NodeId, key: (usize, usize)) {
+	let mut result = Some(None);
+	if !host::lend(ui, root, |ui, view, doc| {
 		view.close_hover(ui);
 		if doc.read_only() {
-			None
+			result = None;
 		} else {
-			Some(
+			result = Some(
 				view
 					.hunk_by_key(key)
-					.and_then(|i| view.revert_change(&doc, i)),
-			)
+					.and_then(|i| view.revert_change(doc, i)),
+			);
 		}
-	};
-	match changes {
-		None => app.refused(id),
+	}) {
+		return;
+	}
+	match result {
+		None => {
+			ui.emit(root, CodeAction::Refused);
+		},
 		Some(Some(changes)) => {
-			super::apply_changes(app, id, slot, changes, stencil_textbuf::EditKind::Replace);
+			super::apply_changes(ui, root, changes, stencil_textbuf::EditKind::Replace);
 		},
 		Some(None) => {},
 	}
 }
 
 /// The hunk hover bar's Stage: the host applies hunk `key`'s patch to the
-/// index ([`CodeHost::stage`]).
-pub fn stage_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
-	let staged = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
+/// index ([`CodeAction::Stage`]).
+pub(crate) fn stage_key(ui: &mut stencil_ui::Document, root: NodeId, key: (usize, usize)) {
+	host::run(ui, root, |ui, view, doc, out| {
 		view.close_hover(ui);
-		view
+		if let Some(hunk) = view
 			.hunk_by_key(key)
-			.and_then(|i| view.stage_change(&doc, i))
-	};
-	if let Some(hunk) = staged {
-		app.stage(id, hunk);
-	}
+			.and_then(|i| view.stage_change(doc, i))
+		{
+			out.push(CodeAction::Stage(hunk));
+		}
+	});
 }
 
 /// The hunk hover bar's Show old / Hide old: hunk `key`'s base lines
 /// inline.
-pub fn toggle_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	if let Some(i) = view.hunk_by_key(key) {
-		view.toggle_old_lines(ui, &doc, i);
-	}
+pub(crate) fn toggle_key(ui: &mut stencil_ui::Document, root: NodeId, key: (usize, usize)) {
+	host::lend(ui, root, |ui, view, doc| {
+		if let Some(i) = view.hunk_by_key(key) {
+			view.toggle_old_lines(ui, doc, i);
+		}
+	});
 }
 
 /// Esc: one layer — a selection being dragged, the peek, the find bar,
 /// then several carets, then a selection, then (inline views) back to the
 /// host. False when there was no layer to close (the key goes on to the
 /// app).
-fn escape<A: CodeHost>(app: &mut A, id: u64, slot: u32) -> bool {
-	let exit = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return false;
-		};
+fn escape(ui: &mut stencil_ui::Document, root: NodeId) -> bool {
+	let mut handled = false;
+	host::run(ui, root, |ui, view, doc, out| {
 		if view
 			.input
 			.drag
 			.as_ref()
 			.is_some_and(|d| matches!(d.mode, DragMode::Hold(_) | DragMode::Move(_)))
 		{
-			view.end_drag(ui, &doc);
-			return true;
+			view.end_drag(ui, doc);
+			handled = true;
+			return;
 		}
 		if view.inline_ai.is_some() {
 			let streaming = view
 				.inline_ai
 				.as_ref()
 				.is_some_and(|s| matches!(s.status, crate::InlineAiStatus::Streaming));
-			view.close_inline_ai(ui, &doc);
-			drop(doc);
+			view.close_inline_ai(ui, doc);
 			if streaming {
-				app.inline_ai_cancel(id, slot);
+				out.push(CodeAction::InlineAiCancel);
 			}
-			return true;
+			handled = true;
+			return;
 		}
-		if view.clear_ghost_text(ui, &doc) {
-			return true;
+		if view.clear_ghost_text(ui, doc) {
+			handled = true;
+			return;
 		}
 		if view.git.peek.is_some() {
 			view.close_peek(ui);
-			return true;
+			handled = true;
+			return;
 		}
 		if view.search.find.is_open() {
-			view.close_find(ui, &doc);
-			return true;
+			view.close_find(ui, doc);
+			handled = true;
+			return;
 		}
-		if view.cancel_snippet(ui, &doc) {
-			return true;
+		if view.cancel_snippet(ui, doc) {
+			handled = true;
+			return;
 		}
 		match select::collapse(&view.sels) {
 			Some(sels) => {
-				view.set_selections(ui, &doc, sels);
-				false
+				view.set_selections(ui, doc, sels);
+				out.push(CodeAction::SelectionChanged);
+				handled = true;
 			},
-			None if view.layout == Layout::Inline => true,
-			None => return false,
+			None if view.layout == Layout::Inline => {
+				out.push(CodeAction::Exit(Exit::Escape));
+				handled = true;
+			},
+			None => {},
 		}
-	};
-	if exit {
-		app.code_exit(id, slot, Exit::Escape);
-	} else {
-		app.selection_changed(id);
-	}
-	true
+	});
+	handled
 }
 
 /// Accepts active ghost text (`word`: next word only, else full completion).
 /// Returns `true` when ghost text was active and handled.
-fn accept_ghost<A: CodeHost>(app: &mut A, id: u64, slot: u32, word: bool) -> bool {
-	let did = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return false;
-		};
-		if !view.has_ghost() {
-			return false;
+fn accept_ghost(ui: &mut stencil_ui::Document, root: NodeId, word: bool) -> bool {
+	let mut handled = false;
+	host::run(ui, root, |ui, view, doc, out| {
+		if !view.has_ghost() || doc.read_only() {
+			return;
 		}
-		if doc.read_only() {
-			return false;
-		}
+		handled = true;
 		let tx = if word {
-			view.accept_ghost_word(ui, &mut doc)
+			view.accept_ghost_word(ui, doc)
 		} else {
-			view.accept_ghost_text(ui, &mut doc)
+			view.accept_ghost_text(ui, doc)
 		};
-		tx.map_or(Did::Nothing, Did::Edited)
-	};
-	report(app, id, did);
-	true
+		report_into(out, tx.map_or(Did::Nothing, Did::Edited));
+	});
+	handled
 }
 
 /// Handles ghost-text-only keybindings when ghost text is visible:
@@ -1583,28 +1537,28 @@ fn accept_ghost<A: CodeHost>(app: &mut A, id: u64, slot: u32, word: bool) -> boo
 /// - `⌥→` / `⌘→`: accept next word
 /// - `⌥]` / `⌥[`: cycle alternative candidates
 /// - `Esc`: dismiss ghost text
-fn handle_ghost_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, press: &KeyPress) -> bool {
-	let active = app
-		.code(id, slot)
-		.is_some_and(|c| c.view.has_ghost() && !c.view.has_inline_ai());
+fn handle_ghost_key(ui: &mut stencil_ui::Document, root: NodeId, press: &KeyPress) -> bool {
+	let active = ui
+		.state::<host::CodeNode>(root)
+		.is_some_and(|n| n.view.has_ghost() && !n.view.has_inline_ai());
 	if !active {
 		return false;
 	}
 	let m = press.mods;
 	let plain = !m.shift && !m.primary && !m.secondary && !m.alt;
 	match press.key {
-		Key::Tab if plain => accept_ghost(app, id, slot, false),
+		Key::Tab if plain => accept_ghost(ui, root, false),
 		Key::Escape if plain => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.clear_ghost_text(ui, &doc)
-			} else {
-				false
-			}
+			let mut cleared = false;
+			host::lend(ui, root, |ui, view, doc| {
+				cleared = view.clear_ghost_text(ui, doc);
+			});
+			cleared
 		},
 		Key::Right
 			if !m.shift && !m.secondary && ((m.alt && !m.primary) || (m.primary && !m.alt)) =>
 		{
-			accept_ghost(app, id, slot, true)
+			accept_ghost(ui, root, true)
 		},
 		_ if m.alt && !m.shift && !m.primary && !m.secondary => {
 			let ch = match press.key {
@@ -1624,12 +1578,9 @@ fn handle_ghost_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, press: &KeyPre
 			let Some(forward) = forward else {
 				return false;
 			};
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				let _ = view.cycle_ghost_text(ui, &doc, forward);
-				true
-			} else {
-				false
-			}
+			host::lend(ui, root, |ui, view, doc| {
+				let _ = view.cycle_ghost_text(ui, doc, forward);
+			})
 		},
 		_ => false,
 	}
@@ -1638,36 +1589,33 @@ fn handle_ghost_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, press: &KeyPre
 /// Handles Inline AI shortcuts while the session is open and editor has focus:
 /// - `⌘⏎`: accept all pending hunks
 /// - `Esc`: cancel/reject all and close
-fn handle_inline_ai_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, press: &KeyPress) -> bool {
-	let active = app.code(id, slot).is_some_and(|c| c.view.has_inline_ai());
+fn handle_inline_ai_key(ui: &mut stencil_ui::Document, root: NodeId, press: &KeyPress) -> bool {
+	let active = ui
+		.state::<host::CodeNode>(root)
+		.is_some_and(|n| n.view.has_inline_ai());
 	if !active {
 		return false;
 	}
 	let m = press.mods;
 	match press.key {
 		Key::Enter if m.primary && !m.alt && !m.secondary => {
-			let tx = {
-				let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-					return false;
-				};
-				view.accept_all_inline_ai(ui, &mut doc)
-			};
-			if let Some(tx) = tx {
-				report(app, id, Did::Edited(tx));
-			}
+			host::run(ui, root, |ui, view, doc, out| {
+				if let Some(tx) = view.accept_all_inline_ai(ui, doc) {
+					report_into(out, Did::Edited(tx));
+				}
+			});
 			true
 		},
 		Key::Escape if !m.shift && !m.primary && !m.secondary && !m.alt => {
-			let streaming = app
-				.code(id, slot)
-				.and_then(|c| c.view.inline_ai())
-				.is_some_and(|s| matches!(s.status, crate::InlineAiStatus::Streaming));
-			if streaming {
-				app.inline_ai_cancel(id, slot);
-			}
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.close_inline_ai(ui, &doc);
-			}
+			host::run(ui, root, |ui, view, doc, out| {
+				let streaming = view
+					.inline_ai()
+					.is_some_and(|s| matches!(s.status, crate::InlineAiStatus::Streaming));
+				if streaming {
+					out.push(CodeAction::InlineAiCancel);
+				}
+				view.close_inline_ai(ui, doc);
+			});
 			true
 		},
 		_ => false,
@@ -1676,8 +1624,8 @@ fn handle_inline_ai_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, press: &Ke
 
 /// Keys the text system has no command for: the editor chords of
 /// [`crate::keys`].
-fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	modifiers(app, id, slot, ev.mods);
+fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	modifiers(ui, root, ev.mods);
 	// A field inside the view took the key (the find bar's ⏎, ⌥⌘⏎, ⌘G).
 	if ev.is_prevented() {
 		return;
@@ -1685,63 +1633,80 @@ fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.lsp_key(id, &press) {
+	let lsp_key = ui
+		.context::<CodePolicy>(root)
+		.and_then(|p| p.lsp_key.clone());
+	if lsp_key.is_some_and(|f| f(ui, root, &press)) {
 		ev.prevent();
 		ev.stop();
 		return;
 	}
 	// Active inline AI review takes ⌘⏎ (Accept All) and Esc (Cancel/Reject).
-	if handle_inline_ai_key(app, id, slot, &press) {
+	if handle_inline_ai_key(ui, root, &press) {
 		ev.prevent();
 		ev.stop();
 		return;
 	}
 	// Active ghost text takes Tab, ⌥→ / ⌘→, ⌥] / ⌥[, and Esc without ever
 	// interfering when no ghost text is visible.
-	if handle_ghost_key(app, id, slot, &press) {
+	if handle_ghost_key(ui, root, &press) {
 		ev.prevent();
 		ev.stop();
 		return;
 	}
-	if app.keeps(&press) {
+	if ui
+		.context::<CodePolicy>(root)
+		.is_some_and(|p| p.keeps.as_ref().is_some_and(|f| f(ui, root, &press)))
+	{
 		return;
 	}
 	// Active snippet session takes Tab / ⇧Tab / Esc (and ⌥Space to cycle
 	// choices) before default indentation or Vim commands.
-	let snippet_active = app.code(id, slot).is_some_and(|c| c.view.snippet_active());
+	let snippet_active = ui
+		.state::<host::CodeNode>(root)
+		.is_some_and(|n| n.view.snippet_active());
 	if snippet_active && !press.mods.primary && !press.mods.secondary {
 		match press.key {
 			stencil_ui::Key::Tab if !press.mods.alt => {
-				let stepped = app.code(id, slot).is_some_and(|CodeMut { ui, view, doc }| {
-					view.snippet_step(ui, &doc, press.mods.shift)
+				let mut stepped = false;
+				host::run(ui, root, |ui, view, doc, out| {
+					stepped = view.snippet_step(ui, doc, press.mods.shift);
+					if stepped {
+						out.push(CodeAction::SelectionChanged);
+					}
 				});
 				if stepped {
 					ev.prevent();
 					ev.stop();
-					app.selection_changed(id);
 					return;
 				}
 			},
 			stencil_ui::Key::Escape if !press.mods.alt && !press.mods.shift => {
-				let cancelled = app
-					.code(id, slot)
-					.is_some_and(|CodeMut { ui, view, doc }| view.cancel_snippet(ui, &doc));
+				let mut cancelled = false;
+				host::run(ui, root, |ui, view, doc, out| {
+					cancelled = view.cancel_snippet(ui, doc);
+					if cancelled {
+						out.push(CodeAction::SelectionChanged);
+					}
+				});
 				if cancelled {
 					ev.prevent();
 					ev.stop();
-					app.selection_changed(id);
 					return;
 				}
 			},
 			stencil_ui::Key::Space if press.mods.alt => {
-				let tx = app
-					.code(id, slot)
-					.and_then(|CodeMut { ui, view, mut doc }| view.snippet_cycle_choice(ui, &mut doc));
-				if let Some(tx) = tx {
+				let mut handled = false;
+				host::run(ui, root, |ui, view, doc, out| {
+					if let Some(tx) = view.snippet_cycle_choice(ui, doc) {
+						handled = true;
+						out.push(CodeAction::Edited(tx));
+						out.push(CodeAction::SelectionChanged);
+					}
+				});
+				if handled {
 					ev.prevent();
 					ev.stop();
-					app.edited(id, &tx);
-					app.selection_changed(id);
 					return;
 				}
 			},
@@ -1749,24 +1714,30 @@ fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		}
 	}
 	// Vim modal editing intercepts keys before default editor chords.
-	if crate::vim::handle_keydown(app, id, slot, &press) {
+	if crate::vim::handle_keydown(ui, root, &press) {
 		ev.prevent();
 		ev.stop();
-		hide_pointer(app, id, slot);
+		ui.hide_pointer();
 		return;
 	}
-	let Some(c) = app.chord(&press) else {
+	let c = match ui.context::<CodePolicy>(root) {
+		Some(p) => (p.chord)(ui, root, &press),
+		None => crate::keys::chord(&press),
+	};
+	let Some(c) = c else {
 		return;
 	};
 	if c == Chord::Escape {
-		if escape(app, id, slot) {
+		if escape(ui, root) {
 			ev.prevent();
 			ev.stop();
 		}
 		return;
 	}
 	// ⌘⏎ leaves an inline view; a block view opens a line below.
-	let inline = app.code(id, slot).map(|v| v.view.layout == Layout::Inline);
+	let inline = ui
+		.state::<host::CodeNode>(root)
+		.map(|n| n.view.layout == Layout::Inline);
 	let c = match (c, inline) {
 		(Chord::Leave, None) => return,
 		(Chord::Leave, Some(false)) => Chord::NewLine(false),
@@ -1789,33 +1760,26 @@ fn keydown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			| Chord::SubwordSelect(_)
 			| Chord::SubwordDelete(_)
 	) {
-		hide_pointer(app, id, slot);
+		ui.hide_pointer();
 	}
-	run_chord(app, id, slot, c);
+	run_chord(ui, root, c);
 }
 
-/// Runs editor chord `c` in code view `slot` of `id`, as its keys would
+/// Runs editor chord `c` in the code view at `root`, as its keys would
 /// (hosts' menus: Undo, Redo, Toggle comment, Find…).
-pub fn run_chord<A: CodeHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
+pub(crate) fn run_chord(ui: &mut stencil_ui::Document, root: NodeId, c: Chord) {
 	match c {
-		Chord::MoveLines(down) => run(app, id, slot, |cx| edit::move_lines(cx, down)),
-		Chord::DuplicateLines(down) => run(app, id, slot, |cx| edit::duplicate_lines(cx, down)),
+		Chord::MoveLines(down) => run(ui, root, |cx| edit::move_lines(cx, down)),
+		Chord::DuplicateLines(down) => run(ui, root, |cx| edit::duplicate_lines(cx, down)),
 		Chord::AddCaret(down) => {
-			let did = {
-				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-					return;
-				};
+			host::run(ui, root, |ui, view, doc, out| {
 				let sels = select::add_caret(&doc.text, &mut view.text.map, &view.sels, down);
-				view.set_selections(ui, &doc, sels);
-				Did::Moved
-			};
-			report(app, id, did);
+				view.set_selections(ui, doc, sels);
+				report_into(out, Did::Moved);
+			});
 		},
 		Chord::AddNext | Chord::SkipNext | Chord::SelectAllMatches | Chord::LineEnds => {
-			let did = {
-				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-					return;
-				};
+			host::run(ui, root, |ui, view, doc, out| {
 				let sels = match c {
 					Chord::AddNext => {
 						let (s, word) = select::add_next(&doc.text, &view.sels, view.word_run());
@@ -1830,84 +1794,79 @@ pub fn run_chord<A: CodeHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 					Chord::SelectAllMatches => select::select_all(&doc.text, &view.sels),
 					_ => select::line_ends(&doc.text, &view.sels),
 				};
-				view.set_selections(ui, &doc, sels);
-				Did::Moved
-			};
-			report(app, id, did);
+				view.set_selections(ui, doc, sels);
+				report_into(out, Did::Moved);
+			});
 		},
-		Chord::Comment => run(app, id, slot, edit::toggle_comment),
-		Chord::Indent(outdent) => run(app, id, slot, |cx| edit::indent(cx, outdent)),
-		Chord::Undo => history(app, id, slot, false),
-		Chord::Redo => history(app, id, slot, true),
+		Chord::Comment => run(ui, root, edit::toggle_comment),
+		Chord::Indent(outdent) => run(ui, root, |cx| edit::indent(cx, outdent)),
+		Chord::Undo => history(ui, root, false),
+		Chord::Redo => history(ui, root, true),
 		Chord::Escape => {},
-		Chord::Leave => app.code_exit(id, slot, Exit::Leave),
-		Chord::Wrap => app.toggle_wrap(id),
+		Chord::Leave => {
+			ui.emit(root, CodeAction::Exit(Exit::Leave));
+		},
+		Chord::Wrap => {
+			ui.emit(root, CodeAction::ToggleWrap);
+		},
 		Chord::Find(replace) => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.open_find(ui, &doc, find::Mode::Find, replace);
-			}
+			host::lend(ui, root, |ui, view, doc| {
+				view.open_find(ui, doc, find::Mode::Find, replace);
+			});
 		},
 		Chord::Goto => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.open_find(ui, &doc, find::Mode::Goto, false);
-			}
+			host::lend(ui, root, |ui, view, doc| {
+				view.open_find(ui, doc, find::Mode::Goto, false);
+			});
 		},
 		Chord::FindStep(back) => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.find_step(ui, &doc, back);
-			}
-			app.selection_changed(id);
+			host::run(ui, root, |ui, view, doc, out| {
+				view.find_step(ui, doc, back);
+				out.push(CodeAction::SelectionChanged);
+			});
 		},
 		Chord::UseSelection => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.use_selection_for_find(ui, &doc);
-			}
+			host::lend(ui, root, |ui, view, doc| {
+				view.use_selection_for_find(ui, doc);
+			});
 		},
 		Chord::StepChange(back) => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.step_change(ui, &doc, back);
-			}
-			app.selection_changed(id);
+			host::run(ui, root, |ui, view, doc, out| {
+				view.step_change(ui, doc, back);
+				out.push(CodeAction::SelectionChanged);
+			});
 		},
-		Chord::KillLine => kill(app, id, slot),
-		Chord::Yank => yank(app, id, slot),
+		Chord::KillLine => kill(ui, root),
+		Chord::Yank => yank(ui, root),
 		Chord::SelectLine => {
-			let did = {
-				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-					return;
-				};
+			host::run(ui, root, |ui, view, doc, out| {
 				let sels = select::select_lines(&doc.text, &view.sels);
-				view.set_selections(ui, &doc, sels);
-				Did::Moved
-			};
-			report(app, id, did);
+				view.set_selections(ui, doc, sels);
+				report_into(out, Did::Moved);
+			});
 		},
-		Chord::JoinLines => run(app, id, slot, edit::join_lines),
-		Chord::NewLine(above) => run(app, id, slot, |cx| edit::open_line(cx, above)),
+		Chord::JoinLines => run(ui, root, edit::join_lines),
+		Chord::NewLine(above) => run(ui, root, |cx| edit::open_line(cx, above)),
 		Chord::SubwordMove(right) | Chord::SubwordSelect(right) => {
 			let m = if right {
 				Motion::SubwordRight
 			} else {
 				Motion::SubwordLeft
 			};
-			motion(app, id, slot, m, matches!(c, Chord::SubwordSelect(_)));
+			motion(ui, root, m, matches!(c, Chord::SubwordSelect(_)));
 		},
-		Chord::SubwordDelete(forward) => delete(app, id, slot, forward, Reach::Subword),
+		Chord::SubwordDelete(forward) => delete(ui, root, forward, Reach::Subword),
 		Chord::Expand | Chord::Shrink => {
-			let did = {
-				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-					return;
-				};
-				view.expand_selection(ui, &doc, c == Chord::Shrink);
-				Did::Moved
-			};
-			report(app, id, did);
+			host::run(ui, root, |ui, view, doc, out| {
+				view.expand_selection(ui, doc, c == Chord::Shrink);
+				report_into(out, Did::Moved);
+			});
 		},
 		Chord::Fold | Chord::Unfold | Chord::ToggleFold | Chord::FoldAll | Chord::UnfoldAll => {
-			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
-				view.fold_chord(ui, &doc, c);
-			}
-			app.selection_changed(id);
+			host::run(ui, root, |ui, view, doc, out| {
+				view.fold_chord(ui, doc, c);
+				out.push(CodeAction::SelectionChanged);
+			});
 		},
 	}
 }
@@ -1916,32 +1875,33 @@ pub fn run_chord<A: CodeHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 /// for the tap ([`tap`]), so a pan from it scrolls the view
 /// ([`pointermove`]) and a long press opens the menu instead of selecting
 /// as it goes. A finger touching down stops a flick.
-fn pointerdown<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	if app.ui().direct(ev.pointer) && ev.button == PointerButton::Primary {
+fn pointerdown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
 		// Focus stays where it is: panning brings up no keyboard.
 		ev.keep_focus();
-		if let Some(CodeMut { view, .. }) = app.code(id, slot) {
+		if let Some(n) = ui.state_mut::<host::CodeNode>(root) {
+			let view = &mut n.view;
 			view.input.caught = view.input.flick.is_some();
 			view.clear_wheel();
 			view.input.pan = Some(Pan::new(ev.x, ev.y, ev.time));
 		}
 		return;
 	}
-	if press(app, id, slot, ev) {
+	if press(ui, root, ev) {
 		ev.prevent();
 	}
 }
 
 /// A finger's tap: the primary press it held back ([`pointerdown`]), unless
 /// it touched down to catch a flick.
-fn tap<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	if !app.ui().direct(ev.pointer) {
+fn tap(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	if !ui.direct(ev.pointer) {
 		return;
 	}
-	let caught = app
-		.code(id, slot)
-		.is_some_and(|CodeMut { view, .. }| std::mem::take(&mut view.input.caught));
-	if !caught && press(app, id, slot, ev) {
+	let caught = ui
+		.state_mut::<host::CodeNode>(root)
+		.is_some_and(|n| std::mem::take(&mut n.view.input.caught));
+	if !caught && press(ui, root, ev) {
 		ev.prevent();
 	}
 }
@@ -1953,8 +1913,10 @@ fn tap<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 /// selection holds it for a drag-and-drop, else picks ([`CodeView::press`]).
 /// A finger's tap is released at once: no drag follows it. Whether the view
 /// took the press.
-fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
+fn press(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) -> bool {
 	enum Then {
+		NotHit,
+		Handled,
 		Nothing,
 		Menu(MenuContext),
 		Peek(OpenTarget, stencil_ui::gfx::Rect, MenuContext),
@@ -1962,32 +1924,30 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 		Run(stencil_ast::Runnable),
 		Moved,
 	}
-	let touch = app.ui().direct(ev.pointer);
-	let (then, x, y, mods) = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return false;
-		};
+	let touch = ui.direct(ev.pointer);
+	let mut then = Then::NotHit;
+	host::lend(ui, root, |ui, view, doc| {
 		view.clear_wheel();
 		view.focus(ui);
 		// Primary click on a pinned Sticky Scroll scope header jumps directly
 		// to that scope's header line.
-		let then = if ev.button == PointerButton::Primary
+		then = if ev.button == PointerButton::Primary
 			&& let Some((_, sticky_line)) = view.sticky_hit(ui, ev.y)
 		{
-			view.goto(ui, &doc, sticky_line + 1, None);
+			view.goto(ui, doc, sticky_line + 1, None);
 			Then::Moved
 		} else {
-			let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
-				return false;
+			let Some((at, row, col)) = view.hit_at(ui, doc, ev.x, ev.y) else {
+				return;
 			};
-			let in_gutter = ev.x < view.text_left(ui, &doc);
+			let in_gutter = ev.x < view.text_left(ui, doc);
 			let secondary = ev.button == PointerButton::Secondary
 				|| (Keymap::HOST.ctrl_click_is_secondary()
 					&& ev.mods.secondary
 					&& ev.button == PointerButton::Primary);
 			// A finger's long press on a link or path: its Quick Look.
 			let peek = if secondary && touch && !in_gutter {
-				view.link_box(ui, &doc, at)
+				view.link_box(ui, doc, at)
 			} else {
 				None
 			};
@@ -2010,10 +1970,10 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 						let cell = view.text.map.hit(&doc.text, row, col.floor());
 						let r = select::unit_at(&doc.text, Unit::Word, cell);
 						let word = Selections::single(Selection::new(r.start, r.end));
-						view.set_selections(ui, &doc, word);
+						view.set_selections(ui, doc, word);
 					}
 				} else if !inside {
-					view.set_caret(ui, &doc, at);
+					view.set_caret(ui, doc, at);
 				}
 				Then::Menu(MenuContext::Text {
 					selection: view.sels.iter().any(|s| !s.is_empty()),
@@ -2023,7 +1983,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 					diagram:   false,
 				})
 			} else if ev.button == PointerButton::Primary && ev.mods.primary && !in_gutter {
-				let link_target = view.link_under(ui, &doc, ev.x, ev.y).map(|(_, t)| t);
+				let link_target = view.link_under(ui, doc, ev.x, ev.y).map(|(_, t)| t);
 				Then::LspClick(at, link_target)
 			} else if ev.button == PointerButton::Auxiliary {
 				// The middle button: a drag makes a column box; a click leaves
@@ -2037,11 +1997,11 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 					ev.button,
 				);
 				view.input.drag = Some(drag);
-				view.set_caret(ui, &doc, at);
+				view.set_caret(ui, doc, at);
 				Then::Moved
 			} else if ev.button == PointerButton::Primary {
-				let origin = ui.rect(view.nodes.text);
-				let cols = view.gutter_cols(&doc);
+				let origin = ui.rect(view.nodes.text).raw();
+				let cols = view.gutter_cols(doc);
 				// The git lane, widened to a comfortable target.
 				let on_lane = view.font.metrics.is_some_and(|m| {
 					let lane = super::paint::git_lane_x(cols, m.w);
@@ -2049,42 +2009,40 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 				});
 				let line = doc.text.byte_to_line(at);
 				// A press on a gutter runnable `▶` button runs that target.
-				if in_gutter && let Some(runnable) = view.runnable_at(&doc, row, ev.x - origin.x) {
+				if in_gutter && let Some(runnable) = view.runnable_at(doc, row, ev.x - origin.x) {
 					Then::Run(runnable)
-				} else {
+				} else if in_gutter && view.fold_press(ui, doc, row, ev.x - origin.x) {
 					// A press on a fold chevron folds or unfolds its line.
-					if in_gutter && view.fold_press(ui, &doc, row, ev.x - origin.x) {
-						return true;
-					}
+					Then::Handled
+				} else if touch
+					&& in_gutter
+					&& let Some(i) = view.hunk_on_row(row)
+				{
 					// A finger's tap on a change's gutter bar (the whole gutter is
 					// its target): the hunk bar unfolds under it, or folds.
-					if touch
-						&& in_gutter
-						&& let Some(i) = view.hunk_on_row(row)
-					{
-						if view.tap_hunk(ui, &doc, i) {
-							ui.after(0.0, |app: &mut A| app.feel(crate::Feel::Selection));
-						}
-						return true;
+					if view.tap_hunk(ui, doc, i) {
+						ui.after_for(root, 0.0, move |ui| {
+							ui.emit(root, CodeAction::Feel(crate::Feel::Selection));
+						});
 					}
+					Then::Handled
+				} else if in_gutter
+					&& on_lane
+					&& let Some(i) = view.hunk_on_row(row)
+				{
 					// A press on a git marker: inline, it shows or hides the
 					// change's old lines; in the gutter lane alone (or for added
 					// lines), it opens the peek.
-					if in_gutter
-						&& on_lane
-						&& let Some(i) = view.hunk_on_row(row)
-					{
-						if view.folds_old(i) {
-							view.toggle_old_lines(ui, &doc, i);
-						} else {
-							view.open_peek(ui, &doc, line);
-						}
-						return true;
+					if view.folds_old(i) {
+						view.toggle_old_lines(ui, doc, i);
+					} else {
+						view.open_peek(ui, doc, line);
 					}
+					Then::Handled
+				} else if !in_gutter && view.placeholder_press(ui, doc, row, col) {
 					// A press on a folded line's `⋯` chip unfolds it.
-					if !in_gutter && view.placeholder_press(ui, &doc, row, col) {
-						return true;
-					}
+					Then::Handled
+				} else {
 					// Drag-and-drop: a press inside the primary selection (one
 					// click, no ⇧, no ⌘ on Apple systems, an editable document; not
 					// a finger's tap, which only clicks) holds it; past the slop
@@ -2116,8 +2074,8 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 							mods: ev.mods,
 							xy: Vec2::new(ev.x, ev.y),
 						};
-						view.press(ui, &doc, press);
-						if touch && let Some(drag) = view.end_drag(ui, &doc) {
+						view.press(ui, doc, press);
+						if touch && let Some(drag) = view.end_drag(ui, doc) {
 							view.keep_pick(&drag);
 						}
 						Then::Moved
@@ -2127,17 +2085,19 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 				Then::Nothing
 			}
 		};
-		(then, ev.x, ev.y, ev.mods)
-	};
-	match then {
-		Then::Nothing => {},
-		Then::Menu(ctx) => app.menu(id, x, y, ctx),
-		Then::Peek(target, rect, ctx) => {
-			if !app.peek(id, &target, rect) {
-				app.menu(id, x, y, ctx);
+	});
+	let action = match then {
+		Then::NotHit => return false,
+		Then::Handled | Then::Nothing => return true,
+		Then::Menu(at) => CodeAction::Menu { x: ev.x, y: ev.y, at },
+		Then::Peek(target, rect, at) => {
+			let peek = ui.context::<CodePolicy>(root).and_then(|p| p.peek.clone());
+			if peek.is_some_and(|f| f(ui, root, &target, rect)) {
+				return true;
 			}
+			CodeAction::Menu { x: ev.x, y: ev.y, at }
 		},
-		Then::Run(runnable) => app.run_target(id, &runnable),
+		Then::Run(runnable) => CodeAction::RunTarget(runnable),
 		Then::LspClick(at, fallback) => {
 			// A dotted member can look like a filename. Give the server first
 			// refusal there, but never intercept explicit URLs or directory paths.
@@ -2146,22 +2106,25 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 				Some(OpenTarget::Path { path, .. }) => path.contains(['/', '\\']),
 				_ => false,
 			};
-			if !explicit_link && app.lsp_click(id, at, mods, fallback.as_ref()) {
+			let lsp_click = ui
+				.context::<CodePolicy>(root)
+				.and_then(|p| p.lsp_click.clone());
+			if !explicit_link && lsp_click.is_some_and(|f| f(ui, root, at, ev.mods, fallback.as_ref()))
+			{
 				return true;
 			}
 			if let Some(target) = fallback {
-				app.open(id, &target, mods);
+				CodeAction::Open { target, mods: ev.mods }
 			} else {
-				let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+				if !host::lend(ui, root, |ui, view, doc| view.set_caret(ui, doc, at)) {
 					return false;
-				};
-				view.set_caret(ui, &doc, at);
-				drop(doc);
-				app.selection_changed(id);
+				}
+				CodeAction::SelectionChanged
 			}
 		},
-		Then::Moved => app.selection_changed(id),
-	}
+		Then::Moved => CodeAction::SelectionChanged,
+	};
+	ui.emit(root, action);
 	true
 }
 
@@ -2169,27 +2132,25 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 /// (Quick Look style), anchored at its text; the press's drag ends there
 /// and, once the host showed one, the release does not click. Elsewhere the
 /// press goes on as a click.
-fn force_click<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	let found = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+fn force_click(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	let mut found = None;
+	host::lend(ui, root, |ui, view, doc| {
+		let Some((at, ..)) = view.hit_at(ui, doc, ev.x, ev.y) else {
 			return;
 		};
-		let Some((at, ..)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
-			return;
-		};
-		let found = view.link_box(ui, &doc, at);
+		found = view.link_box(ui, doc, at);
 		if found.is_some()
 			&& let Some(drag) = view.input.drag.take()
 			&& let Some(t) = drag.timer
 		{
-			ui.cancel_timer(t);
+			ui.cancel_timer_for(root, t);
 		}
-		found
-	};
-	if let Some((target, at)) = found
-		&& app.peek(id, &target, at)
-	{
-		ev.prevent();
+	});
+	if let Some((target, at)) = found {
+		let peek = ui.context::<CodePolicy>(root).and_then(|p| p.peek.clone());
+		if peek.is_some_and(|f| f(ui, root, &target, at)) {
+			ev.prevent();
+		}
 	}
 }
 
@@ -2265,134 +2226,132 @@ pub fn link_at(
 /// gutter's arrow, a ⌘-link) and, over a git change, its hover bar. A drag
 /// extends; a held selection's text goes with the pointer past the slop;
 /// past the text's edges it auto-scrolls.
-fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	if ui.direct(ev.pointer)
-		&& let Some(finger) = view.input.pan.as_mut()
-	{
-		if let Some(travel) = finger.to(ui, ev.x, ev.y, ev.time) {
-			pan(ui, view, &doc, travel, ScrollPhase::None);
-		}
-		return;
-	}
-	view.input.pointer = Some(Vec2::new(ev.x, ev.y));
-	if view.input.drag.is_none() {
-		let gutter = view.point_at(ui, &doc, ev.x, ev.y, ev.mods);
-		view.hover_gutter(ui, gutter);
-		if view.blame.gutter
-			&& let Some(m) = view.font.metrics
+fn pointermove(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
+	host::run(ui, root, |ui, view, doc, out| {
+		if ui.direct(ev.pointer)
+			&& let Some(finger) = view.input.pan.as_mut()
 		{
-			let origin = ui.rect(view.nodes.text);
-			let lane_w = view.blame_gutter_cols() as f32 * m.w;
-			let over_blame = ev.x >= origin.x && ev.x < origin.x + lane_w;
-			let blame_line = if over_blame {
-				view.row_at(ui, ev.y).map(|r| view.text.map.line_of(r).0)
+			if let Some(travel) = finger.to(ui, ev.x, ev.y, ev.time) {
+				pan(ui, view, doc, root, travel, ScrollPhase::None);
+			}
+			return;
+		}
+		view.input.pointer = Some(Vec2::new(ev.x, ev.y));
+		if view.input.drag.is_none() {
+			let gutter = view.point_at(ui, doc, ev.x, ev.y, ev.mods);
+			view.hover_gutter(ui, gutter);
+			if view.blame.gutter
+				&& let Some(m) = view.font.metrics
+			{
+				let origin = ui.rect(view.nodes.text).raw();
+				let lane_w = view.blame_gutter_cols() as f32 * m.w;
+				let over_blame = ev.x >= origin.x && ev.x < origin.x + lane_w;
+				let blame_line = if over_blame {
+					view.row_at(ui, ev.y).map(|r| view.text.map.line_of(r).0)
+				} else {
+					None
+				};
+				view.hover_blame(ui, doc, blame_line);
+			}
+			if view.layout == Layout::Block && !view.git.changes.hunks().is_empty() {
+				let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
+				view.hover_hunk(ui, doc, hunk);
+			}
+			if !view.diags.list.is_empty() {
+				let over = view
+					.hit_at(ui, doc, ev.x, ev.y)
+					.and_then(|(at, ..)| view.diags.at(at));
+				view.hover_diagnostic(ui, doc, over);
+			}
+			let atom = view.hover_atom(ui, doc, Some((ev.x, ev.y)));
+			let track = view.input.language.hover;
+			let point = (!gutter && !ev.mods.primary && !ui.direct(ev.pointer))
+				.then_some(Vec2::new(ev.x, ev.y));
+			if track {
+				out.push(CodeAction::LspHover(point));
+			}
+			if let Some(atom::Hovered(hover)) = atom {
+				out.push(CodeAction::AtomHover(hover));
+			}
+			return;
+		}
+		let Some(drag) = view.input.drag.as_mut() else {
+			return;
+		};
+		drag.at = Vec2::new(ev.x, ev.y);
+		drag.far |= drag.at.distance(drag.from) > SLOP;
+		if let DragMode::Hold(since) = drag.mode
+			&& drag.far
+		{
+			if ui.now - since >= super::HOLD_MS {
+				// Past the slop after the rest: the drop caret follows.
+				drag.mode = DragMode::Move(None);
+				ui.add_class(view.nodes.text, "moving");
 			} else {
-				None
-			};
-			view.hover_blame(ui, &doc, blame_line);
+				// Too quick to mean the text: a character selection from the
+				// press, as a press outside the selection makes.
+				let (from, mods) = (drag.from, drag.mods);
+				view.input.drag = None;
+				let Some((at, row, col)) = view.hit_at(ui, doc, from.x, from.y) else {
+					return;
+				};
+				let press = Press { at, row, col, clicks: 1, gutter: false, mods, xy: from };
+				view.press(ui, doc, press);
+				let Some(drag) = view.input.drag.as_mut() else {
+					return;
+				};
+				drag.at = Vec2::new(ev.x, ev.y);
+				drag.far = true;
+			}
 		}
-		if view.layout == Layout::Block && !view.git.changes.hunks().is_empty() {
-			let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
-			view.hover_hunk(ui, &doc, hunk);
+		let Some(drag) = view.input.drag.as_ref() else {
+			return;
+		};
+		let (mode, far, button) = (drag.mode, drag.far, drag.button);
+		if matches!(mode, DragMode::Move(_)) {
+			ui.toggle_class(view.nodes.text, "copy", copies(ev.mods));
 		}
-		if !view.diags.list.is_empty() {
-			let over = view
-				.hit_at(ui, &doc, ev.x, ev.y)
-				.and_then(|(at, ..)| view.diags.at(at));
-			view.hover_diagnostic(ui, &doc, over);
+		if !far && (matches!(mode, DragMode::Hold(_)) || button == PointerButton::Auxiliary) {
+			return;
 		}
-		let atom = view.hover_atom(ui, &doc, Some((ev.x, ev.y)));
-		let track = view.input.language.hover;
-		let point =
-			(!gutter && !ev.mods.primary && !ui.direct(ev.pointer)).then_some(Vec2::new(ev.x, ev.y));
-		drop(doc);
-		if track {
-			app.lsp_hover(id, point);
+		view.drag_over(ui, doc, ev.x, ev.y);
+		let beyond = view.beyond(ui, doc, ev.x, ev.y);
+		let timer = view.input.drag.as_ref().and_then(|d| d.timer);
+		if beyond != Vec2::ZERO && timer.is_none() {
+			let t = ui.after_for(root, AUTO_MS, move |ui| autoscroll(ui, root));
+			if let Some(drag) = &mut view.input.drag {
+				drag.timer = Some(t);
+			}
 		}
-		if let Some(atom::Hovered(hover)) = atom {
-			app.atom_hover(id, slot, hover);
-		}
-		return;
-	}
-	let Some(drag) = view.input.drag.as_mut() else {
-		return;
-	};
-	drag.at = Vec2::new(ev.x, ev.y);
-	drag.far |= drag.at.distance(drag.from) > SLOP;
-	if let DragMode::Hold(since) = drag.mode
-		&& drag.far
-	{
-		if ui.now - since >= super::HOLD_MS {
-			// Past the slop after the rest: the drop caret follows.
-			drag.mode = DragMode::Move(None);
-			ui.add_class(view.nodes.text, "moving");
-		} else {
-			// Too quick to mean the text: a character selection from the
-			// press, as a press outside the selection makes.
-			let (from, mods) = (drag.from, drag.mods);
-			view.input.drag = None;
-			let Some((at, row, col)) = view.hit_at(ui, &doc, from.x, from.y) else {
-				return;
-			};
-			let press = Press { at, row, col, clicks: 1, gutter: false, mods, xy: from };
-			view.press(ui, &doc, press);
-			let Some(drag) = view.input.drag.as_mut() else {
-				return;
-			};
-			drag.at = Vec2::new(ev.x, ev.y);
-			drag.far = true;
-		}
-	}
-	let Some(drag) = view.input.drag.as_ref() else {
-		return;
-	};
-	let (mode, far, button) = (drag.mode, drag.far, drag.button);
-	if matches!(mode, DragMode::Move(_)) {
-		ui.toggle_class(view.nodes.text, "copy", copies(ev.mods));
-	}
-	if !far && (matches!(mode, DragMode::Hold(_)) || button == PointerButton::Auxiliary) {
-		return;
-	}
-	view.drag_over(ui, &doc, ev.x, ev.y);
-	let beyond = view.beyond(ui, &doc, ev.x, ev.y);
-	let timer = view.input.drag.as_ref().and_then(|d| d.timer);
-	if beyond != Vec2::ZERO && timer.is_none() {
-		let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
-		if let Some(drag) = &mut view.input.drag {
-			drag.timer = Some(t);
-		}
-	}
+	});
 }
 
 /// One auto-scroll tick of a drag held past an edge: rows vertically, cells
 /// sideways, faster the farther out.
-fn autoscroll<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	let Some(at) = view.input.drag.as_ref().map(|d| d.at) else {
-		return;
-	};
-	let beyond = view.beyond(ui, &doc, at.x, at.y);
-	if let Some(drag) = &mut view.input.drag {
-		drag.timer = None;
-	}
-	if beyond == Vec2::ZERO {
-		return;
-	}
-	let h = view.row_h();
-	let w = view.font.metrics.map_or_default(|m| m.w);
-	let rows = scrollbar::auto_lines(beyond.y.abs(), h as f32) as f64 * f64::from(beyond.y.signum());
-	let cells = scrollbar::auto_lines(beyond.x.abs(), w) as f64 * f64::from(beyond.x.signum());
-	view.scroll_px(ui, &doc, cells * f64::from(w), rows * h);
-	view.drag_over(ui, &doc, at.x, at.y);
-	let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
-	if let Some(drag) = &mut view.input.drag {
-		drag.timer = Some(t);
-	}
+fn autoscroll(ui: &mut stencil_ui::Document, root: NodeId) {
+	host::lend(ui, root, |ui, view, doc| {
+		let Some(at) = view.input.drag.as_ref().map(|d| d.at) else {
+			return;
+		};
+		let beyond = view.beyond(ui, doc, at.x, at.y);
+		if let Some(drag) = &mut view.input.drag {
+			drag.timer = None;
+		}
+		if beyond == Vec2::ZERO {
+			return;
+		}
+		let h = view.row_h();
+		let w = view.font.metrics.map_or_default(|m| m.w);
+		let rows =
+			scrollbar::auto_lines(beyond.y.abs(), h as f32) as f64 * f64::from(beyond.y.signum());
+		let cells = scrollbar::auto_lines(beyond.x.abs(), w) as f64 * f64::from(beyond.x.signum());
+		view.scroll_px(ui, doc, cells * f64::from(w), rows * h);
+		view.drag_over(ui, doc, at.x, at.y);
+		let t = ui.after_for(root, AUTO_MS, move |ui| autoscroll(ui, root));
+		if let Some(drag) = &mut view.input.drag {
+			drag.timer = Some(t);
+		}
+	});
 }
 
 /// A finger lifting off its pan: a stretched band springs back, a flick
@@ -2402,18 +2361,15 @@ fn autoscroll<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 /// moved, or copied with ⌥ (PC: Ctrl), as one undo step; a middle click
 /// pastes the primary selection at its caret (the host reads it); a word,
 /// line or everything pick is kept for ⇧-click.
-fn pointerup<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
-	let did = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
+fn pointerup(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
+	host::run(ui, root, |ui, view, doc, out| {
 		if ui.direct(ev.pointer)
 			&& let Some(finger) = view.input.pan.take()
 		{
 			// A stretched band springs back; else a flick coasts on.
 			if view.scroll.band.over != 0.0 {
 				let (phase, momentum) = (ScrollPhase::Ended, ScrollPhase::None);
-				overscroll(ui, view, (id, slot), phase, momentum, 0.0, false);
+				overscroll(ui, view, root, phase, momentum, 0.0, false);
 			} else if let Some(flick) = finger.lift(ui, ev.time) {
 				view.input.flick = Some(flick);
 				let now = ui.now;
@@ -2429,27 +2385,27 @@ fn pointerup<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		{
 			return;
 		}
-		let Some(drag) = view.end_drag(ui, &doc) else {
+		let Some(drag) = view.end_drag(ui, doc) else {
 			return;
 		};
-		match drag.mode {
+		let did = match drag.mode {
 			DragMode::Hold(_) => {
 				let at = drag.from;
-				if let Some((at, row, col)) = view.hit_at(ui, &doc, at.x, at.y) {
+				if let Some((at, row, col)) = view.hit_at(ui, doc, at.x, at.y) {
 					let press =
 						Press { at, row, col, clicks: 1, gutter: false, mods: drag.mods, xy: drag.from };
-					view.press(ui, &doc, press);
+					view.press(ui, doc, press);
 					view.input.drag = None;
 				}
 				Did::Moved
 			},
 			DragMode::Move(Some(to)) => {
 				let copy = copies(ev.mods);
-				view.edit(ui, &mut doc, |cx| edit::drop_text(cx, to, copy))
+				view.edit(ui, doc, |cx| edit::drop_text(cx, to, copy))
 			},
 			DragMode::Move(None) => Did::Nothing,
 			DragMode::Box(..) if drag.button == PointerButton::Auxiliary && !drag.far => {
-				view.set_caret(ui, &doc, drag.origin.head);
+				view.set_caret(ui, doc, drag.origin.head);
 				if !doc.read_only() {
 					ui.paste_primary();
 				}
@@ -2460,109 +2416,113 @@ fn pointerup<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 				Did::Moved
 			},
 			DragMode::Box(..) => Did::Moved,
-		}
-	};
-	report(app, id, did);
+		};
+		report_into(out, did);
+	});
 }
 
 /// A modifier went down or up (or a key went down with them held): a
 /// dragged selection's cursor shows whether it would copy, and the ⌘-link
 /// under the resting pointer follows ⌘.
-fn modifiers<A: CodeHost>(app: &mut A, id: u64, slot: u32, mods: Modifiers) {
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	match view.input.drag.as_ref().map(|d| d.mode) {
+fn modifiers(ui: &mut stencil_ui::Document, root: NodeId, mods: Modifiers) {
+	host::lend(ui, root, |ui, view, doc| match view.input.drag.as_ref().map(|d| d.mode) {
 		Some(DragMode::Move(_)) => ui.toggle_class(view.nodes.text, "copy", copies(mods)),
 		Some(_) => {},
 		None => {
 			if let Some(at) = view.input.pointer {
-				view.point_at(ui, &doc, at.x, at.y, mods);
+				view.point_at(ui, doc, at.x, at.y, mods);
 			}
 		},
-	}
+	});
 }
 
 /// Wheel and trackpad: pixel-precise travel scrolls by the pixel (⇧ or a
 /// horizontal gesture sideways) and rubber-bands past the ends; notches
 /// scroll three rows. ⌥ multiplies the travel by
 /// [`stencil_ui::InputTuning::fast_wheel`].
-fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	app.lsp_hover(id, None);
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	view.input.flick = None;
-	if ev.precise {
-		view.clear_wheel();
-	}
-	if view.layout == Layout::Inline {
-		// Inline views scroll only sideways; vertical travel, and sideways
-		// travel they have no room for (their edge, or lines that fit), goes
-		// to the document around them (its scroll, a navigation swipe).
-		let dx = if ev.delta[0] == 0.0 && ev.mods.shift {
-			ev.delta[1]
-		} else {
-			ev.delta[0]
-		};
-		let room = if dx < 0.0 {
-			view.scroll.x > 0.0
-		} else {
-			view.scroll.x < view.max_x(&doc)
-		};
-		if dx == 0.0 || !room {
-			return;
-		}
-	}
+fn wheel(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	if super::within(ui, ev.target, "ed-find") {
+		host::run(ui, root, |_, view, _, out| {
+			out.push(CodeAction::LspHover(None));
+			view.input.flick = None;
+			if ev.precise {
+				view.clear_wheel();
+			}
+		});
 		return;
 	}
-	ev.prevent();
-	ev.stop();
-	// The user's scrolling takes over from a jump's glide.
-	view.scroll.glide.clear();
-	let fast = if ev.mods.alt {
-		ui.host_config().tuning.fast_wheel
-	} else {
-		1.0
-	};
-	let (mut dx, mut dy) = (f64::from(ev.delta[0] * fast), f64::from(ev.delta[1] * fast));
-	if ev.mods.shift && dx == 0.0 {
-		(dx, dy) = (dy, 0.0);
-	}
-	if view.layout == Layout::Inline {
-		dy = 0.0;
-	}
-	if !ev.precise {
-		view.scroll.wheel += dy;
-		let notches = (view.scroll.wheel / NOTCH_PX).trunc();
-		if notches == 0.0 && dx == 0.0 {
+	host::run(ui, root, |ui, view, doc, out| {
+		out.push(CodeAction::LspHover(None));
+		view.input.flick = None;
+		if ev.precise {
+			view.clear_wheel();
+		}
+		if view.layout == Layout::Inline {
+			// Inline views scroll only sideways; vertical travel, and sideways
+			// travel they have no room for (their edge, or lines that fit), goes
+			// to the document around them (its scroll, a navigation swipe).
+			let dx = if ev.delta[0] == 0.0 && ev.mods.shift {
+				ev.delta[1]
+			} else {
+				ev.delta[0]
+			};
+			let room = if dx < 0.0 {
+				view.scroll.x > 0.0
+			} else {
+				view.scroll.x < view.max_x(doc)
+			};
+			if dx == 0.0 || !room {
+				return;
+			}
+		}
+		ev.prevent();
+		ev.stop();
+		// The user's scrolling takes over from a jump's glide.
+		view.scroll.glide.clear();
+		let fast = if ev.mods.alt {
+			ui.host_config().tuning.fast_wheel
+		} else {
+			1.0
+		};
+		let (mut dx, mut dy) = (f64::from(ev.delta[0] * fast), f64::from(ev.delta[1] * fast));
+		if ev.mods.shift && dx == 0.0 {
+			(dx, dy) = (dy, 0.0);
+		}
+		if view.layout == Layout::Inline {
+			dy = 0.0;
+		}
+		if !ev.precise {
+			view.scroll.wheel += dy;
+			let notches = (view.scroll.wheel / NOTCH_PX).trunc();
+			if notches == 0.0 && dx == 0.0 {
+				return;
+			}
+			view.scroll.wheel -= notches * NOTCH_PX;
+			dy = notches * NOTCH_ROWS * view.row_h();
+		}
+		if !ev.precise {
+			if dx != 0.0 {
+				view
+					.scroll
+					.wheel_x
+					.push(dx, ui.now, view.scroll.x, view.max_x(doc));
+			}
+			if dy != 0.0 {
+				view
+					.scroll
+					.wheel_y
+					.push(dy, ui.now, view.offset(), view.max_offset());
+				view.scroll.wheel_target_y =
+					view.scroll.wheel_y.target(view.offset(), view.max_offset());
+			}
+			view.step_wheel(ui, doc, ui.now);
 			return;
 		}
-		view.scroll.wheel -= notches * NOTCH_PX;
-		dy = notches * NOTCH_ROWS * view.row_h();
-	}
-	if !ev.precise {
-		if dx != 0.0 {
-			view
-				.scroll
-				.wheel_x
-				.push(dx, ui.now, view.scroll.x, view.max_x(&doc));
+		let hit_end = view.scroll_px(ui, doc, dx, dy);
+		if scroll::bounces(ui) {
+			overscroll(ui, view, root, ev.phase, ev.momentum, dy as f32, hit_end);
 		}
-		if dy != 0.0 {
-			view
-				.scroll
-				.wheel_y
-				.push(dy, ui.now, view.offset(), view.max_offset());
-			view.scroll.wheel_target_y = view.scroll.wheel_y.target(view.offset(), view.max_offset());
-		}
-		view.step_wheel(ui, &doc, ui.now);
-		return;
-	}
-	let hit_end = view.scroll_px(ui, &doc, dx, dy);
-	if scroll::bounces(ui) {
-		overscroll(ui, view, (id, slot), ev.phase, ev.momentum, dy as f32, hit_end);
-	}
+	});
 }
 
 /// A finger's scroll `travel` (px per axis, positive toward the end), in
@@ -2570,10 +2530,11 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 /// sideways travel (the document around it pans the rest), and past the
 /// vertical ends the band stretches (a flick's once). Whether the view
 /// moved.
-fn pan<A: CodeHost>(
-	ui: &mut Ui<A>,
+fn pan(
+	ui: &mut stencil_ui::Document,
 	view: &mut CodeView,
 	doc: &crate::Document,
+	root: NodeId,
 	travel: DVec2,
 	momentum: ScrollPhase,
 ) -> bool {
@@ -2585,8 +2546,7 @@ fn pan<A: CodeHost>(
 	let before = (view.scroll.x, view.offset());
 	let hit_end = view.scroll_px(ui, doc, travel.x, dy);
 	if scroll::bounces(ui) {
-		let ids = (view.id, view.slot);
-		overscroll(ui, view, ids, ScrollPhase::None, momentum, dy as f32, hit_end);
+		overscroll(ui, view, root, ScrollPhase::None, momentum, dy as f32, hit_end);
 	}
 	(view.scroll.x, view.offset()) != before
 }
@@ -2595,10 +2555,10 @@ fn pan<A: CodeHost>(
 /// and flick) in gesture `phase` and `momentum` phase on the text's rubber
 /// band ([`scroll::Band`]); `past` when it hit an end. Stretches the band
 /// and schedules the spring back, or springs it back when the fingers lift.
-fn overscroll<A: CodeHost>(
-	ui: &mut Ui<A>,
+fn overscroll(
+	ui: &mut stencil_ui::Document,
 	view: &mut CodeView,
-	(id, slot): (u64, u32),
+	root: NodeId,
 	phase: ScrollPhase,
 	momentum: ScrollPhase,
 	delta: f32,
@@ -2608,7 +2568,7 @@ fn overscroll<A: CodeHost>(
 		Pull::Keep => return,
 		Pull::Release => {
 			if let Some(t) = view.scroll.settle.take() {
-				ui.cancel_timer(t);
+				ui.cancel_timer_for(root, t);
 			}
 			spring_back(ui, view);
 			return;
@@ -2623,20 +2583,19 @@ fn overscroll<A: CodeHost>(
 		return;
 	}
 	if let Some(t) = view.scroll.settle.take() {
-		ui.cancel_timer(t);
+		ui.cancel_timer_for(root, t);
 	}
-	view.scroll.settle = Some(ui.after(SETTLE_MS, move |app: &mut A| {
-		let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
-			return;
-		};
-		view.scroll.settle = None;
-		view.scroll.band.release();
-		spring_back(ui, view);
+	view.scroll.settle = Some(ui.after_for(root, SETTLE_MS, move |ui| {
+		host::run_view(ui, root, |ui, view, _| {
+			view.scroll.settle = None;
+			view.scroll.band.release();
+			spring_back(ui, view);
+		});
 	}));
 }
 
 /// Eases the text back to rest (the band was just released).
-fn spring_back<A: 'static>(ui: &mut Ui<A>, view: &CodeView) {
+fn spring_back(ui: &mut stencil_ui::Document, view: &CodeView) {
 	ui.add_class(view.nodes.text, "settle");
 	ui.style(view.nodes.text)
 		.set(P::Transform, TransformFn::translate_y(0.0));
@@ -2644,11 +2603,8 @@ fn spring_back<A: 'static>(ui: &mut Ui<A>, view: &CodeView) {
 
 /// Pinch: the shared font size, through the host (the line under the
 /// fingers stays put).
-fn magnify<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	let px = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
+fn magnify(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	host::run(ui, root, |ui, view, doc, out| {
 		ev.prevent();
 		ev.stop();
 		view.clear_wheel();
@@ -2663,122 +2619,111 @@ fn magnify<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		}
 		view.font.pinch = 1.0;
 		// Keep the row under the fingers at the same y after the re-fit.
-		if let Some((_, row, _)) = view.hit_at(ui, &doc, ev.x, ev.y) {
-			let origin = ui.rect(view.nodes.text);
+		if let Some((_, row, _)) = view.hit_at(ui, doc, ev.x, ev.y) {
+			let origin = ui.rect(view.nodes.text).raw();
 			let (line, sub) = view.text.map.line_of(row);
 			view.font.zoom_anchor = Some((line, sub, ev.y - origin.y));
 		}
-		want
-	};
-	app.set_font_size(id, px);
+		out.push(CodeAction::FontSize(want));
+	});
 }
 
 /// Press on the rail: a mark goes there ([`CodeView::jump`]), the thumb is
 /// held to drag, the bare track pages toward the press.
-fn bar_down<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn bar_down(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
-	let moved = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
+	host::run(ui, root, |ui, view, doc, out| {
 		view.clear_wheel();
 		view.show_bar(ui);
-		match rail::press(ui, view.nodes.bar, ev) {
-			Some(Hit::Mark(i)) => view.jump(ui, &doc, i),
+		let moved = match rail::press(ui, view.nodes.bar, ev) {
+			Some(Hit::Mark(i)) => view.jump(ui, doc, i),
 			Some(Hit::Track(at)) => {
 				let page = f64::from(view.text.size[1]) - view.row_h();
 				let dy = if at < view.offset() { -page } else { page };
-				view.scroll_px(ui, &doc, 0.0, dy);
+				view.scroll_px(ui, doc, 0.0, dy);
 				false
 			},
 			Some(Hit::Thumb) | None => false,
+		};
+		if moved {
+			out.push(CodeAction::SelectionChanged);
 		}
-	};
-	if moved {
-		app.selection_changed(id);
-	}
+	});
 }
 
 /// The pointer over the rail: a held thumb scrolls to where it is dragged
 /// (in f64); a free pointer names the mark under it.
-fn bar_move<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn bar_move(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	if !rail::held(ui, view.nodes.bar) {
-		rail::hover(ui, view.nodes.bar, Some(ev.y));
-		return;
-	}
-	let Some(rail::Drag::Thumb(off)) = rail::drag(ui, view.nodes.bar, ev) else {
-		return;
-	};
-	view.clear_wheel();
-	view.set_offset(off);
-	view.show_bar(ui);
-	view.layout(ui, &doc);
+	host::lend(ui, root, |ui, view, doc| {
+		if !rail::held(ui, view.nodes.bar) {
+			rail::hover(ui, view.nodes.bar, Some(ev.y));
+			return;
+		}
+		let Some(rail::Drag::Thumb(off)) = rail::drag(ui, view.nodes.bar, ev) else {
+			return;
+		};
+		view.clear_wheel();
+		view.set_offset(off);
+		view.show_bar(ui);
+		view.layout(ui, doc);
+	});
 }
 
 /// Release of the rail: a click on a mark under the thumb goes there.
-fn bar_up<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn bar_up(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	let moved = {
-		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
-		};
+	host::run(ui, root, |ui, view, doc, out| {
 		view.show_bar(ui);
-		rail::release(ui, view.nodes.bar).is_some_and(|i| view.jump(ui, &doc, i))
-	};
-	if moved {
-		app.selection_changed(id);
-	}
+		if rail::release(ui, view.nodes.bar).is_some_and(|i| view.jump(ui, doc, i)) {
+			out.push(CodeAction::SelectionChanged);
+		}
+	});
 }
 
 /// Press on the minimap: captures the pointer and scrubs to the clicked line.
-fn minimap_down<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn minimap_down(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	ui.set_pointer_capture(view.nodes.minimap);
-	{
-		let mut mm = view.minimap.borrow_mut();
-		mm.dragging = true;
-		mm.hovered = true;
-	}
-	view.scrub_minimap(ui, &doc, ev.y);
+	host::lend(ui, root, |ui, view, doc| {
+		ui.set_pointer_capture(view.nodes.minimap);
+		{
+			let mut mm = view.minimap.borrow_mut();
+			mm.dragging = true;
+			mm.hovered = true;
+		}
+		view.scrub_minimap(ui, doc, ev.y);
+	});
 }
 
 /// Motion over the minimap: drags scrub smoothly; free hover highlights the
 /// slider.
-fn minimap_move<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn minimap_move(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-		return;
-	};
-	let dragging = {
-		let mut mm = view.minimap.borrow_mut();
-		mm.hovered = true;
-		mm.dragging
-	};
-	if dragging {
-		view.scrub_minimap(ui, &doc, ev.y);
-	} else {
-		ui.mark_paint(view.nodes.minimap);
-	}
+	host::lend(ui, root, |ui, view, doc| {
+		let dragging = {
+			let mut mm = view.minimap.borrow_mut();
+			mm.hovered = true;
+			mm.dragging
+		};
+		if dragging {
+			view.scrub_minimap(ui, doc, ev.y);
+		} else {
+			ui.mark_paint(view.nodes.minimap);
+		}
+	});
 }
 
 /// Release on the minimap: ends the scrub drag.
-fn minimap_up<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+fn minimap_up(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
-	let Some(CodeMut { ui, view, .. }) = app.code(id, slot) else {
-		return;
-	};
-	view.minimap.borrow_mut().dragging = false;
-	ui.release_pointer_capture();
-	ui.mark_paint(view.nodes.minimap);
+	if let Some(n) = ui.state_mut::<host::CodeNode>(root) {
+		n.view.minimap.borrow_mut().dragging = false;
+		let minimap = n.view.nodes.minimap;
+		ui.release_pointer_capture();
+		ui.mark_paint(minimap);
+	}
 }
 
 #[cfg(test)]

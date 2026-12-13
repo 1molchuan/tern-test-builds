@@ -20,7 +20,10 @@ pub fn navigate(app: &mut Tern, pane_id: u64, dir: PathBuf) {
 	if !app.session.navigate_explorer(pane_id, dir) {
 		return;
 	}
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.clear_selection_and_transient();
 	}
 	app.render();
@@ -33,7 +36,10 @@ pub fn go_back(app: &mut Tern, pane_id: u64) {
 		.update_explorer(pane_id, |b| b.go_back())
 		.unwrap_or(false)
 	{
-		if let Some(view) = app.stage.explorer_mut(pane_id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+		{
 			view.clear_selection_and_transient();
 		}
 		app.render();
@@ -47,7 +53,10 @@ pub fn go_forward(app: &mut Tern, pane_id: u64) {
 		.update_explorer(pane_id, |b| b.go_forward())
 		.unwrap_or(false)
 	{
-		if let Some(view) = app.stage.explorer_mut(pane_id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+		{
 			view.clear_selection_and_transient();
 		}
 		app.render();
@@ -66,7 +75,10 @@ pub fn go_up(app: &mut Tern, pane_id: u64) {
 		.update_explorer(pane_id, |b| b.go_up())
 		.unwrap_or(false)
 	{
-		if let Some(view) = app.stage.explorer_mut(pane_id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+		{
 			view.clear_selection_and_transient();
 			// Remember the folder we came from so we can select it once listed.
 			view.pending_select = prev;
@@ -166,7 +178,10 @@ pub fn paste_into(app: &mut Tern, pane_id: u64, into: Option<PathBuf>) {
 	} else {
 		Op::Copy { items: clip.paths.clone(), into: dest }
 	};
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.backend.run_op(op);
 	}
 	if clip.cut {
@@ -189,7 +204,10 @@ pub fn duplicate_selected(app: &mut Tern, pane_id: u64) {
 	else {
 		return;
 	};
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.backend.run_op(Op::Copy { items: paths, into: dir });
 	}
 	app.render();
@@ -201,20 +219,11 @@ pub fn trash_selected(app: &mut Tern, pane_id: u64) {
 	if paths.is_empty() {
 		return;
 	}
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.backend.run_op(Op::Trash { items: paths });
-	}
-	app.render();
-}
-
-/// Permanently deletes the selected items (irreversible).
-pub fn delete_selected(app: &mut Tern, pane_id: u64) {
-	let paths = selected_paths(app, pane_id);
-	if paths.is_empty() {
-		return;
-	}
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
-		view.backend.run_op(Op::Delete { items: paths });
 	}
 	app.render();
 }
@@ -237,12 +246,15 @@ pub fn create_new(app: &mut Tern, pane_id: u64, is_dir: bool) {
 	};
 	let existing: Vec<String> = app
 		.stage
-		.explorer(pane_id)
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
 		.map(|v| v.visible.iter().map(|e| e.name.clone()).collect())
 		.unwrap_or_default();
 	let name = unique_name(base_name, &existing);
 	let target = dir.join(&name);
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.pending_rename = Some(target.clone());
 		view.pending_select = Some(target.clone());
 		view
@@ -258,7 +270,10 @@ pub fn start_rename(app: &mut Tern, pane_id: u64, path: Option<PathBuf>) {
 	let Some(target) = target else {
 		return;
 	};
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.renaming = Some(target);
 		view.rename_needs_focus = true;
 	}
@@ -268,7 +283,10 @@ pub fn start_rename(app: &mut Tern, pane_id: u64, path: Option<PathBuf>) {
 /// Commits an inline rename from `from` to `new_name`.
 pub fn commit_rename(app: &mut Tern, pane_id: u64, from: PathBuf, new_name: &str) {
 	let trimmed = new_name.trim();
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.renaming = None;
 		view.rename_needs_focus = false;
 	}
@@ -291,7 +309,10 @@ pub fn commit_rename(app: &mut Tern, pane_id: u64, from: PathBuf, new_name: &str
 		return;
 	}
 	let host = hosts::host_of(pane_id);
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.pending_select = Some(to.clone());
 		view
 			.backend
@@ -303,7 +324,10 @@ pub fn commit_rename(app: &mut Tern, pane_id: u64, from: PathBuf, new_name: &str
 
 /// Cancels an active inline rename.
 pub fn cancel_rename(app: &mut Tern, pane_id: u64) {
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.renaming = None;
 		view.rename_needs_focus = false;
 	}
@@ -314,7 +338,7 @@ pub fn cancel_rename(app: &mut Tern, pane_id: u64) {
 pub fn undo(app: &mut Tern, pane_id: u64) {
 	let ran = app
 		.stage
-		.explorer_mut(pane_id)
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
 		.is_some_and(|v| v.backend.undo());
 	if ran {
 		app.render();
@@ -325,7 +349,7 @@ pub fn undo(app: &mut Tern, pane_id: u64) {
 pub fn redo(app: &mut Tern, pane_id: u64) {
 	let ran = app
 		.stage
-		.explorer_mut(pane_id)
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
 		.is_some_and(|v| v.backend.redo());
 	if ran {
 		app.render();
@@ -386,7 +410,10 @@ pub fn handle_op_done(app: &mut Tern, done: OpFinished) {
 
 /// Returns all currently selected paths in `pane_id`.
 pub fn selected_paths(app: &Tern, pane_id: u64) -> Vec<PathBuf> {
-	let Some(view) = app.stage.explorer(pane_id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+	else {
 		return Vec::new();
 	};
 	view.selected_paths()
@@ -394,7 +421,9 @@ pub fn selected_paths(app: &Tern, pane_id: u64) -> Vec<PathBuf> {
 
 /// Returns the cursor/primary selected path in `pane_id`.
 pub fn primary_selected_path(app: &Tern, pane_id: u64) -> Option<PathBuf> {
-	let view = app.stage.explorer(pane_id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)?;
 	view.primary_selected().map(|e| e.path.clone())
 }
 

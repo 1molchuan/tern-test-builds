@@ -668,6 +668,11 @@ pub struct Settings {
 	/// Plugin ids that stay unloaded while [`Self::plugins`] is on.
 	#[side(host | viewer)]
 	pub plugins_disabled:        Vec<String>,
+	/// The capabilities the user let each plugin UI entry reach, by
+	/// `<plugin>/<entry>` (`window` for a window entry): only the names its
+	/// manifest declares and this list approves are granted.
+	#[side(host | viewer)]
+	pub plugin_grants:           std::collections::BTreeMap<String, Vec<String>>,
 	/// The shell's Tab completions show in a native popover at the cursor
 	/// (the shell still decides what completes); off, the shell lists them.
 	pub native_completion:       bool,
@@ -1263,6 +1268,7 @@ impl Default for Settings {
 			fold_output_lines:       crate::profile::FOLD_OUTPUT_LINES,
 			plugins:                 true,
 			plugins_disabled:        Vec::new(),
+			plugin_grants:           std::collections::BTreeMap::new(),
 			native_completion:       true,
 			native_editing:          true,
 			chat_autocorrect:        true,
@@ -1912,6 +1918,19 @@ fn write(dir: &Path, changes: Value) -> io::Result<()> {
 	let tmp = dir.join(format!("{FILE}.tmp"));
 	std::fs::write(&tmp, json)?;
 	std::fs::rename(&tmp, dir.join(FILE))
+}
+
+/// The window's own settings a plugin UI's `settings` capability reads
+/// ([`stencil_plugins::replica::cap::SETTINGS`]), as their JSON values.
+pub fn viewer_projection(settings: &Settings) -> serde_json::Value {
+	let all = serde_json::to_value(settings).unwrap_or_default();
+	let mut out = serde_json::Map::new();
+	for key in stencil_plugins::replica::cap::SETTINGS {
+		if let Some(value) = all.get(*key) {
+			out.insert((*key).to_owned(), value.clone());
+		}
+	}
+	serde_json::Value::Object(out)
 }
 
 /// Why the last queued save failed to write, once (a window shows it).

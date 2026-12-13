@@ -33,31 +33,37 @@
 //! the view's tools, Open, Close), `.tn-lb-frame` (the view, or
 //! `.tn-lb-err` when it cannot decode), `.tn-lb-nav.prev` / `.next`.
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use stencil_editor::{
-	EditorHost, ImageMut, ImageView, Media, MediaMut, MediaView, Zoom,
+	EditorAction, EditorPolicy, ImageHandle, ImageView, Media, MediaHandle, MediaView, Zoom,
 	media::{copy_color, copy_image},
 };
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, Popover, PopoverDismiss, PopoverFocus, PopoverHandle};
 use stencil_markdown_view::MarkdownView;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, Modifiers, NodeId, Ui, ui};
+use stencil_ui::{Document, Key, NodeId, ui};
 
-use self::pull::Pull;
-use super::Tern;
+use super::{Tern, file};
 
 mod phone;
 mod pull;
 
-/// The id the lightbox's image view is hosted under (no block has it).
-pub const BLOCK: u64 = u64::MAX - 2;
+/// Events are routed through the owning dialog, never to its replacement.
+#[derive(Clone, Copy)]
+enum Action {
+	Close,
+	Step(bool),
+	Open,
+}
 
-/// The id the phone's 3D viewer's model view is hosted under: Tern's
-/// `EditorHost` routes its `media` and `asset` asks to [`media`] and
-/// [`asset`].
-pub const MODEL: u64 = u64::MAX - 3;
+#[derive(PartialEq)]
+struct Caption {
+	name:  String,
+	count: String,
+	link:  bool,
+}
 
 /// One image the lightbox steps through.
 #[derive(Clone)]
@@ -86,59 +92,56 @@ pub struct Fence {
 #[derive(Default)]
 pub struct Lightbox {
 	/// The overlay.
-	open:  Option<Shown>,
-	/// The registered overlay.
-	layer: Option<PopoverHandle>,
+	open:  Option<Gallery>,
 	/// How many times the phone's 3D viewer opened (its hint shows the
 	/// first few).
 	hints: u8,
 }
 
-/// The overlay while it shows.
-struct Shown {
-	/// `.tn-lb`.
+/// The gallery data and renderer endpoints shared by both presentations.
+struct Gallery {
+	layer: PopoverHandle,
+	/// The dialog owns focus, pull gestures and the current renderer.
 	root:  NodeId,
-	/// `.tn-lb-frame`, the view's parent.
+	/// The editor mounts each fresh renderer into these two slots.
 	frame: NodeId,
-	/// The bar's slot for the view's tools.
 	tools: NodeId,
-	/// `.tn-lb-name`.
-	name:  NodeId,
-	/// `.tn-lb-count` (the phone's sub-line).
-	count: NodeId,
-	/// The Open button (the desktop's bar).
-	open:  Option<NodeId>,
-	/// The image view (`None` once it failed and its card shows, or for a
-	/// model).
-	view:  Option<ImageView>,
 	/// The phone's 3D viewer's model view.
-	model: Option<MediaView>,
+	model: Option<MediaHandle>,
 	/// The model's fence.
 	fence: Option<Fence>,
 	/// The phone's chrome.
-	phone: Option<phone::Chrome>,
+	phone: Option<phone::Viewer>,
 	/// The images (none for a model).
 	shots: Vec<Shot>,
 	/// The one shown.
 	at:    usize,
-	/// A gesture pulling the picture away.
-	pull:  Pull,
 }
 
-/// The overlay's parts a lightbox keeps, whichever chrome it wears.
-struct Parts {
-	/// `.tn-lb`.
-	root:  NodeId,
-	/// `.tn-lb-frame`.
-	frame: NodeId,
-	/// The view's tools slot.
-	tools: NodeId,
-	/// `.tn-lb-name`.
-	name:  NodeId,
-	/// `.tn-lb-count`.
-	count: NodeId,
-	/// The Open button.
-	open:  Option<NodeId>,
+impl Gallery {
+	fn image(&self, ui: &Document) -> Option<ImageHandle> {
+		ui.state::<ImageHandle>(self.root).copied()
+	}
+}
+
+fn actions(ui: &mut Document, root: NodeId) {
+	ui.set_focus_boundary(root, true);
+	ui.on_action::<Action>(root, move |doc, action| {
+		let action = *action;
+		super::defer(doc, move |app| {
+			if app.lightbox.open.as_ref().is_none_or(|lb| lb.root != root) {
+				return;
+			}
+			match action {
+				Action::Close => {
+					close(app);
+				},
+				Action::Step(forward) => step(app, forward),
+				Action::Open => open_outside(app),
+			}
+		});
+		true
+	});
 }
 
 /// Whether the lightbox shows.
@@ -164,31 +167,30 @@ fn open_on(app: &mut Tern, shots: Vec<Shot>, at: usize, source: bool) {
 	let on_phone = super::phone::on(app);
 	let ui = &mut app.ui;
 	let layer = layer(ui);
-	let (parts, chrome) = if on_phone {
-		let (parts, chrome) = phone::mount(ui, layer.root, false, false);
-		(parts, Some(chrome))
+	let (root, frame, tools, phone) = if on_phone {
+		let (root, frame, tools, viewer) = phone::mount(ui, layer.root, false, false);
+		(root, frame, tools, Some(viewer))
 	} else {
-		(desktop(ui, layer.root), None)
+		let (root, frame, tools) = desktop(ui, layer.root);
+		(root, frame, tools, None)
 	};
-	pull::wire(ui, parts.root);
-	ui.toggle_class(parts.root, "gallery", gallery);
-	stencil_kit::focus::contain(ui, parts.root);
-	app.lightbox.layer = Some(layer);
-	app.lightbox.open = Some(Shown {
-		root: parts.root,
-		frame: parts.frame,
-		tools: parts.tools,
-		name: parts.name,
-		count: parts.count,
-		open: parts.open,
-		view: None,
-		model: None,
-		fence: None,
-		phone: chrome,
-		shots,
-		at,
-		pull: Pull::Idle,
-	});
+	actions(ui, root);
+	pull::wire(ui, root, frame);
+	ui.toggle_class(root, "gallery", gallery);
+	if gallery {
+		ui.provide(root, stencil_code::CodePolicy {
+			keeps: Some(Rc::new(|_, _, press| {
+				let mods = press.mods;
+				!mods.primary
+					&& !mods.secondary
+					&& !mods.alt
+					&& matches!(press.latin_key(), Key::Left | Key::Right)
+			})),
+			..stencil_code::CodePolicy::default()
+		});
+	}
+	app.lightbox.open =
+		Some(Gallery { layer, root, frame, tools, phone, shots, at, model: None, fence: None });
 	show(app, at);
 	if source {
 		phone::set_source(app, true, false);
@@ -197,14 +199,15 @@ fn open_on(app: &mut Tern, shots: Vec<Shot>, at: usize, source: bool) {
 }
 
 /// The modal layer a lightbox lives in, closing it when dismissed.
-fn layer(ui: &mut Ui<Tern>) -> PopoverHandle {
+fn layer(ui: &mut Document) -> PopoverHandle {
 	let layer = Popover::new()
 		.dismiss(PopoverDismiss::Modal)
 		.focus(PopoverFocus::Restore)
-		.on_close(|app: &mut Tern| {
-			close(app);
-		})
-		.open(ui);
+		.open_window_with(ui, |doc| {
+			super::defer(doc, |app| {
+				close(app);
+			});
+		});
 	ui.add_class(layer.root, "tn-lb-host");
 	if let Some(backdrop) = ui.parent(layer.root) {
 		ui.add_class(backdrop, "tn-lb-layer");
@@ -213,37 +216,51 @@ fn layer(ui: &mut Ui<Tern>) -> PopoverHandle {
 }
 
 /// The desktop's overlay: the bar over the frame, the side buttons.
-fn desktop(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
-	let r = ui!(ui, host =>
+fn desktop(ui: &mut Document, host: NodeId) -> (NodeId, NodeId, NodeId) {
+	let mut name = NodeId::default();
+	let mut count = NodeId::default();
+	let mut tools = NodeId::default();
+	let mut open = NodeId::default();
+	let mut frame = NodeId::default();
+	let root = ui!(retain ui, host =>
 		<div class="tn-lb" data-theme="dark" role="dialog" aria-label={tr!("stage.lightbox.image")} tabindex="-1"
-			on:keydown={key}
-			on:pointerdown={backdrop}>
-			<div class="tn-lb-bar" on:pointerdown={bar_press}>
-				<span ref=name class="tn-lb-name"/>
-				<span ref=count class="tn-lb-count"/>
-				<span ref=tools class="tn-lb-tools"/>
-				<button ref=open class="btn sm tn-lb-open" title={tr!("stage.lightbox.open_in_its_app")}
-					on:click={|app: &mut Tern, _| open_outside(app)}><i:open/>{tr!("stage.lightbox.open")}</button>
+			on:keydown={|doc, ev| key(doc, ev)}
+			on:pointerdown={|doc, ev| backdrop(doc, ev)}>
+			<div class="tn-lb-bar" on:pointerdown={|doc, ev| bar_press(doc, ev)}>
+				<span ref={&mut name} class="tn-lb-name"/>
+				<span ref={&mut count} class="tn-lb-count"/>
+				<span ref={&mut tools} class="tn-lb-tools"/>
+				<button ref={&mut open} class="btn sm tn-lb-open" title={tr!("stage.lightbox.open_in_its_app")}
+					on:click={Action::Open}><i:open/>{tr!("stage.lightbox.open")}</button>
 				<button class="icon-btn tn-lb-close" title={tr!("stage.lightbox.close_esc")} aria-label={tr!("stage.lightbox.close")}
-					on:click={|app: &mut Tern, _| { close(app); }}><i:x/></button>
+					on:click={Action::Close}><i:x/></button>
 			</div>
-			<div ref=frame class="tn-lb-frame"/>
+			<div ref={&mut frame} class="tn-lb-frame"/>
 			<button class="icon-btn tn-lb-nav prev" title={tr!("stage.lightbox.previous_image")} aria-label={tr!("stage.lightbox.previous_image_2")}
-				on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
-				on:click={|app: &mut Tern, _| step(app, false)}><i:chev-r/></button>
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={Action::Step(false)}><i:chev-r/></button>
 			<button class="icon-btn tn-lb-nav next" title={tr!("stage.lightbox.next_image")} aria-label={tr!("stage.lightbox.next_image_2")}
-				on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
-				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-r/></button>
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={Action::Step(true)}><i:chev-r/></button>
 		</div>
 	);
-	Parts {
-		root:  r.root,
-		frame: r.frame,
-		tools: r.tools,
-		name:  r.name,
-		count: r.count,
-		open:  Some(r.open),
-	}
+	ui.watch_context::<Caption>(name, |doc, node| {
+		if let Some(caption) = doc.context::<Caption>(node) {
+			let name = caption.name.clone();
+			doc.set_text(node, &name);
+		}
+	});
+	ui.watch_context::<Caption>(count, |doc, node| {
+		if let Some(caption) = doc.context::<Caption>(node) {
+			let count = caption.count.clone();
+			doc.set_text(node, &count);
+		}
+	});
+	ui.watch_context::<Caption>(open, |doc, node| {
+		let link = doc.context::<Caption>(node).is_some_and(|c| c.link);
+		doc.toggle_class(node, "off", !link);
+	});
+	(root, frame, tools)
 }
 
 /// Shows mermaid diagram `source` large (a figure's Open).
@@ -280,15 +297,16 @@ pub fn open_diagram(app: &mut Tern, source: &str) {
 /// Open and drawings to [`open_diagram`], as program surfaces do: for
 /// Tern's own markdown (Carly's answers, notebooks), whose buttons else
 /// say "Copied" and copy nothing.
-pub fn hooked(view: MarkdownView<Tern>) -> MarkdownView<Tern> {
+pub fn hooked(view: MarkdownView) -> MarkdownView {
 	view
-		.on_copy(|app: &mut Tern, text: &str| app.ui.copy(text.to_owned()))
-		.on_open(|app: &mut Tern, _, source: &str, _| {
+		.on_copy(|doc, text| doc.copy(text.to_owned()))
+		.on_open(|doc, _, source, fig| {
 			// After the click finishes bubbling, as surfaces' figures open
 			// it (their asks run after the event).
 			let source = source.to_owned();
-			app.ui
-				.after(0.0, move |app: &mut Tern| open_diagram(app, &source));
+			doc.after_for(fig, 0.0, move |doc| {
+				super::defer(doc, move |app| open_diagram(app, &source));
+			});
 		})
 }
 
@@ -320,84 +338,116 @@ pub fn open_model(app: &mut Tern, lang: &str, source: String) {
 	super::menus::close(app);
 	let hint = app.lightbox.hints < phone::HINTS;
 	app.lightbox.hints = app.lightbox.hints.saturating_add(1);
-	let waker = EditorHost::waker(app);
+	let waker = file::editor_host::waker(app);
 	let ui = &mut app.ui;
 	let layer = layer(ui);
-	let (parts, chrome) = phone::mount(ui, layer.root, true, hint);
+	let (root, frame, tools, viewer) = phone::mount(ui, layer.root, true, hint);
+	actions(ui, root);
 	let bytes: Arc<[u8]> = Arc::from(source.as_bytes());
-	let mut view = MediaView::new(parts.frame, parts.tools, MODEL);
+	let mut view = MediaView::new(frame, tools);
 	view.show(ui, Media::Model(&bytes), &format!("fence.{lang}"), &waker);
 	if let Some(model) = view.model() {
-		model.focus(ui);
+		model.with(ui, |ui, model| model.focus(ui));
 	}
+	let model = MediaHandle::mount_view(ui, view);
+	let model_root = model.root();
+	let no_files = tr!("stage.lightbox.avatar_no_files").into_owned();
+	ui.on_action::<EditorAction>(model_root, move |doc, action| match action {
+		EditorAction::Asset(path) => {
+			let path = path.clone();
+			let msg = no_files.clone();
+			model.with(doc, |doc, m| m.asset(doc, &path, Err(msg)));
+			true
+		},
+		_ => false,
+	});
 	let title = phone::model_title(lang, &source);
-	ui.set_text(parts.name, &title);
-	ui.set_attr(parts.root, "aria-label", tr!("stage.lightbox.model_label", title = &title));
-	stencil_kit::focus::contain(ui, parts.root);
-	app.lightbox.layer = Some(layer);
-	app.lightbox.open = Some(Shown {
-		root:  parts.root,
-		frame: parts.frame,
-		tools: parts.tools,
-		name:  parts.name,
-		count: parts.count,
-		open:  parts.open,
-		view:  None,
-		model: Some(view),
+	ui.set_attr(root, "aria-label", tr!("stage.lightbox.model_label", title = &title));
+	ui.provide(root, Caption { name: title, count: String::new(), link: false });
+	app.lightbox.open = Some(Gallery {
+		layer,
+		root,
+		frame,
+		tools,
+		model: Some(model),
 		fence: Some(Fence { lang: lang.to_owned(), text: source }),
-		phone: Some(chrome),
+		phone: Some(viewer),
 		shots: Vec::new(),
-		at:    0,
-		pull:  Pull::Idle,
+		at: 0,
 	});
 	app.render();
 }
 
 /// Shows image `at` in a fresh view (opening fitted).
 fn show(app: &mut Tern, at: usize) {
-	let waker = EditorHost::waker(app);
+	let waker = file::editor_host::waker(app);
 	let Tern { ui, lightbox, .. } = app;
 	let Some(lb) = lightbox.open.as_mut() else {
 		return;
 	};
-	let Some(shot) = lb.shots.get(at).cloned() else {
+	let Some(shot) = lb.shots.get(at) else {
 		return;
 	};
 	lb.at = at;
-	pull::reset(ui, lb);
-	if let Some(view) = lb.view.take() {
+	pull::reset(ui, lb.root);
+	if let Some(view) = ui.take_state::<ImageHandle>(lb.root) {
 		view.unmount(ui);
+	} else {
+		failure(ui, lb.frame, None);
 	}
-	ui.clear_children(lb.frame);
-	ui.clear_children(lb.tools);
-	let mut view = ImageView::mount(ui, lb.frame, lb.tools, BLOCK);
-	view.set_wheel_zoom(true);
+	let view = ImageHandle::mount(ui, lb.frame, lb.tools);
+	let view_root = view.root();
+	let policy_waker = waker.clone();
+	ui.provide(view_root, EditorPolicy {
+		waker: Some(Rc::new(move |_, _| policy_waker.clone())),
+		..EditorPolicy::default()
+	});
+	ui.on_action::<EditorAction>(view_root, move |doc, action| match action {
+		EditorAction::Menu { x, y, at: stencil_code::MenuContext::Image { pixel } } => {
+			let (x, y, pixel) = (*x, *y, *pixel);
+			super::defer(doc, move |app| {
+				if app.lightbox.open.as_ref().and_then(|lb| lb.image(&app.ui)) == Some(view) {
+					menu(app, x, y, pixel.is_some());
+				}
+			});
+			true
+		},
+		EditorAction::CopyImage(data) => {
+			let data = data.clone();
+			super::defer(doc, move |app| app.system.set_clipboard(data));
+			true
+		},
+		EditorAction::Feel(feel) => {
+			let feel = *feel;
+			super::defer(doc, move |app| file::code_host::feel(app, feel));
+			true
+		},
+		_ => false,
+	});
 	let name = if shot.name.is_empty() {
 		tr!("stage.lightbox.image")
 	} else {
 		std::borrow::Cow::Borrowed(shot.name.as_str())
 	};
-	view.load(ui, shot.bytes, &name, &waker);
-	view.focus(ui);
-	lb.view = Some(view);
-	ui.set_text(lb.name, &name);
+	view.with(ui, |ui, v| {
+		v.set_wheel_zoom(true);
+		v.load(ui, Arc::clone(&shot.bytes), &name, &waker);
+		v.focus(ui);
+	});
+	ui.set_state(lb.root, view);
 	ui.set_attr(
 		lb.root,
 		"aria-label",
 		tr!("stage.lightbox.image_2", name = AsRef::<str>::as_ref(&name),),
 	);
-	if lb.phone.is_some() {
-		phone::shown(app);
-		return;
-	}
-	let count = if lb.shots.len() > 1 {
+	let count = if lb.phone.is_none() && lb.shots.len() > 1 {
 		format!("{} / {}", at + 1, lb.shots.len())
 	} else {
 		String::new()
 	};
-	ui.set_text(lb.count, &count);
-	if let Some(open) = lb.open {
-		ui.toggle_class(open, "off", shot.href.is_none());
+	ui.provide(lb.root, Caption { name: name.into_owned(), count, link: shot.href.is_some() });
+	if lb.phone.is_some() {
+		phone::shown(app);
 	}
 }
 
@@ -434,38 +484,25 @@ fn open_outside(app: &mut Tern) {
 	app.system.open_url(&href);
 }
 
-/// Keys the image view leaves: Esc closes, ←/→ step through the images
-/// (the view gives them up while there are several, [`keeps`]).
-fn key(app: &mut Tern, ev: &mut Event) {
+/// The gallery's CodePolicy reserves plain arrows for stepping; the layer owns
+/// Esc.
+fn key(doc: &mut Document, ev: &mut stencil_ui::Event) {
 	let plain = !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt;
-	match ev.key {
-		Some(Key::Left) if plain => step(app, false),
-		Some(Key::Right) if plain => step(app, true),
+	let forward = match ev.key {
+		Some(Key::Left) if plain => false,
+		Some(Key::Right) if plain => true,
 		_ => return,
-	}
+	};
 	ev.prevent();
 	ev.stop();
-}
-
-/// Whether the lightbox's view gives `key` up to it
-/// ([`CodeHost::keeps`](stencil_code::CodeHost::keeps)): plain ←/→ while there
-/// are images to step to.
-pub fn keeps(app: &Tern, key: &Key, mods: Modifiers) -> bool {
-	let plain = !mods.primary && !mods.secondary && !mods.alt;
-	plain
-		&& matches!(key, Key::Left | Key::Right)
-		&& app
-			.lightbox
-			.open
-			.as_ref()
-			.is_some_and(|lb| lb.shots.len() > 1)
+	doc.emit(ev.current, Action::Step(forward));
 }
 
 /// A press on the bar's own empty space closes the lightbox like the margin;
 /// one on its name or buttons stays.
-fn bar_press(app: &mut Tern, ev: &mut Event) {
+fn bar_press(doc: &mut Document, ev: &mut stencil_ui::Event) {
 	if ev.target == ev.current {
-		close(app);
+		doc.emit(ev.current, Action::Close);
 	}
 	ev.stop();
 }
@@ -473,44 +510,30 @@ fn bar_press(app: &mut Tern, ev: &mut Event) {
 /// A press anywhere that is not the image (the dimmed margin, the frame
 /// around a fitted image, the stage beside it) closes the lightbox; the
 /// bar, buttons and popovers stop their own presses or are not bare.
-fn backdrop(app: &mut Tern, ev: &mut Event) {
-	let Some(lb) = app.lightbox.open.as_ref() else {
-		return;
-	};
-	let bare = ev.target == lb.root
-		|| ev.target == lb.frame
-		|| lb
-			.view
-			.as_ref()
-			.is_some_and(|v| v.bare_at(&app.ui, ev.target, ev.x, ev.y));
+fn backdrop(doc: &mut Document, ev: &mut stencil_ui::Event) {
+	let bare = ev.target == ev.current
+		|| doc.has_class(ev.target, "tn-lb-frame")
+		|| doc
+			.state::<ImageHandle>(ev.current)
+			.and_then(|v| v.get(doc))
+			.is_some_and(|v| v.bare_at(doc, ev.target, ev.x, ev.y));
 	if bare {
-		close(app);
 		ev.stop();
+		doc.emit(ev.current, Action::Close);
 	}
 }
 
-/// The lightbox's image view, for [`EditorHost::image`].
-pub fn image(app: &mut Tern) -> Option<ImageMut<'_, Tern>> {
-	let Tern { ui, lightbox, .. } = app;
-	let view = lightbox.open.as_mut()?.view.as_mut()?;
-	Some(ImageMut { ui, view })
-}
-
-/// The phone's 3D viewer's model view, for [`EditorHost::media`] (id
-/// [`MODEL`]).
-pub fn media(app: &mut Tern) -> Option<MediaMut<'_, Tern>> {
-	let Tern { ui, lightbox, .. } = app;
-	let view = lightbox.open.as_mut()?.model.as_mut()?;
-	Some(MediaMut { ui, view })
-}
-
-/// A file the 3D viewer's model names beside itself ([`EditorHost::asset`]
-/// for [`MODEL`]): a fence loads none, as the chat's figure does, so the
-/// parts it names keep their fallback colors.
-pub fn asset(app: &mut Tern, path: &str) {
-	if let Some(MediaMut { ui, view }) = media(app) {
-		view.asset(ui, path, Err(tr!("stage.lightbox.avatar_no_files").into_owned()));
-	}
+fn failure(ui: &mut Document, frame: NodeId, message: Option<(&str, &str)>) {
+	ui!(patch ui, frame =>
+		<div class="tn-lb-frame">
+			if let Some((title, detail)) = message {
+				<div class="tn-lb-err" role="status">
+					<span class="tn-lb-err-t">{title}</span>
+					<span class="tn-lb-err-s">{detail}</span>
+				</div>
+			}
+		</div>
+	);
 }
 
 /// Advances the view (decodes landing, camera motion); a view that cannot
@@ -524,13 +547,15 @@ pub fn tick(app: &mut Tern) -> bool {
 			return false;
 		};
 		let mut more = false;
-		if let Some(view) = lb.view.as_mut() {
+		if let Some(view) = lb.image(ui) {
 			more |= view.tick(ui, now);
-			if let Some(failure) = view.failure() {
-				let detail = failure.detail.clone();
-				if let Some(view) = lb.view.take() {
-					view.unmount(ui);
-				}
+			if let Some(detail) = view
+				.get(ui)
+				.and_then(ImageView::failure)
+				.map(|f| f.detail.clone())
+			{
+				ui.take_state::<ImageHandle>(lb.root);
+				view.unmount(ui);
 				let mermaid = lb.phone.is_some()
 					&& lb
 						.shots
@@ -545,17 +570,12 @@ pub fn tick(app: &mut Tern) -> bool {
 				} else {
 					(tr!("stage.lightbox.image_failed"), detail)
 				};
-				ui!(ui, lb.frame =>
-					<div class="tn-lb-err" role="status">
-						<span class="tn-lb-err-t">{title}</span>
-						<span class="tn-lb-err-s">{detail}</span>
-					</div>
-				);
+				failure(ui, lb.frame, Some((&title, &detail)));
 				more = false;
 			}
 		}
-		if let Some(model) = lb.model.as_mut() {
-			more |= stencil_editor::media::tick(ui, &mut [model], now);
+		if let Some(model) = lb.model {
+			more |= stencil_editor::media::tick_handles(ui, &[model], now);
 		}
 		more
 	};
@@ -565,37 +585,40 @@ pub fn tick(app: &mut Tern) -> bool {
 /// The image's context menu at viewport (`x`, `y`); `pixel`: the pointer
 /// is over the image (Copy color applies).
 pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
+	let Some(view) = app.lightbox.open.as_ref().and_then(|lb| lb.image(&app.ui)) else {
+		return;
+	};
+	let view_root = view.root();
 	let mut items = vec![
 		MenuItem::new(tr!("stage.lightbox.copy_image"))
-			.lead(Icon::Copy)
+			.lead(stencil_tern_icons::Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
-			.on_click(|app: &mut Tern| copy_image(app, BLOCK)),
+			.on_click(move |doc| copy_image(doc, view_root)),
 	];
 	if pixel {
 		items.push(
 			MenuItem::new(tr!("stage.lightbox.copy_color"))
-				.lead(Icon::Image)
+				.lead(stencil_tern_icons::Icon::Image)
 				.sub(crate::view::menus::glyphs("⇧⌘C"))
-				.on_click(|app: &mut Tern| copy_color(app, BLOCK)),
+				.on_click(move |doc| copy_color(doc, view_root)),
 		);
 	}
 	let zoom = |to: Zoom| {
-		move |app: &mut Tern| {
-			if let Some(ImageMut { ui, view }) = image(app) {
-				view.zoom(ui, to, None);
-			}
+		move |doc: &mut Document| {
+			view.with(doc, |doc, v| v.zoom(doc, to, None));
+			super::defer(doc, Tern::render);
 		}
 	};
 	items.push(MenuItem::separator());
 	items.push(
 		MenuItem::new(tr!("stage.lightbox.fit"))
-			.lead(Icon::Fit)
+			.lead(stencil_tern_icons::Icon::Fit)
 			.sub(crate::view::menus::glyphs("⌘0"))
 			.on_click(zoom(Zoom::Fit)),
 	);
 	items.push(
 		MenuItem::new(tr!("stage.lightbox.actual_size"))
-			.lead(Icon::ZoomIn)
+			.lead(stencil_tern_icons::Icon::ZoomIn)
 			.on_click(zoom(Zoom::Hundred)),
 	);
 	let href = app
@@ -607,8 +630,8 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 		items.push(MenuItem::separator());
 		items.push(
 			MenuItem::new(tr!("stage.lightbox.open_in_its_app_2"))
-				.lead(Icon::Open)
-				.on_click(open_outside),
+				.lead(stencil_tern_icons::Icon::Open)
+				.on_click(|doc| super::defer(doc, open_outside)),
 		);
 	}
 	super::menus::open_at(app, x, y, items);
@@ -620,16 +643,14 @@ pub fn close(app: &mut Tern) -> bool {
 	let Some(mut lb) = app.lightbox.open.take() else {
 		return false;
 	};
-	pull::stop(&mut app.ui, &lb.pull);
-	if let Some(view) = lb.view.take() {
+	pull::stop(&mut app.ui, lb.root);
+	if let Some(view) = app.ui.take_state::<ImageHandle>(lb.root) {
 		view.unmount(&mut app.ui);
 	}
 	if let Some(model) = lb.model.take() {
 		model.unmount(&mut app.ui);
 	}
-	if let Some(layer) = app.lightbox.layer.take() {
-		layer.close(&mut app.ui);
-	}
+	lb.layer.close(&mut app.ui);
 	let focused = app.ui.focused();
 	super::stage::return_focus(app, focused);
 	app.render();
@@ -640,8 +661,11 @@ pub fn close(app: &mut Tern) -> bool {
 /// scenarios settle on; true without a lightbox.
 pub fn settled(app: &Tern) -> bool {
 	app.lightbox.open.as_ref().is_none_or(|lb| {
-		lb.view.as_ref().is_none_or(ImageView::settled)
-			&& lb.model.as_ref().is_none_or(MediaView::settled)
+		lb.image(&app.ui)
+			.is_none_or(|v| v.get(&app.ui).is_none_or(ImageView::settled))
+			&& lb
+				.model
+				.is_none_or(|m| m.get(&app.ui).is_none_or(|m| m.settled(&app.ui)))
 	})
 }
 
@@ -650,16 +674,17 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	let Some(lb) = app.lightbox.open.as_ref() else {
 		return serde_json::Value::Null;
 	};
+	let img = lb.image(&app.ui).and_then(|v| v.get(&app.ui));
 	let mut state = serde_json::json!({
 		"at": lb.at,
 		"count": lb.shots.len(),
 		"name": lb.shots.get(lb.at).map(|s| s.name.clone()),
-		"zoom": lb.view.as_ref().map(|v| v.facts().zoom),
-		"rect": lb.view.as_ref().and_then(ImageView::image_rect),
-		"failed": lb.view.is_none() && lb.model.is_none(),
+		"zoom": img.map(|v| v.facts().zoom),
+		"rect": img.and_then(ImageView::image_rect),
+		"failed": img.is_none() && lb.model.is_none(),
 	});
-	if let Some(chrome) = &lb.phone {
-		state["phone"] = phone::state(chrome, lb);
+	if lb.phone.is_some() {
+		state["phone"] = phone::state(lb, &app.ui);
 	}
 	state
 }

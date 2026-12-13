@@ -3,7 +3,10 @@
    (termview's .tv-tsel-anchor: above it, .below under it, .inside at its
    top), paged with ▸ / ◂. Pops in over .2s (.96→1 + fade); pages slide in
    from their side. */
-html.tn-phone .ts-menu {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope .ts-menu {
 	position: absolute;
 	left: 8px;
 	right: 8px;
@@ -74,6 +77,7 @@ html.tn-phone .ts-menu {
 	}
 	& .ts-arrow.prev svg {
 		transform: rotate(180deg);
+	}
 	}
 }
 @keyframes tsPop {

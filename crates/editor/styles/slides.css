@@ -4,7 +4,8 @@
    notes drawer, and toolbar controls in `.ed-tools`. */
 
 /* ---------- root & layout */
-.ed-slides {
+@scope (.ed-slides) {
+:scope {
 	position: relative;
 	flex: 1;
 	display: flex;
@@ -317,7 +318,9 @@
 }
 
 /* ---------- toolbar controls (mounted in `.ed-tools`) */
-.ed-slides-tools {
+}
+@scope (.ed-slides-tools) {
+:scope {
 	display: flex;
 	align-items: center;
 	gap: 2px;
@@ -360,4 +363,5 @@
 	text-box: trim-both cap alphabetic;
 	color: var(--t2);
 	white-space: nowrap;
+}
 }

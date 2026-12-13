@@ -114,7 +114,7 @@ impl Host {
 	/// through [`App::resized`](crate::App::resized) after the current
 	/// callback returns.
 	pub fn set_content_size(&mut self, size: Size) {
-		self.shared.set_content_size(size.as_dsize());
+		self.shared.defer(Deferred::ContentSize(size.as_dsize()));
 	}
 
 	/// Whether the user is moving or resizing the window (the system's
@@ -162,7 +162,7 @@ impl Host {
 	/// [`Chrome::None`](crate::Chrome::None) windows keep their caption and
 	/// ignore it, as every window does a repeat of the current request.
 	pub fn request_decorations(&mut self, decorations: Decorations) {
-		self.shared.request_decorations(decorations);
+		self.shared.defer(Deferred::Decorations(decorations));
 	}
 
 	/// Minimizes the window after the current callback returns.
@@ -925,7 +925,7 @@ impl Host {
 		if let wpe::Recovery::Moved(moved) = recovery {
 			let webviews = &shared.webviews;
 			webviews.create(id, shared, &moved.url, moved.rect);
-			webviews.update(shared, id, moved.rect, Some(&moved.look));
+			webviews.update(shared, id, moved.rect, Some(moved.look));
 			webviews.restack(id, moved.above);
 			webviews.set_visible(shared, id, moved.visible);
 			if moved.focused {
@@ -979,10 +979,9 @@ impl Host {
 	/// window.
 	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
-		if self.shared.wpe.has(id) {
-			return self.shared.wpe.set_visible(&self.shared, id, visible);
-		}
-		self.shared.webviews.set_visible(&self.shared, id, visible);
+		self
+			.shared
+			.defer(Deferred::Web(WebMutation::Visible(id, visible)));
 	}
 
 	/// Loads `url` in web view `id`.
@@ -1020,19 +1019,15 @@ impl Host {
 	/// app's surface.
 	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
-		if self.shared.wpe.has(id) {
-			return self.shared.wpe.focus(&self.shared, id, focus);
-		}
-		self.shared.webviews.focus(&self.shared, id, focus);
+		self
+			.shared
+			.defer(Deferred::Web(WebMutation::Focus(id, focus)));
 	}
 
 	/// Removes web view `id`.
 	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
-		if self.shared.wpe.has(id) {
-			return self.shared.wpe.destroy(&self.shared, id);
-		}
-		self.shared.webviews.destroy(&self.shared, id);
+		self.shared.defer(Deferred::Web(WebMutation::Destroy(id)));
 	}
 
 	/// Moves web view `id` to `rect` (view points) and, with `look`, gives
@@ -1044,24 +1039,20 @@ impl Host {
 	/// [`webview_alpha`](Self::webview_alpha)).
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		if self.shared.wpe.has(id) {
-			return self
-				.shared
-				.wpe
-				.update(&self.shared, id, rect.as_drect(), look);
-		}
-		self
-			.shared
-			.webviews
-			.update(&self.shared, id, rect.as_drect(), look);
+		self.shared.defer(Deferred::Web(WebMutation::Place(
+			id,
+			rect,
+			look.map(|l| Rc::new(l.clone())),
+		)));
 	}
 
 	/// Stacks the web views in `order`, back to front (`SetWindowPos`);
 	/// views it leaves out go behind.
 	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
-		self.shared.wpe.order(order);
-		self.shared.webviews.order(order);
+		self
+			.shared
+			.defer(Deferred::Web(WebMutation::Order(order.to_vec())));
 	}
 
 	/// Takes a still of web view `id`'s page (`CapturePreview`), delivered
@@ -1163,14 +1154,63 @@ impl Host {
 /// A handle to an open window, from [`Host::window`] or
 /// [`Host::open_window`]. Main-thread only.
 ///
-/// Showing a window runs its app's callbacks (focus and activation events)
-/// synchronously, nested in the caller's callback when it targets another
-/// window; for the caller's own window they run after the current callback
-/// returns. Using a handle after its window closed is harmless.
+/// Native window mutations requested from an app callback run in order after
+/// the outermost callback, even when they target a different window.
 #[derive(Clone)]
 pub struct Window {
 	/// The window's state.
 	shared: Rc<Shared>,
+}
+
+#[cfg(feature = "webview")]
+pub(super) enum WebMutation {
+	Place(WebViewId, Rect, Option<Rc<crate::WebViewLook>>),
+	Order(Vec<WebViewId>),
+	Visible(WebViewId, bool),
+	Focus(WebViewId, bool),
+	Destroy(WebViewId),
+}
+
+#[cfg(feature = "webview")]
+impl WebMutation {
+	pub(super) fn apply(self, shared: &Shared) {
+		match self {
+			Self::Place(id, rect, look) if shared.wpe.has(id) => {
+				shared.wpe.update(shared, id, rect.as_drect(), look)
+			},
+			Self::Place(id, rect, look) => shared.webviews.update(shared, id, rect.as_drect(), look),
+			Self::Order(order) => {
+				shared.wpe.order(&order);
+				shared.webviews.order(&order);
+			},
+			Self::Visible(id, on) if shared.wpe.has(id) => shared.wpe.set_visible(shared, id, on),
+			Self::Visible(id, on) => shared.webviews.set_visible(shared, id, on),
+			Self::Focus(id, on) if shared.wpe.has(id) => shared.wpe.focus(shared, id, on),
+			Self::Focus(id, on) => shared.webviews.focus(shared, id, on),
+			Self::Destroy(id) if shared.wpe.has(id) => shared.wpe.destroy(shared, id),
+			Self::Destroy(id) => shared.webviews.destroy(shared, id),
+		}
+	}
+}
+
+/// Changes that can synchronously deliver activation and focus messages.
+pub(super) enum WindowAction {
+	Show(bool),
+	Hide,
+	MakeKey,
+	ResignKey,
+}
+
+impl WindowAction {
+	pub(super) fn apply(self, shared: Rc<Shared>) {
+		let window = Window { shared };
+		match self {
+			Self::Show(activate) => window.show_now(activate),
+			Self::Hide => window.hide_now(),
+			Self::MakeKey => window.make_key_now(),
+			Self::ResignKey => window.resign_key_now(),
+		}
+	}
 }
 
 impl Window {
@@ -1178,6 +1218,12 @@ impl Window {
 	/// brings it to the foreground with the keyboard; otherwise it shows
 	/// without activating.
 	pub fn show(&self, activate: bool) {
+		self
+			.shared
+			.defer(Deferred::Window(WindowAction::Show(activate)));
+	}
+
+	fn show_now(&self, activate: bool) {
 		if !self.is_open() {
 			return;
 		}
@@ -1202,6 +1248,10 @@ impl Window {
 
 	/// Hides the window (it stays open).
 	pub fn hide(&self) {
+		self.shared.defer(Deferred::Window(WindowAction::Hide));
+	}
+
+	fn hide_now(&self) {
 		if self.is_open() {
 			// SAFETY: plain show-state change of this thread's window.
 			unsafe { ShowWindow(self.shared.hwnd(), SW_HIDE) };
@@ -1215,6 +1265,10 @@ impl Window {
 	/// activates too: the system lets the app take the foreground right after
 	/// the user's input reached it (a click on the window).
 	pub fn make_key(&self) {
+		self.shared.defer(Deferred::Window(WindowAction::MakeKey));
+	}
+
+	fn make_key_now(&self) {
 		if !self.is_open() {
 			return;
 		}
@@ -1223,13 +1277,17 @@ impl Window {
 		if !foreground.is_null() && foreground != self.shared.hwnd() {
 			self.shared.resign_to.set(foreground);
 		}
-		self.show(true);
+		self.show_now(true);
 	}
 
 	/// Gives the keyboard back after [`make_key`](Self::make_key): while the
 	/// window has the foreground, the window it took it from gets it back
 	/// (else the desktop), so the user's app takes typing again.
 	pub fn resign_key(&self) {
+		self.shared.defer(Deferred::Window(WindowAction::ResignKey));
+	}
+
+	fn resign_key_now(&self) {
 		if !self.is_open() {
 			return;
 		}
@@ -1266,9 +1324,12 @@ impl Window {
 	/// Moves and resizes the window frame (screen points; pixels at the
 	/// scale of the display under it).
 	pub fn set_frame(&self, frame: Rect) {
-		if self.is_open() {
-			system::set_window_frame(self.shared.hwnd(), frame.as_drect());
-		}
+		self.shared.defer(Deferred::Frame(frame.as_drect()));
+	}
+
+	/// Moves the top-left corner in screen points, preserving any queued resize.
+	pub fn set_position(&self, at: Vec2) {
+		self.shared.defer(Deferred::Position(at.as_dvec2()));
 	}
 
 	/// Whether the window is open, shown and not minimized.

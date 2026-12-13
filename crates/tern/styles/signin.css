@@ -1,6 +1,9 @@
 /* The account dialog fills the window; its content keeps the sign-in layout. */
-.tn-signin-layer {
-	position: fixed;
+@layer defaults;
+
+@scope (.tn-signin-layer) {
+	:scope {
+		position: fixed;
 	z-index: 98;
 	padding: 56px 16px 32px;
 	-webkit-app-region: drag;
@@ -220,30 +223,31 @@
 }
 
 /* ---------- short windows: the mark beside its chip, tighter rhythm */
-@media (max-height: 600px) {
-	.tn-signin-layer {
-		padding-top: 44px;
-		padding-bottom: 16px;
-	}
-	.tn-signin-head {
-		flex-direction: row;
-		gap: 10px;
-		margin-bottom: 12px;
-	}
-	.tn-signin-mark {
-		width: 34px;
-		height: 34px;
-		border-radius: 10px;
-		svg {
-			width: 18px;
-			height: 18px;
+	@media (max-height: 600px) {
+		:scope {
+			padding-top: 44px;
+			padding-bottom: 16px;
 		}
-	}
-	.tn-signin-acts {
-		margin-top: 16px;
-	}
-	.tn-signin-by {
-		margin-top: 12px;
-		padding-top: 10px;
+		.tn-signin-head {
+			flex-direction: row;
+			gap: 10px;
+			margin-bottom: 12px;
+		}
+		.tn-signin-mark {
+			width: 34px;
+			height: 34px;
+			border-radius: 10px;
+			svg {
+				width: 18px;
+				height: 18px;
+			}
+		}
+		.tn-signin-acts {
+			margin-top: 16px;
+		}
+		.tn-signin-by {
+			margin-top: 12px;
+			padding-top: 10px;
+		}
 	}
 }

@@ -14,7 +14,6 @@
 //! taken.
 
 use stencil_term::Node;
-use stencil_ui::HasUi;
 
 use crate::{
 	Output,
@@ -44,8 +43,8 @@ struct MediaState {
 
 /// Draws a `media` node: tells the host what its slot shows when that
 /// changed (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props || cx.st.host.copy {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
+	if cx.st.host.copy {
 		return;
 	}
 	let p = Props(node.props());

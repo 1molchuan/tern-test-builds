@@ -10,18 +10,16 @@ const DOC: &str = "Code:\n\n```rust title=\"a.rs\"\nfn main() {}\n```\n\nAfter.\
 
 /// Clicks the chip of the code block at `pos`.
 fn click_chip(app: &mut App, pos: usize) {
-	let r = {
-		let (md, ui, _) = app.parts();
+	let r = app.with(|md, ui, _| {
 		let dom = md.editor.view().node_dom(pos).expect("drawn");
 		let head = ui.children(dom).first().copied().expect("head");
 		let chip = ui.children(head).first().copied().expect("label");
-		ui.flush();
-		ui.rect_now(chip)
-	};
+		ui.rect_now(chip).raw()
+	});
 	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	frame(app, 50.0);
 	// The menu takes the focus once the press is done.
-	stencil_ui::run_callbacks(app);
+	app.ui.run_callbacks();
 }
 
 /// The position before the first code block.
@@ -34,18 +32,19 @@ fn choosing_a_language_rewrites_only_the_fence_info() {
 	let mut app = app(DOC);
 	let pos = code_pos(&mut app);
 	click_chip(&mut app, pos);
-	let (md, ui, _) = app.parts();
-	let m = md
-		.chrome
-		.language
-		.as_ref()
-		.expect("the chip opened the menu");
-	assert_eq!(m.langs[m.index], "rust", "the current language is highlighted");
-	let pop = ui.rect_now(m.pop);
-	let pane = crate::markdown::chrome::place::pane(ui, md.root);
-	assert!(pop.y >= pane.y && pop.bottom() <= pane.bottom() + 0.5, "{pop:?} in {pane:?}");
+	app.with(|md, ui, _| {
+		let m = md
+			.chrome
+			.language
+			.as_ref()
+			.expect("the chip opened the menu");
+		assert_eq!(m.langs[m.index], "rust", "the current language is highlighted");
+		let pop = ui.rect_now(m.pop).raw();
+		let pane = crate::markdown::chrome::place::pane(ui, md.root);
+		assert!(pop.y >= pane.y && pop.bottom() <= pane.bottom() + 0.5, "{pop:?} in {pane:?}");
+	});
 	let k = LANGS.iter().position(|&l| l == "python").expect("listed");
-	choose(&mut app, 1, k);
+	choose(&mut app.ui, app.md.root(), k);
 	assert!(app.md().chrome.language.is_none());
 	assert_eq!(app.text(), DOC.replace("```rust", "```python"));
 }
@@ -81,7 +80,7 @@ fn add_a_language_shows_only_for_hosts_that_add_and_asks_the_host() {
 	);
 	app.key(Key::Escape);
 
-	app.adds = true;
+	app.set_adds(true);
 	click_chip(&mut app, pos);
 	app.key(Key::End);
 	assert_eq!(
@@ -90,9 +89,41 @@ fn add_a_language_shows_only_for_hosts_that_add_and_asks_the_host() {
 		"\"Add a language…\" is the last row",
 	);
 	app.key(Key::Enter);
-	assert_eq!(app.added, 1, "choosing it asks the host");
+	assert_eq!(app.added(), 1, "choosing it asks the host");
 	assert!(app.md().chrome.language.is_none(), "and closes the menu");
 	assert_eq!(app.text(), DOC, "without editing the block");
+}
+
+#[test]
+fn the_row_under_the_pointer_is_the_one_enter_chooses() {
+	let mut app = app(DOC);
+	let pos = code_pos(&mut app);
+	click_chip(&mut app, pos);
+	// To the top, where the row hovered shows.
+	app.key(Key::Home);
+	frame(&mut app, 66.0);
+	let k = LANGS.iter().position(|&l| l == "bash").expect("listed");
+	let r = app.with(|md, ui, _| {
+		let pop = md.chrome.language.as_ref().expect("open").pop;
+		let mut rows = Vec::new();
+		let mut stack = vec![pop];
+		while let Some(node) = stack.pop() {
+			if ui.has_class(node, "ck-item") && ui.text_content(node) == "bash" {
+				rows.push(node);
+			}
+			stack.extend(ui.children(node).iter().copied());
+		}
+		let row = rows.first().copied().expect("the bash row");
+		ui.rect_now(row).raw()
+	});
+	app.hover(r.x + r.w / 2.0, r.y + r.h / 2.0);
+	assert_eq!(
+		app.md().chrome.language.as_ref().expect("open").index,
+		k,
+		"the list's highlight reaches the menu"
+	);
+	app.key(Key::Enter);
+	assert_eq!(app.text(), DOC.replace("```rust", "```bash"));
 }
 
 #[test]

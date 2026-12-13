@@ -19,7 +19,7 @@
 //! ([`ModelStage::show_world`]: time, sensors, `Anchor`s, navigation and
 //! viewpoint binding), `Text` drawn with the app's fonts ([`ModelFonts`]).
 //! Then what it names loads through the host's assets
-//! ([`EditorHost::asset`], paths relative to the file's folder, `\` read as
+//! ([`EditorAction::Asset`], paths relative to the file's folder, `\` read as
 //! `/`):
 //!
 //! - each file the parse needs beside the model ([`Mesh::requires`]: glTF
@@ -57,7 +57,7 @@
 //! text without a font, lights past the GPU's).
 //!
 //! An activated `Anchor` opens its file through the host
-//! ([`stencil_code::CodeHost::open`], relative to the model's folder, carrying
+//! ([`EditorAction::Open`], relative to the model's folder, carrying
 //! the viewpoint `file.wrl#name` names); [`ModelView::show_viewpoint`] binds
 //! such a viewpoint in the file it opened.
 //!
@@ -68,13 +68,13 @@
 use std::{borrow::Cow, path::Path, sync::Arc};
 
 use stencil_code::{
-	OpenTarget, within,
+	CodePolicy, Feel, OpenTarget, within,
 	work::{self, Budget, Handle, Task},
 };
 use stencil_color::Rgba;
 use stencil_hash::HashSet;
 use stencil_icons::Icon;
-use stencil_kit::{IconButton, Segmented, SegmentedHandle};
+use stencil_kit::{IconButton, Segmented, SegmentedAction, decorative_icon};
 use stencil_math::Size;
 use stencil_mesh::{
 	Files, Format, Input, Map, MapSource, Mesh, Resource, Slot,
@@ -85,10 +85,13 @@ use stencil_model::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, Ui, css::Property as P, ui,
+	Document, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, Tag,
+	css::Property as P,
+	top_layer::{InputTrap, LayerTier},
+	ui,
 };
 
-use crate::{EditorHost, MediaMut, human_size};
+use crate::{EditorAction, host::with_state, human_size};
 
 /// How long a load may run before its placeholder shows (ms).
 const PLACEHOLDER_MS: f64 = 50.0;
@@ -485,10 +488,61 @@ impl InlineFile {
 	}
 }
 
+/// Handle to a mounted [`ModelView`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ModelHandle {
+	pub(crate) root: NodeId,
+}
+
+impl ModelHandle {
+	/// Mounts an empty model view into `parent` and its toolbar controls into
+	/// `tools`.
+	pub fn mount(doc: &mut Document, parent: NodeId, tools: NodeId) -> Self {
+		ModelView::mount(doc, parent, tools)
+	}
+
+	/// Wraps an already-mounted `.ed-mdl` root node.
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `.ed-mdl`.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Borrows the mounted [`ModelView`].
+	#[must_use]
+	pub fn get(self, doc: &Document) -> Option<&ModelView> {
+		doc.state(self.root)
+	}
+
+	/// Borrows the mounted [`ModelView`] mutably alongside `doc`.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut ModelView) -> R,
+	) -> Option<R> {
+		with_state::<ModelView, R>(doc, self.root, f)
+	}
+
+	/// Advances one frame of the view's tick; see [`ModelView::tick`].
+	pub fn tick(self, doc: &mut Document, now: f64) -> bool {
+		self.with(doc, |doc, v| v.tick(doc, now)).unwrap_or(false)
+	}
+
+	/// Unmounts the view and removes its DOM nodes.
+	pub fn unmount(self, doc: &mut Document) {
+		if let Some(view) = doc.take_state::<ModelView>(self.root) {
+			view.unmount(doc);
+		}
+	}
+}
+
 /// The model view (see the module docs).
 pub struct ModelView {
-	/// The file block's id (handlers reach the view through the host).
-	id:           u64,
 	/// `.ed-mdl`.
 	root:         NodeId,
 	/// `.ed-mdl-stage`.
@@ -510,9 +564,8 @@ pub struct ModelView {
 	bound:        Option<usize>,
 	/// `.ed-mdl-nav`: the navigation mode control's slot.
 	nav_el:       NodeId,
-	/// The navigation mode control, when the scene allows several modes,
-	/// and the modes it offers.
-	nav:          Option<(SegmentedHandle, Vec<Navigate>)>,
+	/// The navigation modes and active mode currently mounted in `nav_el`.
+	nav:          Option<(Vec<Navigate>, Navigate)>,
 	/// The stage: camera, input and painter.
 	stage:        ModelStage,
 	/// The file's name (its path).
@@ -620,65 +673,62 @@ pub struct ModelMaterial {
 	pub note:  String,
 }
 
-/// Model view `id`, through the host.
-fn with<A: EditorHost, R>(
-	app: &mut A,
-	id: u64,
-	f: impl FnOnce(&mut Ui<A>, &mut ModelView) -> R,
-) -> Option<R> {
-	let MediaMut { ui, view } = app.media(id)?;
-	Some(f(ui, view.model_mut()?))
-}
-
 impl ModelView {
-	/// Mounts an empty view of block `id` into `parent`, its toolbar
-	/// controls into `tools` (the file view's tools slot).
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, tools: NodeId, id: u64) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="ed-mdl"
-				on:keydown={move |app: &mut A, ev| key(app, id, ev)}>
-				<div ref=stage class="ed-mdl-stage" role="img" aria-label={stencil_i18n::tr!("media_model.stage")}/>
-				<div ref=ph class="ed-mdl-ph" aria-hidden="true"><i:cube/></div>
-				<div ref=err class="ed-mdl-err" role="status"/>
+	/// Mounts an empty view into `parent`, its toolbar controls into `tools`
+	/// (the file view's tools slot).
+	pub fn mount(doc: &mut Document, parent: NodeId, tools: NodeId) -> ModelHandle {
+		let (mut stage_el, mut ph, mut err, mut nav_el) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
+			<div class="ed-mdl">
+				<div ref={&mut stage_el} class="ed-mdl-stage" role="img" aria-label={stencil_i18n::tr!("media_model.stage")}/>
+				<div ref={&mut ph} class="ed-mdl-ph" aria-hidden="true"/>
+				<div ref={&mut err} class="ed-mdl-err" role="status"/>
 			</div>
 		);
-		let t = ui!(ui, tools =>
+		decorative_icon(doc, Icon::Cube, ph);
+		doc.on(root, EventKind::KeyDown, move |doc, ev| key(doc, root, ev));
+		let tools_root = ui!(retain doc, tools =>
 			<span class="ed-mdl-tools">
-				<span ref=nav class="ed-mdl-nav"/>
+				<span ref={&mut nav_el} class="ed-mdl-nav"/>
 			</span>
 		);
+		doc.on_action::<SegmentedAction>(nav_el, move |doc, action| {
+			let SegmentedAction::Select(value) = action;
+			navigate(doc, root, value);
+			true
+		});
 		let reset_btn = IconButton::default()
 			.icon(Icon::Home)
 			.label(stencil_i18n::tr!("media_model.reset"))
 			.title(stencil_i18n::tr!("media_model.reset_hint"))
-			.mount(ui, t.root);
+			.mount_in(doc, tools_root);
 		let info_btn = IconButton::default()
 			.icon(Icon::Info)
 			.label(stencil_i18n::tr!("media_image.info"))
 			.title(stencil_i18n::tr!("media_common.info_hint"))
-			.mount(ui, t.root);
-		ui.add_class(reset_btn, "ed-mdl-reset");
-		ui.add_class(info_btn, "ed-info-btn");
-		ui.set_attr(info_btn, "aria-expanded", "false");
+			.mount_in(doc, tools_root);
+		doc.add_class(reset_btn, "ed-mdl-reset");
+		doc.add_class(info_btn, "ed-info-btn");
+		doc.set_attr(info_btn, "aria-expanded", "false");
 		for button in [reset_btn, info_btn] {
-			ui.on(button, EventKind::PointerDown, |_: &mut A, ev| ev.stop());
+			doc.on(button, EventKind::PointerDown, |_, ev| ev.stop());
 		}
-		ui.on(reset_btn, EventKind::Click, move |app: &mut A, _| reset(app, id));
-		ui.on(info_btn, EventKind::Click, move |app: &mut A, _| info(app, id));
+		doc.on(reset_btn, EventKind::Click, move |doc, _| reset(doc, root));
+		doc.on(info_btn, EventKind::Click, move |doc, _| info(doc, root));
 		let stage = ModelStage::new(Wheel::Capture);
-		stage.mount(ui, r.stage);
-		Self {
-			id,
-			root: r.root,
-			stage_el: r.stage,
-			ph: r.ph,
-			err: r.err,
-			tools: t.root,
+		stage.mount(doc, stage_el);
+		let view = Self {
+			root,
+			stage_el,
+			ph,
+			err,
+			tools: tools_root,
 			info_btn,
 			popover: None,
 			vp_buttons: Vec::new(),
 			bound: None,
-			nav_el: t.nav,
+			nav_el,
 			nav: None,
 			stage,
 			name: String::new(),
@@ -712,7 +762,9 @@ impl ModelView {
 			glance: false,
 			touch_parts: None,
 			homing: false,
-		}
+		};
+		doc.set_state(root, view);
+		ModelHandle { root }
 	}
 
 	/// Whether a finger drives the view (a phone, `.ed.touch`): the tools
@@ -720,29 +772,31 @@ impl ModelView {
 	/// navigation modes, one chip cycling them, in place of the desktop's
 	/// icon strip (hidden by the phone's stylesheet); orbiting drags
 	/// rubber-band at the poles.
-	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, doc: &mut Document, on: bool) {
 		self.stage.set_elastic(on);
 		if !on || self.touch_parts.is_some() {
 			return;
 		}
-		let id = self.id;
-		let t = ui!(ui, self.tools =>
+		let root = self.root;
+		let (mut home, mut nav) = (NodeId::default(), NodeId::default());
+		let pill = ui!(retain doc, self.tools =>
 			<span class="ed-ph ed-mdl-pill">
-				<button class="ed-mdl-home" aria-label={stencil_i18n::tr!("media_model.home")}
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| touch_home(app, id)}><i:home/></button>
-				<button ref=nav class="ed-mdl-navchip" hidden
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| touch_navigate(app, id)}/>
+				<button ref={&mut home} class="ed-mdl-home" aria-label={stencil_i18n::tr!("media_model.home")}
+					on:pointerdown={|_: &mut Document, ev| ev.stop()}
+					on:click={move |doc: &mut Document, _| touch_home(doc, root)}/>
+				<button ref={&mut nav} class="ed-mdl-navchip" hidden
+					on:pointerdown={|_: &mut Document, ev| ev.stop()}
+					on:click={move |doc: &mut Document, _| touch_navigate(doc, root)}/>
 			</span>
 		);
-		if let Some(&first) = ui.children(self.tools).first()
-			&& first != t.root
+		decorative_icon(doc, Icon::Home, home);
+		if let Some(&first) = doc.children(self.tools).first()
+			&& first != pill
 		{
-			ui.insert_before(self.tools, t.root, Some(first));
+			doc.insert_before(self.tools, pill, Some(first));
 		}
-		self.touch_parts = Some(TouchParts { nav: t.nav, shown: None });
-		self.sync_nav(ui);
+		self.touch_parts = Some(TouchParts { nav, shown: None });
+		self.sync_nav(doc);
 	}
 
 	/// The size and materials the `ⓘ` sheet lists (empty before it
@@ -779,22 +833,22 @@ impl ModelView {
 	}
 
 	/// Removes the view and its toolbar controls.
-	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+	pub fn unmount(self, doc: &mut Document) {
 		for node in [self.root, self.tools].into_iter().chain(self.popover) {
-			if ui.contains(node) {
-				ui.remove(node);
+			if doc.contains(node) {
+				doc.remove(node);
 			}
 		}
 	}
 
 	/// Flies the camera home, as Reset view does; the turntable stops.
-	pub fn reset<A: 'static>(&self, ui: &mut Ui<A>) {
-		self.stage.reset(ui);
+	pub fn reset(&self, doc: &mut Document) {
+		self.stage.reset(doc);
 	}
 
 	/// Starts or stops the turntable ([`ModelStage::set_spin`]).
-	pub fn set_spin<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
-		self.stage.set_spin(ui, on);
+	pub fn set_spin(&self, doc: &mut Document, on: bool) {
+		self.stage.set_spin(doc, on);
 	}
 
 	/// Whether the turntable turns the model.
@@ -803,8 +857,8 @@ impl ModelView {
 	}
 
 	/// Gives the model keyboard focus.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(self.stage_el);
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(self.stage_el);
 	}
 
 	/// Shows `bytes`, the file `name` (its path): inflated when gzip and
@@ -813,10 +867,10 @@ impl ModelView {
 	/// results land. The camera stays where it is unless the bounds change;
 	/// files a parse of the same file read beside it are kept, those that
 	/// could not be read are asked again.
-	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Wake) {
+	pub fn load(&mut self, doc: &mut Document, bytes: Arc<[u8]>, name: &str, waker: &Wake) {
 		let _span = tracing::debug_span!("model_load", name, bytes = bytes.len()).entered();
 		self.wake = waker.clone();
-		stencil_model::adopt_fonts(&ui.fonts);
+		stencil_model::adopt_fonts(&doc.fonts);
 		let mut kept = Files::default();
 		kept.set_fonts(ModelFonts::shared());
 		if self.name == name {
@@ -844,13 +898,13 @@ impl ModelView {
 		self.inlines.clear();
 		self.inline_count = 0;
 		self.requests.clear();
-		self.opened = Some(ui.now);
+		self.opened = Some(doc.now);
 		self.source = Some(Arc::clone(&bytes));
 		let task = Parse { name: name.to_owned(), bytes, files: Arc::clone(&self.files) };
 		self.parse = Some(work::spawn(task, waker.clone()));
-		ui.set_text(self.err, "");
-		ui.remove_class(self.err, "on");
-		ui.add_class(self.root, "loading");
+		doc.set_text(self.err, "");
+		doc.remove_class(self.err, "on");
+		doc.add_class(self.root, "loading");
 	}
 
 	/// An asset the view asked for arrived (`Err`: why it could not be
@@ -859,12 +913,7 @@ impl ModelView {
 	/// materials in its turn, a texture decodes, an inlined scene parses; a
 	/// failure moves on to the next candidate file. Answers to anything not
 	/// asked are ignored.
-	pub fn asset<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		path: &str,
-		bytes: Result<Arc<[u8]>, String>,
-	) {
+	pub fn asset(&mut self, doc: &mut Document, path: &str, bytes: Result<Arc<[u8]>, String>) {
 		if !self.requests.answered(path) {
 			return;
 		}
@@ -954,7 +1003,7 @@ impl ModelView {
 		if needed {
 			self.reparse();
 		}
-		self.flush(ui);
+		self.flush(doc);
 		self.wake.wake();
 	}
 
@@ -1284,7 +1333,7 @@ impl ModelView {
 	/// Attaches `inlined`, the scene inline `k` loaded, under its `Inline`
 	/// (its paths rebased from its folder), then starts on what it names:
 	/// its own inlines, libraries and maps.
-	fn merge_inline<A: 'static>(&mut self, ui: &mut Ui<A>, k: usize, inlined: World) {
+	fn merge_inline(&mut self, doc: &mut Document, k: usize, inlined: World) {
 		let Some(load) = self.inlines.get_mut(k) else {
 			return;
 		};
@@ -1298,7 +1347,7 @@ impl ModelView {
 		let triangles = inlined.mesh().stats.triangles;
 		let base = folder(&path);
 		// The stage runs the scene: it rebuilds what it draws itself.
-		let Some((mesh, before)) = self.stage.world(ui, |world| {
+		let Some((mesh, before)) = self.stage.world(doc, |world| {
 			let before = world.mesh().inlines.len();
 			world.attach(index, inlined, &base);
 			(world.mesh().clone(), before)
@@ -1331,15 +1380,15 @@ impl ModelView {
 	}
 
 	/// Sends the queued asset requests to the host.
-	fn flush<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn flush(&mut self, doc: &mut Document) {
 		if self.requests.queue.is_empty() {
 			return;
 		}
 		let asks = std::mem::take(&mut self.requests.queue);
-		let id = self.id;
-		ui.after(0.0, move |app: &mut A| {
+		let root = self.root;
+		doc.after_for(root, 0.0, move |doc| {
 			for path in asks {
-				app.asset(id, &path);
+				doc.emit(root, EditorAction::Asset(path));
 			}
 		});
 	}
@@ -1394,13 +1443,13 @@ impl ModelView {
 	/// and decoded textures, asks for assets, shows the placeholder.
 	/// Returns whether frames are needed (the stage asks for its own while
 	/// it moves).
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, now: f64) -> bool {
-		work::drive(ui);
-		self.land(ui);
+	pub fn tick(&mut self, doc: &mut Document, now: f64) -> bool {
+		work::drive(doc);
+		self.land(doc);
 		if self.stale && self.format == Some(Format::Vrml) {
 			// The stage runs the scene and rebuilds it with the images.
 			self.stale = false;
-			self.stage.set_textures(ui, self.decoded());
+			self.stage.set_textures(doc, self.decoded());
 		} else if self.stale
 			&& self.build.is_none()
 			&& let Some(mesh) = &self.mesh
@@ -1410,35 +1459,38 @@ impl ModelView {
 			let task = Rebuild { mesh: Arc::clone(mesh), textures };
 			self.build = Some(work::spawn(task, self.wake.clone()));
 		}
-		self.open_anchors(ui);
-		self.sync_nav(ui);
+		self.open_anchors(doc);
+		self.sync_nav(doc);
 		if self.homing {
 			if self.stage.touched() {
-				ui.wake_at(now + 16.0);
+				doc.wake_at(now + 16.0);
 			} else {
 				// Home: a light tick as it lands.
 				self.homing = false;
-				ui.after(0.0, |app: &mut A| app.feel(stencil_code::Feel::Light));
+				let root = self.root;
+				doc.after_for(root, 0.0, move |doc| {
+					doc.emit(root, EditorAction::Feel(Feel::Light));
+				});
 			}
 		}
 		if self.popover.is_some() {
-			self.mark_bound(ui);
+			self.mark_bound(doc);
 		}
-		self.flush(ui);
-		let size = ui.box_size(self.stage_el);
+		self.flush(doc);
+		let size = doc.box_size(self.stage_el);
 		if size.w > 0.0 && size.h > 0.0 && size != self.view {
 			self.view = size;
-			let glance = within(ui, self.root, "pip-glance");
+			let glance = within(doc, self.root, "pip-glance");
 			if glance && !self.glance {
-				self.stage.reset(ui);
+				self.stage.reset(doc);
 			}
 			self.glance = glance;
 		}
 		if let Some(at) = self.opened {
 			if now - at >= PLACEHOLDER_MS {
-				ui.add_class(self.ph, "on");
+				doc.add_class(self.ph, "on");
 			} else {
-				ui.wake_at(at + PLACEHOLDER_MS);
+				doc.wake_at(at + PLACEHOLDER_MS);
 			}
 		}
 		false
@@ -1472,7 +1524,7 @@ impl ModelView {
 
 	/// Lands worker results: the parse, inlined scenes, decoded textures,
 	/// rebuilds.
-	fn land<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn land(&mut self, doc: &mut Document) {
 		let mut parsed = None;
 		if let Some(parse) = &self.parse
 			&& parse.drain(|out| parsed = Some(out))
@@ -1528,27 +1580,29 @@ impl ModelView {
 				}
 				match world {
 					// The stage runs a VRML scene: time, sensors, navigation.
-					Some(world) => self.stage.show_world(ui, world, Textures::default(), built),
-					None => self.stage.show(ui, Some(built), viewpoint),
+					Some(world) => self
+						.stage
+						.show_world(doc, world, Textures::default(), built),
+					None => self.stage.show(doc, Some(built), viewpoint),
 				}
-				self.bind_named(ui);
+				self.bind_named(doc);
 				let label = stencil_i18n::tr!(
 					"media_model.stage_detail",
 					name = &self.name,
 					vertices = self.facts().vertex_count()
 				);
-				ui.set_attr(self.stage_el, "aria-label", label);
-				self.shown(ui);
+				doc.set_attr(self.stage_el, "aria-label", label);
+				self.shown(doc);
 			},
 			Some(Err(why)) => {
 				tracing::warn!(name = %self.name, error = %why, "cannot read a model");
 				self.failure = Some(why.clone());
 				self.mesh = None;
 				self.viewpoint = None;
-				self.stage.show(ui, None, None);
-				ui.set_text(self.err, &stencil_i18n::tr!("media_model.parse_error", reason = &why));
-				ui.add_class(self.err, "on");
-				self.shown(ui);
+				self.stage.show(doc, None, None);
+				doc.set_text(self.err, &stencil_i18n::tr!("media_model.parse_error", reason = &why));
+				doc.add_class(self.err, "on");
+				self.shown(doc);
 			},
 			None => {},
 		}
@@ -1559,7 +1613,7 @@ impl ModelView {
 			let mut out = None;
 			let done = handle.drain(|r| out = Some(r));
 			match out {
-				Some(Ok(inlined)) => self.merge_inline(ui, k, inlined),
+				Some(Ok(inlined)) => self.merge_inline(doc, k, inlined),
 				Some(Err(why)) => self.inline_failed(k, why),
 				None if done => {
 					self.inline_failed(k, stencil_i18n::tr!("media_model.not_parsed").into_owned());
@@ -1593,7 +1647,7 @@ impl ModelView {
 		}
 		if let Some(built) = built {
 			let viewpoint = self.mesh.as_ref().and_then(|m| m.viewpoint.clone());
-			self.stage.show(ui, Some(built), viewpoint);
+			self.stage.show(doc, Some(built), viewpoint);
 		}
 		// A scene of inlines only, or a model whose geometry is in files
 		// beside it, none of which loaded, shows nothing (a bound Background
@@ -1615,28 +1669,28 @@ impl ModelView {
 			} else {
 				Cow::Borrowed("")
 			};
-			ui.set_text(self.err, &text);
-			ui.toggle_class(self.err, "on", hollow);
+			doc.set_text(self.err, &text);
+			doc.toggle_class(self.err, "on", hollow);
 		}
 	}
 
 	/// Something shows (or the failure does): the placeholder goes.
-	fn shown<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn shown(&mut self, doc: &mut Document) {
 		self.opened = None;
-		ui.remove_class(self.root, "loading");
-		ui.remove_class(self.ph, "on");
+		doc.remove_class(self.root, "loading");
+		doc.remove_class(self.ph, "on");
 	}
 
 	/// Opens or closes the popover; input outside it and the `ⓘ` button
-	/// closes it too ([`Ui::light_dismiss`]).
-	fn toggle_info<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	/// closes it too ([`Document::set_layer_light_dismiss`]).
+	fn toggle_info(&mut self, doc: &mut Document) {
 		if let Some(pop) = self.popover.take() {
-			if ui.contains(pop) {
-				ui.remove(pop);
+			if doc.contains(pop) {
+				doc.remove(pop);
 			}
 			self.vp_buttons.clear();
-			ui.set_attr(self.info_btn, "aria-expanded", "false");
-			ui.remove_class(self.info_btn, "on");
+			doc.set_attr(self.info_btn, "aria-expanded", "false");
+			doc.remove_class(self.info_btn, "on");
 			return;
 		}
 		let Some(mesh) = self.mesh.clone() else {
@@ -1650,17 +1704,22 @@ impl ModelView {
 			.map(|i| i.title.trim())
 			.filter(|t| !t.is_empty())
 			.map_or_else(|| file_name(&self.name), str::to_owned);
-		let r = ui!(ui, self.root =>
+		let (mut about, mut dl) = (NodeId::default(), NodeId::default());
+		let pop = doc.create(Tag::Div);
+		doc.append(self.root, pop);
+		ui!(patch doc, pop =>
 			<div class="ed-info ed-mdl-info" role="dialog" aria-label={stencil_i18n::tr!("media_model.info_dialog")}>
 				<div class="ed-info-t" title={title.clone()}>{title}</div>
-				<div ref=about class="ed-mdl-about"/>
-				<dl ref=dl class="ed-info-dl"/>
+				<div ref={&mut about} class="ed-mdl-about"/>
+				<dl ref={&mut dl} class="ed-info-dl"/>
 			</div>
 		);
 		for line in mesh.info.iter().flat_map(|i| &i.info) {
 			let line = line.trim();
 			if !line.is_empty() {
-				ui!(ui, r.about => <p>{line.to_owned()}</p>);
+				let p = doc.create(Tag::P);
+				doc.append(about, p);
+				doc.set_text(p, line);
 			}
 		}
 		let mut rows = rows(self.format.unwrap_or(Format::Obj), mesh, self.bytes);
@@ -1671,58 +1730,74 @@ impl ModelView {
 			));
 		}
 		for (label, value) in rows {
-			ui!(ui, r.dl => <dt>{label}</dt>);
-			ui!(ui, r.dl => <dd>{value}</dd>);
+			let dt = doc.create(Tag::Dt);
+			doc.append(dl, dt);
+			doc.set_text(dt, &label);
+			let dd = doc.create(Tag::Dd);
+			doc.append(dl, dd);
+			doc.set_text(dd, &value);
 		}
 		// The viewpoints a person can pick: those with a description (§6.53
 		// recommends not presenting the others).
 		self.vp_buttons.clear();
 		let viewpoints = self.stage.viewpoints();
 		if !viewpoints.is_empty() {
-			let v = ui!(ui, r.root =>
+			let mut list = NodeId::default();
+			let sec = doc.create(Tag::Div);
+			doc.append(pop, sec);
+			ui!(patch doc, sec =>
 				<div class="ed-mdl-sec">
 					<div class="ed-mdl-h">{stencil_i18n::tr!("media_model.viewpoints")}</div>
-					<ul ref=list class="ed-mdl-list"/>
+					<ul ref={&mut list} class="ed-mdl-list"/>
 				</div>
 			);
-			let id = self.id;
+			let root = self.root;
 			for (index, description) in viewpoints {
-				let li = ui!(ui, v.list =>
+				let mut btn = NodeId::default();
+				let li = doc.create(Tag::Li);
+				doc.append(list, li);
+				ui!(patch doc, li =>
 					<li>
-						<button ref=btn class="ed-mdl-vp" aria-pressed="false" title={description.clone()}
-							on:click={move |app: &mut A, _| view_from(app, id, index)}>{description}</button>
+						<button ref={&mut btn} class="ed-mdl-vp" aria-pressed="false" title={description.clone()}
+							on:click={move |doc: &mut Document, _| view_from(doc, root, index)}>{description}</button>
 					</li>
 				);
-				self.vp_buttons.push((index, li.btn));
+				self.vp_buttons.push((index, btn));
 			}
 			self.bound = None;
-			self.mark_bound(ui);
+			self.mark_bound(doc);
 		}
 		if !mesh.materials.is_empty() {
-			let m = ui!(ui, r.root =>
+			let mut list = NodeId::default();
+			let sec = doc.create(Tag::Div);
+			doc.append(pop, sec);
+			ui!(patch doc, sec =>
 				<div class="ed-mdl-sec">
 					<div class="ed-mdl-h">{stencil_i18n::tr!("media_model.materials")}</div>
-					<ul ref=list class="ed-mdl-list"/>
+					<ul ref={&mut list} class="ed-mdl-list"/>
 				</div>
 			);
 			for (at, mat) in mesh.materials.iter().enumerate() {
 				let note = self.material_note(at, mat);
-				let row = ui!(ui, m.list =>
+				let mut sw = NodeId::default();
+				let row = doc.create(Tag::Li);
+				doc.append(list, row);
+				ui!(patch doc, row =>
 					<li class="ed-mdl-mat">
-						<span ref=sw class="ed-mdl-sw" aria-hidden="true"/>
+						<span ref={&mut sw} class="ed-mdl-sw" aria-hidden="true"/>
 						<span class="ed-mdl-mn">{mat.name.clone()}</span>
 						<span class="ed-mdl-mx">{note}</span>
 					</li>
 				);
-				ui.toggle_class(row.root, "missing", !mat.defined);
+				doc.toggle_class(row, "missing", !mat.defined);
 				match mat.diffuse.filter(|_| mat.defined) {
 					Some([r, g, b]) => {
-						ui.set_style(
-							row.sw,
+						doc.set_style(
+							sw,
 							InlineStyle::new().with(P::BackgroundColor, Rgba::new(r, g, b, 1.0)),
 						);
 					},
-					None => ui.add_class(row.sw, "none"),
+					None => doc.add_class(sw, "none"),
 				}
 			}
 		}
@@ -1734,14 +1809,19 @@ impl ModelView {
 			if facts.is_empty() {
 				continue;
 			}
-			let m = ui!(ui, r.root =>
+			let mut list = NodeId::default();
+			let sec = doc.create(Tag::Div);
+			doc.append(pop, sec);
+			ui!(patch doc, sec =>
 				<div class="ed-mdl-sec">
 					<div class="ed-mdl-h">{heading}</div>
-					<ul ref=list class="ed-mdl-list"/>
+					<ul ref={&mut list} class="ed-mdl-list"/>
 				</div>
 			);
 			for (what, why) in facts {
-				ui!(ui, m.list =>
+				let li = doc.create(Tag::Li);
+				doc.append(list, li);
+				ui!(patch doc, li =>
 					<li class="ed-mdl-miss" title={why.clone()}>
 						<span class="ed-mdl-mn">{what}</span>
 						<span class="ed-mdl-mx">{why}</span>
@@ -1749,12 +1829,19 @@ impl ModelView {
 				);
 			}
 		}
-		self.popover = Some(r.root);
-		ui.set_attr(self.info_btn, "aria-expanded", "true");
-		ui.add_class(self.info_btn, "on");
-		let id = self.id;
-		ui.light_dismiss(r.root, Some(self.info_btn), move |app: &mut A| {
-			with(app, id, |ui, v| v.close_info(ui));
+		self.popover = Some(pop);
+		doc.set_attr(self.info_btn, "aria-expanded", "true");
+		doc.add_class(self.info_btn, "on");
+		doc.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+		doc.set_layer_light_dismiss(pop, Some(self.info_btn));
+		let root = self.root;
+		doc.on_event(pop, EventKind::Dismiss, move |doc, ev| {
+			if ev.target == pop {
+				ev.prevent();
+				with_state::<ModelView, _>(doc, root, |doc, v| {
+					v.close_info(doc);
+				});
+			}
 		});
 	}
 
@@ -1826,9 +1913,9 @@ impl ModelView {
 	}
 
 	/// Closes the popover; true when it was open.
-	fn close_info<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	fn close_info(&mut self, doc: &mut Document) -> bool {
 		if self.popover.is_some() {
-			self.toggle_info(ui);
+			self.toggle_info(doc);
 			true
 		} else {
 			false
@@ -1837,7 +1924,7 @@ impl ModelView {
 
 	/// Marks the popover's button of the viewpoint bound now (a click, an
 	/// `Anchor` or the scene's own events bind them).
-	fn mark_bound<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn mark_bound(&mut self, doc: &mut Document) {
 		let bound = self.stage.bound_viewpoint();
 		if bound == self.bound {
 			return;
@@ -1845,30 +1932,30 @@ impl ModelView {
 		self.bound = bound;
 		for &(index, btn) in &self.vp_buttons {
 			let on = Some(index) == bound;
-			ui.toggle_class(btn, "on", on);
-			ui.set_attr(btn, "aria-pressed", if on { "true" } else { "false" });
+			doc.toggle_class(btn, "on", on);
+			doc.set_attr(btn, "aria-pressed", if on { "true" } else { "false" });
 		}
 	}
 
 	/// Binds viewpoint `index` of the scene (the popover's list): the view
 	/// goes there.
-	pub fn bind_viewpoint<A: 'static>(&mut self, ui: &mut Ui<A>, index: usize) {
-		self.stage.bind_viewpoint(ui, index);
-		self.mark_bound(ui);
+	pub fn bind_viewpoint(&mut self, doc: &mut Document, index: usize) {
+		self.stage.bind_viewpoint(doc, index);
+		self.mark_bound(doc);
 	}
 
 	/// Binds the scene's viewpoint named `name` (an `Anchor` to
 	/// `file.wrl#name` opened this file): now when a scene shows and no
 	/// parse runs, else once the next parse lands. Nothing happens when the
 	/// scene has no viewpoint by that name.
-	pub fn show_viewpoint<A: 'static>(&mut self, ui: &mut Ui<A>, name: &str) {
+	pub fn show_viewpoint(&mut self, doc: &mut Document, name: &str) {
 		self.viewpoint = Some(name.to_owned());
-		self.bind_named(ui);
+		self.bind_named(doc);
 	}
 
 	/// Binds the viewpoint [`Self::show_viewpoint`] named, once a scene is
 	/// shown and no parse runs.
-	fn bind_named<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn bind_named(&mut self, doc: &mut Document) {
 		if self.parse.is_some() || self.mesh.is_none() {
 			return;
 		}
@@ -1881,7 +1968,7 @@ impl ModelView {
 				.position(|v| v.name.as_deref() == Some(name.as_str()))
 		});
 		if let Some(index) = found {
-			self.bind_viewpoint(ui, index);
+			self.bind_viewpoint(doc, index);
 		} else {
 			tracing::debug!(name = %self.name, viewpoint = %name, "no such viewpoint");
 		}
@@ -1890,7 +1977,7 @@ impl ModelView {
 	/// Shows the navigation mode control when the scene allows several
 	/// modes, pressing the mode in effect (a key, or the scene binding
 	/// another `NavigationInfo`, may change either).
-	fn sync_nav<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn sync_nav(&mut self, doc: &mut Document) {
 		let modes = self.stage.modes();
 		let mode = self.stage.mode();
 		// The phone's chip: the mode in effect, while there are several.
@@ -1898,11 +1985,11 @@ impl ModelView {
 			let shown = (modes.len() > 1).then_some(mode);
 			if p.shown != shown {
 				p.shown = shown;
-				ui.set_attr(p.nav, "hidden", shown.is_none());
+				doc.set_attr(p.nav, "hidden", shown.is_none());
 				if let Some(mode) = shown {
 					let label = mode.label();
-					ui.set_text(p.nav, &label);
-					ui.set_attr(
+					doc.set_text(p.nav, &label);
+					doc.set_attr(
 						p.nav,
 						"aria-label",
 						stencil_i18n::tr!("media_model.navigation_mode", mode = label),
@@ -1910,35 +1997,35 @@ impl ModelView {
 				}
 			}
 		}
-		if let Some((seg, shown)) = &self.nav
+		if let Some((shown, active)) = &self.nav
 			&& *shown == modes
+			&& *active == mode
 		{
-			seg.set_value(ui, navigate_name(mode));
 			return;
 		}
-		self.nav = None;
-		ui.clear_children(self.nav_el);
-		if modes.len() < 2 {
-			return;
-		}
-		let id = self.id;
-		let mut seg = Segmented::<A>::default()
-			.value(navigate_name(mode))
-			.on_change(move |app: &mut A, value: &str| navigate(app, id, value));
-		for &m in &modes {
-			seg = seg.icon_option(navigate_name(m), navigate_icon(m), navigate_title(m));
-		}
-		let handle = seg.mount(ui, self.nav_el);
-		ui.add_class(handle.root, "mode-seg");
-		ui.set_attr(handle.root, "aria-label", stencil_i18n::tr!("media_model.navigation"));
-		self.nav = Some((handle, modes));
+		let rows = (modes.len() >= 2).then(|| (self.nav_el, (), (modes.clone(), mode)));
+		doc.reconcile_children(
+			self.nav_el,
+			rows,
+			|doc, parent, (), (modes, mode)| {
+				let seg_root =
+					doc.mount_component::<Segmented<()>>(parent, nav_segmented(modes, *mode));
+				doc.set_attr(seg_root, "aria-label", stencil_i18n::tr!("media_model.navigation"));
+				seg_root
+			},
+			|doc, seg_root, (), (modes, mode)| {
+				doc.patch_component::<Segmented<()>>(seg_root, nav_segmented(modes, *mode));
+			},
+		);
+		self.nav = (modes.len() >= 2).then_some((modes, mode));
 	}
 
 	/// Opens what the scene's `Anchor`s ask for: the file, relative to the
 	/// model's folder, through the host (seen from its viewpoint when the
 	/// url names one); beside this view when the `Anchor`'s `parameter`
 	/// names a new target (`target=_blank`), else in its place (§6.2).
-	fn open_anchors<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn open_anchors(&self, doc: &mut Document) {
+		let root = self.root;
 		for action in self.stage.actions() {
 			let Action::Open { url, viewpoint, parameter } = action;
 			let path = resolve("", &url);
@@ -1949,10 +2036,22 @@ impl ModelView {
 			let beside = parameter.iter().any(|p| new_target(p));
 			let target = OpenTarget::Path { path, line: None, col: None, fragment: viewpoint };
 			let mods = Modifiers { alt: beside, ..Modifiers::default() };
-			let id = self.id;
-			ui.after(0.0, move |app: &mut A| app.open(id, &target, mods));
+			doc.after_for(root, 0.0, move |doc| {
+				doc.emit(root, EditorAction::Open { target, mods });
+			});
 		}
 	}
+}
+
+/// Builds the retained navigation-mode segmented control props.
+fn nav_segmented(modes: &[Navigate], mode: Navigate) -> Segmented<()> {
+	let mut seg = Segmented::default()
+		.value(navigate_name(mode))
+		.class("mode-seg");
+	for &m in modes {
+		seg = seg.icon_option(navigate_name(m), navigate_icon(m), navigate_title(m));
+	}
+	seg
 }
 
 /// Whether `Anchor` parameter `p` names a target other than the current
@@ -1995,49 +2094,49 @@ fn navigate_title(mode: Navigate) -> Cow<'static, str> {
 }
 
 /// The navigation mode control: the stage moves the way picked.
-fn navigate<A: EditorHost>(app: &mut A, id: u64, value: &str) {
+fn navigate(doc: &mut Document, root: NodeId, value: &str) {
 	let Some(mode) = Navigate::ALL
 		.into_iter()
 		.find(|&m| navigate_name(m) == value)
 	else {
 		return;
 	};
-	with(app, id, |ui, v| {
-		v.stage.set_mode(ui, mode);
-		v.focus(ui);
+	with_state::<ModelView, _>(doc, root, |doc, v| {
+		v.stage.set_mode(doc, mode);
+		v.focus(doc);
 	});
 }
 
 /// The pill's `⌂`: the camera flies home, ticking as it lands.
-fn touch_home<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, v| {
-		v.stage.reset(ui);
+fn touch_home(doc: &mut Document, root: NodeId) {
+	with_state::<ModelView, _>(doc, root, |doc, v| {
+		v.stage.reset(doc);
 		v.homing = true;
-		let now = ui.now;
-		ui.wake_at(now);
+		let now = doc.now;
+		doc.wake_at(now);
 	});
 }
 
 /// The pill's navigation chip: the scene's next navigation mode
 /// (`Walk · Fly · Examine`), with a selection tick.
-fn touch_navigate<A: EditorHost>(app: &mut A, id: u64) {
-	let moved = with(app, id, |ui, v| {
+fn touch_navigate(doc: &mut Document, root: NodeId) {
+	let moved = with_state::<ModelView, _>(doc, root, |doc, v| {
 		let modes = v.stage.modes();
 		let at = modes.iter().position(|&m| m == v.stage.mode())?;
 		let next = *modes.get((at + 1) % modes.len())?;
-		v.stage.set_mode(ui, next);
-		v.sync_nav(ui);
+		v.stage.set_mode(doc, next);
+		v.sync_nav(doc);
 		Some(())
 	})
 	.flatten();
 	if moved.is_some() {
-		app.feel(stencil_code::Feel::Selection);
+		doc.emit(root, EditorAction::Feel(Feel::Selection));
 	}
 }
 
 /// A viewpoint button of the popover: the view goes there.
-fn view_from<A: EditorHost>(app: &mut A, id: u64, index: usize) {
-	with(app, id, |ui, v| v.bind_viewpoint(ui, index));
+fn view_from(doc: &mut Document, root: NodeId, index: usize) {
+	with_state::<ModelView, _>(doc, root, |doc, v| v.bind_viewpoint(doc, index));
 }
 
 /// Why a remote url a VRML scene names did not load ([`Resource`]).
@@ -2194,11 +2293,15 @@ fn fmt_len(v: f32) -> String {
 
 /// The model's keys beyond the stage's: `i` toggles the popover, Esc
 /// closes it.
-fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if app.keeps(&press) || app.ui().closest(ev.target, "input,textarea").is_some() {
+	let host_keeps = doc
+		.context::<CodePolicy>(root)
+		.and_then(|p| p.keeps.as_ref())
+		.is_some_and(|f| f(doc, root, &press));
+	if host_keeps || doc.closest(ev.target, "input,textarea").is_some() {
 		return;
 	}
 	let mods = press.mods;
@@ -2206,8 +2309,12 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	}
 	let handled = match press.latin_key() {
-		Key::Char('i') => with(app, id, |ui, v| v.toggle_info(ui)).is_some(),
-		Key::Escape => with(app, id, |ui, v| v.close_info(ui)).unwrap_or(false),
+		Key::Char('i') => {
+			with_state::<ModelView, _>(doc, root, |doc, v| v.toggle_info(doc)).is_some()
+		},
+		Key::Escape => {
+			with_state::<ModelView, _>(doc, root, |doc, v| v.close_info(doc)).unwrap_or(false)
+		},
 		_ => false,
 	};
 	if handled {
@@ -2217,16 +2324,16 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// The Reset view button: the camera flies home.
-fn reset<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, v| {
-		v.stage.reset(ui);
-		v.focus(ui);
+fn reset(doc: &mut Document, root: NodeId) {
+	with_state::<ModelView, _>(doc, root, |doc, v| {
+		v.stage.reset(doc);
+		v.focus(doc);
 	});
 }
 
 /// The `ⓘ` button.
-fn info<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, v| v.toggle_info(ui));
+fn info(doc: &mut Document, root: NodeId) {
+	with_state::<ModelView, _>(doc, root, |doc, v| v.toggle_info(doc));
 }
 
 /// `path` (as a file names it, relative to folder `base` of the model's
@@ -2332,15 +2439,16 @@ fn is_url(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant};
+	use std::{
+		cell::RefCell,
+		rc::Rc,
+		time::{Duration, Instant},
+	};
 
-	use stencil_code::{CodeHost, CodeMut, Mode};
 	use stencil_color::Rgba8;
-	use stencil_textbuf::Transaction;
-	use stencil_ui::{HasUi, Tag};
+	use stencil_ui::Tag;
 
 	use super::*;
-	use crate::{EditorMut, FileAction, SaveRequest};
 
 	#[test]
 	fn facts_count_what_it_draws() {
@@ -2421,82 +2529,68 @@ mod tests {
 
 	/// A host holding one model view: records what it is asked for.
 	struct App {
-		/// The UI.
-		ui:     Ui<Self>,
-		/// The view.
-		model:  ModelView,
+		/// The document.
+		doc:    Document,
+		/// Handle to the mounted view.
+		model:  ModelHandle,
 		/// Assets asked, oldest first.
-		asked:  Vec<String>,
+		asked:  Rc<RefCell<Vec<String>>>,
 		/// Links opened, oldest first.
-		opened: Vec<(OpenTarget, Modifiers)>,
+		opened: Rc<RefCell<Vec<(OpenTarget, Modifiers)>>>,
 		/// Document time (ms).
 		now:    f64,
 	}
 
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl CodeHost for App {
-		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-			None
-		}
-
-		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-		fn open(&mut self, _id: u64, target: &OpenTarget, mods: Modifiers) {
-			self.opened.push((target.clone(), mods));
-		}
-	}
-
-	impl EditorHost for App {
-		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-			None
-		}
-
-		fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-		fn mode(&mut self, _id: u64, _mode: Mode) {}
-
-		fn action(&mut self, _id: u64, _action: FileAction) {}
-
-		fn waker(&self) -> Wake {
-			Wake::Noop
-		}
-
-		fn asset(&mut self, _id: u64, path: &str) {
-			self.asked.push(path.to_owned());
-		}
-	}
-
 	impl App {
+		/// Mounts an empty view and records actions on its body.
+		fn empty() -> Self {
+			let mut doc = Document::new();
+			let body = doc.body();
+			let tools = doc.create(Tag::Div);
+			doc.append(body, tools);
+			let asked = Rc::new(RefCell::new(Vec::new()));
+			let opened = Rc::new(RefCell::new(Vec::new()));
+			let asked_c = asked.clone();
+			let opened_c = opened.clone();
+			doc.on_action::<EditorAction>(body, move |_, action| {
+				match action {
+					EditorAction::Asset(path) => asked_c.borrow_mut().push(path.clone()),
+					EditorAction::Open { target, mods } => {
+						opened_c.borrow_mut().push((target.clone(), *mods));
+					},
+					_ => {},
+				}
+				true
+			});
+			let model = ModelHandle::mount(&mut doc, body, tools);
+			Self { doc, model, asked, opened, now: 0.0 }
+		}
+
 		/// A model view loading `bytes` as the file `name`, parsed.
 		fn open(bytes: &[u8], name: &str) -> Self {
-			let mut ui = Ui::<Self>::new();
-			let body = ui.body();
-			let tools = ui.create(Tag::Div);
-			ui.append(body, tools);
-			let model = ModelView::mount(&mut ui, body, tools, 1);
-			let mut app = Self { ui, model, asked: Vec::new(), opened: Vec::new(), now: 0.0 };
-			let waker: Wake = Wake::Noop;
-			let Self { ui, model, .. } = &mut app;
-			model.load(ui, Arc::from(bytes), name, &waker);
-			app.until("the parse", |app| app.model.parse.is_none());
+			let mut app = Self::empty();
+			app.with_model(|doc, m| m.load(doc, Arc::from(bytes), name, &Wake::Noop));
+			app.until("the parse", |app| app.model().parse.is_none());
 			app
+		}
+
+		/// The mounted view.
+		fn model(&self) -> &ModelView {
+			self.model.get(&self.doc).expect("model state")
+		}
+
+		/// Mutates the mounted view alongside the document.
+		fn with_model<R>(&mut self, f: impl FnOnce(&mut Document, &mut ModelView) -> R) -> R {
+			self.model.with(&mut self.doc, f).expect("model state")
 		}
 
 		/// One frame: the view's tick, then due callbacks (its requests).
 		fn frame(&mut self) {
 			self.now += 1.0;
 			let now = self.now;
-			self.ui.update(now);
-			let Self { ui, model, .. } = self;
-			model.tick(ui, now);
-			stencil_ui::run_callbacks(self);
+			self.doc.update(now);
+			self.model.tick(&mut self.doc, now);
+			self.doc.run_callbacks();
 		}
 
 		/// Frames (with real time for the workers) until `done`.
@@ -2514,35 +2608,34 @@ mod tests {
 
 		/// Frames until the view settled.
 		fn settle(&mut self) {
-			self.until("the view to settle", |app| app.model.settled());
+			self.until("the view to settle", |app| app.model().settled());
 		}
 
 		/// The assets asked since the last call (after a frame sends them).
 		fn asks(&mut self) -> Vec<String> {
 			self.frame();
-			std::mem::take(&mut self.asked)
+			std::mem::take(&mut *self.asked.borrow_mut())
 		}
 
 		/// Answers the request for `path`.
 		fn answer(&mut self, path: &str, bytes: Result<&[u8], &str>) {
-			let Self { ui, model, .. } = self;
-			model.asset(ui, path, bytes.map(Arc::from).map_err(str::to_owned));
+			self.with_model(|doc, m| m.asset(doc, path, bytes.map(Arc::from).map_err(str::to_owned)));
 		}
 
 		/// The mesh shown.
 		fn mesh(&self) -> &Mesh {
-			self.model.mesh.as_deref().expect("parsed")
+			self.model().mesh.as_deref().expect("parsed")
 		}
 
 		/// The model on the stage.
 		fn shown(&self) -> Arc<stencil_model::Model> {
-			self.model.stage.model().expect("a model")
+			self.model().stage.model().expect("a model")
 		}
 
 		/// The popover's "Not loaded" paths of inlines and textures, sorted
 		/// (workers land in any order).
 		fn failed(&self) -> Vec<&str> {
-			let m = &self.model;
+			let m = self.model();
 			let mut paths: Vec<&str> = m
 				.inlines
 				.iter()
@@ -2604,17 +2697,17 @@ mod tests {
 			0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n";
 		let mut app = App::open(&gzip(ply), "scan.obj.gz");
 		app.settle();
-		let facts = app.model.facts();
+		let facts = app.model().facts();
 		assert_eq!((facts.format, facts.triangles), ("PLY", 1), "{facts:?}");
 		let wrl = b"#VRML V2.0 utf8\nShape { geometry Box {} }\n";
 		let mut app = App::open(&gzip(wrl), "world.wrz");
 		app.settle();
-		assert_eq!(app.model.facts().format, "VRML");
+		assert_eq!(app.model().facts().format, "VRML");
 		assert_eq!(app.mesh().stats.triangles, 12);
 		let mut app = App::open(&gzip(wrl)[..20], "world.wrz");
 		app.settle();
 		assert!(
-			app.model
+			app.model()
 				.failure
 				.as_deref()
 				.is_some_and(|w| w.contains("decompress"))
@@ -2664,7 +2757,7 @@ mod tests {
 		app.answer("missing.png", Err("no such file"));
 		assert_eq!(app.asks(), ["bad.png"]);
 		app.answer("bad.png", Ok(b"not an image"));
-		app.until("the decode to fail", |app| !app.asked.is_empty());
+		app.until("the decode to fail", |app| !app.asked.borrow().is_empty());
 		assert_eq!(app.asks(), ["good.png"]);
 		app.answer("good.png", Ok(&png(&[Rgba8::new(0, 128, 255, 255)])));
 		app.settle();
@@ -2714,18 +2807,18 @@ mod tests {
 		let bounds = app.mesh().bounds().expect("geometry");
 		assert!(bounds.max[0] >= 5.4, "b sits under its transform: {bounds:?}");
 		assert_eq!(app.shown().parts().len(), app.mesh().parts.len());
-		assert!(!app.model.hollow);
+		assert!(!app.model().hollow);
 	}
 
 	#[test]
 	fn a_world_of_a_background_alone_shows_its_sky() {
 		let mut app = App::open(b"#VRML V2.0 utf8\nBackground { skyColor 0 0 1 }\n", "sky.wrl");
 		app.settle();
-		assert!(app.model.failure.is_none(), "{:?}", app.model.failure);
-		assert!(!app.model.hollow);
+		assert!(app.model().failure.is_none(), "{:?}", app.model().failure);
+		assert!(!app.model().hollow);
 		assert!(app.shown().is_empty());
 		let sky = app
-			.model
+			.model()
 			.stage
 			.look()
 			.background
@@ -2741,8 +2834,8 @@ mod tests {
 		assert_eq!(app.asks(), ["gone.wrl"]);
 		app.answer("gone.wrl", Err("no such file"));
 		app.settle();
-		assert!(app.model.hollow);
-		assert!(app.model.failure.is_none(), "not an error: the popover still lists why");
+		assert!(app.model().hollow);
+		assert!(app.model().failure.is_none(), "not an error: the popover still lists why");
 	}
 
 	/// A glTF whose one triangle is in the buffer `tri.bin` beside it.
@@ -2764,7 +2857,7 @@ mod tests {
 
 	/// The states of the files the parses needed, by path.
 	fn needed(app: &App) -> Vec<(&str, &str)> {
-		app.model
+		app.model()
 			.required
 			.iter()
 			.map(|r| {
@@ -2781,30 +2874,28 @@ mod tests {
 	#[test]
 	fn the_files_a_model_needs_load_and_it_parses_again_with_them() {
 		let mut app = App::open(GLTF, "models/duck.gltf");
-		assert_eq!(app.model.facts().format, "glTF");
+		assert_eq!(app.model().facts().format, "glTF");
 		assert!(app.mesh().is_empty(), "the geometry waits for its buffer");
-		assert!(!app.model.hollow, "not hollow while the buffer is on its way");
+		assert!(!app.model().hollow, "not hollow while the buffer is on its way");
 		assert_eq!(app.asks(), ["tri.bin"], "relative to the model's folder");
-		assert!(!app.model.settled());
+		assert!(!app.model().settled());
 		app.answer("tri.bin", Ok(&tri_bin()));
 		app.until("the parse again", |app| {
-			app.model.parse.is_none() && app.mesh().stats.triangles == 1
+			app.model().parse.is_none() && app.mesh().stats.triangles == 1
 		});
 		app.settle();
 		assert_eq!(needed(&app), [("tri.bin", "read")]);
-		assert_eq!(app.model.rounds, 2);
+		assert_eq!(app.model().rounds, 2);
 		assert!(app.asks().is_empty(), "nothing more is needed");
-		assert!(!app.model.hollow);
+		assert!(!app.model().hollow);
 		assert_eq!(app.shown().parts().len(), app.mesh().parts.len());
 
 		// Loading the same file again keeps the files read for it.
-		let waker: Wake = Wake::Noop;
-		let App { ui, model, .. } = &mut app;
-		model.load(ui, Arc::from(GLTF), "models/duck.gltf", &waker);
-		app.until("the parse", |app| app.model.parse.is_none());
+		app.with_model(|doc, m| m.load(doc, Arc::from(GLTF), "models/duck.gltf", &Wake::Noop));
+		app.until("the parse", |app| app.model().parse.is_none());
 		assert!(app.asks().is_empty());
 		assert_eq!(app.mesh().stats.triangles, 1);
-		assert_eq!(app.model.rounds, 1);
+		assert_eq!(app.model().rounds, 1);
 	}
 
 	#[test]
@@ -2814,39 +2905,42 @@ mod tests {
 		app.answer("tri.bin", Err("no such file"));
 		app.settle();
 		// Nothing new was read: no parse again, no request again.
-		assert_eq!(app.model.rounds, 1);
+		assert_eq!(app.model().rounds, 1);
 		assert!(app.asks().is_empty());
 		assert_eq!(needed(&app), [("tri.bin", "missing")]);
-		assert_eq!(app.model.files.get("tri.bin"), stencil_mesh::Lookup::Absent);
-		assert!(app.model.hollow, "its geometry is in the missing file");
-		assert!(app.model.failure.is_none(), "not an error: the popover lists why");
+		assert_eq!(app.model().files.get("tri.bin"), stencil_mesh::Lookup::Absent);
+		assert!(app.model().hollow, "its geometry is in the missing file");
+		assert!(app.model().failure.is_none(), "not an error: the popover lists why");
 		// A late or repeated answer changes nothing.
 		app.answer("tri.bin", Ok(&tri_bin()));
 		app.settle();
-		assert_eq!(app.model.rounds, 1);
+		assert_eq!(app.model().rounds, 1);
 	}
 
 	#[test]
 	fn needed_files_past_the_limits_are_facts_not_requests() {
 		let mut app = App::open(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "a.obj");
-		let model = &mut app.model;
-		model.ask_files(&[String::from("http://example.com/b.bin"), String::from("a.bin")]);
-		assert_eq!(model.requests.queue, ["a.bin"], "a URL is not fetched");
-		assert_eq!(model.files.get("http://example.com/b.bin"), stencil_mesh::Lookup::Absent);
-		// Asked already: not again.
-		model.ask_files(&[String::from("a.bin")]);
-		assert_eq!(model.required.len(), 2);
-		let many: Vec<String> = (0..MAX_FILES).map(|i| format!("part{i}.bin")).collect();
-		model.ask_files(&many);
-		assert_eq!(model.required.len(), MAX_FILES + 2);
-		let over = model.required.last().expect("asked");
-		assert!(matches!(&over.state, FileState::Missing(why) if why.contains("512 files")));
-		// The refused URL counts among them.
-		assert_eq!(model.requests.queue.len(), MAX_FILES - 1);
-		model.required.clear();
-		model.rounds = MAX_ROUNDS;
-		model.ask_files(&[String::from("deep.usda")]);
-		assert!(matches!(&model.required[0].state, FileState::Missing(why) if why.contains("deep")));
+		app.with_model(|_, model| {
+			model.ask_files(&[String::from("http://example.com/b.bin"), String::from("a.bin")]);
+			assert_eq!(model.requests.queue, ["a.bin"], "a URL is not fetched");
+			assert_eq!(model.files.get("http://example.com/b.bin"), stencil_mesh::Lookup::Absent);
+			// Asked already: not again.
+			model.ask_files(&[String::from("a.bin")]);
+			assert_eq!(model.required.len(), 2);
+			let many: Vec<String> = (0..MAX_FILES).map(|i| format!("part{i}.bin")).collect();
+			model.ask_files(&many);
+			assert_eq!(model.required.len(), MAX_FILES + 2);
+			let over = model.required.last().expect("asked");
+			assert!(matches!(&over.state, FileState::Missing(why) if why.contains("512 files")));
+			// The refused URL counts among them.
+			assert_eq!(model.requests.queue.len(), MAX_FILES - 1);
+			model.required.clear();
+			model.rounds = MAX_ROUNDS;
+			model.ask_files(&[String::from("deep.usda")]);
+			assert!(
+				matches!(&model.required[0].state, FileState::Missing(why) if why.contains("deep"))
+			);
+		});
 	}
 
 	#[test]
@@ -2887,7 +2981,7 @@ mod tests {
 		tga.extend([255, 0, 0]);
 		app.answer("textures/wood.tga", Ok(&tga));
 		app.settle();
-		assert!(matches!(app.model.textures[0].state, TextureState::Ready(_)));
+		assert!(matches!(app.model().textures[0].state, TextureState::Ready(_)));
 		assert_eq!(app.failed(), ["C:/Users/x/wood.TGA"], "only the path the model names");
 		assert_eq!(app.shown().textures().len(), 1);
 	}
@@ -2902,8 +2996,8 @@ mod tests {
 		let encoded = |name: &str, bytes: Arc<[u8]>| {
 			Some(Map::new(MapSource::Encoded { name: name.to_owned(), bytes }))
 		};
-		{
-			let mesh = Arc::make_mut(app.model.mesh.as_mut().expect("parsed"));
+		app.with_model(|_, model| {
+			let mesh = Arc::make_mut(model.mesh.as_mut().expect("parsed"));
 			let [a, b] = &mut mesh.materials[..] else {
 				panic!("two materials");
 			};
@@ -2920,21 +3014,21 @@ mod tests {
 				rgba:       vec![Rgba8::new(255, 255, 255, 255)],
 				components: 1,
 			}))));
-		}
-		app.model.ask_textures();
-		app.model.stale = true;
+			model.ask_textures();
+			model.stale = true;
+		});
 		assert_eq!(app.asks(), ["wood.png", "n.png"], "encoded images ask for nothing");
 		let of =
-			|app: &App, material: usize, slot: Slot| app.model.texture_of[material][slot as usize];
+			|app: &App, material: usize, slot: Slot| app.model().texture_of[material][slot as usize];
 		assert_eq!(of(&app, 0, Slot::Diffuse), of(&app, 1, Slot::Diffuse));
 		assert_eq!(of(&app, 1, Slot::Metallic), of(&app, 1, Slot::Roughness));
 		assert_eq!(of(&app, 1, Slot::Occlusion), None, "the build draws embedded pixels");
-		assert_eq!(app.model.textures.len(), 4);
+		assert_eq!(app.model().textures.len(), 4);
 		app.answer("wood.png", Ok(&png(&[Rgba8::new(200, 100, 50, 255)])));
 		app.answer("n.png", Ok(&png(&[Rgba8::new(128, 128, 255, 255)])));
 		app.settle();
 		let ready = app
-			.model
+			.model()
 			.textures
 			.iter()
 			.filter(|t| matches!(t.state, TextureState::Ready(_)))
@@ -2958,11 +3052,11 @@ mod tests {
 		assert_eq!(app.asks(), ["lib/thing.wrl"], "the remote url is passed over");
 		app.answer("lib/thing.wrl", Ok(THING));
 		app.until("the parse again", |app| {
-			app.model.parse.is_none() && app.mesh().stats.triangles == 12
+			app.model().parse.is_none() && app.mesh().stats.triangles == 12
 		});
 		app.settle();
-		assert_eq!(app.model.rounds, 2);
-		assert!(!app.model.hollow);
+		assert_eq!(app.model().rounds, 2);
+		assert!(!app.model().hollow);
 
 		// An inlined scene's prototype file is relative to the inline's
 		// folder; once read, the scene parses again with it.
@@ -2971,11 +3065,15 @@ mod tests {
 		let mut app = App::open(top, "top.wrl");
 		assert_eq!(app.asks(), ["sub/a.wrl"]);
 		app.answer("sub/a.wrl", Ok(a));
-		app.until("its prototype asked", |app| app.asked.iter().any(|p| p == "sub/lib/thing.wrl"));
-		app.asked.clear();
+		app.until("its prototype asked", |app| {
+			app.asked.borrow().iter().any(|p| p == "sub/lib/thing.wrl")
+		});
+		app.asked.borrow_mut().clear();
 		app.answer("sub/lib/thing.wrl", Ok(THING));
-		app.until("the inline asked again", |app| app.asked.iter().any(|p| p == "sub/a.wrl"));
-		app.asked.clear();
+		app.until("the inline asked again", |app| {
+			app.asked.borrow().iter().any(|p| p == "sub/a.wrl")
+		});
+		app.asked.borrow_mut().clear();
 		app.answer("sub/a.wrl", Ok(a));
 		app.until("the instance drawn", |app| app.mesh().stats.triangles == 12);
 		app.settle();
@@ -3018,11 +3116,11 @@ mod tests {
 		app.answer("sky/top.png", Ok(&png(&[Rgba8::new(255, 255, 255, 255)])));
 		app.settle();
 		assert_eq!(app.failed(), ["missing.png"]);
-		let textures = app.model.decoded();
+		let textures = app.model().decoded();
 		assert!(textures.file("sky/front.png").is_some() && textures.file("sky/top.png").is_some());
 		assert!(textures.file("missing.png").is_some(), "by every url the face names");
 		let mesh = app.mesh().clone();
-		let not_loaded = app.model.not_loaded(&mesh);
+		let not_loaded = app.model().not_loaded(&mesh);
 		assert!(not_loaded.contains(&(
 			String::from("http://example.com/back.png"),
 			String::from(remote_why(Resource::Background))
@@ -3032,11 +3130,11 @@ mod tests {
 
 	/// The texts of the elements matching `selector`.
 	fn texts(app: &App, selector: &str) -> Vec<String> {
-		app.ui
+		app.doc
 			.query_all(selector)
 			.expect("a selector")
 			.into_iter()
-			.map(|n| app.ui.text_content(n))
+			.map(|n| app.doc.text_content(n))
 			.collect()
 	}
 
@@ -3055,14 +3153,12 @@ mod tests {
 			Anchor { url \"https://example.com/\" children Shape { geometry Sphere {} } }\n";
 		let mut app = App::open(wrl, "models/harbour.wrl");
 		app.settle();
-		let App { ui, model, .. } = &mut app;
-		model.toggle_info(ui);
+		app.with_model(|doc, model| model.toggle_info(doc));
 		assert_eq!(texts(&app, ".ed-mdl-info .ed-info-t"), ["Harbour"], "WorldInfo names it");
 		assert_eq!(texts(&app, ".ed-mdl-about p"), ["Built in 1997"]);
 		assert_eq!(texts(&app, ".ed-mdl-vp"), ["Pier", "Tower"], "no description: not listed");
 		assert_eq!(texts(&app, ".ed-mdl-vp.on"), ["Pier"], "the first is bound at load");
-		let App { ui, model, .. } = &mut app;
-		model.bind_viewpoint(ui, 2);
+		app.with_model(|doc, model| model.bind_viewpoint(doc, 2));
 		app.frame();
 		assert_eq!(texts(&app, ".ed-mdl-vp.on"), ["Tower"]);
 		let missing = texts(&app, ".ed-mdl-miss .ed-mdl-mn");
@@ -3089,21 +3185,15 @@ mod tests {
 	fn a_named_viewpoint_binds_once_the_scene_parsed() {
 		let wrl = b"#VRML V2.0 utf8\nViewpoint { description \"Pier\" }\n\
 			DEF Tower Viewpoint { position 0 50 0 description \"Tower\" }\nShape { geometry Box {} }\n";
-		let mut ui = Ui::<App>::new();
-		let body = ui.body();
-		let tools = ui.create(Tag::Div);
-		ui.append(body, tools);
-		let mut model = ModelView::mount(&mut ui, body, tools, 1);
-		model.show_viewpoint(&mut ui, "Tower");
-		let mut app = App { ui, model, asked: Vec::new(), opened: Vec::new(), now: 0.0 };
-		let waker: Wake = Wake::Noop;
-		let App { ui, model, .. } = &mut app;
-		model.load(ui, Arc::from(&wrl[..]), "harbour.wrl", &waker);
+		let mut app = App::empty();
+		app.with_model(|doc, model| {
+			model.show_viewpoint(doc, "Tower");
+			model.load(doc, Arc::from(&wrl[..]), "harbour.wrl", &Wake::Noop);
+		});
 		app.settle();
-		assert_eq!(app.model.stage.bound_viewpoint(), Some(1));
-		let App { ui, model, .. } = &mut app;
-		model.show_viewpoint(ui, "Nowhere");
-		assert_eq!(app.model.stage.bound_viewpoint(), Some(1), "an unknown name changes nothing");
+		assert_eq!(app.model().stage.bound_viewpoint(), Some(1));
+		app.with_model(|doc, model| model.show_viewpoint(doc, "Nowhere"));
+		assert_eq!(app.model().stage.bound_viewpoint(), Some(1), "an unknown name changes nothing");
 	}
 
 	#[test]
@@ -3120,11 +3210,13 @@ mod tests {
 			over_stage: true,
 		};
 		for down in [true, false] {
-			let App { ui, model, .. } = &mut app;
-			model.stage.world(ui, |w| w.pointer(w.now(), &click(down)));
+			app.with_model(|doc, model| {
+				model.stage.world(doc, |w| w.pointer(w.now(), &click(down)));
+			});
 		}
-		app.until("the open", |app| !app.opened.is_empty());
-		let (target, mods) = &app.opened[0];
+		app.until("the open", |app| !app.opened.borrow().is_empty());
+		let opened = app.opened.borrow();
+		let (target, mods) = &opened[0];
 		assert_eq!(target, &OpenTarget::Path {
 			path:     String::from("../next/b.wrl"),
 			line:     None,

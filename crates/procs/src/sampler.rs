@@ -31,6 +31,8 @@ pub struct Sampler {
 #[derive(Clone, Copy)]
 struct Counters {
 	started: u64,
+	/// Its birth ([`stencil_sys::process::birth`]), read once per process.
+	born:    u64,
 	/// CPU time in milliseconds.
 	cpu:     u64,
 	read:    u64,
@@ -100,16 +102,17 @@ impl Sampler {
 		for p in processes.values() {
 			let pid = p.pid().as_u32();
 			let disk = p.disk_usage();
+			let started = p.start_time();
+			let known = self.prev.get(&pid).filter(|c| c.started == started);
+			let born = known.map_or_else(|| observed_birth(pid, started), |c| c.born);
 			let now = Counters {
-				started: p.start_time(),
-				cpu:     p.accumulated_cpu_time(),
-				read:    disk.total_read_bytes,
+				started,
+				born,
+				cpu: p.accumulated_cpu_time(),
+				read: disk.total_read_bytes,
 				written: disk.total_written_bytes,
 			};
-			let before = self
-				.prev
-				.get(&pid)
-				.filter(|c| c.started == now.started && secs > 0.0);
+			let before = known.filter(|_| secs > 0.0);
 			let rate = |now: u64, before: u64| (now.saturating_sub(before) as f64 / secs) as u64;
 			let (cpu, disk_read, disk_write) = before.map_or_default(|b| {
 				let cpu = now.cpu.saturating_sub(b.cpu) as f64 / 10.0 / secs;
@@ -138,6 +141,7 @@ impl Sampler {
 				disk_write,
 				threads: self.threads.get(pid),
 				started: now.started,
+				born: now.born,
 			});
 		}
 		std::mem::swap(&mut self.prev, &mut self.next);
@@ -180,6 +184,21 @@ impl std::fmt::Debug for Sampler {
 	}
 }
 
+/// The birth of new process `pid`, which the table says started in unix
+/// second `started` ([`stencil_sys::process::birth`]), read right after the
+/// table: kept only when it falls in that second (give or take one, which
+/// the two clocks may round apart), else 0, not known. An id the system gave
+/// another process between the table and the read, born in another second,
+/// is caught; one born in the same second can't be told from it this way,
+/// and keeps the newcomer's birth.
+fn observed_birth(pid: u32, started: u64) -> u64 {
+	use stencil_sys::process::{birth, birth_secs};
+
+	birth(pid)
+		.filter(|&born| birth_secs(born).is_some_and(|secs| secs.abs_diff(started) <= 1))
+		.unwrap_or(0)
+}
+
 /// Our state for a sysinfo status.
 const fn state(status: ProcessStatus) -> State {
 	match status {
@@ -203,6 +222,29 @@ mod tests {
 		snapshot.procs.iter().find(|p| p.pid == pid)
 	}
 
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	#[test]
+	fn a_birth_read_in_another_second_than_the_table_says_stays_unknown() {
+		use std::process::{Command, Stdio};
+
+		let mut child = Command::new("sleep")
+			.arg("30")
+			.stdin(Stdio::null())
+			.spawn()
+			.unwrap();
+		let pid = child.id();
+		let started = find(&Sampler::new().sample(), pid)
+			.expect("child listed")
+			.started;
+		let born = observed_birth(pid, started);
+		assert_eq!(Some(born), stencil_sys::process::birth(pid), "the table's own process");
+		// A row whose start the process under that id doesn't share: another
+		// process took the id between the table and the read.
+		assert_eq!(observed_birth(pid, started - 60), 0, "not attached to the wrong row");
+		child.kill().unwrap();
+		child.wait().unwrap();
+	}
+
 	#[cfg(unix)]
 	#[test]
 	fn child_is_listed_until_terminated() {
@@ -221,6 +263,13 @@ mod tests {
 		assert_eq!(proc.name, "sleep");
 		assert_eq!(proc.cpu, 0.0);
 		assert!(proc.started > 0);
+		if cfg!(any(target_os = "linux", target_os = "macos")) {
+			assert_eq!(
+				Some(proc.born),
+				stencil_sys::process::birth(pid),
+				"named by the system's birth, not its start second"
+			);
+		}
 
 		child.kill().unwrap();
 		child.wait().unwrap();

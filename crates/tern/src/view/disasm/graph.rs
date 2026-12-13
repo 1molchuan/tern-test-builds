@@ -10,7 +10,10 @@
 //!     .da-minimap-canvas    scaled graph overview + interactive viewport scrubber (`MinimapCanvas`)
 //! ```
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
+};
 
 use stencil_canvas::camera::Camera;
 use stencil_disasm::{
@@ -20,7 +23,8 @@ use stencil_disasm::{
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, DVec2, Vec2};
 use stencil_ui::{
-	Event, EventKind, NodeId, PaintCx, Painted, PointerButton, Ui, VarColor,
+	Document, EventKind, Modifiers, NodeId, PaintCx, Painted, PointerButton, RetainedComponent, Tag,
+	VarColor,
 	color::Rgba,
 	css::{Property, Scheme, Value},
 	gfx,
@@ -68,15 +72,105 @@ const NODE_PAD_X: f64 = 12.0;
 const NODE_PAD_Y: f64 = 8.0;
 const CHAR_W: f64 = 7.5;
 
-/// Mounted HUD & empty-state DOM handles stored alongside [`GraphCanvas`].
 #[derive(Clone, Copy)]
-struct GraphHudNodes {
-	cfg_btn:          NodeId,
-	call_btn:         NodeId,
-	zoom_readout:     NodeId,
-	empty_title:      NodeId,
-	empty_sub:        NodeId,
-	empty_create_btn: NodeId,
+enum GraphAct {
+	Cfg,
+	CallGraph,
+	Fit,
+	ResetZoom,
+	SwitchLinear,
+	CreateFunction,
+}
+
+#[derive(Clone, PartialEq)]
+struct GraphProps {
+	show_proximity: bool,
+	zoom_pct:       f64,
+	is_empty:       bool,
+	empty_title:    &'static str,
+	empty_sub:      &'static str,
+	can_create:     bool,
+	create_label:   Option<String>,
+}
+
+impl Default for GraphProps {
+	fn default() -> Self {
+		Self {
+			show_proximity: false,
+			zoom_pct:       100.0,
+			is_empty:       true,
+			empty_title:    "No Control-Flow Graph",
+			empty_sub:      "Navigate to a function to view its control-flow graph.",
+			can_create:     false,
+			create_label:   None,
+		}
+	}
+}
+
+struct GraphPaneState {
+	props:          GraphProps,
+	canvas:         NodeId,
+	minimap_canvas: NodeId,
+}
+
+struct GraphPane;
+
+impl RetainedComponent for GraphPane {
+	type Action = std::convert::Infallible;
+	type Props<'a> = GraphProps;
+	type State = GraphPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: GraphProps) -> (NodeId, GraphPaneState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, GraphPaneState { props, canvas: NodeId::default(), minimap_canvas: NodeId::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut GraphPaneState, props: GraphProps) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut GraphPaneState) {
+		let p = &state.props;
+		let canvas_ref = &mut state.canvas;
+		let minimap_ref = &mut state.minimap_canvas;
+		ui!(patch doc, root =>
+			<div class="da-graph">
+				<div ref={canvas_ref} class="da-graph-canvas" tabindex=0/>
+				<div class="da-graph-hud" role="toolbar" memo={(p.show_proximity, p.zoom_pct.to_bits())}>
+					<button class="da-hud-btn" class:on={!p.show_proximity} title="Control-Flow Graph"
+						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::Cfg); }}>{"CFG"}</button>
+					<button class="da-hud-btn" class:on={p.show_proximity} title="Call / Proximity Graph"
+						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::CallGraph); }}>{"Call Graph"}</button>
+					<span class="da-hud-sep"/>
+					<button class="da-hud-btn" title="Fit graph to view (0)"
+						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::Fit); }}>{"Fit (0)"}</button>
+					<button class="da-hud-btn" title="Reset zoom to 100% (1)"
+						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::ResetZoom); }}>{"100% (1)"}</button>
+					<span class="da-hud-zoom">{format!("{:.0}%", p.zoom_pct)}</span>
+					<span class="da-hud-sep"/>
+					<button class="da-hud-btn" title="Switch to Linear Disassembly (Space)"
+						on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::SwitchLinear); }}>{"Linear (Space)"}</button>
+				</div>
+				<div class="da-graph-empty" class:hidden={!p.is_empty}
+					memo={(p.is_empty, p.empty_title, p.empty_sub, p.can_create, p.create_label.clone())}>
+					<div class="da-graph-empty-title">{p.empty_title}</div>
+					<div class="da-graph-empty-sub">{p.empty_sub}</div>
+					<div class="da-graph-empty-acts" style="pointer-events: auto">
+						<button class="btn sm tint da-graph-empty-btn" class:hidden={!p.can_create}
+							style="pointer-events: auto"
+							title="Define a function at the current address (P)"
+							on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, GraphAct::CreateFunction); }}>
+							{p.create_label.as_deref().unwrap_or("Create function (P)")}
+						</button>
+					</div>
+				</div>
+				<div class="da-minimap" class:hidden={p.is_empty}>
+					<div ref={minimap_ref} class="da-minimap-canvas"/>
+				</div>
+			</div>
+		);
+	}
 }
 
 /// Active camera glide animation evaluated on the document clock (`cx.now`).
@@ -88,23 +182,15 @@ struct CameraGlide {
 	duration_ms: f64,
 }
 
-/// Cache key for a shaped text run at a quantized font size.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct TextKey {
-	text:      String,
-	/// Font size in half-pixel increments (`(size * 2.0).round() as u16`).
-	size_half: u16,
-	mono:      bool,
-	bold:      bool,
-}
-
 /// Reusable shaping and glyph emission buffers kept across frames.
 #[derive(Default)]
 struct TextCache {
-	entries: HashMap<TextKey, Paragraph>,
-	family:  Option<Value>,
-	glyphs:  Vec<gfx::GlyphInstance>,
-	points:  Vec<Vec2>,
+	// Look up borrowed token text, allocating only on a shaping miss.
+	runs:   HashMap<(u16, bool, bool), HashMap<String, Paragraph>>,
+	count:  usize,
+	family: Option<Value>,
+	glyphs: Vec<gfx::GlyphInstance>,
+	points: Vec<Vec2>,
 }
 
 impl TextCache {
@@ -112,7 +198,8 @@ impl TextCache {
 		let cur = style.get(Property::FontFamily);
 		if self.family.as_ref() != Some(cur) {
 			self.family = Some(cur.clone());
-			self.entries.clear();
+			self.runs.clear();
+			self.count = 0;
 		}
 	}
 
@@ -125,16 +212,23 @@ impl TextCache {
 		bold: bool,
 	) -> &Paragraph {
 		let size_half = (size.clamp(4.0, 48.0) * 2.0).round() as u16;
-		let q_size = f32::from(size_half) * 0.5;
-		let key = TextKey { text: text.to_owned(), size_half, mono, bold };
-		if !self.entries.contains_key(&key) {
-			if self.entries.len() >= MAX_TEXT_CACHE {
-				self.entries.clear();
-			}
-			let para = build_paragraph(cx, text, q_size, mono, bold);
-			self.entries.insert(key.clone(), para);
+		let font = (size_half, mono, bold);
+		if self.count >= MAX_TEXT_CACHE
+			&& !self
+				.runs
+				.get(&font)
+				.is_some_and(|runs| runs.contains_key(text))
+		{
+			self.runs.clear();
+			self.count = 0;
 		}
-		self.entries.get(&key).expect("just inserted")
+		let runs = self.runs.entry(font).or_default();
+		if !runs.contains_key(text) {
+			let para = build_paragraph(cx, text, f32::from(size_half) * 0.5, mono, bold);
+			runs.insert(text.to_owned(), para);
+			self.count += 1;
+		}
+		&runs[text]
 	}
 }
 
@@ -402,10 +496,10 @@ impl ResolvedPalette {
 
 /// Shared painter state read by both [`GraphCanvas`] and [`MinimapCanvas`].
 struct GraphPaintModel {
-	cfg:               Option<CfgGraph>,
-	layout:            CfgLayout,
-	proximity:         Option<ProximityGraph>,
-	prox_layout:       CfgLayout,
+	cfg:               Option<Rc<CfgGraph>>,
+	layout:            Rc<CfgLayout>,
+	proximity:         Option<Rc<ProximityGraph>>,
+	prox_layout:       Rc<CfgLayout>,
 	show_proximity:    bool,
 	camera:            Camera,
 	shown_camera:      Camera,
@@ -430,9 +524,9 @@ impl Default for GraphPaintModel {
 	fn default() -> Self {
 		Self {
 			cfg:               None,
-			layout:            CfgLayout::default(),
+			layout:            Rc::default(),
 			proximity:         None,
-			prox_layout:       CfgLayout::default(),
+			prox_layout:       Rc::default(),
 			show_proximity:    false,
 			camera:            Camera::default(),
 			shown_camera:      Camera::default(),
@@ -507,7 +601,6 @@ impl GraphPaintModel {
 /// Main CFG / Call Graph painted canvas.
 struct GraphCanvas {
 	model: Rc<RefCell<GraphPaintModel>>,
-	hud:   GraphHudNodes,
 }
 
 impl Painted for GraphCanvas {
@@ -516,7 +609,10 @@ impl Painted for GraphCanvas {
 	}
 
 	/// Never culled: painting tracks the canvas viewport size and camera glides.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -538,154 +634,188 @@ impl Painted for MinimapCanvas {
 
 /// Mounts the CFG Graph Mode surface, floating glass HUD, empty overlay, and
 /// floating glass minimap inside `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut GraphState) {
-	let r = ui!(ui, parent =>
-		<div class="da-graph">
-			<div ref=canvas class="da-graph-canvas" tabindex=0/>
-			<div ref=hud class="da-graph-hud" role="toolbar">
-				<button ref=cfg_btn class="da-hud-btn on" title="Control-Flow Graph">{"CFG"}</button>
-				<button ref=call_btn class="da-hud-btn" title="Call / Proximity Graph">{"Call Graph"}</button>
-				<span class="da-hud-sep"/>
-				<button ref=fit_btn class="da-hud-btn" title="Fit graph to view (0)">{"Fit (0)"}</button>
-				<button ref=reset_btn class="da-hud-btn" title="Reset zoom to 100% (1)">{"100% (1)"}</button>
-				<span ref=zoom_readout class="da-hud-zoom">{"100%"}</span>
-				<span class="da-hud-sep"/>
-				<button ref=linear_btn class="da-hud-btn" title="Switch to Linear Disassembly (Space)">{"Linear (Space)"}</button>
-			</div>
-			<div ref=empty class="da-graph-empty">
-				<div ref=empty_title class="da-graph-empty-title">{"No Control-Flow Graph"}</div>
-				<div ref=empty_sub class="da-graph-empty-sub">{"Navigate to a function to view its control-flow graph."}</div>
-				<div class="da-graph-empty-acts" style="pointer-events: auto">
-					<button
-						ref=empty_create_btn
-						class="btn sm tint da-graph-empty-btn hidden"
-						style="pointer-events: auto"
-						title="Define a function at the current address (P)"
-					>{"Create function (P)"}</button>
-				</div>
-			</div>
-			<div ref=minimap class="da-minimap">
-				<div ref=minimap_canvas class="da-minimap-canvas"/>
-			</div>
-		</div>
-	);
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64, state: &mut GraphState) {
+	let root = ui.mount_component::<GraphPane>(parent, GraphProps::default());
+	let (canvas, minimap_canvas) = ui
+		.component_state::<GraphPane>(root)
+		.map(|s| (s.canvas, s.minimap_canvas))
+		.expect("mounted graph pane");
 
-	state.root = Some(r.root);
-	state.canvas = Some(r.canvas);
-	state.minimap = Some(r.minimap);
-	state.minimap_canvas = Some(r.minimap_canvas);
-	state.empty_node = Some(r.empty);
+	state.root = Some(root);
 
 	let model = Rc::new(RefCell::new(GraphPaintModel::default()));
-	let hud_nodes = GraphHudNodes {
-		cfg_btn:          r.cfg_btn,
-		call_btn:         r.call_btn,
-		zoom_readout:     r.zoom_readout,
-		empty_title:      r.empty_title,
-		empty_sub:        r.empty_sub,
-		empty_create_btn: r.empty_create_btn,
-	};
-	ui.set_painted(r.canvas, GraphCanvas { model: Rc::clone(&model), hud: hud_nodes });
-	ui.set_painted(r.minimap_canvas, MinimapCanvas { model });
+	ui.set_painted(canvas, GraphCanvas { model: Rc::clone(&model) });
+	ui.set_painted(minimap_canvas, MinimapCanvas { model });
 
-	ui.on(r.empty_create_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
-		if ea != 0 {
-			super::submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
-			super::request_cfg(app, id, ea);
-		}
-	});
-
-	// Floating glass HUD controls.
-	ui.on(r.cfg_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		set_proximity(app, id, false);
-	});
-	ui.on(r.call_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		set_proximity(app, id, true);
-	});
-	ui.on(r.fit_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		fit_graph_animated(app, id);
-	});
-	ui.on(r.reset_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		zoom_100_animated(app, id);
-	});
-	ui.on(r.linear_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::set_mode(app, id, PrimaryMode::Linear);
+	ui.on_action::<GraphAct>(root, move |doc, act| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			GraphAct::Cfg => set_proximity(app, id, false),
+			GraphAct::CallGraph => set_proximity(app, id, true),
+			GraphAct::Fit => fit_graph_animated(app, id),
+			GraphAct::ResetZoom => zoom_100_animated(app, id),
+			GraphAct::SwitchLinear => super::set_mode(app, id, PrimaryMode::Linear),
+			GraphAct::CreateFunction => {
+				let ea = app
+					.stage
+					.registered::<crate::view::disasm::DisasmView>(id)
+					.map_or(0, |v| v.cursor_ea);
+				if ea != 0 {
+					super::submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
+					super::request_cfg(app, id, ea);
+				}
+			},
+		});
+		true
 	});
 
 	// Main canvas pointer, double-click, wheel, and trackpad pinch interactions.
-	ui.on(r.canvas, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		canvas_pointer_down(app, id, ev);
-	});
-	ui.on(r.canvas, EventKind::PointerMove, move |app: &mut Tern, ev| {
-		canvas_pointer_move(app, id, ev);
-	});
-	ui.on(r.canvas, EventKind::PointerUp, move |app: &mut Tern, ev| {
-		canvas_pointer_up(app, id, ev);
-	});
-	ui.on(r.canvas, EventKind::PointerCancel, move |app: &mut Tern, _| {
-		if let Some(view) = app.stage.disasm_mut(id) {
-			view.graph.drag = None;
+	ui.on(canvas, EventKind::PointerDown, move |doc, ev| {
+		let (btn, x, y) = (ev.button, ev.x, ev.y);
+		if btn == PointerButton::Secondary {
+			ev.stop();
+			ev.prevent();
+			crate::view::defer(doc, move |app| canvas_context_menu_at(app, id, x, y));
+			return;
 		}
+		if btn != PointerButton::Primary {
+			return;
+		}
+		doc.focus(canvas);
+		ev.prevent();
+		ev.stop();
+		crate::view::defer(doc, move |app| canvas_pointer_down_at(app, id, x, y));
 	});
-	ui.on(r.canvas, EventKind::PointerLeave, move |app: &mut Tern, _| {
-		canvas_pointer_leave(app, id);
+	ui.on(canvas, EventKind::PointerMove, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| canvas_pointer_move_at(app, id, x, y));
 	});
-	ui.on(r.canvas, EventKind::DblClick, move |app: &mut Tern, ev| {
-		canvas_dblclick(app, id, ev);
+	ui.on(canvas, EventKind::PointerUp, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| canvas_pointer_up_at(app, id, x, y));
 	});
-	ui.on(r.canvas, EventKind::Wheel, move |app: &mut Tern, ev| {
-		canvas_wheel(app, id, ev);
+	ui.on(canvas, EventKind::PointerCancel, move |doc, _| {
+		crate::view::defer(doc, move |app| {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
+				view.graph.drag = None;
+			}
+		});
 	});
-	ui.on(r.canvas, EventKind::Magnify, move |app: &mut Tern, ev| {
-		canvas_pinch(app, id, ev);
+	ui.on(canvas, EventKind::PointerLeave, move |doc, _| {
+		crate::view::defer(doc, move |app| canvas_pointer_leave(app, id));
+	});
+	ui.on(canvas, EventKind::DblClick, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| canvas_dblclick_at(app, id, x, y));
+	});
+	ui.on(canvas, EventKind::Wheel, move |doc, ev| {
+		ev.prevent();
+		ev.stop();
+		let (x, y, delta, precise, mods) = (ev.x, ev.y, ev.delta, ev.precise, ev.mods);
+		crate::view::defer(doc, move |app| canvas_wheel_at(app, id, x, y, delta, precise, mods));
+	});
+	ui.on(canvas, EventKind::Magnify, move |doc, ev| {
+		if ev.scale <= 0.0 {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		let (x, y, scale) = (ev.x, ev.y, ev.scale);
+		crate::view::defer(doc, move |app| canvas_pinch_at(app, id, x, y, scale));
 	});
 
 	// Minimap pointer scrubbing.
-	ui.on(r.minimap_canvas, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		minimap_pointer_down(app, id, ev);
+	let minimap_drag = Rc::new(Cell::new(false));
+	let mm_down = Rc::clone(&minimap_drag);
+	ui.on(minimap_canvas, EventKind::PointerDown, move |doc, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		mm_down.set(true);
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| minimap_pointer_down_at(app, id, x, y));
 	});
-	ui.on(r.minimap_canvas, EventKind::PointerMove, move |app: &mut Tern, ev| {
-		minimap_pointer_move(app, id, ev);
+	let mm_move = Rc::clone(&minimap_drag);
+	ui.on(minimap_canvas, EventKind::PointerMove, move |doc, ev| {
+		if !mm_move.get() {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| minimap_pointer_move_at(app, id, x, y));
 	});
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
-		ui.on(r.minimap_canvas, kind, move |app: &mut Tern, _| {
-			if let Some(view) = app.stage.disasm_mut(id) {
-				view.graph.minimap_drag = false;
-			}
+		let mm_end = Rc::clone(&minimap_drag);
+		ui.on(minimap_canvas, kind, move |doc, _| {
+			mm_end.set(false);
+			crate::view::defer(doc, move |app| {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::disasm::DisasmView>(id)
+				{
+					view.graph.minimap_drag = false;
+				}
+			});
 		});
 	}
 }
 
+fn surfaces(ui: &Document, graph: &GraphState) -> Option<(NodeId, NodeId, NodeId)> {
+	let root = graph.root?;
+	let pane = ui.component_state::<GraphPane>(root)?;
+	Some((root, pane.canvas, pane.minimap_canvas))
+}
+
 /// Synchronizes the painted graph model, minimap, HUD readout, and empty state
 /// with `view` and `block`.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
-	let Some(canvas) = view.graph.canvas else {
+pub fn sync(ui: &mut Document, view: &mut DisasmView, _block: &DisasmBlock) {
+	let Some((root, canvas, minimap)) = surfaces(ui, &view.graph) else {
 		return;
 	};
 
 	// Keep viewport measurement fresh from actual layout box.
-	let rect = ui.rect_now(canvas);
+	let rect = ui.rect_now(canvas).raw();
 	if rect.w > 1.0 && rect.h > 1.0 {
 		view.graph.viewport = (rect.w, rect.h);
 	}
 
-	let hud = ui.painted::<GraphCanvas>(canvas).map(|gc| gc.hud);
-
-	// Push latest state into the shared paint model without unnecessary graph
-	// clones.
-	ui.update_painted::<GraphCanvas, _>(canvas, |gc| {
+	// Each backend reply publishes one immutable layout revision alongside
+	// its graph. Cursor, hover and camera changes never rebuild the indexes.
+	let (repaint, repaint_mini) = {
+		let Some(gc) = ui.painted::<GraphCanvas>(canvas) else {
+			return;
+		};
 		let mut m = gc.model.borrow_mut();
 		if m.viewport.0 > 1.0 && m.viewport.1 > 1.0 && (rect.w <= 1.0 || rect.h <= 1.0) {
 			view.graph.viewport = m.viewport;
 		}
-		if m.cfg.as_ref() != view.graph.cfg.as_ref() || m.layout != view.graph.layout {
+		let cfg_changed = !Rc::ptr_eq(&m.layout, &view.graph.layout);
+		let prox_changed = !Rc::ptr_eq(&m.prox_layout, &view.graph.prox_layout);
+		let repaint_mini = m.show_proximity != view.graph.show_proximity
+			|| (if view.graph.show_proximity {
+				prox_changed
+			} else {
+				cfg_changed
+			})
+			|| m.camera != view.graph.camera
+			|| m.viewport != view.graph.viewport
+			|| m.selected_block != view.graph.selected_block;
+		let highlight_changed = m.highlight != view.linear.highlight;
+		let locks_changed = m.locked_highlights != view.linear.locked_highlights;
+		let repaint = repaint_mini
+			|| m.cursor_ea != view.cursor_ea
+			|| m.bitness != view.meta.bitness.max(32)
+			|| m.selected_line != view.graph.selected_line
+			|| m.hovered_edge != view.graph.hovered_edge
+			|| highlight_changed
+			|| locks_changed;
+		if cfg_changed {
 			m.cfg = view.graph.cfg.clone();
 			m.layout = view.graph.layout.clone();
 			let mut idx = HashMap::default();
@@ -695,11 +825,8 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
 				}
 			}
 			m.block_index = idx;
-			m.text_cache.entries.clear();
 		}
-		if m.proximity.as_ref() != view.graph.proximity.as_ref()
-			|| m.prox_layout != view.graph.prox_layout
-		{
+		if prox_changed {
 			m.proximity = view.graph.proximity.clone();
 			m.prox_layout = view.graph.prox_layout.clone();
 			let mut idx = HashMap::default();
@@ -709,7 +836,6 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
 				}
 			}
 			m.prox_index = idx;
-			m.text_cache.entries.clear();
 		}
 		m.show_proximity = view.graph.show_proximity;
 		if m.camera != view.graph.camera {
@@ -723,13 +849,21 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
 		m.selected_block = view.graph.selected_block;
 		m.selected_line = view.graph.selected_line;
 		m.hovered_edge = view.graph.hovered_edge;
-		m.highlight = view.linear.highlight.clone();
-		m.locked_highlights = view.linear.locked_highlights.clone();
+		if highlight_changed {
+			m.highlight.clone_from(&view.linear.highlight);
+		}
+		if locks_changed {
+			m.locked_highlights
+				.clone_from(&view.linear.locked_highlights);
+		}
 		m.viewport = view.graph.viewport;
-	});
-
-	if let Some(minimap_canvas) = view.graph.minimap_canvas {
-		ui.mark_paint(minimap_canvas);
+		(repaint, repaint_mini)
+	};
+	if repaint {
+		ui.mark_paint(canvas);
+	}
+	if repaint_mini {
+		ui.mark_paint(minimap);
 	}
 
 	let is_empty = if view.graph.show_proximity {
@@ -737,56 +871,48 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, _block: &DisasmBlock) {
 	} else {
 		view.graph.layout.nodes.is_empty()
 	};
-
-	if let Some(empty) = view.graph.empty_node {
-		ui.toggle_class(empty, "hidden", !is_empty);
-	}
-	if let Some(minimap) = view.graph.minimap {
-		ui.toggle_class(minimap, "hidden", is_empty);
-	}
-
-	if let Some(hud) = hud {
-		ui.toggle_class(hud.cfg_btn, "on", !view.graph.show_proximity);
-		ui.toggle_class(hud.call_btn, "on", view.graph.show_proximity);
-		let pct = (view.graph.camera.zoom * 100.0).round();
-		ui.set_text(hud.zoom_readout, &format!("{pct:.0}%"));
-
-		let can_create = is_empty
-			&& view.phase == BackendPhase::Ready
-			&& !view.graph.show_proximity
-			&& view.graph.cfg.is_none()
-			&& view.cursor_ea != 0;
-		ui.toggle_class(hud.empty_create_btn, "hidden", !can_create);
-		if can_create {
-			ui.set_text(
-				hud.empty_create_btn,
-				&format!("Create function at {} (P)", view.fmt_ea(view.cursor_ea)),
-			);
+	let pct = (view.graph.camera.zoom * 100.0).round();
+	let can_create = is_empty
+		&& view.phase == BackendPhase::Ready
+		&& !view.graph.show_proximity
+		&& view.graph.cfg.is_none()
+		&& view.cursor_ea != 0;
+	let (empty_title, empty_sub) = if is_empty {
+		match (&view.phase, view.graph.show_proximity) {
+			(BackendPhase::Starting | BackendPhase::Working(_), _) => {
+				("Analyzing Binary…", "Control-flow graph will appear once backend analysis completes.")
+			},
+			(BackendPhase::Fallback(_), _) => (
+				"CFG Requires Analysis Backend",
+				"Static preview mode active. Configure IDA Pro, Ghidra, or Binary Ninja in Settings.",
+			),
+			(BackendPhase::Ready, true) => (
+				"No Call / Proximity Graph",
+				"Select a function or symbol to inspect incoming and outgoing call edges.",
+			),
+			(BackendPhase::Ready, false) => (
+				"No Function at Current Address",
+				"Create a function at the cursor address or pick one from the Functions navigator.",
+			),
 		}
-
-		if is_empty {
-			let (title, sub) = match (&view.phase, view.graph.show_proximity) {
-				(BackendPhase::Starting | BackendPhase::Working(_), _) => (
-					"Analyzing Binary…",
-					"Control-flow graph will appear once backend analysis completes.",
-				),
-				(BackendPhase::Fallback(_), _) => (
-					"CFG Requires Analysis Backend",
-					"Static preview mode active. Configure IDA Pro, Ghidra, or Binary Ninja in \
-					 Settings.",
-				),
-				(BackendPhase::Ready, true) => (
-					"No Call / Proximity Graph",
-					"Select a function or symbol to inspect incoming and outgoing call edges.",
-				),
-				(BackendPhase::Ready, false) => (
-					"No Function at Current Address",
-					"Create a function at the cursor address or pick one from the Functions navigator.",
-				),
-			};
-			ui.set_text(hud.empty_title, title);
-			ui.set_text(hud.empty_sub, sub);
-		}
+	} else {
+		("No Control-Flow Graph", "Navigate to a function to view its control-flow graph.")
+	};
+	let create_at = can_create.then_some((view.cursor_ea, view.meta.bitness));
+	let hud = (view.graph.show_proximity, is_empty, empty_title, empty_sub, create_at);
+	if !ui.memo::<GraphPane, _>(root, hud, |ui, root| {
+		ui.patch_component::<GraphPane>(root, GraphProps {
+			show_proximity: view.graph.show_proximity,
+			zoom_pct: pct,
+			is_empty,
+			empty_title,
+			empty_sub,
+			can_create,
+			create_label: create_at
+				.map(|(ea, _)| format!("Create function at {} (P)", view.fmt_ea(ea))),
+		});
+	}) {
+		update_zoom(ui, root, view.graph.camera);
 	}
 }
 
@@ -892,7 +1018,7 @@ pub fn focus_ea(view: &mut DisasmView, ea: u64) {
 pub fn toggle_proximity(app: &mut Tern, id: u64) {
 	let next = app
 		.stage
-		.disasm(id)
+		.registered::<crate::view::disasm::DisasmView>(id)
 		.is_some_and(|v| !v.graph.show_proximity);
 	set_proximity(app, id, next);
 }
@@ -910,7 +1036,10 @@ fn active_layout_of(graph: &GraphState) -> &CfgLayout {
 }
 
 fn set_proximity(app: &mut Tern, id: u64, show: bool) {
-	let (need_cfg, need_prox, target_ea) = if let Some(view) = app.stage.disasm_mut(id) {
+	let (need_cfg, need_prox, target_ea) = if let Some(view) =
+		app.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		view.graph.show_proximity = show;
 		let ea = view.current_func_ea.unwrap_or(view.cursor_ea);
 		let is_ready = view.phase == BackendPhase::Ready;
@@ -982,7 +1111,10 @@ fn center_camera_on_node(graph: &mut GraphState, nd: LayoutNode, force: bool) {
 }
 
 fn fit_graph_animated(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.disasm_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	else {
 		return;
 	};
 	let old = view.graph.camera;
@@ -992,7 +1124,10 @@ fn fit_graph_animated(app: &mut Tern, id: u64) {
 }
 
 fn zoom_100_animated(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.disasm_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	else {
 		return;
 	};
 	let old = view.graph.camera;
@@ -1003,17 +1138,13 @@ fn zoom_100_animated(app: &mut Tern, id: u64) {
 
 /// Starts a smooth GPU camera glide from `from` to `to` and schedules repaint.
 fn apply_camera_glide(app: &mut Tern, id: u64, from: Camera, to: Camera) {
-	let Some((canvas, minimap_canvas)) = app
+	let Some((root, canvas, minimap_canvas)) = app
 		.stage
-		.disasm(id)
-		.map(|v| (v.graph.canvas, v.graph.minimap_canvas))
+		.registered::<DisasmView>(id)
+		.and_then(|v| surfaces(&app.ui, &v.graph))
 	else {
 		return;
 	};
-	let Some(canvas) = canvas else {
-		return;
-	};
-	let hud = app.ui.painted::<GraphCanvas>(canvas).map(|gc| gc.hud);
 	app.ui.update_painted::<GraphCanvas, _>(canvas, |gc| {
 		let mut m = gc.model.borrow_mut();
 		let current = m.shown_camera;
@@ -1025,66 +1156,58 @@ fn apply_camera_glide(app: &mut Tern, id: u64, from: Camera, to: Camera) {
 			duration_ms: GLIDE_MS,
 		});
 	});
-	if let Some(hud) = hud {
-		let pct = (to.zoom * 100.0).round();
-		app.ui.set_text(hud.zoom_readout, &format!("{pct:.0}%"));
-	}
-	if let Some(mc) = minimap_canvas {
-		app.ui.mark_paint(mc);
+	update_zoom(&mut app.ui, root, to);
+	app.ui.mark_paint(minimap_canvas);
+}
+
+fn update_zoom(ui: &mut Document, root: NodeId, cam: Camera) {
+	let pct = (cam.zoom * 100.0).round();
+	if ui
+		.component_state::<GraphPane>(root)
+		.is_some_and(|s| s.props.zoom_pct != pct)
+	{
+		ui.update_component::<GraphPane, _>(root, |_, s| s.props.zoom_pct = pct);
 	}
 }
 
 /// Pushes an immediate (non-gliding) camera update for 1:1 pan/zoom/scrub.
 fn push_camera_immediate(app: &mut Tern, id: u64, cam: Camera) {
-	let Some((canvas, minimap_canvas)) = app
+	let Some((root, canvas, minimap_canvas)) = app
 		.stage
-		.disasm(id)
-		.map(|v| (v.graph.canvas, v.graph.minimap_canvas))
+		.registered::<DisasmView>(id)
+		.and_then(|v| surfaces(&app.ui, &v.graph))
 	else {
 		return;
 	};
-	let Some(canvas) = canvas else {
-		return;
-	};
-	let hud = app.ui.painted::<GraphCanvas>(canvas).map(|gc| gc.hud);
 	app.ui.update_painted::<GraphCanvas, _>(canvas, |gc| {
 		let mut m = gc.model.borrow_mut();
 		m.camera = cam;
 		m.shown_camera = cam;
 		m.glide = None;
 	});
-	if let Some(hud) = hud {
-		let pct = (cam.zoom * 100.0).round();
-		app.ui.set_text(hud.zoom_readout, &format!("{pct:.0}%"));
-	}
-	if let Some(mc) = minimap_canvas {
-		app.ui.mark_paint(mc);
-	}
+	update_zoom(&mut app.ui, root, cam);
+	app.ui.mark_paint(minimap_canvas);
 }
 
 // ---------------------------------------------------------------------------
 // Pointer, Wheel, Pinch & Hit-Testing Handlers
 // ---------------------------------------------------------------------------
 
-fn canvas_local(app: &mut Tern, id: u64, ev: &Event) -> Option<(NodeId, DVec2)> {
-	let canvas = app.stage.disasm(id)?.graph.canvas?;
-	let rect = app.ui.rect(canvas);
-	Some((canvas, DVec2::new(f64::from(ev.x - rect.x), f64::from(ev.y - rect.y))))
+fn canvas_local_at(app: &mut Tern, id: u64, x: f32, y: f32) -> Option<(NodeId, DVec2)> {
+	let (_, canvas, _) = surfaces(&app.ui, &app.stage.registered::<DisasmView>(id)?.graph)?;
+	let rect = app.ui.rect(canvas).raw();
+	Some((canvas, DVec2::new(f64::from(x - rect.x), f64::from(y - rect.y))))
 }
 
-fn canvas_pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button == PointerButton::Secondary {
-		canvas_context_menu(app, id, ev);
-		return;
-	}
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	let Some((canvas, local)) = canvas_local(app, id, ev) else {
+fn canvas_pointer_down_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some((canvas, local)) = canvas_local_at(app, id, x, y) else {
 		return;
 	};
 	app.ui.focus(canvas);
-	if let Some(view) = app.stage.disasm_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		let origin = view.graph.camera.origin;
 		view.graph.drag = Some((local.x, local.y, origin.x, origin.y));
 	}
@@ -1099,27 +1222,33 @@ fn canvas_pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		.ui
 		.painted::<GraphCanvas>(canvas)
 		.map(|gc| gc.model.borrow().camera)
-		&& let Some(view) = app.stage.disasm_mut(id)
+		&& let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)
 	{
 		view.graph.camera = cam;
 		view.graph.drag = Some((local.x, local.y, cam.origin.x, cam.origin.y));
 	}
-	ev.prevent();
-	ev.stop();
 }
 
-fn canvas_pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((canvas, local)) = canvas_local(app, id, ev) else {
+fn canvas_pointer_move_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some((canvas, local)) = canvas_local_at(app, id, x, y) else {
 		return;
 	};
 
 	// Active pan drag.
-	let drag = app.stage.disasm(id).and_then(|v| v.graph.drag);
+	let drag = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| v.graph.drag);
 	if let Some((sx, sy, ox, oy)) = drag {
 		let dx = local.x - sx;
 		let dy = local.y - sy;
 		if dx.hypot(dy) > DRAG_THRESHOLD {
-			let new_cam = if let Some(view) = app.stage.disasm_mut(id) {
+			let new_cam = if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
 				let zoom = view.graph.camera.zoom.max(MIN_ZOOM);
 				view.graph.camera.origin = DVec2::new(ox - dx / zoom, oy - dy / zoom);
 				view.graph.camera
@@ -1128,29 +1257,30 @@ fn canvas_pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 			};
 			push_camera_immediate(app, id, new_cam);
 		}
-		ev.prevent();
-		ev.stop();
 		return;
 	}
 
 	// Hover hit-testing for block & edge highlighting.
-	let (hit_block_id, hit_edge_pair) = if let Some(view) = app.stage.disasm(id) {
-		let cam = view.graph.camera;
-		let page = cam.to_page(local);
-		let layout = active_layout_of(&view.graph);
-		let hb = hit_node(layout, page).map(|n| n.id);
-		let he = if hb.is_some() {
-			None
+	let (hit_block_id, hit_edge_pair) =
+		if let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) {
+			let cam = view.graph.camera;
+			let page = cam.to_page(local);
+			let layout = active_layout_of(&view.graph);
+			let hb = hit_node(layout, page).map(|n| n.id);
+			let he = if hb.is_some() {
+				None
+			} else {
+				hit_edge(layout, page, cam.zoom)
+			};
+			(hb, he)
 		} else {
-			hit_edge(layout, page, cam.zoom)
+			return;
 		};
-		(hb, he)
-	} else {
-		return;
-	};
 
 	let mut changed = false;
-	if let Some(view) = app.stage.disasm_mut(id)
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
 		&& view.graph.hovered_edge != hit_edge_pair
 	{
 		view.graph.hovered_edge = hit_edge_pair;
@@ -1168,11 +1298,14 @@ fn canvas_pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 }
 
-fn canvas_pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((_canvas, local)) = canvas_local(app, id, ev) else {
+fn canvas_pointer_up_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some((_canvas, local)) = canvas_local_at(app, id, x, y) else {
 		return;
 	};
-	let drag = app.stage.disasm_mut(id).and_then(|v| v.graph.drag.take());
+	let drag = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| v.graph.drag.take());
 	let Some((sx, sy, ..)) = drag else {
 		return;
 	};
@@ -1184,11 +1317,8 @@ fn canvas_pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
 	handle_canvas_click(app, id, local);
 }
 
-fn canvas_context_menu(app: &mut Tern, id: u64, ev: &mut Event) {
-	ev.stop();
-	ev.prevent();
-
-	let Some((canvas, local)) = canvas_local(app, id, ev) else {
+fn canvas_context_menu_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some((canvas, local)) = canvas_local_at(app, id, x, y) else {
 		return;
 	};
 	app.ui.focus(canvas);
@@ -1204,7 +1334,7 @@ fn canvas_context_menu(app: &mut Tern, id: u64, ev: &mut Event) {
 		tok_ident:  Option<String>,
 	}
 
-	let hit = if let Some(view) = app.stage.disasm(id) {
+	let hit = if let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) {
 		let cam = view.graph.camera;
 		let page = cam.to_page(local);
 		let layout = active_layout_of(&view.graph);
@@ -1288,7 +1418,9 @@ fn canvas_context_menu(app: &mut Tern, id: u64, ev: &mut Event) {
 	};
 
 	if let Some(block_id) = hit.block_id
-		&& let Some(view) = app.stage.disasm_mut(id)
+		&& let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)
 	{
 		view.graph.selected_block = Some(block_id);
 		view.graph.selected_line = hit.line_idx;
@@ -1305,8 +1437,8 @@ fn canvas_context_menu(app: &mut Tern, id: u64, ev: &mut Event) {
 	super::menus::disasm_row(
 		app,
 		id,
-		ev.x,
-		ev.y,
+		x,
+		y,
 		hit.ea,
 		&hit.line_text,
 		&hit.bytes_hex,
@@ -1343,11 +1475,14 @@ fn format_cfg_line_text(line: &DisasmLine) -> String {
 }
 
 fn canvas_pointer_leave(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.disasm_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	else {
 		return;
 	};
 	view.graph.hovered_edge = None;
-	let Some(canvas) = view.graph.canvas else {
+	let Some((_, canvas, _)) = surfaces(&app.ui, &view.graph) else {
 		return;
 	};
 	let changed = app.ui.painted_mut::<GraphCanvas>(canvas).is_some_and(|gc| {
@@ -1372,7 +1507,7 @@ fn handle_canvas_click(app: &mut Tern, id: u64, local: DVec2) {
 		None,
 	}
 
-	let action = if let Some(view) = app.stage.disasm(id) {
+	let action = if let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) {
 		let cam = view.graph.camera;
 		let page = cam.to_page(local);
 		let layout = active_layout_of(&view.graph);
@@ -1425,7 +1560,10 @@ fn handle_canvas_click(app: &mut Tern, id: u64, local: DVec2) {
 
 	match action {
 		Action::SelectCfg { block_id, line_idx, ea, highlight } => {
-			if let Some(view) = app.stage.disasm_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
 				view.graph.selected_block = Some(block_id);
 				view.graph.selected_line = line_idx;
 				if let Some(hl) = highlight {
@@ -1441,7 +1579,10 @@ fn handle_canvas_click(app: &mut Tern, id: u64, local: DVec2) {
 			}
 		},
 		Action::SelectProx { node_id, ea } => {
-			if let Some(view) = app.stage.disasm_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
 				view.graph.selected_block = Some(node_id);
 				view.graph.selected_line = 0;
 			}
@@ -1452,7 +1593,10 @@ fn handle_canvas_click(app: &mut Tern, id: u64, local: DVec2) {
 			}
 		},
 		Action::FollowEdge { to_id, target_node } => {
-			let (old, target) = if let Some(view) = app.stage.disasm_mut(id) {
+			let (old, target) = if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
 				let old = view.graph.camera;
 				view.graph.selected_block = Some(to_id);
 				view.graph.selected_line = 0;
@@ -1461,7 +1605,11 @@ fn handle_canvas_click(app: &mut Tern, id: u64, local: DVec2) {
 			} else {
 				return;
 			};
-			if let Some(canvas) = app.stage.disasm(id).and_then(|v| v.graph.canvas) {
+			if let Some((_, canvas, _)) = app
+				.stage
+				.registered::<DisasmView>(id)
+				.and_then(|v| surfaces(&app.ui, &v.graph))
+			{
 				app.ui.update_painted::<GraphCanvas, _>(canvas, |gc| {
 					let mut m = gc.model.borrow_mut();
 					m.selected_block = Some(to_id);
@@ -1476,8 +1624,8 @@ fn handle_canvas_click(app: &mut Tern, id: u64, local: DVec2) {
 
 /// Double-click on a call/branch instruction or proximity node jumps to its
 /// target.
-fn canvas_dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((_canvas, local)) = canvas_local(app, id, ev) else {
+fn canvas_dblclick_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let Some((_canvas, local)) = canvas_local_at(app, id, x, y) else {
 		return;
 	};
 	enum DblAction {
@@ -1487,7 +1635,7 @@ fn canvas_dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 		None,
 	}
 
-	let action = if let Some(view) = app.stage.disasm(id) {
+	let action = if let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) {
 		let cam = view.graph.camera;
 		let page = cam.to_page(local);
 		let layout = active_layout_of(&view.graph);
@@ -1540,19 +1688,19 @@ fn canvas_dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 
 	match action {
 		DblAction::JumpProx { ea, recenter } if ea != 0 => {
-			ev.stop();
 			super::jump_to(app, id, ea);
 			if recenter {
 				super::request_call_graph(app, id, ea, 2, "both");
 			}
 		},
 		DblAction::JumpEa(ea) if ea != 0 => {
-			ev.stop();
 			super::jump_to(app, id, ea);
 		},
 		DblAction::CenterNode(nd) => {
-			ev.stop();
-			let (old, target) = if let Some(view) = app.stage.disasm_mut(id) {
+			let (old, target) = if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
 				let old = view.graph.camera;
 				center_camera_on_node(&mut view.graph, nd, true);
 				(old, view.graph.camera)
@@ -1566,23 +1714,32 @@ fn canvas_dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// Two-finger pan on wheel; Cmd/Ctrl + wheel zooms smoothly about the pointer.
-fn canvas_wheel(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((_canvas, local)) = canvas_local(app, id, ev) else {
+fn canvas_wheel_at(
+	app: &mut Tern,
+	id: u64,
+	x: f32,
+	y: f32,
+	delta: Vec2,
+	precise: bool,
+	mods: Modifiers,
+) {
+	let Some((_canvas, local)) = canvas_local_at(app, id, x, y) else {
 		return;
 	};
-	ev.prevent();
-	ev.stop();
 
-	let new_cam = if let Some(view) = app.stage.disasm_mut(id) {
+	let new_cam = if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		let cam = view.graph.camera;
-		if ev.mods.primary || ev.mods.secondary {
-			let speed = if ev.precise { 0.005 } else { 0.0025 };
-			let factor = (-f64::from(ev.delta.y) * speed).exp();
+		if mods.primary || mods.secondary {
+			let speed = if precise { 0.005 } else { 0.0025 };
+			let factor = (-f64::from(delta.y) * speed).exp();
 			let next_zoom = (cam.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
 			view.graph.camera = cam.zoomed_about(local, next_zoom);
 		} else {
-			let (mut dx, mut dy) = (f64::from(ev.delta.x), f64::from(ev.delta.y));
-			if ev.mods.shift && dx == 0.0 {
+			let (mut dx, mut dy) = (f64::from(delta.x), f64::from(delta.y));
+			if mods.shift && dx == 0.0 {
 				(dx, dy) = (dy, 0.0);
 			}
 			view.graph.camera.origin += DVec2::new(dx, dy) / cam.zoom.max(MIN_ZOOM);
@@ -1596,19 +1753,20 @@ fn canvas_wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// Trackpad pinch zooms smoothly about the pointer anchor.
-fn canvas_pinch(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.scale <= 0.0 {
+fn canvas_pinch_at(app: &mut Tern, id: u64, x: f32, y: f32, scale: f32) {
+	if scale <= 0.0 {
 		return;
 	}
-	let Some((_canvas, local)) = canvas_local(app, id, ev) else {
+	let Some((_canvas, local)) = canvas_local_at(app, id, x, y) else {
 		return;
 	};
-	ev.prevent();
-	ev.stop();
 
-	let new_cam = if let Some(view) = app.stage.disasm_mut(id) {
+	let new_cam = if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		let cam = view.graph.camera;
-		let next_zoom = (cam.zoom * f64::from(ev.scale)).clamp(MIN_ZOOM, MAX_ZOOM);
+		let next_zoom = (cam.zoom * f64::from(scale)).clamp(MIN_ZOOM, MAX_ZOOM);
 		view.graph.camera = cam.zoomed_about(local, next_zoom);
 		view.graph.camera
 	} else {
@@ -1618,39 +1776,46 @@ fn canvas_pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 	push_camera_immediate(app, id, new_cam);
 }
 
-fn minimap_pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	if let Some(view) = app.stage.disasm_mut(id) {
+fn minimap_pointer_down_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		view.graph.minimap_drag = true;
 	}
-	scrub_minimap(app, id, ev.x, ev.y);
+	scrub_minimap(app, id, x, y);
 }
 
-fn minimap_pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
-	if !app.stage.disasm(id).is_some_and(|v| v.graph.minimap_drag) {
+fn minimap_pointer_move_at(app: &mut Tern, id: u64, x: f32, y: f32) {
+	if !app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.is_some_and(|v| v.graph.minimap_drag)
+	{
 		return;
 	}
-	ev.prevent();
-	ev.stop();
-	scrub_minimap(app, id, ev.x, ev.y);
+	scrub_minimap(app, id, x, y);
 }
 
 fn scrub_minimap(app: &mut Tern, id: u64, vx: f32, vy: f32) {
-	let Some(mc) = app.stage.disasm(id).and_then(|v| v.graph.minimap_canvas) else {
+	let Some((_, _, mc)) = app
+		.stage
+		.registered::<DisasmView>(id)
+		.and_then(|v| surfaces(&app.ui, &v.graph))
+	else {
 		return;
 	};
-	let rect = app.ui.rect(mc);
+	let rect = app.ui.rect(mc).raw();
 	if rect.w <= 1.0 || rect.h <= 1.0 {
 		return;
 	}
 	let lx = vx - rect.x;
 	let ly = vy - rect.y;
 
-	let new_cam = if let Some(view) = app.stage.disasm_mut(id) {
+	let new_cam = if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		let layout = active_layout_of(&view.graph);
 		let Some((scale, ox, oy)) = minimap_transform(layout, rect.w, rect.h) else {
 			return;
@@ -1794,7 +1959,7 @@ const fn px(v: f64) -> f32 {
 }
 
 fn paint_graph(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
-	let content = cx.content;
+	let content = cx.content.raw();
 	if content.w <= 0.0 || content.h <= 0.0 {
 		return;
 	}
@@ -1847,12 +2012,13 @@ fn paint_graph(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
 	let selected_block = m.selected_block;
 	let hovered_edge = m.hovered_edge;
 
-	// Avoid borrowing `m` across paint calls by indexing into active layout via
-	// indices.
-	let edge_count = m.active_layout().edges.len();
+	let layout = Rc::clone(if m.show_proximity {
+		&m.prox_layout
+	} else {
+		&m.layout
+	});
 	for pass in 0..2 {
-		for ei in 0..edge_count {
-			let edge = &m.active_layout().edges[ei];
+		for edge in &layout.edges {
 			let is_hovered = hovered_edge == Some((edge.from, edge.to));
 			let is_connected = selected_block.is_some_and(|sb| edge.from == sb || edge.to == sb);
 			let emphasized = is_hovered || is_connected;
@@ -1890,10 +2056,10 @@ fn paint_graph(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
 				offset:  0.0,
 			});
 
-			let edge_label = (zoom >= 0.55)
-				.then(|| edge.label.clone())
-				.flatten()
-				.filter(|s| !s.is_empty());
+			let edge_label = edge
+				.label
+				.as_deref()
+				.filter(|s| zoom >= 0.55 && !s.is_empty());
 
 			// Pull the polyline endpoint slightly back so the stroke doesn't poke
 			// past the arrowhead tip.
@@ -1923,7 +2089,7 @@ fn paint_graph(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
 				paint_edge_label(
 					cx,
 					&mut m.text_cache,
-					&label,
+					label,
 					mid,
 					color,
 					pal.card,
@@ -1938,13 +2104,13 @@ fn paint_graph(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
 	m.text_cache.points = pts;
 
 	// 3. Frustum-culled Basic Block / Proximity Symbol cards above edges.
-	let node_count = m.active_layout().nodes.len();
+	let cfg = m.cfg.clone();
+	let proximity = m.proximity.clone();
 	let mut glyphs = std::mem::take(&mut m.text_cache.glyphs);
 	let is_prox = m.show_proximity;
 	let entry_id = m.cfg.as_ref().map(|c| c.entry_id);
 
-	for ni in 0..node_count {
-		let nd = m.active_layout().nodes[ni];
+	for &nd in &layout.nodes {
 		if nd.x + nd.width < vis_min_x
 			|| nd.x > vis_max_x
 			|| nd.y + nd.height < vis_min_y
@@ -2033,13 +2199,12 @@ fn paint_graph(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
 			if let Some(pnode) = m
 				.prox_index
 				.get(&nd.id)
-				.and_then(|&idx| m.proximity.as_ref().and_then(|p| p.nodes.get(idx)))
-				.cloned()
+				.and_then(|&idx| proximity.as_ref().and_then(|p| p.nodes.get(idx)))
 			{
 				paint_proximity_card_content(
 					cx,
 					m,
-					&pnode,
+					pnode,
 					rect,
 					hdr_h,
 					zoom,
@@ -2053,22 +2218,17 @@ fn paint_graph(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
 		} else if let Some(block) = m
 			.block_index
 			.get(&nd.id)
-			.and_then(|&idx| m.cfg.as_ref().and_then(|c| c.blocks.get(idx)))
-			.cloned()
+			.and_then(|&idx| cfg.as_ref().and_then(|c| c.blocks.get(idx)))
 		{
-			let func_name = if is_entry {
-				m.cfg
-					.as_ref()
-					.map(|c| c.func_name.clone())
-					.unwrap_or_default()
-			} else {
-				String::new()
-			};
+			let func_name = cfg
+				.as_ref()
+				.filter(|_| is_entry)
+				.map_or("", |c| c.func_name.as_str());
 			paint_cfg_card_content(
 				cx,
 				m,
-				&block,
-				&func_name,
+				block,
+				func_name,
 				rect,
 				hdr_h,
 				content,
@@ -2698,7 +2858,7 @@ fn emit_paragraph_glyphs(
 // ---------------------------------------------------------------------------
 
 fn paint_minimap(m: &mut GraphPaintModel, cx: &mut PaintCx<'_>) {
-	let content = cx.content;
+	let content = cx.content.raw();
 	if content.w <= 1.0 || content.h <= 1.0 {
 		return;
 	}

@@ -66,8 +66,9 @@
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
-//! [div.pk-scopes(role=tablist), div.pk-center >
-//! [div.pk-main > [div.pk-tabs, div.pk-colhead, div.pk-list > [div.pk-sticky,
+//! [div.pk-scopes > div.kit-tabs(role=tablist), div.pk-center >
+//! [div.pk-main > [div.pk-tabs > div.kit-tabs(role=tablist), div.pk-colhead,
+//! div.pk-list > [div.pk-sticky,
 //! div.pk-scroll > div.pk-rows(role=listbox) > [div.pk-selbar,
 //! div.pk-confirm, div.pk-row…]], div.pk-tiles(role=listbox) >
 //! div.pk-cell[.sel][.hot]…, div.pk-tdesc, div.pk-state], div.pk-pv >
@@ -96,7 +97,7 @@ use stencil_math::Vec2;
 use stencil_term::{Node, RevealAt};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
+	Document, Event, EventKind, NodeId, ScrollBehavior, Tag,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	placement::{Side, place},
@@ -106,7 +107,7 @@ use crate::{
 	Haptic,
 	clock::{Format, Timer},
 	icons,
-	kinds::{chips, editor, list, picker_level, picker_phone},
+	kinds::{chips, list, picker_level, picker_phone},
 	props::Props,
 	text::{self, Span},
 	view::{self, Cx, FitWhen, MenuItem, Mounted, Output, Pass, State},
@@ -395,7 +396,7 @@ fn fit_columns(columns: &[Column], list_w: f32, label: f32) -> (Vec<f32>, u32) {
 /// The tags' strip gives way to the label by dropping whole tags (see
 /// `.pk-tags`), so without this room a row with a longer label loses the
 /// model chip its neighbours show.
-fn line_need<A: 'static>(ui: &Ui<A>, row: NodeId, list_w: f32, kz: f32) -> Option<f32> {
+fn line_need(ui: &Document, row: NodeId, list_w: f32, kz: f32) -> Option<f32> {
 	let parts = ui.children(row);
 	let txt = parts.iter().copied().find(|&c| ui.has_class(c, "pk-txt"))?;
 	let l1 = ui
@@ -722,11 +723,11 @@ struct Dom {
 	bar:      NodeId,
 }
 
-/// A mounted row element.
+/// A mounted row element, bound to its entry's key ([`entry_key`]).
 struct DrawnRow {
 	el:         NodeId,
-	/// The generation drawn; `None` until drawn.
-	drawn:      Option<u64>,
+	/// What it shows; `None` until drawn.
+	shown:      Option<Shown>,
 	sel:        bool,
 	/// Fact columns (bit per index) whose running `elapsed` timer ticks in
 	/// `State::timers` ([`timer_key`]).
@@ -734,21 +735,44 @@ struct DrawnRow {
 	/// Whether the row last drew a second-line detail (gates the one-shot reveal
 	/// animation).
 	has_detail: bool,
+	/// The row set generation it was last drawn in: a new set's rows
+	/// stagger in even where they show what they showed.
+	drawn_at:   u64,
 }
 
 /// Mounted `elapsed` timers (`State::timers`).
 type Timers = HashMap<String, (NodeId, Timer)>;
 
-/// The `State::timers` key of the `elapsed` fact in column `col` of the
-/// row of entry `entry` of picker `id`.
-fn timer_key(id: &str, entry: usize, col: usize) -> String {
-	format!("{id}\u{1f}pk{entry}.{col}")
+/// What a mounted row shows: it is drawn again only when this changes,
+/// so data elsewhere in the list leaves it (and its running meters and
+/// timers) alone.
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+	entry:  Entry,
+	/// The entry's item, its arrival time kept only while an `elapsed`
+	/// column counts on from it.
+	item:   Option<Item>,
+	/// The query's hits in it, when the program sent them apart.
+	hits:   Option<Vec<(usize, usize)>>,
+	cur:    bool,
+	/// [`PickerState::look`].
+	look:   u64,
+	/// It carries the column heads (the first group header).
+	heads:  bool,
+	/// Its height (CSS px bits).
+	height: u32,
 }
 
-/// Stops the timers of entry `entry`'s row columns in `timed`.
-fn stop_timers(timers: &mut Timers, id: &str, entry: usize, timed: u8) {
+/// The `State::timers` key of the `elapsed` fact in column `col` of the
+/// row of the entry keyed `key` ([`entry_key`]) of picker `id`.
+fn timer_key(id: &str, key: u64, col: usize) -> String {
+	format!("{id}\u{1f}pk{key:x}.{col}")
+}
+
+/// Stops the timers in `timed` of the row columns of the entry keyed `key`.
+fn stop_timers(timers: &mut Timers, id: &str, key: u64, timed: u8) {
 	for col in (0..MAX_COLUMNS).filter(|&c| timed & (1 << c) != 0) {
-		timers.remove(&timer_key(id, entry, col));
+		timers.remove(&timer_key(id, key, col));
 	}
 }
 
@@ -804,33 +828,6 @@ fn entry_key(e: &Entry, i: usize) -> u64 {
 	h.finish()
 }
 
-/// Draws the program's non-empty query `q` into search field `search`:
-/// the caret where omp's field has it (`cursor`, a UTF-16 offset; else at
-/// the end), or, selected whole (`all`), the query as one selection
-/// (`span.q.sel`) and no caret.
-fn draw_query<A: 'static>(
-	ui: &mut Ui<A>,
-	search: NodeId,
-	q: &str,
-	cursor: Option<usize>,
-	all: bool,
-) {
-	if all {
-		let sel = text_el(ui, search, "q", q);
-		ui.add_class(sel, "sel");
-		return;
-	}
-	let at = cursor.map_or(q.len(), |c| editor::utf16_to_byte(q, c));
-	let (before, after) = q.split_at(at);
-	if !before.is_empty() {
-		text_el(ui, search, "q", before);
-	}
-	el(ui, search, Tag::Span, "caret");
-	if !after.is_empty() {
-		text_el(ui, search, "q", after);
-	}
-}
-
 /// Whether the picker is modal (`modal != false`).
 pub fn is_modal(m: &Mounted) -> bool {
 	m.get::<PickerState>().is_none_or(|ps| !ps.modeless)
@@ -850,25 +847,28 @@ pub fn selected(m: &Mounted) -> bool {
 	m.get::<PickerState>().is_some_and(|ps| ps.all)
 }
 
-/// Selects (`all`) or deselects picker `m`'s whole query and redraws its
-/// search field; false when it has no query to select or nothing changed.
+/// Selects (`all`) or deselects picker `m`'s whole query and patches its
+/// search line in place (`render::draw_search`); false when it has no
+/// query to select or nothing changed.
 ///
 /// The program keeps the query: the host turns what replaces the
 /// selection into its `clear` action ([`crate::View::edit`]).
-pub fn select_all<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, all: bool) -> bool {
+pub fn select_all(ui: &mut Document, m: &mut Mounted, all: bool) -> bool {
 	if m.get::<PickerState>().is_none() {
 		return false;
 	}
 	let ps = m.state::<PickerState>();
-	let (Some(dom), Some((q, cursor))) = (ps.dom, ps.query.as_ref()) else {
+	let Some(dom) = ps.dom else {
+		return false;
+	};
+	let Some((q, cursor)) = ps.query.clone() else {
 		return false;
 	};
 	if ps.all == all || q.is_empty() {
 		return false;
 	}
 	ps.all = all;
-	ui.clear_children(dom.search);
-	draw_query(ui, dom.search, q, *cursor, all);
+	render::draw_search(ui, dom, ps, &q, cursor, all, "");
 	true
 }
 
@@ -919,14 +919,14 @@ struct PickerState {
 	/// a list reading up fades in only the rows that were not in sight.
 	seen:         Vec<Entry>,
 	showing:      Vec<Entry>,
-	/// The mounted rows, entries `first..first + rows.len()`.
-	rows:         Vec<DrawnRow>,
-	/// The first mounted entry.
-	first:        usize,
-	/// The generation the rows were last reported mounted at. The engine
-	/// follows mounted rows by key while rows are kept by index, so rows
-	/// kept through new entries are reported again.
-	mounted:      u64,
+	/// The mounted rows by their entry's key ([`entry_key`]): the rows
+	/// container binds them ([`stencil_ui::Document::bind_item_rows`]), so
+	/// a row follows its entry through moves and keeps its element.
+	rows:         HashMap<u64, DrawnRow>,
+	/// The entries the rows container wanted at the last fill.
+	window:       Range<usize>,
+	/// The generation [`Self::showing`] collects.
+	showing_at:   u64,
 	/// Rows have shown since the list was last empty (later rows do not
 	/// replay their meters growing in).
 	shown:        bool,
@@ -988,6 +988,9 @@ struct PickerState {
 	/// The query is selected whole ([`select_all`]): typing replaces it,
 	/// ⌫ clears it. A new query or caret ends it.
 	all:          bool,
+	/// The search line's mounted nodes, patched in place
+	/// ([`render::draw_search`]) so the field and its completion survive.
+	search_line:  render::SearchLine,
 	/// The phone sheet's parts and state; `None` off a phone and for a
 	/// phone's mention bar ([`Self::tap`]).
 	phone:        Option<picker_phone::Phone>,
@@ -1031,6 +1034,13 @@ struct PickerState {
 	/// Its anchor editor leaves the query's range out of its drawing for
 	/// the bar (`anchor.query`, [`view::elide`]).
 	elides:       bool,
+	/// The keyed lists as drawn: actions, scopes.
+	lists:        render::Lists,
+	/// The kit tab list and its label slots as drawn ([`render::draw_tabs`]).
+	tabs_row:     render::TabsRow,
+	/// The tile description line's last drawn content, so a hover that does
+	/// not change it leaves it alone ([`render::mark_tiles`]).
+	desc:         Option<render::Desc>,
 }
 
 /// What each tile of a `tiles` picker shows, tightest last: its label, its
@@ -1045,7 +1055,7 @@ enum TileFace {
 
 impl TileFace {
 	/// Sets the root's `tf-short`/`tf-icon` class for this face.
-	fn apply<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) {
+	fn apply(self, ui: &mut Document, root: NodeId) {
 		ui.toggle_class(root, "tf-short", self == Self::Short);
 		ui.toggle_class(root, "tf-icon", self == Self::Icon);
 	}
@@ -1080,7 +1090,7 @@ enum Fold {
 
 impl Fold {
 	/// Sets the root's `fold-esc`/`fold-keys` classes for this level.
-	fn apply<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) {
+	fn apply(self, ui: &mut Document, root: NodeId) {
 		ui.toggle_class(root, "fold-esc", self >= Self::Esc);
 		ui.toggle_class(root, "fold-keys", self >= Self::Keys);
 	}
@@ -1105,7 +1115,7 @@ impl Fold {
 /// Width (layout px) the action bar's buttons take: the last one's right
 /// edge plus the bar's end padding. While they fit, the fill stretches and
 /// this is the bar's own width.
-fn bar_need<A: 'static>(ui: &Ui<A>, bar: NodeId) -> f32 {
+fn bar_need(ui: &Document, bar: NodeId) -> f32 {
 	let Some(&last) = ui.children(bar).last() else {
 		return 0.0;
 	};
@@ -1124,13 +1134,13 @@ impl PickerState {
 
 	/// The scroller's scroll offset in the rows container's space (layout
 	/// px).
-	fn rows_scroll<A: 'static>(ui: &Ui<A>, dom: Dom) -> f32 {
+	fn rows_scroll(ui: &Document, dom: Dom) -> f32 {
 		ui.node(dom.scroll).scroll[1] - ui.offset_in(dom.rows, dom.scroll)[1]
 	}
 
 	/// Whether the selected row overlaps the scroller's visible part.
 	/// `zoom` is the region's ([`State::zoom`]).
-	fn selection_in_view<A: 'static>(&self, ui: &Ui<A>, zoom: f32) -> bool {
+	fn selection_in_view(&self, ui: &Document, zoom: f32) -> bool {
 		let (Some(dom), Some(i)) = (self.dom, self.selected_index()) else {
 			return false;
 		};
@@ -1156,15 +1166,12 @@ impl PickerState {
 	/// Measures the mounted rows' label lines into [`Self::lines`] for a
 	/// list `list_w` layout px wide at rows' zoom `kz`, and returns the room
 	/// the label keeps ([`fit_columns`]'s `label`).
-	fn label_room<A: 'static>(&mut self, ui: &Ui<A>, list_w: f32, kz: f32) -> f32 {
-		for (k, row) in self.rows.iter().enumerate() {
-			let Some(Entry::Item(id)) = self.entries.get(self.first + k) else {
+	fn label_room(&mut self, ui: &Document, list_w: f32, kz: f32) -> f32 {
+		for row in self.rows.values() {
+			// The item the row shows, whose tags it measures.
+			let Some(Shown { entry: Entry::Item(id), .. }) = &row.shown else {
 				continue;
 			};
-			// A row not yet redrawn still shows another item's tags.
-			if row.drawn != Some(self.generation) {
-				continue;
-			}
 			let Some(need) = line_need(ui, row.el, list_w, kz) else {
 				self.lines.remove(id);
 				continue;
@@ -1196,7 +1203,7 @@ impl PickerState {
 
 	/// Gives the rows container the entries as keyed items at their heights.
 	/// `zoom` is the region's ([`State::zoom`]).
-	fn sync_entries<A: 'static>(&self, ui: &mut Ui<A>, zoom: f32) {
+	fn sync_entries(&self, ui: &mut Document, zoom: f32) {
 		let Some(dom) = self.dom else { return };
 		let density = self.density();
 		let heights: Vec<f32> = self
@@ -1207,6 +1214,7 @@ impl PickerState {
 		let animated = self.layout == Layout::Cards && density == Density::Snug;
 		ui.sync_items(
 			dom.rows,
+			stencil_ui::ItemSelection::Widget,
 			self
 				.entries
 				.iter()
@@ -1231,78 +1239,84 @@ impl PickerState {
 	/// Mounts the rows the rows container wants (as of the last layout), in
 	/// order, their running `elapsed` facts ticking in `timers` from document
 	/// time `now`, and draws the sticky group; true when the DOM changed.
-	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, timers: &mut Timers, now: f64) -> bool {
+	fn fill(&mut self, ui: &mut Document, timers: &mut Timers, now: f64) -> bool {
 		let Some(dom) = self.dom else { return false };
-		if self.mounted != self.generation {
+		if self.showing_at != self.generation {
+			self.showing_at = self.generation;
 			self.seen = std::mem::take(&mut self.showing);
 		}
 		let wanted = ui.wanted_items(dom.rows);
-		let window_changed = wanted != (self.first..self.first + self.rows.len());
-		let mut changed = window_changed || self.mounted != self.generation;
-		if window_changed {
-			let start = self.first;
-			let mut old: Vec<Option<DrawnRow>> = self.rows.drain(..).map(Some).collect();
-			// Keep surviving rows attached in place: detaching a row cancels its
-			// running CSS transitions (such as a 1-line to 2-line height
-			// expansion).
-			let mut prepend = wanted.clone().find_map(|i| {
-				i.checked_sub(start)
-					.and_then(|k| old.get(k)?.as_ref())
-					.map(|r| r.el)
+		// The rows follow their entries' keys: a kept key keeps its row
+		// (attached in place, its running CSS transitions with it), a new one
+		// gets a detached row, and the rows out of demand or of gone keys are
+		// removed.
+		let mut bound: Vec<(usize, u64, NodeId)> = Vec::with_capacity(wanted.len());
+		let mut changed = false;
+		ui.bind_item_rows(dom.rows, |doc, i, key, old| {
+			let el = old.unwrap_or_else(|| {
+				changed = true;
+				let el = doc.create(Tag::Div);
+				doc.add_class(el, "pk-row");
+				el
 			});
-			for i in wanted.clone() {
-				if let Some(row) = i
-					.checked_sub(start)
-					.and_then(|k| old.get_mut(k))
-					.and_then(Option::take)
-				{
-					prepend = None;
-					self.rows.push(row);
-				} else {
-					let el = ui.create(Tag::Div);
-					ui.add_class(el, "pk-row");
-					if let Some(before) = prepend {
-						ui.insert_before(dom.rows, el, Some(before));
-					} else {
-						ui.append(dom.rows, el);
-					}
-					self.rows.push(DrawnRow {
-						el,
-						drawn: None,
-						sel: false,
-						timed: 0,
-						has_detail: false,
-					});
-				}
+			bound.push((i, key, el));
+			el
+		});
+		self.window = wanted.clone();
+		let id = &self.id;
+		self.rows.retain(|key, row| {
+			let live = bound.iter().any(|&(_, k, el)| k == *key && el == row.el);
+			if !live {
+				stop_timers(timers, id, *key, row.timed);
+				changed = true;
 			}
-			for (k, row) in old.into_iter().enumerate() {
-				if let Some(row) = row {
-					stop_timers(timers, &self.id, start + k, row.timed);
-					ui.remove(row.el);
-				}
-			}
-			self.first = wanted.start;
-		}
-		if changed {
-			self.mounted = self.generation;
-			let els: Vec<NodeId> = self.rows.iter().map(|r| r.el).collect();
-			ui.set_mounted_items(dom.rows, wanted.start, &els);
-		}
+			live
+		});
 		// Rows mounting once the list already showed (a scroll, an update)
 		// must not replay the fill growing from zero.
 		let fresh = !self.shown;
 		let density = self.density();
+		let look = self.look();
+		// Elapsed facts count on from their item's arrival: only then does a
+		// new arrival redraw the row.
+		let elapsed = self.columns.iter().any(|c| c.fmt == Fmt::Elapsed);
 		let columns = &self.columns;
-		for (k, row) in self.rows.iter_mut().enumerate() {
-			let i = self.first + k;
+		for &(i, key, el) in &bound {
 			let Some(entry) = self.entries.get(i) else {
 				continue;
 			};
-			if row.drawn != Some(self.generation) {
-				ui.style(row.el)
-					.set(P::Height, entry_h(self.layout, &self.items, entry, density, self.pend_h));
+			let height = entry_h(self.layout, &self.items, entry, density, self.pend_h);
+			let shown = Shown {
+				entry: entry.clone(),
+				item: match entry {
+					Entry::Item(id) => self
+						.items
+						.get(id)
+						.map(|item| Item { at: if elapsed { item.at } else { 0.0 }, ..item.clone() }),
+					Entry::Group { .. } | Entry::Pending => None,
+				},
+				hits: match entry {
+					Entry::Item(id) => self.hits.get(id).cloned(),
+					Entry::Group { .. } | Entry::Pending => None,
+				},
+				cur: matches!(entry, Entry::Item(id) if self.current.contains(id)),
+				look,
+				heads: i == 0 && self.heads && !self.inline,
+				height: height.to_bits(),
+			};
+			let row = self.rows.entry(key).or_insert_with(|| DrawnRow {
+				el,
+				shown: None,
+				sel: false,
+				timed: 0,
+				has_detail: false,
+				drawn_at: self.generation,
+			});
+			if row.shown.as_ref() != Some(&shown) || (self.arrive && row.drawn_at != self.generation) {
+				row.drawn_at = self.generation;
+				ui.style(row.el).set(P::Height, height);
 				let stagger = (self.arrive && !self.up)
-					.then(|| i.saturating_sub(self.first))
+					.then(|| i.saturating_sub(wanted.start))
 					.filter(|&d| d < STAGGER_MAX);
 				let new = self.arrive && self.up && !self.seen.contains(entry);
 				if !self.showing.contains(entry) {
@@ -1314,7 +1328,7 @@ impl PickerState {
 				);
 				let detail_in = self.shown && !row.has_detail && next_detail;
 				row.has_detail = next_detail;
-				stop_timers(timers, &self.id, i, std::mem::take(&mut row.timed));
+				stop_timers(timers, &self.id, key, std::mem::take(&mut row.timed));
 				let ticking = draw_entry(ui, row.el, entry, &Ctx {
 					layout: self.layout,
 					items: &self.items,
@@ -1332,7 +1346,7 @@ impl PickerState {
 				});
 				for (col, el, timer) in ticking {
 					row.timed |= 1 << col;
-					timers.insert(timer_key(&self.id, i, col), (el, timer));
+					timers.insert(timer_key(&self.id, key, col), (el, timer));
 				}
 				if let Some(ph) = &self.phone {
 					let item = match entry {
@@ -1342,7 +1356,7 @@ impl PickerState {
 					let rows = matches!(self.layout, Layout::Rows | Layout::Tree);
 					picker_phone::row(ui, row.el, item, rows, ph);
 				}
-				row.drawn = Some(self.generation);
+				row.shown = Some(shown);
 				row.sel = false;
 				changed = true;
 			}
@@ -1360,13 +1374,25 @@ impl PickerState {
 		changed
 	}
 
+	/// What the rows' look hashes to: their layout and the columns their
+	/// facts lie in (ids, heads, formats; not their measured widths, which
+	/// the rows read from the sheet's `--pk-w*`).
+	fn look(&self) -> u64 {
+		let mut h = stencil_hash::hasher();
+		(self.layout as u8).hash(&mut h);
+		for c in &self.columns {
+			(&c.id, &c.head, c.fmt.class()).hash(&mut h);
+		}
+		h.finish()
+	}
+
 	/// Asks the program for the mounted entries (`range`) when they include
 	/// placeholders, unless it asked for that span last.
 	fn ask(&mut self, st: &mut State) {
 		if !self.windowed {
 			return;
 		}
-		let span = self.first..self.first + self.rows.len();
+		let span = self.window.clone();
 		let pending = self
 			.entries
 			.get(span.clone())
@@ -1382,7 +1408,7 @@ impl PickerState {
 	/// top ([`Self::stuck_top`]), or in a list reading up, whose headers sit
 	/// under their items, the last visible row's at the bottom
 	/// ([`Self::stuck_bottom`]).
-	fn sticky<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn sticky(&self, ui: &mut Document) {
 		let Some(dom) = self.dom else { return };
 		let stuck = if self.up {
 			self.stuck_bottom(ui, dom)
@@ -1404,7 +1430,7 @@ impl PickerState {
 	/// top, unless the next group's header is within a header's height of
 	/// the top: that header, in sight, names the rows under it (the copy
 	/// would cover it with the group above).
-	fn stuck_top<A: 'static>(&self, ui: &Ui<A>, dom: Dom) -> Option<usize> {
+	fn stuck_top(&self, ui: &Document, dom: Dom) -> Option<usize> {
 		let end = self.entries.len().checked_sub(1)?;
 		let top = Self::rows_scroll(ui, dom);
 		let first = ui.item_at(dom.rows, top.max(0.0)).unwrap_or(0).min(end);
@@ -1422,7 +1448,7 @@ impl PickerState {
 	/// In a list reading up: the header under the last visible row's group
 	/// while it is below the bottom, unless the previous group's header is
 	/// within a header's height of the bottom, naming the rows over it.
-	fn stuck_bottom<A: 'static>(&self, ui: &Ui<A>, dom: Dom) -> Option<usize> {
+	fn stuck_bottom(&self, ui: &Document, dom: Dom) -> Option<usize> {
 		let end = self.entries.len().checked_sub(1)?;
 		let bottom = Self::rows_scroll(ui, dom) + ui.client_size(dom.scroll).h;
 		let last = ui.item_at(dom.rows, bottom).unwrap_or(end).min(end);
@@ -1463,7 +1489,7 @@ struct Ctx<'a> {
 // ---------------------------------------------------------------- helpers
 
 /// Creates `tag.class` under `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	if !class.is_empty() {
 		for c in class.split(' ') {
@@ -1476,23 +1502,23 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 
 /// The loading skeleton's bars for its row `i` under `row`: a lead, a line
 /// of a length varying with `i`, a fact.
-fn skeleton_bars<A: 'static>(ui: &mut Ui<A>, row: NodeId, i: usize) {
-	el(ui, row, Tag::Span, "b lead");
-	let b = el(ui, row, Tag::Span, "b line");
+fn skeleton_bars(ui: &mut Document, row: NodeId, i: usize) {
+	let mut slots =
+		view::slots(ui, row, [(Tag::Span, "b lead"), (Tag::Span, "b line"), (Tag::Span, "b fact")]);
+	let (b, _) = slots.nth(1).expect("skeleton line");
 	#[expect(clippy::cast_precision_loss, reason = "a small percentage")]
 	let pct = (38 + (i * 17) % 40) as f32;
 	ui.style(b).set(P::Width, Length::Percent(pct));
-	el(ui, row, Tag::Span, "b fact");
 }
 
 /// A `span.class` with `text`.
-fn text_el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, t: &str) -> NodeId {
+fn text_el(ui: &mut Document, parent: NodeId, class: &str, t: &str) -> NodeId {
 	let e = el(ui, parent, Tag::Span, class);
 	ui.append_text(e, t);
 	e
 }
 
-fn set_attr_opt<A: 'static>(ui: &mut Ui<A>, e: NodeId, name: &str, value: Option<&str>) {
+fn set_attr_opt(ui: &mut Document, e: NodeId, name: &str, value: Option<&str>) {
 	match value {
 		Some(v) => ui.set_attr(e, name, v.to_owned()),
 		None => ui.remove_attr(e, name),
@@ -1500,7 +1526,7 @@ fn set_attr_opt<A: 'static>(ui: &mut Ui<A>, e: NodeId, name: &str, value: Option
 }
 
 /// Keycaps for `keys` (`["alt","enter"]` → `⌥ ⏎`) inside `parent`.
-fn keycaps<A: 'static>(ui: &mut Ui<A>, parent: NodeId, keys: &[String]) {
+fn keycaps(ui: &mut Document, parent: NodeId, keys: &[String]) {
 	if keys.is_empty() {
 		return;
 	}
@@ -1615,7 +1641,7 @@ fn plain(t: &str) -> Span {
 }
 
 /// Draws `spans` into `parent`, the char `marks` wrapped in `mark.sf-mark`.
-fn draw_marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span], marks: &[Range<usize>]) {
+fn draw_marked(ui: &mut Document, parent: NodeId, spans: &[Span], marks: &[Range<usize>]) {
 	if marks.is_empty() {
 		text::append(ui, parent, spans);
 		return;
@@ -1630,32 +1656,20 @@ fn draw_marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span], marks
 	}
 }
 
-/// An 18px mark: its icon (`.logo`), else its initials on the avatar gradient
-/// of its seed.
-fn draw_mark<A: 'static>(ui: &mut Ui<A>, parent: NodeId, mark: &Mark) {
-	let m = el(ui, parent, Tag::Span, "pk-mark");
-	ui.set_attr(m, "aria-hidden", "true");
-	fill_mark(ui, m, &mark.text, &mark.seed, mark.icon);
-}
-
 /// Fills mark element `m` (the picker's `.pk-mark`, an `avatar`): `icon`
 /// (class `logo`), else the initials of `text` on the avatar gradient of
 /// `seed`.
-pub(crate) fn fill_mark<A: 'static>(
-	ui: &mut Ui<A>,
-	m: NodeId,
-	text: &str,
-	seed: &str,
-	icon: Option<Icon>,
-) {
+pub(crate) fn fill_mark(ui: &mut Document, m: NodeId, text: &str, seed: &str, icon: Option<Icon>) {
 	if let Some(icon) = icon {
 		ui.add_class(m, "logo");
-		chips::append_icon(ui, m, icon);
+		ui.style(m).clear(P::Background);
+		chips::set_icon(ui, m, Some(icon));
 		return;
 	}
+	ui.remove_class(m, "logo");
 	ui.style(m)
 		.text(P::Background, &stencil_kit::avatar_background(seed));
-	ui.append_text(m, &mark_initials(text));
+	ui.set_text(m, &mark_initials(text));
 }
 
 /// A mark's initials: the first two non-space chars of `text`.
@@ -1669,45 +1683,71 @@ pub(crate) fn mark_initials(text: &str) -> String {
 
 /// A group header's content: the label, its count, and the column heads
 /// right-aligned over their columns when given.
-fn draw_group<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_group(
+	ui: &mut Document,
 	e: NodeId,
 	label: &[Span],
 	count: Option<u64>,
 	heads: Option<&[Column]>,
 ) {
-	ui.clear_children(e);
-	let l = el(ui, e, Tag::Span, "pk-gl");
-	text::append(ui, l, label);
-	if let Some(n) = count {
-		text_el(ui, l, "pk-gc", &thousands(n));
+	let parts = std::iter::once((Tag::Span, "pk-gl")).chain(
+		heads
+			.into_iter()
+			.flat_map(|_| [(Tag::Span, "pk-facts"), (Tag::Span, "pk-cur")]),
+	);
+	for (node, part) in view::slots(ui, e, parts) {
+		if part == "pk-gl" {
+			text::render_cited(ui, node, label, false);
+			let count_node = ui
+				.children(node)
+				.iter()
+				.copied()
+				.find(|&n| ui.has_class(n, "pk-gc"));
+			if let Some(n) = count {
+				let c = count_node.unwrap_or_else(|| el(ui, node, Tag::Span, "pk-gc"));
+				ui.set_text(c, &thousands(n));
+			} else if let Some(c) = count_node {
+				ui.remove(c);
+			}
+		} else if part == "pk-facts"
+			&& let Some(columns) = heads
+		{
+			ui.set_attr(node, "aria-hidden", "true");
+			let labels = columns
+				.iter()
+				.enumerate()
+				.map(|(i, col)| ((col.id.clone(), i, col.fmt.class()), (i, col)));
+			for (h, (_, col)) in view::keyed_rows(ui, node, labels, |ui, &(i, col)| {
+				let h = el(ui, node, Tag::Span, &format!("pk-fact pk-fh c{i} {}", col.fmt.class()));
+				ui.style(h).text(P::Width, &format!("var(--pk-w{i})"));
+				h
+			}) {
+				ui.set_text(h, &col.head);
+			}
+		}
 	}
-	if let Some(columns) = heads {
-		draw_heads(ui, e, columns);
-	}
-}
-
-/// Column head labels in their fact slots, then the current-mark slot, so
-/// they line up with the rows' facts.
-fn draw_heads<A: 'static>(ui: &mut Ui<A>, parent: NodeId, columns: &[Column]) {
-	let facts = el(ui, parent, Tag::Span, "pk-facts");
-	ui.set_attr(facts, "aria-hidden", "true");
-	for (i, col) in columns.iter().enumerate() {
-		let h = text_el(ui, facts, &format!("pk-fact pk-fh c{i} {}", col.fmt.class()), &col.head);
-		ui.style(h).text(P::Width, &format!("var(--pk-w{i})"));
-	}
-	el(ui, parent, Tag::Span, "pk-cur");
 }
 
 /// Rebuilds pooled row `e` for `entry`; returns its running `elapsed`
 /// facts' `(column, element, timer)` for the view to tick.
-fn draw_entry<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_entry(
+	ui: &mut Document,
 	e: NodeId,
 	entry: &Entry,
 	cx: &Ctx<'_>,
 ) -> Vec<(usize, NodeId, Timer)> {
-	ui.clear_children(e);
+	// A phone role inserts its value and disclosure next to the row's
+	// managed parts. Remove those decorations before rebinding the pool.
+	for class in ["pk-val", "pk-go"] {
+		if let Some(node) = ui
+			.children(e)
+			.iter()
+			.copied()
+			.find(|&n| ui.has_class(n, class))
+		{
+			ui.remove(node);
+		}
+	}
 	let parity = cx.generation.is_multiple_of(2);
 	ui.toggle_class(e, "arr-a", cx.stagger.is_some() && parity);
 	ui.toggle_class(e, "arr-b", cx.stagger.is_some() && !parity);
@@ -1723,7 +1763,7 @@ fn draw_entry<A: 'static>(
 		ui.remove_attr(e, "aria-hidden");
 	}
 	// What only an item row has (a group header and a placeholder drop it).
-	let unitem = |ui: &mut Ui<A>| {
+	let unitem = |ui: &mut Document| {
 		for c in ["off", "cur", "sel"] {
 			ui.remove_class(e, c);
 		}
@@ -1774,6 +1814,7 @@ fn draw_entry<A: 'static>(
 		},
 	};
 	let (id, Some(item)) = item else {
+		drop(view::slots(ui, e, []));
 		return Vec::new();
 	};
 	let cur = cx.current.contains(id);
@@ -1797,139 +1838,248 @@ fn draw_entry<A: 'static>(
 	} else {
 		ui.remove_attr(e, "data-depth");
 	}
-	// Tree guides and disclosure.
-	if cx.layout == Layout::Tree {
-		let guides = el(ui, e, Tag::Span, "pk-guides");
+	let mut ticking = Vec::new();
+	let tree = cx.layout == Layout::Tree;
+	let parts = [
+		tree.then_some((Tag::Span, "pk-guides")),
+		tree.then_some((Tag::Span, "pk-chev")),
+		Some((Tag::Span, "pk-lead")),
+		Some((Tag::Div, "pk-txt")),
+		(!cx.columns.is_empty()).then_some((Tag::Div, "pk-facts")),
+		Some((Tag::Span, "pk-cur")),
+	];
+	let mut parts = view::slots(ui, e, parts.into_iter().flatten()).map(|(node, _)| node);
+	if tree {
+		let guides = parts.next().expect("tree guides");
 		ui.set_attr(guides, "aria-hidden", "true");
-		for _ in 0..item.depth {
-			let g = el(ui, guides, Tag::Span, "pk-g");
+		for (g, _) in view::slots(ui, guides, std::iter::repeat_n((Tag::Span, "pk-g"), item.depth)) {
 			ui.toggle_class(g, "on", item.dot.as_deref() == Some("accent"));
 		}
-		let chev = el(ui, e, Tag::Span, "pk-chev");
-		match item.open {
-			Some(open) => {
-				chips::append_icon(ui, chev, Icon::ChevR);
-				ui.toggle_class(chev, "open", open);
-			},
-			None => ui.add_class(chev, "leaf"),
-		}
+		let chev = parts.next().expect("tree disclosure");
+		chips::set_icon(ui, chev, item.open.map(|_| Icon::ChevR));
+		ui.toggle_class(chev, "open", item.open == Some(true));
+		ui.toggle_class(chev, "leaf", item.open.is_none());
 	}
 
 	// Lead: timeline node, icon, mark or status dot.
-	let lead = el(ui, e, Tag::Span, "pk-lead");
-	if cx.layout == Layout::Timeline {
-		ui.add_class(lead, "pk-tl");
-		let n = el(ui, lead, Tag::Span, "pk-node");
-		ui.add_class(n, &format!("n-{}", item.node.as_deref().unwrap_or("assistant")));
-		if item.node.as_deref() == Some("tool")
-			&& let Some(icon) = item.icon
-		{
-			chips::append_icon(ui, n, icon);
-		}
-	} else if let Some(mark) = &item.mark {
-		draw_mark(ui, lead, mark);
-	} else if let Some(icon) = item.icon {
-		chips::append_icon(ui, lead, icon);
-	} else if let Some(dot) = &item.dot {
-		let d = el(ui, lead, Tag::Span, "pk-dot");
-		ui.set_attr(d, "data-tone", dot.clone());
+	let lead = parts.next().expect("row lead");
+	let timeline = cx.layout == Layout::Timeline;
+	ui.toggle_class(lead, "pk-tl", timeline);
+	let kind = if timeline {
+		"node"
+	} else if item.mark.is_some() {
+		"mark"
+	} else if item.icon.is_some() {
+		"icon"
+	} else if item.dot.is_some() {
+		"dot"
 	} else {
-		ui.add_class(lead, "none");
-	}
-	if cx.layout != Layout::Timeline
-		&& (item.mark.is_some() || item.icon.is_some())
-		&& let Some(dot) = &item.dot
-		&& cx.layout != Layout::Tree
-	{
-		let d = el(ui, lead, Tag::Span, "pk-dot corner");
-		ui.set_attr(d, "data-tone", dot.clone());
+		"none"
+	};
+	ui.toggle_class(lead, "none", kind == "none");
+	let corner = !tree && matches!(kind, "mark" | "icon") && item.dot.is_some();
+	let icons = (kind != "none")
+		.then_some(kind)
+		.into_iter()
+		.chain(corner.then_some("corner"));
+	let icons = icons.map(|k| ((k, (k == "node").then(|| item.node.clone())), k));
+	for (n, k) in view::keyed_rows(ui, lead, icons, |ui, &k| match k {
+		"node" => {
+			let n = el(ui, lead, Tag::Span, "pk-node");
+			ui.add_class(n, &format!("n-{}", item.node.as_deref().unwrap_or("assistant")));
+			n
+		},
+		"mark" => el(ui, lead, Tag::Span, "pk-mark"),
+		"icon" => chips::append_icon(ui, lead, item.icon.expect("lead icon")),
+		_ => el(
+			ui,
+			lead,
+			Tag::Span,
+			if k == "dot" {
+				"pk-dot"
+			} else {
+				"pk-dot corner"
+			},
+		),
+	}) {
+		match k {
+			"node" => {
+				chips::set_icon(ui, n, item.icon.filter(|_| item.node.as_deref() == Some("tool")))
+			},
+			"mark" => {
+				let mark = item.mark.as_ref().expect("lead mark");
+				ui.set_attr(n, "aria-hidden", "true");
+				fill_mark(ui, n, &mark.text, &mark.seed, mark.icon);
+			},
+			"icon" => chips::patch_icon_node(ui, n, item.icon.expect("lead icon")),
+			_ => ui.set_attr(n, "data-tone", item.dot.clone().expect("lead dot")),
+		}
 	}
 
-	// Text: label line (badges, chips, inline detail) and the second line.
-	let txt = el(ui, e, Tag::Div, "pk-txt");
-	let l1 = el(ui, txt, Tag::Div, "pk-l1");
-	let label = el(ui, l1, Tag::Span, "pk-label");
-	// omp's `mono` marks names and ids: interface text stays sans, with tabular
-	// figures
-	ui.toggle_class(label, "tabular", item.mono);
-	let hits = cx.hits.get(id).unwrap_or(&item.hits);
-	let marks = utf16_to_chars(&text::plain(&item.label), hits);
-	match path_split(item) {
-		// Middle truncation: `anthro…/claude-opus-4-8` keeps the name.
-		Some((dir, name)) => {
-			ui.add_class(label, "path");
-			let cut = dir.chars().count();
-			let d = el(ui, label, Tag::Span, "dir");
-			draw_marked(ui, d, &[plain(dir)], &marks_in(&marks, 0..cut));
-			let n = el(ui, label, Tag::Span, "name");
-			draw_marked(ui, n, &[plain(name)], &marks_in(&marks, cut..usize::MAX));
-		},
-		None => draw_marked(ui, label, &item.label, &marks),
+	let txt = parts.next().expect("row text");
+	if let Some(l2) = ui
+		.children(txt)
+		.iter()
+		.copied()
+		.find(|&n| ui.has_class(n, "pk-l2"))
+	{
+		ui.remove(l2);
 	}
-	// Badges then role chips, in one strip that gives way to the label:
-	// tags that don't fit drop out whole (CSS wraps them out of sight).
-	let tags =
-		(!item.badges.is_empty() || !item.chips.is_empty()).then(|| el(ui, l1, Tag::Span, "pk-tags"));
-	if let Some(tags) = tags {
+	let cards = cx.layout == Layout::Cards;
+	let detail = !item.detail.is_empty();
+	let text_parts = std::iter::once((Tag::Div, "pk-l1"))
+		.chain((cards && detail).then_some((Tag::Div, "pk-detail")));
+	let mut text_parts = view::slots(ui, txt, text_parts);
+	let l1 = text_parts.next().expect("label line").0;
+	let hits = cx.hits.get(id).unwrap_or(&item.hits);
+	// Badges then role chips, in one strip that gives way to the label.
+	let inline = [
+		(!item.badges.is_empty() || !item.chips.is_empty()).then_some((Tag::Span, "pk-tags")),
+		(!cards && detail).then_some((Tag::Span, "pk-detail")),
+	];
+	let mut inline = view::slots(ui, l1, inline.into_iter().flatten());
+	// The label precedes the optional tags and detail. A pooled row may
+	// previously have shown the phone role's short title instead.
+	let key = (id.clone(), item.mono, item.label.clone(), hits.clone());
+	ui.reconcile_children(
+		l1,
+		[(l1, key, ())],
+		|ui, _, _, _| {
+			let label = el(ui, l1, Tag::Span, "pk-label");
+			ui.toggle_class(label, "tabular", item.mono);
+			let marks = utf16_to_chars(&text::plain(&item.label), hits);
+			match path_split(item) {
+				Some((dir, name)) => {
+					ui.add_class(label, "path");
+					let cut = dir.chars().count();
+					let d = el(ui, label, Tag::Span, "dir");
+					draw_marked(ui, d, &[plain(dir)], &marks_in(&marks, 0..cut));
+					let n = el(ui, label, Tag::Span, "name");
+					draw_marked(ui, n, &[plain(name)], &marks_in(&marks, cut..usize::MAX));
+				},
+				None => draw_marked(ui, label, &item.label, &marks),
+			}
+			label
+		},
+		|_, _, _, _| {},
+	);
+	if !item.badges.is_empty() || !item.chips.is_empty() {
+		let tags = inline.next().expect("tags").0;
+		let badges = item
+			.badges
+			.iter()
+			.take(3)
+			.map(|_| (Tag::Span, "pk-badge"))
+			.chain((item.badges.len() > 3).then_some((Tag::Span, "pk-badge more")))
+			.chain(item.chips.iter().map(|_| (Tag::Span, "pk-chip")));
+		let mut badges = view::slots(ui, tags, badges);
 		for (i, (text, tone, title)) in item.badges.iter().enumerate() {
 			if i >= 3 {
 				break;
 			}
-			let b = text_el(ui, tags, "pk-badge", text);
+			let b = badges.next().expect("badge").0;
+			ui.set_text(b, text);
 			set_attr_opt(ui, b, "data-tone", tone.as_deref());
 			set_attr_opt(ui, b, "title", title.as_deref());
 		}
 		if item.badges.len() > 3 {
 			let rest: Vec<&str> = item.badges[3..].iter().map(|(t, ..)| t.as_str()).collect();
-			let more = text_el(ui, tags, "pk-badge more", &format!("+{}", rest.len()));
+			let more = badges.next().expect("more badges").0;
+			ui.set_text(more, &format!("+{}", rest.len()));
 			ui.set_attr(more, "title", rest.join(" · "));
 		}
 		for chip in &item.chips {
-			let c = el(ui, tags, Tag::Span, "pk-chip");
+			let c = badges.next().expect("role chip").0;
 			ui.toggle_class(c, "on", chip.on);
 			ui.toggle_class(c, "auto", chip.auto);
+			let children = chip
+				.dot
+				.as_ref()
+				.map(|_| (c, true, ()))
+				.into_iter()
+				.chain([(c, false, ())]);
+			ui.reconcile_children(
+				c,
+				children,
+				|ui, _, &dot, _| {
+					if dot {
+						el(ui, c, Tag::I, "pk-cdot")
+					} else {
+						ui.create_text(&chip.text)
+					}
+				},
+				|ui, n, &dot, _| {
+					if !dot {
+						ui.set_text(n, &chip.text);
+					}
+				},
+			);
 			if let Some(dot) = &chip.dot {
-				let d = el(ui, c, Tag::I, "pk-cdot");
+				let d = ui.children(c)[0];
 				ui.style(d).text(
 					P::Background,
 					&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
 				);
 			}
-			ui.append_text(c, &chip.text);
 		}
 	}
-	if !item.detail.is_empty() {
-		let d = if cx.layout == Layout::Cards {
-			el(
-				ui,
-				txt,
-				Tag::Div,
-				if cx.detail_in {
-					"pk-detail detail-in"
-				} else {
-					"pk-detail"
-				},
-			)
+	if detail {
+		let d = if cards {
+			let d = text_parts.next().expect("card detail").0;
+			ui.toggle_class(d, "detail-in", cx.detail_in);
+			d
 		} else {
-			// The text sits in its own span so CSS can drop it whole when
-			// too little room is left, never a lone `…`.
-			let d = el(ui, l1, Tag::Span, "pk-detail");
-			el(ui, d, Tag::Span, "t")
+			let d = inline.next().expect("inline detail").0;
+			view::slots(ui, d, [(Tag::Span, "t")])
+				.next()
+				.expect("detail text")
+				.0
 		};
-		text::append(ui, d, &item.detail);
+		text::render(ui, d, &item.detail);
 	}
 
 	// Facts.
-	let mut ticking = Vec::new();
 	if !cx.columns.is_empty() {
-		let facts = el(ui, e, Tag::Div, "pk-facts");
-		for (i, col) in cx.columns.iter().enumerate().take(MAX_COLUMNS) {
-			let f = el(ui, facts, Tag::Span, &format!("pk-fact c{i} {}", col.fmt.class()));
+		let facts = parts.next().expect("row facts");
+		ui.remove_class(facts, "sf-hidden");
+		let columns = cx
+			.columns
+			.iter()
+			.enumerate()
+			.take(MAX_COLUMNS)
+			.map(|(i, col)| {
+				let kind = match item.fact(&col.id) {
+					None => "empty",
+					Some(Fact::Num(_)) => "num",
+					Some(Fact::Text(_)) => "text",
+				};
+				((col.id.clone(), i, col.fmt.class(), kind), (i, col))
+			});
+		for (f, (i, col)) in view::keyed_rows(ui, facts, columns, |ui, &(i, col)| {
+			el(ui, facts, Tag::Span, &format!("pk-fact c{i} {}", col.fmt.class()))
+		}) {
+			ui.remove_attr(f, "title");
+			ui.remove_class(f, "nil");
+			if let Some(unit) = ui
+				.children(f)
+				.iter()
+				.copied()
+				.find(|&n| ui.has_class(n, "u"))
+			{
+				ui.remove(unit);
+			}
 			ui.style(f).text(P::Width, &format!("var(--pk-w{i})"));
 			match (col.fmt, item.fact(&col.id)) {
 				(Fmt::Bar, Some(Fact::Num(v))) => {
-					let track = el(ui, f, Tag::Span, "pk-meter");
-					let fill = el(ui, track, Tag::I, if cx.fresh { "grow" } else { "" });
+					let track = view::slots(ui, f, [(Tag::Span, "pk-meter")])
+						.next()
+						.expect("meter")
+						.0;
+					let fill = view::slots(ui, track, [(Tag::I, "")])
+						.next()
+						.expect("fill")
+						.0;
+					ui.toggle_class(fill, "grow", cx.fresh);
 					#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
 					let pct = (v.clamp(0.0, 1.0) * 100.0) as f32;
 					ui.style(fill).set(P::Width, Length::Percent(pct));
@@ -1940,15 +2090,15 @@ fn draw_entry<A: 'static>(
 				// Milliseconds so far, counting on from the item's arrival.
 				(Fmt::Elapsed, Some(Fact::Num(v))) => {
 					let timer = Timer::new(item.at, v.max(0.0), None, Format::Duration);
-					ui.append_text(f, &timer.text(cx.now));
+					ui.set_text(f, &timer.text(cx.now));
 					ui.set_attr(f, "role", "timer");
 					ticking.push((i, f, timer));
 				},
 				(_, Some(Fact::Num(v))) => {
-					ui.append_text(f, &compact(*v));
+					ui.set_text(f, &compact(*v));
 				},
 				(_, Some(Fact::Text(spans))) => {
-					text::append(ui, f, spans);
+					text::render(ui, f, spans);
 					// The whole value, should the column still cut it short.
 					ui.set_attr(f, "title", text::plain(spans));
 				},
@@ -1959,10 +2109,8 @@ fn draw_entry<A: 'static>(
 
 	// The current item's check (the slot is reserved on every row while
 	// some item is current: `.has-cur`).
-	let mark = el(ui, e, Tag::Span, "pk-cur");
-	if cur {
-		chips::append_icon(ui, mark, Icon::Check);
-	}
+	let mark = parts.next().expect("current mark");
+	chips::set_icon(ui, mark, cur.then_some(Icon::Check));
 	ticking
 }
 
@@ -1970,7 +2118,7 @@ fn draw_entry<A: 'static>(
 
 /// Builds the sheet's fixed elements inside `root` and attaches the
 /// handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
+fn build(cx: &mut Cx<'_>, node: &Node, root: NodeId) -> Dom {
 	let ui = &mut *cx.ui;
 	let dim = el(ui, root, Tag::Div, "pk-dim");
 	ui.set_attr(dim, "aria-hidden", "true");
@@ -1990,16 +2138,15 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	let esc = el(ui, head, Tag::Button, "pk-esc");
 	ui.set_attr(esc, "data-pk", "act");
 	ui.set_attr(esc, "aria-label", tr!("picker.close"));
-	stencil_ui::Component::<A>::mount(stencil_kit::Kbd::default().key("esc"), ui, esc);
+	stencil_kit::Kbd::default().key("esc").mount_in(ui, esc);
 
 	let body = el(ui, sheet, Tag::Div, "pk-body");
+	// The scopes and tabs wrappers carry no role: the kit tablists mounted in
+	// them own `role=tablist` and the orientation (and the scopes' name).
 	let scopes = el(ui, body, Tag::Div, "pk-scopes sf-hidden");
-	ui.set_attr(scopes, "role", "tablist");
-	ui.set_attr(scopes, "aria-orientation", "vertical");
 	let center = el(ui, body, Tag::Div, "pk-center");
 	let main = el(ui, center, Tag::Div, "pk-main");
 	let tabs = el(ui, main, Tag::Div, "pk-tabs sf-hidden");
-	ui.set_attr(tabs, "role", "tablist");
 	let colhead = el(ui, main, Tag::Div, "pk-colhead sf-hidden");
 	ui.set_attr(colhead, "aria-hidden", "true");
 	let list = el(ui, main, Tag::Div, "pk-list");
@@ -2107,7 +2254,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 }
 
 /// The pointer moved onto tile `hot` (`None`: off the tiles) of picker `id`.
-fn hover_tile<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, hot: Option<String>) {
+fn hover_tile(st: &mut State, ui: &mut Document, id: &str, hot: Option<String>) {
 	let Some(ps) = picker_state(st, id) else {
 		return;
 	};
@@ -2149,7 +2296,7 @@ pub(super) fn phone_of<'a>(
 
 /// The `(data-pk, data-v)` of the nearest tagged element from `target` up
 /// to (not including) `stop`, and whether it is disabled (`.off`).
-fn hit<A: 'static>(ui: &Ui<A>, target: NodeId, stop: NodeId) -> Option<(String, String, bool)> {
+fn hit(ui: &Document, target: NodeId, stop: NodeId) -> Option<(String, String, bool)> {
 	let n = ui
 		.inclusive_ancestors(target)
 		.take_while(|&n| n != stop)
@@ -2163,14 +2310,7 @@ fn hit<A: 'static>(ui: &Ui<A>, target: NodeId, stop: NodeId) -> Option<(String, 
 }
 
 /// A click anywhere in the picker.
-fn click<A: 'static>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	e: &mut Event,
-	id: &str,
-	root: NodeId,
-	dim: NodeId,
-) {
+fn click(st: &mut State, ui: &mut Document, e: &mut Event, id: &str, root: NodeId, dim: NodeId) {
 	if e.target == dim {
 		e.stop();
 		let close = ui
@@ -2228,7 +2368,7 @@ fn click<A: 'static>(
 				.iter()
 				.map(|(s, label)| MenuItem::new(format!("scope={s}"), label.clone()))
 				.collect();
-			let r = ui.rect(e.target);
+			let r = ui.rect(e.target).raw();
 			st.out.push(Output::Menu {
 				node: id.to_owned(),
 				item: None,

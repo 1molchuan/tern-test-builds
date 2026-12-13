@@ -21,12 +21,12 @@
 //!
 //! ```ignore
 //! let bytes = b"status\t\x1b[32mok\x1b[0m\r\n";
-//! let mut mini = Mini::mount(ui, parent, 3);
-//! mini.set_cell(ui, 12, Size::new(7.2, 17.0), 7.2);
+//! let mut mini = Mini::mount(doc, parent, 3);
+//! mini.set_cell(doc, 12, Size::new(7.2, 17.0), 7.2);
 //! mini.feed(bytes);
 //! let cols = mini.cols_for(640.0).unwrap();
 //! mini.fit(cols, 3, |mini| mini.feed(bytes));
-//! mini.show(ui, 0, mini.lines(), mini.lines());
+//! mini.show(doc, 0, mini.lines(), mini.lines());
 //! ```
 
 use std::{cell::RefCell, num::NonZeroU8, rc::Rc};
@@ -34,7 +34,7 @@ use std::{cell::RefCell, num::NonZeroU8, rc::Rc};
 use stencil_math::Size;
 use stencil_term::{Config, Run, Screen, SelectionMode};
 use stencil_ui::{
-	Document, Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui,
+	Document, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag,
 	css::{Length, Property as P},
 	gfx,
 	input::PaintedSelection,
@@ -42,7 +42,7 @@ use stencil_ui::{
 
 use crate::{
 	Metrics,
-	paint::{Frame, Row},
+	paint::{Frame, Row, Source},
 	pointer::shown_scale,
 };
 
@@ -68,22 +68,24 @@ pub struct Mini {
 
 /// What a [`Mini`] shares with its handlers and its [`Claim`].
 struct Inner {
+	/// A mirrored screen has only a viewport; paint its changed rows by stamp.
+	mirrored: bool,
 	/// The output, parsed.
-	screen:  Screen,
+	screen:   Screen,
 	/// The cell size, once set (the painted [`Frame`]'s too).
-	metrics: Option<Metrics>,
+	metrics:  Option<Metrics>,
 	/// `.tv-mini-rows`: the painted window, offset to its first row; its
 	/// [`Frame`] holds the shown window's rows.
-	rows_el: NodeId,
+	rows_el:  NodeId,
 	/// The shown window: first line and line count.
-	window:  (usize, usize),
+	window:   (usize, usize),
 	/// Whether rows changed since the window was last extracted.
-	stale:   bool,
+	stale:    bool,
 	/// Last cell under the pointer while dragging.
-	drag:    Option<(usize, u16)>,
+	drag:     Option<(usize, u16)>,
 	/// What the last press selected by (double click: words, triple:
 	/// lines), which a drag and a shift-click extend by.
-	mode:    SelectionMode,
+	mode:     SelectionMode,
 }
 
 /// The selection of one [`Mini`] as the document's
@@ -99,16 +101,17 @@ fn screen(cols: u16, tab_width: NonZeroU8) -> Screen {
 impl Mini {
 	/// Mounts an empty mini terminal (80 columns until [`Mini::fit`]) into
 	/// `parent`, with a tab stop every `tab_width` columns (at least one).
-	pub fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, tab_width: u8) -> Self {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "tv-mini");
-		let rows_el = ui.create(Tag::Div);
-		ui.add_class(rows_el, "tv-mini-rows");
-		ui.append(root, rows_el);
-		ui.append(parent, root);
-		ui.set_painted(rows_el, Frame::default());
+	pub fn mount(doc: &mut Document, parent: NodeId, tab_width: u8) -> Self {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "tv-mini");
+		let rows_el = doc.create(Tag::Div);
+		doc.add_class(rows_el, "tv-mini-rows");
+		doc.append(root, rows_el);
+		doc.append(parent, root);
+		doc.set_painted(rows_el, Frame::default());
 		let tab_width = NonZeroU8::new(tab_width).unwrap_or(NonZeroU8::MIN);
 		let inner = Rc::new(RefCell::new(Inner {
+			mirrored: false,
 			screen: screen(80, tab_width),
 			metrics: None,
 			rows_el,
@@ -117,7 +120,7 @@ impl Mini {
 			drag: None,
 			mode: SelectionMode::Char,
 		}));
-		hook(ui, root, &inner);
+		hook(doc, root, &inner);
 		Self { inner, root, tab_width, has_tabs: false }
 	}
 
@@ -130,8 +133,35 @@ impl Mini {
 	pub fn feed(&mut self, bytes: &[u8]) {
 		self.has_tabs = self.has_tabs || bytes.contains(&b'\t');
 		let mut inner = self.inner.borrow_mut();
+		inner.mirrored = false;
 		inner.screen.feed(bytes);
 		inner.stale = true;
+	}
+
+	/// Show a live terminal's current viewport without attaching an input
+	/// route. Its cells are mirrored; the selection belongs to this view.
+	pub fn mirror(&mut self, doc: &mut Document, source: &Screen) {
+		{
+			let mut inner = self.inner.borrow_mut();
+			inner.screen.mirror_cells(source);
+			inner.mirrored = true;
+			inner.stale = true;
+			let recolor = doc
+				.painted_mut::<Frame>(inner.rows_el)
+				.is_some_and(|mut frame| {
+					if frame.palette.palette_table() == source.palette().palette_table() {
+						return false;
+					}
+					frame.palette.clone_from(source.palette());
+					frame.invalidate();
+					true
+				});
+			if recolor {
+				doc.mark_paint(inner.rows_el);
+			}
+		}
+		let rows = usize::from(source.rows());
+		self.show(doc, 0, rows, rows);
 	}
 
 	/// Forgets all output (keeps the columns and tab stops).
@@ -143,6 +173,7 @@ impl Mini {
 		self.has_tabs = false;
 		let mut inner = self.inner.borrow_mut();
 		inner.screen = screen(cols, self.tab_width);
+		inner.mirrored = false;
 		inner.drag = None;
 		inner.stale = true;
 	}
@@ -151,20 +182,20 @@ impl Mini {
 	/// for a face advancing `advance` px (its glyphs centered in cells its
 	/// Cell width made narrower or wider, [`crate::Cell::advance`]). Rows
 	/// repaint at the new size.
-	pub fn set_cell<A: 'static>(&mut self, ui: &mut Ui<A>, font: u16, size: Size, advance: f32) {
+	pub fn set_cell(&mut self, doc: &mut Document, font: u16, size: Size, advance: f32) {
 		let m = Metrics { font, w: size.w, h: size.h, advance };
 		let mut inner = self.inner.borrow_mut();
 		if inner.metrics == Some(m) {
 			return;
 		}
 		inner.metrics = Some(m);
-		ui.update_painted::<Frame, _>(inner.rows_el, |frame| {
+		doc.update_painted::<Frame, _>(inner.rows_el, |frame| {
 			frame.metrics = Some(m);
 			frame.invalidate();
 		});
 		inner.stale = true;
 		drop(inner);
-		ui.style(self.root)
+		doc.style(self.root)
 			.var("--tv-fs", Length::Px(f32::from(font)))
 			.var("--tv-lh", Length::Px(size.h));
 	}
@@ -221,7 +252,7 @@ impl Mini {
 	/// Paints lines `first .. first + count` (clamped to the output) and
 	/// sizes the element to `total` lines; rows outside the window stay
 	/// blank.
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, first: usize, count: usize, total: usize) {
+	pub fn show(&mut self, doc: &mut Document, first: usize, count: usize, total: usize) {
 		let _span = tracing::trace_span!("mini_update", count).entered();
 		let mut inner = self.inner.borrow_mut();
 		let lines = inner.lines();
@@ -230,13 +261,13 @@ impl Mini {
 		let h = inner.metrics().map_or_default(|m| m.h);
 		#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
 		let (top, height, total_h) = (first as f32 * h, count as f32 * h, total as f32 * h);
-		ui.style(self.root).set(P::Height, total_h);
-		ui.set_style(inner.rows_el, InlineStyle::new().with(P::Top, top).with(P::Height, height));
+		doc.style(self.root).set(P::Height, total_h);
+		doc.set_style(inner.rows_el, InlineStyle::new().with(P::Top, top).with(P::Height, height));
 		if !inner.stale && inner.window == (first, count) {
 			return;
 		}
 		inner.window = (first, count);
-		inner.repaint(ui);
+		inner.repaint(doc);
 	}
 
 	/// The output as plain text, lines joined by `\n` (soft wraps joined).
@@ -278,6 +309,9 @@ impl Inner {
 
 	/// [`Mini::lines`].
 	fn lines(&self) -> usize {
+		if self.mirrored {
+			return usize::from(self.screen.rows());
+		}
 		let history = self.screen.history_len();
 		let rows = self.screen.rows();
 		let used = (0..rows)
@@ -296,6 +330,27 @@ impl Inner {
 	fn repaint(&mut self, doc: &mut Document) {
 		self.stale = false;
 		let (first, count) = self.window;
+		if self.mirrored {
+			let screen = self.screen.shown();
+			let changed = doc
+				.painted_mut::<Frame>(self.rows_el)
+				.is_some_and(|mut frame| {
+					let mut changed = frame.rows.len() != count;
+					frame.rows.resize_with(count, Row::default);
+					for (i, row) in frame.rows.iter_mut().enumerate() {
+						let at = u16::try_from(first + i).expect("visible row");
+						changed |= row.set_from(
+							Source { stamp: screen.row_stamp(at), abs: screen.abs_row(at) },
+							|| screen.runs(at),
+						);
+					}
+					changed
+				});
+			if changed {
+				doc.mark_paint(self.rows_el);
+			}
+			return;
+		}
 		let runs = self.extract(first, count);
 		let changed = doc
 			.painted_mut::<Frame>(self.rows_el)
@@ -443,7 +498,7 @@ impl PaintedSelection for Claim {
 		if !doc.contains(inner.rows_el) {
 			return Vec::new();
 		}
-		let origin = doc.rect_now(inner.rows_el);
+		let origin = doc.rect_now(inner.rows_el).raw();
 		let Some(frame) = doc.painted::<Frame>(inner.rows_el) else {
 			return Vec::new();
 		};
@@ -485,21 +540,20 @@ impl PaintedSelection for Claim {
 /// it is down drag the selection, and the release or a cancel ends the drag.
 /// Secondary presses (the context menu) and touches (fingers, and pens
 /// where they touch the screen) leave the selection alone.
-fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
+fn hook(doc: &mut Document, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 	let claim: Rc<dyn PaintedSelection> = Rc::new(Claim(Rc::clone(inner)));
 	let pressed = Rc::clone(inner);
-	ui.on(root, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
+	doc.on_event(root, EventKind::PointerDown, move |doc: &mut Document, ev: &mut Event| {
 		if ev.button != PointerButton::Primary
-			|| app.ui().direct(ev.pointer)
+			|| doc.direct(ev.pointer)
 			|| crate::pointer::secondary(ev)
 		{
 			return;
 		}
 		// No document selection starts under the press: this one is.
 		ev.prevent();
-		let ui = app.ui();
-		ui.claim_selection(Rc::clone(&claim));
-		let (origin, zoom) = (ui.rect(root), shown_scale(ui, root));
+		doc.claim_selection(Rc::clone(&claim));
+		let (origin, zoom) = (doc.rect(root).raw(), shown_scale(doc, root));
 		let Ok(mut inner) = pressed.try_borrow_mut() else {
 			return;
 		};
@@ -508,10 +562,10 @@ fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 			return;
 		};
 		inner.press(at, ev.clicks, ev.mods.shift);
-		inner.repaint(ui);
+		inner.repaint(doc);
 	});
 	let moved = Rc::clone(inner);
-	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev: &mut Event| {
+	doc.on_event(root, EventKind::PointerMove, move |doc: &mut Document, ev: &mut Event| {
 		if moved
 			.try_borrow()
 			.ok()
@@ -519,20 +573,19 @@ fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 		{
 			return;
 		}
-		let ui = app.ui();
-		let (origin, zoom) = (ui.rect(root), shown_scale(ui, root));
+		let (origin, zoom) = (doc.rect(root).raw(), shown_scale(doc, root));
 		let Ok(mut inner) = moved.try_borrow_mut() else {
 			return;
 		};
 		if let Some(at) = inner.cell_at(origin, zoom, ev.x, ev.y)
 			&& inner.drag_to(at)
 		{
-			inner.repaint(ui);
+			inner.repaint(doc);
 		}
 	});
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
 		let released = Rc::clone(inner);
-		ui.on(root, kind, move |_app: &mut A, _ev: &mut Event| {
+		doc.on_event(root, kind, move |_doc: &mut Document, _ev: &mut Event| {
 			if let Ok(mut inner) = released.try_borrow_mut() {
 				inner.drag = None;
 				inner.screen.finish_selection();
@@ -549,24 +602,13 @@ mod tests {
 
 	use super::*;
 
-	/// A host for the pointer handlers.
-	struct App {
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
 	/// A mini terminal with 10×20 px cells in a fresh document.
-	fn mounted() -> (App, Mini) {
-		let mut app = App { ui: Ui::new() };
-		let body = app.ui.document().body();
-		let mut mini = Mini::mount(&mut app.ui, body, 3);
-		mini.set_cell(&mut app.ui, 12, Size::new(10.0, 20.0), 10.0);
-		(app, mini)
+	fn mounted() -> (Document, Mini) {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let mut mini = Mini::mount(&mut doc, body, 3);
+		mini.set_cell(&mut doc, 12, Size::new(10.0, 20.0), 10.0);
+		(doc, mini)
 	}
 
 	/// A click below the output (the element can be taller than its lines)
@@ -604,20 +646,40 @@ mod tests {
 		assert_eq!(inner.screen.display_offset(), 0, "reading rows sees the live screen");
 	}
 
+	#[test]
+	fn native_leaf_terminal_mirrors_visible_cells_and_keeps_its_own_selection() {
+		let (mut doc, mut mini) = mounted();
+		let mut source = Screen::new(12, 3);
+		source.feed(b"alpha beta\r\nsecond");
+		mini.mirror(&mut doc, &source);
+		mini.inner.borrow_mut().press((0, 7), 2, false);
+		let claim = Claim(Rc::clone(&mini.inner));
+		assert_eq!(claim.text(), "beta");
+		assert!(!source.has_selection());
+		source.feed(b"\r\nthird");
+		mini.mirror(&mut doc, &source);
+		assert!(mini.text().contains("third"));
+		assert_eq!(claim.text(), "beta");
+		source.feed(b"\r\nfourth");
+		mini.mirror(&mut doc, &source);
+		assert!(!mini.text().contains("alpha"));
+		assert_eq!(claim.text(), "");
+	}
+
 	/// Dragging within a tab highlights and copies the whole tab. Shift
 	/// extends to the adjacent real spaces without turning them into a tab.
 	#[test]
 	fn a_tab_is_one_painted_selection_unit() {
-		let (mut app, mut mini) = mounted();
+		let (mut doc, mut mini) = mounted();
 		let bytes = b"\t  x";
 		mini.feed(bytes);
 		let claim = Claim(Rc::clone(&mini.inner));
 		mini.inner.borrow_mut().press((0, 1), 1, false);
 		mini.inner.borrow_mut().drag_to((0, 2));
 		mini.fit(80, 3, |_| unreachable!());
-		mini.show(&mut app.ui, 0, 1, 1);
+		mini.show(&mut doc, 0, 1, 1);
 		assert_eq!(claim.text(), "\t");
-		assert_eq!(claim.rects(app.ui.document())[0].w, 30.0);
+		assert_eq!(claim.rects(&doc)[0].w, 30.0);
 		mini.inner.borrow_mut().press((0, 4), 1, true);
 		assert_eq!(claim.text(), "\t  ");
 	}
@@ -641,14 +703,13 @@ mod tests {
 	/// it, until the document clears it, which drops the highlight too.
 	#[test]
 	fn the_selection_is_the_documents_until_cleared() {
-		let (mut app, mut mini) = mounted();
+		let (mut doc, mut mini) = mounted();
 		mini.feed(b"alpha beta\r\n");
-		app.ui
-			.claim_selection(Rc::new(Claim(Rc::clone(&mini.inner))));
+		doc.claim_selection(Rc::new(Claim(Rc::clone(&mini.inner))));
 		mini.inner.borrow_mut().press((0, 7), 2, false);
-		assert_eq!(selection_text(&app.ui), "beta");
-		app.ui.clear_selection();
-		assert_eq!(selection_text(&app.ui), "");
+		assert_eq!(selection_text(&doc), "beta");
+		doc.clear_selection();
+		assert_eq!(selection_text(&doc), "");
 		assert!(!mini.inner.borrow().screen.has_selection());
 	}
 }

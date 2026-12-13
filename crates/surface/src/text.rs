@@ -36,14 +36,14 @@ use serde_json::Value;
 use stencil_i18n::tr;
 use stencil_textbuf::segment;
 use stencil_ui::{
-	Keymap, NodeId, Tag, Ui,
+	Document, Keymap, NodeId, Tag,
 	css::{Property as P, Value as CssValue},
 };
 
 use crate::tokens;
 
 /// One styled run (`TspSpan`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Span {
 	/// The text.
 	pub t:      String,
@@ -64,7 +64,7 @@ pub struct Span {
 }
 
 /// A source a span cites (`TspCite`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Cite {
 	/// The number the program gives it; numbered by appearance without.
 	pub n:       Option<u32>,
@@ -304,8 +304,19 @@ pub fn width(spans: &[Span]) -> usize {
 }
 
 /// Replaces `parent`'s children with `spans`.
-pub fn render<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
-	ui.clear_children(parent);
+pub fn render(ui: &mut Document, parent: NodeId, spans: &[Span]) {
+	if let [span] = spans
+		&& span.cite.is_empty()
+		&& tokens::span_classes(&span.s).is_empty()
+		&& !matches!(span.fx.as_str(), "shimmer" | "pulse")
+		&& span.href.is_none()
+		&& span.title.is_none()
+		&& tokens::theme_color(&span.s).is_none()
+	{
+		ui.set_text(parent, &span.t);
+		return;
+	}
+	ui.set_text(parent, "");
 	append(ui, parent, spans);
 }
 
@@ -400,7 +411,7 @@ pub fn icon_runs(spans: &[Span]) -> Option<Vec<Span>> {
 }
 
 /// Appends `spans` to `parent` (see the module docs for the DOM).
-pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
+pub fn append(ui: &mut Document, parent: NodeId, spans: &[Span]) {
 	append_cited(ui, parent, spans);
 }
 
@@ -415,8 +426,66 @@ pub fn link_title(href: &str) -> String {
 	tr!("text.open_link", url = href, key = key)
 }
 
+/// Retains styled runs and their citation hosts. A marker depends on the
+/// whole paragraph's numbering; a linked icon also affects its neighbour.
+pub(crate) fn render_cited(
+	ui: &mut Document,
+	parent: NodeId,
+	spans: &[Span],
+	list: bool,
+) -> Vec<CiteEl> {
+	#[derive(Clone, PartialEq, Eq, Hash)]
+	enum Part {
+		Run(Span, bool, bool, Vec<u32>),
+		Sources(Vec<(u32, Cite)>),
+	}
+	let split = icon_runs(spans);
+	let spans = split.as_deref().unwrap_or(spans);
+	let numbered = sources(spans);
+	let rows = spans.iter().enumerate().filter_map(|(i, span)| {
+		if span.t.is_empty() && span.cite.is_empty() {
+			return None;
+		}
+		let gap = tokens::span_classes(&span.s).contains(&"icon")
+			&& spans[i + 1..]
+				.iter()
+				.find(|s| !s.t.is_empty())
+				.is_some_and(|s| !s.t.starts_with(char::is_whitespace));
+		let linked = span
+			.href
+			.as_ref()
+			.is_some_and(|href| follows_linked_icon(spans, i, href));
+		let numbers = span
+			.cite
+			.iter()
+			.map(|cite| number(&numbered, cite))
+			.collect();
+		Some((Part::Run(span.clone(), gap, linked, numbers), Some(i)))
+	});
+	let sources = (list && !numbered.is_empty())
+		.then(|| (Part::Sources(numbered.iter().map(|&(n, c)| (n, c.clone())).collect()), None));
+	let nodes = crate::view::keyed_rows(ui, parent, rows.chain(sources), |doc, &index| {
+		let Some(i) = index else {
+			return source_list(doc, parent, numbered.clone());
+		};
+		let span = &spans[i];
+		if span.cite.is_empty() {
+			return append_run(doc, parent, spans, i);
+		}
+		let bare = Span { cite: Vec::new(), ..span.clone() };
+		let cite = cite_el(doc, parent, &bare, &span.cite, &numbered);
+		let el = cite.el;
+		doc.set_state(el, cite);
+		el
+	});
+	nodes
+		.into_iter()
+		.filter_map(|(el, _)| ui.state::<CiteEl>(el).cloned())
+		.collect()
+}
+
 /// [`append`], returning the cited spans drawn, in order.
-pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) -> Vec<CiteEl> {
+pub fn append_cited(ui: &mut Document, parent: NodeId, spans: &[Span]) -> Vec<CiteEl> {
 	if let Some(split) = icon_runs(spans) {
 		return append_cited(ui, parent, &split);
 	}
@@ -431,84 +500,88 @@ pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) 
 			cited.push(cite_el(ui, parent, &bare, &span.cite, &numbered));
 			continue;
 		}
-		let classes = tokens::span_classes(&span.s);
-		let fx = matches!(span.fx.as_str(), "shimmer" | "pulse");
-		let theme = tokens::theme_color(&span.s);
-		if classes.is_empty() && !fx && span.href.is_none() && span.title.is_none() && theme.is_none()
-		{
-			ui.append_text(parent, &span.t);
-			continue;
-		}
-		let el = ui.create(Tag::Span);
-		for class in &classes {
-			ui.add_class(el, &format!("sf-t-{class}"));
-		}
-		if classes.contains(&"icon") {
-			let next = spans[i + 1..].iter().find(|s| !s.t.is_empty());
-			if next.is_some_and(|s| !s.t.starts_with(char::is_whitespace)) {
-				ui.add_class(el, "gap");
-			}
-			ui.set_attr(el, "aria-hidden", "true");
-		}
-		if fx {
-			effect(ui, el, &span.fx);
-		}
-		if let Some(title) = &span.title {
-			ui.set_attr(el, "title", title.clone());
-		}
-		if let Some(href) = &span.href {
-			ui.add_class(el, "sf-link");
-			ui.set_attr(el, "data-href", href.clone());
-			ui.set_attr(el, "title", link_title(href));
-			if crate::files::names_path(href)
-				&& !classes.contains(&"icon")
-				&& !has_leading_icon(&span.t)
-				&& !follows_linked_icon(spans, i, href)
-			{
-				crate::files::note(ui, el);
-			}
-		}
-		if let Some(color) = &theme {
-			ui.style(el).text(P::Color, color);
-		}
-		if classes.contains(&"key") && is_key_id(&span.t) {
-			// A key id (`ctrl+r`, `shift+enter`) reads as its platform keycap
-			// (`⌃R`).
-			let cap: String = span.t.split('+').map(stencil_kit::keycap).collect();
-			ui.set_attr(el, "title", span.t.clone());
-			ui.append_text(el, &cap);
-		} else if classes.contains(&"path") {
-			// Dim directory, strong file name, quiet position.
-			let (file, position) = split_line_suffix(&span.t);
-			let cut = file
-				.trim_end_matches(['/', '\\'])
-				.rfind(['/', '\\'])
-				.map_or_default(|i| i + 1);
-			if cut > 0 {
-				let dir = ui.create(Tag::Span);
-				ui.add_class(dir, "dir");
-				ui.append_text(dir, &file[..cut]);
-				ui.append(el, dir);
-			}
-			ui.append_text(el, &file[cut..]);
-			if !position.is_empty() {
-				let ln = ui.create(Tag::Span);
-				ui.add_class(ln, "ln");
-				ui.append_text(ln, position);
-				ui.append(el, ln);
-			}
-		} else {
-			ui.append_text(el, &span.t);
-		}
-		ui.append(parent, el);
+		append_run(ui, parent, spans, i);
 	}
 	cited
 }
 
+fn append_run(ui: &mut Document, parent: NodeId, spans: &[Span], i: usize) -> NodeId {
+	let span = &spans[i];
+	let classes = tokens::span_classes(&span.s);
+	let fx = matches!(span.fx.as_str(), "shimmer" | "pulse");
+	let theme = tokens::theme_color(&span.s);
+	if classes.is_empty() && !fx && span.href.is_none() && span.title.is_none() && theme.is_none() {
+		return ui.append_text(parent, &span.t);
+	}
+	let el = ui.create(Tag::Span);
+	for class in &classes {
+		ui.add_class(el, &format!("sf-t-{class}"));
+	}
+	if classes.contains(&"icon") {
+		let next = spans[i + 1..].iter().find(|s| !s.t.is_empty());
+		if next.is_some_and(|s| !s.t.starts_with(char::is_whitespace)) {
+			ui.add_class(el, "gap");
+		}
+		ui.set_attr(el, "aria-hidden", "true");
+	}
+	if fx {
+		effect(ui, el, &span.fx);
+	}
+	if let Some(title) = &span.title {
+		ui.set_attr(el, "title", title.clone());
+	}
+	if let Some(href) = &span.href {
+		ui.add_class(el, "sf-link");
+		ui.set_attr(el, "data-href", href.clone());
+		ui.set_attr(el, "title", link_title(href));
+		if crate::files::names_path(href)
+			&& !classes.contains(&"icon")
+			&& !has_leading_icon(&span.t)
+			&& !follows_linked_icon(spans, i, href)
+		{
+			crate::files::note(ui, el);
+		}
+	}
+	if let Some(color) = &theme {
+		ui.style(el).text(P::Color, color);
+	}
+	if classes.contains(&"key") && is_key_id(&span.t) {
+		// A key id (`ctrl+r`, `shift+enter`) reads as its platform keycap
+		// (`⌃R`).
+		let cap: String = span.t.split('+').map(stencil_kit::keycap).collect();
+		ui.set_attr(el, "title", span.t.clone());
+		ui.append_text(el, &cap);
+	} else if classes.contains(&"path") {
+		// Dim directory, strong file name, quiet position.
+		let (file, position) = split_line_suffix(&span.t);
+		let cut = file
+			.trim_end_matches(['/', '\\'])
+			.rfind(['/', '\\'])
+			.map_or_default(|i| i + 1);
+		if cut > 0 {
+			let dir = ui.create(Tag::Span);
+			ui.add_class(dir, "dir");
+			ui.append_text(dir, &file[..cut]);
+			ui.append(el, dir);
+		}
+		ui.append_text(el, &file[cut..]);
+		if !position.is_empty() {
+			let ln = ui.create(Tag::Span);
+			ui.add_class(ln, "ln");
+			ui.append_text(ln, position);
+			ui.append(el, ln);
+		}
+	} else {
+		ui.append_text(el, &span.t);
+	}
+	ui.append(parent, el);
+	el
+}
+
 /// Draws cited span `bare` (its `cite` taken off) and its marker for
 /// `cites` into `parent` (see the module docs).
-fn cite_el<A: 'static>(
-	ui: &mut Ui<A>,
+fn cite_el(
+	ui: &mut Document,
 	parent: NodeId,
 	bare: &Span,
 	cites: &[Cite],
@@ -575,7 +648,7 @@ fn cite_el<A: 'static>(
 
 /// Fills hover card `card` with `cites`: per source a colored dot, its
 /// title, its URL and a quote.
-pub fn cite_card<A: 'static>(ui: &mut Ui<A>, card: NodeId, cites: &[Cite]) {
+pub fn cite_card(ui: &mut Document, card: NodeId, cites: &[Cite]) {
 	ui.add_class(card, "sf-cite-card");
 	for cite in cites {
 		let src = ui.create(Tag::Div);
@@ -613,11 +686,7 @@ pub fn cite_card<A: 'static>(ui: &mut Ui<A>, card: NodeId, cites: &[Cite]) {
 /// Appends the numbered list of the sources `spans` cite to `parent`:
 /// `div.sf-cite-list` of `div.src[data-href]` rows (number, URL, title);
 /// nothing without one.
-pub fn append_sources<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
-	let mut numbered = sources(spans);
-	if numbered.is_empty() {
-		return;
-	}
+fn source_list(ui: &mut Document, parent: NodeId, mut numbered: Vec<(u32, &Cite)>) -> NodeId {
 	numbered.sort_by_key(|&(n, _)| n);
 	let list = ui.create(Tag::Div);
 	ui.add_class(list, "sf-cite-list");
@@ -643,6 +712,7 @@ pub fn append_sources<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]
 		ui.append(list, row);
 	}
 	ui.append(parent, list);
+	list
 }
 
 /// A path and the position written after it: `src/a.ts:13-36` →
@@ -688,7 +758,7 @@ fn is_key_id(text: &str) -> bool {
 /// Redraws recreate effect elements (an editor rebuilds its runs on every
 /// keystroke, a working label on every new text), so the loop starts on the
 /// document clock's phase, on the beat, and carries on instead of restarting.
-pub fn effect<A: 'static>(ui: &mut Ui<A>, el: NodeId, fx: &str) {
+pub fn effect(ui: &mut Document, el: NodeId, fx: &str) {
 	ui.add_class(el, &format!("sf-fx-{fx}"));
 	let phase = ui.frame_policy().beat_floor(ui.now);
 	// A negative delay: `Duration` cannot say it, so the seconds go in as-is.

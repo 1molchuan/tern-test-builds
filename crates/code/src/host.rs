@@ -1,181 +1,380 @@
-//! The app side of a code view: [`CodeHost`], the trait an app implements
-//! so the view's event handlers can reach their document and view by id.
+//! The app side of a code view: [`CodeHandle`], [`CodeSource`], [`CodePolicy`],
+//! and [`CodeAction`].
 //!
-//! Ownership follows `stencil-termview`: the app owns documents and views,
-//! the views own nothing but their DOM and caches, and every handler
-//! re-borrows through [`CodeHost::code`] with the id and slot it was
-//! mounted with. Everything only the app can do — forwarding edits to its
-//! file service, opening links, menus, the shared font size — comes back
-//! through the trait's other methods. Hosts implement what they need: only
-//! [`CodeHost::code`], [`CodeHost::edited`] and [`CodeHost::set_font_size`]
-//! are required, so a host showing snippets (a review view, the devtools'
-//! Sources) stays small. A file editor's host builds the file views' host on
-//! this one.
+//! Ownership follows `stencil-kit`'s `Grid`: the app owns the [`Document`]
+//! (lent mutably through [`CodeSource`] / [`CodeData`]), while the mounted
+//! code view ([`CodeView`]) lives on its root node (`CodeNode`) inside
+//! `stencil_ui::Document`. Synchronous host decisions (keys, clipboard, LSP
+//! key/click, Quick Look peek, jump list navigation) are supplied through
+//! [`CodePolicy`] (`Document::provide`), and notifications leave the view as
+//! typed [`CodeAction`]s via `Document::emit`.
 
 use std::{
-	cell::RefMut,
+	cell::{RefCell, RefMut},
+	fmt,
 	ops::{Deref, DerefMut},
+	rc::Rc,
 };
 
-use stencil_textbuf::Transaction;
-use stencil_ui::{HasUi, KeyPress, Modifiers, Ui, gfx};
+use stencil_textbuf::{ChangeSet, EditKind, Transaction};
+use stencil_ui::{EditCommand, KeyPress, Modifiers, NodeId, gfx};
 
-use crate::{AtomKind, CodeView, Exit, document::Document};
+use crate::{AtomKind, CodeView, Exit, Layout, document::Document, keys::Chord};
 
-/// The app document hosting code views (see the module docs).
-pub trait CodeHost: HasUi + Sized + 'static {
-	/// Code view `slot` of block `id` with its document: a file block has
-	/// only its own (slot 0); other slots are the host's (a notebook's
-	/// cells).
-	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>>;
-
-	/// A local edit was applied to `id`'s document: forward it to the file
-	/// service and mark the block dirty. Runs on the typing path, so it must
-	/// not block (queue, don't send).
-	fn edited(&mut self, id: u64, tx: &Transaction);
-
-	/// The user asked for text size `px` in `id` (pinch, ⌘+/−): the app
-	/// changes its shared size and sets it on every text view.
-	fn set_font_size(&mut self, id: u64, px: u16);
-
-	/// The wrap chord in `id`: turn soft wrap on or off for the file's kind
-	/// (persisted by the app). Hosts without the setting ignore it.
-	fn toggle_wrap(&mut self, _id: u64) {}
-
-	/// Opens a link or path clicked in `id` (⌘-click, Markdown links, the
-	/// location field). Hosts that open nothing ignore it.
-	fn open(&mut self, _id: u64, _target: &OpenTarget, _mods: Modifiers) {}
-
-	/// Opens the context menu of `id` at viewport (`x`, `y`).
-	fn menu(&mut self, _id: u64, _x: f32, _y: f32, _at: MenuContext) {}
-
-	/// Whether the app keeps key press `press` (its own chords) instead of
-	/// the view.
-	fn keeps(&self, _press: &KeyPress) -> bool {
-		false
-	}
-
-	/// The code or hex view chord `press` presses (asked after
-	/// [`CodeHost::keeps`]). Hosts that let users rebind keys answer
-	/// from their keymap.
-	fn chord(&self, press: &KeyPress) -> Option<crate::keys::Chord> {
-		crate::keys::chord(press)
-	}
-
-	/// Stages a hunk of `id`'s file into the index: `hunk` is its
-	/// unified-diff hunk against the index (`@@ … @@` and lines,
-	/// [`crate::git::stage_patch`]) for the host to apply under the
-	/// file's `diff --git` header (the hunk hover bar's Stage, offered when
-	/// the view's git bases say the host stages). Hosts without a
-	/// repository ignore it.
-	fn stage(&mut self, _id: u64, _hunk: String) {}
-
-	/// The carets or selections of `id` changed (the status facts read them
-	/// through the view).
-	fn selection_changed(&mut self, _id: u64) {}
-
-	/// The user tried to edit read-only `id`: flash the lock, tell why once.
-	fn refused(&mut self, _id: u64) {}
-
-	/// Force click on `target` in `id` (a link or path under the pointer):
-	/// the host shows a Quick-Look-style peek of it anchored at viewport
-	/// rectangle `at` (the token's box); false when it has none, and the
-	/// press goes on as a click.
-	fn peek(&mut self, _id: u64, _target: &OpenTarget, _at: stencil_ui::gfx::Rect) -> bool {
-		false
-	}
-
-	/// Plays `feel` for a moment the user caused in a view (a phone's
-	/// haptics: a step, a detent, an outcome). Hosts without them ignore it.
-	fn feel(&mut self, _feel: Feel) {}
-
-	/// A finger made `what` in code view `slot` of `id` at once (a phone:
-	/// Replace All, a reverted change): the host offers to undo it, e.g.
-	/// from a toast naming its scope whose Undo runs the view's
-	/// [`crate::keys::Chord::Undo`]. Hosts without one ignore it.
-	fn undoable(&mut self, _id: u64, _slot: u32, _what: Undoable) {}
-
-	/// The caret leaves inline code view `slot` of block `id` (↑ on its
-	/// first row, ↓ on its last, ⌘⏎, Esc): the host's view around it (a
-	/// notebook's cells) takes the caret back. A file block's own view
-	/// (slot 0) never exits.
-	fn code_exit(&mut self, _id: u64, _slot: u32, _exit: Exit) {}
-
-	/// The pointer moved onto an atom of code view `slot` of `id`
-	/// ([`CodeView::set_atoms`]), or off it or the view (`None`): the host
-	/// shows or hides its preview, applying any delay. Hosts without
-	/// previews ignore it.
-	fn atom_hover(&mut self, _id: u64, _slot: u32, _hover: Option<AtomHover>) {}
-
-	/// The user clicked a gutter runnable play button (`▶`) in block `id`
-	/// (a test, suite, benchmark, or program entry point). Hosts without an
-	/// execution target ignore it.
-	fn run_target(&mut self, _id: u64, _runnable: &stencil_ast::Runnable) {}
-
-	/// Intercepts a key press in `id` for host-managed code-intelligence
-	/// popups (autocomplete navigation/accept, hover/references/actions
-	/// dismissal). Returns `true` when the key was consumed.
-	fn lsp_key(&mut self, _id: u64, _press: &KeyPress) -> bool {
-		false
-	}
-
-	/// Handles ⌘-click (PC: Ctrl-click) at document byte `byte` in `id` for
-	/// LSP Go to Definition; returns `true` if handled, or `false` to fall
-	/// back to URL/path links or normal click handling.
-	fn lsp_click(
-		&mut self,
-		_id: u64,
-		_byte: usize,
-		_mods: Modifiers,
-		_fallback: Option<&OpenTarget>,
-	) -> bool {
-		false
-	}
-
-	/// Tracks the pointer over code (`None` off text). The host can resolve
-	/// [`CodeView::hover_target`] after a dwell and keep its popup interactive.
-	fn lsp_hover(&mut self, _id: u64, _point: Option<gfx::Vec2>) {}
-
-	/// Called after text `text` is inserted by typing in `id`, so the host can
-	/// trigger or update autocomplete / signature help.
-	fn lsp_typed(&mut self, _id: u64, _text: &str) {}
-
-	/// The editor lost keyboard focus; discard completions anchored to it.
-	fn lsp_blur(&mut self, _id: u64) {}
-	/// The user submitted an Inline AI edit prompt in code view `slot` of `id`:
-	/// the host streams response chunks back via
-	/// [`CodeView::push_inline_ai_chunk`], [`CodeView::finish_inline_ai`], or
-	/// [`CodeView::fail_inline_ai`]. Hosts without inline AI ignore it.
-	fn inline_ai_submit(&mut self, _id: u64, _slot: u32, _request: crate::InlineAiRequest) {}
-
-	/// The user cancelled an in-flight Inline AI stream in code view `slot` of
-	/// `id`. Hosts without inline AI ignore it.
-	fn inline_ai_cancel(&mut self, _id: u64, _slot: u32) {}
-	/// A Vim Ex command targeting the host (`:w`, `:q`, `:wq`, `:e`, `:vs`,
-	/// `:sp`).
-	fn vim_ex(&mut self, _id: u64, _cmd: stencil_vim::ExCommand) {}
-
-	/// Records a departure byte `offset` in `id` before a large jump (Go to
-	/// Line, Vim `gg`/`G`/`/`/`%`/marks) into the host's global jump list.
-	fn jump_record(&mut self, _id: u64, _offset: usize) {}
-
-	/// Steps backward (`forward == false`: Vim `⌃O`) or forward (`⌃I`) in the
-	/// host's global jump list. Returns true if the host navigated.
-	fn jump_nav(&mut self, _id: u64, _forward: bool) -> bool {
-		false
-	}
-
-	/// Reads plain text currently on the system clipboard, if available
-	/// (for Vim `"+p` / `"*p` and snippet `$CLIPBOARD`).
-	fn clipboard_text(&self) -> Option<String> {
-		None
-	}
-	/// Opens commit `sha` (from a git blame hover card) in the host's git
-	/// block. Hosts without a git view ignore it.
-	fn open_commit(&mut self, _id: u64, _sha: &str) {}
+/// The document a code view edits and displays, lent for the duration of one
+/// call by [`CodeSource`].
+pub trait CodeData {
+	/// Lends the document mutably to `f` and returns `true`; `false` when the
+	/// source is disconnected (e.g. a shared `RefCell<Document>` is already
+	/// borrowed).
+	fn with_doc(&self, f: &mut dyn FnMut(&mut Document)) -> bool;
 }
 
-/// The atom under the pointer ([`CodeHost::atom_hover`]).
+impl CodeData for RefCell<Document> {
+	fn with_doc(&self, f: &mut dyn FnMut(&mut Document)) -> bool {
+		let Ok(mut doc) = self.try_borrow_mut() else {
+			return false;
+		};
+		f(&mut doc);
+		true
+	}
+}
+
+/// A code view's document source ([`CodeData`]).
+pub type CodeSource = Rc<dyn CodeData>;
+
+/// What a code view's root node holds: its view state and where its document
+/// comes from.
+pub(crate) struct CodeNode {
+	/// The view.
+	pub(crate) view:   CodeView,
+	/// Its document source.
+	pub(crate) source: CodeSource,
+}
+
+/// A mounted code view: the `Copy` handle apps use to reach its state and
+/// document. Every call does nothing (or answers `None`) once the root is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CodeHandle {
+	pub(crate) root: NodeId,
+}
+
+impl CodeHandle {
+	/// Mounts a code view under `parent` reading `source` (`Layout::Block` fills
+	/// its container; `Layout::Inline` flows at content height). Actions leave
+	/// as [`CodeAction`]s from [`CodeHandle::root`].
+	pub fn mount(
+		doc: &mut stencil_ui::Document,
+		parent: NodeId,
+		source: CodeSource,
+		layout: Layout,
+	) -> Self {
+		let view = CodeView::mount(doc, parent, layout);
+		let root = view.nodes.root;
+		doc.set_state(root, CodeNode { view, source });
+		Self { root }
+	}
+
+	/// Wraps an already-mounted root node as a [`CodeHandle`].
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `.ed-code`, the view's root: where [`CodeAction`]s emit and where a
+	/// [`CodePolicy`] provided ([`stencil_ui::Document::provide`]) applies.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// The painted text node (`.ed-text`), when mounted and not lent out.
+	#[must_use]
+	pub fn text_node(self, doc: &stencil_ui::Document) -> Option<NodeId> {
+		self.view(doc).map(CodeView::text_node)
+	}
+
+	/// The view, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &stencil_ui::Document) -> Option<&CodeView> {
+		doc.state::<CodeNode>(self.root).map(|n| &n.view)
+	}
+
+	/// Replaces the document source this view reads and edits.
+	pub fn set_source(self, doc: &mut stencil_ui::Document, source: CodeSource) {
+		if let Some(node) = doc.state_mut::<CodeNode>(self.root) {
+			node.source = source;
+		}
+	}
+
+	/// Calls `f` with the UI document and code view without borrowing the
+	/// [`CodeSource`]. Returns `None` when unmounted or lent out.
+	pub fn with_view<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut CodeView) -> R,
+	) -> Option<R> {
+		doc.with_node_state::<CodeNode, _>(self.root, |ui, node| f(ui, &mut node.view))
+	}
+
+	/// Calls `f` with the UI document, the code view, and its code document.
+	/// Returns `None` when the view is gone or its source is disconnected.
+	pub fn with<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut CodeView, &mut Document) -> R,
+	) -> Option<R> {
+		let mut out = None;
+		lend(doc, self.root, |ui, view, data| out = Some(f(ui, view, data)));
+		out
+	}
+
+	/// [`CodeHandle::with`] over `data`, which the app lends directly when it
+	/// already holds `&mut Document` exclusively. Returns `None` when the view
+	/// is gone.
+	pub fn with_data<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		data: &mut Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut CodeView, &mut Document) -> R,
+	) -> Option<R> {
+		self.with_view(doc, |ui, view| f(ui, view, data))
+	}
+
+	/// Advances one frame of the view's tick; see [`CodeView::tick`].
+	pub fn tick(self, doc: &mut stencil_ui::Document, now: f64, window: bool) -> bool {
+		self
+			.with(doc, |ui, view, data| view.tick(ui, data, now, window))
+			.unwrap_or(false)
+	}
+
+	/// Follows document changes and lays out if needed; see [`CodeView::show`].
+	pub fn show(self, doc: &mut stencil_ui::Document) {
+		self.with(doc, |ui, view, data| view.show(ui, data));
+	}
+
+	/// Gives the view keyboard focus; see [`CodeView::focus`].
+	pub fn focus(self, doc: &mut stencil_ui::Document) {
+		self.with_view(doc, |ui, view| view.focus(ui));
+	}
+
+	/// Runs an editor chord as its keys would, emitting any resulting
+	/// [`CodeAction`]s.
+	pub fn run_chord(self, doc: &mut stencil_ui::Document, c: Chord) {
+		crate::input::run_chord(doc, self.root, c);
+	}
+
+	/// Runs a text-system editing command, emitting any resulting
+	/// [`CodeAction`]s.
+	pub fn command(self, doc: &mut stencil_ui::Document, cmd: EditCommand) {
+		crate::input::command(doc, self.root, cmd);
+	}
+
+	/// Applies `changes` as one undo group and emits [`CodeAction::Edited`] /
+	/// [`CodeAction::SelectionChanged`].
+	pub fn apply_changes(self, doc: &mut stencil_ui::Document, changes: ChangeSet, kind: EditKind) {
+		crate::apply_changes(doc, self.root, changes, kind);
+	}
+
+	/// Types `s` at every selection, emitting [`CodeAction::Edited`] /
+	/// [`CodeAction::SelectionChanged`] / [`CodeAction::LspTyped`].
+	pub fn type_text(self, doc: &mut stencil_ui::Document, s: &str) {
+		crate::input::type_text(doc, self.root, s);
+	}
+}
+
+/// Lends code view `root`'s state, the UI document, and its code document to
+/// `f`, returning `false` when the view is gone or its source disconnected.
+pub(crate) fn lend(
+	doc: &mut stencil_ui::Document,
+	root: NodeId,
+	f: impl FnOnce(&mut stencil_ui::Document, &mut CodeView, &mut Document),
+) -> bool {
+	doc.with_node_state::<CodeNode, _>(root, |ui, CodeNode { view, source }| {
+		let mut f = Some(f);
+		source.with_doc(&mut |data| {
+			if let Some(f) = f.take() {
+				f(ui, view, data);
+			}
+		})
+	})
+	.unwrap_or(false)
+}
+
+/// Runs `f` with the code view, UI document, and code document, emitting any
+/// queued [`CodeAction`]s from `root` after returning `CodeNode`.
+pub(crate) fn run(
+	doc: &mut stencil_ui::Document,
+	root: NodeId,
+	f: impl FnOnce(&mut stencil_ui::Document, &mut CodeView, &mut Document, &mut Vec<CodeAction>),
+) {
+	let mut out = Vec::new();
+	lend(doc, root, |ui, view, data| f(ui, view, data, &mut out));
+	for action in out {
+		doc.emit(root, action);
+	}
+}
+
+/// [`run`] for handlers that need no code document (blur, pointer cancel,
+/// modal close).
+pub(crate) fn run_view(
+	doc: &mut stencil_ui::Document,
+	root: NodeId,
+	f: impl FnOnce(&mut stencil_ui::Document, &mut CodeView, &mut Vec<CodeAction>),
+) {
+	let mut out = Vec::new();
+	CodeHandle::from_root(root).with_view(doc, |ui, view| f(ui, view, &mut out));
+	for action in out {
+		doc.emit(root, action);
+	}
+}
+
+/// Synchronous host policy and hooks provided at a code view's root (or an
+/// ancestor) via [`stencil_ui::Document::provide`].
+#[derive(Clone)]
+pub struct CodePolicy {
+	/// Whether the app keeps key press `press` (its own chords) instead of the
+	/// view.
+	pub keeps:          Option<Rc<dyn Fn(&stencil_ui::Document, NodeId, &KeyPress) -> bool>>,
+	/// The code view chord `press` presses (asked after `keeps`). Defaults to
+	/// [`crate::keys::chord`].
+	pub chord:          fn(&stencil_ui::Document, NodeId, &KeyPress) -> Option<Chord>,
+	/// Reads plain text currently on the system clipboard, if available (for Vim
+	/// `"+p` / `"*p` and snippet `$CLIPBOARD`).
+	pub clipboard_text: Option<Rc<dyn Fn(&stencil_ui::Document, NodeId) -> Option<String>>>,
+	/// Intercepts a key press for host-managed code-intelligence popups.
+	/// Returns `true` when the key was consumed.
+	pub lsp_key:        Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, &KeyPress) -> bool>>,
+	/// Handles ⌘-click (PC: Ctrl-click) at document `byte` for LSP Go to
+	/// Definition; returns `true` if handled, or `false` to fall back to
+	/// URL/path links or normal click handling.
+	pub lsp_click: Option<
+		Rc<dyn Fn(&mut stencil_ui::Document, NodeId, usize, Modifiers, Option<&OpenTarget>) -> bool>,
+	>,
+	/// Force click / long press on `target`: shows a Quick-Look-style peek
+	/// anchored at viewport rectangle `at`; `false` when none, and the press
+	/// goes on as a click.
+	pub peek: Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, &OpenTarget, gfx::Rect) -> bool>>,
+	/// Steps backward (`forward == false`: Vim `⌃O`) or forward (`⌃I`) in the
+	/// host's global jump list. Returns `true` if the host navigated.
+	pub jump_nav:       Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, bool) -> bool>>,
+}
+
+fn default_chord(_doc: &stencil_ui::Document, _root: NodeId, press: &KeyPress) -> Option<Chord> {
+	crate::keys::chord(press)
+}
+
+impl Default for CodePolicy {
+	fn default() -> Self {
+		Self {
+			keeps:          None,
+			chord:          default_chord,
+			clipboard_text: None,
+			lsp_key:        None,
+			lsp_click:      None,
+			peek:           None,
+			jump_nav:       None,
+		}
+	}
+}
+
+fn opt_rc_eq<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+	match (a, b) {
+		(Some(a), Some(b)) => Rc::ptr_eq(a, b),
+		(None, None) => true,
+		_ => false,
+	}
+}
+
+impl PartialEq for CodePolicy {
+	fn eq(&self, other: &Self) -> bool {
+		opt_rc_eq(&self.keeps, &other.keeps)
+			&& std::ptr::fn_addr_eq(self.chord, other.chord)
+			&& opt_rc_eq(&self.clipboard_text, &other.clipboard_text)
+			&& opt_rc_eq(&self.lsp_key, &other.lsp_key)
+			&& opt_rc_eq(&self.lsp_click, &other.lsp_click)
+			&& opt_rc_eq(&self.peek, &other.peek)
+			&& opt_rc_eq(&self.jump_nav, &other.jump_nav)
+	}
+}
+
+impl fmt::Debug for CodePolicy {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("CodePolicy")
+			.field("keeps", &self.keeps.is_some())
+			.field("clipboard_text", &self.clipboard_text.is_some())
+			.field("lsp_key", &self.lsp_key.is_some())
+			.field("lsp_click", &self.lsp_click.is_some())
+			.field("peek", &self.peek.is_some())
+			.field("jump_nav", &self.jump_nav.is_some())
+			.finish_non_exhaustive()
+	}
+}
+
+/// What a code view reports to its host, emitted from its root
+/// ([`stencil_ui::Document::emit`]; receive via
+/// [`stencil_ui::Document::receive_action`] on [`CodeHandle::root`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CodeAction {
+	/// A local edit was applied to the document.
+	Edited(Transaction),
+	/// The user asked for text size `px` (pinch, ⌘+/−).
+	FontSize(u16),
+	/// The wrap chord was pressed.
+	ToggleWrap,
+	/// Opens a link or path clicked in the view.
+	Open {
+		/// What to open.
+		target: OpenTarget,
+		/// Modifiers held at the click.
+		mods:   Modifiers,
+	},
+	/// Opens the context menu at viewport (`x`, `y`).
+	Menu {
+		/// Viewport x.
+		x:  f32,
+		/// Viewport y.
+		y:  f32,
+		/// Context under the pointer.
+		at: MenuContext,
+	},
+	/// Stages a unified-diff hunk into the index.
+	Stage(String),
+	/// The carets or selections changed.
+	SelectionChanged,
+	/// The user tried to edit a read-only document.
+	Refused,
+	/// Plays a haptic feel for a meaningful moment.
+	Feel(Feel),
+	/// A finger made an undoable bulk edit (Replace All, reverted hunk).
+	Undoable(Undoable),
+	/// The caret leaves an inline code view.
+	Exit(Exit),
+	/// The pointer moved onto or off an atom.
+	AtomHover(Option<AtomHover>),
+	/// The user clicked a gutter runnable play button (`▶`).
+	RunTarget(stencil_ast::Runnable),
+	/// Tracks the pointer over code (`None` off text) for LSP hover.
+	LspHover(Option<gfx::Vec2>),
+	/// Text was inserted by typing, so the host can trigger LSP completion.
+	LspTyped(String),
+	/// The editor lost keyboard focus; discard completions anchored to it.
+	LspBlur,
+	/// The user submitted an Inline AI edit prompt.
+	InlineAiSubmit(crate::InlineAiRequest),
+	/// The user cancelled an in-flight Inline AI stream.
+	InlineAiCancel,
+	/// A Vim Ex command targeting the host (`:w`, `:q`, `:wq`, `:e`, `:vs`,
+	/// `:sp`).
+	VimEx(stencil_vim::ExCommand),
+	/// Records a departure byte offset before a large jump into the global jump
+	/// list.
+	JumpRecord(usize),
+	/// Opens commit `sha` from a git blame hover card.
+	OpenCommit(String),
+}
+
+/// The atom under the pointer ([`CodeAction::AtomHover`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtomHover {
 	/// Its label.
@@ -187,7 +386,7 @@ pub struct AtomHover {
 }
 
 /// What a moment the user caused feels like under a finger
-/// ([`CodeHost::feel`]): one per meaningful moment, never on scrolling or
+/// ([`CodeAction::Feel`]): one per meaningful moment, never on scrolling or
 /// typing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feel {
@@ -206,7 +405,7 @@ pub enum Feel {
 }
 
 /// An edit a finger made at once that the host offers to undo
-/// ([`CodeHost::undoable`]).
+/// ([`CodeAction::Undoable`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Undoable {
 	/// Replace All replaced this many matches.
@@ -215,18 +414,8 @@ pub enum Undoable {
 	Reverted(usize),
 }
 
-/// A code view borrowed with its document ([`CodeHost::code`]).
-pub struct CodeMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The code view.
-	pub view: &'a mut CodeView,
-	/// Its document.
-	pub doc:  DocMut<'a>,
-}
-
-/// A mutable document borrow: owned by the host directly, or shared between
-/// blocks on one file through a `RefCell` (e.g. one document per file).
+/// A mutable document borrow: owned directly, or shared between blocks on one
+/// file through a `RefCell`.
 pub enum DocMut<'a> {
 	/// A plain borrow.
 	Ref(&'a mut Document),
@@ -290,7 +479,7 @@ pub enum OpenTarget {
 }
 
 /// What was under the pointer when a context menu was asked for
-/// ([`CodeHost::menu`]): the code view's text, or (in a file editor's file
+/// ([`CodeAction::Menu`]): the code view's text, or (in a file editor's file
 /// views) rendered Markdown, the hex view, an image or the block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuContext {
@@ -329,14 +518,14 @@ pub enum MenuContext {
 	More {
 		/// The button, which toggles the menu; `None` when something else
 		/// asked for it.
-		invoker: Option<stencil_ui::NodeId>,
+		invoker: Option<NodeId>,
 	},
 	/// The encoding chip or Reopen with Encoding…: the file editor's
 	/// `encoding_entries`.
 	Encoding {
 		/// The chip, which toggles the menu; `None` for Reopen with
 		/// Encoding….
-		invoker: Option<stencil_ui::NodeId>,
+		invoker: Option<NodeId>,
 	},
 	/// Line endings…: the file editor's entries.
 	LineEndings,

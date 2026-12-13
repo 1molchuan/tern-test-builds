@@ -1,7 +1,6 @@
-//! The Files pane's rows: an engine virtual container
-//! ([`stencil_kit::rows`]) whose mounted rows are filled with only what
-//! differs from what they showed ([`Slot`]), and the path line over the top
-//! ([`path`]).
+//! The Files pane's keyed viewport and the path line over its top.
+//! The document positions uniform rows; only its requested band and
+//! keyboard pin participate in reconciliation.
 //!
 //! DOM of a row (kit `.tree-row`, guides from `--d`):
 //!
@@ -26,7 +25,10 @@
 //! `data-open` `true` or `false` (files have none). A compact chain's row is
 //! its last folder's.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+	collections::{HashMap, HashSet},
+	path::Path,
+};
 
 use stencil_files::{
 	listing::Flags,
@@ -35,15 +37,16 @@ use stencil_files::{
 	proto::listing_error_message,
 	status::Status,
 };
-use stencil_icons::{Entry, Icon, IconHandle};
+use stencil_icons::{Entry, Icon};
 use stencil_kit::{
 	Selection,
 	motion::{self, Frame},
 };
 use stencil_ui::{
-	Component, NodeId, Tag, Ui,
+	Document, ExitTransition, NodeId, Tag,
 	anim::{AnimId, Fill as AnimFill},
 	css::{BgSize, Length, Property, Value},
+	ui,
 };
 
 use super::Tern;
@@ -58,7 +61,7 @@ use super::Tern;
 pub struct Sets {
 	/// What the entries were computed for: tree generation, settings,
 	/// filtering.
-	key:  Option<(u64, View, bool)>,
+	key:  Option<(u64, View, Option<u32>)>,
 	/// Parents whose kids are in `rank`.
 	done: HashSet<NodeIx>,
 	/// Node → (posinset, setsize).
@@ -67,7 +70,7 @@ pub struct Sets {
 
 impl Sets {
 	/// Drops everything unless `key` is what the entries were built for.
-	fn validate(&mut self, key: (u64, View, bool)) {
+	fn validate(&mut self, key: (u64, View, Option<u32>)) {
 		if self.key != Some(key) {
 			self.key = Some(key);
 			self.done.clear();
@@ -167,7 +170,7 @@ impl Motion {
 
 	/// Starts row `row`'s motion on its element `node`; `None` when it
 	/// stayed in place.
-	fn start(&self, ui: &mut Ui<Tern>, node: NodeId, row: usize) -> Option<AnimId> {
+	fn start(&self, doc: &mut Document, node: NodeId, row: usize) -> Option<AnimId> {
 		match self.came(row) {
 			Came::New(k) => {
 				let keys = motion::frames([
@@ -176,7 +179,7 @@ impl Motion {
 				]);
 				let mut timing = motion::timing(Self::FADE_MS, motion::OUT, AnimFill::Backwards);
 				timing.delay = k.min(Self::STAGGERED) as f64 * Self::STAGGER_MS;
-				Some(ui.animate(node, keys, timing))
+				Some(doc.animate(node, keys, timing))
 			},
 			Came::From(old) if old != row => {
 				let dy = (old as f64 - row as f64) * f64::from(stencil_kit::TREE_ROW);
@@ -185,377 +188,166 @@ impl Motion {
 					Frame::new().set(Property::Transform, motion::translate(0.0, dy)),
 					Frame::new().set(Property::Transform, motion::translate(0.0, 0.0)),
 				]);
-				Some(ui.animate(node, keys, motion::timing(ms, motion::OUT, AnimFill::None)))
+				Some(doc.animate(node, keys, motion::timing(ms, motion::OUT, AnimFill::None)))
 			},
 			Came::From(_) => None,
 		}
 	}
 }
 
-/// Row state bits.
-struct Bit;
-
-impl Bit {
-	const CUR: u32 = 1 << 13;
-	const CURSOR: u32 = 1 << 1;
-	const CUT: u32 = 1 << 8;
-	const DENIED: u32 = 1 << 15;
-	const DIM: u32 = 1 << 16;
-	const DIR: u32 = 1 << 2;
-	const DIRTY: u32 = 1 << 12;
-	const FAILED: u32 = 1 << 6;
-	const HERE: u32 = 1 << 9;
-	const HERE_IN: u32 = 1 << 10;
-	const IGNORED: u32 = 1 << 4;
-	const LINK: u32 = 1 << 7;
-	const LOADING: u32 = 1 << 5;
-	const MATCH: u32 = 1 << 14;
-	const ON: u32 = 1;
-	/// Selected, as the row below is.
-	const ON_DOWN: u32 = 1 << 18;
-	/// Selected, as the row above is: the selection runs on as one plate.
-	const ON_UP: u32 = 1 << 17;
-	const OPEN: u32 = 1 << 3;
-	const OPEN_FILE: u32 = 1 << 11;
+/// Bind just the live rows by domain key, including a cursor pinned outside
+/// the viewport. The item index determines placement, never identity.
+pub(super) fn project(
+	doc: &mut Document,
+	items: NodeId,
+	mut key: impl FnMut(usize) -> (u64, u64),
+	mut paint: impl FnMut(&mut Document, NodeId, usize),
+) {
+	let mut window = doc.wanted_items(items);
+	window.end = window.end.min(doc.items_len(items));
+	window.start = window.start.min(window.end);
+	let band = doc.item_band(items, window.clone());
+	let mut nodes = smallvec::SmallVec::<[NodeId; 64]>::new();
+	nodes.resize(band.indices().count(), NodeId::default());
+	// ItemBand takes held roots after the window, but places an earlier pin
+	// before it in the document. Reconcile in document order so it never
+	// moves a focused row just to put it back.
+	let held = || band.indices().enumerate().skip(window.len());
+	let order = held()
+		.filter(|&(_, i)| i < window.start)
+		.chain(window.clone().enumerate())
+		.chain(held().filter(|&(_, i)| i >= window.end));
+	bind(doc, items, &mut nodes, order.map(|(slot, i)| (slot, key(i))));
+	for (row, &node) in band.indices().zip(&nodes) {
+		paint(doc, node, row);
+	}
+	band.place(doc, &nodes);
 }
 
-/// Classes toggled per bit.
-const CLASSES: [(u32, &str); 18] = [
-	(Bit::ON, "on"),
-	(Bit::CURSOR, "cursor"),
-	(Bit::DIR, "dir"),
-	(Bit::OPEN, "open"),
-	(Bit::IGNORED, "ign"),
-	(Bit::LOADING, "loading"),
-	(Bit::FAILED, "failed"),
-	(Bit::LINK, "link"),
-	(Bit::CUT, "cut"),
-	(Bit::HERE, "here"),
-	(Bit::HERE_IN, "here-in"),
-	(Bit::OPEN_FILE, "opened"),
-	(Bit::DIRTY, "dirty"),
-	(Bit::CUR, "cur"),
-	(Bit::MATCH, "hit"),
-	(Bit::DENIED, "denied"),
-	(Bit::ON_UP, "on-up"),
-	(Bit::ON_DOWN, "on-down"),
-];
-
-/// What a slot shows now, compared before writing.
-pub struct Slot {
-	/// The chevron (the row's first item: it carries the indent).
-	tw:         NodeId,
-	/// The label.
-	lbl:        NodeId,
-	/// The label's text node (plain labels; the stem's in a split one).
-	text:       Option<NodeId>,
-	/// A split plain label's extension text node ([`ext_at`]).
-	ext:        Option<NodeId>,
-	/// Meta text.
-	meta:       NodeId,
-	/// The icon's `span.ft-ic`.
-	ic:         NodeId,
-	/// The lowercased name in `data-name`.
-	name_lc:    String,
-	/// Whether `data-kind` says `dir` (`None`: not set yet).
-	is_dir:     Option<bool>,
-	/// The entry and compact chain shown.
-	entry:      Option<Row>,
-	/// The tree generation it was filled at.
-	generation: u64,
-	/// The catalog and locale revision of the text it shows.
-	locale:     u64,
-	/// The icon shown.
-	icon:       Option<Icon>,
-	/// Its `<svg>` (mounted with the slot, so a first fill lays out no new
-	/// box), repainted when the icon changes.
-	svg:        IconHandle,
-	/// The label's text (or a signature of a rich label).
-	label:      String,
-	/// State bits.
-	bits:       u32,
-	/// Depth.
-	depth:      u16,
-	/// Git glyph and tone.
-	status:     Status,
-	/// Meta text.
-	meta_s:     String,
-	/// The row index (aria / tabindex).
-	row:        usize,
-	/// Accessible name.
-	aria:       String,
-	/// Its [`Motion`] playing, canceled when the slot takes another row.
-	motion:     Option<AnimId>,
+fn bind(
+	doc: &mut Document,
+	items: NodeId,
+	nodes: &mut [NodeId],
+	entries: impl Iterator<Item = (usize, (u64, u64))>,
+) {
+	ui!(patch doc, items =>
+		<div>
+			for (slot, key) in entries, key = key {
+				<div ref={&mut nodes[slot]}/>
+			}
+		</div>
+	);
 }
+
+/// The running fold animation belongs to this entry, even if its index moves.
+struct Travel(AnimId);
 
 /// What rows are filled from, borrowed from the session per sync.
 pub struct Fill<'a> {
+	/// The root's absolute path on its host.
+	root_path: &'a Path,
 	/// The tree shown.
-	tree:    &'a Tree,
+	tree:      &'a Tree,
 	/// Its rows.
-	flat:    &'a Flat,
+	flat:      &'a Flat,
 	/// The selection.
-	sel:     &'a Selection<NodeIx>,
+	sel:       &'a Selection<NodeIx>,
 	/// The you-are-here folder.
-	here:    Option<NodeIx>,
+	here:      Option<NodeIx>,
 	/// Rows whose collapsed folder holds the marker.
-	here_in: HashSet<NodeIx>,
+	here_in:   Option<NodeIx>,
 	/// Files open in the active tab's blocks, dirty or not.
-	opened:  HashMap<NodeIx, bool>,
+	opened:    HashMap<NodeIx, bool>,
 	/// The active editor's file.
-	cur:     Option<NodeIx>,
+	cur:       Option<NodeIx>,
 	/// Cut paths' nodes.
-	cut:     HashSet<NodeIx>,
+	cut:       HashSet<NodeIx>,
 	/// Filtering: matched nodes and the query's matcher.
-	filter:  Option<(&'a HashSet<NodeIx>, PathMatcher)>,
+	filter:    Option<(&'a HashSet<NodeIx>, PathMatcher)>,
 	/// Scratch.
-	scratch: Vec<u8>,
+	scratch:   Vec<u8>,
 	/// Scratch positions.
-	hits:    Vec<u32>,
+	hits:      Vec<u32>,
 	/// Scratch label.
-	text:    String,
+	text:      String,
 	/// Scratch runs of a hit label: byte range, marked.
-	runs:    Vec<(usize, usize, bool)>,
+	runs:      Vec<(usize, usize, bool)>,
 	/// The view settings.
-	view:    View,
-	/// The catalog and locale revision for this fill.
-	locale:  u64,
+	view:      View,
 	/// Places among siblings.
-	sets:    &'a mut Sets,
+	sets:      &'a mut Sets,
 	/// How the rows moved, played by this sync's fills.
-	motion:  Option<Motion>,
+	motion:    Option<Motion>,
 }
 
 impl Fill<'_> {
-	/// Builds a new row's children in `node` (a `div.tree-row`) once.
-	pub fn create(ui: &mut Ui<Tern>, node: NodeId) -> Slot {
-		ui.add_class(node, "ft-row");
-		ui.set_attr(node, "role", "treeitem");
-		ui.set_attr(node, "tabindex", "-1");
-		let chev = Component::<Tern>::mount(Icon::Chev, ui, node).root;
-		ui.add_class(chev, "tw");
-		ui.set_attr(chev, "aria-hidden", "true");
-		let span = |ui: &mut Ui<Tern>, class: &str| {
-			let s = ui.create(Tag::Span);
-			ui.add_class(s, class);
-			ui.append(node, s);
-			s
-		};
-		let ic = span(ui, "ft-ic");
-		ui.set_attr(ic, "aria-hidden", "true");
-		let svg = Component::<Tern>::mount(Icon::File, ui, ic);
-		let lbl = span(ui, "lbl");
-		let meta = span(ui, "ft-meta");
-		let here = span(ui, "ft-here");
-		ui.set_attr(here, "aria-hidden", "true");
-		ui.set_attr(
-			here,
-			"title",
-			stencil_i18n::tr!("files_carly.files_rows.the_focused_block_s_directory"),
-		);
-		Component::<Tern>::mount(Icon::Terminal, ui, here);
-		let st = span(ui, "ft-st");
-		ui.set_attr(st, "aria-hidden", "true");
-		let dot = span(ui, "ft-dot");
-		ui.set_attr(dot, "aria-hidden", "true");
-		Slot {
-			tw: chev,
-			lbl,
-			text: None,
-			ext: None,
-			meta,
-			ic,
-			name_lc: String::new(),
-			is_dir: None,
-			entry: None,
-			generation: u64::MAX,
-			locale: u64::MAX,
-			icon: None,
-			svg,
-			label: String::new(),
-			bits: u32::MAX,
-			depth: u16::MAX,
-			status: Status::Clean,
-			meta_s: String::new(),
-			row: usize::MAX,
-			aria: String::new(),
-			motion: None,
-		}
-	}
-
-	/// Shows `row` in `node`; writes only what differs from `slot`.
-	fn fill(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, row: usize) {
+	fn paint(&mut self, doc: &mut Document, node: NodeId, row: usize) {
 		let Some(r) = self.flat.get(row) else { return };
-		// A motion belongs to the row it started for: a row element showing
-		// another row, or a row starting a new one, drops it.
-		if (slot.row != row || self.motion.is_some())
-			&& let Some(id) = slot.motion.take()
-		{
-			ui.anim_cancel(id);
-		}
 		if let Some(motion) = &self.motion {
-			slot.motion = motion.start(ui, node, row);
+			if let Some(Travel(id)) = doc.take_state::<Travel>(node) {
+				doc.anim_cancel(id);
+			}
+			if let Some(id) = motion.start(doc, node, row) {
+				doc.set_state(node, Travel(id));
+			}
 		}
-		self.refresh(ui, node, slot, r, row);
-	}
-
-	/// Repaints only when the entry or its row state changed.
-	fn refresh(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, r: Row, row: usize) {
-		let bits = self.bits(r, row);
-		if slot.entry != Some(r)
-			|| slot.generation != self.tree.generation()
-			|| slot.row != row
-			|| slot.bits != bits
-			|| slot.locale != self.locale
-		{
-			self.paint(ui, node, slot, r, row, bits);
-		}
-	}
-
-	/// The visible and accessible state of `r` independent of the slot showing
-	/// it.
-	fn bits(&self, r: Row, row: usize) -> u32 {
 		let tree = self.tree;
 		let tail = r.tail;
 		let kind = tree.kind(tail);
 		let dir = kind.is_dir();
-		let flags = tree.flags(r.node);
-		let mut bits = 0;
-		let mut set = |b: u32, on: bool| {
-			if on {
-				bits |= b;
-			}
-		};
+		let open = dir && tree.is_open(tail);
+		let expanded = dir.then_some(if open { "true" } else { "false" });
+		let ignored = tree.flags(r.node).has(Flags::IGNORED);
 		let on = self.sel.contains(&tail);
 		let on_at = |at: Option<usize>| {
-			at.and_then(|at| self.flat.get(at))
+			on && at
+				.and_then(|i| self.flat.get(i))
 				.is_some_and(|n| self.sel.contains(&n.tail))
 		};
-		set(Bit::ON, on);
-		set(Bit::ON_UP, on && on_at(row.checked_sub(1)));
-		set(Bit::ON_DOWN, on && on_at(row.checked_add(1)));
-		set(Bit::CURSOR, self.sel.cursor() == Some(&tail));
-		set(Bit::DIR, dir);
-		set(Bit::OPEN, dir && tree.is_open(tail));
-		set(Bit::IGNORED, flags.has(Flags::IGNORED));
-		set(Bit::LOADING, dir && tree.load(tail) == Load::Loading);
-		set(Bit::FAILED, dir && tree.load(tail) == Load::Failed);
-		set(Bit::LINK, kind.is_link());
-		set(Bit::CUT, self.cut.contains(&tail) || tree.is_cut(tail));
-		set(Bit::HERE, self.here == Some(tail));
-		set(Bit::HERE_IN, self.here_in.contains(&tail));
+		let up = on_at(row.checked_sub(1));
+		let down = on_at(row.checked_add(1));
+		let cursor = self.sel.cursor() == Some(&tail);
 		let opened = self.opened.get(&tail).copied();
-		set(Bit::OPEN_FILE, opened.is_some());
-		set(Bit::DIRTY, opened == Some(true));
-		set(Bit::CUR, self.cur == Some(tail));
-		if let Some((matched, _)) = &self.filter {
-			let matched = matched.contains(&tail);
-			set(Bit::MATCH, matched);
-			set(Bit::DIM, !matched);
-		}
-		// Styling follows the wire value, not the localized row text.
-		set(Bit::DENIED, dir && tree.error(tail) == Some("No permission"));
-		bits
-	}
-
-	/// Writes row `r` (index `row`) into the slot, only what changed.
-	fn paint(
-		&mut self,
-		ui: &mut Ui<Tern>,
-		node: NodeId,
-		slot: &mut Slot,
-		r: Row,
-		row: usize,
-		bits: u32,
-	) {
-		let tree = self.tree;
-		let tail = r.tail;
-		let dir = bits & Bit::DIR != 0;
+		let hit = self
+			.filter
+			.as_ref()
+			.is_some_and(|(matched, _)| matched.contains(&tail));
 		let status = if dir {
 			tree.aggregate(tail)
 		} else {
 			tree.status(tail)
 		};
-		// A row element taking another entry (a fold above it moved the rows
-		// through the pool) shows that entry's chevron at once: only a folder
-		// folding in place turns it (`.swap`, files.css).
-		let swapped = slot.entry.is_none_or(|old| old.node != r.node);
-		let fresh = swapped || slot.generation != tree.generation() || slot.row != row;
-
-		if slot.depth != r.depth {
-			slot.depth = r.depth;
-			// The indent and guides kit's `.tree-row` derives from `--d`, set
-			// directly: a custom property is inherited (changing it restyles
-			// every element of the row), and an indent as the row's padding
-			// would resize its content box (laying out every item again). As
-			// the chevron's margin it moves the items and narrows the label.
-			let indent = f32::from(r.depth) * INDENT;
-			ui.style(slot.tw).set(Property::MarginLeft, indent);
-			ui.style(node).set(
-				Property::BackgroundSize,
-				Value::Sizes(
-					[BgSize::Explicit(Some(Length::Px(indent)), Some(Length::Percent(100.0)))].into(),
-				),
-			);
-			ui.set_attr(node, "aria-level", u32::from(r.depth) + 1);
-		}
-		if fresh {
-			let (pos, size) = self.sets.of(tree, self.view, r.node);
-			ui.set_attr(node, "aria-posinset", pos);
-			ui.set_attr(node, "aria-setsize", size);
-			self.ident(ui, node, slot, tail, dir);
-		}
-		if slot.row != row {
-			slot.row = row;
-		}
-		if fresh || slot.bits != bits {
-			let changed = slot.bits ^ bits;
-			for (bit, class) in CLASSES {
-				if changed & bit != 0 || slot.bits == u32::MAX {
-					ui.toggle_class(node, class, bits & bit != 0);
-				}
-			}
-			if changed & Bit::DIM != 0 || slot.bits == u32::MAX {
-				ui.toggle_class(node, "dim", bits & Bit::DIM != 0);
-			}
-			ui.toggle_class(node, "swap", swapped);
-			ui.toggle_class(node, "shut", dir && bits & Bit::OPEN == 0);
-			ui.toggle_class(node, "leaf", !dir);
-			ui.set_attr(node, "aria-selected", if bits & Bit::ON != 0 { "true" } else { "false" });
-			ui.set_attr(node, "tabindex", if bits & Bit::CURSOR != 0 { "0" } else { "-1" });
-			if dir {
-				let open = if bits & Bit::OPEN != 0 {
-					"true"
-				} else {
-					"false"
-				};
-				ui.set_attr(node, "aria-expanded", open);
-				ui.set_attr(node, "data-open", open);
-				ui.set_attr(slot.ic, "data-open", open);
-			} else {
-				ui.remove_attr(node, "aria-expanded");
-				ui.remove_attr(node, "data-open");
-				ui.remove_attr(slot.ic, "data-open");
-			}
-		}
-		// Icon: by the name `ident` lowercased, swapped only when it changes.
-		let entry = if dir {
-			Entry::Folder { open: bits & Bit::OPEN != 0 }
+		let (pos, size) = self.sets.of(tree, self.view, r.node);
+		doc.memo::<super::drag::RowDropTarget, _>(
+			node,
+			(tree.generation(), self.flat.generation(), row),
+			|doc, node| {
+				let parent = if dir { tail } else { tree.parent(r.node) };
+				tree.rel_path(parent, &mut self.scratch);
+				doc.set_state(node, super::drag::RowDropTarget {
+					dir: stencil_files::proto::join(self.root_path, &self.scratch),
+				});
+			},
+		);
+		let name = tree.name_str(tail);
+		let lower = name.to_lowercase();
+		let ext = if dir {
+			""
 		} else {
-			Entry::File { exec: tree.flags(tail).has(Flags::EXEC) }
+			ext_at(&lower).map_or("", |at| &lower[at + 1..])
 		};
-		let icon = Icon::for_entry(&slot.name_lc, entry);
-		if slot.icon != Some(icon) {
-			slot.icon = Some(icon);
-			slot.svg.show(ui, icon);
-		}
-		// Label.
-		if fresh || bits & Bit::MATCH != slot.bits & Bit::MATCH {
-			self.label(ui, slot, r);
-		}
+		let data_kind = if dir { "dir" } else { "file" };
+		let icon = Icon::for_entry(
+			&lower,
+			if dir {
+				Entry::Folder { open }
+			} else {
+				Entry::File { exec: tree.flags(tail).has(Flags::EXEC) }
+			},
+		);
 		// Meta: huge counts, empty, errors.
 		self.text.clear();
-		if dir && tree.load(tail) == Load::Loaded && bits & Bit::OPEN != 0 {
+		if open && tree.load(tail) == Load::Loaded {
 			let shown = tree.kids(tail).len();
 			if shown == 0 {
 				self
@@ -567,25 +359,7 @@ impl Fill<'_> {
 		} else if let Some(err) = tree.error(tail) {
 			self.text.push_str(&listing_error_message(err));
 		}
-		if slot.meta_s != self.text {
-			slot.meta_s.clone_from(&self.text);
-			ui.set_text(slot.meta, &self.text);
-		}
-		// The status classes paint `.ft-st` as a dot.
-		if slot.status != status {
-			slot.status = status;
-			for (s, class) in [
-				(Status::Untracked, "s-new"),
-				(Status::Staged, "s-stg"),
-				(Status::Modified, "s-mod"),
-				(Status::Conflicted, "s-bad"),
-			] {
-				ui.toggle_class(node, class, status == s);
-			}
-		}
-		// Accessible name: "files.rs, modified" / "node_modules, folder,
-		// ignored"; a compact row names its chain ("crates/tern, folder").
-		self.text.clear();
+		let mut aria = String::new();
 		if r.span > 0 {
 			// The last `span + 1` segments of the tail's path.
 			tree.rel_path(tail, &mut self.scratch);
@@ -597,138 +371,119 @@ impl Fill<'_> {
 				.filter(|&(_, &c)| c == b'/')
 				.nth(usize::from(r.span))
 				.map_or_default(|(i, _)| i + 1);
-			self.text.push_str(&String::from_utf8_lossy(&path[start..]));
+			aria.push_str(&String::from_utf8_lossy(&path[start..]));
 		} else {
-			self.text.push_str(&tree.name_str(tail));
+			aria.push_str(&name);
 		}
 		if dir {
-			self.text.push_str(", folder");
+			aria.push_str(", folder");
 		}
 		if status != Status::Clean {
-			self.text.push_str(", ");
-			self.text.push_str(&status.localized_word());
+			aria.push_str(", ");
+			aria.push_str(&status.localized_word());
 		}
-		if bits & Bit::IGNORED != 0 {
-			self.text.push_str(", ignored");
+		if ignored {
+			aria.push_str(", ignored");
 		}
-		if slot.aria != self.text {
-			slot.aria.clone_from(&self.text);
-			ui.set_attr(node, "aria-label", self.text.clone());
-		}
-		slot.entry = Some(r);
-		slot.generation = tree.generation();
-		slot.locale = self.locale;
-		slot.bits = bits;
-	}
-
-	/// The entry's identity on the row and its icon (module docs):
-	/// `data-name`, `data-ext` and `data-kind`, written when they change.
-	fn ident(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, tail: NodeIx, dir: bool) {
-		self.text.clear();
-		self.text.extend(
-			self
-				.tree
-				.name_str(tail)
-				.chars()
-				.flat_map(char::to_lowercase),
+		let mut tw = NodeId::default();
+		let mut label = NodeId::default();
+		ui!(patch doc, node =>
+			<div class="tree-row ft-row" part="row" role="treeitem"
+				class:on={on} class:on-up={up} class:on-down={down} class:cursor={cursor}
+				class:dir={dir} class:leaf={!dir} class:open={open} class:shut={dir && !open}
+				class:ign={ignored} class:link={kind.is_link()}
+				class:loading={dir && tree.load(tail) == Load::Loading}
+				class:failed={dir && tree.load(tail) == Load::Failed}
+				class:denied={dir && tree.error(tail) == Some("No permission")}
+				class:cut={self.cut.contains(&tail) || tree.is_cut(tail)}
+				class:here={self.here == Some(tail)} class:here-in={self.here_in == Some(tail)}
+				class:opened={opened.is_some()} class:dirty={opened == Some(true)} class:cur={self.cur == Some(tail)}
+				class:hit={hit} class:dim={self.filter.is_some() && !hit}
+				class:s-new={status == Status::Untracked} class:s-stg={status == Status::Staged}
+				class:s-mod={status == Status::Modified} class:s-bad={status == Status::Conflicted}
+				tabindex={if cursor { "0" } else { "-1" }}
+				aria-label={aria} aria-level={u32::from(r.depth) + 1}
+				aria-posinset={pos} aria-setsize={size}
+				aria-selected={if on { "true" } else { "false" }} aria-expanded={expanded}
+				data-name={lower.as_str()} data-ext={ext} data-kind={data_kind} data-open={expanded}>
+				<Icon ref={&mut tw} class="tw" aria-hidden="true" props={Icon::Chev}/>
+				<span class="ft-ic" aria-hidden="true"
+					data-name={lower.as_str()} data-ext={ext} data-kind={data_kind} data-open={expanded}>
+					<Icon props={icon}/>
+				</span>
+				<span ref={&mut label} class="lbl"/>
+				<span class="ft-meta">{self.text.as_str()}</span>
+				<span class="ft-here" aria-hidden="true"
+					title={stencil_i18n::tr!("files_carly.files_rows.the_focused_block_s_directory")}>
+					<i:terminal/>
+				</span>
+				<span class="ft-st" aria-hidden="true"/>
+				<span class="ft-dot" aria-hidden="true"/>
+			</div>
 		);
-		if slot.is_dir == Some(dir) && slot.name_lc == self.text {
-			return;
-		}
-		slot.name_lc.clone_from(&self.text);
-		slot.is_dir = Some(dir);
-		let ext = if dir {
-			""
-		} else {
-			ext_at(&slot.name_lc).map_or_default(|at| &slot.name_lc[at + 1..])
-		};
-		for n in [node, slot.ic] {
-			ui.set_attr(n, "data-name", slot.name_lc.clone());
-			ui.set_attr(n, "data-ext", ext.to_owned());
-			ui.set_attr(n, "data-kind", if dir { "dir" } else { "file" });
-		}
+		let indent = f32::from(r.depth) * INDENT;
+		doc.style(tw).set(Property::MarginLeft, indent);
+		doc.style(node).set(
+			Property::BackgroundSize,
+			Value::Sizes(
+				[BgSize::Explicit(Some(Length::Px(indent)), Some(Length::Percent(100.0)))].into(),
+			),
+		);
+		self.label(doc, label, r, &name, hit, !dir);
 	}
 
-	/// The label: a text node (a file's stem and extension: [`ext_at`]); a
-	/// compact chain's segments; filter hits.
-	fn label(&mut self, ui: &mut Ui<Tern>, slot: &mut Slot, r: Row) {
+	/// Each compact segment remains its own pointer target. Filter positions
+	/// are relative to the path, not to the displayed file name.
+	fn label(
+		&mut self,
+		doc: &mut Document,
+		label: NodeId,
+		r: Row,
+		name: &str,
+		hit: bool,
+		file: bool,
+	) {
 		let tree = self.tree;
-		let rich = r.span > 0
-			|| self
-				.filter
-				.as_ref()
-				.is_some_and(|(m, _)| m.contains(&r.tail));
-		let file = !tree.kind(r.tail).is_dir();
-		if !rich {
-			let name = tree.name_str(r.node);
-			let cut = file.then(|| ext_at(&name)).flatten();
-			let (stem, ext) = cut.map_or((&*name, None), |at| (&name[..at], Some(&name[at..])));
-			if slot.text.is_none() || slot.label != name || slot.ext.is_some() != ext.is_some() {
-				match (slot.text, slot.ext, ext) {
-					(Some(t), None, None) => ui.set_text(t, stem),
-					(Some(t), Some(e), Some(x)) => {
-						ui.set_text(t, stem);
-						ui.set_text(e, x);
-					},
-					_ => {
-						ui.clear_children(slot.lbl);
-						ui.toggle_class(slot.lbl, "split", ext.is_some());
-						if let Some(x) = ext {
-							let [s, e] = split_hosts(ui, slot.lbl);
-							slot.text = Some(ui.append_text(s, stem));
-							slot.ext = Some(ui.append_text(e, x));
-						} else {
-							slot.text = Some(ui.append_text(slot.lbl, stem));
-							slot.ext = None;
-						}
-					},
-				}
-				slot.label.clear();
-				slot.label.push_str(&name);
-			}
-			return;
-		}
-		// A hit label showing hits already keeps its text runs and marks
-		// when the new one has the same shape (typing on: new names and
-		// positions, the same runs): rebuilding restyled each mark and the
-		// label with it. `\u{2}` marks a hit label, `\u{3}` a split one.
-		let hits_shown = slot.text.is_none() && slot.label == "\u{2}";
-		let split_shown = slot.text.is_none() && slot.label == "\u{3}";
-		slot.text = None;
-		slot.ext = None;
-		slot.label.clear();
+		let cut = file.then(|| ext_at(name)).flatten();
 		if r.span > 0 {
-			ui.clear_children(slot.lbl);
-			ui.remove_class(slot.lbl, "split");
-			// Compact chain: head / … / tail, each segment its own target.
-			let mut chain = Vec::with_capacity(usize::from(r.span) + 1);
+			let mut chain = smallvec::SmallVec::<[NodeIx; 8]>::new();
 			let mut at = r.tail;
 			loop {
 				chain.push(at);
-				if at == r.node || at == NodeIx::NONE {
+				if at == r.node {
 					break;
 				}
 				at = tree.parent(at);
 			}
 			chain.reverse();
-			for (k, seg) in chain.iter().enumerate() {
-				if k > 0 {
-					let sep = ui.create(Tag::Span);
-					ui.add_class(sep, "sep");
-					ui.append_text(sep, "/");
-					ui.append(slot.lbl, sep);
-				}
-				let s = ui.create(Tag::Span);
-				ui.add_class(s, "seg");
-				ui.set_attr(s, "data-seg", k.to_string());
-				ui.append_text(s, &tree.name_str(*seg));
-				ui.append(slot.lbl, s);
-			}
-			slot.label.push('\u{1}');
+			doc.remove_class(label, "split");
+			reconcile_lbl(
+				doc,
+				label,
+				chain.iter().enumerate().flat_map(|(k, &seg)| {
+					(k > 0)
+						.then_some((label, LblKey::Sep(k), LblVal::Text("/")))
+						.into_iter()
+						.chain(std::iter::once((label, LblKey::Seg(k), LblVal::Seg {
+							k,
+							text: tree.name_str(seg).into_owned(),
+						})))
+				}),
+			);
 			return;
 		}
-		// Filter hits: the path's positions that fall in the name.
-		let name = tree.name_str(r.tail).into_owned();
+		doc.toggle_class(label, "split", cut.is_some());
+		if !hit {
+			if let Some(c) = cut {
+				reconcile_lbl(doc, label, [
+					(label, LblKey::Stem, LblVal::Text(&name[..c])),
+					(label, LblKey::Ext, LblVal::Text(&name[c..])),
+				]);
+			} else {
+				reconcile_lbl(doc, label, [(label, LblKey::Run(0, false), LblVal::Text(name))]);
+			}
+			return;
+		}
 		tree.rel_path(r.tail, &mut self.scratch);
 		let start = self.scratch.len() - tree.name(r.tail).len();
 		self.hits.clear();
@@ -766,7 +521,6 @@ impl Fill<'_> {
 		}
 		// A file's runs part at its extension: the stem's go in `.stem`, the
 		// rest in `.ext`.
-		let cut = file.then(|| ext_at(&name)).flatten();
 		if let Some(c) = cut {
 			let mut i = 0;
 			while i < runs.len() {
@@ -780,73 +534,139 @@ impl Fill<'_> {
 			}
 		}
 		let stem_runs = cut.map_or(runs.len(), |c| runs.iter().take_while(|r| r.0 < c).count());
-		slot
-			.label
-			.push(if cut.is_some() { '\u{3}' } else { '\u{2}' });
-		// At most two hosts (`span.stem`, `span.ext`) and parts: fixed arrays
-		// trimmed to `n`, no allocation per fill.
-		let n = if cut.is_some() { 2 } else { 1 };
-		let parts: [&[(usize, usize, bool)]; 2] = if cut.is_some() {
-			[&runs[..stem_runs], &runs[stem_runs..]]
+		if cut.is_some() {
+			reconcile_lbl(doc, label, [
+				(label, LblKey::Stem, LblVal::Runs { text: name, runs: &runs[..stem_runs] }),
+				(label, LblKey::Ext, LblVal::Runs { text: name, runs: &runs[stem_runs..] }),
+			]);
 		} else {
-			[&runs[..], &[]]
-		};
-		let parts = &parts[..n];
-		let mut shown = [slot.lbl; 2];
-		let shown_n = if cut.is_some() && split_shown {
-			let kids = ui.children(slot.lbl);
-			for (d, &k) in shown.iter_mut().zip(kids) {
-				*d = k;
-			}
-			kids.len()
-		} else {
-			1
-		};
-		let hosts = &shown[..shown_n.min(2)];
-		let same = (if cut.is_some() {
-			split_shown
-		} else {
-			hits_shown
-		}) && shown_n == parts.len()
-			&& hosts.iter().zip(parts).all(|(&host, part)| {
-				let kids = ui.children(host);
-				kids.len() == part.len()
-					&& kids.iter().zip(part.iter()).all(|(&c, &(_, _, mark))| {
-						if mark {
-							ui.node(c).tag() == Some(Tag::Mark)
-						} else {
-							ui.node(c).is_text()
-						}
-					})
-			});
-		if same {
-			for (&host, part) in hosts.iter().zip(parts) {
-				for (i, &(s, e, _)) in part.iter().enumerate() {
-					let c = ui.children(host)[i];
-					ui.set_text(c, &name[s..e]);
-				}
-			}
-			return;
-		}
-		ui.clear_children(slot.lbl);
-		ui.toggle_class(slot.lbl, "split", cut.is_some());
-		let hosts = if cut.is_some() {
-			split_hosts(ui, slot.lbl)
-		} else {
-			[slot.lbl; 2]
-		};
-		for (&host, part) in hosts.iter().zip(parts) {
-			for &(s, e, mark) in *part {
-				if mark {
-					let mark = ui.create(Tag::Mark);
-					ui.append_text(mark, &name[s..e]);
-					ui.append(host, mark);
-				} else {
-					ui.append_text(host, &name[s..e]);
-				}
-			}
+			let items = runs
+				.iter()
+				.enumerate()
+				.map(|(idx, &(s, e, mark))| (label, LblKey::Run(idx, mark), LblVal::Text(&name[s..e])));
+			reconcile_lbl(doc, label, items);
 		}
 	}
+}
+
+/// Key for reconciling a tree row's label children.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum LblKey {
+	Stem,
+	Ext,
+	Sep(usize),
+	Seg(usize),
+	Run(usize, bool),
+}
+
+/// Payload for reconciling a tree row's label children.
+enum LblVal<'a> {
+	Text(&'a str),
+	Seg { k: usize, text: String },
+	Runs { text: &'a str, runs: &'a [(usize, usize, bool)] },
+}
+
+/// Reconciles `lbl` with `items` without clearing existing matching nodes.
+fn reconcile_lbl<'a>(
+	doc: &mut Document,
+	lbl: NodeId,
+	items: impl IntoIterator<Item = (NodeId, LblKey, LblVal<'a>)>,
+) {
+	doc.reconcile_children(
+		lbl,
+		items,
+		|doc, parent, key, val| match (key, val) {
+			(LblKey::Stem, LblVal::Text(text)) => {
+				let s = doc.create(Tag::Span);
+				doc.add_class(s, "stem");
+				doc.append(parent, s);
+				reconcile_runs(doc, s, text, &[(0, text.len(), false)]);
+				s
+			},
+			(LblKey::Ext, LblVal::Text(text)) => {
+				let s = doc.create(Tag::Span);
+				doc.add_class(s, "ext");
+				doc.append(parent, s);
+				reconcile_runs(doc, s, text, &[(0, text.len(), false)]);
+				s
+			},
+			(LblKey::Stem, LblVal::Runs { text, runs }) => {
+				let s = doc.create(Tag::Span);
+				doc.add_class(s, "stem");
+				doc.append(parent, s);
+				reconcile_runs(doc, s, text, runs);
+				s
+			},
+			(LblKey::Ext, LblVal::Runs { text, runs }) => {
+				let s = doc.create(Tag::Span);
+				doc.add_class(s, "ext");
+				doc.append(parent, s);
+				reconcile_runs(doc, s, text, runs);
+				s
+			},
+			(LblKey::Sep(_), LblVal::Text(text)) => {
+				let s = doc.create(Tag::Span);
+				doc.add_class(s, "sep");
+				doc.append_text(s, text);
+				doc.append(parent, s);
+				s
+			},
+			(LblKey::Seg(_), LblVal::Seg { k, text }) => {
+				let s = doc.create(Tag::Span);
+				doc.add_class(s, "seg");
+				doc.set_attr(s, "data-seg", k.to_string());
+				doc.append_text(s, text);
+				doc.append(parent, s);
+				s
+			},
+			(LblKey::Run(_, true), LblVal::Text(text)) => {
+				let m = doc.create(Tag::Mark);
+				doc.append_text(m, text);
+				doc.append(parent, m);
+				m
+			},
+			(LblKey::Run(_, false), LblVal::Text(text)) => {
+				let t = doc.create_text(text);
+				doc.append(parent, t);
+				t
+			},
+			_ => unreachable!("mismatched label key/value"),
+		},
+		|doc, node, key, val| match (key, val) {
+			(LblKey::Stem | LblKey::Ext, LblVal::Text(text)) => {
+				reconcile_runs(doc, node, text, &[(0, text.len(), false)]);
+			},
+			(LblKey::Stem | LblKey::Ext, LblVal::Runs { text, runs }) => {
+				reconcile_runs(doc, node, text, runs);
+			},
+			(LblKey::Seg(_), LblVal::Seg { text, .. }) => doc.set_text(node, text),
+			(_, LblVal::Text(text)) => doc.set_text(node, text),
+			_ => {},
+		},
+	);
+}
+
+/// Reconciles text and `<mark>` runs inside a `.stem` or `.ext` span.
+fn reconcile_runs(doc: &mut Document, host: NodeId, text: &str, runs: &[(usize, usize, bool)]) {
+	doc.reconcile_children(
+		host,
+		runs
+			.iter()
+			.enumerate()
+			.map(|(i, &(s, e, mark))| (host, (i, mark), &text[s..e])),
+		|doc, parent, &(_, mark), s| {
+			let n = if mark {
+				let m = doc.create(Tag::Mark);
+				doc.append_text(m, s);
+				m
+			} else {
+				doc.create_text(s)
+			};
+			doc.append(parent, n);
+			n
+		},
+		|doc, node, _, s| doc.set_text(node, s),
+	);
 }
 
 /// Where file name `name`'s extension starts (its last `.`), which a label
@@ -855,16 +675,6 @@ impl Fill<'_> {
 fn ext_at(name: &str) -> Option<usize> {
 	let at = name.rfind('.')?;
 	(at > 0 && at + 1 < name.len()).then_some(at)
-}
-
-/// Mounts a split label's `span.stem` and `span.ext` into (empty) `lbl`.
-fn split_hosts(ui: &mut Ui<Tern>, lbl: NodeId) -> [NodeId; 2] {
-	["stem", "ext"].map(|class| {
-		let s = ui.create(Tag::Span);
-		ui.add_class(s, class);
-		ui.append(lbl, s);
-		s
-	})
 }
 
 /// A UTF-8 lead byte's sequence length.
@@ -890,78 +700,61 @@ fn group(n: usize) -> String {
 	out
 }
 
-/// What [`run`] fills.
-#[derive(Clone, Copy)]
-enum Step {
-	/// Fills the mounted rows again when `all` or `layout` (the row count
-	/// first), then the path line.
-	Sync { all: bool, layout: bool },
-	/// Fills the row element the engine just mounted for a row.
-	Mount(NodeId, usize),
+/// Reconcile newly demanded rows after scroll, reflow or a cursor pin.
+pub(super) fn demand(app: &mut Tern) {
+	if super::items(app).is_some_and(|items| app.ui.items_pending(items)) {
+		fill(app, None);
+	}
 }
 
-/// Fills the mounted rows again (when `all`, or `layout` changed the row
-/// count) and the path line.
-pub fn fill(app: &mut Tern, all: bool, layout: bool) {
-	let _span = tracing::trace_span!("file_rows_fill", all, layout).entered();
-	run(app, Step::Sync { all, layout });
+pub(super) fn fill(app: &mut Tern, motion: Option<Motion>) {
+	run(app, motion);
 	// The hover tooltip (and accessible description) names the entry its
 	// row shows now: an unchanged entry keeps it (so a refill during the
 	// rest does not cancel it); a row unmounted drops it.
 	if let Some(titled) = app.tree.titled {
-		if let Some(i) = app
-			.tree
-			.items
-			.and_then(|items| app.ui.item_index(items, titled))
+		if app.ui.contains(titled)
+			&& let Some(i) = super::items(app).and_then(|items| app.ui.item_index(items, titled))
 		{
 			super::input::set_title(app, titled, i);
 		} else {
 			app.tree.titled = None;
-			app.ui.remove_attr(titled, "title");
+			if app.ui.contains(titled) {
+				app.ui.remove_attr(titled, "title");
+			}
 		}
 	}
 }
 
-/// Builds a row element for the engine to mount, showing `row`.
-pub fn mount(app: &mut Tern, row: usize) -> NodeId {
-	let node = stencil_kit::rows::row(&mut app.ui, "tree-row");
-	let slot = Fill::create(&mut app.ui, node);
-	app.tree.slots.insert(node, slot);
-	run(app, Step::Mount(node, row));
-	node
-}
-
-/// Releases a row element the engine unmounted.
-pub fn unmount(app: &mut Tern, node: NodeId) {
-	if let Some(id) = app.tree.slots.remove(&node).and_then(|s| s.motion) {
-		app.ui.anim_cancel(id);
-	}
-	if app.tree.titled == Some(node) {
-		app.tree.titled = None;
-	}
-	app.ui.remove(node);
-}
-
-/// Borrows what rows are filled from and runs `step`.
-fn run(app: &mut Tern, step: Step) {
+fn run(app: &mut Tern, motion: Option<Motion>) {
+	let Some(items) = super::items(app) else {
+		return;
+	};
+	super::set_rows_len(app);
+	let body = super::body(app);
 	let here = super::here(app);
 	let focused = super::has_focus(app);
 	let nav = app.tree.root;
 	app.ui.toggle_class(nav, "focus", focused);
 	let zoom = super::zoom::factor(app);
-	let stride = stride(app);
 	let Tern { ui, session, tree: view, .. } = app;
+	let line = view.path_node(ui);
 	let Some(root) = session.files.root() else {
-		if let Some(items) = view.items {
-			ui.set_uniform_items(items, 0, stride);
-		}
+		ui.memo::<Selection<NodeIx>, _>(items, (0_u64, None::<NodeIx>), |doc, items| {
+			doc.pin_item(items, None);
+		});
+		bind(ui, items, &mut [], std::iter::empty());
+		ui.item_band(items, 0..0).place(ui, &[]);
+		ui.remove_class(body, "pathed");
+		ui.remove_class(body, "scrolled");
+		crumbs(ui, line, std::iter::empty(), false);
 		return;
 	};
 	let (tree, flat, sel) = root.shown();
 	let filtering = root.filtering();
 	// Where the marker hides: the nearest shown ancestor of a collapsed
 	// folder holding it.
-	let mut here_in = HashSet::new();
+	let mut here_in = None;
 	if let Some(h) = here.filter(|_| !filtering) {
 		let mut at = tree.parent(h);
 		let mut hidden = false;
@@ -974,7 +767,7 @@ fn run(app: &mut Tern, step: Step) {
 			at = tree.parent(at);
 		}
 		if hidden {
-			here_in.insert(probe);
+			here_in = Some(probe);
 		}
 	}
 	// Open files in the active tab's blocks.
@@ -1018,8 +811,15 @@ fn run(app: &mut Tern, step: Step) {
 		.filter(|f| f.answered)
 		.map(|f| (&f.matched, PathMatcher::new(&f.query)));
 	let settings = crate::filetree::view_of(&session.settings.file_tree);
-	view.sets.validate((tree.generation(), settings, filtering));
+	let query = root
+		.filter
+		.as_ref()
+		.filter(|f| f.answered)
+		.map(|f| f.generation);
+	view.sets.validate((tree.generation(), settings, query));
+	let domain = stencil_hash::hash(&(&root.key, query));
 	let mut fill = Fill {
+		root_path: &root.key.path,
 		tree,
 		flat,
 		sel,
@@ -1033,52 +833,32 @@ fn run(app: &mut Tern, step: Step) {
 		hits: Vec::new(),
 		text: String::new(),
 		runs: Vec::new(),
-		locale: stencil_i18n::revision(),
 		view: settings,
 		sets: &mut view.sets,
-		motion: if matches!(step, Step::Sync { .. }) {
-			view.motion.take()
-		} else {
-			None
-		},
+		motion,
 	};
-	let Some(items) = view.items else {
-		return;
-	};
-	match step {
-		Step::Mount(node, row) => {
-			if let Some(slot) = view.slots.get_mut(&node) {
-				fill.fill(ui, node, slot, row);
-			}
+	let pin = sel.cursor().copied().filter(|_| focused);
+	ui.memo::<Selection<NodeIx>, _>(items, (flat.generation(), pin), |ui, items| {
+		ui.pin_item(items, pin.and_then(|key| flat.find(tree, key)));
+	});
+	let mut rel = Vec::new();
+	project(
+		ui,
+		items,
+		|i| {
+			tree.rel_path(flat.rows()[i].tail, &mut rel);
+			(domain, stencil_hash::hash(&rel))
 		},
-		Step::Sync { all, layout } => {
-			ui.pin_item(
-				items,
-				sel.cursor()
-					.and_then(|&key| flat.find(tree, key))
-					.filter(|_| focused),
-			);
-			if layout {
-				ui.set_uniform_items(items, flat.len(), stride);
-			}
-			if all || layout {
-				for (&node, slot) in &mut view.slots {
-					if let Some(row) = ui.item_index(items, node) {
-						fill.fill(ui, node, slot, row);
-					}
-				}
-			}
-			let scroll = ui.node(view.body).scroll[1] / zoom;
-			let was = std::mem::replace(&mut view.top, scroll);
-			let line = Line { body: view.body, node: view.path, zoom };
-			path(ui, line, &mut view.segs, &fill, (was, scroll), all || layout);
-		},
-	}
+		|doc, node, i| fill.paint(doc, node, i),
+	);
+	let scroll = ui.node(body).scroll[1] / zoom;
+	let was = std::mem::replace(&mut view.top, scroll);
+	path(ui, (body, line), &fill, (was, scroll, zoom), domain);
 }
 
-/// After a scroll: the path line follows.
+/// After a scroll: the path line and viewport follow.
 pub fn scrolled(app: &mut Tern) {
-	fill(app, false, false);
+	fill(app, None);
 }
 
 /// The path line over the body's top: the folders the scrolled rows sit
@@ -1093,114 +873,112 @@ pub fn scrolled(app: &mut Tern) {
 /// scrolling down (or a deeper line when nothing scrolled), the old ones
 /// leave upward and the new ones arrive from below, and the other way
 /// scrolling up (`.rise`, `.sink`, `.rise-out`, `.sink-out`: files.css).
-/// One leaving lies out of the flow where it stood until it is gone
-/// ([`CRUMB_OUT_MS`]), so what arrives takes its place at once. A refill
-/// (`refill`) renames the kept ones in place; a scroll within a folder
-/// touches nothing but classes.
-///
-/// The body fades out at its top once scrolled (`.scrolled`) and under the
-/// line while it shows (`.pathed`, files.css); the line lies over the rows
-/// there, so they take no clicks.
+/// A leaving crumb keeps its presented box until its CSS exit finishes.
 fn path(
-	ui: &mut Ui<Tern>,
-	Line { body, node: line, zoom }: Line,
-	segs: &mut Vec<Seg>,
+	doc: &mut Document,
+	(body, line): (NodeId, NodeId),
 	fill: &Fill<'_>,
-	(was, scroll): (f32, f32),
-	refill: bool,
+	(was, scroll, zoom): (f32, f32, f32),
+	domain: u64,
 ) {
 	let (tree, flat) = (fill.tree, fill.flat);
 	let rows = folders(flat, scroll, stencil_kit::TREE_ROW);
-	ui.toggle_class(body, "scrolled", scroll >= 0.5);
-	ui.toggle_class(body, "pathed", !rows.is_empty());
-	let kept = segs
+	doc.toggle_class(body, "scrolled", scroll >= 0.5);
+	doc.toggle_class(body, "pathed", !rows.is_empty());
+	let current: smallvec::SmallVec<[_; 8]> = doc
+		.children(line)
 		.iter()
-		.zip(&rows)
-		.take_while(|(s, row)| flat.get(**row).is_some_and(|r| r.tail == s.tail))
-		.count();
-	for (s, &row) in segs.iter_mut().zip(&rows).take(kept) {
-		if s.row != row {
-			s.row = row;
-			ui.set_attr(s.name, "data-row", row.to_string());
-		}
-		if refill && let Some(r) = flat.get(row) {
-			ui.set_text(s.name, &chain_name(tree, r));
-		}
-	}
-	if kept < segs.len() || kept < rows.len() {
-		let down = if (scroll - was).abs() >= 0.5 {
-			scroll > was
-		} else {
-			rows.len() > segs.len()
+		.copied()
+		.filter(|&n| !doc.is_exiting(n))
+		.collect();
+	let down = if (scroll - was).abs() >= 0.5 {
+		scroll > was
+	} else {
+		rows.len() > current.len()
+	};
+	let mut left = None;
+	for node in current {
+		let Some(id) = doc.state::<FolderId>(node) else {
+			continue;
 		};
-		let at = ui.rect(line);
-		for s in segs.drain(kept..) {
-			let r = ui.rect(s.node);
-			ui.remove_class(s.node, "last");
-			ui.remove_class(s.node, "rise");
-			ui.remove_class(s.node, "sink");
-			ui.style(s.node).set(Property::Left, (r.x - at.x) / zoom);
-			ui.style(s.node).set(Property::Width, r.w / zoom);
-			ui.add_class(s.node, if down { "rise-out" } else { "sink-out" });
-			let node = s.node;
-			ui.after(CRUMB_OUT_MS, move |app: &mut Tern| {
-				if app.ui.contains(node) {
-					app.ui.remove(node);
-				}
-				if app.ui.contains(line) && app.ui.children(line).is_empty() {
-					app.ui.remove_class(line, "on");
-				}
-			});
+		if rows
+			.iter()
+			.any(|&i| *id == FolderId(domain, flat.rows()[i].tail))
+		{
+			continue;
 		}
-		for (k, &row) in rows.iter().enumerate().skip(kept) {
-			let Some(r) = flat.get(row) else {
-				continue;
-			};
-			let node = ui.create(Tag::Span);
-			ui.add_class(node, "ft-crumb");
-			ui.add_class(node, if down { "rise" } else { "sink" });
-			if k > 0 {
-				let sep = ui.create(Tag::Span);
-				ui.add_class(sep, "ft-sep");
-				ui.append_text(sep, "›");
-				ui.append(node, sep);
+		let x = *left.get_or_insert_with(|| doc.rect(line).raw().x);
+		let r = doc.rect(node).raw();
+		doc.style(node)
+			.set(Property::Left, (r.x - x) / zoom)
+			.set(Property::Width, r.w / zoom);
+		doc.set_template_exit(
+			node,
+			ExitTransition::class(if down { "rise-out" } else { "sink-out" }),
+		);
+	}
+	crumbs(
+		doc,
+		line,
+		rows.iter().enumerate().map(|(i, &row)| {
+			let r = flat.rows()[row];
+			Crumb {
+				id: FolderId(domain, r.tail),
+				row,
+				dir: stencil_files::proto::join(fill.root_path, &tree.rel(r.tail)),
+				name: chain_name(tree, r),
+				first: i == 0,
+				last: i + 1 == rows.len(),
+				selected: fill.sel.cursor() == Some(&r.tail),
 			}
-			let name = ui.create(Tag::Span);
-			ui.add_class(name, "ft-seg");
-			ui.set_attr(name, "data-row", row.to_string());
-			ui.append_text(name, &chain_name(tree, r));
-			ui.append(node, name);
-			ui.append(line, node);
-			segs.push(Seg { row, tail: r.tail, node, name });
-		}
-		let last = segs.len().checked_sub(1);
-		for (k, s) in segs.iter().enumerate() {
-			ui.toggle_class(s.node, "last", Some(k) == last);
-		}
-		if !segs.is_empty() {
-			ui.add_class(line, "on");
-		}
-	}
-	// The cursor on a folder the line names: that folder reads as selected.
-	let cursor = fill.sel.cursor().and_then(|&key| flat.find(tree, key));
-	for s in &*segs {
-		ui.toggle_class(s.name, "on", cursor == Some(s.row));
-	}
+		}),
+		down,
+	);
 }
 
-/// The path line's elements ([`path`]).
-struct Line {
-	/// The body (`div.ft-body`) it lies over.
-	body: NodeId,
-	/// `div.ft-path`.
-	node: NodeId,
-	/// The pane's zoom: its lengths are the sheet's px times it.
-	zoom: f32,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct FolderId(u64, NodeIx);
+
+struct Crumb {
+	id:       FolderId,
+	row:      usize,
+	dir:      std::path::PathBuf,
+	name:     String,
+	first:    bool,
+	last:     bool,
+	selected: bool,
 }
 
-/// How long a folder takes to leave the path line (ms; files.css
-/// `.ft-crumb.rise-out`, `.sink-out`).
-const CRUMB_OUT_MS: f64 = 140.0;
+fn crumbs(doc: &mut Document, line: NodeId, entries: impl Iterator<Item = Crumb>, down: bool) {
+	doc.reconcile_children(
+		line,
+		entries.map(|entry| (line, entry.id, entry)),
+		|doc, parent, &id, entry| {
+			let node = doc.create(Tag::Span);
+			doc.append(parent, node);
+			doc.set_state(node, id);
+			doc.add_class(node, if down { "rise" } else { "sink" });
+			patch_crumb(doc, node, entry);
+			node
+		},
+		|doc, node, _, entry| patch_crumb(doc, node, entry),
+	);
+}
+
+fn patch_crumb(doc: &mut Document, node: NodeId, entry: &Crumb) {
+	let mut name = NodeId::default();
+	doc.style(node).clear(Property::Left).clear(Property::Width);
+	ui!(patch doc, node =>
+		<span class="ft-crumb" class:last={entry.last}>
+			if !entry.first {
+				<span class="ft-sep">"›"</span>
+			}
+			<span ref={&mut name} class="ft-seg" class:on={entry.selected}
+				data-row={entry.row.to_string()}>{entry.name.as_str()}</span>
+		</span>
+	);
+	doc.set_state(name, super::drag::RowDropDir { dir: entry.dir.clone() });
+}
 
 /// What folder row `r` reads as: its name, a compact chain's folders
 /// joined as its row shows them.
@@ -1216,18 +994,6 @@ fn chain_name(tree: &Tree, r: Row) -> String {
 	}
 	names.reverse();
 	names.join(" / ")
-}
-
-/// A folder the path line names ([`path`]).
-pub struct Seg {
-	/// Its row.
-	row:  usize,
-	/// Its entry (a compact chain's last folder).
-	tail: NodeIx,
-	/// Its `span.ft-crumb`.
-	node: NodeId,
-	/// Its name, `span.ft-seg`.
-	name: NodeId,
 }
 
 /// The rows of the folders the path line names, outermost first.

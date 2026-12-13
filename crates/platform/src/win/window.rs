@@ -182,6 +182,19 @@ struct Client {
 /// Host requests that must run after the app callback returns (they enter
 /// modal loops or re-enter the window procedure).
 pub enum Deferred {
+	/// Set the client size in points.
+	ContentSize(DSize),
+	/// Set the outer frame in screen points.
+	Frame(DRect),
+	/// Move the window without undoing a preceding resize.
+	Position(DVec2),
+	/// Switching a native caption delivers WM_SIZE synchronously.
+	Decorations(Decorations),
+	/// Change a window's visibility or keyboard ownership.
+	Window(super::host::WindowAction),
+	/// Mutations of native child windows may synchronously run app callbacks.
+	#[cfg(feature = "webview")]
+	Web(super::host::WebMutation),
 	/// Move the window with the pointer (title-bar drag).
 	Drag,
 	/// Maximize or restore.
@@ -206,6 +219,17 @@ pub enum Deferred {
 	Dialog(Box<dialog::Request>),
 	/// Show the About box.
 	About,
+}
+
+pub(crate) struct QueuedCommand(Rc<Shared>, Deferred);
+
+impl QueuedCommand {
+	pub(crate) fn apply(self) {
+		let Self(window, command) = self;
+		if window.is_open() {
+			window.perform(command);
+		}
+	}
 }
 
 /// A `WebView2` callback that runs app code is on the stack
@@ -1641,8 +1665,9 @@ impl Shared {
 	/// `None` when the app is already running a callback (re-entrancy).
 	fn with_client<R>(&self, f: impl FnOnce(&mut dyn App, &mut Host) -> R) -> Option<R> {
 		let mut client = self.client.borrow_mut().take()?;
+		let callback = crate::window_commands::Callback::enter();
 		let result = f(client.app.as_mut(), &mut client.host);
-		self.restore_client(client);
+		self.restore_client(client, Some(callback));
 		Some(result)
 	}
 
@@ -1657,19 +1682,23 @@ impl Shared {
 		}
 		let client = self.client.borrow_mut().take();
 		if let Some(client) = client {
-			self.restore_client(client);
+			self.restore_client(client, None);
 		}
 		self.webviews.reap();
 	}
 
 	/// Puts the client back (drops it once the window closed) and drains
 	/// deferred actions and queued work.
-	fn restore_client(&self, client: Client) {
+	fn restore_client(&self, client: Client, callback: Option<crate::window_commands::Callback>) {
 		if self.attached.get() {
 			self.client.replace(Some(client));
 		} else {
 			drop(client);
+			self.deferred.borrow_mut().clear();
+			self.queued.borrow_mut().clear();
+			return;
 		}
+		drop(callback);
 		loop {
 			let deferred = if in_web_callback() {
 				Vec::new()
@@ -1697,18 +1726,36 @@ impl Shared {
 
 	/// Queues a host action to run after the current callback.
 	pub fn defer(&self, action: Deferred) {
-		self.deferred.borrow_mut().push(action);
+		if self.is_open()
+			&& let Some(shared) = window_of(self.hwnd())
+		{
+			crate::window_commands::submit(QueuedCommand(shared, action));
+		}
 	}
 
 	/// Executes a deferred host action, or leaves it to [`Self::web_pump`]
 	/// while a `WebView2` callback is on the stack.
 	fn perform(&self, action: Deferred) {
 		if in_web_callback() {
-			self.defer(action);
+			self.deferred.borrow_mut().push(action);
 			return;
 		}
 		let hwnd = self.hwnd();
 		match action {
+			Deferred::ContentSize(size) => self.set_content_size(size),
+			Deferred::Frame(frame) => system::set_window_frame(hwnd, frame),
+			Deferred::Position(at) => {
+				let size = system::window_frame(hwnd).size();
+				system::set_window_frame(hwnd, DRect::from_origin_size(at, size));
+			},
+			Deferred::Decorations(decorations) => self.request_decorations(decorations),
+			#[cfg(feature = "webview")]
+			Deferred::Web(action) => action.apply(self),
+			Deferred::Window(action) => {
+				if let Some(shared) = window_of(hwnd) {
+					action.apply(shared);
+				}
+			},
 			Deferred::Drag => {
 				if self.is_fullscreen() {
 					return;
@@ -1721,7 +1768,9 @@ impl Shared {
 					GetCursorPos(&mut cursor);
 					ReleaseCapture();
 					let packed = (cursor.x as u16 as isize) | ((cursor.y as u16 as isize) << 16);
-					SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, packed);
+					crate::window_commands::native_loop(|| {
+						SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, packed)
+					});
 				}
 			},
 			Deferred::ToggleMaximized => {
@@ -1764,12 +1813,13 @@ impl Shared {
 			},
 			Deferred::Close => self.close(),
 			Deferred::Quit => close_all(),
-			Deferred::Popup => self.show_popups(),
-			Deferred::StartDrag => self.run_drag(),
+			Deferred::Popup => crate::window_commands::native_loop(|| self.show_popups()),
+			Deferred::StartDrag => crate::window_commands::native_loop(|| self.run_drag()),
 			Deferred::Dialog(request) => {
-				self.dispatch(request.run(hwnd));
+				let reply = crate::window_commands::native_loop(|| request.run(hwnd));
+				self.dispatch(reply);
 			},
-			Deferred::About => self.about(),
+			Deferred::About => crate::window_commands::native_loop(|| self.about()),
 		}
 	}
 
@@ -1880,19 +1930,20 @@ impl Shared {
 			self.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		let callback = crate::window_commands::Callback::enter();
 		// A page its WPE engine failed opens again, or moves to WebView2:
 		// the app never hears of it.
 		#[cfg(feature = "webview")]
 		if let Event::WebView { id, event: crate::WebViewEvent::Failed(_) } = &event
 			&& client.host.recover_webview(*id)
 		{
-			self.restore_client(client);
+			self.restore_client(client, Some(callback));
 			return true;
 		}
 		self.drag.enter_callback(&event);
 		let consumed = client.app.event(&mut client.host, event);
 		self.drag.exit_callback();
-		self.restore_client(client);
+		self.restore_client(client, Some(callback));
 		consumed
 	}
 

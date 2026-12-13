@@ -28,7 +28,7 @@ fn slider(pane: &Pane) -> NodeId {
 fn at(pane: &mut Pane, t: f32) -> Vec2 {
 	let track = pane.child(slider(pane), "sf-slider-track");
 	let rail = pane.child(track, "sf-slider-rail");
-	let r = pane.app.ui.rect(rail);
+	let r = pane.app.ui.rect(rail).raw();
 	Vec2::new(r.x + t * r.w, r.center().y)
 }
 

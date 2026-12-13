@@ -88,15 +88,15 @@ use stencil_canvas::{
 	},
 	view::{self as canvas_view, CanvasEvent, CanvasView, Options},
 };
-use stencil_color::{Rgba, Rgba8};
+use stencil_color::Rgba8;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_i18n::tr;
 use stencil_image::Bitmap;
-use stencil_kit::{IconButton, Popover, PopoverDismiss, PopoverFocus, PopoverHandle, ToastLevel};
+use stencil_kit::{Popover, PopoverDismiss, PopoverFocus, PopoverHandle, ToastLevel};
 use stencil_math::{DVec2, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, PointerType, Tag, Ui,
+	Document, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, PointerType,
 	css::{Length, Property as P},
 	picture::{Picture, PremulBitmap},
 	ui,
@@ -159,7 +159,7 @@ const COLORS: [(&str, Rgba8); 6] = [
 /// The open annotator, if any.
 #[derive(Default)]
 pub struct Annotator {
-	open: Option<Shown>,
+	open: Option<Drawing>,
 }
 
 impl Annotator {
@@ -228,45 +228,20 @@ struct Press {
 	pointer: Pointer,
 }
 
-/// The annotator while it shows.
-struct Shown {
+/// A drawing session. The dialog owns its target, layout and toolbar.
+struct Drawing {
 	/// The modal layer.
 	layer:   PopoverHandle,
-	/// `.tn-an`, the scrim.
+	/// The dialog owns key capture, focus and outstanding exports.
 	root:    NodeId,
-	/// `.tn-an-stage`, the canvas's box.
-	stage:   NodeId,
-	/// `.tn-an-top`, the bar's row.
-	top:     NodeId,
-	/// `.tn-an-bar`.
-	bar:     NodeId,
-	/// The mode buttons.
-	modes:   Vec<(NodeId, Mode)>,
-	/// The color dots.
-	dots:    Vec<(NodeId, Rgba8)>,
-	/// Undo and redo.
-	history: [NodeId; 2],
-	/// Cancel (Discard once Escape armed it).
-	cancel:  NodeId,
-	/// `.tn-an-pick`, the armed op's pointer layer.
+	/// The canvas pointer capture target while an op is armed.
 	pick:    NodeId,
-	/// `.tn-an-band`, Redact's box.
-	band:    NodeId,
 	/// The canvas.
 	view:    CanvasView,
-	/// Where the result goes.
-	target:  Target,
 	/// The picture's size, px.
 	natural: (u32, u32),
 	/// Its pixels per page unit (a power of two).
 	scale:   f64,
-	/// The page area the stage last showed and its box, px.
-	placed:  Option<(DRect, [f32; 4])>,
-	/// Touch contacts the pick layer hands to the canvas: two fingers pinch,
-	/// pan or tap there, an op armed or not.
-	relay:   Vec<u32>,
-	/// Escape armed Cancel as Discard.
-	discard: bool,
 	/// The armed op.
 	op:      Option<Op>,
 	/// The armed op's press under way.
@@ -302,11 +277,13 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 	let ui = &mut app.ui;
 	let layer = Popover::new()
 		.dismiss(PopoverDismiss::None)
+		.layer(stencil_ui::top_layer::LayerTier::Modal, stencil_ui::top_layer::InputTrap::Modal)
 		.focus(PopoverFocus::Restore)
-		.on_close(|app: &mut Tern| {
-			close(app);
-		})
-		.open(ui);
+		.open_window_with(ui, |doc| {
+			crate::view::defer(doc, |app| {
+				close(app);
+			});
+		});
 	ui.add_class(layer.root, "tn-an-host");
 	if let Some(backdrop) = ui.parent(layer.root) {
 		ui.add_class(backdrop, "tn-an-layer");
@@ -316,107 +293,106 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 	} else {
 		tr!("stage.annotate.annotate", name = AsRef::<str>::as_ref(&name))
 	};
-	let done_title = tr!(
-		"stage.annotate.attach_the_annotated_image",
-		shortcut = super::keymap::chord_label("cmd+enter"),
-	);
-	let r = ui!(ui, layer.root =>
+	let mut stage = NodeId::default();
+	let mut top = NodeId::default();
+	let mut bar = NodeId::default();
+	let root = ui!(retain ui, layer.root =>
 		<div class="tn-an" role="dialog" aria-label={title} data-theme="dark" tabindex="-1"
-			on:keydown={key}>
-			<div ref=stage class="tn-an-stage" data-theme="light">
+			on:keydown={|doc, ev| key(doc, ev)}>
+			<div ref={&mut stage} class="tn-an-stage" data-theme="light">
 				<div class="tn-an-edge"/>
 			</div>
-			<div ref=top class="tn-an-top">
-				<div ref=bar class="tn-an-bar" role="toolbar" aria-label={tr!("stage.annotate.annotate_2")}>
-					<div ref=tools class="tn-an-group"/>
-					<div ref=ops class="tn-an-group"/>
-					<div ref=dots class="tn-an-group tn-an-dots" role="radiogroup" aria-label={tr!("stage.annotate.color")}/>
-					<div ref=edits class="tn-an-group"/>
-					<div class="tn-an-group tn-an-end">
-						<button ref=cancel class="btn quiet" title={tr!("stage.annotate.discard_the_drawing_esc")}
-							on:click={|app: &mut Tern, _| { close(app); }}>{tr!("stage.annotate.cancel")}</button>
-						<button class="btn accent" title={done_title}
-							on:click={|app: &mut Tern, _| done(app)}>{tr!("stage.annotate.done")}</button>
-					</div>
-				</div>
+			<div ref={&mut top} class="tn-an-top">
+				<div ref={&mut bar} class="tn-an-bar"/>
 			</div>
 		</div>
 	);
-	let mut modes = Vec::with_capacity(TOOLS.len() + 3);
-	for (tool, icon, name, k) in TOOLS {
-		let title = tr!(
-			"stage.annotate.tool_shortcut",
-			name = tr!(name),
-			key = k.to_ascii_uppercase().to_string(),
+	ui.provide(root, target);
+	ui.watch_context::<Placement>(stage, |doc, stage| {
+		let Some(&Placement { rect: [x, y, w, h], .. }) = doc.context::<Placement>(stage) else {
+			return;
+		};
+		doc.set_style(
+			stage,
+			InlineStyle::new()
+				.with(P::Left, Length::Px(x))
+				.with(P::Top, Length::Px(y))
+				.with(P::Width, Length::Px(w))
+				.with(P::Height, Length::Px(h)),
 		);
-		modes.push((tool_button(ui, r.tools, icon, &title, Mode::Tool(tool)), Mode::Tool(tool)));
-	}
-	for (icon, title, mode) in [
-		(Icon::ListOrdered, tr!("stage.annotate.numbered_steps"), Mode::Op(Op::Steps)),
-		(Icon::EyeOff, tr!("stage.annotate.redact"), Mode::Op(Op::Redact)),
-		(Icon::Crop, tr!("stage.annotate.crop"), Mode::Crop),
-	] {
-		modes.push((tool_button(ui, r.ops, icon, &title, mode), mode));
-	}
-	let dots = COLORS
-		.iter()
-		.zip(1..)
-		.map(|(&(name, color), n)| (color_dot(ui, r.dots, &tr!(name), n, color), color))
-		.collect();
-	let undo = IconButton::default()
-		.icon(Icon::Undo)
-		.title(tr!("stage.annotate.undo", shortcut = super::keymap::chord_label("cmd+z")))
-		.mount(ui, r.edits);
-	let redo = IconButton::default()
-		.icon(Icon::Redo)
-		.title(tr!("stage.annotate.redo", shortcut = super::keymap::chord_label("shift+cmd+z")))
-		.mount(ui, r.edits);
-	for (button, command) in [(undo, Command::Undo), (redo, Command::Redo)] {
-		ui.add_class(button, "tn-an-tool");
-		ui.on(button, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-			CanvasView::run(app, KEY, command);
-			refocus(app);
-			sync(app);
+	});
+	ui.watch_context::<Placement>(top, |doc, top| {
+		if let Some(&Placement { phone, inset, .. }) = doc.context::<Placement>(top) {
+			let edge = if phone { P::Bottom } else { P::Top };
+			doc.set_style(top, InlineStyle::new().with(edge, Length::Px(inset)));
+		}
+	});
+	ui.watch_context::<Toolbar>(bar, toolbar);
+	ui.on_action::<AnnotateAction>(root, move |doc, action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| {
+			if app.annotator.open.as_ref().is_some_and(|s| s.root == root) {
+				action.run(app);
+			}
 		});
-	}
+		true
+	});
 	// ⌘⏎ (Done), Escape over an armed op and Space (no panning) are the
 	// annotator's wherever the keys are, ahead of the canvas.
-	ui.on_capture(r.root, EventKind::KeyDown, captured_key);
+	ui.on_capture(root, EventKind::KeyDown, captured_key);
 	// The bar follows whatever the canvas did with a press.
-	ui.on_capture(r.root, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| {
-		app.ui.after(0.0, sync);
+	ui.on_capture(root, EventKind::PointerUp, move |doc, _| {
+		doc.after_for(root, 0.0, move |doc| {
+			doc.emit(root, AnnotateAction::Sync);
+		});
 	});
-	let view = CanvasView::mount(ui, r.stage, KEY, editor, Options { keys: false, chrome: false });
-	let (pick, band) = mount_pick(ui, &view);
-	ui.observe_size(r.root, |app: &mut Tern, _, _| layout(app));
-	ui.observe_size(r.bar, |app: &mut Tern, _, _| layout(app));
-	stencil_kit::focus::contain(ui, r.root);
+	let view = CanvasView::mount(ui, stage, editor, Options { keys: false, chrome: false });
+	// Canvas edits emit while the editor settles, including programmatic
+	// edits with no enclosing input dispatch. Disarm before another Escape
+	// can arrive; only the host's layout work needs the window.
+	ui.receive_action::<CanvasEvent>(root, |doc, root, event| {
+		if matches!(event, CanvasEvent::Changed(_)) {
+			if let Some(toolbar) = doc.context::<Toolbar>(root).copied()
+				&& toolbar.discard
+			{
+				doc.provide(root, Toolbar { discard: false, ..toolbar });
+			}
+			crate::view::defer(doc, move |app| {
+				if app.annotator.open.as_ref().is_some_and(|s| s.root == root) {
+					sync(app);
+				}
+			});
+			return true;
+		}
+		let event = event.clone();
+		crate::view::defer(doc, move |app| {
+			if app.annotator.open.as_ref().is_some_and(|s| s.root == root) {
+				super::canvas::canvas_event(app, KEY, event);
+			}
+		});
+		true
+	});
+	let pick = mount_pick(ui, &view);
+	ui.observe_size(root, |doc, _, _| crate::view::defer(doc, layout));
+	ui.observe_size(bar, move |doc, _, size| {
+		doc.set_state(root, BarHeight(size.h));
+		crate::view::defer(doc, layout);
+	});
+	ui.set_focus_boundary(root, true);
 	view.focus(ui);
-	app.annotator.open = Some(Shown {
+	app.annotator.open = Some(Drawing {
 		layer,
-		root: r.root,
-		stage: r.stage,
-		top: r.top,
-		bar: r.bar,
-		modes,
-		dots,
-		history: [undo, redo],
-		cancel: r.cancel,
+		root,
 		pick,
-		band,
 		view,
-		target,
 		natural,
 		scale,
-		placed: None,
-		relay: Vec::new(),
-		discard: false,
 		op: None,
 		press: None,
 		cropped: None,
 	});
 	let dots = super::phone::on(app);
-	CanvasView::edit(app, KEY, |e, m| {
+	super::canvas::view_edit(app, KEY, |e, m| {
 		e.set_dots(dots);
 		e.run(Command::Tool(Tool::Draw));
 		// Tools stay in hand after drawing, as markup tools keep them.
@@ -428,53 +404,120 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 	app.render();
 }
 
-/// A mode button of the bar (`.tn-an-tool[data-mode]`) in `parent`.
-fn tool_button(ui: &mut Ui<Tern>, parent: NodeId, icon: Icon, title: &str, mode: Mode) -> NodeId {
-	let button = IconButton::default()
-		.icon(icon)
-		.title(title)
-		.mount(ui, parent);
-	ui.add_class(button, "tn-an-tool");
-	ui.set_attr(button, "aria-pressed", "false");
-	ui.on(button, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-		choose(app, mode);
-		refocus(app);
-	});
-	button
+#[derive(Clone, Copy, PartialEq)]
+struct Toolbar {
+	mode:    Mode,
+	color:   Color,
+	undo:    bool,
+	redo:    bool,
+	discard: bool,
 }
 
-/// A color dot of the bar (`.tn-an-dot`), color `n` of [`COLORS`].
-fn color_dot(ui: &mut Ui<Tern>, parent: NodeId, name: &str, n: u8, color: Rgba8) -> NodeId {
-	let dot = ui.create(Tag::Button);
-	ui.add_class(dot, "tn-an-dot");
-	ui.set_attr(dot, "role", "radio");
-	ui.set_attr(dot, "aria-label", name.to_owned());
-	ui.set_attr(dot, "title", tr!("stage.annotate.color_shortcut", name = name, key = n));
-	let swatch = ui.create(Tag::I);
-	ui.set_style(swatch, InlineStyle::new().with(P::BackgroundColor, Rgba::from(color)));
-	ui.append(dot, swatch);
-	ui.append(parent, dot);
-	ui.on(dot, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
-		paint(app, color);
-		refocus(app);
-	});
-	dot
+#[derive(Clone, Copy)]
+enum AnnotateAction {
+	Choose(Mode),
+	Paint(Rgba8),
+	Run(Command),
+	Cancel,
+	Done,
+	Sync,
 }
 
-/// The armed op's pointer layer (`.tn-an-pick`, hidden until an op is
-/// armed) and Redact's box in it, over the canvas's painter.
-fn mount_pick(ui: &mut Ui<Tern>, view: &CanvasView) -> (NodeId, NodeId) {
-	let r = ui!(ui, view.root() =>
-		<div class="tn-an-pick" hidden>
-			<div ref=band class="tn-an-band" hidden/>
+impl AnnotateAction {
+	fn run(self, app: &mut Tern) {
+		match self {
+			Self::Choose(mode) => choose(app, mode),
+			Self::Paint(color) => paint(app, color),
+			Self::Run(command) => {
+				super::canvas::view_run(app, KEY, command);
+				sync(app);
+			},
+			Self::Cancel => {
+				close(app);
+				return;
+			},
+			Self::Done => return done(app),
+			Self::Sync => return sync(app),
+		}
+		refocus(app);
+	}
+}
+
+fn toolbar(doc: &mut Document, bar: NodeId) {
+	let Some(&Toolbar { mode, color, undo, redo, discard }) = doc.context::<Toolbar>(bar) else {
+		return;
+	};
+	let ops = [
+		(Icon::ListOrdered, "stage.annotate.numbered_steps", Mode::Op(Op::Steps)),
+		(Icon::EyeOff, "stage.annotate.redact", Mode::Op(Op::Redact)),
+		(Icon::Crop, "stage.annotate.crop", Mode::Crop),
+	];
+	let done_title = tr!(
+		"stage.annotate.attach_the_annotated_image",
+		shortcut = super::keymap::chord_label("cmd+enter"),
+	);
+	let flag = |on| if on { "true" } else { "false" };
+	let cancel = if discard {
+		tr!("stage.annotate.discard")
+	} else {
+		tr!("stage.annotate.cancel")
+	};
+	ui!(patch doc, bar =>
+		<div class="tn-an-bar" role="toolbar" aria-label={tr!("stage.annotate.annotate_2")}>
+			<div class="tn-an-group">
+				for (tool, icon, name, k) in TOOLS, key = name {
+					<button class="icon-btn tn-an-tool" class:on={mode == Mode::Tool(tool)}
+						aria-pressed={flag(mode == Mode::Tool(tool))} aria-label={tr!(name)}
+						title={tr!("stage.annotate.tool_shortcut", name = tr!(name), key = k.to_ascii_uppercase().to_string())}
+						on:click={AnnotateAction::Choose(Mode::Tool(tool))}><i:{icon}/></button>
+				}
+			</div>
+			<div class="tn-an-group">
+				for (icon, name, op) in ops, key = name {
+					<button class="icon-btn tn-an-tool" class:on={mode == op}
+						aria-pressed={flag(mode == op)} aria-label={tr!(name)} title={tr!(name)}
+						on:click={AnnotateAction::Choose(op)}><i:{icon}/></button>
+				}
+			</div>
+			<div class="tn-an-group tn-an-dots" role="radiogroup" aria-label={tr!("stage.annotate.color")}>
+				for ((name, value), n) in COLORS.into_iter().zip(1_u8..), key = name {
+					<button class="tn-an-dot" class:on={color == Color::Rgba(value)}
+						role="radio" aria-checked={flag(color == Color::Rgba(value))} aria-label={tr!(name)}
+						title={tr!("stage.annotate.color_shortcut", name = tr!(name), key = n)}
+						on:click={AnnotateAction::Paint(value)}>
+						<i style={format!("background-color:rgb({} {} {})", value.0[0], value.0[1], value.0[2])}/>
+					</button>
+				}
+			</div>
+			<div class="tn-an-group">
+				<button class="icon-btn tn-an-tool" disabled={!undo}
+					title={tr!("stage.annotate.undo", shortcut = super::keymap::chord_label("cmd+z"))}
+					aria-label={tr!("stage.annotate.undo", shortcut = super::keymap::chord_label("cmd+z"))}
+					on:click={AnnotateAction::Run(Command::Undo)}><i:undo/></button>
+				<button class="icon-btn tn-an-tool" disabled={!redo}
+					title={tr!("stage.annotate.redo", shortcut = super::keymap::chord_label("shift+cmd+z"))}
+					aria-label={tr!("stage.annotate.redo", shortcut = super::keymap::chord_label("shift+cmd+z"))}
+					on:click={AnnotateAction::Run(Command::Redo)}><i:redo/></button>
+			</div>
+			<div class="tn-an-group tn-an-end">
+				<button class="btn quiet" class:armed={discard} title={tr!("stage.annotate.discard_the_drawing_esc")}
+					on:click={AnnotateAction::Cancel}>{cancel}</button>
+				<button class="btn accent" title={done_title}
+					on:click={AnnotateAction::Done}>{tr!("stage.annotate.done")}</button>
+			</div>
 		</div>
 	);
+}
+
+/// The pointer capture target sits directly over the canvas painter.
+fn mount_pick(ui: &mut Document, view: &CanvasView) -> NodeId {
+	let root = ui!(retain ui, view.root() => <div class="tn-an-pick" hidden/>);
 	let after = ui
 		.children(view.root())
 		.iter()
 		.position(|&n| n == view.surface())
 		.and_then(|at| ui.children(view.root()).get(at + 1).copied());
-	ui.insert_before(view.root(), r.root, after);
+	ui.insert_before(view.root(), root, after);
 	for kind in [
 		EventKind::PointerDown,
 		EventKind::PointerMove,
@@ -485,9 +528,9 @@ fn mount_pick(ui: &mut Ui<Tern>, view: &CanvasView) -> (NodeId, NodeId) {
 		EventKind::Magnify,
 		EventKind::SmartMagnify,
 	] {
-		ui.on(r.root, kind, pick_event);
+		ui.on(root, kind, pick_event);
 	}
-	(r.root, r.band)
+	root
 }
 
 /// The pixels a page unit stands for: the least power of two that lays the
@@ -541,6 +584,16 @@ fn shown_area(editor: &Editor) -> Option<DRect> {
 	Some(DRect::new(shape.x - crop.x * sx, shape.y - crop.y * sy, nw * sx, nh * sy))
 }
 
+struct BarHeight(f32);
+
+#[derive(Clone, Copy, PartialEq)]
+struct Placement {
+	area:  DRect,
+	rect:  [f32; 4],
+	phone: bool,
+	inset: f32,
+}
+
 /// Lays the picture out on the window when the window, the bar or the area
 /// to show changed: as large as the room beside the bar lets it (at most
 /// [`FIT_ZOOM`]), centered, the stage [`HANDLES`] around it, the bar over
@@ -559,7 +612,9 @@ fn layout(app: &mut Tern) {
 	};
 	let ui = &mut app.ui;
 	let viewport = ui.viewport;
-	let bar = ui.box_size(shown.bar).h.max(36.0);
+	let bar = ui
+		.state::<BarHeight>(shown.root)
+		.map_or(36.0, |h| h.0.max(36.0));
 	let (above, below) = if phone {
 		(EDGE, EDGE + bar + GAP + home)
 	} else {
@@ -575,31 +630,25 @@ fn layout(app: &mut Tern) {
 	let x = ((viewport.w - w) / 2.0).round();
 	let y = (above + HANDLES + (room_h as f32 - h) / 2.0).round();
 	let placed = [x - HANDLES, y - HANDLES, w + 2.0 * HANDLES, h + 2.0 * HANDLES];
-	if shown.placed == Some((area, placed)) {
+	let inset = if phone {
+		EDGE + home
+	} else {
+		(y - HANDLES - GAP - bar).max(EDGE)
+	};
+	let refit = ui
+		.context::<Placement>(shown.root)
+		.is_none_or(|p| p.area != area || p.rect != placed);
+	ui.provide(shown.root, Placement { area, rect: placed, phone, inset });
+	ui.toggle_class(shown.root, "phone", phone);
+	if !refit {
 		return;
 	}
-	shown.placed = Some((area, placed));
-	let [sx, sy, sw, sh] = placed;
-	ui.set_style(
-		shown.stage,
-		InlineStyle::new()
-			.with(P::Left, Length::Px(sx))
-			.with(P::Top, Length::Px(sy))
-			.with(P::Width, Length::Px(sw))
-			.with(P::Height, Length::Px(sh)),
-	);
-	let bar_at = if phone {
-		InlineStyle::new().with(P::Bottom, Length::Px(EDGE + home))
-	} else {
-		InlineStyle::new().with(P::Top, Length::Px((y - HANDLES - GAP - bar).max(EDGE)))
-	};
-	ui.set_style(shown.top, bar_at);
-	ui.toggle_class(shown.root, "phone", phone);
+	let [_, _, sw, sh] = placed;
 	let pad = f64::from(HANDLES);
 	let frame = Frame { area, pad, max_zoom: PIXEL_ZOOM * shown.scale };
 	let fit = Camera { origin: area.origin() - DVec2::splat(pad / zoom), zoom };
 	let view = DVec2::new(f64::from(sw), f64::from(sh));
-	CanvasView::edit(app, KEY, |e, _| {
+	super::canvas::view_edit(app, KEY, |e, _| {
 		// The stage's new size, before the canvas lays it out.
 		e.set_view(view);
 		e.set_frame(Some(frame));
@@ -609,13 +658,24 @@ fn layout(app: &mut Tern) {
 
 /// The annotator's keys ahead of the canvas: ⌘⏎ (Done) and an Escape that
 /// puts an armed op away. After any key, the bar follows what it did.
-fn captured_key(app: &mut Tern, ev: &mut Event) {
-	app.ui.after(0.0, sync);
+fn captured_key(doc: &mut Document, ev: &mut Event) {
+	let root = ev.current;
+	doc.after_for(root, 0.0, move |doc| {
+		doc.emit(root, AnnotateAction::Sync);
+	});
 	let m = ev.mods;
 	let bare = !(m.primary || m.secondary || m.alt || m.shift);
 	match ev.key {
-		Some(Key::Enter) if m.primary && !(m.shift || m.alt || m.secondary) => done(app),
-		Some(Key::Escape) if bare && disarm(app) => sync(app),
+		Some(Key::Enter) if m.primary && !(m.shift || m.alt || m.secondary) => {
+			crate::view::defer(doc, done);
+		},
+		Some(Key::Escape) if bare && doc.attr(root, "data-op").is_some() => {
+			crate::view::defer(doc, |app| {
+				if disarm(app) {
+					sync(app);
+				}
+			});
+		},
 		_ => return,
 	}
 	ev.prevent();
@@ -625,11 +685,11 @@ fn captured_key(app: &mut Tern, ev: &mut Event) {
 /// The annotator's keys the canvas left, none while its text editor has
 /// them: the tools' and ops' letters, 1–6 for the colors, ⌘Z and ⇧⌘Z (⌘Y)
 /// to undo and redo, ⌘= and ⌘− to zoom, ⌘0 to fit, Escape ([`escape`]).
-fn key(app: &mut Tern, ev: &mut Event) {
+fn key(doc: &mut Document, ev: &mut Event) {
 	let (Some(k), m) = (ev.key, ev.mods) else {
 		return;
 	};
-	if m.secondary || m.alt || app.ui.closest(ev.target, "input,textarea").is_some() {
+	if m.secondary || m.alt || doc.closest(ev.target, "input,textarea").is_some() {
 		return;
 	}
 	if m.primary {
@@ -643,21 +703,26 @@ fn key(app: &mut Tern, ev: &mut Event) {
 			Key::Char('0') => Command::ZoomToFit,
 			_ => return,
 		};
-		CanvasView::run(app, KEY, command);
-		sync(app);
+		crate::view::defer(doc, move |app| {
+			super::canvas::view_run(app, KEY, command);
+			sync(app);
+		});
 		ev.prevent();
 		ev.stop();
 		return;
 	}
 	let mode = match k {
 		Key::Escape if !m.shift => {
-			escape(app);
+			crate::view::defer(doc, |app| {
+				escape(app);
+			});
 			None
 		},
 		Key::Char('#') => Some(Mode::Op(Op::Steps)),
 		Key::Char('3') if m.shift => Some(Mode::Op(Op::Steps)),
 		Key::Char(c @ '1'..='6') if !m.shift => {
-			paint(app, COLORS[usize::from(c as u8 - b'1')].1);
+			let color = COLORS[usize::from(c as u8 - b'1')].1;
+			crate::view::defer(doc, move |app| paint(app, color));
 			None
 		},
 		Key::Char(c) if !m.shift => match c.to_ascii_lowercase() {
@@ -673,7 +738,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 		_ => return,
 	};
 	if let Some(mode) = mode {
-		choose(app, mode);
+		crate::view::defer(doc, move |app| choose(app, mode));
 	}
 	ev.prevent();
 	ev.stop();
@@ -692,12 +757,12 @@ fn choose(app: &mut Tern, mode: Mode) {
 	let armed = shown.op;
 	disarm(app);
 	if cropping {
-		CanvasView::edit(app, KEY, |e, _| e.end_crop());
+		super::canvas::view_edit(app, KEY, |e, _| e.end_crop());
 		sync(app);
 	}
 	match mode {
 		Mode::Tool(tool) => {
-			CanvasView::run(app, KEY, Command::Tool(tool));
+			super::canvas::view_run(app, KEY, Command::Tool(tool));
 		},
 		Mode::Op(op) if armed != Some(op) => {
 			if let Some(shown) = app.annotator.open.as_mut() {
@@ -711,7 +776,7 @@ fn choose(app: &mut Tern, mode: Mode) {
 			if let Some(shown) = app.annotator.open.as_mut() {
 				shown.cropped = Some(tool);
 			}
-			CanvasView::edit(app, KEY, |e, _| e.crop(PICTURE));
+			super::canvas::view_edit(app, KEY, |e, _| e.crop(PICTURE));
 		},
 		Mode::Crop => {},
 	}
@@ -720,7 +785,9 @@ fn choose(app: &mut Tern, mode: Mode) {
 
 /// Sets the color of what is drawn next, and of the selection.
 fn paint(app: &mut Tern, color: Rgba8) {
-	CanvasView::set_style(app, KEY, StyleEdit::Color(Color::Rgba(color)));
+	if let Some(view) = super::canvas::view_cloned(app, KEY) {
+		view.set_style(&mut app.ui, StyleEdit::Color(Color::Rgba(color)));
+	}
 	sync(app);
 }
 
@@ -740,11 +807,18 @@ fn disarm(app: &mut Tern) -> bool {
 	if shown.op.take().is_none() {
 		return false;
 	}
-	if shown.press.take().is_some() {
+	let tracking = app
+		.ui
+		.take_state::<PickTracking>(shown.pick)
+		.unwrap_or_default();
+	if shown.press.take().is_some() || !tracking.relay.is_empty() {
 		app.ui.release_pointer_capture();
 	}
+	for id in tracking.relay {
+		shown.view.edit(&mut app.ui, |e, _| e.pointer_cancel(id));
+	}
+	band(&mut app.ui, shown.pick, None);
 	app.ui.set_attr(shown.pick, "hidden", true);
-	app.ui.set_attr(shown.band, "hidden", true);
 	app.ui.remove_attr(shown.root, "data-op");
 	true
 }
@@ -759,7 +833,7 @@ fn sync(app: &mut Tern) {
 	};
 	let cropping = shown.view.editor().cropping().is_some();
 	if !cropping && let Some(before) = shown.cropped.take() {
-		CanvasView::edit(app, KEY, |e, _| {
+		super::canvas::view_edit(app, KEY, |e, _| {
 			e.select(&[]);
 			e.run(Command::Tool(before));
 		});
@@ -780,22 +854,17 @@ fn sync(app: &mut Tern) {
 	} else {
 		style.color
 	};
-	let can = [editor.can(Command::Undo), editor.can(Command::Redo)];
-	drop(editor);
-	let ui = &mut app.ui;
-	for &(button, m) in &shown.modes {
-		let on = m == mode;
-		ui.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
-		ui.toggle_class(button, "on", on);
-	}
-	for &(dot, c) in &shown.dots {
-		let on = color == Color::Rgba(c);
-		ui.set_attr(dot, "aria-checked", if on { "true" } else { "false" });
-		ui.toggle_class(dot, "on", on);
-	}
-	for (button, can) in shown.history.into_iter().zip(can) {
-		ui.set_attr(button, "disabled", !can);
-	}
+	let discard = app
+		.ui
+		.context::<Toolbar>(shown.root)
+		.is_some_and(|bar| bar.discard);
+	app.ui.provide(shown.root, Toolbar {
+		mode,
+		color,
+		undo: editor.can(Command::Undo),
+		redo: editor.can(Command::Redo),
+		discard,
+	});
 }
 
 /// The pick layer's input while an op is armed: Redact's box and Steps'
@@ -803,116 +872,218 @@ fn sync(app: &mut Tern) {
 /// to the canvas ([`relay`]), which pinches and pans the picture (or takes
 /// a two-finger tap as undo); wheel, trackpad pinch and smart zoom go on to
 /// its camera.
-fn pick_event(app: &mut Tern, ev: &mut Event) {
+#[derive(Default)]
+struct PickTracking {
+	press: Option<u32>,
+	relay: Vec<u32>,
+}
+
+/// Synchronous pick-layer event handler; extracts event geometry and handles
+/// capture/prevent/stop before deferring editor mutations onto `&mut Tern`.
+fn pick_event(doc: &mut Document, ev: &mut Event) {
+	let pick = ev.current;
+	let origin = doc.rect(pick).raw().origin();
+	let at = Vec2::new(ev.x, ev.y) - origin;
+	let id = ev.pointer.id;
+	let contact = canvas_view::button(ev).map(|button| canvas_view::pointer(ev, origin, button));
+	let mut tracking = doc.take_state::<PickTracking>(pick).unwrap_or_default();
+	match ev.kind {
+		EventKind::PointerDown => {
+			let Some(pointer) = contact.filter(|_| ev.button == PointerButton::Primary) else {
+				doc.set_state(pick, tracking);
+				return;
+			};
+			ev.keep_focus();
+			ev.prevent();
+			ev.stop();
+			let relay = pointer.device == PointerType::Touch
+				&& (tracking.press.is_some() || !tracking.relay.is_empty());
+			if relay {
+				if let Some(first_id) = tracking.press.take() {
+					tracking.relay.push(first_id);
+				}
+				tracking.relay.push(pointer.id);
+			} else if tracking.press.is_none() {
+				tracking.press = Some(pointer.id);
+				doc.set_pointer_capture(pick);
+			}
+			doc.set_state(pick, tracking);
+			pick_defer(doc, pick, move |app| pick_down(app, at, pointer, relay));
+		},
+		EventKind::PointerMove => {
+			let relayed = tracking.relay.contains(&id);
+			doc.set_state(pick, tracking);
+			pick_defer(doc, pick, move |app| {
+				if relayed {
+					if let Some(pointer) = contact {
+						relay(app, None, Relay::Move(pointer));
+					}
+				} else {
+					pick_move(app, at, id, contact);
+				}
+			});
+		},
+		EventKind::PointerUp => {
+			if let Some(pos) = tracking.relay.iter().position(|&r| r == id) {
+				tracking.relay.swap_remove(pos);
+				if tracking.relay.is_empty() {
+					doc.release_pointer_capture();
+				}
+				doc.set_state(pick, tracking);
+				if let Some(pointer) = contact {
+					pick_defer(doc, pick, move |app| relay(app, None, Relay::Up(pointer)));
+				}
+				return;
+			}
+			if tracking.press == Some(id) {
+				tracking.press = None;
+				ev.stop();
+				doc.release_pointer_capture();
+				doc.set_state(pick, tracking);
+				pick_defer(doc, pick, move |app| pick_up(app, at, id));
+				return;
+			}
+			doc.set_state(pick, tracking);
+		},
+		EventKind::PointerCancel | EventKind::LostPointerCapture => {
+			let relayed = tracking.relay.contains(&id);
+			if let Some(pos) = tracking.relay.iter().position(|&r| r == id) {
+				tracking.relay.swap_remove(pos);
+				if tracking.relay.is_empty() {
+					doc.release_pointer_capture();
+				}
+			} else if tracking.press == Some(id) {
+				tracking.press = None;
+			}
+			doc.set_state(pick, tracking);
+			pick_defer(doc, pick, move |app| {
+				if relayed {
+					relay(app, None, Relay::Cancel(id));
+				} else {
+					pick_cancel(app, id);
+				}
+			});
+		},
+		EventKind::Wheel if tracking.press.is_none() => {
+			ev.prevent();
+			ev.stop();
+			let (delta, precise, mods, time) = (ev.delta.as_dvec2(), ev.precise, ev.mods, ev.time);
+			doc.set_state(pick, tracking);
+			pick_defer(doc, pick, move |app| {
+				super::canvas::view_edit(app, KEY, |e, _| {
+					e.wheel(at.as_dvec2(), delta, precise, mods, time);
+				});
+			});
+		},
+		EventKind::Magnify if tracking.press.is_none() => {
+			ev.prevent();
+			ev.stop();
+			let (scale, phase, time) = (f64::from(ev.scale), canvas_view::phase(ev.phase), ev.time);
+			doc.set_state(pick, tracking);
+			pick_defer(doc, pick, move |app| {
+				super::canvas::view_edit(app, KEY, |e, _| {
+					e.magnify(at.as_dvec2(), scale, phase, time);
+				});
+			});
+		},
+		EventKind::SmartMagnify if tracking.press.is_none() => {
+			ev.prevent();
+			ev.stop();
+			let time = ev.time;
+			doc.set_state(pick, tracking);
+			pick_defer(doc, pick, move |app| {
+				super::canvas::view_edit(app, KEY, |e, _| {
+					e.smart_magnify(at.as_dvec2(), time);
+				});
+			});
+		},
+		_ => doc.set_state(pick, tracking),
+	}
+}
+
+fn pick_defer(doc: &mut Document, pick: NodeId, f: impl FnOnce(&mut Tern) + 'static) {
+	crate::view::defer(doc, move |app| {
+		if app
+			.annotator
+			.open
+			.as_ref()
+			.is_some_and(|s| s.pick == pick && s.op.is_some())
+		{
+			f(app);
+		}
+	});
+}
+
+fn pick_down(app: &mut Tern, at: Vec2, pointer: Pointer, relayed: bool) {
 	let Some(shown) = app.annotator.open.as_mut() else {
 		return;
 	};
 	let Some(op) = shown.op else {
 		return;
 	};
-	let origin = app.ui.rect(shown.pick).origin();
-	let at = Vec2::new(ev.x, ev.y) - origin;
-	let id = ev.pointer.id;
-	let contact = canvas_view::button(ev).map(|button| canvas_view::pointer(ev, origin, button));
-	match ev.kind {
-		EventKind::PointerDown => {
-			let Some(pointer) = contact.filter(|_| ev.button == PointerButton::Primary) else {
-				return;
-			};
-			ev.keep_focus();
-			ev.prevent();
-			ev.stop();
-			if pointer.device == PointerType::Touch
-				&& (shown.press.is_some() || !shown.relay.is_empty())
-			{
-				let first = shown.press.take();
-				let band = shown.band;
-				app.ui.set_attr(band, "hidden", true);
-				relay(app, first.map(|p| p.pointer), Relay::Down(pointer));
-				return;
-			}
-			if shown.press.is_some() {
-				return;
-			}
-			let page = shown.view.editor().camera().to_page(at.as_dvec2());
-			shown.press = Some(Press { at, page, pointer });
-			let (pick, band) = (shown.pick, shown.band);
-			app.ui.set_pointer_capture(pick);
-			if op == Op::Redact {
-				place_band(&mut app.ui, band, at, at);
-				app.ui.set_attr(band, "hidden", false);
-			}
+	if relayed {
+		let first = shown.press.take();
+		band(&mut app.ui, shown.pick, None);
+		relay(app, first.map(|p| p.pointer), Relay::Down(pointer));
+		return;
+	}
+	if shown.press.is_some() {
+		return;
+	}
+	let page = shown.view.editor().camera().to_page(at.as_dvec2());
+	shown.press = Some(Press { at, page, pointer });
+	if op == Op::Redact {
+		band(&mut app.ui, shown.pick, Some((at, at)));
+	}
+}
+
+fn pick_move(app: &mut Tern, at: Vec2, id: u32, contact: Option<Pointer>) {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	let Some(op) = shown.op else {
+		return;
+	};
+	let Some(press) = shown.press.as_mut().filter(|p| p.pointer.id == id) else {
+		return;
+	};
+	if let Some(pointer) = contact {
+		press.pointer = pointer;
+	}
+	if op == Op::Redact {
+		band(&mut app.ui, shown.pick, Some((press.at, at)));
+	}
+}
+
+fn pick_up(app: &mut Tern, at: Vec2, id: u32) {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	let Some(op) = shown.op else {
+		return;
+	};
+	let Some(press) = shown.press.take_if(|p| p.pointer.id == id) else {
+		return;
+	};
+	band(&mut app.ui, shown.pick, None);
+	let page = shown.view.editor().camera().to_page(at.as_dvec2());
+	match op {
+		// A box too small to see is no drag: nothing to hide.
+		Op::Redact if (at - press.at).abs().min_element() >= 3.0 => {
+			redact(app, DRect::from_corners(press.page, page));
 		},
-		EventKind::PointerMove => {
-			if shown.relay.contains(&id) {
-				if let Some(pointer) = contact {
-					relay(app, None, Relay::Move(pointer));
-				}
-				return;
-			}
-			let Some(press) = shown.press.as_mut().filter(|p| p.pointer.id == id) else {
-				return;
-			};
-			if let Some(pointer) = contact {
-				press.pointer = pointer;
-			}
-			if op == Op::Redact {
-				let (from, band) = (press.at, shown.band);
-				place_band(&mut app.ui, band, from, at);
-			}
-		},
-		EventKind::PointerUp => {
-			if shown.relay.contains(&id) {
-				if let Some(pointer) = contact {
-					relay(app, None, Relay::Up(pointer));
-				}
-				return;
-			}
-			let Some(press) = shown.press.take_if(|p| p.pointer.id == id) else {
-				return;
-			};
-			ev.stop();
-			let band = shown.band;
-			app.ui.release_pointer_capture();
-			app.ui.set_attr(band, "hidden", true);
-			let page = shown.view.editor().camera().to_page(at.as_dvec2());
-			match op {
-				// A box too small to see is no drag: nothing to hide.
-				Op::Redact if (at - press.at).abs().min_element() >= 3.0 => {
-					redact(app, DRect::from_corners(press.page, page));
-				},
-				Op::Redact => {},
-				Op::Steps => place_step(app, press.page),
-			}
-			sync(app);
-		},
-		EventKind::PointerCancel | EventKind::LostPointerCapture => {
-			if shown.relay.contains(&id) {
-				relay(app, None, Relay::Cancel(id));
-			} else if shown.press.take_if(|p| p.pointer.id == id).is_some() {
-				let band = shown.band;
-				app.ui.set_attr(band, "hidden", true);
-			}
-		},
-		EventKind::Wheel if shown.press.is_none() => {
-			ev.prevent();
-			ev.stop();
-			let (delta, precise, mods, time) = (ev.delta.as_dvec2(), ev.precise, ev.mods, ev.time);
-			CanvasView::edit(app, KEY, |e, _| e.wheel(at.as_dvec2(), delta, precise, mods, time));
-		},
-		EventKind::Magnify if shown.press.is_none() => {
-			ev.prevent();
-			ev.stop();
-			let (scale, phase, time) = (f64::from(ev.scale), canvas_view::phase(ev.phase), ev.time);
-			CanvasView::edit(app, KEY, |e, _| e.magnify(at.as_dvec2(), scale, phase, time));
-		},
-		EventKind::SmartMagnify if shown.press.is_none() => {
-			ev.prevent();
-			ev.stop();
-			let time = ev.time;
-			CanvasView::edit(app, KEY, |e, _| e.smart_magnify(at.as_dvec2(), time));
-		},
-		_ => {},
+		Op::Redact => {},
+		Op::Steps => place_step(app, press.page),
+	}
+	sync(app);
+}
+
+fn pick_cancel(app: &mut Tern, id: u32) {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	if shown.press.take_if(|p| p.pointer.id == id).is_some() {
+		band(&mut app.ui, shown.pick, None);
 	}
 }
 
@@ -934,21 +1105,7 @@ enum Relay {
 /// pinch of the two. The relayed contacts are the canvas's until they
 /// lift.
 fn relay(app: &mut Tern, first: Option<Pointer>, contact: Relay) {
-	let Some(shown) = app.annotator.open.as_mut() else {
-		return;
-	};
-	if let Some(first) = &first {
-		shown.relay.push(first.id);
-	}
-	match &contact {
-		Relay::Down(p) => shown.relay.push(p.id),
-		Relay::Up(Pointer { id, .. }) | Relay::Cancel(id) => shown.relay.retain(|r| r != id),
-		Relay::Move(_) => {},
-	}
-	if shown.relay.is_empty() {
-		app.ui.release_pointer_capture();
-	}
-	CanvasView::edit(app, KEY, |e, _| {
+	super::canvas::view_edit(app, KEY, |e, _| {
 		if let Some(first) = &first {
 			e.pointer_down(first);
 		}
@@ -961,17 +1118,27 @@ fn relay(app: &mut Tern, first: Option<Pointer>, contact: Relay) {
 	});
 }
 
-/// Shows Redact's box from `a` to `b` (px in the pick layer).
-fn place_band(ui: &mut Ui<Tern>, band: NodeId, a: Vec2, b: Vec2) {
-	let (min, max) = (a.min(b), a.max(b));
-	ui.set_style(
-		band,
-		InlineStyle::new()
-			.with(P::Left, Length::Px(min.x))
-			.with(P::Top, Length::Px(min.y))
-			.with(P::Width, Length::Px(max.x - min.x))
-			.with(P::Height, Length::Px(max.y - min.y)),
+/// Patches Redact's selection box in untransformed pick-layer pixels.
+fn band(ui: &mut Document, pick: NodeId, points: Option<(Vec2, Vec2)>) {
+	let mut rect = NodeId::default();
+	ui!(patch ui, pick =>
+		<div class="tn-an-pick">
+			if points.is_some() {
+				<div ref={&mut rect} class="tn-an-band"/>
+			}
+		</div>
 	);
+	if let Some((a, b)) = points {
+		let (min, max) = (a.min(b), a.max(b));
+		ui.set_style(
+			rect,
+			InlineStyle::new()
+				.with(P::Left, Length::Px(min.x))
+				.with(P::Top, Length::Px(min.y))
+				.with(P::Width, Length::Px(max.x - min.x))
+				.with(P::Height, Length::Px(max.y - min.y)),
+		);
+	}
 }
 
 /// Redact: pixelates the picture's pixels under page box `area`, as one
@@ -981,7 +1148,7 @@ fn redact(app: &mut Tern, area: DRect) {
 	let Some(scale) = app.annotator.open.as_ref().map(|s| s.scale) else {
 		return;
 	};
-	let done = CanvasView::edit(app, KEY, |e, m| -> Result<bool, String> {
+	let done = super::canvas::view_edit(app, KEY, |e, m| -> Result<bool, String> {
 		let Some((bytes, pixels)) = picture_pixels(e.doc(), area) else {
 			return Ok(false);
 		};
@@ -1091,7 +1258,7 @@ fn noise(x: u32, y: u32) -> i8 {
 /// highest number on the picture: the number and its ring in the color in
 /// hand on a white disc (a black one for white).
 fn place_step(app: &mut Tern, at: DVec2) {
-	CanvasView::edit(app, KEY, |e, m| {
+	super::canvas::view_edit(app, KEY, |e, m| {
 		let color = e.style().color;
 		let white = Color::Rgba(COLORS[5].1);
 		let disc = if color == white {
@@ -1142,15 +1309,15 @@ pub fn escape(app: &mut Tern) -> bool {
 		sync(app);
 		return true;
 	}
-	let Some(shown) = app.annotator.open.as_mut() else {
+	let Some(shown) = app.annotator.open.as_ref() else {
 		return false;
 	};
-	let drawn = shown.view.editor().history().can_undo();
-	if drawn && !shown.discard {
-		shown.discard = true;
+	if shown.view.editor().history().can_undo()
+		&& let Some(toolbar) = app.ui.context::<Toolbar>(shown.root).copied()
+		&& !toolbar.discard
+	{
 		app.ui
-			.set_text(shown.cancel, &tr!("stage.annotate.discard"));
-		app.ui.add_class(shown.cancel, "armed");
+			.provide(shown.root, Toolbar { discard: true, ..toolbar });
 		return true;
 	}
 	close(app);
@@ -1160,22 +1327,17 @@ pub fn escape(app: &mut Tern) -> bool {
 /// What the canvas tells the annotator of its own (the rest goes as a
 /// canvas block's does, [`super::canvas`]); whether it took `event`.
 ///
-/// An edit
-/// disarms Escape's Discard; the object menu and the phone's style sheet
-/// have no place here. The bar follows every event.
+/// Edits are consumed at the dialog. The object menu and the phone's
+/// style sheet have no place here. The bar follows every event.
 pub fn canvas_event(app: &mut Tern, event: &CanvasEvent) -> bool {
-	app.ui.after(0.0, sync);
+	if let Some(root) = app.annotator.open.as_ref().map(|o| o.root) {
+		app.ui.after_for(root, 0.0, move |doc| {
+			doc.emit(root, AnnotateAction::Sync);
+		});
+	}
 	match event {
-		CanvasEvent::Changed(_) => {
-			if let Some(shown) = app.annotator.open.as_mut()
-				&& std::mem::take(&mut shown.discard)
-			{
-				app.ui.set_text(shown.cancel, &tr!("stage.annotate.cancel"));
-				app.ui.remove_class(shown.cancel, "armed");
-			}
-			true
-		},
-		CanvasEvent::Menu { .. }
+		CanvasEvent::Changed(_)
+		| CanvasEvent::Menu { .. }
 		| CanvasEvent::Minimap(_)
 		| CanvasEvent::Styling(_)
 		| CanvasEvent::More(_) => true,
@@ -1187,13 +1349,16 @@ pub fn canvas_event(app: &mut Tern, event: &CanvasEvent) -> bool {
 /// closes ([`deliver`]). A program that went in the meantime, or a result
 /// that does not draw, says so and keeps the annotator open.
 fn done(app: &mut Tern) {
-	let Some(target) = app.annotator.open.as_ref().map(|s| s.target.clone()) else {
+	let Some(root) = app.annotator.open.as_ref().map(|s| s.root) else {
+		return;
+	};
+	let Some(target) = app.ui.context::<Target>(root).cloned() else {
 		return;
 	};
 	disarm(app);
 	// The text being typed lands in the document first, and a crop under way
 	// stays as it is.
-	CanvasView::edit(app, KEY, |e, _| {
+	super::canvas::view_edit(app, KEY, |e, _| {
 		if e.editing().is_some() {
 			e.key_down(&Key::Escape, stencil_ui::Modifiers::default());
 		}
@@ -1226,8 +1391,13 @@ fn done(app: &mut Tern) {
 		},
 	};
 	let size = picture.size;
-	app.ui
-		.picture(picture, move |app: &mut Tern, pixels| deliver(app, &target, size, pixels));
+	app.ui.picture_for(root, picture, move |doc, pixels| {
+		crate::view::defer(doc, move |app| {
+			if app.annotator.open.as_ref().is_some_and(|s| s.root == root) {
+				deliver(app, &target, size, pixels);
+			}
+		});
+	});
 }
 
 /// Sends the program at `target` the drawn result, `pixels` of a `size`
@@ -1235,14 +1405,6 @@ fn done(app: &mut Tern) {
 /// went to another picture). A result that does not encode says so and
 /// keeps the annotator open.
 fn deliver(app: &mut Tern, target: &Target, size: [u32; 2], pixels: Option<PremulBitmap>) {
-	if app
-		.annotator
-		.open
-		.as_ref()
-		.is_none_or(|s| s.target != *target)
-	{
-		return;
-	}
 	let event = match change(size, pixels) {
 		Ok(value) => json!({"ev": "change", "sf": target.sf, "id": target.node, "value": value}),
 		Err(error) => {
@@ -1312,7 +1474,12 @@ pub fn close(app: &mut Tern) -> bool {
 	let Some(shown) = app.annotator.open.take() else {
 		return false;
 	};
-	if shown.press.is_some() {
+	if shown.press.is_some()
+		|| app
+			.ui
+			.state::<PickTracking>(shown.pick)
+			.is_some_and(|t| !t.relay.is_empty())
+	{
 		app.ui.release_pointer_capture();
 	}
 	shown.view.remove(&mut app.ui);
@@ -1341,24 +1508,24 @@ pub fn state(app: &Tern) -> Value {
 	};
 	let editor = shown.view.editor();
 	json!({
-		"pane": shown.target.pane,
-		"node": shown.target.node,
+		"pane": app.ui.context::<Target>(shown.root).map(|t| t.pane),
+		"node": app.ui.context::<Target>(shown.root).map(|t| t.node.as_str()),
 		"size": [shown.natural.0, shown.natural.1],
 		"scale": shown.scale,
-		"stage": shown.placed.map(|(_, placed)| placed),
+		"stage": app.ui.context::<Placement>(shown.root).map(|p| p.rect),
 		"zoom": editor.camera().zoom,
 		"tool": format!("{:?}", editor.tool()),
 		"op": shown.op.map(Op::name),
 		"cropping": editor.cropping().is_some(),
 		"drawn": editor.doc().paint_order().len().saturating_sub(1),
-		"discard": shown.discard,
+		"discard": app.ui.context::<Toolbar>(shown.root).is_some_and(|bar| bar.discard),
 	})
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{session::Session, settings::Settings};
+	use crate::{session::Session, settings::Settings, view::canvas};
 
 	/// The picture's colors: blue, with a white stripe down columns 12–15.
 	const BLUE: Rgba8 = Rgba8([20, 60, 200, 255]);
@@ -1396,7 +1563,7 @@ mod tests {
 
 	/// A red-filled rectangle over `rect` (one undo step).
 	fn rect(app: &mut Tern, rect: DRect) -> Id {
-		CanvasView::edit(app, KEY, |e, m| {
+		canvas::view_edit(app, KEY, |e, m| {
 			let fill = StyleEdit::Fill(Some(Color::Rgba(COLORS[0].1)));
 			let make = Make::Geo { form: Form::Rect, rect, label: String::new() };
 			e.batch(m).add(make, &[fill]).expect("drawn")
@@ -1446,7 +1613,7 @@ mod tests {
 		assert_eq!(corner, DVec2::splat(f64::from(HANDLES)));
 		drop(editor);
 		let mut app = app;
-		CanvasView::edit(&mut app, KEY, |e, _| {
+		canvas::view_edit(&mut app, KEY, |e, _| {
 			// Zoomed 4× about a point near the right edge, the view stays on
 			// the picture; zoomed out past the fit, it stops at the fit.
 			e.set_camera(Camera { origin: DVec2::new(390.0, 0.0), zoom: 4.0 });
@@ -1498,7 +1665,7 @@ mod tests {
 		assert_eq!(back.pixel(13, 8), block, "the stripe is gone in its block");
 		assert_eq!(back.pixel(14, 10), block);
 		assert_eq!(state(&app)["drawn"], 0, "no shape: the picture itself changed");
-		CanvasView::run(&mut app, KEY, Command::Undo);
+		canvas::view_run(&mut app, KEY, Command::Undo);
 		assert!(near(result(&mut app).pixel(13, 8), WHITE), "undone");
 	}
 
@@ -1526,7 +1693,7 @@ mod tests {
 			.view()
 			.and_then(|v| v.editor().doc().paint_order().get(1).copied())
 			.expect("the first badge");
-		CanvasView::edit(&mut app, KEY, |e, m| e.batch(m).retext(first, "7").expect("renumbered"));
+		canvas::view_edit(&mut app, KEY, |e, m| e.batch(m).retext(first, "7").expect("renumbered"));
 		place_step(&mut app, DVec2::new(20.0, 25.0));
 		assert_eq!(labels(&app), ["7", "2", "8"]);
 	}

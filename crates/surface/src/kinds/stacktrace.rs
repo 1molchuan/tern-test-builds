@@ -43,7 +43,7 @@ use serde_json::{Value, json};
 use stencil_highlight::{Grammar, Spans};
 use stencil_i18n::tr;
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, Tag};
 
 use crate::{
 	Output, icons,
@@ -53,7 +53,7 @@ use crate::{
 		code::{self, Hl, Lit},
 	},
 	props::Props,
-	view::{Cx, Mounted, Pass, State},
+	view::{self, Cx, Mounted, Pass, State},
 };
 
 /// The three looks.
@@ -272,7 +272,7 @@ impl Lit for Trace {
 		&mut self.hl
 	}
 
-	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, stream: usize, line: usize, spans: Spans) {
+	fn land(&mut self, ui: &mut Document, stream: usize, line: usize, spans: Spans) {
 		if stream != 0 {
 			return;
 		}
@@ -284,7 +284,7 @@ impl Lit for Trace {
 
 impl Trace {
 	/// Draws frame `i` selected (rows, and the split's pane).
-	fn select<A: 'static>(&mut self, ui: &mut Ui<A>, i: usize) {
+	fn select(&mut self, ui: &mut Document, i: usize) {
 		self.sel = i;
 		for (k, row) in self.rows.iter().enumerate() {
 			if let Some(row) = *row {
@@ -305,12 +305,9 @@ impl Trace {
 }
 
 /// Builds or patches a `stacktrace` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		build(cx, node, m);
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let data = Data::parse(p);
@@ -342,17 +339,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.set_attr(el, "data-variant", variant.name());
 	// Head.
 	ui.set_attr(dom.head, "data-variant", variant.name());
-	ui.clear_children(dom.kind);
-	ui.clear_children(dom.msg);
 	if variant == Variant::Mono {
-		ui.append_text(dom.msg, &data.headline());
+		ui.set_text(dom.kind, "");
+		ui.set_text(dom.msg, &data.headline());
 		ui.add_class(dom.icon, "sf-hidden");
 		ui.add_class(dom.kind, "sf-hidden");
 	} else {
 		ui.remove_class(dom.icon, "sf-hidden");
 		ui.toggle_class(dom.kind, "sf-hidden", data.kind.is_empty());
-		ui.append_text(dom.kind, &data.kind);
-		ui.append_text(dom.msg, &data.message);
+		ui.set_text(dom.kind, &data.kind);
+		ui.set_text(dom.msg, &data.message);
 	}
 	let no_msg = ui.text_content(dom.msg).is_empty();
 	ui.toggle_class(dom.msg, "sf-hidden", no_msg);
@@ -372,12 +368,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.set_attr(dom.copy, "title", tr!("stacktrace.copy_trace"));
 	ui.set_attr(dom.copy, "aria-label", tr!("stacktrace.copy_trace"));
 	// Body.
-	ui.clear_children(dom.body);
 	s.rows = vec![None; n];
 	s.panes = vec![None; n];
 	s.lit.clear();
 	s.hl = None;
-	s.nocode = None;
+	if variant != Variant::Split {
+		s.nocode = None;
+	}
 	s.hrefs = data.frames.iter().map(Frame::href).collect();
 	s.text = data.text();
 	let sel = s.sel;
@@ -392,18 +389,41 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			s.open.push(first);
 		}
 	}
-	match variant {
-		Variant::Frames => draw_frames(ui, dom.body, &data, s),
-		Variant::Mono => {
-			for (i, f) in data.frames.iter().enumerate() {
-				let row = div(ui, dom.body, "sf-st-frame");
-				ui.add_class(row, "mono");
-				frame_attrs(ui, row, i, f);
-				ui.append_text(row, &f.at_line());
-				s.rows[i] = Some(row);
-			}
+	let roots = match variant {
+		Variant::Mono => data
+			.frames
+			.iter()
+			.enumerate()
+			.map(|(i, f)| (Some(f.at_line()), i))
+			.collect(),
+		_ => vec![(None, 0)],
+	};
+	let roots = view::keyed_rows(
+		ui,
+		dom.body,
+		roots.into_iter().map(|(id, i)| ((variant.name(), id), i)),
+		|ui, _| {
+			let root = ui.create(Tag::Div);
+			ui.add_class(root, match variant {
+				Variant::Frames => "sf-st-frames",
+				Variant::Mono => "sf-st-frame",
+				Variant::Split => "sf-st-split",
+			});
+			root
 		},
-		Variant::Split => draw_split(ui, dom.body, &data, s),
+	);
+	for (root, i) in roots {
+		match variant {
+			Variant::Frames => draw_frames(ui, root, &data, s),
+			Variant::Mono => {
+				let f = &data.frames[i];
+				ui.add_class(root, "mono");
+				frame_attrs(ui, root, i, f);
+				ui.set_text(root, &f.at_line());
+				s.rows[i] = Some(root);
+			},
+			Variant::Split => draw_split(ui, root, &data, s),
+		}
 	}
 	ui.toggle_class(dom.body, "sf-hidden", n == 0);
 	s.select(ui, sel);
@@ -431,12 +451,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	s.drawn = Some((data, variant));
 	if let Some(epoch) = started {
-		code::poll::<A, Trace>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
+		code::poll::<Trace>(cx.ui, Rc::downgrade(cx.rc), el, node.id().to_owned(), epoch);
 	}
 }
 
 /// Appends a `div.<class>` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn div(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -444,7 +464,7 @@ fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// Appends a `span.<class>` with `text` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str) -> NodeId {
+fn span(ui: &mut Document, parent: NodeId, class: &str, text: &str) -> NodeId {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, class);
 	if !text.is_empty() {
@@ -455,7 +475,7 @@ fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str) -> 
 }
 
 /// Marks `row` as frame `i`.
-fn frame_attrs<A: 'static>(ui: &mut Ui<A>, row: NodeId, i: usize, f: &Frame) {
+fn frame_attrs(ui: &mut Document, row: NodeId, i: usize, f: &Frame) {
 	ui.set_attr(row, "data-frame", i.to_string());
 	ui.set_attr(row, "role", "option");
 	ui.toggle_class(row, "lib", !f.app);
@@ -463,7 +483,7 @@ fn frame_attrs<A: 'static>(ui: &mut Ui<A>, row: NodeId, i: usize, f: &Frame) {
 }
 
 /// The location `dir/` `name` `:line` into `parent`.
-fn location<A: 'static>(ui: &mut Ui<A>, parent: NodeId, f: &Frame, col: bool) {
+fn location(ui: &mut Document, parent: NodeId, f: &Frame, col: bool) {
 	let loc = span(ui, parent, "sf-st-loc", "");
 	let (dir, name) = f
 		.file
@@ -483,7 +503,7 @@ fn location<A: 'static>(ui: &mut Ui<A>, parent: NodeId, f: &Frame, col: bool) {
 }
 
 /// One `frames`-look row.
-fn frame_row<A: 'static>(ui: &mut Ui<A>, parent: NodeId, i: usize, f: &Frame) -> NodeId {
+fn frame_row(ui: &mut Document, parent: NodeId, i: usize, f: &Frame) -> NodeId {
 	let row = div(ui, parent, "sf-st-frame");
 	frame_attrs(ui, row, i, f);
 	let name = if f.func.is_empty() {
@@ -497,27 +517,46 @@ fn frame_row<A: 'static>(ui: &mut Ui<A>, parent: NodeId, i: usize, f: &Frame) ->
 }
 
 /// The `frames` look: app frames, library runs folded.
-fn draw_frames<A: 'static>(ui: &mut Ui<A>, body: NodeId, data: &Data, s: &mut Trace) {
-	let list = div(ui, body, "sf-st-frames");
+fn draw_frames(ui: &mut Document, list: NodeId, data: &Data, s: &mut Trace) {
 	ui.set_attr(list, "role", "listbox");
 	let mut i = 0;
-	let n = data.frames.len();
-	while i < n {
-		if data.frames[i].app {
-			s.rows[i] = Some(frame_row(ui, list, i, &data.frames[i]));
+	let groups = std::iter::from_fn(|| {
+		let frame = data.frames.get(i)?;
+		let first = i;
+		i += 1;
+		while !frame.app && data.frames.get(i).is_some_and(|f| !f.app) {
 			i += 1;
+		}
+		Some(((frame.app, frame.at_line()), first..i))
+	});
+	let rows = view::keyed_rows(ui, list, groups, |ui, range| {
+		let i = range.start;
+		let f = &data.frames[i];
+		if f.app {
+			frame_row(ui, list, i, f)
+		} else {
+			div(ui, list, "sf-st-fold")
+		}
+	});
+	for (fold, range) in rows {
+		let i = range.start;
+		if data.frames[i].app {
+			frame_attrs(ui, fold, i, &data.frames[i]);
+			s.rows[i] = Some(fold);
 			continue;
 		}
-		let end = (i..n).find(|&k| data.frames[k].app).unwrap_or(n);
-		let count = end - i;
-		let fold = div(ui, list, "sf-st-fold");
+		let count = range.len();
 		let open = s.open.contains(&i);
 		ui.toggle_class(fold, "open", open);
-		let head = div(ui, fold, "sf-st-fold-head");
+		let mut parts =
+			view::slots(ui, fold, [(Tag::Div, "sf-st-fold-head"), (Tag::Div, "sf-st-fold-body")]);
+		let (head, _) = parts.next().expect("fold head");
 		ui.set_attr(head, "role", "button");
 		ui.set_attr(head, "data-fold", i.to_string());
 		ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
-		let chev = span(ui, head, "sf-chev", "");
+		let mut heading =
+			view::slots(ui, head, [(Tag::Span, "sf-chev"), (Tag::Span, "sf-st-fold-label")]);
+		let (chev, _) = heading.next().expect("fold chevron");
 		ui.set_attr(chev, "aria-hidden", "true");
 		chips::set_icon(ui, chev, icons::named("chev-r"));
 		let label = if count == 1 {
@@ -525,23 +564,31 @@ fn draw_frames<A: 'static>(ui: &mut Ui<A>, body: NodeId, data: &Data, s: &mut Tr
 		} else {
 			format!("{count} library frames")
 		};
-		span(ui, head, "sf-st-fold-label", &label);
-		let fold_body = div(ui, fold, "sf-st-fold-body");
-		for (k, f) in data.frames.iter().enumerate().take(end).skip(i) {
-			s.rows[k] = Some(frame_row(ui, fold_body, k, f));
+		ui.set_text(heading.next().expect("fold label").0, &label);
+		let (fold_body, _) = parts.next().expect("fold body");
+		let frames = range.map(|k| (data.frames[k].at_line(), k));
+		for (row, k) in view::keyed_rows(ui, fold_body, frames, |ui, &k| {
+			frame_row(ui, fold_body, k, &data.frames[k])
+		}) {
+			frame_attrs(ui, row, k, &data.frames[k]);
+			s.rows[k] = Some(row);
 		}
-		i = end;
 	}
 }
 
 /// The `split` look: the frame list and the selected frame's excerpt.
-fn draw_split<A: 'static>(ui: &mut Ui<A>, body: NodeId, data: &Data, s: &mut Trace) {
-	let split = div(ui, body, "sf-st-split");
-	let list = div(ui, split, "sf-st-list");
+fn draw_split(ui: &mut Document, split: NodeId, data: &Data, s: &mut Trace) {
+	let mut parts = view::slots(ui, split, [(Tag::Div, "sf-st-list"), (Tag::Div, "sf-st-code")]);
+	let (list, _) = parts.next().expect("frame list");
+	let (code_el, _) = parts.next().expect("excerpts");
 	ui.set_attr(list, "role", "listbox");
-	for (i, f) in data.frames.iter().enumerate() {
+	let frames = data
+		.frames
+		.iter()
+		.enumerate()
+		.map(|(i, f)| (f.at_line(), (i, f)));
+	for (row, (i, f)) in view::keyed_rows(ui, list, frames, |ui, &(_, f)| {
 		let row = div(ui, list, "sf-st-frame");
-		frame_attrs(ui, row, i, f);
 		let name = if f.func.is_empty() {
 			"<anonymous>"
 		} else {
@@ -554,26 +601,46 @@ fn draw_split<A: 'static>(ui: &mut Ui<A>, body: NodeId, data: &Data, s: &mut Tra
 			None => file.to_owned(),
 		};
 		span(ui, row, "sf-st-at", &at);
+		row
+	}) {
+		frame_attrs(ui, row, i, f);
 		s.rows[i] = Some(row);
 	}
-	let code_el = div(ui, split, "sf-st-code");
-	let empty = div(ui, code_el, "sf-st-nocode");
-	ui.append_text(empty, &tr!("stacktrace.no_source_for_this_frame"));
-	for (i, f) in data.frames.iter().enumerate() {
-		let Some(c) = &f.code else { continue };
+	let empty = *s.nocode.get_or_insert_with(|| {
+		let empty = div(ui, code_el, "sf-st-nocode");
+		ui.append_text(empty, &tr!("stacktrace.no_source_for_this_frame"));
+		empty
+	});
+	let panes = data
+		.frames
+		.iter()
+		.enumerate()
+		.filter_map(|(i, f)| Some((f.at_line(), (i, f, f.code.as_ref()?))));
+	for (pane, (i, _, c)) in view::keyed_rows(ui, code_el, panes, |ui, &(_, f, _)| {
 		let pane = div(ui, code_el, "sf-st-pane");
-		ui.set_attr(pane, "data-pane", i.to_string());
 		let path = div(ui, pane, "sf-st-path");
 		location(ui, path, f, true);
-		let lines = div(ui, pane, "sf-st-lines");
+		div(ui, pane, "sf-st-lines");
+		pane
+	}) {
+		ui.set_attr(pane, "data-pane", i.to_string());
+		let lines = ui.children(pane)[1];
 		let last = c.start + c.lines.len() - 1;
 		let width = code::digits(last);
-		for (k, line) in c.lines.iter().enumerate() {
-			let no = c.start + k;
+		let rows = c
+			.lines
+			.iter()
+			.enumerate()
+			.map(|(k, line)| (c.start + k, (c.start + k, line)));
+		for (row, (no, line)) in view::keyed_rows(ui, lines, rows, |ui, _| {
 			let row = div(ui, lines, "sf-st-ln");
+			span(ui, row, "sf-st-gut", "");
+			span(ui, row, "sf-st-lt", "");
+			row
+		}) {
 			ui.toggle_class(row, "err", c.mark == Some(no));
-			span(ui, row, "sf-st-gut", &format!("{no:>width$}"));
-			let lt = span(ui, row, "sf-st-lt", "");
+			ui.set_text(ui.children(row)[0], &format!("{no:>width$}"));
+			let lt = ui.children(row)[1];
 			code::paint_line(ui, lt, line, None, &[]);
 			s.lit.push((lt, line.clone()));
 		}
@@ -583,7 +650,7 @@ fn draw_split<A: 'static>(ui: &mut Ui<A>, body: NodeId, data: &Data, s: &mut Tra
 }
 
 /// Builds the skeleton and its pointer handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	let head = div(ui, el, "sf-st-head");

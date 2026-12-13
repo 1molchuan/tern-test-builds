@@ -44,7 +44,7 @@ use super::Tern;
 pub fn hold(app: &mut Tern) -> bool {
 	if std::mem::take(&mut app.session.power_off) {
 		let played = chosen(app);
-		screen::play_then(&mut app.ui, played, Tern::render);
+		screen::play_then(&mut app.ui, played, |doc| super::defer(doc, Tern::render));
 	}
 	screen::capture_pending(&app.ui)
 }

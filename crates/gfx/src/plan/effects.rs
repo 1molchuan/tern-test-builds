@@ -308,28 +308,32 @@ impl Canvas {
 			let local_clip = if let Some((r, radii)) = layer.clip {
 				let radii = radii.clamped(&r);
 				let (a, b) = radii4(&radii);
-				self.push_clip_data(&[r.to_array(), a, b, [0.0, -1.0, 0.0, radii.drawn_exponent()]])
-					as f32
+				self.push_data(&[r.to_array(), a, b, [
+					0.0,
+					row_bits(NONE),
+					0.0,
+					radii.drawn_exponent(),
+				]])
 			} else {
-				-1.0
+				NONE
 			};
 			coverage.w = -1.0;
-			sr0 = [index as f32, local_clip, 0.0, 0.0];
+			sr0 = [row_bits(index), row_bits(local_clip), 0.0, 0.0];
 		} else if layer.output_clip.is_some() || !radii.is_zero() && radii.drawn_exponent() > 2.0 {
 			// Output clips are sampled alongside the backdrop's shape via
 			// the shape record's local-clip slot.
 			coverage.w = -1.0;
-			sr0 = [self.push_rrect_shape(shape, radii) as f32, -1.0, 0.0, 0.0];
+			sr0 = [row_bits(self.push_rrect_shape(shape, radii)), row_bits(NONE), 0.0, 0.0];
 		}
 		if let Some(clip) = &layer.output_clip {
 			let local_scale = scale * transform_scale(&m, &shape);
-			sr0[1] = self.composite_output_clip(
+			sr0[1] = row_bits(self.composite_output_clip(
 				clip,
 				Vec2::ZERO,
 				shape.outset(1.5 / local_scale),
 				local_scale,
-				sr0[1],
-			);
+				sr0[1].to_bits(),
+			));
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), layer.bounds.origin());
@@ -345,7 +349,7 @@ impl Canvas {
 			sr0,
 			sr1,
 			mask: mask_geo,
-			params: [opacity, 1.0, parent.clip_f(), mask_kind],
+			params: [opacity, 1.0, parent.packed_clip(), mask_kind],
 			extra: [ext.x, ext.y, mask_base, mask_n],
 		};
 		parent.pending = None;
@@ -354,7 +358,7 @@ impl Canvas {
 		// window's page), the unfiltered content must not show through it.
 		// The punch clears what the composite leaves of them (see mode 3 in
 		// `composite.wgsl`); over an opaque result it clears nothing.
-		let punch = Comp { params: [opacity, 3.0, parent.clip_f(), mask_kind], ..comp };
+		let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
 		self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
 		// Seeding glass draws the result into its own raster instead.
 		if !seed {
@@ -413,7 +417,7 @@ impl Canvas {
 			sr0 = [0.0; 4];
 		} else if !radii.is_zero() && radii.drawn_exponent() > 2.0 {
 			coverage.w = -1.0;
-			sr0 = [self.push_rrect_shape(shape, radii) as f32, -1.0, 0.0, 0.0];
+			sr0 = [row_bits(self.push_rrect_shape(shape, radii)), row_bits(NONE), 0.0, 0.0];
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) = self.push_mask(None, Vec2::ZERO);
 		let comp = Comp {
@@ -424,7 +428,7 @@ impl Canvas {
 			sr0,
 			sr1,
 			mask: mask_geo,
-			params: [1.0, 0.0, -1.0, mask_kind],
+			params: [1.0, 0.0, row_bits(NONE), mask_kind],
 			extra: [texel.x, texel.y, mask_base, mask_n],
 		};
 		Some(Seed { comp, tex, key: planned.key })

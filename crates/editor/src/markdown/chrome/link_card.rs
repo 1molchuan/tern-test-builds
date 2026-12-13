@@ -8,7 +8,7 @@
 //! field: ⏎ links the whole link (or the selection) to what was typed, an
 //! empty field unlinks, Esc cancels. Open asks the host to open the
 //! target; Copy puts it on the clipboard. Input outside the card closes it
-//! ([`Ui::light_dismiss`]).
+//! ([`Document::set_layer_light_dismiss`]).
 
 use stencil_markdown::edit::{
 	Cx, MarkAttrs, MarkType, Selection,
@@ -18,14 +18,16 @@ use stencil_markdown::edit::{
 	},
 };
 use stencil_ui::{
-	Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag, Ui, gfx::Rect, placement::Side, ui,
+	Document, Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag,
+	top_layer::{InputTrap, LayerTier},
+	ui,
 };
 
 use super::source::{inside, put};
 use crate::{
-	EditorHost,
+	host::EditorAction,
 	markdown::{
-		MarkdownEditor,
+		MarkdownEditor, MarkdownHandle,
 		input::{report, target_of, with},
 	},
 };
@@ -58,8 +60,8 @@ struct Card {
 	/// A position at the hovered link's start (`None`: the link at the
 	/// selection, or the selection to link).
 	at:    Option<usize>,
-	/// What it is placed under (viewport px).
-	under: Rect,
+	/// The hovered link's element; otherwise use the editor selection.
+	under: Option<NodeId>,
 }
 
 /// The link card's state.
@@ -92,9 +94,9 @@ impl LinkCard {
 
 /// The target and title of the link drawn by `a`, and the position at its
 /// start.
-fn link_at<A: 'static>(
+fn link_at(
 	ed: &MarkdownEditor,
-	ui: &Ui<A>,
+	ui: &Document,
 	a: NodeId,
 ) -> Option<(String, Option<String>, usize)> {
 	let pos = ed.editor.view().pos_from_dom(ui, a, 0, 1)?;
@@ -109,7 +111,7 @@ fn link_at<A: 'static>(
 
 /// The pointer is over `target`: a link starts its card's delay; off the
 /// link and the card, a showing card starts hiding.
-pub(super) fn hover<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, target: NodeId) {
+pub(super) fn hover(ed: &mut MarkdownEditor, ui: &mut Document, target: NodeId) {
 	let st = &ed.chrome.card;
 	if st.card.as_ref().is_some_and(|c| inside(ui, target, c.pop)) {
 		ed.chrome.card.away = None;
@@ -138,7 +140,7 @@ pub(super) fn hover<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, targ
 
 /// The pointer left the document: a card waiting shows no more, one
 /// showing hides.
-pub(super) fn leave<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn leave(ed: &mut MarkdownEditor, ui: &mut Document) {
 	let now = ui.now;
 	let st = &mut ed.chrome.card;
 	st.hover = None;
@@ -150,7 +152,7 @@ pub(super) fn leave<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 
 /// Per frame: the rest delay and the hide delay; whether either still
 /// waits.
-pub(super) fn tick<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool {
+pub(super) fn tick(ed: &mut MarkdownEditor, ui: &mut Document, now: f64) -> bool {
 	if let Some(t) = ed.chrome.card.away
 		&& now - t >= AWAY_MS
 	{
@@ -167,45 +169,31 @@ pub(super) fn tick<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: 
 }
 
 /// Shows the card of the link drawn by `a`.
-fn show_hovered<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, a: NodeId) {
+fn show_hovered(ed: &mut MarkdownEditor, ui: &mut Document, a: NodeId) {
 	if !ui.contains(a) {
 		return;
 	}
 	let Some((href, title, at)) = link_at(ed, ui, a) else {
 		return;
 	};
-	ui.flush();
-	let under = ui.rect_now(a);
-	show(ed, ui, Shown { href, title, at: Some(at), under }, false);
+	show(ed, ui, Shown { href, title, at: Some(at), under: Some(a) }, false);
 }
 
 /// The editor asks for the link card (⇧⌘K): consumed.
-pub(super) fn event<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> bool {
+pub(super) fn event(ed: &mut MarkdownEditor, ui: &mut Document) -> bool {
 	open(ed, ui);
 	true
 }
 
 /// Opens the card as a field for the link at the selection, or to link
 /// the selection (⇧⌘K, the bubble bar's Link), under the selection.
-pub(in crate::markdown) fn open<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(in crate::markdown) fn open(ed: &mut MarkdownEditor, ui: &mut Document) {
 	let (href, title) = match ed.editor.mark_attributes(MarkType::Link) {
 		Some(MarkAttrs::Link { href, title }) => (href.to_string(), title.map(|t| t.to_string())),
 		_ => (String::new(), None),
 	};
-	ui.flush();
-	let mut rects = Vec::new();
-	ed.editor.selection_rects(ui, &mut rects);
-	let under = rects
-		.iter()
-		.copied()
-		.reduce(|a, b| a.union(&b))
-		.or_else(|| ed.editor.caret_rect(ui))
-		.or_else(|| ed.editor.node_selection_rect(ui));
-	let Some(under) = under else {
-		return;
-	};
 	ed.chrome.card.hover = None;
-	show(ed, ui, Shown { href, title, at: None, under }, true);
+	show(ed, ui, Shown { href, title, at: None, under: None }, true);
 }
 
 /// What a card shows.
@@ -217,15 +205,17 @@ struct Shown {
 	/// See [`Card::at`].
 	at:    Option<usize>,
 	/// See [`Card::under`].
-	under: Rect,
+	under: Option<NodeId>,
 }
 
 /// Builds the card of `shown` (a field with `editing`) in place of any
 /// other.
-fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, shown: Shown, editing: bool) {
+fn show(ed: &mut MarkdownEditor, ui: &mut Document, shown: Shown, editing: bool) {
 	close(ed, ui);
-	let id = ed.id;
-	let pop = ui!(ui, ed.col => <div class="pop mde-card" role="dialog" aria-label={stencil_i18n::tr!("markdown_link.link")}/>).root;
+	let root = ed.root;
+	let pop = ui.create(Tag::Div);
+	ui.append(ed.col, pop);
+	ui!(patch ui, pop => <div class="pop mde-card" role="dialog" aria-label={stencil_i18n::tr!("markdown_link.link")}/>);
 	let Shown { href, title, at, under } = shown;
 	let mut card = Card { pop, input: None, href, title, at, under };
 	if editing {
@@ -238,7 +228,9 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, shown: Shown, ed
 		ui.set_input_value(input, &card.href);
 		card.input = Some(input);
 	} else {
-		ui!(ui, pop => <span class="mde-card-url" title={card.href.clone()}>{card.href.clone()}</span>);
+		let url = ui.create(Tag::Span);
+		ui.append(pop, url);
+		ui!(patch ui, url => <span class="mde-card-url" title={card.href.clone()}>{card.href.clone()}</span>);
 		for (label, title, act) in [
 			(
 				stencil_i18n::tr!("markdown_link.edit"),
@@ -256,21 +248,46 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, shown: Shown, ed
 				Act::Copy,
 			),
 		] {
-			let b = ui!(ui, pop => <button class="btn sm quiet" title={title}>{label}</button>).root;
-			ui.on(b, EventKind::Click, move |app: &mut A, ev| {
+			let b = ui.create(Tag::Button);
+			ui.append(pop, b);
+			ui!(patch ui, b => <button class="btn sm quiet" title={title}>{label}</button>);
+			ui.on_event(b, EventKind::Click, move |ui, ev| {
 				ev.prevent();
-				button(app, id, act);
+				button(ui, root, act);
 			});
 		}
 	}
-	ui.on(pop, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
-	ui.light_dismiss(pop, None, move |app: &mut A| {
-		let _ = with(app, id, |ed, ui, _| close(ed, ui));
+	ui.on_event(pop, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
+	ui.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+	ui.set_layer_light_dismiss(pop, None);
+	ui.on_event(pop, EventKind::Dismiss, move |ui, ev| {
+		if ev.target == pop {
+			ev.prevent();
+			let _ = with(ui, root, |ed, ui, _| close(ed, ui));
+		}
 	});
 	let input = card.input;
 	ed.chrome.card.card = Some(card);
 	ed.chrome.card.away = None;
-	put(ed, ui, pop, under, Side::Below);
+	put(ed, ui, pop, move |ui| {
+		MarkdownHandle::from_root(root).with_view(ui, |ui, ed| {
+			let anchor = if let Some(a) = under {
+				ui.contains(a).then(|| ui.rect_now(a).raw())
+			} else {
+				let mut rects = Vec::new();
+				ed.editor.selection_rects(ui, &mut rects);
+				rects
+					.into_iter()
+					.reduce(|a, b| a.union(&b))
+					.or_else(|| ed.editor.caret_rect(ui))
+					.or_else(|| ed.editor.node_selection_rect(ui))
+			};
+			if anchor.is_none() {
+				close(ed, ui);
+			}
+			anchor
+		})?
+	});
 	if let Some(input) = input {
 		ui.focus(input);
 	}
@@ -289,9 +306,10 @@ enum Act {
 }
 
 /// A card button.
-fn button<A: EditorHost>(app: &mut A, id: u64, act: Act) {
-	let href = with(app, id, |ed, ui, _| {
+fn button(ui: &mut Document, root: NodeId, act: Act) {
+	let href = with(ui, root, |ed, ui, _| {
 		let card = ed.chrome.card.card.take()?;
+		ui.hide_top_layer(card.pop);
 		ui.remove(card.pop);
 		let href = card.href.clone();
 		match act {
@@ -309,13 +327,16 @@ fn button<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 		}
 	});
 	if let Some(Some(href)) = href {
-		app.open(id, &target_of(&href), Modifiers { primary: true, ..Modifiers::default() });
+		ui.emit(root, EditorAction::Open {
+			target: target_of(&href),
+			mods:   Modifiers { primary: true, ..Modifiers::default() },
+		});
 	}
 }
 
 /// Keys in the card: ⏎ in the field applies it, Esc closes the card; none
 /// reaches the document.
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -323,14 +344,14 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	match press.key {
 		Key::Escape => {
 			ev.prevent();
-			let _ = with(app, id, |ed, ui, _| {
+			let _ = with(ui, root, |ed, ui, _| {
 				close(ed, ui);
 				ed.focus(ui);
 			});
 		},
 		Key::Enter => {
 			let mut out = Vec::new();
-			let applied = with(app, id, |ed, ui, doc| {
+			let applied = with(ui, root, |ed, ui, doc| {
 				let card = ed.chrome.card.card.as_ref()?;
 				let input = card.input?;
 				let url = ui.input_value(input).trim().to_owned();
@@ -346,7 +367,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			if applied.flatten().is_some() {
 				ev.prevent();
 			}
-			report(app, id, out);
+			report(ui, root, out);
 		},
 		_ => {},
 	}
@@ -378,11 +399,7 @@ fn relink(
 }
 
 /// A key in the document while the card shows: Esc closes it.
-pub(super) fn key<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	press: &KeyPress,
-) -> bool {
+pub(super) fn key(ed: &mut MarkdownEditor, ui: &mut Document, press: &KeyPress) -> bool {
 	if press.key == Key::Escape && ed.chrome.card.is_open() {
 		close(ed, ui);
 		return true;
@@ -392,7 +409,7 @@ pub(super) fn key<A: EditorHost>(
 
 /// A press in the document: one on the card (not its controls) is the
 /// card's.
-pub(super) fn press<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, target: NodeId) -> bool {
+pub(super) fn press(ed: &MarkdownEditor, ui: &Document, target: NodeId) -> bool {
 	ed.chrome
 		.card
 		.pop()
@@ -400,7 +417,7 @@ pub(super) fn press<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, target: NodeId)
 }
 
 /// The scroller scrolled: a hovered card hides, a field follows the text.
-pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn scrolled(ed: &mut MarkdownEditor, ui: &mut Document) {
 	ed.chrome.card.hover = None;
 	if !ed.chrome.card.is_editing() {
 		close(ed, ui);
@@ -408,10 +425,11 @@ pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 }
 
 /// Closes the card (and forgets a pending one).
-pub(in crate::markdown) fn close<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(in crate::markdown) fn close(ed: &mut MarkdownEditor, ui: &mut Document) {
 	let st = &mut ed.chrome.card;
 	st.away = None;
 	if let Some(c) = st.card.take() {
+		ui.hide_top_layer(c.pop);
 		ui.remove(c.pop);
 	}
 }

@@ -64,7 +64,6 @@ mod margin;
 
 use std::{
 	cell::RefCell,
-	marker::PhantomData,
 	ops::Range,
 	rc::{Rc, Weak},
 };
@@ -78,18 +77,19 @@ use stencil_markdown::edit::{
 use stencil_markdown_view::{Builder, Hooks};
 use stencil_math::{Rect, Vec2};
 use stencil_term::Node;
+use stencil_tern_icons::Icon;
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, HasUi, Key, NodeId, PointerButton, ScrollBehavior,
-	ScrollBlock, Tag, TimerId, Ui,
+	BeforeInput, Document, EditCommand, Event, EventKind, Key, NodeId, PointerButton,
+	ScrollBehavior, ScrollBlock, Tag, TimerId,
 	css::{Length, Property as P},
-	gfx,
+	gfx, ui,
 };
 
 use self::history::{History, Snap};
 use crate::{
 	kinds::editing::byte_to_utf16,
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Output, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
 };
 
 /// How long typing pauses before its `change` goes (ms of document time).
@@ -117,23 +117,21 @@ pub struct Doc {
 /// their source, code unhighlighted) but, while reading, a mermaid fence
 /// as its diagram (kit's figure, with its Source toggle and Copy, as an
 /// `md` node draws one).
-struct Views<A> {
+struct Views {
 	/// Mermaid fences draw as diagrams (not editing).
 	figures: bool,
 	/// The view state a figure's Copy queues [`Output::Copy`] on.
 	st:      Weak<RefCell<State>>,
-	/// The app it draws for.
-	app:     PhantomData<fn() -> A>,
 }
 
-impl<A: HasUi> NodeViews<A> for Views<A> {
-	fn render(&mut self, ui: &mut Ui<A>, node: &MdNode) -> Option<NodeView> {
+impl NodeViews for Views {
+	fn render(&mut self, ui: &mut Document, node: &MdNode) -> Option<NodeView> {
 		if !self.figures || !is_mermaid(node) {
 			return None;
 		}
 		let st = self.st.clone();
-		let hooks = Hooks::<A> {
-			on_copy: Some(Rc::new(move |_: &mut A, text: &str| {
+		let hooks = Hooks {
+			on_copy: Some(Rc::new(move |_: &mut Document, text: &str| {
 				if let Some(st) = st.upgrade()
 					&& let Ok(mut st) = st.try_borrow_mut()
 				{
@@ -201,13 +199,15 @@ enum Face {
 /// One drawn card.
 struct Card {
 	/// The comment id, or [`DRAFT`].
-	key:  String,
+	key:   String,
 	/// Its element.
-	el:   NodeId,
+	el:    NodeId,
 	/// What it shows (`None`: nothing yet).
-	face: Option<Face>,
+	face:  Option<Face>,
+	/// The current source range to measure after the text wraps.
+	range: Option<Range<usize>>,
 	/// The top drawn (px, the margin's).
-	top:  f32,
+	top:   f32,
 }
 
 /// Absolutely placed boxes of one class (tints, selection rects), reused.
@@ -220,13 +220,7 @@ struct Boxes {
 impl Boxes {
 	/// Draws `rects` (content px, each with `.active`) as `class` boxes in
 	/// `parent`, touching only what changed.
-	fn set<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		class: &str,
-		rects: &[(Rect, bool)],
-	) {
+	fn set(&mut self, ui: &mut Document, parent: NodeId, class: &str, rects: &[(Rect, bool)]) {
 		while self.els.len() < rects.len() {
 			let el = ui.create(Tag::Div);
 			ui.add_class(el, class);
@@ -302,6 +296,8 @@ struct Live {
 	noting:   Option<String>,
 	/// The drawn cards.
 	cards:    Vec<Card>,
+	/// A placement pass is waiting for the editor and cards to lay out.
+	placing:  bool,
 	/// The tints.
 	tints:    Boxes,
 	/// Each tint's comment key and rect (content px), for clicks.
@@ -331,14 +327,14 @@ struct Live {
 impl Live {
 	/// The node views for the text as it shows now: diagrams unless
 	/// editing.
-	fn views<A>(&self) -> Views<A> {
-		Views { figures: !self.editing, st: self.st.clone(), app: PhantomData }
+	fn views(&self) -> Views {
+		Views { figures: !self.editing, st: self.st.clone() }
 	}
 }
 
 /// Draws the mermaid fences again for what the doc does now: diagrams
 /// while reading, their source while editing.
-fn redraw_figures<A: HasUi>(ui: &mut Ui<A>, live: &mut Live) {
+fn redraw_figures(ui: &mut Document, live: &mut Live) {
 	let mut at = Vec::new();
 	live.editor.state().doc.descendants(&mut |node, pos, _, _| {
 		if is_mermaid(node) {
@@ -346,21 +342,18 @@ fn redraw_figures<A: HasUi>(ui: &mut Ui<A>, live: &mut Live) {
 		}
 		true
 	});
-	let mut views = live.views::<A>();
+	let mut views = live.views();
 	for pos in at {
 		live.editor.view_mut().redraw(ui, pos, &mut views);
 	}
 }
 
 /// Builds or patches a `doc` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		build(cx, node, m);
 	}
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
-	if !pass.props {
-		return;
-	}
 	let el = m.el;
 	let p = Props(node.props());
 	let Some(live) = m.state::<Doc>().live.as_mut() else {
@@ -398,28 +391,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Lays out the tints, the margin, the caret and the bubble, and runs a
 /// pending `jump` (layout is up to date).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let Some(live) = m.state::<Doc>().live.as_mut() else {
 		return;
 	};
-	if let Some(heading) = live.jump_due.take() {
-		jump(cx.ui, live, heading);
-	}
 	relayout(cx.ui, live, el);
 }
 
 /// The node is going: its pending `change` (and the end of editing) goes
 /// to the program, its timers stop.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &mut Mounted) {
+pub fn unmount(ui: &mut Document, st: &mut State, m: &mut Mounted) {
 	let el = m.el;
 	let Some(live) = m.state::<Doc>().live.as_mut() else {
 		return;
 	};
 	let mut out = stop_editing(ui, live, el, false);
 	out.extend(flush(ui, live));
-	for timer in [live.still.take(), live.pause.take()].into_iter().flatten() {
-		ui.cancel_timer(timer);
+	if let Some(timer) = live.still.take() {
+		ui.cancel_timer_for(live.bubble, timer);
 	}
 	for ev in out {
 		st.event(ev);
@@ -428,7 +418,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &mut Mounted) {
 
 /// Whether a `doc` of `st` is being edited with focus inside it: its keys
 /// are its own, never the program's.
-pub fn editing<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+pub fn editing(st: &State, ui: &Document) -> bool {
 	let focus = ui.focused();
 	st.nodes.values().any(|m| {
 		m.get::<Doc>()
@@ -439,7 +429,7 @@ pub fn editing<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 
 /// Ends editing in every `doc` of `st` (Escape), focus going back where it
 /// was; whether one was editing.
-pub fn leave_all<A: HasUi>(st: &mut State, ui: &mut Ui<A>) -> bool {
+pub fn leave_all(st: &mut State, ui: &mut Document) -> bool {
 	let mut out = Vec::new();
 	for m in st.nodes.values_mut() {
 		let el = m.el;
@@ -462,11 +452,11 @@ pub fn leave_all<A: HasUi>(st: &mut State, ui: &mut Ui<A>) -> bool {
 // Building
 
 /// Creates the DOM, the editor and the handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let st = Rc::downgrade(cx.rc);
 	let ui = &mut *cx.ui;
 	let el = m.el;
-	let div = |ui: &mut Ui<A>, parent: NodeId, class: &str| {
+	let div = |ui: &mut Document, parent: NodeId, class: &str| {
 		let d = ui.create(Tag::Div);
 		ui.add_class(d, class);
 		ui.append(parent, d);
@@ -498,7 +488,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	ui.set_text(copy, &tr!("doc.copy"));
 	ui.append(bubble, copy);
 	let src = node.text();
-	let mut views = Views { figures: true, st: st.clone(), app: PhantomData };
+	let mut views = Views { figures: true, st: st.clone() };
 	let mut editor = Editor::mount(ui, text, src, &mut views);
 	// Read-only until a double click: a plain element the document
 	// selection runs through, never the keyboard's.
@@ -528,6 +518,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		active: None,
 		noting: None,
 		cards: Vec::new(),
+		placing: false,
 		tints: Boxes::default(),
 		hits: Vec::new(),
 		sels: Boxes::default(),
@@ -607,7 +598,7 @@ fn settle_comments(live: &mut Live) {
 /// Takes a new `text` prop: unless it is what the doc shows or what it last
 /// sent (the echo of an older change), it replaces the text where it
 /// differs.
-fn read_prop<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, text: &str) {
+fn read_prop(ui: &mut Document, live: &mut Live, text: &str) {
 	if text == live.prop {
 		return;
 	}
@@ -626,9 +617,9 @@ fn read_prop<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, text: &str) {
 
 /// Replaces the editor's text with `text` where they differ, the selection
 /// mapped through (or `sel`, source offsets in `text`).
-fn replace<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, text: &str, sel: Option<(usize, usize)>) {
+fn replace(ui: &mut Document, live: &mut Live, text: &str, sel: Option<(usize, usize)>) {
 	let (range, len) = splice(live.editor.text(), text);
-	let mut views = live.views::<A>();
+	let mut views = live.views();
 	live
 		.editor
 		.read_text(ui, &[(range, len)], text, sel, &mut views);
@@ -664,11 +655,11 @@ fn splice(old: &str, new: &str) -> (Range<usize>, usize) {
 
 /// Runs `f` on doc `id`'s state and its element, then queues the events it
 /// returns.
-fn with<A: 'static>(
+fn with(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	id: &str,
-	f: impl FnOnce(&mut Ui<A>, &mut Live, NodeId) -> Vec<Value>,
+	f: impl FnOnce(&mut Document, &mut Live, NodeId) -> Vec<Value>,
 ) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
@@ -688,7 +679,7 @@ fn with<A: 'static>(
 
 /// Copies the source of the range the bubble offers (the bubble's Copy: a
 /// phone has no copy shortcut) and hides the bubble.
-fn copy_offer<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn copy_offer(st: &mut State, ui: &mut Document, id: &str) {
 	let Some(live) = st
 		.nodes
 		.get_mut(id)
@@ -711,7 +702,7 @@ fn copy_offer<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 }
 
 /// Queues events `out` for the program.
-fn emit<A: 'static>(st: &mut State, ui: &mut Ui<A>, out: Vec<Value>) {
+fn emit(st: &mut State, ui: &mut Document, out: Vec<Value>) {
 	if out.is_empty() {
 		return;
 	}
@@ -724,30 +715,47 @@ fn emit<A: 'static>(st: &mut State, ui: &mut Ui<A>, out: Vec<Value>) {
 }
 
 /// Runs `f` on doc `id` `ms` from now (document time).
-fn after<A: HasUi>(
-	ui: &mut Ui<A>,
+fn after(
+	ui: &mut Document,
+	owner: NodeId,
 	rc: &Rc<RefCell<State>>,
 	id: &str,
 	ms: f64,
-	f: fn(&mut Ui<A>, &mut Live, NodeId) -> Vec<Value>,
+	f: fn(&mut Document, &mut Live, NodeId) -> Vec<Value>,
 ) -> TimerId {
-	let (rc, id) = (Rc::clone(rc), id.to_owned());
-	ui.after(ms, move |app: &mut A| {
-		if let Ok(mut st) = rc.try_borrow_mut() {
-			with(&mut st, app.ui(), &id, f);
-		}
-	})
+	let id = id.to_owned();
+	view::after(ui, owner, rc, ms, move |st, ui| with(st, ui, &id, f))
+}
+
+/// Read the current editor state when the owning element has a measured box.
+fn after_layout(
+	ui: &mut Document,
+	owner: NodeId,
+	live: &Live,
+	f: impl FnOnce(&mut Document, &mut Live, NodeId) + 'static,
+) {
+	let Some(rc) = live.st.upgrade() else { return };
+	let id = live.id.clone();
+	ui.after_layout(
+		owner,
+		view::isolated_task(&rc, move |st, ui| {
+			with(st, ui, &id, |ui, live, el| {
+				f(ui, live, el);
+				Vec::new()
+			});
+		}),
+	);
 }
 
 /// Whether `node` is `root` or inside it.
-fn within<A: 'static>(ui: &Ui<A>, node: NodeId, root: NodeId) -> bool {
+fn within(ui: &Document, node: NodeId, root: NodeId) -> bool {
 	node == root || ui.ancestors(node).any(|a| a == root)
 }
 
 /// The `change` of the edits not sent yet, if any.
-fn flush<A: 'static>(ui: &mut Ui<A>, live: &mut Live) -> Option<Value> {
+fn flush(ui: &mut Document, live: &mut Live) -> Option<Value> {
 	if let Some(timer) = live.pause.take() {
-		ui.cancel_timer(timer);
+		ui.cancel_timer_for(live.editor.root(), timer);
 	}
 	let text = live.editor.text();
 	if text == live.sent {
@@ -759,7 +767,7 @@ fn flush<A: 'static>(ui: &mut Ui<A>, live: &mut Live) -> Option<Value> {
 
 /// Starts editing at viewport point (`x`, `y`), the mermaid fences drawn
 /// as their source first.
-fn enter<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32) -> Vec<Value> {
+fn enter(ui: &mut Document, live: &mut Live, el: NodeId, x: f32, y: f32) -> Vec<Value> {
 	if live.editing || !live.edit {
 		return Vec::new();
 	}
@@ -772,7 +780,7 @@ fn enter<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32) 
 	ui.toggle_class(el, "editing", true);
 	redraw_figures(ui, live);
 	let at = clamp(ui, root, x, y);
-	let mut views = live.views::<A>();
+	let mut views = live.views();
 	live.editor.pointer_down(
 		ui,
 		at.x,
@@ -790,7 +798,7 @@ fn enter<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32) 
 
 /// Ends editing ([`stop_editing`]) and draws the mermaid fences as
 /// diagrams again.
-fn leave<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, restore: bool) -> Vec<Value> {
+fn leave(ui: &mut Document, live: &mut Live, el: NodeId, restore: bool) -> Vec<Value> {
 	let out = stop_editing(ui, live, el, restore);
 	if !out.is_empty() {
 		redraw_figures(ui, live);
@@ -800,12 +808,7 @@ fn leave<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, restore: bool) -
 
 /// Ends editing: the edits go, the root is a plain element again, and
 /// (`restore`) focus goes back where it was before editing.
-fn stop_editing<A: 'static>(
-	ui: &mut Ui<A>,
-	live: &mut Live,
-	el: NodeId,
-	restore: bool,
-) -> Vec<Value> {
+fn stop_editing(ui: &mut Document, live: &mut Live, el: NodeId, restore: bool) -> Vec<Value> {
 	if !live.editing {
 		return Vec::new();
 	}
@@ -842,8 +845,8 @@ fn stop_editing<A: 'static>(
 
 /// Point (`x`, `y`) moved inside the editor's column, as a press beside
 /// the text lands on the line there.
-fn clamp<A: 'static>(ui: &Ui<A>, root: NodeId, x: f32, y: f32) -> Vec2 {
-	let r = ui.rect_now(root);
+fn clamp(ui: &Document, root: NodeId, x: f32, y: f32) -> Vec2 {
+	let r = ui.rect_now(root).raw();
 	let lo = r.origin() + Vec2::ONE;
 	let hi = (r.max() - Vec2::ONE).max(lo);
 	Vec2::new(x, y).clamp(lo, hi)
@@ -859,7 +862,7 @@ struct Drained {
 }
 
 /// Takes the editor's events: a text change becomes a history step.
-fn drain<A: 'static>(ui: &Ui<A>, live: &mut Live) -> Drained {
+fn drain(ui: &Document, live: &mut Live) -> Drained {
 	let mut d = Drained::default();
 	let mut first = None;
 	for ev in live.editor.take_events() {
@@ -885,12 +888,13 @@ fn drain<A: 'static>(ui: &Ui<A>, live: &mut Live) -> Drained {
 
 /// After an edit or a selection move: the `change` waits for typing to
 /// pause, the bubble for the selection to hold still.
-fn follow<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, live: &mut Live, d: Drained) {
+fn follow(ui: &mut Document, rc: &Rc<RefCell<State>>, live: &mut Live, d: Drained) {
 	if d.changed {
+		let root = live.editor.root();
 		if let Some(timer) = live.pause.take() {
-			ui.cancel_timer(timer);
+			ui.cancel_timer_for(root, timer);
 		}
-		live.pause = Some(after(ui, rc, &live.id, PAUSE_MS, |ui, live, _| {
+		live.pause = Some(after(ui, root, rc, &live.id, PAUSE_MS, |ui, live, _| {
 			live.pause = None;
 			flush(ui, live).into_iter().collect()
 		}));
@@ -902,14 +906,14 @@ fn follow<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, live: &mut Live, d:
 }
 
 /// (Re)starts the bubble's wait for the selection to hold still.
-fn hold<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, live: &mut Live) {
+fn hold(ui: &mut Document, rc: &Rc<RefCell<State>>, live: &mut Live) {
 	if let Some(timer) = live.still.take() {
-		ui.cancel_timer(timer);
+		ui.cancel_timer_for(live.bubble, timer);
 	}
 	if !live.comment {
 		return;
 	}
-	live.still = Some(after(ui, rc, &live.id, STILL_MS, |ui, live, el| {
+	live.still = Some(after(ui, live.bubble, rc, &live.id, STILL_MS, |ui, live, el| {
 		live.still = None;
 		if !live.drag {
 			live.offer = selected(ui, live);
@@ -921,7 +925,7 @@ fn hold<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, live: &mut Live) {
 
 /// Undo (`redo`: redo): the text goes back to the step's, with its
 /// selection.
-fn history<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, redo: bool) -> bool {
+fn history(ui: &mut Document, live: &mut Live, redo: bool) -> bool {
 	let current =
 		Snap { text: live.editor.text().to_owned(), sel: live.editor.selection_offsets() };
 	let Some(snap) = live.history.step(redo, current) else {
@@ -933,7 +937,7 @@ fn history<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, redo: bool) -> bool {
 
 /// The source range of the selection, trimmed of whitespace; `None` when
 /// nothing (or only whitespace) is selected in the text.
-fn selected<A: 'static>(ui: &Ui<A>, live: &Live) -> Option<Range<usize>> {
+fn selected(ui: &Document, live: &Live) -> Option<Range<usize>> {
 	let ed = &live.editor;
 	let (a, b) = if live.editing {
 		let sel = ed.state().selection;
@@ -975,7 +979,7 @@ enum Hit {
 }
 
 /// What `target` is in doc `live`.
-fn hit<A: 'static>(ui: &Ui<A>, live: &Live, target: NodeId) -> Hit {
+fn hit(ui: &Document, live: &Live, target: NodeId) -> Hit {
 	if within(ui, target, live.bubble) {
 		Hit::Bubble
 	} else if within(ui, target, live.margin) {
@@ -992,13 +996,7 @@ fn hit<A: 'static>(ui: &Ui<A>, live: &Live, target: NodeId) -> Hit {
 /// A press: while editing, the editor's (caret, words, drags) and kept
 /// from the pane, which would take the keyboard back; a card's field takes
 /// focus; the bubble and the cards keep focus where it is.
-fn press<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	ev: &mut Event,
-	id: &str,
-	rc: &Rc<RefCell<State>>,
-) {
+fn press(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str, rc: &Rc<RefCell<State>>) {
 	let phone = st.host.phone;
 	with(st, ui, id, |ui, live, el| {
 		match hit(ui, live, ev.target) {
@@ -1050,7 +1048,7 @@ fn press<A: HasUi>(
 			ev.button,
 			ev.clicks.max(1),
 			ev.mods,
-			&mut live.views::<A>(),
+			&mut live.views(),
 		);
 		let d = drain(ui, live);
 		if live.editor.dragging() {
@@ -1064,9 +1062,9 @@ fn press<A: HasUi>(
 }
 
 /// A drag extends the editor's selection.
-fn pointer_move<A: HasUi>(
+fn pointer_move(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	ev: &mut Event,
 	id: &str,
 	rc: &Rc<RefCell<State>>,
@@ -1076,9 +1074,7 @@ fn pointer_move<A: HasUi>(
 			return Vec::new();
 		}
 		ev.stop();
-		live
-			.editor
-			.pointer_move(ui, ev.x, ev.y, &mut live.views::<A>());
+		live.editor.pointer_move(ui, ev.x, ev.y, &mut live.views());
 		let d = drain(ui, live);
 		follow(ui, rc, live, d);
 		relayout(ui, live, el);
@@ -1088,13 +1084,7 @@ fn pointer_move<A: HasUi>(
 
 /// The release: a drag ends; a selection held still from here offers the
 /// bubble.
-fn release<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	ev: &mut Event,
-	id: &str,
-	rc: &Rc<RefCell<State>>,
-) {
+fn release(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str, rc: &Rc<RefCell<State>>) {
 	with(st, ui, id, |ui, live, _| {
 		if live.drag {
 			live.drag = false;
@@ -1110,13 +1100,7 @@ fn release<A: HasUi>(
 }
 
 /// A double click on the text starts editing there.
-fn dblclick<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	ev: &mut Event,
-	id: &str,
-	_rc: &Rc<RefCell<State>>,
-) {
+fn dblclick(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str, _rc: &Rc<RefCell<State>>) {
 	with(st, ui, id, |ui, live, el| {
 		if live.editing || !live.edit || !matches!(hit(ui, live, ev.target), Hit::Text) {
 			return Vec::new();
@@ -1130,13 +1114,7 @@ fn dblclick<A: HasUi>(
 }
 
 /// Clicks on the bubble, the cards and the tints.
-fn click<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	ev: &mut Event,
-	id: &str,
-	_rc: &Rc<RefCell<State>>,
-) {
+fn click(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str, _rc: &Rc<RefCell<State>>) {
 	if ui.closest(ev.target, ".sf-doc-bubble-copy").is_some() {
 		ev.stop();
 		copy_offer(st, ui, id);
@@ -1201,13 +1179,7 @@ fn click<A: HasUi>(
 
 /// Keys: a card field's Enter saves and Esc cancels; while editing, Esc
 /// ends it and the rest are the editor's.
-fn keydown<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	ev: &mut Event,
-	id: &str,
-	rc: &Rc<RefCell<State>>,
-) {
+fn keydown(st: &mut State, ui: &mut Document, ev: &mut Event, id: &str, rc: &Rc<RefCell<State>>) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -1242,7 +1214,7 @@ fn keydown<A: HasUi>(
 			relayout(ui, live, el);
 			return out;
 		}
-		if live.editor.key_down(ui, &press, &mut live.views::<A>()) {
+		if live.editor.key_down(ui, &press, &mut live.views()) {
 			ev.prevent();
 			ev.stop();
 		}
@@ -1255,9 +1227,9 @@ fn keydown<A: HasUi>(
 
 /// Text input while editing: typing, composition, commands, paste; undo and
 /// redo are the doc's history.
-fn before_input<A: HasUi>(
+fn before_input(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	ev: &mut Event,
 	id: &str,
 	rc: &Rc<RefCell<State>>,
@@ -1280,7 +1252,7 @@ fn before_input<A: HasUi>(
 			BeforeInput::Paste(text) if text.is_empty() => true,
 			BeforeInput::Select { .. } => false,
 			_ => {
-				let handled = live.editor.before_input(ui, &input, &mut live.views::<A>());
+				let handled = live.editor.before_input(ui, &input, &mut live.views());
 				let d = drain(ui, live);
 				follow(ui, rc, live, d);
 				handled
@@ -1298,16 +1270,10 @@ fn before_input<A: HasUi>(
 
 /// The editor lost focus: unless it went to a part of the doc (a card's
 /// field), editing ends once focus has settled.
-fn blur<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	_ev: &mut Event,
-	id: &str,
-	rc: &Rc<RefCell<State>>,
-) {
+fn blur(st: &mut State, ui: &mut Document, _ev: &mut Event, id: &str, rc: &Rc<RefCell<State>>) {
 	with(st, ui, id, |ui, live, _| {
 		if live.editing {
-			let _ = after(ui, rc, id, 0.0, |ui, live, el| {
+			let _ = after(ui, live.editor.root(), rc, id, 0.0, |ui, live, el| {
 				let inside = ui.focused().is_some_and(|f| within(ui, f, el));
 				if live.editing && !inside {
 					let out = leave(ui, live, el, false);
@@ -1322,9 +1288,9 @@ fn blur<A: HasUi>(
 }
 
 /// The doc scrolled: the bubble follows its line.
-fn scrolled<A: HasUi>(
+fn scrolled(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	_ev: &mut Event,
 	id: &str,
 	_rc: &Rc<RefCell<State>>,
@@ -1339,7 +1305,7 @@ fn scrolled<A: HasUi>(
 // Comments
 
 /// The bubble's Comment: a draft on the offered range, its field focused.
-fn start_draft<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) -> Vec<Value> {
+fn start_draft(ui: &mut Document, live: &mut Live, el: NodeId) -> Vec<Value> {
 	let Some(range) = live.offer.take() else {
 		return Vec::new();
 	};
@@ -1360,7 +1326,7 @@ fn start_draft<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) -> Vec<V
 }
 
 /// Opens comment `key`'s note in a field.
-fn open_note<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, key: &str) {
+fn open_note(ui: &mut Document, live: &mut Live, el: NodeId, key: &str) {
 	if live.draft.as_ref().is_some_and(|d| d.sent.is_none()) {
 		live.draft = None;
 	}
@@ -1370,7 +1336,7 @@ fn open_note<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, key: &str)
 }
 
 /// Focuses card `key`'s field, remembering where focus was.
-fn focus_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, key: &str) {
+fn focus_field(ui: &mut Document, live: &mut Live, el: NodeId, key: &str) {
 	let Some(card) = live.cards.iter().find(|c| c.key == key) else {
 		return;
 	};
@@ -1389,7 +1355,7 @@ fn focus_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, key: &st
 
 /// Enter in a card's field: a draft's note goes as a new comment, an edited
 /// note as that comment's; an empty one cancels.
-fn save_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, note: String) -> Vec<Value> {
+fn save_field(ui: &mut Document, live: &mut Live, el: NodeId, note: String) -> Vec<Value> {
 	let mut out = Vec::new();
 	if note.is_empty() {
 		close_field(ui, live, el, false);
@@ -1417,7 +1383,7 @@ fn save_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, note: Str
 /// Closes the open field (Esc, ×, or after a save: `saved`): an unsent
 /// draft goes, a note shows again; focus goes back to the editor while
 /// editing, else where it was.
-fn close_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, saved: bool) {
+fn close_field(ui: &mut Document, live: &mut Live, el: NodeId, saved: bool) {
 	if !saved && live.draft.as_ref().is_some_and(|d| d.sent.is_none()) {
 		live.draft = None;
 		if live.active.as_deref() == Some(DRAFT) {
@@ -1465,19 +1431,13 @@ fn wanted(live: &Live) -> Vec<(String, Option<Range<usize>>, Face)> {
 }
 
 /// Brings the margin's cards in line with the comments, the draft and the
-/// open field (their places come at [`relayout`]); the source range of each
-/// card's quote, in the cards' order.
-fn draw_cards<A: 'static>(
-	ui: &mut Ui<A>,
-	live: &mut Live,
-	el: NodeId,
-) -> Vec<Option<Range<usize>>> {
+/// open field, retaining each quote's range for [`place`].
+fn draw_cards(ui: &mut Document, live: &mut Live, el: NodeId) {
 	let wanted = wanted(live);
 	let narrow = ui.box_size(el).w / px_scale(ui, el) < NARROW;
 	ui.toggle_class(el, "narrow", narrow);
 	ui.toggle_class(el, "margin", !narrow && !wanted.is_empty());
 	let mut kept = Vec::with_capacity(wanted.len());
-	let mut ranges = Vec::with_capacity(wanted.len());
 	for (key, range, face) in wanted {
 		let mut card = if let Some(i) = live.cards.iter().position(|c| c.key == key) {
 			live.cards.swap_remove(i)
@@ -1488,12 +1448,12 @@ fn draw_cards<A: 'static>(
 				ui.set_attr(card, "data-id", key.clone());
 			}
 			ui.append(live.margin, card);
-			Card { key, el: card, face: None, top: f32::NAN }
+			Card { key, el: card, face: None, range: None, top: f32::NAN }
 		};
 		ui.toggle_class(card.el, "draft", card.key == DRAFT);
 		ui.toggle_class(card.el, "saved", matches!(face, Face::Sent(_)));
 		ui.toggle_class(card.el, "orphan", range.is_none());
-		ranges.push(range);
+		card.range = range;
 		ui.toggle_class(card.el, "active", live.active.as_deref() == Some(card.key.as_str()));
 		if card.face.as_ref() != Some(&face) {
 			fill(ui, card.el, &card.key, &face);
@@ -1505,50 +1465,38 @@ fn draw_cards<A: 'static>(
 		ui.remove(card.el);
 	}
 	live.cards = kept;
-	ranges
 }
 
 /// Draws a card's content for `face`.
-fn fill<A: 'static>(ui: &mut Ui<A>, card: NodeId, key: &str, face: &Face) {
-	for kid in ui.children(card).to_vec() {
-		ui.remove(kid);
-	}
+fn fill(ui: &mut Document, card: NodeId, key: &str, face: &Face) {
 	let (text, field) = match face {
 		Face::Note(t) | Face::Sent(t) => (t.as_str(), false),
 		Face::Field(t) => (t.as_str(), true),
 	};
-	if field {
-		let input = ui.create(Tag::Textarea);
-		ui.add_class(input, "sf-doc-field");
-		let label = if key == DRAFT {
-			tr!("doc.comment")
-		} else {
-			tr!("doc.edit_comment")
-		};
-		ui.set_attr(input, "aria-label", label);
-		ui.set_attr(input, "placeholder", tr!("doc.comment"));
-		ui.set_attr(input, "rows", "2");
-		ui.append(card, input);
-		ui.set_input_value(input, text);
+	let delete = if key == DRAFT {
+		tr!("doc.discard_comment")
 	} else {
-		let note = ui.create(Tag::Div);
-		ui.add_class(note, "sf-doc-note");
-		ui.set_text(note, text);
-		ui.append(card, note);
-	}
-	if !matches!(face, Face::Sent(_)) {
-		let del = ui.create(Tag::Button);
-		ui.add_class(del, "sf-doc-del");
-		ui.set_attr(del, "type", "button");
-		let label = if key == DRAFT {
-			tr!("doc.discard_comment")
-		} else {
-			tr!("doc.delete_comment")
-		};
-		ui.set_attr(del, "aria-label", label.clone());
-		ui.set_attr(del, "title", label);
-		super::chips::append_icon(ui, del, stencil_tern_icons::Icon::X);
-		ui.append(card, del);
+		tr!("doc.delete_comment")
+	};
+	let mut input = NodeId::default();
+	ui!(patch ui, card =>
+		<div>
+			if field {
+				<textarea ref={&mut input} class="sf-doc-field" rows="2"
+					aria-label={if key == DRAFT { tr!("doc.comment") } else { tr!("doc.edit_comment") }}
+					placeholder={tr!("doc.comment")}/>
+			} else {
+				<div class="sf-doc-note">{text}</div>
+			}
+			if !matches!(face, Face::Sent(_)) {
+				<button class="sf-doc-del" type="button" aria-label={delete.clone()} title={delete}>
+					<i:x aria-hidden="true"/>
+				</button>
+			}
+		</div>
+	);
+	if field {
+		ui.set_input_value(input, text);
 	}
 }
 
@@ -1559,9 +1507,9 @@ fn fill<A: 'static>(ui: &mut Ui<A>, card: NodeId, key: &str, face: &Face) {
 /// transform over it (the sheet's pop-in). Rects are viewport px, styles
 /// CSS px; dividing by `zoom` alone puts what is placed while a transform
 /// runs off by the transform's scale for good.
-fn px_scale<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> f32 {
-	let zoom = ui.current_zoom(el);
-	let (laid, drawn) = (ui.box_size(el).w, ui.rect_now(el).w);
+fn px_scale(ui: &Document, el: NodeId) -> f32 {
+	let zoom = ui.node(el).style().computed.zoom();
+	let (laid, drawn) = (ui.box_size(el).w, ui.rect_now(el).raw().w);
 	if laid > 0.0 && drawn > 0.0 {
 		zoom * drawn / laid
 	} else {
@@ -1571,19 +1519,14 @@ fn px_scale<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> f32 {
 
 /// Viewport point (`x`, `y`) in content px (the scroller's content box,
 /// scrolled with it).
-fn to_content<A: 'static>(ui: &mut Ui<A>, live: &Live, x: f32, y: f32) -> Vec2 {
+fn to_content(ui: &mut Document, live: &Live, x: f32, y: f32) -> Vec2 {
 	let z = px_scale(ui, live.scroll);
-	let o = ui.rect_now(live.hls);
+	let o = ui.rect_now(live.hls).raw();
 	(Vec2::new(x, y) - o.origin()) / z
 }
 
 /// The rects (viewport px) covering source range `range`.
-fn range_rects<A: 'static>(
-	ui: &mut Ui<A>,
-	live: &Live,
-	range: &Range<usize>,
-	out: &mut Vec<gfx::Rect>,
-) {
+fn range_rects(ui: &mut Document, live: &Live, range: &Range<usize>, out: &mut Vec<gfx::Rect>) {
 	let ed = &live.editor;
 	let (a, b) = (ed.pos_of(range.start), ed.pos_of(range.end));
 	if a < b {
@@ -1593,14 +1536,29 @@ fn range_rects<A: 'static>(
 
 /// Lays out what is drawn from the editor's geometry: the tints, the
 /// cards, the caret and selection while editing, and the bubble.
-fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
+fn relayout(ui: &mut Document, live: &mut Live, el: NodeId) {
 	// The cards first: whether a margin shows moves the text's lines.
-	let ranges = draw_cards(ui, live, el);
+	draw_cards(ui, live, el);
+	if live.placing {
+		return;
+	}
 	if ui.frame_layout_pending() {
-		ui.flush();
+		live.placing = true;
+		after_layout(ui, el, live, place);
+	} else {
+		place(ui, live, el);
+	}
+}
+
+/// Measures the text and cards together. Highlights and selections are
+/// absolute overlays and do not change the measured card heights.
+fn place(ui: &mut Document, live: &mut Live, el: NodeId) {
+	live.placing = false;
+	if let Some(heading) = live.jump_due.take() {
+		jump(ui, live, heading);
 	}
 	let z = px_scale(ui, live.scroll);
-	let o = ui.rect_now(live.hls);
+	let o = ui.rect_now(live.hls).raw();
 	let local = |r: gfx::Rect| Rect::from_origin_size((r.origin() - o.origin()) / z, r.size() / z);
 	// Tints, and where each card goes: beside its quote's first line, or
 	// under its last one in a narrow doc (`.narrow` shows only the active
@@ -1608,13 +1566,14 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 	let narrow = ui.has_class(el, "narrow");
 	let mut tints = Vec::new();
 	let mut hits = Vec::new();
-	let mut anchors = Vec::with_capacity(ranges.len());
+	let mut anchors = Vec::with_capacity(live.cards.len());
+	let mut heights = Vec::with_capacity(live.cards.len());
 	let mut rects = Vec::new();
-	for (i, range) in ranges.iter().enumerate() {
-		let key = live.cards[i].key.clone();
-		let active = live.active.as_deref() == Some(key.as_str());
+	for card in &live.cards {
+		heights.push(ui.rect_now(card.el).raw().h / z);
+		let active = live.active.as_deref() == Some(card.key.as_str());
 		rects.clear();
-		if let Some(range) = range {
+		if let Some(range) = &card.range {
 			range_rects(ui, live, range, &mut rects);
 		}
 		let anchor = if narrow {
@@ -1629,19 +1588,11 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 		for r in &rects {
 			let r = local(*r);
 			tints.push((r, active));
-			hits.push((key.clone(), r));
+			hits.push((card.key.clone(), r));
 		}
 	}
 	live.tints.set(ui, live.hls, "sf-doc-hl", &tints);
 	live.hits = hits;
-	// Cards: measured, then stacked from their quotes' lines.
-	if ui.frame_layout_pending() {
-		ui.flush();
-	}
-	let mut heights = Vec::with_capacity(live.cards.len());
-	for card in &live.cards {
-		heights.push(ui.rect_now(card.el).h / z);
-	}
 	// Orphans first, in their order; anchors only grow after them.
 	let mut floor = 0.0_f32;
 	for a in &mut anchors {
@@ -1672,7 +1623,7 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 }
 
 /// The caret, the selection and the composition while editing.
-fn draw_editing<A: 'static>(ui: &mut Ui<A>, live: &mut Live, local: &impl Fn(gfx::Rect) -> Rect) {
+fn draw_editing(ui: &mut Document, live: &mut Live, local: &impl Fn(gfx::Rect) -> Rect) {
 	if !live.editing {
 		return;
 	}
@@ -1680,29 +1631,47 @@ fn draw_editing<A: 'static>(ui: &mut Ui<A>, live: &mut Live, local: &impl Fn(gfx
 	live.editor.selection_rects(ui, &mut rects);
 	let sels: Vec<_> = rects.iter().map(|r| (local(*r), false)).collect();
 	live.sels.set(ui, live.over, "sf-doc-sel", &sels);
-	let caret = preedit(ui, live, local).or_else(|| live.editor.caret_rect(ui));
-	match caret {
-		Some(c) => {
-			let root = live.editor.root();
-			ui.set_edit_caret(root, gfx::Rect::from_origin_size(c.origin(), gfx::Size::new(1.0, c.h)));
-			let r = local(c);
-			ui.style(live.caret)
-				.set(P::Left, r.x)
-				.set(P::Top, r.y)
-				.set(P::Height, r.h);
-			ui.toggle_class(live.caret, "on", true);
-		},
-		None => ui.toggle_class(live.caret, "on", false),
+	if let Some(span) = preedit(ui, live, local) {
+		// Its final width puts the caret at the end of the composition.
+		after_layout(ui, span, live, move |ui, live, _| {
+			let b = ui.rect_now(span).raw();
+			let c = gfx::Rect::from_origin_size(b.max().with_y(b.y), gfx::Size::new(0.0, b.h));
+			let z = px_scale(ui, live.scroll);
+			let o = ui.rect_now(live.hls).raw();
+			set_caret(
+				ui,
+				live,
+				c,
+				Rect::from_origin_size((c.origin() - o.origin()) / z, c.size() / z),
+			);
+		});
+	} else if let Some(c) = live.editor.caret_rect(ui) {
+		set_caret(ui, live, c, local(c));
+	} else {
+		ui.toggle_class(live.caret, "on", false);
 	}
 }
 
+/// Moves both the system's IME anchor and the editor's visible caret.
+fn set_caret(ui: &mut Document, live: &Live, c: gfx::Rect, r: Rect) {
+	ui.set_edit_caret(
+		live.editor.root(),
+		gfx::Rect::from_origin_size(c.origin(), gfx::Size::new(1.0, c.h)),
+	);
+	ui.style(live.caret)
+		.set(P::Left, r.x)
+		.set(P::Top, r.y)
+		.set(P::Height, r.h);
+	ui.toggle_class(live.caret, "on", true);
+}
+
 /// Shows the IME composition at its caret (`span.sf-doc-preedit`) or
-/// removes it; the caret after it (viewport px) while composing.
-fn preedit<A: 'static>(
-	ui: &mut Ui<A>,
+/// removes it; returns the span to measure while composing.
+fn preedit(
+	ui: &mut Document,
 	live: &mut Live,
 	local: &impl Fn(gfx::Rect) -> Rect,
-) -> Option<gfx::Rect> {
+) -> Option<NodeId> {
 	let Some((text, pos)) = live.editor.preedit().map(|p| (p.text.clone(), p.pos)) else {
 		if let Some(el) = live.preedit.take()
 			&& ui.contains(el)
@@ -1728,21 +1697,19 @@ fn preedit<A: 'static>(
 		.set(P::Top, r.y)
 		.set(P::Height, r.h)
 		.set(P::LineHeight, Length::Px(r.h));
-	ui.flush();
-	let b = ui.rect_now(el);
-	Some(gfx::Rect::from_origin_size(b.max().with_y(at.y), gfx::Size::new(0.0, at.h)))
+	Some(el)
 }
 
 /// Shows the bubble over the first line of the offered range, or hides it
 /// when there is none or that line is scrolled away.
-fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &Live, el: NodeId) {
+fn place_bubble(ui: &mut Document, live: &mut Live, el: NodeId) {
 	let Some(range) = live.offer.clone().filter(|_| live.comment) else {
 		ui.toggle_class(live.bubble, "on", false);
 		return;
 	};
 	let mut rects = Vec::new();
 	range_rects(ui, live, &range, &mut rects);
-	let view = ui.rect_now(live.scroll);
+	let view = ui.rect_now(live.scroll).raw();
 	let line = rects
 		.iter()
 		.copied()
@@ -1751,11 +1718,14 @@ fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &Live, el: NodeId) {
 		ui.toggle_class(live.bubble, "on", false);
 		return;
 	};
-	ui.toggle_class(live.bubble, "on", true);
+	if !ui.has_class(live.bubble, "on") {
+		ui.toggle_class(live.bubble, "on", true);
+		after_layout(ui, live.bubble, live, place_bubble);
+		return;
+	}
 	let z = px_scale(ui, el);
-	ui.flush();
-	let b = ui.rect_now(live.bubble);
-	let host = ui.rect_now(el);
+	let b = ui.rect_now(live.bubble).raw();
+	let host = ui.rect_now(el).raw();
 	let max_x = (host.w - b.w).max(0.0);
 	let x = (line.center().x - b.w / 2.0 - host.x).clamp(0.0, max_x);
 	let above = line.y - b.h - BUBBLE_GAP;
@@ -1770,7 +1740,7 @@ fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &Live, el: NodeId) {
 }
 
 /// Hides the bubble and forgets what it offered.
-fn hide_bubble<A: 'static>(ui: &mut Ui<A>, live: &mut Live) {
+fn hide_bubble(ui: &mut Document, live: &mut Live) {
 	live.offer = None;
 	ui.toggle_class(live.bubble, "on", false);
 }
@@ -1778,7 +1748,7 @@ fn hide_bubble<A: 'static>(ui: &mut Ui<A>, live: &mut Live) {
 /// Scrolls heading `n` (document order, every level) to the top of the
 /// doc's scroller, or of the scrollers around it when the doc does not
 /// scroll itself.
-fn jump<A: 'static>(ui: &mut Ui<A>, live: &Live, n: usize) {
+fn jump(ui: &mut Document, live: &Live, n: usize) {
 	let mut found = None;
 	let mut seen = 0;
 	live.editor.state().doc.descendants(&mut |node, pos, _, _| {
@@ -1797,13 +1767,12 @@ fn jump<A: 'static>(ui: &mut Ui<A>, live: &Live, n: usize) {
 	let Some(dom) = found.and_then(|pos| live.editor.view().node_dom(pos)) else {
 		return;
 	};
-	ui.flush();
 	if ui.max_scroll(live.scroll)[1] <= 0.0 {
 		ui.scroll_into_view(dom, ScrollBlock::Start);
 		return;
 	}
 	let z = px_scale(ui, live.scroll);
-	let (h, s) = (ui.rect_now(dom), ui.rect_now(live.scroll));
+	let (h, s) = (ui.rect_now(dom).raw(), ui.rect_now(live.scroll).raw());
 	let top = ui.node(live.scroll).scroll[1] + (h.y - s.y) / z;
 	ui.scroll_to(live.scroll, 0.0, top.max(0.0), ScrollBehavior::Instant);
 }

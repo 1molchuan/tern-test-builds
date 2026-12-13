@@ -50,15 +50,16 @@
 //! they were ([`FADE_OUT_MS`], on a layer over the list, `.tn-vt-ghosts`)
 //! and rows that come fade in ([`FADE_IN_MS`]) as the others slide past.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use stencil_kit::{
-	FieldHandle, ListboxRow, NavGroup, SearchField, Selection, mark_hits,
-	motion::{FlipMotion, FlipSpace, Frame, OUT, flip, flip_keyed, frames, timing},
+	FieldAction, FieldHandle, ListboxRow, NavGroup, NavGroupAction, NavGroupHandle, SearchField,
+	motion::{FlipMotion, Frame, OUT, flip, frames, timing},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, ScrollPhase,
+	Document, Event, EventKind, ExitTransition, InlineStyle, Key, NodeId, ScrollBlock, ScrollPhase,
+	Sheet, Tag,
 	anim::Fill,
 	css::{Keyword, Property},
 	gfx::{Rect, Vec2},
@@ -67,11 +68,39 @@ use stencil_ui::{
 
 use super::{
 	Tern,
-	deck::{self, Deck},
+	deck::Deck,
 	panedrag,
-	tabbar::{self, hint, meta, number, tab_press},
+	reactive::{self, Change, Phase, Reaction},
+	tabbar,
 	tabdrag::{self, List},
+	tabrow,
 };
+
+/// Exists while the list consumes vertical wheels for tab navigation.
+#[derive(Default)]
+struct WheelTabs {
+	travel:   f32,
+	switched: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SpaceKey(u64);
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Vtabs>(&mut app.ui, app.vtabs.list, ());
+}
+
+impl Reaction for Vtabs {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Layout;
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-vtabs", &tabbar::TABS));
+	const SKINS: &'static [Sheet] = &[super::hosts::HOSTS];
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
 use crate::{
 	limits::Limits,
 	session::{
@@ -98,11 +127,8 @@ const FADE_IN_MS: f64 = 120.0;
 /// ([`Settings::wheel_tabs`](crate::settings::Settings)).
 const WHEEL_STEP: f32 = 24.0;
 
-/// One tab row.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Borrowed by the retained row for one layout pass.
 struct Row {
-	/// Index into the session's tabs.
-	index:  usize,
 	/// Tab id.
 	tab:    u64,
 	/// Title.
@@ -131,7 +157,6 @@ struct Row {
 }
 
 /// One host's head ([`heads`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct Head {
 	/// The host.
 	host:  HostId,
@@ -144,7 +169,6 @@ struct Head {
 }
 
 /// One session's group.
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct Group {
 	/// Space id.
 	space:   u64,
@@ -156,100 +180,72 @@ struct Group {
 	rows:    Vec<Row>,
 	/// All its tabs, filter aside.
 	total:   usize,
+	/// Folded unless a filter temporarily opens it.
+	folded:  bool,
 }
 
-/// What the list shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-	/// Host heads in order; empty without remote hosts.
-	heads:     Vec<Head>,
-	/// Groups in order: by host, then in switcher order.
-	groups:    Vec<Group>,
-	/// The filter.
-	query:     String,
-	/// Folded groups.
-	collapsed: Vec<u64>,
-}
-
-impl Shown {
-	/// The active tab, while its row is listed (the filter may leave it out).
-	fn active(&self) -> Option<u64> {
-		self
-			.groups
-			.iter()
-			.flat_map(|g| &g.rows)
-			.find(|r| r.on)
-			.map(|r| r.tab)
-	}
-
-	/// Whether session `space`'s group shows folded: folded, and no filter
-	/// opens it.
-	fn folded(&self, space: u64) -> bool {
-		self.query.is_empty() && self.collapsed.contains(&space)
-	}
-}
-
-/// The vertical list's refs and state.
+/// Sidebar tab navigation, filtering and wheel gestures.
 #[derive(Default)]
 pub struct Vtabs {
-	/// `.tn-vt`, the list host.
-	list:      NodeId,
-	/// `.tn-vt-find`, the filter row.
-	find:      NodeId,
-	/// The filter field.
-	input:     NodeId,
-	/// The field wrapper and clear button.
-	field:     Option<FieldHandle>,
-	/// Row roots by tab id, for FLIP.
-	rows:      Vec<(u64, NodeId)>,
-	/// Group heads by space id, for FLIP.
-	heads:     Vec<(u64, NodeId)>,
-	/// Group roots by space id, in list order, for dragging a session.
-	groups:    Vec<(u64, NodeId)>,
-	/// `.tn-vt-ghosts`, where rows that go fade out.
-	ghosts:    NodeId,
-	/// Keyboard cursor for the currently mounted list items.
-	selection: Selection<NodeId>,
-	/// What was last shown.
-	shown:     Option<Shown>,
-	/// Vertical wheel travel gathered toward a tab switch ([`wheel`]).
-	wheel:     f32,
-	/// The current trackpad gesture switched tab already.
-	wheeled:   bool,
+	/// The list owns keyboard navigation, drag and row reconciliation.
+	list:  NodeId,
+	/// The field's kit handle supplies value, focus and clear.
+	field: Option<FieldHandle>,
 }
 
 /// Mounts the list host into the sidebar.
 pub fn mount_list(app: &mut Tern, side: NodeId) {
 	let ui = &mut app.ui;
-	let list =
-		ui!(ui, side => <nav class="tn-vt" aria-label={stencil_i18n::tr!("core.vtabs.tabs_by_session")} on:keydown={list_key}/>).root;
-	let ghosts = ui!(ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>).root;
+	let list = ui!(retain ui, side => <nav class="tn-vt" aria-label={stencil_i18n::tr!("core.vtabs.tabs_by_session")}/>);
+	tabrow::listen(ui, list);
+	ui.on_event(list, EventKind::KeyDown, move |doc, ev| {
+		list_key(doc, list, ev);
+	});
+	let ghosts = ui!(retain ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>);
+	ui.attach_component_sheets(ghosts, "tn-vt-ghosts", &[tabbar::TABS]);
 	tabdrag::attach(ui, list, List::Vertical);
-	ui.on(list, EventKind::Wheel, wheel);
+	ui.on_event(list, EventKind::Wheel, wheel);
 	app.vtabs.list = list;
-	app.vtabs.ghosts = ghosts;
 }
 
 /// Mounts the filter row into the sidebar: the field, and a Preferences
 /// gear before it that only the studio layout shows.
 pub fn mount_filter(app: &mut Tern, side: NodeId) {
 	let ui = &mut app.ui;
-	let r = ui!(ui, side =>
+	let mut field_slot = None;
+	let root = ui!(retain ui, side =>
 		<div class="tn-vt-find">
 			<button class="icon-btn tn-vt-gear" title={super::commands::Command::Preferences.title()} aria-label={stencil_i18n::tr!("core.vtabs.preferences")}
-				on:click={|app: &mut Tern, _| super::prefs::open(app, None)}><i:gear/></button>
-			<span ref=field class="tn-vt-q"/>
+				on:click={|doc, _| super::defer(doc, |app| super::prefs::open(app, None))}><i:gear/></button>
+			<span ref={&mut field_slot} class="tn-vt-q"/>
 		</div>
 	);
-	let field = SearchField::<Tern>::default()
+	ui.attach_component_sheets(root, "tn-vt-find", &[tabbar::TABS]);
+	let field_host = field_slot.expect("mounted filter field slot");
+	let search = SearchField::default()
 		.placeholder(stencil_i18n::tr!("core.vtabs.filter_tabs"))
 		.label(stencil_i18n::tr!("core.vtabs.filter_tabs"))
-		.on_input(|app, _| sync(app))
-		.host_escape()
-		.mount(ui, r.field);
-	ui.on(field.input, EventKind::KeyDown, filter_key);
-	app.vtabs.find = r.root;
-	app.vtabs.input = field.input;
+		.host_escape(true);
+	let search = ui.mount_component::<SearchField>(field_host, search);
+	let field = ui
+		.component_state::<SearchField>(search)
+		.expect("tab filter")
+		.field();
+	ui.on_action::<FieldAction>(field.root, |doc, act| {
+		if matches!(act, FieldAction::Input(_)) {
+			super::defer(doc, sync);
+			return true;
+		}
+		false
+	});
+	ui.on_event(field.input, EventKind::KeyDown, |doc, ev| {
+		let key = ev.key;
+		if matches!(key, Some(Key::Enter | Key::Escape)) {
+			ev.prevent();
+			ev.stop();
+			super::defer(doc, move |app| filter_key(app, key));
+		}
+	});
 	app.vtabs.field = Some(field);
 }
 
@@ -258,43 +254,43 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 /// instead of scrolling it, wrapping. A mouse wheel moves one tab a notch;
 /// a trackpad gesture moves one tab once it travels [`WHEEL_STEP`], and its
 /// coast none, so a swipe never skips tabs. Sideways travel scrolls as ever.
-fn wheel(app: &mut Tern, ev: &mut Event) {
+fn wheel(doc: &mut Document, ev: &mut Event) {
+	let Some(gesture) = doc.state_mut::<WheelTabs>(ev.current) else {
+		return;
+	};
+	if ev.precise && ev.phase == ScrollPhase::Began {
+		*gesture = WheelTabs::default();
+	}
 	let d = ev.delta;
-	if !app.session.settings.wheel_tabs || d.y.abs() <= d.x.abs() {
+	if d.y.abs() <= d.x.abs() {
 		return;
 	}
+	// Consume every vertical sample, including the motion before the
+	// threshold and the coast after the switch, before default scrolling.
 	ev.prevent();
-	let vt = &mut app.vtabs;
 	if ev.momentum != ScrollPhase::None {
 		return;
 	}
 	let step = if ev.precise {
-		if ev.phase == ScrollPhase::Began {
-			vt.wheel = 0.0;
-			vt.wheeled = false;
-		}
-		vt.wheel += d.y;
-		if vt.wheeled || vt.wheel.abs() < WHEEL_STEP {
+		if gesture.switched {
 			return;
 		}
-		let step = vt.wheel.signum();
-		vt.wheel = 0.0;
+		gesture.travel += d.y;
+		if gesture.travel.abs() < WHEEL_STEP {
+			return;
+		}
 		// Without phases (most Linux and Windows trackpads) each further
 		// `WHEEL_STEP` moves on.
-		vt.wheeled = ev.phase != ScrollPhase::None;
-		step
+		gesture.switched = ev.phase != ScrollPhase::None;
+		std::mem::take(&mut gesture.travel)
 	} else {
-		d.y.signum()
+		d.y
 	};
-	let Some(shown) = &vt.shown else {
-		return;
-	};
-	let listed: Vec<usize> = shown
-		.groups
-		.iter()
-		.filter(|g| !shown.folded(g.space))
-		.flat_map(|g| g.rows.iter().map(|r| r.index))
-		.collect();
+	super::defer(doc, move |app| wheel_step(app, step));
+}
+
+fn wheel_step(app: &mut Tern, step: f32) {
+	let listed: Vec<usize> = listed_indices(app).collect();
 	let Some(n) = isize::try_from(listed.len()).ok().filter(|&n| n > 0) else {
 		return;
 	};
@@ -316,35 +312,52 @@ pub const fn list(app: &Tern) -> NodeId {
 	app.vtabs.list
 }
 
-/// Session `space`'s rows in the vertical list, in order, by tab id.
+/// Iterate the live kit slots, never an independently ordered node table.
+fn mounted(ui: &Document, list: NodeId) -> impl Iterator<Item = (u64, NavGroupHandle)> + '_ {
+	ui.children(list).iter().filter_map(|&node| {
+		Some((ui.state::<SpaceKey>(node)?.0, *ui.component_state::<NavGroup>(node)?))
+	})
+}
+
+fn group_rows(ui: &Document, group: NavGroupHandle) -> impl Iterator<Item = (u64, NodeId)> + '_ {
+	ui.children(group.items)
+		.iter()
+		.filter_map(|&node| Some((tabrow::id(ui, node)?, node)))
+}
+
+fn rows(app: &Tern) -> impl Iterator<Item = (u64, NodeId)> + '_ {
+	mounted(&app.ui, list(app)).flat_map(|(_, handle)| group_rows(&app.ui, handle))
+}
+
+fn listed_indices(app: &Tern) -> impl Iterator<Item = usize> + '_ {
+	mounted(&app.ui, list(app))
+		.filter(|(_, h)| !h.collapsed(&app.ui))
+		.flat_map(|(_, h)| group_rows(&app.ui, h))
+		.filter_map(|(id, _)| app.session.tab_index(id))
+}
+
+fn group_head(app: &Tern, space: u64) -> Option<NodeId> {
+	mounted(&app.ui, list(app)).find_map(|(id, h)| (id == space).then_some(h.head))
+}
+
+/// Mounted tab rows in a session, in drag order.
 pub fn rows_of(app: &Tern, space: u64) -> Vec<(u64, NodeId)> {
-	let s = &app.session;
-	app.vtabs
-		.rows
-		.iter()
-		.copied()
-		.filter(|&(tab, _)| s.tabs.iter().any(|t| t.id == tab && t.space == space))
+	mounted(&app.ui, list(app))
+		.filter(|(id, _)| *id == space)
+		.flat_map(|(_, h)| group_rows(&app.ui, h))
 		.collect()
 }
 
-/// Host `host`'s session groups in the vertical list, in order, by space
-/// id.
+/// Mounted session groups on one host, in drag order.
 pub fn groups_of(app: &Tern, host: HostId) -> Vec<(u64, NodeId)> {
-	app.vtabs
-		.groups
-		.iter()
-		.copied()
-		.filter(|&(space, _)| host_of(space) == host)
+	mounted(&app.ui, list(app))
+		.filter_map(|(space, h)| (host_of(space) == host).then_some((space, h.root)))
 		.collect()
 }
 
-/// Tab `tab`'s row in the vertical list, while it is listed.
+/// The sidebar row for a tab, if visible in the current filter.
 pub fn row(app: &Tern, tab: u64) -> Option<NodeId> {
-	app.vtabs
-		.rows
-		.iter()
-		.find(|&&(id, _)| id == tab)
-		.map(|&(_, node)| node)
+	rows(app).find_map(|(id, node)| (id == tab).then_some(node))
 }
 
 /// Whether the vertical list shows: vertical tabs, but never under the phone
@@ -410,7 +423,6 @@ fn groups(
 					let option = ListboxRow { label: title, ..ListboxRow::default() };
 					let hits = option.matches(query)?.hits;
 					Some(Row {
-						index: i,
 						tab: tab.id,
 						title: option.label,
 						color: tab.color,
@@ -426,362 +438,346 @@ fn groups(
 				})
 				.collect();
 			let keep = query.is_empty() || !rows.is_empty();
-			keep.then(|| Group { space: sp.id, name: sp.name.clone(), current, rows, total })
+			keep.then(|| Group {
+				space: sp.id,
+				name: sp.name.clone(),
+				current,
+				rows,
+				total,
+				folded: query.is_empty() && sp.folded,
+			})
 		})
 		.collect()
 }
 
-/// The folded sessions' ids ([`crate::session::Space::folded`]), in order.
-fn folded(s: &Session) -> Vec<u64> {
-	s.spaces
-		.iter()
-		.filter(|sp| sp.folded)
-		.map(|sp| sp.id)
-		.collect()
-}
-
-/// Syncs the orientation classes and, while vertical, the list.
-pub fn sync(app: &mut Tern) {
+/// Patch the list from the session. Only the live boxes needed for a
+/// transition survive from the previous layout, and only for this pass.
+fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("vertical_tabs").entered();
+	let list = list(app);
 	let vertical = vertical(app);
+	if vertical && app.session.settings.wheel_tabs {
+		if app.ui.state::<WheelTabs>(list).is_none() {
+			app.ui.set_state(list, WheelTabs::default());
+		}
+	} else {
+		app.ui.take_state::<WheelTabs>(list);
+	}
 	let html = app.ui.root();
-	// The list slides in when the tabs turn vertical (`.tn-vt.turn`,
-	// `tabs.css`); a window that opens with them vertical shows it in place.
+	let was_vertical = app.ui.has_class(html, "tabs-v");
 	if vertical && app.ui.has_class(html, "tabs-h") {
-		app.ui.add_class(app.vtabs.list, "turn");
+		app.ui.add_class(list, "turn");
 	}
 	app.ui.toggle_class(html, "tabs-v", vertical);
 	app.ui.toggle_class(html, "tabs-h", !vertical);
 	if !vertical {
-		app.vtabs.shown = None;
 		return;
 	}
-	let query = app.ui.input_value(app.vtabs.input).trim().to_owned();
-	let mut next = Shown {
-		heads: heads(&app.session),
-		groups: groups(&app.session, &app.plugins, &query, &tabbar::picked(app)),
-		query,
-		collapsed: folded(&app.session),
-	};
-	// Another tab became active (keys, the palette, a switch): its session
-	// unfolds, so the tab shows.
-	let was = app.vtabs.shown.as_ref().map(Shown::active);
-	if let Some(was) = was
-		&& was != next.active()
-		&& let Some(current) = next.groups.iter().find(|g| g.current).map(|g| g.space)
-		&& next.collapsed.contains(&current)
-	{
-		app.session.set_folded(current, false);
-		next.collapsed.retain(|&s| s != current);
-	}
-	if app.vtabs.shown.as_ref() == Some(&next) {
-		return;
-	}
-	let before = app.vtabs.shown.take();
-	let selected = before.as_ref().and_then(Shown::active) != next.active();
-	let change = |app: &mut Tern, was: &HashMap<Part, Rect>| {
-		lift(app, &next, was);
-		render(app, &next, before.as_ref());
-		if selected {
-			reveal_active(app, &next);
-		}
-	};
-	if before.is_some() {
-		// The rows and heads that stay slide in the list's px; new ones
-		// (a new tab, a new session's group) fade in.
-		let list = app.vtabs.list;
-		flip_keyed(
-			app,
-			FlipSpace::Container { node: list, stay_hidden: false },
-			|app: &Tern| -> Vec<(Part, NodeId)> {
-				let rows = app
-					.vtabs
-					.rows
-					.iter()
-					.map(|&(tab, node)| (Part::Row(tab), node));
-				let heads = app
-					.vtabs
-					.heads
-					.iter()
-					.map(|&(id, node)| (Part::Head(id), node));
-				rows.chain(heads).collect()
-			},
-			change,
-			FlipMotion::Eased(timing(SETTLE_MS, OUT, Fill::Backwards)),
-			|app, part| {
-				if part.from.is_none() {
-					let fade_in = timing(FADE_IN_MS, OUT, Fill::Backwards);
-					flip(&mut app.ui, part.node, part.to, part.to, 0.0, fade_in);
-				}
-			},
-		);
-	} else {
-		change(app, &HashMap::new());
-	}
-	app.vtabs.shown = Some(next);
-}
-
-/// What the list's FLIP follows: a tab's row or a session's group head.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Part {
-	/// The row of the tab with this id.
-	Row(u64),
-	/// The head of the session with this id.
-	Head(u64),
-}
-
-/// Lifts the rows that go as the list changes to `next` onto the ghost
-/// layer, at their last places (`was`, viewport px), where they fade out.
-fn lift(app: &mut Tern, next: &Shown, was: &HashMap<Part, Rect>) {
-	let layer = app.vtabs.ghosts;
-	let origin = app.ui.rect(layer);
-	// The ghosts are placed in the layer's px, at the frame's zoom.
-	let zoom = app.ui.zoom_of(layer);
-	let stays = |tab: u64| {
-		next
-			.groups
-			.iter()
-			.flat_map(|g| &g.rows)
-			.any(|r| r.tab == tab)
-	};
-	for &(tab, node) in &app.vtabs.rows {
-		let Some(&r) = was.get(&Part::Row(tab)) else {
-			continue;
-		};
-		if stays(tab) || r.h <= 0.0 {
-			continue;
-		}
-		let ui = &mut app.ui;
-		ui.append(layer, node);
-		ui.set_style(
-			node,
-			InlineStyle::new()
-				.with(Property::Position, Keyword::Absolute)
-				.with(Property::Left, zoom.local(r.x - origin.x))
-				.with(Property::Top, zoom.local(r.y - origin.y))
-				.with(Property::Width, zoom.local(r.w))
-				.with(Property::Height, zoom.local(r.h)),
-		);
-		let keys = frames([
-			Frame::new().set(Property::Opacity, "1"),
-			Frame::new().set(Property::Opacity, "0"),
-		]);
-		ui.animate(node, keys, timing(FADE_OUT_MS, OUT, Fill::Forwards));
-		ui.after(FADE_OUT_MS, move |app: &mut Tern| app.ui.remove(node));
-	}
-}
-
-/// Scrolls the list to the current session's head, then to the active
-/// tab's row unless its group is folded, after another tab became active:
-/// a session switched to off screen comes into view with its name. Only
-/// then, so a list the user scrolled away from it stays put while titles
-/// update.
-fn reveal_active(app: &mut Tern, shown: &Shown) {
-	let Some(group) = shown.groups.iter().find(|g| g.current) else {
-		return;
-	};
-	let head = app
-		.vtabs
-		.heads
+	let input = app.vtabs.field.expect("mounted tab filter").input;
+	let query = app.ui.input_value(input).trim();
+	let mut groups = groups(&app.session, &app.plugins, query, &tabbar::picked(app));
+	let heads = heads(&app.session);
+	let empty = groups
+		.is_empty()
+		.then(|| stencil_i18n::tr!("core.vtabs.no_tabs_match_value1", value1 = query));
+	let old = rows(app).find_map(|(id, node)| app.ui.has_class(node, "on").then_some(id));
+	let active = groups
 		.iter()
-		.find(|&&(space, _)| space == group.space)
-		.map(|&(_, head)| head);
-	let active = (!shown.folded(group.space))
-		.then(|| shown.active().and_then(|tab| row(app, tab)))
-		.flatten();
-	for node in [head, active].into_iter().flatten() {
-		app.ui.scroll_into_view(node, ScrollBlock::Nearest);
+		.flat_map(|g| &g.rows)
+		.find(|r| r.on)
+		.map(|r| r.tab);
+	let selected = !was_vertical || old != active;
+	if was_vertical
+		&& selected
+		&& let Some(group) = groups.iter_mut().find(|g| g.current)
+		&& app.session.space_of(group.space).is_some_and(|s| s.folded)
+	{
+		app.session.set_folded(group.space, false);
+		group.folded = false;
 	}
-}
-
-/// Rebuilds the groups and rows.
-fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
-	let list = app.vtabs.list;
-	// Keyboard focus on a row or head survives the rebuild (on the same
-	// tab's row, else the active one).
 	let held = app
 		.ui
 		.focused()
 		.filter(|&f| app.ui.inclusive_ancestors(f).any(|n| n == list));
-	let held_tab = held.and_then(|f| {
-		app.vtabs
-			.rows
-			.iter()
-			.find(|&&(_, n)| n == f)
-			.map(|&(t, _)| t)
-	});
-	let decks = |tab: u64| {
-		before.and_then(|b| {
-			b.groups
-				.iter()
-				.flat_map(|g| &g.rows)
-				.find(|r| r.tab == tab)
-				.map(|r| r.deck.clone())
-		})
-	};
-	let ui = &mut app.ui;
-	ui.clear_children(list);
-	app.vtabs.rows.clear();
-	app.vtabs.heads.clear();
-	app.vtabs.groups.clear();
-	let mut headed: Option<HostId> = None;
-	// The heads mounted so far: the ones before this host's are of hosts
-	// listing no sessions (connecting, failed) and come first.
-	let mut next_head = 0;
-	for group in &shown.groups {
-		let host = host_of(group.space);
-		if headed != Some(host) {
-			if let Some(at) = shown.heads.iter().position(|h| h.host == host) {
-				for head in shown.heads.get(next_head..=at).unwrap_or_default() {
-					mount_head(ui, list, head);
-				}
-				next_head = next_head.max(at + 1);
-			}
-			headed = Some(host);
+	let held_tab = held.and_then(|node| tabrow::id(&app.ui, node));
+	// Geometry reads are for motion, not for deciding what to patch. No
+	// synchronous layout on a title, focus or output update in place.
+	let moving = was_vertical
+		&& (!mounted(&app.ui, list)
+			.map(|(id, h)| (id, h.collapsed(&app.ui), group_rows(&app.ui, h).count()))
+			.eq(groups.iter().map(|g| (g.space, g.folded, g.rows.len())))
+			|| !rows(app)
+				.map(|(id, _)| id)
+				.eq(groups.iter().flat_map(|g| g.rows.iter().map(|r| r.tab)))
+			|| app.ui.children(list).len()
+				!= heads.len() + groups.len() + usize::from(empty.is_some()));
+	let was = moving.then(|| {
+		let mut was = HashMap::new();
+		for (key, node) in parts(app) {
+			was.insert(key, app.ui.rect(node).raw());
 		}
-		let space = group.space;
-		let group_view = NavGroup::<Tern>::default()
-			.key(if group.current { "sp-cur" } else { "sp" })
-			.label(&group.name)
-			.action((
-				Icon::Plus,
-				&stencil_i18n::tr!("core.vtabs.new_tab"),
-				&stencil_i18n::tr!("core.vtabs.new_tab_in_this_session"),
-			))
-			.on_action(move |app: &mut Tern| {
+		lift(app, &groups, &was);
+		was
+	});
+	render(&mut app.ui, list, &heads, &groups, empty.as_deref());
+	let items = list_items(&app.ui, list);
+	let active_row = active
+		.and_then(|id| row(app, id))
+		.filter(|n| items.contains(n));
+	let cursor = held
+		.filter(|n| items.contains(n))
+		.or_else(|| {
+			held_tab
+				.and_then(|t| row(app, t))
+				.filter(|n| items.contains(n))
+		})
+		.or(active_row)
+		.or_else(|| items.first().copied());
+	for node in items {
+		app.ui
+			.patch_attr(node, "tabindex", if Some(node) == cursor { "0" } else { "-1" });
+	}
+	if held.is_some()
+		&& held != cursor
+		&& let Some(to) = cursor
+	{
+		stencil_kit::focus::focus(&mut app.ui, to);
+	}
+	if selected && let Some(group) = groups.iter().find(|g| g.current) {
+		for node in [group_head(app, group.space), active_row]
+			.into_iter()
+			.flatten()
+		{
+			app.ui.scroll_into_view(node, ScrollBlock::Nearest);
+		}
+	}
+	if let Some(was) = was {
+		let zoom = app.ui.current_zoom(list);
+		let local = |r: Rect| Rect::from_origin_size(r.origin() / zoom, r.size() / zoom);
+		let motion = FlipMotion::Eased(timing(SETTLE_MS, OUT, Fill::Backwards));
+		let fade_in = timing(FADE_IN_MS, OUT, Fill::Backwards);
+		for (key, node) in parts(app) {
+			let to = local(app.ui.rect(node).raw());
+			if let Some(&from) = was.get(&key) {
+				motion.play(&mut app.ui, node, local(from), to);
+			} else {
+				flip(&mut app.ui, node, to, to, 0.0, fade_in);
+			}
+		}
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Part {
+	Row(u64),
+	Head(u64),
+}
+
+fn parts(app: &Tern) -> Vec<(Part, NodeId)> {
+	mounted(&app.ui, list(app))
+		.flat_map(|(space, group)| {
+			std::iter::once((Part::Head(space), group.head))
+				.chain(group_rows(&app.ui, group).map(|(id, node)| (Part::Row(id), node)))
+		})
+		.collect()
+}
+
+/// Rows that leave the filter or close finish their fade in the sidebar's
+/// overlay. Move a surviving row clear of a disappearing parent before its
+/// key changes destination.
+fn lift(app: &mut Tern, groups: &[Group], was: &HashMap<Part, Rect>) {
+	let list = list(app);
+	let side = app.ui.parent(list).expect("tab sidebar");
+	let layer = app
+		.ui
+		.children(side)
+		.iter()
+		.copied()
+		.find(|&node| app.ui.has_class(node, "tn-vt-ghosts"))
+		.expect("mounted tab exits");
+	let origin = app.ui.rect(layer).raw();
+	let zoom = app.ui.zoom_of(layer);
+	let stays: HashSet<_> = groups
+		.iter()
+		.flat_map(|g| g.rows.iter().map(|r| r.tab))
+		.collect();
+	let old = mounted(&app.ui, list).collect::<Vec<_>>();
+	for (space, group) in old {
+		let removed = !groups.iter().any(|g| g.space == space);
+		for (tab, node) in group_rows(&app.ui, group).collect::<Vec<_>>() {
+			if stays.contains(&tab) {
+				if removed {
+					app.ui.append(list, node);
+				}
+				continue;
+			}
+			let r = was[&Part::Row(tab)];
+			if r.h <= 0.0 {
+				continue;
+			}
+			let ui = &mut app.ui;
+			ui.append(layer, node);
+			ui.set_style(
+				node,
+				InlineStyle::new()
+					.with(Property::Position, Keyword::Absolute)
+					.with(Property::Left, zoom.local(r.x - origin.x))
+					.with(Property::Top, zoom.local(r.y - origin.y))
+					.with(Property::Width, zoom.local(r.w))
+					.with(Property::Height, zoom.local(r.h)),
+			);
+			ui.exit_node(node, ExitTransition::fade(FADE_OUT_MS));
+		}
+	}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ListKey {
+	Host(HostId),
+	Group(u64),
+	Empty,
+}
+
+enum Entry<'a> {
+	Host(&'a Head),
+	Group(&'a Group),
+	Empty(&'a str),
+}
+
+fn render(ui: &mut Document, list: NodeId, heads: &[Head], groups: &[Group], empty: Option<&str>) {
+	// A connecting or failed host has a heading even with no sessions.
+	let mut entries = Vec::with_capacity(groups.len() + heads.len() + usize::from(empty.is_some()));
+	let mut next = 0;
+	for group in groups {
+		let host = host_of(group.space);
+		if let Some(at) = heads[next..].iter().position(|h| h.host == host) {
+			for head in &heads[next..=next + at] {
+				entries.push((list, ListKey::Host(head.host), Entry::Host(head)));
+			}
+			next += at + 1;
+		}
+		entries.push((list, ListKey::Group(group.space), Entry::Group(group)));
+	}
+	for head in &heads[next..] {
+		entries.push((list, ListKey::Host(head.host), Entry::Host(head)));
+	}
+	if let Some(text) = empty {
+		entries.push((list, ListKey::Empty, Entry::Empty(text)));
+	}
+	ui.reconcile_children(
+		list,
+		entries,
+		|ui, parent, _, entry| {
+			let root = if let Entry::Group(group) = entry {
+				mount_group(ui, parent, group)
+			} else {
+				let root = ui.create(Tag::Div);
+				ui.append(parent, root);
+				root
+			};
+			patch_entry(ui, root, entry);
+			root
+		},
+		|ui, root, _, entry| patch_entry(ui, root, entry),
+	);
+	// A single key domain spans every group's items slot. Moves preserve
+	// row focus, pointer capture, title ink and the tile stack.
+	let destinations = mounted(ui, list)
+		.zip(groups)
+		.map(|((_, h), group)| (h.items, group))
+		.collect::<Vec<_>>();
+	let tabs = destinations
+		.into_iter()
+		.flat_map(|(items, group)| group.rows.iter().map(move |row| (items, row.tab, row)));
+	ui.reconcile_children(
+		list,
+		tabs,
+		|doc, parent, &tab, row| {
+			let root = tabrow::mount(doc, parent, tab, List::Vertical);
+			patch_row(doc, root, row);
+			root
+		},
+		|doc, root, _, row| patch_row(doc, root, row),
+	);
+}
+
+fn patch_row(doc: &mut Document, root: NodeId, row: &Row) {
+	tabrow::patch(doc, root, tabrow::Row {
+		tab:     row.tab,
+		title:   &row.title,
+		named:   row.named,
+		labels:  &row.labels,
+		color:   row.color,
+		limits:  &row.limits,
+		deck:    &row.deck,
+		on:      row.on,
+		picked:  row.picked,
+		nth:     row.nth,
+		content: tabrow::Content::Vertical { hits: &row.hits },
+	});
+}
+
+fn mount_group(ui: &mut Document, parent: NodeId, group: &Group) -> NodeId {
+	let space = group.space;
+	let h = NavGroup::default()
+		.label(&group.name)
+		.action((
+			Icon::Plus,
+			&stencil_i18n::tr!("core.vtabs.new_tab"),
+			&stencil_i18n::tr!("core.vtabs.new_tab_in_this_session"),
+		))
+		.mount(ui, parent);
+	ui.set_state(h.root, SpaceKey(space));
+	ui.attach_component_sheets(h.items, "tn-vt-items", &[tabbar::TABS]);
+	ui.on_action::<NavGroupAction>(h.root, move |doc, action| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			NavGroupAction::Action => {
 				app.session.switch_space(space);
 				app.session.new_tab();
 				app.render();
-			})
-			.on_toggle(move |app: &mut Tern, &folded| {
-				app.session.set_folded(space, folded);
-				// The group already shows it: no rebuild.
-				if let Some(shown) = &mut app.vtabs.shown {
-					shown.collapsed = self::folded(&app.session);
-				}
-			});
-		let super::tabrow::Group::Vertical(handle) =
-			super::tabrow::group(ui, list, super::tabrow::GroupLayout::Vertical(group_view))
-		else {
-			unreachable!()
-		};
-		panedrag::attach_space(ui, handle.head, Some(space));
-		// Dragging the head moves the whole session among its host's.
-		ui.on(handle.head, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			tabdrag::arm_session(app, space, ev);
+			},
+			NavGroupAction::Toggle(folded) => app.session.set_folded(space, folded),
 		});
-		app.vtabs.heads.push((space, handle.head));
-		app.vtabs.groups.push((space, handle.root));
-		handle.set_count(ui, group.total);
-		handle.set_collapsed(ui, shown.folded(space));
-		if group.rows.is_empty() {
-			ui!(ui, handle.items => <div class="tn-vt-none">{stencil_i18n::tr!("core.vtabs.no_tabs")}</div>);
-		}
-		for row in &group.rows {
-			let super::tabrow::Row::Vertical(r) =
-				super::tabrow::mount(ui, handle.items, super::tabrow::Layout::Vertical)
-			else {
-				unreachable!()
-			};
-			r.set_on(ui, row.on);
-			ui.toggle_class(r.root, "picked", row.picked);
-			ui.toggle_class(r.root, "working", row.deck.working());
-			let before_deck = decks(row.tab);
-			let dk = deck::mount(ui, r.root, &row.deck, before_deck.as_ref());
-			ui.insert_before(r.root, dk, Some(r.label));
-			tabbar::color(ui, r.root, row.color);
-			ui.clear_children(r.label);
-			mark_hits(ui, r.label, &row.title, &row.hits);
-			let keys = row.nth.map_or_default(hint);
-			meta(ui, r.meta, &keys);
-			let limited = tabbar::limits_text(&row.limits);
-			if let Some(l) = &limited {
-				tabbar::limits_gauge(ui, r.root, r.meta, l);
+		true
+	});
+	panedrag::attach_space(ui, h.head, Some(space));
+	ui.on_event(h.head, EventKind::PointerDown, move |doc, ev| {
+		let event = ev.clone();
+		super::defer(doc, move |app| tabdrag::arm_session(app, space, &event));
+	});
+	h.root
+}
+
+fn patch_entry(ui: &mut Document, root: NodeId, entry: &Entry<'_>) {
+	match entry {
+		Entry::Group(group) => {
+			let h = *ui.component_state::<NavGroup>(root).expect("session group");
+			ui.toggle_class(root, "g-sp-cur", group.current);
+			ui.toggle_class(root, "g-sp", !group.current);
+			if ui.text_content(h.label) != group.name {
+				ui.set_text(h.label, &group.name);
 			}
-			ui!(ui, r.root => <span class="tn-tc" aria-hidden="true"/>);
-			tabbar::close_button(ui, r.root, row.tab);
-			if let Some(nth) = row.nth {
-				number(ui, r.root, Some(r.meta), nth);
-			}
-			let name = row.named.then_some(&*row.title);
-			ui.set_attr(r.root, "title", tabbar::tooltip(name, &keys, &row.labels, row.deck.mark()));
-			super::tabcard::watch(ui, r.root, row.tab, keys, List::Vertical);
-			let spoken = deck::spoken(&row.deck.cards);
-			let spoken = format!("{spoken}{}", tabbar::spoken_limits(limited.as_deref()));
-			ui.set_attr(r.root, "aria-label", format!("{}{spoken}", row.title));
-			let (index, tab) = (row.index, row.tab);
-			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-				// A finger's press may be the start of a pan through the
-				// list: it selects on the tap (`Click`), as selecting
-				// rebuilds the list and the pan would lose its row.
-				if app.ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
-					return;
-				}
-				tab_press(app, index, ev);
-				tabdrag::arm(app, List::Vertical, tab, ev);
-			});
-			ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-				if app.ui.direct(ev.pointer) {
-					tab_press(app, index, ev);
-				}
-			});
-			ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-				let m = ev.mods;
-				let chord = m.primary || m.secondary || m.alt;
-				if matches!(ev.key, Some(Key::Enter | Key::Space)) && !chord {
-					ev.prevent();
-					ev.stop();
-					app.session.select_tab(index);
-					app.render();
-					super::stage::focus_grid(app);
-				}
-			});
-			ui.set_attr(r.root, "tabindex", if row.on { "0" } else { "-1" });
-			panedrag::attach_tab(ui, r.root, index);
-			app.vtabs.rows.push((row.tab, r.root));
-		}
-	}
-	for head in shown.heads.get(next_head..).unwrap_or_default() {
-		mount_head(ui, list, head);
-	}
-	if shown.groups.is_empty() {
-		let text =
-			stencil_i18n::tr!("core.vtabs.no_tabs_match_value1", value1 = shown.query.as_str());
-		ui!(ui, list => <div class="tn-vt-none">{text}</div>);
-	}
-	// One Tab stop: the active row (else the first item); ↑↓ move inside.
-	let items = list_items(&app.ui, list);
-	let active = app
-		.vtabs
-		.rows
-		.iter()
-		.map(|&(_, n)| n)
-		.find(|&n| {
-			app.ui
-				.attr(n, "tabindex")
-				.and_then(|v| v.text().map(|t| t == "0"))
-				.unwrap_or(false)
-		})
-		.or_else(|| items.first().copied());
-	let to = held_tab.and_then(|t| row(app, t)).or(active);
-	app.vtabs.selection.clear();
-	if let Some(cursor) = to {
-		app.vtabs.selection.set_cursor(cursor);
-	}
-	for &n in &items {
-		app.ui
-			.set_attr(n, "tabindex", if Some(n) == to { "0" } else { "-1" });
-	}
-	if held.is_some()
-		&& let Some(to) = to
-	{
-		stencil_kit::focus::focus(&mut app.ui, to);
+			h.set_count(ui, group.total);
+			h.set_collapsed(ui, group.folded);
+			ui!(patch ui, h.items =>
+				<div>
+					if group.rows.is_empty() {
+						<div class="tn-vt-none">{stencil_i18n::tr!("core.vtabs.no_tabs")}</div>
+					}
+				</div>
+			);
+		},
+		Entry::Host(head) => patch_head(ui, root, head),
+		Entry::Empty(text) => {
+			ui!(patch ui, root => <div class="tn-vt-none">{*text}</div>);
+		},
 	}
 }
 
 /// The list's keyboard items in order: host names, group heads and rows
 /// that show.
-fn list_items(ui: &stencil_ui::Ui<Tern>, list: NodeId) -> Vec<NodeId> {
+fn list_items(ui: &Document, list: NodeId) -> Vec<NodeId> {
 	let mut out = Vec::new();
 	let mut stack: Vec<NodeId> = ui.children(list).iter().rev().copied().collect();
 	while let Some(n) = stack.pop() {
@@ -824,37 +820,47 @@ pub fn focus_list(app: &mut Tern) {
 /// down among its host's, Esc puts back a tab or session being dragged,
 /// else returns to the terminal. A row's ↵ / Space opens its tab (its own
 /// handler).
-fn list_key(app: &mut Tern, ev: &mut Event) {
+fn list_key(doc: &mut Document, list: NodeId, ev: &mut Event) {
 	let m = ev.mods;
-	if m.alt && !(m.primary || m.secondary || m.shift) && move_session_key(app, ev) {
-		return;
+	if m.alt && !(m.primary || m.secondary || m.shift) {
+		let step = match ev.key {
+			Some(Key::Up) => Some(-1),
+			Some(Key::Down) => Some(1),
+			_ => None,
+		};
+		if let Some(step) = step
+			&& let Some(focused) = doc.focused()
+			&& doc.has_class(focused, "nav-head")
+		{
+			ev.prevent();
+			ev.stop();
+			super::defer(doc, move |app| {
+				move_session_key(app, step, focused);
+			});
+			return;
+		}
 	}
 	if m.primary || m.secondary || m.alt {
 		return;
 	}
-	let list = app.vtabs.list;
 	if ev.key == Some(Key::Escape) {
 		ev.prevent();
 		ev.stop();
-		// A press on a head or row focused it: its drag goes back first.
-		if tabdrag::cancel(app) {
-			return;
-		}
-		app.ui.blur();
-		super::stage::focus_grid(app);
+		super::defer(doc, |app| {
+			// A press on a head or row focused it: its drag goes back first.
+			if tabdrag::cancel(app) {
+				return;
+			}
+			app.ui.blur();
+			super::stage::focus_grid(app);
+		});
 		return;
 	}
-	let items = list_items(&app.ui, list);
-	let Some(focused) = app.ui.focused().filter(|f| items.contains(f)) else {
+	let items = list_items(doc, list);
+	let Some(focused) = doc.focused().filter(|f| items.contains(f)) else {
 		return;
 	};
-	app.vtabs.selection.set_cursor(focused);
-	let Some(at) = app
-		.vtabs
-		.selection
-		.cursor()
-		.and_then(|cursor| items.iter().position(|n| n == cursor))
-	else {
+	let Some(at) = items.iter().position(|&n| n == focused) else {
 		return;
 	};
 	let Some(next) = stencil_kit::list_jump(ev, at, items.len(), stencil_kit::ListboxQuery::Empty)
@@ -863,51 +869,24 @@ fn list_key(app: &mut Tern, ev: &mut Event) {
 	};
 	ev.prevent();
 	ev.stop();
-	app.vtabs.selection.set_cursor(items[next]);
 	for &i in &items {
-		app.ui.set_attr(
-			i,
-			"tabindex",
-			if app.vtabs.selection.cursor() == Some(&i) {
-				"0"
-			} else {
-				"-1"
-			},
-		);
+		doc.patch_attr(i, "tabindex", if i == items[next] { "0" } else { "-1" });
 	}
-	stencil_kit::focus::focus(&mut app.ui, items[next]);
+	stencil_kit::focus::focus(doc, items[next]);
 }
 
 /// ⌥↑ / ⌥↓ with a session's head focused: moves the session one place up
-/// or down among its host's (wrapping), keeping its head focused. False for
-/// any other key or focus.
-fn move_session_key(app: &mut Tern, ev: &mut Event) -> bool {
-	let step = match ev.key {
-		Some(Key::Up) => -1,
-		Some(Key::Down) => 1,
-		_ => return false,
+/// or down among its host's (wrapping), keeping its head focused.
+fn move_session_key(app: &mut Tern, step: isize, focused: NodeId) {
+	let Some(space) =
+		mounted(&app.ui, list(app)).find_map(|(space, h)| (h.head == focused).then_some(space))
+	else {
+		return;
 	};
-	let Some(space) = app.ui.focused().and_then(|f| {
-		app.vtabs
-			.heads
-			.iter()
-			.find(|&&(_, head)| head == f)
-			.map(|&(space, _)| space)
-	}) else {
-		return false;
-	};
-	ev.prevent();
-	ev.stop();
 	app.session.move_space(space, step);
 	app.render();
-	let Some(head) = app
-		.vtabs
-		.heads
-		.iter()
-		.find(|&&(s, _)| s == space)
-		.map(|&(_, head)| head)
-	else {
-		return true;
+	let Some(head) = group_head(app, space) else {
+		return;
 	};
 	for i in list_items(&app.ui, app.vtabs.list) {
 		app.ui
@@ -915,12 +894,10 @@ fn move_session_key(app: &mut Tern, ev: &mut Event) -> bool {
 	}
 	stencil_kit::focus::focus(&mut app.ui, head);
 	app.ui.scroll_into_view(head, ScrollBlock::Nearest);
-	true
 }
 
-/// One host's head: its connection dot, name and state; Retry once it
-/// gave up. A press opens the host popover.
-fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
+/// Host identity and focus survive connection and retry transitions.
+fn patch_head(ui: &mut Document, root: NodeId, head: &Head) {
 	let host = head.host;
 	let (class, state) = match &head.state {
 		HostState::Connected if head.local => {
@@ -945,46 +922,38 @@ fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 		value1 = head.name.as_str(),
 		value2 = stencil_i18n::Arg::display(&(head.state.describe()))
 	);
-	let r = ui!(ui, list =>
-		<div class="tn-vt-host">
+	let mut dot = None;
+	ui!(patch ui, root =>
+		<div class={class}>
 			<button class="tn-vt-host-name" title={title} aria-label={stencil_i18n::tr!("core.vtabs.host_value1", value1 = head.name.as_str())} aria-haspopup="dialog"
-				on:click={move |app: &mut Tern, ev: &mut Event| {
-					let r = app.ui.rect(ev.target);
-					super::hosts::open_popover(app, host, r.x, r.y + r.h + 4.0);
+				on:click={move |doc, ev| {
+					let r = doc.rect(ev.target).raw();
+					super::defer(doc, move |app| super::hosts::open_popover(app, host, r.x, r.y + r.h + 4.0));
 				}}>
-				<span ref=dot aria-hidden="true"/>
-				<span class="nm">{head.name.clone()}</span>
+				<span ref={&mut dot} aria-hidden="true"/>
+				<span class="nm">{&head.name}</span>
 			</button>
 			<span class="tn-vt-host-st">{state}</span>
+			if matches!(head.state, HostState::Failed(_)) {
+				<button class="tn-vt-host-retry" title={stencil_i18n::tr!("core.vtabs.reconnect_to_value1", value1 = head.name.as_str())} aria-label={stencil_i18n::tr!("core.vtabs.retry")}
+					on:click={move |doc, _| {
+						super::defer(doc, move |app| {
+							#[cfg(native)]
+							app.session.retry_host(host);
+							app.render();
+						});
+					}}><i:refresh/></button>
+			}
 		</div>
 	);
-	super::hosts::set_dot(ui, r.dot, &head.state);
-	let root = r.root;
-	for (modifier, on) in [("busy", class.contains("busy")), ("failed", class.contains("failed"))] {
-		ui.toggle_class(root, modifier, on);
-	}
-	if matches!(head.state, HostState::Failed(_)) {
-		ui!(ui, root =>
-			<button class="tn-vt-host-retry" title={stencil_i18n::tr!("core.vtabs.reconnect_to_value1", value1 = head.name.as_str())} aria-label={stencil_i18n::tr!("core.vtabs.retry")}
-				on:click={move |app: &mut Tern, _| {
-					#[cfg(native)]
-					app.session.retry_host(host);
-					app.render();
-				}}><i:refresh/></button>
-		);
-	}
+	super::hosts::set_dot(ui, dot.expect("mounted host dot"), &head.state);
 }
 
 /// The filter's keys: ↵ opens the first hit, Esc clears (then leaves).
-fn filter_key(app: &mut Tern, ev: &mut Event) {
-	match ev.key {
+fn filter_key(app: &mut Tern, key: Option<Key>) {
+	match key {
 		Some(Key::Enter) => {
-			let first = app
-				.vtabs
-				.shown
-				.as_ref()
-				.and_then(|s| s.groups.iter().flat_map(|g| &g.rows).next())
-				.map(|r| r.index);
+			let first = listed_indices(app).next();
 			if let Some(index) = first {
 				app.session.select_tab(index);
 				app.render();
@@ -992,7 +961,7 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 			}
 		},
 		Some(Key::Escape) => {
-			let input = app.vtabs.input;
+			let input = app.vtabs.field.expect("mounted tab filter").input;
 			if app.ui.input_value(input).is_empty() {
 				app.ui.blur();
 				super::stage::focus_grid(app);
@@ -1003,10 +972,8 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 				sync(app);
 			}
 		},
-		_ => return,
+		_ => {},
 	}
-	ev.prevent();
-	ev.stop();
 }
 
 /// Types `query` into the filter (automation).
@@ -1021,7 +988,7 @@ pub fn set_filter(app: &mut Tern, query: &str) {
 /// bar's buttons.
 fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
 	if vertical(app) {
-		app.vtabs.rows.clone()
+		rows(app).collect()
 	} else {
 		super::tabbar::tab_nodes(app)
 	}
@@ -1032,7 +999,7 @@ fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
 pub fn toggle(app: &mut Tern) {
 	let mut from: Vec<(u64, Rect)> = Vec::new();
 	for (tab, node) in tab_nodes(app) {
-		let r = app.ui.rect(node);
+		let r = app.ui.rect(node).raw();
 		if r.w > 0.0 && r.h > 0.0 {
 			from.push((tab, r));
 		}
@@ -1042,7 +1009,7 @@ pub fn toggle(app: &mut Tern) {
 	app.render();
 	let mut delay = 0.0;
 	for (tab, node) in tab_nodes(app) {
-		let to = app.ui.rect(node);
+		let to = app.ui.rect(node).raw();
 		if to.w <= 0.0 || to.h <= 0.0 {
 			continue;
 		}
@@ -1147,23 +1114,20 @@ mod tests {
 
 	/// The group heads in list order, by space id.
 	fn order(app: &Tern) -> Vec<u64> {
-		app.vtabs.heads.iter().map(|&(space, _)| space).collect()
+		mounted(&app.ui, list(app))
+			.map(|(space, _)| space)
+			.collect()
 	}
 
 	/// Whether the active tab's row and its group's head show whole in the
 	/// list.
 	fn active_shows(app: &mut Tern) -> bool {
 		let tab = app.session.tab().expect("a tab").id;
-		let head = app
-			.vtabs
-			.heads
-			.iter()
-			.find(|&&(space, _)| space == app.session.space)
-			.map(|&(_, head)| head);
-		let bounds = app.ui.rect(app.vtabs.list);
+		let head = group_head(app, app.session.space);
+		let bounds = app.ui.rect(app.vtabs.list).raw();
 		[head, row(app, tab)].into_iter().all(|node| {
 			node.is_some_and(|node| {
-				let r = app.ui.rect(node);
+				let r = app.ui.rect(node).raw();
 				r.y >= bounds.y && r.y + r.h <= bounds.y + bounds.h
 			})
 		})
@@ -1190,28 +1154,31 @@ mod tests {
 	/// selects nothing, and a tap on that row selects its tab.
 	#[test]
 	fn a_finger_pans_a_long_list_and_a_tap_selects() {
-		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerType, Ui};
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, PointerType};
 
 		let mut app = long_list();
 		// The first session current, so the list rests near its top.
 		app.session.switch_space(app.session.spaces[0].id);
 		app.render();
 		app.ui.update(3000.0);
+		app.drain_deferred();
 		let list = app.vtabs.list;
 		let rest = app.ui.node(list).scroll[1];
 		assert!(app.ui.max_scroll(list)[1] > 0.0, "the long list overflows the column");
-		let heads = app.vtabs.heads.clone();
-		for (_, head) in heads {
-			assert!(app.ui.rect(head).h >= 20.0, "no group is squeezed");
+		let heads = mounted(&app.ui, list)
+			.map(|(_, h)| h.head)
+			.collect::<Vec<_>>();
+		for head in heads {
+			assert!(app.ui.rect(head).raw().h >= 20.0, "no group is squeezed");
 		}
 
 		let (space, active) = (app.session.space, app.session.nav.active);
-		let bounds = app.ui.rect(list);
-		let rows = app.vtabs.rows.clone();
+		let bounds = app.ui.rect(list).raw();
+		let rows = rows(&app).collect::<Vec<_>>();
 		let (tab, row) = rows
 			.into_iter()
 			.find(|&(tab, node)| {
-				let r = app.ui.rect(node);
+				let r = app.ui.rect(node).raw();
 				let other = app
 					.session
 					.tabs
@@ -1220,7 +1187,7 @@ mod tests {
 				other && r.y > bounds.y + 150.0 && r.y + r.h < bounds.y + bounds.h
 			})
 			.expect("another session's row shows");
-		let r = app.ui.rect(row);
+		let r = app.ui.rect(row).raw();
 		let c = r.center();
 		let pointer = Pointer {
 			kind: PointerType::Touch,
@@ -1230,7 +1197,11 @@ mod tests {
 			..Pointer::MOUSE
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			let handled = app.ui.handle_input(ev);
+			app.drain_deferred();
+			handled
+		};
 
 		input(&mut app, InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x: c.x, y: c.y - 60.0, pointer, mods });
@@ -1245,7 +1216,8 @@ mod tests {
 		);
 
 		app.ui.update(4000.0);
-		let r = app.ui.rect(row);
+		app.drain_deferred();
+		let r = app.ui.rect(row).raw();
 		let c = r.center();
 		input(&mut app, InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
@@ -1259,20 +1231,22 @@ mod tests {
 	/// off, the same swipe scrolls the list.
 	#[test]
 	fn a_wheel_over_the_list_switches_tabs_when_set() {
-		use stencil_ui::{InputEvent, Modifiers, ScrollPhase, Ui};
+		use stencil_ui::{InputEvent, Modifiers, ScrollPhase};
 
 		let mut app = long_list();
 		app.session.switch_space(app.session.spaces[0].id);
 		app.render();
 		app.ui.update(3000.0);
+		app.drain_deferred();
 		let list = app.vtabs.list;
-		let b = app.ui.rect(list);
+		let b = app.ui.rect(list).raw();
 		let c = b.center();
 		let wheel = |app: &mut Tern, dy: f32, precise: bool, phase: ScrollPhase| {
 			let momentum = ScrollPhase::None;
 			let mods = Modifiers::default();
 			let ev = InputEvent::Wheel { x: c.x, y: c.y, dx: 0.0, dy, precise, phase, momentum, mods };
-			Ui::handle_input(app, ev);
+			app.ui.handle_input(ev);
+			app.drain_deferred();
 			app.render();
 		};
 		let swipe = |app: &mut Tern| {
@@ -1284,13 +1258,9 @@ mod tests {
 		};
 
 		app.session.settings.wheel_tabs = true;
+		app.render();
 		let first = app.session.nav.active;
-		let shown = app.vtabs.shown.as_ref().expect("shown");
-		let order: Vec<usize> = shown
-			.groups
-			.iter()
-			.flat_map(|g| g.rows.iter().map(|r| r.index))
-			.collect();
+		let order = listed_indices(&app).collect::<Vec<_>>();
 		let at = order
 			.iter()
 			.position(|&i| i == first)
@@ -1304,6 +1274,7 @@ mod tests {
 		assert_eq!(app.session.nav.active, first, "a notch up went back");
 
 		app.session.settings.wheel_tabs = false;
+		app.render();
 		let rest = app.ui.node(list).scroll[1];
 		swipe(&mut app);
 		assert_eq!(app.session.nav.active, first, "off, the swipe selected nothing");
@@ -1321,9 +1292,11 @@ mod tests {
 
 		/// Each listed row's tab index and number, in list order.
 		fn numbers(app: &Tern) -> Vec<(usize, Option<usize>)> {
-			let shown = app.vtabs.shown.as_ref().expect("shown");
-			let rows = shown.groups.iter().flat_map(|g| &g.rows);
-			rows.map(|r| (r.index, r.nth)).collect()
+			rows(app)
+				.map(|(id, root)| {
+					(app.session.tab_index(id).expect("a listed tab"), tabrow::number(&app.ui, root))
+				})
+				.collect()
 		}
 
 		let mut app = long_list();

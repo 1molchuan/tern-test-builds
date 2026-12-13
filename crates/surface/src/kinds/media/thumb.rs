@@ -32,13 +32,7 @@ pub struct Host {
 
 /// Shows blob `blob` in `host` as thumbnail `key` with `radius` px corners;
 /// `None` (or empty) removes it. Unchanged calls do nothing.
-pub fn thumb<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	key: &str,
-	host: NodeId,
-	blob: Option<&str>,
-	radius: f32,
-) {
+pub fn thumb(cx: &mut Cx<'_>, key: &str, host: NodeId, blob: Option<&str>, radius: f32) {
 	let blob = blob.filter(|b| !b.is_empty());
 	if let Some(h) = cx.st.resources.images.thumbs.get(key)
 		&& h.el == host
@@ -61,7 +55,7 @@ pub fn thumb<A: HasUi>(
 			Acquired::Loading { epoch, start } => {
 				h.loading = Some(epoch);
 				if start {
-					poll_image(cx.ui, Rc::downgrade(cx.rc), blob.to_owned(), epoch);
+					poll_image(cx.ui, cx.st.regions[0], Rc::downgrade(cx.rc), blob.to_owned(), epoch);
 				}
 			},
 			Acquired::Missing(_) => {},
@@ -72,12 +66,12 @@ pub fn thumb<A: HasUi>(
 }
 
 /// Removes thumbnail `key` and lets go of its upload (a node unmounting).
-pub fn thumb_release<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+pub fn thumb_release(ui: &mut Document, st: &mut State, key: &str) {
 	release(ui, &mut st.resources.images, key);
 }
 
 /// Removes thumbnail `key`'s frame and cache reference.
-fn release<A: 'static>(ui: &mut Ui<A>, cache: &mut ImageCache, key: &str) {
+fn release(ui: &mut Document, cache: &mut ImageCache, key: &str) {
 	let Some(h) = cache.thumbs.remove(key) else {
 		return;
 	};
@@ -95,7 +89,7 @@ fn release<A: 'static>(ui: &mut Ui<A>, cache: &mut ImageCache, key: &str) {
 }
 
 /// Mounts `upload`'s frame into `h`'s host.
-fn show<A: 'static>(ui: &mut Ui<A>, h: &mut Host, upload: &Upload) {
+fn show(ui: &mut Document, h: &mut Host, upload: &Upload) {
 	let img = painted(ui, Rc::clone(&upload.frames), upload.pixels, h.radius);
 	ui.add_class(img, "sf-thumb");
 	ui.set_attr(img, "aria-hidden", "true");
@@ -105,8 +99,8 @@ fn show<A: 'static>(ui: &mut Ui<A>, h: &mut Host, upload: &Upload) {
 
 /// Lands decode `epoch` of blob `id` on subscriber `key` if it is a
 /// thumbnail; returns whether it was.
-pub(super) fn land<A: 'static>(
-	ui: &mut Ui<A>,
+pub(super) fn land(
+	ui: &mut Document,
 	st: &mut State,
 	id: &str,
 	epoch: u64,
@@ -139,7 +133,7 @@ pub(super) fn land<A: 'static>(
 
 /// Draws again the thumbnails whose blob was absent and is in the store
 /// now; returns whether any did.
-pub(super) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn arrived(cx: &mut Cx<'_>) -> bool {
 	let surfaces = cx.env.surfaces;
 	let waiting: Vec<(String, NodeId, String, f32)> = cx
 		.st

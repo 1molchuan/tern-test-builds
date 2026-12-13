@@ -44,45 +44,49 @@ mod sniff;
 pub mod table;
 mod touch_git;
 
-pub use archive_view::ArchiveView;
-pub use av::{AudioView, VideoView};
+pub use archive_view::{ArchiveHandle, ArchiveView};
+pub use av::{AudioHandle, AudioView, VideoHandle, VideoView};
+pub use compare::{CompareHandle, CompareView};
+pub use data::{DataHandle, DataView};
 pub use diagram_file::DiagramFileView;
 pub use docx::DocxView;
 pub use file::{
 	Bar, Failure, FailureKind, FileView, Load, Position, Prefs, SaveFailed, Status, human_size,
 };
 pub use font_file::FontView;
-pub use hex::{ByteSource, DiskBytes, HexView};
+pub use hex::{ByteSource, DiskBytes, HexHandle, HexView};
 pub use host::{
-	AudioMut, ContextCommand, Crumb, EditorHost, EditorMut, FileAction, GitOp, HexMut, ImageMut,
-	MediaMut, MenuEntry, PdfMut, SaveRequest, SlidesMut, VideoMut, apply_edit, context_command,
-	encoding_entries, file_code, line_ending_entries,
+	ContextCommand, Crumb, EditorAction, EditorData, EditorPolicy, EditorSource, FileAction,
+	FileHandle, GitOp, MenuEntry, SaveRequest, apply_edit, context_command, encoding_entries,
+	line_ending_entries,
 };
+pub use markdown::{MarkdownEditor, MarkdownHandle};
 pub use markup::MarkupView;
 pub use media::{
-	ImageFacts, ImageView, Media, MediaFacts, MediaView, ModelDetails, ModelFacts, ModelMaterial,
-	ModelView, Zoom,
+	ExternalHandle, ImageFacts, ImageHandle, ImageView, Media, MediaFacts, MediaHandle, MediaView,
+	ModelDetails, ModelFacts, ModelHandle, ModelMaterial, ModelView, Zoom,
 };
-pub use pdf::{PdfFacts, PdfView, PdfZoom};
-pub use slides::SlidesView;
+pub use pdf::{PdfFacts, PdfHandle, PdfView, PdfZoom};
+pub use slides::{SlidesHandle, SlidesView};
 pub use sniff::{MAGIC_RULES, MagicRule, SNIFF_LEN, sniff};
 use stencil_ui::{Sheet, sheet};
+pub use table::{TableHandle, TableView};
 
 /// The views' stylesheets in cascade order, the code view's last; hosts add
 /// them after kit's (Tern: after its own).
 pub const SHEETS: &[Sheet] = &[
-	sheet!("file.css", "../styles/file.css"),
-	sheet!("media.css", "../styles/media.css"),
-	sheet!("mdedit.css", "../styles/mdedit.css"),
-	sheet!("pdf.css", "../styles/pdf.css"),
-	sheet!("slides.css", "../styles/slides.css"),
-	sheet!("archive.css", "../styles/archive.css"),
-	sheet!("font.css", "../styles/font.css"),
-	sheet!("av.css", "../styles/av.css"),
-	sheet!("data.css", "../styles/data.css"),
-	sheet!("data-form.css", "../styles/data-form.css"),
-	sheet!("data-just.css", "../styles/data-just.css"),
-	sheet!("data-rules.css", "../styles/data-rules.css"),
-	sheet!("data-workflow.css", "../styles/data-workflow.css"),
+	sheet!("file.css", "../styles/file.css", tokens = "styles/sheets.tokens"),
+	sheet!("media.css", "../styles/media.css", tokens = "styles/sheets.tokens"),
+	sheet!("mdedit.css", "../styles/mdedit.css", tokens = "styles/sheets.tokens"),
+	sheet!("pdf.css", "../styles/pdf.css", tokens = "styles/sheets.tokens"),
+	sheet!("slides.css", "../styles/slides.css", tokens = "styles/sheets.tokens"),
+	sheet!("archive.css", "../styles/archive.css", tokens = "styles/sheets.tokens"),
+	sheet!("font.css", "../styles/font.css", tokens = "styles/sheets.tokens"),
+	sheet!("av.css", "../styles/av.css", tokens = "styles/sheets.tokens"),
+	sheet!("data.css", "../styles/data.css", tokens = "styles/sheets.tokens"),
+	sheet!("data-form.css", "../styles/data-form.css", tokens = "styles/sheets.tokens"),
+	sheet!("data-just.css", "../styles/data-just.css", tokens = "styles/sheets.tokens"),
+	sheet!("data-rules.css", "../styles/data-rules.css", tokens = "styles/sheets.tokens"),
+	sheet!("data-workflow.css", "../styles/data-workflow.css", tokens = "styles/sheets.tokens"),
 	stencil_code::SHEET,
 ];

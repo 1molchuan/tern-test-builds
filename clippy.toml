@@ -3,7 +3,16 @@
 doc-valid-idents = ["..", "ABKit", "AppKit", "AppleDouble", "ClassicVRML", "CommonMark", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "GLib", "GObject", "GTK", "HarfBuzz", "MeshLab", "QoS", "QuartzCore", "TikZ", "WebKit", "WebKitGTK", "ZBrush"]
 
 disallowed-methods = [
+	# These UI entry points are deliberately absent. Keep the bans in place
+	# so restoring one, even for tests, cannot bring its call sites back.
+	{ path = "stencil_ui::Document::clear_children", reason = "use `Document::reconcile_children` or `ui!(patch ...)` to preserve retained children", allow-invalid = true },
+	{ path = "stencil_ui::Document::after", reason = "use `Document::after_for` or `Document::debounce` with the owning node", allow-invalid = true },
+	{ path = "stencil_ui::Document::cancel_timer", reason = "use `Document::cancel_timer_for` with the owning node", allow-invalid = true },
+	{ path = "stencil_ui::Document::add_image", reason = "use `Document::add_image_for` with the owning node", allow-invalid = true },
+	{ path = "stencil_ui::Document::add_mipmapped_image", reason = "use `Document::add_mipmapped_image_for` with the owning node", allow-invalid = true },
 	{ path = "std::sync::Mutex::new", reason = "use `parking_lot::Mutex::new` instead" },
+	{ path = "std::sync::Mutex::lock", reason = "use `parking_lot::Mutex` instead" },
+	{ path = "std::sync::Mutex::try_lock", reason = "use `parking_lot::Mutex` instead" },
 	{ path = "std::sync::mpsc::channel", reason = "use `flume::unbounded` instead" },
 	{ path = "std::sync::mpsc::sync_channel", reason = "use `flume::bounded` instead" },
 	{ path = "std::thread::spawn", reason = "use `stencil_thread::Builder` (long-lived, blocking), `stencil_thread::blocking` (one-off blocking calls) or `stencil_thread::pool` (short jobs): each sets a QoS class" },
@@ -33,6 +42,14 @@ disallowed-types = [
 	{ path = "std::sync::mpsc::Sender", reason = "use `flume::Sender` instead" },
 	{ path = "std::sync::mpsc::SyncSender", reason = "use `flume::Sender` instead" },
 	{ path = "std::sync::mpsc::Receiver", reason = "use `flume::Receiver` instead" },
+	{ path = "std::sync::mpsc::SendError", reason = "use `flume::SendError` instead" },
+	{ path = "std::sync::mpsc::TrySendError", reason = "use `flume::TrySendError` instead" },
+	{ path = "std::sync::mpsc::RecvError", reason = "use `flume::RecvError` instead" },
+	{ path = "std::sync::mpsc::TryRecvError", reason = "use `flume::TryRecvError` instead" },
+	{ path = "std::sync::mpsc::RecvTimeoutError", reason = "use `flume::RecvTimeoutError` instead" },
+	{ path = "std::sync::mpsc::Iter", reason = "iterate a `flume::Receiver` instead" },
+	{ path = "std::sync::mpsc::TryIter", reason = "iterate a `flume::Receiver` instead" },
+	{ path = "std::sync::mpsc::IntoIter", reason = "iterate a `flume::Receiver` instead" },
 
 	# Not workspace deps — paths only resolve if the crate sneaks in.
 	{ path = "crossbeam_channel::Sender", reason = "use `flume::Sender` instead", allow-invalid = true },

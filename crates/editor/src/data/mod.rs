@@ -20,6 +20,7 @@ pub mod workflow;
 
 use std::{
 	path::{Path, PathBuf},
+	rc::Rc,
 	sync::Arc,
 };
 
@@ -28,9 +29,9 @@ use stencil_code::{Document, Mode};
 use stencil_data::{Format, Node, Seg, Tree, Value};
 use stencil_textbuf::Rope;
 use stencil_thread::Wake;
-use stencil_ui::{NodeId as El, Ui, ui};
+use stencil_ui::{NodeId as El, ui};
 
-use crate::EditorHost;
+use crate::host::{PopupItem, with_state};
 
 /// Text up to this many bytes parses on the UI thread.
 pub const SYNC_PARSE: usize = 256 * 1024;
@@ -122,52 +123,97 @@ impl Parsed {
 	}
 }
 
+/// A mounted [`DataView`]: the `Copy` handle apps use to reach its state on
+/// its `.ed-data` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DataHandle {
+	root: El,
+}
+
+impl DataHandle {
+	/// Mounts the data views under `parent`; `waker` wakes the window when
+	/// background work finishes, and the host then calls [`DataView::refresh`].
+	pub fn mount(doc: &mut stencil_ui::Document, parent: El, waker: &Wake) -> Self {
+		DataView::mount(doc, parent, waker)
+	}
+
+	/// Wraps an already-mounted `.ed-data` root node as a [`DataHandle`].
+	#[must_use]
+	pub const fn from_root(root: El) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-data` root element.
+	#[must_use]
+	pub const fn root(self) -> El {
+		self.root
+	}
+
+	/// The data view, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &stencil_ui::Document) -> Option<&DataView> {
+		doc.state::<DataView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and data view; returns `None` when
+	/// unmounted or already lent out.
+	pub fn with<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut DataView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// The data views of one file block (see the module docs).
 pub struct DataView {
-	id:            u64,
-	root:          El,
-	waker:         Wake,
+	root:           El,
+	waker:          Wake,
 	/// The file's path and its format.
-	path:          String,
-	format:        Option<Format>,
+	path:           String,
+	format:         Option<Format>,
 	/// The mode shown.
-	mode:          Option<Mode>,
+	mode:           Option<Mode>,
 	/// What may be fetched.
-	net:           Net,
+	net:            Net,
 	/// The parse of the current version (or the newest one finished).
-	parsed:        Option<Parsed>,
+	parsed:         Option<Parsed>,
 	/// The last parse without errors.
-	good:          Option<Parsed>,
+	good:           Option<Parsed>,
 	/// An off-thread parse and the version it reads.
-	parsing:       Option<(u64, Receiver<Parsed>)>,
+	parsing:        Option<(u64, Receiver<Parsed>)>,
 	/// The document version last shown, and whether it is read-only.
-	version:       Option<u64>,
-	read_only:     bool,
+	version:        Option<u64>,
+	read_only:      bool,
 	/// The version, mode and read-only state last shown ([`Self::show`]
 	/// returns at once while they hold).
-	last:          Option<(u64, Mode, bool)>,
+	last:           Option<(u64, Mode, bool)>,
 	/// The bytes decoded (binary files), by identity.
-	bytes:         Option<Arc<[u8]>>,
+	bytes:          Option<Arc<[u8]>>,
 	/// The lockfile version last given to the explorer.
-	lock_seen:     Option<u64>,
+	lock_seen:      Option<u64>,
 	/// The tree last given to the form.
-	form_seen:     Option<u64>,
+	form_seen:      Option<u64>,
 	/// The justfile version last given to the recipe list.
-	just_seen:     Option<u64>,
+	just_seen:      Option<u64>,
 	/// Script states, replayed into a form mounted later.
-	scripts:       Vec<(String, ScriptState)>,
-	outline:       Option<outline::OutlineView>,
-	form:          Option<form::FormView>,
-	lock:          Option<lock::LockView>,
-	just:          Option<just::JustView>,
-	rules:         Option<rules::RulesView>,
-	workflow:      Option<workflow::WorkflowView>,
+	scripts:        Vec<(String, ScriptState)>,
+	outline:        Option<outline::OutlineHandle>,
+	form:           Option<form::FormHandle>,
+	lock:           Option<lock::LockHandle>,
+	just:           Option<just::JustHandle>,
+	rules:          Option<rules::RulesHandle>,
+	workflow:       Option<workflow::WorkflowHandle>,
 	/// The rules text version last given to the rules view.
-	rules_seen:    Option<u64>,
+	rules_seen:     Option<u64>,
 	/// The tree last given to the workflow form.
-	workflow_seen: Option<u64>,
+	workflow_seen:  Option<u64>,
 	/// The latest feed of each kind, replayed into views mounted later.
-	feeds:         Vec<Feed>,
+	feeds:          Vec<Feed>,
+	/// A path queued by the form ("More fields") to reveal once the outline
+	/// shows.
+	pending_reveal: Option<Vec<Seg>>,
 }
 
 /// Which sub-view a mode shows.
@@ -182,13 +228,12 @@ enum Sub {
 }
 
 impl DataView {
-	/// Mounts the views of block `id` under `parent`; `waker` wakes the
-	/// window when background work (parses, schemas, registry answers)
-	/// finishes, and the host then calls [`Self::refresh`].
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: El, id: u64, waker: &Wake) -> Self {
-		let root = ui!(ui, parent => <div class="ed-data"/>).root;
-		Self {
-			id,
+	/// Mounts the data views under `parent`; `waker` wakes the window when
+	/// background work (parses, schemas, registry answers) finishes, and the
+	/// host then calls [`Self::refresh`].
+	pub fn mount(ui: &mut stencil_ui::Document, parent: El, waker: &Wake) -> DataHandle {
+		let root = ui!(retain ui, parent => <div class="ed-data"/>);
+		let view = Self {
 			root,
 			waker: waker.clone(),
 			path: String::new(),
@@ -215,7 +260,10 @@ impl DataView {
 			rules_seen: None,
 			workflow_seen: None,
 			feeds: Vec::new(),
-		}
+			pending_reveal: None,
+		};
+		ui.set_state(root, view);
+		DataHandle { root }
 	}
 
 	/// The sub-view the shown mode uses.
@@ -235,9 +283,20 @@ impl DataView {
 		self.root
 	}
 
+	/// The `Copy` handle for this view.
+	#[must_use]
+	pub const fn handle(&self) -> DataHandle {
+		DataHandle { root: self.root }
+	}
+
+	/// Queues `path` to be revealed when the outline next shows.
+	pub(crate) fn queue_reveal_path(&mut self, path: Vec<Seg>) {
+		self.pending_reveal = Some(path);
+	}
+
 	/// Takes the path, mode and network of `show`; true when the path
 	/// changed (everything parsed is dropped).
-	fn take_show<A: EditorHost>(&mut self, ui: &mut Ui<A>, show: &Show<'_>) -> bool {
+	fn take_show(&mut self, ui: &mut stencil_ui::Document, show: &Show<'_>) -> bool {
 		let moved = self.path != show.path;
 		if moved {
 			show.path.clone_into(&mut self.path);
@@ -263,20 +322,20 @@ impl DataView {
 	}
 
 	/// Shows the sub-view of the mode, steps the others aside.
-	fn toggle<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn toggle(&mut self, ui: &mut stencil_ui::Document) {
 		let sub = self.sub();
 		if sub != Sub::Outline
-			&& let Some(outline) = &mut self.outline
+			&& let Some(outline) = self.outline
 		{
-			outline.dismiss_expanded(ui);
+			outline.with(ui, |ui, o| o.dismiss_expanded(ui));
 		}
 		let roots = [
-			(self.outline.as_ref().map(outline::OutlineView::root), Sub::Outline),
-			(self.form.as_ref().map(form::FormView::root), Sub::Form),
-			(self.lock.as_ref().map(lock::LockView::root), Sub::Lock),
-			(self.just.as_ref().map(just::JustView::root), Sub::Just),
-			(self.rules.as_ref().map(rules::RulesView::root), Sub::Rules),
-			(self.workflow.as_ref().map(workflow::WorkflowView::root), Sub::Workflow),
+			(self.outline.map(outline::OutlineHandle::root), Sub::Outline),
+			(self.form.map(form::FormHandle::root), Sub::Form),
+			(self.lock.map(lock::LockHandle::root), Sub::Lock),
+			(self.just.map(just::JustHandle::root), Sub::Just),
+			(self.rules.map(rules::RulesHandle::root), Sub::Rules),
+			(self.workflow.map(workflow::WorkflowHandle::root), Sub::Workflow),
 		];
 		for (root, of) in roots {
 			if let Some(root) = root {
@@ -287,7 +346,7 @@ impl DataView {
 
 	/// Shows `doc` as `show.mode`; cheap when nothing changed since the last
 	/// call.
-	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, show: &Show<'_>) {
+	pub fn show(&mut self, ui: &mut stencil_ui::Document, doc: &Document, show: &Show<'_>) {
 		let key = (doc.version, show.mode, doc.meta.read_only.is_some());
 		if self.last == Some(key) && self.path == show.path && self.net == *show.net {
 			return;
@@ -298,50 +357,69 @@ impl DataView {
 		match show.mode {
 			Mode::Packages => {
 				if self.lock.is_none() {
-					let view = lock::LockView::mount(ui, self.root, self.id, &self.waker);
-					self.lock = Some(view);
+					let handle = lock::LockView::mount(ui, self.root, &self.waker);
+					self.lock = Some(handle);
 					self.lock_seen = None;
 					self.toggle(ui);
 				}
 				if self.lock_seen != Some(doc.version) {
 					self.lock_seen = Some(doc.version);
 					let text = doc.text.text(0..doc.text.len());
-					if let Some(lock) = &mut self.lock {
-						lock.show(ui, &text, doc.version, show);
+					if let Some(lock) = self.lock {
+						lock.with(ui, |ui, l| l.show(ui, &text, doc.version, show));
 					}
 				}
 			},
 			Mode::Rules => {
 				if self.rules.is_none() {
-					let mut view = rules::RulesView::mount(ui, self.root, self.id, &self.waker);
-					for f in &self.feeds {
-						if matches!(f, Feed::Rules(_) | Feed::Verdict(_)) {
-							view.feed(ui, f);
-						}
+					let handle = rules::RulesView::mount(ui, self.root, &self.waker);
+					let feeds: Vec<Feed> = self
+						.feeds
+						.iter()
+						.filter(|f| matches!(f, Feed::Rules(_) | Feed::Verdict(_)))
+						.cloned()
+						.collect();
+					if !feeds.is_empty() {
+						handle.with(ui, |ui, r| {
+							for f in &feeds {
+								r.feed(ui, f);
+							}
+						});
 					}
-					self.rules = Some(view);
+					self.rules = Some(handle);
 					self.rules_seen = None;
 					self.toggle(ui);
 				}
 				if self.rules_seen != Some(doc.version) {
 					self.rules_seen = Some(doc.version);
 					let text = doc.text.text(0..doc.text.len());
-					if let Some(r) = &mut self.rules {
-						r.set_read_only(ui, self.read_only);
-						r.show(ui, &text, doc.version, show);
+					let read_only = self.read_only;
+					if let Some(r) = self.rules {
+						r.with(ui, |ui, r| {
+							r.set_read_only(ui, read_only);
+							r.show(ui, &text, doc.version, show);
+						});
 					}
 				}
 			},
 			Mode::Form if is_workflow(&self.path) => {
 				self.ensure(doc);
 				if self.workflow.is_none() {
-					let mut view = workflow::WorkflowView::mount(ui, self.root, self.id, &self.waker);
-					for f in &self.feeds {
-						if matches!(f, Feed::Runs(_) | Feed::Tags(_)) {
-							view.feed(ui, f);
-						}
+					let handle = workflow::WorkflowView::mount(ui, self.root, &self.waker);
+					let feeds: Vec<Feed> = self
+						.feeds
+						.iter()
+						.filter(|f| matches!(f, Feed::Runs(_) | Feed::Tags(_)))
+						.cloned()
+						.collect();
+					if !feeds.is_empty() {
+						handle.with(ui, |ui, w| {
+							for f in &feeds {
+								w.feed(ui, f);
+							}
+						});
 					}
-					self.workflow = Some(view);
+					self.workflow = Some(handle);
 					self.workflow_seen = None;
 					self.toggle(ui);
 				}
@@ -349,34 +427,40 @@ impl DataView {
 			},
 			Mode::Form if is_just(&self.path) => {
 				if self.just.is_none() {
-					let view = just::JustView::mount(ui, self.root, self.id, &self.waker);
-					self.just = Some(view);
+					let handle = just::JustView::mount(ui, self.root, &self.waker);
+					self.just = Some(handle);
 					self.just_seen = None;
-					for (name, state) in &self.scripts {
-						if let Some(j) = &mut self.just {
-							j.set_script(ui, name, *state);
-						}
+					let scripts = self.scripts.clone();
+					if !scripts.is_empty() {
+						handle.with(ui, |ui, j| {
+							for (name, state) in &scripts {
+								j.set_script(ui, name, *state);
+							}
+						});
 					}
 					self.toggle(ui);
 				}
 				if self.just_seen != Some(doc.version) {
 					self.just_seen = Some(doc.version);
 					let text = doc.text.text(0..doc.text.len());
-					if let Some(j) = &mut self.just {
-						j.show(ui, &text, doc.version, show);
+					if let Some(j) = self.just {
+						j.with(ui, |ui, j| j.show(ui, &text, doc.version, show));
 					}
 				}
 			},
 			Mode::Form => {
 				self.ensure(doc);
 				if self.form.is_none() {
-					let view = form::FormView::mount(ui, self.root, self.id, &self.waker);
-					self.form = Some(view);
+					let handle = form::FormView::mount(ui, self.root, &self.waker);
+					self.form = Some(handle);
 					self.form_seen = None;
-					for (name, state) in &self.scripts {
-						if let Some(f) = &mut self.form {
-							f.set_script(ui, name, *state);
-						}
+					let scripts = self.scripts.clone();
+					if !scripts.is_empty() {
+						handle.with(ui, |ui, f| {
+							for (name, state) in &scripts {
+								f.set_script(ui, name, *state);
+							}
+						});
 					}
 					self.toggle(ui);
 				}
@@ -393,49 +477,59 @@ impl DataView {
 	}
 
 	/// Hands the form the newest parse, once per version.
-	fn show_form<A: EditorHost>(&mut self, ui: &mut Ui<A>, show: &Show<'_>) {
-		let (Some(form), Some(p)) = (&mut self.form, &self.parsed) else {
+	fn show_form(&mut self, ui: &mut stencil_ui::Document, show: &Show<'_>) {
+		let (Some(form), Some(p)) = (self.form, &self.parsed) else {
 			return;
 		};
 		if self.form_seen == Some(p.version) {
 			return;
 		}
 		self.form_seen = Some(p.version);
-		form.show(ui, &p.text, &p.tree, p.version, show);
+		let p = p.clone();
+		form.with(ui, |ui, f| f.show(ui, &p.text, &p.tree, p.version, show));
 	}
 
 	/// Hands the workflow form the newest parse, once per version.
-	fn show_workflow<A: EditorHost>(&mut self, ui: &mut Ui<A>, show: &Show<'_>) {
-		let (Some(w), Some(p)) = (&mut self.workflow, &self.parsed) else {
+	fn show_workflow(&mut self, ui: &mut stencil_ui::Document, show: &Show<'_>) {
+		let (Some(w), Some(p)) = (self.workflow, &self.parsed) else {
 			return;
 		};
 		if self.workflow_seen == Some(p.version) {
 			return;
 		}
 		self.workflow_seen = Some(p.version);
-		w.show(ui, &p.text, &p.tree, p.version, show);
+		let p = p.clone();
+		w.with(ui, |ui, w| w.show(ui, &p.text, &p.tree, p.version, show));
 	}
 
 	/// Mounts the outline when needed and shows the parse.
-	fn show_outline<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn show_outline(&mut self, ui: &mut stencil_ui::Document) {
 		if self.outline.is_none() {
-			let view = outline::OutlineView::mount(ui, self.root, self.id, &self.waker);
-			self.outline = Some(view);
+			let handle = outline::OutlineView::mount(ui, self.root, &self.waker);
+			self.outline = Some(handle);
 			self.toggle(ui);
 		}
 		let current = self
 			.parsed
 			.as_ref()
-			.filter(|p| Some(p.version) == self.version || p.version == u64::MAX);
-		let cx = outline::Context {
-			path:      &self.path,
-			net:       &self.net,
-			format:    self.format,
-			read_only: self.read_only || self.bytes.is_some(),
-			pending:   self.parsing.is_some(),
-		};
-		if let Some(o) = &mut self.outline {
-			o.show(ui, current.or(self.parsed.as_ref()), self.good.as_ref(), &cx);
+			.filter(|p| Some(p.version) == self.version || p.version == u64::MAX)
+			.or(self.parsed.as_ref())
+			.cloned();
+		let good = self.good.clone();
+		let cx_path = self.path.clone();
+		let cx_net = self.net.clone();
+		let format = self.format;
+		let read_only = self.read_only || self.bytes.is_some();
+		let pending = self.parsing.is_some();
+		let pending_reveal = self.pending_reveal.take();
+		if let Some(o) = self.outline {
+			o.with(ui, |ui, o| {
+				let cx = outline::Context { path: &cx_path, net: &cx_net, format, read_only, pending };
+				o.show(ui, current.as_ref(), good.as_ref(), &cx);
+				if let Some(path) = pending_reveal {
+					o.reveal_path(ui, &path);
+				}
+			});
 		}
 	}
 
@@ -477,7 +571,7 @@ impl DataView {
 
 	/// Shows a binary file's `bytes` (`BSON`, `MessagePack`, `CBOR`) as a
 	/// read-only outline.
-	pub fn show_bytes<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, show: &Show<'_>) {
+	pub fn show_bytes(&mut self, ui: &mut stencil_ui::Document, bytes: &Arc<[u8]>, show: &Show<'_>) {
 		self.take_show(ui, show);
 		self.read_only = true;
 		let same = self.bytes.as_ref().is_some_and(|b| Arc::ptr_eq(b, bytes));
@@ -505,7 +599,7 @@ impl DataView {
 	}
 
 	/// Applies finished background work; true when anything changed.
-	pub fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn refresh(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		let mut changed = false;
 		if let Some((_, rx)) = &self.parsing {
 			match rx.try_recv() {
@@ -527,49 +621,69 @@ impl DataView {
 				Err(TryRecvError::Empty) => {},
 			}
 		}
-		if let Some(o) = &mut self.outline {
-			changed |= o.refresh(ui);
+		if let Some(o) = self.outline {
+			changed |= o.with(ui, |ui, o| o.refresh(ui)).unwrap_or(false);
 		}
-		if let Some(f) = &mut self.form {
-			changed |= f.refresh(ui);
+		if let Some(f) = self.form {
+			changed |= f.with(ui, |ui, f| f.refresh(ui)).unwrap_or(false);
 		}
-		if let Some(l) = &mut self.lock {
-			changed |= l.refresh(ui);
+		if let Some(l) = self.lock {
+			changed |= l.with(ui, |ui, l| l.refresh(ui)).unwrap_or(false);
 		}
-		if let Some(w) = &mut self.workflow {
-			changed |= w.refresh(ui);
+		if let Some(w) = self.workflow {
+			changed |= w.with(ui, |ui, w| w.refresh(ui)).unwrap_or(false);
 		}
-		if let Some(j) = &mut self.just {
-			changed |= j.refresh(ui);
+		if let Some(j) = self.just {
+			changed |= j.with(ui, |ui, j| j.refresh(ui)).unwrap_or(false);
 		}
 		changed
 	}
 
 	/// Whether no background work is out (scenarios settle on it).
-	pub fn settled(&self) -> bool {
+	pub fn settled(&self, ui: &stencil_ui::Document) -> bool {
 		self.parsing.is_none()
+			&& self.outline(ui).is_none_or(outline::OutlineView::settled)
+			&& self.form(ui).is_none_or(form::FormView::settled)
+			&& self.lock(ui).is_none_or(lock::LockView::settled)
+			&& self.just(ui).is_none_or(just::JustView::settled)
 			&& self
-				.outline
-				.as_ref()
-				.is_none_or(outline::OutlineView::settled)
-			&& self.form.as_ref().is_none_or(form::FormView::settled)
-			&& self.lock.as_ref().is_none_or(lock::LockView::settled)
-			&& self.just.as_ref().is_none_or(just::JustView::settled)
-			&& self
-				.workflow
-				.as_ref()
+				.workflow(ui)
 				.is_none_or(workflow::WorkflowView::settled)
 	}
 
 	/// Gives the shown view the keyboard.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn focus(&self, ui: &mut stencil_ui::Document) {
 		match self.sub() {
-			Sub::Just => self.just.iter().for_each(|j| j.focus(ui)),
-			Sub::Form => self.form.iter().for_each(|f| f.focus(ui)),
-			Sub::Lock => self.lock.iter().for_each(|l| l.focus(ui)),
-			Sub::Rules => self.rules.iter().for_each(|r| r.focus(ui)),
-			Sub::Workflow => self.workflow.iter().for_each(|w| w.focus(ui)),
-			Sub::Outline => self.outline.iter().for_each(|o| o.focus(ui)),
+			Sub::Just => {
+				if let Some(j) = self.just {
+					j.with(ui, |ui, j| j.focus(ui));
+				}
+			},
+			Sub::Form => {
+				if let Some(f) = self.form {
+					f.with(ui, |ui, f| f.focus(ui));
+				}
+			},
+			Sub::Lock => {
+				if let Some(l) = self.lock {
+					l.with(ui, |ui, l| l.focus(ui));
+				}
+			},
+			Sub::Rules => {
+				if let Some(r) = self.rules {
+					r.with(ui, |ui, r| r.focus(ui));
+				}
+			},
+			Sub::Workflow => {
+				if let Some(w) = self.workflow {
+					w.with(ui, |ui, w| w.focus(ui));
+				}
+			},
+			Sub::Outline => {
+				if let Some(o) = self.outline {
+					o.with(ui, |ui, o| o.focus(ui));
+				}
+			},
 		}
 	}
 
@@ -610,7 +724,7 @@ impl DataView {
 
 	/// Shows the outline again from the current version of `doc` (after
 	/// an edit, before the host's next show).
-	pub(crate) fn resync<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn resync(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		if self.mode == Some(Mode::Outline) && self.format.is_some() && self.bytes.is_none() {
 			self.ensure(doc);
 			self.version = Some(doc.version);
@@ -620,34 +734,31 @@ impl DataView {
 
 	/// The selection's key path (`server`, `port`): the toolbar's crumbs
 	/// after the file name. List items read `[i]`.
-	pub fn crumbs(&self) -> Vec<String> {
+	pub fn crumbs(&self, ui: &stencil_ui::Document) -> Vec<String> {
 		match self.sub() {
-			Sub::Lock => self.lock.as_ref().map_or_default(lock::LockView::crumbs),
-			Sub::Just => self.just.as_ref().map_or_default(just::JustView::crumbs),
-			Sub::Rules => self.rules.as_ref().map_or_default(rules::RulesView::crumbs),
+			Sub::Lock => self.lock(ui).map_or_default(lock::LockView::crumbs),
+			Sub::Just => self.just(ui).map_or_default(just::JustView::crumbs),
+			Sub::Rules => self.rules(ui).map_or_default(rules::RulesView::crumbs),
 			Sub::Workflow => self
-				.workflow
-				.as_ref()
+				.workflow(ui)
 				.map_or_default(workflow::WorkflowView::crumbs),
 			Sub::Form => self
-				.form
-				.as_ref()
+				.form(ui)
 				.and_then(form::FormView::selected)
 				.map_or_default(|p| p.iter().map(crumb).collect()),
 			Sub::Outline => self
-				.outline
-				.as_ref()
+				.outline(ui)
 				.map_or_default(outline::OutlineView::crumbs),
 		}
 	}
 
 	/// The selection's byte offset in the text (⌘E to Source lands there).
-	pub fn offset(&self) -> Option<usize> {
+	pub fn offset(&self, ui: &stencil_ui::Document) -> Option<usize> {
 		match self.sub() {
-			Sub::Just => self.just.as_ref()?.offset(),
-			Sub::Rules => self.rules.as_ref()?.offset(),
+			Sub::Just => self.just(ui)?.offset(),
+			Sub::Rules => self.rules(ui)?.offset(),
 			Sub::Workflow => {
-				let id = self.workflow.as_ref()?.selected()?;
+				let id = self.workflow(ui)?.selected()?;
 				let p = self.parsed.as_ref()?;
 				let node = p.tree.get(id)?;
 				Some(
@@ -659,33 +770,34 @@ impl DataView {
 				)
 			},
 			Sub::Form => {
-				let path = self.form.as_ref()?.selected()?;
+				let path = self.form(ui)?.selected()?;
 				let p = self.parsed.as_ref()?;
 				let id = p.tree.find(&path)?;
 				let node = p.tree.node(id);
 				Some(node.key.as_ref().map_or(node.span.start, |k| k.span.start))
 			},
 			Sub::Lock => None,
-			Sub::Outline => self.outline.as_ref()?.offset(),
+			Sub::Outline => self.outline(ui)?.offset(),
 		}
 	}
 
 	/// Selects and scrolls to the entry at byte `offset` (⌘E from Source).
-	pub fn reveal<A: EditorHost>(&mut self, ui: &mut Ui<A>, offset: usize) {
+	pub fn reveal(&mut self, ui: &mut stencil_ui::Document, offset: usize) {
 		match self.sub() {
 			Sub::Just => {
-				if let Some(j) = &mut self.just {
-					j.reveal(ui, offset);
+				if let Some(j) = self.just {
+					j.with(ui, |ui, j| j.reveal(ui, offset));
 				}
 			},
 			Sub::Rules => {
-				if let Some(r) = &mut self.rules {
-					r.reveal(ui, offset);
+				if let Some(r) = self.rules {
+					r.with(ui, |ui, r| r.reveal(ui, offset));
 				}
 			},
 			Sub::Workflow => {
-				if let (Some(p), Some(w)) = (&self.parsed, &mut self.workflow) {
-					w.select(ui, p.tree.at(offset));
+				if let (Some(p), Some(w)) = (&self.parsed, self.workflow) {
+					let id = p.tree.at(offset);
+					w.with(ui, |ui, w| w.select(ui, id));
 				}
 			},
 			Sub::Form => {
@@ -693,14 +805,14 @@ impl DataView {
 					return;
 				};
 				let path = p.tree.path(p.tree.at(offset));
-				if let Some(f) = &mut self.form {
-					f.select(ui, &path);
+				if let Some(f) = self.form {
+					f.with(ui, |ui, f| f.select(ui, &path));
 				}
 			},
 			Sub::Lock => {},
 			Sub::Outline => {
-				if let Some(o) = &mut self.outline {
-					o.reveal(ui, offset);
+				if let Some(o) = self.outline {
+					o.with(ui, |ui, o| o.reveal(ui, offset));
 				}
 			},
 		}
@@ -708,23 +820,23 @@ impl DataView {
 
 	/// Selects and scrolls to the entry at `path` (a crumb, a form's "More
 	/// fields" row opening the outline).
-	pub fn reveal_path<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &[Seg]) {
+	pub fn reveal_path(&mut self, ui: &mut stencil_ui::Document, path: &[Seg]) {
 		match self.sub() {
 			Sub::Form => {
-				if let Some(f) = &mut self.form {
-					f.select(ui, path);
+				if let Some(f) = self.form {
+					f.with(ui, |ui, f| f.select(ui, path));
 				}
 			},
 			Sub::Workflow => {
-				if let (Some(p), Some(w)) = (&self.parsed, &mut self.workflow)
+				if let (Some(p), Some(w)) = (&self.parsed, self.workflow)
 					&& let Some(id) = p.tree.find(path)
 				{
-					w.select(ui, id);
+					w.with(ui, |ui, w| w.select(ui, id));
 				}
 			},
 			Sub::Outline => {
-				if let Some(o) = &mut self.outline {
-					o.reveal_path(ui, path);
+				if let Some(o) = self.outline {
+					o.with(ui, |ui, o| o.reveal_path(ui, path));
 				}
 			},
 			Sub::Just | Sub::Lock | Sub::Rules => {},
@@ -732,27 +844,27 @@ impl DataView {
 	}
 
 	/// Opens the shown view's filter (⌘F).
-	pub fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	pub fn open_find(&mut self, ui: &mut stencil_ui::Document) {
 		match self.sub() {
 			Sub::Lock => {
-				if let Some(l) = &mut self.lock {
-					l.open_find(ui);
+				if let Some(l) = self.lock {
+					l.with(ui, |ui, l| l.open_find(ui));
 				}
 			},
 			Sub::Just => {
-				if let Some(j) = &mut self.just {
-					j.open_find(ui);
+				if let Some(j) = self.just {
+					j.with(ui, |ui, j| j.open_find(ui));
 				}
 			},
 			Sub::Rules => {
-				if let Some(r) = &mut self.rules {
-					r.open_find(ui);
+				if let Some(r) = self.rules {
+					r.with(ui, |ui, r| r.open_find(ui));
 				}
 			},
 			Sub::Form | Sub::Workflow => {},
 			Sub::Outline => {
-				if let Some(o) = &mut self.outline {
-					o.open_find(ui);
+				if let Some(o) = self.outline {
+					o.with(ui, |ui, o| o.open_find(ui));
 				}
 			},
 		}
@@ -760,16 +872,16 @@ impl DataView {
 
 	/// Applies what the host measured or fetched for this file (kept until
 	/// the view that shows it mounts).
-	pub fn feed<A: EditorHost>(&mut self, ui: &mut Ui<A>, feed: Feed) {
+	pub fn feed(&mut self, ui: &mut stencil_ui::Document, feed: Feed) {
 		match &feed {
 			Feed::Rules(_) | Feed::Verdict(_) => {
-				if let Some(r) = &mut self.rules {
-					r.feed(ui, &feed);
+				if let Some(r) = self.rules {
+					r.with(ui, |ui, r| r.feed(ui, &feed));
 				}
 			},
 			Feed::Runs(_) | Feed::Tags(_) => {
-				if let Some(w) = &mut self.workflow {
-					w.feed(ui, &feed);
+				if let Some(w) = self.workflow {
+					w.with(ui, |ui, w| w.feed(ui, &feed));
 				}
 			},
 		}
@@ -779,26 +891,26 @@ impl DataView {
 	}
 
 	/// Shows script `name`'s run state on the form.
-	pub fn set_script<A: EditorHost>(&mut self, ui: &mut Ui<A>, name: &str, state: ScriptState) {
+	pub fn set_script(&mut self, ui: &mut stencil_ui::Document, name: &str, state: ScriptState) {
 		match self.scripts.iter_mut().find(|(n, _)| n == name) {
 			Some((_, s)) => *s = state,
 			None => self.scripts.push((name.to_owned(), state)),
 		}
-		if let Some(f) = &mut self.form {
-			f.set_script(ui, name, state);
+		if let Some(f) = self.form {
+			f.with(ui, |ui, f| f.set_script(ui, name, state));
 		}
-		if let Some(j) = &mut self.just {
-			j.set_script(ui, name, state);
+		if let Some(j) = self.just {
+			j.with(ui, |ui, j| j.set_script(ui, name, state));
 		}
 	}
 
 	/// The schema's label for the toolbar chip (`tsconfig schema`) and how
 	/// many problems the document has against it; `None` without a schema.
-	pub fn schema_chip(&self) -> Option<(String, usize)> {
+	pub fn schema_chip(&self, ui: &stencil_ui::Document) -> Option<(String, usize)> {
 		if self.mode.is_some_and(|m| m != Mode::Outline) {
 			return None;
 		}
-		self.outline.as_ref()?.schema_chip()
+		self.outline(ui)?.schema_chip()
 	}
 
 	/// The format the file is read as (`None`: not one the outline reads).
@@ -806,52 +918,128 @@ impl DataView {
 		self.format
 	}
 
-	/// The outline, when mounted.
-	pub const fn outline(&self) -> Option<&outline::OutlineView> {
-		self.outline.as_ref()
+	/// The outline handle, when mounted.
+	pub const fn outline_handle(&self) -> Option<outline::OutlineHandle> {
+		self.outline
+	}
+
+	/// The manifest form handle, when mounted.
+	pub const fn form_handle(&self) -> Option<form::FormHandle> {
+		self.form
+	}
+
+	/// The lockfile explorer handle, when mounted.
+	pub const fn lock_handle(&self) -> Option<lock::LockHandle> {
+		self.lock
+	}
+
+	/// The rules view handle, when mounted.
+	pub const fn rules_handle(&self) -> Option<rules::RulesHandle> {
+		self.rules
+	}
+
+	/// The workflow form handle, when mounted.
+	pub const fn workflow_handle(&self) -> Option<workflow::WorkflowHandle> {
+		self.workflow
+	}
+
+	/// The justfile recipe list handle, when mounted.
+	pub const fn just_handle(&self) -> Option<just::JustHandle> {
+		self.just
 	}
 
 	/// The outline, when mounted.
-	pub const fn outline_mut(&mut self) -> Option<&mut outline::OutlineView> {
-		self.outline.as_mut()
+	pub fn outline<'a>(&self, ui: &'a stencil_ui::Document) -> Option<&'a outline::OutlineView> {
+		self.outline?.view(ui)
+	}
+
+	/// Calls `f` with the mounted outline view.
+	pub fn with_outline<R>(
+		&self,
+		ui: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut outline::OutlineView) -> R,
+	) -> Option<R> {
+		self.outline?.with(ui, f)
 	}
 
 	/// The manifest form, when mounted.
-	pub const fn form_mut(&mut self) -> Option<&mut form::FormView> {
-		self.form.as_mut()
+	pub fn form<'a>(&self, ui: &'a stencil_ui::Document) -> Option<&'a form::FormView> {
+		self.form?.view(ui)
+	}
+
+	/// Calls `f` with the mounted manifest form.
+	pub fn with_form<R>(
+		&self,
+		ui: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut form::FormView) -> R,
+	) -> Option<R> {
+		self.form?.with(ui, f)
 	}
 
 	/// The lockfile explorer, when mounted.
-	pub const fn lock_mut(&mut self) -> Option<&mut lock::LockView> {
-		self.lock.as_mut()
+	pub fn lock<'a>(&self, ui: &'a stencil_ui::Document) -> Option<&'a lock::LockView> {
+		self.lock?.view(ui)
+	}
+
+	/// Calls `f` with the mounted lockfile explorer.
+	pub fn with_lock<R>(
+		&self,
+		ui: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut lock::LockView) -> R,
+	) -> Option<R> {
+		self.lock?.with(ui, f)
 	}
 
 	/// ⌘L in Rules mode: gives the rules view's "check a path" field the
 	/// keyboard; false when Rules mode isn't shown (the key keeps its usual
 	/// meaning).
-	pub fn focus_check<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
-		match (self.sub(), &self.rules) {
-			(Sub::Rules, Some(r)) => {
-				r.focus_check(ui);
-				true
-			},
+	pub fn focus_check(&self, ui: &mut stencil_ui::Document) -> bool {
+		match (self.sub(), self.rules) {
+			(Sub::Rules, Some(r)) => r.with(ui, |ui, r| r.focus_check(ui)).is_some(),
 			_ => false,
 		}
 	}
 
 	/// The rules view (ignore and attributes files), when mounted.
-	pub const fn rules_mut(&mut self) -> Option<&mut rules::RulesView> {
-		self.rules.as_mut()
+	pub fn rules<'a>(&self, ui: &'a stencil_ui::Document) -> Option<&'a rules::RulesView> {
+		self.rules?.view(ui)
+	}
+
+	/// Calls `f` with the mounted rules view.
+	pub fn with_rules<R>(
+		&self,
+		ui: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut rules::RulesView) -> R,
+	) -> Option<R> {
+		self.rules?.with(ui, f)
 	}
 
 	/// The workflow form, when mounted.
-	pub const fn workflow_mut(&mut self) -> Option<&mut workflow::WorkflowView> {
-		self.workflow.as_mut()
+	pub fn workflow<'a>(&self, ui: &'a stencil_ui::Document) -> Option<&'a workflow::WorkflowView> {
+		self.workflow?.view(ui)
+	}
+
+	/// Calls `f` with the mounted workflow form.
+	pub fn with_workflow<R>(
+		&self,
+		ui: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut workflow::WorkflowView) -> R,
+	) -> Option<R> {
+		self.workflow?.with(ui, f)
 	}
 
 	/// A justfile's recipe list, when mounted.
-	pub const fn just_mut(&mut self) -> Option<&mut just::JustView> {
-		self.just.as_mut()
+	pub fn just<'a>(&self, ui: &'a stencil_ui::Document) -> Option<&'a just::JustView> {
+		self.just?.view(ui)
+	}
+
+	/// Calls `f` with the mounted justfile recipe list.
+	pub fn with_just<R>(
+		&self,
+		ui: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut just::JustView) -> R,
+	) -> Option<R> {
+		self.just?.with(ui, f)
 	}
 }
 
@@ -900,6 +1088,61 @@ fn empty_tree() -> &'static Tree {
 	static EMPTY: std::sync::LazyLock<Tree> =
 		std::sync::LazyLock::new(|| Tree::new(Format::Json, Node::new(Value::Null, 0..0)));
 	&EMPTY
+}
+
+/// Reconciles `parent`'s children to the nodes produced by `build` using a
+/// monotonic per-parent generation key, unmounting all prior children without
+/// `clear_children`.
+pub(super) fn replace_children(
+	doc: &mut stencil_ui::Document,
+	parent: El,
+	build: impl FnOnce(&mut stencil_ui::Document, El),
+) {
+	#[derive(Clone, Copy, Default)]
+	struct Gen(u64);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct Key(u64, usize);
+
+	let prev = doc.children(parent).to_vec();
+	let staging = doc.create(stencil_ui::Tag::Div);
+	doc.append(parent, staging);
+	build(doc, staging);
+	let built = doc.children(staging).to_vec();
+	let next_gen = doc.state::<Gen>(parent).map_or(0, |g| g.0).wrapping_add(1);
+	doc.set_state(parent, Gen(next_gen));
+	doc.reconcile_children(
+		parent,
+		built
+			.into_iter()
+			.enumerate()
+			.map(|(i, n)| (parent, Key(next_gen, i), n)),
+		|_doc, _parent, _key, &node| node,
+		|_doc, _node, _key, _props| {},
+	);
+	doc.remove(staging);
+	for child in prev {
+		if doc.contains(child) && doc.parent(child) == Some(parent) && !doc.is_exiting(child) {
+			doc.remove(child);
+		}
+	}
+}
+
+/// Builds a clickable [`PopupItem::Row`] with default optional fields.
+pub(super) fn popup_row(
+	label: impl Into<String>,
+	on_click: impl Fn(&mut stencil_ui::Document) + 'static,
+) -> PopupItem {
+	PopupItem::Row {
+		label:    label.into(),
+		detail:   None,
+		keys:     None,
+		icon:     None,
+		checked:  None,
+		radio:    false,
+		disabled: false,
+		danger:   false,
+		on_click: Rc::new(on_click),
+	}
 }
 
 /// Runs `job` off the UI thread (inline on targets without threads) and

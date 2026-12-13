@@ -20,11 +20,11 @@ use stencil_git::{
 	repos::Place,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::ui;
 
 use super::{
-	gesture::{self, Target},
-	rows::{self, Entry, Fact},
+	gesture::Target,
+	rows::{self, ListRowProps, RowIcon, RowSub, RowTitle, RowTrail},
 };
 use crate::view::{
 	Tern,
@@ -101,110 +101,87 @@ fn sections(
 	]
 }
 
-/// Rebuilds the scope's list when the working tree or the folder changed.
-pub fn sync(app: &mut Tern, repo: Option<&Place>) {
-	use std::hash::{Hash, Hasher};
+/// One section of [`ChangedView`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChangedGroup {
+	pub title:  String,
+	pub action: Option<(String, bool, Vec<String>)>,
+	pub rows:   Vec<ListRowProps>,
+}
+
+/// Declarative props for the Changed scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ChangedView {
+	Calm(String),
+	Groups { place: Place, groups: Vec<ChangedGroup> },
+}
+
+/// Builds the Changed scope's view model.
+pub(super) fn view(app: &Tern, repo: Option<&Place>) -> ChangedView {
 	let Some(place) = repo.cloned() else {
-		empty(app, &stencil_i18n::tr!("files_carly.files_phone_changed.not_a_git_checkout"));
-		return;
+		return ChangedView::Calm(
+			stencil_i18n::tr!("files_carly.files_phone_changed.not_a_git_checkout").into_owned(),
+		);
 	};
 	let Some(prefix) = here(app, &place) else {
-		empty(app, &stencil_i18n::tr!("files_carly.files_phone_changed.not_a_git_checkout"));
-		return;
+		return ChangedView::Calm(
+			stencil_i18n::tr!("files_carly.files_phone_changed.not_a_git_checkout").into_owned(),
+		);
 	};
-	let mut h = stencil_hash::hasher();
-	2u8.hash(&mut h);
-	prefix.hash(&mut h);
 	let Some(snap) = app
 		.session
 		.repos
 		.get(&place)
 		.map(|r| r.snap.working.files.clone())
 	else {
-		empty(app, &stencil_i18n::tr!("files_carly.files_phone_changed.reading_the_repository"));
-		return;
+		return ChangedView::Calm(
+			stencil_i18n::tr!("files_carly.files_phone_changed.reading_the_repository").into_owned(),
+		);
 	};
-	for f in &snap {
-		(&f.path, f.staged, f.unstaged, f.staged_stat, f.unstaged_stat, f.conflict.is_some())
-			.hash(&mut h);
+	let sections = sections(&snap, &prefix);
+	if sections.iter().all(|g| g.2.is_empty()) {
+		return ChangedView::Calm(
+			stencil_i18n::tr!("files_carly.files_phone_changed.no_changes_here").into_owned(),
+		);
 	}
-	let key = h.finish();
-	if app.tree.phone.listed == Some(key) {
-		return;
-	}
-	app.tree.phone.listed = Some(key);
-	let groups = sections(&snap, &prefix);
-	let list = app.tree.phone.dom.list;
-	clear(app, list);
-	if groups.iter().all(|g| g.2.is_empty()) {
-		let ui = &mut app.ui;
-		ui!(ui, list => <div class="fb-calm">{stencil_i18n::tr!("files_carly.files_phone_changed.no_changes_here")}</div>);
-		return;
-	}
-	for (index, (title, staged, files)) in groups.into_iter().enumerate() {
-		if files.is_empty() {
-			continue;
-		}
-		let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
-		let ui = &mut app.ui;
-		let head = ui!(ui, list =>
-			<div class="fb-sect"><span class="fb-sect-t">{title.clone()}</span><span class="fb-sect-n">{files.len().to_string()}</span></div>
-		)
-		.root;
-		if index != 0 {
-			let label = if staged {
-				stencil_i18n::tr!("files_carly.files_phone_changed.unstage_all")
-			} else {
-				stencil_i18n::tr!("files_carly.files_phone_changed.stage_all")
-			};
-			let all = place.clone();
-			ui!(ui, head =>
-				<button class="fb-sect-a tp-press" type="button" on:click={move |app: &mut Tern, _| {
-					touch::haptic(app, Haptic::Medium);
-					let op = if staged { Op::Unstage(paths.clone()) } else { Op::Stage(paths.clone()) };
-					git::run(app, &Origin::repo(all.clone()), op);
-					app.render();
-				}}>{label}</button>
-			);
-		}
-		let group = ui!(ui, list => <div class="fb-grp" role="list"/>).root;
-		ui.set_attr(group, "aria-label", title);
-		for f in files {
-			row(app, group, &prefix, &f, staged);
-		}
-	}
-	let ui = &mut app.ui;
-	ui!(ui, list =>
-		<p class="fb-hint">{stencil_i18n::tr!("files_carly.files_phone_changed.tap_a_file_for_its_diff_hold_it_for_stage_discard_open")}</p>
-	);
+	let groups = sections
+		.into_iter()
+		.enumerate()
+		.filter(|(_, (_, _, files))| !files.is_empty())
+		.map(|(index, (title, staged, files))| {
+			let action = (index != 0).then(|| {
+				let label = if staged {
+					stencil_i18n::tr!("files_carly.files_phone_changed.unstage_all")
+				} else {
+					stencil_i18n::tr!("files_carly.files_phone_changed.stage_all")
+				};
+				let paths = files.iter().map(|f| f.path.clone()).collect();
+				(label.into_owned(), staged, paths)
+			});
+			let rows = files
+				.iter()
+				.map(|f| row_props(&prefix, f, staged))
+				.collect();
+			ChangedGroup { title: title.into_owned(), action, rows }
+		})
+		.collect();
+	ChangedView::Groups { place, groups }
 }
 
-/// Clears the list host and forgets its rows' targets.
-pub(super) fn clear(app: &mut Tern, list: NodeId) {
-	let gone: Vec<NodeId> = app.tree.phone.targets.keys().copied().collect();
-	for node in gone {
-		if !app.tree.phone.slots.contains_key(&node) {
-			app.tree.phone.targets.remove(&node);
-		}
-	}
-	app.ui.clear_children(list);
+/// Runs Stage All / Unstage All for a group.
+pub(super) fn stage_group(app: &mut Tern, place: &Place, staged: bool, paths: Vec<String>) {
+	touch::haptic(app, Haptic::Medium);
+	let op = if staged {
+		Op::Unstage(paths)
+	} else {
+		Op::Stage(paths)
+	};
+	git::run(app, &Origin::repo(place.clone()), op);
+	app.render();
 }
 
-/// A calm line in place of the list.
-fn empty(app: &mut Tern, text: &str) {
-	let list = app.tree.phone.dom.list;
-	let key = text.len() as u64 | 1 << 40;
-	if app.tree.phone.listed == Some(key) {
-		return;
-	}
-	app.tree.phone.listed = Some(key);
-	clear(app, list);
-	let ui = &mut app.ui;
-	ui!(ui, list => <div class="fb-calm">{text.to_owned()}</div>);
-}
-
-/// One changed file's row.
-fn row(app: &mut Tern, group: NodeId, prefix: &str, f: &WorkingFile, staged: bool) {
+/// Props for one changed file's row.
+fn row_props(prefix: &str, f: &WorkingFile, staged: bool) -> ListRowProps {
 	let rel = f.path.strip_prefix(prefix).unwrap_or(&f.path);
 	let (dir, name) = rel.rsplit_once('/').map_or(("", rel), |(d, n)| (d, n));
 	let stat = if staged {
@@ -222,52 +199,35 @@ fn row(app: &mut Tern, group: NodeId, prefix: &str, f: &WorkingFile, staged: boo
 	} else {
 		rows::chip_of(&WorkingFile { staged: None, ..f.clone() })
 	};
-	let e = Entry {
-		node: stencil_files::model::NodeIx::NONE,
-		name: name.to_owned(),
-		rel: Vec::new(),
-		dir: false,
-		ignored: false,
-		exec: false,
-		status: stencil_files::status::Status::Modified,
-		chip,
-		fact: Fact::None,
-		on: false,
-	};
-	let node = app.ui.create(stencil_ui::Tag::Div);
-	app.ui.add_class(node, "fb-row");
-	app.ui.append(group, node);
-	rows::paint(&mut app.ui, node, &e, None);
-	// The fact line: the file's folder under the shown one, its lines.
-	let ui = &mut app.ui;
-	if let Some(sb) = ui.query_all(".fb-sb").ok().and_then(|all| {
-		all.into_iter()
-			.find(|&n| ui.ancestors(n).any(|a| a == node))
-	}) {
-		if !dir.is_empty() {
-			ui!(ui, sb => <span class="dd">{format!("{dir}/")}</span>);
-			ui.append_text(sb, " · ");
-		}
-		match stat {
-			_ if new => {
-				ui.append_text(sb, &stencil_i18n::tr!("files_carly.files_phone_changed.new_untracked"));
-			},
-			Some((a, d)) => rows::lines(ui, sb, a, d),
-			None => {
-				ui.append_text(sb, f.unstaged.or(f.staged).map_or("changed", Change::as_str));
-			},
-		}
+	let mut classes = Vec::new();
+	if chip.is_some_and(|c| c.1 == "m") {
+		classes.push("m");
 	}
-	ui.set_attr(
-		node,
-		"aria-label",
-		format!("{name}, {}", if staged { "staged" } else { "unstaged" }),
-	);
-	app.tree
-		.phone
-		.targets
-		.insert(node, Target::Change { path: f.path.clone(), staged });
-	gesture::bind(app, node);
+	if chip.is_some_and(|c| c.1 == "a") {
+		classes.push("a");
+	}
+	if chip.is_some_and(|c| c.1 == "c" || c.1 == "d") {
+		classes.push("c");
+	}
+	if chip.is_some_and(|c| c.1 == "u") {
+		classes.push("u");
+	}
+	let kind = f
+		.unstaged
+		.or(f.staged)
+		.map_or("changed", Change::as_str)
+		.to_owned();
+	ListRowProps {
+		target: Target::Change { path: f.path.clone(), staged },
+		aria_label: format!("{name}, {}", if staged { "staged" } else { "unstaged" }),
+		data_name: Some(name.to_owned()),
+		classes,
+		picked: None,
+		icon: RowIcon::Entry(name.to_owned(), false, false),
+		title: RowTitle::File { name: name.to_owned(), dir: false },
+		sub: RowSub::Changed { dir: dir.to_owned(), new, stat, kind },
+		trail: RowTrail { chip, ..RowTrail::default() },
+	}
 }
 
 /// Stages (`on`) or unstages `path`.
@@ -338,11 +298,12 @@ pub fn confirm_discard(app: &mut Tern, path: &str) {
 	))
 	.dismiss(Dismiss::Cancel)
 	.at(Detent::Medium)
-	.class("fb-confirm");
+	.class("fb-confirm")
+	.skins(&[super::super::FILES]);
 	let path = path.to_owned();
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let ui = &mut app.ui;
-		ui!(ui, parts.page => <p class="fb-cf-body">{body}</p>);
+		ui!(retain ui, parts.page => <p class="fb-cf-body">{body.clone()}</p>);
 		let group = phone_sheet::group(
 			ui,
 			parts.page,
@@ -352,10 +313,14 @@ pub fn confirm_discard(app: &mut Tern, path: &str) {
 		phone_sheet::Row::new(action)
 			.icon(Icon::Undo)
 			.destructive()
-			.on_click(move |app: &mut Tern| {
-				phone_sheet::close(app);
-				git::run(app, &Origin::repo(root.clone()), Op::Discard(vec![path.clone()]));
-				app.render();
+			.on_click(move |doc| {
+				let root = root.clone();
+				let path = path.clone();
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					git::run(app, &Origin::repo(root), Op::Discard(vec![path]));
+					app.render();
+				});
 			})
 			.mount(ui, group);
 	});

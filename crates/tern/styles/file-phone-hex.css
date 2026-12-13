@@ -4,11 +4,16 @@
    pill. The painted sixteen-byte rows step aside. Row and fold heights
    are the view's (ROW_H, FOLD_H). */
 
-.ed-hx-touch {
-	display: none;
+@layer defaults;
+
+@scope (.ed-hx-touch) {
+	:scope {
+		display: none;
+	}
 }
 
-html.tn-phone {
+@scope (html.tn-phone) {
+	:scope {
 	.ed-hex.touch {
 		> .ed-text,
 		> .ed-sbar {
@@ -57,7 +62,7 @@ html.tn-phone {
 			color: var(--t4);
 		}
 		&.sel {
-			background-color: var(--accent-tint);
+			background-color: rgb(from var(--accent) r g b/10%);
 			color: var(--accent);
 		}
 		&.on {
@@ -80,7 +85,7 @@ html.tn-phone {
 			color: var(--t4);
 		}
 		&.sel {
-			background-color: var(--accent-tint);
+			background-color: rgb(from var(--accent) r g b/10%);
 			color: var(--accent);
 		}
 	}
@@ -169,5 +174,6 @@ html.tn-phone {
 			font: 400 13px/22px var(--sans);
 			color: var(--t3);
 		}
+	}
 	}
 }

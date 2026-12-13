@@ -73,14 +73,7 @@
 //! document clock ([`Plays`], [`pump`]), whichever pane has focus by then,
 //! so a recorded turn streams in while the script moves elsewhere.
 
-use std::{
-	collections::VecDeque,
-	fmt,
-	hash::{Hash, Hasher},
-	path::PathBuf,
-	str::FromStr,
-	sync::Arc,
-};
+use std::{collections::VecDeque, fmt, path::PathBuf, str::FromStr, sync::Arc};
 
 use serde_json::{Value, json};
 #[cfg(native)]
@@ -92,8 +85,8 @@ use stencil_surface::{
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal, surface::part};
-use stencil_termview::{Align, Cover, Fit, Grid, Target, TermHost};
-use stencil_ui::{EventKind, Key, KeyPress, Modifiers, NodeId, Ui, ui};
+use stencil_termview::{Align, Cover, Fit, Grid, GridHandle, Target};
+use stencil_ui::{Document, EventKind, Key, KeyPress, Modifiers, NodeId, ui};
 use stencil_window::grammar::{Arg, Grammar};
 
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
@@ -144,19 +137,14 @@ struct Mounted {
 	marked: Option<stencil_ui::ItemsRevision>,
 }
 
-/// The docked tail's key (surface, structure generations) and the nodes its
-/// floor, bare and slot parts were read as.
-type Docked = ((SurfaceId, u64, u64), [Option<NodeId>; 3]);
-
 /// A pane's surface views (see the module docs).
 #[derive(Default)]
 pub struct Views {
 	/// Mounted surfaces.
 	mounted:       Vec<Mounted>,
-	/// A draw in the current window tick that its surface clock can reuse.
-	staged:        Option<SyncStamp>,
-	/// The last settled visible fit for this pane.
-	fit_key:       Option<FitKey>,
+	/// A host resize, return to visibility or unfinished layout needs a
+	/// pass even without a new screen or document revision.
+	fit_pending:   bool,
 	/// What the program was last told: columns, cell size, shown.
 	told:          Option<(u16, (u32, u32), bool)>,
 	/// What the program was last told of its checkout, when this window
@@ -172,14 +160,6 @@ pub struct Views {
 	/// [`View::unmount`]), which the next [`Views::after_draw`] passes on
 	/// before the mounted views' own.
 	parted:        Vec<Ask>,
-	/// Whether omp works on a turn ([`working`]), as last found for this
-	/// surface with its dock at this subtree stamp ([`Views::works`]).
-	working:       Option<((SurfaceId, Option<u64>), bool)>,
-	/// The live inline view's floor, bare row and slot ([`Views::sync`]) as
-	/// last read, with the surface, its document version and the UI
-	/// document's structure generation they were read at: they move only
-	/// with the DOM.
-	docked:        Option<Docked>,
 	/// The last [`HEARD`] events the views sent the program, oldest first:
 	/// the window's `state` shows the focused pane's (`surface_events`).
 	heard:         VecDeque<Value>,
@@ -215,11 +195,10 @@ struct Page {
 /// it shows as it stands: a window that never settles must not keep it out.
 const WARM_MS: f64 = 250.0;
 
-/// What a pane's views need from the window this frame.
-#[derive(Clone)]
-pub struct Cx {
-	/// Window tick and window inputs for a draw that its clock can reuse.
-	stage_tick:            Option<(u64, u64)>,
+/// Presentation shared by all surfaces in the window. The same values
+/// passed to the renderer are the retained inputs, not a second digest.
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
 	/// Dark appearance.
 	pub dark:              bool,
 	/// Markdown headings scale by level (else annotated).
@@ -282,22 +261,29 @@ pub struct Cx {
 	/// ([`PaneCx::attach`]), its keyboard having no paste of a photo or a
 	/// file.
 	pub touch_client:      bool,
+}
+
+/// What a pane's views need from the window this frame.
+#[derive(Clone)]
+pub struct Cx {
+	/// Each tick reaches the renderer even if the document clock is frozen.
+	stage_tick: Option<u64>,
+	session:    u64,
+	look:       Look,
 	/// The window's image cache (the notebooks'): the `md` images of a
 	/// pane's chats resolve through it, against the pane's directory
 	/// ([`stencil_surface::Env::images`]).
-	pub images:            Images,
+	pub images: Images,
 	/// The routes of the attached remote hosts' pages: a chat's `web`
 	/// pages load their host's files and `localhost`
 	/// ([`stencil_surface::Env::web`], [`super::file::served`]).
-	pub routes:            Vec<(crate::session::hosts::HostId, stencil_webview::WebAddresses)>,
+	pub routes: Vec<(crate::session::hosts::HostId, stencil_webview::WebAddresses)>,
 }
 
-impl Cx {
-	/// The window's context for pane views.
-	pub fn of(app: &Tern, visible: bool) -> Self {
+impl Look {
+	fn of(app: &Tern, visible: bool) -> Self {
 		let env = app.session.surface_env();
-		let mut cx = Self {
-			stage_tick: None,
+		Self {
 			dark: env.dark,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			theme_markdown: app.session.settings.md_colors() == crate::settings::MarkdownColors::Theme,
@@ -333,13 +319,35 @@ impl Cx {
 			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 			compact: false,
 			touch_client: super::phone::client(app),
-			images: app.notebooks.images.clone(),
-			routes: routes(&app.session),
-		};
-		if visible && let Some(tick) = app.stage.surface_tick() {
-			cx.stage_tick = Some((tick, cx.fit_context()));
 		}
-		cx
+	}
+}
+
+impl Cx {
+	/// The window's context for pane views.
+	pub fn of(app: &Tern, visible: bool) -> Self {
+		Self {
+			stage_tick: app.stage.surface_tick().filter(|_| visible),
+			session:    app.session.version,
+			look:       Look::of(app, visible),
+			images:     app.notebooks.images.clone(),
+			routes:     routes(&app.session),
+		}
+	}
+
+	fn route(&self, pane: u64) -> Option<&stencil_webview::WebAddresses> {
+		let host = crate::session::hosts::host_of(pane);
+		self
+			.routes
+			.iter()
+			.find(|(id, _)| *id == host)
+			.map(|(_, route)| route)
+	}
+
+	/// Session mutations version pane metadata (directory, caption, git
+	/// and profile). Image decoding and web routing advance independently.
+	fn inputs(&self, pane: u64) -> impl PartialEq + use<> {
+		(self.session, self.look, self.images.revision(), self.route(pane).cloned())
 	}
 }
 
@@ -504,7 +512,7 @@ pub enum Ask {
 	/// Put this on the clipboard.
 	Copy(String),
 	/// Open this URL or path from pane `pane`, as a ⌘-click on the grid
-	/// would (`TermHost::open_url`).
+	/// would ([`super::open_url`]).
 	Open {
 		/// The pane.
 		pane:   u64,
@@ -740,11 +748,12 @@ fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (Size, f32) {
 /// What a view of `surfaces` in pane `pane` syncs and fits with.
 fn env<'a>(
 	surfaces: &'a stencil_term::Surfaces,
-	cx: &'a Cx,
+	window: &'a Cx,
 	pane: &'a PaneCx<'a>,
 	(cell, advance): (Size, f32),
 	now: f64,
-) -> Env<'a, Tern> {
+) -> Env<'a> {
+	let cx = &window.look;
 	Env {
 		surfaces,
 		dark: cx.dark,
@@ -797,17 +806,13 @@ fn env<'a>(
 		// through its hub ([`crate::view::notebook::fetch_images`]), `data:`
 		// URIs and addresses; the window's cache decodes them off the UI
 		// thread.
-		images: Some(cx.images.resolver(pane.id, pane.dir.clone(), None)),
-		images_version: cx.images.revision(),
+		images: Some(window.images.resolver(pane.id, pane.dir.clone(), None)),
+		images_version: window.images.revision(),
 		attach: cx.touch_client && pane.attach,
 		// The draft editor stands over the tab as a glimpse does: the
 		// phone, which has no glimpses, keeps the composer's own.
 		draft_editor: !cx.phone,
-		web: cx
-			.routes
-			.iter()
-			.find(|(host, _)| *host == crate::session::hosts::host_of(pane.id))
-			.map(|(_, route)| route),
+		web: window.route(pane.id),
 	}
 }
 
@@ -817,7 +822,7 @@ impl Views {
 	/// changed.
 	fn sync(
 		&mut self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		grid: &mut Grid,
 		term: &mut Terminal,
 		cx: &Cx,
@@ -830,18 +835,17 @@ impl Views {
 		// way) mounts nothing: the inline surface, composer included, shows
 		// until it has.
 		let waiting = stand_in.filter(|s| !s.drawn).map(|s| s.screen);
-		grid.set_underlap(cx.chat.underlap());
-		grid.set_docking(cx.chat.docking());
+		grid.set_underlap(cx.look.chat.underlap());
+		grid.set_docking(cx.look.chat.docking());
 		let mut changed = false;
-		let mut at = 0;
-		while at < self.mounted.len() {
-			let key = self.mounted[at].key;
-			let cover = surfaces.get(key).map(|s| surfaces.covers(s));
-			if cover.is_some_and(|c| c == self.mounted[at].cover) {
-				at += 1;
-				continue;
-			}
-			let gone = self.mounted.swap_remove(at);
+		// Keep handle order across removals, so an unchanged transcript is
+		// one ordered pass, not a search through all older blocks per view.
+		for gone in self.mounted.extract_if(.., |m| {
+			surfaces
+				.get(m.key)
+				.is_none_or(|s| surfaces.covers(s) != m.cover)
+		}) {
+			let key = gone.key;
 			let unmedia = gone.view.unmount(ui);
 			self.parted.extend(
 				gone
@@ -854,7 +858,7 @@ impl Views {
 				// A copy's media slots stay empty: it tells the host nothing.
 				drop(copy.unmount(ui));
 			}
-			if cover.is_none() {
+			if surfaces.get(key).is_none() {
 				self.parted.push(Ask::Gone { pane: pane.id, key });
 			}
 			if !gone.cover {
@@ -870,14 +874,16 @@ impl Views {
 		}
 		grid.set_cover(ui, self.cover());
 		let cell = cell(grid, screen);
+		let mut environment = None;
 		let tail = surfaces
 			.iter()
 			.rfind(|surface| !surfaces.covers(surface) && Some(surface.key()) != waiting)
 			.map(|surface| surface.key());
+		let mut at = 0;
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surfaces.covers(surface);
-			if !self.mounted.iter().any(|m| m.key == key) {
+			if self.mounted.get(at).is_none_or(|m| m.key != key) {
 				if Some(key) == waiting {
 					continue;
 				}
@@ -890,6 +896,14 @@ impl Views {
 				} else {
 					(grid.block(ui, key), grid.dock(), grid.layer())
 				};
+				if !cover && surface.mode() == SurfaceMode::Block {
+					stencil_plugins::replica::slots::register(
+						ui,
+						main,
+						stencil_plugins::replica::slots::Slot::Lens,
+						main,
+					);
+				}
 				let mut view = View::mount(ui, Hosts { main, dock, layer });
 				// A transcript the pane first shows fills in over frames; a
 				// page fills unseen at once ([`Page`]).
@@ -913,15 +927,38 @@ impl Views {
 				for mirror in grid.mirrors().to_vec() {
 					copy(ui, grid, &mut m, mirror);
 				}
-				self.mounted.push(m);
+				self.mounted.insert(at, m);
 			}
-			let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
-				continue;
+			let m = &mut self.mounted[at];
+			at += 1;
+			// A stage draw and its clock can share the same application of
+			// the document. Each block retains its own revision: a changed
+			// sibling does not rebuild the environment for an idle view.
+			let host = m.view.main_region();
+			let pending = cx.stage_tick.is_none() || m.view.sync_pending();
+			let mut apply = |ui: &mut Document, _: NodeId| {
+				let env = environment.get_or_insert_with(|| env(surfaces, cx, pane, cell, ui.now));
+				let drawn = m.view.sync(ui, surface, env);
+				m.remark |= drawn;
+				changed |= drawn;
 			};
-			let env = env(surfaces, cx, pane, cell, ui.now);
-			let drawn = m.view.sync(ui, surface, &env);
-			m.remark |= drawn;
-			changed |= drawn;
+			let applied = ui.memo::<View, _>(
+				host,
+				(
+					cx.stage_tick,
+					ui.now,
+					cx.inputs(pane.id),
+					(pane.focused, pane.place.is_some(), pane.run_code, pane.attach),
+					cell,
+					screen.version(),
+					surfaces.blob_version(),
+					(surface.doc().epoch(), surface.sheets_version(), surface.is_open()),
+				),
+				&mut apply,
+			);
+			if !applied && pending {
+				apply(ui, host);
+			}
 			let under = stand_in.is_some_and(|s| s.drawn && s.inline == key);
 			if under != m.under {
 				m.under = under;
@@ -935,11 +972,28 @@ impl Views {
 				changed = true;
 			}
 		}
-		self.sync_dock(ui, grid, surfaces, tail);
-		let works = tail
-			.and_then(|key| surfaces.get(key))
-			.is_some_and(|surface| self.works(surface));
-		grid.set_live(ui, works);
+		let inline = tail.and_then(|key| surfaces.get(key));
+		let dock = inline.map(|s| (s.key(), s.doc().epoch(), ui.structure_generation()));
+		ui.memo::<Grid, _>(grid.dock(), dock, |ui, _| {
+			let live = inline.and_then(|s| {
+				let at = self
+					.mounted
+					.binary_search_by_key(&s.key(), |m| m.key)
+					.ok()?;
+				Some((&self.mounted[at].view, s))
+			});
+			let floor = live.and_then(|(view, s)| view.floor(ui, s));
+			grid.set_floor(floor);
+			grid.set_bare(live.and_then(|(view, _)| view.bare(ui, floor?)));
+			grid.set_slot(live.and_then(|(view, _)| view.slot(ui)));
+		});
+		let work = inline.and_then(|s| {
+			let doc = s.doc();
+			Some(doc.subtree_epoch(doc.get("dock")?))
+		});
+		ui.memo::<part::Chat, _>(grid.dock(), work, |ui, _| {
+			grid.set_live(ui, inline.is_some_and(working));
+		});
 		// The IME composition in the grid's field draws in the live view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
 		let live = surfaces.live_id();
@@ -958,51 +1012,6 @@ impl Views {
 		changed
 	}
 
-	/// Installs the inline tail's composer floor, bare row and welcome slot.
-	/// The structural stamp can move after the stage draw (e.g. on laying
-	/// out its grid) even when no pane inputs or surface documents changed.
-	fn sync_dock(
-		&mut self,
-		ui: &Ui<Tern>,
-		grid: &mut Grid,
-		surfaces: &stencil_term::Surfaces,
-		tail: Option<SurfaceId>,
-	) {
-		self.docked = tail.and_then(|key| {
-			let surface = surfaces.get(key)?;
-			let at = (key, surface.doc().version(), ui.structure_generation());
-			if let Some((seen, parts)) = self.docked
-				&& seen == at
-			{
-				return Some((seen, parts));
-			}
-			let m = self.mounted.iter().find(|m| m.key == key)?;
-			let floor = m.view.floor(ui, surface);
-			let bare = floor.and_then(|f| m.view.bare(ui, f));
-			Some((at, [floor, bare, m.view.slot(ui)]))
-		});
-		let [floor, bare, slot] = self.docked.map_or([None; 3], |(_, parts)| parts);
-		grid.set_floor(floor);
-		grid.set_bare(bare);
-		grid.set_slot(slot);
-	}
-
-	/// Whether omp works on a turn in `surface` ([`working`]). Its dock is
-	/// walked again only once the dock's subtree stamp moved (a frame
-	/// changed something in it) or another surface is asked about: every
-	/// frame asks, and most change nothing there.
-	fn works(&mut self, surface: &stencil_term::Surface) -> bool {
-		let at = (surface.key(), surface.doc().get("dock").map(|dock| dock.subtree()));
-		if let Some((seen, found)) = self.working
-			&& seen == at
-		{
-			return found;
-		}
-		let found = working(surface);
-		self.working = Some((at, found));
-		found
-	}
-
 	/// Fits the views to the laid-out frame ([`View::fit`]): every view,
 	/// or with `moved` only those whose part of their block shown changed
 	/// since their last fit (a draw of the grid scrolled them), and reads
@@ -1012,7 +1021,7 @@ impl Views {
 	/// again.
 	fn fit(
 		&mut self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		grid: &mut Grid,
 		term: &Terminal,
 		cx: &Cx,
@@ -1023,6 +1032,7 @@ impl Views {
 		let surfaces = screen.surfaces();
 		let cell = cell(grid, screen);
 		let mut marked = false;
+		let mut environment = None;
 		// Back in sight (or warming up out of sight) since the program heard
 		// the pane went: a window the output meanwhile moved off what a view
 		// holds fills in over frames.
@@ -1037,11 +1047,11 @@ impl Views {
 				grid.block_view(m.key)
 			};
 			if !moved || measured != m.fitted {
-				let env = env(surfaces, cx, pane, cell, ui.now);
+				let env = environment.get_or_insert_with(|| env(surfaces, cx, pane, cell, ui.now));
 				if back {
 					m.view.returned();
 				}
-				m.remark |= m.view.fit(ui, surface, &env);
+				m.remark |= m.view.fit(ui, surface, env);
 			}
 			if m.cover {
 				m.fitted = measured;
@@ -1066,10 +1076,10 @@ impl Views {
 	/// Reserves the grid's aside ([`Grid::set_aside`]) for a settings sheet
 	/// docked in the live inline surface's layer: the grid (and the
 	/// program) narrow beside it at the pane's right edge.
-	fn reserve(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal, cx: &Cx) {
+	fn reserve(&self, ui: &mut Document, grid: &mut Grid, term: &Terminal, cx: &Cx) {
 		let covered = term.screen().surfaces().page().is_some();
 		let aside = !covered && self.live(term).is_some_and(View::aside);
-		grid.set_aside(ui, aside.then_some(cx.aside));
+		grid.set_aside(ui, aside.then_some(cx.look.aside));
 	}
 
 	/// After the grid drew: acknowledges the frames now on screen, tells
@@ -1077,7 +1087,7 @@ impl Views {
 	/// requests and collects what the views asked for.
 	fn after_draw(
 		&mut self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		grid: &mut Grid,
 		term: &mut Terminal,
 		pane: &PaneCx<'_>,
@@ -1244,7 +1254,7 @@ impl Views {
 		}
 		let screen = term.screen();
 		let cell = screen.cell_size();
-		let told = (screen.cols(), (cell.width, cell.height), cx.visible);
+		let told = (screen.cols(), (cell.width, cell.height), cx.look.visible);
 		if self.told != Some(told)
 			&& let Some(sf) = screen.surfaces().live().map(|s| s.id().to_owned())
 		{
@@ -1325,7 +1335,7 @@ impl Views {
 	/// [`stencil_ui::Document::frame_layout_pending`]), or [`WARM_MS`] after
 	/// that frame; from then on its view paces fills as a transcript's does.
 	/// Until then it asks for frames.
-	fn warm(&mut self, ui: &mut Ui<Tern>, grid: &mut Grid) {
+	fn warm(&mut self, ui: &mut Document, grid: &mut Grid) {
 		let Some(page) = self.page.as_mut().filter(|p| !p.shown) else {
 			return;
 		};
@@ -1355,7 +1365,7 @@ impl Views {
 	/// while the node is not mounted (virtualized away).
 	fn reveal(
 		&self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		grid: &mut Grid,
 		term: &mut Terminal,
 		key: SurfaceId,
@@ -1374,7 +1384,7 @@ impl Views {
 	/// when drawn, else its view's estimate (it may be virtualized away).
 	pub fn offset(
 		&self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		term: &Terminal,
 		key: SurfaceId,
 		id: &str,
@@ -1387,7 +1397,7 @@ impl Views {
 	/// Keeps continuous motion on the repaint grid, or requests the next
 	/// display frame with no grid. Discrete changes keep their deadlines
 	/// even when one is closer than the next grid step.
-	fn tick(&mut self, ui: &mut Ui<Tern>) -> bool {
+	fn tick(&mut self, ui: &mut Document) -> bool {
 		let now = ui.now;
 		let mut next: Option<f64> = None;
 		// A view hidden under a stand-in shows no motion till it returns.
@@ -1419,7 +1429,7 @@ impl Views {
 
 	/// Whether a visible pane needs the app on the next frame drawn. A
 	/// fit or an item commit can queue work after the last tick ran.
-	pub(super) fn frame_pending(&self, ui: &Ui<Tern>) -> bool {
+	pub(super) fn frame_pending(&self, ui: &Document) -> bool {
 		self.stepping
 			|| self
 				.mounted
@@ -1436,7 +1446,7 @@ impl Views {
 	/// no editor focused, an inline surface's program keeps the keys for
 	/// what it draws (omp's ask walking its options), so they keep the view
 	/// where it is ([`Grid::set_keys_held`]).
-	fn place_caret(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal) {
+	fn place_caret(&self, ui: &mut Document, grid: &mut Grid, term: &Terminal) {
 		let live = self.live(term);
 		let caret = live.and_then(|v| v.caret(ui));
 		let secret = caret.is_some() && live.is_some_and(|v| v.secret());
@@ -1459,7 +1469,7 @@ impl Views {
 
 	/// Closes the hold menu or page one of the pane's views shows; whether
 	/// one closed.
-	pub fn close_page(&mut self, ui: &mut Ui<Tern>) -> bool {
+	pub fn close_page(&mut self, ui: &mut Document) -> bool {
 		self.mounted.iter_mut().any(|m| m.view.close_page(ui))
 	}
 
@@ -1472,7 +1482,7 @@ impl Views {
 
 	/// Whether plain `PageUp` and `PageDown` page the pane for `term`'s live
 	/// surface ([`View::pages_pane`]).
-	pub fn pages(&self, ui: &Ui<Tern>, term: &Terminal) -> bool {
+	pub fn pages(&self, ui: &Document, term: &Terminal) -> bool {
 		let surfaces = term.screen().surfaces();
 		surfaces
 			.live()
@@ -1485,7 +1495,7 @@ impl Views {
 	/// being hosted.
 	pub fn host_text(
 		&mut self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		term: &Terminal,
 		shown: bool,
 	) -> Option<stencil_ui::HostText> {
@@ -1535,18 +1545,18 @@ impl Views {
 
 	/// Whether keyboard focus is on one of the views' crashed pages
 	/// ([`View::crash_focused`]).
-	pub fn crash_focused(&self, ui: &Ui<Tern>) -> bool {
+	pub fn crash_focused(&self, ui: &Document) -> bool {
 		self.mounted.iter().any(|m| m.view.crash_focused(ui))
 	}
 
 	/// Whether one of the views has a popover open ([`View::popover_open`]).
-	pub fn popover_open(&self, ui: &Ui<Tern>) -> bool {
+	pub fn popover_open(&self, ui: &Document) -> bool {
 		self.mounted.iter().any(|m| m.view.popover_open(ui))
 	}
 
 	/// Closes the views' open popovers ([`View::dismiss`]); whether any
 	/// closed.
-	pub fn dismiss(&mut self, ui: &mut Ui<Tern>) -> bool {
+	pub fn dismiss(&mut self, ui: &mut Document) -> bool {
 		let mut closed = false;
 		for m in &mut self.mounted {
 			closed |= m.view.dismiss(ui);
@@ -1556,7 +1566,7 @@ impl Views {
 
 	/// Whether a web page one of the views shows has the keyboard
 	/// ([`View::web_focused`]).
-	pub fn web_focused(&self, ui: &Ui<Tern>) -> bool {
+	pub fn web_focused(&self, ui: &Document) -> bool {
 		self.mounted.iter().any(|m| m.view.web_focused(ui))
 	}
 
@@ -1578,7 +1588,7 @@ impl Views {
 	/// ([`View::redraft`]); false when that editor is gone.
 	pub fn redraft(
 		&mut self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		term: &mut Terminal,
 		node: &str,
 		text: &str,
@@ -1610,7 +1620,7 @@ impl Views {
 	/// agent's head, where a reveal put the keyboard
 	/// ([`View::thread_focused`]), have the keyboard: both keep it from the
 	/// pane and pass on the keys they leave alike.
-	pub fn tray_focused(&self, ui: &Ui<Tern>) -> bool {
+	pub fn tray_focused(&self, ui: &Document) -> bool {
 		self
 			.mounted
 			.iter()
@@ -1619,7 +1629,7 @@ impl Views {
 
 	/// Gives the keyboard to a view's shown Work Tape
 	/// ([`View::hold_tape`]); whether one shows.
-	pub fn hold_tape(&self, ui: &mut Ui<Tern>) -> bool {
+	pub fn hold_tape(&self, ui: &mut Document) -> bool {
 		self.mounted.iter().any(|m| m.view.hold_tape(ui))
 	}
 
@@ -1638,15 +1648,18 @@ impl Views {
 		closed
 	}
 
-	/// Whether an Escape at `time` follows one a view's tray took
-	/// ([`View::echoes_escape`]).
-	pub fn echoes_escape(&self, time: f64) -> bool {
-		self.mounted.iter().any(|m| m.view.echoes_escape(time))
+	/// Latest end of an Escape echo window among the pane's trays.
+	fn escape_echo_until(&self) -> Option<f64> {
+		self
+			.mounted
+			.iter()
+			.filter_map(|m| m.view.escape_echo_until())
+			.reduce(f64::max)
 	}
 
 	/// Takes the keyboard back from the views' focused web page
 	/// ([`View::blur_web`]); whether one had it.
-	pub fn blur_web(&mut self, ui: &mut Ui<Tern>) -> bool {
+	pub fn blur_web(&mut self, ui: &mut Document) -> bool {
 		let mut left = false;
 		for m in &mut self.mounted {
 			left |= m.view.blur_web(ui);
@@ -1656,13 +1669,13 @@ impl Views {
 
 	/// Whether a `doc` one of the views shows is being edited with the
 	/// keyboard ([`View::doc_editing`]).
-	pub fn doc_editing(&self, ui: &Ui<Tern>) -> bool {
+	pub fn doc_editing(&self, ui: &Document) -> bool {
 		self.mounted.iter().any(|m| m.view.doc_editing(ui))
 	}
 
 	/// Ends editing in the views' `doc`s ([`View::leave_doc`]); whether one
 	/// was editing.
-	pub fn leave_doc(&mut self, ui: &mut Ui<Tern>) -> bool {
+	pub fn leave_doc(&mut self, ui: &mut Document) -> bool {
 		let mut left = false;
 		for m in &mut self.mounted {
 			left |= m.view.leave_doc(ui);
@@ -1672,7 +1685,7 @@ impl Views {
 
 	/// Shows surface `key`'s view what became of its run `id`
 	/// ([`View::ran`]); false when the surface has no view.
-	pub fn ran(&mut self, ui: &mut Ui<Tern>, key: SurfaceId, id: RunId, ran: Ran<'_>) -> bool {
+	pub fn ran(&mut self, ui: &mut Document, key: SurfaceId, id: RunId, ran: Ran<'_>) -> bool {
 		let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 			return false;
 		};
@@ -1724,7 +1737,7 @@ impl Views {
 	/// px; [`View::run_offset`]), for the pane to scroll to.
 	pub fn run_offset(
 		&self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		term: &Terminal,
 		key: SurfaceId,
 		id: RunId,
@@ -1736,7 +1749,7 @@ impl Views {
 	/// Shows `hit` in surface `key`'s view as the find's current match
 	/// ([`View::set_hit`]), clearing it from every other view; `None` clears
 	/// them all.
-	pub fn set_hit(&mut self, ui: &mut Ui<Tern>, hit: Option<(SurfaceId, &Hit)>) {
+	pub fn set_hit(&mut self, ui: &mut Document, hit: Option<(SurfaceId, &Hit)>) {
 		for m in &mut self.mounted {
 			let mine = hit
 				.filter(|(key, _)| *key == m.key)
@@ -1753,14 +1766,14 @@ impl Views {
 
 	/// The viewport rectangle of the find's current match in surface `key`,
 	/// once its view measured it.
-	pub fn hit_rect(&self, ui: &mut Ui<Tern>, key: SurfaceId) -> Option<stencil_ui::gfx::Rect> {
+	pub fn hit_rect(&self, ui: &mut Document, key: SurfaceId) -> Option<stencil_ui::gfx::Rect> {
 		self.uncovered(key)?.hit_rect(ui)
 	}
 
 	/// The viewport rectangle of node `id` of surface `key`, when mounted.
 	pub fn rect(
 		&self,
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		key: SurfaceId,
 		id: &str,
 	) -> Option<stencil_ui::gfx::Rect> {
@@ -1785,7 +1798,7 @@ impl Views {
 
 	/// The rendered markdown block under viewport point `at` in any of the
 	/// pane's surfaces ([`View::markdown_at`]).
-	pub fn markdown_at(&self, ui: &Ui<Tern>, at: Vec2) -> Option<stencil_surface::MarkdownAt> {
+	pub fn markdown_at(&self, ui: &Document, at: Vec2) -> Option<stencil_surface::MarkdownAt> {
 		self.mounted.iter().find_map(|m| m.view.markdown_at(ui, at))
 	}
 
@@ -1802,63 +1815,11 @@ impl Views {
 /// whose fits may settle their blocks to heights the next draw lays out.
 const DRAW_ROUNDS: usize = 3;
 
-/// The inputs to a single pane draw within a window tick. A real frame
-/// boundary always expires it: even a frozen document clock can have
-/// pending view-local work on a tick that didn't render the stage.
-#[derive(Clone, Copy, PartialEq)]
-struct SyncStamp {
-	tick:   u64,
-	inputs: u64,
-}
-
-impl SyncStamp {
-	fn of(ui: &Ui<Tern>, grid: &Grid, term: &Terminal, pane: &PaneCx<'_>, cx: &Cx) -> Option<Self> {
-		let (tick, window) = cx.stage_tick?;
-		let screen = term.screen();
-		let surfaces = screen.surfaces();
-		if surfaces.is_empty() {
-			return None;
-		}
-		let mut hash = stencil_hash::hasher();
-		let PaneCx { id, dir, focused, caption, place, run_code, profile, pull, attach, .. } = pane;
-		(
-			id,
-			dir,
-			focused,
-			caption,
-			place.map(|p| (&p.label, &p.path, std::mem::discriminant(&p.icon))),
-			run_code,
-			profile,
-			pull.map(|p| (p.number, &p.url, &p.title)),
-			attach,
-		)
-			.hash(&mut hash);
-		let (cell, advance) = cell(grid, screen);
-		(
-			window,
-			ui.now.to_bits(),
-			cell.w.to_bits(),
-			cell.h.to_bits(),
-			advance.to_bits(),
-			grid.composition(ui).map(|p| (&p.text, p.cursor)),
-			screen.version(),
-			surfaces.blob_version(),
-		)
-			.hash(&mut hash);
-		// Parsed output and replacement screens take a new screen version;
-		// include the document stamps for view-side changes as well.
-		for s in surfaces.iter() {
-			(s.key(), s.doc().version()).hash(&mut hash);
-		}
-		Some(Self { tick, inputs: hash.finish() })
-	}
-}
-
 /// The writes of pane `pane`'s frame: syncs its surfaces' views and draws
 /// its grid, both from the layout as last flushed; [`fit`] follows once
 /// the frame is laid out.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -1866,9 +1827,7 @@ pub fn sync(
 	cx: &Cx,
 ) {
 	let _span = tracing::trace_span!("pane_draw", id = pane.id).entered();
-	let stamp = SyncStamp::of(ui, grid, term, pane, cx);
 	views.sync(ui, grid, term, cx, pane);
-	views.staged = stamp;
 	grid.draw(ui, term);
 }
 
@@ -1877,7 +1836,7 @@ pub fn sync(
 /// planned size, then [`finish`]; true when the terminal took a new size.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
 pub fn fit(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -1890,7 +1849,7 @@ pub fn fit(
 	if let Some(resize) = planned.fit.resize {
 		resize.apply(term);
 	}
-	finish(ui, grid, views, term, pane, cx, planned, asks).resized
+	finish(ui, grid, views, term, pane, cx, planned, asks)
 }
 
 /// A pane's grid fitted to its element ([`plan`]), its terminal still at
@@ -1910,7 +1869,7 @@ pub struct Planned {
 /// one's transcript keeps its size). The host gives the terminal the planned
 /// size ([`stencil_termview::Resize::apply`]), which [`finish`] expects done.
 pub fn plan(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	grid: &mut Grid,
 	views: &Views,
 	term: &Terminal,
@@ -1928,113 +1887,9 @@ pub fn plan(
 	Planned { size, fit }
 }
 
-/// The inputs to one pane's last settled fit.
-#[derive(Clone, Copy, PartialEq)]
-struct FitKey {
-	generation: u64,
-	placement:  stencil_ui::layout::PlacementEpoch,
-	session:    u64,
-	screen:     u64,
-	offset:     usize,
-	surfaces:   u64,
-	context:    u64,
-}
-
-impl FitKey {
-	/// Captures a settled pane's inputs. Only mounted surfaces can need a
-	/// fit or dispatch output; do not scan retired blocks in its scrollback.
-	fn settled(
-		ui: &Ui<Tern>,
-		views: &Views,
-		term: &Terminal,
-		session: u64,
-		context: impl FnOnce() -> u64,
-	) -> Option<Self> {
-		if ui.needs_flush() || !views.parted.is_empty() {
-			return None;
-		}
-		let screen = term.screen();
-		let surfaces = screen.surfaces();
-		let mut hash = stencil_hash::hasher();
-		(
-			surfaces.len(),
-			surfaces.blob_version(),
-			screen.alt_screen(),
-			screen.paste_events(),
-			screen.cols(),
-			screen.rows(),
-		)
-			.hash(&mut hash);
-		let cell = screen.cell_size();
-		(cell.width, cell.height).hash(&mut hash);
-		for m in &views.mounted {
-			let s = surfaces.get(m.key)?;
-			if !m.held.is_empty()
-				|| !m.view.fit_settled(ui, s)
-				// A compositor slot can move an IME caret without a DOM change.
-				|| (s.is_open()
-					&& m.view.caret(ui).is_some_and(|caret| ui.placement_animating(caret)))
-			{
-				return None;
-			}
-			(m.key, m.cover, s.doc().version(), s.seq(), s.is_open()).hash(&mut hash);
-		}
-		Some(Self {
-			generation: ui.generation(),
-			placement: ui.placement_epoch(),
-			session,
-			screen: screen.version(),
-			offset: screen.display_offset(),
-			surfaces: hash.finish(),
-			context: context(),
-		})
-	}
-}
-
-impl Cx {
-	/// Window inputs to the pane's fit other than its clock.
-	pub(super) fn fit_context(&self) -> u64 {
-		let mut hash = stencil_hash::hasher();
-		[
-			self.dark,
-			self.sized_headings,
-			self.theme_markdown,
-			self.split_diffs,
-			self.fold_work,
-			self.expand_thoughts,
-			self.wrap_code,
-			self.markdown_composer,
-			self.fold_unfocused,
-			self.settings_window,
-			self.visible,
-			self.native_editing,
-			self.plain_links,
-			self.native_output,
-			self.window_focused,
-			self.phone,
-			self.compact,
-			self.touch_client,
-		]
-		.hash(&mut hash);
-		(
-			self.tab_width,
-			self.thought_lines,
-			self.chat,
-			self.chat_width,
-			self.intro,
-			self.font.to_bits(),
-			self.ui_font.to_bits(),
-			self.aside.to_bits(),
-			self.images.revision(),
-		)
-			.hash(&mut hash);
-		hash.finish()
-	}
-}
-
 impl Views {
 	/// Height needed by the controls open over this pane.
-	pub(super) fn float_height(&self, ui: &Ui<Tern>) -> Option<f32> {
+	pub(super) fn float_height(&self, ui: &Document) -> Option<f32> {
 		self
 			.mounted
 			.iter()
@@ -2042,53 +1897,73 @@ impl Views {
 			.reduce(f32::max)
 	}
 
-	/// Reuses a settled fit only while both its frame inputs and local view
-	/// work are unchanged. The latter may be queued without a DOM write.
-	pub(super) fn reuse_fit(
-		&mut self,
-		ui: &mut Ui<Tern>,
+	/// Request a pass after a host-only viewport change.
+	pub(super) const fn request_fit(&mut self) {
+		self.fit_pending = true;
+	}
+
+	/// The grid owns its layout work. A live renderer also gets a pass for
+	/// its own deadlines, output or caret motion, without a document write.
+	#[expect(clippy::too_many_arguments, reason = "borrowed grid and pane inputs")]
+	pub(super) fn plan_visible(
+		&self,
+		ui: &mut Document,
+		grid: GridHandle,
 		term: &Terminal,
-		session: u64,
+		cx: &Cx,
+		pane: u64,
 		live: bool,
-		context: impl FnOnce() -> u64,
-	) -> bool {
-		let Some(key) = self.fit_key.take() else {
-			return false;
-		};
-		// A deferred prompt resize still has to reach the program at its
-		// deadline.
-		if (live && term.size_untold())
-			|| key.generation != ui.generation()
-			|| key.session != session
-			|| Some(key) != FitKey::settled(ui, self, term, session, context)
-		{
-			return false;
+		focused: bool,
+		places: bool,
+		run_code: bool,
+	) -> Option<Planned> {
+		let screen = term.screen();
+		let surfaces = screen.surfaces();
+		let cell = screen.cell_size();
+		// Leave the grid in its document slot on an idle pass.
+		let prepare =
+			|ui: &mut Document| grid.with_grid(ui, |grid, ui| plan(ui, grid, self, term, cx, live));
+		let mut planned = None;
+		if ui.memo::<Planned, _>(
+			grid.root(),
+			(
+				ui.generation(),
+				ui.placement_epoch(),
+				cx.inputs(pane),
+				(live, focused, places, run_code),
+				screen.version(),
+				screen.display_offset(),
+				(screen.alt_screen(), screen.paste_events(), cell.width, cell.height),
+				(surfaces.len(), surfaces.blob_version()),
+			),
+			|ui, _| planned = prepare(ui),
+		) {
+			return planned;
 		}
-		let surfaces = term.screen().surfaces();
+		if self.fit_pending
+			|| ui.needs_flush()
+			|| (live && term.size_untold())
+			|| !self.parted.is_empty()
+			|| self.mounted.iter().any(|m| {
+				!m.held.is_empty()
+					|| surfaces.get(m.key).is_none_or(|s| {
+						m.seq < s.seq()
+							|| s.reveal().is_some_and(|r| r.serial > m.reveal)
+							|| !m.view.fit_settled(ui, s)
+							|| (s.is_open()
+								&& m
+									.view
+									.caret(ui)
+									.is_some_and(|caret| ui.placement_animating(caret)))
+					})
+			}) {
+			return prepare(ui);
+		}
 		for m in &self.mounted {
 			m.view.prune_fit_images(ui, surfaces);
 		}
-		self.fit_key = Some(key);
-		true
+		None
 	}
-
-	/// Retires a pane's proof when it leaves the visible stage.
-	pub(super) const fn clear_fit(&mut self) {
-		self.fit_key = None;
-	}
-
-	/// Records the proof from a completed visible fit.
-	pub(super) fn record_fit(&mut self, ui: &Ui<Tern>, term: &Terminal, session: u64, context: u64) {
-		self.fit_key = FitKey::settled(ui, self, term, session, || context);
-	}
-}
-
-/// Whether a pane took a new size and whether its fit reached a fixed point.
-pub(super) struct Finished {
-	/// The terminal took a different row or column count.
-	pub(super) resized: bool,
-	/// The grid converged and output dispatch left its layout unchanged.
-	pub(super) settled: bool,
 }
 
 /// [`fit`]'s second half, once the terminal took the size [`plan`] found.
@@ -2103,7 +1978,7 @@ pub(super) struct Finished {
 /// go to `asks`.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
 pub(super) fn finish(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -2111,13 +1986,11 @@ pub(super) fn finish(
 	cx: &Cx,
 	planned: Planned,
 	asks: &mut Vec<Ask>,
-) -> Finished {
+) -> bool {
 	let _span = tracing::trace_span!("pane_fit", id = pane.id).entered();
 	let resized = planned.size != (term.screen().cols(), term.screen().rows());
-	// The blocks as the frame laid them out place the views' viewports
-	// before the views fit to them. `laid_out` flushes first, so every draw
-	// here reads the layout the fits left, with the line held in a block
-	// where that layout moved it.
+	// Draw against the frame's committed block heights. A fit that writes
+	// new layout yields to the document driver before it measures again.
 	if !grid.laid_out(ui) || planned.fit.draw {
 		grid.draw(ui, term);
 	}
@@ -2126,6 +1999,14 @@ pub(super) fn finish(
 	let settled = loop {
 		if grid.laid_out(ui) && !draw {
 			break true;
+		}
+		if ui.needs_flush() {
+			// A marks update also changes the track when every block keeps
+			// its height. Publish it before yielding the layout round.
+			if draw {
+				grid.draw(ui, term);
+			}
+			break false;
 		}
 		// Still settling after the rounds (a long transcript's windows
 		// measuring what they mounted): the next frame goes on from here
@@ -2143,8 +2024,8 @@ pub(super) fn finish(
 	let generation = ui.generation();
 	views.place_caret(ui, grid, term);
 	views.after_draw(ui, grid, term, pane, cx, asks);
-	let settled = settled && generation == ui.generation() && !ui.needs_flush();
-	Finished { resized, settled }
+	views.fit_pending = !settled || generation != ui.generation() || ui.needs_flush();
+	resized
 }
 
 /// Where the content pane `views` show across `band` starts.
@@ -2152,7 +2033,7 @@ pub(super) fn finish(
 /// `band` is viewport px, top and bottom; the result is the left edge
 /// (viewport px) of the leftmost of their `main` regions' content there
 /// ([`View::left`]), `None` while they show none there.
-pub fn left(ui: &mut Ui<Tern>, views: &Views, band: [f32; 2]) -> Option<f32> {
+pub fn left(ui: &mut Document, views: &Views, band: [f32; 2]) -> Option<f32> {
 	views
 		.mounted
 		.iter()
@@ -2163,7 +2044,7 @@ pub fn left(ui: &mut Ui<Tern>, views: &Views, band: [f32; 2]) -> Option<f32> {
 /// Where the content pane `views` show ends (viewport px): the lowest end
 /// of their `main` regions' content ([`View::bottom`]), `None` while they
 /// show none.
-pub fn bottom(ui: &mut Ui<Tern>, views: &Views) -> Option<f32> {
+pub fn bottom(ui: &mut Document, views: &Views) -> Option<f32> {
 	views
 		.mounted
 		.iter()
@@ -2177,19 +2058,22 @@ pub fn bottom(ui: &mut Ui<Tern>, views: &Views) -> Option<f32> {
 /// consumes view outputs or sends visibility/viewport events: the pane is shown
 /// again on the content it was held on.
 pub fn refresh_hidden(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
 	cx: &Cx,
 ) -> bool {
-	views.staged = None;
+	views.request_fit();
 	for m in &mut views.mounted {
 		m.held.extend(m.view.take());
 	}
-	views.sync(ui, grid, term, cx, pane);
-	ui.flush();
+	if views.sync(ui, grid, term, cx, pane) {
+		let now = ui.now;
+		ui.wake_at(now);
+		return false;
+	}
 	grid.draw(ui, term);
 	let mut changed = views.fit(ui, grid, term, cx, pane, false);
 	for _ in 0..DRAW_ROUNDS {
@@ -2197,6 +2081,9 @@ pub fn refresh_hidden(
 			break;
 		}
 		grid.draw(ui, term);
+		if ui.needs_flush() {
+			break;
+		}
 		changed = views.fit(ui, grid, term, cx, pane, false);
 	}
 	let ready = settled_hidden(ui, grid, views) && !changed;
@@ -2221,7 +2108,7 @@ pub fn refresh_hidden(
 /// learn what their windows show only from a painted frame, so the answer
 /// before one is not final: a capture asks again once its frame was painted
 /// (`park::face`).
-pub fn settled_hidden(ui: &mut Ui<Tern>, grid: &Grid, views: &Views) -> bool {
+pub fn settled_hidden(ui: &mut Document, grid: &Grid, views: &Views) -> bool {
 	grid.laid_out(ui)
 		&& views
 			.mounted
@@ -2233,7 +2120,7 @@ pub fn settled_hidden(ui: &mut Ui<Tern>, grid: &Grid, views: &Views) -> bool {
 /// readiness. A first-painted Markdown window continues on a later frame;
 /// it is never frozen after an arbitrary number of fit rounds.
 pub fn sync_copies(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &Terminal,
@@ -2249,8 +2136,12 @@ pub fn sync_copies(
 		};
 		let env = env(surfaces, cx, pane, cell, ui.now);
 		for (_, copy) in &mut m.copies {
-			copy.sync(ui, surface, &env);
-			ui.flush();
+			if copy.sync(ui, surface, &env) {
+				let now = ui.now;
+				ui.wake_at(now);
+				ready = false;
+				continue;
+			}
 			let changed = copy.fit(ui, surface, &env);
 			ready &= !changed && !copy.window_pending(ui) && !copy.pending_images();
 		}
@@ -2275,7 +2166,7 @@ pub(super) fn highlighted(app: &Tern) -> bool {
 /// Advances the pane's views, syncing them first unless this window tick
 /// already drew them with the same inputs. Motion and deadlines always run.
 pub fn tick(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -2283,31 +2174,19 @@ pub fn tick(
 	cx: &Cx,
 ) -> bool {
 	let _span = tracing::trace_span!("pane_surface_tick", id = pane.id).entered();
-	let drawn = views.staged.take().is_some_and(|stamp| {
-		cx.stage_tick.is_some_and(|(tick, _)| tick == stamp.tick)
-			&& Some(stamp) == SyncStamp::of(ui, grid, term, pane, cx)
-			&& views.mounted.iter().all(|m| !m.view.sync_pending())
-	});
-	if !drawn {
-		views.sync(ui, grid, term, cx, pane);
-	} else if let Some(((tail, _, structure), _)) = views.docked
-		&& structure != ui.structure_generation()
-	{
-		views.sync_dock(ui, grid, term.screen().surfaces(), Some(tail));
-	}
+	views.sync(ui, grid, term, cx, pane);
 	views.tick(ui)
 }
 
 /// The pane went out of sight (another tab): its live surface's program
 /// hears it once (`visible:false`); the next draw reports it shown.
 pub fn hide(views: &mut Views, term: &mut Terminal) {
-	views.staged = None;
+	views.request_fit();
 	let Some((cols, cell, true)) = views.told else {
 		return;
 	};
 	views.told = Some((cols, cell, false));
 	views.stepping = false;
-	views.clear_fit();
 	// Its daemon tells it, once no other window shows it either.
 	if term.sight() == stencil_term::Sight::FarEnd {
 		return;
@@ -2345,8 +2224,9 @@ pub fn phone_crumbs(app: &Tern, pane: u64) -> Vec<super::phone_nav::Crumb> {
 pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
 	// The chat's own pages come off first: the code page or hold menu, then
 	// omp's rewind page (Escape cancels it, as the bar's Cancel does).
-	if let Some((_, views)) = app.stage.surfaces_mut(pane)
-		&& views.close_page(&mut app.ui)
+	let Tern { ui, stage, .. } = app;
+	if let Some(views) = stage.surfaces_only_mut(pane)
+		&& views.close_page(ui)
 	{
 		app.render();
 		return;
@@ -2359,7 +2239,7 @@ pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
 		return;
 	};
 	let rewinding = surface.role() == Some("omp.rewind");
-	let Some(view) = stage.surfaces_mut(pane).and_then(|(_, v)| v.live_mut(term)) else {
+	let Some(view) = stage.surfaces_only_mut(pane).and_then(|v| v.live_mut(term)) else {
 		return;
 	};
 	if rewinding {
@@ -2480,13 +2360,48 @@ fn enter_tray(app: &mut Tern) -> bool {
 		return false;
 	};
 	let entered = stage
-		.surfaces_mut(id)
-		.and_then(|(_, views)| views.live_mut(term))
+		.surfaces_only_mut(id)
+		.and_then(|views| views.live_mut(term))
 		.is_some_and(|view| view.enter_tray(ui));
 	if entered {
 		app.render();
 	}
 	entered
+}
+
+/// Published before terms are lent to the document. The tap detector lives
+/// across publications; only dispatch advances it.
+#[derive(Default)]
+struct TrayKeys {
+	taps:       LeftTaps,
+	focus:      Option<NodeId>,
+	tray_grid:  Option<GridHandle>,
+	enter:      bool,
+	leave:      bool,
+	echo_until: Option<f64>,
+}
+
+pub(super) fn sync_tray_keys(app: &mut Tern) {
+	let focus = app.ui.focused();
+	let pane = app.session.focus_id();
+	let views = pane.and_then(|id| app.stage.surfaces(id));
+	let in_tray = views.is_some_and(|v| v.tray_focused(&app.ui));
+	let tray_grid = pane
+		.filter(|_| in_tray)
+		.and_then(|id| app.stage.grid_handle(id));
+	let echo_until = views
+		.filter(|v| !in_tray && !v.look_open())
+		.and_then(Views::escape_echo_until);
+	let enter = !in_tray && enters_tray(app);
+	let leave =
+		!in_tray && !enter && leaves_agent(app, &KeyPress::new(Key::Escape, Modifiers::default()));
+	let body = app.ui.body();
+	let state = TrayKeys { focus, tray_grid, enter, leave, echo_until, ..TrayKeys::default() };
+	if let Some(keys) = app.ui.state_mut::<TrayKeys>(body) {
+		*keys = TrayKeys { taps: keys.taps, ..state };
+	} else {
+		app.ui.set_state(body, state);
+	}
 }
 
 /// The document's capture-phase key listener for omp's chats, ahead of the
@@ -2497,72 +2412,63 @@ fn enter_tray(app: &mut Tern) -> bool {
 ///   view alike: the first ← goes on to omp, the second is Tern's. Without a
 ///   tray to enter, in an agent's view, it goes back to the main session
 ///   ([`leave_agent`]), omp getting neither ←.
-/// - A plain Escape right after one a tray took ([`View::echoes_escape`]) is
-///   dropped when it would reach the program, which it would interrupt.
-pub fn tray_keys(app: &mut Tern, ev: &mut stencil_ui::Event) {
+/// - A plain Escape right after one a tray took is dropped when it would reach
+///   the program, which it would interrupt.
+pub fn tray_keys(doc: &mut Document, ev: &mut stencil_ui::Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	let down = ev.kind == EventKind::KeyDown;
-	let plain = press.mods == Modifiers::default();
-	if press.key == Key::Escape && plain && down && echoed(app, ev.time) {
-		ev.prevent();
-		ev.stop();
+	let covered = doc.layer_owns_keys() || (press.key == Key::Escape && doc.layer_owns_back());
+	let focus = doc.focused();
+	let body = doc.body();
+	let Some(keys) = doc.state_mut::<TrayKeys>(body) else {
+		return;
+	};
+	if covered {
+		keys.taps = LeftTaps::default();
 		return;
 	}
+	let down = ev.kind == EventKind::KeyDown;
+	let plain = press.mods == Modifiers::default();
 	if press.key != Key::Left || !plain {
 		if down {
-			app.input.left_taps.other();
+			keys.taps.other();
+			if plain
+				&& press.key == Key::Escape
+				&& focus == keys.focus
+				&& keys.echo_until.is_some_and(|end| {
+					(end - stencil_surface::tray::ESC_ECHO_MS..end).contains(&ev.time)
+				}) {
+				ev.prevent();
+				ev.stop();
+			}
 		}
 		return;
 	}
 	if !down {
-		app.input.left_taps.up();
+		keys.taps.up();
 		return;
 	}
-	// In the tray ← is the tray's own: it moves the selection, and two of
-	// them are no ←←.
-	if tray_focused(app) {
-		app.input.left_taps.other();
+	if focus != keys.focus || keys.tray_grid.is_some() {
+		keys.taps.other();
 		return;
 	}
-	let pair = app.input.left_taps.down(ev.time);
-	if enters_tray(app) {
-		if pair && enter_tray(app) {
-			ev.prevent();
-			ev.stop();
-		}
-		return;
-	}
-	let escape = KeyPress::new(Key::Escape, Modifiers::default());
-	if !leaves_agent(app, &escape) {
+	let pair = keys.taps.down(ev.time);
+	let enter = keys.enter;
+	if !keys.leave && !(enter && pair) {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
 	if pair {
-		leave_agent(app, &escape);
+		super::defer(doc, move |app| {
+			if enter {
+				enter_tray(app);
+			} else {
+				leave_agent(app, &KeyPress::new(Key::Escape, Modifiers::default()));
+			}
+		});
 	}
-}
-
-/// Whether the keyboard is in the focused pane's tray.
-fn tray_focused(app: &Tern) -> bool {
-	app.session
-		.focus_id()
-		.and_then(|id| app.stage.surfaces(id))
-		.is_some_and(|views| views.tray_focused(&app.ui))
-}
-
-/// Whether a plain Escape at `time` in the focused pane echoes one its tray
-/// took and would now reach the program: the keyboard is neither in the
-/// tray nor on a closer look, which take it themselves.
-fn echoed(app: &Tern, time: f64) -> bool {
-	app.session
-		.focus_id()
-		.and_then(|id| app.stage.surfaces(id))
-		.is_some_and(|views| {
-			views.echoes_escape(time) && !views.tray_focused(&app.ui) && !views.look_open()
-		})
 }
 
 /// Whether `press` is one [`leave_agent`] takes from the focused pane's
@@ -2605,8 +2511,8 @@ pub fn leave_agent(app: &mut Tern, press: &KeyPress) -> bool {
 		return false;
 	};
 	let popped = stage
-		.surfaces_mut(id)
-		.and_then(|(_, views)| views.live_mut(term))
+		.surfaces_only_mut(id)
+		.and_then(|views| views.live_mut(term))
 		.is_some_and(|view| view.pop(surface, usize::MAX));
 	if popped {
 		app.render();
@@ -2625,7 +2531,7 @@ pub fn escape(app: &mut Tern) -> bool {
 	};
 	let Tern { ui, stage, .. } = app;
 	let now = ui.now;
-	let closed = stage.surfaces_mut(id).is_some_and(|(_, views)| {
+	let closed = stage.surfaces_only_mut(id).is_some_and(|views| {
 		// A tray's closer look closes from anywhere, never interrupting the
 		// program as its own Escape would.
 		let look = views.close_look(now);
@@ -2637,38 +2543,29 @@ pub fn escape(app: &mut Tern) -> bool {
 	closed
 }
 
-/// A key pressed while the focused pane's chat tray has the keyboard
-/// ([`Views::tray_focused`]).
-///
-/// The tray took its own keys before this; the
-/// rest go on as from its composer, which gets the keyboard back first so
-/// native editing and its keybinds read it there
-/// ([`stencil_termview::keydown`], [`super::keys::edits_grid`]). Whether
-/// the key went to the program (or its text input), so the window's
-/// shortcuts stand down; chords the window keeps stay with them, the tray
-/// keeping the keyboard.
-pub fn tray_key(app: &mut Tern, ev: &mut stencil_ui::Event) -> bool {
-	let Some(id) = app.session.focus_id() else {
-		return false;
-	};
-	if !app
-		.stage
-		.surfaces(id)
-		.is_some_and(|views| views.tray_focused(&app.ui))
-	{
+/// The tray already had its turn. Give its unhandled key to the grid
+/// before the window keymap, leaving text and IME commits to the platform.
+pub(super) fn tray_key(doc: &mut Document, ev: &mut stencil_ui::Event) -> bool {
+	if doc.layer_owns_keys() {
 		return false;
 	}
-	let (Some(press), Some(tray)) = (ev.key_press(), app.ui.focused()) else {
+	let (Some(press), Some(tray)) = (ev.key_press(), doc.focused()) else {
 		return false;
 	};
-	app.ui.blur();
-	super::stage::focus_grid(app);
-	stencil_termview::keydown(app, id, ev);
+	let Some(grid) = doc
+		.state::<TrayKeys>(doc.body())
+		.filter(|keys| keys.focus == Some(tray))
+		.and_then(|keys| keys.tray_grid)
+	else {
+		return false;
+	};
+	grid.focus(doc);
+	stencil_termview::keydown(doc, grid.root(), ev);
 	if ev.is_stopped() || ev.is_prevented() {
 		return ev.is_stopped();
 	}
-	if !super::keys::edits_grid(app, &press) {
-		app.ui.focus(tray);
+	if !super::keys::edits_grid(doc, &press) {
+		doc.focus(tray);
 	}
 	false
 }
@@ -2694,8 +2591,8 @@ pub fn leave_web(app: &mut Tern) -> bool {
 	};
 	let Tern { ui, stage, .. } = app;
 	let left = stage
-		.surfaces_mut(id)
-		.is_some_and(|(_, views)| views.blur_web(ui));
+		.surfaces_only_mut(id)
+		.is_some_and(|views| views.blur_web(ui));
 	if left {
 		app.render();
 	}
@@ -2723,8 +2620,8 @@ pub fn leave_doc(app: &mut Tern) -> bool {
 	};
 	let Tern { ui, stage, .. } = app;
 	let left = stage
-		.surfaces_mut(id)
-		.is_some_and(|(_, views)| views.leave_doc(ui));
+		.surfaces_only_mut(id)
+		.is_some_and(|views| views.leave_doc(ui));
 	if left {
 		app.render();
 	}
@@ -2740,10 +2637,10 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::touch::haptic(app, super::touch::Haptic::Success);
 			},
 			Ask::Canvas { pane, event } => crate::plugins::canvas_event(app, pane, event),
-			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
+			Ask::Open { pane, target, mods } => super::open_url(app, pane, &target, mods),
 			Ask::OpenRow { pane, target } => {
 				app.ui.clear_selection();
-				app.open_url(pane, &target, Modifiers::default());
+				super::open_url(app, pane, &target, Modifiers::default());
 			},
 			Ask::ReviewChanges { pane } => {
 				if app.session.focus_id() != Some(pane) {
@@ -2864,7 +2761,7 @@ fn kit_menu(
 	item: Option<&str>,
 	items: Vec<stencil_surface::view::MenuItem>,
 	detail: Detail,
-) -> Vec<stencil_kit::MenuItem<Tern>> {
+) -> Vec<stencil_kit::MenuItem> {
 	use stencil_surface::view::MenuRow;
 	items
 		.into_iter()
@@ -2888,11 +2785,14 @@ fn kit_menu(
 				let (node, item, act) = (node.to_owned(), item.map(str::to_owned), entry.act);
 				let mut row = stencil_kit::MenuItem::new(entry.label)
 					.disabled(entry.disabled.is_some())
-					.on_click(move |app: &mut Tern| {
-						if let Some((_, views)) = app.stage.surfaces_mut(pane) {
-							views.menu_chosen(key, &node, item.as_deref(), &act);
-						}
-						app.render();
+					.on_click(move |doc: &mut Document| {
+						let (node, item, act) = (node.clone(), item.clone(), act.clone());
+						super::defer(doc, move |app| {
+							if let Some(views) = app.stage.surfaces_only_mut(pane) {
+								views.menu_chosen(key, &node, item.as_deref(), &act);
+							}
+							app.render();
+						});
 					});
 				if let Some(icon) = entry
 					.icon
@@ -2939,18 +2839,23 @@ fn kit_menu(
 /// mirrored cells while the pane is covered.
 pub fn mirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 	let Tern { ui, stage, .. } = app;
-	let Some((grid, views)) = stage.surfaces_mut(pane) else {
+	let Some(handle) = stage.grid_handle(pane) else {
 		return;
 	};
-	for m in &mut views.mounted {
-		copy(ui, grid, m, mirror);
-	}
+	let Some(views) = stage.surfaces_only_mut(pane) else {
+		return;
+	};
+	handle.with_grid(ui, |grid, doc| {
+		for m in &mut views.mounted {
+			copy(doc, grid, m, mirror);
+		}
+	});
 }
 
 /// Mounts a copy of `m`'s view into `grid`'s mirror `mirror`: a screen
 /// surface's into the mirror's cover, an inline one's into the mirror's
 /// copy of its block, with the mirror's dock and layer ([`mirror_regions`]).
-fn copy(ui: &mut Ui<Tern>, grid: &mut Grid, m: &mut Mounted, mirror: NodeId) {
+fn copy(ui: &mut Document, grid: &mut Grid, m: &mut Mounted, mirror: NodeId) {
 	let hosts = if m.cover {
 		let Some(cover) = grid.mirror_cover(ui, mirror) else {
 			return;
@@ -2970,33 +2875,23 @@ fn copy(ui: &mut Ui<Tern>, grid: &mut Grid, m: &mut Mounted, mirror: NodeId) {
 
 /// Mirror `mirror`'s `.tv-dock` and `.tv-layer`, which its inline surfaces'
 /// copies share; created on first use.
-fn mirror_regions(ui: &mut Ui<Tern>, mirror: NodeId) -> (NodeId, NodeId) {
-	let found = ui.children(mirror).iter().find_map(|&wrap| {
-		let kids = ui.children(wrap);
-		match *kids {
-			[dock, layer] if ui.has_class(dock, "tv-dock") && ui.has_class(layer, "tv-layer") => {
-				Some((dock, layer))
-			},
-			_ => None,
-		}
-	});
-	if let Some(regions) = found {
-		return regions;
-	}
-	let r = ui!(ui, mirror =>
+fn mirror_regions(ui: &mut Document, mirror: NodeId) -> (NodeId, NodeId) {
+	let mut dock = NodeId::default();
+	let mut layer = NodeId::default();
+	ui!(retain ui, mirror =>
 		<div>
-			<div ref=dock class="tv-dock"/>
-			<div ref=layer class="tv-layer"/>
+			<div ref={&mut dock} class="tv-dock"/>
+			<div ref={&mut layer} class="tv-layer"/>
 		</div>
 	);
-	(r.dock, r.layer)
+	(dock, layer)
 }
 
 /// Unmounts the views mounted into mirror `mirror` of pane `pane` (before
 /// the grid removes it).
 pub fn unmirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 	let Tern { ui, stage, .. } = app;
-	let Some((_, views)) = stage.surfaces_mut(pane) else {
+	let Some(views) = stage.surfaces_only_mut(pane) else {
 		return;
 	};
 	for m in &mut views.mounted {
@@ -3336,6 +3231,13 @@ struct Paced {
 /// whose pane closed stops), applies what they raised, and sets a timer for
 /// the next one due.
 #[cfg(native)]
+#[derive(Clone, Copy)]
+struct PumpPlays;
+
+#[cfg(native)]
+struct PlaysWired;
+
+#[cfg(native)]
 fn pump(app: &mut Tern) {
 	let now = app.ui.now;
 	let Tern { plays, session, .. } = app;
@@ -3364,7 +3266,17 @@ fn pump(app: &mut Tern) {
 		&& plays.wake.is_none_or(|w| due < w)
 	{
 		plays.wake = Some(due);
-		app.ui.after(due - now, pump);
+		let stage = app.stage.root();
+		if app.ui.state::<PlaysWired>(stage).is_none() {
+			app.ui.set_state(stage, PlaysWired);
+			app.ui.on_action::<PumpPlays>(stage, |doc, _| {
+				super::defer(doc, pump);
+				true
+			});
+		}
+		app.ui.after_for(stage, due - now, move |doc| {
+			doc.emit(stage, PumpPlays);
+		});
 	}
 	if fed {
 		// Fed bytes raise events (titles, surface changes) that only a poll

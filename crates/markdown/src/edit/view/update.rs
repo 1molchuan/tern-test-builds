@@ -14,7 +14,7 @@ use std::{ops::Range, rc::Rc};
 
 use smallvec::{SmallVec, smallvec};
 use stencil_hash::{HashMap, HashSet};
-use stencil_ui::{NodeId, Tag, Ui, css::Property as P};
+use stencil_ui::{Document, NodeId, Tag, css::Property as P};
 
 use super::{
 	desc::{Deco, Desc, DescId, Dirty, Kind, Lead, Tree},
@@ -36,18 +36,18 @@ const SECTION_TARGET: usize = 2048;
 pub(super) const SECTION_CLASS: &str = "mde-chunk";
 
 /// One drawing pass: the tree, the UI and the host's views.
-pub(super) struct Renderer<'a, A: 'static> {
+pub(super) struct Renderer<'a> {
 	/// The descriptions.
 	pub tree:    &'a mut Tree,
 	/// The UI.
-	pub ui:      &'a mut Ui<A>,
+	pub ui:      &'a mut Document,
 	/// The host's node views.
-	pub views:   &'a mut dyn NodeViews<A>,
+	pub views:   &'a mut dyn NodeViews,
 	/// Textblocks drawn or redrawn ([`super::DocView::rebuilt`]).
 	pub rebuilt: &'a mut u64,
 }
 
-impl<A: 'static> Renderer<'_, A> {
+impl Renderer<'_> {
 	/// Brings description `id` up to date with `node` (`update`): false
 	/// when it cannot show it (other markup, a dirty node, a host view
 	/// declining).
@@ -531,10 +531,7 @@ fn estimate(node: &Node) -> f32 {
 /// code block's highlights from the host; elsewhere what the read-only
 /// renderer draws over plain text: hex color swatches (in prose and as
 /// whole code spans) and a body cell's severity pill.
-fn decorations<A: 'static>(
-	node: &Node,
-	views: &mut dyn NodeViews<A>,
-) -> Vec<(Range<usize>, Rc<Deco>)> {
+fn decorations(node: &Node, views: &mut dyn NodeViews) -> Vec<(Range<usize>, Rc<Deco>)> {
 	if node.kind() == NodeType::HtmlBlock {
 		let mut out = Vec::new();
 		html_decorations(&node.text_content(), 0, &mut out);
@@ -762,7 +759,7 @@ impl Updater {
 	/// Destroys `top`'s children `start..end`, setting aside the node
 	/// descriptions directly in the node whose nodes its content still
 	/// holds (moved ones).
-	fn destroy_between<A: 'static>(&mut self, r: &mut Renderer<'_, A>, start: usize, end: usize) {
+	fn destroy_between(&mut self, r: &mut Renderer<'_>, start: usize, end: usize) {
 		if start == end {
 			return;
 		}
@@ -797,9 +794,9 @@ impl Updater {
 	/// Moves the description of `node` (the very node) to the current
 	/// index when it was set aside or sits further on, unless it is
 	/// pre-matched to another index.
-	fn take_moved<A: 'static>(
+	fn take_moved(
 		&mut self,
-		r: &mut Renderer<'_, A>,
+		r: &mut Renderer<'_>,
 		node: &Node,
 		class: Option<&Rc<Deco>>,
 		index: usize,
@@ -845,7 +842,7 @@ impl Updater {
 
 	/// Destroys what is left: the children past the index and the ones set
 	/// aside but not used.
-	fn finish<A: 'static>(&mut self, r: &mut Renderer<'_, A>) {
+	fn finish(&mut self, r: &mut Renderer<'_>) {
 		self.destroy_rest(r);
 		for (_, d) in self.stash.drain() {
 			r.tree.destroy(d);
@@ -853,7 +850,7 @@ impl Updater {
 	}
 
 	/// Destroys `top`'s children from the current index on.
-	fn destroy_rest<A: 'static>(&mut self, r: &mut Renderer<'_, A>) {
+	fn destroy_rest(&mut self, r: &mut Renderer<'_>) {
 		let len = r.tree.get(self.top).children.len();
 		self.destroy_between(r, self.index, len);
 	}
@@ -866,12 +863,7 @@ impl Updater {
 
 	/// Opens and closes mark descriptions so the next node sits inside
 	/// exactly `marks`, reusing the ones there (`syncToMarks`).
-	fn sync_to_marks<A: 'static>(
-		&mut self,
-		r: &mut Renderer<'_, A>,
-		marks: &MarkSet,
-		parent_index: usize,
-	) {
+	fn sync_to_marks(&mut self, r: &mut Renderer<'_>, marks: &MarkSet, parent_index: usize) {
 		let marks = marks.as_slice();
 		let mut depth = self.stack.len();
 		let mut keep = 0;
@@ -939,9 +931,9 @@ impl Updater {
 
 	/// Skips over a description already showing `node`, destroying the
 	/// ones before it (`findNodeMatch`).
-	fn find_node_match<A: 'static>(
+	fn find_node_match(
 		&mut self,
-		r: &mut Renderer<'_, A>,
+		r: &mut Renderer<'_>,
 		node: &Node,
 		class: Option<&Rc<Deco>>,
 		index: usize,
@@ -981,9 +973,9 @@ impl Updater {
 	/// pre-matched to another node (`updateNextNode`), or moves its
 	/// children into a new description when only the markup changed
 	/// (`recreateWrapper`).
-	fn update_next_node<A: 'static>(
+	fn update_next_node(
 		&mut self,
-		r: &mut Renderer<'_, A>,
+		r: &mut Renderer<'_>,
 		node: &Node,
 		class: Option<&Rc<Deco>>,
 		index: usize,
@@ -1027,9 +1019,9 @@ impl Updater {
 
 	/// A new description of `node` holding `next`'s children, when `next`
 	/// shows the same content under other markup.
-	fn recreate_wrapper<A: 'static>(
+	fn recreate_wrapper(
 		&self,
-		r: &mut Renderer<'_, A>,
+		r: &mut Renderer<'_>,
 		next: DescId,
 		node: &Node,
 		class: Option<&Rc<Deco>>,
@@ -1061,12 +1053,7 @@ impl Updater {
 	}
 
 	/// Draws `node` anew at the current index (`addNode`).
-	fn add_node<A: 'static>(
-		&mut self,
-		r: &mut Renderer<'_, A>,
-		node: &Node,
-		class: Option<Rc<Deco>>,
-	) {
+	fn add_node(&mut self, r: &mut Renderer<'_>, node: &Node, class: Option<Rc<Deco>>) {
 		let desc = r.create(self.top, node, class, self.code);
 		if r.tree.get(desc).content_dom.is_some() {
 			r.update_children(desc);
@@ -1079,7 +1066,7 @@ impl Updater {
 	/// Ends a textblock with the zero-width hack when it is empty or its
 	/// last child is not text, or text ending in a line break, so the
 	/// caret has a line in the block's font (`addTextblockHacks`).
-	fn add_textblock_hacks<A: 'static>(&mut self, r: &mut Renderer<'_, A>) {
+	fn add_textblock_hacks(&mut self, r: &mut Renderer<'_>) {
 		let mut last = self
 			.index
 			.checked_sub(1)

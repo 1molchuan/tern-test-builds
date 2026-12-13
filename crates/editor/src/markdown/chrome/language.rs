@@ -4,8 +4,8 @@
 //! info string stays).
 //!
 //! A host that can give the menu more languages
-//! ([`EditorHost::adds_languages`]) gets an "Add a language…" last row,
-//! which closes the menu and asks it ([`EditorHost::add_language`]).
+//! ([`EditorPolicy::adds_languages`]) gets an "Add a language…" last row,
+//! which closes the menu and emits [`EditorAction::AddLanguage`].
 //!
 //! The menu is clipped glass placed inside the pane with its own scroller:
 //! ↑↓ move the highlight without wrapping, Home/End go to the ends, ⏎
@@ -15,16 +15,17 @@
 use std::sync::Arc;
 
 use stencil_kit::{
-	AttachedPopover, Listbox, ListboxHandle, ListboxReveal, ListboxRow, Popover, PopoverDismiss,
+	AttachedPopover, Listbox, ListboxAction, ListboxHandle, ListboxReveal, ListboxRow, Popover,
+	PopoverDismiss,
 };
 use stencil_markdown::edit::{Attrs, Cx, Fence, NodeType};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, placement::Side, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, ui};
 
 use super::source::{inside, put, run};
 use crate::{
-	EditorHost,
+	host::EditorAction,
 	markdown::{
-		MarkdownEditor,
+		MarkdownEditor, MarkdownHandle,
 		input::{report, with},
 	},
 };
@@ -79,9 +80,9 @@ pub(in crate::markdown) struct Menu {
 
 /// A press in the document: on a code block's chip it opens the menu, or
 /// closes it when it is that block's; on the menu it is the menu's.
-pub(super) fn press<A: EditorHost>(
+pub(super) fn press(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	target: NodeId,
 	adds: bool,
 ) -> bool {
@@ -106,7 +107,7 @@ pub(super) fn press<A: EditorHost>(
 }
 
 /// The code block whose chip is `target` (the position before it).
-fn chip_block<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, target: NodeId) -> Option<usize> {
+fn chip_block(ed: &MarkdownEditor, ui: &Document, target: NodeId) -> Option<usize> {
 	let head = ui.closest(target, ".code-head")?;
 	if !inside(ui, head, ed.editor.root()) {
 		return None;
@@ -117,7 +118,7 @@ fn chip_block<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, target: NodeId) -> Op
 }
 
 /// The pointer is over `target`: a chip gets its button look and name.
-pub(super) fn hover<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: NodeId) {
+pub(super) fn hover(ed: &MarkdownEditor, ui: &mut Document, target: NodeId) {
 	if !ed.editor.editable() || chip_block(ed, ui, target).is_none() {
 		return;
 	}
@@ -136,10 +137,10 @@ pub(super) fn hover<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: 
 
 /// Opens the menu of the code block at `pos` under `chip`, ending with
 /// "Add a language…" when `add`. Input outside it and the block's head
-/// (whose press toggles it) closes it ([`Ui::light_dismiss`]).
-pub(in crate::markdown) fn open<A: EditorHost>(
+/// (whose press toggles it) closes it ([`Document::set_layer_light_dismiss`]).
+pub(in crate::markdown) fn open(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	pos: usize,
 	chip: NodeId,
 	add: bool,
@@ -152,13 +153,12 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 	if !langs.iter().any(|l| l.eq_ignore_ascii_case(&current)) {
 		langs.insert(1, current.clone());
 	}
-	let id = ed.id;
-	let r = ui!(ui, ed.col =>
-		<div class="pop mde-langs" role="dialog" aria-label={stencil_i18n::tr!("markdown_language.language")}>
-			<div ref=list class="mde-langs-list" role="listbox" aria-label={stencil_i18n::tr!("markdown_language.language")} tabindex="-1"/>
-		</div>
+	let root = ed.root;
+	let pop = ui.create(Tag::Div);
+	ui.append(ed.col, pop);
+	ui!(patch ui, pop =>
+		<div class="pop mde-langs" role="dialog" aria-label={stencil_i18n::tr!("markdown_language.language")}/>
 	);
-	ui.remove(r.list);
 	let index = langs
 		.iter()
 		.position(|lang| lang.eq_ignore_ascii_case(&current))
@@ -185,87 +185,94 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 	let list = Listbox::new(rows)
 		.class("mde-langs-list")
 		.row_class("mi")
-		.row_slot(move |ui, row, k| {
-			ui.toggle_class(row, "on", k == index);
-			ui.toggle_class(row, "mde-langs-add", k == adder);
+		.row_slot(move |doc, row, k| {
+			doc.toggle_class(row, "on", k == index);
+			doc.toggle_class(row, "mde-langs-add", k == adder);
 		})
-		.on_activate(move |app: &mut A, k, _activation| choose(app, id, *k))
-		.on_select(move |app: &mut A, k| {
-			let _ = with(app, id, |ed, _, _| {
-				if let Some(menu) = &mut ed.chrome.language {
-					menu.index = *k;
-				}
-			});
-		})
-		.mount(ui, r.root);
+		.mount(ui, pop);
+	ui.set_state(pop, MarkdownHandle::from_root(root));
+	ui.receive_action(pop, |ui, pop, action: &ListboxAction| {
+		let Some(&handle) = ui.state::<MarkdownHandle>(pop) else {
+			return false;
+		};
+		let root = handle.root();
+		match *action {
+			ListboxAction::Select(k) => {
+				let _ = with(ui, root, |ed, _, _| {
+					if let Some(menu) = &mut ed.chrome.language {
+						menu.index = k;
+					}
+				});
+			},
+			ListboxAction::Activate(k, _) => choose(ui, root, k),
+		}
+		true
+	});
 	ui.set_attr(list.root, "aria-label", stencil_i18n::tr!("markdown_language.language"));
 	ui.set_attr(list.root, "tabindex", "-1");
-	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, list, ev));
+	ui.on_event(pop, EventKind::KeyDown, move |ui, ev| keydown(ui, root, list, ev));
 	let head = ui.closest(chip, ".code-head").unwrap_or(chip);
 	let layer = Popover::new()
 		.dismiss(PopoverDismiss::Light { invoker: Some(head) })
-		.on_close(move |app: &mut A| {
-			let _ = with(app, id, |ed, ui, _| close(ed, ui));
+		.on_close(move |ui| {
+			let _ = with(ui, root, |ed, ui, _| close(ed, ui));
 		})
-		.attach(ui, r.root);
-	ed.chrome.language = Some(Menu { pop: r.root, layer, langs, add, index, pos });
-	ui.flush();
-	let under = ui.rect_now(chip);
-	put(ed, ui, r.root, under, Side::Below);
+		.attach(ui, pop);
+	ed.chrome.language = Some(Menu { pop, layer, langs, add, index, pos });
+	put(ed, ui, pop, move |ui| ui.contains(chip).then(|| ui.rect_now(chip).raw()));
 	// After the press that opened it, which focuses the document.
-	ui.after(0.0, move |app: &mut A| {
-		if app.ui().contains(list.root) {
-			list.select(app, Some(index), ListboxReveal::Nearest);
-			app.ui().focus(list.root);
-		}
+	ui.after_layout(list.root, move |ui| {
+		list.select(ui, Some(index), ListboxReveal::Nearest);
+		ui.focus(list.root);
 	});
 	tracing::debug!(pos, "md_language_menu");
 }
 
 /// Keys in the menu: ↑↓ (no wrap), Home/End, PageUp/PageDown, ⏎, Esc;
 /// none reaches the document.
-fn keydown<A: EditorHost>(app: &mut A, id: u64, list: ListboxHandle<A>, ev: &mut Event) {
+fn keydown(ui: &mut Document, root: NodeId, list: ListboxHandle, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
 	ev.stop();
 	ev.prevent();
 	if press.key == Key::Enter {
-		if let Some(Some(k)) = with(app, id, |ed, _, _| ed.chrome.language.as_ref().map(|m| m.index))
+		if let Some(Some(k)) = with(ui, root, |ed, _, _| ed.chrome.language.as_ref().map(|m| m.index))
 		{
-			choose(app, id, k);
+			choose(ui, root, k);
 		}
 		return;
 	}
-	let to = with(app, id, |ed, ui, _| {
-		let m = ed.chrome.language.as_ref()?;
+	// The key's move lands in the menu now (Enter reads it next); the
+	// list's own Select reports the same row after this handler.
+	let _ = with(ui, root, |ed, ui, _| {
+		let m = ed.chrome.language.as_mut()?;
 		let (i, last) = (m.index, (m.langs.len() + usize::from(m.add)).saturating_sub(1));
-		match press.key {
-			Key::Up => Some(i.saturating_sub(1)),
-			Key::Down => Some((i + 1).min(last)),
-			Key::Home => Some(0),
-			Key::End => Some(last),
-			Key::PageUp => Some(i.saturating_sub(8)),
-			Key::PageDown => Some((i + 8).min(last)),
+		let to = match press.key {
+			Key::Up => i.saturating_sub(1),
+			Key::Down => (i + 1).min(last),
+			Key::Home => 0,
+			Key::End => last,
+			Key::PageUp => i.saturating_sub(8),
+			Key::PageDown => (i + 8).min(last),
 			Key::Escape => {
 				close(ed, ui);
 				ed.focus(ui);
-				None
+				return None;
 			},
-			_ => None,
-		}
-	})
-	.flatten();
-	if let Some(to) = to {
-		list.select(app, Some(to), ListboxReveal::Nearest);
-	}
+			_ => return None,
+		};
+		m.index = to;
+		list.select(ui, Some(to), ListboxReveal::Nearest);
+		Some(())
+	});
 }
 
 /// Sets the language of row `k` and closes the menu; the row after the
 /// languages ("Add a language…") asks the host instead.
-fn choose<A: EditorHost>(app: &mut A, id: u64, k: usize) {
+fn choose(ui: &mut Document, root: NodeId, k: usize) {
 	let mut out = Vec::new();
-	let adding = with(app, id, |ed, ui, doc| {
+	let adding = with(ui, root, |ed, ui, doc| {
 		let m = ed.chrome.language.as_ref()?;
 		let (pos, lang, adding) = (m.pos, m.langs.get(k).cloned(), m.add && k == m.langs.len());
 		close(ed, ui);
@@ -276,9 +283,9 @@ fn choose<A: EditorHost>(app: &mut A, id: u64, k: usize) {
 		Some(adding)
 	})
 	.flatten();
-	report(app, id, out);
+	report(ui, root, out);
 	if adding == Some(true) {
-		app.add_language(id);
+		ui.emit(root, EditorAction::AddLanguage);
 	}
 }
 
@@ -308,7 +315,7 @@ fn set_language(cx: &mut Cx<'_>, pos: usize, lang: &str) -> bool {
 }
 
 /// Closes the menu.
-pub(in crate::markdown) fn close<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(in crate::markdown) fn close(ed: &mut MarkdownEditor, ui: &mut Document) {
 	if let Some(m) = ed.chrome.language.take() {
 		m.layer.close(ui);
 		ui.remove(m.pop);
@@ -316,7 +323,7 @@ pub(in crate::markdown) fn close<A: 'static>(ed: &mut MarkdownEditor, ui: &mut U
 }
 
 /// The scroller scrolled: the menu closes.
-pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn scrolled(ed: &mut MarkdownEditor, ui: &mut Document) {
 	close(ed, ui);
 }
 

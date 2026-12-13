@@ -13,34 +13,15 @@
 //! [`Atoms`] makes runs of any text field's value edit as one unit (a chat
 //! field's attachment tokens).
 
-use std::{any::Any, marker::PhantomData, ops::Range, rc::Rc};
+use std::{any::Any, borrow::Cow, marker::PhantomData, ops::Range};
 
 use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{
-	Component, Event, EventKind, FieldBehavior, FieldHighlight, Handle, HasUi, Key, NodeId, Tag, Ui,
-	css::HighlightName,
+	Document, EventKind, FieldBehavior, FieldHighlight, Handle, Key, NodeId, RetainedComponent,
+	Sheet, Tag, css::HighlightName, input::FieldIdentity, sheet,
 };
 
 use crate::Glyphs;
-
-/// Text callback.
-type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
-/// Number callback.
-type OnNumber<A> = Rc<dyn Fn(&mut A, &i64)>;
-/// Floating-point number callback.
-type OnFloat<A> = Rc<dyn Fn(&mut A, &f64)>;
-/// Plain callback.
-type OnEvent<A> = Rc<dyn Fn(&mut A)>;
-
-/// What Esc does in a text field.
-enum Escape<A> {
-	/// Nothing.
-	Off,
-	/// Clears the text.
-	Clear,
-	/// Clears the text, or, already empty, runs the callback.
-	ClearThen(OnEvent<A>),
-}
 
 /// What every field shares: the wrapper and its input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,21 +42,33 @@ impl Handle for FieldHandle {
 
 impl FieldHandle {
 	/// The text in the field.
-	pub fn value<A: 'static>(self, ui: &Ui<A>) -> String {
+	pub fn value(self, ui: &Document) -> String {
 		ui.input_value(self.input).to_owned()
 	}
 
 	/// Replaces the text (no input callback runs).
-	pub fn set_value<A: 'static>(self, ui: &mut Ui<A>, value: &str) {
+	pub fn set_value(self, ui: &mut Document, value: &str) {
 		ui.set_input_value(self.input, value);
+		self.sync_chrome(ui);
+	}
+
+	/// Reflects a model into a retained field without interrupting an unchanged
+	/// edit.
+	pub fn sync_value<'a>(self, ui: &mut Document, key: impl Into<FieldIdentity<'a>>, value: &str) {
+		ui.sync_input_value(self.input, key, value);
+		self.sync_chrome(ui);
+	}
+
+	fn sync_chrome(self, ui: &mut Document) {
 		self.sync_clear(ui);
 		if ui.has_class(self.root, "search") {
-			ui.toggle_class(self.root, "has-text", !value.is_empty());
+			let has_text = !ui.input_value(self.input).is_empty();
+			ui.toggle_class(self.root, "has-text", has_text);
 		}
 	}
 
 	/// Updates the optional live search status, if the field has one.
-	pub fn set_status<A: 'static>(self, ui: &mut Ui<A>, status: &str) {
+	pub fn set_status(self, ui: &mut Document, status: &str) {
 		for node in ui.children(self.root).to_vec() {
 			if ui.has_class(node, "fld-status") {
 				ui.set_text(node, status);
@@ -85,7 +78,7 @@ impl FieldHandle {
 	}
 
 	/// Marks the value invalid (`.bad`: a `--bad` ring, `aria-invalid`).
-	pub fn set_invalid<A: 'static>(self, ui: &mut Ui<A>, invalid: bool) {
+	pub fn set_invalid(self, ui: &mut Document, invalid: bool) {
 		ui.toggle_class(self.root, "bad", invalid);
 		if invalid {
 			ui.set_attr(self.input, "aria-invalid", "true");
@@ -95,7 +88,7 @@ impl FieldHandle {
 	}
 
 	/// Enables or disables the field (dimmed, not focusable).
-	pub fn set_disabled<A: 'static>(self, ui: &mut Ui<A>, disabled: bool) {
+	pub fn set_disabled(self, ui: &mut Document, disabled: bool) {
 		ui.toggle_class(self.root, "dis", disabled);
 		for node in [Some(self.input), self.clear].into_iter().flatten() {
 			if disabled {
@@ -118,14 +111,14 @@ impl FieldHandle {
 	}
 
 	/// Focuses the input and selects its text.
-	pub fn focus<A: 'static>(self, ui: &mut Ui<A>) {
+	pub fn focus(self, ui: &mut Document) {
 		ui.focus(self.input);
 		let len = ui.input_value(self.input).len();
 		ui.select_input_range(self.input, 0, len);
 	}
 
 	/// Shows the clear button only while there is text to clear.
-	fn sync_clear<A: 'static>(self, ui: &mut Ui<A>) {
+	fn sync_clear(self, ui: &mut Document) {
 		if let Some(clear) = self.clear {
 			if ui.input_value(self.input).is_empty() {
 				ui.set_attr(clear, "hidden", true);
@@ -136,9 +129,85 @@ impl FieldHandle {
 	}
 }
 
+/// The field family's component sheet (`:host`/`::part`): the leading icon
+/// and the typed comment/keycap/unit/stepper sub-parts, registered once per
+/// document by the retained [`TextField`], [`SearchField`], [`NumberField`]
+/// and [`TextArea`](crate::TextArea) hosts that share `.fld`. The shared well,
+/// hairline and placeholder visuals stay in `controls.css`, used by every
+/// caller of the class.
+pub const FIELD_SHEET: Sheet =
+	sheet!("kit-field.css", "../../styles/field.css", tokens = "styles/sheets.tokens");
+
+/// An owned model key for a controlled field's draft
+/// ([`Document::sync_input_value`]'s [`FieldIdentity`] without the borrow).
+/// A changed key starts a fresh draft; an equal key only replaces the value.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DraftKey {
+	/// The node itself identifies the field.
+	#[default]
+	Stable,
+	/// One of a model's numbered drafts.
+	Number(u64),
+	/// A named draft.
+	Text(String),
+}
+
+impl DraftKey {
+	/// The borrowed identity [`Document::sync_input_value`] takes.
+	pub(crate) fn identity(&self) -> FieldIdentity<'_> {
+		match self {
+			Self::Stable => FieldIdentity::Stable,
+			Self::Number(id) => FieldIdentity::Number(*id),
+			Self::Text(id) => FieldIdentity::Text(Cow::Borrowed(id.as_str())),
+		}
+	}
+}
+
+impl From<u64> for DraftKey {
+	fn from(id: u64) -> Self {
+		Self::Number(id)
+	}
+}
+
+impl From<&str> for DraftKey {
+	fn from(id: &str) -> Self {
+		Self::Text(id.to_owned())
+	}
+}
+
+impl From<String> for DraftKey {
+	fn from(id: String) -> Self {
+		Self::Text(id)
+	}
+}
+
+/// What a retained text field bubbles ([`Document::emit`]) when it changes:
+/// an edit, a ⏎ submit, or Esc on an already-empty field. An app receives
+/// them through [`Document::on_action`] (or a mutable handler) at the boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldAction {
+	/// The text after every edit (and a clear).
+	Input(String),
+	/// The text on ⏎.
+	Submit(String),
+	/// Esc on an already-empty field (a find bar closes).
+	Escape,
+}
+
+/// What a retained [`NumberField`] bubbles for each new valid value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NumberAction {
+	/// A stepped or typed integer value.
+	Int(i64),
+	/// A stepped or typed floating-point value.
+	Float(f64),
+}
+
 /// The options every field takes.
 #[derive(Clone, Debug, Default)]
 struct Look {
+	/// Key ownership must be known before any deferred action receiver runs.
+	keys:        FieldKeys,
 	/// Initial text.
 	value:       String,
 	/// Placeholder.
@@ -155,11 +224,35 @@ struct Look {
 	disabled:    bool,
 	/// Spell checking (off unless the text is prose).
 	spellcheck:  bool,
+	/// The controlled draft's model key: a changed key starts a fresh draft,
+	/// an equal key only replaces the value (focus, IME and undo kept).
+	key:         DraftKey,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FieldKeys {
+	submit:      bool,
+	clear:       bool,
+	claim_empty: bool,
+}
+
+impl Look {
+	fn sync(&self, doc: &mut Document, root: NodeId, input: NodeId) {
+		doc.toggle_class(root, "mono", self.mono);
+		doc.toggle_class(root, "sm", self.sm);
+		doc.patch_attr(input, "spellcheck", if self.spellcheck { "true" } else { "false" });
+		doc.patch_attr(
+			input,
+			"placeholder",
+			(!self.placeholder.is_empty()).then_some(&self.placeholder),
+		);
+		doc.patch_attr(input, "aria-label", self.label.as_deref());
+	}
 }
 
 /// Mounts the `.fld` wrapper (with `icon` first) and its input.
-fn mount_field<A: HasUi>(
-	ui: &mut Ui<A>,
+fn mount_field(
+	ui: &mut Document,
 	parent: NodeId,
 	look: &Look,
 	icon: Option<AnyIcon>,
@@ -170,28 +263,21 @@ fn mount_field<A: HasUi>(
 	for c in class.split_whitespace() {
 		ui.add_class(root, c);
 	}
-	ui.toggle_class(root, "mono", look.mono);
-	ui.toggle_class(root, "sm", look.sm);
 	if let Some(icon) = icon {
-		super::decorative_icon(ui, icon, root);
+		let svg = super::decorative_icon(ui, icon, root);
+		ui.set_attr(svg, "part", "icon");
 	}
 	let input = ui.create(Tag::Input);
 	ui.add_class(input, "fld-in");
+	ui.set_attr(input, "part", "input");
 	ui.set_attr(input, "autocomplete", "off");
-	ui.set_attr(input, "spellcheck", if look.spellcheck { "true" } else { "false" });
-	if !look.placeholder.is_empty() {
-		ui.set_attr(input, "placeholder", look.placeholder.clone());
-	}
-	if let Some(label) = &look.label {
-		ui.set_attr(input, "aria-label", label.clone());
-	}
+	look.sync(ui, root, input);
 	ui.append(root, input);
 	ui.append(parent, root);
-	ui.set_input_value(input, &look.value);
+	ui.sync_input_value(input, look.key.identity(), &look.value);
 	// A press on the well (padding, icon, unit) focuses the input; its
 	// buttons handle their own presses.
-	ui.on(root, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
-		let ui = app.ui();
+	ui.on_event(root, EventKind::PointerDown, move |ui, ev| {
 		if ev.target == input || ui.closest(ev.target, "button").is_some() {
 			return;
 		}
@@ -202,9 +288,10 @@ fn mount_field<A: HasUi>(
 }
 
 /// Adds the `.fld-x` clear button to `root`.
-fn mount_clear<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> NodeId {
+fn mount_clear(ui: &mut Document, root: NodeId) -> NodeId {
 	let clear = ui.create(Tag::Button);
 	ui.add_class(clear, "fld-x");
+	ui.set_attr(clear, "part", "clear");
 	let label = stencil_i18n::tr!("field.clear");
 	ui.set_attr(clear, "title", label.clone());
 	ui.set_attr(clear, "aria-label", label);
@@ -217,6 +304,14 @@ fn mount_clear<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> NodeId {
 /// Defines the shared builder setters of a field type.
 macro_rules! look_setters {
 	() => {
+		/// Prevent Enter's default action when this field handles submission.
+		/// An edit-only listener leaves Enter available to the surrounding form.
+		#[must_use]
+		pub const fn claim_submit(mut self, enabled: bool) -> Self {
+			self.look.keys.submit = enabled;
+			self
+		}
+
 		/// Sets the initial text.
 		#[must_use]
 		pub fn value(mut self, value: impl Into<String>) -> Self {
@@ -265,32 +360,31 @@ macro_rules! look_setters {
 			self.look.disabled = disabled;
 			self
 		}
+
+		/// Names the controlled draft (`FieldIdentity`): a changed key starts
+		/// a fresh draft, an equal key only replaces the value.
+		#[must_use]
+		pub fn key(mut self, key: impl Into<DraftKey>) -> Self {
+			self.look.key = key.into();
+			self
+		}
 	};
 }
 
 /// A single-line text field.
-pub struct TextField<A: 'static> {
+pub struct TextField<A: 'static = ()> {
 	/// Shared options.
 	look:      Look,
 	/// Leading icon.
 	icon:      Option<AnyIcon>,
 	/// Whether a clear button shows while there is text.
 	clearable: bool,
-	/// Called with the text after every edit.
-	on_input:  Option<OnText<A>>,
-	/// Called with the text on ⏎.
-	on_commit: Option<OnText<A>>,
+	_marker:   PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Default for TextField<A> {
 	fn default() -> Self {
-		Self {
-			look:      Look::default(),
-			icon:      None,
-			clearable: false,
-			on_input:  None,
-			on_commit: None,
-		}
+		Self { look: Look::default(), icon: None, clearable: false, _marker: PhantomData }
 	}
 }
 
@@ -317,30 +411,22 @@ impl<A: 'static> TextField<A> {
 		self.clearable = clearable;
 		self
 	}
-
-	/// Sets the callback run with the text after every edit (and a clear).
-	#[must_use]
-	pub fn on_input(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_input = Some(Rc::new(f));
-		self
-	}
-
-	/// Sets the callback run with the text on ⏎.
-	#[must_use]
-	pub fn on_commit(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_commit = Some(Rc::new(f));
-		self
-	}
 }
 
-impl<A: HasUi> Component<A> for TextField<A> {
-	type Handle = FieldHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> FieldHandle {
+impl<A: 'static> TextField<A> {
+	/// The field's canonical Document mount: its well, input and clear
+	/// button, valued and styled, bubbling the typed [`FieldAction`]s an
+	/// edit, a clear, ⏎ or Esc produces (Esc off). A markup host registers
+	/// [`Document::on_action`], and a bare document host simply drops them.
+	pub fn render(self, ui: &mut Document, parent: NodeId) -> FieldHandle {
 		let (root, input) = mount_field(ui, parent, &self.look, self.icon, "");
 		let clear = self.clearable.then(|| mount_clear(ui, root));
 		let handle = FieldHandle { root, input, clear };
-		wire_text(ui, handle, self.on_input, self.on_commit, Escape::Off);
+		let keys = self.look.keys;
+		wire_field(ui, handle, move |doc| {
+			doc.component_state::<Self>(root)
+				.map_or(keys, |state| state.look.keys)
+		});
 		handle.sync_clear(ui);
 		handle.set_invalid(ui, self.look.invalid);
 		handle.set_disabled(ui, self.look.disabled);
@@ -348,55 +434,98 @@ impl<A: HasUi> Component<A> for TextField<A> {
 	}
 }
 
-/// Wires input, ⏎, the clear button and (for search fields) Esc.
-fn wire_text<A: HasUi>(
-	ui: &mut Ui<A>,
-	handle: FieldHandle,
-	on_input: Option<OnText<A>>,
-	on_commit: Option<OnText<A>>,
-	on_escape: Escape<A>,
-) {
-	let input = handle.input;
-	let f = on_input.clone();
-	ui.on(input, EventKind::Input, move |app: &mut A, _| {
-		let ui = app.ui();
-		handle.sync_clear(ui);
-		let v = ui.input_value(input).to_owned();
-		if let Some(f) = &f {
-			f(app, &v);
+/// Persistent state of a retained [`TextField`]: its inputs and the model
+/// last pushed into the input, so a re-render replaces the value only when
+/// the model (or its key) changes and never disturbs a live edit.
+pub struct TextFieldState {
+	look:    Look,
+	handle:  FieldHandle,
+	applied: Option<(DraftKey, String)>,
+}
+
+impl TextFieldState {
+	/// The mounted field's handle (wrapper, input and clear button), read from
+	/// a live component root ([`Document::component_state`]).
+	pub fn field(&self) -> FieldHandle {
+		self.handle
+	}
+}
+
+impl<A: 'static> RetainedComponent for TextField<A> {
+	type Action = FieldAction;
+	type Props<'a> = Self;
+	type State = TextFieldState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("field", &FIELD_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, TextFieldState) {
+		let look = props.look.clone();
+		let handle = props.render(doc, parent);
+		let state =
+			TextFieldState { applied: Some((look.key.clone(), look.value.clone())), look, handle };
+		(handle.root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut TextFieldState, props: Self) {
+		props.look.sync(doc, root, state.handle.input);
+		state.look = props.look;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut TextFieldState) {
+		let handle = state.handle;
+		let model = (state.look.key.clone(), state.look.value.clone());
+		if state.applied.as_ref() != Some(&model) {
+			handle.sync_value(doc, state.look.key.identity(), &state.look.value);
+			state.applied = Some(model);
 		}
+		handle.set_invalid(doc, state.look.invalid);
+		handle.set_disabled(doc, state.look.disabled);
+		let has_text = !doc.input_value(handle.input).is_empty();
+		if doc.has_class(root, "search") {
+			doc.toggle_class(root, "has-text", has_text);
+		}
+	}
+}
+
+/// Wires a mounted field's own Document behavior: the clear button and
+/// has-text chrome, and the typed [`FieldAction`]s an edit, a clear, ⏎ or Esc
+/// bubbles. Application effects stay with the caller ([`Document::on_action`]).
+/// `clear_on_escape` reads the current policy when Esc arrives.
+fn wire_field(
+	ui: &mut Document,
+	handle: FieldHandle,
+	key_policy: impl Fn(&Document) -> FieldKeys + 'static,
+) {
+	let FieldHandle { root, input, .. } = handle;
+	ui.on_event(input, EventKind::Input, move |doc, _| {
+		handle.sync_chrome(doc);
+		let value = doc.input_value(input).to_owned();
+		doc.emit(root, FieldAction::Input(value));
 	});
-	let escape = !matches!(on_escape, Escape::Off);
-	let on_escape = match on_escape {
-		Escape::ClearThen(e) => Some(e),
-		Escape::Off | Escape::Clear => None,
-	};
-	let f = on_input.clone();
-	ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+	ui.on_event(input, EventKind::KeyDown, move |doc, ev| {
 		if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 			return;
 		}
 		match ev.key {
 			Some(Key::Enter) => {
-				if let Some(c) = &on_commit {
-					let v = app.ui().input_value(input).to_owned();
-					c(app, &v);
+				let submit = key_policy(doc).submit;
+				let value = doc.input_value(input).to_owned();
+				if doc.emit(root, FieldAction::Submit(value)) && submit {
 					ev.prevent();
 				}
 			},
-			Some(Key::Escape) if escape => {
-				let ui = app.ui();
-				if ui.input_value(input).is_empty() {
-					if let Some(e) = &on_escape {
-						e(app);
-						ev.prevent();
-						ev.stop();
-					}
+			Some(Key::Escape) => {
+				let keys = key_policy(doc);
+				if !keys.clear {
 					return;
 				}
-				handle.set_value(ui, "");
-				if let Some(f) = &f {
-					f(app, "");
+				if doc.input_value(input).is_empty() {
+					if !keys.claim_empty || !doc.emit(root, FieldAction::Escape) {
+						return;
+					}
+				} else {
+					handle.set_value(doc, "");
+					doc.emit(root, FieldAction::Input(String::new()));
 				}
 				ev.prevent();
 				ev.stop();
@@ -405,52 +534,39 @@ fn wire_text<A: HasUi>(
 		}
 	});
 	if let Some(clear) = handle.clear {
-		ui.on(clear, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
-		ui.on(clear, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+		ui.on_event(clear, EventKind::PointerDown, |_, ev| ev.prevent());
+		ui.on_event(clear, EventKind::Click, move |doc, ev| {
 			ev.stop();
-			let ui = app.ui();
-			handle.set_value(ui, "");
-			ui.focus(input);
-			if let Some(f) = &on_input {
-				f(app, "");
-			}
+			handle.set_value(doc, "");
+			doc.focus(input);
+			doc.emit(root, FieldAction::Input(String::new()));
 		});
 	}
 }
 
 /// A filter field: search icon, placeholder, clear button while there is
-/// text; Esc clears it (or, already empty, runs `on_escape` — a find bar
-/// closes).
-pub struct SearchField<A: 'static> {
+/// text; Esc clears it. An empty field leaves Esc to its host by default.
+pub struct SearchField<A: 'static = ()> {
 	/// Shared options.
-	look:      Look,
+	look:    Look,
 	/// Keycap hint shown at the end while empty (`⌘F`).
-	keys:      Option<String>,
+	keys:    Option<String>,
 	/// Optional live count or status.
-	status:    Option<String>,
-	/// Called with the text after every edit.
-	on_input:  Option<OnText<A>>,
-	/// Called with the text on ⏎.
-	on_commit: Option<OnText<A>>,
-	/// Called on Esc while empty.
-	on_escape: Option<OnEvent<A>>,
-	/// Whether Escape is handled by the field rather than its host.
-	escape:    bool,
+	status:  Option<String>,
+	_marker: PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Default for SearchField<A> {
 	fn default() -> Self {
 		Self {
-			look:      Look {
+			look:    Look {
 				placeholder: stencil_i18n::tr!("field.filter").into(),
+				keys: FieldKeys { clear: true, ..FieldKeys::default() },
 				..Look::default()
 			},
-			keys:      None,
-			status:    None,
-			on_input:  None,
-			on_commit: None,
-			on_escape: None,
-			escape:    true,
+			keys:    None,
+			status:  None,
+			_marker: PhantomData,
 		}
 	}
 }
@@ -472,75 +588,108 @@ impl<A: 'static> SearchField<A> {
 		self
 	}
 
-	/// Sets the callback run with the text after every edit (and a clear).
+	/// Claim Escape even when empty, sending [`FieldAction::Escape`] to
+	/// the host. An input-only listener must not block a surrounding dialog.
 	#[must_use]
-	pub fn on_input(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_input = Some(Rc::new(f));
+	pub const fn claim_empty_escape(mut self, enabled: bool) -> Self {
+		self.look.keys.claim_empty = enabled;
 		self
 	}
 
-	/// Sets the callback run with the text on ⏎.
+	/// When enabled, leaves Escape to the surrounding control instead of
+	/// clearing the field.
 	#[must_use]
-	pub fn on_commit(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_commit = Some(Rc::new(f));
-		self
-	}
-
-	/// Leaves Escape to the surrounding control instead of clearing the field.
-	#[must_use]
-	pub const fn host_escape(mut self) -> Self {
-		self.escape = false;
-		self
-	}
-
-	/// Sets the callback run on Esc while the field is already empty.
-	#[must_use]
-	pub fn on_escape(mut self, f: impl Fn(&mut A) + 'static) -> Self {
-		self.on_escape = Some(Rc::new(f));
+	pub const fn host_escape(mut self, enabled: bool) -> Self {
+		self.look.keys.clear = !enabled;
 		self
 	}
 }
 
-impl<A: HasUi> Component<A> for SearchField<A> {
-	type Handle = FieldHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> FieldHandle {
+impl<A: 'static> SearchField<A> {
+	/// The field's canonical Document mount: search icon, optional keycap and
+	/// status slot, a clear button and Esc handling, wired to the typed
+	/// [`FieldAction`]s with no application effects.
+	pub fn render(self, ui: &mut Document, parent: NodeId) -> FieldHandle {
 		let search = Glyphs::of(ui).search;
 		let (root, input) = mount_field(ui, parent, &self.look, Some(search), "search");
 		ui.set_attr(input, "type", "search");
-		if let Some(keys) = self.keys {
+		if let Some(keys) = &self.keys {
 			let kbd = ui.create(Tag::Span);
 			ui.add_class(kbd, "kbd");
 			ui.add_class(kbd, "fld-kbd");
+			ui.set_attr(kbd, "part", "kbd");
 			ui.set_attr(kbd, "aria-hidden", "true");
-			ui.append_text(kbd, &keys);
+			ui.append_text(kbd, keys);
 			ui.append(root, kbd);
 		}
-		if let Some(status) = self.status {
+		if let Some(status) = &self.status {
 			let slot = ui.create(Tag::Span);
 			ui.add_class(slot, "fld-status");
+			ui.set_attr(slot, "part", "status");
 			ui.set_attr(slot, "aria-live", "polite");
-			ui.append_text(slot, &status);
+			ui.append_text(slot, status);
 			ui.append(root, slot);
 		}
 		let clear = Some(mount_clear(ui, root));
 		let handle = FieldHandle { root, input, clear };
-		let escape = if self.escape {
-			self.on_escape.map_or(Escape::Clear, Escape::ClearThen)
-		} else {
-			Escape::Off
-		};
-		wire_text(ui, handle, self.on_input, self.on_commit, escape);
+		let keys = self.look.keys;
+		wire_field(ui, handle, move |doc| {
+			doc.component_state::<Self>(root)
+				.map_or(keys, |state| state.look.keys)
+		});
 		handle.sync_clear(ui);
 		ui.toggle_class(root, "has-text", !self.look.value.is_empty());
-		ui.on(input, EventKind::Input, move |app: &mut A, _| {
-			let ui = app.ui();
-			let empty = ui.input_value(input).is_empty();
-			ui.toggle_class(root, "has-text", !empty);
-		});
 		handle.set_invalid(ui, self.look.invalid);
 		handle.set_disabled(ui, self.look.disabled);
 		handle
+	}
+}
+
+/// Persistent state of a retained [`SearchField`].
+pub struct SearchFieldState {
+	look:    Look,
+	handle:  FieldHandle,
+	applied: Option<(DraftKey, String)>,
+}
+
+impl SearchFieldState {
+	/// The mounted field's handle (wrapper, input and clear button), read from
+	/// a live component root ([`Document::component_state`]).
+	pub fn field(&self) -> FieldHandle {
+		self.handle
+	}
+}
+
+impl<A: 'static> RetainedComponent for SearchField<A> {
+	type Action = FieldAction;
+	type Props<'a> = Self;
+	type State = SearchFieldState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("field", &FIELD_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, SearchFieldState) {
+		let look = props.look.clone();
+		let handle = props.render(doc, parent);
+		let state =
+			SearchFieldState { applied: Some((look.key.clone(), look.value.clone())), look, handle };
+		(handle.root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut SearchFieldState, props: Self) {
+		props.look.sync(doc, root, state.handle.input);
+		state.look = props.look;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut SearchFieldState) {
+		let handle = state.handle;
+		let model = (state.look.key.clone(), state.look.value.clone());
+		if state.applied.as_ref() != Some(&model) {
+			handle.sync_value(doc, state.look.key.identity(), &state.look.value);
+			state.applied = Some(model);
+		}
+		handle.set_invalid(doc, state.look.invalid);
+		handle.set_disabled(doc, state.look.disabled);
+		doc.toggle_class(root, "has-text", !doc.input_value(handle.input).is_empty());
 	}
 }
 
@@ -620,59 +769,51 @@ pub struct FloatNumber;
 /// A numeric field with a stepper; integer mode is the default, and
 /// [`NumberField::float`] constructs the separate floating-point mode.
 /// ↑↓ step (⇧ ten steps); invalid or out-of-range text reports nothing.
-pub struct NumberField<A: 'static, M = IntegerNumber> {
+pub struct NumberField<A: 'static = (), M = IntegerNumber> {
 	/// Shared options (value is the formatted initial number).
-	look:      Look,
+	look:    Look,
 	/// Bounds and step.
-	range:     NumberRange,
+	range:   NumberRange,
 	/// Unit shown after the number (`ms`, `KiB`).
-	unit:      Option<String>,
-	/// Called with each new valid value.
-	on_change: Option<OnNumber<A>>,
-	/// Optional floating-point mode and callback.
-	float:     Option<(FloatRange, OnFloat<A>)>,
+	unit:    Option<String>,
+	/// Optional floating-point mode.
+	float:   Option<FloatRange>,
 	/// Whether edits report immediately rather than only steps.
-	live:      bool,
+	live:    bool,
 	/// Whether the stepper buttons are visible.
-	stepper:   bool,
-	mode:      PhantomData<M>,
+	stepper: bool,
+	mode:    PhantomData<(fn() -> A, M)>,
 }
 
 impl<A: 'static> Default for NumberField<A> {
 	fn default() -> Self {
 		Self {
-			look:      Look { value: "0".into(), ..Look::default() },
-			range:     NumberRange::default(),
-			unit:      None,
-			on_change: None,
-			float:     None,
-			live:      true,
-			stepper:   true,
-			mode:      PhantomData,
+			look:    Look { value: "0".into(), ..Look::default() },
+			range:   NumberRange::default(),
+			unit:    None,
+			float:   None,
+			live:    true,
+			stepper: true,
+			mode:    PhantomData,
 		}
 	}
 }
 
 impl<A: 'static> NumberField<A> {
-	/// Creates a floating-point field with bounds, step, precision and callback.
+	/// Creates a floating-point field with bounds, step and precision.
 	#[must_use]
-	pub fn float(
-		value: f64,
-		range: FloatRange,
-		on_change: impl Fn(&mut A, &f64) + 'static,
-	) -> NumberField<A, FloatNumber> {
+	pub fn float(value: f64, range: FloatRange) -> NumberField<A, FloatNumber> {
 		NumberField {
-			look:      Look {
+			look:    Look {
 				value: format!("{value:.precision$}", precision = range.precision),
 				..Look::default()
 			},
-			range:     NumberRange::default(),
-			unit:      None,
-			on_change: None,
-			float:     Some((range, Rc::new(on_change))),
-			live:      true,
-			stepper:   true,
-			mode:      PhantomData,
+			range:   NumberRange::default(),
+			unit:    None,
+			float:   Some(range),
+			live:    true,
+			stepper: true,
+			mode:    PhantomData,
 		}
 	}
 
@@ -689,16 +830,9 @@ impl<A: 'static> NumberField<A> {
 		self.range = range;
 		self
 	}
-
-	/// Sets the callback run with each new valid integer.
-	#[must_use]
-	pub fn on_change(mut self, f: impl Fn(&mut A, &i64) + 'static) -> Self {
-		self.on_change = Some(Rc::new(f));
-		self
-	}
 }
 
-impl<A: 'static, M> NumberField<A, M> {
+impl<A: 'static, M: 'static> NumberField<A, M> {
 	/// Enables callbacks for typed edits; stepping always reports its new value.
 	#[must_use]
 	pub const fn live(mut self, live: bool) -> Self {
@@ -754,59 +888,19 @@ impl<A: 'static, M> NumberField<A, M> {
 		self.unit = Some(unit.into());
 		self
 	}
-}
 
-/// A mounted [`NumberField`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NumberHandle<M = IntegerNumber> {
-	/// The field.
-	pub field: FieldHandle,
-	/// Integer bounds and step; float mode uses the configured `FloatRange`.
-	pub range: NumberRange,
-	mode:      PhantomData<M>,
-}
-
-impl<M: 'static> Handle for NumberHandle<M> {
-	fn root(&self) -> NodeId {
-		self.field.root
-	}
-}
-
-impl NumberHandle {
-	/// The value, when the text is an integer within the bounds.
-	pub fn number<A: 'static>(self, ui: &Ui<A>) -> Option<i64> {
-		self.range.parse(ui.input_value(self.field.input))
+	/// Names the controlled draft (`FieldIdentity`): a changed key starts a
+	/// fresh draft, an equal key only replaces the value.
+	#[must_use]
+	pub fn key(mut self, key: impl Into<DraftKey>) -> Self {
+		self.look.key = key.into();
+		self
 	}
 
-	/// Shows `value` (no callback runs), clearing the invalid mark.
-	pub fn set_number<A: 'static>(self, ui: &mut Ui<A>, value: i64) {
-		self.field.set_value(ui, &value.to_string());
-		self.field.set_invalid(ui, false);
-	}
-}
-
-impl NumberHandle<FloatNumber> {
-	/// Returns the floating-point value in float mode.
-	pub fn float<A: 'static>(self, ui: &Ui<A>) -> Option<f64> {
-		ui.state::<FloatRange>(self.field.root)?
-			.parse(ui.input_value(self.field.input))
-	}
-
-	/// Shows a floating-point value using the configured precision.
-	pub fn set_float<A: 'static>(self, ui: &mut Ui<A>, value: f64) {
-		if let Some(range) = ui.state::<FloatRange>(self.field.root).copied() {
-			self
-				.field
-				.set_value(ui, &format!("{value:.precision$}", precision = range.precision));
-			self.field.set_invalid(ui, false);
-		}
-	}
-}
-
-impl<A: HasUi, M: Clone + Copy + 'static> Component<A> for NumberField<A, M> {
-	type Handle = NumberHandle<M>;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NumberHandle<M> {
+	/// The field's canonical Document mount: input, unit, stepper and ↑↓
+	/// behavior, wired to the typed [`NumberAction`]s with no application
+	/// effects.
+	pub fn render(self, ui: &mut Document, parent: NodeId) -> NumberHandle<M> {
 		let (root, input) = mount_field(ui, parent, &self.look, None, "num");
 		ui.set_attr(
 			input,
@@ -817,12 +911,11 @@ impl<A: HasUi, M: Clone + Copy + 'static> Component<A> for NumberField<A, M> {
 				"numeric"
 			},
 		);
-		if let Some((range, _)) = &self.float {
-			ui.set_state(root, *range);
-		}
+		ui.set_state(root, NumberConfig { range: self.range, float: self.float, live: self.live });
 		if let Some(unit) = &self.unit {
 			let u = ui.create(Tag::Span);
 			ui.add_class(u, "fld-unit");
+			ui.set_attr(u, "part", "unit");
 			ui.append_text(u, unit);
 			ui.append(root, u);
 		}
@@ -830,6 +923,7 @@ impl<A: HasUi, M: Clone + Copy + 'static> Component<A> for NumberField<A, M> {
 		let handle = NumberHandle { field, range: self.range, mode: PhantomData };
 		let steps = ui.create(Tag::Span);
 		ui.add_class(steps, "fld-step");
+		ui.set_attr(steps, "part", "stepper");
 		ui.append(root, steps);
 		if !self.stepper {
 			ui.set_attr(steps, "hidden", true);
@@ -844,45 +938,24 @@ impl<A: HasUi, M: Clone + Copy + 'static> Component<A> for NumberField<A, M> {
 			ui.set_attr(b, "tabindex", "-1");
 			super::decorative_icon(ui, icon, b);
 			ui.append(steps, b);
-			ui.on(b, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
-			let f = self.on_change.clone();
-			let float = self.float.clone();
-			ui.on(b, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+			ui.on_event(b, EventKind::PointerDown, |_, ev| ev.prevent());
+			ui.on_event(b, EventKind::Click, move |doc, ev| {
 				let times = if ev.mods.shift { dir * 10 } else { dir };
-				if let Some((range, callback)) = &float {
-					nudge_float(app, handle.field, *range, times, callback);
-				} else {
-					nudge(app, handle.field, handle.range, times, f.as_ref());
-				}
+				step_number(doc, field, times);
 			});
 		}
-		let f = self.on_change.clone();
-		let float = self.float.clone();
-		let live = self.live;
-		ui.on(input, EventKind::Input, move |app: &mut A, _| {
-			let ui = app.ui();
-			let text = ui.input_value(input).to_owned();
-			if let Some((range, callback)) = &float {
-				let value = range.parse(&text);
-				handle
-					.field
-					.set_invalid(ui, value.is_none() && !text.trim().is_empty());
-				if live && let Some(value) = value {
-					callback(app, &value);
-				}
-				return;
-			}
-			let value = handle.range.parse(&text);
-			handle
-				.field
-				.set_invalid(ui, value.is_none() && !text.trim().is_empty());
-			if live && let (Some(v), Some(f)) = (value, &f) {
-				f(app, &v);
+		ui.on_event(input, EventKind::Input, move |doc, _| {
+			let config = *doc
+				.state::<NumberConfig>(root)
+				.expect("mounted number field");
+			let value = config.validate(doc, field);
+			if config.live
+				&& let Some(action) = value
+			{
+				doc.emit(root, action);
 			}
 		});
-		let f = self.on_change;
-		let float = self.float;
-		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		ui.on_event(input, EventKind::KeyDown, move |doc, ev| {
 			let dir = match ev.key {
 				Some(Key::Up) => 1,
 				Some(Key::Down) => -1,
@@ -893,64 +966,201 @@ impl<A: HasUi, M: Clone + Copy + 'static> Component<A> for NumberField<A, M> {
 			}
 			ev.prevent();
 			let times = if ev.mods.shift { dir * 10 } else { dir };
-			if let Some((range, callback)) = &float {
-				nudge_float(app, handle.field, *range, times, callback);
-			} else {
-				nudge(app, handle.field, handle.range, times, f.as_ref());
-			}
+			step_number(doc, field, times);
 		});
-		handle.field.set_invalid(ui, self.look.invalid);
-		handle.field.set_disabled(ui, self.look.disabled);
+		field.set_disabled(ui, self.look.disabled);
 		handle
 	}
 }
 
-/// Steps a floating-point field and reports the rounded displayed value.
-fn nudge_float<A: HasUi>(
-	app: &mut A,
-	field: FieldHandle,
-	range: FloatRange,
-	times: i64,
-	callback: &OnFloat<A>,
-) {
-	let ui = app.ui();
-	if ui.has_class(field.root, "dis") || range.min > range.max {
-		return;
-	}
-	let from = range
-		.parse(ui.input_value(field.input))
-		.unwrap_or_else(|| 0.0_f64.clamp(range.min, range.max));
-	let times = if times < 0 { -1.0 } else { 1.0 } * if times.abs() == 10 { 10.0 } else { 1.0 };
-	let value = (from + range.step * times).clamp(range.min, range.max);
-	field.set_value(ui, &format!("{value:.precision$}", precision = range.precision));
-	field.set_invalid(ui, false);
-	if let Some(value) = range.parse(ui.input_value(field.input)) {
-		callback(app, &value);
+#[derive(Clone, Copy)]
+struct NumberConfig {
+	range: NumberRange,
+	float: Option<FloatRange>,
+	live:  bool,
+}
+
+impl NumberConfig {
+	fn validate(self, doc: &mut Document, field: FieldHandle) -> Option<NumberAction> {
+		let text = doc.input_value(field.input);
+		let value = match self.float {
+			Some(range) => range.parse(text).map(NumberAction::Float),
+			None => self.range.parse(text).map(NumberAction::Int),
+		};
+		let invalid = value.is_none() && !text.trim().is_empty();
+		field.set_invalid(doc, invalid);
+		value
 	}
 }
 
-/// Steps the field `times` steps from its value (from the lower bound, or
-/// zero inside the bounds, when it holds none) and reports the result.
-fn nudge<A: HasUi>(
-	app: &mut A,
-	field: FieldHandle,
-	range: NumberRange,
-	times: i64,
-	f: Option<&OnNumber<A>>,
-) {
-	let ui = app.ui();
-	if ui.has_class(field.root, "dis") {
-		return;
+fn step_number(doc: &mut Document, field: FieldHandle, times: i64) {
+	let config = *doc
+		.state::<NumberConfig>(field.root)
+		.expect("mounted number field");
+	let action = match config.float {
+		Some(range) => step_float(doc, field, range, times).map(NumberAction::Float),
+		None => step_int(doc, field, config.range, times).map(NumberAction::Int),
+	};
+	if let Some(action) = action {
+		doc.emit(field.root, action);
+	}
+}
+
+/// A mounted [`NumberField`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct NumberHandle<M = IntegerNumber> {
+	/// The field.
+	pub field: FieldHandle,
+	/// Integer bounds and step; float mode uses the configured `FloatRange`.
+	pub range: NumberRange,
+	mode:      PhantomData<M>,
+}
+
+impl<M> Copy for NumberHandle<M> {}
+
+impl<M> Clone for NumberHandle<M> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<M: 'static> Handle for NumberHandle<M> {
+	fn root(&self) -> NodeId {
+		self.field.root
+	}
+}
+
+impl NumberHandle {
+	/// The value, when the text is an integer within the bounds.
+	pub fn number(self, doc: &Document) -> Option<i64> {
+		doc.state::<NumberConfig>(self.field.root)?
+			.range
+			.parse(doc.input_value(self.field.input))
+	}
+
+	/// Shows `value` (no callback runs), clearing the invalid mark.
+	pub fn set_number(self, doc: &mut Document, value: i64) {
+		self.field.set_value(doc, &value.to_string());
+		self.field.set_invalid(doc, false);
+	}
+}
+
+impl NumberHandle<FloatNumber> {
+	/// Returns the floating-point value in float mode.
+	pub fn float(self, doc: &Document) -> Option<f64> {
+		doc.state::<NumberConfig>(self.field.root)?
+			.float?
+			.parse(doc.input_value(self.field.input))
+	}
+
+	/// Shows a floating-point value using the configured precision.
+	pub fn set_float(self, doc: &mut Document, value: f64) {
+		if let Some(range) = doc
+			.state::<NumberConfig>(self.field.root)
+			.and_then(|c| c.float)
+		{
+			self
+				.field
+				.set_value(doc, &format!("{value:.precision$}", precision = range.precision));
+			self.field.set_invalid(doc, false);
+		}
+	}
+}
+
+/// Persistent state of a retained [`NumberField`].
+pub struct NumberFieldState<M = IntegerNumber> {
+	look:    Look,
+	handle:  NumberHandle<M>,
+	applied: Option<(DraftKey, String)>,
+}
+
+impl<M> NumberFieldState<M> {
+	/// The mounted field's handle (wrapper and input), read from a live
+	/// component root ([`Document::component_state`]).
+	pub fn field(&self) -> FieldHandle {
+		self.handle.field
+	}
+
+	/// The mounted number field's handle.
+	pub fn handle(&self) -> NumberHandle<M> {
+		self.handle
+	}
+}
+
+impl<A: 'static, M: 'static> RetainedComponent for NumberField<A, M> {
+	type Action = NumberAction;
+	type Props<'a> = Self;
+	type State = NumberFieldState<M>;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("field", &FIELD_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, NumberFieldState<M>) {
+		let look = props.look.clone();
+		let handle = props.render(doc, parent);
+		let state =
+			NumberFieldState { applied: Some((look.key.clone(), look.value.clone())), look, handle };
+		(handle.field.root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut NumberFieldState<M>, props: Self) {
+		props.look.sync(doc, root, state.handle.field.input);
+		state.look = props.look;
+		state.handle.range = props.range;
+		doc.set_state(root, NumberConfig {
+			range: props.range,
+			float: props.float,
+			live:  props.live,
+		});
+	}
+
+	fn render(doc: &mut Document, _root: NodeId, state: &mut NumberFieldState<M>) {
+		let field = state.handle.field;
+		let model = (state.look.key.clone(), state.look.value.clone());
+		if state.applied.as_ref() != Some(&model) {
+			field.sync_value(doc, state.look.key.identity(), &state.look.value);
+			state.applied = Some(model);
+		}
+		if let Some(config) = doc.state::<NumberConfig>(field.root).copied() {
+			config.validate(doc, field);
+		}
+		field.set_disabled(doc, state.look.disabled);
+	}
+}
+
+/// Steps an integer field `times` steps and returns the new value (its text
+/// is updated and the invalid mark cleared; no action fires).
+fn step_int(doc: &mut Document, field: FieldHandle, range: NumberRange, times: i64) -> Option<i64> {
+	if doc.has_class(field.root, "dis") {
+		return None;
 	}
 	let from = range
-		.parse(ui.input_value(field.input))
+		.parse(doc.input_value(field.input))
 		.unwrap_or_else(|| 0.clamp(range.min, range.max));
 	let to = range.nudge(from, times);
-	field.set_value(ui, &to.to_string());
-	field.set_invalid(ui, false);
-	if let Some(f) = f {
-		f(app, &to);
+	field.set_value(doc, &to.to_string());
+	field.set_invalid(doc, false);
+	Some(to)
+}
+
+/// Steps a floating-point field `times` steps and returns its rounded
+/// displayed value (or `None` at the configured bounds).
+fn step_float(
+	doc: &mut Document,
+	field: FieldHandle,
+	range: FloatRange,
+	times: i64,
+) -> Option<f64> {
+	if doc.has_class(field.root, "dis") || range.min > range.max {
+		return None;
 	}
+	let from = range
+		.parse(doc.input_value(field.input))
+		.unwrap_or_else(|| 0.0_f64.clamp(range.min, range.max));
+	let times = if times < 0 { -1.0 } else { 1.0 } * if times.abs() == 10 { 10.0 } else { 1.0 };
+	let value = (from + range.step * times).clamp(range.min, range.max);
+	field.set_value(doc, &format!("{value:.precision$}", precision = range.precision));
+	field.set_invalid(doc, false);
+	range.parse(doc.input_value(field.input))
 }
 
 /// Atoms of a text field's value (its [`FieldBehavior`]).
@@ -974,7 +1184,7 @@ pub struct Atoms {
 
 impl Atoms {
 	/// Sets non-atomic highlights without changing the field's attachment atoms.
-	pub fn decorate<A: 'static>(ui: &mut Ui<A>, node: NodeId, ranges: Vec<FieldHighlight>) {
+	pub fn decorate(ui: &mut Document, node: NodeId, ranges: Vec<FieldHighlight>) {
 		if ui.field_behavior::<Self>(node).is_none() {
 			ui.set_field_behavior(node, Some(Box::new(Self::default())));
 		}
@@ -995,7 +1205,7 @@ impl Atoms {
 	/// composition) as one unit in custom highlight `highlight`, giving the
 	/// field [`Atoms`] unless it has them. A space keeps it apart from the
 	/// text on either side; the caret lands after it. One undo step.
-	pub fn insert<A: 'static>(ui: &mut Ui<A>, node: NodeId, atom: &str, highlight: &str) {
+	pub fn insert(ui: &mut Document, node: NodeId, atom: &str, highlight: &str) {
 		// An input drops line breaks (a textarea keeps them).
 		let textarea = ui.node(node).tag() == Some(Tag::Textarea);
 		if atom.is_empty() || !textarea && atom.chars().all(|c| matches!(c, '\r' | '\n')) {
@@ -1042,7 +1252,7 @@ impl Atoms {
 
 	/// The atoms of text field `node`, in order of their place in its
 	/// value (none without [`Atoms`]).
-	pub fn of<A: 'static>(ui: &Ui<A>, node: NodeId) -> &[FieldHighlight] {
+	pub fn of(ui: &Document, node: NodeId) -> &[FieldHighlight] {
 		ui.field_behavior::<Self>(node)
 			.map_or(&[][..], |atoms| &atoms.runs)
 	}
@@ -1108,85 +1318,187 @@ impl FieldBehavior for Atoms {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{EditCommand, HasUi, InputEvent, NodeId, Tag, Ui, css::HighlightName};
+	use stencil_ui::{Document, EditCommand, InputEvent, Key, NodeId, Tag, css::HighlightName, ui};
 
-	use super::{Atoms, FloatRange, NumberRange};
+	use super::{
+		Atoms, FIELD_SHEET, FieldAction, FieldHandle, FloatRange, NumberField, NumberRange,
+		SearchField, TextField,
+	};
 
-	struct App {
-		ui: Ui<Self>,
+	#[test]
+	fn field_component_sheet_parses() {
+		let (_, errors) = stencil_ui::css::parse_stylesheet(FIELD_SHEET.css, FIELD_SHEET.name);
+		assert!(errors.is_empty(), "{}: {errors:?}", FIELD_SHEET.name);
 	}
 
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
+	/// Mounts a retained text field and returns its root and input.
+	fn mount_text(doc: &mut Document, value: &str) -> (NodeId, NodeId) {
+		let body = doc.body();
+		let root = doc.mount_component::<TextField>(body, TextField::default().value(value));
+		(root, doc.children(root)[0])
+	}
+
+	#[test]
+	fn retained_text_field_rekeys_the_draft_and_keeps_a_live_edit() {
+		let mut doc = Document::new();
+		let (root, input) = mount_text(&mut doc, "first");
+		assert_eq!(doc.input_value(input), "first");
+
+		// An external write with the same key replaces the value in place.
+		doc.patch_component::<TextField>(root, TextField::default().value("second"));
+		assert_eq!(doc.input_value(input), "second");
+
+		// A live edit the model has not seen survives a same-value re-render.
+		doc.set_input_value(input, "typed");
+		doc.patch_component::<TextField>(root, TextField::default().value("second"));
+		assert_eq!(doc.input_value(input), "typed", "an echoed model does not disturb the edit");
+
+		// A new key starts a fresh draft.
+		doc.patch_component::<TextField>(root, TextField::default().value("third").key("draft"));
+		assert_eq!(doc.input_value(input), "third");
+	}
+
+	#[test]
+	fn retained_search_field_tracks_has_text_and_clear() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let root = doc.mount_component::<SearchField>(body, SearchField::default().value("q"));
+		let clear = doc
+			.children(root)
+			.iter()
+			.copied()
+			.find(|&n| doc.has_class(n, "fld-x"))
+			.expect("a search field has a clear button");
+		assert!(doc.has_class(root, "has-text"), "a valued search field has text");
+		assert!(doc.attr(clear, "hidden").is_none(), "the clear button shows while there is text");
+		doc.patch_component::<SearchField>(root, SearchField::default());
+		assert!(!doc.has_class(root, "has-text"), "clearing the model drops has-text");
+		assert!(doc.attr(clear, "hidden").is_some(), "the clear button hides while empty");
+	}
+
+	#[test]
+	fn patched_escape_policy_and_forwarder_follow_the_current_host() {
+		fn field(doc: &mut Document, parent: NodeId, host: bool, key: u8) -> NodeId {
+			ui!(retain doc, parent =>
+				<SearchField value="needle" host-escape={host}
+					on:action={move |doc, root, action| {
+						if let FieldAction::Input(text) = action {
+							doc.emit(root, (key, text.clone()));
+						}
+						false
+					}}/>
+			)
 		}
+		fn escape(doc: &mut Document) {
+			doc.handle_input(InputEvent::KeyDown {
+				key:      Key::Escape,
+				mods:     Default::default(),
+				repeat:   false,
+				physical: Default::default(),
+			});
+		}
+
+		let mut doc = Document::new();
+		let body = doc.body();
+		doc.set_state(body, Vec::<(u8, String)>::new());
+		doc.receive_action::<(u8, String)>(body, |doc, node, change| {
+			doc.state_mut::<Vec<(u8, String)>>(node)
+				.unwrap()
+				.push(change.clone());
+			true
+		});
+		let root = field(&mut doc, body, true, 1);
+		let input = doc
+			.component_state::<SearchField>(root)
+			.unwrap()
+			.field()
+			.input;
+		doc.focus(input);
+		escape(&mut doc);
+		assert_eq!(doc.input_value(input), "needle");
+		field(&mut doc, body, false, 2);
+		escape(&mut doc);
+		assert_eq!(doc.input_value(input), "");
+		assert_eq!(doc.state::<Vec<(u8, String)>>(body).unwrap(), &[(2, String::new())]);
+	}
+
+	#[test]
+	fn retained_number_field_steps_within_bounds() {
+		let range = NumberRange { min: 0, max: 10, step: 2 };
+		let mut doc = Document::new();
+		let body = doc.body();
+		let root =
+			doc.mount_component::<NumberField>(body, NumberField::default().number(5).range(range));
+		let input = doc.children(root)[0];
+		let field = FieldHandle { root, input, clear: None };
+		assert_eq!(super::step_int(&mut doc, field, range, 3), Some(10), "saturates at the bound");
+		assert_eq!(doc.input_value(input), "10");
+		assert_eq!(super::step_int(&mut doc, field, range, -4), Some(2));
+		assert_eq!(doc.input_value(input), "2");
 	}
 
 	/// A focused `<input>`.
-	fn field_app() -> (App, NodeId) {
-		let mut app = App { ui: Ui::new() };
-		let body = app.ui.body();
-		let input = app.ui.create(Tag::Input);
-		app.ui.append(body, input);
-		app.ui.focus(input);
-		(app, input)
+	fn field_doc() -> (Document, NodeId) {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let input = doc.create(Tag::Input);
+		doc.append(body, input);
+		doc.focus(input);
+		(doc, input)
 	}
 
-	fn command(app: &mut App, command: EditCommand) {
-		Ui::handle_input(app, InputEvent::Command(command));
+	fn command(doc: &mut Document, command: EditCommand) {
+		doc.handle_input(InputEvent::Command(command));
 	}
 
-	fn caret(app: &App, input: NodeId) -> (usize, usize) {
-		let state = app.ui.node(input).input();
+	fn caret(doc: &Document, input: NodeId) -> (usize, usize) {
+		let state = doc.node(input).input();
 		(state.anchor(), state.caret())
 	}
 
 	#[test]
 	fn atoms_are_spaced_stepped_over_and_deleted_whole() {
-		let (mut app, input) = field_app();
-		let atoms = |app: &App| -> Vec<(usize, usize)> {
-			Atoms::of(&app.ui, input)
+		let (mut doc, input) = field_doc();
+		let atoms = |doc: &Document| -> Vec<(usize, usize)> {
+			Atoms::of(doc, input)
 				.iter()
 				.map(|a| (a.range.start, a.range.end))
 				.collect()
 		};
-		Ui::handle_input(&mut app, InputEvent::Text("see".into()));
-		Atoms::insert(&mut app.ui, input, "@#1", "ref");
-		assert_eq!(app.ui.input_value(input), "see @#1 ", "a space keeps it apart on both sides");
-		assert_eq!(atoms(&app), [(4, 7)]);
-		Ui::handle_input(&mut app, InputEvent::Text("ok".into()));
+		doc.handle_input(InputEvent::Text("see".into()));
+		Atoms::insert(&mut doc, input, "@#1", "ref");
+		assert_eq!(doc.input_value(input), "see @#1 ", "a space keeps it apart on both sides");
+		assert_eq!(atoms(&doc), [(4, 7)]);
+		doc.handle_input(InputEvent::Text("ok".into()));
 
-		command(&mut app, EditCommand::MoveWordLeft { extend: false });
-		command(&mut app, EditCommand::MoveLeft { extend: false });
-		command(&mut app, EditCommand::MoveLeft { extend: false });
-		assert_eq!(caret(&app, input), (4, 4), "the caret steps over the atom");
-		command(&mut app, EditCommand::MoveRight { extend: true });
-		assert_eq!(caret(&app, input), (4, 7), "a selection takes it in whole");
-		command(&mut app, EditCommand::MoveRight { extend: false });
+		command(&mut doc, EditCommand::MoveWordLeft { extend: false });
+		command(&mut doc, EditCommand::MoveLeft { extend: false });
+		command(&mut doc, EditCommand::MoveLeft { extend: false });
+		assert_eq!(caret(&doc, input), (4, 4), "the caret steps over the atom");
+		command(&mut doc, EditCommand::MoveRight { extend: true });
+		assert_eq!(caret(&doc, input), (4, 7), "a selection takes it in whole");
+		command(&mut doc, EditCommand::MoveRight { extend: false });
 
-		command(&mut app, EditCommand::DeleteBackward);
-		assert_eq!(app.ui.input_value(input), "see  ok", "one backspace removes all of it");
-		assert!(Atoms::of(&app.ui, input).is_empty());
-		command(&mut app, EditCommand::Undo);
-		assert_eq!(app.ui.input_value(input), "see @#1 ok");
-		assert_eq!(atoms(&app), [(4, 7)], "undo brings the atom back");
+		command(&mut doc, EditCommand::DeleteBackward);
+		assert_eq!(doc.input_value(input), "see  ok", "one backspace removes all of it");
+		assert!(Atoms::of(&doc, input).is_empty());
+		command(&mut doc, EditCommand::Undo);
+		assert_eq!(doc.input_value(input), "see @#1 ok");
+		assert_eq!(atoms(&doc), [(4, 7)], "undo brings the atom back");
 
 		// Text typed before it moves it along; an atom set at a space keeps it.
-		command(&mut app, EditCommand::MoveDocStart { extend: false });
-		Ui::handle_input(&mut app, InputEvent::Text("we ".into()));
-		assert_eq!(atoms(&app), [(7, 10)]);
-		command(&mut app, EditCommand::MoveDocEnd { extend: false });
-		Atoms::insert(&mut app.ui, input, "@#2", "file");
-		assert_eq!(app.ui.input_value(input), "we see @#1 ok @#2 ");
-		assert_eq!(atoms(&app), [(7, 10), (14, 17)]);
-		let highlights: Vec<_> = Atoms::of(&app.ui, input)
-			.iter()
-			.map(|a| a.highlight)
-			.collect();
+		command(&mut doc, EditCommand::MoveDocStart { extend: false });
+		doc.handle_input(InputEvent::Text("we ".into()));
+		assert_eq!(atoms(&doc), [(7, 10)]);
+		command(&mut doc, EditCommand::MoveDocEnd { extend: false });
+		Atoms::insert(&mut doc, input, "@#2", "file");
+		assert_eq!(doc.input_value(input), "we see @#1 ok @#2 ");
+		assert_eq!(atoms(&doc), [(7, 10), (14, 17)]);
+		let highlights: Vec<_> = Atoms::of(&doc, input).iter().map(|a| a.highlight).collect();
 		let named = HighlightName::new;
 		assert_eq!(highlights, [named("ref"), named("file")], "each atom keeps its highlight");
-		app.ui.set_input_value(input, "plain");
-		assert!(Atoms::of(&app.ui, input).is_empty(), "a new value has none");
+		doc.set_input_value(input, "plain");
+		assert!(Atoms::of(&doc, input).is_empty(), "a new value has none");
 	}
 
 	#[test]

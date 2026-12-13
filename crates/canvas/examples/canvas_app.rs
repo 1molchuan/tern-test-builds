@@ -12,7 +12,7 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use std::fmt;
+use std::{cell::RefCell, fmt, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_canvas::{
@@ -22,23 +22,21 @@ use stencil_canvas::{
 		Align, Color, Form, Image, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch, Text,
 		TextStyle, VAlign,
 	},
-	view::{self, CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, Options},
+	view::{self, CanvasEvent, CanvasView, Export, ImageFormat, Options},
 };
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCommand};
 use stencil_kit::Theme;
 use stencil_math::{DVec2, Vec2};
 use stencil_system::{DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System};
 use stencil_ui::{
-	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
-	PointerType, Preferences, ScrollPhase, Ui,
+	Document, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
+	PointerType, Preferences, ScrollPhase,
 };
 use stencil_window::{
 	Chrome, Clipboard, ClipboardData, Doc, Host, Mode, Size, WindowOptions,
 	grammar::{Arg, Grammar},
 };
 
-/// The one canvas's key.
-const KEY: u64 = 1;
 /// The scenario pen's pointer id.
 const PEN_ID: u32 = 2;
 /// A scenario pen's pressure when the command gives none.
@@ -50,23 +48,28 @@ struct MenuPaste {
 	at: Option<DVec2>,
 }
 
+/// Deferred app callbacks queued by `Document` handlers.
+type Actions = Rc<RefCell<Vec<Box<dyn FnOnce(&mut App)>>>>;
+
 /// The app: one canvas.
 pub struct App {
 	/// The document.
-	ui:     Ui<Self>,
+	ui:      Document,
 	/// The canvas.
-	view:   Option<CanvasView>,
+	view:    Option<CanvasView>,
 	/// Dialogs, clipboard writes.
-	system: System,
+	system:  System,
+	/// Callbacks queued by `Document` action/picture handlers.
+	actions: Actions,
 	/// The object menu asked to paste; the window reads the clipboard in
 	/// [`Doc::sync`].
-	paste:  Option<MenuPaste>,
+	paste:   Option<MenuPaste>,
 	/// Edits made (what a host would persist).
-	edits:  usize,
+	edits:   usize,
 	/// The last object menu's facts (for `state`).
-	menu:   Option<MenuFacts>,
+	menu:    Option<MenuFacts>,
 	/// The scenario pen (`pen` commands), once it came near.
-	pen:    Option<ScenarioPen>,
+	pen:     Option<ScenarioPen>,
 }
 
 /// Where the scenario pen is and what it does.
@@ -80,36 +83,41 @@ struct ScenarioPen {
 	down:     bool,
 }
 
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
+impl App {
+	fn drain_actions(&mut self) {
+		loop {
+			let pending: Vec<_> = self.actions.borrow_mut().drain(..).collect();
+			if pending.is_empty() {
+				break;
+			}
+			for action in pending {
+				action(self);
+			}
+		}
 	}
-}
 
-impl CanvasHost for App {
-	fn canvas(&mut self, key: u64) -> Option<&mut CanvasView> {
-		(key == KEY).then_some(self.view.as_mut()).flatten()
-	}
-
-	fn canvas_event(&mut self, key: u64, event: CanvasEvent) {
+	fn on_canvas_event(&mut self, event: &CanvasEvent) {
 		match event {
 			CanvasEvent::Changed(changes) => self.edits += changes.len(),
 			CanvasEvent::Menu { x, y, facts } => {
-				self.menu = Some(facts);
-				CanvasView::open_menu(self, key, x, y, &facts);
+				self.menu = Some(*facts);
+				if let Some(view) = self.view.clone() {
+					view.open_menu(&mut self.ui, *x, *y, facts);
+				}
 			},
 			CanvasEvent::Copied(clip) => self.system.set_clipboard(ClipboardData {
-				text: clip.text,
-				custom: vec![(CLIP_TYPE.to_owned(), clip.data)],
+				text: clip.text.clone(),
+				custom: vec![(CLIP_TYPE.to_owned(), clip.data.clone())],
 				..ClipboardData::default()
 			}),
 			CanvasEvent::CopyAs(format) => {
-				if let Err(e) = self.copy_as(format) {
+				if let Err(e) = self.copy_as(*format) {
 					tracing::warn!(%e, "copy as failed");
 				}
 			},
-			CanvasEvent::Paste { at } => self.paste = Some(MenuPaste { at }),
+			CanvasEvent::Paste { at } => self.paste = Some(MenuPaste { at: *at }),
 			CanvasEvent::PickImage { at } => {
+				let at = *at;
 				let dialog = OpenDialog {
 					title: Some("Insert image".to_owned()),
 					multiple: true,
@@ -133,10 +141,13 @@ impl CanvasHost for App {
 							.map(|b| b.bytes.to_vec())
 							.chain(files.iter().filter_map(|f| std::fs::read(f).ok()))
 							.collect();
-						CanvasView::paste_images(app, KEY, bytes, Some(at));
+						if let Some(view) = app.view.clone() {
+							view.paste_images(&mut app.ui, bytes, Some(at));
+						}
 					});
 			},
 			CanvasEvent::Export(kind) => {
+				let kind = *kind;
 				let ext = match kind {
 					Export::Png => "png",
 					Export::Svg => "svg",
@@ -173,6 +184,24 @@ impl CanvasHost for App {
 impl Doc for App {
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
 
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
+	fn app_frame_pending(&self) -> bool {
+		!self.actions.borrow().is_empty()
+	}
+
+	fn tick(&mut self, _now_ms: f64) -> bool {
+		self.drain_actions();
+		false
+	}
+
+	fn fit(&mut self, _now_ms: f64) -> bool {
+		self.drain_actions();
+		false
+	}
+
 	fn preferences(&mut self, system: Preferences) -> Preferences {
 		let theme = if system.dark {
 			Theme::Dark
@@ -180,20 +209,28 @@ impl Doc for App {
 			Theme::Light
 		};
 		theme.apply(&mut self.ui);
-		CanvasView::refresh(self, KEY);
+		if let Some(view) = self.view.clone() {
+			view.refresh(&mut self.ui);
+		}
 		system
 	}
 
 	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool {
-		if !self.view.as_ref().is_some_and(|v| v.holds_focus(&self.ui)) {
+		let Some(view) = self.view.clone() else {
+			return false;
+		};
+		if !view.holds_focus(&self.ui) {
 			return false;
 		}
-		CanvasView::paste_board(self, KEY, clipboard, None, false)
+		view.paste_board(&mut self.ui, clipboard, None, false)
 	}
 
 	fn sync(&mut self, host: &mut Host) {
-		if let Some(MenuPaste { at }) = self.paste.take() {
-			CanvasView::paste_board(self, KEY, &*host, at, false);
+		self.drain_actions();
+		if let Some(MenuPaste { at }) = self.paste.take()
+			&& let Some(view) = self.view.clone()
+		{
+			view.paste_board(&mut self.ui, &*host, at, false);
 		}
 	}
 }
@@ -207,8 +244,9 @@ impl HasSystem for App {
 impl App {
 	/// Feeds `event` to the document as the window would.
 	fn input(&mut self, event: InputEvent) {
-		Ui::handle_input(self, event);
-		Ui::dispatch_pending(self);
+		self.ui.handle_input(event);
+		self.ui.dispatch_pending();
+		self.drain_actions();
 	}
 
 	/// The scenario pen touching with `pressure` (0 hovering), tilted
@@ -245,7 +283,7 @@ impl App {
 					.picture(dark, &mut ui.fonts)
 					.map_err(|e| e.to_string())?;
 				let size = picture.size;
-				ui.picture(picture, move |_: &mut Self, pixels| {
+				ui.picture_for(view.root(), picture, move |_, pixels| {
 					let written = export::png(size, pixels)
 						.map_err(|e| e.to_string())
 						.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
@@ -267,6 +305,7 @@ impl App {
 	/// drawn.
 	fn copy_as(&mut self, format: ImageFormat) -> Result<(), String> {
 		let dark = Theme::current(&self.ui) == Theme::Dark;
+		let actions = Rc::clone(&self.actions);
 		let Self { ui, view, system, .. } = self;
 		let view = view.as_ref().ok_or("no canvas")?;
 		match format {
@@ -284,12 +323,14 @@ impl App {
 					.map_err(|e| e.to_string())?;
 				let scale = f64::from(export::SCALE);
 				let data = ClipboardData::default();
-				stencil_ui::picture::copy(self, picture, scale, data, |app: &mut Self, data| {
-					if let Some(data) = data {
-						app.system.set_clipboard(data);
-					} else {
-						tracing::warn!("copy as PNG not drawn");
-					}
+				stencil_ui::picture::copy(ui, view.root(), picture, scale, data, move |_, data| {
+					actions.borrow_mut().push(Box::new(move |app: &mut App| {
+						if let Some(data) = data {
+							app.system.set_clipboard(data);
+						} else {
+							tracing::warn!("copy as PNG not drawn");
+						}
+					}));
 				});
 			},
 		}
@@ -314,8 +355,10 @@ impl App {
 
 	/// Loads `snapshot` into the canvas and fits it.
 	fn load(&mut self, snapshot: Snapshot) {
-		CanvasView::reset(self, KEY, snapshot);
-		CanvasView::run(self, KEY, Command::ZoomToFit);
+		if let Some(view) = self.view.clone() {
+			view.reset(&mut self.ui, snapshot);
+			view.run(&mut self.ui, Command::ZoomToFit);
+		}
 	}
 }
 
@@ -358,12 +401,22 @@ pub fn boot(_args: &[String], _mode: Mode) -> Result<App, String> {
 	ui.add_sheet("canvas_app.css", "body{margin:0;overflow:hidden;background:var(--page)}");
 	let editor = Editor::new(Snapshot::default(), stencil_time::clock::seed());
 	let body = ui.body();
-	let view = CanvasView::mount(&mut ui, body, KEY, editor, Options { keys: true, chrome: true });
+	let view = CanvasView::mount(&mut ui, body, editor, Options { keys: true, chrome: true });
+	let actions = Actions::default();
+	let sink = Rc::clone(&actions);
+	ui.on_action::<CanvasEvent>(view.root(), move |_, event| {
+		let event = event.clone();
+		sink
+			.borrow_mut()
+			.push(Box::new(move |app: &mut App| app.on_canvas_event(&event)));
+		true
+	});
 	view.focus(&mut ui);
 	Ok(App {
 		ui,
 		view: Some(view),
 		system: System::default(),
+		actions,
 		paste: None,
 		edits: 0,
 		menu: None,
@@ -595,19 +648,25 @@ impl WorldCommand for World {
 			Self::SeedEmpty => app.load(Snapshot::default()),
 			Self::SeedImage => app.load(picture_board()),
 			Self::Look(look) => {
-				CanvasView::run(app, KEY, Command::Look(look.look()));
+				if let Some(view) = app.view.clone() {
+					view.run(&mut app.ui, Command::Look(look.look()));
+				}
 			},
 			Self::Run(CommandId(command)) => {
-				if !CanvasView::run(app, KEY, command) {
+				let view = app
+					.view
+					.clone()
+					.ok_or_else(|| CommandError::Failed("no canvas".into()))?;
+				if !view.run(&mut app.ui, command) {
 					return Err(CommandError::Failed(format!("{} did not apply", command.id())));
 				}
 			},
 			Self::SelectAll | Self::SelectNone | Self::Select(_) => {
+				let view = app
+					.view
+					.clone()
+					.ok_or_else(|| CommandError::Failed("no canvas".into()))?;
 				let ids = {
-					let view = app
-						.view
-						.as_ref()
-						.ok_or_else(|| CommandError::Failed("no canvas".into()))?;
 					let editor = view.editor();
 					let doc = editor.doc();
 					let top = doc.children(None).to_vec();
@@ -617,11 +676,13 @@ impl WorldCommand for World {
 						_ => top,
 					}
 				};
-				CanvasView::edit(app, KEY, |e, _| e.select(&ids));
+				view.edit(&mut app.ui, |e, _| e.select(&ids));
 			},
 			Self::ObjectMenu(x, y) => {
-				let facts = app.view.as_ref().map_or_default(|v| v.editor().menu());
-				CanvasView::open_menu(app, KEY, x, y, &facts);
+				if let Some(view) = app.view.clone() {
+					let facts = view.editor().menu();
+					view.open_menu(&mut app.ui, x, y, &facts);
+				}
 			},
 			Self::PenDown { x, y, pressure } => {
 				let pressure = pressure.unwrap_or(PEN_PRESSURE);

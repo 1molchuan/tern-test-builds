@@ -132,6 +132,7 @@ pub(super) fn duotone(ink: &gfx::Layer) -> gfx::Layer {
 	let mut layer = gfx::Layer::new(ink.bounds);
 	layer.raster_scale = ink.raster_scale;
 	layer.raster_offset = ink.raster_offset;
+	layer.raster_hold = ink.raster_hold;
 	layer.filters = vec![
 		gfx::Filter::ColorMatrix([row(0), row(1), row(2), [0.0, 0.0, 0.0, 1.0, 0.0]]),
 		gfx::Filter::LuminanceToAlpha,

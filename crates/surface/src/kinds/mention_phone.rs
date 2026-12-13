@@ -27,7 +27,7 @@ use std::{
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
-use stencil_ui::{EditCommand, Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document as UiDoc, EditCommand, Event, EventKind, NodeId, PointerButton, Tag};
 
 use super::{editing::Op, editor};
 use crate::{
@@ -83,7 +83,7 @@ pub struct Parts {
 
 impl Parts {
 	/// Adds the crumb first in `card`.
-	pub fn build<A: HasUi>(cx: &mut Cx<'_, A>, card: NodeId) -> Self {
+	pub fn build(cx: &mut Cx<'_>, card: NodeId) -> Self {
 		let ui = &mut *cx.ui;
 		let crumb = ui.create(Tag::Button);
 		for c in ["ph-crumb", "tp-press", "tp-btn", "sf-hidden"] {
@@ -166,7 +166,7 @@ impl Parts {
 	/// Shows the parts for strip `node` (caret-anchored at editor `caret`):
 	/// the crumb inside a folder, the long press on its file rows; none
 	/// unless it lists `files`.
-	pub fn show<A: HasUi>(&self, cx: &mut Cx<'_, A>, node: &Node, caret: &str, files: bool) {
+	pub fn show(&self, cx: &mut Cx<'_>, node: &Node, caret: &str, files: bool) {
 		let doc = cx.doc();
 		let back = files.then(|| back(doc, caret)).flatten();
 		let ui = &mut *cx.ui;
@@ -199,7 +199,7 @@ impl Parts {
 
 impl Peek {
 	/// Lifts the card for file `path`, its lines to come.
-	fn lift<A: 'static>(self, ui: &mut Ui<A>, path: &str) {
+	fn lift(self, ui: &mut UiDoc, path: &str) {
 		let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
 		ui.set_text(self.name, name);
 		ui.set_text(self.dir, dir);
@@ -210,7 +210,7 @@ impl Peek {
 	}
 
 	/// Shows the file's first [`PEEK_LINES`] lines, or why it has none.
-	fn fill<A: 'static>(self, ui: &mut Ui<A>, read: Result<String, String>) {
+	fn fill(self, ui: &mut UiDoc, read: Result<String, String>) {
 		ui.remove_class(self.code, "loading");
 		ui.toggle_class(self.code, "failed", read.is_err());
 		let text = match read {
@@ -221,7 +221,7 @@ impl Peek {
 	}
 
 	/// Puts the card down.
-	fn hide<A: 'static>(self, ui: &mut Ui<A>) {
+	fn hide(self, ui: &mut UiDoc) {
 		ui.add_class(self.root, "sf-hidden");
 		ui.remove_class(self.card, "ph-peeking");
 	}
@@ -240,21 +240,20 @@ fn first_lines(text: &str) -> String {
 
 /// Looks for read `id`'s answer every [`READ_EVERY`] ms (`tries` more
 /// times) and fills the peek with it, unless the peek went down meanwhile.
-fn wait_read<A: HasUi>(
-	ui: &mut Ui<A>,
+fn wait_read(
+	ui: &mut UiDoc,
 	state: Weak<RefCell<State>>,
 	shared: Rc<RefCell<Shared>>,
 	peek: Peek,
 	id: ReadId,
 	tries: u32,
 ) {
-	ui.after(READ_EVERY, move |app: &mut A| {
+	ui.after_for(peek.card, READ_EVERY, move |ui| {
 		let Some(rc) = state.upgrade() else { return };
 		if shared.borrow().read != Some(id) {
 			return;
 		}
 		let answer = rc.try_borrow_mut().ok().and_then(|mut st| st.take_read(id));
-		let ui = app.ui();
 		match answer {
 			Some(read) => {
 				shared.borrow_mut().read = None;
@@ -334,7 +333,7 @@ fn file_rows(doc: &Document, node: &Node, dir: &str, out: &mut Vec<(String, Stri
 
 /// Replaces the `@` path `back` names with its parent folder in the
 /// composer, natively, sending omp the `edit`s.
-fn go_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, back: &Back) {
+fn go_up(st: &mut State, ui: &mut UiDoc, back: &Back) {
 	let Some(m) = st.nodes.get_mut(&back.editor) else {
 		return;
 	};

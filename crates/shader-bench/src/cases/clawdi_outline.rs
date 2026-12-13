@@ -72,7 +72,7 @@ fn sprite(scene: &mut Scene, rect: Rect, cells: u32, seed: u32) {
 
 /// A grid of 256 px pets, each a layer outlined by one pose unit (8 px).
 fn pets() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for row in 0..3u32 {
 		for col in 0..5u32 {
 			let rect = Rect::new(col as f32 * 310.0 + 30.0, row as f32 * 320.0 + 30.0, 256.0, 256.0);
@@ -88,7 +88,7 @@ fn pets() -> Scene {
 
 /// One full-window layer with a 40 px outline.
 fn window() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
 	let mut layer = Layer::new(rect);
 	layer.filters = vec![outline(40.0, Rgba::new(0.1, 0.1, 0.1, 1.0))];

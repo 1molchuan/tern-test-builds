@@ -122,7 +122,7 @@ fn paint(scene: &Scene, under: Under, lines: Rgba, cx: &mut PaintCx<'_>) {
 	let Some(pose) = scene.pose else {
 		return;
 	};
-	let content = cx.content;
+	let content = cx.content.raw();
 	let scale = cx.scale.max(0.1);
 	let (x, y) = (content.x + pose.origin.x, content.y + pose.origin.y);
 	let (w, h) = (scene.size.w * pose.k, scene.size.h * pose.k);

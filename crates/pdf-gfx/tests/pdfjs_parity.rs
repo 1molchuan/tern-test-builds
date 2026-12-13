@@ -114,7 +114,7 @@ fn pdfjs_corpus_parity_and_bench() {
 		let size = drawing.size();
 		let w = (size.w.round().max(1.0) as u32).min(2048);
 		let h = (size.h.round().max(1.0) as u32).min(2048);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let t3 = Instant::now();
 		drawing.draw(&mut scene, Rect::new(0.0, 0.0, w as f32, h as f32));
 		let bitmap = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, w, h, 1.0, Rgba::WHITE);

@@ -1414,7 +1414,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 	let mut marks = Vec::new();
 	for (i, &node) in state.overlays.iter().enumerate() {
 		let color = LAYOUT_COLORS[i % LAYOUT_COLORS.len()];
-		let r = doc.rect_now(node);
+		let r = doc.rect_now(node).raw();
 		marks.push(Mark {
 			rect:    r,
 			fill:    None,
@@ -1428,7 +1428,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 			if k.is_text() || !k.layout().has_box {
 				continue;
 			}
-			let r = doc.rect_now(kid);
+			let r = doc.rect_now(kid).raw();
 			marks.push(Mark {
 				rect:    r,
 				fill:    Some(Cow::Owned(format!("rgb(from {color} r g b/8%)"))),
@@ -1654,7 +1654,7 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 	}
 	out.push(Section { title: stencil_i18n::tr!("inspect.elements.state"), rows: st });
 	let l = n.layout();
-	let r = doc.rect_now(node);
+	let r = doc.rect_now(node).raw();
 	let mut lay = vec![
 		row("hasBox", l.has_box.to_string()),
 		row(&stencil_i18n::tr!("inspect.elements.property_offset"), pair(l.x, l.y)),

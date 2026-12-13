@@ -17,64 +17,48 @@
 //!   and those omp has no usage for or signed out, one line each.
 //!
 //! It reads the report the widget's feed already keeps
-//! (`app.widgets.feeds.usage`) and runs nothing itself; the window rows and
-//! the account cells update in place, and the sections are rebuilt only when
-//! the windows or accounts themselves change.
+//! (`app.widgets.feeds.usage`) and runs nothing itself. A sync that brings
+//! neither a new report nor a new countdown value needs no formatting.
 
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{Card, Cx, Glyph, Tern, glyph_into};
-use crate::{
-	usage::{Account, Amount, Cell, Provider, Quiet, Window, left},
-	widgets::{Placed, usage_id},
-};
+use super::{Card, Cx};
+use crate::usage::{Account, Amount, Cell, Provider, Quiet, Window, left};
 
 /// Provider `provider`'s usage widget's card.
 pub fn card(provider: &str) -> Box<dyn Card> {
-	Box::new(UsageCard { model: Model { id: provider.to_owned(), ..Model::default() }, parts: None })
+	let name = tr!("widgets.cards_usage.provider", id = stencil_i18n::Arg::display(&provider),);
+	Box::new(UsageCard {
+		id: provider.to_owned(),
+		icon: stencil_surface::icons::named(&name),
+		..UsageCard::default()
+	})
 }
 
 /// The share past which a window warns.
 const WARN: f32 = 0.75;
 
-/// The usage card: what it last read, and the DOM it drew that into.
+/// Only the requested provider is retained, not every provider's report.
+#[derive(Default)]
 struct UsageCard {
-	/// What it shows.
-	model: Model,
-	/// What it drew, once it painted.
-	parts: Option<Parts>,
-}
-
-/// What the card shows, every string ready to set.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Model {
-	/// The provider's id (`anthropic`).
-	id:     String,
-	/// The provider's name.
-	title:  String,
-	/// Under it: the accounts and how many are spent, or the one account.
-	sub:    String,
-	/// How old the report is (`Updated 2m ago`), or that omp is asked.
-	when:   String,
-	/// omp is being asked.
-	busy:   bool,
-	/// The body.
-	body:   Body,
-	/// Why the last refresh brought nothing new, while an older report
-	/// shows.
-	failed: Option<String>,
+	id:        String,
+	icon:      Option<Icon>,
+	provider:  Option<Provider>,
+	report:    bool,
+	generated: Option<Timestamp>,
+	busy:      bool,
+	failed:    Option<String>,
+	now:       Option<Timestamp>,
 }
 
 /// The card's body.
-#[derive(Clone, Debug, Default, PartialEq)]
 enum Body {
 	/// omp has not answered yet.
-	#[default]
 	Loading,
 	/// Nothing to show: what to say, and omp's own words if it failed.
 	Empty(String, Option<String>),
@@ -83,7 +67,6 @@ enum Body {
 }
 
 /// A provider's usage, ready to draw.
-#[derive(Clone, Debug, Default, PartialEq)]
 struct Usage {
 	/// The pooled section's heading.
 	heading:  String,
@@ -99,7 +82,6 @@ struct Usage {
 }
 
 /// One pooled window.
-#[derive(Clone, Debug, PartialEq)]
 struct Win {
 	/// `5h`, `Fable`.
 	name:   String,
@@ -121,7 +103,6 @@ struct Win {
 }
 
 /// One account's row.
-#[derive(Clone, Debug, PartialEq)]
 struct Row {
 	/// Its email's local part (or its whole name).
 	local:  String,
@@ -134,7 +115,6 @@ struct Row {
 }
 
 /// One account's cell in one window.
-#[derive(Clone, Debug, PartialEq)]
 struct CellView {
 	/// `13%`.
 	pct:   String,
@@ -149,7 +129,6 @@ struct CellView {
 }
 
 /// One of the other accounts' lines.
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct Other {
 	/// Its email's local part (or what it is).
 	local:  String,
@@ -163,185 +142,147 @@ struct Other {
 	title:  String,
 }
 
-/// What decides the DOM's structure: while it holds, a paint updates in
-/// place.
-#[derive(Clone, Debug, PartialEq)]
-enum Shape {
-	/// [`Body::Loading`].
-	Loading,
-	/// [`Body::Empty`], whole.
-	Empty(String, Option<String>),
-	/// [`Body::Usage`]: its heading, each window's name and whether it has a mark,
-	/// the account columns' labels, each account's name and which columns it
-	/// has a cell in, the other accounts whole.
-	Usage {
-		heading:  String,
-		windows:  Vec<(String, bool)>,
-		columns:  Vec<String>,
-		accounts: Vec<(String, String, Vec<bool>)>,
-		others:   Vec<Other>,
-	},
-}
-
-impl Body {
-	/// Its [`Shape`].
-	fn shape(&self) -> Shape {
-		match self {
-			Self::Loading => Shape::Loading,
-			Self::Empty(say, why) => Shape::Empty(say.clone(), why.clone()),
-			Self::Usage(u) => Shape::Usage {
-				heading:  u.heading.clone(),
-				windows:  u
-					.windows
-					.iter()
-					.map(|w| (w.name.clone(), w.mark.is_some()))
-					.collect(),
-				columns:  u.columns.clone(),
-				accounts: u
-					.accounts
-					.iter()
-					.map(|r| {
-						let has = r.cells.iter().map(Option::is_some).collect();
-						(r.local.clone(), r.domain.clone(), has)
-					})
-					.collect(),
-				others:   u.others.clone(),
-			},
-		}
+/// `left` drops minutes above a day and distinguishes `<1m` from `now`.
+fn reset_bucket(at: Timestamp, now: Timestamp) -> i64 {
+	let secs = at.duration_since(now).as_secs();
+	match secs {
+		..=0 => -1,
+		1..86_400 => secs / 60,
+		_ => secs / 3_600 * 60,
 	}
 }
 
-/// The card's DOM.
-struct Parts {
-	/// `.wgc-title`.
-	title:   NodeId,
-	/// `.wgc-sub`.
-	sub:     NodeId,
-	/// `.wgc-meta`: how old the report is.
-	when:    NodeId,
-	/// The refresh button.
-	refresh: NodeId,
-	/// The sections' host.
-	main:    NodeId,
-	/// `.wgc-foot`: why the last refresh failed.
-	foot:    NodeId,
-	/// What the sections were built for.
-	shape:   Shape,
-	/// The pooled windows' rows.
-	windows: Vec<WinParts>,
-	/// The account rows.
-	rows:    Vec<RowParts>,
+impl UsageCard {
+	fn time_changed(&self, was: Timestamp, now: Timestamp) -> bool {
+		if now == was {
+			return false;
+		}
+		if !self.busy
+			&& let Some(at) = self.generated
+		{
+			let age = |now: Timestamp| match now.duration_since(at).as_secs().max(0) {
+				s @ 0..3_600 => s / 60,
+				s @ 3_600..86_400 => s / 3_600 * 60,
+				s => s / 86_400 * 1440,
+			};
+			if age(was) != age(now) {
+				return true;
+			}
+		}
+		self.provider.as_ref().is_some_and(|p| {
+			let windows = p.windows.iter().filter_map(|w| w.resets);
+			let cells = p
+				.accounts
+				.iter()
+				.flat_map(|a| a.cells.iter().flatten())
+				.filter_map(|c| c.resets);
+			windows
+				.chain(cells)
+				.any(|at| reset_bucket(at, was) != reset_bucket(at, now))
+		})
+	}
 }
 
-/// A pooled window's row.
-struct WinParts {
-	root:   NodeId,
-	reset:  NodeId,
-	amount: NodeId,
-	pct:    NodeId,
-	fill:   NodeId,
-	mark:   Option<NodeId>,
-}
-
-/// An account's row.
-struct RowParts {
-	root:  NodeId,
-	cells: Vec<Option<CellParts>>,
-}
-
-/// An account's cell.
-struct CellParts {
-	root:  NodeId,
-	pct:   NodeId,
-	fill:  NodeId,
-	reset: NodeId,
-}
+#[derive(Clone, Copy)]
+struct Refresh;
 
 impl Card for UsageCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
-		let model = read(cx, &self.model.id);
-		let changed = self.parts.is_none() || model != self.model;
-		self.model = model;
-		changed
+		let feeds = &cx.app.widgets.feeds;
+		let report = feeds.usage.as_ref();
+		let provider = report.and_then(|r| r.provider(&self.id));
+		let generated = report.and_then(|r| r.generated);
+		let busy = feeds.fetching();
+		let mut changed =
+			self.busy != busy || self.report != report.is_some() || self.generated != generated;
+		if self.provider.as_ref() != provider {
+			self.provider = provider.cloned();
+			changed = true;
+		}
+		if self.failed != feeds.failed {
+			self.failed.clone_from(&feeds.failed);
+			changed = true;
+		}
+		if !changed && self.now.is_some_and(|was| !self.time_changed(was, cx.now)) {
+			return false;
+		}
+		self.report = report.is_some();
+		self.generated = generated;
+		self.busy = busy;
+		self.now = Some(cx.now);
+		true
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let parts = self
-			.parts
-			.get_or_insert_with(|| mount(ui, body, &self.model.id));
-		let m = &self.model;
-		ui.set_text(parts.title, &m.title);
-		ui.set_text(parts.sub, &m.sub);
-		ui.toggle_class(parts.sub, "none", m.sub.is_empty());
-		ui.set_text(parts.when, &m.when);
-		ui.toggle_class(parts.refresh, "busy", m.busy);
-		match &m.failed {
-			Some(why) => {
-				ui.set_text(
-					parts.foot,
-					&tr!(
-						"widgets.cards_usage.last_refresh_failed",
-						why = stencil_i18n::Arg::display(&why),
-					),
-				);
-				ui.remove_attr(parts.foot, "hidden");
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let Some(now) = self.now else { return };
+		let title = self.provider.as_ref().map_or_else(
+			|| {
+				std::borrow::Cow::Owned(tr!(
+					"widgets.mod.usage_2",
+					id = stencil_i18n::Arg::display(&self.id)
+				))
 			},
-			None => ui.set_attr(parts.foot, "hidden", ""),
-		}
-		let shape = m.body.shape();
-		if shape != parts.shape {
-			ui.clear_children(parts.main);
-			parts.windows.clear();
-			parts.rows.clear();
-			build(ui, parts, &m.body);
-			parts.shape = shape;
-		}
-		if let Body::Usage(u) = &m.body {
-			fill(ui, parts, u);
-		}
-	}
-}
-
-/// What the card for provider `id` shows now.
-fn read(cx: &Cx<'_>, id: &str) -> Model {
-	let feeds = &cx.app.widgets.feeds;
-	let busy = feeds.fetching();
-	let report = feeds.usage.as_ref();
-	let provider = report.and_then(|r| r.provider(id));
-	let title = provider
-		.map_or_else(|| super::super::name(cx.app, &Placed::new(usage_id(id))), |p| p.name.clone());
-	let when = if busy {
-		tr!("widgets.cards_usage.updating").into_owned()
-	} else {
-		report
-			.and_then(|r| r.generated)
-			.map_or_default(|at| ago(at, cx.now))
-	};
-	let (body, sub) = match (report, provider) {
-		(None, _) => match feeds.failed.as_deref() {
-			Some(why) if why.contains("isn't installed") => {
-				let say = tr!("widgets.cards_usage.usage_comes_from_omp_which_isn_t_installed_here")
-					.into_owned();
+			|p| std::borrow::Cow::Borrowed(p.name.as_str()),
+		);
+		let when = if self.busy {
+			tr!("widgets.cards_usage.updating").into_owned()
+		} else {
+			self.generated.map_or_default(|at| ago(at, now))
+		};
+		let (content, sub) = match (self.report, self.provider.as_ref()) {
+			(false, _) => match self.failed.as_deref() {
+				Some(why) if why.contains("isn't installed") => {
+					let say = tr!("widgets.cards_usage.usage_comes_from_omp_which_isn_t_installed_here")
+						.into_owned();
+					(Body::Empty(say, None), String::new())
+				},
+				Some(why) => {
+					let say = tr!("widgets.cards_usage.omp_didn_t_report_usage_refresh_to_ask_again")
+						.into_owned();
+					(Body::Empty(say, Some(why.to_owned())), String::new())
+				},
+				None => (Body::Loading, String::new()),
+			},
+			(true, None) => {
+				let say = tr!(
+					"widgets.cards_usage.no_account_reports_limits_to_omp",
+					title = stencil_i18n::Arg::display(&title),
+				);
 				(Body::Empty(say, None), String::new())
 			},
-			Some(why) => {
-				let say =
-					tr!("widgets.cards_usage.omp_didn_t_report_usage_refresh_to_ask_again").into_owned();
-				(Body::Empty(say, Some(why.to_owned())), String::new())
-			},
-			None => (Body::Loading, String::new()),
-		},
-		(Some(_), None) => {
-			let say = tr!(
-				"widgets.cards_usage.no_account_reports_limits_to_omp",
-				title = stencil_i18n::Arg::display(&title),
-			);
-			(Body::Empty(say, None), String::new())
-		},
-		(Some(_), Some(p)) => usage(p, cx.now),
-	};
-	let failed = feeds.failed.clone().filter(|_| report.is_some());
-	Model { id: id.to_owned(), title, sub, when, busy, body, failed }
+			(true, Some(p)) => usage(p, now),
+		};
+		let failed = self.failed.as_deref().filter(|_| self.report);
+		doc.memo::<Refresh, _>(body, (), |doc, body| {
+			doc.on_action::<Refresh>(body, |doc, _| {
+				crate::view::defer(doc, |app| {
+					super::super::act(app, &super::super::draw::Act::Refresh)
+				});
+				true
+			});
+		});
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true">if let Some(icon) = self.icon { <i:{icon}/> }</span>
+					<div class="wgc-name">
+						<span class="wgc-title">{title}</span>
+						<span class="wgc-sub" class:none={sub.is_empty()}>{sub}</span>
+					</div>
+					<span class="wgc-meta wgc-usage-when">{when}</span>
+					<div class="wgc-tools">
+						<button class="wgc-act wgc-usage-refresh" class:busy={self.busy}
+							aria-label={tr!("widgets.cards_usage.refresh_usage")} title={tr!("widgets.cards_usage.ask_omp_for_usage_again")}
+							on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, Refresh); }}><i:refresh/></button>
+					</div>
+				</div>
+				{|doc, parent| sections(doc, parent, &content)}
+				<div class="wgc-foot wgc-usage-failed" hidden={failed.is_none()}>
+					{failed.map(|why| tr!("widgets.cards_usage.last_refresh_failed", why = stencil_i18n::Arg::display(&why),))}
+				</div>
+			</div>
+		);
+	}
 }
 
 /// Provider `p`'s usage at `now`, and what the head says under its name.
@@ -404,8 +345,8 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 					let _ = write!(title, ", {spent} spent");
 				}
 			}
-			if let Some(at) = w.resets {
-				let _ = write!(title, " · next reset in {}", left(at, now));
+			if w.resets.is_some() {
+				let _ = write!(title, " · next reset in {reset}");
 			}
 			Win {
 				name,
@@ -490,12 +431,13 @@ fn row(a: &Account, n: usize, columns: &[usize], labels: &[String], now: Timesta
 			let reset = c
 				.resets
 				.map_or_else(|| String::from("—"), |at| left(at, now));
-			let _ = write!(title, " · {label} {}", pct(c.used, c.exhausted));
-			if let Some(at) = c.resets {
-				let _ = write!(title, " (resets in {})", left(at, now));
+			let pct = pct(c.used, c.exhausted);
+			let _ = write!(title, " · {label} {pct}");
+			if c.resets.is_some() {
+				let _ = write!(title, " (resets in {reset})");
 			}
 			Some(CellView {
-				pct: pct(c.used, c.exhausted),
+				pct,
 				used: c.used,
 				level: level(c.used, c.exhausted),
 				reset,
@@ -693,206 +635,100 @@ fn ago(at: Timestamp, now: Timestamp) -> String {
 	}
 }
 
-/// Mounts the card's frame into `body`: the head, the sections' host and
-/// the foot.
-fn mount(ui: &mut Ui<Tern>, body: NodeId, id: &str) -> Parts {
-	let h = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<div class="wgc-name">
-				<span ref=title class="wgc-title"/>
-				<span ref=sub class="wgc-sub"/>
-			</div>
-			<span ref=when class="wgc-meta wgc-usage-when"/>
-			<div class="wgc-tools">
-				<button ref=refresh class="wgc-act wgc-usage-refresh" aria-label={tr!("widgets.cards_usage.refresh_usage")} title={tr!("widgets.cards_usage.ask_omp_for_usage_again")}><i:refresh/></button>
-			</div>
-		</div>
-	);
-	glyph_into(
-		ui,
-		h.ico,
-		&Glyph::Named(tr!("widgets.cards_usage.provider", id = stencil_i18n::Arg::display(&id),)),
-	);
-	ui.on(h.refresh, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		super::super::act(app, &super::super::draw::Act::Refresh);
-	});
-	let main = ui!(ui, body => <div class="wgc-usage-main"/>).root;
-	let foot = ui!(ui, body => <div class="wgc-foot wgc-usage-failed" hidden/>).root;
-	let mut parts = Parts {
-		title: h.title,
-		sub: h.sub,
-		when: h.when,
-		refresh: h.refresh,
-		main,
-		foot,
-		shape: Shape::Loading,
-		windows: Vec::new(),
-		rows: Vec::new(),
-	};
-	build(ui, &mut parts, &Body::Loading);
-	parts
+/// omp can report two accounts with the same login, or two windows
+/// with the same display name. Only those ties need an ordinal.
+fn key<T>(items: &[T], index: usize, name: impl Fn(&T) -> (&str, &str)) -> (String, String, usize) {
+	let id = name(&items[index]);
+	let occurrence = items[..index]
+		.iter()
+		.filter(|item| name(item) == id)
+		.count();
+	(id.0.to_owned(), id.1.to_owned(), occurrence)
 }
 
-/// Builds `body`'s sections into `parts.main` (empty), keeping the parts
-/// that update in place.
-fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
-	let main = parts.main;
-	match body {
-		Body::Loading => {
-			ui!(ui, main =>
-				<div class="wgc-usage-loading">
-					<div class="wgc-usage-skel"/>
-					<div class="wgc-usage-skel short"/>
-					<span class="wgc-usage-say">{tr!("widgets.cards_usage.asking_omp_for_usage")}</span>
-				</div>
-			);
-		},
-		Body::Empty(say, why) => {
-			let e = ui!(ui, main => <div class="wgc-empty wgc-usage-empty"><span>{say.clone()}</span></div>).root;
-			if let Some(why) = why {
-				ui!(ui, e => <span class="wgc-usage-why">{why.clone()}</span>);
-			}
-		},
-		Body::Usage(u) => {
-			let sec = ui!(ui, main =>
-				<div class="wgc-sec wgc-usage-pool"><div class="wgc-sh"><span>{u.heading.clone()}</span></div></div>
-			)
-			.root;
-			for w in &u.windows {
-				let r = ui!(ui, sec =>
-					<div class="wgc-usage-win">
-						<div class="wgc-usage-wl">
-							<span class="wgc-usage-wn">{w.name.clone()}</span>
-							<span ref=reset class="wgc-usage-wr"/>
-							<span ref=amount class="wgc-usage-wa"/>
-							<span ref=pct class="wgc-usage-wp"/>
-						</div>
-						<div ref=track class="wgc-usage-track">
-							<div ref=fill class="wgc-usage-fill"/>
-						</div>
+fn sections(doc: &mut Document, parent: NodeId, body: &Body) -> NodeId {
+	ui!(retain doc, parent =>
+		<div class="wgc-usage-main">
+			match body {
+				Body::Loading => {
+					<div class="wgc-usage-loading">
+						<div class="wgc-usage-skel"/>
+						<div class="wgc-usage-skel short"/>
+						<span class="wgc-usage-say">{tr!("widgets.cards_usage.asking_omp_for_usage")}</span>
 					</div>
-				);
-				let mark = w
-					.mark
-					.map(|_| ui!(ui, r.track => <span class="wgc-usage-tick"/>).root);
-				parts.windows.push(WinParts {
-					root: r.root,
-					reset: r.reset,
-					amount: r.amount,
-					pct: r.pct,
-					fill: r.fill,
-					mark,
-				});
-			}
-			if !u.accounts.is_empty() {
-				let sec = ui!(ui, main =>
-					<div class="wgc-sec wgc-usage-accts"><div class="wgc-sh"><span>{tr!("widgets.cards_usage.accounts")}</span></div></div>
-				)
-				.root;
-				for a in &u.accounts {
-					let r = ui!(ui, sec =>
-						<div class="wgc-usage-acct">
-							<div class="wgc-usage-who">
-								<span class="wgc-usage-local">{a.local.clone()}</span>
-								<span class="wgc-usage-dom">{a.domain.clone()}</span>
+				},
+				Body::Empty(say, why) => {
+					<div class="wgc-empty wgc-usage-empty">
+						<span>{say.as_str()}</span>
+						if let Some(why) = why { <span class="wgc-usage-why">{why.as_str()}</span> }
+					</div>
+				},
+				Body::Usage(u) => {
+					<div class="wgc-sec wgc-usage-pool">
+						<div class="wgc-sh"><span>{u.heading.as_str()}</span></div>
+						for (i, w) in u.windows.iter().enumerate(), key = key(&u.windows, i, |w| (&w.name, "")) {
+							<div class="wgc-usage-win" title={&w.title} data-level={w.level}>
+								<div class="wgc-usage-wl">
+									<span class="wgc-usage-wn">{w.name.as_str()}</span>
+									<span class="wgc-usage-wr" class:none={w.reset.is_empty()}>{w.reset.as_str()}</span>
+									<span class="wgc-usage-wa" class:none={w.amount.is_empty()}>{w.amount.as_str()}</span>
+									<span class="wgc-usage-wp">{w.pct.as_str()}</span>
+								</div>
+								<div class="wgc-usage-track">
+									<div class="wgc-usage-fill" style={format!("--v:{}", w.used.clamp(0.0, 1.0))}/>
+									if let Some(mark) = w.mark {
+										<span class="wgc-usage-tick" style={format!("--v:{}", mark.clamp(0.0, 1.0))}/>
+									}
+								</div>
 							</div>
-						</div>
-					);
-					let cells = u
-						.columns
-						.iter()
-						.zip(&a.cells)
-						.map(|(label, c)| {
-							if c.is_some() {
-								let k = ui!(ui, r.root =>
-									<div class="wgc-usage-cell">
-										<div class="wgc-usage-cl">
-											<span class="wgc-usage-clab">{label.clone()}</span>
-											<span ref=pct class="wgc-usage-cp"/>
-										</div>
-										<div class="wgc-meter"><div ref=fill class="wgc-fill"/></div>
-										<span ref=reset class="wgc-usage-cr"/>
+						}
+					</div>
+					if !u.accounts.is_empty() {
+						<div class="wgc-sec wgc-usage-accts">
+							<div class="wgc-sh"><span>{tr!("widgets.cards_usage.accounts")}</span></div>
+							for (i, a) in u.accounts.iter().enumerate(), key = key(&u.accounts, i, |a| (&a.local, &a.domain)) {
+								<div class="wgc-usage-acct" title={&a.title}>
+									<div class="wgc-usage-who">
+										<span class="wgc-usage-local">{a.local.as_str()}</span>
+										<span class="wgc-usage-dom">{a.domain.as_str()}</span>
 									</div>
-								);
-								Some(CellParts {
-									root:  k.root,
-									pct:   k.pct,
-									fill:  k.fill,
-									reset: k.reset,
-								})
-							} else {
-								// The column's label line, unseen, sizes it as the
-								// column's cells.
-								ui!(ui, r.root =>
-									<div class="wgc-usage-cell none" aria-hidden="true">
-										<div class="wgc-usage-cl">
-											<span class="wgc-usage-clab">{label.clone()}</span>
-											<span class="wgc-usage-cp"/>
+									for (col, (label, cell)) in u.columns.iter().zip(&a.cells).enumerate(), key = key(&u.windows, col, |w| (&w.name, "")) {
+										<div class="wgc-usage-cell" class:none={cell.is_none()} aria-hidden={cell.is_none().then_some("true")}
+											data-level={cell.as_ref().map(|c| c.level)} class:bind={cell.as_ref().is_some_and(|c| c.bind)}>
+											<div class="wgc-usage-cl">
+												<span class="wgc-usage-clab">{label.as_str()}</span>
+												<span class="wgc-usage-cp">{cell.as_ref().map(|c| c.pct.as_str())}</span>
+											</div>
+											if let Some(c) = cell {
+												<div class="wgc-meter"><div class="wgc-fill" style={format!("--v:{}", c.used.clamp(0.0, 1.0))}/></div>
+												<span class="wgc-usage-cr">{c.reset.as_str()}</span>
+											} else {
+												<span>"—"</span>
+											}
 										</div>
-										<span>"—"</span>
-									</div>
-								);
-								None
+									}
+								</div>
 							}
-						})
-						.collect();
-					parts.rows.push(RowParts { root: r.root, cells });
-				}
-			}
-			if !u.others.is_empty() {
-				let sec = ui!(ui, main =>
-					<div class="wgc-sec wgc-usage-others"><div class="wgc-sh"><span>{tr!("widgets.cards_usage.other_accounts")}</span></div></div>
-				)
-				.root;
-				for o in &u.others {
-					let r = ui!(ui, sec =>
-						<div class="wgc-usage-other" title={o.title.clone()}>
-							<span class="wgc-usage-who">
-								<span class="wgc-usage-local">{o.local.clone()}</span>
-								<span class="wgc-usage-dom">{o.domain.clone()}</span>
-							</span>
-							<span ref=note class="wgc-usage-note">{o.note.clone()}</span>
 						</div>
-					);
-					if let Some(tone) = o.tone {
-						ui.set_attr(r.note, "data-tone", tone);
 					}
-				}
+					if !u.others.is_empty() {
+						<div class="wgc-sec wgc-usage-others">
+							<div class="wgc-sh"><span>{tr!("widgets.cards_usage.other_accounts")}</span></div>
+							for (i, o) in u.others.iter().enumerate(), key = key(&u.others, i, |o| (&o.local, &o.domain)) {
+								<div class="wgc-usage-other" title={&o.title}>
+									<span class="wgc-usage-who">
+										<span class="wgc-usage-local">{o.local.as_str()}</span>
+										<span class="wgc-usage-dom">{o.domain.as_str()}</span>
+									</span>
+									<span class="wgc-usage-note" data-tone={o.tone}>{o.note.as_str()}</span>
+								</div>
+							}
+						</div>
+					}
+				},
 			}
-		},
-	}
-}
-
-/// Updates the in-place parts of a usage body `u` (built for its shape).
-fn fill(ui: &mut Ui<Tern>, parts: &Parts, u: &Usage) {
-	for (w, p) in u.windows.iter().zip(&parts.windows) {
-		ui.set_attr(p.root, "title", w.title.clone());
-		ui.set_attr(p.root, "data-level", w.level);
-		ui.set_text(p.reset, &w.reset);
-		ui.toggle_class(p.reset, "none", w.reset.is_empty());
-		ui.set_text(p.amount, &w.amount);
-		ui.toggle_class(p.amount, "none", w.amount.is_empty());
-		ui.set_text(p.pct, &w.pct);
-		ui.style(p.fill).var("--v", w.used.clamp(0.0, 1.0));
-		if let (Some(at), Some(tick)) = (w.mark, p.mark) {
-			ui.style(tick).var("--v", at.clamp(0.0, 1.0));
-		}
-	}
-	for (a, p) in u.accounts.iter().zip(&parts.rows) {
-		ui.set_attr(p.root, "title", a.title.clone());
-		for (c, k) in a.cells.iter().zip(&p.cells) {
-			let (Some(c), Some(k)) = (c, k) else {
-				continue;
-			};
-			ui.set_attr(k.root, "data-level", c.level);
-			ui.toggle_class(k.root, "bind", c.bind);
-			ui.set_text(k.pct, &c.pct);
-			ui.set_text(k.reset, &c.reset);
-			ui.style(k.fill).var("--v", c.used.clamp(0.0, 1.0));
-		}
-	}
+		</div>
+	)
 }
 
 #[cfg(test)]

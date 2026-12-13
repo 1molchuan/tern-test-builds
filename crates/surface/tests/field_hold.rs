@@ -13,7 +13,7 @@ impl Pane {
 	/// Where the caret of the focused field is drawn, as `(left, middle)`.
 	fn caret_at(&mut self) -> Vec2 {
 		let caret = self.app.ui.query_all(".sf-caret").expect("selector")[0];
-		let r = self.app.ui.rect(caret);
+		let r = self.app.ui.rect(caret).raw();
 		Vec2::new(r.x, r.center().y)
 	}
 }

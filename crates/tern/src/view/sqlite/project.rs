@@ -25,6 +25,7 @@ use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
+use stencil_ui::Document;
 
 use super::{Reload, SqliteView, execute, structure, tools};
 use crate::{
@@ -101,7 +102,7 @@ fn start_io(app: &mut Tern, id: u64, path: PathBuf, job: Job) {
 	tracing::debug!(id, path = %path.display(), write = create, "project file as a document");
 	let old = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.project_io.replace(Io { handle, path, job }));
 	if let Some(old) = old.filter(|o| o.handle != handle) {
 		file::close_document(app, old.handle);
@@ -112,7 +113,7 @@ fn start_io(app: &mut Tern, id: u64, path: PathBuf, job: Job) {
 /// the project file for [`modified`] when its contents aren't known;
 /// whether anything landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let Some(io) = &view.project_io else {
@@ -157,14 +158,20 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			SaveState::Idle | SaveState::Saving => return false,
 		}
 	};
-	let Some(Io { path, job, .. }) = app.stage.sqlite_mut(id).and_then(|v| v.project_io.take())
+	let Some(Io { path, job, .. }) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.project_io.take())
 	else {
 		return false;
 	};
 	file::close_document(app, handle);
 	match job {
 		Job::Read { open } => {
-			if let Some(view) = app.stage.sqlite_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
 				// Unreadable: what it holds differs from any project.
 				let xml = ended.clone().unwrap_or_default();
 				view.project_disk = Some((path.clone(), xml));
@@ -175,7 +182,10 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		},
 		Job::Write { xml, close } => match ended {
 			Ok(_) => {
-				if let Some(view) = app.stage.sqlite_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
 					view.project_disk = Some((path.clone(), xml));
 				}
 				stencil_kit::toast_level(
@@ -314,7 +324,9 @@ pub fn ask_save_as(app: &mut Tern, id: u64, close: bool) {
 /// The block's project as saving it now writes it, before what the
 /// connection adds: the Structure area's expanded rows put in.
 fn current(app: &Tern, id: u64) -> Option<Project> {
-	let view = app.stage.sqlite(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)?;
 	let block = app.session.pane(id).and_then(Pane::sqlite)?;
 	let mut project = block.project.clone();
 	project.structure.expanded = structure::expanded(view);
@@ -332,7 +344,11 @@ pub fn save_to(app: &mut Tern, id: u64, path: &Path, close: bool) {
 	let expanded = project.structure.expanded.clone();
 	app.session
 		.update_sqlite_project(id, |p| p.structure.expanded = expanded);
-	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.is_open()) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
+	else {
 		return;
 	};
 	tools::run_shown(
@@ -398,7 +414,9 @@ pub fn modified(app: &Tern, id: u64) -> bool {
 	else {
 		return false;
 	};
-	let (Some(view), Some(mut now)) = (app.stage.sqlite(id), current(app, id)) else {
+	let (Some(view), Some(mut now)) =
+		(app.stage.registered::<crate::view::sqlite::SqliteView>(id), current(app, id))
+	else {
 		return false;
 	};
 	let columns = |t: &stencil_db::sqlite::ident::ObjectId| sqbpro::schema_columns(&view.schema, t);
@@ -482,7 +500,7 @@ pub fn close(app: &mut Tern, id: u64) {
 }
 
 /// A menu row running project `chord` in block `id`.
-fn row(chord: Chord, label: &str, icon: Option<Icon>, enabled: bool, id: u64) -> MenuItem<Tern> {
+fn row(chord: Chord, label: &str, icon: Option<Icon>, enabled: bool, id: u64) -> MenuItem {
 	let caps = keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Tools(chord)));
 	let mut item = MenuItem::new(label)
 		.sub(crate::view::menus::chord(&caps))
@@ -490,12 +508,17 @@ fn row(chord: Chord, label: &str, icon: Option<Icon>, enabled: bool, id: u64) ->
 	if let Some(icon) = icon {
 		item = item.lead(icon);
 	}
-	item.on_click(move |app: &mut Tern| tools::run_chord(app, id, chord))
+	item.on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| tools::run_chord(app, id, chord))
+	})
 }
 
 /// The ⋯ Database menu's Project ▸ submenu.
-pub fn project_menu(app: &Tern, id: u64) -> MenuItem<Tern> {
-	let open = app.stage.sqlite(id).is_some_and(SqliteView::is_open);
+pub fn project_menu(app: &Tern, id: u64) -> MenuItem {
+	let open = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(SqliteView::is_open);
 	let file = open && has_file(app, id);
 	let has_project = app
 		.session

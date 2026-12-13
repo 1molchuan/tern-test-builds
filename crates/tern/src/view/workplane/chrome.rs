@@ -28,9 +28,11 @@ use stencil_term::{
 };
 use stencil_termview::GridMenu;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, TimerId, Ui, ui};
+use stencil_ui::{
+	Document as UiDoc, Event, EventKind, NodeId, PointerButton, RetainedComponent, TimerId, ui,
+};
 
-use super::{Tern, ring, tab_of, xp};
+use super::{Stage, Tern, WorkplaneView, ring, xp};
 use crate::{
 	layout::Sheet,
 	plugins::ops::agents,
@@ -59,108 +61,204 @@ pub(super) enum Badge {
 /// What one Workplane put on its sheets' and tiles' panes.
 #[derive(Debug, Default)]
 pub(super) struct Chrome {
-	/// One per pane on the plane.
-	cards:  Vec<Card>,
+	/// Pane identities to release when a card leaves this plane.
+	panes:            HashSet<u64>,
 	/// The tiles whose files their agents just wrote.
-	badges: HashMap<u64, Badge>,
-	/// Pane roots that hear clicks already: a pane back on the plane keeps
-	/// its listeners.
-	armed:  HashSet<NodeId>,
+	badges:           HashMap<u64, Badge>,
 	/// Ticks the clocks while an agent works.
-	timer:  Option<TimerId>,
+	pub(super) timer: Option<TimerId>,
 }
 
-/// What one pane on the plane wears.
-#[derive(Debug)]
-struct Card {
-	/// The pane.
-	pane:  u64,
-	/// Its root.
-	root:  NodeId,
-	/// Its parts.
-	look:  Look,
-	/// What they say now.
-	said:  Said,
-	/// What its omp's document said, read at its screen's version
-	/// ([`stencil_term::Screen::version`]): read again once it drew.
+/// Inputs borrowed only while presenting a pane on a plane.
+struct CardProps<'a> {
+	plane:   u64,
+	session: &'a Session,
+	block:   &'a Pane,
+	sheet:   Option<&'a Sheet>,
+	badge:   Option<Badge>,
+	now:     jiff::Timestamp,
+}
+
+enum Face {
+	Sheet(SheetFace),
+	Tile { kind: TileKind, name: String, badge: Option<Badge> },
+}
+
+#[derive(Default)]
+struct SheetFace {
+	/// The transcript is expensive to walk. Re-read it only once per screen
+	/// version.
 	facts: Option<(u64, Facts)>,
-}
-
-/// A card's parts.
-#[derive(Clone, Copy, Debug)]
-enum Look {
-	/// A sheet's: `.wp-head` (`.kind`, `.title`, `.arts`, `.time`), `.wp-foot`
-	/// (`.act`, `.n`) and the decorations over it.
-	Sheet {
-		/// `.wp-head`.
-		head:   NodeId,
-		/// `.kind`.
-		kind:   NodeId,
-		/// `.title`.
-		title:  NodeId,
-		/// `.arts`: the files its agent wrote, hanging off it.
-		arts:   NodeId,
-		/// The count in `.arts`.
-		arts_n: NodeId,
-		/// `.time`.
-		time:   NodeId,
-		/// `.wp-foot`.
-		foot:   NodeId,
-		/// `.act`.
-		act:    NodeId,
-		/// `.n`.
-		n:      NodeId,
-		/// `.wp-fog`, `.wp-glint`, `.wp-scan.t`, `.wp-scan.b`.
-		decor:  [NodeId; 4],
-	},
-	/// A tile's `.wp-tile-head` (`.name`, `.badge`).
-	Tile {
-		/// `.wp-tile-head`.
-		head:  NodeId,
-		/// `.name`.
-		name:  NodeId,
-		/// `.badge`.
-		badge: NodeId,
-	},
-}
-
-impl Look {
-	/// Its top-level nodes in the pane's root.
-	fn nodes(self) -> Vec<NodeId> {
-		match self {
-			Self::Sheet { head, foot, decor, .. } => [head, foot].into_iter().chain(decor).collect(),
-			Self::Tile { head, .. } => vec![head],
-		}
-	}
-}
-
-/// What a card says, as last written.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Said {
-	/// A sheet: its kind; a tile: what it shows.
-	kind:  String,
-	/// A sheet: what its agent was asked.
 	title: String,
-	/// Its agent works.
-	live:  bool,
-	/// How long its turn has run.
+	/// A completed turn keeps its last elapsed time.
 	time:  String,
-	/// What it does now.
+	live:  bool,
+	kind:  String,
 	act:   String,
-	/// How many tools it ran.
 	n:     String,
-	/// How many files its agent wrote hang off it.
 	arts:  usize,
-	/// A tile's badge.
-	badge: Option<Badge>,
+}
+
+enum TileKind {
+	Web,
+	File,
+	Term,
+}
+
+struct Card {
+	plane: u64,
+	pane:  u64,
+	face:  Face,
+}
+
+#[derive(Clone, Copy)]
+enum CardAction {
+	Enter,
+	Frame,
+	Close,
+}
+
+impl RetainedComponent for Card {
+	type Action = CardAction;
+	type Props<'a> = Option<CardProps<'a>>;
+	type State = Option<Self>;
+
+	fn mount(doc: &mut UiDoc, root: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		// The stage owns the pane. Its card owns only the slots it patches
+		// here, never the block's body, its composer or its resize grips.
+		doc.on_event(root, EventKind::Click, enter);
+		let mut state = None;
+		Self::patch(doc, root, &mut state, props);
+		(root, state)
+	}
+
+	fn patch(_: &mut UiDoc, _: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		let Some(props) = props else {
+			*state = None;
+			return;
+		};
+		let block = props.block;
+		let face = if let Some(sheet) = props.sheet {
+			let mut face = match state.take() {
+				Some(Self { plane, face: Face::Sheet(face), .. }) if plane == props.plane => face,
+				_ => SheetFace::default(),
+			};
+			face.update(props.session, sheet, block, props.now);
+			Face::Sheet(face)
+		} else {
+			let kind = if block.page().is_some() {
+				TileKind::Web
+			} else if block.file().is_some() {
+				TileKind::File
+			} else {
+				TileKind::Term
+			};
+			Face::Tile { kind, name: block.label(), badge: props.badge }
+		};
+		*state = Some(Self { plane: props.plane, pane: block.id, face });
+	}
+
+	fn render(doc: &mut UiDoc, root: NodeId, state: &mut Self::State) {
+		let face = state.as_ref().map(|card| &card.face);
+		let live = matches!(face, Some(Face::Sheet(sheet)) if sheet.live);
+		ui!(patch doc, root =>
+			<section class:wp-sheet={matches!(face, Some(Face::Sheet(_)))}
+				class:wp-tile={matches!(face, Some(Face::Tile { .. }))} class:live={live}>
+				if let Some(Face::Sheet(sheet)) = face {
+					<div class="wp-head"
+						on:pointerdown={move |doc, ev| press(doc, root, ev)}
+						on:dblclick={|doc, ev| {
+							ev.stop();
+							doc.emit(ev.current, CardAction::Frame);
+						}}>
+						<i class="dot"/>
+						<span class="kind">{sheet.kind.as_str()}</span>
+						<span class="title" title={sheet.title.as_str()}>
+							{tr!("stage.workplane.sheet_title", title = sheet.title.as_str())}
+						</span>
+						<span class="grow"/>
+						<span class="arts" class:on={sheet.arts > 0}>
+							<i:doc/>
+							<span>{sheet.arts}</span>
+						</span>
+						<span class="time">{sheet.time.as_str()}</span>
+					</div>
+					<div class="wp-foot" aria-hidden="true">
+						<i class="spin"/>
+						<span class="act">{sheet.act.as_str()}</span>
+						<span class="n">{sheet.n.as_str()}</span>
+					</div>
+					<div class="wp-fog" aria-hidden="true"/>
+					<div class="wp-glint" aria-hidden="true"/>
+					<div class="wp-scan t" aria-hidden="true"/>
+					<div class="wp-scan b" aria-hidden="true"/>
+				} else if let Some(Face::Tile { kind, name, badge }) = face {
+					<div class="wp-tile-head">
+						match kind {
+							TileKind::Web => <i:globe/>,
+							TileKind::File => <i:doc/>,
+							TileKind::Term => <i:terminal/>,
+						}
+						<span class="name">{name.as_str()}</span>
+						<span class="badge" class:on={badge.is_some()}>
+							{match badge {
+								Some(Badge::New) => tr!("stage.workplane.badge_new"),
+								Some(Badge::Updated) => tr!("stage.workplane.badge_updated"),
+								None => "".into(),
+							}}
+						</span>
+					</div>
+				}
+			</section>
+		);
+	}
+
+	fn action(doc: &mut UiDoc, _: NodeId, state: &mut Self::State, action: &CardAction) -> bool {
+		let Some(card) = state else {
+			return false;
+		};
+		let (plane, pane, action) = (card.plane, card.pane, *action);
+		super::super::defer(doc, move |app| {
+			if app.session.workplane_of(pane) != Some(plane) {
+				return;
+			}
+			match action {
+				CardAction::Enter => click(app, pane),
+				CardAction::Frame => super::frame(app, plane, pane),
+				CardAction::Close => {
+					super::super::guard::close(app, super::super::guard::Target::Pane(pane));
+				},
+			}
+		});
+		true
+	}
 }
 
 impl Chrome {
 	/// Takes what it put on the panes away, as its Workplane goes.
-	pub(super) fn release(&self, ui: &mut Ui<Tern>) {
-		for card in &self.cards {
-			take_off(ui, card);
+	pub(super) fn release(&self, ui: &mut UiDoc, stage: &Stage, plane: u64) {
+		for &pane in &self.panes {
+			take_off(ui, stage, plane, pane);
 		}
+	}
+
+	/// A sheet can move to a different tab while this plane is hidden.
+	/// Release its pane there and then, not when this tab next shows.
+	pub(super) fn prune(
+		&mut self,
+		ui: &mut UiDoc,
+		stage: &Stage,
+		plane: u64,
+		tab: &crate::session::Tab,
+	) {
+		self.panes.retain(|&pane| {
+			let keep = tab.on_plane(pane);
+			if !keep {
+				take_off(ui, stage, plane, pane);
+			}
+			keep
+		});
+		self.badges.retain(|&pane, _| tab.on_plane(pane));
 	}
 
 	/// Badges tile `pane`: its agent just wrote the file it shows.
@@ -173,208 +271,124 @@ impl Chrome {
 	pub(super) fn seen(&mut self, pane: u64) {
 		self.badges.remove(&pane);
 	}
+}
 
-	/// What sheet `pane`'s card calls it (what its agent was asked), once
-	/// it wears one: the ring's back chip names it so.
-	pub(super) fn title(&self, pane: u64) -> Option<&str> {
-		self
-			.cards
-			.iter()
-			.find(|card| card.pane == pane)
-			.map(|card| card.said.title.as_str())
-			.filter(|title| !title.is_empty())
+/// The ring's back chip names the sheet by its prompt.
+pub(super) fn title(app: &Tern, pane: u64) -> Option<&str> {
+	let root = app.stage.pane_root(pane)?;
+	let card = app.ui.component_state::<Card>(root)?.as_ref()?;
+	match &card.face {
+		Face::Sheet(sheet) if !sheet.title.is_empty() => Some(&sheet.title),
+		_ => None,
 	}
 }
 
-/// Takes `card`'s parts off its pane's root.
-fn take_off(ui: &mut Ui<Tern>, card: &Card) {
-	for node in card.look.nodes() {
-		if ui.contains(node) {
-			ui.remove(node);
-		}
-	}
-	if ui.contains(card.root) {
-		for class in ["wp-sheet", "wp-tile", "live"] {
-			ui.remove_class(card.root, class);
-		}
+/// A pane may already have moved to another plane by the time its old
+/// owner is released. Leave the new owner's card intact.
+fn take_off(ui: &mut UiDoc, stage: &Stage, plane: u64, pane: u64) {
+	if let Some(root) = stage.pane_root(pane)
+		&& let Some(Some(card)) = ui.component_state::<Card>(root)
+		&& card.plane == plane
+	{
+		xp::restore(ui, root, plane);
+		ui.patch_component::<Card>(root, None);
 	}
 }
 
 /// Follows the session for Workplane `id`, which shows: each sheet and tile
 /// wears its card, saying what its block does now.
 pub(super) fn sync(app: &mut Tern, id: u64) {
-	let Some(tab) = tab_of(app, id) else {
-		return;
-	};
-	// Each pane on the plane, with the sheet it hangs off when a tile.
-	let lying: Vec<(u64, Option<Sheet>)> = tab
-		.sheets
-		.iter()
-		.flat_map(|s| {
-			std::iter::once((s.pane, None)).chain(s.tiles.iter().map(|t| (t.pane, Some(s.clone()))))
-		})
-		.collect();
-	let sheets = tab.sheets.clone();
 	let Tern { ui, stage, session, .. } = app;
-	let roots: Vec<(u64, Option<NodeId>)> = lying
+	let Some(tab) = session
+		.tabs
 		.iter()
-		.map(|(pane, _)| (*pane, stage.pane_root(*pane)))
-		.collect();
-	let Some(view) = stage.workplane_mut(id) else {
+		.find(|t| t.root == crate::layout::Node::Leaf(id))
+	else {
 		return;
 	};
-	let chrome = &mut view.chrome;
-	// A pane that left the plane, or whose view came anew, takes its card off.
-	chrome.cards.retain(|card| {
-		let keep = roots
-			.iter()
-			.any(|&(pane, root)| pane == card.pane && root == Some(card.root));
-		if !keep {
-			take_off(ui, card);
-		}
-		keep
-	});
+	let Some(view) = stage.registered_mut::<WorkplaneView>(id) else {
+		return;
+	};
+	let view_root = view.root;
+	let mut chrome = std::mem::take(&mut view.chrome);
+	chrome.prune(ui, stage, id, tab);
 	let now = stencil_time::clock::now();
 	let mut live = false;
-	for ((pane, hangs_off), (_, root)) in lying.iter().zip(&roots) {
-		let Some(root) = *root else {
-			continue;
-		};
-		let Some(block) = session.pane(*pane) else {
-			continue;
-		};
-		if !chrome.cards.iter().any(|c| c.pane == *pane) {
-			let look = if hangs_off.is_some() {
-				mount_tile(ui, root, block)
-			} else {
-				mount_sheet(ui, root, *pane)
+	for sheet in &tab.sheets {
+		for pane in sheet.panes() {
+			let (Some(root), Some(block)) = (stage.pane_root(pane), session.pane(pane)) else {
+				continue;
 			};
-			if chrome.armed.insert(root) {
-				arm(ui, root, *pane);
+			chrome.panes.insert(pane);
+			let props = Some(CardProps {
+				plane: id,
+				session,
+				block,
+				sheet: (sheet.pane == pane).then_some(sheet),
+				badge: chrome.badges.get(&pane).copied(),
+				now,
+			});
+			if ui.component_state::<Card>(root).is_some() {
+				ui.patch_component::<Card>(root, props);
+			} else {
+				ui.mount_component::<Card>(root, props);
 			}
-			chrome
-				.cards
-				.push(Card { pane: *pane, root, look, said: Said::default(), facts: None });
+			live |= matches!(
+				ui.component_state::<Card>(root),
+				Some(Some(Card { face: Face::Sheet(sheet), .. })) if sheet.live
+			);
 		}
-		let badge = chrome.badges.get(pane).copied();
-		let Some(card) = chrome.cards.iter_mut().find(|c| c.pane == *pane) else {
-			continue;
-		};
-		let said = if hangs_off.is_some() {
-			Said { kind: block.label(), badge, ..Said::default() }
-		} else {
-			let sheet = sheets.iter().find(|s| s.pane == *pane);
-			let facts = read(card, block);
-			sheet_said(session, sheet, block, facts, now, &card.said)
-		};
-		live |= said.live;
-		write(ui, card, said);
 	}
-	// While an agent works its clock ticks.
 	if live && chrome.timer.is_none() {
-		chrome.timer = Some(ui.after(TICK_MS, move |app: &mut Tern| {
-			if let Some(view) = app.stage.workplane_mut(id) {
-				view.chrome.timer = None;
-			}
-			if super::shown(app) == Some(id) {
-				sync(app, id);
-			}
+		chrome.timer = Some(ui.after_for(view_root, TICK_MS, move |doc| {
+			doc.emit(view_root, super::WorkplaneAction::TickChrome);
 		}));
 	}
+	stage
+		.registered_mut::<WorkplaneView>(id)
+		.expect("mounted plane")
+		.chrome = chrome;
 }
 
-/// Mounts a sheet's parts on pane root `root`.
-fn mount_sheet(ui: &mut Ui<Tern>, root: NodeId, pane: u64) -> Look {
-	ui.add_class(root, "wp-sheet");
-	let head = ui!(ui, root =>
-		<div class="wp-head">
-			<i class="dot"/>
-			<span ref=kind class="kind"/>
-			<span ref=title class="title"/>
-			<span class="grow"/>
-			<span ref=arts class="arts"><i:doc/><span ref=arts_n/></span>
-			<span ref=time class="time"/>
-		</div>
-	);
-	let foot = ui!(ui, root =>
-		<div class="wp-foot" aria-hidden="true">
-			<i class="spin"/>
-			<span ref=act class="act"/>
-			<span ref=n class="n"/>
-		</div>
-	);
-	let fog = ui!(ui, root => <div class="wp-fog" aria-hidden="true"/>).root;
-	let glint = ui!(ui, root => <div class="wp-glint" aria-hidden="true"/>).root;
-	let scan_t = ui!(ui, root => <div class="wp-scan t" aria-hidden="true"/>).root;
-	let scan_b = ui!(ui, root => <div class="wp-scan b" aria-hidden="true"/>).root;
-	let handle = head.root;
-	ui.on(handle, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		head_press(app, pane, ev);
-	});
-	ui.on(handle, EventKind::DblClick, move |app: &mut Tern, ev: &mut Event| {
+fn press(doc: &mut UiDoc, root: NodeId, ev: &mut Event) {
+	if ev.button == PointerButton::Auxiliary {
+		ev.prevent();
 		ev.stop();
-		if let Some(plane) = app.session.workplane_of(pane) {
-			super::frame(app, plane, pane);
-		}
-	});
-	Look::Sheet {
-		head:   handle,
-		kind:   head.kind,
-		title:  head.title,
-		arts:   head.arts,
-		arts_n: head.arts_n,
-		time:   head.time,
-		foot:   foot.root,
-		act:    foot.act,
-		n:      foot.n,
-		decor:  [fog, glint, scan_t, scan_b],
+		doc.emit(ev.current, CardAction::Close);
+		return;
+	}
+	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary) {
+		ev.stop();
+	}
+	if let Some(Some(card)) = doc.component_state::<Card>(root) {
+		let pane = card.pane;
+		let mut ev = ev.clone();
+		super::super::defer(doc, move |app| head_press(app, pane, &mut ev));
 	}
 }
 
-/// Mounts a tile's head on pane root `root`, the icon of what `block` is.
-fn mount_tile(ui: &mut Ui<Tern>, root: NodeId, block: &Pane) -> Look {
-	ui.add_class(root, "wp-tile");
-	let (head, name, badge) = if block.page().is_some() {
-		let r = ui!(ui, root =>
-			<div class="wp-tile-head">
-				<i:globe/><span ref=name class="name"/><span ref=badge class="badge"/>
-			</div>
-		);
-		(r.root, r.name, r.badge)
-	} else if block.file().is_some() {
-		let r = ui!(ui, root =>
-			<div class="wp-tile-head">
-				<i:doc/><span ref=name class="name"/><span ref=badge class="badge"/>
-			</div>
-		);
-		(r.root, r.name, r.badge)
-	} else {
-		let r = ui!(ui, root =>
-			<div class="wp-tile-head">
-				<i:terminal/><span ref=name class="name"/><span ref=badge class="badge"/>
-			</div>
-		);
-		(r.root, r.name, r.badge)
-	};
-	Look::Tile { head, name, badge }
-}
-
-/// Listens on pane root `root` (pane `pane`) for a click that goes in.
-fn arm(ui: &mut Ui<Tern>, root: NodeId, pane: u64) {
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| click(app, pane, ev));
+/// Listen for clicks only while the pane actually wears a card. Its
+/// ordinary block listeners still own controls, selections and XP.
+fn enter(doc: &mut UiDoc, ev: &mut Event) {
+	if ev.button != PointerButton::Primary
+		|| !matches!(doc.component_state::<Card>(ev.current), Some(Some(_)))
+		|| doc.has_class(ev.current, "xp")
+		|| doc.closest(ev.target, CONTROLS).is_some()
+		|| !stencil_ui::input::selection_text(doc).is_empty()
+	{
+		return;
+	}
+	ev.stop();
+	doc.emit(ev.current, CardAction::Enter);
 }
 
 /// A press on sheet `pane`'s head: it takes the focus and moves by the
 /// primary button; the secondary opens its block's menu.
-fn head_press(app: &mut Tern, pane: u64, ev: &mut Event) {
+fn head_press(app: &mut Tern, pane: u64, ev: &mut stencil_ui::Event) {
 	let secondary =
 		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
-	if super::super::panedrag::middle_close(app, pane, ev) {
-		return;
-	}
 	super::grab(app, pane, ev);
 	if secondary {
-		ev.stop();
 		menus::pane_menu(app, pane, GridMenu { x: ev.x, y: ev.y, ..GridMenu::default() });
 	}
 }
@@ -382,7 +396,7 @@ fn head_press(app: &mut Tern, pane: u64, ev: &mut Event) {
 /// A click on pane `pane` on the plane: a sheet or tile goes in, unless it
 /// landed on a control or the head, ended a selection or a surface shows it
 /// already; a sheet its ring turned away turns back to the front.
-fn click(app: &mut Tern, pane: u64, ev: &mut Event) {
+fn click(app: &mut Tern, pane: u64) {
 	let Some(id) = app
 		.session
 		.workplane_of(pane)
@@ -390,24 +404,22 @@ fn click(app: &mut Tern, pane: u64, ev: &mut Event) {
 	else {
 		return;
 	};
-	if ev.button != PointerButton::Primary
-		|| app.ui.closest(ev.target, CONTROLS).is_some()
-		|| !stencil_ui::input::selection_text(app.ui.document()).is_empty()
-		|| app
-			.stage
-			.workplane(id)
-			.is_some_and(|view| view.xp.is_open())
+	if app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.is_some_and(|view| view.xp.is_open())
 	{
 		return;
 	}
 	let tile = app.session.tile(pane).is_some();
 	if !tile && ring::press_sheet(app, id, pane) {
-		ev.stop();
 		return;
 	}
-	ev.stop();
 	let target = if tile {
-		if let Some(view) = app.stage.workplane_mut(id) {
+		if let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+		{
 			view.chrome.seen(pane);
 		}
 		xp::Target::Tile(pane)
@@ -417,85 +429,68 @@ fn click(app: &mut Tern, pane: u64, ev: &mut Event) {
 	xp::open(app, id, target);
 }
 
-/// What `card`'s sheet `block` says in its chat's document, live or ended
-/// ([`agents::chat`]): read again only once its screen drew.
-fn read(card: &mut Card, block: &Pane) -> Facts {
-	let Some(term) = block.term.as_ref().or(block.ended.as_ref()) else {
-		return Facts::default();
-	};
-	let version = term.screen().version();
-	match &card.facts {
-		Some((seen, facts)) if *seen == version => facts.clone(),
-		_ => {
-			let facts = agents::chat(block).map_or_default(|surface| Facts::of(surface.doc()));
-			card.facts = Some((version, facts.clone()));
-			facts
-		},
-	}
-}
-
-/// What sheet `block`'s card says at `now`, given what its omp's document
-/// says (`facts`) and what the card said last (`before`): a clock that
-/// stopped keeps what it showed.
-fn sheet_said(
-	session: &Session,
-	sheet: Option<&Sheet>,
-	block: &Pane,
-	facts: Facts,
-	now: jiff::Timestamp,
-	before: &Said,
-) -> Said {
-	let live = block.working() || facts.working.is_some() || facts.running > 0;
-	let time = match block.signals.since.filter(|_| live) {
-		Some(since) => duration(Duration::try_from(now.duration_since(since)).unwrap_or_default()),
-		None => before.time.clone(),
-	};
-	let act = if live && facts.running > 0 {
-		tr!("stage.workplane.waiting_on", count = facts.running)
-	} else if live {
-		facts
-			.working
-			.filter(|label| !label.is_empty())
-			.unwrap_or_else(|| tr!("stage.workplane.working").into_owned())
-	} else {
-		match block.state() {
-			Some(State::Blocked) => tr!("stage.workplane.needs_you").into_owned(),
-			Some(State::Error) => tr!("stage.workplane.failed").into_owned(),
-			Some(State::Done) => tr!("stage.workplane.done").into_owned(),
-			// Its prompt waits for its program to take input.
-			_ if block.agent.prompt.is_some() => tr!("stage.workplane.starting").into_owned(),
-			_ if facts.prompt.is_some() || !before.time.is_empty() => {
-				tr!("stage.workplane.done").into_owned()
+impl SheetFace {
+	fn update(&mut self, session: &Session, sheet: &Sheet, block: &Pane, now: jiff::Timestamp) {
+		let version = block
+			.term
+			.as_ref()
+			.or(block.ended.as_ref())
+			.map(|term| term.screen().version());
+		match version {
+			Some(v) if self.facts.as_ref().is_none_or(|(seen, _)| *seen != v) => {
+				let facts = agents::chat(block).map_or_default(|surface| Facts::of(surface.doc()));
+				self.facts = Some((v, facts));
 			},
-			_ => tr!("stage.workplane.ready").into_owned(),
+			None => self.facts = None,
+			Some(_) => {},
 		}
-	};
-	let kind = if block.is_agent() {
-		tr!("stage.workplane.kind_agent")
-	} else {
-		tr!("stage.workplane.kind_shell")
-	};
-	let arts = sheet.map_or(0, |s| {
-		s.tiles
+		let empty = Facts::default();
+		let facts = self.facts.as_ref().map_or(&empty, |(_, facts)| facts);
+		self.live = block.working() || facts.working.is_some() || facts.running > 0;
+		if let Some(since) = block.signals.since.filter(|_| self.live) {
+			self.time = duration(Duration::try_from(now.duration_since(since)).unwrap_or_default());
+		}
+		self.act = if self.live && facts.running > 0 {
+			tr!("stage.workplane.waiting_on", count = facts.running)
+		} else if self.live {
+			facts
+				.working
+				.as_ref()
+				.filter(|label| !label.is_empty())
+				.cloned()
+				.unwrap_or_else(|| tr!("stage.workplane.working").into_owned())
+		} else {
+			match block.state() {
+				Some(State::Blocked) => tr!("stage.workplane.needs_you").into_owned(),
+				Some(State::Error) => tr!("stage.workplane.failed").into_owned(),
+				Some(State::Done) => tr!("stage.workplane.done").into_owned(),
+				_ if block.agent.prompt.is_some() => tr!("stage.workplane.starting").into_owned(),
+				_ if facts.prompt.is_some() || !self.time.is_empty() => {
+					tr!("stage.workplane.done").into_owned()
+				},
+				_ => tr!("stage.workplane.ready").into_owned(),
+			}
+		};
+		self.kind = if block.is_agent() {
+			tr!("stage.workplane.kind_agent")
+		} else {
+			tr!("stage.workplane.kind_shell")
+		}
+		.into_owned();
+		self.arts = sheet
+			.tiles
 			.iter()
 			.filter(|t| session.pane(t.pane).is_some_and(|p| p.file().is_some()))
-			.count()
-	});
-	Said {
-		kind: kind.into_owned(),
-		title: facts
-			.prompt
-			.or_else(|| block.agent.prompt.clone())
-			.unwrap_or_else(|| block.label()),
-		live,
-		time,
-		act,
-		n: match facts.tools {
+			.count();
+		if let Some(prompt) = facts.prompt.as_ref().or(block.agent.prompt.as_ref()) {
+			self.title.clone_from(prompt);
+		} else {
+			self.title = block.label();
+		}
+		self.n = match facts.tools {
 			0 => String::new(),
 			count => tr!("stage.workplane.tools", count = count),
-		},
-		arts,
-		badge: None,
+		};
 	}
 }
 
@@ -593,57 +588,6 @@ fn text(doc: &Document, node: &Node) -> String {
 	let mut out = String::new();
 	collect(doc, node, &mut out);
 	out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Writes what `said` changed of `card`.
-fn write(ui: &mut Ui<Tern>, card: &mut Card, said: Said) {
-	if card.said == said {
-		return;
-	}
-	let before = std::mem::replace(&mut card.said, said);
-	let said = &card.said;
-	let changed = |a: &str, b: &str| a != b;
-	match card.look {
-		Look::Sheet { kind, title, arts, arts_n, time, act, n, .. } => {
-			if changed(&before.kind, &said.kind) {
-				ui.set_text(kind, &said.kind);
-			}
-			if changed(&before.title, &said.title) {
-				ui.set_text(title, &tr!("stage.workplane.sheet_title", title = said.title.as_str()));
-				ui.set_attr(title, "title", said.title.clone());
-			}
-			if changed(&before.time, &said.time) {
-				ui.set_text(time, &said.time);
-			}
-			if changed(&before.act, &said.act) {
-				ui.set_text(act, &said.act);
-			}
-			if changed(&before.n, &said.n) {
-				ui.set_text(n, &said.n);
-			}
-			if before.arts != said.arts {
-				ui.toggle_class(arts, "on", said.arts > 0);
-				ui.set_text(arts_n, &said.arts.to_string());
-			}
-			if before.live != said.live {
-				ui.toggle_class(card.root, "live", said.live);
-			}
-		},
-		Look::Tile { name, badge, .. } => {
-			if changed(&before.kind, &said.kind) {
-				ui.set_text(name, &said.kind);
-			}
-			if before.badge != said.badge {
-				let word = match said.badge {
-					Some(Badge::New) => tr!("stage.workplane.badge_new"),
-					Some(Badge::Updated) => tr!("stage.workplane.badge_updated"),
-					None => "".into(),
-				};
-				ui.set_text(badge, &word);
-				ui.toggle_class(badge, "on", said.badge.is_some());
-			}
-		},
-	}
 }
 
 #[cfg(test)]

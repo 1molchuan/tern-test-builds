@@ -147,7 +147,7 @@ struct Entry {
 	/// Its container window (the controller's parent).
 	frame:      windows_sys::Win32::Foundation::HWND,
 	/// How it shows.
-	look:       WebViewLook,
+	look:       Rc<WebViewLook>,
 	/// An address to load once the controller exists and the scroll script
 	/// is registered ([`Entry::scripted`]).
 	pending:    Option<String>,
@@ -225,7 +225,7 @@ impl WebViews {
 		self.views.borrow_mut().push(Entry {
 			id,
 			frame,
-			look: WebViewLook::default(),
+			look: Rc::default(),
 			pending: (!url.is_empty()).then(|| url.to_owned()),
 			scripted: false,
 			rect,
@@ -258,8 +258,14 @@ impl WebViews {
 
 	/// Places every web view again for a new DPI.
 	pub fn rescale(&self, scale: f64) {
-		for entry in self.views.borrow_mut().iter_mut() {
-			place(entry, scale);
+		let placements: Vec<_> = self
+			.views
+			.borrow_mut()
+			.iter_mut()
+			.map(|e| placement(e, scale))
+			.collect();
+		for (bounds, controller) in placements {
+			place(&bounds, controller.as_ref());
 		}
 	}
 
@@ -277,14 +283,15 @@ impl WebViews {
 		if held {
 			shared.take_focus_back();
 		}
-		{
+		let (frame, visible, controller) = {
 			let mut views = self.views.borrow_mut();
 			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 				return;
 			};
 			entry.visible = visible;
-			show(entry);
-		}
+			(entry.frame, shown(entry), entry.controller.clone())
+		};
+		show(frame, visible, controller.as_ref());
 		self.settle_focus(id);
 	}
 
@@ -295,8 +302,15 @@ impl WebViews {
 	/// `WebView2` registration id arrives asynchronously, and Windows 11's
 	/// `WebView2` already draws overlay scrollbars. A page the new look hides
 	/// or stops taking input gives the window the focus it held.
-	pub fn update(&self, shared: &Shared, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
-		let released = {
+	pub fn update(
+		&self,
+		shared: &Shared,
+		id: WebViewId,
+		rect: DRect,
+		look: Option<Rc<WebViewLook>>,
+	) {
+		let changed = look.is_some();
+		let (bounds, controller, visible, released) = {
 			let mut views = self.views.borrow_mut();
 			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 				return;
@@ -304,17 +318,20 @@ impl WebViews {
 			let held = holds_focus(entry.frame);
 			entry.rect = rect;
 			if let Some(look) = look {
-				entry.look.clone_from(look);
 				entry.escapes.set(look.escapes);
+				entry.look = look;
 			}
-			place(entry, shared.scale.get());
-			if look.is_some() {
-				show(entry);
-				// SAFETY: this thread's own child window.
-				unsafe { EnableWindow(entry.frame, i32::from(entry.look.interactive)) };
-			}
-			held && !(shown(entry) && entry.look.interactive)
+			let visible = shown(entry);
+			let released = held && !(visible && entry.look.interactive);
+			let (bounds, controller) = placement(entry, shared.scale.get());
+			(bounds, controller, visible, released)
 		};
+		place(&bounds, controller.as_ref());
+		if changed {
+			show(bounds.frame, visible, controller.as_ref());
+			// SAFETY: this thread's own child window.
+			unsafe { EnableWindow(bounds.frame, i32::from(bounds.look.interactive)) };
+		}
 		if released {
 			shared.take_focus_back();
 		}
@@ -324,21 +341,18 @@ impl WebViews {
 	/// Stacks the containers in `order`, back to front, above the ones it
 	/// leaves out.
 	pub fn order(&self, order: &[WebViewId]) {
-		let views = self.views.borrow();
 		for id in order {
-			if let Some(entry) = views.iter().find(|e| e.id == *id) {
+			let frame = self
+				.views
+				.borrow()
+				.iter()
+				.find(|e| e.id == *id)
+				.map(|e| e.frame);
+			if let Some(frame) = frame {
 				// SAFETY: this thread's own child window; only its z-order
 				// changes.
 				unsafe {
-					SetWindowPos(
-						entry.frame,
-						HWND_TOP,
-						0,
-						0,
-						0,
-						0,
-						SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-					);
+					SetWindowPos(frame, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 				}
 			}
 		}
@@ -348,14 +362,17 @@ impl WebViews {
 	/// where a view the WPE engine drew stood
 	/// ([`wpe::Views::recover`](super::wpe::Views::recover)).
 	pub fn restack(&self, id: WebViewId, above: windows_sys::Win32::Foundation::HWND) {
-		let views = self.views.borrow();
-		let Some(entry) = views.iter().find(|e| e.id == id) else {
-			return;
-		};
+		let frame = self
+			.views
+			.borrow()
+			.iter()
+			.find(|e| e.id == id)
+			.map(|e| e.frame);
+		let Some(frame) = frame else { return };
 		let after = if above.is_null() { HWND_TOP } else { above };
 		// SAFETY: this thread's own child window; only its z-order changes.
 		unsafe {
-			SetWindowPos(entry.frame, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+			SetWindowPos(frame, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 		}
 	}
 
@@ -742,11 +759,14 @@ fn shown(entry: &Entry) -> bool {
 }
 
 /// Shows `entry`'s container while [`shown`].
-fn show(entry: &Entry) {
-	let shown = shown(entry);
+fn show(
+	frame: windows_sys::Win32::Foundation::HWND,
+	shown: bool,
+	controller: Option<&ICoreWebView2Controller>,
+) {
 	// SAFETY: this thread's own child window.
-	unsafe { ShowWindow(entry.frame, if shown { SW_SHOWNA } else { SW_HIDE }) };
-	if let Some(controller) = &entry.controller {
+	unsafe { ShowWindow(frame, if shown { SW_SHOWNA } else { SW_HIDE }) };
+	if let Some(controller) = controller {
 		// SAFETY: a live controller on its own thread.
 		let _ = unsafe { controller.SetIsVisible(shown) };
 	}
@@ -755,14 +775,21 @@ fn show(entry: &Entry) {
 /// Places `entry`'s container at the part of its page its clip leaves (the
 /// window's pixels), the page inside it, and shapes the container to the
 /// page's corners minus its holes.
-fn place(entry: &mut Entry, scale: f64) {
-	let page = arrange(entry.frame, entry.rect, &entry.look, &mut entry.shaped, scale);
-	if let Some(controller) = &entry.controller {
+fn placement(entry: &mut Entry, scale: f64) -> (Placement, Option<ICoreWebView2Controller>) {
+	(
+		Placement::new(entry.frame, entry.rect, &entry.look, &mut entry.shaped, scale),
+		entry.controller.clone(),
+	)
+}
+
+fn place(bounds: &Placement, controller: Option<&ICoreWebView2Controller>) {
+	let page = bounds.apply();
+	if let Some(controller) = controller {
 		// A uniformly scaled page is a page zoom: WebView2 keeps the layout
 		// viewport at the bounds over the zoom and maps input itself, so the
 		// scale and the page's own zoom multiply. Set only when it changes
 		// (each change re-renders the page).
-		let want = entry.look.zoom * entry.look.page_zoom;
+		let want = bounds.look.zoom * bounds.look.page_zoom;
 		let mut current = 1.0;
 		// SAFETY: a live controller on its own thread.
 		unsafe {
@@ -775,15 +802,54 @@ fn place(entry: &mut Entry, scale: f64) {
 	}
 }
 
+/// Native placement detached from the view table before SetWindowPos
+/// synchronously dispatches window messages.
+pub(super) struct Placement {
+	pub(super) frame: windows_sys::Win32::Foundation::HWND,
+	rect:             DRect,
+	pub(super) look:  Rc<WebViewLook>,
+	region:           Region,
+	scale:            f64,
+}
+
+#[derive(Clone, Copy)]
+enum Region {
+	Keep,
+	Clear,
+	Set,
+}
+
+impl Placement {
+	pub(super) fn new(
+		frame: windows_sys::Win32::Foundation::HWND,
+		rect: DRect,
+		look: &Rc<WebViewLook>,
+		shaped: &mut bool,
+		scale: f64,
+	) -> Self {
+		let shape = look.radius.to_array().iter().any(|r| *r > 0.0) || !look.holes.is_empty();
+		let region = match (std::mem::replace(shaped, shape), shape) {
+			(_, true) => Region::Set,
+			(true, false) => Region::Clear,
+			(false, false) => Region::Keep,
+		};
+		Self { frame, rect, look: Rc::clone(look), region, scale }
+	}
+
+	pub(super) fn apply(&self) -> RECT {
+		arrange(self.frame, self.rect, &self.look, self.region, self.scale)
+	}
+}
+
 /// Places a web view's container `frame` at the part of its page (`rect`,
 /// points) that `look`'s clip leaves (the window's pixels at `scale`), and
 /// shapes it to the page's corners minus its holes (`shaped`: it has a
 /// region). Returns the page's box inside the container, in pixels.
-pub(super) fn arrange(
+fn arrange(
 	frame: windows_sys::Win32::Foundation::HWND,
 	rect: DRect,
 	look: &WebViewLook,
-	shaped: &mut bool,
+	region: Region,
 	scale: f64,
 ) -> RECT {
 	let px = |v: f64| (v * scale).round() as i32;
@@ -808,18 +874,17 @@ pub(super) fn arrange(
 		right:  px(r.x + r.w.max(0.0)) - left,
 		bottom: px(r.y + r.h.max(0.0)) - top,
 	};
-	let shape = look.radius.to_array().iter().any(|r| *r > 0.0) || !look.holes.is_empty();
 	// SAFETY: regions created here are handed to the window (which owns
 	// them from `SetWindowRgn`) or deleted.
 	unsafe {
-		if !shape {
-			// Clearing a region redraws the window: only when it has one.
-			if std::mem::take(shaped) {
+		match region {
+			Region::Keep => return page,
+			Region::Clear => {
 				SetWindowRgn(frame, std::ptr::null_mut(), 1);
-			}
-			return page;
+				return page;
+			},
+			Region::Set => {},
 		}
-		*shaped = true;
 		let scaled = look.radius * look.zoom;
 		let radius = scaled.to_array().map(px);
 		let region = rounded_region(page, radius);
@@ -1126,7 +1191,7 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 	}
 	#[cfg(feature = "webview-drive")]
 	let driver;
-	let (pending, file) = {
+	let (pending, file, bounds, controller, visible) = {
 		let mut views = shared.webviews.views.borrow_mut();
 		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
 			drop(views);
@@ -1139,8 +1204,8 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		entry.web = Some(web.clone());
 		// Without its handlers no registration completes: nothing to wait for.
 		entry.scripted |= subscribed.is_err();
-		place(entry, shared.scale.get());
-		show(entry);
+		let (bounds, controller) = placement(entry, shared.scale.get());
+		let visible = shown(entry);
 		#[cfg(feature = "webview-drive")]
 		{
 			driver = entry.driver.clone();
@@ -1152,8 +1217,10 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		} else {
 			None
 		};
-		(pending, Rc::clone(&entry.file))
+		(pending, Rc::clone(&entry.file), bounds, controller, visible)
 	};
+	place(&bounds, controller.as_ref());
+	show(bounds.frame, visible, controller.as_ref());
 	// A page driven before its controller arrived gets its driver's scripts
 	// before its first load.
 	#[cfg(feature = "webview-drive")]

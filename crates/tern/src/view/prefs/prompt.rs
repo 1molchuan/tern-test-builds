@@ -28,7 +28,7 @@
 //! between options, ⏎ or Space picks one; ↑ on the first and ↓ on the last
 //! go on to the page's rows around it. Each sample lays out once its
 //! element is laid out, again whenever that element changes size (the
-//! sheet's width, a row the search shows; its size observer, [`resized`])
+//! sheet's width, a row the search shows; [`Document::observe_size`])
 //! or draws another bar; a new font size or theme rebuilds the page.
 //!
 //! [`Session::set_prompt_style`]: crate::session::Session::set_prompt_style
@@ -41,27 +41,28 @@ use stencil_kit::{
 use stencil_term::{
 	Layout, PromptBar, PromptConfig, PromptStyle, ShellState, Values,
 	prompt_bar::{
-		design::{Fill, Frame, Parts, PromptChar, TermColors},
+		design::{Fill, Frame, Parts, PromptChar, Resolved, TermColors},
 		model,
 	},
 };
 use stencil_termview::PromptSample;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, Ui, css::Property as P, gfx::Size, ui};
+use stencil_ui::{Document, Event, Key, NodeId, Signal, Tag, ui};
 
-use super::Tern;
+use super::{Tern, TernPrefsModel};
 use crate::{
 	settings::{
 		Settings, localized_prompt_style_label,
 		prompt::{Part, Pick, with},
 	},
-	view::zoom,
+	view::defer,
 };
 
 /// Font size of the samples (px) at the default font: a little under the
 /// grid's, so a prompt's usual width fits the sheet. Like the sheet they
-/// scale with the font size ([`zoom::factor`]), drawn by the renderer at
-/// that size under a counter-zoom (the grid sizes itself in window px).
+/// scale with the font size ([`crate::view::zoom::factor`]), drawn by the
+/// renderer at that size under a counter-zoom (the grid sizes itself in window
+/// px).
 pub(super) const FONT: u16 = 11;
 
 /// The samples' row height as a multiple of [`FONT`]: a terminal row's
@@ -73,43 +74,34 @@ const LINE_HEIGHT: f32 = 1.2;
 /// (ms): a sweep across a list sends one preview, not one per option.
 const PREVIEW_DELAY: f64 = 60.0;
 
-/// The mounted pickers.
-#[derive(Default)]
-pub struct Picker {
-	/// The preset row (`.pf-row`).
-	presets:  Option<NodeId>,
-	/// The preset row's state line: "Custom" and the reset button.
-	state:    Option<NodeId>,
-	/// Each preset's option and sample, in [`PromptStyle::ALL`] order.
-	styles:   Vec<(NodeId, Swatch)>,
-	/// Each part's picker.
-	parts:    Vec<PartRow>,
-	/// The rows of the switches (blank line, collapse) and the prompt
-	/// character's own field, dimmed with the rest.
-	switches: Vec<NodeId>,
-	/// The prompt character's own field.
-	own_char: Option<NodeId>,
-	/// The font zoom the samples were mounted at.
-	zoom:     f32,
-	/// The background the samples were drawn for (palettes have a light and
-	/// a dark variant; the Tern palette tints from the colors).
-	dark:     Look,
+/// One input for every row, including rows mounted off-document during search.
+#[derive(PartialEq)]
+struct Design {
+	config:  PromptConfig,
+	current: Resolved,
+	preset:  Resolved,
+	enabled: bool,
 }
 
-/// A part's picker.
-struct PartRow {
-	/// The part.
-	part:    Part,
-	/// Its row (`.pf-row`, dimmed when the part does nothing).
-	row:     NodeId,
-	/// Its options: the pick, the option element and its sample.
-	options: Vec<(Pick, NodeId, Swatch)>,
+impl Design {
+	fn new(settings: &Settings) -> Self {
+		let config = settings.prompt_config();
+		let preset = drawn(&PromptConfig { style: config.style, parts: Parts::default() }).resolve();
+		Self { current: config.resolve(), preset, config, enabled: settings.native_prompt }
+	}
+
+	fn editable(&self) -> bool {
+		self.enabled && self.config.style != PromptStyle::Imported
+	}
+
+	fn custom(&self) -> bool {
+		self.config.style != PromptStyle::Imported && !self.config.parts.is_preset()
+	}
 }
 
-/// What the pickers preview on every terminal while an option is hovered or
-/// focused; kept outside [`Picker`] so a rebuilt page keeps it.
+/// The preview outlives a rebuilt page, but not its preferences host.
 #[derive(Default)]
-pub struct Preview {
+struct Preview {
 	/// The previewed design, if an option is hovered or focused.
 	want:  Option<PromptConfig>,
 	/// The design the panes were last told to preview (`None`: none, they
@@ -119,52 +111,17 @@ pub struct Preview {
 	timer: Option<stencil_ui::TimerId>,
 }
 
-/// A sample in its swatch.
-pub(super) struct Swatch {
-	/// The element it draws in (`.tn-ps-sw`).
-	pub sw:     NodeId,
-	/// The drawn sample.
-	pub sample: PromptSample,
-}
-
-impl Swatch {
-	/// Mounts `bar` into swatch `sw` for font zoom `zoom`: at [`FONT`] ×
-	/// `zoom` px, its root zoomed by 1 / `zoom` so the grid lays out in
-	/// window px under the zoomed sheet. `resized` lays it out as its
-	/// element is laid out and changes size (its size observer).
-	pub(super) fn mount(
-		ui: &mut Ui<Tern>,
-		sw: NodeId,
-		bar: PromptBar,
-		zoom: f32,
-		resized: fn(&mut Tern, NodeId, Size),
-	) -> Self {
-		#[expect(
-			clippy::cast_possible_truncation,
-			clippy::cast_sign_loss,
-			reason = "a small positive font size"
-		)]
-		let font = (f32::from(FONT) * zoom).round().max(1.0) as u16;
-		let sample = PromptSample::mount(ui, sw, bar, font, LINE_HEIGHT);
-		if let Some(&root) = ui.children(sw).last() {
-			ui.style(root).set(P::Zoom, 1.0 / zoom);
-		}
-		ui.observe_size(sample.el(), resized);
-		Self { sw, sample }
-	}
-
-	/// Draws `bar` instead, mounted afresh at font zoom `zoom` and observed
-	/// by `resized` ([`Swatch::mount`]).
-	pub(super) fn remount(
-		&mut self,
-		ui: &mut Ui<Tern>,
-		bar: PromptBar,
-		zoom: f32,
-		resized: fn(&mut Tern, NodeId, Size),
-	) {
-		ui.clear_children(self.sw);
-		*self = Self::mount(ui, self.sw, bar, zoom, resized);
-	}
+/// The swatch owns the renderer and its size subscription inside `termview`.
+/// A new bar invalidates the renderer's measurement, just like a change of
+/// width.
+pub(super) fn draw(doc: &mut Document, sw: NodeId, bar: PromptBar, zoom: f32, full: bool) {
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "a small positive font size"
+	)]
+	let font = (f32::from(FONT) * zoom).round().max(1.0) as u16;
+	PromptSample::show(doc, sw, bar, font, LINE_HEIGHT, zoom, full);
 }
 
 // ------------------------------------------------------------- samples
@@ -269,45 +226,58 @@ fn pick_bar(config: &PromptConfig, pick: &Pick, dark: Look) -> PromptBar {
 
 /// Builds the preset and part rows and the blank-line switch into section
 /// `sec` (the segment designer and [`build_collapse`] go after them).
-pub fn build(app: &mut Tern, sec: NodeId) {
-	let (zoom, dark) = (zoom::factor(app), look(app));
-	app.prefs.prompt = Picker { zoom, dark, ..Picker::default() };
-	build_presets(app, sec);
+pub(super) fn build(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
+	sec: NodeId,
+) {
+	let design = Signal::new(Design::new(&model.settings));
+	doc.set_state(prefs.root(), design.clone());
+	build_presets(doc, prefs, model, sec, &design);
 	for part in Part::ALL {
-		build_part(app, sec, part);
-		if part == Part::Char {
-			build_own_char(app);
-		}
+		build_part(doc, prefs, model, sec, part, &design);
 	}
 	let spaced = switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.prompt.blank_line"),
 		&stencil_i18n::tr!("prefs.prompt.a_blank_line_above_each_prompt_between"),
 		|s| s.prompt_config().resolve().spaced,
 		set_spaced,
 	);
-	if let Some(row) = app.ui.parent(spaced) {
-		app.prefs.prompt.switches.push(row);
-	}
+	bind_enabled(doc, prefs, spaced);
 }
 
 /// Builds the collapse switch into section `sec`, last in the section, and
 /// shows the saved design on the page.
-pub fn build_collapse(app: &mut Tern, sec: NodeId) {
+pub(super) fn build_collapse(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
+	sec: NodeId,
+) {
 	let collapse = switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.prompt.collapse_past_prompts"),
 		&stencil_i18n::tr!("prefs.prompt.earlier_prompts_shrink_to_their_prompt_character"),
 		|s| s.prompt_parts.collapse,
 		|s, v| s.prompt_parts.collapse = v,
 	);
-	if let Some(row) = app.ui.parent(collapse) {
-		app.prefs.prompt.switches.push(row);
+	bind_enabled(doc, prefs, collapse);
+}
+
+pub(super) fn bind_enabled(doc: &mut Document, prefs: kit::Prefs, ctl: NodeId) {
+	if let Some(row) = doc.parent(ctl)
+		&& let Some(design) = doc.state::<Signal<Design>>(prefs.root()).cloned()
+	{
+		design.bind(doc, row, |doc, row, d| doc.toggle_class(row, "off", !d.editable()));
 	}
-	// The samples were just drawn with the saved design.
-	mark(app);
 }
 
 /// Stores the blank-line switch over the preset (`None` when it is the
@@ -318,374 +288,345 @@ fn set_spaced(settings: &mut Settings, on: bool) {
 }
 
 /// The preset row: every [`PromptStyle`] as it comes.
-fn build_presets(app: &mut Tern, sec: NodeId) {
+fn build_presets(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &TernPrefsModel,
+	sec: NodeId,
+	design: &Signal<Design>,
+) {
 	let hint = stencil_i18n::tr!("prefs.prompt.hint");
-	let ctl = row(app, sec, &stencil_i18n::tr!("prefs.prompt.start_from"), &hint);
-	stack(app, ctl);
-	let settings = &app.session.settings;
-	let (chosen, collapse) = (settings.prompt_style, settings.prompt_parts.collapse);
-	let Picker { zoom, dark, .. } = app.prefs.prompt;
-	let ui = &mut app.ui;
-	let holder = ui.parent(ctl);
+	let ctl = row(doc, prefs, sec, &stencil_i18n::tr!("prefs.prompt.start_from"), &hint);
+	stack(doc, ctl);
+	let (zoom, dark) = (model.zoom, model.prompt_look);
+	let holder = doc.parent(ctl);
 	if let Some(holder) = holder {
 		// Search finds the presets by name too.
 		let names = PromptStyle::ALL.map(localized_prompt_style_label).join(" ");
 		let q = format!("prompt preset style {hint} {names}").to_lowercase();
-		ui.set_attr(holder, "data-q", q);
+		doc.set_attr(holder, "data-q", q);
+		design.bind(doc, holder, |doc, row, d| doc.toggle_class(row, "off", !d.enabled));
 	}
-	let state = ui!(ui, ctl => <div class="tn-pp-state"/>).root;
-	let list = ui!(ui, ctl =>
-		<div class="tn-ps" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.prompt.start_from")} on:keydown={key}
-			on:pointerleave={leave} on:focusout={focus_out}/>
-	)
-	.root;
-	let mut styles = Vec::with_capacity(PromptStyle::ALL.len());
+	#[derive(Clone, Copy)]
+	struct ResetParts;
+	let state = doc.create(Tag::Div);
+	doc.append(ctl, state);
+	doc.on_action(state, move |doc, _: &ResetParts| {
+		reset_parts(doc, prefs);
+		true
+	});
+	design.bind(doc, state, |doc, state, d| {
+		let label = localized_prompt_style_label(d.config.style);
+		ui!(patch doc, state =>
+			<div class="tn-pp-state">
+				if d.custom() {
+					<span class="cap">{stencil_i18n::tr!("prefs.prompt.your_parts_over_label", label = label.as_ref())}</span>
+					<button class="btn sm" title={stencil_i18n::tr!("prefs.prompt.reset_to_label", label = label.as_ref())}
+						on:click={ResetParts}><i:undo/>{stencil_i18n::tr!("prefs.prompt.reset_to_label", label = label.as_ref())}</button>
+				}
+			</div>
+		);
+	});
+	let list = doc.create(Tag::Div);
+	doc.append(ctl, list);
+	ui!(patch doc, list =>
+		<div class="tn-ps" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.prompt.start_from")}
+			on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, prefs, ev)}
+			on:pointerleave={move |doc: &mut Document, ev: &mut Event| leave(doc, prefs, ev)}
+			on:focusout={move |doc: &mut Document, ev: &mut Event| focus_out(doc, prefs, ev)}/>
+	);
 	for style in PromptStyle::ALL {
-		let on = style == chosen;
 		let label = localized_prompt_style_label(style);
-		let r = ui!(ui, list =>
-			<button class="tn-ps-o" class:on={on} role="radio" aria-checked={on.to_string()}
+		let btn = doc.create(Tag::Button);
+		doc.append(list, btn);
+		let mut sw = NodeId::default();
+		ui!(patch doc, btn =>
+			<button class="tn-ps-o" role="radio"
 				aria-label={label.clone()} data-style={style.name()}
-				on:pointerenter={move |app: &mut Tern, _| hover_preset(app, style, false)}
-				on:focus={move |app: &mut Tern, _| hover_preset(app, style, true)}
-				on:click={move |app: &mut Tern, _| pick_preset(app, style)}>
-				<span ref=head class="tn-ps-h"><span class="nm">{label}</span></span>
-				<span ref=sw class="tn-ps-sw"/>
+				on:pointerenter={move |doc: &mut Document, _| hover_preset(doc, prefs, style, false)}
+				on:focus={move |doc: &mut Document, _| hover_preset(doc, prefs, style, true)}
+				on:click={move |doc: &mut Document, _| pick_preset(doc, prefs, style)}>
+				<span class="tn-ps-h">
+					<span class="nm">{label}</span>
+					if style == PromptStyle::Imported {
+						<span class="cap">{stencil_i18n::tr!("prefs.prompt.as_your_p10k_zsh_draws_it")}</span>
+					}
+					<span class="tag">{stencil_i18n::tr!("prefs.prompt.custom")}</span>
+					<i:check/>
+				</span>
+				<span ref={&mut sw} class="tn-ps-sw"/>
 			</button>
 		);
-		if style == PromptStyle::Imported {
-			ui!(ui, r.head => <span class="cap">{stencil_i18n::tr!("prefs.prompt.as_your_p10k_zsh_draws_it")}</span>);
-		}
-		ui!(ui, r.head => <span class="tag">{stencil_i18n::tr!("prefs.prompt.custom")}</span>);
-		ui!(ui, r.head => <i:check/>);
-		let swatch = Swatch::mount(ui, r.sw, preset_bar(style, collapse, dark), zoom, resized);
-		styles.push((r.root, swatch));
+		doc.set_state(btn, style);
+		design.bind(doc, btn, move |doc, option, d| {
+			let on = style == d.config.style;
+			doc.toggle_class(option, "on", on);
+			doc.toggle_class(option, "custom", on && d.custom());
+			doc.set_attr(option, "aria-checked", on.to_string());
+		});
+		design.bind(doc, sw, move |doc, sw, d| {
+			draw(doc, sw, preset_bar(style, d.config.parts.collapse, dark), zoom, false);
+		});
 	}
-	// One Tab stop: the chosen preset.
-	focus::rove(ui, list);
-	let picker = &mut app.prefs.prompt;
-	picker.presets = holder;
-	picker.state = Some(state);
-	picker.styles = styles;
+	design.bind(doc, list, |doc, list, _| focus::rove(doc, list));
 }
 
 /// `part`'s row.
-fn build_part(app: &mut Tern, sec: NodeId, part: Part) {
+fn build_part(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &mut TernPrefsModel,
+	sec: NodeId,
+	part: Part,
+	input: &Signal<Design>,
+) {
 	let title = part.localized_title();
 	let hint = part.localized_hint();
-	let ctl = row(app, sec, &title, &hint);
-	stack(app, ctl);
-	let config = app.session.settings.prompt_config();
+	let ctl = row(doc, prefs, sec, &title, &hint);
+	stack(doc, ctl);
+	let config = model.settings.prompt_config();
 	let design = config.resolve();
-	let Picker { zoom, dark, .. } = app.prefs.prompt;
+	let (zoom, dark) = (model.zoom, model.prompt_look);
 	let picks: Vec<Pick> = part
 		.picks(&design)
 		.into_iter()
 		// The user's own prompt character is its field, not an option.
 		.filter(|p| !matches!(p, Pick::Char(PromptChar::Custom(_))))
 		.collect();
-	let ui = &mut app.ui;
-	let holder = ui.parent(ctl);
+	let holder = doc.parent(ctl);
 	if let Some(holder) = holder {
 		let names: Vec<_> = picks.iter().map(Pick::title).collect();
 		let q = format!("prompt {title} {hint} {}", names.join(" "));
-		ui.set_attr(holder, "data-q", q.to_lowercase());
-		ui.set_attr(holder, "data-part", part.name());
+		doc.set_attr(holder, "data-q", q.to_lowercase());
+		doc.set_attr(holder, "data-part", part.name());
+		input.bind(doc, holder, move |doc, row, d| {
+			doc.toggle_class(row, "off", !d.editable() || !part.applies(&d.current));
+		});
 	}
-	let list = ui!(ui, ctl =>
+	let list = doc.create(Tag::Div);
+	doc.append(ctl, list);
+	ui!(patch doc, list =>
 		<div class="tn-ps tn-psh" role="radiogroup" aria-label={title} data-part={part.name()}
-			on:keydown={key} on:pointerleave={leave} on:focusout={focus_out}/>
-	)
-	.root;
-	let mut options = Vec::with_capacity(picks.len());
+			on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, prefs, ev)}
+			on:pointerleave={move |doc: &mut Document, ev: &mut Event| leave(doc, prefs, ev)}
+			on:focusout={move |doc: &mut Document, ev: &mut Event| focus_out(doc, prefs, ev)}/>
+	);
 	for pick in picks {
 		let label = pick.title();
-		let (hover, focus, click) = (pick.clone(), pick.clone(), pick.clone());
-		let r = ui!(ui, list =>
+		let btn = doc.create(Tag::Button);
+		doc.append(list, btn);
+		let mut sw = NodeId::default();
+		ui!(patch doc, btn =>
 			<button class="tn-ps-o" role="radio" aria-checked="false" aria-label={label.to_string()}
 				data-pick={pick.name()}
-				on:pointerenter={move |app: &mut Tern, _| hover_pick(app, &hover, false)}
-				on:focus={move |app: &mut Tern, _| hover_pick(app, &focus, true)}
-				on:click={move |app: &mut Tern, _| pick_part(app, &click)}>
+				on:pointerenter={move |doc: &mut Document, ev: &mut Event| hover_option(doc, prefs, ev.current, false)}
+				on:focus={move |doc: &mut Document, ev: &mut Event| hover_option(doc, prefs, ev.current, true)}
+				on:click={move |doc: &mut Document, ev: &mut Event| choose(doc, prefs, ev.current)}>
 				<span class="tn-ps-h">
 					<span class="nm">{label.as_ref()}</span><span class="own">"preset"</span><i:check/>
 				</span>
-				<span ref=sw class="tn-ps-sw"/>
+				<span ref={&mut sw} class="tn-ps-sw"/>
 			</button>
 		);
-		let swatch = Swatch::mount(ui, r.sw, pick_bar(&config, &pick, dark), zoom, resized);
-		options.push((pick, r.root, swatch));
+		doc.set_state(btn, pick);
+		input.bind(doc, btn, move |doc, option, d| {
+			let pick = doc.state::<Pick>(option).expect("part choice");
+			let on = *pick == part.current(&d.current);
+			let pre = *pick == part.current(&d.preset);
+			let bar = pick_bar(&d.config, pick, dark);
+			doc.toggle_class(option, "on", on);
+			doc.toggle_class(option, "pre", pre);
+			doc.set_attr(option, "aria-checked", on.to_string());
+			draw(doc, sw, bar, zoom, false);
+		});
 	}
-	if let Some(row) = holder {
-		app.prefs.prompt.parts.push(PartRow { part, row, options });
+	input.bind(doc, list, |doc, list, _| focus::rove(doc, list));
+	if part == Part::Char {
+		build_own_char(doc, prefs, model, ctl, input);
 	}
 }
 
 /// The prompt character's own field, under its options: one or two
 /// columns, used as soon as it is valid.
-fn build_own_char(app: &mut Tern) {
-	let Some(list) = app.prefs.prompt.parts.last().and_then(|r| {
-		app.ui
-			.children(r.row)
-			.iter()
-			.copied()
-			.find(|&n| app.ui.has_class(n, "pf-ctl"))
-	}) else {
-		return;
-	};
-	let own = match app.session.settings.prompt_config().resolve().char {
+fn build_own_char(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &TernPrefsModel,
+	list: NodeId,
+	design: &Signal<Design>,
+) {
+	let own = match model.settings.prompt_config().resolve().char {
 		PromptChar::Custom(text) => text,
 		_ => String::new(),
 	};
-	let ui = &mut app.ui;
-	let r = ui!(ui, list =>
+	let label = doc.create(Tag::Label);
+	doc.append(list, label);
+	let mut input = NodeId::default();
+	ui!(patch doc, label =>
 		<label class="tn-pp-own">
 			<span class="t">{stencil_i18n::tr!("prefs.prompt.your_own")}</span>
-			<input ref=input class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.prompt.one_or_two_columns")} autocomplete="off"
-				spellcheck="false" aria-label={stencil_i18n::tr!("prefs.prompt.your_own_prompt_character")} on:input={own_char}/>
+			<input ref={&mut input} class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.prompt.one_or_two_columns")} autocomplete="off"
+				spellcheck="false" aria-label={stencil_i18n::tr!("prefs.prompt.your_own_prompt_character")}
+				on:input={move |doc: &mut Document, ev: &mut Event| own_char(doc, prefs, ev)}/>
 			<span class="err">{stencil_i18n::tr!("prefs.prompt.use_one_or_two_columns_such_as")}</span>
 		</label>
 	);
-	ui.set_input_value(r.input, &own);
-	app.prefs.prompt.own_char = Some(r.root);
+	doc.set_input_value(input, &own);
+	design.bind(doc, label, |doc, label, d| {
+		doc.toggle_class(label, "on", matches!(d.current.char, PromptChar::Custom(_)));
+	});
 }
 
-// ------------------------------------------------------------- state
-
-/// Shows the saved design everywhere on the page ([`mark`]) and redraws
-/// every part's samples with it.
-fn refresh(app: &mut Tern) {
-	mark(app);
-	let config = app.session.settings.prompt_config();
-	let Picker { dark, .. } = app.prefs.prompt;
-	let ui = &mut app.ui;
-	for row in &mut app.prefs.prompt.parts {
-		for (pick, _, swatch) in &mut row.options {
-			swatch.sample.set_bar(ui, pick_bar(&config, pick, dark));
-		}
+/// The segment designer and the pickers share a design, not handles into
+/// each other's rows. Rebuilt rows automatically release their bindings.
+pub(super) fn relayout(doc: &mut Document, prefs: kit::Prefs) {
+	if let Some(signal) = doc.state::<Signal<Design>>(prefs.root()).cloned() {
+		let design = super::with_model(doc, prefs, |model| Design::new(&model.settings));
+		signal.set(doc, design);
 	}
 }
 
-/// Shows the saved design everywhere on the page but in the samples:
-/// checks each list's chosen option, marks the preset's own choices, dims
-/// what does nothing, and sets the "Custom" marker and reset button.
-fn mark(app: &mut Tern) {
-	let settings = &app.session.settings;
-	let config = settings.prompt_config();
-	let design = config.resolve();
-	let preset = drawn(&PromptConfig { style: config.style, parts: Parts::default() }).resolve();
-	let imported = config.style == PromptStyle::Imported;
-	let off = !settings.native_prompt;
-	let custom = !config.parts.is_preset();
-	let label = localized_prompt_style_label(config.style);
-	let ui = &mut app.ui;
-	let picker = &mut app.prefs.prompt;
-	if let Some(row) = picker.presets {
-		ui.toggle_class(row, "off", off);
-	}
-	for (i, (option, _)) in picker.styles.iter().enumerate() {
-		let on = PromptStyle::ALL.get(i) == Some(&config.style);
-		ui.toggle_class(*option, "on", on);
-		ui.toggle_class(*option, "custom", on && custom && !imported);
-		ui.set_attr(*option, "aria-checked", on.to_string());
-	}
-	if let Some(state) = picker.state {
-		ui.clear_children(state);
-		if custom && !imported {
-			let reset = stencil_i18n::tr!(
-				"prefs.prompt.reset_to_label",
-				label = stencil_i18n::Arg::display(&(label))
-			);
-			ui!(ui, state =>
-				<span class="cap">{stencil_i18n::tr!("prefs.prompt.your_parts_over_label", label = stencil_i18n::Arg::display(&(label)))}</span>
-			);
-			ui!(ui, state =>
-				<button class="btn sm" title={reset.clone()} on:click={reset_parts}><i:undo/>{reset}</button>
-			);
-		}
-	}
-	for row in &picker.parts {
-		let part = row.part;
-		ui.toggle_class(row.row, "off", off || imported || !part.applies(&design));
-		let current = part.current(&design);
-		let own = part.current(&preset);
-		for (pick, option, _) in &row.options {
-			let on = *pick == current;
-			ui.toggle_class(*option, "on", on);
-			ui.toggle_class(*option, "pre", *pick == own);
-			ui.set_attr(*option, "aria-checked", on.to_string());
-		}
-		if let Some(list) = row
-			.options
-			.first()
-			.and_then(|(_, option, _)| ui.parent(*option))
-		{
-			focus::rove(ui, list);
-		}
-	}
-	for &row in &picker.switches {
-		ui.toggle_class(row, "off", off || imported);
-	}
-	if let Some(own) = picker.own_char {
-		ui.toggle_class(own, "on", matches!(design.char, PromptChar::Custom(_)));
-	}
-}
-
-/// A new font size or theme rebuilds the page: every sample draws at the
-/// new size, in the palettes' variant for the new background.
-pub fn sync(app: &mut Tern) {
-	let (zoom, dark) = (zoom::factor(app), look(app));
-	let picker = &app.prefs.prompt;
-	if picker.presets.is_some() && ((picker.zoom - zoom).abs() > f32::EPSILON || picker.dark != dark)
-	{
-		kit::refresh(app);
-	}
-}
-
-/// Sample element `el` was laid out at a new size, or draws another bar
-/// (its size observer, [`Swatch::mount`]): it lays out for its width. A
-/// sample without a box (in a search result section far from view, or a
-/// row the search hides) draws once a layout gives it one, which changes
-/// its size.
-fn resized(app: &mut Tern, el: NodeId, _: Size) {
-	let picker = &mut app.prefs.prompt;
-	let swatch = picker
-		.styles
-		.iter_mut()
-		.map(|(_, s)| s)
-		.chain(
-			picker
-				.parts
-				.iter_mut()
-				.flat_map(|r| r.options.iter_mut().map(|(_, _, s)| s)),
-		)
-		.find(|s| s.sample.el() == el);
-	if let Some(swatch) = swatch {
-		swatch.sample.fit(&mut app.ui);
-	}
-}
-
-/// The segments changed (the designer): the page shows the new design.
-pub(super) fn relayout(app: &mut Tern) {
-	refresh(app);
+pub(super) fn clearing(doc: &mut Document, prefs: kit::Prefs) {
+	doc.take_state::<Signal<Design>>(prefs.root());
 }
 
 // ------------------------------------------------------------- picking
 
 /// Starts from preset `style`: every part goes back to the preset's.
-fn pick_preset(app: &mut Tern, style: PromptStyle) {
-	settle(app);
-	app.session.set_prompt_style(style);
-	super::seen(app);
-	refresh(app);
-	super::segments::restyle(app);
-	app.render();
+fn pick_preset(doc: &mut Document, prefs: kit::Prefs, style: PromptStyle) {
+	settle(doc, prefs);
+	super::with_model(doc, prefs, |model| {
+		model.settings.prompt_style = style;
+		let collapse = model.settings.prompt_parts.collapse;
+		model.settings.prompt_parts = Parts { collapse, ..Parts::default() };
+	});
+	relayout(doc, prefs);
+	super::segments::restyle(doc, prefs);
+	defer(doc, move |app| {
+		app.session.set_prompt_style(style);
+		app.render();
+	});
 }
 
 /// Uses `pick` over the preset.
-fn pick_part(app: &mut Tern, pick: &Pick) {
-	let config = app.session.settings.prompt_config();
-	commit(app, with(&config, pick).parts);
+fn pick_part(doc: &mut Document, prefs: kit::Prefs, pick: &Pick) {
+	let parts =
+		super::with_model(doc, prefs, |model| with(&model.settings.prompt_config(), pick).parts);
+	commit(doc, prefs, parts);
 }
 
 /// Saves `parts`: every terminal draws them at once (ending any preview),
 /// and the page shows them.
-fn commit(app: &mut Tern, parts: Parts) {
-	settle(app);
-	app.session.set_prompt_parts(parts);
-	super::seen(app);
-	refresh(app);
-	super::segments::restyle(app);
-	app.render();
+fn commit(doc: &mut Document, prefs: kit::Prefs, parts: Parts) {
+	settle(doc, prefs);
+	super::with_model(doc, prefs, |model| {
+		model.settings.prompt_parts = parts.clone();
+	});
+	relayout(doc, prefs);
+	super::segments::restyle(doc, prefs);
+	defer(doc, move |app| {
+		app.session.set_prompt_parts(parts);
+		app.render();
+	});
 }
 
 /// Goes back to the preset as it comes.
-fn reset_parts(app: &mut Tern, _: &mut Event) {
-	pick_preset(app, app.session.settings.prompt_style);
+fn reset_parts(doc: &mut Document, prefs: kit::Prefs) {
+	let style = super::with_model(doc, prefs, |model| model.settings.prompt_style);
+	pick_preset(doc, prefs, style);
 }
 
 /// The prompt character's own field changed: a valid one is used at once;
 /// otherwise the field says what it takes.
-fn own_char(app: &mut Tern, ev: &mut Event) {
-	let text = app.ui.input_value(ev.current).trim().to_owned();
+fn own_char(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
+	let text = doc.input_value(ev.current).trim().to_owned();
 	let valid = PromptChar::custom(&text);
-	if let Some(own) = app.prefs.prompt.own_char {
-		app.ui
-			.toggle_class(own, "bad", !text.is_empty() && valid.is_none());
+	if let Some(own) = doc.parent(ev.current) {
+		doc.toggle_class(own, "bad", !text.is_empty() && valid.is_none());
 	}
 	if let Some(char) = valid {
-		pick_part(app, &Pick::Char(char));
+		pick_part(doc, prefs, &Pick::Char(char));
 	}
 }
 
-/// Saving ends the panes' preview: forget it.
-fn settle(app: &mut Tern) {
-	let preview = &mut app.prefs.prompt_preview;
-	if let Some(timer) = preview.timer.take() {
-		app.ui.cancel_timer(timer);
+fn preview_mut(doc: &mut Document, root: NodeId) -> &mut Preview {
+	if doc.state::<Preview>(root).is_none() {
+		doc.set_state(root, Preview::default());
 	}
-	preview.want = None;
-	preview.sent = None;
+	doc.state_mut::<Preview>(root).expect("mounted preferences")
+}
+
+/// Saving ends the panes' preview and cancels any delayed hover.
+fn settle(doc: &mut Document, prefs: kit::Prefs) {
+	let root = prefs.root();
+	if let Some(timer) = doc.take_state::<Preview>(root).and_then(|p| p.timer) {
+		doc.cancel_timer_for(root, timer);
+	}
 }
 
 // ------------------------------------------------------------- preview
 
 /// Previews preset `style` (as it comes) on every terminal; `now` for
 /// keyboard focus, else once the pointer rests.
-fn hover_preset(app: &mut Tern, style: PromptStyle, now: bool) {
-	let collapse = app.session.settings.prompt_parts.collapse;
+fn hover_preset(doc: &mut Document, prefs: kit::Prefs, style: PromptStyle, now: bool) {
+	let collapse = super::with_model(doc, prefs, |m| m.settings.prompt_parts.collapse);
 	let config = PromptConfig { style, parts: Parts { collapse, ..Parts::default() } };
-	preview(app, Some(config), now);
+	preview(doc, prefs, Some(config), now);
 }
 
 /// Previews the current design with `pick` on every terminal; `now` for
 /// keyboard focus, else once the pointer rests.
-fn hover_pick(app: &mut Tern, pick: &Pick, now: bool) {
-	let config = app.session.settings.prompt_config();
-	preview(app, Some(with(&config, pick)), now);
+fn hover_pick(doc: &mut Document, prefs: kit::Prefs, pick: &Pick, now: bool) {
+	let config = super::with_model(doc, prefs, |m| m.settings.prompt_config());
+	preview(doc, prefs, Some(with(&config, pick)), now);
 }
 
 /// Previews `config` on every terminal once the pointer rests
 /// ([`PREVIEW_DELAY`]), or at once when `now`; `None` goes back to the
 /// saved design.
-fn preview(app: &mut Tern, config: Option<PromptConfig>, now: bool) {
-	let preview = &mut app.prefs.prompt_preview;
-	preview.want = config;
-	if let Some(timer) = preview.timer.take() {
-		app.ui.cancel_timer(timer);
+fn preview(doc: &mut Document, prefs: kit::Prefs, config: Option<PromptConfig>, now: bool) {
+	let root = prefs.root();
+	let (timer, none_want) = {
+		let preview = preview_mut(doc, root);
+		preview.want = config;
+		(preview.timer.take(), preview.want.is_none())
+	};
+	if let Some(timer) = timer {
+		doc.cancel_timer_for(root, timer);
 	}
-	if now || preview.want.is_none() {
-		send(app);
+	if now || none_want {
+		send(doc, prefs);
 	} else {
-		let timer = app.ui.after(PREVIEW_DELAY, |app: &mut Tern| {
-			app.prefs.prompt_preview.timer = None;
-			send(app);
+		let timer = doc.after_for(root, PREVIEW_DELAY, move |doc| {
+			preview_mut(doc, root).timer = None;
+			send(doc, prefs);
 		});
-		app.prefs.prompt_preview.timer = Some(timer);
+		preview_mut(doc, root).timer = Some(timer);
 	}
 }
 
 /// Tells every pane the previewed design, or that the preview ended;
 /// nothing when that is what they show.
-fn send(app: &mut Tern) {
-	let saved = app.session.settings.prompt_config();
-	let preview = &mut app.prefs.prompt_preview;
-	let want = preview.want.clone().filter(|c| *c != saved);
+fn send(doc: &mut Document, prefs: kit::Prefs) {
+	let saved = super::with_model(doc, prefs, |m| m.settings.prompt_config());
+	let preview = preview_mut(doc, prefs.root());
+	let want = preview.want.take().filter(|c| *c != saved);
 	if want == preview.sent {
 		return;
 	}
 	preview.sent.clone_from(&want);
-	app.session.preview_prompt(want);
-	app.render();
+	defer(doc, move |app| {
+		app.session.preview_prompt(want);
+		app.render();
+	});
 }
 
 /// What the pickers preview (automation state): the previewed preset and
 /// whether parts differ from the saved ones, `null` when none.
 pub fn state(app: &Tern) -> serde_json::Value {
-	let preview = &app.prefs.prompt_preview;
-	preview
-		.sent
-		.as_ref()
+	app.ui
+		.state::<Preview>(app.prefs.kit.root())
+		.and_then(|p| p.sent.as_ref())
 		.map_or(serde_json::Value::Null, |config| {
 			serde_json::json!({
 				"style": config.style.name(),
@@ -697,60 +638,47 @@ pub fn state(app: &Tern) -> serde_json::Value {
 /// Ends any preview: every terminal shows the saved design again (the
 /// pointer left, focus left the lists, Esc, Settings closed).
 pub fn end_preview(app: &mut Tern) {
-	preview(app, None, true);
+	preview(&mut app.ui, app.prefs.kit, None, true);
+	app.drain_deferred();
 }
 
 /// The pointer left a list: its preview ends unless keyboard focus is on
 /// one of its options, which keeps previewing that.
-fn leave(app: &mut Tern, ev: &mut Event) {
+fn leave(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 	let list = ev.current;
-	let focused = app.ui.focused().filter(|&f| app.ui.parent(f) == Some(list));
+	let focused = doc.focused().filter(|&f| doc.parent(f) == Some(list));
 	match focused {
-		Some(option) => {
-			// Previewing what the focused option shows, at once.
-			if let Some(pick) = pick_of(app, option) {
-				hover_pick(app, &pick, true);
-			} else if let Some(style) = style_of(app, option) {
-				hover_preset(app, style, true);
-			}
-		},
-		None => end_preview(app),
+		Some(option) => hover_option(doc, prefs, option, true),
+		None => preview(doc, prefs, None, true),
 	}
 }
 
 /// Focus left a list (Tab, a click elsewhere, the window): its preview
 /// ends.
-fn focus_out(app: &mut Tern, ev: &mut Event) {
+fn focus_out(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 	let list = ev.current;
-	let inside = app
-		.ui
+	let inside = doc
 		.focused()
-		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == list));
+		.is_some_and(|f| doc.ancestors(f).any(|a| a == list));
 	if !inside {
-		end_preview(app);
+		preview(doc, prefs, None, true);
 	}
 }
 
-/// The part option `option` is, if it is one.
-fn pick_of(app: &Tern, option: NodeId) -> Option<Pick> {
-	app.prefs
-		.prompt
-		.parts
-		.iter()
-		.flat_map(|r| &r.options)
-		.find(|(_, o, _)| *o == option)
-		.map(|(pick, ..)| pick.clone())
+fn hover_option(doc: &mut Document, prefs: kit::Prefs, option: NodeId, now: bool) {
+	if let Some(pick) = doc.state::<Pick>(option).cloned() {
+		hover_pick(doc, prefs, &pick, now);
+	} else if let Some(style) = doc.state::<PromptStyle>(option).copied() {
+		hover_preset(doc, prefs, style, now);
+	}
 }
 
-/// The preset option `option` is, if it is one.
-fn style_of(app: &Tern, option: NodeId) -> Option<PromptStyle> {
-	let at = app
-		.prefs
-		.prompt
-		.styles
-		.iter()
-		.position(|(o, _)| *o == option)?;
-	PromptStyle::ALL.get(at).copied()
+fn choose(doc: &mut Document, prefs: kit::Prefs, option: NodeId) {
+	if let Some(pick) = doc.state::<Pick>(option).cloned() {
+		pick_part(doc, prefs, &pick);
+	} else if let Some(style) = doc.state::<PromptStyle>(option).copied() {
+		pick_preset(doc, prefs, style);
+	}
 }
 
 // ------------------------------------------------------------- keys
@@ -758,14 +686,13 @@ fn style_of(app: &Tern, option: NodeId) -> Option<PromptStyle> {
 /// A list's keys: ↑↓ ←→ Home End move between its options (the focused one
 /// is the list's Tab stop), ⏎ and Space pick it. ↑ on the first and ↓ on
 /// the last go on to the page's rows around the list.
-fn key(app: &mut Tern, ev: &mut Event) {
+fn key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let list = ev.current;
-	let options = app.ui.children(list).to_vec();
-	let Some(at) = app
-		.ui
+	let options = doc.children(list).to_vec();
+	let Some(at) = doc
 		.focused()
 		.and_then(|f| options.iter().position(|&o| o == f))
 	else {
@@ -782,12 +709,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 		Some(Key::Enter | Key::Space) => {
 			ev.prevent();
 			ev.stop();
-			let option = options[at];
-			if let Some(pick) = pick_of(app, option) {
-				pick_part(app, &pick);
-			} else if let Some(style) = style_of(app, option) {
-				pick_preset(app, style);
-			}
+			choose(doc, prefs, options[at]);
 			return;
 		},
 		_ => return,
@@ -799,8 +721,8 @@ fn key(app: &mut Tern, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	if let Some(next) = next {
-		focus::rove_to(&mut app.ui, list, next);
-		focus::focus(&mut app.ui, next);
+		focus::rove_to(doc, list, next);
+		focus::focus(doc, next);
 	}
 }
 
@@ -819,26 +741,31 @@ mod tests {
 	fn a_hovered_option_previews_unsaved_and_ends_when_left() {
 		let mut app = app();
 		let saved = app.session.settings.clone();
-		hover_pick(&mut app, &Pick::Palette(Palette::Dracula), true);
+		hover_pick(&mut app.ui, app.prefs.kit, &Pick::Palette(Palette::Dracula), true);
+		app.drain_deferred();
 		assert!(app.session.prompt_previewing());
 		assert_eq!(app.session.settings, saved, "nothing saved");
 		end_preview(&mut app);
 		assert!(!app.session.prompt_previewing());
 		// The saved design previews nothing.
 		let current = Part::Palette.current(&app.session.settings.prompt_config().resolve());
-		hover_pick(&mut app, &current, true);
+		hover_pick(&mut app.ui, app.prefs.kit, &current, true);
+		app.drain_deferred();
 		assert!(!app.session.prompt_previewing());
 	}
 
 	#[test]
 	fn picking_saves_over_the_preset_and_a_preset_clears_the_parts() {
 		let mut app = app();
-		hover_pick(&mut app, &Pick::Palette(Palette::Nord), true);
-		pick_part(&mut app, &Pick::Palette(Palette::Nord));
+		hover_pick(&mut app.ui, app.prefs.kit, &Pick::Palette(Palette::Nord), true);
+		app.drain_deferred();
+		pick_part(&mut app.ui, app.prefs.kit, &Pick::Palette(Palette::Nord));
+		app.drain_deferred();
 		assert!(!app.session.prompt_previewing());
 		assert_eq!(app.session.settings.prompt_parts.palette, Some(Palette::Nord));
 		app.session.settings.prompt_parts.collapse = false;
-		pick_preset(&mut app, PromptStyle::Lean);
+		pick_preset(&mut app.ui, app.prefs.kit, PromptStyle::Lean);
+		app.drain_deferred();
 		assert_eq!(app.session.settings.prompt_style, PromptStyle::Lean);
 		assert!(app.session.settings.prompt_parts.is_preset());
 		assert!(!app.session.settings.prompt_parts.collapse, "collapse is kept");
@@ -850,7 +777,7 @@ mod tests {
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		prefs::open(&mut app, Some(prefs::Page::Terminal));
 		// The results build every page; those after Terminal keep its pickers.
-		kit::set_query(&mut app, "lean");
+		kit::set_query(&mut app.ui, app.prefs.kit, "lean");
 		stencil_window::update(&mut app, 0.0);
 		let rows = app
 			.ui

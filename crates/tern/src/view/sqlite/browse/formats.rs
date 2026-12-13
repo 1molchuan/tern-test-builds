@@ -31,11 +31,12 @@ use stencil_db::sqlite::{
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::{
-	ColorWell, ColorWellHandle, FontField, FontFieldHandle, NumberField, NumberHandle, NumberRange,
+	ColorWell, ColorWellAction, ColorWellHandle, FontAction, FontField, FontFieldHandle,
+	NumberAction, NumberField, NumberHandle, NumberRange,
 	grid::{Align as GridAlign, CellStyle},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, Handle as _, NodeId, ui};
 
 use super::super::{Inbox, SqliteView};
 use crate::{
@@ -533,15 +534,15 @@ pub struct Toolbar {
 	/// Shown.
 	pub open: bool,
 	/// Font family.
-	font:     FontFieldHandle<Tern>,
+	font:     FontFieldHandle,
 	/// Font size.
 	size:     NumberHandle,
 	/// Bold, italic, underline.
 	toggles:  [NodeId; 3],
 	/// Text color.
-	fg:       ColorWellHandle<Tern>,
+	fg:       ColorWellHandle,
 	/// Background color.
-	bg:       ColorWellHandle<Tern>,
+	bg:       ColorWellHandle,
 	/// Left, center, right, justify.
 	aligns:   [NodeId; 4],
 	/// What it last showed.
@@ -550,106 +551,151 @@ pub struct Toolbar {
 
 impl Toolbar {
 	/// Mounts it (hidden) into `parent` for block `id`.
-	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Self {
-		let r = ui!(ui, parent =>
+	pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> Self {
+		#[derive(Clone)]
+		enum FmtAct {
+			Toggle(usize),
+			Align(Align),
+			Chord(Chord),
+		}
+		let mut font_host = NodeId::default();
+		let mut size_host = NodeId::default();
+		let mut bold = NodeId::default();
+		let mut italic = NodeId::default();
+		let mut under = NodeId::default();
+		let mut fg_host = NodeId::default();
+		let mut bg_host = NodeId::default();
+		let mut left = NodeId::default();
+		let mut center = NodeId::default();
+		let mut right = NodeId::default();
+		let mut justify = NodeId::default();
+		let mut edit = NodeId::default();
+		let mut clear = NodeId::default();
+		let root = ui!(retain ui, parent =>
 			<div class="sq-fmt" role="toolbar" aria-label={tr!("sqlite.browse_formats.format")} hidden="">
-				<span ref=font class="sq-fmt-font"/>
-				<span ref=size class="sq-fmt-size"/>
+				<span ref={&mut font_host} class="sq-fmt-font"/>
+				<span ref={&mut size_host} class="sq-fmt-size"/>
 				<span class="sq-div"/>
-				<button ref=bold class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 0)}><i:bold/></button>
-				<button ref=italic class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 1)}><i:italic/></button>
-				<button ref=under class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 2)}><i:underline/></button>
+				<button ref={&mut bold} class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={FmtAct::Toggle(0)}><i:bold/></button>
+				<button ref={&mut italic} class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={FmtAct::Toggle(1)}><i:italic/></button>
+				<button ref={&mut under} class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={FmtAct::Toggle(2)}><i:underline/></button>
 				<span class="sq-div"/>
-				<span ref=fg class="sq-fmt-color"/>
-				<span ref=bg class="sq-fmt-color"/>
+				<span ref={&mut fg_host} class="sq-fmt-color"/>
+				<span ref={&mut bg_host} class="sq-fmt-color"/>
 				<span class="sq-div"/>
-				<button ref=left class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Left))}><i:align-left/></button>
-				<button ref=center class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Center))}><i:align-center/></button>
-				<button ref=right class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Right))}><i:align-right/></button>
-				<button ref=justify class="icon-btn sq-hb sq-tg" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Justify))}><i:align-justify/></button>
+				<button ref={&mut left} class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={FmtAct::Align(Align::Left)}><i:align-left/></button>
+				<button ref={&mut center} class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={FmtAct::Align(Align::Center)}><i:align-center/></button>
+				<button ref={&mut right} class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={FmtAct::Align(Align::Right)}><i:align-right/></button>
+				<button ref={&mut justify} class="icon-btn sq-hb sq-tg" aria-pressed="false"
+					on:click={FmtAct::Align(Align::Justify)}><i:align-justify/></button>
 				<span class="sq-div"/>
-				<button ref=edit class="btn sm quiet"
-					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::EditCondFormats)}>{tr!("sqlite.browse_formats.conditional_formats")}</button>
-				<button ref=clear class="icon-btn sq-hb"
-					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::ClearFormat)}><i:eraser/></button>
+				<button ref={&mut edit} class="btn sm quiet"
+					on:click={FmtAct::Chord(Chord::EditCondFormats)}>{tr!("sqlite.browse_formats.conditional_formats")}</button>
+				<button ref={&mut clear} class="icon-btn sq-hb"
+					on:click={FmtAct::Chord(Chord::ClearFormat)}><i:eraser/></button>
 				<span class="sq-sp"/>
 				<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_formats.hide_format_toolbar")}
-					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::FormatToolbar)}><i:x/></button>
+					on:click={FmtAct::Chord(Chord::FormatToolbar)}><i:x/></button>
 			</div>
 		);
-		stencil_kit::Toolbar::attach(ui, r.root);
-		let font = FontField::<Tern>::default()
-			.sm(true)
-			.label(tr!("sqlite.browse_formats.font"))
-			.placeholder(tr!("sqlite.browse_formats.grid_font"))
-			.on_change(move |app: &mut Tern, v: &str| {
-				if !v.trim().is_empty() {
-					change(app, id, &Change::Font(v.trim().to_owned()));
-				}
-			})
-			.mount(ui, r.font);
-		let size = NumberField::<Tern>::default()
+		ui.on_action(root, move |doc, act: &FmtAct| {
+			let act = act.clone();
+			crate::view::defer(doc, move |app| match act {
+				FmtAct::Toggle(i) => toggle(app, id, i),
+				FmtAct::Align(a) => change(app, id, &Change::Align(a)),
+				FmtAct::Chord(c) => super::columns::run(app, id, c),
+			});
+			true
+		});
+		stencil_kit::Toolbar::attach(ui, root);
+		let font_root = ui.mount_component::<FontField>(
+			font_host,
+			FontField::default()
+				.sm(true)
+				.label(tr!("sqlite.browse_formats.font"))
+				.placeholder(tr!("sqlite.browse_formats.grid_font")),
+		);
+		let font = FontFieldHandle::from_root(ui, font_root).expect("just mounted the font field");
+		ui.on_action::<FontAction>(font_root, move |doc, act| {
+			let FontAction::Change(v) = act;
+			let v = v.trim().to_owned();
+			if !v.is_empty() {
+				crate::view::defer(doc, move |app| change(app, id, &Change::Font(v)));
+			}
+			true
+		});
+		let size = NumberField::<()>::default()
 			.sm(true)
 			.label(tr!("sqlite.browse_formats.font_size"))
 			.range(NumberRange { min: 1, max: 96, step: 1 })
 			.unit("pt")
-			.on_change(move |app: &mut Tern, &v: &i64| {
+			.render(ui, size_host);
+		ui.on_action::<NumberAction>(size.root(), move |doc, act| {
+			if let NumberAction::Int(v) = *act {
 				#[expect(clippy::cast_precision_loss, reason = "point sizes are tiny")]
-				change(app, id, &Change::Size(v as f32));
-			})
-			.mount(ui, r.size);
-		let fg = ColorWell::<Tern>::default()
-			.label(tr!("sqlite.browse_formats.text_color"))
-			.on_change(move |app: &mut Tern, c: &Option<String>| {
-				if let Some(c) = c.clone() {
-					change(app, id, &Change::Fg(c));
-				}
-			})
-			.mount(ui, r.fg);
-		let bg = ColorWell::<Tern>::default()
-			.label(tr!("sqlite.browse_formats.background_color"))
-			.on_change(move |app: &mut Tern, c: &Option<String>| {
-				if let Some(c) = c.clone() {
-					change(app, id, &Change::Bg(c));
-				}
-			})
-			.mount(ui, r.bg);
+				crate::view::defer(doc, move |app| change(app, id, &Change::Size(v as f32)));
+			}
+			true
+		});
+		let fg_root = ui.mount_component::<ColorWell<()>>(
+			fg_host,
+			ColorWell::<()>::default().label(tr!("sqlite.browse_formats.text_color")),
+		);
+		let fg = ColorWellHandle::from_root(fg_root);
+		ui.on_action::<ColorWellAction>(fg_root, move |doc, act| {
+			if let ColorWellAction::Change(Some(c)) = act {
+				let c = c.clone();
+				crate::view::defer(doc, move |app| change(app, id, &Change::Fg(c)));
+			}
+			true
+		});
+		let bg_root = ui.mount_component::<ColorWell<()>>(
+			bg_host,
+			ColorWell::<()>::default().label(tr!("sqlite.browse_formats.background_color")),
+		);
+		let bg = ColorWellHandle::from_root(bg_root);
+		ui.on_action::<ColorWellAction>(bg_root, move |doc, act| {
+			if let ColorWellAction::Change(Some(c)) = act {
+				let c = c.clone();
+				crate::view::defer(doc, move |app| change(app, id, &Change::Bg(c)));
+			}
+			true
+		});
 		for (node, chord) in [
-			(r.bold, Chord::Bold),
-			(r.italic, Chord::Italic),
-			(r.under, Chord::Underline),
-			(r.left, Chord::AlignLeft),
-			(r.center, Chord::AlignCenter),
-			(r.right, Chord::AlignRight),
-			(r.justify, Chord::AlignJustify),
-			(r.edit, Chord::EditCondFormats),
-			(r.clear, Chord::ClearFormat),
+			(bold, Chord::Bold),
+			(italic, Chord::Italic),
+			(under, Chord::Underline),
+			(left, Chord::AlignLeft),
+			(center, Chord::AlignCenter),
+			(right, Chord::AlignRight),
+			(justify, Chord::AlignJustify),
+			(edit, Chord::EditCondFormats),
+			(clear, Chord::ClearFormat),
 		] {
 			ui.set_attr(node, "title", super::columns::chord_title(chord));
 			ui.set_attr(node, "aria-label", chord.label());
 		}
 		Self {
-			root: r.root,
+			root,
 			open: false,
 			font,
 			size,
-			toggles: [r.bold, r.italic, r.under],
+			toggles: [bold, italic, under],
 			fg,
 			bg,
-			aligns: [r.left, r.center, r.right, r.justify],
+			aligns: [left, center, right, justify],
 			shown: None,
 		}
 	}
 
 	/// Shows or hides it.
-	pub fn set_open(&mut self, ui: &mut Ui<Tern>, open: bool) {
+	pub fn set_open(&mut self, ui: &mut Document, open: bool) {
 		self.open = open;
 		if open {
 			ui.remove_attr(self.root, "hidden");
@@ -661,7 +707,7 @@ impl Toolbar {
 	/// Reflects the current cell's format `current` (DB4S
 	/// `currentIndexChanged`).
 	/// `grid_pt` is the grid's font size, shown for formats that keep it.
-	pub fn show(&mut self, ui: &mut Ui<Tern>, current: &CondFormat, grid_pt: f32) {
+	pub fn show(&mut self, ui: &mut Document, current: &CondFormat, grid_pt: f32) {
 		if self.shown.as_ref() == Some(current) {
 			return;
 		}
@@ -695,7 +741,7 @@ impl Toolbar {
 }
 
 /// Sets a toggle's pressed state.
-fn press(ui: &mut Ui<Tern>, node: NodeId, on: bool) {
+fn press(ui: &mut Document, node: NodeId, on: bool) {
 	ui.set_attr(node, "aria-pressed", if on { "true" } else { "false" });
 	ui.toggle_class(node, "on", on);
 }
@@ -705,11 +751,11 @@ fn press(ui: &mut Ui<Tern>, node: NodeId, on: bool) {
 fn toggle(app: &mut Tern, id: u64, which: usize) {
 	let dark = app.theme == stencil_kit::Theme::Dark;
 	let defaults = Defaults::of(&app.session.settings.sqlite, dark);
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let current = super::tab(view)
-		.and_then(|t| t.grid.current())
+		.and_then(|t| t.grid.get(&app.ui)?.current())
 		.unwrap_or_default();
 	let shown = current_look(view, &defaults, current.row, current.col);
 	let c = match which {
@@ -738,10 +784,15 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 /// The selection's targets in block `id`'s current tab (DB4S
 /// `modifyFormat`): fully selected columns with their filter text, else
 /// every selected loaded cell with its rowid.
-fn targets(view: &SqliteView, settings: &BrowseSettings) -> Option<(Targets, Vec<usize>)> {
+fn targets(
+	ui: &stencil_ui::Document,
+	view: &SqliteView,
+	settings: &BrowseSettings,
+) -> Option<(Targets, Vec<usize>)> {
 	let tab = super::tab(view)?;
-	let sel = tab.grid.selection();
-	let (rows, cols) = tab.grid.shape();
+	let grid = tab.grid.get(ui)?;
+	let sel = grid.selection();
+	let (rows, cols) = grid.shape();
 	let full: Vec<usize> = sel
 		.full_columns(rows)
 		.into_iter()
@@ -805,18 +856,18 @@ pub fn change(app: &mut Tern, id: u64, change: &Change) {
 	let dark = app.theme == stencil_kit::Theme::Dark;
 	let defaults = Defaults::of(&app.session.settings.sqlite, dark);
 	let escape = super::escape(&app.session.settings.sqlite);
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
 		return;
 	};
 	let current = super::tab(view)
-		.and_then(|t| t.grid.current())
+		.and_then(|t| t.grid.get(&app.ui)?.current())
 		.unwrap_or_default();
 	let project = super::super::block_of(&app.session, id).map_or_default(|b| b.project.clone());
 	let settings = project.settings(&table).cloned().unwrap_or_default();
-	let Some((targets, _)) = targets(view, &settings) else {
+	let Some((targets, _)) = targets(&app.ui, view, &settings) else {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
@@ -849,7 +900,7 @@ pub fn change(app: &mut Tern, id: u64, change: &Change) {
 
 /// Clear Format on block `id`'s selection.
 fn clear_selection(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
@@ -857,7 +908,7 @@ fn clear_selection(app: &mut Tern, id: u64) {
 	};
 	let project = super::super::block_of(&app.session, id).map_or_default(|b| b.project.clone());
 	let settings = project.settings(&table).cloned().unwrap_or_default();
-	let Some((targets, full)) = targets(view, &settings) else {
+	let Some((targets, full)) = targets(&app.ui, view, &settings) else {
 		return;
 	};
 	let cells = match targets {
@@ -877,13 +928,13 @@ fn clear_selection(app: &mut Tern, id: u64) {
 
 /// Reflects the current cell in the toolbar of block `id`'s view, when
 /// it shows.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSettings, dark: bool) {
+pub fn sync(ui: &mut Document, view: &mut SqliteView, settings: &SqliteSettings, dark: bool) {
 	if !view.browse.columns.toolbar.open {
 		return;
 	}
 	let defaults = Defaults::of(settings, dark);
 	let current = super::tab(view)
-		.and_then(|t| t.grid.current())
+		.and_then(|t| t.grid.get(ui)?.current())
 		.unwrap_or_default();
 	let look = current_look(view, &defaults, current.row, current.col.max(1));
 	view

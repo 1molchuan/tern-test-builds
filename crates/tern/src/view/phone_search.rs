@@ -10,7 +10,7 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
+use stencil_ui::{Document, Event, Key, NodeId, Tag, ui};
 
 use super::{
 	Tern,
@@ -37,11 +37,29 @@ pub struct Search {
 	/// many files the walk found.
 	shown: Option<(String, Pick, u64, usize)>,
 	/// The rows listed, in order.
-	rows:  Vec<Found>,
+	rows:  Vec<Hit>,
+}
+
+/// An action can occur more than once in the palette. Its occurrence among
+/// identical actions, not its rank in the results, distinguishes those rows.
+type HitId = (u64, usize);
+
+struct Hit {
+	id:    HitId,
+	found: Found,
+}
+
+#[derive(Clone, Copy)]
+enum SearchAction {
+	Input,
+	Cancel,
+	Scope(Pick),
+	First,
+	Run(HitId),
 }
 
 /// A scope of the search.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Pick {
 	/// Everything the palette lists.
 	#[default]
@@ -127,23 +145,51 @@ pub fn open(app: &mut Tern) {
 	palette::prepare(app);
 	let d = super::phone::drawer_parts(app);
 	let ui = &mut app.ui;
-	let r = ui!(ui, d.find =>
+	let mut input = NodeId::default();
+	let bar = ui!(retain ui, d.find =>
 		<div class="dw-q">
 			<i:search/>
-			<input ref=input type="search" class="dw-qi" placeholder={tr!("phone.search.search_tabs_files_actions")}
+			<input ref={&mut input} type="search" class="dw-qi" placeholder={tr!("phone.search.search_tabs_files_actions")}
 				spellcheck="false" aria-label={tr!("phone.search.search")} autocomplete="off"
-				on:input={|app: &mut Tern, _| list(app)} on:keydown={key}/>
-			<button class="dw-qx tp-press" type="button" on:click={|app: &mut Tern, _| end(app)}>{tr!("phone.search.cancel")}</button>
+				on:input={SearchAction::Input} on:keydown={|doc, ev| key(doc, ev)}/>
+			<button class="dw-qx tp-press" type="button" on:click={SearchAction::Cancel}>{tr!("phone.search.cancel")}</button>
 		</div>
 	);
+	for node in [bar, d.results] {
+		ui.on_action::<SearchAction>(node, move |doc, &action| {
+			super::defer(doc, move |app| {
+				let s = &app.phone_ui.bar.search;
+				if !s.on || s.input != input {
+					return;
+				}
+				match action {
+					SearchAction::Input => list(app),
+					SearchAction::Cancel => end(app),
+					SearchAction::Scope(pick) => scope(app, pick),
+					SearchAction::First => {
+						list(app);
+						run(app, 0);
+					},
+					SearchAction::Run(id) => {
+						if let Some(i) = s.rows.iter().position(|row| row.id == id) {
+							run(app, i);
+						}
+					},
+				}
+			});
+			true
+		});
+	}
 	ui.add_class(d.find, "searching");
 	ui.set_attr(d.nav, "hidden", true);
+	// A scope tap or a scroll starting on a result must not end composition.
+	ui.set_attr(d.results, "data-preserve-focus", true);
 	ui.remove_attr(d.results, "hidden");
-	ui.focus(r.input);
+	ui.focus(input);
 	let s = &mut app.phone_ui.bar.search;
 	s.on = true;
-	s.bar = r.root;
-	s.input = r.input;
+	s.bar = bar;
+	s.input = input;
 	s.scope = Pick::All;
 	s.shown = None;
 	list(app);
@@ -165,7 +211,7 @@ pub fn end(app: &mut Tern) {
 	ui.remove_class(d.find, "searching");
 	ui.remove_attr(d.nav, "hidden");
 	ui.set_attr(d.results, "hidden", true);
-	ui.clear_children(d.results);
+	results(ui, d.results, s);
 }
 
 /// Whether the field shows.
@@ -183,109 +229,166 @@ pub fn sync(app: &mut Tern) {
 /// Lists what the query finds in the scope, unless it shows already.
 fn list(app: &mut Tern) {
 	let s = &app.phone_ui.bar.search;
-	let query = app.ui.input_value(s.input).to_owned();
-	let key = (query.clone(), s.scope, app.session.version, palette::files_found(app));
-	if s.shown.as_ref() == Some(&key) {
+	let query = app.ui.input_value(s.input);
+	let pick = s.scope;
+	let version = app.session.version;
+	let files = palette::files_found(app);
+	if let Some((text, scope, session, count)) = &s.shown
+		&& text == query
+		&& *scope == pick
+		&& *session == version
+		&& *count == files
+	{
 		return;
 	}
-	let pick = s.scope;
-	let mut rows: Vec<Found> = palette::find(app, pick.scope(), &query)
-		.into_iter()
-		.filter(|f| pick.keeps(f))
-		.take(ROWS)
-		.collect();
-	for row in &mut rows {
+	let query = query.to_owned();
+	let found = palette::find(app, pick.scope(), &query);
+	let mut occurrences = stencil_hash::HashMap::<u64, usize>::default();
+	let mut rows = std::mem::take(&mut app.phone_ui.bar.search.rows);
+	rows.clear();
+	for mut row in found.into_iter().filter(|f| pick.keeps(f)).take(ROWS) {
+		let key = row.key(app);
 		if let Some((name, was)) = row.command().and_then(renamed) {
+			// Split right/down and Peek/Overview each become one phone action.
+			if rows.iter().any(|r| {
+				r.found.label.as_str() == name.as_ref() && r.found.command().and_then(renamed).is_some()
+			}) {
+				continue;
+			}
 			row.sub = tr!("phone.search.previous_name", name = was);
 			row.label = name.into_owned();
 			row.marks.clear();
 		}
+		let occurrence = occurrences.entry(key).or_default();
+		rows.push(Hit { id: (key, *occurrence), found: row });
+		*occurrence += 1;
 	}
-	// Split right and Split down are one action here: list it once.
-	let mut seen: Vec<String> = Vec::new();
-	rows.retain(|row| {
-		if row.command().and_then(renamed).is_none() {
-			return true;
-		}
-		let fresh = !seen.contains(&row.label);
-		seen.push(row.label.clone());
-		fresh
-	});
-	let results = super::phone::drawer_parts(app).results;
-	let ui = &mut app.ui;
-	ui.clear_children(results);
-	let chips =
-		ui!(ui, results => <div class="dw-scopes" role="tablist" aria-label={tr!("phone.search.search_in")}/>).root;
-	for p in Pick::ALL {
-		let on = p == pick;
-		ui!(ui, chips =>
-			<button class="dw-scope tp-press tp-btn" class:on={on} role="tab" type="button"
-				aria-selected={if on { "true" } else { "false" }}
-				on:click={move |app: &mut Tern, _| scope(app, p)}>{p.label()}</button>
-		);
-	}
-	let mut group = String::new();
-	for (i, row) in rows.iter().enumerate() {
-		if row.group != group {
-			group.clone_from(&row.group);
-			ui!(ui, results => <h3 class="dw-rg">{group.clone()}</h3>);
-		}
-		hit(ui, results, row, i);
-	}
-	if rows.is_empty() {
-		let text = if query.trim().is_empty() {
-			tr!("phone.search.type_to_find_a_tab_a_file_an")
-		} else {
-			tr!("phone.search.nothing_matches")
-		};
-		ui!(ui, results => <p class="dw-rnone">{text}</p>);
-	}
-	app.phone_ui.bar.search.rows = rows;
-	app.phone_ui.bar.search.shown = Some(key);
+	let parent = super::phone::drawer_parts(app).results;
+	let s = &mut app.phone_ui.bar.search;
+	s.rows = rows;
+	s.shown = Some((query, pick, version, files));
+	results(&mut app.ui, parent, s);
 }
 
-/// Mounts result `row` (the `i`th) into `parent`: its icon, its label with
-/// the matched characters marked, the line under it.
-fn hit(ui: &mut Ui<Tern>, parent: NodeId, row: &Found, i: usize) {
-	let r = ui!(ui, parent =>
-		<button class="dw-hit tp-press" class:top={i == 0} type="button"
-			on:click={move |app: &mut Tern, _| run(app, i)}>
-			<span ref=icon class="dw-hi" aria-hidden="true"/>
-			<span class="dw-tx"><span ref=label class="dw-tt"/><span ref=sub class="dw-sub"/></span>
+/// The parts share one flat scrollport; a group heading precedes its first hit.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+	Scopes,
+	Heading(HitId),
+	Row(HitId),
+	Empty,
+}
+
+fn results(doc: &mut Document, parent: NodeId, search: &Search) {
+	let rows = &search.rows;
+	let items = rows.iter().enumerate().flat_map(|(i, hit)| {
+		let previous = if i == 0 {
+			""
+		} else {
+			rows[i - 1].found.group.as_str()
+		};
+		(hit.found.group != previous)
+			.then_some((parent, Part::Heading(hit.id), i))
+			.into_iter()
+			.chain(std::iter::once((parent, Part::Row(hit.id), i)))
+	});
+	let parts = search
+		.on
+		.then_some((parent, Part::Scopes, 0))
+		.into_iter()
+		.chain(items)
+		.chain((search.on && rows.is_empty()).then_some((parent, Part::Empty, 0)));
+	let patch = |doc: &mut Document, node, part: &Part, &i: &usize| match *part {
+		Part::Scopes => {
+			ui!(patch doc, node =>
+				<div class="dw-scopes" role="tablist" aria-label={tr!("phone.search.search_in")}>
+					for p in Pick::ALL, key = p {
+						<button class="dw-scope tp-press tp-btn" class:on={p == search.scope}
+							role="tab" type="button" aria-selected={if p == search.scope { "true" } else { "false" }}
+							on:click={SearchAction::Scope(p)}>{p.label()}</button>
+					}
+				</div>
+			);
+		},
+		Part::Heading(_) => {
+			ui!(patch doc, node => <h3 class="dw-rg">{rows[i].found.group.as_str()}</h3>);
+		},
+		Part::Row(id) => hit(doc, node, &rows[i].found, id, i == 0),
+		Part::Empty => {
+			let text = if search
+				.shown
+				.as_ref()
+				.is_some_and(|(q, ..)| q.trim().is_empty())
+			{
+				tr!("phone.search.type_to_find_a_tab_a_file_an")
+			} else {
+				tr!("phone.search.nothing_matches")
+			};
+			ui!(patch doc, node => <p class="dw-rnone">{text}</p>);
+		},
+	};
+	doc.reconcile_children(
+		parent,
+		parts,
+		|doc, parent, part, index| {
+			let node = doc.create(match part {
+				Part::Scopes => Tag::Div,
+				Part::Heading(_) => Tag::H3,
+				Part::Row(_) => Tag::Button,
+				Part::Empty => Tag::P,
+			});
+			doc.append(parent, node);
+			patch(doc, node, part, index);
+			node
+		},
+		patch,
+	);
+}
+
+/// Patches a result without replacing the button under a finger.
+fn hit(doc: &mut Document, node: NodeId, row: &Found, id: HitId, top: bool) {
+	let description = (!row.sub.is_empty())
+		.then(|| tr!("phone.search.result_description", label = &row.label, description = &row.sub));
+	let mut label = NodeId::default();
+	ui!(patch doc, node =>
+		<button class="dw-hit tp-press" class:top={top} type="button"
+			aria-label={description.as_deref().unwrap_or(&row.label)} on:click={SearchAction::Run(id)}>
+			<span class="dw-hi" aria-hidden="true"><i:{row.icon}/></span>
+			<span class="dw-tx">
+				<span ref={&mut label} class="dw-tt"/>
+				<span class="dw-sub" hidden={row.sub.is_empty()}>{row.sub.as_str()}</span>
+			</span>
 		</button>
 	);
-	Component::<Tern>::mount(row.icon, ui, r.icon);
-	let mut run_text = String::new();
-	let mut marked = false;
-	for (n, ch) in row.label.chars().enumerate() {
-		let m = row.marks.contains(&n);
-		if m != marked && !run_text.is_empty() {
-			piece(ui, r.label, &run_text, marked);
-			run_text.clear();
-		}
-		marked = m;
-		run_text.push(ch);
-	}
-	if !run_text.is_empty() {
-		piece(ui, r.label, &run_text, marked);
-	}
-	ui.set_text(r.sub, &row.sub);
-	ui.set_attr(r.sub, "hidden", row.sub.is_empty());
-	let label = if row.sub.is_empty() {
-		row.label.clone()
-	} else {
-		tr!("phone.search.result_description", label = &row.label, description = &row.sub)
-	};
-	ui.set_attr(r.root, "aria-label", label);
-}
-
-/// Appends `text` to `label`, marked as a match when `marked`.
-fn piece(ui: &mut Ui<Tern>, label: NodeId, text: &str, marked: bool) {
-	if marked {
-		ui!(ui, label => <mark>{text.to_owned()}</mark>);
-	} else {
-		ui.append_text(label, text);
-	}
+	// Marks are character indices, while the borrowed runs are UTF-8 byte
+	// slices.
+	let mut chars = row.label.char_indices().enumerate().peekable();
+	let runs = std::iter::from_fn(|| {
+		let (index, (start, _)) = chars.next()?;
+		let marked = row.marks.contains(&index);
+		while chars
+			.next_if(|(i, _)| row.marks.contains(i) == marked)
+			.is_some()
+		{}
+		let end = chars.peek().map_or(row.label.len(), |(_, (byte, _))| *byte);
+		Some((label, (start, marked), &row.label[start..end]))
+	});
+	doc.reconcile_children(
+		label,
+		runs,
+		|doc, parent, &(_, marked), text| {
+			let run = if marked {
+				let mark = doc.create(Tag::Mark);
+				doc.append_text(mark, text);
+				mark
+			} else {
+				doc.create_text(text)
+			};
+			doc.append(parent, run);
+			run
+		},
+		|doc, node, _, text| doc.set_text(node, text),
+	);
 }
 
 /// Chooses scope `pick`, with a selection tick.
@@ -303,12 +406,12 @@ fn scope(app: &mut Tern, pick: Pick) {
 /// Runs result `i`: the drawer closes and the row runs as the palette's
 /// would (Watch in corner watches the focused pane).
 fn run(app: &mut Tern, i: usize) {
-	let query = app.ui.input_value(app.phone_ui.bar.search.input).to_owned();
-	let Some(found) =
-		(i < app.phone_ui.bar.search.rows.len()).then(|| app.phone_ui.bar.search.rows.swap_remove(i))
-	else {
+	let search = &mut app.phone_ui.bar.search;
+	if i >= search.rows.len() {
 		return;
-	};
+	}
+	let found = search.rows.swap_remove(i).found;
+	let query = app.ui.input_value(search.input).to_owned();
 	end(app);
 	super::phone::close(app);
 	match found.command() {
@@ -325,19 +428,13 @@ fn run(app: &mut Tern, i: usize) {
 }
 
 /// The field's keys: Return runs the top hit, Esc gives the list back.
-fn key(app: &mut Tern, ev: &mut Event) {
-	match ev.key {
-		Some(Key::Enter) => {
-			ev.prevent();
-			ev.stop();
-			list(app);
-			run(app, 0);
-		},
-		Some(Key::Escape) => {
-			ev.prevent();
-			ev.stop();
-			end(app);
-		},
-		_ => {},
-	}
+fn key(doc: &mut Document, ev: &mut Event) {
+	let action = match ev.key {
+		Some(Key::Enter) => SearchAction::First,
+		Some(Key::Escape) => SearchAction::Cancel,
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	doc.emit(ev.current, action);
 }

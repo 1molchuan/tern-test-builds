@@ -5,9 +5,9 @@
 //! ```
 //!
 //! Rows of sixteen bytes: the offset, the bytes in hex (a gap after the
-//! eighth) and as ASCII (dots for the rest). Rows are a pool of absolutely
-//! placed elements refilled as the box scrolls, so a large blob costs the
-//! rows on screen. The editor is an edit context: typing goes to the side
+//! eighth) and as ASCII (dots for the rest). Only the visible range is
+//! mounted, keyed by byte offset as the box scrolls. The editor is an
+//! edit context: typing goes to the side
 //! the caret is in — hex digits in the hex side (high nibble, then low),
 //! characters in the ASCII side — inserting bytes, or overwriting them
 //! while the sheet's shared mode overwrites (Insert or the foot's chip,
@@ -23,8 +23,7 @@ use std::{collections::VecDeque, ops::Range};
 use stencil_encoding::hex;
 use stencil_i18n::tr;
 use stencil_ui::{
-	BeforeInput, EditCommand, EditContext, Event, Key, NodeId, PointerButton, Ui,
-	css::Property as P, ui,
+	BeforeInput, Document, EditCommand, EditContext, EventKind, Key, NodeId, PointerButton, ui,
 };
 
 use crate::view::Tern;
@@ -37,7 +36,7 @@ const SPARE: usize = 2;
 const UNDO: usize = 64;
 
 /// Which side of a row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
 	/// The hex digits.
 	Hex,
@@ -79,18 +78,15 @@ impl Step {
 	}
 }
 
-/// One pooled row.
-struct Row {
-	/// The row element.
-	root:  NodeId,
-	/// Its offset.
-	off:   NodeId,
-	/// Its sixteen hex cells.
-	hex:   Vec<NodeId>,
-	/// Its sixteen ASCII cells.
-	ascii: Vec<NodeId>,
-	/// The data row it shows (`usize::MAX`: none).
-	shows: usize,
+impl Side {
+	fn text(self, byte: Option<u8>) -> String {
+		match (self, byte) {
+			(_, None) => String::new(),
+			(Self::Hex, Some(b)) => format!("{b:02x}"),
+			(Self::Ascii, Some(b @ 0x20..=0x7e)) => char::from(b).to_string(),
+			(Self::Ascii, Some(_)) => String::from("."),
+		}
+	}
 }
 
 /// The hex editor.
@@ -99,10 +95,6 @@ pub struct HexEditor {
 	pub root:    NodeId,
 	/// The scroll container.
 	scroller:    NodeId,
-	/// Sized to every row.
-	spacer:      NodeId,
-	/// The pool.
-	rows:        Vec<Row>,
 	/// The block (handlers find the editor through it).
 	id:          u64,
 	/// The bytes.
@@ -133,27 +125,51 @@ pub struct HexEditor {
 
 impl HexEditor {
 	/// Mounts an empty editor of block `id` into `parent`.
-	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="sq-hex" tabindex="0" role="textbox" aria-label={tr!("sqlite.cell_hex.bytes")} aria-multiline="true"
-				on:keydown={move |app: &mut Tern, ev| key(app, id, ev)}
-				on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}
-				on:pointerup={move |app: &mut Tern, _| pointer_up(app, id)}>
-				<div ref=scroller class="sq-hex-scroll" on:scroll={move |app: &mut Tern, _| scrolled(app, id)}>
-					<div ref=spacer class="sq-hex-space"/>
-				</div>
+	pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> Self {
+		let mut scroller = NodeId::default();
+		let root = ui!(retain ui, parent =>
+			<div class="sq-hex" tabindex="0" role="textbox" aria-label={tr!("sqlite.cell_hex.bytes")} aria-multiline="true">
+				<div ref={&mut scroller} class="sq-hex-scroll"/>
 			</div>
 		);
-		ui.style(r.root).var("--sq-hex-row", &format!("{ROW_H}px"));
-		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: false }));
-		ui.on(r.root, stencil_ui::EventKind::BeforeInput, move |app: &mut Tern, ev: &mut Event| {
-			before_input(app, id, ev);
+		ui.on(root, EventKind::KeyDown, move |doc, ev| {
+			let key = ev.key;
+			if matches!(key, Some(Key::PageUp | Key::PageDown)) {
+				ev.prevent();
+				ev.stop();
+				let shift = ev.mods.shift;
+				crate::view::defer(doc, move |app| key_at(app, id, key, shift));
+			}
+		});
+		ui.on(root, EventKind::PointerDown, move |doc, ev| {
+			if ev.button == PointerButton::Secondary {
+				let (x, y) = (ev.x, ev.y);
+				ev.prevent();
+				ev.stop();
+				crate::view::defer(doc, move |app| pressed_secondary(app, id, x, y));
+			}
+		});
+		ui.on(root, EventKind::PointerUp, move |doc, _| {
+			crate::view::defer(doc, move |app| pointer_up(app, id));
+		});
+		ui.on(scroller, EventKind::Scroll, move |doc, _| {
+			crate::view::defer(doc, move |app| scrolled(app, id));
+		});
+		ui.style(root).var("--sq-hex-row", &format!("{ROW_H}px"));
+		ui.set_edit_context(root, Some(EditContext { multiline: true, read_only: false }));
+		ui.on(root, EventKind::BeforeInput, move |doc, ev| {
+			let Some(input) = ev.before_input.take() else {
+				return;
+			};
+			if matches!(input, BeforeInput::Preedit { .. } | BeforeInput::Select { .. }) {
+				return;
+			}
+			ev.prevent();
+			crate::view::defer(doc, move |app| before_input_ev(app, id, input));
 		});
 		Self {
-			root: r.root,
-			scroller: r.scroller,
-			spacer: r.spacer,
-			rows: Vec::new(),
+			root,
+			scroller,
 			id,
 			bytes: Vec::new(),
 			caret: 0,
@@ -171,7 +187,7 @@ impl HexEditor {
 	}
 
 	/// Shows `bytes` (the history starts over, the caret at the start).
-	pub fn set_bytes(&mut self, ui: &mut Ui<Tern>, bytes: Vec<u8>) {
+	pub fn set_bytes(&mut self, ui: &mut Document, bytes: Vec<u8>) {
 		self.bytes = bytes;
 		self.caret = 0;
 		self.low = false;
@@ -189,7 +205,7 @@ impl HexEditor {
 	}
 
 	/// Refuses edits (or allows them again).
-	pub fn set_read_only(&mut self, ui: &mut Ui<Tern>, read_only: bool) {
+	pub fn set_read_only(&mut self, ui: &mut Document, read_only: bool) {
 		self.read_only = read_only;
 		ui.set_edit_context(self.root, Some(EditContext { multiline: true, read_only }));
 		ui.toggle_class(self.root, "ro", read_only);
@@ -198,7 +214,7 @@ impl HexEditor {
 
 	/// Makes typing overwrite bytes (or insert them): the sheet's shared
 	/// mode (DB4S: Insert).
-	pub fn set_overwrite(&mut self, ui: &mut Ui<Tern>, overwrite: bool) {
+	pub fn set_overwrite(&mut self, ui: &mut Document, overwrite: bool) {
 		self.overwrite = overwrite;
 		self.render(ui);
 	}
@@ -243,7 +259,7 @@ impl HexEditor {
 
 	/// Puts the caret at byte `offset` in the hex side and shows it.
 	#[cfg(native)]
-	pub fn goto(&mut self, ui: &mut Ui<Tern>, offset: usize) {
+	pub fn goto(&mut self, ui: &mut Document, offset: usize) {
 		self.side = Side::Hex;
 		self.move_to(offset, false);
 		self.reveal(ui);
@@ -253,7 +269,7 @@ impl HexEditor {
 	/// Types `text` at the caret as the keyboard would (hex digits in the
 	/// hex side).
 	#[cfg(native)]
-	pub fn type_text(&mut self, ui: &mut Ui<Tern>, text: &str) {
+	pub fn type_text(&mut self, ui: &mut Document, text: &str) {
 		if !self.read_only && self.typed(text) {
 			self.reveal(ui);
 			self.render(ui);
@@ -261,12 +277,12 @@ impl HexEditor {
 	}
 
 	/// Gives it keyboard focus.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
+	pub fn focus(&self, ui: &mut Document) {
 		ui.focus(self.root);
 	}
 
 	/// Whether it (or a row) has keyboard focus.
-	pub fn focused(&self, ui: &Ui<Tern>) -> bool {
+	pub fn focused(&self, ui: &Document) -> bool {
 		ui.focused()
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
@@ -283,77 +299,66 @@ impl HexEditor {
 		slots.div_ceil(16).max(1)
 	}
 
-	/// Refills the pool for the scroll position.
-	pub fn render(&mut self, ui: &mut Ui<Tern>) {
+	/// Keeps only visible rows and a little overscan, including the append slot.
+	pub fn render(&mut self, ui: &mut Document) {
 		let count = self.row_count();
-		ui.style(self.spacer).set(P::Height, count as f32 * ROW_H);
 		let [top, height] = self.viewport(ui);
-		let height = height.max(ROW_H * 8.0);
 		let first = (top / ROW_H).floor().max(0.0) as usize;
-		let visible = (height / ROW_H).ceil() as usize + SPARE;
-		while self.rows.len() < visible {
-			let slot = self.rows.len();
-			self.rows.push(mount_row(ui, self.spacer, self.id, slot));
-		}
+		let visible = (height.max(ROW_H * 8.0) / ROW_H).ceil() as usize + SPARE;
+		let end = (first + visible).min(count);
 		let sel = self.selection();
-		for (slot, row) in self.rows.iter_mut().enumerate() {
-			let r = first + slot;
-			if r >= count {
-				if row.shows != usize::MAX {
-					ui.toggle_class(row.root, "off", true);
-					row.shows = usize::MAX;
-				}
-				continue;
-			}
-			ui.toggle_class(row.root, "off", false);
-			if row.shows != r {
-				ui.style(row.root).set(P::Top, r as f32 * ROW_H);
-				ui.set_text(row.off, &format!("{:0w$x}", r * 16, w = self.digits));
-				row.shows = r;
-			}
-			for col in 0..16 {
-				let at = r * 16 + col;
-				let byte = self.bytes.get(at).copied();
-				let (h, a) = match byte {
-					Some(b) => (
-						format!("{b:02x}"),
-						String::from(if (0x20..0x7f).contains(&b) {
-							char::from(b)
-						} else {
-							'.'
-						}),
-					),
-					None => (String::new(), String::new()),
-				};
-				ui.set_text(row.hex[col], &h);
-				ui.set_text(row.ascii[col], &a);
-				let selected = sel.contains(&at);
-				let cur = at == self.caret;
-				let slot_here = byte.is_none() && at == self.bytes.len() && !self.read_only;
-				for (node, side) in [(row.hex[col], Side::Hex), (row.ascii[col], Side::Ascii)] {
-					ui.toggle_class(node, "sel", selected);
-					ui.toggle_class(node, "cur", cur && side == self.side);
-					ui.toggle_class(node, "cur2", cur && side != self.side);
-					ui.toggle_class(node, "lo", cur && self.low && side == Side::Hex);
-					ui.toggle_class(node, "slot", slot_here);
-					ui.toggle_class(node, "none", byte.is_none() && !slot_here);
-				}
-				ui.toggle_class(row.hex[col], "zero", byte == Some(0));
-				ui.toggle_class(row.ascii[col], "np", byte.is_some_and(|b| !(0x20..0x7f).contains(&b)));
-			}
-		}
+		let id = self.id;
+		let bytes = &self.bytes;
+		let slots = bytes.len() + usize::from(!self.read_only);
+		ui!(patch ui, self.scroller =>
+			<div class="sq-hex-scroll">
+				<div class="sq-hex-space" style={format!("height:{}px", count as f32 * ROW_H)}>
+					for r in first..end, key = r {
+						<div class="sq-hex-row" style={format!("top:{}px", r as f32 * ROW_H)}>
+							<span class="sq-hex-off">{format!("{:0w$x}", r * 16, w = self.digits)}</span>
+							for side in [Side::Hex, Side::Ascii], key = side {
+								<span class={if side == Side::Hex { "sq-hex-h" } else { "sq-hex-a" }}>
+									for (at, byte) in (r * 16..r * 16 + 16).map(|at| (at, bytes.get(at).copied())), key = at {
+										<span class="b" class:gap={side == Side::Hex && at % 16 == 7}
+											memo={(byte, sel.contains(&at), at == self.caret, self.side, self.low, at < slots)}
+											class:sel={sel.contains(&at)}
+											class:cur={at == self.caret && side == self.side}
+											class:cur2={at == self.caret && side != self.side}
+											class:lo={at == self.caret && self.low && side == Side::Hex}
+											class:slot={at == bytes.len() && !self.read_only}
+											class:none={at >= slots}
+											class:zero={side == Side::Hex && byte == Some(0)}
+											class:np={side == Side::Ascii && byte.is_some_and(|b| !(0x20..0x7f).contains(&b))}
+											on:pointerdown={move |doc, ev| {
+												if ev.button == PointerButton::Primary {
+													ev.prevent();
+													let shift = ev.mods.shift;
+													crate::view::defer(doc, move |app| cell_down_at(app, id, at, side, shift));
+												}
+											}}
+											on:pointermove={move |doc, _| {
+												crate::view::defer(doc, move |app| cell_move_at(app, id, at));
+											}}>{side.text(byte)}</span>
+									}
+								</span>
+							}
+						</div>
+					}
+				</div>
+			</div>
+		);
 		ui.toggle_class(self.root, "ovr", self.overwrite);
 	}
 
 	/// The scroller's scroll top and height in the view's px (window px
 	/// over its zoom: the sheet follows the font size).
-	fn viewport(&self, ui: &mut Ui<Tern>) -> [f32; 2] {
+	fn viewport(&self, ui: &mut Document) -> [f32; 2] {
 		let z = ui.zoom_of(self.scroller);
 		[z.local(ui.node(self.scroller).scroll[1]), z.local(ui.box_size(self.scroller).h)]
 	}
 
 	/// Scrolls so the caret's row shows.
-	fn reveal(&self, ui: &mut Ui<Tern>) {
+	fn reveal(&self, ui: &mut Document) {
 		let row = self.caret / 16;
 		let [top, height] = self.viewport(ui);
 		let y = row as f32 * ROW_H;
@@ -638,35 +643,10 @@ fn parse_hex(text: &str) -> Option<Vec<u8>> {
 	hex::decode(cleaned.as_bytes()).filter(|bytes| !bytes.is_empty())
 }
 
-/// Mounts pool row `slot`.
-fn mount_row(ui: &mut Ui<Tern>, parent: NodeId, id: u64, slot: usize) -> Row {
-	let r = ui!(ui, parent =>
-		<div class="sq-hex-row off">
-			<span ref=off class="sq-hex-off"/>
-			<span ref=hex class="sq-hex-h"/>
-			<span ref=ascii class="sq-hex-a"/>
-		</div>
-	);
-	let mut hex = Vec::with_capacity(16);
-	let mut ascii = Vec::with_capacity(16);
-	for col in 0..16 {
-		for (parent, side, out) in [(r.hex, Side::Hex, &mut hex), (r.ascii, Side::Ascii, &mut ascii)]
-		{
-			let c = ui!(ui, parent =>
-				<span class="b" class:gap={side == Side::Hex && col == 7}
-					on:pointerdown={move |app: &mut Tern, ev| cell_down(app, id, slot, col, side, ev)}
-					on:pointermove={move |app: &mut Tern, ev| cell_move(app, id, slot, col, side, ev)}/>
-			);
-			out.push(c.root);
-		}
-	}
-	Row { root: r.root, off: r.off, hex, ascii, shows: usize::MAX }
-}
-
 /// Block `id`'s hex editor with its UI.
-fn editor(app: &mut Tern, id: u64) -> Option<(&mut Ui<Tern>, &mut HexEditor)> {
+fn editor(app: &mut Tern, id: u64) -> Option<(&mut Document, &mut HexEditor)> {
 	let Tern { ui, stage, .. } = app;
-	let view = stage.sqlite_mut(id)?;
+	let view = stage.registered_mut::<crate::view::sqlite::SqliteView>(id)?;
 	Some((ui, &mut view.cell.hex))
 }
 
@@ -685,10 +665,7 @@ fn after(app: &mut Tern, id: u64, changed: bool, reveal: bool) {
 }
 
 /// Typing, the text system's commands and pastes.
-fn before_input(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(input) = ev.before_input.take() else {
-		return;
-	};
+fn before_input_ev(app: &mut Tern, id: u64, input: BeforeInput) {
 	let mut copy = None;
 	let changed = {
 		let Some((_, hex)) = editor(app, id) else {
@@ -716,7 +693,6 @@ fn before_input(app: &mut Tern, id: u64, ev: &mut Event) {
 			},
 			BeforeInput::Insert(_) | BeforeInput::Paste(_) => {
 				super::refused(app, id);
-				ev.prevent();
 				return;
 			},
 			BeforeInput::Preedit { .. } | BeforeInput::Select { .. } => return,
@@ -726,70 +702,47 @@ fn before_input(app: &mut Tern, id: u64, ev: &mut Event) {
 		app.system
 			.set_clipboard(stencil_window::ClipboardData { text: Some(text), ..Default::default() });
 	}
-	ev.prevent();
 	after(app, id, changed, true);
 }
 
 /// Keys the text system doesn't turn into commands: pages (Insert
 /// bubbles to the sheet, which switches every editor).
-fn key(app: &mut Tern, id: u64, ev: &mut Event) {
+fn key_at(app: &mut Tern, id: u64, key: Option<Key>, shift: bool) {
 	let Some((ui, hex)) = editor(app, id) else {
 		return;
 	};
 	let page = ((hex.viewport(ui)[1] / ROW_H) as usize).max(1) * 16;
-	match ev.key {
-		Some(Key::PageUp) => hex.move_to(hex.caret.saturating_sub(page), ev.mods.shift),
-		Some(Key::PageDown) => hex.move_to(hex.caret + page, ev.mods.shift),
+	match key {
+		Some(Key::PageUp) => hex.move_to(hex.caret.saturating_sub(page), shift),
+		Some(Key::PageDown) => hex.move_to(hex.caret + page, shift),
 		_ => return,
 	}
-	ev.prevent();
-	ev.stop();
 	after(app, id, false, true);
 	super::hex_moved(app, id);
 }
 
 /// A press on a cell: the caret goes there (⇧ extends) and a drag starts.
-fn cell_down(app: &mut Tern, id: u64, slot: usize, col: usize, side: Side, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
+fn cell_down_at(app: &mut Tern, id: u64, at: usize, side: Side, shift: bool) {
 	let Some((ui, hex)) = editor(app, id) else {
 		return;
 	};
-	let Some(row) = hex
-		.rows
-		.get(slot)
-		.map(|r| r.shows)
-		.filter(|r| *r != usize::MAX)
-	else {
-		return;
-	};
 	hex.side = side;
-	hex.move_to(row * 16 + col, ev.mods.shift);
+	hex.move_to(at, shift);
 	hex.dragging = true;
 	ui.focus(hex.root);
-	ev.prevent();
 	after(app, id, false, false);
 	super::hex_moved(app, id);
 }
 
 /// The pointer over a cell while dragging extends the selection.
-fn cell_move(app: &mut Tern, id: u64, slot: usize, col: usize, _side: Side, _ev: &mut Event) {
+fn cell_move_at(app: &mut Tern, id: u64, at: usize) {
 	let Some((_, hex)) = editor(app, id) else {
 		return;
 	};
 	if !hex.dragging {
 		return;
 	}
-	let Some(row) = hex
-		.rows
-		.get(slot)
-		.map(|r| r.shows)
-		.filter(|r| *r != usize::MAX)
-	else {
-		return;
-	};
-	let at = (row * 16 + col + 1).min(hex.bytes.len());
+	let at = (at + 1).min(hex.bytes.len());
 	if hex.caret != at {
 		hex.move_to(at, true);
 		after(app, id, false, false);
@@ -797,15 +750,11 @@ fn cell_move(app: &mut Tern, id: u64, slot: usize, col: usize, _side: Side, _ev:
 }
 
 /// A secondary press opens the editor's menu.
-fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button == PointerButton::Secondary {
-		if let Some((ui, hex)) = editor(app, id) {
-			ui.focus(hex.root);
-		}
-		super::hex_menu(app, id, ev.x, ev.y);
-		ev.prevent();
-		ev.stop();
+fn pressed_secondary(app: &mut Tern, id: u64, x: f32, y: f32) {
+	if let Some((ui, hex)) = editor(app, id) {
+		ui.focus(hex.root);
 	}
+	super::hex_menu(app, id, x, y);
 }
 
 /// Selects every byte (the menu's Select All).
@@ -832,7 +781,7 @@ fn pointer_up(app: &mut Tern, id: u64) {
 	}
 }
 
-/// The box scrolled: refill the pool.
+/// Move the retained window to the newly visible byte range.
 fn scrolled(app: &mut Tern, id: u64) {
 	if let Some((ui, hex)) = editor(app, id) {
 		hex.render(ui);

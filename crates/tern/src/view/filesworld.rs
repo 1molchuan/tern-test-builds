@@ -225,7 +225,7 @@ impl Files {
 			},
 			Self::Filter(query) => {
 				files::input::open_filter(app);
-				let input = app.tree.input;
+				let input = files::input_node(app);
 				app.ui.set_input_value(input, query);
 				filetree::set_filter(&mut app.session, query);
 				app.render();
@@ -507,10 +507,16 @@ fn enter(
 	// frame's see it), the shell told of it first: told while it runs `cd`,
 	// a shell draws its next prompt for the old width; told at that prompt,
 	// it redraws it whenever it gets to, perhaps after the shot.
-	app.ui.after(0.0, move |app: &mut Tern| {
-		app.ui
-			.after(0.0, move |app: &mut Tern| type_cd(app, id, &dir));
-	});
+	//
+	// The pane's own root owns the two frames: a pane not mounted (its root
+	// gone) has no grid to fit, so the `cd` is refused rather than typed.
+	if let Some(owner) = app.stage.pane_root(id) {
+		app.ui.after_for(owner, 0.0, move |doc| {
+			doc.after_for(owner, 0.0, move |doc| {
+				super::defer(doc, move |app| type_cd(app, id, &dir));
+			});
+		});
+	}
 	Ok(Settle::Until { done: entered, then: SETTLED_MS })
 }
 
@@ -751,13 +757,14 @@ impl Tern {
 			"status": { "runs": root.status.0, "lastMs": root.status.1 },
 			"pending": files.busy(),
 			"live": root.live,
-			"rows": self.tree.items.map(|items| {
-				let v = stencil_kit::rows::visible(&self.ui, items, self.tree.body);
+			"rows": files::items(self).map(|items| {
+				let body = files::body(self);
+				let v = stencil_kit::rows::visible(&self.ui, items, body);
 				let m = self.ui.mounted_items(items);
 				serde_json::json!({
 					"visible": [v.start, v.end],
 					"mounted": [m.start, m.end],
-					"scroll": self.ui.node(self.tree.body).scroll[1],
+					"scroll": self.ui.node(body).scroll[1],
 				})
 			}),
 			"mem": { "nodes": nodes, "names": names, "kids": kids, "status": root.tree.statuses().bytes() },

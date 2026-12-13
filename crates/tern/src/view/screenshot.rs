@@ -69,8 +69,10 @@ const LIGHT: Looks = Looks {
 /// Takes the screenshot at the next paint, then copies and saves it.
 pub fn take(app: &mut Tern) {
 	let framing = framing(app);
-	app.ui
-		.screenshot(move |capture| framing.compose(capture), taken);
+	app.ui.screenshot(
+		move |capture| framing.compose(capture),
+		|doc, image| super::defer(doc, move |app| taken(app, image)),
+	);
 }
 
 /// The frame for the shown theme: a margin scaled to the window, the theme's
@@ -82,7 +84,7 @@ fn framing(app: &Tern) -> Framing {
 	} else {
 		&LIGHT
 	};
-	let viewport = app.ui.document().viewport;
+	let viewport = app.ui.viewport;
 	let padding = (viewport.w.min(viewport.h) * 0.08).clamp(40.0, 112.0);
 	let size = viewport + Size::new(padding, padding) * 2.0;
 	let hues = spread(

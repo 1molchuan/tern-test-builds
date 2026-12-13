@@ -68,7 +68,6 @@ pub struct SearchState {
 
 /// Completed file operation surfaced to the view (for toasts & refreshes).
 pub struct OpFinished {
-	pub id:       u32,
 	pub outcome:  Outcome,
 	pub was_undo: bool,
 	pub was_redo: bool,
@@ -85,6 +84,9 @@ struct InFlightOp {
 pub struct ExplorerBackend {
 	host:        HostId,
 	engine:      Option<Engine>,
+	/// Index options sent with the current open request, including while it is
+	/// in flight.
+	options:     Option<Opts>,
 	/// The root directory currently opened on `engine`.
 	pub root:    PathBuf,
 	/// The directory the user is currently browsing (`>= root`).
@@ -121,6 +123,7 @@ impl ExplorerBackend {
 		Self {
 			host,
 			engine: None,
+			options: None,
 			root: dir.clone(),
 			current: dir,
 			opened: false,
@@ -156,44 +159,50 @@ impl ExplorerBackend {
 		}
 		if self.engine.is_none() {
 			self.engine = start_engine(session, host, wake);
+			self.options = None;
 			if let Some(eng) = &self.engine {
 				eng.send(Request::Shown(true));
 			}
 			self.opened = false;
 		}
-		let home = hosts::on_this_machine(host).then(crate::session::home_dir);
+		let home =
+			(mode == ViewMode::Columns && hosts::on_this_machine(host)).then(crate::session::home_dir);
 		let desired_root = match mode {
 			ViewMode::Columns => columns_base(dir, self.repo.as_deref(), home.as_deref()),
-			ViewMode::List | ViewMode::Grid | ViewMode::Gallery => dir.to_path_buf(),
+			ViewMode::List | ViewMode::Grid | ViewMode::Gallery => dir,
 		};
 		let opts =
 			Opts { hidden: show_hidden, search_ignored: show_ignored, metadata: true };
-		let root_changed = desired_root != self.root || !self.opened && self.error.is_none();
-		self.current = dir.to_path_buf();
-		if root_changed {
-			self.root = desired_root.clone();
+		if self.current != dir {
+			dir.clone_into(&mut self.current);
+		}
+		if desired_root != self.root || self.options.is_none() {
+			desired_root.clone_into(&mut self.root);
 			self.tree = Tree::new();
 			self.opened = false;
 			self.error = None;
 			self.search = SearchState::default();
 			if let Some(eng) = &self.engine {
-				eng.send(Request::Open { root: desired_root, opts });
+				eng.send(Request::Open { root: self.root.clone(), opts });
+				self.options = Some(opts);
 			}
 			self.rev += 1;
-		} else if mode == ViewMode::Columns {
-			// Ensure every ancestor folder along `root -> dir` is listed.
-			self.request_column_chain();
+			return;
 		}
-	}
-
-	/// Sends updated listing options (`hidden`, `search_ignored`).
-	pub fn set_opts(&self, show_hidden: bool, show_ignored: bool) {
-		if let Some(eng) = &self.engine {
-			eng.send(Request::SetOpts(Opts {
-				hidden:         show_hidden,
-				search_ignored: show_ignored,
-				metadata:       true,
-			}));
+		if self.options != Some(opts)
+			&& let Some(eng) = &self.engine
+		{
+			eng.send(Request::SetOpts(opts));
+			self.options = Some(opts);
+			// The engine drops its index, so request fresh matches even if the
+			// text didn't change.
+			if !self.search.query.is_empty() {
+				let query = std::mem::take(&mut self.search.query);
+				self.set_search(query);
+			}
+		}
+		if mode == ViewMode::Columns && self.opened {
+			self.request_column_chain();
 		}
 	}
 
@@ -395,7 +404,7 @@ impl ExplorerBackend {
 							}
 						}
 					}
-					ops.push(OpFinished { id, outcome, was_undo, was_redo });
+					ops.push(OpFinished { outcome, was_undo, was_redo });
 				},
 				Event::Live(on) => {
 					self.live = on;

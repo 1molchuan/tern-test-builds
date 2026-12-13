@@ -1,20 +1,11 @@
-use stencil_ui::{HasUi, Tag, Ui, css::Property};
+use stencil_term::surface::{EpochId, InstanceUid};
+use stencil_ui::{Document as UiDocument, Tag, css::Property};
 
 use super::{FIT_SIGHT_READS, Hosts, Settled, View, isolating, spacing};
 
-struct App {
-	ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
 #[test]
 fn a_settled_fit_holds_while_only_another_part_of_the_window_lays_out() {
-	let mut ui = Ui::<App>::new();
+	let mut ui = UiDocument::new();
 	let body = ui.body();
 	let [main, dock, layer, other] = [(); 4].map(|()| {
 		let el = ui.create(Tag::Div);
@@ -22,26 +13,27 @@ fn a_settled_fit_holds_while_only_another_part_of_the_window_lays_out() {
 		el
 	});
 	let regions = [main, dock, layer];
-	let grow = |ui: &mut Ui<App>, parent| {
+	let grow = |ui: &mut UiDocument, parent| {
 		let el = ui.create(Tag::Div);
 		ui.style(el).set(Property::Height, 10.0);
 		ui.append(parent, el);
-		ui.flush();
+		ui.update(ui.now);
 	};
-	ui.flush();
-	let settled = Settled::of(&ui, regions, 7);
+	ui.update(ui.now);
+	let epoch = EpochId::new(InstanceUid::fresh(), 7);
+	let settled = Settled::of(&ui, regions, epoch);
 	grow(&mut ui, other);
-	let elsewhere = Settled::of(&ui, regions, 7);
+	let elsewhere = Settled::of(&ui, regions, epoch);
 	assert_ne!(elsewhere.generation, settled.generation, "the document did change");
 	assert_ne!(elsewhere.placement, settled.placement);
 	assert_eq!((elsewhere.layout, elsewhere.sight), (settled.layout, settled.sight));
 	grow(&mut ui, dock);
-	assert_ne!(Settled::of(&ui, regions, 7).layout, settled.layout, "a region grew");
+	assert_ne!(Settled::of(&ui, regions, epoch).layout, settled.layout, "a region grew");
 }
 
 #[test]
 fn a_paint_animation_keeps_settled_fit_without_reading_visibility() {
-	let mut ui = Ui::<App>::new();
+	let mut ui = UiDocument::new();
 	#[expect(
 		clippy::literal_string_with_formatting_args,
 		reason = "CSS braces, not a format string"
@@ -62,8 +54,9 @@ fn a_paint_animation_keeps_settled_fit_without_reading_visibility() {
 	ui.update(16.0);
 	let mut st = view.st.borrow_mut();
 	st.transcript.spacing = spacing(&ui, st.regions[0]);
-	st.scrolling.scrolled = Some(0);
-	let settled = Settled::of(&ui, st.regions, 7);
+	let epoch = EpochId::new(InstanceUid::fresh(), 7);
+	st.scrolling.scrolled = Some((epoch.instance(), 0));
+	let settled = Settled::of(&ui, st.regions, epoch);
 	st.fit.settled = Some(settled);
 	FIT_SIGHT_READS.with(|n| n.set(0));
 
@@ -75,7 +68,7 @@ fn a_paint_animation_keeps_settled_fit_without_reading_visibility() {
 	assert_eq!(FIT_SIGHT_READS.with(|n| n.get()), 0);
 
 	ui.set_scroll(host, 0.0, 10.0);
-	ui.flush();
+	ui.update(ui.now);
 	assert_ne!(ui.placement_epoch(), settled.placement);
 	assert!(!st.still(&ui, &settled), "scrolling exposes a different slice");
 	assert_eq!(FIT_SIGHT_READS.with(|n| n.get()), 3);
@@ -83,7 +76,7 @@ fn a_paint_animation_keeps_settled_fit_without_reading_visibility() {
 
 #[test]
 fn a_panic_drawing_a_view_leaves_a_crashed_page_in_its_hosts_alone() {
-	let mut ui = Ui::<App>::new();
+	let mut ui = UiDocument::new();
 	let body = ui.body();
 	let [main, dock, layer] = [(); 3].map(|()| {
 		let el = ui.create(Tag::Div);

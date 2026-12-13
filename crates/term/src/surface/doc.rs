@@ -9,9 +9,11 @@
 //! hint and never restricts later ops.
 //!
 //! Every change stamps the nodes it touches from one document-wide counter:
-//! [`Node::version`] when the node's own props, text or child list changed,
-//! [`Node::subtree`] on the node and every ancestor for any change at or
-//! below it, so a renderer diffs by comparing stamps it stored.
+//! a node's own stamp when its props, text or child list changed, its
+//! subtree stamp on the node and every ancestor for any change at or below
+//! it. The stamps never leave the crate bare: a renderer reads them as
+//! [`Document::node_epoch`] and [`Document::subtree_epoch`], which carry the
+//! document instance, and orders them only through [`EpochId`].
 //!
 //! A node's `hovercard` prop (a node tree without ids, the floating card a
 //! renderer shows while the pointer rests on the node) stays a prop as sent,
@@ -31,7 +33,11 @@
 
 use std::{
 	collections::{HashMap, HashSet},
-	sync::Arc,
+	num::NonZeroU64,
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use serde_json::{Map, Value};
@@ -331,16 +337,21 @@ impl Node {
 		self.shadow
 	}
 
-	/// Stamp of the last change to the node's own props, text or child list.
+	/// Stamp of the last change to the node's own props, text or child list,
+	/// within its document instance only: renderers read
+	/// [`Document::node_epoch`].
+	#[cfg(test)]
 	#[must_use]
-	pub const fn version(&self) -> u64 {
+	pub(crate) const fn version(&self) -> u64 {
 		self.version
 	}
 
 	/// Stamp of the last change at or below the node (child list changes
-	/// included); never older than [`Node::version`].
+	/// included); never older than its own stamp. Renderers read
+	/// [`Document::subtree_epoch`].
+	#[cfg(test)]
 	#[must_use]
-	pub const fn subtree(&self) -> u64 {
+	pub(crate) const fn subtree(&self) -> u64 {
 		self.subtree
 	}
 
@@ -488,10 +499,144 @@ pub struct ScrollRequest {
 /// every streamed frame, so ids hash with foldhash rather than `SipHash`.
 type Index = HashMap<Arc<str>, Node, foldhash::fast::RandomState>;
 
+/// Process-local identity of one independently mutable document. Never sent
+/// to the program or persisted: replay of the same snapshot is a new instance.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct InstanceUid(NonZeroU64);
+
+impl InstanceUid {
+	/// Allocates an identity that has never been used in this process.
+	#[must_use]
+	pub fn fresh() -> Self {
+		static NEXT: AtomicU64 = AtomicU64::new(1);
+		let id = NEXT
+			.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+			.expect("document instance ids exhausted");
+		Self(NonZeroU64::new(id).expect("document instance id is nonzero"))
+	}
+}
+
+/// A copied document can be edited independently, even to the same sequence.
+#[derive(Debug)]
+struct Instance(InstanceUid);
+
+impl Clone for Instance {
+	fn clone(&self) -> Self {
+		Self(InstanceUid::fresh())
+	}
+}
+
+/// A cache key for a document revision. Sequences are ordered only within
+/// one instance; equality and hashing always include the instance. The
+/// sequence itself never leaves the crate: readers order revisions with
+/// [`EpochId::newer_than`] and [`EpochId::baseline`], and key `u64` caches
+/// with [`EpochId::stamp`].
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct EpochId {
+	instance: InstanceUid,
+	seq:      u64,
+}
+
+impl EpochId {
+	/// The instance whose revision this is.
+	#[must_use]
+	pub const fn instance(self) -> InstanceUid {
+		self.instance
+	}
+
+	/// A revision of `instance` at `seq`.
+	#[must_use]
+	pub const fn new(instance: InstanceUid, seq: u64) -> Self {
+		Self { instance, seq }
+	}
+
+	/// The next revision of the same instance (a renderer's own model taking
+	/// a new input). `None` once the sequence is exhausted.
+	#[must_use]
+	pub const fn next(self) -> Option<Self> {
+		match self.seq.checked_add(1) {
+			Some(seq) => Some(Self { instance: self.instance, seq }),
+			None => None,
+		}
+	}
+
+	/// Whether this revision is newer than `seen`, what a reader derived its
+	/// state from. Revisions of different instances have no order: one of
+	/// another instance (a restored snapshot or a replay, at the same
+	/// sequence or not) was never seen, so it is newer; so is anything when
+	/// nothing was seen.
+	#[must_use]
+	pub fn newer_than(self, seen: Option<Self>) -> bool {
+		seen.is_none_or(|seen| seen.instance != self.instance || self.seq > seen.seq)
+	}
+
+	/// `seen` when it is a revision of this instance, which an incremental
+	/// reader may continue from ([`EpochId::newer_than`]); `None` (read
+	/// everything) for another instance's or none.
+	#[must_use]
+	pub fn baseline(self, seen: Option<Self>) -> Option<Self> {
+		seen.filter(|seen| seen.instance == self.instance)
+	}
+
+	/// An equality-only `u64` stamp for caches keyed by one (the engine's
+	/// item stamps): equal revisions stamp alike, and a revision of another
+	/// instance at the same sequence stamps differently (up to a 64-bit hash
+	/// collision). Carries no order.
+	#[must_use]
+	pub fn stamp(self) -> u64 {
+		use std::hash::BuildHasher as _;
+		foldhash::fast::FixedState::default().hash_one((self.instance.0.get(), self.seq))
+	}
+}
+
+/// Data computed from exactly one revision. Reading the data requires the
+/// caller's current epoch; stale indices cannot escape on a cache hit.
+#[derive(Debug)]
+pub struct Derived<C>(Option<(EpochId, C)>);
+
+impl<C> Default for Derived<C> {
+	fn default() -> Self {
+		Self(None)
+	}
+}
+
+impl<C> Derived<C> {
+	/// The cached value only if it describes this revision.
+	pub fn get(&self, epoch: EpochId) -> Option<&C> {
+		self
+			.0
+			.as_ref()
+			.and_then(|(at, value)| (*at == epoch).then_some(value))
+	}
+
+	/// Stores a newly computed value.
+	pub fn set(&mut self, epoch: EpochId, value: C) {
+		self.0 = Some((epoch, value));
+	}
+
+	/// Computes at most once per revision. The expired allocation can be
+	/// reused by the producer but never read as current by a consumer.
+	pub fn update(&mut self, epoch: EpochId, build: impl FnOnce(Option<C>) -> C) -> &mut C {
+		if self.get(epoch).is_none() {
+			let old = self.0.take().and_then(|(previous, value)| {
+				(previous.instance() == epoch.instance()).then_some(value)
+			});
+			self.set(epoch, build(old));
+		}
+		&mut self.0.as_mut().expect("cached this epoch").1
+	}
+
+	/// Invalidates a dependency not carried by the document (e.g. geometry).
+	pub fn clear(&mut self) {
+		self.0 = None;
+	}
+}
+
 /// A surface document: the root (id = the surface's wire id, kind `col`)
 /// plus an id index.
 #[derive(Clone, Debug)]
 pub struct Document {
+	instance:  Instance,
 	/// The root's id.
 	root:      Arc<str>,
 	/// Every node by id.
@@ -508,8 +653,7 @@ pub struct Document {
 	stamp:     u64,
 	/// Stamp of the last change anywhere (focus included).
 	version:   u64,
-	/// [`Self::version`] once a snapshot restored the document (0: never):
-	/// what is no newer came with it ([`Document::restored`]).
+	/// Snapshot provenance boundary; not an identity or a cache key.
 	restored:  u64,
 	/// Nodes with `settled` set.
 	settled:   usize,
@@ -548,6 +692,7 @@ impl Document {
 		let mut nodes = Index::default();
 		nodes.insert(Arc::clone(&root), node);
 		Self {
+			instance: Instance(InstanceUid::fresh()),
 			root,
 			nodes,
 			overlays: HashSet::default(),
@@ -630,24 +775,33 @@ impl Document {
 		self.nodes.len() == 1
 	}
 
-	/// Stamp of the last change anywhere in the document (focus included).
+	/// Current revision, including the process-local identity of the source.
 	#[must_use]
-	pub const fn version(&self) -> u64 {
-		self.version
+	pub const fn epoch(&self) -> EpochId {
+		EpochId::new(self.instance.0, self.version)
 	}
 
-	/// The document's version once a snapshot restored it (a session
-	/// restored, a window attaching or reconnecting to the daemon; 0 when
-	/// it was built live): a node whose [`Node::version`] is no newer came
-	/// with the snapshot rather than as the host watched, so a transient
-	/// notice in it (a `toast`) is old news.
+	/// Cache key for this node's own properties, text and child list.
 	#[must_use]
-	pub const fn restored(&self) -> u64 {
-		self.restored
+	pub const fn node_epoch(&self, node: &Node) -> EpochId {
+		EpochId::new(self.instance.0, node.version)
 	}
 
-	/// Records that a snapshot restored the document as it is now
-	/// ([`Self::restored`]).
+	/// Cache key for the node and every descendant.
+	#[must_use]
+	pub const fn subtree_epoch(&self, node: &Node) -> EpochId {
+		EpochId::new(self.instance.0, node.subtree)
+	}
+
+	/// Whether this node's current state came from a restored snapshot,
+	/// rather than arriving as the host watched. A transient notice in it
+	/// (a `toast`) is old news until the program changes it.
+	#[must_use]
+	pub const fn from_snapshot(&self, node: &Node) -> bool {
+		node.version <= self.restored
+	}
+
+	/// Records the snapshot provenance of the just-replayed nodes.
 	pub(crate) const fn mark_restored(&mut self) {
 		self.restored = self.version;
 	}
@@ -743,7 +897,7 @@ impl Document {
 	/// since `memo` took it there: a snapshot of a long transcript
 	/// serializes only the blocks that changed since the last one.
 	pub(crate) fn write_wire(&self, node: &Node, now: u64, memo: &mut WireMemo, out: &mut Vec<u8>) {
-		let mut head = Written::new(node);
+		let mut head = Written::new(self.subtree_epoch(node));
 		write_head(node, &mut head);
 		self.emit(&head, now, out);
 		if !node.children.is_empty() {
@@ -753,9 +907,9 @@ impl Document {
 					out.push(b',');
 				}
 				let written = match memo.last.remove(&*child.id) {
-					Some(written) if written.subtree == child.subtree => written,
+					Some(written) if written.subtree == self.subtree_epoch(child) => written,
 					_ => {
-						let mut written = Written::new(child);
+						let mut written = Written::new(self.subtree_epoch(child));
 						self.write_subtree(child, &mut written);
 						written
 					},
@@ -1209,8 +1363,7 @@ impl Document {
 			.expect("looked up")
 			.children
 			.insert(index, Arc::clone(&top));
-		self.stamp += 1;
-		let stamp = self.stamp;
+		let stamp = self.next_stamp();
 		for mut node in built {
 			node.version = stamp;
 			node.subtree = stamp;
@@ -1565,8 +1718,7 @@ impl Document {
 
 	/// Stamps `id`'s version and the subtree stamp of it and its ancestors.
 	fn touch(&mut self, id: &str) {
-		self.stamp += 1;
-		let stamp = self.stamp;
+		let stamp = self.next_stamp();
 		self.version = stamp;
 		let Some(node) = self.nodes.get_mut(id) else {
 			return;
@@ -1581,11 +1733,18 @@ impl Document {
 		}
 	}
 
+	const fn next_stamp(&mut self) -> u64 {
+		self.stamp = self
+			.stamp
+			.checked_add(1)
+			.expect("document revisions exhausted");
+		self.stamp
+	}
+
 	/// Stamps the document for a change outside the nodes (focus, reveal,
 	/// suspension).
 	const fn bump_doc(&mut self) {
-		self.stamp += 1;
-		self.version = self.stamp;
+		self.version = self.next_stamp();
 	}
 
 	/// Recomputes `id`'s retention weight after its props changed.
@@ -1621,7 +1780,7 @@ impl WireMemo {
 /// its clocked ages, which depend on when the snapshot is taken.
 struct Written {
 	/// The subtree's stamp when serialized.
-	subtree: u64,
+	subtree: EpochId,
 	/// The JSON, each age's value left out.
 	text:    Vec<u8>,
 	/// The ages left out, in text order.
@@ -1629,9 +1788,9 @@ struct Written {
 }
 
 impl Written {
-	/// Nothing written yet of `node`'s subtree.
-	const fn new(node: &Node) -> Self {
-		Self { subtree: node.subtree, text: Vec::new(), ages: Vec::new() }
+	/// Nothing written yet of this subtree.
+	const fn new(subtree: EpochId) -> Self {
+		Self { subtree, text: Vec::new(), ages: Vec::new() }
 	}
 }
 

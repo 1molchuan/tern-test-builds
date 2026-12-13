@@ -95,6 +95,8 @@ enum Queued {
 	Event(Event),
 	/// A resize (+ synchronous frame) to run.
 	Resize,
+	/// A controller placement requested by app sync.
+	Place(CGRect),
 	/// A [`Proxy::wake`](crate::Proxy::wake) to deliver.
 	Wake,
 }
@@ -2775,18 +2777,20 @@ impl StencilView {
 		self.ivars().resizing.get()
 	}
 
-	/// The controller set the view's frame. Set while one of the app's
-	/// callbacks runs (its sync asking to run under the status bar or the
-	/// home indicator, as a rotation's `layoutSubviews` reports the size
-	/// that flips its layout), the new size is reported as that callback
-	/// returns: `UIKit` does not lay the view out again for a frame set
-	/// inside its own `layoutSubviews`, so the app would keep the old size
-	/// until something else (the keyboard) moved the view. Elsewhere the
-	/// next layout pass reports it.
-	pub(crate) fn frame_set(&self) {
+	/// UIKit can synchronously lay out inside `setFrame:`. Keep that
+	/// mutation out of an app callback, coalescing adjacent placements
+	/// but never crossing an intervening input or resize.
+	pub(crate) fn place_frame(&self, frame: CGRect) {
 		let iv = self.ivars();
 		if iv.attached.get() && iv.client.borrow().is_none() {
-			iv.queued.borrow_mut().push(Queued::Resize);
+			let mut queue = iv.queued.borrow_mut();
+			if let Some(Queued::Place(previous)) = queue.last_mut() {
+				*previous = frame;
+			} else {
+				queue.push(Queued::Place(frame));
+			}
+		} else {
+			uikit::set_frame(self, frame);
 		}
 	}
 
@@ -2797,13 +2801,10 @@ impl StencilView {
 	/// layer's flag on as it takes the size ([`Self::resizing`] says so), once
 	/// the frame another thread is presenting is out: one presented after the
 	/// flag turned on would open a transaction on that thread, whose commit
-	/// lays UIKit's views out off the main thread. Off is safe here: while
-	/// the flag was on, every frame presented on the main thread.
+	/// lays UIKit's views out off the main thread. The presenter owns the
+	/// reverse transition as well, before its next asynchronous frame.
 	fn set_resizing(&self, on: bool) {
 		self.ivars().resizing.set(on);
-		if !on {
-			self.metal_layer().setPresentsWithTransaction(false);
-		}
 	}
 
 	/// Size, scale or overscan changed: `resized` then a synchronous `frame`.
@@ -2820,7 +2821,7 @@ impl StencilView {
 		let requested = iv.frame_requested.replace(false);
 		let now = CACurrentMediaTime();
 		// Reported before the app runs: a size its callback sets
-		// ([`Self::frame_set`]) is reported after it against this one, and
+		// ([`Self::place_frame`]) is reported after it against this one, and
 		// stays the last reported.
 		iv.reported.set(Some((size, scale, overscan)));
 		self.set_resizing(true);
@@ -2877,6 +2878,14 @@ impl StencilView {
 						self.dispatch(event);
 					},
 					Queued::Resize => self.notify_resize(),
+					Queued::Place(frame) => {
+						if self.ivars().attached.get() {
+							uikit::set_frame(self, frame);
+							// UIKit need not issue another layout callback when
+							// this request came from within its layoutSubviews.
+							self.notify_resize();
+						}
+					},
 					Queued::Wake => self.wake(),
 				}
 			}

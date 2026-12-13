@@ -408,16 +408,14 @@ mod tests {
 	/// An app without commands of its own.
 	struct Bare {
 		/// The UI.
-		ui: stencil_ui::Ui<Self>,
+		ui: stencil_ui::Document,
 	}
 
-	impl stencil_ui::HasUi for Bare {
-		fn ui(&mut self) -> &mut stencil_ui::Ui<Self> {
+	impl stencil_window::Doc for Bare {
+		fn ui(&mut self) -> &mut stencil_ui::Document {
 			&mut self.ui
 		}
 	}
-
-	impl stencil_window::Doc for Bare {}
 
 	impl stencil_window::App for Bare {
 		const ID: &'static str = "com.example.bare";
@@ -428,7 +426,7 @@ mod tests {
 		}
 
 		fn boot(_: &[String], _: stencil_window::Mode) -> Result<Self, String> {
-			Ok(Self { ui: stencil_ui::Ui::new() })
+			Ok(Self { ui: stencil_ui::Document::new() })
 		}
 	}
 

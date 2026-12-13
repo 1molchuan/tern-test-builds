@@ -58,7 +58,7 @@ fn content_growing_inside_a_committed_virtual_item_keeps_its_paragraph() {
 	for &row in &rows {
 		d.append(item, row);
 	}
-	d.sync_items(s, [(1, 0)], |_, _| 2000.0);
+	d.sync_items(s, crate::ItemSelection::Mount, [(1, 0)], |_, _| 2000.0);
 	d.set_mounted_items(s, 0, &[item]);
 	d.flush();
 	d.scroll_to(s, 0.0, 1000.0, ScrollBehavior::Instant);
@@ -143,7 +143,7 @@ fn a_reveal_in_a_layout_batch_clamps_to_the_range_its_commit_publishes() {
 	let s = d.create(Tag::Div);
 	d.add_class(s, "s");
 	d.append(body, s);
-	d.sync_items(s, (0..50).map(|i| (i, 0)), |_, _| 40.0);
+	d.sync_items(s, crate::ItemSelection::Mount, (0..50).map(|i| (i, 0)), |_, _| 40.0);
 	d.flush();
 	d.begin_layout_batch();
 	let rows: Vec<NodeId> = (0..3)
@@ -182,7 +182,7 @@ fn a_reveal_in_a_layout_batch_reaches_a_row_the_committed_range_had_no_room_for(
 	let short = d.create(Tag::Div);
 	d.add_class(short, "r");
 	d.append(page, short);
-	d.sync_items(s, [(1, 0)], |_, _| 40.0);
+	d.sync_items(s, crate::ItemSelection::Mount, [(1, 0)], |_, _| 40.0);
 	d.set_mounted_items(s, 0, &[page]);
 	d.flush();
 	assert_eq!(d.max_scroll(s)[1], 0.0, "the short page fits");
@@ -305,10 +305,13 @@ fn a_held_line_on_a_list_outlives_its_item_but_not_the_list() {
 	d.append(body, root);
 	let list = d.create(Tag::Div);
 	d.append(root, list);
-	let mount = |d: &mut Document, keys: &[u64]| {
-		d.sync_items(list, keys.iter().map(|&k| (k, 0)), |_, _| 40.0);
-		d.clear_children(list);
-		let elements: Vec<NodeId> = keys
+	let mut mounted: Vec<NodeId> = Vec::new();
+	let mut mount = |d: &mut Document, keys: &[u64]| {
+		d.sync_items(list, crate::ItemSelection::Mount, keys.iter().map(|&k| (k, 0)), |_, _| 40.0);
+		for &row in &mounted {
+			d.remove(row);
+		}
+		mounted = keys
 			.iter()
 			.map(|_| {
 				let r = d.create(Tag::Div);
@@ -317,7 +320,7 @@ fn a_held_line_on_a_list_outlives_its_item_but_not_the_list() {
 				r
 			})
 			.collect();
-		d.set_mounted_items(list, 0, &elements);
+		d.set_mounted_items(list, 0, &mounted);
 		d.flush();
 	};
 	let keys: Vec<u64> = (0..30).collect();
@@ -342,7 +345,7 @@ fn item_decorations_do_not_move_a_held_line_when_the_window_unmounts() {
 	d.append(d.body(), root);
 	let list = d.create(Tag::Div);
 	d.append(root, list);
-	d.sync_items(list, (0..30).map(|key| (key, 0)), |_, _| 70.0);
+	d.sync_items(list, crate::ItemSelection::Mount, (0..30).map(|key| (key, 0)), |_, _| 70.0);
 	let mut rows = Vec::new();
 	for _ in 0..30 {
 		let head = d.create(Tag::Div);
@@ -356,7 +359,9 @@ fn item_decorations_do_not_move_a_held_line_when_the_window_unmounts() {
 	d.set_mounted_items(list, 0, &rows);
 	d.flush();
 	d.set_scroll_anchor(root, Some(740.0));
-	d.clear_children(list);
+	for &row in &rows {
+		d.remove(row);
+	}
 	d.set_mounted_items(list, 0, &[]);
 	d.flush();
 	assert_eq!(

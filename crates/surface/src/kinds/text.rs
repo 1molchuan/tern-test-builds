@@ -21,7 +21,7 @@
 use std::hash::{Hash, Hasher};
 
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 use crate::{
 	hovercard::Hover,
@@ -92,7 +92,7 @@ struct TextState {
 /// parent's children (`el` among them) sits and how wide. Carried up or down
 /// with its row, a text keeps it; a sibling growing, shrinking, coming or
 /// going, or the row resizing, changes it.
-fn row<A: 'static>(ui: &Ui<A>, el: NodeId) -> u64 {
+fn row(ui: &Document, el: NodeId) -> u64 {
 	let mut h = stencil_hash::hasher();
 	if let Some(parent) = ui.parent(el) {
 		ui.client_size(parent).w.to_bits().hash(&mut h);
@@ -109,8 +109,8 @@ fn row<A: 'static>(ui: &Ui<A>, el: NodeId) -> u64 {
 
 /// Draws `spans` into node `id`'s element `el`, the sources list under them
 /// when `list`, and hosts the citation cards by `look`.
-fn draw<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn draw(
+	cx: &mut Cx<'_>,
 	id: &str,
 	el: NodeId,
 	spans: &[Span],
@@ -121,12 +121,7 @@ fn draw<A: HasUi>(
 	for host in hosts.drain(..) {
 		cx.st.chrome.hover.forget(host);
 	}
-	cx.ui.clear_children(el);
-	let cited = text::append_cited(cx.ui, el, spans);
-	if list {
-		text::append_sources(cx.ui, el, spans);
-	}
-	for c in cited {
+	for c in text::render_cited(cx.ui, el, spans, list) {
 		match look {
 			Look::Chip => {
 				for (chip, cite) in c.chips {
@@ -197,10 +192,7 @@ fn wrap_of(p: Props<'_>) -> Wrap {
 }
 
 /// Builds or patches a text node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	let mut spans = p.spans_or_text();
 	// Tool file rows send the directory and linked name separately. Fit and
@@ -256,7 +248,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// The fitting `node` gets now: `None` without one or before the cell is
 /// measured.
-fn fitting<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Option<Fitting> {
+fn fitting(cx: &Cx<'_>, node: &Node) -> Option<Fitting> {
 	Fitting::of(Props(node.props())).filter(|_| cx.env.cell.w > 0.0)
 }
 
@@ -266,7 +258,7 @@ fn fitting<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Option<Fitting> {
 /// text's. A cut whose
 /// row lays out as it did when a measurement last confirmed it stands
 /// instead ([`row`]): nothing is drawn, and [`fit`] leaves it.
-pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn unfit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	if fitting(cx, node).is_none() {
 		return;
 	}
@@ -297,7 +289,7 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Truncates or clamps the spans to the element's width, as laid out after
 /// [`unfit`].
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let Some(fitting) = fitting(cx, node) else {
 		return;
@@ -403,7 +395,7 @@ mod tests {
 
 	#[test]
 	fn a_row_reads_the_same_carried_down_and_anew_once_a_sibling_resizes() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		let body = ui.body();
 		let [above, parent] = [(); 2].map(|()| {
 			let el = ui.create(Tag::Div);
@@ -416,13 +408,13 @@ mod tests {
 			el
 		});
 		ui.style(sibling).set(Property::Width, 40.0);
-		ui.flush();
+		ui.update(ui.now);
 		let before = row(&ui, text);
 		ui.style(above).set(Property::Height, 30.0);
-		ui.flush();
+		ui.update(ui.now);
 		assert_eq!(row(&ui, text), before, "carried down with its row");
 		ui.style(sibling).set(Property::Width, 60.0);
-		ui.flush();
+		ui.update(ui.now);
 		assert_ne!(row(&ui, text), before, "a sibling took another width");
 	}
 

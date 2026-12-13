@@ -5,9 +5,8 @@ mod inspector;
 mod patch;
 
 use stencil_i18n::tr;
-use stencil_kit::focus;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag};
 
 use self::{inspector::Inspector, patch::PatchPane};
 use crate::{
@@ -27,7 +26,6 @@ pub struct Review {
 	anchor:    NodeId,
 	restore:   Option<NodeId>,
 	root:      NodeId,
-	card:      NodeId,
 	files:     NodeId,
 	zoom:      NodeId,
 	close:     NodeId,
@@ -41,7 +39,7 @@ pub struct Review {
 
 /// Opens the read-only review, giving the keyboard to the file list, or to
 /// the diff while the list hides.
-pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
+pub fn open(cx: &mut Cx<'_>, changes: Changes, anchor: NodeId) {
 	close(cx.st, cx.ui);
 	// Measured on the layer the review will cover before the review joins it:
 	// a measure lays out, and a list laid out docked would slide away.
@@ -55,6 +53,8 @@ pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 	ui.set_attr(card, "role", "dialog");
 	ui.set_attr(card, "aria-modal", "true");
 	ui.set_attr(card, "aria-label", tr!("work_review.title"));
+	// Tab and ⇧Tab cycle inside the card.
+	ui.set_focus_boundary(card, true);
 	let head = el(ui, card, Tag::Div, "sf-wr-head");
 	chips::append_icon(ui, head, Icon::Diff);
 	let heading = el(ui, head, Tag::Span, "sf-wr-title");
@@ -89,7 +89,6 @@ pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 		anchor,
 		restore,
 		root,
-		card,
 		files,
 		zoom,
 		close: done,
@@ -157,20 +156,14 @@ pub fn open<A: HasUi>(cx: &mut Cx<'_, A>, changes: Changes, anchor: NodeId) {
 	cx.on(root, EventKind::KeyUp, |_, _, ev| ev.stop());
 }
 
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	ui.append(parent, e);
 	e
 }
 
-fn control<A: 'static>(
-	ui: &mut Ui<A>,
-	head: NodeId,
-	class: &str,
-	icon: Icon,
-	label: &str,
-) -> NodeId {
+fn control(ui: &mut Document, head: NodeId, class: &str, icon: Icon, label: &str) -> NodeId {
 	let button = el(ui, head, Tag::Button, class);
 	ui.set_attr(button, "aria-label", label.to_owned());
 	ui.set_attr(button, "title", label.to_owned());
@@ -185,7 +178,7 @@ impl Review {
 		self.patch.highlight_pending()
 	}
 
-	fn select<A: 'static>(&mut self, ui: &mut Ui<A>, index: usize) {
+	fn select(&mut self, ui: &mut Document, index: usize) {
 		if self.selected == Some(index) {
 			return;
 		}
@@ -204,19 +197,18 @@ fn docks(width: f32, phone: bool) -> bool {
 /// Docks the review's file list beside the diff, or hides it past the right
 /// edge (`.side-hidden`), where it peeks over the diff on hover or keyboard
 /// focus; `files` is its toggle.
-fn show_side<A: 'static>(ui: &mut Ui<A>, root: NodeId, files: NodeId, docked: bool) {
+fn show_side(ui: &mut Document, root: NodeId, files: NodeId, docked: bool) {
 	ui.toggle_class(root, "side-hidden", !docked);
 	ui.set_attr(files, "aria-pressed", if docked { "true" } else { "false" });
 }
 
-fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
+fn keydown(st: &mut State, ui: &mut Document, ev: &mut Event) {
 	ev.stop();
 	let Some(press) = ev.key_press() else { return };
 	let Some(review) = st.chrome.work_review.as_mut() else {
 		return;
 	};
-	if press.mods.primary && press.latin_key() == Key::Char('c') || focus::trap(ui, review.card, ev)
-	{
+	if press.mods.primary && press.latin_key() == Key::Char('c') {
 		return;
 	}
 	let focused = ui.focused();
@@ -278,7 +270,7 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 }
 
 /// Sizes to the review frame and materializes both panels' scroll windows.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub fn fit(cx: &mut Cx<'_>) -> bool {
 	let Some(mut review) = cx.st.chrome.work_review.take() else {
 		return false;
 	};
@@ -296,7 +288,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// Removes the review and restores focus to its invoking counter, or its
 /// previous focus if virtualization has taken the counter out of the DOM.
-pub fn close<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+pub fn close(st: &mut State, ui: &mut Document) -> bool {
 	let Some(review) = st.chrome.work_review.take() else {
 		return false;
 	};

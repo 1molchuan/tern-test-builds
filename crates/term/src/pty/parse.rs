@@ -31,7 +31,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering, fence};
 use std::{cell::OnceCell, collections::VecDeque, sync::Arc, time::Duration};
 
-use bytes::Buf as _;
+use bytes::{Buf as _, Bytes};
 #[cfg(native)]
 use parking_lot::Condvar;
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
@@ -89,6 +89,9 @@ pub(super) struct Parsed {
 	published:         PublishedSummary,
 	/// Output taken from the inbox; consumed chunks are released as they finish.
 	backlog:           VecDeque<Output>,
+	/// Items arriving inside one raw escape/UTF-8 token. Its continuation
+	/// precedes these, but the next raw token does not.
+	after_token:       Vec<Output>,
 }
 
 impl Parsed {
@@ -128,8 +131,12 @@ impl Parsed {
 		let mut consumed = 0u64;
 		while let Some(next) = self.backlog.front_mut() {
 			match next {
-				Output::Bytes { bytes, credit } => {
-					let len = chunk.min(bytes.len());
+				Output::Bytes { bytes, credit } if self.after_token.is_empty() || !bytes.is_empty() => {
+					let continuing = !self.after_token.is_empty();
+					let mut len = chunk.min(bytes.len());
+					if continuing {
+						len = self.screen.continuation_len(&bytes[..len]);
+					}
 					if len != 0 {
 						feed(&mut self.screen, Feed::Borrowed(&bytes[..len]), tee.as_deref_mut());
 						changed = true;
@@ -137,11 +144,35 @@ impl Parsed {
 					if len < bytes.len() {
 						bytes.advance(len);
 					} else {
-						consumed = consumed.saturating_add(*credit);
+						if continuing && *credit != 0 {
+							self
+								.after_token
+								.push(Output::Bytes { bytes: Bytes::new(), credit: *credit });
+						} else {
+							consumed = consumed.saturating_add(*credit);
+						}
 						self.backlog.pop_front();
+					}
+					if continuing && !self.screen.mid_sequence() {
+						for item in self.after_token.drain(..).rev() {
+							self.backlog.push_front(item);
+						}
 					}
 				},
 				_ => match self.backlog.pop_front() {
+					Some(item) if !self.after_token.is_empty() => self.after_token.push(item),
+					Some(Output::SurfaceFrame(frame)) => {
+						if self.screen.mid_sequence() {
+							self.after_token.push(Output::SurfaceFrame(frame));
+						} else {
+							if self.screen.apply_surface_frame(&frame)
+								&& let Some(tee) = tee.as_deref_mut()
+							{
+								tee_surface_frame(tee, &frame);
+							}
+							changed = true;
+						}
+					},
 					Some(Output::Blob(blob)) => {
 						self.screen.store_relayed_blob(blob);
 						changed = true;
@@ -162,6 +193,23 @@ impl Parsed {
 			self.backlog = VecDeque::new();
 		}
 		(changed, consumed)
+	}
+}
+
+/// All mirror levels carry legacy frames as TSP. Serialize once and only
+/// if at least one stream is wanted; none of those bytes feed this screen.
+fn tee_surface_frame(tee: &mut Tee, frame: &crate::surface::Frame) {
+	let mut forms = [tee.raw.as_mut(), tee.blobless.as_mut(), tee.imageless.as_mut()]
+		.into_iter()
+		.flatten();
+	if let Some(first) = forms.next() {
+		let from = first.len();
+		frame.write_tsp(first);
+		let bytes = &first[from..];
+		tee.parsed += bytes.len();
+		for form in forms {
+			form.extend_from_slice(bytes);
+		}
 	}
 }
 
@@ -218,6 +266,7 @@ impl Lease {
 			#[cfg(native)]
 			published: ScreenSummary::default(),
 			backlog: VecDeque::new(),
+			after_token: Vec::new(),
 		};
 		Self {
 			id,
@@ -839,7 +888,11 @@ mod tests {
 		assert_eq!(received.recv_timeout(Duration::from_secs(5)), Ok(2));
 		let after = term.with_screen_summary(|s| s.chat_doc.expect("edited chat"));
 		assert_eq!(before.0, after.0);
-		assert!(after.1 > before.1, "a streamed edit is observable before the next owner pump");
+		assert_eq!(before.1.instance(), after.1.instance());
+		assert!(
+			after.1.newer_than(Some(before.1)),
+			"a streamed edit is observable before the next owner pump"
+		);
 		assert!(term.state.held.get().is_none());
 	}
 
@@ -1013,6 +1066,68 @@ mod tests {
 		assert_eq!(state.parse(1, || true, None), (true, 0));
 		assert_eq!(state.parse(1, || true, None), (true, 512));
 		assert!(state.screen.runs(0)[0].text.starts_with("ab"));
+	}
+
+	#[test]
+	fn native_frames_and_raw_output_share_token_boundaries_and_replay_order() {
+		use serde_json::json;
+
+		use crate::{Tee, surface::Frame};
+
+		let screen = || Screen::with_config(24, 4, Config { surfaces: true, ..Config::default() });
+		let inbox = Inbox::new();
+		let mut lease = Lease::new(screen());
+		let state = lease.get_mut();
+		let mut tee = Tee {
+			raw: Some(Vec::new()),
+			blobless: Some(Vec::new()),
+			imageless: Some(Vec::new()),
+			..Tee::default()
+		};
+
+		// Split the open and a printed scalar across native frames. The
+		// pending raw token finishes first; subsequent raw tokens do not.
+		inbox.push(b"\x1b_tsp;o;{\"id\":\"p\",\"mode\":\"screen\"}");
+		inbox.push_surface_frame(Frame {
+			sf:  "p".into(),
+			s:   1,
+			ops: vec![json!(["add", "t", "p", null, {"id":"t","k":"text","p":{"text":"old"}}])],
+		});
+		state.take(&inbox);
+		state.parse(2, || false, Some(&mut tee));
+		inbox.push(b"\x1b\\\xe7");
+		inbox.push_surface_frame(Frame {
+			sf:  "p".into(),
+			s:   2,
+			ops: vec![json!(["del", "missing"]), json!(["text", "t", "replace", "new"])],
+		});
+		inbox.push_credit(12);
+		inbox.push(b"\x95\x8c\x1b]2;after\x07\x1b_tsp;f;{\"sf\":\"p\",\"s\":3,\"ops\":[[\"text\",\"t\",\"append\",\"!\"]]}\x1b\\");
+		state.take(&inbox);
+		assert_eq!(state.parse(2, || false, Some(&mut tee)), (true, 12));
+
+		let check = |s: &mut Screen| {
+			let surface = s.surfaces().iter().find(|s| s.is_open()).unwrap();
+			assert_eq!(surface.seq(), 3);
+			assert_eq!(surface.doc().node_text("t"), Some("new!"));
+			assert!(s.runs(0)[0].text.starts_with('界'));
+			assert_eq!(s.title(), "after");
+			let replies = String::from_utf8(s.take_replies()).unwrap();
+			assert!(replies.contains("\"s\":2,\"op\":0"), "{replies}");
+		};
+		check(&mut state.screen);
+		for bytes in [tee.raw, tee.blobless, tee.imageless].into_iter().flatten() {
+			let mut replay = screen();
+			replay.feed(&bytes);
+			check(&mut replay);
+		}
+
+		// A frame after close must not mutate or resurrect the old instance.
+		inbox.push(b"\x1b_tsp;x;{\"id\":\"p\",\"keep\":false}\x1b\\");
+		inbox.push_surface_frame(Frame { sf: "p".into(), s: 4, ops: vec![] });
+		state.take(&inbox);
+		state.parse(2, || false, None);
+		assert!(state.screen.surfaces().iter().all(|s| !s.is_open()));
 	}
 
 	#[test]

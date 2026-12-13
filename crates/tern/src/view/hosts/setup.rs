@@ -15,7 +15,7 @@ use stencil_kit::Kbd;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 
-use super::{Tern, address, cancel_dialog, show_error, sync_dialog};
+use super::{DialogAction, Tern, address, cancel_dialog, show_error, sync_dialog};
 use crate::{
 	daemon::remote::{HostSpec, Setup, SetupDone, SetupEvent, SetupOptions, SetupStep},
 	session::hosts::HostState,
@@ -33,7 +33,6 @@ fn steps() -> [(SetupStep, std::borrow::Cow<'static, str>); 5] {
 }
 
 /// What the setup step shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct View {
 	/// What ssh was given (`spark`, `me@box`).
 	destination: String,
@@ -48,114 +47,33 @@ struct View {
 }
 
 /// A setup the dialog follows.
-struct Run {
+pub(super) struct Run {
 	/// The engine (`None`: staged by a scenario, which feeds its events).
 	setup: Option<Setup>,
 	/// What it shows.
 	view:  View,
 }
 
-/// The dialog's setup step: its nodes, and the setup it follows.
-#[derive(Default)]
-pub(super) struct Panel {
-	/// The step (`.tn-hd-step`); `[hidden]` unless a setup runs.
-	root:     NodeId,
-	/// Its heading.
-	title:    NodeId,
-	/// The steps' rows, in [`steps()`] order.
-	rows:     Vec<NodeId>,
-	/// Their note lines.
-	notes:    Vec<NodeId>,
-	/// The error line.
-	error:    NodeId,
-	/// Cancel.
-	cancel:   NodeId,
-	/// Open in terminal.
-	terminal: NodeId,
-	/// Retry.
-	retry:    NodeId,
-	/// The phone sheet's foot holding them (hidden with the step).
-	foot:     Option<NodeId>,
-	/// The phone sheet's line under the error saying what Open in terminal
-	/// runs where, while ssh needs one.
-	how:      Option<NodeId>,
-	/// The setup followed.
-	run:      Option<Run>,
-	/// What the step last showed.
-	shown:    Option<View>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Action {
+	Back,
+	Terminal,
+	Retry,
 }
 
-/// Mounts the hidden setup step into dialog card `card`; on the phone its
-/// buttons go to the sheet's foot `foot` as pills.
-pub(super) fn mount(app: &mut Tern, card: NodeId, foot: Option<NodeId>) {
-	let ui = &mut app.ui;
-	let r = ui!(ui, card =>
-		<div class="tn-hd-step" hidden>
-			<div class="tn-hd-head">
-				<span class="tn-hd-ic" aria-hidden="true"><i:terminal/></span>
-				<div>
-					<div ref=title class="tn-hd-t"/>
-					<div class="tn-hd-s">{tr!("blocks.hosts.tern_logs_in_with_ssh_installs_itself_there_for")}</div>
-				</div>
-			</div>
-			<ol ref=list class="tn-hd-steps" aria-label={tr!("blocks.hosts.setup_steps")}/>
-			<div ref=error class="tn-hd-err" role="alert" hidden/>
-		</div>
-	);
-	let how = foot.map(|_| ui!(ui, r.root => <div class="tn-hs-note tn-hd-how" hidden/>).root);
-	let (cancel, terminal, retry, foot) = if let Some(foot) = foot {
-		let f = ui!(ui, foot =>
-			<div class="tn-hs-foot" hidden>
-				<button ref=cancel class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| back(app)}>{tr!("blocks.hosts.back")}</button>
-				<button ref=terminal class="tn-hs-pill tp-press" hidden on:click={|app: &mut Tern, _| open_terminal(app)}><i:terminal/>{tr!("blocks.hosts.open_in_terminal")}</button>
-				<button ref=retry class="ps-primary tp-press" hidden on:click={|app: &mut Tern, _| retry(app)}><i:refresh/>{tr!("blocks.hosts.retry")}</button>
-			</div>
-		);
-		(f.cancel, f.terminal, f.retry, Some(f.root))
-	} else {
-		let f = ui!(ui, r.root =>
-			<div class="tn-hd-foot">
-				<span class="grow"/>
-				<button ref=cancel class="btn sm quiet" on:click={|app: &mut Tern, _| back(app)}>{tr!("blocks.hosts.cancel")}<Kbd key="esc"/></button>
-				<button ref=terminal class="btn sm" hidden title={tr!("blocks.hosts.run_tern_remote_setup_in_a_new_tab_where")} on:click={|app: &mut Tern, _| open_terminal(app)}>{tr!("blocks.hosts.open_in_terminal")}<Kbd key="↵"/></button>
-				<button ref=retry class="btn sm tn-hd-retry" hidden on:click={|app: &mut Tern, _| retry(app)}>{tr!("blocks.hosts.retry")}<Kbd key="↵"/></button>
-			</div>
-		);
-		(f.cancel, f.terminal, f.retry, None)
-	};
-	let (mut rows, mut notes) = (Vec::new(), Vec::new());
-	for (_, label) in steps() {
-		let row = ui!(ui, r.list =>
-			<li class="tn-hd-stp">
-				<span class="mk" aria-hidden="true"><i:check class="ok"/><i:x class="no"/></span>
-				<div class="tx">
-					<span class="lb">{label}</span>
-					<span ref=note class="nt"/>
-				</div>
-			</li>
-		);
-		rows.push(row.root);
-		notes.push(row.note);
+impl Action {
+	pub(super) fn run(self, app: &mut Tern) {
+		match self {
+			Self::Back => back(app),
+			Self::Terminal => open_terminal(app),
+			Self::Retry => retry(app),
+		}
 	}
-	app.hosts.dialog.setup = Panel {
-		root: r.root,
-		title: r.title,
-		rows,
-		notes,
-		error: r.error,
-		cancel,
-		terminal,
-		retry,
-		foot,
-		how,
-		run: None,
-		shown: None,
-	};
 }
 
 /// Whether a setup shows in the dialog.
 pub(super) const fn showing(app: &Tern) -> bool {
-	app.hosts.dialog.setup.run.is_some()
+	app.hosts.dialog.setup.is_some()
 }
 
 /// What ssh is given for Tern address `address`: its user and host, without
@@ -174,6 +92,7 @@ fn destination(address: &str) -> String {
 /// dialog waited on that failed is dropped first (setting up adds it
 /// again, pinned).
 pub(super) fn start_typed(app: &mut Tern) {
+	app.hosts.dialog.error = None;
 	let typed = address(app);
 	if typed.is_empty() {
 		show_error(app, &tr!("blocks.hosts.type_a_host_name_or_pick_one_below"));
@@ -196,7 +115,7 @@ pub(super) fn start_typed(app: &mut Tern) {
 fn start(app: &mut Tern, destination: &str) {
 	cancel(app);
 	let access = super::account::access(app).filter(|_| super::account::signed_in(app));
-	let wake = app.source_wake(crate::view::woken::Source::Hosts);
+	let wake = app.service_wake(crate::view::services::Capability::Hosts);
 	let started = crate::daemon::remote::known_hosts_path()
 		.ok_or_else(|| tr!("blocks.hosts.tern_has_no_config_directory_to_pin_the_host").into_owned())
 		.and_then(|known_hosts| {
@@ -210,7 +129,7 @@ fn start(app: &mut Tern, destination: &str) {
 			(None, Some((error, false)))
 		},
 	};
-	app.hosts.dialog.setup.run = Some(Run {
+	app.hosts.dialog.setup = Some(Run {
 		setup,
 		view: View {
 			destination: destination.to_owned(),
@@ -227,7 +146,7 @@ fn start(app: &mut Tern, destination: &str) {
 /// scenarios feed its events with [`apply`]).
 pub(super) fn stage(app: &mut Tern, destination: &str) {
 	cancel(app);
-	app.hosts.dialog.setup.run = Some(Run {
+	app.hosts.dialog.setup = Some(Run {
 		setup: None,
 		view:  View {
 			destination: destination.to_owned(),
@@ -246,7 +165,6 @@ pub(super) fn poll(app: &mut Tern) {
 		.hosts
 		.dialog
 		.setup
-		.run
 		.as_ref()
 		.and_then(|r| r.setup.as_ref())
 		.map_or_default(Setup::poll);
@@ -259,7 +177,7 @@ pub(super) fn poll(app: &mut Tern) {
 /// failure stops it, and once done the host is added and connected.
 pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 	for event in events {
-		let Some(run) = app.hosts.dialog.setup.run.as_mut() else {
+		let Some(run) = app.hosts.dialog.setup.as_mut() else {
 			return;
 		};
 		let view = &mut run.view;
@@ -294,7 +212,7 @@ pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 
 /// Kills the running setup, if any; the dialog stops following it.
 pub(super) fn cancel(app: &mut Tern) {
-	if let Some(run) = app.hosts.dialog.setup.run.take()
+	if let Some(run) = app.hosts.dialog.setup.take()
 		&& let Some(setup) = run.setup
 	{
 		setup.cancel();
@@ -309,7 +227,6 @@ pub(super) fn back(app: &mut Tern) {
 		.hosts
 		.dialog
 		.setup
-		.run
 		.as_ref()
 		.is_some_and(|r| r.view.done && r.view.failed.is_none());
 	if done {
@@ -326,21 +243,20 @@ pub(super) fn back(app: &mut Tern) {
 /// Retry: sets the same destination up again, or connects again to the
 /// host it already set up.
 pub(super) fn retry(app: &mut Tern) {
-	let Some(view) = app.hosts.dialog.setup.run.as_ref().map(|r| r.view.clone()) else {
+	let Some(run) = app.hosts.dialog.setup.as_mut() else {
 		return;
 	};
-	if view.done
+	if run.view.done
 		&& let Some(id) = app.hosts.dialog.pending
 	{
-		if let Some(run) = app.hosts.dialog.setup.run.as_mut() {
-			run.view.failed = None;
-			run.view.note = tr!("blocks.hosts.connecting").into_owned();
-		}
+		run.view.failed = None;
+		run.view.note = tr!("blocks.hosts.connecting").into_owned();
 		app.session.retry_host(id);
 		app.render();
 		return;
 	}
-	start(app, &view.destination);
+	let destination = run.view.destination.clone();
+	start(app, &destination);
 }
 
 /// Open in terminal: a new tab on this machine runs `tern remote setup`
@@ -351,7 +267,6 @@ fn open_terminal(app: &mut Tern) {
 		.hosts
 		.dialog
 		.setup
-		.run
 		.as_ref()
 		.map(|r| r.view.destination.clone())
 	else {
@@ -373,12 +288,11 @@ pub(super) fn enter(app: &mut Tern) {
 		.hosts
 		.dialog
 		.setup
-		.run
 		.as_ref()
-		.and_then(|r| r.view.failed.clone());
+		.and_then(|r| r.view.failed.as_ref().map(|(_, terminal)| *terminal));
 	match failed {
-		Some((_, true)) => open_terminal(app),
-		Some((_, false)) => retry(app),
+		Some(true) => open_terminal(app),
+		Some(false) => retry(app),
 		None => {},
 	}
 }
@@ -387,125 +301,154 @@ pub(super) fn enter(app: &mut Tern) {
 /// as the Connect step failing) and shows the steps; `hidden`: another
 /// step of the dialog shows instead.
 pub(super) fn sync(app: &mut Tern, hidden: bool) {
-	let pending = app.hosts.dialog.pending;
-	let state = pending
-		.and_then(|id| app.session.host(id))
-		.map(|h| h.link.state.clone());
-	if let Some(run) = app.hosts.dialog.setup.run.as_mut()
+	let d = &mut app.hosts.dialog;
+	if let Some(run) = d.setup.as_mut()
 		&& run.view.done
 	{
-		match state {
+		match d
+			.pending
+			.and_then(|id| app.session.host(id))
+			.map(|h| &h.link.state)
+		{
 			Some(HostState::Failed(error)) if run.view.failed.is_none() => {
-				run.view.failed = Some((error, false));
+				run.view.failed = Some((error.clone(), false));
 			},
-			Some(HostState::Connecting) if run.view.failed.is_some() => run.view.failed = None,
+			Some(HostState::Connecting) => run.view.failed = None,
 			_ => {},
 		}
 	}
-	let panel = &app.hosts.dialog.setup;
-	let view = panel.run.as_ref().filter(|_| !hidden).map(|r| &r.view);
-	if panel.shown.as_ref() == view {
-		return;
-	}
-	let view = view.cloned();
-	let failed_before = panel.shown.as_ref().is_some_and(|v| v.failed.is_some());
+	let view = d.setup.as_ref().filter(|_| !hidden).map(|run| &run.view);
 	let ui = &mut app.ui;
-	ui.set_attr(panel.root, "hidden", view.is_none());
-	if let Some(foot) = panel.foot {
-		ui.set_attr(foot, "hidden", view.is_none());
+	let foot = d.sheet.as_ref().map(|sheet| sheet.foot);
+	let phone = foot.is_some();
+	let failure = view.and_then(|v| v.failed.as_ref());
+	let terminal = failure.is_some_and(|(_, needs_terminal)| *needs_terminal);
+	let root = ui!(retain ui, d.card =>
+		<div class="tn-hd-step" hidden={view.is_none()}>
+			if let Some(view) = view {
+				<div class="tn-hd-head">
+					<span class="tn-hd-ic" aria-hidden="true"><i:terminal/></span>
+					<div>
+						<div class="tn-hd-t">{
+							if failure.is_some() {
+								tr!("blocks.hosts.could_not_set_up_host", host = &view.destination)
+							} else {
+								tr!("blocks.hosts.setting_up_host", host = &view.destination)
+							}
+						}</div>
+						<div class="tn-hd-s">{tr!("blocks.hosts.tern_logs_in_with_ssh_installs_itself_there_for")}</div>
+					</div>
+				</div>
+				<ol class="tn-hd-steps" aria-label={tr!("blocks.hosts.setup_steps")}>
+					for (step, label, status, note) in progress(view), key = step as u8 {
+						<li class={format!("tn-hd-stp {status}")}
+							aria-label={tr!("blocks.hosts.label_said", label = &label, said = &step_label(status))}
+							aria-current={if status == "act" { "step" } else { "false" }}>
+							<span class="mk" aria-hidden="true"><i:check class="ok"/><i:x class="no"/></span>
+							<div class="tx">
+								<span class="lb">{label}</span>
+								<span class="nt" hidden={note.is_empty()}>{note}</span>
+							</div>
+						</li>
+					}
+				</ol>
+				if let Some((error, _)) = failure {
+					<div class="tn-hd-err" role="alert">{error}</div>
+				}
+				if phone && terminal {
+					<div class="tn-hs-note tn-hd-how">{format!(
+						"Open in terminal runs tern remote setup {} in a new tab on {}, where ssh can ask you.",
+						view.destination, crate::session::hosts::THIS_MACHINE
+					)}</div>
+				}
+			}
+		</div>
+	);
+	let mut back = NodeId::default();
+	let mut open = NodeId::default();
+	let mut retry = NodeId::default();
+	let parent = foot.unwrap_or(root);
+	let actions = ui!(retain ui, parent =>
+		<div class={if phone { "tn-hs-foot" } else { "tn-hd-foot" }} hidden={view.is_none()}>
+			if view.is_some() {
+				if phone {
+					<button ref={&mut back} class="tn-hs-pill tp-press" hidden={failure.is_some()}
+						on:click={DialogAction::Setup(Action::Back)}>{tr!("blocks.hosts.back")}</button>
+					<button ref={&mut open} class="tn-hs-pill tp-press" hidden={!terminal}
+						on:click={DialogAction::Setup(Action::Terminal)}><i:terminal/>{tr!("blocks.hosts.open_in_terminal")}</button>
+					<button ref={&mut retry} class="ps-primary tp-press" hidden={failure.is_none()}
+						on:click={DialogAction::Setup(Action::Retry)}><i:refresh/>{tr!("blocks.hosts.retry")}</button>
+				} else {
+					<span class="grow"/>
+					<button ref={&mut back} class="btn sm quiet"
+						on:click={DialogAction::Setup(Action::Back)}>{tr!("blocks.hosts.cancel")}<Kbd key="esc"/></button>
+					<button ref={&mut open} class="btn sm" hidden={!terminal}
+						title={tr!("blocks.hosts.run_tern_remote_setup_in_a_new_tab_where")}
+						on:click={DialogAction::Setup(Action::Terminal)}>{tr!("blocks.hosts.open_in_terminal")}<Kbd key="↵"/></button>
+					<button ref={&mut retry} class="btn sm tn-hd-retry" class:quiet={terminal} hidden={failure.is_none()}
+						on:click={DialogAction::Setup(Action::Retry)}>{tr!("blocks.hosts.retry")}<Kbd key="↵"/></button>
+				}
+			}
+		</div>
+	);
+	// Focus only when a step first takes over or the failure action changes.
+	// A progress note must never steal the keyboard or repeat a haptic.
+	let focus = view.map(|_| match failure {
+		Some(_) if terminal => Action::Terminal,
+		Some(_) => Action::Retry,
+		None => Action::Back,
+	});
+	let changed = ui.memo::<Run, _>(actions, focus, |ui, _| match focus {
+		Some(Action::Back) => ui.focus(back),
+		Some(Action::Terminal) => ui.focus(open),
+		Some(Action::Retry) => ui.focus(retry),
+		None => {},
+	});
+	if changed && phone && failure.is_some() {
+		crate::view::touch::haptic(app, crate::view::touch::Haptic::Error);
 	}
-	let Some(view) = view else {
-		app.hosts.dialog.setup.shown = None;
-		return;
-	};
-	let title = if view.failed.is_some() {
-		tr!("blocks.hosts.could_not_set_up_host", host = &view.destination)
-	} else {
-		tr!("blocks.hosts.setting_up_host", host = &view.destination)
-	};
-	ui.set_text(panel.title, &title);
+}
+
+/// The setup engine reports just the active step and its latest note.
+fn progress(
+	view: &View,
+) -> impl Iterator<Item = (SetupStep, std::borrow::Cow<'static, str>, &'static str, &str)> {
 	let steps = steps();
 	let at = steps
 		.iter()
-		.position(|(s, _)| *s == view.step)
-		.unwrap_or_default();
-	for (i, (_, label)) in steps.iter().enumerate() {
-		let (row, note) = (panel.rows[i], panel.notes[i]);
-		let state = match i.cmp(&at) {
-			std::cmp::Ordering::Less => "done",
-			std::cmp::Ordering::Equal if view.failed.is_some() => "fail",
-			std::cmp::Ordering::Equal => "act",
-			std::cmp::Ordering::Greater => "pend",
-		};
-		for class in ["done", "fail", "act", "pend"] {
-			ui.toggle_class(row, class, class == state);
-		}
-		let said = match state {
-			"done" => tr!("blocks.hosts.done"),
-			"fail" => tr!("blocks.hosts.failed"),
-			"act" => tr!("blocks.hosts.in_progress"),
-			_ => tr!("blocks.hosts.to_do"),
-		};
-		ui.set_attr(row, "aria-label", tr!("blocks.hosts.label_said", label = label, said = &said));
-		ui.set_attr(row, "aria-current", if state == "act" { "step" } else { "false" });
-		let text = if state == "act" {
-			view.note.as_str()
-		} else {
-			""
-		};
-		ui.set_text(note, text);
-		ui.set_attr(note, "hidden", text.is_empty());
-	}
-	let (error, terminal, retry) = (panel.error, panel.terminal, panel.retry);
-	let needs_terminal = view.failed.as_ref().is_some_and(|(_, t)| *t);
-	ui.set_attr(error, "hidden", view.failed.is_none());
-	ui.set_text(error, view.failed.as_ref().map_or_default(|(e, _)| e.as_str()));
-	ui.set_attr(terminal, "hidden", !needs_terminal);
-	ui.set_attr(retry, "hidden", view.failed.is_none());
-	let phone = panel.foot.is_some();
-	if phone {
-		// The sheet's foot: Back while it runs; Retry the white pill once it
-		// failed, Open in terminal beside it when ssh needs one, and under the
-		// error what that runs where.
-		ui.set_attr(panel.cancel, "hidden", view.failed.is_some());
-		if let Some(how) = panel.how {
-			ui.set_attr(how, "hidden", !needs_terminal);
-			ui.set_text(
-				how,
-				&format!(
-					"Open in terminal runs tern remote setup {} in a new tab on {}, where ssh can ask \
-					 you.",
-					view.destination,
-					crate::session::hosts::THIS_MACHINE
-				),
-			);
-		}
-	} else {
-		// One primary action: Open in terminal when ssh needs one to ask.
-		ui.toggle_class(retry, "quiet", needs_terminal);
-	}
-	if phone && view.failed.is_some() && !failed_before {
-		crate::view::touch::haptic(app, crate::view::touch::Haptic::Error);
-	}
-	let focus = match &view.failed {
-		Some(_) if needs_terminal => Some(terminal),
-		Some(_) => Some(retry),
-		None => None,
-	};
-	let first = app.hosts.dialog.setup.shown.is_none();
-	let cancel = app.hosts.dialog.setup.cancel;
-	app.hosts.dialog.setup.shown = Some(view);
-	if let Some(focus) = focus {
-		app.ui.focus(focus);
-	} else if first {
-		// The address fields hide: focus stays in the dialog.
-		app.ui.focus(cancel);
+		.position(|(step, _)| *step == view.step)
+		.expect("setup step");
+	steps
+		.into_iter()
+		.enumerate()
+		.map(move |(i, (step, label))| {
+			let status = match i.cmp(&at) {
+				std::cmp::Ordering::Less => "done",
+				std::cmp::Ordering::Equal if view.failed.is_some() => "fail",
+				std::cmp::Ordering::Equal => "act",
+				std::cmp::Ordering::Greater => "pend",
+			};
+			let note = if status == "act" {
+				view.note.as_str()
+			} else {
+				""
+			};
+			(step, label, status, note)
+		})
+}
+
+fn step_label(status: &str) -> std::borrow::Cow<'static, str> {
+	match status {
+		"done" => tr!("blocks.hosts.done"),
+		"fail" => tr!("blocks.hosts.failed"),
+		"act" => tr!("blocks.hosts.in_progress"),
+		_ => tr!("blocks.hosts.to_do"),
 	}
 }
 
 /// The setup's state for automation.
 pub(super) fn state(app: &Tern) -> serde_json::Value {
-	let Some(run) = &app.hosts.dialog.setup.run else {
+	let Some(run) = &app.hosts.dialog.setup else {
 		return serde_json::Value::Null;
 	};
 	let v = &run.view;

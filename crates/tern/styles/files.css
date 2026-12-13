@@ -3,7 +3,31 @@
    so it keeps the stage's top and bottom under every layout's bars (the settings sheet's mirror, prefs.css). Rows are
    the kit's .tree-row in a virtual div.rows (kit tree.css: 24px, --d indent, guides from --d, chevrons). */
 
-.ft {
+@layer defaults {
+	@scope (.ft) {
+		:scope {
+			--ft-in: 10px;
+			--ft-tw: 10px;
+			--ft-ic: 14px;
+			--ft-gap: 7px;
+			--ft-lbl: calc(var(--ft-in) + var(--ft-tw) + var(--ft-ic) + 2 * var(--ft-gap));
+		}
+		.ft-head {
+			--ft-hb: 26px;
+			--ft-hg: 7px;
+			--ft-hs: calc(var(--ft-hb) + var(--ft-hg));
+			--ft-he: 6px;
+			--ft-hl: 18px;
+			--ft-kept: 1;
+			--ft-rv: 2;
+		}
+	}
+}
+
+@scope (.ft) {
+:scope {
+	container-type: inline-size;
+	container-name: files-tree;
 	position: absolute;
 	z-index: 31;
 	top: 0;
@@ -16,13 +40,6 @@
 	background: var(--panel);
 	box-shadow: inset -1px 0 0 var(--l2);
 	color: var(--t2);
-	/* a row's parts, for what lines up with them (the skeleton, the rename field): its inset, the chevron, the
-	   icon and the gap after each; --ft-lbl is where a top-level row's label starts */
-	--ft-in: 10px;
-	--ft-tw: 10px;
-	--ft-ic: 14px;
-	--ft-gap: 7px;
-	--ft-lbl: calc(var(--ft-in) + var(--ft-tw) + var(--ft-ic) + 2 * var(--ft-gap));
 	&.on {
 		display: flex;
 	}
@@ -149,62 +166,8 @@
 		transition: none;
 	}
 }
-/* the widget bar beside the pane running to the foot (above): it starts at the stage's edge, the pane's room
-   (--ft-room, window px, view/files/mod.rs make_room) in from where it would. While the pane slides in or out
-   (.ft-glide, mod.rs ride) it glides on the panes' spring, view/stage.rs glide_spring(SLIDE_MS): duration
-   2π·280ms/5.35, no bounce, within half a pixel by .5s */
-html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetbar {
-	margin-left: calc(var(--ft-room, 0px) / var(--tn-zoom, 1));
-	&.ft-glide {
-		transition: margin-left 0.5s spring(0.32884s, 0);
-	}
 }
-/* tiles' tabs over the pane (above): the session button's hairline stands no further left than the cards' edge, the
-   pane's room (--ft-room, window px, view/files/mod.rs make_room) plus the cards' inset off the window's edge
-   (--tn-wg-gutter: the panel's, the stage's and the pane's, the same at their side as at their feet), and the tabs
-   follow it at the strip's rhythm (--st-to-tab: the hairline midway between the session's name and the first tab,
-   from --st-off, layouts.css). The lead (the host, peer and session buttons, tabbar.rs) keeps its place at the bar's
-   start (its padding: layouts.css) and leaves the room its own width (--tb-lead-w, window px) doesn't take before
-   them (--ft-free), the session button's hairline at that room's end, so both glide from where they stand to where
-   they land with the pane, as the widget bar does (.ft-glide). The lead takes no room of its own: the strip's gap
-   after it moves inside it while it holds a button, its margin taking the gap back */
-html.lay-tiles.tabs-h #tabbar .tb-lead {
-	--st-to-tab: calc((var(--st-off) + var(--tb-gap) + 1px) / 2);
-	--ft-free: max(
-		0px,
-		calc(
-			(var(--ft-room, 0px) + var(--tn-wg-gutter) - var(--tb-lead-w, 0px)) / var(--tn-zoom, 1) +
-				var(--st-to-tab) - max(12px, calc(var(--tl-inset, 0px) / var(--tn-zoom, 1)))
-		)
-	);
-	position: relative;
-	display: flex;
-	flex: none;
-	align-items: center;
-	gap: var(--tb-gap);
-	margin-right: calc(var(--ft-free) - var(--tb-gap));
-	&:has(> :not([hidden])) {
-		padding-right: var(--tb-gap);
-	}
-	.tn-session-tab::after {
-		display: none;
-	}
-	&:has(> .tn-session-tab:not([hidden]))::after {
-		content: '';
-		position: absolute;
-		right: calc(var(--st-to-tab) - 1px - var(--ft-free));
-		top: 6px;
-		bottom: 6px;
-		width: 1px;
-		background: var(--l2);
-	}
-	&.ft-glide {
-		transition: margin-right 0.5s spring(0.32884s, 0);
-		&::after {
-			transition: right 0.5s spring(0.32884s, 0);
-		}
-	}
-}
+@scope (.ft) {
 @keyframes ft-arrive {
 	from {
 		opacity: 0;
@@ -220,13 +183,8 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
    --ft-kept counts the buttons shown at rest (Hide, and a pressed pin), --ft-rv those that fade in beside them (pin
    and More; More alone in a narrow pane) and --ft-pb the plugins' (.ft-plugins) */
 .ft-head {
-	--ft-hb: 26px;
-	--ft-hg: 7px;
-	--ft-hs: calc(var(--ft-hb) + var(--ft-hg));
-	--ft-he: 6px;
-	--ft-hl: 18px;
-	--ft-kept: 1;
-	--ft-rv: 2;
+	container-type: inline-size;
+	container-name: files-head;
 	position: relative;
 	height: 40px;
 	flex: none;
@@ -247,9 +205,6 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 	}
 	&.pinned {
 		--ft-kept: 2;
-		--ft-rv: 1;
-	}
-	.ft.narrow & {
 		--ft-rv: 1;
 	}
 }
@@ -435,14 +390,21 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 		display: flex;
 	}
 }
-/* a narrow pane (.narrow, set with --ft-w) keeps only More and Hide (and a pressed pin); More holds the rest */
-.ft {
-	&.narrow .ft-opt {
+/* A narrow pane keeps only More and Hide (and a pressed pin); More holds the rest. */
+@container files-tree (width < 182px) {
+	.ft-head {
+		--ft-rv: 1;
+	}
+}
+@container files-head (width < 182px) {
+	.ft-opt {
 		display: none;
 		&.on {
 			display: grid;
 		}
 	}
+}
+.ft {
 	&.collapsing > :not(.ft-grip) {
 		opacity: 0.4;
 		transition: opacity 0.12s var(--ease);
@@ -704,11 +666,6 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 	}
 	&.leaf .tw {
 		visibility: hidden;
-	}
-	/* a row element that took another entry (the pool's rows shift under a fold) shows its chevron as it is: only
-	   the folder that folded turns its own (rows.rs) */
-	&.swap .tw {
-		transition: none;
 	}
 }
 /* a definite box an icon theme's background-image fills (its data-* attributes name the entry: rows.rs) */
@@ -1035,7 +992,7 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 	color: var(--t3);
 	white-space: nowrap;
 	cursor: default;
-	&.on {
+	&:has(> .ft-crumb) {
 		display: flex;
 	}
 	.ft-crumb {
@@ -1359,9 +1316,10 @@ html.lay-studio {
 		height: calc(var(--tn-bar) / var(--tn-zoom, 1));
 	}
 }
+}
 
-/* the Files toggles (tab bar tools; rail gets its own row under New tab,
-   layouts.css .tb-row) */
+/* Files commands in the strip and its vertical rail. */
+@scope (#tabbar) {
 .tn-files-t[aria-pressed='true'] {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
@@ -1372,7 +1330,6 @@ html.lay-studio {
 html.lay-rail .tb-tools .tn-files-t {
 	display: none;
 }
-/* studio hides .tb-tools: the toggle sits first in the titlebar, by the traffic lights, drawn like the session button */
 html.lay-studio .tb-files {
 	display: inline-flex;
 	order: -1;
@@ -1396,49 +1353,15 @@ html.lay-studio .tb-files {
 		background: rgb(from var(--accent) r g b/10%);
 	}
 }
-
-/* pane drops (drag.rs): where dropped files land shows on panedrag's .tn-drop (tabs.css); a local file over a remote pane shows why not */
-.tn-nodrop {
-	position: absolute;
-	left: 50%;
-	top: 50%;
-	transform: translate(-50%, -50%);
-	z-index: 20;
-	display: none;
-	padding: 6px 12px;
-	border-radius: 999px;
-	font-size: 12px;
-	color: var(--t1);
-	white-space: nowrap;
-	pointer-events: none;
-	background: var(--pop-fill);
-	backdrop-filter: var(--pop-filter);
-	box-shadow: var(--pop-shadow);
-	zoom: var(--tn-zoom, 1);
-	.tn-pane.no-drop & {
-		display: block;
-	}
 }
 
+@scope (html.tn-phone) {
 /* ---------- Files on the phone (view/files/phone): a page over the focused
    pane, one folder at a time (#tn-files.fb, in #panel). It covers the shell's
    top bar with its own: a labelled Back, the folder's name opening the view
    menu, ⋯ for the folder; then where it is (a host chip and path at the root,
    crumbs deeper), the git strip (the branch pill, All | Changed), 56px rows,
    and the thumb zone floating over the foot in the composer pill's glass. */
-html.tn-phone.fb-on {
-	/* the page has its own bar, and a terminal's key row stays with the
-	   terminal */
-	#tn-ph-top,
-	#tn-ph-keys {
-		display: none;
-	}
-	#panel,
-	#panel.ph-keys {
-		top: 0;
-		bottom: 0;
-	}
-}
 html.tn-phone .fb {
 	position: absolute;
 	z-index: 30;
@@ -1631,7 +1554,8 @@ html.tn-phone .fb {
 			color: var(--t1);
 		}
 	}
-	.fb-crumbs {
+	.fb-crumbs,
+	.fb-c-part {
 		display: flex;
 		align-items: center;
 		flex: none;
@@ -1713,7 +1637,7 @@ html.tn-phone .fb {
 		margin-left: auto;
 		height: 32px;
 		border-radius: var(--ctl-r-touch);
-		button {
+		&::part(segment) {
 			padding: 0 13px;
 			font: 500 14px/1 var(--sans);
 		}
@@ -2433,13 +2357,17 @@ html.tn-phone {
 			height: 18px;
 		}
 	}
-	.fb-mgap {
-		height: 8px;
-		background: rgb(0 0 0 / 22%);
+	.fb-mi.gap {
+		margin-top: 8px;
+		box-shadow: 0 -8px 0 rgb(0 0 0 / 22%), inset 0 -1px 0 var(--l1);
 	}
 
 	/* ---------- sheets: the move picker, New, the confirms */
 	.fb-pk-crumbs {
+		.fb-c-part {
+			display: flex;
+			align-items: center;
+		}
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
@@ -2514,7 +2442,7 @@ html.tn-phone {
 		margin: 4px 16px 12px;
 		border-radius: var(--ctl-r-touch);
 		grid-auto-columns: minmax(max-content, 1fr);
-		button {
+		&::part(segment) {
 			font: 500 15px/1 var(--sans);
 		}
 	}
@@ -2623,4 +2551,5 @@ html.tn-phone {
 		opacity: 0;
 		transform: scale(0.6);
 	}
+}
 }

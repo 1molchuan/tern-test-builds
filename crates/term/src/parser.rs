@@ -917,6 +917,19 @@ impl Parser {
 		self.state != State::Normal || self.utf8.is_pending()
 	}
 
+	/// Bytes safe to consume to finish the token in progress, without
+	/// starting the next one. Used only when a native frame arrived in the
+	/// middle of that token. Skip runs of OSC/APC payload in bulk.
+	pub(crate) fn continuation_len(&self, bytes: &[u8]) -> usize {
+		if matches!(self.state, State::Str(_))
+			&& !(self.string_ends_with_esc && bytes.starts_with(b"\\"))
+		{
+			memchr::memchr2(0x07, 0x1b, bytes).map_or(bytes.len(), |at| at + 1)
+		} else {
+			bytes.len().min(1)
+		}
+	}
+
 	/// Serializes unfinished escape or UTF-8 state for a live mirror
 	/// checkpoint; `None` at a clean byte boundary.
 	pub(crate) fn save_state(&self) -> Option<crate::pb::term::ParserState> {

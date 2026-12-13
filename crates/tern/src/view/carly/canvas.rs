@@ -14,7 +14,6 @@ use stencil_canvas::{
 	editor::{Command, Editor, Inspect},
 	geom,
 	model::{Kind, Shape},
-	view::CanvasView,
 };
 use stencil_carly::{Answer, Image, Tool};
 use stencil_encoding::base64::{Engine as _, STANDARD};
@@ -328,7 +327,9 @@ impl ShotWait {
 /// picture after it.
 fn picture(app: &mut Tern, args: &Value) -> Result<ShotWait, String> {
 	let id = target(app, args)?;
-	CanvasView::sync_view(app, id);
+	if let Some(view) = canvas::view_cloned(app, id) {
+		view.sync_view(&mut app.ui);
+	}
 	let (area, met) = {
 		let editor = canvas::editor(app, id)?;
 		let area = match (args.get("area"), args.get("ids")) {
@@ -411,7 +412,7 @@ fn history(app: &mut Tern, args: &Value) -> Answer {
 	let command = if undo { Command::Undo } else { Command::Redo };
 	let done = said
 		.iter()
-		.take_while(|_| CanvasView::run(app, id, command))
+		.take_while(|_| canvas::view_run(app, id, command))
 		.count();
 	let mut out = match (done, undo) {
 		(0, true) => String::from("Nothing to undo."),
@@ -727,7 +728,8 @@ mod tests {
 		let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
 		let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
 		app.ui.scene(&gpu, &mut renderer);
-		stencil_ui::run_callbacks(&mut app);
+		app.ui.run_callbacks();
+		app.drain_deferred();
 		let shot = wait
 			.step(&mut app, Instant::now())
 			.expect("answered once drawn");

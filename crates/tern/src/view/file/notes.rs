@@ -108,16 +108,23 @@ pub(super) fn close_note(app: &mut Tern, id: u64) {
 		&crate::view::keymap::shown_label(&crate::view::keymap::Action::Run(
 			crate::view::commands::Command::ReopenNote,
 		)),
-		move |app: &mut Tern| reopen_note(app, &undo),
+		move |doc| {
+			let undo = undo.clone();
+			crate::view::defer(doc, move |app| reopen_note(app, &undo));
+		},
 	);
-	app.ui.after(NOTE_UNDO_MS, move |app: &mut Tern| {
-		let at = app.files.closing.iter().position(|c| c.file == file);
-		if let Some(at) = at {
-			app.files.closing.remove(at);
-			if app.session.blocks_showing(&file).is_empty() {
-				app.files.client.delete_note(&file);
+	let owner = app.ui.body();
+	app.ui.after_for(owner, NOTE_UNDO_MS, move |doc| {
+		let file = file.clone();
+		crate::view::defer(doc, move |app| {
+			let at = app.files.closing.iter().position(|c| c.file == file);
+			if let Some(at) = at {
+				app.files.closing.remove(at);
+				if app.session.blocks_showing(&file).is_empty() {
+					app.files.client.delete_note(&file);
+				}
 			}
-		}
+		});
 	});
 }
 

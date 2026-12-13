@@ -1,45 +1,43 @@
-//! Proc macros for the retained UI (`ui!` markup that mounts element trees and
-//! binds refs), apps (`#[app]`), command grammars (`#[derive(Grammar)]`),
-//! widget props (`#[derive(Props)]`) and the machine each setting belongs to
+//! Proc macros for the retained UI (`ui!(retain ...)` / `ui!(patch ...)`),
+//! apps (`#[app]`), command grammars (`#[derive(Grammar)]`), widget props
+//! (`#[derive(Props)]`) and the machine each setting belongs to
 //! (`#[derive(Sides)]`).
 //!
 //! `stencil_ui::ui!` (which forwards to [`ui_impl!`] with its `$crate`)
-//! lowers HTML-like markup into calls on `stencil_ui::Ui`:
+//! lowers HTML-like markup into retained patch calls on `stencil_ui::Document`:
 //!
 //! ```ignore
-//! let r = ui!(ui, stage =>
-//! 	<section ref=el class="sheet live" class:sub={parent.is_some()}
-//! 	         on:click={move |app, ev| app.sheet_click(ev, id)}>
+//! let root = ui!(retain &mut doc, stage =>
+//! 	<section ref={&mut el} class="sheet live" class:sub={parent.is_some()}
+//! 	         on:click={move |doc, ev| doc.emit(root, SheetAction::Click)}>
 //! 		<div class="sh-top">
 //! 			<i class="dot"/>
 //! 			<span class="kind">{kind}</span>
-//! 			if let Some(t) = title { <span ref=title class="title">{format!("· {t}")}</span> }
-//! 			<span ref=time class="time">"0.0s"</span>
+//! 			if let Some(t) = title { <span class="title">{format!("· {t}")}</span> }
+//! 			<span class="time">"0.0s"</span>
 //! 		</div>
-//! 		for tool in tools { <Tool ref=cards name={tool.name} arg={tool.arg}/> }
+//! 		for tool in tools, key = tool.id { <Tool name={tool.name} arg={tool.arg}/> }
 //! 		<i:chevron-right/>
 //! 	</section>
 //! );
-//! // r.root == r.el: NodeId, r.title: Option<NodeId>, r.time: NodeId, r.cards: Vec<ToolHandle>
-//!
-//! // Deferred: a `Fragment<A, _>` mounted later, e.g. as a component's slot prop.
-//! let badge = ui!(<span class="badge rv-count">"4"</span>);
 //! ```
 //!
 //! - Lowercase tags are `stencil_ui::Tag` variants (`h1` → `Tag::H1`);
-//!   uppercase (or path) tags are `stencil_ui::Component`s built with `Default`
-//!   plus one setter per attribute (`is-open={x}` → `.is_open(x)`), whose
-//!   markup children mount into `Handle::slot`; `<i:name/>` is the `Icon::Name`
-//!   component of whichever `Icon` set the caller has in scope.
+//!   uppercase (or path) tags are `stencil_ui::RetainedComponent`s built with
+//!   `Props::default()` plus one setter per attribute (`is-open={x}` →
+//!   `.is_open(x)`), whose children mount into the component's slot;
+//!   `<i:name/>` is the `Icon::Name` component of whichever `Icon` set the
+//!   caller has in scope, and `<i:{icon}/>` takes an icon expression and
+//!   patches the mounted glyph in place.
 //! - `class`, `class:name={bool}`, `style`, and `on:event={handler}` apply to
-//!   the node (a component's `Handle::root`); other element attributes become
-//!   `set_attr` calls. `event` is any `stencil_input::EventKind`'s `dom_name`
-//!   (`click`, `keydown`, `beforeinput`, `magnify`, …).
-//! - Children are elements, `"text"`, `{expr}` (any `IntoChild`), and `for` /
-//!   `if` / `match` control flow.
-//! - `ref=name` exposes a node (or component handle) as a field of the returned
-//!   refs value; refs under `for` are `Vec`s, refs under `if` / `match` are
-//!   `Option`s, and `root` is always the root node.
+//!   the node (or component root); other element attributes become `set_attr`
+//!   or `patch_attr` calls. `event` is any `stencil_input::EventKind`'s
+//!   `dom_name` (`click`, `keydown`, `beforeinput`, `magnify`, …); on component
+//!   tags, `on:action={|doc, root, action| …}` handles child component actions.
+//! - Children are elements, `"text"`, `{expr}` (`PatchChild`), and `for` / `if`
+//!   / `match` control flow.
+//! - `ref={&mut slot}` writes the visited `NodeId` into a `NodeId` or
+//!   `Option<NodeId>`.
 
 use proc_macro::TokenStream;
 
@@ -47,7 +45,15 @@ mod app;
 mod grammar;
 mod markup;
 mod props;
+mod sheet;
 mod sides;
+
+/// Checks a `sheet!` file against the CSS grammar and the provider manifests it
+/// links.
+#[proc_macro]
+pub fn validate_sheet(input: TokenStream) -> TokenStream {
+	sheet::validate(input)
+}
 mod ui;
 
 /// Makes an app binary out of its boot function (re-exported as
@@ -250,10 +256,9 @@ pub fn sides(input: TokenStream) -> TokenStream {
 /// Builds retained UI from markup: the expansion of `stencil_ui::ui!`, which
 /// passes its `$crate` first so every emitted item is named through it.
 ///
-/// `ui_impl!(krate; ui_expr, parent_expr => <root …/>)` mounts the tree under
-/// `parent_expr` now and evaluates to the refs value;
-/// `ui_impl!(krate; <root …/>)` evaluates to a deferred `krate::Fragment`
-/// holding the same mount.
+/// `ui_impl!(krate; retain doc, parent => <root …/>)` and
+/// `ui_impl!(krate; patch doc, root => <root …/>)` patch retained DOM slots
+/// and return the root `NodeId`.
 #[proc_macro]
 pub fn ui_impl(input: TokenStream) -> TokenStream {
 	match ui::expand(input.into()) {

@@ -19,18 +19,21 @@
 //! fixed one (a fixed host key, secret and expiry, the countdown counted in
 //! the harness's time), so its screenshot is stable.
 
-use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use flume::Receiver;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Dialog, DialogHandle, DialogSize, Kbd};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, PaintCx, Painted, TimerId, color::Rgba, gfx, ui};
+use stencil_ui::{Key, NodeId, PaintCx, Painted, color::Rgba, gfx, ui};
 use stencil_window::grammar::Grammar;
 
-use super::super::{Tern, palette};
+use super::super::{Tern, defer, hosts, palette, services::Capability};
 use crate::daemon::remote::pair::{self, LIFETIME, Link, SECRET_LEN};
+
+const PAIR: stencil_ui::Sheet =
+	stencil_ui::sheet!("pair.css", "../../../styles/pair.css", tokens = "styles/sheets.tokens");
 
 /// How often the countdown and the offers file are looked at (ms).
 const TICK_MS: f64 = 1000.0;
@@ -42,69 +45,34 @@ const HEADLESS_NOW: i64 = 1_791_000_000;
 /// The sheet's state.
 #[derive(Default)]
 pub struct Sheet {
-	/// Its nodes, once mounted.
-	nodes:  Nodes,
-	/// Whether it is open.
-	open:   bool,
 	/// What it shows.
 	phase:  Phase,
 	/// The code shown (or last shown).
 	code:   Option<Code>,
 	/// The worker preparing a code, while one runs.
 	job:    Option<Receiver<Prepared>>,
-	/// The next tick.
-	timer:  Option<TimerId>,
 	/// Ticks since the code showed (a headless window's clock).
 	ticks:  i64,
 	/// The mounted dialog, while open.
 	dialog: Option<DialogHandle>,
 }
 
-/// The sheet's nodes.
-#[derive(Clone, Copy, Default)]
-struct Nodes {
-	/// The step explaining that remote access is off.
-	off:     NodeId,
-	/// Its error line.
-	off_err: NodeId,
-	/// Its button.
-	allow:   NodeId,
-	/// The step showing the code.
-	code:    NodeId,
-	/// The white card.
-	card:    NodeId,
-	/// The QR code's painted box.
-	qr:      NodeId,
-	/// The line inside the card while a code is on its way.
-	busy:    NodeId,
-	/// The host's name.
-	host:    NodeId,
-	/// The countdown.
-	left:    NodeId,
-	/// The error line.
-	error:   NodeId,
-	/// New code.
-	renew:   NodeId,
-	/// Close.
-	close:   NodeId,
-}
-
 /// What the sheet shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum Phase {
 	/// Checking the service and minting a code.
 	#[default]
 	Preparing,
-	/// Remote access is off: the explanation and its button.
-	Off,
+	/// Remote access is off, with the reason if enabling it failed.
+	Off(Option<String>),
 	/// Turning remote access on.
 	Allowing,
 	/// The code, waiting to be scanned.
 	Showing,
 	/// The code's time ran out.
 	Expired,
-	/// The phone used the code.
-	Paired,
+	/// The phone used the code. Keep only the displayed host name.
+	Paired(String),
 	/// Something failed, why.
 	Failed(String),
 }
@@ -114,11 +82,11 @@ impl Phase {
 	const fn name(&self) -> &'static str {
 		match self {
 			Self::Preparing => "preparing",
-			Self::Off => "off",
+			Self::Off(_) => "off",
 			Self::Allowing => "allowing",
 			Self::Showing => "showing",
 			Self::Expired => "expired",
-			Self::Paired => "paired",
+			Self::Paired(_) => "paired",
 			Self::Failed(_) => "failed",
 		}
 	}
@@ -193,122 +161,73 @@ enum Job {
 	Renew,
 }
 
-/// Builds the dialog and its phase-specific content.
+#[derive(Clone, Copy)]
+enum Action {
+	Close,
+	Allow,
+	Renew,
+	Tick,
+	Done,
+}
+
 fn mount_dialog(app: &mut Tern) {
-	let device = if cfg!(target_os = "macos") {
-		stencil_i18n::tr!("files_carly.pair_sheet.this_mac")
-	} else {
-		stencil_i18n::tr!("files_carly.pair_sheet.this_computer")
-	};
-	// Windows has no service manager: the service starts at sign-in.
-	let starts = if cfg!(windows) {
-		stencil_i18n::tr!("files_carly.pair_sheet.it_starts_whenever_you_sign_in")
-	} else {
-		std::borrow::Cow::Borrowed("")
-	};
-	let off_text = stencil_i18n::tr!(
-		"files_carly.pair_sheet.your_iphone_reaches_device_through_tern_s_remote_servic",
-		device = device,
-		starts = starts
-	);
-	let nodes = Rc::new(Cell::new(Nodes::default()));
-	let built = Rc::clone(&nodes);
 	let scope = app.ui.body();
-	let dialog = Dialog::<Tern>::new(stencil_i18n::tr!("files_carly.pair_sheet.connect_from_mobile"))
+	let dialog = Dialog::new(stencil_i18n::tr!("files_carly.pair_sheet.connect_from_mobile"))
 		.icon(Icon::Smartphone)
 		.size(DialogSize::Sm)
 		.no_cancel()
 		.dismiss_on_backdrop()
-		.on_close(dismissed)
-		.body(move |ui, body| {
-	let r = ui!(ui, body =>
-			<div class="tn-pq" on:keydown={key}>
-				<div ref=off class="tn-hd-step" hidden>
-					<div class="tn-hd-s">{off_text}</div>
-					<div ref=off_err class="tn-hd-err" role="alert" hidden/>
-					<div class="tn-hd-foot">
-						<span class="grow"/>
-						<button class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.cancel")}<Kbd key="esc"/></button>
-						<button ref=allow class="btn sm" on:click={|app: &mut Tern, _| allow(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.allow_connections_from_your_devices")}<Kbd key="↵"/></button>
-					</div>
-				</div>
-				<div ref=code class="tn-hd-step">
-					<div class="tn-hd-s">{stencil_i18n::tr!("files_carly.pair_sheet.scan_with_your_phone_s_camera")}</div>
-					<div ref=card class="tn-pq-card busy">
-						<div ref=qr class="tn-pq-qr" role="img" aria-label={stencil_i18n::tr!("files_carly.pair_sheet.pairing_code")}/>
-						<div ref=busy class="tn-pq-busy">{stencil_i18n::tr!("files_carly.pair_sheet.preparing_a_code")}</div>
-						<div class="tn-pq-gone">{stencil_i18n::tr!("files_carly.pair_sheet.expired")}</div>
-						<div class="tn-pq-done"><span class="tn-pq-ok" aria-hidden="true"><i:check/></span>{stencil_i18n::tr!("files_carly.pair_sheet.connected")}</div>
-					</div>
-					<div class="tn-pq-meta">
-						<span class="tn-pq-host"><i:laptop/><span ref=host/></span>
-						<span class="grow"/>
-						<span ref=left class="tn-pq-left"/>
-					</div>
-					<div class="tn-pq-note">{stencil_i18n::tr!("files_carly.pair_sheet.no_tern_on_your_phone_yet_get_it_at_build_stencil_so_te")}</div>
-					<div ref=error class="tn-hd-err" role="alert" hidden/>
-					<div class="tn-hd-foot">
-						<span class="tn-pq-note">{stencil_i18n::tr!("files_carly.pair_sheet.works_once_for_10_minutes")}</span>
-						<span class="grow"/>
-						<button ref=close class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.close")}<Kbd key="esc"/></button>
-						<button ref=renew class="btn sm" on:click={|app: &mut Tern, _| renew(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.new_code")}</button>
-					</div>
-				</div>
-			</div>
-	);
-	built.set(Nodes {
-		off:     r.off,
-		off_err: r.off_err,
-		allow:   r.allow,
-		code:    r.code,
-		card:    r.card,
-		qr:      r.qr,
-		busy:    r.busy,
-		host:    r.host,
-		left:    r.left,
-		error:   r.error,
-		renew:   r.renew,
-		close:   r.close,
-	});
-		})
+		.on_close(|doc| defer(doc, dismissed))
 		.open(&mut app.ui, scope);
 	app.ui.set_attr(dialog.layer, "id", "pairdlg");
+	app.ui.add_class(dialog.layer, "tn-host-layer");
 	app.ui.add_class(dialog.card, "tn-pq-dialog");
-	app.desktop.pair.nodes = nodes.get();
+	app.ui
+		.attach_component_sheets(dialog.layer, stencil_kit::DIALOG_HOST, &[hosts::HOSTS, PAIR]);
+	app.ui
+		.on_action::<Action>(dialog.body, move |doc, &action| {
+			defer(doc, move |app| {
+				if app.desktop.pair.dialog != Some(dialog) {
+					return;
+				}
+				match action {
+					Action::Close => close(app),
+					Action::Allow => allow(app),
+					Action::Renew => renew(app),
+					Action::Tick => tick(app),
+					Action::Done if matches!(app.desktop.pair.phase, Phase::Paired(_)) => close(app),
+					Action::Done => {},
+				}
+			});
+			true
+		});
 	app.desktop.pair.dialog = Some(dialog);
 }
 
 /// Whether the sheet shows.
 pub const fn is_open(app: &Tern) -> bool {
-	app.desktop.pair.open
+	app.desktop.pair.dialog.is_some()
 }
 
 /// Opens the sheet: a code for this machine, or first the offer to turn
 /// remote access on.
 pub fn open(app: &mut Tern) {
 	palette::close(app);
-	if !app.desktop.pair.open {
+	if !is_open(app) {
 		mount_dialog(app);
 	}
-	app.desktop.pair.open = true;
 	if app.session.is_ephemeral() {
 		show(app, headless_code());
 	} else {
 		app.desktop.pair.phase = Phase::Preparing;
 		start(app, Job::Check);
 	}
-	sync(app);
-	let focus = if app.desktop.pair.phase == Phase::Off {
-		app.desktop.pair.nodes.allow
-	} else {
-		app.desktop.pair.nodes.close
-	};
-	app.ui.focus(focus);
+	present(app, true);
 }
 
 /// Closes the sheet, withdrawing a code not used yet.
 fn close(app: &mut Tern) {
-	if let Some(dialog) = app.desktop.pair.dialog.take() {
+	if let Some(dialog) = app.desktop.pair.dialog {
 		dialog.close(&mut app.ui);
 	}
 	dismissed(app);
@@ -316,15 +235,8 @@ fn close(app: &mut Tern) {
 
 /// Cleans up the pairing offer after the dialog has closed.
 fn dismissed(app: &mut Tern) {
-	app.desktop.pair.dialog = None;
-	let sheet = &mut app.desktop.pair;
-	if !sheet.open {
+	if app.desktop.pair.dialog.take().is_none() {
 		return;
-	}
-	sheet.open = false;
-	sheet.job = None;
-	if let Some(timer) = sheet.timer.take() {
-		app.ui.cancel_timer(timer);
 	}
 	if let Some(code) = app.desktop.pair.code.take() {
 		withdraw(&code);
@@ -353,7 +265,7 @@ fn withdraw(code: &Code) {
 /// Allow connections from your devices: sharing on, the service installed
 /// and started, then a code.
 fn allow(app: &mut Tern) {
-	if app.desktop.pair.phase != Phase::Off {
+	if !matches!(app.desktop.pair.phase, Phase::Off(_)) {
 		return;
 	}
 	if !app.session.settings.share_sessions {
@@ -362,7 +274,7 @@ fn allow(app: &mut Tern) {
 	}
 	app.desktop.pair.phase = Phase::Allowing;
 	start(app, Job::Allow);
-	sync(app);
+	present(app, false);
 }
 
 /// New code: the shown one is withdrawn, a fresh one replaces it.
@@ -379,14 +291,14 @@ fn renew(app: &mut Tern) {
 		app.desktop.pair.phase = Phase::Preparing;
 		start(app, Job::Renew);
 	}
-	sync(app);
+	present(app, false);
 }
 
 /// Starts a worker on `job`; [`poll`] takes its answer.
 fn start(app: &mut Tern, job: Job) {
 	let (tx, rx) = flume::bounded(1);
 	app.desktop.pair.job = Some(rx);
-	let wake = app.source_wake(crate::view::woken::Source::Pair);
+	let wake = app.service_wake(Capability::Pair);
 	let spawned =
 		stencil_thread::Builder::new("tern-pair", stencil_thread::Qos::User).spawn(move || {
 			let _span = tracing::debug_span!("pair_prepare").entered();
@@ -481,7 +393,7 @@ fn headless_code() -> Code {
 }
 
 /// Applies a worker's answer.
-pub fn poll(app: &mut Tern) {
+pub(super) fn poll(app: &mut Tern) {
 	let Some(prepared) = app
 		.desktop
 		.pair
@@ -492,48 +404,34 @@ pub fn poll(app: &mut Tern) {
 		return;
 	};
 	app.desktop.pair.job = None;
-	if !app.desktop.pair.open {
+	if !is_open(app) {
 		if let Prepared::Code(code) = prepared {
 			withdraw(&code);
 		}
 		return;
 	}
+	let focus = matches!(prepared, Prepared::Off)
+		|| (app.desktop.pair.phase == Phase::Allowing && matches!(prepared, Prepared::Code(_)));
 	match prepared {
-		Prepared::Off => {
-			app.desktop.pair.phase = Phase::Off;
-			app.ui.focus(app.desktop.pair.nodes.allow);
-		},
+		Prepared::Off => app.desktop.pair.phase = Phase::Off(None),
 		Prepared::Code(code) => show(app, *code),
 		Prepared::Failed(why) => {
 			tracing::warn!(error = %why, "no pairing code");
 			app.desktop.pair.phase = if app.desktop.pair.phase == Phase::Allowing {
-				Phase::Off
+				Phase::Off(Some(why))
 			} else {
-				Phase::Failed(why.clone())
+				Phase::Failed(why)
 			};
-			app.ui.set_text(app.desktop.pair.nodes.off_err, &why);
-			app.ui.set_attr(
-				app.desktop.pair.nodes.off_err,
-				"hidden",
-				app.desktop.pair.phase != Phase::Off,
-			);
 		},
 	}
-	sync(app);
+	present(app, focus);
 }
 
-/// Shows `code`, its QR code painted, the countdown ticking.
+/// Starts a fresh code's countdown.
 fn show(app: &mut Tern, code: Code) {
-	app.ui
-		.set_painted(app.desktop.pair.nodes.qr, QrPaint(Arc::clone(&code.qr)));
-	app.ui
-		.set_text(app.desktop.pair.nodes.host, &code.link.name);
-	app.ui
-		.set_attr(app.desktop.pair.nodes.off_err, "hidden", true);
 	app.desktop.pair.code = Some(code);
 	app.desktop.pair.phase = Phase::Showing;
 	app.desktop.pair.ticks = 0;
-	schedule(app);
 }
 
 /// The pairing code drawn in its box.
@@ -554,12 +452,12 @@ fn paint(cx: &mut PaintCx<'_>, qr: &Qr) {
 	}
 	let scale = cx.scale.max(1.0);
 	let modules = f32::from(u16::try_from(qr.size).unwrap_or(u16::MAX));
-	let side = cx.content.w.min(cx.content.h);
+	let side = cx.content.raw().w.min(cx.content.raw().h);
 	let module = ((side * scale / modules).floor().max(1.0)) / scale;
 	let total = module * modules;
 	let snap = |v: f32| (v * scale).round() / scale;
-	let x0 = snap(cx.content.x + (cx.content.w - total) / 2.0);
-	let y0 = snap(cx.content.y + (cx.content.h - total) / 2.0);
+	let x0 = snap(cx.content.raw().x + (cx.content.raw().w - total) / 2.0);
+	let y0 = snap(cx.content.raw().y + (cx.content.raw().h - total) / 2.0);
 	let ink = gfx::Paint::Solid(Rgba::new(0.035, 0.035, 0.04, 1.0));
 	let at = |i: usize| f32::from(u16::try_from(i).unwrap_or(u16::MAX)) * module;
 	for y in 0..qr.size {
@@ -579,18 +477,9 @@ fn paint(cx: &mut PaintCx<'_>, qr: &Qr) {
 	}
 }
 
-/// Schedules the next tick.
-fn schedule(app: &mut Tern) {
-	if let Some(timer) = app.desktop.pair.timer.take() {
-		app.ui.cancel_timer(timer);
-	}
-	app.desktop.pair.timer = Some(app.ui.after(TICK_MS, tick));
-}
-
 /// A second passed: the countdown, and whether the phone used the code.
 fn tick(app: &mut Tern) {
-	app.desktop.pair.timer = None;
-	if !app.desktop.pair.open || app.desktop.pair.phase != Phase::Showing {
+	if !is_open(app) || app.desktop.pair.phase != Phase::Showing {
 		return;
 	}
 	app.desktop.pair.ticks += 1;
@@ -605,23 +494,21 @@ fn tick(app: &mut Tern) {
 	{
 		paired(app);
 		return;
-	} else {
-		schedule(app);
 	}
-	sync(app);
+	present(app, false);
 }
 
 /// The phone used the code: "Connected", then the sheet closes.
 fn paired(app: &mut Tern) {
 	tracing::info!("a device paired with this machine's code");
-	app.desktop.pair.code = None;
-	app.desktop.pair.phase = Phase::Paired;
-	sync(app);
-	app.ui.after(DONE_MS, |app: &mut Tern| {
-		if app.desktop.pair.phase == Phase::Paired {
-			close(app);
-		}
-	});
+	let name = app
+		.desktop
+		.pair
+		.code
+		.take()
+		.map_or_default(|code| code.link.name);
+	app.desktop.pair.phase = Phase::Paired(name);
+	present(app, false);
 }
 
 /// The time the countdown counts from: the clock, or in a headless window
@@ -640,67 +527,139 @@ fn left(code: &Code, now: i64) -> String {
 	format!("{}:{:02}", left / 60, left % 60)
 }
 
-/// Brings the nodes in line with the phase.
-fn sync(app: &mut Tern) {
-	let n = app.desktop.pair.nodes;
-	let phase = app.desktop.pair.phase.clone();
-	let off = matches!(phase, Phase::Off | Phase::Allowing);
-	app.ui.set_attr(n.off, "hidden", !off);
-	app.ui.set_attr(n.code, "hidden", off);
-	app.ui
-		.toggle_class(n.allow, "busy", phase == Phase::Allowing);
-	app.ui
-		.set_attr(n.allow, "aria-busy", phase == Phase::Allowing);
-	let shown = app.desktop.pair.code.is_some() && matches!(phase, Phase::Showing | Phase::Expired);
-	app.ui
-		.toggle_class(n.card, "busy", matches!(phase, Phase::Preparing | Phase::Failed(_)));
-	app.ui
-		.toggle_class(n.card, "expired", phase == Phase::Expired);
-	app.ui.toggle_class(n.card, "done", phase == Phase::Paired);
-	app.ui.set_attr(n.qr, "hidden", !shown);
-	let busy = if let Phase::Failed(_) = &phase {
-		stencil_i18n::tr!("files_carly.pair_sheet.no_code")
+/// Remote access is opt-in. The explanation names the device and how the
+/// service starts on this platform.
+fn off_text() -> String {
+	let device = if cfg!(target_os = "macos") {
+		stencil_i18n::tr!("files_carly.pair_sheet.this_mac")
 	} else {
-		stencil_i18n::tr!("files_carly.pair_sheet.preparing_a_code")
+		stencil_i18n::tr!("files_carly.pair_sheet.this_computer")
 	};
-	app.ui.set_text(n.busy, &busy);
-	let left_text = match (&phase, &app.desktop.pair.code) {
+	let starts = if cfg!(windows) {
+		stencil_i18n::tr!("files_carly.pair_sheet.it_starts_whenever_you_sign_in")
+	} else {
+		std::borrow::Cow::Borrowed("")
+	};
+	stencil_i18n::tr!(
+		"files_carly.pair_sheet.your_iphone_reaches_device_through_tern_s_remote_servic",
+		device = device,
+		starts = starts
+	)
+}
+
+/// Patches the dialog's body. The card owns its countdown or delayed
+/// dismissal, so neither can survive the dialog that displayed the offer.
+fn present(app: &mut Tern, focus: bool) {
+	let sheet = &app.desktop.pair;
+	let Some(dialog) = sheet.dialog else {
+		return;
+	};
+	let phase = &sheet.phase;
+	let allowing = *phase == Phase::Allowing;
+	let enter = match phase {
+		Phase::Off(_) => Some(Action::Allow),
+		Phase::Expired | Phase::Failed(_) => Some(Action::Renew),
+		_ => None,
+	};
+	let code = sheet
+		.code
+		.as_ref()
+		.filter(|_| matches!(phase, Phase::Showing | Phase::Expired));
+	let host = match phase {
+		Phase::Paired(name) => name.as_str(),
+		_ => code.map_or("", |c| c.link.name.as_str()),
+	};
+	let remaining = match (phase, code) {
 		(Phase::Showing, Some(code)) => {
 			stencil_i18n::tr!("files_carly.pair_sheet.expires_in_time", time = left(code, now(app)))
 		},
 		(Phase::Expired, _) => stencil_i18n::tr!("files_carly.pair_sheet.expired").into_owned(),
-		(Phase::Paired, _) => stencil_i18n::tr!("files_carly.pair_sheet.paired").into_owned(),
+		(Phase::Paired(_), _) => stencil_i18n::tr!("files_carly.pair_sheet.paired").into_owned(),
 		_ => String::new(),
 	};
-	app.ui.set_text(n.left, &left_text);
-	app.ui.toggle_class(n.left, "gone", phase == Phase::Expired);
-	match &phase {
-		Phase::Failed(why) => {
-			app.ui.set_text(n.error, why);
-			app.ui.set_attr(n.error, "hidden", false);
-		},
-		_ => app.ui.set_attr(n.error, "hidden", true),
+	let mut primary = NodeId::default();
+	let mut card = NodeId::default();
+	let mut qr = NodeId::default();
+	let ui = &mut app.ui;
+	ui!(retain ui, dialog.body =>
+		<div class="tn-pq" on:keydown={move |doc, ev| {
+			if let Some(action) = enter
+				&& ev.key == Some(Key::Enter)
+				&& doc.closest(ev.target, "button") != Some(ev.target)
+			{
+				doc.emit(ev.current, action);
+				ev.prevent();
+				ev.stop();
+			}
+		}}>
+			if matches!(phase, Phase::Off(_) | Phase::Allowing) {
+				<div class="tn-hd-step">
+					<div class="tn-hd-s">{off_text()}</div>
+					if let Phase::Off(Some(error)) = phase {
+						<div class="tn-hd-err" role="alert">{error.as_str()}</div>
+					}
+					<div class="tn-hd-foot">
+						<span class="grow"/>
+						<button class="btn sm quiet" on:click={Action::Close}>{stencil_i18n::tr!("files_carly.pair_sheet.cancel")}<Kbd key="esc"/></button>
+						<button ref={&mut primary} class="btn sm" class:busy={allowing} aria-busy={allowing}
+							on:click={Action::Allow}>{stencil_i18n::tr!("files_carly.pair_sheet.allow_connections_from_your_devices")}<Kbd key="↵"/></button>
+					</div>
+				</div>
+			} else {
+				<div class="tn-hd-step">
+					<div class="tn-hd-s">{stencil_i18n::tr!("files_carly.pair_sheet.scan_with_your_phone_s_camera")}</div>
+					<div ref={&mut card} class="tn-pq-card" class:busy={matches!(phase, Phase::Preparing | Phase::Failed(_))}
+						class:expired={*phase == Phase::Expired} class:done={matches!(phase, Phase::Paired(_))}>
+						if code.is_some() {
+							<div ref={&mut qr} class="tn-pq-qr" role="img" aria-label={stencil_i18n::tr!("files_carly.pair_sheet.pairing_code")}/>
+						}
+						<div class="tn-pq-busy">{if matches!(phase, Phase::Failed(_)) {
+							stencil_i18n::tr!("files_carly.pair_sheet.no_code")
+						} else {
+							stencil_i18n::tr!("files_carly.pair_sheet.preparing_a_code")
+						}}</div>
+						<div class="tn-pq-gone">{stencil_i18n::tr!("files_carly.pair_sheet.expired")}</div>
+						<div class="tn-pq-done"><span class="tn-pq-ok" aria-hidden="true"><i:check/></span>{stencil_i18n::tr!("files_carly.pair_sheet.connected")}</div>
+					</div>
+					<div class="tn-pq-meta">
+						<span class="tn-pq-host"><i:laptop/><span>{host}</span></span>
+						<span class="grow"/>
+						<span class="tn-pq-left" class:gone={*phase == Phase::Expired}>{remaining}</span>
+					</div>
+					<div class="tn-pq-note">{stencil_i18n::tr!("files_carly.pair_sheet.no_tern_on_your_phone_yet_get_it_at_build_stencil_so_te")}</div>
+					if let Phase::Failed(error) = phase {
+						<div class="tn-hd-err" role="alert">{error.as_str()}</div>
+					}
+					<div class="tn-hd-foot">
+						<span class="tn-pq-note">{stencil_i18n::tr!("files_carly.pair_sheet.works_once_for_10_minutes")}</span>
+						<span class="grow"/>
+						<button ref={&mut primary} class="btn sm quiet" on:click={Action::Close}>{stencil_i18n::tr!("files_carly.pair_sheet.close")}<Kbd key="esc"/></button>
+						<button class="btn sm" class:quiet={*phase == Phase::Showing}
+							disabled={!matches!(phase, Phase::Showing | Phase::Expired | Phase::Failed(_))}
+							on:click={Action::Renew}>{stencil_i18n::tr!("files_carly.pair_sheet.new_code")}</button>
+					</div>
+				</div>
+			}
+		</div>
+	);
+	if let Some(code) = code
+		&& ui
+			.painted::<QrPaint>(qr)
+			.is_none_or(|paint| !Arc::ptr_eq(&paint.0, &code.qr))
+	{
+		ui.set_painted(qr, QrPaint(Arc::clone(&code.qr)));
 	}
-	let can_renew = matches!(phase, Phase::Showing | Phase::Expired | Phase::Failed(_));
-	app.ui.set_attr(n.renew, "disabled", !can_renew);
-	app.ui
-		.toggle_class(n.renew, "quiet", phase == Phase::Showing);
-}
-
-/// ↵ allows connections (remote access off) or makes a new code
-/// (expired or failed). The dialog handles Esc.
-fn key(app: &mut Tern, ev: &mut Event) {
-	let on_button = app.ui.closest(ev.target, "button") == Some(ev.target);
-	match ev.key {
-		Some(Key::Enter) if on_button => return,
-		Some(Key::Enter) if app.desktop.pair.phase == Phase::Off => allow(app),
-		Some(Key::Enter) if matches!(app.desktop.pair.phase, Phase::Expired | Phase::Failed(_)) => {
-			renew(app);
-		},
+	if focus {
+		ui.focus(primary);
+	}
+	let (delay, action) = match phase {
+		Phase::Showing => (TICK_MS, Action::Tick),
+		Phase::Paired(_) => (DONE_MS, Action::Done),
 		_ => return,
-	}
-	ev.prevent();
-	ev.stop();
+	};
+	ui.debounce(card, delay, move |doc| {
+		doc.emit(card, action);
+	});
 }
 
 /// The sheet for `state`: whether it is open, its phase, the host and the
@@ -708,7 +667,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 pub fn state(app: &Tern) -> serde_json::Value {
 	let sheet = &app.desktop.pair;
 	serde_json::json!({
-		"open": sheet.open,
+		"open": is_open(app),
 		"phase": sheet.phase.name(),
 		"host": sheet.code.as_ref().map(|c| c.link.name.clone()),
 		"left": sheet.code.as_ref().map(|c| left(c, now(app))),
@@ -749,20 +708,19 @@ impl Script {
 	/// Never; the signature is the world's.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let Self::Open(step) = self;
-		if !app.desktop.pair.open || step.is_none() {
+		if !is_open(app) || step.is_none() {
 			open(app);
 		}
 		match step {
 			None => {},
 			Some(Step::Off) => {
-				app.desktop.pair.phase = Phase::Off;
-				sync(app);
-				app.ui.focus(app.desktop.pair.nodes.allow);
+				app.desktop.pair.phase = Phase::Off(None);
+				present(app, true);
 			},
 			Some(Step::Paired) => paired(app),
 			Some(Step::Expired) => {
 				app.desktop.pair.phase = Phase::Expired;
-				sync(app);
+				present(app, false);
 			},
 		}
 		Ok(Settle::After(450.0))

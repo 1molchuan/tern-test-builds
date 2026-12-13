@@ -77,7 +77,7 @@ fn to_end(dashes: &[[f32; 2]], s: f32) -> f32 {
 fn dashed_stroke_places_every_gap_exactly() {
 	let pattern = [3.0, 2.0, 5.0, 4.0, 1.5];
 	let offset = 2.25;
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.stroke(
 		&[Vec2::new(10.0, 20.5), Vec2::new(110.0, 20.5)],
 		4.0,
@@ -119,7 +119,7 @@ fn dense_polyline_with_a_long_pattern_keeps_its_dashes() {
 		})
 		.collect();
 	let offset = 7.5;
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.stroke(
 		&points,
 		2.0,
@@ -182,7 +182,7 @@ fn fan_through_one_point_matches_a_reference_rasterizer() {
 		None,
 	);
 	let path = retained.finish().unwrap();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill_path(
 		&path,
 		stencil_gfx::FillRule::NonZero,

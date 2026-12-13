@@ -30,7 +30,7 @@ use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
 };
-use stencil_ui::{Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, Ui};
+use stencil_ui::{Document as UiDocument, Event, EventKind, Modifiers, NodeId, PointerButton};
 
 use crate::{
 	Haptic,
@@ -71,8 +71,9 @@ pub(crate) struct Agents {
 	/// The host is a phone: holding the composer lists the agents.
 	phone:    bool,
 	/// The agents the transcript's Task cards name, in order, and the
-	/// `main` subtree stamp they were read at.
-	roster:   (Option<u64>, Vec<Agent>),
+	/// `main` subtree revision they were read at (a document read anew at
+	/// the same sequence is another revision).
+	roster:   (Option<stencil_term::surface::EpochId>, Vec<Agent>),
 	/// The agents omp's tray has a card for (`omp.tray`), in its order.
 	carded:   Vec<Agent>,
 	/// Where the last agent menu opened (viewport px): its confirm opens
@@ -189,7 +190,7 @@ pub fn viewing(doc: &Document) -> Option<Viewing> {
 /// Who the folded composer's caption on a phone says a message goes to: the
 /// subagent omp shows (its viewing header's `omp.composer.agent`), else the
 /// program (`omp`).
-pub(crate) fn addressee<A: HasUi>(cx: &Cx<'_, A>) -> String {
+pub(crate) fn addressee(cx: &Cx<'_>) -> String {
 	let doc = cx.doc();
 	view::composer_node(cx.st, doc)
 		.and_then(|c| first(doc, c, |n| role(n) == Some("omp.composer.agent")))
@@ -201,7 +202,7 @@ pub(crate) fn addressee<A: HasUi>(cx: &Cx<'_, A>) -> String {
 /// Keeps what the phone's agent controls act on (see the module docs): the
 /// composer, the way home, the hub and the agents to list; and on the phone
 /// the HUD's agents segment gives way to the composer's hold (`.ag-seg`).
-pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(crate) fn sync(cx: &mut Cx<'_>) {
 	let doc = cx.doc();
 	let phone = cx.env.phone;
 	let composer = view::composer_node(cx.st, doc);
@@ -220,7 +221,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	ag.tray = seg.is_none() && tray.is_some();
 	ag.lists = ag.tray && tray.is_some_and(|t| !Props(t.props()).flag("hub"));
 	if phone && let Some(main) = doc.get("main") {
-		let stamp = main.subtree();
+		let stamp = doc.subtree_epoch(main);
 		if ag.roster.0 != Some(stamp) {
 			ag.roster = (Some(stamp), roster(doc, main));
 		}
@@ -375,7 +376,7 @@ fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 /// segment does, or, when omp's tray opens none (an older omp's), the list
 /// the composer's hold raises ([`list`]), rising out of the composer. False
 /// while omp shows neither.
-pub(crate) fn open<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+pub(crate) fn open(st: &mut State, ui: &mut UiDocument) -> bool {
 	let ag = &st.chrome.agents;
 	let Some(hub) = ag.hub.clone() else {
 		return false;
@@ -392,7 +393,7 @@ pub(crate) fn open<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 	else {
 		return false;
 	};
-	let r = ui.rect(from);
+	let r = ui.rect(from).raw();
 	menu(st, from, r.center().x, r.y)
 }
 
@@ -425,7 +426,7 @@ fn status_icon(status: &str) -> &'static str {
 
 /// Whether a click on Task card row `row` entered its agent (the phone's
 /// `.ag-enter` rows): `focus:<id>` goes to the composer, as a crumb's does.
-pub(crate) fn enter<A: 'static>(st: &mut State, ui: &mut Ui<A>, row: NodeId, ev: &Event) -> bool {
+pub(crate) fn enter(st: &mut State, ui: &mut UiDocument, row: NodeId, ev: &Event) -> bool {
 	if !ui.has_class(row, "ag-enter") {
 		return false;
 	}
@@ -444,9 +445,9 @@ pub(crate) fn enter<A: 'static>(st: &mut State, ui: &mut Ui<A>, row: NodeId, ev:
 /// A long press on Task card row `row` of agent node `node`: Open, the
 /// row's details (when it folds) and the agent hub; a medium impact as it
 /// lifts.
-pub(crate) fn row_menu<A: 'static>(
+pub(crate) fn row_menu(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut UiDocument,
 	node: &str,
 	row: NodeId,
 	ev: &mut Event,
@@ -463,7 +464,7 @@ pub(crate) fn row_menu<A: 'static>(
 	};
 	ev.prevent();
 	ev.stop();
-	let r = ui.rect(row);
+	let r = ui.rect(row).raw();
 	let mut items = vec![MenuItem {
 		icon: Some("open".into()),
 		..MenuItem::new(format!("{LOCAL}open:{id}"), tr!("agents.open_agent", id = id))
@@ -502,7 +503,7 @@ pub(crate) fn row_menu<A: 'static>(
 
 /// Runs local action `act` chosen from a menu on node `id` (`agent:…`, see
 /// the module docs); false for any other action, which resolves as usual.
-pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
+pub(crate) fn local(cx: &mut Cx<'_>, id: &str, act: &str) -> bool {
 	let Some(rest) = act.strip_prefix(LOCAL) else {
 		return false;
 	};
@@ -546,7 +547,7 @@ pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
 /// (`.ag-defs`, omp's agents config). A hold on a hub row selects it and
 /// offers Open, Revive and Kill… (which confirms); on an agent type, Customize
 /// override…, its switch, Model… and Reload.
-pub(crate) fn picker<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) {
+pub(crate) fn picker(cx: &mut Cx<'_>, node: &Node, root: NodeId) {
 	let p = Props(node.props());
 	let hub = p
 		.arr("tabs")
@@ -592,7 +593,7 @@ pub(crate) fn picker<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) {
 }
 
 /// A hold on a row of agent picker `picker` (see [`picker`]).
-fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut Event) {
+fn hub_menu(st: &mut State, ui: &mut UiDocument, picker: &str, ev: &mut Event) {
 	if ev.button != PointerButton::Secondary {
 		return;
 	}
@@ -664,7 +665,7 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 	};
 	ev.prevent();
 	ev.stop();
-	let r = ui.rect(row);
+	let r = ui.rect(row).raw();
 	st.event(json!({ "ev": "select", "id": picker, "item": item }));
 	st.chrome.agents.at = Vec2::new(r.x + 16.0, r.y + r.h);
 	st.out.push(Output::Haptic(Haptic::Medium));
@@ -680,7 +681,7 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 
 /// Runs a hub menu's local action `verb` (`arg` the agent, or `act:agent`)
 /// on picker `picker`; false for a verb it doesn't know.
-fn hub_local<A: HasUi>(cx: &mut Cx<'_, A>, picker: &str, verb: &str, arg: &str) -> bool {
+fn hub_local(cx: &mut Cx<'_>, picker: &str, verb: &str, arg: &str) -> bool {
 	match verb {
 		"enter" => {
 			cx.st

@@ -82,17 +82,18 @@ use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Kbds, Popover, PopoverAnchor, PopoverDismiss, PopoverFocus, PopoverHandle,
+	Kbds, Popover, PopoverDismiss, PopoverFocus, PopoverHandle,
 	motion::{self, Frame, fling::SpringParams, frames, spring_frames, timing},
 };
 use stencil_term::{ProgressState, status::State};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, TimerId, Ui,
+	Document, EventKind, ExitTransition, Key, Modifiers, NodeId, PointerButton, ScrollBlock, Sheet,
+	TimerId,
 	anim::{AnimId, Fill, Timing},
 	css::{Length, Property as P, TimingFunction},
 	gfx::Rect,
-	ui,
+	sheet, ui,
 };
 use stencil_window::grammar::Grammar;
 
@@ -102,7 +103,9 @@ use super::{
 	deck::Card,
 	menus,
 	needs::{self, At, Edge},
-	palette, picker, prefs, stage, summon, vtabs,
+	palette, picker, prefs,
+	reactive::{self, Change, Phase, Reaction},
+	stage, summon, vtabs,
 };
 use crate::{
 	inbox::{Entry, Kind, done_detail, exited_detail, line, needs_you, phrase},
@@ -110,6 +113,42 @@ use crate::{
 	session::{Alert, Session},
 	settings::Layout,
 };
+
+const SHEET: Sheet = sheet!("inbox.css", "../../styles/inbox.css", tokens = "styles/sheets.tokens");
+const BADGE_HOST: &str = "tn-inbox-badge";
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = badge_button(app).expect("the tab bar mounts the inbox bell");
+	reactive::install::<Inbox>(&mut app.ui, owner, ());
+	app.ui.on_action(owner, |doc, action: &Clock| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			Clock::Read(pane) => read(app, pane),
+			Clock::Ladder => {
+				app.inbox.ladder = None;
+				app.render();
+			},
+		});
+		true
+	});
+}
+
+impl Reaction for Inbox {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((BADGE_HOST, &SHEET));
+	const SKINS: &'static [Sheet] = &[super::phone::PHONE, super::attention::ATTENTION];
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync_sight(app);
+		badges(app);
+		sync_ladder(app);
+		if app.inbox.open {
+			column(app);
+		}
+	}
+}
 
 /// How long the bell swings when a banner lands in it (ms).
 const SWING_MS: f64 = 720.0;
@@ -140,26 +179,8 @@ const EDGE_PX: f64 = 8.0;
 const EDGE_DIM: [f64; EDGES] = [0.84, 0.62];
 /// How far right of its place a new row sets off (px).
 const ARRIVE_PX: f64 = 28.0;
-/// How far right a dismissed row slides as it fades (px).
-const SWEEP_PX: f64 = 44.0;
-/// How long a dismissed row takes to slide away (ms).
-const SWEEP_MS: f64 = 220.0;
-/// How long a row that went by itself (seen, closed, done working) fades
-/// (ms).
-const FADE_MS: f64 = 160.0;
 /// How much a folded stack's count swells as a card joins the stack.
 const COUNT_BUMP: f64 = 1.18;
-/// The house curve for what leaves (`--ease`).
-const EASE: TimingFunction = TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0);
-
-/// A mounted count badge.
-#[derive(Clone, Copy, Debug, Default)]
-struct Badge {
-	/// The button.
-	button: NodeId,
-	/// The count pip (`[hidden]` while nothing needs attention).
-	pip:    NodeId,
-}
 
 /// One entry as the Notification Center and its banner
 /// ([`super::banners`]) show it.
@@ -224,7 +245,7 @@ impl Row {
 
 /// What pane `pane` is called: the name you gave its tab when it is alone
 /// there, else its own label; `None` once it is gone.
-fn label(s: &Session, pane: u64) -> Option<String> {
+pub(super) fn label(s: &Session, pane: u64) -> Option<String> {
 	let own = s.pane(pane)?.label();
 	Some(
 		s.pane_tab(pane)
@@ -244,20 +265,16 @@ enum Owner {
 	Parked(u64),
 }
 
+impl Owner {
+	fn of(s: &Session, pane: u64) -> Self {
+		s.pane_tab(pane)
+			.map_or(Self::Parked(pane), |tab| Self::Tab(tab.id))
+	}
+}
+
 /// A history card's key: its pane and the kind of its entry (a repeat takes
 /// the entry's place and keeps the card).
 type CardKey = (u64, Kind);
-
-/// One history card as shown.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-	/// The entry.
-	row:     Row,
-	/// The pane's session's name when it is not the current one, else empty.
-	session: String,
-	/// The pane's app icon.
-	face:    Option<Card>,
-}
 
 /// One tab's history stack.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,7 +286,7 @@ struct Group {
 	/// The tab's session's name when it is not the current one, else empty.
 	session: String,
 	/// Its cards, newest first.
-	cards:   Vec<Shown>,
+	cards:   Vec<Row>,
 	/// Unfolded.
 	open:    bool,
 }
@@ -326,7 +343,7 @@ impl View {
 		self
 			.groups
 			.iter()
-			.find(|g| g.cards.iter().any(|c| c.row.key() == key))
+			.find(|g| g.cards.iter().any(|c| c.key() == key))
 	}
 
 	/// The group of `owner`.
@@ -334,19 +351,18 @@ impl View {
 		self.groups.iter().find(|g| g.owner == owner)
 	}
 
-	/// What lays the column out: every row in order, a folded stack marked
-	/// before its cards. Two views of one shape differ only in what their
-	/// rows say, which moves nothing.
-	fn shape(&self) -> Vec<Stop> {
-		let mut rows: Vec<Stop> = self.working.iter().map(|w| Stop::Working(w.pane)).collect();
-		rows.extend(self.chatty.iter().map(|c| Stop::Chatty(c.tab)));
-		for g in &self.groups {
-			if g.folded() {
-				rows.push(Stop::Stack(g.owner));
-			}
-			rows.extend(g.cards.iter().map(|c| Stop::Card(c.row.key())));
-		}
-		rows
+	/// Source identities in layout order. A group boundary matters even
+	/// when unfolded: a parked pane can return to a different tab.
+	fn shape(&self) -> impl Iterator<Item = (Stop, bool)> + '_ {
+		self
+			.working
+			.iter()
+			.map(|w| (Stop::Working(w.pane), false))
+			.chain(self.chatty.iter().map(|c| (Stop::Chatty(c.tab), false)))
+			.chain(self.groups.iter().flat_map(|g| {
+				std::iter::once((Stop::Stack(g.owner), g.folded()))
+					.chain(g.cards.iter().map(|c| (Stop::Card(c.key()), false)))
+			}))
 	}
 
 	/// Its keyboard stops in order: working rows, chatty prompts, then each
@@ -358,7 +374,7 @@ impl View {
 			if g.folded() {
 				stops.push(Stop::Stack(g.owner));
 			} else {
-				stops.extend(g.cards.iter().map(|c| Stop::Card(c.row.key())));
+				stops.extend(g.cards.iter().map(|c| Stop::Card(c.key())));
 			}
 		}
 		stops
@@ -366,7 +382,7 @@ impl View {
 }
 
 /// A place the selection can rest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Stop {
 	/// The Needs you section: the needs-you surface holds the selection.
 	Needs,
@@ -389,161 +405,190 @@ pub enum Select {
 	Needs,
 }
 
-/// A mounted working row.
-#[derive(Debug)]
-struct WorkNodes {
-	/// The row.
-	root:  NodeId,
-	/// Its app icon.
-	icon:  NodeId,
-	/// The pane's label.
-	label: NodeId,
-	/// Its step.
-	step:  NodeId,
-	/// The percentage.
-	pct:   NodeId,
-	/// The progress bar's fill.
-	fill:  NodeId,
-	/// What it shows.
-	shown: Option<Work>,
-}
-
-/// A mounted chatty prompt.
-#[derive(Debug)]
-struct ChatNodes {
-	/// The card.
-	root:  NodeId,
-	/// Its app icon.
-	icon:  NodeId,
-	/// The tab's title.
-	title: NodeId,
-	/// What it says.
-	body:  NodeId,
-	/// What it shows.
-	shown: Option<Chat>,
-}
-
-/// A mounted history group.
-#[derive(Debug)]
-struct GroupNodes {
-	/// The group.
-	root:    NodeId,
-	/// Its header (shown while it is unfolded).
-	head:    NodeId,
-	/// Its header's title.
-	title:   NodeId,
-	/// Its header's session.
-	session: NodeId,
-	/// Its cards' container.
-	cards:   NodeId,
-	/// What its header shows.
-	shown:   Option<(String, String)>,
-}
-
-/// A mounted history card.
-#[derive(Debug)]
-struct CardNodes {
-	/// The card.
-	root:  NodeId,
-	/// Its app icon.
-	icon:  NodeId,
-	/// The count a folded stack's front card wears.
-	count: NodeId,
-	/// The pane's label.
-	title: NodeId,
-	/// The pane's session.
-	sub:   NodeId,
-	/// The repeat count, parked mark and age.
-	meta:  NodeId,
-	/// What happened.
-	body:  NodeId,
-	/// What it shows.
-	shown: Option<Shown>,
-}
-
 /// The mounted badges and Notification Center, and their state.
 #[derive(Debug, Default)]
 pub struct Inbox {
 	/// The open column.
-	popover:   Option<PopoverHandle>,
+	popover:  Option<PopoverHandle>,
 	/// The column.
-	root:      NodeId,
-	/// The scrolling list holding the sections (the keyboard's home).
-	list:      NodeId,
-	/// The selection's hairline: one element laid over the selected row
-	/// ([`sync_ring`]).
-	ring:      NodeId,
-	/// The hairline shows a row: its next move glides.
-	ringed:    bool,
-	/// The needs-you section.
-	needs_sec: NodeId,
-	/// What the needs-you surface mounts into ([`needs_host`]).
-	needs:     NodeId,
-	/// The Working section.
-	work_sec:  NodeId,
-	/// Its rows.
-	work:      NodeId,
-	/// The history section.
-	hist_sec:  NodeId,
-	/// Its chatty prompts.
-	chats:     NodeId,
-	/// Its groups.
-	hist:      NodeId,
-	/// The empty state.
-	empty:     NodeId,
-	/// The tab bar badge.
-	bar:       Option<Badge>,
-	/// The vertical tab column's badge ([`foot_badge`]).
-	foot:      Option<Badge>,
+	root:     NodeId,
 	/// Showing.
-	open:      bool,
+	open:     bool,
 	/// The selection.
-	sel:       Option<Stop>,
+	sel:      Option<Stop>,
 	/// Its index in `stops`, kept for when it goes.
-	at:        usize,
+	at:       usize,
 	/// The last selection came from the keys: it wears the ring.
-	keyed:     bool,
-	/// The keyboard stops in order, with their nodes.
-	stops:     Vec<(Stop, NodeId)>,
-	/// The node marked selected.
-	marked:    Option<NodeId>,
+	keyed:    bool,
+	/// The keyboard stops in order.
+	stops:    Vec<Stop>,
 	/// The unfolded history groups.
-	unfolded:  HashSet<Owner>,
-	/// Working rows by pane.
-	works:     HashMap<u64, WorkNodes>,
-	/// Chatty prompts by tab.
-	chatting:  HashMap<u64, ChatNodes>,
-	/// History groups by owner.
-	groups:    HashMap<Owner, GroupNodes>,
-	/// History cards by key.
-	cards:     HashMap<CardKey, CardNodes>,
-	/// What the column last showed.
-	shown:     Option<View>,
-	/// The count the badges last showed.
-	badged:    Option<usize>,
+	unfolded: HashSet<Owner>,
 	/// The pane in sight and, until it has stayed [`READ_MS`], the timer
 	/// that marks it read ([`sync_sight`]).
-	sight:     Option<(u64, Option<TimerId>)>,
+	sight:    Option<(u64, Option<TimerId>)>,
 	/// The pane Peek next waiting went to last.
-	peeked:    Option<u64>,
+	peeked:   Option<u64>,
 	/// The Needs you section holds anything.
-	needy:     bool,
+	needy:    bool,
 	/// Waits past [`BUMP_AT_MS`] that bumped the bell.
-	overdue:   Vec<NeedKey>,
+	overdue:  Vec<NeedKey>,
 	/// The timer for the ladder's next step, with its document time.
-	ladder:    Option<(f64, TimerId)>,
-	/// The rows' running travels ([`glide`], [`arrive`], [`shift_sections`]).
-	glides:    HashMap<NodeId, AnimId>,
-	/// What this sync took out of the list, to leave ([`depart`]).
-	leavers:   Vec<Leaver>,
+	ladder:   Option<(f64, TimerId)>,
 	/// What leaves next was dismissed by hand: it slides away to the right.
-	swept:     bool,
-	/// How tall Needs you stood when the sections under it last settled
-	/// (window px; 0 while hidden).
-	needs_h:   f32,
+	swept:    bool,
+	/// Height after the previous layout, before the next needs reaction.
+	needs_h:  Option<f32>,
 	/// The glide the sections under Needs you ride since its height last
 	/// changed: when it set off (document ms) and from how far (px).
-	shift:     Option<(f64, f64)>,
+	shift:    Option<(f64, f64)>,
+}
+
+/// Active travel animation stored on the node it moves ([`glide`],
+/// [`arrive`], [`finish_shift`]).
+struct Glide(AnimId);
+
+#[derive(Clone, Copy)]
+enum Clock {
+	Read(u64),
+	Ladder,
+}
+
+#[derive(Clone, Copy)]
+enum Bell {
+	Toggle,
+	Hold,
+}
+
+#[derive(Clone, Copy)]
+enum InboxAction {
+	FinishShift,
+	PlaceRing,
+	EnableRingGlide,
+	Key(Key, Modifiers),
+	Hover(Stop),
+	Pick(Stop),
+	Dismiss(Stop),
+	Fold(Owner),
+	Keep(u64),
+	Mute(u64),
+	Clear,
+	Settings,
+	Close,
+}
+
+#[derive(Clone, Copy, Default)]
+struct InboxKeyState {
+	in_needs:        bool,
+	can_fold_escape: bool,
+}
+
+/// An action can outlive a close/reopen in the same event. Only the
+/// column that owns the command may change the selection or the session.
+fn dispatch(app: &mut Tern, root: NodeId, action: InboxAction) {
+	if !app.inbox.open || app.inbox.root != root {
+		return;
+	}
+	match action {
+		InboxAction::FinishShift => finish_shift(app),
+		InboxAction::PlaceRing => place_ring(app),
+		InboxAction::EnableRingGlide => enable_ring_glide(app),
+		InboxAction::Key(key, mods) => keydown(app, key, mods),
+		InboxAction::Hover(stop) => hover(app, stop),
+		InboxAction::Pick(stop) => pick(app, stop),
+		InboxAction::Dismiss(stop) => dismiss(app, stop),
+		InboxAction::Fold(owner) => fold(app, owner, false),
+		InboxAction::Keep(tab) => keep(app, tab),
+		InboxAction::Mute(tab) => mute(app, tab),
+		InboxAction::Clear => clear_history(app),
+		InboxAction::Settings => settings(app),
+		InboxAction::Close => close(app),
+	}
+}
+
+/// Fixed slots in the column's frame, not a second tree of widget handles.
+pub(super) fn child(ui: &Document, parent: NodeId, class: &str) -> NodeId {
+	ui.children(parent)
+		.iter()
+		.copied()
+		.find(|&node| ui.has_class(node, class))
+		.expect("a mounted notification frame owns its slots")
+}
+
+fn list_node(app: &Tern) -> NodeId {
+	child(&app.ui, app.inbox.root, "tn-ib-list")
+}
+
+fn section(app: &Tern, class: &str) -> NodeId {
+	child(&app.ui, list_node(app), class)
+}
+
+fn option_nodes(app: &Tern) -> impl Iterator<Item = NodeId> + '_ {
+	let ui = &app.ui;
+	let work = child(ui, section(app, "working"), "tn-ib-work");
+	let hist = section(app, "history");
+	let chats = child(ui, hist, "tn-ib-chats");
+	let groups = child(ui, hist, "tn-ib-hist");
+	ui.children(work)
+		.iter()
+		.copied()
+		.chain(ui.children(chats).iter().copied())
+		.chain(
+			ui.children(groups)
+				.iter()
+				.flat_map(|&g| ui.children(child(ui, g, "tn-ib-cards")).iter().copied()),
+		)
+}
+
+fn stop_node(app: &Tern, stop: Stop) -> Option<NodeId> {
+	let ui = &app.ui;
+	match stop {
+		Stop::Needs => None,
+		Stop::Working(_) => {
+			let work = child(ui, section(app, "working"), "tn-ib-work");
+			ui.children(work)
+				.iter()
+				.copied()
+				.find(|&n| ui.state::<Stop>(n) == Some(&stop))
+		},
+		Stop::Chatty(_) => {
+			let chats = child(ui, section(app, "history"), "tn-ib-chats");
+			ui.children(chats)
+				.iter()
+				.copied()
+				.find(|&n| ui.state::<Stop>(n) == Some(&stop))
+		},
+		Stop::Stack(_) => {
+			let groups = child(ui, section(app, "history"), "tn-ib-hist");
+			let group = ui
+				.children(groups)
+				.iter()
+				.copied()
+				.find(|&n| ui.state::<Stop>(n) == Some(&stop))?;
+			ui.children(child(ui, group, "tn-ib-cards"))
+				.first()
+				.copied()
+		},
+		Stop::Card(_) => {
+			let groups = child(ui, section(app, "history"), "tn-ib-hist");
+			ui.children(groups).iter().find_map(|&g| {
+				ui.children(child(ui, g, "tn-ib-cards"))
+					.iter()
+					.copied()
+					.find(|&n| ui.state::<Stop>(n) == Some(&stop))
+			})
+		},
+	}
+}
+
+fn marked_node(app: &Tern) -> Option<NodeId> {
+	option_nodes(app).find(|&n| {
+		app.ui
+			.attr(n, "aria-selected")
+			.and_then(|v| v.text())
+			.as_deref()
+			== Some("true")
+	})
 }
 
 /// A row taken out of the list, on its way out ([`depart`]).
@@ -580,37 +625,56 @@ enum Arrival {
 /// Mounts the tab bar's count badge into `parent` (before `before`, else
 /// last).
 pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
-	let badge = build(app, parent);
+	let button = build(app, parent);
+	app.ui.set_attr(button, "id", "tn-ib-badge-bar");
 	if before.is_some() {
-		app.ui.insert_before(parent, badge.button, before);
+		app.ui.insert_before(parent, button, before);
 	}
-	app.inbox.bar = Some(badge);
 }
 
 /// Mounts the count badge at the foot of the vertical tab column
 /// (`#sidebar`), which Studio shows in place of the tab bar's while its
 /// tabs are vertical (`studio.css`).
 pub fn foot_badge(app: &mut Tern, sidebar: NodeId) {
-	let badge = build(app, sidebar);
-	app.ui.add_class(badge.button, "tn-ib-foot");
-	app.inbox.foot = Some(badge);
+	let button = build(app, sidebar);
+	app.ui.set_attr(button, "id", "tn-ib-badge-foot");
+	app.ui.add_class(button, "tn-ib-foot");
+	app.ui.attach_component_sheets(button, BADGE_HOST, &[
+		SHEET,
+		super::phone::PHONE,
+		super::attention::ATTENTION,
+	]);
 }
 
 /// Builds a count badge as `parent`'s last child.
-fn build(app: &mut Tern, parent: NodeId) -> Badge {
+fn build(app: &mut Tern, parent: NodeId) -> NodeId {
 	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
+	let button = ui!(retain ui, parent =>
 		<button class="icon-btn tb-row tn-ib-badge" aria-label={tr!("phone.inbox.inbox")} aria-haspopup="dialog"
-			aria-expanded="false" title={Command::Inbox.title()}
-			on:click={|app: &mut Tern, _| pressed(app)} on:pointerdown={bell_hold}>
+			aria-expanded="false"
+			on:click={Bell::Toggle}
+			on:pointerdown={|doc, ev| {
+				if ev.button == PointerButton::Secondary && doc.has_class(doc.root(), "tn-phone") {
+					ev.prevent();
+					ev.stop();
+					doc.emit(ev.current, Bell::Hold);
+				}
+			}}>
 			<i:bell/>
 			<span class="lbl">{tr!("phone.inbox.inbox")}</span>
-			<span ref=pip class="tn-ib-pip" aria-hidden="true" hidden/>
+			<span class="tn-ib-pip" aria-hidden="true" hidden/>
 			<Kbds keys={&Command::Inbox.keys()}/>
 		</button>
 	);
-	app.inbox.badged = None;
-	Badge { button: r.root, pip: r.pip }
+	ui.on_action(button, |doc, action: &Bell| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			Bell::Toggle => pressed(app),
+			Bell::Hold => super::attention::hold(app),
+		});
+		true
+	});
+	button
 }
 
 /// A press on a badge toggles the Notification Center; opened so, its
@@ -625,30 +689,26 @@ fn pressed(app: &mut Tern) {
 
 /// The tab bar's badge, once mounted (the update pill sits before it).
 pub fn badge_button(app: &Tern) -> Option<NodeId> {
-	app.inbox.bar.map(|badge| badge.button)
+	app.ui.get_element_by_id("tn-ib-badge-bar")
+}
+
+fn foot_button(app: &Tern) -> Option<NodeId> {
+	app.ui.get_element_by_id("tn-ib-badge-foot")
 }
 
 /// The badge the chrome shows: the column's foot in Studio with vertical
 /// tabs (`studio.css`), else the tab bar's.
-fn current(app: &Tern) -> Option<Badge> {
+fn current(app: &Tern) -> Option<NodeId> {
 	let foot = super::shell::layout(app) == Some(Layout::Studio) && vtabs::vertical(app);
-	app.inbox.foot.filter(|_| foot).or(app.inbox.bar)
+	foot_button(app)
+		.filter(|_| foot)
+		.or_else(|| badge_button(app))
 }
 
 /// The shown badge's bell, once mounted: banners fly into it and it swings
 /// as they land ([`land`]), wherever the badge's label puts it.
 pub(super) fn bell(app: &Tern) -> Option<NodeId> {
-	current(app).and_then(|badge| app.ui.children(badge.button).first().copied())
-}
-
-/// A long press on the bell (the phone): the Attention sheet with Carly's
-/// field focused.
-fn bell_hold(app: &mut Tern, ev: &mut Event) {
-	if ev.button == PointerButton::Secondary && super::phone::on(app) {
-		ev.prevent();
-		ev.stop();
-		super::attention::hold(app);
-	}
+	current(app).and_then(|button| app.ui.children(button).first().copied())
 }
 
 /// How many entries need you: the bell's count (what banners still announce
@@ -669,8 +729,8 @@ pub const fn is_open(app: &Tern) -> bool {
 /// keeps its cards. `None` once it is gone.
 pub fn needs_host(app: &Tern) -> Option<NodeId> {
 	let inbox = &app.inbox;
-	let shows = inbox.open || (app.ui.contains(inbox.root) && motion::leaving(&app.ui, inbox.root));
-	shows.then_some(inbox.needs)
+	let shows = inbox.open || (app.ui.contains(inbox.root) && app.ui.is_exiting(inbox.root));
+	shows.then(|| child(&app.ui, section(app, "needs"), "tn-ib-needs"))
 }
 
 /// Opens the Notification Center, or closes it when open; on the phone, the
@@ -731,14 +791,12 @@ pub fn open(app: &mut Tern, from: Select) {
 	}
 	// The history shows what the banners announce.
 	banners::stow(app);
-	let badge = current(app).map(|badge| badge.button);
+	let badge = current(app);
 	let popover = Popover::new()
-		.anchor(PopoverAnchor::Point(stencil_math::Vec2::ZERO))
 		.dismiss(PopoverDismiss::Light { invoker: badge })
 		.focus(PopoverFocus::Restore)
 		.role("dialog", tr!("phone.inbox.notification_center"))
-		.on_close(closed)
-		.open(&mut app.ui);
+		.open_window_with(&mut app.ui, |doc| crate::view::defer(doc, closed));
 	let root = popover.root;
 	mount(app, root);
 	app.inbox.popover = Some(popover);
@@ -746,14 +804,15 @@ pub fn open(app: &mut Tern, from: Select) {
 	app.inbox.sel = None;
 	app.inbox.at = 0;
 	app.inbox.keyed = true;
-	app.inbox.marked = None;
 	app.inbox.stops.clear();
 	app.inbox.unfolded.clear();
-	app.inbox.shown = None;
 	app.inbox.needy = false;
-	sync(app);
-	place(app);
-	let list = app.inbox.list;
+	// Give the new column its selection synchronously. Subsequent
+	// reactions run needs before the column, including during its exit.
+	needs::sync_center(app);
+	badges(app);
+	column(app);
+	let list = list_node(app);
 	app.ui.focus(list);
 	// The first row is Needs you's first card while it shows.
 	let at = carried.map_or(At::First, At::Key);
@@ -800,7 +859,7 @@ pub fn needs_edge(app: &mut Tern, edge: Edge) {
 				.inbox
 				.stops
 				.iter()
-				.position(|&(s, _)| s == Stop::Needs)
+				.position(|&s| s == Stop::Needs)
 				.map_or(0, |i| i + 1);
 			if next < app.inbox.stops.len() {
 				to_stop(app, next);
@@ -818,99 +877,113 @@ pub fn needs_edge(app: &mut Tern, edge: Edge) {
 /// three sections and the empty state, then the footer.
 fn mount(app: &mut Tern, root: NodeId) {
 	let ui = &mut app.ui;
+	ui.attach_component_sheets(root, "tn-inbox", &[SHEET, banners::SHEET, needs::SHEET]);
+	ui.on_action(root, move |doc, action: &InboxAction| {
+		let action = *action;
+		super::defer(doc, move |app| dispatch(app, root, action));
+		true
+	});
 	ui.set_attr(root, "id", "inbox");
 	ui.add_class(root, "tn-ib");
-	let list = ui!(ui, root =>
+	let list = ui!(retain ui, root =>
 		<div class="tn-ib-list" role="listbox" aria-label={tr!("phone.inbox.notification_center")} tabindex="0"/>
-	)
-	.root;
-	ui.on(list, EventKind::KeyDown, keydown);
-	let needs = ui!(ui, list =>
+	);
+	ui.on(list, EventKind::KeyDown, |doc, ev| {
+		let current = ev.current;
+		let Some(key) = ev.key else {
+			return;
+		};
+		let st = doc
+			.state::<InboxKeyState>(current)
+			.copied()
+			.unwrap_or_default();
+		let m = ev.mods;
+		let handle = if ev.target == current {
+			if st.in_needs && !(m.alt || m.secondary) {
+				needs::takes_card_key(key, m, false, false)
+			} else if !m.alt && (!m.primary || key == Key::Backspace) {
+				match key {
+					Key::Down
+					| Key::Up
+					| Key::Home
+					| Key::End
+					| Key::Space
+					| Key::Right
+					| Key::Left
+					| Key::Enter
+					| Key::Backspace
+					| Key::Delete => true,
+					Key::Char('j' | 'k') if !m.secondary => true,
+					Key::Char('n' | 'p') if m.secondary => true,
+					Key::Escape => st.can_fold_escape,
+					_ => false,
+				}
+			} else {
+				false
+			}
+		} else {
+			false
+		};
+		if handle {
+			ev.prevent();
+			ev.stop();
+			doc.emit(current, InboxAction::Key(key, m));
+		}
+	});
+	ui!(retain ui, list =>
 		<div class="tn-ib-sec needs" role="group" aria-label={tr!("phone.inbox.needs_you")} hidden>
 			<div class="tn-ib-sh">
 				<span class="tn-ib-st">{tr!("phone.inbox.needs_you")}</span>
 				<span class="tn-ib-sn">{tr!("phone.inbox.stays_until_answered")}</span>
 			</div>
-			<div ref=host class="tn-ib-needs"/>
+			<div class="tn-ib-needs"/>
 		</div>
 	);
-	let work = ui!(ui, list =>
+	ui!(retain ui, list =>
 		<div class="tn-ib-sec working" role="group" aria-label={tr!("phone.inbox.working")} hidden>
 			<div class="tn-ib-sh">
 				<span class="tn-ib-st">{tr!("phone.inbox.working")}</span>
 				<span class="tn-ib-sn">{tr!("phone.inbox.live")}</span>
 			</div>
-			<div ref=rows class="tn-ib-work"/>
+			<div class="tn-ib-work"/>
 		</div>
 	);
-	let hist = ui!(ui, list =>
+	ui!(retain ui, list =>
 		<div class="tn-ib-sec history" role="group" aria-label={tr!("phone.inbox.notification_center")} hidden>
 			<div class="tn-ib-sh">
 				<span class="tn-ib-st">{tr!("phone.inbox.notification_center")}</span>
 				<button class="tn-ib-clr" tabindex="-1" aria-label={tr!("phone.inbox.clear_notifications")}
 					title={tr!("phone.inbox.clear_notifications")}
-					on:click={|app: &mut Tern, _| clear_history(app)}><i:x/></button>
+					on:click={InboxAction::Clear}><i:x/></button>
 			</div>
-			<div ref=chats class="tn-ib-chats"/>
-			<div ref=groups class="tn-ib-hist"/>
+			<div class="tn-ib-chats"/>
+			<div class="tn-ib-hist"/>
 		</div>
 	);
-	let empty = ui!(ui, list => <div class="tn-ib-none" hidden/>).root;
-	let ring = ui!(ui, list => <div class="tn-ib-ring" aria-hidden="true"/>).root;
-	Component::mount(
+	let empty = ui!(retain ui, list => <div class="tn-ib-none" hidden/>);
+	ui.mount_component::<stencil_kit::Empty>(
+		empty,
 		stencil_kit::Empty::default()
 			.kind(stencil_kit::EmptyKind::Presentation)
 			.icon(Icon::Check)
 			.title(tr!("phone.inbox.nothing_needs_you"))
 			.body(tr!("phone.inbox.bells_long_commands_failed_exits_and_agents_waiting"))
-			.skin(stencil_kit::EmptySkin {
-				root: "tn-ib-empty",
-				icon: "tn-ib-empty-ic",
-				title: "tn-ib-empty-t",
-				body: "tn-ib-empty-s",
-				..Default::default()
-			}),
-		ui,
-		empty,
+			.skin(stencil_kit::EmptySkin { root: "tn-ib-empty", ..Default::default() }),
 	);
-	ui!(ui, root =>
+	ui!(retain ui, list => <div class="tn-ib-ring" aria-hidden="true"/>);
+	ui!(retain ui, root =>
 		<div class="tn-ib-ft">
-			<button class="tn-ib-set" on:click={|app: &mut Tern, _| settings(app)}>{tr!("phone.inbox.notification_settings")}</button>
+			<button class="tn-ib-set" on:click={InboxAction::Settings}>{tr!("phone.inbox.notification_settings")}</button>
 			<button class="tn-ib-close" aria-label={tr!("phone.inbox.close_center")} title={tr!("phone.inbox.close_center")}
-				on:click={|app: &mut Tern, _| close(app)}><i:x/></button>
+				on:click={InboxAction::Close}><i:x/></button>
 		</div>
 	);
-	stencil_kit::focus::contain(ui, root);
-	// What grows Needs you over frames (a card opening on its grid row)
-	// moves the sections under it by layout: only a height that changed at
-	// once is a glide's to carry ([`shift_sections`]).
-	ui.observe_size(needs.root, |app: &mut Tern, _, size| {
-		if app.inbox.needy {
-			app.inbox.needs_h = size.h;
-		}
-	});
+	ui.set_focus_boundary(root, true);
 	let inbox = &mut app.inbox;
 	inbox.root = root;
-	inbox.list = list;
-	inbox.ring = ring;
-	inbox.ringed = false;
-	inbox.glides.clear();
-	inbox.leavers.clear();
 	inbox.swept = false;
-	inbox.needs_h = 0.0;
+	inbox.needs_h = None;
 	inbox.shift = None;
-	inbox.needs_sec = needs.root;
-	inbox.needs = needs.host;
-	inbox.work_sec = work.root;
-	inbox.work = work.rows;
-	inbox.hist_sec = hist.root;
-	inbox.chats = hist.chats;
-	inbox.hist = hist.groups;
-	inbox.empty = empty;
-	inbox.works.clear();
-	inbox.chatting.clear();
-	inbox.groups.clear();
-	inbox.cards.clear();
 }
 
 /// Closes the Notification Center and gives the keyboard back to what had
@@ -942,72 +1015,47 @@ fn settings(app: &mut Tern) {
 	prefs::open(app, Some(prefs::Page::Agents));
 }
 
-/// Syncs the badge's count and, while open, the column.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("inbox_sync").entered();
-	sync_sight(app);
-	// An entry a banner still announces joins the count when it lands.
-	let count = needs(app);
-	if app.inbox.badged != Some(count) {
-		let grew = app.inbox.badged.is_some_and(|n| count > n);
-		app.inbox.badged = Some(count);
-		sync_badges(app, count, grew);
-	}
-	let open = app.inbox.open || super::attention::is_open(app);
-	for badge in [app.inbox.bar, app.inbox.foot].into_iter().flatten() {
-		app.ui.toggle_class(badge.button, "on", open);
-		app.ui
-			.set_attr(badge.button, "aria-expanded", if open { "true" } else { "false" });
-	}
-	sync_ladder(app);
-	if !app.inbox.open {
-		return;
-	}
+/// Patch the live column. The previous presentation only matters to
+/// motion, so read its geometry from the mounted rows before they move.
+fn column(app: &mut Tern) {
+	let _span = tracing::trace_span!("inbox_column").entered();
 	let swept = std::mem::take(&mut app.inbox.swept);
 	let view = view(&app.session, &app.inbox.unfolded);
-	// Rows travel only when the column lays out anew, never as it first
-	// shows: where they show now, before anything changes.
-	let first = app.inbox.shown.is_none();
-	let reshaped = app
-		.inbox
-		.shown
-		.as_ref()
-		.is_some_and(|was| was.shape() != view.shape());
-	let before = if reshaped {
-		let rows = rows(app);
-		places(app, rows)
-	} else {
-		Places::default()
-	};
-	needs::sync_center(app);
 	let needs = app.needs.model.items().iter().any(|i| i.on(Shelf::Center));
-	app.ui.set_attr(app.inbox.needs_sec, "hidden", !needs);
-	let quiet = !needs && view == View::default();
-	app.ui.set_attr(app.inbox.empty, "hidden", !quiet);
-	// A card of Needs you the pointer selected there takes the selection.
-	let held = needs && needs::selected(app, Shelf::Center).is_some();
-	if held && app.inbox.sel != Some(Stop::Needs) {
+	let needy = section(app, "needs");
+	let work = section(app, "working");
+	let hist = section(app, "history");
+	let empty = section(app, "tn-ib-none");
+	let working = child(&app.ui, work, "tn-ib-work");
+	let chats = child(&app.ui, hist, "tn-ib-chats");
+	let history = child(&app.ui, hist, "tn-ib-hist");
+	let list = list_node(app);
+	let focus = app
+		.ui
+		.focused()
+		.is_some_and(|node| app.ui.inclusive_ancestors(node).any(|p| p == list));
+	let motion = before_change(app, &view, working, chats, history, swept);
+	app.inbox.needy = needs;
+	let quiet = view.chatty.is_empty() && view.groups.is_empty();
+	app.ui.set_attr(needy, "hidden", !needs);
+	app.ui.set_attr(work, "hidden", view.working.is_empty());
+	app.ui.set_attr(hist, "hidden", quiet);
+	app.ui
+		.set_attr(empty, "hidden", !(quiet && !needs && view.working.is_empty()));
+	let nodes = patch_rows(app, &view, working, chats, history);
+	if needs && needs::selected(app, Shelf::Center).is_some() && app.inbox.sel != Some(Stop::Needs) {
 		app.inbox.sel = Some(Stop::Needs);
 		app.inbox.keyed = false;
-		select(app);
 	}
-	if app.inbox.shown.as_ref() == Some(&view) && app.inbox.needy == needs {
-		shift_sections(app, first);
-		return;
+	sync_stops(app, &view);
+	if focus && app.ui.focused().is_none() {
+		focus_list(app);
 	}
-	app.inbox.needy = needs;
-	sync_working(app, &view.working, &before);
-	sync_chatty(app, &view.chatty, &before);
-	sync_history(app, &view.groups, &before);
-	let hist = view.chatty.is_empty() && view.groups.is_empty();
-	app.ui.set_attr(app.inbox.hist_sec, "hidden", hist);
-	let was = app.inbox.shown.replace(view);
-	sync_stops(app);
 	place(app);
-	if let Some(was) = was.filter(|_| reshaped) {
-		settle(app, &before, &was, swept);
+	if let Some((before, was)) = motion {
+		settle(app, &before, &was, &view, &nodes);
 	}
-	shift_sections(app, first);
+	shift_sections(app);
 }
 
 /// Follows the pane in sight (focused, its window in front): one that came
@@ -1019,11 +1067,16 @@ pub(super) fn sync_sight(app: &mut Tern) {
 	if app.inbox.sight.map(|(pane, _)| pane) == now {
 		return;
 	}
+	let Some(owner) = badge_button(app) else {
+		return;
+	};
 	if let Some((_, Some(timer))) = app.inbox.sight.take() {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(owner, timer);
 	}
 	app.inbox.sight = now.map(|pane| {
-		let timer = app.ui.after(READ_MS, move |app: &mut Tern| read(app, pane));
+		let timer = app.ui.after_for(owner, READ_MS, move |doc| {
+			doc.emit(owner, Clock::Read(pane));
+		});
 		(pane, Some(timer))
 	});
 }
@@ -1061,17 +1114,30 @@ fn read(app: &mut Tern, pane: u64) {
 /// What the `alert` world command records on the focused pane happened out
 /// of sight: the wait for the pane in sight to be read ends unread.
 fn settle_sight(app: &mut Tern) {
-	if let Some((_, timer)) = app.inbox.sight.as_mut()
+	if let Some(owner) = badge_button(app)
+		&& let Some((_, timer)) = app.inbox.sight.as_mut()
 		&& let Some(timer) = timer.take()
 	{
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(owner, timer);
 	}
 }
 
-/// Shows `count` on both badges. The pip pops in when it appears because the
-/// count `grew` (shown at once otherwise), then rolls its digits as the
-/// count changes.
-fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
+fn badges(app: &mut Tern) {
+	let count = needs(app);
+	let open = app.inbox.open || super::attention::is_open(app);
+	for button in [badge_button(app), foot_button(app)].into_iter().flatten() {
+		let ui = &mut app.ui;
+		ui.toggle_class(button, "on", open);
+		ui.patch_attr(button, "aria-expanded", if open { "true" } else { "false" });
+		struct Count;
+		ui.memo::<Count, _>(button, (count, stencil_i18n::revision()), |doc, button| {
+			patch_count(doc, button, count);
+		});
+	}
+}
+
+/// A pip first appearing pops in; the same node then rolls its digits.
+fn patch_count(ui: &mut Document, button: NodeId, count: usize) {
 	let keys = Command::Inbox.shortcut();
 	let (title, label) = match count {
 		0 => (
@@ -1088,31 +1154,37 @@ fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	} else {
 		count.to_string()
 	};
-	for badge in [app.inbox.bar, app.inbox.foot].into_iter().flatten() {
-		let ui = &mut app.ui;
-		ui.toggle_class(badge.button, "has", count > 0);
-		ui.set_attr(badge.button, "title", title.clone());
-		ui.set_attr(badge.button, "aria-label", label.clone());
-		let appears = ui.attr(badge.pip, "hidden").is_some();
-		ui.set_attr(badge.pip, "hidden", count == 0);
-		if count == 0 {
-			ui.remove_class(badge.pip, "pop");
-			continue;
-		}
-		ui.set_text(badge.pip, &text);
-		if appears {
-			ui.clear_glyph_effects(badge.pip);
-			ui.toggle_class(badge.pip, "pop", grew);
-		}
+	let pip = child(ui, button, "tn-ib-pip");
+	let appears = ui.attr(pip, "hidden").is_some();
+	let mounted = ui.attr(button, "title").is_some();
+	ui.toggle_class(button, "has", count > 0);
+	ui.patch_attr(button, "title", title);
+	ui.patch_attr(button, "aria-label", label);
+	ui!(patch ui, pip =>
+		<span hidden={count == 0}>{(count != 0).then_some(text)}</span>
+	);
+	if count == 0 {
+		ui.remove_class(pip, "pop");
+	} else if appears {
+		ui.clear_glyph_effects(pip);
+		ui.toggle_class(pip, "pop", mounted);
 	}
+}
+
+fn pip_visible(app: &Tern) -> bool {
+	current(app).is_some_and(|button| {
+		app.ui
+			.attr(child(&app.ui, button, "tn-ib-pip"), "hidden")
+			.is_none()
+	})
 }
 
 /// Takes in what a banner announced as it lands in the bell
 /// ([`super::banners`]): the count grows (its pip pops in, or rolls its
 /// digits and bumps) and the bell swings.
 pub(super) fn land(app: &mut Tern) {
-	let shown = current(app).is_some_and(|b| app.ui.attr(b.pip, "hidden").is_none());
-	sync(app);
+	let shown = pip_visible(app);
+	badges(app);
 	ring(app, shown);
 }
 
@@ -1145,20 +1217,19 @@ fn sync_ladder(app: &mut Tern) {
 		}
 	}
 	if app.inbox.ladder.map(|(at, _)| at) != next {
+		let owner = badge_button(app).expect("the bell owns its ladder");
 		if let Some((_, timer)) = app.inbox.ladder.take() {
-			app.ui.cancel_timer(timer);
+			app.ui.cancel_timer_for(owner, timer);
 		}
 		app.inbox.ladder = next.map(|at| {
-			let timer = app.ui.after(at - now, |app: &mut Tern| {
-				app.inbox.ladder = None;
-				app.render();
+			let timer = app.ui.after_for(owner, at - now, move |doc| {
+				doc.emit(owner, Clock::Ladder);
 			});
 			(at, timer)
 		});
 	}
 	if crossed {
-		let shown = current(app).is_some_and(|b| app.ui.attr(b.pip, "hidden").is_none());
-		ring(app, shown);
+		ring(app, pip_visible(app));
 	}
 }
 
@@ -1186,8 +1257,9 @@ fn ring(app: &mut Tern, shown: bool) {
 				.set(P::Transform, format!("scale({s})"))
 				.ease(sway)
 		}));
+		let pip = child(&app.ui, badge, "tn-ib-pip");
 		app.ui
-			.animate(badge.pip, keys, timing(BUMP_MS, TimingFunction::Linear, Fill::None));
+			.animate(pip, keys, timing(BUMP_MS, TimingFunction::Linear, Fill::None));
 	}
 }
 
@@ -1252,67 +1324,127 @@ fn history(s: &Session, unfolded: &HashSet<Owner>) -> Vec<Group> {
 	let mut groups: Vec<Group> = Vec::new();
 	for e in s.inbox.entries().iter().filter(|e| !needs_you(e.alert)) {
 		let tab = s.pane_tab(e.pane);
-		let owner = tab.map_or(Owner::Parked(e.pane), |t| Owner::Tab(t.id));
+		let owner = Owner::of(s, e.pane);
 		let Some(row) = Row::of(s, e) else {
 			continue;
 		};
-		let session = tab
-			.map(|t| t.space)
-			.or_else(|| s.parked_in(e.pane))
-			.filter(|&id| id != s.space)
-			.and_then(|id| s.space_of(id))
-			.map_or_default(|sp| sp.name.clone());
-		let face = s
-			.pane(e.pane)
-			.map(|p| Card { mark: None, ..Card::of(s, p) });
-		let shown = Shown { row, session, face };
-		match groups.iter_mut().find(|g| g.owner == owner) {
-			Some(g) => g.cards.push(shown),
-			None => groups.push(Group {
+		if let Some(g) = groups.iter_mut().find(|g| g.owner == owner) {
+			g.cards.push(row);
+		} else {
+			let session = tab
+				.map(|t| t.space)
+				.or_else(|| s.parked_in(e.pane))
+				.filter(|&id| id != s.space)
+				.and_then(|id| s.space_of(id))
+				.map_or_default(|sp| sp.name.clone());
+			groups.push(Group {
 				owner,
-				title: tab.map_or_else(|| shown.row.label.clone(), |t| s.tab_title(t)),
-				session: shown.session.clone(),
+				title: tab.map_or_else(|| row.label.clone(), |t| s.tab_title(t)),
+				session,
 				open: unfolded.contains(&owner),
-				cards: vec![shown],
-			}),
+				cards: vec![row],
+			});
 		}
 	}
 	groups
 }
 
-/// Puts `nodes` in `parent` in this order, moving only what is out of place.
-fn order(ui: &mut Ui<Tern>, parent: NodeId, nodes: &[NodeId]) {
-	for (i, &node) in nodes.iter().enumerate() {
-		let at = ui.children(parent).get(i).copied();
-		if at != Some(node) {
-			ui.insert_before(parent, node, at);
+/// Scratch references from a single patch. The document owns the keyed
+/// rows; only keyboard stops and running travels cross render boundaries.
+type Rows = HashMap<Stop, NodeId>;
+type Stacks = HashMap<Owner, (bool, usize)>;
+
+fn before_change(
+	app: &mut Tern,
+	view: &View,
+	working: NodeId,
+	chats: NodeId,
+	history: NodeId,
+	swept: bool,
+) -> Option<(Places, Stacks)> {
+	if app.inbox.needs_h.is_none() {
+		return None;
+	}
+	let ui = &app.ui;
+	let old = ui
+		.children(working)
+		.iter()
+		.chain(ui.children(chats))
+		.chain(ui.children(history).iter().flat_map(|group| {
+			let host = child(ui, *group, "tn-ib-cards");
+			std::iter::once(group).chain(ui.children(host))
+		}))
+		.filter_map(|&node| ui.state::<Stop>(node).map(|&stop| (stop, node)));
+	if old
+		.clone()
+		.map(|(key, n)| (key, ui.has_class(n, "folded")))
+		.eq(view.shape())
+	{
+		return None;
+	}
+	let old: Vec<_> = old.collect();
+	let keep: HashSet<_> = view.shape().map(|(key, _)| key).collect();
+	let mut was = Stacks::default();
+	let mut nodes = Vec::with_capacity(old.len() + 2);
+	for sec in [section(app, "working"), section(app, "history")] {
+		nodes.push(child(ui, sec, "tn-ib-sh"));
+	}
+	let mut leaving = Vec::new();
+	let mut whole = false;
+	for (key, root) in old {
+		nodes.push(root);
+		if let Stop::Stack(owner) = key {
+			let head = child(ui, root, "tn-ib-gh");
+			let cards = ui.children(child(ui, root, "tn-ib-cards"));
+			let folded = ui.has_class(root, "folded");
+			nodes.push(head);
+			was.insert(owner, (folded, cards.len()));
+			// A group that loses its last pane to a different tab must
+			// let the shared key scope reparent that card before pruning.
+			whole = !keep.contains(&key)
+				&& !cards
+					.iter()
+					.any(|&n| ui.state::<Stop>(n).is_some_and(|k| keep.contains(k)));
+			if whole {
+				let mut parts = Vec::new();
+				if ui.attr(head, "hidden").is_none() {
+					parts.extend(ui.children(head).iter().map(|&n| (n, 1.0)));
+				}
+				for (i, &card) in cards.iter().enumerate() {
+					if !folded || i == 0 {
+						parts.push((card, 1.0));
+					} else if i <= EDGES {
+						parts.push((card, EDGE_DIM[i - 1]));
+					}
+				}
+				leaving.push((root, parts, !folded));
+			}
+		} else if !whole && !keep.contains(&key) && ui.attr(root, "aria-hidden").is_none() {
+			leaving.push((root, vec![(root, 1.0)], false));
 		}
 	}
-}
-
-/// The rows the column lays out, for [`places`]: section titles, working
-/// rows, chatty prompts, and each group with its header and cards.
-fn rows(app: &Tern) -> Vec<NodeId> {
-	let (inbox, ui) = (&app.inbox, &app.ui);
-	let mut nodes = Vec::new();
-	for sec in [inbox.work_sec, inbox.hist_sec] {
-		nodes.extend(ui.children(sec).first().copied());
+	let before = places(app, nodes);
+	for &node in before.keys() {
+		halt(app, node);
 	}
-	nodes.extend(inbox.works.values().map(|n| n.root));
-	nodes.extend(inbox.chatting.values().map(|n| n.root));
-	for g in inbox.groups.values() {
-		nodes.push(g.root);
-		nodes.push(g.head);
+	let mut leavers: Vec<_> = leaving
+		.into_iter()
+		.filter_map(|(root, parts, apart)| {
+			Some(Leaver { root, at: *before.get(&root)?, parts, apart })
+		})
+		.collect();
+	if !leavers.is_empty() {
+		leavers.sort_by(|a, b| a.at.y.total_cmp(&b.at.y));
+		depart(app, leavers, swept);
 	}
-	nodes.extend(inbox.cards.values().map(|n| n.root));
-	nodes
+	Some((before, was))
 }
 
 /// Where `node` shows now ([`Places`]), a travel under way included; `None`
 /// while it shows nothing (hidden, or laid out at no size).
 fn shown_at(app: &mut Tern, node: NodeId) -> Option<Rect> {
-	let scroll = app.ui.node(app.inbox.list).scroll;
-	let r = app.ui.rect(node);
+	let scroll = app.ui.node(list_node(app)).scroll;
+	let r = app.ui.rect(node).raw();
 	(r.w > 0.0 && r.h > 0.0).then(|| Rect::new(r.x + scroll[0], r.y + scroll[1], r.w, r.h))
 }
 
@@ -1331,7 +1463,7 @@ fn spring() -> SpringParams {
 
 /// Stops `node`'s travel where it rests.
 fn halt(app: &mut Tern, node: NodeId) {
-	if let Some(anim) = app.inbox.glides.remove(&node) {
+	if let Some(Glide(anim)) = app.ui.take_state(node) {
 		app.ui.anim_cancel(anim);
 	}
 }
@@ -1346,7 +1478,7 @@ fn halt(app: &mut Tern, node: NodeId) {
 /// `inbox.css`) lands where it rests. Nothing starts for a row that shows
 /// where it rests.
 fn glide(app: &mut Tern, node: NodeId, from: Rect, to: Rect, card: bool, depth: usize, delay: f64) {
-	let zoom = f64::from(app.ui.zoom_of(app.inbox.list).factor()).max(f64::EPSILON);
+	let zoom = f64::from(app.ui.zoom_of(list_node(app)).factor()).max(f64::EPSILON);
 	// A card by its foot, where it turns; any other row by its corner.
 	let hold = |r: Rect| {
 		if card {
@@ -1379,7 +1511,7 @@ fn glide(app: &mut Tern, node: NodeId, from: Rect, to: Rect, card: bool, depth: 
 	});
 	let run = Timing { delay, ..timing(ms, TimingFunction::Linear, Fill::Backwards) };
 	let anim = app.ui.animate(node, keys, run);
-	app.inbox.glides.insert(node, anim);
+	app.ui.set_state(node, Glide(anim));
 }
 
 /// Brings new row `node` in on the rows' spring, fading in over the first
@@ -1406,138 +1538,73 @@ fn arrive(app: &mut Tern, node: NodeId, how: Arrival, depth: usize) {
 	let anim = app
 		.ui
 		.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::None));
-	app.inbox.glides.insert(node, anim);
+	app.ui.set_state(node, Glide(anim));
 }
 
-/// Takes `root`, which showed at `before`, out of its place to leave: lifted
-/// out of the flow at once, so the rows after it close the gap while its
-/// `parts` (each with how dim it showed) go, one after another when `apart`
-/// ([`settle`] plays the exit and removes it). What showed nothing is
-/// removed at once.
-fn depart(app: &mut Tern, root: NodeId, parts: Vec<(NodeId, f64)>, apart: bool, before: &Places) {
-	let Some(&at) = before.get(&root) else {
-		app.ui.remove(root);
-		return;
-	};
-	let list = app.inbox.list;
+/// Move outgoing rows out of flow before the keyed patch. The document
+/// keeps a subtree with an active exit until its last platter has left.
+fn depart(app: &mut Tern, leavers: Vec<Leaver>, swept: bool) {
+	let list = list_node(app);
 	let ui = &mut app.ui;
-	ui.insert_before(list, root, None);
-	ui.add_class(root, "gone");
-	ui.set_attr(root, "inert", true);
-	ui.set_attr(root, "aria-hidden", true);
-	ui.remove_attr(root, "id");
-	app.inbox.leavers.push(Leaver { root, at, parts, apart });
-}
-
-/// Plays the column's new layout from where its rows showed (`before`,
-/// under the view `was`): every row that stays glides to where it rests now,
-/// a stack that folded or unfolded card by card (unfolding front to back,
-/// folding back to front, [`STAGGER_MS`] apart, the front card with the
-/// first of them so the selection's hairline keeps to it); new rows arrive;
-/// a folded stack a card joined bumps its count; what left goes
-/// ([`depart`]): `swept` (dismissed by hand), sliding away to the right one
-/// after another from the top, else fading where it stood.
-fn settle(app: &mut Tern, before: &Places, was: &View, swept: bool) {
-	// What still rode an earlier change stops: `before` saw where it showed.
-	for &node in before.keys() {
-		halt(app, node);
-	}
-	let list = app.inbox.list;
-	let zoom = f64::from(app.ui.zoom_of(list).factor()).max(f64::EPSILON);
-	// What left first, so nothing measures it in the flow.
-	let mut leavers = std::mem::take(&mut app.inbox.leavers);
-	leavers.sort_by(|a, b| a.at.y.total_cmp(&b.at.y));
-	let origin = app.ui.rect(list);
-	// Under reduced motion nothing slides: it fades where it stood.
-	let slide = if swept && !app.ui.media_env().reduced_motion {
-		SWEEP_PX
-	} else {
-		0.0
-	};
-	let ms = if swept { SWEEP_MS } else { FADE_MS };
+	let zoom = ui.zoom_of(list);
+	let origin = ui.rect(list).raw();
 	let mut nth = 0_usize;
 	for Leaver { root, at, parts, apart } in leavers {
-		app.ui
-			.style(root)
-			.set(P::Left, (f64::from(at.x - origin.x) / zoom) as f32)
-			.set(P::Top, (f64::from(at.y - origin.y) / zoom) as f32)
-			.set(P::Width, (f64::from(at.w) / zoom) as f32);
-		let mut last = None;
+		ui.insert_before(list, root, None);
+		ui.set_attr(root, "aria-hidden", true);
+		ui.remove_attr(root, "id");
+		ui.toggle_class(root, "swept", swept);
+		ui.style(root)
+			.set(P::Left, zoom.local(at.x - origin.x))
+			.set(P::Top, zoom.local(at.y - origin.y))
+			.set(P::Width, zoom.local(at.w));
 		for (part, dim) in parts {
-			let keys = frames([
-				Frame::new()
-					.set(P::Translate, "0px 0px")
-					.set(P::Opacity, format!("{dim:.2}")),
-				Frame::new()
-					.set(P::Translate, format!("{slide}px 0px"))
-					.set(P::Opacity, "0"),
-			]);
 			let delay = if swept {
 				nth.min(STAGGER_MAX) as f64 * STAGGER_MS
 			} else {
 				0.0
 			};
-			let run = Timing { delay, ..timing(ms, EASE, Fill::Both) };
-			last = Some(app.ui.animate(part, keys, run));
+			ui.remove_attr(part, "id");
+			if ui.attr(part, "aria-selected").is_some() {
+				ui.set_attr(part, "aria-selected", "false");
+			}
+			ui.add_class(part, "tn-ib-leave");
+			ui.style(part)
+				.var("--ib-delay", format!("{delay}ms").as_str())
+				.var("--ib-alpha", dim as f32);
 			nth += usize::from(apart);
 		}
 		nth += usize::from(!apart);
-		match last {
-			// The last part to set off is the last to go.
-			Some(anim) => {
-				app.ui.on_finish(anim, move |app: &mut Tern| {
-					if app.ui.contains(root) {
-						app.ui.remove(root);
-					}
-				});
-			},
-			None => {
-				app.ui.remove(root);
-			},
-		}
+		ui.exit_node(root, ExitTransition::class("gone"));
 	}
-	// Then every row in order, with how it rests and comes in.
-	// Each: the row, whether it is a card, its depth, its delay, its arrival.
+}
+
+/// Carry retained rows from their previous geometry. Unfold front to
+/// back and fold back to front, bumping a stack as an entry joins it.
+fn settle(app: &mut Tern, before: &Places, was: &Stacks, view: &View, nodes: &Rows) {
 	let mut steps: Vec<(NodeId, bool, usize, f64, Arrival)> = Vec::new();
-	let mut bumps: Vec<NodeId> = Vec::new();
+	let mut bumps = Vec::new();
 	{
-		let inbox = &app.inbox;
-		let Some(view) = inbox.shown.as_ref() else {
-			return;
-		};
-		for sec in [inbox.work_sec, inbox.hist_sec] {
-			if let Some(&title) = app.ui.children(sec).first() {
-				steps.push((title, false, 0, 0.0, Arrival::None));
-			}
+		for sec in [section(app, "working"), section(app, "history")] {
+			steps.push((child(&app.ui, sec, "tn-ib-sh"), false, 0, 0.0, Arrival::None));
 		}
-		let work = view
+		for source in view
 			.working
 			.iter()
-			.filter_map(|w| inbox.works.get(&w.pane))
-			.map(|n| n.root);
-		let chats = view
-			.chatty
-			.iter()
-			.filter_map(|c| inbox.chatting.get(&c.tab))
-			.map(|n| n.root);
-		steps.extend(
-			work
-				.chain(chats)
-				.map(|row| (row, false, 0, 0.0, Arrival::Slide)),
-		);
+			.map(|w| Stop::Working(w.pane))
+			.chain(view.chatty.iter().map(|c| Stop::Chatty(c.tab)))
+		{
+			steps.push((nodes[&source], false, 0, 0.0, Arrival::Slide));
+		}
 		for g in &view.groups {
-			let Some(nodes) = inbox.groups.get(&g.owner) else {
-				continue;
-			};
-			steps.push((nodes.head, false, 0, 0.0, Arrival::None));
+			let group = nodes[&Stop::Stack(g.owner)];
+			steps.push((child(&app.ui, group, "tn-ib-gh"), false, 0, 0.0, Arrival::None));
 			let folded = g.folded();
-			let old = was.group(g.owner);
-			let turned = old.is_some_and(|old| old.folded() != folded);
+			let old = was.get(&g.owner);
+			let turned = old.is_some_and(|&(was_folded, _)| was_folded != folded);
 			let last = (g.cards.len() - 1).min(STAGGER_MAX);
 			for (i, c) in g.cards.iter().enumerate() {
-				let Some(card) = inbox.cards.get(&c.row.key()) else {
-					continue;
-				};
+				let card = nodes[&Stop::Card(c.key())];
 				let depth = if folded { i.min(EDGES) } else { 0 };
 				let step = i.min(STAGGER_MAX);
 				let delay = match (turned && i > 0, folded) {
@@ -1552,9 +1619,10 @@ fn settle(app: &mut Tern, before: &Places, was: &View, swept: bool) {
 					_ if old.is_none() => Arrival::Slide,
 					_ => Arrival::Tuck,
 				};
-				steps.push((card.root, true, depth, delay, arrival));
-				if i == 0 && folded && old.is_some_and(|old| old.cards.len() < g.cards.len()) {
-					bumps.push(card.count);
+				steps.push((card, true, depth, delay, arrival));
+				if i == 0 && folded && old.is_some_and(|&(_, count)| count < g.cards.len()) {
+					let icon = child(&app.ui, card, "tn-ib-icw");
+					bumps.push(child(&app.ui, icon, "tn-ib-cnt"));
 				}
 			}
 		}
@@ -1577,24 +1645,29 @@ fn settle(app: &mut Tern, before: &Places, was: &View, swept: bool) {
 	}
 }
 
-/// Glides the sections under Needs you to where its new height puts them,
-/// on the rows' spring from where they show. Needs you lays itself out at
-/// once as its stacks fold, unfold, come and go (they travel inside it), so
-/// the sections would jump; a card that opens grows it over frames, which
-/// its size's observer follows ([`mount`]) and no glide answers. `first`:
-/// the column just opened, nothing moves.
-fn shift_sections(app: &mut Tern, first: bool) {
-	app.ui.flush_layout();
+/// Glides the sections under Needs you to where its new height puts them
+/// once layout lands (`finish_shift`).
+fn shift_sections(app: &mut Tern) {
+	let list = list_node(app);
+	app.ui.after_layout(list, move |doc| {
+		doc.emit(list, InboxAction::FinishShift);
+	});
+}
+
+fn finish_shift(app: &mut Tern) {
 	let h = if app.inbox.needy {
-		app.ui.box_size(app.inbox.needs_sec).h
+		let needs = section(app, "needs");
+		app.ui.box_size(needs).h
 	} else {
 		0.0
 	};
-	let was = std::mem::replace(&mut app.inbox.needs_h, h);
-	if first || (h - was).abs() < 0.5 {
+	let Some(was) = app.inbox.needs_h.replace(h) else {
+		return;
+	};
+	if (h - was).abs() < 0.5 {
 		return;
 	}
-	let zoom = f64::from(app.ui.zoom_of(app.inbox.list).factor()).max(f64::EPSILON);
+	let zoom = f64::from(app.ui.zoom_of(list_node(app)).factor()).max(f64::EPSILON);
 	let p = spring();
 	let now = app.ui.now;
 	// What is left of the glide under way carries on.
@@ -1607,496 +1680,249 @@ fn shift_sections(app: &mut Tern, first: bool) {
 	let (keys, ms) = spring_frames(p.k, p.c, |x, _, _| {
 		Frame::new().set(P::Translate, format!("0px {:.2}px", d * (1.0 - x)))
 	});
-	for sec in [app.inbox.work_sec, app.inbox.hist_sec, app.inbox.empty] {
+	for class in ["working", "history", "tn-ib-none"] {
+		let sec = section(app, class);
 		halt(app, sec);
 		let anim = app
 			.ui
 			.animate(sec, keys.clone(), timing(ms, TimingFunction::Linear, Fill::None));
-		app.inbox.glides.insert(sec, anim);
+		app.ui.set_state(sec, Glide(anim));
 	}
 	// The selection's hairline goes with the row it is on.
 	sync_ring(app);
 }
 
-/// Brings the Working rows to `rows`: new ones mount, gone ones leave from
-/// where they showed (`before`), the rest fill and move.
-fn sync_working(app: &mut Tern, rows: &[Work], before: &Places) {
-	let keep: HashSet<u64> = rows.iter().map(|w| w.pane).collect();
-	let gone: Vec<u64> = app
-		.inbox
-		.works
-		.keys()
-		.copied()
-		.filter(|k| !keep.contains(k))
-		.collect();
-	for pane in gone {
-		if let Some(n) = app.inbox.works.remove(&pane) {
-			depart(app, n.root, vec![(n.root, 1.0)], false, before);
+/// One key domain for all history cards, including cards that moved to
+/// another tab. The framework moves, patches or retires each row once.
+fn patch_rows(
+	app: &mut Tern,
+	view: &View,
+	working: NodeId,
+	chats: NodeId,
+	history: NodeId,
+) -> Rows {
+	let ui = &mut app.ui;
+	let mut roots = Rows::default();
+	ui!(patch ui, working =>
+		<div>
+			for w in &view.working, key = w.pane {
+				<div ref={roots.entry(Stop::Working(w.pane)).or_default()}
+					class="tn-ib-wr" role="option" aria-selected="false"
+					id={format!("tn-ib-w-{}", w.pane)}
+					on:pointermove={InboxAction::Hover(Stop::Working(w.pane))}
+					on:click={InboxAction::Pick(Stop::Working(w.pane))}/>
+			}
+		</div>
+	);
+	for w in &view.working {
+		work_row(ui, roots[&Stop::Working(w.pane)], w);
+	}
+	ui!(patch ui, chats =>
+		<div>
+			for c in &view.chatty, key = c.tab {
+				<div ref={roots.entry(Stop::Chatty(c.tab)).or_default()}
+					class="tn-ib-card tn-ib-chat" role="option" aria-selected="false"
+					id={format!("tn-ib-k-{}", c.tab)}
+					on:pointermove={InboxAction::Hover(Stop::Chatty(c.tab))}/>
+			}
+		</div>
+	);
+	for chat in &view.chatty {
+		chat_row(ui, roots[&Stop::Chatty(chat.tab)], chat);
+	}
+	ui!(patch ui, history =>
+		<div>
+			for group in &view.groups, key = group.owner {
+				<div ref={roots.entry(Stop::Stack(group.owner)).or_default()}
+					class="tn-ib-grp" role="group" aria-label={&group.title}
+					class:folded={group.folded()}>
+					<div class="tn-ib-gh" hidden>
+						<span class="tn-ib-gt">{&group.title}</span>
+						<span class="tn-ib-gs">{&group.session}</span>
+						<button class="tn-ib-less" tabindex="-1"
+							on:click={InboxAction::Fold(group.owner)}>{tr!("phone.inbox.show_less")}</button>
+						<button class="tn-ib-gx" tabindex="-1" aria-label={tr!("phone.inbox.clear_group")}
+							title={tr!("phone.inbox.clear_group")}
+							on:click={InboxAction::Dismiss(Stop::Stack(group.owner))}><i:x/></button>
+					</div>
+					<div class="tn-ib-cards">
+						for row in &group.cards, key = row.key() {
+							<div key-scope=entries ref={roots.entry(Stop::Card(row.key())).or_default()}
+								class="tn-ib-card" role="option" aria-selected="false"/>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	);
+	for group in &view.groups {
+		let root = roots[&Stop::Stack(group.owner)];
+		let open = group.open && group.cards.len() > 1;
+		if ui.has_class(root, "open") != open {
+			ui.toggle_class(root, "open", open);
+			let head = child(ui, root, "tn-ib-gh");
+			if open {
+				ui.cancel_exit(head);
+				ui.set_attr(head, "hidden", false);
+			} else {
+				motion::leave(ui, head, move |doc| doc.set_attr(head, "hidden", true));
+			}
+		}
+		let edges = if group.folded() {
+			(group.cards.len() - 1).min(EDGES)
+		} else {
+			0
+		};
+		ui.style(root).var("--edges", edges);
+		for (i, row) in group.cards.iter().enumerate() {
+			let node = roots[&Stop::Card(row.key())];
+			history_row(ui, node, &app.session, group, i, row);
 		}
 	}
-	let mut nodes = Vec::with_capacity(rows.len());
-	for w in rows {
-		if !app.inbox.works.contains_key(&w.pane) {
-			mount_work(app, w.pane);
+	for (&source, &node) in &roots {
+		if ui.state::<Stop>(node).is_none() {
+			ui.set_state(node, source);
 		}
-		fill_work(app, w);
-		nodes.extend(app.inbox.works.get(&w.pane).map(|n| n.root));
 	}
-	order(&mut app.ui, app.inbox.work, &nodes);
-	app.ui
-		.set_attr(app.inbox.work_sec, "hidden", rows.is_empty());
+	roots
 }
 
-/// Mounts pane `pane`'s Working row: icon · label · step · percentage over
-/// a progress bar. A click goes there.
-fn mount_work(app: &mut Tern, pane: u64) {
-	let host = app.inbox.work;
-	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div class="tn-ib-wr" role="option" aria-selected="false">
-			<span ref=icon class="tn-ib-wic" aria-hidden="true"/>
+fn work_row(ui: &mut Document, root: NodeId, work: &Work) {
+	let label = work.face.beside(work.label.clone());
+	let step = if work.step.is_empty() {
+		tr!("phone.inbox.working_now")
+	} else {
+		std::borrow::Cow::Borrowed(work.step.as_str())
+	};
+	let mut fill = NodeId::default();
+	ui!(patch ui, root =>
+		<div class:ind={work.progress.is_none()} aria-label={format!("{label} · {step}")}>
+			<span class="tn-ib-wic" aria-hidden="true" memo={work.face}>
+				{|doc, parent| super::deck::mount(doc, parent,
+					&super::deck::Deck { cards: vec![work.face], ..Default::default() }, None)}
+			</span>
 			<div class="tn-ib-wtx">
 				<div class="tn-ib-wl">
-					<span ref=label class="tn-ib-wn"/>
-					<span ref=step class="tn-ib-ws"/>
-					<span ref=pct class="tn-ib-wp"/>
+					<span class="tn-ib-wn">{label}</span>
+					<span class="tn-ib-ws">{step}</span>
+					<span class="tn-ib-wp">{work.progress.map(|p| format!("{p}%"))}</span>
 				</div>
-				<div class="tn-ib-bar" aria-hidden="true"><span ref=fill class="tn-ib-fill"/></div>
+				<div class="tn-ib-bar" aria-hidden="true"><span ref={&mut fill} class="tn-ib-fill"/></div>
 			</div>
 		</div>
 	);
-	ui.set_attr(r.root, "id", format!("tn-ib-w-{pane}"));
-	let stop = Stop::Working(pane);
-	ui.on(r.root, EventKind::PointerMove, move |app: &mut Tern, _| hover(app, stop));
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| pick(app, stop));
-	app.inbox.works.insert(pane, WorkNodes {
-		root:  r.root,
-		icon:  r.icon,
-		label: r.label,
-		step:  r.step,
-		pct:   r.pct,
-		fill:  r.fill,
-		shown: None,
-	});
+	ui.style(fill)
+		.var("--v", work.progress.map_or(0.0, f32::from) / 100.0);
 }
 
-/// Fills a Working row with `w` when it changed.
-fn fill_work(app: &mut Tern, w: &Work) {
-	let Some(n) = app.inbox.works.get(&w.pane) else {
-		return;
-	};
-	let was = n.shown.as_ref();
-	if was == Some(w) {
-		return;
-	}
-	let ui = &mut app.ui;
-	if was.is_none_or(|was| was.face != w.face) {
-		ui.clear_children(n.icon);
-		super::deck::mount(
-			ui,
-			n.icon,
-			&super::deck::Deck { cards: vec![w.face], ..Default::default() },
-			None,
-		);
-	}
-	let label = w.face.beside(w.label.clone());
-	ui.set_text(n.label, &label);
-	let step = if w.step.is_empty() {
-		tr!("phone.inbox.working_now").into_owned()
-	} else {
-		w.step.clone()
-	};
-	ui.set_text(n.step, &step);
-	ui.set_text(n.pct, &w.progress.map_or_default(|p| format!("{p}%")));
-	ui.toggle_class(n.root, "ind", w.progress.is_none());
-	// The fill eases to its new share by itself (`inbox.css` `--v`).
-	ui.style(n.fill)
-		.var("--v", w.progress.map_or(0.0, f32::from) / 100.0);
-	ui.set_attr(n.root, "aria-label", format!("{label} · {step}"));
-	if let Some(n) = app.inbox.works.get_mut(&w.pane) {
-		n.shown = Some(w.clone());
-	}
-}
-
-/// Brings the chatty prompts to `chats`, a prompt that went leaving from
-/// where it showed (`before`).
-fn sync_chatty(app: &mut Tern, chats: &[Chat], before: &Places) {
-	let keep: HashSet<u64> = chats.iter().map(|c| c.tab).collect();
-	let gone: Vec<u64> = app
-		.inbox
-		.chatting
-		.keys()
-		.copied()
-		.filter(|k| !keep.contains(k))
-		.collect();
-	for tab in gone {
-		if let Some(n) = app.inbox.chatting.remove(&tab) {
-			depart(app, n.root, vec![(n.root, 1.0)], false, before);
-		}
-	}
-	let mut nodes = Vec::with_capacity(chats.len());
-	for c in chats {
-		if !app.inbox.chatting.contains_key(&c.tab) {
-			mount_chat(app, c.tab);
-		}
-		fill_chat(app, c);
-		nodes.extend(app.inbox.chatting.get(&c.tab).map(|n| n.root));
-	}
-	order(&mut app.ui, app.inbox.chats, &nodes);
-}
-
-/// Mounts tab `tab`'s chatty prompt: its icon, title and bell count, with
-/// Keep and Mute this tab.
-fn mount_chat(app: &mut Tern, tab: u64) {
-	let host = app.inbox.chats;
-	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div class="tn-ib-card tn-ib-chat" role="option" aria-selected="false">
-			<span class="tn-ib-icw" aria-hidden="true"><span ref=icon class="tn-bn-ic tn-ib-ic"/></span>
-			<div class="tn-ib-tx">
-				<div class="tn-ib-hd"><span ref=title class="tn-ib-t"/></div>
-				<div ref=body class="tn-ib-b"/>
-				<div class="tn-ib-acts">
-					<button class="tn-ib-act" tabindex="-1"
-						on:click={move |app: &mut Tern, _| keep(app, tab)}>{tr!("phone.inbox.keep")}</button>
-					<button class="tn-ib-act" tabindex="-1"
-						on:click={move |app: &mut Tern, _| mute(app, tab)}>{tr!("phone.banners.mute_this_tab")}</button>
-				</div>
-			</div>
-		</div>
-	);
-	ui.set_attr(r.root, "id", format!("tn-ib-k-{tab}"));
-	let stop = Stop::Chatty(tab);
-	ui.on(r.root, EventKind::PointerMove, move |app: &mut Tern, _| hover(app, stop));
-	app.inbox.chatting.insert(tab, ChatNodes {
-		root:  r.root,
-		icon:  r.icon,
-		title: r.title,
-		body:  r.body,
-		shown: None,
-	});
-}
-
-/// Fills a chatty prompt with `c` when it changed.
-fn fill_chat(app: &mut Tern, c: &Chat) {
-	let Some(n) = app.inbox.chatting.get(&c.tab) else {
-		return;
-	};
-	if n.shown.as_ref() == Some(c) {
-		return;
-	}
-	let ui = &mut app.ui;
-	banners::icon(ui, n.icon, c.face, Alert::Bell);
-	let title = c
+fn chat_row(ui: &mut Document, root: NodeId, chat: &Chat) {
+	let title = chat
 		.face
-		.map_or_else(|| c.label.clone(), |f| f.beside(c.label.clone()));
-	ui.set_text(n.title, &title);
-	let body = tr!("phone.inbox.rang_the_bell_times", count = c.bells);
-	ui.set_text(n.body, &body);
-	ui.set_attr(n.root, "aria-label", format!("{title} · {body}"));
-	if let Some(n) = app.inbox.chatting.get_mut(&c.tab) {
-		n.shown = Some(c.clone());
-	}
-}
-
-/// Brings the history to `groups`: groups and cards mount, fill and move by
-/// key, and what went leaves from where it showed (`before`): a group whole,
-/// a card of a group that stays by itself. A folded group's cards after its
-/// front one become its edges.
-fn sync_history(app: &mut Tern, groups: &[Group], before: &Places) {
-	let keep: HashSet<Owner> = groups.iter().map(|g| g.owner).collect();
-	let gone: Vec<Owner> = app
-		.inbox
-		.groups
-		.keys()
-		.copied()
-		.filter(|k| !keep.contains(k))
-		.collect();
-	// The cards of a group that goes go with it.
-	let doomed: HashSet<NodeId> = gone
-		.iter()
-		.filter_map(|owner| app.inbox.groups.get(owner))
-		.map(|n| n.cards)
-		.collect();
-	let cards: HashSet<CardKey> = groups
-		.iter()
-		.flat_map(|g| g.cards.iter().map(|c| c.row.key()))
-		.collect();
-	let stale: Vec<CardKey> = app
-		.inbox
-		.cards
-		.keys()
-		.copied()
-		.filter(|k| !cards.contains(k))
-		.collect();
-	for key in stale {
-		let Some(n) = app.inbox.cards.remove(&key) else {
-			continue;
-		};
-		if app.ui.parent(n.root).is_some_and(|p| doomed.contains(&p)) {
-			continue;
-		}
-		// Behind a folded front nothing shows it leave.
-		let edge = ["e1", "e2", "far"]
-			.iter()
-			.any(|class| app.ui.has_class(n.root, class));
-		if edge {
-			app.ui.remove(n.root);
-		} else {
-			depart(app, n.root, vec![(n.root, 1.0)], false, before);
-		}
-	}
-	for owner in gone {
-		let Some(n) = app.inbox.groups.remove(&owner) else {
-			continue;
-		};
-		// What fades of it: an unfolded group's header parts and cards one
-		// after another, a stack's front and edges as one.
-		let folded = app.ui.has_class(n.root, "folded");
-		let mut parts: Vec<(NodeId, f64)> = Vec::new();
-		if app.ui.attr(n.head, "hidden").is_none() {
-			parts.extend(app.ui.children(n.head).iter().map(|&part| (part, 1.0)));
-		}
-		for (i, &card) in app.ui.children(n.cards).iter().enumerate() {
-			match i {
-				0 => parts.push((card, 1.0)),
-				_ if !folded => parts.push((card, 1.0)),
-				i if i <= EDGES => parts.push((card, EDGE_DIM[i - 1])),
-				_ => {},
-			}
-		}
-		depart(app, n.root, parts, !folded, before);
-	}
-	let mut nodes = Vec::with_capacity(groups.len());
-	for g in groups {
-		if !app.inbox.groups.contains_key(&g.owner) {
-			mount_group(app, g.owner);
-		}
-		let Some(n) = app.inbox.groups.get(&g.owner) else {
-			continue;
-		};
-		let (root, host, bar) = (n.root, n.cards, n.head);
-		let head = (g.title.clone(), g.session.clone());
-		if n.shown.as_ref() != Some(&head) {
-			let (title, session) = (n.title, n.session);
-			app.ui.set_text(title, &head.0);
-			app.ui.set_text(session, &head.1);
-			app.ui.set_attr(root, "aria-label", head.0.clone());
-			if let Some(n) = app.inbox.groups.get_mut(&g.owner) {
-				n.shown = Some(head);
-			}
-		}
-		let folded = g.folded();
-		let open = g.open && g.cards.len() > 1;
-		let ui = &mut app.ui;
-		ui.toggle_class(root, "folded", folded);
-		// Its header comes with it unfolding (its parts fade in by
-		// themselves) and fades where it stood as it folds.
-		if open != ui.has_class(root, "open") {
-			ui.toggle_class(root, "open", open);
-			if open {
-				motion::stay(ui, bar);
-				ui.set_attr(bar, "hidden", false);
-			} else {
-				motion::leave(ui, bar, move |ui: &mut Ui<Tern>| {
-					ui.set_attr(bar, "hidden", true);
-				});
-			}
-		}
-		ui.style(root)
-			.var("--edges", (g.cards.len() - 1).min(EDGES) * usize::from(folded));
-		let mut row = Vec::with_capacity(g.cards.len());
-		for (i, c) in g.cards.iter().enumerate() {
-			let key = c.row.key();
-			if !app.inbox.cards.contains_key(&key) {
-				mount_card(app, host, key);
-			}
-			fill_card(app, key, c);
-			let Some(n) = app.inbox.cards.get(&key) else {
-				continue;
-			};
-			let ui = &mut app.ui;
-			let front = i == 0;
-			let edge = folded && !front;
-			ui.toggle_class(n.root, "e1", edge && i == 1);
-			ui.toggle_class(n.root, "e2", edge && i == 2);
-			ui.toggle_class(n.root, "far", edge && i > EDGES);
-			ui.set_attr(n.root, "aria-hidden", edge);
-			let count = front && folded;
-			ui.set_attr(n.count, "hidden", !count);
-			ui.toggle_class(n.root, "counted", count);
-			if count {
-				ui.set_text(n.count, &g.cards.len().to_string());
-			}
-			if front && g.cards.len() > 1 {
-				ui.set_attr(n.root, "aria-expanded", if folded { "false" } else { "true" });
-			} else {
-				ui.remove_attr(n.root, "aria-expanded");
-			}
-			if folded && front {
-				let label = tr!("phone.inbox.stack_label", label = &g.title, count = g.cards.len());
-				ui.set_attr(n.root, "aria-label", label);
-			} else {
-				let shown = n
-					.shown
-					.as_ref()
-					.map(|s| (s.row.label.clone(), s.row.line().0));
-				if let Some((label, line)) = shown {
-					ui.set_attr(n.root, "aria-label", format!("{label} · {line}"));
-				}
-			}
-			row.push(n.root);
-		}
-		order(&mut app.ui, host, &row);
-		nodes.push(root);
-	}
-	order(&mut app.ui, app.inbox.hist, &nodes);
-}
-
-/// Mounts the group of `owner`: a header (title, session, Show less, ×)
-/// shown while it is unfolded, over its cards.
-fn mount_group(app: &mut Tern, owner: Owner) {
-	let host = app.inbox.hist;
-	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div class="tn-ib-grp" role="group">
-			<div ref=head class="tn-ib-gh" hidden>
-				<span ref=title class="tn-ib-gt"/>
-				<span ref=session class="tn-ib-gs"/>
-				<button class="tn-ib-less" tabindex="-1"
-					on:click={move |app: &mut Tern, _| fold(app, owner, false)}>{tr!("phone.inbox.show_less")}</button>
-				<button class="tn-ib-gx" tabindex="-1" aria-label={tr!("phone.inbox.clear_group")}
-					title={tr!("phone.inbox.clear_group")}
-					on:click={move |app: &mut Tern, _| dismiss_group(app, owner)}><i:x/></button>
+		.map_or_else(|| chat.label.clone(), |f| f.beside(chat.label.clone()));
+	let body = tr!("phone.inbox.rang_the_bell_times", count = chat.bells);
+	let mut icon = NodeId::default();
+	ui!(patch ui, root =>
+		<div aria-label={format!("{title} · {body}")}>
+			<span class="tn-ib-icw" aria-hidden="true"><span ref={&mut icon} class="tn-bn-ic tn-ib-ic"/></span>
+			<div class="tn-ib-tx">
+				<div class="tn-ib-hd"><span class="tn-ib-t">{title}</span></div>
+				<div class="tn-ib-b">{body}</div>
+				<div class="tn-ib-acts">
+					<button class="tn-ib-act" tabindex="-1" on:click={InboxAction::Keep(chat.tab)}>{tr!("phone.inbox.keep")}</button>
+					<button class="tn-ib-act" tabindex="-1" on:click={InboxAction::Mute(chat.tab)}>{tr!("phone.banners.mute_this_tab")}</button>
+				</div>
 			</div>
-			<div ref=cards class="tn-ib-cards"/>
 		</div>
 	);
-	app.inbox.groups.insert(owner, GroupNodes {
-		root:    r.root,
-		head:    r.head,
-		title:   r.title,
-		session: r.session,
-		cards:   r.cards,
-		shown:   None,
-	});
+	banners::icon(ui, icon, chat.face, Alert::Bell);
 }
 
-/// Mounts card `key` into `host`: icon (with the count a folded stack's
-/// front wears) · label, session, repeats, age · what happened · ×.
-fn mount_card(app: &mut Tern, host: NodeId, key: CardKey) {
-	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div class="tn-ib-card" role="option" aria-selected="false">
+fn history_row(ui: &mut Document, root: NodeId, s: &Session, group: &Group, i: usize, row: &Row) {
+	let face = s
+		.pane(row.pane)
+		.map(|p| Card { mark: None, ..Card::of(s, p) });
+	let label = face.map_or_else(|| row.label.clone(), |f| f.beside(row.label.clone()));
+	let (line, machine) = row.line();
+	let folded = group.folded();
+	let count = folded && i == 0;
+	let edge = folded && i > 0;
+	let expanded =
+		(i == 0 && group.cards.len() > 1).then_some(if folded { "false" } else { "true" });
+	let description = if count {
+		tr!("phone.inbox.stack_label", label = &group.title, count = group.cards.len())
+	} else {
+		format!("{} · {line}", row.label)
+	};
+	let key = row.key();
+	let stop = if folded {
+		Stop::Stack(group.owner)
+	} else {
+		Stop::Card(key)
+	};
+	let mut icon = NodeId::default();
+	let mut body = NodeId::default();
+	ui!(patch ui, root =>
+		<div id={format!("tn-ib-c-{}-{:?}", key.0, key.1)}
+			class:e1={edge && i == 1} class:e2={edge && i == 2} class:far={edge && i > EDGES}
+			class:counted={count} aria-hidden={edge} aria-expanded={expanded} aria-label={description}
+			title={tr!("phone.inbox.item_title", what = phrase(row.alert), label = &label, detail = &line,)}
+			on:pointermove={InboxAction::Hover(stop)} on:click={InboxAction::Pick(stop)}>
 			<span class="tn-ib-icw" aria-hidden="true">
-				<span ref=icon class="tn-bn-ic tn-ib-ic"/>
-				<span ref=count class="tn-ib-cnt" hidden/>
+				<span ref={&mut icon} class="tn-bn-ic tn-ib-ic"/>
+				<span class="tn-ib-cnt" hidden={!count}>{count.then(|| group.cards.len().to_string())}</span>
 			</span>
 			<div class="tn-ib-tx">
 				<div class="tn-ib-hd">
-					<span ref=title class="tn-ib-t"/>
-					<span ref=sub class="tn-ib-s"/>
-					<span ref=meta class="tn-ib-meta"/>
+					<span class="tn-ib-t">{label}</span>
+					<span class="tn-ib-s">{&group.session}</span>
+					<span class="tn-ib-meta">
+						if row.count > 1 {
+							<span class="tn-ib-rep" title={tr!("phone.inbox.repeat_hint")}>{tr!("phone.inbox.repeated", count = row.count)}</span>
+						}
+						if row.parked {
+							<span class="tn-ib-pk" title={tr!("phone.inbox.parked_hint")}><span aria-hidden="true"><i:cards/></span>{tr!("phone.inbox.parked")}</span>
+						}
+						if let Some(ago) = &row.ago {
+							<span class="tn-ib-ago">{ago}</span>
+						}
+					</span>
 				</div>
-				<div ref=body class="tn-ib-b"/>
+				<div ref={&mut body} class="tn-ib-b"/>
 			</div>
-			<button ref=x class="tn-ib-x" tabindex="-1" aria-label={tr!("phone.inbox.dismiss_2")} title={tr!("phone.inbox.dismiss_3")}><i:x/></button>
+			<button class="tn-ib-x" tabindex="-1" aria-label={tr!("phone.inbox.dismiss_2")} title={tr!("phone.inbox.dismiss_3")}
+				on:click={move |doc, ev| {
+					ev.stop();
+					doc.emit(ev.current, InboxAction::Dismiss(stop));
+				}}><i:x/></button>
 		</div>
 	);
-	let (pane, kind) = key;
-	ui.set_attr(r.root, "id", format!("tn-ib-c-{pane}-{kind:?}"));
-	ui.on(r.root, EventKind::PointerMove, move |app: &mut Tern, _| {
-		if let Some(stop) = card_stop(app, key) {
-			hover(app, stop);
-		}
-	});
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-		if let Some(stop) = card_stop(app, key) {
-			pick(app, stop);
-		}
-	});
-	ui.on(r.x, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		if let Some(stop) = card_stop(app, key) {
-			dismiss(app, stop);
-		}
-	});
-	app.inbox.cards.insert(key, CardNodes {
-		root:  r.root,
-		icon:  r.icon,
-		count: r.count,
-		title: r.title,
-		sub:   r.sub,
-		meta:  r.meta,
-		body:  r.body,
-		shown: None,
-	});
+	banners::icon(ui, icon, face, row.alert);
+	detail(ui, body, &line, machine);
 }
 
-/// Fills card `key` with `c` when it changed: as its banner showed it.
-fn fill_card(app: &mut Tern, key: CardKey, c: &Shown) {
-	let Some(n) = app.inbox.cards.get(&key) else {
-		return;
-	};
-	let was = n.shown.as_ref();
-	if was == Some(c) {
-		return;
-	}
-	let ui = &mut app.ui;
-	let row = &c.row;
-	if was.is_none_or(|was| (was.face, was.row.alert) != (c.face, row.alert)) {
-		banners::icon(ui, n.icon, c.face, row.alert);
-	}
-	let label = c
-		.face
-		.map_or_else(|| row.label.clone(), |f| f.beside(row.label.clone()));
-	ui.set_text(n.title, &label);
-	ui.set_text(n.sub, &c.session);
-	let (line, machine) = row.line();
-	if machine {
-		machine_line(ui, n.body, &line);
+/// A machine line gives way in its longest part, keeping the facts beside
+/// it whole. A repeat can switch between this shape and plain prose.
+pub(super) fn detail(ui: &mut Document, host: NodeId, line: &str, machine: bool) {
+	let give = if machine {
+		line
+			.split(" · ")
+			.enumerate()
+			.max_by_key(|(i, part)| (part.len(), std::cmp::Reverse(*i)))
+			.map(|(i, _)| i)
 	} else {
-		ui.set_text(n.body, &line);
-	}
-	ui.clear_children(n.meta);
-	if row.count > 1 {
-		ui!(ui, n.meta => <span class="tn-ib-rep" title={tr!("phone.inbox.repeat_hint")}>{tr!("phone.inbox.repeated", count = row.count)}</span>);
-	}
-	if row.parked {
-		ui!(ui, n.meta => <span class="tn-ib-pk" title={tr!("phone.inbox.parked_hint")}><i:cards/>{tr!("phone.inbox.parked")}</span>);
-	}
-	if let Some(ago) = &row.ago {
-		ui!(ui, n.meta => <span class="tn-ib-ago">{ago.clone()}</span>);
-	}
-	ui.set_attr(
-		n.root,
-		"title",
-		tr!("phone.inbox.item_title", what = phrase(row.alert), label = &label, detail = &line,),
+		None
+	};
+	ui!(patch ui, host =>
+		<div>
+			if machine {
+				for (i, part) in line.split(" · ").enumerate(), key = i {
+					<span class:give={Some(i) == give}>{(i != 0).then_some(" · ")}{part}</span>
+				}
+			} else {
+				{line}
+			}
+		</div>
 	);
-	if let Some(n) = app.inbox.cards.get_mut(&key) {
-		n.shown = Some(c.clone());
-	}
-}
-
-/// Fills `host` with a machine line (`cargo test · exit 1 · 12.3s`) part by
-/// part: cut short, it gives way in its longest part (the command, a path:
-/// `.give`) and keeps the facts beside it whole.
-pub(super) fn machine_line(ui: &mut Ui<Tern>, host: NodeId, line: &str) {
-	ui.clear_children(host);
-	let longest = line.split(" · ").map(str::len).max().unwrap_or(0);
-	let mut gave = false;
-	for (i, part) in line.split(" · ").enumerate() {
-		let text = if i == 0 {
-			part.to_owned()
-		} else {
-			format!(" · {part}")
-		};
-		let span = ui!(ui, host => <span>{text}</span>).root;
-		if !gave && part.len() == longest {
-			gave = true;
-			ui.add_class(span, "give");
-		}
-	}
 }
 
 /// An alert's icon and tone class.
@@ -2112,39 +1938,9 @@ pub(super) const fn look(alert: Alert) -> (Icon, &'static str) {
 	}
 }
 
-/// The stop card `key` stands for: its folded stack's while it is in one
-/// (an edge included), else its own.
-fn card_stop(app: &Tern, key: CardKey) -> Option<Stop> {
-	let g = app.inbox.shown.as_ref()?.group_of(key)?;
-	Some(if g.folded() {
-		Stop::Stack(g.owner)
-	} else {
-		Stop::Card(key)
-	})
-}
-
-/// The node `stop` is drawn by: a folded stack's front card.
-fn node_of(app: &Tern, stop: Stop) -> Option<NodeId> {
-	let inbox = &app.inbox;
-	match stop {
-		Stop::Needs => Some(inbox.needs),
-		Stop::Working(pane) => inbox.works.get(&pane).map(|n| n.root),
-		Stop::Chatty(tab) => inbox.chatting.get(&tab).map(|n| n.root),
-		Stop::Stack(owner) => {
-			let key = inbox.shown.as_ref()?.group(owner)?.cards.first()?.row.key();
-			inbox.cards.get(&key).map(|n| n.root)
-		},
-		Stop::Card(key) => inbox.cards.get(&key).map(|n| n.root),
-	}
-}
-
-/// Takes the stops from what shows and keeps the selection on what it was
-/// on: a stack that unfolded hands it to its front card, a card whose group
-/// folded to the stack, one that went to whatever took its place.
-fn sync_stops(app: &mut Tern) {
-	let Some(view) = app.inbox.shown.as_ref() else {
-		return;
-	};
+/// Keep the selection on its source. A stack hands it to its front card,
+/// a card back to its folded group, a lost source to the next visible row.
+fn sync_stops(app: &mut Tern, view: &View) {
 	let stops: Vec<Stop> = view.stops();
 	let sel = app.inbox.sel.and_then(|sel| {
 		if stops.contains(&sel) {
@@ -2154,7 +1950,7 @@ fn sync_stops(app: &mut Tern) {
 			Stop::Stack(owner) => view
 				.group(owner)
 				.and_then(|g| g.cards.first())
-				.map(|c| Stop::Card(c.row.key())),
+				.map(|c| Stop::Card(c.key())),
 			Stop::Card(key) => view
 				.group_of(key)
 				.filter(|g| g.folded())
@@ -2168,20 +1964,15 @@ fn sync_stops(app: &mut Tern) {
 	let sel = sel
 		.or_else(|| (needy && app.inbox.sel == Some(Stop::Needs)).then_some(Stop::Needs))
 		.or_else(|| {
-			stops
-				.get(app.inbox.at.min(stops.len().saturating_sub(1)))
-				.copied()
+			let had_needs = app.inbox.stops.first().is_some_and(|&s| s == Stop::Needs);
+			let index = app.inbox.at.saturating_sub(usize::from(had_needs));
+			stops.get(index.min(stops.len().saturating_sub(1))).copied()
 		});
-	let needs = app.inbox.needs;
-	app.inbox.stops = needy
-		.then_some((Stop::Needs, needs))
-		.into_iter()
-		.chain(
-			stops
-				.into_iter()
-				.filter_map(|s| node_of(app, s).map(|n| (s, n))),
-		)
-		.collect();
+	app.inbox.stops.clear();
+	if needy && needs_host(app).is_some() {
+		app.inbox.stops.push(Stop::Needs);
+	}
+	app.inbox.stops.extend(stops);
 	if app.inbox.sel == Some(Stop::Needs) && sel != Some(Stop::Needs) {
 		needs::leave(app, Shelf::Center);
 	}
@@ -2192,23 +1983,29 @@ fn sync_stops(app: &mut Tern) {
 /// Marks the selected stop (its hairline shows while the keys moved it,
 /// [`sync_ring`]) and, when the keys moved it, scrolls it into view.
 fn select(app: &mut Tern) {
-	let list = app.inbox.list;
+	let list = list_node(app);
 	let at = app
 		.inbox
 		.sel
-		.and_then(|sel| app.inbox.stops.iter().position(|&(s, _)| s == sel));
+		.and_then(|sel| app.inbox.stops.iter().position(|&s| s == sel));
 	// Needs you marks its own selection.
 	let node = at
 		.map(|i| app.inbox.stops[i])
-		.filter(|&(s, _)| s != Stop::Needs)
-		.map(|(_, n)| n);
+		.filter(|&s| s != Stop::Needs)
+		.and_then(|s| stop_node(app, s));
 	if let Some(i) = at {
 		app.inbox.at = i;
 	}
+	let can_fold_escape = app.inbox.sel.and_then(|sel| open_group(app, sel)).is_some();
+	let old = marked_node(app);
+	app.ui.set_state(list, InboxKeyState {
+		in_needs: app.inbox.sel == Some(Stop::Needs),
+		can_fold_escape,
+	});
 	let ui = &mut app.ui;
-	if let Some(old) = app.inbox.marked.take()
+	let reveal = app.inbox.keyed && (old != node || !ui.has_class(list, "kb"));
+	if let Some(old) = old
 		&& Some(old) != node
-		&& ui.contains(old)
 	{
 		ui.set_attr(old, "aria-selected", "false");
 	}
@@ -2219,11 +2016,10 @@ fn select(app: &mut Tern) {
 		return;
 	};
 	ui.set_attr(node, "aria-selected", "true");
-	app.inbox.marked = Some(node);
 	if let Some(id) = ui.attr(node, "id").and_then(|v| v.text().map(String::from)) {
 		ui.set_attr(list, "aria-activedescendant", id);
 	}
-	if app.inbox.keyed {
+	if reveal {
 		ui.scroll_into_view(node, ScrollBlock::Nearest);
 	}
 	sync_ring(app);
@@ -2235,18 +2031,33 @@ fn select(app: &mut Tern) {
 /// ([`glide`]); first shown, it lands in place. It fades while the pointer
 /// leads or Needs you holds the selection (its cards draw their own).
 fn sync_ring(app: &mut Tern) {
-	let (ring, list) = (app.inbox.ring, app.inbox.list);
-	let row = app
-		.inbox
-		.marked
-		.filter(|&node| app.inbox.keyed && app.ui.contains(node));
-	let Some(row) = row else {
+	let (ring, list) = (section(app, "tn-ib-ring"), list_node(app));
+	let row = if app.inbox.keyed {
+		marked_node(app)
+	} else {
+		None
+	};
+	if row.is_none() {
 		app.ui.remove_class(ring, "on");
 		app.ui.remove_class(ring, "glide");
-		app.inbox.ringed = false;
+		return;
+	}
+	app.ui.after_layout(list, move |doc| {
+		doc.emit(list, InboxAction::PlaceRing);
+	});
+}
+
+fn place_ring(app: &mut Tern) {
+	let (ring, list) = (section(app, "tn-ib-ring"), list_node(app));
+	let Some(row) = (if app.inbox.keyed {
+		marked_node(app)
+	} else {
+		None
+	}) else {
+		app.ui.remove_class(ring, "on");
+		app.ui.remove_class(ring, "glide");
 		return;
 	};
-	app.ui.flush_layout();
 	let zoom = app.ui.zoom_of(list);
 	let at = app.ui.offset_in(row, list);
 	let size = app.ui.box_size(row);
@@ -2257,12 +2068,21 @@ fn sync_ring(app: &mut Tern) {
 		.var("--rw", Length::Px(zoom.local(size.w)))
 		.var("--rh", Length::Px(zoom.local(size.h)));
 	ui.add_class(ring, "on");
-	if !app.inbox.ringed {
+	if !ui.has_class(ring, "glide") {
 		// A style pass with it in place before it may travel.
-		ui.flush_layout();
-		ui.add_class(ring, "glide");
-		app.inbox.ringed = true;
+		ui.after_layout(list, move |doc| {
+			doc.emit(list, InboxAction::EnableRingGlide);
+		});
 	}
+}
+
+fn enable_ring_glide(app: &mut Tern) {
+	let still_on = app.inbox.keyed && marked_node(app).is_some();
+	if !still_on {
+		return;
+	}
+	let ring = section(app, "tn-ib-ring");
+	app.ui.add_class(ring, "glide");
 }
 
 /// The pointer rests on `stop`: it is selected, without the keys' ring.
@@ -2287,14 +2107,14 @@ fn step(app: &mut Tern, by: isize) {
 	let at = app
 		.inbox
 		.sel
-		.and_then(|sel| app.inbox.stops.iter().position(|&(s, _)| s == sel));
+		.and_then(|sel| app.inbox.stops.iter().position(|&s| s == sel));
 	let to = match at {
 		Some(i) => i.saturating_add_signed(by).min(n - 1),
 		None if by < 0 => n - 1,
 		None => 0,
 	};
 	// Into Needs you from below: its last card.
-	if app.inbox.stops.get(to).map(|&(s, _)| s) == Some(Stop::Needs) && by < 0 {
+	if app.inbox.stops.get(to).copied() == Some(Stop::Needs) && by < 0 {
 		if needs::enter(app, Shelf::Center, At::Last) {
 			enter_needs(app);
 		}
@@ -2305,7 +2125,7 @@ fn step(app: &mut Tern, by: isize) {
 
 /// Selects stop number `i` from the keys (Needs you: its first card).
 fn to_stop(app: &mut Tern, i: usize) {
-	let stop = app.inbox.stops.get(i).map(|&(s, _)| s);
+	let stop = app.inbox.stops.get(i).copied();
 	if stop == Some(Stop::Needs) {
 		if needs::enter(app, Shelf::Center, At::First) {
 			enter_needs(app);
@@ -2323,16 +2143,11 @@ fn to_stop(app: &mut Tern, i: usize) {
 /// Unfolds (`open`) or folds the group of `owner`, the selection following
 /// it (to its front card, or to the stack).
 fn fold(app: &mut Tern, owner: Owner, open: bool) {
-	let front = app
-		.inbox
-		.shown
-		.as_ref()
-		.and_then(|v| v.group(owner))
-		.and_then(|g| g.cards.first())
-		.map(|c| c.row.key());
 	if open {
 		app.inbox.unfolded.insert(owner);
-		app.inbox.sel = front.map(Stop::Card);
+		app.inbox.sel = entries(&app.session, owner)
+			.next()
+			.map(|entry| Stop::Card((entry.pane, Kind::of(entry.alert))));
 	} else {
 		app.inbox.unfolded.remove(&owner);
 		app.inbox.sel = Some(Stop::Stack(owner));
@@ -2346,12 +2161,28 @@ fn open_group(app: &Tern, stop: Stop) -> Option<Owner> {
 	let Stop::Card(key) = stop else {
 		return None;
 	};
-	app.inbox
-		.shown
-		.as_ref()?
-		.group_of(key)
-		.filter(|g| g.open && g.cards.len() > 1)
-		.map(|g| g.owner)
+	let owner = Owner::of(&app.session, key.0);
+	(app.inbox.unfolded.contains(&owner) && entries(&app.session, owner).nth(1).is_some())
+		.then_some(owner)
+}
+
+/// Resolve commands against the live log: a repeat has the same card key
+/// but a different sequence number.
+fn entries(session: &Session, owner: Owner) -> impl Iterator<Item = &Entry> {
+	session
+		.inbox
+		.entries()
+		.iter()
+		.filter(move |e| !needs_you(e.alert) && Owner::of(session, e.pane) == owner)
+}
+
+fn sequence(session: &Session, key: CardKey) -> Option<u64> {
+	session
+		.inbox
+		.entries()
+		.iter()
+		.find(|e| !needs_you(e.alert) && (e.pane, Kind::of(e.alert)) == key)
+		.map(|e| e.seq)
 }
 
 /// Picks `stop` (Enter, a click): a folded stack unfolds, a card or working
@@ -2380,13 +2211,7 @@ fn dismiss(app: &mut Tern, stop: Stop) {
 			return;
 		},
 		Stop::Card(key) => {
-			let seq = app
-				.inbox
-				.cards
-				.get(&key)
-				.and_then(|n| n.shown.as_ref())
-				.map(|s| s.row.seq);
-			if let Some(seq) = seq {
+			if let Some(seq) = sequence(&app.session, key) {
 				app.session.dismiss_entry(seq);
 			}
 		},
@@ -2395,7 +2220,7 @@ fn dismiss(app: &mut Tern, stop: Stop) {
 }
 
 /// Shows what a dismissal just took from the session: its rows slide away
-/// to the right ([`settle`]), and the list keeps the keys.
+/// to the right ([`depart`]), and the list keeps the keys.
 fn sweep(app: &mut Tern) {
 	app.inbox.swept = true;
 	app.render();
@@ -2404,12 +2229,7 @@ fn sweep(app: &mut Tern) {
 
 /// Dismisses every entry in the group of `owner`.
 fn dismiss_group(app: &mut Tern, owner: Owner) {
-	let seqs: Vec<u64> = app
-		.inbox
-		.shown
-		.as_ref()
-		.and_then(|v| v.group(owner))
-		.map_or_default(|g| g.cards.iter().map(|c| c.row.seq).collect());
+	let seqs: Vec<_> = entries(&app.session, owner).map(|e| e.seq).collect();
 	app.session.take_entries(&seqs);
 	app.inbox.unfolded.remove(&owner);
 	sweep(app);
@@ -2443,9 +2263,9 @@ fn mute(app: &mut Tern, tab: u64) {
 }
 
 /// Gives the list the keyboard back after a button in it took a press.
-fn focus_list(app: &mut Tern) {
+pub(super) fn focus_list(app: &mut Tern) {
 	if app.inbox.open {
-		let list = app.inbox.list;
+		let list = list_node(app);
 		app.ui.focus(list);
 	}
 }
@@ -2485,20 +2305,11 @@ pub fn go(app: &mut Tern) -> bool {
 /// The selected history entry's sequence number (a folded stack's front
 /// one) while the column is open.
 pub fn selected(app: &Tern) -> Option<u64> {
-	let key = match app.inbox.sel.filter(|_| app.inbox.open)? {
-		Stop::Card(key) => key,
-		Stop::Stack(owner) => app
-			.inbox
-			.shown
-			.as_ref()?
-			.group(owner)?
-			.cards
-			.first()?
-			.row
-			.key(),
-		Stop::Needs | Stop::Working(_) | Stop::Chatty(_) => return None,
-	};
-	app.inbox.cards.get(&key)?.shown.as_ref().map(|s| s.row.seq)
+	match app.inbox.sel.filter(|_| app.inbox.open)? {
+		Stop::Card(key) => sequence(&app.session, key),
+		Stop::Stack(owner) => entries(&app.session, owner).next().map(|e| e.seq),
+		Stop::Needs | Stop::Working(_) | Stop::Chatty(_) => None,
+	}
 }
 
 /// Peek next waiting (⇧⌘U): peeks at the pane that has waited on you
@@ -2532,24 +2343,18 @@ pub fn peek_next_waiting(app: &mut Tern) {
 /// own): ↑↓ (j/k, ⌃P/⌃N), Home/End select; Space and →/← unfold and fold;
 /// ↵ picks; ⌫ dismisses, ⌘⌫ the selection's whole group; Esc folds an
 /// unfolded group before it closes the column.
-fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key else {
-		return;
-	};
-	// A key on a card's button or field there is the surface's own.
-	if app.inbox.sel == Some(Stop::Needs) && ev.target == app.inbox.list {
-		match needs::key(app, Shelf::Center, ev) {
+fn keydown(app: &mut Tern, key: Key, m: Modifiers) {
+	if app.inbox.sel == Some(Stop::Needs) && !m.alt && !m.secondary {
+		let list = list_node(app);
+		match needs::key(app, Shelf::Center, key, m, list) {
 			Edge::Ignored => {},
 			edge => {
 				needs_edge(app, edge);
-				ev.prevent();
-				ev.stop();
 				return;
 			},
 		}
 	}
-	let m = ev.mods;
-	if ev.target != app.inbox.list || m.alt || (m.primary && key != Key::Backspace) {
+	if m.alt || (m.primary && key != Key::Backspace) {
 		return;
 	}
 	let sel = app.inbox.sel;
@@ -2599,8 +2404,6 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		},
 		_ => return,
 	}
-	ev.prevent();
-	ev.stop();
 }
 
 /// Fits the column to the window: the stylesheet stands it at the right
@@ -2608,29 +2411,32 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 /// dock instead, rising out of the bell.
 fn place(app: &mut Tern) {
 	let root = app.inbox.root;
-	// The popover's own placement: the stylesheet places the column.
-	app.ui.style(root).clear(P::Left).clear(P::Top);
-	let Some(dock) = super::dock::rect(app) else {
-		app.ui.style(root).clear(P::Bottom);
+	use stencil_ui::top_layer::{Anchor, AnchorGeometry, AnchorPlacement, AnchorSizing};
+	if super::shell::layout(app) != Some(crate::settings::Layout::Dock) {
+		app.ui.set_layer_anchor(root, None);
 		return;
-	};
-	// Its px are at its zoom (reading it lays the column out).
-	let zoom = app.ui.zoom_of(root);
-	let vh = app.ui.viewport.h;
-	app.ui
-		.style(root)
-		.set(P::Bottom, zoom.local((vh - dock.y).max(0.0)));
-	let bell = current(app)
-		.map(|b| app.ui.rect(b.button))
-		.filter(|r| r.w > 0.0 && r.h > 0.0);
-	if let Some(bell) = bell {
-		let column = app.ui.rect(root);
-		let aim = super::dock::anchor(bell.x + bell.w * 0.5, column.x, column.w);
-		app.ui
-			.style(root)
-			.var("--dock-anchor", aim)
-			.var("--dock-control-width", Length::Px(zoom.local(bell.w)));
 	}
+	let edge = super::tabbar::strip(app);
+	let control = current(app).unwrap_or(edge);
+	app.ui
+		.observe_layer_anchor(root, |doc, node, p: AnchorGeometry| {
+			doc.style(node)
+				.var(
+					"--dock-anchor",
+					super::dock::anchor(p.reference.center().x, p.bounds.x, p.bounds.w),
+				)
+				.var("--dock-control-width", Length::Px(p.reference.w / p.zoom));
+		});
+	app.ui.set_layer_anchor_sizing(
+		root,
+		Some(AnchorPlacement {
+			anchor: Anchor::Node(control),
+			prefer: stencil_ui::placement::Side::Above,
+			gap:    0.0,
+			margin: 0.0,
+		}),
+		AnchorSizing::EndAt(edge),
+	);
 }
 
 /// The `alert` world command: an entry on the focused pane, as if it happened
@@ -2791,32 +2597,28 @@ pub fn state(app: &Tern) -> serde_json::Value {
 			})
 		})
 		.collect();
-	let center = app
-		.inbox
-		.shown
-		.as_ref()
-		.filter(|_| app.inbox.open)
-		.map(|v| {
-			serde_json::json!({
-				"needs": app.ui.attr(app.inbox.needs_sec, "hidden").is_none(),
-				"working": v.working.iter().map(|w| serde_json::json!({
-					"pane": w.pane,
-					"label": w.label,
-					"step": w.step,
-					"progress": w.progress,
-				})).collect::<Vec<_>>(),
-				"chatty": v.chatty.iter().map(|c| serde_json::json!({
-					"tab": c.tab,
-					"bells": c.bells,
-				})).collect::<Vec<_>>(),
-				"history": v.groups.iter().map(|g| serde_json::json!({
-					"title": g.title,
-					"folded": g.folded(),
-					"entries": g.cards.iter().map(|c| c.row.seq).collect::<Vec<_>>(),
-				})).collect::<Vec<_>>(),
-				"selection": app.inbox.sel.map(stop_state),
-			})
-		});
+	let center = app.inbox.open.then(|| {
+		let v = view(s, &app.inbox.unfolded);
+		serde_json::json!({
+			"needs": app.inbox.needy,
+			"working": v.working.iter().map(|w| serde_json::json!({
+				"pane": w.pane,
+				"label": w.label,
+				"step": w.step,
+				"progress": w.progress,
+			})).collect::<Vec<_>>(),
+			"chatty": v.chatty.iter().map(|c| serde_json::json!({
+				"tab": c.tab,
+				"bells": c.bells,
+			})).collect::<Vec<_>>(),
+			"history": v.groups.iter().map(|g| serde_json::json!({
+				"title": g.title,
+				"folded": g.folded(),
+				"entries": g.cards.iter().map(|c| c.seq).collect::<Vec<_>>(),
+			})).collect::<Vec<_>>(),
+			"selection": app.inbox.sel.map(stop_state),
+		})
+	});
 	serde_json::json!({
 		"open": app.inbox.open,
 		"count": entries.len(),
@@ -2843,20 +2645,22 @@ mod tests {
 	#[test]
 	fn studio_with_vertical_tabs_keeps_the_bell_at_the_columns_foot() {
 		let mut app = app(Layout::Studio, TabOrientation::Vertical);
-		let foot = app.inbox.foot.expect("a foot badge");
-		let bar = app.inbox.bar.expect("a bar badge");
-		assert_eq!(app.ui.parent(foot.button), Some(app.regions.sidebar));
-		assert_eq!(bell(&app), app.ui.children(foot.button).first().copied());
-		assert_ne!(foot.button, bar.button);
+		let foot = foot_button(&app).expect("a foot badge");
+		let bar = badge_button(&app).expect("a bar badge");
+		assert_eq!(app.ui.parent(foot), Some(app.regions.sidebar));
+		assert_eq!(bell(&app), app.ui.children(foot).first().copied());
+		assert_ne!(foot, bar);
 
-		sync_badges(&mut app, 3, true);
+		let pane = app.session.focus_id().expect("a pane");
+		for alert in [Alert::Bell, Alert::Waiting, Alert::Failed] {
+			app.session.record(pane, alert, String::from("attention"));
+		}
+		app.render();
 		for badge in [foot, bar] {
-			assert_eq!(app.ui.text_content(badge.pip), "3");
-			assert!(app.ui.attr(badge.pip, "hidden").is_none());
-			let label = app
-				.ui
-				.attr(badge.button, "aria-label")
-				.and_then(|v| v.text());
+			let pip = child(&app.ui, badge, "tn-ib-pip");
+			assert_eq!(app.ui.text_content(pip), "3");
+			assert!(app.ui.attr(pip, "hidden").is_none());
+			let label = app.ui.attr(badge, "aria-label").and_then(|v| v.text());
 			assert_eq!(label.as_deref(), Some("Inbox, 3 need attention"));
 		}
 	}
@@ -2869,17 +2673,13 @@ mod tests {
 			(Layout::Float, TabOrientation::Horizontal),
 		] {
 			let app = app(layout, tabs);
-			let bar = app.inbox.bar.expect("a bar badge");
+			let bar = badge_button(&app).expect("a bar badge");
 			assert!(
 				app.ui
-					.inclusive_ancestors(bar.button)
+					.inclusive_ancestors(bar)
 					.all(|n| n != app.regions.sidebar)
 			);
-			assert_eq!(
-				bell(&app),
-				app.ui.children(bar.button).first().copied(),
-				"{layout:?} {tabs:?}"
-			);
+			assert_eq!(bell(&app), app.ui.children(bar).first().copied(), "{layout:?} {tabs:?}");
 		}
 	}
 
@@ -2900,7 +2700,7 @@ mod tests {
 		let groups = history(&app.session, &open);
 		let cards: Vec<Vec<CardKey>> = groups
 			.iter()
-			.map(|g| g.cards.iter().map(|c| c.row.key()).collect())
+			.map(|g| g.cards.iter().map(Row::key).collect())
 			.collect();
 		assert_eq!(cards, [vec![(second, Kind::Finished)], vec![
 			(first, Kind::Done),

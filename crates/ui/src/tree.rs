@@ -1,11 +1,10 @@
-//! The document tree: nodes, the DOM-shaped mutation API, and [`Ui`], which
-//! pairs a document with an app's event handlers.
+//! The document tree and its DOM-shaped mutation API.
 
 use std::{
 	any::{Any, TypeId},
 	borrow::Cow,
 	cell::RefCell,
-	ops::{Deref, DerefMut, Index, IndexMut},
+	ops::{Index, IndexMut},
 	rc::Rc,
 };
 
@@ -19,8 +18,8 @@ use crate::{
 	Atom, Event, EventKind, InlineStyle, a11y, anim, css, gfx, input, layout, paint, style, text,
 };
 
-/// Most nodes whose storage one frame drops of what [`Ui::discard`] took out
-/// of the document: a few hundred microseconds of destructors at most.
+/// Most nodes whose storage one frame drops of what [`Document::discard`] took
+/// out of the document: a few hundred microseconds of destructors at most.
 const REAP_NODES: usize = 1024;
 /// Document ms between the frames dropping them (a 120 Hz frame): never the
 /// frame that discarded them.
@@ -464,9 +463,13 @@ impl std::ops::BitOr for Dirty {
 	}
 }
 
-/// Handle to an image registered with [`Document::add_image`].
+/// Handle to an image registered with [`Document::add_image_for`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ImageKey(u64);
+
+/// Images still live when their node leaves. Early eviction unlinks just
+/// the evicted key, even when the owner is a cache holding many images.
+struct OwnedImages(SmallVec<[ImageKey; 2]>);
 
 /// A registered image: pixel data until uploaded, then the renderer's id.
 #[derive(Debug)]
@@ -487,10 +490,8 @@ pub struct ImageEntry {
 	/// [`Document::prepare_images`]); dropping it hands the buffer back.
 	#[cfg(target_os = "macos")]
 	pub(crate) external:  Option<gfx::ExternalImage>,
-	/// Whether it is an engine's buffer ([`Document::add_external_image`]),
-	/// which nothing writes.
-	#[cfg(target_os = "macos")]
-	pub(crate) foreign:   bool,
+	/// Reverse link for cache eviction. Imported buffers have no pixel owner.
+	owner:                Option<NodeId>,
 }
 
 /// Rewritten regions of an uploaded image awaiting
@@ -593,55 +594,60 @@ fn patch_pending(
 /// One node of the document.
 pub struct Node {
 	/// Element or text.
-	pub kind:              NodeKind,
+	pub kind:                 NodeKind,
 	/// Parent node (`None` for the root and detached subtrees).
-	pub parent:            Option<NodeId>,
+	pub parent:               Option<NodeId>,
 	/// Children in document order, including generated pseudo-element nodes
 	/// (`::before` first, `::marker` before it, `::after` last).
-	pub children:          Vec<NodeId>,
+	pub children:             Vec<NodeId>,
 	/// Set on nodes the style stage generates for `::before`, `::after` and
 	/// `::marker`. They are styled from the pseudo-element rules, laid out and
 	/// painted like elements, skipped by DOM text/child APIs, and
 	/// created/removed only by [`crate::style`].
-	pub pseudo:            Option<css::PseudoElement>,
+	pub pseudo:               Option<css::PseudoElement>,
 	/// Class list in insertion order, without duplicates.
-	pub classes:           SmallVec<[Atom; 4]>,
+	pub classes:              SmallVec<[Atom; 4]>,
 	/// Attributes in insertion order.
-	pub attrs:             SmallVec<[(Atom, AttrValue); 2]>,
+	pub attrs:                SmallVec<[(Atom, AttrValue); 2]>,
 	/// Inline style (highest-priority normal declarations); `None` when empty.
-	pub inline:            Option<Box<InlineStyle>>,
+	pub inline:               Option<Box<InlineStyle>>,
 	/// Interaction state for pseudo-classes.
-	pub element_state:     ElementState,
+	pub element_state:        ElementState,
 	/// Pending pipeline work.
-	pub(crate) dirty:      Dirty,
+	pub(crate) dirty:         Dirty,
 	/// SVG `<style>` elements in this subtree, including a detached subtree.
-	svg_styles:            u32,
+	svg_styles:               u32,
 	/// This is an SVG `<style>` or a descendant whose text belongs to it.
-	in_svg_style:          bool,
+	in_svg_style:             bool,
 	/// Scroll offset in CSS px (scroll containers only).
-	pub scroll:            gfx::Vec2,
+	pub scroll:               gfx::Vec2,
 	/// Natural size of replaced content (`svg`, `img`, painted content), used
 	/// when CSS leaves the size `auto`.
-	pub intrinsic:         Option<gfx::Size>,
+	pub intrinsic:            Option<gfx::Size>,
 	/// App-drawn content (icons, diagrams, a terminal grid), drawn in the
 	/// content box above the background and borders and below children
 	/// ([`Document::set_painted`]).
-	pub(crate) painted:    Option<Rc<crate::painted::Slot>>,
+	pub(crate) painted:       Option<Rc<crate::painted::Slot>>,
+	/// Membership in the paint-root and anchored-box lists. Hot paint and
+	/// layout walks test these bits rather than searching the open layers.
+	pub(crate) layer_flags:   u8,
 	/// Cascade output.
-	pub(crate) style:      style::NodeStyle,
+	pub(crate) style:         style::NodeStyle,
 	/// Running transitions and animations.
-	pub(crate) anim:       anim::NodeAnim,
+	pub(crate) anim:          anim::NodeAnim,
 	/// Box geometry.
-	pub(crate) layout:     layout::NodeLayout,
+	pub(crate) layout:        layout::NodeLayout,
 	/// Paint caches and layer bookkeeping.
-	pub(crate) paint:      paint::NodePaint,
+	pub(crate) paint:         paint::NodePaint,
 	/// Text-field and pointer bookkeeping.
-	pub(crate) input:      input::NodeInput,
+	pub(crate) input:         input::NodeInput,
+	/// The text revision captured by UTF-8 boundary points.
+	pub(crate) text_revision: u64,
 	/// `content-visibility: auto` relevance ([`crate::visibility`]).
-	pub(crate) visibility: crate::visibility::Visibility,
+	pub(crate) visibility:    crate::visibility::Visibility,
 	/// The element extensions tracking it, by
 	/// [`crate::extension::ExtensionId::bit`] ([`crate::extension::Interest`]).
-	pub(crate) tracked:    u64,
+	pub(crate) tracked:       u64,
 }
 
 impl Node {
@@ -662,11 +668,13 @@ impl Node {
 			scroll: gfx::Vec2::ZERO,
 			intrinsic: None,
 			painted: None,
+			layer_flags: 0,
 			style: style::NodeStyle::default(),
 			anim: anim::NodeAnim::default(),
 			layout: layout::NodeLayout::default(),
 			paint: paint::NodePaint::default(),
 			input: input::NodeInput::default(),
+			text_revision: 0,
 			visibility: crate::visibility::Visibility::default(),
 			tracked: 0,
 		}
@@ -856,8 +864,8 @@ pub struct Document {
 	pub now: f64,
 	/// Refresh timestamp when the driver has a clock independent of `now`.
 	pub(crate) refresh_time: Option<f64>,
-	/// Frames advanced so far ([`Document::frame_count`]).
-	pub(crate) frames: u64,
+	/// Linear display-frame sequence, including an outstanding app phase.
+	pub(crate) frames: crate::frame::FrameSequence,
 	/// Backdrop sensing: where sensing layers' statistics arrive
 	/// ([`crate::sense`]).
 	pub(crate) senses: crate::sense::Senses,
@@ -894,10 +902,11 @@ pub struct Document {
 	pub(crate) paint_counts: paint::PaintCounts,
 	/// Pointer, focus and scroll state.
 	pub(crate) input: input::InputState,
+	pub(crate) layers: crate::top_layer::Layers,
 	/// Accessibility tree bookkeeping.
 	pub(crate) a11y: a11y::A11yState,
-	/// Style and layout time spent in [`Document::flush`] since a driver last
-	/// took it (frame profiling).
+	/// Style and layout time accumulated since [`Document::take_flush_times`]
+	/// (frame profiling).
 	pub(crate) flush_times: crate::FlushTimes,
 	/// Inputs to the last completed geometry flush, before its extension hooks.
 	pub(crate) flush_stamp: Option<crate::frame::FlushStamp>,
@@ -919,6 +928,13 @@ pub struct Document {
 	pub(crate) visibility: crate::visibility::VisibilityState,
 	/// Engine virtual containers by container element ([`crate::items`]).
 	pub(crate) virtuals: HashMap<NodeId, crate::items::Virtual>,
+	/// Projection prefixes by owning block, including ordinary reply containers.
+	pub(crate) item_prefixes: HashMap<NodeId, SmallVec<[NodeId; 4]>>,
+	/// Reverse ownership so a fold decoration transferred to another item
+	/// cannot be detached later by its former owner.
+	pub(crate) item_prefix_owner: HashMap<NodeId, NodeId>,
+	/// Layout-pass motion and exits, keyed only by opted-in nodes.
+	pub(crate) layout_motion: crate::layout_motion::State,
 	/// Closure-driven virtuals awaiting another refresh to bind their next band.
 	pub(crate) banded_items: SmallVec<[NodeId; 1]>,
 	/// Nested host layout batches defer persistent item measurements.
@@ -932,6 +948,10 @@ pub struct Document {
 	pub(crate) memos: crate::memo::Memos,
 	/// Components' typed per-node state ([`crate::state`]).
 	pub(crate) states: crate::state::NodeStates,
+	/// Timers and animation-finish callbacks ([`crate::callbacks`]).
+	pub(crate) callbacks: crate::callbacks::Callbacks,
+	/// One-shot callbacks waiting for retained subtree captures.
+	pub(crate) snapshot_callbacks: crate::snapshot::SnapshotCallbacks,
 	/// Drivers' and extensions' typed per-document state, one value per type
 	/// ([`Document::ext`]).
 	exts: HashMap<TypeId, Box<dyn Any>>,
@@ -1079,7 +1099,7 @@ impl Document {
 			host: crate::HostConfig::default(),
 			now: 0.0,
 			refresh_time: None,
-			frames: 0,
+			frames: crate::frame::FrameSequence::Advanced(0),
 			senses: crate::sense::Senses::default(),
 			work_wake: Later::default(),
 			wake: None,
@@ -1096,6 +1116,7 @@ impl Document {
 			paint,
 			paint_counts: paint::PaintCounts::default(),
 			input: input::InputState::default(),
+			layers: crate::top_layer::Layers::default(),
 			a11y: a11y::A11yState::default(),
 			flush_times: crate::FlushTimes::default(),
 			flush_stamp: None,
@@ -1109,12 +1130,17 @@ impl Document {
 			native_views: crate::native_view::NativeViews::default(),
 			visibility: crate::visibility::VisibilityState::default(),
 			virtuals: HashMap::default(),
+			item_prefixes: HashMap::default(),
+			item_prefix_owner: HashMap::default(),
+			layout_motion: crate::layout_motion::State::default(),
 			banded_items: SmallVec::new(),
 			layout_batch: 0,
 			item_measurements: HashSet::default(),
 			anchors: HashMap::default(),
 			memos: crate::memo::Memos::default(),
 			states: crate::state::NodeStates::default(),
+			callbacks: crate::callbacks::Callbacks::default(),
+			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
 			exts: HashMap::default(),
 			unplaced: HashSet::default(),
 			generation: 0,
@@ -1212,7 +1238,7 @@ impl Document {
 			return;
 		}
 		self.fragment_subtree_moved(parent, child, joined);
-		if !self.anim.linked.is_empty() {
+		if self.anim.has_scroll_linked() {
 			self.anim.invalidate_scroll_resolution();
 		}
 		if joined {
@@ -1297,8 +1323,8 @@ impl Document {
 	}
 
 	/// Compares two nodes in document preorder without building a global index.
-	/// Connected nodes sort before disconnected nodes; disconnected nodes compare
-	/// equal.
+	/// Connected nodes sort before disconnected nodes; disconnected nodes
+	/// compare equal.
 	pub(crate) fn compare_tree_order(&self, a: NodeId, b: NodeId) -> std::cmp::Ordering {
 		use std::cmp::Ordering;
 		if a == b {
@@ -1759,7 +1785,40 @@ impl Document {
 	/// detaching it first. A removed `child` inserts nothing; under a removed
 	/// `parent`, `child` is removed with it (a removed tree takes nothing
 	/// back, so rendering into one leaves nothing behind).
+	///
+	/// `before` addresses its whole projected group
+	/// ([`Self::set_projected_item_prefix`]): a sibling inserted before a
+	/// block, or before one of its decorations, lands before the block's
+	/// first decoration, so no insertion ever splits a block from its
+	/// prefix. Only the prefix reconciler places inside a group.
 	pub fn insert_before(&mut self, parent: NodeId, child: NodeId, before: Option<NodeId>) {
+		let anchor = before
+			.map(|b| self.group_start(parent, b))
+			.filter(|&b| b != child)
+			.or(before);
+		self.insert_child(parent, child, anchor);
+	}
+
+	/// Where an insertion before `node` in `parent` lands: before the
+	/// projected group `node` belongs to, as its owner or one of its
+	/// decorations ([`Self::projected_owner`]); `node` itself outside any.
+	fn group_start(&self, parent: NodeId, node: NodeId) -> NodeId {
+		if self.item_prefixes.is_empty() {
+			return node;
+		}
+		let owner = self.item_prefix_owner.get(&node).copied().unwrap_or(node);
+		self
+			.item_prefixes
+			.get(&owner)
+			.and_then(|prefix| prefix.first().copied())
+			.filter(|&first| self.parent(first) == Some(parent))
+			.unwrap_or(owner)
+	}
+
+	/// [`Self::insert_before`] exactly before `before`, inside a projected
+	/// group too: the prefix reconciler's placement
+	/// ([`Self::set_projected_item_prefix`]).
+	pub(crate) fn insert_child(&mut self, parent: NodeId, child: NodeId, before: Option<NodeId>) {
 		debug_assert!(parent != child, "a node cannot contain itself");
 		if !self.contains(child) {
 			return;
@@ -1768,7 +1827,15 @@ impl Document {
 			self.remove(child);
 			return;
 		}
-		self.detach(child);
+		// Sibling reorders keep a projected prefix attached to its owner.
+		let prefix = if !self.item_prefixes.is_empty() && self.parent(child) == Some(parent) {
+			self.item_prefixes.remove(&child)
+		} else {
+			None
+		};
+		// Insertion is an atomic move for inherited context: observers must
+		// never see the intermediate detached ancestry.
+		self.detach_inner(child);
 		let children = &self.nodes[parent].children;
 		let index = before
 			.and_then(|b| children.iter().position(|&c| c == b))
@@ -1804,6 +1871,29 @@ impl Document {
 		if svg_styles {
 			self.refresh_svg_styles();
 		}
+		crate::input::relinked(self, child);
+		self.refresh_context(child, None);
+		if let Some(prefix) = prefix {
+			self.set_projected_item_prefix(parent, child, &prefix);
+		}
+	}
+
+	/// Keeps a hover local to the subtree that owns an interaction.
+	pub fn hovered_within(&self, root: NodeId) -> Option<NodeId> {
+		self.input.hovered().filter(|&node| {
+			self
+				.inclusive_ancestors(node)
+				.any(|ancestor| ancestor == root)
+		})
+	}
+
+	/// Returns the focused element when it lies within `root`'s subtree.
+	pub fn focused_within(&self, root: NodeId) -> Option<NodeId> {
+		self.focused().filter(|&node| {
+			self
+				.inclusive_ancestors(node)
+				.any(|ancestor| ancestor == root)
+		})
 	}
 
 	/// Appends a new text node to `parent` and returns it.
@@ -1816,6 +1906,12 @@ impl Document {
 	/// Detaches `id` from its parent, keeping the subtree alive for
 	/// re-insertion.
 	pub fn detach(&mut self, id: NodeId) {
+		self.detach_inner(id);
+		crate::input::relinked(self, id);
+		self.refresh_context(id, None);
+	}
+
+	fn detach_inner(&mut self, id: NodeId) {
 		style::moving(self, id);
 		if let Some(parent) = self.unlink(id) {
 			crate::extension::unlinked(self, id, parent, true);
@@ -1840,6 +1936,7 @@ impl Document {
 	/// when it had none.
 	fn unlink(&mut self, id: NodeId) -> Option<NodeId> {
 		let parent = self.nodes[id].parent?;
+		self.release_item_prefix(id, parent);
 		let siblings = &self.nodes[parent].children;
 		// Children leave from the end most often (`set_text`, list tails).
 		let index = if siblings.last() == Some(&id) {
@@ -1880,7 +1977,7 @@ impl Document {
 	/// Unlike [`Self::detach`], it leaves the subtree's animations alone: they
 	/// are freed with it.
 	pub fn remove(&mut self, id: NodeId) {
-		self.free(id, None, |_, _| {});
+		self.free(id, None);
 	}
 
 	/// [`Self::remove`], the one place nodes stop existing: every node of
@@ -1888,15 +1985,10 @@ impl Document {
 	/// ([`Self::contains`] is false). With `kept`, the nodes' own storage
 	/// (their styles, layout and paint records) is not dropped here but
 	/// handed over in batches of at most [`REAP_NODES`], for the caller to
-	/// drop when it has the time ([`Ui::discard`]).
+	/// drop when it has the time ([`Document::discard`]).
 	/// Returns early for an id that is no longer live, so touching a removed
 	/// subtree's storage is a no-op.
-	fn free(
-		&mut self,
-		id: NodeId,
-		kept: Option<&mut ReapBatches>,
-		on_free: impl FnMut(&mut Self, NodeId),
-	) {
+	fn free(&mut self, id: NodeId, kept: Option<&mut ReapBatches>) {
 		if !self.contains(id) {
 			return;
 		}
@@ -1904,16 +1996,11 @@ impl Document {
 		if let Some(parent) = self.unlink(id) {
 			crate::extension::unlinked(self, id, parent, false);
 		}
-		self.free_unlinked(id, kept, on_free);
+		self.free_unlinked(id, kept);
 	}
 
 	/// The original item paths are captured and the root is detached.
-	fn free_unlinked(
-		&mut self,
-		id: NodeId,
-		mut kept: Option<&mut ReapBatches>,
-		mut on_free: impl FnMut(&mut Self, NodeId),
-	) {
+	fn free_unlinked(&mut self, id: NodeId, mut kept: Option<&mut ReapBatches>) {
 		let mut containers = SmallVec::<[NodeId; 8]>::new();
 		let mut stack = SmallVec::<[NodeId; 32]>::new();
 		stack.push(id);
@@ -1921,6 +2008,9 @@ impl Document {
 			self.unindex_id(node);
 			self.fragments.get_mut().remove(node);
 			self.resource_urls.get_mut().remove(node);
+			self.item_prefixes.remove(&node);
+			self.item_prefix_owner.remove(&node);
+			self.layout_motion.freed(node);
 			let Some(n) = self.nodes.get_mut(node) else {
 				continue;
 			};
@@ -1937,6 +2027,7 @@ impl Document {
 			if tracked != 0 {
 				crate::extension::removed(self, node, tracked);
 			}
+			self.layer_freed(node);
 			self.paint.forget(node);
 			if !self.painter_timelines.is_empty() {
 				self.painter_timelines.remove(&node);
@@ -1952,9 +2043,8 @@ impl Document {
 			if !self.anchors.is_empty() {
 				self.anchors.remove(&node);
 			}
-			on_free(self, node);
 			self.a11y.freed(node);
-			self.states.freed(node);
+			self.free_node_scope(node);
 			if let Some(freed) = self.nodes.take(node)
 				&& let Some(kept) = &mut kept
 			{
@@ -1977,46 +2067,6 @@ impl Document {
 			}
 		}
 		self.prune_native_views();
-	}
-
-	/// Removes every child of `id`.
-	pub fn clear_children(&mut self, id: NodeId) {
-		crate::memo::clearing(self, id);
-		// While they still stand where the `:has()` they leave are anchored.
-		for index in 0..self.nodes[id].children.len() {
-			let child = self.nodes[id].children[index];
-			style::leaving(self, child, Some(index));
-		}
-		style::children_cleared(&mut self.nodes, id);
-		let children = std::mem::take(&mut self.nodes[id].children);
-		let mut removed = false;
-		let mut emptied = false;
-		let mut svg_styles = false;
-		for child in children {
-			if self.nodes[child].pseudo.is_some() {
-				self.nodes[id].children.push(child);
-			} else {
-				emptied |= style::has_content(self, child);
-				self.nodes[child].parent = None;
-				svg_styles |= self.link_svg_styles(id, child, false);
-				self.element_moved(id, child, false);
-				self.a11y.reparented(child);
-				self.free_unlinked(child, None, |_, _| {});
-				removed = true;
-			}
-		}
-		// Its content gone, it turns `:empty`.
-		if emptied && self.styles.tests_empty(self, id) {
-			self.mark_style(id);
-		}
-		// Emptying an empty element (`set_text(id, "")` every frame) changes
-		// nothing.
-		if removed {
-			self.children_dirty(id);
-			if svg_styles {
-				self.refresh_svg_styles();
-			}
-		}
 	}
 
 	/// Replaces the content of `id` with `text` (DOM `textContent = …`). On a
@@ -2064,6 +2114,14 @@ impl Document {
 				// Text filling or emptying may flip the parent's `:empty`.
 				let flips = current.is_empty() != text.is_empty();
 				text.clone_into(current);
+				self.nodes[id].text_revision = self.nodes[id].text_revision.wrapping_add(1);
+				if self
+					.input
+					.selection()
+					.is_some_and(|s| s.anchor.node == id || s.focus.node == id)
+				{
+					self.clear_selection();
+				}
 				crate::extension::text_changed(self, id);
 				if flips
 					&& let Some(parent) = self.nodes[id].parent
@@ -2095,7 +2153,40 @@ impl Document {
 			return;
 		}
 		crate::extension::text_changed(self, id);
-		self.clear_children(id);
+		// Replacing element text preserves generated content. Record the old
+		// item paths and :has() anchors while the children are still in place.
+		crate::memo::clearing(self, id);
+		for index in 0..self.nodes[id].children.len() {
+			let child = self.nodes[id].children[index];
+			style::leaving(self, child, Some(index));
+		}
+		style::children_cleared(&mut self.nodes, id);
+		let children = std::mem::take(&mut self.nodes[id].children);
+		let mut removed = false;
+		let mut emptied = false;
+		let mut svg_styles = false;
+		for child in children {
+			if self.nodes[child].pseudo.is_some() {
+				self.nodes[id].children.push(child);
+			} else {
+				emptied |= style::has_content(self, child);
+				self.nodes[child].parent = None;
+				svg_styles |= self.link_svg_styles(id, child, false);
+				self.element_moved(id, child, false);
+				self.a11y.reparented(child);
+				self.free_unlinked(child, None);
+				removed = true;
+			}
+		}
+		if emptied && self.styles.tests_empty(self, id) {
+			self.mark_style(id);
+		}
+		if removed {
+			self.children_dirty(id);
+			if svg_styles {
+				self.refresh_svg_styles();
+			}
+		}
 		if !text.is_empty() {
 			self.append_text(id, text);
 		}
@@ -2118,6 +2209,13 @@ impl Document {
 		out
 	}
 
+	/// Adds the whitespace-delimited tokens of a markup `class` value.
+	pub fn add_classes(&mut self, id: NodeId, classes: &str) {
+		for class in classes.split_whitespace() {
+			self.add_class(id, class);
+		}
+	}
+
 	/// Adds `class` (no-op when present).
 	pub fn add_class(&mut self, id: NodeId, class: &str) {
 		self.toggle_class(id, class, true);
@@ -2130,7 +2228,14 @@ impl Document {
 
 	/// Adds or removes `class` (DOM `classList.toggle(class, on)`).
 	pub fn toggle_class(&mut self, id: NodeId, class: &str, on: bool) {
-		let atom = Atom::new(class);
+		if class.is_empty() || class.contains(char::is_whitespace) {
+			debug_assert!(false, "expected one nonempty class token; use add_classes for markup");
+			return;
+		}
+		self.toggle_class_atom(id, Atom::new(class), on);
+	}
+
+	pub(crate) fn toggle_class_atom(&mut self, id: NodeId, atom: Atom, on: bool) {
 		let classes = &mut self.nodes[id].classes;
 		let present = classes.contains(&atom);
 		if present == on {
@@ -2165,6 +2270,9 @@ impl Document {
 		let name = Atom::new(name);
 		// Literal values stay borrowed and owned values move in without a copy.
 		let value = value.into();
+		if matches!(value, AttrValue::Num(n) if !n.is_finite()) {
+			return;
+		}
 		let at = self.nodes[id].attrs.iter().position(|(n, _)| *n == name);
 		if let Some(at) = at {
 			let current = &self.nodes[id].attrs[at].1;
@@ -2240,6 +2348,9 @@ impl Document {
 
 	/// Sets the natural size of replaced content.
 	pub fn set_intrinsic(&mut self, id: NodeId, size: Option<gfx::Size>) {
+		if size.is_some_and(|s| !s.w.is_finite() || !s.h.is_finite()) {
+			return;
+		}
 		if self.nodes[id].intrinsic != size {
 			self.nodes[id].intrinsic = size;
 			self.mark_layout(id);
@@ -2251,7 +2362,23 @@ impl Document {
 	/// layout-aware callers).
 	pub fn set_scroll(&mut self, id: NodeId, left: f32, top: f32) {
 		self.input.cancel_wheel(id);
+		let old = self.nodes[id].scroll;
 		self.set_scroll_offset(id, left, top);
+		if self.nodes[id].scroll != old {
+			self.note_scroll_intent(id);
+		}
+	}
+
+	/// Explicit scroll revision, independent of layout clamping. A caret
+	/// reveal records this after its write; a later writer owns the offset.
+	pub fn scroll_revision(&self, id: NodeId) -> u64 {
+		self.nodes[id].input.scroll_revision
+	}
+
+	pub(crate) fn note_scroll_intent(&mut self, id: NodeId) {
+		let stamp = &mut self.nodes[id].input.scroll_revision;
+		*stamp = stamp.wrapping_add(1);
+		self.input.scrolled_field(id);
 	}
 
 	/// Writes an animation's offset without canceling the motion producing it.
@@ -2272,21 +2399,55 @@ impl Document {
 		}
 	}
 
-	/// Registers image pixels for painters; uploaded on the next
-	/// [`Document::prepare_images`].
-	pub fn add_image(&mut self, data: gfx::ImageData) -> ImageKey {
-		self.register_image(data, false)
+	/// Registers pixels for upload on the next [`Self::prepare_images`].
+	/// Each image lasts until replaced, released early or `node` is removed.
+	/// A removed node gets an inert key and retains no pixels.
+	pub fn add_image_for(&mut self, node: NodeId, data: gfx::ImageData) -> ImageKey {
+		self.register_image_for(node, data, false, None)
 	}
 
-	/// Registers a static image for high-quality minification. Replace the
-	/// whole image rather than patching it with [`Self::update_image`].
-	pub fn add_mipmapped_image(&mut self, data: gfx::ImageData) -> ImageKey {
-		self.register_image(data, true)
+	/// A static image owned by `node` for high-quality minification. Replace
+	/// the whole image rather than patching it with [`Self::update_image`].
+	pub fn add_mipmapped_image_for(&mut self, node: NodeId, data: gfx::ImageData) -> ImageKey {
+		self.register_image_for(node, data, true, None)
 	}
 
-	fn register_image(&mut self, data: gfx::ImageData, mipmapped: bool) -> ImageKey {
+	/// Replaces just `old` in this node's images. A key belonging to another
+	/// node is left alone and `data` joins the images as in
+	/// [`Self::add_image_for`].
+	pub fn replace_image_for(
+		&mut self,
+		node: NodeId,
+		old: ImageKey,
+		data: gfx::ImageData,
+	) -> ImageKey {
+		self.register_image_for(node, data, false, Some(old))
+	}
+
+	fn register_image_for(
+		&mut self,
+		node: NodeId,
+		data: gfx::ImageData,
+		mipmapped: bool,
+		replace: Option<ImageKey>,
+	) -> ImageKey {
 		let key = ImageKey(self.next_image);
 		self.next_image += 1;
+		if !self.contains(node) {
+			return key;
+		}
+		if let Some(images) = self.state_mut::<OwnedImages>(node) {
+			if let Some(old) = replace
+				&& let Some(slot) = images.0.iter_mut().find(|k| **k == old)
+			{
+				*slot = key;
+				self.retire_image(old);
+			} else {
+				images.0.push(key);
+			}
+		} else {
+			self.set_state(node, OwnedImages(smallvec::smallvec![key]));
+		}
 		let (size, format) = ([data.width, data.height], data.format);
 		self.images.insert(key, ImageEntry {
 			pending: Some(data),
@@ -2297,14 +2458,13 @@ impl Document {
 			patches: Patches::default(),
 			#[cfg(target_os = "macos")]
 			external: None,
-			#[cfg(target_os = "macos")]
-			foreign: false,
+			owner: Some(node),
 		});
 		key
 	}
 
-	/// Registers `image` like [`Document::add_image`]: imported into the
-	/// renderer at the next scene, drawn through `PaintCx::image`.
+	/// Imports an engine's buffer at the next scene, drawn through
+	/// `PaintCx::image`. The producer retires it with [`Self::remove_image`].
 	#[cfg(target_os = "macos")]
 	pub fn add_external_image(&mut self, image: gfx::ExternalImage) -> ImageKey {
 		let key = ImageKey(self.next_image);
@@ -2317,7 +2477,7 @@ impl Document {
 			mipmapped: false,
 			patches:   Patches::default(),
 			external:  Some(image),
-			foreign:   true,
+			owner:     None,
 		});
 		key
 	}
@@ -2345,11 +2505,7 @@ impl Document {
 		let Some(entry) = self.images.get_mut(&key) else {
 			return;
 		};
-		#[cfg(target_os = "macos")]
-		if entry.foreign {
-			return;
-		}
-		if entry.mipmapped {
+		if entry.owner.is_none() || entry.mipmapped {
 			return;
 		}
 		let bpp = entry.format.bytes_per_pixel();
@@ -2367,15 +2523,56 @@ impl Document {
 		self.paint.dirty = true;
 	}
 
-	/// Unregisters an image (the renderer copy is released on the next prepare).
+	/// Releases `key` early only if `node` owns it.
+	pub fn release_image_for(&mut self, node: NodeId, key: ImageKey) -> bool {
+		if !self
+			.images
+			.get(&key)
+			.is_some_and(|entry| entry.owner == Some(node))
+		{
+			return false;
+		}
+		self.remove_image(key);
+		true
+	}
+
+	/// Drop pending pixels now. An uploaded image may be sampled anywhere,
+	/// not just under its owner: the next scene releases it and the renderer's
+	/// image epoch invalidates exactly the recordings that sampled it.
+	fn retire_image(&mut self, key: ImageKey) -> Option<NodeId> {
+		let entry = self.images.get_mut(&key)?;
+		self.paint.dirty |= entry.uploaded.is_some();
+		entry.pending = None;
+		#[cfg(target_os = "macos")]
+		{
+			entry.external = None;
+		}
+		entry.size = [0, 0];
+		entry.owner.take()
+	}
+
+	/// Retires a frame that may be an imported buffer or owned pixels.
+	/// Unlink owned pixels now so node removal never releases them again.
 	pub fn remove_image(&mut self, key: ImageKey) {
-		if let Some(entry) = self.images.get_mut(&key) {
-			entry.pending = None;
-			#[cfg(target_os = "macos")]
-			{
-				entry.external = None;
+		if let Some(node) = self.retire_image(key) {
+			let images = self.state_mut::<OwnedImages>(node).expect("image owner");
+			let at = images
+				.0
+				.iter()
+				.position(|&k| k == key)
+				.expect("owned image");
+			images.0.swap_remove(at);
+			if images.0.is_empty() {
+				self.take_state::<OwnedImages>(node);
 			}
-			entry.size = [0, 0];
+		}
+	}
+
+	pub(crate) fn release_node_images(&mut self, node: NodeId) {
+		if let Some(images) = self.take_state::<OwnedImages>(node) {
+			for key in images.0 {
+				self.retire_image(key);
+			}
 		}
 	}
 
@@ -2562,83 +2759,42 @@ impl Document {
 	}
 }
 
-/// An event handler: receives the whole app mutably plus the event.
-pub type Handler<A> = Rc<dyn Fn(&mut A, &mut Event)>;
+/// An event handler: receives the document mutably plus the event.
+pub type Handler = crate::state::DocumentHandler;
 
 /// Handlers registered on one node, by event kind.
-type NodeHandlers<A> = SmallVec<[(EventKind, Handler<A>); 2]>;
+type NodeHandlers = SmallVec<[(EventKind, u64, Handler); 2]>;
 
-/// A [`Document`] plus the event handlers of app type `A`. Derefs to the
-/// document, so every DOM method is available on it; handler-aware methods
-/// ([`Ui::on`], [`Ui::on_capture`], [`Ui::remove`]) live here.
-pub struct Ui<A: 'static> {
-	pub(crate) doc: Document,
-	handlers: HashMap<NodeId, NodeHandlers<A>>,
-	/// Capture-phase handlers ([`Ui::on_capture`]).
-	captures: HashMap<NodeId, NodeHandlers<A>>,
-	/// How many capture-phase handlers each kind has: dispatch walks the
-	/// capture phase only for these.
-	capturing: HashMap<EventKind, usize>,
-	/// Timers and animation-finish callbacks ([`crate::callbacks`]).
-	pub(crate) callbacks: crate::callbacks::Callbacks<A>,
-	/// One-shot callbacks waiting for retained subtree captures.
-	pub(crate) snapshot_callbacks: crate::snapshot::SnapshotCallbacks<A>,
-	/// Item builders of closure-driven virtual containers
-	/// ([`Ui::set_items`]).
-	pub(crate) items: HashMap<NodeId, crate::items::ItemBuilders<A>>,
-	/// The open light-dismiss popups ([`Ui::light_dismiss`]).
-	pub(crate) popups: crate::input::dismiss::Popups<A>,
-	/// Size observers ([`Ui::observe_size`]), in registration order.
-	pub(crate) size_observers: Vec<crate::frame::SizeObserver<A>>,
-}
-
-impl<A: 'static> Default for Ui<A> {
-	fn default() -> Self {
-		Self::new()
-	}
-}
-
-impl<A: 'static> Ui<A> {
-	/// An empty UI.
-	pub fn new() -> Self {
-		Self {
-			doc:                Document::new(),
-			handlers:           HashMap::default(),
-			captures:           HashMap::default(),
-			capturing:          HashMap::default(),
-			callbacks:          crate::callbacks::Callbacks::default(),
-			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
-			items:              HashMap::default(),
-			popups:             crate::input::dismiss::Popups::default(),
-			size_observers:     Vec::new(),
-		}
-	}
-
+impl Document {
 	/// Subscribes `handler` to `kind` events targeting `id` or bubbling through
 	/// it.
 	pub fn on(
 		&mut self,
 		id: NodeId,
 		kind: EventKind,
-		handler: impl Fn(&mut A, &mut Event) + 'static,
+		handler: impl Fn(&mut Document, &mut Event) + 'static,
 	) {
 		// A removed node never gets another event.
-		if !self.doc.contains(id) {
+		if !self.contains(id) {
 			return;
 		}
-		let list = self.handlers.entry(id).or_default();
-		list.push((kind, Rc::new(handler)));
-		let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
-		if self.doc.a11y.set_listeners(id, kinds) {
-			self.doc.changed(id);
+		let order = self.listener_order();
+		self
+			.states
+			.events
+			.entry(id)
+			.or_default()
+			.push((kind, order, Rc::new(handler)));
+		if self.a11y.add_listener(id, kind) {
+			self.changed(id);
 		}
-		self.doc.anim.motion.listen(kind);
+		self.anim.motion.listen(kind);
 	}
 
 	/// Subscribes `handler` to `kind` events targeting `id` or a descendant,
 	/// in the capture phase (DOM `addEventListener(…, { capture: true })`):
-	/// before every [`Ui::on`] handler on the path, outermost node first. A
-	/// handler below that stops the event cannot keep it from `id`; stopping
+	/// before every [`Document::on`] handler on the path, outermost node first.
+	/// A handler below that stops the event cannot keep it from `id`; stopping
 	/// it here keeps it from everything below.
 	///
 	/// For policy a container applies to whatever happens inside it (a pane
@@ -2648,239 +2804,158 @@ impl<A: 'static> Ui<A> {
 		&mut self,
 		id: NodeId,
 		kind: EventKind,
-		handler: impl Fn(&mut A, &mut Event) + 'static,
+		handler: impl Fn(&mut Document, &mut Event) + 'static,
 	) {
-		if !self.doc.contains(id) {
+		if !self.contains(id) {
 			return;
 		}
+		let order = self.listener_order();
 		self
+			.states
 			.captures
 			.entry(id)
 			.or_default()
-			.push((kind, Rc::new(handler)));
-		*self.capturing.entry(kind).or_default() += 1;
-		self.doc.anim.motion.listen(kind);
+			.push((kind, order, Rc::new(handler)));
+		*self.states.capturing.entry(kind).or_default() += 1;
+		self.anim.motion.listen(kind);
 	}
 
 	/// Removes every handler of `kind` on `id`, capture-phase ones too.
 	pub fn off(&mut self, id: NodeId, kind: EventKind) {
-		if let Some(list) = self.handlers.get_mut(&id) {
+		if let Some(list) = self.states.events.get_mut(&id) {
 			let before = list.len();
-			list.retain(|(k, _)| *k != kind);
-			self.doc.anim.motion.unlisten(kind, before - list.len());
-			let kinds = a11y::Listeners::of(list.iter().map(|(k, _)| *k));
-			if self.doc.a11y.set_listeners(id, kinds) {
-				self.doc.changed(id);
+			list.retain(|(k, ..)| *k != kind);
+			let gone = before - list.len();
+			self.anim.motion.unlisten(kind, gone);
+			let kinds = a11y::Listeners::of(self.event_kinds(id));
+			if self.a11y.set_listeners(id, kinds) {
+				self.changed(id);
 			}
 		}
-		if let Some(list) = self.captures.get_mut(&id) {
+		if let Some(list) = self.states.captures.get_mut(&id) {
 			let before = list.len();
-			list.retain(|(k, _)| *k != kind);
+			list.retain(|(k, ..)| *k != kind);
 			let gone = before - list.len();
-			self.uncount(kind, gone);
+			self.uncount_capture(kind, gone);
 		}
 	}
 
 	/// Takes `n` capture-phase handlers of `kind` off the counts.
-	fn uncount(&mut self, kind: EventKind, n: usize) {
-		self.doc.anim.motion.unlisten(kind, n);
-		if let Some(count) = self.capturing.get_mut(&kind) {
+	fn uncount_capture(&mut self, kind: EventKind, n: usize) {
+		self.anim.motion.unlisten(kind, n);
+		if let Some(count) = self.states.capturing.get_mut(&kind) {
 			*count -= n;
 			if *count == 0 {
-				self.capturing.remove(&kind);
+				self.states.capturing.remove(&kind);
 			}
 		}
 	}
 
-	/// Handlers of `kind` on `id`, cloned so the caller can run them with `&mut
-	/// A`.
-	pub fn handlers(&self, id: NodeId, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
-		of_kind(self.handlers.get(&id), kind)
+	/// Handlers of `kind` on `id`, cloned so dispatch can run them with `&mut
+	/// Document`.
+	pub fn handlers(&self, id: NodeId, kind: EventKind) -> SmallVec<[Handler; 2]> {
+		of_kind(self.states.events.get(&id), kind)
 	}
 
-	/// Capture-phase handlers of `kind` on `id` ([`Ui::on_capture`]), cloned
-	/// as [`Ui::handlers`] are.
-	pub(crate) fn capture_handlers(&self, id: NodeId, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
-		of_kind(self.captures.get(&id), kind)
+	/// Capture-phase handlers of `kind` on `id` ([`Document::on_capture`]),
+	/// cloned as [`Document::handlers`] are.
+	pub(crate) fn capture_handlers(&self, id: NodeId, kind: EventKind) -> SmallVec<[Handler; 2]> {
+		of_kind(self.states.captures.get(&id), kind)
 	}
 
 	/// Whether any node has a capture-phase handler of `kind`.
 	pub(crate) fn captures(&self, kind: EventKind) -> bool {
-		self.capturing.contains_key(&kind)
+		self.states.capturing.contains_key(&kind)
 	}
 
 	/// Every handler on `id` in registration order: its event kind and
-	/// whether it runs in the capture phase ([`Ui::on_capture`]), bubbling
-	/// ones first. Devtools' Event Listeners pane lists them.
+	/// whether it runs in the capture phase ([`Document::on_capture`]),
+	/// bubbling ones first. Devtools' Event Listeners pane lists them.
 	pub fn listeners(&self, id: NodeId) -> Vec<(EventKind, bool)> {
 		self
-			.handlers
-			.get(&id)
-			.into_iter()
-			.flatten()
-			.map(|(kind, _)| (*kind, false))
+			.event_kinds(id)
+			.map(|kind| (kind, false))
 			.chain(
 				self
+					.states
 					.captures
 					.get(&id)
 					.into_iter()
 					.flatten()
-					.map(|(kind, _)| (*kind, true)),
+					.map(|(kind, ..)| (*kind, true)),
 			)
 			.collect()
 	}
 
-	/// Whether `id` has any handler of `kind`.
+	/// Whether `id` has any bubbling handler of `kind`.
 	pub fn has_handler(&self, id: NodeId, kind: EventKind) -> bool {
-		self
-			.handlers
-			.get(&id)
-			.is_some_and(|list| list.iter().any(|(k, _)| *k == kind))
+		self.event_kinds(id).any(|k| k == kind)
 	}
 
-	/// Removes `id`'s subtree and its handlers.
-	pub fn remove(&mut self, id: NodeId) {
-		self.free_subtree(id, None);
-	}
-
-	/// [`Self::remove`] for a subtree whose replacement is built in the same
+	/// [`Document::remove`] for a subtree whose replacement is built in the same
 	/// frame (a virtual window's items leaving as others mount): the subtree
 	/// leaves the document just the same, its ids dead at once, but the
 	/// nodes' own storage is dropped on the following frames, at most
 	/// [`REAP_NODES`] nodes each, instead of on this one.
 	pub fn discard(&mut self, id: NodeId) {
 		let mut dead = ReapBatches::new();
-		self.free_subtree(id, Some(&mut dead));
+		self.free(id, Some(&mut dead));
+		// Only the document's storage remains. The discarded view is dead
+		// and even its former parent may go before the next frame.
 		let mut delay = REAP_MS;
 		for batch in dead {
-			self.after(delay, move |_: &mut A| drop(batch));
+			self.after_for(self.root, delay, move |_| drop(batch));
 			delay += REAP_MS;
 		}
-	}
-
-	/// Frees `id`'s subtree in one pass, dropping its handlers, item closures,
-	/// captures and accessibility listener records alongside each node.
-	fn free_subtree(&mut self, id: NodeId, kept: Option<&mut ReapBatches>) {
-		let Self { doc, handlers, items, captures, capturing, .. } = self;
-		doc.free(id, kept, |doc, node| {
-			if !handlers.is_empty()
-				&& let Some(list) = handlers.remove(&node)
-			{
-				for (kind, _) in list {
-					doc.anim.motion.unlisten(kind, 1);
-				}
-				doc.a11y.set_listeners(node, a11y::Listeners::default());
-			}
-			if !items.is_empty() {
-				items.remove(&node);
-			}
-			if !captures.is_empty()
-				&& let Some(list) = captures.remove(&node)
-			{
-				for (kind, _) in list {
-					doc.anim.motion.unlisten(kind, 1);
-					if let Some(count) = capturing.get_mut(&kind) {
-						*count -= 1;
-						if *count == 0 {
-							capturing.remove(&kind);
-						}
-					}
-				}
-			}
-		});
-	}
-
-	/// Removes every child of `id` and their handlers.
-	pub fn clear_children(&mut self, id: NodeId) {
-		for child in self.doc.children(id).to_vec() {
-			if self.doc.node(child).pseudo.is_none() {
-				self.remove(child);
-			}
-		}
-	}
-
-	/// The underlying document.
-	pub const fn document(&self) -> &Document {
-		&self.doc
-	}
-
-	/// The underlying document, mutably.
-	pub const fn document_mut(&mut self) -> &mut Document {
-		&mut self.doc
 	}
 }
 
 /// The handlers of `kind` in one node's `list`, cloned.
-fn of_kind<A>(list: Option<&NodeHandlers<A>>, kind: EventKind) -> SmallVec<[Handler<A>; 2]> {
+fn of_kind(list: Option<&NodeHandlers>, kind: EventKind) -> SmallVec<[Handler; 2]> {
 	list.map_or_default(|list| {
 		list
 			.iter()
-			.filter(|(k, _)| *k == kind)
-			.map(|(_, h)| Rc::clone(h))
+			.filter(|(k, ..)| *k == kind)
+			.map(|(_, _, h)| Rc::clone(h))
 			.collect()
 	})
 }
 
-impl<A: 'static> Deref for Ui<A> {
-	type Target = Document;
-
-	fn deref(&self) -> &Document {
-		&self.doc
-	}
-}
-
-impl<A: 'static> DerefMut for Ui<A> {
-	fn deref_mut(&mut self) -> &mut Document {
-		&mut self.doc
-	}
-}
-
 #[cfg(test)]
 mod tests {
-	use super::{Document, REAP_MS, REAP_NODES, Tag, Ui};
-	use crate::{EventKind, HasUi, css::Property, run_callbacks};
-
-	struct App {
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
+	use super::{Document, REAP_MS, REAP_NODES, Tag};
+	use crate::{EventKind, css::Property};
 
 	/// What a discard took out is gone for the document at once, handlers
 	/// and all; only the nodes' storage waits, a batch a frame.
 	#[test]
 	fn a_discarded_subtree_is_dead_at_once_and_its_storage_goes_over_later_frames() {
-		let mut app = App { ui: Ui::new() };
-		let ui = &mut app.ui;
-		let body = ui.body();
-		let list = ui.create(Tag::Ul);
-		ui.append(body, list);
+		let mut doc = Document::new();
+		let body = doc.body();
+		let list = doc.create(Tag::Ul);
+		doc.append(body, list);
 		let rows: Vec<_> = (0..=REAP_NODES)
 			.map(|_| {
-				let row = ui.create(Tag::Li);
-				ui.append(list, row);
+				let row = doc.create(Tag::Li);
+				doc.append(list, row);
 				row
 			})
 			.collect();
-		ui.on(rows[0], EventKind::Click, |_: &mut App, _| {});
-		let live = ui.nodes.len();
-		ui.discard(list);
-		assert!(!ui.contains(list) && rows.iter().all(|&row| !ui.contains(row)));
-		assert!(ui.children(body).is_empty() && ui.children(list).is_empty());
-		assert!(!ui.has_handler(rows[0], EventKind::Click));
-		assert_eq!(ui.nodes.len(), live - rows.len() - 1);
-		assert!(ui.has_callbacks(), "the storage is still to drop");
-		ui.set_time(REAP_MS);
-		assert!(run_callbacks(&mut app), "the second batch waits for its own frame");
-		app.ui.set_time(2.0 * REAP_MS);
-		assert!(!run_callbacks(&mut app), "nothing is kept past the last batch");
+		doc.on(rows[0], EventKind::Click, |_: &mut Document, _| {});
+		let live = doc.nodes.len();
+		doc.discard(list);
+		assert!(!doc.contains(list) && rows.iter().all(|&row| !doc.contains(row)));
+		assert!(doc.children(body).is_empty() && doc.children(list).is_empty());
+		assert!(!doc.has_handler(rows[0], EventKind::Click));
+		assert_eq!(doc.nodes.len(), live - rows.len() - 1);
+		assert!(doc.has_callbacks(), "the storage is still to drop");
+		doc.set_time(REAP_MS);
+		assert!(doc.run_callbacks(), "the second batch waits for its own frame");
+		doc.set_time(2.0 * REAP_MS);
+		assert!(!doc.run_callbacks(), "nothing is kept past the last batch");
 		// A dead or unknown id discards nothing.
-		app.ui.discard(list);
-		assert!(!app.ui.has_callbacks());
+		doc.discard(list);
+		assert!(!doc.has_callbacks());
 	}
 
 	/// Telling a virtual container the items it already holds changes
@@ -2890,7 +2965,7 @@ mod tests {
 		let mut doc = Document::new();
 		let list = doc.create(Tag::Div);
 		doc.append(doc.body(), list);
-		doc.sync_items(list, (0..4).map(|key| (key, 0)), |_, _| 10.0);
+		doc.sync_items(list, crate::ItemSelection::Mount, (0..4).map(|key| (key, 0)), |_, _| 10.0);
 		let rows: Vec<_> = (0..2)
 			.map(|_| {
 				let row = doc.create(Tag::Div);
@@ -2899,7 +2974,7 @@ mod tests {
 			})
 			.collect();
 		doc.set_mounted_items(list, 0, &rows);
-		doc.flush();
+		doc.update(doc.now);
 		let generation = doc.generation();
 		doc.set_mounted_items(list, 0, &rows);
 		assert_eq!(doc.generation(), generation, "nothing is marked for layout again");
@@ -2933,7 +3008,7 @@ mod tests {
 		assert_eq!(doc.get_element_by_id("changed"), None);
 		doc.append(body, group);
 		assert_eq!(doc.get_element_by_id("changed"), Some(a));
-		doc.clear_children(group);
+		doc.remove(a);
 		assert_eq!(doc.get_element_by_id("changed"), None);
 	}
 
@@ -2987,7 +3062,7 @@ mod tests {
 		doc.set_text(gone, "text");
 		doc.style(gone).text(Property::Color, "red");
 		doc.node_mut(gone).scroll = stencil_math::Vec2::new(1.0, 2.0);
-		doc.clear_children(gone);
+		doc.detach(gone);
 		doc.remove(gone);
 		doc.append(body, gone);
 		assert!(!doc.contains(gone));

@@ -2,7 +2,10 @@
    backdrop; the path picker (pp-) they and Preferences › Git share;
    git context menus (.pop.gb-menu, Tern's popovers). */
 
-#dlg {
+@layer defaults;
+
+@scope (#dlg) {
+:scope {
 	position: fixed;
 	inset: 0;
 	z-index: 95;
@@ -46,30 +49,8 @@
 		transform: translateX(-50%) translateY(10px) scale(0.97);
 	}
 }
-.dlg-card.shake {
-	animation: dlgShake 0.4s var(--ease);
 }
-@keyframes dlgShake {
-	0% {
-		transform: translateX(-50%);
-	}
-	20% {
-		transform: translateX(-50%) translateX(-8px);
-	}
-	40% {
-		transform: translateX(-50%) translateX(7px);
-	}
-	60% {
-		transform: translateX(-50%) translateX(-4px);
-	}
-	80% {
-		transform: translateX(-50%) translateX(2px);
-	}
-	100% {
-		transform: translateX(-50%);
-	}
-}
-
+@scope (.pp, #dlg) {
 .dlg-body {
 	display: flex;
 	flex-direction: column;
@@ -481,7 +462,9 @@
 /* ------------------------------------------------------------ git menus */
 /* long menus (a file's) scroll inside the window; a trailing note (reset
    mode) keeps its distance from the label */
-.pop.gb-menu {
+}
+@scope (.pop.gb-menu) {
+:scope {
 	max-height: calc(100vh - 80px);
 	overflow-y: auto;
 	scrollbar-width: none;
@@ -489,7 +472,9 @@
 		padding-left: 18px;
 	}
 }
+}
 
+@scope (#dlg) {
 /* validation: Tern's own words in sans, under the field they are about (dialog.rs revalidate), the
    field's frame ringed --bad (even while focused); the kit banner stays for forms without fields */
 .dlg-err {
@@ -498,11 +483,11 @@
 	line-height: 16px;
 	color: var(--bad-ink);
 }
-#dlg .dlg-in.bad,
-#dlg .dlg-in.bad:focus-within {
+:scope .dlg-in.bad,
+:scope .dlg-in.bad:focus-within {
 	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
 }
-#dlg .mdl-err {
+:scope .mdl-err {
 	margin: 2px 20px 0;
 	padding: 0;
 	background: none;
@@ -511,4 +496,5 @@
 	.mono {
 		font-family: var(--sans);
 	}
+}
 }

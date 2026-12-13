@@ -1,7 +1,7 @@
 //! How the carets show: the blink, the primary caret's glide and effects,
 //! the IME caret rectangle and the accessibility text window around it.
 
-use stencil_ui::{Ui, gfx};
+use stencil_ui::gfx;
 
 use crate::{CodeView, Document, limits};
 
@@ -9,7 +9,7 @@ impl CodeView {
 	/// Blinks the carets: solid right after a keystroke, then on the
 	/// terminal's period while focused, switching or fading as the caret
 	/// style says; steady under a style that does not blink.
-	pub(crate) fn blink<A: 'static>(&self, ui: &mut Ui<A>, now: f64) {
+	pub(crate) fn blink(&self, ui: &mut stencil_ui::Document, now: f64) {
 		let (hidden, wake) =
 			crate::cursor::blink(self.carets.cursor, self.carets.focused, self.carets.epoch, now);
 		let mut frame = self.rows.frame.borrow_mut();
@@ -27,7 +27,7 @@ impl CodeView {
 	/// [`caret::Motion`](stencil_kit::caret::Motion) the caret's box as laid
 	/// out, hands the painter the box it shows at mid-glide and the effects'
 	/// shapes, and asks for the next frame while either goes on.
-	pub(crate) fn step_caret<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
+	pub(crate) fn step_caret(&mut self, ui: &mut stencil_ui::Document, now: f64) {
 		/// Rows the caret may be from `travel_row` before it is re-based.
 		const REBASE_ROWS: u64 = 4096;
 		let Some(m) = self.font.metrics else {
@@ -92,7 +92,7 @@ impl CodeView {
 	/// Reports the primary caret's rectangle for IME candidates: a focused
 	/// view's only (no other view's is asked for), read off the last layout
 	/// so no tick forces one for it.
-	pub(crate) fn report_caret<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn report_caret(&mut self, ui: &mut stencil_ui::Document) {
 		if !self.carets.focused {
 			return;
 		}
@@ -106,11 +106,11 @@ impl CodeView {
 	}
 
 	/// The primary caret in viewport px, when on screen.
-	fn caret_viewport<A: 'static>(&self, ui: &Ui<A>) -> Option<gfx::Rect> {
+	fn caret_viewport(&self, ui: &stencil_ui::Document) -> Option<gfx::Rect> {
 		let m = self.font.metrics?;
 		let frame = self.rows.frame.borrow();
 		let c = frame.carets.first()?;
-		let origin = ui.rect_now(self.nodes.text);
+		let origin = ui.rect_now(self.nodes.text).raw();
 		let y = (c.row as f64 - frame.first as f64).mul_add(f64::from(m.h), frame.top) as f32;
 		let x = frame.gutter as f32 * m.w + c.col as f32 * m.w - frame.scroll_x;
 		Some(gfx::Rect::from_origin_size(
@@ -121,7 +121,7 @@ impl CodeView {
 
 	/// Publishes the text window around the caret to assistive technology
 	/// (the visible rows, capped at [`limits::A11Y_CHARS`]).
-	pub(crate) fn publish_text<A: 'static>(&self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn publish_text(&self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let text = &doc.text;
 		let frame = self.rows.frame.borrow();
 		let (Some(first), Some(last)) = (

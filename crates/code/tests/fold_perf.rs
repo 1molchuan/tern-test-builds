@@ -4,15 +4,15 @@
 //! driven headless on the real view, painted too when there is a GPU: the
 //! folds land, the keystrokes land and the folds outlive them.
 
-use std::fmt::Write as _;
+use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
 use stencil_code::{
-	CodeHost, CodeMut, CodeView, DocMut, Document, FileMeta, Kind, Layout, keys::Chord, run_chord,
+	CodeHandle, CodeView, Document, FileMeta, Kind, Layout, keys::Chord, run_chord,
 };
-use stencil_textbuf::{Builder, Rope, Selection, Selections, Transaction, encoding};
+use stencil_textbuf::{Builder, Rope, Selection, Selections, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
-	HasUi, InputEvent, Modifiers, Pointer, Ui,
+	Document as UiDocument, InputEvent, Modifiers, Pointer,
 	css::{Keyword as K, Property as P},
 	gfx,
 };
@@ -29,32 +29,12 @@ const FRAME_MS: f64 = 1000.0 / 120.0;
 
 /// A host with one code view over one document.
 struct App {
-	/// The UI.
-	ui:   Ui<Self>,
-	/// The view.
-	view: Option<CodeView>,
+	/// The UI document.
+	ui:   UiDocument,
+	/// The code view handle.
+	code: CodeHandle,
 	/// The document.
-	doc:  Document,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-impl CodeHost for App {
-	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-	fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-	fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-		Some(CodeMut {
-			ui:   &mut self.ui,
-			view: self.view.as_mut()?,
-			doc:  DocMut::Ref(&mut self.doc),
-		})
-	}
+	doc:  Rc<RefCell<Document>>,
 }
 
 /// What paints the frames when there is a GPU (without one they are laid
@@ -119,9 +99,7 @@ fn openers(n: usize) -> Rope {
 /// paint when there is a GPU.
 fn frame(app: &mut App, paint: &mut Option<Paint>, now: f64) {
 	app.ui.update(now);
-	if let Some(view) = &mut app.view {
-		view.tick(&mut app.ui, &mut app.doc, now, true);
-	}
+	app.code.tick(&mut app.ui, now, true);
 	app.ui.update(now);
 	if let Some(Paint { gpu, renderer }) = paint {
 		let _ = app.ui.scene(gpu, renderer);
@@ -141,57 +119,54 @@ fn frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64, n: usize) {
 fn open(name: &str, text: Rope, paint: &mut Option<Paint>, now: &mut f64) -> App {
 	let waker: Wake = Wake::Noop;
 	let meta = FileMeta::new(name, Kind::Code, text.len() as u64, encoding::Meta::default(), false);
-	let doc = Document::new(text, meta, &waker);
-	let mut app = App { ui: Ui::new(), view: None, doc };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, &[stencil_highlight::SHEET]);
+	let doc = Rc::new(RefCell::new(Document::new(text, meta, &waker)));
+	let mut ui = UiDocument::new();
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut ui, &[stencil_highlight::SHEET]);
 	<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
-	stencil_kit::add_sheets(&mut app.ui, &[stencil_code::SHEET]);
-	app.ui.set_viewport(1440.0, 900.0, 2.0);
-	let body = app.ui.body();
-	app.ui
-		.style(body)
+	stencil_kit::add_sheets(&mut ui, &[stencil_code::SHEET]);
+	ui.set_viewport(1440.0, 900.0, 2.0);
+	let body = ui.body();
+	ui.style(body)
 		.set(P::Display, K::Flex)
 		.set(P::Height, 900.0);
-	app.view = Some(CodeView::mount(&mut app.ui, body, 1, 0, Layout::Block));
+	let code = CodeHandle::mount(&mut ui, body, Rc::clone(&doc) as _, Layout::Block);
+	let mut app = App { ui, code, doc };
 	frames(&mut app, paint, now, 2);
-	while app.doc.highlighter().is_some_and(|h| {
+	while app.doc.borrow().highlighter().is_some_and(|h| {
 		let (known, lines) = h.progress();
 		known < lines
 	}) {
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}
-	if let App { ui, view: Some(view), .. } = &mut app {
-		view.focus(ui);
-	}
+	app.code.focus(&mut app.ui);
 	frames(&mut app, paint, now, 2);
 	app
 }
 
 /// The view's content height (px): rows shown, so it drops as lines fold.
 fn total(app: &App) -> f64 {
-	app.view.as_ref().map_or_default(CodeView::total)
+	app.code.view(&app.ui).map_or_default(CodeView::total)
 }
 
 /// Runs chord `c` and the frame after it.
 fn chord(app: &mut App, paint: &mut Option<Paint>, now: &mut f64, c: Chord) {
 	*now += FRAME_MS;
-	run_chord(app, 1, 0, c);
+	run_chord(&mut app.ui, app.code, c);
 	frame(app, paint, *now);
 }
 
 /// Types `text` and runs the frame after it.
 fn key(app: &mut App, paint: &mut Option<Paint>, now: &mut f64, text: String) {
 	*now += FRAME_MS;
-	Ui::handle_input(app, InputEvent::Text(text));
+	app.ui.handle_input(InputEvent::Text(text));
 	frame(app, paint, *now);
 }
 
 /// Goes to the first line and types the alphabet there.
 fn type_at_top(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
-	if let Some(CodeMut { ui, view, doc }) = app.code(1, 0) {
-		view.goto(ui, &doc, 1, None);
-	}
+	app.code
+		.with(&mut app.ui, |ui, view, doc| view.goto(ui, doc, 1, None));
 	frames(app, paint, now, 2);
 	for ch in 'a'..='z' {
 		key(app, paint, now, ch.to_string());
@@ -201,13 +176,16 @@ fn type_at_top(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
 /// Scrolls from the top 37 px a frame, the pointer resting
 /// over the gutter (so every shown row's chevron is worked out).
 fn gutter_frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
-	if let App { ui, view: Some(view), doc } = app {
-		view.scroll_to_edge(ui, doc, false);
-	}
+	app.code
+		.with(&mut app.ui, |ui, view, doc| view.scroll_to_edge(ui, doc, false));
 	frames(app, paint, now, 2);
-	let text = app.view.as_ref().map(CodeView::text_node).expect("mounted");
-	let rect = app.ui.rect(text);
-	Ui::handle_input(app, InputEvent::PointerMove {
+	let text = app
+		.code
+		.view(&app.ui)
+		.map(CodeView::text_node)
+		.expect("mounted");
+	let rect = app.ui.rect(text).raw();
+	app.ui.handle_input(InputEvent::PointerMove {
 		x:       rect.x + 2.0,
 		y:       rect.y + rect.h * 0.5,
 		pointer: Pointer::MOUSE,
@@ -216,9 +194,8 @@ fn gutter_frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
 	frames(app, paint, now, 2);
 	for _ in 0..16 {
 		*now += FRAME_MS;
-		if let App { ui, view: Some(view), doc } = app {
-			view.scroll_by(ui, doc, 0.0, 37.0);
-		}
+		app.code
+			.with(&mut app.ui, |ui, view, doc| view.scroll_by(ui, doc, 0.0, 37.0));
 		frame(app, paint, *now);
 	}
 }
@@ -243,25 +220,30 @@ fn fold_all_survives_typing_and_multi_caret_edits() {
 	let folded = total(&app);
 	assert!(folded < unfolded / 2.0, "every function folded: {folded} px of {unfolded} px");
 	type_at_top(&mut app, &mut paint, &mut now);
-	let typed = app.doc.text.line(0).into_owned();
+	let typed = app.doc.borrow().text.line(0).into_owned();
 	assert!(typed.contains("abcdefghijklmnopqrstuvwxyz"), "the keystrokes landed: {typed}");
 	gutter_frames(&mut app, &mut paint, &mut now);
 
 	// Type with carets spaced across the folded function headers.
 	let headers = (0..CARETS).map(|k| 1 + 5 * (k * FUNCTIONS / CARETS));
-	let carets = Selections::new(
-		headers
-			.clone()
-			.map(|header| Selection::caret(app.doc.text.line_range(header).end)),
-		0,
-	);
-	if let App { ui, view: Some(view), doc } = &mut app {
-		view.set_selections(ui, doc, carets);
-	}
+	let carets = {
+		let doc = app.doc.borrow();
+		Selections::new(
+			headers
+				.clone()
+				.map(|header| Selection::caret(doc.text.line_range(header).end)),
+			0,
+		)
+	};
+	app.code
+		.with(&mut app.ui, |ui, view, doc| view.set_selections(ui, doc, carets));
 	frames(&mut app, &mut paint, &mut now, 2);
 	key(&mut app, &mut paint, &mut now, "x".to_owned());
-	for line in headers {
-		assert!(app.doc.text.line(line).contains("{x"), "the caret on line {line} typed");
+	{
+		let doc = app.doc.borrow();
+		for line in headers {
+			assert!(doc.text.line(line).contains("{x"), "the caret on line {line} typed");
+		}
 	}
 	assert!(total(&app) < unfolded / 2.0, "the folds outlived the edits");
 	drop(app);

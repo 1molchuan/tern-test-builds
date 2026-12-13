@@ -10,13 +10,18 @@
    its own clip-path (workplane/mod.rs, Placed::clip), which rounds with the
    surface's corners: the stage clips nothing, since what hangs beside it
    (the Files pane, files.css) lies outside its box */
-html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
+@layer defaults;
+
+@scope (.tn-pane.workplane) {
+html:is(.lay-tiles, .dense-islands) :scope .tn-wp {
 	border-radius: var(--tn-card-r);
 }
-.tn-pane.workplane .tn-body {
+:scope .tn-body {
 	background: color-mix(in srgb, var(--tv-bg), var(--ink) 3%);
 }
 .tn-wp {
+	container-type: inline-size;
+	container-name: workplane;
 	position: absolute;
 	inset: 0;
 	overflow: hidden;
@@ -160,7 +165,27 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
 	}
 }
 
+@container workplane (width < 560px) {
+	.tn-wp-hint {
+		gap: 10px;
+	}
+	.tn-wp-h2 {
+		display: none;
+	}
+}
+@container workplane (width < 380px) {
+	.tn-wp-ring {
+		width: 34px;
+		height: 34px;
+	}
+	.tn-wp-h1 {
+		font-size: 12px;
+	}
+}
+}
+
 /* ---------- the cards: a sheet, and a tile hanging off one */
+@scope (.tn-stage) {
 .tn-stage .tn-pane:is(.sheet, .tile) {
 	transform-origin: 0 0;
 	/* out of the surface's sight: laid out, not painted */
@@ -189,16 +214,6 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
    the picture in picture's grips (pip.css), which every pane wears */
 .tn-stage .tn-pane:is(.sheet, .tile) .tn-pip-grip {
 	display: block;
-}
-/* A sheet or tile in its tab's thumbnail (view/thumbs.rs): laid out at its
-   own size and scaled about its corner, as on the plane, whose edge cuts
-   it. */
-.tp-pane.tp-card {
-	transform-origin: 0 0;
-	border-radius: 10px;
-}
-.tp-scene.clip {
-	overflow: hidden;
 }
 /* A sheet: the card of an agent's run as stencil-app's agent canvas draws
    one (workplane/chrome.rs): a solid card, rimmed, its own head and foot in
@@ -529,7 +544,11 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
 /* ---------- the layer above the cards, and the dispatcher in it: one
    floating prompt on regular glass (the bar always sits over content, so it
    takes the denser painted face and the 30px blur) */
-.tn-wp-over {
+}
+@scope (.tn-wp-over) {
+:scope {
+	container-type: inline-size;
+	container-name: workplane-over;
 	position: absolute;
 	inset: 0;
 	z-index: 21;
@@ -724,4 +743,13 @@ html:is(.lay-tiles, .dense-islands) .tn-pane.workplane .tn-wp {
 	.tn-wp-spec {
 		display: none;
 	}
+}
+@container workplane-over (width < 480px) {
+	.tn-wp-to {
+		display: none;
+	}
+	.tn-wp-bar .fld.fld-area.row {
+		padding: 0 10px 0 16px;
+	}
+}
 }

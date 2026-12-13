@@ -22,7 +22,7 @@ use jiff::Timestamp;
 #[cfg(desktop)]
 use stencil_i18n::tr;
 use stencil_procs::Vitals;
-use stencil_ui::TimerId;
+use stencil_ui::{Document, NodeId, TimerId};
 
 use super::{Tern, draw::SPAN};
 use crate::{
@@ -242,6 +242,34 @@ pub fn remote(app: &Tern) -> Option<&str> {
 	app.session.host(feeds.host).map(|h| h.name.as_str())
 }
 
+#[derive(Clone, Copy)]
+enum FeedsTimerAction {
+	Tick,
+	#[cfg(desktop)]
+	Due,
+}
+
+fn ensure_feeds_actions(doc: &mut Document) -> NodeId {
+	struct FeedsWired;
+	let body = doc.body();
+	if doc.state::<FeedsWired>(body).is_none() {
+		doc.set_state(body, FeedsWired);
+		doc.on_action::<FeedsTimerAction>(body, |doc, act| {
+			let act = *act;
+			crate::view::defer(doc, move |app| {
+				match act {
+					FeedsTimerAction::Tick => app.widgets.feeds.tick = None,
+					#[cfg(desktop)]
+					FeedsTimerAction::Due => app.widgets.feeds.due = None,
+				}
+				super::sync(app);
+			});
+			true
+		});
+	}
+	body
+}
+
 /// Runs the samplers the widgets shown need, and only those: the meters
 /// (of the focused pane's host) while the window is in sight, usage once
 /// its report is [`STALE`], the clock's timer.
@@ -255,20 +283,20 @@ pub fn sync(app: &mut Tern) {
 	if needs.usage && !fixture {
 		fetch(app, false);
 	}
+	let body = ensure_feeds_actions(&mut app.ui);
 	if needs.clock && app.widgets.feeds.tick.is_none() {
 		let ms = stencil_time::clock::now()
 			.as_millisecond()
 			.rem_euclid(60_000);
 		#[expect(clippy::cast_precision_loss, reason = "ms within a minute")]
 		let left = (60_000 - ms) as f64 + 20.0;
-		app.widgets.feeds.tick = Some(app.ui.after(left, |app: &mut Tern| {
-			app.widgets.feeds.tick = None;
-			super::sync(app);
+		app.widgets.feeds.tick = Some(app.ui.after_for(body, left, move |doc| {
+			doc.emit(body, FeedsTimerAction::Tick);
 		}));
 	} else if !needs.clock
 		&& let Some(timer) = app.widgets.feeds.tick.take()
 	{
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(body, timer);
 	}
 }
 
@@ -420,15 +448,16 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 		if feeds.due.is_none() {
 			let left = STALE.saturating_sub(age.unwrap_or_default());
 			let ms = left.as_secs_f64() * 1000.0 + 50.0;
-			feeds.due = Some(app.ui.after(ms, |app: &mut Tern| {
-				app.widgets.feeds.due = None;
-				sync(app);
+			let body = ensure_feeds_actions(&mut app.ui);
+			app.widgets.feeds.due = Some(app.ui.after_for(body, ms, move |doc| {
+				doc.emit(body, FeedsTimerAction::Due);
 			}));
 		}
 		return;
 	}
 	if let Some(timer) = feeds.due.take() {
-		app.ui.cancel_timer(timer);
+		let body = app.ui.body();
+		app.ui.cancel_timer_for(body, timer);
 	}
 	fetcher.fetch(fresh);
 }
@@ -440,7 +469,9 @@ pub const fn fetch(app: &mut Tern, fresh: bool) {
 }
 
 /// A card's process sampler on the host the meters show ([`Feeds::host`]):
-/// this machine's [`stencil_procs::Monitor`], else a session with the
+/// a lease on this process's one sampler of this machine
+/// ([`stencil_procs::Hub::shared`], which task-manager blocks lease too),
+/// else a session with the
 /// host's daemon. Cards run one only while they show, and start another
 /// once the meters move to another host ([`ProcFeed::follows`]).
 #[cfg(desktop)]
@@ -458,8 +489,8 @@ pub struct ProcFeed {
 /// Where a [`ProcFeed`]'s samples come from.
 #[cfg(desktop)]
 enum ProcSource {
-	/// This machine's sampler thread.
-	Here(stencil_procs::Monitor),
+	/// A lease on this machine's shared sampler.
+	Here(stencil_procs::Lease),
 	/// A remote host's daemon.
 	Daemon(crate::daemon::client::ProcsSession),
 }
@@ -476,8 +507,9 @@ impl ProcFeed {
 			if !stencil_procs::SUPPORTED {
 				return None;
 			}
-			match stencil_procs::Monitor::start(every, feeds.wake.clone()) {
-				Ok(monitor) => ProcSource::Here(monitor),
+			let lease = stencil_procs::Hub::shared().lease(feeds.wake.clone());
+			match lease.run(true, every) {
+				Ok(()) => ProcSource::Here(lease),
 				Err(error) => {
 					tracing::warn!(%error, "cannot start the process sampler");
 					return None;
@@ -506,7 +538,7 @@ impl ProcFeed {
 	/// share yet).
 	pub fn latest(&self) -> Option<std::sync::Arc<stencil_procs::Snapshot>> {
 		match &self.source {
-			ProcSource::Here(monitor) => monitor.latest(),
+			ProcSource::Here(lease) => lease.latest(),
 			ProcSource::Daemon(session) => session.latest(),
 		}
 	}
@@ -526,9 +558,10 @@ impl ProcFeed {
 	/// Tells the sampler its interval and whether it runs.
 	fn apply(&self) {
 		match &self.source {
-			ProcSource::Here(monitor) => {
-				monitor.set_interval(self.every);
-				monitor.set_paused(self.paused);
+			ProcSource::Here(lease) => {
+				if let Err(error) = lease.run(!self.paused, self.every) {
+					tracing::warn!(%error, "cannot start the process sampler");
+				}
 			},
 			ProcSource::Daemon(session) => session.run(!self.paused, self.every),
 		}

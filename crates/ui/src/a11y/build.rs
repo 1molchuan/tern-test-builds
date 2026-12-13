@@ -416,6 +416,8 @@ struct Entry {
 	ctx:     Ctx,
 	/// Its output is out of date: rebuild it.
 	stale:   bool,
+	/// Bulk invalidation epoch at the last build, including for hidden entries.
+	epoch:   u64,
 	/// Its geometry changed: refresh its bounds and its subtree's.
 	moved:   bool,
 	/// A descendant is stale or moved: descend.
@@ -604,8 +606,13 @@ struct Scratch {
 /// What the incremental walk keeps between updates.
 #[derive(Default)]
 pub(super) struct Cache {
+	/// Bumped when changes cannot be tracked individually.
+	epoch:         u64,
 	/// What the walk made of each node it visited.
 	entries:       HashMap<NodeId, Entry>,
+	/// Synthetic run IDs carry the owner's slot but not its DOM generation.
+	/// Resolve their references through the current owner, never a freed slot.
+	run_owners:    HashMap<u32, NodeId>,
 	/// The window node the platform holds (`None` before the first update).
 	window:        Option<Node>,
 	/// Inherited locale used to build the window.
@@ -676,11 +683,16 @@ impl Cache {
 		if std::mem::take(&mut self.swamped) {
 			self.entries.retain(|&node, _| doc.contains(node));
 			self.holders.retain(|&node, _| doc.contains(node));
+			self.run_owners.retain(|_, owner| doc.contains(*owner));
 			self.referrers.retain(|&node| doc.contains(node));
 			self.dependents.retain(|&node| doc.contains(node));
 			return;
 		}
 		for node in self.freed.drain(..) {
+			let slot = node_id(node).0 as u32;
+			if self.run_owners.get(&slot) == Some(&node) {
+				self.run_owners.remove(&slot);
+			}
 			self.entries.remove(&node);
 			self.holders.remove(&node);
 			self.referrers.remove(&node);
@@ -722,35 +734,88 @@ impl Cache {
 	/// Trusted as they were, their outputs could list nodes freed or moved
 	/// meanwhile.
 	pub(super) fn invalidate_all(&mut self) {
-		for e in self.entries.values_mut() {
-			e.stale = true;
-		}
+		self.epoch = self.epoch.wrapping_add(1);
 	}
 
 	/// The children incremental `update`'s nodes list that are neither sent
 	/// with it nor held by the platform already: empty for an update the
 	/// platform can apply (its adapter panics on any of them).
-	pub(super) fn dangling(&self, update: &TreeUpdate) -> Vec<AkId> {
+	pub(super) fn dangling(&self, doc: &Document, update: &TreeUpdate) -> Vec<AkId> {
+		let mut missing = Vec::new();
 		let mut sent = None;
-		update
-			.nodes
-			.iter()
-			.flat_map(|(_, node)| node.children())
-			.copied()
-			.filter(|&child| {
-				is_node(child)
-					&& !self.live(child)
-					&& !sent
-						.get_or_insert_with(|| {
-							update
-								.nodes
-								.iter()
-								.map(|(id, _)| *id)
-								.collect::<HashSet<_>>()
-						})
-						.contains(&child)
-			})
-			.collect()
+		for (parent, node) in &update.nodes {
+			let owner = if is_node(*parent) {
+				super::element(doc, *parent)
+			} else {
+				self
+					.run_owners
+					.get(&(parent.0 as u32))
+					.copied()
+					.filter(|n| doc.contains(*n))
+			};
+			if is_node(*parent) && owner.is_none() {
+				missing.push(*parent);
+				continue;
+			}
+			let runs = owner.and_then(|owner| {
+				let entry = self.entries.get(&owner)?;
+				let base = text::run_index(owner, entry.runs.first()?.0)?;
+				Some((owner, base, entry.runs.as_slice()))
+			});
+			let run = |child| {
+				let (owner, base, runs) = runs?;
+				let index = text::run_index(owner, child)?.checked_sub(base)?;
+				runs
+					.get(index)
+					.filter(|(id, _)| *id == child)
+					.map(|(_, run)| run)
+			};
+			if *parent != WINDOW && !is_node(*parent) {
+				if run(*parent).is_none() {
+					missing.push(*parent);
+				}
+				for id in [node.previous_on_line(), node.next_on_line()]
+					.into_iter()
+					.flatten()
+				{
+					if run(id).is_none() {
+						missing.push(id);
+					}
+				}
+			}
+			for &child in node.children() {
+				let valid = if is_node(child) {
+					super::element(doc, child).is_some()
+						&& (self.live(child)
+							|| sent
+								.get_or_insert_with(|| {
+									update
+										.nodes
+										.iter()
+										.map(|(id, _)| *id)
+										.collect::<HashSet<_>>()
+								})
+								.contains(&child))
+				} else {
+					run(child).is_some()
+				};
+				if !valid {
+					missing.push(child);
+				}
+			}
+			if let Some(selection) = node.text_selection() {
+				for pos in [selection.anchor, selection.focus] {
+					if !run(pos.node).is_some_and(|r| pos.character_index <= r.character_lengths().len())
+					{
+						missing.push(pos.node);
+					}
+				}
+			}
+		}
+		if update.focus != WINDOW && super::element(doc, update.focus).is_none() {
+			missing.push(update.focus);
+		}
+		missing
 	}
 
 	/// Marks what the `record`ed changes affect.
@@ -1307,6 +1372,7 @@ pub(super) fn update(
 ) -> Option<TreeUpdate> {
 	if full {
 		cache.entries.clear();
+		cache.run_owners.clear();
 		cache.window = None;
 		cache.focus = None;
 	}
@@ -1415,6 +1481,7 @@ impl Cache {
 	/// Gives back the capacity a past peak left in the per-node maps.
 	fn trim(&mut self) {
 		self.entries.trim();
+		self.run_owners.trim();
 		self.holders.trim();
 		self.referrers.trim();
 		self.dependents.trim();
@@ -1619,7 +1686,12 @@ impl<'a> Walk<'a> {
 			&& n.pseudo.is_none()
 			&& self.cache.window.is_some()
 			&& self.cache.entries.get(&id).is_some_and(|e| {
-				!e.stale && !e.moved && !e.below && e.ctx == ctx && e.parent == n.parent
+				e.epoch == self.cache.epoch
+					&& !e.stale
+					&& !e.moved
+					&& !e.below
+					&& e.ctx == ctx
+					&& e.parent == n.parent
 			}) {
 			return false;
 		}
@@ -1635,7 +1707,7 @@ impl<'a> Walk<'a> {
 		let Some(e) = self.cache.entries.get(&id) else {
 			return self.build(id, ctx, moved, force);
 		};
-		if force || e.stale || e.ctx != ctx || e.parent != n.parent {
+		if force || e.epoch != self.cache.epoch || e.stale || e.ctx != ctx || e.parent != n.parent {
 			self.build(id, ctx, moved, force);
 		} else if moved || e.moved || e.below {
 			let info = Refresh {
@@ -1662,7 +1734,10 @@ impl<'a> Walk<'a> {
 		let doc = self.doc;
 		match &doc.node(id).kind {
 			NodeKind::Text(text) => {
-				let node = self.text(id, text, ctx);
+				let node = doc
+					.layer_allows(id)
+					.then(|| self.text(id, text, ctx))
+					.flatten();
 				let out = node.map_or(Out::Nothing, Out::Exposed);
 				self.commit(id, ctx, out, Vec::new(), false, None, false);
 			},
@@ -1759,6 +1834,7 @@ impl<'a> Walk<'a> {
 		e.parent = parent;
 		e.ctx = ctx;
 		e.stale = false;
+		e.epoch = self.cache.epoch;
 		e.moved = false;
 		e.below = false;
 		e.walked = walked;
@@ -1767,6 +1843,12 @@ impl<'a> Walk<'a> {
 		e.set_space(space);
 		e.shown = shown;
 		e.out = out;
+		let slot = ak.0 as u32;
+		if !runs.is_empty() {
+			self.cache.run_owners.insert(slot, id);
+		} else if !e.runs.is_empty() {
+			self.cache.run_owners.remove(&slot);
+		}
 		e.runs = runs;
 		e.painted = None;
 	}
@@ -2085,7 +2167,8 @@ impl<'a> Walk<'a> {
 		let held = old.map(|e| (e.walked, e.moved, e.frame));
 		self.cache.scratch.roots.remove(&id);
 		let style = &n.style.computed;
-		if doc.is_svg_content(id)
+		if !doc.layer_exposes_branch(id)
+			|| doc.is_svg_content(id)
 			|| style.is(Property::Display, Keyword::None)
 			|| n.attr(names.inert).is_some()
 			|| is_true(n.attr(names.aria_hidden))
@@ -2095,8 +2178,11 @@ impl<'a> Walk<'a> {
 		}
 		let listeners = doc.a11y.listeners(id);
 		let inner = self.inner(id, tag, ctx);
-		let invisible =
-			matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse));
+		let invisible = !doc.layer_allows(id)
+			|| matches!(
+				style.keyword(Property::Visibility),
+				Some(Keyword::Hidden | Keyword::Collapse)
+			);
 		let focusable = input::focusable(doc, id);
 		let edit = n.input.edit.as_deref();
 		let content = if edit.is_none() && !tag.is_text_field() {
@@ -2847,18 +2933,12 @@ mod update_tests {
 
 	use super::*;
 	use crate::{
-		HasUi, Ui,
+		Document,
 		a11y::{Changes, Pending},
 	};
 
 	struct App {
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
+		ui: Document,
 	}
 
 	/// Takes an applied update's changes without a word.
@@ -2876,7 +2956,7 @@ mod update_tests {
 
 	/// Appends a paragraph reading `text` to `parent`; returns it and its
 	/// text node.
-	fn row(ui: &mut Ui<App>, parent: NodeId, text: &str) -> (NodeId, NodeId) {
+	fn row(ui: &mut Document, parent: NodeId, text: &str) -> (NodeId, NodeId) {
 		let p = ui.create(Tag::P);
 		ui.append(parent, p);
 		(p, ui.append_text(p, text))
@@ -2884,7 +2964,7 @@ mod update_tests {
 
 	/// An app whose `main` holds `rows` paragraphs ([`row`]).
 	fn app(rows: usize) -> (App, NodeId, Vec<(NodeId, NodeId)>) {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		let body = ui.body();
 		let main = ui.create(Tag::Main);
 		ui.append(body, main);
@@ -3024,7 +3104,7 @@ mod update_tests {
 		for round in 3..200 {
 			frame(&mut app, &mut rows, round);
 		}
-		assert!(matches!(app.ui.a11y.changes, Changes::All), "the record overflowed");
+		assert!(matches!(app.ui.a11y.changes, Changes::All(_)), "the record overflowed");
 		let update = app
 			.ui
 			.accessibility_update(Some("T"), false)
@@ -3135,7 +3215,7 @@ mod update_tests {
 
 	/// Mounts a code row reading `text` in three spans: the row and its
 	/// spans' parent.
-	fn code_row(ui: &mut Ui<App>, text: &str) -> (NodeId, NodeId) {
+	fn code_row(ui: &mut Document, text: &str) -> (NodeId, NodeId) {
 		let row = ui.create(Tag::Div);
 		let line = ui.create(Tag::Span);
 		ui.append(row, line);
@@ -3145,13 +3225,28 @@ mod update_tests {
 
 	/// Fills `line` with three spans reading `text`, as a highlighter paints
 	/// a line again.
-	fn tokens(ui: &mut Ui<App>, line: NodeId, text: &str) {
-		ui.clear_children(line);
-		for k in 0..3 {
-			let token = ui.create(Tag::Span);
-			ui.append_text(token, &format!("{text}.{k}"));
-			ui.append(line, token);
-		}
+	fn tokens(ui: &mut Document, line: NodeId, text: &str) {
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		struct Slot(u64, u8);
+		struct Gen(u64);
+		let generation = if let Some(g) = ui.state_mut::<Gen>(line) {
+			g.0 = g.0.wrapping_add(1);
+			g.0
+		} else {
+			ui.set_state(line, Gen(1));
+			1
+		};
+		ui.reconcile_children(
+			line,
+			(0..3u8).map(|k| (line, Slot(generation, k), k)),
+			|doc, parent, _, &k| {
+				let token = doc.create(Tag::Span);
+				doc.append_text(token, &format!("{text}.{k}"));
+				doc.append(parent, token);
+				token
+			},
+			|_, _, _, _| {},
+		);
 	}
 
 	#[test]
@@ -3161,7 +3256,8 @@ mod update_tests {
 			.set_style(main, "display:block;height:400px;overflow:auto");
 		let list = app.ui.create(Tag::Div);
 		app.ui.append(main, list);
-		app.ui.set_uniform_items(list, 1000, 20.0);
+		app.ui
+			.set_uniform_items(list, crate::ItemSelection::Mount, 1000, 20.0);
 		app.ui.flush();
 		let window = app.ui.wanted_items(list);
 		let mut rows: Vec<(NodeId, NodeId)> = window
@@ -3233,7 +3329,8 @@ mod update_tests {
 			.set_style(main, "display:block;height:400px;overflow:auto");
 		let list = app.ui.create(Tag::Div);
 		app.ui.append(main, list);
-		app.ui.set_uniform_items(list, 100, 20.0);
+		app.ui
+			.set_uniform_items(list, crate::ItemSelection::Mount, 100, 20.0);
 		app.ui.flush();
 		let window = app.ui.wanted_items(list);
 		let rows: Vec<(NodeId, NodeId)> = window
@@ -3288,13 +3385,14 @@ mod update_tests {
 		// stops at the hidden panel.
 		app.ui.set_attr(panel, "aria-hidden", "true");
 		app.ui.remove(rows[0].0);
+		let replacement = row(&mut app.ui, group, "replacement");
 		for _ in 0..200 {
 			let span = app.ui.create(Tag::Span);
 			app.ui.append(main, span);
 			app.ui.remove(span);
 		}
 		app.ui.update(0.0);
-		assert!(matches!(app.ui.a11y.changes, Changes::All), "the record overflowed");
+		assert!(matches!(app.ui.a11y.changes, Changes::All(_)), "the record overflowed");
 		let hidden = app
 			.ui
 			.accessibility_update(Some("T"), false)
@@ -3316,7 +3414,39 @@ mod update_tests {
 				.all(|(_, n)| !n.children().contains(&gone)),
 			"no node lists the removed row"
 		);
+		assert!(
+			shown
+				.nodes
+				.iter()
+				.any(|(id, _)| *id == node_id(replacement.0)),
+			"the replacement joins, not the freed row"
+		);
 		platform.update_and_process_changes(shown, &mut Quiet);
+		assert_eq!(held(&platform), fresh(&app));
+	}
+
+	#[test]
+	fn replacing_a_field_exposes_only_the_new_owners_text_runs() {
+		let (mut app, main, _) = app(0);
+		let old = app.ui.create(Tag::Textarea);
+		app.ui.append(main, old);
+		app.ui.set_input_value(old, "old\nsecond\nthird");
+		app.ui.update(0.0);
+		let first = app.ui.accessibility_update(Some("T"), false).unwrap();
+		let mut platform = Tree::new(first, true);
+
+		app.ui.remove(old);
+		let fresh_field = app.ui.create(Tag::Textarea);
+		app.ui.append(main, fresh_field);
+		app.ui.set_input_value(fresh_field, "日本");
+		app.ui.update(1.0);
+		let update = app.ui.accessibility_update(Some("T"), false).unwrap();
+		assert!(update.tree.is_none(), "slot reuse should not need a full fallback");
+		let id = node_id(fresh_field);
+		let field = update.nodes.iter().find(|(k, _)| *k == id).unwrap();
+		let sel = field.1.text_selection().unwrap();
+		assert!(field.1.children().contains(&sel.focus.node));
+		platform.update_and_process_changes(update, &mut Quiet);
 		assert_eq!(held(&platform), fresh(&app));
 	}
 
@@ -3355,7 +3485,7 @@ mod update_tests {
 	/// one before once attached, with `leaves` paragraphs each (every node
 	/// a recorded root nesting the ones below it, as rendering a list
 	/// records them); returns the chain's top and how many nodes it holds.
-	fn chain(ui: &mut Ui<App>, parent: NodeId, depth: usize, leaves: usize) -> (NodeId, usize) {
+	fn chain(ui: &mut Document, parent: NodeId, depth: usize, leaves: usize) -> (NodeId, usize) {
 		let top = ui.create(Tag::Div);
 		ui.append(parent, top);
 		let mut at = top;
@@ -3518,7 +3648,7 @@ mod update_tests {
 	}
 
 	/// Whether `node` is `of` or inside it.
-	fn inside(ui: &Ui<App>, node: NodeId, of: NodeId) -> bool {
+	fn inside(ui: &Document, node: NodeId, of: NodeId) -> bool {
 		let mut at = Some(node);
 		while let Some(n) = at {
 			if n == of {
@@ -3530,7 +3660,7 @@ mod update_tests {
 	}
 
 	/// Toggles attribute `name` (set to `value`) on `node`.
-	fn toggle(ui: &mut Ui<App>, node: NodeId, name: &str, value: &'static str) {
+	fn toggle(ui: &mut Document, node: NodeId, name: &str, value: &'static str) {
 		if ui.attr(node, name).is_some() {
 			ui.remove_attr(node, name);
 		} else {
@@ -3541,14 +3671,14 @@ mod update_tests {
 	/// One random mutation of the nodes in `pool` below `main` (`lists`:
 	/// the virtual containers); only creations while the pool is small.
 	fn mutate(
-		ui: &mut Ui<App>,
+		ui: &mut Document,
 		rng: &mut Rng,
 		pool: &mut Vec<NodeId>,
 		lists: &mut Vec<NodeId>,
 		main: NodeId,
 	) {
 		pool.retain(|&n| ui.contains(n));
-		let field = |ui: &Ui<App>, n: NodeId| {
+		let field = |ui: &Document, n: NodeId| {
 			matches!(ui.node(n).kind, NodeKind::Element(Tag::Input | Tag::Textarea))
 		};
 		let parents: Vec<NodeId> = pool
@@ -3645,12 +3775,12 @@ mod update_tests {
 					NodeKind::Element(_) => {},
 				}
 			},
-			18 if inner != main && rng.below(3) == 0 => ui.clear_children(inner),
+			18 if inner != main && rng.below(3) == 0 => ui.set_text(inner, ""),
 			19 if matches!(ui.node(inner).kind, NodeKind::Element(Tag::Div))
 				&& !lists.contains(&inner) =>
 			{
 				ui.set_style(inner, "display:block;height:100px;overflow:auto");
-				ui.set_uniform_items(inner, 1000, 20.0);
+				ui.set_uniform_items(inner, crate::ItemSelection::Mount, 1000, 20.0);
 				lists.push(inner);
 			},
 			_ => {},

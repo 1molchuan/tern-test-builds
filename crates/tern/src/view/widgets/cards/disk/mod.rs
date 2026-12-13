@@ -31,13 +31,14 @@ mod sampler;
 
 use std::{collections::VecDeque, path::PathBuf};
 
+#[cfg(desktop)]
 use parking_lot::Mutex;
 use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
-use stencil_ui::{AttrValue, Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, Event, NodeId, ui};
 
-use super::{Card, Cx, Tern};
+use super::{Card, Cx};
 use crate::view::procs::units;
 
 /// Rate samples the activity graph spans, one a second.
@@ -57,6 +58,7 @@ const STORAGE_SETTINGS: &str = "x-apple.systempreferences:com.apple.settings.Sto
 
 /// The volumes the last sampler listed, so a card showing again names them
 /// at once.
+#[cfg(desktop)]
 static LAST: Mutex<Option<Turn>> = Mutex::new(None);
 
 /// The Disk widget's card.
@@ -112,47 +114,14 @@ struct Turn {
 	rates:  Option<[u64; 2]>,
 }
 
-/// What the card shows.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Model {
-	/// The home volume's name.
-	name:     String,
-	/// Its file system and medium (`APFS · SSD`).
-	sub:      String,
-	/// Where it is mounted, once listed.
-	mount:    Option<PathBuf>,
-	/// Its used bytes.
-	used:     u64,
-	/// Its size in bytes (0: nothing known yet).
-	total:    u64,
-	/// Whether the activity section shows (something measures it).
-	activity: bool,
-	/// The read and write rates now, once measured.
-	rates:    Option<[u64; 2]>,
-	/// The graph's scale: the highest rate it spans.
-	peak:     u64,
-	/// The graph's read area, read line and write line.
-	spark:    [String; 3],
-	/// The other volumes.
-	others:   Vec<Volume>,
-	/// The volumes sharing home's space.
-	shared:   Vec<String>,
-	/// The remote host it shows, by name (`None`: this machine).
-	host:     Option<String>,
-}
-
-/// The Disk card: its data, its sampler and its drawn parts.
+/// The open card owns the sampler, its latest volume list and the graph
+/// history.
 #[derive(Default)]
 struct DiskCard {
-	/// The latest volumes.
 	turn:    Option<Turn>,
-	/// Home's disk's recent read and write rates, oldest first.
 	history: VecDeque<[u64; 2]>,
-	/// The graph's paths and scale for [`Self::history`].
-	spark:   ([String; 3], u64),
-	/// Something new arrived since the last read.
-	dirty:   bool,
-	/// The bar's home figures (used, total) the last read saw.
+	/// The bar's home figures (used, total) before a listing or on a remote
+	/// host.
 	bar:     Option<(u64, u64)>,
 	/// Fixed data stands in.
 	fixed:   bool,
@@ -161,59 +130,42 @@ struct DiskCard {
 	/// The sampler, while the card shows live data.
 	#[cfg(desktop)]
 	sampler: Option<sampler::Sampler>,
-	/// What it shows.
-	model:   Model,
-	/// What it drew, and its parts.
-	drawn:   Option<(Model, Parts)>,
 }
 
 impl DiskCard {
-	/// Takes a turn: its volumes, its rates onto the graph.
-	fn take(&mut self, turn: Turn) {
-		if let Some(rates) = turn.rates {
-			if self.history.len() == SPAN {
-				self.history.pop_front();
-			}
-			self.history.push_back(rates);
-			self.spark = spark(&self.history);
-		}
-		self.turn = Some(turn);
-		self.dirty = true;
-	}
-
-	/// Starts the sampler on the first read and takes the turns it brought.
+	/// Keep every rate in order, but publish only the newest volume list.
 	#[cfg(desktop)]
-	fn sample(&mut self, wake: &stencil_thread::Wake) {
+	fn sample(&mut self, wake: &stencil_thread::Wake) -> bool {
+		let mut started = false;
 		if self.sampler.is_none() {
 			self.sampler = sampler::Sampler::start(wake.clone());
+			started = self.sampler.is_some();
 			if self.turn.is_none()
 				&& let Some(last) = LAST.lock().clone()
 			{
 				self.turn = Some(Turn { rates: None, ..last });
-				self.dirty = true;
+				started = true;
 			}
 		}
-		let turns: Vec<Turn> = self
-			.sampler
-			.as_ref()
-			.map_or_default(|s| s.turns.try_iter().collect());
-		if let Some(last) = turns.last() {
-			*LAST.lock() = Some(last.clone());
+		let Some(sampler) = &self.sampler else {
+			return started;
+		};
+		let mut latest = None;
+		for turn in sampler.turns.try_iter() {
+			if let Some(rates) = turn.rates {
+				if self.history.len() == SPAN {
+					self.history.pop_front();
+				}
+				self.history.push_back(rates);
+			}
+			latest = Some(turn);
 		}
-		for turn in turns {
-			self.take(turn);
-		}
-	}
-
-	/// This platform lists no volumes.
-	#[cfg(not(desktop))]
-	#[expect(
-		clippy::unused_self,
-		clippy::needless_pass_by_ref_mut,
-		reason = "the desktop sampler's signature"
-	)]
-	fn sample(&mut self, _: &stencil_thread::Wake) {
-		let _ = &LAST;
+		let Some(turn) = latest else {
+			return started;
+		};
+		*LAST.lock() = Some(turn.clone());
+		self.turn = Some(turn);
+		true
 	}
 
 	/// Whether anything measures the disk's activity.
@@ -224,430 +176,219 @@ impl DiskCard {
 		}
 		self.fixed
 	}
-
-	/// What the card shows now.
-	fn model(&self) -> Model {
-		if let Some(host) = &self.remote {
-			let (used, total) = self.bar.unwrap_or_default();
-			return Model {
-				name: tr!("widgets.disk.home_volume").into_owned(),
-				sub: host.clone(),
-				used,
-				total,
-				host: Some(host.clone()),
-				..Model::default()
-			};
-		}
-		let home = self.turn.as_ref().and_then(|t| t.home.as_ref());
-		let (used, total) = match home {
-			Some(h) => (h.total.saturating_sub(h.free), h.total),
-			None => self.bar.unwrap_or_default(),
-		};
-		let (spark, peak) = self.spark.clone();
-		Model {
-			name: home
-				.map_or_else(|| tr!("widgets.disk.home_volume").into_owned(), |h| h.name.clone()),
-			sub: home.map_or_default(describe),
-			mount: home.map(|h| h.mount.clone()),
-			used,
-			total,
-			activity: self.measured(),
-			rates: self.history.back().copied(),
-			peak,
-			spark,
-			others: self
-				.turn
-				.as_ref()
-				.map_or_default(|t| t.others.iter().take(MOST).cloned().collect()),
-			shared: self.turn.as_ref().map_or_default(|t| t.shared.clone()),
-			host: None,
-		}
-	}
 }
 
 impl Card for DiskCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let feeds = &cx.app.widgets.feeds;
-		if feeds.fixed() {
-			if !self.fixed {
-				#[cfg(desktop)]
-				{
-					self.sampler = None;
-				}
-				self.fixed = true;
-				self.history.clear();
-				let (turn, history) = fixture();
-				for rates in history {
-					self.take(Turn { rates: Some(rates), ..Turn::default() });
-				}
-				self.take(Turn { rates: None, ..turn });
-			}
+		let fixed = feeds.fixed();
+		let remote = if fixed {
+			None
 		} else {
-			let remote = super::super::feeds::remote(cx.app);
-			if self.fixed || remote != self.remote.as_deref() {
-				self.fixed = false;
-				self.remote = remote.map(str::to_owned);
-				#[cfg(desktop)]
-				{
-					self.sampler = None;
-				}
+			super::super::feeds::remote(cx.app)
+		};
+		let mut changed = self.fixed != fixed || self.remote.as_deref() != remote;
+		if changed {
+			self.fixed = fixed;
+			self.remote = remote.map(str::to_owned);
+			#[cfg(desktop)]
+			{
+				self.sampler = None;
+			}
+			if fixed {
+				let (turn, history) = fixture();
+				self.turn = Some(turn);
+				self.history = history.into();
+			} else {
 				self.turn = None;
 				self.history.clear();
-				self.spark = Default::default();
-				self.dirty = true;
 			}
-			if self.remote.is_none() {
-				self.sample(feeds.wake());
-			}
+		}
+		#[cfg(desktop)]
+		if !fixed && remote.is_none() {
+			changed |= self.sample(feeds.wake());
 		}
 		let bar = feeds.latest().map(|v| (v.disk_used, v.disk_total));
-		if !self.dirty && bar == self.bar && self.drawn.is_some() {
-			return false;
-		}
-		self.dirty = false;
+		changed |= bar != self.bar && self.turn.as_ref().is_none_or(|t| t.home.is_none());
 		self.bar = bar;
-		let model = self.model();
-		let changed = self.drawn.is_none() || model != self.model;
-		self.model = model;
 		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let (was, parts) = match self.drawn.take() {
-			Some((was, parts)) => (Some(was), parts),
-			None => (None, Parts::mount(ui, body)),
-		};
-		parts.fill(ui, was.as_ref(), &self.model);
-		self.drawn = Some((self.model.clone(), parts));
-	}
-}
-
-/// The card's elements.
-#[derive(Clone, Copy)]
-struct Parts {
-	/// `.wgc-title`: the volume's name.
-	title:  NodeId,
-	/// `.wgc-sub`: its file system and medium.
-	sub:    NodeId,
-	/// The head's open button (`data-mount`).
-	open:   NodeId,
-	/// `.wgc-hero`.
-	hero:   NodeId,
-	/// The free space's figure.
-	num:    NodeId,
-	/// Its unit.
-	unit:   NodeId,
-	/// The share used.
-	cap:    NodeId,
-	/// The gauge and its legend.
-	gauge:  NodeId,
-	/// `.wgc-meter` (`data-level`).
-	meter:  NodeId,
-	/// `.wgc-fill`.
-	fill:   NodeId,
-	/// The used size.
-	used:   NodeId,
-	/// The total size.
-	total:  NodeId,
-	/// What the card says before it knows anything.
-	empty:  NodeId,
-	/// The activity section.
-	io:     NodeId,
-	/// The graph's scale.
-	peak:   NodeId,
-	/// The read rate.
-	read:   NodeId,
-	/// The write rate.
-	write:  NodeId,
-	/// The graph's read area.
-	area:   NodeId,
-	/// Its read line.
-	rline:  NodeId,
-	/// Its write line.
-	wline:  NodeId,
-	/// The other volumes' section.
-	vols:   NodeId,
-	/// Their list.
-	list:   NodeId,
-	/// `.wgc-foot`.
-	foot:   NodeId,
-	/// What the foot says.
-	note:   NodeId,
-	/// The foot's storage settings button.
-	manage: NodeId,
-}
-
-impl Parts {
-	/// Mounts the card's skeleton into `body`.
-	fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Self {
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let turn = self.turn.as_ref();
+		let home = turn.and_then(|t| t.home.as_ref());
+		let (used, total) = home.map_or_else(
+			|| self.bar.unwrap_or_default(),
+			|h| (h.total.saturating_sub(h.free), h.total),
+		);
+		let usage = share(used, total);
+		let free = units::size(total.saturating_sub(used));
+		let (num, unit) = free.split_once(' ').unwrap_or((&free, ""));
+		let name = home.map_or_else(
+			|| tr!("widgets.disk.home_volume"),
+			|h| std::borrow::Cow::Borrowed(h.name.as_str()),
+		);
+		let sub = self
+			.remote
+			.clone()
+			.unwrap_or_else(|| home.map_or_default(describe));
 		let open_label = stencil_platform::in_file_manager_label(&tr!("widgets.disk.show"));
-		let viewbox = format!("0 0 {} {}", SPARK.w, SPARK.h);
-		let head = ui!(ui, body =>
-			<div class="wgc-head">
-				<span class="wgc-ico" aria-hidden="true"><i:cylinder/></span>
-				<div class="wgc-name">
-					<span ref=title class="wgc-title"/>
-					<span ref=sub class="wgc-sub"/>
+		let mount = home.map(|h| h.mount.clone());
+		let settings = cfg!(target_os = "macos") && self.remote.is_none();
+		let activity = self.measured();
+		let (paths, peak) = spark(&self.history);
+		let rates = self.history.back();
+		let others = turn.map_or(&[][..], |t| t.others.as_slice());
+		let shared = turn.map_or(&[][..], |t| t.shared.as_slice());
+		let names = list(shared);
+		let title = if !shared.is_empty() {
+			Some(tr!("widgets.disk.shares_space_with", value = stencil_i18n::Arg::display(&names)))
+		} else {
+			home.map(|h| {
+				tr!("widgets.disk.mounted_at", value = stencil_i18n::Arg::display(&(h.mount.display())))
+			})
+		};
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:cylinder/></span>
+					<div class="wgc-name">
+						<span class="wgc-title">{name}</span>
+						<span class="wgc-sub" hidden={sub.is_empty()}>{sub}</span>
+					</div>
+					<div class="wgc-tools">
+						if let Some(path) = mount {
+							<button class="wgc-act" aria-label={&open_label} title={&open_label} data-mount={path.to_string_lossy()}
+								on:click={move |doc, ev| open_volume(doc, ev, &path)}><i:folder-open/></button>
+						}
+					</div>
 				</div>
-				<div class="wgc-tools">
-					<button ref=open class="wgc-act" aria-label={open_label.clone()} title={open_label}><i:folder-open/></button>
-				</div>
-			</div>
-		);
-		let hero = ui!(ui, body =>
-			<div class="wgc-hero">
-				<span ref=num class="wgc-num"/>
-				<span ref=unit class="wgc-unit"/>
-				<span ref=cap class="wgc-cap"/>
-			</div>
-		);
-		let gauge = ui!(ui, body =>
-			<div class="wgc-disk-gauge">
-				<div ref=meter class="wgc-meter"><span ref=fill class="wgc-fill"/></div>
-				<div class="wgc-disk-legend">
-					<span><span ref=used class="wgc-disk-n"/>{tr!("widgets.disk.used")}</span>
-					<span><span ref=total class="wgc-disk-n"/>{tr!("widgets.disk.total")}</span>
-				</div>
-			</div>
-		);
-		let empty = ui!(ui, body => <div class="wgc-empty" hidden/>).root;
-		let io = ui!(ui, body =>
-			<div class="wgc-sec wgc-disk-io">
-				<div class="wgc-sh"><span>{tr!("widgets.disk.activity")}</span><span ref=peak class="wgc-disk-peak"/></div>
-				<div class="wgc-disk-rates">
-					<span class="wgc-disk-rate" data-io="read"><span class="wgc-disk-key"/>{tr!("widgets.disk.read")}<span ref=read class="wgc-v"/></span>
-					<span class="wgc-disk-rate" data-io="write"><span class="wgc-disk-key"/>{tr!("widgets.disk.write")}<span ref=write class="wgc-v"/></span>
-				</div>
-				<svg class="wgc-spark wgc-disk-spark" viewBox={viewbox} aria-hidden="true">
-					<path ref=area class="wgc-disk-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
-					<path ref=rline class="wgc-disk-rline" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-					<path ref=wline class="wgc-disk-wline" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
-				</svg>
-			</div>
-		);
-		let vols = ui!(ui, body =>
-			<div class="wgc-sec wgc-disk-vols" hidden>
-				<div class="wgc-sh"><span>{tr!("widgets.disk.other_volumes")}</span><span>{tr!("widgets.disk.free")}</span></div>
-				<div ref=list class="wgc-disk-list"/>
-			</div>
-		);
-		let foot = ui!(ui, body =>
-			<div class="wgc-foot">
-				<span ref=note class="wgc-hint"/>
-				<button ref=manage class="wgc-btn" title={tr!("widgets.disk.open_storage_in_system_settings")}><i:gear/>{tr!("widgets.disk.storage_settings")}</button>
-			</div>
-		);
-		let open = head.open;
-		ui.on(open, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			let mount = app
-				.ui
-				.attr(open, "data-mount")
-				.and_then(AttrValue::text)
-				.map(|t| PathBuf::from(&*t));
-			if let Some(mount) = mount {
-				app.system.open_path(mount);
-			}
-		});
-		ui.on(foot.manage, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			app.system.open_url(STORAGE_SETTINGS);
-		});
-		Self {
-			title: head.title,
-			sub: head.sub,
-			open,
-			hero: hero.root,
-			num: hero.num,
-			unit: hero.unit,
-			cap: hero.cap,
-			gauge: gauge.root,
-			meter: gauge.meter,
-			fill: gauge.fill,
-			used: gauge.used,
-			total: gauge.total,
-			empty,
-			io: io.root,
-			peak: io.peak,
-			read: io.read,
-			write: io.write,
-			area: io.area,
-			rline: io.rline,
-			wline: io.wline,
-			vols: vols.root,
-			list: vols.list,
-			foot: foot.root,
-			note: foot.note,
-			manage: foot.manage,
-		}
-	}
-
-	/// Shows `m`, touching only what changed since `was`.
-	fn fill(self, ui: &mut Ui<Tern>, was: Option<&Model>, m: &Model) {
-		let new = |f: &dyn Fn(&Model) -> bool| was.is_none_or(f);
-		if new(&|w| w.name != m.name || w.sub != m.sub || w.mount != m.mount) {
-			ui.set_text(self.title, &m.name);
-			ui.set_text(self.sub, &m.sub);
-			ui.set_attr(self.sub, "hidden", m.sub.is_empty());
-			ui.set_attr(self.open, "hidden", m.mount.is_none());
-			if let Some(mount) = &m.mount {
-				ui.set_attr(self.open, "data-mount", mount.display().to_string());
-			}
-		}
-		if new(&|w| w.used != m.used || w.total != m.total || w.activity != m.activity) {
-			let known = m.total > 0;
-			ui.set_attr(self.hero, "hidden", !known);
-			ui.set_attr(self.gauge, "hidden", !known);
-			ui.set_attr(self.empty, "hidden", known);
-			if known {
-				let free = units::size(m.total.saturating_sub(m.used));
-				let (num, unit) = free.split_once(' ').unwrap_or((free.as_str(), ""));
-				ui.set_text(self.num, num);
-				ui.set_text(
-					self.unit,
-					&tr!("widgets.disk.free_2", unit = stencil_i18n::Arg::display(&unit)),
-				);
-				let share = share(m.used, m.total);
-				ui.set_text(
-					self.cap,
-					&tr!("widgets.disk.used_2", value = format!("{:.0}", share * 100.0)),
-				);
-				ui.style(self.fill).var("--v", fill_share(share));
-				level(ui, self.meter, share);
-				ui.set_text(self.used, &units::size(m.used));
-				ui.set_text(self.total, &units::size(m.total));
-			} else {
-				let say = if m.activity || m.host.is_some() {
-					tr!("widgets.disk.reading_volumes")
+				if total > 0 {
+					<div class="wgc-hero">
+						<span class="wgc-num">{num}</span>
+						<span class="wgc-unit">{tr!("widgets.disk.free_2", unit = stencil_i18n::Arg::display(&unit))}</span>
+						<span class="wgc-cap">{tr!("widgets.disk.used_2", value = format!("{:.0}", usage * 100.0))}</span>
+					</div>
+					<div class="wgc-disk-gauge">
+						<div class="wgc-meter" data-level={level(usage)}>
+							<span class="wgc-fill" style={format!("--v:{}", fill_share(usage))}/>
+						</div>
+						<div class="wgc-disk-legend">
+							<span><span class="wgc-disk-n">{units::size(used)}</span>{tr!("widgets.disk.used")}</span>
+							<span><span class="wgc-disk-n">{units::size(total)}</span>{tr!("widgets.disk.total")}</span>
+						</div>
+					</div>
 				} else {
-					tr!("widgets.disk.no_volumes")
-				};
-				ui.set_text(self.empty, &say);
-			}
-		}
-		if new(&|w| w.activity != m.activity || w.rates != m.rates || w.spark != m.spark) {
-			ui.set_attr(self.io, "hidden", !m.activity);
-			let rate = |r: Option<u64>| {
-				r.map_or_else(
-					|| String::from("–"),
-					|r| tr!("widgets.disk.s", value = stencil_i18n::Arg::display(&(units::size(r))),),
-				)
-			};
-			ui.set_text(self.read, &rate(m.rates.map(|r| r[0])));
-			ui.set_text(self.write, &rate(m.rates.map(|r| r[1])));
-			let peak = if m.spark[1].is_empty() {
-				tr!("widgets.disk.measuring").into_owned()
-			} else {
-				tr!("widgets.disk.peak_s", value = stencil_i18n::Arg::display(&(units::size(m.peak))))
-			};
-			ui.set_text(self.peak, &peak);
-			ui.set_attr(self.area, "d", m.spark[0].clone());
-			ui.set_attr(self.rline, "d", m.spark[1].clone());
-			ui.set_attr(self.wline, "d", m.spark[2].clone());
-		}
-		if new(&|w| w.others != m.others) {
-			ui.set_attr(self.vols, "hidden", m.others.is_empty());
-			ui.clear_children(self.list);
-			for v in &m.others {
-				row(ui, self.list, v);
-			}
-		}
-		if new(&|w| w.shared != m.shared || w.mount != m.mount || w.host != m.host) {
-			ui.clear_children(self.note);
-			ui.remove_attr(self.note, "title");
-			if !m.shared.is_empty() {
-				ui.append_text(self.note, "Shares space with ");
-				let names = ui!(ui, self.note => <span class="wgc-disk-names"/>).root;
-				ui.append_text(names, &list(&m.shared));
-				ui.set_attr(
-					self.note,
-					"title",
-					tr!(
-						"widgets.disk.shares_space_with",
-						value = stencil_i18n::Arg::display(&(list(&m.shared))),
-					),
-				);
-			} else if let Some(mount) = &m.mount {
-				ui.append_text(self.note, "Mounted at ");
-				let path = ui!(ui, self.note => <span class="wgc-disk-path"/>).root;
-				ui.append_text(path, &mount.display().to_string());
-				ui.set_attr(
-					self.note,
-					"title",
-					tr!(
-						"widgets.disk.mounted_at",
-						value = stencil_i18n::Arg::display(&(mount.display())),
-					),
-				);
-			}
-			let settings = cfg!(target_os = "macos") && m.host.is_none();
-			ui.set_attr(self.manage, "hidden", !settings);
-			let empty = m.shared.is_empty() && m.mount.is_none() && !settings;
-			ui.set_attr(self.foot, "hidden", empty);
-		}
+					<div class="wgc-empty">{if activity || self.remote.is_some() {
+						tr!("widgets.disk.reading_volumes")
+					} else {
+						tr!("widgets.disk.no_volumes")
+					}}</div>
+				}
+				if activity {
+					<div class="wgc-sec wgc-disk-io">
+						<div class="wgc-sh">
+							<span>{tr!("widgets.disk.activity")}</span>
+							<span class="wgc-disk-peak">
+								if paths[1].is_empty() {
+									{tr!("widgets.disk.measuring")}
+								} else {
+									{tr!("widgets.disk.peak_s", value = stencil_i18n::Arg::display(&(units::size(peak))))}
+								}
+							</span>
+						</div>
+						<div class="wgc-disk-rates">
+							<span class="wgc-disk-rate" data-io="read"><span class="wgc-disk-key"/>{tr!("widgets.disk.read")}<span class="wgc-v">{rate(rates.map(|r| r[0]))}</span></span>
+							<span class="wgc-disk-rate" data-io="write"><span class="wgc-disk-key"/>{tr!("widgets.disk.write")}<span class="wgc-v">{rate(rates.map(|r| r[1]))}</span></span>
+						</div>
+						<svg class="wgc-spark wgc-disk-spark" viewBox={format!("0 0 {} {}", SPARK.w, SPARK.h)} aria-hidden="true">
+							<path class="wgc-disk-area" d={&paths[0]} fill="currentColor" fill-opacity="0.14" stroke="none"/>
+							<path class="wgc-disk-rline" d={&paths[1]} fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+							<path class="wgc-disk-wline" d={&paths[2]} fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+						</svg>
+					</div>
+				}
+				if !others.is_empty() {
+					<div class="wgc-sec wgc-disk-vols">
+						<div class="wgc-sh"><span>{tr!("widgets.disk.other_volumes")}</span><span>{tr!("widgets.disk.free")}</span></div>
+						<div class="wgc-disk-list">
+							for (v, path, used) in others.iter().take(MOST).map(|v| (v, v.mount.clone(), share(v.total.saturating_sub(v.free), v.total))), key = v.mount.clone() {
+								<div class="wgc-disk-vol" role="button"
+									aria-label={tr!("widgets.disk.open_2", value = stencil_i18n::Arg::display(&v.name))}
+									title={v.title()} on:click={move |doc, ev| open_volume(doc, ev, &path)}>
+									<span class="wgc-disk-vico" aria-hidden="true"><i:{if v.read_only { Icon::Box } else { Icon::Cylinder }}/></span>
+									<span class="wgc-disk-vname">{&v.name}</span>
+									if v.read_only || v.removable {
+										<span class="wgc-disk-tag">{if v.read_only { tr!("widgets.disk.read_only") } else { tr!("widgets.disk.external") }}</span>
+									}
+									<span class="wgc-meter wgc-disk-vbar" data-level={if v.read_only { None } else { level(used) }}>
+										<span class="wgc-fill" style={format!("--v:{}", fill_share(used))}/>
+									</span>
+									<span class="wgc-v">{units::size(v.free)}</span>
+								</div>
+							}
+						</div>
+					</div>
+				}
+				if settings || title.is_some() {
+					<div class="wgc-foot">
+						<span class="wgc-hint" title={title}>
+							if !shared.is_empty() {
+								"Shares space with "<span class="wgc-disk-names">{names}</span>
+							} else if let Some(h) = home {
+								"Mounted at "<span class="wgc-disk-path">{h.mount.to_string_lossy()}</span>
+							}
+						</span>
+						if settings {
+							<button class="wgc-btn" title={tr!("widgets.disk.open_storage_in_system_settings")}
+								on:click={|doc, ev| {
+									ev.stop();
+									crate::view::defer(doc, |app| {
+										app.system.open_url(STORAGE_SETTINGS);
+									});
+								}}><i:gear/>{tr!("widgets.disk.storage_settings")}</button>
+						}
+					</div>
+				}
+			</div>
+		);
 	}
 }
 
-/// Mounts volume `v`'s row into `list`: a click opens it.
-fn row(ui: &mut Ui<Tern>, list: NodeId, v: &Volume) {
-	let share = share(v.total.saturating_sub(v.free), v.total);
-	let title = tr!(
-		"widgets.disk.free_of",
-		value1 = stencil_i18n::Arg::display(&v.name),
-		value2 = stencil_i18n::Arg::display(&(units::size(v.free))),
-		value3 = stencil_i18n::Arg::display(&(units::size(v.total))),
-		value4 = stencil_i18n::Arg::display(&(v.mount.display())),
-	);
-	let r = ui!(ui, list =>
-		<div class="wgc-disk-vol" role="button" aria-label={tr!(
-			"widgets.disk.open_2",
-			value = stencil_i18n::Arg::display(&v.name),
-		)} title={title}>
-			<span ref=ico class="wgc-disk-vico" aria-hidden="true"/>
-			<span class="wgc-disk-vname">{v.name.clone()}</span>
-			<span ref=tag class="wgc-disk-tag" hidden/>
-			<span ref=meter class="wgc-meter wgc-disk-vbar"><span ref=fill class="wgc-fill"/></span>
-			<span class="wgc-v">{units::size(v.free)}</span>
-		</div>
-	);
-	// A read-only volume is most often a mounted image (an installer).
-	let icon = if v.read_only {
-		Icon::Box
-	} else {
-		Icon::Cylinder
-	};
-	stencil_ui::Component::<Tern>::mount(icon, ui, r.ico);
-	let tag = if v.read_only {
-		Some(tr!("widgets.disk.read_only"))
-	} else if v.removable {
-		Some(tr!("widgets.disk.external"))
-	} else {
-		None
-	};
-	if let Some(tag) = tag {
-		ui.set_text(r.tag, &tag);
-		ui.set_attr(r.tag, "hidden", false);
+impl Volume {
+	fn title(&self) -> String {
+		tr!(
+			"widgets.disk.free_of",
+			value1 = stencil_i18n::Arg::display(&self.name),
+			value2 = stencil_i18n::Arg::display(&(units::size(self.free))),
+			value3 = stencil_i18n::Arg::display(&(units::size(self.total))),
+			value4 = stencil_i18n::Arg::display(&(self.mount.display())),
+		)
 	}
-	ui.style(r.fill).var("--v", fill_share(share));
-	// A read-only volume (an image) is full by design, never a worry.
-	if !v.read_only {
-		level(ui, r.meter, share);
-	}
-	let mount = v.mount.clone();
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		app.system.open_path(mount.clone());
+}
+
+fn open_volume(doc: &mut Document, ev: &mut Event, path: &std::path::Path) {
+	ev.stop();
+	let mount = path.to_owned();
+	crate::view::defer(doc, move |app| {
+		app.system.open_path(mount);
 	});
 }
 
-/// Tints gauge `meter` by how full it is.
-fn level(ui: &mut Ui<Tern>, meter: NodeId, share: f64) {
+fn rate(bytes: Option<u64>) -> String {
+	bytes.map_or_else(
+		|| String::from("–"),
+		|r| tr!("widgets.disk.s", value = stencil_i18n::Arg::display(&(units::size(r)))),
+	)
+}
+
+fn level(share: f64) -> Option<&'static str> {
 	if share >= LEVELS.1 {
-		ui.set_attr(meter, "data-level", "bad");
+		Some("bad")
 	} else if share >= LEVELS.0 {
-		ui.set_attr(meter, "data-level", "warn");
+		Some("warn")
 	} else {
-		ui.remove_attr(meter, "data-level");
+		None
 	}
 }
 

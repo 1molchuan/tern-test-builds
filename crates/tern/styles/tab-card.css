@@ -10,15 +10,16 @@
                            full-width fill scaled to its share (--v, tabcard.rs) on a spring;
                            `data-level` warn/bad tints the icon and the fill */
 
-body > .tbc {
-	zoom: var(--tn-zoom, 1);
-}
+@layer defaults;
 
-.tbc {
+@scope (.tbc) {
+	body > :scope {
+		zoom: var(--tn-zoom, 1);
+	}
+
+	/* presented in the tooltip tier and placed by the layout pass beside its tab (tabcard.rs `fit`) */
+	:scope {
 	position: fixed;
-	left: 0;
-	top: 0;
-	z-index: 1000;
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
@@ -68,7 +69,7 @@ body > .tbc {
 	gap: 2px;
 	margin-left: 6px;
 	font-weight: 400;
-	.kbd {
+	&::part(key) {
 		min-width: 16px;
 		height: 16px;
 		padding: 0 4px;
@@ -138,7 +139,8 @@ body > .tbc {
 	.tbc-fig[data-level='warn'] & {
 		background: var(--warn-mark, var(--warn));
 	}
-	.tbc-fig[data-level='bad'] & {
-		background: var(--bad);
+		.tbc-fig[data-level='bad'] & {
+			background: var(--bad);
+		}
 	}
 }

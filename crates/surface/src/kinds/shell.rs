@@ -44,18 +44,18 @@
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
 use serde_json::{Value, json};
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
-use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{Document, EventKind, Key, NodeId, Tag, css::Length};
 
 use super::{chips, layout};
 use crate::{
 	props::Props,
 	text,
-	view::{Cx, FitWhen, Mounted, Pass, State, place},
+	view::{self, Cx, FitWhen, Mounted, Pass, State, place},
 };
 
 /// Replay controls the inspector offers, with their labels.
@@ -162,14 +162,21 @@ impl Reference {
 }
 
 struct Link {
-	el:        NodeId,
-	reference: Reference,
-	original:  bool,
+	el:         NodeId,
+	reference:  Reference,
+	original:   bool,
+	/// What activating it opens in the details panel.
+	detail:     String,
+	/// Activating it selects (and with `true` expands); `None`: hover only.
+	activation: Option<bool>,
 }
 
 #[derive(Default)]
 struct Local {
-	links:         Vec<Link>,
+	/// Each linked element's link.
+	links:         HashMap<NodeId, Link>,
+	/// The elements whose [`link`] handlers are bound.
+	bound:         HashSet<NodeId>,
 	selected:      Option<Reference>,
 	hover:         Option<Reference>,
 	hovered:       Vec<(NodeId, Reference, bool)>,
@@ -286,7 +293,7 @@ impl Shell {
 	/// The row drawing the command's first visible line, which keeps the
 	/// switch's room: the window's, else the visual pane's first row; none
 	/// in split panes (their titles keep it).
-	fn lead<A: 'static>(&self, ui: &Ui<A>, split: bool) -> Option<NodeId> {
+	fn lead(&self, ui: &Document, split: bool) -> Option<NodeId> {
 		if split {
 			return None;
 		}
@@ -305,7 +312,7 @@ impl Shell {
 	}
 }
 
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let child = loose(ui, tag, class);
 	ui.append(parent, child);
 	child
@@ -314,7 +321,7 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 /// A detached `tag` with `class`: what a part is built in before it is
 /// appended whole, so its many class, attribute and text changes reach no
 /// ancestor's `:has()` (only the one insertion does).
-fn loose<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
+fn loose(ui: &mut Document, tag: Tag, class: &str) -> NodeId {
 	let child = ui.create(tag);
 	for class in class.split_whitespace() {
 		ui.add_class(child, class);
@@ -322,7 +329,7 @@ fn loose<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
 	child
 }
 
-fn label<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, value: &str) -> NodeId {
+fn label(ui: &mut Document, parent: NodeId, class: &str, value: &str) -> NodeId {
 	let child = el(ui, parent, Tag::Div, class);
 	ui.set_text(child, value);
 	child
@@ -333,8 +340,8 @@ fn action(st: &mut State, id: &str, value: &str) {
 	st.dirty = true;
 }
 
-fn crosslink<A: 'static>(ui: &mut Ui<A>, local: &Local) {
-	for link in &local.links {
+fn crosslink(ui: &mut Document, local: &Local) {
+	for link in local.links.values() {
 		let selected = ui.has_class(link.el, "sf-shell-node-select")
 			&& local
 				.selected
@@ -358,8 +365,9 @@ fn crosslink<A: 'static>(ui: &mut Ui<A>, local: &Local) {
 }
 
 /// Drop bindings to replaced parts before applying selection and split hover.
-fn refresh_links<A: 'static>(ui: &mut Ui<A>, local: &mut Local) {
-	local.links.retain(|link| ui.contains(link.el));
+fn refresh_links(ui: &mut Document, local: &mut Local) {
+	local.links.retain(|_, link| ui.contains(link.el));
+	local.bound.retain(|&el| ui.contains(el));
 	local.hovered.retain(|(el, ..)| ui.contains(*el));
 	local.hover = local
 		.hovered
@@ -368,9 +376,9 @@ fn refresh_links<A: 'static>(ui: &mut Ui<A>, local: &mut Local) {
 	crosslink(ui, local);
 }
 
-fn select<A: 'static>(
+fn select(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	local: &Rc<RefCell<Local>>,
 	reference: Reference,
 	detail: &str,
@@ -394,8 +402,13 @@ fn select<A: 'static>(
 	st.dirty = true;
 }
 
-fn link<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+/// Links `element` to `reference`: hovering it crosslinks what shares the
+/// reference, and with an `activation` (whether it expands) a click or ⏎
+/// selects it and opens `detail`. An element keeps one link: linked again
+/// (kept across draws), it takes the new reference and detail, its
+/// handlers bound once and reading what its link holds when they run.
+fn link(
+	cx: &mut Cx<'_>,
 	element: NodeId,
 	original: bool,
 	reference: Reference,
@@ -404,13 +417,20 @@ fn link<A: HasUi>(
 	detail: String,
 	activation: Option<bool>,
 ) {
+	let mut l = local.borrow_mut();
+	l.links.remove(&element);
 	if reference.node.is_none() && reference.range.is_none() && detail.is_empty() {
 		return;
 	}
-	local
-		.borrow_mut()
-		.links
-		.push(Link { el: element, reference: reference.clone(), original });
+	l.links.insert(element, Link {
+		el: element,
+		reference: reference.clone(),
+		original,
+		detail: detail.clone(),
+		activation,
+	});
+	let fresh = l.bound.insert(element);
+	drop(l);
 	if activation.is_some() {
 		cx.ui.set_attr(element, "tabindex", "0");
 		cx.ui.set_attr(element, "role", "button");
@@ -425,17 +445,26 @@ fn link<A: HasUi>(
 		cx.ui.set_attr(element, "data-range", format!("{lo}:{hi}"));
 	}
 	if activation.is_some() && !detail.is_empty() {
-		cx.ui.set_attr(element, "title", detail.clone());
+		cx.ui.set_attr(element, "title", detail);
 	} else {
 		cx.ui.remove_attr(element, "title");
 	}
+	if !fresh {
+		return;
+	}
 	let l = Rc::clone(local);
-	let hover_reference = reference.clone();
 	cx.on(element, EventKind::PointerEnter, move |_: &mut State, ui, _| {
 		let mut l = l.borrow_mut();
+		let Some((reference, original)) = l
+			.links
+			.get(&element)
+			.map(|link| (link.reference.clone(), link.original))
+		else {
+			return;
+		};
 		l.hovered.retain(|(el, ..)| *el != element);
-		l.hovered.push((element, hover_reference.clone(), original));
-		l.hover = Some(hover_reference.clone());
+		l.hovered.push((element, reference.clone(), original));
+		l.hover = Some(reference);
 		crosslink(ui, &l);
 	});
 	let l = Rc::clone(local);
@@ -445,26 +474,37 @@ fn link<A: HasUi>(
 		l.hover = l.hovered.last().map(|(_, reference, _)| reference.clone());
 		crosslink(ui, &l);
 	});
-	let Some(expand) = activation else {
-		return;
-	};
-	let (l, key, text) = (Rc::clone(local), id.to_owned(), detail.clone());
-	let click_reference = reference.clone();
+	let (l, key) = (Rc::clone(local), id.to_owned());
 	cx.on(element, EventKind::Click, move |st: &mut State, ui, ev| {
+		let Some((reference, detail, expand)) = activated(&l, element) else {
+			return;
+		};
 		if crate::view::click_selected(ui) {
 			return;
 		}
 		ev.stop();
-		select(st, ui, &l, click_reference.clone(), &text, &key, expand);
+		select(st, ui, &l, reference, &detail, &key, expand);
 	});
 	let (l, key) = (Rc::clone(local), id.to_owned());
 	cx.on(element, EventKind::KeyDown, move |st: &mut State, ui, ev| {
-		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
-			ev.prevent();
-			ev.stop();
-			select(st, ui, &l, reference.clone(), &detail, &key, expand);
+		if !matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			return;
 		}
+		let Some((reference, detail, expand)) = activated(&l, element) else {
+			return;
+		};
+		ev.prevent();
+		ev.stop();
+		select(st, ui, &l, reference, &detail, &key, expand);
 	});
+}
+
+/// What activating `element` selects (its link's reference and detail, and
+/// whether it expands), while its link activates.
+fn activated(local: &Rc<RefCell<Local>>, element: NodeId) -> Option<(Reference, String, bool)> {
+	let l = local.borrow();
+	let link = l.links.get(&element)?;
+	Some((link.reference.clone(), link.detail.clone(), link.activation?))
 }
 
 /// What activating a segment does in step mode ([`step_hit`]).
@@ -507,7 +547,7 @@ fn focused(exec: &str, focus: &[String]) -> bool {
 /// Marks every drawn step segment focused (`sv-focus`, `aria-current`) or
 /// hovered (`sv-step-hover`), dropping replaced spans first. Runs on each
 /// props pass, so a new `focus` lands even when no row changed.
-fn apply_steps<A: 'static>(ui: &mut Ui<A>, local: &mut Local) {
+fn apply_steps(ui: &mut Document, local: &mut Local) {
 	local.step_spans.retain(|(el, _)| ui.contains(*el));
 	for (el, exec) in &local.step_spans {
 		let focus = local.steps && focused(exec, &local.focus);
@@ -525,8 +565,8 @@ fn apply_steps<A: 'static>(ui: &mut Ui<A>, local: &mut Local) {
 /// Binds segment `span` in step mode: it joins its step's hover and focus
 /// marks (`exec`), and `hit` makes it a button emitting [`StepHit::value`].
 /// Only `lead`, the first segment of its step on the row, is a tab stop.
-fn step<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn step(
+	cx: &mut Cx<'_>,
 	span: NodeId,
 	exec: Option<&str>,
 	hit: Option<StepHit<'_>>,
@@ -583,8 +623,8 @@ fn step<A: HasUi>(
 }
 
 /// One inspector replay button routing `value`.
-fn control<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn control(
+	cx: &mut Cx<'_>,
 	parent: NodeId,
 	id: &str,
 	text: &str,
@@ -607,7 +647,7 @@ fn control<A: HasUi>(
 }
 
 /// Labels the Raw/Pseudo switch with the view it shows.
-fn view_label<A: 'static>(ui: &mut Ui<A>, toggle: NodeId, raw: bool) {
+fn view_label(ui: &mut Document, toggle: NodeId, raw: bool) {
 	ui.set_text(
 		toggle,
 		&if raw {
@@ -637,7 +677,7 @@ fn view_label<A: 'static>(ui: &mut Ui<A>, toggle: NodeId, raw: bool) {
 	);
 }
 
-fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str) {
+fn mount(cx: &mut Cx<'_>, root: NodeId, shell: &mut Shell, id: &str) {
 	cx.ui.set_attr(root, "role", "group");
 	cx.ui
 		.set_attr(root, "aria-label", tr!("shell.shell_visualization"));
@@ -677,7 +717,7 @@ fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str
 /// Hooks the preview button of shell node `id`: inside a folded disclosure
 /// it opens that (the command stays clamped there), else it expands or
 /// folds the command, as a `code` block's preview button does.
-fn hook_more<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, more: NodeId) {
+fn hook_more(cx: &mut Cx<'_>, id: &str, more: NodeId) {
 	let key = id.to_owned();
 	cx.on(more, EventKind::Click, move |st: &mut State, ui, ev| {
 		ev.stop();
@@ -697,23 +737,43 @@ fn hook_more<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, more: NodeId) {
 
 /// Draws the preview button: Expand while clamped, Show less once expanded
 /// (`Some(true)`), hidden for `None`. The window moves, so it names no count.
-fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<bool>) {
-	ui.clear_children(more);
+fn more_note(ui: &mut Document, more: NodeId, note: Option<bool>) {
 	let Some(open) = note else {
 		ui.add_class(more, "sf-hidden");
 		return;
 	};
 	ui.remove_class(more, "sf-hidden");
-	ui.append_text(
+	let label = if open {
+		tr!("shell.show_less")
+	} else {
+		tr!("shell.expand")
+	};
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum Part {
+		Label,
+		Chev,
+	}
+	ui.reconcile_children(
 		more,
-		&if open {
-			tr!("shell.show_less")
-		} else {
-			tr!("shell.expand")
+		[(more, Part::Label, ()), (more, Part::Chev, ())],
+		|doc, p, part, ()| match part {
+			Part::Label => {
+				let t = doc.create_text(&label);
+				doc.append(p, t);
+				t
+			},
+			Part::Chev => {
+				let chev = chips::append_icon(doc, p, Icon::Chev);
+				doc.add_class(chev, "chev");
+				chev
+			},
+		},
+		|doc, node, part, ()| {
+			if matches!(part, Part::Label) {
+				doc.set_text(node, &label);
+			}
 		},
 	);
-	let chev = chips::append_icon(ui, more, Icon::Chev);
-	ui.add_class(chev, "chev");
 	ui.toggle_class(more, "open", open);
 	ui.set_attr(
 		more,
@@ -736,7 +796,7 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<bool>) {
 /// the visual pane (unsplit) pins the scope heads enclosing its first line,
 /// the innermost third of the window's lines at most. Only the panes clip:
 /// the switch stays on the first visible line.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let opened = cx.opened(node);
 	let fold = cx.folded(node);
 	let line = cx.st.line;
@@ -752,7 +812,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
 	for (pane, off) in panes.into_iter().zip(s.window.off) {
 		if let Some(pane) = pane {
-			let rect = cx.ui.rect_now(pane);
+			let rect = cx.ui.rect_now(pane).raw();
 			top = top.min(rect.y + off);
 			bottom = bottom.max(rect.y + off + rect.h);
 		}
@@ -791,7 +851,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		cx.ui
 			.toggle_class(el, "sv-pinned", !s.window.pins.is_empty());
 		if repin {
-			unpin(cx.ui, s);
 			let presented = Props(node.props())
 				.obj("presentation")
 				.map_or(&[][..], |p| p.arr("rows"));
@@ -937,14 +996,14 @@ fn pinned(rows: &[Placed], off: f32, cap: usize) -> Vec<usize> {
 }
 
 /// Pane `pane`'s drawn rows, px down from its top.
-fn placed<A: 'static>(ui: &Ui<A>, pane: NodeId, rows: &HashMap<String, DrawnRow>) -> Vec<Placed> {
-	let origin = ui.rect_now(pane).y;
+fn placed(ui: &Document, pane: NodeId, rows: &HashMap<String, DrawnRow>) -> Vec<Placed> {
+	let origin = ui.rect_now(pane).raw().y;
 	ui.children(pane)
 		.iter()
 		.filter_map(|&row| {
 			let key = ui.node(row).attr("data-row".into())?.text()?.into_owned();
 			let depth = rows.get(&key)?.value["depth"].as_u64().unwrap_or(0);
-			let rect = ui.rect_now(row);
+			let rect = ui.rect_now(row).raw();
 			let scope = ["head", "mid", "tail"]
 				.iter()
 				.any(|role| ui.has_class(row, role));
@@ -961,7 +1020,7 @@ fn placed<A: 'static>(ui: &Ui<A>, pane: NodeId, rows: &HashMap<String, DrawnRow>
 }
 
 /// Scrolls each pane to its [`Window::off`].
-fn scroll_panes<A: HasUi>(cx: &mut Cx<'_, A>, s: &Shell) {
+fn scroll_panes(cx: &mut Cx<'_>, s: &Shell) {
 	for (pane, off) in s.panes.into_iter().zip(s.window.off) {
 		if let Some(pane) = pane {
 			cx.ui
@@ -973,35 +1032,52 @@ fn scroll_panes<A: HasUi>(cx: &mut Cx<'_, A>, s: &Shell) {
 
 /// Draws the pinned scope heads ([`Window::pins`]) from the presentation's
 /// `rows`: copies of the visual rows, outermost first.
-fn draw_pins<A: HasUi>(cx: &mut Cx<'_, A>, s: &mut Shell, id: &str, rows: &[Value]) {
+fn draw_pins(cx: &mut Cx<'_>, s: &mut Shell, id: &str, rows: &[Value]) {
 	let Some(pins) = s.pins else {
 		return;
 	};
 	let ids = std::mem::take(&mut s.window.pins);
+	let mut kept = Vec::with_capacity(ids.len());
 	for pin in &ids {
 		if let Some(row) = rows.iter().find(|row| row["id"].as_str() == Some(pin)) {
-			draw_row(cx, pins, row, s, id, "pin");
+			kept.push(draw_row(cx, pins, row, s, id, "pin").0);
+		}
+	}
+	// A copy keeps its element while its row stays pinned (its links and
+	// tooltips with it); the rows unpinned leave, and the rest stand in the
+	// pins' order, outermost first.
+	s.rows.retain(|key, drawn| {
+		let stays = !key.starts_with("pin/") || kept.contains(&drawn.el);
+		if !stays {
+			cx.ui.remove(drawn.el);
+		}
+		stays
+	});
+	for (i, &row) in kept.iter().enumerate() {
+		let at = cx.ui.children(pins).get(i).copied();
+		if at != Some(row) {
+			cx.ui.insert_before(pins, row, at);
 		}
 	}
 	s.window.pins = ids;
 }
 
-/// Removes the pinned copies and what tracked them.
-fn unpin<A: 'static>(ui: &mut Ui<A>, s: &mut Shell) {
+/// Removes the pinned copies and what tracked them, as the body they copy
+/// is built anew for another shape.
+fn unpin(ui: &mut Document, s: &mut Shell) {
 	let Some(pins) = s.pins else {
 		return;
 	};
-	ui.clear_children(pins);
+	for c in ui.children(pins).to_vec() {
+		if ui.node(c).pseudo.is_none() {
+			ui.remove(c);
+		}
+	}
 	s.rows.retain(|key, _| !key.starts_with("pin/"));
 }
 
 /// Mounts the inspector's replay controls, replay message and output.
-fn mount_inspector<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	root: NodeId,
-	shell: &mut Shell,
-	id: &str,
-) -> Inspector {
+fn mount_inspector(cx: &mut Cx<'_>, root: NodeId, shell: &mut Shell, id: &str) -> Inspector {
 	let replay = el(cx.ui, root, Tag::Div, "sf-shell-replay");
 	let replay_buttons = el(cx.ui, replay, Tag::Div, "sf-shell-controls");
 	for (name, value) in replay_labels() {
@@ -1018,7 +1094,7 @@ fn mount_inspector<A: HasUi>(
 		if l.length == 0 {
 			return;
 		}
-		let rect = ui.rect(seek);
+		let rect = ui.rect(seek).raw();
 		let fraction = f64::from((ev.x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
 		let cursor = (fraction * f64::from(u32::try_from(l.length).unwrap_or(u32::MAX))).round();
 		action(st, &key, &format!("seek:{cursor:.0}"));
@@ -1056,8 +1132,8 @@ fn execution_node<'a>(segment: &'a Value, row: &'a Value) -> Option<&'a str> {
 
 /// Completion identity is independent of a rendered span: recreated spans
 /// resume the same exact 500ms decay rather than starting it again.
-fn execution_trail<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn execution_trail(
+	cx: &mut Cx<'_>,
 	span: NodeId,
 	segment: &Value,
 	row: &Value,
@@ -1121,8 +1197,8 @@ fn execution_trail<A: HasUi>(
 	}
 }
 
-fn segments<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn segments(
+	cx: &mut Cx<'_>,
 	parent: NodeId,
 	original: bool,
 	values: &[Value],
@@ -1262,8 +1338,8 @@ fn row_failure(value: &Value) -> bool {
 			.any(|segment| segment["state"] == "fail")
 }
 
-fn draw_row<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn draw_row(
+	cx: &mut Cx<'_>,
 	parent: NodeId,
 	value: &Value,
 	shell: &mut Shell,
@@ -1314,8 +1390,8 @@ fn draw_row<A: HasUi>(
 	(row, true)
 }
 
-fn patch_row<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn patch_row(
+	cx: &mut Cx<'_>,
 	drawn: &mut DrawnRow,
 	value: &Value,
 	local: &Rc<RefCell<Local>>,
@@ -1365,16 +1441,12 @@ fn patch_row<A: HasUi>(
 	}
 	let refs = changed("node") || changed("range");
 	if refs && !fresh {
-		// The row itself survives, but the old binding's closures and source
-		// attributes describe a different token.
-		for kind in [EventKind::PointerEnter, EventKind::PointerLeave] {
-			cx.ui.off(row, kind);
-		}
+		// The row itself survives, but its source attributes describe a
+		// different token ([`link`] gives it the new one).
 		for attr in ["data-node", "data-range"] {
 			cx.ui.remove_attr(row, attr);
 		}
 		let mut local = local.borrow_mut();
-		local.links.retain(|link| link.el != row);
 		local.hovered.retain(|(el, ..)| *el != row);
 		cx.ui.remove_class(row, "linked");
 	}
@@ -1406,9 +1478,14 @@ fn patch_row<A: HasUi>(
 		}
 	}
 	if refs || changed("effects") {
-		cx.ui.clear_children(drawn.effects);
-		for effect in row_values(value, "effects") {
-			let chip = el(cx.ui, drawn.effects, Tag::Span, "sf-shell-effect");
+		// By place: a chip keeps its element (its link and tooltip with it).
+		let effects = row_values(value, "effects").iter().enumerate();
+		let chips = view::keyed_rows(cx.ui, drawn.effects, effects, |doc, _| {
+			let chip = doc.create(Tag::Span);
+			doc.add_class(chip, "sf-shell-effect");
+			chip
+		});
+		for (chip, effect) in chips {
 			cx.ui
 				.set_text(chip, effect["glyph"].as_str().unwrap_or_default());
 			let detail = format!(
@@ -1434,7 +1511,11 @@ fn patch_row<A: HasUi>(
 			.into_iter()
 			.any(changed)
 	{
-		cx.ui.clear_children(drawn.text);
+		for c in cx.ui.children(drawn.text).to_vec() {
+			if cx.ui.node(c).pseudo.is_none() {
+				cx.ui.remove(c);
+			}
+		}
 		segments(cx, drawn.text, original, code, local, id, value, trails);
 	}
 	// Setter notes can move without retokenizing the source. The original
@@ -1459,15 +1540,14 @@ fn patch_row<A: HasUi>(
 	}
 }
 
-fn draw_notes<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn draw_notes(
+	cx: &mut Cx<'_>,
 	notes: NodeId,
 	value: &Value,
 	local: &Rc<RefCell<Local>>,
 	id: &str,
 	cell: f32,
 ) {
-	cx.ui.clear_children(notes);
 	let steps = local.borrow().steps;
 	let annotations = row_values(value, "annotations");
 	// The first note's prefix: its name, separator, value and one rounding
@@ -1486,11 +1566,22 @@ fn draw_notes<A: HasUi>(
 			.var("--sv-note-min", Length::Px(cells(cell, name_cells + 4 + value_cells)));
 	}
 	let row_reference = Reference::read(value);
-	for annotation in annotations {
+	// By place: a note keeps its element (its link and tooltip with it) as
+	// its value moves on.
+	let drawn = view::keyed_rows(cx.ui, notes, annotations.iter().enumerate(), |doc, _| {
+		let note = doc.create(Tag::Span);
+		doc.add_class(note, "sf-shell-annotation");
+		for class in ["tk-variable", "tk-operator", "tk-string"] {
+			let part = doc.create(Tag::Span);
+			doc.add_class(part, class);
+			doc.append(note, part);
+		}
+		note
+	});
+	for (note, annotation) in drawn {
 		let name = annotation["name"].as_str().unwrap_or_default();
 		let recorded = annotation["value"].as_str().unwrap_or_default();
 		let preview = note_value(recorded);
-		let note = el(cx.ui, notes, Tag::Span, "sf-shell-annotation");
 		// It starts at its name, separator and one cell for the value's
 		// ellipsis and grows to its whole width (CSS `max-width:
 		// max-content` does not bound a flex item), plus a pixel: text
@@ -1502,18 +1593,19 @@ fn draw_notes<A: HasUi>(
 			.var("--sv-name-min", Length::Px(cells(cell, name_cells + 4)))
 			.var("--sv-note-max", Length::Px(cells(cell, whole) + 1.0));
 		cx.ui.set_attr(note, "data-watch", name.to_owned());
-		if let Some(scope) = annotation["scopeId"].as_str() {
-			cx.ui.set_attr(note, "data-scope", scope.to_owned());
+		match annotation["scopeId"].as_str() {
+			Some(scope) => cx.ui.set_attr(note, "data-scope", scope.to_owned()),
+			None => cx.ui.remove_attr(note, "data-scope"),
 		}
-		if let Some(seq) = annotation["setterSeq"].as_u64() {
-			cx.ui.set_attr(note, "data-setter-seq", seq.to_string());
+		match annotation["setterSeq"].as_u64() {
+			Some(seq) => cx.ui.set_attr(note, "data-setter-seq", seq.to_string()),
+			None => cx.ui.remove_attr(note, "data-setter-seq"),
 		}
-		let variable = el(cx.ui, note, Tag::Span, "tk-variable");
-		cx.ui.set_text(variable, name);
-		let equals = el(cx.ui, note, Tag::Span, "tk-operator");
-		cx.ui.set_text(equals, " = ");
-		let literal = el(cx.ui, note, Tag::Span, "tk-string");
-		cx.ui.set_text(literal, &preview);
+		if let &[variable, equals, literal] = cx.ui.children(note) {
+			cx.ui.set_text(variable, name);
+			cx.ui.set_text(equals, " = ");
+			cx.ui.set_text(literal, &preview);
+		}
 		let mut detail = format!("{name} = {recorded}");
 		if let Some(scope) = annotation["scope"].as_str() {
 			let _ = write!(detail, "\nScope: {scope}");
@@ -1534,8 +1626,8 @@ fn draw_notes<A: HasUi>(
 
 /// Binds an effect chip or a note: its `detail` only as the tooltip in step
 /// mode (no details panel there), else a [`link`] opening the details.
-fn tip_or_link<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn tip_or_link(
+	cx: &mut Cx<'_>,
 	element: NodeId,
 	original: bool,
 	reference: Reference,
@@ -1589,7 +1681,7 @@ fn cells(cell: f32, n: usize) -> f32 {
 /// Keeps the switch's room at the end of row `lead` ([`Shell::lead`];
 /// a redrawn row loses its spacer, so it is re-added). Split panes reserve it
 /// in CSS instead.
-fn reserve_tools<A: 'static>(ui: &mut Ui<A>, shell: &mut Shell, lead: Option<NodeId>) {
+fn reserve_tools(ui: &mut Document, shell: &mut Shell, lead: Option<NodeId>) {
 	if let Some(gap) = shell.tools_gap {
 		let placed = lead
 			.is_some_and(|row| ui.parent(gap) == Some(row) && ui.children(row).last() == Some(&gap));
@@ -1610,7 +1702,7 @@ fn reserve_tools<A: 'static>(ui: &mut Ui<A>, shell: &mut Shell, lead: Option<Nod
 
 /// Reconcile row membership separately from payloads. A streaming tail can
 /// grow, shrink or retokenize without replacing the preceding rows.
-fn sync_rows<A: HasUi>(cx: &mut Cx<'_, A>, shell: &mut Shell, id: &str, values: [&[Value]; 2]) {
+fn sync_rows(cx: &mut Cx<'_>, shell: &mut Shell, id: &str, values: [&[Value]; 2]) {
 	shell.seen = !shell.seen;
 	let mut order = std::mem::take(&mut shell.order);
 	for (i, rows) in values.into_iter().enumerate() {
@@ -1642,10 +1734,7 @@ fn sync_rows<A: HasUi>(cx: &mut Cx<'_, A>, shell: &mut Shell, id: &str, values: 
 }
 
 /// Draws Raw/Pseudo semantic rows; parsing and execution remain host-owned.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let props = Props(node.props());
 	let root = m.el;
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
@@ -1864,7 +1953,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	};
 	if shell.shape != Some(shape) {
-		cx.ui.clear_children(body);
+		for c in cx.ui.children(body).to_vec() {
+			if cx.ui.node(c).pseudo.is_none() {
+				cx.ui.remove(c);
+			}
+		}
 		unpin(cx.ui, shell);
 		shell.rows.clear();
 		shell.window.pins.clear();

@@ -16,7 +16,7 @@ impl Grid {
 	}
 
 	/// Marks the cells and every mirror for repaint.
-	pub(super) fn repaint<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub(super) fn repaint(&self, ui: &mut Document) {
 		ui.mark_paint(self.drawn.rows_el);
 		for &mirror in &self.drawn.mirrors {
 			if ui.contains(mirror) {
@@ -26,7 +26,7 @@ impl Grid {
 	}
 
 	/// Forgets everything drawn (a restarted program, another terminal).
-	pub fn reset<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn reset(&mut self, ui: &mut Document) {
 		ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
 			cells.frame.rows.clear();
 			cells.frame.tops.clear();
@@ -65,7 +65,7 @@ impl Grid {
 	/// rule reading it off the root has every element of the view checked
 	/// against it when it flips, 10 to 16 ms of a frame in a long chat on a
 	/// phone, as a flick passes the last screen or reaches the end.
-	fn state_class<A: 'static>(&self, ui: &mut Ui<A>, class: &str, on: bool) {
+	fn state_class(&self, ui: &mut Document, class: &str, on: bool) {
 		ui.toggle_class(self.root, class, on);
 		ui.toggle_class(self.pill.el, class, on);
 		if let Some(inline) = &self.fingers.inline {
@@ -78,8 +78,8 @@ impl Grid {
 	/// shows) and redraws the rows whose runs changed, the blocks, the
 	/// cursor and the back-to-live pill from `term`. It moves `term`'s
 	/// display offset to the rows the viewport needs.
-	pub fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
-		let _span = tracing::trace_span!("grid_update", id = self.id).entered();
+	pub fn draw(&mut self, ui: &mut Document, term: &mut Terminal) {
+		let _span = tracing::trace_span!("grid_update", root = ?self.root).entered();
 		let Some(m) = self.sizing.metrics else {
 			return;
 		};
@@ -216,7 +216,10 @@ impl Grid {
 		drop(cells);
 		let cell = term.screen().cell_size();
 		let layers = term.screen_mut().layers();
-		let pictures = self.drawn.uploads.pictures(ui, &layers, cell, m, &tops);
+		let pictures = self
+			.drawn
+			.uploads
+			.pictures(ui, self.root, &layers, cell, m, &tops);
 		let screen = term.screen();
 		let drawn = screen.shown();
 		let Some(mut cells) = ui.painted_mut::<Cells>(self.drawn.rows_el) else {
@@ -423,7 +426,7 @@ impl Grid {
 	/// Whether the program works on its last mark's turn (omp mid-turn):
 	/// on a phone the back pill names that turn ("● turn 11", counted from
 	/// the marks, [`Grid::set_marks`]).
-	pub fn set_live<A: 'static>(&mut self, ui: &mut Ui<A>, live: bool) {
+	pub fn set_live(&mut self, ui: &mut Document, live: bool) {
 		if live != self.pill.live {
 			self.pill.live = live;
 			self.sync_turn(ui);
@@ -432,7 +435,7 @@ impl Grid {
 
 	/// Shows the live turn in the back pill: the count of marks while the
 	/// program works, nothing otherwise (`.tv.live`).
-	fn sync_turn<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn sync_turn(&mut self, ui: &mut Document) {
 		let turns = if self.pill.live {
 			self.surfaces.blocks.iter().map(|b| b.marks.len()).sum()
 		} else {
@@ -450,12 +453,7 @@ impl Grid {
 	/// Emphasizes the search hit at (range row, column, columns) — the
 	/// find's current match, in [`stencil_term::Screen::marker_hits`]'s
 	/// terms — or none; it follows the view as it scrolls.
-	pub fn set_hit<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		term: &mut Terminal,
-		hit: Option<(i64, u16, u16)>,
-	) {
+	pub fn set_hit(&mut self, ui: &mut Document, term: &mut Terminal, hit: Option<(i64, u16, u16)>) {
 		self.drawn.hit = hit;
 		self.draw(ui, term);
 	}
@@ -463,9 +461,9 @@ impl Grid {
 	/// Keeps `.tv-hitpulse` over the find's current match (visible `hit`):
 	/// a new match pops in (`.on`, restarted by alternating `.a`/`.b`, as the
 	/// copy feedback does), a scrolled one only follows.
-	fn sync_pulse<A: 'static>(
+	fn sync_pulse(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		hit: Option<(u16, u16, u16)>,
 		moved: bool,
 		m: Metrics,
@@ -506,7 +504,7 @@ impl Grid {
 	/// breaking around descenders as the DOM's `text-decoration-skip-ink:
 	/// auto` does; empty takes it away. The host places it again when the
 	/// view scrolls or the screen changes under it.
-	pub fn set_links<A: 'static>(&mut self, ui: &mut Ui<A>, cells: &[(u16, u16, u16)]) {
+	pub fn set_links(&mut self, ui: &mut Document, cells: &[(u16, u16, u16)]) {
 		let changed = ui
 			.painted_mut::<Cells>(self.drawn.rows_el)
 			.is_some_and(|mut painted| {
@@ -525,28 +523,38 @@ impl Grid {
 
 	/// The viewport rectangle of the emphasized search hit while it is on
 	/// screen.
-	pub fn hit_rect<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
+	pub fn hit_rect(&self, ui: &Document) -> Option<gfx::Rect> {
 		let (row, col, cols) = ui.painted::<Cells>(self.drawn.rows_el)?.frame.hit?;
 		self.cell_rect(ui, row, col, cols)
 	}
 
-	/// The viewport rectangle of `cols` cells from visible (`row`, `col`),
-	/// once the cell is measured (hosts place overlays on cells with it).
-	pub fn cell_rect<A: 'static>(
+	/// The last layout's viewport rectangle of `cols` cells from visible
+	/// (`row`, `col`), once the cell is measured.
+	pub fn cell_rect(&self, ui: &Document, row: u16, col: u16, cols: u16) -> Option<gfx::Rect> {
+		let (node, rect) = self.cell_anchor(ui, row, col, cols)?;
+		// Hosts still take an untyped window rectangle.
+		Some(ui.map_box_rect(node, rect).raw())
+	}
+
+	/// Returns a caret anchor without flushing. Cell metrics are laid-out
+	/// pixels (already sized by the terminal font); the engine projects them
+	/// through the pane's scroll and transforms in its final layout pass.
+	pub fn cell_anchor(
 		&self,
-		ui: &mut Ui<A>,
+		doc: &Document,
 		row: u16,
 		col: u16,
 		cols: u16,
-	) -> Option<gfx::Rect> {
+	) -> Option<(NodeId, stencil_ui::PxRect<stencil_ui::LocalPx>)> {
 		let m = self.sizing.metrics?;
-		let origin = ui.rect(self.drawn.rows_el);
-		let zoom = self.zoom(ui);
-		Some(gfx::Rect::new(
-			origin.x + f32::from(col) * m.w * zoom,
-			origin.y + self.row_top(ui, row) * zoom,
-			f32::from(cols) * m.w * zoom,
-			m.h * zoom,
+		Some((
+			self.drawn.rows_el,
+			stencil_ui::PxRect::new(gfx::Rect::new(
+				f32::from(col) * m.w,
+				self.row_top(doc, row),
+				f32::from(cols) * m.w,
+				m.h,
+			)),
 		))
 	}
 
@@ -556,7 +564,7 @@ impl Grid {
 	/// surface owning the pane shows no row around its anchor) and not under
 	/// a screen surface's cover. [`Grid::cell_rect`] places hidden rows too;
 	/// hosts marking text check this first.
-	pub fn row_shows<A: 'static>(&self, ui: &Ui<A>, row: u16, offset: usize) -> bool {
+	pub fn row_shows(&self, ui: &Document, row: u16, offset: usize) -> bool {
 		let Some(m) = self.sizing.metrics else {
 			return false;
 		};
@@ -573,13 +581,8 @@ impl Grid {
 	/// scroll edge easing, or an echo prediction awaiting judging); the
 	/// cursor's next blink and the bar's and the chip's timeouts are
 	/// wake-ups instead ([`stencil_ui::Document::wake_at`]).
-	pub fn tick<A: TermHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		term: Option<&mut Terminal>,
-		window: bool,
-	) -> bool {
-		let _span = tracing::trace_span!("grid_tick", id = self.id).entered();
+	pub fn tick(&mut self, ui: &mut Document, term: Option<&mut Terminal>, window: bool) -> bool {
+		let _span = tracing::trace_span!("grid_tick", root = ?self.root).entered();
 		self.cursor.window = window;
 		let recomposed = ui.node(self.typing.input).input().preedit() != self.typing.preedit.as_ref();
 		if let Some(term) = term {
@@ -616,7 +619,7 @@ impl Grid {
 			self.flash.copied = 0.0;
 			ui.remove_class(self.flash.chip, "on");
 			ui.remove_class(self.flash.flashes, "on");
-			ui.clear_children(self.flash.flashes);
+			copy::set_flashes(ui, self.flash.flashes, &[]);
 		}
 		// Past its time the bar waits for the grab's release (an event).
 		for due in [self.track.bar_until, self.flash.copied] {
@@ -644,7 +647,7 @@ impl Grid {
 	/// Moves the shown kitty graphics animations to the current frame on the
 	/// document clock, redrawing when one changed, and wakes the document
 	/// when the next is due.
-	fn animate<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+	fn animate(&mut self, ui: &mut Document, term: &mut Terminal) {
 		if self.drawn.anim_due > ui.now {
 			ui.wake_at(self.drawn.anim_due);
 			return;

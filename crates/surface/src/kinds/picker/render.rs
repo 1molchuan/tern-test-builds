@@ -1,8 +1,12 @@
 //! Drawing the picker from its props: the render pass and its section painters.
 
+use std::{cell::RefCell, rc::Rc};
+
 use stencil_i18n::tr;
+use stencil_kit::{Tab, Tabs, TabsAction};
 
 use super::*;
+use crate::kinds::editor;
 
 // ---------------------------------------------------------------- render
 
@@ -13,6 +17,158 @@ fn changed(drawn: &mut HashMap<&'static str, Value>, key: &'static str, v: &Valu
 	}
 	drawn.insert(key, v.clone());
 	true
+}
+
+/// The search line's mounted nodes ([`draw_search`]): the query before the
+/// caret, the caret, then the query after it — or, an empty query, the
+/// placeholder. They are patched in place across a changed query, caret or
+/// placeholder, so the field's element, its caret and the bar's completion
+/// ([`super::bar::Bar::complete`]) survive; only a node the new shape lacks
+/// is dropped, one it needs mounted.
+#[derive(Default)]
+pub(super) struct SearchLine {
+	/// The query before the caret, or whole while it is selected (`all`,
+	/// `.q.sel`).
+	before: Option<NodeId>,
+	/// The caret, absent while the query is selected whole.
+	caret:  Option<NodeId>,
+	/// The query after the caret (`.q`), else the placeholder (`.ph`).
+	after:  Option<NodeId>,
+}
+
+/// Draws the query `q` into the search line `dom.search`: split around its
+/// caret (`cursor`, a UTF-16 offset; else at the end), or, an empty query, the
+/// caret and the placeholder `ph`; the whole query as one selection (`all`,
+/// no caret). The line's nodes are kept across a changed query, caret or
+/// placeholder ([`SearchLine`]), so the field survives.
+pub(super) fn draw_search(
+	ui: &mut Document,
+	dom: Dom,
+	ps: &mut PickerState,
+	q: &str,
+	cursor: Option<usize>,
+	all: bool,
+	ph: &str,
+) {
+	let at = cursor
+		.map_or(q.len(), |c| editor::utf16_to_byte(q, c))
+		.min(q.len());
+	// An empty query draws the placeholder in the after span; `all` the whole
+	// query in the before span with no caret.
+	let (before, after, after_ph) = if all {
+		(q, "", false)
+	} else if q.is_empty() {
+		("", ph, true)
+	} else {
+		let (b, a) = q.split_at(at);
+		(b, a, false)
+	};
+	// The bar's completion lives at the line's end and stays after our spans.
+	let ghost = ui
+		.children(dom.search)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "pk-sb-gh"));
+	match (before.is_empty(), ps.search_line.before) {
+		(false, Some(n)) => {
+			ui.set_text(n, before);
+			ui.toggle_class(n, "sel", all);
+		},
+		(false, None) => {
+			let n = el(ui, dom.search, Tag::Span, "q");
+			ui.append_text(n, before);
+			ui.toggle_class(n, "sel", all);
+			let at = ps.search_line.caret.or(ps.search_line.after).or(ghost);
+			ui.insert_before(dom.search, n, at);
+			ps.search_line.before = Some(n);
+		},
+		(true, Some(n)) => {
+			ui.remove(n);
+			ps.search_line.before = None;
+		},
+		(true, None) => {},
+	}
+	match (!all, ps.search_line.caret) {
+		(true, None) => {
+			let n = el(ui, dom.search, Tag::Span, "caret");
+			let at = ps.search_line.after.or(ghost);
+			ui.insert_before(dom.search, n, at);
+			ps.search_line.caret = Some(n);
+		},
+		(false, Some(n)) => {
+			ui.remove(n);
+			ps.search_line.caret = None;
+		},
+		_ => {},
+	}
+	match (after.is_empty(), ps.search_line.after) {
+		(false, Some(n)) => {
+			ui.toggle_class(n, "ph", after_ph);
+			ui.toggle_class(n, "q", !after_ph);
+			ui.set_text(n, after);
+		},
+		(false, None) => {
+			let n = el(ui, dom.search, Tag::Span, if after_ph { "ph" } else { "q" });
+			ui.append_text(n, after);
+			ui.insert_before(dom.search, n, ghost);
+			ps.search_line.after = Some(n);
+		},
+		(true, Some(n)) => {
+			ui.remove(n);
+			ps.search_line.after = None;
+		},
+		(true, None) => {},
+	}
+}
+
+/// The confirm strip's content: its trash mark, its text and its two buttons.
+/// Its keys show in their tooltips (the keycaps are hidden, as on the bar's
+/// buttons).
+fn draw_confirm(ui: &mut Document, dom: Dom, c: Props<'_>) {
+	let host = dom.confirm;
+	let label = c
+		.str("label")
+		.map_or_else(|| tr!("picker_render.delete"), std::borrow::Cow::Borrowed);
+	let nodes = view::keyed_rows(
+		ui,
+		host,
+		["icon", "text", "yes", "no"].map(|part| (part, part)),
+		|ui, &part| match part {
+			"icon" => chips::append_icon(ui, host, Icon::Trash),
+			"text" => el(ui, host, Tag::Span, "pk-ct"),
+			_ => {
+				let yes = part == "yes";
+				let b = el(ui, host, Tag::Button, if yes { "pk-btn danger" } else { "pk-btn" });
+				ui.set_attr(b, "data-pk", "act");
+				if yes {
+					ui.append_text(b, &label);
+				} else {
+					ui.append_text(b, &tr!("picker_render.keep"));
+				}
+				keycaps(ui, b, &[if yes { "enter" } else { "esc" }.to_owned()]);
+				b
+			},
+		},
+	);
+	for (node, part) in nodes {
+		match part {
+			"text" => text::render(ui, node, &c.text("text")),
+			"yes" => {
+				ui.set_attr(node, "data-v", c.str("act").unwrap_or("confirm").to_owned());
+				ui.set_attr(node, "title", format!("{label}  {}", keys_title(&["enter".to_owned()])));
+				ui.set_text(ui.children(node)[0], &label);
+			},
+			"no" => {
+				ui.set_attr(node, "data-v", "cancel");
+				ui.set_attr(
+					node,
+					"title",
+					tr!("picker_render.keep_shortcut", keys = keys_title(&["esc".to_owned()])),
+				);
+			},
+			_ => {},
+		}
+	}
 }
 
 /// The range (UTF-16 offsets) of the anchor editor's text the query is
@@ -26,15 +182,15 @@ fn anchor_query(anchor: Option<&Value>) -> Option<(usize, usize)> {
 
 /// Stops the rows' `elapsed` timers as the picker's element goes, and
 /// gives its anchor editor the text its bar showed back.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
+pub fn unmount(ui: &mut Document, st: &mut State, m: &Mounted) {
 	let Some(ps) = m.get::<PickerState>() else {
 		return;
 	};
 	if ps.elides {
 		view::elide(ui, st, None);
 	}
-	for (k, row) in ps.rows.iter().enumerate() {
-		stop_timers(&mut st.clocks.timers, &ps.id, ps.first + k, row.timed);
+	for (&key, row) in &ps.rows {
+		stop_timers(&mut st.clocks.timers, &ps.id, key, row.timed);
 	}
 	if let Some(ph) = &ps.phone {
 		picker_phone::unmount(st, &ps.id, ph);
@@ -42,7 +198,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 }
 
 /// Builds or patches a picker.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let root = m.el;
 	let dom = if let Some(dom) = m.get::<PickerState>().and_then(|ps| ps.dom) {
 		dom
@@ -78,10 +234,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	cx.st.track_items(dom.rows);
 	cx.ui
 		.toggle_class(dom.pv_empty, "sf-hidden", !node.children().is_empty());
-	if !pass.props {
-		return;
-	}
 	let p = Props(node.props());
+	let rc = Rc::clone(cx.rc);
 	let ui = &mut *cx.ui;
 	// `title` is the sheet's heading here, not the common tooltip.
 	ui.remove_attr(root, "title");
@@ -224,44 +378,57 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(root, &format!("st-{s}"), s == state);
 	}
 
-	// Head.
-	if changed(
-		&mut ps.drawn,
-		"head",
-		&json!([get("title"), get("subtitle"), get("icon"), get("placeholder"), get("noun")]),
-	) {
+	// Head: the icon, the title's spans and the sheet's label each patch
+	// alone, so a changed icon or placeholder keeps the title's spans (and
+	// their element). Without a title the head is the icon and the search
+	// alone; the placeholder (else the noun) names the sheet.
+	if changed(&mut ps.drawn, "head", get("icon")) {
 		let icon = if ps.inline {
 			Some(Icon::Search)
 		} else {
 			p.str("icon").and_then(icons::named).or(Some(Icon::List))
 		};
 		chips::set_icon(ui, dom.icon, icon);
-		ui.clear_children(dom.title);
-		// Without a title the head is the icon and the search alone; the
-		// placeholder (else the noun) names the sheet.
+	}
+	let titled = changed(&mut ps.drawn, "title", &json!([get("title"), get("subtitle")]));
+	let labelled = changed(
+		&mut ps.drawn,
+		"aria",
+		&json!([get("placeholder"), get("noun"), get("title"), get("subtitle")]),
+	);
+	if titled || labelled {
 		let title = p.text("title");
 		let sub = p.text("subtitle");
 		let plain = text::plain(&title);
 		let untitled = plain.is_empty();
-		ui.toggle_class(root, "no-title", untitled);
-		ui.toggle_class(dom.title, "sf-hidden", untitled);
-		if untitled {
-			let name = p
-				.str("placeholder")
-				.or_else(|| p.str("noun"))
-				.unwrap_or_default();
-			ui.set_attr(dom.sheet, "aria-label", name.trim_end_matches('…').to_owned());
-		} else {
-			let t = el(ui, dom.title, Tag::Span, "t");
-			text::append(ui, t, &title);
-			if sub.is_empty() {
+		if titled {
+			ui.toggle_class(root, "no-title", untitled);
+			ui.toggle_class(dom.title, "sf-hidden", untitled);
+			let parts = [
+				(!untitled).then_some((Tag::Span, "t")),
+				(!untitled && !sub.is_empty()).then_some((Tag::Span, "sub")),
+			];
+			for (node, part) in view::slots(ui, dom.title, parts.into_iter().flatten()) {
+				text::render(ui, node, if part == "t" { &title } else { &sub });
+			}
+			if untitled {
+				ui.remove_attr(dom.title, "title");
+			} else if sub.is_empty() {
 				ui.set_attr(dom.title, "title", plain.clone());
 			} else {
-				let s = el(ui, dom.title, Tag::Span, "sub");
-				text::append(ui, s, &sub);
 				ui.set_attr(dom.title, "title", format!("{plain} · {}", text::plain(&sub)));
 			}
-			ui.set_attr(dom.sheet, "aria-label", plain);
+		}
+		if labelled {
+			if untitled {
+				let name = p
+					.str("placeholder")
+					.or_else(|| p.str("noun"))
+					.unwrap_or_default();
+				ui.set_attr(dom.sheet, "aria-label", name.trim_end_matches('…').to_owned());
+			} else {
+				ui.set_attr(dom.sheet, "aria-label", plain);
+			}
 		}
 	}
 	let query = p.str("query");
@@ -274,29 +441,24 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		// Without a search an md sheet's head is the title's alone: it wraps
 		// there whole, the subtitle under it (a question with its options).
 		ui.toggle_class(root, "no-query", query.is_none());
-		ui.clear_children(dom.search);
-		// The bar's completion lives in the search line: drawn again with it.
-		ps.drawn.remove("ghost");
 		let q = query.unwrap_or("");
 		ps.filtering = !q.is_empty();
 		ui.toggle_class(root, "filtering", ps.filtering);
 		ps.query = query.map(|q| (q.to_owned(), p.count("cursor")));
 		ps.all = false;
-		if q.is_empty() {
+		let ph = if q.is_empty() {
 			let noun = p.str("noun").unwrap_or("items");
-			let ph = p
-				.str("placeholder")
-				.map_or_else(|| tr!("picker_render.search_noun", noun = noun), str::to_owned);
-			el(ui, dom.search, Tag::Span, "caret");
-			text_el(ui, dom.search, "ph", &ph);
+			p.str("placeholder")
+				.map_or_else(|| tr!("picker_render.search_noun", noun = noun), str::to_owned)
 		} else {
-			draw_query(ui, dom.search, q, p.count("cursor"), false);
-		}
+			String::new()
+		};
+		draw_search(ui, dom, ps, q, p.count("cursor"), false, &ph);
 	}
 
 	// Actions (the head's esc and the backdrop use the one bound to escape).
 	if changed(&mut ps.drawn, "actions", get("actions")) {
-		draw_actions(ui, dom, p.arr("actions"));
+		draw_actions(ui, dom, p.arr("actions"), &mut ps.lists);
 		// New buttons: the next fit measures them unfolded.
 		ps.fold = Fold::None;
 		ps.fold.apply(ui, root);
@@ -313,7 +475,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let rail = scope_style == Some("rail");
 	ui.toggle_class(root, "sc-rail", rail);
 	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail])) {
-		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail);
+		let active = p.str("scope");
+		ps.scopes =
+			draw_scopes(ui, dom, p.arr("scopes"), (active, rail), &mut ps.lists.scopes, &rc, &ps.id);
 	}
 
 	if ps.barred {
@@ -328,7 +492,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// Tabs. A redrawn chip row starts scrolled to its start: the active
 	// chip comes into sight.
 	if changed(&mut ps.drawn, "tabs", &json!([get("tabs"), get("tab")])) {
-		draw_tabs(ui, dom, p.arr("tabs"), p.str("tab"));
+		draw_tabs(ui, dom, p.arr("tabs"), p.str("tab"), &mut ps.tabs_row, &rc, &ps.id);
 		ps.reveal_tab = true;
 	}
 
@@ -364,9 +528,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			let first = ui.children(head).first().copied();
 			ui.insert_before(head, dom.icon, first);
 		}
-		ui.clear_children(dom.colhead);
-		el(ui, dom.colhead, Tag::Span, "pk-ch-fill");
-		draw_heads(ui, dom.colhead, &ps.columns);
+		draw_colhead(ui, dom.colhead, &ps.columns);
 		ps.homed = false;
 		ps.heads = ps.columns.iter().any(|c| !c.head.is_empty());
 		ps.hidden = u32::MAX;
@@ -549,43 +711,23 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		draw_tiles(ui, dom, ps);
 	}
 
-	// Confirm strip over the selected row.
-	if changed(&mut ps.drawn, "confirm", &json!([get("confirm"), get("selected"), ps.generation])) {
-		let confirm = p.obj("confirm");
-		let at = ps.selected_index();
-		ps.confirm = confirm.is_some() && at.is_some();
-		ui.toggle_class(dom.rows, "confirming", ps.confirm);
-		ui.toggle_class(dom.confirm, "sf-hidden", !ps.confirm);
-		ui.clear_children(dom.confirm);
-		if let (Some(c), Some(i)) = (confirm, at) {
-			let top = ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom);
-			ui.style(dom.confirm)
-				.set(P::Top, top)
-				.set(P::Height, ps.entry_h(i));
-			chips::append_icon(ui, dom.confirm, Icon::Trash);
-			let t = el(ui, dom.confirm, Tag::Span, "pk-ct");
-			text::append(ui, t, &c.text("text"));
-			// Their keys show in their tooltips (the keycaps are hidden, as
-			// on the bar's buttons).
-			let label = c
-				.str("label")
-				.map_or_else(|| tr!("picker_render.delete"), std::borrow::Cow::Borrowed);
-			let yes = el(ui, dom.confirm, Tag::Button, "pk-btn danger");
-			ui.set_attr(yes, "data-pk", "act");
-			ui.set_attr(yes, "data-v", c.str("act").unwrap_or("confirm").to_owned());
-			ui.set_attr(yes, "title", format!("{label}  {}", keys_title(&["enter".to_owned()])));
-			ui.append_text(yes, &label);
-			keycaps(ui, yes, &["enter".to_owned()]);
-			let no = el(ui, dom.confirm, Tag::Button, "pk-btn");
-			ui.set_attr(no, "data-pk", "act");
-			ui.set_attr(no, "data-v", "cancel");
-			ui.set_attr(
-				no,
-				"title",
-				tr!("picker_render.keep_shortcut", keys = keys_title(&["esc".to_owned()])),
-			);
-			ui.append_text(no, &tr!("picker_render.keep"));
-			keycaps(ui, no, &["esc".to_owned()]);
+	// Confirm strip over the selected row: it slides with the selection, its
+	// buttons rebuilt only when its own props change (so they keep focus).
+	let confirm = p.obj("confirm");
+	let at = ps.selected_index();
+	let showing = confirm.is_some() && at.is_some();
+	if showing != ps.confirm {
+		ps.confirm = showing;
+		ui.toggle_class(dom.rows, "confirming", showing);
+		ui.toggle_class(dom.confirm, "sf-hidden", !showing);
+	}
+	if let (Some(c), Some(i)) = (confirm, at) {
+		let top = ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom);
+		ui.style(dom.confirm)
+			.set(P::Top, top)
+			.set(P::Height, ps.entry_h(i));
+		if changed(&mut ps.drawn, "confirm", get("confirm")) {
+			draw_confirm(ui, dom, c);
 		}
 	}
 
@@ -658,7 +800,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 	// Strip, level.
 	if changed(&mut ps.drawn, "strip", get("strip")) {
-		draw_strip(ui, dom, p.obj("strip"));
+		draw_strip(ui, dom, p.obj("strip"), &mut ps.lists.strip);
 	}
 	if changed(&mut ps.drawn, "level", get("level"))
 		&& let Some(lv) = &mut ps.level
@@ -709,69 +851,177 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	crate::agents::picker(cx, node, root);
 }
 
+/// The column head row (`span.pk-ch-fill`, `span.pk-facts` with a head per
+/// column, the current mark's `span.pk-cur`): its parts built once, a head
+/// keyed by its column's id in its place and format, so a column kept
+/// keeps its head and only its label is written again.
+fn draw_colhead(ui: &mut Document, colhead: NodeId, columns: &[Column]) {
+	let facts = match *ui.children(colhead) {
+		[_, facts, _] => facts,
+		_ => {
+			#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+			enum ColHeadPart {
+				Fill,
+				Facts,
+				Cur,
+			}
+			let mut facts_out = colhead;
+			ui.reconcile_children(
+				colhead,
+				[
+					(colhead, ColHeadPart::Fill, ()),
+					(colhead, ColHeadPart::Facts, ()),
+					(colhead, ColHeadPart::Cur, ()),
+				],
+				|doc, p, &part, ()| match part {
+					ColHeadPart::Fill => el(doc, p, Tag::Span, "pk-ch-fill"),
+					ColHeadPart::Facts => {
+						let facts = el(doc, p, Tag::Span, "pk-facts");
+						doc.set_attr(facts, "aria-hidden", "true");
+						facts_out = facts;
+						facts
+					},
+					ColHeadPart::Cur => el(doc, p, Tag::Span, "pk-cur"),
+				},
+				|_, _, _, ()| {},
+			);
+			facts_out
+		},
+	};
+	let heads = columns
+		.iter()
+		.enumerate()
+		.map(|(i, c)| ((c.id.clone(), i, c.fmt.class()), c.head.as_str()));
+	let heads = view::keyed_rows(ui, facts, heads, |doc, _| doc.create(Tag::Span));
+	for (i, (h, head)) in heads.into_iter().enumerate() {
+		ui.add_class(h, "pk-fact");
+		ui.add_class(h, "pk-fh");
+		ui.add_class(h, &format!("c{i}"));
+		if let Some(fmt) = columns
+			.get(i)
+			.map(|c| c.fmt.class())
+			.filter(|f| !f.is_empty())
+		{
+			ui.add_class(h, fmt);
+		}
+		ui.style(h).text(P::Width, &format!("var(--pk-w{i})"));
+		ui.set_text(h, head);
+	}
+}
+
+/// The sheet's keyed lists as last drawn ([`view::keyed_children`]).
+#[derive(Default)]
+pub(super) struct Lists {
+	/// The bar's buttons by action id, the spacer by `None`
+	/// ([`draw_actions`]).
+	bar:    view::KeyedDrawn<Option<String>, Value>,
+	/// The head's buttons by action id.
+	head:   view::KeyedDrawn<String, Value>,
+	/// The scope column's kit list ([`draw_scopes`]).
+	scopes: ScopesRow,
+	/// The strip's chips by id ([`draw_strip`]): the selected one is
+	/// presentation, patched on the kept chip, not part of the key.
+	strip:  view::KeyedDrawn<String, Value>,
+	/// The tiles by item id, with the id, the item and its facts in column
+	/// order ([`draw_tiles`]).
+	tiles:  view::KeyedDrawn<String, (String, Item, Vec<Option<Fact>>)>,
+}
+
+/// The picker's tab row as drawn: the kit [`Tabs`] root and each tab's label
+/// slot with the spans and count drawn into it.
+#[derive(Default)]
+pub(super) struct TabsRow {
+	root:  Option<NodeId>,
+	drawn: Vec<(NodeId, Vec<Span>, Option<u64>)>,
+}
+
+/// The picker's scope column as drawn: the kit [`Tabs`] root and, per scope,
+/// the label slot its content was drawn into and the scope that content came
+/// from (an unchanged one is left alone).
+#[derive(Default)]
+pub(super) struct ScopesRow {
+	root:  Option<NodeId>,
+	drawn: Vec<(NodeId, Scope)>,
+}
+
+/// An action's `keys`.
+fn action_keys(a: Props<'_>) -> Vec<String> {
+	a.arr("keys")
+		.iter()
+		.filter_map(Value::as_str)
+		.map(str::to_owned)
+		.collect()
+}
+
 /// The action bar (plus the head's esc target). Secondary actions sit on
 /// the left, those flagged `end` on the right, and the primary one last,
 /// in the corner, as in a macOS sheet. The head's esc button shows only
 /// when no bar action is bound to escape, or once a tight bar folds that
-/// action away ([`Fold`]).
-fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
-	ui.clear_children(dom.bar);
-	ui.clear_children(dom.hacts);
+/// action away ([`Fold`]). Buttons are keyed by their action's id
+/// ([`view::keyed_children`]): one whose action did not change keeps its
+/// element untouched (its focus, hover and tooltip with it), one whose
+/// action changed is redrawn in place, and the clicks reach them through
+/// the sheet's `data-pk` delegation.
+fn draw_actions(ui: &mut Document, dom: Dom, actions: &[Value], drawn: &mut Lists) {
 	let mut close = None;
 	let mut folds = false;
 	let mut spacer = false;
-	let mut in_bar = false;
+	let mut bar: Vec<(Option<String>, Value)> = Vec::new();
+	let mut head: Vec<(String, Value)> = Vec::new();
 	let (primary, rest): (Vec<Props<'_>>, Vec<Props<'_>>) = actions
 		.iter()
 		.filter_map(|a| a.as_object().map(Props))
 		.partition(|a| a.flag("primary"));
 	for a in rest.into_iter().chain(primary) {
 		let Some(id) = a.str("id") else { continue };
-		let label = a.str("label").unwrap_or(id);
-		let keys: Vec<String> = a
-			.arr("keys")
-			.iter()
-			.filter_map(Value::as_str)
-			.map(str::to_owned)
-			.collect();
+		let value = Value::Object(a.0.clone());
 		if a.flag("head") {
-			draw_head_action(ui, dom.hacts, a, id, label, &keys);
+			head.push((id.to_owned(), value));
 			continue;
 		}
-		in_bar = true;
-		let escape = keys.iter().any(|k| matches!(k.as_str(), "escape" | "esc"));
+		let escape = action_keys(a)
+			.iter()
+			.any(|k| matches!(k.as_str(), "escape" | "esc"));
 		let primary = a.flag("primary");
 		if escape {
 			close = Some(id.to_owned());
 			folds = !primary;
 		}
 		if (a.flag("end") || primary) && !spacer {
-			el(ui, dom.bar, Tag::Span, "pk-bar-fill");
+			bar.push((None, Value::Null));
 			spacer = true;
 		}
-		let b = el(ui, dom.bar, Tag::Button, "pk-btn");
-		ui.toggle_class(b, "primary", primary);
-		// A tight bar folds this one into the head's esc ([`Fold::Esc`]).
-		ui.toggle_class(b, "esc", escape && !primary);
-		ui.toggle_class(b, "danger", a.flag("danger"));
-		if let Some(on) = a.bool("on") {
-			ui.toggle_class(b, "on", on);
-			ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
+		bar.push((Some(id.to_owned()), value));
+	}
+	let in_bar = bar.iter().any(|(id, _)| id.is_some());
+	let due = view::keyed_children(ui, dom.bar, bar, &mut drawn.bar, |doc, action| {
+		if action.is_null() {
+			let fill = doc.create(Tag::Span);
+			doc.add_class(fill, "pk-bar-fill");
+			return fill;
 		}
-		ui.set_attr(b, "data-pk", "act");
-		ui.set_attr(b, "data-v", id.to_owned());
-		text_el(ui, b, "lbl", label);
-		keycaps(ui, b, &keys);
-		let reason = disabled(a.get("disabled"));
-		let title = match &reason {
-			Some(r) if !r.is_empty() => r.clone(),
-			_ if keys.is_empty() => label.to_owned(),
-			_ => format!("{label}  {}", keys_title(&keys)),
-		};
-		ui.set_attr(b, "title", title);
-		if reason.is_some() {
-			ui.add_class(b, "off");
-			ui.set_attr(b, "aria-disabled", "true");
+		let b = doc.create(Tag::Button);
+		doc.add_class(b, "pk-btn");
+		doc.set_attr(b, "data-pk", "act");
+		let label = doc.create(Tag::Span);
+		doc.add_class(label, "lbl");
+		doc.append(b, label);
+		b
+	});
+	for (b, action) in due {
+		if let Value::Object(a) = &action {
+			draw_bar_action(ui, b, Props(a));
+		}
+	}
+	let due = view::keyed_children(ui, dom.hacts, head, &mut drawn.head, |doc, _| {
+		let b = doc.create(Tag::Button);
+		doc.add_class(b, "pk-hact");
+		doc.set_attr(b, "data-pk", "act");
+		b
+	});
+	for (b, action) in due {
+		if let Value::Object(a) = &action {
+			draw_head_action(ui, b, Props(a));
 		}
 	}
 	ui.toggle_class(dom.bar, "sf-hidden", !in_bar);
@@ -785,29 +1035,66 @@ fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 	ui.set_attr(dom.dim, "data-v", close);
 }
 
+/// Draws bar action `a` on its button `b` (`span.lbl`, then its keys'
+/// chord): primary, folding into the head's esc, danger, `on` pressed,
+/// `disabled` dimmed and silent, the label and keys (or the reason it is
+/// disabled) as tooltip.
+fn draw_bar_action(ui: &mut Document, b: NodeId, a: Props<'_>) {
+	let Some(id) = a.str("id") else { return };
+	let label = a.str("label").unwrap_or(id);
+	let keys = action_keys(a);
+	let escape = keys.iter().any(|k| matches!(k.as_str(), "escape" | "esc"));
+	let primary = a.flag("primary");
+	ui.toggle_class(b, "primary", primary);
+	// A tight bar folds this one into the head's esc ([`Fold::Esc`]).
+	ui.toggle_class(b, "esc", escape && !primary);
+	ui.toggle_class(b, "danger", a.flag("danger"));
+	ui.set_attr(b, "data-v", id.to_owned());
+	if let Some(&l) = ui.children(b).first() {
+		ui.set_text(l, label);
+	}
+	// The chord is one element after the label: drawn again with the keys.
+	if let Some(&chord) = ui.children(b).get(1) {
+		ui.remove(chord);
+	}
+	keycaps(ui, b, &keys);
+	press_state(ui, b, a, label, &keys);
+}
+
 /// Head action `a` (`head: true`): an icon-only button in the head (its
 /// `icon`, else its label's initial), the label and keys as tooltip, `on`
-/// pressed, `disabled` dimmed and silent.
-fn draw_head_action<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	a: Props<'_>,
-	id: &str,
-	label: &str,
-	keys: &[String],
-) {
-	let b = el(ui, parent, Tag::Button, "pk-hact");
-	ui.set_attr(b, "data-pk", "act");
+/// pressed, `disabled` dimmed and silent. Draws on its button `b`.
+fn draw_head_action(ui: &mut Document, b: NodeId, a: Props<'_>) {
+	let Some(id) = a.str("id") else { return };
+	let label = a.str("label").unwrap_or(id);
+	let keys = action_keys(a);
 	ui.set_attr(b, "data-v", id.to_owned());
 	ui.set_attr(b, "aria-label", label.to_owned());
+	// Its face is its one child.
+	if let Some(&face) = ui.children(b).first() {
+		ui.remove(face);
+	}
 	if let Some(icon) = a.str("icon").and_then(icons::named) {
 		chips::append_icon(ui, b, icon);
 	} else {
 		text_el(ui, b, "pk-hact-l", &label.chars().take(1).collect::<String>());
 	}
-	if let Some(on) = a.bool("on") {
-		ui.toggle_class(b, "on", on);
-		ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
+	press_state(ui, b, a, label, &keys);
+}
+
+/// An action button's `on` (pressed), `disabled` (dimmed, silent) and
+/// tooltip (the reason it is disabled, else its label and keys), set or
+/// cleared as the action says now.
+fn press_state(ui: &mut Document, b: NodeId, a: Props<'_>, label: &str, keys: &[String]) {
+	match a.bool("on") {
+		Some(on) => {
+			ui.toggle_class(b, "on", on);
+			ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
+		},
+		None => {
+			ui.remove_class(b, "on");
+			ui.remove_attr(b, "aria-pressed");
+		},
 	}
 	let reason = disabled(a.get("disabled"));
 	let title = match &reason {
@@ -816,111 +1103,331 @@ fn draw_head_action<A: 'static>(
 		_ => format!("{label}  {}", keys_title(keys)),
 	};
 	ui.set_attr(b, "title", title);
+	ui.toggle_class(b, "off", reason.is_some());
 	if reason.is_some() {
-		ui.add_class(b, "off");
 		ui.set_attr(b, "aria-disabled", "true");
+	} else {
+		ui.remove_attr(b, "aria-disabled");
 	}
 }
 
-/// The scope column, or the icon `rail` (group heads become separators,
-/// labels tooltips, and it never folds into the head); returns `(id,
-/// label)` pairs for the narrow menu.
-fn draw_scopes<A: 'static>(
-	ui: &mut Ui<A>,
-	dom: Dom,
-	scopes: &[Value],
-	active: Option<&str>,
-	rail: bool,
-) -> Vec<(String, String)> {
-	ui.clear_children(dom.scopes);
+/// An entry of the scope column ([`draw_scopes`]): a group's heading, a
+/// hairline parting groups, or a scope.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ScopeRow {
+	/// A group's heading (`div.kit-tab-head`, `role=presentation`): the full
+	/// column only.
+	Group(String),
+	/// A separator: a groupless run starts, or in the rail any group.
+	Sep,
+	/// A scope.
+	Scope(Scope),
+}
+
+/// A scope read from its props ([`Scope::read`]): its kit [`Tab`] and the
+/// content of its label slot.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Scope {
+	/// Its stable value (the kit tab's key).
+	pub(super) id:     String,
+	/// Its label spans.
+	pub(super) label:  Vec<Span>,
+	/// Its glyph, when it has no mark.
+	pub(super) icon:   Option<Icon>,
+	/// Its provider/person mark, when it has one.
+	pub(super) mark:   Option<Mark>,
+	/// Its count, when it has one.
+	pub(super) count:  Option<usize>,
+	/// Its status dot's tone.
+	pub(super) dot:    Option<String>,
+	/// Why it is disabled (`Some("")` for a bare `true`), else `None`.
+	pub(super) reason: Option<String>,
+}
+
+impl Scope {
+	/// Reads a scope from its props, `None` without an `id`.
+	fn read(v: &Value) -> Option<Self> {
+		let o = v.as_object()?;
+		let p = Props(o);
+		Some(Self {
+			id:     p.str("id")?.to_owned(),
+			label:  p.text("label"),
+			icon:   p.str("icon").and_then(icons::named),
+			mark:   mark(p.get("mark")),
+			count:  p.count("count"),
+			dot:    tone(p.get("dot")),
+			reason: disabled(p.get("disabled")),
+		})
+	}
+
+	/// Its label text, plain.
+	fn plain(&self) -> String {
+		text::plain(&self.label)
+	}
+
+	/// Its count as the `  N` a label and tooltip append, empty without one.
+	fn count_text(&self) -> String {
+		self
+			.count
+			.map_or_default(|n| format!("  {}", thousands(n as u64)))
+	}
+}
+
+/// Reads the scope column's entries from `scopes`, in order: a group's
+/// heading (in the `rail`, a separator), then its scopes. Also returns each
+/// scope's `(id, label)` for the narrow head's menu.
+pub(super) fn scope_rows(scopes: &[Value], rail: bool) -> (Vec<ScopeRow>, Vec<(String, String)>) {
+	let mut rows = Vec::new();
 	let mut out = Vec::new();
-	let mut group: Option<&str> = None;
-	let mut active_label = None;
-	for s in scopes {
-		let Some(s) = s.as_object().map(Props) else {
+	let mut group: Option<String> = None;
+	for v in scopes {
+		let Some(scope) = Scope::read(v) else {
 			continue;
 		};
-		let Some(id) = s.str("id") else { continue };
-		let g = s.str("group");
-		if g != group {
-			if let Some(g) = g.filter(|_| !rail) {
-				let h = el(ui, dom.scopes, Tag::Div, "pk-sgh");
-				ui.set_attr(h, "role", "presentation");
-				ui.append_text(h, g);
+		let g = v.get("group").and_then(Value::as_str);
+		if g != group.as_deref() {
+			if let Some(g) = g
+				&& !rail
+			{
+				rows.push(ScopeRow::Group(g.to_owned()));
 			} else if !out.is_empty() {
-				el(ui, dom.scopes, Tag::Div, "pk-ssep");
+				rows.push(ScopeRow::Sep);
 			}
-			group = g;
+			group = g.map(str::to_owned);
 		}
-		let label = s.text("label");
-		let plain = text::plain(&label);
-		let row = el(ui, dom.scopes, Tag::Div, "pk-scope nav-row");
-		let on = Some(id) == active;
-		ui.toggle_class(row, "on", on);
-		ui.set_attr(row, "role", "tab");
-		ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
-		ui.set_attr(row, "data-pk", "scope");
-		ui.set_attr(row, "data-v", id.to_owned());
-		if let Some(mark) = mark(s.get("mark")) {
-			draw_mark(ui, row, &mark);
-		} else if let Some(icon) = s.str("icon").and_then(icons::named) {
-			chips::append_icon(ui, row, icon);
+		out.push((scope.id.clone(), format!("{}{}", scope.plain(), scope.count_text())));
+		rows.push(ScopeRow::Scope(scope));
+	}
+	(rows, out)
+}
+
+/// The kit [`Tab`] for a scope entry: a heading, a separator, or the scope's
+/// tab (its label in a slot, disabled when it is locked).
+pub(super) fn scope_tab(row: &ScopeRow) -> Tab {
+	match row {
+		ScopeRow::Group(g) => Tab::heading(g.clone()),
+		ScopeRow::Sep => Tab::separator(),
+		// The slot renders its own label; a fallback text node would sit beside
+		// it.
+		ScopeRow::Scope(s) => Tab::new(s.id.clone(), "")
+			.label_slot()
+			.disabled(s.reason.is_some()),
+	}
+}
+
+/// The scope column, or the icon `rail` (group headings become separators,
+/// labels tooltips, and it never folds into the head); returns `(id, label)`
+/// pairs for the narrow menu. The column is the kit [`Tabs`], vertical and
+/// bare: an unchanged scope keeps its button, label slot, focus, hover and
+/// tooltip (only a changed scope redraws its slot), and a click or key emits
+/// the kit's [`TabsAction::Select`], turned into the picker's `scope`
+/// action. A locked scope keeps its action — the program runs its sign-in
+/// path for it — through the `data-pk` delegation its kit tab cannot bind.
+fn draw_scopes(
+	ui: &mut Document,
+	dom: Dom,
+	scopes: &[Value],
+	(active, rail): (Option<&str>, bool),
+	row: &mut ScopesRow,
+	rc: &Rc<RefCell<State>>,
+	id: &str,
+) -> Vec<(String, String)> {
+	let (rows, out) = scope_rows(scopes, rail);
+	let kit = Tabs::<()>::default()
+		.bare(true)
+		.vertical(true)
+		.tabs(rows.iter().map(scope_tab).collect())
+		.selected(active.unwrap_or_default())
+		.label(tr!("picker_render.scope"))
+		.tab_class("pk-scope nav-row");
+	let root = match row.root {
+		Some(root) => {
+			ui.patch_component::<Tabs<()>>(root, kit);
+			root
+		},
+		None => {
+			let root = ui.mount_component::<Tabs<()>>(dom.scopes, kit);
+			let id = id.to_owned();
+			view::on_action_doc::<TabsAction>(ui, rc, root, move |st, _ui, action| {
+				let TabsAction::Select(value) = action else {
+					return false;
+				};
+				if picker_state(st, &id).is_some_and(|ps| ps.phone.is_some() || ps.tap) {
+					st.out.push(Output::Haptic(Haptic::Selection));
+				}
+				st.event(json!({ "ev": "action", "id": id, "act": "scope", "value": value }));
+				true
+			});
+			row.root = Some(root);
+			root
+		},
+	};
+	// The kit's entries carry the app's own heading and separator classes,
+	// and every scope's slot gets its scope drawn into it. The kit rebuilds
+	// the buttons on any signature change, so resolve them anew each draw.
+	let kids = ui.children(root).to_vec();
+	for &node in &kids {
+		if ui.has_class(node, "kit-tab-head") {
+			ui.add_class(node, "pk-sgh");
+		} else if ui.has_class(node, "kit-tab-sep") {
+			ui.add_class(node, "pk-ssep");
+		}
+	}
+	let buttons: Vec<NodeId> = kids
+		.iter()
+		.copied()
+		.filter(|&n| ui.has_class(n, "kit-tab"))
+		.collect();
+	row.drawn.truncate(buttons.len());
+	let drawn_scopes = rows.iter().filter_map(|r| match r {
+		ScopeRow::Scope(s) => Some(s),
+		_ => None,
+	});
+	for (i, (&button, scope)) in buttons.iter().zip(drawn_scopes).enumerate() {
+		let slot = ui
+			.children(button)
+			.iter()
+			.copied()
+			.find(|&n| ui.has_class(n, "kit-tab-label"))
+			.unwrap_or(button);
+		ui.add_class(slot, "pk-scope-t");
+		ui.set_attr(button, "data-v", scope.id.clone());
+		// A locked scope's kit tab binds no click and the roving keys skip
+		// it; the delegation sends its action the program still runs.
+		let plain = scope.plain();
+		let title = match &scope.reason {
+			Some(reason) => {
+				let reason = if reason.is_empty() {
+					format!("{plain} is unavailable")
+				} else {
+					reason.clone()
+				};
+				Some(format!("{reason}  ⏎"))
+			},
+			None if rail => Some(format!("{plain}{}", scope.count_text())),
+			None => None,
+		};
+		if scope.reason.is_some() {
+			ui.set_attr(button, "data-pk", "scope");
+			ui.set_attr(button, "aria-disabled", "true");
 		} else {
-			el(ui, row, Tag::Span, "pk-mark none");
+			ui.remove_attr(button, "data-pk");
+			ui.remove_attr(button, "aria-disabled");
 		}
-		let l = el(ui, row, Tag::Span, "lbl");
-		text::append(ui, l, &label);
-		let meta = el(ui, row, Tag::Span, "meta");
-		if let Some(dot) = tone(s.get("dot")) {
-			let d = el(ui, meta, Tag::Span, "pk-dot");
-			ui.set_attr(d, "data-tone", dot);
+		match &title {
+			Some(t) => ui.set_attr(button, "title", t.clone()),
+			None => ui.remove_attr(button, "title"),
 		}
-		if let Some(n) = s.count("count") {
-			ui.append_text(meta, &thousands(n as u64));
-		}
-		if let Some(reason) = disabled(s.get("disabled")) {
-			ui.set_attr(row, "aria-disabled", "true");
-			let lock = el(ui, row, Tag::Span, "pk-lock");
-			chips::append_icon(ui, lock, Icon::KeyRound);
-			let reason = if reason.is_empty() {
-				format!("{plain} is unavailable")
-			} else {
-				reason
-			};
-			ui.set_attr(row, "title", format!("{reason}  ⏎"));
-			// Not `.off`: a disabled scope still sends its action, and the
-			// program runs its sign-in path for it.
-			ui.add_class(row, "dis");
-		}
-		if on {
-			active_label = Some(plain.clone());
-		}
-		let count = s
-			.count("count")
-			.map_or_default(|n| format!("  {}", thousands(n as u64)));
 		if rail {
-			ui.set_attr(row, "aria-label", plain.clone());
-			// A disabled scope's reason already titles it.
-			if ui.attr(row, "title").is_none() {
-				ui.set_attr(row, "title", format!("{plain}{count}"));
-			}
+			ui.set_attr(button, "aria-label", plain);
+		} else {
+			ui.remove_attr(button, "aria-label");
 		}
-		out.push((id.to_owned(), format!("{plain}{count}")));
+		if let Some((old_slot, old_scope)) = row.drawn.get_mut(i) {
+			if *old_slot == slot && old_scope == scope {
+				continue;
+			}
+			*old_slot = slot;
+			old_scope.clone_from(scope);
+		} else {
+			row.drawn.push((slot, scope.clone()));
+		}
+		draw_scope(ui, slot, scope);
 	}
 	ui.toggle_class(dom.scopes, "sf-hidden", out.is_empty());
 	ui.toggle_class(dom.scopebtn, "has", !out.is_empty() && !rail);
-	ui.clear_children(dom.scopebtn);
-	text_el(
-		ui,
-		dom.scopebtn,
-		"lbl",
-		&active_label
-			.as_deref()
-			.map_or_else(|| tr!("picker_render.scope"), std::borrow::Cow::Borrowed),
-	);
-	chips::append_icon(ui, dom.scopebtn, Icon::Chev);
+	let active_label = rows.iter().find_map(|r| match r {
+		ScopeRow::Scope(s) if Some(s.id.as_str()) == active => Some(s.plain()),
+		_ => None,
+	});
+	let label = active_label
+		.as_deref()
+		.map_or_else(|| tr!("picker_render.scope"), std::borrow::Cow::Borrowed);
+	// The narrow head's button: its label, then the chevron, built once.
+	match *ui.children(dom.scopebtn) {
+		[l, _] => ui.set_text(l, &label),
+		_ => {
+			#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+			enum ScopeBtnPart {
+				Lbl,
+				Chev,
+			}
+			ui.reconcile_children(
+				dom.scopebtn,
+				[(dom.scopebtn, ScopeBtnPart::Lbl, ()), (dom.scopebtn, ScopeBtnPart::Chev, ())],
+				|doc, p, &part, ()| match part {
+					ScopeBtnPart::Lbl => text_el(doc, p, "lbl", &label),
+					ScopeBtnPart::Chev => chips::append_icon(doc, p, Icon::Chev),
+				},
+				|_, _, _, ()| {},
+			);
+		},
+	}
 	ui.set_attr(dom.scopebtn, "title", tr!("picker_render.scope"));
 	out
+}
+
+/// Draws scope `s` into its label slot: its mark (else icon), label, dot and
+/// count, then a lock when it is disabled. The slot is `display: contents`,
+/// so all of it is a flex item of the tab itself; a later draw leaves a slot
+/// whose scope did not change alone.
+fn draw_scope(ui: &mut Document, slot: NodeId, s: &Scope) {
+	let lead = if s.mark.is_some() {
+		"pk-mark"
+	} else if s.icon.is_some() {
+		"icon"
+	} else {
+		"pk-mark none"
+	};
+	let parts = [Some(lead), Some("lbl"), Some("meta"), s.reason.as_ref().map(|_| "pk-lock")];
+	let parts = parts.into_iter().flatten().map(|part| (part, part));
+	for (node, part) in view::keyed_rows(ui, slot, parts, |ui, &part| {
+		if part == "icon" {
+			chips::append_icon(ui, slot, s.icon.expect("scope icon"))
+		} else {
+			el(ui, slot, Tag::Span, part)
+		}
+	}) {
+		match part {
+			"pk-mark" => {
+				let mark = s.mark.as_ref().expect("scope mark");
+				ui.set_attr(node, "aria-hidden", "true");
+				fill_mark(ui, node, &mark.text, &mark.seed, mark.icon);
+			},
+			"icon" => chips::patch_icon_node(ui, node, s.icon.expect("scope icon")),
+			"lbl" => text::render(ui, node, &s.label),
+			"meta" => {
+				let parts = s
+					.dot
+					.as_ref()
+					.map(|_| (node, "dot", ()))
+					.into_iter()
+					.chain(s.count.map(|_| (node, "count", ())));
+				ui.reconcile_children(
+					node,
+					parts,
+					|ui, _, &key, _| {
+						if key == "dot" {
+							let d = el(ui, node, Tag::Span, "pk-dot");
+							ui.set_attr(d, "data-tone", s.dot.clone().expect("scope dot"));
+							d
+						} else {
+							ui.create_text(s.count_text().trim_start())
+						}
+					},
+					|ui, n, &key, _| {
+						if key == "dot" {
+							ui.set_attr(n, "data-tone", s.dot.clone().expect("scope dot"));
+						} else {
+							ui.set_text(n, s.count_text().trim_start());
+						}
+					},
+				);
+			},
+			"pk-lock" => chips::set_icon(ui, node, Some(Icon::KeyRound)),
+			_ => {},
+		}
+	}
 }
 
 /// A tab's glyph: its `icon`, else omp's model categories by id, else an icon
@@ -942,42 +1449,133 @@ fn tab_icon(t: Props<'_>, id: &str) -> Option<Icon> {
 	})
 }
 
-/// The tab row: a segmented control for up to four, chips beyond. A chip is
-/// its glyph, then the label and count (`span.pk-tab-t`), which sheets may
-/// leave to its tooltip (`Chat · 617`).
-fn draw_tabs<A: 'static>(ui: &mut Ui<A>, dom: Dom, tabs: &[Value], active: Option<&str>) {
-	ui.clear_children(dom.tabs);
-	let seg = tabs.len() <= 4;
+/// The tab row: the kit's retained tablist (`.pk-tabs-in`), a segmented
+/// control for up to four, chips beyond. A chip is its glyph (`.ico`), then
+/// the label and count (`span.pk-tab-t`), which sheets may leave to its
+/// tooltip (`Chat · 617`).
+///
+/// Tabs are keyed by id by the kit list: an unchanged tab keeps its button
+/// and label (focus, hover and tooltip with it); a click emits the kit's
+/// [`TabsAction::Select`], turned into the picker's `tab` action.
+fn draw_tabs(
+	ui: &mut Document,
+	dom: Dom,
+	tabs: &[Value],
+	active: Option<&str>,
+	row: &mut TabsRow,
+	rc: &Rc<RefCell<State>>,
+	id: &str,
+) {
+	let items: Vec<(String, Vec<Span>, Option<Icon>, Option<u64>)> = tabs
+		.iter()
+		.filter_map(|t| {
+			let t = Props(t.as_object()?);
+			let tid = t.str("id")?.to_owned();
+			let icon = tab_icon(t, &tid);
+			let count = t.count("count").map(|n| n as u64);
+			Some((tid, t.text("label"), icon, count))
+		})
+		.collect();
+	let seg = items.len() <= 4;
 	ui.toggle_class(dom.tabs, "seg", seg);
 	ui.toggle_class(dom.tabs, "chips", !seg);
-	let wrap = el(ui, dom.tabs, Tag::Div, "pk-tabs-in");
-	for t in tabs {
-		let Some(t) = t.as_object().map(Props) else {
-			continue;
+	let kit = |items: &[(String, Vec<Span>, Option<Icon>, Option<u64>)], active: Option<&str>| {
+		Tabs::<()>::default()
+			.bare(true)
+			.tabs(
+				items
+					.iter()
+					.map(|(id, _, icon, _)| {
+						let tab = Tab::new(id.clone(), "").label_slot();
+						match icon {
+							Some(icon) => tab.icon(icon.any()),
+							None => tab,
+						}
+					})
+					.collect(),
+			)
+			.selected(active.unwrap_or_default())
+			.class("pk-tabs-in")
+			.tab_class("pk-tab")
+	};
+	let root = match row.root {
+		Some(root) => {
+			ui.patch_component::<Tabs<()>>(root, kit(&items, active));
+			root
+		},
+		None => {
+			let root = ui.mount_component::<Tabs<()>>(dom.tabs, kit(&items, active));
+			let id = id.to_owned();
+			view::on_action_doc::<TabsAction>(ui, rc, root, move |st, _ui, action| {
+				let TabsAction::Select(value) = action else {
+					return false;
+				};
+				if picker_state(st, &id).is_some_and(|ps| ps.phone.is_some() || ps.tap) {
+					st.out.push(Output::Haptic(Haptic::Selection));
+				}
+				st.event(json!({ "ev": "action", "id": id, "act": "tab", "value": value }));
+				true
+			});
+			row.root = Some(root);
+			root
+		},
+	};
+	// Draw each tab's `.ico` (the kit icon) and its `.pk-tab-t` (the kit
+	// label slot) with the label spans and count, re-drawing only the tabs
+	// whose content changed.
+	let buttons: Vec<NodeId> = ui
+		.children(root)
+		.iter()
+		.copied()
+		.filter(|&b| ui.has_class(b, "kit-tab"))
+		.collect();
+	row.drawn.truncate(buttons.len());
+	for (i, &button) in buttons.iter().enumerate() {
+		if let Some(icon) = ui
+			.children(button)
+			.iter()
+			.copied()
+			.find(|&n| ui.attr(n, "part").and_then(|v| v.text()).as_deref() == Some("icon"))
+		{
+			ui.add_class(icon, "ico");
+		}
+		let slot = ui
+			.children(button)
+			.iter()
+			.copied()
+			.find(|&n| ui.has_class(n, "kit-tab-label"))
+			.unwrap_or(button);
+		ui.add_class(slot, "pk-tab-t");
+		if row.drawn.len() <= i {
+			row.drawn.push((slot, Vec::new(), None));
+		}
+		let (drawn_slot, drawn, drawn_n) = &mut row.drawn[i];
+		if *drawn_slot != slot {
+			*drawn_slot = slot;
+			drawn.clear();
+			*drawn_n = None;
+		}
+		let (tid, label, _, count) = &items[i];
+		ui.set_attr(button, "data-v", tid.clone());
+		let plain = text::plain(label);
+		let tip = match count {
+			Some(n) => format!("{plain} · {}", thousands(*n)),
+			None => plain,
 		};
-		let Some(id) = t.str("id") else { continue };
-		let b = el(ui, wrap, Tag::Button, "pk-tab");
-		let on = Some(id) == active;
-		ui.toggle_class(b, "on", on);
-		ui.set_attr(b, "role", "tab");
-		ui.set_attr(b, "aria-selected", if on { "true" } else { "false" });
-		ui.set_attr(b, "data-pk", "tab");
-		ui.set_attr(b, "data-v", id.to_owned());
-		if let Some(icon) = tab_icon(t, id) {
-			chips::append_icon(ui, b, icon);
+		ui.set_attr(button, "title", tip.clone());
+		ui.set_attr(button, "aria-label", tip);
+		if *drawn != *label || *drawn_n != *count {
+			let parts = std::iter::once((Tag::Span, "lbl")).chain(count.map(|_| (Tag::Span, "n")));
+			for (node, part) in view::slots(ui, slot, parts) {
+				if part == "lbl" {
+					text::render(ui, node, label);
+				} else if let Some(n) = count {
+					ui.set_text(node, &thousands(*n));
+				}
+			}
+			drawn.clone_from(label);
+			*drawn_n = *count;
 		}
-		let words = el(ui, b, Tag::Span, "pk-tab-t");
-		let l = el(ui, words, Tag::Span, "lbl");
-		let label = t.text("label");
-		text::append(ui, l, &label);
-		let mut tip = text::plain(&label);
-		if let Some(n) = t.count("count") {
-			let n = thousands(n as u64);
-			text_el(ui, words, "n", &n);
-			tip = format!("{tip} · {n}");
-		}
-		ui.set_attr(b, "title", tip.clone());
-		ui.set_attr(b, "aria-label", tip);
 	}
 	ui.toggle_class(dom.tabs, "sf-hidden", tabs.is_empty());
 }
@@ -986,55 +1584,89 @@ fn draw_tabs<A: 'static>(ui: &mut Ui<A>, dom: Dom, tabs: &[Value], active: Optio
 /// in `data-icon`), label, short name (the first column's fact) and other
 /// facts, which `.tf-*` faces show or drop; then lights them
 /// ([`mark_tiles`]).
-fn draw_tiles<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &PickerState) {
-	ui.clear_children(dom.tiles);
-	for entry in &ps.entries {
-		let Entry::Item(id) = entry else { continue };
-		let Some(item) = ps.items.get(id) else {
-			continue;
-		};
-		let t = el(ui, dom.tiles, Tag::Div, "pk-cell");
-		ui.set_attr(t, "role", "option");
-		ui.set_attr(t, "data-pk", "row");
-		ui.set_attr(t, "data-v", id.clone());
+///
+/// Tiles are keyed by item id: a tile whose item and facts did not change
+/// keeps its element untouched (hover and tooltip with it), a changed one
+/// is redrawn in place.
+fn draw_tiles(ui: &mut Document, dom: Dom, ps: &mut PickerState) {
+	let rows = ps.entries.iter().filter_map(|entry| {
+		let Entry::Item(id) = entry else { return None };
+		let item = ps.items.get(id)?;
+		let facts: Vec<Option<Fact>> = ps
+			.columns
+			.iter()
+			.map(|c| item.fact(&c.id).cloned())
+			.collect();
+		Some((id.clone(), (id.clone(), item.clone(), facts)))
+	});
+	let due = view::keyed_children(ui, dom.tiles, rows, &mut ps.lists.tiles, |doc, _| {
+		let t = doc.create(Tag::Div);
+		doc.add_class(t, "pk-cell");
+		doc.set_attr(t, "role", "option");
+		doc.set_attr(t, "data-pk", "row");
+		t
+	});
+	for (t, (id, item, facts)) in due {
 		ui.set_attr(t, "id", format!("pk-{id}"));
+		ui.set_attr(t, "data-v", id);
 		ui.toggle_class(t, "off", item.disabled.is_some());
 		set_attr_opt(ui, t, "aria-disabled", item.disabled.is_some().then_some("true"));
 		set_attr_opt(ui, t, "data-icon", item.icon.map(Icon::name));
 		set_attr_opt(ui, t, "data-tone", item.tone.as_deref());
-		if let Some(icon) = item.icon {
-			let ic = el(ui, t, Tag::Span, "pk-cell-ic");
-			chips::append_icon(ui, ic, icon);
-		}
-		let label = el(ui, t, Tag::Span, "pk-cell-l");
-		text::append(ui, label, &item.label);
-		let mut facts = ps.columns.iter().map(|c| item.fact(&c.id));
-		if let Some(Some(short)) = facts.next() {
-			let s = el(ui, t, Tag::Span, "pk-cell-s");
-			append_fact(ui, s, short);
-		}
-		for fact in facts.flatten() {
-			let n = el(ui, t, Tag::Span, "pk-cell-n");
-			append_fact(ui, n, fact);
+		let parts = item
+			.icon
+			.map(|_| (("pk-cell-ic", None), None))
+			.into_iter()
+			.chain([(("pk-cell-l", None), None)])
+			.chain(facts.iter().enumerate().filter_map(|(i, fact)| {
+				Some((
+					(if i == 0 { "pk-cell-s" } else { "pk-cell-n" }, Some(ps.columns[i].id.clone())),
+					Some(fact.as_ref()?),
+				))
+			}));
+		let rows = parts.map(|(key, fact)| {
+			let class = key.0;
+			(key, (class, fact))
+		});
+		for (node, (class, fact)) in
+			view::keyed_rows(ui, t, rows, |ui, &(class, _)| el(ui, t, Tag::Span, class))
+		{
+			if let Some(fact) = fact {
+				render_fact(ui, node, fact);
+			} else if class == "pk-cell-ic" {
+				chips::set_icon(ui, node, item.icon);
+			} else {
+				text::render(ui, node, &item.label);
+			}
 		}
 	}
 	mark_tiles(ui, ps);
 }
 
 /// Writes `fact` into `e`: its spans, a number compact.
-fn append_fact<A: 'static>(ui: &mut Ui<A>, e: NodeId, fact: &Fact) {
+fn render_fact(ui: &mut Document, e: NodeId, fact: &Fact) {
 	match fact {
-		Fact::Text(spans) => text::append(ui, e, spans),
-		Fact::Num(v) => {
-			ui.append_text(e, &compact(*v));
-		},
+		Fact::Text(spans) => text::render(ui, e, spans),
+		Fact::Num(v) => ui.set_text(e, &compact(*v)),
 	}
+}
+
+/// The tile description line's last drawn content, so the line under the
+/// tiles is rebuilt only when what it shows changes (not on every hover).
+#[derive(Default, PartialEq)]
+pub(super) struct Desc {
+	/// The shown item's icon.
+	icon:   Option<&'static str>,
+	/// Its first column's fact.
+	short:  Option<Fact>,
+	/// Its detail line.
+	detail: Vec<Span>,
 }
 
 /// Lights `ps`'s selected tile (`.sel`) and the one under the pointer
 /// (`.hot`), and writes the line under the tiles for the hovered one, else
 /// the selected one: its short name, then its `detail`.
-pub(super) fn mark_tiles<A: 'static>(ui: &mut Ui<A>, ps: &PickerState) {
+pub(super) fn mark_tiles(ui: &mut Document, ps: &mut PickerState) {
 	let Some(dom) = ps.dom else { return };
 	let is = |v: Option<&str>, id: Option<&String>| v.is_some() && v == id.map(String::as_str);
 	for t in ui.children(dom.tiles).to_vec() {
@@ -1047,74 +1679,154 @@ pub(super) fn mark_tiles<A: 'static>(ui: &mut Ui<A>, ps: &PickerState) {
 		ui.set_attr(t, "aria-selected", if sel { "true" } else { "false" });
 		ui.toggle_class(t, "hot", is(v.as_deref(), ps.hot.as_ref()));
 	}
-	ui.clear_children(dom.tdesc);
 	let shown = ps
 		.hot
 		.iter()
 		.chain(&ps.selected)
 		.find_map(|id| ps.items.get(id));
-	set_attr_opt(ui, dom.tdesc, "data-icon", shown.and_then(|i| i.icon).map(Icon::name));
-	let Some(item) = shown else { return };
-	if let Some(short) = ps.columns.first().and_then(|c| item.fact(&c.id)) {
-		let k = el(ui, dom.tdesc, Tag::Span, "k");
-		append_fact(ui, k, short);
+	let icon = shown.and_then(|i| i.icon).map(Icon::name);
+	let desc = Desc {
+		icon,
+		short: ps
+			.columns
+			.first()
+			.and_then(|c| shown.and_then(|i| i.fact(&c.id)))
+			.cloned(),
+		detail: shown.map(|i| i.detail.clone()).unwrap_or_default(),
+	};
+	if ps.desc.as_ref() == Some(&desc) {
+		return;
 	}
-	let d = el(ui, dom.tdesc, Tag::Span, "d");
-	text::append(ui, d, &item.detail);
+	set_attr_opt(ui, dom.tdesc, "data-icon", icon);
+	let parts = desc
+		.short
+		.as_ref()
+		.map(|_| (Tag::Span, "k"))
+		.into_iter()
+		.chain(shown.map(|_| (Tag::Span, "d")));
+	for (node, part) in view::slots(ui, dom.tdesc, parts) {
+		if part == "d" {
+			text::render(ui, node, &desc.detail);
+		} else if let Some(short) = &desc.short {
+			render_fact(ui, node, short);
+		}
+	}
+	ps.desc = Some(desc);
 }
 
 /// The chip strip docked above the action bar.
-fn draw_strip<A: 'static>(ui: &mut Ui<A>, dom: Dom, strip: Option<Props<'_>>) {
-	ui.clear_children(dom.strip);
+/// Its label (when it has one) and its chips keep their elements: a chip is
+/// keyed by id, an unchanged one untouched (focus, hover with it), a
+/// changed one redrawn in place; clicks reach them through the `data-pk`
+/// delegation.
+fn draw_strip(
+	ui: &mut Document,
+	dom: Dom,
+	strip: Option<Props<'_>>,
+	drawn: &mut view::KeyedDrawn<String, Value>,
+) {
 	let Some(s) = strip else {
 		ui.add_class(dom.strip, "sf-hidden");
 		return;
 	};
 	ui.remove_class(dom.strip, "sf-hidden");
 	let label = s.text("label");
-	if !label.is_empty() {
-		let l = el(ui, dom.strip, Tag::Span, "pk-strip-l");
-		text::append(ui, l, &label);
+	// The label (`false`) when it has one, then the chips' row (`true`).
+	let parts = (!label.is_empty())
+		.then_some(false)
+		.into_iter()
+		.chain([true])
+		.map(|chips| (chips, chips));
+	let parts = view::keyed_rows(ui, dom.strip, parts, |doc, &chips| {
+		let part = doc.create(if chips { Tag::Div } else { Tag::Span });
+		doc.add_class(
+			part,
+			if chips {
+				"pk-strip-chips"
+			} else {
+				"pk-strip-l"
+			},
+		);
+		part
+	});
+	let mut chips_el = None;
+	for (part, chips) in parts {
+		if chips {
+			chips_el = Some(part);
+		} else {
+			text::render(ui, part, &label);
+		}
 	}
-	let chips_el = el(ui, dom.strip, Tag::Div, "pk-strip-chips");
+	let Some(chips_el) = chips_el else { return };
 	let selected = s.str("selected");
-	for c in s.arr("items") {
+	let rows = s.arr("items").iter().filter_map(|c| {
+		let id = c.get("id")?.as_str()?;
+		c.is_object().then(|| (id.to_owned(), c.clone()))
+	});
+	let due = view::keyed_children(ui, chips_el, rows, drawn, |doc, _| {
+		let b = doc.create(Tag::Button);
+		doc.add_class(b, "pk-schip");
+		doc.set_attr(b, "role", "switch");
+		doc.set_attr(b, "data-pk", "strip");
+		b
+	});
+	for (b, c) in due {
 		let Some(c) = c.as_object().map(Props) else {
 			continue;
 		};
 		let Some(id) = c.str("id") else { continue };
-		let b = el(ui, chips_el, Tag::Button, "pk-schip");
 		let on = c.flag("on");
 		ui.toggle_class(b, "on", on);
-		ui.toggle_class(b, "sel", Some(id) == selected);
-		ui.set_attr(b, "role", "switch");
 		ui.set_attr(b, "aria-checked", if on { "true" } else { "false" });
-		ui.set_attr(b, "data-pk", "strip");
 		ui.set_attr(b, "data-v", id.to_owned());
-		if let Some(dot) = c.str("dot") {
-			let d = el(ui, b, Tag::I, "pk-cdot");
-			ui.style(d).text(
-				P::Background,
-				&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
-			);
+		let parts = c
+			.str("dot")
+			.map(|_| (Tag::I, "pk-cdot"))
+			.into_iter()
+			.chain([(Tag::Span, "lbl")]);
+		for (node, part) in view::slots(ui, b, parts) {
+			if part == "lbl" {
+				text::render(ui, node, &c.text("label"));
+			} else if let Some(dot) = c.str("dot") {
+				ui.style(node).text(
+					P::Background,
+					&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
+				);
+			}
 		}
-		let l = el(ui, b, Tag::Span, "lbl");
-		text::append(ui, l, &c.text("label"));
+	}
+	// The selected chip is presentation: patch the kept chips in place, so
+	// moving the selection redraws no chip's content.
+	for b in ui.children(chips_el).to_vec() {
+		let sel = ui.attr(b, "data-v").and_then(|v| v.text()).as_deref() == selected;
+		ui.toggle_class(b, "sel", sel);
 	}
 }
 
 /// Loading skeleton, error card and empty states in the list area.
-fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, empty: bool) {
-	ui.clear_children(dom.state);
-	for c in ["loading", "error", "empty"] {
-		ui.remove_class(dom.state, c);
-	}
-	let action = |ui: &mut Ui<A>, parent: NodeId, id: &str, label: &str, keys: &[String]| {
-		let b = el(ui, parent, Tag::Button, "pk-btn");
+fn draw_state(ui: &mut Document, dom: Dom, p: Props<'_>, state: &str, empty: bool) {
+	let action = |ui: &mut Document, b: NodeId, id: &str, label: &str, keys: &[String]| {
 		ui.set_attr(b, "data-pk", "act");
 		ui.set_attr(b, "data-v", id.to_owned());
-		text_el(ui, b, "lbl", label);
-		keycaps(ui, b, keys);
+		let children = std::iter::once((b, None, ()))
+			.chain((!keys.is_empty()).then(|| (b, Some(keys.to_vec()), ())));
+		ui.reconcile_children(
+			b,
+			children,
+			|ui, _, k, _| {
+				if k.is_none() {
+					text_el(ui, b, "lbl", label)
+				} else {
+					keycaps(ui, b, keys);
+					*ui.children(b).last().expect("action keycaps")
+				}
+			},
+			|ui, el, k, _| {
+				if k.is_none() {
+					ui.set_text(el, label);
+				}
+			},
+		);
 	};
 	let find_action = |pred: &dyn Fn(Props<'_>) -> bool| {
 		p.arr("actions")
@@ -1131,57 +1843,78 @@ fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, e
 				Some((a.str("id")?.to_owned(), a.str("label").unwrap_or("").to_owned(), keys))
 			})
 	};
-	match state {
-		"loading" => {
-			ui.add_class(dom.state, "loading");
-			ui.set_attr(dom.state, "aria-busy", "true");
-			for i in 0..SKELETON_ROWS {
-				let r = el(ui, dom.state, Tag::Div, "pk-sk");
-				skeleton_bars(ui, r, i);
-			}
-		},
-		"error" => {
-			ui.add_class(dom.state, "error");
-			ui.remove_attr(dom.state, "aria-busy");
-			let card = el(ui, dom.state, Tag::Div, "pk-err");
+	let (class, count) = match state {
+		"loading" => ("pk-sk", SKELETON_ROWS),
+		"error" => ("pk-err", 1),
+		_ if empty => ("pk-empty", 1),
+		_ => ("", 0),
+	};
+	ui.toggle_class(dom.state, "sf-hidden", count == 0);
+	ui.toggle_class(dom.state, "loading", class == "pk-sk");
+	ui.toggle_class(dom.state, "error", class == "pk-err");
+	ui.toggle_class(dom.state, "empty", class == "pk-empty");
+	set_attr_opt(ui, dom.state, "aria-busy", (class == "pk-sk").then_some("true"));
+	let parts = std::iter::repeat_n((Tag::Div, class), count);
+	for (i, (card, class)) in view::slots(ui, dom.state, parts).enumerate() {
+		if class == "pk-sk" {
+			skeleton_bars(ui, card, i);
+			continue;
+		}
+		let error = class == "pk-err";
+		let q = p.str("query").unwrap_or("").trim();
+		let noun = p.str("noun").unwrap_or("items");
+		let button = if error {
 			ui.set_attr(card, "role", "alert");
-			let ic = el(ui, card, Tag::Span, "ic");
-			chips::append_icon(ui, ic, Icon::Warn);
-			let msg = el(ui, card, Tag::Div, "msg");
-			text::append(ui, msg, &p.text("message"));
-			if let Some((id, label, keys)) = find_action(&|a| a.str("id") == Some("retry")) {
-				action(ui, card, &id, if label.is_empty() { "Retry" } else { &label }, &keys);
-			}
-		},
-		_ if empty => {
-			ui.add_class(dom.state, "empty");
-			ui.remove_attr(dom.state, "aria-busy");
-			let q = p.str("query").unwrap_or("").trim();
-			let noun = p.str("noun").unwrap_or("items");
-			let box_ = el(ui, dom.state, Tag::Div, "pk-empty");
-			if q.is_empty() {
-				let t = el(ui, box_, Tag::Div, "t");
-				let empty = p.text("empty");
-				if empty.is_empty() {
-					ui.append_text(t, &tr!("picker_render.no_items", noun = noun));
-				} else {
-					text::append(ui, t, &empty);
-				}
-				if let Some((id, label, keys)) =
-					find_action(&|a| a.arr("keys").iter().any(|k| k.as_str() == Some("tab")))
-				{
-					action(ui, box_, &id, &label, &keys);
-				}
+			find_action(&|a| a.str("id") == Some("retry")).map(|(id, label, keys)| {
+				(
+					id,
+					if label.is_empty() {
+						"Retry".to_owned()
+					} else {
+						label
+					},
+					keys,
+				)
+			})
+		} else if q.is_empty() {
+			find_action(&|a| a.arr("keys").iter().any(|k| k.as_str() == Some("tab")))
+		} else {
+			Some(("clear".to_owned(), tr!("picker_render.clear_search").into_owned(), vec![
+				"esc".to_owned(),
+			]))
+		};
+		let parts = [
+			error.then_some((Tag::Span, "ic")),
+			Some(if error {
+				(Tag::Div, "msg")
+			} else if q.is_empty() {
+				(Tag::Div, "t")
 			} else {
-				text_el(ui, box_, "t", &tr!("picker_render.no_matches", noun = noun, query = q));
-				action(ui, box_, "clear", &tr!("picker_render.clear_search"), &["esc".to_owned()]);
+				(Tag::Span, "t")
+			}),
+			button.as_ref().map(|_| (Tag::Button, "pk-btn")),
+		];
+		for (node, part) in view::slots(ui, card, parts.into_iter().flatten()) {
+			match part {
+				"ic" => chips::set_icon(ui, node, Some(Icon::Warn)),
+				"msg" => text::render(ui, node, &p.text("message")),
+				"pk-btn" => {
+					if let Some((id, label, keys)) = &button {
+						action(ui, node, id, label, keys);
+					}
+				},
+				_ if !q.is_empty() => {
+					ui.set_text(node, &tr!("picker_render.no_matches", noun = noun, query = q))
+				},
+				_ => {
+					let empty = p.text("empty");
+					if empty.is_empty() {
+						ui.set_text(node, &tr!("picker_render.no_items", noun = noun));
+					} else {
+						text::render(ui, node, &empty);
+					}
+				},
 			}
-		},
-		_ => {
-			ui.remove_attr(dom.state, "aria-busy");
-			ui.add_class(dom.state, "sf-hidden");
-			return;
-		},
+		}
 	}
-	ui.remove_class(dom.state, "sf-hidden");
 }

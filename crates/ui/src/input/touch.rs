@@ -44,13 +44,22 @@
 //!   ([`crate::Document::host_interacts`]), a press there (on the field, or
 //!   inside the host text's frame) neither moves its caret nor long-presses:
 //!   the host handles those touches. It still pans and taps.
-//! - A second finger turns the contact into a pinch: `PointerCancel` of the
-//!   first finger's press (or the end of its pan), then `Magnify` and `Rotate`
-//!   about the two fingers' centroid — `Began` at the element under it, which
-//!   keeps the gesture, `Changed` as they move, `Ended` when either lifts
-//!   (`Canceled` when the host cancels one). The second finger gets no pointer
-//!   events of its own; further fingers, and the one left after a pinch, are
-//!   ignored until every finger lifted.
+//! - Contacts on distinct controls arbitrate separately. A declared
+//!   `data-gesture-drag` wins after slop on its axis (`x`, `y`, `both`) or
+//!   direction (`left`, `right`, `up`, `down`), canceling its losing
+//!   descendant. `data-gesture-edge="right"` (or `"left"`) makes a strip
+//!   passive: taps, holds, and vertical scrolling go to the content underneath
+//!   until an unclaimed horizontal drag in that direction wins. A mouse or pen
+//!   press under a `data-gesture-drag` owner is judged the same way past the
+//!   slop ([`crate::Document::gesture_won`] tells the owner it holds the
+//!   press); edges are a finger's only, and trackpad scrolling is untouched.
+//! - On one surface, a second finger turns the contact into a pinch:
+//!   `PointerCancel` of the first finger's press (or the end of its pan), then
+//!   `Magnify` and `Rotate` about the two fingers' centroid — `Began` at the
+//!   element under it, which keeps the gesture, `Changed` as they move, `Ended`
+//!   when either lifts (`Canceled` when the host cancels one). The second
+//!   finger gets no pointer events of its own; further fingers, and the one
+//!   left after a pinch, are ignored until every finger lifted.
 //! - CSS `touch-action` (Pointer Events) takes those behaviors away where the
 //!   first finger lands: what is allowed is the intersection of the values on
 //!   the element and its ancestors. A pan needs `pan-x` / `pan-y` for its axis
@@ -81,25 +90,84 @@ use super::{
 	scroll, select,
 };
 use crate::{
-	Document, HasUi, NodeId, SelectionHandles,
+	Document, NodeId, SelectionHandles,
 	css::{Keyword, Property, Value},
 	gfx::Vec2,
 };
+
+pub(crate) mod arena;
+
+/// The `data-gesture-drag` owner around `target` (inclusive) declaring the
+/// way a press traveled: `moved` is its start less where it is now. The
+/// value is a whitespace-separated list of the ways it takes: axes (`x`,
+/// `y`), directions (`left`, `right`, `up`, `down`) or `both`; a way it
+/// leaves out (a row with no actions on that side) goes on to an owner
+/// further out, or the pan.
+pub(super) fn drag_owner(doc: &Document, target: NodeId, moved: Vec2) -> Option<NodeId> {
+	let horizontal = moved.x.abs() > moved.y.abs();
+	let axis = if horizontal { "x" } else { "y" };
+	let direction = if horizontal {
+		if moved.x < 0.0 { "right" } else { "left" }
+	} else if moved.y < 0.0 {
+		"down"
+	} else {
+		"up"
+	};
+	doc.inclusive_ancestors(target).find(|&n| {
+		doc.attr(n, "data-gesture-drag")
+			.and_then(|v| v.text())
+			.is_some_and(|v| {
+				v.split_whitespace()
+					.any(|w| w == axis || w == direction || w == "both")
+			})
+	})
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+	strip:  NodeId,
+	toward: f32,
+}
+impl Edge {
+	fn at(doc: &Document, hit: Option<NodeId>) -> Option<Self> {
+		let strip = hit?;
+		let val = doc.attr(strip, "data-gesture-edge")?.text()?;
+		let toward = match val.as_ref() {
+			"right" => 1.0,
+			"left" => -1.0,
+			_ => return None,
+		};
+		Some(Self { strip, toward })
+	}
+
+	fn below(self, doc: &Document, hit: Option<NodeId>, pos: Vec2) -> Option<NodeId> {
+		if hit == Some(self.strip) {
+			crate::paint::hit_below(doc, pos.x, pos.y, self.strip)
+		} else {
+			hit
+		}
+	}
+}
 
 /// A finger on the screen.
 #[derive(Clone, Copy, Debug)]
 struct Contact {
 	/// Pointer id.
-	id:     u32,
+	id:      u32,
 	/// Last position, viewport CSS px.
-	pos:    Vec2,
+	pos:     Vec2,
 	/// The element it touched down on (the root when it hit nothing).
-	target: NodeId,
+	target:  NodeId,
+	/// A direction-matched edge shortcut, passive until it wins over a tap.
+	edge:    Option<Edge>,
+	/// Independent control landed on; native hosts must send subsequent
+	/// contacts as pointers so the arena can compare their actual targets.
+	control: Option<NodeId>,
 	/// Its events go straight to `target`, outside the press machinery.
-	raw:    bool,
+	raw:     bool,
 	/// A pen ([`crate::HostCaps::direct_pens`]): fingers landing beside it are
 	/// raw.
-	pen:    bool,
+	pen:     bool,
 }
 
 /// What `touch-action` lets fingers do.
@@ -241,7 +309,8 @@ impl TouchState {
 	/// (see [`crate::input::InputState::raw_touches`]).
 	pub(super) fn raw(&self) -> bool {
 		!self.contacts.is_empty()
-			&& (!self.allowed.pinch
+			&& (self.contacts.first().is_some_and(|c| c.control.is_some())
+				|| !self.allowed.pinch
 				|| matches!(self.mode, Mode::Raw)
 				|| self.contacts.iter().any(|c| c.pen))
 	}
@@ -279,8 +348,8 @@ fn wrap(degrees: f32) -> f32 {
 
 /// Dispatches one pinch step (`Magnify` by `scale`, `Rotate` by `degrees`)
 /// at `target` about `pos`; a `Changed` step skips what did not change.
-fn pinch_step<A: HasUi>(
-	app: &mut A,
+fn pinch_step(
+	doc: &mut Document,
 	target: NodeId,
 	pos: Vec2,
 	scale: f32,
@@ -292,12 +361,12 @@ fn pinch_step<A: HasUi>(
 	if !changed || scale != 1.0 {
 		let mut event = gesture::event(EventKind::Magnify, target, pos, phase);
 		event.scale = scale;
-		ran |= dispatch(app, &mut event);
+		ran |= dispatch(doc, &mut event);
 	}
 	if !changed || degrees != 0.0 {
 		let mut event = gesture::event(EventKind::Rotate, target, pos, phase);
 		event.rotation = degrees;
-		ran |= dispatch(app, &mut event);
+		ran |= dispatch(doc, &mut event);
 	}
 	ran
 }
@@ -369,18 +438,20 @@ impl Document {
 }
 
 /// A finger touched down over `hit` (`hit_at` hit-tests other points).
-pub(super) fn down<A: HasUi>(
-	app: &mut A,
+pub(super) fn down(
+	doc: &mut Document,
 	hit: Option<NodeId>,
 	p: PointerInput,
-	hit_at: &dyn Fn(&mut A, f32, f32) -> Option<NodeId>,
+	hit_at: &dyn Fn(&mut Document, f32, f32) -> Option<NodeId>,
 ) -> bool {
-	let doc: &mut Document = app.ui();
 	let id = p.pointer.id;
 	if doc.input.touch.contacts.iter().any(|c| c.id == id) {
 		return false;
 	}
+	let edge = Edge::at(doc, hit);
+	let hit = edge.map_or(hit, |e| e.below(doc, hit, p.pos));
 	let target = hit.unwrap_or_else(|| doc.root());
+	let control = arena::owner(doc, target);
 	if doc.input.touch.contacts.is_empty() {
 		doc.input.touch.allowed = allowed_at(doc, target);
 	}
@@ -400,12 +471,11 @@ pub(super) fn down<A: HasUi>(
 		let touch = &mut doc.input.touch;
 		touch
 			.contacts
-			.push(Contact { id, pos: p.pos, target, raw: true, pen });
-		touch.long_due = None;
+			.push(Contact { id, pos: p.pos, target, edge: None, control, raw: true, pen });
 		if matches!(touch.mode, Mode::Idle) {
 			touch.mode = Mode::Raw;
 		}
-		return pointer::raw(app, EventKind::PointerDown, target, p);
+		return pointer::raw(doc, EventKind::PointerDown, target, p);
 	}
 	let touch = &mut doc.input.touch;
 	if touch.contacts.len() >= 2 {
@@ -413,7 +483,7 @@ pub(super) fn down<A: HasUi>(
 	}
 	touch
 		.contacts
-		.push(Contact { id, pos: p.pos, target, raw: false, pen });
+		.push(Contact { id, pos: p.pos, target, edge, control, raw: false, pen });
 	match std::mem::take(&mut touch.mode) {
 		Mode::Idle => {
 			let from = hit.unwrap_or_else(|| doc.root());
@@ -423,12 +493,15 @@ pub(super) fn down<A: HasUi>(
 			// are the host's.
 			let due = doc.now + doc.host.tuning.long_press_ms;
 			doc.input.touch.long_due = (!host_owned(doc, target, p.pos)).then_some(due);
-			let mut ran = pointer::down(app, hit, p);
-			if caught && let Some(press) = &mut app.ui().input.press {
+			let mut ran = pointer::down(doc, hit, p);
+			if doc.input.press.is_some_and(|press| press.claimed) {
+				doc.input.touch.long_due = None;
+			}
+			if caught && let Some(press) = &mut doc.input.press {
 				press.no_click = true;
 			}
-			if p.clicks == 2 && app.ui().host.caps.selection_handles != SelectionHandles::None {
-				ran |= double_tap(app, p);
+			if p.clicks == 2 && doc.host.caps.selection_handles != SelectionHandles::None {
+				ran |= double_tap(doc, p);
 			}
 			ran
 		},
@@ -446,36 +519,35 @@ pub(super) fn down<A: HasUi>(
 					momentum::release(doc, pan.node, Vec2::ZERO, true);
 					false
 				},
-				_ => pointer::cancel(app, first),
+				_ => pointer::cancel(doc, first),
 			};
-			let doc: &mut Document = app.ui();
 			let Some((centroid, span, angle)) = span(&doc.input.touch.contacts) else {
 				return ran;
 			};
-			let target = hit_at(app, centroid[0], centroid[1]).unwrap_or_else(|| app.ui().root());
-			app.ui().input.touch.mode = Mode::Pinch { target, span, angle };
-			ran |= pinch_step(app, target, centroid, 1.0, 0.0, ScrollPhase::Began);
+			let target = hit_at(doc, centroid[0], centroid[1]).unwrap_or_else(|| doc.root());
+			doc.input.touch.mode = Mode::Pinch { target, span, angle };
+			ran |= pinch_step(doc, target, centroid, 1.0, 0.0, ScrollPhase::Began);
 			ran
 		},
 	}
 }
 
 /// A finger moved over `hit`.
-pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn moved(doc: &mut Document, hit: Option<NodeId>, p: PointerInput) -> bool {
 	let id = p.pointer.id;
 	let Some(contact) = doc.input.touch.contacts.iter_mut().find(|c| c.id == id) else {
 		return false;
 	};
 	contact.pos = p.pos;
 	let contact = *contact;
+	let hit = contact.edge.map_or(hit, |e| e.below(doc, hit, p.pos));
 	if contact.raw {
-		return pointer::raw(app, EventKind::PointerMove, contact.target, p);
+		return pointer::raw(doc, EventKind::PointerMove, contact.target, p);
 	}
 	if presses(doc, id) && !owns_press(doc, id) {
 		// Another pointer took the press: this finger goes on raw.
 		go_raw(doc, id);
-		return pointer::raw(app, EventKind::PointerMove, contact.target, p);
+		return pointer::raw(doc, EventKind::PointerMove, contact.target, p);
 	}
 	let slop = doc.host.tuning.touch_slop;
 	match &mut doc.input.touch.mode {
@@ -483,7 +555,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 			let start = *start;
 			let moved = start - p.pos;
 			if moved.length() <= slop {
-				return press_move(app, hit, p);
+				return press_move(doc, hit, p);
 			}
 			doc.input.touch.long_due = None;
 			let press = doc
@@ -491,6 +563,29 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 				.press
 				.filter(|press| press.pointer.id == id && doc.contains(press.target));
 			let kept = press.is_none_or(|press| press.claimed || press.explicit);
+			let horizontal = moved.x.abs() > moved.y.abs();
+			let drag = (!kept)
+				.then(|| drag_owner(doc, contact.target, moved))
+				.flatten();
+			if let Some(owner) = drag {
+				pointer::award(doc, contact.target, owner, p);
+				doc.input.touch.mode = Mode::Held { id };
+				return pointer::moved(doc, hit, p);
+			}
+			if !kept
+				&& let Some(edge) = contact.edge
+				&& horizontal
+				&& -moved.x * edge.toward > slop
+				&& doc.contains(edge.strip)
+				&& doc.layer_allows(edge.strip)
+			{
+				let mut ran = pointer::cancel(doc, id);
+				let start = PointerInput { pos: start, clicks: 1, ..p };
+				ran |= pointer::down(doc, Some(edge.strip), start);
+				doc.deny_click();
+				doc.input.touch.mode = Mode::Held { id };
+				return pointer::moved(doc, Some(edge.strip), p) || ran;
+			}
 			let node = press
 				.filter(|_| !kept)
 				.and_then(|press| pan_target(doc, press.target, moved));
@@ -505,10 +600,9 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 				if !kept {
 					super::set_chain(doc, super::ChainKind::Active, None);
 				}
-				return press_move(app, hit, p);
+				return press_move(doc, hit, p);
 			};
-			pointer::cancel(app, id);
-			let doc: &mut Document = app.ui();
+			pointer::cancel(doc, id);
 			let stretch = momentum::grab(doc, node);
 			let mut pan =
 				Pan { id, node, last: start, stretch, samples: momentum::Tracker::default() };
@@ -517,7 +611,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 			doc.input.touch.mode = Mode::Pan(pan);
 			true
 		},
-		Mode::Held { id: holding } if *holding == id => press_move(app, hit, p),
+		Mode::Held { id: holding } if *holding == id => press_move(doc, hit, p),
 		Mode::Pan(pan) if pan.id == id => {
 			let mut pan = pan.clone();
 			pan_to(doc, &mut pan, p.pos, ScrollPhase::Changed);
@@ -536,7 +630,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 				1.0
 			};
 			let degrees = wrap(angle - last_angle);
-			pinch_step(app, target, centroid, scale, degrees, ScrollPhase::Changed)
+			pinch_step(doc, target, centroid, scale, degrees, ScrollPhase::Changed)
 		},
 		_ => false,
 	}
@@ -558,11 +652,10 @@ fn taken(doc: &Document, id: u32) -> Option<(bool, bool)> {
 /// drag of its own starts (a sheet or a row following the finger) — takes
 /// the touch as a pan does: the press lets go of `:active` (and the hold's
 /// press-in), opens no context menu, and its lift clicks nothing.
-fn press_move<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) -> bool {
+fn press_move(doc: &mut Document, hit: Option<NodeId>, p: PointerInput) -> bool {
 	let id = p.pointer.id;
-	let before = taken(app.ui(), id);
-	let ran = pointer::moved(app, hit, p);
-	let doc: &mut Document = app.ui();
+	let before = taken(doc, id);
+	let ran = pointer::moved(doc, hit, p);
 	if let (Some((captured, denied)), Some((capturing, denying))) = (before, taken(doc, id))
 		&& ((capturing && !captured) || (denying && !denied))
 	{
@@ -573,6 +666,10 @@ fn press_move<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) -> bo
 		}
 		if let Some(press) = &mut doc.input.press {
 			press.no_click = true;
+			let (target, owner) = (press.target, press.capture);
+			if capturing && !captured {
+				return pointer::cancel_loser(doc, target, owner, p) || ran;
+			}
 		}
 	}
 	ran
@@ -611,13 +708,12 @@ fn pan_to(doc: &mut Document, pan: &mut Pan, pos: Vec2, phase: ScrollPhase) {
 }
 
 /// Ends the pinch at `target` with `phase` (the fingers left are ignored).
-fn end_pinch<A: HasUi>(app: &mut A, target: NodeId, phase: ScrollPhase) -> bool {
-	let doc: &mut Document = app.ui();
+fn end_pinch(doc: &mut Document, target: NodeId, phase: ScrollPhase) -> bool {
 	let pos = span(&doc.input.touch.contacts).map_or_else(
 		|| doc.input.touch.contacts.first().map_or_default(|c| c.pos),
 		|(centroid, ..)| centroid,
 	);
-	pinch_step(app, target, pos, 1.0, 0.0, phase)
+	pinch_step(doc, target, pos, 1.0, 0.0, phase)
 }
 
 /// Forgets finger `id`; back to idle once none is left.
@@ -663,8 +759,7 @@ pub(super) fn host_owned(doc: &Document, target: NodeId, pos: Vec2) -> bool {
 /// there; its lift offers the edit menu over the selection the press made
 /// (a word in a field or selectable text, [`pointer`]'s default action).
 /// Returns whether text was selected.
-fn double_tap<A: HasUi>(app: &mut A, p: PointerInput) -> bool {
-	let doc: &mut Document = app.ui();
+fn double_tap(doc: &mut Document, p: PointerInput) -> bool {
 	if doc
 		.input
 		.press
@@ -674,19 +769,17 @@ fn double_tap<A: HasUi>(app: &mut A, p: PointerInput) -> bool {
 	}
 	if touch_selects(doc)
 		&& let Some(node) = host_frame(doc, p.pos)
-		&& host_text::select_word(app, node, p.pos).is_some()
+		&& host_text::select_word(doc, node, p.pos).is_some()
 	{
-		app.ui().input.touch.select = Some(Owner::Host(node));
+		doc.input.touch.select = Some(Owner::Host(node));
 		return true;
 	}
-	let doc: &mut Document = app.ui();
 	doc.input.touch.select = handles::selected(doc);
 	doc.input.touch.select.is_some()
 }
 
 /// A finger lifted over `hit`.
-pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn up(doc: &mut Document, hit: Option<NodeId>, p: PointerInput) -> bool {
 	let id = p.pointer.id;
 	let Some(contact) = doc
 		.input
@@ -700,16 +793,17 @@ pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) ->
 	};
 	if contact.raw || (presses(doc, id) && !owns_press(doc, id)) {
 		lift(doc, id);
-		return pointer::raw(app, EventKind::PointerUp, contact.target, p);
+		return pointer::raw(doc, EventKind::PointerUp, contact.target, p);
 	}
+	let hit = contact.edge.map_or(hit, |e| e.below(doc, hit, p.pos));
 	let mode = doc.input.touch.mode.clone();
 	match mode {
 		Mode::Press { id: pressing, .. } | Mode::Held { id: pressing } if pressing == id => {
 			let selected = doc.input.touch.select;
 			lift(doc, id);
-			let ran = pointer::up(app, hit, p);
+			let ran = pointer::up(doc, hit, p);
 			if let Some(owner) = selected {
-				return offer_menu(app, owner, contact.target, p) || ran;
+				return offer_menu(doc, owner, contact.target, p) || ran;
 			}
 			ran
 		},
@@ -720,8 +814,7 @@ pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) ->
 			true
 		},
 		Mode::Pinch { target, .. } => {
-			let ran = end_pinch(app, target, ScrollPhase::Ended);
-			let doc: &mut Document = app.ui();
+			let ran = end_pinch(doc, target, ScrollPhase::Ended);
 			doc.input.touch.mode = Mode::Done;
 			lift(doc, id);
 			ran
@@ -735,8 +828,7 @@ pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) ->
 
 /// The host took finger (or pen) `id` away: its press is canceled, its pan
 /// springs back without momentum, its pinch is canceled.
-pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn cancel(doc: &mut Document, id: u32) -> bool {
 	let Some(contact) = doc
 		.input
 		.touch
@@ -745,7 +837,7 @@ pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
 		.find(|c| c.id == id)
 		.copied()
 	else {
-		return pointer::cancel(app, id);
+		return pointer::cancel(doc, id);
 	};
 	if contact.raw || (presses(doc, id) && !owns_press(doc, id)) {
 		lift(doc, id);
@@ -756,13 +848,13 @@ pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
 			pointer: Pointer { kind: PointerType::Touch, id, pressure: 0.0, ..Pointer::MOUSE },
 			mods:    Modifiers::default(),
 		};
-		return pointer::raw(app, EventKind::PointerCancel, contact.target, p);
+		return pointer::raw(doc, EventKind::PointerCancel, contact.target, p);
 	}
 	let mode = doc.input.touch.mode.clone();
 	match mode {
 		Mode::Press { id: pressing, .. } | Mode::Held { id: pressing } if pressing == id => {
 			lift(doc, id);
-			pointer::cancel(app, id)
+			pointer::cancel(doc, id)
 		},
 		Mode::Pan(pan) if pan.id == id => {
 			momentum::release(doc, pan.node, Vec2::ZERO, true);
@@ -770,8 +862,7 @@ pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
 			true
 		},
 		Mode::Pinch { target, .. } => {
-			let ran = end_pinch(app, target, ScrollPhase::Canceled);
-			let doc: &mut Document = app.ui();
+			let ran = end_pinch(doc, target, ScrollPhase::Canceled);
 			doc.input.touch.mode = Mode::Done;
 			lift(doc, id);
 			ran
@@ -789,8 +880,7 @@ pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
 /// secondary press at the press target ([`super::hold::fired`] hears
 /// whether a handler took it); `:active` stays, the lift clicks nothing.
 /// Returns whether a handler ran or text was selected.
-pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn long_press(doc: &mut Document) -> bool {
 	doc.input.touch.long_due = None;
 	let Mode::Press { id, .. } = doc.input.touch.mode else {
 		return false;
@@ -814,14 +904,12 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 		// Host text and fields select the word under the finger, which
 		// goes on extending it by words; the lift offers their edit menu.
 		if let Some(node) = host_frame(doc, press.pos)
-			&& let Some(origin) = host_text::select_word(app, node, press.pos)
+			&& let Some(origin) = host_text::select_word(doc, node, press.pos)
 		{
-			let doc: &mut Document = app.ui();
 			doc.input.drag = Some(Drag::Host { node, origin });
 			doc.input.touch.select = Some(Owner::Host(node));
 			return true;
 		}
-		let doc: &mut Document = app.ui();
 		let field = doc
 			.inclusive_ancestors(press.target)
 			.find(|&n| field::is_field(doc, n))
@@ -837,7 +925,6 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 			}
 		}
 	}
-	let doc: &mut Document = app.ui();
 	// Over selectable text the press selects the word there, as a double
 	// click does, and goes on extending it by words; editors (edit
 	// contexts, and text boxes a view edits itself, `role=textbox`) keep
@@ -855,8 +942,8 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 		doc.input.touch.select = Some(Owner::Text);
 		return true;
 	}
-	let menu = assist::context_menu(app, press.target, press.pos, press.pointer);
-	super::hold::fired(app.ui(), menu.taken);
+	let menu = assist::context_menu(doc, press.target, press.pos, press.pointer);
+	super::hold::fired(doc, menu.taken);
 	menu.ran
 }
 
@@ -866,13 +953,12 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 /// menu), or, without one, the context menu opens at the lift. Nothing
 /// when the selection is gone. Returns whether a handler ran or a menu was
 /// asked for.
-fn offer_menu<A: HasUi>(app: &mut A, owner: Owner, target: NodeId, p: PointerInput) -> bool {
-	let doc: &mut Document = app.ui();
+fn offer_menu(doc: &mut Document, owner: Owner, target: NodeId, p: PointerInput) -> bool {
 	if !handles::live(doc, owner) {
 		return false;
 	}
 	if doc.host.caps.edit_menus {
 		return handles::show_menu(doc, owner);
 	}
-	doc.contains(target) && assist::context_menu(app, target, p.pos, p.pointer).ran
+	doc.contains(target) && assist::context_menu(doc, target, p.pos, p.pointer).ran
 }

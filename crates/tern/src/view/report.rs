@@ -27,24 +27,24 @@
 //! the report went: sent, saved (with Reveal in Finder), or kept for a later
 //! launch.
 
-use std::{path::PathBuf, time::Duration};
+use std::{borrow::Cow, path::PathBuf, time::Duration};
 
-use flume::Receiver;
 use stencil_i18n::tr;
 use stencil_image::{Bitmap, PremulBitmap};
 use stencil_kit::{
-	Dialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextAreaHandle, ToastLevel,
+	Dialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextAreaAction, TextAreaHandle,
+	ToastLevel,
 };
 use stencil_tern_icons::Icon;
 use stencil_thread::{Builder, Qos};
 use stencil_trace::profile::Stopping;
 use stencil_ui::{
-	Component, ImageKey, NodeId, PaintCx, Painted, TimerId,
+	Document, ImageKey, NodeId, PaintCx, Painted, RetainedComponent, TimerId,
 	gfx::{self, ImageData, ImageFormat},
 	ui,
 };
 
-use super::{Tern, woken::Source};
+use super::Tern;
 use crate::report::{self, Draft, Filed, Kind};
 
 /// How long a performance report profiles (ms).
@@ -58,6 +58,13 @@ const THUMB_MAX: u32 = 480;
 /// The thumbnail's height in the dialog (CSS px; report.css `.tn-fb-img`).
 const THUMB_HEIGHT: f32 = 72.0;
 
+/// Report.css: the profiling pill and its notice (on their own roots), the
+/// banners stack it pushes down and the kit dialog it opens.
+const REPORT: stencil_ui::Sheet =
+	stencil_ui::sheet!("report.css", "../../styles/report.css", tokens = "styles/sheets.tokens");
+/// The `data-component` identity of the profiling pill and the notice.
+const PERF_HOST: &str = "tn-perf";
+
 /// The window's reports: the performance profiling, the issue dialog and
 /// the reports on their way.
 #[derive(Default)]
@@ -68,8 +75,6 @@ pub struct View {
 	perf:                  Option<Perf>,
 	/// The Report issue dialog, while it shows.
 	dialog:                Option<Feedback>,
-	/// Reports being filed on workers, each with its kind.
-	filing:                Vec<Receiver<(Kind, Filed)>>,
 }
 
 /// A performance profiling: the profile, the pill counting down and the
@@ -79,17 +84,94 @@ struct Perf {
 	profile: Option<Profile>,
 	/// When it started (document ms).
 	started: f64,
-	/// The pill (`.tn-perf`).
+	/// The pill ([`PerfPill`]).
 	pill:    NodeId,
-	/// What the pill says (Profiling, Sending…).
-	label:   NodeId,
-	/// The time left.
-	time:    NodeId,
 	/// The notice (`.tn-perf-notice-layer`) and the timer that fades it,
 	/// until it fades.
 	notice:  Option<(NodeId, TimerId)>,
-	/// The time's next second.
-	tick:    Option<TimerId>,
+}
+
+/// The profiling's pill (`.tn-perf`): Profiling and the seconds left, then
+/// what filing the report says. Its buttons and its time running out reach
+/// the window as [`PillAction`]s.
+struct PerfPill;
+
+/// What the pill shows.
+struct PillState {
+	/// When the profiling started (document ms).
+	started: f64,
+	/// What filing says (Sending report…) once the profile stopped.
+	filing:  Option<String>,
+}
+
+/// Finish now and Cancel, and the time running out (Finish).
+#[derive(Clone, Copy)]
+enum PillAction {
+	Finish,
+	Cancel,
+}
+
+impl RetainedComponent for PerfPill {
+	type Action = std::convert::Infallible;
+	type Props<'a> = f64;
+	type State = PillState;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some((PERF_HOST, &REPORT));
+
+	fn mount(doc: &mut Document, parent: NodeId, started: f64) -> (NodeId, PillState) {
+		let root = doc.create(stencil_ui::Tag::Div);
+		doc.append(parent, root);
+		(root, PillState { started, filing: None })
+	}
+
+	fn patch(_: &mut Document, _: NodeId, state: &mut PillState, started: f64) {
+		state.started = started;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut PillState) {
+		let left = PROFILE_MS - (doc.now - state.started);
+		let secs = (left / 1000.0).ceil().max(0.0);
+		let time = state
+			.filing
+			.is_none()
+			.then(|| super::record::clock(Duration::from_secs_f64(secs)));
+		let label = state
+			.filing
+			.as_deref()
+			.map_or_else(|| tr!("stage.report.profiling"), Cow::from);
+		ui!(patch doc, root =>
+			<div class="tn-perf" class:filing={state.filing.is_some()} role="status"
+				aria-label={tr!("stage.report.profiling_tern")} on:pointerdown={|_, ev| ev.stop()}>
+				<span class="tn-perf-dot" aria-hidden="true"/>
+				<span class="tn-perf-label">{label}</span>
+				<span class="tn-perf-time" role="timer">{time}</span>
+				<button class="tn-perf-btn" type="button" title={tr!("stage.report.finish_now")}
+					aria-label={tr!("stage.report.finish_profiling_now")}
+					on:click={PillAction::Finish}><i:stop/></button>
+				<button class="tn-perf-btn" type="button" title={tr!("stage.report.cancel_profiling")}
+					aria-label={tr!("stage.report.cancel_profiling")}
+					on:click={PillAction::Cancel}><i:x/></button>
+			</div>
+		);
+		if state.filing.is_some() {
+			return;
+		}
+		// Just past the moment the shown second changes.
+		let wait = if left > 0.0 {
+			left - (secs - 1.0) * 1000.0 + 1.0
+		} else {
+			0.0
+		};
+		let started = state.started;
+		// The pill's next-second timer.
+		doc.debounce(root, wait, move |doc| {
+			if PROFILE_MS - (doc.now - started) <= 0.0 {
+				doc.emit(root, PillAction::Finish);
+			} else {
+				doc.invalidate(root);
+			}
+		});
+	}
 }
 
 /// A profile this window started. It stops when dropped, its trace file
@@ -143,8 +225,6 @@ struct Feedback {
 struct Shot {
 	/// The window as it showed.
 	image: Bitmap,
-	/// Its thumbnail's pixels.
-	thumb: ImageKey,
 	/// Its chip in the text box (`.tn-fb-shot`).
 	chip:  NodeId,
 }
@@ -190,23 +270,19 @@ pub fn performance(app: &mut Tern) {
 	tracing::info!("profiling started");
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let pill = ui!(ui, body =>
-		<div class="tn-perf" role="status" aria-label={tr!("stage.report.profiling_tern")}
-			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-			<span class="tn-perf-dot" aria-hidden="true"/>
-			<span ref=label class="tn-perf-label">{tr!("stage.report.profiling")}</span>
-			<span ref=time class="tn-perf-time" role="timer"/>
-			<button class="tn-perf-btn" type="button" title={tr!("stage.report.finish_now")}
-				aria-label={tr!("stage.report.finish_profiling_now")}
-				on:click={|app: &mut Tern, _| finish(app)}><i:stop/></button>
-			<button class="tn-perf-btn" type="button" title={tr!("stage.report.cancel_profiling")}
-				aria-label={tr!("stage.report.cancel_profiling")}
-				on:click={|app: &mut Tern, _| cancel(app)}><i:x/></button>
-		</div>
-	);
+	let started = ui.now;
+	let pill = ui.mount_component::<PerfPill>(body, started);
+	ui.on_action::<PillAction>(pill, |doc, action| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			PillAction::Finish => finish(app),
+			PillAction::Cancel => cancel(app),
+		});
+		true
+	});
 	let lead =
 		tr!("stage.report.tern_is_profiling_itself_for_seconds", seconds = PROFILE_MS / 1000.0,);
-	let notice = ui!(ui, body =>
+	let notice = ui!(retain ui, body =>
 		<div class="tn-perf-notice-layer">
 			<div class="tn-perf-notice" role="status" aria-live="polite">
 				<span class="tn-perf-notice-ic" aria-hidden="true"><i:activity/></span>
@@ -214,45 +290,14 @@ pub fn performance(app: &mut Tern) {
 				<div class="tn-perf-notice-s">{lead}</div>
 			</div>
 		</div>
-	)
-	.root;
+	);
+	ui.attach_component_sheets(notice, PERF_HOST, &[REPORT]);
+	sheets(ui);
 	ui.add_class(body, "tn-perf-on");
-	let fade = ui.after(NOTICE_MS, fade_notice);
-	app.desktop.report.perf = Some(Perf {
-		profile: Some(profile),
-		started: app.ui.now,
-		pill:    pill.root,
-		label:   pill.label,
-		time:    pill.time,
-		notice:  Some((notice, fade)),
-		tick:    None,
-	});
-	tick(app);
+	let fade = ui.after_for(notice, NOTICE_MS, |doc| super::defer(doc, fade_notice));
+	app.desktop.report.perf =
+		Some(Perf { profile: Some(profile), started, pill, notice: Some((notice, fade)) });
 	app.render();
-}
-
-/// The pill's time is due a new second: shows it, or finishes once the
-/// time is up.
-fn tick(app: &mut Tern) {
-	let now = app.ui.now;
-	let Some(perf) = app.desktop.report.perf.as_mut() else {
-		return;
-	};
-	perf.tick = None;
-	if perf.profile.is_none() {
-		return;
-	}
-	let left = PROFILE_MS - (now - perf.started);
-	if left <= 0.0 {
-		finish(app);
-		return;
-	}
-	let secs = (left / 1000.0).ceil();
-	app.ui
-		.set_text(perf.time, &super::record::clock(Duration::from_secs_f64(secs)));
-	// Just past the moment the shown second changes.
-	let wait = left - (secs - 1.0) * 1000.0 + 1.0;
-	perf.tick = Some(app.ui.after(wait, tick));
 }
 
 /// Fades the notice away.
@@ -266,11 +311,11 @@ fn fade_notice(app: &mut Tern) {
 	else {
 		return;
 	};
-	app.ui.cancel_timer(fade);
+	app.ui.cancel_timer_for(notice, fade);
 	app.ui.add_class(notice, "out");
-	app.ui.after(NOTICE_FADE_MS, move |app: &mut Tern| {
-		if app.ui.contains(notice) {
-			app.ui.remove(notice);
+	app.ui.after_for(notice, NOTICE_FADE_MS, move |doc| {
+		if doc.contains(notice) {
+			doc.remove(notice);
 		}
 	});
 }
@@ -284,12 +329,9 @@ fn finish(app: &mut Tern) {
 	let Some(profile) = perf.profile.take() else {
 		return;
 	};
-	if let Some(timer) = perf.tick.take() {
-		app.ui.cancel_timer(timer);
-	}
 	let took =
 		Duration::from_secs_f64(((now - perf.started) / 1000.0).clamp(0.0, PROFILE_MS / 1000.0));
-	let (pill, label) = (perf.pill, perf.label);
+	let pill = perf.pill;
 	fade_notice(app);
 	let mut facts = facts(app);
 	// Before the profile stops: the summary goes into it too.
@@ -308,13 +350,13 @@ fn finish(app: &mut Tern) {
 		return;
 	};
 	tracing::info!(trace = %trace.path().display(), secs = took.as_secs_f64(), "profiling finished");
-	app.ui.add_class(pill, "filing");
 	let saying = if report::sends() {
 		tr!("stage.report.sending_report")
 	} else {
 		tr!("stage.report.saving_report")
 	};
-	app.ui.set_text(label, &saying);
+	app.ui
+		.update_component::<PerfPill, _>(pill, |_, pill| pill.filing = Some(saying.into_owned()));
 	let draft = Draft {
 		kind: Kind::Performance,
 		message: String::new(),
@@ -329,7 +371,7 @@ fn finish(app: &mut Tern) {
 /// What every report says of the window: its size (CSS px) and scale, its
 /// glass, how many panes it shows and whether the machine saves power.
 fn facts(app: &Tern) -> Vec<(&'static str, String)> {
-	let viewport = app.ui.document().viewport;
+	let viewport = app.ui.viewport;
 	let settings = &app.session.settings;
 	let mut facts = vec![
 		("window", format!("{}x{} @{}x", viewport.w, viewport.h, app.ui.scale)),
@@ -378,11 +420,8 @@ fn clear_perf(app: &mut Tern) {
 	let Some(perf) = app.desktop.report.perf.take() else {
 		return;
 	};
-	for timer in [perf.tick, perf.notice.map(|(_, fade)| fade)]
-		.into_iter()
-		.flatten()
-	{
-		app.ui.cancel_timer(timer);
+	if let Some((notice, fade)) = perf.notice {
+		app.ui.cancel_timer_for(notice, fade);
 	}
 	for node in [Some(perf.pill), perf.notice.map(|(notice, _)| notice)]
 		.into_iter()
@@ -394,6 +433,15 @@ fn clear_perf(app: &mut Tern) {
 	}
 	let body = app.ui.body();
 	app.ui.remove_class(body, "tn-perf-on");
+}
+
+/// Registers [`REPORT`] for the hosts it styles beyond its own pill and
+/// notice: the banners stack it pushes down, the kit dialog it opens and
+/// the dialog's field text box.
+fn sheets(ui: &mut Document) {
+	ui.add_component_sheet(stencil_kit::components::banners::BANNERS_HOST, &REPORT);
+	ui.add_component_sheet(stencil_kit::DIALOG_HOST, &REPORT);
+	ui.add_component_sheet("field", &REPORT);
 }
 
 /// Report issue or feature request…: opens the dialog, or focuses it.
@@ -411,6 +459,7 @@ pub fn feedback(app: &mut Tern) {
 		(tr!("stage.report.saved_in_the_logs_folder"), tr!("stage.report.save"))
 	};
 	let ui = &mut app.ui;
+	sheets(ui);
 	let scope = ui.body();
 	let handle = Dialog::new(title(kind))
 		.subtitle(subtitle)
@@ -422,33 +471,44 @@ pub fn feedback(app: &mut Tern) {
 				(Kind::Feature.id().to_owned(), tr!("stage.report.feature_request").into_owned()),
 			],
 			kind.id(),
-			set_kind,
+			|doc, value| {
+				let value = value.to_owned();
+				super::defer(doc, move |app| set_kind(app, &value));
+			},
 		)
-		.primary(send, submit)
-		.on_close(closed)
+		.primary(send, |doc| super::defer(doc, submit))
+		.on_close(|doc| super::defer(doc, closed))
 		.open(ui, scope);
 	ui.add_class(handle.card, "tn-fb");
-	let area = TextArea::default()
-		.placeholder(placeholder(kind))
-		.label(tr!("stage.report.report"))
-		.min_rows(6)
-		.max_rows(14)
-		.submit_policy(SubmitPolicy::Never)
-		.on_input(|app: &mut Tern, text| {
+	let area_node = ui.mount_component::<TextArea>(
+		handle.body,
+		TextArea::default()
+			.placeholder(placeholder(kind))
+			.label(tr!("stage.report.report"))
+			.min_rows(6)
+			.max_rows(14)
+			.submit_policy(SubmitPolicy::Never),
+	);
+	let area = ui
+		.component_state::<TextArea>(area_node)
+		.expect("mounted TextArea")
+		.area();
+	ui.on_action::<TextAreaAction>(area.root, |doc, action| {
+		let TextAreaAction::Input(text) = action;
+		let enabled = !text.trim().is_empty();
+		super::defer(doc, move |app| {
 			if let Some(dialog) = &app.desktop.report.dialog {
-				dialog
-					.handle
-					.set_primary_enabled(&mut app.ui, !text.trim().is_empty());
+				dialog.handle.set_primary_enabled(&mut app.ui, enabled);
 			}
-		})
-		.mount(ui, handle.body);
-	let add = ui!(ui, area.bottom =>
+		});
+		true
+	});
+	let add = ui!(retain ui, area.bottom =>
 		<button class="btn sm quiet tn-fb-add" type="button"
 			title={tr!("stage.report.attach_a_screenshot_of_this_window")}
-			on:click={|app: &mut Tern, _| shoot(app)}><i:plus/>{tr!("stage.report.screenshot")}</button>
-	)
-	.root;
-	ui!(ui, handle.body =>
+			on:click={|doc, _| super::defer(doc, shoot)}><i:plus/>{tr!("stage.report.screenshot")}</button>
+	);
+	ui!(retain ui, handle.body =>
 		<p class="tn-fb-note">{tr!("stage.report.tern_adds_its_version_your_system_and")}</p>
 	);
 	handle.set_primary_enabled(ui, false);
@@ -499,11 +559,11 @@ fn shoot(app: &mut Tern) {
 	app.ui.add_class(layer, "tn-fb-shooting");
 	app.ui.screenshot(
 		|capture| capture.plain(),
-		move |app: &mut Tern, image| {
-			if app.ui.contains(layer) {
-				app.ui.remove_class(layer, "tn-fb-shooting");
+		move |doc, image| {
+			if doc.contains(layer) {
+				doc.remove_class(layer, "tn-fb-shooting");
 			}
-			attach(app, image);
+			super::defer(doc, move |app| attach(app, image));
 		},
 	);
 	app.render();
@@ -526,26 +586,27 @@ fn attach(app: &mut Tern, image: gfx::Image) {
 		return;
 	}
 	let small = thumbnail(&image);
-	let thumb = app.ui.add_image(ImageData {
+	let ui = &mut app.ui;
+	let mut img = NodeId::default();
+	let chip = ui!(retain ui, dialog.area.leading =>
+		<div class="tn-fb-shot">
+			<span ref={&mut img} class="tn-fb-img" role="img" aria-label={tr!("stage.report.screenshot_of_this_window")}/>
+			<button class="tn-fb-x" type="button" title={tr!("stage.report.remove_screenshot")}
+				aria-label={tr!("stage.report.remove_screenshot")}
+				on:click={|doc, _| super::defer(doc, detach)}><i:x/></button>
+		</div>
+	);
+	let width = THUMB_HEIGHT * image.width as f32 / image.height as f32;
+	ui.set_style(img, format!("width:{width:.1}px"));
+	let thumb = ui.add_image_for(img, ImageData {
 		width:  small.width,
 		height: small.height,
 		format: ImageFormat::Rgba8Premul,
 		bytes:  small.pixels.iter().flat_map(|px| px.0).collect(),
 	});
-	let ui = &mut app.ui;
-	let r = ui!(ui, dialog.area.leading =>
-		<div class="tn-fb-shot">
-			<span ref=img class="tn-fb-img" role="img" aria-label={tr!("stage.report.screenshot_of_this_window")}/>
-			<button class="tn-fb-x" type="button" title={tr!("stage.report.remove_screenshot")}
-				aria-label={tr!("stage.report.remove_screenshot")}
-				on:click={|app: &mut Tern, _| detach(app)}><i:x/></button>
-		</div>
-	);
-	let width = THUMB_HEIGHT * image.width as f32 / image.height as f32;
-	ui.set_style(r.img, format!("width:{width:.1}px"));
-	ui.set_painted(r.img, Thumb(thumb));
+	ui.set_painted(img, Thumb(thumb));
 	ui.set_attr(dialog.add, "hidden", true);
-	dialog.shot = Some(Shot { image, thumb, chip: r.root });
+	dialog.shot = Some(Shot { image, chip });
 	dialog.area.focus(ui);
 	app.render();
 }
@@ -559,7 +620,6 @@ fn detach(app: &mut Tern) {
 		return;
 	};
 	app.ui.remove(shot.chip);
-	app.ui.remove_image(shot.thumb);
 	app.ui.remove_attr(dialog.add, "hidden");
 	dialog.area.focus(&mut app.ui);
 	app.render();
@@ -583,7 +643,7 @@ impl Painted for Thumb {
 			return;
 		};
 		cx.scene
-			.image(cx.content, gfx::Radii::all(6.0), image, 1.0, gfx::Sampling::Linear);
+			.image(cx.content.raw(), gfx::Radii::all(6.0), image, 1.0, gfx::Sampling::Linear);
 	}
 }
 
@@ -601,10 +661,7 @@ fn submit(app: &mut Tern) {
 		return;
 	};
 	dialog.handle.close(&mut app.ui);
-	let screenshot = dialog.shot.map(|shot| {
-		app.ui.remove_image(shot.thumb);
-		shot.image
-	});
+	let screenshot = dialog.shot.map(|shot| shot.image);
 	let facts = facts(app);
 	file(app, Draft { kind: dialog.kind, message, trace: None, screenshot, facts }, None);
 	app.render();
@@ -612,20 +669,14 @@ fn submit(app: &mut Tern) {
 
 /// The user dismissed the dialog (Esc, Cancel, ×).
 fn closed(app: &mut Tern) {
-	if let Some(shot) = app
-		.desktop
-		.report
-		.dialog
-		.take()
-		.and_then(|dialog| dialog.shot)
-	{
-		app.ui.remove_image(shot.thumb);
-	}
+	app.desktop.report.dialog = None;
 	app.render();
 }
 
 /// Files `draft` on a worker, with `profile`'s trace (and how long it
-/// recorded) once its writer has finished it; [`poll`] says where it went.
+/// recorded) once its writer has finished it; [`filed`] says where it went.
+/// The window's body owns the worker's channel, so a closed window drops
+/// the answer.
 /// A session that leaves no files behind (headless) files nothing.
 fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>) {
 	let kind = draft.kind;
@@ -633,48 +684,33 @@ fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>)
 		if let Some((trace, _)) = profile {
 			trace.discard();
 		}
-		filed(app, kind, Filed::Lost(tr!("stage.report.this_session_keeps_no_files").into_owned()));
+		filed(app, kind, &Filed::Lost(tr!("stage.report.this_session_keeps_no_files").into_owned()));
 		return;
 	}
 	let access = super::account::access(app);
 	let (tx, rx) = flume::bounded(1);
-	let wake = app.source_wake(Source::Reports);
+	let owner = app.ui.body();
+	let wake = app.ui.receive(owner, rx, move |doc, report| {
+		super::defer(doc, move |app| {
+			filed(app, kind, &report);
+			app.render();
+		});
+	});
 	let spawned = Builder::new("tern-report", Qos::Utility).spawn(move || {
 		draft.trace = profile.and_then(|(trace, took)| Some((trace.wait()?.path, took)));
 		let filed = report::file(draft, || access.and_then(|a| a.token(report::TOKEN_WAIT).ok()));
-		if tx.send((kind, filed)).is_ok() {
+		if tx.send(filed).is_ok() {
 			wake.wake();
 		}
 	});
-	match spawned {
-		Ok(_) => app.desktop.report.filing.push(rx),
-		Err(error) => filed(app, kind, Filed::Lost(error.to_string())),
+	if let Err(error) = spawned {
+		filed(app, kind, &Filed::Lost(error.to_string()));
 	}
-}
-
-/// Takes the reports that were filed and says where they went.
-pub fn poll(app: &mut Tern) {
-	let mut done = Vec::new();
-	app.desktop.report.filing.retain(|rx| match rx.try_recv() {
-		Ok(filed) => {
-			done.push(filed);
-			false
-		},
-		Err(flume::TryRecvError::Empty) => true,
-		Err(flume::TryRecvError::Disconnected) => false,
-	});
-	if done.is_empty() {
-		return;
-	}
-	for (kind, filed) in done {
-		self::filed(app, kind, filed);
-	}
-	app.render();
 }
 
 /// A toast saying where a report of `kind` went; a performance report's
 /// pill goes.
-fn filed(app: &mut Tern, kind: Kind, filed: Filed) {
+fn filed(app: &mut Tern, kind: Kind, filed: &Filed) {
 	if kind == Kind::Performance {
 		clear_perf(app);
 	}
@@ -686,7 +722,10 @@ fn filed(app: &mut Tern, kind: Kind, filed: Filed) {
 			sub,
 			&stencil_platform::reveal_label(),
 			"",
-			move |app: &mut Tern| app.system.reveal_path(dir.clone()),
+			move |doc| {
+				let dir = dir.clone();
+				super::defer(doc, move |app| app.system.reveal_path(dir));
+			},
 		);
 	};
 	match filed {
@@ -699,24 +738,24 @@ fn filed(app: &mut Tern, kind: Kind, filed: Filed) {
 		},
 		Filed::Saved(dir) => {
 			let sub = dir.display().to_string();
-			reveal(app, ToastLevel::Info, &tr!("stage.report.report_saved"), &sub, dir);
+			reveal(app, ToastLevel::Info, &tr!("stage.report.report_saved"), &sub, dir.clone());
 		},
 		Filed::Later(_, why) => {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Info,
 				&tr!("stage.report.report_not_sent_yet"),
-				&tr!("stage.report.tern_sends_it_at_a_later_launch", why = &why),
+				&tr!("stage.report.tern_sends_it_at_a_later_launch", why = why),
 			);
 		},
 		Filed::Refused(dir, status) => {
-			let sub = tr!("stage.report.the_build_service_answered_it_is_saved", status = status);
+			let sub = tr!("stage.report.the_build_service_answered_it_is_saved", status = *status);
 			reveal(
 				app,
 				ToastLevel::Error,
 				&tr!("stage.report.the_report_was_not_accepted"),
 				&sub,
-				dir,
+				dir.clone(),
 			);
 		},
 		Filed::Lost(why) => {
@@ -724,7 +763,7 @@ fn filed(app: &mut Tern, kind: Kind, filed: Filed) {
 				&mut app.ui,
 				ToastLevel::Error,
 				&tr!("stage.report.couldn_t_save_the_report"),
-				&why,
+				why,
 			);
 		},
 	}

@@ -4,7 +4,8 @@
    slot, the animation strip over the image, the ⓘ popover. */
 
 /* ---------- the view */
-.ed-img {
+@scope (.ed, .ed-img, .ed-img-tools, .ed-mdl, .ed-mdl-tools, .ed-ext, .ed-mcard, .ed-info, .pop, .pip-glance) {
+:scope.ed-img {
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -43,7 +44,7 @@
 }
 
 /* the SVG preview beside its source */
-.ed {
+:scope.ed {
 	&[data-kind='svg'][data-mode='source'] .ed-img {
 		flex: 0 0 42%;
 		box-shadow: inset 1px 0 0 var(--l1);
@@ -64,14 +65,6 @@
 	animation: edImgSk 1.6s var(--ease) infinite;
 	&.on {
 		display: block;
-	}
-}
-@keyframes edImgSk {
-	from {
-		background-position: 100% 0;
-	}
-	to {
-		background-position: -100% 0;
 	}
 }
 
@@ -284,23 +277,11 @@
 		overflow-wrap: anywhere;
 	}
 }
-@keyframes edImgPop {
-	from {
-		opacity: 0;
-		transform: scale(0.97) translateY(-3px);
-	}
-}
-@keyframes edImgIn {
-	from {
-		opacity: 0;
-		transform: translateY(4px);
-	}
-}
 
 /* ---------- 3D models: an orbiting stage over a soft floor of light; the
    materials without a color of their own take --m3d-base, a clay gray that
    reads on either theme's stage */
-.ed-mdl {
+:scope.ed-mdl {
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -328,8 +309,8 @@
 		box-shadow: none;
 	}
 }
-.ed[data-mode='hex'] .ed-mdl,
-.ed[data-mode='text'] .ed-mdl {
+:scope.ed[data-mode='hex'] .ed-mdl,
+:scope.ed[data-mode='text'] .ed-mdl {
 	display: none;
 }
 /* loading: a cube breathes in the middle (only past 50 ms) */
@@ -348,14 +329,6 @@
 	}
 	&.on {
 		display: flex;
-	}
-}
-@keyframes edMdlBreathe {
-	from {
-		opacity: 0.35;
-	}
-	to {
-		opacity: 0.8;
 	}
 }
 /* the file cannot be read: why, where the model would be */
@@ -507,25 +480,25 @@
 		animation: edImgSk 1.6s var(--ease) infinite;
 	}
 }
-.ed[data-mode='hex'] .ed-ext,
-.ed[data-mode='card'] .ed-ext {
+:scope.ed[data-mode='hex'] .ed-ext,
+:scope.ed[data-mode='card'] .ed-ext {
 	display: none;
 }
 
 /* ---------- the media viewer (`MediaView`): hidden views keep their state
    wherever it is hosted (file views, git compares, surface media nodes) */
-.ed-img.ed-off,
-.ed-img-tools.ed-off,
-.ed-mdl.ed-off,
-.ed-mdl-tools.ed-off,
-.ed-ext.ed-off,
-.ed-mcard.ed-off {
+:scope.ed-img.ed-off,
+:scope.ed-img-tools.ed-off,
+:scope.ed-mdl.ed-off,
+:scope.ed-mdl-tools.ed-off,
+:scope.ed-ext.ed-off,
+:scope.ed-mcard.ed-off {
 	display: none;
 }
 /* its card (binary, too large, missing): the file view's metadata card look, centered by
    its auto margins so a card taller than a short slot scrolls instead of spilling over the
    bar above */
-.ed-mcard {
+:scope.ed-mcard {
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -539,7 +512,7 @@
 
 /* ---------- picture in picture: a glance is fitted (a model home) and untouchable, even
    by the wheel a host lets reach the rest of a glance */
-.pip-glance {
+:scope.pip-glance {
 	.ed-img-stage,
 	.ed-mdl-stage {
 		pointer-events: none;
@@ -548,5 +521,35 @@
 	.ed-info,
 	.ed-img-err {
 		display: none;
+	}
+}
+}
+
+@keyframes edImgSk {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: -100% 0;
+	}
+}
+@keyframes edImgPop {
+	from {
+		opacity: 0;
+		transform: scale(0.97) translateY(-3px);
+	}
+}
+@keyframes edImgIn {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}
+@keyframes edMdlBreathe {
+	from {
+		opacity: 0.35;
+	}
+	to {
+		opacity: 0.8;
 	}
 }

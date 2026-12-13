@@ -28,10 +28,10 @@ use stencil_db::sqlite::{
 	schema::{Affinity, Relation},
 };
 use stencil_i18n::tr;
-use stencil_kit::{Dialog, DialogHandle, DialogSize, Empty, EmptySize, MenuItem, Side, ToastLevel};
+use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag, ui};
 #[cfg(native)]
 use stencil_window::grammar::Grammar;
 
@@ -257,7 +257,7 @@ fn placeholder(column: &Column) -> String {
 
 /// Opens Add Record on table or view `table`.
 pub(super) fn open(app: &mut Tern, id: u64, table: &ObjectId) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	if !view.writable() {
@@ -295,7 +295,7 @@ pub(super) fn open(app: &mut Tern, id: u64, table: &ObjectId) {
 	};
 	let cols = columns(relation, &pseudo_pk);
 	let n = cols.len();
-	let dialog = Dialog::<Tern>::new(tr!("sqlite.dialogs_add_record.add_record"))
+	let dialog = Dialog::new(tr!("sqlite.dialogs_add_record.add_record"))
 		.subtitle(tr!(
 			"sqlite.dialogs_add_record.into_value_1_table_n_column_value",
 			kind = if is_view { "view" } else { "table" },
@@ -304,12 +304,14 @@ pub(super) fn open(app: &mut Tern, id: u64, table: &ObjectId) {
 		))
 		.icon(Icon::Plus)
 		.size(DialogSize::Lg)
-		.primary(tr!("sqlite.dialogs_add_record.insert"), move |app: &mut Tern| accept(app, id))
+		.primary(tr!("sqlite.dialogs_add_record.insert"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| accept(app, id));
+		})
 		.button_titled(
 			tr!("sqlite.dialogs_add_record.restore_defaults"),
 			tr!("sqlite.dialogs_add_record.blank_every_value_so_each_column_gets"),
 			Side::Lead,
-			move |app: &mut Tern| ask_restore(app, id),
+			move |doc: &mut Document| crate::view::defer(doc, move |app| ask_restore(app, id)),
 		);
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
@@ -338,13 +340,15 @@ pub(super) fn open(app: &mut Tern, id: u64, table: &ObjectId) {
 /// Mounts the column rows, the legend and the SQL preview; the value
 /// inputs and the preview.
 fn mount(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	handle: DialogHandle,
 	id: u64,
 	columns: &[Column],
 ) -> (Vec<NodeId>, NodeId) {
 	ui.add_class(handle.card, "sq-ar");
-	let r = ui!(ui, handle.body =>
+	let list = ui.create(Tag::Div);
+	ui.append(handle.body, list);
+	ui!(patch ui, list =>
 		<div class="sq-lt sq-ar-list" role="grid" aria-label={tr!("sqlite.dialogs_add_record.values")}
 			style="--sq-cols:minmax(130px,.9fr) minmax(64px,.55fr) minmax(0,1.7fr) 28px">
 			<div class="sq-lt-head" role="row">
@@ -353,130 +357,122 @@ fn mount(
 				<span role="columnheader">{tr!("sqlite.dialogs_add_record.value")}</span>
 				<span/>
 			</div>
+			if columns.is_empty() {
+				<div class="sq-lt-empty"><div class="sq-lt-empty-b">{tr!("sqlite.dialogs_add_record.no_columns_the_record_gets_sqlite_s")}</div></div>
+			}
 		</div>
 	);
-	if columns.is_empty() {
-		Component::mount(
-			Empty::<Tern>::default()
-				.size(EmptySize::Inline)
-				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body(tr!("sqlite.dialogs_add_record.no_columns_the_record_gets_sqlite_s")),
-			ui,
-			r.root,
-		);
-	}
 	let caps = keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(
 		keymap::SqliteChord::Dialogs(Chord::SetNull),
 	)));
 	let mut inputs = Vec::with_capacity(columns.len());
 	for (i, column) in columns.iter().enumerate() {
-		let row = ui!(ui, r.root =>
-			<div class="sq-lt-row sq-ar-row" role="row">
-				<span ref=name class="sq-ar-name" role="rowheader"/>
-				<span ref=ty class="sq-ar-type">{column.ty.clone()}</span>
-				<input ref=value class="sq-in sq-ar-v" spellcheck="false" autocomplete="off"
-					aria-label={tr!("sqlite.dialogs_add_record.value_of_value", value = stencil_i18n::Arg::display(&(column.name)))}
-					on:input={move |app: &mut Tern, ev: &mut Event| {
-						let text = app.ui.input_value(ev.current).to_owned();
-						let entry = if text.is_empty() { Entry::Default } else { Entry::Text(text) };
-						set_entry(app, id, i, entry, false);
-					}}
-					on:keydown={move |app: &mut Tern, ev: &mut Event| {
-						if is_set_null(ev) {
-							ev.prevent();
-							ev.stop();
-							set_entry(app, id, i, Entry::Null, true);
+		let tip = tooltip(column);
+		let row_node = ui.create(Tag::Div);
+		ui.append(list, row_node);
+		let (mut name_node, mut ty_node, mut value_node, mut more_node) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let val_title = if tip.is_empty() {
+			tr!("sqlite.dialogs_add_record.set_null_caps", caps = stencil_i18n::Arg::display(&caps))
+		} else {
+			tr!(
+				"sqlite.dialogs_add_record.tip_set_null_caps",
+				tip = stencil_i18n::Arg::display(&tip),
+				caps = stencil_i18n::Arg::display(&caps)
+			)
+		};
+		let tip_opt = (!tip.is_empty()).then_some(tip);
+		let dis = column.generated.then_some(true);
+		ui!(patch ui, row_node =>
+			<div class="sq-lt-row sq-ar-row" class:gen={column.generated} role="row">
+				<span ref={&mut name_node} class="sq-ar-name" class:nn={column.not_null} role="rowheader" title={tip_opt.clone()}>
+					<span class="sq-ar-ic" class:pk={column.pk} class:fk={column.pk == false && column.fk.is_some()}>
+						if column.pk {
+							<i:key aria-hidden="true"/>
+						} else if column.fk.is_some() {
+							<i:link aria-hidden="true"/>
 						}
-					}}
-					on:pointerdown={move |app: &mut Tern, ev: &mut Event| {
-						let secondary = ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
-						if secondary {
-							ev.prevent();
-							ev.stop();
-							row_menu(app, id, i, None, ev.x, ev.y);
-						}
-					}}/>
-				<button ref=more class="icon-btn sq-ar-more" aria-label={tr!("sqlite.dialogs_add_record.value_options_for_value", value = stencil_i18n::Arg::display(&(column.name)))}
-					title={tr!("sqlite.dialogs_add_record.value_options")}
-					on:click={move |app: &mut Tern, ev: &mut Event| {
-						let b = app.ui.rect(ev.current);
-						row_menu(app, id, i, Some(ev.current), b.x, b.y + b.h + 4.0);
-					}}><i:more/></button>
+					</span>
+					<span class="sq-ar-n">{column.name.clone()}</span>
+				</span>
+				<span ref={&mut ty_node} class="sq-ar-type" title={tip_opt}>{column.ty.clone()}</span>
+				<input ref={&mut value_node} class="sq-in sq-ar-v" spellcheck="false" autocomplete="off"
+					disabled={dis} title={val_title}
+					aria-label={tr!("sqlite.dialogs_add_record.value_of_value", value = stencil_i18n::Arg::display(&(column.name)))}/>
+				<button ref={&mut more_node} class="icon-btn sq-ar-more" disabled={dis}
+					aria-label={tr!("sqlite.dialogs_add_record.value_options_for_value", value = stencil_i18n::Arg::display(&(column.name)))}
+					title={tr!("sqlite.dialogs_add_record.value_options")}><i:more/></button>
 			</div>
 		);
-		let icon = if column.pk {
-			Some(Icon::Key)
-		} else if column.fk.is_some() {
-			Some(Icon::Link)
-		} else {
-			None
-		};
-		let mark = ui!(ui, row.name => <span class="sq-ar-ic"/>);
-		if let Some(icon) = icon {
-			let svg = Component::<Tern>::mount(icon, ui, mark.root);
-			ui.set_attr(svg.root, "aria-hidden", "true");
-			ui.add_class(mark.root, if column.pk { "pk" } else { "fk" });
-		}
-		ui!(ui, row.name => <span class="sq-ar-n">{column.name.clone()}</span>);
-		ui.toggle_class(row.name, "nn", column.not_null);
-		let tip = tooltip(column);
-		if tip.is_empty() {
-			ui.set_attr(
-				row.value,
-				"title",
-				tr!(
-					"sqlite.dialogs_add_record.set_null_caps",
-					caps = stencil_i18n::Arg::display(&(caps))
-				),
-			);
-		} else {
-			ui.set_attr(row.ty, "title", tip.clone());
-			ui.set_attr(
-				row.value,
-				"title",
-				tr!(
-					"sqlite.dialogs_add_record.tip_set_null_caps",
-					tip = stencil_i18n::Arg::display(&(tip)),
-					caps = stencil_i18n::Arg::display(&(caps))
-				),
-			);
-			ui.set_attr(row.name, "title", tip);
-		}
-		if column.generated {
-			ui.set_attr(row.value, "disabled", true);
-			ui.set_attr(row.more, "disabled", true);
-			ui.add_class(row.root, "gen");
-		}
-		inputs.push(row.value);
+		let _ = (name_node, ty_node);
+		ui.on(value_node, EventKind::Input, move |doc, ev| {
+			let text = doc.input_value(ev.current).to_owned();
+			crate::view::defer(doc, move |app| {
+				let entry = if text.is_empty() {
+					Entry::Default
+				} else {
+					Entry::Text(text)
+				};
+				set_entry(app, id, i, entry, false);
+			});
+		});
+		ui.on(value_node, EventKind::KeyDown, move |doc, ev| {
+			if is_set_null(ev) {
+				ev.prevent();
+				ev.stop();
+				crate::view::defer(doc, move |app| set_entry(app, id, i, Entry::Null, true));
+			}
+		});
+		ui.on(value_node, EventKind::PointerDown, move |doc, ev| {
+			let secondary = ev.button == PointerButton::Secondary
+				|| (cfg!(target_os = "macos") && ev.mods.secondary);
+			if secondary {
+				ev.prevent();
+				ev.stop();
+				let (x, y) = (ev.x, ev.y);
+				crate::view::defer(doc, move |app| row_menu(app, id, i, None, x, y));
+			}
+		});
+		ui.on(more_node, EventKind::Click, move |doc, ev| {
+			let anchor = ev.current;
+			let b = doc.rect(anchor).raw();
+			crate::view::defer(doc, move |app| {
+				row_menu(app, id, i, Some(anchor), b.x, b.y + b.h + 4.0)
+			});
+		});
+		inputs.push(value_node);
 	}
-	let legend = ui!(ui, handle.body =>
+	let legend = ui.create(Tag::Div);
+	ui.append(handle.body, legend);
+	let mut kbd = NodeId::default();
+	ui!(patch ui, legend =>
 		<div class="sq-ar-legend" aria-hidden="true">
 			<span class="pk"><i:key/>{tr!("sqlite.dialogs_add_record.primary_key")}</span>
 			<span class="fk"><i:link/>{tr!("sqlite.dialogs_add_record.foreign_key")}</span>
 			<span class="nn">{tr!("sqlite.dialogs_add_record.bold_not_null")}</span>
 			<span class="df">{tr!("sqlite.dialogs_add_record.italic_blank_gets_its_default")}</span>
 			<span class="sp"/>
-			<span>{tr!("sqlite.dialogs_add_record.set_null")}<span ref=kbd class="kbd"/></span>
+			<span>{tr!("sqlite.dialogs_add_record.set_null")}<span ref={&mut kbd} class="kbd" hidden={caps.is_empty().then_some("")}>{caps}</span></span>
 		</div>
 	);
-	ui.set_text(legend.kbd, &caps);
-	if caps.is_empty() {
-		ui.set_attr(legend.kbd, "hidden", "");
-	}
-	let s = ui!(ui, handle.body =>
+	let _ = kbd;
+	let foot = ui.create(Tag::Div);
+	ui.append(handle.body, foot);
+	let mut sql = NodeId::default();
+	ui!(patch ui, foot =>
 		<div class="sq-ar-foot">
 			<div class="sq-sql-label">"SQL"</div>
-			<pre ref=sql class="sq-sql" aria-label={tr!("sqlite.dialogs_add_record.sql_to_run")}/>
+			<pre ref={&mut sql} class="sq-sql" aria-label={tr!("sqlite.dialogs_add_record.sql_to_run")}/>
 		</div>
 	);
-	(inputs, s.sql)
+	(inputs, sql)
 }
 
 // Painting.
 
 /// Shows row `row`'s value: its text, or the placeholder of a blank or
 /// `NULL` value.
-fn paint_row(ui: &mut Ui<Tern>, d: &AddRecord, row: usize) {
+fn paint_row(ui: &mut Document, d: &AddRecord, row: usize) {
 	let (Some(column), Some(entry), Some(&input)) =
 		(d.columns.get(row), d.entries.get(row), d.inputs.get(row))
 	else {
@@ -504,7 +500,7 @@ fn paint_row(ui: &mut Ui<Tern>, d: &AddRecord, row: usize) {
 }
 
 /// Shows the `INSERT`.
-fn paint_sql(ui: &mut Ui<Tern>, d: &AddRecord) {
+fn paint_sql(ui: &mut Document, d: &AddRecord) {
 	ui.set_text(d.sql, &insert_sql(&d.table, &d.columns, &d.entries));
 }
 
@@ -561,7 +557,9 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 	};
 	let mut null = MenuItem::new(tr!("sqlite.dialogs_add_record.set_to_null"))
 		.disabled(*entry == Entry::Null)
-		.on_click(move |app: &mut Tern| set_entry(app, id, row, Entry::Null, true));
+		.on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| set_entry(app, id, row, Entry::Null, true));
+		});
 	if !caps.is_empty() {
 		null = null.sub(crate::view::menus::chord(&caps));
 	}
@@ -569,10 +567,16 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 		null,
 		MenuItem::new(tr!("sqlite.dialogs_add_record.empty_string"))
 			.disabled(*entry == Entry::Text(String::new()))
-			.on_click(move |app: &mut Tern| set_entry(app, id, row, Entry::Text(String::new()), true)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					set_entry(app, id, row, Entry::Text(String::new()), true);
+				});
+			}),
 		MenuItem::new(default)
 			.disabled(*entry == Entry::Default)
-			.on_click(move |app: &mut Tern| set_entry(app, id, row, Entry::Default, true)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| set_entry(app, id, row, Entry::Default, true));
+			}),
 	];
 	match invoker {
 		Some(invoker) => {
@@ -690,7 +694,7 @@ fn ask_restore(app: &mut Tern, id: u64) {
 }
 
 /// Blanks every value (DB4S `populateFields` again).
-fn restore(ui: &mut Ui<Tern>, d: &mut AddRecord) {
+fn restore(ui: &mut Document, d: &mut AddRecord) {
 	d.entries.fill(Entry::Default);
 	for row in 0..d.columns.len() {
 		paint_row(ui, d, row);

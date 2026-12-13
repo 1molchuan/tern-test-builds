@@ -257,13 +257,13 @@ impl Script {
 				super::set_zoom(app, id, Zoom::Scale(scale), None);
 			},
 			Self::Pan(x, y) => {
-				if let Some(view) = app.stage.screen(id) {
+				if let Some(view) = app.stage.registered::<crate::view::screen::ScreenView>(id) {
 					let mut scene = view.scene.borrow_mut();
 					if scene.zoom != Zoom::Fit {
 						scene.center = Some(stencil_math::Vec2::new(*x, *y));
 					}
 					drop(scene);
-					app.ui.mark_paint(view.canvas);
+					app.ui.mark_paint(view.canvas(&app.ui));
 				}
 				app.render();
 				return Ok(Settle::After(SETTLED_MS));
@@ -335,7 +335,10 @@ impl Script {
 				| Self::Quality(_)
 		) {
 			// The host starts over: wait for its next frame.
-			if let Some(view) = app.stage.screen_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::screen::ScreenView>(id)
+			{
 				view.held.sent = Some(web_time::Instant::now());
 			}
 		}
@@ -348,7 +351,7 @@ impl Script {
 fn driven(app: &mut Tern, id: u64) -> Result<&mut ScreenView, CommandError> {
 	let control = super::block_of(app, id).control;
 	app.stage
-		.screen_mut(id)
+		.registered_mut::<crate::view::screen::ScreenView>(id)
 		.filter(|v| v.live(control))
 		.ok_or_else(|| {
 			CommandError::Failed(
@@ -383,7 +386,8 @@ fn hid(name: &str) -> Option<u16> {
 
 /// The focused screen block's view.
 fn view_of(app: &Tern) -> Option<&ScreenView> {
-	app.stage.screen(app.session.focus_id()?)
+	app.stage
+		.registered::<crate::view::screen::ScreenView>(app.session.focus_id()?)
 }
 
 /// Whether the focused screen block shows its first frame, settled, or

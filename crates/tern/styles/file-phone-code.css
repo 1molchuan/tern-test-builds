@@ -6,7 +6,10 @@
    line; the key strip over the keyboard while the text has it; the pill's
    `● 3 changes` chip with ‹ › stepping the hunks. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	/* the pill gives way to the keyboard (file-phone.css has the same) */
 	.ed.touch.editing > .ed-bar {
 		display: none;
@@ -370,6 +373,7 @@ html.tn-phone {
 				transform: rotate(90deg);
 			}
 		}
+	}
 	}
 }
 

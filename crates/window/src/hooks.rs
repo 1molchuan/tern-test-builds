@@ -7,7 +7,7 @@
 use serde_json::Value as Json;
 use stencil_platform::{Event, Host, Size};
 use stencil_thread::Wake;
-use stencil_ui::{Document, EventKind, InputEvent, NodeId, Ui};
+use stencil_ui::{Document, EventKind, InputEvent, NodeId};
 
 use crate::{
 	Doc, DocWindow, Driver, Emulation, Extension, FrameTiming, GpuMemory, Lent, Opening, Synced,
@@ -160,7 +160,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 
 	fn click(&mut self, node: NodeId) -> bool {
 		self.changed();
-		Ui::click(&mut *self.window.doc, node)
+		self.window.doc.ui().click(node)
 	}
 
 	fn state(&mut self) -> Json {

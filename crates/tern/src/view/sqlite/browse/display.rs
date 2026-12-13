@@ -8,10 +8,10 @@ use stencil_db::sqlite::{
 };
 use stencil_i18n::tr;
 use stencil_kit::{
-	Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle, SelectOption, TextField,
-	form,
+	Dialog, DialogHandle, DialogSize, FieldAction, FieldHandle, Select, SelectAction, SelectHandle,
+	SelectOption, TextField, form,
 };
-use stencil_ui::Component;
+use stencil_ui::Document;
 
 use crate::view::Tern;
 
@@ -24,7 +24,7 @@ pub struct Editor {
 	/// The dialog.
 	dialog: DialogHandle,
 	/// The format choice.
-	choice: SelectHandle<Tern, &'static str>,
+	choice: SelectHandle<&'static str>,
 	/// The expression.
 	expr:   FieldHandle,
 }
@@ -44,18 +44,18 @@ fn options() -> Vec<SelectOption<&'static str>> {
 /// Opens the dialog on grid column `col` (≥ 1) of block `id`'s current
 /// table (DB4S `editDisplayFormat`).
 pub fn open(app: &mut Tern, id: u64, col: usize) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
-	let Some(tab) = super::tab(view) else { return };
-	let Some(name) = col
-		.checked_sub(1)
-		.and_then(|i| tab.query.columns.get(i))
-		.cloned()
-	else {
+	let Some((name, table)) = super::tab(view).and_then(|tab| {
+		let name = col
+			.checked_sub(1)
+			.and_then(|i| tab.query.columns.get(i))
+			.cloned()?;
+		Some((name, tab.table.clone()))
+	}) else {
 		return;
 	};
-	let table = tab.table.clone();
 	let root = view.root;
 	let stored = super::super::block_of(&app.session, id)
 		.and_then(|b| b.project.settings(&table))
@@ -63,7 +63,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.unwrap_or_default();
 	let shown = format::recognize(&name, &stored);
 	close(app, id);
-	let dialog = Dialog::<Tern>::new(tr!(
+	let dialog = Dialog::new(tr!(
 		"sqlite.browse_display.display_format_of_name",
 		name = stencil_i18n::Arg::display(&(name))
 	))
@@ -73,34 +73,54 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 	))
 	.icon(stencil_tern_icons::Icon::Type)
 	.size(DialogSize::Md)
-	.primary(tr!("sqlite.browse_display.apply"), move |app: &mut Tern| apply(app, id))
+	.primary(tr!("sqlite.browse_display.apply"), move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| apply(app, id));
+	})
 	.cancel(tr!("sqlite.browse_display.cancel"))
-	.on_close(move |app: &mut Tern| {
-		if let Some(view) = app.stage.sqlite_mut(id) {
-			view.browse.columns.display = None;
-		}
+	.on_close(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
+				view.browse.columns.display = None;
+			}
+		});
 	})
 	.open(&mut app.ui, root);
 	let ui = &mut app.ui;
 	let rows = form::section(ui, dialog.body, None);
 	let row = form::row(ui, rows, &tr!("sqlite.browse_display.format"));
-	let choice = Select::<Tern, &'static str>::default()
+	let choice = Select::<&'static str>::default()
 		.label(tr!("sqlite.browse_display.display_format"))
 		.options(options())
 		.value(shown.key)
-		.on_change(move |app: &mut Tern, key: &&'static str| chose(app, id, key))
-		.mount(ui, row.control);
+		.mount_in(ui, row.control);
+	ui.on_action::<SelectAction>(choice.root(), move |doc, _| {
+		if let Some(key) = choice.value(doc) {
+			crate::view::defer(doc, move |app| chose(app, id, key));
+		}
+		true
+	});
 	let row = form::stack(ui, rows, &tr!("sqlite.browse_display.expression"));
-	let expr = TextField::<Tern>::default()
+	let expr = TextField::<()>::default()
 		.mono(true)
 		.label(tr!("sqlite.browse_display.expression"))
 		.value(shown.expr)
-		.on_input(move |app: &mut Tern, _: &str| typed(app, id))
-		.mount(ui, row.control);
+		.render(ui, row.control);
+	ui.on_action::<FieldAction>(expr.root, move |doc, act| {
+		if matches!(act, FieldAction::Input(_)) {
+			crate::view::defer(doc, move |app| typed(app, id));
+		}
+		true
+	});
 	ui.set_attr(expr.input, "spellcheck", "false");
 	form::help(ui, dialog.body, &tr!("sqlite.browse_display.a_custom_format_must_apply_a_function"));
 	dialog.focus_first(ui);
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.browse.columns.display = Some(Editor { col, name, dialog, choice, expr });
 	}
 }
@@ -109,7 +129,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 pub fn close(app: &mut Tern, id: u64) {
 	if let Some(e) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.display.take())
 	{
 		e.dialog.close(&mut app.ui);
@@ -120,7 +140,7 @@ pub fn close(app: &mut Tern, id: u64) {
 fn chose(app: &mut Tern, id: u64, key: &str) {
 	let Some(e) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.display.as_ref())
 	else {
 		return;
@@ -135,7 +155,7 @@ fn chose(app: &mut Tern, id: u64, key: &str) {
 fn typed(app: &mut Tern, id: u64) {
 	let Some(e) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.display.as_ref())
 	else {
 		return;
@@ -150,7 +170,7 @@ fn typed(app: &mut Tern, id: u64) {
 pub fn type_custom(app: &mut Tern, id: u64, expr: &str) {
 	let Some(e) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.display.as_ref())
 	else {
 		return;
@@ -163,7 +183,10 @@ pub fn type_custom(app: &mut Tern, id: u64, expr: &str) {
 /// Apply: Default clears the format, a preset is stored as is, a custom
 /// expression first runs against the table (DB4S `accept`).
 fn apply(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
@@ -205,7 +228,7 @@ fn apply(app: &mut Tern, id: u64) {
 fn store(app: &mut Tern, id: u64, col: usize, expr: &str) {
 	let Some(table) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
 		.map(|t| t.table.clone())
 	else {

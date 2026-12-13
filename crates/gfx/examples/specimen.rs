@@ -268,7 +268,7 @@ fn main() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let icon = renderer.upload_image(&gpu, &disc_mask(64));
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	build(&mut scene, icon);
 	let image = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 2400, 1600, 2.0, Rgba::WHITE);
 	let path = stencil_checkout::crate_dir!().join("../../target/gfx-specimen.png");

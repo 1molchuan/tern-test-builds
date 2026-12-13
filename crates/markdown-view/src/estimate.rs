@@ -24,9 +24,8 @@ const TITLE: f32 = 30.0;
 const TAB_STRIP: f32 = 40.0;
 /// A stat tile (px).
 const TILE: f32 = 96.0;
-/// A list item's estimated extent (app type `A`'s embed fences sized by
-/// their renderers).
-pub fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streaming: bool) -> f32 {
+/// A list item's estimated extent (embed fences sized by their renderers).
+pub fn item_height(item: &ListItem<'_>, tight: bool, streaming: bool) -> f32 {
 	item
 		.blocks
 		.iter()
@@ -35,7 +34,7 @@ pub fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streaming: bool
 			if tight && i == 0 && matches!(b, Block::Paragraph(_)) {
 				LIST_LINE - 5.0
 			} else {
-				block_height::<A>(b, streaming)
+				block_height(b, streaming)
 			}
 		})
 		.sum::<f32>()
@@ -44,14 +43,14 @@ pub fn item_height<A: 'static>(item: &ListItem<'_>, tight: bool, streaming: bool
 
 /// A block's estimated extent before it is laid out; `streaming` while the
 /// source is still arriving (an open embed fence is a figure then). An
-/// embed fence takes its figure's extent from app type `A`'s renderer of
-/// its language ([`super::Embed::height`]).
-pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
+/// embed fence takes its figure's extent from its renderer
+/// ([`super::Embed::height`]).
+pub fn block_height(block: &Block<'_>, streaming: bool) -> f32 {
 	match block {
 		Block::List { items, tight, .. } => {
 			items
 				.iter()
-				.map(|i| item_height::<A>(i, *tight, streaming))
+				.map(|i| item_height(i, *tight, streaming))
 				.sum::<f32>()
 				+ 16.0
 		},
@@ -73,7 +72,7 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 		},
 		Block::Code { lang, text, closed } => {
 			let fence = EmbedFence { index: None, lang, source: text, partial: streaming && !closed };
-			embed::<A>(lang)
+			embed(lang)
 				.and_then(|e| (e.height)(&fence))
 				.map_or_else(|| code_height(text), |h| CODE_HEAD + h + 24.0)
 		},
@@ -100,7 +99,6 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 		Block::Columns(panes) => {
 			panes
 				.iter()
-				.map(|b| block_height::<A>(b, streaming))
 				.map(|p| {
 					blocks_height(&p.blocks, streaming) + if p.title.is_empty() { 0.0 } else { TITLE }
 				})
@@ -124,9 +122,10 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 				.iter()
 				.map(|part| match part {
 					StepsPart::Block(b) => block_height(b, streaming),
-					StepsPart::Steps(steps) => {
-						steps.iter().map(|s| blocks_height(&s.blocks, streaming).max(LIST_LINE)).sum()
-					},
+					StepsPart::Steps(steps) => steps
+						.iter()
+						.map(|s| blocks_height(&s.blocks, streaming).max(LIST_LINE))
+						.sum(),
 				})
 				.sum::<f32>()
 				+ 14.0
@@ -141,7 +140,9 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 			fn rows(nodes: &[stencil_markdown::TreeNode<'_>], streaming: bool) -> f32 {
 				nodes
 					.iter()
-					.map(|n| LIST_LINE + blocks_height(&n.blocks, streaming) + rows(&n.children, streaming))
+					.map(|n| {
+						LIST_LINE + blocks_height(&n.blocks, streaming) + rows(&n.children, streaming)
+					})
 					.sum()
 			}
 			blocks_height(before, streaming) + rows(nodes, streaming) + blocks_height(after, streaming)

@@ -1,10 +1,11 @@
 //! Status dots and status bars with composable fact, action and separator
 //! segments.
 
-use std::rc::Rc;
-
 use stencil_icons::{AnyIcon, IconSet};
-use stencil_ui::{Component, EventKind, Handle, IntoChild, NodeId, Tag, Ui};
+use stencil_ui::{Document, Handle, NodeId, RetainedComponent, Sheet, Tag, sheet};
+
+/// The [`StatusBar`]/[`StatusSegment`] component sheet (`:host`/`::part`).
+pub const STATUS_SHEET: Sheet = sheet!("kit-status.css", "../../styles/status.css");
 
 /// What a status dot shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -19,15 +20,6 @@ pub enum DotState {
 }
 
 impl DotState {
-	/// The modifier class, if any.
-	const fn class(self) -> Option<&'static str> {
-		match self {
-			Self::Idle => None,
-			Self::Live => Some("live"),
-			Self::Done => Some("done"),
-		}
-	}
-
 	/// The accessible name of an untitled dot.
 	fn name(self) -> std::borrow::Cow<'static, str> {
 		match self {
@@ -80,11 +72,11 @@ pub struct StatusDotHandle {
 
 impl StatusDotHandle {
 	/// Switches the state classes (and the name of an untitled dot).
-	pub fn set_state<A: 'static>(self, ui: &mut Ui<A>, state: DotState) {
-		ui.toggle_class(self.root, "live", state == DotState::Live);
-		ui.toggle_class(self.root, "done", state == DotState::Done);
-		if ui.attr(self.root, "title").is_none() {
-			ui.set_attr(self.root, "aria-label", state.name());
+	pub fn set_state(self, doc: &mut Document, state: DotState) {
+		doc.toggle_class(self.root, "live", state == DotState::Live);
+		doc.toggle_class(self.root, "done", state == DotState::Done);
+		if doc.attr(self.root, "title").is_none() {
+			doc.set_attr(self.root, "aria-label", state.name());
 		}
 	}
 }
@@ -95,38 +87,49 @@ impl Handle for StatusDotHandle {
 	}
 }
 
-impl<A: 'static> Component<A> for StatusDot {
-	type Handle = StatusDotHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> StatusDotHandle {
-		let root = ui.create(stencil_ui::Tag::I);
-		ui.add_class(root, "sdot");
-		if let Some(class) = self.state.class() {
-			ui.add_class(root, class);
-		}
-		ui.set_attr(root, "role", "img");
-		match self.title {
+impl StatusDot {
+	/// Writes `props` into `root`: state classes, the image role and the name
+	/// (the title, else the state's). The one body mount and patch share.
+	fn sync(doc: &mut Document, root: NodeId, props: &StatusDot) {
+		doc.toggle_class(root, "live", props.state == DotState::Live);
+		doc.toggle_class(root, "done", props.state == DotState::Done);
+		doc.set_attr(root, "role", "img");
+		match &props.title {
 			Some(title) => {
-				ui.set_attr(root, "aria-label", title.clone());
-				ui.set_attr(root, "title", title);
+				doc.set_attr(root, "aria-label", title.clone());
+				doc.set_attr(root, "title", title.clone());
 			},
-			None => ui.set_attr(root, "aria-label", self.state.name()),
+			None => {
+				doc.remove_attr(root, "title");
+				doc.set_attr(root, "aria-label", props.state.name());
+			},
 		}
-		ui.append(parent, root);
-		StatusDotHandle { root }
 	}
 }
 
-impl<A: 'static> IntoChild<A> for StatusDot {
-	fn mount_child(self, ui: &mut Ui<A>, parent: NodeId) {
-		Component::mount(self, ui, parent);
+impl RetainedComponent for StatusDot {
+	type Action = std::convert::Infallible;
+	type Props<'a> = StatusDot;
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, props: StatusDot) -> (NodeId, ()) {
+		let root = doc.create(Tag::I);
+		doc.add_class(root, "sdot");
+		doc.append(parent, root);
+		Self::sync(doc, root, &props);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, _state: &mut (), props: StatusDot) {
+		Self::sync(doc, root, &props);
 	}
 }
 
 /// A status segment's shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StatusSegmentKind {
 	/// Read-only status fact.
+	#[default]
 	Fact,
 	/// Clickable status action.
 	Action,
@@ -134,18 +137,30 @@ pub enum StatusSegmentKind {
 	Separator,
 }
 
-/// Click handler for a status action.
-type OnSegment<A> = Rc<dyn Fn(&mut A)>;
-
 /// A status fact, action or separator with optional text and icon.
-pub struct StatusSegment<A: 'static> {
-	kind:     StatusSegmentKind,
-	text:     String,
-	icon:     Option<AnyIcon>,
-	on_click: Option<OnSegment<A>>,
+///
+/// A segment of kind [`StatusSegmentKind::Action`] is a `<button>`; the app
+/// subscribes to its click through markup (`on:click={action}` on the
+/// `<StatusSegment>` tag) or [`Document::on`](stencil_ui::Document::on).
+///
+/// [`StatusSegment::slots`] makes the segment a stable *slot owner* instead:
+/// it builds `span[part=icon]`, `span[part=content]` and `span[part=text]`
+/// for a host to render a segment's actual icon, rich children and rich text
+/// into (the host keeps parsing its own text), exposed through
+/// [`StatusSegmentHandle`]. [`StatusSegment::mount_into`] then adopts an
+/// existing element so the host's own skin classes alias generically
+/// alongside the kit's `sb-it`.
+#[derive(Clone, Debug, Default)]
+pub struct StatusSegment {
+	kind:  StatusSegmentKind,
+	text:  String,
+	icon:  Option<AnyIcon>,
+	/// Builds the `part=icon`/`part=content`/`part=text` slots instead of
+	/// the plain icon and text.
+	slots: bool,
 }
 
-impl<A: 'static> StatusSegment<A> {
+impl StatusSegment {
 	/// Creates a read-only fact.
 	pub fn fact() -> Self {
 		Self::new(StatusSegmentKind::Fact)
@@ -162,7 +177,7 @@ impl<A: 'static> StatusSegment<A> {
 	}
 
 	fn new(kind: StatusSegmentKind) -> Self {
-		Self { kind, text: String::new(), icon: None, on_click: None }
+		Self { kind, text: String::new(), icon: None, slots: false }
 	}
 
 	/// Sets the visible segment text.
@@ -179,47 +194,127 @@ impl<A: 'static> StatusSegment<A> {
 		self
 	}
 
-	/// Sets the action invoked by a click.
+	/// Builds `part=icon`, `part=content` and `part=text` slots for a host
+	/// to render the segment's actual icon, rich children and rich text
+	/// into, instead of the plain icon and text.
 	#[must_use]
-	pub fn on_click(mut self, f: impl Fn(&mut A) + 'static) -> Self {
-		self.on_click = Some(Rc::new(f));
+	pub const fn slots(mut self, slots: bool) -> Self {
+		self.slots = slots;
 		self
 	}
-}
 
-impl<A: 'static> Component<A> for StatusSegment<A> {
-	type Handle = StatusSegmentHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> StatusSegmentHandle {
-		let root = ui.create(match self.kind {
+	/// The element a segment of this kind mounts.
+	fn tag(&self) -> Tag {
+		match self.kind {
 			StatusSegmentKind::Action => Tag::Button,
 			StatusSegmentKind::Fact | StatusSegmentKind::Separator => Tag::Span,
-		});
-		if self.kind == StatusSegmentKind::Separator {
-			ui.add_class(root, "sb-sep");
-			ui.set_attr(root, "aria-hidden", "true");
-		} else {
-			ui.add_class(root, "sb-it");
-			if let Some(icon) = self.icon {
-				super::decorative_icon(ui, icon, root);
-			}
-			if !self.text.is_empty() {
-				ui.append_text(root, &self.text);
-			}
-			if let Some(callback) = self.on_click {
-				ui.on(root, EventKind::Click, move |app: &mut A, _| callback(app));
-			}
 		}
-		ui.append(parent, root);
-		StatusSegmentHandle { root }
+	}
+
+	/// Creates the `part=name` slot under `root`.
+	fn slot(doc: &mut Document, root: NodeId, part: &'static str) -> NodeId {
+		let node = doc.create(Tag::Span);
+		doc.set_attr(node, "part", part);
+		doc.append(root, node);
+		node
+	}
+
+	/// Adopts an existing element as the segment root (the component body
+	/// mount creates one), adding the kit's `sb-it` skin class and, with
+	/// [`Self::slots`], the slot spans, while leaving the host's own classes,
+	/// attributes and handlers alone. The returned handle exposes the slots.
+	pub fn mount_into(self, doc: &mut Document, root: NodeId) -> StatusSegmentHandle {
+		let mut state = SegmentState::default();
+		Self::sync(doc, root, &mut state, &self);
+		let handle =
+			StatusSegmentHandle { root, icon: state.icon, content: state.content, text: state.text };
+		doc.attach_component::<StatusSegment>(root, state);
+		handle
+	}
+
+	/// Writes `props` into `root`: the skin classes, then either the host
+	/// slots (kept stable across patches) or the plain icon and text. The one
+	/// body mount, patch and [`Self::mount_into`] share.
+	fn sync(doc: &mut Document, root: NodeId, state: &mut SegmentState, props: &StatusSegment) {
+		let separator = props.kind == StatusSegmentKind::Separator;
+		doc.toggle_class(root, "sb-sep", separator);
+		doc.toggle_class(root, "sb-it", !separator);
+		if separator {
+			doc.set_attr(root, "aria-hidden", "true");
+			return;
+		}
+		doc.remove_attr(root, "aria-hidden");
+		if props.slots {
+			if !state.icon.is_some_and(|n| doc.contains(n)) {
+				state.icon = Some(Self::slot(doc, root, "icon"));
+			}
+			if !state.content.is_some_and(|n| doc.contains(n)) {
+				state.content = Some(Self::slot(doc, root, "content"));
+			}
+			if !state.text.is_some_and(|n| doc.contains(n)) {
+				state.text = Some(Self::slot(doc, root, "text"));
+			}
+			return;
+		}
+		state.icon = None;
+		state.content = None;
+		state.text = None;
+		for child in doc.children(root).to_vec() {
+			doc.remove(child);
+		}
+		if let Some(icon) = &props.icon {
+			let node = super::decorative_icon(doc, icon.clone(), root);
+			doc.set_attr(node, "part", "icon");
+		}
+		if !props.text.is_empty() {
+			doc.append_text(root, &props.text);
+		}
 	}
 }
 
-/// A mounted status segment and its content slot.
+/// What a mounted [`StatusSegment`] keeps: the slot nodes a patch reuses.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SegmentState {
+	/// The `part=icon` slot.
+	icon:    Option<NodeId>,
+	/// The `part=content` slot.
+	content: Option<NodeId>,
+	/// The `part=text` slot.
+	text:    Option<NodeId>,
+}
+
+impl RetainedComponent for StatusSegment {
+	type Action = std::convert::Infallible;
+	type Props<'a> = StatusSegment;
+	type State = SegmentState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("statussegment", &STATUS_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: StatusSegment) -> (NodeId, SegmentState) {
+		let root = doc.create(props.tag());
+		doc.append(parent, root);
+		let mut state = SegmentState::default();
+		Self::sync(doc, root, &mut state, &props);
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut SegmentState, props: StatusSegment) {
+		Self::sync(doc, root, state, &props);
+	}
+}
+
+/// A mounted status segment: its root and, with [`StatusSegment::slots`], the
+/// icon, content and text slots for a host to render into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusSegmentHandle {
 	/// The segment element.
-	pub root: NodeId,
+	pub root:    NodeId,
+	/// The `part=icon` slot, when the segment owns slots.
+	pub icon:    Option<NodeId>,
+	/// The `part=content` slot.
+	pub content: Option<NodeId>,
+	/// The `part=text` slot.
+	pub text:    Option<NodeId>,
 }
 impl Handle for StatusSegmentHandle {
 	fn root(&self) -> NodeId {
@@ -250,26 +345,33 @@ impl Handle for StatusBarHandle {
 	}
 }
 
-impl<A: 'static> Component<A> for StatusBar {
-	type Handle = StatusBarHandle;
+impl RetainedComponent for StatusBar {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ();
+	type State = StatusBarHandle;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> StatusBarHandle {
-		let root = ui.create(Tag::Footer);
-		ui.add_class(root, "kit-statusbar");
-		ui.set_attr(root, "aria-label", stencil_i18n::tr!("status.status"));
-		let group = |ui: &mut Ui<A>| {
-			let node = ui.create(Tag::Div);
-			ui.add_class(node, "sb-grp");
-			ui.append(root, node);
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("statusbar", &STATUS_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, (): ()) -> (NodeId, StatusBarHandle) {
+		let root = doc.create(Tag::Footer);
+		doc.add_class(root, "kit-statusbar");
+		doc.set_attr(root, "aria-label", stencil_i18n::tr!("status.status"));
+		let group = |doc: &mut Document, part: &'static str| {
+			let node = doc.create(Tag::Div);
+			doc.add_class(node, "sb-grp");
+			doc.set_attr(node, "part", part);
+			doc.append(root, node);
 			node
 		};
-		let lead = group(ui);
-		let spacer = ui.create(Tag::Span);
-		ui.add_class(spacer, "sb-sp");
-		ui.append(root, spacer);
-		let center = group(ui);
-		let trail = group(ui);
-		ui.append(parent, root);
-		StatusBarHandle { root, lead, center, trail }
+		let lead = group(doc, "lead");
+		let spacer = doc.create(Tag::Span);
+		doc.add_class(spacer, "sb-sp");
+		doc.append(root, spacer);
+		let center = group(doc, "center");
+		let trail = group(doc, "trail");
+		doc.append(parent, root);
+		(root, StatusBarHandle { root, lead, center, trail })
 	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, _state: &mut StatusBarHandle, (): ()) {}
 }

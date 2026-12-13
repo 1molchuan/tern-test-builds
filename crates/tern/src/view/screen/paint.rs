@@ -219,8 +219,8 @@ impl Painted for Canvas {
 		let Some(image) = s.image.and_then(|key| cx.image(key)) else {
 			return;
 		};
-		let place = placement(cx.content.size(), s.display, s.zoom, s.center, cx.scale);
-		let rect = place.translate(cx.content.x, cx.content.y);
+		let place = placement(cx.content.raw().size(), s.display, s.zoom, s.center, cx.scale);
+		let rect = place.translate(cx.content.raw().x, cx.content.raw().y);
 		// Display px as whole device px, or larger: crisp.
 		let sampling = match s.zoom {
 			Zoom::Scale(z) if z >= 1.0 => Sampling::Nearest,
@@ -240,7 +240,7 @@ impl Painted for Canvas {
 		#[expect(clippy::cast_precision_loss, reason = "display sizes are far below 2^24")]
 		let per = rect.w / s.display[0] as f32;
 		let at = match (s.local, s.at) {
-			(Some(local), _) => cx.content.origin() + local,
+			(Some(local), _) => cx.content.raw().origin() + local,
 			(None, Some(at)) => rect.origin() + at * per,
 			(None, None) => return,
 		};
@@ -253,7 +253,10 @@ impl Painted for Canvas {
 	}
 
 	/// The pointer may hang past the canvas's edges.
-	fn ink(&self, _border_box: Rect) -> Option<Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }

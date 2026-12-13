@@ -4,8 +4,11 @@
    pill's slots (update.css): #tabbar (before the inbox bell), and the
    vertical tab column where rail has no tab bar. */
 
-.tn-kick {
-	position: relative;
+@layer defaults;
+
+@scope (.tn-kick) {
+	:scope {
+		position: relative;
 	display: none;
 	flex: none;
 	align-items: center;
@@ -95,6 +98,7 @@
 			animation: tnKickSay 0.7s linear 0.12s both;
 		}
 	}
+	}
 }
 @keyframes tnKickIn {
 	from {
@@ -132,8 +136,10 @@
 	}
 }
 @media (prefers-contrast: more) {
-	.tn-kick .tn-kick-fx {
-		display: none;
+	@scope (.tn-kick) {
+		:scope .tn-kick-fx {
+			display: none;
+		}
 	}
 }
 
@@ -145,7 +151,8 @@
    (a press anywhere on the rail takes it and follows, the kit's `.drag`),
    but reads as switched off: flat, a step down from the live handle, no
    drop under it. Held or under the keys it is the live handle again. */
-.pop .mi-row .sld {
+@scope (.pop) {
+	:scope .mi-row .sld {
 	.sld-thumb {
 		transition:
 			left 0.14s var(--ease),
@@ -160,13 +167,15 @@
 		);
 		box-shadow: 0 0 0 0.5px var(--l3);
 	}
+	}
 }
 
 /* The size Send would pick wears a 1px accent line over its tint (no glow);
    the keys' ring on it is a 2px line, and a
    press on a tile tints a step deeper on its frame. Out of reach (signed
    out) the pick keeps only a hairline. */
-.tn-sz {
+@scope (.tn-sz) {
+	:scope {
 	&:hover {
 		transition:
 			transform 0.24s spring(240ms, 0),
@@ -202,10 +211,12 @@
 			box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/45%);
 		}
 	}
+	}
 }
 
 /* ---------- where each chrome keeps it */
-#tabbar .tn-kick {
+@scope (#tabbar) {
+	:scope .tn-kick {
 	margin: 0 4px;
 	html.lay-rail & {
 		align-self: flex-start;
@@ -218,21 +229,24 @@
 	html.lay-studio & {
 		margin: 0 2px 0 6px;
 	}
+	}
 }
 /* the vertical tab column's foot: rail and studio, whose tab bar shrinks
    to the column's head row with vertical tabs, too narrow for it */
-html.tn-cloud {
-	#sidebar .tn-kick {
-		display: none;
-	}
-	&.tabs-v:is(.lay-rail, .lay-studio) {
-		#tabbar .tn-kick {
+@scope (html.tn-cloud) {
+	:scope {
+		#sidebar .tn-kick {
 			display: none;
 		}
-		#sidebar .tn-kick {
-			display: inline-flex;
-			align-self: flex-start;
-			margin: 8px 0 0 4px;
+		&.tabs-v:is(.lay-rail, .lay-studio) {
+			#tabbar .tn-kick {
+				display: none;
+			}
+			#sidebar .tn-kick {
+				display: inline-flex;
+				align-self: flex-start;
+				margin: 8px 0 0 4px;
+			}
 		}
 	}
 }

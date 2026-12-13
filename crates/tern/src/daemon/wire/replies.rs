@@ -365,6 +365,30 @@ pub enum Reply {
 		/// The one plugin reloaded (empty: all of them).
 		plugin:  String,
 	},
+	/// A pane UI model and its keyed operations (binary).
+	UiFrame {
+		/// Pane described by the update.
+		pane:   u64,
+		/// Encoded replica checkpoint or delta.
+		packet: Bytes,
+	},
+	/// Operations of a connection-private bundled view
+	/// (`stencil_plugins::replica::ViewFrame`, postcard).
+	BundledFrame {
+		/// The window's id for the view.
+		view:   u64,
+		/// The encoded frame.
+		packet: Bytes,
+	},
+	/// The answer to [`Request::CapCall`].
+	CapAnswer {
+		/// The call.
+		ticket: u64,
+		/// Whether it succeeded.
+		ok:     bool,
+		/// Its JSON result, or why it failed.
+		value:  String,
+	},
 	/// A lens block's native view after a block event.
 	LensView {
 		/// The pane.

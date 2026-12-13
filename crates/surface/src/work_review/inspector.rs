@@ -3,7 +3,7 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{HasUi, Key, NodeId, ScrollBlock, Ui, css::Property, ui};
+use stencil_ui::{Document, Key, NodeId, ScrollBlock, Tag, css::Property, ui};
 
 use crate::{
 	kinds::code,
@@ -111,45 +111,53 @@ pub(super) struct Inspector {
 }
 
 impl Inspector {
-	pub(super) fn new<A: HasUi>(cx: &mut Cx<'_, A>, side: NodeId, changes: &Changes) -> Self {
+	pub(super) fn new(cx: &mut Cx<'_>, side: NodeId, changes: &Changes) -> Self {
 		let (added, removed) = changes
 			.files
 			.iter()
 			.fold((0u128, 0u128), |(a, d), f| (a + u128::from(f.added), d + u128::from(f.removed)));
 		let files = tr!("forms_phone.files");
 		let n = changes.files.len();
-		let r = ui!(cx.ui, side =>
+		let (mut path, mut tree, mut progress, mut label, mut list, mut items) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		ui!(retain cx.ui, side =>
 			<div class="ki gr sf-wr-inspector">
 				<div class="ki-head">
 					<span class="gr-files">{files.clone()}<span class="gr-n sf-wr-count">{n.to_string()}</span></span>
 					<div class="ki-seg compact" role="group" aria-label={tr!("work_inspector.layout")}>
-						<button ref=path class="sf-wr-path-mode" aria-pressed="false" aria-label={tr!("work_inspector.paths")} title={tr!("work_inspector.paths")}><i:list/></button>
-						<button ref=tree class="sf-wr-tree-mode on" aria-pressed="true" aria-label={tr!("work_inspector.tree")} title={tr!("work_inspector.tree")}><i:tree/></button>
+						<button ref={&mut path} class="sf-wr-path-mode" aria-pressed="false" aria-label={tr!("work_inspector.paths")} title={tr!("work_inspector.paths")}><i:list/></button>
+						<button ref={&mut tree} class="sf-wr-tree-mode on" aria-pressed="true" aria-label={tr!("work_inspector.tree")} title={tr!("work_inspector.tree")}><i:tree/></button>
 					</div>
 				</div>
 				<div class="gr-sum">
-					<div ref=progress class="gr-read"><i:check/><span ref=label>{tr!("work_inspector.progress", value = 0usize, value2 = n)}</span></div>
+					<div ref={&mut progress} class="gr-read"><i:check/><span ref={&mut label}>{tr!("work_inspector.progress", value = 0usize, value2 = n)}</span></div>
 					<span class="ki-stat"><span class="a">{format!("+{added}")}</span><span class="d">{format!("−{removed}")}</span></span>
 				</div>
-				<div ref=list class="ki-list sf-wr-list" role="tree" tabindex="0" aria-label={files}>
-					<div ref=items class="sf-wr-rows" role="presentation"/>
+				<div ref={&mut list} class="ki-list sf-wr-list" role="tree" tabindex="0" aria-label={files}>
+					<div ref={&mut items} class="sf-wr-rows" role="presentation"/>
 				</div>
 			</div>
 		);
-		cx.st.track_items(r.items);
+		cx.st.track_items(items);
 		let this = Self {
-			list:           r.list,
-			items:          r.items,
-			modes:          [r.path, r.tree],
-			progress:       r.progress,
-			progress_label: r.label,
-			model:          Tree::new(changes),
-			tree:           true,
-			phone:          cx.env.phone,
-			cursor:         None,
-			selected:       None,
-			reviewed:       vec![false; n],
-			read:           0,
+			list,
+			items,
+			modes: [path, tree],
+			progress,
+			progress_label: label,
+			model: Tree::new(changes),
+			tree: true,
+			phone: cx.env.phone,
+			cursor: None,
+			selected: None,
+			reviewed: vec![false; n],
+			read: 0,
 		};
 		this.size(cx.ui);
 		this
@@ -172,17 +180,22 @@ impl Inspector {
 		}
 	}
 
-	fn size<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn size(&self, ui: &mut Document) {
 		ui.set_uniform_items_css(
 			self.items,
+			stencil_ui::ItemSelection::Widget,
 			self.order().len(),
 			if self.phone { 48.0 } else { 24.0 },
 		);
 	}
 
-	fn reset_window<A: 'static>(&mut self, ui: &mut Ui<A>, changes: &Changes) {
+	fn reset_window(&mut self, ui: &mut Document, changes: &Changes) {
+		for i in ui.mounted_items(self.items) {
+			if let Some(row) = ui.item_element(self.items, i) {
+				ui.remove(row);
+			}
+		}
 		ui.set_mounted_items(self.items, 0, &[]);
-		ui.clear_children(self.items);
 		self.fit(ui, changes, self.phone);
 	}
 
@@ -190,7 +203,7 @@ impl Inspector {
 		format!("work-row-{:?}-{id}", self.items)
 	}
 
-	fn row_state<A: 'static>(&self, ui: &mut Ui<A>, row: NodeId, id: usize) {
+	fn row_state(&self, ui: &mut Document, row: NodeId, id: usize) {
 		let branch = &self.model.rows[id].branch;
 		let selected = branch.slash.is_none() && self.selected == Some(branch.files.start);
 		ui.toggle_class(row, "focus", self.cursor == Some(id));
@@ -198,7 +211,7 @@ impl Inspector {
 		ui.set_attr(row, "aria-selected", if selected { "true" } else { "false" });
 	}
 
-	fn sync_row<A: 'static>(&self, ui: &mut Ui<A>, id: Option<usize>) {
+	fn sync_row(&self, ui: &mut Document, id: Option<usize>) {
 		if let Some(id) = id
 			&& let Some(i) = self.index(id)
 			&& let Some(row) = ui.item_element(self.items, i)
@@ -207,7 +220,7 @@ impl Inspector {
 		}
 	}
 
-	fn active_descendant<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn active_descendant(&self, ui: &mut Document) {
 		if let Some(id) = self.cursor
 			&& let Some(i) = self.index(id)
 			&& ui.item_element(self.items, i).is_some()
@@ -218,7 +231,7 @@ impl Inspector {
 		}
 	}
 
-	fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, id: usize) {
+	fn set_cursor(&mut self, ui: &mut Document, id: usize) {
 		let old = self.cursor.replace(id);
 		if old != self.cursor {
 			self.sync_row(ui, old);
@@ -230,7 +243,7 @@ impl Inspector {
 		}
 	}
 
-	pub(super) fn select<A: 'static>(&mut self, ui: &mut Ui<A>, changes: &Changes, file: usize) {
+	pub(super) fn select(&mut self, ui: &mut Document, changes: &Changes, file: usize) {
 		let id = self.model.leaves[file];
 		let old = self.selected.replace(file);
 		if self.tree && self.model.unfold_to(id) {
@@ -242,28 +255,30 @@ impl Inspector {
 		self.set_cursor(ui, id);
 	}
 
-	fn mount<A: 'static>(&self, ui: &mut Ui<A>, changes: &Changes, i: usize) -> NodeId {
+	fn mount(&self, ui: &mut Document, changes: &Changes, i: usize) -> NodeId {
 		let id = self.order()[i];
 		let at = &self.model.rows[id];
 		let branch = &at.branch;
 		let f = &changes.files[branch.files.start];
-		let row = if let Some(slash) = branch.slash {
+		let row = ui.create(Tag::Div);
+		ui.append(self.items, row);
+		if let Some(slash) = branch.slash {
 			let name = if slash == at.offset {
 				"/"
 			} else {
 				&f.path[at.offset..slash]
 			};
-			ui!(ui, self.items =>
+			ui!(patch ui, row =>
 				<div class="ki-row ki-folder sf-wr-folder" class:closed={at.closed}
 					title={f.path[..=slash].to_owned()} aria-expanded={if at.closed { "false" } else { "true" }}>
 					<i:chev class="fchev"/><i:folder class="fic"/>
 					<span class="ki-name">{name}</span><span class="ki-count">{branch.files.len().to_string()}</span>
 				</div>
-			).root
+			);
 		} else {
 			let read = self.reviewed[branch.files.start];
 			let (class, mark) = f.change.badge();
-			ui!(ui, self.items =>
+			ui!(patch ui, row =>
 				<div class="ki-row ki-file sf-wr-file" class:read={read} title={f.path.clone()}
 					aria-label={tr!("work_review.file_stat", path = &f.path, added = f.added, removed = f.removed)}>
 					<span class="ki-st" class={class}>{mark}</span>
@@ -276,8 +291,8 @@ impl Inspector {
 						aria-pressed={if read { "true" } else { "false" }}
 						aria-label={tr!("work_inspector.reviewed")} title={tr!("work_inspector.reviewed_v")}><i:check/></button>
 				</div>
-			).root
-		};
+			);
+		}
 		ui.set_attr(row, "id", self.id_attr(id));
 		ui.set_attr(row, "role", if self.tree { "treeitem" } else { "option" });
 		if self.tree {
@@ -289,7 +304,7 @@ impl Inspector {
 		row
 	}
 
-	pub(super) fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, changes: &Changes, phone: bool) {
+	pub(super) fn fit(&mut self, ui: &mut Document, changes: &Changes, phone: bool) {
 		self.phone = phone;
 		self.size(ui);
 		let wanted = ui.wanted_items(self.items);
@@ -314,7 +329,7 @@ impl Inspector {
 		self.active_descendant(ui);
 	}
 
-	fn toggle_reviewed<A: 'static>(&mut self, ui: &mut Ui<A>, id: usize) {
+	fn toggle_reviewed(&mut self, ui: &mut Document, id: usize) {
 		let at = &self.model.rows[id].branch;
 		if at.slash.is_some() {
 			return;
@@ -349,7 +364,7 @@ impl Inspector {
 		}
 	}
 
-	fn toggle_folder<A: 'static>(&mut self, ui: &mut Ui<A>, changes: &Changes, id: usize) {
+	fn toggle_folder(&mut self, ui: &mut Document, changes: &Changes, id: usize) {
 		self.model.rows[id].closed = !self.model.rows[id].closed;
 		self.model.flatten();
 		self.cursor = Some(id);
@@ -357,7 +372,7 @@ impl Inspector {
 		self.set_cursor(ui, id);
 	}
 
-	fn mode<A: 'static>(&mut self, ui: &mut Ui<A>, changes: &Changes, tree: bool) {
+	fn mode(&mut self, ui: &mut Document, changes: &Changes, tree: bool) {
 		if self.tree == tree {
 			return;
 		}
@@ -378,9 +393,9 @@ impl Inspector {
 		}
 	}
 
-	pub(super) fn click<A: 'static>(
+	pub(super) fn click(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		changes: &Changes,
 		target: NodeId,
 	) -> Option<usize> {
@@ -417,12 +432,7 @@ impl Inspector {
 			.is_some_and(|id| self.model.rows[id].branch.slash.is_none())
 	}
 
-	pub(super) fn key<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		changes: &Changes,
-		key: &Key,
-	) -> Option<usize> {
+	pub(super) fn key(&mut self, ui: &mut Document, changes: &Changes, key: &Key) -> Option<usize> {
 		let id = self.cursor?;
 		let i = self.index(id)?;
 		let order = self.order();

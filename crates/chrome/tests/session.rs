@@ -7,22 +7,20 @@ use std::path::PathBuf;
 use stencil_chrome::Chrome;
 use stencil_harness::{Harness, Session, Viewport, dump, scenario::NoWorld};
 use stencil_platform::WindowOptions;
-use stencil_ui::{HasUi, InlineStyle, Tag, Ui, css::Property as P};
+use stencil_ui::{Document, InlineStyle, Tag, css::Property as P};
 use stencil_window::{App, Doc, Extensions, Mode};
 
 /// Two titled toolbar buttons on the kit, with the chrome.
 struct Tools {
 	/// The UI.
-	ui: Ui<Self>,
+	ui: Document,
 }
 
-impl HasUi for Tools {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Tools {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl Doc for Tools {}
 
 impl Harness for Tools {
 	type World = NoWorld<Self>;
@@ -37,7 +35,7 @@ impl App for Tools {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		let body = ui.body();
 		for (class, title, left) in [("a", "New branch  ⌘B", 40), ("b", "Undo  ⌘Z", 80)] {
@@ -73,16 +71,14 @@ fn shown_keys(session: &mut Session<Tools>) -> Option<Vec<String>> {
 /// A kit chrome label over a kit content region (`.xp-scroll`).
 struct Copyable {
 	/// The UI.
-	ui: Ui<Self>,
+	ui: Document,
 }
 
-impl HasUi for Copyable {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Copyable {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl Doc for Copyable {}
 
 impl Harness for Copyable {
 	type World = NoWorld<Self>;
@@ -97,7 +93,7 @@ impl App for Copyable {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		let body = ui.body();
 		for (class, top) in [("nav-row", 20), ("xp-scroll", 80)] {

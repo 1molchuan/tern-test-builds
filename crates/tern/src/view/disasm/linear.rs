@@ -9,19 +9,16 @@
 //! item color tinting, and a breadcrumb pane header.
 
 use std::{
+	cell::Cell,
 	fmt::Write as _,
 	hash::{Hash as _, Hasher as _},
+	rc::Rc,
 };
 
-use stencil_disasm::{DisasmLine, LinearRowKind, Token, TokenKind};
+use stencil_disasm::{DisasmLine, LinearRowKind, TokenKind};
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	EventKind, InlineStyle, Key, NodeId, PointerButton, Ui,
-	color::Rgba,
-	css::{Length, Property, TransformFn},
-	ui,
-};
+use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, RetainedComponent, Tag, ui};
 
 use super::{ActiveModal, DisasmView, LINEAR_PAGE_ROWS, LinearState};
 use crate::{
@@ -43,158 +40,479 @@ const MIN_THUMB_H: f32 = 24.0;
 /// Multiplier applied to discrete mouse-wheel deltas to match ~3 rows/notch.
 const DISCRETE_WHEEL_SCALE: f64 = 1.4;
 
-/// Internal DOM handles and render fingerprint attached to `.da-linear` via
-/// `Ui::set_state`.
-struct LinearDom {
-	head:             NodeId,
-	title_btn:        NodeId,
-	title_lbl:        NodeId,
-	title_chev:       NodeId,
-	rows_layer:       NodeId,
-	thumb:            NodeId,
-	bytes_btn:        NodeId,
-	close_split_btn:  NodeId,
-	dragging_thumb:   bool,
-	drag_grab_offset: f32,
-	last_sig:         Option<RenderSig>,
+#[derive(Clone)]
+enum LinearAct {
+	SurfacePicker(NodeId),
+	ToggleBytes,
+	CloseSplit,
+	XrefClick(u64),
+	RowClick {
+		row_idx: u64,
+		row_ea:  u64,
+		extend:  bool,
+	},
+	RowContext {
+		row_idx: u64,
+		row_ea:  u64,
+		x:       f32,
+		y:       f32,
+	},
+	Jump(u64),
+	TokenClick {
+		row_idx:  u64,
+		row_ea:   u64,
+		ident:    Option<String>,
+		op_index: Option<u8>,
+		extend:   bool,
+	},
+	TokenContext {
+		row_idx:  u64,
+		row_ea:   u64,
+		ident:    Option<String>,
+		op_index: Option<u8>,
+		tok_text: String,
+		target:   Option<u64>,
+		x:        f32,
+		y:        f32,
+	},
 }
 
-/// Fingerprint of the last rendered visible window to skip redundant DOM
-/// rebuilds.
-#[derive(Clone, PartialEq, Eq)]
-struct RenderSig {
-	first_row:         u64,
-	visible_count:     usize,
-	total_rows:        u64,
-	selected_row:      u64,
-	cursor_ea:         u64,
-	sel_anchor:        Option<u64>,
-	show_bytes:        bool,
-	bitness:           u32,
-	highlight:         Option<String>,
-	locked_highlights: Vec<String>,
-	content_hash:      u64,
+#[derive(Clone)]
+struct TokenData {
+	op_index:  Option<u8>,
+	text:      String,
+	kind_cls:  &'static str,
+	is_hl:     bool,
+	is_lock:   bool,
+	target:    Option<u64>,
+	ident:     Option<String>,
+	title:     Option<String>,
+	clickable: bool,
+}
+
+#[derive(Clone)]
+struct LineRowData {
+	row_idx:       u64,
+	ea:            u64,
+	stamp:         u64,
+	kind_cls:      &'static str,
+	addr_kind_cls: &'static str,
+	seg_prefix:    String,
+	ea_hex:        String,
+	in_sel:        bool,
+	is_cur:        bool,
+	patched:       bool,
+	row_style:     String,
+	bytes:         String,
+	show_bytes:    bool,
+	flow:          FlowIndicator,
+	tokens:        Vec<TokenData>,
+	comment:       Option<String>,
+	xref:          Option<(String, String)>,
+	target_ea:     Option<u64>,
+}
+
+#[derive(Clone)]
+struct LoadingRowData {
+	row_idx:    u64,
+	stamp:      u64,
+	seg_prefix: String,
+	row_style:  String,
+	show_bytes: bool,
+}
+
+#[derive(Clone)]
+enum LinearRowData {
+	Line(LineRowData),
+	Loading(LoadingRowData),
+}
+
+impl LinearRowData {
+	fn project(&self) -> (u64, Option<u64>, Option<&LineRowData>, &Self, &str) {
+		match self {
+			Self::Line(l) => (l.row_idx, Some(l.ea), Some(l), self, &l.row_style),
+			Self::Loading(l) => (l.row_idx, None, None, self, &l.row_style),
+		}
+	}
+
+	fn stamp(&self) -> u64 {
+		match self {
+			Self::Line(l) => l.stamp,
+			Self::Loading(l) => l.stamp,
+		}
+	}
+}
+
+#[derive(Clone, Default)]
+struct LinearProps {
+	is_split:       bool,
+	title_lbl:      String,
+	title_tip:      String,
+	show_bytes:     bool,
+	rows_transform: String,
+	scroll_empty:   bool,
+	thumb_style:    String,
+	aria_valuenow:  String,
+	total_rows:     u64,
+	rows:           Rc<Vec<LinearRowData>>,
+}
+
+struct LinearPane;
+
+impl RetainedComponent for LinearPane {
+	type Action = std::convert::Infallible;
+	type Props<'a> = LinearProps;
+	type State = LinearProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: LinearProps) -> (NodeId, LinearProps) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "da-linear");
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut LinearProps, props: LinearProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, p: &mut LinearProps) {
+		ui!(patch doc, root =>
+			<div class="da-linear" tabindex="0" aria-label="Linear Disassembly">
+				<header class="da-pane-head" class:is-split={p.is_split} role="toolbar" aria-label="Disassembly controls">
+					<button
+						class="da-pane-title da-pane-switcher"
+						class:is-switch={p.is_split}
+						aria-haspopup={p.is_split.then_some("menu")}
+						title={p.title_tip.clone()}
+						on:pointerdown={|doc, ev| {
+							if ev.button == PointerButton::Primary {
+								doc.emit(ev.current, LinearAct::SurfacePicker(ev.current));
+							}
+						}}
+					>
+						<span class="da-pane-title-lbl">{p.title_lbl.clone()}</span>
+						<span class="da-pane-chev" class:hidden={!p.is_split} aria-hidden="true">{"▾"}</span>
+					</button>
+					<span class="da-pane-spacer"/>
+					<button
+						class="btn sm quiet da-pane-act da-pane-toggle"
+						class:on={p.show_bytes}
+						aria-pressed={if p.show_bytes { "true" } else { "false" }}
+						aria-label="Toggle raw instruction bytes"
+						title="Toggle raw instruction bytes"
+						on:click={LinearAct::ToggleBytes}
+					><i:binary/></button>
+					<button
+						class="btn sm quiet da-pane-act da-pane-close"
+						class:hidden={!p.is_split}
+						aria-label="Close split view"
+						title="Close split view"
+						on:click={LinearAct::CloseSplit}
+					><i:x/></button>
+				</header>
+				<div class="da-linear-body">
+					<div class="da-linear-list">
+						<div class="da-linear-rows" style={p.rows_transform.clone()}>
+							if p.total_rows == 0 {
+								<div class="da-linear-empty">{"No disassembly rows available"}</div>
+							} else {
+								for (row_idx, ea, line, row, style) in p.rows.iter().map(LinearRowData::project), key = row_idx {
+									<div class={line.map_or_else(|| "da-row da-row-loading".to_owned(), |l| format!("da-row {}", l.kind_cls))}
+										class:is-selected={line.is_some_and(|l| l.in_sel)}
+										class:is-cur={line.is_some_and(|l| l.is_cur)}
+										class:is-patched={line.is_some_and(|l| l.patched)}
+										memo={(row.stamp(), ea)}
+										style={style}
+										on:click={move |doc, ev| {
+											if let Some(row_ea) = ea {
+												doc.emit(ev.current, LinearAct::RowClick { row_idx, row_ea, extend: ev.mods.shift });
+											}
+										}}
+										on:pointerdown={move |doc, ev| {
+											if ev.button == PointerButton::Secondary && let Some(row_ea) = ea {
+												ev.stop();
+												ev.prevent();
+												doc.emit(ev.current, LinearAct::RowContext { row_idx, row_ea, x: ev.x, y: ev.y });
+											}
+										}}
+										on:dblclick={move |doc, ev| {
+											let target = line_at(doc, root, row_idx).and_then(|l| l.target_ea);
+											if let Some(target) = target {
+												doc.emit(ev.current, LinearAct::Jump(target));
+											}
+										}}>
+										match row {
+											LinearRowData::Loading(l) => {
+												<span class="da-addr">
+													<span class="da-addr-seg">{l.seg_prefix.clone()}</span>
+													{"0x…"}
+												</span>
+												<span class="da-bytes" class:hidden={!l.show_bytes}/>
+												<span class="da-flow"/>
+												<span class="da-code"><span class="da-tok da-tok-comment">{"loading…"}</span></span>
+												<span class="da-row-tail"/>
+											},
+											LinearRowData::Line(l) => {
+												<span class={format!("da-addr {}", l.addr_kind_cls)}>
+													<span class="da-addr-seg">{l.seg_prefix.clone()}</span>
+													{l.ea_hex.clone()}
+												</span>
+												<span class="da-bytes" class:is-patched={l.patched} class:hidden={!l.show_bytes}>
+													{if l.show_bytes { l.bytes.clone() } else { String::new() }}
+												</span>
+												<span
+													class="da-flow"
+													class:is-call={l.flow.is_call}
+													class:is-cond={l.flow.is_cond}
+													class:is-down={l.flow.is_down}
+													class:is-up={l.flow.is_up}
+													class:is-loop={l.flow.is_loop}
+													class:is-target={l.flow.is_target}
+												>{l.flow.glyph}</span>
+												<span class="da-code">
+													for (t_idx, tok, row_ea) in l.tokens.iter().enumerate().map(|(i, tok)| (i, tok, l.ea)), key = t_idx {
+														<span
+															class={format!("da-tok {}", tok.kind_cls)}
+															class:is-hl={tok.is_hl}
+															class:is-hl-lock={tok.is_lock}
+															class:is-target={tok.target.is_some()}
+															data-op-idx={tok.op_index.map(|i| i.to_string())}
+															title={tok.title.clone()}
+															on:click={move |doc, ev| {
+																if let Some(tok) = line_at(doc, root, row_idx)
+																	.and_then(|line| line.tokens.get(t_idx))
+																	.filter(|t| t.clickable)
+																{
+																	ev.stop();
+																	doc.emit(ev.current, LinearAct::TokenClick {
+																		row_idx,
+																		row_ea,
+																		ident: tok.ident.clone(),
+																		op_index: tok.op_index,
+																		extend: ev.mods.shift,
+																	});
+																}
+															}}
+															on:pointerdown={move |doc, ev| {
+																if ev.button == PointerButton::Secondary {
+																	ev.stop();
+																	ev.prevent();
+																	if let Some(tok) = line_at(doc, root, row_idx)
+																		.and_then(|line| line.tokens.get(t_idx))
+																	{
+																		doc.emit(ev.current, LinearAct::TokenContext {
+																			row_idx,
+																			row_ea,
+																			ident: tok.ident.clone(),
+																			op_index: tok.op_index,
+																			tok_text: tok.text.clone(),
+																			target: tok.target,
+																			x: ev.x,
+																			y: ev.y,
+																		});
+																	}
+																}
+															}}
+															on:dblclick={move |doc, ev| {
+																if let Some(target_ea) = line_at(doc, root, row_idx)
+																	.and_then(|line| line.tokens.get(t_idx))
+																	.and_then(|t| t.target)
+																{
+																	ev.stop();
+																	doc.emit(ev.current, LinearAct::Jump(target_ea));
+																}
+															}}
+														>{tok.text.clone()}</span>
+													}
+												</span>
+												<span class="da-row-tail">
+													if let Some(cmt) = &l.comment {
+														<span class="da-comment">{cmt.clone()}</span>
+													}
+													if let Some((label, tip)) = &l.xref {
+														<button class="da-xref-badge" title={tip.clone()} aria-label={tip.clone()}
+															on:click={move |doc, ev| {
+																ev.stop();
+																if let Some(row_ea) = ea {
+																	doc.emit(ev.current, LinearAct::XrefClick(row_ea));
+																}
+															}}>{label.clone()}</button>
+													}
+												</span>
+											},
+										}
+									</div>
+								}
+							}
+						</div>
+					</div>
+					<div
+						class="da-linear-scroll"
+						class:is-empty={p.scroll_empty}
+						role="scrollbar"
+						aria-label="Disassembly scroll position"
+						aria-orientation="vertical"
+						aria-valuemin="0"
+						aria-valuemax="100"
+						aria-valuenow={p.aria_valuenow.clone()}
+					>
+						<div class="da-linear-thumb" style={p.thumb_style.clone()}/>
+					</div>
+				</div>
+			</div>
+		);
+	}
+}
+
+fn child_with_class(doc: &Document, parent: NodeId, class: &str) -> Option<NodeId> {
+	doc.children(parent)
+		.iter()
+		.copied()
+		.find(|&n| doc.has_class(n, class))
+}
+
+fn linear_root(doc: &Document, view: &DisasmView) -> Option<NodeId> {
+	super::stage_surface_node(doc, view.root, "da-linear")
+}
+
+fn linear_parts(doc: &Document, root: NodeId) -> Option<(NodeId, NodeId, NodeId)> {
+	let body = child_with_class(doc, root, "da-linear-body")?;
+	let list = child_with_class(doc, body, "da-linear-list")?;
+	let rail = child_with_class(doc, body, "da-linear-scroll")?;
+	let thumb = child_with_class(doc, rail, "da-linear-thumb")?;
+	Some((list, rail, thumb))
+}
+
+fn line_at(doc: &Document, root: NodeId, row_idx: u64) -> Option<&LineRowData> {
+	doc.component_state::<LinearPane>(root)?
+		.rows
+		.iter()
+		.find_map(|r| match r {
+			LinearRowData::Line(line) if line.row_idx == row_idx => Some(line),
+			_ => None,
+		})
 }
 
 /// Mounts the infinite-scroll linear disassembly surface under `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState) {
-	let r = ui!(ui, parent =>
-		<div class="da-linear" tabindex="0" aria-label="Linear Disassembly">
-			<header ref=head class="da-pane-head" role="toolbar" aria-label="Disassembly controls">
-				<button
-					ref=title_btn
-					class="da-pane-title da-pane-switcher"
-					title="Disassembly"
-				>
-					<span ref=title_lbl class="da-pane-title-lbl">{"Disassembly"}</span>
-					<span ref=title_chev class="da-pane-chev hidden" aria-hidden="true">{"▾"}</span>
-				</button>
-				<span class="da-pane-spacer"/>
-				<button
-					ref=bytes_btn
-					class="btn sm quiet da-pane-act da-pane-toggle"
-					aria-pressed="true"
-					aria-label="Toggle raw instruction bytes"
-					title="Toggle raw instruction bytes"
-				>
-					<i:binary/>
-				</button>
-				<button
-					ref=close_split_btn
-					class="btn sm quiet da-pane-act da-pane-close hidden"
-					aria-label="Close split view"
-					title="Close split view"
-				>
-					<i:x/>
-				</button>
-			</header>
-			<div class="da-linear-body">
-				<div ref=list class="da-linear-list">
-					<div ref=rows_layer class="da-linear-rows"/>
-				</div>
-				<div
-					ref=rail
-					class="da-linear-scroll"
-					role="scrollbar"
-					aria-label="Disassembly scroll position"
-					aria-orientation="vertical"
-					aria-valuemin="0"
-					aria-valuemax="100"
-					aria-valuenow="0"
-				>
-					<div ref=thumb class="da-linear-thumb"/>
-				</div>
-			</div>
-		</div>
-	);
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64, state: &mut LinearState) {
+	let root = ui.mount_component::<LinearPane>(parent, LinearProps::default());
+	let (_, rail, _) = linear_parts(ui, root).expect("mounted linear pane");
 
-	state.root = Some(r.root);
-	state.canvas = Some(r.list);
-	state.rail = Some(r.rail);
 	if state.row_height <= 4.0 {
 		state.row_height = DEFAULT_ROW_HEIGHT;
 	}
 
-	ui.set_state(r.root, LinearDom {
-		head:             r.head,
-		title_btn:        r.title_btn,
-		title_lbl:        r.title_lbl,
-		title_chev:       r.title_chev,
-		rows_layer:       r.rows_layer,
-		thumb:            r.thumb,
-		bytes_btn:        r.bytes_btn,
-		close_split_btn:  r.close_split_btn,
-		dragging_thumb:   false,
-		drag_grab_offset: 0.0,
-		last_sig:         None,
-	});
-
-	let title_btn = r.title_btn;
-	ui.on(title_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		if ev.button != PointerButton::Primary {
-			return;
-		}
-		let is_split = app
-			.session
-			.pane(id)
-			.and_then(Pane::disasm)
-			.is_some_and(|b| b.split_open);
-		if !is_split {
-			return;
-		}
-		ev.stop();
-		ev.prevent();
-		let rect = app.ui.rect(title_btn);
-		open_surface_picker(app, id, rect.x, rect.y + rect.h);
-	});
-	ui.on(r.bytes_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::toggle_show_bytes(app, id);
-	});
-	ui.on(r.close_split_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::close_split(app, id);
+	ui.on_action::<LinearAct>(root, move |doc, act| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match &act {
+			LinearAct::SurfacePicker(btn) => {
+				let is_split = app
+					.session
+					.pane(id)
+					.and_then(Pane::disasm)
+					.is_some_and(|b| b.split_open);
+				if is_split {
+					let rect = app.ui.rect(*btn).raw();
+					open_surface_picker(app, id, rect.x, rect.y + rect.h);
+				}
+			},
+			LinearAct::ToggleBytes => super::toggle_show_bytes(app, id),
+			LinearAct::CloseSplit => super::close_split(app, id),
+			LinearAct::XrefClick(ea) => super::open_xrefs_modal(app, id, *ea, false),
+			LinearAct::RowClick { row_idx, row_ea, extend } => {
+				select_row_and_sync(app, id, *row_idx, *row_ea, None, None, true, *extend, false);
+			},
+			LinearAct::RowContext { row_idx, row_ea, x, y } => {
+				select_row_and_sync(app, id, *row_idx, *row_ea, None, None, false, false, true);
+				let (line_text, bytes_hex, row_target) = app
+					.stage
+					.registered::<DisasmView>(id)
+					.and_then(|v| {
+						v.linear.row(*row_idx).map(|line| {
+							let target = line
+								.branch_to
+								.or_else(|| line.tokens.iter().find_map(|t| t.target));
+							(format_line_text(line, v), line.bytes.clone(), target)
+						})
+					})
+					.unwrap_or_default();
+				super::menus::disasm_row(
+					app, id, *x, *y, *row_ea, &line_text, &bytes_hex, None, row_target, None,
+				);
+			},
+			LinearAct::Jump(ea) => super::jump_to(app, id, *ea),
+			LinearAct::TokenClick { row_idx, row_ea, ident, op_index, extend } => {
+				select_row_and_sync(
+					app,
+					id,
+					*row_idx,
+					*row_ea,
+					ident.clone(),
+					*op_index,
+					ident.is_none(),
+					*extend,
+					false,
+				);
+			},
+			LinearAct::TokenContext { row_idx, row_ea, ident, op_index, tok_text, target, x, y } => {
+				select_row_and_sync(
+					app,
+					id,
+					*row_idx,
+					*row_ea,
+					ident.clone(),
+					*op_index,
+					false,
+					false,
+					true,
+				);
+				let (line_text, bytes_hex) = app
+					.stage
+					.registered::<DisasmView>(id)
+					.and_then(|v| {
+						v.linear
+							.row(*row_idx)
+							.map(|line| (format_line_text(line, v), line.bytes.clone()))
+					})
+					.unwrap_or_default();
+				super::menus::disasm_row(
+					app,
+					id,
+					*x,
+					*y,
+					*row_ea,
+					&line_text,
+					&bytes_hex,
+					Some(tok_text.as_str()),
+					*target,
+					ident.as_deref(),
+				);
+			},
+		});
+		true
 	});
 
 	// Surface-local keyboard shortcuts (⌘C multi-line copy, Enter follow
 	// label/data ref).
-	ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev| {
-		if app
-			.stage
-			.disasm(id)
-			.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
-		{
-			return;
-		}
+	ui.on(root, EventKind::KeyDown, move |doc, ev| {
 		let Some(key_ev) = ev.as_key() else {
 			return;
 		};
 		let mods = key_ev.mods;
 		let key = key_ev.key.lowercase();
 		if mods.primary && !mods.alt && !mods.secondary && !mods.shift && key == Key::Char('c') {
-			copy_selection(app, id);
 			ev.stop();
 			ev.prevent();
+			crate::view::defer(doc, move |app| {
+				if app
+					.stage
+					.registered::<crate::view::disasm::DisasmView>(id)
+					.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
+				{
+					return;
+				}
+				copy_selection(app, id);
+			});
 			return;
 		}
 		if !mods.primary
@@ -202,54 +520,86 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState
 			&& !mods.secondary
 			&& !mods.shift
 			&& key == Key::Enter
-			&& follow_row_target(app, id)
+			&& doc
+				.context::<super::keys::KeyScope>(ev.current)
+				.is_some_and(|s| s.follows())
 		{
 			ev.stop();
 			ev.prevent();
+			crate::view::defer(doc, move |app| {
+				if app
+					.stage
+					.registered::<crate::view::disasm::DisasmView>(id)
+					.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
+				{
+					return;
+				}
+				let _ = follow_row_target(app, id);
+			});
 		}
 	});
 
 	// Smooth vertical wheel scrolling across millions of virtual rows.
-	ui.on(r.root, EventKind::Wheel, move |app: &mut Tern, ev| {
-		if ev.delta.y.abs() <= f32::EPSILON {
+	ui.on(root, EventKind::Wheel, move |doc, ev| {
+		let dy = ev.delta.y;
+		if dy.abs() <= f32::EPSILON {
 			return;
 		}
+		let precise = ev.precise;
 		ev.prevent();
 		ev.stop();
-		on_wheel(app, id, ev.delta.y, ev.precise);
+		crate::view::defer(doc, move |app| on_wheel(app, id, dy, precise));
 	});
 
 	// Clicking or dragging the vertical scrollbar track/thumb.
-	ui.on(r.rail, EventKind::PointerDown, move |app: &mut Tern, ev| {
+	let rail_dragging = Rc::new(Cell::new(false));
+	let drag_down = Rc::clone(&rail_dragging);
+	ui.on(rail, EventKind::PointerDown, move |doc, ev| {
 		if ev.button != PointerButton::Primary {
 			return;
 		}
 		ev.prevent();
 		ev.stop();
-		on_rail_down(app, id, ev.y);
+		drag_down.set(true);
+		doc.toggle_class(rail, "is-dragging", true);
+		doc.set_pointer_capture(rail);
+		let y = ev.y;
+		crate::view::defer(doc, move |app| on_rail_down(app, id, y));
 	});
 
-	ui.on(r.rail, EventKind::PointerMove, move |app: &mut Tern, ev| {
-		on_rail_move(app, id, ev.y, ev);
+	let drag_move = Rc::clone(&rail_dragging);
+	ui.on(rail, EventKind::PointerMove, move |doc, ev| {
+		if !drag_move.get() {
+			return;
+		}
+		ev.prevent();
+		let y = ev.y;
+		crate::view::defer(doc, move |app| on_rail_move(app, id, y));
 	});
 
 	for end_kind in [EventKind::PointerUp, EventKind::PointerCancel, EventKind::LostPointerCapture] {
-		ui.on(r.rail, end_kind, move |app: &mut Tern, _| {
-			on_rail_end(app, id);
+		let drag_end = Rc::clone(&rail_dragging);
+		ui.on(rail, end_kind, move |doc, _| {
+			if drag_end.replace(false) {
+				doc.toggle_class(rail, "is-dragging", false);
+				doc.release_pointer_capture();
+			}
+			crate::view::defer(doc, move |app| on_rail_end(app, id));
 		});
 	}
 }
 
 /// Synchronizes the visible virtualized disassembly rows and scrollbar thumb.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
-	let (Some(root), Some(list), Some(rail)) =
-		(view.linear.root, view.linear.canvas, view.linear.rail)
-	else {
+pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
+	let Some(root) = linear_root(ui, view) else {
+		return;
+	};
+	let Some((list, ..)) = linear_parts(ui, root) else {
 		return;
 	};
 
 	let row_h = effective_row_height(&view.linear);
-	let rect = ui.rect_now(list);
+	let rect = ui.rect_now(list).raw();
 	let zoom = ui.node(list).style().computed.zoom().max(0.1);
 	if rect.h > 1.0 {
 		view.linear.viewport_h = rect.h / zoom;
@@ -263,91 +613,44 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		view.linear.selected_row = total - 1;
 	}
 
-	let Some((
-		head,
-		title_btn,
-		title_lbl,
-		title_chev,
-		rows_layer,
-		thumb,
-		bytes_btn,
-		close_split_btn,
-		prev_sig,
-	)) = ui.state::<LinearDom>(root).map(|d| {
-		(
-			d.head,
-			d.title_btn,
-			d.title_lbl,
-			d.title_chev,
-			d.rows_layer,
-			d.thumb,
-			d.bytes_btn,
-			d.close_split_btn,
-			d.last_sig.clone(),
-		)
-	})
-	else {
-		return;
-	};
-
-	// Keep pane-head breadcrumb & quiet controls synced with block state.
 	let crumb = format_breadcrumb(view);
-	ui.toggle_class(head, "is-split", block.split_open);
-	ui.toggle_class(title_btn, "is-switch", block.split_open);
-	ui.toggle_class(title_chev, "hidden", !block.split_open);
-	if block.split_open {
-		ui.set_text(title_lbl, "Disassembly");
-		let tip = if crumb == "Disassembly" {
+	let title_lbl = if block.split_open {
+		String::from("Disassembly")
+	} else {
+		crumb.clone()
+	};
+	let title_tip = if block.split_open {
+		if crumb == "Disassembly" {
 			String::from("Switch surface in this pane")
 		} else {
 			format!("Switch surface in this pane · {crumb}")
-		};
-		ui.set_attr(title_btn, "title", tip);
-		ui.set_attr(title_btn, "aria-haspopup", "menu");
+		}
 	} else {
-		ui.set_text(title_lbl, &crumb);
-		ui.set_attr(title_btn, "title", crumb);
-		ui.remove_attr(title_btn, "aria-haspopup");
-	}
-	ui.toggle_class(bytes_btn, "on", block.show_bytes);
-	ui.set_attr(bytes_btn, "aria-pressed", if block.show_bytes { "true" } else { "false" });
-	ui.toggle_class(close_split_btn, "hidden", !block.split_open);
+		crumb
+	};
 
-	// Update smooth fractional-row offset on the rows layer every sync.
 	let sub_px = (view.linear.top_row.fract() as f32) * row_h;
-	ui.style(rows_layer)
-		.set(Property::Transform, TransformFn::translate_y(Length::Px(-sub_px)));
+	let rows_transform = format!("transform:translateY({:.2}px)", -sub_px);
 
-	// Update scrollbar thumb geometry and ARIA readout.
-	sync_scrollbar(ui, rail, thumb, viewport_h, row_h, total, view.linear.top_row);
+	let (scroll_empty, thumb_style, aria_valuenow) =
+		compute_scrollbar(viewport_h, row_h, total, view.linear.top_row);
 
 	let first_row = view.linear.top_row.floor().max(0.0) as u64;
 	let visible_count = visible_row_count(viewport_h, row_h);
-	let content_hash = hash_visible_window(&view.linear, first_row, visible_count, total);
+	let rows = Rc::new(build_visible_rows(view, block, first_row, visible_count, row_h));
 
-	let sig = RenderSig {
-		first_row,
-		visible_count,
-		total_rows: total,
-		selected_row: view.linear.selected_row,
-		cursor_ea: view.cursor_ea,
-		sel_anchor: view.linear_sel_anchor,
+	ui.patch_component::<LinearPane>(root, LinearProps {
+		is_split: block.split_open,
+		title_lbl,
+		title_tip,
 		show_bytes: block.show_bytes,
-		bitness: view.meta.bitness,
-		highlight: view.linear.highlight.clone(),
-		locked_highlights: view.linear.locked_highlights.clone(),
-		content_hash,
-	};
-
-	if prev_sig.as_ref() == Some(&sig) {
-		return;
-	}
-
-	if let Some(dom) = ui.state_mut::<LinearDom>(root) {
-		dom.last_sig = Some(sig);
-	}
-
-	render_visible_rows(ui, rows_layer, view, block, first_row, visible_count, row_h);
+		rows_transform,
+		scroll_empty,
+		thumb_style,
+		aria_valuenow,
+		total_rows: total,
+		rows,
+	});
 }
 
 /// Copies the active multi-line EA selection (or current selected row) as
@@ -360,7 +663,7 @@ pub fn copy_selection(app: &mut Tern, id: u64) {
 		.is_none_or(|b| b.show_bytes);
 
 	let (text, line_count) = {
-		let Some(view) = app.stage.disasm(id) else {
+		let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) else {
 			return;
 		};
 		let mut rows: Vec<&DisasmLine> = if let Some(anchor) = view.linear_sel_anchor
@@ -440,9 +743,9 @@ pub fn copy_selection(app: &mut Tern, id: u64) {
 
 /// Scrolls the linear viewport so `row_idx` is selected and visible (or
 /// centered).
-pub fn scroll_to_row(ui: &mut Ui<Tern>, view: &mut DisasmView, row_idx: u64, center: bool) {
-	if let Some(list) = view.linear.canvas {
-		let rect = ui.rect_now(list);
+pub fn scroll_to_row(ui: &mut Document, view: &mut DisasmView, row_idx: u64, center: bool) {
+	if let Some((list, ..)) = linear_root(ui, view).and_then(|root| linear_parts(ui, root)) {
+		let rect = ui.rect_now(list).raw();
 		let zoom = ui.node(list).style().computed.zoom().max(0.1);
 		if rect.h > 1.0 {
 			view.linear.viewport_h = rect.h / zoom;
@@ -483,7 +786,10 @@ pub fn scroll_to_row(ui: &mut Ui<Tern>, view: &mut DisasmView, row_idx: u64, cen
 /// EA.
 pub fn step_row(app: &mut Tern, id: u64, delta: i64) {
 	let target_ea = {
-		let Some(view) = app.stage.disasm_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)
+		else {
 			return;
 		};
 		let total = view.linear.metrics.total_rows;
@@ -521,12 +827,15 @@ pub fn step_row(app: &mut Tern, id: u64, delta: i64) {
 // ---------------------------------------------------------------------------
 
 fn follow_row_target(app: &mut Tern, id: u64) -> bool {
-	let target = app.stage.disasm(id).and_then(|v| {
-		let line = v.linear.row(v.linear.selected_row)?;
-		line
-			.branch_to
-			.or_else(|| line.tokens.iter().find_map(|t| t.target))
-	});
+	let target = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			let line = v.linear.row(v.linear.selected_row)?;
+			line
+				.branch_to
+				.or_else(|| line.tokens.iter().find_map(|t| t.target))
+		});
 	let Some(dst) = target else {
 		return false;
 	};
@@ -535,12 +844,20 @@ fn follow_row_target(app: &mut Tern, id: u64) -> bool {
 }
 
 fn on_wheel(app: &mut Tern, id: u64, delta_y: f32, precise: bool) {
-	let list_node = app.stage.disasm(id).and_then(|v| v.linear.canvas);
+	let list_node = app
+		.stage
+		.registered::<DisasmView>(id)
+		.and_then(|v| linear_root(&app.ui, v))
+		.and_then(|root| linear_parts(&app.ui, root))
+		.map(|(list, ..)| list);
 	let zoom = list_node.map_or(1.0, |n| app.ui.zoom_of(n).at_least(0.1).factor());
 
-	let changed = if let Some(view) = app.stage.disasm_mut(id) {
+	let changed = if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		if let Some(list) = list_node {
-			let rect = app.ui.rect_now(list);
+			let rect = app.ui.rect_now(list).raw();
 			if rect.h > 1.0 {
 				view.linear.viewport_h = rect.h / zoom;
 				view.linear.viewport_w = rect.w / zoom;
@@ -570,17 +887,17 @@ fn on_wheel(app: &mut Tern, id: u64, delta_y: f32, precise: bool) {
 }
 
 fn on_rail_down(app: &mut Tern, id: u64, pointer_y: f32) {
-	let Some((root, rail, thumb)) = app.stage.disasm(id).and_then(|v| {
-		let root = v.linear.root?;
-		let rail = v.linear.rail?;
-		let thumb = app.ui.state::<LinearDom>(root)?.thumb;
-		Some((root, rail, thumb))
-	}) else {
+	let Some((_, rail, thumb)) = app
+		.stage
+		.registered::<DisasmView>(id)
+		.and_then(|v| linear_root(&app.ui, v))
+		.and_then(|root| linear_parts(&app.ui, root))
+	else {
 		return;
 	};
 
-	let track_rect = app.ui.rect(rail);
-	let thumb_rect = app.ui.rect(thumb);
+	let track_rect = app.ui.rect(rail).raw();
+	let thumb_rect = app.ui.rect(thumb).raw();
 	let on_thumb = pointer_y >= thumb_rect.y && pointer_y <= thumb_rect.y + thumb_rect.h;
 	let grab_offset = if on_thumb {
 		pointer_y - thumb_rect.y
@@ -588,48 +905,51 @@ fn on_rail_down(app: &mut Tern, id: u64, pointer_y: f32) {
 		thumb_rect.h * 0.5
 	};
 
-	if let Some(dom) = app.ui.state_mut::<LinearDom>(root) {
-		dom.dragging_thumb = true;
-		dom.drag_grab_offset = grab_offset;
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
+		view.linear.dragging_thumb = true;
+		view.linear.drag_grab_offset = grab_offset;
 	}
 	app.ui.toggle_class(rail, "is-dragging", true);
-	app.ui.set_pointer_capture(rail);
 
 	if !on_thumb {
 		scrub_to_pointer(app, id, track_rect.y, track_rect.h, thumb_rect.h, grab_offset, pointer_y);
 	}
 }
 
-fn on_rail_move(app: &mut Tern, id: u64, pointer_y: f32, ev: &mut stencil_ui::Event) {
-	let Some((rail, thumb, dragging, grab_offset)) = app.stage.disasm(id).and_then(|v| {
-		let root = v.linear.root?;
-		let rail = v.linear.rail?;
-		let dom = app.ui.state::<LinearDom>(root)?;
-		Some((rail, dom.thumb, dom.dragging_thumb, dom.drag_grab_offset))
-	}) else {
+fn on_rail_move(app: &mut Tern, id: u64, pointer_y: f32) {
+	let Some((rail, thumb, dragging, grab_offset)) = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			let (_, rail, thumb) = linear_parts(&app.ui, linear_root(&app.ui, v)?)?;
+			Some((rail, thumb, v.linear.dragging_thumb, v.linear.drag_grab_offset))
+		})
+	else {
 		return;
 	};
 	if !dragging {
 		return;
 	}
-	ev.prevent();
-	let track_rect = app.ui.rect(rail);
-	let thumb_rect = app.ui.rect(thumb);
+	let track_rect = app.ui.rect(rail).raw();
+	let thumb_rect = app.ui.rect(thumb).raw();
 	scrub_to_pointer(app, id, track_rect.y, track_rect.h, thumb_rect.h, grab_offset, pointer_y);
 }
 
 fn on_rail_end(app: &mut Tern, id: u64) {
-	let Some((root, rail)) = app
+	let Some((rail, was_dragging)) = app
 		.stage
-		.disasm(id)
-		.and_then(|v| Some((v.linear.root?, v.linear.rail?)))
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			let (_, rail, _) = linear_parts(&app.ui, linear_root(&app.ui, v)?)?;
+			let was = std::mem::replace(&mut v.linear.dragging_thumb, false);
+			Some((rail, was))
+		})
 	else {
 		return;
 	};
-	let was_dragging = app
-		.ui
-		.state_mut::<LinearDom>(root)
-		.is_some_and(|dom| std::mem::replace(&mut dom.dragging_thumb, false));
 	if was_dragging {
 		app.ui.toggle_class(rail, "is-dragging", false);
 		app.ui.release_pointer_capture();
@@ -649,7 +969,10 @@ fn scrub_to_pointer(
 	let pos = (pointer_y - track_y - grab_offset).clamp(0.0, travel);
 	let frac = f64::from(pos / travel).clamp(0.0, 1.0);
 
-	if let Some(view) = app.stage.disasm_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		let max_top = max_top_row(view.linear.metrics.total_rows);
 		view.linear.top_row = (frac * max_top).clamp(0.0, max_top);
 	}
@@ -660,15 +983,19 @@ fn scrub_to_pointer(
 /// Requests all pages overlapping the visible viewport plus one prefetch page
 /// above & below.
 fn ensure_visible_pages(app: &mut Tern, id: u64) {
-	let Some((first_page, last_page, total_rows)) = app.stage.disasm(id).map(|v| {
-		let row_h = effective_row_height(&v.linear);
-		let vp_h = effective_viewport_h(&v.linear);
-		let first_row = v.linear.top_row.floor().max(0.0) as u64;
-		let vis = visible_row_count(vp_h, row_h) as u64;
-		let fp = first_row / LINEAR_PAGE_ROWS;
-		let lp = first_row.saturating_add(vis) / LINEAR_PAGE_ROWS;
-		(fp, lp, v.linear.metrics.total_rows)
-	}) else {
+	let Some((first_page, last_page, total_rows)) = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.map(|v| {
+			let row_h = effective_row_height(&v.linear);
+			let vp_h = effective_viewport_h(&v.linear);
+			let first_row = v.linear.top_row.floor().max(0.0) as u64;
+			let vis = visible_row_count(vp_h, row_h) as u64;
+			let fp = first_row / LINEAR_PAGE_ROWS;
+			let lp = first_row.saturating_add(vis) / LINEAR_PAGE_ROWS;
+			(fp, lp, v.linear.metrics.total_rows)
+		})
+	else {
 		return;
 	};
 	if total_rows == 0 {
@@ -686,47 +1013,37 @@ fn ensure_visible_pages(app: &mut Tern, id: u64) {
 // Virtualized row rendering
 // ---------------------------------------------------------------------------
 
-fn render_visible_rows(
-	ui: &mut Ui<Tern>,
-	rows_layer: NodeId,
+fn build_visible_rows(
 	view: &DisasmView,
 	block: &DisasmBlock,
 	first_row: u64,
 	visible_count: usize,
 	row_h: f32,
-) {
-	ui.clear_children(rows_layer);
-
+) -> Vec<LinearRowData> {
 	let total = view.linear.metrics.total_rows;
 	if total == 0 {
-		ui!(ui, rows_layer =>
-			<div class="da-linear-empty">{"No disassembly rows available"}</div>
-		);
-		return;
+		return Vec::new();
 	}
-
 	let end_row = first_row.saturating_add(visible_count as u64).min(total);
 	let show_bytes = block.show_bytes;
-
+	let mut out = Vec::with_capacity((end_row - first_row) as usize);
 	for row_idx in first_row..end_row {
 		if let Some(line) = view.linear.row(row_idx) {
-			mount_line_row(ui, rows_layer, row_idx, line, view, show_bytes, row_h);
+			out.push(LinearRowData::Line(build_line_row(row_idx, line, view, show_bytes, row_h)));
 		} else {
-			mount_loading_row(ui, rows_layer, row_idx, view, show_bytes, row_h);
+			out.push(LinearRowData::Loading(build_loading_row(row_idx, view, show_bytes, row_h)));
 		}
 	}
+	out
 }
 
-fn mount_line_row(
-	ui: &mut Ui<Tern>,
-	parent: NodeId,
+fn build_line_row(
 	row_idx: u64,
 	line: &DisasmLine,
 	view: &DisasmView,
 	show_bytes: bool,
 	row_h: f32,
-) {
-	let id = view.id;
+) -> LineRowData {
 	let in_sel = if let Some(anchor) = view.linear_sel_anchor
 		&& line.ea != 0
 		&& view.cursor_ea != 0
@@ -743,238 +1060,117 @@ fn mount_line_row(
 	let (seg_prefix, ea_hex) = split_row_addr(&line.seg, line.ea, view.meta.bitness);
 	let flow = flow_indicator(line);
 
-	let r = ui!(ui, parent =>
-		<div
-			class="da-row"
-			class={kind_cls}
-			class:is-selected={in_sel}
-			class:is-cur={is_cur}
-			class:is-patched={line.patched}
-		>
-			<span class="da-addr" class={addr_kind_cls}>
-				<span class="da-addr-seg">{seg_prefix}</span>
-				{ea_hex}
-			</span>
-			<span ref=bytes_slot class="da-bytes" class:is-patched={line.patched}/>
-			<span
-				class="da-flow"
-				class:is-call={flow.is_call}
-				class:is-cond={flow.is_cond}
-				class:is-down={flow.is_down}
-				class:is-up={flow.is_up}
-				class:is-loop={flow.is_loop}
-				class:is-target={flow.is_target}
-			>{flow.glyph}</span>
-			<span ref=body class="da-code"/>
-			<span ref=tail class="da-row-tail"/>
-		</div>
-	);
+	let row_style = match line.color {
+		Some(rgb) => {
+			let r = ((rgb >> 16) & 0xff) as u8;
+			let g = ((rgb >> 8) & 0xff) as u8;
+			let b = (rgb & 0xff) as u8;
+			format!("height:{row_h}px;background-color:rgba({r},{g},{b},0.14)")
+		},
+		None => format!("height:{row_h}px"),
+	};
 
-	let mut row_style = InlineStyle::new().with(Property::Height, Length::Px(row_h));
-	if let Some(rgb) = line.color {
-		row_style = row_style.with(Property::BackgroundColor, Rgba::from_u32(rgb).with_alpha(0.14));
-	}
-	ui.set_style(r.root, row_style);
-
-	if show_bytes {
-		if !line.bytes.is_empty() {
-			ui.set_text(r.bytes_slot, &line.bytes);
-		}
-	} else {
-		ui.toggle_class(r.bytes_slot, "hidden", true);
-	}
-
-	let line_text = format_line_text(line, view);
-	let bytes_hex = line.bytes.clone();
-
-	// Render tokens (or structured fallback when a header/label/folded row
-	// carries none).
+	let mut tokens = Vec::new();
 	if !line.tokens.is_empty() {
 		for tok in &line.tokens {
-			mount_token(ui, r.body, id, row_idx, line.ea, &line_text, &bytes_hex, tok, view);
+			let is_active_hl = tok
+				.ident
+				.as_deref()
+				.is_some_and(|ident| view.linear.highlight.as_deref() == Some(ident));
+			let is_locked_hl = tok
+				.ident
+				.as_deref()
+				.is_some_and(|ident| view.linear.locked_highlights.iter().any(|l| l == ident));
+			let title = tok
+				.target
+				.map(|target_ea| format!("Double-click to jump to {}", view.fmt_ea(target_ea)));
+			let clickable =
+				tok.ident.is_some() || tok.op_index.is_some() || !tok.text.trim().is_empty();
+			tokens.push(TokenData {
+				op_index: tok.op_index,
+				text: tok.text.clone(),
+				kind_cls: token_kind_class(tok.kind),
+				is_hl: is_active_hl || is_locked_hl,
+				is_lock: is_locked_hl,
+				target: tok.target,
+				ident: tok.ident.clone(),
+				title,
+				clickable,
+			});
 		}
 	} else {
-		mount_fallback_body(ui, r.body, line, view);
+		build_fallback_tokens(line, view, &mut tokens);
 	}
 
-	// Inline comment at trailing edge.
-	if let Some(comment) = &line.comment
-		&& !comment.is_empty()
-	{
-		let text = if comment.starts_with(';') {
-			comment.clone()
+	let comment = line.comment.as_ref().filter(|c| !c.is_empty()).map(|c| {
+		if c.starts_with(';') {
+			c.clone()
 		} else {
-			format!("; {comment}")
-		};
-		ui!(ui, r.tail => <span class="da-comment">{text}</span>);
-	}
+			format!("; {c}")
+		}
+	});
 
-	// Clickable quiet xref count indicator.
-	if line.xref_count > 0 {
+	let xref = (line.xref_count > 0).then(|| {
 		let label = format!("← {}", line.xref_count);
 		let tip = if line.xref_count == 1 {
 			String::from("1 cross-reference (X)")
 		} else {
 			format!("{} cross-references (X)", line.xref_count)
 		};
-		let ea = line.ea;
-		let badge = ui!(ui, r.tail =>
-			<button class="da-xref-badge" title={tip.clone()} aria-label={tip}>{label}</button>
-		)
-		.root;
-		ui.on(badge, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			super::open_xrefs_modal(app, id, ea, false);
-		});
-	}
-
-	// Row selection (with Shift range selection) & EA sync on click.
-	let row_ea = line.ea;
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev| {
-		select_row_and_sync(app, id, row_idx, row_ea, None, None, true, ev.mods.shift, false);
+		(label, tip)
 	});
 
-	// Right-click context menu on row.
-	let row_line_text = line_text;
-	let row_bytes_hex = bytes_hex;
-	let row_target = line
+	let target_ea = line
 		.branch_to
 		.or_else(|| line.tokens.iter().find_map(|t| t.target));
-	ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		if ev.button != PointerButton::Secondary {
-			return;
-		}
-		ev.stop();
-		ev.prevent();
-		select_row_and_sync(app, id, row_idx, row_ea, None, None, false, false, true);
-		super::menus::disasm_row(
-			app,
-			id,
-			ev.x,
-			ev.y,
-			row_ea,
-			&row_line_text,
-			&row_bytes_hex,
-			None,
-			row_target,
-			None,
-		);
-	});
 
-	// Double-click jumps to intra-function branch/call or label/data target.
-	if let Some(target_ea) = row_target {
-		ui.on(r.root, EventKind::DblClick, move |app: &mut Tern, _| {
-			super::jump_to(app, id, target_ea);
-		});
+	let mut h = stencil_hash::hasher();
+	row_idx.hash(&mut h);
+	line.ea.hash(&mut h);
+	in_sel.hash(&mut h);
+	is_cur.hash(&mut h);
+	line.patched.hash(&mut h);
+	line.color.hash(&mut h);
+	show_bytes.hash(&mut h);
+	view.meta.bitness.hash(&mut h);
+	line.bytes.hash(&mut h);
+	comment.hash(&mut h);
+	line.xref_count.hash(&mut h);
+	view.linear.highlight.hash(&mut h);
+	view.linear.locked_highlights.hash(&mut h);
+	tokens.len().hash(&mut h);
+	for t in &tokens {
+		t.text.hash(&mut h);
+		t.is_hl.hash(&mut h);
+		t.is_lock.hash(&mut h);
+		t.target.hash(&mut h);
+	}
+	let stamp = h.finish();
+
+	LineRowData {
+		row_idx,
+		ea: line.ea,
+		stamp,
+		kind_cls,
+		addr_kind_cls,
+		seg_prefix,
+		ea_hex,
+		in_sel,
+		is_cur,
+		patched: line.patched,
+		row_style,
+		bytes: line.bytes.clone(),
+		show_bytes,
+		flow,
+		tokens,
+		comment,
+		xref,
+		target_ea,
 	}
 }
 
-#[allow(clippy::too_many_arguments)]
-fn mount_token(
-	ui: &mut Ui<Tern>,
-	parent: NodeId,
-	id: u64,
-	row_idx: u64,
-	row_ea: u64,
-	line_text: &str,
-	bytes_hex: &str,
-	tok: &Token,
-	view: &DisasmView,
-) {
-	let is_active_hl = tok
-		.ident
-		.as_deref()
-		.is_some_and(|ident| view.linear.highlight.as_deref() == Some(ident));
-	let is_locked_hl = tok
-		.ident
-		.as_deref()
-		.is_some_and(|ident| view.linear.locked_highlights.iter().any(|l| l == ident));
-	let is_hl = is_active_hl || is_locked_hl;
-	let tok_cls = token_kind_class(tok.kind);
-
-	let span = ui!(ui, parent =>
-		<span
-			class="da-tok"
-			class={tok_cls}
-			class:is-hl={is_hl}
-			class:is-hl-lock={is_locked_hl}
-			class:is-target={tok.target.is_some()}
-		>{tok.text.clone()}</span>
-	)
-	.root;
-
-	if let Some(op_idx) = tok.op_index {
-		ui.set_attr(span, "data-op-idx", op_idx.to_string());
-	}
-
-	let op_index = tok.op_index;
-	let tok_text = tok.text.clone();
-	let tok_target = tok.target;
-	let tok_ident = tok.ident.clone();
-
-	if tok.ident.is_some() || op_index.is_some() || !tok_text.trim().is_empty() {
-		let click_ident = tok_ident.clone();
-		ui.on(span, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			select_row_and_sync(
-				app,
-				id,
-				row_idx,
-				row_ea,
-				click_ident.clone(),
-				op_index,
-				click_ident.is_none(),
-				ev.mods.shift,
-				false,
-			);
-		});
-	}
-
-	// Right-click context menu on token (records exact clicked operand index).
-	let ctx_line_text = line_text.to_owned();
-	let ctx_bytes_hex = bytes_hex.to_owned();
-	ui.on(span, EventKind::PointerDown, move |app: &mut Tern, ev| {
-		if ev.button != PointerButton::Secondary {
-			return;
-		}
-		ev.stop();
-		ev.prevent();
-		select_row_and_sync(
-			app,
-			id,
-			row_idx,
-			row_ea,
-			tok_ident.clone(),
-			op_index,
-			false,
-			false,
-			true,
-		);
-		super::menus::disasm_row(
-			app,
-			id,
-			ev.x,
-			ev.y,
-			row_ea,
-			&ctx_line_text,
-			&ctx_bytes_hex,
-			Some(tok_text.as_str()),
-			tok_target,
-			tok_ident.as_deref(),
-		);
-	});
-
-	if let Some(target_ea) = tok.target {
-		ui.set_attr(span, "title", format!("Double-click to jump to {}", view.fmt_ea(target_ea)));
-		ui.on(span, EventKind::DblClick, move |app: &mut Tern, ev| {
-			ev.stop();
-			super::jump_to(app, id, target_ea);
-		});
-	}
-}
-
-fn mount_fallback_body(ui: &mut Ui<Tern>, parent: NodeId, line: &DisasmLine, view: &DisasmView) {
-	match line.kind {
+fn build_fallback_tokens(line: &DisasmLine, view: &DisasmView, out: &mut Vec<TokenData>) {
+	let (kind_cls, text) = match line.kind {
 		LinearRowKind::SegmentHeader => {
 			let range = view
 				.linear
@@ -992,14 +1188,14 @@ fn mount_fallback_body(ui: &mut Ui<Tern>, parent: NodeId, line: &DisasmLine, vie
 					},
 					|s| format!("{}  {}..{}", s.name, view.fmt_ea(s.start_ea), view.fmt_ea(s.end_ea)),
 				);
-			ui!(ui, parent => <span class="da-tok da-tok-dir">{range}</span>);
+			("da-tok-dir", range)
 		},
 		LinearRowKind::FunctionHeader => {
 			let name = line
 				.label
 				.clone()
 				.unwrap_or_else(|| format!("sub_{:x}", line.ea));
-			ui!(ui, parent => <span class="da-tok da-tok-sym">{name}</span>);
+			("da-tok-sym", name)
 		},
 		LinearRowKind::Label => {
 			let label = match &line.label {
@@ -1007,32 +1203,37 @@ fn mount_fallback_body(ui: &mut Ui<Tern>, parent: NodeId, line: &DisasmLine, vie
 				Some(lbl) => format!("{lbl}:"),
 				None => format!("loc_{:x}:", line.ea),
 			};
-			ui!(ui, parent => <span class="da-tok da-tok-label">{label}</span>);
+			("da-tok-label", label)
 		},
-		LinearRowKind::Folded => {
-			let text = format!("… 0x{:x} bytes unexplored", line.size);
-			ui!(ui, parent => <span class="da-tok da-tok-comment">{text}</span>);
-		},
-		LinearRowKind::Blank => {},
+		LinearRowKind::Folded => ("da-tok-comment", format!("… 0x{:x} bytes unexplored", line.size)),
+		LinearRowKind::Blank => return,
 		LinearRowKind::Anterior
 		| LinearRowKind::Posterior
 		| LinearRowKind::Instruction
-		| LinearRowKind::Data => {
-			if let Some(lbl) = &line.label {
-				ui!(ui, parent => <span class="da-tok da-tok-plain">{lbl.clone()}</span>);
-			}
+		| LinearRowKind::Data => match &line.label {
+			Some(lbl) => ("da-tok-plain", lbl.clone()),
+			None => return,
 		},
-	}
+	};
+	out.push(TokenData {
+		op_index: None,
+		text,
+		kind_cls,
+		is_hl: false,
+		is_lock: false,
+		target: None,
+		ident: None,
+		title: None,
+		clickable: false,
+	});
 }
 
-fn mount_loading_row(
-	ui: &mut Ui<Tern>,
-	parent: NodeId,
+fn build_loading_row(
 	row_idx: u64,
 	view: &DisasmView,
 	show_bytes: bool,
 	row_h: f32,
-) {
+) -> LoadingRowData {
 	let seg_prefix = view
 		.linear
 		.metrics
@@ -1040,23 +1241,8 @@ fn mount_loading_row(
 		.iter()
 		.find(|s| row_idx >= s.start_row && row_idx < s.start_row.saturating_add(s.row_count))
 		.map_or_else(String::new, |s| format!("{}:", s.name));
-
-	let r = ui!(ui, parent =>
-		<div class="da-row da-row-loading">
-			<span class="da-addr">
-				<span class="da-addr-seg">{seg_prefix}</span>
-				{"0x…"}
-			</span>
-			<span ref=bytes_slot class="da-bytes"/>
-			<span class="da-flow"/>
-			<span class="da-code"><span class="da-tok da-tok-comment">{"loading…"}</span></span>
-			<span class="da-row-tail"/>
-		</div>
-	);
-	ui.style(r.root).set(Property::Height, Length::Px(row_h));
-	if !show_bytes {
-		ui.toggle_class(r.bytes_slot, "hidden", true);
-	}
+	let stamp = stencil_hash::hash(("loading", row_idx, &seg_prefix, show_bytes));
+	LoadingRowData { row_idx, stamp, seg_prefix, row_style: format!("height:{row_h}px"), show_bytes }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1071,7 +1257,10 @@ fn select_row_and_sync(
 	extend_sel: bool,
 	preserve_sel_if_inside: bool,
 ) {
-	let should_clear = if let Some(view) = app.stage.disasm_mut(id) {
+	let should_clear = if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		let prev_ea = view.cursor_ea;
 		view.linear.selected_row = row_idx;
 		view.hovered_op_index = op_index;
@@ -1097,7 +1286,7 @@ fn select_row_and_sync(
 			view.linear_sel_anchor = None;
 		}
 
-		let focus_target = view.linear.root.unwrap_or(view.root);
+		let focus_target = linear_root(&app.ui, view).unwrap_or(view.root);
 		let had_hl = view.linear.highlight.is_some();
 		app.ui.focus(focus_target);
 		clear_if_none && had_hl
@@ -1128,17 +1317,19 @@ fn open_surface_picker(app: &mut Tern, id: u64, x: f32, y: f32) {
 		.pane(id)
 		.and_then(Pane::disasm)
 		.is_some_and(|b| b.split_open && b.split_surface == StageSurface::Linear);
-	let items: Vec<MenuItem<Tern>> = StageSurface::ALL
+	let items: Vec<MenuItem> = StageSurface::ALL
 		.into_iter()
 		.map(|surface| {
 			let is_cur = surface == StageSurface::Linear;
 			let mut item = MenuItem::new(surface.label()).checked(is_cur);
-			item = item.on_click(move |app: &mut Tern| {
-				if in_split_slot {
-					super::set_split_surface(app, id, surface);
-				} else {
-					super::set_primary_surface(app, id, surface);
-				}
+			item = item.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					if in_split_slot {
+						super::set_split_surface(app, id, surface);
+					} else {
+						super::set_primary_surface(app, id, surface);
+					}
+				});
 			});
 			item
 		})
@@ -1178,26 +1369,16 @@ fn format_breadcrumb(view: &DisasmView) -> String {
 	}
 }
 
-fn sync_scrollbar(
-	ui: &mut Ui<Tern>,
-	rail: NodeId,
-	thumb: NodeId,
+fn compute_scrollbar(
 	viewport_h: f32,
 	row_h: f32,
 	total_rows: u64,
 	top_row: f64,
-) {
+) -> (bool, String, String) {
 	let max_top = max_top_row(total_rows);
 	if total_rows <= 1 {
-		ui.toggle_class(rail, "is-empty", true);
-		ui.style(thumb)
-			.set(Property::Top, Length::Px(0.0))
-			.set(Property::Height, Length::Px(0.0));
-		ui.set_attr(rail, "aria-valuenow", "0");
-		return;
+		return (true, String::from("top:0px;height:0px"), String::from("0"));
 	}
-	ui.toggle_class(rail, "is-empty", false);
-
 	let track_h = viewport_h.max(MIN_THUMB_H);
 	let vis_rows = f64::from((viewport_h / row_h).max(1.0));
 	let ratio = (vis_rows / total_rows as f64).clamp(0.0, 1.0);
@@ -1208,54 +1389,11 @@ fn sync_scrollbar(
 		0.0
 	};
 	let thumb_top = (frac as f32) * (track_h - thumb_h).max(0.0);
-
-	ui.style(thumb)
-		.set(Property::Top, Length::Px(thumb_top))
-		.set(Property::Height, Length::Px(thumb_h));
-	ui.set_attr(rail, "aria-valuenow", format!("{}", (frac * 100.0).round() as u32));
-}
-
-fn hash_visible_window(
-	linear: &LinearState,
-	first_row: u64,
-	visible_count: usize,
-	total_rows: u64,
-) -> u64 {
-	let mut h = stencil_hash::hasher();
-	let end = first_row
-		.saturating_add(visible_count as u64)
-		.min(total_rows);
-	for idx in first_row..end {
-		if let Some(line) = linear.row(idx) {
-			1u8.hash(&mut h);
-			line.row_idx.hash(&mut h);
-			line.ea.hash(&mut h);
-			line.seg.hash(&mut h);
-			(line.kind as u8).hash(&mut h);
-			line.bytes.hash(&mut h);
-			line.size.hash(&mut h);
-			line.label.hash(&mut h);
-			line.comment.hash(&mut h);
-			line.xref_count.hash(&mut h);
-			line.branch_to.hash(&mut h);
-			line.is_cond.hash(&mut h);
-			line.is_call.hash(&mut h);
-			line.patched.hash(&mut h);
-			line.color.hash(&mut h);
-			line.tokens.len().hash(&mut h);
-			for tok in &line.tokens {
-				tok.text.hash(&mut h);
-				tok.kind.hash(&mut h);
-				tok.target.hash(&mut h);
-				tok.ident.hash(&mut h);
-				tok.op_index.hash(&mut h);
-			}
-		} else {
-			0u8.hash(&mut h);
-			idx.hash(&mut h);
-		}
-	}
-	h.finish()
+	(
+		false,
+		format!("top:{thumb_top}px;height:{thumb_h}px"),
+		format!("{}", (frac * 100.0).round() as u32),
+	)
 }
 
 const fn row_kind_class(kind: LinearRowKind) -> &'static str {

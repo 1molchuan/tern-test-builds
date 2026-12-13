@@ -30,6 +30,7 @@
 use std::{
 	fs, io,
 	path::{Path, PathBuf},
+	sync::Arc,
 	thread,
 	time::{Duration, Instant, SystemTime},
 };
@@ -43,7 +44,7 @@ use super::{
 	chrome::{self, Badge},
 	reframe, shown,
 };
-use crate::{layout::Node, session::file::FileRef, view::woken::Source};
+use crate::{layout::Node, session::file::FileRef, view::services::Capability};
 
 /// How long after a directory's read its next one waits: a burst of its
 /// agent's output is one read.
@@ -58,8 +59,9 @@ type Entry = (String, SystemTime);
 struct Watched {
 	/// The sheet.
 	pane:    u64,
-	/// The directory.
-	dir:     PathBuf,
+	/// This watch's directory. A new watch gets a distinct identity even
+	/// when the same sheet switches away and back to the same path.
+	dir:     Arc<PathBuf>,
 	/// Its files as last read, each with the modification time it was
 	/// offered (or passed over) at.
 	offered: HashMap<String, SystemTime>,
@@ -101,9 +103,9 @@ impl Watched {
 /// under way is done.
 struct Reader {
 	/// The directories to read, each for its sheet.
-	ask:   Sender<(u64, PathBuf)>,
+	ask:   Sender<(u64, Arc<PathBuf>)>,
 	/// What it read of each.
-	found: Receiver<(u64, PathBuf, Vec<Entry>)>,
+	found: Receiver<(u64, Arc<PathBuf>, Vec<Entry>)>,
 }
 
 impl Reader {
@@ -113,12 +115,12 @@ impl Reader {
 	/// # Errors
 	/// When the thread cannot start.
 	fn start(wake: Wake) -> io::Result<Self> {
-		let (ask, asked) = flume::unbounded::<(u64, PathBuf)>();
+		let (ask, asked) = flume::unbounded::<(u64, Arc<PathBuf>)>();
 		let (tell, found) = flume::unbounded();
 		Builder::new("tern-local-files", Qos::Utility).spawn(move || {
 			// When each directory was last read. Waiting out one's gap lets
 			// the others' pass: nothing queues up behind it for long.
-			let mut last: HashMap<PathBuf, Instant> = HashMap::default();
+			let mut last: HashMap<Arc<PathBuf>, Instant> = HashMap::default();
 			for (pane, dir) in &asked {
 				if let Some(at) = last.get(&dir) {
 					thread::sleep((*at + GAP).saturating_duration_since(Instant::now()));
@@ -185,7 +187,9 @@ fn read(dir: &Path) -> Vec<Entry> {
 pub(super) fn watch(app: &mut Tern, id: u64) {
 	let Tern { stage, session, .. } = app;
 	let tab = session.tabs.iter().find(|t| t.root == Node::Leaf(id));
-	let (Some(tab), Some(view)) = (tab, stage.workplane_mut(id)) else {
+	let (Some(tab), Some(view)) =
+		(tab, stage.registered_mut::<crate::view::workplane::WorkplaneView>(id))
+	else {
 		return;
 	};
 	let files = &mut view.files;
@@ -202,7 +206,7 @@ pub(super) fn watch(app: &mut Tern, id: u64) {
 	files.watched.retain(|w| {
 		let same = wanted
 			.iter()
-			.any(|(pane, dir)| *pane == w.pane && *dir == w.dir);
+			.any(|(pane, dir)| *pane == w.pane && dir == w.dir.as_ref());
 		if !same && wanted.iter().any(|(pane, _)| *pane == w.pane) {
 			resumed.push(w.pane);
 		}
@@ -214,7 +218,7 @@ pub(super) fn watch(app: &mut Tern, id: u64) {
 		}
 		files.watched.push(Watched {
 			pane,
-			dir,
+			dir: Arc::new(dir),
 			offered: HashMap::default(),
 			backlog: !settled.contains(&pane) || resumed.contains(&pane),
 			read: false,
@@ -236,7 +240,7 @@ pub(super) fn heard(app: &mut Tern, id: u64) {
 /// changed since their last read was asked for, and reads what is stale.
 fn mark(app: &mut Tern, id: u64) {
 	let Tern { stage, session, .. } = app;
-	let Some(view) = stage.workplane_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::workplane::WorkplaneView>(id) else {
 		return;
 	};
 	let mut stale = false;
@@ -259,8 +263,11 @@ fn mark(app: &mut Tern, id: u64) {
 /// Asks the reader for Workplane `id`'s stale directories, one read at a
 /// time each: what turns stale during a read is read after it.
 fn flush(app: &mut Tern, id: u64) {
-	let wake = app.source_wake(Source::Workplane);
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let wake = app.service_wake(Capability::Workplane);
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let files = &mut view.files;
@@ -311,11 +318,17 @@ fn hanging(app: &Tern, sheet: u64, dir: &Path) -> Vec<(PathBuf, u64)> {
 ///
 /// Each file that is news ([`Watched::take`]) and has room hangs off its
 /// sheet as a tile badged new; one that hangs already is badged updated
-/// ([`Badge`]). What turned stale meanwhile is read again. The window's
-/// poll calls it when a reader woke it.
-pub fn poll(app: &mut Tern) {
-	for id in app.stage.workplanes() {
-		let Some(view) = app.stage.workplane_mut(id) else {
+/// ([`Badge`]). What turned stale meanwhile is read again. The stage's
+/// Workplane subscription drains every reader that signalled readiness.
+pub(super) fn poll(app: &mut Tern) {
+	for id in app
+		.stage
+		.registered_ids::<crate::view::workplane::WorkplaneView>()
+	{
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+		else {
 			continue;
 		};
 		let files = &mut view.files;
@@ -328,11 +341,23 @@ pub fn poll(app: &mut Tern) {
 			let Some(w) = files
 				.watched
 				.iter_mut()
-				.find(|w| w.pane == pane && w.dir == dir)
+				.find(|w| w.pane == pane && Arc::ptr_eq(&w.dir, &dir))
 			else {
 				continue;
 			};
 			w.reading = false;
+			// A tab can be hidden before its next watch pass. Never consume
+			// an old session's files under a moved or restarted agent.
+			if app.session.workplane_of(pane) != Some(id)
+				|| app
+					.session
+					.pane(pane)
+					.and_then(|p| p.omp_local_dir())
+					.as_ref()
+					!= Some(dir.as_ref())
+			{
+				continue;
+			}
 			let news = w.take(read);
 			if !news.is_empty() {
 				offers.push((pane, dir, news));
@@ -360,7 +385,9 @@ pub fn poll(app: &mut Tern) {
 			}
 		}
 		if !badges.is_empty()
-			&& let Some(view) = app.stage.workplane_mut(id)
+			&& let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::workplane::WorkplaneView>(id)
 		{
 			for (tile, badge) in badges {
 				view.chrome.badge(tile, badge);
@@ -394,7 +421,7 @@ mod tests {
 	fn watched(backlog: bool) -> Watched {
 		Watched {
 			pane: 1,
-			dir: PathBuf::from("/s/local"),
+			dir: Arc::new(PathBuf::from("/s/local")),
 			offered: HashMap::default(),
 			backlog,
 			read: false,
@@ -470,18 +497,18 @@ mod tests {
 	fn the_reader_answers_each_directory_asked_and_wakes_the_window() {
 		let dir = tempfile::tempdir().expect("a directory");
 		fs::write(dir.path().join("plan.md"), "# Plan").expect("written");
-		let (woke, woken) = flume::unbounded();
+		let (signal_tx, signal_rx) = flume::unbounded();
 		let reader = Reader::start(Wake::new(move || {
-			let _ = woke.send(());
+			let _ = signal_tx.send(());
 		}))
 		.expect("a reader");
 		reader
 			.ask
-			.send((7, dir.path().to_path_buf()))
+			.send((7, Arc::new(dir.path().to_path_buf())))
 			.expect("asked");
-		woken
+		signal_rx
 			.recv_timeout(Duration::from_secs(10))
-			.expect("the window is woken");
+			.expect("the window wakes");
 		let (pane, read, files) = reader.found.try_recv().expect("the read is in by then");
 		let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
 		assert_eq!((pane, read.as_path(), names), (7, dir.path(), vec!["plan.md"]));

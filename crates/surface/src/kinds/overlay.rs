@@ -11,10 +11,10 @@
 //! `{node, side}` beside that node's element and `{caret}` at an editor's
 //! caret are placed by [`fit`] after every sync (the anchor may move),
 //! flipping to the other side when that has more room and clamped inside
-//! the layer ([`place`]). A caret-anchored card hides while its pane or
-//! window is unfocused (`.sf-unfocused`, `.sf-blurred`; the phone's strip
-//! stays): it serves the editor being typed in. `size` is `sm`/`md`/`lg`
-//! widths or `full`, a sheet covering the layer.
+//! the layer ([`stencil_ui::placement::place`]). A caret-anchored card hides
+//! while its pane or window is unfocused (`.sf-unfocused`, `.sf-blurred`; the
+//! phone's strip stays): it serves the editor being typed in. `size` is
+//! `sm`/`md`/`lg` widths or `full`, a sheet covering the layer.
 //!
 //! `side` docks the card to an edge of the layer instead (it wins over
 //! `anchor`): `right` and `left` are full-height edge sheets, `bottom` a
@@ -47,17 +47,13 @@
 //! card (`/` and `@` suggestions) docks above the composer as a full-width
 //! strip instead (`.ph-strip`).
 
-use std::rc::Rc;
-
 use serde_json::Value;
-use stencil_math::Size;
-use stencil_term::Node;
+use stencil_term::{Node, surface::Derived};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, InlineStyle, NodeId, Tag, Ui,
-	css::Property as P,
-	gfx,
-	placement::{Side, place},
+	Document, InlineStyle, NodeId, Tag, gfx,
+	placement::Side,
+	top_layer::{Anchor as BoxAnchor, AnchorPlacement, AnchorSizing, LayerTier},
 };
 
 use crate::{
@@ -196,40 +192,46 @@ impl Anchor {
 /// A drawn overlay.
 #[derive(Default)]
 struct Ov {
+	/// Input enrollment is limited to the currently focused pane; other
+	/// panes retain their existing local CSS presentation.
+	presentation: Option<(LayerTier, bool)>,
+	light:        bool,
 	/// The backdrop (modal).
-	dim:    Option<NodeId>,
+	dim:          Option<NodeId>,
 	/// The glass card.
-	card:   Option<NodeId>,
+	card:         Option<NodeId>,
 	/// The title row.
-	head:   Option<NodeId>,
+	head:         Option<NodeId>,
 	/// The title row's role icon holder and title text.
-	icon:   Option<NodeId>,
-	title:  Option<NodeId>,
+	icon:         Option<NodeId>,
+	title:        Option<NodeId>,
 	/// The icon drawn.
-	shown:  Option<Icon>,
+	shown:        Option<Icon>,
 	/// The `meta` holder, the `end` child's and the `foot` child's.
-	meta:   Option<NodeId>,
-	end:    Option<NodeId>,
-	foot:   Option<NodeId>,
+	meta:         Option<NodeId>,
+	end:          Option<NodeId>,
+	foot:         Option<NodeId>,
 	/// Meta spans drawn.
-	metas:  Vec<Span>,
+	metas:        Vec<Span>,
 	/// The body (children slot, scrolls).
-	body:   Option<NodeId>,
+	body:         Option<NodeId>,
 	/// Head spans drawn.
-	spans:  Vec<Span>,
+	spans:        Vec<Span>,
 	/// The anchor.
-	anchor: Option<Anchor>,
+	anchor:       Option<Anchor>,
 	/// Inline style set on the card: by [`fit`] for the anchored cards, a
 	/// docked card's `--ov-size` fraction by [`draw`].
-	style:  InlineStyle,
+	style:        InlineStyle,
 	/// The phone sheet's grabber and Done capsule, once drawn on a phone.
-	phone:  Option<phone_sheet::Parts>,
+	phone:        Option<phone_sheet::Parts>,
 	/// A phone suggestion strip's All commands row and Commands head.
-	strip:  Option<phone_sheet::Strip>,
+	strip:        Option<phone_sheet::Strip>,
 	/// A phone `@` strip's crumb and file peek ([`mention_phone`]).
-	files:  Option<mention_phone::Parts>,
+	files:        Option<mention_phone::Parts>,
 	/// An omp panel's phone parts ([`panels_phone`]).
-	panel:  panels_phone::Panel,
+	panel:        panels_phone::Panel,
+	/// Props epoch last drawn.
+	props:        Derived<()>,
 }
 
 /// The ids of `node`'s children drawn at the head's end and in the footer
@@ -251,9 +253,11 @@ pub(crate) fn card(m: &Mounted) -> Option<NodeId> {
 }
 
 /// Builds or patches an overlay and places its children.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if pass.props {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let epoch = cx.doc().node_epoch(node);
+	if pass.first || cx.st.look.force || m.get::<Ov>().is_none_or(|o| o.props.get(epoch).is_none()) {
 		draw(cx, node, m, pass);
+		m.state::<Ov>().props.set(epoch, ());
 	}
 	let Some(o) = m.get::<Ov>() else { return };
 	let (Some(body), Some(end), Some(foot)) = (o.body, o.end, o.foot) else {
@@ -279,9 +283,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Builds or patches the overlay's own parts.
-fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	let ui = &mut *cx.ui;
+fn draw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
+	if pass.first {
+		cx.on(el, stencil_ui::EventKind::Dismiss, move |st, _, ev| {
+			if ev.target == el {
+				ev.prevent();
+				st.out.push(Output::Escape);
+			}
+		});
+	}
+	let ui = &mut *cx.ui;
 	if pass.first || m.get::<Ov>().is_none_or(|o| o.card.is_none()) {
 		let dim = ui.create(Tag::Div);
 		ui.add_class(dim, "sf-ov-dim");
@@ -421,17 +433,15 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		&& p
 			.bool("lightDismiss")
 			.unwrap_or_else(|| LIGHT_DISMISS.contains(&role));
-	if dismiss {
-		let weak = Rc::downgrade(cx.rc);
-		ui.light_dismiss(card, None, move |_app: &mut A| {
-			if let Some(rc) = weak.upgrade()
-				&& let Ok(mut st) = rc.try_borrow_mut()
-			{
-				st.out.push(Output::Escape);
-			}
-		});
-	} else {
-		ui.end_light_dismiss(card);
+	let was_light = std::mem::replace(&mut o.light, dismiss);
+	if let Some((tier, true)) = o.presentation {
+		if dismiss {
+			ui.set_layer_light_boundary(el, card, None);
+		} else if was_light {
+			let layer = cx.st.regions[2];
+			ui.hide_top_layer(el);
+			ui.show_scoped_layer(el, layer, tier);
+		}
 	}
 	if modal {
 		ui.set_attr(card, "aria-modal", "true");
@@ -484,7 +494,8 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		o.shown = icon;
 	}
 	if o.anchor.as_ref() != Some(&anchor) {
-		// CSS places the fixed anchors; clear what fit set for the old one.
+		ui.set_layer_anchor(card, None);
+		// CSS places unanchored panels; clear the old dock or phone-strip size.
 		if !o.style.is_empty() {
 			ui.set_style(card, "");
 			o.style = InlineStyle::new();
@@ -526,9 +537,9 @@ fn sheet_icon(role: &str) -> Option<Icon> {
 /// Target box in window px relative to the layer, shared by placement and
 /// the host's room claim. The target usually belongs to a different region:
 /// `offset_in(target, layer)` would walk all the way to the document root.
-fn target_box<A: 'static>(
+fn target_box(
 	st: &State,
-	ui: &Ui<A>,
+	ui: &Document,
 	anchor: &Anchor,
 	layer: NodeId,
 ) -> Option<(gfx::Rect, Side)> {
@@ -539,11 +550,11 @@ fn target_box<A: 'static>(
 	};
 	// `rect_now` also handles inline anchors (and returns an empty rect
 	// for a detached or unlaid-out target). A thin caret can have no width.
-	let rect = ui.rect_now(target);
+	let rect = ui.rect_now(target).raw();
 	if rect.w == 0.0 && rect.h == 0.0 {
 		return None;
 	}
-	let mut origin = rect.origin() - ui.rect_now(layer).origin();
+	let mut origin = rect.origin() - ui.rect_now(layer).raw().origin();
 	if matches!(anchor, Anchor::Caret(_)) {
 		origin.x -= CARET_INSET * st.zoom;
 	}
@@ -554,7 +565,7 @@ fn target_box<A: 'static>(
 /// extent is at least the viewport, so using it here could keep a host
 /// expanded after the contents shrink. A list's own scroll cap stays in
 /// force: we want its visible rows, not its entire backing list.
-fn card_height<A: 'static>(ui: &Ui<A>, card: NodeId, body: NodeId, foot: Option<NodeId>) -> f32 {
+fn card_height(ui: &Document, card: NodeId, body: NodeId, foot: Option<NodeId>) -> f32 {
 	let b = ui.node(body).layout();
 	let end = ui
 		.children(body)
@@ -573,12 +584,7 @@ fn card_height<A: 'static>(ui: &Ui<A>, card: NodeId, body: NodeId, foot: Option<
 
 /// Room for the actual control, not the layer-covering overlay element.
 /// A missing caret supplies no claim; it is not a full-pane sheet.
-pub(crate) fn float<A: 'static>(
-	st: &State,
-	ui: &Ui<A>,
-	m: &Mounted,
-	layer: NodeId,
-) -> Option<crate::Float> {
+pub(crate) fn float(st: &State, ui: &Document, m: &Mounted, layer: NodeId) -> Option<crate::Float> {
 	let o = m.get::<Ov>()?;
 	let (card, body) = (o.card?, o.body?);
 	let anchor = o.anchor.as_ref()?;
@@ -601,19 +607,44 @@ pub(crate) fn float<A: 'static>(
 
 /// Places a node- or caret-anchored card beside its anchor (layout is up
 /// to date); hides it while the anchor is not drawn.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
+	let el = m.el;
 	let Some(o) = m.get::<Ov>() else { return };
 	let (Some(card), Some(body)) = (o.card, o.body) else {
 		return;
 	};
+	let ui = &mut *cx.ui;
+	let layer = cx.st.regions[2];
+	let tier = if ui.has_class(el, "modal") {
+		LayerTier::Modal
+	} else if matches!(o.anchor, Some(Anchor::Caret(_) | Anchor::Node { .. })) {
+		LayerTier::Popover
+	} else {
+		LayerTier::Sheet
+	};
+	let wanted = (cx.env.visible && ui.is_attached(el))
+		.then_some((tier, cx.env.focused && cx.env.window_focused));
+	if o.presentation != wanted {
+		if let Some((tier, active)) = wanted {
+			ui.show_scoped_layer(el, layer, tier);
+			if !active {
+				ui.retire_top_layer(el);
+			} else if o.light {
+				ui.set_layer_light_boundary(el, card, None);
+			}
+		} else {
+			ui.hide_top_layer(el);
+		}
+		m.state::<Ov>().presentation = wanted;
+	}
+	let o = m.get::<Ov>().expect("initialized overlay");
 	let Some(anchor @ (Anchor::Node { .. } | Anchor::Caret(_))) = o.anchor.as_ref() else {
 		return;
 	};
-	let ui = &mut *cx.ui;
-	let layer = cx.st.regions[2];
 	// On a phone the suggestions dock above the composer whether or not its
 	// caret is drawn (a folded composer draws none).
 	if ui.has_class(m.el, "ph-strip") {
+		ui.set_layer_anchor(card, None);
 		let edge = match &o.anchor {
 			Some(Anchor::Caret(id)) => cx.st.nodes.get(id).map(|n| n.el),
 			_ => None,
@@ -630,32 +661,40 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		}
 		return;
 	}
-	let target = target_box(cx.st, ui, anchor, layer);
+	let target = match anchor {
+		Anchor::Node { id, side } => cx.st.nodes.get(id).map(|m| (m.el, *side, false)),
+		Anchor::Caret(id) => cx
+			.st
+			.nodes
+			.get(id)
+			.and_then(|m| m.caret)
+			.map(|n| (n, Side::Below, true)),
+		_ => unreachable!("only positional anchors reach placement"),
+	}
+	.filter(|&(target, ..)| ui.contains(target) && ui.is_attached(target) && ui.rendered(target));
 	ui.toggle_class(card, "lost", target.is_none());
-	let Some((ar, side)) = target else { return };
-	// The host measures window px; left/top are CSS lengths on the card.
-	let zoom = cx.st.zoom;
-	let css = |v: f32| v / zoom;
-	let ar = gfx::Rect::from_origin_size(ar.origin() / zoom, ar.size() / zoom);
-	let w = ui.box_size(card).w;
-	let natural = css(card_height(ui, card, body, o.foot));
-	let layer = ui.box_size(layer);
-	let at = place(
-		ar,
-		Size::new(css(w), natural),
-		gfx::Rect::from_origin_size(gfx::Vec2::ZERO, layer / zoom),
-		GAP,
-		MARGIN,
-		side,
+	let Some((node, prefer, caret)) = target else {
+		ui.set_layer_anchor(card, None);
+		return;
+	};
+	let anchor = if caret {
+		BoxAnchor::Local {
+			node,
+			rect: stencil_ui::PxRect::new(gfx::Rect::from_origin_size(
+				gfx::Vec2::ZERO,
+				ui.box_size(node),
+			)),
+			offset: gfx::Vec2::new(-CARET_INSET, 0.0),
+		}
+	} else {
+		BoxAnchor::Node(node)
+	};
+	ui.observe_layer_anchor(card, |doc, node, p| {
+		doc.toggle_class(node, "above", p.side == Side::Above)
+	});
+	ui.set_layer_anchor_sizing(
+		card,
+		Some(AnchorPlacement { anchor, prefer, gap: GAP * cx.st.zoom, margin: MARGIN * cx.st.zoom }),
+		AnchorSizing::Within(layer),
 	);
-	let mut style = InlineStyle::new().with(P::Left, at.x).with(P::Top, at.y);
-	if natural > at.max_h {
-		style = style.with(P::MaxHeight, at.max_h);
-	}
-	ui.toggle_class(card, "above", at.side == Side::Above);
-	let o = m.state::<Ov>();
-	if style != o.style {
-		ui.set_style(card, style.clone());
-		o.style = style;
-	}
 }

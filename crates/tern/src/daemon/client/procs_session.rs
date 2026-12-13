@@ -111,12 +111,17 @@ impl ProcsSession {
 		self.link.send(&crate::daemon::procs::ProcsRequest::Refresh);
 	}
 
-	/// Sends `signal` to each of `targets` (id, name) on the host; how it
-	/// went comes as a [`crate::daemon::procs::ProcsReply::Signaled`].
-	pub fn signal(&self, signal: stencil_sys::process::Signal, targets: Vec<(u32, String)>) {
+	/// Sends `signal` to each of `targets` (id, name and birth) on the host,
+	/// which signals only the process born then; how it went comes as a
+	/// [`crate::daemon::procs::ProcsReply::Signaled`].
+	pub fn signal(&self, signal: stencil_sys::process::Signal, targets: Vec<(u32, String, u64)>) {
+		let (targets, born) = targets
+			.into_iter()
+			.map(|(pid, name, born)| ((pid, name), born))
+			.unzip();
 		self
 			.link
-			.send(&crate::daemon::procs::ProcsRequest::Signal { signal, targets });
+			.send(&crate::daemon::procs::ProcsRequest::Signal { signal, targets, born });
 	}
 
 	/// The newest sample.

@@ -71,7 +71,7 @@
 //!
 //! # Events
 //!
-//! Handlers need nothing from the host but [`HasUi`]: they share the view's
+//! Handlers need nothing from the host: they share the view's
 //! state through an `Rc`, record local view changes (a card collapsing, a
 //! checkbox flipping) and queue [`Output`]s. Actions that need the document
 //! (copy, open, select, a flip's `change` with its form's values) are
@@ -109,13 +109,14 @@ use stencil_markdown_view::OnImage;
 use stencil_math::{Size, Vec2};
 use stencil_term::{
 	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceFont, SurfaceMode,
-	Surfaces, surface::part,
+	Surfaces,
+	surface::{Derived, EpochId, InstanceUid, part},
 };
 use stencil_termview::{Docking, Mark};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EditCommand, Event, EventKind, HasUi, HostText, InlineStyle, ItemsRevision, Modifiers, NodeId,
-	NodeKind, PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
+	EditCommand, Event, EventKind, ExitTransition, HostText, InlineStyle, ItemsRevision, Modifiers,
+	NodeId, NodeKind, PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag,
 	anim::{AnimId, Fill},
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx,
@@ -144,6 +145,7 @@ mod cx;
 mod editing;
 mod fit;
 mod isolate;
+mod keyed;
 mod lifecycle;
 mod motion;
 mod queries;
@@ -153,7 +155,16 @@ mod tests;
 mod walk;
 
 pub(crate) use self::{
-	acts::*, blocks::*, composer::*, editing::*, fit::*, isolate::*, motion::*, walk::*,
+	acts::*,
+	blocks::*,
+	composer::*,
+	cx::{on_action_doc, on_doc},
+	editing::*,
+	fit::*,
+	isolate::*,
+	keyed::{Drawn as KeyedDrawn, keyed_children, keyed_rows, slots},
+	motion::*,
+	walk::*,
 };
 pub use self::{
 	acts::{click_selected, run_action, run_item_action},
@@ -353,7 +364,7 @@ impl Placed {
 
 /// Host state for one [`View::sync`] or [`View::fit`].
 #[derive(Clone)]
-pub struct Env<'a, A: 'static> {
+pub struct Env<'a> {
 	/// The screen's surfaces: blobs and the clock.
 	pub surfaces:          &'a Surfaces,
 	/// Dark theme.
@@ -501,7 +512,7 @@ pub struct Env<'a, A: 'static> {
 	/// are uploaded. `None`: every image shows its chip.
 	///
 	/// [`Picture::Loading`]: stencil_markdown_view::Picture::Loading
-	pub images:            Option<OnImage<A>>,
+	pub images:            Option<OnImage>,
 	/// What the host's images have drawn from: a version the host bumps
 	/// when an image lands ([`Env::images`]). A view that sees a new one
 	/// asks its `md` images for their pixels again
@@ -524,7 +535,7 @@ pub struct Env<'a, A: 'static> {
 	pub web:               Option<&'a stencil_webview::WebAddresses>,
 }
 
-impl<A: 'static> Env<'_, A> {
+impl Env<'_> {
 	/// Effective work folding and thought expansion: rewind exposes every
 	/// selectable item.
 	fn transcript_folds(&self, surface: &Surface) -> (bool, bool) {
@@ -1194,9 +1205,8 @@ pub struct View {
 	reload: Rc<Cell<bool>>,
 	/// The crashed page while the view is failed ([`View::fail`]).
 	crash:  Option<Crashed>,
-	/// The document last synced or fitted: its restore stamp and version
-	/// ([`View::follow_doc`]).
-	read:   Option<(u64, u64)>,
+	/// The independently mutable document last synced or fitted.
+	read:   Option<InstanceUid>,
 }
 
 /// A failed view's crashed page ([`View::fail`]).
@@ -1235,13 +1245,23 @@ pub struct FitWhen {
 	pub box_size: bool,
 }
 
-/// What a render call is for.
+/// What a render call is for. The walk makes it from the node's own
+/// revision against the one the element last showed ([`Mounted`]'s
+/// `version`); a kind never takes it as word that what it derived is
+/// current, only as why it is called. A kind that draws its children in its
+/// own slot, or none, renders only when its own props or text are newer
+/// (or on [`Pass::REDRAW`]), so it patches whatever it is called with,
+/// keying any cache of its own by [`stencil_term::Document::node_epoch`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pass {
 	/// The node was just mounted: build everything.
 	pub first: bool,
-	/// The node's own props or text changed (always true with `first`).
-	pub props: bool,
+}
+
+impl Pass {
+	/// A drawn node drawn again for an input beside its props: the
+	/// document's focus moved to or from it. Patches without rebuilding.
+	pub(crate) const REDRAW: Self = Self { first: false };
 }
 
 /// A node's local-state identity: its sibling-scoped key, or its id.
@@ -1351,9 +1371,9 @@ pub struct Mounted {
 	/// Where container kinds put their children (default: `el`).
 	pub slot:               Option<NodeId>,
 	/// The `version` drawn.
-	pub version:            u64,
+	pub version:            Option<EpochId>,
 	/// The `subtree` stamp drawn.
-	pub subtree:            u64,
+	pub subtree:            Option<EpochId>,
 	/// Children drawn, in order.
 	pub kids:               Vec<String>,
 	/// When the kind's fit runs (see [`FitWhen`]); `None`: never.
@@ -1387,6 +1407,10 @@ pub struct Mounted {
 	/// A folded block's stand-in element, hydrated in place by `sync_node`
 	/// when its fold opens.
 	pub(crate) folded_stub: bool,
+	/// The kind's decorations leading its slot (a button row's glyph): the
+	/// walk projects them onto whichever child comes first after each
+	/// placement ([`lead`]).
+	pub(crate) lead:        Vec<NodeId>,
 	/// Kind-specific state.
 	pub state:              Option<Box<dyn Any>>,
 }
@@ -1414,7 +1438,7 @@ impl Mounted {
 	/// since the last pass took it ([`fit_pass`]): its subtree's layout, its
 	/// box's size, what its clip viewports show of it, its rows' extents.
 	/// Reads the layout as last flushed and takes nothing.
-	fn fitted<A: 'static>(&self, ui: &Ui<A>, regions: [NodeId; 3], when: FitWhen) -> bool {
+	fn fitted(&self, ui: &stencil_ui::Document, regions: [NodeId; 3], when: FitWhen) -> bool {
 		ui.layout_revision(self.el) == self.layout
 			&& (!when.regions
 				|| [ui.layout_revision(regions[1]), ui.layout_revision(regions[2])] == self.region_rev)
@@ -1668,7 +1692,7 @@ struct Synced {
 	drawn:          Option<Drawn>,
 	/// The document version drawn before the latest change a sync drew
 	/// (`None` until a sync follows the first): see [`State::arrived`].
-	since:          Option<u64>,
+	since:          Option<EpochId>,
 }
 
 /// The document walk's bookkeeping besides [`State::nodes`]: which walk
@@ -1696,8 +1720,14 @@ struct Walk {
 /// reveal and the glide of `main` they cause.
 #[derive(Default)]
 struct DockMotion {
-	/// Elements still showing after what they drew left ([`Ghost`]).
+	/// Dropped dock and layer elements whose exit the engine plays
+	/// ([`Ghost`]).
 	ghosts:    Vec<Ghost>,
+	/// The glides of `main` the end of a ghost's exit asked for: where
+	/// `main` showed as it went and the spring's duration (ms). Shared with
+	/// the exits' completions, which run inside the engine ([`reap`] arms
+	/// them).
+	gone:      Rc<RefCell<Vec<(f32, f64)>>>,
 	/// New dock children to reveal once laid out ([`glide_in`]).
 	arrivals:  Vec<NodeId>,
 	/// A glide of `main` waiting for the host to move it ([`Flip`]).
@@ -1747,7 +1777,7 @@ pub(crate) struct Composer {
 	mark:           Option<[f32; 4]>,
 	/// The composer bar's chips as last read ([`sync_ask_bar`]), and the
 	/// bar's subtree stamp they were read at.
-	bar_chips:      (Option<u64>, BarChips),
+	bar_chips:      (Option<EpochId>, BarChips),
 	/// Their copy in an open ask ([`sync_ask_bar`]), while drawn.
 	ask_bar:        Option<AskBar>,
 	/// What gave way in the composer bar at its last fit ([`crate::bar`]).
@@ -1782,6 +1812,11 @@ struct ComposerFold {
 /// which a fit knows it is idle ([`State::fit_idle`]).
 #[derive(Default)]
 struct Fits {
+	/// The host may fit a view more than once in a single grid draw. Do
+	/// not advance a trial twice against the same snapshot.
+	waiting:   bool,
+	/// Deepest-first work waiting for the host's next layout snapshot.
+	pending:   Option<FitBatch>,
 	/// Fits due in this pass, children before parents.
 	due:       Vec<String>,
 	/// Nodes whose fit follows width, viewport, their rows' window or every
@@ -1811,58 +1846,64 @@ struct Fits {
 /// it heads.
 pub struct Transcript {
 	/// `main`'s blocks, kept in step with the document ([`Blocks`]).
-	pub(crate) blocks:       Blocks,
+	pub(crate) blocks:        Blocks,
 	/// The prompts [`View::marks`] last reported.
-	prompts:                 Vec<Prompt>,
+	prompts:                  Vec<Prompt>,
 	/// `main`'s width its extents were last taken at ([`respace`]).
-	flow:                    f32,
+	flow:                     f32,
 	/// `main`: resolved row gap and content top, in px.
-	spacing:                 (f32, f32),
+	spacing:                  (f32, f32),
 	/// The host paces transcript mounts ([`View::pace`]).
-	pub(crate) paced:        bool,
+	pub(crate) paced:         bool,
 	/// Mount budget shared by all syncs and fits in a frame.
-	fill:                    Filling,
+	fill:                     Filling,
 	/// The view comes back into sight ([`View::returned`]), until the end
 	/// of its next fit.
-	back:                    bool,
+	back:                     bool,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`; never on a phone, where it is a full-width sheet.
-	aside:                   bool,
+	aside:                    bool,
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:               HashMap<String, fold::Head>,
+	pub folds:                HashMap<String, fold::Head>,
 	/// `main`: the work fold's ordered run boundaries for a suffix rescan.
-	pub(crate) fold_scan:    fold::Scan,
+	pub(crate) fold_scan:     fold::Scan,
 	/// Run keys added, changed, redrawn or removed before placement.
-	pub(crate) fold_touched: HashSet<String>,
+	pub(crate) fold_touched:  HashSet<String>,
 	/// `main`: which fold run owns each block and decoration anchor.
-	pub(crate) fold_index:   fold::Index,
-	/// `main`: what of the work fold closes and grows in ([`fold::Motion`]).
-	pub(crate) fold_motion:  fold::Motion,
+	pub(crate) fold_index:    fold::Index,
+	/// `main`: the work fold's runs whose closings the engine finished, for
+	/// the next tick to apply again ([`fold::finish`]).
+	pub(crate) fold_closed:   fold::Closed,
+	/// `main`: the work fold's heads, lines and blocks seated or unfolded as
+	/// a run moved, growing in once laid out ([`fold::settle`]).
+	pub(crate) fold_arriving: Vec<NodeId>,
 	/// How many steps each thought body's rail reads, by its `md` id, at the
 	/// node's version ([`kinds::md::rail_len`]): the work fold counts a thought
 	/// reading inline by them.
-	pub(crate) rail_lens:    HashMap<String, (u64, usize)>,
+	pub(crate) rail_lens:     HashMap<String, Derived<usize>>,
 	/// Where the work fold seats each thought body's rail in its run step,
 	/// by its `md` id, unless where it stands alone ([`kinds::md::seat`]).
-	pub(crate) rail_seats:   HashMap<String, kinds::md::Seat>,
+	pub(crate) rail_seats:    HashMap<String, kinds::md::Seat>,
 	/// Thought bodies after the last tool or reply text, eligible to open
 	/// automatically.
-	pub(crate) rail_tail:    HashSet<Arc<str>>,
+	pub(crate) rail_tail:     HashSet<Arc<str>>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
-	pub thoughts:            HashMap<String, thoughts::Chain>,
+	pub thoughts:             HashMap<String, thoughts::Chain>,
 }
 
 /// The program's `reveal` and `scroll` requests as handled, and the host
 /// find's match: what the fits bring into view.
 #[derive(Default)]
 pub(crate) struct Scrolling {
-	/// Last `reveal` serial handled.
-	revealed:       u64,
-	/// Last `scroll` serial handled; `None` until the first sync, which
-	/// takes a request made before this view existed as handled.
-	scrolled:       Option<u64>,
+	/// Last `reveal` serial handled, with the document instance it counts
+	/// in: serials of another instance have no order with it.
+	revealed:       Option<(InstanceUid, u64)>,
+	/// Last `scroll` serial handled and its instance; `None` until the first
+	/// sync, which takes a request made before this view existed as handled,
+	/// as a document read anew takes its own.
+	scrolled:       Option<(InstanceUid, u64)>,
 	/// A screen reveal or rewind selection waiting for its block to be drawn
 	/// ([`repin`]).
 	pin:            Option<Pin>,
@@ -2041,7 +2082,7 @@ enum Fault {
 #[derive(Default)]
 struct ComposerIds {
 	/// The dock's subtree stamp they were found at; `None`: never found.
-	at:  Option<u64>,
+	at:  Option<EpochId>,
 	/// The composer column ([`composer_node`]).
 	col: Option<Box<str>>,
 	/// Its bar ([`composer_bar`]).
@@ -2051,9 +2092,9 @@ struct ComposerIds {
 /// What a full [`View::sync`] drew from besides the inputs [`State`] diffs
 /// itself (look, the redrawing settings).
 struct Drawn {
-	/// The document's version ([`Document::version`]): any node, the focus
+	/// The document's version ([`Document::epoch`]): any node, the focus
 	/// and the `reveal` and `scroll` requests.
-	doc:     u64,
+	doc:     EpochId,
 	/// Command output (no chat skin, [`is_output`]).
 	output:  bool,
 	/// [`Env::visible`], [`Env::focused`], [`Env::window_focused`],
@@ -2071,7 +2112,7 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 9] {
+	const fn flags(env: &Env<'_>) -> [bool; 9] {
 		[
 			env.visible,
 			env.focused,
@@ -2086,8 +2127,8 @@ impl Drawn {
 	}
 
 	/// Whether `surface` and `env` are what was drawn.
-	fn holds<A: 'static>(&self, surface: &Surface, env: &Env<'_, A>) -> bool {
-		self.doc == surface.doc().version()
+	fn holds(&self, surface: &Surface, env: &Env<'_>) -> bool {
+		self.doc == surface.doc().epoch()
 			&& self.output == is_output(surface)
 			&& self.flags == Self::flags(env)
 			&& self.caption == env.caption
@@ -2096,16 +2137,16 @@ impl Drawn {
 	}
 
 	/// Records `surface` and `env` as drawn into `slot`.
-	fn record<A: 'static>(slot: &mut Option<Self>, surface: &Surface, env: &Env<'_, A>) {
+	fn record(slot: &mut Option<Self>, surface: &Surface, env: &Env<'_>) {
 		let d = slot.get_or_insert_with(|| Self {
-			doc:     0,
+			doc:     surface.doc().epoch(),
 			output:  false,
 			flags:   [false; 9],
 			caption: String::new(),
 			place:   Placed::default(),
 			tags:    Tagged::default(),
 		});
-		d.doc = surface.doc().version();
+		d.doc = surface.doc().epoch();
 		d.output = is_output(surface);
 		d.flags = Self::flags(env);
 		if d.caption != env.caption {
@@ -2121,7 +2162,7 @@ impl Drawn {
 }
 
 /// What the surface idle check sees of `el`.
-fn fit_sight<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<[f32; 2]> {
+fn fit_sight(ui: &stencil_ui::Document, el: NodeId) -> Option<[f32; 2]> {
 	#[cfg(test)]
 	FIT_SIGHT_READS.with(|reads| reads.set(reads.get() + 1));
 	ui.visible_part(el)
@@ -2138,8 +2179,8 @@ thread_local! {
 struct Settled {
 	/// The UI document's generation: the same, nothing at all changed in it.
 	generation: u64,
-	/// The surface document's version ([`Document::version`]).
-	doc:        u64,
+	/// The surface document's version ([`Document::epoch`]).
+	doc:        EpochId,
 	/// The document-wide inputs to placement and visibility.
 	placement:  PlacementEpoch,
 	/// The regions' layout revisions
@@ -2155,7 +2196,7 @@ struct Settled {
 impl Settled {
 	/// `regions` as `ui` lays them out and shows them now, drawn from
 	/// surface document version `doc`. Reads the layout as last flushed.
-	fn of<A: 'static>(ui: &Ui<A>, regions: [NodeId; 3], doc: u64) -> Self {
+	fn of(ui: &stencil_ui::Document, regions: [NodeId; 3], doc: EpochId) -> Self {
 		Self {
 			generation: ui.generation(),
 			doc,
@@ -2201,13 +2242,11 @@ struct Filling {
 /// the blocks stamped since the last one, and a scroll none.
 pub(crate) struct Blocks {
 	/// `main`'s `version` (its child list) `keys` and `sigs` follow;
-	/// `u64::MAX`: take them again.
-	version:               u64,
+	/// `None`: not projected yet.
+	version:               Option<EpochId>,
 	/// `main`'s `subtree` stamp they were brought up to: only blocks
 	/// stamped later changed since.
-	subtree:               u64,
-	/// The document's restore stamp when the block stamps were read.
-	restored:              u64,
+	subtree:               Option<EpochId>,
 	/// Each block's item key by id: never reused for another block.
 	keys:                  HashMap<Arc<str>, u64>,
 	/// The last key handed out.
@@ -2218,9 +2257,6 @@ pub(crate) struct Blocks {
 	sigs:                  HashMap<Arc<str>, (usize, u64)>,
 	/// Earliest child-list or signature change not yet read by the fold.
 	pub(crate) dirty_from: Option<usize>,
-	/// Earliest new or restamped child since the fold's last rescan, even
-	/// if `decor_sig` did not change. This does not trigger a rescan.
-	pub(crate) stale_from: Option<usize>,
 	/// Prompt indices and the geometry [`View::marks`] last projected them onto.
 	prompts:               queries::Prompts,
 	/// The blocks' elements mounted in `main` — the window and the engine's
@@ -2248,15 +2284,13 @@ impl Blocks {
 	/// Nothing taken yet.
 	fn new() -> Self {
 		Self {
-			version:    u64::MAX,
-			subtree:    0,
-			restored:   0,
+			version:    None,
+			subtree:    None,
 			keys:       HashMap::default(),
 			next_key:   0,
 			wraps:      Wraps::default(),
 			sigs:       HashMap::default(),
 			dirty_from: None,
-			stale_from: None,
 			prompts:    queries::Prompts::default(),
 			order:      Vec::new(),
 			next:       Vec::new(),
@@ -2275,37 +2309,37 @@ struct Prompt {
 	/// Its block's id.
 	id:      Arc<str>,
 	/// The block's `subtree` stamp its label was read at.
-	subtree: u64,
+	subtree: EpochId,
 	/// What was reported.
 	mark:    Mark,
 }
 
 /// The context of one sync: the document, the DOM and the view state.
-pub struct Cx<'a, A: 'static> {
+pub struct Cx<'a> {
 	/// The DOM.
-	pub ui:      &'a mut Ui<A>,
+	pub ui:      &'a mut stencil_ui::Document,
 	/// View state (borrowed from `rc` for the sync).
 	pub st:      &'a mut State,
 	/// The shared state, for handlers.
 	pub rc:      &'a Rc<RefCell<State>>,
 	/// Host state.
-	pub env:     &'a Env<'a, A>,
+	pub env:     &'a Env<'a>,
 	/// The surface drawn.
 	pub surface: &'a Surface,
 }
 
 /// An element still showing after what it drew left, for its exit: a
-/// dropped dock node's ([`drop_node`]) or a part a kind lets go of
-/// ([`State::linger`]: a label's old text). It is no drawn node: [`place`]
-/// leaves it where it is, nothing looks it up by id, and [`View::tick`]
-/// removes it once its time is up.
+/// dropped dock or layer node's ([`drop_node`]). It is no drawn node: the
+/// engine owns its exit ([`ExitTransition::class`]), so [`place`] leaves it
+/// where it is ([`stencil_ui::Document::is_exiting`]), nothing looks it up
+/// by id, and it goes once the stylesheet has played it out.
 ///
 /// CSS decides which dock and layer nodes leave this way, by custom properties
 /// (times; unset or zero: none):
-/// - `--sf-exit`: how long the exit takes. The element gets `.sf-ghost`, whose
-///   rules play it, and `inert` and `aria-hidden` (no input, focus or
-///   accessibility node); its `data-id` goes. It keeps its layout box
-///   meanwhile, so nothing moves while it fades.
+/// - `--sf-exit`: that it leaves this way. The element gets `.sf-ghost`, whose
+///   rules play it (the engine ends the exit when they have), and `inert` and
+///   `aria-hidden` (no input, focus or accessibility node); its `data-id` goes.
+///   It keeps its layout box meanwhile, so nothing moves while it fades.
 /// - `--sf-glide-out`: once it is gone, what its height held up glides down on
 ///   a smooth spring of this duration ([`Flip`]).
 /// - `--sf-glide-in`: a new child of the dock takes its height at once and is
@@ -2318,15 +2352,16 @@ pub struct Cx<'a, A: 'static> {
 /// it. Drawing the node again in a later sync ends its exit at once
 /// ([`revive`]), so a turn that comes back mid-exit leaves no ghost.
 struct Ghost {
-	/// The node it drew; `None` for a kind's part.
-	id:    Option<String>,
+	/// The node it drew.
+	id:    String,
 	/// The element.
 	el:    NodeId,
-	/// When it goes (document ms).
-	until: f64,
 	/// The sync ([`Walk::pass`]) it began in.
 	pass:  u64,
-	/// Its `--sf-glide-out`: how long what it held up glides once it goes.
+	/// When its `--sf-exit` is over (document ms): it goes then at the
+	/// latest ([`motion::reap`]).
+	until: f64,
+	/// Its `--sf-glide-out` (ms), the glide of what it held up.
 	glide: Option<f64>,
 }
 

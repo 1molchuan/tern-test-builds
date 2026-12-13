@@ -58,6 +58,14 @@ impl Monitor {
 		Ok(Self { shared, thread: Some(thread) })
 	}
 
+	/// Cancels monitoring without joining an in-flight OS sample on the caller's
+	/// thread. Its private mailbox can never be observed by a later monitor.
+	/// Dropping normally still waits for the thread (daemon shutdown).
+	pub fn cancel(mut self) {
+		drop(self.thread.take());
+		// Drop signals stop and releases the final caller's mailbox reference.
+	}
+
 	/// The latest snapshot, `None` before the first one landed.
 	pub fn latest(&self) -> Option<Arc<Snapshot>> {
 		self.shared.latest.lock().clone()
@@ -106,6 +114,21 @@ impl std::fmt::Debug for Monitor {
 	}
 }
 
+fn publish(shared: &Shared, wake: &Wake, snapshot: Arc<Snapshot>) -> bool {
+	// Retirement and publication have an order. Never call an arbitrary wake
+	// under the control lock; the wake schedules work, it doesn't carry a
+	// sample.
+	{
+		let control = shared.control.lock();
+		if control.stop {
+			return false;
+		}
+		*shared.latest.lock() = Some(snapshot);
+	}
+	wake.wake();
+	true
+}
+
 /// The thread: sample, publish, wait for the next turn or a stop.
 fn run(shared: &Shared, wake: &Wake) {
 	tracing::debug!("sampler thread started");
@@ -124,8 +147,9 @@ fn run(shared: &Shared, wake: &Wake) {
 			},
 			Sampler::sample,
 		));
-		*shared.latest.lock() = Some(snapshot);
-		wake.wake();
+		if !publish(shared, wake, snapshot) {
+			return;
+		}
 
 		let mut c = shared.control.lock();
 		loop {
@@ -157,6 +181,38 @@ mod tests {
 	use std::sync::atomic::{AtomicUsize, Ordering};
 
 	use super::*;
+
+	#[test]
+	fn retirement_does_not_join_or_publish_an_in_flight_sample() {
+		let shared = Arc::new(Shared {
+			control: Mutex::new(Control {
+				interval: Duration::from_secs(60),
+				paused:   false,
+				refresh:  false,
+				stop:     false,
+			}),
+			changed: Condvar::new(),
+			latest:  Mutex::new(None),
+		});
+		let (resume, gate) = std::sync::mpsc::channel();
+		let worker = shared.clone();
+		let (finished, done) = std::sync::mpsc::channel();
+		let thread = std::thread::spawn(move || {
+			gate
+				.recv_timeout(Duration::from_secs(2))
+				.expect("cancel returns before sample completes");
+			let emitted = publish(
+				&worker,
+				&Wake::new(|| panic!("retired sample woke a window")),
+				Arc::new(crate::synthetic::snapshot(1)),
+			);
+			finished.send(emitted).unwrap();
+		});
+		Monitor { shared: shared.clone(), thread: Some(thread) }.cancel();
+		resume.send(()).unwrap();
+		assert!(!done.recv_timeout(Duration::from_secs(2)).unwrap());
+		assert!(shared.latest.lock().is_none());
+	}
 
 	/// Waits until `monitor`'s latest snapshot has a seq of at least `seq`.
 	fn until(monitor: &Monitor, seq: u64) -> Arc<Snapshot> {

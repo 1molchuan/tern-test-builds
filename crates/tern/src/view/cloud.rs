@@ -25,6 +25,7 @@
 
 use std::{
 	collections::BTreeSet,
+	convert::Infallible,
 	path::{Path, PathBuf},
 };
 
@@ -32,10 +33,14 @@ use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, TimerId, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, sheet, ui};
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, account, ask, inbox};
+use super::{
+	Tern, account, ask,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+};
 use crate::{
 	cloud::{
 		discover::{Discovered, Next, Pickup, Poller},
@@ -71,9 +76,6 @@ pub struct View {
 	store:     Option<Store>,
 	machines:  Vec<Machine>,
 	step:      Option<String>,
-	pills:     Vec<NodeId>,
-	arrival:   Option<TimerId>,
-	shown:     Option<String>,
 	scripted:  Option<String>,
 	/// The discovery the window follows: its job, then its machine's draft.
 	discovery: Option<Discovery>,
@@ -103,24 +105,15 @@ struct Lease {
 	pause_after_min: u32,
 }
 
-/// Mounts the hidden progress pills in the chrome's update-pill slots.
-pub fn mount(app: &mut Tern) {
-	let slots = [inbox::badge_button(app), None];
-	let sidebar = app.regions.sidebar;
-	for before in slots {
-		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);
-		let ui = &mut app.ui;
-		let pill = ui!(ui, parent =>
-			<button class="tn-kick" aria-label={tr!("stage.cloud.sending_to_cloud")} on:click={|app: &mut Tern, _| stop_asked(app)}>
-				<span class="tn-kick-fx" aria-hidden="true"/>
-				<i:rocket/><span class="lbl"/>
-			</button>
-		).root;
-		if before.is_some() {
-			ui.insert_before(parent, pill, before);
-		}
-		app.desktop.cloud.pills.push(pill);
-	}
+pub(in crate::view) const CLOUD: Sheet =
+	sheet!("cloud.css", "../../styles/cloud.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	// Signing in can unlock a saved machine before any cloud reply arrives.
+	app.subscribe(owner, &[Capability::Cloud, Capability::Account], poll);
+	reactive::install::<View>(&mut app.ui, owner, ());
+	super::update::mount_pills::<ProgressPill>(app);
 }
 
 /// Loads saved machines and starts their keepers once the window can be woken.
@@ -808,8 +801,7 @@ fn stop_asked(app: &mut Tern) {
 	}
 }
 
-/// Applies job events and successful keeper lists, then updates connected
-/// leases.
+/// Starts newly authorized keepers and applies job events and keeper lists.
 pub fn poll(app: &mut Tern) {
 	if account::signed_in(app)
 		&& app
@@ -826,6 +818,7 @@ pub fn poll(app: &mut Tern) {
 			.any(|lease| lease.provider == ProviderId::Stencil)
 	{
 		start_keepers(app);
+		update_leases(app);
 	}
 	let mut changed = false;
 	let polled = app
@@ -896,8 +889,15 @@ pub fn poll(app: &mut Tern) {
 		}
 		changed = true;
 	}
+	if changed {
+		app.render();
+	}
+}
+
+/// Pause preferences and host connections can change without a cloud reply.
+fn update_leases(app: &mut Tern) {
 	for lease in &mut app.desktop.cloud.keepers {
-		let connected: Vec<String> = app
+		let connected = app
 			.desktop
 			.cloud
 			.machines
@@ -906,20 +906,20 @@ pub fn poll(app: &mut Tern) {
 			.filter(|m| {
 				host_of_machine(&app.session, m).is_some_and(|h| h.link.state == HostState::Connected)
 			})
-			.map(|m| m.sandbox.clone())
-			.collect();
-		if lease.connected != connected {
-			lease.keeper.set_connected(connected.clone());
-			lease.connected = connected;
+			.map(|m| m.sandbox.as_str());
+		if !connected
+			.clone()
+			.eq(lease.connected.iter().map(String::as_str))
+		{
+			lease.connected.clear();
+			lease.connected.extend(connected.map(str::to_owned));
+			lease.keeper.set_connected(lease.connected.clone());
 		}
 		let minutes = app.session.settings.cloud.pause_after_min;
 		if lease.pause_after_min != minutes {
 			lease.keeper.set_pause_after_min(minutes);
 			lease.pause_after_min = minutes;
 		}
-	}
-	if changed {
-		sync(app);
 	}
 }
 
@@ -1213,7 +1213,10 @@ fn notice_missing(app: &mut Tern, name: &str, root: &Path) {
 		&tr!("stage.cloud.environment_missing", project = crate::cloud::project_name(&root)),
 		&tr!("stage.cloud.set_up"),
 		"",
-		move |app: &mut Tern| discover(app, root.clone(), false),
+		move |doc| {
+			let root = root.clone();
+			crate::view::defer(doc, move |app| discover(app, root, false));
+		},
 	);
 }
 
@@ -1291,41 +1294,78 @@ pub fn stop(app: &mut Tern) {
 	}
 }
 
-/// Shows the progress pill while a real or scripted job runs.
-pub fn sync(app: &mut Tern) {
-	let html = app.ui.root();
-	let name = match (&app.desktop.cloud.job, &app.desktop.cloud.scripted) {
-		(Some(job), _) => Some(job.name()),
-		(None, scripted) => scripted.as_deref(),
-	};
-	let name = app
-		.desktop
-		.cloud
-		.back
-		.as_ref()
-		.map(|job| job.name())
-		.or(name);
-	let title = name.map_or_default(|n| {
-		tr!("stage.cloud.cloud_transfer_click_to_stop", n = AsRef::<str>::as_ref(&n),)
-	});
-	let running = name.is_some() && !account::is_shown(app);
-	if running != app.ui.has_class(html, "tn-cloud") {
-		app.ui.toggle_class(html, "tn-cloud", running);
-		let pills = app.desktop.cloud.pills.clone();
-		super::update::arrive(&mut app.ui, &pills, running, &mut app.desktop.cloud.arrival);
+impl View {
+	fn transfer(&self) -> Option<&str> {
+		self
+			.back
+			.as_ref()
+			.map(|job| job.name())
+			.or_else(|| self.job.as_ref().map(|job| job.name()))
+			.or(self.scripted.as_deref())
 	}
-	let shown = running.then(|| app.desktop.cloud.step.clone().unwrap_or_default());
-	if app.desktop.cloud.shown == shown {
-		return;
+}
+
+impl Reaction for View {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Effects;
+
+	fn react(app: &mut Tern, _: NodeId, (): &(), _: Change) {
+		update_leases(app);
+		let running = app.desktop.cloud.transfer().is_some() && !account::is_shown(app);
+		app.ui.toggle_class(app.ui.root(), "tn-cloud", running);
 	}
-	let label = shown.clone().unwrap_or_default();
-	for pill in app.desktop.cloud.pills.clone() {
-		if let Some(lbl) = app.ui.children(pill).last().copied() {
-			app.ui.set_text(lbl, &label);
+}
+
+/// Cloud transfer pill inputs provided on the document root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CloudPillState {
+	pub running: bool,
+	pub title:   String,
+	pub step:    String,
+}
+
+/// Snapshot of the cloud transfer pill inputs for [`ProgressPill`].
+pub(super) fn pill_snapshot(app: &Tern) -> CloudPillState {
+	let cloud = &app.desktop.cloud;
+	let transfer = cloud.transfer();
+	let running = transfer.is_some() && !account::is_shown(app);
+	let title =
+		transfer.map_or_default(|name| tr!("stage.cloud.cloud_transfer_click_to_stop", n = name));
+	CloudPillState { running, title, step: cloud.step.clone().unwrap_or_default() }
+}
+
+struct ProgressPill;
+
+impl RetainedComponent for ProgressPill {
+	type Action = Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-cloud", &CLOUD));
+
+	fn mount(_doc: &mut Document, pill: NodeId, (): ()) -> (NodeId, ()) {
+		(pill, ())
+	}
+
+	fn patch(_doc: &mut Document, _pill: NodeId, _state: &mut (), (): ()) {}
+
+	fn render(doc: &mut Document, pill: NodeId, _state: &mut ()) {
+		let Some(state) = doc.use_context::<CloudPillState>(pill).cloned() else {
+			return;
+		};
+		super::update::arrive(doc, pill, state.running);
+		if !state.running && !doc.children(pill).is_empty() {
+			return;
 		}
-		app.ui.set_attr(pill, "title", title.clone());
+		ui!(patch doc, pill =>
+			<button class="tn-kick" aria-label={tr!("stage.cloud.sending_to_cloud")} title={state.title}
+				on:click={|doc, _| crate::view::defer(doc, stop_asked)}>
+				<span class="tn-kick-fx" aria-hidden="true"/>
+				<i:rocket/><span class="lbl">{state.step}</span>
+			</button>
+		);
 	}
-	app.desktop.cloud.shown = shown;
 }
 
 const SCRIPT_NAME: &str = "stencil";

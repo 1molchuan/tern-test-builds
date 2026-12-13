@@ -4,7 +4,8 @@
    reading surface is the terminal's material (--tv-bg/--tv-fg), so
    terminals and files read as one surface. */
 
-.ed {
+@scope (.ed, .ed-info, .ed-compare, .ed-docx, .ed-diagram) {
+:scope.ed {
 	--ed-bar-h: 34px;
 	position: relative;
 	flex: 1;
@@ -217,11 +218,6 @@
 		animation: edSave 0.8s linear infinite;
 	}
 }
-@keyframes edSave {
-	to {
-		transform: rotate(360deg);
-	}
-}
 .ed-loc-in {
 	display: none;
 	flex: 1 1 auto;
@@ -368,6 +364,7 @@
 /* chips: quiet facts about the file, flat (no capsule, no ring) */
 .ed-chip {
 	height: 20px;
+	align-items: center;
 	padding: 0 8px;
 	border-radius: var(--ctl-r-sm);
 	gap: 4px;
@@ -387,13 +384,6 @@
 		&.flash {
 			animation: edFlash 0.5s var(--out);
 		}
-	}
-}
-@keyframes edFlash {
-	30% {
-		color: var(--warn-ink);
-		background: rgb(from var(--warn) r g b/16%);
-		transform: scale(1.12);
 	}
 }
 .ed-chip {
@@ -480,12 +470,6 @@ button.ed-chip.git {
 			light-dark(rgb(from var(--bad) r g b/18%), rgb(from var(--bad) r g b/20%));
 	}
 }
-@keyframes edBar {
-	from {
-		opacity: 0;
-		transform: translateY(-6px);
-	}
-}
 .ed-bar-ic {
 	display: grid;
 	place-items: center;
@@ -559,15 +543,7 @@ button.ed-chip.git {
 		animation: edSk 1.6s var(--ease) infinite;
 	}
 }
-@keyframes edSk {
-	from {
-		background-position: 100% 0;
-	}
-	to {
-		background-position: -100% 0;
-	}
-}
-.ed.loading .ed-body > *:not(.ed-card) {
+:scope.ed.loading .ed-body > *:not(.ed-card) {
 	visibility: hidden;
 }
 
@@ -716,7 +692,7 @@ button.ed-chip.git {
 	}
 }
 /* ---------- views: the hidden ones keep their state */
-.ed {
+:scope.ed {
 	.ed-off {
 		display: none;
 	}
@@ -732,7 +708,7 @@ button.ed-chip.git {
 }
 /* ---------- Word documents (Document mode): kit's Markdown typography, read-only, in the
    reading column of the rendered Markdown editor */
-.ed-docx {
+:scope.ed-docx {
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -866,7 +842,7 @@ button.ed-chip.git {
 	min-width: 0;
 }
 /* ---------- compare */
-.ed-compare {
+:scope.ed-compare {
 	position: absolute;
 	inset: 0;
 	z-index: 5;
@@ -985,7 +961,7 @@ button.ed-chip.git {
 	color: var(--t4);
 }
 /* ---------- diagram view (Diagram mode, and live preview beside Source) */
-.ed-diagram {
+:scope.ed-diagram {
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -1010,5 +986,33 @@ button.ed-chip.git {
 			align-items: flex-start;
 			justify-content: flex-start;
 		}
+	}
+}
+}
+
+@keyframes edSave {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@keyframes edFlash {
+	30% {
+		color: var(--warn-ink);
+		background: rgb(from var(--warn) r g b/16%);
+		transform: scale(1.12);
+	}
+}
+@keyframes edBar {
+	from {
+		opacity: 0;
+		transform: translateY(-6px);
+	}
+}
+@keyframes edSk {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: -100% 0;
 	}
 }

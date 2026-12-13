@@ -23,14 +23,14 @@ use std::hash::{Hash, Hasher};
 use stencil_i18n::tr;
 use stencil_math::{Rect, Size, Vec2};
 use stencil_ui::{
-	Event, InlineStyle, NodeId, PointerButton, Ui,
+	Document, Event, InlineStyle, NodeId, PointerButton, TimerId,
 	css::{Property as P, TransformFn},
 	ui,
 };
 
 use super::{
 	Tern,
-	deck::{self, Card, Deck},
+	deck::{self, Deck},
 	phone_sheet::{self, Row, Spec},
 	surface,
 	touch::{self, Haptic},
@@ -97,18 +97,6 @@ impl Corner {
 pub struct Watch {
 	/// `#tn-ph-watch`.
 	root:   NodeId,
-	/// Where its pane's icon shows.
-	dk:     NodeId,
-	/// Its pane's name.
-	name:   NodeId,
-	/// The live dot.
-	live:   NodeId,
-	/// The picture's frame (`.pwt-shot`).
-	shot:   NodeId,
-	/// The pane's grid at its size, scaled into the frame (`.pwt-pic`).
-	pic:    NodeId,
-	/// The pane's icon, large, for a pane drawing no grid (`.pwt-big`).
-	big:    NodeId,
 	/// The pane mirrored into the picture, and its grid's mirror.
 	mirror: Option<(u64, NodeId)>,
 	/// The pane's `.tn-pane` laid out out of sight while it is (`.shot`),
@@ -126,10 +114,8 @@ pub struct Watch {
 	tucked: bool,
 	/// A press on it that may become a drag, or the drag.
 	press:  Option<Press>,
-	/// What it shows: shown, name, busy.
-	shown:  Option<(bool, String, bool)>,
-	/// Bumped as watching starts or stops, so an old refresh stops.
-	seq:    u32,
+	/// The timer that draws its picture again while watching ([`refresh`]).
+	timer:  Option<TimerId>,
 }
 
 /// A press on the card.
@@ -155,28 +141,12 @@ pub fn mount(app: &mut Tern) {
 		return;
 	};
 	let ui = &mut app.ui;
-	let r = ui!(ui, win =>
+	app.phone_ui.bar.watch.root = ui!(retain ui, win =>
 		<div id="tn-ph-watch" role="button" tabindex="0" hidden aria-haspopup="dialog"
-			on:pointerdown={down} on:pointermove={moved} on:pointerup={up} on:pointercancel={cancel}>
-			<div class="pwt-head">
-				<span ref=dk class="pwt-dk" aria-hidden="true"/>
-				<span ref=name class="pwt-name"/>
-				<span ref=live class="pwt-live" aria-hidden="true"/>
-			</div>
-			<div ref=shot class="pwt-shot" aria-hidden="true">
-				<div ref=pic class="pwt-pic"/>
-				<span ref=big class="pwt-big"/>
-			</div>
-		</div>
+			on:pointerdown={|doc, ev| down(doc, ev)} on:pointermove={|doc, ev| moved(doc, ev)}
+			on:pointerup={|doc, ev| up(doc, ev)} on:pointercancel={|doc, ev| cancel(doc, ev)}/>
 	);
-	let w = &mut app.phone_ui.bar.watch;
-	w.root = r.root;
-	w.dk = r.dk;
-	w.name = r.name;
-	w.live = r.live;
-	w.shot = r.shot;
-	w.pic = r.pic;
-	w.big = r.big;
+	ui.on_event(app.phone_ui.bar.watch.root, stencil_ui::EventKind::LostPointerCapture, cancel);
 }
 
 /// Starts watching pane `pane` in the bottom right corner, with a light
@@ -187,8 +157,7 @@ pub fn watch(app: &mut Tern, pane: u64) {
 	w.pane = Some(pane);
 	w.corner = Corner::BottomRight;
 	w.tucked = false;
-	w.shown = None;
-	w.seq = w.seq.wrapping_add(1);
+	app.ui.set_attr(w.root, "hidden", true);
 	touch::haptic(app, Haptic::Light);
 	place(app);
 	refresh(app);
@@ -200,8 +169,6 @@ pub fn stop(app: &mut Tern) {
 	forget(app);
 	let w = &mut app.phone_ui.bar.watch;
 	w.pane = None;
-	w.shown = None;
-	w.seq = w.seq.wrapping_add(1);
 	let root = w.root;
 	app.ui.set_attr(root, "hidden", true);
 }
@@ -209,6 +176,15 @@ pub fn stop(app: &mut Tern) {
 /// Lets go of the pane watched so far: its mirror goes, and it hides as
 /// the stage left it.
 fn forget(app: &mut Tern) {
+	if let Some(timer) = app.phone_ui.bar.watch.timer.take() {
+		let root = app.phone_ui.bar.watch.root;
+		app.ui.cancel_timer_for(root, timer);
+	}
+	drop_picture(app);
+}
+
+/// Releases only the picture: a replacement grid keeps the Watch timer.
+fn drop_picture(app: &mut Tern) {
 	release(app);
 	let w = &mut app.phone_ui.bar.watch;
 	w.drawn = None;
@@ -217,8 +193,8 @@ fn forget(app: &mut Tern) {
 		return;
 	};
 	surface::unmirror(app, pane, mirror);
-	if let Some(grid) = app.stage.grid_mut(pane) {
-		grid.unmirror(&mut app.ui, mirror);
+	if let Some(handle) = app.stage.grid_handle(pane) {
+		handle.with_grid(&mut app.ui, |grid, doc| grid.unmirror(doc, mirror));
 	}
 	if app.ui.contains(mirror) {
 		app.ui.remove(mirror);
@@ -246,7 +222,6 @@ fn show(app: &mut Tern, draw: bool) {
 		forget(app);
 		let root = app.phone_ui.bar.watch.root;
 		app.ui.set_attr(root, "hidden", true);
-		app.phone_ui.bar.watch.shown = None;
 		return;
 	}
 	let Some(p) = app.session.pane(pane) else {
@@ -254,69 +229,68 @@ fn show(app: &mut Tern, draw: bool) {
 		return;
 	};
 	let on_stage = app.session.tab().is_some_and(|t| t.focus == pane);
-	let name = p.label();
-	let busy = p.busy();
-	let card = Card::of(&app.session, p);
+	let root = app.phone_ui.bar.watch.root;
 	if on_stage {
-		// The stage draws it, laid out where it shows.
 		release(app);
-	} else {
-		// Coming back into the card, it shows as it is now.
-		let back = app.phone_ui.bar.watch.shown.as_ref().is_none_or(|s| !s.0);
-		picture(app, pane, card, draw || back);
-	}
-	let next = (!on_stage, name, busy);
-	if app.phone_ui.bar.watch.shown.as_ref() == Some(&next) {
+		app.ui.patch_attr(root, "hidden", true);
 		return;
 	}
-	let w = &app.phone_ui.bar.watch;
-	let (root, dk, name_node, live) = (w.root, w.dk, w.name, w.live);
-	let was_hidden = w.shown.as_ref().is_none_or(|s| !s.0);
-	let ui = &mut app.ui;
-	ui.set_attr(root, "hidden", on_stage);
-	ui.set_text(name_node, &next.1);
-	ui.set_attr(root, "aria-label", tr!("phone.watch.watching_open", pane = &next.1));
-	ui.set_attr(live, "hidden", !busy);
-	ui.clear_children(dk);
-	deck::mount(ui, dk, &Deck { cards: vec![card], ..Deck::default() }, None);
-	if was_hidden && !on_stage {
-		ui.add_class(root, "pwt-in");
+	let name = p.label();
+	let busy = p.busy();
+	let deck = Deck::pane(&app.session, p);
+	let blank = app.stage.grid(&app.ui, pane).is_none();
+	let was_hidden = app.ui.attr(root, "hidden").is_some();
+	let mut pic = NodeId::default();
+	ui!(patch &mut app.ui, root =>
+		<div hidden={false} aria-label={tr!("phone.watch.watching_open", pane = &name)}>
+			<div class="pwt-head">
+				<span class="pwt-dk" aria-hidden="true">{deck::IconStack(&deck)}</span>
+				<span class="pwt-name">{name}</span>
+				<span class="pwt-live" aria-hidden="true" hidden={!busy}/>
+			</div>
+			<div class="pwt-shot" class:blank={blank} aria-hidden="true">
+				<div ref={&mut pic} class="pwt-pic"/>
+				<span class="pwt-big">
+					if blank { {deck::IconStack(&deck)} }
+				</span>
+			</div>
+		</div>
+	);
+	picture(app, pane, pic, draw || was_hidden);
+	if was_hidden {
+		app.ui.add_class(root, "pwt-in");
 	}
-	app.phone_ui.bar.watch.shown = Some(next);
 }
 
-/// The card's picture of pane `pane` (`card`: its icon), out of sight: a
-/// mirror of its grid, drawn as it mounts and when `draw`, scrolled to its
-/// latest line; its icon when it draws no grid.
-fn picture(app: &mut Tern, pane: u64, card: Card, draw: bool) {
+/// Mirrors the out-of-sight grid into `pic` and scrolls to its latest line.
+fn picture(app: &mut Tern, pane: u64, pic: NodeId, draw: bool) {
 	let w = &app.phone_ui.bar.watch;
-	let (shot, pic, big) = (w.shot, w.pic, w.big);
 	// Another pane's, or a grid since replaced (the pane restarted).
 	let stale = w.mirror.is_some_and(|(p, m)| {
-		p != pane || !app.stage.grid(p).is_some_and(|g| g.mirrors().contains(&m))
+		p != pane
+			|| !app
+				.stage
+				.grid(&app.ui, p)
+				.is_some_and(|g| g.mirrors().contains(&m))
 	});
 	if stale {
-		forget(app);
+		drop_picture(app);
 	}
 	let fresh = app.phone_ui.bar.watch.mirror.is_none();
 	if fresh {
 		let Tern { ui, stage, .. } = app;
-		let Some(grid) = stage.grid_mut(pane) else {
-			ui.add_class(shot, "blank");
-			if ui.children(big).is_empty() {
-				deck::mount(ui, big, &Deck { cards: vec![card], ..Deck::default() }, None);
-			}
+		let Some(mirror) = stage
+			.grid_handle(pane)
+			.and_then(|handle| handle.with_grid(ui, |grid, doc| grid.mirror(doc, pic)))
+		else {
 			return;
 		};
-		let mirror = grid.mirror(ui, pic);
-		ui.remove_class(shot, "blank");
-		ui.clear_children(big);
 		app.phone_ui.bar.watch.mirror = Some((pane, mirror));
 		surface::mirror(app, pane, mirror);
 	}
 	if fresh || draw {
 		draw_hidden(app, pane);
-		frame(app, pane);
+		frame(app, pane, pic);
 	}
 }
 
@@ -354,15 +328,14 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 	let cell = app
 		.session
 		.focus_id()
-		.and_then(|id| app.stage.grid(id))
+		.and_then(|id| app.stage.grid(&app.ui, id))
 		.and_then(stencil_termview::Grid::cell);
 	let Tern { ui, stage, session, .. } = app;
-	let (Some((grid, views)), Some(p)) = (stage.surfaces_mut(pane), session.pane_mut(pane)) else {
+	let (Some(handle), Some(views), Some(p)) =
+		(stage.grid_handle(pane), stage.surfaces_only_mut(pane), session.pane_mut(pane))
+	else {
 		return;
 	};
-	if let Some(cell) = cell {
-		grid.adopt_cell(ui, cell);
-	}
 	let caption = p.label();
 	let me = surface::PaneCx {
 		id:       pane,
@@ -380,9 +353,18 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 	let Some(term) = p.term.as_mut().or(p.ended.as_mut()) else {
 		return;
 	};
-	surface::refresh_hidden(ui, grid, views, term, &me, &cx);
-	surface::sync_copies(ui, grid, views, term, &me, &cx);
-	app.phone_ui.bar.watch.drawn = now;
+	if handle
+		.with_grid(ui, |grid, doc| {
+			if let Some(cell) = cell {
+				grid.adopt_cell(doc, cell);
+			}
+			surface::refresh_hidden(doc, grid, views, term, &me, &cx);
+			surface::sync_copies(doc, grid, views, term, &me, &cx);
+		})
+		.is_some()
+	{
+		app.phone_ui.bar.watch.drawn = now;
+	}
 }
 
 /// What a pane's terminal shows, as a number that changes with it: its
@@ -419,7 +401,7 @@ fn release(app: &mut Tern) {
 /// the card's frame, enlarged by [`super::phone::COVER_ZOOM`] from its left,
 /// scrolled so its latest line (the cursor's, or the last with text; a
 /// covered pane's foot) sits at the frame's foot.
-fn frame(app: &mut Tern, pane: u64) {
+fn frame(app: &mut Tern, pane: u64, pic: NodeId) {
 	let stage = app.ui.box_size(app.stage.root());
 	if stage.w <= 0.0 || stage.h <= 0.0 {
 		return;
@@ -444,7 +426,7 @@ fn frame(app: &mut Tern, pane: u64) {
 	let pad = app.session.settings.padding().h;
 	let Tern { ui, stage: s, .. } = app;
 	let foot = s
-		.grid(pane)
+		.grid(ui, pane)
 		.filter(|g| !ui.has_class(g.root(), "covered"))
 		.zip(last)
 		.and_then(|(g, row)| {
@@ -461,7 +443,6 @@ fn frame(app: &mut Tern, pane: u64) {
 		return;
 	}
 	app.phone_ui.bar.watch.framed = Some(want);
-	let pic = app.phone_ui.bar.watch.pic;
 	app.ui.set_style(
 		pic,
 		InlineStyle::new()
@@ -477,14 +458,19 @@ fn frame(app: &mut Tern, pane: u64) {
 /// Draws the pane again every [`REFRESH_MS`] while watching ([`sync`]
 /// draws it only when what it shows changed).
 fn refresh(app: &mut Tern) {
-	let seq = app.phone_ui.bar.watch.seq;
-	app.ui.after(REFRESH_MS, move |app: &mut Tern| {
-		if app.phone_ui.bar.watch.seq != seq || app.phone_ui.bar.watch.pane.is_none() {
-			return;
-		}
-		show(app, true);
-		refresh(app);
+	let root = app.phone_ui.bar.watch.root;
+	let timer = app.ui.after_for(root, REFRESH_MS, move |doc| {
+		crate::view::defer(doc, |app| {
+			if app.phone_ui.bar.watch.pane.is_none() {
+				return;
+			}
+			show(app, true);
+			if app.phone_ui.bar.watch.pane.is_some() {
+				refresh(app);
+			}
+		});
 	});
+	app.phone_ui.bar.watch.timer = Some(timer);
 }
 
 /// Where the card rests (px, its top left): its corner, or its side's edge
@@ -492,7 +478,7 @@ fn refresh(app: &mut Tern) {
 fn rest(app: &mut Tern) -> Vec2 {
 	// Under the top bar as laid out (it grows by the status bar, `--tn-top`).
 	let top_bar = super::phone::top_bar(app);
-	let bar = app.ui.rect(top_bar);
+	let bar = app.ui.rect(top_bar).raw();
 	let w = &app.phone_ui.bar.watch;
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let x = match (w.corner.left(), w.tucked) {
@@ -521,36 +507,63 @@ fn place(app: &mut Tern) {
 		.set(P::Transform, vec![TransformFn::translate_x(x), TransformFn::translate_y(y)]);
 }
 
+/// Only the pointer captured by this card can move it. Track ownership
+/// synchronously even when down and move share a host event drain.
+struct Captured(stencil_ui::Pointer);
+
 /// A press on the card: a long press (secondary) opens its menu, else it
 /// may become a drag.
-fn down(app: &mut Tern, ev: &mut Event) {
+fn down(doc: &mut Document, ev: &mut Event) {
 	if ev.button == PointerButton::Secondary {
 		ev.prevent();
-		touch::haptic(app, Haptic::Medium);
-		menu(app);
+		crate::view::defer(doc, |app| {
+			touch::haptic(app, Haptic::Medium);
+			menu(app);
+		});
 		return;
 	}
 	if ev.button != PointerButton::Primary {
 		return;
 	}
 	ev.stop();
-	app.ui.set_pointer_capture(ev.current);
+	doc.set_pointer_capture(ev.current);
+	doc.set_state(ev.current, Captured(ev.pointer));
+	let (x, y, time) = (ev.x, ev.y, ev.time);
+	crate::view::defer(doc, move |app| watch_down(app, x, y, time));
+}
+
+/// Sets up a press on the card: where it rests, and where the finger landed.
+fn watch_down(app: &mut Tern, x: f32, y: f32, time: f64) {
 	app.phone_ui.bar.watch.press = Some(Press {
-		x0:     ev.x,
-		y0:     ev.y,
+		x0:     x,
+		y0:     y,
 		at:     rest(app),
 		moving: false,
-		last:   (ev.x, ev.y, ev.time),
+		last:   (x, y, time),
 		v:      Vec2::ZERO,
 	});
 }
 
-/// The finger moving: past [`SLOP`] the card follows it.
-fn moved(app: &mut Tern, ev: &mut Event) {
+/// The finger moving while the card holds the pointer: past [`SLOP`] the
+/// card follows it.
+fn moved(doc: &mut Document, ev: &mut Event) {
+	if !doc
+		.state::<Captured>(ev.current)
+		.is_some_and(|p| p.0.id == ev.pointer.id)
+	{
+		return;
+	}
+	ev.prevent();
+	let (x, y, time) = (ev.x, ev.y, ev.time);
+	crate::view::defer(doc, move |app| watch_moved(app, x, y, time));
+}
+
+/// Moves the card with the finger to (`x`, `y`).
+fn watch_moved(app: &mut Tern, x: f32, y: f32, time: f64) {
 	let Some(mut p) = app.phone_ui.bar.watch.press else {
 		return;
 	};
-	let d = Vec2::new(ev.x, ev.y) - Vec2::new(p.x0, p.y0);
+	let d = Vec2::new(x, y) - Vec2::new(p.x0, p.y0);
 	if !p.moving {
 		if d.length() < SLOP {
 			return;
@@ -559,10 +572,9 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 		let root = app.phone_ui.bar.watch.root;
 		app.ui.add_class(root, "pwt-drag");
 	}
-	ev.prevent();
-	let dt = (ev.time - p.last.2).max(1.0) as f32;
-	p.v = (Vec2::new(ev.x, ev.y) - Vec2::new(p.last.0, p.last.1)) / dt;
-	p.last = (ev.x, ev.y, ev.time);
+	let dt = (time - p.last.2).max(1.0) as f32;
+	p.v = (Vec2::new(x, y) - Vec2::new(p.last.0, p.last.1)) / dt;
+	p.last = (x, y, time);
 	let root = app.phone_ui.bar.watch.root;
 	let at = p.at + d;
 	app.ui
@@ -571,9 +583,24 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	app.phone_ui.bar.watch.press = Some(p);
 }
 
-/// The finger lifted: a tap opens the pane (or brings a tucked card back);
-/// a drag lands in the corner its throw heads for, or tucks past a side.
-fn up(app: &mut Tern, ev: &mut Event) {
+/// The finger lifted on the card: defers where it was to [`watch_up`].
+fn up(doc: &mut Document, ev: &mut Event) {
+	if ev.button != PointerButton::Primary
+		|| !doc
+			.state::<Captured>(ev.current)
+			.is_some_and(|p| p.0.id == ev.pointer.id)
+	{
+		return;
+	}
+	doc.take_state::<Captured>(ev.current);
+	let (x, y) = (ev.x, ev.y);
+	crate::view::defer(doc, move |app| watch_up(app, x, y));
+}
+
+/// The finger lifted at (`x`, `y`): a tap opens the pane (or brings a
+/// tucked card back); a drag lands in the corner its throw heads for, or
+/// tucks past a side.
+fn watch_up(app: &mut Tern, x: f32, y: f32) {
 	let Some(p) = app.phone_ui.bar.watch.press.take() else {
 		return;
 	};
@@ -590,8 +617,8 @@ fn up(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
-	let x = p.at.x + (ev.x - p.x0) + p.v.x * PROJECT;
-	let y = p.at.y + (ev.y - p.y0) + p.v.y * PROJECT;
+	let x = p.at.x + (x - p.x0) + p.v.x * PROJECT;
+	let y = p.at.y + (y - p.y0) + p.v.y * PROJECT;
 	let (cx, cy) = (x + SIZE.w / 2.0, y + SIZE.h / 2.0);
 	let left = cx < vw / 2.0;
 	let tuck = cx < 0.0 || cx > vw;
@@ -609,7 +636,14 @@ fn up(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The system took the pointer: the card goes back where it rested.
-fn cancel(app: &mut Tern, _: &mut Event) {
+fn cancel(doc: &mut Document, ev: &mut Event) {
+	if doc.take_state::<Captured>(ev.current).is_some() {
+		crate::view::defer(doc, watch_cancel);
+	}
+}
+
+/// Puts a card whose pointer the system took back where it rested.
+fn watch_cancel(app: &mut Tern) {
 	if app.phone_ui.bar.watch.press.take().is_some() {
 		let root = app.phone_ui.bar.watch.root;
 		app.ui.remove_class(root, "pwt-drag");
@@ -651,13 +685,15 @@ fn menu(app: &mut Tern) {
 			.at(phone_sheet::Detent::Medium)
 			.class("pwt-menu"),
 		move |app, parts| {
-			let ui: &mut Ui<Tern> = &mut app.ui;
+			let ui: &mut Document = &mut app.ui;
 			let group = phone_sheet::group(ui, parts.page, &tr!("phone.watch.watch"));
 			Row::new(tr!("phone.watch.open"))
 				.icon(stencil_tern_icons::Icon::Expand)
-				.on_click(|app| {
-					phone_sheet::close(app);
-					open(app);
+				.on_click(|doc| {
+					crate::view::defer(doc, |app| {
+						phone_sheet::close(app);
+						open(app);
+					});
 				})
 				.mount(ui, group);
 			Row::new(if tucked {
@@ -666,19 +702,23 @@ fn menu(app: &mut Tern) {
 				tr!("phone.watch.tuck_to_the_edge")
 			})
 			.icon(stencil_tern_icons::Icon::Pip)
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				app.phone_ui.bar.watch.tucked = !tucked;
-				touch::haptic(app, if tucked { Haptic::Light } else { Haptic::Rigid });
-				place(app);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					app.phone_ui.bar.watch.tucked = !tucked;
+					touch::haptic(app, if tucked { Haptic::Light } else { Haptic::Rigid });
+					place(app);
+				});
 			})
 			.mount(ui, group);
 			Row::new(tr!("phone.watch.stop_watching"))
 				.icon(stencil_tern_icons::Icon::X)
 				.destructive()
-				.on_click(|app| {
-					phone_sheet::close(app);
-					stop(app);
+				.on_click(|doc| {
+					crate::view::defer(doc, |app| {
+						phone_sheet::close(app);
+						stop(app);
+					});
 				})
 				.mount(ui, group);
 		},

@@ -38,7 +38,11 @@ use stencil_i18n::tr;
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
 use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{
+	Document, EventKind, NodeId, RetainedComponent, Tag,
+	top_layer::{InputTrap, LayerTier},
+	ui,
+};
 use stencil_window::grammar::{self, Arg, Grammar};
 
 use super::SqliteView;
@@ -163,11 +167,11 @@ kind!(export_sql::ExportSql, Sql);
 fn with<D: Kind, R>(
 	app: &mut Tern,
 	id: u64,
-	f: impl FnOnce(&mut Ui<Tern>, &mut D) -> R,
+	f: impl FnOnce(&mut Document, &mut D) -> R,
 ) -> Option<R> {
 	let Tern { ui, stage, .. } = app;
 	let d = stage
-		.sqlite_mut(id)?
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)?
 		.dialogs
 		.open
 		.as_mut()
@@ -177,14 +181,19 @@ fn with<D: Kind, R>(
 
 /// Block `id`'s open dialog of kind `D`.
 fn get<D: Kind>(app: &Tern, id: u64) -> Option<&D> {
-	app.stage.sqlite(id)?.dialogs.open.as_ref().and_then(D::of)
+	app.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)?
+		.dialogs
+		.open
+		.as_ref()
+		.and_then(D::of)
 }
 
 /// Opens `dialog` (built by its module) as block `id`'s dialog: the one
 /// open before closes without its cancel.
 fn put(app: &mut Tern, id: u64, open: Open) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		open.handle().close(ui);
 		return;
 	};
@@ -238,7 +247,7 @@ pub fn phone_pop(app: &mut Tern, id: u64) -> bool {
 fn cancel_open(app: &mut Tern, id: u64) {
 	let handle = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.dialogs.open.as_ref())
 		.map(Open::handle);
 	if let Some(handle) = handle {
@@ -267,20 +276,27 @@ pub fn phone_export_sql(app: &mut Tern, id: u64) {
 /// The kit dialog for block `id`: `dialog` with the close that drops the
 /// block's state (its kind's cancel runs, as Esc, Cancel and × do), over
 /// the block's body. `None` while the block isn't open.
-fn open_dialog(app: &mut Tern, id: u64, dialog: Dialog<Tern>) -> Option<DialogHandle> {
-	let scope = app.stage.sqlite(id).filter(|v| v.is_open())?.root;
+fn open_dialog(app: &mut Tern, id: u64, dialog: Dialog) -> Option<DialogHandle> {
+	let scope = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())?
+		.root;
 	close_popover(app, id);
 	let handle = dialog
-		.on_close(move |app: &mut Tern| cancelled(app, id))
+		.on_close(move |doc: &mut Document| crate::view::defer(doc, move |app| cancelled(app, id)))
 		.open(&mut app.ui, scope);
-	app.ui.add_class(handle.card, "sq-dlg");
+	super::skin_dialog(&mut app.ui, handle);
 	Some(handle)
 }
 
 /// Closes block `id`'s dialog after it did its work.
 fn close(app: &mut Tern, id: u64) {
 	close_popover(app, id);
-	let open = app.stage.sqlite_mut(id).and_then(|v| v.dialogs.open.take());
+	let open = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.dialogs.open.take());
 	if let Some(open) = open {
 		let handle = open.handle();
 		handle.close(&mut app.ui);
@@ -293,7 +309,10 @@ fn close(app: &mut Tern, id: u64) {
 /// started (Edit Table's savepoint).
 fn cancelled(app: &mut Tern, id: u64) {
 	close_popover(app, id);
-	let open = app.stage.sqlite_mut(id).and_then(|v| v.dialogs.open.take());
+	let open = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.dialogs.open.take());
 	if let Some(handle) = open.as_ref().map(Open::handle) {
 		super::phone_query::dialog_closed(app, handle);
 	}
@@ -309,7 +328,10 @@ fn cancelled(app: &mut Tern, id: u64) {
 /// Shows `error` (SQLite's message) in block `id`'s dialog, or clears it.
 fn error(app: &mut Tern, id: u64, error: Option<&str>) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(open) = stage.sqlite(id).and_then(|v| v.dialogs.open.as_ref()) {
+	if let Some(open) = stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.dialogs.open.as_ref())
+	{
 		let handle = open.handle();
 		handle.set_error(ui, error);
 		handle.set_busy(ui, false);
@@ -326,7 +348,7 @@ fn set_popover(app: &mut Tern, id: u64, popover: select_items::Popover) {
 	let (root, anchor) = (popover.root(), popover.anchor());
 	let again = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.dialogs.popover.as_ref())
 		.is_some_and(|p| p.anchor() == anchor);
 	close_popover(app, id);
@@ -334,17 +356,30 @@ fn set_popover(app: &mut Tern, id: u64, popover: select_items::Popover) {
 		popover.close(&mut app.ui);
 		return;
 	}
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.dialogs.popover = Some(popover);
 		app.ui
-			.light_dismiss(root, Some(anchor), move |app: &mut Tern| close_popover(app, id));
+			.show_top_layer(root, LayerTier::Popover, InputTrap::None);
+		app.ui.set_layer_light_dismiss(root, Some(anchor));
+		app.ui.on(root, EventKind::Dismiss, move |doc, _| {
+			crate::view::defer(doc, move |app| {
+				close_popover(app, id);
+				app.render();
+			});
+		});
 	}
 }
 
 /// Closes block `id`'s popover.
 fn close_popover(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(p) = stage.sqlite_mut(id).and_then(|v| v.dialogs.popover.take()) {
+	if let Some(p) = stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.dialogs.popover.take())
+	{
 		p.close(ui);
 	}
 }
@@ -352,7 +387,10 @@ fn close_popover(app: &mut Tern, id: u64) {
 /// Re-reads block `id`'s status and schema after a dialog changed the
 /// database (shown rows fetch again), quietly.
 fn refresh(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.submit("", true, Op::Refresh { schema: true });
 	}
 }
@@ -360,7 +398,10 @@ fn refresh(app: &mut Tern, id: u64) {
 /// Sends `op` to block `id`'s engine; `then` runs on the UI thread with
 /// its reply once it lands. Quick work: data checks, accepts.
 fn query(app: &mut Tern, id: u64, op: Op, then: impl FnOnce(&mut Tern, u64, Reply) + 'static) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(db) = &view.db else {
@@ -380,32 +421,96 @@ pub(super) fn permille(done: u64, total: Option<u64>) -> u64 {
 	}
 }
 
+#[derive(Clone, Copy)]
+enum JobAct {
+	Stop,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct JobStripProps {
+	title:     String,
+	permille:  Option<u64>,
+	show_stop: bool,
+}
+
+struct JobStripState {
+	props: JobStripProps,
+	dirty: bool,
+}
+
+struct JobStrip;
+
+impl RetainedComponent for JobStrip {
+	type Action = JobAct;
+	type Props<'a> = JobStripProps;
+	type State = JobStripState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-job");
+		doc.set_attr(root, "role", "status");
+		doc.set_attr(root, "aria-live", "polite");
+		doc.append(parent, root);
+		(root, JobStripState { props, dirty: true })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props != props {
+			state.props = props;
+			state.dirty = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.dirty {
+			return;
+		}
+		state.dirty = false;
+		let p = &state.props;
+		let unknown = p.permille.is_none();
+		let fill_style = p
+			.permille
+			.map_or_default(|v| format!("--v:{}.{:03}", v / 1000, v % 1000));
+		let count = p.permille.map_or_default(|v| format!("{}%", v / 10));
+		let hidden = (!p.show_stop).then_some("");
+		ui!(patch doc, root =>
+			<div class="sq-job" class:unknown={unknown} role="status" aria-live="polite">
+				<span class="sq-job-t">{p.title.clone()}</span>
+				<div class="sq-job-bar" role="progressbar" aria-label={p.title.clone()}>
+					<div class="sq-job-fill" style={fill_style}/>
+				</div>
+				<span class="sq-job-n">{count}</span>
+				<button class="btn sm ghost sq-job-stop" hidden={hidden}
+					on:click={JobAct::Stop}>{tr!("sqlite.dialogs.stop")}</button>
+			</div>
+		);
+	}
+}
+
 /// An import or export running.
 struct Job {
 	/// Its op's ticket.
 	ticket: Ticket,
 	/// What runs with its reply.
 	then:   Answer,
+	/// Title for the progress strip.
+	title:  String,
 	/// Units done, as last reported.
 	done:   u64,
 	/// Units in all, when known.
 	total:  Option<u64>,
-	/// `.sq-job`, the progress strip.
+	/// `.sq-job`, the progress strip (`JobStrip`).
 	strip:  NodeId,
-	/// The bar's fill.
-	fill:   NodeId,
-	/// The count.
-	count:  NodeId,
 	/// Its own small dialog, when no dialog was open to hold the strip.
 	own:    Option<DialogHandle>,
 	/// The permille shown.
-	shown:  u64,
+	shown:  Option<u64>,
 }
 
 /// Stop: block `id`'s engine gives up on the job running (it answers once
 /// it stopped).
 fn stop(app: &Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite(id)
+	if let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id)
 		&& let (Some(job), Some(db)) = (&view.dialogs.job, &view.db)
 	{
 		db.cancel(job.ticket);
@@ -423,7 +528,7 @@ fn job(
 	op: Op,
 	then: impl FnOnce(&mut Tern, u64, Reply) + 'static,
 ) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	if view.dialogs.job.is_some() {
@@ -448,7 +553,7 @@ fn job(
 				.icon(Icon::Database)
 				.size(DialogSize::Sm)
 				.cancel(tr!("sqlite.dialogs.stop"))
-				.on_close(move |app: &mut Tern| stop(app, id)),
+				.on_close(move |doc: &mut Document| crate::view::defer(doc, move |app| stop(app, id))),
 		) else {
 			return false;
 		};
@@ -456,45 +561,43 @@ fn job(
 	};
 	let Some(ticket) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.db.as_ref())
 		.map(|db| db.submit(op))
 	else {
 		return false;
 	};
 	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
-		<div class="sq-job" role="status" aria-live="polite">
-			<span ref=label class="sq-job-t">{title.to_owned()}</span>
-			<div class="sq-job-bar" role="progressbar" aria-label={title.to_owned()}><div ref=fill class="sq-job-fill"/></div>
-			<span ref=count class="sq-job-n"/>
-			<button ref=stop class="btn sm ghost sq-job-stop">{tr!("sqlite.dialogs.stop")}</button>
-		</div>
-	);
-	let _ = r.label;
-	// Indeterminate until the op reports a total.
-	ui.add_class(r.root, "unknown");
-	ui.on(r.stop, EventKind::Click, move |app: &mut Tern, _: &mut Event| stop(app, id));
-	if own.is_some() {
-		ui.set_attr(r.stop, "hidden", "");
-	}
+	let show_stop = own.is_none();
+	let strip = ui.mount_component::<JobStrip>(parent, JobStripProps {
+		title: title.to_owned(),
+		permille: None,
+		show_stop,
+	});
+	ui.on_action(strip, move |doc, act: &JobAct| {
+		let JobAct::Stop = act;
+		crate::view::defer(doc, move |app| stop(app, id));
+		true
+	});
 	if let Some(handle) = holder {
 		// The strip sits above the footer.
-		ui.insert_before(handle.card, r.root, Some(handle.foot));
+		ui.insert_before(handle.card, strip, Some(handle.foot));
 		handle.set_busy(ui, true);
 	}
 	let job = Job {
 		ticket,
 		then: Box::new(then),
+		title: title.to_owned(),
 		done: 0,
 		total: None,
-		strip: r.root,
-		fill: r.fill,
-		count: r.count,
+		strip,
 		own,
-		shown: u64::MAX,
+		shown: None,
 	};
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.dialogs.job = Some(job);
 	}
 	app.render();
@@ -507,7 +610,10 @@ type Landed = Box<dyn FnOnce(&mut Tern, u64)>;
 /// Lands block `id`'s finished work and moves its progress; whether
 /// anything changed (the caller renders).
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let mut landed: Vec<Landed> = Vec::new();
@@ -544,19 +650,16 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		&& let Some((done, total)) = view.inbox.progress(job.ticket)
 	{
 		(job.done, job.total) = (done, total);
-		let p = permille(done, total);
-		if p != job.shown {
-			job.shown = p;
-			let ui = &mut app.ui;
-			#[expect(clippy::cast_precision_loss, reason = "a permille")]
-			ui.style(job.fill).var("--v", p as f64 / 1000.0);
-			ui.toggle_class(job.strip, "unknown", total.is_none());
-			let text = if total.is_some() {
-				format!("{}%", p / 10)
-			} else {
-				String::new()
-			};
-			ui.set_text(job.count, &text);
+		let permille = total.map(|_| permille(done, total));
+		if permille != job.shown {
+			job.shown = permille;
+			let show_stop = job.own.is_none();
+			app.ui
+				.patch_component::<JobStrip>(job.strip, JobStripProps {
+					title: job.title.clone(),
+					permille,
+					show_stop,
+				});
 			moved = true;
 		}
 	}
@@ -571,38 +674,47 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 /// Mounts block `id`'s dialog host into the block's `root` (`.tn-sql`),
 /// which also takes files dropped on the block (DB4S's main-window drop:
 /// open, attach or import).
-pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> DialogsView {
-	let r = ui!(ui, root => <div class="sq-dialogs"/>);
+#[derive(Clone, Copy)]
+struct DialogDropOpen(bool);
+
+/// Mounts block `id`'s dialog host into the block's `root` (`.tn-sql`),
+/// which also takes files dropped on the block (DB4S's main-window drop:
+/// open, attach or import).
+pub fn mount(ui: &mut Document, root: NodeId, id: u64) -> DialogsView {
+	let host = ui!(retain ui, root => <div class="sq-dialogs"/>);
+	ui.set_state(root, DialogDropOpen(false));
 	for kind in [EventKind::DragEnter, EventKind::DragOver] {
-		ui.on(root, kind, move |app: &mut Tern, ev: &mut Event| {
-			if ev.kinds.files > 0 && app.stage.sqlite(id).is_some_and(SqliteView::is_open) {
+		ui.on(root, kind, move |doc, ev| {
+			if ev.kinds.files > 0 && doc.state::<DialogDropOpen>(root).is_some_and(|o| o.0) {
 				ev.prevent();
 				ev.stop();
 			}
 		});
 	}
-	ui.on(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(root, EventKind::Drop, move |doc, ev| {
 		let (files, blobs) = ev
 			.data
 			.as_ref()
 			.map_or_default(|d| (d.files.clone(), d.blobs.clone()));
 		if (files.is_empty() && blobs.is_empty())
-			|| !app.stage.sqlite(id).is_some_and(SqliteView::is_open)
+			|| !doc.state::<DialogDropOpen>(root).is_some_and(|o| o.0)
 		{
 			return;
 		}
 		ev.prevent();
 		ev.stop();
-		if files.is_empty() {
-			// A browser tab's files can only be imported.
-			let contents = blobs.into_iter().map(|b| (b.name, b.bytes));
-			import_csv::open_files(app, id, ImportFile::window(&[], contents));
-		} else {
-			dropped(app, id, files);
-		}
+		crate::view::defer(doc, move |app| {
+			if files.is_empty() {
+				// A browser tab's files can only be imported.
+				let contents = blobs.into_iter().map(|b| (b.name, b.bytes));
+				import_csv::open_files(app, id, ImportFile::window(&[], contents));
+			} else {
+				dropped(app, id, files);
+			}
+		});
 	});
 	DialogsView {
-		root:      r.root,
+		root:      host,
 		open:      None,
 		job:       None,
 		queries:   Vec::new(),
@@ -640,12 +752,13 @@ pub fn dropped(app: &mut Tern, id: u64, files: Vec<PathBuf>) {
 /// Brings the open dialog up to date with the view and its block (a new
 /// schema re-lists tables).
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
 	let _ = (block, settings);
+	ui.set_state(view.root, DialogDropOpen(view.is_open()));
 	// A database that closed (or failed to reopen) takes its dialog along.
 	if !view.is_open() {
 		if let Some(open) = view.dialogs.open.take() {
@@ -739,7 +852,10 @@ impl ImportFile {
 /// # Errors
 /// When the window file can't be opened.
 fn engine_source(app: &Tern, id: u64, file: &ImportFile) -> Result<Source, String> {
-	let hosted = app.stage.sqlite(id).and_then(|v| v.hosted.as_ref());
+	let hosted = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.hosted.as_ref());
 	match (file, hosted) {
 		(ImportFile::Host(path), _) | (ImportFile::Window(path), None) => {
 			Ok(Source::File(path.clone()))
@@ -762,7 +878,11 @@ fn engine_source(app: &Tern, id: u64, file: &ImportFile) -> Result<Source, Strin
 /// itself for an engine here, else a transfer back from its host (the
 /// id [`deliver`] takes).
 fn export_dest(app: &Tern, id: u64, path: &std::path::Path) -> (Dest, Option<u64>) {
-	match app.stage.sqlite(id).and_then(|v| v.hosted.as_ref()) {
+	match app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.hosted.as_ref())
+	{
 		Some(session) => {
 			let transfer = session.download();
 			(Dest::Window(transfer), Some(transfer))
@@ -792,7 +912,11 @@ fn deliver(
 	let Some(transfer) = transfer else {
 		return result;
 	};
-	let Some(session) = app.stage.sqlite(id).and_then(|v| v.hosted.clone()) else {
+	let Some(session) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.hosted.clone())
+	else {
 		return result
 			.and_then(|_| Err(Some(tr!("sqlite.dialogs.the_database_closed").into_owned())));
 	};
@@ -917,7 +1041,10 @@ pub fn import_csv_files(app: &mut Tern, id: u64) {
 /// Import ▸ Table from CSV data in Clipboard…: the clipboard's text, once
 /// the host hands it over ([`paste`]).
 pub fn import_csv_clipboard(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.dialogs.clipboard = true;
 		app.input.paste = Some(crate::view::Paste::Pane);
 	}
@@ -968,21 +1095,11 @@ pub fn export_sql(app: &mut Tern, id: u64, tables: Vec<String>) {
 	export_sql::open(app, id, tables);
 }
 
-/// The open dialog's grid (Import CSV's preview), for the kit grid's host.
-pub fn with_grid(app: &mut Tern, id: u64, f: &mut dyn FnMut(stencil_kit::grid::GridCtx<'_, Tern>)) {
-	import_csv::with_grid(app, id, f);
-}
-
-/// Input on the open dialog's grid.
-pub fn grid_event(app: &mut Tern, id: u64, event: stencil_kit::grid::GridEvent) {
-	import_csv::grid_event(app, id, event);
-}
-
 /// Clipboard text for block `id`; whether Import CSV asked for it.
 pub fn paste(app: &mut Tern, id: u64, text: &str) -> bool {
 	let asked = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| std::mem::take(&mut v.dialogs.clipboard));
 	if asked {
 		import_csv::open_text(app, id, text.to_owned());
@@ -991,12 +1108,7 @@ pub fn paste(app: &mut Tern, id: u64, text: &str) -> bool {
 }
 
 /// The tables of block `id` as a submenu of `label` whose rows run `f`.
-fn tables_menu(
-	app: &Tern,
-	id: u64,
-	label: &str,
-	f: fn(&mut Tern, u64, ObjectId),
-) -> MenuItem<Tern> {
+fn tables_menu(app: &Tern, id: u64, label: &str, f: fn(&mut Tern, u64, ObjectId)) -> MenuItem {
 	let rows = table_rows(app, id, f);
 	let empty = rows.is_empty();
 	MenuItem::submenu(label, rows).disabled(empty)
@@ -1004,29 +1116,40 @@ fn tables_menu(
 
 /// Block `id`'s tables (not views or virtual tables) as menu rows that
 /// run `f`.
-fn table_rows(app: &Tern, id: u64, f: fn(&mut Tern, u64, ObjectId)) -> Vec<MenuItem<Tern>> {
-	let tables: Vec<ObjectId> = app.stage.sqlite(id).map_or_default(|v| {
-		v.schema
-			.browsables()
-			.into_iter()
-			.filter(|o| v.schema.table(o).is_some_and(|t| !t.is_virtual()))
-			.collect()
-	});
+fn table_rows(app: &Tern, id: u64, f: fn(&mut Tern, u64, ObjectId)) -> Vec<MenuItem> {
+	let tables: Vec<ObjectId> = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map_or_default(|v| {
+			v.schema
+				.browsables()
+				.into_iter()
+				.filter(|o| v.schema.table(o).is_some_and(|t| !t.is_virtual()))
+				.collect()
+		});
 	tables
 		.into_iter()
-		.map(|t| MenuItem::new(t.to_string()).on_click(move |app: &mut Tern| f(app, id, t.clone())))
+		.map(|t| {
+			MenuItem::new(t.to_string()).on_click(move |doc: &mut Document| {
+				let t = t.clone();
+				crate::view::defer(doc, move |app| f(app, id, t));
+			})
+		})
 		.collect()
 }
 
 /// A chord's menu row: its label, keycaps and action.
-fn chord_item(app: &Tern, id: u64, label: &str, chord: Chord) -> MenuItem<Tern> {
+fn chord_item(app: &Tern, id: u64, label: &str, chord: Chord) -> MenuItem {
 	let caps = crate::view::keymap::shown_caps(&crate::view::keymap::Action::Sqlite(
 		crate::view::keymap::SqliteChord::Dialogs(chord),
 	));
-	let enabled = app.stage.sqlite(id).is_some_and(|v| ready(v, chord));
+	let enabled = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| ready(v, chord));
 	let item = MenuItem::new(label)
 		.disabled(!enabled)
-		.on_click(move |app: &mut Tern| run(app, id, chord));
+		.on_click(move |doc: &mut Document| crate::view::defer(doc, move |app| run(app, id, chord)));
 	if caps.is_empty() {
 		item
 	} else {
@@ -1037,8 +1160,11 @@ fn chord_item(app: &Tern, id: u64, label: &str, chord: Chord) -> MenuItem<Tern> 
 /// The ⋯ Database menu's rows for block `id`: Create Table, Modify
 /// Table ▸, Create Index; Attach, Detach ▸; Import ▸, Export ▸, Tools ▸,
 /// Project ▸.
-pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
+pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let writable = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(SqliteView::writable);
 	let mut items = vec![
 		chord_item(app, id, &tr!("sqlite.dialogs.create_table"), Chord::CreateTable).lead(Icon::Plus),
 		tables_menu(app, id, &tr!("sqlite.dialogs.modify_table"), |app, id, t| {
@@ -1121,11 +1247,15 @@ fn run(app: &mut Tern, id: u64, chord: Chord) {
 }
 
 /// Opens `rows` as a menu over block `id` (a chord that picks a table).
-fn pick_menu(app: &mut Tern, id: u64, rows: Vec<MenuItem<Tern>>) {
-	let Some(root) = app.stage.sqlite(id).map(|v| v.root) else {
+fn pick_menu(app: &mut Tern, id: u64, rows: Vec<MenuItem>) {
+	let Some(root) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.root)
+	else {
 		return;
 	};
-	let r = app.ui.rect(root);
+	let r = app.ui.rect(root).raw();
 	let z = crate::view::zoom::factor(app);
 	menus::open_at(app, r.center().x - 120.0 * z, r.y + 48.0 * z, rows);
 }
@@ -1267,7 +1397,7 @@ impl Script {
 		let object = |app: &Tern, name: &str| -> Result<ObjectId, CommandError> {
 			let view = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.ok_or_else(|| failed(tr!("sqlite.dialogs.no_sqlite_block").into_owned()))?;
 			view
 				.schema
@@ -1294,7 +1424,7 @@ impl Script {
 			Self::EditIndex(name) => {
 				let view = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.ok_or_else(|| failed(tr!("sqlite.dialogs.no_sqlite_block").into_owned()))?;
 				let found = view
 					.schema
@@ -1357,7 +1487,7 @@ impl Script {
 				let path = path.as_ref().map(|p| folder.join(p));
 				let open = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.dialogs.open.as_ref())
 					.map(Open::code);
 				match open {
@@ -1373,7 +1503,7 @@ impl Script {
 			Self::Cancel => {
 				let handle = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.dialogs.open.as_ref())
 					.map(Open::handle);
 				let handle = handle
@@ -1384,7 +1514,7 @@ impl Script {
 			Self::Do(words) => {
 				let open = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.dialogs.open.as_ref())
 					.map(Open::code);
 				match open {

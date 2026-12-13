@@ -6,9 +6,9 @@
 //! tile that came, went or moved does ([`Threads::sync`]).
 
 use stencil_math::Vec2;
-use stencil_ui::{NodeId, SvgElement, Tag, Ui};
+use stencil_ui::{Document, NodeId, SvgElement, Tag};
 
-use crate::{layout::Sheet, view::Tern};
+use crate::layout::Sheet;
 
 /// How far from a sheet's top and bottom its side takes a thread, so one
 /// never leaves at a rounded corner or the header.
@@ -43,7 +43,7 @@ pub(super) struct Threads {
 impl Threads {
 	/// Mounts the threads' layer in `world`, the element the camera
 	/// transforms.
-	pub(super) fn mount(ui: &mut Ui<Tern>, world: NodeId) -> Self {
+	pub(super) fn mount(ui: &mut Document, world: NodeId) -> Self {
 		let svg = ui.create(Tag::Svg);
 		ui.add_class(svg, "tn-wp-threads");
 		ui.set_attr(svg, "aria-hidden", "true");
@@ -54,7 +54,7 @@ impl Threads {
 	/// Draws one thread per tile of `sheets`, from where it leaves its
 	/// sheet's side to the tile's near edge; the thread of the block
 	/// `focus` (a tile, or the sheet it hangs off) shows hot.
-	pub(super) fn sync(&mut self, ui: &mut Ui<Tern>, sheets: &[Sheet], focus: Option<u64>) {
+	pub(super) fn sync(&mut self, ui: &mut Document, sheets: &[Sheet], focus: Option<u64>) {
 		let mut wanted = Vec::new();
 		for sheet in sheets {
 			let frame = sheet.frame();
@@ -92,12 +92,12 @@ impl Threads {
 
 impl Link {
 	/// Mounts tile `tile`'s thread in `svg`, undrawn.
-	fn mount(ui: &mut Ui<Tern>, svg: NodeId, tile: u64) -> Self {
+	fn mount(ui: &mut Document, svg: NodeId, tile: u64) -> Self {
 		let root = ui.create(Tag::SvgElement(SvgElement::G));
 		ui.add_class(root, "tn-wp-link");
 		let path = ui.create(Tag::SvgElement(SvgElement::Path));
 		ui.append(root, path);
-		let dot = |ui: &mut Ui<Tern>| {
+		let dot = |ui: &mut Document| {
 			let dot = ui.create(Tag::SvgElement(SvgElement::Circle));
 			ui.set_attr(dot, "r", "3");
 			ui.append(root, dot);
@@ -110,7 +110,7 @@ impl Link {
 
 	/// Draws it from `from` to `to` (plane px): a curve leaving and
 	/// arriving level, as a wire between two terminals.
-	fn draw(&mut self, ui: &mut Ui<Tern>, from: Vec2, to: Vec2, hot: bool) {
+	fn draw(&mut self, ui: &mut Document, from: Vec2, to: Vec2, hot: bool) {
 		if self.hot != hot {
 			self.hot = hot;
 			ui.toggle_class(self.root, "hot", hot);

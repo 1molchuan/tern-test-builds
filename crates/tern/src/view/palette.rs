@@ -69,22 +69,25 @@
 
 use std::{
 	borrow::Cow,
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	path::{Path, PathBuf},
 	rc::Rc,
 };
 
 use stencil_kit::{
-	Empty, Kbd, Kbds, PaletteAfter, PaletteHandle, PaletteRow, PaletteSource, browser::address,
+	Empty, Kbd, Kbds, PaletteAfter, PaletteHandle, PaletteRow, PaletteSource, TabsHandle,
+	browser::address,
 };
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::{fuzzy, long_match};
-use stencil_ui::{Component, Event, Key, NodeId, Shortcut, ui};
+use stencil_ui::{Document, Event, Key, NodeId, Shortcut, Tag, ui};
 
 use super::{
 	Tern,
 	commands::Command,
 	file::{FileRef, Open, Where},
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
 };
 use crate::{session::display_path, settings::LinkTarget};
 
@@ -331,6 +334,8 @@ enum Action {
 	PluginCommand(usize),
 	/// Open a block of plugin type `n` of [`Palette::plugin_blocks`].
 	PluginBlock(usize),
+	/// Run labelled pane action `n` of [`Palette::scoped`] where focus was.
+	Scoped(usize),
 	/// Open an agent block running command `n` of [`Palette::agent_blocks`].
 	#[cfg(desktop)]
 	AgentBlock(usize),
@@ -358,21 +363,14 @@ struct Item {
 #[derive(Default)]
 pub struct Palette {
 	/// Kit palette controller.
-	pub(super) handle: Option<PaletteHandle<Tern>>,
-	/// `#pal`, the backdrop; `[hidden]` while closed.
-	root:              NodeId,
-	/// The query field.
-	input:             NodeId,
-	/// The scrolling list.
-	list:              NodeId,
-	/// The footer's scope hint (the Sessions scope's chord).
-	hint:              NodeId,
-	/// Showing.
-	open:              bool,
-	/// Pre-ranked source rows and their application-specific labels.
-	source_rows:       RefCell<Vec<(Action, String)>>,
-	/// Session, git and locale revisions last listed ([`versions`]).
-	shown:             (u64, u64, u64),
+	pub(super) handle: Option<PaletteHandle>,
+	/// What each listed source row is and draws, shared with the source
+	/// that fills it and the row slot that reads it.
+	rows:              Rows,
+	/// Group overflow counts shared with the group header slot.
+	groups:            Groups,
+	/// Suppresses redundant deferred input work during synchronous `set_query`.
+	sync_query:        Rc<Cell<bool>>,
 	/// A re-list a press held back ([`refresh`]).
 	stale:             bool,
 	/// What it lists.
@@ -380,12 +378,8 @@ pub struct Palette {
 	/// Where ⌫ on an empty query goes from the Commands scope: the scope
 	/// `>` left (`None`: reached otherwise).
 	back:              Option<Scope>,
-	/// The scope tablist container.
-	scopes_bar:        NodeId,
-	/// The scope tabs, parallel to [`Scope::TABS`].
-	scopes:            Vec<NodeId>,
-	/// The footer's localized hint text nodes (`navigate`, `run`, `close`).
-	foot_hints:        [NodeId; 3],
+	/// The scope tablist and its tabs, parallel to [`Scope::TABS`].
+	scope_tabs:        TabsHandle,
 	/// The Files scope's walk: its root, and the listing while it runs.
 	walk:              Option<(PathBuf, crate::browse::Listing)>,
 	/// Files the walk found so far (relative to its root).
@@ -411,6 +405,12 @@ pub struct Palette {
 	plugin_rows:       Vec<crate::plugins::Command>,
 	/// The versions ([`versions`]) `plugin_rows` were checked at.
 	plugins_at:        Option<(u64, u64, u64)>,
+	/// Where focus was as the palette opened: the scope of [`Self::scoped`].
+	focus_scope:       Option<NodeId>,
+	/// The labelled actions plugin UIs claim for that focus, innermost
+	/// first ([`stencil_plugins::replica::ScopedAction::in_scope`]); none
+	/// claims its chord in the window's keymap.
+	scoped:            Vec<stencil_plugins::replica::ScopedAction>,
 	/// The plugin block types (`plugin.block`) the listed "New … block"
 	/// rows open (set while the rows are listed, which only reads the app).
 	plugin_blocks:     std::cell::RefCell<Vec<String>>,
@@ -418,6 +418,33 @@ pub struct Palette {
 	/// rows are listed).
 	#[cfg(desktop)]
 	agent_blocks:      std::cell::RefCell<Vec<String>>,
+}
+
+impl Palette {
+	fn controller(&self) -> PaletteHandle {
+		self.handle.expect("mounted palette")
+	}
+}
+
+impl Reaction for Palette {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some((stencil_kit::PALETTE_HOST, &stencil_kit::PALETTE_SHEET));
+	const SKINS: &'static [stencil_ui::Sheet] = &[super::sessions::SESSIONS, super::deck::DECK];
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		if is_open(app) {
+			refresh(app);
+		}
+	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let root = app.palette.controller().root;
+	reactive::install::<Palette>(&mut app.ui, root, ());
+	app.subscribe(root, &[Capability::Palette, Capability::Browse], poll);
 }
 
 /// A file row's target: file, line, column.
@@ -455,9 +482,114 @@ struct WorkspaceSymbolsState {
 /// Shared group labels, row counts, and their optional scopes.
 type Groups = Rc<RefCell<Vec<(String, usize, Option<Scope>)>>>;
 
+/// The listed rows' projections, by source row ([`RowView`]).
+type Rows = Rc<RefCell<Vec<RowView>>>;
+
+/// A listed row as the app sees it, projected when the source lists it so
+/// the row slot ([`dress`]) reads no application state.
+struct RowView {
+	/// What choosing it does.
+	action:   Action,
+	/// Its label (the session or host its buttons name).
+	label:    String,
+	/// What the row slot draws for it.
+	dress:    Dress,
+	after:    PaletteAfter,
+	group:    String,
+	key:      u64,
+	revision: u64,
+	icon:     Option<stencil_icons::AnyIcon>,
+	detail:   String,
+	keys:     Vec<String>,
+	danger:   bool,
+	score:    f64,
+	marks:    Vec<usize>,
+}
+
+/// The app data a row slot draws beyond the kit's option.
+#[derive(Debug)]
+enum Dress {
+	/// Nothing.
+	Plain,
+	/// A pane's deck in place of the icon, and whether it needs you.
+	Pane { deck: super::deck::Deck, alert: bool },
+	/// A git row's author avatar and trailing hint.
+	Git(super::git::palette::Dress),
+	/// Session `id`'s waiting, failed and working pane counts, and its
+	/// rename and close buttons.
+	Space { id: u64, marks: [usize; 3] },
+	/// Host `id`'s row, with a Disconnect button when it `disconnects`.
+	Host { id: crate::session::hosts::HostId, disconnects: bool },
+}
+
+/// What the palette's row and heading controls ask of the app: emitted from
+/// the list ([`Document::emit`]) and run after the press by [`act`].
+#[derive(Clone, Debug)]
+enum PaletteAct {
+	/// The query field changed.
+	Typed,
+	/// List this scope (a heading's "N more").
+	Scope(Scope),
+	/// Rename session `id` in its row.
+	Rename(u64, NodeId),
+	/// Close session `id`.
+	CloseSpace(u64),
+	/// Disconnect remote host `id`.
+	Disconnect(crate::session::hosts::HostId),
+	/// Put an author's avatar in a git row's icon tile.
+	Avatar { tile: NodeId, name: String, email: String },
+}
+
+/// Synchronous key routing uses the same rows as the option slots.
+#[derive(Clone, Default)]
+struct PaletteKeyState {
+	scope:  Scope,
+	back:   Option<Scope>,
+	offers: Offers,
+	rows:   Rows,
+}
+
 /// Supplies the palette's app-specific candidates and ranking.
 struct Source {
-	groups: Groups,
+	rows: Rows,
+}
+
+/// A hash of what `value` debug-prints, without building the string: the
+/// identity and revision stamps of rows whose parts are not `Hash`.
+pub(super) fn stamp(value: &impl std::fmt::Debug) -> u64 {
+	use std::{fmt::Write, hash::Hasher};
+	struct Feed(stencil_hash::ContentHasher);
+	impl Write for Feed {
+		fn write_str(&mut self, s: &str) -> std::fmt::Result {
+			self.0.write(s.as_bytes());
+			Ok(())
+		}
+	}
+	let mut feed = Feed(stencil_hash::hasher());
+	let _ = write!(feed, "{value:?}");
+	feed.0.finish()
+}
+
+/// Row `action`'s identity across listings, so its option keeps its node
+/// while it stays listed: the thing it acts on, not where it lists (actions
+/// that index this listing's targets or rows name their target instead).
+fn entry_key(app: &Tern, action: Action, group: &str, label: &str) -> u64 {
+	let p = &app.palette;
+	match action {
+		Action::OpenFile(n, split) => stamp(&("file", p.targets.borrow().get(n), split)),
+		Action::Hit(n) => stamp(&("hit", p.targets.borrow().get(n))),
+		Action::WorkspaceSym(n) => stamp(&("symbol", p.targets.borrow().get(n), label)),
+		Action::Git(n) => {
+			stamp(&("git", group, label, p.git.borrow().hits.get(n).map(|h| &h.item.action)))
+		},
+		Action::SavedHost(_)
+		| Action::PluginCommand(_)
+		| Action::PluginBlock(_)
+		| Action::Scoped(_) => stamp(&(std::mem::discriminant(&action), group, label)),
+		#[cfg(desktop)]
+		Action::AgentBlock(_) => stamp(&(std::mem::discriminant(&action), group, label)),
+		_ => stamp(&action),
+	}
 }
 
 /// Stable sort and grouping keys for the Git palette's sections.
@@ -509,229 +641,339 @@ fn display_group(group: &str) -> Cow<'_, str> {
 	}
 }
 
-impl PaletteSource<Tern> for Source {
-	fn rows(&self, app: &Tern, query: &str) -> Vec<PaletteRow<Tern>> {
-		let hits = ranked(app, query.trim());
-		let groups = app
-			.palette
-			.git
+impl PaletteSource for Source {
+	fn rows(&self, _doc: &Document, _query: &str) -> Vec<PaletteRow> {
+		self
+			.rows
 			.borrow()
-			.more
 			.iter()
-			.filter_map(|(group, count)| {
-				if *count == 0 {
-					return None;
-				}
-				use super::git::palette::Group;
-				let scope = matches!(group, Group::Branches | Group::Commits)
-					.then_some(Scope::Git)
-					.filter(|scope| *scope != app.palette.scope);
-				Some((display_group(git_group_key(*group)).into_owned(), *count, scope))
+			.map(|item| {
+				let action = item.action;
+				let mut row = PaletteRow::new(item.label.clone(), move |doc, activation| {
+					let how = if activation.mods.primary {
+						Some(Where::Beside)
+					} else if activation.mods.alt {
+						Some(Where::Tab)
+					} else {
+						None
+					};
+					crate::view::defer(doc, move |app| choose_action(app, action, how));
+				})
+				.after(item.after);
+				row.group.clone_from(&item.group);
+				row.key = Some(item.key);
+				row.revision = item.revision;
+				row.icon = item.icon;
+				row.detail.clone_from(&item.detail);
+				row.keys.clone_from(&item.keys);
+				row.danger = item.danger;
+				row.score = Some(item.score);
+				row.marks = Some(item.marks.clone());
+				row
 			})
-			.collect();
-		self.groups.replace(groups);
-		let mut source_rows = Vec::with_capacity(hits.len());
-		let mut rows = Vec::with_capacity(hits.len());
-		for (item, marks, score, _) in hits {
-			let action = item.action;
-			source_rows.push((action, item.label.clone()));
-			let after = if let Action::Git(n) = action {
-				use super::git::palette::Action as Git;
-				if app
-					.palette
-					.git
-					.borrow()
-					.hits
-					.get(n)
-					.is_some_and(|hit| matches!(&hit.item.action, Git::Scope(_)))
-				{
-					PaletteAfter::StayOpen
-				} else {
-					PaletteAfter::CloseKeepFocus
-				}
+			.collect()
+	}
+}
+
+/// Syncs [`PaletteKeyState`] on the palette root for synchronous `on_key`.
+fn sync_key_state(app: &mut Tern) {
+	let Some(handle) = app.palette.handle else {
+		return;
+	};
+	let state = PaletteKeyState {
+		scope:  app.palette.scope,
+		back:   app.palette.back,
+		offers: Offers::of(app),
+		rows:   Rc::clone(&app.palette.rows),
+	};
+	app.ui.set_state(handle.root, state);
+}
+
+/// Computes and stores rows for `query` before [`PaletteHandle::relist`] /
+/// [`PaletteHandle::open`] / [`PaletteHandle::set_query`].
+fn prepare_source(app: &mut Tern, query: &str) {
+	let hits = ranked(app, query.trim());
+	let groups = app
+		.palette
+		.git
+		.borrow()
+		.more
+		.iter()
+		.filter_map(|(group, count)| {
+			if *count == 0 {
+				return None;
+			}
+			use super::git::palette::Group;
+			let scope = matches!(group, Group::Branches | Group::Commits)
+				.then_some(Scope::Git)
+				.filter(|scope| *scope != app.palette.scope);
+			Some((display_group(git_group_key(*group)).into_owned(), *count, scope))
+		})
+		.collect();
+	// A heading is keyed by its name. Its overflow count can change without
+	// that identity changing, so patch live slots as well as future mounts.
+	let had_groups = !app.palette.groups.borrow().is_empty();
+	app.palette.groups.replace(groups);
+	if had_groups || !app.palette.groups.borrow().is_empty() {
+		let groups = app.palette.groups.borrow();
+		if let Some(list) = app.palette.controller().list(&app.ui) {
+			for (name, head) in list.group_nodes(&app.ui) {
+				group_heading(&mut app.ui, head, &name, &groups);
+			}
+		}
+	}
+	let mut views = Vec::with_capacity(hits.len());
+	for (item, marks, score, _) in hits {
+		let action = item.action;
+		let dress = match action {
+			Action::Pane(id) => app
+				.session
+				.pane(id)
+				.map_or(Dress::Plain, |pane| Dress::Pane {
+					deck:  super::deck::Deck::pane(&app.session, pane),
+					alert: pane.signals.alert.is_some(),
+				}),
+			Action::Git(n) => Dress::Git(super::git::palette::dress(app, n)),
+			Action::Space(id) => Dress::Space { id, marks: space_marks(app, id) },
+			Action::Host(id) => Dress::Host { id, disconnects: disconnects(app, id) },
+			_ => Dress::Plain,
+		};
+		let group = shown_group(app.palette.scope, action, item.group);
+		let key = entry_key(app, action, &group, &item.label);
+		let revision = stamp(&dress);
+		let after = if let Action::Git(n) = action {
+			use super::git::palette::Action as Git;
+			if app
+				.palette
+				.git
+				.borrow()
+				.hits
+				.get(n)
+				.is_some_and(|hit| matches!(&hit.item.action, Git::Scope(_)))
+			{
+				PaletteAfter::StayOpen
 			} else {
 				PaletteAfter::CloseKeepFocus
-			};
-			let mut row = PaletteRow::new(item.label, move |app, activation| {
-				let how = if activation.mods.primary {
-					Some(Where::Beside)
-				} else if activation.mods.alt {
-					Some(Where::Tab)
-				} else {
-					None
-				};
-				choose_action(app, action, how);
-			})
-			.after(after);
-			row.group = shown_group(app.palette.scope, action, item.group);
-			row.icon = Some(item.icon.any());
-			row.detail = item.sub;
-			row.keys = item.keys.into_iter().map(Cow::into_owned).collect();
-			row.danger = item.danger;
-			row.score = Some(score);
-			row.marks = Some(marks);
-			rows.push(row);
-		}
-		app.palette.source_rows.replace(source_rows);
-		rows
+			}
+		} else {
+			PaletteAfter::CloseKeepFocus
+		};
+		views.push(RowView {
+			action,
+			after,
+			group,
+			key,
+			revision,
+			icon: (!matches!(dress, Dress::Pane { .. })).then(|| item.icon.any()),
+			dress,
+			label: item.label,
+			detail: item.sub,
+			keys: item.keys.into_iter().map(Cow::into_owned).collect(),
+			danger: item.danger,
+			score,
+			marks,
+		});
 	}
+	app.palette.rows.replace(views);
+	sync_key_state(app);
 }
 
 /// Mounts the hidden palette into `<body>`.
 pub fn mount(app: &mut Tern) {
-	let tabs = Rc::new(RefCell::new(Vec::new()));
-	let scopes_bar = Rc::new(RefCell::new(NodeId::default()));
-	let hint = Rc::new(RefCell::new(NodeId::default()));
-	let foot_hints = Rc::new(RefCell::new([NodeId::default(); 3]));
-	let input = Rc::new(RefCell::new(NodeId::default()));
+	let scope_tabs = Rc::new(RefCell::new(TabsHandle::default()));
 	let groups = Rc::new(RefCell::new(Vec::new()));
+	let rows: Rows = Rc::default();
+	let sync_query = Rc::new(Cell::new(false));
+	let handle_slot: Rc<Cell<Option<PaletteHandle>>> = Rc::new(Cell::new(None));
+	let row_views = Rc::clone(&rows);
 	let group_slot = Rc::clone(&groups);
-	let tab_slot = Rc::clone(&tabs);
-	let scopes_bar_slot = Rc::clone(&scopes_bar);
-	let hint_slot = Rc::clone(&hint);
-	let foot_hints_slot = Rc::clone(&foot_hints);
-	let empty_input = Rc::clone(&input);
+	let tabs_slot = Rc::clone(&scope_tabs);
+	let empty_handle = Rc::clone(&handle_slot);
+	let input_handle = Rc::clone(&handle_slot);
 	let empty_note: Rc<RefCell<Option<(String, String)>>> = Rc::default();
 	let note = Rc::clone(&empty_note);
+	let sync_query_in = Rc::clone(&sync_query);
+	let key_handle = Rc::clone(&handle_slot);
 	let ui = &mut app.ui;
-	let body = ui.body();
-	let handle = stencil_kit::Palette::new(Source { groups })
+	let body = stencil_plugins::replica::slots::resolve(
+		ui,
+		ui.body(),
+		stencil_plugins::replica::slots::Slot::Modal,
+	)
+	.expect("shell modal mount");
+	let handle = stencil_kit::Palette::new(Source { rows: Rc::clone(&rows) })
 		.placeholder(Scope::All.placeholder())
 		.row_class("tn-pl-item")
-		.group_slot(move |ui, head, group| {
-			let Some((_, count, scope)) = group_slot.borrow().iter()
-				.find(|(name, _, _)| name == group).cloned()
-			else { return };
-			ui.add_class(head, "tn-pl-head");
-			let more = stencil_i18n::tr!("core.palette.count_more", count = count);
-			if let Some(scope) = scope {
-				ui!(ui, head =>
-					<button class="tn-pl-more link" title={stencil_i18n::tr!("core.palette.show_all_value1", value1 = stencil_i18n::Arg::display(&(group.to_lowercase())))}
-						on:click={move |app: &mut Tern, ev| { ev.stop(); set_scope(app, scope); }}>{more}<i:chev-r/></button>
-				);
-			} else {
-				ui!(ui, head => <span class="tn-pl-more">{more}</span>);
-			}
-		})
+		.group_slot(move |doc, head, group| group_heading(doc, head, group, &group_slot.borrow()))
 		.top(move |ui, card| {
-			let scopes = ui!(ui, card =>
-				<div class="tn-pl-scopes"/>
-			).root;
-			*scopes_bar_slot.borrow_mut() = scopes;
+			let scopes = ui.create(Tag::Div);
+			ui.add_class(scopes, "tn-pl-scopes");
+			ui.append(card, scopes);
+			let mut tabs = Vec::with_capacity(Scope::TABS.len());
 			let scope_label = stencil_i18n::tr!("core.palette.scope_label");
-			stencil_kit::Tabs::<Tern>::attach(ui, scopes, &scope_label);
+			stencil_kit::Tabs::attach(ui, scopes, &scope_label);
+			let mut labels = Vec::with_capacity(Scope::TABS.len());
 			for &scope in Scope::TABS {
 				let label = scope.localized_label();
 				let title = format!("{label}  ⇥");
-				let tab = ui!(ui, scopes =>
-					<button class="tn-pl-scope" title={title}/>
-				).root;
+				let tab = ui.create(Tag::Button);
+				ui.append(scopes, tab);
+				ui!(patch ui, tab =>
+					<button class="tn-pl-scope" title={title} role="tab"
+						aria-selected={if scope == Scope::All { "true" } else { "false" }}
+						tabindex={if scope == Scope::All { "0" } else { "-1" }}
+						on:click={PaletteAct::Scope(scope)}/>
+				);
 				stencil_kit::decorative_icon(ui, scope.icon(), tab);
-				ui!(ui, tab => <span>{label}</span>);
-				stencil_kit::Tabs::<Tern>::attach_tab(ui, scopes, tab, scope == Scope::All, move |app| set_scope(app, scope));
-				tab_slot.borrow_mut().push(tab);
+				let lbl = ui.create(Tag::Span);
+				ui.append_text(lbl, &label);
+				ui.append(tab, lbl);
+				tabs.push(tab);
+				labels.push(lbl);
 			}
+			*tabs_slot.borrow_mut() = TabsHandle { root: scopes, tabs, labels };
 		})
-		.foot(move |ui, foot| {
-			let nav = ui!(ui, foot => <span><Kbd key="↑"/><Kbd key="↓"/><span ref=lbl>{stencil_i18n::tr!("core.palette.nav_hint")}</span></span>).lbl;
-			let run = ui!(ui, foot => <span><Kbd key="↵"/><span ref=lbl>{stencil_i18n::tr!("core.palette.run_hint")}</span></span>).lbl;
-			*hint_slot.borrow_mut() = ui!(ui, foot => <span class="tn-pl-hint" hidden/>).root;
-			let close = ui!(ui, foot => <span class="grow"><Kbd key="esc"/><span ref=lbl>{stencil_i18n::tr!("core.palette.close_hint")}</span></span>).lbl;
-			*foot_hints_slot.borrow_mut() = [nav, run, close];
-		})
-		.empty(move |ui, parent| {
+		.foot(|ui, foot| footer(ui, foot, &[], ""))
+		.empty(move |doc, parent| {
 			let (title, body) = note.borrow().clone().unwrap_or_else(|| {
-				let input = *empty_input.borrow();
-				let query = if ui.contains(input) { ui.input_value(input).trim() } else { "" };
-				(stencil_i18n::tr!("core.palette.nothing_matches_query", query = query), stencil_i18n::tr!("core.palette.try_a_command_name_a_pane_title_or_a").into_owned())
+				let query = empty_handle
+					.get()
+					.map_or("", |handle| doc.input_value(handle.input).trim());
+				(
+					stencil_i18n::tr!("core.palette.nothing_matches_query", query = query),
+					stencil_i18n::tr!("core.palette.try_a_command_name_a_pane_title_or_a").into_owned(),
+				)
 			});
-			let empty = Empty::<Tern>::default()
+			let empty = Empty::default()
 				.icon(Icon::Search)
 				.title(title)
 				.body(body)
-				.skin(stencil_kit::EmptySkin { root: "tn-pl-empty", icon: "tn-pl-empty-ic", title: "tn-pl-empty-t", body: "tn-pl-empty-s", ..Default::default() })
-				.mount(ui, parent);
-			ui.add_class(empty.root, "ck-empty");
+				.skin(stencil_kit::EmptySkin {
+					root: "tn-pl-empty",
+					icon: "tn-pl-empty-ic",
+					title: "tn-pl-empty-t",
+					body: "tn-pl-empty-s",
+					..Default::default()
+				})
+				.mount(doc, parent);
+			doc.add_class(empty.root, "ck-empty");
 		})
-		.matcher(|_, rows| rows.iter().enumerate().map(|(index, row)| {
-			(index, stencil_textbuf::fuzzy::Match {
-				score: row.score.unwrap_or_default(),
-				hits: row.marks.clone().unwrap_or_default(),
-			})
-		}).collect())
-		.on_input(typed)
-		.on_key(palette_key)
-		.on_close(|app| {
-			app.palette.open = false;
-			stop_search(app);
-			stop_workspace_symbols(app);
+		.matcher(|_, rows| {
+			rows
+				.iter()
+				.enumerate()
+				.map(|(index, row)| {
+					(index, stencil_textbuf::fuzzy::Match {
+						score: row.score.unwrap_or_default(),
+						hits:  row.marks.clone().unwrap_or_default(),
+					})
+				})
+				.collect()
 		})
-		.on_dismiss(|app| {
-			let opener = app.palette.handle.and_then(|handle| handle.opener(&app.ui));
-			super::stage::return_focus(app, opener);
+		.on_input(move |doc| {
+			if !sync_query_in.get()
+				&& let Some(handle) = input_handle.get()
+			{
+				doc.emit(handle.root, PaletteAct::Typed);
+			}
 		})
-		.decorate(decorate)
+		.on_key(move |doc, ev| {
+			key_handle
+				.get()
+				.is_some_and(|handle| palette_key(doc, ev, handle))
+		})
+		.on_close(|doc| {
+			crate::view::defer(doc, |app| {
+				stop_search(app);
+				stop_workspace_symbols(app);
+			});
+		})
+		.on_dismiss(|doc| {
+			crate::view::defer(doc, |app| {
+				let opener = app.palette.handle.and_then(|handle| handle.opener(&app.ui));
+				super::stage::return_focus(app, opener);
+			});
+		})
+		.row_slot(move |doc, root, index| {
+			if let Some(view) = row_views.borrow().get(index) {
+				dress(doc, root, view);
+			}
+		})
 		.mount(ui, body);
-	*input.borrow_mut() = handle.input;
+	handle_slot.set(Some(handle));
 	ui.add_class(handle.root, "tn-pal");
 	ui.add_class(handle.card, "tn-cmdk");
 	let list = handle.list(ui).expect("palette list").root;
 	ui.add_class(list, "tn-pl-list");
+	ui.on_action::<PaletteAct>(handle.root, |doc, request| {
+		let request = request.clone();
+		crate::view::defer(doc, move |app| act(app, request));
+		true
+	});
 	app.palette = Palette {
 		handle: Some(handle),
-		root: handle.root,
-		input: handle.input,
-		list,
-		hint: *hint.borrow(),
-		scopes_bar: *scopes_bar.borrow(),
-		scopes: tabs.borrow().clone(),
-		foot_hints: *foot_hints.borrow(),
+		rows,
+		groups,
+		sync_query,
+		scope_tabs: scope_tabs.take(),
 		empty_note,
 		..Palette::default()
 	};
+}
+
+/// Runs what a row or heading control asked for ([`PaletteAct`]), once the
+/// press is done.
+fn act(app: &mut Tern, act: PaletteAct) {
+	match act {
+		PaletteAct::Typed => {
+			typed(app);
+			render(app);
+		},
+		PaletteAct::Scope(scope) => set_scope(app, scope),
+		PaletteAct::Rename(id, row) if app.ui.contains(row) => rename_space(app, id, row),
+		PaletteAct::Rename(..) => {},
+		PaletteAct::CloseSpace(id) => close_space(app, id),
+		PaletteAct::Disconnect(id) => super::hosts::disconnect(app, id),
+		PaletteAct::Avatar { tile, name, email } => {
+			if app.ui.contains(tile) {
+				super::git::palette::avatar(app, tile, &name, &email);
+			}
+		},
+	}
 }
 
 /// Refreshes the mounted palette's scope tabs, placeholder, footer hints, and
 /// open rows when the active locale changes.
 pub(super) fn locale_changed(app: &mut Tern) {
 	let scope = app.palette.scope;
-	let input = app.palette.input;
+	let input = app.palette.controller().input;
 	if app.ui.contains(input) {
 		app.ui.set_attr(input, "placeholder", scope.placeholder());
 	}
-	let bar = app.palette.scopes_bar;
+	let bar = app.palette.scope_tabs.root;
 	if app.ui.contains(bar) {
 		app.ui
 			.set_attr(bar, "aria-label", stencil_i18n::tr!("core.palette.scope_label"));
 	}
-	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::TABS) {
+	let tabs = &app.palette.scope_tabs;
+	for ((&tab, &words), &s) in tabs.tabs.iter().zip(&tabs.labels).zip(Scope::TABS) {
 		if app.ui.contains(tab) {
 			let label = s.localized_label();
-			if let Some(&words) = app.ui.children(tab).last() {
-				app.ui.set_text(words, &label);
-			}
+			app.ui.set_text(words, &label);
 			app.ui.set_attr(tab, "title", format!("{label}  ⇥"));
 		}
 	}
-	let [nav, run, close] = app.palette.foot_hints;
-	if app.ui.contains(nav) {
-		app.ui
-			.set_text(nav, &stencil_i18n::tr!("core.palette.nav_hint"));
-	}
-	if app.ui.contains(run) {
-		app.ui
-			.set_text(run, &stencil_i18n::tr!("core.palette.run_hint"));
-	}
-	if app.ui.contains(close) {
-		app.ui
-			.set_text(close, &stencil_i18n::tr!("core.palette.close_hint"));
-	}
-	app.palette.stale = true;
-	if app.palette.open {
+	set_hint(app, scope);
+	if is_open(app) {
 		app.palette.plugin_rows = crate::plugins::palette_commands(app);
 		app.palette.plugins_at = Some(versions(app));
 		if let Some(handle) = app.palette.handle {
-			handle.relist(app);
+			let query = app
+				.ui
+				.input_value(app.palette.controller().input)
+				.to_owned();
+			prepare_source(app, &query);
+			handle.relist(&mut app.ui);
 		}
 	}
 }
@@ -748,8 +990,8 @@ pub fn open_commands(app: &mut Tern) {
 
 /// Whether the palette shows `scope` with keyboard focus inside it.
 fn focused_in(app: &Tern, scope: Scope) -> bool {
-	let root = app.palette.root;
-	app.palette.open
+	let root = app.palette.controller().root;
+	is_open(app)
 		&& app.palette.scope == scope
 		&& app.ui.focused().is_some_and(|f| {
 			app.ui.contains(f) && (f == root || app.ui.ancestors(f).any(|a| a == root))
@@ -776,11 +1018,11 @@ pub fn toggle_scope(app: &mut Tern, scope: Scope) {
 
 /// Lists `scope` (the query stays).
 pub fn set_scope(app: &mut Tern, scope: Scope) {
-	let input = app.palette.input;
+	let input = app.palette.controller().input;
 	let tab_focused = app
 		.ui
 		.focused()
-		.is_some_and(|node| app.palette.scopes.contains(&node));
+		.is_some_and(|node| app.palette.scope_tabs.tabs.contains(&node));
 	take_scope(app, scope);
 	relist(app);
 	if !tab_focused {
@@ -810,17 +1052,15 @@ fn take_scope(app: &mut Tern, scope: Scope) {
 	} else {
 		app.palette.empty_note.replace(None);
 	}
-	let input = app.palette.input;
+	let input = app.palette.controller().input;
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
 	let offers = Offers::of(app);
-	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::TABS) {
-		let on = s == scope.tab();
-		let shown = on || s.shown(offers);
-		app.ui
-			.set_attr(tab, "aria-selected", if on { "true" } else { "false" });
-		app.ui
-			.set_attr(tab, "tabindex", if on { "0" } else { "-1" });
-		app.ui.toggle_class(tab, "on", on);
+	let tabs = &app.palette.scope_tabs;
+	if let Some(on) = Scope::TABS.iter().position(|&s| s == scope.tab()) {
+		tabs.set_selected(&mut app.ui, on);
+	}
+	for (&tab, &s) in tabs.tabs.iter().zip(Scope::TABS) {
+		let shown = s == scope.tab() || s.shown(offers);
 		app.ui.toggle_class(tab, "off", !shown);
 		app.ui.set_attr(tab, "hidden", !shown);
 	}
@@ -843,7 +1083,6 @@ fn set_hint(app: &mut Tern, scope: Scope) {
 		symbols_status(app);
 		return;
 	}
-	let hint = app.palette.hint;
 	let (keys, words) = match scope {
 		Scope::Sessions => (Command::SwitchSession.keys(), Cow::Borrowed("switch sessions anywhere")),
 		Scope::Panes => {
@@ -851,13 +1090,25 @@ fn set_hint(app: &mut Tern, scope: Scope) {
 		},
 		_ => (Vec::new(), Cow::Borrowed("")),
 	};
-	let ui = &mut app.ui;
-	ui.clear_children(hint);
-	ui.set_attr(hint, "hidden", keys.is_empty());
-	if !keys.is_empty() {
-		ui!(ui, hint => <Kbds keys={&keys}/>);
-		ui.append_text(hint, &words);
-	}
+	let text = if keys.is_empty() { "" } else { words.as_ref() };
+	footer(&mut app.ui, app.palette.controller().foot, &keys, text);
+}
+
+/// A single retained slot for both a scope's chord and a search's progress.
+fn footer(ui: &mut Document, foot: NodeId, keys: &[Cow<'static, str>], text: &str) {
+	ui!(patch ui, foot =>
+		<div class="ck-foot">
+			<span><Kbd key="↑"/><Kbd key="↓"/><span>{stencil_i18n::tr!("core.palette.nav_hint")}</span></span>
+			<span><Kbd key="↵"/><span>{stencil_i18n::tr!("core.palette.run_hint")}</span></span>
+			<span class="tn-pl-hint" hidden={text.is_empty()}>
+				if !keys.is_empty() {
+					<Kbds keys={keys}/>
+				}
+				<span>{text}</span>
+			</span>
+			<span class="grow"><Kbd key="esc"/><span>{stencil_i18n::tr!("core.palette.close_hint")}</span></span>
+		</div>
+	);
 }
 
 /// The scope listed (automation state).
@@ -868,8 +1119,16 @@ pub const fn scope(app: &Tern) -> Scope {
 /// Opens the palette with an empty query.
 pub fn open(app: &mut Tern) {
 	super::menus::close(app);
-	let was_open = app.palette.open;
-	app.palette.open = true;
+	let was_open = is_open(app);
+	if !was_open {
+		// The pane's own actions are those claimed where focus is now; the
+		// palette taking focus must not change them.
+		let focus = app.ui.focused();
+		app.palette.focus_scope = focus;
+		app.palette.scoped = focus
+			.map(|f| stencil_plugins::replica::ScopedAction::in_scope(&app.ui, f))
+			.unwrap_or_default();
+	}
 	app.hosts.pick = super::hosts::Pick::default();
 	super::git::palette::prepare(app);
 	app.palette.plugin_rows = crate::plugins::palette_commands(app);
@@ -878,7 +1137,7 @@ pub fn open(app: &mut Tern) {
 		return;
 	};
 	if was_open {
-		handle.set_query(app, "");
+		set_query(app, "");
 		set_scope(app, Scope::All);
 		return;
 	}
@@ -887,26 +1146,28 @@ pub fn open(app: &mut Tern) {
 	take_scope(app, Scope::All);
 	if let Some(list) = handle.list(&app.ui) {
 		list.clear_selection(&mut app.ui);
+		app.ui.set_scroll(list.root, 0.0, 0.0);
 	}
-	app.ui.set_scroll(app.palette.list, 0.0, 0.0);
-	app.palette.shown = versions(app);
 	app.palette.stale = false;
-	handle.open(app);
+	prepare_source(app, "");
+	handle.open(&mut app.ui);
 }
 
 /// Closes the palette; focus returns to the focused pane.
 pub fn close(app: &mut Tern) {
-	if !app.palette.open {
+	if !is_open(app) {
 		return;
 	}
 	if let Some(handle) = app.palette.handle {
-		handle.close(app);
+		handle.close(&mut app.ui);
 	}
 }
 
 /// Whether the palette shows.
-pub const fn is_open(app: &Tern) -> bool {
-	app.palette.open
+pub fn is_open(app: &Tern) -> bool {
+	app.palette
+		.handle
+		.is_some_and(|handle| handle.is_open(&app.ui))
 }
 
 /// `#pal`, its `.cmdk` card and its `.ck-top` query row once mounted, which
@@ -921,7 +1182,13 @@ pub(super) fn query_parts(app: &Tern) -> Option<(NodeId, NodeId, NodeId)> {
 /// Types `query` into the open palette (automation).
 pub fn set_query(app: &mut Tern, query: &str) {
 	if let Some(handle) = app.palette.handle {
-		handle.set_query(app, query);
+		app.ui.set_input_value(handle.input, query);
+		typed(app);
+		let current = app.ui.input_value(handle.input).to_owned();
+		prepare_source(app, &current);
+		app.palette.sync_query.set(true);
+		handle.set_query(&mut app.ui, &current);
+		app.palette.sync_query.set(false);
 	}
 }
 
@@ -929,7 +1196,7 @@ pub fn set_query(app: &mut Tern, query: &str) {
 /// prefix: dropped, and outside the Commands scope it switches there,
 /// remembering the scope it left for ⌫.
 fn typed(app: &mut Tern) {
-	let input = app.palette.input;
+	let input = app.palette.controller().input;
 	if let Some(rest) = app
 		.ui
 		.input_value(input)
@@ -941,6 +1208,7 @@ fn typed(app: &mut Tern) {
 		if from != Scope::Commands {
 			set_scope(app, Scope::Commands);
 			app.palette.back = Some(from);
+			sync_key_state(app);
 			return;
 		}
 	}
@@ -950,7 +1218,6 @@ fn typed(app: &mut Tern) {
 		start_workspace_symbols(app);
 	}
 	sync_plugin_rows(app);
-	app.palette.shown = versions(app);
 	app.palette.stale = false;
 }
 
@@ -973,15 +1240,9 @@ fn sync_plugin_rows(app: &mut Tern) {
 
 /// The query (automation state).
 pub fn query(app: &Tern) -> String {
-	app.ui.input_value(app.palette.input).to_owned()
-}
-
-/// Re-lists an open palette when the session or a git repository changed
-/// under it.
-pub fn sync(app: &mut Tern) {
-	if app.palette.open && app.palette.shown != versions(app) {
-		refresh(app);
-	}
+	app.ui
+		.input_value(app.palette.controller().input)
+		.to_owned()
 }
 
 /// Re-lists rows that went stale under the palette, unless a button is
@@ -999,7 +1260,7 @@ fn refresh(app: &mut Tern) {
 
 /// Re-lists what a press held back once it was released ([`refresh`]).
 pub fn tick(app: &mut Tern) {
-	if app.palette.stale && app.palette.open && app.ui.input().pressed().is_none() {
+	if app.palette.stale && is_open(app) && app.ui.input().pressed().is_none() {
 		render(app);
 	}
 }
@@ -1367,6 +1628,23 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			danger: false,
 		});
 	}
+	// The focused plugin pane's labelled actions, with the keys they take
+	// there.
+	for (n, scoped) in app.palette.scoped.iter().enumerate() {
+		out.push(Item {
+			action: Action::Scoped(n),
+			group:  if scoped.category.is_empty() {
+				"Plugins".into()
+			} else {
+				scoped.category.clone().into()
+			},
+			icon:   Icon::Puzzle,
+			label:  scoped.label.clone(),
+			sub:    String::new(),
+			keys:   super::keymap::caps(std::slice::from_ref(&scoped.chord)),
+			danger: false,
+		});
+	}
 	out.extend(block_items(app));
 	#[cfg(desktop)]
 	out.extend(agent_items(app));
@@ -1634,9 +1912,9 @@ fn git_items(app: &Tern, query: &str) -> Vec<Item> {
 fn relist(app: &mut Tern) {
 	if let Some(list) = app.palette.handle.and_then(|handle| handle.list(&app.ui)) {
 		list.clear_selection(&mut app.ui);
+		// From the top before the rows near the scrollport mount.
+		app.ui.set_scroll(list.root, 0.0, 0.0);
 	}
-	// From the top before the rows near the scrollport mount.
-	app.ui.set_scroll(app.palette.list, 0.0, 0.0);
 	render(app);
 }
 
@@ -1806,6 +2084,12 @@ pub struct Found {
 }
 
 impl Found {
+	/// The palette's stable identity for this result, before phone-specific
+	/// renaming.
+	pub(super) fn key(&self, app: &Tern) -> u64 {
+		entry_key(app, self.action, &self.group, &self.label)
+	}
+
 	/// The command it runs, if it runs one.
 	pub const fn command(&self) -> Option<Command> {
 		match self.action {
@@ -1864,7 +2148,7 @@ pub const fn files_found(app: &Tern) -> usize {
 /// the palette's (a row creating a session or opening an address takes
 /// it).
 pub fn run_found(app: &mut Tern, found: &Found, query: &str) {
-	let input = app.palette.input;
+	let input = app.palette.controller().input;
 	app.ui.set_input_value(input, query);
 	choose_action(app, found.action, None);
 }
@@ -1872,66 +2156,118 @@ pub fn run_found(app: &mut Tern, found: &Found, query: &str) {
 /// Refreshes the source without changing the scroll position.
 fn render(app: &mut Tern) {
 	sync_plugin_rows(app);
-	app.palette.shown = versions(app);
 	app.palette.stale = false;
 	if let Some(handle) = app.palette.handle {
-		handle.relist(app);
+		let query = app
+			.ui
+			.input_value(app.palette.controller().input)
+			.to_owned();
+		prepare_source(app, &query);
+		handle.relist(&mut app.ui);
 	}
 }
 
-/// Adds application-specific decorations to the kit's row `root` for
-/// source row `index` as it mounts (the list mounts the rows near its
-/// scrollport, and others as they scroll in).
-fn decorate(app: &mut Tern, root: NodeId, index: usize) {
-	let Some((action, label)) = app.palette.source_rows.borrow().get(index).cloned() else {
-		return;
-	};
-	let children = app.ui.children(root);
+/// The list supplies the heading's text; Git supplies a trailing count and
+/// a link into the corresponding scope when there is one.
+fn group_heading(
+	doc: &mut Document,
+	head: NodeId,
+	group: &str,
+	groups: &[(String, usize, Option<Scope>)],
+) {
+	let extra = groups
+		.iter()
+		.find(|(name, ..)| name == group)
+		.map(|(_, count, scope)| {
+			(stencil_i18n::tr!("core.palette.count_more", count = *count), *scope)
+		});
+	let label = doc.children(head)[0];
+	ui!(patch doc, head =>
+		<div class="ck-group" class:tn-pl-head={extra.is_some()}>
+			{label}
+			if let Some((more, scope)) = extra {
+				if let Some(scope) = scope {
+					<button class="tn-pl-more link"
+						title={stencil_i18n::tr!("core.palette.show_all_value1", value1 = stencil_i18n::Arg::display(&group.to_lowercase()))}
+						on:click={move |doc, ev| {
+							ev.stop();
+							doc.emit(ev.current, PaletteAct::Scope(scope));
+						}}>
+						{more}<i:chev-r/>
+					</button>
+				} else {
+					<span class="tn-pl-more">{more}</span>
+				}
+			}
+		</div>
+	);
+}
+
+/// Draws listed row `view`'s app data into the kit's option `root` as it
+/// mounts (the list mounts the rows near its scrollport, and others as they
+/// scroll in; a changed [`Dress`] rebuilds the option and draws it again).
+/// What only the app can do goes to it as a [`PaletteAct`].
+fn dress(doc: &mut Document, root: NodeId, view: &RowView) {
+	let children = doc.children(root);
 	let label_node = children
 		.iter()
 		.copied()
-		.find(|&node| app.ui.has_class(node, "ck-label"));
+		.find(|&node| doc.has_class(node, "ck-label"));
 	let sub = children
 		.iter()
 		.copied()
-		.find(|&node| app.ui.has_class(node, "ck-sub"));
+		.find(|&node| doc.has_class(node, "ck-sub"));
 	if let (Some(label_node), Some(sub)) = (label_node, sub) {
-		app.ui.append(label_node, sub);
+		doc.append(label_node, sub);
 	}
-	match action {
-		Action::Pane(id) => {
-			let Some(pane) = app.session.pane(id) else {
+	match &view.dress {
+		Dress::Plain => {},
+		Dress::Pane { deck, alert } => {
+			let Some(ic) = doc.children(root).first().copied() else {
 				return;
 			};
-			let Some(ic) = app.ui.children(root).first().copied() else {
-				return;
-			};
-			app.ui.clear_children(ic);
-			app.ui.add_class(ic, "deck");
-			super::deck::mount(&mut app.ui, ic, &super::deck::Deck::pane(&app.session, pane), None);
-			if pane.signals.alert.is_some()
-				&& let Some(label) = app.ui.children(root).get(1).copied()
+			doc.add_class(ic, "deck");
+			doc.remove_attr(ic, "hidden");
+			super::deck::mount(doc, ic, deck, None);
+			if *alert && let Some(label) = doc.children(root).get(1).copied() {
+				let words = stencil_i18n::tr!("core.palette.needs_attention");
+				ui!(retain doc, label =>
+					<span class="tn-pl-dot" role="img" aria-label={words.as_ref()} title={words.as_ref()}/>
+				);
+			}
+		},
+		Dress::Git(git) => {
+			if let (Some((name, email)), Some(tile)) =
+				(&git.avatar, doc.children(root).first().copied())
 			{
-				ui!(&mut app.ui, label => <span class="tn-pl-dot" role="img" aria-label={stencil_i18n::tr!("core.palette.needs_attention")} title={stencil_i18n::tr!("core.palette.needs_attention")}/>);
+				// The option is attached to the list (and so reaches the
+				// palette's receiver) once the layout that pulled it is done.
+				let act = PaletteAct::Avatar { tile, name: name.clone(), email: email.clone() };
+				doc.after_layout(tile, move |doc| {
+					doc.emit(tile, act);
+				});
+			}
+			if let Some(hint) = &git.hint {
+				ui!(retain doc, root => <span class="ck-hint">{hint.as_str()}</span>);
 			}
 		},
-		Action::Git(n) => super::git::palette::decorate(app, root, n),
-		Action::Space(id) => {
+		Dress::Space { id, marks } => {
 			if let Some(label_node) = label_node {
-				space_state(app, label_node, id);
+				space_state(doc, label_node, *marks);
 			}
-			space_buttons(app, root, id, &label);
+			space_buttons(doc, root, *id, &view.label);
 		},
-		Action::Host(id) => host_buttons(app, root, id, &label),
-		_ => {},
+		Dress::Host { id, disconnects } => {
+			if *disconnects {
+				host_buttons(doc, root, *id, &view.label);
+			}
+		},
 	}
 }
 
-/// What session `id`'s panes are up to, after its name in its row `label`: how
-/// many wait on you, failed or work, each a badge's shape with its
-/// words, so the switcher says which session to go to. Parked panes count
-/// with the session whose deck holds them.
-fn space_state(app: &mut Tern, label: NodeId, id: u64) {
+/// How many of session `id`'s panes wait on you, failed or work. Parked
+/// panes count with the session whose deck holds them.
+fn space_marks(app: &Tern, id: u64) -> [usize; 3] {
 	use super::deck::Mark;
 	let s = &app.session;
 	let mut counts = [0usize; 3];
@@ -1952,6 +2288,14 @@ fn space_state(app: &mut Tern, label: NodeId, id: u64) {
 			Mark::Done | Mark::Bell => {},
 		}
 	}
+	counts
+}
+
+/// What a session's panes are up to ([`space_marks`]), after its name in
+/// its row `label`: each a badge's shape with its words, so the switcher
+/// says which session to go to.
+fn space_state(doc: &mut Document, label: NodeId, counts: [usize; 3]) {
+	use super::deck::Mark;
 	let chips = [
 		(
 			Mark::Waiting,
@@ -1965,30 +2309,38 @@ fn space_state(app: &mut Tern, label: NodeId, id: u64) {
 			stencil_i18n::tr!("core.palette.state_working", count = counts[2]),
 		),
 	];
-	let ui = &mut app.ui;
 	for (mark, n, words) in chips {
 		if n > 0 {
-			ui!(ui, label => <span class="tn-st tn-pl-st" data-st={mark.key()}><span class="tn-sh"/>{words}</span>);
+			let chip = doc.create(Tag::Span);
+			doc.append(label, chip);
+			ui!(patch doc, chip =>
+				<span class="tn-st tn-pl-st" data-st={mark.key()}><span class="tn-sh"/>{words}</span>
+			);
 		}
 	}
 }
 
-/// Session `id`'s rename and close buttons at the end of its row `root`
-/// (shown while it is selected or hovered). A press on them keeps the
-/// keyboard in the query field; a click acts without choosing the row.
-fn space_buttons(app: &mut Tern, root: NodeId, id: u64, name: &str) {
+/// Row buttons keep focus in the query and never choose the underlying row.
+fn space_buttons(doc: &mut Document, root: NodeId, id: u64, name: &str) {
 	let rename = stencil_i18n::tr!(
 		"core.palette.rename_session_value1",
 		value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(RENAME)))
 	);
 	let close = format!("{}  {}", Command::CloseSession.label(), super::keymap::chord_label(CLOSE));
-	let ui = &mut app.ui;
-	ui!(ui, root =>
-		<span class="tn-pl-acts" on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
-			<button class="icon-btn" title={rename} aria-label={stencil_i18n::tr!("core.palette.rename_name", name = name)}
-				on:click={move |app: &mut Tern, ev| { ev.stop(); rename_space(app, id, root); }}><i:pen/></button>
-			<button class="icon-btn danger" title={close} aria-label={stencil_i18n::tr!("core.palette.close_name", name = name)}
-				on:click={move |app: &mut Tern, ev| { ev.stop(); close_space(app, id); }}><i:x/></button>
+	ui!(retain doc, root =>
+		<span class="tn-pl-acts" on:pointerdown={|_, ev| ev.keep_focus()}>
+			<button class="icon-btn" title={rename}
+				aria-label={stencil_i18n::tr!("core.palette.rename_name", name = name)}
+				on:click={move |doc, ev| {
+					ev.stop();
+					doc.emit(ev.current, PaletteAct::Rename(id, root));
+				}}><i:pen/></button>
+			<button class="icon-btn danger" title={close}
+				aria-label={stencil_i18n::tr!("core.palette.close_name", name = name)}
+				on:click={move |doc, ev| {
+					ev.stop();
+					doc.emit(ev.current, PaletteAct::CloseSpace(id));
+				}}><i:x/></button>
 		</span>
 	);
 }
@@ -2004,19 +2356,19 @@ fn disconnects(app: &Tern, id: crate::session::hosts::HostId) -> bool {
 /// Remote host `id`'s Disconnect button at the end of its row `root` in
 /// the host switcher, shown and pressed as a session row's buttons are
 /// ([`space_buttons`]): the palette stays open on the hosts left.
-fn host_buttons(app: &mut Tern, root: NodeId, id: crate::session::hosts::HostId, name: &str) {
-	if !disconnects(app, id) {
-		return;
-	}
+fn host_buttons(doc: &mut Document, root: NodeId, id: crate::session::hosts::HostId, name: &str) {
 	let title = stencil_i18n::tr!(
 		"core.palette.disconnect_value1",
 		value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(CLOSE)))
 	);
-	let ui = &mut app.ui;
-	ui!(ui, root =>
-		<span class="tn-pl-acts" on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
-			<button class="icon-btn danger" title={title} aria-label={stencil_i18n::tr!("core.palette.disconnect_name", name = name)}
-				on:click={move |app: &mut Tern, ev| { ev.stop(); super::hosts::disconnect(app, id); }}><i:x/></button>
+	ui!(retain doc, root =>
+		<span class="tn-pl-acts" on:pointerdown={|_, ev| ev.keep_focus()}>
+			<button class="icon-btn danger" title={title}
+				aria-label={stencil_i18n::tr!("core.palette.disconnect_name", name = name)}
+				on:click={move |doc, ev| {
+					ev.stop();
+					doc.emit(ev.current, PaletteAct::Disconnect(id));
+				}}><i:x/></button>
 		</span>
 	);
 }
@@ -2025,7 +2377,7 @@ fn host_buttons(app: &mut Tern, root: NodeId, id: crate::session::hosts::HostId,
 /// staying open under it; ↵ or Esc there gives the keyboard back to the query
 /// field, focused first for that.
 fn rename_space(app: &mut Tern, id: u64, row: NodeId) {
-	let input = app.palette.input;
+	let input = app.palette.controller().input;
 	app.ui.focus(input);
 	super::menus::rename_session(app, id, row);
 }
@@ -2039,37 +2391,35 @@ fn close_space(app: &mut Tern, id: u64) {
 /// Runs the selected row's keys: a session's [`RENAME`] and [`CLOSE`], and
 /// [`CLOSE`] on a remote host's row in the host switcher, which disconnects
 /// it. Whether `ev` was one of them.
-fn row_key(app: &mut Tern, ev: &Event) -> bool {
+fn row_key(doc: &mut Document, ev: &Event, handle: PaletteHandle, state: &PaletteKeyState) -> bool {
 	let rename = presses(ev, RENAME);
 	let close = presses(ev, CLOSE);
 	if !rename && !close {
 		return false;
 	}
-	let Some(list) = app.palette.handle.and_then(|handle| handle.list(&app.ui)) else {
+	let Some(list) = handle.list(doc) else {
 		return false;
 	};
-	let Some(index) = list.selected_source(&app.ui) else {
+	let Some(index) = list.selected_source(doc) else {
 		return false;
 	};
-	let action = app.palette.source_rows.borrow().get(index).map(|row| row.0);
-	match action {
-		Some(Action::Space(id)) => {
-			let Some((_, row)) = list
-				.shown_nodes(&app.ui)
-				.into_iter()
-				.find(|(i, _)| *i == index)
-			else {
+	let rows = state.rows.borrow();
+	match rows.get(index).map(|row| &row.dress) {
+		Some(&Dress::Space { id, .. }) => {
+			let Some((_, row)) = list.shown_nodes(doc).into_iter().find(|(i, _)| *i == index) else {
 				return false;
 			};
-			if rename {
-				rename_space(app, id, row);
-			} else {
-				close_space(app, id);
-			}
+			crate::view::defer(doc, move |app| {
+				if rename {
+					rename_space(app, id, row);
+				} else {
+					close_space(app, id);
+				}
+			});
 			true
 		},
-		Some(Action::Host(id)) if close && disconnects(app, id) => {
-			super::hosts::disconnect(app, id);
+		Some(&Dress::Host { id, disconnects: true }) if close => {
+			crate::view::defer(doc, move |app| super::hosts::disconnect(app, id));
 			true
 		},
 		_ => false,
@@ -2180,6 +2530,16 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				crate::plugins::run_action(app, &action);
 			}
 		},
+		Action::Scoped(n) => {
+			// Back where it was claimed first: it runs only while its owner
+			// still claims it there.
+			if let (Some(scoped), Some(focus)) =
+				(app.palette.scoped.get(n).cloned(), app.palette.focus_scope)
+			{
+				super::stage::return_focus(app, Some(focus));
+				scoped.run(&mut app.ui, focus);
+			}
+		},
 		#[cfg(desktop)]
 		Action::AgentBlock(n) => {
 			let command = app.palette.agent_blocks.borrow().get(n).cloned();
@@ -2229,7 +2589,7 @@ fn start_walk(app: &mut Tern) {
 		return;
 	}
 	let source = app.session.source_of(pane.id);
-	let listing = source.walk(&root, false, app.source_wake(super::woken::Source::Palette));
+	let listing = source.walk(&root, false, app.service_wake(Capability::Palette));
 	app.palette.entries.clear();
 	app.palette.walk = Some((root, listing));
 }
@@ -2246,7 +2606,7 @@ pub fn poll(app: &mut Tern) {
 	app.palette
 		.entries
 		.extend(entries.into_iter().filter(|e| !e.dir));
-	if app.palette.open && app.palette.scope == Scope::Files {
+	if is_open(app) && app.palette.scope == Scope::Files {
 		refresh(app);
 	}
 }
@@ -2474,12 +2834,8 @@ fn search_status(app: &mut Tern) {
 		}
 	}
 	app.palette.empty_note.replace(Some(note));
-	let hint = app.palette.hint;
-	app.ui.clear_children(hint);
-	app.ui.set_attr(hint, "hidden", status.is_empty());
-	if !status.is_empty() {
-		app.ui.append_text(hint, &status);
-	}
+	let foot = app.palette.controller().foot;
+	footer(&mut app.ui, foot, &[], &status);
 }
 
 /// The Search scope's rows: each matching line under its file's path, in
@@ -2565,7 +2921,7 @@ pub(super) fn found(
 	}
 	let grew = s.lines.min(SEARCH_ROWS) > listed;
 	search_status(app);
-	if app.palette.open && app.palette.scope == Scope::Search && (grew || done) {
+	if is_open(app) && app.palette.scope == Scope::Search && (grew || done) {
 		refresh(app);
 	}
 }
@@ -2584,7 +2940,7 @@ pub(super) fn search_failed(
 	s.ticket = None;
 	s.error = Some(error.to_string());
 	search_status(app);
-	if app.palette.open && app.palette.scope == Scope::Search {
+	if is_open(app) && app.palette.scope == Scope::Search {
 		refresh(app);
 	}
 	true
@@ -2629,9 +2985,8 @@ fn symbols_status(app: &mut Tern) {
 			String::from("Focus a text file block to jump to its document symbols."),
 		)));
 	}
-	let hint = app.palette.hint;
-	app.ui.clear_children(hint);
-	app.ui.set_attr(hint, "hidden", true);
+	let foot = app.palette.controller().foot;
+	footer(&mut app.ui, foot, &[], "");
 }
 
 /// Starts or updates the Workspace Symbols background query (`⌘T`).
@@ -2680,8 +3035,7 @@ fn workspace_symbols_status(app: &mut Tern) {
 		None
 	};
 	app.palette.empty_note.replace(note);
-	let hint = app.palette.hint;
-	app.ui.clear_children(hint);
+	let foot = app.palette.controller().foot;
 	let status = if running {
 		String::from("Indexing…")
 	} else if !ws.symbols.is_empty() {
@@ -2689,10 +3043,7 @@ fn workspace_symbols_status(app: &mut Tern) {
 	} else {
 		String::new()
 	};
-	app.ui.set_attr(hint, "hidden", status.is_empty());
-	if !status.is_empty() {
-		app.ui.append_text(hint, &status);
-	}
+	footer(&mut app.ui, foot, &[], &status);
 }
 
 fn workspace_symbol_items(app: &Tern) -> Vec<Item> {
@@ -2750,7 +3101,7 @@ pub(super) fn workspace_symbols_found(
 		ws.ticket = None;
 	}
 	workspace_symbols_status(app);
-	if app.palette.open && app.palette.scope == Scope::WorkspaceSymbols {
+	if is_open(app) && app.palette.scope == Scope::WorkspaceSymbols {
 		refresh(app);
 	}
 }
@@ -2768,7 +3119,7 @@ pub(super) fn workspace_symbols_failed(
 	ws.ticket = None;
 	ws.error = Some(error.to_string());
 	workspace_symbols_status(app);
-	if app.palette.open && app.palette.scope == Scope::WorkspaceSymbols {
+	if is_open(app) && app.palette.scope == Scope::WorkspaceSymbols {
 		refresh(app);
 	}
 	true
@@ -2788,17 +3139,44 @@ pub(super) fn ctrl_key(ev: &Event) -> bool {
 	held.ctrl && !held.meta && !held.alt
 }
 
+fn palette_chord_action(ev: &Event) -> Option<super::keymap::Action> {
+	let press = ev.key_press()?;
+	let keymap = super::keymap::current();
+	for shortcut in Shortcut::pressed(&press) {
+		for action in keymap.get(&[shortcut]) {
+			if matches!(
+				action,
+				super::keymap::Action::Palette
+					| super::keymap::Action::Run(
+						Command::SwitchSession | Command::FindPane | Command::ShowCommands
+					)
+			) {
+				return Some(action.clone());
+			}
+		}
+	}
+	None
+}
+
 /// Handles scope cycling, command-prefix backtracking and session shortcuts.
-fn palette_key(app: &mut Tern, ev: &mut Event) -> bool {
-	let empty = app.ui.input_value(app.palette.input).is_empty();
-	if ev.key == Some(Key::Backspace)
-		&& empty
-		&& let Some(back) = app.palette.back
-	{
-		set_scope(app, back);
+fn palette_key(doc: &mut Document, ev: &mut Event, handle: PaletteHandle) -> bool {
+	if let Some(action) = palette_chord_action(ev) {
+		crate::view::defer(doc, move |app| super::keys::run(app, action));
 		return true;
 	}
-	if row_key(app, ev) {
+	let state = doc
+		.state::<PaletteKeyState>(handle.root)
+		.cloned()
+		.unwrap_or_default();
+	let empty = doc.input_value(handle.input).is_empty();
+	if ev.key == Some(Key::Backspace)
+		&& empty
+		&& let Some(back) = state.back
+	{
+		crate::view::defer(doc, move |app| set_scope(app, back));
+		return true;
+	}
+	if row_key(doc, ev, handle, &state) {
 		return true;
 	}
 	let turn = match ev.key {
@@ -2816,7 +3194,8 @@ fn palette_key(app: &mut Tern, ev: &mut Event) -> bool {
 		_ => None,
 	};
 	if let Some(turn) = turn {
-		set_scope(app, app.palette.scope.cycle(turn, Offers::of(app)));
+		let next = state.scope.cycle(turn, state.offers);
+		crate::view::defer(doc, move |app| set_scope(app, next));
 		return true;
 	}
 	let delta = match ev.key {
@@ -2824,16 +3203,16 @@ fn palette_key(app: &mut Tern, ev: &mut Event) -> bool {
 		Some(Key::Char('p')) if ctrl_key(ev) => -1,
 		_ => return false,
 	};
-	if let Some(list) = app.palette.handle.and_then(|handle| handle.list(&app.ui)) {
-		let n = list.len(&app.ui);
+	if let Some(list) = handle.list(doc) {
+		let n = list.len(doc);
 		if n > 0 {
-			let selected = list.selected(&app.ui).unwrap_or(0);
+			let selected = list.selected(doc).unwrap_or(0);
 			let next = if delta > 0 {
 				(selected + 1) % n
 			} else {
 				(selected + n - 1) % n
 			};
-			list.select(app, Some(next), stencil_kit::ListboxReveal::Nearest);
+			list.select(doc, Some(next), stencil_kit::ListboxReveal::Nearest);
 		}
 	}
 	true
@@ -2850,14 +3229,13 @@ mod tests {
 		super::open(&mut app);
 		for query in ["help", "docs", "manual", "Help & doc"] {
 			super::set_query(&mut app, query);
+			let rows = app.palette.rows.borrow();
 			assert!(
-				app.palette
-					.source_rows
-					.borrow()
+				rows
 					.iter()
-					.any(|(action, _)| *action == Action::Run(Command::Help)),
+					.any(|row| row.action == Action::Run(Command::Help)),
 				"{query:?}: {:?}",
-				app.palette.source_rows.borrow()
+				rows.iter().map(|row| row.action).collect::<Vec<_>>()
 			);
 		}
 	}
@@ -2874,10 +3252,10 @@ mod tests {
 			super::set_query(app, "theme");
 			let at = |action| {
 				app.palette
-					.source_rows
+					.rows
 					.borrow()
 					.iter()
-					.position(|(candidate, _)| *candidate == action)
+					.position(|row| row.action == action)
 			};
 			(at(Action::Pane(id)), at(Action::Run(Command::Theme)).expect("Change theme…"))
 		};
@@ -2936,19 +3314,20 @@ mod tests {
 	/// scope the `>` left.
 	#[test]
 	fn backspace_on_an_empty_query_undoes_only_a_typed_prompt() {
-		use stencil_ui::{InputEvent, Key, Modifiers, Ui};
+		use stencil_ui::{InputEvent, Key, Modifiers};
 
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		let backspace = |app: &mut Tern| {
-			let input = app.palette.input;
+			let input = app.palette.controller().input;
 			app.ui.focus(input);
-			Ui::handle_input(app, InputEvent::KeyDown {
+			app.ui.handle_input(InputEvent::KeyDown {
 				key:      Key::Backspace,
 				mods:     Modifiers::default(),
 				repeat:   false,
 				physical: Default::default(),
 			});
+			app.drain_deferred();
 		};
 		super::open_commands(&mut app);
 		backspace(&mut app);
@@ -2988,10 +3367,10 @@ mod tests {
 		let devbox = app.session.stage_host("me@devbox").expect("a host");
 		let space = app.session.space;
 		let at = Scope::TABS.iter().position(|&s| s == Scope::Sessions);
-		let tab = app.palette.scopes[at.expect("a Sessions tab")];
+		let tab = app.palette.scope_tabs.tabs[at.expect("a Sessions tab")];
 		let listed = |app: &Tern, action| {
-			let rows = app.palette.source_rows.borrow();
-			rows.iter().position(|(candidate, _)| *candidate == action)
+			let rows = app.palette.rows.borrow();
+			rows.iter().position(|row| row.action == action)
 		};
 
 		hosts::open_pick(&mut app, Pick::NewSession);
@@ -3013,13 +3392,16 @@ mod tests {
 	/// button.
 	#[test]
 	fn the_host_switcher_disconnects_a_remote_host_in_place() {
-		use stencil_ui::{InputEvent, Key, Modifiers, Ui};
+		use stencil_ui::{InputEvent, Key, Modifiers};
 
 		use crate::view::hosts::{self, Pick};
 
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
-		let buttons = |app: &Tern| {
+		let buttons = |app: &mut Tern| {
+			// The palette now mounts its virtual rows on the window's next update.
+			let now = app.ui.now;
+			stencil_window::update(app, now);
 			app.ui
 				.query_all(".tn-pl-item .tn-pl-acts button")
 				.expect("a selector")
@@ -3032,36 +3414,47 @@ mod tests {
 				.collect::<Vec<_>>()
 		};
 		let press = |app: &mut Tern, key: Key, mods: Modifiers| {
-			let input = app.palette.input;
+			let input = app.palette.controller().input;
 			app.ui.focus(input);
 			let physical = Default::default();
-			Ui::handle_input(app, InputEvent::KeyDown { key, mods, repeat: false, physical });
+			app.ui
+				.handle_input(InputEvent::KeyDown { key, mods, repeat: false, physical });
+			app.drain_deferred();
 		};
 		let disconnect = Modifiers { primary: true, shift: true, ..Modifiers::default() };
 
 		let devbox = app.session.stage_host("me@devbox").expect("a host");
 		let buildbox = app.session.stage_host("me@buildbox").expect("a host");
 		hosts::open_pick(&mut app, Pick::Switch);
-		assert_eq!(buttons(&app).len(), 2, "one per remote host, none on this machine's row");
+		let list = app.palette.controller().list(&app.ui).expect("host list");
+		assert_eq!(
+			buttons(&mut app).len(),
+			2,
+			"one per remote host, none on this machine's row: {} options, mounted {:?}, labels {:?}",
+			list.len(&app.ui),
+			app.ui.mounted_items(list.root),
+			app.ui.text_content(list.root)
+		);
 
 		// This machine's row is selected first: the key disconnects nothing.
 		press(&mut app, Key::Backspace, disconnect);
 		assert_eq!(remotes(&app), [devbox, buildbox]);
 
-		let first = buttons(&app)[0];
-		Ui::click(&mut app, first);
+		let first = buttons(&mut app)[0];
+		app.ui.click(first);
+		app.drain_deferred();
 		assert_eq!(remotes(&app), [buildbox], "the click disconnected its row's host only");
-		assert!(app.palette.open, "the switcher stays open");
+		assert!(super::is_open(&app), "the switcher stays open");
 		assert_eq!(app.palette.scope, Scope::Hosts);
-		assert_eq!(buttons(&app).len(), 1, "the list follows");
+		assert_eq!(buttons(&mut app).len(), 1, "the list follows");
 
 		press(&mut app, Key::Down, Modifiers::default());
 		press(&mut app, Key::Backspace, disconnect);
 		assert!(remotes(&app).is_empty(), "the key disconnected the selected remote host");
-		assert!(app.palette.open);
+		assert!(super::is_open(&app));
 
 		app.session.stage_host("me@devbox").expect("a host");
 		hosts::open_pick(&mut app, Pick::Disconnect);
-		assert_eq!(buttons(&app).len(), 0, "rows chosen to disconnect need no button");
+		assert_eq!(buttons(&mut app).len(), 0, "rows chosen to disconnect need no button");
 	}
 }

@@ -1,5 +1,6 @@
 /* sources panel (dt-src-): navigator tree pane, editor tabs, header, code view; the Changes drawer (dt-chg-) */
-.dt-sources {
+@scope (.dt-sources) {
+:scope {
 	display: flex;
 	flex: 1 1 0;
 	min-height: 0;
@@ -235,9 +236,11 @@
 		}
 	}
 }
+}
 
 /* Changes drawer */
-.dt-changes {
+@scope (.dt-changes) {
+:scope {
 	display: flex;
 	flex: 1 1 0;
 	flex-direction: column;
@@ -401,4 +404,5 @@
 			display: none;
 		}
 	}
+}
 }

@@ -58,24 +58,55 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem,
-	banners::sideways,
 	gesture::{SwipeFollow, SwipeStep},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Code, Event, EventKind, Key as UiKey, NodeId, PointerButton, SwipeDirection, SwipeKind, TimerId,
+	Code, Document, Event, EventKind, Key as UiKey, Modifiers, NodeId, PointerButton, Sheet,
+	SwipeDirection, SwipeKind, TimerId,
 	css::{Property as P, TransformFn},
-	ui,
+	sheet, ui,
 };
 use stencil_window::grammar::Grammar;
 
 pub use self::card::{Act, Choice};
 use self::card::{CardNodes, Face, Primary};
-use super::{Tern, commands::Command, inbox, menus, phone, stage, summon, tabbar, vtabs};
+use super::{
+	Tern, banners,
+	commands::Command,
+	inbox, menus, phone,
+	reactive::{self, Change, Phase, Reaction},
+	stage, summon, tabbar, vtabs,
+};
 use crate::{
 	attention::Answer,
 	needs::{Group, Key, Shelf, Stack},
 };
+
+pub(in crate::view) const SHEET: Sheet =
+	sheet!("needs.css", "../../../styles/needs.css", tokens = "styles/sheets.tokens");
+const HOST: &str = "tn-needs";
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Needs>(&mut app.ui, app.needs.stage.root, ());
+}
+
+impl Reaction for Needs {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((HOST, &SHEET));
+	const SKINS: &'static [Sheet] = &[banners::SHEET];
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		let _span = tracing::trace_span!("needs_sync").entered();
+		let home = crate::session::home_dir();
+		sync_surface(app, Shelf::Stage, &home);
+		sync_center_in(app, &home);
+		schedule(app);
+		locate(app);
+	}
+}
 
 /// Most stacks on the stage; more show as one pill.
 pub const MAX_STACKS: usize = 4;
@@ -98,8 +129,8 @@ pub struct Needs {
 	tick:      Option<TimerId>,
 	/// The render at the model's next wake, and when.
 	wake:      Option<(f64, TimerId)>,
-	/// The tab and pane nodes the located card's pane highlights.
-	located:   Vec<NodeId>,
+	/// The tab and pane ids the located card's pane highlights.
+	located:   Option<(Option<u64>, u64)>,
 }
 
 /// Where a selection enters a surface ([`enter`]).
@@ -134,8 +165,6 @@ pub enum Edge {
 struct Surface {
 	/// `.tn-nd`; `NodeId::default()` while unmounted.
 	root:     NodeId,
-	/// What it is mounted into.
-	host:     NodeId,
 	/// The stacks' container.
 	list:     NodeId,
 	/// The "N more" pill (the stage).
@@ -210,25 +239,124 @@ impl Surface {
 	}
 }
 
-/// One stack's nodes and the hand on it.
+/// One stack's nodes.
 #[derive(Debug)]
 struct StackNodes {
 	/// Its group.
-	group:   Group,
+	group: Group,
 	/// `.tn-nd-stack`.
-	root:    NodeId,
+	root:  NodeId,
 	/// Its header (unfolded).
-	head:    NodeId,
+	head:  NodeId,
 	/// The cards' container.
-	cards:   NodeId,
-	/// Whether it shows unfolded, under its header.
-	open:    bool,
+	cards: NodeId,
+}
+
+/// Pointer and two-finger gesture owned by a stack.
+#[derive(Default)]
+struct StackHand {
 	/// A press on it.
 	press:   Option<Press>,
 	/// A two-finger swipe it claimed.
 	swipe:   SwipeFollow<()>,
 	/// A drag just let go of it: the click its release makes is no click.
 	dragged: bool,
+}
+
+/// Which keys the surface must claim before dispatching its command.
+#[derive(Clone, Copy, Default)]
+struct NeedsKeyState {
+	has_sel:   bool,
+	has_stops: bool,
+}
+
+#[derive(Clone)]
+enum Action {
+	OpenCenter,
+	Fold(Group),
+	LaterGroup(Group),
+	Body(Key),
+	Go(Key),
+	Hover(Key, bool),
+	Later(Key),
+	Expand(Key),
+	Options(Key, Option<(f32, f32)>),
+	Row(Key, usize),
+	Run(Key, Act),
+	Key(UiKey, Modifiers, NodeId),
+	Tick,
+	Wake,
+}
+
+fn dispatch(app: &mut Tern, shelf: Shelf, root: NodeId, action: Action) {
+	if surface(app, shelf).root != root || !app.ui.contains(root) {
+		return;
+	}
+	match action {
+		Action::OpenCenter => inbox::open(app, inbox::Select::Needs),
+		Action::Fold(group) => fold(app, shelf, group),
+		Action::LaterGroup(group) => later_group(app, shelf, group),
+		Action::Body(front) => body(app, shelf, front),
+		Action::Go(front) => {
+			if armed(app, shelf, front) && !plate(app, shelf, front) {
+				go_to(app, shelf, front.pane());
+			}
+		},
+		Action::Hover(front, over) => {
+			if over && plate(app, shelf, front) {
+				return;
+			}
+			let sf = surface_mut(app, shelf);
+			if over {
+				sf.hover = Some(front);
+			} else if sf.hover == Some(front) {
+				sf.hover = None;
+			}
+			locate(app);
+		},
+		Action::Later(front) => {
+			if armed(app, shelf, front) {
+				match folded_front(app, shelf, front) {
+					Some(group) => later_group(app, shelf, group),
+					None => later_card(app, shelf, front),
+				}
+			}
+		},
+		Action::Expand(front) => {
+			if armed(app, shelf, front) {
+				toggle_expand(app, shelf, front, false);
+			}
+		},
+		Action::Options(front, at) => {
+			if at.is_some() || armed(app, shelf, front) {
+				options(app, shelf, front, at);
+			}
+		},
+		Action::Row(front, i) => pick_row(app, shelf, front, i),
+		Action::Run(front, act) => {
+			if armed(app, shelf, front) {
+				run(app, shelf, front, act);
+			}
+		},
+		Action::Key(k, m, target) => {
+			let edge = key(app, shelf, k, m, target);
+			if edge == Edge::Out && shelf == Shelf::Stage {
+				give_back(app);
+			}
+			if shelf == Shelf::Center && matches!(edge, Edge::Above | Edge::Below | Edge::Out) {
+				inbox::needs_edge(app, edge);
+			}
+		},
+		Action::Tick => {
+			app.needs.tick = None;
+			tick(app);
+			schedule(app);
+		},
+		Action::Wake => {
+			app.needs.wake = None;
+			app.render();
+		},
+	}
 }
 
 /// A press on a stack.
@@ -238,8 +366,9 @@ struct Press {
 	x0:       f32,
 	/// Where it went down (window px).
 	y0:       f32,
-	/// Past the slop: sideways (the stack follows) or not.
-	sideways: Option<bool>,
+	/// Once the gesture arena gave the stack the press: sideways (it
+	/// follows).
+	sideways: bool,
 }
 
 /// The surface on `shelf`.
@@ -262,24 +391,34 @@ const fn surface_mut(app: &mut Tern, shelf: Shelf) -> &mut Surface {
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div id="needs" class="tn-nd stage" role="region" aria-label={tr!("stage.needs.needs_you")} tabindex="-1" hidden>
-			<div ref=ghosts class="tn-nd-ghosts" aria-hidden="true"/>
-			<div ref=list class="tn-nd-list" role="list"/>
-			<button ref=more class="tn-nd-pill" tabindex="-1" hidden/>
+	let mut root = NodeId::default();
+	let mut ghosts = NodeId::default();
+	let mut list = NodeId::default();
+	let mut more = NodeId::default();
+	ui!(retain ui, body =>
+		<div ref={&mut root} id="needs" class="tn-nd stage" role="region" aria-label={tr!("stage.needs.needs_you")} tabindex="-1" hidden>
+			<div ref={&mut ghosts} class="tn-nd-ghosts" aria-hidden="true"/>
+			<div ref={&mut list} class="tn-nd-list" role="list"/>
+			<button ref={&mut more} class="tn-nd-pill" tabindex="-1" on:click={Action::OpenCenter} hidden/>
 		</div>
 	);
-	ui.set_native_hole(r.more, true);
-	ui.on(r.more, EventKind::Click, |app: &mut Tern, _| {
-		inbox::open(app, inbox::Select::Needs);
-	});
-	wire_root(app, Shelf::Stage, r.root);
+	ui.set_native_hole(more, true);
+	// Over the stage in its tier, under every menu, sheet and modal; a
+	// passive notice, never what Escape closes.
+	ui.show_top_layer(
+		root,
+		stencil_ui::top_layer::LayerTier::StageOverlay,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	ui.set_layer_key_scope(root, stencil_ui::top_layer::KeyScope::Passive);
+	// Presenting shows it: empty, it waits hidden for its first stack.
+	ui.set_attr(root, "hidden", true);
+	wire_root(ui, Shelf::Stage, root);
 	app.needs.stage = Surface {
-		root: r.root,
-		host: body,
-		list: r.list,
-		more: Some(r.more),
-		motion: motion::Motion::on(r.ghosts),
+		root,
+		list,
+		more: Some(more),
+		motion: motion::Motion::on(ghosts),
 		..Surface::default()
 	};
 }
@@ -287,48 +426,44 @@ pub fn mount(app: &mut Tern) {
 /// Mounts the Center's surface into `host`.
 fn mount_center(app: &mut Tern, host: NodeId) {
 	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
+	let mut ghosts = NodeId::default();
+	let mut list = NodeId::default();
+	let root = ui!(retain ui, host =>
 		<div class="tn-nd center" tabindex="-1">
-			<div ref=ghosts class="tn-nd-ghosts" aria-hidden="true"/>
-			<div ref=list class="tn-nd-list" role="list" aria-label={tr!("stage.needs.needs_you")}/>
+			<div ref={&mut ghosts} class="tn-nd-ghosts" aria-hidden="true"/>
+			<div ref={&mut list} class="tn-nd-list" role="list" aria-label={tr!("stage.needs.needs_you")}/>
 		</div>
 	);
-	wire_root(app, Shelf::Center, r.root);
-	app.needs.center = Surface {
-		root: r.root,
-		host,
-		list: r.list,
-		motion: motion::Motion::on(r.ghosts),
-		..Surface::default()
-	};
+	ui.attach_component_sheets(root, HOST, &[SHEET, banners::SHEET]);
+	wire_root(ui, Shelf::Center, root);
+	app.needs.center =
+		Surface { root, list, motion: motion::Motion::on(ghosts), ..Surface::default() };
 }
 
 /// The keys reaching a surface's root, or a card's button or field in it.
-fn wire_root(app: &mut Tern, shelf: Shelf, root: NodeId) {
-	app.ui
-		.on(root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-			let edge = key(app, shelf, ev);
-			if shelf == Shelf::Center && matches!(edge, Edge::Above | Edge::Below | Edge::Out) {
-				inbox::needs_edge(app, edge);
-			}
-		});
-}
-
-/// Brings the stage's stacks and the Center's section up to the model (after
-/// the model synced), then the clocks' tick, the model's wake and the
-/// located pane.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("needs_sync").entered();
-	let home = crate::session::home_dir();
-	sync_surface(app, Shelf::Stage, &home);
-	sync_center_in(app, &home);
-	schedule(app);
-	locate(app);
+fn wire_root(ui: &mut Document, shelf: Shelf, root: NodeId) {
+	ui.set_state(root, NeedsKeyState::default());
+	ui.on_action(root, move |doc, action: &Action| {
+		let action = action.clone();
+		super::defer(doc, move |app| dispatch(app, shelf, root, action));
+		true
+	});
+	ui.on(root, EventKind::KeyDown, move |doc, ev| {
+		let Some(k) = ev.key else {
+			return;
+		};
+		let m = ev.mods;
+		let target = ev.target;
+		if !key_should_dispatch(doc, shelf, root, k, m, target, ev) {
+			return;
+		}
+		doc.emit(root, Action::Key(k, m, target));
+	});
 }
 
 /// Mounts the Center's Needs you surface into [`inbox::needs_host`] (again
 /// when the host changed) and brings it up to the model; drops it while the
-/// Center is closed. The Center calls it as it syncs.
+/// Center is closed. Opening calls this before handing over the keys.
 pub fn sync_center(app: &mut Tern) {
 	let home = crate::session::home_dir();
 	sync_center_in(app, &home);
@@ -339,7 +474,7 @@ pub fn sync_center(app: &mut Tern) {
 fn sync_center_in(app: &mut Tern, home: &std::path::Path) {
 	let c = &app.needs.center;
 	if let Some(host) = inbox::needs_host(app) {
-		if !c.mounted() || c.host != host || !app.ui.contains(c.root) {
+		if !c.mounted() || !app.ui.contains(c.root) || app.ui.parent(c.root) != Some(host) {
 			if c.mounted() && app.ui.contains(c.root) {
 				app.ui.remove(c.root);
 			}
@@ -378,7 +513,8 @@ fn sync_surface(app: &mut Tern, shelf: Shelf, home: &std::path::Path) {
 		0
 	};
 	let had = surface(app, shelf).sel.is_some();
-	{
+	let had_focus = focused_in(app, shelf);
+	let previous = {
 		let sf = surface_mut(app, shelf);
 		sf.unfolded
 			.retain(|g| stacks.iter().any(|st| st.group == *g && st.cards.len() > 1));
@@ -396,21 +532,29 @@ fn sync_surface(app: &mut Tern, shelf: Shelf, home: &std::path::Path) {
 		}
 		sf.sel = sel;
 		sf.hover = sf.hover.and_then(front);
-		sf.shown = stacks;
+		let previous = std::mem::replace(&mut sf.shown, stacks);
 		sf.overflow = overflow;
 		// What was selected went: the selection takes the first stop.
 		if had && sf.sel.is_none() {
 			sf.sel = sf.stops().first().copied();
 		}
-	}
+		previous
+	};
 	let plan = plan(app, shelf, home);
 	// Only a change to what is laid out moves anything: where things show is
 	// read before it, and they travel from there after it.
 	let shape = motion::shape(&plan);
 	let before = motion::changes(app, shelf, &shape).then(|| motion::before(app, shelf, &shape));
-	let cue = apply(app, shelf, plan);
+	let cue = apply(app, shelf, plan, &previous);
 	let sf = surface(app, shelf);
 	let (root, empty) = (sf.root, sf.shown.is_empty());
+	if had_focus && app.ui.focused().is_none() {
+		if !empty {
+			app.ui.focus(root);
+		} else if shelf == Shelf::Center {
+			inbox::focus_list(app);
+		}
+	}
 	if shelf == Shelf::Stage {
 		// What leaves the stage still shows on it, except under the Center:
 		// its cards are the column's then, the stage's go at once.
@@ -429,7 +573,7 @@ fn sync_surface(app: &mut Tern, shelf: Shelf, home: &std::path::Path) {
 			app.ui.set_attr(more, "hidden", overflow == 0);
 		}
 		// Nothing left to hold the keys: they go back to the pane.
-		if empty && focused_in(app, Shelf::Stage) {
+		if empty && had_focus {
 			app.needs.stage.sel = None;
 			app.ui.blur();
 			stage::focus_grid(app);
@@ -466,7 +610,7 @@ fn plan(app: &Tern, shelf: Shelf, home: &std::path::Path) -> Plan {
 
 /// Shows `plan` on surface `shelf` (what it no longer holds left already,
 /// [`motion::before`]); what came with it, for the motion.
-fn apply(app: &mut Tern, shelf: Shelf, plan: Plan) -> motion::Cue {
+fn apply(app: &mut Tern, shelf: Shelf, plan: Plan, previous: &[Stack]) -> motion::Cue {
 	let now = app.ui.now;
 	let quiet = summon::typing(app);
 	let list = surface(app, shelf).list;
@@ -488,7 +632,7 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan) -> motion::Cue {
 		};
 		let (root, head, holder, was_open) = {
 			let st = &surface(app, shelf).stacks[at];
-			(st.root, st.head, st.cards, st.open)
+			(st.root, st.head, st.cards, app.ui.has_class(st.root, "open"))
 		};
 		order.push(root);
 		let multi = cards.len() > 1;
@@ -501,7 +645,6 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan) -> motion::Cue {
 		ui.toggle_class(root, "deep", folded && cards.len() > 2);
 		if open != was_open {
 			let fresh = cue.stacks.contains(&group);
-			surface_mut(app, shelf).stacks[at].open = open;
 			if !fresh {
 				cue.toggled.push((group, open));
 			}
@@ -515,19 +658,20 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan) -> motion::Cue {
 			tr!("stage.needs.stack_label", name = group.name().as_ref(), count = count),
 		);
 		ui.set_attr(root, "aria-expanded", if folded { "false" } else { "true" });
+		let old_count = previous
+			.iter()
+			.find(|st| st.group == group)
+			.map_or(0, |st| st.cards.iter().map(|card| card.keys.len()).sum::<usize>());
 		let mut wanted = Vec::with_capacity(cards.len());
 		for (ci, (front, face)) in cards.into_iter().enumerate() {
 			let fresh = !surface(app, shelf).cards.contains_key(&front);
 			if fresh {
 				let c = card::mount(&mut app.ui, holder, front, now + ARM_MS);
 				app.ui.toggle_class(c.root, "quiet", quiet);
-				wire_card(app, shelf, &c);
 				surface_mut(app, shelf).cards.insert(front, c);
 				arm_later(app, shelf, front, ARM_MS);
 				cue.cards.push(front);
 			}
-			let rows = face.rows.clone();
-			let (expanded, count) = (face.expanded, face.count);
 			let Needs { model, stage, center, .. } = &mut *app.needs;
 			let sf = match shelf {
 				Shelf::Stage => stage,
@@ -544,32 +688,20 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan) -> motion::Cue {
 				app.ui.remove_class(c.root, "armed");
 			}
 			app.ui.toggle_class(c.root, "front", folded && ci == 0);
-			c.plate = folded && ci > 0;
+			let is_plate = folded && ci > 0;
+			c.plate = is_plate;
+			app.ui.toggle_class(c.root, "plate", is_plate);
 			// Its depth as an edge of a folded stack: the first, the second,
 			// or unseen under them.
 			app.ui.toggle_class(c.root, "e1", folded && ci == 1);
 			app.ui.toggle_class(c.root, "e2", folded && ci == 2);
 			app.ui.toggle_class(c.root, "far", folded && ci > 2);
-			let was = c.shown.as_ref().map(|f| (f.expanded, f.count));
-			// A card opening fills its rows anew: closed, they stayed under
-			// its fold.
-			let rebuild = card::rows_changed(c, &rows) || (expanded && !was.is_some_and(|w| w.0));
-			card::fill(&mut app.ui, c, face);
+			let count_node = card::patch(&mut app.ui, c, &face, shelf == Shelf::Stage);
 			if let Some(item) = model.item(front) {
 				card::tick(&mut app.ui, c, item, now);
 			}
-			// A card joined the folded stack it fronts: its count bumps.
-			if !fresh && !quiet && !was_open && was.is_some_and(|w| count > w.1) {
-				motion::bump(&mut app.ui, c.count);
-			}
-			if rebuild {
-				if expanded {
-					mount_rows(app, shelf, front, &rows);
-				} else {
-					// Closing, the rows stay under the fold, out of the keys'
-					// reach.
-					c.row_btns.clear();
-				}
+			if !fresh && !quiet && !was_open && face.count > old_count {
+				motion::bump(&mut app.ui, count_node);
 			}
 			if moved {
 				arm_later(app, shelf, front, ARM_MS);
@@ -596,175 +728,64 @@ fn apply(app: &mut Tern, shelf: Shelf, plan: Plan) -> motion::Cue {
 /// hand on it.
 fn mount_stack(app: &mut Tern, shelf: Shelf, list: NodeId, group: Group) -> StackNodes {
 	let ui = &mut app.ui;
-	let r = ui!(ui, list =>
+	let root = ui.create(stencil_ui::Tag::Div);
+	ui.append(list, root);
+	let mut head = NodeId::default();
+	let mut all = NodeId::default();
+	let mut cards = NodeId::default();
+	ui!(patch ui, root =>
 		<div class="tn-nd-stack" role="listitem">
-			<div ref=head class="tn-nd-head" hidden>
+			<div ref={&mut head} class="tn-nd-head" hidden>
 				<span class="tn-nd-hn">{group.name().into_owned()}</span>
-				<button ref=less class="tn-nd-less" tabindex="-1">{tr!("stage.needs.show_less")}</button>
-				<button ref=all class="tn-nd-all" tabindex="-1" aria-label={tr!("stage.needs.later_all")} title={tr!("stage.needs.later_all")}><i:x/></button>
+				<button class="tn-nd-less" tabindex="-1" on:click={Action::Fold(group)}>{tr!("stage.needs.show_less")}</button>
+				<button ref={&mut all} class="tn-nd-all" tabindex="-1" aria-label={tr!("stage.needs.later_all")}
+					title={tr!("stage.needs.later_all")} on:click={Action::LaterGroup(group)}><i:x/></button>
 			</div>
-			<div ref=cards class="tn-nd-cards" role="list"/>
+			<div ref={&mut cards} class="tn-nd-cards" role="list"/>
 		</div>
 	);
-	ui.add_class(r.root, &format!("g-{}", group.key()));
-	ui.set_attr(r.root, "data-group", group.key());
+	ui.add_class(root, &format!("g-{}", group.key()));
+	ui.set_attr(root, "data-group", group.key());
 	if shelf == Shelf::Stage {
-		ui.set_native_hole(r.root, true);
-		ui.set_native_hole(r.all, true);
+		ui.set_native_hole(root, true);
+		ui.set_native_hole(all, true);
 	}
-	ui.on(r.less, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		fold(app, shelf, group);
+	// The arena gives the stack a press going sideways past the slop, over
+	// the tap of the card under it and a scroller's pan.
+	ui.set_attr(root, "data-gesture-drag", "x");
+	ui.set_state(root, StackHand::default());
+	ui.on(root, EventKind::PointerDown, move |doc, ev| {
+		press(doc, root, ev);
 	});
-	ui.on(r.all, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		later_group(app, shelf, group);
+	ui.on(root, EventKind::PointerMove, move |doc, ev| {
+		drag(doc, root, ev);
 	});
-	let root = r.root;
-	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		press(app, shelf, group, ev);
+	ui.on(root, EventKind::PointerUp, move |doc, ev| {
+		release(doc, group, root, ev);
 	});
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		drag(app, shelf, group, ev);
+	ui.on(root, EventKind::PointerCancel, move |doc, _| {
+		cancel_press(doc, root);
 	});
-	ui.on(root, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| {
-		release(app, shelf, group, ev);
+	ui.on(root, EventKind::Swipe, move |doc, ev| {
+		swipe(doc, group, root, ev);
 	});
-	ui.on(root, EventKind::PointerCancel, move |app: &mut Tern, _| {
-		if stack_mut(app, shelf, group)
-			.and_then(|st| st.press.take())
-			.is_some()
-		{
-			spring(app, shelf, group);
-		}
-	});
-	ui.on(root, EventKind::Swipe, move |app: &mut Tern, ev: &mut Event| {
-		swipe(app, shelf, group, ev);
-	});
-	StackNodes {
-		group,
-		root,
-		head: r.head,
-		cards: r.cards,
-		open: false,
-		press: None,
-		swipe: SwipeFollow::new(),
-		dragged: false,
-	}
-}
-
-/// Card `c`'s handlers: its body peeks (unfolds its folded stack), a double
-/// click goes to its tab, the pointer resting locates it, its buttons, a
-/// secondary press opens Options. A card standing behind a folded front is
-/// its stack's edge: a click on it unfolds the stack, nothing else.
-fn wire_card(app: &mut Tern, shelf: Shelf, c: &CardNodes) {
-	let key = c.key;
-	let ui = &mut app.ui;
-	if shelf == Shelf::Stage {
-		ui.set_native_hole(c.x, true);
-	}
-	ui.on(c.face, EventKind::Click, move |app: &mut Tern, _| body(app, shelf, key));
-	ui.on(c.face, EventKind::DblClick, move |app: &mut Tern, _| {
-		if armed(app, shelf, key) && !plate(app, shelf, key) {
-			go_to(app, shelf, key.pane());
-		}
-	});
-	ui.on(c.root, EventKind::PointerEnter, move |app: &mut Tern, _| {
-		if plate(app, shelf, key) {
-			return;
-		}
-		surface_mut(app, shelf).hover = Some(key);
-		locate(app);
-	});
-	ui.on(c.root, EventKind::PointerLeave, move |app: &mut Tern, _| {
-		let sf = surface_mut(app, shelf);
-		if sf.hover == Some(key) {
-			sf.hover = None;
-		}
-		locate(app);
-	});
-	ui.on(c.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		if ev.button == PointerButton::Secondary && !plate(app, shelf, key) {
-			ev.prevent();
-			ev.stop();
-			options(app, shelf, key, Some((ev.x, ev.y)));
-		}
-	});
-	ui.on(c.x, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		if !armed(app, shelf, key) {
-			return;
-		}
-		// A folded stack's × puts all of it off.
-		match folded_front(app, shelf, key) {
-			Some(group) => later_group(app, shelf, group),
-			None => later_card(app, shelf, key),
-		}
-	});
-	ui.on(c.more, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		if armed(app, shelf, key) {
-			toggle_expand(app, shelf, key, false);
-		}
-	});
-	ui.on(c.opt, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		if armed(app, shelf, key) {
-			options(app, shelf, key, None);
-		}
-	});
-	ui.on(c.reply, EventKind::Click, |_: &mut Tern, ev: &mut Event| ev.stop());
-}
-
-/// Mounts card `front`'s answer rows (`rows`), each picking its own.
-fn mount_rows(app: &mut Tern, shelf: Shelf, front: Key, rows: &[Choice]) {
-	let Some(holder) = surface(app, shelf).cards.get(&front).map(|c| c.rows) else {
-		return;
-	};
-	let ui = &mut app.ui;
-	ui.clear_children(holder);
-	let mut btns = Vec::with_capacity(rows.len());
-	for (i, row) in rows.iter().enumerate() {
-		let numbered = row.keys.chars().all(|ch| ch.is_ascii_digit()) && !row.keys.is_empty();
-		let r = ui!(ui, holder =>
-			<button class="tn-nd-row" tabindex="-1">
-				<span ref=n class="tn-nd-rn" aria-hidden="true" hidden/>
-				<span class="tn-nd-rl">{row.label.clone()}</span>
-				<span ref=hint class="tn-nd-rh" aria-hidden="true" hidden/>
-			</button>
-		);
-		if numbered {
-			ui.set_text(r.n, &row.keys);
-			ui.set_attr(r.n, "hidden", false);
-			ui.add_class(r.root, "numbered");
-		} else if !row.keys.is_empty() {
-			ui.set_text(r.hint, &row.keys);
-			ui.set_attr(r.hint, "hidden", false);
-		}
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			ev.stop();
-			pick_row(app, shelf, front, i);
-		});
-		btns.push(r.root);
-	}
-	if let Some(c) = surface_mut(app, shelf).cards.get_mut(&front) {
-		c.row_btns = btns;
-	}
+	StackNodes { group, root, head, cards }
 }
 
 /// Card `front` takes presses `after` ms from now (`.armed`).
 fn arm_later(app: &mut Tern, shelf: Shelf, front: Key, after: f64) {
-	app.ui.after(after, move |app: &mut Tern| {
-		let now = app.ui.now;
-		if let Some(c) = surface(app, shelf)
-			.cards
-			.get(&front)
-			.filter(|c| c.armed_at <= now + 1.0)
-		{
-			let root = c.root;
-			app.ui.add_class(root, "armed");
-		}
+	let Some(root) = surface(app, shelf).cards.get(&front).map(|c| c.root) else {
+		return;
+	};
+	struct Arming(TimerId);
+	if let Some(timer) = app.ui.take_state::<Arming>(root) {
+		app.ui.cancel_timer_for(root, timer.0);
+	}
+	let timer = app.ui.after_for(root, after, move |doc| {
+		let _ = doc.take_state::<Arming>(root);
+		doc.add_class(root, "armed");
 	});
+	app.ui.set_state(root, Arming(timer));
 }
 
 /// Whether card `front` stands behind a folded stack's front, as its edge.
@@ -791,12 +812,21 @@ fn restyle(app: &mut Tern, shelf: Shelf) {
 		Shelf::Stage => &needs.stage,
 		Shelf::Center => &needs.center,
 	};
+	let has_sel = sf.sel.is_some();
+	let has_stops = !sf.shown.is_empty();
+	let root = sf.root;
+	if root != NodeId::default() {
+		ui.set_state(root, NeedsKeyState { has_sel, has_stops });
+	}
 	let (sel, row) = (sf.sel, sf.row);
 	for (&k, c) in &sf.cards {
 		let on = sel == Some(k);
 		ui.toggle_class(c.root, "sel", on);
-		for (i, &b) in c.row_btns.iter().enumerate() {
-			ui.toggle_class(b, "hl", on && row == Some(i));
+		if let Some(holder) = card::answers_host(ui, c) {
+			for i in 0..ui.children(holder).len() {
+				let button = ui.children(holder)[i];
+				ui.toggle_class(button, "hl", on && row == Some(i));
+			}
 		}
 	}
 	// The Center holds the keys itself: its selection here always shows.
@@ -805,11 +835,31 @@ fn restyle(app: &mut Tern, shelf: Shelf) {
 	locate(app);
 }
 
+/// The DOM nodes representing `target`'s tab and pane (bar tab, vertical
+/// tab row, visible pane root).
+fn locate_nodes(app: &Tern, target: Option<(Option<u64>, u64)>) -> Vec<NodeId> {
+	let Some((tab, pane)) = target else {
+		return Vec::new();
+	};
+	let mut nodes = Vec::new();
+	if let Some(tab) = tab {
+		nodes.extend(
+			tabbar::tab_nodes(app)
+				.into_iter()
+				.filter(|&(id, _)| id == tab)
+				.map(|(_, n)| n),
+		);
+		nodes.extend(vtabs::row(app, tab));
+	}
+	nodes.extend(app.stage.pane_root(pane));
+	nodes
+}
+
 /// Highlights where the card the pointer rests on (else the selected one,
 /// while the keys are in its surface) lives: its tab in the bar and the
 /// vertical list, and its pane when visible.
 fn locate(app: &mut Tern) {
-	let pane = app
+	let target = app
 		.needs
 		.stage
 		.hover
@@ -820,32 +870,26 @@ fn locate(app: &mut Tern) {
 				.find(|&s| focused_in(app, s))
 				.and_then(|s| surface(app, s).sel)
 		})
-		.map(Key::pane);
-	let mut nodes = Vec::new();
-	if let Some(pane) = pane {
-		if let Some(tab) = app.session.pane_tab(pane).map(|t| t.id) {
-			nodes.extend(
-				tabbar::tab_nodes(app)
-					.into_iter()
-					.filter(|&(id, _)| id == tab)
-					.map(|(_, n)| n),
-			);
-			nodes.extend(vtabs::row(app, tab));
+		.map(|key| {
+			let pane = key.pane();
+			(app.session.pane_tab(pane).map(|t| t.id), pane)
+		});
+	let prev = std::mem::replace(&mut app.needs.located, target);
+	if prev == target {
+		for n in locate_nodes(app, target) {
+			app.ui.add_class(n, "tn-nd-locate");
 		}
-		nodes.extend(app.stage.pane_root(pane));
-	}
-	if nodes == app.needs.located {
 		return;
 	}
-	for n in std::mem::take(&mut app.needs.located) {
-		if app.ui.contains(n) {
+	let next = locate_nodes(app, target);
+	for n in locate_nodes(app, prev) {
+		if !next.contains(&n) && app.ui.contains(n) {
 			app.ui.remove_class(n, "tn-nd-locate");
 		}
 	}
-	for &n in &nodes {
+	for n in next {
 		app.ui.add_class(n, "tn-nd-locate");
 	}
-	app.needs.located = nodes;
 }
 
 /// Arms the clocks' tick while any shows, and a render at the model's next
@@ -867,23 +911,22 @@ fn schedule(app: &mut Tern) {
 			.chain(expanded)
 			.min_by(f64::total_cmp);
 		if let Some(ms) = next {
-			let timer = app.ui.after(ms.max(16.0), |app: &mut Tern| {
-				app.needs.tick = None;
-				tick(app);
-				schedule(app);
+			let owner = app.needs.stage.root;
+			let timer = app.ui.after_for(owner, ms.max(16.0), move |doc| {
+				doc.emit(owner, Action::Tick);
 			});
 			app.needs.tick = Some(timer);
 		}
 	}
 	let wake = app.needs.model.next_wake(now);
 	if app.needs.wake.map(|(at, _)| at) != wake {
+		let owner = app.needs.stage.root;
 		if let Some((_, timer)) = app.needs.wake.take() {
-			app.ui.cancel_timer(timer);
+			app.ui.cancel_timer_for(owner, timer);
 		}
 		if let Some(at) = wake {
-			let timer = app.ui.after(at - now, |app: &mut Tern| {
-				app.needs.wake = None;
-				app.render();
+			let timer = app.ui.after_for(owner, at - now, move |doc| {
+				doc.emit(owner, Action::Wake);
 			});
 			app.needs.wake = Some((at, timer));
 		}
@@ -893,6 +936,10 @@ fn schedule(app: &mut Tern) {
 /// The clocks' tick: every card's clock, eyebrow and tone, and an expanded
 /// card's preview.
 fn tick(app: &mut Tern) {
+	// The popover can finish exiting between presentation turns.
+	if app.needs.center.mounted() && !app.ui.contains(app.needs.center.root) {
+		app.needs.center = Surface::default();
+	}
 	if [&app.needs.stage, &app.needs.center]
 		.into_iter()
 		.any(|sf| sf.expanded.is_some())
@@ -907,7 +954,10 @@ fn tick(app: &mut Tern) {
 	let now = app.ui.now;
 	let Needs { model, stage, center, .. } = &mut *app.needs;
 	for sf in [stage, center] {
-		for c in sf.cards.values_mut() {
+		if sf.expanded.is_some() {
+			continue;
+		}
+		for c in sf.cards.values() {
 			if let Some(item) = model.item(c.key) {
 				card::tick(&mut app.ui, c, item, now);
 			}
@@ -923,7 +973,7 @@ pub fn place(app: &mut Tern) {
 	if !app.ui.contains(root) {
 		return;
 	}
-	let banners = app.ui.rect_now(super::banners::root(app));
+	let banners = app.ui.rect_now(super::banners::root(app)).raw();
 	let below = if banners.h > 0.0 {
 		Some(banners.y + banners.h)
 	} else {
@@ -954,8 +1004,13 @@ fn focused_in(app: &Tern, shelf: Shelf) -> bool {
 }
 
 /// Whether `node` is `root` or inside it.
+fn within_doc(doc: &Document, node: NodeId, root: NodeId) -> bool {
+	node == root || doc.ancestors(node).any(|n| n == root)
+}
+
+/// Whether `node` is `root` or inside it.
 fn within(app: &Tern, node: NodeId, root: NodeId) -> bool {
-	node == root || app.ui.ancestors(node).any(|n| n == root)
+	within_doc(&app.ui, node, root)
 }
 
 /// Puts the keys in the stage's stacks, the first stack's front card
@@ -1030,26 +1085,79 @@ fn give_back(app: &mut Tern) {
 	stage::focus_grid(app);
 }
 
-/// Handles a key in surface `shelf`; see the module docs.
-///
-/// It reaches the surface's root, a card's button or field, or comes from
-/// the Center's list handing it on. Prevents and stops what it took. On the
-/// stage it gives the keys back itself on [`Edge::Out`] and stays put at its
-/// ends.
-pub fn key(app: &mut Tern, shelf: Shelf, ev: &mut Event) -> Edge {
-	let Some(k) = ev.key else {
-		return Edge::Ignored;
-	};
-	let m = ev.mods;
-	if m.alt || m.secondary || !surface(app, shelf).mounted() {
-		return Edge::Ignored;
+/// Returns whether `ev` should be dispatched to [`key_code`], applying
+/// `ev.prevent()`/`ev.stop()` synchronously.
+fn key_should_dispatch(
+	doc: &Document,
+	shelf: Shelf,
+	root: NodeId,
+	k: UiKey,
+	m: Modifiers,
+	target: NodeId,
+	ev: &mut Event,
+) -> bool {
+	if m.alt || m.secondary {
+		return false;
 	}
+	let st = doc
+		.state::<NeedsKeyState>(root)
+		.copied()
+		.unwrap_or_default();
+	if !st.has_sel {
+		let (take, dispatch) = match k {
+			UiKey::Up | UiKey::Down | UiKey::Home | UiKey::End if !m.primary => {
+				(st.has_stops, st.has_stops)
+			},
+			UiKey::Escape if shelf == Shelf::Stage => (true, true),
+			UiKey::Escape => (false, true),
+			_ => (false, false),
+		};
+		if take {
+			ev.prevent();
+			ev.stop();
+		}
+		return dispatch;
+	}
+	let inside = target != root && within_doc(doc, target, root);
+	let field = inside && doc.has_class(target, "tn-nd-reply");
+	let button = inside && !field;
+	let take = takes_card_key(k, m, field, button);
+	if take {
+		ev.prevent();
+		ev.stop();
+	}
+	take
+}
+
+/// The list and a focused control use the same synchronous key gate,
+/// before a typed command can be delivered to the pane.
+pub(super) fn takes_card_key(k: UiKey, m: Modifiers, field: bool, button: bool) -> bool {
+	match k {
+		UiKey::Escape if m == Default::default() => true,
+		UiKey::Tab | UiKey::Down | UiKey::Up if !m.primary => true,
+		UiKey::Home | UiKey::End if !field => true,
+		UiKey::Space if !field && !button => true,
+		UiKey::Right | UiKey::Left if !field => true,
+		UiKey::Enter if m.primary => true,
+		UiKey::Enter if button => false,
+		UiKey::Enter => true,
+		UiKey::Char('p' | 'P' | 'o' | 'O') if !m.primary && !field => true,
+		UiKey::F(10) if m.shift && !m.primary => true,
+		UiKey::Other(Code::ContextMenu) => true,
+		UiKey::Char('1'..='9') if !m.primary && !field => true,
+		UiKey::Backspace | UiKey::Delete if !field => true,
+		_ => false,
+	}
+}
+
+/// A key delivered by the surface or the Center's keyboard owner.
+pub(super) fn key(app: &mut Tern, shelf: Shelf, k: UiKey, m: Modifiers, target: NodeId) -> Edge {
 	let root = surface(app, shelf).root;
-	let inside = ev.target != root && within(app, ev.target, root);
-	let field = inside && app.ui.has_class(ev.target, "tn-nd-reply");
+	let inside = target != root && within(app, target, root);
+	let field = inside && app.ui.has_class(target, "tn-nd-reply");
 	let button = inside && !field;
 	let Some(sel) = surface(app, shelf).sel else {
-		let edge = match k {
+		return match k {
 			UiKey::Up | UiKey::Down | UiKey::Home | UiKey::End if !m.primary => {
 				if enter(app, shelf, At::First) {
 					Edge::Handled
@@ -1057,20 +1165,11 @@ pub fn key(app: &mut Tern, shelf: Shelf, ev: &mut Event) -> Edge {
 					Edge::Ignored
 				}
 			},
-			UiKey::Escape if shelf == Shelf::Stage => {
-				give_back(app);
-				Edge::Out
-			},
 			UiKey::Escape => Edge::Out,
 			_ => Edge::Ignored,
 		};
-		if edge == Edge::Handled || (edge == Edge::Out && shelf == Shelf::Stage) {
-			ev.prevent();
-			ev.stop();
-		}
-		return edge;
 	};
-	let edge = match k {
+	match k {
 		UiKey::Escape if m == Default::default() => escape(app, shelf, sel, inside),
 		UiKey::Tab if !m.primary => {
 			tab(app, shelf, sel, m.shift);
@@ -1111,7 +1210,7 @@ pub fn key(app: &mut Tern, shelf: Shelf, ev: &mut Event) -> Edge {
 			}
 			Edge::Handled
 		},
-		UiKey::Enter if button => return Edge::Ignored,
+		UiKey::Enter if button => Edge::Ignored,
 		UiKey::Enter if field => {
 			submit(app, shelf, sel);
 			Edge::Handled
@@ -1174,24 +1273,7 @@ pub fn key(app: &mut Tern, shelf: Shelf, ev: &mut Event) -> Edge {
 			Edge::Handled
 		},
 		_ => Edge::Ignored,
-	};
-	match edge {
-		Edge::Handled => {
-			ev.prevent();
-			ev.stop();
-		},
-		Edge::Out if shelf == Shelf::Stage => {
-			give_back(app);
-			ev.prevent();
-			ev.stop();
-		},
-		Edge::Above | Edge::Below | Edge::Out => {
-			ev.prevent();
-			ev.stop();
-		},
-		Edge::Ignored => {},
 	}
-	edge
 }
 
 /// Esc with card `sel` selected: a button or field gives the keys back to
@@ -1240,9 +1322,9 @@ fn focus_home(app: &mut Tern, shelf: Shelf) {
 fn step(app: &mut Tern, shelf: Shelf, sel: Key, down: bool) -> Edge {
 	let sf = surface(app, shelf);
 	let rows = if sf.expanded == Some(sel) {
-		sf.cards
-			.get(&sel)
-			.map_or(0, |c| c.row_btns.len() + usize::from(c.shown.as_ref().is_some_and(|f| f.reply)))
+		sf.cards.get(&sel).map_or(0, |c| {
+			card::buttons(&app.ui, c).len() + usize::from(card::reply(&app.ui, c).is_some())
+		})
 	} else {
 		0
 	};
@@ -1290,8 +1372,8 @@ fn set_row(app: &mut Tern, shelf: Shelf, sel: Key, row: Option<usize>) {
 	let field = surface(app, shelf)
 		.cards
 		.get(&sel)
-		.filter(|c| row.is_some_and(|r| r == c.row_btns.len()))
-		.map(|c| c.reply);
+		.filter(|c| row.is_some_and(|r| r == card::buttons(&app.ui, c).len()))
+		.and_then(|c| card::reply(&app.ui, c));
 	match field {
 		Some(reply) => app.ui.focus(reply),
 		None => focus_home(app, shelf),
@@ -1302,7 +1384,11 @@ fn set_row(app: &mut Tern, shelf: Shelf, sel: Key, row: Option<usize>) {
 /// Tab (`back`: ⇧Tab) through card `sel`'s buttons and field, round through
 /// the surface itself.
 fn tab(app: &mut Tern, shelf: Shelf, sel: Key, back: bool) {
-	let Some(controls) = surface(app, shelf).cards.get(&sel).map(card::controls) else {
+	let Some(controls) = surface(app, shelf)
+		.cards
+		.get(&sel)
+		.map(|c| card::controls(&app.ui, c))
+	else {
 		return;
 	};
 	let at = app
@@ -1380,7 +1466,11 @@ fn pick_row(app: &mut Tern, shelf: Shelf, front: Key, i: usize) {
 
 /// The reply typed in card `front`'s field goes to its pane, with a Return.
 fn submit(app: &mut Tern, shelf: Shelf, front: Key) {
-	let Some(field) = surface(app, shelf).cards.get(&front).map(|c| c.reply) else {
+	let Some(field) = surface(app, shelf)
+		.cards
+		.get(&front)
+		.and_then(|c| card::reply(&app.ui, c))
+	else {
 		return;
 	};
 	let text = app.ui.input_value(field).to_owned();
@@ -1405,10 +1495,14 @@ fn item_answers(app: &Tern, key: Key) -> Vec<Choice> {
 fn body(app: &mut Tern, shelf: Shelf, front: Key) {
 	let group = app.needs.model.item(front).map(|i| i.group);
 	if let Some(group) = group
-		&& let Some(st) = stack_mut(app, shelf, group)
-		&& std::mem::take(&mut st.dragged)
+		&& let Some(root) = stack_mut(app, shelf, group).map(|st| st.root)
+		&& let Some(mut hand) = app.ui.take_state::<StackHand>(root)
 	{
-		return;
+		let dragged = std::mem::take(&mut hand.dragged);
+		app.ui.set_state(root, hand);
+		if dragged {
+			return;
+		}
 	}
 	if !armed(app, shelf, front) {
 		return;
@@ -1551,6 +1645,12 @@ fn leave_for(app: &mut Tern, shelf: Shelf) {
 			let sf = &mut app.needs.stage;
 			sf.sel = None;
 			sf.row = None;
+			let root = sf.root;
+			let has_stops = !sf.stops().is_empty();
+			if root != NodeId::default() {
+				app.ui
+					.set_state(root, NeedsKeyState { has_sel: false, has_stops });
+			}
 			if focused_in(app, Shelf::Stage) {
 				app.ui.blur();
 			}
@@ -1579,20 +1679,19 @@ fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 		return;
 	};
 	let group = item.group;
+	let root = surface(app, shelf).root;
 	let panes = surface(app, shelf).keys_of(front).len();
 	let item_of = |c: Choice| {
 		let act = c.act;
-		let mut it = MenuItem::new(c.label).on_click(move |app: &mut Tern| {
-			if armed(app, shelf, front) {
-				run(app, shelf, front, act.clone());
-			}
+		let mut it = MenuItem::new(c.label).on_click(move |doc| {
+			doc.emit(root, Action::Run(front, act.clone()));
 		});
 		if !c.keys.is_empty() {
 			it = it.keys(&c.keys);
 		}
 		it
 	};
-	let mut items: Vec<MenuItem<Tern>> = card::answers(item).into_iter().map(item_of).collect();
+	let mut items: Vec<MenuItem> = card::answers(item).into_iter().map(item_of).collect();
 	if !items.is_empty() {
 		items.push(MenuItem::separator());
 	}
@@ -1624,7 +1723,10 @@ fn options(app: &mut Tern, shelf: Shelf, front: Key, at: Option<(f32, f32)>) {
 			act:   Act::AllowAll,
 		}));
 	}
-	let opt = surface(app, shelf).cards.get(&front).map(|c| c.opt);
+	let opt = surface(app, shelf)
+		.cards
+		.get(&front)
+		.map(|c| inbox::child(&app.ui, c.root, "tn-nd-opt"));
 	let menu = match (at, opt) {
 		(Some((x, y)), _) => Some(menus::open_at(app, x, y, items)),
 		(None, Some(opt)) => menus::toggle_below(app, opt, items),
@@ -1644,128 +1746,152 @@ fn stack_mut(app: &mut Tern, shelf: Shelf, group: Group) -> Option<&mut StackNod
 }
 
 /// A primary press on a stack (not on a button or field) may drag it right.
-fn press(app: &mut Tern, shelf: Shelf, group: Group, ev: &mut Event) {
+fn press(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	if app.ui.closest(ev.target, "button, input").is_some() {
+	if doc.closest(ev.target, "button, input").is_some() {
 		return;
 	}
 	ev.keep_focus();
-	if let Some(st) = stack_mut(app, shelf, group) {
-		st.dragged = false;
-		if !st.swipe.is_held() {
-			st.press = Some(Press { x0: ev.x, y0: ev.y, sideways: None });
-		}
+	let mut hand = doc.take_state::<StackHand>(root).unwrap_or_default();
+	hand.dragged = false;
+	if !hand.swipe.is_held() {
+		hand.press = Some(Press { x0: ev.x, y0: ev.y, sideways: false });
 	}
+	doc.set_state(root, hand);
 }
 
-/// The pointer moving with a press on a stack: past the slop sideways, the
-/// stack follows it.
-fn drag(app: &mut Tern, shelf: Shelf, group: Group, ev: &Event) {
-	let Some(st) = stack_mut(app, shelf, group) else {
+/// The pointer moving with a press on a stack: once the gesture arena gave
+/// the stack the press ([`stencil_ui::Document::gesture_won`]), it follows.
+fn drag(doc: &mut Document, root: NodeId, ev: &Event) {
+	let Some(mut hand) = doc.take_state::<StackHand>(root) else {
 		return;
 	};
-	let Some(Press { x0, y0, sideways: locked }) = st.press else {
+	let Some(Press { x0, y0, sideways }) = hand.press else {
+		doc.set_state(root, hand);
 		return;
 	};
-	let dx = ev.x - x0;
-	let way = locked.or_else(|| sideways(dx, ev.y - y0));
-	if locked.is_none()
-		&& let Some(way) = way
-	{
-		st.press = Some(Press { x0, y0, sideways: Some(way) });
-		if way {
-			let root = st.root;
-			app.ui.add_class(root, "held");
-			app.ui.set_pointer_capture(root);
+	if !sideways {
+		if !doc.gesture_won(root) {
+			doc.set_state(root, hand);
+			return;
 		}
+		hand.press = Some(Press { x0, y0, sideways: true });
+		doc.set_state(root, hand);
+		doc.add_class(root, "held");
+	} else {
+		doc.set_state(root, hand);
 	}
-	if way == Some(true) {
-		follow(app, shelf, group, dx);
-	}
+	follow(doc, root, ev.x - x0);
 }
 
 /// The press on a stack let go: dragged right past the swipe's threshold,
 /// every card in it is put off; shorter, it springs back.
-fn release(app: &mut Tern, shelf: Shelf, group: Group, ev: &Event) {
+fn release(doc: &mut Document, group: Group, root: NodeId, ev: &Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(st) = stack_mut(app, shelf, group) else {
+	let Some(mut hand) = doc.take_state::<StackHand>(root) else {
 		return;
 	};
-	let Some(Press { x0, sideways, .. }) = st.press.take() else {
+	let Some(Press { x0, sideways, .. }) = hand.press.take() else {
+		doc.set_state(root, hand);
 		return;
 	};
-	if sideways != Some(true) {
+	if !sideways {
+		doc.set_state(root, hand);
 		return;
 	}
-	st.dragged = true;
-	let swipe = app.ui.host_config().tuning.swipe;
+	hand.dragged = true;
+	doc.set_state(root, hand);
+	let swipe = doc.host_config().tuning.swipe;
 	if ev.x - x0 >= swipe.commit * swipe.distance {
-		later_group(app, shelf, group);
+		doc.emit(root, Action::LaterGroup(group));
 	}
 	// Short of it, or still there (the Center keeps what is put off): back
 	// to its place. A stack that left goes on from the hand's offset.
-	spring(app, shelf, group);
+	spring(doc, root);
+}
+
+fn cancel_press(doc: &mut Document, root: NodeId) {
+	let Some(mut hand) = doc.take_state::<StackHand>(root) else {
+		return;
+	};
+	let took = hand.press.take().is_some();
+	doc.set_state(root, hand);
+	if took {
+		spring(doc, root);
+	}
 }
 
 /// Two fingers swiping right over a stack take it along; the engine's
 /// verdict as they lift puts it off or springs it back.
-fn swipe(app: &mut Tern, shelf: Shelf, group: Group, ev: &mut Event) {
-	let tuning = app.ui.host_config().tuning.swipe;
+fn swipe(doc: &mut Document, group: Group, root: NodeId, ev: &mut Event) {
+	let tuning = doc.host_config().tuning.swipe;
 	let right = ev.swipe == Some(SwipeDirection::Right);
-	let Some(st) = stack_mut(app, shelf, group) else {
-		return;
-	};
-	let free = st.press.is_none() && !st.swipe.is_held();
-	let root = st.root;
-	match st.swipe.step(ev, tuning) {
+	let mut hand = doc.take_state::<StackHand>(root).unwrap_or_default();
+	let free = hand.press.is_none() && !hand.swipe.is_held();
+	let step = hand.swipe.step(ev, tuning);
+	let handled = match step {
 		SwipeStep::Begin if free && right => {
-			st.swipe.claim(());
-			app.ui.add_class(root, "held");
+			hand.swipe.claim(());
+			doc.set_state(root, hand);
+			doc.add_class(root, "held");
+			true
 		},
-		SwipeStep::Follow((), reach) => follow(app, shelf, group, reach.travel),
+		SwipeStep::Follow((), reach) => {
+			doc.set_state(root, hand);
+			follow(doc, root, reach.travel);
+			true
+		},
 		SwipeStep::Commit(()) => {
-			later_group(app, shelf, group);
-			spring(app, shelf, group);
+			doc.set_state(root, hand);
+			spring(doc, root);
+			doc.emit(root, Action::LaterGroup(group));
+			true
 		},
-		SwipeStep::Cancel(()) => spring(app, shelf, group),
+		SwipeStep::Cancel(()) => {
+			doc.set_state(root, hand);
+			spring(doc, root);
+			true
+		},
 		SwipeStep::Discrete if free && right && ev.swipe_kind == SwipeKind::Fingers => {
-			later_group(app, shelf, group);
+			doc.set_state(root, hand);
+			doc.emit(root, Action::LaterGroup(group));
+			true
 		},
-		_ => return,
+		_ => {
+			doc.set_state(root, hand);
+			false
+		},
+	};
+	if handled {
+		ev.prevent();
+		ev.stop();
 	}
-	ev.prevent();
-	ev.stop();
 }
 
 /// Moves a stack `dx` window px right of its place (left only a little,
 /// resisting), fading as it goes.
-fn follow(app: &mut Tern, shelf: Shelf, group: Group, dx: f32) {
-	let Some(root) = stack_mut(app, shelf, group).map(|st| st.root) else {
-		return;
-	};
-	let ui = &mut app.ui;
-	let (w, zoom) = (ui.rect(root).w.max(1.0), ui.current_zoom(root));
+fn follow(doc: &mut Document, root: NodeId, dx: f32) {
+	let (w, zoom) = (doc.rect(root).raw().w.max(1.0), doc.current_zoom(root));
 	let x = if dx < 0.0 { dx * 0.2 } else { dx };
 	let gone = (x / w).clamp(0.0, 1.0);
-	ui.style(root)
+	doc.style(root)
 		.set(P::Transform, TransformFn::translate_x(x / zoom))
 		.set(P::Opacity, gone.mul_add(-0.7, 1.0));
 }
 
 /// A stack let go short of putting it off goes back to its place.
-fn spring(app: &mut Tern, shelf: Shelf, group: Group) {
-	let Some(st) = stack_mut(app, shelf, group) else {
-		return;
-	};
-	st.swipe.take();
-	st.press = None;
-	let root = st.root;
-	app.ui.remove_class(root, "held");
-	app.ui.style(root).clear(P::Transform).clear(P::Opacity);
+fn spring(doc: &mut Document, root: NodeId) {
+	if let Some(mut hand) = doc.take_state::<StackHand>(root) {
+		hand.swipe.take();
+		hand.press = None;
+		doc.set_state(root, hand);
+	}
+	doc.remove_class(root, "held");
+	doc.style(root).clear(P::Transform).clear(P::Opacity);
 }
 
 /// The needs-you items and both surfaces for `state`.

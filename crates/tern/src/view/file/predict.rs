@@ -549,13 +549,15 @@ pub fn toggle(app: &mut Tern) {
 	app.session.save_settings();
 	if !enabled {
 		app.files.predict.cancel();
-		let ids: Vec<u64> = app.stage.files().map(|(id, _)| id).collect();
+		let ids: Vec<u64> = app
+			.stage
+			.registered_entries::<stencil_editor::FileHandle>()
+			.map(|(id, _)| id)
+			.collect();
 		for id in ids {
 			let text = app.files.doc_of_block(id).and_then(|d| d.text.clone());
-			if let (Some(view), Some(doc)) = (app.stage.file_mut(id), text)
-				&& let Some(code) = view.code_mut()
-			{
-				code.clear_ghost_text(&mut app.ui, &doc.borrow());
+			if let (Some(code), Some(doc)) = (super::views::code_handle(app, id), text) {
+				code.with_view(&mut app.ui, |ui, code| code.clear_ghost_text(ui, &doc.borrow()));
 			}
 		}
 	}
@@ -597,23 +599,27 @@ pub fn tick(app: &mut Tern) -> bool {
 					.files
 					.doc_of_block(outcome.block_id)
 					.and_then(|d| d.text.clone());
-				let (Some(doc_rc), Some(view)) = (doc_rc, app.stage.file_mut(outcome.block_id)) else {
-					continue;
-				};
-				let Some(code) = view.code_mut() else {
+				let (Some(doc_rc), Some(code)) =
+					(doc_rc, super::views::code_handle(app, outcome.block_id))
+				else {
 					continue;
 				};
 				let doc = doc_rc.borrow();
-				if doc.version != outcome.version
-					|| code.has_inline_ai()
-					|| code.selections().len() != 1
-					|| !code.selections().primary().is_empty()
-					|| code.selections().primary().head != outcome.caret_byte
-				{
-					continue;
-				}
-				code.set_ghost_candidates(&mut app.ui, &doc, candidates);
-				changed = true;
+				let applied = code
+					.with_view(&mut app.ui, |ui, code| {
+						if doc.version != outcome.version
+							|| code.has_inline_ai()
+							|| code.selections().len() != 1
+							|| !code.selections().primary().is_empty()
+							|| code.selections().primary().head != outcome.caret_byte
+						{
+							return false;
+						}
+						code.set_ghost_candidates(ui, &doc, candidates);
+						true
+					})
+					.unwrap_or(false);
+				changed |= applied;
 			},
 			Ok(_) => {},
 			Err(PredictError::Cancelled) => {},
@@ -675,7 +681,8 @@ fn snapshot_with_version(app: &Tern, id: u64) -> Option<(PathBuf, String, Rope, 
 		return None;
 	}
 	let doc_rc = app.files.doc_of_block(id)?.text.clone()?;
-	let view = app.stage.file(id)?.code()?;
+	let code = super::views::code_handle(app, id)?;
+	let view = code.view(&app.ui)?;
 	if view.has_inline_ai()
 		|| view.selections().len() != 1
 		|| !view.selections().primary().is_empty()

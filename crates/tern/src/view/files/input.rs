@@ -4,7 +4,7 @@
 //!
 //! Handlers are attached once to the pane (delegation): a row is found
 //! from the event target through the rows' virtual container
-//! (`Ui::item_index`), so rows carry no closures of their own.
+//! (`Document::item_index`), so rows carry no closures of their own.
 
 use stencil_files::{
 	listing::Flags,
@@ -12,81 +12,190 @@ use stencil_files::{
 	proto::Prio,
 };
 use stencil_kit::{SelectMode, TYPE_AHEAD_MS};
-use stencil_ui::{Event, EventKind, Key, Modifiers, NodeId, PointerButton};
+use stencil_ui::{EventKind, Key, Modifiers, NodeId, PointerButton};
 
-use super::{FileRef, Tern, activate, file::Where, focus_rows, has_focus, scroll_to};
+use super::{FileRef, Tern, activate, file::Where, focus_rows, has_focus};
 use crate::filetree::{self, DEEP_LIMIT, set_row_open};
+
+/// Whether the type-ahead buffer is currently empty, mirrored onto `root`.
+struct TypeAheadEmpty(bool);
 
 /// Attaches the pane's handlers.
 pub fn attach(app: &mut Tern) {
-	let (root, body, input) = (app.tree.root, app.tree.body, app.tree.input);
-	app.ui
-		.on(body, EventKind::Scroll, |app: &mut Tern, _| super::rows::scrolled(app));
-	app.ui.on(body, EventKind::PointerDown, press);
-	app.ui.on(body, EventKind::DblClick, double_click);
-	app.ui.on(body, EventKind::Click, click);
-	app.ui.on(body, EventKind::PointerMove, hover);
-	super::flyout::attach(app);
-	app.ui
-		.on(body, EventKind::ForceClick, |app: &mut Tern, ev: &mut Event| {
-			if let Some(i) = row_at(app, ev) {
-				ev.prevent();
-				select_only(app, i);
-				activate(app, i, Where::Glimpse, false);
-			}
-		});
-	let path = app.tree.path;
-	app.ui
-		.on(path, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-			let Some(i) = app
-				.ui
-				.closest(ev.target, ".ft-seg")
-				.and_then(|seg| app.ui.attr(seg, "data-row"))
+	let (root, body, input, items) =
+		(app.tree.root, super::body(app), super::input_node(app), super::items(app));
+	let path = app.tree.path_node(&app.ui);
+	let doc = &mut app.ui;
+	doc.set_state(root, TypeAheadEmpty(true));
+	doc.on(body, EventKind::Scroll, |doc, _| crate::view::defer(doc, super::rows::scrolled));
+	doc.on(body, EventKind::PointerDown, move |doc, ev| {
+		let row = items.and_then(|it| doc.item_index(it, ev.target));
+		let button = ev.button;
+		let mods = ev.mods;
+		let (x, y) = (ev.x, ev.y);
+		let on_chevron = doc.closest(ev.target, ".tw").is_some();
+		let segment = doc.closest(ev.target, ".seg").and_then(|n| {
+			doc.attr(n, "data-seg")
 				.and_then(|v| v.text())
-				.and_then(|t| t.parse::<usize>().ok())
-			else {
-				return;
-			};
-			// The folder folds as a press on its row does (⌥: its folders
-			// within too), and its row comes back below the line, selected.
-			ev.prevent();
-			toggle_row(app, i, ev.mods.alt);
-			select_only(app, i);
-			focus_rows(app);
+				.and_then(|t| t.parse::<u16>().ok())
 		});
-	app.ui.on(root, EventKind::KeyDown, keydown);
-	app.ui
-		.on(root, EventKind::FocusIn, |app: &mut Tern, _| super::sync_rows(app, false));
-	app.ui.on(root, EventKind::FocusOut, |app: &mut Tern, _| {
-		let root = app.tree.root;
-		if app
-			.ui
-			.focused()
-			.is_some_and(|f| f == root || app.ui.ancestors(f).any(|a| a == root))
+		if row.is_none() {
+			if button == PointerButton::Secondary {
+				ev.stop();
+			}
+		} else if button == PointerButton::Secondary || (cfg!(target_os = "macos") && mods.secondary)
+		{
+			ev.stop();
+			ev.prevent();
+		} else if button == PointerButton::Auxiliary
+			|| (button == PointerButton::Primary && on_chevron)
+		{
+			ev.prevent();
+		}
+		crate::view::defer(doc, move |app| {
+			press(app, row, button, mods, x, y, on_chevron, segment);
+		});
+	});
+	doc.on(body, EventKind::DblClick, move |doc, ev| {
+		let row = items.and_then(|it| doc.item_index(it, ev.target));
+		let on_chevron = doc.closest(ev.target, ".tw").is_some();
+		crate::view::defer(doc, move |app| double_click(app, row, on_chevron));
+	});
+	doc.on(body, EventKind::Click, move |doc, ev| {
+		if ev.button != PointerButton::Primary
+			|| ev.clicks > 1
+			|| ev.mods.primary
+			|| ev.mods.shift
+			|| ev.mods.secondary
 		{
 			return;
 		}
-		end_type_ahead(app);
-		app.tree.filter_on = false;
-		super::sync(app);
+		if doc.closest(ev.target, ".tw").is_some() || doc.closest(ev.target, ".seg").is_some() {
+			return;
+		}
+		let Some(i) = items.and_then(|it| doc.item_index(it, ev.target)) else {
+			return;
+		};
+		let deep = ev.mods.alt;
+		crate::view::defer(doc, move |app| click(app, i, deep));
 	});
-	app.ui
-		.on(input, EventKind::Input, |app: &mut Tern, ev: &mut Event| {
-			let query = app.ui.input_value(ev.target).to_owned();
+	doc.on(body, EventKind::PointerMove, move |doc, ev| {
+		let row = items.and_then(|it| doc.item_index(it, ev.target));
+		crate::view::defer(doc, move |app| hover(app, row));
+	});
+	super::flyout::attach(app);
+	let doc = &mut app.ui;
+	doc.on(body, EventKind::ForceClick, move |doc, ev| {
+		if let Some(i) = items.and_then(|it| doc.item_index(it, ev.target)) {
+			ev.prevent();
+			crate::view::defer(doc, move |app| {
+				select_only(app, i);
+				activate(app, i, Where::Glimpse, false);
+			});
+		}
+	});
+	doc.on(path, EventKind::PointerDown, |doc, ev| {
+		let Some(i) = doc
+			.closest(ev.target, ".ft-seg")
+			.and_then(|seg| doc.attr(seg, "data-row"))
+			.and_then(|v| v.text())
+			.and_then(|t| t.parse::<usize>().ok())
+		else {
+			return;
+		};
+		// The folder folds as a press on its row does (⌥: its folders
+		// within too), and its row comes back below the line, selected.
+		ev.prevent();
+		let deep = ev.mods.alt;
+		crate::view::defer(doc, move |app| {
+			toggle_row(app, i, deep);
+			select_only(app, i);
+			focus_rows(app);
+		});
+	});
+	doc.on(root, EventKind::KeyDown, move |doc, ev| {
+		let Some(key) = ev.key else { return };
+		if doc.closest(ev.target, "input").is_some()
+			|| doc.has_class(root, "t-changes")
+			|| doc.has_class(root, "t-refs")
+		{
+			return;
+		}
+		// A header button or page tab keeps its own keys (⏎/Space click it, the
+		// tab strip's arrows rove); Esc still leaves the pane.
+		if doc.closest(ev.target, "button").is_some() {
+			if key == Key::Escape && ev.mods == Modifiers::default() {
+				ev.prevent();
+				ev.stop();
+				crate::view::defer(doc, |app| {
+					escape(app);
+				});
+			}
+			return;
+		}
+		// The keymap's focus keys (⌥⌘ arrows) move focus out of the pane, not
+		// the tree's cursor (`commands::focus_dir`).
+		if let Some(press) = ev.key_press() {
+			let km = crate::view::keymap::current();
+			if stencil_ui::Shortcut::pressed(&press).any(|s| {
+				km.get(&[s])
+					.iter()
+					.any(|a| matches!(a, crate::view::keymap::Action::Focus(_)))
+			}) {
+				return;
+			}
+		}
+		let ta_empty = doc.state::<TypeAheadEmpty>(root).is_none_or(|t| t.0);
+		if !will_handle_key(key, ev.mods, ta_empty) {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		let mods = ev.mods;
+		let now = ev.time;
+		crate::view::defer(doc, move |app| {
+			app.tree.keyed = true;
+			tree_key(app, key, mods, now);
+			app.tree.keyed = false;
+		});
+	});
+	doc.on(root, EventKind::FocusIn, |doc, _| {
+		crate::view::defer(doc, super::sync_rows);
+	});
+	doc.on(root, EventKind::FocusOut, move |doc, _| {
+		if doc
+			.focused()
+			.is_some_and(|f| f == root || doc.ancestors(f).any(|a| a == root))
+		{
+			return;
+		}
+		crate::view::defer(doc, |app| {
+			end_type_ahead(app);
+			app.tree.filter_on = false;
+			super::sync(app);
+		});
+	});
+	doc.on(input, EventKind::Input, |doc, ev| {
+		let query = doc.input_value(ev.target).to_owned();
+		crate::view::defer(doc, move |app| {
 			filetree::set_filter(&mut app.session, &query);
 			super::sync(app);
 		});
-	app.ui.on(input, EventKind::KeyDown, filter_key);
-}
-
-/// The row an event is over.
-fn row_at(app: &Tern, ev: &Event) -> Option<usize> {
-	app.ui.item_index(app.tree.items?, ev.target)
+	});
+	doc.on(input, EventKind::KeyDown, |doc, ev| {
+		let Some(key) = ev.key else { return };
+		if matches!(key, Key::Down | Key::Enter | Key::Escape) {
+			ev.prevent();
+			ev.stop();
+			let primary = ev.mods.primary;
+			crate::view::defer(doc, move |app| filter_key(app, key, primary));
+		}
+	});
 }
 
 /// The element showing row `i`, when mounted.
 fn row_node(app: &Tern, i: usize) -> Option<NodeId> {
-	app.ui.item_element(app.tree.items?, i)
+	app.ui.item_element(super::items(app)?, i)
 }
 
 /// Rows shown now.
@@ -120,40 +229,38 @@ pub fn select_only(app: &mut Tern, i: usize) {
 fn after_move(app: &mut Tern, i: usize) {
 	super::sync(app);
 	let focus = has_focus(app) || app.ui.focused().is_none();
-	// A shown row takes focus before `scroll_to` flushes styles, so its
-	// focus and its selection restyle it once, not in two passes.
 	if focus && let Some(node) = row_node(app, i) {
 		app.ui.focus(node);
 	}
-	scroll_to(app, i, false);
-	if focus {
-		super::rows::fill(app, false, false);
-		stencil_ui::settle_items(app);
-		if let Some(node) = row_node(app, i) {
-			app.ui.focus(node);
-		}
-	}
+	super::scroll_to_focus(app, i, false, focus);
 }
 
 /// A press on a row: select (⌘ toggles, ⇧ extends), folders toggle, the
 /// chevron toggles without selecting; secondary opens the menu; middle
 /// opens in the background.
-fn press(app: &mut Tern, ev: &mut Event) {
-	let Some(i) = row_at(app, ev) else {
+#[expect(clippy::too_many_arguments, reason = "deferred pointerdown event snapshot")]
+fn press(
+	app: &mut Tern,
+	row: Option<usize>,
+	button: PointerButton,
+	mods: Modifiers,
+	x: f32,
+	y: f32,
+	on_chevron: bool,
+	segment: Option<u16>,
+) {
+	let Some(i) = row else {
 		// Empty area: focus the tree; a secondary press opens its menu.
-		if ev.button == PointerButton::Secondary {
-			ev.stop();
-			super::menu::area(app, ev.x, ev.y);
+		if button == PointerButton::Secondary {
+			super::menu::area(app, x, y);
 		} else {
 			focus_rows(app);
 		}
 		return;
 	};
 	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
+		button == PointerButton::Secondary || (cfg!(target_os = "macos") && mods.secondary);
 	if secondary {
-		ev.stop();
-		ev.prevent();
 		let selected = app.session.files.root().is_some_and(|r| {
 			let (_, flat, sel) = r.shown();
 			flat.get(i).is_some_and(|row| sel.contains(&row.tail))
@@ -161,33 +268,23 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		if !selected {
 			select_only(app, i);
 		}
-		super::menu::rows(app, ev.x, ev.y);
+		super::menu::rows(app, x, y);
 		return;
 	}
-	if ev.button == PointerButton::Auxiliary {
-		ev.prevent();
+	if button == PointerButton::Auxiliary {
 		activate(app, i, Where::Default, false);
 		return;
 	}
-	if ev.button != PointerButton::Primary {
+	if button != PointerButton::Primary {
 		return;
 	}
-	super::drag::arm(app, i, ev);
-	let on_chevron = app.ui.closest(ev.target, ".tw").is_some();
-	let segment = app.ui.closest(ev.target, ".seg").and_then(|n| {
-		app.ui
-			.attr(n, "data-seg")
-			.and_then(|v| v.text())
-			.and_then(|t| t.parse::<u16>().ok())
-	});
-	let m = ev.mods;
+	super::drag::arm(app, i, button, mods, x, y);
 	if on_chevron {
-		ev.prevent();
-		toggle_row(app, i, m.alt);
+		toggle_row(app, i, mods.alt);
 		focus_rows(app);
 		return;
 	}
-	let mode = SelectMode::of(m);
+	let mode = SelectMode::of(mods);
 	if mode != SelectMode::Replace {
 		if let Some(root) = app.session.files.root_mut() {
 			let (_, flat, sel) = root.shown_mut();
@@ -224,7 +321,7 @@ fn segment_click(app: &mut Tern, i: usize, k: u16) {
 	});
 	if let Some(node) = target {
 		app.tree.segment = Some((i, node, k));
-		super::sync_rows(app, true);
+		super::sync_rows(app);
 	} else {
 		app.tree.segment = None;
 		toggle_row(app, i, false);
@@ -235,21 +332,9 @@ fn segment_click(app: &mut Tern, i: usize, k: u16) {
 /// A click on a row (not its chevron or a compact segment, which the
 /// press handled): a folder toggles (⌥ recursively); a file glimpses
 /// (with Click opens files on).
-fn click(app: &mut Tern, ev: &mut Event) {
-	if ev.button != PointerButton::Primary
-		|| ev.clicks > 1
-		|| ev.mods.primary
-		|| ev.mods.shift
-		|| ev.mods.secondary
-	{
-		return;
-	}
-	if app.ui.closest(ev.target, ".tw").is_some() || app.ui.closest(ev.target, ".seg").is_some() {
-		return;
-	}
-	let Some(i) = row_at(app, ev) else { return };
+fn click(app: &mut Tern, i: usize, deep: bool) {
 	match super::row_path(app, i) {
-		Some((_, _, true)) => toggle_row(app, i, ev.mods.alt),
+		Some((_, _, true)) => toggle_row(app, i, deep),
 		Some((host, path, false)) if app.session.settings.file_tree.preview_click => {
 			// Its hover card, when one shows, grows into the glimpse.
 			super::flyout::promote(app, &FileRef { host, path });
@@ -262,9 +347,9 @@ fn click(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Double click: a file opens pinned and takes focus.
-fn double_click(app: &mut Tern, ev: &mut Event) {
-	let Some(i) = row_at(app, ev) else { return };
-	if app.ui.closest(ev.target, ".tw").is_some() {
+fn double_click(app: &mut Tern, row: Option<usize>, on_chevron: bool) {
+	let Some(i) = row else { return };
+	if on_chevron {
 		return;
 	}
 	if let Some((_, _, false)) = super::row_path(app, i) {
@@ -273,8 +358,8 @@ fn double_click(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The pointer resting on a closed folder prefetches its listing.
-fn hover(app: &mut Tern, ev: &mut Event) {
-	let Some(i) = row_at(app, ev) else {
+fn hover(app: &mut Tern, row: Option<usize>) {
+	let Some(i) = row else {
 		app.tree.hover = None;
 		return;
 	};
@@ -290,10 +375,9 @@ fn hover(app: &mut Tern, ev: &mut Event) {
 		(Some(n), Some((h, _))) if n == h => {},
 		(Some(n), _) => {
 			app.tree.hover = Some((n, now));
-			app.ui.after(250.0, move |app: &mut Tern| {
-				if app.tree.hover.is_some_and(|(h, _)| h == n) {
-					super::prefetch(app, n);
-				}
+			let body = super::body(app);
+			app.ui.debounce(body, 250.0, move |doc| {
+				doc.emit(body, super::TreeAction::Prefetch(n));
 			});
 		},
 		(None, _) => app.tree.hover = None,
@@ -457,19 +541,12 @@ fn close_deep(tree: &mut stencil_files::model::Tree, dir: NodeIx) {
 
 /// Keys in the filter field: ↓ into the results, ⏎ opens the best match,
 /// Esc clears then leaves.
-fn filter_key(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key else { return };
+fn filter_key(app: &mut Tern, key: Key, primary: bool) {
 	match key {
-		Key::Down => {
-			ev.prevent();
-			ev.stop();
-			focus_rows(app);
-		},
+		Key::Down => focus_rows(app),
 		Key::Enter => {
-			ev.prevent();
-			ev.stop();
 			if let Some(i) = cursor(app) {
-				let how = if ev.mods.primary {
+				let how = if primary {
 					Where::Beside
 				} else {
 					Where::Default
@@ -477,11 +554,7 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 				activate(app, i, how, true);
 			}
 		},
-		Key::Escape => {
-			ev.prevent();
-			ev.stop();
-			escape_filter(app);
-		},
+		Key::Escape => escape_filter(app),
 		_ => {},
 	}
 }
@@ -489,7 +562,7 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 /// Esc in the filter: clears the query (the real tree reveals the result
 /// that had the cursor), else leaves the field.
 fn escape_filter(app: &mut Tern) {
-	let input = app.tree.input;
+	let input = super::input_node(app);
 	if app.ui.input_value(input).is_empty() {
 		app.tree.filter_on = false;
 		focus_rows(app);
@@ -505,7 +578,7 @@ fn escape_filter(app: &mut Tern) {
 	if let Some(rel) = target {
 		filetree::reveal(&mut app.session, rel, true);
 	} else if let Some(scroll) = app.session.files.root().map(|r| r.scroll) {
-		let (body, to) = (app.tree.body, scroll * super::zoom::factor(app));
+		let (body, to) = (super::body(app), scroll * super::zoom::factor(app));
 		app.ui.set_scroll(body, 0.0, to);
 	}
 	app.tree.filter_on = true;
@@ -517,46 +590,44 @@ pub fn open_filter(app: &mut Tern) {
 	end_type_ahead(app);
 	app.tree.filter_on = true;
 	super::sync(app);
-	let input = app.tree.input;
+	let input = super::input_node(app);
 	app.ui.focus(input);
 	app.ui.select_input(input);
 }
 
-/// Keys with focus in the pane (not in the filter field or rename), on
-/// the Files tab (a git tab's body handles its own).
-fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key else { return };
-	if app.ui.closest(ev.target, "input").is_some()
-		|| super::tab(app) != crate::filetree::FilesTab::Files
-	{
-		return;
-	}
-	// A header button or page tab keeps its own keys (⏎/Space click it, the
-	// tab strip's arrows rove); Esc still leaves the pane.
-	if app.ui.closest(ev.target, "button").is_some() {
-		if key == Key::Escape && ev.mods == Modifiers::default() {
-			ev.prevent();
-			ev.stop();
-			escape(app);
-		}
-		return;
-	}
-	// The keymap's focus keys (⌥⌘ arrows) move focus out of the pane, not
-	// the tree's cursor (`commands::focus_dir`).
-	if let Some(press) = ev.key_press()
-		&& matches!(
-			crate::view::keys::resolve(app, &press),
-			Some(crate::view::keys::Resolved::Run(crate::view::keymap::Action::Focus(_)))
-		) {
-		return;
-	}
-	// Keys never animate: the rows a key folds just show (`sync_rows`).
-	app.tree.keyed = true;
-	let handled = tree_key(app, key, ev.mods, ev.time);
-	app.tree.keyed = false;
-	if handled {
-		ev.prevent();
-		ev.stop();
+/// Whether [`tree_key`] handles `(key, m)` so the synchronous `KeyDown` handler
+/// knows whether to stop/prevent the event before deferring.
+fn will_handle_key(key: Key, m: Modifiers, ta_empty: bool) -> bool {
+	let (cmd, shift, alt, ctrl) = (m.primary, m.shift, m.alt, m.secondary);
+	match key {
+		Key::Down
+		| Key::Up
+		| Key::Right
+		| Key::Left
+		| Key::Home
+		| Key::End
+		| Key::PageDown
+		| Key::PageUp
+		| Key::Enter
+		| Key::Escape => true,
+		Key::Backspace if cmd => true,
+		Key::F(2) if !cmd => true,
+		Key::Char(c) if cmd => {
+			!ctrl
+				&& match c.to_ascii_lowercase() {
+					'a' | 'f' | 'c' | 'x' | 'v' | 'z' | 'n' => true,
+					'w' => !shift && !alt,
+					't' => !shift,
+					'r' => alt,
+					'o' | '.' | '>' => shift,
+					_ => false,
+				}
+		},
+		Key::Space | Key::Char(' ') if ta_empty => true,
+		Key::Space if !ctrl && !alt => true,
+		Key::Char('/') if ta_empty && !ctrl => true,
+		Key::Char(_) if !ctrl && !alt => true,
+		_ => false,
 	}
 }
 
@@ -668,8 +739,8 @@ fn tree_key(app: &mut Tern, key: Key, m: Modifiers, now: f64) -> bool {
 			true
 		},
 		Key::PageDown | Key::PageUp => {
-			let page = app.tree.items.map_or(10, |items| {
-				stencil_kit::rows::visible(&app.ui, items, app.tree.body)
+			let page = super::items(app).map_or(10, |items| {
+				stencil_kit::rows::visible(&app.ui, items, super::body(app))
 					.len()
 					.max(2)
 					- 1
@@ -847,7 +918,10 @@ fn escape(app: &mut Tern) -> bool {
 /// Types into the type-ahead buffer and moves to the next matching row.
 fn type_ahead(app: &mut Tern, ch: char, now: f64) {
 	app.tree.ta_buf.expire(now);
-	let buffer = app.tree.ta_buf.push(ch, now).to_owned();
+	app.tree.ta_buf.push(ch, now);
+	let root = app.tree.root;
+	app.ui
+		.set_state(root, TypeAheadEmpty(app.tree.ta_buf.buffer().is_empty()));
 	let cur = cursor(app).unwrap_or(0);
 	let found = app.session.files.root().and_then(|r| {
 		let (tree, flat, _) = r.shown();
@@ -855,32 +929,32 @@ fn type_ahead(app: &mut Tern, ch: char, now: f64) {
 			flat.get(i).map(|row| tree.name_str(row.node))
 		})
 	});
-	let ta = app.tree.ta;
-	app.ui.set_text(ta, &buffer);
-	app.ui.add_class(ta, "on");
+	app.tree.ta_miss = found.is_none();
 	if let Some(i) = found {
-		app.ui.remove_class(ta, "miss");
 		select_only(app, i);
 	} else {
-		app.ui.add_class(ta, "miss");
+		super::sync(app);
 		app.system.beep();
 	}
 	// The last key's timer ends the buffer (a later key re-arms it); the
 	// frame clock may lag the timer, so the deadline decides, not `now`.
-	let deadline = app.tree.ta_buf.deadline();
-	app.ui.after(TYPE_AHEAD_MS, move |app: &mut Tern| {
-		if app.tree.ta_buf.deadline() == deadline {
-			end_type_ahead(app);
-		}
-	});
+	if let Some(deadline) = app.tree.ta_buf.deadline() {
+		app.ui.debounce(root, TYPE_AHEAD_MS, move |doc| {
+			doc.emit(root, super::TreeAction::EndTypeAhead(deadline));
+		});
+	}
 }
 
 /// Empties the type-ahead buffer and hides its chip.
-fn end_type_ahead(app: &mut Tern) {
+pub(super) fn end_type_ahead(app: &mut Tern) {
+	if app.tree.ta_buf.buffer().is_empty() && !app.tree.ta_miss {
+		return;
+	}
 	app.tree.ta_buf.clear();
-	let ta = app.tree.ta;
-	app.ui.remove_class(ta, "on");
-	app.ui.remove_class(ta, "miss");
+	app.tree.ta_miss = false;
+	let root = app.tree.root;
+	app.ui.set_state(root, TypeAheadEmpty(true));
+	super::sync(app);
 }
 
 /// Type-ahead's next row among `n` from `from` whose name starts with the

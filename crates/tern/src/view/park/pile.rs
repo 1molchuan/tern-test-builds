@@ -49,24 +49,26 @@
 //! or a session the same way, and its slot in the fan dims (`.lifted`)
 //! until the drag ends.
 //!
-//! **Drop.** While a pane is dragged (`html.tn-dragging`) the pocket shows,
+//! **Drop.** While a pane is dragged (`.pk-pile.dragging`) the pocket shows,
 //! even with nothing parked; a drag over it opens it wide and dropping
 //! parks the pane. A card dragged out of the pile is refused there.
 
 use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
-	DropOp, Event, EventKind, NodeId, PointerButton, Ui,
+	Document, DropOp, Event, NodeId, PointerButton,
 	css::{Property as P, TransformFn},
 	gfx, ui,
 };
 
 use super::{
-	Look, Suit, Tern,
-	face::{Face, stale, want},
+	PARK, Suit, Tern,
+	face::{self, Face, stale, want},
+	slot,
 	turn::{self, Turn},
 };
 use crate::{
+	session::{Pane, Session},
 	settings::PARK_PILE_SIZE_RANGE,
 	view::{commands::Command, deck, panedrag},
 };
@@ -112,123 +114,31 @@ const MAX_ZOOM: f32 = 2.0;
 /// double the pile's size, or down to halve it.
 const DOUBLE: f32 = 120.0;
 
-/// A card's parts.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Parts {
-	/// `.pk-c`, the card itself, which turns over ([`turn`]).
-	pub card: NodeId,
-	/// The index's symbol host.
-	icon:     NodeId,
-	/// The index's name: a card-form title's code, else the title.
-	name:     NodeId,
-	/// The face (the pane's image painter).
-	face:     NodeId,
-	/// The tile shown while there is no image.
-	tile:     NodeId,
-	/// The back's index's symbol host.
-	bicon:    NodeId,
-	/// The back's index's name: a card-form title's code (the title is set
-	/// large under it).
-	bname:    NodeId,
-	/// The back's title.
-	title:    NodeId,
-	/// The back's state line.
-	note:     NodeId,
-}
-
-/// Mounts a card's parts into `host`: its face (`.pk-fr`) and its back
-/// (`.pk-bk`), each headed by the same index, so the icon and code stay in
-/// place as the card turns over.
-fn mount_parts(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
-	let r = ui!(ui, host =>
-		<div class="pk-c">
-			<div class="pk-fr">
-				<div class="pk-ix">
-					<span ref=icon class="pk-ic"/>
-					<span ref=name class="pk-n"/>
-				</div>
-				<div ref=face class="pk-face"><span ref=tile class="pk-tile"/></div>
-			</div>
-			<div class="pk-bk" aria-hidden="true">
-				<div class="pk-ix">
-					<span ref=bicon class="pk-ic"/>
-					<span ref=bname class="pk-n"/>
-				</div>
-				<div class="pk-bb">
-					<div ref=title class="pk-bt"/>
-					<div ref=note class="pk-bs"/>
-				</div>
-			</div>
-		</div>
-	);
-	Parts {
-		card:  r.root,
-		icon:  r.icon,
-		name:  r.name,
-		face:  r.face,
-		tile:  r.tile,
-		bicon: r.bicon,
-		bname: r.bname,
-		title: r.title,
-		note:  r.note,
-	}
-}
-
-/// Shows `look` on `parts`; `before` is what they showed. Both sides' index
-/// wears the pane's symbol, a card-form title's icon in place of its
-/// program's ([`deck::face`]); a card-form title puts its code in both
-/// sides' names (`.marked`) and the title on the back.
-fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
-	if before.is_none_or(|b| (&b.icon, &b.code) != (&look.icon, &look.code)) {
-		for host in [parts.icon, parts.bicon, parts.tile] {
-			ui.clear_children(host);
-		}
-		for host in [parts.icon, parts.bicon] {
-			deck::face(ui, host, &look.icon);
-		}
-		let tile = deck::Deck { cards: vec![look.icon], ..deck::Deck::default() };
-		deck::mount(ui, parts.tile, &tile, None);
-		ui.toggle_class(parts.card, "marked", look.code.is_some());
-	}
-	let name = look.code.as_deref().unwrap_or(&look.title);
-	ui.set_text(parts.name, name);
-	ui.set_text(parts.bname, look.code.as_deref().unwrap_or_default());
-	ui.set_text(parts.title, &look.title);
-	ui.set_text(parts.note, &look.status);
-	for suit in Suit::ALL {
-		ui.toggle_class(parts.card, suit.class(), suit == look.suit);
-	}
-}
-
-/// Installs pane `pane`'s face on `parts` (its tile while it has none).
-pub(super) fn paint(app: &mut Tern, parts: Parts, pane: u64) {
-	let painter = app.park.face(pane).and_then(Face::painter);
-	app.ui.toggle_class(parts.tile, "off", painter.is_some());
-	match painter {
-		Some(painter) => app.ui.set_painted(parts.face, painter),
-		None => app.ui.clear_painted(parts.face),
-	}
-}
-
-/// A card in the pile.
-struct Card {
-	/// The pane.
+/// Local state on a keyed fan slot. The previous stack and paper tell the
+/// next capture when to refresh, even without an intervening screen write.
+#[derive(Clone, Copy)]
+struct FanCard {
 	pane:    u64,
-	/// `.pk-card`, turned about the pivot: its slot, which the pointer hits.
-	node:    NodeId,
-	/// `.pk-rise`, what the card shows, risen out of the slot under the
-	/// pointer.
-	rise:    NodeId,
-	/// Its parts.
-	parts:   Parts,
-	/// What it shows.
-	look:    Option<Look>,
-	/// It stands in stack 2.
 	calling: bool,
-	/// Its place in the fan (degrees).
+	suit:    Suit,
 	angle:   f32,
-	/// Its turn: the card under the pointer turns over.
 	turn:    Turn,
+}
+
+impl FanCard {
+	fn paper(doc: &Document, root: NodeId) -> NodeId {
+		slot(doc, slot(doc, root, "pk-rise"), "pk-c")
+	}
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+	Raise,
+	Deal(u64),
+	Hover(u64, bool),
+	Drag(u64),
+	Slide(f32),
+	Size(f32),
 }
 
 /// A press on a card, until it is let go or leaves as a pane drag.
@@ -258,24 +168,9 @@ enum Gesture {
 pub struct Pile {
 	/// `.pk-pile`.
 	root:     NodeId,
-	/// `.pk-fan`, the cards' pivot.
-	fan:      NodeId,
-	/// `.pk-more`, the count of cards left out.
-	more:     NodeId,
-	/// The cards it shows, in deck order.
-	cards:    Vec<Card>,
-	/// How many parked panes it leaves out ([`front`]).
-	left_out: usize,
-	/// The stage's width, the zoom and the place the pile was last put at
-	/// for ([`place`]).
-	placed:   Option<[f32; 3]>,
 	/// The stage's size as last laid out ([`staged`]); `None` before the
 	/// first layout.
 	stage:    Option<Size>,
-	/// A card pressed.
-	press:    Option<Press>,
-	/// The caret is under the cards: the pile is see-through.
-	dodging:  bool,
 	/// The caret or the pile may have moved since the pile last looked: the
 	/// next [`fit`] checks again ([`dodge`]).
 	recheck:  bool,
@@ -287,6 +182,17 @@ pub struct Pile {
 }
 
 impl Pile {
+	fn fan(&self, doc: &Document) -> NodeId {
+		slot(doc, self.root, "pk-fan")
+	}
+
+	fn card(&self, doc: &Document, pane: u64) -> Option<NodeId> {
+		doc.children(self.fan(doc)).iter().copied().find(|&node| {
+			doc.state::<FanCard>(node)
+				.is_some_and(|card| card.pane == pane)
+		})
+	}
+
 	/// The zoom it wears, 1 before the stage first laid out.
 	fn worn(&self) -> f32 {
 		if self.zoom > 0.0 { self.zoom } else { 1.0 }
@@ -297,32 +203,37 @@ impl Pile {
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
-	let r = ui!(ui, stage =>
-		<div class="pk-pile" role="group" aria-label={tr!("blocks.park.parked_panes")}>
+	let root = ui!(retain ui, stage =>
+		<div class="pk-pile" role="group" aria-label={tr!("blocks.park.parked_panes")}
+			on:dragenter={|doc, ev| over(doc, ev)}
+			on:dragover={|doc, ev| over(doc, ev)}
+			on:dragleave={|doc, ev| doc.remove_class(ev.current, "drop")}
+			on:drop={|doc, ev| dropped(doc, ev)}>
 			<div class="pk-pocket" aria-hidden="true"/>
-			<div ref=fan class="pk-fan"/>
-			<button ref=more class="pk-more off"
-				on:click={|app: &mut Tern, ev: &mut Event| {
+			<div class="pk-fan"/>
+			<button class="pk-more off"
+				on:click={|doc, ev: &mut Event| {
 					if ev.button == PointerButton::Primary {
 						ev.stop();
-						super::raise(app);
+						doc.emit(ev.current, Action::Raise);
 					}
 				}}/>
 			<span class="pk-drop-l" aria-hidden="true">{tr!("blocks.park.park")}</span>
 		</div>
 	);
-	let root = r.root;
-	for kind in [EventKind::DragEnter, EventKind::DragOver] {
-		ui.on(root, kind, over);
-	}
-	ui.on(root, EventKind::DragLeave, |app: &mut Tern, _: &mut Event| {
-		let root = app.park.pile.root;
-		app.ui.remove_class(root, "drop");
+	ui.attach_component_sheets(root, "tn-park", &[PARK]);
+	ui.on_action(root, |doc, &action: &Action| {
+		crate::view::defer(doc, move |app| match action {
+			Action::Raise => super::raise(app),
+			Action::Deal(pane) => super::deal(app, pane),
+			Action::Hover(pane, on) => hover(app, pane, on),
+			Action::Drag(pane) => panedrag::start(app, panedrag::Dragged::Pane(pane)),
+			Action::Slide(share) => put(app, share),
+			Action::Size(to) => size(app, to),
+		});
+		true
 	});
-	ui.on(root, EventKind::Drop, dropped);
 	app.park.pile.root = root;
-	app.park.pile.fan = r.fan;
-	app.park.pile.more = r.more;
 }
 
 /// How many of `quiet` cards of stack 1 and `calling` of stack 2 the pile
@@ -364,162 +275,187 @@ fn fan(quiet: usize, calling: usize) -> Vec<f32> {
 	out
 }
 
-/// Syncs the cards with the front of the current session's deck
-/// ([`front`]): new ones rise in, gone ones go, each turns to its place; a
-/// card that came to need you hops to stack 2, and a card whose state
-/// changed, or that comes into the pile showing an older look of its pane,
-/// has its face taken again.
-pub fn sync(app: &mut Tern) {
-	// The settings it rests at and is sized by may have changed.
+/// The two newest stack slices share a single key space: a pane keeps its
+/// live turn, drag slot and painter when it hops into the calling stack.
+pub(super) fn render(app: &mut Tern) {
 	wear(app);
-	let park = app.session.park();
-	let (quiet, calling) = front(park.quiet.len(), park.calling.len());
-	let order: Vec<(u64, bool)> = park.quiet[park.quiet.len() - quiet..]
+	let Tern { ui, session, park, .. } = app;
+	let deck = session.park();
+	let (quiet, calling) = front(deck.quiet.len(), deck.calling.len());
+	let n = quiet + calling;
+	let left_out = deck.len() - n;
+	let pile = &mut park.pile;
+	let root = pile.root;
+	let layer = pile.fan(ui);
+	if n == 0 && ui.children(layer).is_empty() {
+		return;
+	}
+	ui.toggle_class(root, "has", n != 0);
+	let more = slot(ui, root, "pk-more");
+	ui!(patch ui, more =>
+		<button class:off={left_out == 0}
+			aria-label={(left_out > 0).then(|| tr!("blocks.park.left_out_more_parked_panes", left_out = left_out))}
+			title={Command::ParkedPanes.title()}>
+			{(left_out > 0).then(|| tr!("blocks.park.left_out", left_out = left_out))}
+		</button>
+	);
+	let session = &*session;
+	let rows = deck.quiet[deck.quiet.len() - quiet..]
 		.iter()
-		.map(|&p| (p, false))
-		.chain(
-			park.calling[park.calling.len() - calling..]
-				.iter()
-				.map(|&p| (p, true)),
-		)
-		.collect();
-	let left_out = park.len() - order.len();
-	let root = app.park.pile.root;
-	app.ui.toggle_class(root, "has", !order.is_empty());
-	show_left_out(app, left_out);
-	let old = std::mem::take(&mut app.park.pile.cards);
-	let (mut kept, gone): (Vec<Card>, Vec<Card>) = old
-		.into_iter()
-		.partition(|c| order.iter().any(|&(p, _)| p == c.pane));
-	for card in gone {
-		app.ui.remove(card.node);
-	}
-	let turns = fan(quiet, calling);
-	let n = order.len();
-	let mut cards = Vec::with_capacity(n);
-	let mut wanted = Vec::new();
-	for (i, (&(pane, calling), &angle)) in order.iter().zip(&turns).enumerate() {
-		let (mut card, new) = match kept.iter().position(|c| c.pane == pane) {
-			Some(at) => (kept.swap_remove(at), false),
-			None => (mount_card(app, pane, calling), true),
-		};
-		let s = &app.session;
-		let Some(look) = s.pane(pane).map(|p| Look::of(s, p)) else {
-			cards.push(card);
-			continue;
-		};
-		let hop = calling && !card.calling;
-		card.calling = calling;
-		card.angle = angle;
-		let ui = &mut app.ui;
-		stand(ui, &card);
-		ui.style(card.node).set(P::ZIndex, z(i, n, card.turn));
-		ui.toggle_class(card.node, "calling", calling);
-		if hop {
-			hop_card(app, card.node);
+		.chain(&deck.calling[deck.calling.len() - calling..])
+		.copied()
+		.zip(fan(quiet, calling))
+		.enumerate()
+		.filter_map(|(i, (pane, angle))| {
+			let p = session.pane(pane)?;
+			Some((i, pane, angle, p, p.label(), super::status(p)))
+		});
+	let mut captures = Vec::new();
+	let faces = &park.faces;
+	ui!(patch ui, layer =>
+		<div>
+			for (i, pane, angle, source, label, status) in rows, key = pane {
+				<button class="pk-card" aria-label={format!("{label} · {status}")}
+					on:pointerdown={move |doc, ev| press(doc, root, pane, ev)}
+					on:pointermove={move |doc, ev| drag(doc, root, ev)}
+					on:pointerup={move |doc, _| release(doc, root)}
+					on:pointercancel={move |doc, _| release(doc, root)}
+					on:click={move |doc, ev: &mut Event| {
+						if ev.button == PointerButton::Primary {
+							ev.stop();
+							doc.emit(ev.current, Action::Deal(pane));
+						}
+					}}
+					on:pointerenter={Action::Hover(pane, true)}
+					on:pointerleave={Action::Hover(pane, false)}>
+					{|doc, node| {
+						let previous = doc.state::<FanCard>(node).copied();
+						let card = FanCard {
+							pane,
+							calling: i >= quiet,
+							suit: Suit::of(source),
+							angle,
+							turn: previous.map_or_default(|c| c.turn),
+						};
+						let hop = card.calling && previous.is_some_and(|before| !before.calling);
+						if hop {
+							doc.add_class(node, "hop");
+							doc.after_for(node, HOP_MS, move |doc| doc.remove_class(node, "hop"));
+						}
+						if previous.is_none()
+							&& let Some(at) = pile.arriving.iter().position(|&id| id == pane)
+						{
+							pile.arriving.swap_remove(at);
+							doc.add_class(node, "arrive");
+							doc.after_for(node, ARRIVE_MS, move |doc| doc.remove_class(node, "arrive"));
+						}
+						if previous.is_none_or(|before| before.suit != card.suit || hop) {
+							captures.push((pane, previous.is_some()));
+						}
+						doc.set_state(node, card);
+						doc.toggle_class(node, "calling", card.calling);
+						let rise = paper(doc, node, session, source, card.suit, &label, &status);
+						stand(doc, node, rise, card, i, n);
+						if previous.is_none() {
+							let face = faces.iter().find(|face| face.pane == pane);
+							draw_face(doc, node, face.and_then(Face::painter));
+						}
+						rise
+					}}
+				</button>
+			}
+		</div>
+	);
+	// Queue only after all the new visible slots are reachable by `face`.
+	for (pane, changed) in captures {
+		if changed || stale(app, pane) {
+			want(app, pane);
 		}
-		let changed = card.look.as_ref().is_some_and(|b| b.suit != look.suit);
-		if card.look.as_ref() != Some(&look) {
-			// No tooltip: the card under the pointer turns over to its title.
-			let label = format!("{} · {}", look.label, look.status);
-			let ui = &mut app.ui;
-			ui.set_attr(card.node, "aria-label", label);
-			fill(ui, card.parts, &look, card.look.as_ref());
-			card.look = Some(look);
-		}
-		// A card parked before this window opened has no face yet (taken
-		// once its pane's screen came: `face::sitting`); one coming back
-		// from the cards left out may show an older look.
-		if hop || changed || (new && stale(app, pane)) {
-			wanted.push(pane);
-		}
-		paint(app, card.parts, pane);
-		cards.push(card);
-	}
-	app.park.pile.cards = cards;
-	// Asked for once the cards are in place: only shown cards are taken.
-	for pane in wanted {
-		want(app, pane);
 	}
 	dodge(app);
 }
 
-/// Shows how many parked panes the pile leaves out (`.pk-more`), hidden
-/// while it shows them all.
-fn show_left_out(app: &mut Tern, left_out: usize) {
-	if app.park.pile.left_out == left_out {
-		return;
-	}
-	app.park.pile.left_out = left_out;
-	let node = app.park.pile.more;
-	let ui = &mut app.ui;
-	ui.toggle_class(node, "off", left_out == 0);
-	if left_out > 0 {
-		ui.set_text(node, &tr!("blocks.park.left_out", left_out = left_out));
-		ui.set_attr(
-			node,
-			"aria-label",
-			tr!("blocks.park.left_out_more_parked_panes", left_out = left_out),
-		);
-		ui.set_attr(node, "title", Command::ParkedPanes.title());
+fn paper(
+	doc: &mut Document,
+	node: NodeId,
+	s: &Session,
+	p: &Pane,
+	suit: Suit,
+	label: &str,
+	status: &str,
+) -> NodeId {
+	let mark = p.mark();
+	let code = mark.map(|m| m.code);
+	let title = mark.map_or(label, |m| m.title);
+	let icon = deck::Card { mark: None, ..deck::Card::of(s, p) };
+	let tile = deck::Deck { cards: vec![icon], ..deck::Deck::default() };
+	ui!(retain doc, node =>
+		<div class="pk-rise">
+			<div class="pk-c" class:marked={code.is_some()}
+				class:idle={suit == Suit::Idle} class:working={suit == Suit::Working}
+				class:calling={suit == Suit::Calling} class:failed={suit == Suit::Failed}>
+				<div class="pk-fr">
+					<div class="pk-ix">
+						<span class="pk-ic">{deck::Face(&icon)}</span>
+						<span class="pk-n">{code.unwrap_or(title)}</span>
+					</div>
+					<div class="pk-face"><span class="pk-tile">{deck::IconStack(&tile)}</span></div>
+				</div>
+				<div class="pk-bk" aria-hidden="true">
+					<div class="pk-ix">
+						<span class="pk-ic">{deck::Face(&icon)}</span>
+						<span class="pk-n">{code}</span>
+					</div>
+					<div class="pk-bb">
+						<div class="pk-bt">{title}</div>
+						<div class="pk-bs">{status}</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	)
+}
+
+pub(super) fn visible(app: &Tern, pane: u64) -> bool {
+	app.park.pile.card(&app.ui, pane).is_some()
+}
+
+pub(super) fn paint(app: &mut Tern, pane: u64) {
+	if let Some(node) = app.park.pile.card(&app.ui, pane) {
+		draw_face(&mut app.ui, node, app.park.face(pane).and_then(Face::painter));
 	}
 }
 
-/// Mounts pane `pane`'s card into the fan; a pane just parked rises in.
-fn mount_card(app: &mut Tern, pane: u64, calling: bool) -> Card {
-	let fan = app.park.pile.fan;
-	let ui = &mut app.ui;
-	let r = ui!(ui, fan =>
-		<button class="pk-card"
-			on:pointerdown={move |app: &mut Tern, ev| press(app, pane, ev)}
-			on:pointermove={drag}
-			on:pointerup={|app: &mut Tern, _| release(app)}
-			on:click={move |app: &mut Tern, ev: &mut Event| {
-				if ev.button == PointerButton::Primary {
-					ev.stop();
-					super::deal(app, pane);
-				}
-			}}
-			on:pointerenter={move |app: &mut Tern, _| hover(app, pane, true)}
-			on:pointerleave={move |app: &mut Tern, _| hover(app, pane, false)}>
-			<div ref=rise class="pk-rise"/>
-		</button>
-	);
-	let (node, rise) = (r.root, r.rise);
-	let parts = mount_parts(ui, rise);
-	if let Some(at) = app.park.pile.arriving.iter().position(|&p| p == pane) {
-		app.park.pile.arriving.swap_remove(at);
-		app.ui.add_class(node, "arrive");
-		app.ui.after(ARRIVE_MS, move |app: &mut Tern| {
-			if app.ui.contains(node) {
-				app.ui.remove_class(node, "arrive");
-			}
-		});
+fn draw_face(doc: &mut Document, node: NodeId, painter: Option<face::Cover>) {
+	let front = slot(doc, FanCard::paper(doc, node), "pk-fr");
+	let face = slot(doc, front, "pk-face");
+	doc.toggle_class(slot(doc, face, "pk-tile"), "off", painter.is_some());
+	if let Some(painter) = painter {
+		painter.install(doc, face);
+	} else {
+		doc.clear_painted(face);
 	}
-	Card { pane, node, parts, rise, look: None, calling, angle: 0.0, turn: Turn::default() }
 }
 
-/// Stands `card` in its place in the fan, stack 2's taller; turned over
-/// under the pointer, what it shows rises out of the slot, upright and
-/// larger. The slot itself never moves, so the pointer stays on it.
-fn stand(ui: &mut Ui<Tern>, card: &Card) {
+/// Turn the hit slot about the fan pivot, and lift only its paper.
+fn stand(ui: &mut Document, node: NodeId, rise: NodeId, card: FanCard, i: usize, n: usize) {
 	let lift = if card.calling { -LIFT } else { 0.0 };
-	ui.style(card.node)
+	ui.style(node)
+		.set(P::ZIndex, z(i, n, card.turn))
 		.set(P::Transform, vec![TransformFn::rotate(card.angle), TransformFn::translate_y(lift)]);
 	let (raise, turn, grow) = if card.turn.over() {
 		(-RAISE, -card.angle, GROW)
 	} else {
 		(0.0, 0.0, 1.0)
 	};
-	ui.style(card.rise).set(P::Transform, vec![
+	ui.style(rise).set(P::Transform, vec![
 		TransformFn::translate_y(raise),
 		TransformFn::rotate(turn),
 		TransformFn::scale(grow),
 	]);
 }
 
-/// Card `i` of `n`'s stacking order: in deck order, the one turned over
-/// (under the pointer) on top.
+/// The turned card stands over all its neighbors.
 fn z(i: usize, n: usize, turn: Turn) -> i32 {
 	let at = if turn.over() { n } else { i };
 	i32::try_from(at).unwrap_or(i32::MAX)
@@ -530,42 +466,51 @@ fn z(i: usize, n: usize, turn: Turn) -> i32 {
 fn hover(app: &mut Tern, pane: u64, on: bool) {
 	let now = app.ui.now;
 	let Tern { ui, park, .. } = app;
-	let n = park.pile.cards.len();
-	let Some((i, card)) = park
-		.pile
-		.cards
-		.iter_mut()
-		.enumerate()
-		.find(|(_, c)| c.pane == pane)
-	else {
+	let layer = park.pile.fan(ui);
+	let Some(node) = park.pile.card(ui, pane) else {
+		return;
+	};
+	let n = ui.children(layer).len();
+	let i = ui
+		.children(layer)
+		.iter()
+		.position(|&slot| slot == node)
+		.expect("fan card");
+	let Some(card) = ui.state_mut::<FanCard>(node) else {
 		return;
 	};
 	park.turning |= card.turn.set(on, now);
-	stand(ui, card);
-	ui.style(card.node).set(P::ZIndex, z(i, n, card.turn));
+	let card = *card;
+	let rise = slot(ui, node, "pk-rise");
+	stand(ui, node, rise, card, i, n);
 }
 
 /// Draws the pile's cards where their turns have them at `now`; returns
 /// whether any still turns.
-pub(super) fn show_turns(ui: &mut Ui<Tern>, pile: &Pile, now: f64) -> bool {
+pub(super) fn show_turns(ui: &mut Document, pile: &Pile, now: f64) -> bool {
 	let mut turning = false;
-	for card in &pile.cards {
-		turning |= turn::show(ui, card.parts.card, card.turn, now);
+	let layer = pile.fan(ui);
+	for i in 0..ui.children(layer).len() {
+		let node = ui.children(layer)[i];
+		if let Some(card) = ui.state::<FanCard>(node).copied() {
+			let paper = FanCard::paper(ui, node);
+			turning |= turn::show(ui, paper, card.turn, now);
+		}
 	}
 	turning
 }
 
-/// Pane `pane`'s card leaves the fan on a drag (`on`), or comes back to it:
-/// its slot dims and it turns back to its face.
-pub fn lift(app: &mut Tern, pane: u64, on: bool) {
-	let Some(node) = app
-		.park
-		.pile
-		.cards
-		.iter()
-		.find(|c| c.pane == pane)
-		.map(|c| c.node)
-	else {
+/// A pane drag exposes the drop pocket, even with no parked cards. A card
+/// leaving the fan dims and turns back to its face; it cannot park again.
+pub fn dragging(app: &mut Tern, pane: u64, on: bool) {
+	let root = app.park.pile.root;
+	app.ui.toggle_class(root, "dragging", on);
+	app.ui
+		.toggle_class(root, "dragging-card", on && app.session.parked(pane));
+	if !on {
+		app.ui.remove_class(root, "drop");
+	}
+	let Some(node) = app.park.pile.card(&app.ui, pane) else {
 		return;
 	};
 	app.ui.toggle_class(node, "lifted", on);
@@ -574,39 +519,18 @@ pub fn lift(app: &mut Tern, pane: u64, on: bool) {
 	}
 }
 
-/// Card `node` hops over to stack 2.
-fn hop_card(app: &mut Tern, node: NodeId) {
-	app.ui.add_class(node, "hop");
-	app.ui.after(HOP_MS, move |app: &mut Tern| {
-		if app.ui.contains(node) {
-			app.ui.remove_class(node, "hop");
-		}
-	});
-}
-
 /// Pane `pane` was just parked: its card rises into the pile.
 pub fn arriving(app: &mut Tern, pane: u64) {
 	app.park.pile.arriving.push(pane);
 }
 
-/// The parts of pane `pane`'s card in the pile.
-pub(super) fn parts(app: &Tern, pane: u64) -> Option<Parts> {
-	app.park
-		.pile
-		.cards
-		.iter()
-		.find(|c| c.pane == pane)
-		.map(|c| c.parts)
-}
-
-/// Where pane `pane`'s card shows in the pile: its face's bottom center
-/// (viewport px), its turn (degrees) and its width (px). The hand's cards
-/// rise from there and go back to it.
-pub(super) fn spot(app: &mut Tern, pane: u64) -> Option<(Vec2, f32, f32)> {
-	let card = app.park.pile.cards.iter().find(|c| c.pane == pane)?;
+/// The face's bottom center, angle and width in viewport px. The hand
+/// reads the laid-out fan once it has measured the stage.
+pub(super) fn spot(doc: &Document, pile: &Pile, pane: u64) -> Option<(Vec2, f32, f32)> {
+	let card = doc.state::<FanCard>(pile.card(doc, pane)?)?;
 	let (angle, lift) = (card.angle, if card.calling { LIFT } else { 0.0 });
-	let z = app.park.pile.worn();
-	let fan = app.ui.rect(app.park.pile.fan);
+	let z = pile.worn();
+	let fan = doc.rect_now(pile.fan(doc)).raw();
 	let (sin, cos) = angle.to_radians().sin_cos();
 	let reach = (STEM + lift) * z;
 	let pivot = Vec2::new(fan.x, fan.y + PIVOT * z);
@@ -692,10 +616,6 @@ fn place(app: &mut Tern) {
 	let stage = size.w;
 	let z = app.park.pile.worn();
 	let share = app.session.settings.park_pile;
-	if app.park.pile.placed == Some([stage, z, share]) {
-		return;
-	}
-	app.park.pile.placed = Some([stage, z, share]);
 	let root = app.park.pile.root;
 	// The pile's own zoom scales the px written into its style.
 	app.ui.style(root).set(P::Left, left(stage, z, share) / z);
@@ -704,84 +624,80 @@ fn place(app: &mut Tern) {
 /// A press on pane `pane`'s card: a primary one moved past the pane drag's
 /// threshold slides the pile or leaves as a dragged pane; a secondary one
 /// (⌃-click on macOS, which deals nothing) sizes the pile ([`drag`]).
-fn press(app: &mut Tern, pane: u64, ev: &Event) {
+fn press(doc: &mut Document, root: NodeId, pane: u64, ev: &Event) {
 	let ctrl_click = cfg!(target_os = "macos") && ev.mods.secondary;
-	let gesture = match ev.button {
-		PointerButton::Secondary => Gesture::Size(app.session.settings.park_pile_size),
-		PointerButton::Primary if ctrl_click => {
-			app.ui.deny_click();
-			Gesture::Size(app.session.settings.park_pile_size)
-		},
-		PointerButton::Primary if !ev.mods.secondary => Gesture::Pending,
-		_ => {
-			app.park.pile.press = None;
-			return;
-		},
-	};
-	if matches!(gesture, Gesture::Size(_)) {
-		let root = app.park.pile.root;
-		app.ui.add_class(root, "sizing");
+	let sizing =
+		ev.button == PointerButton::Secondary || (ev.button == PointerButton::Primary && ctrl_click);
+	if !sizing && (ev.button != PointerButton::Primary || ev.mods.secondary) {
+		let _ = doc.take_state::<Press>(root);
+		return;
 	}
-	app.park.pile.press = Some(Press { pane, at: Vec2::new(ev.x, ev.y), gesture });
+	let gesture = if sizing {
+		doc.deny_click();
+		doc.add_class(root, "sizing");
+		let stage = doc.parent(root).expect("pile on the stage");
+		// The rendered width includes the stage's growth and the user's
+		// multiplier. Only the latter changes as the pointer moves.
+		let from = doc.box_size(root).w / (WIDTH * zoom(doc.box_size(stage)));
+		Gesture::Size(from)
+	} else {
+		Gesture::Pending
+	};
+	doc.set_state(root, Press { pane, at: Vec2::new(ev.x, ev.y), gesture });
 }
 
-/// The pointer moves with a card pressed. Pressed with the secondary
-/// button, the pile grows as it goes up and shrinks as it goes down
-/// ([`DOUBLE`]); with the primary, moved sideways, the pile slides along the
-/// edge after it, and any other way the card leaves as a dragged pane.
-fn drag(app: &mut Tern, ev: &mut Event) {
-	let Some(press) = app.park.pile.press else {
+/// One scoped press owns both the synchronous click decision and the
+/// deltas sent to the window. No copy of the press lives on the body.
+fn drag(doc: &mut Document, root: NodeId, ev: &mut Event) {
+	let Some(press) = doc.state::<Press>(root).copied() else {
 		return;
 	};
 	let d = Vec2::new(ev.x, ev.y) - press.at;
-	let stage = app.ui.box_size(app.stage.root()).w;
+	if let Gesture::Size(from) = press.gesture {
+		ev.stop();
+		doc.emit(root, Action::Size(from * (-d.y / DOUBLE).exp2()));
+		return;
+	}
+	let stage = doc.parent(root).expect("pile on the stage");
+	let width = doc.box_size(stage).w;
 	let from = match press.gesture {
-		Gesture::Size(from) => {
-			ev.stop();
-			size(app, from * (-d.y / DOUBLE).exp2());
+		Gesture::Slide(from) => from,
+		Gesture::Pending if d.length() < panedrag::THRESHOLD => return,
+		Gesture::Pending if d.y.abs() >= d.x.abs() || width <= 0.0 => {
+			let _ = doc.take_state::<Press>(root);
+			doc.emit(root, Action::Drag(press.pane));
 			return;
 		},
-		Gesture::Slide(from) => from,
 		Gesture::Pending => {
-			if d.length() < panedrag::THRESHOLD {
-				return;
-			}
-			if d.y.abs() >= d.x.abs() || stage <= 0.0 {
-				app.park.pile.press = None;
-				panedrag::start(app, panedrag::Dragged::Pane(press.pane));
-				return;
-			}
-			let z = app.park.pile.worn();
-			let from = center(stage, z, app.session.settings.park_pile);
-			app.park.pile.press = Some(Press { gesture: Gesture::Slide(from), ..press });
-			app.ui.deny_click();
-			let root = app.park.pile.root;
-			app.ui.add_class(root, "sliding");
+			doc.deny_click();
+			let from = doc.rect_now(root).raw().center().x - doc.rect_now(stage).raw().x;
+			doc.set_state(root, Press { gesture: Gesture::Slide(from), ..press });
+			doc.add_class(root, "sliding");
 			from
 		},
+		Gesture::Size(_) => unreachable!(),
 	};
 	ev.stop();
-	put(app, (from + d.x) / stage);
+	doc.emit(root, Action::Slide((from + d.x) / width));
 }
 
-/// The press ends; a slide keeps the pile where it was let go, sizing at
-/// the size it was let go at.
-fn release(app: &mut Tern) {
-	let Some(press) = app.park.pile.press.take() else {
+fn release(doc: &mut Document, root: NodeId) {
+	let Some(press) = doc.take_state::<Press>(root) else {
 		return;
 	};
-	let root = app.park.pile.root;
 	match press.gesture {
 		Gesture::Pending => {},
 		Gesture::Slide(_) => {
-			app.ui.remove_class(root, "sliding");
-			app.session.save_settings();
+			doc.remove_class(root, "sliding");
+			crate::view::defer(doc, |app| app.session.save_settings());
 		},
 		Gesture::Size(from) => {
-			app.ui.remove_class(root, "sizing");
-			if from != app.session.settings.park_pile_size {
-				app.session.save_settings();
-			}
+			doc.remove_class(root, "sizing");
+			crate::view::defer(doc, move |app| {
+				if from != app.session.settings.park_pile_size {
+					app.session.save_settings();
+				}
+			});
 		},
 	}
 }
@@ -844,54 +760,53 @@ pub fn dodge(app: &mut Tern) {
 /// under a card or past one on its row, so what was just typed stays
 /// readable too.
 fn check_dodge(app: &mut Tern) {
-	let under = !app.park.pile.cards.is_empty()
+	let root = app.park.pile.root;
+	let layer = app.park.pile.fan(&app.ui);
+	let under = !app.ui.children(layer).is_empty()
 		&& !app.park.is_open()
 		&& caret(app).is_some_and(|c| {
 			let p = CARET_PAD;
 			let typed = gfx::Rect::new(0.0, c.y - p, c.right() + p, c.h + 2.0 * p);
-			let Tern { ui, park, .. } = app;
-			let more = (park.pile.left_out > 0).then_some(park.pile.more);
-			park
-				.pile
-				.cards
+			let ui = &app.ui;
+			let more = slot(ui, root, "pk-more");
+			ui.children(layer)
 				.iter()
-				.map(|card| card.parts.card)
-				.chain(more)
-				.any(|node| meets(ui.rect(node), typed))
+				.map(|&node| FanCard::paper(ui, node))
+				.chain((!ui.has_class(more, "off")).then_some(more))
+				.any(|node| meets(ui.rect_now(node).raw(), typed))
 		});
-	if app.park.pile.dodging != under {
-		app.park.pile.dodging = under;
-		let root = app.park.pile.root;
-		app.ui.toggle_class(root, "dodge", under);
-	}
+	app.ui.toggle_class(root, "dodge", under);
 }
 
 // ------------------------------------------------------------ drop
 
 /// A pane dragged over the pile: the pocket opens wide to take it. A card
 /// dragged out of it is already parked: refused, it goes back when let go.
-fn over(app: &mut Tern, ev: &mut Event) {
-	let Some(pane) = panedrag::accepts(app, ev) else {
+fn over(doc: &mut Document, ev: &mut Event) {
+	if !doc.has_class(ev.current, "dragging") || !ev.kinds.text {
 		return;
-	};
-	let takes = !app.session.parked(pane);
+	}
+	let takes = !doc.has_class(ev.current, "dragging-card");
+	doc.toggle_class(ev.current, "drop", takes);
 	ev.set_drop_operation(takes.then_some(DropOp::Move));
 	ev.stop();
-	panedrag::set_hover(app, None);
-	let root = app.park.pile.root;
-	app.ui.toggle_class(root, "drop", takes);
+	crate::view::defer(doc, |app| panedrag::set_hover(app, None));
 }
 
 /// A pane dropped on the pile: parks it.
-fn dropped(app: &mut Tern, ev: &mut Event) {
-	let root = app.park.pile.root;
-	app.ui.remove_class(root, "drop");
+fn dropped(doc: &mut Document, ev: &mut Event) {
+	doc.remove_class(ev.current, "drop");
 	let Some(pane) = panedrag::payload(ev) else {
 		return;
 	};
 	ev.stop();
-	panedrag::clear(app);
-	super::park(app, pane);
+	if doc.has_class(ev.current, "dragging-card") {
+		return;
+	}
+	crate::view::defer(doc, move |app| {
+		panedrag::clear(app);
+		super::park(app, pane);
+	});
 }
 
 /// The pile for `state`: where it rests (a share of the stage's width), its
@@ -902,9 +817,9 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	serde_json::json!({
 		"at": (app.session.settings.park_pile * 100.0).round() / 100.0,
 		"size": app.session.settings.park_pile_size,
-		"dodge": pile.dodging,
-		"cards": pile.cards.len(),
-		"more": pile.left_out,
+		"dodge": app.ui.has_class(pile.root, "dodge"),
+		"cards": app.ui.children(pile.fan(&app.ui)).len(),
+		"more": app.session.park().len().saturating_sub(SHOWN),
 	})
 }
 

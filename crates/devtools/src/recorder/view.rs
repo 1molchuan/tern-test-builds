@@ -21,13 +21,16 @@ use std::{path::PathBuf, rc::Rc};
 
 use stencil_i18n::tr;
 use stencil_icons::Icon;
-use stencil_kit::{Empty, InlineEdit, Menu, MenuItem};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
+use stencil_kit::{
+	Empty, InlineEdit,
+	popup::{MenuItemSpec, MenuRow, MenuSpec},
+};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, ui};
 
 use super::{Request as R, Speed, Status, Step};
 use crate::{
 	link::{Request, Tab},
-	view::{Front, Hosts},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// The mounted Recorder panel.
@@ -84,125 +87,144 @@ struct Row {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Recorder);
 		let name = "recording";
 		let path = default_path(name).to_string_lossy().into_owned();
-		let r = ui!(ui, host =>
+		let [
+			mut record,
+			mut record_text,
+			mut replay,
+			mut replay_text,
+			mut speed,
+			mut speed_text,
+			mut count,
+			mut list,
+			mut empty,
+			mut add_row,
+			mut add,
+			mut name_in,
+			mut path_in,
+			mut note,
+		] = [NodeId::default(); 14];
+		let root = ui!(retain ui, host =>
 			<div class="dt-rec">
 				<div class="dt-toolbar dt-rec-bar" role="toolbar" aria-label={tr!("recorder.toolbar")}>
-					<button ref=record class="dt-rec-btn rec" title={tr!("recorder.start_tooltip")}
+					<button ref={&mut record} class="dt-rec-btn rec" title={tr!("recorder.start_tooltip")}
 						aria-label={tr!("recorder.start")} aria-pressed="false"
-						on:click={|dt: &mut Front, _| toggle_recording(dt)}>
+						on:click={|doc, _| with_front(doc, |_, dt| toggle_recording(dt))}>
 						<span class="dt-rec-dot" aria-hidden="true"/>
-						<span ref=record_text>{tr!("recorder.start")}</span>
+						<span ref={&mut record_text}>{tr!("recorder.start")}</span>
 					</button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<button ref=replay class="dt-rec-btn dt-rec-replay" title={tr!("recorder.replay_tooltip")}
+					<button ref={&mut replay} class="dt-rec-btn dt-rec-replay" title={tr!("recorder.replay_tooltip")}
 						aria-label={tr!("recorder.replay")}
-						on:click={|dt: &mut Front, _| toggle_replay(dt)}>
-						<i:play class="play"/><i:stop class="stop"/><span ref=replay_text>{tr!("recorder.replay")}</span>
+						on:click={|doc, _| with_front(doc, |_, dt| toggle_replay(dt))}>
+						<i:play class="play"/><i:stop class="stop"/><span ref={&mut replay_text}>{tr!("recorder.replay")}</span>
 					</button>
-					<button ref=speed class="dt-rec-btn" title={tr!("recorder.speed")}
+					<button ref={&mut speed} class="dt-rec-btn" title={tr!("recorder.speed")}
 						aria-label={tr!("recorder.speed")} aria-haspopup="menu"
-						on:click={|dt: &mut Front, _| speed_menu(dt)}>
-						<span ref=speed_text>{tr!("recorder.speed_normal")}</span><i:chev/>
+						on:click={|doc, _| with_front(doc, |doc, dt| speed_menu(doc, dt))}>
+						<span ref={&mut speed_text}>{tr!("recorder.speed_normal")}</span><i:chev/>
 					</button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<button class="dt-tool" title={tr!("recorder.copy")} aria-label={tr!("recorder.copy")}
-						on:click={|dt: &mut Front, _| dt.send(Request::Recorder(R::Copy))}><i:copy/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Request::Recorder(R::Copy)))}><i:copy/></button>
 					<button class="dt-tool" title={tr!("recorder.clear")} aria-label={tr!("recorder.clear")}
-						on:click={|dt: &mut Front, _| dt.send(Request::Recorder(R::Clear))}><i:trash/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Request::Recorder(R::Clear)))}><i:trash/></button>
 					<span class="dt-fill"/>
-					<span ref=count class="dt-rec-count"/>
+					<span ref={&mut count} class="dt-rec-count"/>
 				</div>
-				<div ref=list class="dt-rec-list" role="list" aria-label={tr!("recorder.steps")}>
-					<div ref=empty class="dt-empty dt-rec-empty"/>
-					<div ref=add_row class="dt-rec-step dt-rec-add" role="listitem">
+				<div ref={&mut list} class="dt-rec-list" role="list" aria-label={tr!("recorder.steps")}>
+					<div ref={&mut empty} class="dt-empty dt-rec-empty"/>
+					<div ref={&mut add_row} class="dt-rec-step dt-rec-add" role="listitem">
 						<span class="n" aria-hidden="true">"+"</span>
-						<input ref=add class="dt-rec-line" placeholder={tr!("recorder.add_hint")}
+						<input ref={&mut add} class="dt-rec-line" placeholder={tr!("recorder.add_hint")}
 							aria-label={tr!("recorder.add")} spellcheck="false" autocomplete="off"/>
 					</div>
 				</div>
 				<div class="dt-toolbar dt-rec-save" role="group" aria-label={tr!("recorder.save")}>
 					<label class="dt-rec-fld">{tr!("recorder.name")}
-						<input ref=name class="dt-rec-in" aria-label={tr!("recorder.recording_name")}
+						<input ref={&mut name_in} class="dt-rec-in" aria-label={tr!("recorder.recording_name")}
 							spellcheck="false" autocomplete="off"/>
 					</label>
 					<label class="dt-rec-fld path">{tr!("recorder.save_to")}
-						<input ref=path class="dt-rec-in" aria-label={tr!("recorder.save_file")}
+						<input ref={&mut path_in} class="dt-rec-in" aria-label={tr!("recorder.save_file")}
 							spellcheck="false" autocomplete="off"/>
 					</label>
 					<button class="dt-rec-btn" title={tr!("recorder.save_tooltip")} aria-label={tr!("recorder.save")}
-						on:click={|dt: &mut Front, _| save(dt)}><i:save/>{tr!("recorder.save")}</button>
-					<span ref=note class="dt-rec-note" role="status"/>
+						on:click={|doc, _| with_front(doc, |doc, dt| save(doc, dt))}><i:save/>{tr!("recorder.save")}</button>
+					<span ref={&mut note} class="dt-rec-note" role="status"/>
 				</div>
 			</div>
 		);
-		Empty::<Front>::default()
+		Empty::default()
 			.body(tr!("recorder.empty"))
 			.skin(stencil_kit::EmptySkin { root: "dt-rec-empty", ..Default::default() })
-			.mount_into(ui, r.empty);
-		let add = r.add;
-		ui.on(add, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
+			.mount_into(ui, empty);
+		ui.on(add, EventKind::KeyDown, move |doc, ev: &mut Event| {
 			if ev.key != Some(Key::Enter) || ev.mods.primary || ev.mods.secondary {
 				return;
 			}
 			ev.prevent();
 			ev.stop();
-			let line = dt.ui.input_value(add).trim().to_owned();
+			let line = doc.input_value(add).trim().to_owned();
 			if line.is_empty() {
 				return;
 			}
-			dt.ui.set_input_value(add, "");
-			let index = dt.model().recorder.steps.len();
-			dt.send(Request::Recorder(R::Insert { index, line }));
+			doc.set_input_value(add, "");
+			with_front(doc, |_, dt| {
+				let index = dt.model().recorder.steps.len();
+				dt.send(Request::Recorder(R::Insert { index, line: line.clone() }));
+			});
 		});
-		let (name_in, path_in) = (r.name, r.path);
 		ui.set_input_value(name_in, name);
 		ui.set_input_value(path_in, &path);
-		ui.on(name_in, EventKind::Input, move |dt: &mut Front, _| {
-			if !dt.panels.recorder.path_edited {
-				let name = dt.ui.input_value(name_in).trim().to_owned();
-				dt.ui
-					.set_input_value(path_in, &default_path(&name).to_string_lossy());
-			}
+		ui.on(name_in, EventKind::Input, move |doc, _| {
+			with_front(doc, |doc, dt| {
+				if !dt.panels.recorder.path_edited {
+					let name = doc.input_value(name_in).trim().to_owned();
+					doc.set_input_value(path_in, &default_path(&name).to_string_lossy());
+				}
+			});
 		});
-		ui.on(path_in, EventKind::Input, |dt: &mut Front, _| {
-			dt.panels.recorder.path_edited = true;
+		ui.on(path_in, EventKind::Input, |doc, _| {
+			with_front(doc, |_, dt| dt.panels.recorder.path_edited = true);
 		});
 		for field in [name_in, path_in] {
-			ui.on(field, EventKind::KeyDown, |dt: &mut Front, ev: &mut Event| {
+			ui.on(field, EventKind::KeyDown, |doc, ev: &mut Event| {
 				if ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary {
 					ev.prevent();
-					save(dt);
+					with_front(doc, |doc, dt| save(doc, dt));
 				}
 			});
 		}
-		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev: &mut Event| keys(dt, ev));
+		ui.on(root, EventKind::KeyDown, |doc, ev: &mut Event| {
+			with_front(doc, |_, dt| keys(dt, ev));
+		});
 		Self {
-			root:        r.root,
-			record:      r.record,
-			record_text: r.record_text,
-			replay:      r.replay,
-			replay_text: r.replay_text,
-			speed:       r.speed,
-			speed_text:  r.speed_text,
-			count:       r.count,
-			list:        r.list,
-			empty:       r.empty,
-			add_row:     r.add_row,
-			name:        r.name,
-			path:        r.path,
-			note:        r.note,
-			rows:        Vec::new(),
-			seen:        u64::MAX,
+			root,
+			record,
+			record_text,
+			replay,
+			replay_text,
+			speed,
+			speed_text,
+			count,
+			list,
+			empty,
+			add_row,
+			name: name_in,
+			path: path_in,
+			note,
+			rows: Vec::new(),
+			seen: u64::MAX,
 			path_edited: false,
 		}
 	}
 
 	/// Renders what the agent published, while the panel shows.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		if dt.view().tab != Tab::Recorder {
 			return;
 		}
@@ -214,7 +236,6 @@ impl Panel {
 			return;
 		}
 		panel.seen = model.version;
-		let ui = &mut dt.ui;
 
 		let recording = model.recording;
 		ui.toggle_class(panel.record, "on", recording);
@@ -245,13 +266,12 @@ impl Panel {
 
 		render_note(ui, panel.note, model);
 
-		let focused = ui.focused();
 		for (i, step) in model.steps.iter().enumerate() {
 			if i == panel.rows.len() {
 				let row = mount_row(ui, panel.list, panel.add_row, i);
 				panel.rows.push(row);
 			}
-			sync_row(ui, &mut panel.rows[i], step, focused);
+			sync_row(ui, &mut panel.rows[i], step);
 		}
 		for row in panel.rows.drain(n..) {
 			ui.remove(row.root);
@@ -263,7 +283,7 @@ impl Panel {
 }
 
 /// Shows the outcome of the last copy or save.
-fn render_note(ui: &mut Ui<Front>, note: NodeId, model: &super::Model) {
+fn render_note(ui: &mut Document, note: NodeId, model: &super::Model) {
 	let (text, class) = match (&model.saved, model.copied) {
 		(_, true) => (tr!("recorder.copied").into_owned(), "ok"),
 		(Some(Ok(path)), _) => (tr!("recorder.saved", path = path.display().to_string()), "ok"),
@@ -276,57 +296,71 @@ fn render_note(ui: &mut Ui<Front>, note: NodeId, model: &super::Model) {
 }
 
 /// Mounts step `i`'s row before the add row.
-fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row {
-	let r = ui!(ui, list =>
+fn mount_row(ui: &mut Document, list: NodeId, before: NodeId, i: usize) -> Row {
+	let root = ui.create(Tag::Div);
+	ui.insert_before(list, root, Some(before));
+	let (mut tools, mut msg) = Default::default();
+	ui!(patch ui, root =>
 		<div class="dt-rec-step" role="listitem">
 			<span class="n" aria-hidden="true">{(i + 1).to_string()}</span>
 			<span class="dt-rec-st" aria-hidden="true"><i:play class="st-run"/><i:check class="st-done"/><i:x-circle class="st-bad"/></span>
-			<span ref=tools class="dt-rec-tools">
+			<span ref={&mut tools} class="dt-rec-tools">
 				<button class="dt-tool sm" title={tr!("recorder.add_wait")} aria-label={tr!("recorder.add_wait")}
-					on:click={move |dt: &mut Front, _| {
-						dt.send(Request::Recorder(R::Insert { index: i + 1, line: "wait 500".to_owned() }));
+					on:click={move |doc, _| {
+						with_front(doc, |_, dt| dt.send(Request::Recorder(R::Insert { index: i + 1, line: "wait 500".to_owned() })));
 					}}><i:timer/></button>
 				<button class="dt-tool sm" title={tr!("recorder.add_shot")} aria-label={tr!("recorder.add_shot")}
-					on:click={move |dt: &mut Front, _| {
-						let line = format!("shot {}-{}", shot_stem(dt), i + 2);
-						dt.send(Request::Recorder(R::Insert { index: i + 1, line }));
+					on:click={move |doc, _| {
+						with_front(doc, |doc, dt| {
+							let line = format!("shot {}-{}", shot_stem(doc, dt), i + 2);
+							dt.send(Request::Recorder(R::Insert { index: i + 1, line }));
+						});
 					}}><i:image/></button>
 				<button class="dt-tool sm" title={tr!("recorder.delete_step")} aria-label={tr!("recorder.delete_step")}
-					on:click={move |dt: &mut Front, _| dt.send(Request::Recorder(R::Delete(i)))}><i:x/></button>
+					on:click={move |doc, _| with_front(doc, |_, dt| dt.send(Request::Recorder(R::Delete(i))))}><i:x/></button>
 			</span>
-			<span ref=msg class="dt-rec-msg" role="alert"/>
+			<span ref={&mut msg} class="dt-rec-msg" role="alert"/>
 		</div>
 	);
-	ui.insert_before(list, r.root, Some(before));
-	let line = InlineEdit::<Front>::default()
+	let line = InlineEdit::<()>::default()
 		.class("dt-rec-line")
 		.label(tr!("recorder.step", index = i + 1))
 		.focus_on_mount(false)
-		.on_key(|_, ev| {
-			let plain_enter = ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary;
-			ev.key != Some(Key::Escape) && !plain_enter
-		})
-		.on_commit(move |dt, value| commit(dt, i, value))
-		.on_cancel(move |dt| {
-			if let Some(row) = dt.panels.recorder.rows.get(i) {
-				let (line, shown) = (row.line, row.shown.clone());
-				dt.ui.set_input_value(line, &shown);
-			}
-		})
-		.mount(ui, r.root)
+		.render(ui, root)
 		.input;
+	ui.on(line, EventKind::KeyDown, move |doc, ev: &mut Event| match ev.key {
+		Some(Key::Enter) if !ev.mods.primary && !ev.mods.secondary => {
+			ev.prevent();
+			ev.stop();
+			let value = doc.input_value(line).to_owned();
+			with_front(doc, |_, dt| commit(dt, i, &value));
+		},
+		Some(Key::Escape) => {
+			ev.prevent();
+			ev.stop();
+			with_front(doc, |doc, dt| {
+				if let Some(row) = dt.panels.recorder.rows.get(i) {
+					let shown = row.shown.clone();
+					doc.set_input_value(line, &shown);
+				}
+			});
+		},
+		_ => {},
+	});
+	ui.on(line, EventKind::Blur, move |doc, _| {
+		let value = doc.input_value(line).to_owned();
+		with_front(doc, |_, dt| commit(dt, i, &value));
+	});
 	ui.set_attr(line, "autocomplete", "off");
-	ui.insert_before(r.root, line, Some(r.tools));
-	Row { root: r.root, line, msg: r.msg, shown: String::new(), status: Status::Idle }
+	ui.insert_before(root, line, Some(tools));
+	Row { root, line, msg, shown: String::new(), status: Status::Idle }
 }
 
-/// Brings row `i` in line with `step` (leaving a line being edited alone).
-fn sync_row(ui: &mut Ui<Front>, row: &mut Row, step: &Step, focused: Option<NodeId>) {
+/// Brings a recorder row in line with its published step.
+fn sync_row(ui: &mut Document, row: &mut Row, step: &Step) {
+	ui.sync_input_value(row.line, None, &step.line);
 	if row.shown != step.line {
 		row.shown.clone_from(&step.line);
-		if focused != Some(row.line) {
-			ui.set_input_value(row.line, &step.line);
-		}
 	}
 	if row.status != step.status {
 		row.status = step.status.clone();
@@ -351,7 +385,7 @@ fn sync_row(ui: &mut Ui<Front>, row: &mut Row, step: &Step, focused: Option<Node
 }
 
 /// Sends row `i`'s edited line, when it changed.
-fn commit(dt: &mut Front, i: usize, value: &str) {
+fn commit(dt: &mut FrontState, i: usize, value: &str) {
 	let line = value.trim().to_owned();
 	let Some(row) = dt.panels.recorder.rows.get_mut(i) else {
 		return;
@@ -368,13 +402,13 @@ fn commit(dt: &mut Front, i: usize, value: &str) {
 }
 
 /// Starts or stops recording.
-fn toggle_recording(dt: &mut Front) {
+fn toggle_recording(dt: &mut FrontState) {
 	let on = !dt.model().recorder.recording;
 	dt.send(Request::Recorder(R::Record(on)));
 }
 
 /// Starts or stops the replay.
-fn toggle_replay(dt: &mut Front) {
+fn toggle_replay(dt: &mut FrontState) {
 	let (replaying, empty) = {
 		let model = dt.model();
 		(model.recorder.replaying, model.recorder.steps.is_empty())
@@ -387,29 +421,35 @@ fn toggle_replay(dt: &mut Front) {
 }
 
 /// The replay speed menu.
-fn speed_menu(dt: &mut Front) {
+fn speed_menu(ui: &mut Document, dt: &mut FrontState) {
 	let current = dt.model().recorder.speed;
-	let items = Speed::ALL.iter().map(|&speed| {
-		MenuItem::new(speed.label())
-			.radio(speed == current)
-			.on_click(move |dt: &mut Front| dt.send(Request::Recorder(R::Speed(speed))))
-	});
-	let menu = Menu::<Front>::default()
-		.label(tr!("recorder.speed"))
-		.item(MenuItem::section(tr!("recorder.speed")))
-		.items(items);
+	let mut actions: Vec<Rc<dyn Fn(&mut Document, &mut FrontState)>> = Vec::new();
+	let mut items = vec![MenuItemSpec::Section { label: tr!("recorder.speed").into_owned() }];
+	for speed in Speed::ALL {
+		let key = actions.len().to_string();
+		actions.push(Rc::new(move |_, dt| dt.send(Request::Recorder(R::Speed(speed)))));
+		items.push(MenuItemSpec::Row(MenuRow {
+			key,
+			label: speed.label().into_owned(),
+			checked: Some(speed == current),
+			radio: true,
+			..Default::default()
+		}));
+	}
+	let spec =
+		MenuSpec { items, label: Some(tr!("recorder.speed").into_owned()), ..Default::default() };
 	let anchor = dt.panels.recorder.speed;
-	dt.open_menu_below(menu, anchor);
+	dt.open_menu_below(ui, spec, actions, anchor);
 }
 
 /// Saves the script to the path field's file.
-fn save(dt: &mut Front) {
-	let path = dt.ui.input_value(dt.panels.recorder.path).trim().to_owned();
+fn save(ui: &Document, dt: &mut FrontState) {
+	let path = ui.input_value(dt.panels.recorder.path).trim().to_owned();
 	dt.send(Request::Recorder(R::Save(PathBuf::from(path))));
 }
 
 /// The panel's keys: ⌘E records, ⌘⏎ replays, ⇧⌘C copies.
-fn keys(dt: &mut Front, ev: &mut Event) {
+fn keys(dt: &mut FrontState, ev: &mut Event) {
 	let cmd = ev.mods.primary;
 	if !cmd {
 		return;
@@ -424,9 +464,9 @@ fn keys(dt: &mut Front, ev: &mut Event) {
 }
 
 /// The stem of the save file, naming shots added to the steps.
-fn shot_stem(dt: &Front) -> String {
+fn shot_stem(ui: &Document, dt: &FrontState) -> String {
 	let panel = &dt.panels.recorder;
-	let name = dt.ui.input_value(panel.name).trim();
+	let name = ui.input_value(panel.name).trim();
 	if name.is_empty() {
 		"step".to_owned()
 	} else {

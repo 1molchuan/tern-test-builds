@@ -1,17 +1,33 @@
-//! Read-only tables with app-rendered virtual rows.
+//! Read-only tables with virtual rows.
 
 use std::{
 	cell::{Cell, RefCell},
-	hash::Hash,
-	marker::PhantomData,
 	rc::Rc,
 };
 
-use stencil_hash::HashMap;
 use stencil_math::Vec2;
-use stencil_ui::{EventKind, HasUi, Items, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{
+	Document, EventKind, Items, NodeId, PointerButton, RetainedComponent, Sheet, Tag, sheet,
+};
 
 use super::{decorative_glyph, rows};
+
+/// The `data-component` identity of a [`Table`] grid host.
+pub const TABLE_HOST: &str = "table";
+
+/// The [`Table`] component sheet (`:host`/`::part`).
+pub const TABLE_SHEET: Sheet = sheet!("kit-table.css", "../../styles/kit-table.css");
+
+/// Typed actions emitted on a [`Table`] (its root/header/scroller).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TableAction {
+	/// Column header `col` was clicked to sort in `direction`.
+	Sort(usize, SortDirection),
+	/// Virtual row `row` was double-clicked.
+	Activate(usize),
+	/// Virtual row `row` received a secondary press at viewport point.
+	Menu(usize, Vec2),
+}
 
 /// The direction of a column's sort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +65,7 @@ pub struct Column<'a> {
 }
 
 /// The shared geometry of a table column.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct ColumnGeometry {
 	/// Fixed width in pixels, if any.
 	pub width: Option<f32>,
@@ -67,10 +83,34 @@ impl Column<'_> {
 }
 
 /// Creates cached row contents using the table's column geometry.
-pub type Create<A, S> = fn(&mut Ui<A>, NodeId, &[ColumnGeometry]) -> S;
+pub type Create<S> = fn(&mut Document, NodeId, &[ColumnGeometry]) -> S;
+
+/// Props for mounting or patching a retained [`Table`].
+pub struct TableProps<'a> {
+	/// Column definitions.
+	pub columns:   &'a [Column<'a>],
+	/// Row stride in window pixels.
+	pub stride:    f32,
+	/// Number of virtual rows.
+	pub row_count: usize,
+	/// Active sort column and direction.
+	pub sorted:    Option<(usize, SortDirection)>,
+	/// Accessible label (`aria-label`).
+	pub label:     &'a str,
+}
+
+struct Header {
+	text:  NodeId,
+	class: String,
+}
+
+type SortCallback = Rc<dyn Fn(&mut Document, usize, SortDirection)>;
 
 /// Handles for a table's header, scrolling grid and virtual body.
-pub struct Table<A> {
+#[derive(Clone)]
+pub struct Table {
+	/// The `role=grid` root container.
+	pub root:     NodeId,
 	/// The header row.
 	pub head:     NodeId,
 	/// The scrolling grid.
@@ -79,68 +119,140 @@ pub struct Table<A> {
 	pub body:     NodeId,
 	/// Header nodes in column order.
 	pub headers:  Vec<NodeId>,
-	/// The geometry shared with app-rendered body cells.
+	/// The geometry shared with body cells.
 	pub columns:  Rc<[ColumnGeometry]>,
 	sort:         Rc<Cell<Option<(usize, SortDirection)>>>,
 	sort_headers: Rc<RefCell<Vec<(NodeId, bool)>>>,
-	app:          PhantomData<fn(&mut A)>,
+	on_sort:      Option<SortCallback>,
 }
 
-impl<A: HasUi> Table<A> {
-	/// Builds headers and a virtual body in existing app-provided slots.
+impl RetainedComponent for Table {
+	type Action = TableAction;
+	type Props<'a> = TableProps<'a>;
+	type State = Self;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((TABLE_HOST, &TABLE_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: TableProps<'_>) -> (NodeId, Self) {
+		let head = doc.create(Tag::Div);
+		doc.append(parent, head);
+		let scroller = doc.create(Tag::Div);
+		doc.set_attr(scroller, "aria-label", props.label.to_owned());
+		doc.append(parent, scroller);
+		let table = Self::mount_pull(doc, head, scroller, props.columns, props.stride);
+		doc.set_uniform_items(
+			table.body,
+			stencil_ui::ItemSelection::Widget,
+			props.row_count,
+			props.stride,
+		);
+		table.set_sort(doc, props.sorted);
+		(table.root, table)
+	}
+
+	fn patch(doc: &mut Document, _root: NodeId, state: &mut Self, props: TableProps<'_>) {
+		doc.patch_attr(state.root, "aria-label", props.label);
+		if state
+			.columns
+			.iter()
+			.copied()
+			.ne(props.columns.iter().map(Column::geometry))
+		{
+			state.columns = props.columns.iter().map(Column::geometry).collect();
+		}
+		state.sync_headers(doc, props.columns);
+		doc.set_uniform_items(
+			state.body,
+			stencil_ui::ItemSelection::Widget,
+			props.row_count,
+			props.stride,
+		);
+		state.set_sort(doc, props.sorted);
+	}
+}
+
+impl Table {
+	/// Builds headers and a virtual body in existing host-provided slots.
 	pub fn mount(
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		head: NodeId,
 		scroller: NodeId,
 		columns: &[Column<'_>],
 		stride: f32,
-		items: Items<A>,
-		on_sort: impl Fn(&mut A, usize, SortDirection) + 'static,
+		items: Items,
+		on_sort: impl Fn(&mut Document, usize, SortDirection) + 'static,
 	) -> Self {
-		let body = rows::container(ui, scroller, 0, stride);
-		ui.set_items(body, items);
+		let table = Self::mount_pull_with(doc, head, scroller, columns, stride, on_sort);
+		doc.set_items(table.body, items);
+		table
+	}
+
+	/// Builds column headers around a document-owned pull row binding,
+	/// emitting [`TableAction`] on sort, activate, and menu gestures.
+	pub fn mount_pull(
+		doc: &mut Document,
+		head: NodeId,
+		scroller: NodeId,
+		columns: &[Column<'_>],
+		stride: f32,
+	) -> Self {
+		let body = rows::container(doc, scroller, 0, stride);
 		let geometry = columns.iter().map(Column::geometry).collect::<Rc<[_]>>();
-		Self::with_body(ui, head, scroller, body, columns, geometry, on_sort)
+		Self::with_body(doc, head, scroller, body, columns, geometry, None)
+	}
+
+	/// Builds column headers around a document-owned pull row binding with a
+	/// sort callback.
+	pub fn mount_pull_with(
+		doc: &mut Document,
+		head: NodeId,
+		scroller: NodeId,
+		columns: &[Column<'_>],
+		stride: f32,
+		on_sort: impl Fn(&mut Document, usize, SortDirection) + 'static,
+	) -> Self {
+		let body = rows::container(doc, scroller, 0, stride);
+		let geometry = columns.iter().map(Column::geometry).collect::<Rc<[_]>>();
+		Self::with_body(doc, head, scroller, body, columns, geometry, Some(Rc::new(on_sort)))
 	}
 
 	/// Builds a table around a cached virtual row list.
 	pub fn mount_cached<S: 'static>(
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		head: NodeId,
 		scroller: NodeId,
 		columns: &[Column<'_>],
 		stride: f32,
 		class: &str,
 		row_class: &str,
-		get: rows::Get<A, S>,
-		create: Create<A, S>,
-		fill: rows::Fill<A, S>,
-		on_sort: impl Fn(&mut A, usize, SortDirection) + 'static,
-	) -> (Self, rows::Rows<S>) {
+		create: Create<S>,
+		fill: rows::Fill<S>,
+		on_sort: impl Fn(&mut Document, usize, SortDirection) + 'static,
+	) -> (Self, rows::VirtualList) {
 		let geometry = columns.iter().map(Column::geometry).collect::<Rc<[_]>>();
 		let row_geometry = Rc::clone(&geometry);
-		let rows = rows::Rows::mount(
-			ui,
+		let rows = rows::VirtualList::mount(
+			doc,
 			scroller,
 			stride,
 			class,
 			row_class,
-			get,
-			move |ui, node| create(ui, node, &row_geometry),
+			move |doc, node| create(doc, node, &row_geometry),
 			fill,
 		);
-		let table = Self::with_body(ui, head, scroller, rows.el, columns, geometry, on_sort);
+		let table =
+			Self::with_body(doc, head, scroller, rows.el, columns, geometry, Some(Rc::new(on_sort)));
 		(table, rows)
 	}
 
 	fn with_body(
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		head: NodeId,
 		scroller: NodeId,
 		body: NodeId,
 		columns: &[Column<'_>],
 		geometry: Rc<[ColumnGeometry]>,
-		on_sort: impl Fn(&mut A, usize, SortDirection) + 'static,
+		on_sort: Option<SortCallback>,
 	) -> Self {
 		let mut head_branch = head;
 		let mut scroller_branch = scroller;
@@ -148,68 +260,101 @@ impl<A: HasUi> Table<A> {
 		let mut at = Some(head);
 		while let Some(node) = at {
 			head_ancestors.push(node);
-			at = ui.parent(node);
+			at = doc.parent(node);
 		}
 		let mut common = scroller;
 		while !head_ancestors.contains(&common) {
 			scroller_branch = common;
-			common = ui.parent(common).expect("table slots share an ancestor");
+			common = doc.parent(common).expect("table slots share an ancestor");
 		}
-		while ui.parent(head_branch) != Some(common) {
-			head_branch = ui.parent(head_branch).expect("header is below grid");
+		while doc.parent(head_branch) != Some(common) {
+			head_branch = doc.parent(head_branch).expect("header is below grid");
 		}
-		let grid = ui.create(Tag::Div);
-		ui.set_style(grid, "display:contents");
-		ui.set_attr(grid, "role", "grid");
-		let label = ui
+		let grid = doc.create(Tag::Div);
+		doc.set_style(grid, "display:contents");
+		doc.set_attr(grid, "role", "grid");
+		let label = doc
 			.attr(scroller, "aria-label")
 			.and_then(|value| value.text())
 			.map(|label| label.into_owned());
 		if let Some(label) = label {
-			ui.set_attr(grid, "aria-label", label);
+			doc.set_attr(grid, "aria-label", label);
 		}
-		ui.insert_before(common, grid, Some(head_branch));
-		ui.append(grid, head_branch);
+		doc.insert_before(common, grid, Some(head_branch));
+		doc.append(grid, head_branch);
 		if scroller_branch != head_branch {
-			ui.append(grid, scroller_branch);
+			doc.append(grid, scroller_branch);
 		}
-		ui.remove_attr(scroller, "role");
-		ui.remove_attr(scroller, "aria-label");
-		let group = ui.create(Tag::Div);
-		ui.set_style(group, "display:contents");
-		ui.set_attr(group, "role", "rowgroup");
-		let parent = ui.parent(head).expect("header belongs to grid");
-		ui.insert_before(parent, group, Some(head));
-		ui.append(group, head);
-		ui.set_attr(head, "role", "row");
-		ui.set_attr(body, "role", "rowgroup");
-		let sort = Rc::new(Cell::new(None));
-		let on_sort = Rc::new(on_sort);
-		let all_headers = Rc::new(RefCell::new(Vec::new()));
-		let headers = columns
-			.iter()
-			.enumerate()
-			.map(|(index, col)| {
-				let node = ui.create(if col.sortable { Tag::Button } else { Tag::Span });
-				for class in col.class.split_ascii_whitespace() {
-					ui.add_class(node, class);
-				}
-				ui.set_attr(node, "role", "columnheader");
-				all_headers.borrow_mut().push((node, col.sortable));
-				apply_geometry(ui, node, col.geometry());
-				ui.append(head, node);
-				let label = ui.create(Tag::Span);
-				ui.add_class(label, "lbl");
-				ui.append_text(label, col.label);
-				ui.append(node, label);
-				if col.sortable {
-					ui.add_class(node, "table-column");
-					ui.set_attr(node, "aria-sort", "none");
-					decorative_glyph(ui, |glyphs| glyphs.chev, node);
-					let sort = Rc::clone(&sort);
-					let on_sort = Rc::clone(&on_sort);
-					let all_headers = Rc::clone(&all_headers);
-					ui.on(node, EventKind::Click, move |app: &mut A, _| {
+		doc.remove_attr(scroller, "role");
+		doc.remove_attr(scroller, "aria-label");
+		let group = doc.create(Tag::Div);
+		doc.set_style(group, "display:contents");
+		doc.set_attr(group, "role", "rowgroup");
+		let parent = doc.parent(head).expect("header belongs to grid");
+		doc.insert_before(parent, group, Some(head));
+		doc.append(group, head);
+		doc.set_attr(head, "role", "row");
+		doc.set_attr(head, "part", "head");
+		doc.set_attr(scroller, "part", "scroller");
+		doc.set_attr(body, "role", "rowgroup");
+		doc.set_attr(body, "part", "body");
+		doc.on_event(scroller, EventKind::DblClick, move |doc, ev| {
+			if let Some(row) = doc.item_index(body, ev.target) {
+				doc.emit(scroller, TableAction::Activate(row));
+			}
+		});
+		doc.on_event(scroller, EventKind::PointerDown, move |doc, ev| {
+			if ev.button == PointerButton::Secondary
+				&& let Some(row) = doc.item_index(body, ev.target)
+			{
+				doc.emit(scroller, TableAction::Menu(row, Vec2::new(ev.x, ev.y)));
+			}
+		});
+		let mut table = Self {
+			root: grid,
+			head,
+			scroller,
+			body,
+			headers: Vec::with_capacity(columns.len()),
+			columns: geometry,
+			sort: Rc::new(Cell::new(None)),
+			sort_headers: Rc::new(RefCell::new(Vec::with_capacity(columns.len()))),
+			on_sort,
+		};
+		table.sync_headers(doc, columns);
+		doc.attach_component::<Self>(grid, table.clone());
+		table
+	}
+
+	/// Columns are positional; only a change between button and plain header
+	/// needs a different element. Keep focus and the sort listener otherwise.
+	fn sync_headers(&mut self, doc: &mut Document, columns: &[Column<'_>]) {
+		let head = self.head;
+		doc.reconcile_children(
+			head,
+			columns
+				.iter()
+				.enumerate()
+				.map(|(i, col)| (head, (i, col.sortable), col)),
+			|doc, parent, &(index, sortable), col| {
+				let node = doc.create(if sortable { Tag::Button } else { Tag::Span });
+				doc.set_attr(node, "role", "columnheader");
+				doc.set_attr(node, "part", "column");
+				doc.append(parent, node);
+				let label = doc.create(Tag::Span);
+				doc.add_class(label, "lbl");
+				doc.append(node, label);
+				let text = doc.append_text(label, col.label);
+				doc.set_state(node, Header { text, class: String::new() });
+				sync_header(doc, node, col);
+				if sortable {
+					doc.set_attr(node, "aria-sort", "none");
+					let icon = decorative_glyph(doc, |glyphs| glyphs.chev, node);
+					doc.set_attr(icon, "part", "sort-icon");
+					let sort = Rc::clone(&self.sort);
+					let on_sort = self.on_sort.clone();
+					let headers = Rc::clone(&self.sort_headers);
+					doc.on_event(node, EventKind::Click, move |doc, _| {
 						let direction = match sort.get() {
 							Some((col, SortDirection::Ascending)) if col == index => {
 								SortDirection::Descending
@@ -218,67 +363,80 @@ impl<A: HasUi> Table<A> {
 						};
 						let selected = Some((index, direction));
 						sort.set(selected);
-						paint_sort(app.ui(), &all_headers.borrow(), selected);
-						on_sort(app, index, direction);
+						paint_sort(doc, &headers.borrow(), selected);
+						doc.emit(head, TableAction::Sort(index, direction));
+						if let Some(on_sort) = &on_sort {
+							on_sort(doc, index, direction);
+						}
 					});
 				}
 				node
-			})
-			.collect();
-		Self {
-			head,
-			scroller,
-			body,
-			headers,
-			columns: geometry,
-			sort,
-			sort_headers: all_headers,
-			app: PhantomData,
+			},
+			|doc, node, _, col| sync_header(doc, node, col),
+		);
+		self.headers.clear();
+		let mut headers = self.sort_headers.borrow_mut();
+		headers.clear();
+		for (&node, col) in doc
+			.children(head)
+			.iter()
+			.filter(|&&n| doc.state::<Header>(n).is_some())
+			.zip(columns)
+		{
+			self.headers.push(node);
+			headers.push((node, col.sortable));
 		}
 	}
 
-	/// Inserts a slot immediately above the header for an app-provided filter
-	/// field.
-	pub fn filter_slot(&self, ui: &mut Ui<A>) -> Option<NodeId> {
-		let group = ui.parent(self.head)?;
-		let parent = ui.parent(group)?;
-		let slot = ui.create(Tag::Div);
-		ui.add_class(slot, "table-filter");
-		ui.insert_before(parent, slot, Some(group));
+	/// Inserts a slot immediately above the header for a filter field.
+	pub fn filter_slot(&self, doc: &mut Document) -> Option<NodeId> {
+		let group = doc.parent(self.head)?;
+		let parent = doc.parent(group)?;
+		let slot = doc.create(Tag::Div);
+		doc.add_class(slot, "table-filter");
+		doc.insert_before(parent, slot, Some(group));
 		Some(slot)
 	}
 
-	/// Synchronizes the header's accessible sort state with the app's model.
-	pub fn set_sort(&self, ui: &mut Ui<A>, sorted: Option<(usize, SortDirection)>) {
+	/// Synchronizes the header's accessible sort state with the model.
+	pub fn set_sort(&self, doc: &mut Document, sorted: Option<(usize, SortDirection)>) {
 		self.sort.set(sorted);
-		paint_sort(ui, &self.sort_headers.borrow(), sorted);
+		paint_sort(doc, &self.sort_headers.borrow(), sorted);
 	}
 
 	/// Invokes a callback when a virtual row is double-clicked.
-	pub fn on_activate(&self, ui: &mut Ui<A>, callback: impl Fn(&mut A, usize) + 'static) {
+	pub fn on_activate(
+		&self,
+		doc: &mut Document,
+		callback: impl Fn(&mut Document, usize) + 'static,
+	) {
 		let body = self.body;
-		ui.on(self.scroller, EventKind::DblClick, move |app: &mut A, ev| {
-			if let Some(row) = app.ui().item_index(body, ev.target) {
-				callback(app, row);
+		doc.on_event(self.scroller, EventKind::DblClick, move |doc, ev| {
+			if let Some(row) = doc.item_index(body, ev.target) {
+				callback(doc, row);
 			}
 		});
 	}
 
 	/// Invokes a callback for a secondary press on a virtual row.
-	pub fn on_menu(&self, ui: &mut Ui<A>, callback: impl Fn(&mut A, usize, Vec2) + 'static) {
+	pub fn on_menu(
+		&self,
+		doc: &mut Document,
+		callback: impl Fn(&mut Document, usize, Vec2) + 'static,
+	) {
 		let body = self.body;
-		ui.on(self.scroller, EventKind::PointerDown, move |app: &mut A, ev| {
+		doc.on_event(self.scroller, EventKind::PointerDown, move |doc, ev| {
 			if ev.button == PointerButton::Secondary
-				&& let Some(row) = app.ui().item_index(body, ev.target)
+				&& let Some(row) = doc.item_index(body, ev.target)
 			{
-				callback(app, row, Vec2::new(ev.x, ev.y));
+				callback(doc, row, Vec2::new(ev.x, ev.y));
 			}
 		});
 	}
 }
 
-fn paint_sort<A: 'static>(
-	ui: &mut Ui<A>,
+fn paint_sort(
+	doc: &mut Document,
 	headers: &[(NodeId, bool)],
 	sorted: Option<(usize, SortDirection)>,
 ) {
@@ -288,9 +446,9 @@ fn paint_sort<A: 'static>(
 		}
 		let on = sorted.is_some_and(|(col, _)| col == index);
 		let up = sorted == Some((index, SortDirection::Ascending));
-		ui.toggle_class(head, "on", on);
-		ui.toggle_class(head, "up", up);
-		ui.set_attr(
+		doc.toggle_class(head, "on", on);
+		doc.toggle_class(head, "up", up);
+		doc.set_attr(
 			head,
 			"aria-sort",
 			if !on {
@@ -304,15 +462,37 @@ fn paint_sort<A: 'static>(
 	}
 }
 
-fn apply_geometry<A: 'static>(ui: &mut Ui<A>, node: NodeId, geometry: ColumnGeometry) {
-	let width = geometry
-		.width
-		.map_or_else(String::new, |width| format!("width:{width}px;"));
-	if geometry.width.is_some() || geometry.grow != 0.0 {
-		ui.set_style(node, format!("{width}flex-grow:{}", geometry.grow));
+fn sync_header(doc: &mut Document, node: NodeId, col: &Column<'_>) {
+	let header = doc.state_mut::<Header>(node).expect("mounted table header");
+	let text = header.text;
+	if header.class != col.class {
+		let old = std::mem::replace(&mut header.class, col.class.to_owned());
+		for class in old.split_ascii_whitespace() {
+			doc.remove_class(node, class);
+		}
+		for class in col.class.split_ascii_whitespace() {
+			doc.add_class(node, class);
+		}
 	}
-	if geometry.align == Align::End {
-		ui.add_class(node, "table-end");
+	doc.set_text(text, col.label);
+	doc.toggle_class(node, "table-column", col.sortable);
+	apply_geometry(doc, node, col.geometry());
+}
+
+fn apply_geometry(doc: &mut Document, node: NodeId, geometry: ColumnGeometry) {
+	use stencil_ui::css::Property;
+
+	doc.toggle_class(node, "table-end", geometry.align == Align::End);
+	let mut style = doc.style(node);
+	if let Some(width) = geometry.width {
+		style.set(Property::Width, width);
+	} else {
+		style.clear(Property::Width);
+	}
+	if geometry.width.is_some() || geometry.grow != 0.0 {
+		style.set(Property::FlexGrow, geometry.grow);
+	} else {
+		style.clear(Property::FlexGrow);
 	}
 }
 
@@ -335,36 +515,32 @@ pub struct TableFrame {
 
 impl TableFrame {
 	/// Appends a table and its row group, using the caller's styling classes.
-	pub fn mount<A: 'static>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		table_class: &str,
-		body_class: &str,
-	) -> Self {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, table_class);
-		ui.set_attr(root, "role", "table");
-		ui.append(parent, root);
-		let body = ui.create(Tag::Div);
-		ui.add_class(body, body_class);
-		ui.set_attr(body, "role", "rowgroup");
-		ui.append(root, body);
+	pub fn mount(doc: &mut Document, parent: NodeId, table_class: &str, body_class: &str) -> Self {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, table_class);
+		doc.set_attr(root, "role", "table");
+		doc.append(parent, root);
+		let body = doc.create(Tag::Div);
+		doc.add_class(body, body_class);
+		doc.set_attr(body, "role", "rowgroup");
+		doc.set_attr(body, "part", "body");
+		doc.append(root, body);
 		Self { root, body }
 	}
 
 	/// Creates a detached table row for caller-rendered content.
-	pub fn row<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
-		let row = ui.create(Tag::Div);
-		ui.add_class(row, class);
-		ui.set_attr(row, "role", "row");
+	pub fn row(doc: &mut Document, class: &str) -> NodeId {
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, class);
+		doc.set_attr(row, "role", "row");
 		row
 	}
 
 	/// Creates a detached table cell or header for caller-rendered content.
-	pub fn cell<A: 'static>(ui: &mut Ui<A>, class: &str, role: TableCellRole) -> NodeId {
-		let cell = ui.create(Tag::Div);
-		ui.add_class(cell, class);
-		ui.set_attr(cell, "role", match role {
+	pub fn cell(doc: &mut Document, class: &str, role: TableCellRole) -> NodeId {
+		let cell = doc.create(Tag::Div);
+		doc.add_class(cell, class);
+		doc.set_attr(cell, "role", match role {
 			TableCellRole::Cell => "cell",
 			TableCellRole::ColumnHeader => "columnheader",
 		});
@@ -372,64 +548,20 @@ impl TableFrame {
 	}
 
 	/// Finds the row under an event target and returns its stable key.
-	pub fn hit_row<A: 'static>(
-		ui: &Ui<A>,
+	pub fn hit_row(
+		doc: &Document,
 		body: NodeId,
 		target: NodeId,
 		row_class: &str,
 		key_attr: &str,
 	) -> Option<(NodeId, String)> {
-		let row = ui
+		let row = doc
 			.inclusive_ancestors(target)
 			.take_while(|&node| node != body)
-			.find(|&node| ui.has_class(node, row_class))?;
-		let key = ui.attr(row, key_attr)?.text()?.into_owned();
+			.find(|&node| doc.has_class(node, row_class))?;
+		let key = doc.attr(row, key_attr)?.text()?.into_owned();
 		Some((row, key))
 	}
-}
-
-/// Reconciles externally rendered virtual rows by stable key.
-///
-/// The caller owns each row's contents and updates it through `render`; this
-/// keeps rich cells and event policy outside the table while the table owns
-/// row mounting, ordering and removal.
-pub fn reconcile_rows<A: 'static, K: Eq + Hash, S>(
-	ui: &mut Ui<A>,
-	body: NodeId,
-	count: usize,
-	stride: f32,
-	old: Vec<S>,
-	key_of: impl Fn(&S) -> K,
-	mut key_at: impl FnMut(usize) -> Option<K>,
-	mut render: impl FnMut(&mut Ui<A>, usize, K, Option<S>) -> S,
-	node_of: impl Fn(&S) -> NodeId,
-) -> Vec<S> {
-	let mut old: HashMap<K, S> = old.into_iter().map(|row| (key_of(&row), row)).collect();
-	ui.set_uniform_items(body, count, stride);
-	let range = ui.wanted_items(body);
-	let mut rows = Vec::with_capacity(range.len());
-	let mut nodes = Vec::with_capacity(range.len());
-	for index in range.clone() {
-		let Some(key) = key_at(index) else { continue };
-		let previous = old.remove(&key);
-		let row = render(ui, index, key, previous);
-		nodes.push(node_of(&row));
-		rows.push(row);
-	}
-	for row in old.into_values() {
-		ui.remove(node_of(&row));
-	}
-	for (index, &node) in nodes.iter().enumerate() {
-		let at = ui.children(body).get(index).copied();
-		if at != Some(node) {
-			ui.insert_before(body, node, at);
-		}
-	}
-	while let Some(&extra) = ui.children(body).get(nodes.len()) {
-		ui.detach(extra);
-	}
-	ui.set_mounted_items(body, range.start, &nodes);
-	rows
 }
 
 /// How a row click changes a multi-row selection.
@@ -556,13 +688,146 @@ pub fn track_widths(natural: &[f32], grow: &[f64], available: f32, floor: f32) -
 }
 
 /// Marks an app-rendered node as a selectable table row.
-pub fn row<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
+pub fn row(ui: &mut stencil_ui::Document, node: NodeId) {
 	ui.set_attr(node, "role", "row");
 	ui.set_attr(node, "aria-selected", "false");
 }
 
 /// Marks a table cell and applies its column's shared geometry.
-pub fn cell<A: 'static>(ui: &mut Ui<A>, node: NodeId, geometry: ColumnGeometry) {
+pub fn cell(ui: &mut stencil_ui::Document, node: NodeId, geometry: ColumnGeometry) {
 	ui.set_attr(node, "role", "gridcell");
 	apply_geometry(ui, node, geometry);
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{Document, NodeId, Sheet, Tag, css::Property};
+
+	use super::{Align, Column, SortDirection, Table, TableProps};
+
+	/// An outer component sheet, as a scoped app pane's (the profiler's), that
+	/// reaches the table's exported parts through the host class the app puts
+	/// on the grid.
+	const PROBE: Sheet = Sheet {
+		name:    "probe.css",
+		css:     ".fl-table::part(scroller){flex-grow:2} .fl-table::part(sort-icon){opacity:0.25}",
+		include: None,
+	};
+
+	fn attr(doc: &Document, node: NodeId, name: &str) -> String {
+		doc.attr(node, name)
+			.and_then(|value| value.text())
+			.map(|value| value.into_owned())
+			.unwrap_or_default()
+	}
+
+	fn columns(sortable: bool) -> [Column<'static>; 1] {
+		[Column { label: "name", class: "", width: None, grow: 1.0, align: Align::Start, sortable }]
+	}
+
+	fn sort_icon(doc: &Document, header: NodeId) -> Option<NodeId> {
+		doc.children(header)
+			.iter()
+			.copied()
+			.find(|&node| attr(doc, node, "part") == "sort-icon")
+	}
+
+	/// The node's computed numeric property after a restyle.
+	fn number(doc: &mut Document, node: NodeId, property: Property) -> Option<f32> {
+		let _ = doc.update(0.0);
+		doc.node(node).style().computed.number(property)
+	}
+
+	/// A component host whose sheet styles the parts of a table mounted in it.
+	fn probe_host(doc: &mut Document) -> NodeId {
+		let body = doc.body();
+		let outer = doc.create(Tag::Div);
+		doc.append(body, outer);
+		doc.attach_component_sheets(outer, "probe", &[PROBE]);
+		outer
+	}
+
+	#[test]
+	fn an_outer_sheet_styles_the_retained_tables_parts_across_a_patch() {
+		let mut doc = Document::new();
+		doc.set_viewport(320.0, 240.0, 1.0);
+		let outer = probe_host(&mut doc);
+		let cols = columns(true);
+		let props =
+			|sorted| TableProps { columns: &cols, stride: 20.0, row_count: 3, sorted, label: "Rows" };
+		let root = doc.mount_component::<Table>(outer, props(None));
+		doc.add_class(root, "fl-table");
+		let (scroller, header) = {
+			let table = doc
+				.component_state::<Table>(root)
+				.expect("the grid is the table host");
+			(table.scroller, table.headers[0])
+		};
+		let glyph = sort_icon(&doc, header).expect("a sortable column exports its sort glyph");
+		assert_eq!(
+			number(&mut doc, scroller, Property::FlexGrow),
+			Some(2.0),
+			"the outer sheet reaches the scroller"
+		);
+		assert_eq!(
+			number(&mut doc, glyph, Property::Opacity),
+			Some(0.25),
+			"the outer sheet reaches the sort glyph"
+		);
+
+		// A sort patch repaints the header in place: the exported nodes and the
+		// outer sheet's reach into them survive.
+		doc.patch_component::<Table>(root, props(Some((0, SortDirection::Ascending))));
+		let (scroller_now, header_now) = {
+			let table = doc
+				.component_state::<Table>(root)
+				.expect("the grid is the table host");
+			(table.scroller, table.headers[0])
+		};
+		assert_eq!(scroller_now, scroller, "a sort patch keeps the scroller node");
+		assert_eq!(sort_icon(&doc, header_now), Some(glyph), "a sort patch keeps the sort glyph");
+		assert_eq!(attr(&doc, header_now, "aria-sort"), "ascending", "the patch took the new sort");
+		assert_eq!(number(&mut doc, scroller, Property::FlexGrow), Some(2.0));
+		assert_eq!(number(&mut doc, glyph, Property::Opacity), Some(0.25));
+	}
+
+	#[test]
+	fn an_outer_sheet_reaches_the_pull_tables_scroller_and_sort_icon() {
+		for with_callback in [false, true] {
+			let mut doc = Document::new();
+			doc.set_viewport(320.0, 240.0, 1.0);
+			let outer = probe_host(&mut doc);
+			let head = doc.create(Tag::Div);
+			doc.append(outer, head);
+			let scroller = doc.create(Tag::Div);
+			doc.append(outer, scroller);
+			let cols = columns(true);
+			let table = if with_callback {
+				Table::mount_pull_with(&mut doc, head, scroller, &cols, 20.0, |_, _, _| {})
+			} else {
+				Table::mount_pull(&mut doc, head, scroller, &cols, 20.0)
+			};
+			doc.add_class(table.root, "fl-table");
+			let header = table.headers[0];
+			let glyph = sort_icon(&doc, header).expect("a sortable column exports its sort glyph");
+			assert_eq!(
+				number(&mut doc, scroller, Property::FlexGrow),
+				Some(2.0),
+				"the outer sheet reaches the scroller"
+			);
+			assert_eq!(
+				number(&mut doc, glyph, Property::Opacity),
+				Some(0.25),
+				"the outer sheet reaches the sort glyph"
+			);
+
+			// An update that rebuilds the sort direction repaints in place: the
+			// exported nodes and the outer sheet's reach into them survive.
+			table.set_sort(&mut doc, Some((0, SortDirection::Descending)));
+			assert_eq!(attr(&doc, header, "aria-sort"), "descending", "the update took the sort");
+			assert_eq!(sort_icon(&doc, header), Some(glyph), "the update keeps the sort glyph");
+			assert_eq!(number(&mut doc, scroller, Property::FlexGrow), Some(2.0));
+			assert_eq!(number(&mut doc, glyph, Property::Opacity), Some(0.25));
+		}
+	}
 }

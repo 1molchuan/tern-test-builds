@@ -20,7 +20,7 @@ fn capsule(rect: Rect) -> ShapeSet {
 
 /// `glass` over each of `rects` (capsules), on `backdrop`.
 fn scene(backdrop: impl FnOnce(&mut Scene), glass: Glass, rects: &[Rect]) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	backdrop(&mut scene);
 	for &rect in rects {
 		let mut layer = Layer::new(rect);

@@ -47,7 +47,7 @@ fn advance(pane: &mut Pane, ms: f64) {
 /// Element `id`'s box as shown (transforms included).
 fn shown(pane: &mut Pane, id: &str) -> Rect {
 	let el = pane.el(id).expect("drawn");
-	pane.app.ui.rect(el)
+	pane.app.ui.rect(el).raw()
 }
 
 /// Whether `a` and `b` are the same box, to a px.
@@ -117,7 +117,7 @@ fn a_key_that_leaves_fades_out_where_it_showed() {
 	assert_eq!(ghosts.len(), 1);
 	let ghost = ghosts[0];
 	assert!(ui.attr(ghost, "inert").is_some());
-	assert!(same(pane.app.ui.rect(ghost), was), "{:?}", pane.app.ui.rect(ghost));
+	assert!(same(pane.app.ui.rect(ghost).raw(), was), "{:?}", pane.app.ui.rect(ghost).raw());
 	advance(&mut pane, 250.0);
 	pane.view.tick(&mut pane.app.ui, pane.now);
 	assert!(!pane.app.ui.contains(ghost), "gone once faded");

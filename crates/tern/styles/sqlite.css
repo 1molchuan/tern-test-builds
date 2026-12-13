@@ -16,14 +16,22 @@
    window px, and Edit Cell zooms its parts around the image view, which
    sizes itself in window px (sqlite-cell.css). */
 
-.tn-pane.sqlite .tn-body {
-	background: var(--tv-bg);
-}
-.tn-stage .tn-pane.pip.sqlite .sq-bar {
-	display: none;
+@layer defaults {
+	@scope (.tn-sql) {
+		:scope {
+			--sq-bar-h: 34px;
+		}
+	}
 }
 
-.tn-sql
+@scope (.tn-pane.sqlite) {
+	.tn-stage :scope.pip .sq-bar {
+		display: none;
+	}
+}
+
+@scope (.tn-sql) {
+:scope
 	:is(
 		.sq-bar,
 		.sq-areas,
@@ -33,10 +41,12 @@
 		.sq-drawer,
 		.sq-card
 	),
-.tn-sql > .mdl-layer > .mdl {
+:scope > .mdl-layer::part(card) {
 	zoom: var(--tn-zoom, 1);
 }
-.tn-sql .sq-bar {
+:scope .sq-bar {
+	container-type: inline-size;
+	container-name: sqlite-bar;
 	flex: none;
 	display: flex;
 	align-items: center;
@@ -108,6 +118,8 @@
 .kit-chip.sq-chip {
 	display: none;
 	flex: none;
+	align-items: center;
+	gap: 5px;
 	height: 18px;
 	padding: 0 7px;
 	/* controls-lint: allow status data chip */
@@ -132,7 +144,6 @@
 	/* the data file being read whole: a fixed-width bar and percentage, in the toolbar's free space
 	   so it moves nothing as it comes and goes */
 	&.sq-read {
-		align-items: center;
 		margin-right: 6px;
 		gap: 6px;
 		color: var(--t2);
@@ -185,9 +196,9 @@
 	height: 26px;
 	margin: 0;
 }
-.sq-modes .seg button,
-.sq-sheet-modes .seg button,
-.sq-log-head .seg button {
+.sq-modes .seg::part(segment),
+.sq-sheet-modes .seg::part(segment),
+.sq-log-head .seg::part(segment) {
 	height: 22px;
 	padding: 0 9px;
 	font-size: 12px;
@@ -199,7 +210,7 @@
 	padding: 2px;
 	border-radius: 7px;
 }
-.sq-view .seg button {
+.sq-view .seg::part(segment) {
 	height: 20px;
 	padding: 0 9px;
 	border-radius: 5px;
@@ -331,15 +342,25 @@
 	&:empty {
 		display: none;
 	}
-	.seg button.ico-seg {
+	.seg::part(segment) {
 		padding: 0 7px;
-		.ico {
-			width: 14px;
-			height: 14px;
-		}
 	}
-	.mthumb {
+	.seg::part(thumb) {
 		border-radius: 5px;
+	}
+}
+@container sqlite-bar (width < 720px) {
+	.sq-dir,
+	.sq-write .lbl {
+		display: none;
+	}
+	.sq-modes .seg::part(segment) {
+		padding: 0 6px;
+	}
+}
+@container sqlite-bar (width < 680px) {
+	.sq-loc {
+		display: none;
 	}
 }
 .tn-sql .sq-bar.narrow {
@@ -351,7 +372,7 @@
 	&.tight .sq-loc {
 		display: none;
 	}
-	.sq-modes button {
+	.sq-modes .seg::part(segment) {
 		padding: 0 6px;
 	}
 }
@@ -370,8 +391,9 @@ html:not(.tn-phone) .tn-sql .fld {
 }
 
 /* body */
-.tn-sql {
-	--sq-bar-h: 34px;
+:scope {
+	container-type: inline-size;
+	container-name: sqlite;
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -393,6 +415,8 @@ html:not(.tn-phone) .tn-sql .fld {
 	display: flex;
 }
 .sq-areas {
+	container-type: inline-size;
+	container-name: sqlite-areas;
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -541,7 +565,8 @@ html:not(.tn-phone) .tn-sql .fld {
 	text-align: center;
 	animation: sqIn 0.35s var(--out);
 }
-.sq-ring {
+.sq-ring,
+.sq-empty::part(icon) {
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -553,15 +578,15 @@ html:not(.tn-phone) .tn-sql .fld {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/8%);
 	box-shadow: 0 0 0 6px rgb(from var(--accent) r g b/4%);
-	.ico {
-		width: 20px;
-		height: 20px;
-	}
-	&.bad {
-		color: var(--bad);
-		background: color-mix(in srgb, var(--bad) 10%, transparent);
-		box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 5%, transparent);
-	}
+}
+.sq-ring .ico {
+	width: 20px;
+	height: 20px;
+}
+.sq-ring.bad {
+	color: var(--bad);
+	background: color-mix(in srgb, var(--bad) 10%, transparent);
+	box-shadow: 0 0 0 6px color-mix(in srgb, var(--bad) 5%, transparent);
 }
 .sq-card-t {
 	font: 550 15px/1.3 var(--sans);
@@ -642,12 +667,14 @@ html:not(.tn-phone) .tn-sql .fld {
 	padding: 32px 24px;
 	text-align: center;
 }
-.sq-empty-t {
+.sq-empty-t,
+.sq-empty::part(title) {
 	font: 550 14px/1.3 var(--sans);
 	letter-spacing: -0.01em;
 	color: var(--t1);
 }
-.sq-empty-s {
+.sq-empty-s,
+.sq-empty::part(body) {
 	max-width: 360px;
 	font-size: 12.5px;
 	line-height: 1.45;
@@ -818,4 +845,10 @@ html:not(.tn-phone) .tn-sql .fld {
 	.tn-sql.narrow &.type {
 		display: none;
 	}
+}
+@container sqlite-areas (width < 720px) {
+	.sq-st-c.type {
+		display: none;
+	}
+}
 }

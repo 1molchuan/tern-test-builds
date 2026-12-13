@@ -20,10 +20,14 @@ use crate::{
 	daemon::client::{Depth, Listing},
 	view::{
 		Tern,
-		phone_sheet::{self, Dismiss, Row, Spec},
+		phone_sheet::{self, Dismiss, Spec},
 		touch::{self, Haptic},
 	},
 };
+
+/// Action emitted when tapping a folder row inside the sheet.
+#[derive(Clone)]
+struct GoFolder(String);
 
 /// What the folder picker hands the chosen folder (typed form, ending in
 /// `/`) to.
@@ -49,14 +53,22 @@ pub fn open(app: &mut Tern, source: Source, dir: &str, pick: impl Fn(&mut Tern, 
 	let pick: OnPick = Rc::new(pick);
 	let dir = folder_of(dir);
 	let spec = Spec::new(tr!("git.folders.clone_into"))
+		.skins(super::PHONE_SKINS)
 		.sub(dir.clone())
 		.dismiss(Dismiss::Cancel)
 		.large_only()
 		.class("gp-folders")
 		.on_close(|app: &mut Tern| app.git.folders = None);
 	phone_sheet::open(app, spec, move |app, parts| {
+		app.ui.on_action::<GoFolder>(parts.page, |doc, act| {
+			let dir = act.0.clone();
+			crate::view::defer(doc, move |app| go(app, dir));
+			true
+		});
 		app.git.folders = Some(Folders { dir, source, page: parts.page, pending: None, pick });
-		phone_sheet::primary(&mut app.ui, parts.foot, &tr!("git.folders.clone_here"), choose);
+		phone_sheet::primary(&mut app.ui, parts.foot, &tr!("git.folders.clone_here"), |doc| {
+			crate::view::defer(doc, choose);
+		});
 		fill(app);
 	});
 }
@@ -122,16 +134,7 @@ fn render(app: &mut Tern, entries: Option<Vec<Entry>>, note: Option<String>) {
 		return;
 	};
 	let (page, dir) = (f.page, f.dir.clone());
-	let ui = &mut app.ui;
-	ui.clear_children(page);
-	ui!(ui, page => <div class="gp-fhere"><i:folder-open/><span>{dir.clone()}</span></div>);
-	let group = phone_sheet::group(ui, page, &tr!("git.folders.folders"));
-	if let Some(up) = parent(&dir) {
-		Row::new(tr!("git.folders.enclosing_folder"))
-			.icon(Icon::ArrowUp)
-			.on_click(move |app| go(app, up.clone()))
-			.mount(ui, group);
-	}
+	let up = parent(&dir);
 	let empty = match &entries {
 		None => Some(tr!("git.folders.listing").into_owned()),
 		Some(list) if list.is_empty() => {
@@ -139,22 +142,38 @@ fn render(app: &mut Tern, entries: Option<Vec<Entry>>, note: Option<String>) {
 		},
 		Some(_) => None,
 	};
-	for entry in entries.unwrap_or_default() {
+	let rows = entries.unwrap_or_default().into_iter().map(|entry| {
 		let into = format!("{dir}{}/", entry.name);
 		let icon = if entry.repo {
 			Icon::Branch
 		} else {
 			Icon::Folder
 		};
-		Row::new(entry.name)
-			.icon(icon)
-			.chevron()
-			.on_click(move |app| go(app, into.clone()))
-			.mount(ui, group);
-	}
-	if let Some(text) = empty {
-		ui!(ui, page => <p class="gp-fnone">{text}</p>);
-	}
+		(entry.name, into, icon)
+	});
+	ui!(patch &mut app.ui, page =>
+		<div>
+			<div class="gp-fhere"><i:folder-open/><span>{dir.clone()}</span></div>
+			<div class="ps-group" role="group" aria-label={tr!("git.folders.folders")}>
+				if let Some(up) = up {
+					<button class="ps-row" type="button" on:click={GoFolder(up)}>
+						<i:arrow-up aria-hidden="true"/>
+						<span class="ps-lbl">{tr!("git.folders.enclosing_folder")}</span>
+					</button>
+				}
+				for (name, into, icon) in rows, key = into.clone() {
+					<button class="ps-row" type="button" on:click={GoFolder(into)}>
+						<i:{icon} aria-hidden="true"/>
+						<span class="ps-lbl">{name}</span>
+						<span class="ps-chev" aria-hidden="true"><i:chev-r/></span>
+					</button>
+				}
+			</div>
+			if let Some(text) = empty {
+				<p class="gp-fnone">{text}</p>
+			}
+		</div>
+	);
 }
 
 /// The folder holding `dir` (typed form), if it has one.

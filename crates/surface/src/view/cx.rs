@@ -2,7 +2,100 @@
 
 use super::*;
 
-impl<'a, A: HasUi> Cx<'a, A> {
+/// [`Cx::on`] for a node outside a [`Cx`] sync pass (e.g. a keyed row mount):
+/// `f` gets the view state `rc` holds and the document, reads and updates view
+/// state and queues the view's typed output ([`State::out`], [`State::event`]).
+/// As with [`Cx::on`], a view busy elsewhere or already failed takes no event,
+/// and a panic in `f` fails the view at its next entry point.
+pub(crate) fn on_doc(
+	doc: &mut stencil_ui::Document,
+	rc: &Rc<RefCell<State>>,
+	el: NodeId,
+	kind: EventKind,
+	f: impl Fn(&mut State, &mut stencil_ui::Document, &mut Event) + 'static,
+) {
+	doc.on_event(el, kind, make_handler(rc, f));
+}
+
+/// Capture-phase variant of [`on_doc`].
+pub(crate) fn on_capture_doc(
+	doc: &mut stencil_ui::Document,
+	rc: &Rc<RefCell<State>>,
+	el: NodeId,
+	kind: EventKind,
+	f: impl Fn(&mut State, &mut stencil_ui::Document, &mut Event) + 'static,
+) {
+	doc.on_capture_event(el, kind, make_handler(rc, f));
+}
+
+struct ActionSlot<Act> {
+	rc:       Rc<RefCell<State>>,
+	handlers: Vec<Rc<dyn Fn(&mut State, &mut stencil_ui::Document, &Act) -> bool>>,
+}
+
+/// Subscribes `f` to typed component actions of type `Act` reaching `el`.
+pub(crate) fn on_action_doc<Act: 'static>(
+	doc: &mut stencil_ui::Document,
+	rc: &Rc<RefCell<State>>,
+	el: NodeId,
+	f: impl Fn(&mut State, &mut stencil_ui::Document, &Act) -> bool + 'static,
+) {
+	fn dispatch<Act: 'static>(doc: &mut stencil_ui::Document, node: NodeId, act: &Act) -> bool {
+		let Some(slot) = doc.state::<ActionSlot<Act>>(node) else {
+			return false;
+		};
+		let rc = Rc::clone(&slot.rc);
+		let handlers = slot.handlers.clone();
+		let Ok(mut st) = rc.try_borrow_mut() else {
+			return false;
+		};
+		if !matches!(st.fault, Fault::None) {
+			return false;
+		}
+		let mut handled = false;
+		for handler in handlers {
+			match catch(|| handler(&mut st, doc, act)) {
+				Ok(hit) => handled |= hit,
+				Err(why) => {
+					st.fault = Fault::Pending(why);
+					let now = doc.now;
+					doc.wake_at(now);
+					break;
+				},
+			}
+		}
+		handled
+	}
+	if let Some(slot) = doc.state_mut::<ActionSlot<Act>>(el) {
+		slot.handlers.push(Rc::new(f));
+	} else {
+		doc.set_state(el, ActionSlot { rc: Rc::clone(rc), handlers: vec![Rc::new(f)] });
+		doc.receive_action::<Act>(el, dispatch::<Act>);
+	}
+}
+
+fn make_handler(
+	rc: &Rc<RefCell<State>>,
+	f: impl Fn(&mut State, &mut stencil_ui::Document, &mut Event) + 'static,
+) -> impl Fn(&mut stencil_ui::Document, &mut Event) + 'static {
+	let rc = Rc::clone(rc);
+	move |doc, ev| {
+		let Ok(mut st) = rc.try_borrow_mut() else {
+			return;
+		};
+		if !matches!(st.fault, Fault::None) {
+			return;
+		}
+		// The view fails at its next entry point, which a frame runs.
+		if let Err(why) = catch(|| f(&mut st, doc, ev)) {
+			st.fault = Fault::Pending(why);
+			let now = doc.now;
+			doc.wake_at(now);
+		}
+	}
+}
+
+impl<'a> Cx<'a> {
 	/// The document (borrowed from the surface, not from the context, so
 	/// nodes stay usable while the context mutates the DOM).
 	pub const fn doc(&self) -> &'a Document {
@@ -76,10 +169,9 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		&mut self,
 		el: NodeId,
 		kind: EventKind,
-		f: impl Fn(&mut State, &mut Ui<A>, &mut Event) + 'static,
+		f: impl Fn(&mut State, &mut stencil_ui::Document, &mut Event) + 'static,
 	) {
-		let h = self.handler(f);
-		self.ui.on(el, kind, h);
+		on_doc(self.ui, self.rc, el, kind, f);
 	}
 
 	/// [`Self::on`] in the capture phase: `f` runs before `el`'s own
@@ -88,33 +180,22 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		&mut self,
 		el: NodeId,
 		kind: EventKind,
-		f: impl Fn(&mut State, &mut Ui<A>, &mut Event) + 'static,
+		f: impl Fn(&mut State, &mut stencil_ui::Document, &mut Event) + 'static,
 	) {
-		let h = self.handler(f);
-		self.ui.on_capture(el, kind, h);
+		on_capture_doc(self.ui, self.rc, el, kind, f);
 	}
 
-	/// `f` as a DOM handler with the view state, failing the view on a panic.
-	fn handler(
-		&self,
-		f: impl Fn(&mut State, &mut Ui<A>, &mut Event) + 'static,
-	) -> impl Fn(&mut A, &mut Event) + 'static {
-		let rc = Rc::clone(self.rc);
-		move |app: &mut A, ev| {
-			let Ok(mut st) = rc.try_borrow_mut() else {
-				return;
-			};
-			if !matches!(st.fault, Fault::None) {
-				return;
-			}
-			// The view fails at its next entry point, which a frame runs.
-			if let Err(why) = catch(|| f(&mut st, app.ui(), ev)) {
-				st.fault = Fault::Pending(why);
-				let ui = app.ui();
-				let now = ui.now;
-				ui.wake_at(now);
-			}
-		}
+	/// Subscribes `f` to the typed action `Act` a kit retained control
+	/// [`emit`](stencil_ui::Document::emit)s at `el` (or a descendant it bubbles
+	/// from): `f` gets the view state, so a kind turns a component's action
+	/// into its TSP event. Like [`Self::on`], a view busy elsewhere or
+	/// already failed takes no action.
+	pub fn on_action<Act: 'static>(
+		&mut self,
+		el: NodeId,
+		f: impl Fn(&mut State, &mut stencil_ui::Document, &Act) -> bool + 'static,
+	) {
+		on_action_doc(self.ui, self.rc, el, f);
 	}
 
 	/// The text columns `width` px holds at the terminal's cell width, for

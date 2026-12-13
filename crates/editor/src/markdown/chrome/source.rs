@@ -9,9 +9,9 @@
 //! one opening make one undo step: the first breaks the history group and
 //! all of them are recorded with the same time and caret ([`edit_group`]).
 //! ⌘⏎ (or leaving the field, or input outside the popover:
-//! [`Ui::light_dismiss`]) keeps them; Esc undoes them, restoring the
-//! original. Either way the atom stays selected and the document gets its
-//! focus back.
+//! [`Document::set_layer_light_dismiss`]) keeps them; Esc undoes them,
+//! restoring the original. Either way the atom stays selected and the document
+//! gets its focus back.
 //!
 //! [`put`] and [`run`] are the placing and editing helpers the link card and
 //! the language menu share.
@@ -25,20 +25,17 @@ use stencil_markdown::edit::{
 };
 use stencil_markdown_view::Drawing;
 use stencil_ui::{
-	Event, EventKind, Key, KeyPress, NodeId, Ui,
+	Document as UiDoc, Event, EventKind, Key, KeyPress, NodeId, Tag,
 	css::Property as P,
 	gfx::Rect,
-	placement::{Placement, Side, place},
+	placement::{Side, place},
+	top_layer::{InputTrap, LayerTier},
 	ui,
 };
 
-use crate::{
-	EditorHost,
-	markdown::{
-		MarkdownEditor, hooks,
-		input::{Did, report, with},
-		overlay,
-	},
+use crate::markdown::{
+	MarkdownEditor, hooks,
+	input::{Did, report, with},
 };
 
 /// The gap between a popover and its anchor (px).
@@ -170,11 +167,7 @@ fn labels_of(kind: Kind, node: &Node) -> (&'static str, &'static str) {
 
 /// Opens the source popover of the atom or figure at `pos` (any figure
 /// fence, drawn or not), focused; false when the node there has none.
-pub(in crate::markdown) fn open_at<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	pos: usize,
-) -> bool {
+pub(in crate::markdown) fn open_at(ed: &mut MarkdownEditor, ui: &mut UiDoc, pos: usize) -> bool {
 	if !ed.editor.editable() {
 		return false;
 	}
@@ -187,20 +180,23 @@ pub(in crate::markdown) fn open_at<A: EditorHost>(
 	let (label_key, source_key) = labels_of(kind, &node);
 	let label = stencil_i18n::tr!(label_key);
 	let source = stencil_i18n::tr!(source_key);
-	let id = ed.id;
-	let r = ui!(ui, ed.col =>
+	let root = ed.root;
+	let pop = ui.create(Tag::Div);
+	ui.append(ed.col, pop);
+	let (mut input, mut error) = (NodeId::default(), NodeId::default());
+	ui!(patch ui, pop =>
 		<div class="pop mde-src" role="dialog" aria-label={source.clone()}>
 			<div class="mde-src-head">{label}<span class="mde-src-keys">{stencil_i18n::tr!("markdown_source.shortcuts")}</span></div>
-			<textarea ref=input class="mde-src-in" spellcheck="false" aria-label={source}/>
-			<div ref=error class="mde-src-err" role="status"/>
+			<textarea ref={&mut input} class="mde-src-in" spellcheck="false" aria-label={source}/>
+			<div ref={&mut error} class="mde-src-err" role="status"/>
 		</div>
 	);
-	ui.set_input_value(r.input, &text);
-	ui.on(r.input, EventKind::Input, move |app: &mut A, _| changed(app, id));
-	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
-	ui.on(r.input, EventKind::Blur, move |app: &mut A, _| {
+	ui.set_input_value(input, &text);
+	ui.on_event(input, EventKind::Input, move |ui, _| changed(ui, root));
+	ui.on_event(pop, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
+	ui.on_event(input, EventKind::Blur, move |ui, _| {
 		let mut out = Vec::new();
-		let _ = with(app, id, |ed, ui, doc| {
+		let _ = with(ui, root, |ed, ui, doc| {
 			let away = ed
 				.chrome
 				.source
@@ -210,18 +206,23 @@ pub(in crate::markdown) fn open_at<A: EditorHost>(
 				finish(ed, ui, doc, false, false, &mut out);
 			}
 		});
-		report(app, id, out);
+		report(ui, root, out);
 	});
-	ui.light_dismiss(r.root, None, move |app: &mut A| {
-		let mut out = Vec::new();
-		let _ = with(app, id, |ed, ui, doc| finish(ed, ui, doc, false, false, &mut out));
-		report(app, id, out);
+	ui.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+	ui.set_layer_light_dismiss(pop, None);
+	ui.on_event(pop, EventKind::Dismiss, move |ui, ev| {
+		if ev.target == pop {
+			ev.prevent();
+			let mut out = Vec::new();
+			let _ = with(ui, root, |ed, ui, doc| finish(ed, ui, doc, false, false, &mut out));
+			report(ui, root, out);
+		}
 	});
 	let at = ed.editor.offset_of(pos);
 	ed.chrome.source = Some(Source {
-		pop: r.root,
-		input: r.input,
-		error: r.error,
+		pop,
+		input,
+		error,
 		pos,
 		node: node_type,
 		kind,
@@ -231,13 +232,13 @@ pub(in crate::markdown) fn open_at<A: EditorHost>(
 	});
 	check(ed, ui, &text);
 	follow(ed, ui);
-	ui.focus(r.input);
+	ui.focus(input);
 	true
 }
 
 /// A press on `target`: an atom opens its source once the editor has
 /// selected it (the press goes on to the editor).
-pub(super) fn press<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: NodeId) -> bool {
+pub(super) fn press(ed: &MarkdownEditor, ui: &mut UiDoc, target: NodeId) -> bool {
 	if !ed.editor.editable() {
 		return false;
 	}
@@ -253,20 +254,16 @@ pub(super) fn press<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: 
 	if let Some((_, kind, _)) = source_of(ed, pos, true)
 		&& !matches!(kind, Kind::Math(_))
 	{
-		let id = ed.id;
-		ui.after(0.0, move |app: &mut A| {
-			let _ = with(app, id, |ed, ui, _| open_at(ed, ui, pos));
+		let root = ed.root;
+		ui.after_for(root, 0.0, move |ui| {
+			let _ = with(ui, root, |ed, ui, _| open_at(ed, ui, pos));
 		});
 	}
 	false
 }
 
 /// ⏎ on a selected atom opens its source.
-pub(super) fn key<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	press: &KeyPress,
-) -> bool {
+pub(super) fn key(ed: &mut MarkdownEditor, ui: &mut UiDoc, press: &KeyPress) -> bool {
 	let plain = !(press.mods.shift || press.mods.secondary || press.mods.alt || press.mods.primary);
 	if press.key != Key::Enter || !plain {
 		return false;
@@ -278,12 +275,12 @@ pub(super) fn key<A: EditorHost>(
 }
 
 /// The scroller scrolled: the popover stays beside its atom.
-pub(super) fn scrolled<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn scrolled(ed: &MarkdownEditor, ui: &mut UiDoc) {
 	follow(ed, ui);
 }
 
 /// Places the popover under its atom (above when there is more room).
-fn follow<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
+fn follow(ed: &MarkdownEditor, ui: &mut UiDoc) {
 	let Some(s) = &ed.chrome.source else {
 		return;
 	};
@@ -291,9 +288,7 @@ fn follow<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
 	let Some(dom) = ed.editor.view().node_dom(pos) else {
 		return;
 	};
-	ui.flush();
-	let anchor = ui.rect_now(dom);
-	put(ed, ui, pop, anchor, Side::Below);
+	put(ed, ui, pop, move |ui| ui.contains(dom).then(|| ui.rect_now(dom).raw()));
 }
 
 /// The edits of an open popover share one undo step: the caret offset
@@ -303,9 +298,9 @@ pub(in crate::markdown) fn edit_group(ed: &MarkdownEditor) -> Option<(usize, f64
 }
 
 /// The text area changed: the atom follows.
-fn changed<A: EditorHost>(app: &mut A, id: u64) {
+fn changed(ui: &mut UiDoc, root: NodeId) {
 	let mut out = Vec::new();
-	let _ = with(app, id, |ed, ui, doc| {
+	let _ = with(ui, root, |ed, ui, doc| {
 		let Some(s) = &ed.chrome.source else {
 			return;
 		};
@@ -345,7 +340,7 @@ fn changed<A: EditorHost>(app: &mut A, id: u64) {
 		}
 		follow(ed, ui);
 	});
-	report(app, id, out);
+	report(ui, root, out);
 }
 
 /// Replaces the text of the code or HTML block at `pos` with `text`.
@@ -372,7 +367,7 @@ fn set_text(cx: &mut Cx<'_>, pos: usize, text: &str) -> bool {
 
 /// Shows why the source does not make its atom: math that does not
 /// typeset, an image that is not one.
-fn check<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &str) {
+fn check(ed: &MarkdownEditor, ui: &mut UiDoc, text: &str) {
 	let Some(s) = &ed.chrome.source else {
 		return;
 	};
@@ -385,16 +380,25 @@ fn check<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &str) {
 		},
 		_ => None,
 	};
-	ui.clear_children(s.error);
+	let rows = error.as_ref().map(|e| (s.error, 0u8, e.as_str()));
+	ui.reconcile_children(
+		s.error,
+		rows,
+		|doc, parent, _, text| {
+			let node = doc.create_text(text);
+			doc.append(parent, node);
+			node
+		},
+		|doc, node, _, text| {
+			doc.set_text(node, text);
+		},
+	);
 	ui.toggle_class(s.pop, "bad", error.is_some());
-	if let Some(e) = error {
-		ui.append_text(s.error, &e);
-	}
 }
 
 /// Keys in the popover: ⌘⏎ keeps the source, Esc reverts it; the rest
 /// stays the field's (never the document's).
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown(ui: &mut UiDoc, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -406,15 +410,15 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	let mut out = Vec::new();
-	let _ = with(app, id, |ed, ui, doc| finish(ed, ui, doc, revert, true, &mut out));
-	report(app, id, out);
+	let _ = with(ui, root, |ed, ui, doc| finish(ed, ui, doc, revert, true, &mut out));
+	report(ui, root, out);
 }
 
 /// Closes the popover, undoing its edits with `revert`: the atom stays
 /// selected; `refocus` gives the document its focus back.
-fn finish<A: EditorHost>(
+fn finish(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut UiDoc,
 	doc: &mut Document,
 	revert: bool,
 	refocus: bool,
@@ -424,6 +428,7 @@ fn finish<A: EditorHost>(
 		return;
 	};
 	tracing::debug!(revert, edited = s.edited, "md_source_close");
+	ui.hide_top_layer(s.pop);
 	ui.remove(s.pop);
 	if s.edited {
 		if revert {
@@ -447,68 +452,66 @@ fn finish<A: EditorHost>(
 }
 
 /// Removes the popover without touching the document.
-fn remove<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn remove(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	if let Some(s) = ed.chrome.source.take() {
+		ui.hide_top_layer(s.pop);
 		ui.remove(s.pop);
 	}
 }
 
 /// Whether `node` is `outer` or inside it.
-pub(super) fn inside<A: 'static>(ui: &Ui<A>, node: NodeId, outer: NodeId) -> bool {
+pub(super) fn inside(ui: &UiDoc, node: NodeId, outer: NodeId) -> bool {
 	node == outer || ui.ancestors(node).any(|a| a == outer)
 }
 
-/// Places popover `pop` (a child of the column) [`GAP`] px beside `anchor`
-/// (viewport px) inside the pane, preferring `prefer`: its natural size
-/// is measured, then [`place`] picks the side, caps its height
-/// (`max-height`) and shifts it sideways. `.above` marks a flipped one.
-pub(super) fn put<A: 'static>(
+/// Measure the popover and its anchor in the same layout. A narrow pane
+/// may wrap its contents; place it using the resulting height.
+pub(super) fn put(
 	ed: &MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut UiDoc,
 	pop: NodeId,
-	anchor: Rect,
-	prefer: Side,
-) -> Placement {
+	anchor: impl FnOnce(&mut UiDoc) -> Option<Rect> + 'static,
+) {
+	let (root, col) = (ed.root, ed.col);
 	ui.style(pop).clear(P::MaxHeight).clear(P::MaxWidth);
-	ui.flush();
-	let mut size = ui.rect_now(pop);
-	let bounds = super::place::pane(ui, ed.root);
-	let zoom = ui.current_zoom(ed.col);
-	let room = bounds.w - 2.0 * MARGIN;
-	if size.w > room {
-		// Narrower than its natural width: its contents wrap or ellipsize.
-		let z = if zoom > 0.0 { zoom } else { 1.0 };
-		ui.style(pop).set(P::MaxWidth, (room / z).floor());
-		ui.flush();
-		size = ui.rect_now(pop);
-	}
-	let p = place(anchor, [size.w, size.h].into(), bounds, GAP, MARGIN, prefer);
-	let col = ui.rect_now(ed.col);
-	let z = ui.current_zoom(ed.col);
-	let stencil_ui::gfx::Vec2 { x, y } = p.local(col, z);
-	let z = if z > 0.0 { z } else { 1.0 };
-	ui.style(pop)
-		.set(P::Left, x)
-		.set(P::Top, y)
-		.set(P::MaxHeight, (p.max_h / z).floor());
-	ui.toggle_class(pop, "above", p.side == Side::Above);
-	ui.flush();
-	p
+	ui.after_layout(pop, move |ui| {
+		let Some(anchor) = anchor(ui) else {
+			return;
+		};
+		let bounds = super::place::pane(ui, root);
+		let z = ui.node(col).style().computed.zoom();
+		let room = (bounds.w - 2.0 * MARGIN).max(0.0);
+		let position = move |ui: &mut UiDoc| {
+			let p = place(anchor, ui.box_size(pop), bounds, GAP, MARGIN, Side::Below);
+			let stencil_ui::gfx::Vec2 { x, y } = p.local(ui.rect_now(col).raw(), z);
+			ui.style(pop)
+				.set(P::Left, x)
+				.set(P::Top, y)
+				.set(P::MaxHeight, (p.max_h / z).floor());
+			ui.toggle_class(pop, "above", p.side == Side::Above);
+		};
+		if ui.box_size(pop).w > room {
+			ui.style(pop).set(P::MaxWidth, (room / z).floor());
+			ui.after_layout(pop, position);
+		} else {
+			position(ui);
+		}
+	});
 }
 
 /// Runs `cmd` in the editor and hands its changes to `doc` (and the host,
 /// through `out`); whether it applied.
-pub(super) fn run<A: EditorHost>(
+pub(super) fn run(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut UiDoc,
 	doc: &mut Document,
 	out: &mut Vec<Did>,
 	cmd: impl Fn(&mut Cx<'_>) -> bool,
 ) -> bool {
-	let hooks = hooks::<A>(ed.id);
+	let hooks = hooks(ui, ed.root);
 	let ran = ed.editor.run(ui, cmd, &mut ed.kit.views(&hooks)).is_some();
 	ed.drain(ui, doc, out);
-	overlay::update(ed, ui);
+	ed.dirty = true;
 	ran
 }
 

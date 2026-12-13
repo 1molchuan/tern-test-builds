@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use stencil_surface::Output;
-use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui};
+use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType};
 
 use crate::support::Pane;
 
@@ -32,10 +32,10 @@ impl Pane {
 
 	/// Taps `el` with a finger, as tap `clicks` of a multi-tap.
 	fn tap(&mut self, el: NodeId, clicks: u32) {
-		let r = self.app.ui.rect(el);
+		let r = self.app.ui.rect(el).raw();
 		let (x, y) = (r.x + 4.0, r.center().y);
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+		self.app.ui.handle_input(InputEvent::PointerDown {
 			x,
 			y,
 			button,
@@ -43,13 +43,10 @@ impl Pane {
 			pointer: FINGER,
 			mods,
 		});
-		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
-			x,
-			y,
-			button,
-			pointer: FINGER,
-			mods,
-		});
+		self
+			.app
+			.ui
+			.handle_input(InputEvent::PointerUp { x, y, button, pointer: FINGER, mods });
 	}
 
 	/// The events sent since the last call.

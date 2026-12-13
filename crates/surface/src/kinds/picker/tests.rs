@@ -1,4 +1,4 @@
-use super::{fit::Toward, *};
+use super::{fit::Toward, render::ScopeRow, *};
 
 #[test]
 fn thousands_groups_digits() {
@@ -171,4 +171,92 @@ fn the_aside_card_stays_within_the_sheets_room() {
 	// A scope bar between the sheet and its anchor lifts the shared edge.
 	let a = Aside::beside(tall, 1400.0, 300.0, 40.0, ASIDE_MIN_H).expect("room");
 	assert_eq!((a.edge, a.height), (100.0, 300.0));
+}
+
+/// The scope column's entries are a group's heading, its scopes, then the
+/// next group's heading — or, in the rail, a separator parting them (never
+/// before the first).
+#[test]
+fn scopes_group_into_headings_or_separators() {
+	let scopes = [
+		json!({ "id": "a", "label": "Alpha", "group": "Models" }),
+		json!({ "id": "b", "label": "Beta", "group": "Models" }),
+		json!({ "id": "c", "label": "Gamma", "group": "Tools" }),
+	];
+	let (rows, out) = render::scope_rows(&scopes, false);
+	assert!(matches!(rows.first(), Some(ScopeRow::Group(g)) if g == "Models"));
+	assert!(matches!(rows.get(1), Some(ScopeRow::Scope(_))));
+	assert!(matches!(rows.get(2), Some(ScopeRow::Scope(_))));
+	assert!(matches!(rows.get(3), Some(ScopeRow::Group(g)) if g == "Tools"));
+	assert_eq!(out, [
+		("a".to_owned(), "Alpha".to_owned()),
+		("b".to_owned(), "Beta".to_owned()),
+		("c".to_owned(), "Gamma".to_owned()),
+	]);
+	// The rail parts groups with a hairline and starts with a scope.
+	let (rows, _) = render::scope_rows(&scopes, true);
+	assert!(matches!(rows.first(), Some(ScopeRow::Scope(_))));
+	assert!(matches!(rows.get(2), Some(ScopeRow::Sep)));
+	assert!(matches!(rows.get(3), Some(ScopeRow::Scope(_))));
+	// A groupless list is one run: no heading, no separator.
+	let (rows, _) = render::scope_rows(&[json!({ "id": "a", "label": "A" })], true);
+	assert!(rows.iter().all(|r| matches!(r, ScopeRow::Scope(_))));
+}
+
+/// An unchanged scope keeps its row (and its slot): a scope read again from
+/// the same props is equal, a changed count is not.
+#[test]
+fn an_unchanged_scope_keeps_its_row() {
+	let one = json!({ "id": "a", "label": "Alpha", "count": 2 });
+	let (rows, _) = render::scope_rows(std::slice::from_ref(&one), false);
+	let (again, _) = render::scope_rows(std::slice::from_ref(&one), false);
+	assert_eq!(rows, again);
+	let (more, _) = render::scope_rows(&[json!({ "id": "a", "label": "Alpha", "count": 3 })], false);
+	assert_ne!(rows, more);
+}
+
+/// A locked scope is a disabled kit tab that keeps its label slot, and its
+/// reason reads from `true` or the string; an enabled one is not disabled.
+#[test]
+fn a_locked_scope_is_a_disabled_tab() {
+	let scopes = [
+		json!({ "id": "a", "label": "Alpha", "disabled": true }),
+		json!({ "id": "b", "label": "Beta", "disabled": "sign in" }),
+	];
+	let (rows, _) = render::scope_rows(&scopes, false);
+	let Some(ScopeRow::Scope(a)) = rows.first() else {
+		panic!("a scope")
+	};
+	assert_eq!(a.reason.as_deref(), Some(""));
+	let tab = render::scope_tab(&rows[0]);
+	assert_eq!((tab.value.as_str(), tab.disabled, tab.label_slot), ("a", true, true));
+	let Some(ScopeRow::Scope(b)) = rows.get(1) else {
+		panic!("a scope")
+	};
+	assert_eq!(b.reason.as_deref(), Some("sign in"));
+	let (rows, _) = render::scope_rows(&[json!({ "id": "c", "label": "C" })], false);
+	assert!(!render::scope_tab(&rows[0]).disabled);
+}
+
+/// A group's heading is a kit group entry: not a tab, its label its text.
+#[test]
+fn a_group_heading_is_a_kit_heading() {
+	let (rows, _) =
+		render::scope_rows(&[json!({ "id": "a", "label": "A", "group": "Models" })], false);
+	let head = render::scope_tab(&rows[0]);
+	assert!(head.heading && head.separator && !head.label_slot);
+	assert_eq!(head.label, "Models");
+}
+
+/// The active scope is found for reveal through the column's kit list: the
+/// `.on` button sits under the vertical tab list, so the scopes
+/// container's own children do not carry it.
+#[test]
+fn the_active_tab_is_found_through_the_scope_columns_kit_list() {
+	let mut ui = Document::new();
+	let outer = ui.body();
+	let scopes = el(&mut ui, outer, Tag::Div, "pk-scopes");
+	let list = el(&mut ui, scopes, Tag::Div, "kit-tabs");
+	let on = el(&mut ui, list, Tag::Button, "kit-tab on");
+	assert_eq!(fit::active_tab(&ui, scopes), Some(on));
 }

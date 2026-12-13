@@ -7,7 +7,10 @@
    the pane's actions. The grid's own touch controls (failed shell rows,
    folds, the prompt stepper) are termview's (`.tv.touch`, termview.css). */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	--sf-block-bar-h: 24px;
 	.sf-block-bar {
 		/* in flow at the top of the block, right-aligned: a phone's prompt
@@ -164,6 +167,7 @@ html.tn-phone {
 	.tn-pane.ta-running .tv-step {
 		right: auto;
 		left: 12px;
+	}
 	}
 }
 @keyframes tbSwapA {

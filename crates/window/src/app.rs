@@ -7,7 +7,7 @@ use stencil_platform::WebViewPolicy;
 #[cfg(native)]
 use stencil_platform::{AppIcon, BundleConfig};
 use stencil_platform::{AppIdentity, WindowOptions};
-use stencil_ui::Ui;
+use stencil_ui::Document;
 #[cfg(native)]
 use stencil_ui::gfx::GpuOptions;
 
@@ -159,20 +159,21 @@ pub trait App: Doc + Sized {
 	/// call it too. None by default.
 	fn register_plugins() {}
 
-	/// Installs the app's plugins on its [`Ui`] in the order listed
+	/// Installs the app's plugins on its [`Document`] in the order listed
 	/// ([`Plugin::install`](crate::Plugin::install)), through
 	/// [`App::new_ui`]. None by default.
-	fn install_plugins(_ui: &mut Ui<Self>) {}
+	fn install_plugins(_doc: &mut Document) {}
 
-	/// A fresh [`Ui`] for the app's document with its plugins in:
-	/// [`App::register_plugins`], `Ui::new`, then [`App::install_plugins`].
-	/// The app's constructor calls it in place of `Ui::new`, so constructing
-	/// the app outside the runtime (tests) sets plugins up the same way.
-	fn new_ui() -> Ui<Self> {
+	/// A fresh [`Document`] for the app with its plugins in:
+	/// [`App::register_plugins`], `Document::new`, then
+	/// [`App::install_plugins`]. The app's constructor calls it in place of
+	/// `Document::new`, so constructing the app outside the runtime (tests) sets
+	/// plugins up the same way.
+	fn new_ui() -> Document {
 		Self::register_plugins();
-		let mut ui = Ui::new();
-		Self::install_plugins(&mut ui);
-		ui
+		let mut doc = Document::new();
+		Self::install_plugins(&mut doc);
+		doc
 	}
 
 	/// The app's runtime extensions (`#[app(extensions = [...])]`), fresh

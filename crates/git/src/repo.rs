@@ -347,8 +347,7 @@ pub struct Composer {
 	pub body:    String,
 	/// Amend `HEAD`.
 	pub amend:   bool,
-	/// Bumped whenever the fields change from outside the text inputs
-	/// (prefill, AI, clearing), so the view rewrites the inputs.
+	/// Draft identity; prefill, AI and commit completion start a fresh draft.
 	pub stamp:   u64,
 }
 

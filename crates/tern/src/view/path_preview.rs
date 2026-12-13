@@ -35,8 +35,8 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, anim::Fill,
-	css::Property as P, gfx::Rect, ui,
+	Document, Event, InlineStyle, Modifiers, NodeId, Sheet, Tag, anim::Fill, css::Property as P,
+	gfx::Rect, sheet, ui,
 };
 
 use super::{
@@ -46,6 +46,14 @@ use super::{
 	touch::{self, Haptic},
 };
 use crate::{pathlink::Kind, session::hosts, settings::LinkTarget};
+
+const PATH_PREVIEW: Sheet =
+	sheet!("path-preview.css", "../../styles/path-preview.css", tokens = "styles/sheets.tokens");
+
+/// The terminal's marks and the lifted preview live under separate hosts.
+pub(super) fn attach(ui: &mut Document, root: NodeId) {
+	ui.attach_component_sheets(root, "tn-path-preview", &[PATH_PREVIEW]);
+}
 
 /// The id another machine's file is fetched under for the preview (no
 /// block has it; [`super::quicklook::BLOCK`] and the lightbox's sit
@@ -86,11 +94,9 @@ const SHARES: bool = cfg!(any(target_os = "ios", target_os = "macos", windows, w
 #[derive(Default)]
 pub struct Preview {
 	/// The preview showing.
-	pop:    Option<Pop>,
+	pop: Option<Pop>,
 	/// Bumped per preview: a late read for an earlier one is dropped.
-	seq:    u64,
-	/// The document's Escape listener is in place.
-	hooked: bool,
+	seq: u64,
 }
 
 /// A preview on screen.
@@ -104,7 +110,7 @@ struct Pop {
 	/// The card's place (viewport px): where Share… points.
 	card:     Rect,
 	/// Its Escape layer.
-	layer:    Option<AttachedPopover>,
+	layer:    AttachedPopover,
 	/// The pane the link is in.
 	pane:     u64,
 	/// What it previews.
@@ -296,7 +302,6 @@ fn open(app: &mut Tern, pane: u64, target: Target, from: Rect) {
 		drop_pop(app, old);
 	}
 	super::menus::close(app);
-	hook(app);
 	app.links.preview.seq += 1;
 	let n = app.links.preview.seq;
 	let acts = acts(app, &target);
@@ -325,59 +330,73 @@ fn open(app: &mut Tern, pane: u64, target: Target, from: Rect) {
 	let head = head(&target);
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
+	let root = ui.create(Tag::Div);
+	ui.append(body, root);
+	attach(ui, root);
+	let (mut stack, mut card_el) = (NodeId::default(), NodeId::default());
+	let mut code_slot = None;
+	ui!(patch ui, root =>
 		<div class="tpp" role="dialog" aria-modal="true" aria-label={head.label}>
-			<div ref=scrim class="tpp-scrim"/>
-			<div ref=stack class="tpp-stack">
-				<div ref=card class="tpp-card"
-					on:click={|app: &mut Tern, _: &mut Event| act(app, Act::Open)}>
+			<div class="tpp-scrim" on:pointerdown={|doc, ev: &mut Event| {
+				ev.prevent();
+				ev.stop();
+				doc.dismiss_top_layer();
+			}}/>
+			<div ref={&mut stack} class="tpp-stack">
+				<div ref={&mut card_el} class="tpp-card" on:click={Act::Open}>
 					<div class="tpp-head" title={head.title}>
-						<span ref=ico class="tpp-ico" aria-hidden="true"/>
+						<span class="tpp-ico" aria-hidden="true"><i:{head.icon}/></span>
 						<span class="tpp-path"><span class="tpp-dir">{head.dir}</span><span class="tpp-name">{head.name}</span><span class="tpp-at">{head.at}</span></span>
 					</div>
+					if code {
+						<div ref={&mut code_slot} class="tpp-code"/>
+					}
 				</div>
-				<div ref=menu class="tpp-menu" role="menu"/>
+				<div class="tpp-menu" role="menu">
+					for (i, (label, icon, sep, action)) in acts.into_iter().enumerate(), key = action as u8 {
+						<div class="tpp-item" role="presentation">
+							if sep {
+								<div class="tpp-sep" role="separator"/>
+							}
+							<button class="tpp-row tp-press" role="menuitem" style={format!("--i:{i}")}
+								on:click={action}>
+								<span class="tpp-lbl">{label}</span>
+								<span class="tpp-rico" aria-hidden="true"><i:{icon}/></span>
+							</button>
+						</div>
+					}
+				</div>
 			</div>
 		</div>
 	);
-	Component::<Tern>::mount(head.icon, ui, r.ico);
+	ui.on_action::<Act>(root, move |doc, &action| {
+		super::defer(doc, move |app| {
+			if app.links.preview.seq == n {
+				act(app, action);
+			}
+		});
+		true
+	});
 	ui.set_style(
-		r.stack,
+		stack,
 		InlineStyle::new()
 			.with(P::Left, card.x)
 			.with(P::Top, card.y)
 			.with(P::Width, card.w),
 	);
-	ui.on(r.scrim, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-		ev.prevent();
-		ev.stop();
-		close(app);
+	let layer = Popover::new().attach_with(ui, root, move |doc| {
+		super::defer(doc, move |app| {
+			if app.links.preview.seq == n {
+				close(app);
+			}
+		});
 	});
-	let code = code.then(|| ui!(ui, r.card => <div class="tpp-code"/>).root);
-	for (i, (label, icon, sep, a)) in acts.into_iter().enumerate() {
-		if sep {
-			ui!(ui, r.menu => <div class="tpp-sep" role="separator"/>);
-		}
-		let row = ui!(ui, r.menu =>
-			<button class="tpp-row tp-press" role="menuitem"
-				on:click={move |app: &mut Tern, _: &mut Event| act(app, a)}>
-				<span class="tpp-lbl">{label}</span>
-				<span ref=ico class="tpp-rico" aria-hidden="true"/>
-			</button>
-		);
-		Component::<Tern>::mount(icon, ui, row.ico);
-		ui.set_style(row.root, InlineStyle::new().with_var("--i", i));
-	}
-	let layer = Popover::<Tern>::new().on_close(|app: &mut Tern| {
-		close(app);
-	});
-	let layer = layer.attach(ui, r.root);
 	// Out of the link's own rect, its content riding the growing top-left
 	// corner.
 	let smooth = SpringParams::from_response(0.5, 1.0);
 	let _grow = reveal_spring(
 		ui,
-		r.card,
+		card_el,
 		card,
 		(from, card),
 		(Pin::Start, Pin::Start),
@@ -388,10 +407,10 @@ fn open(app: &mut Tern, pane: u64, target: Target, from: Rect) {
 	touch::haptic(app, Haptic::Medium);
 	app.links.preview.pop = Some(Pop {
 		n,
-		root: r.root,
-		code,
+		root,
+		code: code_slot,
 		card,
-		layer: Some(layer),
+		layer,
 		pane,
 		target,
 		#[cfg(native)]
@@ -547,24 +566,6 @@ fn acts(app: &Tern, target: &Target) -> Vec<(String, Icon, bool, Act)> {
 	rows
 }
 
-/// Esc closes the preview while it shows, wherever focus is (the grid
-/// keeps the keyboard, and would hand Esc to its program).
-fn hook(app: &mut Tern) {
-	if app.links.preview.hooked {
-		return;
-	}
-	app.links.preview.hooked = true;
-	let body = app.ui.body();
-	app.ui
-		.on_capture(body, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| {
-			if ev.key == Some(Key::Escape) && is_open(app) {
-				ev.prevent();
-				ev.stop();
-				close(app);
-			}
-		});
-}
-
 /// Reads the lines a path's card shows: from the window's document, this
 /// machine's disk (a worker thread) or the host's hub.
 fn load(app: &mut Tern) {
@@ -587,7 +588,9 @@ fn load(app: &mut Tern) {
 	#[cfg(native)]
 	if hosts::on_this_machine(file.host) {
 		let (tx, rx) = flume::bounded(1);
-		let wake = app.session.waker_for(super::woken::Source::Termlinks);
+		let wake = app
+			.session
+			.waker_for(super::services::Capability::Termlinks);
 		let path = file.path;
 		let spawned =
 			stencil_thread::Builder::new("tern-preview", stencil_thread::Qos::User).spawn(move || {
@@ -662,16 +665,21 @@ fn show(app: &mut Tern, lines: Option<Lines>) {
 		pop.code = None;
 		return;
 	};
-	let mut fill = Vec::with_capacity(lines.text.len());
-	for (no, text) in (lines.first..).zip(lines.text) {
-		let r = ui!(ui, code =>
-			<div class="tpp-ln"><span class="tpp-no">{no.to_string()}</span><span ref=tx class="tpp-tx">{text.clone()}</span></div>
-		);
-		if *line == Some(no) {
-			ui.add_class(r.root, "on");
-		}
-		fill.push((r.tx, text));
-	}
+	let mut fill: Vec<_> = lines
+		.text
+		.into_iter()
+		.map(|text| (NodeId::default(), text))
+		.collect();
+	ui!(patch ui, code =>
+		<div class="tpp-code">
+			for (no, (slot, text)) in (lines.first..).zip(fill.iter_mut()), key = no {
+				<div class="tpp-ln" class:on={*line == Some(no)}>
+					<span class="tpp-no">{no.to_string()}</span>
+					<span ref={slot} class="tpp-tx">{text.as_str()}</span>
+				</div>
+			}
+		</div>
+	);
 	stencil_highlight::fill(ui, Grammar::Path(file.path.to_string_lossy().into_owned()), fill);
 }
 
@@ -776,31 +784,23 @@ fn share(app: &mut Tern, target: &Target, at: Rect) {
 
 /// Dismisses the preview with a fade; false when none showed.
 pub fn close(app: &mut Tern) -> bool {
-	let Some(mut pop) = app.links.preview.pop.take() else {
+	let Some(pop) = app.links.preview.pop.take() else {
 		return false;
 	};
-	if let Some(layer) = pop.layer.take() {
-		layer.close(&mut app.ui);
-	}
+	pop.layer.close(&mut app.ui);
 	let root = pop.root;
 	app.ui.add_class(root, "out");
-	app.ui.after(FADE_MS, move |app: &mut Tern| {
-		if app.ui.contains(root) {
-			app.ui.remove(root);
-		}
+	app.ui.after_for(root, FADE_MS, move |doc| {
+		doc.remove(root);
 	});
 	app.render();
 	true
 }
 
 /// Takes preview `pop` away at once (another replaces it).
-fn drop_pop(app: &mut Tern, mut pop: Pop) {
-	if let Some(layer) = pop.layer.take() {
-		layer.close(&mut app.ui);
-	}
-	if app.ui.contains(pop.root) {
-		app.ui.remove(pop.root);
-	}
+fn drop_pop(app: &mut Tern, pop: Pop) {
+	pop.layer.close(&mut app.ui);
+	app.ui.remove(pop.root);
 }
 
 /// The preview for the `state` JSON: what it shows and its menu.

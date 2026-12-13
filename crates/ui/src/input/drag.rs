@@ -16,8 +16,8 @@
 //! source element when the host reports the outcome
 //! ([`InputEvent::DragEnd`]). A host that drags nothing out of the window
 //! (iOS, Android) has the document carry the drag itself instead
-//! ([`Ui::drag_inside`]): the pressing pointer's moves, release and cancel
-//! turn into the events a system drag over the window would bring
+//! ([`Document::drag_inside`]): the pressing pointer's moves, release and
+//! cancel turn into the events a system drag over the window would bring
 //! ([`carry`]).
 //!
 //! [`InputEvent::DragEnter`]: super::InputEvent::DragEnter
@@ -32,7 +32,7 @@ use super::{
 	DragData, DragKinds, DragOps, DropOp, Event, EventKind, InputEvent, InputState, Key, Modifiers,
 	dispatch::dispatch,
 };
-use crate::{Document, HasUi, NodeId, Ui, gfx};
+use crate::{Document, NodeId, gfx};
 
 /// The picture that follows the pointer during a drag out of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,10 +63,10 @@ pub struct DragOut {
 	/// The element that gets `DragEnd`.
 	pub source:  NodeId,
 	/// The host took the request ([`crate::HostRequest::StartDrag`]), or
-	/// the document carries it ([`Ui::drag_inside`]).
+	/// the document carries it ([`Document::drag_inside`]).
 	started:     bool,
 	/// The pointer whose moves carry the drag inside the window, until it
-	/// lifts or is canceled ([`Ui::drag_inside`]).
+	/// lifts or is canceled ([`Document::drag_inside`]).
 	follows:     Option<u32>,
 }
 
@@ -103,7 +103,7 @@ impl InputState {
 
 	/// The drag out the host has yet to start, marked started
 	/// ([`crate::HostRequest::StartDrag`]; hosts that drag nothing out of the
-	/// window call [`Ui::drag_inside`] before draining instead).
+	/// window call [`Document::drag_inside`] before draining instead).
 	pub(super) fn start_drag(&mut self) -> Option<DragOut> {
 		let out = self.drag_out.as_mut().filter(|out| !out.started)?;
 		out.started = true;
@@ -127,7 +127,7 @@ impl Document {
 	/// ends it with `None`); one requested later (a move past the app's own
 	/// threshold) or by a finger stays inside the page, as on iOS and
 	/// Android, where the drag stays inside the window, following the press
-	/// ([`Ui::drag_inside`]).
+	/// ([`Document::drag_inside`]).
 	///
 	/// The press no longer clicks, a finger's press opens no context menu
 	/// and pans nothing, and a text selection drag it started stops. A new
@@ -149,7 +149,7 @@ impl Document {
 	}
 }
 
-impl<A: HasUi> Ui<A> {
+impl Document {
 	/// Carries the drag the document asked for ([`Document::start_drag`])
 	/// inside the window, for hosts that drag nothing out of it (iOS,
 	/// Android): they call it after every event in place of handing the
@@ -161,20 +161,19 @@ impl<A: HasUi> Ui<A> {
 	/// target chose (`None`: abandoned or rejected). No image follows the
 	/// pointer. A drag asked for with no press to follow ends at once.
 	/// Returns whether a handler ran.
-	pub fn drag_inside(app: &mut A) -> bool {
-		let doc: &mut Document = app.ui();
-		let pointer = doc.input.press.map(|press| press.pointer.id);
-		let Some(out) = doc.input.drag_out.as_mut().filter(|out| !out.started) else {
+	pub fn drag_inside(&mut self) -> bool {
+		let pointer = self.input.press.map(|press| press.pointer.id);
+		let Some(out) = self.input.drag_out.as_mut().filter(|out| !out.started) else {
 			return false;
 		};
 		out.started = true;
 		out.follows = pointer;
-		pointer.is_none() && end(app, None)
+		pointer.is_none() && end(self, None)
 	}
 }
 
 /// The events a system drag would bring for `event` while the document
-/// carries its drag inside the window ([`Ui::drag_inside`]); `None` when
+/// carries its drag inside the window ([`Document::drag_inside`]); `None` when
 /// `event` is not the drag's. The followed pointer's moves drag over the
 /// window (`DragEnter`, then `DragOver`); its release drops on the target
 /// that accepted the drag (else leaves it), is delivered, then ends the
@@ -234,29 +233,28 @@ const fn event(
 }
 
 /// A drag entered the window at `hit`: `DragEnter` there, then `DragOver`.
-pub(super) fn enter<A: HasUi>(
-	app: &mut A,
+pub(super) fn enter(
+	doc: &mut Document,
 	hit: Option<NodeId>,
 	pos: gfx::Vec2,
 	kinds: DragKinds,
 	allowed: DragOps,
 	mods: Modifiers,
 ) -> bool {
-	let ran = leave(app);
-	app.ui().input.dropping = Some(Dropping { target: None, kinds, allowed, answer: None });
-	ran | over(app, hit, pos, allowed, mods)
+	let ran = leave(doc);
+	doc.input.dropping = Some(Dropping { target: None, kinds, allowed, answer: None });
+	ran | over(doc, hit, pos, allowed, mods)
 }
 
 /// The drag moved to `hit`: `DragEnter` there and `DragLeave` at the previous
 /// target when it changed, then `DragOver`, whose answer the document keeps.
-pub(super) fn over<A: HasUi>(
-	app: &mut A,
+pub(super) fn over(
+	doc: &mut Document,
 	hit: Option<NodeId>,
 	pos: gfx::Vec2,
 	allowed: DragOps,
 	mods: Modifiers,
 ) -> bool {
-	let doc: &mut Document = app.ui();
 	let d = doc.input.dropping.get_or_insert_with(|| Dropping {
 		target: None,
 		kinds: DragKinds::default(),
@@ -267,44 +265,43 @@ pub(super) fn over<A: HasUi>(
 	let (old, d) = (d.target, *d);
 	let mut ran = false;
 	if old != hit {
-		if let Some(state) = &mut app.ui().input.dropping {
+		if let Some(state) = &mut doc.input.dropping {
 			state.target = hit;
 		}
 		if let Some(new) = hit {
-			ran |= dispatch(app, &mut event(EventKind::DragEnter, new, &d, pos, mods));
+			ran |= dispatch(doc, &mut event(EventKind::DragEnter, new, &d, pos, mods));
 		}
 		if let Some(old) = old {
-			ran |= dispatch(app, &mut event(EventKind::DragLeave, old, &d, pos, mods));
+			ran |= dispatch(doc, &mut event(EventKind::DragLeave, old, &d, pos, mods));
 		}
 	}
 	let answer = hit.and_then(|target| {
 		let mut over = event(EventKind::DragOver, target, &d, pos, mods);
-		ran |= dispatch(app, &mut over);
+		ran |= dispatch(doc, &mut over);
 		over.drop_operation().filter(|&op| allowed.contains(op))
 	});
-	if let Some(state) = &mut app.ui().input.dropping {
+	if let Some(state) = &mut doc.input.dropping {
 		state.answer = answer;
 	}
 	ran
 }
 
 /// The drag left the window (or was canceled): `DragLeave` at the target.
-pub(super) fn leave<A: HasUi>(app: &mut A) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn leave(doc: &mut Document) -> bool {
 	let Some(d) = doc.input.dropping.take() else {
 		return false;
 	};
 	let pos = doc.input.pointer.unwrap_or_default();
 	d.target.is_some_and(|target| {
 		let mut leave = event(EventKind::DragLeave, target, &d, pos, Modifiers::default());
-		dispatch(app, &mut leave)
+		dispatch(doc, &mut leave)
 	})
 }
 
 /// The drag was dropped with `op`: `Drop` at the target when it accepted
 /// the drag, then its `DragLeave`.
-pub(super) fn drop<A: HasUi>(app: &mut A, pos: gfx::Vec2, data: DragData, op: DropOp) -> bool {
-	let Some(d) = app.ui().input.dropping.take() else {
+pub(super) fn drop(doc: &mut Document, pos: gfx::Vec2, data: DragData, op: DropOp) -> bool {
+	let Some(d) = doc.input.dropping.take() else {
 		return false;
 	};
 	let Some(target) = d.target else {
@@ -316,15 +313,14 @@ pub(super) fn drop<A: HasUi>(app: &mut A, pos: gfx::Vec2, data: DragData, op: Dr
 		drop.kinds = data.kinds();
 		drop.data = Some(data);
 		drop.drop_op = Some(op);
-		ran |= dispatch(app, &mut drop);
+		ran |= dispatch(doc, &mut drop);
 	}
 	let mut leave = event(EventKind::DragLeave, target, &d, pos, Modifiers::default());
-	ran | dispatch(app, &mut leave)
+	ran | dispatch(doc, &mut leave)
 }
 
 /// The drag out of the window ended with `op`: `DragEnd` at its source.
-pub(super) fn end<A: HasUi>(app: &mut A, op: Option<DropOp>) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn end(doc: &mut Document, op: Option<DropOp>) -> bool {
 	let Some(out) = doc.input.drag_out.take() else {
 		return false;
 	};
@@ -335,5 +331,5 @@ pub(super) fn end<A: HasUi>(app: &mut A, op: Option<DropOp>) -> bool {
 	end.kinds = out.data.kinds();
 	end.allowed = out.allowed;
 	end.drop_op = op;
-	dispatch(app, &mut end)
+	dispatch(doc, &mut end)
 }

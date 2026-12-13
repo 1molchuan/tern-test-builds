@@ -21,19 +21,19 @@ pub mod model;
 pub mod ops;
 pub mod schema;
 
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, rc::Rc, sync::Arc};
 
 use serde_json::Value as Json;
 use stencil_data::{Format, NodeId, Seg, Tree, Value, schema::Type};
 use stencil_i18n::tr;
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_textbuf::{
 	Rope,
 	encoding::{EolCounts, Meta},
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component, EditContext, Items, NodeId as El, ScrollBlock, Tag, Ui, css::Property as P, ui,
+	Document, EditContext, Items, NodeId as El, ScrollBlock, Tag, css::Property as P, ui,
 };
 
 pub use self::handlers::save_value;
@@ -42,8 +42,8 @@ use self::{
 	model::{Folds, Kind, ROW, Row, Rows, SegRef, step},
 	schema::SchemaState,
 };
-use super::{Net, Parsed};
-use crate::{EditorHost, EditorMut};
+use super::{Net, Parsed, replace_children};
+use crate::host::{EditorPolicy, with_state};
 
 /// A structured string handed to the host's editor without a backing file.
 pub struct ValueDraft {
@@ -217,9 +217,44 @@ struct Drag {
 	target: Option<(usize, bool)>,
 }
 
+/// A mounted [`OutlineView`]: the `Copy` handle apps use to reach its
+/// state on its `.ed-dt` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OutlineHandle {
+	root: El,
+}
+
+impl OutlineHandle {
+	/// Wraps an already-mounted `.ed-dt` root node as an [`OutlineHandle`].
+	#[must_use]
+	pub const fn from_root(root: El) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-dt` root element.
+	#[must_use]
+	pub const fn root(self) -> El {
+		self.root
+	}
+
+	/// The outline view, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &Document) -> Option<&OutlineView> {
+		doc.state::<OutlineView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and outline view.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut OutlineView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// A data file's outline (see the module docs).
 pub struct OutlineView {
-	id:        u64,
 	root:      El,
 	find:      El,
 	find_in:   El,
@@ -287,102 +322,135 @@ pub struct OutlineView {
 }
 
 impl OutlineView {
-	/// Mounts block `id`'s outline under `parent`; `waker` wakes the
-	/// window when schemas and base configs arrive.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: El, id: u64, waker: &Wake) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts the outline under `parent`; `waker` wakes the window when
+	/// schemas and base configs arrive.
+	pub fn mount(doc: &mut Document, parent: El, waker: &Wake) -> OutlineHandle {
+		let [
+			mut find,
+			mut find_in,
+			mut find_n,
+			mut find_x,
+			mut ribbon,
+			mut ribbon_b,
+			mut ribbon_t,
+			mut ribbon_s,
+			mut ribbon_go,
+			mut card,
+			mut card_t,
+			mut card_msg,
+			mut card_go,
+			mut scroll,
+			mut list,
+			mut edit,
+			mut edit_in,
+			mut edit_hint,
+			mut edit_pk,
+			mut edit_err,
+			mut pop,
+			mut pop_list,
+			mut pop_desc,
+			mut pop_link,
+			mut drop,
+			mut foot_t,
+			mut foot_keys,
+		] = [El::default(); 27];
+		let root = ui!(retain doc, parent =>
 			<div class="ed-dt" tabindex="0" role="tree" aria-label={tr!("data_outline.region")}>
-				<div ref=find class="ed-dt-find" hidden>
-					<i:search/>
-					<input ref=find_in class="ed-dt-find-in" type="search" autocomplete="off"
+				<div ref={&mut find} class="ed-dt-find" hidden>
+					<input ref={&mut find_in} class="ed-dt-find-in" type="search" autocomplete="off"
 						spellcheck="false" placeholder={tr!("data_outline.filter_placeholder")}
 						aria-label={tr!("data_outline.filter_label")}/>
-					<span ref=find_n class="ed-dt-find-n" aria-live="polite"/>
-					<button ref=find_x class="ed-dt-find-x" type="button" aria-label={tr!("data_outline.filter_close")}><i:x/></button>
+					<span ref={&mut find_n} class="ed-dt-find-n" aria-live="polite"/>
+					<button ref={&mut find_x} class="ed-dt-find-x" type="button" aria-label={tr!("data_outline.filter_close")}/>
 				</div>
-				<div ref=ribbon class="ed-dt-ribbon" role="alert" hidden>
-					<i:warn/>
-					<div class="ed-dt-ribbon-b">
-						<span ref=ribbon_t class="ed-dt-ribbon-t"/>
-						<span ref=ribbon_s class="ed-dt-ribbon-s"/>
-						<button ref=ribbon_go class="ed-dt-go" type="button"/>
+				<div ref={&mut ribbon} class="ed-dt-ribbon" role="alert" hidden>
+					<div ref={&mut ribbon_b} class="ed-dt-ribbon-b">
+						<span ref={&mut ribbon_t} class="ed-dt-ribbon-t"/>
+						<span ref={&mut ribbon_s} class="ed-dt-ribbon-s"/>
+						<button ref={&mut ribbon_go} class="ed-dt-go" type="button"/>
 					</div>
 				</div>
-				<div ref=card class="ed-dt-card" hidden>
-					<span ref=card_t class="ed-dt-card-t"/>
-					<span ref=card_msg class="ed-dt-card-m"/>
-					<button ref=card_go class="btn sm ed-dt-card-go" type="button"/>
+				<div ref={&mut card} class="ed-dt-card" hidden>
+					<span ref={&mut card_t} class="ed-dt-card-t"/>
+					<span ref={&mut card_msg} class="ed-dt-card-m"/>
+					<button ref={&mut card_go} class="btn sm ed-dt-card-go" type="button"/>
 				</div>
-				<div ref=scroll class="ed-dt-scroll">
-					<div ref=list class="ed-dt-rows" role="group"/>
-					<div ref=edit class="ed-dt-edit" hidden>
-						<input ref=edit_in class="ed-dt-in" type="text" autocomplete="off" spellcheck="false"
+				<div ref={&mut scroll} class="ed-dt-scroll">
+					<div ref={&mut list} class="ed-dt-rows" role="group"/>
+					<div ref={&mut edit} class="ed-dt-edit" hidden>
+						<input ref={&mut edit_in} class="ed-dt-in" type="text" autocomplete="off" spellcheck="false"
 							aria-label={tr!("data_outline.edit_label")}/>
-						<span ref=edit_hint class="ed-dt-hint"/>
-						<span class="ed-dt-pk"><i:chev/></span>
-						<span ref=edit_err class="ed-dt-err"/>
+						<span ref={&mut edit_hint} class="ed-dt-hint"/>
+						<span ref={&mut edit_pk} class="ed-dt-pk"/>
+						<span ref={&mut edit_err} class="ed-dt-err"/>
 					</div>
-					<div ref=pop class="ed-dt-pop" role="listbox" hidden>
-						<div ref=pop_list class="ed-dt-pop-l"/>
-						<div ref=pop_desc class="ed-dt-pop-d"/>
-						<button ref=pop_link class="ed-dt-pop-a" type="button" hidden>
-							{tr!("data_outline.reference")}<i:arrow-diag/>
+					<div ref={&mut pop} class="ed-dt-pop" role="listbox" hidden>
+						<div ref={&mut pop_list} class="ed-dt-pop-l"/>
+						<div ref={&mut pop_desc} class="ed-dt-pop-d"/>
+						<button ref={&mut pop_link} class="ed-dt-pop-a" type="button" hidden>
+							{tr!("data_outline.reference")}
 						</button>
 					</div>
-					<div ref=drop class="ed-dt-drop" hidden/>
+					<div ref={&mut drop} class="ed-dt-drop" hidden/>
 				</div>
 				<div class="ed-dt-foot">
-					<span ref=foot_t class="ed-dt-foot-t" hidden/>
-					<span ref=foot_keys class="ed-dt-keys"/>
+					<span ref={&mut foot_t} class="ed-dt-foot-t" hidden/>
+					<span ref={&mut foot_keys} class="ed-dt-keys"/>
 				</div>
 			</div>
 		);
-		legend(ui, r.foot_keys);
-		ui.set_edit_context(r.root, Some(EditContext { multiline: false, read_only: false }));
-		handlers::wire(ui, id, &handlers::Nodes {
-			root:      r.root,
-			list:      r.list,
-			find_in:   r.find_in,
-			find_x:    r.find_x,
-			edit_in:   r.edit_in,
-			pop:       r.pop,
-			pop_link:  r.pop_link,
-			ribbon_go: r.ribbon_go,
-			card_go:   r.card_go,
+		let search = IconHandle::mount(Icon::Search, doc, find).root;
+		doc.insert_before(find, search, Some(find_in));
+		IconHandle::mount(Icon::X, doc, find_x);
+		let warn = IconHandle::mount(Icon::Warn, doc, ribbon).root;
+		doc.insert_before(ribbon, warn, Some(ribbon_b));
+		IconHandle::mount(Icon::Chev, doc, edit_pk);
+		IconHandle::mount(Icon::ArrowDiag, doc, pop_link);
+		legend(doc, foot_keys);
+		doc.set_edit_context(root, Some(EditContext { multiline: false, read_only: false }));
+		handlers::wire(doc, &handlers::Nodes {
+			root,
+			list,
+			find_in,
+			find_x,
+			edit_in,
+			pop,
+			pop_link,
+			ribbon_go,
+			card_go,
 		});
-		ui.set_items(r.list, Items {
-			mount:   Box::new(move |app: &mut A, i| handlers::mount_row(app, id, i)),
-			unmount: Box::new(move |app: &mut A, i, el| handlers::unmount_row(app, id, i, el)),
+		doc.set_items(list, Items {
+			mount:   Box::new(move |doc, i| handlers::mount_row(doc, root, i)),
+			unmount: Box::new(move |doc, i, el| handlers::unmount_row(doc, root, i, el)),
 		});
-		Self {
-			id,
-			root: r.root,
-			find: r.find,
-			find_in: r.find_in,
-			find_n: r.find_n,
-			find_x: r.find_x,
-			ribbon: r.ribbon,
-			ribbon_t: r.ribbon_t,
-			ribbon_s: r.ribbon_s,
+		let view = Self {
+			root,
+			find,
+			find_in,
+			find_n,
+			find_x,
+			ribbon,
+			ribbon_t,
+			ribbon_s,
 			partial: false,
-			ribbon_go: r.ribbon_go,
-			card: r.card,
-			card_t: r.card_t,
-			card_msg: r.card_msg,
-			card_go: r.card_go,
-			scroll: r.scroll,
-			list: r.list,
-			edit: r.edit,
-			edit_in: r.edit_in,
-			edit_hint: r.edit_hint,
-			edit_err: r.edit_err,
-			pop: r.pop,
-			pop_list: r.pop_list,
-			pop_desc: r.pop_desc,
-			pop_link: r.pop_link,
-			drop: r.drop,
-			foot_t: r.foot_t,
-			foot_keys: r.foot_keys,
+			ribbon_go,
+			card,
+			card_t,
+			card_msg,
+			card_go,
+			scroll,
+			list,
+			edit,
+			edit_in,
+			edit_hint,
+			edit_err,
+			pop,
+			pop_list,
+			pop_desc,
+			pop_link,
+			drop,
+			foot_t,
+			foot_keys,
 			pool: Vec::new(),
 			mounted: Vec::new(),
 			state: State::None,
@@ -407,7 +475,9 @@ impl OutlineView {
 			extends: Extends::new(waker.clone()),
 			drag: None,
 			edit_x: 0.0,
-		}
+		};
+		doc.set_state(root, view);
+		OutlineHandle { root }
 	}
 
 	/// The root element.
@@ -418,16 +488,16 @@ impl OutlineView {
 	/// Shows `current` (the newest parse; `None` while the first one is
 	/// out), falling back to `good` (the last one without errors) while
 	/// the text does not parse; cheap when nothing changed.
-	pub fn show<A: EditorHost>(
+	pub fn show(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		current: Option<&Parsed>,
 		good: Option<&Parsed>,
 		cx: &Context<'_>,
 	) {
 		let moved = self.path != cx.path;
 		if moved {
-			self.dismiss_expanded(ui);
+			self.dismiss_expanded(doc);
 			cx.path.clone_into(&mut self.path);
 			self.folds = Folds::default();
 			self.sel = None;
@@ -435,11 +505,11 @@ impl OutlineView {
 		}
 		if moved || self.format != cx.format {
 			self.query.clear();
-			ui.set_input_value(self.find_in, "");
-			ui.set_text(self.find_n, "");
+			doc.set_input_value(self.find_in, "");
+			doc.set_text(self.find_n, "");
 			let records = cx.format == Some(Format::Jsonl);
 			let hint = tr!("data_outline.filter_placeholder");
-			ui.set_attr(
+			doc.set_attr(
 				self.find_in,
 				"placeholder",
 				if records {
@@ -448,9 +518,9 @@ impl OutlineView {
 					hint.into_owned()
 				},
 			);
-			ui.set_attr(self.find, "hidden", !records);
-			ui.set_attr(self.find_x, "hidden", records);
-			ui.set_attr(
+			doc.set_attr(self.find, "hidden", !records);
+			doc.set_attr(self.find_x, "hidden", records);
+			doc.set_attr(
 				self.find_x,
 				"aria-label",
 				if records {
@@ -465,12 +535,12 @@ impl OutlineView {
 		self.net = cx.net.clone();
 		let read_only = cx.read_only;
 		if cx.format.is_none() {
-			self.set_state(ui, State::Quiet);
+			self.set_state(doc, State::Quiet);
 			return;
 		}
 		let Some(current) = current else {
 			if self.shown.is_none() {
-				self.set_state(ui, State::Loading);
+				self.set_state(doc, State::Loading);
 			}
 			return;
 		};
@@ -493,7 +563,7 @@ impl OutlineView {
 		let Some(source) = source else {
 			self.error = error;
 			self.shown = None;
-			self.set_state(ui, State::Failed);
+			self.set_state(doc, State::Failed);
 			return;
 		};
 		let same_tree = self
@@ -520,112 +590,114 @@ impl OutlineView {
 				self.extends.update(&source.tree, &self.path);
 			}
 		}
-		self.set_state(ui, State::Rows);
-		self.ribbon(ui);
-		self.relayout(ui);
+		self.set_state(doc, State::Rows);
+		self.ribbon(doc);
+		self.relayout(doc);
 		if let Some(target) = self.pending.take() {
-			self.begin(ui, target, None);
+			self.begin(doc, target, None);
 		}
 	}
 
 	/// Switches the card, ribbon and rows for `state`.
-	fn set_state<A: EditorHost>(&mut self, ui: &mut Ui<A>, state: State) {
+	fn set_state(&mut self, doc: &mut Document, state: State) {
 		let changed = self.state != state;
 		self.state = state;
 		let card = matches!(state, State::Quiet | State::Failed);
-		ui.set_attr(self.card, "hidden", !card);
-		ui.toggle_class(self.root, "quiet", state == State::Quiet);
-		ui.toggle_class(self.root, "failed", state == State::Failed);
-		ui.toggle_class(self.root, "loading", state == State::Loading);
-		ui.toggle_class(self.scroll, "ed-off", card);
+		doc.set_attr(self.card, "hidden", !card);
+		doc.toggle_class(self.root, "quiet", state == State::Quiet);
+		doc.toggle_class(self.root, "failed", state == State::Failed);
+		doc.toggle_class(self.root, "loading", state == State::Loading);
+		doc.toggle_class(self.scroll, "ed-off", card);
 		if state != State::Rows {
-			ui.set_attr(self.ribbon, "hidden", true);
-			self.close_edit(ui);
+			doc.set_attr(self.ribbon, "hidden", true);
+			self.close_edit(doc);
 		}
 		match state {
 			State::Quiet if changed => {
-				ui.set_text(self.card_t, &tr!("data_outline.not_a_format"));
-				ui.set_text(self.card_msg, &tr!("data_outline.not_a_format_hint"));
-				ui.remove_class(self.card_msg, "mono");
-				ui.set_attr(self.card_go, "hidden", true);
+				doc.set_text(self.card_t, &tr!("data_outline.not_a_format"));
+				doc.set_text(self.card_msg, &tr!("data_outline.not_a_format_hint"));
+				doc.remove_class(self.card_msg, "mono");
+				doc.set_attr(self.card_go, "hidden", true);
 			},
 			State::Failed => {
 				let (line, msg) = self
 					.error
 					.as_ref()
 					.map_or((1, String::new()), |(_, l, m)| (*l, m.clone()));
-				ui.set_text(self.card_t, &tr!("data_outline.broken_card"));
-				ui.set_text(
+				doc.set_text(self.card_t, &tr!("data_outline.broken_card"));
+				doc.set_text(
 					self.card_msg,
 					&tr!("data_outline.broken_title", line = line, message = msg),
 				);
-				ui.add_class(self.card_msg, "mono");
-				ui.set_text(self.card_go, &tr!("data_outline.broken_go", line = line));
-				ui.remove_attr(self.card_go, "hidden");
+				doc.add_class(self.card_msg, "mono");
+				doc.set_text(self.card_go, &tr!("data_outline.broken_go", line = line));
+				doc.remove_attr(self.card_go, "hidden");
 			},
 			State::Loading if changed => {
 				self.rows = Rows::default();
-				self.skeleton(ui);
+				self.skeleton(doc);
 			},
 			_ => {},
 		}
 	}
 
 	/// Loading: a few skeleton rows.
-	fn skeleton<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		ui.set_uniform_items_css(self.list, 0, ROW);
-		let sk = ui
+	fn skeleton(&self, doc: &mut Document) {
+		doc.set_uniform_items_css(self.list, stencil_ui::ItemSelection::Widget, 0, ROW);
+		let sk = doc
 			.children(self.scroll)
 			.iter()
 			.copied()
-			.find(|&c| ui.has_class(c, "ed-dt-sk"));
+			.find(|&c| doc.has_class(c, "ed-dt-sk"));
 		if sk.is_some() {
 			return;
 		}
-		let r =
-			ui!(ui, self.scroll => <div class="ed-dt-sk" aria-label={tr!("data_outline.loading")}/>)
-				.root;
+		let r = doc.create(Tag::Div);
+		doc.append(self.scroll, r);
+		ui!(patch doc, r => <div class="ed-dt-sk" aria-label={tr!("data_outline.loading")}/>);
 		for (i, w) in [38, 62, 54, 70, 46, 58, 40].into_iter().enumerate() {
-			let row = ui!(ui, r => <div class="ed-dt-skr"><span class="ed-dt-skb"/></div>).root;
-			ui.style(row).var("--d", (i % 3).min(1 + i % 2));
-			if let Some(&b) = ui.children(row).first() {
-				ui.style(b).var("--w", w);
+			let row = doc.create(Tag::Div);
+			doc.append(r, row);
+			ui!(patch doc, row => <div class="ed-dt-skr"><span class="ed-dt-skb"/></div>);
+			doc.style(row).var("--d", (i % 3).min(1 + i % 2));
+			if let Some(&b) = doc.children(row).first() {
+				doc.style(b).var("--w", w);
 			}
 		}
 	}
 
 	/// The broken-source ribbon and the rows' read-only look.
-	fn ribbon<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn ribbon(&self, doc: &mut Document) {
 		let broken = self.error.is_some();
-		ui.set_attr(self.ribbon, "hidden", !broken);
-		ui.toggle_class(self.root, "broken", broken);
-		ui.toggle_class(self.root, "ro", self.read_only || broken);
-		if let Some(sk) = ui
+		doc.set_attr(self.ribbon, "hidden", !broken);
+		doc.toggle_class(self.root, "broken", broken);
+		doc.toggle_class(self.root, "ro", self.read_only || broken);
+		if let Some(sk) = doc
 			.children(self.scroll)
 			.iter()
 			.copied()
-			.find(|&c| ui.has_class(c, "ed-dt-sk"))
+			.find(|&c| doc.has_class(c, "ed-dt-sk"))
 		{
-			ui.remove(sk);
+			doc.remove(sk);
 		}
 		let kept = if self.partial {
 			tr!("data_outline.broken_partial")
 		} else {
 			tr!("data_outline.broken_kept")
 		};
-		ui.set_text(self.ribbon_s, &kept);
+		doc.set_text(self.ribbon_s, &kept);
 		if let Some((_, line, msg)) = &self.error {
-			ui.set_text(
+			doc.set_text(
 				self.ribbon_t,
 				&tr!("data_outline.broken_title", line = *line, message = msg.as_str()),
 			);
-			ui.set_text(self.ribbon_go, &tr!("data_outline.broken_go", line = *line));
+			doc.set_text(self.ribbon_go, &tr!("data_outline.broken_go", line = *line));
 		}
 	}
 
 	/// Flattens the shown tree again and refills the mounted rows,
 	/// keeping the selection on its key.
-	fn relayout<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn relayout(&mut self, doc: &mut Document) {
 		let Some(shown) = &self.shown else {
 			return;
 		};
@@ -642,9 +714,9 @@ impl OutlineView {
 			inherited: (!self.extends.keys().is_empty()).then(|| (inherited_at, self.extends.keys())),
 		};
 		self.rows = model::flatten(&tree, text.as_deref(), &self.folds, &self.query, extras);
-		ui.style(self.list).var("--vx", self.rows.values);
+		doc.style(self.list).var("--vx", self.rows.values);
 		if tree.format == Format::Jsonl {
-			ui.style(self.list)
+			doc.style(self.list)
 				.var("--record-vx", record_value_x(&tree));
 		}
 		let n = self.rows.rows.len();
@@ -656,30 +728,30 @@ impl OutlineView {
 			.filter(|&s| s < n);
 		self.sel = self.sel.map(|s| self.selectable_near(s));
 		self.sel_hash = self.sel.map(|s| self.rows.rows[s].hash);
-		ui.set_uniform_items_css(self.list, n, ROW);
+		doc.set_uniform_items_css(self.list, stencil_ui::ItemSelection::Widget, n, ROW);
 		let mounted = std::mem::take(&mut self.mounted);
 		for &(i, el) in &mounted {
 			if i < n {
-				self.fill(ui, el, i);
+				self.fill(doc, el, i);
 			}
 		}
 		self.mounted = mounted;
 		let invalid = self.rows.error.is_some();
-		ui.set_attr(self.find_in, "aria-invalid", if invalid { "true" } else { "false" });
-		ui.toggle_class(self.find_n, "invalid", invalid);
+		doc.set_attr(self.find_in, "aria-invalid", if invalid { "true" } else { "false" });
+		doc.toggle_class(self.find_n, "invalid", invalid);
 		if let Some(error) = self.rows.error.take() {
-			ui.set_text(self.find_n, &error);
-			ui.set_attr(self.find_n, "title", error);
+			doc.set_text(self.find_n, &error);
+			doc.set_attr(self.find_n, "title", error);
 		} else if !self.query.is_empty() {
-			ui.set_text(self.find_n, &tr!("data_outline.filter_count", count = self.rows.hits));
+			doc.set_text(self.find_n, &tr!("data_outline.filter_count", count = self.rows.hits));
 		} else if tree.format == Format::Jsonl {
-			ui.set_text(self.find_n, &tr!("data_outline.items", count = tree.root().children.len()));
+			doc.set_text(self.find_n, &tr!("data_outline.items", count = tree.root().children.len()));
 		}
 		if !invalid {
-			ui.remove_attr(self.find_n, "title");
+			doc.remove_attr(self.find_n, "title");
 		}
-		ui.set_attr(self.find_x, "hidden", tree.format == Format::Jsonl && self.query.is_empty());
-		self.foot(ui);
+		doc.set_attr(self.find_x, "hidden", tree.format == Format::Jsonl && self.query.is_empty());
+		self.foot(doc);
 	}
 
 	/// The nearest selectable row at or after `i` (else before it).
@@ -692,10 +764,10 @@ impl OutlineView {
 	}
 
 	/// A row element: a pooled one or a new one, filled with row `i`.
-	fn row_el<A: EditorHost>(&mut self, ui: &mut Ui<A>, i: usize) -> El {
-		let el = self.pool.pop().unwrap_or_else(|| new_row(ui));
+	fn row_el(&mut self, doc: &mut Document, i: usize) -> El {
+		let el = self.pool.pop().unwrap_or_else(|| new_row(doc));
 		self.mounted.push((i, el));
-		self.fill(ui, el, i);
+		self.fill(doc, el, i);
 		el
 	}
 
@@ -717,32 +789,32 @@ impl OutlineView {
 	}
 
 	/// Fills row element `el` with row `i`.
-	fn fill<A: EditorHost>(&self, ui: &mut Ui<A>, el: El, i: usize) {
+	fn fill(&self, doc: &mut Document, el: El, i: usize) {
 		let Some(&row) = self.rows.rows.get(i) else {
-			ui.set_attr(el, "hidden", true);
+			doc.set_attr(el, "hidden", true);
 			return;
 		};
 		let Some((tree, text)) = self.tree() else {
 			return;
 		};
-		ui.remove_attr(el, "hidden");
-		let part = |ui: &Ui<A>, class: &str| {
-			ui.children(el)
+		doc.remove_attr(el, "hidden");
+		let part = |doc: &Document, class: &str| {
+			doc.children(el)
 				.iter()
 				.copied()
-				.find(|&c| ui.has_class(c, class))
+				.find(|&c| doc.has_class(c, class))
 				.unwrap_or(el)
 		};
 		let [tw, k, v, x] =
-			[part(ui, "ed-dt-tw"), part(ui, "ed-dt-k"), part(ui, "ed-dt-v"), part(ui, "ed-dt-x")];
-		ui.style(el).var("--d", usize::from(row.depth));
+			[part(doc, "ed-dt-tw"), part(doc, "ed-dt-k"), part(doc, "ed-dt-v"), part(doc, "ed-dt-x")];
+		doc.style(el).var("--d", usize::from(row.depth));
 		if let Kind::GridHead { list } | Kind::GridRow { list, .. } | Kind::GridAdd { list } =
 			row.kind
 			&& let Some(grid) = self.rows.grids.get(&list)
 		{
-			ui.style(el).var("--gw", grid.widths.iter().sum::<f32>());
+			doc.style(el).var("--gw", grid.widths.iter().sum::<f32>());
 		}
-		ui.set_attr(el, "data-row", i as f64);
+		doc.set_attr(el, "data-row", i as f64);
 		let mut class = String::from("ed-dt-row");
 		let on = self.sel == Some(i);
 		if on {
@@ -751,9 +823,9 @@ impl OutlineView {
 		if row.hit {
 			class.push_str(" dt-hit");
 		}
-		ui.clear_children(k);
-		ui.clear_children(v);
-		ui.clear_children(x);
+		replace_children(doc, k, |_, _| {});
+		replace_children(doc, v, |_, _| {});
+		replace_children(doc, x, |_, _| {});
 		match row.kind {
 			Kind::Comment { node, line } => {
 				class.push_str(" dt-c");
@@ -763,18 +835,18 @@ impl OutlineView {
 					.before
 					.get(line as usize)
 					.map_or("", |c| c.text.as_str());
-				ui.set_text(k, &format!("{} {text}", self.marker()));
+				doc.set_text(k, &format!("{} {text}", self.marker()));
 			},
 			Kind::Entry { node } => {
-				self.fill_entry(ui, &mut class, row, [tw, k, v, x], tree, text, node);
+				self.fill_entry(doc, &mut class, row, [tw, k, v, x], tree, text, node);
 			},
 			Kind::GridHead { list } => {
 				class.push_str(" dt-g dt-gh");
 				if let Some(grid) = self.rows.grids.get(&list) {
 					for (name, &w) in grid.columns.iter().zip(&grid.widths) {
-						let c = span(ui, v, "gc");
-						ui.style(c).set(P::Width, w);
-						ui.set_text(c, name);
+						let c = span(doc, v, "gc");
+						doc.style(c).set(P::Width, w);
+						doc.set_text(c, name);
 					}
 				}
 			},
@@ -782,27 +854,25 @@ impl OutlineView {
 				class.push_str(" dt-g dt-gr");
 				if let Some(grid) = self.rows.grids.get(&list) {
 					for (col, (name, &w)) in grid.columns.iter().zip(&grid.widths).enumerate() {
-						let c = span(ui, v, "gc");
-						ui.style(c).set(P::Width, w);
-						ui.set_attr(c, "data-act", "cell");
-						ui.set_attr(c, "data-n", col as f64);
+						let c = span(doc, v, "gc");
+						doc.style(c).set(P::Width, w);
+						doc.set_attr(c, "data-act", "cell");
+						doc.set_attr(c, "data-n", col as f64);
 						if let Some(cell) = tree.child(item, name) {
 							if let Value::Bool(b) = tree.node(cell).value {
-								{
-									let cb = span(ui, c, if b { "cb on" } else { "cb" });
-									ui.set_attr(cb, "data-act", "cell");
-									ui.set_attr(cb, "data-n", col as f64);
-									ui.set_attr(cb, "role", "checkbox");
-									ui.set_attr(cb, "aria-checked", if b { "true" } else { "false" });
-									if b {
-										Component::<A>::mount(Icon::Check, ui, cb);
-									}
+								let cb = span(doc, c, if b { "cb on" } else { "cb" });
+								doc.set_attr(cb, "data-act", "cell");
+								doc.set_attr(cb, "data-n", col as f64);
+								doc.set_attr(cb, "role", "checkbox");
+								doc.set_attr(cb, "aria-checked", if b { "true" } else { "false" });
+								if b {
+									IconHandle::mount(Icon::Check, doc, cb);
 								}
 							} else if let Value::Str(value) = &tree.node(cell).value {
-								string_preview(ui, c, value, "", model::GRID_PREVIEW_COLS, col);
+								string_preview(doc, c, value, "", model::GRID_PREVIEW_COLS, col);
 							} else {
-								let s = span(ui, c, value_class(&tree.node(cell).value));
-								ui.set_text(s, &model::literal(tree, text, cell));
+								let s = span(doc, c, value_class(&tree.node(cell).value));
+								doc.set_text(s, &model::literal(tree, text, cell));
 							}
 						}
 					}
@@ -810,58 +880,58 @@ impl OutlineView {
 			},
 			Kind::GridAdd { .. } => {
 				class.push_str(" dt-g dt-ga");
-				let b = span(ui, v, "gadd");
-				ui.set_attr(b, "data-act", "new-row");
-				Component::<A>::mount(Icon::Plus, ui, b);
-				let t = span(ui, b, "");
-				ui.set_text(t, &tr!("data_outline.new_row"));
+				let b = span(doc, v, "gadd");
+				doc.set_attr(b, "data-act", "new-row");
+				IconHandle::mount(Icon::Plus, doc, b);
+				let t = span(doc, b, "");
+				doc.set_text(t, &tr!("data_outline.new_row"));
 			},
 			Kind::AddOption { count, .. } => {
 				class.push_str(" dt-opt");
-				let b = span(ui, k, "addopt");
-				Component::<A>::mount(Icon::Plus, ui, b);
-				let t = span(ui, b, "");
-				ui.set_text(t, &tr!("data_outline.add_option"));
-				let m = span(ui, v, "more");
-				ui.set_text(m, &tr!("data_outline.add_option_more", count = count));
+				let b = span(doc, k, "addopt");
+				IconHandle::mount(Icon::Plus, doc, b);
+				let t = span(doc, b, "");
+				doc.set_text(t, &tr!("data_outline.add_option"));
+				let m = span(doc, v, "more");
+				doc.set_text(m, &tr!("data_outline.add_option_more", count = count));
 			},
 			Kind::Inherited { index } => {
 				class.push_str(" dt-inh dt-note");
 				if let Some(o) = self.extends.get(index as usize) {
-					ui.set_text(k, &o.key);
+					doc.set_text(k, &o.key);
 					if let Value::Str(value) = &o.value {
-						string_preview(ui, v, value, "", model::GRID_PREVIEW_COLS, 0);
+						string_preview(doc, v, value, "", model::GRID_PREVIEW_COLS, 0);
 					} else {
-						let s = span(ui, v, value_class(&o.value));
-						ui.set_text(s, &o.literal);
+						let s = span(doc, v, value_class(&o.value));
+						doc.set_text(s, &o.literal);
 					}
-					let a = span(ui, x, "base");
-					ui.set_attr(a, "data-act", "base");
+					let a = span(doc, x, "base");
+					doc.set_attr(a, "data-act", "base");
 					let name = o.from.file_name().and_then(|n| n.to_str()).unwrap_or("");
-					ui.set_attr(a, "title", tr!("data_outline.inherited_from", name = name));
-					Component::<A>::mount(Icon::Link, ui, a);
-					let t = span(ui, a, "");
-					ui.set_text(t, name);
+					doc.set_attr(a, "title", tr!("data_outline.inherited_from", name = name));
+					IconHandle::mount(Icon::Link, doc, a);
+					let t = span(doc, a, "");
+					doc.set_text(t, name);
 				}
 			},
 		}
-		ui.set_attr(el, "aria-selected", if on { "true" } else { "false" });
+		doc.set_attr(el, "aria-selected", if on { "true" } else { "false" });
 		for c in ROW_STATES {
-			ui.toggle_class(el, c, class.split(' ').any(|t| t == c));
+			doc.toggle_class(el, c, class.split(' ').any(|t| t == c));
 		}
-		if ui.has_class(el, "dt-ctr") {
-			let expanded = !ui.has_class(el, "dt-shut");
-			ui.set_attr(el, "aria-expanded", if expanded { "true" } else { "false" });
+		if doc.has_class(el, "dt-ctr") {
+			let expanded = !doc.has_class(el, "dt-shut");
+			doc.set_attr(el, "aria-expanded", if expanded { "true" } else { "false" });
 		} else {
-			ui.remove_attr(el, "aria-expanded");
+			doc.remove_attr(el, "aria-expanded");
 		}
 	}
 
 	/// Fills an entry row: chevron, key, value, note.
 	#[expect(clippy::too_many_arguments, reason = "the row's parts and what fills them")]
-	fn fill_entry<A: EditorHost>(
+	fn fill_entry(
 		&self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		class: &mut String,
 		row: Row,
 		[tw, k, v, x]: [El; 4],
@@ -882,7 +952,7 @@ impl OutlineView {
 		if foldable {
 			class.push_str(if open { " dt-ctr" } else { " dt-ctr dt-shut" });
 		}
-		ui.toggle_class(tw, "none", !foldable);
+		doc.toggle_class(tw, "none", !foldable);
 		// The key: a member's name, an item's index.
 		let projected = row.hit && !record && tree.format == Format::Jsonl;
 		let key: Cow<'_, str> = match node.name() {
@@ -905,11 +975,11 @@ impl OutlineView {
 		} else {
 			""
 		};
-		marked(ui, k, &key, q);
+		marked(doc, k, &key, q);
 		if key.len() <= 96 && !key.contains(['\n', '\r']) {
-			ui.set_attr(k, "title", key.into_owned());
+			doc.set_attr(k, "title", key.into_owned());
 		} else {
-			ui.remove_attr(k, "title");
+			doc.remove_attr(k, "title");
 		}
 		let mut key_fix = None;
 		let mut value_bad = None;
@@ -929,35 +999,35 @@ impl OutlineView {
 			None => {},
 		}
 		match shape {
-			None => self.scalar(ui, v, tree, text, id, q),
+			None => self.scalar(doc, v, tree, text, id, q),
 			Some(_) if record && let Some(src) = text => {
-				record_preview(ui, v, tree, src, id, q);
+				record_preview(doc, v, tree, src, id, q);
 			},
 			Some(model::Shape::Chips) => {
 				for (n, &c) in node.children.iter().enumerate() {
-					let chip = span(ui, v, "chip");
-					ui.set_attr(chip, "data-act", "chip");
-					ui.set_attr(chip, "data-n", n as f64);
+					let chip = span(doc, v, "chip");
+					doc.set_attr(chip, "data-act", "chip");
+					doc.set_attr(chip, "data-n", n as f64);
 					if let Value::Str(value) = &tree.node(c).value {
-						string_preview(ui, chip, value, q, CHIP_PREVIEW_COLS, n);
+						string_preview(doc, chip, value, q, CHIP_PREVIEW_COLS, n);
 					} else {
-						marked(ui, chip, &model::literal(tree, text, c), q);
+						marked(doc, chip, &model::literal(tree, text, c), q);
 					}
 				}
 				if !self.read_only && self.error.is_none() {
-					let add = span(ui, v, "chip add");
-					ui.set_attr(add, "data-act", "add-chip");
-					ui.set_attr(add, "title", tr!("data_outline.add_item"));
-					Component::<A>::mount(Icon::Plus, ui, add);
+					let add = span(doc, v, "chip add");
+					doc.set_attr(add, "data-act", "add-chip");
+					doc.set_attr(add, "title", tr!("data_outline.add_item"));
+					IconHandle::mount(Icon::Plus, doc, add);
 				}
 			},
 			Some(model::Shape::Grid(_)) if open => {
-				let c = span(ui, v, "dtc");
-				ui.set_text(c, &tr!("data_outline.items", count = node.children.len()));
+				let c = span(doc, v, "dtc");
+				doc.set_text(c, &tr!("data_outline.items", count = node.children.len()));
 			},
 			Some(_) if !open => {
-				let p = span(ui, v, "pv");
-				ui.set_text(p, &model::preview(tree, id));
+				let p = span(doc, v, "pv");
+				doc.set_text(p, &model::preview(tree, id));
 			},
 			Some(_) => {},
 		}
@@ -965,28 +1035,28 @@ impl OutlineView {
 			class.push_str(" dt-note");
 		}
 		if let Some(to) = key_fix {
-			let chip = span(ui, x, "fix");
-			ui.set_attr(chip, "data-act", "fix");
+			let chip = span(doc, x, "fix");
+			doc.set_attr(chip, "data-act", "fix");
 			let t = tr!("data_outline.did_you_mean", name = "\u{1}");
 			let (a, b) = t.split_once('\u{1}').unwrap_or((t.as_str(), ""));
-			let s = span(ui, chip, "");
-			ui.set_text(s, a);
-			let code = span(ui, chip, "code");
-			ui.set_text(code, &to);
-			let s = span(ui, chip, "");
-			ui.set_text(s, b);
-			let hint = span(ui, x, "fixk");
-			ui.set_text(hint, &tr!("data_outline.fixes"));
+			let s = span(doc, chip, "");
+			doc.set_text(s, a);
+			let code = span(doc, chip, "code");
+			doc.set_text(code, &to);
+			let s = span(doc, chip, "");
+			doc.set_text(s, b);
+			let hint = span(doc, x, "fixk");
+			doc.set_text(hint, &tr!("data_outline.fixes"));
 		} else if let Some(after) = &node.comments.after {
-			let c = span(ui, x, "ac");
-			ui.set_text(c, &format!("{} {}", self.marker(), after.text));
+			let c = span(doc, x, "ac");
+			doc.set_text(c, &format!("{} {}", self.marker(), after.text));
 		}
 	}
 
 	/// A scalar's value: typed by look.
-	fn scalar<A: EditorHost>(
+	fn scalar(
 		&self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		v: El,
 		tree: &Tree,
 		text: Option<&str>,
@@ -996,41 +1066,41 @@ impl OutlineView {
 		let node = tree.node(id);
 		match &node.value {
 			Value::Bool(b) => {
-				let sw = span(ui, v, if *b { "sw on" } else { "sw" });
-				ui.set_attr(sw, "data-act", "switch");
-				ui.set_attr(sw, "role", "switch");
-				ui.set_attr(sw, "aria-checked", if *b { "true" } else { "false" });
-				span(ui, sw, "knob");
-				let l = span(ui, v, "b");
-				ui.set_text(l, &model::literal(tree, text, id));
+				let sw = span(doc, v, if *b { "sw on" } else { "sw" });
+				doc.set_attr(sw, "data-act", "switch");
+				doc.set_attr(sw, "role", "switch");
+				doc.set_attr(sw, "aria-checked", if *b { "true" } else { "false" });
+				span(doc, sw, "knob");
+				let l = span(doc, v, "b");
+				doc.set_text(l, &model::literal(tree, text, id));
 			},
 			Value::Str(s) if s.is_empty() => {
-				let e = span(ui, v, "s empty");
-				ui.set_text(e, "\"\"");
+				let e = span(doc, v, "s empty");
+				doc.set_text(e, "\"\"");
 			},
 			Value::Str(s) if self.is_extends(tree, id) => {
-				let a = span(ui, v, "lnk");
-				ui.set_attr(a, "data-act", "extends");
-				let t = span(ui, a, "");
-				ui.set_text(t, s);
-				Component::<A>::mount(Icon::ArrowDiag, ui, a);
+				let a = span(doc, v, "lnk");
+				doc.set_attr(a, "data-act", "extends");
+				let t = span(doc, a, "");
+				doc.set_text(t, s);
+				IconHandle::mount(Icon::ArrowDiag, doc, a);
 			},
 			Value::Bytes(b) => {
-				let tag = span(ui, v, "tag");
-				ui.set_text(tag, &tr!("data_outline.bytes", count = b.len()));
-				let h = span(ui, v, "o");
-				ui.set_text(h, &model::literal(tree, text, id));
+				let tag = span(doc, v, "tag");
+				doc.set_text(tag, &tr!("data_outline.bytes", count = b.len()));
+				let h = span(doc, v, "o");
+				doc.set_text(h, &model::literal(tree, text, id));
 			},
 			Value::Other { tag, text: t } => {
-				let chip = span(ui, v, "tag");
-				ui.set_text(chip, tag);
-				let o = span(ui, v, "o");
-				marked(ui, o, t, q);
+				let chip = span(doc, v, "tag");
+				doc.set_text(chip, tag);
+				let o = span(doc, v, "o");
+				marked(doc, o, t, q);
 			},
-			Value::Str(value) => string_preview(ui, v, value, q, PREVIEW_COLS, 0),
+			Value::Str(value) => string_preview(doc, v, value, q, PREVIEW_COLS, 0),
 			value => {
-				let s = span(ui, v, value_class(value));
-				marked(ui, s, first_line(&model::literal(tree, text, id)), q);
+				let s = span(doc, v, value_class(value));
+				marked(doc, s, first_line(&model::literal(tree, text, id)), q);
 			},
 		}
 	}
@@ -1052,13 +1122,13 @@ impl OutlineView {
 
 	/// Moves the selection to row `i` (marking the mounted rows), scrolling
 	/// it into view when `reveal`.
-	fn select<A: EditorHost>(&mut self, ui: &mut Ui<A>, i: Option<usize>, reveal: bool) {
+	fn select(&mut self, doc: &mut Document, i: Option<usize>, reveal: bool) {
 		let i = i.filter(|&i| i < self.rows.rows.len());
 		if self.sel != i {
 			for &(k, el) in &self.mounted {
 				if Some(k) == self.sel || Some(k) == i {
-					ui.toggle_class(el, "on", Some(k) == i);
-					ui.set_attr(el, "aria-selected", if Some(k) == i { "true" } else { "false" });
+					doc.toggle_class(el, "on", Some(k) == i);
+					doc.set_attr(el, "aria-selected", if Some(k) == i { "true" } else { "false" });
 				}
 			}
 			self.sel = i;
@@ -1066,14 +1136,14 @@ impl OutlineView {
 			self.status = None;
 		}
 		if reveal && let Some(i) = i {
-			ui.reveal_item(self.list, i, ScrollBlock::Nearest);
+			doc.reveal_item(self.list, i, ScrollBlock::Nearest);
 		}
-		self.foot(ui);
+		self.foot(doc);
 	}
 
 	/// The foot line: an edit's error, the selection's problem or schema
 	/// description, else the keys.
-	fn foot<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn foot(&self, doc: &mut Document) {
 		let (text, tone) = if let Some(status) = &self.status {
 			(Some(status.clone()), "err")
 		} else if self.error.is_some() {
@@ -1105,12 +1175,12 @@ impl OutlineView {
 					None => tr!("data_outline.read_only").into_owned(),
 				})
 		});
-		ui.set_attr(self.foot_t, "hidden", text.is_none());
-		ui.set_attr(self.foot_keys, "hidden", text.is_some() || self.read_only);
-		ui.toggle_class(self.foot_t, "err", tone == "err");
-		ui.toggle_class(self.foot_t, "warn", tone == "warn");
+		doc.set_attr(self.foot_t, "hidden", text.is_none());
+		doc.set_attr(self.foot_keys, "hidden", text.is_some() || self.read_only);
+		doc.toggle_class(self.foot_t, "err", tone == "err");
+		doc.toggle_class(self.foot_t, "warn", tone == "warn");
 		if let Some(text) = text {
-			ui.set_text(self.foot_t, &text);
+			doc.set_text(self.foot_t, &text);
 		}
 	}
 
@@ -1139,11 +1209,11 @@ impl OutlineView {
 	}
 
 	/// Applies finished background work; true when anything changed.
-	pub fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn refresh(&mut self, doc: &mut Document) -> bool {
 		let schema = self.schema.poll();
 		let extends = self.extends.poll();
 		if (schema || extends) && self.state == State::Rows {
-			self.relayout(ui);
+			self.relayout(doc);
 		}
 		schema || extends
 	}
@@ -1154,8 +1224,8 @@ impl OutlineView {
 	}
 
 	/// Gives the outline the keyboard.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(if self.editing.as_ref().is_some_and(|e| e.expanded.is_none()) {
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(if self.editing.as_ref().is_some_and(|e| e.expanded.is_none()) {
 			self.edit_in
 		} else {
 			self.root
@@ -1199,17 +1269,17 @@ impl OutlineView {
 	}
 
 	/// Selects and scrolls to the entry at byte `offset`.
-	pub fn reveal<A: EditorHost>(&mut self, ui: &mut Ui<A>, offset: usize) {
+	pub fn reveal(&mut self, doc: &mut Document, offset: usize) {
 		let Some((tree, _)) = self.tree() else {
 			return;
 		};
 		let path = tree.path(tree.at(offset));
-		self.reveal_path(ui, &path);
+		self.reveal_path(doc, &path);
 	}
 
 	/// Selects and scrolls to the entry at `path`, unfolding its
 	/// containers.
-	pub fn reveal_path<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &[Seg]) {
+	pub fn reveal_path(&mut self, doc: &mut Document, path: &[Seg]) {
 		let Some(shown) = &self.shown else {
 			return;
 		};
@@ -1225,9 +1295,9 @@ impl OutlineView {
 			self.folds.set(hash, depth, tree, true);
 		}
 		self.sel_hash = Some(model::path_hash(path));
-		self.relayout(ui);
+		self.relayout(doc);
 		let sel = self.sel;
-		self.select(ui, sel, true);
+		self.select(doc, sel, true);
 	}
 
 	/// Tree search reveals matching descendants; a record filter leaves
@@ -1237,11 +1307,11 @@ impl OutlineView {
 	}
 
 	/// Opens the filter (⌘F).
-	pub fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		ui.remove_attr(self.find, "hidden");
-		ui.add_class(self.root, "finding");
-		ui.focus(self.find_in);
-		ui.select_input(self.find_in);
+	pub fn open_find(&mut self, doc: &mut Document) {
+		doc.remove_attr(self.find, "hidden");
+		doc.add_class(self.root, "finding");
+		doc.focus(self.find_in);
+		doc.select_input(self.find_in);
 	}
 
 	/// The schema's toolbar chip: its label and the problem count.
@@ -1250,36 +1320,36 @@ impl OutlineView {
 	}
 
 	/// Discards a draft when the outline is replaced or hidden.
-	pub fn dismiss_expanded<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	pub fn dismiss_expanded(&mut self, doc: &mut Document) {
 		if self.has_expanded() {
-			self.close_edit(ui);
+			self.close_edit(doc);
 		}
 	}
 
 	/// Hides the editor and its popover.
-	fn close_edit<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn close_edit(&mut self, doc: &mut Document) {
 		self.editing = None;
-		ui.set_attr(self.edit, "hidden", true);
-		ui.remove_class(self.root, "editing");
-		self.close_pop(ui);
+		doc.set_attr(self.edit, "hidden", true);
+		doc.remove_class(self.root, "editing");
+		self.close_pop(doc);
 	}
 
 	/// Hides the popover.
-	fn close_pop<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn close_pop(&mut self, doc: &mut Document) {
 		self.pop_items.clear();
 		self.pop_shown.clear();
 		self.pop_sel = None;
-		ui.set_attr(self.pop, "hidden", true);
+		doc.set_attr(self.pop, "hidden", true);
 	}
 
 	/// Starts editing `target` (`typed`: what type-to-edit typed, replacing the
 	/// value).
-	fn begin<A: EditorHost>(&mut self, ui: &mut Ui<A>, target: Target, typed: Option<&str>) {
-		self.edit_target(ui, target, EditStart::Entry(typed));
+	fn begin(&mut self, doc: &mut Document, target: Target, typed: Option<&str>) {
+		self.edit_target(doc, target, EditStart::Entry(typed));
 	}
 
 	/// Opens a string from its preview, even if the file is read-only.
-	fn edit_target<A: EditorHost>(&mut self, ui: &mut Ui<A>, target: Target, start: EditStart<'_>) {
+	fn edit_target(&mut self, doc: &mut Document, target: Target, start: EditStart<'_>) {
 		let view = matches!(start, EditStart::Expand);
 		let editable = !self.read_only && self.error.is_none();
 		if (!editable && !view) || self.has_expanded() {
@@ -1465,7 +1535,7 @@ impl OutlineView {
 				},
 				_ => Vec::new(),
 			});
-			self.begin_expanded(ui, target, row, initial, typed, model::dotted(&path));
+			self.begin_expanded(doc, target, row, initial, typed, model::dotted(&path));
 			return;
 		}
 		if view {
@@ -1526,45 +1596,45 @@ impl OutlineView {
 		self.editing =
 			Some(Editing { target, row, was, types, initial: initial.clone(), expanded: None });
 		self.edit_x = x;
-		ui.style(self.edit).var("--i", row);
-		ui.style(self.edit).var("--x", x);
-		ui.remove_attr(self.edit, "hidden");
-		ui.add_class(self.root, "editing");
-		ui.toggle_class(
+		doc.style(self.edit).var("--i", row);
+		doc.style(self.edit).var("--x", x);
+		doc.remove_attr(self.edit, "hidden");
+		doc.add_class(self.root, "editing");
+		doc.toggle_class(
 			self.edit,
 			"pick",
 			!items.is_empty()
 				&& matches!(self.editing.as_ref().map(|e| &e.target), Some(Target::Value(_))),
 		);
-		ui.set_text(self.edit_hint, &hint);
-		ui.set_text(self.edit_err, "");
-		ui.remove_class(self.edit, "bad");
-		ui.set_input_value(self.edit_in, &initial);
+		doc.set_text(self.edit_hint, &hint);
+		doc.set_text(self.edit_err, "");
+		doc.remove_class(self.edit, "bad");
+		doc.set_input_value(self.edit_in, &initial);
 		let placeholder = match self.editing.as_ref().map(|e| &e.target) {
 			Some(Target::AddOption(_)) => tr!("data_outline.add_option"),
 			Some(Target::NewKey { .. }) => tr!("data_outline.key_placeholder"),
 			_ => "".into(),
 		};
-		ui.set_attr(self.edit_in, "placeholder", placeholder);
-		ui.focus(self.edit_in);
+		doc.set_attr(self.edit_in, "placeholder", placeholder);
+		doc.focus(self.edit_in);
 		if typed.is_none() {
-			ui.select_input(self.edit_in);
+			doc.select_input(self.edit_in);
 		}
 		let sel = Some(row);
-		self.select(ui, sel, true);
+		self.select(doc, sel, true);
 		self.pop_items = items;
 		self.pop_link_info(
-			ui,
+			doc,
 			info.as_ref().and_then(|i| i.link.clone()),
 			info.and_then(|i| i.description),
 		);
-		self.filter_pop(ui, &initial);
+		self.filter_pop(doc, &initial);
 	}
 
 	/// Hands the string to the host's file editor without changing the row.
-	fn begin_expanded<A: EditorHost>(
+	fn begin_expanded(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		target: Target,
 		row: usize,
 		initial: String,
@@ -1572,10 +1642,10 @@ impl OutlineView {
 		path: String,
 	) {
 		if self.editing.is_some() {
-			self.close_edit(ui);
+			self.close_edit(doc);
 		}
-		self.select(ui, Some(row), true);
-		ui.focus(self.root);
+		self.select(doc, Some(row), true);
+		doc.focus(self.root);
 
 		let original = Rope::from(initial.as_str());
 		let text = typed.map_or_else(|| original.clone(), Rope::from);
@@ -1603,12 +1673,15 @@ impl OutlineView {
 			initial: String::new(),
 			expanded: Some(original),
 		});
-		let id = self.id;
-		ui.after(0.0, move |app: &mut A| {
-			if outline(app, id).is_some_and(|(_, o)| o.has_expanded())
-				&& !app.open_value_editor(id, draft)
-			{
-				handlers::cancel_edit(app, id);
+		let root = self.root;
+		doc.after_for(root, 0.0, move |doc| {
+			if outline(doc, root, |_, o| o.has_expanded()) == Some(true) {
+				let open = doc
+					.context::<EditorPolicy>(root)
+					.and_then(|p| p.open_value_editor.as_ref().map(Rc::clone));
+				if !open.is_some_and(|f| f(doc, root, draft)) {
+					handlers::cancel_edit(doc, root);
+				}
 			}
 		});
 	}
@@ -1627,24 +1700,19 @@ impl OutlineView {
 	}
 
 	/// The popover's description footer and link.
-	fn pop_link_info<A: EditorHost>(
-		&self,
-		ui: &mut Ui<A>,
-		link: Option<String>,
-		desc: Option<String>,
-	) {
-		ui.set_attr(self.pop_link, "hidden", link.is_none());
+	fn pop_link_info(&self, doc: &mut Document, link: Option<String>, desc: Option<String>) {
+		doc.set_attr(self.pop_link, "hidden", link.is_none());
 		if let Some(link) = link {
-			ui.set_attr(self.pop_link, "data-url", link);
+			doc.set_attr(self.pop_link, "data-url", link);
 		}
-		ui.set_attr(self.pop_desc, "hidden", desc.is_none());
-		ui.set_text(self.pop_desc, desc.as_deref().unwrap_or(""));
+		doc.set_attr(self.pop_desc, "hidden", desc.is_none());
+		doc.set_text(self.pop_desc, desc.as_deref().unwrap_or(""));
 	}
 
 	/// Shows the popover rows matching the editor's `input`.
-	fn filter_pop<A: EditorHost>(&mut self, ui: &mut Ui<A>, input: &str) {
+	fn filter_pop(&mut self, doc: &mut Document, input: &str) {
 		if self.pop_items.is_empty() {
-			ui.set_attr(self.pop, "hidden", true);
+			doc.set_attr(self.pop, "hidden", true);
 			return;
 		}
 		let untouched = self.editing.as_ref().is_some_and(|e| e.initial == input);
@@ -1667,45 +1735,36 @@ impl OutlineView {
 					.then_some(0)
 			})
 			.filter(|_| !self.pop_shown.is_empty());
-		ui.clear_children(self.pop_list);
-		for (n, &i) in self.pop_shown.iter().enumerate() {
-			let item = &self.pop_items[i];
-			let row = ui.create(Tag::Div);
-			ui.add_class(row, "ed-dt-pi");
-			ui.toggle_class(row, "on", self.pop_sel == Some(n));
-			ui.set_attr(row, "role", "option");
-			ui.set_attr(row, "data-n", n as f64);
-			ui.append(self.pop_list, row);
-			let l = span(ui, row, "pl");
-			ui.set_text(l, &item.label);
-			if let Some(d) = &item.detail {
-				let s = span(ui, row, "pd");
-				ui.set_text(s, d);
-			}
-			if item.on {
-				let c = span(ui, row, "pc");
-				Component::<A>::mount(Icon::Check, ui, c);
-			}
-		}
+		ui!(patch doc, self.pop_list =>
+			<div class="ed-dt-pop-l">
+				for (n, &i) in self.pop_shown.iter().enumerate(), key = i {
+					<div class="ed-dt-pi" class:on={self.pop_sel == Some(n)} role="option" data-n={n as f64}>
+						<span class="pl">{&self.pop_items[i].label}</span>
+						if let Some(d) = &self.pop_items[i].detail { <span class="pd">{d}</span> }
+						if self.pop_items[i].on { <span class="pc"><i:check/></span> }
+					</div>
+				}
+			</div>
+		);
 		let Some(e) = &self.editing else {
 			return;
 		};
-		ui.style(self.pop).var("--i", e.row);
-		ui.style(self.pop).var("--x", self.edit_x);
-		ui.set_attr(self.pop, "hidden", self.pop_shown.is_empty());
+		doc.style(self.pop).var("--i", e.row);
+		doc.style(self.pop).var("--x", self.edit_x);
+		doc.set_attr(self.pop, "hidden", self.pop_shown.is_empty());
 		if let Some(n) = self.pop_sel
-			&& let Some(&el) = ui
+			&& let Some(&el) = doc
 				.children(self.pop_list)
 				.iter()
-				.filter(|&&c| ui.has_class(c, "ed-dt-pi"))
+				.filter(|&&c| doc.has_class(c, "ed-dt-pi"))
 				.nth(n)
 		{
-			ui.scroll_into_view(el, ScrollBlock::Center);
+			doc.scroll_into_view(el, ScrollBlock::Center);
 		}
 	}
 
 	/// Moves the popover's highlight by `by`.
-	fn pop_step<A: EditorHost>(&mut self, ui: &mut Ui<A>, by: isize) -> bool {
+	fn pop_step(&mut self, doc: &mut Document, by: isize) -> bool {
 		let n = self.pop_shown.len();
 		if n == 0 {
 			return false;
@@ -1716,17 +1775,17 @@ impl OutlineView {
 			None => n - 1,
 		};
 		self.pop_sel = Some(next);
-		let rows: Vec<El> = ui
+		let rows: Vec<El> = doc
 			.children(self.pop_list)
 			.iter()
 			.copied()
-			.filter(|&c| ui.has_class(c, "ed-dt-pi"))
+			.filter(|&c| doc.has_class(c, "ed-dt-pi"))
 			.collect();
 		for (k, &el) in rows.iter().enumerate() {
-			ui.toggle_class(el, "on", k == next);
+			doc.toggle_class(el, "on", k == next);
 		}
 		if let Some(&el) = rows.get(next) {
-			ui.scroll_into_view(el, ScrollBlock::Nearest);
+			doc.scroll_into_view(el, ScrollBlock::Nearest);
 		}
 		true
 	}
@@ -1755,49 +1814,56 @@ const ROW_STATES: [&str; 17] = [
 
 /// A new pooled row element: grip, chevron, key, value, note and the
 /// hover actions.
-fn new_row<A: EditorHost>(ui: &mut Ui<A>) -> El {
-	let row = ui.create(Tag::Div);
-	ui.add_class(row, "ed-dt-row");
-	ui.set_attr(row, "role", "treeitem");
-	ui!(ui, row => <span class="ed-dt-grip" data-act="grip" title={tr!("data_outline.grip")}><i:grip/></span>);
-	ui!(ui, row => <span class="ed-dt-tw" data-act="tw"><i:chev/></span>);
-	ui!(ui, row => <span class="ed-dt-k"/>);
-	ui!(ui, row => <span class="ed-dt-v"/>);
-	ui!(ui, row => <span class="ed-dt-x"/>);
-	ui!(ui, row =>
-		<span class="ed-dt-acts">
-			<span class="ed-dt-act" data-act="ins" role="button" title={tr!("data_outline.insert_tip")}><i:plus/></span>
-			<span class="ed-dt-act" data-act="more" role="button" title={tr!("data_outline.more")}><i:more/></span>
-		</span>
+fn new_row(doc: &mut Document) -> El {
+	let row = doc.create(Tag::Div);
+	let (mut grip, mut tw, mut ins, mut more) =
+		(El::default(), El::default(), El::default(), El::default());
+	ui!(patch doc, row =>
+		<div class="ed-dt-row" role="treeitem">
+			<span ref={&mut grip} class="ed-dt-grip" data-act="grip" title={tr!("data_outline.grip")}/>
+			<span ref={&mut tw} class="ed-dt-tw" data-act="tw"/>
+			<span class="ed-dt-k"/>
+			<span class="ed-dt-v"/>
+			<span class="ed-dt-x"/>
+			<span class="ed-dt-acts">
+				<span ref={&mut ins} class="ed-dt-act" data-act="ins" role="button" title={tr!("data_outline.insert_tip")}/>
+				<span ref={&mut more} class="ed-dt-act" data-act="more" role="button" title={tr!("data_outline.more")}/>
+			</span>
+		</div>
 	);
+	IconHandle::mount(Icon::Grip, doc, grip);
+	IconHandle::mount(Icon::Chev, doc, tw);
+	IconHandle::mount(Icon::Plus, doc, ins);
+	IconHandle::mount(Icon::More, doc, more);
 	row
 }
 
 /// Appends a `<span class=class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: El, class: &str) -> El {
-	let s = ui.create(Tag::Span);
+fn span(doc: &mut Document, parent: El, class: &str) -> El {
+	let s = doc.create(Tag::Span);
 	if !class.is_empty() {
 		for c in class.split(' ') {
-			ui.add_class(s, c);
+			doc.add_class(s, c);
 		}
 	}
-	ui.append(parent, s);
+	doc.append(parent, s);
 	s
 }
 
 /// Sets `el`'s text to `text`, the first match of `query` (lower case;
 /// empty: none) in a `<mark>`.
-fn marked<A: 'static>(ui: &mut Ui<A>, el: El, text: &str, query: &str) {
+fn marked(doc: &mut Document, el: El, text: &str, query: &str) {
 	match model::find_ci(text, query) {
 		Some(r) => {
-			ui.clear_children(el);
-			ui.append_text(el, &text[..r.start]);
-			let m = ui.create(Tag::Mark);
-			ui.set_text(m, &text[r.clone()]);
-			ui.append(el, m);
-			ui.append_text(el, &text[r.end..]);
+			replace_children(doc, el, |doc, host| {
+				doc.append_text(host, &text[..r.start]);
+				let m = doc.create(Tag::Mark);
+				doc.set_text(m, &text[r.clone()]);
+				doc.append(host, m);
+				doc.append_text(host, &text[r.end..]);
+			});
 		},
-		None => ui.set_text(el, text),
+		None => doc.set_text(el, text),
 	}
 }
 
@@ -1815,16 +1881,9 @@ fn record_value_x(tree: &Tree) -> f32 {
 }
 
 /// A bounded slice of the original JSON, with its top-level keys picked out.
-fn record_preview<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: El,
-	tree: &Tree,
-	src: &str,
-	id: NodeId,
-	query: &str,
-) {
+fn record_preview(doc: &mut Document, parent: El, tree: &Tree, src: &str, id: NodeId, query: &str) {
 	let node = tree.node(id);
-	let preview = span(ui, parent, "record-json");
+	let preview = span(doc, parent, "record-json");
 	let start = node.span.start;
 	let end = src.floor_char_boundary(node.span.end.min(start.saturating_add(384)));
 	let mut at = start;
@@ -1835,52 +1894,52 @@ fn record_preview<A: 'static>(
 		if key.span.start >= end {
 			break;
 		}
-		append_record_text(ui, preview, &src[at..key.span.start], query);
+		append_record_text(doc, preview, &src[at..key.span.start], query);
 		let key_end = key.span.end.min(end);
-		let label = span(ui, preview, "tk-property");
-		marked(ui, label, &src[key.span.start..key_end], query);
+		let label = span(doc, preview, "tk-property");
+		marked(doc, label, &src[key.span.start..key_end], query);
 		at = key_end;
 	}
-	append_record_text(ui, preview, &src[at..end], query);
+	append_record_text(doc, preview, &src[at..end], query);
 	if end < node.span.end {
-		ui.append_text(preview, "…");
+		doc.append_text(preview, "…");
 	}
 }
 
 /// Appends a preview run, leaving ordinary text unwrapped unless highlighting a
 /// filter.
-fn append_record_text<A: 'static>(ui: &mut Ui<A>, parent: El, text: &str, query: &str) {
+fn append_record_text(doc: &mut Document, parent: El, text: &str, query: &str) {
 	if query.is_empty() {
-		ui.append_text(parent, text);
+		doc.append_text(parent, text);
 	} else {
-		let run = span(ui, parent, "");
-		marked(ui, run, text, query);
+		let run = span(doc, parent, "");
+		marked(doc, run, text, query);
 	}
 }
 
 /// One line of a string, with a disclosure for the bytes left out of the
 /// preview.
-fn string_preview<A: 'static>(
-	ui: &mut Ui<A>,
+fn string_preview(
+	doc: &mut Document,
 	parent: El,
 	value: &str,
 	query: &str,
 	cols: usize,
 	index: usize,
 ) {
-	let preview = span(ui, parent, "ed-dt-preview");
-	let text = span(ui, preview, "s");
+	let preview = span(doc, parent, "ed-dt-preview");
+	let text = span(doc, preview, "s");
 	let (mut line, hidden) = preview_line(value, cols);
 	if !line.contains(['\r', '\n']) {
-		marked(ui, text, line, query);
+		marked(doc, text, line, query);
 	} else {
 		while let Some((before, after)) = line.split_once(['\n', '\r']) {
 			if !before.is_empty() {
-				let run = span(ui, text, "");
-				marked(ui, run, before, query);
+				let run = span(doc, text, "");
+				marked(doc, run, before, query);
 			}
-			let mark = span(ui, text, "ed-dt-break");
-			ui.set_text(mark, "\u{2009}↵\u{2009}");
+			let mark = span(doc, text, "ed-dt-break");
+			doc.set_text(mark, "\u{2009}↵\u{2009}");
 			line = if line.as_bytes()[before.len()] == b'\r' {
 				after.strip_prefix('\n').unwrap_or(after)
 			} else {
@@ -1888,18 +1947,18 @@ fn string_preview<A: 'static>(
 			};
 		}
 		if !line.is_empty() {
-			let run = span(ui, text, "");
-			marked(ui, run, line, query);
+			let run = span(doc, text, "");
+			marked(doc, run, line, query);
 		}
 	}
 	if hidden != 0 {
-		let more = ui.create(Tag::Button);
-		ui.add_class(more, "ed-dt-reveal");
-		ui.set_attr(more, "type", "button");
-		ui.set_attr(more, "data-act", "preview");
-		ui.set_attr(more, "data-n", index as f64);
-		ui.set_text(more, &tr!("data_outline.more_bytes", size = hidden));
-		ui.append(preview, more);
+		let more = doc.create(Tag::Button);
+		doc.add_class(more, "ed-dt-reveal");
+		doc.set_attr(more, "type", "button");
+		doc.set_attr(more, "data-act", "preview");
+		doc.set_attr(more, "data-n", index as f64);
+		doc.set_text(more, &tr!("data_outline.more_bytes", size = hidden));
+		doc.append(preview, more);
 	}
 }
 
@@ -1973,7 +2032,7 @@ fn hint_label(hint: &str) -> std::borrow::Cow<'static, str> {
 }
 
 /// The foot's key legend: the keys nobody guesses.
-fn legend<A: EditorHost>(ui: &mut Ui<A>, foot: El) {
+fn legend(doc: &mut Document, foot: El) {
 	for (keys, label) in [
 		("⏎", tr!("data_outline.legend_edit")),
 		("⇥", tr!("data_outline.legend_next")),
@@ -1983,14 +2042,17 @@ fn legend<A: EditorHost>(ui: &mut Ui<A>, foot: El) {
 		("⇧⌘C", tr!("data_outline.legend_copy_path")),
 		("⌘E", tr!("data_outline.legend_source")),
 	] {
-		let k = ui!(ui, foot => <span class="ed-dt-key"><span class="kc">{keys}</span><span>{label}</span></span>).root;
-		let _ = k;
+		let k = doc.create(Tag::Span);
+		doc.append(foot, k);
+		ui!(patch doc, k => <span class="ed-dt-key"><span class="kc">{keys}</span><span>{label}</span></span>);
 	}
 }
 
-/// Re-borrows block `id`'s outline with its UI.
-fn outline<A: EditorHost>(app: &mut A, id: u64) -> Option<(&mut Ui<A>, &mut OutlineView)> {
-	let EditorMut { ui, view, .. } = app.editor(id)?;
-	let o = view.data_mut()?.outline_mut()?;
-	Some((ui, o))
+/// Calls `f` with the UI document and the outline mounted at `root`.
+fn outline<R>(
+	doc: &mut Document,
+	root: El,
+	f: impl FnOnce(&mut Document, &mut OutlineView) -> R,
+) -> Option<R> {
+	with_state(doc, root, f)
 }

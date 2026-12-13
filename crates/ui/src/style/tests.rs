@@ -350,6 +350,337 @@ fn compiled_sheet_reload_uses_the_workspace_path_not_the_build_checkout() {
 }
 
 #[test]
+fn confined_sheet_edit_keeps_program_boundary_and_escape_filter() {
+	let mut doc = doc_with(".row{color:rgb(1,0,0)}");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(host, "data-scope", "program");
+	let inside = el(&mut doc, host, Tag::Div, "row");
+	let outside = el(&mut doc, body, Tag::Div, "row");
+	doc.replace_scoped_sheet("program.css", ".row{color:rgb(2,0,0)}", "program");
+	let errors = doc.replace_sheet(
+		"program.css",
+		"@layer panel { @scope { .row{color:rgb(3,0,0) !important; position:fixed} } }",
+	);
+	assert_eq!(errors.len(), 1);
+	assert_eq!(rgba(style(&mut doc, inside).color(Property::Color))[0], 3);
+	assert_eq!(rgba(style(&mut doc, outside).color(Property::Color))[0], 1);
+	assert!(!style(&mut doc, inside).is(Property::Position, Keyword::Fixed));
+}
+
+#[test]
+fn native_scope_hops_limits_and_specificity() {
+	let mut doc = doc_with(
+		"@scope (.inner) { .row {color:rgb(3,0,0)} :scope > .row {height:17px} }
+		@scope (#outer) to (.stop) { .row {color:rgb(2,0,0)} }
+		.row {color:rgb(1,0,0)} .row.strong {color:rgb(4,0,0)}",
+	);
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(outer, "id", "outer");
+	let b = el(&mut doc, outer, Tag::Div, "");
+	let row = el(&mut doc, b, Tag::Div, "row");
+	assert_eq!(rgba(style(&mut doc, row).color(Property::Color))[0], 2);
+	doc.add_class(b, "stop");
+	assert_eq!(rgba(style(&mut doc, row).color(Property::Color))[0], 1);
+	doc.add_class(b, "inner");
+	doc.remove_class(b, "stop");
+	assert_eq!(
+		rgba(style(&mut doc, row).color(Property::Color))[0],
+		3,
+		"nearer scope wins at equal specificity against later outer rule"
+	);
+	assert_eq!(px(&style(&mut doc, row), Property::Height), 17.);
+	doc.remove_class(b, "inner");
+	doc.add_class(row, "strong");
+	assert_eq!(
+		rgba(style(&mut doc, row).color(Property::Color))[0],
+		4,
+		"scope root's id adds no specificity"
+	);
+}
+
+/// The chat sheets' shape: `[data-theme='dark'] :scope …` reaches past the
+/// scope root to the document's theme while its subject stays in scope.
+#[test]
+fn a_compound_left_of_scope_matches_the_roots_ancestors() {
+	let mut doc = doc_with(
+		"@scope (.sf-chat-reader) { :scope .row {color:rgb(1,0,0)} [data-theme='dark'] :scope .row \
+		 {color:rgb(2,0,0)} }",
+	);
+	let body = doc.body();
+	let region = el(&mut doc, body, Tag::Div, "sf-chat-reader");
+	let row = el(&mut doc, region, Tag::Div, "row");
+	let outside = el(&mut doc, body, Tag::Div, "row");
+	assert_eq!(rgba(style(&mut doc, row).color(Property::Color))[0], 1);
+	let root = doc.root();
+	doc.set_attr(root, "data-theme", "dark");
+	assert_eq!(rgba(style(&mut doc, row).color(Property::Color))[0], 2);
+	assert_eq!(rgba(style(&mut doc, outside).color(Property::Color))[0], 0, "out of scope");
+}
+
+/// The transcript, a later region sheet and a chat skin scope the same
+/// region element: at equal specificity and proximity the later sheet wins,
+/// as it did unscoped; an unscoped rule of equal specificity loses to them
+/// all wherever it stands, so its overrides move into a scope too.
+#[test]
+fn a_later_same_specificity_scoped_override_wins_by_source_order() {
+	let mut doc = doc_with(
+		"@scope (.sf-main) { :scope .row {color:rgb(1,0,0); height:11px} }
+		 .sf-main .row {color:rgb(9,0,0)}",
+	);
+	assert!(
+		doc.add_sheet(
+			"later.css",
+			"@scope (.sf-region) { :scope.sf-dock .row, :scope .row {height:13px} }
+			 @scope (.sf-chat-reader) { :scope .row {color:rgb(2,0,0)} }",
+		)
+		.is_empty()
+	);
+	let body = doc.body();
+	let region = el(&mut doc, body, Tag::Div, "sf-region sf-main sf-chat-reader");
+	let row = el(&mut doc, region, Tag::Div, "row");
+	let s = style(&mut doc, row);
+	assert_eq!(rgba(s.color(Property::Color))[0], 2, "the later skin sheet's rule");
+	assert_eq!(px(&s, Property::Height), 13., "the later region sheet's rule");
+	doc.remove_class(region, "sf-chat-reader");
+	assert_eq!(
+		rgba(style(&mut doc, row).color(Property::Color))[0],
+		1,
+		"the scoped transcript rule beats the later unscoped one of equal specificity"
+	);
+}
+
+/// A chat skin is limited by the others: a console region nested in a
+/// reader region takes none of the reader's rules, only its own.
+#[test]
+fn a_skin_scope_excludes_another_skins_region() {
+	let mut doc = doc_with(
+		"@scope (.sf-chat-reader) to (.sf-chat-spine, .sf-chat-console) { :scope .row \
+		 {color:rgb(1,0,0); height:11px} }
+		 @scope (.sf-chat-console) to (.sf-chat-reader, .sf-chat-spine) { :scope .row {color:rgb(2,0,0)} \
+		 }",
+	);
+	let body = doc.body();
+	let reader = el(&mut doc, body, Tag::Div, "sf-chat-reader");
+	let row = el(&mut doc, reader, Tag::Div, "row");
+	let console = el(&mut doc, reader, Tag::Div, "sf-chat-console");
+	let inner = el(&mut doc, console, Tag::Div, "row");
+	assert_eq!(rgba(style(&mut doc, row).color(Property::Color))[0], 1);
+	assert_eq!(px(&style(&mut doc, row), Property::Height), 11.);
+	let s = style(&mut doc, inner);
+	assert_eq!(rgba(s.color(Property::Color))[0], 2);
+	assert!(
+		!matches!(s.get(Property::Height), Value::Length(Length::Px(h)) if *h == 11.0),
+		"the reader's rule stops at the console region"
+	);
+}
+
+#[test]
+fn component_parts_and_reload_keep_host_boundary() {
+	let mut doc = doc_with(".card::part(label){color:rgb(5,0,0)}");
+	const CARD: crate::Sheet = crate::Sheet {
+		name:    "card.css",
+		css:     ":host{padding:2px}.row{height:20px}.control{width:37px}",
+		include: Some(("src/widget.rs", "card.css")),
+	};
+	const COMPACT: crate::Sheet = crate::Sheet {
+		name:    "compact.css",
+		css:     "html.compact :host{padding:1px} @scope (html.compact){.row{height:12px}}",
+		include: None,
+	};
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "card");
+	doc.attach_component_sheets(host, "card", &[CARD, COMPACT]);
+	let own = el(&mut doc, host, Tag::Div, "row");
+	doc.set_attr(own, "part", "icon label");
+	let other = el(&mut doc, host, Tag::Div, "control");
+	doc.set_attr(other, "data-component", "other");
+	let private = el(&mut doc, other, Tag::Div, "row control");
+	doc.set_attr(private, "part", "label");
+	assert_eq!(px(&style(&mut doc, host), Property::PaddingLeft), 2.);
+	assert_eq!(rgba(style(&mut doc, own).color(Property::Color))[0], 5);
+	assert_ne!(rgba(style(&mut doc, private).color(Property::Color))[0], 5);
+	assert_eq!(px(&style(&mut doc, own), Property::Height), 20.);
+	assert_eq!(px(&style(&mut doc, other), Property::Width), 37.);
+	assert!(style(&mut doc, private).is(Property::Width, Keyword::Auto));
+	doc.use_sheet_reader(|file| {
+		if file.ends_with("card.css") {
+			Ok(".row{height:45px}".into())
+		} else {
+			Err(())
+		}
+	});
+	assert_eq!(px(&style(&mut doc, own), Property::Height), 45.);
+	let root = doc.root();
+	doc.add_class(root, "compact");
+	assert_eq!(px(&style(&mut doc, host), Property::PaddingLeft), 1.);
+	assert_eq!(px(&style(&mut doc, own), Property::Height), 12.);
+	assert!(style(&mut doc, private).is(Property::Height, Keyword::Auto));
+	doc.remove_class(root, "compact");
+	assert_eq!(px(&style(&mut doc, own), Property::Height), 45.);
+	let late = el(&mut doc, body, Tag::Div, "row");
+	doc.attach_component_sheets(late, "preview", &[CARD]);
+	assert_eq!(px(&style(&mut doc, late), Property::Height), 45.);
+}
+
+#[test]
+fn a_component_host_can_itself_be_an_exported_part() {
+	const ROW: crate::Sheet =
+		crate::Sheet { name: "row.css", css: ".chord::part(key){width:17px}", include: None };
+	let mut doc = Document::new();
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "");
+	doc.attach_component_sheets(row, "row", &[ROW]);
+	let chord = el(&mut doc, row, Tag::Span, "chord");
+	doc.set_attr(chord, "data-component", "chord");
+	let key = el(&mut doc, chord, Tag::Span, "");
+	doc.set_attr(key, "data-component", "cap");
+	doc.set_attr(key, "part", "key");
+	let inside = el(&mut doc, key, Tag::Span, "");
+	doc.set_attr(inside, "part", "key");
+	assert_eq!(px(&style(&mut doc, key), Property::Width), 17.);
+	assert!(style(&mut doc, inside).is(Property::Width, Keyword::Auto));
+}
+
+#[test]
+fn container_size_does_not_read_queried_descendants() {
+	let mut doc = doc_with(
+		".outer{container: box / size; contain-intrinsic-height:40px;width:90px}
+		.inner{container: box / inline-size;width:20px} .leaf{height:150px; opacity:.2}
+		@container box (height:40px){.leaf{opacity:.7}}
+		@container box (width > 30px){.leaf{height:300px}}",
+	);
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "outer");
+	let inner = el(&mut doc, host, Tag::Div, "inner");
+	let child = el(&mut doc, inner, Tag::Div, "leaf");
+	doc.update(doc.now);
+	assert_eq!(doc.content_size(host).h, 40., "size containment ignores tall descendants");
+	assert_eq!(
+		doc.nodes[child].style.computed.number(Property::Opacity),
+		Some(0.7),
+		"height uses the outer eligible size container"
+	);
+	assert_eq!(doc.content_size(child).h, 150., "width uses the nearer inline-size container");
+}
+
+#[test]
+fn container_bound_tracks_inherited_cell_length_and_local_width() {
+	let mut doc = doc_with(
+		".region { zoom: 2 }
+		.diff { container: sf-diff / inline-size; width: 896px }
+		.leaf { --sf-cw: 1px }
+		@container sf-diff (width > calc(112 * var(--sf-cw))) { .leaf { opacity: .5 } }",
+	);
+	let body = doc.body();
+	let region = el(&mut doc, body, Tag::Div, "region");
+	let diff = el(&mut doc, region, Tag::Div, "diff");
+	let leaf = el(&mut doc, diff, Tag::Div, "leaf");
+	let cell = |px| crate::InlineStyle::new().with_var("--sf-cw", Length::Px(px));
+	let opacity = |doc: &mut Document| {
+		doc.update(doc.now);
+		doc.nodes[leaf].style.computed.number(Property::Opacity)
+	};
+	assert_eq!(opacity(&mut doc), Some(1.), "a descendant cannot supply the bound");
+	doc.set_style(region, cell(7.5));
+	assert_eq!(opacity(&mut doc), Some(0.5));
+	doc.set_style(region, cell(8.));
+	assert_eq!(opacity(&mut doc), Some(1.), "strict comparison at exactly 112 cells");
+	doc.set_style(diff, "width:897px");
+	assert_eq!(opacity(&mut doc), Some(0.5), "resize uses the new threshold");
+	doc.set_style(diff, "width:897px; --sf-cw:9px");
+	assert_eq!(opacity(&mut doc), Some(1.), "container overrides the region");
+	doc.set_style(diff, "width:897px; --sf-cw:var(--sf-cw)");
+	assert_eq!(opacity(&mut doc), Some(1.), "an invalid bound cannot match");
+	doc.set_style(diff, "width:897px");
+	assert_eq!(opacity(&mut doc), Some(0.5), "recovery reads the inherited length again");
+}
+
+#[test]
+fn container_nested_breakpoints_settle_and_resize() {
+	let mut doc = doc_with(
+		".query { container: pane / inline-size; width:4px; height:12px }
+		@container pane (10px <= width < 100px) { .query {width:50px} .leaf {opacity:.25} }
+		@container pane (height > 0px) { .leaf {opacity:.5} }",
+	);
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "query");
+	doc.set_style(outer, "width:50px;zoom:2");
+	let mut inner = outer;
+	for _ in 0..7 {
+		inner = el(&mut doc, inner, Tag::Div, "query");
+	}
+	let child = el(&mut doc, inner, Tag::Div, "leaf");
+	doc.update(doc.now);
+	assert_eq!(
+		doc.nodes[child].style.computed.number(Property::Opacity),
+		Some(0.25),
+		"one flush settles all named queries; an inline-size container cannot answer a height query"
+	);
+	doc.set_style(outer, "width:100px;zoom:2");
+	doc.update(doc.now);
+	assert_eq!(doc.nodes[child].style.computed.number(Property::Opacity), Some(1.));
+	doc.append(body, child);
+	doc.remove(outer);
+	doc.update(doc.now);
+	assert_eq!(doc.nodes[child].style.computed.number(Property::Opacity), Some(1.));
+}
+
+#[test]
+fn starting_style_restarts_on_ancestor_reveal() {
+	let mut doc = doc_with(
+		".row {opacity:1;transition:opacity 100ms linear;
+		@starting-style {opacity:0}} .off {display:none}",
+	);
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "");
+	let row = el(&mut doc, host, Tag::Div, "row");
+	doc.update(0.);
+	doc.update(110.);
+	doc.add_class(host, "off");
+	doc.update(120.);
+	doc.remove_class(host, "off");
+	doc.update(130.);
+	doc.update(180.);
+	let opacity = doc.nodes[row]
+		.style
+		.computed
+		.number(Property::Opacity)
+		.unwrap();
+	assert!((opacity - 0.5).abs() < 0.01, "revealing a clean subtree starts the transition");
+}
+
+#[test]
+fn starting_style_only_supplies_first_transition() {
+	let mut doc = doc_with(
+		".row {opacity:1;transition:opacity 100ms linear;
+		@starting-style { opacity:0 } } .row.dim {opacity:.5}",
+	);
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "row");
+	doc.update(0.);
+	doc.update(50.);
+	let opacity = |doc: &Document| {
+		doc.nodes[row]
+			.style
+			.computed
+			.number(Property::Opacity)
+			.unwrap()
+	};
+	assert!((opacity(&doc) - 0.5).abs() < 0.01);
+	doc.update(100.);
+	assert_eq!(opacity(&doc), 1.);
+	doc.add_class(row, "dim");
+	doc.update(101.);
+	doc.update(151.);
+	assert!(
+		(opacity(&doc) - 0.75).abs() < 0.01,
+		"subsequent transitions start at the actual previous value"
+	);
+}
+
+#[test]
 fn reload_swaps_changed_files_in_place_and_keeps_unreadable_ones() {
 	let mut doc = Document::new();
 	doc.load_sheet("first.css", ".a{color:rgb(1,0,0)}", "first.css".into());
@@ -1114,7 +1445,7 @@ fn ordered_list_markers_number_items() {
 	let body = doc.body();
 	let ol = el(&mut doc, body, Tag::Ol, "");
 	let items: Vec<NodeId> = (0..3).map(|_| el(&mut doc, ol, Tag::Li, "")).collect();
-	doc.flush();
+	doc.update(doc.now);
 	for (i, &li) in items.iter().enumerate() {
 		let marker = generated(&doc, li, PseudoElement::Marker).expect("marker node");
 		assert_eq!(doc.children(li)[0], marker);
@@ -1123,16 +1454,16 @@ fn ordered_list_markers_number_items() {
 	}
 	let first = doc.create(Tag::Li);
 	doc.insert_before(ol, first, Some(items[0]));
-	doc.flush();
+	doc.update(doc.now);
 	let marker = generated(&doc, items[2], PseudoElement::Marker).unwrap();
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("4. "));
 	doc.remove(first);
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("3. "));
 
 	let ul = el(&mut doc, body, Tag::Ul, "");
 	let li = el(&mut doc, ul, Tag::Li, "");
-	doc.flush();
+	doc.update(doc.now);
 	let marker = generated(&doc, li, PseudoElement::Marker).unwrap();
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("\u{2022} "));
 }
@@ -2118,7 +2449,7 @@ fn a_state_on_an_is_compound_is_tested_only_on_elements_meeting_an_alternative()
 	let x = el(&mut doc, body, Tag::Div, "x");
 	let s = el(&mut doc, x, Tag::Span, "");
 	let other = el(&mut doc, x, Tag::Div, "other");
-	doc.flush();
+	doc.update(doc.now);
 	let tests = |doc: &Document, n| doc.styles.tests_state(doc.node(n), ElementState::HOVER);
 	assert!(tests(&doc, a) && tests(&doc, r) && tests(&doc, s));
 	// An element no alternative accepts is not restyled when hovered.
@@ -2555,8 +2886,8 @@ fn empty_follows_the_text_filling_and_emptying() {
 	assert!(!shown(&mut doc), "its text emptied");
 	doc.set_text(f, "Ln 3, Col 1");
 	assert!(shown(&mut doc), "its text filled again");
-	doc.clear_children(f);
-	assert!(!shown(&mut doc), "its children cleared");
+	doc.set_text(f, "");
+	assert!(!shown(&mut doc), "its content cleared");
 	let child = el(&mut doc, f, Tag::Span, "");
 	assert!(shown(&mut doc), "an element child fills it");
 	doc.remove(child);
@@ -2625,6 +2956,40 @@ fn typed_inline_writes_compute_with_their_units() {
 	);
 	doc.style(n).var("--w", Length::Px(9.6));
 	assert_eq!(style(&mut doc, n).var("--w"), Some("9.6px"), "rewritten in place");
+}
+
+#[test]
+fn typed_inline_writes_reject_non_finite_numbers_and_lengths() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let n = el(&mut doc, body, Tag::Div, "");
+	doc.style(n)
+		.set(Property::Top, 12.0)
+		.set(Property::LineHeight, 1.5)
+		.var("--w", Length::Px(4.0));
+	doc.style(n)
+		.set(Property::Top, f32::NAN)
+		.set(Property::Width, Length::Px(f32::INFINITY))
+		.set(Property::LineHeight, f32::NEG_INFINITY)
+		.var("--w", Length::Px(f32::NAN))
+		.var("--d", f32::INFINITY);
+	let s = style(&mut doc, n);
+	assert_eq!(px(&s, Property::Top), 12.0, "a rejected value leaves the slot as it was");
+	assert_eq!(s.get(Property::LineHeight), &Value::Number(1.5));
+	assert!(
+		doc.node(n)
+			.inline
+			.as_ref()
+			.is_some_and(|i| !i.slotted().any(|p| p == Property::Width)),
+		"an infinite width is never held"
+	);
+	assert_eq!((s.var("--w"), s.var("--d")), (Some("4px"), None));
+	doc.style(n)
+		.set(Property::Top, 0.0)
+		.set(Property::LineHeight, f32::MAX);
+	let s = style(&mut doc, n);
+	assert_eq!(px(&s, Property::Top), 0.0, "zero is finite");
+	assert_eq!(s.get(Property::LineHeight), &Value::Number(f32::MAX));
 }
 
 #[test]
@@ -2805,7 +3170,7 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 			doc.node_mut(n).element_state.set(ElementState::HOVER, true);
 			doc.mark_style(n);
 		}
-		doc.flush();
+		doc.update(doc.now);
 		(doc, [stage, pane, head, btn])
 	};
 	let (mut eager, e) = fixture(EAGER);
@@ -2819,19 +3184,19 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 			.element_state
 			.set(ElementState::HOVER, false);
 		doc.mark_style(pane);
-		doc.flush();
+		doc.update(doc.now);
 		doc.node_mut(stage)
 			.element_state
 			.set(ElementState::HOVER, false);
 		doc.mark_style(stage);
-		doc.flush();
+		doc.update(doc.now);
 	}
 	assert!(!deferred.node(d[1]).style.cache.deferred_full);
 
 	deferred.work_trace = Some(crate::WorkTrace::default());
 	for (doc, [_, pane, ..]) in [(&mut eager, e), (&mut deferred, d)] {
 		doc.remove_class(pane, "off");
-		doc.flush();
+		doc.update(doc.now);
 	}
 	let trace = deferred.work_trace.take().expect("trace");
 	assert_eq!(trace.restyled, [d[1], d[2], d[3]], "the pane and what its subjects reach");
@@ -3058,14 +3423,14 @@ fn deferred_hidden_subtrees_replay_all_invalidation_on_show() {
 		let foreign = el(&mut doc, pane, Tag::Div, "foreign");
 		fillers(&mut doc, pane, 40);
 		doc.set_retention(pane, if defer { DEFERRED } else { EAGER });
-		doc.flush();
+		doc.update(doc.now);
 		(doc, [scope, pane, row, a, b, foreign])
 	};
 	let (mut eager, e) = fixture(false);
 	let (mut deferred, d) = fixture(true);
 	for (doc, ids) in [(&mut eager, e), (&mut deferred, d)] {
 		doc.add_class(ids[1], "off");
-		doc.flush();
+		doc.update(doc.now);
 	}
 	let old = Rc::clone(&deferred.node(d[4]).style.computed);
 	deferred.work_trace = Some(crate::WorkTrace::default());
@@ -3074,7 +3439,7 @@ fn deferred_hidden_subtrees_replay_all_invalidation_on_show() {
 		doc.set_style(ids[1], "--gap:9px;color:rgb(4,5,6);font-size:20px");
 		doc.add_class(ids[3], "lead");
 		doc.set_attr(ids[4], "data-k", "x");
-		doc.flush();
+		doc.update(doc.now);
 	}
 	let trace = deferred.work_trace.take().expect("trace");
 	assert!(!trace.restyled.contains(&d[3]) && !trace.restyled.contains(&d[4]));
@@ -3088,15 +3453,15 @@ fn deferred_hidden_subtrees_replay_all_invalidation_on_show() {
 		let added = el(doc, ids[2], Tag::Div, "leaf");
 		doc.append_text(added, "new");
 		doc.append(ids[5], ids[4]);
-		doc.flush();
+		doc.update(doc.now);
 		doc.replace_sheet("test.css", &format!("{CSS}.leaf{{margin-bottom:11px}}"));
 		doc.set_viewport(640.0, 480.0, 1.0);
-		doc.flush();
+		doc.update(doc.now);
 		doc.set_style(ids[4], "height:17px");
-		doc.flush();
+		doc.update(doc.now);
 		assert!(!doc.styles.dirty);
 		doc.remove_class(ids[1], "off");
-		doc.flush();
+		doc.update(doc.now);
 	}
 	assert_same_subtree(&eager, e[0], &deferred, d[0]);
 	assert_eq!(px(&deferred.node(d[4]).style.computed, Property::PaddingLeft), 9.0);
@@ -3116,7 +3481,7 @@ fn deferred_reads_resolve_nested_roots_and_resume_deferral() {
 	doc.set_style(inner, "zoom:3");
 	doc.set_retention(outer, DEFERRED);
 	doc.set_retention(inner, DEFERRED);
-	doc.flush();
+	doc.update(doc.now);
 	assert!(!doc.node(leaf).style.cache.styled);
 	let generation = doc.generation();
 	doc.resolve_styles(leaf);
@@ -3126,13 +3491,13 @@ fn deferred_reads_resolve_nested_roots_and_resume_deferral() {
 	assert!(!doc.node(inner).style.cache.deferred);
 
 	doc.set_style(outer, "--w:20px;zoom:4");
-	doc.flush();
+	doc.update(doc.now);
 	assert!(doc.node(outer).style.cache.deferred);
 	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 60.0);
 	assert_eq!(doc.current_zoom(leaf), 12.0, "measurement samples current hidden inheritance");
 	assert_eq!(px(&doc.node(leaf).style.computed, Property::Width), 240.0);
 	doc.set_style(outer, "--w:30px;zoom:4");
-	doc.flush();
+	doc.update(doc.now);
 	assert!(doc.node(outer).style.cache.deferred, "demand resolution is not a permanent opt-out");
 
 	// A root-wide inspection resolves nested hidden boundaries too.
@@ -3227,20 +3592,20 @@ fn moving_out_of_a_deferred_boundary_replays_ancestors_and_inheritance() {
 		doc.set_style(source, "--gap:3px;font-size:10px");
 		doc.set_style(dest, "--gap:13px;font-size:30px");
 		doc.set_retention(source, if defer { DEFERRED } else { EAGER });
-		doc.flush();
+		doc.update(doc.now);
 		(doc, [source, branch, leaf, dest])
 	};
 	let (mut eager, e) = fixture(false);
 	let (mut deferred, d) = fixture(true);
 	for (doc, ids) in [(&mut eager, e), (&mut deferred, d)] {
 		doc.add_class(ids[0], "off");
-		doc.flush();
+		doc.update(doc.now);
 		doc.add_class(ids[0], "hot");
 		doc.set_style(ids[0], "--gap:7px;font-size:20px");
-		doc.flush();
+		doc.update(doc.now);
 		doc.lift(ids[1]);
 		doc.append(ids[3], ids[1]);
-		doc.flush();
+		doc.update(doc.now);
 	}
 	assert_same_subtree(&eager, e[3], &deferred, d[3]);
 	assert_eq!(px(&deferred.node(d[2]).style.computed, Property::MarginLeft), 0.0);

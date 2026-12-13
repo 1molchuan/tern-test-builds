@@ -9,25 +9,35 @@ use super::*;
 /// document-level listeners.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
+	app.ui
+		.attach_component_sheets(stage, super::super::stage::STAGE_HOST, &[PIP]);
+	app.ui
+		.add_component_sheet(stencil_kit::components::browser::BROWSER_HOST, &PIP);
 	let ui = &mut app.ui;
-	let g = ui!(ui, stage =>
+	let mut hot = NodeId::default();
+	let guides = ui!(retain ui, stage =>
 		<div class="tn-pip-guides" aria-hidden="true">
 			<i class="tn-pip-g tl"/><i class="tn-pip-g tr"/>
 			<i class="tn-pip-g bl"/><i class="tn-pip-g br"/>
-			<i ref=hot class="tn-pip-g hot"/>
+			<i ref={&mut hot} class="tn-pip-g hot"/>
 		</div>
 	);
-	app.pip.guides = g.root;
-	app.pip.hot = g.hot;
-	app.pip.tabs = ui!(ui, stage => <div class="tn-pip-tabs"/>).root;
+	app.pip.guides = guides;
+	app.pip.hot = hot;
+	app.pip.tabs = ui!(retain ui, stage => <div class="tn-pip-tabs"/>);
 	let body = app.ui.body();
-	app.ui.on(body, EventKind::PointerMove, body_move);
+	// Every move in the window: tracked, as `body_move` toggles the classes
+	// it changes itself and an idle sweep must not present the window.
+	app.ui.on_event(body, EventKind::PointerMove, |doc, ev| {
+		let (x, y, alt) = (ev.x, ev.y, ev.mods.alt);
+		crate::view::defer_tracked(doc, move |app| body_move(app, x, y, alt));
+	});
 }
 
 /// Wires pane `id`'s view (`root`): pressing, dragging, double-clicking,
 /// hovering and pinching it act on it while it floats (and do nothing
 /// while it is a split pane), plus its resize grips.
-pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
+pub fn attach(ui: &mut Document, root: NodeId, id: u64) {
 	crate::view::card::pane(ui, root, crate::view::card::PaneActions {
 		beside: |app| crate::view::glimpse::keep(app, crate::view::file::Where::Beside),
 		tab:    |app| crate::view::glimpse::keep(app, crate::view::file::Where::Tab),
@@ -39,7 +49,10 @@ pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 	wire(ui, root, id);
 }
 
-pub(super) fn wire(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
+#[derive(Clone, Copy, Default)]
+struct SizingGrip(bool);
+
+pub(super) fn wire(ui: &mut Document, root: NodeId, id: u64) {
 	crate::view::card::interactions(ui, root, id, crate::view::card::Interactions {
 		press: |app, id, ev| press(app, id, ev, false),
 		drag: drag_move,
@@ -60,17 +73,36 @@ pub(super) fn wire(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 		("x", (true, false), tr!("blocks.pip.resize_picture_in_picture_width")),
 		("y", (false, true), tr!("blocks.pip.resize_picture_in_picture_height")),
 	] {
-		let grip = ui!(ui, root => <div class="tn-pip-grip" aria-label={label}/>).root;
+		let grip = ui!(retain ui, root => <div class="tn-pip-grip" aria-label={label}/>);
 		ui.add_class(grip, axis);
-		ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			grip_press(app, id, axes, ev);
+		ui.set_state(grip, SizingGrip(false));
+		ui.on_event(grip, EventKind::PointerDown, move |doc, ev| {
+			if ev.button == PointerButton::Primary {
+				doc.set_state(ev.current, SizingGrip(true));
+				ev.stop();
+				ev.prevent();
+			}
+			let mut ev = ev.clone();
+			super::super::defer(doc, move |app| {
+				grip_press(app, id, axes, &mut ev);
+			});
 		});
-		ui.on(grip, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-			grip_move(app, id, ev);
+		ui.on_event(grip, EventKind::PointerMove, move |doc, ev| {
+			if doc.state::<SizingGrip>(ev.current).is_some_and(|g| g.0) {
+				ev.stop();
+			}
+			let mut ev = ev.clone();
+			super::super::defer(doc, move |app| {
+				grip_move(app, id, &mut ev);
+			});
 		});
-		ui.on(grip, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| grip_release(app, id));
-		ui.on(grip, EventKind::LostPointerCapture, move |app: &mut Tern, _: &mut Event| {
-			grip_release(app, id);
+		ui.on_event(grip, EventKind::PointerUp, move |doc, ev| {
+			doc.set_state(ev.current, SizingGrip(false));
+			super::super::defer(doc, move |app| grip_release(app, id));
+		});
+		ui.on_event(grip, EventKind::LostPointerCapture, move |doc, ev| {
+			doc.set_state(ev.current, SizingGrip(false));
+			super::super::defer(doc, move |app| grip_release(app, id));
 		});
 	}
 }
@@ -91,8 +123,8 @@ pub fn note_popped(app: &mut Tern, before: &[(u64, Rect)]) {
 	for (id, r) in app.pip.popped.clone() {
 		let page = app
 			.stage
-			.web(id)
-			.map(stencil_kit::browser::BrowserView::page);
+			.registered::<stencil_kit::browser::Browser>(id)
+			.and_then(|web| web.page(&app.ui));
 		if let Some(page) = page {
 			let gfx::Size { w: pw, h: ph } = app.ui.box_size(page);
 			let size = if pw > 0.0 && ph > 0.0 {
@@ -268,7 +300,8 @@ pub(super) fn page_room(app: &Tern, bx: gfx::Rect, mode: Mode) -> Size {
 /// card's room ([`page_vars`]). `None` while it is no expanded browser `PiP`;
 /// automation's `state` reports it as the page's size.
 pub(in crate::view) fn expanded_page(app: &Tern, pane: u64) -> Option<Size> {
-	app.stage.web(pane)?;
+	app.stage
+		.registered::<stencil_kit::browser::Browser>(pane)?;
 	let p = app
 		.pip
 		.laid

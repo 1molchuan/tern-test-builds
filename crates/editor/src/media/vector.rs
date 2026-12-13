@@ -1,7 +1,7 @@
 //! SVG: parsed once on a worker and retained as vector drawing operations.
 //!
 //! The stage samples an overview and visible detail tiles drawn from this
-//! source on the GPU. Separate readbacks ([`Ui::picture`])
+//! source on the GPU. Separate readbacks ([`Document::picture_for`])
 //! measure its backdrop before it shows ([`Measure`]) and answer the pixel
 //! readout: a [`BLOCK`]-px block of the grid around the pointer read back
 //! once the view settles, the pixels near it looked up in that copy.
@@ -14,7 +14,7 @@ use stencil_math::{Size, Vec2};
 use stencil_media::{Svg, SvgFonts};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Ui,
+	Document, NodeId,
 	picture::{Picture, PixelRect, PremulBitmap},
 };
 
@@ -82,18 +82,20 @@ enum Slot {
 	Done(Option<PremulBitmap>),
 }
 
-/// A picture asked of the UI ([`Ui::picture`]), answered at a later paint.
+/// A picture asked of the UI ([`Document::picture_for`]), answered at a later
+/// paint.
 struct Asked {
 	/// The answer once it lands.
 	slot: Rc<RefCell<Slot>>,
 }
 
 impl Asked {
-	/// Asks for `picture`; `wake` runs the view's tick when it lands.
-	fn new<A: 'static>(ui: &mut Ui<A>, picture: Picture, wake: &Wake) -> Self {
+	/// Asks for `picture` owned by `owner`; `wake` runs the view's tick when it
+	/// lands.
+	fn new(doc: &mut Document, owner: NodeId, picture: Picture, wake: &Wake) -> Self {
 		let slot = Rc::new(RefCell::new(Slot::Waiting));
 		let (answer, wake) = (Rc::clone(&slot), wake.clone());
-		ui.picture(picture, move |_: &mut A, pixels| {
+		doc.picture_for(owner, picture, move |_, pixels| {
 			*answer.borrow_mut() = Slot::Done(pixels);
 			wake.wake();
 		});
@@ -117,12 +119,12 @@ pub struct Measure {
 }
 
 impl Measure {
-	/// Asks for `svg`'s measuring picture; `wake` runs the view's tick when
-	/// it lands.
-	pub fn new<A: 'static>(ui: &mut Ui<A>, parsed: Parsed, wake: &Wake) -> Self {
+	/// Asks for `svg`'s measuring picture owned by `owner`; `wake` runs the
+	/// view's tick when it lands.
+	pub fn new(doc: &mut Document, owner: NodeId, parsed: Parsed, wake: &Wake) -> Self {
 		let Size { w, h } = parsed.svg.size();
 		let asked = Picture::at_scale(parsed.svg.clone(), MEASURE_SIDE / w.max(h))
-			.map(|picture| Asked::new(ui, picture, wake));
+			.map(|picture| Asked::new(doc, owner, picture, wake));
 		Self { parsed, asked }
 	}
 
@@ -182,9 +184,10 @@ impl Vector {
 	/// `settled`: `None` until [`Self::probed`] lands it. A new block only
 	/// once the pointer leaves the last or the scale changes, none while the
 	/// camera moves.
-	pub fn probe<A: 'static>(
+	pub fn probe(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
+		owner: NodeId,
 		at: Vec2,
 		scale: f32,
 		settled: bool,
@@ -213,7 +216,7 @@ impl Vector {
 		let region = PixelRect::new(x, y, BLOCK.min(w - x), BLOCK.min(h - y));
 		let picture =
 			Picture { region: Some(region), ..Picture::new(self.parsed.svg.clone(), [w, h]) };
-		self.asked = Some((View { scale, region }, Asked::new(ui, picture, wake)));
+		self.asked = Some((View { scale, region }, Asked::new(doc, owner, picture, wake)));
 		None
 	}
 

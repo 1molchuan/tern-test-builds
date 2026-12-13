@@ -493,7 +493,7 @@ impl Git {
 				let row = graph::row_of(app, id, &commit).ok_or_else(|| {
 					CommandError::Failed(tr!("stage.gitworld.git_peek_the_commit_s_row").into_owned())
 				})?;
-				let r = app.ui.rect(row);
+				let r = app.ui.rect(row).raw();
 				if !peek::open(app, id, &commit, row, r.x + r.w * 0.3) {
 					return Err(CommandError::Failed(String::from(
 						"git peek: the commit is not loaded",
@@ -789,13 +789,13 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 	let repo = git::repo(app, id).ok_or_else(not_open)?;
 	let snap = Rc::clone(&repo.snap);
 	let block = git::view(app, id).map(|v| v.regions.graph);
-	let area = block.map_or_default(|b| app.ui.rect(b));
+	let area = block.map_or_default(|b| app.ui.rect(b).raw());
 	let (x, y) = (area.x + area.w * 0.4, area.y + area.h * 0.3);
 	match kind {
 		MenuKind::Commit => {
 			let commit = shown_commit(app, id).ok_or_else(|| missing("no commits"))?;
 			let (x, y) = graph::row_of(app, id, &commit)
-				.map(|row| app.ui.rect(row))
+				.map(|row| app.ui.rect(row).raw())
 				.map_or((x, y), |r| (r.x + r.w * 0.4, r.y + r.h));
 			menus::commit(app, origin, &commit, x, y);
 		},
@@ -835,7 +835,7 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 				return Err(missing("no diff rows picked (git pick first)"));
 			}
 			let surface = git::view(app, id).map(|v| v.regions.surface);
-			let r = surface.map_or(area, |s| app.ui.rect(s));
+			let r = surface.map_or(area, |s| app.ui.rect(s).raw());
 			menus::rows(app, id, r.x + r.w * 0.5, r.y + r.h * 0.4);
 		},
 	}
@@ -926,7 +926,7 @@ fn scope_name(scope: &Scope) -> String {
 /// Reads one repository's live status and capped history without scanning other
 /// blocks.
 pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
-	let Some(view) = app.stage.git(id) else {
+	let Some(view) = app.stage.registered::<crate::view::git::GitView>(id) else {
 		return json!({ "ready": false });
 	};
 	let mut value = json!({ "root": view.root.root, "ready": false });
@@ -1039,7 +1039,7 @@ pub fn state(app: &Tern) -> Value {
 	let focused = block(app);
 	let blocks: Vec<Value> = app
 		.stage
-		.gits()
+		.registered_entries::<GitView>()
 		.map(|(id, view)| {
 			let repo = app.session.repos.get(&view.root).map(|r| {
 				let snap = &r.snap;

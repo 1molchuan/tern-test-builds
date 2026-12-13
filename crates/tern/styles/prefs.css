@@ -7,6 +7,16 @@
    (tn-at). The window and its content (pages, search, document) follow the
    font size (--tn-zoom); its margin to the stage stays window px. */
 
+@layer defaults {
+	@scope (.pf) {
+		.tn-stage > :scope {
+			--tn-pf-w: min(calc(980px * var(--tn-zoom, 1)), calc(100% - 48px));
+			--tn-pf-h: min(max(calc(720px * var(--tn-zoom, 1)), 80%), calc(100% - 48px));
+		}
+	}
+}
+
+@scope (.pf) {
 /* ---------- a remote tab: under each row's label, the machine it applies at (a tag), or for a setting
    each machine keeps, a choice of the two; a host row waits, dimmed and inert, for the host's settings */
 .pf-lbl .tn-at {
@@ -88,13 +98,11 @@
 		color: var(--t2);
 		font-size: 12px;
 		.pf-in,
-		.pf-area {
+		.fld-area,
+		.fld-area::part(input) {
 			width: 100%;
 		}
-		.fld-area {
-			width: 100%;
-		}
-		.fld-area .pf-area {
+		.fld-area::part(input) {
 			height: 64px;
 		}
 	}
@@ -110,7 +118,9 @@
    of a tall stage, short of the stage by a margin; with room (view/prefs sets the kit's .wide) its pages are a labeled
    column, else the icon strip. The dim stays laid out and fades both ways, as the glimpse's does; it lifts while a
    theme is tried on or the window is held see-through (html.tn-pf-try), so the panes show in their true colors */
-.tn-pf-scrim {
+}
+@scope (.tn-pf-scrim) {
+:scope {
 	position: absolute;
 	inset: 0;
 	z-index: 30;
@@ -128,9 +138,11 @@
 		opacity: 0;
 	}
 }
-.tn-stage > .pf {
-	--tn-pf-w: min(calc(980px * var(--tn-zoom, 1)), calc(100% - 48px));
-	--tn-pf-h: min(max(calc(720px * var(--tn-zoom, 1)), 80%), calc(100% - 48px));
+}
+@scope (.pf) {
+.tn-stage > :scope {
+	container-type: inline-size;
+	container-name: prefs-sheet;
 	position: absolute;
 	z-index: 31;
 	left: calc(50% - var(--tn-pf-w) / 2);
@@ -145,7 +157,7 @@
 	}
 }
 /* wherever the sheet hangs (the phone shell lays it over the whole window, phone.css) */
-.pf.sheet {
+:scope.sheet {
 	/* a larger font outgrows the strip of page icons: it wraps onto a second line rather than clipping (the
 	   stage's own sheet keeps one row instead, below) */
 	.pf-groups {
@@ -167,7 +179,7 @@
    .sf-prefs under their skin): quiet field rings, a segmented thumb that travels, controls that answer on the
    press and, while it is too narrow for its column of pages, one margin for header, search, strip and cards
    with the pages on one row */
-.tn-stage > .pf.sheet {
+.tn-stage > :scope.sheet {
 	/* held see-through (view/prefs peek): gone at once, back a little slower */
 	transition: opacity 0.2s var(--out);
 	html.tn-pf-peek & {
@@ -367,7 +379,7 @@
 
 	/* text fields: the search field's quiet ring, there on the press */
 	.pf-in,
-	.pf-area {
+	.fld-area::part(input) {
 		transition: box-shadow 0.15s var(--ease);
 		&:focus {
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
@@ -552,11 +564,18 @@ html .tn-stage > .pf.sheet {
 	display: block;
 }
 .tn-ps-sw {
+	container-type: inline-size;
+	container-name: prompt-swatch;
 	display: block;
 	padding: 7px 9px;
 	border-radius: 7px;
 	background: var(--tv-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
+}
+@container prompt-swatch (width < 240px) {
+	.tn-ps-sw > * {
+		font-size: 11.5px;
+	}
 }
 
 /* a part's options: side by side while the sheet is wide enough for two samples */
@@ -1328,7 +1347,7 @@ html .tn-stage > .pf.sheet {
 		);
 	}
 }
-.fld-area .pf-area.pf-db-sql {
+.fld-area.pf-db-sql::part(input) {
 	height: 96px;
 }
 
@@ -1344,4 +1363,46 @@ html .tn-stage > .pf.sheet {
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+}
+@container prefs-sheet (width < 712px) {
+	.pf-nav {
+		--pf-margin: 16px;
+		padding: 8px var(--pf-margin) 0;
+	}
+	.pf-close {
+		margin-right: -6px;
+	}
+	.pf-groups {
+		flex-wrap: nowrap;
+		height: 36px;
+		min-height: 0;
+		margin: 0 calc(-1 * var(--pf-margin));
+		padding: 0 10px;
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
+		scroll-padding: 0 10px;
+		mask-image: linear-gradient(
+			90deg,
+			transparent,
+			#000 10px,
+			#000 calc(100% - 10px),
+			transparent
+		);
+	}
+	.pf-group,
+	.pf-items {
+		display: contents;
+	}
+	.tn-pf-foot {
+		display: none;
+	}
+	.tn-pf-eye {
+		position: static;
+		margin: 0 0 0 auto;
+	}
+	.tn-pg {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
 }

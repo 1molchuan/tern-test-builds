@@ -9,8 +9,8 @@
 //! its own (the enclosing card's head names the file). `mode`: `unified`,
 //! `split` (old | new columns, the missing side of an unpaired line left
 //! blank) or absent/`auto`: the user's Edits setting ([`Env::split_diffs`]:
-//! off, unified; on, split when the block is wider than [`SPLIT_CELLS`]
-//! cells, decided in [`fit`]). `wrap` (absent: `true`): a long line wraps
+//! off, unified; on, the block's container query selects the layout that
+//! [`fit`] uses for virtual rows). `wrap` (absent: `true`): a long line wraps
 //! inside its row, so its tint spans the row it fills; `false` keeps every
 //! row one line tall and the lines scroll sideways together (sideways wheel
 //! or Shift+wheel, [`pan`]): one offset (`--sf-dx` on the block) shifts the
@@ -30,7 +30,7 @@
 //! place, and the rows drawing only such lines stay ([`DiffState::renew`]),
 //! so a streamed line restyles and lays out its own row, not the whole diff.
 //!
-//! DOM: `div.sf-diff[.split][.nowrap] > div.sf-diff-body > rows`. Rows:
+//! DOM: `div.sf-diff[.auto|.split][.nowrap] > div.sf-diff-body > rows`. Rows:
 //! `div.sf-dsep` (between hunks: `⋯ N unchanged lines`, then `span.fn` with the
 //! enclosing function the `@@` header names) and, unified,
 //! `div.sf-dl.{ctx|add|del} > span.sf-dg (number: the old one on a removed
@@ -58,8 +58,11 @@ use serde_json::Value;
 use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans};
 use stencil_i18n::tr;
-use stencil_term::Node;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui, css::Length, gfx};
+use stencil_term::{
+	Node,
+	surface::{Derived, EpochId, InstanceUid},
+};
+use stencil_ui::{Document, Event, EventKind, NodeId, ScrollBlock, Tag, css::Length, gfx};
 
 use crate::{
 	find::Query,
@@ -68,9 +71,6 @@ use crate::{
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
-/// Cells past which `auto` shows old and new side by side: a 120-column
-/// pane less a tool frame's insets.
-pub const SPLIT_CELLS: f32 = 112.0;
 /// Lines longer than this (bytes) get no word emphasis.
 const EMPHASIS_MAX_BYTES: usize = 1000;
 /// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for row
@@ -558,8 +558,8 @@ struct DiffState {
 	grammar:  Option<Grammar>,
 	/// The running highlight.
 	hl:       Option<Hl>,
-	/// `mode:auto`.
-	auto:     bool,
+	/// Explicit or preferred layout; `None` follows the container query.
+	mode:     Option<bool>,
 	/// The layout drawn (`None`: none yet).
 	split:    Option<bool>,
 	/// Whether the rows drawn wrap long lines (`None`: none drawn yet).
@@ -583,7 +583,9 @@ struct DiffState {
 	/// or rows discarded.
 	stale:    bool,
 	/// The layout's rows, in order: the engine's items of `dom.body`.
-	layout:   Vec<Line>,
+	layout:   Derived<Vec<Line>>,
+	/// The revision of the model that these line indices can index.
+	epoch:    Option<EpochId>,
 	/// The items mounted (`rows`).
 	window:   Range<usize>,
 	/// The rows mounted, in item order (`window`): what each shows (in the
@@ -606,13 +608,22 @@ struct Geometry {
 }
 
 impl DiffState {
+	/// Only the layout indexing the current model. An auto layout may not
+	/// have been chosen yet, or a new model may be awaiting layout.
+	fn lines(&self) -> &[Line] {
+		self
+			.epoch
+			.and_then(|epoch| self.layout.get(epoch))
+			.map_or(&[], Vec::as_slice)
+	}
+
 	/// Takes `model` for the drawn one ([`Self::model`]): each side's lines
 	/// both share ([`carried`]) keep their spans and cells (their number and
 	/// emphasis repainted where those changed), and the rows drawing only such
 	/// lines are kept for [`draw`] in the new model's indices; the others are
 	/// removed. The layout, in the old model's indices, goes until [`draw`]
 	/// takes it again: nothing reads it meanwhile ([`Self::set_geometry`]).
-	fn renew<A: 'static>(&mut self, ui: &mut Ui<A>, model: Model) {
+	fn renew(&mut self, ui: &mut Document, model: Model) {
 		self.layout.clear();
 		self.stale = true;
 		let old = std::mem::replace(&mut self.model, model);
@@ -641,7 +652,8 @@ impl DiffState {
 		for (line, el) in std::mem::take(&mut self.rows) {
 			let moved = match line {
 				Line::Empty => Some(line),
-				Line::Header(_) | Line::ReviewCtx(..) => unreachable!("recorded models never stream"),
+				// A recorded review's rows: rebuilt rather than guessed at.
+				Line::Header(_) | Line::ReviewCtx(..) => None,
 				Line::Sep(k) => {
 					let same =
 						new.gaps.get(k) == old.gaps.get(k) && new.heads.get(k) == old.heads.get(k);
@@ -669,7 +681,7 @@ impl DiffState {
 
 	/// Removes every mounted row: the next [`draw`] builds them anew, for
 	/// what changed every row's look (the tab width, the grammar).
-	fn discard<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn discard(&mut self, ui: &mut Document) {
 		for (_, el) in self.rows.drain(..) {
 			ui.remove(el);
 		}
@@ -751,13 +763,13 @@ impl DiffState {
 	/// Takes `geometry` for the estimates: a change estimates every row
 	/// again (laid-out rows keep their extents, inexact until laid out
 	/// again).
-	fn set_geometry<A: 'static>(&mut self, ui: &mut Ui<A>, body: NodeId, geometry: Geometry) {
+	fn set_geometry(&mut self, ui: &mut Document, body: NodeId, geometry: Geometry) {
 		if self.geometry == geometry {
 			return;
 		}
 		self.geometry = geometry;
 		ui.constrain_items(body, geometry.width, geometry.line);
-		for &line in &self.layout {
+		for &line in self.lines() {
 			ui.set_item_estimate(body, line.key(), self.estimate(line));
 		}
 	}
@@ -765,21 +777,22 @@ impl DiffState {
 	/// Hands the layout's rows to the engine as `body`'s items: a row keeps
 	/// its laid-out extent until its text changes; one never laid out is
 	/// estimated ([`Self::estimate`]).
-	fn sync_items<A: 'static>(&self, ui: &mut Ui<A>, body: NodeId) {
+	fn sync_items(&self, ui: &mut Document, body: NodeId) {
+		let lines = self.lines();
 		ui.sync_items(
 			body,
-			self
-				.layout
+			stencil_ui::ItemSelection::Stored,
+			lines
 				.iter()
 				.map(|&line| (line.key(), self.model.stamp(line))),
-			|i, _| self.estimate(self.layout[i]),
+			|i, _| self.estimate(lines[i]),
 		);
 	}
 
 	/// The rows to mount: the engine's wanted ones for `body`, within the
 	/// layout.
-	fn window_wanted<A: 'static>(&self, ui: &Ui<A>, body: NodeId) -> Range<usize> {
-		let n = self.layout.len();
+	fn window_wanted(&self, ui: &stencil_ui::Document, body: NodeId) -> Range<usize> {
+		let n = self.lines().len();
 		let wanted = ui.wanted_items(body);
 		wanted.start.min(n)..wanted.end.min(n)
 	}
@@ -787,12 +800,20 @@ impl DiffState {
 	/// Mounts exactly the rows of `window` (reusing mounted ones that still
 	/// show what they should, building the rest). The engine is told (and
 	/// lays the body out again) only when the rows or their window changed.
-	fn sync_rows<A: 'static>(&mut self, ui: &mut Ui<A>, dom: Dom, window: Range<usize>) {
+	/// Without a layout of the current model (a new model or rows discarded
+	/// since, the demand arriving before the next [`draw`]) it mounts
+	/// nothing and leaves the layout due: rows are never read off a layout
+	/// of another revision.
+	fn sync_rows(&mut self, ui: &mut stencil_ui::Document, dom: Dom, window: Range<usize>) {
 		let look = Look { tab: self.tab, wrap: self.wrap.unwrap_or(true) };
-		let wanted = &self.layout[window.clone()];
-		let was: Vec<NodeId> = self.rows.iter().map(|&(_, el)| el).collect();
+		let Some(lines) = self.epoch.and_then(|epoch| self.layout.get(epoch)) else {
+			self.stale = true;
+			return;
+		};
+		let band = ui.item_band(dom.body, window.clone());
+		let wanted = || band.indices().map(|i| lines[i]);
 		let mut kept: HashMap<Line, NodeId> = std::mem::take(&mut self.rows).into_iter().collect();
-		let reused: Vec<Option<NodeId>> = wanted.iter().map(|l| kept.remove(l)).collect();
+		let reused: Vec<Option<NodeId>> = wanted().map(|l| kept.remove(&l)).collect();
 		let m = &mut self.model;
 		// Gone before any row is built: a line a new row draws may have been
 		// drawn by one of these.
@@ -802,16 +823,38 @@ impl DiffState {
 			}
 			ui.remove(el);
 		}
-		let els: Vec<NodeId> = wanted
-			.iter()
+		let els: Vec<NodeId> = wanted()
 			.zip(reused)
-			.map(|(&l, el)| el.unwrap_or_else(|| build_row(ui, m, l, look)))
+			.map(|(l, el)| el.unwrap_or_else(|| build_row(ui, m, l, look)))
 			.collect();
-		if els != was || ui.mounted_items(dom.body) != window {
-			code::place(ui, dom.body, &els);
-			ui.set_mounted_items(dom.body, window.start, &els);
+		band.place(ui, &els);
+		for i in ui.missing_item_texts(dom.body) {
+			let text = match lines[i] {
+				Line::Empty => Rc::from(tr!("diff.no_changes").as_ref()),
+				Line::Header(h) => Rc::from(format!("{}{}", m.headers[h], m.heads[h])),
+				Line::Sep(h) if !m.headers.is_empty() => {
+					Rc::from(format!("⋯  {}", tr!("work_review_patch.lines", count = m.gaps[h])))
+				},
+				Line::Sep(_) => {
+					ui.exclude_item_from_copy(dom.body, i);
+					continue;
+				},
+				Line::One(_, side, k) => Rc::from(code::drawn(&m.sides[side][k].text)),
+				Line::ReviewCtx(_, k) => Rc::from(code::drawn(&m.sides[1][k].text)),
+				Line::Pair(_, a, b) => match (a, b) {
+					(Some(a), Some(b)) => Rc::from(format!(
+						"{}\n{}",
+						code::drawn(&m.sides[0][a].text),
+						code::drawn(&m.sides[1][b].text)
+					)),
+					(Some(a), None) => Rc::from(code::drawn(&m.sides[0][a].text)),
+					(None, Some(b)) => Rc::from(code::drawn(&m.sides[1][b].text)),
+					(None, None) => Rc::from(""),
+				},
+			};
+			ui.set_item_text(dom.body, i, text, false);
 		}
-		self.rows = wanted.iter().copied().zip(els).collect();
+		self.rows = wanted().zip(els).collect();
 		self.window = window;
 	}
 }
@@ -821,7 +864,7 @@ impl Lit for DiffState {
 		&mut self.hl
 	}
 
-	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, stream: usize, line: usize, spans: Spans) {
+	fn land(&mut self, ui: &mut Document, stream: usize, line: usize, spans: Spans) {
 		let Some(l) = self
 			.model
 			.sides
@@ -841,7 +884,7 @@ impl Lit for DiffState {
 }
 
 /// Appends a `tag` with `class` to `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut stencil_ui::Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	ui.append(parent, e);
@@ -849,7 +892,7 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 }
 
 /// Mounts the fixed elements into `root`.
-fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Dom {
+fn build(ui: &mut Document, root: NodeId) -> Dom {
 	let body = el(ui, root, Tag::Div, "sf-diff-body");
 	Dom { body }
 }
@@ -866,7 +909,7 @@ struct Look {
 
 /// One aligned number cell, left blank when the line exists only on the other
 /// side.
-fn gutter<A: 'static>(ui: &mut Ui<A>, row: NodeId, num: Option<usize>) -> NodeId {
+fn gutter(ui: &mut stencil_ui::Document, row: NodeId, num: Option<usize>) -> NodeId {
 	let g = el(ui, row, Tag::Span, "sf-dg");
 	ui.set_attr(g, "aria-hidden", "true");
 	if let Some(n) = num {
@@ -884,8 +927,8 @@ enum Gutters {
 }
 
 /// Draws the line's numbers, marker and text, returning its retained cells.
-fn cells<A: 'static>(
-	ui: &mut Ui<A>,
+fn cells(
+	ui: &mut stencil_ui::Document,
 	row: NodeId,
 	marker: &str,
 	line: &SideLine,
@@ -948,16 +991,11 @@ fn indent(text: &str, tab: usize) -> Option<(usize, usize)> {
 
 /// The fold row between two hunks: `⋯ N unchanged lines` (just `⋯` when the
 /// gap is unknown or empty), and the enclosing function on the right.
-fn sep<A: 'static>(ui: &mut Ui<A>, gap: usize, head: &str) -> NodeId {
+fn sep(ui: &mut stencil_ui::Document, gap: usize, head: &str) -> NodeId {
 	let row = ui.create(Tag::Div);
 	ui.add_class(row, "sf-dsep");
 	ui.set_attr(row, "aria-hidden", "true");
-	let label = match gap {
-		0 => String::from("⋯"),
-		1 => String::from("⋯ 1 unchanged line"),
-		n => tr!("diff.unchanged_lines", count = n),
-	};
-	ui.append_text(row, &label);
+	ui.append_text(row, &gap_label(gap));
 	if !head.is_empty() {
 		let f = el(ui, row, Tag::Span, "fn");
 		ui.append_text(f, head);
@@ -965,9 +1003,17 @@ fn sep<A: 'static>(ui: &mut Ui<A>, gap: usize, head: &str) -> NodeId {
 	row
 }
 
+fn gap_label(gap: usize) -> String {
+	match gap {
+		0 => String::from("⋯"),
+		1 => String::from("⋯ 1 unchanged line"),
+		n => tr!("diff.unchanged_lines", count = n),
+	}
+}
+
 /// One side of a split row: `(side, line)` or the hatched empty side.
-fn half<A: 'static>(
-	ui: &mut Ui<A>,
+fn half(
+	ui: &mut stencil_ui::Document,
 	row: NodeId,
 	model: &mut Model,
 	at: Option<(usize, usize)>,
@@ -1061,36 +1107,39 @@ fn lines(model: &Model, split: bool) -> Vec<Line> {
 	} else {
 		layout::unified(&input)
 	};
+	// The layout only names rows of its input, each as what it is; a visual
+	// row that names none (or none of that shape) draws nothing rather than
+	// a line of another row.
 	layout
 		.vis
 		.into_iter()
-		.map(|vis| match vis {
-			Vis::Hunk { row, .. } => match rows[row] {
-				Row::Sep(k) => Line::Sep(k),
-				Row::Header(k) => Line::Header(k),
-				_ => unreachable!("hunk visual row must reference a separator"),
+		.filter_map(|vis| match vis {
+			Vis::Hunk { row, .. } => match rows.get(row)? {
+				&Row::Sep(k) => Some(Line::Sep(k)),
+				&Row::Header(k) => Some(Line::Header(k)),
+				_ => None,
 			},
-			Vis::Line { row, side } => match (rows[row], side) {
-				(Row::Ctx(o, n), _) if !model.headers.is_empty() => Line::ReviewCtx(o, n),
-				(Row::Ctx(_, n), _) => Line::One("ctx", 1, n),
-				(Row::Change(Some(o), _), Side::Old) => Line::One("del", 0, o),
-				(Row::Change(_, Some(n)), Side::New) => Line::One("add", 1, n),
-				_ => unreachable!("line visual row must reference a present side"),
+			Vis::Line { row, side } => match (*rows.get(row)?, side) {
+				(Row::Ctx(o, n), _) if !model.headers.is_empty() => Some(Line::ReviewCtx(o, n)),
+				(Row::Ctx(_, n), _) => Some(Line::One("ctx", 1, n)),
+				(Row::Change(Some(o), _), Side::Old) => Some(Line::One("del", 0, o)),
+				(Row::Change(_, Some(n)), Side::New) => Some(Line::One("add", 1, n)),
+				_ => None,
 			},
-			Vis::Pair { row } => match rows[row] {
-				Row::Ctx(o, n) => Line::Pair(false, Some(o), Some(n)),
-				Row::Change(o, n) => Line::Pair(true, o, n),
-				Row::Sep(_) | Row::Header(_) => unreachable!("pair visual row must reference lines"),
+			Vis::Pair { row } => match *rows.get(row)? {
+				Row::Ctx(o, n) => Some(Line::Pair(false, Some(o), Some(n))),
+				Row::Change(o, n) => Some(Line::Pair(true, o, n)),
+				Row::Sep(_) | Row::Header(_) => None,
 			},
-			_ => unreachable!("surface input has no file, gap, or expandable context rows"),
+			_ => None,
 		})
 		.collect()
 }
 
 /// Builds the row drawing `line` (detached: [`DiffState::sync_rows`] places
 /// it), recording its cells on the lines it draws.
-fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) -> NodeId {
-	let row = |ui: &mut Ui<A>, class: &str| {
+fn build_row(ui: &mut stencil_ui::Document, m: &mut Model, line: Line, look: Look) -> NodeId {
+	let row = |ui: &mut stencil_ui::Document, class: &str| {
 		let r = ui.create(Tag::Div);
 		ui.add_class(r, class);
 		r
@@ -1156,12 +1205,20 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) 
 /// Takes the rows of the unified or split layout as the body's items and
 /// mounts the window the engine last wanted of them: rows still showing
 /// what they should ([`DiffState::renew`]) stay, the rest are built.
-fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
+fn draw(ui: &mut Document, s: &mut DiffState, dom: Dom, split: bool) {
+	if !s.stale && s.split == Some(split) {
+		return;
+	}
 	let mut layout = lines(&s.model, split);
 	if layout.is_empty() {
 		layout.push(Line::Empty);
 	}
-	s.layout = layout;
+	// A model drawn before it was given a revision gets an identity of its
+	// own, which no other model's layout can carry.
+	let epoch = *s
+		.epoch
+		.get_or_insert_with(|| EpochId::new(InstanceUid::fresh(), 0));
+	s.layout.set(epoch, layout);
 	s.sync_items(ui, dom.body);
 	s.split = Some(split);
 	s.stale = false;
@@ -1175,8 +1232,9 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 /// its row will be (viewport px) while it is not mounted: the host scrolls
 /// there and the rows follow the clip viewport as ever. `None` when the
 /// lines hold no occurrence.
-pub(crate) fn reveal_hit<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub(crate) fn reveal_hit(
+	cx: &mut Cx<'_>,
+	node: &Node,
 	m: &Mounted,
 	query: &Query,
 	nth: usize,
@@ -1185,7 +1243,7 @@ pub(crate) fn reveal_hit<A: HasUi>(
 	let body = s.dom?.body;
 	let (mut before, mut last) = (0, None);
 	let mut target = None;
-	'rows: for (at, line) in s.layout.iter().enumerate() {
+	'rows: for (at, line) in s.layout.get(cx.doc().node_epoch(node))?.iter().enumerate() {
 		for (side, i) in line.lines().into_iter().flatten() {
 			let n = query
 				.find_in(code::drawn(&s.model.sides[side][i].text))
@@ -1205,7 +1263,7 @@ pub(crate) fn reveal_hit<A: HasUi>(
 	if let Some(cells) = s.model.sides[side][i].cells {
 		return Some(Ok((cells.text, nth)));
 	}
-	let r = cx.ui.rect(body);
+	let r = cx.ui.rect(body).raw();
 	let top = cx.ui.item_top(body, at);
 	let h = cx.ui.item_extent(body, at).px;
 	Some(Err(gfx::Rect::from_origin_size(
@@ -1214,28 +1272,31 @@ pub(crate) fn reveal_hit<A: HasUi>(
 	)))
 }
 
-/// Shows layout `split` on the block (and draws it when due).
-fn show<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, dom: Dom, split: bool) {
-	if s.stale || s.split != Some(split) {
-		ui.toggle_class(root, "split", split);
-		draw(ui, s, dom, split);
-	}
+/// Builds or patches a `diff` node (see the module docs). What it derives
+/// is keyed by the node's revision ([`DiffState::epoch`]), not by why it is
+/// called.
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
+	sync(cx, node, m);
 }
 
-/// Builds or patches a `diff` node (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+/// Brings the model, look and layout up to the node's revision.
+fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
+	let epoch = cx.doc().node_epoch(node);
 	let p = Props(node.props());
 	let root = m.el;
 	let ui = &mut *cx.ui;
 	let s = m.state::<DiffState>();
 	let fresh = s.dom.is_none();
+	let new_revision = s.epoch != Some(epoch);
+	if !new_revision && !cx.st.look.force {
+		return;
+	}
+	s.epoch = Some(epoch);
+	s.stale |= new_revision;
 	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
 	cx.st.track_items(dom.body);
 	let (text, hunks) = (p.str("text"), p.get("hunks").filter(|h| h.is_array()));
-	let changed = text != s.source.0.as_deref() || hunks != s.source.1.as_ref();
+	let changed = new_revision && (text != s.source.0.as_deref() || hunks != s.source.1.as_ref());
 	if changed {
 		let source: Source = (text.map(str::to_owned), hunks.cloned());
 		let (parsed, hunks) = match &source {
@@ -1320,20 +1381,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let gutter = code::digits(s.model.max_num()) as f32 * cx.env.cell.w;
 	ui.style(dom.body)
 		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
-	let mode = match p.str("mode") {
+	s.mode = match p.str("mode") {
 		Some("unified") => Some(false),
 		Some("split") => Some(true),
 		// Absent or `auto`: the user's Edits setting (Env::split_diffs).
 		_ => (!cx.env.split_diffs).then_some(false),
 	};
-	s.auto = mode.is_none();
-	// `auto` decides in `fit`, once the width is known.
-	if let Some(split) = mode.or_else(|| s.split.filter(|_| s.auto)) {
-		show(ui, root, s, dom, split);
+	ui.toggle_class(root, "auto", s.mode.is_none());
+	ui.toggle_class(root, "split", s.mode == Some(true));
+	// Auto needs the body's resolved style, not the previous row layout.
+	if let Some(split) = s.mode {
+		draw(ui, s, dom, split);
 	}
-	// The engine picks the wanted rows after every layout: follow them
-	// whenever they or their extents move, the wrap width with the body's
-	// box and, `auto`, the layout with the width.
+	// Follow the engine's wanted rows, their extents and the wrap width.
 	m.fit =
 		Some(FitWhen { resize: true, box_size: true, items: Some(dom.body), ..FitWhen::default() });
 	if fresh {
@@ -1345,7 +1405,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		});
 	}
 	if let Some(epoch) = started {
-		code::poll::<A, DiffState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
+		code::poll::<DiffState>(cx.ui, Rc::downgrade(cx.rc), root, node.id().to_owned(), epoch);
 	}
 }
 
@@ -1364,7 +1424,7 @@ fn width(text: &str, tab: usize) -> usize {
 /// shifts every row's text by the same offset, up to the widest line's end.
 /// A sideways scroll the lines cannot take (at either end) is left alone, so
 /// it can become a back / forward swipe; a vertical one scrolls as ever.
-fn pan<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, ev: &mut Event) {
+fn pan(ui: &mut Document, root: NodeId, s: &mut DiffState, ev: &mut Event) {
 	if s.wrap != Some(false) {
 		return;
 	}
@@ -1403,6 +1463,75 @@ fn pan<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, ev: &mut Eve
 	ui.style(root).var("--sf-dx", Length::Px(x));
 }
 
+/// Mount an immutable unified patch in an ordinary document, without a protocol
+/// node.
+pub fn mount_patch(
+	ui: &mut Document,
+	root: NodeId,
+	source: &str,
+	font: u16,
+	size: gfx::Size,
+	tab: u8,
+) {
+	use std::cell::RefCell;
+	let patch = parse(source);
+	let dom = build(ui, root);
+	let (cell, line) = (size.w, size.h);
+	let tab = tab.max(1);
+	ui.add_class(root, "sf-region");
+	ui.add_class(root, "sf-diff");
+	ui.style(root)
+		.var("--sf-fs", Length::Px(f32::from(font)))
+		.var("--sf-cw", Length::Px(cell))
+		.var("--sf-lh", Length::Px(line))
+		.var("--sf-tab", tab.to_string().as_str());
+	let model = Model::of(&patch.hunks);
+	let hl = patch.path.map(|path| model.highlight(Grammar::Path(path)));
+	let mut s = DiffState {
+		dom: Some(dom),
+		model,
+		hl,
+		cell,
+		tab: usize::from(tab),
+		wrap: Some(true),
+		geometry: Geometry { cell, line, width: 0.0, sep: SEP_MARGINS },
+		epoch: Some(EpochId::new(InstanceUid::fresh(), 0)),
+		..Default::default()
+	};
+	ui.style(dom.body)
+		.var("--sf-gw", Length::Px(code::digits(s.model.max_num()) as f32 * cell));
+	draw(ui, &mut s, dom, false);
+	let state = Rc::new(RefCell::new(s));
+	let rows = state.clone();
+	ui.on_item_demand(dom.body, move |doc, _| {
+		let mut s = rows.borrow_mut();
+		let width = doc.box_size(dom.body).w;
+		if width > 0.0 {
+			s.set_geometry(doc, dom.body, Geometry { cell, line, width, sep: SEP_MARGINS });
+		}
+		let window = s.window_wanted(doc, dom.body);
+		if window != s.window || doc.items_pending(dom.body) {
+			s.sync_rows(doc, dom, window);
+		}
+	});
+	// Demand belongs to the container. A pending syntax job does not keep a
+	// detached patch (or its text) alive.
+	let epoch = state
+		.borrow()
+		.hl
+		.as_ref()
+		.filter(|h| h.running())
+		.map(Hl::generation);
+	if let Some(epoch) = epoch {
+		let weak = Rc::downgrade(&state);
+		ui.on_refresh(move |doc| {
+			weak
+				.upgrade()
+				.is_none_or(|s| !code::step(doc, &mut *s.borrow_mut(), epoch))
+		});
+	}
+}
+
 /// A frozen patch in a local review. It shares the transcript's word
 /// emphasis, hunk layout and virtual rows, but never looks up a program node.
 pub(crate) struct RecordedDiff {
@@ -1416,21 +1545,34 @@ pub(crate) struct RecordedDiff {
 
 impl RecordedDiff {
 	/// Mounts a persistent row container, even while the selected file is empty.
-	pub(crate) fn new<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId) -> Self {
+	pub(crate) fn new(cx: &mut Cx<'_>, root: NodeId) -> Self {
 		let dom = build(cx.ui, root);
 		cx.st.track_items(dom.body);
 		Self {
 			root,
 			dom,
-			data: DiffState { dom: Some(dom), wrap: Some(true), ..Default::default() },
+			data: DiffState {
+				dom: Some(dom),
+				wrap: Some(true),
+				epoch: Some(EpochId::new(InstanceUid::fresh(), 0)),
+				..Default::default()
+			},
 			anchors: Vec::new(),
 		}
 	}
 
 	/// Replaces only the selected file's model; no other file mounts rows.
-	pub(crate) fn select<A: 'static>(&mut self, ui: &mut Ui<A>, path: &str, hunks: &[Hunk]) {
+	pub(crate) fn select(&mut self, ui: &mut Document, path: &str, hunks: &[Hunk]) {
 		let s = &mut self.data;
 		s.discard(ui);
+		// The next revision of this review's model; a fresh identity when
+		// there is none to follow (or the sequence ran out), so the old
+		// layout can never index the new model.
+		s.epoch = Some(
+			s.epoch
+				.and_then(EpochId::next)
+				.unwrap_or_else(|| EpochId::new(InstanceUid::fresh(), 0)),
+		);
 		s.layout.clear();
 		self.anchors.clear();
 		s.model = Model::build(hunks, true);
@@ -1451,7 +1593,7 @@ impl RecordedDiff {
 		self.data.model.current
 	}
 
-	fn current_hunk<A: 'static>(&mut self, ui: &mut Ui<A>, hunk: usize) {
+	fn current_hunk(&mut self, ui: &mut Document, hunk: usize) {
 		let old = self.current();
 		if hunk != old {
 			if let Some(el) = self
@@ -1472,7 +1614,7 @@ impl RecordedDiff {
 		}
 	}
 
-	pub(crate) fn jump<A: 'static>(&mut self, ui: &mut Ui<A>, viewport: NodeId, hunk: usize) {
+	pub(crate) fn jump(&mut self, ui: &mut Document, viewport: NodeId, hunk: usize) {
 		if let Some(&row) = self.anchors.get(hunk) {
 			self.current_hunk(ui, hunk);
 			// sf-diff clips its rounded transcript frame. It isn't the review's
@@ -1482,7 +1624,7 @@ impl RecordedDiff {
 		}
 	}
 
-	pub(crate) fn follow_scroll<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn follow_scroll(&mut self, ui: &mut Document) {
 		if !self.anchors.is_empty() {
 			let row = ui.visible_items(self.dom.body).start;
 			self.current_hunk(
@@ -1500,22 +1642,23 @@ impl RecordedDiff {
 		self.anchors.extend(
 			self
 				.data
-				.layout
+				.lines()
 				.iter()
 				.enumerate()
 				.filter_map(|(i, row)| matches!(row, Line::Header(_)).then_some(i)),
 		);
 	}
 
-	pub(crate) fn set_layout<A: 'static>(&mut self, ui: &mut Ui<A>, split: bool) {
-		show(ui, self.root, &mut self.data, self.dom, split);
+	pub(crate) fn set_layout(&mut self, ui: &mut Document, split: bool) {
+		ui.toggle_class(self.root, "split", split);
+		draw(ui, &mut self.data, self.dom, split);
 		self.index_hunks();
 	}
 
 	/// Follows the selected layout and the viewport; spans land on the same
 	/// virtual rows as in the transcript, even if a line was offscreen when
 	/// lexed.
-	pub(crate) fn fit<A: HasUi>(&mut self, cx: &mut Cx<'_, A>, split: bool) {
+	pub(crate) fn fit(&mut self, cx: &mut Cx<'_>, split: bool) {
 		let s = &mut self.data;
 		if s.model.rows.is_empty() {
 			return;
@@ -1535,7 +1678,7 @@ impl RecordedDiff {
 				.var("--sf-gw", Length::Px(gutter));
 		}
 		let layout_changed = s.stale || s.split != Some(split);
-		fit_rows(cx, self.root, s, self.dom, Some(split));
+		fit_rows(cx, s, self.dom, split);
 		if let Some(epoch) = s.hl.as_ref().filter(|h| h.running()).map(Hl::generation)
 			&& code::step(cx.ui, s, epoch)
 		{
@@ -1543,42 +1686,49 @@ impl RecordedDiff {
 			cx.ui.wake_at(now);
 		}
 		if layout_changed {
+			cx.ui.toggle_class(self.root, "split", split);
 			self.index_hunks();
 		}
 	}
 }
 
-/// `mode:auto`: split when the block is wider than [`SPLIT_CELLS`] cells.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
-	let root = m.el;
+/// Split pairs and unified lines have different item identities, order and
+/// extents. Project the body's CSS layout into the virtual row model.
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
+	// A fit before the walk drew this revision (the host laid out a frame
+	// the sync has not reached) takes the model first: the rows it fits
+	// are never those of an older revision.
+	if m
+		.get::<DiffState>()
+		.is_none_or(|s| s.epoch != Some(cx.doc().node_epoch(node)))
+	{
+		sync(cx, node, m);
+	}
 	let s = m.state::<DiffState>();
 	let Some(dom) = s.dom else {
 		return;
 	};
-	let mode = if s.auto { None } else { s.split };
-	fit_rows(cx, root, s, dom, mode);
+	let split = s.mode.unwrap_or_else(|| {
+		cx.ui
+			.node(dom.body)
+			.style()
+			.computed
+			.var("--sf-diff-layout")
+			.is_some_and(|layout| layout.trim() == "split")
+	});
+	fit_rows(cx, s, dom, split);
 }
 
-fn fit_rows<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	root: NodeId,
-	s: &mut DiffState,
-	dom: Dom,
-	mode: Option<bool>,
-) {
+fn fit_rows(cx: &mut Cx<'_>, s: &mut DiffState, dom: Dom, split: bool) {
 	let width = cx.ui.client_size(dom.body).w;
 	if width > 0.0 {
 		let wrap = s.wrap.unwrap_or(true);
 		s.set_geometry(cx.ui, dom.body, geometry(cx.st, cx.env.cell.w, width, wrap));
 	}
-	let split =
-		mode.unwrap_or_else(|| cx.ui.box_size(root).w / cx.env.cell.w.max(1.0) > SPLIT_CELLS);
-	show(cx.ui, root, s, dom, split);
-	if s.split.is_some() && !s.stale {
-		let window = s.window_wanted(cx.ui, dom.body);
-		if window != s.window || cx.ui.mounted_items(dom.body) != window {
-			s.sync_rows(cx.ui, dom, window);
-		}
+	draw(cx.ui, s, dom, split);
+	let window = s.window_wanted(cx.ui, dom.body);
+	if window != s.window || cx.ui.items_pending(dom.body) {
+		s.sync_rows(cx.ui, dom, window);
 	}
 	if cx.ui.items_pending(dom.body) {
 		let now = cx.ui.now;
@@ -1794,5 +1944,31 @@ mod tests {
 		assert_eq!(&"return bar(a, b);"[new[0].clone()], "bar");
 		assert_eq!(emphasis("alpha beta", "gamma delta"), None);
 		assert_eq!(emphasis("same", "same"), None);
+	}
+
+	#[test]
+	fn rows_asked_for_before_a_new_models_layout_wait_for_it() {
+		let mut ui = Document::new();
+		let root = ui.create(Tag::Div);
+		let page = ui.body();
+		ui.append(page, root);
+		let dom = build(&mut ui, root);
+		let mut s = DiffState { dom: Some(dom), wrap: Some(true), ..Default::default() };
+		s.renew(&mut ui, Model::of(&parse("-a\n+b\n c\n").hunks));
+		draw(&mut ui, &mut s, dom, false);
+		let drawn = s.lines().len();
+		assert!(drawn > 0 && !s.stale, "the first model is laid out");
+		// The next revision's model is taken, its layout not drawn yet: a
+		// redraw cut short before the rows it derives exist.
+		s.epoch = s.epoch.and_then(EpochId::next);
+		s.renew(&mut ui, Model::of(&parse("-a\n+b\n+d\n c\n e\n").hunks));
+		assert!(s.lines().is_empty(), "the old layout indexes no line of the new model");
+		// The engine asks for the rows it had: none are read off the old
+		// layout, and the layout stays due.
+		s.sync_rows(&mut ui, dom, 0..drawn);
+		assert!(s.rows.is_empty() && s.stale);
+		draw(&mut ui, &mut s, dom, false);
+		assert!(!s.stale);
+		assert_eq!(s.lines().len(), super::lines(&s.model, false).len().max(1));
 	}
 }

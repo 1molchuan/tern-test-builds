@@ -48,7 +48,9 @@ but not defined with tern.block.define`.
 ```lua
 type BlockDef<S> = {
 	init: (cx: BlockCx, args: { string }, saved: any) -> S,
-	view: (state: S, cx: BlockCx) -> BlockView,
+	view: ((state: S, cx: BlockCx) -> BlockView)?,
+	model: ((state: S, cx: BlockCx) -> any)?,
+	unmount: ((state: S, cx: BlockCx) -> ())?,
 	title: ((state: S) -> string?)?,
 	key: ((state: S, key: Key, cx: BlockCx) -> boolean?)?,
 	event: ((state: S, ev: UiEvent, cx: BlockCx) -> ())?,
@@ -70,8 +72,10 @@ type BlockView = {
 | Field | Required | Called | Hook name |
 | --- | --- | --- | --- |
 | `init(cx, args, saved)` | yes | When the block starts, after a reload, and after a daemon restart | `<id>.init` |
-| `view(state, cx)` | yes | After every handler and every `cx:render()` | `<id>.view` |
-| `title(state)` | no | After every `view` | `<id>.title` |
+| `view(state, cx)` | without `ui` | After a handler or `cx:render()` updates the view | `<id>.view` |
+| `model(state, cx)` | with `ui` | Returns serializable data for the UI bundle, instead of `view` | `<id>.model` |
+| `unmount(state, cx)` | no | On close, exit or package reload | `<id>.unmount` |
+| `title(state)` | no | After rendering | `<id>.title` |
 | `key(state, key, cx)` | no | On each key press and paste; returns exactly `false` for a key that changed nothing | `<id>.key` |
 | `event(state, ev, cx)` | no | On each user event from the view's nodes | `<id>.event` |
 | `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes (without it, the block still re-renders) | `<id>.resize` |
@@ -130,8 +134,8 @@ toasted.
 **After every handler** (`init`, `key` unless it returned exactly `false`,
 `event`, `resize`, and a `cx:render()`), the worker:
 
-1. calls `view` and diffs the result against the last view it sent;
-2. sends one frame of changes when there are any;
+1. calls `view` and diffs its surface tree, or calls `model` for a UI bundle;
+2. sends changes to the replica when there are any;
 3. calls `title` and sends the title when it returned a string different
    from the last one sent (`nil` keeps the current title; before any title,
    the pane shows the manifest `title`);

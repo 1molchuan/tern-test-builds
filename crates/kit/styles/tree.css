@@ -1,5 +1,7 @@
 /* docked tree (Tree, TreePane) and html.side-docked, kit-only */
 /* tree: 24px rows, 14px per level; --d is the node depth (inherited by its row and its children group) */
+/* Virtual lists mount flat rows directly, without a nested tree host. */
+@scope (.tree, .tree-pane, .tree-row) {
 .tree {
 	display: flex;
 	flex-direction: column;
@@ -236,13 +238,18 @@
 	flex: none;
 	padding: 0 10px 12px 6px;
 }
+}
 /* html.side-docked: no page sidebar, the panel keeps the 8px gutter; collapsing slides the pane out */
+@scope (html.side-docked) {
 html.side-docked {
 	--side: 8px;
 	#sidebar {
 		display: none;
 	}
 }
+}
+@scope (html.side-collapsed) {
 html.side-collapsed .tree-pane {
 	margin-left: calc(-1 * var(--tree-pane-w));
+}
 }

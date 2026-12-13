@@ -13,7 +13,7 @@
 
 use serde_json::json;
 use stencil_term::{Document, Kind, Node};
-use stencil_ui::{HasUi, Tag};
+use stencil_ui::Tag;
 
 use crate::{
 	Haptic,
@@ -29,14 +29,14 @@ const PARKED: &str = "omp.editor.ask.hidden";
 const LATER: &str = "Later";
 
 /// Marks an ask column for [`fit`] on the phone.
-pub fn mark<A: HasUi>(cx: &Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn mark(cx: &Cx<'_>, node: &Node, m: &mut Mounted) {
 	if cx.env.phone && node.kind() == Kind::Col && matches!(role(node), ASK | PARKED) {
 		m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
 	}
 }
 
 /// After layout: the open ask's grabber and Later.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &Mounted) {
 	if !cx.env.phone || node.kind() != Kind::Col || role(node) != ASK {
 		return;
 	}

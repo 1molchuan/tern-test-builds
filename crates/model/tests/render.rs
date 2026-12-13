@@ -130,7 +130,7 @@ fn staged(
 	state: &Arc<ModelState>,
 	rect: Rect,
 ) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	node.draw(&mut scene, rect, Radii::ZERO, model, view, state);
 	scene
 }
@@ -488,7 +488,7 @@ fn one_model_drawn_twice_in_a_frame_keeps_both_views() {
 	flipped.view *= flip;
 	flipped.clip *= flip;
 	let (left, right) = (Rect::new(0.0, 0.0, 32.0, 32.0), Rect::new(32.0, 0.0, 32.0, 32.0));
-	let mut both = Scene::new();
+	let mut both = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let studio = Arc::default();
 	ModelNode::new().draw(&mut both, left, Radii::ZERO, &model, &view(), &studio);
 	ModelNode::new().draw(&mut both, right, Radii::ZERO, &model, &flipped, &studio);
@@ -537,7 +537,7 @@ fn a_model_streaming_inside_an_opacity_layer_never_blanks() {
 		}
 		// The tail's text changes every other frame.
 		let text = (frame / 2 * 2) as f32;
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let other = stencil_gfx::Paint::Solid(GREEN);
 		scene.fill(Rect::new(frame as f32 % 60.0, 0.0, 4.0, 4.0), Radii::ZERO, &other);
 		let mut tail = stencil_gfx::Layer::new(Rect::new(0.0, 8.0, 64.0, 72.0));
@@ -585,7 +585,7 @@ fn alternating_window_and_snapshot_plans_keep_their_renders() {
 		format: stencil_gfx::ImageFormat::Rgba8Premul,
 		bytes:  vec![255; 48 * 48 * 4],
 	});
-	let mut with_image = Scene::new();
+	let mut with_image = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	with_image.image(figure, Radii::ZERO, stand_in, 1.0, stencil_gfx::Sampling::Linear);
 	let with_model = scene(&model, &view(), figure);
 	let passes = |renderer: &mut Renderer, scene: &Scene| {
@@ -627,7 +627,7 @@ fn renders_clip_to_their_radii_inside_offset_rects() {
 	)]);
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let rect = Rect::new(16.0, 16.0, 32.0, 32.0);
 	ModelNode::new().draw(&mut scene, rect, Radii::all(12.0), &model, &view(), &Arc::default());
 	let image = draw(&mut renderer, &gpu, &scene, 1.0);

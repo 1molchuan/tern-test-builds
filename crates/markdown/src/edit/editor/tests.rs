@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use stencil_textbuf::EditKind;
 use stencil_ui::{
-	BeforeInput, EditCommand, Key, KeyPress, Modifiers, NodeId, PointerButton, Tag, Ui,
+	BeforeInput, Document, EditCommand, Key, KeyPress, Modifiers, NodeId, PointerButton, Tag,
 	gfx::{Rect, Vec2},
 };
 
@@ -20,9 +20,6 @@ use crate::edit::{
 	view::PlainViews,
 };
 
-/// The test app.
-struct Host;
-
 /// The read-only renderer's sheets, which style the editor alike.
 const KIT_SHEETS: [(&str, &str); 2] = [
 	("doc.css", include_str!("../../../../theme-geist/styles/doc.css")),
@@ -32,14 +29,14 @@ const KIT_SHEETS: [(&str, &str); 2] = [
 /// An editor in a 600 × 800 px scroller.
 struct T {
 	/// The UI.
-	ui: Ui<Host>,
+	ui: Document,
 	/// The editor.
 	ed: Editor,
 }
 
 /// An editor of `src`, laid out.
 fn mount(src: &str) -> T {
-	let mut ui = Ui::<Host>::new();
+	let mut ui = Document::new();
 	for (name, css) in KIT_SHEETS {
 		ui.add_sheet(name, css);
 	}
@@ -75,19 +72,29 @@ fn shift() -> Modifiers {
 }
 
 impl T {
+	/// Present the input and run its post-layout scroll and IME work.
+	fn frame(&mut self) {
+		self.ui.begin_layout_batch();
+		self.ui.update(self.ui.now);
+		self.ui.finish_layout(|_| {});
+	}
+
 	/// Types `s` a character at a time.
 	fn type_text(&mut self, s: &str) {
 		for c in s.chars() {
 			let input = BeforeInput::Insert(c.to_string());
 			assert!(self.ed.before_input(&mut self.ui, &input, &mut PlainViews));
+			self.frame();
 		}
 	}
 
 	/// Runs editing command `c`.
 	fn cmd(&mut self, c: EditCommand) -> bool {
-		self
+		let handled = self
 			.ed
-			.before_input(&mut self.ui, &BeforeInput::Command(c), &mut PlainViews)
+			.before_input(&mut self.ui, &BeforeInput::Command(c), &mut PlainViews);
+		self.frame();
+		handled
 	}
 
 	/// Presses `key` as the platform delivers it: the key first, then (when
@@ -95,6 +102,7 @@ impl T {
 	fn press(&mut self, key: Key, mods: Modifiers) -> bool {
 		let press = KeyPress::new(key, mods);
 		if self.ed.key_down(&mut self.ui, &press, &mut PlainViews) {
+			self.frame();
 			return true;
 		}
 		let extend = mods.shift;
@@ -118,6 +126,7 @@ impl T {
 		self
 			.ed
 			.select_offsets(&mut self.ui, anchor, head, &mut PlainViews);
+		self.frame();
 	}
 
 	/// The selection.
@@ -161,7 +170,7 @@ impl T {
 
 	/// The first element under the editor with class `class`.
 	fn find_class(&self, class: &str) -> Option<NodeId> {
-		fn walk(ui: &Ui<Host>, id: NodeId, class: &str) -> Option<NodeId> {
+		fn walk(ui: &Document, id: NodeId, class: &str) -> Option<NodeId> {
 			if ui.node(id).tag().is_some() && ui.has_class(id, class) {
 				return Some(id);
 			}
@@ -172,7 +181,7 @@ impl T {
 
 	/// The first element under the editor with tag `tag`.
 	fn find_tag(&self, tag: Tag) -> Option<NodeId> {
-		fn walk(ui: &Ui<Host>, id: NodeId, tag: Tag) -> Option<NodeId> {
+		fn walk(ui: &Document, id: NodeId, tag: Tag) -> Option<NodeId> {
 			if ui.node(id).tag() == Some(tag) {
 				return Some(id);
 			}
@@ -184,7 +193,7 @@ impl T {
 	/// The center of element `id` (viewport px).
 	fn center(&mut self, id: NodeId) -> Vec2 {
 		self.ui.update(0.0);
-		let r: Rect = self.ui.rect_now(id);
+		let r: Rect = self.ui.rect_now(id).raw();
 		r.center()
 	}
 }
@@ -207,7 +216,7 @@ fn hash_space_makes_a_heading_and_backspace_gives_the_text_back() {
 	assert_eq!(typed[0].kind, EditKind::Insert);
 	assert_eq!(applied("", &typed[0]), "\\#");
 	assert_eq!(t.ed.text(), "\\#");
-	let paragraph_caret = t.ed.caret_rect(&mut t.ui).expect("a caret");
+	let paragraph_caret = t.ed.caret_rect(&t.ui).expect("a caret");
 
 	t.type_text(" ");
 	let outs = t.changes();
@@ -223,7 +232,7 @@ fn hash_space_makes_a_heading_and_backspace_gives_the_text_back() {
 	assert_eq!(t.ed.text(), "# ");
 	assert_eq!(t.shape(), "doc(heading)");
 	assert_eq!(t.sel(), Selection::cursor_at(1));
-	let heading_caret = t.ed.caret_rect(&mut t.ui).expect("a caret");
+	let heading_caret = t.ed.caret_rect(&t.ui).expect("a caret");
 	assert!(
 		heading_caret.h > paragraph_caret.h + 4.0,
 		"the empty heading's caret {heading_caret:?} is heading-tall (paragraph: \
@@ -405,21 +414,21 @@ fn line_and_word_motion_and_native_deletion() {
 fn visual_lines_of_a_wrapped_paragraph() {
 	let src = "word ".repeat(80);
 	let mut t = mount(src.trim_end());
-	let first = t.ed.caret_rect(&mut t.ui).expect("a caret");
+	let first = t.ed.caret_rect(&t.ui).expect("a caret");
 	assert!(t.cmd(EditCommand::MoveLineEnd { extend: false }));
 	let wrap = t.sel().head();
 	assert!(wrap > 1 && wrap < 400, "the first line ends before the paragraph does: {wrap}");
-	let end = t.ed.caret_rect(&mut t.ui).expect("a caret");
+	let end = t.ed.caret_rect(&t.ui).expect("a caret");
 	assert_eq!(end.y, first.y, "the line's end draws on that line");
 	assert!(end.x > first.x);
 	assert!(t.cmd(EditCommand::MoveLineStart { extend: false }));
 	assert_eq!(t.sel(), Selection::cursor_at(1));
 	assert!(t.press(Key::Down, Modifiers::default()));
-	let second = t.ed.caret_rect(&mut t.ui).expect("a caret");
+	let second = t.ed.caret_rect(&t.ui).expect("a caret");
 	assert!(second.y > first.y, "↓ stays in the paragraph, a line down");
 	assert!(t.cmd(EditCommand::MoveLineStart { extend: false }));
 	assert_eq!(t.sel(), Selection::cursor_at(wrap), "the second line starts at the wrap");
-	assert_eq!(t.ed.caret_rect(&mut t.ui).map(|r| r.y), Some(second.y));
+	assert_eq!(t.ed.caret_rect(&t.ui).map(|r| r.y), Some(second.y));
 	assert!(t.press(Key::Up, Modifiers::default()));
 	assert_eq!(t.sel(), Selection::cursor_at(1));
 }
@@ -433,17 +442,14 @@ fn motion_scrolls_the_caret_into_view() {
 	let mut t = mount(&src);
 	assert!(t.cmd(EditCommand::MoveDocEnd { extend: false }));
 	let target = t.ed.scroll_target().expect("scrolled");
-	let caret = t
-		.ed
-		.caret_rect(&mut t.ui)
-		.expect("laid out after scrolling");
+	let caret = t.ed.caret_rect(&t.ui).expect("laid out after scrolling");
 	assert_eq!(target, caret);
 	assert!(caret.y >= 0.0 && caret.bottom() <= 800.0, "{caret:?} is in the scroller");
 	let end = t.sel().head();
 	assert!(t.cmd(EditCommand::PageUp { extend: false }));
 	let up = t.sel().head();
 	assert!(up < end, "page up moves the caret up");
-	let caret = t.ed.caret_rect(&mut t.ui).expect("laid out");
+	let caret = t.ed.caret_rect(&t.ui).expect("laid out");
 	assert!(caret.y >= 0.0 && caret.bottom() <= 800.0, "{caret:?} is in the scroller");
 	assert!(t.cmd(EditCommand::MoveDocStart { extend: true }));
 	assert_eq!(t.sel(), Selection::text(up, 1));
@@ -492,15 +498,15 @@ fn clicks_place_the_caret_select_words_and_blocks() {
 	let mut t = mount("one two three\n\nnext\n");
 	let p = t.find_tag(Tag::P).expect("a paragraph");
 	t.ui.update(0.0);
-	let r = t.ui.rect_now(p);
-	let caret = t.ed.coords_at_pos(&mut t.ui, 6, 1).expect("laid out");
+	let r = t.ui.rect_now(p).raw();
+	let caret = t.ed.coords_at_pos(&t.ui, 6, 1).expect("laid out");
 	assert!(t.click(caret.x, caret.y + caret.h / 2.0, 1, Modifiers::default()));
 	assert_eq!(t.sel(), Selection::cursor_at(6));
 	assert!(t.click(caret.x, caret.y + caret.h / 2.0, 2, Modifiers::default()));
 	assert_eq!(t.sel(), Selection::text(5, 8), "the word `two`");
 	assert!(t.click(caret.x, caret.y + caret.h / 2.0, 3, Modifiers::default()));
 	assert_eq!(t.sel(), Selection::text(1, 14), "the paragraph's whole text");
-	let end = t.ed.coords_at_pos(&mut t.ui, 20, 1).expect("laid out");
+	let end = t.ed.coords_at_pos(&t.ui, 20, 1).expect("laid out");
 	assert!(t.click(caret.x, caret.y + caret.h / 2.0, 1, Modifiers::default()));
 	assert!(t.click(end.x, end.y + end.h / 2.0, 1, shift()));
 	assert_eq!(t.sel(), Selection::text(6, 20), "⇧-click extends");
@@ -512,8 +518,8 @@ fn clicks_place_the_caret_select_words_and_blocks() {
 #[test]
 fn a_drag_selects() {
 	let mut t = mount("one two three\n");
-	let a = t.ed.coords_at_pos(&mut t.ui, 2, 1).expect("laid out");
-	let b = t.ed.coords_at_pos(&mut t.ui, 9, 1).expect("laid out");
+	let a = t.ed.coords_at_pos(&t.ui, 2, 1).expect("laid out");
+	let b = t.ed.coords_at_pos(&t.ui, 9, 1).expect("laid out");
 	t.ui.update(0.0);
 	let ui = &mut t.ui;
 	assert!(t.ed.pointer_down(
@@ -569,7 +575,7 @@ fn composition_shows_preedit_then_commits_and_runs_rules() {
 	assert_eq!(t.ed.text(), "", "the document holds no marked text");
 	let preedit = t.ed.preedit().expect("composing");
 	assert_eq!((preedit.text.as_str(), preedit.pos), ("にほ", 1));
-	assert!(t.ed.caret_rect(&mut t.ui).is_some(), "the marked text shows at the caret");
+	assert!(t.ed.caret_rect(&t.ui).is_some(), "the marked text shows at the caret");
 	assert!(t.changes().is_empty());
 	t.type_text("日本");
 	assert!(t.ed.preedit().is_none());
@@ -597,7 +603,7 @@ fn a_command_run_while_composing_keeps_the_composition_at_the_caret() {
 	assert!(t.cmd(EditCommand::DeleteToLineStart));
 	let pos = t.ed.preedit().expect("still composing").pos;
 	assert_eq!(pos, t.sel().head(), "the marked text moved with the caret");
-	assert!(t.ed.coords_at_pos(&mut t.ui, pos, 1).is_some());
+	assert!(t.ed.coords_at_pos(&t.ui, pos, 1).is_some());
 }
 
 #[test]
@@ -729,25 +735,23 @@ fn space_trigger_checks_the_preceding_text_node() {
 fn slash_opens_filters_and_exits() {
 	let mut t = mount("");
 	t.type_text("/");
-	let events = t.ed.take_events();
-	assert!(
-		events.contains(&EditorEvent::Trigger {
-			id:    "slash".into(),
-			range: 1..2,
-			query: String::new(),
-		}),
-		"{events:?}"
-	);
+	let event = |events: Vec<EditorEvent>, value: &str| {
+		events
+			.into_iter()
+			.find_map(|e| match e {
+				EditorEvent::Trigger { id, range, query } if id == "slash" && query == value => {
+					Some(range)
+				},
+				_ => None,
+			})
+			.expect("slash trigger")
+	};
+	let first = event(t.ed.take_events(), "");
+	assert_eq!(first.resolve(&t.ed), Some(1..2));
 	t.type_text("he");
-	let events = t.ed.take_events();
-	assert!(
-		events.contains(&EditorEvent::Trigger {
-			id:    "slash".into(),
-			range: 1..4,
-			query: "he".to_owned(),
-		}),
-		"{events:?}"
-	);
+	assert_eq!(first.resolve(&t.ed), None, "a delayed menu choice no longer owns these bytes");
+	let current = event(t.ed.take_events(), "he");
+	assert_eq!(current.resolve(&t.ed), Some(1..4));
 	assert!(t.press(Key::Escape, Modifiers::default()));
 	assert!(
 		t.ed
@@ -772,11 +776,8 @@ fn slash_opens_filters_and_exits() {
 			.any(|e| matches!(e, EditorEvent::Trigger { .. }))
 	);
 	t.type_text(" /");
-	assert!(t.ed.take_events().contains(&EditorEvent::Trigger {
-		id:    "slash".into(),
-		range: 4..5,
-		query: String::new(),
-	}));
+	let next = event(t.ed.take_events(), "");
+	assert_eq!(next.resolve(&t.ed), Some(4..5));
 	// Leaving the range exits.
 	assert!(t.press(Key::Left, Modifiers::default()));
 	assert!(t.press(Key::Left, Modifiers::default()));
@@ -792,15 +793,15 @@ fn backspace_deletes_picked_blocks() {
 	let mut t = mount("- a\n- b\n\nc\n\nd\n");
 	// A press left of an item selects that item; ⌫ removes it.
 	t.ui.update(0.0);
-	let left = t.ui.rect_now(t.ed.root()).x - 10.0;
-	let at = t.ed.coords_at_pos(&mut t.ui, 8, 1).expect("laid out");
+	let left = t.ui.rect_now(t.ed.root()).raw().x - 10.0;
+	let at = t.ed.coords_at_pos(&t.ui, 8, 1).expect("laid out");
 	assert!(t.click(left, at.y + at.h / 2.0, 1, Modifiers::default()));
 	assert_eq!(t.sel(), Selection::Node { from: 6, to: 11 }, "the second item");
 	assert!(t.press(Key::Backspace, Modifiers::default()));
 	assert_eq!(t.ed.text(), "- a\n\nc\n\nd\n");
 	t.assert_round_trips();
 	// ⇧↓ grows it over whole blocks; the edit command deletes them all.
-	let at = t.ed.coords_at_pos(&mut t.ui, 8, 1).expect("laid out");
+	let at = t.ed.coords_at_pos(&t.ui, 8, 1).expect("laid out");
 	assert!(t.click(left, at.y + at.h / 2.0, 1, Modifiers::default()));
 	assert!(t.press(Key::Down, shift()));
 	assert!(t.cmd(EditCommand::DeleteBackward));

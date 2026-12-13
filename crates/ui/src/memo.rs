@@ -262,8 +262,8 @@ pub fn leaving(doc: &mut Document, id: NodeId) {
 	if let Some(spot) = locate(doc, id, &mut indices, !item) {
 		snapshot(doc, spot, !item);
 	} else if let Some(v) = doc.virtuals.get(&id) {
-		// clear_children on a top-level container keeps its logical model:
-		// capture each mounted item's metadata before taking the children.
+		// Taking every child of a top-level container keeps its logical
+		// model: capture each mounted item's metadata before they go.
 		let roots: SmallVec<[Spot; 8]> = doc
 			.children(id)
 			.iter()
@@ -532,13 +532,13 @@ mod tests {
 		let mut doc = Document::new();
 		let body = doc.body();
 		let outer = element(&mut doc, body);
-		doc.sync_items(outer, [(7, 10)], |_, _| 100.0);
+		doc.sync_items(outer, crate::ItemSelection::Mount, [(7, 10)], |_, _| 100.0);
 		let item = element(&mut doc, outer);
 		let before = element(&mut doc, item);
 		doc.nodes[before].visibility.auto = true;
 		doc.nodes[before].visibility.remembered = Some(stencil_math::Size::new(80.0, 20.0));
 		let list = element(&mut doc, item);
-		doc.sync_items(list, (0..len).map(|key| (key, 0)), |_, _| 10.0);
+		doc.sync_items(list, crate::ItemSelection::Mount, (0..len).map(|key| (key, 0)), |_, _| 10.0);
 		let row = element(&mut doc, list);
 		doc.nodes[row].visibility.auto = true;
 		doc.nodes[row].visibility.remembered = Some(stencil_math::Size::new(80.0, 80.0));
@@ -567,9 +567,12 @@ mod tests {
 		let row = element(doc, list);
 		doc.nodes[row].visibility.auto = true;
 		super::arrived(doc, row);
-		doc.sync_items(list, (0..len).map(|key| (key, if key == 0 { stamp } else { 0 })), |_, _| {
-			10.0
-		});
+		doc.sync_items(
+			list,
+			crate::ItemSelection::Mount,
+			(0..len).map(|key| (key, if key == 0 { stamp } else { 0 })),
+			|_, _| 10.0,
+		);
 		doc.set_mounted_items(list, 0, &[row]);
 		doc.append(outer, item);
 		doc.set_mounted_items(outer, 0, &[item]);
@@ -637,7 +640,7 @@ mod tests {
 	fn removing_an_item_preserves_the_measured_extent_two_lists_deep() {
 		let (mut doc, outer, item, _, _, row) = nested(4);
 		let inner = element(&mut doc, row);
-		doc.sync_items(inner, [(99, 0)], |_, _| 12.0);
+		doc.sync_items(inner, crate::ItemSelection::Mount, [(99, 0)], |_, _| 12.0);
 		let mut measured = Extents::default();
 		measured.sync([(99, 0)], |_, _| 12.0);
 		measured.record(&99, 147.0, 0.0);
@@ -646,7 +649,7 @@ mod tests {
 		doc.remove(item);
 		let (_, _, row) = remount(&mut doc, outer, 4, 0);
 		let inner = element(&mut doc, row);
-		doc.sync_items(inner, [(99, 0)], |_, _| 12.0);
+		doc.sync_items(inner, crate::ItemSelection::Mount, [(99, 0)], |_, _| 12.0);
 		super::restore(&mut doc);
 		assert_eq!(model(&doc, inner).extent(0), 147.0);
 	}
@@ -658,7 +661,8 @@ mod tests {
 		let (_, list, row) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
 		assert_eq!(doc.nodes[row].visibility.remembered, Some(stencil_math::Size::new(80.0, 80.0)));
-		doc.clear_children(outer);
+		let item = doc.parent(list).expect("remounted item under the window");
+		doc.remove(item);
 		let (_, list, _) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
 		assert!(model(&doc, list).exact(0));
@@ -681,7 +685,7 @@ mod tests {
 	fn changed_enclosing_content_does_not_lend_a_model_to_a_replacement_list() {
 		let (mut doc, outer, item, ..) = nested(4);
 		doc.remove(item);
-		doc.sync_items(outer, [(7, 11)], |_, _| 100.0);
+		doc.sync_items(outer, crate::ItemSelection::Mount, [(7, 11)], |_, _| 100.0);
 		assert!(doc.memos.items[&outer].is_empty());
 		let (_, list, row) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 10.0);
@@ -704,10 +708,10 @@ mod tests {
 	fn logical_deletion_prunes_nested_retention_before_the_container_unmounts() {
 		let (mut doc, outer, item, _, list, row) = nested(4);
 		let deeper = element(&mut doc, row);
-		doc.sync_items(deeper, [(99, 0)], |_, _| 12.0);
+		doc.sync_items(deeper, crate::ItemSelection::Mount, [(99, 0)], |_, _| 12.0);
 		doc.remove(deeper);
 		assert_eq!(doc.memos.items[&list][&0].lists.len(), 1);
-		doc.sync_items(list, (1..4).map(|key| (key, 0)), |_, _| 10.0);
+		doc.sync_items(list, crate::ItemSelection::Mount, (1..4).map(|key| (key, 0)), |_, _| 10.0);
 		assert!(!doc.memos.items[&list].contains_key(&0));
 		doc.remove(row);
 		assert!(
@@ -722,7 +726,7 @@ mod tests {
 			.expect("retained list");
 		assert!(retained.items.is_empty());
 		assert_eq!(retained.extents.index(&0), None);
-		doc.sync_items(outer, [], |_, _| 100.0);
+		doc.sync_items(outer, crate::ItemSelection::Mount, [], |_, _| 100.0);
 		assert!(
 			doc.memos.items[&outer].is_empty(),
 			"deleting the owner frees the whole retained subtree"
@@ -732,8 +736,8 @@ mod tests {
 	#[test]
 	fn clearing_a_remembered_box_keeps_its_pre_clear_fingerprint() {
 		let (mut doc, outer, item, before, ..) = nested(4);
-		doc.append_text(before, "content");
-		doc.clear_children(before);
+		let content = doc.append_text(before, "content");
+		doc.remove(content);
 		doc.remove(item);
 		// Restore runs only after the replacement has its original children.
 		let item = element(&mut doc, outer);
@@ -751,8 +755,8 @@ mod tests {
 
 	#[test]
 	fn clearing_a_top_level_window_captures_paths_before_extracting_children() {
-		let (mut doc, outer, ..) = nested(4);
-		doc.clear_children(outer);
+		let (mut doc, outer, item, ..) = nested(4);
+		doc.remove(item);
 		let (_, list, row) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
 		assert!(model(&doc, list).exact(0));

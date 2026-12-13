@@ -7,7 +7,10 @@
    `.tsw` is laid over the stage in window px (inline, measured as the swipe
    begins); the chip follows the font size (view/zoom.rs). */
 
-.tsw {
+@layer defaults;
+
+@scope (.tsw) {
+	:scope {
 	position: absolute;
 	z-index: 29;
 	display: none;
@@ -119,10 +122,12 @@
 	.tsw-room + .tsw-chip {
 		position: relative;
 	}
+	}
 }
 
 /* the stage settling and the tab arriving */
-.tn-stage {
+@scope (.tn-stage) {
+	:scope {
 	&.tsw-go {
 		transition:
 			transform 0.2s var(--out),
@@ -136,6 +141,7 @@
 	}
 	&.tsw-in-prev {
 		animation: tswInPrev 0.38s var(--out);
+	}
 	}
 }
 @keyframes tswInNext {

@@ -5,9 +5,8 @@ use std::{cell::Cell, rc::Rc};
 use stencil_hash::{HashMap, HashSet};
 
 use crate::{
-	Document, HasUi, ItemSelection, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag, Ui,
+	Document, ItemSelection, Items, MAX_EXTENT, NodeId, ScrollBehavior, ScrollBlock, Tag,
 	input::{Selection, TextPos, selection_text, set_selection},
-	run_callbacks,
 };
 
 /// A 300px scroller holding an empty container: `(doc, scroller, container)`.
@@ -25,6 +24,147 @@ fn scroller(css: &str) -> (Document, NodeId, NodeId) {
 	let c = d.create(Tag::Div);
 	d.append(s, c);
 	(d, s, c)
+}
+
+#[test]
+fn projected_prefix_follows_reordered_owner_and_detaches_on_release() {
+	let (mut d, _, c) = scroller("");
+	let a = d.create(Tag::Div);
+	let b = d.create(Tag::Div);
+	let head = d.create(Tag::Div);
+	let line = d.create(Tag::Div);
+	d.append(c, a);
+	d.append(c, b);
+	d.set_projected_item_prefix(c, a, &[head, line]);
+	assert_eq!(d.children(c), &[head, line, a, b]);
+	d.append(c, a);
+	assert_eq!(d.children(c), &[b, head, line, a]);
+	d.set_projected_item_prefix(c, b, &[head]);
+	d.set_projected_item_prefix(c, a, &[line]);
+	d.remove(a);
+	assert!(d.contains(line) && d.parent(line).is_none());
+	assert_eq!(
+		d.children(c),
+		&[head, b],
+		"removing the old owner cannot take a transferred decoration"
+	);
+	d.set_projected_item_prefix(c, b, &[]);
+	assert_eq!(d.parent(head), None);
+}
+
+#[test]
+fn projected_prefix_leaves_with_a_recycled_virtual_row() {
+	let (mut d, _, c) = scroller("");
+	d.sync_items(c, ItemSelection::Widget, [(11, 0)], |_, _| 40.0);
+	d.on_item_demand(c, |d, c| {
+		d.bind_item_rows(c, |d, _, _, old| old.unwrap_or_else(|| d.create(Tag::Div)))
+	});
+	d.flush();
+	let row = d.item_element(c, 0).unwrap();
+	let head = d.create(Tag::Div);
+	d.set_projected_item_prefix(c, row, &[head]);
+	d.sync_items(c, ItemSelection::Widget, [(12, 0)], |_, _| 40.0);
+	d.flush();
+	assert!(!d.contains(row) && d.parent(head).is_none());
+	assert_eq!(d.children(c).len(), 1);
+}
+
+#[test]
+fn pull_rows_bound_eager_demand_and_preserve_identity_across_reorders() {
+	let (mut d, _, c) = scroller("");
+	d.set_lazy(false);
+	d.sync_items(c, ItemSelection::Widget, (0..50_000).map(|i| (i, 0)), |_, _| 16.0);
+	d.on_item_demand(c, |d, c| {
+		d.bind_item_rows(c, |d, _, key, old| {
+			old.unwrap_or_else(|| {
+				let el = d.create(Tag::Div);
+				d.set_style(
+					el,
+					if key % 2 == 0 {
+						"height:24px"
+					} else {
+						"height:36px"
+					},
+				);
+				el
+			})
+		})
+	});
+	d.flush();
+	assert!(!d.children(c).is_empty() && d.children(c).len() <= crate::MAX_LIVE_ROWS);
+	let kept = d.item_element(c, 1).unwrap();
+	d.sync_items(c, ItemSelection::Widget, [1, 0, 2].into_iter().map(|k| (k, 0)), |_, _| 16.0);
+	d.flush();
+	assert_eq!(d.item_element(c, 0), Some(kept));
+	assert_eq!(d.item_top(c, 1), 36.0);
+	d.sync_items(c, ItemSelection::Widget, [], |_, _| 16.0);
+	d.flush();
+	assert!(d.children(c).is_empty() && !d.contains(kept));
+}
+
+#[test]
+fn keyed_grid_keeps_direct_cells_when_rows_reorder_or_columns_change() {
+	let (mut d, _, c) = scroller("");
+	d.set_style(c, "display:grid;grid-template-columns:1fr 1fr");
+	d.sync_items(c, ItemSelection::Stored, (0..1000).map(|k| (k, 0)), |_, _| 32.0);
+	d.pin_item(c, Some(850));
+	let columns = Rc::new(Cell::new(2));
+	let count = columns.clone();
+	d.on_item_demand(c, move |d, c| {
+		d.bind_item_grid(c, count.get(), |d, _, key, col, old| {
+			old.unwrap_or_else(|| {
+				let el = d.create(Tag::Div);
+				d.set_style(el, "height:32px");
+				d.append_text(el, &format!("{key}:{col}"));
+				el
+			})
+		})
+	});
+	d.flush();
+	let pinned = d.item_element(c, 850).unwrap();
+	let pinned_cell = d
+		.children(c)
+		.iter()
+		.copied()
+		.find(|&n| d.text_content(n) == "850:1")
+		.unwrap();
+	assert_eq!(d.item_index(c, pinned_cell), Some(850));
+	columns.set(1);
+	d.sync_items(c, ItemSelection::Stored, [850, 9, 3].into_iter().map(|k| (k, 0)), |_, _| 32.0);
+	d.flush();
+	assert_eq!(d.item_element(c, 0), Some(pinned));
+	assert!(!d.contains(pinned_cell));
+	assert_eq!(d.children(c).len(), 3);
+}
+
+#[test]
+fn oversized_mount_selection_preserves_endpoints_without_expanding_the_live_window() {
+	let (mut d, _, c) = scroller("");
+	d.set_uniform_items(c, ItemSelection::Mount, 100_000, 40.0);
+	d.pin_item(c, Some(90_000));
+	d.on_item_demand(c, |d, c| {
+		d.bind_item_rows(c, |d, _, key, old| {
+			old.unwrap_or_else(|| {
+				let el = d.create(Tag::Div);
+				d.add_class(el, "r");
+				d.append_text(el, &format!("{key}"));
+				el
+			})
+		})
+	});
+	d.flush();
+	let head = d.item_element(c, 0).unwrap();
+	let tail = d.item_element(c, 90_000).unwrap();
+	let selection = Selection {
+		anchor: TextPos::new(&d, d.children(head)[0], 0),
+		focus:  TextPos::new(&d, d.children(tail)[0], 1),
+	};
+	set_selection(&mut d, Some(selection));
+	d.pin_item(c, None);
+	d.flush();
+	assert_eq!(d.item_element(c, 90_000), Some(tail));
+	assert!(d.children(c).len() <= crate::MAX_LIVE_ROWS);
+	assert!(d.missing_item_texts(c).contains(&45_000));
 }
 
 /// Mounts `c`'s wanted items as `class` rows, keeping mounted ones (by
@@ -64,7 +204,7 @@ fn shown_at(d: &Document, s: NodeId, el: NodeId) -> f32 {
 fn a_virtual_container_mounts_what_its_clip_viewport_reaches() {
 	let (mut d, s, c) = scroller(".t{height:60px}");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	let wanted = d.wanted_items(c);
 	assert!(wanted.contains(&8) && wanted.len() < 30, "overscan is available before painting");
@@ -92,7 +232,7 @@ fn a_virtual_container_mounts_what_its_clip_viewport_reaches() {
 fn a_mounted_window_holds_while_it_covers_the_view() {
 	let (mut d, s, c) = scroller("");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
 	d.scroll_to(s, 0.0, 20_000.0, ScrollBehavior::Instant);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
@@ -117,7 +257,7 @@ fn a_mounted_window_holds_while_it_covers_the_view() {
 fn dense_rows_hold_their_window_across_small_scrolls_and_release_it_on_a_jump() {
 	let (mut d, s, c) = scroller("");
 	let mut rows = HashMap::default();
-	d.set_uniform_items(c, 1000, 40.0);
+	d.set_uniform_items(c, crate::ItemSelection::Mount, 1000, 40.0);
 	d.set_item_overscan(c, 2);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
@@ -143,7 +283,7 @@ fn a_layout_batch_unmounts_nothing_until_it_commits() {
 	let lead = d.create(Tag::Div);
 	d.insert_before(s, lead, Some(c));
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
 	let held = d.mounted_items(c);
@@ -178,7 +318,7 @@ fn a_virtual_container_reports_its_own_padding() {
 	let (mut d, s, c) = scroller(".v{padding:10px 0}");
 	d.add_class(c, "v");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	d.scroll_to(s, 0.0, 20_000.0, ScrollBehavior::Instant);
 	d.flush();
@@ -192,7 +332,7 @@ fn a_container_scrolling_itself_keeps_its_own_size() {
 	let (mut d, _, c) = scroller(".own{height:300px;overflow-y:auto}");
 	d.add_class(c, "own");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
 	assert_eq!(d.box_size(c).h, 300.0, "the stand-in scrolls, it does not size the box");
@@ -208,11 +348,16 @@ fn a_container_scrolling_itself_keeps_its_own_size() {
 fn keyed_items_keep_their_measurements_through_edits() {
 	let (mut d, _, c) = scroller(".s{height:1000px}.t{height:25px}");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..10).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..10).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "t");
 	assert_eq!(d.items_total(c), 250.0);
-	d.sync_items(c, (0..10).filter(|&k| k != 3).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(
+		c,
+		crate::ItemSelection::Mount,
+		(0..10).filter(|&k| k != 3).map(|k| (k, 0)),
+		|_, _| 40.0,
+	);
 	assert_eq!(d.items_total(c), 225.0, "the others keep their measured extents");
 }
 
@@ -220,7 +365,7 @@ fn keyed_items_keep_their_measurements_through_edits() {
 fn skipped_content_does_not_replace_measured_item_sizes() {
 	let (mut d, _, c) = scroller(".hidden{content-visibility:hidden}");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..5).map(|k| (k, 0)), |_, _| 80.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..5).map(|k| (k, 0)), |_, _| 80.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
 	assert_eq!(d.items_total(c), 200.0);
@@ -239,7 +384,7 @@ fn a_decoration_before_hidden_items_keeps_its_room_until_it_leaves() {
 		scroller(".v{display:flex;flex-direction:column;gap:10px}.d{height:24px}.h{display:none}");
 	d.add_class(c, "v");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..5).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..5).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
 	let head = d.create(Tag::Div);
@@ -272,7 +417,7 @@ fn a_growing_item_takes_the_room_the_others_leave_until_they_overflow() {
 	);
 	d.add_class(c, "v");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..2).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..2).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
 	let (head, body) = (rows[&0], rows[&1]);
@@ -304,10 +449,10 @@ fn a_growing_item_takes_the_room_the_others_leave_until_they_overflow() {
 fn mounted_items_keep_their_identity_during_a_reorder() {
 	let (mut d, _, c) = scroller("");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..5).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..5).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
-	d.sync_items(c, (0..5).rev().map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..5).rev().map(|k| (k, 0)), |_, _| 40.0);
 	assert_eq!(d.item_element(c, 0), Some(rows[&4]));
 	assert_eq!(d.item_element(c, 4), Some(rows[&0]));
 }
@@ -334,7 +479,7 @@ fn scrolling_up_into_a_stand_in_never_loses_ground() {
 	// what the window mounted ahead, onto items standing in.
 	let (mut d, s, c) = scroller(".t{height:120px}");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..2000).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..2000).map(|k| (k, 0)), |_, _| 40.0);
 	d.scroll_to(s, 0.0, 60_000.0, ScrollBehavior::Instant);
 	d.flush();
 	frames(&mut d, c, &mut rows, "t", 4);
@@ -357,7 +502,7 @@ fn a_mounted_item_measures_its_whole_content_not_lazy_placeholders() {
 	let (mut d, _, c) = scroller(
 		".lazy{content-visibility:auto;contain-intrinsic-height:auto 10px}.inside{height:100px}",
 	);
-	d.sync_items(c, [(0, 0), (1, 0)], |_, _| 1000.0);
+	d.sync_items(c, crate::ItemSelection::Mount, [(0, 0), (1, 0)], |_, _| 1000.0);
 	let build = |d: &mut Document| {
 		let item = d.create(Tag::Div);
 		for _ in 0..10 {
@@ -387,7 +532,7 @@ fn lazy_content_past_a_held_clip_skips_its_first_layout_in_an_item() {
 		".clip{max-height:60px;overflow:hidden}.lazy{content-visibility:auto;\
 		 contain-intrinsic-height:auto 20px}.inside{height:20px}",
 	);
-	d.sync_items(c, [(0, 0)], |_, _| 1000.0);
+	d.sync_items(c, crate::ItemSelection::Mount, [(0, 0)], |_, _| 1000.0);
 	let item = d.create(Tag::Div);
 	let clip = d.create(Tag::Div);
 	d.add_class(clip, "clip");
@@ -422,7 +567,7 @@ fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
 	// A host measures the natural 100px rows before fitting them to 40px.
 	let (mut d, s, c) = scroller(".t{height:100px}");
 	let mut rows = HashMap::default();
-	d.sync_items(c, (0..400).map(|k| (k, 0)), |_, _| 40.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..400).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	let fit = |d: &mut Document, rows: &HashMap<usize, NodeId>| {
 		for &el in rows.values() {
@@ -523,7 +668,7 @@ fn an_item_mounted_again_lays_out_as_it_did() {
 		".s{height:200px}.cv{content-visibility:auto;contain-intrinsic-height:auto \
 		 10px}.cv>div{height:100px}.l{height:30px}",
 	);
-	d.sync_items(c, (0..60).map(|k| (k, 0)), |_, _| 50.0);
+	d.sync_items(c, crate::ItemSelection::Mount, (0..60).map(|k| (k, 0)), |_, _| 50.0);
 	d.flush();
 	let build = |d: &mut Document| {
 		let item = d.create(Tag::Div);
@@ -536,7 +681,7 @@ fn an_item_mounted_again_lays_out_as_it_did() {
 		}
 		let nested = d.create(Tag::Div);
 		d.append(item, nested);
-		d.sync_items(nested, (0..50).map(|k| (k, 0)), |_, _| 10.0);
+		d.sync_items(nested, crate::ItemSelection::Mount, (0..50).map(|k| (k, 0)), |_, _| 10.0);
 		(item, nested)
 	};
 	let mut items = HashMap::default();
@@ -567,9 +712,9 @@ fn an_item_mounted_again_lays_out_as_it_did() {
 fn a_container_laid_out_before_it_turns_virtual_takes_its_extent() {
 	let (mut d, s, c) = scroller("");
 	d.flush();
-	d.set_uniform_items(c, 100, 24.0);
+	d.set_uniform_items(c, crate::ItemSelection::Mount, 100, 24.0);
 	d.flush();
-	assert_eq!(d.rect(c).h, 2400.0);
+	assert_eq!(d.rect(c).raw().h, 2400.0);
 	assert!(d.max_scroll(s)[1] > 0.0, "the scroller reaches its items");
 }
 
@@ -578,7 +723,7 @@ fn uniform_items_past_the_extent_limit_scroll_monotonically() {
 	let (mut d, s, c) = scroller(".u{height:24px}");
 	let mut rows = HashMap::default();
 	let len = 700_000;
-	d.set_uniform_items(c, len, 24.0);
+	d.set_uniform_items(c, crate::ItemSelection::Mount, len, 24.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "u");
 	assert_eq!(d.scroll_size(s).h, MAX_EXTENT);
@@ -606,73 +751,59 @@ fn uniform_items_past_the_extent_limit_scroll_monotonically() {
 	assert_eq!(d.wanted_items(c).end, len, "the end reaches the last item");
 }
 
-struct App {
-	ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
 /// A closure-driven container of `len` 20px rows in a 300px scroller.
-fn closure_app(len: usize) -> (App, NodeId, NodeId) {
-	let (doc, s, c) = scroller(".q{height:20px}");
-	let mut app = App { ui: Ui::new() };
-	app.ui.doc = doc;
-	app.ui.set_uniform_items(c, len, 20.0);
-	app.ui.set_items(c, Items {
-		mount:   Box::new(|app: &mut App, _| {
-			let el = app.ui.create(Tag::Div);
-			app.ui.add_class(el, "q");
+fn closure_doc(len: usize) -> (Document, NodeId, NodeId) {
+	let (mut doc, s, c) = scroller(".q{height:20px}");
+	doc.set_uniform_items(c, crate::ItemSelection::Mount, len, 20.0);
+	doc.set_items(c, Items {
+		mount:   Box::new(|doc: &mut Document, _| {
+			let el = doc.create(Tag::Div);
+			doc.add_class(el, "q");
 			el
 		}),
-		unmount: Box::new(|app: &mut App, _, el| app.ui.remove(el)),
+		unmount: Box::new(|doc: &mut Document, _, el| doc.remove(el)),
 	});
-	app.ui.update(0.0);
-	run_callbacks(&mut app);
-	(app, s, c)
+	doc.update(0.0);
+	doc.run_callbacks();
+	(doc, s, c)
 }
 
 /// Counts both kinds of entering work; shows the bound index as row text.
-fn budget_app(len: usize) -> (App, NodeId, NodeId, Rc<Cell<usize>>) {
-	let (doc, s, c) = scroller(".q{height:20px}");
-	let mut app = App { ui: Ui::new() };
-	app.ui.doc = doc;
-	app.ui.set_uniform_items(c, len, 20.0);
-	app.ui.set_item_overscan(c, 2);
-	app.ui.set_item_bind_budget(c, 4);
+fn budget_doc(len: usize) -> (Document, NodeId, NodeId, Rc<Cell<usize>>) {
+	let (mut doc, s, c) = scroller(".q{height:20px}");
+	doc.set_uniform_items(c, crate::ItemSelection::Mount, len, 20.0);
+	doc.set_item_overscan(c, 2);
+	doc.set_item_bind_budget(c, 4);
 	let binds = Rc::new(Cell::new(0));
 	let mounts = binds.clone();
 	let rebinds = binds.clone();
-	app.ui.set_rebinding_items(
+	doc.set_rebinding_items(
 		c,
 		Items {
-			mount:   Box::new(move |app: &mut App, i| {
+			mount:   Box::new(move |doc: &mut Document, i| {
 				mounts.set(mounts.get() + 1);
-				let el = app.ui.create(Tag::Div);
-				app.ui.add_class(el, "q");
-				let text = app.ui.create_text(&i.to_string());
-				app.ui.append(el, text);
+				let el = doc.create(Tag::Div);
+				doc.add_class(el, "q");
+				let text = doc.create_text(&i.to_string());
+				doc.append(el, text);
 				el
 			}),
-			unmount: Box::new(|app, _, el| app.ui.remove(el)),
+			unmount: Box::new(|doc, _, el| doc.remove(el)),
 		},
-		move |app, i, el| {
+		move |doc, i, el| {
 			rebinds.set(rebinds.get() + 1);
-			let text = app.ui.children(el)[0];
-			app.ui.set_text(text, &i.to_string());
+			let text = doc.children(el)[0];
+			doc.set_text(text, &i.to_string());
 			true
 		},
 	);
-	(app, s, c, binds)
+	(doc, s, c, binds)
 }
 
-fn refresh(app: &mut App, host_ms: u32) {
-	app.ui.set_refresh_time(f64::from(host_ms));
-	app.ui.update(0.0); // frozen animation timeline
-	run_callbacks(app);
+fn refresh(doc: &mut Document, host_ms: u32) {
+	doc.set_refresh_time(f64::from(host_ms));
+	doc.update(0.0); // frozen animation timeline
+	doc.run_callbacks();
 }
 
 fn check_bound_slots(doc: &Document, c: NodeId) {
@@ -691,170 +822,179 @@ fn check_bound_slots(doc: &Document, c: NodeId) {
 
 #[test]
 fn a_large_mount_spends_one_band_per_refresh_and_publishes_full_page_demand() {
-	let (mut app, s, c, binds) = budget_app(1000);
-	refresh(&mut app, 0);
-	let target = app.ui.wanted_items(c);
-	assert_eq!(target.end, app.ui.visible_items(c).end + 2);
-	assert_eq!(app.ui.mounted_items(c), 0..4);
+	let (mut doc, s, c, binds) = budget_doc(1000);
+	refresh(&mut doc, 0);
+	let target = doc.wanted_items(c);
+	assert_eq!(target.end, doc.visible_items(c).end + 2);
+	assert_eq!(doc.mounted_items(c), 0..4);
 	assert_eq!(binds.get(), 4);
-	assert!(app.ui.item_frame_pending());
-	assert!(app.ui.app_wake().is_none(), "progress uses display refresh, not an app timer");
+	assert!(doc.item_frame_pending());
+	assert!(doc.app_wake().is_none(), "progress uses display refresh, not an app timer");
 	for _ in 0..3 {
-		app.ui.flush_layout();
-		refresh(&mut app, 0);
+		doc.flush_layout();
+		refresh(&mut doc, 0);
 		assert_eq!(binds.get(), 4, "input, forced layout and display share a refresh");
 	}
 	for tick in 1..target.len().div_ceil(4) {
 		let before = binds.get();
-		refresh(&mut app, tick as u32);
+		refresh(&mut doc, tick as u32);
 		assert!(binds.get() - before <= 4);
-		assert_eq!(app.ui.wanted_items(c), target);
-		check_bound_slots(&app.ui, c);
+		assert_eq!(doc.wanted_items(c), target);
+		check_bound_slots(&doc, c);
 	}
-	assert_eq!(app.ui.mounted_items(c), target);
-	assert!(!app.ui.items_pending(c));
-	assert!(!app.ui.item_frame_pending());
+	assert_eq!(doc.mounted_items(c), target);
+	assert!(!doc.items_pending(c));
+	assert!(!doc.item_frame_pending());
 	// Ordinary overlapping scrolls don't spend several refreshes when the
 	// entering work fits in a band.
-	app.ui.scroll_to(s, 0.0, 60.0, ScrollBehavior::Instant);
-	refresh(&mut app, 10);
-	assert_eq!(app.ui.mounted_items(c), app.ui.wanted_items(c));
+	doc.scroll_to(s, 0.0, 60.0, ScrollBehavior::Instant);
+	refresh(&mut doc, 10);
+	assert_eq!(doc.mounted_items(c), doc.wanted_items(c));
 }
 
 #[test]
 fn a_direct_driver_can_finish_a_mount_without_advancing_animation_time() {
-	let (mut app, _, c, binds) = budget_app(1000);
-	app.ui.update(0.0);
-	assert!(run_callbacks(&mut app));
-	let target = app.ui.wanted_items(c);
+	let (mut doc, _, c, binds) = budget_doc(1000);
+	doc.update(0.0);
+	assert!(doc.run_callbacks());
+	let target = doc.wanted_items(c);
 	for _ in 1..target.len().div_ceil(4) {
 		let before = binds.get();
-		run_callbacks(&mut app);
+		doc.run_callbacks();
 		assert_eq!(binds.get(), before);
-		app.ui.update(0.0);
-		run_callbacks(&mut app);
+		doc.update(0.0);
+		doc.run_callbacks();
 	}
-	assert_eq!(app.ui.mounted_items(c), target);
-	assert!(!app.ui.item_frame_pending());
+	assert_eq!(doc.mounted_items(c), target);
+	assert!(!doc.item_frame_pending());
 }
 
 #[test]
 fn opposite_jumps_reclaim_parked_slots_without_relabeling_pins_or_focus() {
-	let (mut app, s, c, binds) = budget_app(1000);
+	let (mut doc, s, c, binds) = budget_doc(1000);
 	for tick in 0..8 {
-		refresh(&mut app, tick);
+		refresh(&mut doc, tick);
 	}
-	let pin = app.ui.item_element(c, 1).unwrap();
-	let focus = app.ui.item_element(c, 2).unwrap();
-	let parked = app.ui.item_element(c, 3).unwrap();
-	app.ui.pin_item(c, Some(1));
-	app.ui.set_attr(focus, "tabindex", "0");
-	app.ui.focus(focus);
-	app.ui.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
-	refresh(&mut app, 8);
-	let forward = app.ui.wanted_items(c);
-	assert_eq!(app.ui.mounted_items(c), forward.end - 4..forward.end);
-	assert_eq!(app.ui.item_element(c, 3), Some(parked));
-	check_bound_slots(&app.ui, c);
+	let pin = doc.item_element(c, 1).unwrap();
+	let focus = doc.item_element(c, 2).unwrap();
+	let parked = doc.item_element(c, 3).unwrap();
+	doc.pin_item(c, Some(1));
+	doc.set_attr(focus, "tabindex", "0");
+	doc.focus(focus);
+	doc.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
+	refresh(&mut doc, 8);
+	let forward = doc.wanted_items(c);
+	assert_eq!(doc.mounted_items(c), forward.end - 4..forward.end);
+	assert_eq!(doc.item_element(c, 3), Some(parked));
+	check_bound_slots(&doc, c);
 
 	// Replace an unfinished forward jump by a backward one on the very
 	// same refresh. It can reclaim existing rows but cannot bind any.
 	let before = binds.get();
-	app.ui.scroll_to(s, 0.0, 4000.0, ScrollBehavior::Instant);
-	refresh(&mut app, 8);
+	doc.scroll_to(s, 0.0, 4000.0, ScrollBehavior::Instant);
+	refresh(&mut doc, 8);
 	assert_eq!(binds.get(), before);
-	let reverse = app.ui.wanted_items(c);
-	refresh(&mut app, 9);
-	assert_eq!(app.ui.mounted_items(c), reverse.start..reverse.start + 4);
-	check_bound_slots(&app.ui, c);
+	let reverse = doc.wanted_items(c);
+	refresh(&mut doc, 9);
+	assert_eq!(doc.mounted_items(c), reverse.start..reverse.start + 4);
+	check_bound_slots(&doc, c);
 	for (tick, index) in [(10, 800), (11, 350), (12, 700), (13, 0), (14, 600)] {
 		let before = binds.get();
-		app.ui
-			.scroll_to(s, 0.0, (index * 20) as f32, ScrollBehavior::Instant);
-		refresh(&mut app, tick);
+		doc.scroll_to(s, 0.0, (index * 20) as f32, ScrollBehavior::Instant);
+		refresh(&mut doc, tick);
 		assert!(binds.get() - before <= 4);
-		assert!(app.ui.children(c).len() <= app.ui.wanted_items(c).len() + 2);
-		check_bound_slots(&app.ui, c);
+		assert!(doc.children(c).len() <= doc.wanted_items(c).len() + 2);
+		check_bound_slots(&doc, c);
 	}
 	for tick in 15..24 {
-		refresh(&mut app, tick);
+		refresh(&mut doc, tick);
 	}
-	assert_eq!(app.ui.mounted_items(c), app.ui.wanted_items(c));
-	assert_eq!(app.ui.children(c).len(), app.ui.wanted_items(c).len() + 2);
-	assert_eq!(app.ui.item_element(c, 1), Some(pin));
-	assert_eq!(app.ui.item_element(c, 2), Some(focus));
-	assert_eq!(app.ui.focused(), Some(focus));
-	assert!(!app.ui.items_pending(c));
-	app.ui.pin_item(c, None);
-	app.ui.blur();
-	refresh(&mut app, 24);
-	assert_eq!(app.ui.children(c).len(), app.ui.mounted_items(c).len());
+	assert_eq!(doc.mounted_items(c), doc.wanted_items(c));
+	assert_eq!(doc.children(c).len(), doc.wanted_items(c).len() + 2);
+	assert_eq!(doc.item_element(c, 1), Some(pin));
+	assert_eq!(doc.item_element(c, 2), Some(focus));
+	assert_eq!(doc.focused(), Some(focus));
+	assert!(!doc.items_pending(c));
+	doc.pin_item(c, None);
+	doc.blur();
+	refresh(&mut doc, 24);
+	assert_eq!(doc.children(c).len(), doc.mounted_items(c).len());
 }
 
 #[test]
 fn a_mapped_fill_survives_count_shrink_and_container_removal() {
-	let (mut app, s, c, _) = budget_app(1_000_000);
+	let (mut doc, s, c, _) = budget_doc(1_000_000);
 	for tick in 0..8 {
-		refresh(&mut app, tick);
+		refresh(&mut doc, tick);
 	}
-	app.ui
-		.scroll_to(s, 0.0, MAX_EXTENT / 2.0, ScrollBehavior::Instant);
-	refresh(&mut app, 8);
-	check_bound_slots(&app.ui, c);
-	app.ui.set_uniform_items(c, 7, 20.0);
+	doc.scroll_to(s, 0.0, MAX_EXTENT / 2.0, ScrollBehavior::Instant);
+	refresh(&mut doc, 8);
+	check_bound_slots(&doc, c);
+	doc.set_uniform_items(c, crate::ItemSelection::Mount, 7, 20.0);
 	for tick in 8..12 {
-		refresh(&mut app, tick);
+		refresh(&mut doc, tick);
 	}
-	assert_eq!(app.ui.mounted_items(c), 0..7);
-	check_bound_slots(&app.ui, c);
-	app.ui.set_uniform_items(c, 1000, 20.0);
-	refresh(&mut app, 12);
-	assert!(app.ui.items_pending(c));
-	app.ui.remove(c);
-	assert!(!app.ui.item_frame_pending());
-	refresh(&mut app, 13);
-	assert!(!app.ui.items_pending(c));
+	assert_eq!(doc.mounted_items(c), 0..7);
+	check_bound_slots(&doc, c);
+	doc.set_uniform_items(c, crate::ItemSelection::Mount, 1000, 20.0);
+	refresh(&mut doc, 12);
+	assert!(doc.items_pending(c));
+	doc.remove(c);
+	assert!(!doc.item_frame_pending());
+	refresh(&mut doc, 13);
+	assert!(!doc.items_pending(c));
 }
 
 #[test]
 fn closure_items_settle_in_run_callbacks() {
-	let (mut app, s, c) = closure_app(1000);
-	app.ui.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
-	app.ui.update(16.0);
-	run_callbacks(&mut app);
-	let el = app
-		.ui
-		.item_element(c, 500)
-		.expect("the row at the scrollport");
-	assert_eq!(shown_at(&app.ui, s, el), 0.0);
-	assert!(app.ui.children(c).len() < 60, "released behind: {}", app.ui.children(c).len());
+	let (mut doc, s, c) = closure_doc(1000);
+	doc.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
+	doc.update(16.0);
+	doc.run_callbacks();
+	let el = doc.item_element(c, 500).expect("the row at the scrollport");
+	assert_eq!(shown_at(&doc, s, el), 0.0);
+	assert!(doc.children(c).len() < 60, "released behind: {}", doc.children(c).len());
 }
 
 #[test]
 fn a_pinned_item_stays_mounted_where_it_sits() {
-	let (mut app, s, c) = closure_app(1000);
-	app.ui.pin_item(c, Some(3));
-	app.ui.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
-	app.ui.update(16.0);
-	run_callbacks(&mut app);
-	let pinned = app.ui.item_element(c, 3).expect("pinned");
-	assert!(app.ui.node(pinned).layout.has_box);
-	assert_eq!(app.ui.offset_in(pinned, c)[1], 60.0, "at its slot");
-	assert_eq!(app.ui.item_index(c, pinned), Some(3));
-	app.ui.pin_item(c, None);
-	app.ui.update(32.0);
-	run_callbacks(&mut app);
-	assert!(!app.ui.contains(pinned), "released once unpinned");
+	let (mut doc, s, c) = closure_doc(1000);
+	doc.pin_item(c, Some(3));
+	doc.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
+	doc.update(16.0);
+	doc.run_callbacks();
+	let pinned = doc.item_element(c, 3).expect("pinned");
+	assert!(doc.node(pinned).layout.has_box);
+	assert_eq!(doc.offset_in(pinned, c)[1], 60.0, "at its slot");
+	assert_eq!(doc.item_index(c, pinned), Some(3));
+	doc.pin_item(c, None);
+	doc.update(32.0);
+	doc.run_callbacks();
+	assert!(!doc.contains(pinned), "released once unpinned");
+}
+
+#[test]
+fn a_reveal_during_fit_mounts_the_new_window_before_paint() {
+	let (mut doc, s, c) = closure_doc(1000);
+	doc.begin_layout_batch();
+	doc.finish_layout(|doc| {
+		doc.scroll_to(s, 0.0, 14_000.0, ScrollBehavior::Instant);
+	});
+	let row = doc
+		.item_element(c, 700)
+		.expect("revealed in the same frame");
+	assert_eq!(shown_at(&doc, s, row), 0.0);
+	assert!(!doc.items_pending(c));
 }
 
 #[test]
 fn reveal_item_scrolls_to_an_unmounted_item() {
-	let (mut app, s, c) = closure_app(1000);
-	app.ui.reveal_item(c, 700, ScrollBlock::Start);
-	app.ui.update(16.0);
-	run_callbacks(&mut app);
-	let el = app.ui.item_element(c, 700).expect("mounted");
-	assert_eq!(shown_at(&app.ui, s, el), 0.0);
+	let (mut doc, s, c) = closure_doc(1000);
+	doc.reveal_item(c, 700, ScrollBlock::Start);
+	doc.update(16.0);
+	doc.run_callbacks();
+	let el = doc.item_element(c, 700).expect("mounted");
+	assert_eq!(shown_at(&doc, s, el), 0.0);
 }
 
 #[test]
@@ -862,7 +1002,7 @@ fn reveal_item_within_leaves_the_scrollers_around_its_root() {
 	let (mut d, s, root) = scroller(".s{overflow:hidden}");
 	let c = d.create(Tag::Div);
 	d.append(root, c);
-	d.set_uniform_items(c, 100, 40.0);
+	d.set_uniform_items(c, crate::ItemSelection::Mount, 100, 40.0);
 	d.flush();
 	assert!(
 		!d.reveal_item_within(c, 50, root, ScrollBlock::Start),
@@ -885,7 +1025,7 @@ fn absolute_children_use_the_virtual_containers_final_size() {
 				 overlay{{position:absolute;left:0;bottom:10%;width:20px;height:25%}}"
 			));
 			d.add_class(c, "v");
-			d.sync_items(c, (0..100).map(|key| (key, 0)), |_, _| 40.0);
+			d.sync_items(c, crate::ItemSelection::Mount, (0..100).map(|key| (key, 0)), |_, _| 40.0);
 			let row = d.create(Tag::Div);
 			d.add_class(row, "r");
 			d.append(c, row);
@@ -912,7 +1052,7 @@ fn absolute_children_use_the_virtual_containers_final_size() {
 fn percentage_padding_matches_virtual_slots_and_reveal_positions() {
 	let (mut d, s, c) = scroller(".s{width:200px;scroll-padding-top:7px}.v{padding-top:10%}");
 	d.add_class(c, "v");
-	d.set_uniform_items(c, 100, 40.0);
+	d.set_uniform_items(c, crate::ItemSelection::Mount, 100, 40.0);
 	let row = d.create(Tag::Div);
 	d.add_class(row, "r");
 	d.append(c, row);
@@ -942,15 +1082,17 @@ fn a_document_selection_across_widget_owned_rows_leaves_the_window_alone() {
 	let before = d.create_text("before");
 	d.insert_before(body, before, Some(scroll));
 	let after = d.append_text(body, "after");
-	d.set_uniform_items(rows, 1_000_000, 40.0);
-	d.set_item_selection(rows, ItemSelection::Widget);
+	d.set_uniform_items(rows, ItemSelection::Widget, 1_000_000, 40.0);
 	d.flush();
 	let visible = d.wanted_items(rows);
 	assert!(visible.contains(&0) && visible.len() < 100);
-	set_selection(
-		&mut d,
-		Some(Selection { anchor: TextPos::new(before, 0), focus: TextPos::new(after, 5) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&d, before, 0),
+			focus:  TextPos::new(&d, after, 5),
+		});
+		set_selection(&mut d, selection);
+	};
 	d.flush();
 	assert_eq!(d.wanted_items(rows), visible);
 	assert!(d.held_items(rows).is_empty());
@@ -964,8 +1106,7 @@ fn a_document_selection_across_widget_owned_rows_leaves_the_window_alone() {
 #[test]
 fn a_copied_container_mounts_only_its_selection_ends_and_copies_the_rest() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");
-	d.set_uniform_items(c, 200, 40.0);
-	d.set_item_selection(c, ItemSelection::Stored);
+	d.set_uniform_items(c, ItemSelection::Stored, 200, 40.0);
 	d.flush();
 	let wanted = d.wanted_items(c);
 	assert!(wanted.contains(&3), "{wanted:?}");
@@ -986,10 +1127,13 @@ fn a_copied_container_mounts_only_its_selection_ends_and_copies_the_rest() {
 	let start_text = d.children(d.item_element(c, 3).expect("item 3"))[0];
 	let end_text = d.children(end_el)[0];
 	let len = d.text_content(end_text).len();
-	set_selection(
-		&mut d,
-		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&d, start_text, 0),
+			focus:  TextPos::new(&d, end_text, len),
+		});
+		set_selection(&mut d, selection);
+	};
 	d.flush();
 
 	assert!(d.wanted_items(c).end < 100, "the whole covered range stays unwanted");
@@ -1017,7 +1161,7 @@ fn a_copied_container_mounts_only_its_selection_ends_and_copies_the_rest() {
 #[test]
 fn an_uncopied_container_still_mounts_the_whole_covered_range() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");
-	d.set_uniform_items(c, 200, 40.0);
+	d.set_uniform_items(c, crate::ItemSelection::Mount, 200, 40.0);
 	d.flush();
 	let wanted = d.wanted_items(c);
 	let mut elements = Vec::new();
@@ -1037,10 +1181,13 @@ fn an_uncopied_container_still_mounts_the_whole_covered_range() {
 	let start_text = d.children(d.item_element(c, 3).expect("item 3"))[0];
 	let end_text = d.children(end_el)[0];
 	let len = d.text_content(end_text).len();
-	set_selection(
-		&mut d,
-		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&d, start_text, 0),
+			focus:  TextPos::new(&d, end_text, len),
+		});
+		set_selection(&mut d, selection);
+	};
 	d.flush();
 
 	let w = d.wanted_items(c);
@@ -1054,8 +1201,7 @@ fn an_uncopied_container_still_mounts_the_whole_covered_range() {
 #[test]
 fn a_restamped_copied_item_loses_its_stored_text() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");
-	d.sync_items(c, (0..200).map(|k| (k, 1)), |_, _| 40.0);
-	d.set_item_selection(c, ItemSelection::Stored);
+	d.sync_items(c, ItemSelection::Stored, (0..200).map(|k| (k, 1)), |_, _| 40.0);
 	d.flush();
 	let wanted = d.wanted_items(c);
 	let mut elements = Vec::new();
@@ -1075,10 +1221,13 @@ fn a_restamped_copied_item_loses_its_stored_text() {
 	let start_text = d.children(d.item_element(c, 0).expect("item 0"))[0];
 	let end_text = d.children(end_el)[0];
 	let len = d.text_content(end_text).len();
-	set_selection(
-		&mut d,
-		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&d, start_text, 0),
+			focus:  TextPos::new(&d, end_text, len),
+		});
+		set_selection(&mut d, selection);
+	};
 	d.flush();
 
 	let missing = d.missing_item_texts(c);
@@ -1098,8 +1247,7 @@ fn a_restamped_copied_item_loses_its_stored_text() {
 #[test]
 fn a_spaced_stored_item_copies_with_blank_lines_around_it() {
 	let (mut d, _s, c) = scroller(".r{height:40px}");
-	d.set_uniform_items(c, 4, 40.0);
-	d.set_item_selection(c, ItemSelection::Stored);
+	d.set_uniform_items(c, ItemSelection::Stored, 4, 40.0);
 	d.flush();
 	// Only items 0 and 3 are mounted, 3 for the selection's end.
 	let first = d.create(Tag::Div);
@@ -1115,14 +1263,65 @@ fn a_spaced_stored_item_copies_with_blank_lines_around_it() {
 	let start_text = d.children(first)[0];
 	let end_text = d.children(last)[0];
 	let len = d.text_content(end_text).len();
-	set_selection(
-		&mut d,
-		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, len) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&d, start_text, 0),
+			focus:  TextPos::new(&d, end_text, len),
+		});
+		set_selection(&mut d, selection);
+	};
 	d.flush();
 	let missing = d.missing_item_texts(c);
 	assert_eq!(missing, vec![1, 2], "the covered items between the ends");
 	d.set_item_text(c, 1, Rc::from("row 1"), false);
 	d.set_item_text(c, 2, Rc::from("row 2"), true);
 	assert_eq!(selection_text(&d), "row 0\nrow 1\n\nrow 2\n\nrow 3");
+}
+
+#[test]
+fn uniform_strides_reject_non_finite_values_and_clamp_negative_ones() {
+	let (mut d, _, c) = scroller("");
+	d.set_uniform_items(c, ItemSelection::Mount, 10, 40.0);
+	assert_eq!(d.rect(c).raw().h, 400.0);
+	for stride in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+		d.set_uniform_items(c, ItemSelection::Mount, 20, stride);
+		assert_eq!(d.rect(c).raw().h, 400.0, "{stride} left the items as they were");
+	}
+	d.set_uniform_items(c, ItemSelection::Mount, 10, -5.0);
+	assert_eq!(d.rect(c).raw().h, 0.0);
+	d.set_uniform_items(c, ItemSelection::Mount, 10, 0.0);
+	assert_eq!(d.rect(c).raw().h, 0.0);
+}
+
+#[test]
+fn a_sibling_inserted_before_a_decorated_block_or_its_decoration_lands_before_the_group() {
+	let (mut d, _, c) = scroller("");
+	let (a, b, head, line, x, y) = (
+		d.create(Tag::Div),
+		d.create(Tag::Div),
+		d.create(Tag::Div),
+		d.create(Tag::Div),
+		d.create(Tag::Div),
+		d.create(Tag::Div),
+	);
+	d.append(c, a);
+	d.append(c, b);
+	d.set_projected_item_prefix(c, b, &[head, line]);
+	assert_eq!(d.projected_owner(line), Some(b));
+	assert_eq!(d.projected_prefix(b), &[head, line]);
+	assert_eq!(d.projected_owner(b), None);
+	// Before the block: before its whole group, never between.
+	d.insert_before(c, x, Some(b));
+	assert_eq!(d.children(c), &[a, x, head, line, b]);
+	// Before one of its decorations: the group again.
+	d.insert_before(c, y, Some(line));
+	assert_eq!(d.children(c), &[a, x, y, head, line, b]);
+	// A decoration moved by ordinary insertion leaves the group.
+	d.insert_before(c, line, Some(a));
+	assert_eq!(d.projected_owner(line), None);
+	assert_eq!(d.projected_prefix(b), &[head]);
+	assert_eq!(d.children(c), &[line, a, x, y, head, b]);
+	// The reconciler alone places inside a group.
+	d.set_projected_item_prefix(c, b, &[line, head]);
+	assert_eq!(d.children(c), &[a, x, y, line, head, b]);
 }

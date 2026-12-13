@@ -47,17 +47,19 @@ use stencil_editor::Crumb;
 use stencil_i18n::tr;
 use stencil_icons::Entry as IconEntry;
 use stencil_kit::{
-	AttachedPopover, Empty, EmptySize, FieldHandle, ListboxRow, Popover, PopoverDismiss,
-	SearchField, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
-	TreeSelectMode, mark_hits, match_listbox_rows,
+	AttachedPopover, FieldHandle, ListboxRow, Popover, PopoverDismiss, SearchField, Selection,
+	TreeNav, TreeNavAction, TreeNavRow, match_listbox_rows,
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component as UiComponent, Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui,
-	css::Property as P, ui,
+	Document, Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Tag, css::Property as P, ui,
 };
 
-use super::Tern;
+use super::{
+	Tern,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+};
 use crate::{
 	browse::{self, Entry, Listing, Source},
 	session::{
@@ -102,24 +104,52 @@ pub struct Step {
 	pub path:  PathBuf,
 }
 
+#[derive(Clone, Copy)]
+enum CrumbsAction {
+	FinishPlace { fresh: bool },
+	Row { node: usize, activate: Option<bool> },
+}
+
+const CRUMBS: stencil_ui::Sheet =
+	stencil_ui::sheet!("crumbs.css", "../../styles/crumbs.css", tokens = "styles/sheets.tokens");
+
+impl Reaction for Crumbs {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Effects;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-crumbs", &CRUMBS));
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let root = app.crumbs.root;
+	reactive::install::<Crumbs>(&mut app.ui, root, ());
+	app.subscribe(root, &[Capability::Browse], poll);
+}
+
 /// The mounted picker, the open one and the checkout roots looked up.
 #[derive(Default)]
 pub struct Crumbs {
 	/// `.tn-crumbs`, the glass card; `[hidden]` while closed.
 	root:    NodeId,
-	/// The filter field.
-	input:   NodeId,
 	/// The field wrapper and clear button.
 	field:   Option<FieldHandle>,
 	/// Registered overlay.
 	popover: Option<AttachedPopover>,
-	/// The scrolling tree.
-	list:    NodeId,
 	/// The open picker (`None`: closed).
 	open:    Option<Open>,
 	/// Each directory's checkout root (`None`: in none), as
 	/// [`crate::gitinfo::root_of`] found it.
 	roots:   HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl Crumbs {
+	fn input(&self) -> NodeId {
+		self.field.expect("mounted crumbs filter").input
+	}
 }
 
 /// An open picker.
@@ -146,8 +176,8 @@ struct Open {
 	top:     Kids,
 	/// Listings under way.
 	pending: Vec<Pending>,
-	/// The rows shown that can be selected: (node, row).
-	rows:    Vec<(usize, NodeId)>,
+	/// Selectable entries in tree order, by their stable index in `nodes`.
+	rows:    Vec<usize>,
 	/// Stable selected node.
 	sel:     Selection<usize>,
 	/// Keyboard tree controller.
@@ -309,25 +339,53 @@ fn below(base: &Path, rest: &Path, mut out: Vec<Step>) -> Vec<Step> {
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div class="tn-crumbs" role="dialog" aria-label={tr!("stage.crumbs.browse_folder")} hidden
-			on:pointerdown={keep_focus}>
-			<div ref=field class="tn-crumbs-q"></div>
-			<div ref=list id="tn-crumbs-tree" class="tn-crumbs-list" role="tree" aria-label={tr!("stage.crumbs.files")}></div>
+	let mut field_host = None;
+	let root = ui!(retain ui, body =>
+		<div class="tn-crumbs" role="dialog" aria-label={tr!("stage.crumbs.browse_folder")} hidden>
+			<div ref={&mut field_host} class="tn-crumbs-q"></div>
+			<div id="tn-crumbs-tree" class="tn-crumbs-list" role="tree" aria-label={tr!("stage.crumbs.files")}/>
 		</div>
 	);
-	let field = SearchField::<Tern>::default()
+	let field_host = field_host.expect("crumbs field host");
+	let field = SearchField::<()>::default()
 		.placeholder(tr!("stage.crumbs.filter"))
 		.label(tr!("stage.crumbs.filter_files"))
-		.on_input(|app, _| filtered(app))
-		.host_escape()
-		.mount(ui, r.field);
+		.host_escape(true)
+		.render(ui, field_host);
 	ui.set_attr(field.input, "aria-controls", "tn-crumbs-tree");
-	ui.on(field.input, EventKind::KeyDown, keydown);
-	app.crumbs.root = r.root;
-	app.crumbs.input = field.input;
+	let input = field.input;
+	ui.on_event(root, EventKind::PointerDown, move |doc, ev| keep_focus(doc, ev, input));
+	ui.on_action::<stencil_kit::FieldAction>(field_host, |doc, action| match action {
+		stencil_kit::FieldAction::Input(_) => {
+			super::defer(doc, filtered);
+			true
+		},
+		_ => false,
+	});
+	ui.on_event(input, EventKind::KeyDown, move |doc, ev| keydown(doc, ev, input));
+	ui.on_action::<CrumbsAction>(root, |doc, action| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			CrumbsAction::FinishPlace { fresh } => finish_place(app, fresh),
+			CrumbsAction::Row { node, activate: click } => {
+				let Some(at) = app
+					.crumbs
+					.open
+					.as_ref()
+					.and_then(|o| o.rows.iter().position(|&n| n == node))
+				else {
+					return;
+				};
+				select(app, at, false);
+				if let Some(beside) = click {
+					activate(app, beside);
+				}
+			},
+		});
+		true
+	});
+	app.crumbs.root = root;
 	app.crumbs.field = Some(field);
-	app.crumbs.list = r.list;
 }
 
 /// Whether the picker shows.
@@ -394,7 +452,7 @@ pub fn open(app: &mut Tern, block: u64, at: Crumb, crumb: NodeId) {
 		width: 0.0,
 	});
 	mark(&mut app.ui, crumb, true);
-	let (root, input) = (app.crumbs.root, app.crumbs.input);
+	let (root, input) = (app.crumbs.root, app.crumbs.input());
 	if let Some(field) = app.crumbs.field {
 		field.set_value(&mut app.ui, "");
 	}
@@ -415,25 +473,14 @@ fn dismissible(app: &mut Tern, crumb: NodeId) {
 	}
 	let root = app.crumbs.root;
 	app.crumbs.popover = Some(
-		Popover::<Tern>::new()
+		Popover::new()
 			.dismiss(PopoverDismiss::Light { invoker: Some(crumb) })
-			.on_close(|app| {
-				if app.ui.input_value(app.crumbs.input).is_empty() {
-					close(app, Refocus::Block);
-				} else {
-					let node = selected(app);
-					if let Some(field) = app.crumbs.field {
-						field.set_value(&mut app.ui, "");
-					}
-					render(app, node);
-				}
-			})
-			.attach_with_light(
-				&mut app.ui,
-				root,
-				Some(std::rc::Rc::new(|app: &mut Tern| close(app, Refocus::Leave))),
-			),
+			.attach_with(&mut app.ui, root, |doc| {
+				super::defer(doc, |app| close(app, Refocus::Leave));
+			}),
 	);
+	app.ui
+		.set_layer_key_scope(root, stencil_ui::top_layer::KeyScope::Local);
 }
 
 /// Takes what the listings under way delivered; re-renders when any landed.
@@ -475,7 +522,11 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	if !app.ui.contains(crumb)
-		&& let Some(now) = app.stage.file(block).and_then(|v| v.crumb(at))
+		&& let Some(now) = app
+			.stage
+			.registered::<stencil_editor::FileHandle>(block)
+			.and_then(|handle| handle.view(&app.ui))
+			.and_then(|view| view.crumb(at))
 	{
 		mark(&mut app.ui, now, true);
 		if let Some(o) = &mut app.crumbs.open {
@@ -495,7 +546,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	let rows: Vec<String> = o
 		.rows
 		.iter()
-		.map(|&(n, _)| {
+		.map(|&n| {
 			let node = &o.nodes[n];
 			let pad = "  ".repeat(node.depth);
 			match (node.dir, node.open) {
@@ -517,7 +568,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 			Crumb::File => serde_json::json!("file"),
 		},
 		"dir": o.dir.to_string_lossy(),
-		"filter": app.ui.input_value(app.crumbs.input),
+		"filter": app.ui.input_value(app.crumbs.input()),
 		"selected": sel,
 		"rows": rows,
 		"loading": !o.pending.is_empty(),
@@ -525,7 +576,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 }
 
 /// Marks crumb `node` open or not (when it is still there).
-fn mark(ui: &mut Ui<Tern>, node: NodeId, open: bool) {
+fn mark(ui: &mut Document, node: NodeId, open: bool) {
 	if !ui.contains(node) {
 		return;
 	}
@@ -538,24 +589,28 @@ fn close(app: &mut Tern, refocus: Refocus) {
 	let Some(o) = app.crumbs.open.take() else {
 		return;
 	};
-	let (root, input, list) = (app.crumbs.root, app.crumbs.input, app.crumbs.list);
+	let (root, input) = (app.crumbs.root, app.crumbs.input());
 	if let Some(popover) = app.crumbs.popover.take() {
 		popover.close(&mut app.ui);
 	}
 	mark(&mut app.ui, o.crumb, false);
-	if let Some(now) = app.stage.file(o.block).and_then(|v| v.crumb(o.at))
+	if let Some(now) = app
+		.stage
+		.registered::<stencil_editor::FileHandle>(o.block)
+		.and_then(|handle| handle.view(&app.ui))
+		.and_then(|view| view.crumb(o.at))
 		&& now != o.crumb
 	{
 		mark(&mut app.ui, now, false);
 	}
 	app.ui.set_attr(root, "hidden", true);
-	app.ui.clear_children(list);
+	patch_tree(&mut app.ui, &[], &[]);
 	let had = app.ui.focused() == Some(input);
 	match refocus {
 		Refocus::Block => {
 			let Tern { ui, stage, .. } = app;
-			if let Some(view) = stage.file_mut(o.block) {
-				view.focus(ui);
+			if let Some(handle) = stage.registered::<stencil_editor::FileHandle>(o.block) {
+				handle.with_view(ui, |ui, view| view.focus(ui));
 			}
 		},
 		Refocus::Leave if had => app.ui.blur(),
@@ -734,59 +789,47 @@ fn matching(
 /// match of a filter, or the first row.
 fn render(app: &mut Tern, keep: Option<usize>) {
 	let _span = tracing::trace_span!("crumbs_render").entered();
-	let filter = app.ui.input_value(app.crumbs.input).to_owned();
-	let list = app.crumbs.list;
+	let input = app.crumbs.input();
+	let filter = app.ui.input_value(input);
 	let Some(o) = &mut app.crumbs.open else {
 		return;
 	};
-	let shown = lines(o, &filter);
-	let ui = &mut app.ui;
-	ui.remove_attr(app.crumbs.input, "aria-activedescendant");
-	ui.clear_children(list);
-	let mut rows = Vec::new();
-	let mut first_match = None;
-	for line in shown.iter().take(LIMIT) {
-		match line {
-			Line::Row { node, hits, matched, expanded } => {
-				if *matched && first_match.is_none() {
-					first_match = Some(rows.len());
-				}
-				let row = mount_row(ui, list, &o.nodes[*node], hits, *expanded);
-				ui.set_attr(row, "id", format!("tn-crumbs-row-{node}"));
-				rows.push((*node, row));
-			},
-			Line::Note { depth, text } => {
-				let note = Empty::<Tern>::default()
-					.title(text.clone())
-					.size(EmptySize::Inline)
-					.skin(stencil_kit::EmptySkin { root: "tn-crumbs-note", ..Default::default() })
-					.mount(ui, list)
-					.root;
-				ui.set_style(note, indent(*depth));
-			},
-		}
-	}
+	let mut shown = lines(o, filter);
+	let filtering = !filter.is_empty();
 	if shown.len() > LIMIT {
 		let more = tr!("stage.crumbs.more_type_to_narrow", count = shown.len() - LIMIT);
-		let note = ui!(ui, list => <div class="tn-crumbs-note">{more}</div>).root;
-		ui.set_style(note, indent(0));
+		shown.truncate(LIMIT);
+		shown.push(Line::Note { depth: 0, text: more });
 	}
+	let mut first_match = None;
+	let rows = &mut o.rows;
+	rows.clear();
+	for line in &shown {
+		if let Line::Row { node, matched, .. } = line {
+			if *matched && first_match.is_none() {
+				first_match = Some(rows.len());
+			}
+			rows.push(*node);
+		}
+	}
+	app.ui.remove_attr(input, "aria-activedescendant");
+	patch_tree(&mut app.ui, &o.nodes, &shown);
 	let target = o
 		.reveal
-		.then(|| rows.iter().position(|&(n, _)| o.nodes[n].path == o.target))
+		.then(|| rows.iter().position(|&n| o.nodes[n].path == o.target))
 		.flatten();
 	if target.is_some() || !o.pending.iter().any(|p| p.slot.is_none()) {
 		o.reveal = false;
 	}
 	let sel = keep
-		.and_then(|k| rows.iter().position(|&(n, _)| n == k))
+		.and_then(|k| rows.iter().position(|&n| n == k))
 		.or(target)
-		.or(if filter.is_empty() { None } else { first_match })
+		.or(if filtering { first_match } else { None })
 		.or_else(|| (!rows.is_empty()).then_some(0));
-	o.rows = rows;
-	o.sel.clear();
 	if let Some(sel) = sel {
 		select(app, sel, true);
+	} else {
+		o.sel.clear();
 	}
 }
 
@@ -797,86 +840,98 @@ fn indent(depth: usize) -> InlineStyle {
 	InlineStyle::new().with(P::PaddingLeft, pad)
 }
 
-/// One `.tn-crumbs-row`: the twisty (folders), the entry's icon and its
-/// name with the filter's hits tinted.
-fn mount_row(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	node: &Node,
-	hits: &[usize],
-	expanded: bool,
-) -> NodeId {
-	let r = ui!(ui, list =>
-		<div class="tn-crumbs-row" role="treeitem" aria-selected="false">
-			<span ref=tw class="tw"/>
-			<span ref=ic class="ic"/>
-			<span ref=nm class="nm"/>
-		</div>
-	);
-	let root = r.root;
-	ui.set_style(root, indent(node.depth));
-	ui.set_attr(root, "aria-level", (node.depth + 1).to_string());
-	ui.set_attr(root, "title", node.path.to_string_lossy().into_owned());
-	let entry = if node.dir {
-		ui!(ui, r.tw => <i:chev-r/>);
-		ui.toggle_class(root, "dir", true);
-		ui.toggle_class(root, "open", expanded);
-		ui.set_attr(root, "aria-expanded", if expanded { "true" } else { "false" });
-		IconEntry::Folder { open: expanded }
-	} else {
-		IconEntry::File { exec: false }
-	};
-	stencil_ui::Component::<Tern>::mount(
-		stencil_icons::Icon::for_entry(&node.name, entry),
-		ui,
-		r.ic,
-	);
-	mark_hits(ui, r.nm, &node.name, hits);
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
-		if let Some(i) = row_of(app, root) {
-			select(app, i, false);
-		}
+/// Directory entries keep their row when a filter hides their siblings.
+/// A non-interactive note occupies a separate slot at its line number.
+fn patch_tree(ui: &mut Document, nodes: &[Node], shown: &[Line]) {
+	let list = ui
+		.get_element_by_id("tn-crumbs-tree")
+		.expect("mounted crumbs tree");
+	let lines = shown.iter().enumerate().map(|(i, line)| {
+		let key = match line {
+			Line::Row { node, .. } => (false, *node),
+			Line::Note { .. } => (true, i),
+		};
+		(list, key, line)
 	});
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		if let Some(i) = row_of(app, root) {
-			select(app, i, false);
-			activate(app, ev.mods.alt);
-		}
-	});
-	root
+	ui.reconcile_children(
+		list,
+		lines,
+		|doc, parent, _, line| {
+			let root = doc.create(Tag::Div);
+			doc.append(parent, root);
+			patch_line(doc, root, nodes, line);
+			root
+		},
+		|doc, root, _, line| patch_line(doc, root, nodes, line),
+	);
 }
 
-/// Row `node`'s index.
-fn row_of(app: &Tern, node: NodeId) -> Option<usize> {
-	app.crumbs
-		.open
-		.as_ref()?
-		.rows
-		.iter()
-		.position(|&(_, r)| r == node)
+fn patch_line(ui: &mut Document, root: NodeId, nodes: &[Node], line: &Line) {
+	match line {
+		Line::Note { depth, text } => {
+			ui!(patch ui, root => <div class="tn-crumbs-note" role="status">{text.as_str()}</div>);
+			ui.set_style(root, indent(*depth));
+		},
+		Line::Row { node, hits, expanded, .. } => {
+			let id = *node;
+			let node = &nodes[id];
+			let entry = if node.dir {
+				IconEntry::Folder { open: *expanded }
+			} else {
+				IconEntry::File { exec: false }
+			};
+			let glyph = Icon::from(stencil_icons::Icon::for_entry(&node.name, entry));
+			let mut name = None;
+			ui!(patch ui, root =>
+				<div id={row_id(id)} class="tn-crumbs-row" class:dir={node.dir} class:open={*expanded}
+					role="treeitem" aria-selected="false" aria-level={(node.depth + 1).to_string()}
+					title={node.path.to_string_lossy()}
+					on:pointermove={CrumbsAction::Row { node: id, activate: None }}
+					on:click={move |doc, ev| {
+						doc.emit(ev.current, CrumbsAction::Row { node: id, activate: Some(ev.mods.alt) });
+					}}>
+					<span class="tw">
+						if node.dir {
+							<i:chev-r/>
+						}
+					</span>
+					<span class="ic"><i:{glyph}/></span>
+					<span ref={&mut name} class="nm"/>
+				</div>
+			);
+			ui.set_style(root, indent(node.depth));
+			if node.dir {
+				ui.set_attr(root, "aria-expanded", if *expanded { "true" } else { "false" });
+			}
+			super::picker::patch_hits(ui, name.expect("crumb name"), &node.name, hits, 0);
+		},
+	}
+}
+
+fn row_id(node: usize) -> String {
+	format!("tn-crumbs-row-{node}")
 }
 
 /// Selects row `i` (`reveal`: scrolls it into view).
 fn select(app: &mut Tern, i: usize, reveal: bool) {
+	let input = app.crumbs.input();
 	let Some(o) = &mut app.crumbs.open else {
 		return;
 	};
-	let Some(&(_, now)) = o.rows.get(i) else {
-		return;
-	};
-	if o.sel.cursor() == Some(&o.rows[i].0) && !reveal {
+	let Some(&node) = o.rows.get(i) else { return };
+	if o.sel.cursor() == Some(&node) && !reveal {
 		return;
 	}
-	if let Some(&(_, was)) = o.rows.iter().find(|(n, _)| o.sel.cursor() == Some(n)) {
+	if let Some(&old) = o.sel.cursor()
+		&& let Some(was) = app.ui.get_element_by_id(&row_id(old))
+	{
 		app.ui.toggle_class(was, "on", false);
 		app.ui.set_attr(was, "aria-selected", "false");
 	}
-	o.sel.select_only(o.rows[i].0);
-	app.ui.set_attr(
-		app.crumbs.input,
-		"aria-activedescendant",
-		format!("tn-crumbs-row-{}", o.rows[i].0),
-	);
+	o.sel.select_only(node);
+	let id = row_id(node);
+	let now = app.ui.get_element_by_id(&id).expect("visible crumb");
+	app.ui.set_attr(input, "aria-activedescendant", id);
 	app.ui.toggle_class(now, "on", true);
 	app.ui.set_attr(now, "aria-selected", "true");
 	if reveal {
@@ -893,22 +948,37 @@ fn place(app: &mut Tern, fresh: bool) {
 	let Some(o) = &app.crumbs.open else {
 		return;
 	};
-	let (block, crumb, was_up, was_w) = (o.block, o.crumb, o.up, o.width);
+	let was_w = o.width;
+	let root = app.crumbs.root;
+	let z = app.ui.zoom_of(root);
+	// Its natural size: the room's cap off while measuring (its layout
+	// box: the rect is mid open animation, scaled down).
+	app.ui
+		.set_style(root, InlineStyle::new().with(P::MinWidth, z.local(was_w)));
+	app.ui.after_layout(root, move |doc| {
+		doc.emit(root, CrumbsAction::FinishPlace { fresh });
+	});
+}
+
+fn finish_place(app: &mut Tern, fresh: bool) {
+	let Some(o) = &app.crumbs.open else {
+		return;
+	};
+	let (block, crumb, was_up) = (o.block, o.crumb, o.up);
 	let Tern { ui, stage, crumbs, .. } = app;
 	let root = crumbs.root;
 	let z = ui.zoom_of(root);
 	let gap = z.window(GAP);
-	let mut rect = |n: NodeId| ui.contains(n).then(|| ui.rect(n)).filter(|r| r.w > 0.0);
-	let anchor = rect(crumb).or_else(|| {
-		stage
-			.file(block)
-			.and_then(|v| v.crumb(Crumb::File))
-			.and_then(&mut rect)
-	});
-	// Its natural size: the room's cap off while measuring (its layout
-	// box: the rect is mid open animation, scaled down).
-	ui.set_style(root, InlineStyle::new().with(P::MinWidth, z.local(was_w)));
-	ui.flush();
+	let fallback = stage
+		.registered::<stencil_editor::FileHandle>(block)
+		.and_then(|handle| handle.view(ui))
+		.and_then(|view| view.crumb(Crumb::File));
+	let mut rect = |n: NodeId| {
+		ui.contains(n)
+			.then(|| ui.rect(n).raw())
+			.filter(|r| r.w > 0.0)
+	};
+	let anchor = rect(crumb).or_else(|| fallback.and_then(&mut rect));
 	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	let (style, up) = if let Some(r) = anchor {
@@ -947,47 +1017,62 @@ fn place(app: &mut Tern, fresh: bool) {
 		o.up = up;
 		o.width = w;
 	}
-	if let Some(&(_, row)) = crumbs
-		.open
-		.as_ref()
-		.and_then(|o| o.rows.iter().find(|(n, _)| o.sel.cursor() == Some(n)))
+	if let Some(&node) = crumbs.open.as_ref().and_then(|o| o.sel.cursor())
+		&& let Some(row) = ui.get_element_by_id(&row_id(node))
 	{
 		ui.scroll_into_view(row, ScrollBlock::Nearest);
 	}
 }
 
 /// Routes tree keys while leaving text editing to the filter.
-fn keydown(app: &mut Tern, ev: &mut Event) {
+fn keydown(doc: &mut Document, ev: &mut Event, input: NodeId) {
 	let Some(key) = ev.key else { return };
 	if key == Key::Escape {
-		if stencil_kit::dismiss_top_layer(app) {
+		if !doc.input_value(input).is_empty() {
 			ev.prevent();
 			ev.stop();
+			super::defer(doc, |app| {
+				let node = selected(app);
+				if let Some(field) = app.crumbs.field {
+					field.set_value(&mut app.ui, "");
+				}
+				render(app, node);
+			});
+		} else {
+			ev.prevent();
+			ev.stop();
+			super::defer(doc, |app| close(app, Refocus::Block));
 		}
 		return;
 	}
-	let held = ev.mods.physical(app.session.settings.keyboard().keymap());
+	let held = ev.mods.physical(super::keymap::keyboard().keymap());
 	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
 	let ctrl = held.ctrl && !(held.meta || held.alt || held.shift);
 	let alt = held.alt && !(held.ctrl || held.meta || held.shift);
 	if key == Key::Enter && (plain || alt) {
 		ev.prevent();
 		ev.stop();
-		activate(app, alt);
+		super::defer(doc, move |app| activate(app, alt));
 		return;
 	}
 	let key = match key {
 		Key::Char('p') if ctrl => Key::Up,
 		Key::Char('n') if ctrl => Key::Down,
-		Key::Left | Key::Right if plain && app.ui.input_value(app.crumbs.input).is_empty() => key,
+		Key::Left | Key::Right if plain && doc.input_value(input).is_empty() => key,
 		Key::Up | Key::Down | Key::PageUp | Key::PageDown if plain => key,
 		_ => return,
 	};
+	ev.prevent();
+	ev.stop();
+	super::defer(doc, move |app| nav_step(app, key));
+}
+
+/// Applies one tree navigation step in the open picker.
+fn nav_step(app: &mut Tern, key: Key) {
 	let Some(o) = &mut app.crumbs.open else {
 		return;
 	};
-	let keys: Vec<_> = o.rows.iter().map(|(n, _)| *n).collect();
-	let nodes: Vec<_> = o.rows.iter().map(|(_, n)| *n).collect();
+	let keys = &o.rows;
 	let rows: Vec<_> = keys
 		.iter()
 		.map(|&n| {
@@ -1007,27 +1092,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	let action = o
 		.nav
 		.key(key, &rows, cursor, stencil_kit::LISTBOX_PAGE, 0.0);
-	let driver = TreeDriver {
-		root:     app.crumbs.input,
-		scroller: app.crumbs.list,
-		stride:   24.0,
-		nodes:    TreeNodes::Active(&nodes),
-		keys:     &keys,
-		rows:     &rows,
-		mode:     TreeSelectMode::Replace,
-	};
-	let action = driver.apply(&mut app.ui, &mut o.sel, action);
-	if action == TreeNavAction::Ignored {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
 	match action {
-		TreeNavAction::Move(at) => {
-			for (i, &node) in nodes.iter().enumerate() {
-				app.ui.toggle_class(node, "on", i == at);
-			}
-		},
+		TreeNavAction::Move(at) => select(app, at, true),
 		TreeNavAction::Fold(open) => {
 			if let Some(node) = selected(app) {
 				expand(app, node, open);
@@ -1091,8 +1157,8 @@ fn open_file(app: &mut Tern, block: u64, file: FileRef, beside: bool) {
 /// A mouse or tablet pen press inside the picker keeps focus in the filter
 /// (rows still click); a finger's (or a pen's that touches as one) is left
 /// alone, so it pans the list.
-fn keep_focus(app: &mut Tern, ev: &mut Event) {
-	if ev.target != app.crumbs.input && !app.ui.direct(ev.pointer) {
+fn keep_focus(doc: &mut Document, ev: &mut Event, input: NodeId) {
+	if ev.target != input && !doc.direct(ev.pointer) {
 		ev.prevent();
 	}
 }

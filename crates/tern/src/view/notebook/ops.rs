@@ -91,7 +91,7 @@ impl FoldCache {
 			.iter()
 			.filter(|c| c.kind == CellKind::Markdown)
 			.fold(0, |acc, c| {
-				model::mix(model::mix(acc, c.doc.version), u64::from(c.heading_collapsed()))
+				model::mix(model::mix(acc, c.doc.borrow().version), u64::from(c.heading_collapsed()))
 			});
 		let stamp = (model.cells.rev(), digest);
 		if self.stamp != stamp {
@@ -142,18 +142,23 @@ struct Parts<'a> {
 
 /// Block `id`'s cells and focus requests, once loaded.
 fn parts(app: &mut Tern, id: u64) -> Option<Parts<'_>> {
-	let NotebookView { model, refocus, reveal, .. } = app.stage.notebook_mut(id)?;
+	let NotebookView { model, refocus, reveal, .. } =
+		app.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)?;
 	Some(Parts { refocus, reveal, model: model.as_mut()? })
 }
 
 /// Runs `chord` (a cell chord) in block `id`.
 pub fn chord(app: &mut Tern, id: u64, chord: NotebookChord) {
-	let editing = app.stage.notebook(id).and_then(|v| v.editing(&app.ui));
+	let editing = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.editing(&app.ui));
 	match chord {
 		NotebookChord::Edit => {
 			if let Some(key) = app
 				.stage
-				.notebook(id)
+				.registered::<crate::view::notebook::NotebookView>(id)
 				.and_then(|v| v.model.as_ref())
 				.map(|m| m.selection.active)
 			{
@@ -251,7 +256,10 @@ pub fn chord(app: &mut Tern, id: u64, chord: NotebookChord) {
 
 /// Sends focus to `focus` after the next sync.
 fn set_focus(app: &mut Tern, id: u64, focus: Focus) {
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.refocus = Some(focus);
 		view.reveal = true;
 	}
@@ -277,7 +285,7 @@ pub fn edit(app: &mut Tern, id: u64, key: u32) {
 fn run_selected(app: &mut Tern, id: u64) {
 	let keys = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.model.as_ref())
 		.map_or_default(Model::selected_keys);
 	kernel::run(app, id, &keys);
@@ -287,7 +295,7 @@ fn run_selected(app: &mut Tern, id: u64) {
 fn run_range(app: &mut Tern, id: u64, pick: impl Fn(usize, usize) -> bool) {
 	let keys: Vec<u32> = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.model.as_ref())
 		.map_or_default(|m| {
 			let active = m.active().unwrap_or(0);
@@ -365,7 +373,11 @@ pub fn append(app: &mut Tern, id: u64, kind: CellKind) {
 /// Copies the selected cells (and cuts them with `cut`): to the cell
 /// clipboard, and their sources to the system clipboard; whether any.
 pub fn copy(app: &mut Tern, id: u64, cut: bool) -> bool {
-	let Some(model) = app.stage.notebook(id).and_then(|v| v.model.as_ref()) else {
+	let Some(model) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.model.as_ref())
+	else {
 		return false;
 	};
 	let range = model.selected();
@@ -557,20 +569,27 @@ fn merge(app: &mut Tern, id: u64, dir: i8) {
 /// ⌃⇧−: splits the edited cell at its carets (a selection splits on both
 /// ends); the last part keeps editing.
 fn split(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.notebook(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let Some(key) = view.editing(&app.ui) else {
 		return;
 	};
-	let Some(code) = view.views.get(key).and_then(|v| v.code.as_ref()) else {
+	let Some(code) = view.views.get(key).and_then(|v| v.code) else {
 		return;
 	};
-	let mut at: Vec<usize> = code
-		.selections()
-		.iter()
-		.flat_map(|s| [s.start(), s.end()])
-		.collect();
+	let Some(mut at) = code.with_view(&mut app.ui, |_, view| {
+		view
+			.selections()
+			.iter()
+			.flat_map(|s| [s.start(), s.end()])
+			.collect::<Vec<_>>()
+	}) else {
+		return;
+	};
 	at.sort_unstable();
 	at.dedup();
 	let Some(Parts { refocus, reveal, model }) = parts(app, id) else {
@@ -686,7 +705,11 @@ pub fn clear_all(app: &mut Tern, id: u64) {
 
 /// Space / ⇧Space: the notebook scrolls a page down (`dir` 1) or up.
 fn scroll_page(app: &mut Tern, id: u64, dir: f32) {
-	let Some(scroll) = app.stage.notebook(id).map(|v| v.scroll) else {
+	let Some(scroll) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.map(|v| v.scroll(&app.ui))
+	else {
 		return;
 	};
 	let height = app.ui.box_size(scroll).h;
@@ -735,7 +758,11 @@ pub fn step_editor(app: &mut Tern, id: u64, key: u32, dir: isize) {
 /// (`image.png`, numbered when taken), referenced at the caret; whether it
 /// did.
 pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> bool {
-	let Some(key) = app.stage.notebook(id).and_then(|v| v.editing(&app.ui)) else {
+	let Some(key) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.editing(&app.ui))
+	else {
 		return false;
 	};
 	let mut png = Vec::new();
@@ -745,12 +772,11 @@ pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> b
 	let data = STANDARD.encode(&png);
 	let tx = {
 		let Tern { ui, stage, .. } = app;
-		let Some(view) = stage.notebook_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 			return false;
 		};
 		let NotebookView { model, views, .. } = view;
-		let (Some(model), Some(code)) =
-			(model.as_mut(), views.get_mut(key).and_then(|v| v.code.as_mut()))
+		let (Some(model), Some(code)) = (model.as_mut(), views.get_mut(key).and_then(|v| v.code))
 		else {
 			return false;
 		};
@@ -770,12 +796,16 @@ pub fn attach_image(app: &mut Tern, id: u64, image: &stencil_window::Image) -> b
 			.insert(String::from(stencil_filetype::mime::IMAGE_PNG), Value::String(data));
 		attachments.insert(name.clone(), bundle);
 		let text = format!("![{name}](attachment:{name})");
-		let tx = code.insert_text(ui, &mut cell.doc, &text);
+		let mut cell_doc = cell.doc.borrow_mut();
+		let tx = code
+			.with_data(ui, &mut *cell_doc, |ui, view, doc| view.insert_text(ui, doc, &text))
+			.flatten();
+		drop(cell_doc);
 		model.changed = true;
 		tx
 	};
 	if let Some(tx) = tx {
-		<Tern as stencil_code::CodeHost>::edited(app, code_id(id, key), &tx);
+		super::edited(app, code_id(id, key), &tx);
 	}
 	app.render();
 	true

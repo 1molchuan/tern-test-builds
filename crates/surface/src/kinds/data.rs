@@ -88,8 +88,8 @@
 //!   turns it, and tells the program nothing.
 //!
 //! The rows are engine virtual containers' items (the grid `kv`, the table
-//! body, the tree; [`stencil_ui::Ui::wanted_items`]): only the rows near the
-//! viewport mount, table and tree rows at a fixed stride, key/value rows
+//! body, the tree; [`stencil_ui::Document::wanted_items`]): only the rows near
+//! the viewport mount, table and tree rows at a fixed stride, key/value rows
 //! keyed by index and measured. Table widths come from borrowed wire text,
 //! not rich offscreen cells; trees index disclosure metadata independently of
 //! mounted labels, so rows can unmount without forgetting local expansion.
@@ -118,10 +118,10 @@ use stencil_kit::{
 		visible_columns,
 	},
 };
-use stencil_term::{Kind, Node, RevealAt};
+use stencil_term::{Kind, Node, RevealAt, surface::Derived};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, InlineStyle, NodeId, PointerButton, ScrollBlock, Tag, Ui,
+	Document, EventKind, InlineStyle, NodeId, PointerButton, ScrollBlock, Tag,
 	css::{Length, Property as P, TrackSize, Value as CssValue},
 	gfx,
 };
@@ -146,7 +146,7 @@ use crate::{
 const CELL_PAD: f32 = 14.0;
 
 /// Builds or patches a `kv`, `table`, `tree` or `json` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
 		Kind::Kv => kv(cx, node, m),
 		Kind::Table => table(cx, node, m, pass.first),
@@ -157,7 +157,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Puts `els` under `slot` in order, moving only what is out of place and
 /// detaching whatever follows them.
-fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
+fn place(ui: &mut Document, slot: NodeId, els: &[NodeId]) {
 	for (i, &el) in els.iter().enumerate() {
 		let at = ui.children(slot).get(i).copied();
 		if at != Some(el) {
@@ -178,10 +178,9 @@ struct Kv {
 	items:     Vec<KvItem>,
 	/// Grid layout: the element is a keyed virtual container of its rows.
 	virt:      bool,
-	/// Source version whose item keys and widths are current.
-	version:   Option<u64>,
-	/// Widest key from the raw source, independent of the mounted rows.
-	key_width: usize,
+	/// Widest key from this revision's raw source, independent of the mounted
+	/// rows.
+	key_width: Derived<usize>,
 	/// Sans regions: a stamp of the source's keys, whose change drops
 	/// `key_seen`.
 	keys:      u64,
@@ -233,13 +232,30 @@ fn slice(spans: &[Span], start: usize, end: usize) -> Vec<Span> {
 /// separator's last space between two as plain text: data.css keeps a fact
 /// whole, so the value wraps between facts and never inside one. A value
 /// that cites sources is left whole: its markers are numbered across it.
-fn render_facts<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
+fn render_facts(ui: &mut Document, parent: NodeId, spans: &[Span]) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct FactPart(u64, usize);
+	struct FactSeq(u64);
 	let plain = text::plain(spans);
 	if !plain.contains(FACT_SEP) || spans.iter().any(|span| !span.cite.is_empty()) {
+		ui.reconcile_children::<FactPart, NodeId>(
+			parent,
+			[],
+			|_, _, _, _| unreachable!(),
+			|_, _, _, _| {},
+		);
 		text::render(ui, parent, spans);
 		return;
 	}
-	ui.clear_children(parent);
+	text::render(ui, parent, &[]);
+	let seq = if let Some(s) = ui.state_mut::<FactSeq>(parent) {
+		s.0 = s.0.wrapping_add(1);
+		s.0
+	} else {
+		ui.set_state(parent, FactSeq(1));
+		1
+	};
+	let staging = ui.create(Tag::Div);
 	// A fact ends after its separator's dot; the next starts past the space.
 	let dot = FACT_SEP.trim_end().len();
 	let ends = plain
@@ -249,14 +265,31 @@ fn render_facts<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 	let mut start = 0;
 	for end in ends {
 		if start > 0 {
-			ui.append_text(parent, " ");
+			ui.append_text(staging, " ");
 		}
 		let fact = ui.create(Tag::Span);
 		ui.add_class(fact, "sf-fact");
-		ui.append(parent, fact);
+		ui.append(staging, fact);
 		text::append(ui, fact, &slice(spans, start, end));
 		start = end + 1;
 	}
+	let kids = ui.children(staging).to_vec();
+	for &k in &kids {
+		ui.detach(k);
+	}
+	ui.remove(staging);
+	ui.reconcile_children(
+		parent,
+		kids
+			.into_iter()
+			.enumerate()
+			.map(|(i, k)| (parent, FactPart(seq, i), k)),
+		|doc, p, _, &k| {
+			doc.append(p, k);
+			k
+		},
+		|_, _, _, _| {},
+	);
 }
 
 /// A content stamp of a raw item: changes with its source.
@@ -279,7 +312,8 @@ fn kv_estimate(item: &Value, columns: f32, line: f32) -> f32 {
 
 /// Draws the `kv` items the grid wants (all of them inline), patching the
 /// pairs that changed.
-fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn kv(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
+	let epoch = cx.doc().node_epoch(node);
 	let p = Props(node.props());
 	let el = m.el;
 	let inline = p.str("layout") == Some("inline");
@@ -300,15 +334,15 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let virt = !inline;
 	if virt != s.virt {
 		s.virt = virt;
-		s.version = None;
+		s.key_width.clear();
 		if !virt {
 			ui.clear_items(el);
 		}
 	}
-	let source_changed = s.version != Some(node.version());
+	let source_changed = s.key_width.get(epoch).is_none();
 	let mut rekeyed = false;
-	if source_changed {
-		s.key_width = items
+	let key = *s.key_width.update(epoch, |_| {
+		let width = items
 			.iter()
 			.filter_map(Value::as_object)
 			.filter_map(|o| o.get("k"))
@@ -331,7 +365,8 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				rekeyed = true;
 			}
 		}
-	}
+		width
+	});
 	// Sans keys (left-aligned, so drawn at their own width) are measured as
 	// laid out: the widest drawn so far, never narrowing while the keys
 	// hold (the rows still show the old keys when they change). Until one
@@ -344,7 +379,6 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			.fold(0.0, f32::max);
 		s.key_seen = s.key_seen.max(widest.ceil());
 	}
-	let key = s.key_width;
 	#[expect(clippy::cast_precision_loss, reason = "text widths below 2^24")]
 	let key_px = if sans && s.key_seen > 0.0 {
 		s.key_seen
@@ -365,6 +399,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			// their identity.
 			ui.sync_items(
 				el,
+				stencil_ui::ItemSelection::Stored,
 				items
 					.iter()
 					.enumerate()
@@ -377,11 +412,11 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	} else {
 		0..items.len()
 	};
-	s.version = Some(node.version());
 	let mut old: HashMap<usize, KvItem> = s.items.drain(..).map(|item| (item.index, item)).collect();
 	let mut order = Vec::with_capacity(range.len());
-	for (i, item) in items.iter().enumerate().take(range.end).skip(range.start) {
-		let item = item.as_object().map(Props);
+	let band = ui.item_band(el, range.clone());
+	for i in band.indices() {
+		let item = items[i].as_object().map(Props);
 		let key = item.map_or_default(|o| o.text("k"));
 		let val = item.map_or_default(|o| o.text("v"));
 		let mut drawn = old.remove(&i).unwrap_or_else(|| {
@@ -415,10 +450,16 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	for gone in old.into_values() {
 		ui.remove(gone.el);
 	}
-	place(ui, el, &order);
 	if virt {
-		ui.set_mounted_items(el, range.start, &order);
+		band.place(ui, &order);
+		for i in ui.missing_item_texts(el) {
+			let item = items[i].as_object().map(Props);
+			let [k, v] = ["k", "v"].map(|key| item.map_or_default(|o| text::plain(&o.text(key))));
+			ui.set_item_text(el, i, Rc::from(format!("{k}\n{v}")), false);
+		}
 		cx.st.track_items(el);
+	} else {
+		place(ui, el, &order);
 	}
 	m.fit = Some(FitWhen {
 		resize: true,
@@ -488,17 +529,14 @@ struct Table {
 	head:        Option<(NodeId, Vec<NodeId>)>,
 	/// Rows drawn, in order.
 	rows:        Vec<Row>,
-	/// Natural width of each column's cells, in cells (widest cell; heads
-	/// are measured by [`fit`]).
-	natural:     Vec<usize>,
 	/// Which columns show.
 	shown:       Vec<bool>,
 	/// `grid-template-columns` set (the rows inherit it).
 	template:    Vec<TrackSize>,
-	/// Valid source rows, indexed without copying their cell contents.
-	indices:     Vec<usize>,
-	/// Version whose raw widths and row indices were prepared.
-	version:     Option<u64>,
+	/// Valid source rows and column widths derived from those same rows.
+	map:         Derived<RowMap>,
+	/// Estimate under which this revision's rows were registered.
+	item_stride: f32,
 	/// `.sf-tbl-empty`: the `empty` text, shown while there are no rows.
 	empty_el:    Option<NodeId>,
 	/// The `empty` spans drawn.
@@ -533,6 +571,14 @@ struct Table {
 	sort_prop:   Option<(String, bool)>,
 	/// The selection bar (built once the table is `multi`).
 	bar:         Option<Bar>,
+}
+
+#[derive(Default)]
+struct RowMap {
+	/// Indices in the source array, with invalid rows and duplicates omitted.
+	indices: Vec<usize>,
+	/// Widths of the widest cells (the heads are measured in fit).
+	natural: Vec<usize>,
 }
 
 /// The program-owned query behind a surface table's sorting controls.
@@ -592,8 +638,8 @@ struct Bar {
 	hint:  (NodeId, NodeId),
 	/// `.sf-tbl-acts`: the `bar` buttons.
 	acts:  NodeId,
-	/// The `bar` actions drawn.
-	drawn: Vec<Value>,
+	/// The `bar` buttons drawn, by action ([`draw_bar`]).
+	drawn: view::KeyedDrawn<String, Value>,
 	/// The `hint` spans drawn.
 	said:  Vec<Span>,
 }
@@ -838,7 +884,7 @@ impl CellMeter {
 
 /// Shows `next` in `cell`: builds `div.sf-meter > div.sf-mt-track > fills`
 /// when the bar's structure changed, else refills and retints it in place.
-fn draw_meter<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, next: CellMeter) {
+fn draw_meter(ui: &mut Document, cell: &mut Cell, next: CellMeter) {
 	if cell.meter.as_ref().is_some_and(|(m, ..)| *m == next) {
 		return;
 	}
@@ -890,7 +936,8 @@ fn draw_meter<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, next: CellMeter) {
 }
 
 /// Draws a `table`, reconciling rows by id and patching changed cells.
-fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+fn table(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
+	let epoch = cx.doc().node_epoch(node);
 	let p = Props(node.props());
 	let el = m.el;
 	let stride = cx.st.line_css() + 6.0;
@@ -924,10 +971,13 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	}
 	let check = multi && variant == "check";
 	let cols: Vec<Col> = p.arr("cols").iter().filter_map(Col::parse).collect();
-	if cols != s.cols || check != s.check {
+	let columns_changed = cols != s.cols || check != s.check;
+	if columns_changed {
 		// New columns: every row redraws.
-		ui.clear_children(body);
-		s.rows.clear();
+		ui.set_mounted_items(body, 0, &[]);
+		for row in s.rows.drain(..) {
+			ui.remove(row.el);
+		}
 		if let Some((row, _)) = s.head.take() {
 			ui.remove(row);
 		}
@@ -970,7 +1020,6 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		}
 		s.cols = cols;
 		s.check = check;
-		s.version = None;
 	}
 	let pick = p.flag("selectable");
 	if pick != s.pick {
@@ -985,7 +1034,6 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			ui.remove_attr(grid, "aria-multiselectable");
 		}
 		s.multi = multi;
-		s.version = None;
 	}
 	let sort = p
 		.obj("sort")
@@ -1008,11 +1056,15 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		s.reveal = s.selected.is_some();
 	}
 	let raw = p.arr("rows");
-	if s.version != Some(node.version()) {
+	let stride = stride * zoom;
+	let source_changed = s.map.get(epoch).is_none() || columns_changed || s.item_stride != stride;
+	let map = s.map.update(epoch, |old| {
+		let mut map = old.unwrap_or_default();
 		let mut seen = HashSet::default();
-		s.indices.clear();
+		map.indices.clear();
+		map.natural.clear();
+		map.natural.resize(s.cols.len(), 0);
 		s.ids.clear();
-		s.natural = vec![0; s.cols.len()];
 		for (index, value) in raw.iter().enumerate() {
 			let Some(row) = value.as_object().map(Props) else {
 				continue;
@@ -1021,98 +1073,147 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			if !seen.insert(id) {
 				continue;
 			}
-			s.indices.push(index);
+			map.indices.push(index);
 			if s.multi {
 				s.ids.push((id.to_owned(), button::disabled(row).is_some()));
 			}
 			let cells = row.obj("cells");
-			for (col, width) in s.cols.iter().zip(&mut s.natural) {
+			for (col, width) in s.cols.iter().zip(&mut map.natural) {
 				*width = (*width).max(cells.and_then(|c| c.0.get(&col.id)).map_or(0, cell_width));
 			}
 		}
-		s.version = Some(node.version());
-	}
+		map
+	});
+	let row_count = map.indices.len();
 	if let Some(empty_el) = s.empty_el {
 		let empty = p.text("empty");
 		if s.empty != empty {
 			text::render(ui, empty_el, &empty);
 			s.empty = empty;
 		}
-		ui.toggle_class(empty_el, "sf-hidden", !s.indices.is_empty() || s.empty.is_empty());
+		ui.toggle_class(empty_el, "sf-hidden", row_count != 0 || s.empty.is_empty());
 	}
-	let old = std::mem::take(&mut s.rows);
-	s.rows = kit_table::reconcile_rows(
-		ui,
-		body,
-		s.indices.len(),
-		stride * zoom,
-		old,
-		|row| row.id.clone(),
-		|index| raw[s.indices[index]].get("id")?.as_str().map(str::to_owned),
-		|ui, index, id, previous| {
-			let row = Props(
-				raw[s.indices[index]]
-					.as_object()
-					.expect("indexed table row"),
+	if source_changed {
+		s.item_stride = stride;
+		let stamp = stencil_hash::hash((epoch, stride.to_bits()));
+		let selection = if s.pick {
+			stencil_ui::ItemSelection::Widget
+		} else {
+			stencil_ui::ItemSelection::Stored
+		};
+		ui.sync_items(
+			body,
+			selection,
+			map.indices.iter().map(|&i| {
+				(stencil_hash::hash(raw[i]["id"].as_str().expect("indexed table row id")), stamp)
+			}),
+			|_, _| stride,
+		);
+	}
+	ui.bind_item_rows(body, |doc, _, _, old| {
+		old.unwrap_or_else(|| TableFrame::row(doc, "sf-tbl-row"))
+	});
+	// The engine owns row identity, order, held selection endpoints, and
+	// release. Keep rich cell caches for surviving nodes, with no allocation on
+	// a stable window.
+	if !ui
+		.children(body)
+		.iter()
+		.copied()
+		.eq(s.rows.iter().map(|r| r.el))
+	{
+		let mut old: HashMap<NodeId, Row> = s.rows.drain(..).map(|r| (r.el, r)).collect();
+		for at in 0..ui.children(body).len() {
+			let el = ui.children(body)[at];
+			let Some(i) = ui.item_index(body, el) else {
+				continue;
+			};
+			let id = raw[map.indices[i]]["id"]
+				.as_str()
+				.expect("indexed table row id");
+			s.rows.push(
+				old.remove(&el)
+					.unwrap_or_else(|| new_row(ui, el, id, &s.cols, &s.shown, s.check)),
 			);
-			let cells = row.obj("cells");
-			let mut drawn = previous.unwrap_or_else(|| new_row(ui, &id, &s.cols, &s.shown, s.check));
-			ui.set_attr(
-				drawn.el,
-				"aria-rowindex",
-				(index + 1 + usize::from(s.head.is_some())).to_string(),
-			);
-			ui.set_attr(drawn.el, "data-key", id.clone());
-			ui.toggle_class(drawn.el, "last", index + 1 == s.indices.len());
-			let disabled = button::disabled(row);
-			ui.toggle_class(drawn.el, "dis", disabled.is_some());
-			match disabled {
-				Some(_) => ui.set_attr(drawn.el, "aria-disabled", "true"),
-				None => ui.remove_attr(drawn.el, "aria-disabled"),
+		}
+	}
+	for drawn in &mut s.rows {
+		let Some(index) = ui.item_index(body, drawn.el) else {
+			continue;
+		};
+		let id = &drawn.id;
+		let row = Props(
+			raw[map.indices[index]]
+				.as_object()
+				.expect("indexed table row"),
+		);
+		let cells = row.obj("cells");
+		ui.set_attr(
+			drawn.el,
+			"aria-rowindex",
+			(index + 1 + usize::from(s.head.is_some())).to_string(),
+		);
+		ui.set_attr(drawn.el, "data-key", id.clone());
+		ui.toggle_class(drawn.el, "last", index + 1 == row_count);
+		let disabled = button::disabled(row);
+		ui.toggle_class(drawn.el, "dis", disabled.is_some());
+		match disabled {
+			Some(_) => ui.set_attr(drawn.el, "aria-disabled", "true"),
+			None => ui.remove_attr(drawn.el, "aria-disabled"),
+		}
+		match disabled
+			.filter(|r| !r.is_empty())
+			.or_else(|| row.str("title"))
+		{
+			Some(tip) => ui.set_attr(drawn.el, "title", tip.to_owned()),
+			None => ui.remove_attr(drawn.el, "title"),
+		}
+		let sel = s.selected.as_deref() == Some(id.as_str());
+		ui.toggle_class(drawn.el, "sel", sel);
+		// A multi table's aria-selected follows its picks.
+		if !s.multi {
+			if s.pick || s.selected.is_some() {
+				ui.set_attr(drawn.el, "aria-selected", if sel { "true" } else { "false" });
+			} else {
+				ui.remove_attr(drawn.el, "aria-selected");
 			}
-			match disabled
-				.filter(|r| !r.is_empty())
-				.or_else(|| row.str("title"))
-			{
-				Some(tip) => ui.set_attr(drawn.el, "title", tip.to_owned()),
-				None => ui.remove_attr(drawn.el, "title"),
-			}
-			let sel = s.selected.as_deref() == Some(id.as_str());
-			ui.toggle_class(drawn.el, "sel", sel);
-			// A multi table's aria-selected follows its picks.
-			if !s.multi {
-				if s.pick || s.selected.is_some() {
-					ui.set_attr(drawn.el, "aria-selected", if sel { "true" } else { "false" });
-				} else {
-					ui.remove_attr(drawn.el, "aria-selected");
-				}
-			}
-			let menu = row.arr("menu").iter().filter_map(Value::as_str);
-			if !drawn.menu.iter().map(String::as_str).eq(menu.clone()) {
-				drawn.menu = menu.map(str::to_owned).collect();
-			}
-			ui.toggle_class(drawn.el, "sf-tbl-menu", !drawn.menu.is_empty());
-			for (col, cell) in s.cols.iter().zip(&mut drawn.cells) {
-				draw_cell(ui, cell, cells.and_then(|c| c.0.get(&col.id)));
-			}
-			drawn
-		},
-		|row| row.el,
-	);
+		}
+		let menu = row.arr("menu").iter().filter_map(Value::as_str);
+		if !drawn.menu.iter().map(String::as_str).eq(menu.clone()) {
+			drawn.menu = menu.map(str::to_owned).collect();
+		}
+		ui.toggle_class(drawn.el, "sf-tbl-menu", !drawn.menu.is_empty());
+		for (col, cell) in s.cols.iter().zip(&mut drawn.cells) {
+			draw_cell(ui, cell, cells.and_then(|c| c.0.get(&col.id)));
+		}
+	}
+	for i in ui.missing_item_texts(body) {
+		let row = Props(raw[map.indices[i]].as_object().expect("indexed table row"));
+		let cells = row.obj("cells");
+		let text = s
+			.cols
+			.iter()
+			.zip(&s.shown)
+			.filter(|(_, shown)| **shown)
+			.map(|(col, _)| {
+				cells
+					.and_then(|c| c.0.get(&col.id))
+					.map_or_default(cell_text)
+			})
+			.collect::<Vec<_>>()
+			.join("\n");
+		ui.set_item_text(body, i, Rc::from(text), false);
+	}
 	paint_sort(ui, s);
 	paint_picks(ui, s);
-	ui.set_attr(
-		grid,
-		"aria-rowcount",
-		(s.indices.len() + usize::from(s.head.is_some())).to_string(),
-	);
+	ui.set_attr(grid, "aria-rowcount", (row_count + usize::from(s.head.is_some())).to_string());
 	cx.st.track_items(body);
 	m.fit = Some(FitWhen { box_size: true, items: Some(body), ..FitWhen::default() });
 }
 
 /// Builds a table's frame into its element `el`: the grid with its body and
 /// `empty` line, and the hidden probe ([`fit`]). Returns the body.
-fn build_table<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut Table) -> NodeId {
+fn build_table(ui: &mut Document, el: NodeId, s: &mut Table) -> NodeId {
 	let TableFrame { root: grid, body } = TableFrame::mount(ui, el, "sf-tbl", "sf-tbl-body");
 	s.grid = Some(grid);
 	s.body = Some(body);
@@ -1135,8 +1236,14 @@ fn build_table<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut Table) -> NodeId 
 
 /// Mounts row `id`: its checkbox cell when `check`, then an empty cell per
 /// column of `cols` (hidden where `shown` says so).
-fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool], check: bool) -> Row {
-	let el = TableFrame::row(ui, "sf-tbl-row");
+fn new_row(
+	ui: &mut Document,
+	el: NodeId,
+	id: &str,
+	cols: &[Col],
+	shown: &[bool],
+	check: bool,
+) -> Row {
 	let check = check.then(|| {
 		let c = TableFrame::cell(ui, "sf-tbl-c", TableCellRole::Cell);
 		ui.add_class(c, "c-check");
@@ -1171,7 +1278,7 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool], c
 /// Appends kit's checkbox look to `parent`, unchecked: `span.cbx(role=
 /// checkbox) > span.cbx-box > [check, i.cbx-dash]` (a span: nodes never
 /// take focus; the row or header click flips it).
-fn checkbox<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
+fn checkbox(ui: &mut Document, parent: NodeId) -> NodeId {
 	let root = part(ui, parent, "cbx");
 	ui.set_attr(root, "role", "checkbox");
 	ui.set_attr(root, "aria-checked", "false");
@@ -1185,7 +1292,7 @@ fn checkbox<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 }
 
 /// Draws checkbox `b` ([`checkbox`]) in `state`.
-fn set_box<A: 'static>(ui: &mut Ui<A>, b: NodeId, state: Tri) {
+fn set_box(ui: &mut Document, b: NodeId, state: Tri) {
 	ui.set_attr(b, "aria-checked", state.aria());
 	ui.toggle_class(b, "on", state == Tri::On);
 	ui.toggle_class(b, "mixed", state == Tri::Mixed);
@@ -1194,7 +1301,7 @@ fn set_box<A: 'static>(ui: &mut Ui<A>, b: NodeId, state: Tri) {
 /// Fills header cell `h` for `col`: its head; a sortable column's in
 /// `span.sf-tbl-hw` with `span.sf-tbl-hl` (the label) and the arrow
 /// `span.sf-tbl-sort` (down; `.asc` on the head turns it up).
-fn draw_head<A: 'static>(ui: &mut Ui<A>, h: NodeId, col: &Col) {
+fn draw_head(ui: &mut Document, h: NodeId, col: &Col) {
 	if !col.sortable {
 		text::render(ui, h, &col.head);
 		return;
@@ -1217,7 +1324,7 @@ fn sorted_col(s: &Table) -> Option<usize> {
 /// Draws table `s`'s sort: the sorted column's head `.sorted` (`.asc`
 /// ascending) with `aria-sort` (`none` on the other sortable heads), and
 /// its mounted cells `.sorted`.
-fn paint_sort<A: 'static>(ui: &mut Ui<A>, s: &Table) {
+fn paint_sort(ui: &mut Document, s: &Table) {
 	let at = sorted_col(s);
 	let asc = s.sort.as_ref().is_some_and(|(_, desc)| !desc);
 	if let Some((_, heads)) = &s.head {
@@ -1259,7 +1366,7 @@ fn head_state(s: &Table) -> Tri {
 /// Draws table `s`'s picks: each mounted row `.picked` with
 /// `aria-selected` and its box, the header's tri-state box, and the
 /// selection bar's count, shown while a `multi` table has picks.
-fn paint_picks<A: 'static>(ui: &mut Ui<A>, s: &Table) {
+fn paint_picks(ui: &mut Document, s: &Table) {
 	for row in &s.rows {
 		let on = s.multi && s.picked.contains(&row.id);
 		ui.toggle_class(row.el, "picked", on);
@@ -1285,7 +1392,7 @@ fn paint_picks<A: 'static>(ui: &mut Ui<A>, s: &Table) {
 /// Builds a `multi` table's selection bar ([`Bar`]) at the end of its
 /// element `el`, hidden: Clear is a quiet button with an esc keycap (the
 /// program owns the key).
-fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Bar {
+fn build_bar(ui: &mut Document, el: NodeId) -> Bar {
 	let bar = ui.create(Tag::Div);
 	ui.add_class(bar, "sf-tbl-bar");
 	ui.add_class(bar, "sf-hidden");
@@ -1317,12 +1424,19 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Bar {
 	ui.set_attr(clear, "aria-label", tr!("data.clear_the_selection"));
 	ui.append(bar, clear);
 	ui.append(el, bar);
-	Bar { el: bar, count, hint: (sep, hint), acts, drawn: Vec::new(), said: Vec::new() }
+	Bar {
+		el: bar,
+		count,
+		hint: (sep, hint),
+		acts,
+		drawn: view::KeyedDrawn::default(),
+		said: Vec::new(),
+	}
 }
 
 /// Patches `bar` to the table's `hint` and `bar` actions (sm buttons, each
 /// `{act, text, icon, keys, variant, disabled, title}`).
-fn draw_bar<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, p: Props<'_>) {
+fn draw_bar(ui: &mut Document, bar: &mut Bar, p: Props<'_>) {
 	let hint = p.text("hint");
 	if bar.said != hint {
 		text::render(ui, bar.hint.1, &hint);
@@ -1330,24 +1444,28 @@ fn draw_bar<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, p: Props<'_>) {
 		ui.toggle_class(bar.hint.1, "sf-hidden", hint.is_empty());
 		bar.said = hint;
 	}
-	let acts = p.arr("bar");
-	if bar.drawn.as_slice() == acts {
-		return;
-	}
-	ui.clear_children(bar.acts);
-	for act in acts {
+	// By action: an unchanged button stays as it is (a press on it with
+	// it), a changed one is redrawn in place.
+	let acts = p
+		.arr("bar")
+		.iter()
+		.filter(|act| act.is_object())
+		.map(|act| {
+			let id = act.get("act").and_then(Value::as_str).unwrap_or("click");
+			(id.to_owned(), act.clone())
+		});
+	let due =
+		view::keyed_children(ui, bar.acts, acts, &mut bar.drawn, |doc, _| doc.create(Tag::Button));
+	for (btn, act) in due {
 		let Some(a) = act.as_object().map(Props) else {
 			continue;
 		};
 		let look = button::Look { size: "sm", ..button::Look::from_props(a) };
-		let btn = ui.create(Tag::Button);
 		button::draw(ui, btn, &look);
 		ui.set_attr(btn, "data-act", a.str("act").unwrap_or("click").to_owned());
 		let tip = button::tooltip(&look, a.str("title"), button::disabled(a));
 		set_or_clear(ui, btn, "title", tip.as_deref());
-		ui.append(bar.acts, btn);
 	}
-	bar.drawn = acts.to_vec();
 }
 
 /// Sends `change` with table `id`'s picks as they now are.
@@ -1359,7 +1477,7 @@ fn send_picks(st: &mut State, id: &str, picked: &[String]) {
 /// (with `range`, a shift-click, picks every enabled row from the last
 /// clicked one to it), draws at once and sends `change`. Nothing on a
 /// surface that does not listen.
-fn pick_row<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: &str, range: bool) {
+fn pick_row(st: &mut State, ui: &mut Document, id: &str, item: &str, range: bool) {
 	if !st.host.listens {
 		return;
 	}
@@ -1383,7 +1501,7 @@ fn pick_row<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: &str, ra
 /// (the other way when it already does: ascending first) and sends
 /// `{"ev":"action","act":"sort","value":{col, dir}}`. Tern never reorders
 /// the rows; the program does. Nothing on a surface that does not listen.
-fn head_handler<A: HasUi>(cx: &mut Cx<'_, A>, grid: NodeId, id: &str) {
+fn head_handler(cx: &mut Cx<'_>, grid: NodeId, id: &str) {
 	let id = id.to_owned();
 	cx.on(grid, EventKind::Click, move |st: &mut State, ui, ev| {
 		let Some(h) = ui
@@ -1452,7 +1570,7 @@ fn head_handler<A: HasUi>(cx: &mut Cx<'_, A>, grid: NodeId, id: &str) {
 /// `{"ev":"action","act":<act>,"value":[picked ids]}`, Clear unpicks every
 /// row and sends `change` to none. Pointer-only: a press leaves focus where
 /// it is. Nothing on a surface that does not listen.
-fn bar_handlers<A: HasUi>(cx: &mut Cx<'_, A>, bar: NodeId, id: &str) {
+fn bar_handlers(cx: &mut Cx<'_>, bar: NodeId, id: &str) {
 	cx.on(bar, EventKind::PointerDown, move |_: &mut State, ui, ev| {
 		if ev.button == PointerButton::Primary && bar_button(ui, bar, ev.target).is_some() {
 			ev.keep_focus();
@@ -1491,7 +1609,7 @@ fn bar_handlers<A: HasUi>(cx: &mut Cx<'_, A>, bar: NodeId, id: &str) {
 }
 
 /// The button of selection bar `bar` that `target` is in.
-fn bar_button<A: 'static>(ui: &Ui<A>, bar: NodeId, target: NodeId) -> Option<NodeId> {
+fn bar_button(ui: &Document, bar: NodeId, target: NodeId) -> Option<NodeId> {
 	ui.inclusive_ancestors(target)
 		.take_while(|&n| n != bar)
 		.find(|&n| ui.has_class(n, "sf-button"))
@@ -1499,8 +1617,10 @@ fn bar_button<A: 'static>(ui: &Ui<A>, bar: NodeId, target: NodeId) -> Option<Nod
 
 /// Empties `cell` for another shape: its children, shape classes and
 /// tooltip go.
-fn clear_cell<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell) {
-	ui.clear_children(cell.el);
+fn clear_cell(ui: &mut Document, cell: &mut Cell) {
+	for child in ui.children(cell.el).to_vec() {
+		ui.remove(child);
+	}
 	for class in SHAPES {
 		ui.remove_class(cell.el, class);
 	}
@@ -1514,7 +1634,7 @@ fn clear_cell<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell) {
 }
 
 /// Appends a `span.<class>` to `parent`.
-fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn part(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -1522,7 +1642,7 @@ fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// Sets or clears attribute `name` of `el`.
-fn set_or_clear<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, value: Option<&str>) {
+fn set_or_clear(ui: &mut Document, el: NodeId, name: &str, value: Option<&str>) {
 	match value {
 		Some(v) => ui.set_attr(el, name, v.to_owned()),
 		None => ui.remove_attr(el, name),
@@ -1532,7 +1652,7 @@ fn set_or_clear<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, value: Optio
 /// Shows cell `value` in `cell`: a meter bar, a shape or spans, patching
 /// only what changed (a spark's bars refill in place, so a live series only
 /// grows its new bars).
-fn draw_cell<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, value: Option<&Value>) {
+fn draw_cell(ui: &mut Document, cell: &mut Cell, value: Option<&Value>) {
 	if let Some(next) = value.and_then(CellMeter::parse) {
 		draw_meter(ui, cell, next);
 		return;
@@ -1611,8 +1731,8 @@ fn draw_cell<A: 'static>(ui: &mut Ui<A>, cell: &mut Cell, value: Option<&Value>)
 
 /// Shows spark `values` in `chart` (a cell's `div.sf-chart[data-kind=spark]`)
 /// over `range`, refilling its `div.bars` in place.
-fn draw_spark<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_spark(
+	ui: &mut Document,
 	chart: NodeId,
 	values: &[Value],
 	tone: Option<&str>,
@@ -1640,7 +1760,7 @@ fn draw_spark<A: 'static>(
 }
 
 /// The button cell `target` is in, inside `row`.
-fn button_at<A: 'static>(ui: &Ui<A>, row: NodeId, target: NodeId) -> Option<NodeId> {
+fn button_at(ui: &Document, row: NodeId, target: NodeId) -> Option<NodeId> {
 	ui.inclusive_ancestors(target)
 		.take_while(|&n| n != row)
 		.find(|&n| ui.has_class(n, "sf-button"))
@@ -1652,7 +1772,7 @@ fn button_at<A: 'static>(ui: &Ui<A>, row: NodeId, target: NodeId) -> Option<Node
 /// selects it, a double click activates it, a button cell sends its `act`
 /// without selecting, and a right-click lists the row's `menu` and Copy row.
 /// A disabled row takes none of them.
-fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &str) {
+fn row_handlers(cx: &mut Cx<'_>, table: NodeId, body: NodeId, id: &str) {
 	for (kind, act) in [(EventKind::Click, "select"), (EventKind::DblClick, "activate")] {
 		let id = id.to_owned();
 		cx.on(body, kind, move |st: &mut State, ui, ev| {
@@ -1851,8 +1971,8 @@ fn tree_find_rows<'a>(
 /// will be (viewport px) while it is not mounted, its container scrolled to
 /// bring it in when it scrolls inside `main`. `None` when every row is
 /// drawn (an inline `kv`) or no row holds the occurrence.
-pub(crate) fn reveal_hit<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub(crate) fn reveal_hit(
+	cx: &mut Cx<'_>,
 	node: &Node,
 	m: &Mounted,
 	query: &Query,
@@ -1876,7 +1996,8 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		},
 		Kind::Tree => {
 			let id = rows[row].0?;
-			(m.el, m.get::<Tree>()?.rows.iter().position(|r| r.id == id)?)
+			let visible = m.get::<Tree>()?.rows.get(cx.doc().node_epoch(node))?;
+			(m.el, visible.iter().position(|r| r.id == id)?)
 		},
 		_ => return None,
 	};
@@ -1894,7 +2015,7 @@ pub(crate) fn reveal_hit<A: HasUi>(
 	} else {
 		cx.st.text_line()
 	};
-	let r = cx.ui.rect(container);
+	let r = cx.ui.rect(container).raw();
 	Some(Err(gfx::Rect::from_origin_size(
 		r.origin() + gfx::Vec2::new(0.0, top),
 		gfx::Size::new(r.w, h.max(1.0)),
@@ -1988,7 +2109,7 @@ fn cell_width(value: &Value) -> usize {
 }
 
 /// Sets `ta-center` / `ta-end` on a cell for `align`.
-fn align_class<A: 'static>(ui: &mut Ui<A>, el: NodeId, align: &str) {
+fn align_class(ui: &mut Document, el: NodeId, align: &str) {
 	ui.toggle_class(el, "ta-center", align == "center");
 	ui.toggle_class(el, "ta-end", align == "end");
 }
@@ -2001,7 +2122,7 @@ const PROBE: usize = 32;
 
 /// Hides low-priority columns that do not fit, sizes the tracks and cuts
 /// `start`/`middle` cells to their column.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Kv => {
 			kv(cx, node, m);
@@ -2019,9 +2140,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let zoom = cx.st.zoom;
 	let pad = CELL_PAD * zoom;
 	let available = cx.ui.box_size(el).w + pad;
+	let epoch = cx.doc().node_epoch(node);
 	let ui = &mut *cx.ui;
 	let s = m.state::<Table>();
 	let Some(grid) = s.grid else { return };
+	let map = s.map.get(epoch).expect("table prepared these rows");
 	// The checkbox column is fixed; the data columns share the rest.
 	let lead = if s.check { CHECK_TRACK * zoom } else { 0.0 };
 	let available = available - lead;
@@ -2038,7 +2161,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// Whole pixels, rounded up: a track written to one decimal must not
 	// fall a hair under its text. Heads are sans and measured as drawn.
 	#[expect(clippy::cast_precision_loss, reason = "cell counts far below 2^24")]
-	let natural: Vec<f32> = s
+	let natural: Vec<f32> = map
 		.natural
 		.iter()
 		.enumerate()
@@ -2125,7 +2248,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		&& in_sight(ui, el, main)
 	{
 		let raw = Props(node.props()).arr("rows");
-		let at = s
+		let at = map
 			.indices
 			.iter()
 			.position(|&i| raw[i].get("id").and_then(Value::as_str) == Some(sel));
@@ -2145,10 +2268,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Whether some of `el` shows: its box meets both its region's (`main`, the
 /// scroller of a screen surface) and the window's.
-fn in_sight<A: 'static>(ui: &mut Ui<A>, el: NodeId, main: NodeId) -> bool {
-	let own = ui.rect(el);
+fn in_sight(ui: &mut Document, el: NodeId, main: NodeId) -> bool {
+	let own = ui.rect(el).raw();
 	let root = ui.root();
-	[ui.rect(main), ui.rect(root)]
+	[ui.rect(main).raw(), ui.rect(root).raw()]
 		.into_iter()
 		.all(|r| own.y < r.y + r.h && r.y < own.y + own.h && own.x < r.x + r.w && r.x < own.x + own.w)
 }
@@ -2159,17 +2282,18 @@ fn in_sight<A: 'static>(ui: &mut Ui<A>, el: NodeId, main: NodeId) -> bool {
 #[derive(Default)]
 struct Tree {
 	/// Items mounted, by item id.
-	items:   HashMap<String, Item>,
+	items:  HashMap<String, Item>,
 	/// Local open state by item id (the user's chevron clicks).
-	open:    HashMap<String, bool>,
+	open:   HashMap<String, bool>,
 	/// Program open props persist independently of the mounted rows.
-	props:   HashMap<String, Option<bool>>,
+	props:  HashMap<String, Option<bool>>,
 	/// Cheap visible-preorder metadata, rebuilt only on source/disclosure
 	/// changes.
-	rows:    Vec<TreeRow>,
-	version: Option<u64>,
+	rows:   Derived<Vec<TreeRow>>,
+	/// Stride used for the last projected revision.
+	stride: f32,
 	/// A `json` node's items ([`json::items`]) and the version they are of.
-	json:    Option<(u64, Rc<[Value]>)>,
+	json:   Derived<Rc<[Value]>>,
 }
 
 /// One drawn tree item.
@@ -2189,7 +2313,7 @@ struct Item {
 }
 
 /// Draws a `tree` (or a `json` value as one), reconciling items by id.
-fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+fn tree(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let el = m.el;
 	let is_json = node.kind() == Kind::Json;
 	if first {
@@ -2222,7 +2346,7 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 			let open = !item.open;
 			show_open(ui, item, open);
 			t.open.insert(key.clone(), open);
-			t.version = None;
+			t.rows.clear();
 			ev.stop();
 			if !is_json {
 				st.event(json!({ "ev": "toggle", "id": tree_id, "key": key, "collapsed": !open }));
@@ -2241,33 +2365,43 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 	};
 	let stride = line + 6.0;
 	let zoom = cx.st.zoom;
+	let epoch = cx.doc().node_epoch(node);
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tree>();
 	let p = Props(node.props());
-	if is_json && t.json.as_ref().map(|(v, _)| *v) != Some(node.version()) {
-		let open = p.num("open").map_or_default(|n| n.max(0.0) as usize);
-		let items = json::items(p.get("value").unwrap_or(&Value::Null), open);
-		t.json = Some((node.version(), items.into()));
-	}
-	let items = t
-		.json
-		.as_ref()
-		.map_or_default(|(_, items)| Rc::clone(items));
-	let source = if is_json { &items[..] } else { p.arr("nodes") };
-	if t.version != Some(node.version()) {
+	let items = is_json.then(|| {
+		Rc::clone(t.json.update(epoch, |_| {
+			let open = p.num("open").map_or_default(|n| n.max(0.0) as usize);
+			json::items(p.get("value").unwrap_or(&Value::Null), open).into()
+		}))
+	});
+	let source = items.as_deref().unwrap_or_else(|| p.arr("nodes"));
+	let projected = t.rows.get(epoch).is_none();
+	if projected {
 		let mut seen = HashSet::default();
 		let mut rows = Vec::new();
 		tree_rows(source, 0, true, t, &mut seen, &mut Vec::new(), &mut rows);
 		t.open.retain(|id, _| seen.contains(id.as_str()));
 		t.props.retain(|id, _| seen.contains(id.as_str()));
-		t.rows = rows;
-		t.version = Some(node.version());
+		t.rows.set(epoch, rows);
 	}
-	ui.set_uniform_items(el, t.rows.len(), stride * zoom);
+	let rows = t.rows.get(epoch).expect("projected this tree");
+	if projected || t.stride != stride * zoom {
+		t.stride = stride * zoom;
+		let stamp = stencil_hash::hash((epoch, t.stride.to_bits()));
+		ui.sync_items(
+			el,
+			stencil_ui::ItemSelection::Stored,
+			rows.iter().map(|r| (stencil_hash::hash(&r.id), stamp)),
+			|_, _| t.stride,
+		);
+	}
 	let range = ui.wanted_items(el);
+	let band = ui.item_band(el, range.clone());
 	let mut roots = Vec::with_capacity(range.len());
 	let mut mounted = HashSet::default();
-	for row in &t.rows[range.clone()] {
+	for i in band.indices() {
+		let row = &rows[i];
 		let Some(p) = tree_props(source, &row.path) else {
 			continue;
 		};
@@ -2289,8 +2423,12 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 		}
 		keep
 	});
-	place(ui, el, &roots);
-	ui.set_mounted_items(el, range.start, &roots);
+	band.place(ui, &roots);
+	for i in ui.missing_item_texts(el) {
+		let text =
+			tree_props(source, &rows[i].path).map_or_default(|p| text::plain(&p.text("label")));
+		ui.set_item_text(el, i, Rc::from(text), false);
+	}
 	cx.st.track_items(el);
 	m.fit = Some(FitWhen { items: Some(el), ..FitWhen::default() });
 }
@@ -2380,8 +2518,8 @@ fn tree_props<'a>(mut nodes: &'a [Value], path: &[usize]) -> Option<Props<'a>> {
 }
 
 /// Patches only a mounted item's rich label, icon and disclosure affordance.
-fn draw_item<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_item(
+	ui: &mut Document,
 	item: &mut Item,
 	p: Props<'_>,
 	depth: usize,
@@ -2415,7 +2553,7 @@ fn draw_item<A: 'static>(
 }
 
 /// Mounts an empty tree item.
-fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
+fn new_item(ui: &mut Document, id: &str) -> Item {
 	let view = DisclosureRow::new(ui, id, &DisclosureClasses {
 		node:   "sf-tree-node",
 		row:    "sf-tree-row",
@@ -2430,7 +2568,7 @@ fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
 }
 
 /// Shows `item` open or closed: chevron, children, ARIA and tooltip.
-fn show_open<A: 'static>(ui: &mut Ui<A>, item: &mut Item, open: bool) {
+fn show_open(ui: &mut Document, item: &mut Item, open: bool) {
 	item.open = open;
 	item.view.set_open(ui, open);
 }

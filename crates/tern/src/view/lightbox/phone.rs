@@ -28,19 +28,19 @@ use std::{path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
 use stencil_code::work::{self, Budget, Handle, Task};
-use stencil_editor::{EditorHost, ImageMut, ImageView, MediaFacts, Zoom, media::copy_image};
+use stencil_editor::{ImageView, MediaFacts, Zoom, media::copy_image};
 use stencil_highlight::Grammar;
-use stencil_kit::{Segmented, SegmentedHandle};
+use stencil_kit::{Segmented, SegmentedAction};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Tag, Ui, gfx::Rect, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, gfx::Rect, ui};
 use stencil_window::ShareData;
 
 use super::{
 	super::{
-		Tern,
+		Tern, file,
 		touch::{self, Haptic},
 	},
-	BLOCK, Fence, Parts, Shown, close, image, key, step,
+	Action, Caption, Fence, Gallery, key,
 };
 
 /// How many times the 3D viewer shows its hint chip.
@@ -48,192 +48,237 @@ pub const HINTS: u8 = 2;
 /// How long Copy reads "Copied" (ms).
 const COPIED_MS: f64 = 1200.0;
 
-/// The phone's parts of an open lightbox.
-pub(super) struct Chrome {
-	/// It shows a 3D model.
-	model:    bool,
-	/// The line under the title (`.tn-lb-sub`).
-	sub:      NodeId,
-	/// What the sub-line says now.
-	sub_text: String,
-	/// The slot of the Diagram | Source switch.
-	seg_slot: NodeId,
-	/// The switch, once a figure showed.
-	seg:      Option<SegmentedHandle>,
-	/// `code` in `pre.tn-lb-src`.
-	code:     NodeId,
-	/// The shot (index) whose source the code holds.
-	built:    Option<usize>,
-	/// The source shows in place of the drawing.
-	source:   bool,
-	/// Fit, 100% and the zoom readout (pictures).
-	zooms:    Option<(NodeId, NodeId, NodeId)>,
-	/// Fit and 100% shown pressed, and the zoom the readout says.
-	pressed:  (bool, bool, i32),
-	/// Copy's label (models) or button (pictures).
-	copy:     NodeId,
-	/// Share… (pictures).
-	share:    Option<NodeId>,
-	/// Spin and Source (models).
-	tools:    Option<(NodeId, NodeId)>,
-	/// The picture being written for the share sheet, its name and where
-	/// the sheet points.
-	sharing:  Option<Sharing>,
+/// Source highlighter destination and an outstanding native share, if any.
+pub(super) struct Viewer {
+	code:    NodeId,
+	sharing: Option<Sharing>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+	Unavailable,
+	Drawing,
+	Code,
+}
+
+#[derive(PartialEq)]
+struct Subtitle(String);
+
+#[derive(Clone, Copy, PartialEq)]
+struct Readout {
+	fitted:  bool,
+	hundred: bool,
+	percent: i32,
+}
+
+#[derive(PartialEq)]
+struct Spinning(bool);
+
+#[derive(PartialEq)]
+struct Copied(bool);
+
+#[derive(Clone, Copy)]
+enum Control {
+	Zoom(Zoom),
+	Spin,
+	Reset,
+	Source(bool),
+	Copy,
+	Share(Rect),
+}
+
+/// The model and picture toolbars have different controls but the same
+/// lifetime and action route. Only changing readouts invalidate a toolbar.
+struct Controls;
+
+impl RetainedComponent for Controls {
+	type Action = Control;
+	type Props<'a> = bool;
+	type State = bool;
+
+	fn mount(doc: &mut Document, parent: NodeId, model: bool) -> (NodeId, bool) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, model)
+	}
+
+	fn patch(_: &mut Document, _: NodeId, state: &mut bool, model: bool) {
+		*state = model;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, model: &mut bool) {
+		let copied = doc.use_context::<Copied>(root).is_some_and(|c| c.0);
+		let label = if copied {
+			stencil_i18n::tr!("files_carly.lightbox_phone.copied")
+		} else {
+			stencil_i18n::tr!("files_carly.lightbox_phone.copy")
+		};
+		let pressed = |on| if on { "true" } else { "false" };
+		if *model {
+			let spin = doc.use_context::<Spinning>(root).is_some_and(|s| s.0);
+			let source = doc.use_context::<Source>(root) == Some(&Source::Code);
+			ui!(patch doc, root =>
+				<div class="tn-lb-foot tools">
+					<button class="tn-lb-fb tp-press tp-btn" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.reset_view")}
+						on:click={Control::Reset}><i:home/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.reset")}</span></button>
+					<button class="tn-lb-fb tp-press tp-btn" aria-pressed={pressed(spin)}
+						on:click={Control::Spin}><i:refresh/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.spin")}</span></button>
+					<button class="tn-lb-fb tp-press tp-btn" aria-pressed={pressed(source)}
+						on:click={Control::Source(!source)}><i:code/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.source")}</span></button>
+					<button class="tn-lb-fb tp-press tp-btn"
+						on:click={Control::Copy}><i:copy/><span>{label}</span></button>
+				</div>
+			);
+		} else {
+			let zoom = doc.use_context::<Option<Readout>>(root).copied().flatten();
+			let pct = zoom.map(|z| format!("{}%", z.percent));
+			ui!(patch doc, root =>
+				<div class="tn-lb-foot">
+					<button class="tn-lb-fb tp-press tp-btn" aria-pressed={pressed(zoom.is_some_and(|z| z.fitted))}
+						aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.fit")} title={stencil_i18n::tr!("files_carly.lightbox_phone.fit")}
+						on:click={Control::Zoom(Zoom::Fit)}><i:fit/></button>
+					<button class="tn-lb-fb tp-press tp-btn" aria-pressed={pressed(zoom.is_some_and(|z| z.hundred))}
+						aria-label="100%" title="100%" on:click={Control::Zoom(Zoom::Hundred)}><i:zoom-in/></button>
+					<span class="tn-lb-pct" aria-live="polite">{pct.as_deref()}</span>
+					<button class="tn-lb-fb tp-press tp-btn" class:copied={copied}
+						aria-label={label} title={stencil_i18n::tr!("files_carly.lightbox_phone.copy")}
+						on:click={Control::Copy}><i:copy/><i:check/></button>
+					<button class="tn-lb-fb primary" on:click={|doc, ev| {
+						let anchor = doc.rect(ev.current).raw();
+						doc.emit(ev.current, Control::Share(anchor));
+					}}>{stencil_i18n::tr!("files_carly.lightbox_phone.share")}</button>
+				</div>
+			);
+		}
+	}
 }
 
 /// A picture being written for the share sheet: the write, its name and
 /// where the sheet points.
 type Sharing = (Handle<Result<PathBuf, String>>, String, Rect);
 
-impl Chrome {
-	/// Whether the source shows in place of the drawing.
-	pub(super) const fn source_shown(&self) -> bool {
-		self.source
-	}
-}
-
-/// Mounts the phone's lightbox into `host`: a picture's (Fit, 100%, Copy,
-/// Share…) or, with `model`, a 3D model's (Reset, Spin, Source, Copy, and the
-/// hint chip with `hint`).
-pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) -> (Parts, Chrome) {
-	let r = ui!(ui, host =>
-		<div class="tn-lb phone" data-theme="dark" role="dialog" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.image")} tabindex="-1"
-			on:keydown={key}>
+/// Mounts the retained phone presentation once. The image renderer and
+/// highlighter have distinct slots so changing source never remounts the
+/// camera.
+pub(super) fn mount(
+	ui: &mut Document,
+	host: NodeId,
+	model: bool,
+	hint: bool,
+) -> (NodeId, NodeId, NodeId, Viewer) {
+	let mut name = NodeId::default();
+	let mut sub = NodeId::default();
+	let mut seg = NodeId::default();
+	let mut frame = NodeId::default();
+	let mut code = NodeId::default();
+	let mut tools = NodeId::default();
+	let root = ui!(retain ui, host =>
+		<div class="tn-lb phone" class:model={model} data-theme="dark" role="dialog"
+			aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.image")} tabindex="-1"
+			on:keydown={|doc, ev| key(doc, ev)}>
 			<div class="tn-lb-top">
 				<button class="tn-lb-back tp-press tp-btn" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.back_to_the_chat")}
-					on:click={|app: &mut Tern, _| { close(app); }}><i:back/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.chat")}</span></button>
+					on:click={Action::Close}><i:back/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.chat")}</span></button>
 				<div class="tn-lb-title">
-					<span ref=name class="tn-lb-name"/>
-					<span ref=sub class="tn-lb-sub"/>
+					<span ref={&mut name} class="tn-lb-name"/>
+					<span ref={&mut sub} class="tn-lb-sub"/>
 				</div>
-				<span ref=seg class="tn-lb-seg" hidden/>
+				<span ref={&mut seg} class="tn-lb-seg" hidden/>
 			</div>
-			<div ref=body class="tn-lb-body">
-				<div ref=frame class="tn-lb-frame"/>
-				<pre class="tn-lb-src"><code ref=code/></pre>
+			<div class="tn-lb-body">
+				<div ref={&mut frame} class="tn-lb-frame"/>
+				<pre class="tn-lb-src"><code ref={&mut code}/></pre>
 				<button class="icon-btn tn-lb-nav prev tp-press" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.previous_image")}
-					on:click={|app: &mut Tern, _| step(app, false)}><i:chev-r/></button>
+					on:click={Action::Step(false)}><i:chev-r/></button>
 				<button class="icon-btn tn-lb-nav next tp-press" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.next_image")}
-					on:click={|app: &mut Tern, _| step(app, true)}><i:chev-r/></button>
+					on:click={Action::Step(true)}><i:chev-r/></button>
+				if hint {
+					<span class="tn-lb-hint" role="status"><i:cube/>{stencil_i18n::tr!("files_carly.lightbox_phone.drag_to_turn_pinch_to_zoom")}</span>
+				}
 			</div>
-			<span ref=tools class="tn-lb-tools" hidden/>
+			<span ref={&mut tools} class="tn-lb-tools" hidden/>
+			<Controls props={model}/>
 		</div>
 	);
-	let mut chrome = Chrome {
-		model,
-		sub: r.sub,
-		sub_text: String::new(),
-		seg_slot: r.seg,
-		seg: None,
-		code: r.code,
-		built: None,
-		source: false,
-		zooms: None,
-		pressed: (true, false, -1),
-		copy: r.root,
-		share: None,
-		tools: None,
-		sharing: None,
-	};
-	if model {
-		ui.add_class(r.root, "model");
-		ui.set_attr(r.root, "aria-label", stencil_i18n::tr!("files_carly.lightbox_phone.3d_model"));
-		let f = ui!(ui, r.root =>
-			<div class="tn-lb-foot tools">
-				<button class="tn-lb-fb tp-press tp-btn" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.reset_view")}
-					on:click={|app: &mut Tern, _| reset(app)}><i:home/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.reset")}</span></button>
-				<button ref=spin class="tn-lb-fb tp-press tp-btn" aria-pressed="false"
-					on:click={|app: &mut Tern, _| spin(app)}><i:refresh/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.spin")}</span></button>
-				<button ref=src class="tn-lb-fb tp-press tp-btn" aria-pressed="false"
-					on:click={|app: &mut Tern, _| toggle_source(app)}><i:code/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.source")}</span></button>
-				<button class="tn-lb-fb tp-press tp-btn"
-					on:click={|app: &mut Tern, _| copy(app)}><i:copy/><span ref=copy>{stencil_i18n::tr!("files_carly.lightbox_phone.copy")}</span></button>
-			</div>
-		);
-		chrome.copy = f.copy;
-		chrome.tools = Some((f.spin, f.src));
-		if hint {
-			ui!(ui, r.body =>
-				<span class="tn-lb-hint" role="status"><i:cube/>{stencil_i18n::tr!("files_carly.lightbox_phone.drag_to_turn_pinch_to_zoom")}</span>
-			);
+	ui.watch_context::<Caption>(name, |doc, node| {
+		if let Some(caption) = doc.context::<Caption>(node) {
+			let text = caption.name.clone();
+			doc.set_text(node, &text);
 		}
-	} else {
-		let f = ui!(ui, r.root =>
-			<div class="tn-lb-foot">
-				<button ref=fit class="tn-lb-fb tp-press tp-btn" aria-pressed="true"
-					aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.fit")} title={stencil_i18n::tr!("files_carly.lightbox_phone.fit")}
-					on:click={|app: &mut Tern, _| zoom(app, Zoom::Fit)}><i:fit/></button>
-				<button ref=hundred class="tn-lb-fb tp-press tp-btn" aria-pressed="false" aria-label="100%" title="100%"
-					on:click={|app: &mut Tern, _| zoom(app, Zoom::Hundred)}><i:zoom-in/></button>
-				<span ref=pct class="tn-lb-pct" aria-live="polite"/>
-				<button ref=copy class="tn-lb-fb tp-press tp-btn"
-					aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.copy")} title={stencil_i18n::tr!("files_carly.lightbox_phone.copy")}
-					on:click={|app: &mut Tern, _| copy(app)}><i:copy/><i:check/></button>
-				<button ref=share class="tn-lb-fb primary"
-					on:click={|app: &mut Tern, _| share(app)}>{stencil_i18n::tr!("files_carly.lightbox_phone.share")}</button>
-			</div>
-		);
-		chrome.zooms = Some((f.fit, f.hundred, f.pct));
-		chrome.copy = f.copy;
-		chrome.share = Some(f.share);
+	});
+	ui.watch_context::<Subtitle>(sub, |doc, node| {
+		if let Some(sub) = doc.context::<Subtitle>(node) {
+			let text = sub.0.clone();
+			doc.set_text(node, &text);
+		}
+	});
+	if !model {
+		ui.watch_context::<Source>(seg, switch);
+		ui.on_action::<SegmentedAction>(seg, move |doc, action| {
+			let SegmentedAction::Select(v) = action;
+			doc.emit(root, Control::Source(v == "source"));
+			true
+		});
 	}
-	let parts = Parts {
-		root:  r.root,
-		frame: r.frame,
-		tools: r.tools,
-		name:  r.name,
-		count: r.sub,
-		open:  None,
-	};
-	(parts, chrome)
+	ui.on_action::<Control>(root, move |doc, action| {
+		let action = *action;
+		super::super::defer(doc, move |app| {
+			if app.lightbox.open.as_ref().is_none_or(|lb| lb.root != root) {
+				return;
+			}
+			match action {
+				Control::Zoom(to) => zoom(app, to),
+				Control::Spin => spin(app),
+				Control::Reset => reset(app),
+				Control::Source(on) => set_source(app, on, true),
+				Control::Copy => copy(app),
+				Control::Share(anchor) => share(app, anchor),
+			}
+		});
+		true
+	});
+	(root, frame, tools, Viewer { code, sharing: None })
 }
 
-/// A picture came up ([`super::show`]): the switch shows for a figure, the
-/// drawing first; the sub-line counts it until its facts land.
+fn switch(doc: &mut Document, slot: NodeId) {
+	let source = doc
+		.context::<Source>(slot)
+		.copied()
+		.unwrap_or(Source::Unavailable);
+	let available = source != Source::Unavailable;
+	ui!(patch doc, slot =>
+		<span class="tn-lb-seg" hidden={!available}>
+			if available {
+				<Segmented props={Segmented::default()
+					.icon_option("diagram", Icon::Diagram, stencil_i18n::tr!("files_carly.lightbox_phone.diagram"))
+					.icon_option("source", Icon::Code, stencil_i18n::tr!("files_carly.lightbox_phone.source"))
+					.value(if source == Source::Code { "source" } else { "diagram" })
+					.class("mode-seg")}
+					aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.show_the_drawing_or_its_source")}/>
+			}
+		</span>
+	);
+}
+
+/// A new shot starts on its drawing, retaining the segment when both
+/// pictures are figures.
 pub(super) fn shown(app: &mut Tern) {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
+	let Some(lb) = app.lightbox.open.as_ref() else {
 		return;
 	};
 	let figure = lb.shots.get(lb.at).is_some_and(|s| s.source.is_some());
-	let Some(ch) = lb.phone.as_mut() else {
-		return;
-	};
-	if figure && ch.seg.is_none() {
-		let seg = Segmented::<Tern>::default()
-			.icon_option(
-				"diagram",
-				Icon::Diagram,
-				stencil_i18n::tr!("files_carly.lightbox_phone.diagram"),
-			)
-			.icon_option("source", Icon::Code, stencil_i18n::tr!("files_carly.lightbox_phone.source"))
-			.value("diagram")
-			.on_change(|app: &mut Tern, v: &str| set_source(app, v == "source", true))
-			.mount(ui, ch.seg_slot);
-		ui.add_class(seg.root, "mode-seg");
-		ui.set_attr(
-			seg.root,
-			"aria-label",
-			stencil_i18n::tr!("files_carly.lightbox_phone.show_the_drawing_or_its_source"),
-		);
-		ch.seg = Some(seg);
-	}
-	if figure {
-		ui.remove_attr(ch.seg_slot, "hidden");
-	} else {
-		ui.set_attr(ch.seg_slot, "hidden", "");
-	}
-	if ch.source {
-		ch.source = false;
-		ui.remove_class(lb.root, "source");
-		if let Some(seg) = ch.seg {
-			seg.set_value(ui, "diagram");
-		}
-	}
-	ch.pressed = (false, false, -1);
-	let text = sub_line(&lb.shots, lb.at, None);
-	ui.set_text(ch.sub, &text);
-	ch.sub_text = text;
+	app.ui.remove_class(lb.root, "source");
+	app.ui.provide(
+		lb.root,
+		if figure {
+			Source::Drawing
+		} else {
+			Source::Unavailable
+		},
+	);
+	app.ui
+		.provide(lb.root, Subtitle(sub_line(&lb.shots, lb.at, None)));
+	sync_zooms(app);
 }
 
 /// The line under a picture's title: its place among several, else its
@@ -314,33 +359,27 @@ pub(super) fn set_source(app: &mut Tern, on: bool, haptic: bool) {
 		let Some(lb) = lightbox.open.as_mut() else {
 			return;
 		};
-		let Shown { root, phone, shots, at, fence, .. } = lb;
-		let Some(ch) = phone.as_mut() else {
+		let Some(ch) = lb.phone.as_ref() else { return };
+		let Some(fence) = lb
+			.fence
+			.as_ref()
+			.or_else(|| lb.shots.get(lb.at)?.source.as_ref())
+		else {
 			return;
 		};
-		let fence = if ch.model {
-			fence.as_ref()
-		} else {
-			shots.get(*at).and_then(|s| s.source.as_ref())
-		};
-		if ch.source == on || (on && fence.is_none()) {
+		if (ui.context::<Source>(lb.root) == Some(&Source::Code)) == on {
 			return;
 		}
 		if on
-			&& ch.built != Some(*at)
-			&& let Some(fence) = fence
+			&& ui
+				.state::<Highlighted>(ch.code)
+				.is_none_or(|s| s.0 != lb.at)
 		{
-			fill_source(ui, ch.code, fence);
-			ch.built = Some(*at);
+			fill_source(ui, ch.code, lb.at, fence);
+			ui.set_state(ch.code, Highlighted(lb.at));
 		}
-		ch.source = on;
-		ui.toggle_class(*root, "source", on);
-		if let Some(seg) = ch.seg {
-			seg.set_value(ui, if on { "source" } else { "diagram" });
-		}
-		if let Some((_, src)) = ch.tools {
-			ui.set_attr(src, "aria-pressed", if on { "true" } else { "false" });
-		}
+		ui.toggle_class(lb.root, "source", on);
+		ui.provide(lb.root, if on { Source::Code } else { Source::Drawing });
 	}
 	if haptic {
 		touch::haptic(app, Haptic::Selection);
@@ -348,39 +387,36 @@ pub(super) fn set_source(app: &mut Tern, on: bool, haptic: bool) {
 	app.render();
 }
 
+/// A source's stable shot identity, scoped to its highlighter.
+struct Highlighted(usize);
+
 /// Fills `code` with `fence`'s source, one span per line, highlighted as
 /// its language in the background.
-fn fill_source(ui: &mut Ui<Tern>, code: NodeId, fence: &Fence) {
-	ui.clear_children(code);
+fn fill_source(ui: &mut Document, code: NodeId, at: usize, fence: &Fence) {
 	let text = fence.text.strip_suffix('\n').unwrap_or(&fence.text);
-	let mut lines = Vec::new();
-	for (row, line) in text.split('\n').enumerate() {
-		if row > 0 {
-			ui.append_text(code, &stencil_i18n::tr!("files_carly.lightbox_phone.label"));
-		}
-		let span = ui.create(Tag::Span);
-		ui.append(code, span);
-		ui.append_text(span, line);
-		lines.push((span, line.to_owned()));
-	}
+	let mut lines: Vec<_> = text
+		.split('\n')
+		.map(|s| (NodeId::default(), s.to_owned()))
+		.collect();
+	ui!(patch ui, code =>
+		<code>
+			for (row, (slot, line)) in lines.iter_mut().enumerate(), key = (at, row) {
+				<span>
+					if row > 0 {
+						{stencil_i18n::tr!("files_carly.lightbox_phone.label")}
+					}
+					<span ref={slot}>{line.as_str()}</span>
+				</span>
+			}
+		</code>
+	);
 	stencil_highlight::fill(ui, Grammar::Name(fence.lang.clone()), lines);
-}
-
-/// The model's Source.
-fn toggle_source(app: &mut Tern) {
-	let on = app
-		.lightbox
-		.open
-		.as_ref()
-		.and_then(|lb| lb.phone.as_ref())
-		.is_some_and(|ch| ch.source);
-	set_source(app, !on, true);
 }
 
 /// Fit or 100%, with a selection tick.
 fn zoom(app: &mut Tern, to: Zoom) {
-	if let Some(ImageMut { ui, view }) = image(app) {
-		view.zoom(ui, to, None);
+	if let Some(view) = app.lightbox.open.as_ref().and_then(|lb| lb.image(&app.ui)) {
+		view.with(&mut app.ui, |ui, v| v.zoom(ui, to, None));
 	}
 	touch::haptic(app, Haptic::Selection);
 	sync_zooms(app);
@@ -389,48 +425,30 @@ fn zoom(app: &mut Tern, to: Zoom) {
 /// Presses Fit while the picture is fitted and 100% while it shows at
 /// 100%; the readout says the zoom.
 fn sync_zooms(app: &mut Tern) {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
+	let Some(lb) = app.lightbox.open.as_ref() else {
 		return;
 	};
-	let Some(ch) = lb.phone.as_mut() else {
+	if lb.model.is_some() {
 		return;
-	};
-	let Some((fit, hundred, pct)) = ch.zooms else {
-		return;
-	};
-	let pressed = lb.view.as_ref().map_or((false, false, -1), |v| {
-		let fitted = v.fitted();
-		let zoom = v.facts().zoom;
-		(fitted, !fitted && (zoom - 100.0).abs() < 0.5, zoom.round() as i32)
+	}
+	let readout = lb.image(&app.ui).and_then(|v| v.get(&app.ui)).map(|view| {
+		let fitted = view.fitted();
+		let zoom = view.facts().zoom;
+		Readout {
+			fitted,
+			hundred: !fitted && (zoom - 100.0).abs() < 0.5,
+			percent: zoom.round() as i32,
+		}
 	});
-	if pressed == ch.pressed {
-		return;
-	}
-	let was = ch.pressed;
-	ch.pressed = pressed;
-	if (pressed.0, pressed.1) != (was.0, was.1) {
-		let flag = |on: bool| if on { "true" } else { "false" };
-		ui.set_attr(fit, "aria-pressed", flag(pressed.0));
-		ui.set_attr(hundred, "aria-pressed", flag(pressed.1));
-	}
-	if pressed.2 != was.2 {
-		let text = if pressed.2 < 0 {
-			String::new()
-		} else {
-			format!("{}%", pressed.2)
-		};
-		ui.set_text(pct, &text);
-	}
+	app.ui.provide(lb.root, readout);
 }
 
 /// The source on show (a model's always), what Copy and Share… take as text.
-fn source_text(lb: &Shown) -> Option<String> {
-	let ch = lb.phone.as_ref()?;
-	if ch.model {
-		return lb.fence.as_ref().map(|f| f.text.clone());
+fn source_text(lb: &Gallery, ui: &Document) -> Option<String> {
+	if let Some(fence) = &lb.fence {
+		return Some(fence.text.clone());
 	}
-	if !ch.source {
+	if ui.context::<Source>(lb.root) != Some(&Source::Code) {
 		return None;
 	}
 	lb.shots
@@ -446,32 +464,18 @@ fn copy(app: &mut Tern) {
 	let Some(lb) = app.lightbox.open.as_ref() else {
 		return;
 	};
-	let Some((node, model)) = lb.phone.as_ref().map(|ch| (ch.copy, ch.model)) else {
-		return;
-	};
-	match source_text(lb) {
+	let root = lb.root;
+	match source_text(lb, &app.ui) {
 		Some(text) => app.ui.copy(text),
-		None => copy_image(app, BLOCK),
+		None => {
+			if let Some(view) = lb.image(&app.ui) {
+				copy_image(&mut app.ui, view.root());
+			}
+		},
 	}
-	let copied = stencil_i18n::tr!("files_carly.lightbox_phone.copied");
-	if model {
-		app.ui.set_text(node, &copied);
-	} else {
-		app.ui.add_class(node, "copied");
-		app.ui.set_attr(node, "aria-label", copied);
-	}
-	app.ui.after(COPIED_MS, move |app: &mut Tern| {
-		if !app.ui.contains(node) {
-			return;
-		}
-		let copy = stencil_i18n::tr!("files_carly.lightbox_phone.copy");
-		if model {
-			app.ui.set_text(node, &copy);
-		} else {
-			app.ui.remove_class(node, "copied");
-			app.ui.set_attr(node, "aria-label", copy);
-		}
-	});
+	app.ui.provide(root, Copied(true));
+	app.ui
+		.debounce(root, COPIED_MS, move |doc| doc.provide(root, Copied(false)));
 }
 
 /// Writes a picture for the share sheet (off the UI thread).
@@ -501,30 +505,28 @@ impl Task for Keep {
 /// Share…: the system share sheet, pointing at the button, with the
 /// source as text while it shows, else the picture as a file (written to
 /// the temporary folder first).
-fn share(app: &mut Tern) {
-	let waker = EditorHost::waker(app);
+fn share(app: &mut Tern, anchor: Rect) {
+	let waker = file::editor_host::waker(app);
 	let Some(lb) = app.lightbox.open.as_ref() else {
-		return;
-	};
-	let Some(button) = lb.phone.as_ref().and_then(|ch| ch.share) else {
 		return;
 	};
 	let Some(shot) = lb.shots.get(lb.at) else {
 		return;
 	};
 	let title = shot.name.clone();
-	if let Some(text) = source_text(lb) {
-		let anchor = app.ui.rect(button);
+	if let Some(text) = source_text(lb, &app.ui) {
 		let data =
 			ShareData { title: Some(title), text: Some(text), urls: Vec::new(), files: Vec::new() };
 		app.system.share(data, anchor);
 		return;
 	}
-	let format = lb.view.as_ref().map_or("", |v| v.facts().format);
+	let format = lb
+		.image(&app.ui)
+		.and_then(|v| v.get(&app.ui))
+		.map_or("", |v| v.facts().format);
 	let file = share_name(&title, format);
 	let bytes = Arc::clone(&shot.bytes);
 	let path = crate::session::scratch_dir().join("tern-share").join(file);
-	let anchor = app.ui.rect(button);
 	let handle = work::spawn(Keep { path, bytes }, waker);
 	if let Some(ch) = app.lightbox.open.as_mut().and_then(|lb| lb.phone.as_mut()) {
 		ch.sharing = Some((handle, title, anchor));
@@ -570,12 +572,10 @@ fn reset(app: &mut Tern) {
 		let Some(lb) = lightbox.open.as_mut() else {
 			return;
 		};
-		if let Some(model) = lb.model.as_ref().and_then(|m| m.model()) {
-			model.reset(ui);
+		if let Some(model) = lb.model.and_then(|m| m.get(ui)).and_then(|m| m.model()) {
+			model.with(ui, |ui, model| model.reset(ui));
 		}
-		if let Some((spin, _)) = lb.phone.as_ref().and_then(|ch| ch.tools) {
-			ui.set_attr(spin, "aria-pressed", "false");
-		}
+		ui.provide(lb.root, Spinning(false));
 	}
 	touch::haptic(app, Haptic::Rigid);
 	app.render();
@@ -588,13 +588,15 @@ fn spin(app: &mut Tern) {
 		let Some(lb) = lightbox.open.as_mut() else {
 			return;
 		};
-		let Some(model) = lb.model.as_ref().and_then(|m| m.model()) else {
+		let Some(model) = lb.model.and_then(|m| m.get(ui)).and_then(|m| m.model()) else {
 			return;
 		};
-		let on = !model.spinning();
-		model.set_spin(ui, on);
-		if let Some((spin, _)) = lb.phone.as_ref().and_then(|ch| ch.tools) {
-			ui.set_attr(spin, "aria-pressed", if on { "true" } else { "false" });
+		if let Some(on) = model.with(ui, |ui, model| {
+			let on = !model.spinning();
+			model.set_spin(ui, on);
+			on
+		}) {
+			ui.provide(lb.root, Spinning(on));
 		}
 	}
 	touch::haptic(app, Haptic::Selection);
@@ -609,11 +611,16 @@ pub(super) fn tick(app: &mut Tern) -> bool {
 	let Some(lb) = app.lightbox.open.as_mut() else {
 		return false;
 	};
+	let image = lb.image(&app.ui);
 	let Some(ch) = lb.phone.as_mut() else {
 		return false;
 	};
-	let text = if ch.model {
-		match lb.model.as_ref().and_then(|m| m.facts()) {
+	let text = if lb.model.is_some() {
+		match lb
+			.model
+			.and_then(|m| m.get(&app.ui))
+			.and_then(|m| m.facts(&app.ui))
+		{
 			Some(MediaFacts::Model(f)) if f.vertices > 0 => {
 				let drawn = f.primitives();
 				if drawn.is_empty() {
@@ -625,13 +632,12 @@ pub(super) fn tick(app: &mut Tern) -> bool {
 			_ => String::new(),
 		}
 	} else {
-		sub_line(&lb.shots, lb.at, lb.view.as_ref())
+		sub_line(&lb.shots, lb.at, image.and_then(|v| v.get(&app.ui)))
 	};
-	if text != ch.sub_text {
-		app.ui.set_text(ch.sub, &text);
-		ch.sub_text = text;
-	}
-	let limit = lb.view.as_mut().is_some_and(ImageView::take_zoom_limit);
+	app.ui.provide(lb.root, Subtitle(text));
+	let limit = image
+		.and_then(|v| v.with(&mut app.ui, |_, img| img.take_zoom_limit()))
+		.unwrap_or(false);
 	let mut shared = None;
 	if let Some((handle, ..)) = &ch.sharing {
 		let mut got = None;
@@ -665,14 +671,23 @@ pub(super) fn tick(app: &mut Tern) -> bool {
 }
 
 /// The phone's part of the lightbox's `state`.
-pub(super) fn state(ch: &Chrome, lb: &Shown) -> Value {
+pub(super) fn state(lb: &Gallery, ui: &Document) -> Value {
 	json!({
-		"kind": if ch.model { "model" } else { "picture" },
-		"source": ch.source,
-		"sub": ch.sub_text,
-		"fitted": lb.view.as_ref().map(ImageView::fitted),
-		"spinning": lb.model.as_ref().and_then(|m| m.model()).map(|m| m.spinning()),
-		"facts": lb.model.as_ref().and_then(|m| m.facts()).map(|f| format!("{f:?}")),
+		"kind": if lb.model.is_some() { "model" } else { "picture" },
+		"source": ui.context::<Source>(lb.root) == Some(&Source::Code),
+		"sub": ui.context::<Subtitle>(lb.root).map_or("", |s| s.0.as_str()),
+		"fitted": lb.image(ui).and_then(|v| v.get(ui)).map(ImageView::fitted),
+		"spinning": lb
+			.model
+			.and_then(|m| m.get(ui))
+			.and_then(|m| m.model())
+			.and_then(|m| m.get(ui))
+			.map(|m| m.spinning()),
+		"facts": lb
+			.model
+			.and_then(|m| m.get(ui))
+			.and_then(|m| m.facts(ui))
+			.map(|f| format!("{f:?}")),
 	})
 }
 

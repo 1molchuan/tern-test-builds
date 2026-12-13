@@ -6,7 +6,7 @@ use stencil_i18n::tr;
 use super::*;
 
 /// Resolves queued pointer actions against the document.
-pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn resolve_acts(cx: &mut Cx<'_>) {
 	for Act { id, item, what, mods } in std::mem::take(&mut cx.st.pointer.acts) {
 		let Some(node) = cx.doc().get(&id) else {
 			continue;
@@ -118,13 +118,7 @@ pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// step with it: those of `gallery` (node ids) when given, else the images
 /// beside it (a message's attachments). Off an image, or one whose picture
 /// is gone, the `zoom` act is the program's own.
-fn zoom<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	id: &str,
-	node: &Node,
-	gallery: Option<&[String]>,
-	mods: Modifiers,
-) {
+fn zoom(cx: &mut Cx<'_>, id: &str, node: &Node, gallery: Option<&[String]>, mods: Modifiers) {
 	let zoomed = |n: &Node| {
 		let p = Props(n.props());
 		let blob = p.str("blob").filter(|_| n.kind() == Kind::Image)?;
@@ -169,8 +163,8 @@ fn zoom<A: HasUi>(
 /// Resolves action `act` on row `item` of `node` (a `table` row): `select`
 /// and `activate` name the row to the program, `copy` copies its cells, and
 /// the rest are `action` events carrying `item`.
-fn resolve_item_act<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn resolve_item_act(
+	cx: &mut Cx<'_>,
 	id: &str,
 	node: &Node,
 	item: &str,
@@ -193,8 +187,8 @@ fn resolve_item_act<A: HasUi>(
 /// custom action, or a built-in one with nothing to act on (`toggle` on a
 /// node that does not fold, `open` without an `href` or `path`, `zoom` off
 /// an image), which would otherwise do nothing at all.
-fn send_action<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn send_action(
+	cx: &mut Cx<'_>,
 	id: &str,
 	node: &Node,
 	act: &str,
@@ -269,7 +263,7 @@ pub fn copy_text(doc: &Document, node: &Node) -> String {
 }
 
 /// Records `actions` and attaches the pointer handlers once.
-pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub(super) fn common_actions(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let id = node.id().to_owned();
 	let button = node.kind() == Kind::Button;
 	// A button without `actions` still clicks (an empty map allocates nothing).
@@ -386,9 +380,9 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 /// nodes it lands outside of (the modal blocks everything else). An
 /// overlay's inside is its card, so a backdrop press reaches the overlay's
 /// own `outside`.
-pub(super) fn pressed_outside<A: 'static>(
+pub(super) fn pressed_outside(
 	st: &mut State,
-	ui: &Ui<A>,
+	ui: &stencil_ui::Document,
 	target: NodeId,
 	mods: Modifiers,
 	layer: bool,
@@ -479,21 +473,27 @@ pub fn menu_entries(mut items: Vec<MenuItem>, copy: &str) -> Vec<MenuItem> {
 /// one). A plain press collapses any earlier selection, so a plain click
 /// finds none. Such a click ends selecting (to copy), not a press of what it
 /// lands on: heads stay folded or open and click actions do not run.
-pub fn click_selected<A: 'static>(ui: &Ui<A>) -> bool {
+pub fn click_selected(ui: &stencil_ui::Document) -> bool {
 	!stencil_ui::input::selection_text(ui).is_empty()
 }
 
 /// Runs a pointer action: `toggle` of a disclosure locally at once, the rest
 /// on the next sync, after the composition under way
 /// ([`commit_composition`]).
-pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, ev: &Event) {
+pub fn run_action(st: &mut State, ui: &mut stencil_ui::Document, id: &str, act: &str, ev: &Event) {
 	run_act(st, ui, id, act, ev.mods);
 }
 
 /// [`run_action`] for a gesture whose event is gone by the time its action
 /// runs (a thrown node's, once it flew off: [`crate::swipe`]), `mods` held
 /// when it ended.
-pub fn run_act<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, mods: Modifiers) {
+pub fn run_act(
+	st: &mut State,
+	ui: &mut stencil_ui::Document,
+	id: &str,
+	act: &str,
+	mods: Modifiers,
+) {
 	if act == "toggle" && st.toggle(ui, id) {
 		return;
 	}
@@ -504,9 +504,9 @@ pub fn run_act<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, 
 /// Runs pointer action `act` on row `item` of node `id` (a `table` row,
 /// which is data, not a node) on the next sync, after the composition
 /// under way ([`commit_composition`]): its event names the row as `item`.
-pub fn run_item_action<A: 'static>(
+pub fn run_item_action(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut stencil_ui::Document,
 	id: &str,
 	item: &str,
 	act: &str,
@@ -519,9 +519,9 @@ pub fn run_item_action<A: 'static>(
 /// Zooms image node `id` on the next sync, after the composition under way
 /// ([`commit_composition`]), stepping through the image nodes `gallery`
 /// ([`Do::Zoom`]).
-pub fn run_zoom<A: 'static>(
+pub fn run_zoom(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut stencil_ui::Document,
 	id: &str,
 	gallery: Rc<[String]>,
 	mods: Modifiers,
@@ -548,7 +548,7 @@ impl State {
 	/// Runs node `id`'s click action as a click `ev` on its element would,
 	/// for a deco standing in for it (the composer bar's merged effort
 	/// glyph, [`crate::bar`]); false when it has none.
-	pub(crate) fn click<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, ev: &Event) -> bool {
+	pub(crate) fn click(&mut self, ui: &mut stencil_ui::Document, id: &str, ev: &Event) -> bool {
 		let Some(act) = self.pointer.actions.get(id).and_then(|a| a.click.clone()) else {
 			return false;
 		};
@@ -566,7 +566,7 @@ impl State {
 	/// path in markdown) unless ⇧ is held or the click ended a text
 	/// selection; a node's `href` (a tool card's) keeps to ⌘, since a plain
 	/// click there folds or runs its action.
-	pub fn link_click<A: 'static>(&self, ui: &Ui<A>, ev: &Event) -> Option<String> {
+	pub fn link_click(&self, ui: &stencil_ui::Document, ev: &Event) -> Option<String> {
 		if ev.mods.primary {
 			return stencil_termview::link_at(ui, ev.target);
 		}

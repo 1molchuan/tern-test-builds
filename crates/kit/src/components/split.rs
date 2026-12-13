@@ -1,6 +1,7 @@
 //! Resizable split view (`.sv`): two panes and a thin grip between them.
-//! Custom multi-pane splits can use [`Split::panes`] for pane and separator
-//! slots and [`PaneDrag`] for boundary geometry, with their own event hooks.
+//! Custom multi-pane splits can use [`MultiSplit::panes`] for pane and
+//! separator slots and [`PaneDrag`] for boundary geometry, with their own event
+//! hooks.
 //!
 //! ```text
 //! <div class="sv [col]">
@@ -17,16 +18,25 @@
 //! the limits, ⏎ to the default). The app persists what `on_resize`
 //! reports.
 
-use std::{cell::Cell, rc::Rc};
+use std::marker::PhantomData;
 
 use stencil_math::Vec2;
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, Tag, Ui,
+	Document, EventKind, Handle, Key, NodeId, PointerButton, RetainedComponent, Sheet, Tag,
 	css::{Length, Property as P},
+	sheet,
 };
 
-/// Resize callback: the first pane's new fraction.
-type OnResize<A> = Rc<dyn Fn(&mut A, &f32)>;
+/// The [`Split`] component sheet (`:host`/`::part`).
+pub const SPLIT_SHEET: Sheet = sheet!("kit-split.css", "../../styles/kit-split.css");
+
+/// What a [`Split`] reports: the first pane's fraction after a drag, reset or
+/// key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SplitAction {
+	/// The first pane's new fraction.
+	Resize(f32),
+}
 
 /// How a [`Split`] divides its box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,50 +49,37 @@ pub enum Axis {
 }
 
 /// A two-pane split view.
-pub struct Split<A: 'static> {
+///
+/// The retained split is [`Split<()>`], whose [`SplitAction::Resize`] carries
+/// the first pane's fraction after a drag, reset or key.
+pub struct Split<A: 'static = ()> {
 	/// Direction.
-	axis:      Axis,
+	axis:     Axis,
 	/// The first pane's fraction.
-	fraction:  f32,
+	fraction: f32,
 	/// Where a double-click or ⏎ puts it.
-	default:   Option<f32>,
+	default:  Option<f32>,
 	/// Minimum sizes of the first and second pane (px).
-	min:       Vec2,
+	min:      Vec2,
 	/// The grip's accessible name.
-	label:     String,
-	/// Called with the new fraction after a drag, reset or key.
-	on_resize: Option<OnResize<A>>,
+	label:    String,
+	_marker:  PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Default for Split<A> {
 	fn default() -> Self {
 		Self {
-			axis:      Axis::Row,
-			fraction:  0.5,
-			default:   None,
-			min:       Vec2::new(80.0, 80.0),
-			label:     stencil_i18n::tr!("split.resize").into(),
-			on_resize: None,
+			axis:     Axis::Row,
+			fraction: 0.5,
+			default:  None,
+			min:      Vec2::new(80.0, 80.0),
+			label:    stencil_i18n::tr!("split.resize").into(),
+			_marker:  PhantomData,
 		}
 	}
 }
 
 impl<A: 'static> Split<A> {
-	/// Creates any number of panes and intervening separator slots in `root`.
-	/// Callers may populate the returned nodes and attach their own interaction
-	/// hooks; the nodes are returned in pane and separator order respectively.
-	pub fn panes(ui: &mut Ui<A>, root: NodeId, count: usize) -> (Vec<NodeId>, Vec<NodeId>) {
-		let mut panes = Vec::with_capacity(count);
-		let mut grips = Vec::with_capacity(count.saturating_sub(1));
-		for i in 0..count {
-			if i > 0 {
-				grips.push(separator(ui, root));
-			}
-			panes.push(pane(ui, root));
-		}
-		(panes, grips)
-	}
-
 	/// Sets the direction.
 	#[must_use]
 	pub const fn axis(mut self, axis: Axis) -> Self {
@@ -118,14 +115,6 @@ impl<A: 'static> Split<A> {
 		self.label = label.into();
 		self
 	}
-
-	/// Sets the callback run with the new fraction after a drag, a reset or
-	/// a key (for the app to persist).
-	#[must_use]
-	pub fn on_resize(mut self, f: impl Fn(&mut A, &f32) + 'static) -> Self {
-		self.on_resize = Some(Rc::new(f));
-		self
-	}
 }
 
 /// A mounted [`Split`].
@@ -149,46 +138,48 @@ impl Handle for SplitHandle {
 
 impl SplitHandle {
 	/// The first pane's fraction.
-	pub fn fraction<A: 'static>(self, ui: &Ui<A>) -> f32 {
-		ui.attr(self.grip, "data-f")
+	pub fn fraction(self, doc: &Document) -> f32 {
+		doc.attr(self.grip, "data-f")
 			.and_then(|v| v.text().and_then(|t| t.parse().ok()))
 			.unwrap_or(0.5)
 	}
 
 	/// Moves the grip to `fraction` (clamped to `0..=1`; the panes' minimum
 	/// sizes still hold in layout). No callback runs.
-	pub fn set_fraction<A: 'static>(self, ui: &mut Ui<A>, fraction: f32) {
+	pub fn set_fraction(self, doc: &mut Document, fraction: f32) {
 		let f = fraction.clamp(0.0, 1.0);
-		ui.style(self.first)
+		doc.style(self.first)
 			.set(P::FlexBasis, Length::Percent(f * 100.0));
-		ui.set_attr(self.grip, "data-f", format!("{f:.4}"));
-		ui.set_attr(self.grip, "aria-valuenow", format!("{:.0}", f * 100.0));
+		doc.set_attr(self.grip, "data-f", format!("{f:.4}"));
+		doc.set_attr(self.grip, "aria-valuenow", format!("{:.0}", f * 100.0));
 	}
 
 	/// Shows or hides the second pane (and the grip): a drawer folded away
 	/// gives the first pane the whole split.
-	pub fn set_second_shown<A: 'static>(self, ui: &mut Ui<A>, shown: bool) {
+	pub fn set_second_shown(self, doc: &mut Document, shown: bool) {
 		for n in [self.grip, self.second] {
 			if shown {
-				ui.remove_attr(n, "hidden");
+				doc.remove_attr(n, "hidden");
 			} else {
-				ui.set_attr(n, "hidden", true);
+				doc.set_attr(n, "hidden", true);
 			}
 		}
-		ui.toggle_class(self.root, "solo", !shown);
+		doc.toggle_class(self.root, "solo", !shown);
 	}
 }
 
-fn pane<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> NodeId {
+fn pane(ui: &mut Document, root: NodeId) -> NodeId {
 	let pane = ui.create(Tag::Div);
 	ui.add_class(pane, "sv-pane");
+	ui.set_attr(pane, "part", "pane");
 	ui.append(root, pane);
 	pane
 }
 
-fn separator<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> NodeId {
+fn separator(ui: &mut Document, root: NodeId) -> NodeId {
 	let grip = ui.create(Tag::Div);
 	ui.add_class(grip, "sv-grip");
+	ui.set_attr(grip, "part", "grip");
 	ui.set_attr(grip, "role", "separator");
 	ui.append(root, grip);
 	grip
@@ -234,6 +225,19 @@ pub struct MultiSplit {
 }
 
 impl MultiSplit {
+	/// Creates the pane and separator slots in DOM order.
+	pub fn panes(doc: &mut Document, root: NodeId, count: usize) -> (Vec<NodeId>, Vec<NodeId>) {
+		let mut panes = Vec::with_capacity(count);
+		let mut grips = Vec::with_capacity(count.saturating_sub(1));
+		for i in 0..count {
+			if i > 0 {
+				grips.push(separator(doc, root));
+			}
+			panes.push(pane(doc, root));
+		}
+		(panes, grips)
+	}
+
 	/// Replaces the pane and separator slots, cancelling any ongoing drag.
 	pub fn set_slots(&mut self, panes: Vec<NodeId>, grips: Vec<NodeId>) {
 		self.panes = panes;
@@ -253,12 +257,12 @@ impl MultiSplit {
 	}
 
 	/// Applies the default and displayed fractions unless a drag is in progress.
-	pub fn sync<A: 'static>(
+	pub fn sync(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		prop: Vec<f32>,
 		shown: Vec<f32>,
-		tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+		tip: impl FnMut(&mut Document, usize, u32, u32),
 	) {
 		self.prop = Some(prop);
 		if self.drag.is_none() {
@@ -267,9 +271,9 @@ impl MultiSplit {
 	}
 
 	/// Captures a boundary press, with minimums expressed in window pixels.
-	pub fn press<A: 'static>(
+	pub fn press(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		host: NodeId,
 		at: usize,
 		mins: Vec<f32>,
@@ -284,7 +288,7 @@ impl MultiSplit {
 			.panes
 			.iter()
 			.map(|&pane| {
-				let r = ui.rect(pane);
+				let r = ui.rect(pane).raw();
 				if col { (r.y, r.h) } else { (r.x, r.w) }
 			})
 			.unzip();
@@ -296,11 +300,11 @@ impl MultiSplit {
 	}
 
 	/// Moves a held boundary and updates the pane and separator slots.
-	pub fn move_to<A: 'static>(
+	pub fn move_to(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		pos: f32,
-		tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+		tip: impl FnMut(&mut Document, usize, u32, u32),
 	) -> bool {
 		let Some((drag, _)) = &self.drag else {
 			return false;
@@ -313,9 +317,9 @@ impl MultiSplit {
 	}
 
 	/// Releases the boundary and returns changed fractions, if any.
-	pub fn release<A: 'static>(
+	pub fn release(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		host: NodeId,
 		held_class: &str,
 	) -> Option<Vec<f32>> {
@@ -329,10 +333,10 @@ impl MultiSplit {
 
 	/// Restores the default; returns whether it changed and the default
 	/// fractions.
-	pub fn reset<A: 'static>(
+	pub fn reset(
 		&mut self,
-		ui: &mut Ui<A>,
-		tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+		ui: &mut Document,
+		tip: impl FnMut(&mut Document, usize, u32, u32),
 	) -> Option<(bool, Vec<f32>)> {
 		if self.drag.is_some() {
 			return None;
@@ -343,11 +347,11 @@ impl MultiSplit {
 		Some((changed, prop))
 	}
 
-	fn draw<A: 'static>(
+	fn draw(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		fractions: Vec<f32>,
-		mut tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+		mut tip: impl FnMut(&mut Document, usize, u32, u32),
 	) {
 		for (&pane, &f) in self.panes.iter().zip(&fractions) {
 			ui.style(pane).set(P::FlexGrow, f * 1000.0);
@@ -437,106 +441,133 @@ pub fn clamp_fraction(f: f32, size: f32, min: Vec2) -> f32 {
 	}
 }
 
-impl<A: HasUi> Component<A> for Split<A> {
-	type Handle = SplitHandle;
+/// The split's start, length (window px) and own length (its px) along its
+/// axis.
+fn along(doc: &mut Document, root: NodeId, col: bool) -> (f32, f32, f32) {
+	let r = doc.rect(root).raw();
+	let z = doc.current_zoom(root);
+	if col {
+		(r.y, r.h, r.h / z)
+	} else {
+		(r.x, r.w, r.w / z)
+	}
+}
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> SplitHandle {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "sv");
-		let col = self.axis == Axis::Column;
-		ui.toggle_class(root, "col", col);
-		let first = pane(ui, root);
-		let grip = separator(ui, root);
-		let second = pane(ui, root);
-		ui.add_class(first, "a");
-		ui.add_class(second, "b");
-		ui.set_attr(grip, "tabindex", "0");
-		ui.set_attr(grip, "aria-label", self.label.clone());
-		ui.set_attr(grip, "title", stencil_i18n::tr!("split.reset", label = self.label.as_str()));
-		ui.set_attr(grip, "aria-orientation", if col { "horizontal" } else { "vertical" });
-		ui.set_attr(grip, "aria-valuemin", "0");
-		ui.set_attr(grip, "aria-valuemax", "100");
+/// The private binding sites of a split's grip.
+struct SplitDown;
+struct SplitMove;
+struct SplitUp;
+struct SplitCancel;
+struct SplitDbl;
+struct SplitKeys;
+
+/// What a mounted [`Split`] keeps: its handle and whether a drag is live.
+pub struct SplitState {
+	handle:   SplitHandle,
+	dragging: bool,
+	col:      bool,
+	min:      Vec2,
+	initial:  f32,
+	reset:    f32,
+}
+
+/// Ends a grip drag: clears the held state and reports the new fraction.
+fn split_end(doc: &mut Document, root: NodeId, handle: SplitHandle) {
+	let dragging = doc
+		.update_component::<Split<()>, _>(root, |_, s| std::mem::replace(&mut s.dragging, false))
+		.unwrap_or(false);
+	if !dragging {
+		return;
+	}
+	doc.remove_class(handle.grip, "dragging");
+	doc.remove_class(root, "resizing");
+	doc.emit(handle.grip, SplitAction::Resize(handle.fraction(doc)));
+}
+
+impl Split<()> {
+	/// The handle of a mounted retained split (its panes and grip), read
+	/// without a DOM scan.
+	pub fn handle(doc: &Document, root: NodeId) -> Option<SplitHandle> {
+		doc.component_state::<Split<()>>(root)
+			.map(|state| state.handle)
+	}
+}
+
+impl RetainedComponent for Split<()> {
+	type Action = SplitAction;
+	type Props<'a> = Split<()>;
+	type State = SplitState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("split", &SPLIT_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Split<()>) -> (NodeId, SplitState) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sv");
+		let col = props.axis == Axis::Column;
+		doc.toggle_class(root, "col", col);
+		let first = pane(doc, root);
+		let grip = separator(doc, root);
+		let second = pane(doc, root);
+		doc.add_class(first, "a");
+		doc.add_class(second, "b");
+		doc.set_attr(grip, "tabindex", "0");
+		doc.set_attr(grip, "aria-label", props.label.clone());
+		doc.set_attr(grip, "title", stencil_i18n::tr!("split.reset", label = props.label.as_str()));
+		doc.set_attr(grip, "aria-orientation", if col { "horizontal" } else { "vertical" });
+		doc.set_attr(grip, "aria-valuemin", "0");
+		doc.set_attr(grip, "aria-valuemax", "100");
 		let dim = if col { P::MinHeight } else { P::MinWidth };
-		ui.style(first).set(dim, self.min[0]);
-		ui.style(second).set(dim, self.min[1]);
-		ui.append(parent, root);
+		doc.style(first).set(dim, props.min[0]);
+		doc.style(second).set(dim, props.min[1]);
+		doc.append(parent, root);
 		let handle = SplitHandle { root, first, second, grip };
-		handle.set_fraction(ui, self.fraction);
-		let default = self.default.unwrap_or(self.fraction);
-		let min = self.min;
-		let on_resize = self.on_resize;
-		let dragging = Rc::new(Cell::new(false));
-		// Where the split starts and how long it is in window px, and that
-		// length in its own px (the minimums'): window px over its zoom.
-		let along = move |ui: &mut Ui<A>| {
-			let r = ui.rect(root);
-			let z = ui.current_zoom(root);
-			if col {
-				(r.y, r.h, r.h / z)
-			} else {
-				(r.x, r.w, r.w / z)
-			}
-		};
-		let report = move |app: &mut A, f: f32, cb: &Option<OnResize<A>>| {
-			handle.set_fraction(app.ui(), f);
-			if let Some(cb) = cb {
-				cb(app, &f);
-			}
-		};
-
-		let d = Rc::clone(&dragging);
-		ui.on(grip, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
+		handle.set_fraction(doc, props.fraction);
+		doc.bind_event::<SplitDown, _>(grip, EventKind::PointerDown, move |doc, ev| {
 			if ev.button != PointerButton::Primary {
 				return;
 			}
-			let ui = app.ui();
-			ui.set_pointer_capture(grip);
-			ui.add_class(grip, "dragging");
-			ui.add_class(root, "resizing");
-			d.set(true);
+			doc.set_pointer_capture(grip);
+			doc.add_class(grip, "dragging");
+			doc.add_class(root, "resizing");
+			doc.update_component::<Split<()>, _>(root, |_, s| s.dragging = true);
 			ev.prevent();
 		});
-		let d = Rc::clone(&dragging);
-		ui.on(grip, EventKind::PointerMove, move |app: &mut A, ev: &mut Event| {
-			if !d.get() {
+		doc.bind_event::<SplitMove, _>(grip, EventKind::PointerMove, move |doc, ev| {
+			let Some(state) = doc.component_state::<Self>(root).filter(|s| s.dragging) else {
 				return;
-			}
-			let ui = app.ui();
-			let (start, size, own) = along(ui);
+			};
+			let (col, min) = (state.col, state.min);
+			let (start, size, own) = along(doc, root, col);
 			let at = if col { ev.y } else { ev.x };
-			let f = clamp_fraction((at - start) / size.max(1.0), own, min);
-			handle.set_fraction(ui, f);
+			handle.set_fraction(doc, clamp_fraction((at - start) / size.max(1.0), own, min));
 		});
-		let d = Rc::clone(&dragging);
-		let cb = on_resize.clone();
-		let end = move |app: &mut A, _: &mut Event| {
-			if !d.replace(false) {
-				return;
-			}
-			let ui = app.ui();
-			ui.remove_class(grip, "dragging");
-			ui.remove_class(root, "resizing");
-			let f = handle.fraction(ui);
-			report(app, f, &cb);
-		};
-		let end2 = end.clone();
-		ui.on(grip, EventKind::PointerUp, end);
-		ui.on(grip, EventKind::PointerCancel, end2);
-		let cb = on_resize.clone();
-		ui.on(grip, EventKind::DblClick, move |app: &mut A, ev: &mut Event| {
+		doc.bind_event::<SplitUp, _>(grip, EventKind::PointerUp, move |doc, _| {
+			split_end(doc, root, handle);
+		});
+		doc.bind_event::<SplitCancel, _>(grip, EventKind::PointerCancel, move |doc, _| {
+			split_end(doc, root, handle);
+		});
+		doc.bind_event::<SplitDbl, _>(grip, EventKind::DblClick, move |doc, ev| {
 			ev.prevent();
-			let (.., own) = along(app.ui());
-			report(app, clamp_fraction(default, own, min), &cb);
+			let Some(state) = doc.component_state::<Self>(root) else {
+				return;
+			};
+			let (col, min, reset) = (state.col, state.min, state.reset);
+			let (.., own) = along(doc, root, col);
+			let f = clamp_fraction(reset, own, min);
+			handle.set_fraction(doc, f);
+			doc.emit(grip, SplitAction::Resize(f));
 		});
-		let cb = on_resize;
-		ui.on(grip, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		doc.bind_event::<SplitKeys, _>(grip, EventKind::KeyDown, move |doc, ev| {
 			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
+			let Some(state) = doc.component_state::<Self>(root) else {
+				return;
+			};
+			let (col, min, default) = (state.col, state.min, state.reset);
 			let step = if ev.mods.shift { 0.1 } else { 0.02 };
-			let ui = app.ui();
-			let f = handle.fraction(ui);
-			let (.., own) = along(ui);
+			let f = handle.fraction(doc);
 			let next = match (ev.key, col) {
 				(Some(Key::Left), false) | (Some(Key::Up), true) => f - step,
 				(Some(Key::Right), false) | (Some(Key::Down), true) => f + step,
@@ -547,9 +578,48 @@ impl<A: HasUi> Component<A> for Split<A> {
 			};
 			ev.prevent();
 			ev.stop();
-			report(app, clamp_fraction(next, own, min), &cb);
+			let (.., own) = along(doc, root, col);
+			let f = clamp_fraction(next, own, min);
+			handle.set_fraction(doc, f);
+			doc.emit(grip, SplitAction::Resize(f));
 		});
-		handle
+		(root, SplitState {
+			handle,
+			dragging: false,
+			col,
+			min: props.min,
+			initial: props.fraction,
+			reset: props.default.unwrap_or(props.fraction),
+		})
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut SplitState, props: Split<()>) {
+		let col = props.axis == Axis::Column;
+		doc.toggle_class(root, "col", col);
+		let (dim, other) = if col {
+			(P::MinHeight, P::MinWidth)
+		} else {
+			(P::MinWidth, P::MinHeight)
+		};
+		for (i, pane) in [state.handle.first, state.handle.second]
+			.into_iter()
+			.enumerate()
+		{
+			if col != state.col {
+				doc.style(pane).clear(other);
+			}
+			doc.style(pane).set(dim, props.min[i]);
+		}
+		state.col = col;
+		state.min = props.min;
+		state.reset = props.default.unwrap_or(state.initial);
+		let grip = state.handle.grip;
+		doc.set_attr(grip, "aria-orientation", if col { "horizontal" } else { "vertical" });
+		doc.set_attr(grip, "aria-label", props.label.clone());
+		doc.set_attr(grip, "title", stencil_i18n::tr!("split.reset", label = props.label.as_str()));
+		if !state.dragging {
+			state.handle.set_fraction(doc, props.fraction);
+		}
 	}
 }
 

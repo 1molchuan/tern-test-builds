@@ -511,7 +511,7 @@ fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 			..Owner::default()
 		},
 		data:    cache.join("carly/checks"),
-		wake:    app.carly.wake.clone(),
+		wake:    app.service_wake(super::Capability::Carly),
 		profile: Profile::Carly,
 		clock:   Clock::default(),
 	})

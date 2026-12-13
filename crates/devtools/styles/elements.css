@@ -1,5 +1,6 @@
 /* elements panel (dt-el): virtualized DOM tree, inline editors, search bar, breadcrumbs; Layout (dt-lay), Event Listeners (dt-ls) and Properties (dt-props) panes */
-.dt {
+@scope (.dt) {
+:scope {
 	.dt-el {
 		display: flex;
 		flex: 1 1 0;
@@ -330,4 +331,5 @@
 		color: var(--t3);
 		font-size: 11px;
 	}
+}
 }

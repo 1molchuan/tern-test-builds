@@ -304,14 +304,14 @@ impl Script {
 			Self::Close => super::close(app),
 			Self::New => super::new_conversation(app),
 			Self::Ask(text) => {
-				app.ui.set_input_value(app.carly.nodes.input, text);
+				app.ui.set_input_value(app.carly.input(&app.ui), text);
 				super::submit(app);
 				if !app.carly.turns.iter().any(|t| t.started && !t.done) {
 					super::apply(app, Event::Started(Origin::User));
 				}
 			},
 			Self::Queue(text) => {
-				app.ui.set_input_value(app.carly.nodes.input, text);
+				app.ui.set_input_value(app.carly.input(&app.ui), text);
 				super::submit(app);
 			},
 			Self::Stream(text) => super::apply(app, Event::Reply(text.clone())),

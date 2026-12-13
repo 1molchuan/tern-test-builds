@@ -1,11 +1,11 @@
 //! The web views' words in a headless session: `webview` plays a page's
 //! reports to the element with the web view, and `stats` lists the slots.
 
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use serde_json::json;
 use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
-use stencil_ui::{EventKind, HasUi, Tag, Ui};
+use stencil_ui::{Document, EventKind, Tag};
 use stencil_webview::{WebDocument as _, WebEvent, WebViews};
 use stencil_window::{App, Doc, Extensions, Mode};
 
@@ -13,18 +13,16 @@ use stencil_window::{App, Doc, Extensions, Mode};
 /// `.frame` hears.
 struct Page {
 	/// The UI.
-	ui:  Ui<Self>,
+	ui:  Document,
 	/// Reports as `.frame` hears them.
-	log: Vec<WebEvent>,
+	log: Rc<RefCell<Vec<WebEvent>>>,
 }
 
-impl HasUi for Page {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Page {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl Doc for Page {}
 
 impl Harness for Page {
 	type World = NoWorld<Self>;
@@ -39,7 +37,7 @@ impl App for Page {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 		ui.add_sheet("page.css", "body{margin:0}.page{height:80px}");
 		let body = ui.body();
@@ -52,10 +50,12 @@ impl App for Page {
 		let frame = div(body, "frame");
 		let (page, _plain) = (div(frame, "page"), div(frame, "plain"));
 		ui.embed_web(page, "https://example.com/");
-		ui.on(frame, EventKind::Native, |page: &mut Self, event| {
-			page.log.extend(WebEvent::of(event).cloned());
+		let log: Rc<RefCell<Vec<WebEvent>>> = Rc::default();
+		let sink = Rc::clone(&log);
+		ui.on(frame, EventKind::Native, move |_, event| {
+			sink.borrow_mut().extend(WebEvent::of(event).cloned());
 		});
-		Ok(Self { ui, log: Vec::new() })
+		Ok(Self { ui, log })
 	}
 
 	fn extensions<D: Doc>() -> Extensions<D> {
@@ -112,7 +112,7 @@ fn webview_command_reports_to_the_element_with_the_web_view() {
 		}])
 	);
 	drop(run);
-	assert_eq!(session.app().log, [
+	assert_eq!(&*session.app().log.borrow(), &[
 		WebEvent::Title("Example Domain".to_owned()),
 		WebEvent::Progress(1.0),
 	]);

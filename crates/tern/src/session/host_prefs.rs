@@ -74,6 +74,22 @@ impl Session {
 		Ok(prefs.asked)
 	}
 
+	/// The capability names the user approved for `plugin`'s UI entry
+	/// `entry` on host `host` (its `plugin_grants`): this machine's settings
+	/// for the local host, a remote host's as its daemon said them, none
+	/// before it answered. The approving host is the one whose plugin runs.
+	pub fn plugin_approvals(&self, host: HostId, plugin: &str, entry: &str) -> &[String] {
+		let settings = match self.host(host) {
+			Some(h) if h.is_local() => Some(&self.settings),
+			Some(h) => h.prefs.as_ref().and_then(|p| p.settings.as_ref()),
+			None => None,
+		};
+		let key = stencil_plugins::replica::cap::approval_key(plugin, entry);
+		settings
+			.and_then(|s| s.plugin_grants.get(&key))
+			.map_or(&[], Vec::as_slice)
+	}
+
 	/// Remote host `host`'s host preferences to edit in place, once its
 	/// daemon said them; [`Self::save_host_prefs`] sends the edit.
 	pub fn host_prefs_mut(&mut self, host: HostId) -> Option<&mut Settings> {

@@ -22,7 +22,7 @@ use std::{collections::HashMap, hash::Hash};
 
 use stencil_math::{DInsets, DRect, DVec2};
 use stencil_ui::{
-	HasUi, NodeId, Ui,
+	Document, NodeId,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
 	css::{Property, TimingFunction},
 	gfx::Rect,
@@ -38,13 +38,15 @@ pub mod plane;
 mod replace;
 pub mod ring;
 mod run;
+mod shake;
 mod shape;
 
 pub use follow::{Follow, FollowParams, FollowSample, SquashStretch};
 pub use glide::{Glide, Presented, clip_frame, clip_glide, glide, presented};
-pub use leave::{exit, leave, leave_prepared, leaving, prepare_leave, stay};
+pub use leave::leave;
 pub use replace::replace;
 pub use run::{SpringAnimation, SpringCallbacks, SpringRun};
+pub use shake::shake;
 pub use shape::{FlipGeometry, FlipRect, flip_morph_spring};
 
 /// One WAAPI keyframe under construction; converts into [`KeyframeSpec`].
@@ -85,7 +87,7 @@ impl From<Frame> for KeyframeSpec {
 	}
 }
 
-/// Collects frames for [`Ui::animate`].
+/// Collects frames for [`Document::animate`].
 pub fn frames(frames: impl IntoIterator<Item = Frame>) -> Vec<KeyframeSpec> {
 	frames.into_iter().map(KeyframeSpec::from).collect()
 }
@@ -158,8 +160,8 @@ pub fn spring_frames(
 
 /// Runs [`spring_frames`] on `node` as a linear WAAPI animation with `fill`
 /// (the page's default is [`Fill::Both`]).
-pub fn spring_animate<A>(
-	ui: &mut Ui<A>,
+pub fn spring_animate(
+	doc: &mut Document,
 	node: NodeId,
 	k: f64,
 	c: f64,
@@ -167,7 +169,7 @@ pub fn spring_animate<A>(
 	frame_at: impl FnMut(f64, f64, f64) -> Frame,
 ) -> AnimId {
 	let (frames, duration) = spring_frames(k, c, frame_at);
-	ui.animate(node, frames, timing(duration, TimingFunction::Linear, fill))
+	doc.animate(node, frames, timing(duration, TimingFunction::Linear, fill))
 }
 
 /// A rounded rectangle in CSS px: the droplet's shape (its box and corner
@@ -210,8 +212,8 @@ pub const OUT: TimingFunction = TimingFunction::CubicBezier(0.16, 1.0, 0.3, 1.0)
 /// Only `transform` animates, starting at opacity `fade` (1: no fade). Its box
 /// keeps its new size throughout. `None` (nothing started) when it neither
 /// moved nor fades.
-pub fn flip<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn flip(
+	ui: &mut stencil_ui::Document,
 	node: NodeId,
 	from: Rect,
 	to: Rect,
@@ -244,23 +246,22 @@ pub fn flip<A: 'static>(
 /// its old place into its new one ([`flip`] on `timing`, no fade). Once
 /// `change` removed `container` only `change` runs. Returns what `change`
 /// returns.
-pub fn flip_children<A, K, I, R>(
-	app: &mut A,
+pub fn flip_children<K, I, R>(
+	doc: &mut Document,
 	container: NodeId,
-	nodes: impl Fn(&A) -> I,
-	change: impl FnOnce(&mut A) -> R,
+	nodes: impl Fn(&Document) -> I,
+	change: impl FnOnce(&mut Document) -> R,
 	timing: Timing,
 ) -> R
 where
-	A: HasUi,
 	K: Eq + Hash,
 	I: IntoIterator<Item = (K, NodeId)>,
 {
 	flip_keyed(
-		app,
+		doc,
 		FlipSpace::Container { node: container, stay_hidden: true },
 		nodes,
-		|app, _| change(app),
+		|doc, _| change(doc),
 		FlipMotion::Eased(timing),
 		|_, _| {},
 	)
@@ -268,9 +269,9 @@ where
 
 /// Where [`flip_keyed`] measures its nodes: the px their transforms move
 /// them in.
-pub enum FlipSpace<'a, A> {
-	/// `node`'s own px: window px ([`Ui::rect`]) over its
-	/// [`current_zoom`](stencil_ui::Document::current_zoom) after the change
+pub enum FlipSpace<'a> {
+	/// `node`'s own px: window px ([`Document::rect`]) over its
+	/// [`current_zoom`](Document::current_zoom) after the change
 	/// (the places `change` sees are the window px). Nothing travels once the
 	/// change removed `node`; with `stay_hidden`, a box laid out at no height
 	/// (hidden) before or after stays put.
@@ -283,7 +284,7 @@ pub enum FlipSpace<'a, A> {
 	/// What `measure` returns for a node, before the change and after, as
 	/// is: say a scrolling strip's content coordinates with a drag's shift
 	/// in. Every node whose key was listed before travels.
-	Measured(&'a mut dyn FnMut(&mut A, NodeId) -> Rect),
+	Measured(&'a mut dyn FnMut(&mut Document, NodeId) -> Rect),
 }
 
 /// How a FLIP's nodes travel.
@@ -299,16 +300,16 @@ impl FlipMotion {
 	/// Has `node`, laid out at `to`, travel from `from` on `transform`
 	/// alone: the animation and how long it plays (ms). `None` when it didn't
 	/// move.
-	pub fn play<A: 'static>(
+	pub fn play(
 		self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		node: NodeId,
 		from: Rect,
 		to: Rect,
 	) -> Option<(AnimId, f64)> {
 		match self {
-			Self::Eased(t) => flip(ui, node, from, to, 1.0, t).map(|anim| (anim, t.duration)),
-			Self::Spring(spring, fill) => flip_spring(ui, node, from, to, spring, fill),
+			Self::Eased(t) => flip(doc, node, from, to, 1.0, t).map(|anim| (anim, t.duration)),
+			Self::Spring(spring, fill) => flip_spring(doc, node, from, to, spring, fill),
 		}
 	}
 }
@@ -340,16 +341,15 @@ pub struct Flipped<K> {
 /// a node rebuilt or moved under another parent. Once `change` removed a
 /// [`FlipSpace::Container`] nothing more is measured or handed over.
 /// Returns what `change` returns.
-pub fn flip_keyed<A, K, I, R>(
-	app: &mut A,
-	mut space: FlipSpace<'_, A>,
-	nodes: impl Fn(&A) -> I,
-	change: impl FnOnce(&mut A, &HashMap<K, Rect>) -> R,
+pub fn flip_keyed<K, I, R>(
+	doc: &mut Document,
+	mut space: FlipSpace<'_>,
+	nodes: impl Fn(&Document) -> I,
+	change: impl FnOnce(&mut Document, &HashMap<K, Rect>) -> R,
 	motion: FlipMotion,
-	mut each: impl FnMut(&mut A, Flipped<K>),
+	mut each: impl FnMut(&mut Document, Flipped<K>),
 ) -> R
 where
-	A: HasUi,
 	K: Eq + Hash,
 	I: IntoIterator<Item = (K, NodeId)>,
 {
@@ -357,35 +357,35 @@ where
 		FlipSpace::Container { node, stay_hidden } => (Some(node), stay_hidden),
 		FlipSpace::Measured(_) => (None, false),
 	};
-	let mut measure = |app: &mut A, node: NodeId| match &mut space {
-		FlipSpace::Container { .. } => app.ui().rect(node),
-		FlipSpace::Measured(m) => m(app, node),
+	let mut measure = |doc: &mut Document, node: NodeId| match &mut space {
+		FlipSpace::Container { .. } => doc.rect(node).raw(),
+		FlipSpace::Measured(m) => m(doc, node),
 	};
-	let before: HashMap<K, Rect> = nodes(app)
+	let before: HashMap<K, Rect> = nodes(doc)
 		.into_iter()
-		.map(|(key, node)| (key, measure(app, node)))
+		.map(|(key, node)| (key, measure(doc, node)))
 		.collect();
-	let out = change(app, &before);
+	let out = change(doc, &before);
 	let zoom = match container {
-		Some(c) if !app.ui().contains(c) => return out,
-		Some(c) => Some(app.ui().current_zoom(c)),
+		Some(c) if !doc.contains(c) => return out,
+		Some(c) => Some(doc.current_zoom(c)),
 		None => None,
 	};
 	let local = |r: Rect| match zoom {
 		Some(z) => Rect::from_origin_size(r.origin() / z, r.size() / z),
 		None => r,
 	};
-	for (key, node) in nodes(app) {
+	for (key, node) in nodes(doc) {
 		let was = before.get(&key).copied();
-		let at = measure(app, node);
+		let at = measure(doc, node);
 		let (from, to) = (was.map(local), local(at));
 		let travel = match (was, from) {
 			(Some(was), Some(from)) if !stay_hidden || (was.h > 0.0 && at.h > 0.0) => {
-				motion.play(app.ui(), node, from, to)
+				motion.play(doc, node, from, to)
 			},
 			_ => None,
 		};
-		each(app, Flipped { key, node, from, to, travel });
+		each(doc, Flipped { key, node, from, to, travel });
 	}
 	out
 }
@@ -394,8 +394,8 @@ where
 /// `node`, laid out at `to`, travels from `from` on `transform` alone.
 /// Returns the animation and its duration in ms; `None` when it didn't
 /// move.
-pub fn flip_spring<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn flip_spring(
+	doc: &mut Document,
 	node: NodeId,
 	from: Rect,
 	to: Rect,
@@ -409,9 +409,9 @@ pub fn flip_spring<A: 'static>(
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
 		Frame::new().set(Property::Transform, translate(d.x * (1.0 - x), d.y * (1.0 - x)))
 	});
-	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
+	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
 	let spring = fling::SpringParams { k, c };
-	glide::record(ui, node, anim, glide::Path::Unit { from, to, spring });
+	glide::record(doc, node, anim, glide::Path::Unit { from, to, spring });
 	Some((anim, ms))
 }
 
@@ -450,8 +450,8 @@ pub enum Pin {
 ///
 /// [`presented`] reads where it shows the node mid-flight, and a [`glide`]
 /// started over it turns from there.
-pub fn reveal<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn reveal(
+	doc: &mut Document,
 	node: NodeId,
 	layout: Rect,
 	from: Rect,
@@ -461,8 +461,8 @@ pub fn reveal<A: 'static>(
 	timing: Timing,
 ) -> AnimId {
 	let frame = |r: Rect| reveal_frame(layout, r, pin, radius);
-	let anim = ui.animate(node, frames([frame(from), frame(to)]), timing);
-	glide::record(ui, node, anim, glide::Path::Eased { from, to, timing });
+	let anim = doc.animate(node, frames([frame(from), frame(to)]), timing);
+	glide::record(doc, node, anim, glide::Path::Eased { from, to, timing });
 	anim
 }
 
@@ -472,8 +472,8 @@ pub fn reveal<A: 'static>(
 /// eye follows as it settles: a tab's fill gliding to a new tab (critically
 /// damped, `c = 2√k`, lands without overshoot). Returns the animation and
 /// its duration in ms.
-pub fn reveal_spring<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn reveal_spring(
+	doc: &mut Document,
 	node: NodeId,
 	layout: Rect,
 	(from, to): (Rect, Rect),
@@ -486,9 +486,9 @@ pub fn reveal_spring<A: 'static>(
 	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
 	let at = |x: f64| from.lerp(&to, x as f32);
 	let (keys, ms) = spring_frames(k, c, |x, _, _| frame(at(x)));
-	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
+	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
 	let spring = fling::SpringParams { k, c };
-	glide::record(ui, node, anim, glide::Path::Unit { from, to, spring });
+	glide::record(doc, node, anim, glide::Path::Unit { from, to, spring });
 	(anim, ms)
 }
 

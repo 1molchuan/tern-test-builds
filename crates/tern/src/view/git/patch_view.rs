@@ -1,7 +1,6 @@
 //! Rendering of patch metadata shared by git views.
 
 use stencil_diff::patch::{Diffstat, HunkHeader};
-use stencil_ui::{NodeId, Ui, ui};
 
 /// Whether zero-valued diffstat sides are displayed.
 #[derive(Clone, Copy)]
@@ -12,18 +11,16 @@ pub(super) enum Zeros {
 	Omit,
 }
 
-/// Appends colored diffstat spans to `parent`.
-pub(super) fn diffstat<A: 'static>(ui: &mut Ui<A>, parent: NodeId, stat: Diffstat, zeros: Zeros) {
+/// Returns the added and removed diffstat strings (`"+N"`, `"-N"`), omitting
+/// zeros when `zeros == Zeros::Omit`.
+pub(super) fn diffstat_parts(stat: Diffstat, zeros: Zeros) -> (Option<String>, Option<String>) {
 	let text = stat.to_string();
 	let Some((added, removed)) = text.split_once(' ') else {
-		return;
+		return (None, None);
 	};
-	if stat.added != 0 || matches!(zeros, Zeros::Show) {
-		ui!(ui, parent => <span class="a">{added.to_owned()}</span>);
-	}
-	if stat.removed != 0 || matches!(zeros, Zeros::Show) {
-		ui!(ui, parent => <span class="d">{removed.to_owned()}</span>);
-	}
+	let add = (stat.added != 0 || matches!(zeros, Zeros::Show)).then(|| added.to_owned());
+	let del = (stat.removed != 0 || matches!(zeros, Zeros::Show)).then(|| removed.to_owned());
+	(add, del)
 }
 
 /// Splits a parsed header into its formatted ranges and section.

@@ -1,7 +1,7 @@
 # Packages and Manifests
 
-A plugin is a directory holding a `plugin.toml` manifest, up to two Luau
-entry files, and whatever modules and style sheets they use. This page covers
+A plugin is a directory holding a `plugin.toml` manifest, its Luau entries,
+and whatever modules and style sheets they use. This page covers
 the package layout, the manifest, where packages and their data live, how
 plugin things are named, and how a folder that is not a usable plugin is
 reported. The full key-by-key rules are in the
@@ -57,10 +57,12 @@ match = ["kubectl get *", "k get *"]
 | `name` | Display name: palette group, toasts, Preferences. |
 | `version` | Free-form; shown by `tern plugin list` and Preferences. |
 | `description`, `icon` | Optional; an unknown or absent icon becomes `puzzle`. |
-| `host`, `window` | The two entries; at least one is required unless the plugin ships `syntaxes`. Each is a relative `.luau` or `.lua` path. |
+| `service` (also `host`), `window` | The privileged entries. Each is a relative `.luau` or `.lua` path. A package needs at least one entry or `syntaxes`. |
+| `[ui.<name>]` | Optional named [restricted UI bundles](../guides/blocks.md#client-side-ui-bundles), each with its own `entry`, `slot`, `styles`, `modules`, `locales`, `images` and `capabilities` ([reference](../reference/manifest.md#uiname)). A block type mounts the one its `ui` names (`main` by default); the window entry mounts any with `tern.ui.mount`. |
+| `capabilities` | What the window entry asks for, such as `procs`, `board` or `terminal.embed`. Nothing declared is granted until you approve it in Preferences › Plugins. |
 | `styles` | CSS files concatenated into one global sheet, at most 256 KiB in total. |
 | `syntaxes` | Sublime syntax grammars (files, or folders of them) Tern highlights with while the plugin is on. See [Custom Syntax Highlighting](../guides/syntaxes.md#shipping-syntaxes-in-a-plugin). |
-| `[[blocks]]` | Block types; each needs `tern.block.define` in the host entry. |
+| `[[blocks]]` | Block types. Define each in the host entry or supply a service-less UI bundle. |
 | `[[lenses]]` | Command lenses and the globs that claim commands; each needs `tern.lens.define` in the host entry. |
 
 Blocks and lenses are declared in the manifest and defined in Lua, and the
@@ -71,6 +73,20 @@ half is what the host runs. Defining an undeclared id raises inside the entry
 id the entry never defines fails the plugin once the entry finishes
 (`block x is declared in plugin.toml but not defined with tern.block.define`).
 `[[blocks]]` and `[[lenses]]` therefore require a `host` entry.
+
+Native capabilities (`procs`, `board`, …) are reachable only by the names a
+package lists in `capabilities`, from its window entry (`cx.cap`) and from its
+pane UI (`ui.cap`). They do not depend on a pane being open. A window handler
+opens an opaque view with `cx.cap:open("procs", {sort = "cpu"})` and reads
+one-based pages with `cx.cap:pull(view, {from = 1, rows = 25})` (at most 128
+rows, each `{key, record}`). `cx.cap:request(name, op, args)` is a pure read;
+`cx.cap:call(name, op, args)` is an effect and returns an awaitable, since the
+capability may ask the user first. `cx.cap:subscribe(view or name, revision)`
+settles on the next revision; changes while the window is hidden coalesce, and
+revoking the capability or unloading the entry rejects it. A pane UI binds a
+view to `ui.vlist`, which renders only the rows around its viewport through
+the `row` hook. Existing `cx.session:read` and the external Tern Surface
+Protocol are unchanged.
 
 ## Directories
 
@@ -202,7 +218,7 @@ error and loads nothing. A valid package has a **status**.
 | --- | --- |
 | `no plugin.toml` | A directory without a manifest. |
 | `plugin.toml is larger than 64 KiB` | The manifest is too large. |
-| A manifest rule, such as `unsupported schema 2`, `invalid id "X"`, `needs a host or window entry, or syntaxes`, `blocks need a host entry` | The manifest breaks a schema-1 rule ([Manifest Reference](../reference/manifest.md)). |
+| A manifest rule, such as `unsupported schema 2`, `invalid id "X"` or `blocks need a host or ui entry` | The manifest breaks a schema-1 rule ([Manifest Reference](../reference/manifest.md)). |
 | `missing entry host.luau` | A named entry file does not exist. |
 | `missing syntax syntaxes/zed.sublime-syntax` | A grammar the manifest lists does not exist. |
 | `cannot read style k8s.css: …`, `styles are larger than 256 KiB` | A style sheet is unreadable, or the total is too large. |

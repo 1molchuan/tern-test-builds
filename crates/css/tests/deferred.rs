@@ -18,8 +18,9 @@ fn deferred(src: &str) -> (Stylesheet, Vec<u32>) {
 		.filter_map(|rule: StyleRule<Deferred>| {
 			let (declarations, more) = rule.declarations.parse(src, "t.css");
 			errors.extend(more);
-			let StyleRule { selectors, media, layer, line, column, .. } = rule;
-			let rule = StyleRule { selectors, declarations, media, layer, line, column };
+			let StyleRule { selectors, media, layer, conditions, starting, line, column, .. } = rule;
+			let rule =
+				StyleRule { selectors, declarations, media, layer, conditions, starting, line, column };
 			(!rule.declarations.is_empty()).then_some(rule)
 		})
 		.collect();

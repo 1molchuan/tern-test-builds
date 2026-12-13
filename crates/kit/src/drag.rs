@@ -4,7 +4,7 @@
 //! system after the initial arm; only their in-window target handling is here.
 
 use stencil_math::Vec2;
-use stencil_ui::{NodeId, ScrollBehavior, TimerId, Ui};
+use stencil_ui::{Document, NodeId, ScrollBehavior, TimerId};
 
 /// The axes on which a press must travel before lifting.
 #[derive(Clone, Copy, Debug)]
@@ -54,8 +54,8 @@ impl Arm {
 }
 
 /// Captures the pointer on an element which survives the drag.
-pub fn capture<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
-	ui.set_pointer_capture(node);
+pub fn capture(doc: &mut Document, node: NodeId) {
+	doc.set_pointer_capture(node);
 }
 
 /// The outcome of a drag, carrying the host's drag state in either case.
@@ -126,13 +126,13 @@ pub fn row_zone(position: f32, start: f32, size: f32, inside: f32) -> Zone {
 
 /// Hit-tests a viewport point and lets the host resolve the hit to a drop
 /// target.
-pub fn target<A: 'static, T>(
-	ui: &mut Ui<A>,
+pub fn target<T>(
+	doc: &mut Document,
 	point: Vec2,
-	resolve: impl FnOnce(&mut Ui<A>, NodeId) -> Option<T>,
+	resolve: impl FnOnce(&mut Document, NodeId) -> Option<T>,
 ) -> Option<T> {
-	let node = ui.hit_test(point.x, point.y)?;
-	resolve(ui, node)
+	let node = doc.hit_test(point.x, point.y)?;
+	resolve(doc, node)
 }
 
 /// Computes edge scroll speed in viewport pixels per tick.
@@ -153,19 +153,23 @@ pub fn edge_speed(y: f32, top: f32, height: f32, zoom: f32, band: f32, max: f32)
 pub struct AutoScroll {
 	speed: f32,
 	timer: Option<TimerId>,
+	/// The node the pending tick is scheduled on, for [`Self::stop`].
+	owner: Option<NodeId>,
 }
 
 impl AutoScroll {
-	/// Updates the speed and schedules a tick when one is needed.
-	pub fn update<A: 'static>(
+	/// Updates the speed and schedules a tick on `owner` when one is needed.
+	pub fn update(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
+		owner: NodeId,
 		speed: f32,
-		tick: impl FnOnce(&mut A) + 'static,
+		tick: impl FnOnce(&mut Document) + 'static,
 	) {
 		self.speed = speed;
-		if speed != 0.0 && self.timer.is_none() {
-			self.timer = Some(ui.after(16.0, tick));
+		if speed != 0.0 && self.timer.is_none() && doc.contains(owner) {
+			self.owner = Some(owner);
+			self.timer = Some(doc.after_for(owner, 16.0, tick));
 		}
 	}
 
@@ -176,29 +180,31 @@ impl AutoScroll {
 	}
 
 	/// Stops scrolling and cancels a pending tick.
-	pub fn stop<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn stop(&mut self, doc: &mut Document) {
 		self.speed = 0.0;
-		if let Some(timer) = self.timer.take() {
-			ui.cancel_timer(timer);
+		if let Some(timer) = self.timer.take()
+			&& let Some(owner) = self.owner.take()
+		{
+			doc.cancel_timer_for(owner, timer);
 		}
 	}
 }
 
 /// Scrolls one drag tick along the chosen axis, returning whether it moved.
-pub fn scroll_axis<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, speed: f32, axis: Axis) -> bool {
+pub fn scroll_axis(doc: &mut Document, scroller: NodeId, speed: f32, axis: Axis) -> bool {
 	let (left, top) = {
-		let s = ui.node(scroller).scroll;
+		let s = doc.node(scroller).scroll;
 		(s.x, s.y)
 	};
 	let (x, y) = match axis {
 		Axis::Horizontal => (left + speed, top),
 		Axis::Vertical | Axis::Both => (left, top + speed),
 	};
-	ui.scroll_to(scroller, x, y, ScrollBehavior::Auto);
-	ui.node(scroller).scroll != Vec2::new(left, top)
+	doc.scroll_to(scroller, x, y, ScrollBehavior::Auto);
+	doc.node(scroller).scroll != Vec2::new(left, top)
 }
 
 /// Scrolls one vertical drag tick and returns whether the scroller moved.
-pub fn scroll<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, speed: f32) -> bool {
-	scroll_axis(ui, scroller, speed, Axis::Vertical)
+pub fn scroll(doc: &mut Document, scroller: NodeId, speed: f32) -> bool {
+	scroll_axis(doc, scroller, speed, Axis::Vertical)
 }

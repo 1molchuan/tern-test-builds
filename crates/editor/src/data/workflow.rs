@@ -16,7 +16,7 @@
 
 mod model;
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, rc::Rc, sync::Arc};
 
 use stencil_code::Feel;
 use stencil_data::{
@@ -26,10 +26,11 @@ use stencil_data::{
 };
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_icons::Icon;
-use stencil_kit::MenuItem;
+use stencil_icons::{Icon, IconHandle};
 use stencil_thread::Wake;
-use stencil_ui::{Event, EventKind, Key, NodeId, SvgElement, Tag, Ui, css::Property as P, ui};
+use stencil_ui::{
+	Document, Event, EventKind, Key, NodeId, PointerButton, SvgElement, Tag, css::Property as P, ui,
+};
 
 use self::model::{Grid, Version};
 use super::{
@@ -39,8 +40,9 @@ use super::{
 		view::{button, el, text},
 	},
 	outline::schema::SchemaState,
+	popup_row, replace_children,
 };
-use crate::{EditorHost, EditorMut};
+use crate::host::{EditorAction, PopupItem, open_popup, with_state};
 
 /// The graph's geometry (px).
 const GRID: Grid = Grid { card_w: 158.0, card_h: 58.0, col_gap: 36.0, row_gap: 10.0 };
@@ -67,10 +69,44 @@ enum Edit {
 	Job,
 }
 
+/// A mounted [`WorkflowView`]: the `Copy` handle apps use to reach its
+/// state on its `.ed-dw` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WorkflowHandle {
+	root: NodeId,
+}
+
+impl WorkflowHandle {
+	/// Wraps an already-mounted `.ed-dw` root node as a [`WorkflowHandle`].
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-dw` root element.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// The workflow view, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &Document) -> Option<&WorkflowView> {
+		doc.state::<WorkflowView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and workflow view.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut WorkflowView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// A workflow's form (see the module docs).
 pub struct WorkflowView {
-	/// The host's block id.
-	id:      u64,
 	/// `.ed-dw`.
 	root:    NodeId,
 	/// `.ed-dw-head`.
@@ -122,29 +158,27 @@ pub struct WorkflowView {
 }
 
 impl WorkflowView {
-	/// Mounts block `id`'s workflow form under `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="ed-dw" tabindex="0" role="form" aria-label={tr!("data_workflow.region")}
-				on:keydown={move |app: &mut A, ev| key(app, id, ev)}>
-				<div ref=head class="ed-dw-head"/>
+	/// Mounts a workflow form under `parent`.
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> WorkflowHandle {
+		let (mut head, mut main, mut pane, mut layer) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
+			<div class="ed-dw" tabindex="0" role="form" aria-label={tr!("data_workflow.region")}>
+				<div ref={&mut head} class="ed-dw-head"/>
 				<div class="ed-dw-body">
-					<div ref=main class="ed-dw-main"/>
-					<div ref=pane class="ed-dw-pane"/>
+					<div ref={&mut main} class="ed-dw-main"/>
+					<div ref={&mut pane} class="ed-dw-pane"/>
 				</div>
-				<div ref=layer class="ed-dw-layer" hidden/>
+				<div ref={&mut layer} class="ed-dw-layer" hidden/>
 			</div>
 		);
-		ui.observe_size(r.root, move |app: &mut A, _, size| {
-			with(app, id, |ui, v| ui.toggle_class(v.root, "narrow", size.w < 600.0));
-		});
-		Self {
-			id,
-			root: r.root,
-			head: r.head,
-			main: r.main,
-			pane: r.pane,
-			layer: r.layer,
+		doc.on(root, EventKind::KeyDown, move |doc, ev| key(doc, root, ev));
+		let view = Self {
+			root,
+			head,
+			main,
+			pane,
+			layer,
 			seen: None,
 			path: String::new(),
 			tree: None,
@@ -164,7 +198,9 @@ impl WorkflowView {
 			input: None,
 			sheet: None,
 			typed: None,
-		}
+		};
+		doc.set_state(root, view);
+		WorkflowHandle { root }
 	}
 
 	/// The root element.
@@ -174,9 +210,9 @@ impl WorkflowView {
 
 	/// Shows the workflow `tree`, parsed from `text` at document `version`;
 	/// cheap when `version` is the one shown.
-	pub fn show<A: EditorHost>(
+	pub fn show(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		text: &str,
 		tree: &Tree,
 		version: u64,
@@ -209,7 +245,7 @@ impl WorkflowView {
 			self.step = None;
 		}
 		tracing::debug!(jobs = self.wf.jobs.len(), problems = self.lint.len(), "workflow read");
-		self.render(ui);
+		self.render(doc);
 	}
 
 	/// The job to show first: a failed one, else the first.
@@ -225,7 +261,7 @@ impl WorkflowView {
 	}
 
 	/// Applies runs or tags the host pushed.
-	pub fn feed<A: EditorHost>(&mut self, ui: &mut Ui<A>, feed: &Feed) {
+	pub fn feed(&mut self, doc: &mut Document, feed: &Feed) {
 		match feed {
 			Feed::Runs(runs) => {
 				let first = self.runs.is_none();
@@ -241,15 +277,15 @@ impl WorkflowView {
 			},
 			_ => return,
 		}
-		self.render(ui);
+		self.render(doc);
 	}
 
 	/// Applies finished background work (schema problems); true when
 	/// anything changed.
-	pub fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn refresh(&mut self, doc: &mut Document) -> bool {
 		let changed = self.schema.poll();
 		if changed {
-			self.render(ui);
+			self.render(doc);
 		}
 		changed
 	}
@@ -260,8 +296,8 @@ impl WorkflowView {
 	}
 
 	/// Gives the form the keyboard.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(self.input.unwrap_or(self.root));
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(self.input.unwrap_or(self.root));
 	}
 
 	/// The selected job (and step): the toolbar's crumbs (`jobs`, `build`).
@@ -297,7 +333,7 @@ impl WorkflowView {
 	}
 
 	/// Selects the job or step holding node `node` (⌘E from Source).
-	pub fn select<A: EditorHost>(&mut self, ui: &mut Ui<A>, node: DataNode) {
+	pub fn select(&mut self, doc: &mut Document, node: DataNode) {
 		let Some(tree) = self.tree.clone() else {
 			return;
 		};
@@ -308,14 +344,14 @@ impl WorkflowView {
 					self.job = Some(job.id.clone());
 					self.step = Some(i);
 					self.area = Area::Steps;
-					self.render(ui);
+					self.render(doc);
 					return;
 				}
 				if job.node == n {
 					self.job = Some(job.id.clone());
 					self.step = None;
 					self.area = Area::Jobs;
-					self.render(ui);
+					self.render(doc);
 					return;
 				}
 			}
@@ -355,15 +391,13 @@ impl WorkflowView {
 	}
 }
 
-/// The workflow form of block `id` with its UI, if it shows one.
-fn with<A: EditorHost, R>(
-	app: &mut A,
-	id: u64,
-	f: impl FnOnce(&mut Ui<A>, &mut WorkflowView) -> R,
+/// The workflow form mounted at `root`, if it shows one.
+fn with<R>(
+	doc: &mut Document,
+	root: NodeId,
+	f: impl FnOnce(&mut Document, &mut WorkflowView) -> R,
 ) -> Option<R> {
-	let EditorMut { ui, view, .. } = app.editor(id)?;
-	let v = view.data_mut()?.workflow_mut()?;
-	Some(f(ui, v))
+	with_state(doc, root, f)
 }
 
 /// A status's class and icon.
@@ -378,22 +412,15 @@ const fn status_class(status: Status) -> &'static str {
 }
 
 /// A status glyph under `parent`.
-fn status_icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, status: Status) -> NodeId {
-	let s = el(ui, parent, Tag::Span, &format!("ed-dw-st {}", status_class(status)));
-	match status {
-		Status::Success => {
-			ui!(ui, s => <i:check/>);
-		},
-		Status::Failure => {
-			ui!(ui, s => <i:x/>);
-		},
-		Status::Running | Status::Queued => {
-			ui!(ui, s => <i:clock/>);
-		},
-		Status::Cancelled | Status::Skipped => {
-			ui!(ui, s => <i:minus/>);
-		},
-	}
+fn status_icon(doc: &mut Document, parent: NodeId, status: Status) -> NodeId {
+	let s = el(doc, parent, Tag::Span, &format!("ed-dw-st {}", status_class(status)));
+	let icon = match status {
+		Status::Success => Icon::Check,
+		Status::Failure => Icon::X,
+		Status::Running | Status::Queued => Icon::Clock,
+		Status::Cancelled | Status::Skipped => Icon::Minus,
+	};
+	IconHandle::mount(icon, doc, s);
 	s
 }
 
@@ -429,55 +456,56 @@ fn ago(then: i64) -> String {
 }
 
 /// Text with `` `code` `` spans in mono.
-fn rich<A: 'static>(ui: &mut Ui<A>, parent: NodeId, message: &str) {
+fn rich(doc: &mut Document, parent: NodeId, message: &str) {
 	for (i, part) in message.split('`').enumerate() {
 		if !part.is_empty() {
-			text(ui, parent, if i % 2 == 1 { "mono" } else { "" }, part);
+			text(doc, parent, if i % 2 == 1 { "mono" } else { "" }, part);
 		}
 	}
 }
 
 /// A line with its `${{ }}` expressions picked out.
-fn script_line<A: 'static>(ui: &mut Ui<A>, parent: NodeId, line: &str) {
+fn script_line(doc: &mut Document, parent: NodeId, line: &str) {
 	for (expr, part) in model::expressions(line) {
-		text(ui, parent, if expr { "expr" } else { "" }, part);
+		text(doc, parent, if expr { "expr" } else { "" }, part);
 	}
 }
 
 impl WorkflowView {
 	/// Builds the form again from its state.
-	fn render<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let keep = self.input.map(|n| ui.input_value(n).to_owned());
+	fn render(&mut self, doc: &mut Document) {
+		let keep = self.input.map(|n| doc.input_value(n).to_owned());
 		self.typed.clone_from(&keep);
 		self.input = None;
-		for region in [self.head, self.main, self.pane] {
-			ui.clear_children(region);
-		}
-		ui.toggle_class(
+		doc.toggle_class(
 			self.root,
 			"broken",
 			self.tree.as_ref().is_some_and(|t| !t.errors.is_empty()),
 		);
-		self.render_head(ui);
-		self.render_jobs(ui);
-		self.render_problems(ui);
-		self.render_secrets(ui);
-		self.render_pane(ui);
+		let head = self.head;
+		replace_children(doc, head, |doc, host| self.render_head(doc, host));
+		let main = self.main;
+		replace_children(doc, main, |doc, host| {
+			self.render_jobs(doc, host);
+			self.render_problems(doc, host);
+			self.render_secrets(doc, host);
+		});
+		let pane = self.pane;
+		replace_children(doc, pane, |doc, host| self.render_pane(doc, host));
 		if let Some(input) = self.input {
 			if let Some(k) = keep {
-				ui.set_input_value(input, &k);
+				doc.set_input_value(input, &k);
 			}
-			ui.focus(input);
+			doc.focus(input);
 		}
 	}
 
 	/// The head: name, triggers, runs, Run workflow.
-	fn render_head<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let head = self.head;
-		let icon = el(ui, head, Tag::Div, "ed-dw-icon");
-		ui!(ui, icon => <i:play/>);
-		let ident = el(ui, head, Tag::Div, "ed-dw-id");
+	fn render_head(&mut self, doc: &mut Document, head: NodeId) {
+		let root = self.root;
+		let icon = el(doc, head, Tag::Div, "ed-dw-icon");
+		IconHandle::mount(Icon::Play, doc, icon);
+		let ident = el(doc, head, Tag::Div, "ed-dw-id");
 		let name = self.wf.name.clone().unwrap_or_else(|| {
 			Path::new(&self.path)
 				.file_stem()
@@ -485,35 +513,35 @@ impl WorkflowView {
 				.unwrap_or_default()
 				.to_owned()
 		});
-		text(ui, ident, "ed-dw-name", &name);
-		let chips = el(ui, ident, Tag::Div, "ed-dw-triggers");
+		text(doc, ident, "ed-dw-name", &name);
+		let chips = el(doc, ident, Tag::Div, "ed-dw-triggers");
 		for (i, t) in self.wf.triggers.clone().iter().enumerate() {
 			if self.edit == Some(Edit::Branches(i)) {
-				let c = el(ui, chips, Tag::Span, "ed-dw-trig editing");
-				text(ui, c, "", &t.event);
+				let c = el(doc, chips, Tag::Span, "ed-dw-trig editing");
+				text(doc, c, "", &t.event);
 				self.field(
-					ui,
+					doc,
 					c,
 					&model::branches_text(&t.branches),
 					&tr!("data_workflow.branches_hint"),
 				);
 				continue;
 			}
-			let c = button(ui, chips, "ed-dw-trig", "", move |app: &mut A, node| {
-				trigger_click(app, id, i, node);
+			let c = button(doc, chips, "ed-dw-trig", "", move |doc, node| {
+				trigger_click(doc, root, i, node);
 			});
-			ui.on(c, EventKind::PointerDown, move |app: &mut A, ev| {
-				if ev.button == stencil_ui::PointerButton::Secondary {
+			doc.on(c, EventKind::PointerDown, move |doc, ev| {
+				if ev.button == PointerButton::Secondary {
 					ev.prevent();
 					ev.stop();
-					trigger_menu(app, id, i, ev.current);
+					trigger_menu(doc, root, i, ev.current);
 				}
 			});
 			if let Some(cron) = t.cron.as_deref() {
-				ui!(ui, c => <i:clock/>);
-				text(ui, c, "", &wf::cron_words(cron).unwrap_or_else(|| cron.to_owned()));
+				IconHandle::mount(Icon::Clock, doc, c);
+				text(doc, c, "", &wf::cron_words(cron).unwrap_or_else(|| cron.to_owned()));
 			} else {
-				text(ui, c, "", &t.event);
+				text(doc, c, "", &t.event);
 				let filters: Vec<&str> = t
 					.branches
 					.iter()
@@ -521,33 +549,33 @@ impl WorkflowView {
 					.map(String::as_str)
 					.collect();
 				if !filters.is_empty() {
-					text(ui, c, "ed-dw-filter", &format!(" · {}", filters.join(", ")));
+					text(doc, c, "ed-dw-filter", &format!(" · {}", filters.join(", ")));
 				}
 			}
 			if self.edit == Some(Edit::Cron(i)) {
-				self.render_cron(ui, chips, t.cron.as_deref().unwrap_or_default());
+				self.render_cron(doc, chips, t.cron.as_deref().unwrap_or_default());
 			}
 		}
-		let add = button(ui, chips, "ed-dw-trig add", "", move |app: &mut A, node| {
-			add_trigger_menu(app, id, node);
+		let add = button(doc, chips, "ed-dw-trig add", "", move |doc, node| {
+			add_trigger_menu(doc, root, node);
 		});
-		ui.set_attr(add, "aria-label", tr!("data_workflow.add_trigger"));
-		ui!(ui, add => <i:plus/>);
-		el(ui, head, Tag::Span, "ed-dw-gap");
+		doc.set_attr(add, "aria-label", tr!("data_workflow.add_trigger"));
+		IconHandle::mount(Icon::Plus, doc, add);
+		el(doc, head, Tag::Span, "ed-dw-gap");
 		// Runs and Run workflow.
-		let side = el(ui, head, Tag::Div, "ed-dw-side");
-		let top = el(ui, side, Tag::Div, "ed-dw-top");
+		let side = el(doc, head, Tag::Div, "ed-dw-side");
+		let top = el(doc, side, Tag::Div, "ed-dw-top");
 		if let Some(runs) = &self.runs {
-			let strip = el(ui, top, Tag::Div, "ed-dw-strip");
+			let strip = el(doc, top, Tag::Div, "ed-dw-strip");
 			for run in runs.runs.iter().rev() {
 				let url = run.url.clone();
 				let sq = button(
-					ui,
+					doc,
 					strip,
 					&format!("ed-dw-sq {}", status_class(run.status)),
 					"",
-					move |app: &mut A, _| {
-						app.open_url(&url);
+					move |doc, _| {
+						doc.emit(root, EditorAction::OpenUrl(url.clone()));
 					},
 				);
 				let label = tr!(
@@ -556,8 +584,8 @@ impl WorkflowView {
 					branch = run.branch.as_str(),
 					status = status_word(run.status)
 				);
-				ui.set_attr(sq, "title", label.clone());
-				ui.set_attr(sq, "aria-label", label);
+				doc.set_attr(sq, "title", label.clone());
+				doc.set_attr(sq, "aria-label", label);
 			}
 		}
 		if self
@@ -566,20 +594,14 @@ impl WorkflowView {
 			.iter()
 			.any(|t| t.event == "workflow_dispatch")
 		{
-			button(
-				ui,
-				top,
-				"ed-dw-runbtn",
-				&tr!("data_workflow.run_workflow"),
-				move |app: &mut A, _| {
-					with(app, id, |ui, v| v.open_sheet(ui));
-				},
-			);
+			button(doc, top, "ed-dw-runbtn", &tr!("data_workflow.run_workflow"), move |doc, _| {
+				with(doc, root, |doc, v| v.open_sheet(doc));
+			});
 		}
 		if let Some(run) = self.runs.as_ref().and_then(|r| r.runs.first()) {
-			let line = el(ui, side, Tag::Div, "ed-dw-latest");
+			let line = el(doc, side, Tag::Div, "ed-dw-latest");
 			let state = text(
-				ui,
+				doc,
 				line,
 				&format!("st {}", status_class(run.status)),
 				&format!("{} {}", run.branch, status_word(run.status)),
@@ -594,27 +616,27 @@ impl WorkflowView {
 				rest.push_str(" · ");
 				rest.push_str(&model::duration(s));
 			}
-			text(ui, line, "", &rest);
+			text(doc, line, "", &rest);
 		}
 	}
 
 	/// The cron picker under the schedule chips: the expression, its words
 	/// and the next runs in local time.
-	fn render_cron<A: EditorHost>(&mut self, ui: &mut Ui<A>, parent: NodeId, cron: &str) {
-		let pop = el(ui, parent, Tag::Div, "ed-dw-pop");
-		ui.on(pop, EventKind::Click, |_: &mut A, ev| ev.stop());
+	fn render_cron(&mut self, doc: &mut Document, parent: NodeId, cron: &str) {
+		let pop = el(doc, parent, Tag::Div, "ed-dw-pop");
+		doc.on(pop, EventKind::Click, |_, ev| ev.stop());
 		let typed = self.typed.clone().unwrap_or_else(|| cron.to_owned());
-		self.field(ui, pop, cron, &tr!("data_workflow.cron_hint"));
+		self.field(doc, pop, cron, &tr!("data_workflow.cron_hint"));
 		let words = wf::cron_words(&typed);
 		let w = text(
-			ui,
+			doc,
 			pop,
 			"ed-dw-words",
 			&words
 				.clone()
 				.unwrap_or_else(|| tr!("data_workflow.cron_bad").into_owned()),
 		);
-		ui.toggle_class(w, "bad", words.is_none());
+		doc.toggle_class(w, "bad", words.is_none());
 		if words.is_some() {
 			let tz = jiff::tz::TimeZone::system();
 			for at in wf::cron_next(&typed, jiff::Timestamp::now(), 3) {
@@ -622,75 +644,69 @@ impl WorkflowView {
 					.to_zoned(tz.clone())
 					.strftime("%a %d %b · %H:%M")
 					.to_string();
-				text(ui, pop, "ed-dw-next mono", &local);
+				text(doc, pop, "ed-dw-next mono", &local);
 			}
 		}
-		text(ui, pop, "ed-dw-hint", &tr!("data_workflow.cron_keys"));
+		text(doc, pop, "ed-dw-hint", &tr!("data_workflow.cron_keys"));
 	}
 
 	/// The inline editor's field holding `value`.
-	fn field<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		value: &str,
-		hint: &str,
-	) -> NodeId {
-		let id = self.id;
-		let n = el(ui, parent, Tag::Input, "ed-dw-in mono");
-		ui.set_attr(n, "type", "text");
-		ui.set_attr(n, "spellcheck", "false");
-		ui.set_attr(n, "autocomplete", "off");
-		ui.set_attr(n, "placeholder", hint.to_owned());
-		ui.set_attr(n, "aria-label", hint.to_owned());
-		ui.set_input_value(n, value);
-		ui.on(n, EventKind::KeyDown, move |app: &mut A, ev| field_key(app, id, ev));
-		ui.on(n, EventKind::Input, move |app: &mut A, _| {
-			with(app, id, |ui, v| {
+	fn field(&mut self, doc: &mut Document, parent: NodeId, value: &str, hint: &str) -> NodeId {
+		let root = self.root;
+		let n = el(doc, parent, Tag::Input, "ed-dw-in mono");
+		doc.set_attr(n, "type", "text");
+		doc.set_attr(n, "spellcheck", "false");
+		doc.set_attr(n, "autocomplete", "off");
+		doc.set_attr(n, "placeholder", hint.to_owned());
+		doc.set_attr(n, "aria-label", hint.to_owned());
+		doc.set_input_value(n, value);
+		doc.on(n, EventKind::KeyDown, move |doc, ev| field_key(doc, root, ev));
+		doc.on(n, EventKind::Input, move |doc, _| {
+			with(doc, root, |doc, v| {
 				if matches!(v.edit, Some(Edit::Cron(_))) {
-					v.render(ui);
+					v.render(doc);
 				}
 			});
 		});
-		ui.on(n, EventKind::Click, |_: &mut A, ev| ev.stop());
+		doc.on(n, EventKind::Click, |_, ev| ev.stop());
 		self.input = Some(n);
 		n
 	}
 
 	/// What the inline editor holds.
-	fn input_text<A: 'static>(&self, ui: &Ui<A>) -> Option<String> {
-		self.input.map(|n| ui.input_value(n).to_owned())
+	fn input_text(&self, doc: &Document) -> Option<String> {
+		self.input.map(|n| doc.input_value(n).to_owned())
 	}
 
 	/// The job graph.
-	fn render_jobs<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let (sec, shead) = section(ui, self.main, &tr!("data_workflow.jobs"));
+	fn render_jobs(&mut self, doc: &mut Document, main: NodeId) {
+		let root = self.root;
+		let (sec, shead) = section(doc, main, &tr!("data_workflow.jobs"));
 		let aside = tr!(
 			"data_workflow.jobs_count",
 			jobs = self.wf.jobs.len(),
 			runs = self.wf.runs_per_event()
 		);
-		text(ui, shead, "aside", &aside);
+		text(doc, shead, "aside", &aside);
 		let columns = self.wf.columns();
 		let (places, w, h) = model::layout(self.wf.jobs.len(), &columns, GRID);
-		let scroll = el(ui, sec, Tag::Div, "ed-dw-graphs");
-		let graph = el(ui, scroll, Tag::Div, "ed-dw-graph");
-		ui.style(graph).set(P::Width, w);
-		ui.style(graph).set(P::Height, h);
-		let svg = ui.create(Tag::Svg);
-		ui.add_class(svg, "ed-dw-wires");
-		ui.set_attr(svg, "width", w.to_string());
-		ui.set_attr(svg, "height", h.to_string());
-		ui.set_attr(svg, "viewBox", format!("0 0 {w} {h}"));
-		ui.append(graph, svg);
+		let scroll = el(doc, sec, Tag::Div, "ed-dw-graphs");
+		let graph = el(doc, scroll, Tag::Div, "ed-dw-graph");
+		doc.style(graph).set(P::Width, w);
+		doc.style(graph).set(P::Height, h);
+		let svg = doc.create(Tag::Svg);
+		doc.add_class(svg, "ed-dw-wires");
+		doc.set_attr(svg, "width", w.to_string());
+		doc.set_attr(svg, "height", h.to_string());
+		doc.set_attr(svg, "viewBox", format!("0 0 {w} {h}"));
+		doc.append(graph, svg);
 		for d in model::edges(&self.wf, &places, GRID) {
-			let path = ui.create(Tag::SvgElement(SvgElement::Path));
-			ui.set_attr(path, "d", d);
-			ui.set_attr(path, "fill", "none");
-			ui.set_attr(path, "stroke", "currentColor");
-			ui.set_attr(path, "stroke-width", "1.25");
-			ui.append(svg, path);
+			let path = doc.create(Tag::SvgElement(SvgElement::Path));
+			doc.set_attr(path, "d", d);
+			doc.set_attr(path, "fill", "none");
+			doc.set_attr(path, "stroke", "currentColor");
+			doc.set_attr(path, "stroke-width", "1.25");
+			doc.append(svg, path);
 		}
 		let runs = self.runs.clone();
 		for (j, job) in self.wf.jobs.clone().iter().enumerate() {
@@ -700,24 +716,24 @@ impl WorkflowView {
 			let summary = runs
 				.as_ref()
 				.and_then(|r| model::summary(&model::job_runs(r, job)));
-			let card = el(ui, graph, Tag::Div, "ed-dw-card tp-press");
-			ui.set_attr(card, "role", "button");
-			ui.style(card).set(P::Left, place.x);
-			ui.style(card).set(P::Top, place.y);
-			ui.style(card).set(P::Width, GRID.card_w);
-			ui.style(card).set(P::Height, GRID.card_h);
-			ui.toggle_class(card, "sel", self.job.as_deref() == Some(job.id.as_str()));
-			ui.toggle_class(card, "skipped", summary.is_some_and(|(s, _)| s == Status::Skipped));
-			let title = el(ui, card, Tag::Div, "ed-dw-ctitle");
+			let card = el(doc, graph, Tag::Div, "ed-dw-card tp-press");
+			doc.set_attr(card, "role", "button");
+			doc.style(card).set(P::Left, place.x);
+			doc.style(card).set(P::Top, place.y);
+			doc.style(card).set(P::Width, GRID.card_w);
+			doc.style(card).set(P::Height, GRID.card_h);
+			doc.toggle_class(card, "sel", self.job.as_deref() == Some(job.id.as_str()));
+			doc.toggle_class(card, "skipped", summary.is_some_and(|(s, _)| s == Status::Skipped));
+			let title = el(doc, card, Tag::Div, "ed-dw-ctitle");
 			if let Some((status, _)) = summary {
-				status_icon(ui, title, status);
+				status_icon(doc, title, status);
 			}
-			text(ui, title, "", job.name.as_deref().unwrap_or(&job.id));
+			text(doc, title, "", job.name.as_deref().unwrap_or(&job.id));
 			let runner = match &job.uses {
 				Some(a) => a.text.clone(),
 				None => model::runs_on(job),
 			};
-			text(ui, card, "ed-dw-cline", &runner);
+			text(doc, card, "ed-dw-cline", &runner);
 			let mut line = String::new();
 			let legs = job
 				.matrix
@@ -752,40 +768,40 @@ impl WorkflowView {
 				}
 				line.push_str(&state);
 			}
-			let l = text(ui, card, "ed-dw-cline", &line);
-			ui.toggle_class(l, "bad", bad);
+			let l = text(doc, card, "ed-dw-cline", &line);
+			doc.toggle_class(l, "bad", bad);
 			let jid = job.id.clone();
-			ui.on(card, EventKind::Click, move |app: &mut A, _| {
-				with(app, id, |ui, v| {
+			doc.on(card, EventKind::Click, move |doc, _| {
+				with(doc, root, |doc, v| {
 					v.job = Some(jid.clone());
 					v.step = None;
 					v.area = Area::Jobs;
 					v.leg = None;
-					v.render(ui);
-					ui.focus(v.root);
+					v.render(doc);
+					doc.focus(v.root);
 				});
-				app.feel(Feel::Selection);
+				doc.emit(root, EditorAction::Feel(Feel::Selection));
 			});
 		}
 		// Add job.
 		if self.edit == Some(Edit::Job) {
-			let row = el(ui, sec, Tag::Div, "ed-dw-addline open");
-			self.field(ui, row, "", &tr!("data_workflow.job_hint"));
+			let row = el(doc, sec, Tag::Div, "ed-dw-addline open");
+			self.field(doc, row, "", &tr!("data_workflow.job_hint"));
 		} else {
-			let row = button(ui, sec, "ed-dw-addline", "", move |app: &mut A, _| {
-				with(app, id, |ui, v| {
+			let row = button(doc, sec, "ed-dw-addline", "", move |doc, _| {
+				with(doc, root, |doc, v| {
 					v.edit = Some(Edit::Job);
-					v.render(ui);
+					v.render(doc);
 				});
 			});
-			ui!(ui, row => <i:plus/>);
-			text(ui, row, "", &tr!("data_workflow.add_job"));
+			IconHandle::mount(Icon::Plus, doc, row);
+			text(doc, row, "", &tr!("data_workflow.add_job"));
 		}
 	}
 
 	/// Problems: the lint, then the schema's.
-	fn render_problems<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		let id = self.id;
+	fn render_problems(&self, doc: &mut Document, main: NodeId) {
+		let root = self.root;
 		let Some(tree) = &self.tree else { return };
 		let mut all: Vec<Listed> = self
 			.lint
@@ -812,36 +828,36 @@ impl WorkflowView {
 		if all.is_empty() {
 			return;
 		}
-		let (sec, shead) = section(ui, self.main, &tr!("data_workflow.problems"));
-		text(ui, shead, "count", &all.len().to_string());
+		let (sec, shead) = section(doc, main, &tr!("data_workflow.problems"));
+		text(doc, shead, "count", &all.len().to_string());
 		for (span, message, severity, fix) in all {
-			let row = el(ui, sec, Tag::Div, "ed-dw-prob tp-press");
-			let icon = el(ui, row, Tag::Span, "ed-dw-sev");
+			let row = el(doc, sec, Tag::Div, "ed-dw-prob tp-press");
+			let icon = el(doc, row, Tag::Span, "ed-dw-sev");
 			if severity == Severity::Error {
-				ui.add_class(icon, "bad");
-				ui!(ui, icon => <i:warn-x/>);
+				doc.add_class(icon, "bad");
+				IconHandle::mount(Icon::WarnX, doc, icon);
 			} else {
-				ui.add_class(icon, "warn");
-				ui!(ui, icon => <i:warn/>);
+				doc.add_class(icon, "warn");
+				IconHandle::mount(Icon::Warn, doc, icon);
 			}
-			let msg = el(ui, row, Tag::Span, "ed-dw-msg");
-			rich(ui, msg, &message);
+			let msg = el(doc, row, Tag::Span, "ed-dw-msg");
+			rich(doc, msg, &message);
 			if let Some((replacement, label)) = fix {
 				let range = span.clone();
-				button(ui, row, "ed-dw-fix", &label, move |app: &mut A, _| {
+				button(doc, row, "ed-dw-fix", &label, move |doc, _| {
 					let (range, replacement) = (range.clone(), replacement.clone());
-					commit(app, id, move |_, _| {
+					commit(doc, root, move |_, _| {
 						Ok(vec![stencil_data::Splice { range, text: replacement }])
 					});
 				});
 			}
 			let line = model::line_of(&self.text, span.start);
-			text(ui, row, "ed-dw-line", &tr!("data_workflow.line", n = line));
+			text(doc, row, "ed-dw-line", &tr!("data_workflow.line", n = line));
 			let at = span.start;
-			ui.on(row, EventKind::Click, move |app: &mut A, _| {
-				with(app, id, |ui, v| {
+			doc.on(row, EventKind::Click, move |doc, _| {
+				with(doc, root, |doc, v| {
 					if let Some(t) = v.tree.clone() {
-						v.select(ui, t.at(at));
+						v.select(doc, t.at(at));
 					}
 				});
 			});
@@ -849,13 +865,13 @@ impl WorkflowView {
 	}
 
 	/// Secrets, variables and permissions.
-	fn render_secrets<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn render_secrets(&self, doc: &mut Document, main: NodeId) {
 		let w = &self.wf;
 		if w.secrets.is_empty() && w.vars.is_empty() && w.permissions.is_empty() {
 			return;
 		}
-		let (sec, _) = section(ui, self.main, &tr!("data_workflow.secrets"));
-		let grid = el(ui, sec, Tag::Div, "ed-dw-facts");
+		let (sec, _) = section(doc, main, &tr!("data_workflow.secrets"));
+		let grid = el(doc, sec, Tag::Div, "ed-dw-facts");
 		for (label, names) in [
 			(tr!("data_workflow.secrets_label"), &w.secrets),
 			(tr!("data_workflow.vars_label"), &w.vars),
@@ -863,14 +879,14 @@ impl WorkflowView {
 			if names.is_empty() {
 				continue;
 			}
-			text(ui, grid, "k", &label);
-			let v = el(ui, grid, Tag::Div, "v chips");
+			text(doc, grid, "k", &label);
+			let v = el(doc, grid, Tag::Div, "v chips");
 			for n in names {
-				text(ui, v, "ed-dw-chip mono", n);
+				text(doc, v, "ed-dw-chip mono", n);
 			}
 		}
 		if !w.permissions.is_empty() {
-			text(ui, grid, "k", &tr!("data_workflow.permissions_label"));
+			text(doc, grid, "k", &tr!("data_workflow.permissions_label"));
 			let line: Vec<String> = w
 				.permissions
 				.iter()
@@ -882,22 +898,21 @@ impl WorkflowView {
 					}
 				})
 				.collect();
-			text(ui, grid, "v mono", &line.join(" · "));
+			text(doc, grid, "v mono", &line.join(" · "));
 		}
 	}
 
 	/// The selected job's steps.
-	fn render_pane<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let pane = self.pane;
+	fn render_pane(&mut self, doc: &mut Document, pane: NodeId) {
+		let root = self.root;
 		let Some(job) = self.current_job().cloned() else {
-			text(ui, pane, "ed-dw-empty", &tr!("data_workflow.no_jobs"));
+			text(doc, pane, "ed-dw-empty", &tr!("data_workflow.no_jobs"));
 			return;
 		};
-		let head = el(ui, pane, Tag::Div, "ed-dw-phead");
-		text(ui, head, "ed-dw-ptitle", job.name.as_deref().unwrap_or(&job.id));
+		let head = el(doc, pane, Tag::Div, "ed-dw-phead");
+		text(doc, head, "ed-dw-ptitle", job.name.as_deref().unwrap_or(&job.id));
 		if !job.needs.is_empty() {
-			text(ui, head, "aside", &tr!("data_workflow.needs", jobs = job.needs.join(", ")));
+			text(doc, head, "aside", &tr!("data_workflow.needs", jobs = job.needs.join(", ")));
 		}
 		let (legs, shown) = self.legs();
 		let shown_name = shown.map(|r| r.name.clone());
@@ -906,67 +921,67 @@ impl WorkflowView {
 		// Matrix axes: a value picks the leg that ran it.
 		if let Some(m) = job.matrix.as_ref().filter(|m| !m.axes.is_empty()) {
 			for (axis, values) in &m.axes {
-				let row = el(ui, pane, Tag::Div, "ed-dw-axis");
-				text(ui, row, "k", axis);
+				let row = el(doc, pane, Tag::Div, "ed-dw-axis");
+				text(doc, row, "k", axis);
 				for value in values {
 					let leg = legs
 						.iter()
 						.find(|(n, _)| n.contains(value.as_str()))
 						.map(|(n, _)| n.clone());
 					let on = leg.is_some() && leg == shown_name;
-					let chip = button(ui, row, "ed-dw-chip mono", value, move |app: &mut A, _| {
+					let chip = button(doc, row, "ed-dw-chip mono", value, move |doc, _| {
 						if let Some(leg) = leg.clone() {
-							with(app, id, |ui, v| {
+							with(doc, root, |doc, v| {
 								v.leg = Some(leg);
-								v.render(ui);
+								v.render(doc);
 							});
 						}
 					});
-					ui.toggle_class(chip, "on", on);
+					doc.toggle_class(chip, "on", on);
 				}
 			}
 		} else if legs.len() > 1 {
-			let row = el(ui, pane, Tag::Div, "ed-dw-axis");
+			let row = el(doc, pane, Tag::Div, "ed-dw-axis");
 			for (name, _) in &legs {
 				let leg = name.clone();
-				let chip = button(ui, row, "ed-dw-chip", name, move |app: &mut A, _| {
-					with(app, id, |ui, v| {
+				let chip = button(doc, row, "ed-dw-chip", name, move |doc, _| {
+					with(doc, root, |doc, v| {
 						v.leg = Some(leg.clone());
-						v.render(ui);
+						v.render(doc);
 					});
 				});
-				ui.toggle_class(chip, "on", Some(name) == shown_name.as_ref());
+				doc.toggle_class(chip, "on", Some(name) == shown_name.as_ref());
 			}
 		}
 		if let Some(uses) = &job.uses {
-			let row = el(ui, pane, Tag::Div, "ed-dw-calls");
-			text(ui, row, "", &tr!("data_workflow.calls"));
-			text(ui, row, "mono", &uses.text);
+			let row = el(doc, pane, Tag::Div, "ed-dw-calls");
+			text(doc, row, "", &tr!("data_workflow.calls"));
+			text(doc, row, "mono", &uses.text);
 			return;
 		}
-		let list = el(ui, pane, Tag::Div, "ed-dw-steps");
-		ui.set_attr(list, "role", "list");
+		let list = el(doc, pane, Tag::Div, "ed-dw-steps");
+		doc.set_attr(list, "role", "list");
 		for (i, step) in job.steps.iter().enumerate() {
 			let run = shown
 				.as_ref()
 				.and_then(|r| model::step_run(&job.steps, i, &r.steps));
 			let failed = run.is_some_and(|r| r.status == Status::Failure);
 			let open = failed != self.toggled.contains(&(job.id.clone(), i));
-			let item = el(ui, list, Tag::Div, "ed-dw-stepbox");
-			ui.toggle_class(item, "failed", failed);
-			let row = el(ui, item, Tag::Div, "ed-dw-step tp-press");
-			ui.toggle_class(row, "sel", self.step == Some(i));
-			text(ui, row, "ed-dw-num", &(i + 1).to_string());
-			let icon = el(ui, row, Tag::Span, "ed-dw-kind");
+			let item = el(doc, list, Tag::Div, "ed-dw-stepbox");
+			doc.toggle_class(item, "failed", failed);
+			let row = el(doc, item, Tag::Div, "ed-dw-step tp-press");
+			doc.toggle_class(row, "sel", self.step == Some(i));
+			text(doc, row, "ed-dw-num", &(i + 1).to_string());
+			let icon = el(doc, row, Tag::Span, "ed-dw-kind");
 			if let Some(action) = &step.uses {
-				ui!(ui, icon => <i:cube/>);
+				IconHandle::mount(Icon::Cube, doc, icon);
 				let label = match &action.path {
 					Some(p) => format!("{}/{p}", action.repo),
 					None if action.repo.is_empty() => action.text.clone(),
 					None => action.repo.clone(),
 				};
-				let l = text(ui, row, "ed-dw-slabel", step.name.as_deref().unwrap_or(&label));
-				ui.set_attr(l, "title", action.text.clone());
+				let l = text(doc, row, "ed-dw-slabel", step.name.as_deref().unwrap_or(&label));
+				doc.set_attr(l, "title", action.text.clone());
 				if !action.at.is_empty() && !action.local {
 					let kind = model::version(action);
 					let shown_at = if model::is_sha(&action.at) {
@@ -975,17 +990,19 @@ impl WorkflowView {
 						action.at.clone()
 					};
 					let a = action.clone();
-					let chip = button(ui, row, "ed-dw-ver mono", &shown_at, move |app: &mut A, node| {
-						version_menu(app, id, a.clone(), node);
+					let chip = button(doc, row, "ed-dw-ver mono", &shown_at, move |doc, node| {
+						version_menu(doc, root, a.clone(), node);
 					});
-					ui.toggle_class(chip, "warn", kind != Version::Current);
+					doc.toggle_class(chip, "warn", kind != Version::Current);
 					if kind != Version::Current
 						&& !action.repo.is_empty()
 						&& self.asked.insert(action.repo.clone())
 					{
 						// Outdated: the newest major comes from its tags.
 						let repo = action.repo.clone();
-						ui.after(0.0, move |app: &mut A| app.action_tags(id, &repo));
+						doc.after_for(root, 0.0, move |doc| {
+							doc.emit(root, EditorAction::ActionTags(repo));
+						});
 					}
 					if let Version::Deprecated(floor) = kind {
 						let major = self
@@ -993,33 +1010,33 @@ impl WorkflowView {
 							.unwrap_or_else(|| floor.to_owned());
 						let a = action.clone();
 						let label = format!("→ {major}");
-						button(ui, row, "ed-dw-bump", &label, move |app: &mut A, _| {
-							retarget(app, id, &a, &major, None);
+						button(doc, row, "ed-dw-bump", &label, move |doc, _| {
+							retarget(doc, root, &a, &major, None);
 						});
 					}
 				}
 			} else {
-				ui!(ui, icon => <i:terminal/>);
+				IconHandle::mount(Icon::Terminal, doc, icon);
 				let script = step.run.clone().unwrap_or_default();
-				let l = el(ui, row, Tag::Span, "ed-dw-slabel mono");
+				let l = el(doc, row, Tag::Span, "ed-dw-slabel mono");
 				match &step.name {
 					Some(n) => {
-						ui.remove_class(l, "mono");
-						ui.set_text(l, n);
+						doc.remove_class(l, "mono");
+						doc.set_text(l, n);
 					},
-					None => script_line(ui, l, model::first_line(&script)),
+					None => script_line(doc, l, model::first_line(&script)),
 				}
 			}
-			el(ui, row, Tag::Span, "ed-dw-gap");
+			el(doc, row, Tag::Span, "ed-dw-gap");
 			if let Some(r) = run {
-				let st = status_icon(ui, row, r.status);
+				let st = status_icon(doc, row, r.status);
 				if let Some(s) = r.seconds {
-					ui.set_attr(st, "title", model::duration(s));
+					doc.set_attr(st, "title", model::duration(s));
 				}
 			}
 			let jid = job.id.clone();
-			ui.on(row, EventKind::Click, move |app: &mut A, _| {
-				with(app, id, |ui, v| {
+			doc.on(row, EventKind::Click, move |doc, _| {
+				with(doc, root, |doc, v| {
 					if v.step == Some(i) {
 						let key = (jid.clone(), i);
 						if !v.toggled.remove(&key) {
@@ -1028,42 +1045,43 @@ impl WorkflowView {
 					}
 					v.step = Some(i);
 					v.area = Area::Steps;
-					v.render(ui);
-					ui.focus(v.root);
+					v.render(doc);
+					doc.focus(v.root);
 				});
 			});
 			if open {
-				let body = el(ui, item, Tag::Div, "ed-dw-sbody");
+				let body = el(doc, item, Tag::Div, "ed-dw-sbody");
 				if let Some(script) = &step.run {
-					let pre = el(ui, body, Tag::Div, "ed-dw-script mono");
+					let pre = el(doc, body, Tag::Div, "ed-dw-script mono");
 					if let Some(shell) = &step.shell {
-						text(ui, pre, "ed-dw-shell", &format!("{shell}\n"));
+						text(doc, pre, "ed-dw-shell", &format!("{shell}\n"));
 					}
 					for line in script.trim_end().lines() {
-						let l = el(ui, pre, Tag::Div, "ed-dw-sl");
-						script_line(ui, l, line);
+						let l = el(doc, pre, Tag::Div, "ed-dw-sl");
+						script_line(doc, l, line);
 					}
 				}
 				if failed && let Some(r) = &shown {
 					if let Some(log) = &r.log {
-						let pre = el(ui, body, Tag::Div, "ed-dw-log mono");
+						let pre = el(doc, body, Tag::Div, "ed-dw-log mono");
 						for line in log.trim_end().lines() {
-							let l = el(ui, pre, Tag::Div, "ed-dw-ll");
+							let l = el(doc, pre, Tag::Div, "ed-dw-ll");
 							match line.split_once(':') {
 								Some((head, rest)) if head.trim().eq_ignore_ascii_case("error") => {
-									text(ui, l, "err", head);
-									text(ui, l, "", &format!(":{rest}"));
+									text(doc, l, "err", head);
+									text(doc, l, "", &format!(":{rest}"));
 								},
-								_ => ui.set_text(l, line),
+								_ => doc.set_text(l, line),
 							}
 						}
 					}
-					let foot = el(ui, body, Tag::Div, "ed-dw-lfoot");
+					let foot = el(doc, body, Tag::Div, "ed-dw-lfoot");
 					let url = r.url.clone();
-					let open_log =
-						button(ui, foot, "ed-dw-link", "", move |app: &mut A, _| app.open_url(&url));
+					let open_log = button(doc, foot, "ed-dw-link", "", move |doc, _| {
+						doc.emit(root, EditorAction::OpenUrl(url.clone()));
+					});
 					text(
-						ui,
+						doc,
 						open_log,
 						"",
 						&if r.log.is_some() || self.runs.as_ref().is_some_and(|x| x.signed_in) {
@@ -1072,8 +1090,8 @@ impl WorkflowView {
 							tr!("data_workflow.open_github").into_owned()
 						},
 					);
-					ui!(ui, open_log => <i:arrow-diag/>);
-					el(ui, foot, Tag::Span, "ed-dw-gap");
+					IconHandle::mount(Icon::ArrowDiag, doc, open_log);
+					el(doc, foot, Tag::Span, "ed-dw-gap");
 					let leg = r
 						.name
 						.split_once(" (")
@@ -1083,71 +1101,40 @@ impl WorkflowView {
 						facts.push_str(" · ");
 						facts.push_str(&model::duration(s));
 					}
-					text(ui, foot, "aside", &facts);
+					text(doc, foot, "aside", &facts);
 				}
 			}
 		}
 		// Add step.
 		if let Some(Edit::Step(kind)) = self.edit {
-			let row = el(ui, pane, Tag::Div, "ed-dw-addline open");
+			let row = el(doc, pane, Tag::Div, "ed-dw-addline open");
 			let hint = if kind == "uses" {
 				tr!("data_workflow.action_hint")
 			} else {
 				tr!("data_workflow.script_hint")
 			};
-			self.field(ui, row, "", &hint);
+			self.field(doc, row, "", &hint);
 		} else {
-			let row = button(ui, pane, "ed-dw-addline", "", move |app: &mut A, node| {
-				add_step_menu(app, id, node);
+			let row = button(doc, pane, "ed-dw-addline", "", move |doc, node| {
+				add_step_menu(doc, root, node);
 			});
-			ui!(ui, row => <i:plus/>);
-			text(ui, row, "ed-dw-gap", &tr!("data_workflow.add_step"));
-			text(ui, row, "aside", &tr!("data_workflow.add_step_kinds"));
+			IconHandle::mount(Icon::Plus, doc, row);
+			text(doc, row, "ed-dw-gap", &tr!("data_workflow.add_step"));
+			text(doc, row, "aside", &tr!("data_workflow.add_step_kinds"));
 		}
 	}
 
 	/// Opens the Run workflow sheet: the branch, then each input.
-	fn open_sheet<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		let id = self.id;
+	fn open_sheet(&mut self, doc: &mut Document) {
+		let root = self.root;
 		let layer = self.layer;
-		ui.clear_children(layer);
-		ui.remove_attr(layer, "hidden");
-		let sheet = el(ui, layer, Tag::Div, "ed-dw-sheet");
-		ui.set_attr(sheet, "role", "dialog");
-		ui.on(sheet, EventKind::Click, |_: &mut A, ev| ev.stop());
-		ui.on(layer, EventKind::Click, move |app: &mut A, _| close_sheet(app, id));
-		text(ui, sheet, "ed-dw-stitle", &tr!("data_workflow.run_workflow"));
+		doc.remove_attr(layer, "hidden");
 		let branch = self
 			.runs
 			.as_ref()
 			.and_then(|r| r.runs.first())
 			.map_or("main", |r| r.branch.as_str())
 			.to_owned();
-		let mut fields = Vec::new();
-		let row = |ui: &mut Ui<A>, label: &str, value: &str, hint: &str| {
-			let r = el(ui, sheet, Tag::Label, "ed-dw-srow");
-			text(ui, r, "k", label);
-			let n = el(ui, r, Tag::Input, "ed-dw-in");
-			ui.set_attr(n, "type", "text");
-			ui.set_attr(n, "spellcheck", "false");
-			ui.set_attr(n, "placeholder", hint.to_owned());
-			ui.set_input_value(n, value);
-			ui.on(n, EventKind::KeyDown, move |app: &mut A, ev| match ev.key {
-				Some(Key::Enter) => {
-					ev.prevent();
-					ev.stop();
-					dispatch(app, id);
-				},
-				Some(Key::Escape) => {
-					ev.prevent();
-					ev.stop();
-					close_sheet(app, id);
-				},
-				_ => ev.stop(),
-			});
-			n
-		};
-		fields.push(row(ui, &tr!("data_workflow.branch"), &branch, "main"));
 		let inputs: Vec<wf::Input> = self
 			.wf
 			.triggers
@@ -1155,30 +1142,62 @@ impl WorkflowView {
 			.filter(|t| t.event == "workflow_dispatch")
 			.flat_map(|t| t.inputs.clone())
 			.collect();
-		for input in &inputs {
-			let hint = if input.options.is_empty() {
-				input
-					.description
-					.clone()
-					.unwrap_or_else(|| input.kind.clone())
-			} else {
-				input.options.join(" · ")
+		let mut fields = Vec::new();
+		replace_children(doc, layer, |doc, host| {
+			let sheet = el(doc, host, Tag::Div, "ed-dw-sheet");
+			doc.set_attr(sheet, "role", "dialog");
+			doc.on(sheet, EventKind::Click, |_, ev| ev.stop());
+			doc.on(layer, EventKind::Click, move |doc, _| close_sheet(doc, root));
+			text(doc, sheet, "ed-dw-stitle", &tr!("data_workflow.run_workflow"));
+			let row = |doc: &mut Document, label: &str, value: &str, hint: &str| {
+				let r = el(doc, sheet, Tag::Label, "ed-dw-srow");
+				text(doc, r, "k", label);
+				let n = el(doc, r, Tag::Input, "ed-dw-in");
+				doc.set_attr(n, "type", "text");
+				doc.set_attr(n, "spellcheck", "false");
+				doc.set_attr(n, "placeholder", hint.to_owned());
+				doc.set_input_value(n, value);
+				doc.on(n, EventKind::KeyDown, move |doc, ev| match ev.key {
+					Some(Key::Enter) => {
+						ev.prevent();
+						ev.stop();
+						dispatch(doc, root);
+					},
+					Some(Key::Escape) => {
+						ev.prevent();
+						ev.stop();
+						close_sheet(doc, root);
+					},
+					_ => ev.stop(),
+				});
+				n
 			};
-			let label = if input.required {
-				format!("{} *", input.name)
-			} else {
-				input.name.clone()
-			};
-			fields.push(row(ui, &label, input.default.as_deref().unwrap_or_default(), &hint));
-		}
-		let bar = el(ui, sheet, Tag::Div, "ed-dw-sbar");
-		button(ui, bar, "ed-dw-cancel", &tr!("data_workflow.cancel"), move |app: &mut A, _| {
-			close_sheet(app, id);
+			fields.push(row(doc, &tr!("data_workflow.branch"), &branch, "main"));
+			for input in &inputs {
+				let hint = if input.options.is_empty() {
+					input
+						.description
+						.clone()
+						.unwrap_or_else(|| input.kind.clone())
+				} else {
+					input.options.join(" · ")
+				};
+				let label = if input.required {
+					format!("{} *", input.name)
+				} else {
+					input.name.clone()
+				};
+				fields.push(row(doc, &label, input.default.as_deref().unwrap_or_default(), &hint));
+			}
+			let bar = el(doc, sheet, Tag::Div, "ed-dw-sbar");
+			button(doc, bar, "ed-dw-cancel", &tr!("data_workflow.cancel"), move |doc, _| {
+				close_sheet(doc, root);
+			});
+			button(doc, bar, "ed-dw-runbtn primary", &tr!("data_workflow.run"), move |doc, _| {
+				dispatch(doc, root);
+			});
 		});
-		button(ui, bar, "ed-dw-runbtn primary", &tr!("data_workflow.run"), move |app: &mut A, _| {
-			dispatch(app, id);
-		});
-		ui.focus(fields[0]);
+		doc.focus(fields[0]);
 		self.sheet = Some(fields);
 	}
 }
@@ -1187,29 +1206,29 @@ impl WorkflowView {
 type Listed = (std::ops::Range<usize>, String, Severity, Option<(String, String)>);
 
 /// A main-column section headed `title`: the section and its head.
-fn section<A: 'static>(ui: &mut Ui<A>, parent: NodeId, title: &str) -> (NodeId, NodeId) {
-	let sec = el(ui, parent, Tag::Section, "ed-dw-sec");
-	let head = el(ui, sec, Tag::Div, "ed-dw-shead");
-	text(ui, head, "ed-dw-stitle", title);
+fn section(doc: &mut Document, parent: NodeId, title: &str) -> (NodeId, NodeId) {
+	let sec = el(doc, parent, Tag::Section, "ed-dw-sec");
+	let head = el(doc, sec, Tag::Div, "ed-dw-shead");
+	text(doc, head, "ed-dw-stitle", title);
 	(sec, head)
 }
 
 /// Closes the Run workflow sheet.
-fn close_sheet<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, v| {
+fn close_sheet(doc: &mut Document, root: NodeId) {
+	with(doc, root, |doc, v| {
 		v.sheet = None;
-		ui.clear_children(v.layer);
-		ui.set_attr(v.layer, "hidden", true);
-		ui.focus(v.root);
+		replace_children(doc, v.layer, |_, _| {});
+		doc.set_attr(v.layer, "hidden", true);
+		doc.focus(v.root);
 	});
 }
 
 /// Run workflow: `gh workflow run` with the sheet's branch and inputs, in a
 /// pane beside, from the repository's root.
-fn dispatch<A: EditorHost>(app: &mut A, id: u64) {
-	let Some((cmd, root)) = with(app, id, |ui, v| {
+fn dispatch(doc: &mut Document, root: NodeId) {
+	let Some((cmd, cwd)) = with(doc, root, |doc, v| {
 		let fields = v.sheet.as_ref()?;
-		let mut values = fields.iter().map(|&n| ui.input_value(n).trim().to_owned());
+		let mut values = fields.iter().map(|&n| doc.input_value(n).trim().to_owned());
 		let branch = values
 			.next()
 			.filter(|b| !b.is_empty())
@@ -1224,21 +1243,21 @@ fn dispatch<A: EditorHost>(app: &mut A, id: u64) {
 			.collect();
 		let path = Path::new(&v.path);
 		let file = path.file_name()?.to_str()?;
-		let root = model::repo_root(path)?;
-		Some((model::gh_command(file, &branch, &inputs), root))
+		let cwd = model::repo_root(path)?;
+		Some((model::gh_command(file, &branch, &inputs), cwd))
 	})
 	.flatten() else {
 		return;
 	};
-	close_sheet(app, id);
+	close_sheet(doc, root);
 	tracing::debug!(command = cmd.as_str(), "workflow dispatched");
-	app.run_command(id, &cmd, &root);
-	app.feel(Feel::Light);
+	doc.emit(root, EditorAction::RunCommand { command: cmd, cwd });
+	doc.emit(root, EditorAction::Feel(Feel::Light));
 }
 
 /// A trigger chip's click: branch filters or the cron picker.
-fn trigger_click<A: EditorHost>(app: &mut A, id: u64, i: usize, invoker: NodeId) {
-	let Some(edit) = with(app, id, |_, v| {
+fn trigger_click(doc: &mut Document, root: NodeId, i: usize, invoker: NodeId) {
+	let Some(edit) = with(doc, root, |_, v| {
 		let t = v.wf.triggers.get(i)?;
 		match t.event.as_str() {
 			"schedule" => Some(Edit::Cron(i)),
@@ -1247,33 +1266,39 @@ fn trigger_click<A: EditorHost>(app: &mut A, id: u64, i: usize, invoker: NodeId)
 		}
 	})
 	.flatten() else {
-		trigger_menu(app, id, i, invoker);
+		trigger_menu(doc, root, i, invoker);
 		return;
 	};
-	with(app, id, |ui, v| {
+	with(doc, root, |doc, v| {
 		v.edit = Some(edit);
-		v.render(ui);
+		v.render(doc);
 	});
 }
 
 /// A trigger's menu: remove it.
-fn trigger_menu<A: EditorHost>(app: &mut A, id: u64, i: usize, invoker: NodeId) {
-	let Some(node) = with(app, id, |_, v| v.wf.triggers.get(i).map(|t| t.node)).flatten() else {
+fn trigger_menu(doc: &mut Document, root: NodeId, i: usize, invoker: NodeId) {
+	let Some(node) = with(doc, root, |_, v| v.wf.triggers.get(i).map(|t| t.node)).flatten() else {
 		return;
 	};
-	let items = vec![
-		MenuItem::new(tr!("data_workflow.remove_trigger"))
-			.danger()
-			.on_click(move |app: &mut A| {
-				commit(app, id, |tree, text| stencil_data::edit(tree, text, &Op::Remove { node }));
-			}),
-	];
-	popup(app, id, invoker, items);
+	let items = vec![PopupItem::Row {
+		label:    tr!("data_workflow.remove_trigger").into_owned(),
+		detail:   None,
+		keys:     None,
+		icon:     None,
+		checked:  None,
+		radio:    false,
+		disabled: false,
+		danger:   true,
+		on_click: Rc::new(move |doc| {
+			commit(doc, root, |tree, text| stencil_data::edit(tree, text, &Op::Remove { node }));
+		}),
+	}];
+	popup(doc, root, invoker, items);
 }
 
 /// The menu of triggers to add.
-fn add_trigger_menu<A: EditorHost>(app: &mut A, id: u64, invoker: NodeId) {
-	let Some(have) = with(app, id, |_, v| {
+fn add_trigger_menu(doc: &mut Document, root: NodeId, invoker: NodeId) {
+	let Some(have) = with(doc, root, |_, v| {
 		v.wf
 			.triggers
 			.iter()
@@ -1286,52 +1311,52 @@ fn add_trigger_menu<A: EditorHost>(app: &mut A, id: u64, invoker: NodeId) {
 		.into_iter()
 		.filter(|e| !have.iter().any(|h| h == e))
 		.map(|e| {
-			MenuItem::new(e).on_click(move |app: &mut A| {
-				commit(app, id, |tree, text| model::add_trigger(tree, text, e));
+			popup_row(e, move |doc| {
+				commit(doc, root, |tree, text| model::add_trigger(tree, text, e));
 			})
 		})
 		.collect();
-	popup(app, id, invoker, items);
+	popup(doc, root, invoker, items);
 }
 
 /// The add-step menu: an action or a script.
-fn add_step_menu<A: EditorHost>(app: &mut A, id: u64, invoker: NodeId) {
+fn add_step_menu(doc: &mut Document, root: NodeId, invoker: NodeId) {
 	let start = move |kind: &'static str| {
-		move |app: &mut A| {
-			with(app, id, |ui, v| {
+		move |doc: &mut Document| {
+			with(doc, root, |doc, v| {
 				v.edit = Some(Edit::Step(kind));
-				v.render(ui);
+				v.render(doc);
 			});
 		}
 	};
 	let items = vec![
-		MenuItem::new(tr!("data_workflow.add_action")).on_click(start("uses")),
-		MenuItem::new(tr!("data_workflow.add_script")).on_click(start("run")),
+		popup_row(tr!("data_workflow.add_action"), start("uses")),
+		popup_row(tr!("data_workflow.add_script"), start("run")),
 	];
-	popup(app, id, invoker, items);
+	popup(doc, root, invoker, items);
 }
 
 /// Opens `items` as a menu under `invoker`.
-fn popup<A: EditorHost>(app: &mut A, id: u64, invoker: NodeId, items: Vec<MenuItem<A>>) {
+fn popup(doc: &mut Document, root: NodeId, invoker: NodeId, items: Vec<PopupItem>) {
 	if items.is_empty() {
 		return;
 	}
-	let rect = app.ui().rect(invoker);
-	app.feel(Feel::Medium);
-	app.popup(id, rect.x, rect.y + rect.h + 4.0, invoker, items);
+	let rect = doc.rect_now(invoker).raw();
+	doc.emit(root, EditorAction::Feel(Feel::Medium));
+	open_popup(doc, root, rect.x, rect.y + rect.h + 4.0, Some(invoker), items);
 }
 
 /// An action version chip's menu: Update and Pin to SHA from the
 /// repository's tags (asked for on first use).
-fn version_menu<A: EditorHost>(app: &mut A, id: u64, action: wf::Action, invoker: NodeId) {
-	let Some((tags, ask)) = with(app, id, |_, v| {
+fn version_menu(doc: &mut Document, root: NodeId, action: wf::Action, invoker: NodeId) {
+	let Some((tags, ask)) = with(doc, root, |_, v| {
 		let ask = v.asked.insert(action.repo.clone());
 		(v.tags.get(&action.repo).cloned(), ask)
 	}) else {
 		return;
 	};
 	if ask && tags.is_none() && !action.repo.is_empty() {
-		app.action_tags(id, &action.repo);
+		doc.emit(root, EditorAction::ActionTags(action.repo.clone()));
 	}
 	let mut items = Vec::new();
 	if let Version::Deprecated(floor) = model::version(&action) {
@@ -1340,82 +1365,98 @@ fn version_menu<A: EditorHost>(app: &mut A, id: u64, action: wf::Action, invoker
 			.and_then(|t| model::newest_major(&t.tags))
 			.unwrap_or_else(|| floor.to_owned());
 		let a = action.clone();
-		items.push(
-			MenuItem::new(tr!("data_workflow.update_to", version = major.as_str()))
-				.on_click(move |app: &mut A| retarget(app, id, &a, &major, None)),
-		);
+		items.push(popup_row(tr!("data_workflow.update_to", version = major.as_str()), move |doc| {
+			retarget(doc, root, &a, &major, None);
+		}));
 	}
 	match tags.as_ref().and_then(|t| t.tags.first().cloned()) {
 		Some((tag, sha)) => {
 			if tag != action.at {
 				let (a, t) = (action.clone(), tag.clone());
-				items.push(
-					MenuItem::new(tr!("data_workflow.update_to", version = tag.as_str()))
-						.on_click(move |app: &mut A| retarget(app, id, &a, &t, None)),
-				);
+				items.push(popup_row(
+					tr!("data_workflow.update_to", version = tag.as_str()),
+					move |doc| {
+						retarget(doc, root, &a, &t, None);
+					},
+				));
 			}
 			if sha != action.at {
 				let a = action.clone();
-				items.push(
-					MenuItem::new(tr!("data_workflow.pin", version = tag.as_str()))
-						.detail(sha[..7.min(sha.len())].to_owned())
-						.on_click(move |app: &mut A| retarget(app, id, &a, &sha, Some(&tag))),
-				);
+				items.push(PopupItem::Row {
+					label:    tr!("data_workflow.pin", version = tag.as_str()),
+					detail:   Some(sha[..7.min(sha.len())].to_owned()),
+					keys:     None,
+					icon:     None,
+					checked:  None,
+					radio:    false,
+					disabled: false,
+					danger:   false,
+					on_click: Rc::new(move |doc| retarget(doc, root, &a, &sha, Some(&tag))),
+				});
 			}
 		},
 		None if !action.repo.is_empty() => {
-			items.push(MenuItem::new(tr!("data_workflow.looking_up")).disabled(true));
+			items.push(PopupItem::Row {
+				label:    tr!("data_workflow.looking_up").into_owned(),
+				detail:   None,
+				keys:     None,
+				icon:     None,
+				checked:  None,
+				radio:    false,
+				disabled: true,
+				danger:   false,
+				on_click: Rc::new(|_| {}),
+			});
 		},
 		None => {},
 	}
 	if !action.repo.is_empty() {
 		let url = format!("https://github.com/{}/releases", action.repo);
-		items.push(MenuItem::separator());
-		items.push(
-			MenuItem::new(tr!("data_workflow.releases"))
-				.on_click(move |app: &mut A| app.open_url(&url)),
-		);
+		items.push(PopupItem::Separator);
+		items.push(popup_row(tr!("data_workflow.releases"), move |doc| {
+			doc.emit(root, EditorAction::OpenUrl(url.clone()));
+		}));
 	}
-	popup(app, id, invoker, items);
+	popup(doc, root, invoker, items);
 }
 
 /// Points `action` at `at` (with a version comment).
-fn retarget<A: EditorHost>(
-	app: &mut A,
-	id: u64,
+fn retarget(
+	doc: &mut Document,
+	root: NodeId,
 	action: &wf::Action,
 	at: &str,
 	comment: Option<&str>,
 ) {
 	let action = action.clone();
-	commit(app, id, |tree, text| Ok(model::retarget(tree, text, &action, at, comment)));
+	commit(doc, root, |tree, text| Ok(model::retarget(tree, text, &action, at, comment)));
 }
 
 /// The form's keys.
-fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(k) = ev.key else { return };
 	let mods = ev.mods;
 	let handled = match k.lowercase() {
-		Key::Up | Key::Down if mods.primary => reorder(app, id, k == Key::Up),
+		Key::Up | Key::Down if mods.primary => reorder(doc, root, k == Key::Up),
 		Key::Up | Key::Down => {
-			with(app, id, |ui, v| v.step_sel(ui, if k == Key::Up { -1 } else { 1 })).is_some()
+			with(doc, root, |doc, v| v.step_sel(doc, if k == Key::Up { -1 } else { 1 })).is_some()
 		},
-		Key::Right | Key::Enter if !mods.primary => with(app, id, |ui, v| v.enter(ui)).is_some(),
-		Key::Left | Key::Escape => with(app, id, |ui, v| {
+		Key::Right | Key::Enter if !mods.primary => with(doc, root, |doc, v| v.enter(doc)).is_some(),
+		Key::Left | Key::Escape => with(doc, root, |doc, v| {
 			if v.area == Area::Steps {
 				v.area = Area::Jobs;
 				v.step = None;
-				v.render(ui);
+				v.render(doc);
 				true
 			} else {
 				false
 			}
 		})
 		.unwrap_or(false),
-		Key::Backspace | Key::Delete if mods.primary => remove_selected(app, id),
-		Key::Char('n') if mods.primary => with(app, id, |ui, v| {
+		Key::Backspace | Key::Delete if mods.primary => remove_selected(doc, root),
+		Key::Char('n') if mods.primary => with(doc, root, |doc, v| {
 			v.edit = Some(Edit::Step("run"));
-			v.render(ui);
+			v.render(doc);
 		})
 		.is_some(),
 		_ => false,
@@ -1423,13 +1464,13 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if handled {
 		ev.prevent();
 		ev.stop();
-		app.feel(Feel::Selection);
+		doc.emit(root, EditorAction::Feel(Feel::Selection));
 	}
 }
 
 impl WorkflowView {
 	/// Moves the selection by `by` in the area with the keyboard.
-	fn step_sel<A: EditorHost>(&mut self, ui: &mut Ui<A>, by: isize) {
+	fn step_sel(&mut self, doc: &mut Document, by: isize) {
 		match self.area {
 			Area::Jobs => {
 				let order = self.order();
@@ -1456,11 +1497,11 @@ impl WorkflowView {
 				self.step = Some(next);
 			},
 		}
-		self.render(ui);
+		self.render(doc);
 	}
 
 	/// ⏎/→: into the steps, or a step opens (or closes).
-	fn enter<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn enter(&mut self, doc: &mut Document) {
 		match (self.area, self.step, self.job.clone()) {
 			(Area::Jobs, _, Some(_)) => {
 				self.area = Area::Steps;
@@ -1474,13 +1515,13 @@ impl WorkflowView {
 			},
 			_ => return,
 		}
-		self.render(ui);
+		self.render(doc);
 	}
 }
 
 /// ⌘↑/⌘↓: moves the selected step (or job) up or down.
-fn reorder<A: EditorHost>(app: &mut A, id: u64, up: bool) -> bool {
-	let Some((node, index, follow)) = with(app, id, |_, v| {
+fn reorder(doc: &mut Document, root: NodeId, up: bool) -> bool {
+	let Some((node, index, follow)) = with(doc, root, |_, v| {
 		let job = v.current_job()?;
 		if let (Area::Steps, Some(i)) = (v.area, v.step) {
 			let to = if up {
@@ -1504,38 +1545,39 @@ fn reorder<A: EditorHost>(app: &mut A, id: u64, up: bool) -> bool {
 		return false;
 	};
 	let moved =
-		commit(app, id, |tree, text| stencil_data::edit(tree, text, &Op::Move { node, index }));
+		commit(doc, root, |tree, text| stencil_data::edit(tree, text, &Op::Move { node, index }));
 	if moved && let Some(to) = follow {
-		with(app, id, |_, v| v.step = Some(to));
+		with(doc, root, |_, v| v.step = Some(to));
 	}
 	moved
 }
 
 /// ⌘⌫: removes the selected step (or job).
-fn remove_selected<A: EditorHost>(app: &mut A, id: u64) -> bool {
-	let Some(node) = with(app, id, |_, v| v.selected()).flatten() else {
+fn remove_selected(doc: &mut Document, root: NodeId) -> bool {
+	let Some(node) = with(doc, root, |_, v| v.selected()).flatten() else {
 		return false;
 	};
-	let removed = commit(app, id, |tree, text| stencil_data::edit(tree, text, &Op::Remove { node }));
+	let removed =
+		commit(doc, root, |tree, text| stencil_data::edit(tree, text, &Op::Remove { node }));
 	if removed {
-		with(app, id, |_, v| v.step = None);
+		with(doc, root, |_, v| v.step = None);
 	}
 	removed
 }
 
 /// Keys of the inline editor: ⏎ writes, Esc cancels.
-fn field_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn field_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	match ev.key {
 		Some(Key::Enter) => {
 			ev.prevent();
-			submit(app, id);
+			submit(doc, root);
 		},
 		Some(Key::Escape) => {
 			ev.prevent();
-			with(app, id, |ui, v| {
+			with(doc, root, |doc, v| {
 				v.edit = None;
-				v.render(ui);
-				ui.focus(v.root);
+				v.render(doc);
+				doc.focus(v.root);
 			});
 		},
 		_ => {},
@@ -1544,10 +1586,10 @@ fn field_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Writes the inline editor's text.
-fn submit<A: EditorHost>(app: &mut A, id: u64) {
-	let Some((edit, value, trigger, job)) = with(app, id, |ui, v| {
+fn submit(doc: &mut Document, root: NodeId) {
+	let Some((edit, value, trigger, job)) = with(doc, root, |doc, v| {
 		let edit = v.edit.clone()?;
-		let value = v.input_text(ui)?.trim().to_owned();
+		let value = v.input_text(doc)?.trim().to_owned();
 		let trigger = match &edit {
 			Edit::Branches(i) | Edit::Cron(i) => v.wf.triggers.get(*i).cloned(),
 			_ => None,
@@ -1560,27 +1602,27 @@ fn submit<A: EditorHost>(app: &mut A, id: u64) {
 	let done = match (&edit, trigger, job) {
 		(Edit::Branches(_), Some(t), _) => {
 			let branches = model::parse_branches(&value);
-			commit(app, id, |tree, text| model::set_branches(tree, text, &t, &branches))
+			commit(doc, root, |tree, text| model::set_branches(tree, text, &t, &branches))
 		},
 		(Edit::Cron(_), Some(t), _) => {
 			wf::cron_words(&value).is_some()
-				&& commit(app, id, |tree, text| model::set_cron(tree, text, &t, &value))
+				&& commit(doc, root, |tree, text| model::set_cron(tree, text, &t, &value))
 		},
 		(Edit::Step(kind), _, Some(job)) if !value.is_empty() => {
-			commit(app, id, |tree, text| model::add_step(tree, text, &job, kind, &value))
+			commit(doc, root, |tree, text| model::add_step(tree, text, &job, kind, &value))
 		},
 		(Edit::Job, ..) if !value.is_empty() => {
-			commit(app, id, |tree, text| model::add_job(tree, text, &value))
+			commit(doc, root, |tree, text| model::add_job(tree, text, &value))
 		},
 		_ => false,
 	};
-	with(app, id, |ui, v| {
+	with(doc, root, |doc, v| {
 		if done && edit == Edit::Job {
 			v.job = Some(value.clone());
 		}
 		v.edit = None;
-		v.render(ui);
-		ui.focus(v.root);
+		v.render(doc);
+		doc.focus(v.root);
 	});
 	if !done {
 		tracing::debug!(?edit, "workflow edit not written");

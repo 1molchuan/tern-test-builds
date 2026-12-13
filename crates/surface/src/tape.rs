@@ -122,7 +122,7 @@ use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Tag, Ui,
+	Document as UiDocument, Event, EventKind, Key, NodeId, ScrollBlock, Tag,
 	css::{Length, Property},
 	gfx,
 };
@@ -920,7 +920,7 @@ fn tape_mut<'s>(st: &'s mut State, id: &str) -> Option<&'s mut Tape> {
 }
 
 /// Builds or patches the Tape (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let id = node.id().to_owned();
 	if pass.first || m.get::<Tape>().is_none_or(|t| t.dom.is_none()) {
 		let dom = build(cx, m.el, &id);
@@ -952,7 +952,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// After a draw, laid out: takes the keyboard once it shows, and draws
 /// again for a new width (the ruler's labels, what each span's width holds:
 /// [`Fits`]).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tape>();
 	let Some((grid, ticks)) = t.dom.as_ref().map(|d| (d.grid, d.ticks)) else {
@@ -962,7 +962,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		ui.focus(grid);
 		t.keyed = true;
 	}
-	let w = ui.rect(ticks).w;
+	let w = ui.rect(ticks).raw().w;
 	if w > 0.0 && (w - t.width).abs() >= 1.0 {
 		t.width = w;
 		draw(ui, t);
@@ -975,7 +975,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// it holds already (its lanes, one of its buttons): whatever took them, a
 /// press on the sheet's margin or a frame, must not leave its Esc and arrows
 /// to the program under it.
-pub fn hold<A: 'static>(st: &State, ui: &mut Ui<A>) -> bool {
+pub fn hold(st: &State, ui: &mut UiDocument) -> bool {
 	let Some(grid) = st
 		.chrome
 		.tape
@@ -1001,7 +1001,7 @@ pub fn hold<A: 'static>(st: &State, ui: &mut Ui<A>) -> bool {
 }
 
 /// Appends a `tag` with `class` to `parent`.
-fn add<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn add(ui: &mut UiDocument, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	if !class.is_empty() {
 		ui.add_class(el, class);
@@ -1011,20 +1011,20 @@ fn add<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Nod
 }
 
 /// Appends a span of `text` with `class` to `parent`.
-fn label<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str) -> NodeId {
+fn label(ui: &mut UiDocument, parent: NodeId, class: &str, text: &str) -> NodeId {
 	let el = add(ui, parent, Tag::Span, class);
 	ui.set_text(el, text);
 	el
 }
 
 /// Appends a keycap.
-fn kbd<A: 'static>(ui: &mut Ui<A>, parent: NodeId, key: &str) {
+fn kbd(ui: &mut UiDocument, parent: NodeId, key: &str) {
 	let el = label(ui, parent, "kbd", key);
 	ui.set_attr(el, "aria-hidden", "true");
 }
 
 /// Appends a swatch in the color of the kind its parent's `data-cat` names.
-fn swatch<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
+fn swatch(ui: &mut UiDocument, parent: NodeId) -> NodeId {
 	let el = add(ui, parent, Tag::I, "sf-tape-sw");
 	ui.set_attr(el, "aria-hidden", "true");
 	el
@@ -1032,8 +1032,8 @@ fn swatch<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 
 /// A button with `class` and `text` in `parent`, titled `title`, doing what
 /// [`press`] says for `what` when clicked.
-fn button<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn button(
+	cx: &mut Cx<'_>,
 	parent: NodeId,
 	class: &str,
 	text: &str,
@@ -1080,7 +1080,7 @@ enum Press {
 }
 
 /// Builds the Tape's parts and their handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
+fn build(cx: &mut Cx<'_>, el: NodeId, id: &str) -> Dom {
 	let ui = &mut *cx.ui;
 	ui.add_class(el, "sf-tape");
 	ui.add_class(el, "follow");
@@ -1302,12 +1302,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 }
 
 /// The Tape's handlers on its root `el`, lanes, ruler, overview and steps.
-fn wire<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	el: NodeId,
-	id: &str,
-	[grid, ticks, over, calls]: [NodeId; 4],
-) {
+fn wire(cx: &mut Cx<'_>, el: NodeId, id: &str, [grid, ticks, over, calls]: [NodeId; 4]) {
 	let key = id.to_owned();
 	cx.on(el, EventKind::KeyDown, move |st, ui, ev| keydown(st, ui, &key, ev));
 	// Every press stays in the Tape: the pane under it would hand the keys to
@@ -1428,7 +1423,7 @@ fn wire<A: HasUi>(
 /// track places the cursor and scrubs (the whole axis showing) or readies a
 /// click or a pan (zoomed); on the ruler it scrubs; on the overview it takes
 /// what [`Grab::at`] says.
-fn down<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, part: Part) {
+fn down(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event, part: Part) {
 	let Some(t) = tape_mut(st, id) else { return };
 	let Some(d) = t.dom.as_ref() else { return };
 	let (grid, over) = (d.grid, d.over);
@@ -1459,7 +1454,7 @@ fn down<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, pa
 			Drag::Scrub
 		},
 		Part::Over => {
-			let r = ui.rect(over);
+			let r = ui.rect(over).raw();
 			let len = t.axis.ulen();
 			let (a, b) = t.win;
 			let xs = |u: f64| {
@@ -1489,7 +1484,7 @@ fn over_u(r: gfx::Rect, len: f64, x: f32) -> f64 {
 }
 
 /// The pointer moving to viewport `x` during a press ([`Drag`]).
-fn moved<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
+fn moved(ui: &mut UiDocument, t: &mut Tape, x: f32) {
 	let Some(drag) = t.drag else { return };
 	let Some((ticks, over)) = t.dom.as_ref().map(|d| (d.ticks, d.over)) else {
 		return;
@@ -1499,7 +1494,7 @@ fn moved<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
 		Drag::Track { x0, last, moved } => {
 			let moved = moved || (x - x0).abs() > DRAG_PX;
 			if moved {
-				let w = ui.rect(ticks).w;
+				let w = ui.rect(ticks).raw().w;
 				if w > 0.0 {
 					t.view = t.view.pan(&t.axis, f64::from((last - x) / w));
 				}
@@ -1508,7 +1503,7 @@ fn moved<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
 		},
 		Drag::Over { grab, x0, moved } => {
 			let moved = moved || (x - x0).abs() > DRAG_PX;
-			let u = over_u(ui.rect(over), t.axis.ulen(), x);
+			let u = over_u(ui.rect(over).raw(), t.axis.ulen(), x);
 			if (moved || !matches!(grab, Grab::Make { .. }))
 				&& let Some((a, b)) = grab.window(u)
 			{
@@ -1523,7 +1518,7 @@ fn moved<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
 /// The press ending: released (`done`) or taken away. A click on a zoomed
 /// track places the cursor; one beside the overview's window centers the
 /// window there.
-fn up<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, done: bool) {
+fn up(ui: &mut UiDocument, t: &mut Tape, done: bool) {
 	let Some(drag) = t.drag.take() else { return };
 	if let Some(root) = t.root {
 		ui.remove_class(root, "drag");
@@ -1543,9 +1538,9 @@ fn up<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, done: bool) {
 }
 
 /// Puts the cursor at viewport `x` over the ruler's window.
-fn scrub_to<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
+fn scrub_to(ui: &mut UiDocument, t: &mut Tape, x: f32) {
 	let Some(d) = t.dom.as_ref() else { return };
-	let r = ui.rect(d.ticks);
+	let r = ui.rect(d.ticks).raw();
 	if r.w <= 0.0 {
 		return;
 	}
@@ -1557,12 +1552,12 @@ fn scrub_to<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
 /// A wheel or pinch over the tracks or the overview: sideways (or with
 /// Shift) it pans, else it zooms about the pointer. Over the lanes' names
 /// the wheel scrolls them as ever.
-fn wheel<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, part: Part) {
+fn wheel(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event, part: Part) {
 	let Some(t) = tape_mut(st, id) else { return };
 	let Some((ticks, over)) = t.dom.as_ref().map(|d| (d.ticks, d.over)) else {
 		return;
 	};
-	let r = ui.rect(if part == Part::Over { over } else { ticks });
+	let r = ui.rect(if part == Part::Over { over } else { ticks }).raw();
 	if t.lanes.is_empty() || r.w <= 0.0 || ev.x < r.x || ev.x > r.x + r.w {
 		return;
 	}
@@ -1600,7 +1595,7 @@ fn wheel<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, p
 }
 
 /// The Tape's keys (see the module docs).
-fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+fn keydown(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event) {
 	let Some(k) = ev.key_press() else { return };
 	if k.mods.primary || k.mods.secondary || k.mods.alt {
 		return;
@@ -1672,7 +1667,7 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 }
 
 /// Does what control `what` of the Tape `id` does.
-fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, what: Press, ev: &Event) {
+fn press(st: &mut State, ui: &mut UiDocument, id: &str, what: Press, ev: &Event) {
 	let Some(t) = tape_mut(st, id) else { return };
 	let lane = t.lane().cloned();
 	let act =
@@ -1734,7 +1729,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, what: Press, ev: 
 }
 
 /// Sets `el`'s text when it changed.
-fn set<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str) {
+fn set(ui: &mut UiDocument, el: NodeId, text: &str) {
 	if ui.text_content(el) != text {
 		ui.set_text(el, text);
 	}
@@ -1748,7 +1743,7 @@ fn pct(x: f64) -> Length {
 
 /// Draws the Tape's state: the head, overview, ruler, lanes, steps and
 /// inspector.
-fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
+fn draw(ui: &mut UiDocument, t: &mut Tape) {
 	let (Some(root), Some(d)) = (t.root, t.dom.as_ref()) else {
 		return;
 	};
@@ -1834,7 +1829,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 /// Draws the ruler for the window at its laid-out width ([`Axis::ruler`]):
 /// its labels, minor marks and gridlines, each fold's band over the lanes
 /// and the live edge, all in strips placed like the lanes'.
-fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, place_at: (f32, f32)) {
+fn draw_axis(ui: &mut UiDocument, t: &mut Tape, place_at: (f32, f32)) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (rstrip, cstrip, edge, ph) = (d.rstrip, d.cstrip, d.edge, d.ph);
 	let w = if t.width > 0.0 { t.width } else { AXIS_W };
@@ -1888,14 +1883,14 @@ fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, place_at: (f32, f32)) {
 			},
 		);
 		let line = |class: &'static str, parent: NodeId, before: NodeId| {
-			move |ui: &mut Ui<A>| {
+			move |ui: &mut UiDocument| {
 				let el = ui.create(Tag::I);
 				ui.add_class(el, class);
 				ui.insert_before(parent, el, Some(before));
 				el
 			}
 		};
-		let at = |ui: &mut Ui<A>, el: NodeId, u: &f64| {
+		let at = |ui: &mut UiDocument, el: NodeId, u: &f64| {
 			ui.style(el).set(Property::Left, pct(*u / uref));
 		};
 		let same = |a: &f64, b: &f64| near(*a, *b);
@@ -1934,13 +1929,13 @@ fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, place_at: (f32, f32)) {
 /// shows): one already showing the same (`same`) is left alone, the rest
 /// are reused or made (`make`) and set (`put`), and those left over go.
 /// Marks keep their places as the window moves, so most stay alone.
-fn reuse<A: 'static, T: Clone>(
-	ui: &mut Ui<A>,
+fn reuse<T: Clone>(
+	ui: &mut UiDocument,
 	els: &mut Vec<(NodeId, T)>,
 	want: &[T],
 	same: impl Fn(&T, &T) -> bool,
-	mut make: impl FnMut(&mut Ui<A>) -> NodeId,
-	mut put: impl FnMut(&mut Ui<A>, NodeId, &T),
+	mut make: impl FnMut(&mut UiDocument) -> NodeId,
+	mut put: impl FnMut(&mut UiDocument, NodeId, &T),
 ) {
 	let mut old: Vec<Option<(NodeId, T)>> = std::mem::take(els).into_iter().map(Some).collect();
 	let mut out: Vec<Option<(NodeId, T)>> = want
@@ -1966,7 +1961,7 @@ fn reuse<A: 'static, T: Clone>(
 }
 
 /// Hands the overview what it paints ([`Overview`]).
-fn draw_over<A: 'static>(ui: &mut Ui<A>, t: &Tape) {
+fn draw_over(ui: &mut UiDocument, t: &Tape) {
 	let Some(over) = t.dom.as_ref().map(|d| d.over) else {
 		return;
 	};
@@ -1991,13 +1986,7 @@ fn draw_over<A: 'static>(ui: &mut Ui<A>, t: &Tape) {
 }
 
 /// Draws the lanes, reusing each ref's row.
-fn draw_rows<A: 'static>(
-	ui: &mut Ui<A>,
-	t: &mut Tape,
-	sel: Option<usize>,
-	at: f64,
-	place_at: (f32, f32),
-) {
+fn draw_rows(ui: &mut UiDocument, t: &mut Tape, sel: Option<usize>, at: f64, place_at: (f32, f32)) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (grid, curbox, none) = (d.grid, d.curbox, d.none);
 	let (start, now, len) = (t.axis.start, t.axis.now, t.axis.len());
@@ -2156,13 +2145,7 @@ fn draw_rows<A: 'static>(
 /// Draws a tick along span `s` (at `ua..ub` on the virtual axis) per
 /// command of `span`'s breakdown, from where the command began to where it
 /// ended, as a share of the span.
-fn draw_ticks<A: 'static>(
-	ui: &mut Ui<A>,
-	s: &mut SpanEl,
-	span: &Span,
-	axis: &Axis,
-	(ua, ub): (f64, f64),
-) {
+fn draw_ticks(ui: &mut UiDocument, s: &mut SpanEl, span: &Span, axis: &Axis, (ua, ub): (f64, f64)) {
 	let cmds = span.breakdown();
 	while s.ticks.len() < cmds.len() {
 		let tick = add(ui, s.el, Tag::I, "sf-tape-cmdtick");
@@ -2191,7 +2174,7 @@ fn cmd_took(c: &Cmd) -> String {
 }
 
 /// A lane's row for `r`, empty.
-fn new_row<A: 'static>(ui: &mut Ui<A>, r: &str) -> Row {
+fn new_row(ui: &mut UiDocument, r: &str) -> Row {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-tape-lane");
 	ui.set_attr(el, "role", "option");
@@ -2219,7 +2202,7 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, r: &str) -> Row {
 }
 
 /// Draws the selected lane's steps, the moment's marked and kept in sight.
-fn draw_log<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
+fn draw_log(ui: &mut UiDocument, t: &mut Tape) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (calls, log_h, log_n) = (d.calls, d.log_h, d.log_n);
 	let (start, now, len, at) = (t.axis.start, t.axis.now, t.axis.len(), t.at());
@@ -2308,7 +2291,7 @@ fn draw_log<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 }
 
 /// Removes step `c` from the list, with its commands.
-fn remove_call<A: 'static>(ui: &mut Ui<A>, c: Call) {
+fn remove_call(ui: &mut UiDocument, c: Call) {
 	ui.remove(c.el);
 	if let Some(x) = c.cmds {
 		ui.remove(x.el);
@@ -2318,7 +2301,7 @@ fn remove_call<A: 'static>(ui: &mut Ui<A>, c: Call) {
 /// Draws `span`'s breakdown in a list after its step `c` (in `calls`), or
 /// removes it once the span has none: each command's state, source, runs,
 /// a bar where in the span it ran, and how long it took.
-fn draw_cmds<A: 'static>(ui: &mut Ui<A>, calls: NodeId, c: &mut Call, span: &Span, now: f64) {
+fn draw_cmds(ui: &mut UiDocument, calls: NodeId, c: &mut Call, span: &Span, now: f64) {
 	let cmds = span.breakdown();
 	if cmds.is_empty() {
 		if let Some(x) = c.cmds.take() {
@@ -2376,7 +2359,7 @@ fn draw_cmds<A: 'static>(ui: &mut Ui<A>, calls: NodeId, c: &mut Call, span: &Spa
 }
 
 /// Draws the moment inspector for the selected lane at the cursor.
-fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
+fn draw_insp(ui: &mut UiDocument, t: &mut Tape) {
 	let lane = t.lane().cloned();
 	let span = t.moment().cloned();
 	let (start, now, len, at) = (t.axis.start, t.axis.now, t.axis.len(), t.at());
@@ -2503,7 +2486,7 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 
 /// Draws where `lane`'s time went: its name, steps and failures, the mix
 /// bar and its key ([`Mix`]).
-fn draw_mix<A: 'static>(ui: &mut Ui<A>, i: &mut Insp, lane: &Lane, now: f64) {
+fn draw_mix(ui: &mut UiDocument, i: &mut Insp, lane: &Lane, now: f64) {
 	let mix = Mix::of(lane, now);
 	if i
 		.mix
@@ -2548,7 +2531,7 @@ fn door_of(lane: &str, tg: &Target) -> bool {
 }
 
 /// Shows Retry (Re-run for a job) while `lane` failed.
-fn draw_retry<A: 'static>(ui: &mut Ui<A>, i: &Insp, lane: &Lane) {
+fn draw_retry(ui: &mut UiDocument, i: &Insp, lane: &Lane) {
 	let failed = lane.status == Status::Failed;
 	ui.toggle_class(i.retry, "sf-hidden", !failed);
 	if failed {

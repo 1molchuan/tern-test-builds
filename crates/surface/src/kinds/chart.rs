@@ -57,20 +57,26 @@ use serde_json::{Value, json};
 use stencil_kit::components::meter::{arcs, at, domain, nice_ticks, paths, place, span, ticks};
 use stencil_math::{DVec2, Size};
 use stencil_term::Node;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, SvgElement, Tag, Ui, css::Length};
+use stencil_ui::{Document, Event, EventKind, NodeId, SvgElement, Tag, css::Length};
 
 use crate::{
 	props::Props,
 	text::{self, Span},
 	tokens,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Pass, State},
 };
 
-/// Builds or rebuilds a chart.
-pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
+/// Removes non-pseudo children of `el` when switching chart shapes or kinds.
+fn clear_el(ui: &mut Document, el: NodeId) {
+	for c in ui.children(el).to_vec() {
+		if ui.node(c).pseudo.is_none() {
+			ui.remove(c);
+		}
 	}
+}
+
+/// Builds or rebuilds a chart.
+pub fn render_chart(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first {
 		// A scatter's dot with an `id` selects it; nothing else carries one.
@@ -122,8 +128,16 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 	match kind {
 		"heatmap" => {
 			*m.state::<Drawn>() = Drawn::None;
-			ui.clear_children(el);
-			heatmap(ui, el, p);
+			// The grid keeps its cells ([`heatmap`]).
+			let kept = ui
+				.children(el)
+				.first()
+				.copied()
+				.filter(|&first| ui.has_class(first, "hm"));
+			if kept.is_none() {
+				clear_el(ui, el);
+			}
+			heatmap(ui, el, kept, p);
 		},
 		"bars" | "spark" => {
 			*m.state::<Drawn>() = Drawn::None;
@@ -134,7 +148,7 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 				.copied()
 				.filter(|&first| ui.has_class(first, "bars"));
 			if kept.is_none() {
-				ui.clear_children(el);
+				clear_el(ui, el);
 			}
 			bars(ui, el, kept, p);
 		},
@@ -162,7 +176,7 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 /// Redraws a line or area chart's lines, or a scatter's frontier and labels,
 /// in its plot's px once layout has sized it (and again whenever that size
 /// changes).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, m: &mut Mounted) {
 	match m.state::<Drawn>() {
 		Drawn::Plot(d) => fit_plot(&mut *cx.ui, d),
 		Drawn::Scatter(d) => fit_scatter(&mut *cx.ui, d),
@@ -171,7 +185,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 }
 
 /// [`fit`] for a line or area chart.
-fn fit_plot<A: 'static>(ui: &mut Ui<A>, d: &mut Plot) {
+fn fit_plot(ui: &mut Document, d: &mut Plot) {
 	if !ui.contains(d.svg) {
 		return;
 	}
@@ -306,7 +320,7 @@ fn level(v: f64) -> u8 {
 }
 
 /// Appends a `span.<class>` with plain text.
-fn label<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, content: &str) -> NodeId {
+fn label(ui: &mut Document, parent: NodeId, class: &str, content: &str) -> NodeId {
 	let s = ui.create(Tag::Span);
 	ui.add_class(s, class);
 	text::render(ui, s, &[Span::plain(content)]);
@@ -315,15 +329,18 @@ fn label<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, content: &str)
 }
 
 /// Appends a `<tag class>` to `parent`.
-fn child<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn child(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let c = ui.create(tag);
 	ui.add_class(c, class);
 	ui.append(parent, c);
 	c
 }
 
-/// Draws the heatmap grid.
-fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
+/// Draws the heatmap grid into `el`, on `kept` (the `div.hm` drawn last
+/// time) when given: its month labels, row labels, week columns and their
+/// cells each keep their element by place, so a cell under the pointer
+/// keeps its tooltip as the values move.
+fn heatmap(ui: &mut Document, el: NodeId, kept: Option<NodeId>, p: Props<'_>) {
 	let cells = p.arr("cells");
 	let tips = p.arr("tips");
 	let rows = p.arr("rows");
@@ -332,51 +349,62 @@ fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 		.map(|r| r.as_array().map_or_default(Vec::len))
 		.max()
 		.unwrap_or(0);
-	let hm = ui.create(Tag::Div);
-	ui.add_class(hm, "hm");
-	ui.append(el, hm);
-	let mls = ui.create(Tag::Div);
-	ui.add_class(mls, "mls");
-	ui.append(hm, mls);
-	for col in p.arr("cols") {
-		let (Some(at), Some(text)) =
-			(col.get("at").and_then(Value::as_u64), col.get("label").and_then(Value::as_str))
-		else {
-			continue;
-		};
-		let ml = label(ui, mls, "ml", text);
+	let hm = kept.unwrap_or_else(|| {
+		let hm = child(ui, el, Tag::Div, "hm");
+		child(ui, hm, Tag::Div, "mls");
+		child(ui, hm, Tag::Div, "grid");
+		hm
+	});
+	let &[mls, grid] = ui.children(hm) else {
+		return;
+	};
+	let months = p
+		.arr("cols")
+		.iter()
+		.filter_map(|col| Some((col.get("at")?.as_u64()?, col.get("label")?.as_str()?)));
+	for (ml, (at, text)) in view::keyed_rows(ui, mls, months.enumerate(), mount_span("ml")) {
+		text::render(ui, ml, &[Span::plain(text)]);
 		ui.style(ml)
 			.var("--at", u32::try_from(at).unwrap_or(u32::MAX));
 	}
-	let grid = ui.create(Tag::Div);
-	ui.add_class(grid, "grid");
-	ui.append(hm, grid);
-	let rls = ui.create(Tag::Div);
-	ui.add_class(rls, "rls");
-	ui.append(grid, rls);
-	for y in 0..cells.len() {
-		label(ui, rls, "rl", rows.get(y).and_then(Value::as_str).unwrap_or(""));
-	}
-	for x in 0..ncols {
-		let wk = ui.create(Tag::Div);
-		ui.add_class(wk, "wk");
-		ui.style(wk).var("--x", x);
-		ui.append(grid, wk);
-		for (y, row) in cells.iter().enumerate() {
-			let c = ui.create(Tag::Span);
-			ui.add_class(c, "c");
-			let l = match row.get(x) {
-				Some(v) => v
-					.as_f64()
-					.map_or_else(|| "n".to_owned(), |v| level(v).to_string()),
-				None => "n".to_owned(),
-			};
-			ui.set_attr(c, "data-l", l);
-			if let Some(tip) = tips.get(y).and_then(|t| t.get(x)).and_then(Value::as_str) {
-				ui.set_attr(c, "title", tip.to_owned());
+	// The row labels' lane (`None`) first, then a lane per week.
+	let lanes = (0..=ncols).map(|i| (i.checked_sub(1), i.checked_sub(1)));
+	let lanes = view::keyed_rows(ui, grid, lanes, |doc, x| {
+		let lane = doc.create(Tag::Div);
+		doc.add_class(lane, if x.is_some() { "wk" } else { "rls" });
+		lane
+	});
+	for (lane, x) in lanes {
+		let Some(x) = x else {
+			let names =
+				(0..cells.len()).map(|y| (y, rows.get(y).and_then(Value::as_str).unwrap_or("")));
+			for (rl, name) in view::keyed_rows(ui, lane, names, mount_span("rl")) {
+				text::render(ui, rl, &[Span::plain(name)]);
 			}
-			ui.append(wk, c);
+			continue;
+		};
+		ui.style(lane).var("--x", x);
+		let week = cells.iter().enumerate().map(|(y, row)| {
+			let l = row
+				.get(x)
+				.and_then(Value::as_f64)
+				.map_or_else(|| "n".to_owned(), |v| level(v).to_string());
+			let tip = tips.get(y).and_then(|t| t.get(x)).and_then(Value::as_str);
+			(y, (l, tip))
+		});
+		for (c, (l, tip)) in view::keyed_rows(ui, lane, week, mount_span("c")) {
+			ui.set_attr(c, "data-l", l);
+			set_title(ui, c, tip);
 		}
+	}
+}
+
+/// Mounts a keyed row as a `span.<class>` ([`view::keyed_rows`]).
+fn mount_span<V>(class: &'static str) -> impl FnMut(&mut stencil_ui::Document, &V) -> NodeId {
+	move |doc, _| {
+		let s = doc.create(Tag::Span);
+		doc.add_class(s, class);
+		s
 	}
 }
 
@@ -496,7 +524,7 @@ fn x_labels(p: Props<'_>, multi: bool) -> Vec<&str> {
 
 /// Draws a line or area chart into `el`, keeping the parts drawn last time
 /// when the shape is the same.
-fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static str, p: Props<'_>) {
+fn plot(ui: &mut Document, el: NodeId, m: &mut Mounted, kind: &'static str, p: Props<'_>) {
 	let (series, multi) = lines(p);
 	let n = series.iter().map(|s| s.points.len()).max().unwrap_or(0);
 	let unit = p.str("unit");
@@ -513,7 +541,7 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 	let shape = Shape { kind, series: series.len(), multi, label: tag.is_some() };
 	let st = m.state::<Drawn>();
 	if !matches!(st, Drawn::Plot(d) if d.shape == shape && ui.contains(d.svg)) {
-		ui.clear_children(el);
+		clear_el(ui, el);
 		*st = Drawn::Plot(build_plot(ui, el, shape));
 	}
 	let Drawn::Plot(d) = st else {
@@ -565,9 +593,11 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 			.and_then(|pts| pts.iter().rev().find_map(|p| *p));
 		ui.style(lv).var("--v", v.map_or(0.0, |p| p.y));
 	}
-	// Hover bands, then the marks over them (their own tooltips).
-	ui.clear_children(d.ov);
+	// Hover bands, then the marks over them (their own tooltips), each by
+	// place: a band keeps its element (and the pointer's tooltip on it) as
+	// the series move on.
 	let xs = x_labels(p, multi);
+	let mut cols: Vec<((bool, usize), Over<'_>)> = Vec::with_capacity(n + marks.len());
 	for j in 0..n {
 		if series
 			.iter()
@@ -586,12 +616,8 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 		} else {
 			f64::midpoint(x, at(j + 1, n))
 		};
-		let col = child(ui, d.ov, Tag::Span, "col");
-		ui.style(col)
-			.var("--x0", x0)
-			.var("--x1", x1)
-			.var("--px", if x1 > x0 { (x - x0) / (x1 - x0) } else { 0.5 });
-		child(ui, col, Tag::I, "vl");
+		let px = if x1 > x0 { (x - x0) / (x1 - x0) } else { 0.5 };
+		let mut dots = Vec::with_capacity(series.len());
 		let xl = xs.get(j).copied().unwrap_or("");
 		let mut tip = String::new();
 		if !multi && let Some(title) = series[0].points[j].1 {
@@ -603,9 +629,7 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 			let Some((Some(v), _)) = s.points.get(j) else {
 				continue;
 			};
-			let pd = child(ui, col, Tag::I, "pd");
-			let at_v = pts[j].map_or(0.0, |p| p.y);
-			ui.style(pd).var("--sc", &s.color).var("--v", at_v);
+			dots.push((s.color.to_string(), pts[j].map_or(0.0, |p| p.y)));
 			if !multi && series[0].points[j].1.is_some() {
 				continue;
 			}
@@ -618,20 +642,48 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 			}
 			tip.push_str(&with_unit(*v, unit));
 		}
-		ui.set_attr(col, "title", tip);
+		cols.push(((false, j), Over::Col(Col { x0, x1, px, tip, dots })));
 	}
-	marks_into(ui, d.ov, marks, dom);
-	ui.clear_children(d.xl);
-	let shown = ticks(&xs, TICKS);
-	for &i in &shown {
-		let x = at(i, n.max(xs.len()));
-		let s = label(ui, d.xl, "x", xs[i]);
-		ui.style(s).var("--x", x);
-		if x <= 0.0 {
-			ui.add_class(s, "s");
-		} else if x >= 1.0 {
-			ui.add_class(s, "e");
+	let marks = marks
+		.iter()
+		.filter(|m| value_of(m).is_some())
+		.enumerate()
+		.map(|(i, m)| ((true, i), Over::Mark(m)));
+	cols.extend(marks);
+	let drawn = view::keyed_rows(ui, d.ov, cols, |doc, row| {
+		let el = doc.create(Tag::Span);
+		match *row {
+			Over::Col(_) => {
+				doc.add_class(el, "col");
+				let vl = doc.create(Tag::I);
+				doc.add_class(vl, "vl");
+				doc.append(el, vl);
+			},
+			Over::Mark(_) => doc.add_class(el, "mk"),
+			Over::Bar(..) => {},
 		}
+		el
+	});
+	for (el, row) in drawn {
+		match row {
+			Over::Col(col) => draw_col(ui, el, &col),
+			Over::Mark(m) => draw_mark(ui, el, m, dom),
+			Over::Bar(..) => {},
+		}
+	}
+	// The x axis's labels by place: one keeps its element as the ticks move.
+	let shown = ticks(&xs, TICKS);
+	let labels = shown.iter().map(|&i| (i, (xs[i], at(i, n.max(xs.len())))));
+	let drawn = view::keyed_rows(ui, d.xl, labels, |doc, _| {
+		let s = doc.create(Tag::Span);
+		doc.add_class(s, "x");
+		s
+	});
+	for (s, (text, x)) in drawn {
+		text::render(ui, s, &[Span::plain(text)]);
+		ui.style(s).var("--x", x);
+		ui.toggle_class(s, "s", x <= 0.0);
+		ui.toggle_class(s, "e", x >= 1.0);
 	}
 	ui.toggle_class(d.xl, "off", shown.is_empty());
 	if let Some(lv) = d.lv {
@@ -640,7 +692,7 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 }
 
 /// Builds the parts of a line or area chart of `shape` into `el`.
-fn build_plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, shape: Shape) -> Plot {
+fn build_plot(ui: &mut Document, el: NodeId, shape: Shape) -> Plot {
 	let lg = shape.multi.then(|| child(ui, el, Tag::Div, "lg"));
 	let ln = child(ui, el, Tag::Div, "ln");
 	let pc = child(ui, ln, Tag::Div, "pc");
@@ -723,11 +775,11 @@ fn percent(share: f64) -> String {
 
 /// Draws a donut into `el`, keeping the segments drawn last time when their
 /// count is the same.
-fn donut<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, size: &str, p: Props<'_>) {
+fn donut(ui: &mut Document, el: NodeId, m: &mut Mounted, size: &str, p: Props<'_>) {
 	let items = p.arr("series");
 	let st = m.state::<Drawn>();
 	if !matches!(st, Drawn::Donut(d) if d.segs.len() == items.len() && ui.contains(d.svg)) {
-		ui.clear_children(el);
+		clear_el(ui, el);
 		*st = Drawn::Donut(build_donut(ui, el, items.len()));
 	}
 	let Drawn::Donut(d) = st else {
@@ -795,14 +847,14 @@ fn donut<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, size: &str, p:
 }
 
 /// Builds a donut of `n` segments into `el`.
-fn build_donut<A: 'static>(ui: &mut Ui<A>, el: NodeId, n: usize) -> Donut {
+fn build_donut(ui: &mut Document, el: NodeId, n: usize) -> Donut {
 	let dn = child(ui, el, Tag::Div, "dn");
 	let fig = child(ui, dn, Tag::Div, "fig");
 	let ring = child(ui, fig, Tag::Div, "ring");
 	let svg = child(ui, ring, Tag::Svg, "dv");
 	ui.set_attr(svg, "viewBox", "0 0 100 100");
 	ui.set_attr(svg, "aria-hidden", "true");
-	let circle = |ui: &mut Ui<A>, class: &str| {
+	let circle = |ui: &mut Document, class: &str| {
 		let c = child(ui, svg, Tag::SvgElement(SvgElement::Circle), class);
 		for (a, v) in [("cx", 50.0), ("cy", 50.0), ("r", RING)] {
 			ui.set_attr(c, a, v);
@@ -1169,10 +1221,10 @@ struct Dot {
 
 /// Draws a scatter into `el`, keeping the dots, labels and legend chips
 /// drawn last time by index.
-fn scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, p: Props<'_>) {
+fn scatter(ui: &mut Document, el: NodeId, m: &mut Mounted, p: Props<'_>) {
 	let st = m.state::<Drawn>();
 	if !matches!(st, Drawn::Scatter(d) if ui.contains(d.svg)) {
-		ui.clear_children(el);
+		clear_el(ui, el);
 		*st = Drawn::Scatter(build_scatter(ui, el));
 	}
 	let Drawn::Scatter(d) = st else {
@@ -1283,31 +1335,44 @@ fn scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, p: Props<'_>
 	d.labelled = labelled.into_iter().map(|(_, _, i)| i).collect();
 	d.front = front;
 	d.size = Size::ZERO;
-	// Axes: gridlines and tick labels at every tick, the axis names.
-	ui.clear_children(d.gl);
-	for (t, _) in d.yt.drain(..).chain(d.xt.drain(..)) {
-		ui.remove(t);
+	// Axes: gridlines and tick labels at every tick, the axis names. Each
+	// keeps its element by place as the ticks move.
+	let places = |a: &Option<Axis>| {
+		a.iter()
+			.flat_map(|a| a.ticks.iter().map(move |&v| a.place(v)))
+			.collect::<Vec<_>>()
+	};
+	let (gy, gx) = (places(&ya), places(&xa));
+	let grid = gy
+		.iter()
+		.enumerate()
+		.map(|(i, &at)| ((false, i), (false, at)))
+		.chain(
+			gx.iter()
+				.enumerate()
+				.map(|(i, &at)| ((true, i), (true, at))),
+		);
+	let drawn = view::keyed_rows(ui, d.gl, grid, |doc, &(x, _)| {
+		let g = doc.create(Tag::I);
+		doc.add_class(g, if x { "gx" } else { "gy" });
+		g
+	});
+	for (g, (x, at)) in drawn {
+		ui.style(g).var(if x { "--x" } else { "--v" }, at);
 	}
-	if let Some(a) = &ya {
-		for &v in &a.ticks {
-			let at = a.place(v);
-			let g = child(ui, d.gl, Tag::I, "gy");
-			ui.style(g).var("--v", at);
-			let t = label(ui, d.ya, "y", &with_unit(v, y_unit));
-			ui.style(t).var("--v", at);
-			d.yt.push((t, at));
-		}
-	}
-	if let Some(a) = &xa {
-		for &v in &a.ticks {
-			let at = a.place(v);
-			let g = child(ui, d.gl, Tag::I, "gx");
-			ui.style(g).var("--x", at);
-			let t = label(ui, d.xl, "x", &with_unit(v, x_unit));
-			ui.style(t).var("--x", at);
-			d.xt.push((t, at));
-		}
-	}
+	let labels = |a: &Option<Axis>, unit: Option<&str>| {
+		a.iter()
+			.flat_map(|a| {
+				a.ticks
+					.iter()
+					.map(move |&v| (a.place(v), with_unit(v, unit)))
+			})
+			.collect::<Vec<_>>()
+	};
+	let kept = std::mem::take(&mut d.yt);
+	d.yt = axis_labels(ui, (d.ya, "y", "--v"), kept, labels(&ya, y_unit));
+	let kept = std::mem::take(&mut d.xt);
+	d.xt = axis_labels(ui, (d.xl, "x", "--x"), kept, labels(&xa, x_unit));
 	for (name, key) in [(d.yn, "yLabel"), (d.xn, "xLabel")] {
 		let text = p.str(key).unwrap_or("");
 		ui.set_text(name, text);
@@ -1332,7 +1397,7 @@ fn scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, p: Props<'_>
 }
 
 /// Builds the parts of a scatter into `el`.
-fn build_scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Scatter {
+fn build_scatter(ui: &mut Document, el: NodeId) -> Scatter {
 	let sc = child(ui, el, Tag::Div, "sc");
 	let ya = child(ui, sc, Tag::Div, "ya");
 	ui.set_attr(ya, "aria-hidden", "true");
@@ -1379,7 +1444,7 @@ fn build_scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Scatter {
 /// [`fit`] for a scatter: the frontier through its points in the plot's px,
 /// the labels beside their dots ([`callouts`]), and the ticks under the axis
 /// names hidden.
-fn fit_scatter<A: 'static>(ui: &mut Ui<A>, d: &mut Scatter) {
+fn fit_scatter(ui: &mut Document, d: &mut Scatter) {
 	if !ui.contains(d.svg) {
 		return;
 	}
@@ -1403,7 +1468,7 @@ fn fit_scatter<A: 'static>(ui: &mut Ui<A>, d: &mut Scatter) {
 		}
 	}
 	ui.set_attr(d.line, "d", line);
-	let measure = |ui: &Ui<A>, n: NodeId| {
+	let measure = |ui: &Document, n: NodeId| {
 		let s = ui.box_size(n) / zoom;
 		DVec2::new(f64::from(s.w), f64::from(s.h))
 	};
@@ -1438,7 +1503,7 @@ fn fit_scatter<A: 'static>(ui: &mut Ui<A>, d: &mut Scatter) {
 		}
 	}
 	// The y name tops the y labels' column, the x name ends the x labels' row.
-	let named = |ui: &Ui<A>, n: NodeId| !ui.has_class(n, "off");
+	let named = |ui: &Document, n: NodeId| !ui.has_class(n, "off");
 	let top = if named(ui, d.yn) {
 		measure(ui, d.yn).y + 2.0
 	} else {
@@ -1461,7 +1526,7 @@ fn fit_scatter<A: 'static>(ui: &mut Ui<A>, d: &mut Scatter) {
 
 /// Sets `el`'s `data-tone` to `item`'s `tone` when it names a known tone,
 /// else clears it (a kept bar may have had one).
-fn tone<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Value) {
+fn tone(ui: &mut Document, el: NodeId, item: &Value) {
 	match item
 		.get("tone")
 		.and_then(Value::as_str)
@@ -1472,24 +1537,53 @@ fn tone<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Value) {
 	}
 }
 
-/// Appends a `span.mk` per mark (a dashed line across at its value in
-/// `domain`, titled, in its tone) to `parent`.
-fn marks_into<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	marks: &[Value],
-	domain: Option<(f64, f64)>,
-) {
-	for m in marks {
-		let Some(v) = value_of(m) else { continue };
-		let mk = ui.create(Tag::Span);
-		ui.add_class(mk, "mk");
-		ui.style(mk).var("--v", place(v, domain));
-		tone(ui, mk, m);
-		if let Some(title) = m.get("title").and_then(Value::as_str) {
-			ui.set_attr(mk, "title", title.to_owned());
-		}
-		ui.append(parent, mk);
+/// A scatter axis's tick labels `ticks` (place, text) as `span.<class>`s
+/// placed by `var` in `parent`, on the labels `kept` from the last draw by
+/// place (the axis name beside them stays first): a kept one takes the new
+/// text and place, the extra ones leave. Returns them with their places.
+fn axis_labels(
+	ui: &mut Document,
+	(parent, class, var): (NodeId, &str, &str),
+	kept: Vec<(NodeId, f64)>,
+	ticks: Vec<(f64, String)>,
+) -> Vec<(NodeId, f64)> {
+	let mut out = Vec::with_capacity(ticks.len());
+	for (i, (at, text)) in ticks.into_iter().enumerate() {
+		let t = match kept.get(i) {
+			Some(&(t, _)) => {
+				text::render(ui, t, &[Span::plain(&text)]);
+				t
+			},
+			None => label(ui, parent, class, &text),
+		};
+		ui.style(t).var(var, at);
+		out.push((t, at));
+	}
+	for &(t, _) in kept.iter().skip(out.len()) {
+		ui.remove(t);
+	}
+	out
+}
+
+/// Draws hover column `col` on its `span.col` (`i.vl`, then a `i.pd` per
+/// series with a point there, matched by place).
+fn draw_col(ui: &mut Document, el: NodeId, col: &Col) {
+	ui.style(el)
+		.var("--x0", col.x0)
+		.var("--x1", col.x1)
+		.var("--px", col.px);
+	ui.set_attr(el, "title", col.tip.clone());
+	let mut dots = ui.children(el).iter().skip(1).copied().collect::<Vec<_>>();
+	for &extra in dots.iter().skip(col.dots.len()) {
+		ui.remove(extra);
+	}
+	dots.truncate(col.dots.len());
+	for (i, (color, v)) in col.dots.iter().enumerate() {
+		let pd = match dots.get(i) {
+			Some(&pd) => pd,
+			None => child(ui, el, Tag::I, "pd"),
+		};
+		ui.style(pd).var("--sc", color).var("--v", *v);
 	}
 }
 
@@ -1498,7 +1592,7 @@ fn marks_into<A: 'static>(
 /// Bars are matched by position: the first draw staggers every bar's
 /// entrance by its index, a later one lets only the added bars enter, at
 /// once.
-fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, kept: Option<NodeId>, p: Props<'_>) {
+fn bars(ui: &mut Document, el: NodeId, kept: Option<NodeId>, p: Props<'_>) {
 	let box_ = kept.unwrap_or_else(|| {
 		let box_ = ui.create(Tag::Div);
 		ui.add_class(box_, "bars");
@@ -1512,47 +1606,96 @@ fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, kept: Option<NodeId>, p: Props<'
 /// title|label}` or a bare number) and a line per mark, over the domain
 /// `min`..`max` ([`domain`]): the chart kind's bars and sparks, and a
 /// table's spark cells. Bars are matched by position (see [`bars`]).
-pub(crate) fn series<A: 'static>(
-	ui: &mut Ui<A>,
+pub(crate) fn series(
+	ui: &mut Document,
 	box_: NodeId,
 	series: &[Value],
 	marks: &[Value],
 	(min, max): (Option<f64>, Option<f64>),
 ) {
 	let domain = domain(min, max, series.iter().chain(marks).filter_map(value_of));
-	let mut drawn = Vec::new();
-	for child in ui.children(box_).to_vec() {
-		if ui.has_class(child, "b") {
-			drawn.push(child);
-		} else {
-			ui.remove(child);
+	let first_draw = ui.children(box_).is_empty();
+	// Bars by place, then the marks by place: each keeps its element, and
+	// only the bars added after the first draw enter, at once.
+	let rows = series
+		.iter()
+		.enumerate()
+		.map(|(i, s)| ((false, i), Over::Bar(i, s)))
+		.chain(
+			marks
+				.iter()
+				.filter(|m| value_of(m).is_some())
+				.enumerate()
+				.map(|(i, m)| ((true, i), Over::Mark(m))),
+		);
+	let drawn = view::keyed_rows(ui, box_, rows, |doc, row| {
+		let el = doc.create(Tag::Span);
+		match *row {
+			Over::Bar(i, _) => {
+				doc.add_class(el, "b");
+				doc.style(el).var("--x", if first_draw { i } else { 0 });
+			},
+			Over::Mark(_) => doc.add_class(el, "mk"),
+			Over::Col(_) => {},
+		}
+		el
+	});
+	for (el, row) in drawn {
+		match row {
+			Over::Bar(_, s) => {
+				ui.style(el)
+					.var("--v", place(value_of(s).unwrap_or(0.0), domain));
+				tone(ui, el, s);
+				let title = s
+					.get("title")
+					.and_then(Value::as_str)
+					.or_else(|| s.get("label").and_then(Value::as_str));
+				set_title(ui, el, title);
+			},
+			Over::Mark(m) => draw_mark(ui, el, m, domain),
+			Over::Col(_) => {},
 		}
 	}
-	let first_draw = drawn.is_empty();
-	for (i, s) in series.iter().enumerate() {
-		let v = value_of(s).unwrap_or(0.0);
-		let b = drawn.get(i).copied().unwrap_or_else(|| {
-			let b = ui.create(Tag::Span);
-			ui.add_class(b, "b");
-			ui.style(b).var("--x", if first_draw { i } else { 0 });
-			ui.append(box_, b);
-			b
-		});
-		ui.style(b).var("--v", place(v, domain));
-		tone(ui, b, s);
-		let title = s
-			.get("title")
-			.and_then(Value::as_str)
-			.or_else(|| s.get("label").and_then(Value::as_str));
-		match title {
-			Some(title) => ui.set_attr(b, "title", title.to_owned()),
-			None => ui.remove_attr(b, "title"),
-		}
+}
+
+/// What a chart's keyed box holds ([`view::keyed_rows`]): a bar of its
+/// series, a hover column of the plot's overlay, a mark across either.
+#[derive(Clone)]
+enum Over<'a> {
+	/// The `i`th bar and its item.
+	Bar(usize, &'a Value),
+	/// A hover column.
+	Col(Col),
+	/// A mark (`{value, tone, title}`).
+	Mark(&'a Value),
+}
+
+/// A hover column of a line or area plot: its band, where its point sits in
+/// it, its tooltip and each series' dot there (color, height).
+#[derive(Clone)]
+struct Col {
+	x0:   f64,
+	x1:   f64,
+	px:   f64,
+	tip:  String,
+	dots: Vec<(String, f64)>,
+}
+
+/// Sets `el`'s `title`, or removes it.
+fn set_title(ui: &mut Document, el: NodeId, title: Option<&str>) {
+	match title {
+		Some(title) => ui.set_attr(el, "title", title.to_owned()),
+		None => ui.remove_attr(el, "title"),
 	}
-	for &extra in drawn.iter().skip(series.len()) {
-		ui.remove(extra);
-	}
-	marks_into(ui, box_, marks, domain);
+}
+
+/// Draws mark `m` on its `span.mk`: its place over `domain`, tone and
+/// title.
+fn draw_mark(ui: &mut Document, mk: NodeId, m: &Value, domain: Option<(f64, f64)>) {
+	ui.style(mk)
+		.var("--v", value_of(m).map_or(0.0, |v| place(v, domain)));
+	tone(ui, mk, m);
+	set_title(ui, mk, m.get("title").and_then(Value::as_str));
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use stencil_diff::layout::Vis;
 use stencil_i18n::tr;
 use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
-use stencil_ui::{Event, PointerButton, ScrollBehavior, Ui};
+use stencil_ui::{Document, Event, NodeId, PointerButton, ScrollBehavior};
 
 use super::{
 	Diff,
@@ -51,7 +51,7 @@ pub fn install(app: &mut Tern, id: u64) {
 }
 
 /// Empties block `id`'s rail (nothing open).
-pub fn clear(ui: &mut Ui<Tern>, diff: &mut Diff) {
+pub fn clear(ui: &mut Document, diff: &mut Diff) {
 	diff.mini = Mini::default();
 	rail::set_marks(ui, diff.n.mini, []);
 	rail::set_view(ui, diff.n.mini, 0.0, 0.0, 0.0);
@@ -97,7 +97,10 @@ pub fn marks(app: &mut Tern, id: u64) {
 	let Some(open) = session.repos.get(&root).and_then(|r| r.open.as_ref()) else {
 		return;
 	};
-	let Some(diff) = stage.git(id).map(|g| &g.diff) else {
+	let Some(diff) = stage
+		.registered::<crate::view::git::GitView>(id)
+		.map(|g| &g.diff)
+	else {
 		return;
 	};
 	let layout = diff.body.layout();
@@ -130,66 +133,62 @@ pub fn view(app: &mut Tern, id: u64) {
 	if rh <= 0.0 {
 		return;
 	}
-	let h = app.ui.rect(n.scroll).h;
+	let h = app.ui.rect_now(n.scroll).raw().h;
 	let top = app.ui.node(n.scroll).scroll[1];
 	rail::set_view(&mut app.ui, n.mini, f64::from(h / rh), total as f64, f64::from(top / rh));
 }
 
-/// A press on block `id`'s rail: jumps to a mark, grabs the thumb, or
+/// A press on block `id`'s rail (`mini`): jumps to a mark, grabs the thumb, or
 /// starts scrubbing the track.
-pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
+pub fn press(doc: &mut Document, id: u64, mini: NodeId, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(n) = nodes(app, id) else {
-		return;
-	};
 	ev.prevent();
-	match rail::press(&mut app.ui, n.mini, ev) {
+	let hit = rail::press(doc, mini, ev);
+	crate::view::defer(doc, move |app| match hit {
 		Some(Hit::Mark(i)) => jump(app, id, i),
 		Some(Hit::Track(at)) => scrub(app, id, at, ScrollBehavior::Smooth),
 		Some(Hit::Thumb) | None => {},
+	});
+}
+
+/// The pointer moved over block `id`'s rail (`mini`): drags what the press
+/// holds, else follows it over the marks.
+pub fn drag(doc: &mut Document, id: u64, mini: NodeId, ev: &Event) {
+	if !rail::held(doc, mini) {
+		rail::hover(doc, mini, Some(ev.y));
+		return;
+	}
+	let drag = rail::drag(doc, mini, ev);
+	crate::view::defer(doc, move |app| {
+		let Some(n) = nodes(app, id) else {
+			return;
+		};
+		match drag {
+			Some(Drag::Thumb(top)) => {
+				let rh = surface(app, id).map_or(0.0, |d| d.body.row_height());
+				#[expect(clippy::cast_possible_truncation, reason = "a scroll offset in px")]
+				let y = (top * f64::from(rh)) as f32;
+				app.ui.scroll_to(n.scroll, 0.0, y, ScrollBehavior::Instant);
+			},
+			Some(Drag::Track(at)) => scrub(app, id, at, ScrollBehavior::Instant),
+			None => {},
+		}
+	});
+}
+
+/// Ends the press on block `id`'s rail (`mini`): a click on a band or hit
+/// under the thumb jumps to it.
+pub fn release(doc: &mut Document, id: u64, mini: NodeId) {
+	if let Some(i) = rail::release(doc, mini) {
+		crate::view::defer(doc, move |app| jump(app, id, i));
 	}
 }
 
-/// The pointer moved over block `id`'s rail: drags what the press holds,
-/// else follows it over the marks.
-pub fn drag(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(n) = nodes(app, id) else {
-		return;
-	};
-	if !rail::held(&app.ui, n.mini) {
-		rail::hover(&mut app.ui, n.mini, Some(ev.y));
-		return;
-	}
-	match rail::drag(&mut app.ui, n.mini, ev) {
-		Some(Drag::Thumb(top)) => {
-			let rh = surface(app, id).map_or(0.0, |d| d.body.row_height());
-			#[expect(clippy::cast_possible_truncation, reason = "a scroll offset in px")]
-			let y = (top * f64::from(rh)) as f32;
-			app.ui.scroll_to(n.scroll, 0.0, y, ScrollBehavior::Instant);
-		},
-		Some(Drag::Track(at)) => scrub(app, id, at, ScrollBehavior::Instant),
-		None => {},
-	}
-}
-
-/// Ends the press on block `id`'s rail: a click on a band or hit under the
-/// thumb jumps to it.
-pub fn release(app: &mut Tern, id: u64, _: &Event) {
-	let Some(n) = nodes(app, id) else {
-		return;
-	};
-	if let Some(i) = rail::release(&mut app.ui, n.mini) {
-		jump(app, id, i);
-	}
-}
-
-/// The pointer left block `id`'s rail.
-pub fn leave(app: &mut Tern, id: u64) {
-	if let Some(n) = nodes(app, id) {
-		rail::hover(&mut app.ui, n.mini, None);
-	}
+/// The pointer left block `id`'s rail (`mini`).
+pub fn leave(doc: &mut Document, mini: NodeId) {
+	rail::hover(doc, mini, None);
 }
 
 /// Goes to mark `i` of block `id`'s rail: a band's hunk, or a find hit.
@@ -237,7 +236,7 @@ fn scrub(app: &mut Tern, id: u64, at: f64, behavior: ScrollBehavior) {
 		open.hunk = hunk;
 		app.render();
 	}
-	let h = app.ui.rect(n.scroll).h;
+	let h = app.ui.rect_now(n.scroll).raw().h;
 	let top = (vis as f32).mul_add(rh, -(h / 2.0)).max(0.0);
 	app.ui.scroll_to(n.scroll, 0.0, top, behavior);
 }

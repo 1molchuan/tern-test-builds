@@ -2,9 +2,9 @@
    beside the inspector sheet (git-inspector.css, with its grip); a state
    card while the repository loads or cannot open. The toolbar lives in the
    pane header (.gb-tools, git-graph.css). */
-.tn-pane.git .tn-body {
-	background: var(--tv-bg);
-}
+@layer defaults;
+
+@scope (.gb) {
 /* segmented tracks at the block's compact tier (the diff header's view and side): the kit's outlined group
    (.seg.mode-seg.sm) in equal segments, a hairline around and between them, the chosen one on a flat plate that
    travels on a spring; a press tints on the pointer's frame, the plate follows on release */
@@ -51,13 +51,10 @@
 	}
 	.mthumb {
 		position: absolute;
-		top: 1px;
-		bottom: 1px;
+		top: 0;
 		left: 0;
-		width: calc(100% / var(--n));
+		clip-path: inset(1px 0);
 		background: var(--l1);
-		transform: translateX(var(--seg-x, 0%));
-		transition: transform 0.4s spring(400ms, 0.15);
 	}
 }
 .gb {
@@ -269,4 +266,5 @@
 	font: 12px var(--sans);
 	color: var(--t3);
 	overflow-wrap: anywhere;
+}
 }

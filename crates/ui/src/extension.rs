@@ -121,7 +121,8 @@ pub trait ElementExtension: Any {
 	/// After each layout pass.
 	fn laid_out(&mut self, _doc: &mut Document) {}
 
-	/// After every [`Document::flush`], styles and layout current.
+	/// After [`Document::update`] or an intervening geometry read publishes
+	/// a layout, with styles and geometry current.
 	fn flushed(&mut self, _doc: &mut Document) {}
 
 	/// [`Document::seek_animations`] to `ms` into every motion, after styles
@@ -136,7 +137,8 @@ pub trait ElementExtension: Any {
 	/// Whether the next [`Document::scene`] captures the frame for it (a
 	/// screen transition's [`ExtensionDesc::finish`]): drivers that do not
 	/// paint every frame paint then ([`Document::capture_pending`]), and
-	/// [`Ui::after_capture`](crate::Ui::after_capture) callbacks wait for it.
+	/// [`Document::after_capture`](crate::Document::after_capture) callbacks
+	/// wait for it.
 	fn capture_pending(&self) -> bool {
 		false
 	}
@@ -353,7 +355,8 @@ static OWNERS: [AtomicU64; Property::LONGHAND_CAPACITY] =
 	[const { AtomicU64::new(0) }; Property::LONGHAND_CAPACITY];
 
 /// Style group masks of registered extensions with `paints`/`transforms` hooks,
-/// plus masks for extensions whose hooks inspect built-in properties (`groups == 0`).
+/// plus masks for extensions whose hooks inspect built-in properties (`groups
+/// == 0`).
 static PAINTING_GROUPS: AtomicU64 = AtomicU64::new(0);
 static PAINTING_ALWAYS: AtomicU64 = AtomicU64::new(0);
 static TRANSFORMING_GROUPS: AtomicU64 = AtomicU64::new(0);
@@ -631,7 +634,8 @@ pub(crate) fn prepare(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Re
 /// table per build when none has), the document's scene taken out
 /// meanwhile.
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
-	let mut scene = std::mem::take(&mut doc.paint.scene);
+	let mut scene =
+		std::mem::replace(&mut doc.paint.scene, gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT));
 	each(doc, |extension, doc| extension.end_scene(doc, &mut scene));
 	for i in 0..doc.extensions.table.len() {
 		if let Some(finish) = doc.extensions.table[i].finish {

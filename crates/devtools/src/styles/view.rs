@@ -25,11 +25,12 @@ use std::{borrow::Cow, ops::Range};
 use stencil_hash::HashSet;
 use stencil_icons::Icon;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, ColorPicker, ColorPickerHandle, Completion, Empty, InlineEdit,
-	ListboxReveal, ListboxRow, SearchField,
+	CheckAction, Checkbox, CheckboxHandle, ColorPicker, ColorPickerHandle, Completion,
+	CompletionHover, CompletionPointer, Empty, FieldAction, InlineEdit, ListboxAction,
+	ListboxReveal, ListboxRow, SearchField, decorative_icon,
 };
 use stencil_ui::{
-	Component, ElementState, Event, EventKind, Key, NodeId, Tag, Ui,
+	Document, ElementState, Event, EventKind, Key, NodeId, Tag,
 	color::{Hsl, Rgba},
 	css::{self, CssColor, Property, PseudoElement, Value},
 	ui,
@@ -42,7 +43,7 @@ use super::{
 use crate::{
 	elements,
 	link::{Highlight, Request as Top, SideTab},
-	view::{Front, Hosts},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// The forced states `:hov` offers.
@@ -82,7 +83,7 @@ enum Move {
 /// Name completions under a name editor.
 struct Suggest {
 	/// The completion list.
-	popup: Completion<Front>,
+	popup: Completion,
 	/// Its names.
 	items: Vec<String>,
 }
@@ -249,119 +250,176 @@ pub struct Panel {
 	show_all:      bool,
 }
 
+#[derive(Clone, Debug)]
+struct ToggleClassAction {
+	class: String,
+	on:    bool,
+}
+
 impl Panel {
 	/// Mounts the Styles and Computed panes into their hosts.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.side(SideTab::Styles);
-		let r = ui!(ui, host =>
+		let (
+			mut search,
+			mut hov,
+			mut cls,
+			mut hov_pane,
+			mut states_el,
+			mut cls_pane,
+			mut class_input,
+			mut class_list,
+			mut empty,
+			mut list,
+		) = Default::default();
+		let root = ui!(retain ui, host =>
 			<div class="dt-st dt-styles">
 				<div class="dt-toolbar dt-st-bar" role="toolbar" aria-label={stencil_i18n::tr!("inspect.styles.styles")}>
-					<div ref=search class="dt-st-search"/>
-					<button ref=hov class="dt-st-btn" title={stencil_i18n::tr!("inspect.styles.toggle_element_state")} aria-label={stencil_i18n::tr!("inspect.styles.toggle_element_state")}
-						aria-pressed="false" on:click={|dt: &mut Front, _| toggle_pane(dt, true)}>":hov"</button>
-					<button ref=cls class="dt-st-btn" title={stencil_i18n::tr!("inspect.styles.element_classes")} aria-label={stencil_i18n::tr!("inspect.styles.element_classes")}
-						aria-pressed="false" on:click={|dt: &mut Front, _| toggle_pane(dt, false)}>".cls"</button>
+					<div ref={&mut search} class="dt-st-search"/>
+					<button ref={&mut hov} class="dt-st-btn" title={stencil_i18n::tr!("inspect.styles.toggle_element_state")} aria-label={stencil_i18n::tr!("inspect.styles.toggle_element_state")}
+						aria-pressed="false" on:click={|doc, _| with_front(doc, |ui, dt| toggle_pane(ui, dt, true))}>":hov"</button>
+					<button ref={&mut cls} class="dt-st-btn" title={stencil_i18n::tr!("inspect.styles.element_classes")} aria-label={stencil_i18n::tr!("inspect.styles.element_classes")}
+						aria-pressed="false" on:click={|doc, _| with_front(doc, |ui, dt| toggle_pane(ui, dt, false))}>".cls"</button>
 					<button class="dt-tool sm" title={stencil_i18n::tr!("inspect.styles.new_style_rule")} aria-label={stencil_i18n::tr!("inspect.styles.new_style_rule")}
-						on:click={|dt: &mut Front, _| dt.send(Top::Styles(Request::NewRule))}><i:plus/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Top::Styles(Request::NewRule)))}><i:plus/></button>
 				</div>
-				<div ref=hov_pane class="dt-st-pane" hidden>
+				<div ref={&mut hov_pane} class="dt-st-pane" hidden>
 					<div class="dt-st-pane-title">{stencil_i18n::tr!("inspect.styles.force_element_state")}</div>
-					<div ref=states class="dt-st-states"/>
+					<div ref={&mut states_el} class="dt-st-states"/>
 				</div>
-				<div ref=cls_pane class="dt-st-pane" hidden>
-					<input ref=class_input class="dt-st-addcls" placeholder={stencil_i18n::tr!("inspect.styles.add_new_class")} aria-label={stencil_i18n::tr!("inspect.styles.add_new_class")}
+				<div ref={&mut cls_pane} class="dt-st-pane" hidden>
+					<input ref={&mut class_input} class="dt-st-addcls" placeholder={stencil_i18n::tr!("inspect.styles.add_new_class")} aria-label={stencil_i18n::tr!("inspect.styles.add_new_class")}
 						spellcheck="false" autocomplete="off"
-						on:keydown={|dt: &mut Front, ev| add_class_key(dt, ev)}/>
-					<div ref=class_list class="dt-st-classes"/>
+						on:keydown={|doc, ev| with_front(doc, |ui, dt| add_class_key(ui, dt, ev))}/>
+					<div ref={&mut class_list} class="dt-st-classes"/>
 				</div>
 				<div class="dt-st-body">
-					<div ref=empty class="dt-empty"/>
-					<div ref=list class="dt-st-list dt-code" role="list" aria-label={stencil_i18n::tr!("inspect.styles.matched_rules")}/>
+					<div ref={&mut empty} class="dt-empty"/>
+					<div ref={&mut list} class="dt-st-list dt-code" role="list" aria-label={stencil_i18n::tr!("inspect.styles.matched_rules")}/>
 				</div>
 			</div>
 		);
-		let filter = Component::mount(
-			SearchField::<Front>::default()
+		let filter_root = ui.mount_component::<SearchField<()>>(
+			search,
+			SearchField::<()>::default()
 				.placeholder(stencil_i18n::tr!("inspect.styles.filter"))
-				.label(stencil_i18n::tr!("inspect.styles.filter_styles"))
-				.on_input(|dt, _| filter_changed(dt)),
-			ui,
-			r.search,
+				.label(stencil_i18n::tr!("inspect.styles.filter_styles")),
 		);
+		ui.on_action::<FieldAction>(filter_root, |doc, action| {
+			if matches!(action, FieldAction::Input(_)) {
+				with_front(doc, |ui, dt| filter_changed(ui, dt));
+				true
+			} else {
+				false
+			}
+		});
+		let filter = ui
+			.component_state::<SearchField<()>>(filter_root)
+			.expect("search field mounted")
+			.field();
 		ui.add_class(filter.input, "dt-st-filter");
 		ui.set_attr(filter.input, "autocomplete", "off");
-		Empty::<Front>::default()
+		Empty::default()
 			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
 			.body(stencil_i18n::tr!("inspect.styles.select_an_element_to_see_its_styles"))
-			.mount_into(ui, r.empty);
+			.mount_into(ui, empty);
 		let mut states = Vec::new();
 		for (flag, label) in STATES {
-			let handle = Component::mount(
-				Checkbox::<Front>::default()
-					.label(label)
-					.on_change(move |dt, &on| {
-						let node = dt.model().styles.node;
-						if let Some(node) = node {
-							dt.send(Top::Elements(elements::Request::ForceState { node, flag, on }));
-						}
-					}),
-				ui,
-				r.states,
-			);
-			states.push((flag, handle));
+			let cb_root =
+				ui.mount_component::<Checkbox<()>>(states_el, Checkbox::<()>::default().label(label));
+			ui.on_action::<CheckAction>(cb_root, move |doc, action| {
+				let CheckAction::Changed(on) = *action;
+				with_front(doc, |_, dt| {
+					let node = dt.model().styles.node;
+					if let Some(node) = node {
+						dt.send(Top::Elements(elements::Request::ForceState { node, flag, on }));
+					}
+				});
+				true
+			});
+			states.push((flag, CheckboxHandle { root: cb_root }));
 		}
+		ui.on_action(class_list, |doc, action: &ToggleClassAction| {
+			let action = action.clone();
+			with_front(doc, |_, dt| {
+				let node = dt.model().styles.node;
+				if let Some(node) = node {
+					dt.send(Top::Elements(elements::Request::ToggleClass {
+						node,
+						class: action.class,
+						on: action.on,
+					}));
+				}
+			});
+			true
+		});
 		let chost = hosts.side(SideTab::Computed);
-		let c = ui!(ui, chost =>
+		let (mut cbox, mut bar, mut csearch, mut cempty, mut clist) = Default::default();
+		let c_root = ui!(retain ui, chost =>
 			<div class="dt-st dt-computed">
 				<div class="dt-cp-body">
-					<div ref=cbox class="dt-cp-box" role="group" aria-label={stencil_i18n::tr!("inspect.styles.box_model")}/>
-					<div ref=bar class="dt-toolbar dt-cp-bar" role="toolbar" aria-label={stencil_i18n::tr!("inspect.styles.computed")}>
-						<div ref=csearch class="dt-st-search"/>
+					<div ref={&mut cbox} class="dt-cp-box" role="group" aria-label={stencil_i18n::tr!("inspect.styles.box_model")}/>
+					<div ref={&mut bar} class="dt-toolbar dt-cp-bar" role="toolbar" aria-label={stencil_i18n::tr!("inspect.styles.computed")}>
+						<div ref={&mut csearch} class="dt-st-search"/>
 					</div>
-					<div ref=cempty class="dt-empty"/>
-					<div ref=clist class="dt-cp-list dt-code" role="list" aria-label={stencil_i18n::tr!("inspect.styles.computed_properties")}/>
+					<div ref={&mut cempty} class="dt-empty"/>
+					<div ref={&mut clist} class="dt-cp-list dt-code" role="list" aria-label={stencil_i18n::tr!("inspect.styles.computed_properties")}/>
 				</div>
 			</div>
 		);
-		let c_filter = Component::mount(
-			SearchField::<Front>::default()
+		let c_filter_root = ui.mount_component::<SearchField<()>>(
+			csearch,
+			SearchField::<()>::default()
 				.placeholder(stencil_i18n::tr!("inspect.styles.filter"))
-				.label(stencil_i18n::tr!("inspect.styles.filter_computed_properties"))
-				.on_input(|dt, _| computed_filter_changed(dt)),
-			ui,
-			c.csearch,
+				.label(stencil_i18n::tr!("inspect.styles.filter_computed_properties")),
 		);
+		ui.on_action::<FieldAction>(c_filter_root, |doc, action| {
+			if matches!(action, FieldAction::Input(_)) {
+				with_front(doc, |ui, dt| computed_filter_changed(ui, dt));
+				true
+			} else {
+				false
+			}
+		});
+		let c_filter = ui
+			.component_state::<SearchField<()>>(c_filter_root)
+			.expect("computed search field mounted")
+			.field();
 		ui.add_class(c_filter.input, "dt-st-filter");
 		ui.set_attr(c_filter.input, "autocomplete", "off");
-		Empty::<Front>::default()
+		Empty::default()
 			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
 			.body(stencil_i18n::tr!("inspect.styles.select_an_element_to_see_its_computed_styles"))
-			.mount_into(ui, c.cempty);
-		let c_all = Component::mount(
-			Checkbox::<Front>::default()
+			.mount_into(ui, cempty);
+		let c_all_root = ui.mount_component::<Checkbox<()>>(
+			bar,
+			Checkbox::<()>::default()
 				.label(stencil_i18n::tr!("inspect.styles.show_all"))
-				.title(stencil_i18n::tr!("inspect.styles.show_every_property_set_or_not"))
-				.on_change(|dt, &on| {
-					dt.panels.styles.show_all = on;
-					dt.panels.styles.c_seen = None;
-					render_computed(dt);
-				}),
-			ui,
-			c.bar,
+				.title(stencil_i18n::tr!("inspect.styles.show_every_property_set_or_not")),
 		);
+		ui.on_action::<CheckAction>(c_all_root, |doc, action| {
+			let CheckAction::Changed(on) = *action;
+			with_front(doc, |ui, dt| {
+				dt.panels.styles.show_all = on;
+				dt.panels.styles.c_seen = None;
+				render_computed(ui, dt);
+			});
+			true
+		});
+		let c_all = CheckboxHandle { root: c_all_root };
 		Self {
-			root: r.root,
-			computed: c.root,
+			root,
+			computed: c_root,
 			filter: filter.input,
-			hov_button: r.hov,
-			cls_button: r.cls,
-			hov: r.hov_pane,
-			cls: r.cls_pane,
-			class_input: r.class_input,
-			class_list: r.class_list,
+			hov_button: hov,
+			cls_button: cls,
+			hov: hov_pane,
+			cls: cls_pane,
+			class_input,
+			class_list,
 			states,
-			empty: r.empty,
-			list: r.list,
+			empty,
+			list,
 			shown: Vec::new(),
 			classes: Vec::new(),
 			seen: None,
@@ -371,11 +429,11 @@ impl Panel {
 			deferred: false,
 			fresh: 0,
 			expanded: HashSet::default(),
-			c_box: c.cbox,
+			c_box: cbox,
 			c_filter: c_filter.input,
 			c_all,
-			c_empty: c.cempty,
-			c_list: c.clist,
+			c_empty: cempty,
+			c_list: clist,
 			c_rows: Vec::new(),
 			c_open: HashSet::default(),
 			c_seen: None,
@@ -387,13 +445,13 @@ impl Panel {
 	}
 
 	/// Renders what the agent published into the pane that shows.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		let view = dt.view();
 		if view.side_shows(SideTab::Styles) {
-			render_styles(dt);
+			render_styles(ui, dt);
 		}
 		if view.side_shows(SideTab::Computed) {
-			render_computed(dt);
+			render_computed(ui, dt);
 		}
 	}
 }
@@ -403,7 +461,7 @@ impl Panel {
 // ---------------------------------------------------------------------------
 
 /// Renders the Styles pane (deferred while an editor is open).
-fn render_styles(dt: &mut Front) {
+fn render_styles(ui: &mut Document, dt: &mut FrontState) {
 	let key = {
 		let model = dt.model();
 		(model.styles.version, model.elements.version)
@@ -435,31 +493,38 @@ fn render_styles(dt: &mut Front) {
 			s.fresh_block.clone(),
 		)
 	};
-	let Front { ui, panels, .. } = dt;
-	let panel = &mut panels.styles;
+	let panel = &mut dt.panels.styles;
 	ui.toggle_class(panel.empty, "hid", node.is_some());
 	for (flag, handle) in &panel.states {
 		handle.set_state(ui, forced.contains(*flag));
 	}
 	if panel.classes != classes {
-		ui.clear_children(panel.class_list);
-		for (class, on) in &classes {
-			let name = class.clone();
-			Component::mount(
-				Checkbox::<Front>::default()
+		ui.reconcile_children(
+			panel.class_list,
+			classes
+				.iter()
+				.map(|(c, on)| (panel.class_list, c.clone(), *on)),
+			|doc, parent, class, &on| {
+				let handle = Checkbox::<()>::default()
 					.label(class.as_str())
-					.checked(*on)
-					.on_change(move |dt, &on| {
-						let node = dt.model().styles.node;
-						if let Some(node) = node {
-							let class = name.clone();
-							dt.send(Top::Elements(elements::Request::ToggleClass { node, class, on }));
-						}
-					}),
-				ui,
-				panel.class_list,
-			);
-		}
+					.checked(on)
+					.render(doc, parent);
+				let root = handle.root;
+				doc.receive_action::<CheckAction>(root, |doc, node, action| {
+					let CheckAction::Changed(on) = *action;
+					if let Some(name) = doc.attr(node, "data-class").and_then(|v| v.text()) {
+						let class = name.into_owned();
+						doc.emit(node, ToggleClassAction { class, on });
+					}
+					true
+				});
+				doc.set_attr(root, "data-class", class.clone());
+				root
+			},
+			|doc, root, _, &on| {
+				CheckboxHandle { root }.set_state(doc, on);
+			},
+		);
 		panel.classes = classes;
 	}
 	let entries = entries(panel, &sections, &animating);
@@ -467,14 +532,13 @@ fn render_styles(dt: &mut Front) {
 		if panel.shown.get(i).is_some_and(|s| s.entry == entry) {
 			continue;
 		}
-		let host = if let Some(shown) = panel.shown.get(i) {
-			ui.clear_children(shown.el);
-			shown.el
+		let host = ui.create(Tag::Div);
+		if let Some(old) = panel.shown.get(i) {
+			ui.insert_before(panel.list, host, Some(old.el));
+			ui.remove(old.el);
 		} else {
-			let host = ui.create(Tag::Div);
 			ui.append(panel.list, host);
-			host
-		};
+		}
 		let shown = build_entry(ui, host, entry);
 		if i < panel.shown.len() {
 			panel.shown[i] = shown;
@@ -500,7 +564,7 @@ fn render_styles(dt: &mut Front) {
 			})
 		});
 		if let Some(sec) = sec {
-			begin_add(dt, sec);
+			begin_add(ui, dt, sec);
 		}
 	}
 }
@@ -572,7 +636,7 @@ fn matches_filter(d: &Decl, filter: &str) -> bool {
 }
 
 /// Creates `tag.class` under `parent`.
-fn el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let node = ui.create(tag);
 	for c in class.split_whitespace() {
 		ui.add_class(node, c);
@@ -582,7 +646,7 @@ fn el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 }
 
 /// Makes `class` (space-separated) exactly `node`'s classes.
-fn set_classes(ui: &mut Ui<Front>, node: NodeId, class: &str) {
+fn set_classes(ui: &mut Document, node: NodeId, class: &str) {
 	let old: Vec<String> = ui
 		.node(node)
 		.classes
@@ -600,14 +664,14 @@ fn set_classes(ui: &mut Ui<Front>, node: NodeId, class: &str) {
 }
 
 /// Creates `tag.class` holding `text` under `parent`.
-fn text_el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
+fn text_el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
 	let node = el(ui, parent, tag, class);
 	ui.append_text(node, text);
 	node
 }
 
 /// Builds entry `entry` into the empty `host`.
-fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
+fn build_entry(ui: &mut Document, host: NodeId, entry: Entry) -> Shown {
 	let Entry::Section { sec, section, header, filter, open } = &entry else {
 		let Entry::Animating(values) = &entry else {
 			unreachable!("two kinds")
@@ -663,11 +727,15 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 				"title",
 				stencil_i18n::tr!("inspect.styles.reveal_element", element = label),
 			);
-			ui.on(link, EventKind::Click, move |dt: &mut Front, _| dt.reveal_node(node));
-			ui.on(link, EventKind::PointerEnter, move |dt: &mut Front, _| {
-				dt.send(Top::Highlight(Some(Highlight::Node(node))));
+			ui.on(link, EventKind::Click, move |doc, _| {
+				with_front(doc, |ui, dt| dt.reveal_node(ui, node));
 			});
-			ui.on(link, EventKind::PointerLeave, |dt: &mut Front, _| dt.send(Top::Highlight(None)));
+			ui.on(link, EventKind::PointerEnter, move |doc, _| {
+				with_front(doc, |_, dt| dt.send(Top::Highlight(Some(Highlight::Node(node)))));
+			});
+			ui.on(link, EventKind::PointerLeave, |doc, _| {
+				with_front(doc, |_, dt| dt.send(Top::Highlight(None)));
+			});
 		},
 		Header::Pseudo(pseudo) => {
 			let label =
@@ -706,8 +774,8 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 				),
 			);
 			let (sheet, line, column) = (section.sheet.clone(), section.line, section.column);
-			ui.on(link, EventKind::Click, move |dt: &mut Front, _| {
-				dt.reveal_source(&sheet, line, column);
+			ui.on(link, EventKind::Click, move |doc, _| {
+				with_front(doc, |ui, dt| dt.reveal_source(ui, &sheet, line, column));
 			});
 		},
 		SectionKind::Inline | SectionKind::Hints => {},
@@ -746,7 +814,7 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 			}
 			if editable {
 				ui.add_class(sel, "edit");
-				on_press(ui, sel, move |dt| begin(dt, sec, 0, Field::Selector));
+				on_press(ui, sel, move |ui, dt| begin(ui, dt, sec, 0, Field::Selector));
 			}
 			sel
 		},
@@ -765,9 +833,9 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 	if editable {
 		ui.add_class(host, "edit");
 		for target in [decls, close, line] {
-			ui.on(target, EventKind::Click, move |dt: &mut Front, ev| {
+			ui.on(target, EventKind::Click, move |doc, ev| {
 				if ev.target == ev.current || ev.target == close {
-					begin_add(dt, sec);
+					with_front(doc, |ui, dt| begin_add(ui, dt, sec));
 				}
 			});
 		}
@@ -776,29 +844,37 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 }
 
 /// Runs `action` on a click of `node`, or ⏎ / Space while it has focus.
-fn on_press(ui: &mut Ui<Front>, node: NodeId, action: impl Fn(&mut Front) + Clone + 'static) {
+fn on_press(
+	ui: &mut Document,
+	node: NodeId,
+	action: impl Fn(&mut Document, &mut FrontState) + Clone + 'static,
+) {
 	let click = action.clone();
-	ui.on(node, EventKind::Click, move |dt: &mut Front, ev| {
+	ui.on(node, EventKind::Click, move |doc, ev| {
 		ev.stop();
-		click(dt);
+		with_front(doc, |ui, dt| click(ui, dt));
 	});
 	keyable(ui, node, action);
 }
 
 /// Makes `node` focusable; ⏎ and Space on it run `action`.
-fn keyable(ui: &mut Ui<Front>, node: NodeId, action: impl Fn(&mut Front) + 'static) {
+fn keyable(
+	ui: &mut Document,
+	node: NodeId,
+	action: impl Fn(&mut Document, &mut FrontState) + 'static,
+) {
 	ui.set_attr(node, "tabindex", "0");
-	ui.on(node, EventKind::KeyDown, move |dt: &mut Front, ev| {
+	ui.on(node, EventKind::KeyDown, move |doc, ev| {
 		if ev.target == ev.current && matches!(ev.key, Some(Key::Enter | Key::Space)) {
 			ev.prevent();
 			ev.stop();
-			action(dt);
+			with_front(doc, |ui, dt| action(ui, dt));
 		}
 	});
 }
 
 /// A section's head line container.
-fn el_head(ui: &mut Ui<Front>, parent: NodeId) -> NodeId {
+fn el_head(ui: &mut Document, parent: NodeId) -> NodeId {
 	el(ui, parent, Tag::Div, "dt-st-head")
 }
 
@@ -815,7 +891,7 @@ const fn status_class(status: Status) -> &'static str {
 
 /// A declaration row (and its longhands when `open`).
 fn build_row(
-	ui: &mut Ui<Front>,
+	ui: &mut Document,
 	parent: NodeId,
 	sec: usize,
 	index: usize,
@@ -848,7 +924,7 @@ fn build_row(
 		ui.set_attr(chk, "aria-label", label.clone());
 		ui.set_attr(chk, "title", label);
 		let (block, on) = (block.clone(), !d.enabled);
-		on_press(ui, chk, move |dt| {
+		on_press(ui, chk, move |_, dt| {
 			dt.send(Top::Styles(Request::Toggle { block: block.clone(), index, on }));
 		});
 	} else {
@@ -863,16 +939,16 @@ fn build_row(
 		let label = stencil_i18n::tr!("inspect.styles.longhands", property = &d.name);
 		ui.set_attr(tw, "aria-label", label.clone());
 		ui.set_attr(tw, "title", label);
-		ui!(ui, tw => <i:chev-r/>);
+		decorative_icon(ui, Icon::ChevR, tw);
 		if let Some(block) = block {
 			let key = (block.clone(), index);
-			on_press(ui, tw, move |dt| {
+			on_press(ui, tw, move |ui, dt| {
 				let panel = &mut dt.panels.styles;
 				if !panel.expanded.remove(&key) {
 					panel.expanded.insert(key.clone());
 				}
 				panel.seen = None;
-				render_styles(dt);
+				render_styles(ui, dt);
 			});
 		}
 	}
@@ -894,13 +970,13 @@ fn build_row(
 			"aria-label",
 			stencil_i18n::tr!("inspect.styles.invalid_property_or_value"),
 		);
-		ui!(ui, warn => <i:warn/>);
+		decorative_icon(ui, Icon::Warn, warn);
 	}
 	if block.is_some() {
 		ui.add_class(name, "edit");
 		ui.add_class(value, "edit");
-		on_press(ui, name, move |dt| begin(dt, sec, index, Field::Name));
-		on_press(ui, value, move |dt| begin(dt, sec, index, Field::Value));
+		on_press(ui, name, move |ui, dt| begin(ui, dt, sec, index, Field::Name));
+		on_press(ui, value, move |ui, dt| begin(ui, dt, sec, index, Field::Value));
 	}
 	if open {
 		let long = el(ui, parent, Tag::Div, "dt-st-long");
@@ -919,7 +995,7 @@ fn build_row(
 
 /// Fills a value element: its text, with a swatch before each color (that
 /// edits declaration `edit` when given).
-fn fill_value(ui: &mut Ui<Front>, node: NodeId, value: &str, edit: Option<(usize, usize)>) {
+fn fill_value(ui: &mut Document, node: NodeId, value: &str, edit: Option<(usize, usize)>) {
 	let mut at = 0;
 	for (range, color) in colors(value) {
 		if range.start > at {
@@ -938,12 +1014,15 @@ fn fill_value(ui: &mut Ui<Front>, node: NodeId, value: &str, edit: Option<(usize
 				stencil_i18n::tr!("inspect.styles.open_color_picker_click_to_change_format"),
 			);
 			let at = range.clone();
-			ui.on(sw, EventKind::Click, move |dt: &mut Front, ev| {
+			ui.on(sw, EventKind::Click, move |doc, ev| {
 				ev.stop();
-				swatch(dt, sec, index, at.clone(), color, ev.mods.shift, ev.current);
+				let shift = ev.mods.shift;
+				let current = ev.current;
+				let at = at.clone();
+				with_front(doc, |ui, dt| swatch(ui, dt, sec, index, at, color, shift, current));
 			});
 			let at = range.clone();
-			keyable(ui, sw, move |dt| swatch(dt, sec, index, at.clone(), color, false, sw));
+			keyable(ui, sw, move |ui, dt| swatch(ui, dt, sec, index, at.clone(), color, false, sw));
 		}
 		ui.append_text(node, text);
 		at = range.end;
@@ -1075,8 +1154,10 @@ fn trim_f64(v: f64, places: usize) -> String {
 
 /// A swatch press: ⇧ cycles the color's format, else the color picker
 /// opens under the swatch.
+#[allow(clippy::too_many_arguments)]
 fn swatch(
-	dt: &mut Front,
+	ui: &mut Document,
+	dt: &mut FrontState,
 	sec: usize,
 	index: usize,
 	range: Range<usize>,
@@ -1102,28 +1183,31 @@ fn swatch(
 		return;
 	}
 	if let Some(picker) = dt.panels.styles.color_picker.take() {
-		picker.close(&mut dt.ui);
+		picker.close(ui);
 	}
-	let picker = ColorPicker::<Front>::default()
+	let picker = ColorPicker::<()>::default()
 		.value(Some(hex(color)))
-		.on_pick(move |dt, picked| {
-			let Some(picked) = picked else { return };
-			let Some((block, d)) = decl(dt, sec, index) else {
-				return;
-			};
-			if d.value.get(range.clone()).is_none() {
-				return;
-			}
-			let value = format!("{}{picked}{}", &d.value[..range.start], &d.value[range.end..]);
-			let text = declaration(&d.name, &value, d.important);
-			dt.send(Top::Styles(Request::Set { block, index, text }));
+		.on_pick(move |doc, picked| {
+			let Some(picked) = picked.clone() else { return };
+			let range = range.clone();
+			with_front(doc, |_, dt| {
+				let Some((block, d)) = decl(dt, sec, index) else {
+					return;
+				};
+				if d.value.get(range.clone()).is_none() {
+					return;
+				}
+				let value = format!("{}{picked}{}", &d.value[..range.start], &d.value[range.end..]);
+				let text = declaration(&d.name, &value, d.important);
+				dt.send(Top::Styles(Request::Set { block, index, text }));
+			});
 		})
-		.open_below(&mut dt.ui, anchor);
-	dt.panels.styles.color_picker = Some(picker);
+		.open_below(ui, anchor);
+	dt.panels.styles.color_picker = picker;
 }
 
 /// Section `sec`'s block and declaration `index`, as rendered.
-fn decl(dt: &Front, sec: usize, index: usize) -> Option<(BlockRef, Decl)> {
+fn decl(dt: &FrontState, sec: usize, index: usize) -> Option<(BlockRef, Decl)> {
 	let section = section(&dt.panels.styles, sec)?;
 	Some((section.block.clone()?, section.decls.get(index)?.clone()))
 }
@@ -1145,19 +1229,18 @@ fn shown(panel: &Panel, sec: usize) -> Option<&Shown> {
 }
 
 /// The filter changed.
-fn filter_changed(dt: &mut Front) {
-	let text = dt
-		.ui
+fn filter_changed(ui: &mut Document, dt: &mut FrontState) {
+	let text = ui
 		.input_value(dt.panels.styles.filter)
 		.trim()
 		.to_ascii_lowercase();
 	dt.panels.styles.filter_text = text;
 	dt.panels.styles.seen = None;
-	render_styles(dt);
+	render_styles(ui, dt);
 }
 
 /// Opens or closes the `:hov` (`hov`) or `.cls` panel (one at a time).
-fn toggle_pane(dt: &mut Front, hov: bool) {
+fn toggle_pane(ui: &mut Document, dt: &FrontState, hov: bool) {
 	let panel = &dt.panels.styles;
 	let (pane, other, button, other_button) = if hov {
 		(panel.hov, panel.cls, panel.hov_button, panel.cls_button)
@@ -1165,7 +1248,6 @@ fn toggle_pane(dt: &mut Front, hov: bool) {
 		(panel.cls, panel.hov, panel.cls_button, panel.hov_button)
 	};
 	let class_input = panel.class_input;
-	let ui = &mut dt.ui;
 	let open = ui.attr(pane, "hidden").is_some();
 	if open {
 		ui.remove_attr(pane, "hidden");
@@ -1183,13 +1265,13 @@ fn toggle_pane(dt: &mut Front, hov: bool) {
 }
 
 /// ⏎ in the add-class field adds its classes to the element.
-fn add_class_key(dt: &mut Front, ev: &mut Event) {
+fn add_class_key(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
 	if ev.key != Some(Key::Enter) {
 		return;
 	}
 	ev.prevent();
 	let input = dt.panels.styles.class_input;
-	let text = dt.ui.input_value(input).to_owned();
+	let text = ui.input_value(input).to_owned();
 	let Some(node) = dt.model().styles.node else {
 		return;
 	};
@@ -1199,7 +1281,7 @@ fn add_class_key(dt: &mut Front, ev: &mut Event) {
 			dt.send(Top::Elements(elements::Request::ToggleClass { node, class, on: true }));
 		}
 	}
-	dt.ui.set_input_value(input, "");
+	ui.set_input_value(input, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -1223,9 +1305,9 @@ fn property_names<'a>(registered: &'a [Cow<'static, str>]) -> Vec<&'a str> {
 
 /// Opens an editor on `field` of declaration `index` of section `sec`
 /// (the selector: any index), committing an open one first.
-fn begin(dt: &mut Front, sec: usize, index: usize, field: Field) {
+fn begin(ui: &mut Document, dt: &mut FrontState, sec: usize, index: usize, field: Field) {
 	if dt.panels.styles.editing.is_some() {
-		finish(dt, Move::Close);
+		finish(ui, dt, Move::Close);
 	}
 	let panel = &dt.panels.styles;
 	let Some(section) = section(panel, sec) else {
@@ -1265,7 +1347,7 @@ fn begin(dt: &mut Front, sec: usize, index: usize, field: Field) {
 			(span, d.name.clone(), d.value.clone(), d.important, text)
 		},
 	};
-	let input = open_input(&mut dt.ui, span, &original, field);
+	let input = open_input(ui, span, &original, field);
 	dt.panels.styles.editing = Some(Editing {
 		sec,
 		index,
@@ -1284,9 +1366,9 @@ fn begin(dt: &mut Front, sec: usize, index: usize, field: Field) {
 }
 
 /// Opens an editor for a new declaration at the end of section `sec`.
-fn begin_add(dt: &mut Front, sec: usize) {
+fn begin_add(ui: &mut Document, dt: &mut FrontState, sec: usize) {
 	if dt.panels.styles.editing.is_some() {
-		finish(dt, Move::Close);
+		finish(ui, dt, Move::Close);
 	}
 	let panel = &dt.panels.styles;
 	let Some(section) = section(panel, sec) else {
@@ -1299,7 +1381,6 @@ fn begin_add(dt: &mut Front, sec: usize) {
 	let Some(decls) = shown(panel, sec).and_then(|s| s.decls) else {
 		return;
 	};
-	let ui = &mut dt.ui;
 	let row = el(ui, decls, Tag::Div, "dt-st-decl new");
 	el(ui, row, Tag::Span, "dt-st-gap");
 	el(ui, row, Tag::Span, "dt-st-tw none");
@@ -1324,7 +1405,7 @@ fn begin_add(dt: &mut Front, sec: usize) {
 
 /// A text field over `span` (hidden meanwhile) holding `text`, focused and
 /// selected.
-fn open_input(ui: &mut Ui<Front>, span: NodeId, text: &str, field: Field) -> NodeId {
+fn open_input(ui: &mut Document, span: NodeId, text: &str, field: Field) -> NodeId {
 	let class = match field {
 		Field::Name => "dt-st-in name",
 		Field::Value => "dt-st-in value",
@@ -1336,22 +1417,24 @@ fn open_input(ui: &mut Ui<Front>, span: NodeId, text: &str, field: Field) -> Nod
 		Field::Selector => stencil_i18n::tr!("inspect.styles.selector"),
 	};
 	let parent = ui.parent(span).expect("editor anchor has a parent");
-	let input = Component::mount(
-		InlineEdit::<Front>::default()
-			.value(text)
-			.class(class)
-			.label(label)
-			.on_input(|dt, _| {
-				if let Some(input) = dt.panels.styles.editing.as_ref().map(|e| e.input) {
-					editor_input(dt, input);
-				}
-			})
-			.on_key(editor_key)
-			.on_commit(|dt, _| finish(dt, Move::Close)),
-		ui,
-		parent,
-	)
-	.input;
+	let input = InlineEdit::<()>::default()
+		.value(text)
+		.class(class)
+		.label(label)
+		.render(ui, parent)
+		.input;
+	ui.on(input, EventKind::Input, |doc, ev| {
+		let current = ev.current;
+		with_front(doc, |ui, dt| editor_input(ui, dt, current));
+	});
+	ui.on(input, EventKind::KeyDown, |doc, ev| {
+		with_front(doc, |ui, dt| {
+			editor_key(ui, dt, ev);
+		});
+	});
+	ui.on(input, EventKind::Blur, |doc, _| {
+		with_front(doc, |ui, dt| finish(ui, dt, Move::Close));
+	});
 	ui.insert_before(parent, input, Some(span));
 	ui.set_attr(input, "autocomplete", "off");
 	ui.set_attr(input, "size", (text.chars().count().max(1) + 1).to_string());
@@ -1360,7 +1443,7 @@ fn open_input(ui: &mut Ui<Front>, span: NodeId, text: &str, field: Field) -> Nod
 }
 
 /// Keys in an editor.
-fn editor_key(dt: &mut Front, ev: &mut Event) -> bool {
+fn editor_key(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) -> bool {
 	let Some(e) = &dt.panels.styles.editing else {
 		return false;
 	};
@@ -1372,25 +1455,25 @@ fn editor_key(dt: &mut Front, ev: &mut Event) -> bool {
 	let mods = ev.mods;
 	match ev.key {
 		Some(Key::Enter) => {
-			accept_suggestion(dt);
+			accept_suggestion(ui, dt);
 			let new_name = dt
 				.panels
 				.styles
 				.editing
 				.as_ref()
 				.is_some_and(|e| e.row.is_some() && e.field == Field::Name);
-			finish(dt, if new_name { Move::Next } else { Move::Close });
+			finish(ui, dt, if new_name { Move::Next } else { Move::Close });
 		},
-		Some(Key::Escape) => cancel(dt),
+		Some(Key::Escape) => cancel(ui, dt),
 		Some(Key::Tab) => {
 			if !mods.shift {
-				accept_suggestion(dt);
+				accept_suggestion(ui, dt);
 			}
-			finish(dt, if mods.shift { Move::Prev } else { Move::Next });
+			finish(ui, dt, if mods.shift { Move::Prev } else { Move::Next });
 		},
 		Some(Key::Up | Key::Down) if suggesting => {
 			let down = ev.key == Some(Key::Down);
-			move_suggestion(dt, down);
+			move_suggestion(ui, dt, down);
 		},
 		Some(Key::Up | Key::Down) if field == Field::Value => {
 			let step = if mods.shift {
@@ -1401,7 +1484,7 @@ fn editor_key(dt: &mut Front, ev: &mut Event) -> bool {
 				1.0
 			};
 			let up = ev.key == Some(Key::Up);
-			step_number(dt, if up { step } else { -step });
+			step_number(ui, dt, if up { step } else { -step });
 		},
 		_ => return false,
 	}
@@ -1411,16 +1494,16 @@ fn editor_key(dt: &mut Front, ev: &mut Event) -> bool {
 }
 
 /// Text typed into an editor: name fields complete.
-fn editor_input(dt: &mut Front, input: NodeId) {
+fn editor_input(ui: &mut Document, dt: &mut FrontState, input: NodeId) {
 	let Some(e) = &dt.panels.styles.editing else {
 		return;
 	};
 	if e.input != input {
 		return;
 	}
-	let text = dt.ui.input_value(input).to_owned();
+	let text = ui.input_value(input).to_owned();
 	let len = text.chars().count().max(1) + 1;
-	dt.ui.set_attr(input, "size", len.to_string());
+	ui.set_attr(input, "size", len.to_string());
 	if e.field != Field::Name {
 		return;
 	}
@@ -1441,7 +1524,6 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 			.map(str::to_owned)
 			.collect()
 	};
-	let ui = &mut dt.ui;
 	let Some(e) = &mut dt.panels.styles.editing else {
 		return;
 	};
@@ -1455,36 +1537,42 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 		.iter()
 		.map(|label| ListboxRow { label: label.clone(), ..Default::default() })
 		.collect();
-	let caret = ui.rect(e.input);
-	let mut popup = Completion::mount_capped(
+	let caret = ui.rect(e.input).raw();
+	let popup = Completion::mount_with_pointer(
 		ui,
 		"dt-st-sug",
 		&stencil_i18n::tr!("inspect.styles.property_names"),
 		&rows,
 		caret,
 		SUGGESTIONS,
-		|dt: &mut Front, i| {
-			if let Some(s) = dt
-				.panels
-				.styles
-				.editing
-				.as_mut()
-				.and_then(|e| e.suggest.as_mut())
-			{
-				s.popup.select(&mut dt.ui, i, ListboxReveal::Nearest);
-			}
-			accept_suggestion(dt);
-			finish(dt, Move::Next);
-		},
-		|_dt: &mut Front, _| {},
+		CompletionPointer::KeepFocus,
+		// ↑↓ alone move the highlight; a click takes its row.
+		CompletionHover::Ignore,
 	);
+	ui.on_action(popup.root(), |doc, action: &ListboxAction| {
+		if let ListboxAction::Activate(i, _) = *action {
+			with_front(doc, |ui, dt| {
+				if let Some(s) = dt
+					.panels
+					.styles
+					.editing
+					.as_ref()
+					.and_then(|e| e.suggest.as_ref())
+				{
+					s.popup.select(ui, i, ListboxReveal::Nearest);
+				}
+				accept_suggestion(ui, dt);
+				finish(ui, dt, Move::Next);
+			});
+		}
+		true
+	});
 	popup.attach_anchor(ui, e.input);
 	e.suggest = Some(Suggest { popup, items });
 }
 
 /// Moves the highlighted completion.
-fn move_suggestion(dt: &mut Front, down: bool) {
-	let ui = &mut dt.ui;
+fn move_suggestion(ui: &mut Document, dt: &mut FrontState, down: bool) {
 	let Some(s) = dt
 		.panels
 		.styles
@@ -1494,18 +1582,17 @@ fn move_suggestion(dt: &mut Front, down: bool) {
 	else {
 		return;
 	};
-	let next = s.popup.step_to(if down { 1 } else { -1 });
+	let next = s.popup.step_to(ui, if down { 1 } else { -1 });
 	s.popup.select(ui, next, ListboxReveal::Nearest);
 }
 
 /// Puts the highlighted completion into the name field.
-fn accept_suggestion(dt: &mut Front) {
-	let ui = &mut dt.ui;
+fn accept_suggestion(ui: &mut Document, dt: &mut FrontState) {
 	let Some(e) = dt.panels.styles.editing.as_mut() else {
 		return;
 	};
 	let Some(s) = e.suggest.take() else { return };
-	let pick = s.popup.sel();
+	let pick = s.popup.sel(ui);
 	s.popup.remove(ui);
 	if let Some(item) = s.items.get(pick) {
 		ui.set_input_value(e.input, item);
@@ -1514,13 +1601,13 @@ fn accept_suggestion(dt: &mut Front) {
 
 /// ↑↓ in a value: steps the number at the caret (else the first) and
 /// previews the declaration live.
-fn step_number(dt: &mut Front, by: f64) {
+fn step_number(ui: &mut Document, dt: &mut FrontState, by: f64) {
 	let Some(e) = &dt.panels.styles.editing else {
 		return;
 	};
 	let input = e.input;
-	let text = dt.ui.input_value(input).to_owned();
-	let caret = dt.ui.node(input).input().caret();
+	let text = ui.input_value(input).to_owned();
+	let caret = ui.node(input).input().caret();
 	let Some((range, number)) = number_at(&text, caret) else {
 		return;
 	};
@@ -1534,9 +1621,8 @@ fn step_number(dt: &mut Front, by: f64) {
 	};
 	let stepped = trim_f64(number + by, places);
 	let value = format!("{}{stepped}{}", &text[..range.start], &text[range.end..]);
-	dt.ui.set_input_value(input, &value);
-	dt.ui
-		.select_input_range(input, range.start, range.start + stepped.len());
+	ui.set_input_value(input, &value);
+	ui.select_input_range(input, range.start, range.start + stepped.len());
 	let Some(e) = &mut dt.panels.styles.editing else {
 		return;
 	};
@@ -1593,23 +1679,23 @@ fn number_at(text: &str, caret: usize) -> Option<(Range<usize>, f64)> {
 }
 
 /// Commits the open editor and moves as `mv` says.
-fn finish(dt: &mut Front, mv: Move) {
+fn finish(ui: &mut Document, dt: &mut FrontState, mv: Move) {
 	let Some(e) = dt.panels.styles.editing.take() else {
 		return;
 	};
-	let text = dt.ui.input_value(e.input).trim().to_owned();
-	close_input(dt, &e);
+	let text = ui.input_value(e.input).trim().to_owned();
+	close_input(ui, &e);
 	match e.field {
 		Field::Selector => {
 			if !text.is_empty() && text != e.original {
 				dt.send(Top::Styles(Request::Selector { block: e.block.clone(), text }));
 			}
 			match mv {
-				Move::Next => begin(dt, e.sec, 0, Field::Name),
+				Move::Next => begin(ui, dt, e.sec, 0, Field::Name),
 				Move::Prev | Move::Close => {},
 			}
 		},
-		Field::Name | Field::Value if e.row.is_some() => finish_new(dt, e, text, mv),
+		Field::Name | Field::Value if e.row.is_some() => finish_new(ui, dt, e, text, mv),
 		Field::Name | Field::Value => {
 			let (mut name, mut value, mut important) = (e.name.clone(), e.value.clone(), e.important);
 			if e.field == Field::Name {
@@ -1634,7 +1720,7 @@ fn finish(dt: &mut Front, mv: Move) {
 					declaration(&name, &value, important)
 				};
 				if let Some(span) = e.hidden {
-					dt.ui.set_text(
+					ui.set_text(
 						span,
 						if e.field == Field::Name {
 							&name
@@ -1648,28 +1734,30 @@ fn finish(dt: &mut Front, mv: Move) {
 			let count = section(&dt.panels.styles, e.sec).map_or_default(|s| s.decls.len());
 			match (mv, e.field) {
 				(Move::Close, _) => {},
-				(Move::Next, Field::Name) => begin(dt, e.sec, e.index, Field::Value),
-				(Move::Next, _) if e.index + 1 < count => begin(dt, e.sec, e.index + 1, Field::Name),
-				(Move::Next, _) => begin_add(dt, e.sec),
-				(Move::Prev, Field::Value) => begin(dt, e.sec, e.index, Field::Name),
-				(Move::Prev, _) if e.index > 0 => begin(dt, e.sec, e.index - 1, Field::Value),
-				(Move::Prev, _) => begin(dt, e.sec, 0, Field::Selector),
+				(Move::Next, Field::Name) => begin(ui, dt, e.sec, e.index, Field::Value),
+				(Move::Next, _) if e.index + 1 < count => {
+					begin(ui, dt, e.sec, e.index + 1, Field::Name);
+				},
+				(Move::Next, _) => begin_add(ui, dt, e.sec),
+				(Move::Prev, Field::Value) => begin(ui, dt, e.sec, e.index, Field::Name),
+				(Move::Prev, _) if e.index > 0 => begin(ui, dt, e.sec, e.index - 1, Field::Value),
+				(Move::Prev, _) => begin(ui, dt, e.sec, 0, Field::Selector),
 			}
 		},
 	}
 	if dt.panels.styles.editing.is_none() && dt.panels.styles.deferred {
-		render_styles(dt);
+		render_styles(ui, dt);
 	}
 }
 
 /// Commits a new declaration's editor: its name moves on to its value, its
 /// value adds the declaration.
-fn finish_new(dt: &mut Front, e: Editing, text: String, mv: Move) {
+fn finish_new(ui: &mut Document, dt: &mut FrontState, e: Editing, text: String, mv: Move) {
 	let row = e.row.expect("a new declaration's row");
 	if e.field == Field::Name {
 		if let Some((name, value)) = text.split_once(':') {
 			let (value, important) = strip_important(value.trim().trim_end_matches(';').trim_end());
-			dt.ui.remove(row);
+			ui.remove(row);
 			if !name.trim().is_empty() && !value.is_empty() {
 				let text = declaration(name.trim(), value, important);
 				dt.send(Top::Styles(Request::Add { block: e.block.clone(), index: e.index, text }));
@@ -1677,11 +1765,10 @@ fn finish_new(dt: &mut Front, e: Editing, text: String, mv: Move) {
 			return;
 		}
 		if text.is_empty() || mv == Move::Prev || mv == Move::Close && text.is_empty() {
-			dt.ui.remove(row);
+			ui.remove(row);
 			return;
 		}
 		// The name stays as text; the value gets the editor.
-		let ui = &mut dt.ui;
 		let shown_name = row_child(ui, row, "dt-st-name");
 		if let Some(name) = shown_name {
 			ui.remove_class(name, "hid");
@@ -1693,20 +1780,20 @@ fn finish_new(dt: &mut Front, e: Editing, text: String, mv: Move) {
 		dt.panels.styles.editing = Some(Editing { field: Field::Value, input, name: text, ..e });
 		return;
 	}
-	dt.ui.remove(row);
+	ui.remove(row);
 	let (value, important) = strip_important(text.trim_end_matches(';').trim_end());
 	if !value.is_empty() && !e.name.is_empty() {
 		let text = declaration(&e.name, value, important);
 		dt.send(Top::Styles(Request::Add { block: e.block.clone(), index: e.index, text }));
 		if mv == Move::Next {
 			// Chrome goes on to another new declaration.
-			begin_add(dt, e.sec);
+			begin_add(ui, dt, e.sec);
 		}
 	}
 }
 
 /// The first child of `row` with `class`.
-fn row_child(ui: &Ui<Front>, row: NodeId, class: &str) -> Option<NodeId> {
+fn row_child(ui: &Document, row: NodeId, class: &str) -> Option<NodeId> {
 	ui.children(row)
 		.iter()
 		.copied()
@@ -1714,8 +1801,7 @@ fn row_child(ui: &Ui<Front>, row: NodeId, class: &str) -> Option<NodeId> {
 }
 
 /// Removes an editor's field (and completions), showing what it hid.
-fn close_input(dt: &mut Front, e: &Editing) {
-	let ui = &mut dt.ui;
+fn close_input(ui: &mut Document, e: &Editing) {
 	if let Some(s) = &e.suggest {
 		ui.remove(s.popup.root());
 	}
@@ -1727,28 +1813,28 @@ fn close_input(dt: &mut Front, e: &Editing) {
 
 /// Closes overlays that are mounted outside the Styles pane before it is
 /// replaced.
-pub(crate) fn close_for_locale(dt: &mut Front) {
+pub(crate) fn close_for_locale(ui: &mut Document, dt: &mut FrontState) {
 	if let Some(picker) = dt.panels.styles.color_picker.take() {
-		picker.close(&mut dt.ui);
+		picker.close(ui);
 	}
-	cancel(dt);
+	cancel(ui, dt);
 }
 
 /// Esc: closes the editor without committing, undoing a live preview.
-fn cancel(dt: &mut Front) {
+fn cancel(ui: &mut Document, dt: &mut FrontState) {
 	let Some(e) = dt.panels.styles.editing.take() else {
 		return;
 	};
-	close_input(dt, &e);
+	close_input(ui, &e);
 	if let Some(row) = e.row {
-		dt.ui.remove(row);
+		ui.remove(row);
 	}
 	if e.previewed {
 		let text = declaration(&e.name, &e.value, e.important);
 		dt.send(Top::Styles(Request::Set { block: e.block, index: e.index, text }));
 	}
 	if dt.panels.styles.deferred {
-		render_styles(dt);
+		render_styles(ui, dt);
 	}
 }
 
@@ -1757,19 +1843,18 @@ fn cancel(dt: &mut Front) {
 // ---------------------------------------------------------------------------
 
 /// The Computed filter changed.
-fn computed_filter_changed(dt: &mut Front) {
-	let text = dt
-		.ui
+fn computed_filter_changed(ui: &mut Document, dt: &mut FrontState) {
+	let text = ui
 		.input_value(dt.panels.styles.c_filter)
 		.trim()
 		.to_ascii_lowercase();
 	dt.panels.styles.c_filter_text = text;
 	dt.panels.styles.c_seen = None;
-	render_computed(dt);
+	render_computed(ui, dt);
 }
 
 /// Renders the Computed pane.
-fn render_computed(dt: &mut Front) {
+fn render_computed(ui: &mut Document, dt: &mut FrontState) {
 	let version = dt.model().styles.version;
 	if dt.panels.styles.c_seen == Some(version) {
 		return;
@@ -1779,15 +1864,31 @@ fn render_computed(dt: &mut Front) {
 		let model = dt.model();
 		(model.styles.node, model.styles.computed.clone(), model.styles.boxes.clone())
 	};
-	let Front { ui, panels, .. } = dt;
-	let panel = &mut panels.styles;
+	let panel = &mut dt.panels.styles;
 	ui.toggle_class(panel.c_empty, "hid", node.is_some());
 	panel.c_all.set_state(ui, panel.show_all);
 	if !panel.c_box_drawn || panel.c_box_shown != boxes {
-		ui.clear_children(panel.c_box);
-		if let Some(b) = &boxes {
-			build_box(ui, panel.c_box, b);
-		}
+		let items: Vec<_> = boxes
+			.as_ref()
+			.map(|b| (panel.c_box, 0u8, b))
+			.into_iter()
+			.collect();
+		ui.reconcile_children(
+			panel.c_box,
+			items,
+			|doc, parent, _, b| {
+				let wrap = doc.create(Tag::Div);
+				doc.append(parent, wrap);
+				build_box(doc, wrap, b);
+				wrap
+			},
+			|doc, wrap, _, b| {
+				for child in doc.children(wrap).to_vec() {
+					doc.remove(child);
+				}
+				build_box(doc, wrap, b);
+			},
+		);
 		ui.toggle_class(panel.c_box, "hid", boxes.is_none());
 		panel.c_box_shown = boxes;
 		panel.c_box_drawn = true;
@@ -1811,14 +1912,13 @@ fn render_computed(dt: &mut Front) {
 		if panel.c_rows.get(i).is_some_and(|r| r.data == data) {
 			continue;
 		}
-		let row = if let Some(r) = panel.c_rows.get(i) {
-			ui.clear_children(r.el);
-			r.el
+		let row = ui.create(Tag::Div);
+		if let Some(r) = panel.c_rows.get(i) {
+			ui.insert_before(panel.c_list, row, Some(r.el));
+			ui.remove(r.el);
 		} else {
-			let row = ui.create(Tag::Div);
 			ui.append(panel.c_list, row);
-			row
-		};
+		}
 		build_computed_row(ui, row, &data.0, data.1);
 		if i < panel.c_rows.len() {
 			panel.c_rows[i] = ComputedRow { data, el: row };
@@ -1832,7 +1932,7 @@ fn render_computed(dt: &mut Front) {
 }
 
 /// Fills a Computed row.
-fn build_computed_row(ui: &mut Ui<Front>, row: NodeId, c: &Computed, open: bool) {
+fn build_computed_row(ui: &mut Document, row: NodeId, c: &Computed, open: bool) {
 	let class = match (c.declared, open) {
 		(true, true) => "dt-cp-row open",
 		(true, false) => "dt-cp-row",
@@ -1859,15 +1959,17 @@ fn build_computed_row(ui: &mut Ui<Front>, row: NodeId, c: &Computed, open: bool)
 		let label = stencil_i18n::tr!("inspect.styles.setting_declarations", property = name);
 		ui.set_attr(tw, "aria-label", label.clone());
 		ui.set_attr(tw, "title", label);
-		ui!(ui, tw => <i:chev-r/>);
+		decorative_icon(ui, Icon::ChevR, tw);
 		let property = c.property.clone();
-		ui.on(line, EventKind::Click, move |dt: &mut Front, _| {
-			let panel = &mut dt.panels.styles;
-			if !panel.c_open.remove(&property) {
-				panel.c_open.insert(property.clone());
-			}
-			panel.c_seen = None;
-			render_computed(dt);
+		ui.on(line, EventKind::Click, move |doc, _| {
+			with_front(doc, |ui, dt| {
+				let panel = &mut dt.panels.styles;
+				if !panel.c_open.remove(&property) {
+					panel.c_open.insert(property.clone());
+				}
+				panel.c_seen = None;
+				render_computed(ui, dt);
+			});
 		});
 	}
 	text_el(ui, line, Tag::Span, "dt-st-name", name);
@@ -1919,9 +2021,9 @@ fn build_computed_row(ui: &mut Ui<Front>, row: NodeId, c: &Computed, open: bool)
 				),
 			);
 			let (sheet, l, col) = (t.sheet.clone(), t.line, t.column);
-			ui.on(link, EventKind::Click, move |dt: &mut Front, ev| {
+			ui.on(link, EventKind::Click, move |doc, ev| {
 				ev.stop();
-				dt.reveal_source(&sheet, l, col);
+				with_front(doc, |ui, dt| dt.reveal_source(ui, &sheet, l, col));
 			});
 		}
 	}
@@ -1937,7 +2039,7 @@ fn side(v: f32) -> String {
 }
 
 /// Builds Chrome's box-model diagram into `host`.
-fn build_box(ui: &mut Ui<Front>, host: NodeId, b: &BoxModel) {
+fn build_box(ui: &mut Document, host: NodeId, b: &BoxModel) {
 	let mut slot = host;
 	if let Some((position, offsets)) = &b.position {
 		let text = offsets
@@ -1987,7 +2089,7 @@ fn build_box(ui: &mut Ui<Front>, host: NodeId, b: &BoxModel) {
 /// One ring of the box-model diagram (`[top, right, bottom, left]`);
 /// returns its middle slot.
 fn ring(
-	ui: &mut Ui<Front>,
+	ui: &mut Document,
 	parent: NodeId,
 	class: &str,
 	label: &str,

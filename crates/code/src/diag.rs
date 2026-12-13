@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use stencil_textbuf::{Bias, ChangeSet};
-use stencil_ui::{Ui, css::Property as P};
+use stencil_ui::css::Property as P;
 
 use crate::{CodeView, Document};
 
@@ -132,9 +132,9 @@ impl CodeView {
 	/// empty clears them): squiggles under their text, and a note with the
 	/// message while the primary caret is in one or the pointer rests on
 	/// it. They follow later edits until the next call.
-	pub fn set_diagnostics<A: 'static>(
+	pub fn set_diagnostics(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		list: Vec<Diagnostic>,
 	) {
@@ -160,9 +160,9 @@ impl CodeView {
 	/// Jumps to the next (`backward == false`, F8) or previous (`true`, ⇧F8)
 	/// diagnostic in the view, wrapping around the ends of the document.
 	/// Returns `true` when the caret moved to a diagnostic.
-	pub fn step_diagnostic<A: 'static>(
+	pub fn step_diagnostic(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		backward: bool,
 	) -> bool {
@@ -195,9 +195,9 @@ impl CodeView {
 
 	/// Moves the primary caret to diagnostic byte `at`, glides scroll to center
 	/// it, flashes its line, and opens its diagnostic note.
-	pub(crate) fn goto_diagnostic<A: 'static>(
+	pub(crate) fn goto_diagnostic(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		at: usize,
 	) -> bool {
@@ -215,9 +215,9 @@ impl CodeView {
 	}
 
 	/// The pointer rests over diagnostic `i` (`None`: over none).
-	pub(crate) fn hover_diagnostic<A: 'static>(
+	pub(crate) fn hover_diagnostic(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		i: Option<usize>,
 	) {
@@ -230,7 +230,7 @@ impl CodeView {
 
 	/// Shows the note of the diagnostic the caret or the pointer is on (or
 	/// none), under the start of its range.
-	pub(crate) fn sync_note<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn sync_note(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let want = if self.carets.focused || self.diags.hover.is_some() {
 			self.diags.shown(self.sels.primary().head)
 		} else {
@@ -251,7 +251,7 @@ impl CodeView {
 	}
 
 	/// Removes the diagnostic note.
-	fn close_note<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn close_note(&mut self, ui: &mut stencil_ui::Document) {
 		if let Some((_, node)) = self.diags.note.take() {
 			ui.remove(node);
 		}
@@ -261,7 +261,7 @@ impl CodeView {
 	/// under the range's last row, or above its first row when the measured
 	/// bubble would overflow the bottom; left-aligned with the range's first
 	/// character and kept inside the view.
-	fn place_note<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	fn place_note(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let _span = tracing::trace_span!("place_note").entered();
 		let (Some((i, node)), Some(m)) = (self.diags.note, self.font.metrics) else {
 			return;
@@ -290,7 +290,7 @@ impl CodeView {
 		let row_h = f64::from(m.h);
 		let (offset, over) = (self.offset(), f64::from(self.scroll.band.over));
 		let row_top = |row: u64| (row as f64).mul_add(row_h, -offset) + over;
-		let size = ui.rect(node);
+		let size = ui.rect(node).raw();
 		// Not laid out yet: assume two rows.
 		let (note_w, note_h) = if size.h > 0.0 {
 			(f64::from(size.w), f64::from(size.h))

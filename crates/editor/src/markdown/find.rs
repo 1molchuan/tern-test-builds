@@ -14,46 +14,31 @@
 use std::ops::Range;
 
 use stencil_code::{
-	Document, Mode,
-	find::{FindDirection, FindOption, FindTarget, Mode as FindMode},
+	Document,
+	find::{FindAction, FindDirection, FindOption, Mode as FindMode},
 	keys::Chord,
 };
 use stencil_markdown::edit::{Node, Selection as TreeSelection};
 use stencil_textbuf::{Rope, Selection};
-use stencil_ui::{Ui, gfx};
+use stencil_ui::{NodeId, gfx};
 
 use super::{
-	MarkdownEditor,
+	MarkdownEditor, MarkdownHandle,
 	a11y::{self, Window},
 	hooks,
 	input::with,
-	overlay,
 };
-use crate::{EditorHost, EditorMut};
 
-/// Rendered Markdown's find bar ([`FindTarget`]): find only, no replace and
-/// no go-to.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct MarkdownFind;
-
-impl<A: EditorHost> FindTarget<A> for MarkdownFind {
-	type Id = u64;
-
-	fn changed(self, app: &mut A, id: u64) {
-		changed(app, id);
+/// Handles a [`FindAction`] emitted from rendered Markdown's [`FindBar`].
+pub(crate) fn on_action(doc: &mut stencil_ui::Document, root: NodeId, action: &FindAction) -> bool {
+	match *action {
+		FindAction::Changed => changed(doc, root),
+		FindAction::Toggle(option) => toggle(doc, root, option),
+		FindAction::Step(direction) => step(doc, root, direction == FindDirection::Previous),
+		FindAction::Close => close(doc, root),
+		_ => return false,
 	}
-
-	fn toggle(self, app: &mut A, id: u64, option: FindOption) {
-		toggle(app, id, option);
-	}
-
-	fn step(self, app: &mut A, id: u64, direction: FindDirection) {
-		step(app, id, direction == FindDirection::Previous);
-	}
-
-	fn close(self, app: &mut A, id: u64) {
-		close(app, id);
-	}
+	true
 }
 
 /// How far past the viewport's first and last positions the marks scan
@@ -92,7 +77,7 @@ impl MarkdownEditor {
 
 	/// Opens the find bar (⌘F), the selection's drawn text (under 256
 	/// bytes, one line) as the query.
-	pub(crate) fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn open_find(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let r = self.drawn_selection();
 		let hay = haystack(&mut self.haystack, &self.editor.state().doc);
 		let seed = (!r.is_empty() && r.len() < 256).then(|| hay.text.text(r.clone()).into_owned());
@@ -103,7 +88,7 @@ impl MarkdownEditor {
 
 	/// ⌘E (Use Selection for Find): the selection's drawn text (or the
 	/// word at the caret) becomes the query; the text keeps focus.
-	pub(crate) fn use_selection_for_find<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn use_selection_for_find(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let r = self.drawn_selection();
 		let hay = haystack(&mut self.haystack, &self.editor.state().doc);
 		let word = stencil_code::select::word_of(&hay.text, Selection::new(r.start, r.end));
@@ -119,18 +104,18 @@ impl MarkdownEditor {
 
 	/// The query or an option changed: a new search, and the first match
 	/// at or after the selection becomes current and selected.
-	pub(crate) fn find_changed<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn find_changed(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let from = self.drawn_selection().start;
 		let hay = haystack(&mut self.haystack, &self.editor.state().doc);
 		match self.find.search(ui, &hay.text, from, doc.waker().clone()) {
 			Some(r) => self.select_match(ui, r),
-			None => overlay::update(self, ui),
+			None => self.dirty = true,
 		}
 	}
 
 	/// ⌘G / ⇧⌘G: the next or previous match (wrapping) becomes current and
 	/// selected.
-	pub(crate) fn find_step<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, back: bool) {
+	pub(crate) fn find_step(&mut self, ui: &mut stencil_ui::Document, doc: &Document, back: bool) {
 		if self.find.is_stale() {
 			self.find_changed(ui, doc);
 		}
@@ -147,15 +132,15 @@ impl MarkdownEditor {
 	}
 
 	/// Closes the find bar (its marks fade); focus returns to the text.
-	pub(crate) fn close_find<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn close_find(&mut self, ui: &mut stencil_ui::Document) {
 		self.find.hide(ui);
 		self.focus(ui);
-		overlay::update(self, ui);
+		self.dirty = true;
 	}
 
 	/// Selects match `r` (drawn text offsets), scrolled into view, and
 	/// moves the bar off it.
-	fn select_match<A: EditorHost>(&mut self, ui: &mut Ui<A>, r: Range<usize>) {
+	fn select_match(&mut self, ui: &mut stencil_ui::Document, r: Range<usize>) {
 		let Some(hay) = &self.haystack else {
 			return;
 		};
@@ -166,25 +151,20 @@ impl MarkdownEditor {
 		let mut tr = state.tr();
 		tr.set_selection(TreeSelection::between(&state.doc, a, h, None));
 		tr.scroll_into_view();
-		let hooks = hooks::<A>(self.id);
+		let hooks = hooks(ui, self.root);
 		self.editor.dispatch(ui, tr, &mut self.kit.views(&hooks));
 		self.settle(ui);
 		self.dirty = true;
 		self.epoch = ui.now;
-		overlay::update(self, ui);
-		let mut rects = Vec::new();
-		self.editor.view().selection_rects(ui, a, h, &mut rects);
-		let at = rects.into_iter().reduce(|all, r| all.union(&r));
-		self.find.avoid(ui, at);
 	}
 }
 
 /// The find marks on screen into `out` (column px, `col` the column's
 /// viewport rect), each with whether it is the current match; none while
 /// the bar shows no marks.
-pub(super) fn marks<A: 'static>(
+pub(super) fn marks(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut stencil_ui::Document,
 	col: gfx::Rect,
 	out: &mut Vec<(gfx::Rect, bool)>,
 ) {
@@ -192,9 +172,8 @@ pub(super) fn marks<A: 'static>(
 	if !ed.find.marks_shown() {
 		return;
 	}
-	ui.flush();
-	let view = ui.rect_now(ed.root);
-	let column = ui.rect_now(ed.editor.root());
+	let view = ui.rect_now(ed.root).raw();
+	let column = ui.rect_now(ed.editor.root()).raw();
 	let size = ed.editor.state().doc.content().size();
 	let x = column.x + 1.0;
 	let first = ed
@@ -213,6 +192,7 @@ pub(super) fn marks<A: 'static>(
 	let hi = (hay.map.at_of(last) + SLACK).min(hay.text.len());
 	ed.find.scan(&hay.text, lo..hi);
 	let current = ed.find.current();
+	let mut at = None;
 	let mut rects = Vec::new();
 	for m in ed.find.visible() {
 		let (Some(a), Some(b)) = (hay.map.pos_at(m.start), hay.map.pos_at(m.end)) else {
@@ -221,59 +201,60 @@ pub(super) fn marks<A: 'static>(
 		rects.clear();
 		ed.editor.view().selection_rects(ui, a, b, &mut rects);
 		let is_current = current.as_ref() == Some(m);
+		if is_current {
+			at = rects.iter().copied().reduce(|all, r| all.union(&r));
+		}
 		out.extend(rects.iter().map(|r| (*r - col.origin(), is_current)));
 	}
+	ed.find.avoid(ui, at);
 }
 
-/// Runs code chord `chord` in block `id`'s rendered Markdown when it is
+/// Runs code chord `chord` in `root`'s rendered Markdown when it is
 /// one of find's (⌘F, ⌘G / ⇧⌘G, Use Selection for Find); whether it ran
-/// (false: another chord, or the block shows another mode).
-pub fn find_chord<A: EditorHost>(app: &mut A, id: u64, chord: Chord) -> bool {
+/// (false: another chord, or the editor is not mounted or hidden).
+pub fn find_chord(ui: &mut stencil_ui::Document, root: NodeId, chord: Chord) -> bool {
 	if !matches!(chord, Chord::Find(_) | Chord::FindStep(_) | Chord::UseSelection) {
 		return false;
 	}
-	let rendered = app
-		.editor(id)
-		.is_some_and(|EditorMut { view, .. }| view.mode() == Mode::Rendered);
-	if !rendered {
+	if ui.has_class(root, "ed-off") || MarkdownHandle::from_root(root).view(ui).is_none() {
 		return false;
 	}
-	let _ = with(app, id, |ed, ui, doc| match chord {
+	let _ = with(ui, root, |ed, ui, doc| match chord {
 		Chord::FindStep(back) => ed.find_step(ui, doc, back),
 		Chord::UseSelection => ed.use_selection_for_find(ui, doc),
 		_ => ed.open_find(ui, doc),
 	});
 	if matches!(chord, Chord::FindStep(_)) {
-		app.selection_changed(id);
+		ui.emit(root, crate::host::EditorAction::SelectionChanged);
 	}
 	true
 }
 
 /// The find bar's query or an option changed.
-pub fn changed<A: EditorHost>(app: &mut A, id: u64) {
-	let _ = with(app, id, |ed, ui, doc| ed.find_changed(ui, doc));
+pub fn changed(ui: &mut stencil_ui::Document, root: NodeId) {
+	let _ = with(ui, root, |ed, ui, doc| ed.find_changed(ui, doc));
 }
 
 /// Toggles an option and searches again using the captured selection.
-pub fn toggle<A: EditorHost>(app: &mut A, id: u64, option: FindOption) {
-	let _ = with(app, id, |ed, ui, doc| {
+pub fn toggle(ui: &mut stencil_ui::Document, root: NodeId, option: FindOption) {
+	let _ = with(ui, root, |ed, ui, doc| {
 		ed.find.flip(ui, option);
 		ed.find_changed(ui, doc);
 	});
 }
 
 /// Steps to the next (`back`: previous) match.
-pub fn step<A: EditorHost>(app: &mut A, id: u64, back: bool) {
-	let _ = with(app, id, |ed, ui, doc| ed.find_step(ui, doc, back));
-	app.selection_changed(id);
+pub fn step(ui: &mut stencil_ui::Document, root: NodeId, back: bool) {
+	let _ = with(ui, root, |ed, ui, doc| ed.find_step(ui, doc, back));
+	ui.emit(root, crate::host::EditorAction::SelectionChanged);
 }
 
 /// Closes the find bar.
-pub fn close<A: EditorHost>(app: &mut A, id: u64) {
-	let _ = with(app, id, |ed, ui, _| ed.close_find(ui));
+pub fn close(ui: &mut stencil_ui::Document, root: NodeId) {
+	let _ = with(ui, root, |ed, ui, _| ed.close_find(ui));
 }
 
 /// Use Selection for Find from the context menu.
-pub fn use_selection<A: EditorHost>(app: &mut A, id: u64) {
-	let _ = with(app, id, |ed, ui, doc| ed.use_selection_for_find(ui, doc));
+pub(crate) fn use_selection(ui: &mut stencil_ui::Document, root: NodeId) {
+	let _ = with(ui, root, |ed, ui, doc| ed.use_selection_for_find(ui, doc));
 }

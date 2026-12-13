@@ -27,14 +27,26 @@
 //! menu nor sends anything. Labels too long for their crumb lose their middle
 //! (`infra-…-eu-west`), cut in [`fit`] from the width the label gets; the
 //! full label is then the crumb's tooltip.
+//!
+//! The fold's layout plan is kit's canonical one ([`stencil_kit::crumb_fold`],
+//! [`stencil_kit::crumb_plan`]), shared with kit's retained
+//! [`stencil_kit::Breadcrumbs`]; the markup stays this kind's wire shape
+//! (`ol > li.bc-it`, the separator inside the item, `bc-*` classes) where kit
+//! draws sibling separators and `part`-exported crumbs, the overflow menu
+//! stays the `menu` kind's popup (not kit's canonical menu), and `max` counts
+//! crumbs with the "…" button drawn in addition (kit counts the button).
 
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
+use stencil_kit::{CrumbLimit, CrumbSlot, crumb_fold, crumb_plan};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{
+	Document, Event, EventKind, NodeId, PointerButton, Tag,
+	top_layer::{InputTrap, LayerTier},
+};
 
 use crate::{
 	icons,
@@ -108,14 +120,11 @@ impl Look {
 /// The crumbs `max` folds out of a trail of `len`: none while it fits (or
 /// without a `max`), else the middle, keeping the first crumb and the last
 /// `max - 1` (with `max` 1, only the last).
+///
+/// The plan is kit's canonical [`stencil_kit::crumb_fold`]; the button is
+/// drawn in addition here, so it does not take one of the `max` places.
 fn collapse(len: usize, max: Option<usize>) -> Range<usize> {
-	match max {
-		Some(max) if max > 0 && len > max => {
-			let head = usize::from(max > 1);
-			head..len - (max - head)
-		},
-		_ => 0..0,
-	}
+	max.map_or(0..0, |max| crumb_fold(len, CrumbLimit::Crumbs(max)))
 }
 
 /// A label drawn, with its full and shown text.
@@ -128,24 +137,30 @@ struct Label {
 	full:  String,
 	/// What it shows (cut in the middle when it did not fit).
 	shown: String,
+	/// Original room and column budget for the cut awaiting measurement.
+	cut:   Option<(f32, usize)>,
 }
 
 /// A breadcrumb's view state.
 #[derive(Default)]
 struct BcState {
+	/// The surface node to remeasure when a proportional cut may still clip.
+	id:       String,
 	/// The `ol.bc-list`.
-	list:   Option<NodeId>,
+	list:     Option<NodeId>,
 	/// What is drawn.
-	shown:  Option<Look>,
+	shown:    Option<Look>,
 	/// The labels drawn, in order.
-	labels: Vec<Label>,
+	labels:   Vec<Label>,
 	/// The pointer's open or close of the fold's menu, until the `open`
 	/// prop changes.
-	local:  Rc<Cell<Option<bool>>>,
+	local:    Rc<Cell<Option<bool>>>,
+	/// Generation counter for `draw`.
+	draw_seq: u64,
 }
 
 /// Builds or patches a `breadcrumb` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first {
 		cx.ui.set_attr(el, "role", "navigation");
@@ -154,11 +169,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		cx.ui.append(el, list);
 		let st = m.state::<BcState>();
 		st.list = Some(list);
+		node.id().clone_into(&mut st.id);
 		let local = Rc::clone(&st.local);
 		bind(cx, node.id(), list, local);
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	// The common props just set (or cleared) `aria-label` from `aria`.
@@ -176,40 +189,44 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if st.shown.as_ref().is_none_or(|s| s.open != look.open) {
 		st.local.set(None);
 	}
+	st.draw_seq = st.draw_seq.wrapping_add(1);
+	let seq = st.draw_seq;
 	let local = Rc::clone(&st.local);
-	st.labels = draw(cx, node.id(), el, list, &look, &local);
+	st.labels = draw(cx, node.id(), el, list, &look, &local, seq);
 	st.shown = Some(look);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 }
 
 /// Draws `look` into `list` (breadcrumb `id`'s) and returns its labels;
 /// the fold's menu shows as `local` (else the `open` prop) says.
-fn draw<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn draw(
+	cx: &mut Cx<'_>,
 	id: &str,
 	el: NodeId,
 	list: NodeId,
 	look: &Look,
 	local: &Rc<Cell<Option<bool>>>,
+	seq: u64,
 ) -> Vec<Label> {
-	let ui = &mut *cx.ui;
-	ui.set_attr(el, "data-variant", if look.path { "path" } else { "chevron" });
-	ui.clear_children(list);
+	cx.ui
+		.set_attr(el, "data-variant", if look.path { "path" } else { "chevron" });
 	let len = look.items.len();
 	let fold = collapse(len, look.max);
 	let mut labels = Vec::with_capacity(len - fold.len());
+	let mut lis = Vec::with_capacity(len - fold.len() + usize::from(!fold.is_empty()));
+	let mut fold_pop = None;
 	let mut first = true;
-	for (i, crumb) in look.items.iter().enumerate() {
-		if fold.contains(&i) {
-			if i == fold.start {
-				let li = item(cx.ui, list, look.path, first);
-				first = false;
-				fold_menu(cx, id, li, look, &look.items[fold.clone()], local);
-			}
+	for slot in crumb_plan(len, fold.clone()) {
+		let CrumbSlot::Crumb(i) = slot else {
+			let li = item_detached(cx.ui, look.path, first);
+			first = false;
+			fold_pop = Some(fold_menu(cx, id, li, look, &look.items[fold.clone()], local));
+			lis.push(li);
 			continue;
-		}
+		};
+		let crumb = &look.items[i];
 		let ui = &mut *cx.ui;
-		let li = item(ui, list, look.path, first);
+		let li = item_detached(ui, look.path, first);
 		first = false;
 		let cur = i + 1 == len;
 		let b = ui.create(Tag::Button);
@@ -241,21 +258,39 @@ fn draw<A: HasUi>(
 			crumb: b,
 			full:  crumb.label.clone(),
 			shown: crumb.label.clone(),
+			cut:   None,
 		});
+		lis.push(li);
+	}
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct ListRow(u64, usize);
+	cx.ui.reconcile_children(
+		list,
+		lis.into_iter()
+			.enumerate()
+			.map(|(i, li)| (list, ListRow(seq, i), li)),
+		|doc, parent, _, &li| {
+			doc.append(parent, li);
+			li
+		},
+		|_, _, _, _| {},
+	);
+	if let Some((li, more, pop, open)) = fold_pop {
+		show(cx.ui, li, Some(pop), more, open, cx.st.host.listens);
 	}
 	labels
 }
 
 /// Fills `li` with the "…" button of breadcrumb `id` and the menu of the
 /// crumbs `hidden` it folds, open as `local` (else `look.open`) says.
-fn fold_menu<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn fold_menu(
+	cx: &mut Cx<'_>,
 	id: &str,
 	li: NodeId,
 	look: &Look,
 	hidden: &[Crumb],
 	local: &Rc<Cell<Option<bool>>>,
-) {
+) -> (NodeId, NodeId, NodeId, bool) {
 	let path = look.path;
 	let ui = &mut *cx.ui;
 	ui.add_class(li, "bc-fold");
@@ -286,44 +321,59 @@ fn fold_menu<A: HasUi>(
 		..menu::Opts::default()
 	};
 	let (bc, picked) = (id.to_owned(), Rc::clone(local));
-	let pick = move |st: &mut State, ui: &mut Ui<A>, item: &str, _| {
+	let pick = move |st: &mut State, ui: &mut Document, item: &str, _| {
 		picked.set(Some(false));
-		show(ui, li, more, false);
+		let pop = ui
+			.children(li)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-menu-pop"));
+		show(ui, li, pop, more, false, false);
 		select(st, &bc, item);
 	};
-	menu::open(cx, li, &items, opts, pick);
+	let pop = menu::open(cx, li, &items, opts, pick);
 	let open = local.get().unwrap_or_else(|| look.open.unwrap_or(false));
-	show(cx.ui, li, more, open);
-	if open && cx.st.host.listens {
-		dismiss(cx.ui, li, more, local);
-	}
-}
-
-/// Closes the open menu of fold `li` on a press outside it and its "…"
-/// button `more`, as the pointer closing it would.
-fn dismiss<A: HasUi>(ui: &mut Ui<A>, li: NodeId, more: NodeId, local: &Rc<Cell<Option<bool>>>) {
-	let local = Rc::clone(local);
-	ui.light_dismiss(li, Some(more), move |app: &mut A| {
-		let ui = app.ui();
-		if ui.contains(li) && ui.has_class(li, "open") {
-			local.set(Some(false));
-			show(ui, li, more, false);
+	let dl = Rc::clone(local);
+	cx.on(pop, EventKind::Dismiss, move |_, ui, ev| {
+		if ev.target != pop {
+			return;
+		}
+		ev.prevent();
+		if ui.has_class(li, "open") {
+			dl.set(Some(false));
+			show(ui, li, Some(pop), more, false, false);
+		} else {
+			ui.hide_top_layer(pop);
 		}
 	});
+	(li, more, pop, open)
 }
 
 /// Opens or closes the menu of fold `li` (its "…" button `more`).
-fn show<A: 'static>(ui: &mut Ui<A>, li: NodeId, more: NodeId, open: bool) {
+fn show(
+	ui: &mut Document,
+	li: NodeId,
+	pop: Option<NodeId>,
+	more: NodeId,
+	open: bool,
+	present: bool,
+) {
 	ui.toggle_class(li, "open", open);
 	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
+	if let Some(pop) = pop {
+		if open && present {
+			ui.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+			ui.set_layer_light_dismiss(pop, Some(more));
+		} else {
+			ui.hide_top_layer(pop);
+		}
+	}
 }
 
-/// Appends an `li.bc-it` to `list`, with a separator before all but the
-/// first.
-fn item<A: 'static>(ui: &mut Ui<A>, list: NodeId, path: bool, first: bool) -> NodeId {
+/// Creates a detached `li.bc-it`, with a separator before all but the first.
+fn item_detached(ui: &mut Document, path: bool, first: bool) -> NodeId {
 	let li = ui.create(Tag::Li);
 	ui.add_class(li, "bc-it");
-	ui.append(list, li);
 	if !first {
 		let sep = span(ui, li, "bc-sep");
 		ui.set_attr(sep, "aria-hidden", "true");
@@ -337,7 +387,7 @@ fn item<A: 'static>(ui: &mut Ui<A>, list: NodeId, path: bool, first: bool) -> No
 }
 
 /// Appends a `span.<class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn span(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -346,7 +396,7 @@ fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 
 /// Handles the trail's clicks: a crumb selects, ⌘ on a linked one opens the
 /// link, "…" opens or closes the menu of folded crumbs.
-fn bind<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, list: NodeId, local: Rc<Cell<Option<bool>>>) {
+fn bind(cx: &mut Cx<'_>, id: &str, list: NodeId, local: Rc<Cell<Option<bool>>>) {
 	// Pointer-only: a press leaves focus (and keys) with the program.
 	cx.on(list, EventKind::PointerDown, |_: &mut State, _ui, ev: &mut Event| {
 		if ev.button == PointerButton::Primary {
@@ -370,10 +420,12 @@ fn bind<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, list: NodeId, local: Rc<Cell<Opt
 				return;
 			}
 			local.set(Some(open));
-			show(ui, li, hit, open);
-			if open {
-				dismiss(ui, li, hit, &local);
-			}
+			let pop = ui
+				.children(li)
+				.iter()
+				.copied()
+				.find(|&c| ui.has_class(c, "sf-menu-pop"));
+			show(ui, li, pop, hit, open, st.host.listens);
 			return;
 		}
 		// ⌘ on a linked crumb: the region opens the link.
@@ -402,8 +454,11 @@ fn select(st: &mut State, id: &str, item: &str) {
 
 /// Shows the full labels again where [`fit`] cut them, so the next layout
 /// measures the width each label wants.
-pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+pub fn unfit(cx: &mut Cx<'_>, m: &mut Mounted) {
 	let st = m.state::<BcState>();
+	if st.labels.iter().any(|l| l.cut.is_some()) {
+		return;
+	}
 	for l in &mut st.labels {
 		if l.shown != l.full {
 			cx.ui.set_text(l.el, &l.full);
@@ -419,62 +474,50 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 /// that fits, then a character less at a time while the cut text still
 /// overflows (sans letters differ in width, so the share alone can clip a
 /// glyph).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
-	/// Most re-measured shortenings per label.
-	const TRIES: usize = 8;
+pub fn fit(cx: &mut Cx<'_>, m: &mut Mounted) {
 	let st = m.state::<BcState>();
-	// Measure every label before cutting any: a cut one gives its room to
-	// the others.
-	let sizes: Vec<(f32, f32)> = st
-		.labels
-		.iter()
-		.map(|l| (cx.ui.client_size(l.el).w, cx.ui.scroll_size(l.el).w))
-		.collect();
-	for (l, (room, natural)) in st.labels.iter_mut().zip(sizes) {
-		if room <= 0.0 || natural <= room + 0.5 {
-			if l.shown != l.full {
-				cx.ui.set_text(l.el, &l.full);
-				l.shown.clone_from(&l.full);
-				cx.ui.remove_attr(l.crumb, "title");
-			}
-			continue;
-		}
-		let full = [Span::plain(&l.full)];
-		let total = text::width(&full).max(1);
-		#[expect(
-			clippy::cast_possible_truncation,
-			clippy::cast_sign_loss,
-			clippy::cast_precision_loss,
-			reason = "a small positive character count"
-		)]
-		let mut cols = ((total as f32) * room / natural).floor().max(2.0) as usize;
-		for _ in 0..TRIES {
-			let shown = text::plain(&text::truncate(&full, cols, Truncate::Middle));
-			if shown != l.shown {
-				cx.ui.set_text(l.el, &shown);
-				l.shown = shown;
-				if cols <= 2 {
-					break;
-				}
-				// The room taken before any cut: a cut label's box shrinks with
-				// its text, so its own width would never be caught up with.
-				cx.ui.flush();
-			} else if cols <= 2 {
-				break;
-			}
+	let measuring = st.labels.iter().any(|l| l.cut.is_some());
+	// Every sibling reads the same layout snapshot. Keep the original room:
+	// a crumb shrinks with its text, giving space to the remaining crumbs.
+	let mut again = false;
+	for l in &mut st.labels {
+		let (room, cols) = if measuring {
+			let Some((room, cols)) = l.cut.take() else {
+				continue;
+			};
 			if cx.ui.scroll_size(l.el).w <= room + 0.5 {
-				break;
+				continue;
 			}
-			cols -= 1;
-		}
-		if cx
-			.ui
-			.attr(l.crumb, "title")
-			.and_then(|v| v.text())
-			.as_deref()
-			!= Some(l.full.as_str())
-		{
+			(room, cols - 1)
+		} else {
+			let room = cx.ui.client_size(l.el).w;
+			let natural = cx.ui.scroll_size(l.el).w;
+			if room <= 0.0 || natural <= room + 0.5 {
+				continue;
+			}
+			let total = text::width(&[Span::plain(&l.full)]).max(1);
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				clippy::cast_precision_loss,
+				reason = "a small positive character count"
+			)]
+			let cols = ((total as f32) * room / natural).floor().max(2.0) as usize;
 			cx.ui.set_attr(l.crumb, "title", l.full.clone());
+			(room, cols)
+		};
+		let full = [Span::plain(&l.full)];
+		let shown = text::plain(&text::truncate(&full, cols, Truncate::Middle));
+		if shown != l.shown {
+			cx.ui.set_text(l.el, &shown);
+			l.shown = shown;
 		}
+		if cols > 2 {
+			l.cut = Some((room, cols));
+			again = true;
+		}
+	}
+	if again {
+		cx.st.refit.push(st.id.clone());
 	}
 }

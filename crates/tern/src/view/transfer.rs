@@ -295,7 +295,7 @@ pub fn upload(
 	);
 	let job = add(app, label, name, reply, None);
 	let tx = app.desktop.transfers.tx.clone();
-	let wake = app.source_wake(super::woken::Source::Upload);
+	let wake = app.service_wake(super::services::Capability::Upload);
 	let spawned =
 		stencil_thread::Builder::new("tern-transfer", stencil_thread::Qos::User).spawn(move || {
 			let tell = |news: News| {
@@ -362,7 +362,7 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 	};
 	let job = add(app, label, name, reply, Some(fetch));
 	let tx = app.desktop.transfers.tx.clone();
-	let wake = app.source_wake(super::woken::Source::Upload);
+	let wake = app.service_wake(super::services::Capability::Upload);
 	let spawned =
 		stencil_thread::Builder::new("tern-transfer", stencil_thread::Qos::User).spawn(move || {
 			let news = match list(&client, &files) {
@@ -700,7 +700,10 @@ fn finished(app: &mut Tern, job: u64) {
 			&tr!("stage.transfer.changes_stay_on_this_device"),
 			&stencil_platform::in_file_manager_label(&tr!("stage.transfer.show")),
 			"",
-			move |app: &mut Tern| app.system.reveal_path(copy.clone()),
+			move |doc| {
+				let copy = copy.clone();
+				super::defer(doc, move |app| app.system.reveal_path(copy));
+			},
 		);
 		return;
 	}
@@ -727,7 +730,10 @@ fn finished(app: &mut Tern, job: u64) {
 		&sub,
 		&stencil_platform::in_file_manager_label(&tr!("stage.transfer.show")),
 		"",
-		move |app: &mut Tern| app.system.reveal_path(first.clone()),
+		move |doc| {
+			let first = first.clone();
+			super::defer(doc, move |app| app.system.reveal_path(first));
+		},
 	);
 }
 

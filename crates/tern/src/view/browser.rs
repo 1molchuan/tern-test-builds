@@ -44,7 +44,6 @@
 
 #[cfg(native)]
 use std::time::Duration;
-use std::{cell::Cell, rc::Rc};
 
 #[cfg(native)]
 use flume::{Receiver, Sender};
@@ -54,17 +53,20 @@ use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_kit::browser::predictions;
 use stencil_kit::{
-	TextField,
-	browser::{BrowserHost, BrowserMut, BrowserPolicy, BrowserView, Page, TabEdit, Tabs, address},
+	FieldAction, TextField,
+	browser::{
+		BROWSER_HOST, Browser, BrowserAction, BrowserPolicy, BrowserView, Page, TabEdit, Tabs,
+		address,
+	},
 };
 use stencil_platform::ShareData;
 use stencil_tern_icons::Icon;
 #[cfg(native)]
 use stencil_thread::{Qos, Wake};
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, Ui,
+	Document, Event, EventKind, NodeId, ScrollPhase, Sheet,
 	css::{Property as P, TransformFn},
-	ui,
+	sheet, ui,
 };
 use stencil_webview::{
 	WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy,
@@ -72,6 +74,8 @@ use stencil_webview::{
 };
 use stencil_window::grammar::Grammar;
 
+#[cfg(native)]
+use super::services::Capability;
 use super::{
 	Tern,
 	commands::Command,
@@ -83,6 +87,9 @@ use crate::{
 	session::{Pane, file::Where},
 	settings::LinkTarget,
 };
+
+const PHONE: Sheet =
+	sheet!("browser-phone.css", "../../styles/browser-phone.css", tokens = "styles/sheets.tokens");
 
 /// Where browser blocks' address fields send what is typed: Google, for
 /// searches and the searches it predicts.
@@ -115,7 +122,7 @@ type Ask = (u64, String, Wake);
 type Answer = (u64, String, Vec<String>);
 
 /// The searches Google predicts for what is typed into address fields
-/// ([`BrowserHost::predict`]).
+/// ([`BrowserAction::Predict`]).
 ///
 /// A worker started on the first ask fetches for the latest text only,
 /// skipping any typed while it waited.
@@ -126,159 +133,173 @@ pub struct Predictions {
 	worker: Option<(Sender<Ask>, Receiver<Answer>)>,
 }
 
-impl BrowserHost for Tern {
-	fn browser(&mut self, id: u64) -> Option<BrowserMut<'_, Self>> {
-		if id == super::quicklook::BLOCK {
-			return super::quicklook::browser(self);
-		}
-		let Self { ui, stage, .. } = self;
-		Some(BrowserMut { ui, view: stage.web_mut(id)? })
-	}
+/// The stage and Quick Look share the window's prediction worker.
+#[cfg(native)]
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Predictions], poll);
+}
 
-	/// Through the window's system integration (a failure becomes a toast).
-	fn open_outside(&mut self, _id: u64, url: &str) {
-		self.system.open_url(url);
+/// Browser view `id`: its block's, or the peek's.
+pub(super) fn web(app: &Tern, id: u64) -> Option<Browser> {
+	if id == super::quicklook::BLOCK {
+		return super::quicklook::browser(app);
 	}
+	app.stage.registered::<Browser>(id).copied()
+}
 
-	/// The session's page takes it, and every window shows it (the shown
-	/// tab's scrolling folds the phone's pill, and a driven block's events
-	/// record it too).
-	fn page_event(&mut self, id: u64, tab: u64, event: &WebEvent) {
-		if let WebEvent::Url(url) = event {
-			navigating(id, url);
-		}
-		// The peek's page is its own.
-		if id == super::quicklook::BLOCK {
-			if let Some(mut view) = self.browser(id) {
-				view.apply(tab, event);
-			}
-			return;
-		}
-		let shown = self
-			.session
-			.pane(id)
-			.and_then(Pane::tabs)
-			.is_some_and(|tabs| tabs.shown_key() == tab);
-		if shown {
-			if let WebEvent::Scrolled { y, down } = *event {
-				scrolled(self, id, y, down);
-			}
-			super::automation::page_event(self, id, event);
-		}
-		if self.session.web_event(id, tab, event) {
-			self.render();
-		}
+/// Runs `f` on browser view `id` with the document.
+pub(super) fn with_web<R>(
+	app: &mut Tern,
+	id: u64,
+	f: impl FnOnce(&mut stencil_ui::Document, &mut BrowserView) -> R,
+) -> Option<R> {
+	web(app, id)?.with(&mut app.ui, f)
+}
+
+/// Has browser view `web`, hosted as `id`, search with Google ([`POLICY`])
+/// and leave what only Tern decides to it ([`act`]).
+pub(super) fn receive(ui: &mut Document, web: Browser, id: u64) {
+	ui.provide(web.root(), POLICY);
+	ui.on_action::<BrowserAction>(web.root(), move |doc, action| {
+		let action = action.clone();
+		super::defer(doc, move |app| act(app, id, &action));
+		true
+	});
+}
+
+/// What browser view `id` leaves to Tern.
+fn act(app: &mut Tern, id: u64, action: &BrowserAction) {
+	match action {
+		// Through the window's system integration (a failure becomes a toast).
+		BrowserAction::OpenOutside(url) => app.system.open_url(url),
+		BrowserAction::Page { tab, event } => page_event(app, id, *tab, event),
+		BrowserAction::Navigate(url) => navigate(app, id, url),
+		BrowserAction::NewWindow { tab, url } => new_window(app, id, *tab, url),
+		BrowserAction::EditTabs(edit) => edit_tabs(app, id, *edit),
+		// The block's website data profiles ([`super::webdata::menu`]).
+		BrowserAction::ProfileMenu(chip) => super::webdata::menu(app, id, *chip),
+		BrowserAction::Inspector(inspector) => inspect_beside(app, id, inspector),
+		// The block's tab thumbnails may be waiting for it.
+		BrowserAction::PageStill => super::thumbs::page_still(app, id),
+		// Loads it on the icon worker ([`super::favicons`]).
+		#[cfg(native)]
+		BrowserAction::FetchIcon(url) => super::favicons::fetch(app, id, url),
+		#[cfg(native)]
+		BrowserAction::Predict(text) => predict(app, id, text),
+		#[cfg(not(native))]
+		BrowserAction::FetchIcon(_) | BrowserAction::Predict(_) => {},
 	}
+}
 
-	/// The session's page goes there, and every window's web view with it
-	/// ([`load`]).
-	fn navigate(&mut self, id: u64, url: &str) {
-		if id == super::quicklook::BLOCK {
-			navigating(id, url);
-			if let Some(mut view) = self.browser(id) {
-				view.navigate(url);
-			}
-			return;
-		}
-		load(self, id, url);
+/// The session's page takes what tab `tab`'s page reported, and every
+/// window shows it (the shown tab's scrolling folds the phone's pill, and a
+/// driven block's events record it too). The peek's page is its own: its
+/// view shows it already.
+fn page_event(app: &mut Tern, id: u64, tab: u64, event: &WebEvent) {
+	if let WebEvent::Url(url) = event {
+		navigating(id, url);
 	}
+	if id == super::quicklook::BLOCK {
+		return;
+	}
+	let shown = app
+		.session
+		.pane(id)
+		.and_then(Pane::tabs)
+		.is_some_and(|tabs| tabs.shown_key() == tab);
+	if shown {
+		if let WebEvent::Scrolled { y, down } = *event {
+			scrolled(app, id, y, down);
+		}
+		super::automation::page_event(app, id, event);
+	}
+	if app.session.web_event(id, tab, event) {
+		app.render();
+	}
+}
 
-	/// A tab right after the opener's in a block with tabs, else a browser
-	/// block beside block `id` (beside its owner when it floats); a block
-	/// scripts drive only reports it.
-	fn new_window(&mut self, id: u64, tab: u64, url: &str) {
-		if super::automation::new_window(self, id, url) {
+/// The session's page goes there, and every window's web view with it
+/// ([`load`]); the peek's own page goes there.
+fn navigate(app: &mut Tern, id: u64, url: &str) {
+	if id == super::quicklook::BLOCK {
+		navigating(id, url);
+		with_web(app, id, |ui, view| view.navigate(ui, url));
+		return;
+	}
+	load(app, id, url);
+}
+
+/// A tab right after the opener's in a block with tabs, else a browser
+/// block beside block `id` (beside its owner when it floats); a block
+/// scripts drive only reports it.
+pub(super) fn new_window(app: &mut Tern, id: u64, tab: u64, url: &str) {
+	if super::automation::new_window(app, id, url) {
+		return;
+	}
+	let tabbed = app
+		.session
+		.pane(id)
+		.and_then(Pane::tabs)
+		.is_some_and(|tabs| tabs.len() > 1);
+	if tabbed && app.session.open_web_tab(id, url, tab) {
+		app.render();
+		return;
+	}
+	// The new window keeps its data in its opener's store.
+	let profile = opener_profile(app, id);
+	// The peek's page opens a browser block beside the block it peeks
+	// from.
+	let id = if id == super::quicklook::BLOCK {
+		let Some(owner) = super::quicklook::owner(app) else {
 			return;
-		}
-		let tabbed = self
-			.session
-			.pane(id)
-			.and_then(Pane::tabs)
-			.is_some_and(|tabs| tabs.len() > 1);
-		if tabbed && self.session.open_web_tab(id, url, tab) {
-			self.render();
-			return;
-		}
-		// The new window keeps its data in its opener's store.
-		let profile = opener_profile(self, id);
-		// The peek's page opens a browser block beside the block it peeks
-		// from.
-		let id = if id == super::quicklook::BLOCK {
-			let Some(owner) = super::quicklook::owner(self) else {
-				return;
-			};
-			super::quicklook::close(self);
-			owner
-		} else {
-			id
 		};
-		open_beside(self, id, url, profile);
-	}
+		super::quicklook::close(app);
+		owner
+	} else {
+		id
+	};
+	open_beside(app, id, url, profile);
+}
 
-	/// The session's tabs take it (every window follows), and the block
-	/// takes focus.
-	fn edit_tabs(&mut self, id: u64, edit: TabEdit) {
-		if id == super::quicklook::BLOCK {
-			if let Some(mut view) = self.browser(id) {
-				view.edit(edit);
-			}
-			return;
-		}
-		if self.session.focus_id() != Some(id) {
-			self.session.focus(id);
-		}
-		self.session.edit_tabs(id, edit);
-		self.render();
+/// The session's tabs take `edit` (every window follows), and the block
+/// takes focus. The peek's view applied it to its own tabs already.
+pub(super) fn edit_tabs(app: &mut Tern, id: u64, edit: TabEdit) {
+	if id == super::quicklook::BLOCK {
+		return;
 	}
-
-	/// The block's website data profiles ([`super::webdata::menu`]).
-	fn profile_menu(&mut self, id: u64, chip: NodeId) {
-		super::webdata::menu(self, id, chip);
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
 	}
+	app.session.edit_tabs(id, edit);
+	app.render();
+}
 
-	/// Its page opens in a browser block beside block `id`; a toast says
-	/// where to inspect it when it has none.
-	fn inspector(&mut self, id: u64, inspector: &WebInspector) {
-		match inspector {
-			WebInspector::Page(url) => {
-				tracing::debug!(id, "browser inspector opening beside");
-				let profile = opener_profile(self, id);
-				open_beside(self, id, url, profile);
-			},
-			// The whole message: it says what to do (the sub-line keeps one
-			// short line).
-			WebInspector::Unavailable(why) => {
-				stencil_kit::toast_level(&mut self.ui, stencil_kit::ToastLevel::Info, why, "");
-			},
-		}
+/// The Web Inspector's page opens in a browser block beside block `id`; a
+/// toast says where to inspect it when it has none.
+fn inspect_beside(app: &mut Tern, id: u64, inspector: &WebInspector) {
+	match inspector {
+		WebInspector::Page(url) => {
+			tracing::debug!(id, "browser inspector opening beside");
+			let profile = opener_profile(app, id);
+			open_beside(app, id, url, profile);
+		},
+		// The whole message: it says what to do (the sub-line keeps one
+		// short line).
+		WebInspector::Unavailable(why) => {
+			stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, why, "");
+		},
 	}
+}
 
-	/// The block's tab thumbnails may be waiting for it.
-	fn page_still(&mut self, id: u64) {
-		super::thumbs::page_still(self, id);
+/// Asks the worker ([`Predictions`]), started now the first time.
+#[cfg(native)]
+fn predict(app: &mut Tern, id: u64, text: &str) {
+	let wake = app.service_wake(Capability::Predictions);
+	if app.predictions.worker.is_none() {
+		app.predictions.worker = start_predicting();
 	}
-
-	/// Google ([`POLICY`]).
-	fn policy(&self) -> BrowserPolicy {
-		POLICY
-	}
-
-	/// Loads it on the icon worker ([`super::favicons`]).
-	#[cfg(native)]
-	fn fetch_icon(&mut self, id: u64, url: &str) {
-		super::favicons::fetch(self, id, url);
-	}
-
-	/// Asks the worker ([`Predictions`]), started now the first time.
-	#[cfg(native)]
-	fn predict(&mut self, id: u64, text: &str) {
-		let wake = self.source_wake(super::woken::Source::Predictions);
-		if self.predictions.worker.is_none() {
-			self.predictions.worker = start_predicting();
-		}
-		if let Some((asks, _)) = &self.predictions.worker {
-			let _ = asks.send((id, text.to_owned(), wake));
-		}
+	if let Some((asks, _)) = &app.predictions.worker {
+		let _ = asks.send((id, text.to_owned(), wake));
 	}
 }
 
@@ -355,15 +376,15 @@ fn predict_fetch(agent: &ureq::Agent, text: &str) -> Result<Vec<String>, ureq::E
 /// Lists the searches the worker predicted under the address fields that
 /// asked (each drops what no longer matches its text).
 #[cfg(native)]
-pub fn poll(app: &mut Tern) {
+fn poll(app: &mut Tern) {
 	while let Some((id, text, queries)) = app
 		.predictions
 		.worker
 		.as_ref()
 		.and_then(|(_, answers)| answers.try_recv().ok())
 	{
-		if let Some(BrowserMut { ui, view }) = app.browser(id) {
-			view.predicted(ui, &text, queries);
+		if let Some(web) = web(app, id) {
+			web.predicted(&mut app.ui, &text, queries);
 		}
 	}
 }
@@ -379,8 +400,9 @@ fn open_beside(app: &mut Tern, id: u64, url: &str, profile: WebProfile) {
 /// block's, or the peek's own page's.
 fn opener_profile(app: &mut Tern, id: u64) -> WebProfile {
 	if id == super::quicklook::BLOCK {
-		return super::quicklook::browser(app)
-			.and_then(|b| b.ui.web_slot(b.view.page()).map(|s| s.profile.clone()))
+		return web(app, id)
+			.and_then(|web| web.page(&app.ui))
+			.and_then(|page| app.ui.web_slot(page).map(|s| s.profile.clone()))
 			.unwrap_or_default();
 	}
 	app.session
@@ -406,7 +428,7 @@ pub(super) fn navigating(id: u64, url: &str) {
 /// loads the address it shows), reloads it as a browser does.
 pub fn load(app: &mut Tern, id: u64, url: &str) {
 	navigating(id, url);
-	let page = app.stage.web(id).map(BrowserView::page);
+	let page = web(app, id).and_then(|web| web.page(&app.ui));
 	if let Some(page) = page
 		&& app.ui.web_slot(page).is_some_and(|s| s.url == url)
 	{
@@ -417,52 +439,151 @@ pub fn load(app: &mut Tern, id: u64, url: &str) {
 	app.render();
 }
 
+/// The browser block's stage registration. Its page keeps a still of itself
+/// as the pane slides out; its page takes the keys natively, so the block
+/// has no key target of its own.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.tabs().is_some(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(Icon::Globe, "web");
+		let id = cx.pane.id;
+		let tabs = cx.pane.tabs().expect("a browser block");
+		let ui = cx.ui;
+		let view = mount(ui, cx.slots.body, id, tabs);
+		let close = ui!(retain ui, view.toolbar() =>
+			<button class="icon-btn kit-web-btn" title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}><i:x/></button>
+		);
+		super::stage::closes(ui, close, id);
+		Box::new(view)
+	},
+	sync:    Some(sync_page),
+	detach:  Some(|app, id| {
+		let Tern { ui, stage, .. } = app;
+		if let Some(&web) = stage.registered::<Browser>(id) {
+			web.with(ui, |ui, view| view.keep_still(ui));
+		}
+	}),
+	focus:   None,
+	fit:     None,
+	head:    None,
+	phone:   None,
+};
+
+/// Brings browser block `id`'s pages to its tabs. They follow the session
+/// out of sight too: a page pointed elsewhere in a tab not shown, or a PiP
+/// not placed, still loads.
+fn sync_page(app: &mut Tern, id: u64) {
+	let Tern { ui, stage, session, .. } = app;
+	let (Some(&web), Some(tabs)) =
+		(stage.registered::<Browser>(id), session.pane(id).and_then(Pane::tabs))
+	else {
+		return;
+	};
+	// Its store's name follows switches and session renames.
+	let store = super::webdata::chip_label(session, id);
+	// Its pages load from its host, named in its toolbar.
+	let route = route(session, id);
+	// Its host's files and `localhost` load from there.
+	#[cfg(native)]
+	let served = super::file::served::addresses(session, id);
+	web.with(ui, |ui, view| {
+		view.show(ui, tabs);
+		// The phone's address capsule names the shown page's site.
+		if let Some(fld) = ui.parent(view.field()) {
+			label(ui, fld, tabs.shown());
+		}
+		view.show_profile(ui, store.as_deref());
+		view.show_route(ui, route.as_ref().map(|(via, proxy)| (via.as_str(), proxy)));
+		#[cfg(native)]
+		for (_, page) in view.pages() {
+			ui.set_web_addresses(page, served.as_ref());
+		}
+	});
+}
+
+/// Actions emitted by the phone's address capsule buttons.
+#[derive(Clone, Copy)]
+enum CapsuleAction {
+	More(NodeId),
+	ReloadOrStop,
+	Overview,
+}
+
 /// Mounts browser block `id`'s view showing `tabs` into its pane body.
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, tabs: Tabs) -> BrowserView {
-	let view = BrowserView::mount(ui, body, id, tabs);
+fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
+	let view = BrowserView::mount(ui, body, tabs.clone());
+	ui.attach_component_sheets(view.root(), BROWSER_HOST, &[super::stage::STAGE, PHONE]);
+	receive(ui, view, id);
+	ui.on_action::<CapsuleAction>(view.root(), move |doc, action| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			CapsuleAction::More(more) => actions(app, id, more),
+			CapsuleAction::ReloadOrStop => reload_or_stop(app, id),
+			CapsuleAction::Overview => overview(app, id),
+		});
+		true
+	});
 	ui.set_attr(view.field(), "title", Command::FocusAddress.title());
-	ui.on(view.area(), EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| {
-		super::zoom::magnify_page(app, id, ev);
+	ui.on(view.area(), EventKind::Magnify, move |doc, ev| {
+		if ev.is_prevented() || doc.closest(ev.current, ".pip:not(.pip-expanded)").is_some() {
+			return;
+		}
+		// The page checks for a prior claim. Snapshot before claiming the
+		// original event against the window's font zoom.
+		let mut ev_copy = ev.clone();
+		if matches!(ev.phase, ScrollPhase::Began | ScrollPhase::Changed) {
+			ev.prevent();
+		}
+		super::defer(doc, move |app| super::zoom::magnify_page(app, id, &mut ev_copy));
 	});
 	// The phone's address capsule, as Safari's: the page menu leads it,
 	// the address is centered over the field while it doesn't have the
 	// keys ([`label`]) and reload ends it (the CSS shows them there only).
 	if let Some(fld) = ui.parent(view.field()) {
-		let menu = ui!(ui, fld =>
+		// The capsule is the address's accessory: a press on what it holds
+		// besides the field (the page menu, reload, the centered address,
+		// the field's clear button while typing) acts without taking the
+		// keys from the address, so its IME composition goes on; the field
+		// itself, a true field, still takes focus when pressed.
+		ui.set_attr(fld, "data-preserve-focus", "");
+		let menu = ui!(retain ui, fld =>
 			<button class="bw-menu tp-press tp-btn" aria-label={tr!("stage.browser.more")} title={tr!("stage.browser.more")}
 				aria-haspopup="dialog"
-				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-				on:click={move |app: &mut Tern, ev| actions(app, id, ev.current)}><i:page-menu/></button>
+				on:pointerdown={|_: &mut Document, ev: &mut Event| ev.stop()}
+				on:click={|doc: &mut Document, ev: &mut Event| {
+					doc.emit(ev.current, CapsuleAction::More(ev.current));
+				}}><i:page-menu/></button>
 		);
-		ui.insert_before(fld, menu.root, Some(view.field()));
-		let url = ui!(ui, fld => <span class="bw-url" aria-hidden="true"/>).root;
-		swipe_tabs(ui, url, id);
-		ui!(ui, fld =>
+		ui.insert_before(fld, menu, Some(view.field()));
+		let url = label(ui, fld, tabs.shown());
+		swipe_tabs(ui, url, view, id);
+		ui!(retain ui, fld =>
 			<button class="bw-reload tp-press tp-btn" aria-label={tr!("stage.browser.reload")} title={tr!("stage.browser.reload")}
-				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-				on:click={move |app: &mut Tern, _| reload_or_stop(app, id)}><i:refresh/><i:x/></button>
+				on:pointerdown={|_: &mut Document, ev: &mut Event| ev.stop()}
+				on:click={CapsuleAction::ReloadOrStop}><i:refresh/><i:x/></button>
 		);
 	}
 	// The phone's Tabs button ends the toolbar: the tab overview.
-	ui!(ui, view.toolbar() =>
+	ui!(retain ui, view.toolbar() =>
 		<button class="icon-btn kit-web-btn bw-tabs tp-press tp-btn" aria-label={tr!("stage.browser.tabs")} title={tr!("stage.browser.tabs")}
 			aria-haspopup="dialog"
-			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-			on:click={move |app: &mut Tern, _| overview(app, id)}><i:tab-stack/></button>
+			on:pointerdown={|_: &mut Document, ev: &mut Event| ev.stop()}
+			on:click={CapsuleAction::Overview}><i:tab-stack/></button>
 	);
 	// A tap on the shrunk pill brings it back before anything in it acts:
 	// its press neither focuses the address nor reaches a button, and its
 	// click only restores the pill.
 	let root = view.root();
-	ui.on_capture(view.toolbar(), EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		if app.ui.has_class(root, "bw-short") {
+	ui.on_capture(view.toolbar(), EventKind::PointerDown, move |doc, ev| {
+		if doc.has_class(root, "bw-short") {
 			ev.stop();
 			ev.prevent();
 		}
 	});
-	ui.on_capture(view.toolbar(), EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		if app.ui.has_class(root, "bw-short") {
-			app.ui.remove_class(root, "bw-short");
+	ui.on_capture(view.toolbar(), EventKind::Click, move |doc, ev| {
+		if doc.has_class(root, "bw-short") {
+			doc.remove_class(root, "bw-short");
 			ev.stop();
 			ev.prevent();
 		}
@@ -490,63 +611,63 @@ struct Press {
 /// field) of browser block `id`, as Safari's: a tap gives the field the
 /// keys, a swipe along it shows the next tab (leftward) or the previous
 /// one (rightward), the address following the finger meanwhile.
-fn swipe_tabs(ui: &mut Ui<Tern>, url: NodeId, id: u64) {
-	let press: Rc<Cell<Option<Press>>> = Rc::default();
-	let down = Rc::clone(&press);
-	ui.on(url, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+fn swipe_tabs(ui: &mut Document, url: NodeId, view: Browser, id: u64) {
+	ui.on(url, EventKind::PointerDown, |doc, ev| {
 		ev.stop();
-		app.ui.set_pointer_capture(ev.current);
-		down.set(Some(Press { x: ev.x, y: ev.y, along: false }));
+		doc.set_pointer_capture(ev.current);
+		doc.set_state(ev.current, Press { x: ev.x, y: ev.y, along: false });
 	});
-	let moved = Rc::clone(&press);
-	ui.on(url, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		let Some(mut p) = moved.get() else {
+	ui.on(url, EventKind::PointerMove, move |doc, ev| {
+		let Some(mut p) = doc.state::<Press>(ev.current).copied() else {
 			return;
 		};
 		let (dx, dy) = (ev.x - p.x, ev.y - p.y);
-		let tabbed = app
-			.session
-			.pane(id)
-			.and_then(Pane::tabs)
-			.is_some_and(|tabs| tabs.len() > 1);
-		p.along |= tabbed && dx.abs() > 10.0 && dx.abs() > dy.abs();
-		moved.set(Some(p));
+		if !p.along
+			&& dx.abs() > 10.0
+			&& dx.abs() > dy.abs()
+			&& view.view(doc).is_some_and(|v| v.pages().nth(1).is_some())
+		{
+			p.along = true;
+			doc.set_state(ev.current, p);
+		}
 		if p.along {
-			let zoom = app.ui.current_zoom(ev.current);
-			app.ui
-				.style(ev.current)
+			let zoom = doc.current_zoom(ev.current);
+			doc.style(ev.current)
 				.set(P::Transform, TransformFn::translate_x(dx / zoom));
 		}
 	});
-	let up = Rc::clone(&press);
-	ui.on(url, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| {
-		let Some(p) = up.take() else {
+	ui.on(url, EventKind::PointerUp, move |doc, ev| {
+		let Some(p) = doc.take_state::<Press>(ev.current) else {
 			return;
 		};
-		app.ui.style(ev.current).clear(P::Transform);
+		doc.style(ev.current).clear(P::Transform);
 		let dx = ev.x - p.x;
 		if !p.along {
-			if let Some(view) = app.stage.web(id) {
-				view.focus_address(&mut app.ui);
-			}
+			super::defer(doc, move |app| {
+				if let Some(view) = web(app, id) {
+					view.with(&mut app.ui, |ui, view| view.focus_address(ui));
+				}
+			});
 			return;
 		}
 		if dx.abs() < SWIPE_TAB {
 			return;
 		}
-		let next = app.session.pane(id).and_then(Pane::tabs).and_then(|tabs| {
-			let at = tabs.shown_index();
-			let to = if dx < 0.0 { at + 1 } else { at.checked_sub(1)? };
-			tabs.iter().nth(to).map(|(key, _)| key)
+		super::defer(doc, move |app| {
+			let next = app.session.pane(id).and_then(Pane::tabs).and_then(|tabs| {
+				let at = tabs.shown_index();
+				let to = if dx < 0.0 { at + 1 } else { at.checked_sub(1)? };
+				tabs.iter().nth(to).map(|(key, _)| key)
+			});
+			if let Some(key) = next {
+				touch::haptic(app, Haptic::Selection);
+				edit_tabs(app, id, TabEdit::Select(key));
+			}
 		});
-		if let Some(key) = next {
-			touch::haptic(app, Haptic::Selection);
-			app.edit_tabs(id, TabEdit::Select(key));
-		}
 	});
-	ui.on(url, EventKind::PointerCancel, move |app: &mut Tern, ev: &mut Event| {
-		press.set(None);
-		app.ui.style(ev.current).clear(P::Transform);
+	ui.on(url, EventKind::PointerCancel, |doc, ev| {
+		doc.take_state::<Press>(ev.current);
+		doc.style(ev.current).clear(P::Transform);
 	});
 }
 
@@ -558,20 +679,18 @@ fn reload_or_stop(app: &mut Tern, id: u64) {
 		.pane(id)
 		.and_then(Pane::page)
 		.is_some_and(|page| page.loading.is_some());
-	if let Some(view) = app.stage.web_mut(id) {
+	with_web(app, id, |ui, view| {
 		if loading {
-			app.ui.web_nav(view.page(), WebNav::Stop);
+			ui.web_nav(view.page(), WebNav::Stop);
 		} else {
-			view.reload(&mut app.ui);
+			view.reload(ui);
 		}
-	}
+	});
 }
 
 /// The phone's Tabs button: browser block `id`'s tab overview, as Safari's.
 fn overview(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.web_mut(id) {
-		view.show_overview(&mut app.ui, true);
-	}
+	with_web(app, id, |ui, view| view.show_overview(ui, true));
 }
 
 /// Opens a browser block on `url` (blank, with the address field focused,
@@ -661,8 +780,8 @@ pub fn offered(app: &Tern) -> Option<String> {
 /// Gives the focused browser block's address field keyboard focus, its text
 /// selected (⌘L).
 pub fn focus_field(app: &mut Tern) {
-	if let Some(view) = app.session.focus_id().and_then(|id| app.stage.web(id)) {
-		view.focus_address(&mut app.ui);
+	if let Some(id) = app.session.focus_id() {
+		with_web(app, id, |ui, view| view.focus_address(ui));
 	}
 }
 
@@ -677,26 +796,34 @@ pub fn run(app: &mut Tern, key: BrowserKey) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	let Some(view) = app.stage.web_mut(id) else {
+	let Some(Some(edit)) = with_web(app, id, |ui, view| {
+		let tabs = view.tabs();
+		let (shown, at, count) = (tabs.shown_key(), tabs.shown_index(), tabs.len());
+		let step = |by: usize| tabs.iter().nth((at + by) % count).map(|(key, _)| key);
+		Some(match key {
+			BrowserKey::Back => {
+				ui.web_nav(view.page(), WebNav::Back);
+				return None;
+			},
+			BrowserKey::Forward => {
+				ui.web_nav(view.page(), WebNav::Forward);
+				return None;
+			},
+			BrowserKey::Reload => {
+				view.reload(ui);
+				return None;
+			},
+			BrowserKey::NewTab => TabEdit::New,
+			BrowserKey::CloseTab => TabEdit::Close(shown),
+			BrowserKey::NextTab => TabEdit::Select(step(1).unwrap_or(shown)),
+			BrowserKey::PrevTab => TabEdit::Select(step(count - 1).unwrap_or(shown)),
+		})
+	}) else {
 		return;
 	};
-	let tabs = view.tabs();
-	let (shown, at, count) = (tabs.shown_key(), tabs.shown_index(), tabs.len());
-	let step = |by: usize| tabs.iter().nth((at + by) % count).map(|(key, _)| key);
-	let edit = match key {
-		BrowserKey::Back => return app.ui.web_nav(view.page(), WebNav::Back),
-		BrowserKey::Forward => return app.ui.web_nav(view.page(), WebNav::Forward),
-		BrowserKey::Reload => return view.reload(&mut app.ui),
-		BrowserKey::NewTab => TabEdit::New,
-		BrowserKey::CloseTab => TabEdit::Close(shown),
-		BrowserKey::NextTab => TabEdit::Select(step(1).unwrap_or(shown)),
-		BrowserKey::PrevTab => TabEdit::Select(step(count - 1).unwrap_or(shown)),
-	};
-	app.edit_tabs(id, edit);
-	if key == BrowserKey::NewTab
-		&& let Some(view) = app.stage.web(id)
-	{
-		view.focus_address(&mut app.ui);
+	edit_tabs(app, id, edit);
+	if key == BrowserKey::NewTab {
+		with_web(app, id, |ui, view| view.focus_address(ui));
 	}
 }
 
@@ -711,9 +838,11 @@ pub fn tabbed(app: &Tern) -> bool {
 
 /// Opens the focused browser block's Web Inspector (⌥⌘I, F12).
 pub fn inspect(app: &mut Tern) {
-	if let Some(view) = app.session.focus_id().and_then(|id| app.stage.web(id)) {
-		tracing::debug!("browser inspector requested");
-		view.inspect(&mut app.ui);
+	if let Some(id) = app.session.focus_id() {
+		with_web(app, id, |ui, view| {
+			tracing::debug!("browser inspector requested");
+			view.inspect(ui);
+		});
 	}
 }
 
@@ -737,7 +866,7 @@ fn reading(app: &mut Tern, id: u64, down: bool) {
 	if !super::phone::on(app) {
 		return;
 	}
-	if let Some(view) = app.stage.web(id) {
+	if let Some(view) = web(app, id) {
 		let root = view.root();
 		app.ui.toggle_class(root, "bw-short", down);
 	}
@@ -748,17 +877,7 @@ fn reading(app: &mut Tern, id: u64, down: bool) {
 /// keys, as Safari names it; reload turns stop while the page loads
 /// (`.bw-loading`). A blank page leaves the field's placeholder showing
 /// (`.bw-lab` off). The stage keeps it in step on every render.
-pub(super) fn label(ui: &mut Ui<Tern>, view: &BrowserView, page: &Page) {
-	let Some(fld) = ui.parent(view.field()) else {
-		return;
-	};
-	let Some(&url) = ui
-		.children(fld)
-		.iter()
-		.find(|&&n| ui.has_class(n, "bw-url"))
-	else {
-		return;
-	};
+fn label(ui: &mut Document, fld: NodeId, page: &Page) -> NodeId {
 	// Safari's capsule names the site alone; the field has the whole
 	// address once it takes the keys.
 	let text = if page.url.is_empty() {
@@ -766,16 +885,15 @@ pub(super) fn label(ui: &mut Ui<Tern>, view: &BrowserView, page: &Page) {
 	} else {
 		page.site()
 	};
-	if ui.text_content(url) != text {
-		ui.set_text(url, &text);
-	}
 	ui.toggle_class(fld, "bw-lab", !text.is_empty());
 	ui.toggle_class(fld, "bw-loading", page.loading.is_some());
+	ui!(retain ui, fld => <span class="bw-url" aria-hidden="true">{text}</span>)
 }
 
 /// The first element under `root` matching `selector`: a part of the
 /// phone's toolbar.
-fn part(ui: &Ui<Tern>, root: NodeId, selector: &str) -> Option<NodeId> {
+#[cfg(native)]
+fn part(ui: &Document, root: NodeId, selector: &str) -> Option<NodeId> {
 	ui.query_all_in(root, selector)
 		.ok()
 		.and_then(|found| found.first().copied())
@@ -792,7 +910,7 @@ fn scrolled(app: &mut Tern, id: u64, y: f64, down: bool) {
 	let shrink = down && y > SHRINK_AFTER;
 	let short = app
 		.stage
-		.web(id)
+		.registered::<Browser>(id)
 		.is_some_and(|v| app.ui.has_class(v.root(), "bw-short"));
 	if shrink != short {
 		reading(app, id, shrink);
@@ -843,11 +961,13 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 			Row::new(tr!("stage.browser.forward"))
 				.icon(Icon::ArrowRight)
 				.key("forward")
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					if let Some(view) = app.stage.web(id) {
-						app.ui.web_nav(view.page(), WebNav::Forward);
-					}
+				.on_click(move |doc| {
+					super::defer(doc, move |app| {
+						phone_sheet::close(app);
+						if let Some(page) = web(app, id).and_then(|web| web.page(&app.ui)) {
+							app.ui.web_nav(page, WebNav::Forward);
+						}
+					});
 				})
 				.mount(ui, page);
 		}
@@ -855,37 +975,46 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 			.icon(Icon::Search)
 			.chevron()
 			.key("find")
-			.on_click(move |app| find_page(app, id))
+			.on_click(move |doc| super::defer(doc, move |app| find_page(app, id)))
 			.mount(ui, page);
 		let share = phone_sheet::group(ui, parts.page, &tr!("stage.browser.share"));
 		let link = url.clone();
 		Row::new(tr!("stage.browser.copy_link"))
 			.icon(Icon::Link)
 			.key("copy")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				app.ui.copy(link.clone());
-				stencil_kit::toast(&mut app.ui, &tr!("stage.browser.copied"), &link);
+			.on_click(move |doc| {
+				let link = link.clone();
+				super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					app.ui.copy(link.clone());
+					stencil_kit::toast(&mut app.ui, &tr!("stage.browser.copied"), &link);
+				});
 			})
 			.mount(ui, share);
 		let link = url.clone();
 		Row::new(tr!("stage.browser.share_2"))
 			.icon(Icon::Share)
 			.key("share")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				let r = app.ui.rect(more);
-				let data = ShareData { urls: vec![link.clone()], ..ShareData::default() };
-				app.system.share(data, r);
+			.on_click(move |doc| {
+				let link = link.clone();
+				super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					let r = app.ui.rect(more).raw();
+					let data = ShareData { urls: vec![link.clone()], ..ShareData::default() };
+					app.system.share(data, r);
+				});
 			})
 			.mount(ui, share);
 		let link = url.clone();
 		Row::new(tr!("stage.browser.open_in_safari"))
 			.icon(Icon::Compass)
 			.key("outside")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				app.system.open_url(&link);
+			.on_click(move |doc| {
+				let link = link.clone();
+				super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					app.system.open_url(&link);
+				});
 			})
 			.mount(ui, share);
 		let tools = phone_sheet::group(ui, parts.page, &tr!("stage.browser.tools"));
@@ -895,20 +1024,24 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 				.value(store)
 				.chevron()
 				.key("data")
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					super::webdata::menu(app, id, more);
+				.on_click(move |doc| {
+					super::defer(doc, move |app| {
+						phone_sheet::close(app);
+						super::webdata::menu(app, id, more);
+					});
 				})
 				.mount(ui, tools);
 		}
 		Row::new(tr!("stage.browser.web_inspector"))
 			.icon(Icon::Code)
 			.key("inspector")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				if let Some(view) = app.stage.web(id) {
-					view.inspect(&mut app.ui);
-				}
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					if let Some(view) = web(app, id) {
+						view.with(&mut app.ui, |ui, view| view.inspect(ui));
+					}
+				});
 			})
 			.mount(ui, tools);
 	});
@@ -918,13 +1051,31 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 /// block `id`'s page (the engine's own find, from the next match on).
 fn find_page(app: &mut Tern, id: u64) {
 	phone_sheet::push(app, tr!("stage.browser.find_on_page"), move |app, page| {
-		let field = TextField::<Tern>::default()
-			.label(tr!("stage.browser.find_on_page"))
-			.placeholder(tr!("stage.browser.find_on_page"))
-			.on_commit(move |app, text| find_next(app, id, text))
-			.mount(&mut app.ui, page);
-		app.ui.add_class(field.root, "bw-find");
-		app.ui.focus(field.input);
+		app.ui
+			.attach_component_sheets(page, "tn-browser-find", &[PHONE]);
+		let ui = &mut app.ui;
+		let field = ui!(retain ui, page =>
+			<TextField class="bw-find"
+				props={TextField::default()
+					.claim_submit(true)
+					.label(tr!("stage.browser.find_on_page"))
+					.placeholder(tr!("stage.browser.find_on_page"))}/>
+		);
+		app.ui.on_action::<FieldAction>(field, move |doc, action| {
+			if let FieldAction::Submit(text) = action {
+				let text = text.clone();
+				super::defer(doc, move |app| find_next(app, id, &text));
+				return true;
+			}
+			false
+		});
+		if let Some(input) = app
+			.ui
+			.component_state::<TextField>(field)
+			.map(|s| s.field().input)
+		{
+			app.ui.focus(input);
+		}
 	});
 }
 
@@ -934,7 +1085,7 @@ fn find_next(app: &mut Tern, id: u64, text: &str) {
 	if text.is_empty() {
 		return;
 	}
-	let Some(page) = app.stage.web(id).map(BrowserView::page) else {
+	let Some(page) = web(app, id).and_then(|web| web.page(&app.ui)) else {
 		return;
 	};
 	touch::haptic(app, Haptic::Selection);
@@ -950,7 +1101,7 @@ fn find_next(app: &mut Tern, id: u64, text: &str) {
 /// Whether one of Tern's overlays holds the keyboard over the stage, so no
 /// page may take it. (Where an overlay paints over a page, the window's
 /// driver covers that page by itself.)
-const fn overlay_open(app: &Tern) -> bool {
+fn overlay_open(app: &Tern) -> bool {
 	super::phone_sheet::is_open(app)
 		|| super::palette::is_open(app)
 		|| super::menus::is_open(app)
@@ -1019,29 +1170,34 @@ pub fn sync(app: &mut Tern) {
 			ui.set_web_hidden(page, away);
 		}
 	}
-	for (id, view) in stage.webs() {
-		let want = !overlay && !away && focus == Some(id) && ui.focused() != Some(view.field());
+	for (id, &web) in stage.registered_entries::<Browser>() {
+		let want = !overlay && !away && focus == Some(id) && ui.focused() != Some(web.field());
 		let tabs = session.pane(id).and_then(Pane::tabs);
-		let shown = view.page();
-		for (tab, page) in view.pages() {
-			ui.web_focus(page, want && page == shown);
-			let own = tabs
-				.and_then(|tabs| tabs.get(tab))
-				.map_or(1.0, |page| page.zoom);
-			ui.set_web_page_zoom(page, zoom * own);
-		}
+		web.with(ui, |ui, view| {
+			let shown = view.page();
+			for (tab, page) in view.pages() {
+				ui.web_focus(page, want && page == shown);
+				let own = tabs
+					.and_then(|tabs| tabs.get(tab))
+					.map_or(1.0, |page| page.zoom);
+				ui.set_web_page_zoom(page, zoom * own);
+			}
+		});
 	}
 	// File blocks showing video or audio in the platform's player:
 	// keys go to the page while the block has focus and no field of the
 	// block (location, find) holds them.
-	for (id, view) in stage.files() {
-		if let Some(external) = view.external() {
+	for (id, file) in stage.registered_entries::<stencil_editor::FileHandle>() {
+		if let Some(view) = file.view(ui)
+			&& let Some(external) = view.external().and_then(|handle| handle.get(ui))
+		{
+			let page = external.page();
 			let want = !overlay
 				&& !away
 				&& focus == Some(id)
 				&& view.mode() == stencil_code::Mode::External
 				&& !view.editing_location(ui);
-			ui.web_focus(external.page(), want);
+			ui.web_focus(page, want);
 		}
 	}
 	super::automation::keep_live(app);
@@ -1082,7 +1238,7 @@ impl Script {
 			Self::Actions => {
 				// The page menu leads the address capsule ([`mount`]).
 				let more = app.session.focus_id().and_then(|id| {
-					let root = app.stage.web(id)?.root();
+					let root = web(app, id)?.root();
 					Some((id, part(&app.ui, root, ".bw-menu")?))
 				});
 				let Some((id, more)) = more else {
@@ -1110,7 +1266,9 @@ mod tests {
 		app.render();
 		let zoom = |app: &mut Tern| {
 			sync(app);
-			let page = app.stage.web(id).expect("the block's view").page();
+			let page = web(&app, id)
+				.and_then(|web| web.page(&app.ui))
+				.expect("the block's view");
 			app.ui.web_slot(page).expect("its web view").page_zoom
 		};
 		let before = zoom(&mut app);
@@ -1132,8 +1290,8 @@ mod tests {
 			.new_browser("https://www.example.com/a/b", Where::Tab);
 		app.render();
 		let short = |app: &mut Tern, y: f64, down: bool| {
-			app.page_event(id, 0, &WebEvent::Scrolled { y, down });
-			let root = app.stage.web(id).expect("the block's view").root();
+			page_event(app, id, 0, &WebEvent::Scrolled { y, down });
+			let root = web(&app, id).expect("the block's view").root();
 			app.ui.has_class(root, "bw-short")
 		};
 		assert!(!short(&mut app, 640.0, true), "the desktop keeps its toolbar");
@@ -1142,7 +1300,7 @@ mod tests {
 			.expect("the phone shell");
 		assert!(!short(&mut app, 20.0, true), "near the top the pill stays whole");
 		assert!(short(&mut app, 640.0, true), "reading down shrinks it");
-		let field = app.stage.web(id).expect("the block's view").field();
+		let field = web(&app, id).expect("the block's view").field();
 		let fld = app.ui.parent(field).expect("the field's box");
 		let label = app
 			.ui
@@ -1172,7 +1330,9 @@ mod tests {
 		let (mut layers, mut holes) = (Vec::new(), Vec::new());
 		app.ui.native_layers(&mut layers, &mut holes);
 		for id in [left, right] {
-			let page = app.stage.web(id).expect("the block's view").page();
+			let page = web(&app, id)
+				.and_then(|web| web.page(&app.ui))
+				.expect("the block's view");
 			let layer = layers
 				.iter()
 				.find(|l| l.node == page)
@@ -1202,7 +1362,9 @@ mod tests {
 		app.render();
 		let zoom = |app: &mut Tern| {
 			sync(app);
-			let page = app.stage.web(id).expect("the block's view").page();
+			let page = web(&app, id)
+				.and_then(|web| web.page(&app.ui))
+				.expect("the block's view");
 			app.ui.web_slot(page).expect("its web view").page_zoom
 		};
 		let factor = super::super::zoom::factor;

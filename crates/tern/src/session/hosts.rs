@@ -379,24 +379,27 @@ pub(super) enum Show {
 /// A host's connection: its state, its daemon client and who acts there.
 #[derive(Debug)]
 pub struct HostLink {
+	/// Window-local authorization boundary. A reconnect to the same daemon is
+	/// still a new grant scope.
+	pub(crate) incarnation: u64,
 	/// Its connection.
-	pub state:         HostState,
+	pub state:              HostState,
 	/// When its link tries again while [`HostState::Reconnecting`]: the
 	/// client waits out its backoff after reporting an attempt
 	/// ([`retry_wait`]); `None` otherwise. Once past, an attempt is under
 	/// way.
-	pub retry_at:      Option<Instant>,
+	pub retry_at:           Option<Instant>,
 	/// Who acts there: the identity chain the daemon reported.
-	pub identity:      Option<Identity>,
+	pub identity:           Option<Identity>,
 	/// A round trip standing in for its link's (automation: an in-process
 	/// daemon's link has none; goldens set one to show predictive echo).
-	pub(super) rtt:    Option<Duration>,
+	pub(super) rtt:         Option<Duration>,
 	/// From when its programs' output is held back, as if the link stalled
 	/// (automation: goldens show typing whose echo is still on its way).
-	pub(super) held:   Option<Instant>,
+	pub(super) held:        Option<Instant>,
 	/// Its daemon; `None` while connecting, after a failure or (local)
 	/// without a daemon.
-	pub(super) client: Option<Client>,
+	pub(super) client:      Option<Client>,
 }
 
 /// A host's id block and the structure the window last published there.
@@ -435,7 +438,7 @@ impl HostLink {
 	/// A link in `state` with no daemon attached yet; `identity`: who acts
 	/// there, when known before its daemon says.
 	const fn new(state: HostState, identity: Option<Identity>) -> Self {
-		Self { state, retry_at: None, identity, rtt: None, held: None, client: None }
+		Self { state, incarnation: 0, retry_at: None, identity, rtt: None, held: None, client: None }
 	}
 
 	/// Its daemon's client while attached.
@@ -479,6 +482,7 @@ impl HostLink {
 	/// Attaches `client`, whose daemon reported `identity`: connected, and a
 	/// client it replaces detached.
 	pub(super) fn attach(&mut self, client: Client, identity: Identity) {
+		self.incarnation += 1;
 		self.identity = Some(identity);
 		self.state = HostState::Connected;
 		if let Some(old) = self.client.replace(client) {
@@ -489,6 +493,7 @@ impl HostLink {
 	/// Its daemon went away: its client goes, and a remote link that had
 	/// not failed already failed as closed (a retry reattaches it).
 	pub(super) fn lose(&mut self, remote: bool) {
+		self.incarnation += 1;
 		self.client = None;
 		if remote && !self.failed() {
 			self.state = HostState::Failed(
@@ -1284,6 +1289,9 @@ impl Session {
 		#[cfg(desktop)]
 		self.resume_reconnecting_host(id, &link);
 		let host = self.host_mut(id).expect("the host remains registered");
+		if back {
+			host.link.incarnation += 1;
+		}
 		host.link.retry_at = retry_at(&link, Instant::now());
 		#[cfg(desktop)]
 		{

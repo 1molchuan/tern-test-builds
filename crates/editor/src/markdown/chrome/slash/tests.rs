@@ -46,14 +46,13 @@ fn labels(app: &mut App) -> Vec<&'static str> {
 
 /// The rect of `node` (viewport px).
 fn rect(app: &App, node: stencil_ui::NodeId) -> Rect {
-	app.ui.rect_now(node)
+	app.ui.rect_now(node).raw()
 }
 
 /// The pane the palette stays inside (the scroller less its scrollbars'
 /// reach).
 fn pane(app: &mut App) -> Rect {
 	let root = app.md().root;
-	app.ui.flush();
 	super::place::pane(&app.ui, root)
 }
 
@@ -242,6 +241,8 @@ fn the_wheel_over_the_palette_never_scrolls_the_document() {
 	assert_eq!(app.ui.node(root).scroll[1], doc_scroll);
 	typed(&mut app, &mut clock, "quo");
 	assert_eq!(labels(&mut app)[0], "Quote");
+	// Filtering mounts the matching rows in a new list.
+	let list = open(&mut app).list;
 	let l = rect(&app, list);
 	wheel(&mut app, l.x + l.w / 2.0, l.y + l.h / 2.0, 80.0);
 	clock.tick(&mut app);
@@ -305,16 +306,29 @@ fn an_outside_change_moves_or_closes_it() {
 	press(&mut app, &mut clock, Key::Enter);
 	typed(&mut app, &mut clock, "/h");
 	// Another window inserts above: the palette follows its `/h`.
-	let len = app.doc.text.len();
-	app.doc.apply_remote(&ChangeSet::insert(len, 0, "Top.\n\n"));
+	let len = app.doc.borrow().text.len();
+	app.doc
+		.borrow_mut()
+		.apply_remote(&ChangeSet::insert(len, 0, "Top.\n\n"));
 	clock.tick(&mut app);
-	let range = open(&mut app).range.clone();
-	let doc = &app.md().editor.state().doc;
+	let ed = app.md();
+	let range = ed
+		.chrome
+		.slash
+		.open
+		.as_ref()
+		.expect("the palette stays open")
+		.range
+		.resolve(&ed.editor)
+		.expect("the trigger follows the current document generation");
+	let doc = &ed.editor.state().doc;
 	assert_eq!(doc.text_between(range.start, range.end, None, None), "/h");
 	// The file reloads empty: the palette closes (it placed itself at a
 	// position past the new end and panicked).
-	let len = app.doc.text.len();
-	app.doc.apply_remote(&ChangeSet::delete(len, 0..len));
+	let len = app.doc.borrow().text.len();
+	app.doc
+		.borrow_mut()
+		.apply_remote(&ChangeSet::delete(len, 0..len));
 	clock.tick(&mut app);
 	assert!(!is_open(&mut app));
 }
@@ -396,7 +410,7 @@ fn atoms_tables_dividers_and_images() {
 	assert!(app.text().starts_with("---"), "{:?}", app.text());
 
 	let app = choose("Image");
-	assert_eq!(app.picks, 1, "the host's picker was asked");
+	assert_eq!(app.picks(), 1, "the host's picker was asked");
 	assert!(app.text().starts_with("![]("), "no picker: an image to type: {:?}", app.text());
 	assert!(!app.text().contains('/'), "the query went: {:?}", app.text());
 }
@@ -428,13 +442,12 @@ fn the_handle_plus_opens_it_in_an_empty_block() {
 	let mut app = app("Para\n\n\n\n");
 	let mut clock = Clock(16.0);
 	let mut out = Vec::new();
-	{
-		let (md, ui, doc) = app.parts();
+	app.with(|md, ui, doc| {
 		// The empty paragraph after "Para".
 		let pos = md.editor.state().doc.child(0).node_size() + 1;
 		assert!(open_at(md, ui, pos));
 		md.drain(ui, doc, &mut out);
-	}
+	});
 	clock.tick(&mut app);
 	assert!(is_open(&mut app));
 	typed(&mut app, &mut clock, "quote");

@@ -11,7 +11,6 @@
 //! wins over the children's.
 
 use stencil_term::Node;
-use stencil_ui::HasUi;
 
 use crate::{
 	props::Props,
@@ -19,10 +18,7 @@ use crate::{
 };
 
 /// Builds or patches a `buttons` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let p = Props(node.props());
 	let variant = match p.str("variant") {
 		Some("split") => "split",

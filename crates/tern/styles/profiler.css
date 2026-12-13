@@ -6,10 +6,59 @@
    its painter reads (view/profiler/flame.rs): one per binary, the process's
    own binary warm, waits gray, threads neutral. The block follows the font
    size (view/zoom.rs); the painter scales its rows itself. */
-.tn-pane.profile .tn-body {
-	background: var(--tv-bg);
+@layer defaults {
+	@scope (.tn-prof) {
+		:scope {
+			--fl-0: light-dark(
+				color-mix(in oklab, var(--data-0) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-0) 40%, var(--tv-bg))
+			);
+			--fl-1: light-dark(
+				color-mix(in oklab, var(--data-1) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-1) 40%, var(--tv-bg))
+			);
+			--fl-2: light-dark(
+				color-mix(in oklab, var(--data-2) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-2) 40%, var(--tv-bg))
+			);
+			--fl-3: light-dark(
+				color-mix(in oklab, var(--data-3) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-3) 40%, var(--tv-bg))
+			);
+			--fl-4: light-dark(
+				color-mix(in oklab, var(--data-4) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-4) 40%, var(--tv-bg))
+			);
+			--fl-5: light-dark(
+				color-mix(in oklab, var(--data-5) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-5) 40%, var(--tv-bg))
+			);
+			--fl-6: light-dark(
+				color-mix(in oklab, var(--data-6) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-6) 40%, var(--tv-bg))
+			);
+			--fl-7: light-dark(
+				color-mix(in oklab, var(--data-7) 32%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-7) 40%, var(--tv-bg))
+			);
+			/* the data palette washed into the page: calm tints in both themes, the app's own frames in the
+			   one stronger hue */
+			--fl-app: light-dark(
+				color-mix(in oklab, var(--data-1) 55%, var(--tv-bg)),
+				color-mix(in oklab, var(--data-1) 60%, var(--tv-bg))
+			);
+			--fl-idle: light-dark(oklch(0.92 0.004 260), oklch(0.3 0.004 260));
+			--fl-thread: light-dark(oklch(0.94 0.006 260), oklch(0.26 0.006 260));
+			--fl-ink: light-dark(#1d1d1f, rgb(255 255 255 / 92%));
+			--fl-ring: light-dark(rgb(0 0 0 / 45%), rgb(255 255 255 / 60%));
+			--fl-sel: var(--accent);
+		}
+	}
 }
-.tn-prof {
+
+:host {
+	container-type: inline-size;
+	container-name: profiler;
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -19,49 +68,6 @@
 	font-size: 12.5px;
 	color: var(--t2);
 	zoom: var(--tn-zoom, 1);
-	--fl-0: light-dark(
-		color-mix(in oklab, var(--data-0) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-0) 40%, var(--tv-bg))
-	);
-	--fl-1: light-dark(
-		color-mix(in oklab, var(--data-1) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-1) 40%, var(--tv-bg))
-	);
-	--fl-2: light-dark(
-		color-mix(in oklab, var(--data-2) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-2) 40%, var(--tv-bg))
-	);
-	--fl-3: light-dark(
-		color-mix(in oklab, var(--data-3) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-3) 40%, var(--tv-bg))
-	);
-	--fl-4: light-dark(
-		color-mix(in oklab, var(--data-4) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-4) 40%, var(--tv-bg))
-	);
-	--fl-5: light-dark(
-		color-mix(in oklab, var(--data-5) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-5) 40%, var(--tv-bg))
-	);
-	--fl-6: light-dark(
-		color-mix(in oklab, var(--data-6) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-6) 40%, var(--tv-bg))
-	);
-	--fl-7: light-dark(
-		color-mix(in oklab, var(--data-7) 32%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-7) 40%, var(--tv-bg))
-	);
-	/* the data palette washed into the page: calm tints in both themes, the app's own frames in the
-	   one stronger hue */
-	--fl-app: light-dark(
-		color-mix(in oklab, var(--data-1) 55%, var(--tv-bg)),
-		color-mix(in oklab, var(--data-1) 60%, var(--tv-bg))
-	);
-	--fl-idle: light-dark(oklch(0.92 0.004 260), oklch(0.3 0.004 260));
-	--fl-thread: light-dark(oklch(0.94 0.006 260), oklch(0.26 0.006 260));
-	--fl-ink: light-dark(#1d1d1f, rgb(255 255 255 / 92%));
-	--fl-ring: light-dark(rgb(0 0 0 / 45%), rgb(255 255 255 / 60%));
-	--fl-sel: var(--accent);
 }
 
 /* bar: process · facts · spacer · thread · top down/bottom up · idle · search · again · report · sheet */
@@ -138,11 +144,9 @@
 .fl-modes {
 	flex: none;
 	display: flex;
-	.seg.mode-seg {
-		height: 26px;
-		margin-right: 0;
-	}
-	.mode-seg button {
+	height: 26px;
+	margin-right: 0;
+	&::part(segment) {
 		height: 22px;
 		padding: 0 9px;
 		font-size: 12px;
@@ -221,13 +225,13 @@
 	background: var(--fld-bg);
 	box-shadow: inset 0 0 0 1px var(--fld-line);
 	transition: box-shadow 0.15s var(--ease);
-	.ico {
+	&::part(icon) {
 		width: 13px;
 		height: 13px;
 		flex: none;
 		color: var(--t3);
 	}
-	input {
+	&::part(input) {
 		flex: 1;
 		min-width: 0;
 		height: 24px;
@@ -247,7 +251,7 @@
 		transition: box-shadow 0s;
 	}
 }
-.fl-count {
+.fl-find::part(status) {
 	flex: none;
 	font: 11px var(--sans);
 	color: var(--t3);
@@ -291,7 +295,7 @@
 	overflow: hidden;
 	white-space: nowrap;
 }
-.fl-crumbs .kit-crumb {
+.fl-crumbs .kit-breadcrumbs::part(crumb) {
 	flex: 0 1 auto;
 	min-width: 0;
 	max-width: 240px;
@@ -318,28 +322,17 @@
 	&:active {
 		background: var(--l2);
 	}
-	&.root {
-		flex: none;
-	}
-	&.kit-crumb-current {
+	&:is(.kit-crumb-current) {
 		flex: 0 0 auto;
 		max-width: 45%;
 		color: var(--t1);
 		font-weight: 550;
 	}
-	&.more {
-		flex: none;
-		pointer-events: none;
-	}
 }
-.fl-crumbs .kit-crumb-separator {
+.fl-crumbs .kit-breadcrumbs::part(separator) {
 	flex: none;
 	display: flex;
 	color: var(--t4);
-	.ico {
-		width: 11px;
-		height: 11px;
-	}
 }
 .fl-hint {
 	flex: none;
@@ -441,7 +434,7 @@
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
-.fl-heads {
+.fl-table::part(head) {
 	flex: none;
 	display: flex;
 	align-items: center;
@@ -450,7 +443,7 @@
 	padding: 0 10px;
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
-.fl-h {
+.fl-table::part(column) {
 	display: flex;
 	align-items: center;
 	gap: 2px;
@@ -461,60 +454,57 @@
 	font: 11.5px var(--sans);
 	color: var(--t3);
 	transition: color 0.15s var(--ease);
-	.ico {
-		width: 10px;
-		height: 10px;
-		opacity: 0;
-	}
 	&:hover {
 		color: var(--t1);
 		transition: color 0s;
 	}
-	&.own,
-	&.total {
+	&:is(.own, .total) {
 		flex: none;
 		width: 58px;
 		justify-content: flex-end;
 	}
-	&.name {
+	&:is(.name) {
 		flex: 1;
 		padding-left: 6px;
 	}
-	&.on {
+	&:is(.on) {
 		color: var(--t1);
-		.ico {
-			opacity: 1;
-		}
+		--fl-sort-opacity: 1;
 	}
 }
-.fl-list {
+.fl-table::part(sort-icon) {
+	width: 10px;
+	height: 10px;
+	opacity: var(--fl-sort-opacity, 0);
+}
+.fl-table::part(scroller) {
 	flex: 1;
 	min-height: 0;
 	overflow: auto;
 	outline: none;
 }
 /* a kit .tree-row: its hover plate and its selection (the tint and bar on .on::before) are the kit's */
-.fl-row {
+.fl-table::part(row) {
 	gap: 6px;
 	padding: 0 10px;
 	font-size: 12px;
-	&.idle .fl-fn {
-		color: var(--t4);
-	}
-	.lbl {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		align-items: baseline;
-		gap: 6px;
-		padding-left: 6px;
-		overflow: hidden;
+	&:is(.idle) {
+		--fl-function-ink: var(--t4);
 	}
 }
-.fl-list:focus .fl-row.cur {
+.fl-table::part(label) {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	padding-left: 6px;
+	overflow: hidden;
+}
+.fl-table:focus-within::part(row):is(.cur) {
 	background-color: var(--row-cur);
 }
-.fl-c {
+.fl-table::part(cell) {
 	position: relative;
 	flex: none;
 	width: 58px;
@@ -522,33 +512,32 @@
 	font: 11.5px var(--sans);
 	color: var(--t2);
 	font-variant-numeric: tabular-nums;
-	/* self time carries a bar of its share behind the number, as the task
-	   manager's CPU does */
-	&.own::before {
-		content: '';
-		position: absolute;
-		right: 0;
-		top: 5px;
-		bottom: 5px;
-		width: var(--p, 0%);
-		max-width: 100%;
-		border-radius: 3px;
-		background: rgb(from var(--accent) r g b/13%);
-	}
-	&.total {
+	&:is(.total) {
 		color: var(--t3);
 	}
 }
-.fl-fn {
+/* self time carries a bar of its share behind the number, as the task
+   manager's CPU does */
+.fl-table::part(bar) {
+	position: absolute;
+	right: 0;
+	top: 5px;
+	bottom: 5px;
+	width: var(--p, 0%);
+	max-width: 100%;
+	border-radius: 3px;
+	background: rgb(from var(--accent) r g b/13%);
+}
+.fl-table::part(function) {
 	flex: 0 1 auto;
 	min-width: 0;
 	font: 11.5px var(--sans);
-	color: var(--t1);
+	color: var(--fl-function-ink, var(--t1));
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.fl-fm {
+.fl-table::part(module) {
 	flex: 0 10 auto;
 	min-width: 0;
 	font-size: 11px;
@@ -796,10 +785,7 @@
 }
 
 /* narrow panes drop the sheet and the facts; a picture in picture keeps the essentials */
-.tn-prof.no-side .fl-side {
-	display: none;
-}
-.tn-prof.narrow {
+@container profiler (width < 760px) {
 	.fl-side,
 	.fl-side-btn,
 	.fl-facts,
@@ -807,7 +793,7 @@
 		display: none;
 	}
 }
-.tn-prof.tiny {
+@container profiler (width < 520px) {
 	.fl-modes,
 	.fl-idle,
 	.fl-again,
@@ -820,6 +806,9 @@
 	.fl-find {
 		width: 120px;
 	}
+}
+:host.no-side .fl-side {
+	display: none;
 }
 
 /* the phone's page header and frame readout (profiler-phone.css) */

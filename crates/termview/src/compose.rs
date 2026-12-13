@@ -4,7 +4,7 @@
 //! The grid paints it over the cursor row, clearing only the cells it
 //! covers, and the cursor and the hidden IME field move to the IME's caret
 //! inside it (the system's candidate window anchors at that field). Typing
-//! the grid holds for its program ([`crate::TermHost::grid_holds`]) draws
+//! the grid holds for its program ([`crate::TermPolicy::holds`]) draws
 //! the same way, ahead of the marked text ([`marked`]).
 
 use std::borrow::Cow;

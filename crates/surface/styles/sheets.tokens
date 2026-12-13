@@ -1,0 +1,75 @@
+# What surface's compiled sheets link (`sheet!(…, tokens = "styles/sheets.tokens")`):
+# the provider manifests they read, then the tokens only these sheets share
+# (defined by one sheet and read by another, or set from Rust: `inline`).
+
+@use ../../effects/styles/effects.tokens
+@use ../../highlight/styles/highlight.tokens
+@use ../../kit/styles/theme.tokens
+@use ../../shell/styles/product.tokens
+@use surface.tokens
+@use ../../termview/styles/termview.tokens
+@use ../../theme-geist/styles/geist.tokens
+
+--a             <number>
+--at            <integer> inline
+--av-h          <number>  inline
+--cc            <color>
+--cn-pane       <color>
+--depth         <integer> inline
+--fleet-c       <color>
+--fleet-ink     <color>
+--g             <number>
+--h             <number>
+--hc-x          <length>
+--hc-y          <length>
+--i             <integer>
+--ind           <length>  inline
+--ind-unit      <length>  inline
+--lx            <number>  inline
+--ly            <number>  inline
+--px            <number>  inline
+--r             <number>  inline
+--sc            <color>   inline
+--sf-bad        <color>
+--sf-block-gap  <length>
+--sf-c-accent   <color>
+--sf-c-error    <color>
+--sf-c-link     <color>
+--sf-c-info     <color>
+--sf-c-muted    <color>
+--sf-c-path     <color>
+--sf-c-success  <color>
+--sf-c-warning  <color>
+--sf-card-bg    <color>
+--sf-clamp      <length>  inline
+--sf-clip       <length>  inline
+--sf-cw         <length>  inline
+--sf-doc-margin <length>
+--sf-ed-lines   <integer> inline
+--sf-fs         <length>
+--sf-give       <length>  inline
+--sf-grid-lh    <length>  inline
+--sf-gw         <length>  inline
+--sf-heat-hi    <color>
+--sf-heat-lo    <color>
+--sf-info       <color>
+--sf-inner-gap  <length>
+--sf-lh         <length>
+--sf-lift       <shadow>
+--sf-meter      <number>  inline
+--sf-muted      <color>
+--sf-ok         <color>
+--sf-popup-rows <number>  inline
+--sf-room       <length>  inline
+--sf-shade      <color>
+--sf-tab        <number>  inline
+--sf-tray-ring  <color>
+--sf-user       <color>
+--sf-warn       <color>
+--tc            <color>
+--v             <number>  inline
+--w             <number>  inline
+--wash          *         inline
+--x             <number>  inline
+--x0            <number>  inline
+--x1            <number>  inline

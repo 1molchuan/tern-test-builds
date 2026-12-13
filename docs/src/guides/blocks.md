@@ -8,19 +8,19 @@ events and background work, saved and restored, and opened.
 
 ## What a block is
 
-A block type is declared in the manifest and implemented in the host half.
-Each running block is one pane on the host, with:
+A block type is declared in the manifest. Each running block is one pane on
+the host. A block with a service keeps:
 
 - **state**, the value your `init` returns, kept on the plugin's worker;
-- **a view**, the node tree your `view` returns, which the worker diffs and
-  sends to the pane as surface protocol frames;
+- **a view**, either the surface tree your `view` returns or a separate UI
+  bundle driven by the data your `model` returns;
 - **a saved value**, what your `save` returns, stored with the pane by the
   daemon.
 
-Windows hold no Lua for a block. They draw the frames the pane sends and
-send back keys and pointer events, exactly as they would for any program
-drawing a native surface. That is why a block works in a window whose
-plugin halves never ran, such as the web client.
+For a `view` block, replicas draw the host's surface tree and send back
+events. With a UI bundle, the native window runs the UI locally. The web
+client draws the same native primitives from updates supplied by the host.
+The block's service state stays on the host in both cases.
 
 ## Declaring and defining
 
@@ -35,19 +35,21 @@ The block's kind is `<plugin>.<id>`, here `checklist.list` for plugin
 pane title until your `title` handler gives one. The optional keys `icon`,
 `files` and `palette` are in [Manifest Reference](../reference/manifest.md).
 
-`host.luau` implements it with `tern.block.define(id, def)`:
+The service entry implements it with `tern.block.define(id, def)`:
 
 | Field | Required | Called |
 | --- | --- | --- |
 | `init(cx, args, saved) -> state` | yes | When the block starts, and when it restarts after a reload or a daemon restart |
-| `view(state, cx) -> {main?, dock?, layer?}` | yes | After every handler and every `cx:render()` |
-| `title(state) -> string?` | no | After every `view` |
+| `view(state, cx) -> {main?, dock?, layer?}` | without `ui` | After a handler or `cx:render()` updates the view |
+| `model(state, cx) -> any` | with `ui` | Instead of `view`; returns the bundle's serializable data |
+| `title(state) -> string?` | no | After rendering |
+| `unmount(state, cx)` | no | When the block closes, exits, or moves to a reloaded package |
 | `key(state, key, cx) -> boolean?` | no | For each key press and paste while the pane has focus; return exactly `false` for a key that changed nothing |
 | `event(state, ev, cx)` | no | When someone acts on the view's nodes |
 | `resize(state, cols, rows, cx)` | no | When the pane's size in cells changes; without it the block re-renders on its own |
 | `save(state) -> any` | no | After every handler (except a `key` that returned `false`), and on `cx:save()` |
 
-Besides the handlers, the definition sets how the block draws (`features`, for
+For a `view` block, the definition also controls how its surface draws (`features`, for
 native editing and Tern's prompts, is in
 [Host API](../reference/api-host.md#blockdef)):
 
@@ -57,8 +59,203 @@ native editing and Tern's prompts, is in
 | `chat` | `false` | `true` makes the block a chat: `main` holds the transcript and `dock` the composer, their nodes marked with `chatPart` and `composerPart` ([Documents](../protocol/documents.md)). Tern draws it in the user's chat style and treats the pane as an agent (the Agent chip, the Agents widget, `cx.agents`, Carly), prompting it through `send` events when its `features` list `"send"`. A value that is not a boolean fails the plugin |
 | `font` | `"mono"` | `"sans"` draws the block in the UI face, as Tern's own apps are, with ids, paths and numbers in tabular figures through span tokens and `mono` table columns, and only code in mono (see [Designing Views](design.md#typography) and [Surfaces](../protocol/surfaces.md#open-and-close)). Any other value than `"sans"` or `"mono"` fails the plugin when the block is defined: `tern.block.define: <id>: unknown font "<x>" (mono, sans)` |
 
-A block declared but not defined when `host.luau` finishes loading fails the
-plugin. Every call has the host's 2 s budget.
+A block declared but not defined when its service finishes loading fails the
+plugin. Every service call has the host's 2 s budget.
+
+## Client-side UI bundles
+
+Set `service = "host.luau"` and add a `[ui.main]` table with
+`entry = "ui.luau"` to the manifest (a block type with `ui = "<name>"` mounts
+another entry). The service keeps `init`, `event` and `save`, and returns
+serializable data from `model` instead of constructing a surface from `view`.
+The entry's `styles` supplies optional CSS confined to its mounts.
+
+`ui.luau` returns a `mount(ui, model)` function and optional
+`update(ui, model)`, `event(ui, ev)` and `unmount(ui)` functions.
+The `ui` API writes to a keyed tree. Updating a leaf keeps its node and
+interaction state. A service-less bundle can omit `service`; its model
+starts with `kind` and `args`.
+
+```lua
+return {
+    mount = function(ui, model)
+        ui.el("summary", "", "p")
+        ui.text("summary", model.summary)
+    end,
+    update = function(ui, model)
+        ui.text("summary", model.summary)
+    end,
+}
+```
+
+Use local fields, scrolling and other native primitives for interaction.
+`ui.bind(key, name)` subscribes to an event: `click`, `dblclick`,
+`contextmenu` (a secondary press, ⌃-click or touch long press),
+`pointerdown`, `pointerup`, `pointermove`, `pointercancel`, `pointerenter`,
+`pointerleave`, `wheel`, `scroll`, `focus`, `blur`, `focusin`, `focusout`,
+`keydown`, `keyup`, `input`, `submit`, `drop` or `dismiss`. The handler's
+`ev` carries `key`, `ev` (the name), `value` (a field's text or the DOM key
+name), the innermost keyed `target`, the `shift`/`alt`/`primary`/`secondary`
+modifiers (`primary` is ⌘ on a Mac, Ctrl elsewhere), `button`, `clicks`,
+`x`/`y` from the node's corner, `clientX`/`clientY`, wheel `dx`/`dy`, a
+field's `anchor`/`caret`, and for pointer events `pointerId`,
+`pointerType` (`"mouse"`, `"pen"` or `"touch"`), `isPrimary`, `pressure`
+and `time`. `pointermove` arrives at most once a frame per pointer with the
+latest position (`coalesced` counts the moves folded into it) and never while
+the node is hidden; a release delivers the pending move first, so a slider
+or scrubber settles where the pointer let go, and a `pointercancel` drops
+it. Key events never fire while an input method composes, and `keydown`
+only observes: to take a key, claim a chord with
+`ui.shortcut(key, "shift+down", "extend")`. It counts only while focus is
+inside that node and arrives as `ev.ev == "shortcut"` with the action as
+`value`; a text field keeps its editing keys and Tab always moves focus.
+Give it a label, `ui.shortcut(key, "cmd+k", "clear", { label = "Clear", category = "Log" })`,
+and the command palette and Settings › Keyboard list it with its keys while
+focus is inside that node; choosing it there sends the same event. Nothing
+is claimed outside that scope.
+`ui.follow(key)` keeps a scrolling log at its end as it grows until the user
+scrolls back, and resumes once they return to the end (`ev.ev == "follow"`,
+`value` `"1"` or `"0"`, reports each change); `ui.scroll_into_view(key,
+"nearest")` brings any of the bundle's elements into sight.
+`ui.canvas(key, items)` draws rectangles, paths, text and images inside
+`clip` and `transform` groups, in CSS px of the node's box. An image is one
+the UI entry declares (`[ui.<name>] images = ["logo.png"]`, PNG), named by
+its file stem; nothing is fetched. A click on a named
+region sends `hit`, the region under the pointer sends `hover` as it
+changes, and pointer and wheel events over the canvas carry that region as
+their `value`.
+`ui.slider(key, { label = "Zoom", steps = { "50%", "100%", "200%" }, value = 1 })`
+makes an empty node a native slider over those steps: pressing or dragging
+it and ←/→, Home and End move it, `ev.ev == "step"` reports each step it
+moves to and `"change"` the one it ended on (0-based, as `value`).
+`ui.split(key, first, grip, second, basisPoints, column)` binds a divider
+between three children; a drag reports `ev.ev == "resize"` with the first
+pane's fraction on release.
+`ui.menu(key, rows, { x = ev.clientX, y = ev.clientY })` shows a Tern menu
+below the node or at the pointer and answers once with
+`ev.ev == "menu"` and the chosen row's id (`""` when dismissed);
+`ui.confirm(key, { title = "Delete?", confirm = "Delete", destructive = true })`
+shows a modal alert answering `"confirm"` or `"cancel"`. Tern draws both,
+moves focus into them and back, and handles their keys.
+`ui.focus(key)` moves focus within the bundle, and
+`ui.motion(key, { flip = 280, exit = 160 })` lets a node glide to new places
+and fade out when removed. If you supply an `event` handler, call
+`ui.send(key, name, value)` inside that handler for events the service should
+handle; without one bound events are forwarded. The service's `event` hook
+gets the same fields.
+
+`tern.kit.view()` renders declaratively over the same keyed tree: each
+`view.render(ui, "", nil, function(root) … end)` declares the whole tree and
+the view sends only what changed, moves children with the fewest inserts and
+removes what the pass left out, with its bindings. `kit.el(parent, key, tag,
+props)` keys a child in its parent's scope (`parent.key .. "/" .. key`);
+`kit.place(scope, key, parent, tag, props)` keys it in another scope, so a
+node that moves between parents keeps its element, focus and draft. Props
+are `class`, `text`, `icon`, `svg`, `value` (a field's text, never echoed
+back over typing), `on` (event handlers, bound on first use and called from
+`view.event(ui, ev)`), `keys` (claimed chords), `debounce`, `drag`, `motion`,
+`swipe`, `layer`, `anchor`, `vlist`, `follow` (true keeps a scroller at its
+end; false lets go), `canvas` (the drawing's items, sent again only when
+they differ), `split` (`{ first = "a", grip = "g", second = "b", bp = 4000,
+column = false }`, naming children this pass declares; a dragged basis is
+an echo, the old one a reset), `slider` (`{ label, min, max, step, unit,
+value, format, disabled }`, drawn natively; a range the step doesn't divide
+still ends at `max`) and attributes. Dropping `canvas` or
+`slider`, or changing a split's slots or axis, draws the node again empty.
+`kit.memo(node, dep)` skips an unchanged subtree, `kit.provide`/`kit.use`
+pass context down, `kit.on(node, ev, fn)` adds a handler to a node the pass
+declared, `kit.slot(node)` keeps state that retires with the node, and a virtual list's
+`row` hook renders each row with `view.render(ui, rowKey, props, fn)`
+(`view.forget(rowKey)` in `retire`). A key declared twice in a pass is an
+error. The kit's helpers (`button`, `toggle`, `checkbox`, `segmented`,
+`tabs`, `field`, `search`, `toolbar`, `chip`, `empty`, `dialog`,
+`swipeActions`, `kbds`, `facts`, `detail` and more) draw on a view and take
+a product's class names from `kit.style(root, {...})`. `kit.select` opens
+Tern's menu on its options and steps with ↑/↓, `kit.switch` toggles on a
+press, Space or Return, `kit.slider` is that native slider and reports
+values in your model's units, `kit.tooltip` shows next to its trigger (with `hover`,
+on a resting pointer or keyboard focus), and `kit.table` keys rows by `id`,
+sorts from its headers and selects with clicks, ↑/↓, Home, End and Return;
+their handlers get the event last.
+
+`ui.after(ms, fn, owner)` and `ui.every(ms, fn, owner)` schedule `fn(ui)`;
+`ui.cancel(id)` stops one. A timer with an `owner` key ends when that node is
+removed, and every timer ends with the instance. `require(name)` loads only
+its entry's `modules`, by file stem, once per instance; a module cycle or
+error faults that instance. `tern.i18n.t(key, args)` formats the entry's own
+`locales`, else the package's `ui.*` messages.
+The bundle cannot run programs, make network requests, or access the window
+API. It reaches native data only through `ui.cap`, under the capabilities its
+entry declares and you approved in Preferences › Plugins: `git` (`status`;
+`stage`/`unstage` with `git.write`), `files` (`list`, `read`; `write` with
+`files.write`), `db` (`tables`, `rows` of a SQLite file, read only), `session`
+(`panes`), `settings` (`get`; `set` with `settings.write`), `clipboard`
+(`copy`), `board` (`read`; typed edits with `board.write`, of a board block
+in the instance's own window, named by pane; in a browser tab boards only
+read, since the windows showing a board own its edits) and `procs`. Files
+are opened from the pane's directory one folder at a time without following
+a symbolic link (on Windows, any junction or other reparse point; names
+Windows reads differently, such as `CON`, `a.txt:stream` or a trailing dot,
+are refused too). Hosts other than macOS, Linux and Windows refuse file and
+SQLite requests. A SQLite file
+is read through that same checked handle into a private read-only snapshot,
+and refused while it is being written (a `-wal` or `-journal` file beside
+it, WAL mode, or on Windows a writer holding it locked). Git takes only literal repository paths and relies on
+git's own refusal of paths outside the worktree or behind a symbolic link. Writes and `copy` happen only
+inside a click, key press or submit in that instance. Everything is
+answered through `reply(ui, ticket, ok, value)` on the instance's own
+connection: a remote host's pane is served by that host's daemon, which
+checks its own approvals, and a browser tab gets the same through the
+daemon that runs its instance. A script error or a hook exceeding its execution budget faults
+that instance, not the window. See the `longrun` SDK example for a complete
+service and UI bundle.
+
+### Window mounts
+
+A plugin with a `window` entry can show any of its `[ui.<name>]` entries
+without a pane (`tern.ui.mount(id, { ui = "<name>", slot = … })`, `main` by
+default): in the sidebar, the widget bar, a popover, a modal, a context menu
+or one of its own command lens blocks. The window entry supplies the model
+and hears the bundle's events. Switching tabs never hides a window mount. A
+mount leases its entry's approved capabilities like a pane's instance, and
+its model's `nativeLeaves` show the host's own picker for a terminal or page
+on its connection; `cx.cap:embed(kind, "<mount id>", token, pane)` shares
+one with a mount of the plugin's own.
+
+```lua
+local tern = require("tern")
+tern.ui.mount("queue", {
+    slot = "sidebar.panel",
+    model = { summary = "3 jobs" },
+    event = function(ev)
+        if ev.key == "clear" and ev.ev == "click" then
+            tern.ui.update("queue", { summary = "No jobs" })
+        end
+    end,
+    closed = function(reason) end,
+})
+tern.ui.update("queue", { summary = "2 jobs" })
+```
+
+`inline.lens` also takes `pane` and the plugin's `lens` id and mounts in that
+pane's newest block of the lens. `closed` hears `"dismissed"` (Escape, or a
+press outside a popover or menu), `"detached"` (the lens block closed) or
+`"failed"` with the error; `tern.ui.unmount(id)` removes a mount without
+calling it. Reloading the plugin removes its mounts. Terminal and web leaves
+are granted only to panes, so window mounts cannot embed them.
+
+To display a native code, diff or Markdown leaf, put its text in
+`model.nativeLeaves[token]` with `kind = "code"`, `"diff"` or `"markdown"`,
+then call `ui.embed(key, "native", token)`. `kind = "code"` can also set `lang`.
+
+A `"terminal"` or `"web"` leaf requests an existing view rather than
+accepting a pane ID, file path or URL in its model. Declare `terminal.embed`
+or `web.embed`. The user chooses a source in Tern, or the owning window
+plugin grants one from the same connection with
+`cx.cap:embed(kind, recipientPane, token, sourcePane)`. A terminal grant is
+live and read-only; it does not type into the source. Private HTTP(S) web
+leaves are supported on macOS and Linux. A grant ends when either pane
+closes or its connection is replaced.
 
 ## The block `cx`
 

@@ -33,13 +33,17 @@ use stencil_db::{
 	},
 };
 use stencil_i18n::tr;
+#[cfg(native)]
+use stencil_kit::CheckboxHandle;
 use stencil_kit::{
-	CheckState, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Empty, EmptySize,
-	FieldHandle, Select, SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
+	CheckAction, CheckState, Checkbox, Dialog, DialogHandle, DialogSize, FieldAction, Select,
+	SelectAction, SelectOption, TextField, ToastLevel,
+	form::{self, Form},
+	toast_level,
 };
 use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Signal, Tag, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(native)]
 use stencil_window::grammar::OnOff;
@@ -161,15 +165,25 @@ impl Sep {
 	}
 
 	/// The Select's choices.
-	fn options() -> Vec<SelectOption<Self>> {
+	fn options() -> Vec<SelectOption<String>> {
 		vec![
-			SelectOption::new(Self::Comma, tr!("sqlite.dialogs_export_data.comma")).detail(","),
-			SelectOption::new(Self::Semicolon, tr!("sqlite.dialogs_export_data.semicolon"))
+			SelectOption::new("comma".into(), tr!("sqlite.dialogs_export_data.comma")).detail(","),
+			SelectOption::new("semicolon".into(), tr!("sqlite.dialogs_export_data.semicolon"))
 				.detail(";"),
-			SelectOption::new(Self::Tab, tr!("sqlite.dialogs_export_data.tab")).detail("\\t"),
-			SelectOption::new(Self::Pipe, tr!("sqlite.dialogs_export_data.pipe")).detail("|"),
-			SelectOption::new(Self::Other, tr!("sqlite.dialogs_export_data.other")),
+			SelectOption::new("tab".into(), tr!("sqlite.dialogs_export_data.tab")).detail("\\t"),
+			SelectOption::new("pipe".into(), tr!("sqlite.dialogs_export_data.pipe")).detail("|"),
+			SelectOption::new("other".into(), tr!("sqlite.dialogs_export_data.other")),
 		]
+	}
+
+	fn from_code(s: &str) -> Self {
+		match s {
+			"semicolon" => Self::Semicolon,
+			"tab" => Self::Tab,
+			"pipe" => Self::Pipe,
+			"other" => Self::Other,
+			_ => Self::Comma,
+		}
 	}
 }
 
@@ -205,15 +219,24 @@ impl Quote {
 	}
 
 	/// The Select's choices.
-	fn options() -> Vec<SelectOption<Self>> {
+	fn options() -> Vec<SelectOption<String>> {
 		vec![
-			SelectOption::new(Self::Double, tr!("sqlite.dialogs_export_data.double_quote"))
+			SelectOption::new("double".into(), tr!("sqlite.dialogs_export_data.double_quote"))
 				.detail("\""),
-			SelectOption::new(Self::Single, tr!("sqlite.dialogs_export_data.single_quote"))
+			SelectOption::new("single".into(), tr!("sqlite.dialogs_export_data.single_quote"))
 				.detail("'"),
-			SelectOption::new(Self::None, tr!("sqlite.dialogs_export_data.none")),
-			SelectOption::new(Self::Other, tr!("sqlite.dialogs_export_data.other")),
+			SelectOption::new("none".into(), tr!("sqlite.dialogs_export_data.none")),
+			SelectOption::new("other".into(), tr!("sqlite.dialogs_export_data.other")),
 		]
+	}
+
+	fn from_code(s: &str) -> Self {
+		match s {
+			"single" => Self::Single,
+			"none" => Self::None,
+			"other" => Self::Other,
+			_ => Self::Double,
+		}
 	}
 }
 
@@ -242,13 +265,21 @@ impl Newline {
 	}
 
 	/// The Select's choices.
-	fn options() -> Vec<SelectOption<Self>> {
+	fn options() -> Vec<SelectOption<String>> {
 		vec![
-			SelectOption::new(Self::Crlf, tr!("sqlite.dialogs_export_data.windows_cr_lf"))
+			SelectOption::new("crlf".into(), tr!("sqlite.dialogs_export_data.windows_cr_lf"))
 				.detail("\\r\\n"),
-			SelectOption::new(Self::Lf, tr!("sqlite.dialogs_export_data.unix_lf")).detail("\\n"),
-			SelectOption::new(Self::Other, tr!("sqlite.dialogs_export_data.other")),
+			SelectOption::new("lf".into(), tr!("sqlite.dialogs_export_data.unix_lf")).detail("\\n"),
+			SelectOption::new("other".into(), tr!("sqlite.dialogs_export_data.other")),
 		]
+	}
+
+	fn from_code(s: &str) -> Self {
+		match s {
+			"lf" => Self::Lf,
+			"other" => Self::Other,
+			_ => Self::Crlf,
+		}
 	}
 }
 
@@ -420,7 +451,14 @@ fn destination(names: &[String]) -> String {
 
 // The table list both exports share.
 
+#[derive(Clone)]
+enum PickerAct {
+	All(bool),
+	Row(ObjectId, bool),
+}
+
 /// One table or view in a [`Picker`].
+#[derive(Clone, PartialEq, Eq)]
 struct Entry {
 	/// The object.
 	oid:      ObjectId,
@@ -428,21 +466,143 @@ struct Entry {
 	view:     bool,
 	/// Checked.
 	selected: bool,
-	/// Its checkbox.
-	check:    CheckboxHandle,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PickerProps {
+	label:   String,
+	empty:   String,
+	entries: Vec<Entry>,
+}
+
+struct PickerPaneState {
+	props: PickerProps,
+	dirty: bool,
+}
+
+struct PickerPane;
+
+impl RetainedComponent for PickerPane {
+	type Action = PickerAct;
+	type Props<'a> = PickerProps;
+	type State = PickerPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-ex-pick");
+		doc.append(parent, root);
+		(root, PickerPaneState { props, dirty: true })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props != props {
+			state.props = props;
+			state.dirty = true;
+		}
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.dirty {
+			return;
+		}
+		state.dirty = false;
+		let p = &state.props;
+		let n = p.entries.iter().filter(|e| e.selected).count();
+		let all = p.entries.len();
+		let check_state = if n == 0 {
+			CheckState::Off
+		} else if n == all {
+			CheckState::On
+		} else {
+			CheckState::Mixed
+		};
+		let all_cb = Checkbox::<()>::default()
+			.label(p.label.clone())
+			.title(tr!("sqlite.dialogs_export_data.select_all_or_none"))
+			.state(check_state)
+			.disabled(all == 0);
+		let count_text = tr!(
+			"sqlite.dialogs_export_data.n_of_all",
+			n = stencil_i18n::Arg::display(&n),
+			all = stencil_i18n::Arg::display(&all)
+		);
+		ui!(patch doc, root =>
+			<div class="sq-ex-pick">
+				<div class="sq-ex-pick-head">
+					<Checkbox props={all_cb} on:action={move |doc, node, act: &CheckAction| {
+						let CheckAction::Changed(on) = act;
+						doc.emit(node, PickerAct::All(*on));
+						true
+					}}/>
+					<span class="sq-ex-pick-n">{count_text}</span>
+				</div>
+				<div class="sq-ex-pick-list" role="group" aria-label={p.label.clone()}>
+					if p.entries.is_empty() {
+						<div class="sq-lt-empty"><div class="sq-lt-empty-b">{p.empty.clone()}</div></div>
+					} else {
+						for (i, entry) in p.entries.iter().enumerate(), key = entry.oid.clone() {
+							<PickerRow props={(i, entry.clone())}/>
+						}
+					}
+				</div>
+			</div>
+		);
+	}
+}
+
+struct PickerRow;
+
+impl RetainedComponent for PickerRow {
+	type Action = std::convert::Infallible;
+	type Props<'a> = (usize, Entry);
+	type State = (usize, Entry);
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-ex-it");
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, (i, entry): &mut Self::State) {
+		let oid = entry.oid.clone();
+		let cb = Checkbox::<()>::default()
+			.label(oid.to_string())
+			.checked(entry.selected);
+		let view = entry.view;
+		ui!(patch doc, root =>
+			<div class="sq-ex-it" style={format!("--i:{}", (*i).min(12))}>
+				<Checkbox props={cb} on:action={move |doc, node, act: &CheckAction| {
+					let CheckAction::Changed(on) = act;
+					doc.emit(node, PickerAct::Row(oid.clone(), *on));
+					true
+				}}/>
+				<span class="k" aria-hidden="true">
+					if view {
+						<i:eye/>
+						{tr!("sqlite.dialogs_export_data.view")}
+					} else {
+						<i:grid/>
+					}
+				</span>
+			</div>
+		);
+	}
 }
 
 /// The checkable list of tables an export starts from (DB4S's
 /// `listTables` with Select All / Deselect All, here a tri-state head).
 pub(super) struct Picker {
-	/// The head's select-all checkbox.
-	all:     CheckboxHandle,
-	/// The `n of m` count.
-	count:   NodeId,
-	/// The rows' container.
-	list:    NodeId,
+	/// `.sq-ex-pick` (`PickerPane`).
+	root:    NodeId,
+	/// List label.
+	label:   String,
 	/// Shown while there is nothing to pick.
-	empty:   std::borrow::Cow<'static, str>,
+	empty:   String,
 	/// The rows.
 	entries: Vec<Entry>,
 }
@@ -455,11 +615,11 @@ pub(super) trait Picks: Kind {
 	/// Its picker.
 	fn picker(&mut self) -> Option<&mut Picker>;
 	/// The selection changed: counts, previews and file names follow.
-	fn picked(ui: &mut Ui<Tern>, d: &mut Self);
+	fn picked(ui: &mut Document, d: &mut Self);
 }
 
 /// Runs `f` on block `id`'s picker of dialog `D`, then `D::picked`.
-fn pick<D: Picks>(app: &mut Tern, id: u64, f: impl FnOnce(&mut Ui<Tern>, &mut Picker)) {
+fn pick<D: Picks>(app: &mut Tern, id: u64, f: impl FnOnce(&mut Document, &mut Picker)) {
 	super::with::<D, _>(app, id, |ui, d| {
 		if let Some(p) = d.picker() {
 			f(ui, p);
@@ -474,7 +634,7 @@ impl Picker {
 	/// Mounts the list into `parent` (`label` names it) with `items`
 	/// (object, whether a view), those `selected` checked.
 	pub(super) fn mount<D: Picks>(
-		ui: &mut Ui<Tern>,
+		ui: &mut Document,
 		parent: NodeId,
 		id: u64,
 		label: &str,
@@ -482,127 +642,87 @@ impl Picker {
 		selected: &dyn Fn(&ObjectId) -> bool,
 		empty: std::borrow::Cow<'static, str>,
 	) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="sq-ex-pick">
-				<div ref=head class="sq-ex-pick-head"><span ref=count class="sq-ex-pick-n"/></div>
-				<div ref=list class="sq-ex-pick-list" role="group" aria-label={label.to_owned()}/>
-			</div>
-		);
-		let all = Component::mount(
-			Checkbox::<Tern>::default()
-				.label(label)
-				.title(tr!("sqlite.dialogs_export_data.select_all_or_none"))
-				.on_change(move |app: &mut Tern, &on| pick::<D>(app, id, |ui, p| p.set_all(ui, on))),
-			ui,
-			r.head,
-		);
-		ui.insert_before(r.head, all.root, Some(r.count));
-		let mut picker = Self { all, count: r.count, list: r.list, empty, entries: Vec::new() };
-		picker.fill::<D>(ui, id, items, selected);
-		picker
+		let entries: Vec<Entry> = items
+			.into_iter()
+			.map(|(oid, view)| {
+				let selected = selected(&oid);
+				Entry { oid, view, selected }
+			})
+			.collect();
+		let empty = empty.into_owned();
+		let root = ui.mount_component::<PickerPane>(parent, PickerProps {
+			label:   label.to_owned(),
+			empty:   empty.clone(),
+			entries: entries.clone(),
+		});
+		ui.on_action(root, move |doc, act: &PickerAct| {
+			let act = act.clone();
+			crate::view::defer(doc, move |app| match act {
+				PickerAct::All(on) => pick::<D>(app, id, |ui, p| p.set_all(ui, on)),
+				PickerAct::Row(oid, on) => {
+					pick::<D>(app, id, |ui, p| {
+						p.set(ui, &oid, on);
+					});
+				},
+			});
+			true
+		});
+		Self { root, label: label.to_owned(), empty, entries }
+	}
+
+	fn sync(&self, ui: &mut Document) {
+		ui.patch_component::<PickerPane>(self.root, PickerProps {
+			label:   self.label.clone(),
+			empty:   self.empty.clone(),
+			entries: self.entries.clone(),
+		});
 	}
 
 	/// Rebuilds the rows for `items`, `selected` checked.
-	fn fill<D: Picks>(
+	fn fill(
 		&mut self,
-		ui: &mut Ui<Tern>,
-		id: u64,
+		ui: &mut Document,
 		items: Vec<(ObjectId, bool)>,
 		selected: &dyn Fn(&ObjectId) -> bool,
 	) {
-		ui.clear_children(self.list);
-		self.entries.clear();
-		if items.is_empty() {
-			Component::mount(
-				Empty::<Tern>::default()
-					.size(EmptySize::Inline)
-					.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-					.body(self.empty.as_ref()),
-				ui,
-				self.list,
-			);
-		}
-		for (i, (oid, view)) in items.into_iter().enumerate() {
-			let on = selected(&oid);
-			let row = ui!(ui, self.list => <div class="sq-ex-it"/>);
-			ui.style(row.root).var("--i", i.min(12));
-			let name = oid.to_string();
-			let target = oid.clone();
-			let check = Component::mount(
-				Checkbox::<Tern>::default()
-					.label(name)
-					.checked(on)
-					.on_change(move |app: &mut Tern, &on| {
-						pick::<D>(app, id, |ui, p| {
-							p.set(ui, &target, on);
-						});
-					}),
-				ui,
-				row.root,
-			);
-			let kind = ui!(ui, row.root => <span class="k" aria-hidden="true"/>);
-			Component::<Tern>::mount(if view { Icon::Eye } else { Icon::Grid }, ui, kind.root);
-			if view {
-				ui.append_text(kind.root, &tr!("sqlite.dialogs_export_data.view"));
-			}
-			self.entries.push(Entry { oid, view, selected: on, check });
-		}
-		self.show_head(ui);
+		self.entries = items
+			.into_iter()
+			.map(|(oid, view)| {
+				let selected = selected(&oid);
+				Entry { oid, view, selected }
+			})
+			.collect();
+		self.sync(ui);
 	}
 
 	/// Re-lists `items` after the schema changed, keeping what stayed
 	/// checked.
 	pub(super) fn relist<D: Picks>(
 		&mut self,
-		ui: &mut Ui<Tern>,
-		id: u64,
+		ui: &mut Document,
+		_id: u64,
 		items: Vec<(ObjectId, bool)>,
 	) {
 		let kept: Vec<ObjectId> = self.selected();
-		self.fill::<D>(ui, id, items, &|o| kept.contains(o));
-	}
-
-	/// The head's state and count.
-	fn show_head(&self, ui: &mut Ui<Tern>) {
-		let n = self.entries.iter().filter(|e| e.selected).count();
-		let all = self.entries.len();
-		let state = if n == 0 {
-			CheckState::Off
-		} else if n == all {
-			CheckState::On
-		} else {
-			CheckState::Mixed
-		};
-		self.all.set_state(ui, state);
-		self.all.set_disabled(ui, all == 0);
-		ui.set_text(
-			self.count,
-			&tr!(
-				"sqlite.dialogs_export_data.n_of_all",
-				n = stencil_i18n::Arg::display(&n),
-				all = stencil_i18n::Arg::display(&(all))
-			),
-		);
+		self.fill(ui, items, &|o| kept.contains(o));
 	}
 
 	/// Checks or unchecks `oid`; false when it isn't listed.
-	pub(super) fn set(&mut self, ui: &mut Ui<Tern>, oid: &ObjectId, on: bool) -> bool {
+	pub(super) fn set(&mut self, ui: &mut Document, oid: &ObjectId, on: bool) -> bool {
 		let Some(e) = self.entries.iter_mut().find(|e| e.oid == *oid) else {
 			return false;
 		};
 		e.selected = on;
-		e.check.set_state(ui, on);
-		self.show_head(ui);
+		self.sync(ui);
 		true
 	}
 
 	/// Checks or unchecks every row (Select All / Deselect All).
-	pub(super) fn set_all(&mut self, ui: &mut Ui<Tern>, on: bool) {
+	pub(super) fn set_all(&mut self, ui: &mut Document, on: bool) {
 		for e in &mut self.entries {
 			e.selected = on;
-			e.check.set_state(ui, on);
 		}
-		self.show_head(ui);
+		self.sync(ui);
 	}
 
 	/// The checked objects, in list order.
@@ -648,7 +768,7 @@ impl Picker {
 
 	/// Runs the list's world words.
 	#[cfg(native)]
-	pub(super) fn check(&mut self, ui: &mut Ui<Tern>, check: &Check) -> Result<(), String> {
+	pub(super) fn check(&mut self, ui: &mut Document, check: &Check) -> Result<(), String> {
 		match check {
 			Check::All => self.set_all(ui, true),
 			Check::None => self.set_all(ui, false),
@@ -685,28 +805,18 @@ pub(super) enum Check {
 
 // The dialog.
 
-/// The CSV options' controls.
-struct CsvControls {
-	/// Column names in first line.
-	header:        CheckboxHandle,
-	/// Field separator.
-	sep:           SelectHandle<Tern, Sep>,
-	/// Its Other field.
-	sep_other:     FieldHandle,
-	/// Quote character.
-	quote:         SelectHandle<Tern, Quote>,
-	/// Its Other field.
-	quote_other:   FieldHandle,
-	/// New line characters.
-	newline:       SelectHandle<Tern, Newline>,
-	/// Its Other field.
-	newline_other: FieldHandle,
+/// Which preset owns an Other edit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CsvField {
+	Separator,
+	Quote,
+	Newline,
 }
 
 /// The format's controls.
 enum Controls {
-	/// CSV's.
-	Csv(Box<CsvControls>),
+	/// Root of the retained CSV form.
+	Csv(NodeId),
 	/// JSON's Pretty print.
 	Json(#[cfg(native)] CheckboxHandle),
 }
@@ -730,7 +840,7 @@ pub(super) struct ExportData {
 	/// The format's controls.
 	controls:          Controls,
 	/// The destination line's text.
-	dest:              NodeId,
+	dest:              Signal<String>,
 	/// The schema version the list shows.
 	seq:               u64,
 }
@@ -744,7 +854,7 @@ impl Picks for ExportData {
 		self.picker.as_mut()
 	}
 
-	fn picked(ui: &mut Ui<Tern>, d: &mut Self) {
+	fn picked(ui: &mut Document, d: &mut Self) {
 		d.show_dest(ui);
 	}
 }
@@ -774,45 +884,134 @@ impl ExportData {
 	}
 
 	/// Updates the destination line.
-	fn show_dest(&self, ui: &mut Ui<Tern>) {
-		ui.set_text(self.dest, &destination(&self.names()));
+	fn show_dest(&self, ui: &mut Document) {
+		self.dest.set(ui, destination(&self.names()));
 	}
 
-	/// Shows the CSV options in their controls (after a world command);
-	/// `fields`: the Other fields' texts too.
-	fn show_csv(&self, ui: &mut Ui<Tern>, fields: bool) {
-		let Controls::Csv(c) = &self.controls else {
+	/// Reflects the choices without replacing any active text fields.
+	fn show_csv(&self, ui: &mut Document, focus: Option<CsvField>) {
+		let Controls::Csv(rows) = &self.controls else {
 			return;
 		};
-		c.header.set_state(ui, self.csv.header);
-		c.sep.set_value(ui, Some(self.csv.sep));
-		c.quote.set_value(ui, Some(self.csv.quote));
-		c.newline.set_value(ui, Some(self.csv.newline));
-		for (field, other, text) in [
-			(c.sep_other, self.csv.sep == Sep::Other, &self.csv.sep_other),
-			(c.quote_other, self.csv.quote == Quote::Other, &self.csv.quote_other),
-			(c.newline_other, self.csv.newline == Newline::Other, &self.csv.newline_other),
-		] {
-			show(ui, field.root, other);
-			if fields {
-				field.set_value(ui, text);
-			}
+		let id = self.id;
+		let mut header = NodeId::default();
+		let mut sep = NodeId::default();
+		let mut quote = NodeId::default();
+		let mut newline = NodeId::default();
+		ui!(patch ui, *rows =>
+			<div class="fm-rows">
+				<Form ref={&mut header} class="bare" label=""/>
+				<Form ref={&mut sep} label={tr!("sqlite.dialogs_export_data.field_separator")}/>
+				<Form ref={&mut quote} label={tr!("sqlite.dialogs_export_data.quote_character")}/>
+				<Form ref={&mut newline} label={tr!("sqlite.dialogs_export_data.new_lines")}/>
+			</div>
+		);
+		let control = form_control(ui, header);
+		ui!(patch ui, control =>
+			<div class="fm-ctl">
+				<Checkbox label={tr!("sqlite.dialogs_export_data.column_names_in_first_line")}
+					checked={self.csv.header}
+					on:action={move |doc, _, act: &CheckAction| {
+						let CheckAction::Changed(on) = *act;
+						crate::view::defer(doc, move |app| edit(app, id, |_, d| d.csv.header = on));
+						true
+					}}/>
+			</div>
+		);
+		self.show_preset(ui, sep, CsvField::Separator, focus);
+		self.show_preset(ui, quote, CsvField::Quote, focus);
+		self.show_preset(ui, newline, CsvField::Newline, focus);
+	}
+
+	fn show_preset(&self, ui: &mut Document, row: NodeId, field: CsvField, focus: Option<CsvField>) {
+		let id = self.id;
+		let csv = &self.csv;
+		let (label, other_label, options, value, text) = match field {
+			CsvField::Separator => (
+				tr!("sqlite.dialogs_export_data.field_separator"),
+				tr!("sqlite.dialogs_export_data.other_field_separator"),
+				Sep::options(),
+				csv.sep.code(),
+				&csv.sep_other,
+			),
+			CsvField::Quote => (
+				tr!("sqlite.dialogs_export_data.quote_character"),
+				tr!("sqlite.dialogs_export_data.other_quote_character"),
+				Quote::options(),
+				csv.quote.code(),
+				&csv.quote_other,
+			),
+			CsvField::Newline => (
+				tr!("sqlite.dialogs_export_data.new_line_characters"),
+				tr!("sqlite.dialogs_export_data.other_new_line_characters"),
+				Newline::options(),
+				csv.newline.code(),
+				&csv.newline_other,
+			),
+		};
+		let line_break = field == CsvField::Newline;
+		let placeholder = if line_break {
+			tr!("sqlite.dialogs_export_data.text")
+		} else {
+			tr!("sqlite.dialogs_export_data.char")
+		};
+		let control = form_control(ui, row);
+		let mut other = NodeId::default();
+		ui!(patch ui, control =>
+			<div class="fm-ctl">
+				<Select label={label} options={options} value={value.to_owned()}
+					on:action={move |doc, _, act: &SelectAction| {
+						let SelectAction::Change(next) = act;
+						let focus = (value != "other" && next == "other").then_some(field);
+						let next = next.clone();
+						crate::view::defer(doc, move |app| edit(app, id, |ui, d| {
+							match field {
+								CsvField::Separator => d.csv.sep = Sep::from_code(&next),
+								CsvField::Quote => d.csv.quote = Quote::from_code(&next),
+								CsvField::Newline => d.csv.newline = Newline::from_code(&next),
+							}
+							d.show_csv(ui, focus);
+						}));
+						true
+					}}/>
+				<TextField ref={&mut other} sm class={if line_break { "sq-ex-text" } else { "sq-ex-char" }}
+					label={other_label} placeholder={placeholder} value={text.as_str()}
+					on:action={move |doc, _, act: &FieldAction| {
+						if let FieldAction::Input(text) = act {
+							let text = text.clone();
+							crate::view::defer(doc, move |app| edit(app, id, |_, d| {
+								match field {
+									CsvField::Separator => d.csv.sep_other = text,
+									CsvField::Quote => d.csv.quote_other = text,
+									CsvField::Newline => d.csv.newline_other = text,
+								}
+							}));
+						}
+						true
+					}}/>
+			</div>
+		);
+		ui.patch_attr(other, "hidden", (value != "other").then_some(""));
+		let input = ui
+			.component_state::<TextField>(other)
+			.expect("mounted Other field")
+			.field();
+		input.sync_value(ui, None, text);
+		if focus == Some(field) {
+			input.focus(ui);
 		}
 	}
 }
 
-/// Shows or hides `node`.
-fn show(ui: &mut Ui<Tern>, node: NodeId, shown: bool) {
-	if shown {
-		ui.remove_attr(node, "hidden");
-	} else {
-		ui.set_attr(node, "hidden", true);
-	}
+fn form_control(ui: &Document, row: NodeId) -> NodeId {
+	ui.component_state::<Form>(row)
+		.expect("mounted form row")
+		.control
 }
 
 /// Changes block `id`'s Export data dialog with `f`, then its destination
 /// line.
-fn edit(app: &mut Tern, id: u64, f: impl FnOnce(&mut Ui<Tern>, &mut ExportData)) {
+fn edit(app: &mut Tern, id: u64, f: impl FnOnce(&mut Document, &mut ExportData)) {
 	super::with::<ExportData, _>(app, id, |ui, d| {
 		f(ui, d);
 		d.show_dest(ui);
@@ -835,7 +1034,11 @@ fn listed(schema: &Schema) -> Vec<(ObjectId, bool)> {
 
 /// Opens Export data as `kind` for `source` in block `id`.
 pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
-	let Some(view) = app.stage.sqlite(id).filter(|v| v.is_open()) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
+	else {
 		return;
 	};
 	let schema = std::sync::Arc::clone(&view.schema);
@@ -867,7 +1070,7 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 	} else {
 		database
 	};
-	let dialog = Dialog::<Tern>::new(title)
+	let dialog = Dialog::new(title)
 		.subtitle(subtitle)
 		.icon(Icon::Download)
 		.size(if query.is_some() {
@@ -875,14 +1078,14 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 		} else {
 			DialogSize::Lg
 		})
-		.primary(tr!("sqlite.dialogs_export_data.export"), move |app: &mut Tern| {
-			accept(app, id, None);
+		.primary(tr!("sqlite.dialogs_export_data.export"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| accept(app, id, None));
 		});
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
 	let ui = &mut app.ui;
-	let root = ui!(ui, handle.body => <div class="sq-ex"/>).root;
+	let root = ui!(retain ui, handle.body => <div class="sq-ex"/>);
 	let picker = items.map(|(items, given)| {
 		let preselect: Vec<ObjectId> = if given.is_empty() {
 			browsed
@@ -903,20 +1106,25 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 			tr!("sqlite.dialogs_export_data.no_tables_or_views_to_export"),
 		)
 	});
-	let opts = ui!(ui, root => <div class="sq-ex-opts"/>).root;
+	let opts = ui!(retain ui, root => <div class="sq-ex-opts"/>);
 	match &query {
 		Some((Given::Sql(sql), _)) => {
-			ui!(ui, opts =>
+			let q = ui.create(Tag::Div);
+			ui.append(opts, q);
+			let sql_s = sql.clone();
+			ui!(patch ui, q =>
 				<div class="sq-ex-q">
 					<span class="sq-sql-label">{tr!("sqlite.dialogs_export_data.query")}</span>
-					<pre class="sq-sql">{sql.clone()}</pre>
+					<pre class="sq-sql">{sql_s}</pre>
 				</div>
 			);
 			ui.add_class(root, "query");
 		},
 		Some((Given::Rows(held), _)) => {
 			let (columns, rows) = &**held;
-			ui!(ui, opts =>
+			let q = ui.create(Tag::Div);
+			ui.append(opts, q);
+			ui!(patch ui, q =>
 				<div class="sq-ex-q">
 					<span class="sq-sql-label">{tr!("sqlite.dialogs_export_data.result")}</span>
 					<pre class="sq-sql">{held_text(columns, rows.len())}</pre>
@@ -935,18 +1143,19 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 		}),
 	);
 	let controls = match kind {
-		DataKind::Csv => Controls::Csv(Box::new(mount_csv(ui, rows, id, &csv))),
+		DataKind::Csv => Controls::Csv(rows),
 		DataKind::Json => {
 			let row = form::bare(ui, rows);
-			let check = Component::mount(
-				Checkbox::<Tern>::default()
-					.label(tr!("sqlite.dialogs_export_data.pretty_print"))
-					.checked(pretty)
-					.title(tr!("sqlite.dialogs_export_data.indent_by_four_spaces_off_writes_one"))
-					.on_change(move |app: &mut Tern, &on| edit(app, id, |_, d| d.pretty = on)),
-				ui,
-				row.control,
-			);
+			let check = Checkbox::<()>::default()
+				.label(tr!("sqlite.dialogs_export_data.pretty_print"))
+				.checked(pretty)
+				.title(tr!("sqlite.dialogs_export_data.indent_by_four_spaces_off_writes_one"))
+				.render(ui, row.control);
+			ui.on_action(check.root, move |doc, act: &CheckAction| {
+				let CheckAction::Changed(on) = *act;
+				crate::view::defer(doc, move |app| edit(app, id, |_, d| d.pretty = on));
+				true
+			});
 			form::help(
 				ui,
 				rows,
@@ -960,130 +1169,19 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 			)
 		},
 	};
-	let dest = ui!(ui, opts => <div class="sq-ex-dest"><i:folder/><span ref=text/></div>).text;
+	let dest = Signal::new(String::new());
+	let _ =
+		ui!(retain ui, opts => <div class="sq-ex-dest"><i:folder/><span bind:text={dest}/></div>);
 	let d = ExportData { handle, id, kind, query, picker, csv, pretty, controls, dest, seq };
-	d.show_csv(ui, false);
+	d.show_csv(ui, None);
 	d.show_dest(ui);
 	handle.focus_first(ui);
 	super::put(app, id, Open::Data(Box::new(d)));
 	app.render();
 }
 
-/// Mounts the CSV rows into `rows`.
-fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvControls {
-	let head = form::bare(ui, rows);
-	let header = Component::mount(
-		Checkbox::<Tern>::default()
-			.label(tr!("sqlite.dialogs_export_data.column_names_in_first_line"))
-			.checked(c.header)
-			.on_change(move |app: &mut Tern, &on| edit(app, id, |_, d| d.csv.header = on)),
-		ui,
-		head.control,
-	);
-	let other = |ui: &mut Ui<Tern>,
-	             row: NodeId,
-	             label: &str,
-	             placeholder: &str,
-	             text: &str,
-	             set: fn(&mut CsvChoices, &str)| {
-		Component::mount(
-			TextField::<Tern>::default()
-				.sm(true)
-				.label(label)
-				.placeholder(placeholder)
-				.value(text)
-				.on_input(move |app: &mut Tern, t: &str| edit(app, id, |_, d| set(&mut d.csv, t))),
-			ui,
-			row,
-		)
-	};
-	let row = form::row(ui, rows, &tr!("sqlite.dialogs_export_data.field_separator"));
-	let sep = Component::mount(
-		Select::<Tern, Sep>::default()
-			.label(tr!("sqlite.dialogs_export_data.field_separator"))
-			.options(Sep::options())
-			.value(c.sep)
-			.on_change(move |app: &mut Tern, v: &Sep| choose(app, id, |csv| csv.sep = *v)),
-		ui,
-		row.control,
-	);
-	let sep_other = other(
-		ui,
-		row.control,
-		&tr!("sqlite.dialogs_export_data.other_field_separator"),
-		&tr!("sqlite.dialogs_export_data.char"),
-		&c.sep_other,
-		|c, t| {
-			t.clone_into(&mut c.sep_other);
-		},
-	);
-	ui.add_class(sep_other.root, "sq-ex-char");
-	let row = form::row(ui, rows, &tr!("sqlite.dialogs_export_data.quote_character"));
-	let quote = Component::mount(
-		Select::<Tern, Quote>::default()
-			.label(tr!("sqlite.dialogs_export_data.quote_character"))
-			.options(Quote::options())
-			.value(c.quote)
-			.on_change(move |app: &mut Tern, v: &Quote| choose(app, id, |csv| csv.quote = *v)),
-		ui,
-		row.control,
-	);
-	let quote_other = other(
-		ui,
-		row.control,
-		&tr!("sqlite.dialogs_export_data.other_quote_character"),
-		&tr!("sqlite.dialogs_export_data.char"),
-		&c.quote_other,
-		|c, t| {
-			t.clone_into(&mut c.quote_other);
-		},
-	);
-	ui.add_class(quote_other.root, "sq-ex-char");
-	let row = form::row(ui, rows, &tr!("sqlite.dialogs_export_data.new_lines"));
-	let newline = Component::mount(
-		Select::<Tern, Newline>::default()
-			.label(tr!("sqlite.dialogs_export_data.new_line_characters"))
-			.options(Newline::options())
-			.value(c.newline)
-			.on_change(move |app: &mut Tern, v: &Newline| choose(app, id, |csv| csv.newline = *v)),
-		ui,
-		row.control,
-	);
-	let newline_other = other(
-		ui,
-		row.control,
-		&tr!("sqlite.dialogs_export_data.other_new_line_characters"),
-		&tr!("sqlite.dialogs_export_data.text"),
-		&c.newline_other,
-		|c, t| {
-			t.clone_into(&mut c.newline_other);
-		},
-	);
-	ui.add_class(newline_other.root, "sq-ex-text");
-	CsvControls { header, sep, sep_other, quote, quote_other, newline, newline_other }
-}
-
-/// A preset was chosen: its Other field shows (focused) or hides.
-fn choose(app: &mut Tern, id: u64, f: impl FnOnce(&mut CsvChoices)) {
-	edit(app, id, |ui, d| {
-		let before = d.csv.clone();
-		f(&mut d.csv);
-		d.show_csv(ui, false);
-		if let Controls::Csv(c) = &d.controls {
-			let opened = [
-				(c.sep_other, before.sep != Sep::Other && d.csv.sep == Sep::Other),
-				(c.quote_other, before.quote != Quote::Other && d.csv.quote == Quote::Other),
-				(c.newline_other, before.newline != Newline::Other && d.csv.newline == Newline::Other),
-			];
-			if let Some((field, _)) = opened.into_iter().find(|(_, o)| *o) {
-				field.focus(ui);
-			}
-		}
-	});
-}
-
 /// Re-lists the tables when the schema changed (`seq` is the view's).
-pub(super) fn sync(ui: &mut Ui<Tern>, d: &mut ExportData, schema: &Schema, seq: u64) {
+pub(super) fn sync(ui: &mut Document, d: &mut ExportData, schema: &Schema, seq: u64) {
 	if d.seq == seq {
 		return;
 	}
@@ -1440,7 +1538,7 @@ enum Verb {
 #[cfg(native)]
 impl ExportData {
 	/// Runs `verb`.
-	fn run(&mut self, ui: &mut Ui<Tern>, verb: Verb) -> Result<(), String> {
+	fn run(&mut self, ui: &mut Document, verb: Verb) -> Result<(), String> {
 		let csv_only = |what: &str| {
 			tr!(
 				"sqlite.dialogs_export_data.the_json_export_has_no_what",
@@ -1493,7 +1591,7 @@ impl ExportData {
 				self.csv.newline_other = text.unwrap_or_default();
 			},
 		}
-		self.show_csv(ui, true);
+		self.show_csv(ui, None);
 		self.show_dest(ui);
 		Ok(())
 	}

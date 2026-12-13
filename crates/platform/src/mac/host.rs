@@ -219,7 +219,9 @@ impl Host {
 	/// current callback returns.
 	pub fn set_content_size(&mut self, size: Size) {
 		let size = size.as_dsize();
-		self.window.setContentSize(NSSize::new(size.w, size.h));
+		self
+			.window()
+			.submit(Mutation::Size(NSSize::new(size.w, size.h)));
 	}
 
 	/// Clips the window's vibrancy [`material`](WindowOptions::material) to
@@ -392,7 +394,7 @@ impl Host {
 	/// [`Chrome::Bare`](crate::Chrome::Bare)) windows ignore it, as every
 	/// window does a repeat of the current request.
 	pub fn request_decorations(&mut self, decorations: Decorations) {
-		self.view.request_decorations(decorations);
+		self.window().submit(Mutation::Decorations(decorations));
 	}
 
 	/// Minimizes the window into the Dock after the current callback returns.
@@ -438,7 +440,7 @@ impl Host {
 	/// whose topbar changes height; starts at
 	/// [`WindowOptions::titlebar_height`](crate::WindowOptions::titlebar_height)).
 	pub fn set_titlebar_height(&mut self, height: f64) {
-		self.view.set_titlebar_height(height);
+		self.window().submit(Mutation::Titlebar(height));
 	}
 
 	/// Sets the mouse cursor shown over the view.
@@ -940,25 +942,29 @@ impl Host {
 	/// ([`WindowOptions::accessory`]) is only activated: its window is never
 	/// shown.
 	pub fn activate_app(&mut self) {
-		let app = NSApplication::sharedApplication(self.view.mtm());
-		app.unhide(None);
-		#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
-		app.activateIgnoringOtherApps(true);
-		if app.activationPolicy() != NSApplicationActivationPolicy::Accessory
-			&& !app
-				.windows()
-				.iter()
-				.any(|w| w.isVisible() && !w.isMiniaturized())
-		{
-			self.window.deminiaturize(None);
-			self.window.makeKeyAndOrderFront(None);
-		}
+		self.window().mutate(|w| {
+			let app = NSApplication::sharedApplication(w.view.mtm());
+			app.unhide(None);
+			#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
+			app.activateIgnoringOtherApps(true);
+			if app.activationPolicy() != NSApplicationActivationPolicy::Accessory
+				&& !app
+					.windows()
+					.iter()
+					.any(|w| w.isVisible() && !w.isMiniaturized())
+			{
+				w.window.deminiaturize(None);
+				w.window.makeKeyAndOrderFront(None);
+			}
+		});
 	}
 
 	/// Hides the app (every window), giving the front to the app before it
 	/// (macOS: `NSApp.hide`, ⌘H).
 	pub fn hide_app(&mut self) {
-		NSApplication::sharedApplication(self.view.mtm()).hide(None);
+		self
+			.window()
+			.mutate(|w| NSApplication::sharedApplication(w.view.mtm()).hide(None));
 	}
 
 	/// Closes this window after the current callback returns, without
@@ -1421,12 +1427,8 @@ impl Host {
 /// A handle to an open window, from [`Host::window`] or
 /// [`Host::open_window`]. Main-thread only.
 ///
-/// Frame changes and showing a window may run that window's app callbacks
-/// ([`resized`](crate::App::resized) + [`frame`](crate::App::frame),
-/// [`event`](crate::App::event)) synchronously, nested in the caller's
-/// callback when it targets another window; for the caller's own window they
-/// run after the current callback returns. Using a handle after its window
-/// closed is harmless.
+/// Native window mutations requested from an app callback run in order after
+/// the outermost callback, even when they target a different window.
 #[derive(Clone)]
 pub struct Window {
 	/// The window.
@@ -1435,7 +1437,71 @@ pub struct Window {
 	view:   Retained<StencilView>,
 }
 
+enum Mutation {
+	Action(fn(&Window)),
+	Frame(Rect),
+	Position(Vec2),
+	Size(NSSize),
+	Titlebar(f64),
+	Decorations(Decorations),
+	Show(bool),
+	Attach(Window),
+}
+
+enum CommandTarget {
+	View(Retained<StencilView>, Deferred),
+	Window(Window, Mutation),
+}
+
+pub(crate) struct QueuedCommand(CommandTarget);
+
+impl QueuedCommand {
+	pub(super) fn deferred(view: Retained<StencilView>, action: Deferred) -> Self {
+		Self(CommandTarget::View(view, action))
+	}
+
+	pub(crate) fn apply(self) {
+		match self.0 {
+			CommandTarget::View(view, action) => {
+				if view.is_attached() {
+					view.perform(action);
+				}
+			},
+			CommandTarget::Window(w, action) if w.is_open() => match action {
+				Mutation::Action(apply) => apply(&w),
+				Mutation::Frame(frame) => {
+					let frame = window::rect_to_screen(w.window.mtm(), frame.as_drect());
+					w.window.setFrame_display(frame, true);
+				},
+				Mutation::Position(at) => {
+					let point = Rect::from_origin_size(at, Size::default());
+					let screen = window::rect_to_screen(w.window.mtm(), point.as_drect());
+					w.window.setFrameTopLeftPoint(screen.origin);
+				},
+				Mutation::Size(size) => w.window.setContentSize(size),
+				Mutation::Titlebar(height) => w.view.set_titlebar_height(height),
+				Mutation::Decorations(decorations) => w.view.request_decorations(decorations),
+				Mutation::Show(activate) => w.show_now(activate),
+				Mutation::Attach(parent) => {
+					if parent.is_open() {
+						w.show_attached_now(&parent);
+					}
+				},
+			},
+			CommandTarget::Window(..) => {},
+		}
+	}
+}
+
 impl Window {
+	fn mutate(&self, action: fn(&Self)) {
+		self.submit(Mutation::Action(action));
+	}
+
+	fn submit(&self, action: Mutation) {
+		crate::window_commands::submit(QueuedCommand(CommandTarget::Window(self.clone(), action)));
+	}
+
 	/// Wraps a window and its app's view.
 	pub(crate) const fn new(window: Retained<NSWindow>, view: Retained<StencilView>) -> Self {
 		Self { window, view }
@@ -1445,6 +1511,10 @@ impl Window {
 	/// activates the app; otherwise it is ordered front without becoming key
 	/// or activating the app (Electron `showInactive`).
 	pub fn show(&self, activate: bool) {
+		self.submit(Mutation::Show(activate));
+	}
+
+	fn show_now(&self, activate: bool) {
 		if activate {
 			self.window.makeKeyAndOrderFront(None);
 			#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
@@ -1459,6 +1529,10 @@ impl Window {
 	/// above `parent` and moves with it, in lockstep, while `parent` is
 	/// dragged. [`hide`](Self::hide) detaches it again.
 	pub fn show_attached(&self, parent: &Self) {
+		self.submit(Mutation::Attach(parent.clone()));
+	}
+
+	fn show_attached_now(&self, parent: &Self) {
 		if self.window.parentWindow().as_deref() != Some(&*parent.window) {
 			// SAFETY: both windows are open and main-thread owned; AppKit keeps
 			// the child in the parent's `childWindows` until it is removed in
@@ -1475,6 +1549,10 @@ impl Window {
 	/// Hides the window (orders it out; it stays open), detaching it from its
 	/// parent window first so the parent does not bring it back.
 	pub fn hide(&self) {
+		self.mutate(Self::hide_now);
+	}
+
+	fn hide_now(&self) {
 		if let Some(parent) = self.window.parentWindow() {
 			parent.removeChildWindow(&self.window);
 		}
@@ -1486,7 +1564,7 @@ impl Window {
 	/// takes the keyboard while another app stays active; another window
 	/// becomes key once its app is active.
 	pub fn make_key(&self) {
-		self.window.makeKeyAndOrderFront(None);
+		self.mutate(|w| w.window.makeKeyAndOrderFront(None));
 	}
 
 	/// Gives the keyboard back after [`make_key`](Self::make_key): a key
@@ -1494,6 +1572,10 @@ impl Window {
 	/// active app's window takes typing again (AppKit lets no window resign
 	/// key status directly).
 	pub fn resign_key(&self) {
+		self.mutate(Self::resign_key_now);
+	}
+
+	fn resign_key_now(&self) {
 		if self.window.isKeyWindow() {
 			self.window.orderOut(None);
 			self.window.orderFrontRegardless();
@@ -1514,9 +1596,11 @@ impl Window {
 	/// it open ([`Event::CloseRequested`](crate::Event::CloseRequested)).
 	/// A window without a close button (a bare one) closes the same way.
 	pub fn request_close(&self) {
-		if self.is_open() && !self.view.dispatch(crate::Event::CloseRequested) {
-			self.window.close();
-		}
+		self.mutate(|w| {
+			if !w.view.dispatch(crate::Event::CloseRequested) {
+				w.window.close();
+			}
+		});
 	}
 
 	/// The window frame in screen points, top-left origin (the space of
@@ -1527,8 +1611,12 @@ impl Window {
 
 	/// Moves and resizes the window frame (screen points, top-left origin).
 	pub fn set_frame(&self, frame: Rect) {
-		let frame = window::rect_to_screen(self.window.mtm(), frame.as_drect());
-		self.window.setFrame_display(frame, true);
+		self.submit(Mutation::Frame(frame));
+	}
+
+	/// Moves the top-left corner in screen points, preserving any queued resize.
+	pub fn set_position(&self, at: Vec2) {
+		self.submit(Mutation::Position(at));
 	}
 
 	/// The usable area (without menu bar and Dock) of the screen the window

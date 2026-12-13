@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use stencil_textbuf::{Bias, ChangeSet};
-use stencil_ui::{Ui, gfx};
+use stencil_ui::gfx;
 
 use crate::{
 	CodeView, Document,
@@ -157,9 +157,9 @@ impl InlayHints {
 
 impl CodeView {
 	/// Replaces the view's inline inlay hints (empty clears them).
-	pub fn set_inlay_hints<A: 'static>(
+	pub fn set_inlay_hints(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		list: Vec<InlayHint>,
 	) {

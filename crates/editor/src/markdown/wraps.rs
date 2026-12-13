@@ -15,7 +15,7 @@ use stencil_markdown::{
 	edit::{Node, NodeType, view::DocView},
 	markup,
 };
-use stencil_ui::{NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 use super::nodes::descendants_with;
 
@@ -36,12 +36,7 @@ struct Wrap {
 /// blocks the last call classed; the rest of a document keeps no classes,
 /// so only blocks inside an element or opening one are looked up in the view
 /// (each lookup walks it: typing in a long document stays cheap).
-pub(super) fn apply<A: 'static>(
-	ui: &mut Ui<A>,
-	view: &DocView,
-	doc: &Node,
-	classed: &mut Vec<NodeId>,
-) {
+pub(super) fn apply(ui: &mut Document, view: &DocView, doc: &Node, classed: &mut Vec<NodeId>) {
 	let mut wraps: Vec<Wrap> = Vec::new();
 	let mut wrapped = Vec::new();
 	let mut pos = 0;

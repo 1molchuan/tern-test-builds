@@ -1,5 +1,6 @@
 /* animations drawer (an-): toolbar, group previews, timeline with ruler, playhead and one bar per effect */
-.an {
+@scope (.an) {
+:scope {
 	--an-who: 216px;
 	--an-gutter-l: 12px;
 	--an-gutter-r: 16px;
@@ -70,14 +71,10 @@
 		}
 		.mthumb {
 			position: absolute;
-			top: 2px;
-			bottom: 2px;
-			left: 2px;
-			width: calc((100% - 4px) / var(--n));
+			top: 0;
+			left: 0;
 			border-radius: 4px;
 			background: var(--l2);
-			transform: translateX(var(--seg-x, 0%));
-			transition: transform 0.3s var(--out);
 		}
 	}
 	.an-count {
@@ -395,4 +392,5 @@
 	.an-row.infinite .an-span {
 		mask-image: linear-gradient(90deg, black 75%, transparent);
 	}
+}
 }

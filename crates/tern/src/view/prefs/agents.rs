@@ -19,19 +19,19 @@ use std::{collections::BTreeMap, rc::Rc};
 
 #[cfg(desktop)]
 use stencil_acp::catalog::{Agent, Launch, Source};
-#[cfg(desktop)]
-use stencil_kit::prefs::actions;
 use stencil_kit::{
 	MenuItem,
 	prefs::{self as kit, Steps, row, section, segmented, stepper, switch, text},
 };
+#[cfg(desktop)]
+use stencil_kit::{Switch, SwitchAction, prefs::actions};
 use stencil_surface::Chat;
 use stencil_tern_icons::Icon;
+use stencil_ui::{Document, EventKind, Tag, ui};
 #[cfg(desktop)]
-use stencil_ui::{Event, NodeId, Ui};
-use stencil_ui::{EventKind, ui};
+use stencil_ui::{Event, NodeId};
 
-use super::{At, Tern};
+use super::{At, TernPrefsModel};
 #[cfg(desktop)]
 use crate::settings::agents::{CustomAgent, McpServer};
 use crate::{
@@ -46,21 +46,21 @@ use crate::{
 /// runs the agents typed in its shells (all but the notifications are host
 /// preferences: [`crate::settings::side`]).
 #[cfg(desktop)]
-fn host_agents(app: &mut Tern) -> &mut AgentSettings {
-	&mut super::remote::settings(app, At::Host).agents
+fn host_agents(model: &mut TernPrefsModel) -> &mut AgentSettings {
+	&mut super::remote::settings(model, At::Host).agents
 }
 
 /// Builds the page.
-pub fn build(app: &mut Tern) {
-	default(app);
-	chat(app);
-	notifications(app);
+pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	default(doc, prefs, model);
+	chat(doc, prefs, model);
+	notifications(doc, prefs, model);
 	#[cfg(desktop)]
-	acp_chats(app);
+	acp_chats(doc, prefs, model);
 	#[cfg(desktop)]
-	custom_list(app);
+	custom_list(doc, prefs, model);
 	#[cfg(desktop)]
-	mcp_list(app);
+	mcp_list(doc, prefs, model);
 }
 
 /// `settings` without what the Custom agents and MCP servers fields change
@@ -103,13 +103,12 @@ pub fn discrete(settings: &AgentSettings) -> AgentSettings {
 }
 
 /// The agent choices: (name, command it writes, sub), omp first.
-fn choices(app: &Tern) -> Vec<(String, String, String)> {
+fn choices(model: &TernPrefsModel) -> Vec<(String, String, String)> {
 	#[cfg(desktop)]
 	let (omp, found): (bool, Vec<(String, String, String)>) = (
-		app.session.agents.omp(),
-		app.session
-			.agents
-			.list()
+		model.agents_omp,
+		model
+			.agents_list
 			.iter()
 			.filter(|a| a.available)
 			.map(|agent| (agent.name.clone(), crate::agents::acp_command(&agent.id), String::new()))
@@ -118,7 +117,7 @@ fn choices(app: &Tern) -> Vec<(String, String, String)> {
 	// No catalog on the web and iOS: omp alone.
 	#[cfg(not(desktop))]
 	let (omp, found) = {
-		let _ = app;
+		let _ = model;
 		(true, Vec::new())
 	};
 	let sub = if omp {
@@ -142,16 +141,17 @@ fn chosen<'a>(choices: &'a [(String, String, String)], command: &str) -> Option<
 
 /// Default: the agent agent blocks run (a menu, or a command of your own)
 /// and where they open.
-fn default(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.agents.default"));
-	let choices = choices(app);
-	let command = app.session.settings.agent_command.clone();
+fn default(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.default"));
+	let choices = choices(model);
+	let command = model.settings.agent_command.clone();
 	let choice = chosen(&choices, &command);
 	let custom = choice.is_none();
 	let shown =
 		choice.map_or_else(|| stencil_i18n::tr!("prefs.agents.custom").into_owned(), str::to_owned);
 	let ctl = row(
-		app,
+		doc,
+		prefs,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.agent"),
 		&stencil_i18n::tr!(
@@ -160,16 +160,18 @@ fn default(app: &mut Tern) {
 		),
 	);
 	let choices: Rc<[(String, String, String)]> = choices.into();
-	let ui = &mut app.ui;
-	let r = ui!(ui, ctl =>
+	let btn = doc.create(Tag::Button);
+	doc.append(ctl, btn);
+	ui!(patch doc, btn =>
 		<button class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.agent")} aria-haspopup="menu">
 			<span class="v">{shown}</span><i:chev/>
 		</button>
 	);
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut stencil_ui::Event| {
-		let current = app.session.settings.agent_command.clone();
+	doc.on(btn, EventKind::Click, move |doc: &mut Document, ev: &mut stencil_ui::Event| {
+		let anchor = ev.current;
+		let current = super::with_model(doc, prefs, |m| m.settings.agent_command.clone());
 		let picked = chosen(&choices, &current).is_some();
-		let mut items: Vec<MenuItem<Tern>> = choices
+		let mut items: Vec<MenuItem> = choices
 			.iter()
 			.map(|(name, command, sub)| {
 				let item = MenuItem::new(name.clone());
@@ -184,27 +186,33 @@ fn default(app: &mut Tern) {
 					item.sub(sub.clone())
 				};
 				let command = command.clone();
-				item.on_click(move |app: &mut Tern| {
-					app.session.settings.agent_command.clone_from(&command);
-					kit::refresh(app);
-					kit::save(app, At::Client);
+				item.on_click(move |doc: &mut Document| {
+					super::with_model(doc, prefs, |m| {
+						m.settings.agent_command.clone_from(&command);
+					});
+					kit::refresh(doc, prefs);
+					kit::save_with::<TernPrefsModel>(doc, prefs, At::Client);
 				})
 			})
 			.collect();
 		let item = MenuItem::new(stencil_i18n::tr!("prefs.agents.custom_command"));
 		let item = if picked { item } else { item.lead(Icon::Check) };
-		items.push(item.on_click(move |app: &mut Tern| {
+		items.push(item.on_click(move |doc: &mut Document| {
 			if picked {
-				app.session.settings.agent_command.clear();
+				super::with_model(doc, prefs, |m| m.settings.agent_command.clear());
 			}
-			kit::refresh(app);
-			kit::save(app, At::Client);
+			kit::refresh(doc, prefs);
+			kit::save_with::<TernPrefsModel>(doc, prefs, At::Client);
 		}));
-		menus::toggle_below(app, ev.current, items);
+		crate::view::defer(doc, move |app| {
+			menus::toggle_below(app, anchor, items);
+		});
 	});
 	if custom {
 		text(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			&stencil_i18n::tr!("prefs.agents.agent_command"),
 			&stencil_i18n::tr!("prefs.agents.what_agent_blocks_run_through_the_shell"),
@@ -214,7 +222,9 @@ fn default(app: &mut Tern) {
 		);
 	}
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.agent_opens"),
 		&stencil_i18n::tr!("prefs.agents.where_a_new_agent_block_goes_replace"),
@@ -231,12 +241,14 @@ fn default(app: &mut Tern) {
 /// Chat: how omp's chat transcripts read (style, agent work, thoughts) and
 /// the composer's context line and folding, mapped into the surface's env by
 /// [`crate::view::surface`].
-fn chat(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.agents.chat"));
+fn chat(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.chat"));
 	let chats = Chat::ALL.map(|c| (c, c.label()));
 	let chats = chats.each_ref().map(|(c, label)| (*c, label.as_ref()));
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.chat_style"),
 		&stencil_i18n::tr!("prefs.agents.chat_style_detail"),
@@ -245,7 +257,9 @@ fn chat(app: &mut Tern) {
 		|s, v| s.surface_chat = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.fold_work"),
 		&stencil_i18n::tr!("prefs.agents.fold_work_detail"),
@@ -253,7 +267,9 @@ fn chat(app: &mut Tern) {
 		|s, v| s.surface_fold_work = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.fold_thinking"),
 		&stencil_i18n::tr!("prefs.agents.fold_thinking_detail"),
@@ -261,7 +277,9 @@ fn chat(app: &mut Tern) {
 		|s, v| s.surface_fold_thinking = v,
 	);
 	stepper(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.thought_lines"),
 		&stencil_i18n::tr!("prefs.agents.thought_lines_detail"),
@@ -270,7 +288,9 @@ fn chat(app: &mut Tern) {
 		Steps::new(i64::from(THOUGHT_LINES_RANGE.0), i64::from(THOUGHT_LINES_RANGE.1), 1),
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.context_line"),
 		&stencil_i18n::tr!("prefs.agents.context_line_detail"),
@@ -278,7 +298,9 @@ fn chat(app: &mut Tern) {
 		|s, v| s.context_bar = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.keep_composer_open"),
 		&stencil_i18n::tr!("prefs.agents.keep_composer_open_detail"),
@@ -291,19 +313,23 @@ fn chat(app: &mut Tern) {
 /// is not the active app ([`crate::view::notices`]), and outside the phone
 /// shell whether an agent waiting on you comes to the middle of the window
 /// ([`crate::view::summon`]).
-fn notifications(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.agents.notifications"));
+fn notifications(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.notifications"));
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.needs_attention"),
 		&stencil_i18n::tr!("prefs.agents.while_tern_is_in_the_background_an"),
 		|s| s.agents.notify_needs_attention,
 		|s, v| s.agents.notify_needs_attention = v,
 	);
-	if !crate::view::phone::on(app) {
+	if !model.phone {
 		switch(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			&stencil_i18n::tr!("prefs.agents.bring_to_the_middle"),
 			&stencil_i18n::tr!("prefs.agents.an_agent_in_another_tab_that_starts"),
@@ -312,7 +338,9 @@ fn notifications(app: &mut Tern) {
 		);
 	}
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.turn_finished"),
 		&stencil_i18n::tr!("prefs.agents.while_tern_is_in_the_background_an_2"),
@@ -320,9 +348,11 @@ fn notifications(app: &mut Tern) {
 		|s, v| s.agents.notify_turn_finished = v,
 	);
 	#[cfg(native)]
-	if crate::view::push::live_offered(app) {
+	if model.push_live_offered {
 		switch(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			&stencil_i18n::tr!("prefs.agents.live_activity"),
 			&stencil_i18n::tr!("prefs.agents.while_agents_on_a_connected_computer_work"),
@@ -331,10 +361,10 @@ fn notifications(app: &mut Tern) {
 		);
 	}
 	#[cfg(native)]
-	if let Some(line) = push_line(app) {
-		let ctl = row(app, sec, &stencil_i18n::tr!("prefs.agents.while_tern_is_closed"), &line);
-		if let Some(status) = app.ui.parent(ctl) {
-			app.ui.add_class(status, "push-status");
+	if let Some(line) = model.push_line.as_deref() {
+		let ctl = row(doc, prefs, sec, &stencil_i18n::tr!("prefs.agents.while_tern_is_closed"), line);
+		if let Some(status) = doc.parent(ctl) {
+			doc.add_class(status, "push-status");
 		}
 	}
 }
@@ -343,7 +373,7 @@ fn notifications(app: &mut Tern) {
 /// while Tern is closed ([`crate::view::push::status`]); `None` on a
 /// desktop, which no push service reaches.
 #[cfg(native)]
-pub fn push_line(app: &Tern) -> Option<String> {
+pub fn push_line(app: &crate::view::Tern) -> Option<String> {
 	crate::view::phone::client(app).then(|| crate::view::push::status(app).line())
 }
 
@@ -352,19 +382,21 @@ pub fn push_line(app: &Tern) -> Option<String> {
 /// it opens as an ACP chat (`keep_tui`) and whether it uses its own tools
 /// (`own_tools`), each on its own labeled row.
 #[cfg(desktop)]
-fn acp_chats(app: &mut Tern) {
+fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	// A pane may have answered the first-run question when an agent CLI was
 	// typed; show what it saved (the answer is the host's) while this window
 	// has not answered itself.
-	if super::remote::host(app).is_none()
-		&& host_agents(app).auto_acp.is_none()
+	if model.remote_host.is_none()
+		&& host_agents(model).auto_acp.is_none()
 		&& let Some(saved) = crate::settings::Settings::load().agents.auto_acp
 	{
-		host_agents(app).auto_acp = Some(saved);
+		host_agents(model).auto_acp = Some(saved);
 	}
-	let sec = section(app, &stencil_i18n::tr!("prefs.agents.acp_chats"));
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.acp_chats"));
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.open_agent_commands_as_acp_chats"),
 		&stencil_i18n::tr!("prefs.agents.typing_claude_codex_copilot_or_agy_in_a"),
@@ -372,17 +404,17 @@ fn acp_chats(app: &mut Tern) {
 		|s, v| s.agents.auto_acp = Some(v),
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.show_claude_s_thinking"),
 		&stencil_i18n::tr!("prefs.agents.claude_s_chat_shows_a_summary_of"),
 		|s| s.agents.show_claude_thinking,
 		|s, v| s.agents.show_claude_thinking = v,
 	);
-	let builtins: Vec<Agent> = app
-		.session
-		.agents
-		.list()
+	let builtins: Vec<Agent> = model
+		.agents_list
 		.iter()
 		.filter(|a| a.source == Source::BuiltIn)
 		.cloned()
@@ -408,15 +440,16 @@ fn acp_chats(app: &mut Tern) {
 			_ => String::new(),
 		};
 		let name = &agent.name;
-		let sec = section(app, name);
-		let ctl = agent_row(app, sec, &agent, &format!("{found}{adapter}"));
-		super::remote::place_key(app, ctl, "agents.keep_tui");
+		let sec = section(doc, prefs, name);
+		let ctl = agent_row(doc, prefs, model, sec, &agent, &format!("{found}{adapter}"));
+		super::remote::place_key(doc, prefs, model, ctl, "agents.keep_tui");
 		let label = stencil_i18n::tr!(
 			"prefs.agents.open_name_as_an_acp_chat",
 			name = stencil_i18n::Arg::display(&(name))
 		);
 		let ctl = row(
-			app,
+			doc,
+			prefs,
 			sec,
 			&label,
 			&stencil_i18n::tr!(
@@ -425,28 +458,32 @@ fn acp_chats(app: &mut Tern) {
 				name = stencil_i18n::Arg::display(&(name))
 			),
 		);
-		super::remote::place_key(app, ctl, "agents.keep_tui");
-		let on = !host_agents(app).keep_tui.contains(&agent.id);
+		super::remote::place_key(doc, prefs, model, ctl, "agents.keep_tui");
+		let on = !host_agents(model).keep_tui.contains(&agent.id);
 		let id = agent.id.clone();
-		stencil_ui::Component::mount(
-			stencil_kit::Switch::default()
+		let sw = doc.mount_component::<Switch>(
+			ctl,
+			Switch::default()
 				.checked(on)
 				.aria_label(label.clone())
-				.title(label)
-				.on_change(move |app: &mut Tern, on| {
-					let keep = &mut host_agents(app).keep_tui;
-					if *on {
-						keep.retain(|k| *k != id);
-					} else {
-						keep.push(id.clone());
-					}
-					kit::save(app, At::Host);
-				}),
-			&mut app.ui,
-			ctl,
+				.title(label),
 		);
+		doc.on_action::<SwitchAction>(sw, move |doc, SwitchAction::Changed(now)| {
+			let id = id.clone();
+			super::with_model(doc, prefs, |m| {
+				let keep = &mut host_agents(m).keep_tui;
+				if *now {
+					keep.retain(|k| *k != id);
+				} else {
+					keep.push(id);
+				}
+			});
+			kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
+			true
+		});
 		let ctl = row(
-			app,
+			doc,
+			prefs,
 			sec,
 			&stencil_i18n::tr!(
 				"prefs.agents.use_name_s_own_file_and_terminal",
@@ -457,10 +494,10 @@ fn acp_chats(app: &mut Tern) {
 				name = stencil_i18n::Arg::display(&name)
 			),
 		);
-		super::remote::place_key(app, ctl, "agents.own_tools");
-		let own = host_agents(app).own_tools.contains(&agent.id);
+		super::remote::place_key(doc, prefs, model, ctl, "agents.own_tools");
+		let own = host_agents(model).own_tools.contains(&agent.id);
 		let id = agent.id.clone();
-		own_tools_switch(&mut app.ui, ctl, name, own, move |agents| {
+		own_tools_switch(doc, prefs, ctl, name, own, move |agents| {
 			toggle_agent(&mut agents.own_tools, &id);
 			Some(agents.own_tools.contains(&id))
 		});
@@ -472,7 +509,8 @@ fn acp_chats(app: &mut Tern) {
 /// it, saying whether it is on now (`None`: it can't flip).
 #[cfg(desktop)]
 fn own_tools_switch(
-	ui: &mut Ui<Tern>,
+	doc: &mut Document,
+	prefs: kit::Prefs,
 	ctl: NodeId,
 	name: &str,
 	on: bool,
@@ -482,41 +520,47 @@ fn own_tools_switch(
 		"prefs.agents.use_name_s_own_file_and_terminal",
 		name = stencil_i18n::Arg::display(&(name))
 	);
-	stencil_ui::Component::mount(
-		stencil_kit::Switch::default()
+	let sw = doc.mount_component::<Switch>(
+		ctl,
+		Switch::default()
 			.checked(on)
 			.aria_label(label.clone())
-			.title(label)
-			.on_change(move |app: &mut Tern, on| {
-				let result = flip(host_agents(app));
-				let actual = result.unwrap_or(!*on);
-				if let Some(root) = app.ui.children(ctl).last().copied() {
-					app.ui.toggle_class(root, "on", actual);
-					app.ui.set_attr(root, "aria-checked", actual.to_string());
-				}
-				if result.is_some() {
-					kit::save(app, At::Host);
-				}
-			}),
-		ui,
-		ctl,
+			.title(label),
 	);
+	doc.on_action::<SwitchAction>(sw, move |doc, SwitchAction::Changed(now)| {
+		let result = super::with_model(doc, prefs, |m| flip(host_agents(m)));
+		let actual = result.unwrap_or(!now);
+		doc.toggle_class(sw, "on", actual);
+		doc.set_attr(sw, "aria-checked", actual.to_string());
+		if result.is_some() {
+			kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
+		}
+		true
+	});
 }
 
 /// The command line tool row in built-in `agent`'s group, with
 /// Install/Update and Remove for its adapter (or its running job's step, or
 /// its failed job's error as the hint); returns the slot.
 #[cfg(desktop)]
-fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
-	let job = app.session.agents.job(&agent.id).cloned();
+fn agent_row(
+	doc: &mut Document,
+	prefs: kit::Prefs,
+	model: &TernPrefsModel,
+	sec: NodeId,
+	agent: &Agent,
+	hint: &str,
+) -> NodeId {
+	let job = model.agents_jobs.iter().find(|j| j.id == agent.id).cloned();
 	let hint = match job.as_ref().and_then(|j| j.error.as_deref()) {
 		Some(error) => error.to_owned(),
 		None => hint.to_owned(),
 	};
-	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.agents.command_line_tool"), &hint);
-	let ui = &mut app.ui;
+	let ctl = actions(doc, prefs, sec, &stencil_i18n::tr!("prefs.agents.command_line_tool"), &hint);
 	if let Some(job) = job.filter(|j| j.running()) {
-		ui!(ui, ctl => <span class="pf-db-path">{job.step}</span>);
+		let span = doc.create(Tag::Span);
+		doc.append(ctl, span);
+		ui!(patch doc, span => <span class="pf-db-path">{job.step}</span>);
 		return ctl;
 	}
 	if !matches!(agent.launch, Launch::Npm { .. }) {
@@ -531,21 +575,31 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 			stencil_i18n::tr!("prefs.agents.install")
 		};
 		let id = agent.id.clone();
-		ui!(ui, ctl =>
-			<button class="btn sm" on:click={move |app: &mut Tern, _| {
-				app.session.agents.install(&id);
-				kit::refresh(app);
-				app.render();
+		let btn = doc.create(Tag::Button);
+		doc.append(ctl, btn);
+		ui!(patch doc, btn =>
+			<button class="btn sm" on:click={move |doc: &mut Document, _| {
+				let id = id.clone();
+				crate::view::defer(doc, move |app| {
+					app.session.agents.install(&id);
+					super::refresh(app);
+					app.render();
+				});
 			}}>{label}</button>
 		);
 	}
 	if installed.is_some() {
 		let id = agent.id.clone();
-		ui!(ui, ctl =>
-			<button class="btn sm" on:click={move |app: &mut Tern, _| {
-				app.session.agents.remove(&id);
-				kit::refresh(app);
-				app.render();
+		let btn = doc.create(Tag::Button);
+		doc.append(ctl, btn);
+		ui!(patch doc, btn =>
+			<button class="btn sm" on:click={move |doc: &mut Document, _| {
+				let id = id.clone();
+				crate::view::defer(doc, move |app| {
+					app.session.agents.remove(&id);
+					super::refresh(app);
+					app.render();
+				});
 			}}>{stencil_i18n::tr!("prefs.agents.remove")}</button>
 		);
 	}
@@ -555,242 +609,276 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 /// Custom agents: the user's own ACP commands (desktop; wasm and iOS show
 /// only Default). The Custom agents list editor.
 #[cfg(desktop)]
-fn custom_list(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.agents.custom_agents"));
+fn custom_list(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.custom_agents"));
 	let ctl = actions(
-		app,
+		doc,
+		prefs,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.agents"),
 		&stencil_i18n::tr!("prefs.agents.commands_that_speak_acp_over_stdio_environment"),
 	);
-	super::remote::place_key(app, ctl, "agents.custom");
-	let agents = host_agents(app).custom.clone();
+	super::remote::place_key(doc, prefs, model, ctl, "agents.custom");
+	let agents = host_agents(model).custom.clone();
 	let mut claims = Claims { owns: vec![None; agents.len()] };
-	let settings = &*host_agents(app);
+	let settings = &*host_agents(model);
 	for (i, agent) in agents.iter().enumerate() {
 		if settings.own_tools.contains(&agent.id) && claims.claimable(settings, i, &agent.id) {
 			claims.owns[i] = Some(agent.id.clone());
 		}
 	}
 	let claims = Rc::new(RefCell::new(claims));
-	let ui = &mut app.ui;
 	kit::EditableList::add(
-		ui,
+		doc,
 		ctl,
 		Icon::Plus,
 		&stencil_i18n::tr!("prefs.agents.add"),
-		|app: &mut Tern| {
-			let custom = &mut host_agents(app).custom;
-			let id = (1..=custom.len() + 1)
-				.map(|n| format!("agent-{n}"))
-				.find(|id| !custom.iter().any(|a| a.id == *id))
-				.unwrap_or_default();
-			custom.push(CustomAgent {
-				id,
-				name: stencil_i18n::tr!("prefs.agents.my_agent").into_owned(),
-				command: String::new(),
-				args: Vec::new(),
-				env: BTreeMap::new(),
+		move |doc: &mut Document| {
+			super::with_model(doc, prefs, |m| {
+				let custom = &mut host_agents(m).custom;
+				let id = (1..=custom.len() + 1)
+					.map(|n| format!("agent-{n}"))
+					.find(|id| !custom.iter().any(|a| a.id == *id))
+					.unwrap_or_default();
+				custom.push(CustomAgent {
+					id,
+					name: stencil_i18n::tr!("prefs.agents.my_agent").into_owned(),
+					command: String::new(),
+					args: Vec::new(),
+					env: BTreeMap::new(),
+				});
 			});
-			kit::refresh(app);
-			kit::save(app, At::Host);
+			kit::refresh(doc, prefs);
+			kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 		},
 	);
 	let list = kit::EditableList::mount(
-		ui,
+		doc,
 		sec,
 		agents.len(),
 		&stencil_i18n::tr!("prefs.agents.no_custom_agents"),
 	);
-	ui.add_class(list.root, "pf-db-list");
+	doc.add_class(list.root, "pf-db-list");
 	for (i, agent) in agents.iter().enumerate() {
 		let (claims_id, claims_remove) = (Rc::clone(&claims), Rc::clone(&claims));
-		let row = list.row(ui, "pf-db-ft");
-		let r = ui!(ui, row =>
-				<div class="pf-db-ft-in">
-					<input ref=name class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.name")} autocomplete="off" spellcheck="false"
-						aria-label={stencil_i18n::tr!("prefs.agents.name")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = app.ui.input_value(ev.current).to_owned();
-							edit(app, i, |a| a.name = v);
-						}}/>
-					<input ref=id class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.id")} autocomplete="off" spellcheck="false"
-						aria-label={stencil_i18n::tr!("prefs.agents.id")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = app.ui.input_value(ev.current).to_owned();
-							edit(app, i, |a| a.id = v);
-							let agents = host_agents(app);
-							if claims_id.borrow_mut().follow_id(agents, i) {
-								// The row's switch already shows it.
-								super::seen(app);
-							}
-						}}/>
-					<input ref=command class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.command")} autocomplete="off" spellcheck="false"
-						aria-label={stencil_i18n::tr!("prefs.agents.command")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = app.ui.input_value(ev.current).to_owned();
-							edit(app, i, |a| a.command = v);
-						}}/>
-					<input ref=args class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.arguments")} autocomplete="off" spellcheck="false"
-						aria-label={stencil_i18n::tr!("prefs.agents.arguments")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = split_args(app.ui.input_value(ev.current));
-							edit(app, i, |a| a.args = v);
-						}}/>
-					<div ref=btns class="pf-btns"/>
-				</div>
+		let row = list.row(doc, "pf-db-ft");
+		let mut name = NodeId::default();
+		let mut id = NodeId::default();
+		let mut command = NodeId::default();
+		let mut args = NodeId::default();
+		let mut btns = NodeId::default();
+		let box_el = doc.create(Tag::Div);
+		doc.append(row, box_el);
+		ui!(patch doc, box_el =>
+			<div class="pf-db-ft-in">
+				<input ref={&mut name} class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.name")} autocomplete="off" spellcheck="false"
+					aria-label={stencil_i18n::tr!("prefs.agents.name")}
+					on:input={move |doc: &mut Document, ev: &mut Event| {
+						let v = doc.input_value(ev.current).to_owned();
+						edit(doc, prefs, i, |a| a.name = v);
+					}}/>
+				<input ref={&mut id} class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.id")} autocomplete="off" spellcheck="false"
+					aria-label={stencil_i18n::tr!("prefs.agents.id")}
+					on:input={move |doc: &mut Document, ev: &mut Event| {
+						let v = doc.input_value(ev.current).to_owned();
+						let changed = super::with_model(doc, prefs, |m| {
+							let Some(agent) = host_agents(m).custom.get_mut(i) else {
+								return false;
+							};
+							agent.id = v;
+							let agents = host_agents(m);
+							claims_id.borrow_mut().follow_id(agents, i);
+							true
+						});
+						if changed {
+							kit::save_soon::<TernPrefsModel>(doc, prefs, At::Host);
+						}
+					}}/>
+				<input ref={&mut command} class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.command")} autocomplete="off" spellcheck="false"
+					aria-label={stencil_i18n::tr!("prefs.agents.command")}
+					on:input={move |doc: &mut Document, ev: &mut Event| {
+						let v = doc.input_value(ev.current).to_owned();
+						edit(doc, prefs, i, |a| a.command = v);
+					}}/>
+				<input ref={&mut args} class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.arguments")} autocomplete="off" spellcheck="false"
+					aria-label={stencil_i18n::tr!("prefs.agents.arguments")}
+					on:input={move |doc: &mut Document, ev: &mut Event| {
+						let v = split_args(doc.input_value(ev.current));
+						edit(doc, prefs, i, |a| a.args = v);
+					}}/>
+				<div ref={&mut btns} class="pf-btns"/>
+			</div>
 		);
 		kit::EditableList::action(
-			ui,
+			doc,
 			row,
 			Icon::Trash,
 			&stencil_i18n::tr!("prefs.agents.remove"),
 			&stencil_i18n::tr!("prefs.agents.remove"),
-			move |app: &mut Tern| {
-				let agents = host_agents(app);
-				if claims_remove.borrow_mut().remove(agents, i) {
-					kit::refresh(app);
-					kit::save(app, At::Host);
+			move |doc: &mut Document| {
+				let removed = super::with_model(doc, prefs, |m| {
+					let agents = host_agents(m);
+					claims_remove.borrow_mut().remove(agents, i)
+				});
+				if removed {
+					kit::refresh(doc, prefs);
+					kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 				}
 			},
 		);
-		let name = if agent.name.trim().is_empty() {
+		let label_name = if agent.name.trim().is_empty() {
 			stencil_i18n::tr!("prefs.agents.unnamed_agent")
 		} else {
 			std::borrow::Cow::Borrowed(agent.name.as_str())
 		};
 		let on = claims.borrow().owns[i].is_some();
 		let claims = Rc::clone(&claims);
-		own_tools_switch(ui, r.btns, &name, on, move |agents| claims.borrow_mut().flip(agents, i));
-		ui.set_input_value(r.name, &agent.name);
-		ui.set_input_value(r.id, &agent.id);
-		ui.set_input_value(r.command, &agent.command);
-		ui.set_input_value(r.args, &join_args(&agent.args));
+		own_tools_switch(doc, prefs, btns, &label_name, on, move |agents| {
+			claims.borrow_mut().flip(agents, i)
+		});
+		doc.set_input_value(name, &agent.name);
+		doc.set_input_value(id, &agent.id);
+		doc.set_input_value(command, &agent.command);
+		doc.set_input_value(args, &join_args(&agent.args));
 	}
 }
 
 /// MCP servers: what agents' sessions get, each with its transport, the
 /// agents it goes to and a switch (desktop).
 #[cfg(desktop)]
-fn mcp_list(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.agents.mcp_servers"));
+fn mcp_list(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.mcp_servers"));
 	let ctl = actions(
-		app,
+		doc,
+		prefs,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.servers"),
 		&stencil_i18n::tr!("prefs.agents.tools_agents_get_in_tern_s_chat", syntax = "${VAR}"),
 	);
-	super::remote::place_key(app, ctl, "agents.mcp");
-	let servers = host_agents(app).mcp.clone();
-	let catalog: Rc<[(String, String)]> = app
-		.session
-		.agents
-		.list()
+	super::remote::place_key(doc, prefs, model, ctl, "agents.mcp");
+	let servers = host_agents(model).mcp.clone();
+	let catalog: Rc<[(String, String)]> = model
+		.agents_list
 		.iter()
 		.map(|agent| (agent.id.clone(), agent.name.clone()))
 		.collect::<Vec<_>>()
 		.into();
-	let ui = &mut app.ui;
 	kit::EditableList::add(
-		ui,
+		doc,
 		ctl,
 		Icon::Plus,
 		&stencil_i18n::tr!("prefs.agents.add"),
-		|app: &mut Tern| {
-			let mcp = &mut host_agents(app).mcp;
-			let name = (1..=mcp.len() + 1)
-				.map(|n| format!("server-{n}"))
-				.find(|name| !mcp.iter().any(|s| s.name == *name))
-				.unwrap_or_default();
-			mcp.push(McpServer {
-				name,
-				enabled: true,
-				agents: Vec::new(),
-				transport: McpTransport::Stdio {
-					command: String::new(),
-					args:    Vec::new(),
-					env:     BTreeMap::new(),
-				},
+		move |doc: &mut Document| {
+			super::with_model(doc, prefs, |m| {
+				let mcp = &mut host_agents(m).mcp;
+				let name = (1..=mcp.len() + 1)
+					.map(|n| format!("server-{n}"))
+					.find(|name| !mcp.iter().any(|s| s.name == *name))
+					.unwrap_or_default();
+				mcp.push(McpServer {
+					name,
+					enabled: true,
+					agents: Vec::new(),
+					transport: McpTransport::Stdio {
+						command: String::new(),
+						args:    Vec::new(),
+						env:     BTreeMap::new(),
+					},
+				});
 			});
-			kit::refresh(app);
-			kit::save(app, At::Host);
+			kit::refresh(doc, prefs);
+			kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 		},
 	);
 	let list = kit::EditableList::mount(
-		ui,
+		doc,
 		sec,
 		servers.len(),
 		&stencil_i18n::tr!("prefs.agents.no_mcp_servers"),
 	);
-	ui.add_class(list.root, "pf-db-list");
+	doc.add_class(list.root, "pf-db-list");
 	for (i, server) in servers.iter().enumerate() {
 		let on = server.enabled;
-		let row = list.row(ui, "pf-db-ft");
-		let r = ui!(ui, row =>
-				<div ref=fields class="pf-db-ft-in">
-					<input ref=name class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.name")} autocomplete="off" spellcheck="false"
-						aria-label={stencil_i18n::tr!("prefs.agents.name")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = app.ui.input_value(ev.current).to_owned();
-							edit_mcp(app, i, |s| s.name = v);
-						}}/>
-				</div>
+		let row = list.row(doc, "pf-db-ft");
+		let mut fields = NodeId::default();
+		let mut name = NodeId::default();
+		let box_el = doc.create(Tag::Div);
+		doc.append(row, box_el);
+		ui!(patch doc, box_el =>
+			<div ref={&mut fields} class="pf-db-ft-in">
+				<input ref={&mut name} class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.name")} autocomplete="off" spellcheck="false"
+					aria-label={stencil_i18n::tr!("prefs.agents.name")}
+					on:input={move |doc: &mut Document, ev: &mut Event| {
+						let v = doc.input_value(ev.current).to_owned();
+						edit_mcp(doc, prefs, i, |s| s.name = v);
+					}}/>
+			</div>
 		);
 		kit::EditableList::action(
-			ui,
+			doc,
 			row,
 			Icon::Trash,
 			&stencil_i18n::tr!("prefs.agents.remove"),
 			&stencil_i18n::tr!("prefs.agents.remove"),
-			move |app: &mut Tern| {
-				let mcp = &mut host_agents(app).mcp;
-				if i < mcp.len() {
-					mcp.remove(i);
-					kit::refresh(app);
-					kit::save(app, At::Host);
+			move |doc: &mut Document| {
+				let removed = super::with_model(doc, prefs, |m| {
+					let mcp = &mut host_agents(m).mcp;
+					if i < mcp.len() {
+						mcp.remove(i);
+						true
+					} else {
+						false
+					}
+				});
+				if removed {
+					kit::refresh(doc, prefs);
+					kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 				}
 			},
 		);
-		ui.set_input_value(r.name, &server.name);
-		let fields = r.fields;
+		doc.set_input_value(name, &server.name);
 		match &server.transport {
 			McpTransport::Stdio { command, args, .. } => {
-				let input = ui!(ui, fields =>
+				let cmd_input = doc.create(Tag::Input);
+				doc.append(fields, cmd_input);
+				ui!(patch doc, cmd_input =>
 					<input class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.command")} autocomplete="off" spellcheck="false"
 						aria-label={stencil_i18n::tr!("prefs.agents.command")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = app.ui.input_value(ev.current).to_owned();
-							edit_mcp(app, i, |s| {
+						on:input={move |doc: &mut Document, ev: &mut Event| {
+							let v = doc.input_value(ev.current).to_owned();
+							edit_mcp(doc, prefs, i, |s| {
 								if let McpTransport::Stdio { command, .. } = &mut s.transport {
 									*command = v;
 								}
 							});
 						}}/>
-				)
-				.root;
-				ui.set_input_value(input, command);
-				let input = ui!(ui, fields =>
+				);
+				doc.set_input_value(cmd_input, command);
+				let args_input = doc.create(Tag::Input);
+				doc.append(fields, args_input);
+				ui!(patch doc, args_input =>
 					<input class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.arguments")} autocomplete="off" spellcheck="false"
 						aria-label={stencil_i18n::tr!("prefs.agents.arguments")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = split_args(app.ui.input_value(ev.current));
-							edit_mcp(app, i, |s| {
+						on:input={move |doc: &mut Document, ev: &mut Event| {
+							let v = split_args(doc.input_value(ev.current));
+							edit_mcp(doc, prefs, i, |s| {
 								if let McpTransport::Stdio { args, .. } = &mut s.transport {
 									*args = v;
 								}
 							});
 						}}/>
-				)
-				.root;
-				ui.set_input_value(input, &join_args(args));
+				);
+				doc.set_input_value(args_input, &join_args(args));
 			},
 			McpTransport::Http { url, .. } | McpTransport::Sse { url, .. } => {
-				let input = ui!(ui, fields =>
+				let url_input = doc.create(Tag::Input);
+				doc.append(fields, url_input);
+				ui!(patch doc, url_input =>
 					<input class="pf-in" placeholder="https://…" autocomplete="off" spellcheck="false"
 						aria-label={stencil_i18n::tr!("prefs.agents.url")}
-						on:input={move |app: &mut Tern, ev: &mut Event| {
-							let v = app.ui.input_value(ev.current).to_owned();
-							edit_mcp(app, i, |s| {
+						on:input={move |doc: &mut Document, ev: &mut Event| {
+							let v = doc.input_value(ev.current).to_owned();
+							edit_mcp(doc, prefs, i, |s| {
 								if let McpTransport::Http { url, .. } | McpTransport::Sse { url, .. } =
 									&mut s.transport
 								{
@@ -798,50 +886,54 @@ fn mcp_list(app: &mut Tern) {
 								}
 							});
 						}}/>
-				)
-				.root;
-				ui.set_input_value(input, url);
+				);
+				doc.set_input_value(url_input, url);
 			},
 		}
-		let transport = transport_name(server.transport.label());
+		let transport_text = transport_name(server.transport.label());
 		let who = served(&server.agents, &catalog);
-		let b = ui!(ui, fields =>
+		let mut transport = NodeId::default();
+		let mut agents_btn = NodeId::default();
+		let btns = doc.create(Tag::Div);
+		doc.append(fields, btns);
+		ui!(patch doc, btns =>
 			<div class="pf-btns">
-				<button ref=transport class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.transport")} aria-haspopup="menu">
-					<span class="v">{transport}</span><i:chev/>
+				<button ref={&mut transport} class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.transport")} aria-haspopup="menu">
+					<span class="v">{transport_text}</span><i:chev/>
 				</button>
-				<button ref=agents class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.agents")} aria-haspopup="menu">
+				<button ref={&mut agents_btn} class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.agents")} aria-haspopup="menu">
 					<span class="v">{who}</span><i:chev/>
 				</button>
 			</div>
 		);
-		stencil_ui::Component::mount(
-			stencil_kit::Switch::default()
+		let sw = doc.mount_component::<Switch>(
+			btns,
+			Switch::default()
 				.checked(on)
 				.aria_label(stencil_i18n::tr!("prefs.agents.enabled"))
-				.title(stencil_i18n::tr!("prefs.agents.enabled"))
-				.on_change(move |app: &mut Tern, on| {
-					let Some(server) = host_agents(app).mcp.get_mut(i) else {
-						return;
-					};
-					server.enabled = *on;
-					kit::save(app, At::Host);
-				}),
-			ui,
-			b.root,
+				.title(stencil_i18n::tr!("prefs.agents.enabled")),
 		);
-		ui.on(b.transport, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			let Some(current) = app
-				.session
-				.settings
-				.agents
-				.mcp
-				.get(i)
-				.map(|s| s.transport.label())
-			else {
+		doc.on_action::<SwitchAction>(sw, move |doc, SwitchAction::Changed(now)| {
+			let updated = super::with_model(doc, prefs, |m| {
+				let Some(server) = host_agents(m).mcp.get_mut(i) else {
+					return false;
+				};
+				server.enabled = *now;
+				true
+			});
+			if updated {
+				kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
+			}
+			true
+		});
+		doc.on(transport, EventKind::Click, move |doc: &mut Document, ev: &mut Event| {
+			let anchor = ev.current;
+			let Some(current) = super::with_model(doc, prefs, |m| {
+				host_agents(m).mcp.get(i).map(|s| s.transport.label())
+			}) else {
 				return;
 			};
-			let items: Vec<MenuItem<Tern>> = ["stdio", "http", "sse"]
+			let items: Vec<MenuItem> = ["stdio", "http", "sse"]
 				.into_iter()
 				.map(|label| {
 					let item = MenuItem::new(transport_name(label));
@@ -850,26 +942,26 @@ fn mcp_list(app: &mut Tern) {
 					} else {
 						item
 					};
-					item.on_click(move |app: &mut Tern| {
-						if let Some(server) = host_agents(app).mcp.get_mut(i) {
-							server.transport = retransport(&server.transport, label);
-						}
-						kit::refresh(app);
-						kit::save(app, At::Host);
+					item.on_click(move |doc: &mut Document| {
+						super::with_model(doc, prefs, |m| {
+							if let Some(server) = host_agents(m).mcp.get_mut(i) {
+								server.transport = retransport(&server.transport, label);
+							}
+						});
+						kit::refresh(doc, prefs);
+						kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 					})
 				})
 				.collect();
-			menus::toggle_below(app, ev.current, items);
+			crate::view::defer(doc, move |app| {
+				menus::toggle_below(app, anchor, items);
+			});
 		});
 		let catalog = Rc::clone(&catalog);
-		ui.on(b.agents, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			let Some(listed) = app
-				.session
-				.settings
-				.agents
-				.mcp
-				.get(i)
-				.map(|s| s.agents.clone())
+		doc.on(agents_btn, EventKind::Click, move |doc: &mut Document, ev: &mut Event| {
+			let anchor = ev.current;
+			let Some(listed) =
+				super::with_model(doc, prefs, |m| host_agents(m).mcp.get(i).map(|s| s.agents.clone()))
 			else {
 				return;
 			};
@@ -879,12 +971,14 @@ fn mcp_list(app: &mut Tern) {
 			} else {
 				all
 			};
-			let mut items = vec![all.on_click(move |app: &mut Tern| {
-				if let Some(server) = host_agents(app).mcp.get_mut(i) {
-					server.agents.clear();
-				}
-				kit::refresh(app);
-				kit::save(app, At::Host);
+			let mut items = vec![all.on_click(move |doc: &mut Document| {
+				super::with_model(doc, prefs, |m| {
+					if let Some(server) = host_agents(m).mcp.get_mut(i) {
+						server.agents.clear();
+					}
+				});
+				kit::refresh(doc, prefs);
+				kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 			})];
 			// The catalog's agents, then ids it no longer has, so they can go.
 			let unknown = listed
@@ -899,25 +993,36 @@ fn mcp_list(app: &mut Tern) {
 				} else {
 					item
 				};
-				items.push(item.on_click(move |app: &mut Tern| {
-					if let Some(server) = host_agents(app).mcp.get_mut(i) {
-						toggle_agent(&mut server.agents, &id);
-					}
-					kit::refresh(app);
-					kit::save(app, At::Host);
+				items.push(item.on_click(move |doc: &mut Document| {
+					super::with_model(doc, prefs, |m| {
+						if let Some(server) = host_agents(m).mcp.get_mut(i) {
+							toggle_agent(&mut server.agents, &id);
+						}
+					});
+					kit::refresh(doc, prefs);
+					kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 				}));
 			}
-			menus::toggle_below(app, ev.current, items);
+			crate::view::defer(doc, move |app| {
+				menus::toggle_below(app, anchor, items);
+			});
 		});
 	}
 }
 
 /// Changes MCP server `i` with `f`, saving shortly after.
 #[cfg(desktop)]
-fn edit_mcp(app: &mut Tern, i: usize, f: impl FnOnce(&mut McpServer)) {
-	if let Some(server) = host_agents(app).mcp.get_mut(i) {
-		f(server);
-		kit::save_soon(app, At::Host);
+fn edit_mcp(doc: &mut Document, prefs: kit::Prefs, i: usize, f: impl FnOnce(&mut McpServer)) {
+	let changed = super::with_model(doc, prefs, |m| {
+		if let Some(server) = host_agents(m).mcp.get_mut(i) {
+			f(server);
+			true
+		} else {
+			false
+		}
+	});
+	if changed {
+		kit::save_soon::<TernPrefsModel>(doc, prefs, At::Host);
 	}
 }
 
@@ -1077,10 +1182,17 @@ fn rename_agent(agents: &mut Vec<String>, old: &str, new: &str) {
 
 /// Changes custom agent `i` with `f`, saving shortly after.
 #[cfg(desktop)]
-fn edit(app: &mut Tern, i: usize, f: impl FnOnce(&mut CustomAgent)) {
-	if let Some(agent) = host_agents(app).custom.get_mut(i) {
-		f(agent);
-		kit::save_soon(app, At::Host);
+fn edit(doc: &mut Document, prefs: kit::Prefs, i: usize, f: impl FnOnce(&mut CustomAgent)) {
+	let changed = super::with_model(doc, prefs, |m| {
+		if let Some(agent) = host_agents(m).custom.get_mut(i) {
+			f(agent);
+			true
+		} else {
+			false
+		}
+	});
+	if changed {
+		kit::save_soon::<TernPrefsModel>(doc, prefs, At::Host);
 	}
 }
 

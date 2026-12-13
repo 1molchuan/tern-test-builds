@@ -68,7 +68,7 @@ use crate::settings::RemoteLocalhost;
 use crate::{
 	browse::Entry,
 	limits::Room,
-	view::woken::{Source, Woken},
+	view::services::{Capability, CapabilityBus},
 };
 
 mod fs_session;
@@ -105,7 +105,7 @@ pub use profile_session::ProfileSession;
 pub use screen_session::ScreenSession;
 use screen_session::Shown;
 pub(super) use shared::Shared;
-use shared::{PaneLink, Pending, WakeRoute};
+use shared::{Delivery, PaneLink, Pending};
 pub(super) use socket::*;
 pub use sqlite_session::SqliteSession;
 use sqlite_session::SqliteTrack;
@@ -531,6 +531,27 @@ pub enum Update {
 		catalog: String,
 		/// The one plugin reloaded (empty: all).
 		plugin:  String,
+	},
+	/// The answer to a [`Client::cap_call`].
+	CapAnswer {
+		/// The call.
+		ticket: u64,
+		/// The JSON result, or why it failed.
+		result: Result<String, String>,
+	},
+	/// A frame of a bundled view this window opened ([`Client::bundled_view`]).
+	BundledFrame {
+		/// The window's id for the view.
+		view:   u64,
+		/// Encoded `stencil_plugins::replica::ViewFrame`.
+		packet: bytes::Bytes,
+	},
+	/// Restricted pane UI update for both the native and browser replica.
+	UiFrame {
+		/// Pane receiving the new model or operations.
+		pane:   u64,
+		/// Encoded replica checkpoint or delta.
+		packet: bytes::Bytes,
 	},
 	/// A lens block's native view after a block event
 	/// ([`Client::block_event`]).
@@ -1199,11 +1220,11 @@ impl Client {
 						Ok(Ok(reply)) => reader.apply(reply),
 						Ok(Err(DecodeError::Unknown)) => {
 							tracing::debug!("reply of a newer protocol ignored");
-							reader.mark(Source::All);
+							continue;
 						},
 						Ok(Err(error @ DecodeError::Malformed)) => {
 							tracing::warn!(error = %error, "malformed daemon reply");
-							reader.mark(Source::All);
+							continue;
 						},
 						Err(error) => {
 							tracing::debug!(error = %error, "daemon connection closed");
@@ -1308,15 +1329,14 @@ impl Client {
 
 	/// Routes wakes to a consumer that drains every queue.
 	pub fn set_wake(&self, wake: stencil_thread::Wake) {
-		*self.shared.wakes.lock() = Some(WakeRoute::Plain(wake));
-		self.shared.wake();
+		*self.shared.delivery.lock() = Delivery::Headless(wake.clone());
+		wake.wake();
 	}
 
-	/// Routes daemon news to the window's source-tagged consumers.
-	pub(crate) fn set_woken(&self, woken: Woken) {
-		*self.shared.wakes.lock() = Some(WakeRoute::Routed(woken));
-		self.shared.mark(Source::All);
-		self.shared.wake();
+	/// Picks up replies that arrived before the window attached.
+	pub(crate) fn set_bus(&self, bus: CapabilityBus) {
+		*self.shared.delivery.lock() = Delivery::Window(bus.clone());
+		bus.resync();
 	}
 
 	/// Starts `spawn`'s program in the daemon; its terminal draws at once
@@ -1902,6 +1922,62 @@ impl Client {
 		Ok(())
 	}
 
+	/// Send a keyed event to the pane's host service.
+	pub fn plugin_ui_input(&self, pane: u64, input: stencil_plugins::replica::UiInput) {
+		self.shared.send(&Request::PluginUiInput { pane, input });
+	}
+
+	/// Tells the daemon this window's own settings a plugin UI may read
+	/// (JSON), for the VMs it runs here; nothing to a daemon older than
+	/// [`wire::NAMED_UI_LEVEL`].
+	pub fn viewer_settings(&self, settings: String) {
+		if self.shared.level() >= wire::NAMED_UI_LEVEL {
+			self.shared.send(&Request::ViewerSettings(settings));
+		}
+	}
+
+	/// Asks the daemon that owns pane `pane` (its own id) for a directory
+	/// capability of plugin `plugin`'s UI entry `entry`; the daemon checks
+	/// its own approvals and answers [`Update::CapAnswer`]. False (nothing
+	/// sent) when the daemon is older than [`wire::NAMED_UI_LEVEL`].
+	pub fn cap_call(
+		&self,
+		ticket: u64,
+		plugin: &str,
+		entry: &str,
+		pane: u64,
+		query: String,
+	) -> bool {
+		let answers = self.shared.level() >= wire::NAMED_UI_LEVEL;
+		if answers {
+			self.shared.send(&Request::CapCall {
+				ticket,
+				plugin: plugin.to_owned(),
+				entry: entry.to_owned(),
+				pane,
+				query,
+			});
+		}
+		answers
+	}
+
+	/// Send one step of this window's private bundled view `view` to the
+	/// daemon that owns its data.
+	pub fn bundled_view(&self, view: u64, op: &stencil_plugins::replica::ViewOp) {
+		match op.encode() {
+			Ok(packet) => self
+				.shared
+				.send(&Request::BundledView { view, packet: packet.into() }),
+			Err(error) => tracing::warn!(view, %error, "bundled view step dropped"),
+		}
+	}
+
+	/// Request a complete model or browser image after attaching or missing
+	/// updates.
+	pub fn plugin_ui_sync(&self, pane: u64, headless: bool) {
+		self.shared.send(&Request::PluginUiSync { pane, headless });
+	}
+
 	/// Sends pane `pane`'s lens block `block` the event `event` (JSON) from
 	/// its native surface; the new view arrives as [`Update::LensView`].
 	pub fn block_event(&self, pane: u64, block: u32, event: String) {
@@ -2334,6 +2410,7 @@ impl Client {
 			let shared = shared.clone();
 			stencil_thread::Wake::new(move || {
 				if let Some(shared) = shared.upgrade() {
+					shared.notify(Capability::Files);
 					shared.wake();
 				}
 			})

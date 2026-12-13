@@ -35,15 +35,39 @@
 //!   div.cb-bar             the field and its button
 //! ```
 
+use std::{borrow::Cow, rc::Rc};
+
 use jiff::{SignedDuration, Timestamp, Zoned};
 use serde_json::{Value, json};
 use stencil_carly::prompt::MentionKind;
-use stencil_kit::{Chip, Empty};
+use stencil_kit::{Chip, Composer, Empty, EmptySkin};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component as _, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, RetainedComponent, Tag, ui};
 
-use super::{Carly, Kind, Past, Turn, TurnContent, attach};
-use crate::view::{Tern, read::Caps};
+use super::{Carly, FoldSteps, Kind, Past, Reply, StepsList, StepsProps, Turn, attach};
+use crate::view::{Tern, block::Factory, read::Caps};
+
+/// The Carly block's stage registration: each render brings its view up to
+/// the conversation ([`refresh`]).
+pub(in crate::view) static FACTORY: Factory = Factory {
+	accepts: |_, pane| pane.is_carly(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(Icon::Message, "carly");
+		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id))
+	},
+	sync:    Some(|app, id| {
+		ask_past(app);
+		refresh(app, id);
+	}),
+	detach:  None,
+	focus:   Some(|app, id| {
+		crate::view::block::take_keys(app, id, CarlyView::holds_focus, CarlyView::focus);
+	}),
+	fit:     Some(fit),
+	head:    None,
+	phone:   None,
+};
 
 /// The class of a Carly block's field ([`super::attach`] pastes into it).
 pub const INPUT: &str = "cb-input";
@@ -57,59 +81,21 @@ const TAIL: &str = "M1.5 0H10.2V7.4C10.2 9.2 11 10.4 12.2 11.2 9.2 10.9 5 6.8 1.
 
 /// One Carly block's view (a stage pane body).
 pub struct CarlyView {
-	/// `.tn-cy-block`.
+	/// `.tn-cy-block` ([`CarlyBlockPane`] root).
 	root:   NodeId,
-	/// The transcript's scroller.
-	log:    NodeId,
-	/// Earlier messages' state line.
-	past:   NodeId,
-	/// The hint while there is nothing yet.
-	empty:  NodeId,
-	/// The turns' parent.
-	list:   NodeId,
-	/// The notice line.
-	notice: NodeId,
-	/// Why a hosted Carly is out of reach, its text and **Use here**.
-	link:   NodeId,
-	link_t: NodeId,
-	take:   NodeId,
-	/// The field.
-	input:  NodeId,
-	/// The field's buttons.
-	mic:    NodeId,
-	send:   NodeId,
-	stop:   NodeId,
-	/// The turns drawn, in the conversation's order.
-	turns:  Vec<TurnView>,
-	/// The conversation's [`Carly::epoch`] laid out.
-	epoch:  u64,
-	/// What the rest last showed.
-	chrome: Option<Chrome>,
+	/// Whether initial turns were already present on first sync (suppresses
+	/// `.arrive`).
+	seeded: bool,
 	/// The transcript follows its end: it shows the end, or the user just
 	/// asked.
 	follow: bool,
 }
 
-/// What a view's chrome shows, to redraw only on change.
-#[derive(Clone, Debug, PartialEq)]
-struct Chrome {
-	past:      Past,
-	empty:     bool,
-	notice:    Option<String>,
-	/// A hosted Carly's link notice, and whether it offers **Use here**.
-	link:      Option<(String, bool)>,
-	button:    Button,
-	voice:     bool,
-	/// The microphone is there (an in-process Carly).
-	talks:     bool,
-	/// omp's phase of the dictation writing into the field.
-	dictation: Option<String>,
-}
-
 /// What the field's button is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Button {
 	/// The microphone (pressed while the voice is on).
+	#[default]
 	Mic,
 	/// Send what the field holds.
 	Send,
@@ -117,42 +103,294 @@ enum Button {
 	Stop,
 }
 
-/// One turn's nodes.
-struct TurnView {
-	/// The turn ([`Turn::id`]).
-	id:      u64,
-	/// Its [`Turn::rev`] drawn.
-	rev:     u64,
-	/// `.cb-turn`.
-	root:    NodeId,
-	/// The time heading it.
-	time:    NodeId,
-	/// A quiet turn's centered line, and its label.
-	quiet:   NodeId,
-	label:   NodeId,
-	/// The question's side, its bubble, the bubble's text and the ⓘ beside
-	/// it.
-	out:     NodeId,
-	ask:     NodeId,
-	text:    NodeId,
-	info:    NodeId,
-	/// Its attachments.
-	chips:   NodeId,
-	/// What Tern sent with it.
-	context: NodeId,
-	/// "Waiting", "Stopped".
-	meta:    NodeId,
-	/// The answer's side, and a background run's origin over it.
-	inc:     NodeId,
-	head:    NodeId,
-	headtxt: NodeId,
-	/// Shared turn content and the answer bubble used for its tail.
-	content: TurnContent,
-	answer:  NodeId,
-	/// The typing bubble.
-	typing:  NodeId,
-	/// Where the last layout put it.
-	laid:    Option<Laid>,
+/// View model for one attachment chip on a turn.
+#[derive(Clone, PartialEq, Eq)]
+struct MentionProps {
+	n:     u32,
+	icon:  Icon,
+	label: String,
+	title: String,
+}
+
+/// View model for one turn in [`CarlyBlockPane`].
+#[derive(Clone, PartialEq, Eq)]
+struct TurnProps {
+	id:           u64,
+	arrive:       bool,
+	quiet:        bool,
+	folded:       bool,
+	time:         Option<String>,
+	quiet_label:  String,
+	quiet_open:   bool,
+	quiet_member: bool,
+	asks:         bool,
+	asked:        String,
+	live_spoken:  bool,
+	has_context:  bool,
+	context:      String,
+	revealed:     bool,
+	mentions:     Vec<MentionProps>,
+	meta:         Option<Cow<'static, str>>,
+	out_tail:     bool,
+	inc_visible:  bool,
+	alert_head:   Option<String>,
+	steps:        StepsProps,
+	answer:       Rc<String>,
+	in_tail:      bool,
+	typing:       bool,
+	error:        Option<String>,
+}
+
+/// Actions emitted by [`TurnItem`] and [`CarlyBlockPane`].
+#[derive(Clone)]
+enum BlockAction {
+	UseHere,
+	ToggleVoice,
+	Submit,
+	Stop,
+	Toggle(u64, Fold),
+	Poll,
+}
+
+/// Retained state of [`TurnItem`].
+struct TurnState {
+	props:  Rc<TurnProps>,
+	arrive: bool,
+}
+
+/// Retained component for one turn in a Carly block's transcript.
+struct TurnItem;
+
+impl RetainedComponent for TurnItem {
+	type Action = BlockAction;
+	type Props<'a> = Rc<TurnProps>;
+	type State = TurnState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Rc<TurnProps>) -> (NodeId, TurnState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, TurnState { arrive: props.arrive, props })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut TurnState, props: Rc<TurnProps>) {
+		state.arrive = false;
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut TurnState) {
+		let p = &state.props;
+		ui!(patch doc, root =>
+			<div class="cb-turn" class:quiet={p.quiet} class:arrive={state.arrive} hidden={p.folded}>
+				<div class="cb-time" hidden={p.time.is_none()}>
+					{p.time.as_deref().unwrap_or("")}
+				</div>
+				<button class="cb-quiet" class:member={p.quiet_member}
+					aria-expanded={if p.quiet_open { "true" } else { "false" }}
+					hidden={!p.quiet}
+					on:click={BlockAction::Toggle(p.id, Fold::Steps)}>
+					<span class="lbl">{p.quiet_label.as_str()}</span>
+					<span class="chev" aria-hidden="true"><i:chev/></span>
+				</button>
+				<div class="cb-side out" hidden={!p.asks}>
+					<div class="cb-row">
+						<button class="cb-info" class:on={p.revealed}
+							title={stencil_i18n::tr!("files_carly.carly_block.what_tern_sent_with_it")}
+							aria-label={stencil_i18n::tr!("files_carly.carly_block.show_what_tern_sent_with_it")}
+							aria-expanded={if p.revealed { "true" } else { "false" }}
+							hidden={!p.has_context}
+							on:click={BlockAction::Toggle(p.id, Fold::Context)}>
+							<i:info/>
+						</button>
+						<div class="cb-bubble" class:live={p.live_spoken} class:tail={p.out_tail}>
+							<span>{if p.asks { p.asked.as_str() } else { "" }}</span>
+							<svg class="cb-tail" viewBox="0 0 18 12" aria-hidden="true">
+								<path fill="currentColor" d={TAIL}/>
+							</svg>
+						</div>
+					</div>
+					<div class="cb-chips" hidden={p.mentions.is_empty()}>
+						for m in &p.mentions, key = m.n {
+							<Chip props={Chip::default()
+								.class("cb-chip")
+								.icon(m.icon)
+								.label(m.label.clone())
+								.title(m.title.clone())}/>
+						}
+					</div>
+					<pre class="cb-context" hidden={!(p.has_context && p.revealed)}>
+						{if p.has_context && p.revealed { p.context.as_str() } else { "" }}
+					</pre>
+					<div class="cb-meta" hidden={p.meta.is_none()}>
+						{p.meta.as_deref().unwrap_or("")}
+					</div>
+				</div>
+				<div class="cb-side in" hidden={!p.inc_visible}>
+					<div class="cb-head" hidden={p.alert_head.is_none()}>
+						<span class="cb-ic" aria-hidden="true"><i:bell/></span>
+						<span>{p.alert_head.as_deref().unwrap_or("")}</span>
+					</div>
+					<StepsList props={p.steps.clone()}/>
+					<div class="cb-bubble cb-reply" class:tail={p.in_tail}
+						hidden={p.answer.is_empty() || p.quiet}>
+						<svg class="cb-tail" viewBox="0 0 18 12" aria-hidden="true">
+							<path fill="currentColor" d={TAIL}/>
+						</svg>
+						if !p.answer.is_empty() {
+							<Reply props={(p.answer.as_str(), p.steps.done, false)}/>
+						}
+					</div>
+					<div class="cb-bubble cb-typing" role="status"
+						aria-label={stencil_i18n::tr!("files_carly.carly_block.carly_is_typing")}
+						hidden={!p.typing}>
+						<span/><span/><span/>
+					</div>
+					<div class="cb-error" hidden={p.error.is_none()}>
+						if let Some(err) = &p.error {
+							<i:warn/>{err.as_str()}
+						}
+					</div>
+				</div>
+			</div>
+		);
+	}
+}
+
+/// Inputs patched into [`CarlyBlockPane`].
+#[derive(Clone, Default)]
+struct BlockProps {
+	past:      Option<String>,
+	empty_on:  bool,
+	notice:    Option<String>,
+	link:      Option<(String, bool)>,
+	button:    Button,
+	voice:     bool,
+	talks:     bool,
+	dictation: Option<String>,
+	turns:     Vec<Rc<TurnProps>>,
+}
+
+/// Retained state of [`CarlyBlockPane`].
+struct BlockState {
+	props:  BlockProps,
+	log:    Option<NodeId>,
+	editor: Option<NodeId>,
+	mic:    Option<NodeId>,
+}
+
+/// Retained DOM component for a Carly block.
+struct CarlyBlockPane;
+
+pub(super) const CARLY_BLOCK: stencil_ui::Sheet = stencil_ui::sheet!(
+	"carly-block.css",
+	"../../../styles/carly-block.css",
+	tokens = "styles/sheets.tokens"
+);
+
+impl RetainedComponent for CarlyBlockPane {
+	type Action = BlockAction;
+	type Props<'a> = BlockProps;
+	type State = BlockState;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-carly-block", &super::CARLY));
+	const SKINS: &'static [stencil_ui::Sheet] = &[CARLY_BLOCK];
+
+	fn mount(doc: &mut Document, parent: NodeId, props: BlockProps) -> (NodeId, BlockState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, BlockState { props, log: None, editor: None, mic: None })
+	}
+
+	fn patch(doc: &mut Document, _root: NodeId, state: &mut BlockState, props: BlockProps) {
+		let input = super::composer_input(doc, state.editor.expect("block composer"));
+		doc.set_attr(input, "disabled", props.link.is_some());
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut BlockState) {
+		let p = &state.props;
+		let log_ref = &mut state.log;
+		let editor_ref = &mut state.editor;
+		let mic_ref = &mut state.mic;
+		let (link_text, link_take) = p.link.clone().unwrap_or_default();
+		let mic_title = if p.voice {
+			stencil_i18n::tr!("files_carly.carly_block.stop_talking")
+		} else {
+			stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")
+		};
+
+		ui!(patch doc, root =>
+			<div class="tn-cy-block">
+				<div class="cb-link" role="status" hidden={p.link.is_none()}>
+					<span class="cb-link-t">{link_text}</span>
+					<button class="btn sm cb-take" hidden={!link_take}
+						on:click={BlockAction::UseHere}>
+						{stencil_i18n::tr!("files_carly.carly_block.use_here")}
+					</button>
+				</div>
+				<div ref={log_ref} class="cb-log" role="log" aria-live="polite"
+					aria-label={stencil_i18n::tr!("files_carly.carly_block.conversation_with_carly")}>
+					<div class="cb-past" hidden={p.past.is_none()}>
+						{p.past.as_deref().unwrap_or("")}
+					</div>
+					if p.empty_on {
+						<Empty props={Empty::default()
+							.skin(EmptySkin { root: "cb-empty", ..Default::default() })
+							.body(stencil_i18n::tr!(
+								"files_carly.carly_block.ask_about_what_s_on_screen_or_have_her_open_read_and_ty"
+							))}/>
+					}
+					<div class="cb-list">
+						for turn in &p.turns, key = turn.id {
+							<TurnItem props={turn.clone()}/>
+						}
+					</div>
+					<div class="cb-notice" hidden={p.notice.is_none()}>
+						{p.notice.as_deref().unwrap_or("")}
+					</div>
+				</div>
+				<div class="cb-who">
+					<span class="cb-avatar" aria-hidden="true">
+						<span class="cy-blob a"/><span class="cy-blob b"/><span class="cy-blob c"/>
+					</span>
+					<div class="cb-tag">
+						<div class="cb-name">{stencil_i18n::tr!("files_carly.carly_block.carly")}</div>
+						<div class="cb-sub">{stencil_i18n::tr!("files_carly.carly_block.your_assistant_in_tern")}</div>
+					</div>
+				</div>
+				<div class="cb-bar">
+					<div class="cb-field">
+						<div class="cb-editor">
+							<Composer ref={editor_ref} props={super::composer(true)}/>
+						</div>
+						<button ref={mic_ref} class="cb-btn cb-mic"
+							hidden={p.button != Button::Mic || !p.talks}
+							title={mic_title.clone()}
+							aria-label={stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")}
+							aria-pressed={if p.voice { "true" } else { "false" }}
+							data-dictation={p.dictation.as_deref()}
+							on:click={BlockAction::ToggleVoice}>
+							<span class="cb-wave" aria-hidden="true"><span/><span/><span/><span/><span/></span>
+						</button>
+						<button class="cb-btn cb-send"
+							hidden={p.button != Button::Send}
+							title={stencil_i18n::tr!("files_carly.carly_block.send")}
+							aria-label={stencil_i18n::tr!("files_carly.carly_block.send_2")}
+							on:click={BlockAction::Submit}>
+							<i:arrow-up/>
+						</button>
+						<button class="cb-btn cb-stop"
+							hidden={p.button != Button::Stop}
+							title={stencil_i18n::tr!("files_carly.carly_block.stop_carly")}
+							aria-label={stencil_i18n::tr!("files_carly.carly_block.stop_carly")}
+							on:click={BlockAction::Stop}>
+							<span class="cb-square" aria-hidden="true"/>
+						</button>
+					</div>
+				</div>
+			</div>
+		);
+	}
 }
 
 /// Where a turn sits among its neighbors ([`lay`]).
@@ -180,98 +418,64 @@ enum Side {
 }
 
 impl CarlyView {
+	fn pane<'a>(&self, doc: &'a Document) -> &'a BlockState {
+		doc.component_state::<CarlyBlockPane>(self.root)
+			.expect("mounted Carly pane")
+	}
+
+	fn input(&self, doc: &Document) -> NodeId {
+		super::composer_input(doc, self.pane(doc).editor.expect("block composer"))
+	}
+
 	/// Whether keyboard focus is inside the block.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+	pub fn holds_focus(&self, ui: &Document) -> bool {
 		ui.focused()
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
 	/// Gives the field keyboard focus.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
-		ui.focus(self.input);
+	pub fn focus(&self, ui: &mut Document) {
+		ui.focus(self.input(ui));
 	}
 }
 
 /// Mounts Carly block `id`'s view into its pane `body`; the conversation
 /// fills it on the next [`sync`].
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
-	let r = ui!(ui, body =>
-		<div class="tn-cy-block">
-			<div ref=link class="cb-link" role="status" hidden>
-				<span ref=link_t class="cb-link-t"/>
-				<button ref=take class="btn sm cb-take" hidden
-					on:click={|app: &mut Tern, _| super::use_here(app)}>{stencil_i18n::tr!("files_carly.carly_block.use_here")}</button>
-			</div>
-			<div ref=log class="cb-log" role="log" aria-live="polite" aria-label={stencil_i18n::tr!("files_carly.carly_block.conversation_with_carly")}>
-				<div ref=past class="cb-past" hidden/>
-				<div ref=empty class="cb-empty" hidden/>
-				<div ref=list class="cb-list"/>
-				<div ref=notice class="cb-notice" hidden/>
-			</div>
-			<div class="cb-who">
-				<span class="cb-avatar" aria-hidden="true">
-					<span class="cy-blob a"/><span class="cy-blob b"/><span class="cy-blob c"/>
-				</span>
-				<div class="cb-tag">
-					<div class="cb-name">{stencil_i18n::tr!("files_carly.carly_block.carly")}</div>
-					<div class="cb-sub">{stencil_i18n::tr!("files_carly.carly_block.your_assistant_in_tern")}</div>
-				</div>
-			</div>
-			<div class="cb-bar">
-				<div class="cb-field">
-					<div ref=editor class="cb-editor"/>
-					<button ref=mic class="cb-btn cb-mic" title={stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")}
-						aria-pressed="false" on:click={|app: &mut Tern, _| super::toggle_voice(app)}>
-						<span class="cb-wave" aria-hidden="true"><span/><span/><span/><span/><span/></span>
-					</button>
-					<button ref=send class="cb-btn cb-send" title={stencil_i18n::tr!("files_carly.carly_block.send")} aria-label={stencil_i18n::tr!("files_carly.carly_block.send_2")} hidden
-						on:click={move |app: &mut Tern, _| submit(app, id)}>
-						<i:arrow-up/>
-					</button>
-					<button ref=stop class="cb-btn cb-stop" title={stencil_i18n::tr!("files_carly.carly_block.stop_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_block.stop_carly")} hidden
-						on:click={|app: &mut Tern, _| super::stop(app)}>
-						<span class="cb-square" aria-hidden="true"/>
-					</button>
-				</div>
-			</div>
-		</div>
-	);
-	Empty::<Tern>::default()
-		.skin(stencil_kit::EmptySkin { root: "cb-empty", ..Default::default() })
-		.body(stencil_i18n::tr!(
-			"files_carly.carly_block.ask_about_what_s_on_screen_or_have_her_open_read_and_ty"
-		))
-		.mount_into(ui, r.empty);
-	let input = super::composer(ui, r.editor, Some(id));
-	ui.on(r.log, EventKind::Scroll, move |app: &mut Tern, _| {
-		let Some(log) = app.stage.carly(id).map(|v| v.log) else {
-			return;
-		};
-		let end = app.ui.node(log).scroll[1] >= app.ui.max_scroll(log)[1] - 4.0;
-		if let Some(view) = app.stage.carly_mut(id) {
-			view.follow = end;
-		}
+fn mount(ui: &mut Document, body: NodeId, id: u64) -> CarlyView {
+	let root = ui.mount_component::<CarlyBlockPane>(body, BlockProps::default());
+	let view = CarlyView { root, seeded: false, follow: true };
+	let pane = view.pane(ui);
+	let log = pane.log.expect("block log");
+	let editor = pane.editor.expect("block composer");
+	super::bind_composer(ui, editor, Some(id));
+	ui.on(log, EventKind::Scroll, move |doc, _| {
+		crate::view::defer(doc, move |app| {
+			if let Some(view) = app.stage.registered_mut::<CarlyView>(id)
+				&& view.root == root
+			{
+				view.follow = app.ui.node(log).scroll[1] >= app.ui.max_scroll(log)[1] - 4.0;
+			}
+		});
 	});
-	super::links(ui, r.log, Some(id));
-	CarlyView {
-		root: r.root,
-		log: r.log,
-		past: r.past,
-		empty: r.empty,
-		list: r.list,
-		notice: r.notice,
-		link: r.link,
-		link_t: r.link_t,
-		take: r.take,
-		input,
-		mic: r.mic,
-		send: r.send,
-		stop: r.stop,
-		turns: Vec::new(),
-		epoch: u64::MAX,
-		chrome: None,
-		follow: true,
-	}
+	ui.on_action::<BlockAction>(root, move |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| match action {
+			BlockAction::UseHere => super::use_here(app),
+			BlockAction::ToggleVoice => super::toggle_voice(app),
+			BlockAction::Submit => submit(app, id),
+			BlockAction::Stop => super::stop(app),
+			BlockAction::Toggle(turn_id, what) => toggle(app, turn_id, what),
+			BlockAction::Poll => super::poll(app),
+		});
+		true
+	});
+	ui.on_action::<FoldSteps>(root, |doc, FoldSteps(turn_id)| {
+		let turn_id = *turn_id;
+		crate::view::defer(doc, move |app| toggle(app, turn_id, Fold::Steps));
+		true
+	});
+	super::links(ui, log, Some(id));
+	view
 }
 
 /// Opens a Carly block beside the focused pane; its field takes the keys.
@@ -298,9 +502,21 @@ pub fn shows(app: &Tern) -> bool {
 /// Brings every Carly block's view up to the conversation; the first one
 /// in sight asks omp for what it kept from before this window.
 pub fn sync(app: &mut Tern) {
-	if app.stage.carly_views_ref().next().is_none() {
+	if app.stage.registered_views::<CarlyView>().next().is_none() {
 		return;
 	}
+	ask_past(app);
+	let around = around(app);
+	let now = stencil_time::clock::zoned();
+	let Tern { ui, stage, carly, .. } = app;
+	for view in stage.registered_views_mut::<CarlyView>() {
+		sync_view(ui, view, carly, &around, &now);
+	}
+}
+
+/// Asks omp, once a Carly block shows in the current tab, for what it kept
+/// from before this window.
+fn ask_past(app: &mut Tern) {
 	// A hosted Carly is asked once this window holds her.
 	let ready = app
 		.carly
@@ -309,22 +525,25 @@ pub fn sync(app: &mut Tern) {
 		.and_then(super::brain::Brain::host)
 		.is_none_or(super::brain::HostBrain::held);
 	if app.carly.past == Past::Unasked && shows(app) && ready {
+		let owner = app
+			.stage
+			.registered_views::<CarlyView>()
+			.next()
+			.map(|v| v.root);
 		match &mut app.carly.brain {
 			Some(brain) => {
 				brain.history();
 				app.carly.past = Past::Loading;
 				// With nothing to load, the answer is ready already.
-				app.ui.after(0.0, super::poll);
+				if let Some(owner) = owner {
+					app.ui.after_for(owner, 0.0, move |doc| {
+						doc.emit(owner, BlockAction::Poll);
+					});
+				}
 			},
 			// Headless windows play it with `carly history`.
 			None => app.carly.past = Past::Loaded,
 		}
-	}
-	let around = around(app);
-	let now = stencil_time::clock::zoned();
-	let Tern { ui, stage, carly, .. } = app;
-	for view in stage.carly_views() {
-		sync_view(ui, view, carly, &around, &now);
 	}
 }
 
@@ -356,26 +575,29 @@ fn working(app: &Tern) -> bool {
 /// ([`super::show_level`]); only the button restyles, not the transcript.
 pub fn show_level(app: &mut Tern, level: f32) {
 	let Tern { ui, stage, .. } = app;
-	for view in stage.carly_views() {
-		ui.style(view.mic).var("--cy-level", level);
+	for view in stage.registered_views_mut::<CarlyView>() {
+		let mic = view.pane(ui).mic.expect("block microphone");
+		ui.style(mic)
+			.var("--cy-level", level)
+			.var("--cy-mic-opacity", 0.35 + level * 0.65);
 	}
 }
 
-/// Keeps every following transcript at its end once the frame is laid out.
+/// Keeps block `id`'s transcript at its end once the frame is laid out,
+/// while it follows.
 ///
 /// Every frame, as its scroll range follows the heights of whatever the log
 /// holds (streamed text, decoded images, notes shown and hidden) rather than
 /// one box a size observer could watch; two reads per following block.
-pub fn fit(app: &mut Tern) {
+fn fit(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	for view in stage.carly_views() {
-		if !view.follow {
-			continue;
-		}
-		let end = ui.max_scroll(view.log)[1];
-		if ui.node(view.log).scroll[1] < end - 0.5 {
-			ui.set_scroll(view.log, 0.0, end);
-		}
+	let Some(view) = stage.registered::<CarlyView>(id).filter(|v| v.follow) else {
+		return;
+	};
+	let log = view.pane(ui).log.expect("block log");
+	let end = ui.max_scroll(log)[1];
+	if ui.node(log).scroll[1] < end - 0.5 {
+		ui.set_scroll(log, 0.0, end);
 	}
 }
 
@@ -397,83 +619,123 @@ pub fn read(app: &Tern, caps: &Caps) -> Value {
 }
 
 /// Brings `view` up to `carly`'s conversation.
-fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Around, now: &Zoned) {
+fn sync_view(ui: &mut Document, view: &mut CarlyView, carly: &Carly, around: &Around, now: &Zoned) {
 	let turns = &carly.turns;
-	let mut moved = false;
-	if view.epoch != carly.epoch {
-		view.epoch = carly.epoch;
-		moved = true;
-		let kept =
-			view.turns.len() <= turns.len() && view.turns.iter().zip(turns).all(|(v, t)| v.id == t.id);
-		if !kept {
-			// Earlier turns arrived, or the conversation started over: each
-			// turn drawn keeps its nodes, in the new order.
-			let mut old = std::mem::take(&mut view.turns);
-			for turn in turns {
-				let drawn = old
+	let laid = lay(turns, now);
+	let turn_props = turns
+		.iter()
+		.zip(laid)
+		.map(|(turn, laid)| {
+			let quiet_now = quiet(turn);
+			let asks_now = asks(turn);
+			let has_context = !turn.context.is_empty();
+			let mentions = if asks_now {
+				turn
+					.mentions
 					.iter()
-					.position(|v| v.id == turn.id)
-					.map(|at| old.swap_remove(at));
-				let drawn = drawn.unwrap_or_else(|| mount_turn(ui, view.list, turn.id));
-				ui.append(view.list, drawn.root);
-				view.turns.push(drawn);
-			}
-			for gone in old {
-				ui.remove(gone.root);
-			}
-		}
-		// Turns that arrive while the view shows come in (a question rises
-		// from the field, her bubbles pop); the ones it opens on are there.
-		let shown = view.chrome.is_some();
-		for turn in &turns[view.turns.len()..] {
-			let drawn = mount_turn(ui, view.list, turn.id);
-			ui.toggle_class(drawn.root, "arrive", shown && !turn.past);
-			view.turns.push(drawn);
-		}
-	}
-	for (drawn, turn) in view.turns.iter_mut().zip(turns) {
-		if drawn.rev != turn.rev {
-			draw_turn(ui, drawn, turn);
-			moved = true;
-		}
-	}
-	if moved {
-		for ((drawn, turn), laid) in view.turns.iter_mut().zip(turns).zip(lay(turns, now)) {
-			place(ui, drawn, turn, laid);
-		}
-	}
-	let text = ui.input_value(view.input);
-	let typed = !text.trim().is_empty();
-	let dictation = carly.dictation.phase(view.input).map(str::to_owned);
-	let chrome = Chrome {
-		past: carly.past.clone(),
-		empty: turns.is_empty(),
-		notice: carly.notice.clone(),
-		link: around.link.clone(),
-		// The microphone stays while dictation fills the field.
-		button: if dictation.is_some() {
-			Button::Mic
-		} else if typed {
-			Button::Send
-		} else if around.working && !carly.voice.on {
-			Button::Stop
-		} else {
-			Button::Mic
-		},
-		voice: carly.voice.on,
-		talks: around.talks,
-		dictation,
-	};
-	if view.chrome.as_ref() != Some(&chrome) {
-		draw_chrome(ui, view, &chrome);
-		view.chrome = Some(chrome);
-	}
-}
+					.map(|mention| {
+						let (icon, label, title) = match mention.kind {
+							MentionKind::Image => {
+								(Icon::Image, format!("Image #{}", mention.n), String::new())
+							},
+							MentionKind::Text => {
+								(Icon::Doc, format!("Pasted text #{}", mention.n), clip(&mention.body, 400))
+							},
+							MentionKind::File => {
+								let name = std::path::Path::new(&mention.body).file_name().map_or_else(
+									|| mention.body.clone(),
+									|n| n.to_string_lossy().into_owned(),
+								);
+								(Icon::File, format!("{name} #{}", mention.n), mention.body.clone())
+							},
+						};
+						MentionProps { n: mention.n, icon, label, title }
+					})
+					.collect()
+			} else {
+				Vec::new()
+			};
+			let meta = if asks_now {
+				match turn.error.as_deref() {
+					Some("Stopped") => Some(stencil_i18n::tr!("files_carly.carly_block.stopped")),
+					_ if !turn.started && !turn.done => {
+						Some(stencil_i18n::tr!("files_carly.carly_block.waiting"))
+					},
+					_ => None,
+				}
+			} else {
+				None
+			};
+			let quiet_label = if quiet_now {
+				let open = turn.unfolded;
+				match (turn.kind, laid.run) {
+					(_, n @ 2..) if !open => {
+						stencil_i18n::tr!("files_carly.carly_block.n_background_runs", n = n)
+					},
+					(Kind::Flush, _) => {
+						stencil_i18n::tr!("files_carly.carly_block.saved_what_matters_to_memory")
+							.into_owned()
+					},
+					_ => format!("{} · nothing new", turn.asked),
+				}
+			} else {
+				String::new()
+			};
+			let alert = matches!(turn.kind, Kind::Task | Kind::Alert) && !quiet_now;
+			let answer = turn.answer();
+			let error = turn.error.as_deref().filter(|e| *e != "Stopped");
+			let inc_visible = if quiet_now {
+				(turn.unfolded || laid.run == 0) && !turn.steps.is_empty()
+			} else {
+				alert || !turn.steps.is_empty() || !answer.is_empty() || typing(turn) || error.is_some()
+			};
+			Rc::new(TurnProps {
+				id: turn.id,
+				arrive: view.seeded && !turn.past,
+				quiet: quiet_now,
+				folded: laid.folded,
+				time: laid.time,
+				quiet_label,
+				quiet_open: turn.unfolded,
+				quiet_member: laid.run == 0,
+				asks: asks_now,
+				asked: turn.asked.clone(),
+				live_spoken: turn.kind == Kind::Spoken && !turn.heard,
+				has_context,
+				context: if has_context && turn.revealed {
+					turn.context.clone()
+				} else {
+					String::new()
+				},
+				revealed: turn.revealed,
+				mentions,
+				meta,
+				out_tail: laid.out_tail,
+				inc_visible,
+				alert_head: alert.then(|| turn.asked.clone()),
+				steps: StepsProps::from_turn(turn, turn.unfolded || quiet_now),
+				answer: Rc::clone(turn.answer_source()),
+				in_tail: laid.in_tail,
+				typing: typing(turn),
+				error: error.map(str::to_owned),
+			})
+		})
+		.collect();
 
-/// Draws what surrounds the turns: earlier messages' state, the hint, the
-/// notice and the field's button.
-fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
-	let past = match &chrome.past {
+	view.seeded = true;
+	let input = view.input(ui);
+	let typed = !ui.input_value(input).trim().is_empty();
+	let dictation = carly.dictation.phase(input).map(str::to_owned);
+	let button = if dictation.is_some() {
+		Button::Mic
+	} else if typed {
+		Button::Send
+	} else if around.working && !carly.voice.on {
+		Button::Stop
+	} else {
+		Button::Mic
+	};
+	let past = match &carly.past {
 		Past::Loading => {
 			Some(stencil_i18n::tr!("files_carly.carly_block.loading_earlier_messages").into_owned())
 		},
@@ -483,233 +745,19 @@ fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
 		)),
 		Past::Unasked | Past::Loaded => None,
 	};
-	ui.set_attr(view.past, "hidden", past.is_none());
-	ui.set_text(view.past, past.as_deref().unwrap_or_default());
-	ui.set_attr(
-		view.empty,
-		"hidden",
-		!chrome.empty || matches!(chrome.past, Past::Unasked | Past::Loading),
-	);
-	ui.set_attr(view.notice, "hidden", chrome.notice.is_none());
-	ui.set_text(view.notice, chrome.notice.as_deref().unwrap_or_default());
-	// Out of reach, she takes no questions.
-	ui.set_attr(view.link, "hidden", chrome.link.is_none());
-	ui.set_attr(view.input, "disabled", chrome.link.is_some());
-	let (link, take) = chrome.link.clone().unwrap_or_default();
-	ui.set_text(view.link_t, &link);
-	ui.set_attr(view.take, "hidden", !take);
-	ui.set_attr(view.mic, "hidden", chrome.button != Button::Mic || !chrome.talks);
-	ui.set_attr(view.send, "hidden", chrome.button != Button::Send);
-	ui.set_attr(view.stop, "hidden", chrome.button != Button::Stop);
-	ui.set_attr(view.mic, "aria-pressed", if chrome.voice { "true" } else { "false" });
-	match &chrome.dictation {
-		Some(phase) => ui.set_attr(view.mic, "data-dictation", phase.clone()),
-		None => ui.remove_attr(view.mic, "data-dictation"),
-	}
-	ui.set_attr(
-		view.mic,
-		"title",
-		if chrome.voice {
-			stencil_i18n::tr!("files_carly.carly_block.stop_talking")
-		} else {
-			stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")
-		},
-	);
-}
-
-/// Mounts turn `id`'s empty nodes at the end of `list`.
-fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
-	let r = ui!(ui, list =>
-		<div class="cb-turn">
-			<div ref=time class="cb-time" hidden/>
-			<button ref=quiet class="cb-quiet" aria-expanded="false" hidden
-				on:click={move |app: &mut Tern, _| toggle(app, id, Fold::Steps)}>
-				<span ref=label class="lbl"/>
-				<span class="chev" aria-hidden="true"><i:chev/></span>
-			</button>
-			<div ref=out class="cb-side out" hidden>
-				<div class="cb-row">
-					<button ref=info class="cb-info" title={stencil_i18n::tr!("files_carly.carly_block.what_tern_sent_with_it")}
-						aria-label={stencil_i18n::tr!("files_carly.carly_block.show_what_tern_sent_with_it")} aria-expanded="false" hidden
-						on:click={move |app: &mut Tern, _| toggle(app, id, Fold::Context)}>
-						<i:info/>
-					</button>
-					<div ref=ask class="cb-bubble"><span ref=text/></div>
-				</div>
-				<div ref=chips class="cb-chips" hidden/>
-				<pre ref=context class="cb-context" hidden/>
-				<div ref=meta class="cb-meta" hidden/>
-			</div>
-			<div ref=inc class="cb-side in" hidden>
-				<div ref=head class="cb-head" hidden>
-					<span class="cb-ic" aria-hidden="true"><i:bell/></span>
-					<span ref=headtxt/>
-				</div>
-			</div>
-		</div>
-	);
-	mount_tail(ui, r.ask);
-	let (content, (answer, typing)) = TurnContent::mount(ui, r.inc, false, |ui, parent| {
-		let answer = ui!(ui, parent => <div class="cb-bubble cb-reply" hidden/>).root;
-		mount_tail(ui, answer);
-		let typing = ui!(ui, parent =>
-			<div class="cb-bubble cb-typing" role="status" aria-label={stencil_i18n::tr!("files_carly.carly_block.carly_is_typing")} hidden>
-				<span/><span/><span/>
-			</div>
-		)
-		.root;
-		let error = ui!(ui, parent => <div class="cb-error" hidden/>).root;
-		(answer, error, true, Some(answer), (answer, typing))
-	});
-	ui.on(content.steps.head, EventKind::Click, move |app: &mut Tern, _| {
-		toggle(app, id, Fold::Steps);
-	});
-	TurnView {
-		id,
-		rev: 0,
-		root: r.root,
-		time: r.time,
-		quiet: r.quiet,
-		label: r.label,
-		out: r.out,
-		ask: r.ask,
-		text: r.text,
-		info: r.info,
-		chips: r.chips,
-		context: r.context,
-		meta: r.meta,
-		inc: r.inc,
-		head: r.head,
-		headtxt: r.headtxt,
-		content,
-		answer,
-		typing,
-		laid: None,
-	}
-}
-
-/// Mounts Messages' tail into `bubble`; it shows while the bubble ends a run
-/// from its side (`.tail`).
-fn mount_tail(ui: &mut Ui<Tern>, bubble: NodeId) {
-	ui!(ui, bubble =>
-		<svg class="cb-tail" viewBox="0 0 18 12" aria-hidden="true">
-			<path fill="currentColor" d={TAIL}/>
-		</svg>
-	);
-}
-
-/// Draws `turn`'s own content into `drawn` (its place among the others is
-/// [`place`]'s).
-fn draw_turn(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn) {
-	drawn.rev = turn.rev;
-	// What depends on its neighbors goes back on after this.
-	drawn.laid = None;
-	let quiet = quiet(turn);
-	// A quiet turn: one line, its steps under it while unfolded.
-	ui.toggle_class(drawn.root, "quiet", quiet);
-	ui.set_attr(drawn.quiet, "hidden", !quiet);
-	// The question.
-	let asks = asks(turn);
-	ui.set_attr(drawn.out, "hidden", !asks);
-	if asks {
-		ui.set_text(drawn.text, &turn.asked);
-		ui.toggle_class(drawn.ask, "live", turn.kind == Kind::Spoken && !turn.heard);
-		let context = !turn.context.is_empty();
-		ui.set_attr(drawn.info, "hidden", !context);
-		ui.set_attr(drawn.info, "aria-expanded", if turn.revealed { "true" } else { "false" });
-		ui.toggle_class(drawn.info, "on", turn.revealed);
-		ui.set_attr(drawn.context, "hidden", !(context && turn.revealed));
-		if context && turn.revealed {
-			ui.set_text(drawn.context, &turn.context);
-		}
-		draw_chips(ui, drawn.chips, turn);
-		let meta = match turn.error.as_deref() {
-			Some("Stopped") => Some(stencil_i18n::tr!("files_carly.carly_block.stopped")),
-			_ if !turn.started && !turn.done => {
-				Some(stencil_i18n::tr!("files_carly.carly_block.waiting"))
-			},
-			_ => None,
-		};
-		ui.set_attr(drawn.meta, "hidden", meta.is_none());
-		ui.set_text(drawn.meta, meta.as_deref().unwrap_or_default());
-	}
-	// The answer.
-	let alert = matches!(turn.kind, Kind::Task | Kind::Alert) && !quiet;
-	ui.set_attr(drawn.head, "hidden", !alert);
-	if alert {
-		ui.set_text(drawn.headtxt, &turn.asked);
-	}
-	// A quiet turn's steps show whole once its line shows them ([`place`]).
-	let answer = turn.answer();
-	let error = turn.error.as_deref().filter(|e| *e != "Stopped");
-	drawn
-		.content
-		.draw(ui, turn, turn.unfolded || quiet, quiet, error);
-	ui.set_attr(drawn.typing, "hidden", !typing(turn));
-	if !quiet {
-		let inc =
-			alert || !turn.steps.is_empty() || !answer.is_empty() || typing(turn) || error.is_some();
-		ui.set_attr(drawn.inc, "hidden", !inc);
-	}
-}
-
-/// Lists `turn`'s attachments as chips under its question.
-fn draw_chips(ui: &mut Ui<Tern>, chips: NodeId, turn: &Turn) {
-	ui.clear_children(chips);
-	ui.set_attr(chips, "hidden", turn.mentions.is_empty());
-	for mention in &turn.mentions {
-		let (icon, label, title) = match mention.kind {
-			MentionKind::Image => (Icon::Image, format!("Image #{}", mention.n), String::new()),
-			MentionKind::Text => {
-				(Icon::Doc, format!("Pasted text #{}", mention.n), clip(&mention.body, 400))
-			},
-			MentionKind::File => {
-				let name = std::path::Path::new(&mention.body)
-					.file_name()
-					.map_or_else(|| mention.body.clone(), |n| n.to_string_lossy().into_owned());
-				(Icon::File, format!("{name} #{}", mention.n), mention.body.clone())
-			},
-		};
-		Chip::<Tern>::default()
-			.class("cb-chip")
-			.icon(icon)
-			.label(label)
-			.title(title)
-			.mount(ui, chips);
-	}
-}
-
-/// Puts `drawn` where `laid` says among its neighbors: the time over it,
-/// a quiet run folded or open, the bubbles' tails.
-fn place(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn, laid: Laid) {
-	if drawn.laid.as_ref() == Some(&laid) {
-		return;
-	}
-	ui.set_attr(drawn.time, "hidden", laid.time.is_none());
-	ui.set_text(drawn.time, laid.time.as_deref().unwrap_or_default());
-	ui.set_attr(drawn.root, "hidden", laid.folded);
-	if quiet(turn) {
-		// A folded run reads as one line; open, each of its turns reads as
-		// its own, with its steps, the first one folding it again.
-		let open = turn.unfolded;
-		let label = match (turn.kind, laid.run) {
-			(_, n @ 2..) if !open => {
-				stencil_i18n::tr!("files_carly.carly_block.n_background_runs", n = n)
-			},
-			(Kind::Flush, _) => {
-				stencil_i18n::tr!("files_carly.carly_block.saved_what_matters_to_memory").into_owned()
-			},
-			_ => format!("{} · nothing new", turn.asked),
-		};
-		ui.set_text(drawn.label, &label);
-		ui.set_attr(drawn.quiet, "aria-expanded", if open { "true" } else { "false" });
-		ui.toggle_class(drawn.quiet, "member", laid.run == 0);
-		let steps = open || laid.run == 0;
-		ui.set_attr(drawn.inc, "hidden", !steps || turn.steps.is_empty());
-	}
-	ui.toggle_class(drawn.ask, "tail", laid.out_tail);
-	ui.toggle_class(drawn.answer, "tail", laid.in_tail);
-	drawn.laid = Some(laid);
+	let empty_on = turns.is_empty() && !matches!(carly.past, Past::Unasked | Past::Loading);
+	let props = BlockProps {
+		past,
+		empty_on,
+		notice: carly.notice.clone(),
+		link: around.link.clone(),
+		button,
+		voice: carly.voice.on,
+		talks: around.talks,
+		dictation,
+		turns: turn_props,
+	};
+	ui.patch_component::<CarlyBlockPane>(view.root, props);
 }
 
 /// Where each of `turns` sits among its neighbors, `now` naming times: a
@@ -832,7 +880,6 @@ fn toggle(app: &mut Tern, id: u64, what: Fold) {
 		Fold::Steps => turn.unfolded = !turn.unfolded,
 		Fold::Context => turn.revealed = !turn.revealed,
 	}
-	turn.touch();
 	super::sync(app);
 }
 
@@ -841,7 +888,7 @@ pub(super) fn refresh(app: &mut Tern, id: u64) {
 	let around = around(app);
 	let now = stencil_time::clock::zoned();
 	let Tern { ui, stage, carly, .. } = app;
-	if let Some(view) = stage.carly_mut(id) {
+	if let Some(view) = stage.registered_mut::<CarlyView>(id) {
 		sync_view(ui, view, carly, &around, &now);
 	}
 }
@@ -849,7 +896,11 @@ pub(super) fn refresh(app: &mut Tern, id: u64) {
 /// Asks what block `id`'s field holds with the attachments of its tokens,
 /// about the window, and empties it; `/new` starts a new conversation.
 pub(super) fn submit(app: &mut Tern, id: u64) {
-	let Some(input) = app.stage.carly(id).map(|v| v.input) else {
+	let Some(input) = app
+		.stage
+		.registered::<CarlyView>(id)
+		.map(|v| v.input(&app.ui))
+	else {
 		return;
 	};
 	let (text, attached) = attach::take(app, input);
@@ -862,9 +913,7 @@ pub(super) fn submit(app: &mut Tern, id: u64) {
 		super::new_conversation(app);
 		return;
 	}
-	app.carly.history.push(text.clone());
-	app.carly.recall = None;
-	if let Some(view) = app.stage.carly_mut(id) {
+	if let Some(view) = app.stage.registered_mut::<CarlyView>(id) {
 		view.follow = true;
 	}
 	super::send(app, text, attached, None);
@@ -891,7 +940,7 @@ mod tests {
 
 	fn turn(kind: Kind, asked: &str, reply: &str, at: Timestamp) -> Turn {
 		let mut turn = Turn::new(kind, asked.to_owned());
-		turn.reply = reply.to_owned();
+		turn.reply = reply.to_owned().into();
 		turn.at = Some(at);
 		turn.started = true;
 		turn.done = true;
@@ -952,9 +1001,9 @@ mod tests {
 	fn a_task_with_something_to_say_is_no_quiet_line() {
 		let mut turns = [turn(Kind::Task, "Heartbeat", "", at(10, 0))];
 		assert!(quiet(&turns[0]));
-		turns[0].reply = String::from("Disk is almost full");
+		turns[0].reply = String::from("Disk is almost full").into();
 		assert!(!quiet(&turns[0]) && bubbles(&turns[0]));
-		turns[0].reply.clear();
+		turns[0].reply = Default::default();
 		turns[0].error = Some(String::from("omp stopped answering"));
 		assert!(!quiet(&turns[0]), "a failed run says so");
 	}

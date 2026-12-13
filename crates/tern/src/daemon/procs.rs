@@ -3,8 +3,9 @@
 //!
 //! A task-manager block showing a remote host's processes holds a session
 //! with that host's daemon: the window tells it how often to sample
-//! ([`ProcsRequest::Run`]; the first starts a `stencil_procs::Monitor` on
-//! the host), hears every sample ([`ProcsReply::Sample`]), and has the host
+//! ([`ProcsRequest::Run`]; the first takes a lease on the host daemon's one
+//! sampler, `stencil_procs::Hub::shared`, which its browser views of blocks
+//! lease too), hears every sample ([`ProcsReply::Sample`]), and has the host
 //! signal processes there ([`ProcsRequest::Signal`], answered by
 //! [`ProcsReply::Signaled`]).
 //!
@@ -14,8 +15,8 @@
 //! ([`ProcsReply::Vitals`]).
 //!
 //! A tab under the pointer holds one that measures what its panes' processes
-//! use ([`ProcsRequest::Load`]; the first starts a `stencil_procs::Monitor`
-//! there), and hears each pane's share of every sample ([`ProcsReply::Load`],
+//! use ([`ProcsRequest::Load`]; the first takes a lease on that sampler),
+//! and hears each pane's share of every sample ([`ProcsReply::Load`],
 //! [`load`]).
 
 use std::io;
@@ -61,12 +62,21 @@ pub enum ProcsRequest {
 	/// Sample now, also while paused (after a signal).
 	Refresh,
 	/// Send `signal` to each of `targets` (id and name, the name only
-	/// echoed back), answered by [`ProcsReply::Signaled`].
+	/// echoed back), answered by [`ProcsReply::Signaled`]. A target whose
+	/// id no longer names the process born at its `born`
+	/// ([`stencil_procs::Proc::born`]) is left alone and answered as gone;
+	/// one whose birth is 0 or absent (not known, or an older window's) is
+	/// refused, never signaled by its id alone
+	/// ([`stencil_procs::signal_exact`]).
 	Signal {
 		/// The signal.
 		signal:  Signal,
 		/// The processes.
 		targets: Vec<(u32, String)>,
+		/// Each target's birth, in order (absent from older windows, whose
+		/// targets are then refused).
+		#[serde(default)]
+		born:    Vec<u64>,
 	},
 	/// End the session (its sampler stops).
 	Close,
@@ -233,6 +243,7 @@ mod tests {
 			disk_write: 0,
 			threads: Some(1),
 			started: 7,
+			born: 0,
 		}
 	}
 

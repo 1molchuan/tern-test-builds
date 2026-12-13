@@ -39,32 +39,44 @@ pub(super) fn sync(app: &mut Tern) {
 		return;
 	}
 	let focus = app.session.focus_id();
-	let Tern { stage, files, .. } = app;
+	let Tern { ui, stage, files, .. } = app;
 	let mut want = Vec::new();
 	let mut heads = Vec::new();
 	let mut warn = false;
 	for shown in &files.blocks {
-		let Some(view) = stage.file_mut(shown.id) else {
+		let Some(handle) = stage
+			.registered::<stencil_editor::FileHandle>(shown.id)
+			.copied()
+		else {
 			continue;
 		};
-		if view.take_disk_card_appeared() && focus == Some(shown.id) {
+		let (appeared, wants_head) = handle
+			.with_view(ui, |_, view| (view.take_disk_card_appeared(), view.wants_merge_head()))
+			.unwrap_or((false, false));
+		if appeared && focus == Some(shown.id) {
 			warn = true;
 		}
 		let Some(doc) = files.docs.iter().find(|d| d.id == shown.doc) else {
 			continue;
 		};
 		if let Some(disk) = doc.disk
-			&& view.wants_disk_version(disk.hash)
+			&& handle
+				.with_view(ui, |_, view| view.wants_disk_version(disk.hash))
+				.unwrap_or(false)
 		{
 			want.push(shown.id);
 		}
-		if view.wants_merge_head() {
+		if wants_head {
 			heads.push((shown.id, head_branch(&doc.file)));
 		}
 	}
 	for (id, head) in heads {
-		if let Some(view) = app.stage.file_mut(id) {
-			view.set_merge_head(&mut app.ui, Some(head));
+		if let Some(handle) = app
+			.stage
+			.registered::<stencil_editor::FileHandle>(id)
+			.copied()
+		{
+			handle.with_view(&mut app.ui, |ui, view| view.set_merge_head(ui, Some(head)));
 		}
 	}
 	for id in want {
@@ -108,16 +120,19 @@ fn head_branch(file: &super::FileRef) -> String {
 /// The disk version block `block`'s card asked for arrived: the card
 /// compares it with the buffer.
 pub(super) fn fetched(app: &mut Tern, block: u64, bytes: &[u8]) {
-	let Tern { stage, files, .. } = app;
+	let Tern { ui, stage, files, .. } = app;
 	let Some(text) = files.doc_of_block(block).and_then(|d| d.text.clone()) else {
 		return;
 	};
-	let Some(view) = stage.file_mut(block) else {
+	let Some(handle) = stage
+		.registered::<stencil_editor::FileHandle>(block)
+		.copied()
+	else {
 		return;
 	};
 	let text = text.borrow();
 	let disk = stencil_textbuf::encoding::decode_as(bytes, text.meta.stored.encoding);
-	view.disk_version(&text, &disk.rope);
+	handle.with_view(ui, |ui, view| view.disk_version(ui, &text, &disk.rope));
 }
 
 /// The light tap of the card's and Compare's choices on the phone
@@ -161,8 +176,10 @@ pub(super) fn use_disk(app: &mut Tern, id: u64) {
 			else {
 				return;
 			};
-			let changes = ChangeSet::replace(len, 0..len, Arc::clone(&mine));
-			stencil_editor::apply_edit(app, id, changes, EditKind::Other);
+			if let Some(file) = super::views::file_handle(app, id) {
+				let changes = ChangeSet::replace(len, 0..len, Arc::clone(&mine));
+				stencil_editor::apply_edit(&mut app.ui, file.root(), changes, EditKind::Other);
+			}
 		},
 	);
 }
@@ -254,8 +271,8 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 	crate::view::git::run(app, &crate::view::git::Origin::repo(root), Op::Stage(vec![rel]));
 	{
 		let Tern { ui, stage, .. } = app;
-		if let Some(view) = stage.file_mut(id) {
-			view.merge_staged(ui);
+		if let Some(handle) = stage.registered::<stencil_editor::FileHandle>(id).copied() {
+			handle.with_view(ui, |ui, view| view.merge_staged(ui));
 		}
 	}
 	touch::haptic(app, Haptic::Success);
@@ -278,8 +295,11 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 /// a merge has something to say: `⚠ Changed on disk`, `disk ≠ yours · 2
 /// differences` (Compare), `! 1 conflict · 1 resolved`.
 pub fn subtitle(app: &Tern, id: u64) -> Option<String> {
-	let view = app.stage.file(id)?;
-	if let Some(summary) = view.compare_summary() {
+	let view = app
+		.stage
+		.registered::<stencil_editor::FileHandle>(id)?
+		.view(&app.ui)?;
+	if let Some(summary) = view.compare_summary(&app.ui) {
 		return Some(summary);
 	}
 	if view.disk_card_shown() {

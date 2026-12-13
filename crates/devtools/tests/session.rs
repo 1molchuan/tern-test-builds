@@ -4,34 +4,36 @@
 //! (`Devtools::new().shortcut(false)`) opens and closes them itself.
 #![cfg(native)]
 
-use std::path::{Path, PathBuf};
+use std::{
+	cell::Cell,
+	path::{Path, PathBuf},
+	rc::Rc,
+};
 
 use stencil_devtools::Devtools;
 use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform::WindowOptions;
-use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Document, EventKind, Key, NodeId, Tag};
 use stencil_window::{App, Doc, Extensions, Mode};
 
 /// A button counting its clicks, with the devtools registered as an app
 /// whose own keymap binds F12 to their toggle.
 struct Lab {
 	/// The UI.
-	ui:      Ui<Self>,
+	ui:      Document,
 	/// Clicks the button heard.
-	clicks:  u32,
+	clicks:  Rc<Cell<u32>>,
 	/// F12 presses the app's keymap heard.
-	toggles: u32,
+	toggles: Rc<Cell<u32>>,
 	/// The button.
 	go:      NodeId,
 }
 
-impl HasUi for Lab {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Lab {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl Doc for Lab {}
 
 impl Harness for Lab {
 	type World = NoWorld<Self>;
@@ -46,20 +48,24 @@ impl App for Lab {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet("lab.css", ".go{position:absolute;left:10px;top:10px;width:100px;height:40px}");
 		let body = ui.body();
 		let go = ui.create(Tag::Div);
 		ui.add_class(go, "go");
 		ui.append(body, go);
-		ui.on(go, EventKind::Click, |lab: &mut Self, _| lab.clicks += 1);
-		ui.on(body, EventKind::KeyDown, |lab: &mut Self, event| {
+		let clicks = Rc::new(Cell::new(0));
+		let toggles = Rc::new(Cell::new(0));
+		let clicks_cb = Rc::clone(&clicks);
+		ui.on(go, EventKind::Click, move |_, _| clicks_cb.set(clicks_cb.get() + 1));
+		let toggles_cb = Rc::clone(&toggles);
+		ui.on(body, EventKind::KeyDown, move |doc, event| {
 			if event.key == Some(Key::F(12)) {
-				lab.toggles += 1;
-				stencil_devtools::toggle(&lab.ui);
+				toggles_cb.set(toggles_cb.get() + 1);
+				stencil_devtools::toggle(doc);
 			}
 		});
-		Ok(Self { ui, clicks: 0, toggles: 0, go })
+		Ok(Self { ui, clicks, toggles, go })
 	}
 
 	fn extensions<D: Doc>() -> Extensions<D> {
@@ -140,9 +146,9 @@ fn a_click_while_picking_selects_the_element_instead_of_reaching_the_app() {
 	run(&mut session, PICK);
 	run(&mut session, "target main");
 	run(&mut session, "click .go");
-	assert_eq!(session.app().clicks, 0, "the app never saw the picking click");
+	assert_eq!(session.app().clicks.get(), 0, "the app never saw the picking click");
 	run(&mut session, "click .go");
-	assert_eq!(session.app().clicks, 1, "picking ended with the pick");
+	assert_eq!(session.app().clicks.get(), 1, "picking ended with the pick");
 
 	// The Elements panel shows the picked element as the selected row.
 	run(&mut session, "wait 50");
@@ -162,11 +168,11 @@ fn an_apps_own_devtools_binding_opens_and_closes_them() {
 
 	run(&mut session, "key F12");
 	run(&mut session, "wait 20");
-	assert_eq!(session.app().toggles, 1, "F12 reached the app's keymap");
+	assert_eq!(session.app().toggles.get(), 1, "F12 reached the app's keymap");
 	assert!(open(&mut session), "the app's binding opened the devtools");
 	run(&mut session, "key F12");
 	run(&mut session, "wait 20");
-	assert_eq!(session.app().toggles, 2);
+	assert_eq!(session.app().toggles.get(), 2);
 	assert!(!open(&mut session), "and closed them");
 	assert_eq!(overlay(&mut session), 0);
 }

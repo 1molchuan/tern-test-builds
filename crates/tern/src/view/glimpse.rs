@@ -25,7 +25,7 @@
 
 use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_ui::{
-	Document, Event, EventKind, NodeId,
+	Document, EventKind, NodeId,
 	anim::Fill,
 	css::{Length, Property as P, TimingFunction, TransformFn},
 	gfx, ui,
@@ -42,6 +42,12 @@ pub const GROW_MS: f64 = 200.0;
 const PULL_GAIN: f32 = 0.18;
 /// The farthest (px at the default font size) a dragged glimpse leans.
 const PULL_MAX: f32 = 48.0;
+
+/// The glimpse's stylesheet, registered on the stage (`.tn-stage`) its
+/// scrim and panes live in (and on any other host a glimpse pane lives on,
+/// such as the draft's); its foot's Esc keycap is kit's host (`kbd`).
+pub(in crate::view) const GLIMPSE: stencil_ui::Sheet =
+	stencil_ui::sheet!("glimpse.css", "../../styles/glimpse.css", tokens = "styles/sheets.tokens");
 
 /// The glimpse's view state.
 #[derive(Default)]
@@ -81,15 +87,21 @@ impl Pull {
 /// Mounts the scrim into the stage.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
+	app.ui
+		.attach_component_sheets(stage, super::stage::STAGE_HOST, &[GLIMPSE]);
+	app.ui.add_component_sheet("kbd", &GLIMPSE);
 	let ui = &mut app.ui;
-	app.glimpse.scrim = ui!(ui, stage => <div class="tn-gl-scrim" aria-hidden="true"/>).root;
+	app.glimpse.scrim = ui!(retain ui, stage => <div class="tn-gl-scrim" aria-hidden="true"/>);
 	// Capture: the panes under the drag stop its `DragOver` for themselves.
-	let body = app.ui.body();
-	app.ui.on_capture(body, EventKind::DragOver, pull);
+	let body = ui.body();
+	ui.on_capture_event(body, EventKind::DragOver, |doc, ev| {
+		let at = stencil_math::Vec2::new(ev.x, ev.y);
+		super::defer(doc, move |app| pull(app, at));
+	});
 }
 
 /// A drag passing over the window: a dragged glimpse leans after it.
-fn pull(app: &mut Tern, ev: &mut Event) {
+fn pull(app: &mut Tern, at: stencil_math::Vec2) {
 	let Some(g) = app.session.glimpse() else {
 		return;
 	};
@@ -99,7 +111,6 @@ fn pull(app: &mut Tern, ev: &mut Event) {
 	let Some(root) = app.stage.pane_root(g.pane) else {
 		return;
 	};
-	let at = stencil_math::Vec2::new(ev.x, ev.y);
 	let (root, from) = app.glimpse.pull.map_or((root, at), |p| (p.root, p.from));
 	let max = PULL_MAX * super::zoom::factor(app);
 	// Near-linear for small moves, saturating at `max`.
@@ -159,7 +170,11 @@ pub fn sync(app: &mut Tern) {
 	if let (Some((id, root)), Some(from)) = (shown, app.glimpse.grow.take())
 		&& armed.is_none_or(|a| a.0 != id)
 	{
-		grow(app, root, from);
+		app.ui.after_layout(root, move |doc| {
+			if doc.has_class(root, "glimpse") {
+				grow(doc, root, from);
+			}
+		});
 	}
 	if let (Some((id, root)), Some((was, at, invoker, _))) = (shown, armed)
 		&& (was, at) == (id, root)
@@ -189,13 +204,13 @@ pub fn sync(app: &mut Tern) {
 
 /// Plays glimpse view `root` growing out of viewport box `from` into its
 /// own box ([`GROW_MS`] on `--out`).
-fn grow(app: &mut Tern, root: NodeId, from: gfx::Rect) {
-	let to = app.ui.rect(root);
+fn grow(doc: &mut Document, root: NodeId, from: gfx::Rect) {
+	let to = doc.rect(root).raw();
 	if to.w < 1.0 || to.h < 1.0 {
 		return;
 	}
 	// Around the box's center (the default origin), in its own px.
-	let zoom = app.ui.zoom_of(root);
+	let zoom = doc.zoom_of(root);
 	let d = from.center() - to.center();
 	let dx = zoom.local_f64(f64::from(d.x));
 	let dy = zoom.local_f64(f64::from(d.y));
@@ -210,8 +225,7 @@ fn grow(app: &mut Tern, root: NodeId, from: gfx::Rect) {
 			.set(P::Transform, "translate(0px,0px) scale(1,1)")
 			.set(P::Opacity, "1"),
 	]);
-	app.ui
-		.animate(root, keys, timing(GROW_MS, TimingFunction::Linear, Fill::Backwards));
+	doc.animate(root, keys, timing(GROW_MS, TimingFunction::Linear, Fill::Backwards));
 }
 
 /// A press outside glimpse `id`: closes it as its × does, unless it holds
@@ -269,7 +283,7 @@ pub fn keep(app: &mut Tern, how: Where) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{DragOps, InputEvent, Modifiers, Ui, input::DragKinds};
+	use stencil_ui::{DragOps, InputEvent, Modifiers, input::DragKinds};
 
 	use super::*;
 	use crate::view::{
@@ -302,7 +316,10 @@ mod tests {
 		panedrag::begin(&mut app, Dragged::Pane(pane));
 		let (y, mods, allowed) = (400.0, Modifiers::default(), DragOps::MOVE);
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		input(&mut app, InputEvent::DragEnter { x: 700.0, y, kinds, allowed, mods });
 		for x in [700.0, 640.0] {
 			input(&mut app, InputEvent::DragOver { x, y, allowed, mods });

@@ -8,103 +8,27 @@
    Chrome: it keeps its size whatever the font size. The bar's own look is
    the kit's (stencil_code's editor.css); these are the phone's overrides. */
 
+@layer defaults;
+
 /* the phone's controls; the desktop's floating bar has its own */
-.tn-find-ph {
-	display: none;
+@scope (.tn-find-ph) {
+	:scope {
+		display: none;
+	}
 }
 
-/* ---------- the desktop's bar, wherever Tern shows one (a terminal's, a
-   notebook's, a Git block's, a file's; SQLite's lies flat in its own strip):
-   stencil_code's bar (editor.css) on the popovers' glass (themes.css): small
-   glass that senses the grid and flips with it both ways, its inks with it
-   (editor.css), on the menus' shadow step. ⌘F opens it, so it is there on the frame of the key. Its
-   field holds the keys from the start, so it wears an accent hairline and no
-   glow; the toggles and ↑ ↓ ✕ answer on the press (in at once, out over
-   .15s, the release over .3s) and ring for the keyboard. `div.` outranks
-   editor.css and nothing else: the phone's rules below, the touch editor's
-   and SQLite's still win. */
-div.find-bar {
-	/* chrome over the grid: the UI face, never the terminal's */
-	font-family: var(--sans);
-	background: var(--pop-fill);
-	backdrop-filter: var(--pop-filter);
-	box-shadow: var(--pop-shadow);
-	-stencil-backdrop-sense: auto;
-	animation: none;
-	&:-stencil-backdrop-dark {
-		color-scheme: dark;
-	}
-	&:-stencil-backdrop-light:where([data-theme='dark'] *) {
-		color-scheme: light;
-	}
-	.find-in,
-	.find-search input {
-		font-family: var(--sans);
-	}
-	.find-search {
-		transition: box-shadow 0.15s var(--ease);
-		&:focus-within {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
-		}
-	}
-	.find-replace .find-in {
-		transition: box-shadow 0.15s var(--ease);
-		&:focus:not(.bad) {
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
-		}
-	}
-	.find-toggle,
-	.find-button,
-	.find-replace-button {
-		transition:
-			background 0.15s var(--ease),
-			color 0.15s var(--ease),
-			box-shadow 0.15s var(--ease),
-			transform 0.3s var(--out);
-		&:hover {
-			transition:
-				background 0s,
-				color 0s,
-				box-shadow 0.15s var(--ease),
-				transform 0.3s var(--out);
-		}
-		&:active {
-			background: var(--l2);
-			color: var(--t1);
-			transform: scale(0.97);
-			transition:
-				background 0s,
-				color 0s,
-				transform 0.1s var(--out);
-		}
-		&:focus-visible {
-			outline: none;
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
-		}
-	}
-	.find-toggle.on:active {
-		background: rgb(from var(--accent) r g b/22%);
-		color: var(--accent-ink);
-	}
-}
 /* the terminal's bar steps out of the current match's way (find.rs follow)
    on the frame of the key that moved the match under it: no travel. A
    transition here also fed back into the step, which measures the bar where
    it is drawn, so the bar never came to rest */
-div.tn-find {
-	transition: none;
+@scope (div.tn-find) {
+	:scope {
+		transition: none;
+	}
 }
 
-html.tn-phone {
-	--ph-find: 56px;
-
-	/* the prompt stepper gives the foot to the find bar */
-	#panel.ph-finding .tv-step {
-		display: none;
-	}
-
+@scope (html.tn-phone) {
+	:scope {
 	.tn-find {
 		position: fixed;
 		z-index: 40;
@@ -208,9 +132,6 @@ html.tn-phone {
 		color: var(--accent-ink);
 		-stencil-vibrancy: none;
 	}
-	/* the pane stops above the bar */
-	#panel.ph-finding > .tn-stage .tn-body {
-		padding-bottom: calc(var(--tn-home) + var(--ph-find));
 	}
 }
 @keyframes tnFindIn {

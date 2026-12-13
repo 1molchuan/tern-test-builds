@@ -8,7 +8,7 @@ fn parsed(source: &str) -> Svg {
 
 /// The commands `svg` draws into `rect`.
 fn recorded(svg: &Svg, rect: Rect, tint: Option<&Paint>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let tint = tint.map(|paint| Tint { paints: TintPaints::All(paint), strokes_only: false });
 	svg.draw(&mut scene, rect, &Look { tint, ..Look::default() });
 	scene
@@ -180,7 +180,7 @@ fn the_flat_list_draws_what_the_tree_draws() {
 			.collect()
 	};
 	// A reveal ending on the last shape draws from the tree, all of it.
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let all = SvgReveal { drawn: svg.shapes(), progress: 0.0 };
 	svg.draw_revealed(&mut scene, rects[1], &Look::default(), all);
 	assert_same(&recorded(&svg, rects[1], None), &scene);
@@ -210,7 +210,7 @@ fn a_partial_reveal_draws_from_the_tree() {
 	);
 	assert!(svg.flat.is_some());
 	let fills = |reveal: SvgReveal| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		svg.draw_revealed(&mut scene, Rect::new(0.0, 0.0, 16.0, 16.0), &Look::default(), reveal);
 		(0..scene.command_count())
 			.filter(|&i| scene.inspect_command(i, |c| matches!(c, RecordedCommand::FillPath { .. })))
@@ -240,7 +240,7 @@ fn geometry_masks_patterns_and_clips_remain_vector() {
 	let svg = parsed(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0H3V4H0Z"/></pattern><clipPath id="c"><circle cx="20" cy="20" r="18"/></clipPath><mask id="m"><rect width="40" height="40" fill="white"/></mask></defs><g clip-path="url(#c)" mask="url(#m)"><path d="M0 0H40V40H0Z" fill="url(#p)"/></g></svg>"#,
 	);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.draw(&mut scene, Rect::new(0.0, 0.0, 400.0, 400.0), &Look::default());
 	assert!(!scene.is_empty());
 	assert_eq!(scene.image_dependencies().count(), 0);
@@ -255,7 +255,7 @@ fn pattern_tiles_are_culled_to_the_svg_viewport() {
 	let svg = parsed(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M0 0H1V1H0Z"/></pattern></defs><path fill="url(#p)" d="M0 0H100000V100000H0Z"/></svg>"#,
 	);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.draw(&mut scene, Rect::new(5.0, 5.0, 100.0, 100.0), &Look::default());
 	let n = scene.command_count();
 	assert!(scene.inspect_command(0, |c| matches!(c, RecordedCommand::PushClip(_, _))));
@@ -292,7 +292,7 @@ fn per_shape_stroke_tints_use_local_object_boxes_and_leave_other_paint_alone() {
 		..Look::default()
 	};
 	let draw = |svg: &Svg| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, 32.0, 24.0), &look);
 		scene
 	};
@@ -323,7 +323,7 @@ fn a_revealed_image_shares_its_shape_tint_across_its_paths() {
 		tint: Some(Tint { paints: TintPaints::PerShape(&paints), strokes_only: false }),
 		..Look::default()
 	};
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.draw_revealed(&mut scene, Rect::new(0.0, 0.0, 24.0, 24.0), &look, SvgReveal {
 		drawn:    1,
 		progress: 0.5,

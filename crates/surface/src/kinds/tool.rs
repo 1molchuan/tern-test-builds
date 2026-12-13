@@ -36,9 +36,9 @@
 use serde_json::Value;
 use stencil_i18n::tr;
 use stencil_kit::{Kbd, keycap};
-use stencil_term::{Kind, Node};
+use stencil_term::{Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{Document, EventKind, Key, NodeId, Tag, css::Length};
 
 use crate::{
 	clock::{Format, Timer},
@@ -87,14 +87,24 @@ struct Tool {
 	body:        Option<NodeId>,
 	/// The clamp affordance.
 	more:        Option<NodeId>,
+	/// The hidden line count span inside `more`.
+	more_n:      Option<NodeId>,
 	/// Hidden line count and tail/head wording last drawn in the affordance.
 	more_at:     Option<(usize, bool)>,
+	/// Epoch-stamped props cache.
+	props:       Derived<()>,
 	/// Icon and status drawn.
 	shown:       (Option<Icon>, String),
 	/// `--sf-clamp` CSS px currently set on `body`.
 	clamp_px:    Option<f32>,
-	/// Actions drawn (id, label).
-	shown_acts:  Vec<(String, String)>,
+	/// The path target whose open handlers are bound.
+	path_bound:  Option<NodeId>,
+	/// The hover actions drawn, keyed by (id, label, keys): a button
+	/// lives as long as what it says and sends.
+	shown_acts:  view::KeyedDrawn<(String, String, Vec<String>), (String, String, Vec<String>)>,
+	/// The head line's runs drawn, keyed by part and content: a run kept
+	/// keeps its element and content.
+	shown_runs:  view::KeyedDrawn<(Run, usize, String), (Run, String, Option<Value>)>,
 	/// The node's sibling-scoped local-state identity.
 	key:         LocalKey<'static>,
 	/// Whether the head toggles.
@@ -111,6 +121,8 @@ struct Tool {
 	ask:         Option<NodeId>,
 	/// What the panel was last built from (look and `ask` props).
 	ask_sig:     String,
+	/// Generation counter for reconciling `ask` children.
+	ask_seq:     u64,
 	/// The scope radios drawn (scope id, element).
 	scopes:      Vec<(String, NodeId)>,
 	/// The scope picked (locally, or the program's `ask.scope`).
@@ -130,11 +142,25 @@ const CONFIRMS: &[&str] = &["card", "strip", "scopes"];
 const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled", "ask"];
 
 /// Builds or patches a tool node (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		build(cx, node.id(), m);
 	}
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let s = m.state::<Tool>();
+		if force {
+			s.props.clear();
+		}
+		if s.props.get(epoch).is_none() {
+			s.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		props(cx, node, m, pass.first);
 	}
 	if irc::is_tool(node) {
@@ -190,7 +216,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// Decides IRC send `node`'s fold once it settles: drawn already old as it
 /// first draws (a resumed session) it starts folded, else it folds by itself
 /// ([`irc::schedule_fold`]). Not when the user or the program decided.
-fn arm_irc<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+fn arm_irc(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let settled = Props(node.props())
 		.str("status")
 		.filter(|s| STATUSES.contains(s))
@@ -217,7 +243,7 @@ fn arm_irc<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bo
 /// runs and gaps in one well. Any other child whose kind differs from the one
 /// before it gets `sf-tool-hr`: the sheet draws a hairline above it (code |
 /// output | stats).
-fn divide<A: HasUi>(cx: &mut Cx<'_, A>, kids: &[String]) {
+fn divide(cx: &mut Cx<'_>, kids: &[String]) {
 	let mut shown: Vec<(NodeId, Kind)> = Vec::with_capacity(kids.len());
 	for id in kids {
 		let (Some(node), Some(el)) = (cx.doc().get(id), cx.st.nodes.get(id).map(|k| k.el)) else {
@@ -249,7 +275,7 @@ fn divide<A: HasUi>(cx: &mut Cx<'_, A>, kids: &[String]) {
 }
 
 /// Mounts the skeleton and its handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	// Every element is built detached and appended once: drawing a class,
 	// attr, or child on one already under `m.el` would restyle its ancestors
@@ -335,14 +361,49 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 }
 
 /// Creates a `tag` element with `class`, detached (the caller appends it).
-fn detached<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
+fn detached(ui: &mut Document, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	e
 }
 
+/// A run of a tool's head line, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Run {
+	Title,
+	/// An irc tool's latest line ([`irc::preview_line`]).
+	Preview,
+	Target,
+	Meta,
+	Badge,
+	Spacer,
+	Note,
+	Exit,
+	/// "Needs your approval" while a card asks.
+	Ask,
+	Approved,
+}
+
+impl Run {
+	/// Its element's classes.
+	const fn classes(self) -> &'static [&'static str] {
+		match self {
+			Self::Title => &["sf-tool-title"],
+			Self::Preview => &["sf-irc-preview", "sf-hidden"],
+			Self::Target => &["sf-tool-target"],
+			Self::Meta => &["sf-tool-meta"],
+			Self::Badge => &["sf-badge"],
+			Self::Spacer => &["sf-tool-sp"],
+			Self::Note => &["sf-tool-note"],
+			Self::Exit => &["sf-chip", "st-error", "sf-tool-exit"],
+			Self::Ask => &["sf-tool-askchip"],
+			Self::Approved => &["sf-tool-approved"],
+		}
+	}
+}
+
 /// Creates a `tag` element with `class` under `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	ui.append(parent, e);
@@ -350,7 +411,7 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 }
 
 /// Applies the head props.
-fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let id = node.id().to_owned();
 	let el_ = m.el;
@@ -446,124 +507,206 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		s.shown.0 = icon;
 	}
 	if s.shown.1 != status {
-		ui.clear_children(glyph);
-		match status {
-			"running" => {
-				let ring = el(ui, glyph, Tag::I, "sf-tool-spin");
-				ui.set_attr(ring, "aria-hidden", "true");
-			},
-			"error" => {
-				chips::append_icon(ui, glyph, Icon::XCircle);
-			},
-			"cancelled" => {
-				chips::append_icon(ui, glyph, Icon::SlashCircle);
-			},
-			_ => {},
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		enum GlyphKey {
+			Spin,
+			Error,
+			Cancelled,
 		}
-		status.clone_into(&mut s.shown.1);
-	}
-	// The line: title, target, meta, badges, spacer, note, exit.
-	ui.clear_children(line);
-	let title = p.text("title");
-	let title_el = el(ui, line, Tag::Span, "sf-tool-title");
-	text::append(ui, title_el, &title);
-	// Filled in by `render`, which redraws it as the body changes too.
-	s.irc_preview = is_irc.then(|| {
-		let preview = el(ui, line, Tag::Span, "sf-irc-preview");
-		ui.add_class(preview, "sf-hidden");
-		preview
-	});
-	let target = p.text("target");
-	let mut path_link = None;
-	if !target.is_empty() {
-		let t = el(ui, line, Tag::Span, "sf-tool-target");
-		ui.add_class(t, tk);
-		match (p.get("target"), tk) {
-			(Some(Value::String(raw)), "command") => command(ui, t, raw),
-			(Some(Value::String(raw)), "path") => {
-				path(ui, t, raw);
-				ui.set_attr(t, "role", "button");
-				ui.set_attr(t, "tabindex", "0");
-				path_link = Some((t, path_href(raw, p.str("href"), p.arr("meta"))));
-			},
-			(Some(Value::String(raw)), "pattern" | "query") => {
-				let q = el(ui, t, Tag::Span, "q");
-				ui.append_text(q, "\u{201c}");
-				ui.append_text(t, raw);
-				let q = el(ui, t, Tag::Span, "q");
-				ui.append_text(q, "\u{201d}");
-			},
-			_ => text::append(ui, t, &target),
-		}
-		// The tool's `href` (on its element: ⌘-click anywhere opens it) is
-		// shown as the target's link.
-		if let Some(href) = p.str("href") {
-			ui.set_attr(t, "title", text::link_title(href));
-		}
-	}
-	for meta in p.arr("meta") {
-		let spans = Span::parse(meta);
-		if spans.is_empty() {
-			continue;
-		}
-		let m_el = el(ui, line, Tag::Span, "sf-tool-meta");
-		match meta {
-			Value::String(raw) => meta_text(ui, m_el, raw),
-			_ => text::append(ui, m_el, &spans),
-		}
-	}
-	for badge in p.arr("badges") {
-		let Some(b) = badge.as_object().map(Props) else {
-			continue;
+		let key = match status {
+			"running" => Some(GlyphKey::Spin),
+			"error" => Some(GlyphKey::Error),
+			"cancelled" => Some(GlyphKey::Cancelled),
+			_ => None,
 		};
-		let Some(label) = b.str("text") else { continue };
-		let chip = el(ui, line, Tag::Span, "sf-badge");
-		stencil_kit::Badge::new(label).mount_into(ui, chip);
-		if let Some(tone) = b.tone() {
-			ui.set_attr(chip, "data-tone", tone.to_owned());
-		}
-		if let Some(title) = b.str("title") {
-			ui.set_attr(chip, "title", title.to_owned());
-		}
-	}
-	el(ui, line, Tag::Span, "sf-tool-sp");
-	let note = p.text("note");
-	if !note.is_empty() {
-		let n = el(ui, line, Tag::Span, "sf-tool-note");
-		text::append(ui, n, &note);
-	}
-	if let Some(code) = p.num("exit").filter(|c| *c != 0.0) {
-		let chip = el(ui, line, Tag::Span, "sf-chip");
-		ui.add_class(chip, "st-error");
-		ui.add_class(chip, "sf-tool-exit");
-		stencil_kit::Chip::default()
-			.label(tr!("tool.exit_code", code = code))
-			.mount_into(ui, chip);
+		ui.reconcile_children(
+			glyph,
+			key.into_iter().map(|k| (glyph, k, ())),
+			|doc, parent, &k, ()| match k {
+				GlyphKey::Spin => {
+					let ring = el(doc, parent, Tag::I, "sf-tool-spin");
+					doc.set_attr(ring, "aria-hidden", "true");
+					ring
+				},
+				GlyphKey::Error => chips::append_icon(doc, parent, Icon::XCircle),
+				GlyphKey::Cancelled => chips::append_icon(doc, parent, Icon::SlashCircle),
+			},
+			|_, _, _, ()| {},
+		);
+		status.clone_into(&mut s.shown.1);
 	}
 	let confirm = p
 		.str("confirm")
 		.filter(|c| CONFIRMS.contains(c))
 		.unwrap_or("card");
+	let title = p.text("title");
+	let target = p.text("target");
+	let href = match p.get("target") {
+		Some(Value::String(raw)) if tk == "path" => {
+			Some(path_href(raw, p.str("href"), p.arr("meta")))
+		},
+		_ => None,
+	};
+	// Each run is keyed by its part and its content (a meta or badge by
+	// place and value, the target by its kind, link and text, the title,
+	// note, exit and approval by their own text): a run kept keeps its
+	// element and its content, so a props pass that leaves the line alone
+	// redraws nothing (`Run::Preview`'s element is filled by `render`).
+	let title_tok = p.get("title").map(ToString::to_string).unwrap_or_default();
+	let mut runs: Vec<((Run, usize, String), Option<Value>)> =
+		vec![((Run::Title, 0, title_tok), None)];
+	if is_irc {
+		runs.push(((Run::Preview, 0, String::new()), None));
+	}
+	if !target.is_empty() {
+		let link = href.clone().unwrap_or_default();
+		let raw = p.get("target").map(ToString::to_string).unwrap_or_default();
+		let href_attr = p.str("href").unwrap_or_default();
+		runs.push(((Run::Target, 0, format!("{tk}\u{1f}{link}\u{1f}{raw}\u{1f}{href_attr}")), None));
+	}
+	let metas = p
+		.arr("meta")
+		.iter()
+		.filter(|meta| !Span::parse(meta).is_empty());
+	runs.extend(
+		metas
+			.enumerate()
+			.map(|(i, meta)| ((Run::Meta, i, meta.to_string()), Some(meta.clone()))),
+	);
+	let badges = p
+		.arr("badges")
+		.iter()
+		.filter(|b| b.get("text").and_then(Value::as_str).is_some());
+	runs.extend(
+		badges
+			.enumerate()
+			.map(|(i, b)| ((Run::Badge, i, b.to_string()), Some(b.clone()))),
+	);
+	runs.push(((Run::Spacer, 0, String::new()), None));
+	let note = p.text("note");
+	if !note.is_empty() {
+		let note_tok = p.get("note").map(ToString::to_string).unwrap_or_default();
+		runs.push(((Run::Note, 0, note_tok), None));
+	}
+	if let Some(code) = p.num("exit").filter(|c| *c != 0.0) {
+		runs.push(((Run::Exit, 0, code.to_string()), None));
+	}
 	if status == "ask" && confirm == "card" {
-		let chip = el(ui, line, Tag::Span, "sf-tool-askchip");
-		el(ui, chip, Tag::I, "dot");
-		stencil_kit::Chip::default()
-			.label(tr!("tool.needs_your_approval"))
-			.mount_into(ui, chip);
+		runs.push(((Run::Ask, 0, String::new()), None));
 	}
-	if let Some(word) = p.str("approved").and_then(approved_word) {
-		let chip = el(ui, line, Tag::Span, "sf-tool-approved");
-		let denied = p.str("approved") == Some("denied");
-		stencil_kit::Chip::default()
-			.icon(if denied {
-				Icon::SlashCircle
-			} else {
-				Icon::Check
-			})
-			.label(word)
-			.mount_into(ui, chip);
-		ui.set_attr(chip, "data-tone", if denied { "bad" } else { "ok" });
+	let approved = p.str("approved").and_then(approved_word);
+	if let Some(word) = &approved {
+		let kind = p.str("approved").unwrap_or_default();
+		runs.push(((Run::Approved, 0, format!("{word}\u{1f}{kind}")), None));
 	}
+	let rows = runs
+		.into_iter()
+		.map(|((run, i, tag), v)| ((run, i, tag.clone()), (run, tag, v)));
+	let due = view::keyed_children(ui, line, rows, &mut s.shown_runs, |doc, (run, tag, _)| {
+		let el = match run {
+			Run::Exit => doc.mount_component::<stencil_kit::Chip<()>>(
+				line,
+				stencil_kit::Chip::default().label(tr!("tool.exit_code", code = tag)),
+			),
+			Run::Ask => {
+				let chip = doc.mount_component::<stencil_kit::Chip<()>>(
+					line,
+					stencil_kit::Chip::default().label(tr!("tool.needs_your_approval")),
+				);
+				let dot = detached(doc, Tag::I, "dot");
+				doc.insert_before(chip, dot, doc.children(chip).first().copied());
+				chip
+			},
+			Run::Approved => {
+				let denied = p.str("approved") == Some("denied");
+				let chip = doc.mount_component::<stencil_kit::Chip<()>>(
+					line,
+					stencil_kit::Chip::default()
+						.icon(if denied {
+							Icon::SlashCircle
+						} else {
+							Icon::Check
+						})
+						.label(approved.as_deref().expect("approval run has a label")),
+				);
+				doc.set_attr(chip, "data-tone", if denied { "bad" } else { "ok" });
+				chip
+			},
+			_ => doc.create(Tag::Span),
+		};
+		for class in run.classes() {
+			doc.add_class(el, class);
+		}
+		if *run == Run::Target
+			&& let Some((tk, _)) = tag.split_once('\u{1f}')
+			&& !tk.is_empty()
+		{
+			doc.add_class(el, tk);
+		}
+		el
+	});
+	if !is_irc {
+		s.irc_preview = None;
+	}
+	let mut path_link = None;
+	for (r, (run, _, value)) in due {
+		match run {
+			Run::Title => text::render(ui, r, &title),
+			// Filled in by `render`, which redraws it as the body changes too.
+			Run::Preview => s.irc_preview = Some(r),
+			Run::Target => {
+				match (p.get("target"), tk) {
+					(Some(Value::String(raw)), "command") => command(ui, r, raw),
+					(Some(Value::String(raw)), "path") => {
+						path(ui, r, raw);
+						ui.set_attr(r, "role", "button");
+						ui.set_attr(r, "tabindex", "0");
+						path_link = href.clone().map(|href| (r, href));
+					},
+					(Some(Value::String(raw)), "pattern" | "query") => {
+						let q = el(ui, r, Tag::Span, "q");
+						ui.append_text(q, "\u{201c}");
+						ui.append_text(r, raw);
+						let q = el(ui, r, Tag::Span, "q");
+						ui.append_text(q, "\u{201d}");
+					},
+					_ => text::append(ui, r, &target),
+				}
+				// The tool's `href` (on its element: ⌘-click anywhere opens
+				// it) is shown as the target's link.
+				match p.str("href") {
+					Some(href) => ui.set_attr(r, "title", text::link_title(href)),
+					None => ui.remove_attr(r, "title"),
+				}
+			},
+			Run::Meta => {
+				let Some(meta) = value.as_ref() else { continue };
+				match meta {
+					Value::String(raw) => meta_text(ui, r, raw),
+					_ => text::append(ui, r, &Span::parse(meta)),
+				}
+			},
+			Run::Badge => {
+				let Some(b) = value.as_ref().and_then(Value::as_object).map(Props) else {
+					continue;
+				};
+				stencil_kit::Badge::new(b.str("text").unwrap_or_default()).mount_into(ui, r);
+				match b.tone() {
+					Some(tone) => ui.set_attr(r, "data-tone", tone.to_owned()),
+					None => ui.remove_attr(r, "data-tone"),
+				}
+				match b.str("title") {
+					Some(title) => ui.set_attr(r, "title", title.to_owned()),
+					None => ui.remove_attr(r, "title"),
+				}
+			},
+			Run::Spacer | Run::Exit | Run::Ask | Run::Approved => {},
+			Run::Note => text::render(ui, r, &note),
+		}
+	}
+	// A path target's handlers bind once per element: its key holds its
+	// link, so another link is another element.
+	let path_link = path_link.filter(|&(r, _)| s.path_bound.replace(r) != Some(r));
 	// Timer (in the view's timer table under the node's id, so dropping the
 	// node stops it).
 	cx.st.clocks.timers.remove(&id);
@@ -595,30 +738,29 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			Some((a.str("id")?.to_owned(), a.str("label").unwrap_or_default().to_owned(), keys))
 		})
 		.collect();
+	// A kept action keeps its button (its focus and hover with it); a new
+	// one is drawn and bound once, sending its own action.
+	let any = !wanted.is_empty();
+	let rows = wanted.into_iter().map(|act| (act.clone(), act));
 	let s = m.state::<Tool>();
-	let sig: Vec<(String, String)> = wanted
-		.iter()
-		.map(|(a, l, _)| (a.clone(), l.clone()))
-		.collect();
-	if sig != s.shown_acts {
-		cx.ui.clear_children(acts);
-		for (act, label, keys) in &wanted {
-			let b = el(cx.ui, acts, Tag::Button, "sf-tool-act");
-			cx.ui.append_text(b, label);
-			for key in keys {
-				Component::<A>::mount(Kbd::default().key(keycap(key)), cx.ui, b);
-			}
-			let (node_id, act) = (id.clone(), act.clone());
-			cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
-				ev.stop();
-				view::run_action(st, ui, &node_id, &act, ev);
-			});
+	let due = view::keyed_children(cx.ui, acts, rows, &mut s.shown_acts, |doc, _| {
+		let b = doc.create(Tag::Button);
+		doc.add_class(b, "sf-tool-act");
+		b
+	});
+	for (b, (act, label, keys)) in due {
+		cx.ui.append_text(b, &label);
+		for key in &keys {
+			Kbd::default().key(keycap(key)).mount_in(cx.ui, b);
 		}
-		m.state::<Tool>().shown_acts = sig;
+		let node_id = id.clone();
+		cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
+			ev.stop();
+			view::run_action(st, ui, &node_id, &act, ev);
+		});
 	}
 	let ui = &mut *cx.ui;
-	let s = m.state::<Tool>();
-	ui.toggle_class(acts, "sf-hidden", s.shown_acts.is_empty());
+	ui.toggle_class(acts, "sf-hidden", !any);
 	// Accessibility and the intent tooltip.
 	let label = [text::plain(&title), text::plain(&target), status_word(status).to_owned()]
 		.into_iter()
@@ -673,21 +815,24 @@ fn approved_word(approved: &str) -> Option<std::borrow::Cow<'static, str>> {
 }
 
 /// A `button.sf-button` (the `button` kind's look) labelled `label`.
-fn ask_button<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
+fn ask_button(
+	ui: &mut Document,
+	parent: Option<NodeId>,
 	label: &str,
 	variant: &str,
 	key: Option<&str>,
 ) -> NodeId {
-	let b = el(ui, parent, Tag::Button, "sf-button");
+	let b = detached(ui, Tag::Button, "sf-button");
 	ui.add_class(b, "sf-tool-ask-btn");
 	ui.set_attr(b, "data-variant", variant.to_owned());
 	let l = el(ui, b, Tag::Span, "sf-btn-label");
 	ui.append_text(l, label);
 	if let Some(key) = key {
 		let k = el(ui, b, Tag::Span, "sf-kbd");
-		Component::<A>::mount(Kbd::default().key(keycap(key)), ui, k);
+		Kbd::default().key(keycap(key)).mount_in(ui, k);
+	}
+	if let Some(parent) = parent {
+		ui.append(parent, b);
 	}
 	b
 }
@@ -695,7 +840,7 @@ fn ask_button<A: 'static>(
 /// Draws the approval panel of `status:"ask"` in look `confirm`; rebuilt
 /// only when its props change. The scope picked stays local until the
 /// program's `ask.scope` changes.
-fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: bool, confirm: &str) {
+fn ask_panel(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, on: bool, confirm: &str) {
 	let p = Props(node.props());
 	let ask_v = p.get("ask").cloned().unwrap_or(Value::Null);
 	let empty = serde_json::Map::new();
@@ -753,32 +898,35 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 	let sig = format!("{confirm}\u{1f}{ask_v}");
 	if sig != s.ask_sig {
 		s.ask_sig = sig;
+		s.ask_seq += 1;
+		let seq = s.ask_seq;
 		s.scopes.clear();
 		let ui = &mut *cx.ui;
-		ui.clear_children(panel);
 		for c in CONFIRMS {
 			ui.toggle_class(panel, c, *c == confirm);
 		}
 		let label = |k: &str, d: &str| a.str(k).unwrap_or(d).to_owned();
 		let mut buttons: Vec<(NodeId, &'static str)> = Vec::new();
+		let mut children: Vec<NodeId> = Vec::new();
 		match confirm {
 			"strip" => {
-				let ic = el(ui, panel, Tag::Span, "sf-tool-ask-ic");
+				let ic = detached(ui, Tag::Span, "sf-tool-ask-ic");
 				ui.set_attr(ic, "aria-hidden", "true");
 				chips::append_icon(ui, ic, Icon::Warn);
-				let t = el(ui, panel, Tag::Span, "sf-tool-ask-text");
+				let t = detached(ui, Tag::Span, "sf-tool-ask-text");
 				ui.append_text(t, &label("text", &tr!("tool.allow_this_command")));
-				el(ui, panel, Tag::Span, "sf-tool-sp");
-				let deny = ask_button(ui, panel, &label("deny", &tr!("tool.deny")), "quiet", None);
-				let allow = ask_button(ui, panel, &label("allow", &tr!("tool.allow")), "primary", None);
+				let sp = detached(ui, Tag::Span, "sf-tool-sp");
+				let deny = ask_button(ui, None, &label("deny", &tr!("tool.deny")), "quiet", None);
+				let allow = ask_button(ui, None, &label("allow", &tr!("tool.allow")), "primary", None);
 				ui.set_attr(deny, "data-size", "sm");
 				ui.set_attr(allow, "data-size", "sm");
 				buttons.extend([(deny, "deny"), (allow, "allow")]);
+				children.extend([ic, t, sp, deny, allow]);
 			},
 			"scopes" => {
-				let t = el(ui, panel, Tag::Div, "sf-tool-ask-text");
+				let t = detached(ui, Tag::Div, "sf-tool-ask-text");
 				ui.append_text(t, &label("text", &tr!("tool.allow_this")));
-				let group = el(ui, panel, Tag::Div, "sf-tool-scopes");
+				let group = detached(ui, Tag::Div, "sf-tool-scopes");
 				ui.set_attr(group, "role", "radiogroup");
 				ui.set_attr(group, "aria-label", label("text", &tr!("tool.allow_this")));
 				let mut drawn = Vec::with_capacity(scopes.len());
@@ -791,12 +939,18 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 					ui.append_text(l, slabel);
 					drawn.push((sid.clone(), r));
 				}
-				let foot = el(ui, panel, Tag::Div, "sf-tool-ask-foot");
+				let foot = detached(ui, Tag::Div, "sf-tool-ask-foot");
 				el(ui, foot, Tag::Span, "sf-tool-sp");
-				let deny = ask_button(ui, foot, &label("deny", &tr!("tool.deny")), "quiet", None);
-				let allow =
-					ask_button(ui, foot, &label("allow", &tr!("tool.allow")), "primary", Some("enter"));
+				let deny = ask_button(ui, Some(foot), &label("deny", &tr!("tool.deny")), "quiet", None);
+				let allow = ask_button(
+					ui,
+					Some(foot),
+					&label("allow", &tr!("tool.allow")),
+					"primary",
+					Some("enter"),
+				);
 				buttons.extend([(deny, "deny"), (allow, "allow")]);
+				children.extend([t, group, foot]);
 				for (sid, r) in &drawn {
 					let (key, sid) = (id.clone(), sid.clone());
 					cx.on(*r, EventKind::Click, move |st: &mut State, ui, ev| {
@@ -818,30 +972,51 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 				m.state::<Tool>().scopes = drawn;
 			},
 			_ => {
-				if let Some(text) = a.str("text").filter(|t| !t.is_empty()) {
-					let t = el(cx.ui, panel, Tag::Div, "sf-tool-ask-text");
-					cx.ui.append_text(t, text);
-				}
 				let ui = &mut *cx.ui;
-				let foot = el(ui, panel, Tag::Div, "sf-tool-ask-foot");
-				let deny = ask_button(ui, foot, &label("deny", &tr!("tool.deny")), "quiet", None);
+				if let Some(text) = a.str("text").filter(|t| !t.is_empty()) {
+					let t = detached(ui, Tag::Div, "sf-tool-ask-text");
+					ui.append_text(t, text);
+					children.push(t);
+				}
+				let foot = detached(ui, Tag::Div, "sf-tool-ask-foot");
+				let deny = ask_button(ui, Some(foot), &label("deny", &tr!("tool.deny")), "quiet", None);
 				el(ui, foot, Tag::Span, "sf-tool-sp");
 				buttons.push((deny, "deny"));
 				if a.get("always") != Some(&Value::Bool(false)) {
 					let always = ask_button(
 						ui,
-						foot,
+						Some(foot),
 						&label("always", &tr!("tool.scope_always")),
 						"default",
 						None,
 					);
 					buttons.push((always, "always"));
 				}
-				let allow =
-					ask_button(ui, foot, &label("allow", &tr!("tool.allow")), "primary", Some("enter"));
+				let allow = ask_button(
+					ui,
+					Some(foot),
+					&label("allow", &tr!("tool.allow")),
+					"primary",
+					Some("enter"),
+				);
 				buttons.push((allow, "allow"));
+				children.push(foot);
 			},
 		}
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		struct AskChild(u64, usize);
+		cx.ui.reconcile_children(
+			panel,
+			children
+				.into_iter()
+				.enumerate()
+				.map(|(i, child)| (panel, AskChild(seq, i), child)),
+			|doc, parent, _, &child| {
+				doc.append(parent, child);
+				child
+			},
+			|_, _, _, _| {},
+		);
 		for (b, act) in buttons {
 			let key = id.clone();
 			cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
@@ -885,7 +1060,7 @@ const fn status_word(status: &str) -> &'static str {
 
 /// A shell command on one line: the program words strong, flags, strings,
 /// variables and operators in their own classes.
-fn command<A: 'static>(ui: &mut Ui<A>, parent: NodeId, cmd: &str) {
+fn command(ui: &mut Document, parent: NodeId, cmd: &str) {
 	for (class, part) in shell_tokens(cmd) {
 		if class.is_empty() {
 			ui.append_text(parent, part);
@@ -962,7 +1137,7 @@ pub fn shell_tokens(cmd: &str) -> Vec<(&'static str, &str)> {
 }
 
 /// A path: the directory dim, the name strong, a `:line` suffix quiet.
-fn path<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
+fn path(ui: &mut Document, parent: NodeId, raw: &str) {
 	let (file, suffix) = text::split_line_suffix(raw);
 	let cut = file.rfind('/').map_or_default(|i| i + 1);
 	if cut > 0 {
@@ -1019,7 +1194,7 @@ fn path_href(raw: &str, explicit: Option<&str>, meta: &[Value]) -> String {
 }
 
 /// A meta string: `+N` in the added tone, `−N`/`-N` in the removed tone.
-fn meta_text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
+fn meta_text(ui: &mut Document, parent: NodeId, raw: &str) {
 	for (i, word) in raw.split(' ').enumerate() {
 		if i > 0 {
 			ui.append_text(parent, " ");
@@ -1046,7 +1221,7 @@ fn meta_text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
 }
 
 /// Shows collapse state `collapsed`.
-fn apply_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool) {
+fn apply_collapsed(ui: &mut Document, m: &mut Mounted, collapsed: bool) {
 	let el_ = m.el;
 	let s = m.state::<Tool>();
 	s.collapsed = collapsed;
@@ -1084,7 +1259,7 @@ pub fn foldable(m: &Mounted) -> bool {
 
 /// Flips the local collapse state (the `toggle` action); `None` when the
 /// tool does not collapse.
-pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Toggle> {
+pub fn toggle(ui: &mut Document, m: &mut Mounted) -> Option<layout::Toggle> {
 	let s = m.get::<Tool>()?;
 	if !s.collapsible {
 		return None;
@@ -1101,7 +1276,7 @@ pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Tog
 /// Children fit before their parent, so when the clamp lifts the body's
 /// content somewhere new they fit again: output paints only the lines where
 /// it sits ([`super::term`]).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let lift = clamp(cx, m, None);
 	let s = m.state::<Tool>();
 	if s.lift == lift {
@@ -1114,7 +1289,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// Applies the clamp the body's content height decides: as laid out, or
 /// `estimate` (px) before it is ([`render`]'s first draw). Returns how far
 /// it lifts the body's content.
-fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) -> f32 {
+fn clamp(cx: &mut Cx<'_>, m: &mut Mounted, estimate: Option<f32>) -> f32 {
 	let el_ = m.el;
 	let line = cx.st.line;
 	let s = m.state::<Tool>();
@@ -1156,13 +1331,17 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) -
 	} else {
 		format!("{hidden} {noun} lines")
 	};
-	cx.ui.clear_children(more);
-	let l = el(cx.ui, more, Tag::Span, "n");
-	cx.ui.append_text(l, &label);
-	let sep = el(cx.ui, more, Tag::Span, "dot");
-	cx.ui.append_text(sep, "\u{b7}");
-	cx.ui.append_text(more, &tr!("tool.show_all"));
-	Component::<A>::mount(Kbd::default().key("\u{2303}O"), cx.ui, more);
+	if s.more_n.is_none() {
+		let n = el(cx.ui, more, Tag::Span, "n");
+		let sep = el(cx.ui, more, Tag::Span, "dot");
+		cx.ui.append_text(sep, "\u{b7}");
+		cx.ui.append_text(more, &tr!("tool.show_all"));
+		Kbd::default().key("\u{2303}O").mount_in(cx.ui, more);
+		m.state::<Tool>().more_n = Some(n);
+	}
+	if let Some(n) = m.get::<Tool>().and_then(|s| s.more_n) {
+		cx.ui.set_text(n, &label);
+	}
 	cx.ui
 		.set_attr(more, "title", tr!("tool.show_all_2", label = label));
 	lift

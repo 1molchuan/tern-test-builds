@@ -23,7 +23,7 @@ pub fn cases() -> Vec<Case> {
 
 /// A full-window grid of cards warped toward a dock-sized target.
 fn warp(progress: f32, curvature: f32) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(0.0, 0.0, 1280.0, 800.0);
 	let target = Rect::new(600.0, 760.0, 64.0, 36.0);
 	let mut layer = Layer::new(bounds);

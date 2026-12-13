@@ -13,7 +13,7 @@ struct Figure {
 
 impl Painted for Figure {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		cx.zoom_svg(self.svg.drawing(), self.ink, self.pose, cx.content);
+		cx.zoom_svg(self.svg.drawing(), self.ink, self.pose, cx.content.raw());
 	}
 }
 

@@ -1,0 +1,16 @@
+# What devtools' compiled sheets link (`sheet!(…, tokens = "styles/sheets.tokens")`):
+# the provider manifests they read, then the tokens only these sheets share
+# (defined by one sheet and read by another, or set from Rust: `inline`).
+
+@use ../../kit/styles/theme.tokens
+
+--dt-code    <length>
+--dt-hover   <color>
+--dt-num     <color>
+--dt-prop    <color>
+--dt-row     <length>
+--dt-sel-bar <color>
+--dt-sel-bg  <color>
+--dt-str     <color>
+--dt-tag     <color>
+--n          <integer> inline

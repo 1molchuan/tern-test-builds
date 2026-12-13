@@ -35,7 +35,7 @@ use stencil_db::sqlite::{
 };
 use stencil_kit::grid::{Cell, CellKind, GridModel, Header};
 use stencil_ui::{
-	ImageKey, Ui,
+	Document, ImageKey, NodeId,
 	gfx::{ImageData, ImageFormat},
 };
 use web_time::Instant;
@@ -402,30 +402,32 @@ impl QueryModel {
 		std::mem::take(&mut self.grid_landed) | self.take_replies(inbox)
 	}
 
-	/// Use a completed viewport-sized read before binding cells, rather than
-	/// laying out skeletons and their replacements in the same display frame.
+	/// Use a completed viewport-sized read as soon as the grid asks for its
+	/// rows, rather than waiting for the next poll to replace the skeletons.
 	/// Never waits for a read or moves bulk, count or replacement work into
-	/// input.
+	/// input. Whether rows landed (the grid then wants a refresh).
 	pub(in crate::view::sqlite) fn bind_ready(
 		&mut self,
 		db: Option<&dyn Engine>,
 		inbox: &mut Inbox,
-	) {
+	) -> bool {
 		let [fetch] = self.fetches.as_slice() else {
-			return;
+			return false;
 		};
 		if fetch.range.len() as u64 > AHEAD
 			|| self.counting.is_some()
 			|| self.kept_count.is_some()
 			|| !matches!(self.count, Some(RowCount::Complete(_)))
 		{
-			return;
+			return false;
 		}
 		let Some(db) = db.filter(|db| !db.busy()) else {
-			return;
+			return false;
 		};
 		inbox.fill(db);
-		self.grid_landed |= self.take_replies(inbox);
+		let landed = self.take_replies(inbox);
+		self.grid_landed |= landed;
+		landed
 	}
 
 	fn take_replies(&mut self, inbox: &mut Inbox) -> bool {
@@ -521,14 +523,15 @@ impl QueryModel {
 		self.seq += 1;
 	}
 
-	/// Registers decoded thumbnails with the UI (call from a sync).
-	pub fn take_thumbs<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	/// Registers decoded thumbnails with the UI owned by `owner` (call from a
+	/// sync).
+	pub fn take_thumbs(&mut self, ui: &mut Document, owner: NodeId) -> bool {
 		if self.new_thumbs.is_empty() {
 			return false;
 		}
 		for (hash, thumb) in self.new_thumbs.drain(..) {
 			self.thumbs.entry(hash).or_insert_with(|| {
-				ui.add_image(ImageData {
+				ui.add_image_for(owner, ImageData {
 					width:  thumb.width,
 					height: thumb.height,
 					format: ImageFormat::Rgba8Premul,
@@ -846,9 +849,7 @@ pub fn truncated(text: Cow<'_, str>, limit: usize) -> Cow<'_, str> {
 /// A read-only grid model over a [`QueryModel`] (the Execute SQL results).
 pub struct Plain<'a> {
 	/// The rows.
-	pub model:   &'a mut QueryModel,
-	/// The engine pages load through.
-	pub db:      Option<&'a dyn Engine>,
+	pub model:   &'a QueryModel,
 	/// How cells read.
 	pub display: &'a Display,
 }
@@ -868,12 +869,6 @@ impl GridModel for Plain<'_> {
 
 	fn cell(&self, row: usize, col: usize) -> Cell<'_> {
 		self.model.cell(self.display, row, col)
-	}
-
-	fn need(&mut self, rows: Range<usize>) {
-		if let Some(db) = self.db {
-			self.model.need(db, rows);
-		}
 	}
 
 	fn edit_mode(&self, _row: usize, _col: usize) -> stencil_kit::grid::EditMode {

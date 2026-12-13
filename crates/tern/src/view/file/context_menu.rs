@@ -26,12 +26,14 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	// Edit action `what` on the view, with the chord `keys` spelled as
 	// keybinds spell it (empty: none).
 	let edit = |label: &str, icon: Icon, keys: &str, what: C| {
-		let row = MenuItem::new(label)
-			.lead(icon)
-			.on_click(move |app: &mut Tern| {
-				stencil_editor::context_command(app, id, what);
+		let row = MenuItem::new(label).lead(icon).on_click(move |doc| {
+			crate::view::defer(doc, move |app| {
+				if let Some(handle) = file_handle(app, id) {
+					stencil_editor::context_command(&mut app.ui, handle.root(), what);
+				}
 				app.render();
 			});
+		});
 		if keys.is_empty() {
 			row
 		} else {
@@ -40,10 +42,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	};
 	let (mut items, invoker) = match at {
 		MenuContext::More { invoker } => {
-			let entries = app
-				.stage
-				.file(id)
-				.map(|v| v.more_entries(text.as_ref().map(|t| t.borrow()).as_deref()));
+			let entries = file_handle(app, id)
+				.and_then(|h| h.view(&app.ui))
+				.map(|v| v.more_entries(&app.ui, text.as_ref().map(|t| t.borrow()).as_deref()));
 			let mut items = entry_items(id, entries.unwrap_or_default());
 			let file = app
 				.session
@@ -83,7 +84,11 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				));
 				// Rendered Markdown copies its text as it reads; its source
 				// on request.
-				if app.stage.file(id).map(FileView::mode) == Some(Mode::Rendered) {
+				if file_handle(app, id)
+					.and_then(|h| h.view(&app.ui))
+					.map(FileView::mode)
+					== Some(Mode::Rendered)
+				{
 					items.push(edit(
 						&stencil_i18n::tr!("core.menus.copy_as_markdown"),
 						Icon::Copy,
@@ -121,7 +126,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				C::SelectAll,
 			));
 			items.push(MenuItem::separator());
-			if !*read_only && app.stage.file(id).and_then(|v| v.code()).is_some() {
+			if !*read_only && code_handle(app, id).is_some() {
 				items.push(item(Command::InlineAiEdit));
 			}
 			if *selection {
@@ -145,7 +150,10 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			}
 			lsp::append_symbol_actions(app, id, x, y, &mut items);
 			items.push(item(Command::GoToLine));
-			if app.stage.file(id).is_some_and(|v| v.mode().is_code()) {
+			if file_handle(app, id)
+				.and_then(|h| h.view(&app.ui))
+				.is_some_and(|v| v.mode().is_code())
+			{
 				items.push(item(Command::ToggleGitBlameGutter));
 			}
 			if let Some(target) = target.clone() {
@@ -154,14 +162,13 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				} else {
 					(stencil_i18n::tr!("files_carly.file_context_menu.open"), Icon::Open)
 				};
-				items.push(
-					MenuItem::new(label)
-						.lead(icon)
-						.on_click(move |app: &mut Tern| {
-							CodeHost::open(app, id, &target, Modifiers::default());
-							app.render();
-						}),
-				);
+				items.push(MenuItem::new(label).lead(icon).on_click(move |doc| {
+					let target = target.clone();
+					crate::view::defer(doc, move |app| {
+						super::code_host::open(app, id, &target, Modifiers::default());
+						app.render();
+					});
+				}));
 			}
 			(items, None)
 		},
@@ -231,7 +238,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 /// editor title menu): save, the file's paths, where else to see or open
 /// it, keeping a preview, the pane's moves, close. A note, which has no
 /// file, skips the paths and places.
-pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem> {
 	use stencil_tern_icons::Icon;
 
 	use crate::view::{commands::Command, menus::item};
@@ -269,7 +276,9 @@ pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.reveal_in_files"))
 				.lead(Command::RevealActiveFile.icon())
 				.sub(crate::view::menus::keycaps(Command::RevealActiveFile))
-				.on_click(|app: &mut Tern| Command::RevealActiveFile.run(app)),
+				.on_click(|doc| {
+					crate::view::defer(doc, |app| Command::RevealActiveFile.run(app));
+				}),
 		);
 		if local || OPENS_COPIES {
 			items.push(action_item(
@@ -290,9 +299,11 @@ pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		items.extend([
 			MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.keep_open"))
 				.lead(Icon::Pin)
-				.on_click(move |app: &mut Tern| {
-					app.session.pin(id);
-					app.render();
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						app.session.pin(id);
+						app.render();
+					});
 				}),
 			MenuItem::separator(),
 		]);
@@ -305,7 +316,7 @@ pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 /// The menu of folder crumb `i` of file block `id`'s location (as a folder
 /// in an IDE's navigation bar or Finder's path bar): a shell there, the
 /// folder's paths, where else to see it.
-pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem<Tern>> {
+pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem> {
 	use stencil_tern_icons::Icon;
 
 	use crate::view::commands::Command;
@@ -321,9 +332,10 @@ pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem<Te
 		return Vec::new();
 	};
 	let copy = |label: &str, text: String| {
-		MenuItem::new(label)
-			.lead(Icon::Copy)
-			.on_click(move |app: &mut Tern| copy_text(app, &text))
+		MenuItem::new(label).lead(Icon::Copy).on_click(move |doc| {
+			let text = text.clone();
+			crate::view::defer(doc, move |app| copy_text(app, &text));
+		})
 	};
 	let mut items = Vec::new();
 	// A shell starts on the current space's host, which knows no remote
@@ -333,16 +345,21 @@ pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem<Te
 		items.extend([
 			MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.new_tab_here"))
 				.lead(Command::NewTab.icon())
-				.on_click(move |app: &mut Tern| {
-					app.session.new_tab_in(tab.clone());
-					app.render();
+				.on_click(move |doc| {
+					let tab = tab.clone();
+					crate::view::defer(doc, move |app| {
+						app.session.new_tab_in(tab);
+						app.render();
+					});
 				}),
 			MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.split_here"))
 				.lead(Icon::Split)
-				.on_click(move |app: &mut Tern| {
-					app.session
-						.split_in(crate::layout::Axis::Row, split.clone());
-					app.render();
+				.on_click(move |doc| {
+					let split = split.clone();
+					crate::view::defer(doc, move |app| {
+						app.session.split_in(crate::layout::Axis::Row, split);
+						app.render();
+					});
 				}),
 			MenuItem::separator(),
 		]);
@@ -365,14 +382,20 @@ pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem<Te
 		items.push(
 			MenuItem::new(stencil_platform::reveal_label())
 				.lead(Icon::FolderGo)
-				.on_click(move |app: &mut Tern| app.system.reveal_path(shown.clone())),
+				.on_click(move |doc| {
+					let shown = shown.clone();
+					crate::view::defer(doc, move |app| app.system.reveal_path(shown));
+				}),
 		);
 	}
 	let folder = FileRef { host: file.host, path: dir };
 	items.push(
 		MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.reveal_in_files"))
 			.lead(Command::RevealActiveFile.icon())
-			.on_click(move |app: &mut Tern| crate::view::files::open_dir(app, &folder)),
+			.on_click(move |doc| {
+				let folder = folder.clone();
+				crate::view::defer(doc, move |app| crate::view::files::open_dir(app, &folder));
+			}),
 	);
 	items
 }
@@ -384,10 +407,10 @@ pub(super) fn action_item(
 	label: &str,
 	icon: stencil_tern_icons::Icon,
 	what: FileAction,
-) -> MenuItem<Tern> {
-	let row = MenuItem::new(label)
-		.lead(icon)
-		.on_click(move |app: &mut Tern| action(app, id, what));
+) -> MenuItem {
+	let row = MenuItem::new(label).lead(icon).on_click(move |doc| {
+		crate::view::defer(doc, move |app| action(app, id, what));
+	});
 	match command_of(what) {
 		Some(command) => row.sub(crate::view::menus::keycaps(command)),
 		None => row,
@@ -396,7 +419,7 @@ pub(super) fn action_item(
 
 /// "Open with <title>" rows for `file`, one per plugin block type opening
 /// it ([`openers`]).
-pub(super) fn opener_items(app: &Tern, file: &FileRef) -> Vec<MenuItem<Tern>> {
+pub(super) fn opener_items(app: &Tern, file: &FileRef) -> Vec<MenuItem> {
 	openers(app, file)
 		.into_iter()
 		.enumerate()
@@ -406,17 +429,23 @@ pub(super) fn opener_items(app: &Tern, file: &FileRef) -> Vec<MenuItem<Tern>> {
 				"files_carly.file_context_menu.open_with_title",
 				title = block.localized_title()
 			))
-			.on_click(move |app: &mut Tern| open_with(app, &file, i))
+			.on_click(move |doc| {
+				let file = file.clone();
+				crate::view::defer(doc, move |app| open_with(app, &file, i));
+			})
 		})
 		.collect()
 }
 
 /// "Send to Agent…" for `file`: its path lands in an agent's prompt, unsent
 /// ([`send::send_file`]); with several agents the picker asks which.
-pub(in crate::view) fn send_item(file: &FileRef, icon: bool) -> MenuItem<Tern> {
+pub(in crate::view) fn send_item(file: &FileRef, icon: bool) -> MenuItem {
 	let file = file.clone();
 	let item = MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.send_to_agent"))
-		.on_click(move |app: &mut Tern| send::send_file(app, file.clone()));
+		.on_click(move |doc| {
+			let file = file.clone();
+			crate::view::defer(doc, move |app| send::send_file(app, file));
+		});
 	if icon {
 		item.lead(stencil_tern_icons::Icon::Send)
 	} else {
@@ -438,7 +467,7 @@ pub(super) fn relative_base(app: &Tern, file: &FileRef) -> PathBuf {
 /// The rows of the editor's menu `entries` for block `id`: each runs its
 /// [`FileAction`] and shows the keys of the command doing the same
 /// ([`command_of`]).
-pub(super) fn entry_items(id: u64, entries: Vec<stencil_editor::MenuEntry>) -> Vec<MenuItem<Tern>> {
+pub(super) fn entry_items(id: u64, entries: Vec<stencil_editor::MenuEntry>) -> Vec<MenuItem> {
 	entries
 		.into_iter()
 		.map(|e| {
@@ -451,7 +480,9 @@ pub(super) fn entry_items(id: u64, entries: Vec<stencil_editor::MenuEntry>) -> V
 			};
 			let mut row = MenuItem::new(e.label)
 				.disabled(!e.enabled)
-				.on_click(move |app: &mut Tern| action(app, id, what));
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| action(app, id, what));
+				});
 			if let Some(command) = command_of(what) {
 				row = row.sub(crate::view::menus::keycaps(command));
 			}

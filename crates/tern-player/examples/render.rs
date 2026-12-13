@@ -23,7 +23,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use stencil_i18n::tr;
 use stencil_tern_player::{Handle, Player, i18n};
-use stencil_ui::{HasUi, gfx, headless};
+use stencil_ui::{gfx, headless};
 use stencil_window::Doc;
 
 /// The fixture `examples/fixture.rs` writes.
@@ -150,12 +150,12 @@ fn shoot(
 	(gpu, renderer): &mut (gfx::Gpu, gfx::Renderer),
 	path: &Path,
 ) -> Result<(), String> {
+	let mut state = stencil_window::FrameState::default();
 	let mut now = 0.0;
 	for _ in 0..FRAMES {
 		now += 16.0;
-		player.ui().set_time(now);
-		Doc::tick(player, now);
-		stencil_window::update(player, now);
+		let tick = state.begin(player, now, now);
+		state.finish(player, tick);
 	}
 	// What worker threads produce (highlighting, diagrams) lands first, as
 	// the harness's capture waits for it.
@@ -163,8 +163,9 @@ fn shoot(
 		if !headless::settle(headless::Phase::Tick) {
 			break;
 		}
-		Doc::tick(player, now);
-		stencil_window::update(player, now);
+		state.invalidate();
+		let tick = state.begin(player, now, now);
+		state.finish(player, tick);
 	}
 	if headless::settle(headless::Phase::Update) {
 		stencil_window::update(player, now);
@@ -259,8 +260,9 @@ fn main() -> ExitCode {
 		}
 		// The canvas: `width` CSS px at the pane's aspect after the seek,
 		// as the page keeps it.
-		Doc::tick(&mut player, 0.0);
-		stencil_window::update(&mut player, 0.0);
+		let mut state = stencil_window::FrameState::default();
+		let tick = state.begin(&mut player, 0.0, 0.0);
+		state.finish(&mut player, tick);
 		let natural = handle.natural();
 		let height = (width * natural.h / natural.w).round();
 		player.ui().set_viewport(width, height, SCALE);

@@ -75,18 +75,207 @@ fn kill(target: libc::pid_t, signal: Signal) -> io::Result<()> {
 	if unsafe { libc::kill(target, signal.number()) } == 0 {
 		return Ok(());
 	}
-	let err = io::Error::last_os_error();
-	Err(match err.raw_os_error() {
-		Some(libc::ESRCH) => io::Error::new(
-			io::ErrorKind::NotFound,
-			stencil_i18n::tr!("process.not_found").into_owned(),
-		),
+	Err(refusal(io::Error::last_os_error()))
+}
+
+/// A signalling call's failure as an [`io::ErrorKind`].
+#[cfg(unix)]
+fn refusal(err: io::Error) -> io::Error {
+	match err.raw_os_error() {
+		Some(libc::ESRCH) => not_found(),
 		Some(libc::EPERM) => io::Error::new(
 			io::ErrorKind::PermissionDenied,
 			stencil_i18n::tr!("process.permission").into_owned(),
 		),
 		_ => err,
-	})
+	}
+}
+
+/// No such process (or not the one named: its id now names another).
+#[cfg(any(unix, windows))]
+fn not_found() -> io::Error {
+	io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("process.not_found").into_owned())
+}
+
+/// Process `pid`'s birth: a token of its creation fine enough that no two
+/// processes that held the same id share it, where [`signal_born`] checks
+/// it. Linux: its start in clock ticks after boot (`/proc/<pid>/stat`);
+/// macOS: its start in microseconds since the epoch (`proc_bsdinfo`);
+/// Windows: its creation time in 100 ns ticks. `None` when there is no such
+/// process, it can't be read, or the platform keeps no such token.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn birth(pid: u32) -> Option<u64> {
+	stat_birth(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The unix second `birth` ([`birth`]) falls in: Linux's ticks after boot
+/// counted from the boot time (`btime` in `/proc/stat`). `None` when the
+/// system doesn't say. Seconds tell processes born in different seconds
+/// apart, not two born in the same one.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn birth_secs(birth: u64) -> Option<u64> {
+	static BOOT: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(|| {
+		let stat = std::fs::read_to_string("/proc/stat").ok()?;
+		stat
+			.lines()
+			.find_map(|line| line.strip_prefix("btime "))?
+			.trim()
+			.parse()
+			.ok()
+	});
+	let boot = (*BOOT)?;
+	// SAFETY: plain query.
+	let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
+		.ok()
+		.filter(|&hz| hz > 0)?;
+	Some(boot + birth / hz)
+}
+
+/// `starttime` (field 22) of a `/proc/<pid>/stat` line.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn stat_birth(stat: &str) -> Option<u64> {
+	// The name (field 2) is in parentheses and may hold anything, these
+	// too; field 22 is the 20th after its last.
+	let rest = &stat[stat.rfind(')')? + 1..];
+	rest.split_ascii_whitespace().nth(19)?.parse().ok()
+}
+
+/// Process `pid`'s birth ([`birth`] on Linux): its start in microseconds
+/// since the epoch.
+#[cfg(target_os = "macos")]
+pub fn birth(pid: u32) -> Option<u64> {
+	let info = bsd_info(pid)?;
+	Some(
+		info
+			.pbi_start_tvsec
+			.saturating_mul(1_000_000)
+			.saturating_add(info.pbi_start_tvusec),
+	)
+}
+
+/// The unix second `birth` ([`birth`]) falls in.
+#[cfg(target_os = "macos")]
+pub const fn birth_secs(birth: u64) -> Option<u64> {
+	Some(birth / 1_000_000)
+}
+
+/// The unix second `birth` ([`birth`]) falls in.
+#[cfg(windows)]
+pub const fn birth_secs(birth: u64) -> Option<u64> {
+	/// Seconds from 1601 to 1970.
+	const UNIX_EPOCH: u64 = 11_644_473_600;
+	(birth / 10_000_000).checked_sub(UNIX_EPOCH)
+}
+
+/// Process `pid`'s birth ([`birth`] on Linux): its creation time in 100 ns
+/// ticks since 1601.
+#[cfg(windows)]
+pub fn birth(pid: u32) -> Option<u64> {
+	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+
+	use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+	// SAFETY: opens a query-only handle; checked below.
+	let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+	if process.is_null() {
+		return None;
+	}
+	// SAFETY: a fresh handle nothing else owns.
+	let process = unsafe { OwnedHandle::from_raw_handle(process) };
+	created(process.as_raw_handle())
+}
+
+/// No birth token on this platform.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android", target_os = "macos"))))]
+pub const fn birth(_pid: u32) -> Option<u64> {
+	None
+}
+
+/// No birth token on this platform, so no second of one.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android", target_os = "macos"))))]
+pub const fn birth_secs(_birth: u64) -> Option<u64> {
+	None
+}
+
+/// Sends `signal` to process `pid` only if it is the process born at
+/// `birth` ([`birth`]): one that ended, whose id the system gave another
+/// process since, is left alone.
+///
+/// How firmly depends on the platform:
+/// - Linux 5.3 and later: a pidfd pins the process first, its birth is read
+///   while pinned and the signal goes through that same descriptor, so it
+///   reaches the process checked or none.
+/// - Windows: one handle, opened to query and terminate, is checked for its
+///   creation time and terminated through.
+/// - Older Linux kernels, Android and macOS have no such handle (or it can't be
+///   counted on): the birth is read right before `kill`. Between the two the
+///   process could end and its id go to a new one, which then gets the signal;
+///   that takes the system handing out every other id in between, in the time
+///   of two system calls.
+///
+/// # Errors
+/// [`io::ErrorKind::NotFound`] when there is no such process or it isn't
+/// the one born at `birth`; else as [`signal`].
+#[cfg(target_os = "linux")]
+pub fn signal_born(pid: u32, birth: u64, signal: Signal) -> io::Result<()> {
+	use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+
+	let target = process_id(pid)?;
+	// SAFETY: plain syscall; a new descriptor or -1.
+	let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, target, 0) };
+	if fd < 0 {
+		let err = io::Error::last_os_error();
+		return match err.raw_os_error() {
+			Some(libc::ENOSYS) => checked_kill(pid, birth, signal),
+			_ => Err(refusal(err)),
+		};
+	}
+	let fd = libc::c_int::try_from(fd).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+	// SAFETY: a fresh descriptor nothing else owns.
+	let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+	// The process named `birth` existed before the descriptor was opened:
+	// if the id holds that birth now, the descriptor was opened on it (an id
+	// isn't given again while its process exists, and no later process
+	// shares its birth).
+	if self::birth(pid) != Some(birth) {
+		return Err(not_found());
+	}
+	// SAFETY: plain syscall on a pidfd this function holds; no siginfo.
+	let sent = unsafe {
+		libc::syscall(
+			libc::SYS_pidfd_send_signal,
+			fd.as_raw_fd(),
+			signal.number(),
+			std::ptr::null::<libc::siginfo_t>(),
+			0,
+		)
+	};
+	if sent == 0 {
+		return Ok(());
+	}
+	let error = refusal(io::Error::last_os_error());
+	tracing::warn!(pid, signal = ?signal, error = %error, "cannot signal the process");
+	Err(error)
+}
+
+/// Sends `signal` to process `pid` only if it is the process born at
+/// `birth` ([`signal_born`] on Linux, whose list says how firmly).
+///
+/// # Errors
+/// As [`signal_born`] on Linux.
+#[cfg(all(unix, not(target_os = "linux")))]
+pub fn signal_born(pid: u32, birth: u64, signal: Signal) -> io::Result<()> {
+	checked_kill(pid, birth, signal)
+}
+
+/// [`signal`] right after reading that `pid` is still the process born at
+/// `birth`: the race [`signal_born`] names, where no handle pins it.
+#[cfg(unix)]
+fn checked_kill(pid: u32, birth: u64, signal: Signal) -> io::Result<()> {
+	if self::birth(pid) != Some(birth) {
+		return Err(not_found());
+	}
+	self::signal(pid, signal)
 }
 
 /// Sends `signal` to process `pid`.
@@ -119,11 +308,33 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 /// - Any other OS error the calls report.
 #[cfg(windows)]
 pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
+	terminate(pid, signal, None)
+}
+
+/// Sends `signal` to process `pid` only if it is the process born at
+/// `birth` ([`birth`]): the handle that is checked for its creation time is
+/// the one terminated through, so it reaches the process checked or none.
+///
+/// # Errors
+/// [`io::ErrorKind::NotFound`] when there is no such process or it isn't
+/// the one born at `birth`; else as [`signal`].
+#[cfg(windows)]
+pub fn signal_born(pid: u32, birth: u64, signal: Signal) -> io::Result<()> {
+	terminate(pid, signal, Some(birth))
+}
+
+/// [`signal`] and [`signal_born`]: terminates `pid` through one handle,
+/// first checking its creation time is `birth` when given (asking only the
+/// query access that takes besides terminating).
+#[cfg(windows)]
+fn terminate(pid: u32, signal: Signal, birth: Option<u64>) -> io::Result<()> {
 	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
 	use windows_sys::Win32::{
 		Foundation::ERROR_INVALID_PARAMETER,
-		System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess},
+		System::Threading::{
+			OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+		},
 	};
 
 	if !matches!(signal, Signal::Terminate | Signal::Kill) {
@@ -138,15 +349,17 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 			stencil_i18n::tr!("process.windows_signal").into_owned(),
 		));
 	}
-	// SAFETY: opens a terminate-only handle; checked below.
-	let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+	let access = if birth.is_some() {
+		PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION
+	} else {
+		PROCESS_TERMINATE
+	};
+	// SAFETY: opens a terminate (and query) handle; checked below.
+	let process = unsafe { OpenProcess(access, 0, pid) };
 	if process.is_null() {
 		let err = io::Error::last_os_error();
 		let err = if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
-			io::Error::new(
-				io::ErrorKind::NotFound,
-				stencil_i18n::tr!("process.not_found").into_owned(),
-			)
+			not_found()
 		} else {
 			err
 		};
@@ -155,6 +368,11 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 	}
 	// SAFETY: a fresh handle nothing else owns.
 	let process = unsafe { OwnedHandle::from_raw_handle(process) };
+	if let Some(birth) = birth
+		&& created(process.as_raw_handle()) != Some(birth)
+	{
+		return Err(not_found());
+	}
 	// SAFETY: a live process handle with terminate access.
 	if unsafe { TerminateProcess(process.as_raw_handle(), 1) } != 0 {
 		return Ok(());
@@ -432,6 +650,45 @@ mod tests {
 	use std::process::{Command, Stdio};
 
 	use super::*;
+
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	#[test]
+	fn a_signal_bound_to_a_birth_spares_any_other_process_under_its_id() {
+		let mut child = Command::new("sleep")
+			.arg("30")
+			.stdin(Stdio::null())
+			.spawn()
+			.unwrap();
+		let pid = child.id();
+		let born = birth(pid).expect("a live child has a birth");
+		assert_eq!(birth(pid), Some(born), "the same process, the same birth");
+		// What a confirmed target looks like once its id names another
+		// process: the birth differs.
+		let other = signal_born(pid, born + 1, Signal::Terminate).unwrap_err();
+		assert_eq!(other.kind(), io::ErrorKind::NotFound);
+		assert!(child.try_wait().unwrap().is_none(), "left running");
+		let now = std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.unwrap()
+			.as_secs();
+		let secs = birth_secs(born).expect("a birth's second");
+		assert!(now.abs_diff(secs) <= 2, "born just now: {secs} vs {now}");
+		signal_born(pid, born, Signal::Terminate).expect("the process born then");
+		child.wait().unwrap();
+		// Expired: gone (and reaped), nothing to signal.
+		let gone = signal_born(pid, born, Signal::Terminate).unwrap_err();
+		assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn a_birth_reads_past_a_name_with_spaces_and_parentheses() {
+		assert!(birth(std::process::id()).is_some_and(|own| own > 0));
+		// A name that looks like more fields doesn't shift field 22.
+		let stat = "42 (a) b (c) d) S 1 42 42 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 98765 0";
+		assert_eq!(stat_birth(stat), Some(98765));
+		assert_eq!(stat_birth("42 (cut"), None);
+	}
 
 	#[test]
 	fn reaped_pid_is_not_found() {

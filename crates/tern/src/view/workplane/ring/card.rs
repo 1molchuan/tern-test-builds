@@ -5,104 +5,99 @@
 //! glint and scan lines its place on the ring and its run play on.
 
 use stencil_i18n::tr;
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 
-use super::{Tern, discover::Found};
+use super::discover::Found;
 
-/// The nodes of a card.
+/// A subagent's card handle on its sheet's ring (`section.wp-card`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Card {
 	/// `section.wp-card`, a child of the stage beside the panes.
 	pub root: NodeId,
-	/// `.wp-head .title`.
-	title:    NodeId,
-	/// `.wp-head .time`.
-	time:     NodeId,
-	/// `.wp-ask`: what it was asked.
-	ask:      NodeId,
-	/// `.wp-now`: the tool it runs now.
-	now:      NodeId,
-	/// `.wp-evs`: its latest tool events.
-	events:   NodeId,
-	/// `.wp-foot .act`.
-	act:      NodeId,
-	/// `.wp-foot .n`.
-	n:        NodeId,
 }
 
-/// `tag.class` appended to `parent`, holding `text`.
-fn put(ui: &mut Ui<Tern>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
-	let el = ui.create(tag);
-	for c in class.split_ascii_whitespace() {
-		ui.add_class(el, c);
+/// Retained component driving a subagent ring card's DOM.
+struct RingCard;
+
+impl RetainedComponent for RingCard {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Option<Found>;
+	type State = Option<Found>;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Option<Found>) -> (NodeId, Option<Found>) {
+		let root = doc.create(Tag::Section);
+		doc.append(parent, root);
+		(root, props)
 	}
-	if !text.is_empty() {
-		ui.append_text(el, text);
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Option<Found>, props: Option<Found>) {
+		*state = props;
 	}
-	ui.append(parent, el);
-	el
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Option<Found>) {
+		let live = state.as_ref().is_some_and(Found::live);
+		let failed = state.as_ref().is_some_and(|f| f.status == "failed");
+		ui!(patch doc, root =>
+			<section class="wp-card" class:live={live} class:failed={failed} aria-hidden="true" memo={state.clone()}>
+				<div class="wp-scan t"/>
+				<div class="wp-head">
+					<i class="dot"/>
+					<span class="kind">{tr!("stage.workplane_ring.subagent")}</span>
+					<span class="title">
+						{state.as_ref().map(|f| if f.task.is_empty() { f.name.as_str() } else { f.task.as_str() })}
+					</span>
+					<span class="grow"/>
+					<span class="time">{state.as_ref().and_then(|f| f.ms).map(secs)}</span>
+				</div>
+				<div class="wp-body">
+					<div class="wp-ask">
+						{state.as_ref().map(|f| f.assignment.as_deref().unwrap_or(f.task.as_str()))}
+					</div>
+					<div class="wp-now">
+						if let Some(found) = state.as_ref()
+							&& let Some((tool, intent)) = found.tool.as_ref().filter(|_| live)
+						{
+							<span class="tool">{tool.as_str()}</span>
+							<span class="intent">{intent.as_str()}</span>
+						}
+					</div>
+					<div class="wp-evs">
+						if let Some(found) = state.as_ref() {
+							for (i, (ev_state, tool, target)) in found.events.iter().enumerate(), key = i {
+								<div class={format!("wp-ev {ev_state}")}>
+									<i class="mark"/>
+									<span class="tool">{tool.as_str()}</span>
+									<span class="target">{target.as_str()}</span>
+								</div>
+							}
+						}
+					</div>
+				</div>
+				<div class="wp-foot">
+					<i class="spin"/>
+					<span class="act">{state.as_ref().map(activity)}</span>
+					<span class="n">
+						{state.as_ref().and_then(|f| f.tools).map(|count| tr!("stage.workplane_ring.tools", count = count))}
+					</span>
+				</div>
+				<div class="wp-fog"/>
+				<div class="wp-glint"/>
+				<div class="wp-scan b"/>
+			</section>
+		);
+	}
 }
 
 impl Card {
 	/// Builds a card in `stage`, for now out of sight until its ring places
 	/// it.
-	pub fn mount(ui: &mut Ui<Tern>, stage: NodeId) -> Self {
-		let root = ui.create(Tag::Section);
-		ui.add_class(root, "wp-card");
-		ui.set_attr(root, "aria-hidden", "true");
-		put(ui, root, Tag::Div, "wp-scan t", "");
-		let head = put(ui, root, Tag::Div, "wp-head", "");
-		put(ui, head, Tag::I, "dot", "");
-		put(ui, head, Tag::Span, "kind", &tr!("stage.workplane_ring.subagent"));
-		let title = put(ui, head, Tag::Span, "title", "");
-		put(ui, head, Tag::Span, "grow", "");
-		let time = put(ui, head, Tag::Span, "time", "");
-		let body = put(ui, root, Tag::Div, "wp-body", "");
-		let ask = put(ui, body, Tag::Div, "wp-ask", "");
-		let now = put(ui, body, Tag::Div, "wp-now", "");
-		let events = put(ui, body, Tag::Div, "wp-evs", "");
-		let foot = put(ui, root, Tag::Div, "wp-foot", "");
-		put(ui, foot, Tag::I, "spin", "");
-		let act = put(ui, foot, Tag::Span, "act", "");
-		let n = put(ui, foot, Tag::Span, "n", "");
-		put(ui, root, Tag::Div, "wp-fog", "");
-		put(ui, root, Tag::Div, "wp-glint", "");
-		put(ui, root, Tag::Div, "wp-scan b", "");
-		ui.append(stage, root);
-		Self { root, title, time, ask, now, events, act, n }
+	pub fn mount(ui: &mut Document, stage: NodeId) -> Self {
+		Self { root: ui.mount_component::<RingCard>(stage, None) }
 	}
 
 	/// Shows what `found` says of its subagent.
-	pub fn fill(&self, ui: &mut Ui<Tern>, found: &Found) {
-		let live = found.live();
-		ui.toggle_class(self.root, "live", live);
-		ui.toggle_class(self.root, "failed", found.status == "failed");
-		let title = if found.task.is_empty() {
-			&found.name
-		} else {
-			&found.task
-		};
-		ui.set_text(self.title, title);
-		ui.set_text(self.time, &found.ms.map_or_default(secs));
-		ui.set_text(self.ask, found.assignment.as_deref().unwrap_or(&found.task));
-		ui.clear_children(self.now);
-		if let Some((tool, intent)) = found.tool.as_ref().filter(|_| live) {
-			put(ui, self.now, Tag::Span, "tool", tool);
-			put(ui, self.now, Tag::Span, "intent", intent);
-		}
-		ui.clear_children(self.events);
-		for (state, tool, target) in &found.events {
-			let row = put(ui, self.events, Tag::Div, "wp-ev", "");
-			ui.add_class(row, state);
-			put(ui, row, Tag::I, "mark", "");
-			put(ui, row, Tag::Span, "tool", tool);
-			put(ui, row, Tag::Span, "target", target);
-		}
-		ui.set_text(self.act, &activity(found));
-		let n = found
-			.tools
-			.map_or_default(|count| tr!("stage.workplane_ring.tools", count = count));
-		ui.set_text(self.n, &n);
+	pub fn fill(&self, ui: &mut Document, found: &Found) {
+		ui.patch_component::<RingCard>(self.root, Some(found.clone()));
 	}
 }
 

@@ -587,6 +587,53 @@ fn table_break_breaks_a_long_word_only_short_of_room() {
 }
 
 #[test]
+fn squeezed_table_text_never_outgrows_its_natural_column_under_any_overflow_wrap() {
+	// A table with no room lays its columns out at their min-content, one
+	// with all the room at their max-content. Under every `overflow-wrap`
+	// and wrapping `white-space` (tabs and runs of spaces kept included), a
+	// squeezed cell is never wider than its natural one, and where words
+	// may break its lines fit it.
+	let mut d = doc(
+		"table{border-collapse:collapse}td{padding:0}.wide{width:4000px}.none{width:1px}.bw \
+		 td{overflow-wrap:break-word}.any td{overflow-wrap:anywhere}.pw td{white-space:pre-wrap}",
+	);
+	let texts = [
+		"see folded_work_blocks_mount_as_stubs",
+		"ab\tcdefgh\tij   klm",
+		"x",
+		"path/to/a/file_name.rs, then a little more prose",
+	];
+	for wrap in ["", "bw", "any"] {
+		for space in ["", "pw"] {
+			let class = |room: &str| {
+				[room, wrap, space]
+					.into_iter()
+					.filter(|c| !c.is_empty())
+					.collect::<Vec<_>>()
+					.join(" ")
+			};
+			let natural = table_row(&mut d, &class("wide"), &texts);
+			let squeezed = table_row(&mut d, &class("none"), &texts);
+			d.flush();
+			for (&n, &s) in natural.iter().zip(&squeezed) {
+				let (max, min) = (rect(&d, n).w, rect(&d, s).w);
+				assert!(min <= max + 0.05, "{wrap} {space}: min-content {min} over max-content {max}");
+				let widest = d.node(s).layout.inline.as_ref().map_or(0.0, |i| {
+					i.paragraph
+						.lines
+						.iter()
+						.map(|l| l.width)
+						.fold(0.0, f32::max)
+				});
+				if !wrap.is_empty() {
+					assert!(widest <= min + 0.05, "{wrap} {space}: a line {widest} overflows {min}");
+				}
+			}
+		}
+	}
+}
+
+#[test]
 fn table_floor_keeps_prose_columns_readable_and_overflows_short_of_room() {
 	// `-stencil-table-floor: 50%`: short of room each prose column keeps half
 	// the container and the table overflows it, where auto layout squeezes
@@ -1327,7 +1374,7 @@ fn centered_anonymous_grid_item_aligns_text_in_its_own_width() {
 	d.flush();
 	let text = d.node(k).children[0];
 	let k = rect(&d, k);
-	let r = d.rect(text);
+	let r = d.rect(text).raw();
 	let center = r.center().x;
 	assert!((center - k.center().x).abs() < 0.1, "text centered: {r:?} in {k:?}");
 }
@@ -1471,7 +1518,7 @@ fn identical_rebuilt_text_publishes_its_new_nodes() {
 	let span = el(&mut d, p, Tag::Span, "");
 	let old = d.append_text(span, "2% of 1M");
 	d.flush();
-	d.clear_children(span);
+	d.remove(old);
 	let new = d.append_text(span, "2% of 1M");
 	d.flush();
 	assert!(!d.contains(old));
@@ -1527,10 +1574,30 @@ fn chat(messages: usize) -> (Document, NodeId) {
 /// Redraws the composer's text flow with `text` and a caret after it, as a
 /// surface editor does on each keystroke.
 fn type_into(d: &mut Document, flow: NodeId, text: &str) {
-	d.clear_children(flow);
-	let run = el(d, flow, Tag::Span, "run");
-	d.append_text(run, text);
-	el(d, flow, Tag::Span, "caret");
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct Slot(u64, u8);
+	struct Gen(u64);
+	let generation = if let Some(g) = d.state_mut::<Gen>(flow) {
+		g.0 = g.0.wrapping_add(1);
+		g.0
+	} else {
+		d.set_state(flow, Gen(1));
+		1
+	};
+	d.reconcile_children(
+		flow,
+		[(flow, Slot(generation, 0), 0u8), (flow, Slot(generation, 1), 1u8)],
+		|doc, parent, _, &slot| {
+			if slot == 0 {
+				let run = el(doc, parent, Tag::Span, "run");
+				doc.append_text(run, text);
+				run
+			} else {
+				el(doc, parent, Tag::Span, "caret")
+			}
+		},
+		|_, _, _, _| {},
+	);
 }
 
 #[test]
@@ -2290,7 +2357,7 @@ fn scroll_into_view_within_leaves_the_scrollers_around_its_root() {
 fn revealed_contents_paint_and_hit_test_again() {
 	let (mut d, s, _, children) = skippable_list(100, "");
 	let hit = |d: &Document, el: NodeId| {
-		let r = d.rect_now(el);
+		let r = d.rect_now(el).raw();
 		crate::paint::hit_test(d, r.x + 1.0, r.y + 1.0)
 	};
 	assert_eq!(hit(&d, children[0]), Some(children[0]));
@@ -2757,12 +2824,12 @@ fn a_max_height_scroller_contributes_its_clamped_height_to_an_auto_height_column
 	let (plain, plain_list) = card(&mut d);
 	el(&mut d, plain_list, Tag::Div, "t");
 	let (virt, virt_list) = card(&mut d);
-	d.set_uniform_items(virt_list, 180, 44.0);
+	d.set_uniform_items(virt_list, crate::ItemSelection::Mount, 180, 44.0);
 	// In flow the column's height is its max-content size: the scroller
 	// contributes its clamped flex base size there too.
 	let (flow, flow_list) = card(&mut d);
 	d.add_class(flow, "flow");
-	d.set_uniform_items(flow_list, 180, 44.0);
+	d.set_uniform_items(flow_list, crate::ItemSelection::Mount, 180, 44.0);
 	// As an item of a row that keeps its items' heights, the column is sized
 	// against definite space: the same contribution.
 	let row = el(&mut d, body, Tag::Div, "row");

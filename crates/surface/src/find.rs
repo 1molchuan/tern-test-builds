@@ -39,9 +39,9 @@
 use std::ops::Range;
 
 use regex::{Regex, RegexBuilder};
-use stencil_term::Node;
+use stencil_term::{Node, surface::EpochId};
 use stencil_ui::{
-	HasUi, InlineStyle, NodeId, NodeKind, Tag, TextPos, Ui,
+	Document, InlineStyle, NodeId, NodeKind, Tag, TextPos,
 	css::{Keyword, Length, Property},
 	gfx,
 };
@@ -122,7 +122,7 @@ pub struct Found {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct OpenAt {
-	doc:       u64,
+	doc:       EpochId,
 	folds:     u64,
 	structure: u64,
 }
@@ -131,7 +131,7 @@ struct OpenAt {
 #[derive(Clone, Copy, PartialEq)]
 struct Drawn {
 	el:      NodeId,
-	subtree: u64,
+	subtree: Option<EpochId>,
 	rect:    gfx::Rect,
 	glyphs:  Option<MatchGlyphs>,
 }
@@ -148,7 +148,7 @@ struct MatchGlyphs {
 impl Found {
 	/// Takes its marks off: the ring and the overlay; true when either was
 	/// shown.
-	fn unmark<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	fn unmark(&mut self, ui: &mut Document) -> bool {
 		let ringed = self.ringed.take().filter(|&el| ui.contains(el));
 		if let Some(el) = ringed {
 			ui.remove_class(el, "sf-hit");
@@ -163,7 +163,7 @@ impl Found {
 
 /// Shows `hit` as the current match (`None` clears it): it is opened and
 /// marked by the next [`fit`]s. The same match again changes nothing.
-pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) {
+pub(crate) fn set(ui: &mut Document, st: &mut State, hit: Option<Hit>) {
 	if st.scrolling.hit.as_ref().map(|f| &f.hit) == hit.as_ref() {
 		return;
 	}
@@ -193,20 +193,20 @@ pub(crate) fn offset(st: &State) -> Option<(f32, f32)> {
 }
 
 /// The current match's viewport rect.
-pub(crate) fn rect<A: 'static>(ui: &mut Ui<A>, st: &State) -> Option<gfx::Rect> {
+pub(crate) fn rect(ui: &mut Document, st: &State) -> Option<gfx::Rect> {
 	let r = bounds(&st.scrolling.hit.as_ref()?.boxes)?;
-	let main = ui.rect(st.regions[0]);
+	let main = ui.rect(st.regions[0]).raw();
 	Some(r + main.origin())
 }
 
 /// Opens what hides the current match, else marks and measures it (see the
 /// module docs); true when the DOM changed. The end of [`crate::View::fit`].
-pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 	let Some(mut found) = cx.st.scrolling.hit.take() else {
 		return false;
 	};
 	let at = OpenAt {
-		doc:       cx.doc().version(),
+		doc:       cx.doc().epoch(),
 		folds:     cx.st.transcript.fold_index.revision(),
 		structure: cx.ui.structure_generation(),
 	};
@@ -228,7 +228,7 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Opens the collapsed nodes above the match (a thought chain's follower
 /// by its lead), the folded work run its block is in and the folded step of
 /// a thought's rail it is on, each once per match; true when any opened.
-fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found, stamp: OpenAt) -> bool {
+fn open(cx: &mut Cx<'_>, found: &mut Found, stamp: OpenAt) -> bool {
 	let doc = cx.doc();
 	let mut opened = false;
 	let mut block = found.hit.id.as_str();
@@ -281,7 +281,7 @@ fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found, stamp: OpenAt) -> bool 
 
 /// Finds the match in its drawn node and marks it, when the node or its
 /// place changed since it was last measured; true when the DOM changed.
-fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
+fn mark(cx: &mut Cx<'_>, found: &mut Found) -> bool {
 	let main = cx.st.regions[0];
 	let Some((el, subtree)) = cx
 		.st
@@ -304,7 +304,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		let target = match mounted.kind {
 			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth),
 			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
-			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth),
+			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, node, &mounted, query, *nth),
 			stencil_term::Kind::Kv | stencil_term::Kind::Table | stencil_term::Kind::Tree => {
 				kinds::data::reveal_hit(cx, node, &mounted, query, *nth)
 			},
@@ -313,7 +313,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		cx.st.nodes.insert(found.hit.id.clone(), mounted);
 		target
 	});
-	let origin = cx.ui.rect(main).origin();
+	let origin = cx.ui.rect(main).raw().origin();
 	let local = |b: gfx::Rect| b - origin;
 	let prepared = match prepared {
 		Some(Ok(target)) => Some(target),
@@ -327,7 +327,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		},
 		None => None,
 	};
-	let r = cx.ui.rect(el);
+	let r = cx.ui.rect(el).raw();
 	let drawn = Drawn {
 		el,
 		subtree,
@@ -366,7 +366,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 
 /// Puts one `div.sf-find-mark` over each of the match's boxes, in the
 /// overlay at `main`'s origin.
-fn draw<A: 'static>(ui: &mut Ui<A>, main: NodeId, found: &mut Found) {
+fn draw(ui: &mut Document, main: NodeId, found: &mut Found) {
 	let layer = *found.layer.get_or_insert_with(|| {
 		let el = ui.create(Tag::Div);
 		ui.add_class(el, "sf-deco");
@@ -404,7 +404,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, main: NodeId, found: &mut Found) {
 /// The viewport boxes of the lines occurrence `nth` of `query` takes in
 /// element `el`'s own drawn text ([`drawn_text`]), its last one when the
 /// text holds fewer; empty when it holds none.
-fn occurrence<A: 'static>(ui: &Ui<A>, el: NodeId, query: &Query, nth: usize) -> Vec<gfx::Rect> {
+fn occurrence(ui: &Document, el: NodeId, query: &Query, nth: usize) -> Vec<gfx::Rect> {
 	let (text, runs) = drawn_text(ui, el);
 	let Some(found) = query.find_in(&text).take(nth.saturating_add(1)).last() else {
 		return Vec::new();
@@ -416,7 +416,7 @@ fn occurrence<A: 'static>(ui: &Ui<A>, el: NodeId, query: &Query, nth: usize) -> 
 			.partition_point(|&(start, ..)| if end { start < at } else { start <= at })
 			.saturating_sub(1);
 		let (start, node, len) = runs[i];
-		TextPos::new(node, at.saturating_sub(start).min(len))
+		TextPos::new(ui, node, at.saturating_sub(start).min(len))
 	};
 	ui.text_rects(pos(found.start, false), pos(found.end, true))
 		.into_vec()
@@ -425,8 +425,9 @@ fn occurrence<A: 'static>(ui: &Ui<A>, el: NodeId, query: &Query, nth: usize) -> 
 /// Element `el`'s own drawn text, with each text node's (start, node, byte
 /// length) in it: its text nodes in order, a line break around every
 /// element that is not inline, leaving out undisplayed elements, the
-/// elements of other surface nodes (`data-id`) and the view's `.sf-deco`s.
-fn drawn_text<A: 'static>(ui: &Ui<A>, el: NodeId) -> (String, Vec<(usize, NodeId, usize)>) {
+/// elements of other surface nodes (`data-id`) and the view's decorations
+/// projected before a child ([`stencil_ui::Document::projected_owner`]).
+fn drawn_text(ui: &Document, el: NodeId) -> (String, Vec<(usize, NodeId, usize)>) {
 	/// Ends the line, unless the text is empty or ends one already.
 	fn brk(text: &mut String) {
 		if !text.is_empty() && !text.ends_with('\n') {
@@ -453,7 +454,8 @@ fn drawn_text<A: 'static>(ui: &Ui<A>, el: NodeId) -> (String, Vec<(usize, NodeId
 			},
 			NodeKind::Element(_) => {
 				let style = &node.style().computed;
-				let other = n != el && (ui.attr(n, "data-id").is_some() || ui.has_class(n, "sf-deco"));
+				let other =
+					n != el && (ui.attr(n, "data-id").is_some() || ui.projected_owner(n).is_some());
 				if other || style.is(Property::Display, Keyword::None) {
 					continue;
 				}

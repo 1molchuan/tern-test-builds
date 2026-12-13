@@ -98,7 +98,7 @@ fn background_capture_transfers_premultiplied_pixels_but_not_across_devices() {
 		.spawn(move || {
 			let lane = producer.background();
 			let mut worker = Renderer::with_atlas_geometry(&lane, geometry);
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fill(Rect::new(0.0, 0.0, 4.0, 8.0), Radii::ZERO, &Paint::Solid(RED.with_alpha(0.5)));
 			std::array::from_fn(|_| {
 				let image = worker
@@ -114,7 +114,7 @@ fn background_capture_transfers_premultiplied_pixels_but_not_across_devices() {
 	let lease = receiver
 		.adopt_image(&gpu, local)
 		.expect("same logical device");
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.image(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, lease.id(), 1.0, Sampling::Nearest);
 	let pixels = receiver
 		.render_to_premul_rgba(&gpu, &scene, &mut Blocks, [8, 8], 1.0, Rgba::TRANSPARENT)
@@ -152,7 +152,7 @@ fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 		}
 	}
 	let gpu = Gpu::new().expect("GPU device");
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.glyphs(
 		&[GlyphInstance { key: GlyphKey(0), x: 1.0, y: 2.0 }, GlyphInstance {
 			key: GlyphKey(1),
@@ -181,7 +181,7 @@ const RED: Rgba = Rgba::new(1.0, 0.0, 0.0, 1.0);
 
 #[test]
 fn vector_layer_density_keeps_glyph_source_metrics() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 20.0, 20.0));
 	layer.transform = Mat4::from_scale(Vec3::new(4.0, 4.0, 1.0));
 	layer.raster_scale = Some(2.0);
@@ -201,12 +201,12 @@ fn retained_path_preserves_fractional_clip_coverage() {
 	let clip = Rect::new(10.75, 0.0, 10.0, 32.0);
 	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);
 	let path = PathBuilder::from_rect(Rect::new(0.0, 0.0, 32.0, 32.0)).unwrap();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_clip(clip, Radii::ZERO);
 	scene.fill_path(&path, FillRule::NonZero, stencil_math::Affine2::IDENTITY, &Paint::Solid(RED));
 	scene.pop_clip();
 	let actual = render(&scene, 32, 32, Rgba::WHITE);
-	let mut reference = Scene::new();
+	let mut reference = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	reference.push_clip(clip, Radii::ZERO);
 	reference.fill(bounds, Radii::ZERO, &Paint::Solid(RED));
 	reference.pop_clip();
@@ -226,7 +226,7 @@ fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
 	builder.push_circle(16.0, 16.0, 12.0);
 	let circle = builder.finish().unwrap();
 	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_path_clip(&circle, FillRule::NonZero, stencil_math::Affine2::IDENTITY);
 	scene.push_clip(Rect::new(0.0, 0.0, 24.0, 32.0), Radii::ZERO);
 	scene.fill(bounds, Radii::ZERO, &Paint::Solid(RED));
@@ -276,7 +276,7 @@ fn layer_clips_blur_output_without_clipping_its_input() {
 		let mut layer = Layer::new(extent);
 		layer.output_clip = Some(clip);
 		layer.filters.push(Filter::Blur(6.0));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_layer(layer);
 		// The source lies entirely outside the clip. Its blur must cross in,
 		// but every output sample outside the clip must be cut away.
@@ -302,7 +302,7 @@ fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
 		(16.0, true, true),
 		(0.0, false, false),
 	] {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		if prefix {
 			if clipped_prefix {
 				scene.push_clip(Rect::new(0.0, 0.0, 2.0, 2.0), Radii::ZERO);
@@ -348,7 +348,7 @@ fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
 fn pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes() {
 	let gpu = Gpu::new().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_clip(Rect::new(0.0, 0.0, 16.0, 12.0), Radii::ZERO);
 	let rect = Rect::new(2.0, 2.0, 4.0, 4.0);
 	let mut layer = Layer::new(rect);
@@ -378,7 +378,7 @@ fn long_edges_keep_winding_when_zoomed_far_beyond_the_viewport() {
 	builder.line_to(Vec2::new(128.0, -128.0));
 	builder.close();
 	let path = builder.finish().unwrap();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill_path(
 		&path,
 		FillRule::NonZero,
@@ -403,7 +403,7 @@ fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
 		let transform = stencil_math::Affine2::from_scale(stencil_math::Vec2::splat(zoom));
 		let size = (64.0 * zoom) as u32;
 		for rule in [FillRule::NonZero, FillRule::EvenOdd] {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.push_clip(Rect::new(0.0, 0.0, size as f32, 48.0 * zoom), Radii::ZERO);
 			scene.push_path_clip(&clip, FillRule::NonZero, transform);
 			scene.fill_path(&path, rule, transform, &Paint::Solid(RED));
@@ -443,7 +443,7 @@ fn zoomed_layer_rasterizes_retained_curve_at_final_scale() {
 	let mut b = PathBuilder::new();
 	b.push_circle(4.0, 4.0, 3.0);
 	let path = b.finish().unwrap();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 8.0, 8.0));
 	layer.transform = Mat4::from_scale(Vec3::new(16.0, 16.0, 1.0));
 	// Old callers' density hints must not impose the old 4x quality ceiling.
@@ -474,7 +474,7 @@ fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 		GradientGeometry::Linear { start: Vec2::new(10.0, 0.0), end: Vec2::new(30.0, 0.0) },
 		[Stop { offset: 0.0, color: Rgba::BLACK }, Stop { offset: 1.0, color: Rgba::WHITE }],
 	));
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill_path(&path, FillRule::NonZero, transform, &paint);
 	let mut builder = PathBuilder::new();
 	builder.move_to(Vec2::new(10.0, 40.0));
@@ -507,7 +507,7 @@ fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 
 #[test]
 fn opaque_rect_covers_exactly_its_pixels() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(2.0, 2.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(RED));
 	let img = render(&scene, 20, 20, Rgba::WHITE);
 	assert_eq!(img.pixel(2, 2), Rgba8([255, 0, 0, 255]));
@@ -518,7 +518,7 @@ fn opaque_rect_covers_exactly_its_pixels() {
 
 #[test]
 fn outer_shadow_darkens_outside_but_not_inside_the_box() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let shadow = Shadow {
 		offset: Vec2::new(0.0, 0.0),
 		blur:   8.0,
@@ -568,7 +568,7 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 		s.ring(rect.outset(-7.0), Radii::all(9.0), 1.25, &Paint::Solid(RED.with_alpha(0.5)));
 	};
 	let scene = |tiled| {
-		let mut s = Scene::new();
+		let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		s.push_clip(Rect::new(-1.5, -3.25, 115.0, 85.0), Radii::all(40.0));
 		if tiled {
 			// Only 16x16 device pixels visible per draw, so the planner
@@ -602,7 +602,7 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 
 #[test]
 fn inset_hairline_shadow_draws_one_pixel_inside() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let shadow =
 		Shadow { offset: Vec2::new(0.0, 0.0), blur: 0.0, spread: 1.0, color: RED, inset: true };
 	scene.shadow(Rect::new(4.0, 4.0, 12.0, 12.0), Radii::ZERO, &shadow);
@@ -615,7 +615,7 @@ fn inset_hairline_shadow_draws_one_pixel_inside() {
 #[test]
 fn neutral_filters_keep_group_coverage_under_a_fractional_clip() {
 	let rect = Rect::new(0.0, 0.0, 32.0, 24.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_clip(Rect::new(4.25, 0.0, 20.0, 24.0), Radii::ZERO);
 	scene.push_layer(Layer { filters: vec![Filter::Opacity(1.0)], ..Layer::new(rect) });
 	for color in [Rgba::WHITE, RED] {
@@ -632,7 +632,7 @@ fn neutral_filters_keep_group_coverage_under_a_fractional_clip() {
 
 #[test]
 fn half_opacity_layer_halves_alpha() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 16.0, 16.0));
 	layer.opacity = 0.5;
 	scene.push_layer(layer);
@@ -646,7 +646,7 @@ fn half_opacity_layer_halves_alpha() {
 
 #[test]
 fn glyphs_land_at_pen_origin_minus_bearing() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.glyphs(&[GlyphInstance { key: GlyphKey(7), x: 5.0, y: 10.0 }], &Paint::Solid(Rgba::BLACK));
 	let img = render(&scene, 20, 20, Rgba::WHITE);
 	assert_eq!(img.pixel(5, 7), Rgba8([0, 0, 0, 255]));
@@ -660,7 +660,7 @@ fn glyph_runs_keep_clips_and_damage_when_visible_glyphs_change() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let scene = |x: f32| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_clip(Rect::new(4.0, 0.0, 8.0, 16.0), Radii::ZERO);
 		scene.glyphs(
 			&[
@@ -702,7 +702,7 @@ fn glyph_runs_keep_clips_and_damage_when_visible_glyphs_change() {
 /// take one of those slots while planned passes still reference it.
 fn layered_scene() -> Scene {
 	let blue = Rgba::new(0.0, 0.0, 1.0, 1.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(0.0, 0.0, 30.0, 30.0), Radii::ZERO, &Paint::Solid(blue));
 	let glass_rect = Rect::new(0.0, 0.0, 30.0, 30.0);
 	let mut glass = Layer::new(glass_rect);
@@ -755,7 +755,7 @@ fn cached_layer_after_filter_chains_keeps_every_pass_target() {
 /// A 2 px black line under a fully transparent layer that blurs its
 /// backdrop, the line inside `depth` nested transform-only layers.
 fn see_through_scene(depth: usize) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 200.0, 200.0),
 		Radii::ZERO,
@@ -800,7 +800,7 @@ fn backdrop_filter_sees_through_transform_only_layers() {
 #[test]
 fn translucent_backdrop_replaces_the_unfiltered_content_under_it() {
 	let scene = |opacity: f32| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(95.0, 0.0, 2.0, 200.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 		let shape = Rect::new(50.0, 50.0, 100.0, 100.0);
 		let mut glass = Layer::new(shape);
@@ -859,7 +859,7 @@ fn atlas_eviction_never_shows_stale_glyphs() {
 			11, 3, 8, 2, 9, 1, 10, 0,
 		]];
 	for (f, keys) in frames.iter().enumerate() {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let glyphs: Vec<GlyphInstance> = keys
 			.iter()
 			.enumerate()
@@ -915,7 +915,7 @@ fn glyphs_without_room_draw_from_the_next_frame() {
 			&[(0, 0), (4, 1), (8, 2), (9, 3), (10, 4), (11, 5)],
 		];
 		for (f, row) in warmup.iter().enumerate() {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.glyphs(&slotted(row, 2), &Paint::Solid(Rgba::BLACK));
 			renderer.render_to_image(&gpu, &scene, &mut Patterns(0), 70, 10, 1.0, Rgba::WHITE);
 			assert!(!renderer.missing_glyphs(), "warmup frame {f}: every glyph has room");
@@ -923,7 +923,7 @@ fn glyphs_without_room_draw_from_the_next_frame() {
 		// 0, 4 and 8 pin every page before 12, drawn second, needs room.
 		let row = [(0, 0), (4, 2), (8, 3), (12, 1)];
 		for f in 0..4 {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			if layered {
 				let mut layer = Layer::new(Rect::new(0.0, 0.0, 70.0, 10.0));
 				layer.transform = Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
@@ -965,7 +965,7 @@ fn zoom_animations_never_leave_text_missing() {
 		// The block's text at this frame's zoom step.
 		let step = f.min(settled) + 1;
 		let zoomed: Vec<u64> = (0..3).map(|i| step * 100 + i).collect();
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let row: Vec<(u64, u32)> = text.iter().zip(0..).map(|(&k, slot)| (k, slot)).collect();
 		scene.glyphs(&slotted(&row, 2), &Paint::Solid(Rgba::BLACK));
 		let mut layer = Layer::new(Rect::new(0.0, 10.0, 70.0, 10.0));
@@ -1006,7 +1006,7 @@ fn reset_caches_starts_a_new_key_space() {
 	let mut renderer = Renderer::new(&gpu);
 	let keys = [0, 1, 2];
 	let scene_for = |shade: Rgba| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let glyphs: Vec<GlyphInstance> = keys
 			.iter()
 			.enumerate()
@@ -1063,7 +1063,7 @@ fn max_diff(a: &Image, b: &Image, x0: u32, x1: u32, y0: u32, y1: u32) -> u8 {
 #[test]
 fn scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render() {
 	// scale(0.5) with a matching raster scale: 1 px bars on screen stay crisp.
-	let mut layered = Scene::new();
+	let mut layered = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 64.0, 16.0));
 	layer.transform =
 		Mat4::from_translation(Vec3::new(8.0, 2.0, 0.0)) * Mat4::from_scale(Vec3::new(0.5, 0.5, 1.0));
@@ -1071,7 +1071,7 @@ fn scaled_layer_rasterized_at_its_screen_scale_matches_a_direct_render() {
 	layered.push_layer(layer);
 	bars(&mut layered, Rect::new(0.0, 0.0, 64.0, 16.0), 4.0, 2.0);
 	layered.pop_layer();
-	let mut direct = Scene::new();
+	let mut direct = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	bars(&mut direct, Rect::new(8.0, 2.0, 32.0, 8.0), 2.0, 1.0);
 	let a = render(&layered, 48, 12, Rgba::WHITE);
 	let b = render(&direct, 48, 12, Rgba::WHITE);
@@ -1085,14 +1085,14 @@ fn perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_r
 	p.z_axis.w = -1.0 / 1000.0;
 	let m = p * Mat4::from_translation(Vec3::new(0.0, 0.0, 500.0));
 	let bounds = Rect::new(0.0, 0.0, 24.0, 8.0);
-	let mut layered = Scene::new();
+	let mut layered = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(bounds);
 	layer.transform = m;
 	layer.raster_scale = Some(stencil_gfx::transform_scale(&m, &bounds));
 	layered.push_layer(layer);
 	bars(&mut layered, bounds, 2.0, 1.0);
 	layered.pop_layer();
-	let mut direct = Scene::new();
+	let mut direct = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	bars(&mut direct, Rect::new(0.0, 0.0, 48.0, 16.0), 4.0, 2.0);
 	let a = render(&layered, 48, 16, Rgba::WHITE);
 	let b = render(&direct, 48, 16, Rgba::WHITE);
@@ -1103,7 +1103,7 @@ fn perspective_magnified_layer_rasterized_at_its_screen_scale_matches_a_direct_r
 fn minified_layer_is_box_filtered_not_aliased() {
 	// A 1-in-4 bar pattern shrunk 4x from a full-resolution raster averages to
 	// 25% ink; point-sampling bilinear taps would land between bars (white).
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 128.0, 32.0));
 	layer.transform = Mat4::from_scale(Vec3::new(0.25, 0.25, 1.0));
 	scene.push_layer(layer);
@@ -1120,7 +1120,7 @@ fn minified_layer_is_box_filtered_not_aliased() {
 
 #[test]
 fn axis_aligned_layers_snap_to_device_pixels() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 4.0, 4.0));
 	layer.transform = Mat4::from_translation(Vec3::new(10.3, 2.6, 0.0));
 	scene.push_layer(layer);
@@ -1145,7 +1145,7 @@ fn raster_offset_aligns_texels_with_the_screen_pixel_grid() {
 	// Screen translation (10.3, 2.6) at scale 1: the producer passes the
 	// fractional part as the raster offset and snaps its content to the
 	// shifted grid (x = n - 0.3, y = n - 0.6), which lands on whole pixels.
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(-1.0, -1.0, 6.0, 6.0));
 	layer.transform = Mat4::from_translation(Vec3::new(10.3, 2.6, 0.0));
 	layer.raster_offset = Some(Vec2::new(0.3, 0.6));
@@ -1169,7 +1169,7 @@ fn raster_offset_aligns_texels_with_the_screen_pixel_grid() {
 /// A white page with a colored block under a blurred glass pane and another
 /// block elsewhere.
 fn glass_scene(under: Rgba, elsewhere_x: f32) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(0.0, 0.0, 200.0, 60.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	scene.fill(Rect::new(20.0, 20.0, 20.0, 20.0), Radii::ZERO, &Paint::Solid(under));
 	scene.fill(Rect::new(elsewhere_x, 20.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
@@ -1224,7 +1224,7 @@ fn backdrop_over_a_changed_clear_color_matches_a_fresh_render() {
 	// The pane blurs the bare clear color, a block aside; the scene stays the
 	// same while the clear color keeps its red and alpha but turns blue.
 	let pane = Rect::new(10.0, 10.0, 40.0, 40.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(20.0, 20.0, 10.0, 10.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 	let mut glass = Layer::new(pane);
 	glass.backdrop = vec![Filter::Blur(3.0)];
@@ -1257,7 +1257,7 @@ fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
 			sigma:  3.0,
 			color:  Rgba::BLACK,
 		}];
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_layer(layer);
 		scene.fill(pane, Radii::all(12.0), &Paint::Solid(RED));
 		scene.shadow(pane, Radii::all(12.0), &Shadow {
@@ -1284,7 +1284,7 @@ fn partial_redraw_of_moving_content_matches_full_renders() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	for x in [66.0, 89.5, 113.0] {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 300.0, 200.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		// A translucent layer overlapping the mover: partial redraw must blend
 		// it exactly once over fresh pixels.
@@ -1315,7 +1315,7 @@ enum Groups {
 /// a nested layer) and text, its content moved up by `scroll` px.
 fn scrolled_scene(scroll: f32, groups: Groups) -> Scene {
 	let rastered = groups == Groups::Rastered;
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(0.0, 0.0, 220.0, 160.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	let area = Rect::new(10.0, 10.0, 200.0, 140.0);
 	let mut pane = Layer::new(area);
@@ -1418,7 +1418,7 @@ fn scrolled_layers_drawn_into_their_parent_match_fresh_renders() {
 /// and other content at every scroll. `offset` is the layer's raster
 /// translation ([`Layer::raster_offset`]).
 fn list_scene(scroll: f32, offset: Option<Vec2>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(0.0, 0.0, 220.0, 160.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	let mut list = Layer::new(Rect::new(10.0, 10.0 + scroll, 200.0, 140.0));
 	list.transform = Mat4::from_translation(Vec3::new(0.0, -scroll, 0.0));
@@ -1500,7 +1500,7 @@ fn far_scene(far: f32) -> Scene {
 		]))
 	};
 	let across = gradient(Vec2::new(0.0, far), Vec2::new(64.0, far + 64.0));
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, far, 64.0, 64.0));
 	layer.transform = Mat4::from_translation(Vec3::new(0.0, -far, 0.0));
 	layer.raster_scale = Some(3.0);
@@ -1567,7 +1567,7 @@ fn renderer_with(gpu: &Gpu, antialias: bool, msaa: u32) -> Renderer {
 
 /// A red disc of radius 20 centered in a 60 px square on white.
 fn disc() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(10.3, 10.3, 40.0, 40.0), Radii::all(20.0), &Paint::Solid(RED));
 	scene
 }
@@ -1661,7 +1661,7 @@ fn css_blend_modes_composite_against_all_backdrop_alphas() {
 	let bg = [0.25_f32, 0.5, 0.75];
 	let cases = [(1.0_f32, 1.0_f32), (0.6, 0.4), (0.6, 0.0), (0.0, 0.4)];
 	let size = [cases.len() as u32 * 12, modes.len() as u32 * 12];
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for (row, &(mode, _)) in modes.iter().enumerate() {
 		let area = Rect::new(0.0, row as f32 * 12.0, size[0] as f32, 12.0);
 		let cell = |i| Rect::new(i as f32 * 12.0, area.y, 12.0, 12.0);
@@ -1708,7 +1708,7 @@ fn css_blend_modes_composite_against_all_backdrop_alphas() {
 
 #[test]
 fn a_nested_backdrop_filter_sees_the_blended_surface() {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(0.0, 0.0, 40.0, 20.0);
 	let mut group = Layer::new(bounds);
 	group.transform = Mat4::from_translation(Vec3::new(8.0, 6.0, 0.0));
@@ -1760,7 +1760,7 @@ fn a_retained_fragment_updates_the_backdrop_under_a_blend() {
 	let id = FragmentId::next();
 	for (version, color, expected) in [(1, RED, [0, 0, 0, 255]), (2, Rgba::WHITE, [0, 0, 255, 255])]
 	{
-		let mut source = Scene::new();
+		let mut source = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		source.fill(
 			Rect::from_origin_size(Vec2::ZERO, paint.size()),
 			Radii::ZERO,
@@ -1768,7 +1768,7 @@ fn a_retained_fragment_updates_the_backdrop_under_a_blend() {
 		);
 		let fragment =
 			Arc::new(Fragment { id, version, size: paint.size(), origin: Vec2::ZERO, scene: source });
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fragment(paint, &fragment);
 		let mut layer = Layer::new(Rect::new(32.0, 0.0, 120.0, 48.0));
 		layer.blend = BlendMode::Multiply;
@@ -1826,7 +1826,7 @@ fn frosted_scene(panes: &[usize], through: bool, tint: Rgba) -> Scene {
 		Rect::new(150.0, 70.0, 70.0, 45.0),
 		Rect::new(0.0, 90.0, 40.0, 30.0),
 	];
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::new(0.0, 0.0, 240.0, 120.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	if through {
 		let mut camera = Layer::new(Rect::new(-20.0, -20.0, 280.0, 160.0));
@@ -1923,7 +1923,7 @@ fn backdrop_only_panes_do_not_rasterize_a_transparent_foreground() {
 		(Rgba::WHITE, Rgba::TRANSPARENT, 0, 0),
 		(RED, Rgba::TRANSPARENT, 3, 19),
 	] {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 250.0, 160.0), Radii::ZERO, &Paint::Solid(color));
 		let mut expected = scene.clone();
 		for i in 0..19 {
@@ -1959,7 +1959,7 @@ fn blank_layers_can_still_erase_or_generate_pixels() {
 	let rect = Rect::new(4.0, 4.0, 8.0, 8.0);
 	let mut layer = Layer::new(rect);
 	layer.blend = BlendMode::DestinationIn;
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_layer(layer);
 	scene.pop_layer();
 	let erased = render(&scene, 16, 16, Rgba::WHITE);
@@ -1970,7 +1970,7 @@ fn blank_layers_can_still_erase_or_generate_pixels() {
 	layer.filters = vec![Filter::ColorMatrix([[0.0, 0.0, 0.0, 0.0, 1.0], [0.0; 5], [0.0; 5], [
 		0.0, 0.0, 0.0, 0.0, 1.0,
 	]])];
-	scene.clear();
+	scene.clear(stencil_color::Rgba8::TRANSPARENT);
 	scene.push_layer(layer);
 	scene.pop_layer();
 	let tinted = render(&scene, 16, 16, Rgba::WHITE);
@@ -2016,7 +2016,7 @@ fn quad_image(gpu: &Gpu, renderer: &mut Renderer) -> ImageId {
 }
 
 fn magnified(image: ImageId, sampling: Sampling) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.image(Rect::new(0.0, 0.0, 20.0, 20.0), Radii::ZERO, image, 1.0, sampling);
 	scene
 }
@@ -2089,7 +2089,7 @@ fn mildly_minified_images_sample_the_original_level() {
 	// One-texel stripes are flat gray in the half-size level. Below 2x
 	// minification they still show.
 	let image = renderer.upload_mipmapped_image(&gpu, &striped(8, |x| x % 2 == 1));
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.image(Rect::new(0.0, 0.0, 5.0, 5.0), Radii::ZERO, image, 1.0, Sampling::HighQuality);
 	let drawn = renderer.render_to_image(&gpu, &scene, &mut Blocks, 5, 5, 1.0, Rgba::BLACK);
 	let row = [0, 1, 2, 3, 4].map(|x| drawn.pixel(x, 2).0[0]);
@@ -2110,7 +2110,7 @@ fn minified_images_keep_isolated_mips_and_flat_images_stay_editable() {
 		format: ImageFormat::Rgba8Premul,
 		bytes:  [0, 255, 0, 255].repeat(12 * 12),
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for (x, id, sampling) in [
 		(0.0, image, Sampling::HighQuality),
 		(3.0, green, Sampling::HighQuality),
@@ -2148,7 +2148,7 @@ fn aligned_quads_match_analytic_coverage_at_fractional_device_scale() {
 	let rect = Rect::new(-4.0, 8.0, 40.0, 32.0);
 	let surround = PathBuilder::from_rect(rect.outset(4.0)).unwrap();
 	let mut draw = |path_clip| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		// The surrounding path covers every pixel of both draws, but needs
 		// the general shader. The coincident square clip alone does not.
 		if path_clip {
@@ -2222,7 +2222,7 @@ fn upload(gpu: &Gpu, renderer: &mut Renderer, model: &[[u8; 4]]) -> ImageId {
 /// half-transparent layer (a cached raster) when `layered`.
 fn one_to_one(image: ImageId, layered: bool) -> Scene {
 	let rect = Rect::new(0.0, 0.0, IMG[0] as f32, IMG[1] as f32);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	if layered {
 		let mut layer = Layer::new(rect);
 		layer.opacity = 0.5;
@@ -2334,7 +2334,7 @@ fn partial_redraw_keeps_transformed_composites_that_reach_into_the_damage() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	for (step, blue) in [0.0, 1.0].into_iter().enumerate() {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 384.0, 128.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		// A rotated layer across the first tile edge (x = 128): its composite
 		// reaches into the tile the change below damages.

@@ -475,7 +475,11 @@ pub fn poll(app: &mut Tern) {
 					EmbedCommand::ScrollToBottom => Command::ScrollBottom.run(app),
 					EmbedCommand::ScrollToTop => Command::ScrollTop.run(app),
 					EmbedCommand::Focus => {
-						if let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid(id)) {
+						if let Some(grid) = app
+							.session
+							.focus_id()
+							.and_then(|id| app.stage.grid(&app.ui, id))
+						{
 							app.ui.focus(grid.input());
 						}
 					},
@@ -534,8 +538,12 @@ fn reset(app: &mut Tern, handle: &EmbedHandle) {
 	}
 	let screen = blank_screen(cols, rows, &app.session.settings);
 	app.session.replace_embedded_screen(screen, link, &inbox);
-	if let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid_mut(id)) {
-		grid.reset(&mut app.ui);
+	if let Some(handle) = app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.grid_handle(id))
+	{
+		handle.with_grid(&mut app.ui, |grid, ui| grid.reset(ui));
 	}
 	find::close(app);
 }

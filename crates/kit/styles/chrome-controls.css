@@ -1,4 +1,5 @@
 /* Shared chrome layout; applications may supply their own visual skin. */
+@scope (.kit-toolbar, .kit-tabs, .kit-breadcrumbs, .kit-pager, .kit-statusbar) {
 .kit-toolbar,
 .kit-tabs,
 .kit-breadcrumbs {
@@ -118,4 +119,5 @@ button.kit-crumb,
 .kit-statusbar {
 	display: flex;
 	align-items: center;
+}
 }

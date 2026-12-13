@@ -141,12 +141,11 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 
 /// The web views of `doc`'s elements.
 #[cfg(feature = "webview")]
-fn web_views(doc: &mut Document) -> Vec<WebView> {
-	doc.flush();
+fn web_views(doc: &Document) -> Vec<WebView> {
 	doc.web_slots()
 		.filter(|s| doc.contains(s.node))
 		.map(|s| {
-			let r = doc.rect_now(s.node);
+			let r = doc.rect_now(s.node).raw();
 			WebView {
 				node:    s.node,
 				label:   crate::node::describe(doc, s.node),

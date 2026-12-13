@@ -20,13 +20,16 @@
 use std::rc::Rc;
 
 use stencil_icons::Icon;
-use stencil_kit::{ContinuousSliderHandle, Empty, Segmented, SegmentedHandle, Slider, rows::Rows};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, Tag, Ui, css::Length, ui};
+use stencil_kit::{
+	ContinuousSlider, ContinuousSliderAction, ContinuousSliderHandle, Empty, Segmented,
+	SegmentedAction, SegmentedHandle, rows::VirtualList,
+};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, css::Length, ui};
 
 use super::{Effect, Group, Model, Play, Request, Speed, ms_text};
 use crate::{
-	link::{DrawerTab, Highlight},
-	view::{Front, Hosts},
+	link::{DrawerTab, Highlight, Shared},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// Row pitch in CSS px.
@@ -94,7 +97,7 @@ pub struct Panel {
 	/// The rows' scroller.
 	rows:      NodeId,
 	/// The effects' rows.
-	list:      Rows<Slot>,
+	list:      VirtualList,
 	/// The playhead line.
 	playhead:  NodeId,
 	/// The model version last rendered.
@@ -107,48 +110,60 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.drawer(DrawerTab::Animations);
-		let r = ui!(ui, host =>
+		let (
+			mut bar,
+			mut pause,
+			mut strip,
+			mut empty,
+			mut timeline,
+			mut play,
+			mut clock,
+			mut ruler,
+			mut rows,
+			mut playhead,
+		) = Default::default();
+		let root = ui!(retain ui, host =>
 			<div class="dt-animations an">
-				<div ref=bar class="dt-toolbar an-bar" role="toolbar" aria-label={stencil_i18n::tr!("inspect.animations.animations")}>
+				<div ref={&mut bar} class="dt-toolbar an-bar" role="toolbar" aria-label={stencil_i18n::tr!("inspect.animations.animations")}>
 					<button class="dt-tool sm" title={stencil_i18n::tr!("inspect.animations.clear_all")} aria-label={stencil_i18n::tr!("inspect.animations.clear_all")}
-						on:click={|dt: &mut Front, _| send(dt, Request::Clear)}><i:slash-circle/></button>
-					<button ref=pause class="dt-tool sm an-pause-all" title={stencil_i18n::tr!("inspect.animations.pause_all")}
+						on:click={|doc, _| with_front(doc, |_, dt| send(dt, Request::Clear))}><i:slash-circle/></button>
+					<button ref={&mut pause} class="dt-tool sm an-pause-all" title={stencil_i18n::tr!("inspect.animations.pause_all")}
 						aria-label={stencil_i18n::tr!("inspect.animations.pause_all")} aria-pressed="false"
-						on:click={|dt: &mut Front, _| {
+						on:click={|doc, _| with_front(doc, |_, dt| {
 							let on = !dt.model().animations.paused;
 							send(dt, Request::PauseAll(on));
-						}}><i:pause class="pause"/><i:play class="play"/></button>
+						})}><i:pause class="pause"/><i:play class="play"/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span class="an-speed-label">{stencil_i18n::tr!("inspect.animations.speed")}</span>
 				</div>
-				<div ref=strip class="an-groups" role="listbox" aria-label={stencil_i18n::tr!("inspect.animations.animation_groups")}
+				<div ref={&mut strip} class="an-groups" role="listbox" aria-label={stencil_i18n::tr!("inspect.animations.animation_groups")}
 					aria-orientation="horizontal"/>
-				<div ref=empty class="dt-empty an-empty"/>
-				<div ref=timeline class="an-timeline" hidden>
+				<div ref={&mut empty} class="dt-empty an-empty"/>
+				<div ref={&mut timeline} class="an-timeline" hidden>
 					<div class="an-head">
 						<div class="an-who">
-							<button ref=play class="dt-tool sm an-play" title={stencil_i18n::tr!("inspect.animations.pause_group")}
+							<button ref={&mut play} class="dt-tool sm an-play" title={stencil_i18n::tr!("inspect.animations.pause_group")}
 								aria-label={stencil_i18n::tr!("inspect.animations.pause_group")}
-								on:click={|dt: &mut Front, _| toggle_group(dt)}><i:pause class="pause"/><i:play class="play"/></button>
+								on:click={|doc, _| with_front(doc, |_, dt| toggle_group(dt))}><i:pause class="pause"/><i:play class="play"/></button>
 							<button class="dt-tool sm" title={stencil_i18n::tr!("inspect.animations.replay_group")} aria-label={stencil_i18n::tr!("inspect.animations.replay_group")}
-								on:click={|dt: &mut Front, _| {
+								on:click={|doc, _| with_front(doc, |_, dt| {
 									let selected = dt.model().animations.selected;
 									if let Some(group) = selected {
 										send(dt, Request::Replay(group));
 									}
-								}}><i:refresh/></button>
-							<span ref=clock class="an-clock"/>
+								})}><i:refresh/></button>
+							<span ref={&mut clock} class="an-clock"/>
 						</div>
-						<div ref=ruler class="an-ruler" title={stencil_i18n::tr!("inspect.animations.drag_to_scrub")}/>
+						<div ref={&mut ruler} class="an-ruler" title={stencil_i18n::tr!("inspect.animations.drag_to_scrub")}/>
 					</div>
-					<div ref=rows class="an-rows" role="list" aria-label={stencil_i18n::tr!("inspect.animations.animations_in_group")}/>
-					<div class="an-lane" aria-hidden="true"><i ref=playhead class="an-playhead"/></div>
+					<div ref={&mut rows} class="an-rows" role="list" aria-label={stencil_i18n::tr!("inspect.animations.animations_in_group")}/>
+					<div class="an-lane" aria-hidden="true"><i ref={&mut playhead} class="an-playhead"/></div>
 				</div>
 			</div>
 		);
-		Empty::<Front>::default()
+		Empty::default()
 			.title(stencil_i18n::tr!("inspect.animations.listening_for_animations"))
 			.body(stencil_i18n::tr!("inspect.animations.listening_description"))
 			.skin(stencil_kit::EmptySkin {
@@ -157,62 +172,81 @@ impl Panel {
 				body: "an-empty-sub",
 				..Default::default()
 			})
-			.mount_into(ui, r.empty);
-		let speed = Component::mount(
+			.mount_into(ui, empty);
+		let speed_root = ui.mount_component::<Segmented<()>>(
+			bar,
 			Speed::ALL
 				.iter()
-				.fold(Segmented::<Front>::default(), |seg, s| seg.option(s.key(), s.label()))
-				.value(Speed::Normal.key())
-				.on_change(|dt: &mut Front, value: &str| {
-					if let Some(speed) = Speed::ALL.into_iter().find(|s| s.key() == value) {
-						dt.panels.animations.speed_set = speed;
-						send(dt, Request::Speed(speed));
-					}
-				}),
-			ui,
-			r.bar,
+				.fold(Segmented::<()>::default(), |seg, s| seg.option(s.key(), s.label()))
+				.value(Speed::Normal.key()),
 		);
+		let speed = SegmentedHandle { root: speed_root, thumb: ui.children(speed_root)[0] };
+		ui.on_action::<SegmentedAction>(speed_root, |doc, action| {
+			let value = match action {
+				SegmentedAction::Select(value) => value.clone(),
+			};
+			with_front(doc, |_, dt| {
+				if let Some(speed) = Speed::ALL.into_iter().find(|s| s.key() == value) {
+					dt.panels.animations.speed_set = speed;
+					send(dt, Request::Speed(speed));
+				}
+			});
+			true
+		});
 		ui.add_class(speed.root, "an-speed");
 		ui.set_attr(speed.root, "aria-label", stencil_i18n::tr!("inspect.animations.playback_speed"));
 		let fill = ui.create(Tag::Span);
 		ui.add_class(fill, "dt-fill");
-		ui.append(r.bar, fill);
+		ui.append(bar, fill);
 		let count = ui.create(Tag::Span);
 		ui.add_class(count, "an-count");
-		ui.append(r.bar, count);
+		ui.append(bar, count);
 
-		ui.on(r.strip, EventKind::KeyDown, |dt: &mut Front, ev| step_group(dt, ev));
-		let scrubber = Slider::<Front>::continuous(
-			stencil_i18n::tr!("inspect.animations.playhead"),
-			0.0,
-			0.0,
-			0.0,
-		)
-		.on_input(|dt, &time| {
-			let selected = dt.model().animations.selected;
-			if let Some(group) = selected {
-				send(dt, Request::Seek { group, time });
+		ui.on(strip, EventKind::KeyDown, |doc, ev| {
+			with_front(doc, |doc, dt| step_group(doc, dt, ev));
+		});
+		let scrubber_root = ui.mount_component::<ContinuousSlider<()>>(
+			ruler,
+			ContinuousSlider::<()>::default()
+				.label(stencil_i18n::tr!("inspect.animations.playhead"))
+				.range(0.0, 0.0),
+		);
+		let scrubber_track = ui.children(scrubber_root)[0];
+		let scrubber_bar = ui.children(scrubber_track)[0];
+		let scrubber = ContinuousSliderHandle {
+			root:  scrubber_root,
+			track: scrubber_track,
+			bar:   scrubber_bar,
+		};
+		ui.on_action::<ContinuousSliderAction>(scrubber_root, |doc, action| {
+			if let ContinuousSliderAction::Input(time) = *action {
+				with_front(doc, |_, dt| {
+					let selected = dt.model().animations.selected;
+					if let Some(group) = selected {
+						send(dt, Request::Seek { group, time });
+					}
+				});
 			}
-		})
-		.mount(ui, r.ruler);
-		let list = Rows::mount(ui, r.rows, ROW, "dt-rows", "tree-row", list, create_row, fill_row);
+			true
+		});
+		let list = VirtualList::mount(ui, rows, ROW, "dt-rows", "tree-row", create_row, fill_row);
 		Self {
-			root: r.root,
-			pause: r.pause,
+			root,
+			pause,
 			speed,
 			count,
-			strip: r.strip,
+			strip,
 			cards: Vec::new(),
-			empty: r.empty,
-			timeline: r.timeline,
-			play: r.play,
-			clock: r.clock,
-			ruler: r.ruler,
+			empty,
+			timeline,
+			play,
+			clock,
+			ruler,
 			scrubber,
 			marks: Vec::new(),
-			rows: r.rows,
+			rows,
 			list,
-			playhead: r.playhead,
+			playhead,
 			seen: u64::MAX,
 			shown: None,
 			speed_set: Speed::Normal,
@@ -220,7 +254,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		if !dt.view().drawer_shows(DrawerTab::Animations) {
 			return;
 		}
@@ -232,16 +266,15 @@ impl Panel {
 			return;
 		}
 		panel.seen = model.version;
-		let ui = &mut dt.ui;
 		panel.render_bar(ui, model);
 		panel.render_strip(ui, model);
 		panel.render_timeline(ui, model);
 		drop(link);
-		Rows::refill(dt, list, fill_row);
+		dt.panels.animations.list.refill(ui, fill_row);
 	}
 
 	/// The toolbar: pause all, speed, group count.
-	fn render_bar(&mut self, ui: &mut Ui<Front>, model: &Model) {
+	fn render_bar(&mut self, ui: &mut Document, model: &Model) {
 		let paused = model.paused;
 		ui.toggle_class(self.pause, "on", paused);
 		ui.set_attr(self.pause, "aria-pressed", if paused { "true" } else { "false" });
@@ -268,7 +301,7 @@ impl Panel {
 
 	/// The group previews: drops forgotten groups' cards, adds new ones in
 	/// front, redraws those whose content changed.
-	fn render_strip(&mut self, ui: &mut Ui<Front>, model: &Model) {
+	fn render_strip(&mut self, ui: &mut Document, model: &Model) {
 		self.cards.retain(|card| {
 			let keep = model.group(card.id).is_some();
 			if !keep {
@@ -290,7 +323,7 @@ impl Panel {
 	}
 
 	/// The selected group's head, ruler, rows and playhead.
-	fn render_timeline(&mut self, ui: &mut Ui<Front>, model: &Model) {
+	fn render_timeline(&mut self, ui: &mut Document, model: &Model) {
 		let Some(group) = model.shown() else {
 			ui.set_attr(self.timeline, "hidden", true);
 			self.shown = None;
@@ -338,7 +371,7 @@ impl Panel {
 	}
 
 	/// Places the ruler's ticks for a timeline spanning `span` ms.
-	fn mark_ruler(&mut self, ui: &mut Ui<Front>, span: f64) {
+	fn mark_ruler(&mut self, ui: &mut Document, span: f64) {
 		let step = tick_step(span);
 		let n = ((span / step).floor() as usize + 1).min(RULER_TICKS);
 		while self.marks.len() < n {
@@ -363,13 +396,13 @@ impl Panel {
 }
 
 /// Queues an Animations request.
-fn send(dt: &mut Front, request: Request) {
+fn send(dt: &mut FrontState, request: Request) {
 	dt.send(crate::Request::Animations(request));
 }
 
 /// The group play / pause button: pauses a running group, else plays it
 /// on (from the start once it ended).
-fn toggle_group(dt: &mut Front) {
+fn toggle_group(dt: &mut FrontState) {
 	let (group, on) = {
 		let model = dt.model();
 		let Some(group) = model.animations.shown() else {
@@ -382,7 +415,7 @@ fn toggle_group(dt: &mut Front) {
 
 /// ←/→ in the strip select the previous or next group (strip order:
 /// newest first).
-fn step_group(dt: &mut Front, ev: &mut Event) {
+fn step_group(ui: &mut Document, dt: &mut FrontState, ev: &mut Event) {
 	let by: isize = match ev.key {
 		Some(Key::Left) => 1,
 		Some(Key::Right) => -1,
@@ -402,27 +435,22 @@ fn step_group(dt: &mut Front, ev: &mut Event) {
 	if let Some(id) = target {
 		send(dt, Request::Select(Some(id)));
 		if let Some(card) = dt.panels.animations.cards.iter().find(|c| c.id == id) {
-			dt.ui.focus(card.node);
+			ui.focus(card.node);
 		}
 		ev.prevent();
 		ev.stop();
 	}
 }
 
-/// The timeline's rows.
-const fn list(dt: &mut Front) -> &mut Rows<Slot> {
-	&mut dt.panels.animations.list
-}
-
 /// The effect a row element shows, for its handlers.
-fn row_effect(dt: &Front, node: NodeId) -> Option<NodeId> {
-	let row = dt.panels.animations.list.row_at(&dt.ui, node)?;
+fn row_effect(ui: &Document, dt: &FrontState, node: NodeId) -> Option<NodeId> {
+	let row = dt.panels.animations.list.row_at(ui, node)?;
 	let model = dt.model();
 	model.animations.shown()?.effects.get(row).map(|e| e.node)
 }
 
 /// A new preview for group `id`, in front of the strip.
-fn card(ui: &mut Ui<Front>, strip: NodeId, id: u64) -> Card {
+fn card(ui: &mut Document, strip: NodeId, id: u64) -> Card {
 	let node = ui.create(Tag::Button);
 	ui.add_class(node, "an-card");
 	ui.set_attr(node, "role", "option");
@@ -435,8 +463,8 @@ fn card(ui: &mut Ui<Front>, strip: NodeId, id: u64) -> Card {
 	let cap = ui.create(Tag::Span);
 	ui.add_class(cap, "an-cap");
 	ui.append(node, cap);
-	ui.on(node, EventKind::Click, move |dt: &mut Front, _| {
-		send(dt, Request::Select(Some(id)));
+	ui.on(node, EventKind::Click, move |doc, _| {
+		with_front(doc, |_, dt| send(dt, Request::Select(Some(id))));
 	});
 	let bars = (0..PREVIEW_BARS)
 		.map(|i| {
@@ -452,7 +480,7 @@ fn card(ui: &mut Ui<Front>, strip: NodeId, id: u64) -> Card {
 }
 
 /// Redraws `card` for `group` when what it shows changed.
-fn paint_card(ui: &mut Ui<Front>, card: &mut Card, group: &Group, selected: bool) {
+fn paint_card(ui: &mut Document, card: &mut Card, group: &Group, selected: bool) {
 	let key = (group.effects.len(), group.span.to_bits(), selected, group.running);
 	if card.key == key {
 		return;
@@ -543,56 +571,59 @@ pub struct Slot {
 }
 
 /// Builds a row's children.
-fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Slot {
+fn create_row(ui: &mut Document, node: NodeId) -> Slot {
 	ui.add_class(node, "an-row");
 	ui.set_attr(node, "role", "listitem");
-	let who = ui!(ui, node =>
+	let who = ui.create(Tag::Div);
+	ui.append(node, who);
+	let (mut label, mut name) = Default::default();
+	ui!(patch ui, who =>
 		<div class="an-who">
-			<button ref=label class="an-el dt-tag" title={stencil_i18n::tr!("inspect.animations.reveal_in_elements")}/>
-			<span ref=name class="an-name"/>
+			<button ref={&mut label} class="an-el dt-tag" title={stencil_i18n::tr!("inspect.animations.reveal_in_elements")}/>
+			<span ref={&mut name} class="an-name"/>
 		</div>
 	);
-	let track = ui!(ui, node =>
+	let track = ui.create(Tag::Div);
+	ui.append(node, track);
+	let (mut delay, mut bar, mut fill, mut ticks) = Default::default();
+	ui!(patch ui, track =>
 		<div class="an-track">
-			<i ref=delay class="an-delay" aria-hidden="true"/>
-			<span ref=bar class="an-span">
-				<i ref=fill class="an-fill" aria-hidden="true"/>
-				<span ref=ticks class="an-ticks" aria-hidden="true"/>
+			<i ref={&mut delay} class="an-delay" aria-hidden="true"/>
+			<span ref={&mut bar} class="an-span">
+				<i ref={&mut fill} class="an-fill" aria-hidden="true"/>
+				<span ref={&mut ticks} class="an-ticks" aria-hidden="true"/>
 			</span>
 		</div>
 	);
-	let label = who.label;
-	ui.on(label, EventKind::PointerEnter, |dt: &mut Front, ev| {
-		if let Some(node) = row_effect(dt, ev.current) {
-			dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
-		}
+	ui.on(label, EventKind::PointerEnter, |doc, ev| {
+		let current = ev.current;
+		with_front(doc, |doc, dt| {
+			if let Some(node) = row_effect(doc, dt, current) {
+				dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
+			}
+		});
 	});
-	ui.on(label, EventKind::PointerLeave, |dt: &mut Front, _| {
-		dt.send(crate::Request::Highlight(None));
+	ui.on(label, EventKind::PointerLeave, |doc, _| {
+		with_front(doc, |_, dt| dt.send(crate::Request::Highlight(None)));
 	});
-	ui.on(label, EventKind::Click, |dt: &mut Front, ev| {
-		if let Some(node) = row_effect(dt, ev.current) {
-			dt.send(crate::Request::Highlight(None));
-			dt.reveal_node(node);
-		}
+	ui.on(label, EventKind::Click, |doc, ev| {
+		let current = ev.current;
+		with_front(doc, |doc, dt| {
+			if let Some(node) = row_effect(doc, dt, current) {
+				dt.send(crate::Request::Highlight(None));
+				dt.reveal_node(doc, node);
+			}
+		});
 	});
-	Slot {
-		label,
-		name: who.name,
-		delay: track.delay,
-		bar: track.bar,
-		fill: track.fill,
-		ticks: track.ticks,
-		effect: None,
-		ticked: u64::MAX,
-	}
+	Slot { label, name, delay, bar, fill, ticks, effect: None, ticked: u64::MAX }
 }
 
 /// Shows effect `row` of the shown group in `node`.
-fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
-	let link = Rc::clone(&dt.link);
+fn fill_row(ui: &mut Document, node: NodeId, slot: &mut Slot, row: usize) {
+	let Some(link) = ui.state::<Shared>(ui.root()).cloned() else {
+		return;
+	};
 	let link = link.borrow();
-	let ui = &mut dt.ui;
 	let Some(group) = link.model.animations.shown() else {
 		return;
 	};
@@ -640,16 +671,22 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	let iterations = e.shown_iterations();
 	if slot.ticked != iterations.to_bits() {
 		slot.ticked = iterations.to_bits();
-		ui.clear_children(slot.ticks);
 		let ticks = (iterations.ceil() as usize).saturating_sub(1);
 		let ticks = if ticks > TICKS { 0 } else { ticks };
-		for k in 1..=ticks {
-			let tick = ui.create(Tag::I);
-			ui.add_class(tick, "an-tick");
-			ui.style(tick)
-				.set(p, Length::Percent(((k as f64 / iterations) * 100.0) as f32));
-			ui.append(slot.ticks, tick);
-		}
+		ui.reconcile_children(
+			slot.ticks,
+			(1..=ticks).map(|k| (slot.ticks, k, (k as f64 / iterations) * 100.0)),
+			|doc, parent, _, &pct| {
+				let tick = doc.create(Tag::I);
+				doc.add_class(tick, "an-tick");
+				doc.style(tick).set(p, Length::Percent(pct as f32));
+				doc.append(parent, tick);
+				tick
+			},
+			|doc, tick, _, &pct| {
+				doc.style(tick).set(p, Length::Percent(pct as f32));
+			},
+		);
 	}
 	ui.toggle_class(node, "paused", e.play == Play::Paused);
 	ui.toggle_class(node, "done", matches!(e.play, Play::Finished | Play::Gone));

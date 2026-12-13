@@ -19,7 +19,8 @@ use crate::{
 
 /// Handles a key press inside disassembler block `id`.
 ///
-/// Returns `true` when the key press was handled.
+/// Returns `true` when the key press was handled. [`claims`] decides the
+/// same synchronously: keep the two tables in step.
 pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 	// 1. Active floating modal takes priority.
 	if modals::handle_key(app, id, press) {
@@ -27,7 +28,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 	}
 	if app
 		.stage
-		.disasm(id)
+		.registered::<crate::view::disasm::DisasmView>(id)
 		.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
 	{
 		return false;
@@ -220,7 +221,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 	if key == Key::Char('?') || (key == Key::Char('/') && mods.shift) {
 		let expr = app
 			.stage
-			.disasm(id)
+			.registered::<crate::view::disasm::DisasmView>(id)
 			.map(|v| v.calc_expr.clone())
 			.unwrap_or_default();
 		super::open_modal(app, id, ActiveModal::Calculator { expr });
@@ -310,7 +311,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			let fea = func_ea.unwrap_or(ea);
 			let src_name = app
 				.stage
-				.disasm(id)
+				.registered::<crate::view::disasm::DisasmView>(id)
 				.and_then(|v| {
 					v.selected_lvar.clone().or_else(|| {
 						v.pseudo
@@ -372,7 +373,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			if let Some(fea) = func_ea {
 				let end_ea = app
 					.stage
-					.disasm(id)
+					.registered::<crate::view::disasm::DisasmView>(id)
 					.and_then(|v| v.linear.row(v.linear.selected_row))
 					.filter(|r| r.ea == ea && r.size > 0)
 					.map_or_else(|| ea.saturating_add(1), |r| ea.saturating_add(u64::from(r.size)));
@@ -431,7 +432,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 		Key::Char('m') => {
 			let has_hovered_op = app
 				.stage
-				.disasm(id)
+				.registered::<crate::view::disasm::DisasmView>(id)
 				.is_some_and(|v| v.hovered_op_index.is_some());
 			if has_hovered_op {
 				super::open_modal(app, id, ActiveModal::EnumPicker {
@@ -455,7 +456,10 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 		},
 		Key::Char('0') => {
 			if in_graph {
-				if let Some(view) = app.stage.disasm_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::disasm::DisasmView>(id)
+				{
 					graph::fit_graph(view);
 				}
 				app.render();
@@ -465,7 +469,10 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			true
 		},
 		Key::Char('1') if in_graph => {
-			if let Some(view) = app.stage.disasm_mut(id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::disasm::DisasmView>(id)
+			{
 				graph::zoom_100(view);
 			}
 			app.render();
@@ -498,6 +505,172 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 	}
 }
 
+/// The keys an open modal takes ([`modals::handle_key`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModalKeys {
+	None,
+	/// ⏎ submits.
+	Plain,
+	/// ↑ ↓ move its list, ⏎ submits.
+	List,
+	/// A list whose ⇥ flips the direction.
+	Xrefs,
+	/// ⌘⏎ submits; ⏎ is a newline.
+	LocalType,
+	/// ⏎ (not ⇧⏎) or ⌘⏎ submits.
+	Type,
+	Calculator,
+}
+
+/// What [`claims`] needs from block `id`, provided at its root on every sync
+/// so the keydown listener decides synchronously what [`handle_key`] will take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct KeyScope {
+	modal:   ModalKeys,
+	surface: StageSurface,
+	back:    bool,
+	forward: bool,
+	/// ⏎ in Linear has a branch or operand target to follow.
+	follow:  bool,
+}
+
+impl KeyScope {
+	/// ⏎ has a selected Linear row's branch or operand target to follow.
+	pub(super) const fn follows(&self) -> bool {
+		self.follow
+	}
+
+	pub(super) fn of(view: &super::DisasmView, block: &crate::session::disasm::DisasmBlock) -> Self {
+		let modal = match &view.modal {
+			ActiveModal::None => ModalKeys::None,
+			ActiveModal::Xrefs { .. } => ModalKeys::Xrefs,
+			ActiveModal::Jump { .. }
+			| ActiveModal::Search { .. }
+			| ActiveModal::StructOffset { .. }
+			| ActiveModal::DeclareStruct { .. }
+			| ActiveModal::EnumPicker { .. }
+			| ActiveModal::MapLvar { .. }
+			| ActiveModal::JumpBookmark { .. } => ModalKeys::List,
+			ActiveModal::SetType { is_local_type: true, .. } => ModalKeys::LocalType,
+			ActiveModal::SetType { is_local_type: false, .. } => ModalKeys::Type,
+			ActiveModal::Calculator { .. } => ModalKeys::Calculator,
+			_ => ModalKeys::Plain,
+		};
+		let follow = view
+			.linear
+			.row(view.linear.selected_row)
+			.is_some_and(|line| {
+				line.branch_to.is_some() || line.tokens.iter().any(|t| t.target.is_some())
+			});
+		Self {
+			modal,
+			surface: block.primary_surface,
+			back: !view.nav_back.is_empty(),
+			forward: !view.nav_forward.is_empty(),
+			follow,
+		}
+	}
+}
+
+/// Whether [`handle_key`] takes `press`, decided in the keydown listener so
+/// it can claim the key before the field, the code view or the window does.
+/// Mirrors [`handle_key`]'s table branch for branch.
+pub(super) fn claims(scope: &KeyScope, press: &KeyPress, in_field: bool) -> bool {
+	let mods = press.mods;
+	let key = press.latin_key().lowercase();
+	let us = press.physical.us();
+	match scope.modal {
+		ModalKeys::None => {},
+		modal => {
+			return match press.key {
+				Key::Escape => true,
+				Key::Up | Key::Down => matches!(modal, ModalKeys::List | ModalKeys::Xrefs),
+				Key::Tab => modal == ModalKeys::Xrefs,
+				Key::Enter => match modal {
+					ModalKeys::LocalType => mods.primary,
+					ModalKeys::Type => !mods.shift || mods.primary,
+					_ => true,
+				},
+				_ => false,
+			};
+		},
+	}
+	if mods.primary && !mods.alt && !mods.secondary {
+		match key {
+			Key::Char('s' | 'j' | 'f') if !mods.shift => return true,
+			Key::Char('[') if !mods.shift => return scope.back,
+			Key::Char(']') if !mods.shift => return scope.forward,
+			Key::Char('z') if !in_field => return true,
+			_ => {},
+		}
+	}
+	if in_field {
+		return false;
+	}
+	if mods.alt
+		&& mods.shift
+		&& !mods.primary
+		&& !mods.secondary
+		&& matches!(key, Key::Up | Key::Down)
+	{
+		return true;
+	}
+	if mods.alt && !mods.primary && !mods.secondary && !mods.shift {
+		match key {
+			Key::Left => return scope.back,
+			Key::Right => return scope.forward,
+			Key::Up | Key::Down | Key::F(1 | 7) => return true,
+			_ => {},
+		}
+		let letter = |c| key == Key::Char(c) || us == Some(c);
+		if ['t', 'b', 'i', 'c', 'd', 'u', 'p', 'q', 'k', 'm']
+			.into_iter()
+			.any(letter)
+		{
+			return true;
+		}
+	}
+	if mods.secondary
+		&& !mods.primary
+		&& !mods.alt
+		&& !mods.shift
+		&& matches!(key, Key::Char('x' | 'k' | 'm' | 't') | Key::F(9))
+	{
+		return true;
+	}
+	if mods.primary || mods.secondary || mods.alt {
+		return false;
+	}
+	let in_graph = matches!(scope.surface, StageSurface::Graph | StageSurface::CallGraph);
+	let in_linear = scope.surface == StageSurface::Linear;
+	if matches!(key, Key::Char(':' | '?' | '*' | '_' | '~'))
+		|| (mods.shift && matches!(key, Key::Char(';' | '/' | '8' | '-' | '`')))
+	{
+		return true;
+	}
+	if mods.shift {
+		return match key {
+			Key::Char('i' | 'x' | 'e') | Key::F(1 | 3 | 4 | 5 | 7 | 11 | 12) => true,
+			Key::Up | Key::Down => in_linear,
+			_ => false,
+		};
+	}
+	match key {
+		Key::Char(
+			';' | 'i' | '\\' | '=' | 'g' | 'x' | 'n' | 'y' | 'c' | 'd' | 'a' | 'u' | 'p' | 'e' | 'v'
+			| 'h' | 'q' | 'b' | 'r' | 'o' | 't' | 'k' | 'm' | '[' | ']' | '0',
+		)
+		| Key::Space
+		| Key::Tab
+		| Key::F(5) => true,
+		Key::Escape => scope.back,
+		Key::Char('1') => in_graph,
+		Key::Up | Key::Down | Key::PageUp | Key::PageDown => in_linear,
+		Key::Enter => in_linear && scope.follow,
+		_ => false,
+	}
+}
+
 /// Whether keyboard focus is currently inside a text input or editable field.
 fn input_focused(app: &Tern) -> bool {
 	app.ui.focused().is_some_and(|f| {
@@ -509,19 +682,23 @@ fn input_focused(app: &Tern) -> bool {
 
 /// Returns the current cursor EA for block `id`.
 fn current_ea(app: &Tern, id: u64) -> u64 {
-	app.stage.disasm(id).map_or(0, |v| v.cursor_ea)
+	app.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.map_or(0, |v| v.cursor_ea)
 }
 
 /// Returns the enclosing function EA for block `id`, if known.
 fn current_func_ea(app: &Tern, id: u64) -> Option<u64> {
-	app.stage.disasm(id).and_then(|v| v.current_func_ea)
+	app.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| v.current_func_ea)
 }
 
 /// Returns the active operand index (falling back to 0).
 fn hovered_op_index(app: &Tern, id: u64) -> u32 {
 	u32::from(
 		app.stage
-			.disasm(id)
+			.registered::<crate::view::disasm::DisasmView>(id)
 			.and_then(|v| v.hovered_op_index)
 			.unwrap_or(0),
 	)
@@ -529,19 +706,23 @@ fn hovered_op_index(app: &Tern, id: u64) -> u32 {
 
 /// Returns whether the last search direction was backward.
 fn search_backward(app: &Tern, id: u64) -> bool {
-	app.stage.disasm(id).is_some_and(|v| v.search_backward)
+	app.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.is_some_and(|v| v.search_backward)
 }
 
 /// Extracts the highlighted register name (when `highlight ==
 /// Some("reg:...")`).
 fn highlighted_reg(app: &Tern, id: u64) -> Option<String> {
-	app.stage.disasm(id).and_then(|v| {
-		v.linear
-			.highlight
-			.as_deref()
-			.and_then(|h| h.strip_prefix("reg:"))
-			.map(str::to_owned)
-	})
+	app.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			v.linear
+				.highlight
+				.as_deref()
+				.and_then(|h| h.strip_prefix("reg:"))
+				.map(str::to_owned)
+		})
 }
 
 /// Returns the primary surface currently displayed in block `id`.
@@ -554,7 +735,9 @@ fn primary_surface(app: &Tern, id: u64) -> StageSurface {
 
 /// Sets `linear_sel_anchor` if not already set (for `Shift+Up`/`Shift+Down`).
 fn set_linear_anchor_if_unset(app: &mut Tern, id: u64, ea: u64) {
-	if let Some(view) = app.stage.disasm_mut(id)
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
 		&& view.linear_sel_anchor.is_none()
 	{
 		view.linear_sel_anchor = Some(ea);
@@ -563,7 +746,10 @@ fn set_linear_anchor_if_unset(app: &mut Tern, id: u64, ea: u64) {
 
 /// Clears `linear_sel_anchor` on non-shifted navigation.
 fn clear_linear_anchor(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.disasm_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		view.linear_sel_anchor = None;
 	}
 }
@@ -581,7 +767,11 @@ fn open_bookmark_note(app: &mut Tern, id: u64, ea: u64) {
 				.find(|m| m.ea == ea)
 				.map(|m| m.note.clone())
 		})
-		.or_else(|| app.stage.disasm(id).and_then(|v| v.symbol_at(ea)))
+		.or_else(|| {
+			app.stage
+				.registered::<crate::view::disasm::DisasmView>(id)
+				.and_then(|v| v.symbol_at(ea))
+		})
 		.unwrap_or_default();
 	super::open_modal(app, id, ActiveModal::BookmarkNote { ea, note: existing });
 }
@@ -603,7 +793,7 @@ fn toggle_pseudocode_split(app: &mut Tern, id: u64) {
 
 /// Computes the row jump distance for `PageUp` / `PageDown` in Linear mode.
 fn linear_page_step(app: &Tern, id: u64) -> i64 {
-	let Some(view) = app.stage.disasm(id) else {
+	let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) else {
 		return 24;
 	};
 	let row_h = view.linear.row_height.max(12.0);
@@ -616,12 +806,15 @@ fn linear_page_step(app: &Tern, id: u64) -> i64 {
 /// Follows the selected linear row's branch or operand target address
 /// (`Enter`).
 fn follow_selected_linear_target(app: &mut Tern, id: u64) -> bool {
-	let target = app.stage.disasm(id).and_then(|v| {
-		let line = v.linear.row(v.linear.selected_row)?;
-		line
-			.branch_to
-			.or_else(|| line.tokens.iter().find_map(|t| t.target))
-	});
+	let target = app
+		.stage
+		.registered::<crate::view::disasm::DisasmView>(id)
+		.and_then(|v| {
+			let line = v.linear.row(v.linear.selected_row)?;
+			line
+				.branch_to
+				.or_else(|| line.tokens.iter().find_map(|t| t.target))
+		});
 	let Some(dst) = target else {
 		return false;
 	};

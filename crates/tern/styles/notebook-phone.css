@@ -6,14 +6,23 @@
    long-press cell menu over a dimmed page and the Outline / Variables /
    Cell sheet. Never on the desktop. */
 
-.nb-pchips,
-.nb-ch,
-.nb-keys,
-.nb-scrim {
-	display: none;
+@layer defaults;
+
+@scope (.tn-nb) {
+	.nb-pchips,
+	.nb-ch,
+	.nb-keys {
+		display: none;
+	}
+}
+@scope (.nb-scrim) {
+	:scope {
+		display: none;
+	}
 }
 
-html.tn-phone {
+@scope (html.tn-phone) {
+:scope {
 	.tn-nb {
 		--nb-prompt: 0px;
 		--nb-code-x: 14px;
@@ -476,7 +485,7 @@ html.tn-phone {
 			margin-right: 0;
 			border-radius: var(--ctl-r-touch);
 			grid-auto-columns: minmax(max-content, 1fr);
-			button {
+			&::part(segment) {
 				font-size: 15px;
 			}
 		}
@@ -604,4 +613,5 @@ html.tn-phone {
 	50% {
 		opacity: 0.35;
 	}
+}
 }

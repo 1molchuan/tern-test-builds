@@ -284,7 +284,7 @@ impl Trace {
 		runs.extend(
 			matched
 				.iter()
-				.filter(|m| m.pseudo == pseudo)
+				.filter(|m| m.pseudo == pseudo && !m.rule.starting)
 				.map(|m| Run { decls: m.rule.declarations().to_vec(), rule: Some(m.clone()) }),
 		);
 		let mut trace = Self {
@@ -451,7 +451,11 @@ impl Trace {
 		let matched = rule
 			.selectors
 			.iter()
-			.map(|s| s.pseudo_element == m.pseudo && !s.never_matches() && s.matches(doc, node))
+			.map(|s| {
+				s.pseudo_element == m.pseudo
+					&& !s.never_matches()
+					&& rule.proximity(doc, node, s, false, false).is_some()
+			})
 			.collect();
 		let record = doc.styles.sheets.iter().find(|s| s.slot == rule.sheet);
 		let sheet = record.map_or_default(|s| s.name.to_string());

@@ -1,5 +1,6 @@
 /* Application (dt-app), Accessibility (dt-ax) and Audits (dt-au) panels, and the JSON viewer (dt-json) */
-.dt {
+@scope (.dt) {
+:scope {
 	/* disclosure triangle shared by the trees in this sheet */
 	.dt-ax-row .dt-tw {
 		position: relative;
@@ -431,4 +432,5 @@
 			color: var(--t3);
 		}
 	}
+}
 }

@@ -26,10 +26,8 @@
 //!   comments' buttons and the comment key do (the rows under the lines are
 //!   [`body`]'s).
 //!
-//! Every part keeps a key of what it last rendered and rebuilds only when
-//! it changes, so [`sync`] is cheap on unrelated renders. The text size is
-//! the file blocks' (Tern's font size setting), so a diff and a file block
-//! read alike.
+//! The surface and its controls stay mounted across changes. The rows bind
+//! only the document's demand, using the file blocks' text size.
 
 mod body;
 mod comments;
@@ -42,13 +40,14 @@ mod phone;
 mod sheets;
 mod snippet;
 
+use stencil_code::find::{FindAction, FindBar, FindBarNodes, FindDirection, FindSkin};
 use stencil_git::{
 	model::Scope,
 	repo::{Open, OpenMode},
 };
 use stencil_i18n::tr;
 use stencil_math::Vec2;
-use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, ScrollBehavior, ScrollPhase, ui};
 
 pub use self::{
 	body::{
@@ -67,54 +66,47 @@ use crate::{
 	view::{Tern, file::FileRef},
 };
 
-/// Mounted nodes of the surface.
+/// Long-lived renderer endpoints: the surface, scroll viewport, virtual
+/// model and rail. The markup owns the ordinary presentation slots.
 #[derive(Clone, Copy, Debug, Default)]
 struct Nodes {
-	/// `.kd`, the surface root.
 	root:   NodeId,
-	/// `.kd-head`.
-	head:   NodeId,
-	/// `.kd-find`, the find bar.
-	find:   NodeId,
-	/// The find input.
-	input:  NodeId,
-	/// The find hit count.
-	count:  NodeId,
-	/// `.kd-body`: history list, rows and minimap side by side.
-	body:   NodeId,
-	/// The history list scroller.
-	hscr:   NodeId,
-	/// `.kd-hlist`, the history list's virtual row container.
-	hspace: NodeId,
-	/// `.kd-view`: the column header, rows and state card.
-	view:   NodeId,
-	/// `.kd-cols`: old / new labels.
-	cols:   NodeId,
-	/// `.kd-scroll`, the row scroller.
 	scroll: NodeId,
-	/// `.kd-space`, the full-height spacer holding the rows.
 	space:  NodeId,
-	/// `.kd-state`: loading, binary, error and empty cards.
-	state:  NodeId,
-	/// `.kd-mini`, the minimap rail (the rows' scrollbar).
 	mini:   NodeId,
-	/// `.kd-foot`: the picked-lines bar host.
-	foot:   NodeId,
-	/// `.kd-cmt`: the comment composer's host.
-	cmt:    NodeId,
-	/// `.kp-hpin`: the phone's pinned hunk bar.
-	pin:    NodeId,
 }
 
-/// A git block's mounted diff surface and what each part last rendered.
+/// Resolve a fixed, direct child of the frame. Never search through the
+/// virtualized rows, code editor or media viewers.
+fn child(ui: &Document, host: NodeId, class: &str) -> NodeId {
+	ui.children(host)
+		.iter()
+		.copied()
+		.find(|&el| ui.has_class(el, class))
+		.expect("a mounted diff owns its frame slots")
+}
+
+impl Nodes {
+	fn body(self, ui: &Document) -> NodeId {
+		ui.parent(self.mini).expect("rail inside diff body")
+	}
+
+	fn view(self, ui: &Document) -> NodeId {
+		ui.parent(self.scroll).expect("scroller inside diff view")
+	}
+
+	fn history(self, ui: &Document) -> NodeId {
+		child(ui, child(ui, self.body(ui), "kd-hist"), "kd-hscr")
+	}
+}
+
+/// A git block's mounted diff surface.
 #[derive(Default)]
 pub struct Diff {
 	/// Mounted nodes.
 	n:       Nodes,
 	/// Whether a file was open at the last sync (enter animation).
 	open:    bool,
-	/// Header state.
-	head:    head::Head,
 	/// Row state.
 	body:    body::Body,
 	/// History list state.
@@ -125,8 +117,6 @@ pub struct Diff {
 	mini:    minimap::Mini,
 	/// The unrounded text size (px) while a pinch is under way.
 	pinch:   Option<f32>,
-	/// The phone's control row, pinned hunk bar and thumb bar.
-	phone:   phone::Phone,
 	/// The comment being written (a review's).
 	draft:   Option<comments::Draft>,
 }
@@ -153,14 +143,21 @@ fn surface_mut(app: &mut Tern, id: u64) -> Option<&mut Diff> {
 }
 
 /// The document and git block `id`'s diff surface, borrowed at once.
-fn split(app: &mut Tern, id: u64) -> Option<(&mut Ui<Tern>, &mut Diff)> {
+fn split(app: &mut Tern, id: u64) -> Option<(&mut Document, &mut Diff)> {
 	let Tern { ui, stage, .. } = app;
-	Some((ui, &mut stage.git_mut(id)?.diff))
+	Some((ui, &mut stage.registered_mut::<crate::view::git::GitView>(id)?.diff))
 }
 
 /// Git block `id`'s mounted surface nodes.
 fn nodes(app: &Tern, id: u64) -> Option<Nodes> {
 	surface(app, id).map(|d| d.n)
+}
+
+/// The code view's search control owns its inputs and their editing state.
+fn find(app: &Tern, id: u64) -> Option<FindBarNodes> {
+	app.ui
+		.state::<FindBar>(nodes(app, id)?.root)
+		.map(FindBar::nodes)
 }
 
 /// Mounts block `id`'s (hidden) surface into its surface region.
@@ -169,45 +166,53 @@ pub fn mount(app: &mut Tern, id: u64) {
 		return;
 	};
 	let ui = &mut app.ui;
-	let r = ui!(ui, surface =>
+	let mut view = NodeId::default();
+	let mut scroll = NodeId::default();
+	let mut space = NodeId::default();
+	let mut mini = NodeId::default();
+	let mut cmt = NodeId::default();
+	let root = ui!(retain ui, surface =>
 		<div class="kd">
-			<header ref=head class="kd-head"/>
-			<div ref=body class="kd-body">
+			<header class="kd-head"/>
+			<div class="kd-body">
 				<aside class="kd-hist">
 					<div class="kd-hist-h">{tr!("git.diff.history")}</div>
-					<div ref=hscr class="kd-hscr">
-						<div ref=hspace class="kd-hlist"/>
-					</div>
+					<div class="kd-hscr"/>
 				</aside>
-				<div ref=view class="kd-view">
-					<div ref=pin class="kp-hpin none"/>
-					<div ref=cols class="kd-cols"/>
-					<div ref=scroll class="kd-scroll" tabindex="0" role="document" aria-label={tr!("git.diff.diff")}
-						on:scroll={move |app: &mut Tern, _| body::scrolled(app, id)}
-						on:wheel={move |app: &mut Tern, ev| body::wheel(app, id, ev)}
-						on:pointerdown={move |app: &mut Tern, ev| body::press(app, id, ev)}
-						on:pointermove={move |app: &mut Tern, ev| body::drag(app, id, ev)}
-						on:pointerup={move |app: &mut Tern, ev| body::release(app, id, ev)}>
-						<div ref=space class="kd-space"/>
+				<div ref={&mut view} class="kd-view">
+					<div class="kp-hpin none"/>
+					<div class="kd-cols"/>
+					<div ref={&mut scroll} class="kd-scroll" tabindex="0" role="document" aria-label={tr!("git.diff.diff")}>
+						<div ref={&mut space} class="kd-space"/>
 					</div>
-					<div ref=state class="kd-state"/>
+					<div class="kd-state"/>
 				</div>
-				<div ref=mini class="kd-mini"
-					on:pointerdown={move |app: &mut Tern, ev| minimap::press(app, id, ev)}
-					on:pointermove={move |app: &mut Tern, ev| minimap::drag(app, id, ev)}
-					on:pointerup={move |app: &mut Tern, ev| minimap::release(app, id, ev)}
-					on:pointerleave={move |app: &mut Tern, _| minimap::leave(app, id)}/>
+				<div ref={&mut mini} class="kd-mini"/>
 			</div>
-			<div ref=foot class="kd-foot"/>
-			<div ref=cmt class="kd-cmt"/>
+			<div class="kd-foot"/>
+			<div ref={&mut cmt} class="kd-cmt"/>
 		</div>
 	);
-	let find = stencil_code::find::FindBar::mount(
+	ui.on(scroll, EventKind::Scroll, move |doc, _| {
+		// The minimap and phone pin patch themselves.
+		crate::view::defer_tracked(doc, move |app| body::scrolled(app, id));
+	});
+	ui.on(scroll, EventKind::Wheel, move |doc, ev| body::wheel(doc, space, ev));
+	ui.on(scroll, EventKind::PointerDown, move |doc, ev| body::press(doc, id, ev));
+	ui.on(scroll, EventKind::PointerMove, move |doc, ev| body::drag(doc, id, ev));
+	ui.on(scroll, EventKind::PointerUp, move |doc, ev| body::release(doc, id, ev));
+	ui.on(mini, EventKind::PointerDown, move |doc, ev| minimap::press(doc, id, mini, ev));
+	ui.on(mini, EventKind::PointerMove, move |doc, ev| minimap::drag(doc, id, mini, ev));
+	ui.on(mini, EventKind::PointerUp, move |doc, _| minimap::release(doc, id, mini));
+	ui.on(mini, EventKind::PointerLeave, move |doc, _| minimap::leave(doc, mini));
+	head::install(ui, root, id);
+	phone::install(ui, root, id);
+	comments::install(ui, cmt, id);
+	body::install(ui, root, space, id);
+	let bar = FindBar::mount(
 		ui,
-		r.view,
-		id,
-		head::DiffFind,
-		stencil_code::find::FindSkin {
+		view,
+		FindSkin {
 			root:           "kd-find",
 			row:            "kd-find-row",
 			input:          "kd-q",
@@ -217,36 +222,45 @@ pub fn mount(app: &mut Tern, id: u64) {
 			replacement:    "kd-find-replace",
 			replace_button: "kd-find-replace-button",
 		},
+		false,
 	);
-	let find = find.nodes();
-	ui.set_attr(find.query, "placeholder", tr!("git.diff.find_in_diff"));
-	ui.on(find.query, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-		head::find_arrow(app, id, ev);
+	let find = bar.nodes();
+	ui.set_state(root, bar);
+	ui.on_action::<FindAction>(find.root, move |doc, act| {
+		match act {
+			FindAction::Changed => {
+				crate::view::defer(doc, move |app| head::find_input(app, id));
+			},
+			FindAction::Step(dir) => {
+				let delta = if *dir == FindDirection::Next { 1 } else { -1 };
+				crate::view::defer(doc, move |app| head::find_step(app, id, delta));
+			},
+			FindAction::Close => {
+				crate::view::defer(doc, move |app| head::find_close(app, id));
+			},
+			_ => return false,
+		}
+		true
 	});
-	let n = Nodes {
-		root:   r.root,
-		head:   r.head,
-		find:   find.root,
-		input:  find.query,
-		count:  find.count,
-		body:   r.body,
-		hscr:   r.hscr,
-		hspace: r.hspace,
-		view:   r.view,
-		cols:   r.cols,
-		scroll: r.scroll,
-		space:  r.space,
-		state:  r.state,
-		mini:   r.mini,
-		foot:   r.foot,
-		cmt:    r.cmt,
-		pin:    r.pin,
-	};
+	ui.set_attr(find.query, "placeholder", tr!("git.diff.find_in_diff"));
+	ui.on(find.query, EventKind::KeyDown, move |doc, ev| {
+		head::find_arrow(doc, id, ev);
+	});
+	ui.set_state(root, false);
 	if let Some(diff) = surface_mut(app, id) {
-		diff.n = n;
+		diff.n = Nodes { root, scroll, space, mini };
 	}
-	app.ui
-		.on(r.root, EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| pinch(app, id, ev));
+	app.ui.on(root, EventKind::Magnify, move |doc, ev| {
+		// An image view zooms under its own pinch.
+		if ev.is_prevented() || doc.state::<bool>(root) != Some(&true) {
+			return;
+		}
+		ev.prevent();
+		let scale = ev.scale;
+		let phase = ev.phase;
+		let y = ev.y;
+		crate::view::defer(doc, move |app| pinch(app, id, scale, phase, y));
+	});
 	minimap::install(app, id);
 }
 
@@ -298,32 +312,30 @@ pub fn zoom(app: &mut Tern, id: u64, step: Zoom) {
 /// A pinch over block `id`'s diff scales its text about the fingers, saved
 /// when the fingers lift (a phaseless Ctrl+wheel pinch step moves at least
 /// 1 px).
-fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
-	// An image view zooms under its own pinch.
-	if open(app, id).is_none() || ev.is_prevented() {
+fn pinch(app: &mut Tern, id: u64, scale: f32, phase: ScrollPhase, y: f32) {
+	if open(app, id).is_none() {
 		return;
 	}
-	ev.prevent();
 	let now = font(app);
 	let base = surface(app, id)
 		.and_then(|d| d.pinch)
 		.unwrap_or_else(|| f32::from(now));
 	let (min, max) = stencil_termview::FONT_RANGE;
-	let size = (base * ev.scale).clamp(f32::from(min), f32::from(max));
-	let live = matches!(ev.phase, ScrollPhase::Began | ScrollPhase::Changed);
+	let size = (base * scale).clamp(f32::from(min), f32::from(max));
+	let live = matches!(phase, ScrollPhase::Began | ScrollPhase::Changed);
 	if let Some(diff) = surface_mut(app, id) {
 		diff.pinch = live.then_some(size);
 	}
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped px size")]
 	let mut px = size.round() as u16;
-	if ev.phase == ScrollPhase::None && px == now && (ev.scale - 1.0).abs() > f32::EPSILON {
-		px = if ev.scale > 1.0 {
+	if phase == ScrollPhase::None && px == now && (scale - 1.0).abs() > f32::EPSILON {
+		px = if scale > 1.0 {
 			now.saturating_add(1)
 		} else {
 			now.saturating_sub(1)
 		};
 	}
-	set_font(app, id, Some(ev.y), |s| s.zoom_font(px));
+	set_font(app, id, Some(y), |s| s.zoom_font(px));
 	if !live {
 		app.session.save_settings();
 	}
@@ -353,7 +365,7 @@ fn set_font(app: &mut Tern, id: u64, anchor: Option<f32>, resize: impl FnOnce(&m
 		return;
 	};
 	let (scroll, old_rh) = (diff.n.scroll, diff.body.row_height());
-	let rect = app.ui.rect(scroll);
+	let rect = app.ui.rect_now(scroll).raw();
 	let Vec2 { x, y: top } = app.ui.node(scroll).scroll;
 	let ay = anchor.map_or_default(|y| (y - rect.y).clamp(0.0, rect.h));
 	sync(app, id);
@@ -373,34 +385,34 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let (was, root) = (diff.open, diff.n.root);
 	comments::sync(app, id);
 	if open(app, id).is_none() {
+		app.ui.set_state(root, false);
 		if was {
 			if let Some(diff) = surface_mut(app, id) {
 				diff.open = false;
 			}
-			head::reset(app, id);
-			phone::reset(app, id);
+			head::sync(app, id);
+			head::sync_bar(app, id);
+			phone::sync_pin(app, id);
 			body::reset(app, id);
 			editor::hide(app, id);
 			history::reset(app, id);
-			media::clear(app, id);
 		}
 		return;
 	}
+	app.ui.set_state(root, true);
 	if !was {
 		if let Some(diff) = surface_mut(app, id) {
 			diff.open = true;
 		}
 		app.ui.add_class(root, "enter");
 		app.ui
-			.after(450.0, move |app: &mut Tern| app.ui.remove_class(root, "enter"));
+			.after_for(root, 450.0, move |doc| doc.remove_class(root, "enter"));
 	}
 	head::sync(app, id);
 	history::sync(app, id);
 	body::sync(app, id);
 	head::sync_bar(app, id);
-	if crate::view::phone::on(app) {
-		phone::sync_pin(app, id);
-	}
+	phone::sync_pin(app, id);
 }
 
 /// Gives block `id`'s rows the keys (a review's focus home).
@@ -412,7 +424,7 @@ pub fn focus(app: &mut Tern, id: u64) {
 
 /// Block `id`'s `.kd-view`, where the whole file's code view mounts.
 pub fn view_node(app: &Tern, id: u64) -> Option<NodeId> {
-	nodes(app, id).map(|n| n.view)
+	nodes(app, id).and_then(|n| app.ui.parent(n.scroll))
 }
 
 /// Re-syncs block `id`'s header (the whole file's change position moved).
@@ -554,7 +566,7 @@ pub fn open_search(app: &mut Tern, id: u64) {
 		repo.set_diff_search(Some(query.as_deref().unwrap_or("")));
 	});
 	app.render();
-	let Some(input) = nodes(app, id).map(|n| n.input) else {
+	let Some(input) = find(app, id).map(|n| n.query) else {
 		return;
 	};
 	if let Some(query) = query {

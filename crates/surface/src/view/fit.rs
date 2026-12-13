@@ -5,7 +5,7 @@ use super::*;
 
 /// Limit list viewports, not their data. Measure the pane before Summon's clip:
 /// opening a menu must not itself switch the menu to a different row budget.
-pub(super) fn fit_popup_rows<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn fit_popup_rows(cx: &mut Cx<'_>) -> bool {
 	let layer = cx.st.regions[2];
 	let rows = if cx.env.phone || cx.st.look.skin.is_none() || cx.ui.children(layer).is_empty() {
 		None
@@ -38,7 +38,7 @@ pub(super) fn fit_popup_rows<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// Redraws the nodes whose focus changed (editors show their caret).
-pub(super) fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn refocus(cx: &mut Cx<'_>) -> bool {
 	let focus = cx.doc().focus().map(str::to_owned);
 	if focus == cx.st.editing.focus {
 		return false;
@@ -52,7 +52,15 @@ pub(super) fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let Some(mut m) = cx.st.nodes.remove(&id) else {
 			continue;
 		};
-		kinds::render(cx, node, &mut m, Pass { first: false, props: true });
+		if matches!(cx.ui.node(m.el).tag(), Some(stencil_ui::Tag::Input | stencil_ui::Tag::Textarea))
+		{
+			if cx.st.editing.focus.as_deref() == Some(id.as_str()) {
+				cx.ui.focus(m.el);
+			} else if cx.ui.focused() == Some(m.el) {
+				cx.ui.blur();
+			}
+		}
+		kinds::render(cx, node, &mut m, Pass::REDRAW);
 		cx.st.nodes.insert(id, m);
 	}
 	true
@@ -64,15 +72,20 @@ pub(super) fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// the pane for the others; a node in `dock` or `layer` (a sheet's section)
 /// scrolls the containers it sits in, the pane staying put. True when the
 /// fold changed the DOM.
-pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn reveal(cx: &mut Cx<'_>) -> bool {
 	let surface = cx.surface;
 	let Some(r) = surface.reveal() else {
 		return false;
 	};
-	if r.serial <= cx.st.scrolling.revealed {
-		return false;
+	let instance = surface.doc().epoch().instance();
+	match cx.st.scrolling.revealed.replace((instance, r.serial)) {
+		// Handled in this instance.
+		Some((at, serial)) if at == instance && r.serial <= serial => return false,
+		// A document read anew (a restore, a reconnect): its request was made
+		// before this view saw it, whatever its serial.
+		Some((at, _)) if at != instance => return false,
+		_ => {},
 	}
-	cx.st.scrolling.revealed = r.serial;
 	let doc = cx.doc();
 	let (mut listed, mut in_main) = (false, false);
 	// The node and its ancestors under `main`.
@@ -122,7 +135,7 @@ pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// a scroll view of `dock` or `layer`, so the composer and what sits beside
 /// it never move, and the pane stays put; a node in `main` is the host's to
 /// scroll.
-pub(super) fn reveal_focus<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn reveal_focus(cx: &mut Cx<'_>) {
 	if !std::mem::take(&mut cx.st.editing.focus_moved) {
 		return;
 	}
@@ -156,12 +169,17 @@ pub(super) fn reveal_focus<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// queues lets a following `ansi` block unpin or, at the end, follow again.
 /// An inline surface's `main` scrolls with the pane, which the program
 /// doesn't drive.
-pub(super) fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn scroll(cx: &mut Cx<'_>) {
 	let request = cx.surface.scroll();
 	let serial = request.map_or_default(|s| s.serial);
-	let Some(handled) = cx.st.scrolling.scrolled.replace(serial) else {
+	let instance = cx.surface.doc().epoch().instance();
+	let Some((at, handled)) = cx.st.scrolling.scrolled.replace((instance, serial)) else {
 		return;
 	};
+	// A document read anew: its requests were made before this view saw it.
+	if at != instance {
+		return;
+	}
 	let Some(s) = request.filter(|s| s.serial > handled) else {
 		return;
 	};
@@ -222,7 +240,7 @@ pub(super) fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// moving the block away from where it was sought (on a long session, past
 /// the window). A node gone from the document, or not drawn by its mounted
 /// block, lets go.
-pub(super) fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn repin(cx: &mut Cx<'_>) {
 	let Some(pin) = cx.st.scrolling.pin.take() else {
 		return;
 	};
@@ -253,7 +271,7 @@ pub(super) fn repin<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Takes `main`'s spacing ([`spacing`]) and width from the layout as it
 /// is; true when either changed since its extents were taken (a reflow:
 /// [`blocks`] estimates the blocks never laid out again).
-pub(super) fn respace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn respace(cx: &mut Cx<'_>) -> bool {
 	let main = cx.st.regions[0];
 	let spacing = spacing(cx.ui, main);
 	let width = cx.ui.node(main).layout().width;
@@ -264,7 +282,7 @@ pub(super) fn respace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// `main`'s resolved row gap and content top (px), after layout.
-pub(super) fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
+pub(super) fn spacing(ui: &stencil_ui::Document, main: NodeId) -> (f32, f32) {
 	let main = ui.node(main);
 	(
 		main.style().computed.px(Property::RowGap, 0.0),
@@ -272,16 +290,14 @@ pub(super) fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 	)
 }
 
-/// Runs pending fits; true only when they changed the rendered document.
-pub(super) fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	// The blocks just mounted, the bar's fit and a reveal wrote: the
-	// triggers below read the layout with them in.
-	cx.ui.flush_layout();
+/// Collect the triggers once, on the host's layout of the new blocks, bar
+/// and reveal. Intermediate natural widths must not retrigger this pass.
+fn due_fits(cx: &mut Cx<'_>) -> Vec<String> {
 	let widths = cx.st.regions.map(|el| cx.ui.box_size(el).w);
 	let resized = widths != cx.st.fit.widths;
 	cx.st.fit.widths = widths;
 	let regions = cx.st.regions;
-	let mut layout = regions.map(|el| cx.ui.layout_revision(el));
+	let layout = regions.map(|el| cx.ui.layout_revision(el));
 	let placement = cx.ui.placement_epoch();
 	// No box in any region moved since the last pass left the fitters
 	// fitted: only those watching their box, scrolling, rows or every pass
@@ -343,18 +359,70 @@ pub(super) fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			due.push(id.clone());
 		}
 	}
+	due
+}
+
+/// One depth at a time: siblings share their natural layout and the layout
+/// of their fitted contents. Only the last of these snapshots is recorded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+	Restore,
+	Fit,
+	Settle,
+	Record,
+}
+
+struct Target {
+	id:    String,
+	el:    NodeId,
+	kind:  Kind,
+	depth: usize,
+}
+
+/// Resumes at the first unread measurement, not at the beginning of a
+/// trial. The host owns layout and the bound on layouts in one frame.
+pub(super) struct FitBatch {
+	doc:     EpochId,
+	targets: Vec<Target>,
+	stage:   Stage,
+}
+
+impl Fits {
+	/// A sync can replace a node under its old id. Carry only the request
+	/// across it, never a phase or a measurement from the earlier tree.
+	pub(super) fn restart(&mut self) {
+		if let Some(batch) = self.pending.take() {
+			self.due.extend(batch.targets.into_iter().map(|t| t.id));
+			self.layout = None;
+			self.placement = None;
+		}
+	}
+}
+
+/// Runs as many levels as this layout permits. The next host pass resumes
+/// only after the writes of the last stage have been laid out.
+pub(super) fn fit_pass(cx: &mut Cx<'_>) -> bool {
 	let before = cx.ui.generation();
-	// A fit can expose skipped descendants without changing the region or
-	// exact visible interval. Drain their layout revisions in this batch,
-	// deepest first. Cap oscillating fits; queued work wakes the next frame.
-	for round in 0..FIT_ROUNDS {
-		// Each level ends laid out, and nothing is written past the last.
-		run_fits(cx, &due);
-		// Every fitter was fitted to `layout`: when no region's layout moved
-		// and none registered, none of theirs did.
-		let now = regions.map(|el| cx.ui.layout_revision(el));
-		if cx.ui.needs_flush() || now != layout || cx.st.fit.layout.is_none() {
-			layout = now;
+	// A batch resumed on a new layout finishes what it began; the fitters
+	// that layout made due (a list whose wanted rows moved, an `always`
+	// fitter) run after it in this pass, not a frame later.
+	let mut resumed = cx.st.fit.pending.is_some();
+	let mut batch = cx.st.fit.pending.take().unwrap_or_else(|| {
+		let due = due_fits(cx);
+		FitBatch { doc: cx.doc().epoch(), targets: targets(cx, due), stage: Stage::Restore }
+	});
+	// Rounds this call has run: a batch resumed on a new layout spent its
+	// earlier rounds on earlier layouts, which the host bounds.
+	let mut round = 0;
+	loop {
+		if !batch.run(cx) {
+			cx.st.fit.pending = Some(batch);
+			break;
+		}
+		// A fit can expose skipped descendants. Drain their new revisions
+		// before considering the pass settled, even at unchanged widths.
+		let now = cx.st.regions.map(|el| cx.ui.layout_revision(el));
+		if cx.st.fit.layout != Some(now) {
 			cx.st.fit.placement = None;
 			for (id, when) in &cx.st.fit.fitters {
 				if cx.st.nodes.get(id).is_some_and(|m| {
@@ -364,22 +432,23 @@ pub(super) fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 					cx.st.refit.push(id.clone());
 				}
 			}
+			if cx.st.fit.layout.is_some() {
+				cx.st.fit.layout = Some(now);
+			}
 		}
-		if round + 1 == FIT_ROUNDS || cx.st.refit.is_empty() {
+		// A virtual row mounted during a fit can register new descendants
+		// after the initial trigger scan. They need the same next snapshot.
+		cx.st.refit.append(&mut cx.st.fit.due);
+		if std::mem::take(&mut resumed) {
+			let due = due_fits(cx);
+			cx.st.refit.extend(due);
+		}
+		if cx.st.refit.is_empty() || round + 1 == FIT_ROUNDS {
 			break;
 		}
-		due = std::mem::take(&mut cx.st.refit);
-	}
-	if cx.st.fit.layout.is_some() {
-		let clean = !cx.ui.needs_flush();
-		cx.st.fit.layout = clean.then_some(layout);
-		if !clean || cx.ui.placement_epoch() != placement {
-			cx.st.fit.placement = None;
-		}
-	}
-	if !cx.st.refit.is_empty() {
-		let now = cx.ui.now;
-		cx.ui.wake_at(now);
+		let due = std::mem::take(&mut cx.st.refit);
+		batch.targets = targets(cx, due);
+		round += 1;
 	}
 	cx.ui.generation() != before
 }
@@ -387,12 +456,9 @@ pub(super) fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Marks each `max.h`-bounded node whose content runs past its bound
 /// `sf-clipped`, which fades its last lines out (`surface.css`): a cut then
 /// reads as more below, not as a broken view. Forgets nodes no longer drawn.
-pub(super) fn clip_fades<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn clip_fades(cx: &mut Cx<'_>) {
 	if cx.st.fit.clips.is_empty() {
 		return;
-	}
-	if cx.ui.needs_flush() {
-		cx.ui.flush_layout();
 	}
 	let (ui, st) = (&mut *cx.ui, &mut *cx.st);
 	st.fit.clips.retain(|id| {
@@ -467,21 +533,19 @@ const fn has_settle(kind: Kind) -> bool {
 	)
 }
 
-/// Runs the fits of `due` once each, deepest first.
-fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, due: &[String]) {
-	if due.is_empty() {
-		return;
-	}
+/// Preserve queue order among siblings; consume levels from the end.
+fn targets(cx: &mut Cx<'_>, due: Vec<String>) -> Vec<Target> {
 	let doc = cx.doc();
 	let mut seen = HashSet::default();
+	let dedup = due.len() > 1;
 	let mut items = Vec::with_capacity(due.len());
-	for id in due.iter().map(String::as_str) {
-		if due.len() > 1 && !seen.insert(id) {
-			continue;
-		}
-		let Some(m) = cx.st.nodes.get_mut(id) else {
+	for id in due {
+		let Some(m) = cx.st.nodes.get_mut(&id) else {
 			continue;
 		};
+		if dedup && !seen.insert(m.el) {
+			continue;
+		}
 		if !cx.ui.layout_ready(m.el) {
 			// Placeholder geometry cannot fit content. Becoming laid out changes
 			// this revision and schedules the callback with real dimensions.
@@ -490,78 +554,73 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, due: &[String]) {
 		}
 		let kind = m.kind;
 		let mut depth = 0_usize;
-		let mut at = doc.get(id).and_then(Node::parent);
+		let mut at = doc.get(&id).and_then(Node::parent);
 		while let Some(parent) = at {
 			depth += 1;
 			at = doc.get(parent).and_then(Node::parent);
 		}
-		items.push((depth, kind, id));
+		items.push(Target { depth, kind, id, el: m.el });
 	}
-	if items.is_empty() {
-		return;
+	items.sort_by_key(|t| t.depth);
+	items
+}
+
+impl FitBatch {
+	pub(super) fn current(&self, doc: &Document) -> bool {
+		self.doc == doc.epoch()
 	}
-	// Deepest first (stable, so siblings keep their queue order): a card
-	// measures its body only after the output inside it rewrapped, whatever
-	// order the fitters map yields on a resize.
-	items.sort_by_key(|(depth, ..)| std::cmp::Reverse(*depth));
-	for level in items.chunk_by(|a, b| a.0 == b.0) {
-		if level.iter().any(|(_, k, _)| has_unfit(*k)) {
-			// Siblings read one layout: restore natural sizes together, measure,
-			// then apply their fits before any parent reads their new geometry.
-			for (_, k, id) in level {
-				if has_unfit(*k) {
-					with_mounted(cx, id, kinds::unfit);
+
+	fn run(&mut self, cx: &mut Cx<'_>) -> bool {
+		while let Some(last) = self.targets.last() {
+			let start = self.targets.partition_point(|t| t.depth < last.depth);
+			let level = &self.targets[start..];
+			while self.stage != Stage::Record {
+				let at = cx.ui.generation();
+				for t in level {
+					let run: fn(&mut Cx<'_>, &Node, &mut Mounted) = match self.stage {
+						Stage::Restore if has_unfit(t.kind) => kinds::unfit,
+						Stage::Fit if has_fit(t.kind) => kinds::fit,
+						Stage::Settle if has_settle(t.kind) => kinds::settle,
+						_ => continue,
+					};
+					with_mounted(cx, &t.id, |cx, node, m| {
+						if m.el == t.el && cx.ui.layout_ready(m.el) {
+							run(cx, node, m);
+						}
+					});
+				}
+				self.stage = match self.stage {
+					Stage::Restore => Stage::Fit,
+					Stage::Fit => Stage::Settle,
+					Stage::Settle => Stage::Record,
+					Stage::Record => unreachable!(),
+				};
+				if cx.ui.generation() != at && cx.ui.needs_flush() {
+					return false;
 				}
 			}
-			// Only when one restored something: the layout the fits measure is
-			// otherwise the one the pass (or the level before) just flushed.
-			if cx.ui.needs_flush() {
-				cx.ui.flush_layout();
-			}
-		}
-		for (_, k, id) in level {
-			if has_fit(*k) {
-				with_mounted(cx, id, kinds::fit);
-			}
-		}
-		if level.iter().any(|(_, k, _)| has_settle(*k)) {
-			// Every fitter observes its final output, not a transient natural size
-			// restored by `unfit`. Stable writes must not schedule itself again.
-			if cx.ui.needs_flush() {
-				cx.ui.flush_layout();
-			}
-			for (_, k, id) in level {
-				if has_settle(*k) {
-					with_mounted(cx, id, kinds::settle);
+			let region_rev =
+				[cx.ui.layout_revision(cx.st.regions[1]), cx.ui.layout_revision(cx.st.regions[2])];
+			for t in level {
+				if let Some(m) = cx.st.nodes.get_mut(&t.id).filter(|m| m.el == t.el) {
+					m.layout = cx.ui.layout_revision(m.el);
+					m.region_rev = region_rev;
+					// A sibling can push this node out of sight before the host
+					// scrolls it back to the pass-start interval.
+					if m.fit.is_some_and(|when| when.scroll) {
+						m.sight = cx.ui.visible_part(m.el);
+					}
 				}
 			}
+			self.targets.truncate(start);
+			self.stage = Stage::Restore;
 		}
-		if cx.ui.needs_flush() {
-			cx.ui.flush_layout();
-		}
-		let region_rev =
-			[cx.ui.layout_revision(cx.st.regions[1]), cx.ui.layout_revision(cx.st.regions[2])];
-		for (_, _, id) in level {
-			if let Some(m) = cx.st.nodes.get_mut(*id) {
-				m.layout = cx.ui.layout_revision(m.el);
-				m.region_rev = region_rev;
-				// What the fit drew for, not what the pass began with: a
-				// sibling's fit can push the node out of sight before the
-				// host scrolls it back, which the pass-start reading equals.
-				if m.fit.is_some_and(|when| when.scroll) {
-					m.sight = cx.ui.visible_part(m.el);
-				}
-			}
-		}
+		true
 	}
 }
 
 /// Runs `f` on node `id` and its mounted state, when both exist.
-pub fn with_mounted<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	id: &str,
-	f: impl FnOnce(&mut Cx<'_, A>, &Node, &mut Mounted),
-) {
+pub fn with_mounted(cx: &mut Cx<'_>, id: &str, f: impl FnOnce(&mut Cx<'_>, &Node, &mut Mounted)) {
 	let Some(node) = cx.doc().get(id) else {
 		return;
 	};

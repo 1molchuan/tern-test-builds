@@ -10,7 +10,7 @@ use cssparser::{ParseError as CssError, Parser, Token};
 use stencil_color::Rgba;
 
 use crate::{
-	diagnostic::{Cause, ResultAt, reject, unexpected},
+	diagnostic::{Cause, ResultAt, Text, reject, unexpected},
 	keywords::Keyword as K,
 	registry::Syntax,
 	values::{
@@ -546,6 +546,8 @@ properties! {
 		MixBlendMode => "mix-blend-mode", "normal", false, false, Composite;
 		Isolation => "isolation", "auto", false, false, Paint;
 		Contain => "contain", "none", false, false, Layout;
+		ContainerType => "container-type", "normal", false, false, Layout;
+		ContainerName => "container-name", "none", false, false, Layout;
 		ClipPath => "clip-path", "none", false, true, Paint;
 		ObjectFit => "object-fit", "fill", false, false, Paint;
 		ObjectPosition => "object-position", "50% 50%", false, true, Paint;
@@ -779,6 +781,7 @@ properties! {
 		PlaceContent => "place-content", [AlignContent, JustifyContent];
 		Overflow => "overflow", [OverflowX, OverflowY];
 		OverscrollBehavior => "overscroll-behavior", [OverscrollBehaviorX, OverscrollBehaviorY];
+		Container => "container", [ContainerName, ContainerType];
 		ContainIntrinsicSize => "contain-intrinsic-size", [ContainIntrinsicWidth, ContainIntrinsicHeight];
 		MarginInline => "margin-inline", [MarginInlineStart, MarginInlineEnd];
 		MarginBlock => "margin-block", [MarginBlockStart, MarginBlockEnd];
@@ -2058,6 +2061,8 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::TextTransform => kw(input, &[K::None, K::Uppercase, K::Lowercase, K::Capitalize]),
 		P::Isolation => kw(input, &[K::Auto, K::Isolate]),
 		P::Contain => contain(input),
+		P::ContainerType => kw(input, &[K::Normal, K::Size, K::InlineSize]),
+		P::ContainerName => container_names(input),
 		P::ObjectFit => kw(input, &[K::Fill, K::Contain, K::Cover, K::None, K::ScaleDown]),
 		P::ObjectPosition => values::position(input).map(Value::Position),
 		P::ImageRendering => {
@@ -3332,6 +3337,36 @@ fn border<'i>(shorthand: Property, input: &mut Parser<'i>) -> ResultAt<'i, Expan
 	Ok(out)
 }
 
+fn container_names<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+		return Ok(Value::Keyword(K::None));
+	}
+	let mut names = Vec::new();
+	let mut next = Some(input.expect_ident_cloned()?);
+	while let Some(name) = next {
+		if [
+			"none",
+			"and",
+			"or",
+			"not",
+			"default",
+			"initial",
+			"inherit",
+			"unset",
+			"revert",
+			"revert-layer",
+		]
+		.iter()
+		.any(|k| name.eq_ignore_ascii_case(k))
+		{
+			return reject!("error.unexpected_identifier", name = Text::Lowercase(name));
+		}
+		names.push(name.to_string());
+		next = input.try_parse(|i| i.expect_ident_cloned()).ok();
+	}
+	Ok(Value::Idents(names))
+}
+
 /// Expands a shorthand's value (CSS-wide keywords apply to every longhand).
 pub fn shorthand_value<'i>(shorthand: Property, input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	if let Ok(w) = input.try_parse(|i| i.parse_entirely(css_wide)) {
@@ -3388,6 +3423,15 @@ pub fn shorthand_value<'i>(shorthand: Property, input: &mut Parser<'i>) -> Resul
 			| P::BorderBlockStyle
 			| P::BorderInlineColor
 			| P::BorderBlockColor => pair(shorthand, input),
+			P::Container => {
+				let names = container_names(input)?;
+				let kind = if input.try_parse(|i| i.expect_delim('/')).is_ok() {
+					kw(input, &[K::Size, K::InlineSize, K::Normal])?
+				} else {
+					Value::Keyword(K::Normal)
+				};
+				Ok(vec![(P::ContainerName, names), (P::ContainerType, kind)])
+			},
 			P::ContainIntrinsicSize => intrinsic_pair(input),
 			P::Transition => transition(input),
 			P::Animation => animation(input),

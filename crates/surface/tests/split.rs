@@ -52,8 +52,8 @@ fn handles(pane: &Pane, id: &str) -> (NodeId, Vec<NodeId>) {
 /// Presses handle `handle` in its middle, moves to `to` px along `frame` from
 /// its start and releases there.
 fn drag(pane: &mut Pane, frame: NodeId, handle: NodeId, to: f32) {
-	let b = pane.app.ui.rect(frame);
-	let r = pane.app.ui.rect(handle);
+	let b = pane.app.ui.rect(frame).raw();
+	let r = pane.app.ui.rect(handle).raw();
 	let y = r.center().y;
 	pane.press(Vec2::new(r.center().x, y), 1);
 	pane.move_to(Vec2::new(b.x + to, y));
@@ -94,7 +94,7 @@ fn a_drag_resizes_at_once_and_reports_the_fractions_on_release() {
 	assert_eq!(hs.len(), 1, "one handle between two panes");
 	assert_eq!(shown(&pane, hs[0]), "50", "equal panes by default");
 	// The handle's 1px leaves the rest to the panes.
-	let room = pane.app.ui.rect(frame).w - 1.0;
+	let room = pane.app.ui.rect(frame).raw().w - 1.0;
 	drag(&mut pane, frame, hs[0], 0.3 * room + 0.5);
 	assert_eq!(shown(&pane, hs[0]), "30", "drawn before any sync");
 	let ev = events(&mut pane);
@@ -103,7 +103,7 @@ fn a_drag_resizes_at_once_and_reports_the_fractions_on_release() {
 	assert_eq!(ev[0]["sf"], "s1");
 	assert_value(&ev[0], &[0.3, 0.7]);
 	// A press that does not move sends nothing.
-	let r = pane.app.ui.rect(hs[0]);
+	let r = pane.app.ui.rect(hs[0]).raw();
 	let at = r.center().to_array();
 	pane.press(Vec2::from(at), 1);
 	pane.release(Vec2::from(at));
@@ -125,7 +125,7 @@ fn three_panes_move_only_the_two_beside_the_handle() {
 	assert_eq!(hs.len(), 2);
 	assert_eq!(shown(&pane, hs[0]), "20");
 	assert_eq!(shown(&pane, hs[1]), "30");
-	let room = pane.app.ui.rect(frame).w - 2.0;
+	let room = pane.app.ui.rect(frame).raw().w - 2.0;
 	// The second handle sits after the first pane, its handle and the second.
 	drag(&mut pane, frame, hs[1], 0.6 * room + 1.5);
 	let ev = events(&mut pane);
@@ -139,7 +139,7 @@ fn a_drag_stops_at_each_panes_minimum() {
 	// 20 and 10 cells of the harness's 7.2px.
 	show(&mut pane, split("s", json!({"min": ["20ch", "10ch"]})));
 	let (frame, hs) = handles(&pane, "s");
-	let room = pane.app.ui.rect(frame).w - 1.0;
+	let room = pane.app.ui.rect(frame).raw().w - 1.0;
 	drag(&mut pane, frame, hs[0], 10.0);
 	let ev = events(&mut pane);
 	assert_eq!(ev.len(), 1, "{ev:?}");
@@ -157,11 +157,11 @@ fn a_double_click_resets_to_sizes() {
 	let mut pane = Pane::new();
 	show(&mut pane, split("s", json!({"sizes": [0.4, 0.6]})));
 	let (frame, hs) = handles(&pane, "s");
-	let room = pane.app.ui.rect(frame).w - 1.0;
+	let room = pane.app.ui.rect(frame).raw().w - 1.0;
 	drag(&mut pane, frame, hs[0], 0.7 * room + 0.5);
 	assert_value(&events(&mut pane)[0], &[0.7, 0.3]);
 	pane.sync();
-	let r = pane.app.ui.rect(hs[0]);
+	let r = pane.app.ui.rect(hs[0]).raw();
 	let at = r.center().to_array();
 	pane.press(Vec2::from(at), 1);
 	pane.release(Vec2::from(at));
@@ -184,7 +184,7 @@ fn a_local_drag_is_kept_by_key_until_the_program_changes_sizes() {
 	let mut pane = Pane::new();
 	show(&mut pane, split("s", json!({"key": "body", "sizes": [0.5, 0.5]})));
 	let (frame, hs) = handles(&pane, "s");
-	let room = pane.app.ui.rect(frame).w - 1.0;
+	let room = pane.app.ui.rect(frame).raw().w - 1.0;
 	drag(&mut pane, frame, hs[0], 0.25 * room + 0.5);
 	events(&mut pane);
 	pane.sync();
@@ -224,10 +224,10 @@ fn a_surface_that_does_not_listen_keeps_its_panes() {
 	));
 	pane.sync();
 	let (frame, hs) = handles(&pane, "s");
-	let room = pane.app.ui.rect(frame).w - 1.0;
+	let room = pane.app.ui.rect(frame).raw().w - 1.0;
 	drag(&mut pane, frame, hs[0], 0.3 * room);
 	assert_eq!(shown(&pane, hs[0]), "50");
-	let r = pane.app.ui.rect(hs[0]);
+	let r = pane.app.ui.rect(hs[0]).raw();
 	let at = r.center().to_array();
 	pane.press(Vec2::from(at), 2);
 	pane.release(Vec2::from(at));

@@ -16,7 +16,7 @@
 use std::rc::Rc;
 
 use stencil_term::{Document, Kind, Node};
-use stencil_ui::{HasUi, NodeId, Ui};
+use stencil_ui::{Document as UiDocument, NodeId};
 
 use crate::{
 	kinds,
@@ -180,27 +180,23 @@ fn blocks_after(doc: &Document, node: &Node) -> usize {
 /// Not once the user opened or folded it; while the pointer rests on it,
 /// [`RETRY_HOVER_MS`] later again. A local fold: the program hears no
 /// `toggle`.
-pub fn schedule_fold<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, key: LocalKey<'static>, el: NodeId) {
+pub fn schedule_fold(cx: &mut Cx<'_>, id: &str, key: LocalKey<'static>, el: NodeId) {
 	arm(cx.ui, Rc::clone(cx.rc), FOLD_MS, id.to_owned(), key, el);
 }
 
 /// Runs [`fold`] `ms` from now.
-fn arm<A: HasUi>(
-	ui: &mut Ui<A>,
+fn arm(
+	ui: &mut UiDocument,
 	rc: Rc<std::cell::RefCell<State>>,
 	ms: f64,
 	id: String,
 	key: LocalKey<'static>,
 	el: NodeId,
 ) {
-	ui.after(ms, move |app: &mut A| {
-		let ui = app.ui();
-		let hovered = ui
-			.input()
-			.hovered()
-			.filter(|&h| ui.contains(h))
-			.is_some_and(|h| ui.inclusive_ancestors(h).any(|a| a == el));
-		if hovered {
+	ui.after_for(el, ms, move |ui| {
+		// The pointer resting on this message, not anywhere else in the
+		// document (another pane's chat).
+		if ui.contains(el) && ui.hovered_within(el).is_some() {
 			arm(ui, rc, RETRY_HOVER_MS, id, key, el);
 			return;
 		}
@@ -212,7 +208,7 @@ fn arm<A: HasUi>(
 
 /// Folds message `id` when it is still drawn as `el`, open, and neither the
 /// user nor the program decided its state since it landed.
-fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, key: LocalKey<'static>, el: NodeId) {
+fn fold(st: &mut State, ui: &mut UiDocument, id: &str, key: LocalKey<'static>, el: NodeId) {
 	if st.local.collapsed.get(&key).is_some() || !ui.contains(el) {
 		return;
 	}

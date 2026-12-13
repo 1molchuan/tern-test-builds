@@ -20,7 +20,7 @@ use stencil_surface::{
 	Chat, ChatWidth, Env, Hosts, Intro, Output, Place, Tags, View, view::TAB_WIDTH,
 };
 use stencil_term::{Config, Screen};
-use stencil_ui::{HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx};
+use stencil_ui::{Document, InputEvent, Modifiers, NodeId, Pointer, Tag, color::Rgba8, gfx};
 
 /// Page width in CSS px.
 const WIDTH: u32 = 980;
@@ -34,13 +34,7 @@ const CELL: Size = Size::new(7.5, 18.0);
 /// The gallery app.
 struct App {
 	/// Its UI.
-	ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	ui: Document,
 }
 
 /// The page around the pane: a panel-colored pane with the three hosts.
@@ -63,11 +57,13 @@ fn main() {
 	screen.set_surface_clock(1_000);
 	feed(&mut screen);
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	let mut app = App { ui: Ui::new() };
+	let mut app = App { ui: Document::new() };
 	let ui = &mut app.ui;
+	<stencil_effects::Effects as stencil_ui::Plugin>::install(ui);
 	stencil_kit::install(ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 	stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
 	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::install(ui);
 	<stencil_ui_loaders::Files as stencil_ui::Plugin>::install(ui);
 	stencil_termview::add_symbols(&mut ui.fonts);
 	stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
@@ -85,7 +81,7 @@ fn main() {
 		let pane = ui.create(Tag::Div);
 		ui.add_class(pane, "gal");
 		ui.append(body, pane);
-		let host = |ui: &mut Ui<App>, class: &str| {
+		let host = |ui: &mut Document, class: &str| {
 			let el = ui.create(Tag::Div);
 			ui.add_class(el, class);
 			ui.append(pane, el);
@@ -155,8 +151,8 @@ fn main() {
 			// The pointer rests on the jobs pill until its hover card opens
 			// ([`stencil_surface::hovercard::DELAY_MS`]).
 			if let Some(pill) = element(&app.ui, "jobs", panes[0]) {
-				let r = app.ui.rect_now(pill);
-				Ui::handle_input(&mut app, InputEvent::PointerMove {
+				let r = app.ui.rect_now(pill).raw();
+				app.ui.handle_input(InputEvent::PointerMove {
 					x:       r.x + r.w / 2.0,
 					y:       r.y + r.h / 2.0,
 					pointer: Pointer::default(),
@@ -192,7 +188,7 @@ fn main() {
 		app.ui.update(now);
 		let tallest = panes
 			.iter()
-			.map(|&p| app.ui.rect(p))
+			.map(|&p| app.ui.rect(p).raw())
 			.max_by(|a, b| (a.y + a.h).total_cmp(&(b.y + b.h)));
 		let page = tallest.expect("two panes");
 		#[expect(
@@ -210,7 +206,7 @@ fn main() {
 }
 
 /// The element drawn for node `id` inside `pane`.
-fn element(ui: &Ui<App>, id: &str, pane: NodeId) -> Option<NodeId> {
+fn element(ui: &Document, id: &str, pane: NodeId) -> Option<NodeId> {
 	ui.nodes.iter().find_map(|(el, node)| {
 		let named = node
 			.attr("data-id".into())
@@ -222,8 +218,12 @@ fn element(ui: &Ui<App>, id: &str, pane: NodeId) -> Option<NodeId> {
 
 /// Fills `media` slot `el` as a host's viewer would, with a caption naming
 /// what it shows (`path`, `@ rev`).
-fn stand_in(ui: &mut Ui<App>, el: stencil_ui::NodeId, path: &str, rev: Option<String>) {
-	ui.clear_children(el);
+fn stand_in(ui: &mut Document, el: stencil_ui::NodeId, path: &str, rev: Option<String>) {
+	for child in ui.children(el).to_vec() {
+		if ui.node(child).pseudo.is_none() {
+			ui.remove(child);
+		}
+	}
 	let label = ui.create(Tag::Div);
 	let caption = match rev {
 		Some(rev) => format!("{path} @ {rev}"),
@@ -239,7 +239,7 @@ fn settle_images(app: &mut App, view: &View) {
 	while view.pending_images() {
 		let now = app.ui.now + 16.0;
 		app.ui.update(now);
-		stencil_ui::run_callbacks(app);
+		app.ui.run_callbacks();
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}
 }
@@ -255,7 +255,7 @@ fn shoot(
 ) {
 	if stencil_highlight::settle() {
 		app.ui.update(now);
-		stencil_ui::run_callbacks(app);
+		app.ui.run_callbacks();
 	}
 	let ui = &mut app.ui;
 	ui.update(now + 1_500.0);

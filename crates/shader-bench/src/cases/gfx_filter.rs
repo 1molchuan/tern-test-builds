@@ -121,7 +121,7 @@ const fn full() -> Rect {
 
 /// A full-window panel filtering what lies under it.
 fn backdrop(filters: Vec<Filter>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut scene);
 	let mut l = Layer::new(full());
 	l.backdrop = filters;
@@ -138,7 +138,7 @@ fn backdrop(filters: Vec<Filter>) -> Scene {
 
 /// Six frosted rounded panels (sidebar, toolbar, cards) over the content.
 fn panels() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut scene);
 	let rects = [
 		Rect::new(0.0, 0.0, 280.0, 800.0),
@@ -161,7 +161,7 @@ fn panels() -> Scene {
 
 /// The window's content in a layer with these filters.
 fn layer(filters: Vec<Filter>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut l = Layer::new(full());
 	l.filters = filters;
 	scene.push_layer(l);

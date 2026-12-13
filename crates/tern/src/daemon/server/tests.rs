@@ -109,6 +109,88 @@ fn only_windows_that_own_host_looks_change_the_plugin_locale() {
 	assert_eq!(daemon.hubs.plugin_locale, Some(Locale::AR_XB));
 }
 
+#[cfg(hosts)]
+#[test]
+fn a_cap_call_is_answered_only_to_a_current_window_that_sees_the_pane_and_never_granted_here_by_default()
+ {
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let mut connect = |id: u64, kind, version| {
+		let frames = join(&mut daemon, id);
+		daemon.request(id, Request::Hello {
+			version,
+			identity: None,
+			kind,
+			window: id.to_string(),
+			fresh: false,
+			every: false,
+		});
+		frames
+	};
+	let cli = connect(1, ClientKind::Cli, wire::VERSION);
+	let old = connect(2, ClientKind::Window, wire::NAMED_UI_LEVEL - 1);
+	let window = connect(3, ClientKind::Window, wire::VERSION);
+	let ask = |pane: u64, query: &str| Request::CapCall {
+		ticket: 7,
+		plugin: String::from("k8s"),
+		entry: String::from("main"),
+		pane,
+		query: String::from(query),
+	};
+	let answer = |frames: &Frames| {
+		heard(frames)
+			.into_iter()
+			.find_map(|r| match r {
+				Reply::CapAnswer { ticket: 7, ok, value } => Some((ok, value)),
+				_ => None,
+			})
+			.expect("an answer")
+	};
+	daemon.request(1, ask(1, "\"git_status\""));
+	assert_eq!(answer(&cli), (false, String::from("not a window that may ask")));
+	daemon.request(2, ask(1, "\"git_status\""));
+	assert_eq!(answer(&old), (false, String::from("not a window that may ask")));
+	daemon.request(3, ask(424_242, "\"git_status\""));
+	assert_eq!(answer(&window), (false, String::from("no such pane in this window")));
+	// What the window sends is a query, never a path or a command.
+	daemon.request(3, ask(424_242, "{\"shell\":\"rm -rf\"}"));
+	assert!(!answer(&window).0);
+}
+
+#[cfg(hosts)]
+#[test]
+fn viewer_settings_keep_only_a_windows_allowed_keys_until_it_leaves() {
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	for (id, kind) in [(1, ClientKind::Cli), (2, ClientKind::Window)] {
+		let _frames = join(&mut daemon, id);
+		daemon.request(id, Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind,
+			window: id.to_string(),
+			fresh: false,
+			every: false,
+		});
+	}
+	daemon.request(1, Request::ViewerSettings(String::from("{\"font_size\":30}")));
+	daemon.request(
+		2,
+		Request::ViewerSettings(String::from("{\"font_size\":14,\"shell\":\"/bin/evil\"}")),
+	);
+	{
+		let viewers = daemon.hubs.viewers.read();
+		assert!(!viewers.contains_key(&1), "only a window says its settings");
+		assert_eq!(
+			viewers[&2],
+			serde_json::json!({ "font_size": 14 }),
+			"only the keys a plugin may read"
+		);
+	}
+	daemon.note(Note::Gone(2));
+	assert!(daemon.hubs.viewers.read().is_empty(), "forgotten with the window");
+}
+
 #[test]
 fn live_credit_travels_with_output_only_to_windows_that_parse_it() {
 	let (_, notes) = channel().unwrap();

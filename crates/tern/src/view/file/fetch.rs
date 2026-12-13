@@ -192,7 +192,7 @@ fn range(
 }
 
 /// Reads `file` whole as asset `path` of media viewer `id` (a model's
-/// sibling file): the answer goes to the viewer ([`EditorHost::media`]).
+/// sibling file): the answer goes to the viewer (`MediaView::asset`).
 pub fn fetch_asset(app: &mut Tern, id: u64, file: &FileRef, path: &str) {
 	let ticket = app.files.client.bytes(file, 0..u64::MAX);
 	app.files.fetches.push(Fetch {
@@ -287,12 +287,15 @@ pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
 			let Some(text) = files.doc_of_block(block).and_then(|d| d.text.clone()) else {
 				return;
 			};
-			let Some(view) = stage.file_mut(block) else {
+			let Some(handle) = stage
+				.registered::<stencil_editor::FileHandle>(block)
+				.copied()
+			else {
 				return;
 			};
 			let text = text.borrow();
 			let disk = stencil_textbuf::encoding::decode_as(&fetch.bytes, text.meta.stored.encoding);
-			view.compare(ui, &text, &disk.rope);
+			handle.with_view(ui, |ui, view| view.compare(ui, &text, &disk.rope));
 		},
 		Fetching::Note(block) => disk::fetched(app, block, &fetch.bytes),
 		Fetching::Block(block, key) => {
@@ -311,19 +314,15 @@ pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
 	}
 }
 
-/// Hands asset `path` of block `block` (a file block, or the peek's view)
-/// to its view; any other media viewer's id ([`EditorHost::media`]: a git
-/// compare side, a surface's media node) to that viewer.
+/// Hands asset `path` of file block `block` to its view.
 pub(super) fn answer_asset(
 	app: &mut Tern,
 	block: u64,
 	path: &str,
 	bytes: Result<Arc<[u8]>, String>,
 ) {
-	if let Some(EditorMut { ui, view, .. }) = EditorHost::editor(app, block) {
-		view.asset(ui, path, bytes);
-	} else if let Some(stencil_editor::MediaMut { ui, view }) = EditorHost::media(app, block) {
-		view.asset(ui, path, bytes);
+	if let Some(handle) = file_handle(app, block) {
+		handle.with_view(&mut app.ui, |ui, view| view.asset(ui, path, bytes));
 	}
 }
 

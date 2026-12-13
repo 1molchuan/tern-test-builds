@@ -8,7 +8,10 @@
 //! Tern's popovers ([`crate::view::menus`]): one is open at a time, and
 //! input outside it or Escape closes it.
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	rc::Rc,
+};
 
 use stencil_git::{
 	model::{DiffRequest, Head, ResetMode, ReviewSource, Scope, Snapshot, WorktreeKind},
@@ -29,26 +32,32 @@ use crate::{layout::Axis, view::Tern};
 /// Opens `items` with the top-left corner at viewport (`x`, `y`), shifted
 /// to stay on screen; replaces any open menu. `None` without items (the
 /// open menu still closes).
-pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> Option<MenuHandle> {
+pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem>) -> Option<MenuHandle> {
 	if items.is_empty() {
 		crate::view::menus::close(app);
 		return None;
 	}
 	let handle = crate::view::menus::open_at(app, x, y, items);
-	app.ui.add_class(handle.root, "gb-menu");
+	skin(app, handle.root);
 	Some(handle)
+}
+
+fn skin(app: &mut Tern, root: NodeId) {
+	app.ui.add_class(root, "gb-menu");
+	app.ui
+		.attach_component_sheets(root, stencil_kit::POPUP_HOST, &[super::DIALOG]);
 }
 
 /// Opens `items` under toggle control `anchor`, left-aligned with it, or
 /// closes them on its second click ([`crate::view::menus::toggle_at`]).
-pub fn toggle_below(app: &mut Tern, anchor: NodeId, items: Vec<MenuItem<Tern>>) {
+pub fn toggle_below(app: &mut Tern, anchor: NodeId, items: Vec<MenuItem>) {
 	if items.is_empty() {
 		crate::view::menus::close(app);
 		return;
 	}
-	let r = app.ui.rect(anchor);
+	let r = app.ui.rect_now(anchor).raw();
 	if let Some(handle) = crate::view::menus::toggle_at(app, anchor, r.x, r.y + r.h + 6.0, items) {
-		app.ui.add_class(handle.root, "gb-menu");
+		skin(app, handle.root);
 	}
 }
 
@@ -105,7 +114,10 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 	let mut items = vec![
 		MenuItem::new(review_label).lead(Icon::Diff).on_click({
 			let o = origin.clone();
-			move |app: &mut Tern| super::review::open(app, &o.root, Some(review.clone()))
+			move |doc| {
+				let (o, review) = (o.clone(), review.clone());
+				crate::view::defer(doc, move |app| super::review::open(app, &o.root, Some(review)));
+			}
 		}),
 		MenuItem::separator(),
 		item(&tr!("git.menus.checkout_this_commit"), Icon::Commit, {
@@ -136,19 +148,22 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 		))
 		.lead(Icon::Rewind)
 		.sub(note)
-		.on_click(move |app: &mut Tern| {
-			let op = Op::Reset { to: to.clone(), mode };
-			if mode == ResetMode::Hard {
-				super::dialog::open(app, &o, Form::Confirm {
-					title: tr!("git.menus.reset_hard").into_owned(),
-					body: String::from(tr!("git.menus.every_uncommitted_change_in_the_working")),
-					action: tr!("git.menus.reset_hard_2").into_owned(),
-					danger: true,
-					op,
-				});
-			} else {
-				run(app, &o, op);
-			}
+		.on_click(move |doc| {
+			let (o, to) = (o.clone(), to.clone());
+			crate::view::defer(doc, move |app| {
+				let op = Op::Reset { to, mode };
+				if mode == ResetMode::Hard {
+					super::dialog::open(app, &o, Form::Confirm {
+						title: tr!("git.menus.reset_hard").into_owned(),
+						body: String::from(tr!("git.menus.every_uncommitted_change_in_the_working")),
+						action: tr!("git.menus.reset_hard_2").into_owned(),
+						danger: true,
+						op,
+					});
+				} else {
+					run(app, &o, op);
+				}
+			});
 		});
 		items.push(entry);
 	}
@@ -246,7 +261,10 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 				full = &full
 			))
 			.lead(Icon::Push)
-			.on_click(move |app: &mut Tern| run(app, &o, Op::FastForward(f.clone()))),
+			.on_click(move |doc| {
+				let (o, f) = (o.clone(), f.clone());
+				crate::view::defer(doc, move |app| run(app, &o, Op::FastForward(f)));
+			}),
 		);
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
@@ -256,7 +274,10 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 				cur = stencil_i18n::Arg::display(&cur)
 			))
 			.lead(Icon::Merge)
-			.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(f.clone()))),
+			.on_click(move |doc| {
+				let (o, f) = (o.clone(), f.clone());
+				crate::view::defer(doc, move |app| run(app, &o, Op::Merge(f)));
+			}),
 		);
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
@@ -266,7 +287,10 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 				full = &full
 			))
 			.lead(Icon::Rebase)
-			.on_click(move |app: &mut Tern| run(app, &o, Op::Rebase(f.clone()))),
+			.on_click(move |doc| {
+				let (o, f) = (o.clone(), f.clone());
+				crate::view::defer(doc, move |app| run(app, &o, Op::Rebase(f)));
+			}),
 		);
 		items.push(MenuItem::separator());
 	}
@@ -490,8 +514,11 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 				remote = stencil_i18n::Arg::display(&remote)
 			))
 			.lead(Icon::Push)
-			.on_click(move |app: &mut Tern| {
-				run(app, &o, Op::PushTag { remote: remote.clone(), name: n.clone() });
+			.on_click(move |doc| {
+				let (o, remote, n) = (o.clone(), remote.clone(), n.clone());
+				crate::view::defer(doc, move |app| {
+					run(app, &o, Op::PushTag { remote, name: n });
+				});
 			}),
 		);
 	}
@@ -603,7 +630,10 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 			items.push(
 				MenuItem::new(tr!("git.menus.ignore_all_ext_files", ext = ext))
 					.lead(Icon::Eye)
-					.on_click(move |app: &mut Tern| run(app, &o, Op::Ignore(pattern.clone()))),
+					.on_click(move |doc| {
+						let (o, pattern) = (o.clone(), pattern.clone());
+						crate::view::defer(doc, move |app| run(app, &o, Op::Ignore(pattern)));
+					}),
 			);
 		}
 		items.push(MenuItem::separator());
@@ -629,7 +659,10 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 		items.push(
 			MenuItem::new(tr!("git.menus.edit_file"))
 				.lead(Icon::Pen)
-				.on_click(move |app: &mut Tern| super::editor::start(app, &o, &p)),
+				.on_click(move |doc| {
+					let (o, p) = (o.clone(), p.clone());
+					crate::view::defer(doc, move |app| super::editor::start(app, &o, &p));
+				}),
 		);
 	}
 	if here(origin) {
@@ -802,7 +835,7 @@ fn new_file_in(app: &mut Tern, origin: &Origin, dir: &str) {
 
 /// "Open in" the external editor for `p` of `origin`'s repository, when
 /// one is set (desktop).
-fn editor_item(app: &Tern, origin: &Origin, p: &str) -> Option<MenuItem<Tern>> {
+fn editor_item(app: &Tern, origin: &Origin, p: &str) -> Option<MenuItem> {
 	#[cfg(desktop)]
 	{
 		let editor = app.session.settings.git.external_editor.trim();
@@ -812,7 +845,10 @@ fn editor_item(app: &Tern, origin: &Origin, p: &str) -> Option<MenuItem<Tern>> {
 			return Some(
 				MenuItem::new(tr!("git.menus.open_in_label", label = label))
 					.lead(Icon::Code)
-					.on_click(move |app: &mut Tern| external_editor(app, &o, Some(&p))),
+					.on_click(move |doc| {
+						let (o, p) = (o.clone(), p.clone());
+						crate::view::defer(doc, move |app| external_editor(app, &o, Some(&p)));
+					}),
 			);
 		}
 	}
@@ -823,7 +859,7 @@ fn editor_item(app: &Tern, origin: &Origin, p: &str) -> Option<MenuItem<Tern>> {
 
 /// The file menu's items for apps on this machine: the external editor,
 /// the default app and the file manager.
-fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<MenuItem<Tern>>) {
+fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<MenuItem>) {
 	items.extend(editor_item(app, origin, p));
 	items.push(item(&tr!("git.menus.open_with_default_app"), Icon::Open, {
 		let (o, p) = (origin.clone(), p.to_owned());
@@ -887,7 +923,10 @@ pub fn drop_ref(
 				t = stencil_i18n::Arg::display(&t)
 			))
 			.lead(Icon::Merge)
-			.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(s.clone()))),
+			.on_click(move |doc| {
+				let (o, s) = (o.clone(), s.clone());
+				crate::view::defer(doc, move |app| run(app, &o, Op::Merge(s)));
+			}),
 		);
 	}
 	if source_local {
@@ -899,8 +938,11 @@ pub fn drop_ref(
 				t = stencil_i18n::Arg::display(&t)
 			))
 			.lead(Icon::Rebase)
-			.on_click(move |app: &mut Tern| {
-				run(app, &o, Op::RebaseOnto { source: s.clone(), target: t.clone() });
+			.on_click(move |doc| {
+				let (o, s, t) = (o.clone(), s.clone(), t.clone());
+				crate::view::defer(doc, move |app| {
+					run(app, &o, Op::RebaseOnto { source: s, target: t });
+				});
 			}),
 		);
 	}
@@ -913,8 +955,11 @@ pub fn drop_ref(
 				s = stencil_i18n::Arg::display(&s)
 			))
 			.lead(Icon::Push)
-			.on_click(move |app: &mut Tern| {
-				run(app, &o, Op::FastForwardTo { source: s.clone(), target: t.clone() });
+			.on_click(move |doc| {
+				let (o, s, t) = (o.clone(), s.clone(), t.clone());
+				crate::view::defer(doc, move |app| {
+					run(app, &o, Op::FastForwardTo { source: s, target: t });
+				});
 			}),
 		);
 	}
@@ -972,10 +1017,9 @@ pub fn rows(app: &mut Tern, id: u64, x: f32, y: f32) {
 
 /// A menu item applying `action` to the rows picked in git block `id`'s
 /// diff (discard confirms).
-fn apply_item(id: u64, label: String, icon: Icon, action: RowAction) -> MenuItem<Tern> {
-	MenuItem::new(label)
-		.lead(icon)
-		.on_click(move |app: &mut Tern| {
+fn apply_item(id: u64, label: String, icon: Icon, action: RowAction) -> MenuItem {
+	MenuItem::new(label).lead(icon).on_click(move |doc| {
+		crate::view::defer(doc, move |app| {
 			if action == RowAction::Discard {
 				if let Some(origin) = Origin::block(app, id) {
 					super::dialog::open(app, &origin, Form::DiscardRows);
@@ -984,12 +1028,17 @@ fn apply_item(id: u64, label: String, icon: Icon, action: RowAction) -> MenuItem
 			}
 			super::with_repo(app, id, |repo, notes| repo.apply_rows(action, notes));
 			app.render();
-		})
+		});
+	})
 }
 
 /// A labeled item with a leading icon.
-fn item(label: &str, icon: Icon, f: impl Fn(&mut Tern) + 'static) -> MenuItem<Tern> {
-	MenuItem::new(label).lead(icon).on_click(f)
+fn item(label: &str, icon: Icon, f: impl Fn(&mut Tern) + 'static) -> MenuItem {
+	let f = Rc::new(f);
+	MenuItem::new(label).lead(icon).on_click(move |doc| {
+		let f = Rc::clone(&f);
+		crate::view::defer(doc, move |app| f(app));
+	})
 }
 
 // ------------------------------------------------------------ externals

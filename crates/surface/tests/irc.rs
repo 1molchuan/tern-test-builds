@@ -26,7 +26,7 @@ fn incoming(id: &str, age: f64) -> Value {
 /// frames do.
 fn run(pane: &mut Pane, ms: f64) {
 	pane.pass(ms);
-	stencil_ui::run_callbacks(&mut pane.app);
+	pane.app.ui.run_callbacks();
 	pane.sync();
 }
 

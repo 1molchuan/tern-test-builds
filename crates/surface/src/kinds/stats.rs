@@ -4,67 +4,78 @@
 //!
 //! DOM: `div.sf-stats(role=list) > div.sf-stat[data-tone](role=listitem,
 //! title) > [div.sf-stat-label, div.sf-stat-value, div.sf-stat-sub]`; the
-//! sub line only when given. Tiles take their own width (14ch to 280px, the
-//! sheet's) from the start, a hairline between, and wrap rather than squeeze.
+//! sub line hidden (`.sf-hidden`) unless given. Tiles take their own width
+//! (14ch to 280px, the sheet's) from the start, a hairline between, and wrap
+//! rather than squeeze.
+//!
+//! Tiles are the document's keyed children of the strip, by place
+//! ([`stencil_ui::Document::reconcile_children`]): a tile whose item did not
+//! change keeps its element untouched, one that did is patched in place, and
+//! only the tiles past a shorter list go.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::Tag;
 
 use crate::{
 	props::Props,
 	text,
-	view::{Cx, Mounted, Pass},
+	view::{self, Cx, Mounted, Pass},
 };
 
-/// The items drawn, to skip identical redraws.
+/// The items drawn, by place, to patch only the tiles that changed.
 #[derive(Default)]
-struct Drawn(Option<Value>);
+struct Drawn(view::KeyedDrawn<usize, Map<String, Value>>);
+
+/// A tile's parts, in order.
+const PARTS: [(&str, &str); 3] =
+	[("label", "sf-stat-label"), ("value", "sf-stat-value"), ("sub", "sf-stat-sub")];
 
 /// Builds or patches a `stats` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let ui = &mut *cx.ui;
 	if pass.first {
 		ui.set_attr(m.el, "role", "list");
 	}
-	let items = node.props().get("items");
+	let items: Vec<&Map<String, Value>> = Props(node.props())
+		.arr("items")
+		.iter()
+		.filter_map(Value::as_object)
+		.collect();
+	let strip = m.el;
 	let drawn = m.state::<Drawn>();
-	if !pass.first && drawn.0.as_ref() == items {
-		return;
+	// By place; the tiles to fill are the new ones and those whose item
+	// changed.
+	let rows = items
+		.into_iter()
+		.enumerate()
+		.map(|(i, item)| (i, item.clone()));
+	let due = view::keyed_children(ui, strip, rows, &mut drawn.0, |doc, _| {
+		let tile = doc.create(Tag::Div);
+		doc.add_class(tile, "sf-stat");
+		doc.set_attr(tile, "role", "listitem");
+		for (_, class) in PARTS {
+			let part = doc.create(Tag::Div);
+			doc.add_class(part, class);
+			doc.append(tile, part);
+		}
+		tile
+	});
+	for (tile, item) in due {
+		let item = Props(&item);
+		match item.tone() {
+			Some(tone) => ui.set_attr(tile, "data-tone", tone.to_owned()),
+			None => ui.remove_attr(tile, "data-tone"),
+		}
+		match item.str("title") {
+			Some(title) => ui.set_attr(tile, "title", title.to_owned()),
+			None => ui.remove_attr(tile, "title"),
+		}
+		let parts = ui.children(tile).to_vec();
+		for ((key, _), part) in PARTS.into_iter().zip(parts) {
+			let spans = item.text(key);
+			ui.toggle_class(part, "sf-hidden", key == "sub" && spans.is_empty());
+			text::render(ui, part, &spans);
+		}
 	}
-	drawn.0 = items.cloned();
-	ui.clear_children(m.el);
-	for item in Props(node.props()).arr("items") {
-		let Some(item) = item.as_object().map(Props) else {
-			continue;
-		};
-		let tile = div(ui, m.el, "sf-stat");
-		ui.set_attr(tile, "role", "listitem");
-		if let Some(tone) = item.tone() {
-			ui.set_attr(tile, "data-tone", tone.to_owned());
-		}
-		if let Some(title) = item.str("title") {
-			ui.set_attr(tile, "title", title.to_owned());
-		}
-		for (part, class) in [("label", "sf-stat-label"), ("value", "sf-stat-value")] {
-			let el = div(ui, tile, class);
-			text::append(ui, el, &item.text(part));
-		}
-		let sub = item.text("sub");
-		if !sub.is_empty() {
-			let el = div(ui, tile, "sf-stat-sub");
-			text::append(ui, el, &sub);
-		}
-	}
-}
-
-/// Appends a `div.<class>` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
 }

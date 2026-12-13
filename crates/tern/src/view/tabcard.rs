@@ -31,11 +31,11 @@ use stencil_kit::{Kbds, shortcut_keys};
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, TimerId, Ui,
-	css::Property,
+	Document, EventKind, NodeId, PxRect, RetainedComponent, Sheet, TimerId,
 	gfx::Rect,
 	input::HoverWatch,
-	placement::{Side, place},
+	placement::{Overflow, Side},
+	top_layer::{Anchor, AnchorPlacement, AnchorSizing, InputTrap, LayerTier},
 	ui,
 };
 
@@ -43,6 +43,7 @@ use super::{
 	Tern,
 	deck::{self, Card, Deck},
 	procs::units,
+	services::Capability,
 	tabdrag::List,
 };
 use crate::{
@@ -78,7 +79,7 @@ pub struct TabCard {
 	/// Shows its card once the pointer rested ([`DELAY_MS`]).
 	timer:      Option<TimerId>,
 	/// The card showing.
-	shown:      Option<Shown>,
+	tooltip:    Option<NodeId>,
 	/// Until when (document ms) the next card shows at once ([`WARM_MS`]).
 	warm_until: f64,
 	/// The row a press, key or scroll silenced until the pointer leaves it.
@@ -93,14 +94,12 @@ pub struct TabCard {
 }
 
 /// A tab row under the pointer.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Hover {
 	/// The tab.
 	tab:        u64,
 	/// Its row: a strip's tab button or a vertical list's row.
 	node:       NodeId,
-	/// Its shortcut as its list shows it (`⌘1`; empty without one).
-	keys:       String,
 	/// The list it is in: the card goes under a strip's tab, beside a
 	/// vertical list's row.
 	list:       List,
@@ -109,33 +108,11 @@ struct Hover {
 	dismissals: u64,
 }
 
-/// The card showing.
-struct Shown {
-	/// `.tbc`.
-	root:  NodeId,
-	/// The row it tells about, its tooltip silenced.
-	host:  NodeId,
-	/// What it shows, as last drawn.
-	drawn: Option<Content>,
-	/// Where it sits (CSS px at its zoom), as last placed.
-	at:    Vec2,
-}
+const TAB_CARD: Sheet =
+	stencil_ui::sheet!("tab-card.css", "../../styles/tab-card.css", tokens = "styles/sheets.tokens");
 
-/// What a card shows.
-#[derive(Clone, Debug, PartialEq)]
-struct Content {
-	/// The tab's name.
-	name:      Option<String>,
-	/// Its shortcut.
-	keys:      String,
-	/// Its blocks and their labels.
-	panes:     Vec<(Card, String)>,
-	/// Its resource limits: what its gauges fill toward.
-	limits:    Limits,
-	/// A load session measures it: the load row shows.
-	measuring: bool,
-	/// What it measured.
-	load:      Option<Load>,
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(super::tabbar::strip(app), &[Capability::Procs], poll);
 }
 
 /// What a tab's processes use together, and the machines they run on.
@@ -162,21 +139,24 @@ struct Measure {
 }
 
 /// Has tab `tab`'s row `root` in `list` show the tab's card while the
-/// pointer rests on it; `keys` is its shortcut as the row shows it.
-pub fn watch(ui: &mut Ui<Tern>, root: NodeId, tab: u64, keys: String, list: List) {
-	ui.on(root, EventKind::PointerEnter, move |app: &mut Tern, _: &mut Event| {
-		let dismissals = app.ui.input().dismissals();
-		enter(app, Hover { tab, node: root, keys: keys.clone(), list, dismissals });
+/// pointer rests on it. Read the shortcut from the retained row at paint
+/// time: reordering a tab can change its shortcut without replacing it.
+pub fn watch(ui: &mut Document, root: NodeId, tab: u64, list: List) {
+	ui.on_event(root, EventKind::PointerEnter, move |doc, _| {
+		let dismissals = doc.input().dismissals();
+		super::defer(doc, move |app| {
+			enter(app, Hover { tab, node: root, list, dismissals });
+		});
 	});
-	ui.on(root, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
-		leave(app, root);
+	ui.on_event(root, EventKind::PointerLeave, move |doc, _| {
+		super::defer(doc, move |app| leave(app, root));
 	});
 }
 
 /// Brings the card showing up to date with its tab after a render, and
 /// hides it on a press, key or scroll, or while a menu is open.
 pub fn sync(app: &mut Tern) {
-	let (Some(shown), Some(hover)) = (&app.tabcard.shown, &app.tabcard.hover) else {
+	let (Some(root), Some(hover)) = (app.tabcard.tooltip, &app.tabcard.hover) else {
 		return;
 	};
 	if app.ui.input().dismissals() != hover.dismissals || super::menus::is_open(app) {
@@ -184,19 +164,11 @@ pub fn sync(app: &mut Tern) {
 		close(app);
 		return;
 	}
-	if !live(app, shown.host) {
+	if !live(app, hover.node) {
 		// Its list rebuilt the row: the new row under the pointer takes the
 		// card over ([`enter`]); none did by the next frame, it goes.
-		app.ui.after(0.0, |app: &mut Tern| {
-			if app
-				.tabcard
-				.shown
-				.as_ref()
-				.is_some_and(|s| !live(app, s.host))
-			{
-				app.tabcard.hover = None;
-				close(app);
-			}
+		app.ui.after_for(root, 0.0, move |doc| {
+			doc.emit(root, CheckLive);
 		});
 		return;
 	}
@@ -258,17 +230,14 @@ fn enter(app: &mut Tern, hover: Hover) {
 	{
 		return;
 	}
-	if let Some(shown) = &mut card.shown
-		&& card.hover.as_ref().is_some_and(|h| h.tab == hover.tab)
+	if let Some(previous) = card.hover
+		&& card.tooltip.is_some()
+		&& previous.tab == hover.tab
 	{
 		let node = hover.node;
-		let old = std::mem::replace(&mut shown.host, node);
+		let old = previous.node;
 		// The card that shows stays: the rebuilt row's arrival is no press.
-		let dismissals = card
-			.hover
-			.as_ref()
-			.map_or(hover.dismissals, |h| h.dismissals);
-		card.hover = Some(Hover { dismissals, ..hover });
+		card.hover = Some(Hover { dismissals: previous.dismissals, ..hover });
 		if live(app, old) {
 			HoverWatch::<NodeId>::suppress_tooltip(&mut app.ui, old, false);
 		}
@@ -276,15 +245,20 @@ fn enter(app: &mut Tern, hover: Hover) {
 		draw(app);
 		return;
 	}
-	let warm = card.shown.is_some() || app.ui.now < card.warm_until;
+	let warm = card.tooltip.is_some() || app.ui.now < card.warm_until;
 	forget(app);
 	app.tabcard.hover = Some(hover);
 	if warm {
 		open(app, true);
 	} else {
-		app.tabcard.timer = Some(app.ui.after(DELAY_MS, |app: &mut Tern| {
-			app.tabcard.timer = None;
-			open(app, false);
+		let node = hover.node;
+		app.tabcard.timer = Some(app.ui.after_for(node, DELAY_MS, move |doc| {
+			super::defer(doc, move |app| {
+				if app.tabcard.hover.is_some_and(|h| h.node == node) {
+					app.tabcard.timer = None;
+					open(app, false);
+				}
+			});
 		}));
 	}
 }
@@ -316,13 +290,26 @@ fn open(app: &mut Tern, warm: bool) {
 	}
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let root = ui!(ui, body => <div class="tbc" role="tooltip" aria-hidden="true"/>).root;
-	ui.toggle_class(root, "warm", warm);
+	let root = ui!(retain ui, body =>
+		<div class="tbc" class:warm={warm} role="tooltip" aria-hidden="true"/>
+	);
+	ui.attach_component_sheets(root, "tn-tab-card", &[TAB_CARD]);
+	// Over everything, passive: the tooltip tier, no Escape, no trap.
+	ui.show_top_layer(root, LayerTier::Tooltip, InputTrap::None);
 	// Over a browser block's native page too.
 	ui.set_native_hole(root, true);
+	ui.on_action::<CheckLive>(root, move |doc, _| {
+		super::defer(doc, move |app| {
+			if app.tabcard.tooltip == Some(root)
+				&& app.tabcard.hover.is_some_and(|h| !live(app, h.node))
+			{
+				forget(app);
+			}
+		});
+		true
+	});
 	HoverWatch::<NodeId>::suppress_tooltip(ui, node, true);
-	let at = Vec2::new(f32::NAN, f32::NAN);
-	app.tabcard.shown = Some(Shown { root, host: node, drawn: None, at });
+	app.tabcard.tooltip = Some(root);
 	draw(app);
 }
 
@@ -333,138 +320,154 @@ fn close(app: &mut Tern) {
 	card.measures.clear();
 	card.measured = None;
 	card.load = None;
-	let Some(shown) = card.shown.take() else {
+	let Some(root) = card.tooltip.take() else {
 		return;
 	};
 	card.warm_until = app.ui.now + WARM_MS;
-	if app.ui.contains(shown.root) {
-		app.ui.remove(shown.root);
+	if app.ui.contains(root) {
+		app.ui.remove(root);
 	}
-	if live(app, shown.host) {
-		HoverWatch::<NodeId>::suppress_tooltip(&mut app.ui, shown.host, false);
+	if let Some(hover) = card.hover
+		&& live(app, hover.node)
+	{
+		HoverWatch::<NodeId>::suppress_tooltip(&mut app.ui, hover.node, false);
 	}
 }
 
 /// Forgets the tab under the pointer: its card hides, or will not show.
 fn forget(app: &mut Tern) {
-	app.tabcard.hover = None;
-	if let Some(timer) = app.tabcard.timer.take() {
-		app.ui.cancel_timer(timer);
-	}
 	close(app);
+	if let (Some(hover), Some(timer)) = (app.tabcard.hover.take(), app.tabcard.timer.take())
+		&& app.ui.contains(hover.node)
+	{
+		app.ui.cancel_timer_for(hover.node, timer);
+	}
 }
 
-/// Draws what the card shows now, when that changed; a closed tab's card
-/// goes. Where it sits is [`fit`]'s, once the frame is laid out: reading
-/// geometry here would force style and layout in the middle of a render.
+/// The layout pass positions the card. Never force layout while updating it.
 fn draw(app: &mut Tern) {
-	let Some(hover) = app.tabcard.hover.clone() else {
+	let (Some(root), Some(hover)) = (app.tabcard.tooltip, app.tabcard.hover) else {
 		return;
 	};
-	if app.tabcard.shown.is_none() {
+	// A load reply can arrive between detaching the old row and handing
+	// this card to its replacement. CheckLive owns that handoff.
+	if !live(app, hover.node) {
 		return;
 	}
 	if app.tabcard.measured != Some(app.session.version) {
 		measure(app, hover.tab);
 	}
-	let Some(content) = content(app, &hover) else {
+	let s = &app.session;
+	let Some(tab) = s.tabs.iter().find(|t| t.id == hover.tab) else {
 		forget(app);
 		return;
 	};
-	let Tern { ui, tabcard, .. } = app;
-	let Some(shown) = &mut tabcard.shown else {
-		return;
-	};
-	if shown.drawn.as_ref() != Some(&content) {
-		paint(ui, shown.root, &content);
-		shown.drawn = Some(content);
+	let name = super::tabbar::tab_name(s, &app.plugins, tab);
+	let keys = super::tabrow::keys(&app.ui, hover.node);
+	let panes = tab
+		.blocks()
+		.into_iter()
+		.filter_map(|id| s.pane(id))
+		.map(|pane| {
+			let card = Card::of(s, pane);
+			(card, card.beside(pane.label()))
+		});
+	let measuring = !app.tabcard.measures.is_empty();
+	let load = app.tabcard.load;
+	let doc = &mut app.ui;
+	let mut gauges = None::<NodeId>;
+	ui!(patch doc, root =>
+		<div>
+			if let Some(label) = name.as_deref() {
+				<div class="tbc-head">
+					<span class="tbc-name">{label}</span>
+					if !keys.is_empty() {
+						<Kbds class="tbc-keys" props={Kbds::default().keys(&shortcut_keys(&keys))}/>
+					}
+				</div>
+			}
+			for (i, (card, label)) in panes.enumerate(), key = card.pane {
+				<div class="tbc-pane">
+					<PaneIcon props={card} memo={card}/>
+					<span class="tbc-label">{label.as_str()}</span>
+					if i == 0 && name.is_none() && !keys.is_empty() {
+						<Kbds class="tbc-keys" props={Kbds::default().keys(&shortcut_keys(&keys))}/>
+					}
+				</div>
+			}
+			if measuring { <div ref={&mut gauges} class="tbc-load"/> }
+		</div>
+	);
+	if let Some(row) = gauges {
+		let (cpu_share, mem_share) = shares(load, tab.limits);
+		let cpu = load
+			.and_then(|l| l.cpu)
+			.map_or_else(|| String::from("–"), cpu_text);
+		let memory = load.map_or_else(|| String::from("–"), |l| units::size(l.memory));
+		let figures = [(Icon::Cpu, cpu, cpu_share), (Icon::Ram, memory, mem_share)];
+		ui!(patch doc, row =>
+			<div>
+				for (icon, text, share) in figures, key = icon {
+					<span class="tbc-fig" data-level={level(share)}>
+						<span class="tbc-ico"><Icon props={icon}/></span>
+						<span class="tbc-v">{text.as_str()}</span>
+						<span class="tbc-g"><span class="tbc-gf" style={format!("--v:{}", share.unwrap_or(0.0).clamp(0.0, 1.0))}/></span>
+					</span>
+				}
+			</div>
+		);
 	}
 }
 
-/// Keeps the card showing beside its row, from the frame's layout
-/// ([`stencil_window::Doc::fit`]): after the strip followed its scroll, so
-/// it reads where the row ends up. Writes only when the spot moved.
+fn level(share: Option<f32>) -> Option<&'static str> {
+	let share = share?;
+	if share >= LEVELS.1 {
+		Some("bad")
+	} else {
+		(share >= LEVELS.0).then_some("warn")
+	}
+}
+
+/// Reuse the tab strip's renderer, keeping a pane's deck when it moves.
+struct PaneIcon;
+
+impl RetainedComponent for PaneIcon {
+	type Action = ();
+	type Props<'a> = Card;
+	type State = Deck;
+
+	fn mount(doc: &mut Document, parent: NodeId, card: Card) -> (NodeId, Deck) {
+		let deck = Deck { cards: vec![card], axis: None, pips: 0 };
+		(deck::mount(doc, parent, &deck, None), deck)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, deck: &mut Deck, card: Card) {
+		deck.cards[0] = card;
+		deck::patch(doc, root, deck);
+	}
+}
+
+/// Keeps the card anchored beside its row ([`stencil_window::Doc::fit`]):
+/// the layout pass places it where the row ends up, after the strip
+/// followed its scroll. Replaces the anchor only when it changed.
 pub fn fit(app: &mut Tern) {
-	let Some((root, host, list)) = app
-		.tabcard
-		.shown
-		.as_ref()
-		.zip(app.tabcard.hover.as_ref())
-		.map(|(s, h)| (s.root, s.host, h.list))
+	let (Some(root), Some(Hover { node: host, list, .. })) =
+		(app.tabcard.tooltip, app.tabcard.hover)
 	else {
 		return;
 	};
 	if !live(app, host) || !app.ui.contains(root) {
 		return;
 	}
-	let dock = super::dock::rect(app);
-	let Tern { ui, tabcard, .. } = app;
-	let Some(shown) = &mut tabcard.shown else {
-		return;
-	};
-	let at = spot(ui, root, host, list, dock);
-	if at != shown.at {
-		ui.style(shown.root)
-			.set(Property::Left, at.x)
-			.set(Property::Top, at.y);
-		shown.at = at;
-	}
+	let dock = (super::shell::layout(app) == Some(crate::settings::Layout::Dock))
+		.then(|| super::tabbar::strip(app));
+	let spec = anchor(&app.ui, host, list, dock);
+	app.ui
+		.set_layer_anchor_sizing(root, Some(spec), AnchorSizing::Fixed(Overflow::Flip));
 }
 
-/// What tab `hover.tab`'s card shows now; `None` once the tab closed.
-fn content(app: &Tern, hover: &Hover) -> Option<Content> {
-	let s = &app.session;
-	let tab = s.tabs.iter().find(|t| t.id == hover.tab)?;
-	let panes = tab
-		.blocks()
-		.into_iter()
-		.filter_map(|id| s.pane(id))
-		.map(|p| {
-			let card = Card::of(s, p);
-			(card, card.beside(p.label()))
-		})
-		.collect();
-	Some(Content {
-		name: super::tabbar::tab_name(s, &app.plugins, tab),
-		keys: hover.keys.clone(),
-		panes,
-		limits: tab.limits,
-		measuring: !app.tabcard.measures.is_empty(),
-		load: app.tabcard.load,
-	})
-}
-
-/// Fills card `root` with `c` afresh.
-fn paint(ui: &mut Ui<Tern>, root: NodeId, c: &Content) {
-	ui.clear_children(root);
-	let mut keys = Some(c.keys.as_str()).filter(|k| !k.is_empty());
-	if let Some(name) = &c.name {
-		let head =
-			ui!(ui, root => <div class="tbc-head"><span class="tbc-name">{name.clone()}</span></div>)
-				.root;
-		caps(ui, head, keys.take());
-	}
-	for (card, label) in &c.panes {
-		let row = ui!(ui, root => <div class="tbc-pane"/>).root;
-		deck::mount(ui, row, &Deck { cards: vec![*card], axis: None, pips: 0 }, None);
-		ui!(ui, row => <span class="tbc-label">{label.clone()}</span>);
-		caps(ui, row, keys.take());
-	}
-	if !c.measuring {
-		return;
-	}
-	let row = ui!(ui, root => <div class="tbc-load"/>).root;
-	let (cpu_share, memory) = shares(c);
-	let cpu = c
-		.load
-		.and_then(|l| l.cpu)
-		.map_or_else(|| String::from("–"), cpu_text);
-	let memory_text = c
-		.load
-		.map_or_else(|| String::from("–"), |l| units::size(l.memory));
-	figure(ui, row, Icon::Cpu, cpu, cpu_share);
-	figure(ui, row, Icon::Ram, memory_text, memory);
-}
+#[derive(Clone, Copy)]
+struct CheckLive;
 
 /// CPU in percent of one core: one decimal below 10 %, whole above.
 fn cpu_text(cpu: f32) -> String {
@@ -475,42 +478,14 @@ fn cpu_text(cpu: f32) -> String {
 	}
 }
 
-/// Appends shortcut `keys`' keycaps to `row`, when there are any.
-fn caps(ui: &mut Ui<Tern>, row: NodeId, keys: Option<&str>) {
-	if let Some(keys) = keys {
-		let caps = Kbds::default().keys(&shortcut_keys(keys)).mount(ui, row);
-		ui.add_class(caps, "tbc-keys");
-	}
-}
-
-/// Appends one figure to the load row: `icon`, `text` and a gauge filled to
-/// `share` of what the tab may use, warning and alarming past [`LEVELS`].
-fn figure(ui: &mut Ui<Tern>, row: NodeId, icon: Icon, text: String, share: Option<f32>) {
-	let r = ui!(ui, row =>
-		<span class="tbc-fig">
-			<span class="tbc-ico">{icon}</span>
-			<span class="tbc-v">{text}</span>
-			<span class="tbc-g"><span ref=fill class="tbc-gf"/></span>
-		</span>
-	);
-	let share = share.unwrap_or(0.0).clamp(0.0, 1.0);
-	ui.style(r.fill).var("--v", share);
-	if share >= LEVELS.1 {
-		ui.set_attr(r.root, "data-level", "bad");
-	} else if share >= LEVELS.0 {
-		ui.set_attr(r.root, "data-level", "warn");
-	}
-}
-
 /// The shares of what the tab may use that its CPU and memory fill: of its
 /// resource limits, else of the machines; `None` until measured.
 #[expect(clippy::cast_precision_loss, reason = "a gauge's share")]
-fn shares(c: &Content) -> (Option<f32>, Option<f32>) {
-	let Some(load) = c.load else {
+fn shares(load: Option<Load>, limits: Limits) -> (Option<f32>, Option<f32>) {
+	let Some(load) = load else {
 		return (None, None);
 	};
-	let cores = c
-		.limits
+	let cores = limits
 		.cpus
 		.map_or(load.cores as f32, |n| f32::from(n.get()));
 	let cpu = load.cpu.filter(|_| cores > 0.0).map(|cpu| {
@@ -520,42 +495,55 @@ fn shares(c: &Content) -> (Option<f32>, Option<f32>) {
 			cpu / (100.0 * cores)
 		}
 	});
-	let room = c
-		.limits
+	let room = limits
 		.memory_mib
 		.map_or(load.total, |mib| u64::from(mib.get()) << 20);
 	let memory = (room > 0).then_some(load.memory as f32 / room as f32);
 	(cpu, memory)
 }
 
-/// Where card `root` goes beside row `host` (CSS px at its zoom): under a
-/// strip's tab, right of a vertical list's row, inside the window. Reads
-/// layout: call it from [`fit`], where it is current.
-fn spot(ui: &mut Ui<Tern>, root: NodeId, host: NodeId, list: List, dock: Option<Rect>) -> Vec2 {
-	let anchor = ui.rect(host);
-	// Lays the card out.
-	ui.rect(root);
-	let size = ui.box_size(root);
-	let view = ui.viewport;
-	let (x, y) = match list {
-		List::Bar => {
-			let bounds = Rect::from_origin_size(Vec2::ZERO, view);
-			let (target, gap, side) = match dock {
-				Some(dock) => (Rect::new(anchor.x, dock.y, anchor.w, dock.h), GAP + 2.0, Side::Above),
-				None => (anchor, GAP, Side::Below),
-			};
-			let placed = place(target, [size.w, size.h].into(), bounds, gap, EDGE, side);
-			(placed.x, placed.y)
+/// Where the card stands beside row `host`, for the layout pass to place
+/// inside the window: under a strip's tab, over the dock's capsule
+/// (`dock`, holding the tab) at the tab's left edge, right of a vertical
+/// list's row. Reads the row's last laid-out box only.
+fn anchor(ui: &Document, host: NodeId, list: List, dock: Option<NodeId>) -> AnchorPlacement {
+	let size = ui.box_size(host);
+	match list {
+		List::Bar => match dock.filter(|&d| ui.ancestors(host).any(|a| a == d)) {
+			Some(dock) => {
+				// The capsule's band at the tab's columns.
+				let top = ui.offset_in(host, dock).y;
+				let band = Rect::new(0.0, -top, size.w, ui.box_size(dock).h);
+				AnchorPlacement {
+					anchor: Anchor::Local {
+						node:   host,
+						rect:   PxRect::new(band),
+						offset: Vec2::ZERO,
+					},
+					prefer: Side::Above,
+					gap:    GAP + 2.0,
+					margin: EDGE,
+				}
+			},
+			None => AnchorPlacement {
+				anchor: Anchor::Node(host),
+				prefer: Side::Below,
+				gap:    GAP,
+				margin: EDGE,
+			},
 		},
-		List::Vertical => (
-			(anchor.x + anchor.w + GAP)
-				.min(view.w - size.w - EDGE)
-				.max(EDGE),
-			anchor.y.min(view.h - size.h - EDGE).max(EDGE),
-		),
-	};
-	let zoom = ui.current_zoom(root);
-	Vec2::new(x / zoom, y / zoom)
+		List::Vertical => AnchorPlacement {
+			// The row's top right corner, the card's top left past the gap.
+			anchor: Anchor::Local {
+				node:   host,
+				rect:   PxRect::new(Rect::new(size.w, 0.0, 0.0, 0.0)),
+				offset: Vec2::new(GAP, 0.0),
+			},
+			prefer: Side::Below,
+			gap:    0.0,
+			margin: EDGE,
+		},
+	}
 }
 
 /// Measures tab `tab`'s terminals: one session per host they run on, each
@@ -599,6 +587,8 @@ fn live(app: &Tern, node: NodeId) -> bool {
 mod tests {
 	use std::path::PathBuf;
 
+	use stencil_ui::css::Property;
+
 	use super::*;
 	use crate::{session::Session, settings::Settings};
 
@@ -614,8 +604,7 @@ mod tests {
 		let row = app.ui.query_all("#tabbar .tt").unwrap()[0];
 		let tab = app.session.tabs[0].id;
 		let dismissals = app.ui.input().dismissals();
-		app.tabcard.hover =
-			Some(Hover { tab, node: row, keys: String::new(), list: List::Bar, dismissals });
+		app.tabcard.hover = Some(Hover { tab, node: row, list: List::Bar, dismissals });
 		open(&mut app, true);
 		stencil_window::update(&mut app, 100.0);
 		let body = app.ui.body();
@@ -624,8 +613,8 @@ mod tests {
 		sync(&mut app);
 		assert_eq!(app.ui.flush_times().flushes, flushes, "the sync laid nothing out");
 		stencil_window::update(&mut app, 200.0);
-		let card = app.tabcard.shown.as_ref().expect("the card shows").root;
-		let (r, under) = (app.ui.rect(card), app.ui.rect(row));
+		let card = app.tabcard.tooltip.expect("the card shows");
+		let (r, under) = (app.ui.rect(card).raw(), app.ui.rect(row).raw());
 		assert!(r.w > 0.0 && r.h > 0.0, "{r:?}");
 		assert!(r.y >= under.y + under.h || r.y + r.h <= under.y, "{r:?} beside {under:?}");
 		assert!(r.x < under.x + under.w && r.x + r.w > under.x, "{r:?} over {under:?}");

@@ -39,8 +39,8 @@ use super::{
 use crate::{
 	DRect, Event, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
-		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
-		set_mask, set_raster,
+		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, rounded, set_mask,
+		set_raster,
 	},
 };
 
@@ -575,19 +575,15 @@ impl Entry {
 			},
 			Some(m) => (page, CGPoint::new(0.0, 0.0), Some(layer_transform(m, shown))),
 		};
-		// Transformed, the page is one rasterized surface ([`set_raster`])
-		// at the scale of its bounding box's larger axis (no tile seams
-		// under the tilt). A flat one keeps WebKit's live tiles: nothing to
-		// seam, and an interactive page is not re-rasterized on every repaint.
-		let shrunk = look
+		// Flatten tilted tiles at the compositor's density, not the ratio
+		// of the rotated bounding rectangle to the layout box.
+		let web = layer_of(&self.web);
+		let raster = look
 			.transform
 			.is_some()
-			.then(|| (rect.w / page.0.max(1.0)).max(rect.h / page.1.max(1.0)));
+			.then(|| look.density.unwrap_or_else(|| web.contentsScale()));
 		drop(look);
-		let web = layer_of(&self.web);
-		let raster = shrunk.map(|scale| raster_scale(scale, web.contentsScale()));
-		if raster.is_some() || self.raster.get().is_some() {
-			self.raster.set(raster);
+		if self.raster.replace(raster) != raster {
 			set_raster(&web, raster);
 		}
 		let layer = layer_of(&self.tilt);

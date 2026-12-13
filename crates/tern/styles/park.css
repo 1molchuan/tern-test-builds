@@ -17,7 +17,7 @@
    it turns see-through while the line being typed
    reaches under its cards (.dodge) until the pointer comes onto it, hides
    while the hand is open (.away: its cards are the hand's) and opens wide
-   under a dragged pane (html.tn-dragging, .drop). A card dragged out of
+   under a dragged pane (.dragging, .drop). A card dragged out of
    it to place it (.lifted) leaves its slot dimmed. A big pile shows its
    newest cards and counts the rest by the fan's left end (.pk-more). The
    view zooms the whole pile with a large stage and the size it is given
@@ -33,7 +33,7 @@
    turns face up (.up) and lands (.landed), then its meters fill in. Cards
    show their full face and their own changes receipt (.pk-receipt) while
    there is room, otherwise only their name and summary (.shut). A crowded
-   column leaves some out (.out). The picked card (.sel) has an accent ring.
+   column mounts only the cards that fit. The picked card (.sel) has an accent ring.
 
    A card (.pk-c) has a face (.pk-fr) and a back (.pk-bk). The pile's face
    is its index and the pane's image; its back, the same index, so it stays
@@ -49,7 +49,10 @@
 
    The pile's cards are window px and never take the interface's zoom. */
 
-.pk-pile {
+@layer defaults;
+
+@scope (.pk-pile, .pk-hand) {
+	:scope.pk-pile {
 	position: absolute;
 	bottom: 0;
 	left: 0;
@@ -78,7 +81,7 @@
 	}
 	/* over the pane cards while a pane is dragged, as the split's drop zone is, so the pocket
 	   reads whole instead of cut by the card it lies under */
-	html.tn-dragging & {
+	&.dragging {
 		z-index: 29;
 		display: block;
 		pointer-events: auto;
@@ -113,7 +116,7 @@
 	.pk-pile:hover &,
 	.pk-pile.sliding &,
 	.pk-pile.sizing &,
-	html.tn-dragging & {
+	.pk-pile.dragging & {
 		opacity: 1;
 	}
 	/* it is there with the pointer at once, and fades as the pointer leaves */
@@ -126,7 +129,7 @@
 	}
 	/* far from the pointer it is a small whole disc (72px) lifted clear of the edge, so nothing
 	   cuts it; the pane over it opens it wide on the edge */
-	html.tn-dragging .pk-pile:not(.drop) & {
+	.pk-pile.dragging:not(.drop) & {
 		transform: translateY(-64px) scale(0.36);
 		background: rgb(from var(--accent) r g b/14%);
 		box-shadow: inset 0 0 0 4px rgb(from var(--accent) r g b/55%);
@@ -166,7 +169,7 @@
 /* ---------- the count of cards a big pile leaves out (its oldest; the
    hand holds them all), by the fan's left end, clear of its leftmost card's
    corner; a click raises the hand */
-.pk-pile > .pk-more {
+	:scope.pk-pile > .pk-more {
 	position: absolute;
 	left: 0;
 	bottom: 14px;
@@ -566,7 +569,7 @@
 }
 
 /* ---------- the hand: the tableau over the stage */
-.pk-hand {
+	:scope.pk-hand {
 	position: absolute;
 	inset: 0;
 	z-index: 30;
@@ -746,9 +749,6 @@
 	transform-origin: 50% 100%;
 	perspective: 900px;
 	cursor: default;
-	&.out {
-		display: none;
-	}
 	.pk-hand.at-rest & {
 		transition:
 			left 0.3s var(--out),
@@ -793,9 +793,6 @@
 .pk-tf {
 	box-sizing: border-box;
 	padding: 10px 10px 0;
-	.off {
-		display: none;
-	}
 }
 .pk-th {
 	display: flex;
@@ -1109,11 +1106,12 @@
 }
 
 /* ---------- the deal: as each card lands its bars fill in */
-.pk-hand.deal {
-	.pk-hc.landed .pk-plan,
-	.pk-hc.landed .pk-ticks,
-	.pk-hc.landed .pk-cb {
-		animation: pkFill 0.36s var(--out) both;
+	:scope.pk-hand.deal {
+		.pk-hc.landed .pk-plan,
+		.pk-hc.landed .pk-ticks,
+		.pk-hc.landed .pk-cb {
+			animation: pkFill 0.36s var(--out) both;
+		}
 	}
 }
 @keyframes pkFill {

@@ -18,9 +18,9 @@ use std::path::Path;
 
 use stencil_git::{model::Scope, repo::OpenMode};
 use stencil_i18n::tr;
-use stencil_kit::{KeyHandled, SubmitPolicy, TextArea, TextAreaHandle};
+use stencil_kit::{SubmitPolicy, TextArea, TextAreaHandle};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Key, NodeId, ui};
+use stencil_ui::{Document, Key, NodeId, ui};
 
 use super::{DiffSnippet, body, nodes, surface, surface_mut};
 use crate::{
@@ -55,10 +55,26 @@ pub struct Draft {
 	target:  Target,
 	/// The comment it rewrites (`None`: a new one).
 	editing: Option<u64>,
-	/// `.kd-cbox`.
-	root:    NodeId,
-	/// Its field.
-	field:   TextAreaHandle,
+	/// The live editor owns the unsubmitted text.
+	area:    TextAreaHandle,
+}
+
+#[derive(Clone, Copy)]
+enum CommentAction {
+	Cancel,
+	Ask,
+	Submit,
+}
+
+pub(super) fn install(doc: &mut Document, host: NodeId, id: u64) {
+	doc.on_action::<CommentAction>(host, move |doc, &act| {
+		crate::view::defer(doc, move |app| match act {
+			CommentAction::Cancel => cancel(app, id),
+			CommentAction::Ask => ask(app, id),
+			CommentAction::Submit => submit(app, id),
+		});
+		true
+	});
 }
 
 /// The file and side review `id`'s diff shows (none for a whole file or
@@ -162,48 +178,71 @@ fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>)
 		},
 	};
 	let file = fmt::split_path(&owner.0).1.to_owned();
-	let ui = &mut app.ui;
-	let r = ui!(ui, n.cmt =>
-		<div class="kd-cbox" role="dialog" aria-label={title.clone()}>
-			<div class="kd-ch">
-				<i:message/>
-				<span class="kd-cl">{title}</span>
-				<span class="kd-cf">{file}</span>
-			</div>
-			<div ref=field class="kd-cfield"/>
-			<div class="kd-cr">
-				<span class="kd-ck">{tr!("git.diff_comments.value_to_value2", value = keymap::chord_label("cmd+enter"), value2 = action.to_lowercase())}</span>
-				<span class="grow"/>
-				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| cancel(app, id)}>{tr!("git.diff_comments.cancel")}</button>
-				<button class="btn sm quiet kd-ask" title={tr!("git.diff_comments.send_the_lines_and_what_you")}
-					on:click={move |app: &mut Tern, _| ask(app, id)}><i:sparkle/>{tr!("git.diff_comments.ask_agent")}</button>
-				<button class="btn sm accent kd-save" on:click={move |app: &mut Tern, _| submit(app, id)}>{action}</button>
-			</div>
+	let (editing, text) = editing.map_or((None, String::new()), |(c, text)| (Some(c), text));
+	let host = super::child(&app.ui, n.root, "kd-cmt");
+	let area = composer(&mut app.ui, host, Some((title, file, text, action)))
+		.expect("open comment composer");
+	if let Some(diff) = surface_mut(app, id) {
+		diff.draft = Some(Draft { owner, target, editing, area });
+	}
+	area.focus(&mut app.ui);
+	app.render();
+}
+
+/// The same patch site owns the dialog on both entry and dismissal. Edits
+/// stay in the textarea; moving the cursor doesn't reapply the initial text.
+fn composer(
+	ui: &mut Document,
+	host: NodeId,
+	content: Option<(String, String, String, std::borrow::Cow<'static, str>)>,
+) -> Option<TextAreaHandle> {
+	let mut area_node = None;
+	ui!(patch ui, host =>
+		<div class="kd-cmt">
+			if let Some((title, file, text, action)) = content {
+				<div class="kd-cbox" role="dialog" aria-label={&title}
+					on:keydown={|doc, ev| {
+						let act = match ev.key {
+							Some(Key::Escape) => CommentAction::Cancel,
+							Some(Key::Enter) if ev.mods.primary || ev.mods.secondary => CommentAction::Submit,
+							_ => return,
+						};
+						ev.prevent();
+						ev.stop();
+						doc.emit(ev.current, act);
+					}}>
+					<div class="kd-ch">
+						<i:message/>
+						<span class="kd-cl">{title}</span>
+						<span class="kd-cf">{file}</span>
+					</div>
+					<div class="kd-cfield">
+						<TextArea ref={&mut area_node}
+							props={TextArea::default()
+								.value(text)
+								.placeholder(tr!("git.diff_comments.leave_a_comment_or_ask_an"))
+								.label(tr!("git.diff_comments.comment"))
+								.min_rows(3)
+								.max_rows(12)
+								.submit_policy(SubmitPolicy::PrimaryEnter)}/>
+					</div>
+					<div class="kd-cr">
+						<span class="kd-ck">{tr!(
+							"git.diff_comments.value_to_value2",
+							value = keymap::chord_label("cmd+enter"),
+							value2 = action.to_lowercase()
+						)}</span>
+						<span class="grow"/>
+						<button class="btn sm quiet" on:click={CommentAction::Cancel}>{tr!("git.diff_comments.cancel")}</button>
+						<button class="btn sm quiet kd-ask" title={tr!("git.diff_comments.send_the_lines_and_what_you")}
+							on:click={CommentAction::Ask}><i:sparkle/>{tr!("git.diff_comments.ask_agent")}</button>
+						<button class="btn sm accent kd-save" on:click={CommentAction::Submit}>{action}</button>
+					</div>
+				</div>
+			}
 		</div>
 	);
-	let (editing, text) = editing.map_or((None, String::new()), |(c, text)| (Some(c), text));
-	let field = TextArea::default()
-		.value(text)
-		.placeholder(tr!("git.diff_comments.leave_a_comment_or_ask_an"))
-		.label(tr!("git.diff_comments.comment"))
-		.min_rows(3)
-		.max_rows(12)
-		.submit_policy(SubmitPolicy::PrimaryEnter)
-		.on_submit(move |app: &mut Tern, _| submit(app, id))
-		.on_key(move |app: &mut Tern, ev| {
-			if ev.key == Some(Key::Escape) {
-				cancel(app, id);
-				KeyHandled::Handled
-			} else {
-				KeyHandled::Continue
-			}
-		})
-		.mount(&mut app.ui, r.field);
-	if let Some(diff) = surface_mut(app, id) {
-		diff.draft = Some(Draft { owner, target, editing, root: r.root, field });
-	}
-	field.focus(&mut app.ui);
-	app.render();
+	Some(ui.component_state::<TextArea>(area_node?)?.area())
 }
 
 /// Saves review `id`'s comment being written (an empty one stays open).
@@ -211,7 +250,7 @@ fn submit(app: &mut Tern, id: u64) {
 	let Some(d) = surface(app, id).and_then(|d| d.draft.as_ref()) else {
 		return;
 	};
-	let value = d.field.value(&app.ui);
+	let value = d.area.value(&app.ui);
 	let text = value.trim();
 	if text.is_empty() {
 		return;
@@ -248,7 +287,7 @@ fn ask(app: &mut Tern, id: u64) {
 	let Some(d) = surface(app, id).and_then(|d| d.draft.as_ref()) else {
 		return;
 	};
-	let question = d.field.value(&app.ui);
+	let question = d.area.value(&app.ui);
 	if question.trim().is_empty() {
 		return;
 	}
@@ -337,7 +376,11 @@ fn cancel(app: &mut Tern, id: u64) {
 
 /// Unmounts block `id`'s composer.
 fn close(app: &mut Tern, id: u64) {
-	if let Some(d) = surface_mut(app, id).and_then(|d| d.draft.take()) {
-		app.ui.remove(d.root);
+	if let Some(diff) = surface_mut(app, id)
+		&& diff.draft.take().is_some()
+	{
+		let root = diff.n.root;
+		let host = super::child(&app.ui, root, "kd-cmt");
+		let _ = composer(&mut app.ui, host, None);
 	}
 }

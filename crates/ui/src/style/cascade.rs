@@ -37,6 +37,8 @@ pub(super) const WORDS: usize = Property::LONGHAND_CAPACITY / 64;
 pub(super) struct CascadeInput<'a> {
 	/// Rules that matched the element, in ascending cascade priority.
 	pub matched:     &'a [Matched],
+	/// Include @starting-style rules for a first presentation.
+	pub starting:    bool,
 	/// Which rules apply: the element's (`None`) or a pseudo-element's.
 	pub pseudo:      Option<PseudoElement>,
 	/// Inline style (elements only).
@@ -290,7 +292,11 @@ fn each_declaration<'a, const CUSTOM_ONLY: bool>(
 ) {
 	let mut decl = |d: &'a Declaration| f(Item::Decl(d));
 	let mut hints = Some(input.hints);
-	for m in input.matched.iter().filter(|m| m.pseudo == input.pseudo) {
+	for m in input
+		.matched
+		.iter()
+		.filter(|m| m.pseudo == input.pseudo && (!m.rule.starting || input.starting))
+	{
 		if m.rule.origin == SheetOrigin::Author
 			&& let Some(hints) = hints.take()
 		{
@@ -331,7 +337,10 @@ fn each_declaration<'a, const CUSTOM_ONLY: bool>(
 				.filter(|d| d.important)
 				.for_each(&mut decl);
 		}
-		for m in rank.iter().filter(|m| m.pseudo == input.pseudo) {
+		for m in rank
+			.iter()
+			.filter(|m| m.pseudo == input.pseudo && (!m.rule.starting || input.starting))
+		{
 			if CUSTOM_ONLY && !m.rule.has_custom() {
 				continue;
 			}

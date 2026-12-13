@@ -27,14 +27,15 @@ use flume::{Receiver, Sender, TryRecvError};
 use jiff::Timestamp;
 use stencil_i18n::tr;
 use stencil_kit::{
-	Chip, Dialog, DialogHandle, DialogSize, Empty, EmptyKind, FieldHandle, Segmented,
-	SegmentedHandle, SubmitPolicy, TextArea, TextField, ToastLevel, form,
+	Chip, Dialog, DialogHandle, DialogSize, Empty, EmptyKind, FieldAction, FieldHandle, Segmented,
+	SegmentedAction, SubmitPolicy, TextArea, TextAreaAction, TextAreaHandle, TextField, ToastLevel,
+	form,
 };
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
-use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
+use stencil_ui::{Document, NodeId, TimerId, sheet, ui};
 
-use super::{Tern, account, git::fmt};
+use super::{Tern, account, git::fmt, services::Capability};
 use crate::{
 	account::Access,
 	cloud::{
@@ -46,6 +47,13 @@ use crate::{
 	session::hosts,
 	settings::cloud::{CloudSettings, Provider as Choice},
 };
+
+const CLOUD_ENV: stencil_ui::Sheet =
+	sheet!("cloud-env.css", "../../styles/cloud-env.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::CloudEnv], poll);
+}
 
 /// How often the sheet asks how a running build is doing (ms).
 const POLL_MS: f64 = 5_000.0;
@@ -87,49 +95,29 @@ struct Open {
 	replies:  Option<Receiver<Reply>>,
 	/// The next status read while a build runs.
 	timer:    Option<TimerId>,
-	nodes:    Nodes,
 	/// The editor, once the environment was read.
 	editor:   Option<Editor>,
 	/// The build log's dialog, while it shows.
 	log:      Option<DialogHandle>,
 }
 
-/// The header's and footer's nodes.
-#[derive(Clone, Copy)]
-struct Nodes {
-	provider:  NodeId,
-	chip:      NodeId,
-	chip_lbl:  NodeId,
-	/// Why the last build failed.
-	failure:   NodeId,
-	/// The GitHub App hint (Stencil Cloud without a way to fetch the code).
-	github:    NodeId,
-	/// The out-of-date snapshot hint (self-hosted).
-	stale:     NodeId,
-	/// No environment yet.
-	empty:     NodeId,
-	loading:   NodeId,
-	form:      NodeId,
-	/// The inline validation line over the footer.
-	error:     NodeId,
-	rebuild:   NodeId,
-	view_log:  NodeId,
-	/// Set up with agent / Fix with agent, and its label.
-	agent:     NodeId,
-	agent_lbl: NodeId,
+/// Controls whose native editing state stays live across worker replies.
+struct Editor {
+	dir:       FieldHandle,
+	size_row:  form::FormRow,
+	setup:     TextAreaHandle,
+	notes:     TextAreaHandle,
+	variables: form::FormRow,
 }
 
-/// The editor's controls.
-struct Editor {
-	dir:      FieldHandle,
-	size_row: form::FormRow,
-	setup:    NodeId,
-	notes:    NodeId,
-	count:    NodeId,
-	/// The variables' rows.
-	env:      NodeId,
-	/// Each variable row's name and value fields.
-	rows:     Vec<(FieldHandle, FieldHandle)>,
+#[derive(Clone, Copy)]
+enum Action {
+	Rebuild,
+	Log,
+	Agent,
+	Add,
+	Remove(usize),
+	Poll,
 }
 
 /// What the worker is doing for the user (status reads are not counted).
@@ -171,6 +159,10 @@ struct Init {
 	project: Option<ProjectKey>,
 }
 
+/// Creation order is also the row's identity. Names can change and need not
+/// be unique while editing; removing a row never rebinds its neighbors.
+type Variables = BTreeMap<usize, (String, String)>;
+
 /// The editor's text: a [`Definition`] whose variables are still rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Draft {
@@ -179,7 +171,7 @@ struct Draft {
 	setup:       String,
 	maintenance: String,
 	start:       String,
-	rows:        Vec<(String, String)>,
+	rows:        Variables,
 	notes:       String,
 }
 
@@ -276,16 +268,19 @@ impl Problem {
 }
 
 /// The variable rows of `env`, sorted by name.
-fn map_to_rows(env: &BTreeMap<String, String>) -> Vec<(String, String)> {
-	env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+fn map_to_rows(env: &BTreeMap<String, String>) -> Variables {
+	env.iter()
+		.map(|(k, v)| (k.clone(), v.clone()))
+		.enumerate()
+		.collect()
 }
 
 /// The variables `rows` set: names trimmed, rows without a name or a value
 /// skipped; a value without a name or a name set twice is refused. Names
 /// are checked by [`Definition::validate`].
-fn rows_to_map(rows: &[(String, String)]) -> Result<BTreeMap<String, String>, RowsError> {
+fn rows_to_map(rows: &Variables) -> Result<BTreeMap<String, String>, RowsError> {
 	let mut env = BTreeMap::new();
-	for (index, (key, value)) in rows.iter().enumerate() {
+	for (index, (key, value)) in rows.values().enumerate() {
 		let key = key.trim();
 		if key.is_empty() {
 			if value.is_empty() {
@@ -423,7 +418,7 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		root:    root.clone(),
 		project: project.clone(),
 	};
-	let wake = app.source_wake(super::woken::Source::CloudEnv);
+	let wake = app.service_wake(Capability::CloudEnv);
 	let spawned = stencil_thread::Builder::new("tern-cloud-env", stencil_thread::Qos::User)
 		.spawn(move || work(init, &work_rx, &work_tx, &wake));
 	if let Err(error) = spawned {
@@ -441,15 +436,40 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		.as_ref()
 		.map_or_else(|| crate::session::display_path(&root), ToString::to_string);
 	let panel = app.regions.panel;
-	let handle = Dialog::<Tern>::new(tr!("stage.cloud_env.cloud_environment"))
+	let handle = Dialog::new(tr!("stage.cloud_env.cloud_environment"))
 		.subtitle(subtitle)
 		.icon(Icon::Box)
 		.size(DialogSize::Lg)
 		.cancel(tr!("stage.cloud_env.close"))
-		.primary(tr!("stage.cloud_env.save"), save)
-		.on_close(closed)
+		.primary(tr!("stage.cloud_env.save"), |doc| crate::view::defer(doc, save))
+		.on_close(|doc| crate::view::defer(doc, closed))
 		.open(&mut app.ui, panel);
-	let nodes = mount(&mut app.ui, handle, choice);
+	app.ui
+		.attach_component_sheets(handle.layer, stencil_kit::DIALOG_HOST, &[CLOUD_ENV]);
+	app.ui.add_class(handle.card, "ce");
+	app.ui
+		.on_action::<Action>(handle.card, move |doc, &action| {
+			crate::view::defer(doc, move |app| {
+				let Some(open) = &mut app.desktop.cloud_env.open else {
+					return;
+				};
+				if open.handle != handle {
+					return;
+				}
+				match action {
+					Action::Rebuild => rebuild(app),
+					Action::Log => read_log(app),
+					Action::Agent => agent(app),
+					Action::Add => add_row(app),
+					Action::Remove(id) => remove_row(app, id),
+					Action::Poll => {
+						open.timer = None;
+						let _ = open.requests.send(Req::Lookup);
+					},
+				}
+			});
+			true
+		});
 	app.desktop.cloud_env.open = Some(Open {
 		handle,
 		root,
@@ -464,95 +484,10 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		requests,
 		replies: Some(replies),
 		timer: None,
-		nodes,
 		editor: None,
 		log: None,
 	});
 	sync(app);
-}
-
-/// Builds the header, the loading line, the form's slot and the footer's
-/// Rebuild and View log.
-fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
-	ui.add_class(handle.card, "ce");
-	let head = ui!(ui, handle.body =>
-		<div class="ce-head">
-			<div class="ce-line">
-				<span ref=provider class="ce-provider">{choice.label().to_owned()}</span>
-				<span ref=chip_slot/>
-			</div>
-			<p ref=failure class="ce-fail" hidden/>
-			<p ref=github class="ce-hint warn" hidden>
-				<i:warn/><span>{tr!("stage.cloud_env.install_the_stencil_github_app_so_the")}</span>
-			</p>
-			<p ref=stale class="ce-hint" hidden>
-				<i:info/><span>{tr!("stage.cloud_env.this_snapshot_is_out_of_date_it")}</span>
-			</p>
-			<p ref=empty class="ce-hint" hidden/>
-		</div>
-	);
-	Empty::<Tern>::default()
-		.skin(stencil_kit::EmptySkin { root: "ce-hint", ..Default::default() })
-		.icon(Icon::Info)
-		.body(
-			"No environment yet. Describe how to set this project up; Save builds a snapshot its \
-			 machines start from",
-		)
-		.mount_into(ui, head.empty);
-	let chip = Chip::<Tern>::default()
-		.class("ce-chip")
-		.label(tr!("stage.cloud_env.reading"))
-		.mount(ui, head.chip_slot);
-	ui.add_class(chip.root, "none");
-	ui.set_attr(chip.root, "role", "status");
-	ui.set_attr(chip.root, "aria-live", "polite");
-	let dot = ui!(ui, chip.root => <span class="ce-dot" aria-hidden="true"/>).root;
-	ui.insert_before(chip.root, dot, Some(chip.label));
-	let body = ui!(ui, handle.body =>
-		<div class="ce-main">
-			<p ref=loading class="ce-loading"/>
-			<div ref=fields class="ce-form" hidden/>
-		</div>
-	);
-	Empty::<Tern>::default()
-		.skin(stencil_kit::EmptySkin { root: "ce-loading", ..Default::default() })
-		.kind(EmptyKind::Loading)
-		.body(tr!("stage.cloud_env.reading_this_project_s_environment"))
-		.mount_into(ui, body.loading);
-	let error = form::error_line(ui, handle.body);
-	let lead = ui
-		.children(handle.foot)
-		.first()
-		.copied()
-		.unwrap_or(handle.foot);
-	let buttons = ui!(ui, lead =>
-		<div class="ce-acts">
-			<button ref=rebuild class="btn sm quiet" aria-label={tr!("stage.cloud_env.rebuild")}
-				title={tr!("stage.cloud_env.build_the_saved_environment_again_from_the")}
-				on:click={|app: &mut Tern, _| rebuild(app)}><i:refresh/>{tr!("stage.cloud_env.rebuild")}</button>
-			<button ref=view_log class="btn sm quiet" aria-label={tr!("stage.cloud_env.view_log")}
-				title={tr!("stage.cloud_env.the_last_build_s_output")}
-				on:click={|app: &mut Tern, _| read_log(app)}><i:list/>{tr!("stage.cloud_env.view_log")}</button>
-			<button ref=agent class="btn sm quiet" aria-label={tr!("stage.cloud_env.set_up_with_agent")} hidden
-				on:click={|app: &mut Tern, _| agent(app)}><i:sparkle/><span ref=agent_lbl>{tr!("stage.cloud_env.set_up_with_agent")}</span></button>
-		</div>
-	);
-	Nodes {
-		provider: head.provider,
-		chip: chip.root,
-		chip_lbl: chip.label,
-		failure: head.failure,
-		github: head.github,
-		stale: head.stale,
-		empty: head.empty,
-		loading: body.loading,
-		form: body.fields,
-		error,
-		rebuild: buttons.rebuild,
-		view_log: buttons.view_log,
-		agent: buttons.agent,
-		agent_lbl: buttons.agent_lbl,
-	}
 }
 
 /// Runs the backend for one sheet: identifies the project, reads its
@@ -664,18 +599,15 @@ fn apply(app: &mut Tern, reply: Reply) {
 			open.draft = Draft::of(&definition);
 			open.project = Some(project);
 			open.found = Some(found);
-			build_editor(app);
 			sync(app);
 			schedule(app);
 			return;
 		},
 		Reply::Opened(Err(error)) => {
 			tracing::warn!(%error, "cloud environment: cannot read the project's environment");
-			app.ui.set_text(
-				open.nodes.loading,
-				&tr!("stage.cloud_env.couldn_t_read_this_project_s_environment"),
-			);
+			open.replies = None;
 			handle.set_error(&mut app.ui, Some(&error));
+			sync(app);
 			return;
 		},
 		Reply::Found(result) => (result, None),
@@ -758,45 +690,51 @@ fn schedule(app: &mut Tern) {
 	if !building || open.timer.is_some() {
 		return;
 	}
-	open.timer = Some(ui.after(POLL_MS, |app: &mut Tern| {
-		if let Some(open) = &mut app.desktop.cloud_env.open {
-			open.timer = None;
-			let _ = open.requests.send(Req::Lookup);
-		}
+	let owner = open.handle.card;
+	open.timer = Some(ui.after_for(owner, POLL_MS, move |doc| {
+		doc.emit(owner, Action::Poll);
 	}));
 }
 
-/// Fills the form from the draft.
-fn build_editor(app: &mut Tern) {
-	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
-	let Some(open) = &mut cloud_env.open else {
-		return;
-	};
-	let draft = open.draft.clone();
-	let (form_node, loading) = (open.nodes.form, open.nodes.loading);
-	ui.set_attr(loading, "hidden", true);
-	ui.remove_attr(form_node, "hidden");
-
+/// Mounts the native controls once when the first reply supplies the draft.
+fn build_editor(ui: &mut Document, form_node: NodeId, draft: &Draft) -> Editor {
 	let rows = form::section(ui, form_node, None);
 	let mut row = form::row(ui, rows, &tr!("stage.cloud_env.directory"));
 	row.set_help(ui, Some(&tr!("stage.cloud_env.where_the_checkout_lands_on_the_machine")));
-	let dir = TextField::<Tern>::default()
-		.label(tr!("stage.cloud_env.directory_on_the_machine"))
-		.placeholder(tr!("stage.cloud_env.project"))
-		.value(draft.dir.clone())
-		.on_input(|app: &mut Tern, v: &str| edit(app, |d| v.clone_into(&mut d.dir)))
-		.mount(ui, row.control);
+	let dir_root = ui.mount_component::<TextField>(
+		row.control,
+		TextField::default()
+			.label(tr!("stage.cloud_env.directory_on_the_machine"))
+			.placeholder(tr!("stage.cloud_env.project"))
+			.value(draft.dir.as_str()),
+	);
+	let dir = ui
+		.component_state::<TextField>(dir_root)
+		.expect("mounted directory field")
+		.field();
+	ui.on_action::<FieldAction>(dir.root, |doc, act| {
+		if let FieldAction::Input(v) = act {
+			let v = v.clone();
+			crate::view::defer(doc, move |app| edit(app, |d| d.dir = v));
+		}
+		true
+	});
 	let mut size_row = form::row(ui, rows, &tr!("stage.cloud_env.machine_size"));
-	let size: SegmentedHandle = Segmented::<Tern>::default()
-		.options(
-			Size::ALL
-				.iter()
-				.map(|s| (s.wire().to_owned(), size_name(*s).into_owned()))
-				.collect(),
-		)
-		.value(draft.size.wire())
-		.on_change(|app: &mut Tern, v: &str| {
-			if let Some(size) = Size::ALL.into_iter().find(|s| s.wire() == v) {
+	let size_root = ui.mount_component::<Segmented>(
+		size_row.control,
+		Segmented::default()
+			.options(
+				Size::ALL
+					.iter()
+					.map(|s| (s.wire().to_owned(), size_name(*s).into_owned()))
+					.collect(),
+			)
+			.value(draft.size.wire()),
+	);
+	ui.on_action::<SegmentedAction>(size_root, |doc, act| {
+		let SegmentedAction::Select(v) = act;
+		if let Some(size) = Size::ALL.into_iter().find(|s| s.wire() == v) {
+			crate::view::defer(doc, move |app| {
 				edit(app, |d| d.size = size);
 				if let Some(editor) = app
 					.desktop
@@ -807,15 +745,16 @@ fn build_editor(app: &mut Tern) {
 				{
 					editor.size_row.set_help(&mut app.ui, Some(size.label()));
 				}
-			}
-		})
-		.mount(ui, size_row.control);
-	ui.set_attr(size.root, "aria-label", tr!("stage.cloud_env.machine_size"));
+			});
+		}
+		true
+	});
+	ui.set_attr(size_root, "aria-label", tr!("stage.cloud_env.machine_size"));
 	let segments: Vec<NodeId> = ui
-		.children(size.root)
+		.children(size_root)
 		.iter()
 		.copied()
-		.filter(|&n| n != size.thumb)
+		.filter(|&n| !ui.has_class(n, "mthumb"))
 		.collect();
 	for (button, s) in segments.into_iter().zip(Size::ALL) {
 		ui.set_attr(button, "title", format!("{}: {}", size_name(s), s.label()));
@@ -831,7 +770,8 @@ fn build_editor(app: &mut Tern) {
 		"npm ci",
 		(draft.setup.as_str(), Text::Setup),
 	);
-	ui.add_class(setup, "ce-setup");
+	ui.add_class(setup.root, "ce-setup");
+	ui.add_class(setup.input, "ce-setup");
 	area(
 		ui,
 		rows,
@@ -850,16 +790,8 @@ fn build_editor(app: &mut Tern) {
 	);
 
 	let rows = form::section(ui, form_node, Some(&tr!("stage.cloud_env.environment")));
-	let mut row = form::stack(ui, rows, &tr!("stage.cloud_env.variables"));
-	row.set_help(ui, Some(&tr!("stage.cloud_env.not_secret_saved_with_the_environment_and")));
-	let env = ui!(ui, row.control =>
-		<div class="ce-env" role="group" aria-label={tr!("stage.cloud_env.environment_variables")}/>
-	)
-	.root;
-	ui!(ui, row.control =>
-		<button class="btn sm quiet ce-add" aria-label={tr!("stage.cloud_env.add_variable")} title={tr!("stage.cloud_env.add_a_variable")}
-			on:click={|app: &mut Tern, _| add_row(app)}><i:plus/>{tr!("stage.cloud_env.add_variable")}</button>
-	);
+	let mut variables = form::stack(ui, rows, &tr!("stage.cloud_env.variables"));
+	variables.set_help(ui, Some(&tr!("stage.cloud_env.not_secret_saved_with_the_environment_and")));
 
 	let rows = form::section(ui, form_node, Some(&tr!("stage.cloud_env.notes")));
 	let notes = area(
@@ -870,11 +802,7 @@ fn build_editor(app: &mut Tern) {
 		"",
 		(draft.notes.as_str(), Text::Notes),
 	);
-	let parent = ui.parent(notes).unwrap_or(form_node);
-	let count = ui!(ui, parent => <span class="ce-count" aria-live="polite"/>).root;
-
-	open.editor = Some(Editor { dir, size_row, setup, notes, count, env, rows: Vec::new() });
-	render_rows(app, None);
+	Editor { dir, size_row, setup, notes, variables }
 }
 
 /// A size's name on its segment.
@@ -889,95 +817,99 @@ fn size_name(size: Size) -> std::borrow::Cow<'static, str> {
 /// A labeled multi-line text input editing `text` (`(label, accessible
 /// name)`): mono for scripts, spell-checked prose for notes.
 fn area(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	rows: NodeId,
 	(label, name): (&str, &str),
 	help: &str,
 	placeholder: &str,
 	(value, text): (&str, Text),
-) -> NodeId {
+) -> TextAreaHandle {
 	let mut row = form::stack(ui, rows, label);
 	row.set_help(ui, Some(help));
 	let prose = text == Text::Notes;
-	let area = TextArea::<Tern>::default()
-		.label(name)
-		.placeholder(placeholder)
-		.value(value)
-		.spellcheck(prose)
-		.submit_policy(SubmitPolicy::Never)
-		.on_input(move |app, value| {
+	let area_root = ui.mount_component::<TextArea>(
+		row.control,
+		TextArea::default()
+			.label(name)
+			.placeholder(placeholder)
+			.value(value)
+			.spellcheck(prose)
+			.submit_policy(SubmitPolicy::Never),
+	);
+	let area = ui
+		.component_state::<TextArea>(area_root)
+		.expect("mounted text area")
+		.area();
+	ui.on_action::<TextAreaAction>(area.root, move |doc, act| {
+		let TextAreaAction::Input(value) = act;
+		let value = value.clone();
+		crate::view::defer(doc, move |app| {
 			if text == Text::Setup
 				&& let Some(open) = &mut app.desktop.cloud_env.open
 			{
 				open.tried = true;
 			}
-			let value = value.to_owned();
 			edit(app, |d| *text.of(d) = value);
-		})
-		.mount(ui, row.control);
+		});
+		true
+	});
 	ui.add_class(area.root, "ce-area-frame");
+	ui.toggle_class(area.root, "ce-script", !prose);
 	let node = area.input;
 	ui.add_class(node, "pf-area");
 	ui.add_class(node, "ce-area");
 	ui.toggle_class(node, "mono", !prose);
-	node
+	area
 }
 
-/// Rebuilds the variable rows from the draft, focusing row `focus`'s name.
-fn render_rows(app: &mut Tern, focus: Option<usize>) {
-	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
-	let Some(open) = &mut cloud_env.open else {
-		return;
-	};
-	let Some(editor) = &mut open.editor else {
-		return;
-	};
-	ui.clear_children(editor.env);
-	editor.rows.clear();
-	for (i, (key, value)) in open.draft.rows.iter().enumerate() {
-		let n = i + 1;
-		let line = ui!(ui, editor.env => <div class="ce-env-row"/>).root;
-		let name = TextField::<Tern>::default()
-			.sm(true)
-			.label(tr!("stage.cloud_env.variable_name", n = n))
-			.placeholder(tr!("stage.cloud_env.name"))
-			.value(key.clone())
-			.on_input(move |app: &mut Tern, v: &str| {
-				edit(app, |d| {
-					if let Some(row) = d.rows.get_mut(i) {
-						v.clone_into(&mut row.0);
-					}
-				});
-			})
-			.mount(ui, line);
-		ui.add_class(name.root, "ce-key");
-		let val = TextField::<Tern>::default()
-			.sm(true)
-			.label(tr!("stage.cloud_env.variable_value", n = n))
-			.placeholder(tr!("stage.cloud_env.value"))
-			.value(value.clone())
-			.on_input(move |app: &mut Tern, v: &str| {
-				edit(app, |d| {
-					if let Some(row) = d.rows.get_mut(i) {
-						v.clone_into(&mut row.1);
-					}
-				});
-			})
-			.mount(ui, line);
-		ui.add_class(val.root, "ce-val");
-		ui!(ui, line =>
-			<button class="icon-btn ce-rm" aria-label={tr!(
-				"stage.cloud_env.remove_variable",
-				n = n,
-			)} title={tr!("stage.cloud_env.remove_variable_2")}
-				on:click={move |app: &mut Tern, _| remove_row(app, i)}><i:x/></button>
-		);
-		editor.rows.push((name, val));
-	}
-	if let Some(&(name, _)) = focus.and_then(|i| editor.rows.get(i)) {
-		name.focus(ui);
-	}
-	validate(app);
+/// The editor owns keyed fields; a change in ordinal only changes the
+/// accessible labels, not the identity or current edit of a surviving row.
+fn render_rows(ui: &mut Document, editor: &Editor, rows: &Variables, bad: Option<usize>) {
+	let slot = editor.variables.control;
+	ui!(patch ui, slot =>
+		<div class="fm-ctl">
+			<div class="ce-env" role="group" aria-label={tr!("stage.cloud_env.environment_variables")}>
+				for (i, (&id, (name, value))) in rows.iter().enumerate(), key = id {
+					<div class="ce-env-row">
+						<TextField class="ce-key" sm invalid={bad == Some(i)}
+							label={tr!("stage.cloud_env.variable_name", n = i + 1)}
+							placeholder={tr!("stage.cloud_env.name")} value={name.as_str()}
+							on:action={move |doc, _, action: &FieldAction| {
+								if let FieldAction::Input(v) = action {
+									let v = v.clone();
+									crate::view::defer(doc, move |app| edit(app, |draft| {
+										if let Some(row) = draft.rows.get_mut(&id) {
+											row.0 = v;
+										}
+									}));
+								}
+								true
+							}}/>
+						<TextField class="ce-val" sm
+							label={tr!("stage.cloud_env.variable_value", n = i + 1)}
+							placeholder={tr!("stage.cloud_env.value")} value={value.as_str()}
+							on:action={move |doc, _, action: &FieldAction| {
+								if let FieldAction::Input(v) = action {
+									let v = v.clone();
+									crate::view::defer(doc, move |app| edit(app, |draft| {
+										if let Some(row) = draft.rows.get_mut(&id) {
+											row.1 = v;
+										}
+									}));
+								}
+								true
+							}}/>
+						<button class="icon-btn ce-rm" aria-label={tr!("stage.cloud_env.remove_variable", n = i + 1)}
+							title={tr!("stage.cloud_env.remove_variable_2")} on:click={Action::Remove(id)}><i:x/></button>
+					</div>
+				}
+			</div>
+			<button class="btn sm quiet ce-add" aria-label={tr!("stage.cloud_env.add_variable")}
+				title={tr!("stage.cloud_env.add_a_variable")} on:click={Action::Add}>
+				<i:plus/>{tr!("stage.cloud_env.add_variable")}
+			</button>
+		</div>
+	);
 }
 
 /// Adds an empty variable row and focuses its name.
@@ -985,20 +917,33 @@ fn add_row(app: &mut Tern) {
 	let Some(open) = &mut app.desktop.cloud_env.open else {
 		return;
 	};
-	open.draft.rows.push((String::new(), String::new()));
-	let last = open.draft.rows.len() - 1;
-	render_rows(app, Some(last));
+	let id = open
+		.draft
+		.rows
+		.last_key_value()
+		.map_or(0, |(&id, _)| id + 1);
+	open.draft.rows.insert(id, (String::new(), String::new()));
+	validate(app);
+	let ui = &mut app.ui;
+	if let Some(editor) = app
+		.desktop
+		.cloud_env
+		.open
+		.as_ref()
+		.and_then(|o| o.editor.as_ref())
+		&& let Some(&env) = ui.children(editor.variables.control).first()
+		&& let Some(&row) = ui.children(env).last()
+		&& let Some(&name) = ui.children(row).first()
+		&& let Some(field) = ui.component_state::<TextField>(name).map(|s| s.field())
+	{
+		field.focus(ui);
+	}
 }
 
-/// Removes variable row `index`.
-fn remove_row(app: &mut Tern, index: usize) {
-	let Some(open) = &mut app.desktop.cloud_env.open else {
-		return;
-	};
-	if index < open.draft.rows.len() {
-		open.draft.rows.remove(index);
-	}
-	render_rows(app, None);
+fn remove_row(app: &mut Tern, id: usize) {
+	edit(app, |draft| {
+		draft.rows.remove(&id);
+	});
 }
 
 /// Edits the draft and revalidates.
@@ -1030,7 +975,9 @@ fn validate(app: &mut Tern) {
 	editor
 		.dir
 		.set_invalid(ui, shown == Some(&Problem::Definition(DefinitionError::InvalidDir)));
-	let bad_area = |ui: &mut Ui<Tern>, node: NodeId, bad: bool| {
+	let bad_area = |ui: &mut Document, area: TextAreaHandle, bad: bool| {
+		let node = area.input;
+		ui.toggle_class(area.root, "ce-invalid", bad);
 		ui.toggle_class(node, "bad", bad);
 		if bad {
 			ui.set_attr(node, "aria-invalid", "true");
@@ -1051,24 +998,27 @@ fn validate(app: &mut Tern) {
 		Some(Problem::Definition(DefinitionError::InvalidEnvKey(key))) => open
 			.draft
 			.rows
-			.iter()
+			.values()
 			.position(|(k, _)| k.trim() == key.as_str()),
 		_ => None,
 	};
-	for (i, (name, _)) in editor.rows.iter().enumerate() {
-		name.set_invalid(ui, bad_row == Some(i));
-	}
-	form::set_error_line(ui, open.nodes.error, shown.map(Problem::message).as_deref());
+	render_rows(ui, editor, &open.draft.rows, bad_row);
+	let error = shown.map(Problem::message);
+	ui!(retain ui, open.handle.body =>
+		<p class="fm-error" role="alert" hidden={error.is_none()}>{error.as_deref().unwrap_or_default()}</p>
+	);
 	let (count, over) = notes_count(&open.draft.notes);
-	ui.set_text(editor.count, &count);
-	ui.toggle_class(editor.count, "over", over);
+	let control = ui.parent(editor.notes.root).expect("notes form control");
+	ui!(retain ui, control =>
+		<span class="ce-count" class:over={over} aria-live="polite">{count}</span>
+	);
 	sync_buttons(ui, open, checked.as_ref().ok());
 }
 
 /// Enables Save (`valid`, the draft's definition when it is one, differs
 /// from the saved one), Rebuild (a saved environment not building) and View
 /// log (a saved environment) while nothing runs.
-fn sync_buttons(ui: &mut Ui<Tern>, open: &Open, valid: Option<&Definition>) {
+fn sync_buttons(ui: &mut Document, open: &Open, valid: Option<&Definition>) {
 	let env = open.found.as_ref().and_then(|f| f.env.as_ref());
 	let idle = open.busy.is_none();
 	let changed =
@@ -1076,86 +1026,11 @@ fn sync_buttons(ui: &mut Ui<Tern>, open: &Open, valid: Option<&Definition>) {
 	if open.busy != Some(Busy::Saving) {
 		open.handle.set_primary_enabled(ui, idle && changed);
 	}
-	let building = env.is_some_and(|e| e.status == EnvStatus::Building);
-	enable(ui, open.nodes.rebuild, idle && env.is_some() && !building);
-	enable(ui, open.nodes.view_log, idle && env.is_some());
-	enable(ui, open.nodes.agent, idle && open.found.is_some());
-	ui.toggle_class(open.nodes.rebuild, "busy", open.busy == Some(Busy::Rebuilding));
-	ui.toggle_class(open.nodes.view_log, "busy", open.busy == Some(Busy::Reading));
-}
-
-/// Enables or disables a footer button.
-fn enable(ui: &mut Ui<Tern>, button: NodeId, on: bool) {
-	if on {
-		ui.remove_attr(button, "disabled");
-	} else {
-		ui.set_attr(button, "disabled", true);
-	}
-	ui.toggle_class(button, "dis", !on);
-}
-
-/// Shows where the environment stands: provider, status chip, hints, the
-/// last failure; then the buttons.
-fn sync(app: &mut Tern) {
-	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
-	let Some(open) = &cloud_env.open else {
-		return;
-	};
-	let n = open.nodes;
-	ui.set_text(n.provider, open.choice.label());
-	let loaded = open.found.is_some();
-	let env = open.found.as_ref().and_then(|f| f.env.as_ref());
-	let not_built = EnvStatus::NotBuilt;
-	let status = env.map_or(&not_built, |e| &e.status);
-	if loaded {
-		let now = stencil_time::clock::now();
-		let text = chip_text(status, env.and_then(|e| e.commit.as_deref()), now);
-		ui.set_text(n.chip_lbl, &text);
-		let title = match (status, env.map(|e| e.version)) {
-			(EnvStatus::Ready { built_at }, Some(version)) => {
-				tr!(
-					"stage.cloud_env.version_built",
-					version = version,
-					date = fmt::date(built_at.as_second()),
-				)
-			},
-			(_, Some(version)) => {
-				tr!("stage.cloud_env.version", version = version, text = AsRef::<str>::as_ref(&text),)
-			},
-			(_, None) => text,
-		};
-		ui.set_attr(n.chip, "title", title);
-		for class in ["none", "building", "ready", "failed"] {
-			ui.toggle_class(n.chip, class, class == tone(status));
-		}
-	}
-	match status {
-		EnvStatus::Failed { error } => {
-			ui.set_text(n.failure, error);
-			ui.remove_attr(n.failure, "hidden");
-		},
-		_ => ui.set_attr(n.failure, "hidden", true),
-	}
-	let show = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
-		if on {
-			ui.remove_attr(node, "hidden");
-		} else {
-			ui.set_attr(node, "hidden", true);
-		}
-	};
-	show(
-		ui,
-		n.github,
-		open.choice == Choice::Stencil && env.is_some_and(|e| e.source == EnvSource::None),
-	);
-	show(
-		ui,
-		n.stale,
-		open.found.as_ref().is_some_and(|f| f.stale) && matches!(status, EnvStatus::Ready { .. }),
-	);
-	show(ui, n.empty, loaded && env.is_none());
+	let status = env.map_or(&EnvStatus::NotBuilt, |e| &e.status);
+	let can_log = idle && env.is_some();
+	let can_rebuild = can_log && *status != EnvStatus::Building;
 	let agent = match status {
-		EnvStatus::NotBuilt if loaded => {
+		EnvStatus::NotBuilt if open.found.is_some() => {
 			Some((tr!("stage.cloud_env.agent_start"), tr!("stage.cloud_env.agent_start_hint")))
 		},
 		EnvStatus::Failed { .. } => {
@@ -1163,14 +1038,110 @@ fn sync(app: &mut Tern) {
 		},
 		_ => None,
 	};
-	show(ui, n.agent, agent.is_some());
-	if let Some((label, title)) = agent {
-		ui.set_text(n.agent_lbl, &label);
-		ui.set_attr(n.agent, "aria-label", label);
-		ui.set_attr(n.agent, "title", title);
+	let &lead = ui
+		.children(open.handle.foot)
+		.first()
+		.expect("dialog lead slot");
+	ui!(retain ui, lead =>
+		<div class="ce-acts">
+			<button class="btn sm quiet" class:dis={!can_rebuild} disabled={!can_rebuild}
+				class:busy={open.busy == Some(Busy::Rebuilding)} aria-label={tr!("stage.cloud_env.rebuild")}
+				title={tr!("stage.cloud_env.build_the_saved_environment_again_from_the")}
+				on:click={Action::Rebuild}><i:refresh/>{tr!("stage.cloud_env.rebuild")}</button>
+			<button class="btn sm quiet" class:dis={!can_log} disabled={!can_log}
+				class:busy={open.busy == Some(Busy::Reading)} aria-label={tr!("stage.cloud_env.view_log")}
+				title={tr!("stage.cloud_env.the_last_build_s_output")}
+				on:click={Action::Log}><i:list/>{tr!("stage.cloud_env.view_log")}</button>
+			if let Some((label, title)) = agent {
+				<button class="btn sm quiet" class:dis={!idle} disabled={!idle} aria-label={label.as_ref()}
+					title={title} on:click={Action::Agent}><i:sparkle/><span>{label}</span></button>
+			}
+		</div>
+	);
+}
+
+/// The worker owns the saved environment. A status read patches only its
+/// presentation; the editor is mounted once, from the first successful read.
+fn sync(app: &mut Tern) {
+	let Tern { ui, desktop: super::Desktop { cloud_env, .. }, .. } = app;
+	let Some(open) = &mut cloud_env.open else {
+		return;
+	};
+	let loaded = open.found.is_some();
+	let env = open.found.as_ref().and_then(|f| f.env.as_ref());
+	let status = env.map_or(&EnvStatus::NotBuilt, |e| &e.status);
+	let text = if loaded {
+		chip_text(status, env.and_then(|e| e.commit.as_deref()), stencil_time::clock::now())
+	} else {
+		tr!("stage.cloud_env.reading").into_owned()
+	};
+	let title = match (status, env.map(|e| e.version)) {
+		(EnvStatus::Ready { built_at }, Some(version)) => {
+			tr!(
+				"stage.cloud_env.version_built",
+				version = version,
+				date = fmt::date(built_at.as_second())
+			)
+		},
+		(_, Some(version)) => tr!("stage.cloud_env.version", version = version, text = text.as_str()),
+		(_, None) => text.clone(),
+	};
+	let github = open.choice == Choice::Stencil && env.is_some_and(|e| e.source == EnvSource::None);
+	let stale =
+		open.found.as_ref().is_some_and(|f| f.stale) && matches!(status, EnvStatus::Ready { .. });
+	let body = open.handle.body;
+	let mut chip = NodeId::default();
+	ui!(retain ui, body =>
+		<div class="ce-head">
+			<div class="ce-line">
+				<span class="ce-provider">{open.choice.label()}</span>
+				<span>
+					<Chip ref={&mut chip} props={Chip::default().class("ce-chip").label(text).title(title)}
+						role="status" aria-live="polite"/>
+				</span>
+			</div>
+			if let EnvStatus::Failed { error } = status {
+				<p class="ce-fail">{error.as_str()}</p>
+			}
+			if github {
+				<p class="ce-hint warn"><i:warn/><span>{tr!("stage.cloud_env.install_the_stencil_github_app_so_the")}</span></p>
+			}
+			if stale {
+				<p class="ce-hint"><i:info/><span>{tr!("stage.cloud_env.this_snapshot_is_out_of_date_it")}</span></p>
+			}
+			if loaded && env.is_none() {
+				<Empty props={Empty::default()
+					.skin(stencil_kit::EmptySkin { root: "ce-hint", ..Default::default() })
+					.icon(Icon::Info)
+					.body("No environment yet. Describe how to set this project up; Save builds a snapshot its machines start from")}/>
+			}
+		</div>
+	);
+	for class in ["none", "building", "ready", "failed"] {
+		ui.toggle_class(chip, class, class == tone(status));
 	}
-	let valid = open.editor.as_ref().and_then(|_| open.draft.check().ok());
-	sync_buttons(ui, open, valid.as_ref());
+	let mut fields = NodeId::default();
+	ui!(retain ui, body =>
+		<div class="ce-main">
+			if loaded {
+				<div ref={&mut fields} class="ce-form"/>
+			} else if open.replies.is_some() {
+				<Empty props={Empty::default()
+					.skin(stencil_kit::EmptySkin { root: "ce-loading", ..Default::default() })
+					.kind(EmptyKind::Loading)
+					.body(tr!("stage.cloud_env.reading_this_project_s_environment"))}/>
+			} else {
+				<p class="ce-loading">{tr!("stage.cloud_env.couldn_t_read_this_project_s_environment")}</p>
+			}
+		</div>
+	);
+	if loaded && open.editor.is_none() {
+		open.editor = Some(build_editor(ui, fields, &open.draft));
+		validate(app);
+	} else {
+		let valid = open.editor.as_ref().and_then(|_| open.draft.check().ok());
+		sync_buttons(ui, open, valid.as_ref());
+	}
 }
 
 /// Save (the primary action): stores the draft as a new version and starts
@@ -1256,23 +1227,25 @@ fn show_log(app: &mut Tern, text: String) {
 	}
 	let subtitle = open.project.as_ref().map_or_default(ToString::to_string);
 	let panel = app.regions.panel;
-	let handle = Dialog::<Tern>::new(tr!("stage.cloud_env.build_log"))
+	let handle = Dialog::new(tr!("stage.cloud_env.build_log"))
 		.subtitle(subtitle)
 		.icon(Icon::List)
 		.size(DialogSize::Lg)
 		.cancel(tr!("stage.cloud_env.close"))
-		.on_close(|app: &mut Tern| {
-			if let Some(open) = &mut app.desktop.cloud_env.open {
-				open.log = None;
-			}
+		.on_close(|doc| {
+			crate::view::defer(doc, |app| {
+				if let Some(open) = &mut app.desktop.cloud_env.open {
+					open.log = None;
+				}
+			});
 		})
 		.open(&mut app.ui, panel);
 	let ui = &mut app.ui;
+	ui.attach_component_sheets(handle.layer, stencil_kit::DIALOG_HOST, &[CLOUD_ENV]);
 	ui.add_class(handle.card, "ce-logd");
-	let pre = ui!(ui, handle.body =>
+	let pre = ui!(retain ui, handle.body =>
 		<pre class="ce-log mono" role="log" tabindex="0" aria-label={tr!("stage.cloud_env.build_log")}>{text}</pre>
-	)
-	.root;
+	);
 	ui.focus(pre);
 	if let Some(open) = &mut app.desktop.cloud_env.open {
 		open.log = Some(handle);
@@ -1298,7 +1271,7 @@ fn close(app: &mut Tern) {
 /// Stops an open sheet's timer and closes its log.
 fn forget(app: &mut Tern, open: Open) {
 	if let Some(timer) = open.timer {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(open.handle.card, timer);
 	}
 	if let Some(log) = open.log {
 		log.close(&mut app.ui);
@@ -1319,10 +1292,11 @@ mod tests {
 		environments::EnvStatus,
 	};
 
-	fn rows(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+	fn rows(pairs: &[(&str, &str)]) -> super::Variables {
 		pairs
 			.iter()
 			.map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+			.enumerate()
 			.collect()
 	}
 

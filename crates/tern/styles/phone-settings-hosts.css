@@ -3,7 +3,10 @@
    sheet (.ps-sheet.tn-hs: field, suggestions, fingerprint blocks, setup, foot pills) and the
    confirm sheets (.ps-sheet.tn-hc). */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	html:scope {
 	/* ---------- host rows */
 	.tn-hr {
 		display: flex;
@@ -102,7 +105,7 @@ html.tn-phone {
 		gap: 10px;
 		margin-top: auto;
 		padding: 28px 0 max(12px, calc(var(--tn-home) * 0.5));
-		background: linear-gradient(to bottom, transparent, var(--bg) 30%);
+		background: linear-gradient(to bottom, transparent, var(--ps-face) 30%);
 		> .ps-primary {
 			display: flex;
 			align-items: center;
@@ -473,5 +476,6 @@ html.tn-phone {
 			font-weight: 550;
 			text-align: center;
 		}
+	}
 	}
 }

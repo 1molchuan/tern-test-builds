@@ -26,7 +26,7 @@ const fn shape(rect: Rect) -> Shape {
 	Shape { rect, radii: Radii::all(8.0), exponent: 2.0 }
 }
 fn filtered(filter: Filter, color: Rgba) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(8.0, 8.0, 48.0, 40.0);
 	let mut layer = Layer::new(bounds);
 	layer.filters.push(filter);
@@ -47,7 +47,7 @@ fn smooth_shape_neck_and_shapes_within_the_cap_reach_gpu() {
 		.map(|i| shape(Rect::new(4.0 + i as f32 * 9.0, 16.0, 7.0, 24.0)))
 		.collect();
 	let make = |smoothness| {
-		let mut s = Scene::new();
+		let mut s = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		s.fill_shape(&ShapeSet::new(shapes.clone(), smoothness), &Paint::Solid(Rgba::WHITE));
 		s
 	};
@@ -77,7 +77,7 @@ fn shapes_past_the_cap_neither_draw_nor_bound() {
 	// The cap's shapes alone bound it (their grid and the least blend's
 	// bulge), the rest adding nothing.
 	assert_eq!(set.bounds(), ShapeSet::new(shapes[..64].to_vec(), 0.0).bounds());
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill_shape(&set, &Paint::Solid(Rgba::WHITE));
 	let image = draw(&gpu, &mut renderer, &scene);
 	assert!(image.pixel(28, 44).0[3] > 240, "the 64th shape draws");
@@ -108,7 +108,7 @@ fn hundreds_of_stops_with_hard_edges_keep_every_band() {
 		})
 		.collect();
 	let bounds = Rect::new(0.0, 0.0, 96.0, 64.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 96.0, 32.0),
 		Radii::ZERO,
@@ -163,7 +163,7 @@ fn dense_mesh_interpolates_every_small_triangle() {
 		})
 		.collect();
 	assert_eq!(triangles.len(), 6144);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 64.0, 48.0),
 		Radii::ZERO,
@@ -188,7 +188,7 @@ fn squircle_corner_differs_from_circle_without_changing_center() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let make = |exponent| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill_shape(
 			&ShapeSet::new(
 				vec![Shape {
@@ -224,7 +224,7 @@ fn matrix_bias_uses_straight_rgba_and_preserves_step_clamping() {
 	near(p[0], 204);
 	near(p[1], 51);
 	near(p[3], 64);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 32.0, 32.0));
 	layer.filters = vec![
 		Filter::ColorMatrix([[2.0, 0.0, 0.0, 0.0, 0.0], [0.0; 5], [0.0; 5], [
@@ -249,7 +249,7 @@ fn matrix_alpha_bias_generates_and_invalidates_empty_layer_pixels() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	for alpha in [0.5, 1.0, 0.0] {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut layer = Layer::new(Rect::new(8.0, 8.0, 16.0, 16.0));
 		layer
 			.filters
@@ -266,7 +266,7 @@ fn matrix_alpha_bias_generates_and_invalidates_empty_layer_pixels() {
 fn mesh_paints_interpolate_vertex_colors() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 40.0, 40.0),
 		Radii::ZERO,
@@ -306,12 +306,12 @@ fn mesh_tiles_repeat_in_rectangles_and_glyph_ink() {
 		triangles: Arc::from([[0, 1, 2]]),
 	})];
 	for paint in paints {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(-8.0, 0.0, 80.0, 48.0), Radii::ZERO, &paint);
 		let image = draw(&gpu, &mut renderer, &scene);
 		assert_eq!(image.pixel(1, 5), image.pixel(17, 5), "tile repeats after negative origin");
 		assert_ne!(image.pixel(1, 5), image.pixel(9, 5), "tile contains varying paint");
-		scene.clear();
+		scene.clear(stencil_color::Rgba8::TRANSPARENT);
 		scene.glyphs(
 			&[GlyphInstance { key: GlyphKey(1), x: 8.0, y: 8.0 }, GlyphInstance {
 				key: GlyphKey(1),
@@ -343,7 +343,7 @@ fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 			])
 			.with_tile(tile),
 		);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 64.0, 48.0), Radii::ZERO, &paint);
 		let image = draw(&gpu, &mut renderer, &scene);
 		assert_eq!(image.pixel(6, 6).0[3], 255);
@@ -379,7 +379,7 @@ fn transformed_tiles_interpolate_in_the_authored_color_and_alpha_space() {
 		(AlphaInterpolation::Straight, GradientColorSpace::LinearSrgb, [188, 0, 188, 128]),
 		(AlphaInterpolation::Premultiplied, GradientColorSpace::LinearSrgb, [0, 0, 255, 128]),
 	];
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for (i, (alpha, space, _)) in cases.into_iter().enumerate() {
 		let paint = Paint::Gradient(gradient.clone().with_interpolation(alpha, space));
 		scene.fill(Rect::new(8.0, (i * 20) as f32, 54.0, 18.0), Radii::ZERO, &paint);
@@ -411,7 +411,7 @@ fn gradient_spread_resolves_unit_and_stop_intervals_separately() {
 		(Spread::Reflect, [96, 0, 159, 255]),
 		(Spread::RepeatStops, [159, 0, 96, 255]),
 	];
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for (i, (spread, _)) in cases.into_iter().enumerate() {
 		let paint = Paint::Gradient(gradient.clone().with_spread(spread));
 		scene.fill(Rect::new(0.0, (i * 12) as f32, 24.0, 12.0), Radii::ZERO, &paint);
@@ -434,7 +434,7 @@ fn glyph_effects_move_ink_and_blur_without_affecting_missing_entries() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let make = |blur| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.glyphs_effects(
 			&[GlyphInstance { key: GlyphKey(1), x: 8.0, y: 16.0 }, GlyphInstance {
 				key: GlyphKey(2),
@@ -467,7 +467,7 @@ fn destination_in_masks_empty_pixels_and_preserves_parent_clip() {
 	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
 	let ink = Rect::new(16.0, 16.0, 16.0, 16.0);
 	let make = |opacity, ink_alpha| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.fill(Rect::new(0.0, 0.0, 96.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		scene.push_clip(Rect::new(8.0, 8.0, 48.0, 48.0), Radii::ZERO);
 		let mut mask = Layer::new(bounds);
@@ -500,7 +500,7 @@ fn luminance_mask_preserves_translucent_coverage_and_group_opacity() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let bounds = Rect::new(8.0, 8.0, 64.0, 48.0);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut group = Layer::new(bounds);
 	group.opacity = 0.5;
 	scene.push_layer(group);
@@ -532,12 +532,12 @@ fn scene_image_lease_survives_external_drop_then_retires() {
 		bytes:  vec![255; 4],
 	});
 	let lease = renderer.retire_image_on_drop(id);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.retain_image(&lease);
 	scene.image(Rect::new(0.0, 0.0, 16.0, 16.0), Radii::ZERO, id, 1.0, Sampling::Linear);
 	drop(lease);
 	assert_eq!(draw(&gpu, &mut renderer, &scene).pixel(8, 8).0[3], 255);
-	scene.clear();
+	scene.clear(stencil_color::Rgba8::TRANSPARENT);
 	scene.image(Rect::new(0.0, 0.0, 16.0, 16.0), Radii::ZERO, id, 1.0, Sampling::Linear);
 	assert_eq!(draw(&gpu, &mut renderer, &scene).pixel(8, 8).0[3], 0);
 }

@@ -98,7 +98,7 @@ pub struct FilterImageView {
 
 /// Records an `feImage` viewport into a retained GPU fragment.
 pub fn filter_image(region: Rect, draw: impl FnOnce(&mut Scene, Affine2)) -> FilterOp {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	draw(&mut scene, Affine2::from_translation(-region.origin()));
 	FilterOp::Content {
 		fragment: Arc::new(Fragment {

@@ -21,7 +21,7 @@
 use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{NodeId, Tag, ui};
 
 use super::{
 	Tern,
@@ -31,6 +31,24 @@ use super::{
 	softkeys, term_history, term_run,
 	touch::{self, Haptic},
 };
+
+/// The terminal sheets' stylesheet (`styles/term-actions.css`): the Actions
+/// sheet (`.ta-acts`) and, for [`term_history`], the History sheet
+/// (`.ta-hist`), on the phone shell (`html.tn-phone`).
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!(
+	"term-actions.css",
+	"../../styles/term-actions.css",
+	tokens = "styles/sheets.tokens"
+);
+
+/// Registers the terminal sheets' [stylesheet](SHEET) with the window, once,
+/// bound to the phone sheet host (`tn-phone-sheet`): every `.ps-sheet` variant
+/// — the Actions sheet (`.ta-acts`) and, for [`term_history`], the pushed
+/// History page (`.ta-hist`) — is that host, so both are styled from startup.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let errors = app.ui.add_component_sheet("tn-phone-sheet", &SHEET);
+	debug_assert!(errors.is_empty(), "term-actions.css: {errors:?}");
+}
 
 /// The keys the sheet presses: label, accessible name, glyph and key.
 const KEYS: [(&str, &str, &str, stencil_platform::Key); 4] = [
@@ -55,7 +73,7 @@ pub fn routes(app: &Tern, id: u64) -> bool {
 	}
 	!app
 		.stage
-		.grid(id)
+		.grid(&app.ui, id)
 		.is_some_and(|grid| softkeys::chat(&app.ui, grid.root()))
 }
 
@@ -78,25 +96,31 @@ fn build(app: &mut Tern, page: NodeId, id: u64) {
 	let tiles = phone_sheet::tiles(ui, page);
 	Tile::new(tr!("phone.term_actions.paste"), Icon::Clipboard)
 		.key("paste")
-		.on_click(move |app| run(app, Command::Paste))
+		.on_click(move |doc| super::defer(doc, move |app| run(app, Command::Paste)))
 		.mount(ui, tiles);
 	Tile::new(tr!("phone.term_actions.select_output"), Icon::Selection)
 		.key("select-output")
 		.disabled(!facts.blocks)
-		.on_click(move |app| {
-			phone_sheet::close(app);
-			super::term_select::select_output(app, id);
+		.on_click(move |doc| {
+			super::defer(doc, move |app| {
+				phone_sheet::close(app);
+				super::term_select::select_output(app, id);
+			});
 		})
 		.mount(ui, tiles);
 	Tile::new(tr!("phone.term_actions.find"), Icon::Search)
 		.key("find")
-		.on_click(move |app| run(app, Command::Find))
+		.on_click(move |doc| super::defer(doc, move |app| run(app, Command::Find)))
 		.mount(ui, tiles);
-	let nav = ui!(ui, page => <div class="ta-nav" role="group" aria-label={tr!("phone.term_actions.keys")}/>).root;
+	let nav = ui.create(Tag::Div);
+	ui.append(page, nav);
+	ui!(patch ui, nav => <div class="ta-nav" role="group" aria-label={tr!("phone.term_actions.keys")}/>);
 	for (label, name, glyph, key) in KEYS {
-		ui!(ui, nav =>
+		let btn = ui.create(Tag::Button);
+		ui.append(nav, btn);
+		ui!(patch ui, btn =>
 			<button class="ta-key tp-press tp-btn" type="button" aria-label={crate::i18n::t(name)}
-				on:click={move |app: &mut Tern, _| press(app, key)}>
+				on:click={move |doc, _| super::defer(doc, move |app| press(app, key))}>
 				<span class="ta-glyph" aria-hidden="true">{glyph}</span>
 				<span aria-hidden="true">{label}</span>
 			</button>
@@ -108,27 +132,27 @@ fn build(app: &mut Tern, page: NodeId, id: u64) {
 		.value(tr!("phone.term_actions.command_count", count = facts.commands))
 		.chevron()
 		.key("history")
-		.on_click(move |app| term_history::push(app, id))
+		.on_click(move |doc| super::defer(doc, move |app| term_history::push(app, id)))
 		.mount(ui, group);
 	Row::new(tr!("phone.term_actions.insert_path"))
 		.icon(Icon::PathInsert)
 		.value(facts.folder.clone())
 		.key("insert-path")
-		.on_click(|app| run(app, Command::InsertPath))
+		.on_click(|doc| super::defer(doc, |app| run(app, Command::InsertPath)))
 		.mount(ui, group);
 	Row::new(tr!("phone.term_actions.open_scrollback_in_editor"))
 		.icon(Icon::File)
 		.value(tr!("phone.term_actions.line_count", count = grouped(facts.lines)))
 		.key("open-scrollback")
 		.disabled(!facts.live)
-		.on_click(|app| run(app, Command::OpenScrollback))
+		.on_click(|doc| super::defer(doc, |app| run(app, Command::OpenScrollback)))
 		.mount(ui, group);
 	Row::new(tr!("phone.term_actions.fold_long_output"))
 		.icon(Icon::List)
 		.value("nearest")
 		.key("fold")
 		.disabled(!facts.blocks)
-		.on_click(|app| run(app, Command::FoldOutput))
+		.on_click(|doc| super::defer(doc, |app| run(app, Command::FoldOutput)))
 		.mount(ui, group);
 	let shell = phone_sheet::group(ui, page, &tr!("phone.term_actions.shell"));
 	Row::new(tr!("phone.term_actions.clear_screen_scrollback"))
@@ -136,7 +160,7 @@ fn build(app: &mut Tern, page: NodeId, id: u64) {
 		.value(tr!("phone.term_actions.line_count", count = grouped(facts.lines)))
 		.key("clear")
 		.disabled(!facts.live)
-		.on_click(|app| run(app, Command::Clear))
+		.on_click(|doc| super::defer(doc, |app| run(app, Command::Clear)))
 		.mount(ui, shell);
 	let running = facts.running.clone();
 	let name = facts.shell.clone();
@@ -145,7 +169,11 @@ fn build(app: &mut Tern, page: NodeId, id: u64) {
 		.value(facts.shell)
 		.destructive()
 		.key("restart")
-		.on_click(move |app| restart(app, &name, running.as_deref()))
+		.on_click(move |doc| {
+			let name = name.clone();
+			let running = running.clone();
+			super::defer(doc, move |app| restart(app, &name, running.as_deref()));
+		})
 		.mount(ui, shell);
 }
 

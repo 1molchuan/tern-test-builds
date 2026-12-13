@@ -1,23 +1,23 @@
 /* Project Search & Replace block (`view::search`). */
 
-.tn-search {
+:host {
 	display: flex;
 	flex-direction: column;
 	height: 100%;
 	min-height: 0;
-	background: var(--bg-canvas);
+	background: var(--page);
 	color: var(--fg);
-	font-family: var(--font-ui);
+	font-family: var(--sans);
 	font-size: 13px;
 }
 
-.sr-head {
+:host::part(toolbar) {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
 	padding: 10px 12px 8px;
-	border-bottom: 1px solid var(--border-subtle);
-	background: var(--bg-surface);
+	border-bottom: 1px solid var(--l2);
+	background: var(--panel);
 	flex-shrink: 0;
 }
 
@@ -40,43 +40,19 @@
 	border: none;
 	border-radius: 6px;
 	background: transparent;
-	color: var(--fg-muted);
+	color: var(--t3);
 	cursor: pointer;
 	flex-shrink: 0;
 }
 
 .sr-chevron:hover {
-	background: var(--bg-hover);
+	background: var(--l1);
 	color: var(--fg);
 }
 
-.sr-field {
+.sr-grow {
 	flex: 1;
 	min-width: 0;
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	height: 28px;
-	padding: 0 8px;
-	border: 1px solid var(--border);
-	border-radius: 6px;
-	background: var(--bg-canvas);
-}
-
-.sr-field:focus-within {
-	border-color: var(--accent);
-}
-
-.sr-input {
-	flex: 1;
-	min-width: 0;
-	height: 100%;
-	border: none;
-	outline: none;
-	background: transparent;
-	color: var(--fg);
-	font-family: var(--font-mono);
-	font-size: 12.5px;
 }
 
 .sr-toggles {
@@ -92,8 +68,8 @@
 	border: 1px solid transparent;
 	border-radius: 5px;
 	background: transparent;
-	color: var(--fg-muted);
-	font-family: var(--font-mono);
+	color: var(--t3);
+	font-family: var(--mono);
 	font-size: 11.5px;
 	font-weight: 500;
 	cursor: pointer;
@@ -105,7 +81,7 @@
 }
 
 .sr-toggle:hover {
-	background: var(--bg-hover);
+	background: var(--l1);
 	color: var(--fg);
 }
 
@@ -120,9 +96,9 @@
 	padding: 0 10px;
 	border: 1px solid var(--border);
 	border-radius: 6px;
-	background: var(--bg-surface);
+	background: var(--panel);
 	color: var(--fg);
-	font-family: var(--font-ui);
+	font-family: var(--sans);
 	font-size: 12px;
 	font-weight: 500;
 	cursor: pointer;
@@ -135,7 +111,7 @@
 }
 
 .sr-btn:hover {
-	background: var(--bg-hover);
+	background: var(--l1);
 }
 
 .sr-btn.primary {
@@ -163,7 +139,7 @@
 
 .sr-glob-label {
 	font-size: 11px;
-	color: var(--fg-muted);
+	color: var(--t3);
 	flex-shrink: 0;
 	text-box: trim-both cap alphabetic;
 }
@@ -175,9 +151,9 @@
 	gap: 8px;
 	padding: 4px 12px;
 	font-size: 11.5px;
-	color: var(--fg-muted);
-	border-bottom: 1px solid var(--border-subtle);
-	background: var(--bg-surface);
+	color: var(--t3);
+	border-bottom: 1px solid var(--l2);
+	background: var(--panel);
 	flex-shrink: 0;
 }
 
@@ -217,7 +193,7 @@
 .sr-empty {
 	padding: 32px 16px;
 	text-align: center;
-	color: var(--fg-muted);
+	color: var(--t3);
 	font-size: 12.5px;
 }
 
@@ -237,17 +213,17 @@
 }
 
 .sr-file:hover {
-	background: var(--bg-hover);
+	background: var(--l1);
 }
 
 .sr-file.on {
-	background: var(--bg-selected);
+	background: var(--sel-bg);
 }
 
 .sr-file-icon {
 	display: inline-flex;
 	align-items: center;
-	color: var(--fg-muted);
+	color: var(--t3);
 	flex-shrink: 0;
 }
 
@@ -263,8 +239,8 @@
 .sr-count {
 	padding: 1px 6px;
 	border-radius: 10px;
-	background: var(--bg-hover);
-	color: var(--fg-muted);
+	background: var(--l1);
+	color: var(--t3);
 	font-size: 11px;
 	font-variant-numeric: tabular-nums;
 	flex-shrink: 0;
@@ -282,8 +258,8 @@
 	padding: 0 6px;
 	border: 1px solid var(--border);
 	border-radius: 4px;
-	background: var(--bg-surface);
-	color: var(--fg-muted);
+	background: var(--panel);
+	color: var(--t3);
 	font-size: 11px;
 	cursor: pointer;
 	display: inline-flex;
@@ -294,7 +270,7 @@
 }
 
 .sr-mini-btn:hover {
-	background: var(--bg-hover);
+	background: var(--l1);
 	color: var(--fg);
 }
 
@@ -304,23 +280,23 @@
 	gap: 8px;
 	padding: 3px 12px 3px 28px;
 	cursor: pointer;
-	font-family: var(--font-mono);
+	font-family: var(--mono);
 	font-size: 12px;
 	line-height: 1.45;
 }
 
 .sr-hit:hover {
-	background: var(--bg-hover);
+	background: var(--l1);
 }
 
 .sr-hit.on {
-	background: var(--bg-selected);
+	background: var(--sel-bg);
 }
 
 .sr-lno {
 	width: 42px;
 	text-align: right;
-	color: var(--fg-muted);
+	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 	flex-shrink: 0;
 	user-select: none;
@@ -360,8 +336,8 @@
 	align-items: center;
 	gap: 8px;
 	padding: 1px 12px 1px 28px;
-	font-family: var(--font-mono);
+	font-family: var(--mono);
 	font-size: 11.5px;
-	color: var(--fg-muted);
+	color: var(--t3);
 	opacity: 0.78;
 }

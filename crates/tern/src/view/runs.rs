@@ -191,11 +191,12 @@ pub fn poll(app: &mut Tern) -> bool {
 		}
 		let phone = super::phone::on(app);
 		let Tern { ui, stage, runs, .. } = app;
+		let stage_root = stage.root();
 		let mut shown = false;
 		runs.jobs.retain_mut(|job| {
-			let Some((_, views)) = stage
-				.surfaces_mut(job.pane)
-				.filter(|(_, v)| v.mounts(job.surface))
+			let Some(views) = stage
+				.surfaces_only_mut(job.pane)
+				.filter(|v| v.mounts(job.surface))
 			else {
 				tracing::debug!(pane = job.pane, id = ?job.id, "code block run's view is gone");
 				return false;
@@ -228,7 +229,9 @@ pub fn poll(app: &mut Tern) -> bool {
 				};
 				// This drain can add enough output to push the footer behind the
 				// dock.
-				ui.after(0.0, move |app| super::phone_peek::run_ended(app, end));
+				ui.after_for(stage_root, 0.0, move |doc| {
+					super::defer(doc, move |app| super::phone_peek::run_ended(app, end));
+				});
 			}
 			false
 		});
@@ -244,7 +247,7 @@ pub fn poll(app: &mut Tern) -> bool {
 /// Shows surface `surface`'s view of pane `pane` what became of run `id`.
 fn report(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, ran: Ran<'_>) {
 	let Tern { ui, stage, .. } = app;
-	if let Some((_, views)) = stage.surfaces_mut(pane) {
+	if let Some(views) = stage.surfaces_only_mut(pane) {
 		views.ran(ui, surface, id, ran);
 	}
 }

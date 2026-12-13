@@ -374,6 +374,7 @@ enum Output {
 	},
 	Blob(RelayedBlob),
 	Image(RelayedImage),
+	SurfaceFrame(crate::surface::Frame),
 }
 
 impl Inbox {
@@ -462,6 +463,12 @@ impl Inbox {
 		drop(queue);
 		#[cfg(native)]
 		self.kick();
+	}
+
+	/// Queues a native producer's frame at this point in the program's
+	/// output, not on a side channel racing the byte parser.
+	pub fn push_surface_frame(&self, frame: crate::surface::Frame) {
+		self.enqueue(Output::SurfaceFrame(frame));
 	}
 
 	fn enqueue(&self, output: Output) {
@@ -619,8 +626,8 @@ pub struct ScreenSummary<S> {
 	/// The running command draws its frames in the cells
 	/// ([`Screen::command_drew`]).
 	pub drew:      bool,
-	/// The newest chat, including a closed transcript, and its document stamp.
-	pub chat_doc:  Option<(crate::SurfaceId, u64)>,
+	/// The newest chat, including a closed transcript, and its document epoch.
+	pub chat_doc:  Option<(crate::SurfaceId, crate::surface::EpochId)>,
 	/// The state and blocker of the current status record.
 	pub status:    Option<(crate::status::State, Option<crate::status::Blocker>)>,
 }
@@ -637,7 +644,7 @@ impl<'a> ScreenSummary<&'a str> {
 			chat_doc:  surfaces
 				.iter()
 				.rfind(|s| s.chat())
-				.map(|s| (s.key(), s.doc().version())),
+				.map(|s| (s.key(), s.doc().epoch())),
 			status:    screen.status().current().map(|r| (r.state, r.blocker)),
 		}
 	}

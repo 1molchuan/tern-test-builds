@@ -230,7 +230,7 @@ fn peek_selected(app: &mut Tern, origin: &Origin) {
 	let Some(row) = graph::row_of(app, id, &commit) else {
 		return;
 	};
-	let x = app.ui.rect(row).x + 120.0;
+	let x = app.ui.rect(row).raw().x + 120.0;
 	peek::open(app, id, &commit, row, x);
 }
 

@@ -1,47 +1,46 @@
 //! Keyboard navigation and shortcuts for the Files (Explorer) block.
 
-use stencil_ui::{Event, Key};
+use stencil_ui::{Document, Event, Key, Modifiers, NodeId};
 
 use super::ops;
-use crate::{session::explorer::ViewMode, view::Tern};
+use crate::{
+	session::explorer::ViewMode,
+	view::{Tern, defer},
+};
 
-/// Handles `KeyDown` inside an Explorer block.
-pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
+/// Handles `KeyDown` synchronously on `Document` (preventing/stopping consumed
+/// keys immediately) and defers the state update to `Tern`.
+pub fn on_key_doc(doc: &mut Document, root: NodeId, pane_id: u64, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
-
-	// While an inline input (path bar, filter/search, or inline rename) has
-	// focus, let it own normal typing keys and only intercept Escape / global
-	// view-chrome shortcuts if appropriate.
-	let input_focused = app
-		.stage
-		.explorer(pane_id)
-		.is_some_and(|v| v.input_has_focus(&app.ui));
+	let input_focused = doc
+		.focused()
+		.is_some_and(|f| super::views::is_input(doc, f));
 	if input_focused {
 		if key == Key::Escape {
-			if let Some(view) = app.stage.explorer_mut(pane_id) {
-				if view.renaming.is_some() {
-					ops::cancel_rename(app, pane_id);
-					super::focus_content(app, pane_id);
-					ev.prevent();
-					ev.stop();
-					return;
-				}
-				if view.editing_path {
-					view.editing_path = false;
-					app.render();
-					super::focus_content(app, pane_id);
-					ev.prevent();
-					ev.stop();
-					return;
-				}
-			}
-			// Clear filter if focused on filter box.
-			super::clear_filter(app, pane_id);
-			super::focus_content(app, pane_id);
 			ev.prevent();
 			ev.stop();
+			defer(doc, move |app| {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+				{
+					if view.renaming.is_some() {
+						ops::cancel_rename(app, pane_id);
+						super::focus_content(app, pane_id);
+						return;
+					}
+					if view.editing_path {
+						view.editing_path = false;
+						app.render();
+						super::focus_content(app, pane_id);
+						return;
+					}
+				}
+				super::clear_filter(app, pane_id);
+				super::focus_content(app, pane_id);
+			});
 		}
 		return;
 	}
@@ -49,43 +48,109 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 	let primary = ev.mods.primary;
 	let shift = ev.mods.shift;
 	let alt = ev.mods.alt;
+	let ql_open = doc
+		.component_state::<super::views::ExplorerPane>(root)
+		.is_some_and(super::views::ExplorerProps::ql_open);
+
+	let consumed = if ql_open
+		&& !primary
+		&& matches!(
+			key,
+			Key::Escape | Key::Char(' ') | Key::Down | Key::Right | Key::Up | Key::Left | Key::Enter
+		) {
+		true
+	} else if primary {
+		matches!(
+			key,
+			Key::Char(
+				'1' | '2'
+					| '3'
+					| '4'
+					| 'f'
+					| 'F'
+					| 'l'
+					| 'L'
+					| '['
+					| ']'
+					| 'a'
+					| 'A'
+					| 'c'
+					| 'C'
+					| 'x'
+					| 'X'
+					| 'v'
+					| 'V'
+					| 'd'
+					| 'D'
+					| 'z'
+					| 'Z'
+					| 'r'
+					| 'R'
+					| '.'
+			) | Key::Up
+				| Key::Backspace
+				| Key::Delete
+		) || (shift && matches!(key, Key::Char('n' | 'N')))
+			|| (alt && matches!(key, Key::Char('p' | 'P' | 's' | 'S')))
+	} else {
+		matches!(
+			key,
+			Key::Down
+				| Key::Up
+				| Key::Right
+				| Key::Left
+				| Key::Home
+				| Key::End
+				| Key::Enter
+				| Key::Char(' ' | '/')
+				| Key::Backspace
+				| Key::F(2)
+				| Key::Escape
+		) || matches!(key, Key::Char(ch) if !ch.is_control() && !alt)
+	};
+
+	if consumed {
+		ev.prevent();
+		ev.stop();
+		let mods = ev.mods;
+		defer(doc, move |app| on_key(app, pane_id, key, mods));
+	}
+}
+
+/// Handles `KeyDown` inside an Explorer block.
+pub fn on_key(app: &mut Tern, pane_id: u64, key: Key, mods: Modifiers) {
+	let primary = mods.primary;
+	let shift = mods.shift;
+	let alt = mods.alt;
 
 	// Full-pane Quick Look overlay shortcuts
 	let ql_open = app
 		.stage
-		.explorer(pane_id)
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
 		.is_some_and(|v| v.quicklook_open);
 	if ql_open {
 		match key {
 			Key::Escape | Key::Char(' ') if !primary => {
 				super::toggle_quicklook(app, pane_id);
-				ev.prevent();
-				ev.stop();
 				return;
 			},
 			Key::Down | Key::Right if !primary => {
 				move_selection(app, pane_id, 1, false);
-				ev.prevent();
-				ev.stop();
 				return;
 			},
 			Key::Up | Key::Left if !primary => {
 				move_selection(app, pane_id, -1, false);
-				ev.prevent();
-				ev.stop();
 				return;
 			},
 			Key::Enter if !primary => {
 				if let Some(entry) = app
 					.stage
-					.explorer(pane_id)
+					.registered::<crate::view::explorer::ExplorerView>(pane_id)
 					.and_then(|v| v.primary_selected().cloned())
 				{
 					super::toggle_quicklook(app, pane_id);
 					ops::activate_entry(app, pane_id, &entry, alt);
 				}
-				ev.prevent();
-				ev.stop();
 				return;
 			},
 			_ => {},
@@ -113,7 +178,10 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 			Key::Char('z') | Key::Char('Z') if shift => ops::redo(app, pane_id),
 			Key::Char('z') | Key::Char('Z') => ops::undo(app, pane_id),
 			Key::Char('r') | Key::Char('R') => {
-				if let Some(v) = app.stage.explorer_mut(pane_id) {
+				if let Some(v) = app
+					.stage
+					.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+				{
 					v.backend.refresh();
 				}
 				app.render();
@@ -139,8 +207,6 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 			Key::Backspace | Key::Delete => ops::trash_selected(app, pane_id),
 			_ => return,
 		}
-		ev.prevent();
-		ev.stop();
 		return;
 	}
 
@@ -162,7 +228,7 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 			ViewMode::Columns | ViewMode::List => {
 				if let Some(entry) = app
 					.stage
-					.explorer(pane_id)
+					.registered::<crate::view::explorer::ExplorerView>(pane_id)
 					.and_then(|v| v.primary_selected().cloned())
 					&& entry.is_dir()
 				{
@@ -179,7 +245,7 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 		Key::Enter => {
 			if let Some(entry) = app
 				.stage
-				.explorer(pane_id)
+				.registered::<crate::view::explorer::ExplorerView>(pane_id)
 				.and_then(|v| v.primary_selected().cloned())
 			{
 				ops::activate_entry(app, pane_id, &entry, alt);
@@ -190,7 +256,10 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 		Key::F(2) => ops::start_rename(app, pane_id, None),
 		Key::Char('/') => super::focus_filter(app, pane_id),
 		Key::Escape => {
-			if let Some(view) = app.stage.explorer_mut(pane_id) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+			{
 				if !view.filter.is_empty() {
 					super::clear_filter(app, pane_id);
 				} else {
@@ -203,10 +272,8 @@ pub fn on_key(app: &mut Tern, pane_id: u64, ev: &mut Event) {
 		Key::Char(ch) if !ch.is_control() && !alt => {
 			type_ahead(app, pane_id, ch);
 		},
-		_ => return,
+		_ => {},
 	}
-	ev.prevent();
-	ev.stop();
 }
 
 fn set_mode(app: &mut Tern, pane_id: u64, mode: ViewMode) {
@@ -215,7 +282,10 @@ fn set_mode(app: &mut Tern, pane_id: u64, mode: ViewMode) {
 }
 
 fn select_all(app: &mut Tern, pane_id: u64) {
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.selected.clear();
 		for entry in &view.visible {
 			view.selected.insert(entry.path.clone());
@@ -228,7 +298,10 @@ fn select_all(app: &mut Tern, pane_id: u64) {
 }
 
 fn move_selection(app: &mut Tern, pane_id: u64, delta: isize, extend: bool) {
-	let Some(view) = app.stage.explorer_mut(pane_id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	else {
 		return;
 	};
 	let len = view.visible.len();
@@ -253,7 +326,10 @@ fn move_selection(app: &mut Tern, pane_id: u64, delta: isize, extend: bool) {
 }
 
 fn jump_selection(app: &mut Tern, pane_id: u64, start: bool, extend: bool) {
-	let Some(view) = app.stage.explorer_mut(pane_id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	else {
 		return;
 	};
 	let len = view.visible.len();
@@ -293,7 +369,10 @@ fn apply_cursor(view: &mut super::ExplorerView, next: usize, extend: bool) {
 
 fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 	let now = app.ui.now;
-	let Some(view) = app.stage.explorer_mut(pane_id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	else {
 		return;
 	};
 	if now - view.type_ahead_at > 750.0 {
@@ -315,11 +394,14 @@ fn type_ahead(app: &mut Tern, pane_id: u64, ch: char) {
 /// Moves the cursor one Grid row down (or up) as the tiles show, keeping its
 /// column; nothing past the first and last rows.
 fn grid_step(app: &mut Tern, pane_id: u64, down: bool, extend: bool) {
-	let Some(view) = app.stage.explorer_mut(pane_id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	else {
 		return;
 	};
 	let next = match view.cursor {
-		Some(cur) => view.shown.stage.grid_step(cur, down),
+		Some(cur) => view.stage.grid_step(cur, down),
 		None => view
 			.visible
 			.len()

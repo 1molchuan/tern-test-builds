@@ -2,8 +2,6 @@
 //! width, the gutter) and moving it: reveals, jumps gliding to their place,
 //! placing a byte at a height, restoring an anchor.
 
-use stencil_ui::Ui;
-
 use crate::{Anchor, CodeView, Document, Layout, MARGIN_COLS, MARGIN_ROWS, paint};
 
 impl CodeView {
@@ -110,9 +108,9 @@ impl CodeView {
 	/// as rows on the way are measured. The goto flash the jump lit holds
 	/// until the view lands. An inline view and a jump in place stay where
 	/// the jump put them.
-	pub(crate) fn glide_from<A: 'static>(
+	pub(crate) fn glide_from(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		from: f64,
 		at: usize,
@@ -153,9 +151,9 @@ impl CodeView {
 
 	/// The top and bottom (viewport px) of the row holding byte `at`, when
 	/// on screen.
-	pub(crate) fn row_viewport<A: 'static>(
+	pub(crate) fn row_viewport(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		at: usize,
 	) -> Option<(f32, f32)> {
@@ -165,7 +163,7 @@ impl CodeView {
 		if y < -f64::from(m.h) || y > f64::from(self.text.size[1]) {
 			return None;
 		}
-		let origin = ui.rect(self.nodes.text);
+		let origin = ui.rect(self.nodes.text).raw();
 		Some((origin.y + y as f32, origin.y + y as f32 + m.h))
 	}
 
@@ -175,7 +173,13 @@ impl CodeView {
 	/// Either way it lays out at once, so an edit or a caret move shows this
 	/// frame. Before the first layout it waits for it ([`CodeView::tick`]);
 	/// every caller reveals the primary caret.
-	pub fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, center: bool) {
+	pub fn reveal(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &Document,
+		at: usize,
+		center: bool,
+	) {
 		self.catch_up(doc);
 		self.clear_wheel();
 		// A caret revealed inside a fold unfolds it (find, go to line, git
@@ -267,7 +271,7 @@ impl CodeView {
 	/// snapped to device pixels so the toggle holds the line to ±0 px. An
 	/// `at` taken from an older text (a position saved before edits landed)
 	/// is clamped to the text and to the start of the character it is in.
-	pub fn place<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, y: f32) {
+	pub fn place(&mut self, ui: &mut stencil_ui::Document, doc: &Document, at: usize, y: f32) {
 		self.catch_up(doc);
 		self.clear_wheel();
 		let Some(m) = self.font.metrics else {
@@ -281,7 +285,7 @@ impl CodeView {
 	}
 
 	/// Restores a saved anchor (a reopened block).
-	pub fn set_anchor<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
+	pub fn set_anchor(&mut self, ui: &mut stencil_ui::Document, doc: &Document, anchor: Anchor) {
 		self.catch_up(doc);
 		self.clear_wheel();
 		self.scroll.anchor = Anchor {

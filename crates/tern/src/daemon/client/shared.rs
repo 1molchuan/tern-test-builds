@@ -20,12 +20,11 @@ pub(super) struct Pending {
 	pub(super) inbox:  Inbox,
 }
 
-/// A headless client's callback or the window's source-tagged wake routes.
-pub(super) enum WakeRoute {
-	/// Signals a consumer that drains every queue.
-	Plain(stencil_thread::Wake),
-	/// Marks each queue's consumer before signaling the window.
-	Routed(Woken),
+/// A headless consumer drains every queue; a window subscribes by service.
+#[derive(Clone)]
+pub(super) enum Delivery {
+	Headless(stencil_thread::Wake),
+	Window(CapabilityBus),
 }
 
 /// Parsed pane bytes accumulated before sending a [`Request::PaneCredit`]
@@ -297,8 +296,8 @@ pub(in crate::daemon) struct Shared {
 	/// [`Client::moves_to_agent`].
 	#[cfg(target_os = "macos")]
 	pub(super) daemon_pid:       std::sync::OnceLock<u32>,
-	/// The headless callback or the window's source-tagged wake routes.
-	pub(super) wakes:            Mutex<Option<WakeRoute>>,
+	/// Consumer of replies from this connection.
+	pub(super) delivery:         Mutex<Delivery>,
 	/// What any thread reads without a lock.
 	pub(super) meta:             ConnMeta,
 	/// What the connection keeps per pane. This lock inherits priority so
@@ -330,7 +329,7 @@ impl Shared {
 			transport: Box::new(transport),
 			#[cfg(target_os = "macos")]
 			daemon_pid: std::sync::OnceLock::new(),
-			wakes: Mutex::new(None),
+			delivery: Mutex::new(Delivery::Headless(stencil_thread::Wake::Noop)),
 			meta: ConnMeta {
 				conn: AtomicU64::new(0),
 				level: AtomicU32::new(0),
@@ -371,7 +370,7 @@ impl Shared {
 	#[cfg(native)]
 	pub(in crate::daemon) fn serviced(&self, service: crate::daemon::remote::Service) {
 		self.session.lock().service = Some(service);
-		self.mark(Source::All);
+		self.notify(Capability::Session);
 	}
 
 	/// Notes the connection id, the daemon's protocol level and its
@@ -384,7 +383,7 @@ impl Shared {
 		self.session.lock().room = room;
 		self.schedule(|pull, out| pull.welcomed(version, out));
 		self.tell_checkouts();
-		self.mark(Source::All);
+		self.notify(Capability::Session);
 	}
 
 	/// Says again what this window said of its panes' checkouts
@@ -553,48 +552,33 @@ impl Shared {
 		self.meta.pull_gen.load(Ordering::Relaxed) == generation
 	}
 
-	/// Marks queued news without signaling the window.
-	pub(super) fn mark(&self, source: Source) {
-		if let Some(WakeRoute::Routed(woken)) = self.wakes.lock().as_ref() {
-			woken.mark(source);
+	/// Queue readiness after publishing the payload, before the batch wake.
+	pub(super) fn notify(&self, capability: Capability) {
+		if let Delivery::Window(bus) = &*self.delivery.lock() {
+			bus.notify(capability);
 		}
 	}
 
-	/// Signals queued news whose consumers were already marked.
+	/// A connection transition changes every session on this link.
+	fn notify_all(&self) {
+		if let Delivery::Window(bus) = &*self.delivery.lock() {
+			bus.notify_all();
+		}
+	}
+
+	/// Signal once after the batch, without holding the lock across callbacks.
 	pub(in crate::daemon) fn wake(&self) {
-		match self.wakes.lock().as_ref() {
-			Some(WakeRoute::Plain(wake)) => wake.wake(),
-			Some(WakeRoute::Routed(woken)) => woken.wake(),
-			None => {},
+		let delivery = self.delivery.lock().clone();
+		match delivery {
+			Delivery::Headless(wake) => wake.wake(),
+			Delivery::Window(bus) => bus.signal(),
 		}
 	}
 
 	/// Queues an update for the session (the file link hears when the
 	/// connection is back or gone for good).
 	pub(in crate::daemon) fn push(&self, update: Update) {
-		let (source, extra) = match &update {
-			Update::History { .. }
-			| Update::Layout { .. }
-			| Update::LayoutSwapped { .. }
-			| Update::Failed { .. }
-			| Update::Resync { .. }
-			| Update::BrowserCall { .. }
-			| Update::ControlCall { .. }
-			| Update::Relaunch
-			| Update::RestartFailed(_)
-			| Update::Quit
-			| Update::Show(_)
-			| Update::Plugins { .. }
-			| Update::HostSettings { .. }
-			| Update::SharedHosts(_)
-			| Update::LensView { .. }
-			| Update::Effects(_)
-			| Update::Widgets(_)
-			| Update::Prompt { .. }
-			| Update::Tmux { .. } => (Source::Session, None),
-			Update::OpenCall { .. } => (Source::Session, Some(Source::Open)),
-			_ => (Source::All, None),
-		};
+		let open = matches!(update, Update::OpenCall { .. });
 		match update {
 			Update::Link(LinkState::Stalled) => self.meta.stalled.store(true, Ordering::Relaxed),
 			Update::Link(LinkState::Reconnecting { .. }) => {
@@ -614,9 +598,9 @@ impl Shared {
 			_ => {},
 		}
 		self.session.lock().updates.push(update);
-		self.mark(source);
-		if let Some(source) = extra {
-			self.mark(source);
+		self.notify(Capability::Session);
+		if open {
+			self.notify(Capability::Open);
 		}
 	}
 
@@ -649,9 +633,11 @@ impl Shared {
 		};
 		if let Some(sink) = file {
 			sink(files);
+			self.notify(Capability::Files);
 		}
 		if let Some(sink) = canvas {
 			sink(canvases);
+			self.notify(Capability::Canvases);
 		}
 	}
 
@@ -710,52 +696,6 @@ impl Shared {
 			kind = ?std::mem::discriminant(&reply)
 		)
 		.entered();
-		let source = match &reply {
-			Reply::Output { .. }
-			| Reply::PaneReceipt { .. }
-			| Reply::CheckpointPart { .. }
-			| Reply::Blob { .. }
-			| Reply::Image { .. }
-			| Reply::Snapshot { .. }
-			| Reply::History { .. }
-			| Reply::Exited { .. }
-			| Reply::Layout { .. }
-			| Reply::LayoutSwapped { .. }
-			| Reply::Failed { .. }
-			| Reply::KeepOpen { .. }
-			| Reply::PasswordInput { .. }
-			| Reply::Tmux { .. }
-			| Reply::PromptValues { .. }
-			| Reply::PromptConfig { .. }
-			| Reply::Plugins { id: 0, .. }
-			| Reply::BrowserCall { .. }
-			| Reply::ControlCall { .. }
-			| Reply::Relaunch
-			| Reply::RestartFailed { .. }
-			| Reply::Quit
-			| Reply::Show(_)
-			| Reply::LensView { .. }
-			| Reply::Effects { .. }
-			| Reply::Widgets { .. }
-			| Reply::OpenCall { .. }
-			| Reply::Panes { .. }
-			| Reply::Synced { .. }
-			| Reply::Recording { .. }
-			| Reply::Recorded { .. } => Source::Session,
-			Reply::Dir { .. } => Source::Browse,
-			Reply::Fs { .. } => Source::FileTree,
-			Reply::Git { .. } => Source::Git,
-			Reply::Procs { .. } => Source::Procs,
-			Reply::Profile { .. } => Source::Profiles,
-			Reply::Omp { .. } => Source::Carly,
-			Reply::Notebook { .. } => Source::Notebooks,
-			Reply::Sqlite { .. } => Source::Sqlite,
-			Reply::Screen { .. } => Source::Screen,
-			Reply::File(_) => Source::Files,
-			Reply::Canvas(_) => Source::Canvases,
-			Reply::Open { .. } => Source::Open,
-			_ => Source::All,
-		};
 		match reply {
 			Reply::Output { pane, bytes, seq, credit } => {
 				let inbox = {
@@ -773,6 +713,7 @@ impl Shared {
 						return;
 					}
 				}
+				self.notify(Capability::Session);
 			},
 			Reply::PaneReceipt { pane, bytes } => {
 				let inbox = self.credited_inbox(&mut self.panes.lock(), pane, bytes);
@@ -782,10 +723,12 @@ impl Shared {
 						return;
 					}
 				}
+				self.notify(Capability::Session);
 			},
 			Reply::Blob { pane, id, mime, bytes } => {
 				if let Some(inbox) = self.inbox(pane) {
 					inbox.push_blob(RelayedBlob { id, mime, bytes: Arc::from(&*bytes) });
+					self.notify(Capability::Session);
 				}
 			},
 			Reply::Image { pane, serial, command, width, height, opaque, pixels } => {
@@ -800,6 +743,7 @@ impl Shared {
 						// the reply was decoded from.
 						pixels: Arc::new(Vec::from(pixels)),
 					});
+					self.notify(Capability::Session);
 				}
 			},
 			Reply::CheckpointPart { pane, bytes } => {
@@ -835,6 +779,7 @@ impl Shared {
 					screen = Bytes::from(joined);
 				}
 				self.snapshot(pane, (cols, rows), exited, keep_open, screen);
+				self.notify(Capability::Session);
 			},
 			Reply::History { pane, bytes, top, more, generation, .. } => {
 				self.push(Update::History { pane, bytes });
@@ -842,6 +787,7 @@ impl Shared {
 			},
 			Reply::Exited { pane, status } => {
 				self.panes.lock().map.entry(pane).or_default().exit = Some(status);
+				self.notify(Capability::Session);
 			},
 			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
 			Reply::Failed { pane, error } => self.push(Update::Failed { pane, error }),
@@ -852,11 +798,16 @@ impl Shared {
 					if done {
 						self.subsystems().listings.remove(id);
 					}
+					self.notify(Capability::Browse);
 				}
 			},
-			Reply::KeepOpen { pane, on } => self.set_flag(pane, on, |state| &mut state.kept),
+			Reply::KeepOpen { pane, on } => {
+				self.set_flag(pane, on, |state| &mut state.kept);
+				self.notify(Capability::Session);
+			},
 			Reply::PasswordInput { pane, on } => {
 				self.set_flag(pane, on, |state| &mut state.password);
+				self.notify(Capability::Session);
 			},
 			Reply::Recording { pane, state } => {
 				let mut panes = self.panes.lock();
@@ -870,6 +821,8 @@ impl Shared {
 						}
 					},
 				}
+				drop(panes);
+				self.notify(Capability::Session);
 			},
 			Reply::Recorded { pane, cast, error } => {
 				let cast = match error {
@@ -877,6 +830,7 @@ impl Shared {
 					None => Ok(cast),
 				};
 				self.session.lock().recorded.push(Recorded { pane, cast });
+				self.notify(Capability::Session);
 			},
 			Reply::Tmux { pane, view } => self.push(Update::Tmux { pane, view }),
 			Reply::PromptValues { pane, values } => {
@@ -944,11 +898,13 @@ impl Shared {
 			// adopted the layout the welcome carried.
 			Reply::Panes { epoch, panes } => {
 				self.schedule(|pull, out| pull.listed(epoch, panes, out));
+				self.notify(Capability::Session);
 			},
 			Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
 				self.schedule(|pull, out| {
 					pull.synced(pane, (seq, lines, generation), replayed, gone, out);
 				});
+				self.notify(Capability::Session);
 			},
 			// A restart answers at once, then (as [`Reply::Error`]) when the
 			// daemon could not hand itself over: [`Client::restart`] forgets it.
@@ -965,8 +921,7 @@ impl Shared {
 				if answer.is_some_and(|answer| answer.send(reply).is_err()) {
 					self.subsystems().answers.remove(id);
 				}
-				// Generic open answers may also have non-window consumers.
-				self.mark(Source::All);
+				self.notify(Capability::Open);
 			},
 			Reply::Attention(summary) => {
 				let feed = self.session.lock().attention.clone();
@@ -989,7 +944,7 @@ impl Shared {
 					}
 				} else {
 					// A window's picker lists the host's windows from it.
-					self.mark(Source::Picker);
+					self.notify(Capability::Picker);
 				}
 			},
 			Reply::Event(event) => {
@@ -1017,37 +972,46 @@ impl Shared {
 				let tree = self.subsystems().trees.get(id).cloned();
 				if let Some(tree) = tree {
 					tree.file(event);
+					self.notify(Capability::FileTree);
 				}
 			},
-			Reply::Git { id, json } => self.git_line().reply(id, &json),
+			Reply::Git { id, json } => {
+				self.git_line().reply(id, &json);
+				self.notify(Capability::Git);
+			},
 			Reply::Procs { id, json } => {
 				let sampled = self.subsystems().procs.get(id).cloned();
 				if let Some(sampled) = sampled {
 					sampled.file(id, &json);
+					self.notify(Capability::Procs);
 				}
 			},
 			Reply::Profile { id, json } => {
 				let followed = self.subsystems().profiles.get(id).cloned();
 				if let Some(followed) = followed {
 					followed.file(id, &json);
+					self.notify(Capability::Profiles);
 				}
 			},
 			Reply::Omp { id, json } => {
 				let inbox = self.subsystems().omps.get(id).cloned();
 				if let Some(inbox) = inbox {
 					inbox.file(id, &json);
+					self.notify(Capability::Carly);
 				}
 			},
 			Reply::Notebook { id, json } => {
 				let track = self.subsystems().notebooks.get(id).cloned();
 				if let Some(track) = track {
 					track.file(self, id, &json);
+					self.notify(Capability::Notebooks);
 				}
 			},
 			Reply::Sqlite { id, json } => {
 				let track = self.subsystems().sqlites.get(id).cloned();
 				if let Some(track) = track {
 					track.file(self, id, &json);
+					self.notify(Capability::Sqlite);
 				}
 			},
 			Reply::Screen { id, event } => {
@@ -1057,12 +1021,18 @@ impl Shared {
 					shown.file(event);
 				}
 				// Sound plays locally without changing anything the window draws.
-				if audio {
-					return;
+				if !audio {
+					self.notify(Capability::Screen);
 				}
 			},
-			Reply::File(reply) => self.file(crate::files::client::Inbound::Reply(reply)),
-			Reply::Canvas(reply) => self.canvas(crate::canvas::client::Inbound::Reply(reply)),
+			Reply::File(reply) => {
+				self.file(crate::files::client::Inbound::Reply(reply));
+				self.notify(Capability::Files);
+			},
+			Reply::Canvas(reply) => {
+				self.canvas(crate::canvas::client::Inbound::Reply(reply));
+				self.notify(Capability::Canvases);
+			},
 			Reply::BrowserCall { call, json } => {
 				let conn = self.meta.conn.load(Ordering::Relaxed);
 				self.push(Update::BrowserCall { call, json, conn });
@@ -1081,13 +1051,18 @@ impl Shared {
 				self.push(Update::Quit);
 			},
 			Reply::Show(what) => self.push(Update::Show(what)),
+			Reply::UiFrame { pane, packet } => self.push(Update::UiFrame { pane, packet }),
+			Reply::BundledFrame { view, packet } => self.push(Update::BundledFrame { view, packet }),
+			Reply::CapAnswer { ticket, ok, value } => {
+				self
+					.push(Update::CapAnswer { ticket, result: if ok { Ok(value) } else { Err(value) } });
+			},
 			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
 			Reply::Widgets { widgets } => self.push(Update::Widgets(widgets)),
 			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
 			Reply::Welcome { .. } | Reply::Identity(_) => {},
 		}
-		self.mark(source);
 	}
 
 	/// Ends every listing and question in flight with `error` (the
@@ -1124,7 +1099,7 @@ impl Shared {
 		// Edits queue until the link is back.
 		self.link_news(crate::files::client::Inbound::Down, crate::canvas::client::Inbound::Down);
 		git.end();
-		self.mark(Source::All);
+		self.notify_all();
 	}
 
 	/// The window's git sessions on this connection.
@@ -1188,7 +1163,7 @@ impl Shared {
 		} else {
 			line.lose();
 		}
-		self.mark(Source::All);
+		self.notify_all();
 	}
 
 	/// Picks everything up again on the daemon connection a reconnected
@@ -1248,7 +1223,7 @@ impl Shared {
 		for (id, track) in sqlites {
 			track.reconnect(self, id);
 		}
-		self.mark(Source::All);
+		self.notify_all();
 	}
 
 	/// Tells the daemon this window is focused and resends its sizes, which

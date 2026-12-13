@@ -97,7 +97,7 @@ fn backdrop(background: ModelBackground, textures: Vec<Arc<ImageData>>) -> Scene
 		stencil_math::camera::rh::proj::directx::perspective(75f32.to_radians(), aspect, 0.1, 100.0);
 	let view = ModelView { clip: clip * view, view, base: Rgba::WHITE, point_size: 1.0 };
 	let state = Arc::new(ModelState { background: Some(background), ..ModelState::default() });
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let rect = Rect::new(0.0, 0.0, SIZE[0] as f32 / 2.0, SIZE[1] as f32 / 2.0);
 	ModelNode::new().draw(&mut scene, rect, Radii::ZERO, &model, &view, &state);
 	scene

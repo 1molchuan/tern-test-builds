@@ -13,8 +13,7 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_math::Vec2;
 
 use super::{
-	convert,
-	geometry::{self, BoxGeom},
+	convert, geometry,
 	look::Look,
 	order::{Extent, Item, NO_CLIP, Plan, Span},
 	plan,
@@ -138,11 +137,29 @@ pub fn hits(doc: &Document, x: f32, y: f32) -> Hits {
 	hit_in(doc, &plan(doc), x, y)
 }
 
+/// The pointer target under a passive edge strip. Modal restrictions are the
+/// same as for the original hit; only the strip's own box is skipped.
+pub(crate) fn hit_below(doc: &Document, x: f32, y: f32, strip: NodeId) -> Option<NodeId> {
+	let plan = plan(doc);
+	let target = with_scratch(|scratch| {
+		let mut probe = Probe::new(doc, &plan, x, y, scratch);
+		probe.skip = Some(strip);
+		probe.run().pointer
+	});
+	target
+		.filter(|&n| doc.layer_allows(n))
+		.or_else(|| doc.modal_root())
+}
+
 /// [`hits`] over paint order `plan`.
 pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 	let hits = with_scratch(|scratch| Probe::new(doc, plan, x, y, scratch).run());
 	#[cfg(test)]
 	assert_eq!(hits, scan(doc, plan, x, y), "passing over runs changed the hit at ({x}, {y})");
+	if let Some(root) = doc.modal_root() {
+		let trap = |node: Option<NodeId>| node.filter(|&n| doc.layer_allows(n)).or(Some(root));
+		return Hits { pointer: trap(hits.pointer), wheel: trap(hits.wheel) };
+	}
 	hits
 }
 
@@ -341,6 +358,8 @@ struct Probe<'a> {
 	y:       f32,
 	/// The name of the `inert` attribute.
 	inert:   Atom,
+	/// Passive strip ignored when resolving the tap underneath.
+	skip:    Option<NodeId>,
 	/// The topmost box only the wheel stops at, above the pointer's.
 	wheel:   Option<NodeId>,
 	/// Reusable scratch buffers (clip verdicts, space cache, stack).
@@ -363,7 +382,7 @@ impl<'a> Probe<'a> {
 			scratch.spaces.resize(plan.spaces.len(), (0, None));
 		}
 		scratch.pending.clear();
-		Self { doc, plan, x, y, inert: Atom::new("inert"), wheel: None, scratch }
+		Self { doc, plan, x, y, inert: Atom::new("inert"), skip: None, wheel: None, scratch }
 	}
 
 	/// The point in `space`; `None` when the space is degenerate.
@@ -446,11 +465,7 @@ impl<'a> Probe<'a> {
 		let Some(point) = self.local(geo.space) else {
 			return false;
 		};
-		let border = geometry::snap_rect(
-			gfx::Rect::new(geo.origin.x, geo.origin.y, n.layout.width, n.layout.height),
-			geo.snap,
-			self.doc.scale,
-		);
+		let border = geo.border.local().raw();
 		super::svg::fragment_clip_hit(self.doc, node, id, border, point) != Some(false)
 	}
 
@@ -504,12 +519,7 @@ impl<'a> Probe<'a> {
 							let Some(p) = self.local(bg.space) else {
 								continue;
 							};
-							let l = &n.layout;
-							let border = geometry::snap_rect(
-								gfx::Rect::new(bg.origin[0], bg.origin[1], l.width, l.height),
-								bg.snap,
-								self.doc.scale,
-							);
+							let border = bg.border.local().raw();
 							if p.x < border.x
 								|| p.y < border.y
 								|| p.x >= border.right()
@@ -576,6 +586,9 @@ impl<'a> Probe<'a> {
 	/// pointer stops at it or at a span of its inline content. A box only
 	/// the wheel stops at is noted.
 	fn test(&mut self, node: NodeId, geo: u32) -> Option<Hits> {
+		if self.skip == Some(node) {
+			return None;
+		}
 		let (doc, plan) = (self.doc, self.plan);
 		let geo = plan.geos[geo as usize];
 		let p = self.local(geo.space)?;
@@ -588,17 +601,12 @@ impl<'a> Probe<'a> {
 		// any other box missing the point is passed over before its radii
 		// are resolved.
 		if !svg && n.layout.inline.is_none() {
-			let l = &n.layout;
-			let border = geometry::snap_rect(
-				gfx::Rect::new(geo.origin[0], geo.origin[1], l.width, l.height),
-				geo.snap,
-				doc.scale,
-			);
+			let border = geo.border.local().raw();
 			if p.x < border.x || p.y < border.y || p.x >= border.right() || p.y >= border.bottom() {
 				return None;
 			}
 		}
-		let g = BoxGeom::of(doc, node, geo.origin, geo.snap, doc.scale);
+		let g = geo.border.geometry(doc, node);
 		if svg {
 			let axes = convert::overflow_clip(&n.style.computed);
 			let inside = !(axes[0] || axes[1]) || {

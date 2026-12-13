@@ -40,7 +40,7 @@ fn field(n: u32, r: f32) -> Scene {
 			}
 		})
 		.collect();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 1280.0, 800.0),
 		Radii::ZERO,

@@ -1,14 +1,18 @@
 //! Filtered, keyboard-navigable option lists shared by pickers and palettes.
 
-use std::{marker::PhantomData, rc::Rc};
+use std::rc::Rc;
 
 use stencil_icons::AnyIcon;
 use stencil_textbuf::fuzzy::{self, Match};
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Items, Key, Modifiers, NodeId, ScrollBlock, Tag, Ui,
+	Document, Event, EventKind, Handle, Key, Modifiers, NodeId, RetainedComponent, ScrollBlock,
+	Sheet, Tag, sheet,
 };
 
 use super::Kbd;
+
+/// The [`Listbox`] component sheet (`:host`/`::part`).
+pub const LISTBOX_SHEET: Sheet = sheet!("kit-listbox.css", "../../styles/listbox.css");
 
 /// A drawable list option; `score` bypasses the matcher when supplied.
 #[derive(Clone, Default)]
@@ -31,6 +35,13 @@ pub struct ListboxRow {
 	pub score:    Option<f64>,
 	/// Source-provided character indices to mark.
 	pub marks:    Option<Vec<usize>>,
+	/// The row's logical identity across row sets and queries: its option
+	/// keeps its element while the key stays listed. `None`: its group and
+	/// label.
+	pub key:      Option<u64>,
+	/// Revision of what the row's slot shows ([`Listbox::row_slot`]) beyond
+	/// these fields: a change re-dresses the option and runs its slot again.
+	pub revision: u64,
 }
 
 impl ListboxRow {
@@ -47,7 +58,7 @@ impl ListboxRow {
 
 /// Appends text with matched character indices wrapped in contiguous `<mark>`
 /// elements.
-pub fn mark_hits<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, hits: &[usize]) {
+pub fn mark_hits(ui: &mut Document, parent: NodeId, text: &str, hits: &[usize]) {
 	let mut start = 0;
 	let mut marked = false;
 	for (index, (byte, _)) in text.char_indices().enumerate() {
@@ -85,30 +96,20 @@ pub struct ListboxRowNodes {
 	pub detail: Option<NodeId>,
 }
 
-/// Appends one accessible option without installing event handlers or requiring
-/// `HasUi`.
-pub fn render_listbox_row<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
+/// Dresses option `node` as `row` (its classes, state and content, replaced
+/// wholesale): a retained option shows a row's new presentation.
+fn fill_listbox_row(
+	ui: &mut Document,
+	node: NodeId,
 	row: &ListboxRow,
 	hits: &[usize],
 	style: &ListboxRowStyle<'_>,
 ) -> ListboxRowNodes {
-	let nodes = build_listbox_row(ui, row, hits, style);
-	ui.append(parent, nodes.root);
-	nodes
-}
-
-/// Builds one accessible option, detached ([`render_listbox_row`] appends
-/// it; a virtual list's engine places it).
-fn build_listbox_row<A: 'static>(
-	ui: &mut Ui<A>,
-	row: &ListboxRow,
-	hits: &[usize],
-	style: &ListboxRowStyle<'_>,
-) -> ListboxRowNodes {
-	let node = ui.create(Tag::Div);
+	for child in ui.children(node).to_vec() {
+		ui.remove(child);
+	}
 	ui.add_class(node, "ck-item");
+	ui.set_attr(node, "part", "row");
 	if !style.class.is_empty() {
 		ui.add_class(node, style.class);
 	}
@@ -142,7 +143,7 @@ fn build_listbox_row<A: 'static>(
 		let hint = ui.create(Tag::Span);
 		ui.add_class(hint, "ck-hint");
 		for key in &row.keys {
-			Component::mount(Kbd::default().key(key), ui, hint);
+			Kbd::default().key(key).mount_in(ui, hint);
 		}
 		ui.append(node, hint);
 	}
@@ -156,7 +157,7 @@ fn build_listbox_row<A: 'static>(
 	ListboxRowNodes { root: node, lead, label, detail }
 }
 
-fn append_run<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, marked: bool) {
+fn append_run(ui: &mut Document, parent: NodeId, text: &str, marked: bool) {
 	if text.is_empty() {
 		return;
 	}
@@ -245,63 +246,71 @@ pub struct Activation {
 	pub via:  ActivationVia,
 }
 
-/// A callback receives the source row index.
-type Callback<A> = Rc<dyn Fn(&mut A, &usize)>;
-/// An activation callback receives its source row and input context.
-type OnActivate<A> = Rc<dyn Fn(&mut A, &usize, &Activation)>;
+/// What a listbox emits from its root ([`Document::emit`]) for its owner:
+/// the source row highlighted or activated. Owners receive it in the
+/// document ([`Document::receive_action`]) or at the application edge
+/// ([`stencil_ui::Document::on_action`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListboxAction {
+	/// The highlight moved to this source row.
+	Select(usize),
+	/// This source row was activated.
+	Activate(usize, Activation),
+}
+
 /// A slot fills a container when mounted or when the list is empty.
-type Slot<A> = Rc<dyn Fn(&mut Ui<A>, NodeId)>;
-type RowSlot<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, usize)>;
+type Slot = Rc<dyn Fn(&mut Document, NodeId)>;
+/// Additional content of an option as it mounts: its node and source row.
+type RowSlot = Rc<dyn Fn(&mut Document, NodeId, usize)>;
 /// Group decoration mounted after the group heading's text.
-pub type ListboxGroupSlot<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
-/// Decorates an option as it mounts, with the app: its node and source row.
-pub type ListboxDecorate<A> = Rc<dyn Fn(&mut A, NodeId, usize)>;
+pub type ListboxGroupSlot = Rc<dyn Fn(&mut Document, NodeId, &str)>;
 
 /// A reusable listbox. Attach an external input with [`Listbox::field`] or
-/// drive its handle.
-pub struct Listbox<A: 'static> {
+/// drive its handle; what the user highlights and activates leaves its root
+/// as a [`ListboxAction`].
+pub struct Listbox {
 	rows:              Vec<ListboxRow>,
 	matcher:           Option<ListboxMatcher>,
-	on_activate:       Option<OnActivate<A>>,
-	on_select:         Option<Callback<A>>,
-	empty:             Option<Slot<A>>,
+	empty:             Option<Slot>,
 	field:             Option<NodeId>,
-	row_slot:          Option<RowSlot<A>>,
-	group_slot:        Option<ListboxGroupSlot<A>>,
-	decorate:          Option<ListboxDecorate<A>>,
+	row_slot:          Option<RowSlot>,
+	group_slot:        Option<ListboxGroupSlot>,
 	input:             Option<NodeId>,
 	keep_focus:        bool,
 	class:             String,
 	row_class:         String,
+	/// The query a retained list filters by (the Document's `bind:value`
+	/// input owns it); imperative callers use [`ListboxHandle::filter`].
+	query:             String,
 	initial_selection: bool,
 	fade_edges:        bool,
 	virtual_rows:      bool,
+	hover_select:      bool,
 }
 
-impl<A: 'static> Default for Listbox<A> {
+impl Default for Listbox {
 	fn default() -> Self {
 		Self {
 			rows:              Vec::new(),
 			matcher:           None,
-			on_activate:       None,
-			on_select:         None,
 			empty:             None,
 			field:             None,
 			row_slot:          None,
 			group_slot:        None,
-			decorate:          None,
 			input:             None,
 			keep_focus:        false,
 			class:             String::new(),
 			row_class:         String::new(),
+			query:             String::new(),
 			initial_selection: true,
 			fade_edges:        false,
 			virtual_rows:      false,
+			hover_select:      true,
 		}
 	}
 }
 
-impl<A: 'static> Listbox<A> {
+impl Listbox {
 	/// Creates a list over source rows.
 	pub fn new(rows: Vec<ListboxRow>) -> Self {
 		Self { rows, ..Self::default() }
@@ -317,23 +326,9 @@ impl<A: 'static> Listbox<A> {
 		self
 	}
 
-	/// Runs when a row is activated.
-	#[must_use]
-	pub fn on_activate(mut self, f: impl Fn(&mut A, &usize, &Activation) + 'static) -> Self {
-		self.on_activate = Some(Rc::new(f));
-		self
-	}
-
-	/// Runs when the highlighted row changes.
-	#[must_use]
-	pub fn on_select(mut self, f: impl Fn(&mut A, &usize) + 'static) -> Self {
-		self.on_select = Some(Rc::new(f));
-		self
-	}
-
 	/// Mounts custom content for an empty result.
 	#[must_use]
-	pub fn empty(mut self, f: impl Fn(&mut Ui<A>, NodeId) + 'static) -> Self {
+	pub fn empty(mut self, f: impl Fn(&mut Document, NodeId) + 'static) -> Self {
 		self.empty = Some(Rc::new(f));
 		self
 	}
@@ -345,16 +340,17 @@ impl<A: 'static> Listbox<A> {
 		self
 	}
 
-	/// Mounts additional row content, indexed by the original source row.
+	/// Mounts additional content in each option as it mounts (eagerly, or as
+	/// a virtual list pulls it), indexed by the original source row.
 	#[must_use]
-	pub fn row_slot(mut self, slot: impl Fn(&mut Ui<A>, NodeId, usize) + 'static) -> Self {
+	pub fn row_slot(mut self, slot: impl Fn(&mut Document, NodeId, usize) + 'static) -> Self {
 		self.row_slot = Some(Rc::new(slot));
 		self
 	}
 
 	/// Adds controls or decorations to each group heading.
 	#[must_use]
-	pub fn group_slot(mut self, slot: impl Fn(&mut Ui<A>, NodeId, &str) + 'static) -> Self {
+	pub fn group_slot(mut self, slot: impl Fn(&mut Document, NodeId, &str) + 'static) -> Self {
 		self.group_slot = Some(Rc::new(slot));
 		self
 	}
@@ -374,6 +370,14 @@ impl<A: 'static> Listbox<A> {
 		self
 	}
 
+	/// Sets the query the list filters by (a retained list's Document-owned
+	/// `bind:value`); a `ListboxHandle::filter` call overrides it.
+	#[must_use]
+	pub fn query(mut self, query: impl Into<String>) -> Self {
+		self.query = query.into();
+		self
+	}
+
 	/// Adds a class to the list root.
 	#[must_use]
 	pub fn class(mut self, class: impl Into<String>) -> Self {
@@ -384,8 +388,8 @@ impl<A: 'static> Listbox<A> {
 	/// Fades the list's top and bottom edges (`.kit-scroll-fade`), for a
 	/// list whose rows scroll under chrome or a floating bar.
 	#[must_use]
-	pub const fn fade_edges(mut self) -> Self {
-		self.fade_edges = true;
+	pub const fn fade_edges(mut self, fade: bool) -> Self {
+		self.fade_edges = fade;
 		self
 	}
 
@@ -403,25 +407,116 @@ impl<A: 'static> Listbox<A> {
 		self
 	}
 
-	/// Mounts only the options and headings near the list's scrollport (the
-	/// list root is the engine's virtual container and scrolls itself): a
-	/// long list opens and refilters at the cost of what shows, not of every
-	/// match. Options mount on the next [`stencil_ui::settle_items`] (each
-	/// frame's callbacks; [`PaletteHandle`](super::PaletteHandle) settles at
-	/// once); the highlighted one stays mounted wherever it is.
+	/// Whether hovering an option highlights it (the default); clicks select
+	/// and activate either way.
 	#[must_use]
-	pub const fn virtual_rows(mut self) -> Self {
-		self.virtual_rows = true;
+	pub const fn hover_select(mut self, hover: bool) -> Self {
+		self.hover_select = hover;
 		self
 	}
 
-	/// Decorates each option with the app as it mounts (`node`, source row).
-	/// Virtual lists only ([`Self::virtual_rows`]): an eager list mounts its
-	/// options while filtering, without the app.
+	/// Mounts only the options and headings near the list's scrollport (the
+	/// list root is the engine's virtual container and scrolls itself): a
+	/// long list opens and refilters at the cost of what shows, not of every
+	/// match. The document pulls options as its layout needs them
+	/// ([`Document::bind_item_rows`]); the highlighted one stays mounted
+	/// wherever it is.
 	#[must_use]
-	pub fn decorate(mut self, f: impl Fn(&mut A, NodeId, usize) + 'static) -> Self {
-		self.decorate = Some(Rc::new(f));
+	pub const fn virtual_rows(mut self, virtual_rows: bool) -> Self {
+		self.virtual_rows = virtual_rows;
 		self
+	}
+
+	/// Mounts the list under `parent`. DOM: `<div role="listbox">` (with the
+	/// list's class) of `.ck-item` options and `.ck-group` headings, or
+	/// `.ck-empty`; the connected input gets `aria-controls` and its active
+	/// descendant.
+	pub fn mount(self, ui: &mut Document, parent: NodeId) -> ListboxHandle {
+		let root = ui.mount_component::<Self>(parent, self);
+		*ui.component_state::<Self>(root)
+			.expect("mounted listbox state")
+	}
+
+	fn build(self, ui: &mut Document, parent: NodeId) -> ListboxHandle {
+		let field = self.field;
+		let query = self.query;
+		let input = self.input.or(field);
+		let root = ui.create(Tag::Div);
+		ui.set_attr(root, "role", "listbox");
+		let id = format!("listbox-{root:?}");
+		ui.set_attr(root, "id", id.clone());
+		if let Some(input) = input {
+			ui.set_attr(input, "aria-controls", id);
+			ui.set_attr(input, "aria-expanded", "true");
+		}
+		ui.toggle_class(root, "kit-scroll-fade", self.fade_edges);
+		if !self.class.is_empty() {
+			ui.add_class(root, &self.class);
+		}
+		ui.append(parent, root);
+		let virtual_rows = self.virtual_rows;
+		ui.set_state(root, State {
+			rows: Rc::new(self.rows),
+			shown: Vec::new(),
+			hits: Vec::new(),
+			entries: Vec::new(),
+			entry_of: Vec::new(),
+			nodes: Vec::new(),
+			groups: Vec::new(),
+			selected: None,
+			matcher: self.matcher,
+			empty: self.empty,
+			row_slot: self.row_slot,
+			group_slot: self.group_slot,
+			keys: Vec::new(),
+			anchor: input,
+			hover_select: self.hover_select,
+			retained: stencil_hash::HashMap::default(),
+			empty_shown: false,
+			keep_focus: self.keep_focus,
+			row_class: self.row_class,
+			initial_selection: self.initial_selection,
+			virtual_rows,
+			extents: [None; 2],
+		});
+		let handle = ListboxHandle { root, input };
+		handle.filter(ui, &query);
+		if let Some(field) = field {
+			ui.on_event(field, EventKind::Input, move |doc, _| {
+				let query = doc.input_value(field).to_owned();
+				handle.filter(doc, &query);
+			});
+			ui.on_event(field, EventKind::KeyDown, move |doc, ev| {
+				let query = if doc.input_value(field).is_empty() {
+					ListboxQuery::Empty
+				} else {
+					ListboxQuery::NonEmpty
+				};
+				if handle.key(doc, ev, query) {
+					ev.prevent();
+					ev.stop();
+				}
+			});
+		}
+		handle
+	}
+}
+
+impl RetainedComponent for Listbox {
+	type Action = ListboxAction;
+	type Props<'a> = Listbox;
+	type State = ListboxHandle;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("listbox", &LISTBOX_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Listbox) -> (NodeId, ListboxHandle) {
+		let handle = props.build(doc, parent);
+		(handle.root, handle)
+	}
+
+	fn patch(doc: &mut Document, _root: NodeId, state: &mut ListboxHandle, props: Listbox) {
+		let query = props.query;
+		state.set_rows(doc, props.rows, &query);
 	}
 }
 
@@ -438,7 +533,7 @@ enum Entry {
 /// it has laid one out.
 const ESTIMATE: [f32; 2] = [32.0, 36.0];
 
-struct State<A: 'static> {
+struct State {
 	rows:              Rc<Vec<ListboxRow>>,
 	/// Each displayed option's source row, by position.
 	shown:             Vec<usize>,
@@ -454,12 +549,21 @@ struct State<A: 'static> {
 	groups:            Vec<(String, Option<NodeId>)>,
 	selected:          Option<usize>,
 	matcher:           Option<ListboxMatcher>,
-	activate:          Option<OnActivate<A>>,
-	select:            Option<Callback<A>>,
-	empty:             Option<Slot<A>>,
-	row_slot:          Option<RowSlot<A>>,
-	group_slot:        Option<ListboxGroupSlot<A>>,
-	decorate:          Option<ListboxDecorate<A>>,
+	empty:             Option<Slot>,
+	row_slot:          Option<RowSlot>,
+	group_slot:        Option<ListboxGroupSlot>,
+	/// Each entry's identity ([`entry_keys`]), in display order.
+	keys:              Vec<u64>,
+	/// The input the list is the popup of (`aria-controls`, its active
+	/// descendant), while it has one ([`ListboxHandle::set_anchor`]).
+	anchor:            Option<NodeId>,
+	/// Hovering an option highlights it ([`Listbox::hover_select`]).
+	hover_select:      bool,
+	/// An eager list's retained elements by entry identity.
+	retained:          stencil_hash::HashMap<u64, NodeId>,
+	/// The `.ck-empty` element (or the empty slot's container content)
+	/// while nothing matches.
+	empty_shown:       bool,
 	keep_focus:        bool,
 	row_class:         String,
 	initial_selection: bool,
@@ -469,9 +573,9 @@ struct State<A: 'static> {
 	extents:           [Option<f32>; 2],
 }
 
-/// Distinct keys of a virtual list's entries, so an entry listed again
-/// keeps its measured extent: a heading by its label, an option by what it
-/// shows.
+/// Distinct identities of a list's entries: a heading by its label, an
+/// option by its row's key (else its group and label). An entry listed again
+/// keeps its element and measured extent.
 fn entry_keys(
 	rows: &[ListboxRow],
 	shown: &[usize],
@@ -486,15 +590,10 @@ fn entry_keys(
 				Entry::Head(g) => stencil_hash::hash((0u8, &groups[g].0)),
 				Entry::Row(p) => {
 					let row = &rows[shown[p]];
-					stencil_hash::hash((
-						1u8,
-						&row.group,
-						&row.label,
-						&row.detail,
-						&row.keys,
-						row.danger,
-						row.selected,
-					))
+					row.key.map_or_else(
+						|| stencil_hash::hash((1u8, &row.group, &row.label)),
+						|key| stencil_hash::hash((2u8, key)),
+					)
 				},
 			};
 			while !seen.insert(key) {
@@ -505,48 +604,91 @@ fn entry_keys(
 		.collect()
 }
 
+/// What an entry shows, apart from its highlight: a change re-dresses its
+/// retained element.
+fn entry_stamp(rows: &[ListboxRow], shown: &[usize], hits: &[Vec<usize>], entry: Entry) -> u64 {
+	match entry {
+		Entry::Head(_) => 0,
+		Entry::Row(p) => {
+			let row = &rows[shown[p]];
+			stencil_hash::hash((
+				shown[p],
+				&row.label,
+				&row.detail,
+				&row.keys,
+				row.danger,
+				row.selected,
+				row.revision,
+				row.marks.as_deref().unwrap_or(&hits[p]),
+			))
+		},
+	}
+}
+
 /// Handle to a mounted listbox and its per-node state.
-pub struct ListboxHandle<A: 'static> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListboxHandle {
 	/// Listbox root.
 	pub root:  NodeId,
 	/// The connected external query input, if any.
 	pub input: Option<NodeId>,
-	marker:    PhantomData<fn() -> A>,
 }
-impl<A: 'static> Copy for ListboxHandle<A> {}
-impl<A: 'static> Clone for ListboxHandle<A> {
-	fn clone(&self) -> Self {
-		*self
-	}
-}
-impl<A: 'static> Handle for ListboxHandle<A> {
+
+impl Handle for ListboxHandle {
 	fn root(&self) -> NodeId {
 		self.root
 	}
 }
 
-impl<A: HasUi> ListboxHandle<A> {
+/// Whether `node`'s `attr` is one a list set: its value starts with `prefix`.
+fn owns(doc: &Document, node: NodeId, attr: &str, prefix: &str) -> bool {
+	doc.attr(node, attr)
+		.and_then(stencil_ui::AttrValue::text)
+		.is_some_and(|v| v.starts_with(prefix))
+}
+
+/// What an option knows of its list: which list and display position it
+/// shows, so a released element is never taken for a live one.
+#[derive(Clone, Copy)]
+struct OptionOf {
+	list:     NodeId,
+	/// Its display position now (options re-bind as the rows reorder).
+	position: usize,
+	/// What it shows ([`entry_stamp`]).
+	stamp:    u64,
+}
+
+impl ListboxHandle {
 	/// Replaces rows and filters them for `query`.
-	pub fn set_rows(self, ui: &mut Ui<A>, rows: Vec<ListboxRow>, query: &str) {
-		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
-			s.rows = Rc::new(rows);
-		}
-		self.filter(ui, query);
+	pub fn set_rows(self, ui: &mut Document, rows: Vec<ListboxRow>, query: &str) {
+		self.relist(ui, query, Some(rows));
 	}
 
 	/// Filters and redraws the list, retaining a valid highlight.
-	pub fn filter(self, ui: &mut Ui<A>, query: &str) {
-		let Some(s) = ui.state::<State<A>>(self.root) else {
+	pub fn filter(self, ui: &mut Document, query: &str) {
+		self.relist(ui, query, None);
+	}
+
+	fn relist(self, ui: &mut Document, query: &str, replacement: Option<Vec<ListboxRow>>) {
+		let Some(s) = ui.state::<State>(self.root) else {
 			return;
 		};
+		// Demand can still bind the previous display positions until the new
+		// rows, positions and keys have been published together.
+		let rows = replacement.map_or_else(|| Rc::clone(&s.rows), Rc::new);
 		let mut matches = if let Some(matcher) = &s.matcher {
-			matcher(query, &s.rows)
+			matcher(query, &rows)
 		} else {
-			match_listbox_rows(query, &s.rows)
+			match_listbox_rows(query, &rows)
 		};
-		matches.retain(|(i, _)| *i < s.rows.len());
-		let rows = Rc::clone(&s.rows);
+		matches.retain(|(i, _)| *i < rows.len());
 		let (empty, virtual_rows) = (s.empty.clone(), s.virtual_rows);
+		// The highlighted option's identity, kept through reorders.
+		let was = s
+			.selected
+			.and_then(|p| s.entry_of.get(p))
+			.and_then(|&e| s.keys.get(e))
+			.copied();
 		let selected = if matches.is_empty() {
 			None
 		} else {
@@ -573,55 +715,101 @@ impl<A: HasUi> ListboxHandle<A> {
 			entries.push(Entry::Row(position));
 		}
 		let shown: Vec<usize> = matches.iter().map(|(i, _)| *i).collect();
-		let hits = matches.into_iter().map(|(_, m)| m.hits).collect();
+		let hits: Vec<_> = matches.into_iter().map(|(_, m)| m.hits).collect();
 		let positions = shown.len();
 		let count = entries.len();
+		let keys = entry_keys(&rows, &shown, &groups, &entries);
+		// The highlight stays on its option where it is still listed; else
+		// it takes the nearest position.
+		let selected = was
+			.and_then(|key| keys.iter().position(|&k| k == key))
+			.and_then(|e| match entries[e] {
+				Entry::Row(position) => Some(position),
+				Entry::Head(_) => None,
+			})
+			.or(selected);
 		let pinned = selected.map(|p| entry_of[p]);
-		if virtual_rows {
+		let stamps: Vec<u64> = entries
+			.iter()
+			.map(|&entry| entry_stamp(&rows, &shown, &hits, entry))
+			.collect();
+		if virtual_rows && count > 0 {
 			self.remember_extents(ui);
-			// The mounted entries go; the new ones mount afresh.
-			ui.set_mounted_items(self.root, 0, &[]);
 		}
-		ui.clear_children(self.root);
-		let keyed = virtual_rows && count > 0;
-		let keys = if keyed {
-			entry_keys(&rows, &shown, &groups, &entries)
-		} else {
-			Vec::new()
+		let (was_empty, retained) = match ui.state_mut::<State>(self.root) {
+			Some(s) => {
+				s.rows = rows;
+				s.shown = shown;
+				s.hits = hits;
+				s.entries = entries;
+				s.entry_of = entry_of;
+				s.nodes = vec![None; positions];
+				s.groups = groups;
+				s.selected = selected;
+				s.keys.clone_from(&keys);
+				(std::mem::take(&mut s.empty_shown), std::mem::take(&mut s.retained))
+			},
+			None => return,
 		};
-		let estimates: Vec<f32> = if keyed {
-			let zoom = ui.zoom_of(self.root);
-			let extents = ui
-				.state::<State<A>>(self.root)
-				.map_or([None; 2], |s| s.extents);
-			let px = [0, 1].map(|k| extents[k].unwrap_or_else(|| zoom.window(ESTIMATE[k])));
-			entries
-				.iter()
-				.map(|e| px[usize::from(matches!(e, Entry::Row(_)))])
-				.collect()
-		} else {
-			Vec::new()
-		};
-		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
-			s.shown = shown;
-			s.hits = hits;
-			s.entries = entries;
-			s.entry_of = entry_of;
-			s.nodes = vec![None; positions];
-			s.groups = groups;
-			s.selected = selected;
-		}
-		if keyed {
-			ui.sync_items(self.root, keys.iter().map(|&key| (key, 0)), |i, _| estimates[i]);
-			ui.pin_item(self.root, pinned);
-		} else if virtual_rows {
-			if ui.items_revision(self.root).is_some() {
+		if was_empty || (virtual_rows && count == 0) {
+			// Swapping between eager empty content and pulled options also
+			// retires the previous model's demand callback.
+			if virtual_rows && ui.items_revision(self.root).is_some() {
 				ui.clear_items(self.root);
 			}
+			let stale: Vec<NodeId> = ui
+				.children(self.root)
+				.iter()
+				.copied()
+				.filter(|&n| !retained.values().any(|&r| r == n))
+				.collect();
+			for node in stale {
+				ui.remove(node);
+			}
+		}
+		if virtual_rows {
+			if count > 0 {
+				// The document keeps the elements of listed keys, re-binding
+				// those whose presentation changed, and releases the rest.
+				// Estimates must not force a layout of the previous item model.
+				let zoom = ui.node(self.root).style().computed.zoom();
+				let state = ui.state::<State>(self.root).expect("mounted listbox");
+				let px = [0, 1].map(|i| state.extents[i].unwrap_or(zoom * ESTIMATE[i]));
+				let estimates: Vec<_> = state
+					.entries
+					.iter()
+					.map(|e| px[usize::from(matches!(e, Entry::Row(_)))])
+					.collect();
+				ui.sync_items(
+					self.root,
+					stencil_ui::ItemSelection::Widget,
+					keys.iter().copied().zip(stamps.iter().copied()),
+					|i, _| estimates[i],
+				);
+				ui.on_item_demand(self.root, move |doc, root| {
+					doc.bind_item_rows(root, |doc, entry, _, old| self.bind(doc, entry, old));
+				});
+				ui.pin_item(self.root, pinned);
+			}
 		} else {
-			for entry in 0..count {
-				let node = self.build(ui, entry);
+			// Keyed reconcile: listed keys keep their elements, in display
+			// order; absent ones go.
+			let mut kept = stencil_hash::HashMap::default();
+			for (entry, &key) in keys.iter().enumerate() {
+				let node = match retained.get(&key) {
+					Some(&node) if ui.contains(node) => self.rebind(ui, entry, node, stamps[entry]),
+					_ => self.build(ui, entry, stamps[entry]),
+				};
 				ui.append(self.root, node);
+				kept.insert(key, node);
+			}
+			for (key, node) in retained {
+				if !kept.contains_key(&key) {
+					ui.remove(node);
+				}
+			}
+			if let Some(s) = ui.state_mut::<State>(self.root) {
+				s.retained = kept;
 			}
 		}
 		if positions == 0 {
@@ -630,107 +818,161 @@ impl<A: HasUi> ListboxHandle<A> {
 			} else {
 				let el = ui.create(Tag::Div);
 				ui.add_class(el, "ck-empty");
+				ui.set_attr(el, "part", "empty");
 				ui.append_text(el, &stencil_i18n::tr!("search.no_matches"));
 				ui.append(self.root, el);
+			}
+			if virtual_rows {
+				// Empty content is eager, not selectable. Give its actual children
+				// measured slots so the list has a model and a natural height even
+				// before the first options arrive. Only option rows need demand.
+				let children = ui.children(self.root).to_vec();
+				let estimate = ui.node(self.root).style().computed.zoom() * ESTIMATE[1];
+				ui.sync_items(
+					self.root,
+					stencil_ui::ItemSelection::Widget,
+					children.iter().map(|&node| (stencil_hash::hash(node), 0)),
+					|_, _| estimate,
+				);
+				ui.set_mounted_items(self.root, 0, &children);
+			}
+			if let Some(s) = ui.state_mut::<State>(self.root) {
+				s.empty_shown = true;
 			}
 		}
 		self.sync_active(ui);
 		ui.clamp_scroll(self.root);
 	}
 
-	/// Builds entry `entry`'s element (detached), its option selected or not,
-	/// and records it.
-	fn build(self, ui: &mut Ui<A>, entry: usize) -> NodeId {
-		let Some(s) = ui.state::<State<A>>(self.root) else {
-			return ui.create(Tag::Div);
+	/// Builds entry `entry`'s element (detached), showing `stamp`, its
+	/// option selected or not, and records it.
+	fn build(self, ui: &mut Document, entry: usize, stamp: u64) -> NodeId {
+		let head = matches!(
+			ui.state::<State>(self.root)
+				.and_then(|s| s.entries.get(entry).copied()),
+			Some(Entry::Head(_))
+		);
+		let node = ui.create(Tag::Div);
+		if !head {
+			let keep = ui.state::<State>(self.root).is_some_and(|s| s.keep_focus);
+			if keep {
+				ui.on_event(node, EventKind::PointerDown, |_, ev| ev.prevent());
+			}
+			// The option reads where it shows as the event arrives: a retained
+			// one moves as the rows reorder.
+			let handle = self;
+			if ui.state::<State>(self.root).is_some_and(|s| s.hover_select) {
+				ui.on_event(node, EventKind::PointerMove, move |doc, ev| {
+					if let Some(o) = doc.state::<OptionOf>(ev.current).copied() {
+						handle.select(doc, Some(o.position), ListboxReveal::None);
+					}
+				});
+			}
+			ui.on_event(node, EventKind::Click, move |doc, ev| {
+				ev.stop();
+				if let Some(o) = doc.state::<OptionOf>(ev.current).copied() {
+					handle.select(doc, Some(o.position), ListboxReveal::None);
+					handle.activate(doc, &Activation { mods: ev.mods, via: ActivationVia::Pointer });
+				}
+			});
+		}
+		self.dress(ui, entry, node, stamp);
+		node
+	}
+
+	/// Binds retained element `node` to entry `entry` (its position, its
+	/// highlight), re-dressing it when what it shows changed (`stamp`).
+	fn rebind(self, ui: &mut Document, entry: usize, node: NodeId, stamp: u64) -> NodeId {
+		let same = ui.state::<OptionOf>(node).is_some_and(|o| o.stamp == stamp);
+		let Some(s) = ui.state_mut::<State>(self.root) else {
+			return node;
+		};
+		match s.entries.get(entry).copied() {
+			Some(Entry::Row(position)) if same => {
+				s.nodes[position] = Some(node);
+				let on = s.selected == Some(position);
+				ui.set_state(node, OptionOf { list: self.root, position, stamp });
+				ui.toggle_class(node, "sel", on);
+				ui.set_attr(node, "aria-selected", if on { "true" } else { "false" });
+			},
+			Some(Entry::Head(g)) => s.groups[g].1 = Some(node),
+			Some(Entry::Row(_)) => self.dress(ui, entry, node, stamp),
+			None => {},
+		}
+		node
+	}
+
+	/// Dresses `node` as entry `entry` showing `stamp`: a heading's label and
+	/// slot, or an option's content, state and slot; and records it.
+	fn dress(self, ui: &mut Document, entry: usize, node: NodeId, stamp: u64) {
+		let Some(s) = ui.state::<State>(self.root) else {
+			return;
 		};
 		match s.entries.get(entry).copied() {
 			Some(Entry::Head(g)) => {
 				let label = s.groups[g].0.clone();
 				let slot = s.group_slot.clone();
-				let head = ui.create(Tag::Div);
-				ui.add_class(head, "ck-group");
-				ui.append_text(head, &label);
+				for child in ui.children(node).to_vec() {
+					ui.remove(child);
+				}
+				ui.add_class(node, "ck-group");
+				ui.set_attr(node, "part", "group");
+				ui.append_text(node, &label);
 				if let Some(slot) = slot {
-					slot(ui, head, &label);
+					slot(ui, node, &label);
 				}
-				if let Some(s) = ui.state_mut::<State<A>>(self.root) {
-					s.groups[g].1 = Some(head);
+				if let Some(s) = ui.state_mut::<State>(self.root) {
+					s.groups[g].1 = Some(node);
 				}
-				head
 			},
 			Some(Entry::Row(position)) => {
 				let index = s.shown[position];
 				let rows = Rc::clone(&s.rows);
 				let hits = s.hits[position].clone();
-				let (row_slot, keep, row_class, active) = (
-					s.row_slot.clone(),
-					s.keep_focus,
-					s.row_class.clone(),
-					s.selected == Some(position),
-				);
+				let (row_slot, row_class, active) =
+					(s.row_slot.clone(), s.row_class.clone(), s.selected == Some(position));
 				let row = &rows[index];
 				let style = ListboxRowStyle { class: &row_class, active, ..ListboxRowStyle::default() };
-				let node =
-					build_listbox_row(ui, row, row.marks.as_deref().unwrap_or(&hits), &style).root;
+				fill_listbox_row(ui, node, row, row.marks.as_deref().unwrap_or(&hits), &style);
 				ui.set_attr(node, "id", format!("listbox-{:?}-option-{index}", self.root));
 				if let Some(slot) = &row_slot {
 					slot(ui, node, index);
 				}
-				if keep {
-					ui.on(node, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
-				}
-				let handle = self;
-				ui.on(node, EventKind::PointerMove, move |app: &mut A, _| {
-					handle.select(app, Some(position), ListboxReveal::None);
-				});
-				ui.on(node, EventKind::Click, move |app: &mut A, ev: &mut Event| {
-					ev.stop();
-					handle.select(app, Some(position), ListboxReveal::None);
-					handle.activate(app, &Activation { mods: ev.mods, via: ActivationVia::Pointer });
-				});
-				if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+				ui.set_state(node, OptionOf { list: self.root, position, stamp });
+				if let Some(s) = ui.state_mut::<State>(self.root) {
 					s.nodes[position] = Some(node);
 				}
-				node
 			},
-			None => ui.create(Tag::Div),
+			None => {},
 		}
 	}
 
-	/// Mounts a virtual list's entry `entry`, decorating an option with the
-	/// app ([`Listbox::decorate`]).
-	fn mount_entry(self, app: &mut A, entry: usize) -> NodeId {
-		let node = self.build(app.ui(), entry);
-		let decorate =
-			app.ui()
-				.state::<State<A>>(self.root)
-				.and_then(|s| match s.entries.get(entry) {
-					Some(&Entry::Row(position)) => Some((s.decorate.clone()?, s.shown[position])),
-					_ => None,
-				});
-		if let Some((decorate, index)) = decorate {
-			decorate(app, node, index);
+	/// Binds a virtual list's entry `entry`: builds it, or keeps `old`, the
+	/// element the document shows for the same key, re-binding it
+	/// ([`Document::bind_item_rows`]).
+	fn bind(self, ui: &mut Document, entry: usize, old: Option<NodeId>) -> NodeId {
+		let stamp = ui
+			.state::<State>(self.root)
+			.map_or(0, |s| entry_stamp(&s.rows, &s.shown, &s.hits, s.entries[entry]));
+		match old {
+			Some(node) => self.rebind(ui, entry, node, stamp),
+			None => self.build(ui, entry, stamp),
 		}
-		node
 	}
 
-	/// Releases a virtual list's entry `entry`, element `node`.
-	fn unmount_entry(self, ui: &mut Ui<A>, entry: usize, node: NodeId) {
-		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
-			match s.entries.get(entry).copied() {
-				Some(Entry::Row(p)) if s.nodes[p] == Some(node) => s.nodes[p] = None,
-				Some(Entry::Head(g)) if s.groups[g].1 == Some(node) => s.groups[g].1 = None,
-				_ => {},
-			}
-		}
-		ui.remove(node);
+	/// The mounted element of the option at display `position`, if the
+	/// document still shows it (a virtual list releases what scrolls away).
+	fn live(self, ui: &Document, node: Option<NodeId>, position: usize) -> Option<NodeId> {
+		node.filter(|&n| {
+			ui.state::<OptionOf>(n)
+				.is_some_and(|o| o.list == self.root && o.position == position)
+		})
 	}
 
 	/// Keeps the extents a virtual list laid its mounted heading and option
 	/// out at, for the entries it lists next.
-	fn remember_extents(self, ui: &mut Ui<A>) {
-		let Some(s) = ui.state::<State<A>>(self.root) else {
+	fn remember_extents(self, ui: &mut Document) {
+		let Some(s) = ui.state::<State>(self.root) else {
 			return;
 		};
 		let mut extents = s.extents;
@@ -743,61 +985,61 @@ impl<A: HasUi> ListboxHandle<A> {
 				extents[usize::from(matches!(entry, Entry::Row(_)))] = Some(extent.px);
 			}
 		}
-		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+		if let Some(s) = ui.state_mut::<State>(self.root) {
 			s.extents = extents;
 		}
 	}
 
 	/// Clears the highlight before a fresh filtering operation.
-	pub fn clear_selection(self, ui: &mut Ui<A>) {
-		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+	pub fn clear_selection(self, ui: &mut Document) {
+		if let Some(s) = ui.state_mut::<State>(self.root) {
 			s.selected = None;
 		}
 		self.sync_active(ui);
 	}
 
 	/// Returns the highlighted display index.
-	pub fn selected(self, ui: &Ui<A>) -> Option<usize> {
-		ui.state::<State<A>>(self.root).and_then(|s| s.selected)
+	pub fn selected(self, ui: &Document) -> Option<usize> {
+		ui.state::<State>(self.root).and_then(|s| s.selected)
 	}
 
 	/// Returns each displayed source index whose option is mounted, and its
 	/// node (a virtual list mounts those near its scrollport and the
 	/// highlighted one).
-	pub fn shown_nodes(self, ui: &Ui<A>) -> Vec<(usize, NodeId)> {
-		ui.state::<State<A>>(self.root).map_or_else(Vec::new, |s| {
+	pub fn shown_nodes(self, ui: &Document) -> Vec<(usize, NodeId)> {
+		ui.state::<State>(self.root).map_or_else(Vec::new, |s| {
 			s.shown
 				.iter()
 				.zip(&s.nodes)
-				.filter_map(|(&index, node)| Some((index, (*node)?)))
+				.enumerate()
+				.filter_map(|(p, (&index, &node))| Some((index, self.live(ui, node, p)?)))
 				.collect()
 		})
 	}
 
 	/// Returns each mounted group label and its heading node.
-	pub fn group_nodes(self, ui: &Ui<A>) -> Vec<(String, NodeId)> {
-		ui.state::<State<A>>(self.root).map_or_else(Vec::new, |s| {
+	pub fn group_nodes(self, ui: &Document) -> Vec<(String, NodeId)> {
+		ui.state::<State>(self.root).map_or_else(Vec::new, |s| {
 			s.groups
 				.iter()
-				.filter_map(|(label, node)| Some((label.clone(), (*node)?)))
+				.filter_map(|(label, node)| Some((label.clone(), (*node).filter(|&n| ui.contains(n))?)))
 				.collect()
 		})
 	}
 
 	/// Returns the highlighted row's original source index.
-	pub fn selected_source(self, ui: &Ui<A>) -> Option<usize> {
-		ui.state::<State<A>>(self.root)
+	pub fn selected_source(self, ui: &Document) -> Option<usize> {
+		ui.state::<State>(self.root)
 			.and_then(|s| s.selected.and_then(|i| s.shown.get(i)).copied())
 	}
 
 	/// Selects a visible source row and returns whether it was found.
-	pub fn select_source(self, app: &mut A, index: usize, reveal: ListboxReveal) -> bool {
-		let position = app
-			.ui()
-			.state::<State<A>>(self.root)
+	pub fn select_source(self, ui: &mut Document, index: usize, reveal: ListboxReveal) -> bool {
+		let position = ui
+			.state::<State>(self.root)
 			.and_then(|s| s.shown.iter().position(|&source| source == index));
 		if let Some(position) = position {
-			self.select(app, Some(position), reveal);
+			self.select(ui, Some(position), reveal);
 			true
 		} else {
 			false
@@ -805,32 +1047,30 @@ impl<A: HasUi> ListboxHandle<A> {
 	}
 
 	/// Returns the number of displayed options.
-	pub fn len(self, ui: &Ui<A>) -> usize {
-		ui.state::<State<A>>(self.root).map_or(0, |s| s.shown.len())
+	pub fn len(self, ui: &Document) -> usize {
+		ui.state::<State>(self.root).map_or(0, |s| s.shown.len())
 	}
 
-	/// Moves the highlight and optionally reveals it, notifying the selection
-	/// callback.
-	pub fn select(self, app: &mut A, selected: Option<usize>, reveal: ListboxReveal) {
-		let ui = app.ui();
-		let Some(s) = ui.state_mut::<State<A>>(self.root) else {
+	/// Moves the highlight to display position `selected` and optionally
+	/// reveals it; a changed highlight emits [`ListboxAction::Select`].
+	pub fn select(self, ui: &mut Document, selected: Option<usize>, reveal: ListboxReveal) {
+		let Some(s) = ui.state_mut::<State>(self.root) else {
 			return;
 		};
 		let selected = selected.filter(|&i| i < s.shown.len());
 		let old = std::mem::replace(&mut s.selected, selected);
-		let (old_node, node, index, callback, entry, virtual_rows) = (
-			old.and_then(|i| s.nodes.get(i).copied().flatten()),
-			selected.and_then(|i| s.nodes.get(i).copied().flatten()),
+		let (old_node, node, index, entry, virtual_rows) = (
+			old.and_then(|i| s.nodes.get(i).copied().flatten().map(|n| (i, n))),
+			selected.and_then(|i| s.nodes.get(i).copied().flatten().map(|n| (i, n))),
 			selected.and_then(|i| s.shown.get(i)).copied(),
-			s.select.clone(),
 			selected.and_then(|i| s.entry_of.get(i)).copied(),
 			s.virtual_rows,
 		);
-		if let Some(n) = old_node {
+		if let Some(n) = old_node.and_then(|(i, n)| self.live(ui, Some(n), i)) {
 			ui.remove_class(n, "sel");
 			ui.set_attr(n, "aria-selected", "false");
 		}
-		if let Some(n) = node {
+		if let Some(n) = node.and_then(|(i, n)| self.live(ui, Some(n), i)) {
 			ui.add_class(n, "sel");
 			ui.set_attr(n, "aria-selected", "true");
 			if reveal == ListboxReveal::Nearest && !virtual_rows {
@@ -849,48 +1089,84 @@ impl<A: HasUi> ListboxHandle<A> {
 		}
 		self.sync_active(ui);
 		if old != selected
-			&& let (Some(f), Some(i)) = (callback, index)
+			&& let Some(i) = index
 		{
-			f(app, &i);
+			ui.emit(self.root, ListboxAction::Select(i));
 		}
 	}
 
-	fn sync_active(self, ui: &mut Ui<A>) {
-		let Some(input) = self.input else {
+	fn sync_active(self, ui: &mut Document) {
+		let Some((input, active)) = ui
+			.state::<State>(self.root)
+			.and_then(|s| Some((s.anchor?, s.selected.and_then(|i| s.shown.get(i)).copied())))
+		else {
 			return;
 		};
-		let active = ui
-			.state::<State<A>>(self.root)
-			.and_then(|s| s.selected.and_then(|i| s.shown.get(i)))
-			.copied();
 		if let Some(index) = active {
 			ui.set_attr(
 				input,
 				"aria-activedescendant",
 				format!("listbox-{:?}-option-{index}", self.root),
 			);
-		} else {
+		} else if owns(
+			ui,
+			input,
+			"aria-activedescendant",
+			&format!("listbox-{:?}-option-", self.root),
+		) {
 			ui.remove_attr(input, "aria-activedescendant");
 		}
 	}
 
-	/// Activates the highlighted source row.
-	pub fn activate(self, app: &mut A, activation: &Activation) {
-		let ui = app.ui();
-		let Some(s) = ui.state::<State<A>>(self.root) else {
+	/// The input the list is the popup of now, if any.
+	pub fn anchor(self, ui: &Document) -> Option<NodeId> {
+		ui.state::<State>(self.root).and_then(|s| s.anchor)
+	}
+
+	/// Makes `anchor` the input the list is the popup of (`None`: none): the
+	/// old one lets go of it, the new one controls it and names its
+	/// highlighted option.
+	pub fn set_anchor(self, ui: &mut Document, anchor: Option<NodeId>) {
+		let Some(s) = ui.state_mut::<State>(self.root) else {
 			return;
 		};
-		let (callback, index) =
-			(s.activate.clone(), s.selected.and_then(|i| s.shown.get(i)).copied());
-		if let (Some(f), Some(i)) = (callback, index) {
-			f(app, &i, activation);
+		let old = std::mem::replace(&mut s.anchor, anchor);
+		// Only what this list set: a newer popup may own the input now.
+		if let Some(old) = old.filter(|&old| Some(old) != anchor && ui.contains(old)) {
+			let id = format!("listbox-{:?}", self.root);
+			if ui
+				.attr(old, "aria-controls")
+				.and_then(stencil_ui::AttrValue::text)
+				.is_some_and(|v| v == id.as_str())
+			{
+				ui.remove_attr(old, "aria-controls");
+				ui.set_attr(old, "aria-expanded", "false");
+			}
+			if owns(ui, old, "aria-activedescendant", &format!("{id}-option-")) {
+				ui.remove_attr(old, "aria-activedescendant");
+			}
+		}
+		if let Some(new) = anchor {
+			ui.set_attr(new, "aria-controls", format!("listbox-{:?}", self.root));
+			ui.set_attr(new, "aria-expanded", "true");
+		}
+		self.sync_active(ui);
+	}
+
+	/// Activates the highlighted source row: emits
+	/// [`ListboxAction::Activate`].
+	pub fn activate(self, ui: &mut Document, activation: &Activation) {
+		let index = ui
+			.state::<State>(self.root)
+			.and_then(|s| s.selected.and_then(|i| s.shown.get(i)).copied());
+		if let Some(i) = index {
+			ui.emit(self.root, ListboxAction::Activate(i, *activation));
 		}
 	}
 
 	/// Handles navigation and Enter on an external input; returns whether
 	/// consumed.
-	pub fn key(self, app: &mut A, ev: &Event, query: ListboxQuery) -> bool {
-		let ui = app.ui();
+	pub fn key(self, ui: &mut Document, ev: &Event, query: ListboxQuery) -> bool {
 		let len = self.len(ui);
 		let current = self.selected(ui);
 		if let Some(key) = ev.key {
@@ -903,18 +1179,18 @@ impl<A: HasUi> ListboxHandle<A> {
 				&& !ev.mods.shift
 			{
 				self.select(
-					app,
+					ui,
 					Some(if key == Key::Down { 0 } else { len - 1 }),
 					ListboxReveal::Nearest,
 				);
 				return true;
 			}
 			if let Some(next) = list_jump(ev, current.unwrap_or(0), len, query) {
-				self.select(app, Some(next), ListboxReveal::Nearest);
+				self.select(ui, Some(next), ListboxReveal::Nearest);
 				return true;
 			}
 			if key == Key::Enter && current.is_some() {
-				self.activate(app, &Activation { mods: ev.mods, via: ActivationVia::Key });
+				self.activate(ui, &Activation { mods: ev.mods, via: ActivationVia::Key });
 				return true;
 			}
 		}
@@ -922,77 +1198,44 @@ impl<A: HasUi> ListboxHandle<A> {
 	}
 }
 
-impl<A: HasUi> Component<A> for Listbox<A> {
-	type Handle = ListboxHandle<A>;
+#[cfg(test)]
+mod tests {
+	use super::*;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> Self::Handle {
-		let field = self.field;
-		let input = self.input.or(field);
-		let root = ui.create(Tag::Div);
-		ui.set_attr(root, "role", "listbox");
-		let id = format!("listbox-{root:?}");
-		ui.set_attr(root, "id", id.clone());
-		if let Some(input) = input {
-			ui.set_attr(input, "aria-controls", id);
-			ui.set_attr(input, "aria-expanded", "true");
-		}
-		ui.toggle_class(root, "kit-scroll-fade", self.fade_edges);
-		if !self.class.is_empty() {
-			ui.add_class(root, &self.class);
-		}
-		ui.append(parent, root);
-		debug_assert!(self.virtual_rows || self.decorate.is_none(), "decorate needs virtual_rows");
-		let virtual_rows = self.virtual_rows;
-		ui.set_state(root, State {
-			rows: Rc::new(self.rows),
-			shown: Vec::new(),
-			hits: Vec::new(),
-			entries: Vec::new(),
-			entry_of: Vec::new(),
-			nodes: Vec::new(),
-			groups: Vec::new(),
-			selected: None,
-			matcher: self.matcher,
-			activate: self.on_activate,
-			select: self.on_select,
-			empty: self.empty,
-			row_slot: self.row_slot,
-			group_slot: self.group_slot,
-			decorate: self.decorate,
-			keep_focus: self.keep_focus,
-			row_class: self.row_class,
-			initial_selection: self.initial_selection,
-			virtual_rows,
-			extents: [None; 2],
-		});
-		let handle = ListboxHandle { root, input, marker: PhantomData };
-		if virtual_rows {
-			ui.set_items(root, Items {
-				mount:   Box::new(move |app: &mut A, entry| handle.mount_entry(app, entry)),
-				unmount: Box::new(move |app: &mut A, entry, node| {
-					handle.unmount_entry(app.ui(), entry, node);
-				}),
-			});
-		}
-		handle.filter(ui, "");
-		if let Some(field) = field {
-			ui.on(field, EventKind::Input, move |app: &mut A, _| {
-				let ui = app.ui();
-				let query = ui.input_value(field).to_owned();
-				handle.filter(ui, &query);
-			});
-			ui.on(field, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-				let query = if app.ui().input_value(field).is_empty() {
-					ListboxQuery::Empty
-				} else {
-					ListboxQuery::NonEmpty
-				};
-				if handle.key(app, ev, query) {
-					ev.prevent();
-					ev.stop();
-				}
-			});
-		}
-		handle
+	fn row(label: &str, key: u64) -> ListboxRow {
+		ListboxRow { label: label.to_owned(), key: Some(key), ..ListboxRow::default() }
+	}
+
+	#[test]
+	fn shrinking_a_virtual_list_before_layout_binds_only_the_new_matches() {
+		let mut doc = Document::new();
+		doc.set_viewport(320.0, 200.0, 1.0);
+		let body = doc.body();
+		let list = Listbox::new(vec![row("a", 1), row("b", 2), row("c", 3)])
+			.virtual_rows(true)
+			.mount(&mut doc, body);
+		list.set_rows(&mut doc, vec![row("c", 3)], "");
+		doc.update(0.0);
+		let shown = list.shown_nodes(&doc);
+		assert_eq!(shown.len(), 1);
+		assert_eq!(doc.text_content(shown[0].1), "c");
+		assert_eq!(shown[0].0, 0);
+	}
+
+	/// New rows that reorder or stream in keep the highlight, and so Enter,
+	/// on the same logical option and its element.
+	#[test]
+	fn the_highlight_stays_on_its_option_as_rows_reorder() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let list = Listbox::new(vec![row("a", 1), row("b", 2), row("c", 3)]).mount(&mut doc, body);
+		list.select(&mut doc, Some(1), ListboxReveal::None);
+		let b = list.shown_nodes(&doc)[1].1;
+		list.set_rows(&mut doc, vec![row("d", 4), row("c", 3), row("a", 1), row("b", 2)], "");
+		assert_eq!(list.selected(&doc), Some(3));
+		assert_eq!(list.selected_source(&doc), Some(3));
+		assert_eq!(list.shown_nodes(&doc)[3].1, b, "the option keeps its element");
+		list.set_rows(&mut doc, vec![row("a", 1), row("c", 3)], "");
+		assert_eq!(list.selected(&doc), Some(1), "gone: the nearest position");
 	}
 }

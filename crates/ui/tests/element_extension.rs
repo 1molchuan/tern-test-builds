@@ -90,7 +90,7 @@ impl ElementExtension for Probe {
 	fn paint(&self, cx: &mut PaintCx<'_>) {
 		self.paints.set(self.paints.get() + 1);
 		cx.scene.fill(
-			cx.content,
+			cx.content.raw(),
 			gfx::Radii::ZERO,
 			&gfx::Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
 		);
@@ -137,7 +137,7 @@ fn probe(doc: &Document, id: ExtensionId) -> &Probe {
 fn render(doc: &mut Document) -> Option<gfx::Image> {
 	let gpu = gfx::Gpu::new().ok()?;
 	let mut renderer = gfx::Renderer::new(&gpu);
-	doc.flush();
+	doc.update(doc.now);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
 	Some(renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 100, 100, 1.0, Rgba::WHITE))
 }
@@ -177,24 +177,24 @@ fn extensions_hear_only_declaring_or_tracked_elements_and_paint_their_looks() {
 
 	// A restyle that declares none of its longhands does not reach it.
 	doc.add_class(plain, "red");
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(probe(&doc, id).changed.len(), changed);
 	// A tracked element hears every change, also one leaving its longhands
 	// at their initial values, and stops being tracked when the extension
 	// loses interest.
 	doc.add_class(lit, "red");
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(probe(&doc, id).changed.len(), changed + 1);
 	doc.add_class(lit, "off");
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(probe(&doc, id).changed.len(), changed + 2);
 	assert!(!doc.extension_tracks(id, lit));
 	doc.add_class(lit, "red");
 	doc.remove_class(lit, "red");
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(probe(&doc, id).changed.len(), changed + 2, "untracked and undeclared again");
 	doc.remove_class(lit, "off");
-	doc.flush();
+	doc.update(doc.now);
 	assert!(doc.extension_tracks(id, lit));
 
 	// Paint and ink reach boxes whose look the extension paints.

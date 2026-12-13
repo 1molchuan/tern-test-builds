@@ -174,7 +174,7 @@ impl Decoded {
 }
 
 /// SVG markup to paste as a picture once drawn: the host draws [`Self::svg`]
-/// over [`Self::pixels`] ([`stencil_ui::Ui::picture`]) and pastes
+/// over [`Self::pixels`] ([`stencil_ui::Document::picture_for`]) and pastes
 /// [`Picture::drawn`].
 #[derive(Clone, Debug)]
 pub struct SvgPicture {

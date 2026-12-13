@@ -350,7 +350,7 @@ fn flash(state: &mut State, cx: &mut Cx<'_>) {
 /// viewport (restarting one already over the same rect).
 fn add(flashes: &mut Vec<Flash>, doc: &Document, overlay: &Overlay, nodes: &[NodeId], now: f64) {
 	for node in deepest(doc, overlay, nodes) {
-		let rect = doc.rect_now(node);
+		let rect = doc.rect_now(node).raw();
 		let stencil_ui::gfx::Size { w: vw, h: vh } = doc.viewport;
 		if rect.w <= 0.0
 			|| rect.h <= 0.0

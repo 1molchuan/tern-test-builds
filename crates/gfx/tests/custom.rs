@@ -44,7 +44,7 @@ fn invert(renderer: &mut Renderer, gpu: &Gpu, label: &'static str, passes: u8) -
 /// Opaque and translucent fills, in a layer with `filters` when given.
 fn scene(filters: Option<Vec<Filter>>) -> Scene {
 	let bounds = Rect::new(0.0, 0.0, SIZE as f32, SIZE as f32);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	if let Some(filters) = &filters {
 		let mut layer = Layer::new(bounds);
 		layer.filters.clone_from(filters);
@@ -113,7 +113,7 @@ fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 		.into(),
 		encode: None,
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let paint = Paint::Custom {
 		kind,
 		data: [

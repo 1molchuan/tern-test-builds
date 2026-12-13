@@ -615,15 +615,9 @@ pub(super) fn clip_index(clips: &[ClipEntry], kept: usize) -> u32 {
 	kept.checked_sub(1).map_or(NONE, |top| clips[top].data)
 }
 
-/// The first data row from `row` on that an `f32` names exactly. Clip
-/// records are named by `f32` rows (a composite's clip, a clip's parent
-/// link: [`Surf::clip_f`]), and past 2^24 rows an `f32` holds only every
-/// second row (every fourth past 2^25, …): a record at a row between would
-/// be named by its neighbour, and the walks over its links would read the
-/// wrong rows or past the data's end.
-pub(super) const fn exact_row(row: usize) -> usize {
-	let bits = row.bit_width();
-	row.next_multiple_of(1 << bits.saturating_sub(f32::MANTISSA_DIGITS))
+/// A `u32` link in the mixed-type GPU row stream, never a numeric float.
+pub(super) const fn row_bits(row: u32) -> f32 {
+	f32::from_bits(row)
 }
 
 /// Whether the first `kept` levels of `clips` are all rounded rects: they
@@ -717,9 +711,8 @@ impl Surf {
 		self.pending = Some(self.pending.map_or(r, |p| p.union(&r)));
 	}
 
-	pub(super) fn clip_f(&self) -> f32 {
-		let c = self.clip_idx();
-		if c == NONE { -1.0 } else { c as f32 }
+	pub(super) fn packed_clip(&self) -> f32 {
+		row_bits(self.clip_idx())
 	}
 
 	/// Appends instances, extending the last draw when compatible.

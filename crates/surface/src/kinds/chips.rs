@@ -10,10 +10,11 @@
 //! (`.sf-kbd-tap`: Send's arrow for ⏎, else a chevron) and one without is
 //! hidden (`.sf-phone-hint`), as a touch screen has no keys to press.
 
+use stencil_icons::IconHandle;
 use stencil_kit::{Badge, Kbds, spoken_key};
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, HasUi, NodeId, Ui, css::Property};
+use stencil_ui::{Document, NodeId, css::Property};
 
 use crate::{
 	files, icons,
@@ -22,20 +23,16 @@ use crate::{
 };
 
 /// Builds or patches a chip kind.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	let ui = &mut *cx.ui;
 	match node.kind() {
 		Kind::Badge => {
 			let text = p.str("text").unwrap_or_default();
 			if pass.first {
-				Badge::new(text).mount_into(ui, m.el);
-			} else if ui.text_content(m.el) != text {
-				stencil_kit::BadgeHandle { root: m.el }.set_text(ui, text);
+				ui.attach_component::<Badge>(m.el, ());
 			}
+			ui.patch_component::<Badge>(m.el, text);
 		},
 		Kind::Kbd => {
 			let keys: Vec<&str> = p
@@ -57,8 +54,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				};
 				set_icon(ui, m.el, Some(icon));
 			} else {
-				ui.clear_children(m.el);
-				Kbds::default().named_keys(&keys).mount_into(ui, m.el);
+				// The kit `Kbds` owner keeps the caps and patches them in
+				// place: only a changed chord rebuilds. An alternate glyph
+				// (the phone's substitute button, `set_icon`) may have
+				// replaced the caps since the chord was built, so re-adopt
+				// the owner when they are gone — the retained chord must not
+				// hide the rebuild.
+				let caps_gone =
+					!keys.is_empty() && !ui.children(m.el).iter().any(|&c| ui.has_class(c, "kbd"));
+				if pass.first || caps_gone {
+					set_icon(ui, m.el, None);
+					ui.attach_component::<Kbds>(m.el, Kbds::default());
+				}
+				ui.patch_component::<Kbds>(m.el, Kbds::default().named_keys(&keys));
 			}
 			if p.str("aria").is_none() {
 				let spoken = keys
@@ -96,38 +104,50 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// Replaces `holder`'s children with `icon` (decorative), or empties it.
 /// When it already holds just an icon, keep its element and, for the same
 /// glyph, its painter as well.
-pub fn set_icon<A: 'static>(ui: &mut Ui<A>, holder: NodeId, icon: Option<Icon>) {
-	type IconHandle = <Icon as Component<()>>::Handle;
-	if let Some(icon) = icon
-		&& let &[svg] = ui.children(holder)
+pub fn set_icon(ui: &mut Document, holder: NodeId, icon: Option<Icon>) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct IconSlot;
+	if ui
+		.children(holder)
+		.iter()
+		.any(|&c| IconHandle { root: c }.current(ui).is_none())
 	{
-		let handle = IconHandle { root: svg };
-		if let Some(current) = handle.current(ui) {
-			if current != icon.any() {
-				handle.show(ui, icon);
-				fit_icon(ui, svg);
-			} else if !ui.has_class(svg, "ico") {
-				fit_icon(ui, svg);
+		for c in ui.children(holder).to_vec() {
+			if (IconHandle { root: c }).current(ui).is_none() {
+				ui.remove(c);
 			}
-			ui.set_attr(svg, "aria-hidden", "true");
-			return;
 		}
 	}
-	if !ui.children(holder).is_empty() {
-		ui.clear_children(holder);
-	}
-	if let Some(icon) = icon {
-		append_icon(ui, holder, icon);
+	ui.reconcile_children(
+		holder,
+		icon.map(|ic| (holder, IconSlot, ic)),
+		|doc, parent, _, &ic| append_icon(doc, parent, ic),
+		|doc, svg, _, &ic| patch_icon_node(doc, svg, ic),
+	);
+}
+
+/// Patches an already-mounted icon `<svg>` node in place to display `icon`.
+pub fn patch_icon_node(ui: &mut Document, svg: NodeId, icon: Icon) {
+	let handle = IconHandle { root: svg };
+	if let Some(current) = handle.current(ui) {
+		if current != icon.any() {
+			handle.show(ui, icon);
+			fit_icon(ui, svg);
+		} else if !ui.has_class(svg, "ico") {
+			fit_icon(ui, svg);
+		}
+		ui.set_attr(svg, "aria-hidden", "true");
 	}
 }
 
-/// Appends `icon` to `parent` as decoration (`aria-hidden`).
+/// Appends `icon` to `parent` as decoration (`aria-hidden`). Needs only the
+/// document, so a keyed row's mount builds it too.
 ///
 /// A logo (a model provider's, `provider:<id>`) mounts at its viewBox size;
 /// here it takes `.ico` (and `.logo`) without that size, so the slot's icon
 /// rule fits it like any icon instead of letting it spill over the text.
-pub fn append_icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, icon: Icon) -> NodeId {
-	let svg = Component::<A>::mount(icon, ui, parent).root;
+pub fn append_icon(ui: &mut Document, parent: NodeId, icon: Icon) -> NodeId {
+	let svg = IconHandle::mount(icon, ui, parent).root;
 	fit_icon(ui, svg);
 	ui.set_attr(svg, "aria-hidden", "true");
 	svg
@@ -135,7 +155,7 @@ pub fn append_icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, icon: Icon) -> No
 
 /// Apply the surface slot's sizing after `IconHandle::show` (also during
 /// mount), where `.ico` tells a glyph from a viewBox-sized mark.
-fn fit_icon<A: 'static>(ui: &mut Ui<A>, svg: NodeId) {
+fn fit_icon(ui: &mut Document, svg: NodeId) {
 	let logo = !ui.has_class(svg, "ico");
 	ui.toggle_class(svg, "logo", logo);
 	if logo {
@@ -150,7 +170,7 @@ mod tests {
 
 	#[test]
 	fn swapping_a_glyph_and_a_logo_keeps_the_slot_size_and_decorative_svg() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		assert!(
 			ui.add_sheet("slot.css", ".ico { display: block; width: 12px; height: 12px }")
 				.is_empty()
@@ -161,7 +181,7 @@ mod tests {
 		let svg = ui.children(holder)[0];
 		for icon in [Icon::ProviderAnthropic, Icon::ProviderAnthropic, Icon::File] {
 			set_icon(&mut ui, holder, Some(icon));
-			ui.flush();
+			ui.update(ui.now);
 			assert_eq!(ui.children(holder), &[svg]);
 			assert_eq!(ui.has_class(svg, "logo"), icon == Icon::ProviderAnthropic);
 			assert_eq!([ui.box_size(svg).w, ui.box_size(svg).h], [12.0, 12.0]);

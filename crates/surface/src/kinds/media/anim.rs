@@ -3,10 +3,12 @@
 //! and frozen timelines hold it), asking for a repaint only when the next
 //! frame is due and the image is in view.
 
-use stencil_ui::{ImageKey, Ui};
+use stencil_ui::{Document, ImageKey, NodeId};
 
 /// An upload's frames: one for a still.
 pub(super) struct FrameSet {
+	/// The view whose cache holds the upload across individual remounts.
+	pub owner:  NodeId,
 	/// The uploaded frames, in order.
 	pub keys:   Box<[ImageKey]>,
 	/// How long each frame shows, in ms (playable delays, never 0).
@@ -22,9 +24,9 @@ impl FrameSet {
 	}
 
 	/// Releases every frame's upload.
-	pub fn remove<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn remove(&self, ui: &mut Document) {
 		for &key in &self.keys {
-			ui.remove_image(key);
+			ui.release_image_for(self.owner, key);
 		}
 	}
 }

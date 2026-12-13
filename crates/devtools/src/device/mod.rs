@@ -288,16 +288,13 @@ const fn side(value: f32, fallback: f32) -> f32 {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{
-		Cursor, Event, EventKind, InputEvent, Modifiers, Pointer, PointerButton, SelectionHandles,
-		Tag, gfx::Size,
+		Cursor, EventKind, InputEvent, Modifiers, Pointer, PointerButton, SelectionHandles, Tag,
+		gfx::Size,
 	};
 	use stencil_window::Driver as _;
 
 	use super::{PRESETS, Request as R};
-	use crate::{
-		Request,
-		testing::{App, Pair},
-	};
+	use crate::{Request, testing::Pair};
 
 	/// The index of the preset named `name`.
 	fn preset(name: &str) -> usize {
@@ -385,17 +382,17 @@ mod tests {
 		doc.set_style(button, "position:absolute;left:10px;top:10px;width:100px;height:40px");
 		let body = doc.body();
 		doc.append(body, button);
+		doc.set_state(button, Vec::<String>::new());
 		for (kind, name) in [
 			(EventKind::PointerMove, "move"),
 			(EventKind::PointerDown, "down"),
 			(EventKind::Click, "click"),
 		] {
-			p.target
-				.app
-				.ui
-				.on(button, kind, move |app: &mut App, ev: &mut Event| {
-					app.log.push(format!("{name} {:?}", ev.pointer.kind));
-				});
+			doc.on(button, kind, move |doc, ev| {
+				doc.state_mut::<Vec<String>>(button)
+					.unwrap()
+					.push(format!("{name} {:?}", ev.pointer.kind));
+			});
 		}
 		p.send(Request::Device(R::Preset(preset("device.preset_iphone"))));
 		p.settle();
@@ -418,10 +415,10 @@ mod tests {
 			p.inspector
 				.intercept(&mut p.target, &mouse("up", 20.0, 20.0, none))
 		);
-		assert_eq!(p.target.app.log, ["down Touch", "click Touch"], "no hover: a tap");
+		let log = p.target.document().state::<Vec<String>>(button).unwrap();
+		assert_eq!(log.as_slice(), ["down Touch", "click Touch"], "no hover: a tap");
 		assert_eq!(cursor(&mut p), fingertip);
 
-		p.target.app.log.clear();
 		p.inspector.detach(&mut p.target);
 		assert_eq!(handles(&mut p), SelectionHandles::None);
 		assert_eq!(cursor(&mut p), Cursor::Default);
@@ -434,13 +431,16 @@ mod tests {
 	#[test]
 	fn option_drag_pinches_about_the_viewport_center() {
 		let mut p = Pair::default();
-		let root = p.target.document().root();
-		p.target
-			.app
-			.ui
-			.on(root, EventKind::Magnify, |app: &mut App, ev: &mut Event| {
-				app.log.push(format!("{:?} {}", ev.phase, ev.scale > 1.0));
-			});
+		let doc = p.target.document();
+		let root = doc.root();
+		doc.set_state(root, Vec::<String>::new());
+		doc.on(root, EventKind::Magnify, move |doc, ev| {
+			doc.state_mut::<Vec<String>>(root).unwrap().push(format!(
+				"{:?} {}",
+				ev.phase,
+				ev.scale > 1.0
+			));
+		});
 		p.send(Request::Device(R::Touch(true)));
 		p.settle();
 		assert!(p.front.model().device.touch, "the toggle emulates touch at any size");
@@ -455,7 +455,7 @@ mod tests {
 		p.settle();
 		let doc = p.target.document();
 		let circles = doc.query_all("[data-devtools=overlay] > div").unwrap();
-		let r = doc.rect_now(circles[0]);
+		let r = doc.rect_now(circles[0]).raw();
 		assert_eq!((circles.len(), r.center().x, r.center().y), (1, 824.0, 568.0));
 		for (what, x, y) in [("down", 200.0, 200.0), ("move", 100.0, 100.0), ("up", 100.0, 100.0)] {
 			assert!(
@@ -463,7 +463,7 @@ mod tests {
 					.intercept(&mut p.target, &mouse(what, x, y, alt))
 			);
 		}
-		let log = &p.target.app.log;
+		let log = p.target.document().state::<Vec<String>>(root).unwrap();
 		assert!(log.iter().any(|l| l == "Changed true"), "spreading zooms in: {log:?}");
 		assert_eq!(log.last().map(String::as_str), Some("Ended false"), "{log:?}");
 

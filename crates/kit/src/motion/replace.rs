@@ -19,7 +19,7 @@
 //! ```
 
 use stencil_ui::{
-	HasUi, NodeId, TimerId, Ui,
+	Document, NodeId,
 	anim::{AnimId, Fill},
 	css::{Property, TimingFunction},
 };
@@ -41,24 +41,22 @@ fn spring() -> SpringParams {
 }
 
 /// A replace under way on a node.
-struct Replacing<A: 'static> {
+struct Replacing {
 	/// The animation playing.
 	anim:  AnimId,
 	/// Which half.
-	phase: Phase<A>,
+	phase: Phase,
 }
 
 /// A pending swap of what a replace shows.
-type Change<A> = Box<dyn FnOnce(&mut Ui<A>)>;
+type Change = Box<dyn FnOnce(&mut Document)>;
 
 /// A replace's half.
-enum Phase<A: 'static> {
+enum Phase {
 	/// The old content going; then `change` runs at `timer`.
 	Out {
-		/// When the swap runs.
-		timer:  TimerId,
 		/// The swap.
-		change: Change<A>,
+		change: Change,
 	},
 	/// The new content arriving since `start` (document ms).
 	In {
@@ -82,23 +80,20 @@ fn arriving(ms: f64) -> (f64, f64) {
 /// while the old content is still going, the earlier swap runs at once
 /// (unseen) and `change` waits for the same exit; while new content
 /// arrives, that content goes out from its current scale and opacity.
-pub fn replace<A: HasUi>(ui: &mut Ui<A>, node: NodeId, change: impl FnOnce(&mut Ui<A>) + 'static) {
-	if !ui.contains(node) {
-		change(ui);
+pub fn replace(doc: &mut Document, node: NodeId, change: impl FnOnce(&mut Document) + 'static) {
+	if !doc.contains(node) {
+		change(doc);
 		return;
 	}
-	let from = match ui.take_state::<Replacing<A>>(node) {
-		Some(Replacing { anim, phase: Phase::Out { timer, change: earlier } }) => {
-			earlier(ui);
-			ui.set_state(node, Replacing::<A> {
-				anim,
-				phase: Phase::Out { timer, change: Box::new(change) },
-			});
+	let from = match doc.take_state::<Replacing>(node) {
+		Some(Replacing { anim, phase: Phase::Out { change: earlier } }) => {
+			earlier(doc);
+			doc.set_state(node, Replacing { anim, phase: Phase::Out { change: Box::new(change) } });
 			return;
 		},
 		Some(Replacing { anim, phase: Phase::In { start } }) => {
-			let at = arriving(ui.now - start);
-			ui.anim_cancel(anim);
+			let at = arriving(doc.now - start);
+			doc.anim_cancel(anim);
 			at
 		},
 		None => (1.0, 1.0),
@@ -113,24 +108,20 @@ pub fn replace<A: HasUi>(ui: &mut Ui<A>, node: NodeId, change: impl FnOnce(&mut 
 			.set(Property::Scale, scale(FROM_SCALE * from.0)),
 	]);
 	let ms = OUT_MS * from.1.max(0.3);
-	let anim = ui.animate(node, keys, timing(ms, OUT, Fill::Forwards));
-	let timer = ui.after(ms, move |app: &mut A| arrive(app.ui(), node));
-	ui.set_state(node, Replacing::<A> {
-		anim,
-		phase: Phase::Out { timer, change: Box::new(change) },
-	});
+	let anim = doc.animate(node, keys, timing(ms, OUT, Fill::Forwards));
+	doc.after_for(node, ms, move |doc| arrive(doc, node));
+	doc.set_state(node, Replacing { anim, phase: Phase::Out { change: Box::new(change) } });
 }
 
 /// The swap, then the new content's arrival.
-fn arrive<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
-	let Some(Replacing { anim, phase: Phase::Out { change, .. } }) =
-		ui.take_state::<Replacing<A>>(node)
+fn arrive(doc: &mut Document, node: NodeId) {
+	let Some(Replacing { anim, phase: Phase::Out { change } }) = doc.take_state::<Replacing>(node)
 	else {
 		return;
 	};
-	change(ui);
-	ui.anim_cancel(anim);
-	if !ui.contains(node) {
+	change(doc);
+	doc.anim_cancel(anim);
+	if !doc.contains(node) {
 		return;
 	}
 	let p = spring();
@@ -141,53 +132,43 @@ fn arrive<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
 			.set(Property::Opacity, format!("{fade:.3}"))
 			.set(Property::Scale, format!("{scale:.4}"))
 	});
-	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::None));
-	let start = ui.now;
-	ui.set_state(node, Replacing::<A> { anim, phase: Phase::In { start } });
+	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::None));
+	let start = doc.now;
+	doc.set_state(node, Replacing { anim, phase: Phase::In { start } });
 }
 
 #[cfg(test)]
 mod tests {
 	use std::{cell::Cell, rc::Rc};
 
-	use stencil_ui::{HasUi, Tag, Ui};
+	use stencil_ui::{Document, Tag};
 
 	use super::{OUT_MS, arriving, replace};
 
-	struct App {
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	fn at(app: &mut App, ms: f64) {
-		app.ui.update(ms);
-		stencil_ui::run_callbacks(app);
+	fn at(doc: &mut Document, ms: f64) {
+		doc.update(ms);
+		doc.run_callbacks();
 	}
 
 	/// The swap waits for the old content to go: no frame shows both.
 	#[test]
 	fn the_swap_runs_once_the_old_content_left() {
-		let mut app = App { ui: Ui::new() };
-		let body = app.ui.body();
-		let glyph = app.ui.create(Tag::Span);
-		app.ui.append(body, glyph);
-		app.ui.update(0.0);
+		let mut doc = Document::new();
+		let body = doc.body();
+		let glyph = doc.create(Tag::Span);
+		doc.append(body, glyph);
+		doc.update(0.0);
 		let swapped = Rc::new(Cell::new(0));
 		let s = Rc::clone(&swapped);
-		replace(&mut app.ui, glyph, move |_| s.set(s.get() + 1));
-		at(&mut app, OUT_MS / 2.0);
+		replace(&mut doc, glyph, move |_| s.set(s.get() + 1));
+		at(&mut doc, OUT_MS / 2.0);
 		assert_eq!(swapped.get(), 0, "still leaving");
 		// A second swap mid-exit: the first runs unseen, the second at the
 		// end of the same exit.
 		let s = Rc::clone(&swapped);
-		replace(&mut app.ui, glyph, move |_| s.set(s.get() + 10));
+		replace(&mut doc, glyph, move |_| s.set(s.get() + 10));
 		assert_eq!(swapped.get(), 1);
-		at(&mut app, OUT_MS + 1.0);
+		at(&mut doc, OUT_MS + 1.0);
 		assert_eq!(swapped.get(), 11);
 	}
 

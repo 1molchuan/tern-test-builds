@@ -2,7 +2,8 @@
    26px rows on 16px levels with 1px guides at each ancestor's chevron, keys in sans, values in mono typed by color,
    an inline editor and its glass popover floating over the rows, and a quiet foot line. */
 
-.ed-data {
+@scope (.ed-data, .ed-dt) {
+:scope.ed-data {
 	flex: 1;
 	display: flex;
 	flex-direction: column;
@@ -11,7 +12,7 @@
 	position: relative;
 }
 
-.ed-dt {
+:scope.ed-dt {
 	--dt-row: 26px;
 	--dt-in: 6px;
 	flex: 1;
@@ -1002,14 +1003,6 @@
 	background: var(--l1);
 	animation: ed-dt-shimmer 1.4s ease-in-out infinite alternate;
 }
-@keyframes ed-dt-shimmer {
-	from {
-		opacity: 0.5;
-	}
-	to {
-		opacity: 1;
-	}
-}
 
 /* the foot: the selection's description, an edit's error, else the keys nobody guesses */
 .ed-dt-foot {
@@ -1051,5 +1044,15 @@
 	.kc {
 		font-weight: 550;
 		color: var(--t2);
+	}
+}
+}
+
+@keyframes ed-dt-shimmer {
+	from {
+		opacity: 0.5;
+	}
+	to {
+		opacity: 1;
 	}
 }

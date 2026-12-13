@@ -2,7 +2,8 @@
    (check a path, rows with line numbers, pattern tokens, attribute chips and the census' facts, suggestions)
    and, on the right, what the selection and the checked path come to. Selection is the neutral plate. */
 
-.ed-dr {
+@scope (.ed-dr) {
+:scope {
 	flex: 1;
 	display: flex;
 	min-width: 0;
@@ -776,4 +777,5 @@
 	&:hover {
 		text-decoration: underline;
 	}
+}
 }

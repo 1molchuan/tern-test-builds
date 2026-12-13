@@ -67,8 +67,8 @@ use stencil_math::Size;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, ImageKey, InlineStyle, Modifiers, NodeId, PaintCx, Painted, PointerButton,
-	Tag, TimerId, Ui, css::Property as P, gfx,
+	Document, EventKind, ImageKey, InlineStyle, Modifiers, NodeId, PaintCx, Painted, PointerButton,
+	Tag, TimerId, css::Property as P, gfx,
 };
 use stencil_webview::{WebAddresses, WebDocument as _, WebEvent, WebProfile};
 
@@ -221,9 +221,9 @@ pub struct Webs {
 }
 
 /// What changing a page's state needs beside the node's own.
-struct Ctl<'a, A: HasUi> {
+struct Ctl<'a> {
 	/// The DOM.
-	ui:      &'a mut Ui<A>,
+	ui:      &'a mut Document,
 	/// The view's pages.
 	webs:    &'a mut Webs,
 	/// The view's regions (`main`, `dock`, `layer`).
@@ -323,7 +323,10 @@ struct Still {
 }
 
 impl Painted for Still {
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		// Covering scales the still past the box.
 		None
 	}
@@ -336,7 +339,7 @@ impl Painted for Still {
 		if w <= 0.0 || h <= 0.0 {
 			return;
 		}
-		let r = cx.content;
+		let r = cx.content.raw();
 		let cover = (r.w / w).max(r.h / h);
 		let rect = gfx::Rect::from_origin_size(r.origin(), Size::new(w, h) * cover);
 		cx.scene
@@ -345,10 +348,7 @@ impl Painted for Still {
 }
 
 /// Builds or patches a `web` node (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let id = node.id();
 	if pass.first {
 		let els = build(cx, id, m.el);
@@ -406,7 +406,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Builds node `id`'s insides in `root` (see the module docs) and attaches
 /// its handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, root: NodeId) -> Els {
+fn build(cx: &mut Cx<'_>, id: &str, root: NodeId) -> Els {
 	let ui = &mut *cx.ui;
 	let frame = part(ui, root, Tag::Div, "sf-web-box");
 	ui.set_attr(frame, "role", "button");
@@ -469,7 +469,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, root: NodeId) -> Els {
 }
 
 /// A new `tag` element of class `class`, appended to `parent`.
-fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn part(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -479,7 +479,7 @@ fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> No
 /// Starts the node's page once it shows in its clip viewport (see the
 /// module docs); nothing for a page already started, resting, without an
 /// address a web view loads, or in a copy of a view.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	if cx.st.host.copy {
 		return;
 	}
@@ -517,7 +517,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// next fit, the pages parked for nodes gone from the document are
 /// forgotten, and what floats over the live pages is marked
 /// ([`mark_holes`]).
-pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(crate) fn sync(cx: &mut Cx<'_>) {
 	let doc = cx.doc();
 	let focused = cx.env.focused;
 	let lost = std::mem::replace(&mut cx.st.resources.webs.pane, focused) && !focused;
@@ -541,7 +541,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Whether one of the view's pages has the keyboard and shows: the keys are
 /// its, not the program's.
-pub(crate) fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+pub(crate) fn focused(st: &State, ui: &Document) -> bool {
 	st.resources
 		.webs
 		.focused
@@ -554,7 +554,7 @@ pub(crate) fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 
 /// Points the view's live pages at the route it now has ([`Webs::route`]):
 /// each loads its address afresh that way.
-fn reroute<A: 'static>(st: &State, ui: &mut Ui<A>) {
+fn reroute(st: &State, ui: &mut Document) {
 	let webs = &st.resources.webs;
 	for id in &webs.live {
 		if let Some(els) = st
@@ -570,7 +570,7 @@ fn reroute<A: 'static>(st: &State, ui: &mut Ui<A>) {
 
 /// Takes the keyboard back from the view's focused page; whether one had
 /// it.
-pub(crate) fn blur<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>) -> bool {
+pub(crate) fn blur(st: &mut State, ui: &mut Document, rc: &Rc<RefCell<State>>) -> bool {
 	let Some(id) = st.resources.webs.focused.take() else {
 		return false;
 	};
@@ -586,12 +586,7 @@ pub(crate) fn blur<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<Sta
 
 /// A press landed on `target` in one of the view's regions: outside the
 /// focused page's frame, it takes the keyboard back from the page.
-pub(crate) fn pressed<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	rc: &Rc<RefCell<State>>,
-	target: NodeId,
-) {
+pub(crate) fn pressed(st: &mut State, ui: &mut Document, rc: &Rc<RefCell<State>>, target: NodeId) {
 	let Some(frame) = st
 		.resources
 		.webs
@@ -614,7 +609,7 @@ pub(crate) fn pressed<A: HasUi>(
 /// Nothing for a node that is no `web`. A node still in the document (`id`: a
 /// block out of `main`'s window) parks its page for the element drawn
 /// again.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &mut Mounted) {
+pub fn unmount(ui: &mut Document, st: &mut State, id: Option<&str>, m: &mut Mounted) {
 	let Some(w) = m.state.as_mut().and_then(|s| s.downcast_mut::<Web>()) else {
 		return;
 	};
@@ -635,7 +630,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: 
 
 /// Removes `m`'s web view, deadline and still as its whole view goes;
 /// nothing for a node that is no `web`.
-pub(crate) fn discard<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, m: &mut Mounted) {
+pub(crate) fn discard(ui: &mut Document, webs: &mut Webs, m: &mut Mounted) {
 	if let Some(w) = m.state.as_mut().and_then(|s| s.downcast_mut::<Web>()) {
 		release(ui, webs, w);
 	}
@@ -643,7 +638,7 @@ pub(crate) fn discard<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, m: &mut Mount
 
 /// The view's `web` nodes are gone ([`discard`]): forgets their parked
 /// pages and unmarks the holes marked for them.
-pub(crate) fn clear<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, regions: [NodeId; 3]) {
+pub(crate) fn clear(ui: &mut Document, webs: &mut Webs, regions: [NodeId; 3]) {
 	webs.parked.clear();
 	webs.waiting.clear();
 	webs.live.clear();
@@ -652,15 +647,13 @@ pub(crate) fn clear<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, regions: [NodeI
 
 /// Lets go of what `w` holds outside its element: its deadline, its web
 /// view, its still and its place among the view's pages.
-fn release<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, w: &mut Web) {
-	if let Some(timer) = w.timer.take() {
-		ui.cancel_timer(timer);
-	}
+fn release(ui: &mut Document, webs: &mut Webs, w: &mut Web) {
+	disarm(w, ui);
 	if let Some(els) = w.els {
 		ui.unembed_web(els.page);
-	}
-	if let Some((key, _)) = w.still.take() {
-		ui.remove_image(key);
+		if let Some((key, _)) = w.still.take() {
+			ui.release_image_for(els.page, key);
+		}
 	}
 	w.phase = Phase::Off;
 	w.focused = false;
@@ -676,7 +669,7 @@ fn release<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, w: &mut Web) {
 /// and `layer` regions) as native holes while a page is live, so a web
 /// view scrolled under them does not cover them; unmarks them once none
 /// is.
-fn mark_holes<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, regions: [NodeId; 3]) {
+fn mark_holes(ui: &mut Document, webs: &mut Webs, regions: [NodeId; 3]) {
 	let want: Vec<NodeId> = if webs.live.is_empty() {
 		if webs.holes.is_empty() {
 			return;
@@ -700,7 +693,7 @@ fn mark_holes<A: 'static>(ui: &mut Ui<A>, webs: &mut Webs, regions: [NodeId; 3])
 
 /// The elements a view floats over its `main`: the children of its `dock`
 /// and `layer` regions.
-fn floating<A: 'static>(ui: &Ui<A>, regions: [NodeId; 3]) -> impl Iterator<Item = NodeId> + '_ {
+fn floating(ui: &Document, regions: [NodeId; 3]) -> impl Iterator<Item = NodeId> + '_ {
 	let [_, dock, layer] = regions;
 	[dock, layer]
 		.into_iter()
@@ -715,7 +708,7 @@ fn web_of<'a>(nodes: &'a mut HashMap<String, Mounted>, id: &str) -> Option<&'a m
 
 /// A click on node `id`'s frame: its page takes the keyboard, loading
 /// first when it rests (idle, failed) or is still to start.
-fn press<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, id: &str) {
+fn press(st: &mut State, ui: &mut Document, rc: &Rc<RefCell<State>>, id: &str) {
 	if st.host.copy {
 		return;
 	}
@@ -749,9 +742,9 @@ fn press<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, id: 
 }
 
 /// What node `id`'s page reported.
-fn reported<A: HasUi>(
+fn reported(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	rc: &Rc<RefCell<State>>,
 	id: &str,
 	event: &WebEvent,
@@ -818,7 +811,7 @@ fn reported<A: HasUi>(
 }
 
 /// Node `id`'s deadline `due` came.
-fn timed<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, id: &str, due: Due) {
+fn timed(st: &mut State, ui: &mut Document, rc: &Rc<RefCell<State>>, id: &str, due: Due) {
 	let State { nodes, resources: Resources { webs, .. }, regions, .. } = st;
 	let Some(w) = web_of(nodes, id) else {
 		return;
@@ -837,23 +830,26 @@ fn timed<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, id: 
 }
 
 /// Sets `w`'s deadline: `due` in `ms`, in place of any pending.
-fn arm<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>, ms: f64, due: Due) {
+fn arm(w: &mut Web, c: &mut Ctl<'_>, ms: f64, due: Due) {
+	let Some(els) = w.els else { return };
 	disarm(w, c.ui);
 	let (rc, id) = (Rc::clone(c.rc), w.id.clone());
-	w.timer = Some(view::after(c.ui, c.rc, ms, move |st, ui| timed(st, ui, &rc, &id, due)));
+	w.timer = Some(view::after(c.ui, els.page, c.rc, ms, move |st, ui| {
+		timed(st, ui, &rc, &id, due);
+	}));
 }
 
 /// Cancels `w`'s deadline.
-fn disarm<A: 'static>(w: &mut Web, ui: &mut Ui<A>) {
-	if let Some(timer) = w.timer.take() {
-		ui.cancel_timer(timer);
+fn disarm(w: &mut Web, ui: &mut Document) {
+	if let (Some(els), Some(timer)) = (w.els, w.timer.take()) {
+		ui.cancel_timer_for(els.page, timer);
 	}
 }
 
 /// Gives `w`'s page a web view at the address it last showed: private,
 /// isolated, leaving Escape to the app, and idle in [`IDLE_MS`] unless it
 /// gets the keyboard.
-fn start<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
+fn start(w: &mut Web, c: &mut Ctl<'_>) {
 	let Some(els) = w.els else {
 		return;
 	};
@@ -878,7 +874,7 @@ fn start<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 
 /// Points `w` at its new `url` prop: a live page loads it, any other
 /// starts over (once in view) without its still.
-fn repoint<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
+fn repoint(w: &mut Web, c: &mut Ctl<'_>) {
 	let live = w.phase != Phase::Off;
 	keep(w, c.ui, None);
 	w.resting = false;
@@ -900,7 +896,7 @@ fn repoint<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 }
 
 /// Gives `w`'s page the keyboard: it never idles while it has it.
-fn focus<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
+fn focus(w: &mut Web, c: &mut Ctl<'_>) {
 	let Some(els) = w.els else {
 		return;
 	};
@@ -912,7 +908,7 @@ fn focus<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 
 /// `w`'s page no longer has the keyboard (`ask`: take it back; else the
 /// page said it lost it): a live one idles in [`IDLE_MS`].
-fn unfocus<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>, ask: bool) {
+fn unfocus(w: &mut Web, c: &mut Ctl<'_>, ask: bool) {
 	if ask && let Some(els) = w.els {
 		c.ui.web_focus(els.page, false);
 	}
@@ -928,7 +924,7 @@ fn unfocus<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>, ask: bool) {
 /// `w`'s unfocused page goes idle: a host that takes stills is asked for
 /// one, and the web view goes when it arrives ([`STILL_WAIT_MS`] at most);
 /// else it goes now.
-fn idle<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
+fn idle(w: &mut Web, c: &mut Ctl<'_>) {
 	let Some(els) = w.els else {
 		return;
 	};
@@ -949,7 +945,7 @@ fn idle<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 
 /// `w`'s idle page rests: its web view goes, and the still its slot holds
 /// (if one came) stays as the node's.
-fn rest<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
+fn rest(w: &mut Web, c: &mut Ctl<'_>) {
 	let still = w.els.and_then(|els| c.ui.take_web_still(els.page));
 	close(w, c);
 	keep(w, c.ui, still);
@@ -957,7 +953,7 @@ fn rest<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 }
 
 /// Removes `w`'s web view, so its browser engine shuts down.
-fn close<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
+fn close(w: &mut Web, c: &mut Ctl<'_>) {
 	disarm(w, c.ui);
 	if let Some(els) = w.els {
 		c.ui.unembed_web(els.page);
@@ -974,13 +970,13 @@ fn close<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 
 /// Makes `still` the still `w` draws, removing the image of the one it
 /// replaces; `None`: it draws none.
-fn keep<A: 'static>(w: &mut Web, ui: &mut Ui<A>, still: Option<(ImageKey, [u32; 2])>) {
-	if let Some((old, _)) = std::mem::replace(&mut w.still, still) {
-		ui.remove_image(old);
-	}
+fn keep(w: &mut Web, ui: &mut Document, still: Option<(ImageKey, [u32; 2])>) {
 	let Some(els) = w.els else {
 		return;
 	};
+	if let Some((old, _)) = std::mem::replace(&mut w.still, still) {
+		ui.release_image_for(els.page, old);
+	}
 	match still {
 		Some((key, size)) => ui.set_painted(els.still, Still { key, size }),
 		None => ui.clear_painted(els.still),
@@ -988,7 +984,7 @@ fn keep<A: 'static>(w: &mut Web, ui: &mut Ui<A>, still: Option<(ImageKey, [u32; 
 }
 
 /// Shows `w` as it is: the state classes, the card and the caption.
-fn show<A: 'static>(w: &Web, ui: &mut Ui<A>) {
+fn show(w: &Web, ui: &mut Document) {
 	let Some(els) = w.els else {
 		return;
 	};

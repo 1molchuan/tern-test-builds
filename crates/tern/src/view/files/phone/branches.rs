@@ -14,11 +14,12 @@ use std::{fmt::Write as _, rc::Rc};
 
 use stencil_git::{model::Branch, ops::Op, repos::Place};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 
 use super::{
 	Over,
 	gesture::{self, Target},
+	rows::{ListRowProps, RowIcon, RowSub, RowTitle, RowTrail},
 };
 use crate::view::{
 	Tern,
@@ -32,88 +33,126 @@ fn matches(name: &str, q: &str) -> bool {
 	q.is_empty() || name.to_lowercase().contains(q)
 }
 
-/// Rebuilds the page when the refs, the filter or the level changed.
-pub fn sync(app: &mut Tern, repo: Option<&Place>) {
-	use std::hash::{Hash, Hasher};
-	let list = app.tree.phone.dom.list;
-	let Some(place) = repo.cloned() else {
-		return;
+/// One titled group of rows in [`BranchesView`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RefSection {
+	pub title: String,
+	pub rows:  Vec<ListRowProps>,
+}
+
+/// Declarative props for the Branches view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct BranchesView {
+	pub sections: Vec<RefSection>,
+	pub tags:     Vec<String>,
+	pub stashes:  Vec<ListRowProps>,
+	pub hint:     Option<String>,
+}
+
+/// Declarative props for one `.fb-tag` chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TagChipProps {
+	pub name: String,
+	pub new:  bool,
+}
+
+/// Retained tag chip in the Branches view.
+pub(super) struct PhoneTag;
+
+impl RetainedComponent for PhoneTag {
+	type Action = std::convert::Infallible;
+	type Props<'a> = TagChipProps;
+	type State = Option<TagChipProps>;
+
+	fn mount(
+		doc: &mut Document,
+		parent: NodeId,
+		props: TagChipProps,
+	) -> (NodeId, Option<TagChipProps>) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		gesture::bind_doc(doc, root);
+		Self::render_chip(doc, root, &props);
+		(root, Some(props))
+	}
+
+	fn patch(
+		doc: &mut Document,
+		root: NodeId,
+		state: &mut Option<TagChipProps>,
+		props: TagChipProps,
+	) {
+		if state.as_ref() != Some(&props) {
+			Self::render_chip(doc, root, &props);
+			*state = Some(props);
+		}
+	}
+}
+
+impl PhoneTag {
+	fn render_chip(doc: &mut Document, root: NodeId, props: &TagChipProps) {
+		doc.set_state(root, Target::Tag(props.name.clone()));
+		let label = stencil_i18n::tr!(
+			"files_carly.files_phone_branches.tag_tag",
+			tag = stencil_i18n::Arg::display(&props.name)
+		);
+		ui!(patch doc, root =>
+			<div class="fb-tag tp-press" class:new={props.new}
+				role="listitem" tabindex="0" aria-label={label}>
+				<span class="fb-tag-c"><i:tag/><span>{props.name.as_str()}</span></span>
+			</div>
+		);
+	}
+}
+
+/// Builds the Branches view model.
+pub(super) fn view(app: &Tern, repo: Option<&Place>) -> BranchesView {
+	let Some(place) = repo else {
+		return BranchesView::default();
 	};
-	let Some(r) = app.session.repos.get(&place) else {
-		return;
+	let Some(r) = app.session.repos.get(place) else {
+		return BranchesView::default();
 	};
 	let snap = &r.snap;
-	let mut h = stencil_hash::hasher();
-	3u8.hash(&mut h);
-	app.tree.phone.over.hash(&mut h);
-	app.tree.phone.refs_q.hash(&mut h);
-	snap.refs_sig.hash(&mut h);
-	(snap.head.branch(), snap.head.oid()).hash(&mut h);
-	for b in &snap.branches {
-		(&b.name, b.ahead, b.behind, b.current).hash(&mut h);
-	}
-	snap.stashes.len().hash(&mut h);
-	let key = h.finish();
-	if app.tree.phone.listed == Some(key) {
-		return;
-	}
-	app.tree.phone.listed = Some(key);
 	let q = app.tree.phone.refs_q.to_lowercase();
-	let branches = snap.branches.clone();
-	#[expect(
-		clippy::needless_collect,
-		reason = "`snap` borrows `app`, which the list building below mutates"
-	)]
-	let remotes: Vec<String> = snap.remotes.iter().map(|r| r.name.clone()).collect();
-	let mut tags: Vec<String> = snap.tags.iter().map(|t| t.name.clone()).collect();
-	#[expect(
-		clippy::needless_collect,
-		reason = "`snap` borrows `app`, which the list building below mutates"
-	)]
-	let stashes: Vec<(usize, String)> = snap
-		.stashes
+	let branches = &snap.branches;
+	let remotes = &snap.remotes;
+	let mut tags: Vec<String> = snap
+		.tags
 		.iter()
-		.map(|s| (s.index, s.message.clone()))
+		.map(|t| t.name.clone())
+		.filter(|t| matches(t, &q))
 		.collect();
+	tags.sort_by_key(|t| std::cmp::Reverse(natural(t)));
 	let extra = snap.worktrees.len() + snap.submodules.len();
-	let over = app.tree.phone.over.clone();
-	super::changed::clear(app, list);
-	if let Over::Branches(Some(remote)) = over {
-		let rows: Vec<&Branch> = branches
+	if let Over::Branches(Some(remote)) = &app.tree.phone.over {
+		let rows: Vec<ListRowProps> = branches
 			.iter()
 			.filter(|b| b.remote.as_deref() == Some(remote.as_str()) && matches(&b.name, &q))
+			.map(branch_row_props)
 			.collect();
-		let group = section(app, list, &remote.clone(), rows.len());
-		for b in rows {
-			branch_row(app, group, b);
-		}
-		return;
+		return BranchesView {
+			sections: vec![RefSection { title: remote.clone(), rows }],
+			tags:     Vec::new(),
+			stashes:  Vec::new(),
+			hint:     None,
+		};
 	}
-	let locals: Vec<&Branch> = branches
+	let mut sections = Vec::new();
+	let local_rows: Vec<ListRowProps> = branches
 		.iter()
 		.filter(|b| b.remote.is_none() && matches(&b.name, &q))
+		.map(branch_row_props)
 		.collect();
-	let group = section(
-		app,
-		list,
-		&stencil_i18n::tr!("files_carly.files_phone_branches.branches"),
-		locals.len(),
-	);
-	for b in locals {
-		branch_row(app, group, b);
-	}
-	let remotes: Vec<String> = remotes
-		.into_iter()
+	sections.push(RefSection {
+		title: stencil_i18n::tr!("files_carly.files_phone_branches.branches").into_owned(),
+		rows:  local_rows,
+	});
+	let remote_rows: Vec<ListRowProps> = remotes
+		.iter()
+		.map(|r| &r.name)
 		.filter(|r| matches(r, &q) || q.is_empty())
-		.collect();
-	if !remotes.is_empty() {
-		let group = section(
-			app,
-			list,
-			&stencil_i18n::tr!("files_carly.files_phone_branches.remotes"),
-			remotes.len(),
-		);
-		for remote in remotes {
+		.map(|remote| {
 			let mine: Vec<&Branch> = branches
 				.iter()
 				.filter(|b| b.remote.as_deref() == Some(remote.as_str()))
@@ -124,90 +163,61 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 				.map(|b| b.short().to_owned())
 				.collect::<Vec<_>>()
 				.join(" · ");
-			let node = row(app, group, Target::RemoteList(remote.clone()));
-			let ui = &mut app.ui;
-			let slide = ui!(ui, node => <div class="fb-slide"/>).root;
-			ui!(ui, slide => <span class="fb-ic" aria-hidden="true"><i:globe/></span>);
-			let tx = ui!(ui, slide => <span class="fb-tx"/>).root;
-			ui!(ui, tx => <span class="fb-n">{remote.clone()}</span>);
-			ui!(ui, tx => <span class="fb-sb">{sub}</span>);
-			ui!(ui, slide => <span class="fb-tr"><span class="fb-chev" aria-hidden="true"><i:chev-r/></span></span>);
-			ui.set_attr(node, "aria-label", format!("{remote}, {} branches", mine.len()));
-		}
-	}
-	tags.retain(|t| matches(t, &q));
-	if !tags.is_empty() {
-		let ui = &mut app.ui;
-		ui!(ui, list =>
-			<div class="fb-sect"><span class="fb-sect-t">{stencil_i18n::tr!("files_carly.files_phone_branches.tags")}</span><span class="fb-sect-n">{tags.len().to_string()}</span></div>
-		);
-		let chips = ui!(ui, list => <div class="fb-tags" role="list" aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.tags")}/>).root;
-		// Newest first: the highest version-like name leads, tinted.
-		tags.sort_by_key(|t| std::cmp::Reverse(natural(t)));
-		for (k, tag) in tags.into_iter().enumerate() {
-			let node = app.ui.create(stencil_ui::Tag::Div);
-			let ui = &mut app.ui;
-			ui.add_class(node, "fb-tag");
-			ui.add_class(node, "tp-press");
-			ui.set_attr(node, "role", "listitem");
-			ui.set_attr(node, "tabindex", "0");
-			ui.set_attr(
-				node,
-				"aria-label",
-				stencil_i18n::tr!(
-					"files_carly.files_phone_branches.tag_tag",
-					tag = stencil_i18n::Arg::display(&tag)
-				),
-			);
-			ui.toggle_class(node, "new", k == 0);
-			ui.append(chips, node);
-			ui!(ui, node => <span class="fb-tag-c"><i:tag/><span>{tag.clone()}</span></span>);
-			app.tree.phone.targets.insert(node, Target::Tag(tag));
-			gesture::bind(app, node);
-		}
-	}
-	let stashes: Vec<(usize, String)> = stashes
-		.into_iter()
-		.filter(|(_, m)| matches(m, &q))
+			ListRowProps {
+				target:     Target::RemoteList(remote.clone()),
+				aria_label: format!("{remote}, {} branches", mine.len()),
+				data_name:  None,
+				classes:    Vec::new(),
+				picked:     None,
+				icon:       RowIcon::Remote,
+				title:      RowTitle::Plain(remote.clone()),
+				sub:        RowSub::Text(sub),
+				trail:      RowTrail { chev: true, ..RowTrail::default() },
+			}
+		})
 		.collect();
-	if !stashes.is_empty() {
-		let group = section(
-			app,
-			list,
-			&stencil_i18n::tr!("files_carly.files_phone_branches.stashes"),
-			stashes.len(),
-		);
-		for (i, message) in stashes {
-			let (sub, title) = message
+	if !remote_rows.is_empty() {
+		sections.push(RefSection {
+			title: stencil_i18n::tr!("files_carly.files_phone_branches.remotes").into_owned(),
+			rows:  remote_rows,
+		});
+	}
+	let stashes: Vec<ListRowProps> = snap
+		.stashes
+		.iter()
+		.filter(|s| matches(&s.message, &q))
+		.map(|s| {
+			let i = s.index;
+			let (sub, title) = s
+				.message
 				.split_once(": ")
-				.map_or((String::new(), message.clone()), |(a, b)| (a.to_owned(), b.to_owned()));
-			let node = row(app, group, Target::Stash(i));
-			let ui = &mut app.ui;
-			let slide = ui!(ui, node => <div class="fb-slide"/>).root;
-			ui!(ui, slide => <span class="fb-ic" aria-hidden="true"><i:stash/></span>);
-			let tx = ui!(ui, slide => <span class="fb-tx"/>).root;
-			ui!(ui, tx => <span class="fb-n">{title.clone()}</span>);
+				.map_or((String::new(), s.message.clone()), |(a, b)| (a.to_owned(), b.to_owned()));
 			let sub = if sub.is_empty() {
 				format!("stash@{{{i}}}")
 			} else {
 				format!("stash@{{{i}}} · {}", sub.to_lowercase())
 			};
-			ui!(ui, tx => <span class="fb-sb">{sub}</span>);
-			ui.set_attr(
-				node,
-				"aria-label",
-				stencil_i18n::tr!(
+			ListRowProps {
+				target:     Target::Stash(i),
+				aria_label: stencil_i18n::tr!(
 					"files_carly.files_phone_branches.stash_i_title",
 					i = stencil_i18n::Arg::display(&i),
 					title = stencil_i18n::Arg::display(&title)
 				),
-			);
-		}
-	}
-	if extra == 0 && q.is_empty() {
-		let ui = &mut app.ui;
-		ui!(ui, list => <p class="fb-hint">{stencil_i18n::tr!("files_carly.files_phone_branches.no_worktrees_or_submodules")}</p>);
-	}
+				data_name:  None,
+				classes:    Vec::new(),
+				picked:     None,
+				icon:       RowIcon::Stash,
+				title:      RowTitle::Plain(title),
+				sub:        RowSub::Text(sub),
+				trail:      RowTrail::default(),
+			}
+		})
+		.collect();
+	let hint = (extra == 0 && q.is_empty()).then(|| {
+		stencil_i18n::tr!("files_carly.files_phone_branches.no_worktrees_or_submodules").into_owned()
+	});
+	BranchesView { sections, tags, stashes, hint }
 }
 
 /// A name's version-like order key (`v0.10.0` after `v0.9.0`).
@@ -238,39 +248,13 @@ fn natural(name: &str) -> Vec<(u64, String)> {
 	out
 }
 
-/// A section title over a list group; returns the group.
-fn section(app: &mut Tern, list: NodeId, title: &str, n: usize) -> NodeId {
-	let ui = &mut app.ui;
-	ui!(ui, list =>
-		<div class="fb-sect"><span class="fb-sect-t">{title.to_owned()}</span><span class="fb-sect-n">{n.to_string()}</span></div>
-	);
-	let group = ui!(ui, list => <div class="fb-grp" role="list"/>).root;
-	ui.set_attr(group, "aria-label", title.to_owned());
-	group
-}
-
-/// A row standing for `target` in `group`.
-fn row(app: &mut Tern, group: NodeId, target: Target) -> NodeId {
-	let ui = &mut app.ui;
-	let node = ui.create(stencil_ui::Tag::Div);
-	ui.add_class(node, "fb-row");
-	ui.add_class(node, "tp-press");
-	ui.set_attr(node, "role", "listitem");
-	ui.set_attr(node, "tabindex", "0");
-	ui.append(group, node);
-	app.tree.phone.targets.insert(node, target);
-	gesture::bind(app, node);
-	node
-}
-
-/// A branch's row: a dim prefix and a strong leaf, its upstream and how far
-/// apart they are; the current one bold with a check.
-fn branch_row(app: &mut Tern, group: NodeId, b: &Branch) {
+/// A branch's row props: a dim prefix and a strong leaf, its upstream and how
+/// far apart they are; the current one bold with a check.
+fn branch_row_props(b: &Branch) -> ListRowProps {
 	let target = match &b.remote {
 		Some(_) => Target::Remote(b.name.clone()),
 		None => Target::Branch { name: b.name.clone(), current: b.current },
 	};
-	let node = row(app, group, target);
 	let short = b.short().to_owned();
 	let (prefix, leaf) = short
 		.rsplit_once('/')
@@ -284,26 +268,6 @@ fn branch_row(app: &mut Tern, group: NodeId, b: &Branch) {
 		(None, _) if b.remote.is_some() => b.name.clone(),
 		(None, _) => String::from("no upstream"),
 	};
-	let ui = &mut app.ui;
-	ui.toggle_class(node, "cur", b.current);
-	let slide = ui!(ui, node => <div class="fb-slide"/>).root;
-	let ic = ui!(ui, slide => <span class="fb-ic" aria-hidden="true"/>).root;
-	if b.current {
-		ui!(ui, ic => <span class="fb-check"><i:check/></span>);
-	} else {
-		ui!(ui, ic => <i:branch/>);
-	}
-	let tx = ui!(ui, slide => <span class="fb-tx"/>).root;
-	let n = ui!(ui, tx => <span class="fb-n"/>).root;
-	if !prefix.is_empty() {
-		ui!(ui, n => <span class="dim">{prefix}</span>);
-	}
-	ui.append_text(n, &leaf);
-	ui!(ui, tx => <span class="fb-sb">{sub}</span>);
-	let tr = ui!(ui, slide => <span class="fb-tr"/>).root;
-	if b.ahead > 0 || b.behind > 0 {
-		ui!(ui, tr => <span class="fb-abn">{format!("↑{} ↓{}", b.ahead, b.behind)}</span>);
-	}
 	let mut label = short;
 	if b.current {
 		label.push_str(", current");
@@ -314,40 +278,20 @@ fn branch_row(app: &mut Tern, group: NodeId, b: &Branch) {
 	if b.behind > 0 {
 		let _ = write!(label, ", {} behind", b.behind);
 	}
-	ui.set_attr(node, "aria-label", label);
-}
-
-/// The page's thumb zone: the refs filter and New Branch.
-pub fn bar(app: &mut Tern) {
-	let bar = app.tree.phone.dom.bar;
-	let q = app.tree.phone.refs_q.clone();
-	let ui = &mut app.ui;
-	let pill = ui!(ui, bar => <label class="fb-spill field"><i:search/></label>).root;
-	let input = ui.create(stencil_ui::Tag::Input);
-	ui.add_class(input, "fb-sin");
-	ui.set_attr(input, "type", "search");
-	ui.set_attr(
-		input,
-		"placeholder",
-		stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"),
-	);
-	ui.set_attr(
-		input,
-		"aria-label",
-		stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"),
-	);
-	ui.set_attr(input, "spellcheck", "false");
-	ui.set_attr(input, "autocapitalize", "off");
-	ui.append(pill, input);
-	ui.set_input_value(input, &q);
-	ui.on(input, EventKind::Input, move |app: &mut Tern, _: &mut Event| {
-		app.tree.phone.refs_q = app.ui.input_value(input).to_owned();
-		app.render();
-	});
-	ui!(ui, bar =>
-		<button class="fb-fab tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.new_branch")} title={stencil_i18n::tr!("files_carly.files_phone_branches.new_branch")}
-			on:click={|app: &mut Tern, _| new_branch(app)}><i:plus/></button>
-	);
+	ListRowProps {
+		target,
+		aria_label: label,
+		data_name: None,
+		classes: if b.current { vec!["cur"] } else { Vec::new() },
+		picked: None,
+		icon: RowIcon::Branch { current: b.current },
+		title: RowTitle::Prefix { prefix, leaf },
+		sub: RowSub::Text(sub),
+		trail: RowTrail {
+			abn: (b.ahead > 0 || b.behind > 0).then_some((b.ahead, b.behind)),
+			..RowTrail::default()
+		},
+	}
 }
 
 /// The repository as an action's origin.
@@ -356,7 +300,7 @@ fn origin(app: &mut Tern) -> Option<Origin> {
 }
 
 /// New Branch: git-repo's dialog, at HEAD and checked out.
-fn new_branch(app: &mut Tern) {
+pub(super) fn new_branch(app: &mut Tern) {
 	if let Some(o) = origin(app) {
 		git::dialog::open(app, &o, Form::CreateBranch { at: None });
 	}
@@ -429,22 +373,28 @@ fn confirm(
 	let spec = Spec::new(title)
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium)
-		.class("fb-confirm");
+		.class("fb-confirm")
+		.skins(&[super::super::FILES]);
+	let run = Rc::new(run);
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let ui = &mut app.ui;
-		ui!(ui, parts.page => <p class="fb-cf-body">{body}</p>);
+		ui!(retain ui, parts.page => <p class="fb-cf-body">{body.clone()}</p>);
 		let group = phone_sheet::group(
 			ui,
 			parts.page,
 			&stencil_i18n::tr!("files_carly.files_phone_branches.confirm"),
 		);
+		let run = run.clone();
 		phone_sheet::Row::new(action)
 			.icon(Icon::Trash)
 			.destructive()
-			.on_click(move |app: &mut Tern| {
-				phone_sheet::close(app);
-				run(app);
-				app.render();
+			.on_click(move |doc| {
+				let run = run.clone();
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					run(app);
+					app.render();
+				});
 			})
 			.mount(ui, group);
 	});

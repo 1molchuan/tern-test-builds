@@ -2,7 +2,6 @@
 #pal {
 	position: fixed;
 	inset: 0;
-	z-index: 90;
 	background: var(--modal-dim);
 	backdrop-filter: var(--modal-dim-filter);
 	&:not(.closing) {

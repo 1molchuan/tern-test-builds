@@ -15,7 +15,6 @@
 
 use smallvec::SmallVec;
 use stencil_ast::Runnable;
-use stencil_ui::Ui;
 
 use crate::{CodeView, Document, Layout, Slot, paint};
 
@@ -176,13 +175,17 @@ impl CodeView {
 
 	/// Returns `(sticky_index, document_line)` if viewport `y` lies inside the
 	/// Sticky Scroll header band.
-	pub(crate) fn sticky_hit<A: 'static>(&self, ui: &mut Ui<A>, y: f32) -> Option<(usize, usize)> {
+	pub(crate) fn sticky_hit(
+		&self,
+		ui: &mut stencil_ui::Document,
+		y: f32,
+	) -> Option<(usize, usize)> {
 		let m = self.font.metrics?;
 		let frame = self.rows.frame.borrow();
 		if frame.sticky_len == 0 || m.h <= 0.0 {
 			return None;
 		}
-		let origin_y = ui.rect(self.nodes.text).y;
+		let origin_y = ui.rect(self.nodes.text).raw().y;
 		let dy = y - origin_y;
 		if dy < 0.0 {
 			return None;
@@ -192,7 +195,7 @@ impl CodeView {
 	}
 
 	/// Updates which sticky scroll row is hovered (`None`: none).
-	pub(crate) fn hover_sticky<A: 'static>(&self, ui: &mut Ui<A>, idx: Option<usize>) {
+	pub(crate) fn hover_sticky(&self, ui: &mut stencil_ui::Document, idx: Option<usize>) {
 		let mut frame = self.rows.frame.borrow_mut();
 		if frame.sticky_hover != idx {
 			frame.sticky_hover = idx;
@@ -223,7 +226,7 @@ impl CodeView {
 	}
 
 	/// Updates which gutter runnable line is hovered (`None`: none).
-	pub(crate) fn hover_runnable<A: 'static>(&self, ui: &mut Ui<A>, line: Option<usize>) {
+	pub(crate) fn hover_runnable(&self, ui: &mut stencil_ui::Document, line: Option<usize>) {
 		let mut frame = self.rows.frame.borrow_mut();
 		if frame.runnable_hover != line {
 			frame.runnable_hover = line;

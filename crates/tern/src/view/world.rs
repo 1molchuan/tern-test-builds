@@ -609,6 +609,8 @@ impl scenario::World for World {
 
 	fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("world_command").entered();
+		app.stage.reclaim_terms(&mut app.session);
+		app.drain_deferred();
 		let s = &mut app.session;
 		match self {
 			Self::Ready => {
@@ -1073,14 +1075,14 @@ impl scenario::World for World {
 fn open_menu(app: &mut Tern, menu: Menu) {
 	if menu == Menu::Tab {
 		let anchor = super::tabbar::anchor(app);
-		let r = app.ui.rect(anchor);
+		let r = app.ui.rect(anchor).raw();
 		menus::tab_menu(app, None, r.x, r.y + r.h + 6.0);
 		return;
 	}
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	let r = app.ui.rect(app.regions.panel);
+	let r = app.ui.rect(app.regions.panel).raw();
 	let menu = GridMenu { x: r.x + r.w * 0.5, y: r.y + r.h * 0.3, ..Default::default() };
 	menus::pane_menu(app, id, menu);
 }
@@ -1151,10 +1153,10 @@ fn restart_blink(app: &mut Tern) {
 		return;
 	};
 	let Tern { ui, stage, .. } = app;
-	if let Some(grid) = stage.grid_mut(id)
-		&& grid.focused(ui)
+	if let Some(handle) = stage.grid_handle(id)
+		&& handle.get(ui).is_some_and(|grid| grid.focused(ui))
 	{
-		grid.focus(ui);
+		handle.focus(ui);
 	}
 }
 
@@ -2196,13 +2198,14 @@ impl Tern {
 	/// focused element (the control protocol's `state`, and Open logs and
 	/// app state's snapshot).
 	pub(super) fn state(&mut self) -> Value {
+		self.stage.reclaim_terms(&mut self.session);
 		let file_blocks = super::fileworld::state(self);
 		// The focused pane's scrollbar: the thumb's top and length and its
 		// ticks' tops (viewport px).
 		let bar = self
 			.session
 			.focused()
-			.and_then(|p| self.stage.grid(p.id))
+			.and_then(|p| self.stage.grid(&self.ui, p.id))
 			.map(|g| g.bar());
 		let rail = bar
 			.and_then(|bar| rail::geometry(&mut self.ui, bar))

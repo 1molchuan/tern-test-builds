@@ -7,8 +7,11 @@
    --accent dot, a slow shimmer while reconnecting, a --bad dot once it gave
    up. */
 
+@layer defaults;
+
 /* ---------- connection dot */
-.tn-hdot {
+@scope (.tn-hdot) {
+	:scope {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
@@ -32,6 +35,7 @@
 		box-shadow: 0 0 0 3px
 			light-dark(rgb(from var(--bad) r g b/14%), rgb(from var(--bad) r g b/18%));
 	}
+	}
 }
 @keyframes tnHdot {
 	50% {
@@ -40,7 +44,8 @@
 }
 
 /* ---------- host button */
-.tn-host-tab {
+@scope (.tn-host-tab, .tn-peers, .tn-hp) {
+	:scope.tn-host-tab {
 	position: relative;
 	display: flex;
 	align-items: center;
@@ -109,7 +114,7 @@
 }
 
 /* ---------- peer stack: who else is attached (overlapping initials) */
-.tn-peers {
+	:scope.tn-peers {
 	display: flex;
 	align-items: center;
 	flex: none;
@@ -208,7 +213,7 @@
 /* rail's column: the account's picture, its name taking the room, the
    others at the end (tabs.css keeps the bare stack in the head row of
    vertical tabs) */
-html.lay-rail.tabs-h .tn-peers {
+	html.lay-rail.tabs-h :scope.tn-peers {
 	width: 100%;
 	margin: 0 0 4px;
 	padding: 0 8px 0 5px;
@@ -228,13 +233,16 @@ html.lay-rail.tabs-h .tn-peers {
 		font-size: 13px;
 		font-weight: 500;
 	}
+	}
 }
 
 /* ---------- a tab another client changed: one soft flash */
-.tt.tn-pc {
+@scope (.tt.tn-pc) {
+	:scope {
 	animation: tnPcA 1.4s var(--ease);
 	&.odd {
 		animation-name: tnPcB;
+	}
 	}
 }
 @keyframes tnPcA {
@@ -261,12 +269,13 @@ html.lay-rail.tabs-h .tn-peers {
 }
 
 /* ---------- popover */
-.tn-hp-back {
+@scope (.tn-hp-back, .tn-hp) {
+	:scope.tn-hp-back {
 	position: fixed;
 	inset: 0;
 	z-index: 96;
 }
-.tn-hp {
+	:scope.tn-hp {
 	position: absolute;
 	left: 0;
 	top: 0;
@@ -306,7 +315,7 @@ html.lay-rail.tabs-h .tn-peers {
 	}
 }
 @media (prefers-contrast: more) {
-	html.tn-themed .tn-hp {
+	html.tn-themed 	:scope.tn-hp {
 		outline: 1px solid var(--t2);
 	}
 }
@@ -474,7 +483,8 @@ html.lay-rail.tabs-h .tn-peers {
 		background: var(--l2);
 	}
 }
-.tn-hp-me .tn-hp-acts {
+	:scope.tn-hp-me .tn-hp-acts,
+	.tn-hp-me .tn-hp-acts {
 	padding-top: 0;
 	&::before {
 		display: none;
@@ -562,10 +572,12 @@ html.lay-rail.tabs-h .tn-peers {
 	&:active {
 		background: light-dark(rgb(from var(--bad) r g b/14%), rgb(from var(--bad) r g b/18%));
 	}
+	}
 }
 
 /* ---------- Add remote host */
-.tn-host-layer {
+@scope (.tn-host-layer) {
+	:scope {
 	position: fixed;
 	z-index: 97;
 	padding-top: 14vh;
@@ -939,10 +951,12 @@ html.lay-rail.tabs-h .tn-peers {
 	);
 	background-size: 200% 100%;
 	animation: tnHdSkel 1.2s linear infinite;
+	}
 }
 
 /* ---------- vertical tabs: host heads */
-.tn-vt-host {
+@scope (.tn-vt-host) {
+	:scope {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -1072,5 +1086,6 @@ html.lay-rail.tabs-h .tn-peers {
 		box-shadow:
 			0 0 0 1px var(--accent),
 			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
 	}
 }

@@ -34,14 +34,14 @@ use stencil_db::sqlite::{
 };
 use stencil_i18n::tr;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Select, SelectHandle, SelectOption,
-	ToastLevel,
+	CheckAction, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Select, SelectAction,
+	SelectOption, ToastLevel,
 	form::{self, FormRow},
 	toast_level,
 };
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 #[cfg(native)]
 use stencil_window::grammar::{Grammar, OnOff};
 
@@ -228,10 +228,10 @@ fn dumped_columns(schema: &Schema) -> Vec<(String, Vec<String>)> {
 
 /// The options' controls.
 struct Controls {
-	/// Export everything / schema only / data only.
-	what:          SelectHandle<Tern, DumpWhat>,
-	/// Keep / overwrite the old schema.
-	old_schema:    SelectHandle<Tern, bool>,
+	/// Export everything / schema only / data only select node.
+	what:          NodeId,
+	/// Keep / overwrite the old schema select node.
+	old_schema:    NodeId,
 	/// Its row.
 	old_row:       FormRow,
 	/// Keep original CREATE statements.
@@ -271,7 +271,7 @@ impl Picks for ExportSql {
 		Some(&mut self.picker)
 	}
 
-	fn picked(ui: &mut Ui<Tern>, d: &mut Self) {
+	fn picked(ui: &mut Document, d: &mut Self) {
 		d.show(ui);
 	}
 }
@@ -307,14 +307,29 @@ impl ExportSql {
 
 	/// Shows the choices in their controls, disables what doesn't apply
 	/// and redraws the sketch.
-	fn show(&self, ui: &mut Ui<Tern>) {
+	fn show(&self, ui: &mut Document) {
 		let c = &self.controls;
 		let schema = self.choices.schema();
 		let data = self.choices.data();
-		c.what.set_value(ui, Some(self.choices.what));
-		c.old_schema
-			.set_value(ui, Some(self.choices.keep_old_schema));
-		c.old_schema.set_disabled(ui, !schema);
+		let what_code = match self.choices.what {
+			DumpWhat::Everything => "all",
+			DumpWhat::SchemaOnly => "schema",
+			DumpWhat::DataOnly => "data",
+		};
+		Select::set_value(ui, c.what, Some(what_code.to_owned()));
+		Select::set_value(
+			ui,
+			c.old_schema,
+			Some(
+				if self.choices.keep_old_schema {
+					"keep"
+				} else {
+					"overwrite"
+				}
+				.to_owned(),
+			),
+		);
+		Select::set_disabled(ui, c.old_schema, !schema);
 		c.old_row.set_disabled(ui, !schema);
 		c.keep_original.set_state(ui, self.choices.keep_original);
 		c.keep_original.set_disabled(ui, !schema);
@@ -337,25 +352,29 @@ fn edit(app: &mut Tern, id: u64, f: impl FnOnce(&mut DumpChoices)) {
 
 /// Opens Export SQL in block `id` with `tables` checked (empty: all).
 pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
-	let Some(view) = app.stage.sqlite(id).filter(|v| v.is_open()) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
+	else {
 		return;
 	};
 	let schema = std::sync::Arc::clone(&view.schema);
 	let seq = view.schema_seq;
 	let choices = DumpChoices::remembered(&app.session.settings.sqlite.dialogs);
 	let database = super::block(app, id).map_or_default(|b| b.name().to_owned());
-	let dialog = Dialog::<Tern>::new(tr!("sqlite.dialogs_export_sql.export_sql"))
+	let dialog = Dialog::new(tr!("sqlite.dialogs_export_sql.export_sql"))
 		.subtitle(database)
 		.icon(Icon::Database)
 		.size(DialogSize::Lg)
-		.primary(tr!("sqlite.dialogs_export_sql.export"), move |app: &mut Tern| {
-			accept(app, id, None);
+		.primary(tr!("sqlite.dialogs_export_sql.export"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| accept(app, id, None));
 		});
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
 	let ui = &mut app.ui;
-	let root = ui!(ui, handle.body => <div class="sq-ex sq-es"/>).root;
+	let root = ui!(retain ui, handle.body => <div class="sq-ex sq-es"/>);
 	let selected = |o: &ObjectId| tables.is_empty() || tables.contains(&o.name);
 	let picker = Picker::mount::<ExportSql>(
 		ui,
@@ -366,89 +385,118 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		&selected,
 		tr!("sqlite.dialogs_export_sql.no_tables_or_views_to_export"),
 	);
-	let opts = ui!(ui, root => <div class="sq-ex-opts"/>).root;
+	let opts = ui!(retain ui, root => <div class="sq-ex-opts"/>);
 
 	let rows = form::section(ui, opts, None);
 	let row = form::row(ui, rows, &tr!("sqlite.dialogs_export_sql.export_2"));
-	let what = Component::mount(
-		Select::<Tern, DumpWhat>::default()
+	let what_val = match choices.what {
+		DumpWhat::Everything => "all",
+		DumpWhat::SchemaOnly => "schema",
+		DumpWhat::DataOnly => "data",
+	};
+	let what = ui.mount_component::<Select>(
+		row.control,
+		Select::default()
 			.label(tr!("sqlite.dialogs_export_sql.what_to_export"))
 			.options(vec![
-				SelectOption::new(DumpWhat::Everything, tr!("sqlite.dialogs_export_sql.everything"))
+				SelectOption::new("all".into(), tr!("sqlite.dialogs_export_sql.everything"))
 					.detail(tr!("sqlite.dialogs_export_sql.schema_and_data")),
-				SelectOption::new(DumpWhat::SchemaOnly, tr!("sqlite.dialogs_export_sql.schema_only"))
+				SelectOption::new("schema".into(), tr!("sqlite.dialogs_export_sql.schema_only"))
 					.detail("CREATE"),
-				SelectOption::new(DumpWhat::DataOnly, tr!("sqlite.dialogs_export_sql.data_only"))
+				SelectOption::new("data".into(), tr!("sqlite.dialogs_export_sql.data_only"))
 					.detail("INSERT"),
 			])
-			.value(choices.what)
-			.on_change(move |app: &mut Tern, w: &DumpWhat| edit(app, id, |c| c.what = *w)),
-		ui,
-		row.control,
+			.value(what_val.to_owned()),
 	);
+	ui.on_action(what, move |doc, act: &SelectAction| {
+		let SelectAction::Change(v) = act;
+		let w = match v.as_str() {
+			"schema" => DumpWhat::SchemaOnly,
+			"data" => DumpWhat::DataOnly,
+			_ => DumpWhat::Everything,
+		};
+		crate::view::defer(doc, move |app| edit(app, id, |c| c.what = w));
+		true
+	});
 
 	let rows = form::section(ui, opts, Some(&tr!("sqlite.dialogs_export_sql.schema")));
 	let old_row = form::row(ui, rows, &tr!("sqlite.dialogs_export_sql.old_schema"));
-	let old_schema = Component::mount(
-		Select::<Tern, bool>::default()
+	let old_schema = ui.mount_component::<Select>(
+		old_row.control,
+		Select::default()
 			.label(tr!("sqlite.dialogs_export_sql.old_schema"))
 			.options(vec![
-				SelectOption::new(true, tr!("sqlite.dialogs_export_sql.keep_old_schema"))
+				SelectOption::new("keep".into(), tr!("sqlite.dialogs_export_sql.keep_old_schema"))
 					.detail("CREATE TABLE IF NOT EXISTS"),
-				SelectOption::new(false, tr!("sqlite.dialogs_export_sql.overwrite_old_schema"))
-					.detail(tr!("sqlite.dialogs_export_sql.drop_table_then_create_table")),
+				SelectOption::new(
+					"overwrite".into(),
+					tr!("sqlite.dialogs_export_sql.overwrite_old_schema"),
+				)
+				.detail(tr!("sqlite.dialogs_export_sql.drop_table_then_create_table")),
 			])
-			.value(choices.keep_old_schema)
-			.on_change(move |app: &mut Tern, keep: &bool| {
-				edit(app, id, |c| c.keep_old_schema = *keep);
-			}),
-		ui,
-		old_row.control,
+			.value(
+				if choices.keep_old_schema {
+					"keep"
+				} else {
+					"overwrite"
+				}
+				.to_owned(),
+			),
 	);
+	ui.on_action(old_schema, move |doc, act: &SelectAction| {
+		let SelectAction::Change(v) = act;
+		let keep = v == "keep";
+		crate::view::defer(doc, move |app| edit(app, id, |c| c.keep_old_schema = keep));
+		true
+	});
 	let row = form::bare(ui, rows);
-	let keep_original = Component::mount(
-		Checkbox::<Tern>::default()
-			.label(tr!("sqlite.dialogs_export_sql.keep_original_create_statements"))
-			.title(tr!("sqlite.dialogs_export_sql.write_each_create_as_sqlite_stored_it"))
-			.checked(choices.keep_original)
-			.on_change(move |app: &mut Tern, &on| edit(app, id, |c| c.keep_original = on)),
-		ui,
-		row.control,
-	);
+	let keep_original = Checkbox::<()>::default()
+		.label(tr!("sqlite.dialogs_export_sql.keep_original_create_statements"))
+		.title(tr!("sqlite.dialogs_export_sql.write_each_create_as_sqlite_stored_it"))
+		.checked(choices.keep_original)
+		.render(ui, row.control);
+	ui.on_action(keep_original.root, move |doc, act: &CheckAction| {
+		let CheckAction::Changed(on) = *act;
+		crate::view::defer(doc, move |app| edit(app, id, |c| c.keep_original = on));
+		true
+	});
 
 	let rows = form::section(ui, opts, Some(&tr!("sqlite.dialogs_export_sql.data")));
 	let row = form::bare(ui, rows);
-	let column_names = Component::mount(
-		Checkbox::<Tern>::default()
-			.label(tr!("sqlite.dialogs_export_sql.keep_column_names_in_insert_into"))
-			.checked(choices.column_names)
-			.on_change(move |app: &mut Tern, &on| edit(app, id, |c| c.column_names = on)),
-		ui,
-		row.control,
-	);
+	let column_names = Checkbox::<()>::default()
+		.label(tr!("sqlite.dialogs_export_sql.keep_column_names_in_insert_into"))
+		.checked(choices.column_names)
+		.render(ui, row.control);
+	ui.on_action(column_names.root, move |doc, act: &CheckAction| {
+		let CheckAction::Changed(on) = *act;
+		crate::view::defer(doc, move |app| edit(app, id, |c| c.column_names = on));
+		true
+	});
 	let row = form::bare(ui, rows);
-	let multi_row = Component::mount(
-		Checkbox::<Tern>::default()
-			.label(tr!("sqlite.dialogs_export_sql.multiple_rows_values_per_insert_statement"))
-			.checked(choices.multi_row)
-			.on_change(move |app: &mut Tern, &on| edit(app, id, |c| c.multi_row = on)),
-		ui,
-		row.control,
-	);
+	let multi_row = Checkbox::<()>::default()
+		.label(tr!("sqlite.dialogs_export_sql.multiple_rows_values_per_insert_statement"))
+		.checked(choices.multi_row)
+		.render(ui, row.control);
+	ui.on_action(multi_row.root, move |doc, act: &CheckAction| {
+		let CheckAction::Changed(on) = *act;
+		crate::view::defer(doc, move |app| edit(app, id, |c| c.multi_row = on));
+		true
+	});
 	form::help(
 		ui,
 		opts,
 		&tr!("sqlite.dialogs_export_sql.views_are_always_included_indices_and_triggers"),
 	);
-	let s = ui!(ui, opts =>
+	let mut sketch = NodeId::default();
+	let _ = ui!(retain ui, opts =>
 		<div class="sq-es-sketch">
 			<span class="sq-sql-label">{tr!("sqlite.dialogs_export_sql.script")}</span>
-			<pre ref=pre class="sq-sql" aria-label={tr!("sqlite.dialogs_export_sql.what_the_script_looks_like")}/>
+			<pre ref={&mut sketch} class="sq-sql" aria-label={tr!("sqlite.dialogs_export_sql.what_the_script_looks_like")}/>
 		</div>
 	);
 	let controls = Controls { what, old_schema, old_row, keep_original, column_names, multi_row };
 	let columns = dumped_columns(&schema);
-	let d = ExportSql { handle, id, picker, choices, controls, sketch: s.pre, columns, seq };
+	let d = ExportSql { handle, id, picker, choices, controls, sketch, columns, seq };
 	d.show(ui);
 	handle.focus_first(ui);
 	super::put(app, id, Open::Sql(Box::new(d)));
@@ -456,7 +504,7 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 }
 
 /// Re-lists the tables when the schema changed (`seq` is the view's).
-pub(super) fn sync(ui: &mut Ui<Tern>, d: &mut ExportSql, schema: &Schema, seq: u64) {
+pub(super) fn sync(ui: &mut Document, d: &mut ExportSql, schema: &Schema, seq: u64) {
 	if d.seq == seq {
 		return;
 	}

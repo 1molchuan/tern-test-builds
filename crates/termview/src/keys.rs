@@ -2,7 +2,7 @@
 //! the text input (typing, IME, paste), kept by the app (⌘ chords, the
 //! Windows/Super key's, unless the program speaks the kitty keyboard
 //! protocol), copy, or a page of scrollback. Keys the host binds come
-//! before all of this (`TermHost::grid_keeps`): Tern's keymap sends macOS
+//! before all of this (`TermPolicy::keeps`): Tern's keymap sends macOS
 //! line editing (⌘⌫ as `^U`) that way, so it holds under the kitty protocol.
 //!
 //! Presses are read as the physical keys held ([`Modifiers::physical`] under
@@ -255,7 +255,7 @@ pub fn press(
 
 /// What `press` does where nothing reads page keys, at a shell prompt (main
 /// screen, no command running) or where the host says
-/// ([`crate::TermHost::grid_pages`]): plain `PageUp` and `PageDown` page the
+/// ([`crate::TermPolicy::pages`]): plain `PageUp` and `PageDown` page the
 /// scrollback, as in Terminal.app; a running program (a pager, fzf, a REPL)
 /// still gets them elsewhere.
 pub fn page_scrollback(press: Press) -> Press {

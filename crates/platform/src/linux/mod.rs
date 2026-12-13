@@ -63,6 +63,7 @@ mod x11;
 
 use std::{ffi::c_void, num::NonZeroU32, ptr::NonNull, sync::LazyLock};
 
+pub(crate) use host::QueuedCommand;
 pub use host::{Host, Proxy, Window};
 
 use crate::{App, HostError, WindowOptions};

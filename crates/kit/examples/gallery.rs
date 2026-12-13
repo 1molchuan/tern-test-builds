@@ -37,15 +37,16 @@ use std::{
 use stencil_diagram_view::{DiagramFit, DiagramView};
 use stencil_icons::Icon;
 use stencil_kit::{
-	Axis, CheckState, Checkbox, ColorPicker, ColorWell, Combo, Dialog, DialogSize, Menu, MenuItem,
-	NumberField, NumberRange, SearchField, Select, SelectOption, Side, Split, TREE_ROW, TextField,
-	Theme, Tree, TreeItem, TreePane, flatten, form,
+	Axis, CheckState, Checkbox, ColorWell, Combo, Dialog, DialogAction, DialogSize, MenuItemSpec,
+	MenuRow, MenuSpec, NumberField, NumberRange, Popup, PopupAction, PopupPlace, PopupProps,
+	SearchField, Select, SelectOption, Side, Split, TREE_ROW, TextField, Theme, Tree, TreeItem,
+	TreePane, flatten, form, place_at,
 };
 use stencil_markdown_view::MarkdownView;
 use stencil_ui::{
-	Component, HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
-	css::{Length, Property as P},
-	gfx, ui,
+	Document, InputEvent, ItemSelection, Key, Modifiers, NodeId, Tag, gfx,
+	top_layer::{InputTrap, LayerTier},
+	ui,
 };
 
 #[path = "gallery_grid/demo.rs"]
@@ -156,7 +157,7 @@ static CSS_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(css_arg);
 /// Reads `doc`'s compiled style sheets again from [`CSS_DIR`] when given,
 /// each sheet's workspace-relative file looked up from it and its parents,
 /// and prints parse errors and sheets it could not read.
-fn restyle(doc: &mut stencil_ui::Document) {
+fn restyle(doc: &mut Document) {
 	let Some(dir) = &*CSS_DIR else {
 		return;
 	};
@@ -202,29 +203,16 @@ fn css_arg() -> Option<PathBuf> {
 	dir
 }
 
-/// The gallery app.
-struct App {
-	/// Its UI.
-	ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-/// A "Sidebar shapes" window: file name part and the builder filling the body
-/// (and setting the root's shell classes).
-type Shape = (&'static str, fn(&mut Ui<App>));
+/// A "Sidebar shapes" window: file name part and the view filling the body.
+type Shape = (&'static str, fn(&mut Document));
 
 /// Sidebar shapes, one window each: the docked tree (and its pooled, flat-row
 /// form), open and collapsed.
 const SHAPES: &[Shape] = &[
 	("tree", docked_tree),
-	("tree-collapsed", |ui| {
-		docked_tree(ui);
-		collapse(ui);
+	("tree-collapsed", |doc| {
+		docked_tree(doc);
+		doc.add_class(doc.root(), "side-collapsed");
 	}),
 	("tree-pooled", pooled_tree),
 ];
@@ -239,21 +227,19 @@ fn main() {
 	features(&gpu, &mut gfx::Renderer::new(&gpu), &out);
 	grid_demo::run(&gpu, &out);
 	for theme in [Theme::Light, Theme::Dark] {
-		for (name, build, size) in
-			[("controls", controls as fn(&mut App), CONTROLS_SIZE), ("dialog", dialog, CONTROLS_SIZE)]
-		{
+		for (name, build) in [("controls", controls as fn(&mut Document)), ("dialog", dialog)] {
 			let mut renderer = gfx::Renderer::new(&gpu);
-			let mut app = App { ui: Ui::new() };
-			stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-			let errors = app.ui.add_sheet("gallery.css", CONTROLS_CSS);
+			let mut doc = Document::new();
+			stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+			let errors = doc.add_sheet("gallery.css", CONTROLS_CSS);
 			assert!(errors.is_empty(), "{errors:?}");
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
-			app.ui.set_viewport(size.0 as f32, size.1 as f32, SCALE);
+			doc.set_viewport(CONTROLS_SIZE.0 as f32, CONTROLS_SIZE.1 as f32, SCALE);
 			// The palette and glass follow the theme the views open under.
-			theme.apply(&mut app.ui);
-			build(&mut app);
+			theme.apply(&mut doc);
+			build(&mut doc);
 			let path = out.join(format!("kit-gallery-{name}-{}.png", theme.name()));
-			shoot(&mut app, &gpu, &mut renderer, size, theme, 0.0, &path);
+			shoot(&mut doc, &gpu, &mut renderer, CONTROLS_SIZE, theme, 0.0, &path);
 			println!("{name} {}: {}", theme.name(), path.display());
 		}
 	}
@@ -261,17 +247,16 @@ fn main() {
 		// A renderer per document: its glyph atlas is keyed by the document's
 		// glyph source.
 		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut app = App { ui: Ui::new() };
-		let ui = &mut app.ui;
-		stencil_kit::install(ui, &[&stencil_theme_geist::GEIST]);
-		let errors = ui.add_sheet("gallery.css", SHAPE_CSS);
+		let mut doc = Document::new();
+		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+		let errors = doc.add_sheet("gallery.css", SHAPE_CSS);
 		assert!(errors.is_empty(), "{errors:?}");
 		#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
-		ui.set_viewport(SHAPE_SIZE.0 as f32, SHAPE_SIZE.1 as f32, SCALE);
-		build(ui);
+		doc.set_viewport(SHAPE_SIZE.0 as f32, SHAPE_SIZE.1 as f32, SCALE);
+		build(&mut doc);
 		for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
 			let path = out.join(format!("kit-gallery-shape-{name}-{}.png", theme.name()));
-			shoot(&mut app, &gpu, &mut renderer, SHAPE_SIZE, theme, now, &path);
+			shoot(&mut doc, &gpu, &mut renderer, SHAPE_SIZE, theme, now, &path);
 			println!("{name} {}: {}", theme.name(), path.display());
 		}
 	}
@@ -279,56 +264,39 @@ fn main() {
 
 /// The content views: markdown doc and diagram tile previews.
 fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
-	let mut app = App { ui: Ui::new() };
-	let ui = &mut app.ui;
-	stencil_kit::install(ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
-	let errors = ui.add_sheet("gallery.css", TILE_PREVIEW_CSS);
+	let mut doc = markdown_document();
+	let errors = doc.add_sheet("gallery.css", TILE_PREVIEW_CSS);
 	assert!(errors.is_empty(), "{errors:?}");
-	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
-	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
-
 	let doc_src = include_str!("seeds/auth-architecture.md");
 	let tiles =
 		[include_str!("seeds/request-flow.mmd"), include_str!("seeds/session-lifecycle.mmd")];
 
-	let body = ui.body();
-	ui.set_style(body, "margin:0");
-	// The doc XP's surface (`.xp-shell.settled{background:var(--xp-bg)}` over
-	// the page).
-	let surface = ui.create(Tag::Div);
-	ui.set_style(surface, "background:var(--xp-bg);min-height:100vh;padding:1px 0 40px");
-	ui.append(body, surface);
-	let article = ui.create(Tag::Article);
-	ui.add_class(article, "doc");
-	ui.set_style(article, "padding-bottom:24px");
-	ui.append(surface, article);
-	let title = ui.create(Tag::H1);
-	ui.add_class(title, "doc-title");
-	ui.append_text(title, "Auth architecture");
-	ui.append(article, title);
-	let md = MarkdownView::default().source(doc_src).skip_title(true);
-	let md = Component::mount(md, ui, article);
-
-	// Tile previews (`.tl-prev` inside a 200px tile: 186x111.25), as the
-	// page's shelf shows the seeded diagrams (wide flowchart: meet; state
-	// diagram: slice from the top).
-	let row = ui.create(Tag::Div);
-	ui.set_style(row, "display:flex;gap:16px;padding:0 32px;justify-content:center");
-	ui.append(surface, row);
-	for src in tiles {
-		let prev = ui.create(Tag::Div);
-		ui.add_class(prev, "tl-prev");
-		ui.set_style(prev, "flex:none;width:186px;height:111.25px;margin:0");
-		ui.append(row, prev);
-		Component::mount(DiagramView::default().source(src).fit(DiagramFit::Auto), ui, prev);
-	}
+	// The doc XP's surface and the shelf's tile previews: wide flowcharts
+	// meet the box, state diagrams slice from the top.
+	let mut markdown = NodeId::default();
+	ui!(retain &mut doc, doc.body() =>
+		<div style="background:var(--xp-bg);min-height:100vh;padding:1px 0 40px">
+			<article class="doc" style="padding-bottom:24px">
+				<h1 class="doc-title">"Auth architecture"</h1>
+				<MarkdownView ref={&mut markdown} source={doc_src} skip-title/>
+			</article>
+			<div style="display:flex;gap:16px;padding:0 32px;justify-content:center">
+				for src in tiles, key = src {
+					<div class="tl-prev" style="flex:none;width:186px;height:111.25px;margin:0">
+						<DiagramView source={src} fit={DiagramFit::Auto}/>
+					</div>
+				}
+			</div>
+		</div>
+	);
 
 	for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
 		let path = out.join(format!("kit-gallery-{}.png", theme.name()));
-		shoot(&mut app, gpu, renderer, (WIDTH, HEIGHT), theme, now, &path);
-		let ui = &mut app.ui;
-		let root = ui.rect(md.root);
+		shoot(&mut doc, gpu, renderer, (WIDTH, HEIGHT), theme, now, &path);
+		let md = doc
+			.component_state::<MarkdownView>(markdown)
+			.expect("mounted article");
+		let root = doc.rect_now(md.root).raw();
 		println!(
 			"{}: {} (md {:.1}x{:.1} at {:.1},{:.1})",
 			theme.name(),
@@ -339,51 +307,61 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 			root.y
 		);
 		for (id, el) in &md.headings {
-			let r = ui.rect(*el);
+			let r = doc.rect_now(*el).raw();
 			println!("  h-{id}: y {:.1}", r.y);
 		}
 	}
 }
 
+/// A content page using the doc view's fonts and styles.
+fn markdown_document() -> Document {
+	let mut doc = Document::new();
+	stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut doc, stencil_markdown_view::SHEETS);
+	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
+	doc.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
+	doc.set_style(doc.body(), "margin:0");
+	doc
+}
+
 /// The markdown-features page ([`FEATURES_MD`]) in the doc view wrapper, the
 /// viewport fitted to its height.
 fn features(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
-	let mut app = App { ui: Ui::new() };
-	let ui = &mut app.ui;
-	stencil_kit::install(ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
-	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
-	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
-	let body = ui.body();
-	ui.set_style(body, "margin:0");
-	let surface = ui.create(Tag::Div);
-	ui.set_style(surface, "background:var(--xp-bg);min-height:100vh;padding:1px 0 16px");
-	ui.append(body, surface);
-	let article = ui.create(Tag::Article);
-	ui.add_class(article, "doc");
-	ui.set_style(article, "padding-bottom:0");
-	ui.append(surface, article);
-	let title = ui.create(Tag::H1);
-	ui.add_class(title, "doc-title");
-	ui.append_text(title, "Markdown features");
-	ui.append(article, title);
-	Component::mount(MarkdownView::default().source(FEATURES_MD), ui, article);
-	ui.update(0.0);
+	let mut doc = markdown_document();
+	let surface = ui!(retain &mut doc, doc.body() =>
+		<div style="background:var(--xp-bg);min-height:100vh;padding:1px 0 16px">
+			<article class="doc" style="padding-bottom:0">
+				<h1 class="doc-title">"Markdown features"</h1>
+				<MarkdownView source={FEATURES_MD}/>
+			</article>
+		</div>
+	);
+	frame(&mut doc, 0.0);
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "page height")]
-	let height = ui.rect(surface).h.ceil() as u32;
+	let height = doc.rect_now(surface).raw().h.ceil() as u32;
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
-	ui.set_viewport(WIDTH as f32, height as f32, SCALE);
+	doc.set_viewport(WIDTH as f32, height as f32, SCALE);
 	for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
 		let path = out.join(format!("kit-gallery-markdown-{}.png", theme.name()));
-		shoot(&mut app, gpu, renderer, (WIDTH, height), theme, now, &path);
+		shoot(&mut doc, gpu, renderer, (WIDTH, height), theme, now, &path);
 		println!("markdown {}: {}", theme.name(), path.display());
 	}
+}
+
+/// Drives a gallery frame, including node-owned jobs and post-layout effects.
+fn frame(doc: &mut Document, now: f64) {
+	doc.begin_layout_batch();
+	doc.update(now);
+	doc.run_callbacks();
+	doc.finish_layout(|doc| {
+		doc.dispatch_pending();
+	});
 }
 
 /// Applies `theme`, lets any running transitions finish and settles code
 /// highlighting and diagrams, then writes the `size` (CSS px) frame to `path`.
 fn shoot(
-	app: &mut App,
+	doc: &mut Document,
 	gpu: &gfx::Gpu,
 	renderer: &mut gfx::Renderer,
 	size: (u32, u32),
@@ -391,79 +369,57 @@ fn shoot(
 	now: f64,
 	path: &Path,
 ) {
-	restyle(&mut app.ui);
-	theme.apply(&mut app.ui);
-	if stencil_highlight::settle() {
-		app.ui.update(now);
-		stencil_ui::run_callbacks(app);
-	}
-	let ui = &mut app.ui;
-	ui.update(now);
-	ui.update(now + 2_000.0);
-	ui.scene(gpu, renderer);
+	restyle(doc);
+	theme.apply(doc);
+	stencil_highlight::settle();
+	frame(doc, now);
+	frame(doc, now + 2_000.0);
+	doc.scene(gpu, renderer);
 	while stencil_diagram_view::settle_diagrams() {
-		ui.scene(gpu, renderer);
+		doc.drain_work();
+		doc.scene(gpu, renderer);
 	}
-	let scene = ui.scene(gpu, renderer).clone();
-	let canvas = ui.canvas_color();
+	let canvas = doc.canvas_color();
+	let (scene, fonts) = doc.last_frame();
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "scale 2")]
 	let px = |css: u32| (css as f32 * SCALE) as u32;
-	let image =
-		renderer.render_to_image(gpu, &scene, &mut ui.fonts, px(size.0), px(size.1), SCALE, canvas);
+	let image = renderer.render_to_image(gpu, scene, fonts, px(size.0), px(size.1), SCALE, canvas);
 	stencil_image::write_png(path, image.width, image.height, &image.pixels).expect("write png");
 }
 
 /// The `#panel` every shape shares. Returns it.
-fn window(ui: &mut Ui<App>) -> NodeId {
-	let body = ui.body();
-	ui!(ui, body => <main id="panel"></main>).root
+fn window(doc: &mut Document) -> NodeId {
+	doc.add_class(doc.root(), "side-docked");
+	ui!(retain doc, doc.body() => <main id="panel"/>)
 }
 
 /// The stand-in work surface inside the panel: a diff of `NOTES.md`.
-fn stage(ui: &mut Ui<App>, panel: NodeId) {
-	let r = ui!(ui, panel =>
-		<div class="g-stage">
-			<div class="g-head"><i:file/>"NOTES.md"<span class="st">"+4 −0"</span></div>
-			<div ref=lines class="g-body"></div>
-		</div>
-	);
+fn stage(doc: &mut Document, panel: NodeId) {
 	let lines = [
 		"# Notes",
 		"",
 		"- Sidebar shapes land in the kit: list, navigator, docked tree, floating card.",
 		"- Git sidebars adopt the navigator; the rail stays for collapse.",
 	];
-	for (i, text) in lines.into_iter().enumerate() {
-		ui!(ui, r.lines =>
-			<div class="g-line add"><span class="gut">{(i + 1).to_string()}</span>{format!("+ {text}")}</div>
-		);
-	}
-}
-
-/// A git sidebar's hairline branch foot (`main ↑0 ↓0` over `No upstream · 1
-/// commit`).
-fn branch_foot(ui: &mut Ui<App>, parent: NodeId) {
-	ui!(ui, parent =>
-		<div class="g-foot">
-			<div class="r1"><i:branch/>"main"<span class="ab">"↑0 ↓0"</span></div>
-			<div class="r2">"No upstream · 1 commit"</div>
+	ui!(retain doc, panel =>
+		<div class="g-stage">
+			<div class="g-head"><i:file/>"NOTES.md"<span class="st">"+4 −0"</span></div>
+			<div class="g-body">
+				for (i, text) in lines.into_iter().enumerate(), key = i {
+					<div class="g-line add">
+						<span class="gut">{(i + 1).to_string()}</span>{format!("+ {text}")}
+					</div>
+				}
+			</div>
 		</div>
 	);
-}
-
-/// Collapses the sidebar (`html.side-collapsed`).
-fn collapse(ui: &mut Ui<App>) {
-	let root = ui.root();
-	ui.add_class(root, "side-collapsed");
 }
 
 /// Docked tree (`html.side-docked` + [`TreePane`]): a git ref tree
 /// flush inside the panel, with a folder, a closed folder, the checked-out
 /// branch, an attention badge and empty kinds.
-fn docked_tree(ui: &mut Ui<App>) {
-	let root = ui.root();
-	ui.add_class(root, "side-docked");
-	let panel = window(ui);
+fn docked_tree(doc: &mut Document) {
+	let panel = window(doc);
 	let items = vec![
 		TreeItem::new("history", "History")
 			.icon(Icon::History)
@@ -512,31 +468,26 @@ fn docked_tree(ui: &mut Ui<App>) {
 		.label("Repository")
 		.items(items)
 		.selected("changes");
-	let pane = Component::mount(TreePane::default().tree(tree), ui, panel);
-	branch_foot(ui, pane.foot);
-	stage(ui, panel);
+	ui!(retain doc, panel =>
+		<TreePane tree={tree}>
+			<div class="g-foot">
+				<div class="r1"><i:branch/>"main"<span class="ab">"↑0 ↓0"</span></div>
+				<div class="r2">"No upstream · 1 commit"</div>
+			</div>
+		</TreePane>
+	);
+	stage(doc, panel);
 }
 
-/// Virtualized tree (an engine virtual container whose `.tree-row`s
-/// [`FlatRow::sync`] fills): a file tree in the docked pane, each row
-/// drawing its indent guides from `--d`.
-fn pooled_tree(ui: &mut Ui<App>) {
-	let root = ui.root();
-	ui.add_class(root, "side-docked");
-	let panel = window(ui);
-	let r = ui!(ui, panel =>
-		<nav class="tree-pane">
-			<label class="tree-filter"><i:funnel/><input placeholder="Filter files"/></label>
-			<div ref=body class="tree-body"></div>
-		</nav>
-	);
+/// The immutable file hierarchy the flat rows borrow.
+fn files() -> Vec<TreeItem> {
 	let file =
 		|id: &str, icon: Icon| TreeItem::new(id, id.rsplit('/').next().unwrap_or(id)).icon(icon);
 	let dir = |id: &str, open: bool, kids: Vec<TreeItem>| {
 		let icon = if open { Icon::FolderOpen } else { Icon::Folder };
 		file(id, icon).open(open).children(kids)
 	};
-	let items = vec![
+	vec![
 		dir("crates", true, vec![
 			dir("crates/files", true, vec![
 				dir("crates/files/src", true, vec![
@@ -552,27 +503,40 @@ fn pooled_tree(ui: &mut Ui<App>) {
 		dir("docs", true, vec![file("docs/PLAN.md", Icon::Markdown)]),
 		file(".gitignore", Icon::File),
 		file("justfile", Icon::File),
-	];
-	let len = flatten(&items, &|item| item.open).len();
-	let list = ui.create(Tag::Div);
-	ui.set_style(list, "position:relative;flex:none;width:100%");
-	ui.append(r.body, list);
-	ui.set_uniform_items(list, len, TREE_ROW);
-	ui.set_items(list, stencil_ui::Items {
-		mount:   Box::new(move |app: &mut App, i| {
-			let ui = app.ui();
-			let node = ui.create(Tag::Div);
-			ui.add_class(node, "tree-row");
-			ui.style(node).set(P::Height, Length::Px(TREE_ROW));
-			let rows = flatten(&items, &|item| item.open);
-			let row = &rows[i];
-			row.sync(ui, node);
-			ui.toggle_class(node, "on", row.item.id == "crates/files/src/model.rs");
+	]
+}
+
+/// Virtualized tree: a file tree in the docked pane, each row drawing its
+/// indent guides from `--d` as `FlatRow::sync` binds the visible window.
+fn pooled_tree(doc: &mut Document) {
+	static FILES: LazyLock<Vec<TreeItem>> = LazyLock::new(files);
+	let panel = window(doc);
+	let mut list = NodeId::default();
+	ui!(retain doc, panel =>
+		<nav class="tree-pane">
+			<label class="tree-filter"><i:funnel/><input placeholder="Filter files"/></label>
+			<div class="tree-body">
+				<div ref={&mut list} style="position:relative;flex:none;width:100%"/>
+			</div>
+		</nav>
+	);
+	let rows = flatten(&FILES, &|item| item.open);
+	doc.set_uniform_items(list, ItemSelection::Widget, rows.len(), TREE_ROW);
+	doc.on_item_demand(list, move |doc, list| {
+		doc.bind_item_rows(list, |doc, i, _, old| {
+			let node = old.unwrap_or_else(|| {
+				let node = doc.create(Tag::Div);
+				doc.style(node)
+					.set(stencil_ui::css::Property::Height, TREE_ROW);
+				node
+			});
+			let row = rows[i];
+			ui!(patch doc, node => <div class:on={row.item.id == "crates/files/src/model.rs"}/>);
+			row.sync(doc, node);
 			node
-		}),
-		unmount: Box::new(|app: &mut App, _, node| app.ui().remove(node)),
+		});
 	});
-	stage(ui, panel);
+	stage(doc, panel);
 }
 
 /// The form-control pages' viewport (CSS px).
@@ -602,227 +566,178 @@ const CONTROLS_CSS: &str = "
 .gx-side{padding:18px;font-size:13px;color:var(--t3)}
 ";
 
-/// Appends `<div class="…">` to `parent`.
-fn gx_div(ui: &mut Ui<App>, parent: NodeId, class: &str) -> NodeId {
-	let n = ui.create(Tag::Div);
-	for c in class.split_whitespace() {
-		ui.add_class(n, c);
-	}
-	ui.append(parent, n);
-	n
-}
-
-/// Appends a titled demo card to `parent`; returns it.
-fn gx_card(ui: &mut Ui<App>, parent: NodeId, title: &str) -> NodeId {
-	let card = gx_div(ui, parent, "gx-card");
-	let t = ui.create(Tag::H3);
-	ui.add_class(t, "gx-t");
-	ui.append_text(t, title);
-	ui.append(card, t);
-	card
-}
-
-/// Fills a split pane with a centered mono caption.
-fn gx_fill(ui: &mut Ui<App>, pane: NodeId, text: &str) {
-	let f = gx_div(ui, pane, "gx-fill");
-	ui.append_text(f, text);
-}
-
 /// Presses `key` on the focused element.
-fn gx_press(app: &mut App, key: Key) {
+fn gx_press(doc: &mut Document, key: Key) {
 	let event = InputEvent::KeyDown {
 		key,
 		mods: Modifiers::default(),
 		repeat: false,
 		physical: Default::default(),
 	};
-	Ui::handle_input(app, event);
+	doc.handle_input(event);
 }
 
-/// SQLite's column types, as a select's options.
-fn gx_types() -> Vec<SelectOption<&'static str>> {
-	["INTEGER", "TEXT", "BLOB", "REAL", "NUMERIC"]
-		.map(|t| SelectOption::new(t, t))
-		.to_vec()
+/// Select options whose shown labels are also their values.
+fn options<const N: usize>(values: [&str; N]) -> Vec<SelectOption<String>> {
+	values
+		.into_iter()
+		.map(|s| SelectOption::new(s.to_owned(), s))
+		.collect()
 }
 
 /// Form controls: a context menu opened from the keyboard with its Export
 /// submenu open, selects (plain, compact mono, empty) and a combo,
 /// checkboxes (on, off, mixed, disabled), text / invalid / number / search
 /// fields, a row split holding a column split, and color wells.
-fn controls(app: &mut App) {
-	let ui = &mut app.ui;
-	let body = ui.body();
-	ui.set_style(body, "margin:0");
-	let page = gx_div(ui, body, "gx-page");
-	let menu_card = gx_card(ui, page, "Menu");
-	ui.add_class(menu_card, "tall");
-
-	let c = gx_card(ui, page, "Select and combo");
-	let col = gx_div(ui, c, "gx-col");
-	let row = gx_div(ui, col, "gx-row");
+fn controls(doc: &mut Document) {
+	let body = doc.body();
+	doc.set_style(body, "margin:0");
 	let encodings = vec![
-		SelectOption::new("utf8", "UTF-8"),
-		SelectOption::new("utf16", "UTF-16").detail("le"),
-		SelectOption::new("latin1", "Latin-1"),
+		SelectOption::new("utf8".to_owned(), "UTF-8"),
+		SelectOption::new("utf16".to_owned(), "UTF-16").detail("le"),
+		SelectOption::new("latin1".to_owned(), "Latin-1"),
 	];
-	Component::mount(
-		Select::<App, &str>::default()
-			.label("Encoding")
-			.options(encodings)
-			.value("utf8"),
-		ui,
-		row,
+	let types = options(["INTEGER", "TEXT", "BLOB", "REAL", "NUMERIC"]);
+	let suggestions = ["INTEGER", "TEXT", "VARCHAR(255)", "BLOB"].map(String::from);
+	let range = NumberRange { min: 512, max: 65_536, step: 512 };
+	let mut menu_card = NodeId::default();
+	let mut split = NodeId::default();
+	ui!(retain doc, body =>
+		<div class="gx-page">
+			<div class="gx-card tall" ref={&mut menu_card}><h3 class="gx-t">"Menu"</h3></div>
+			<div class="gx-card">
+				<h3 class="gx-t">"Select and combo"</h3>
+				<div class="gx-col">
+					<div class="gx-row">
+						<Select label="Encoding" options={encodings} value={"utf8".into()}/>
+						<Select label="Type" sm mono options={types} value={"INTEGER".into()}/>
+					</div>
+					<Select label="Table" placeholder="Choose a table…" options={options(["users"])}/>
+					<Combo label="Type" mono value="VARCHAR(255)" suggestions={suggestions.into()}/>
+				</div>
+			</div>
+			<div class="gx-card">
+				<h3 class="gx-t">"Checkbox"</h3>
+				<div class="gx-col">
+					<Checkbox label="Not null" checked/>
+					<Checkbox label="Primary key"/>
+					<Checkbox label="Select all columns" state={CheckState::Mixed}/>
+					<Checkbox label="Unique" disabled/>
+				</div>
+			</div>
+			<div class="gx-card">
+				<h3 class="gx-t">"Fields"</h3>
+				<div class="gx-col">
+					<TextField label="Table name" mono value="users"/>
+					<TextField label="Name" clearable invalid value="1st table"/>
+					<NumberField label="Page size" number={4096} unit="bytes" range={range}/>
+					<SearchField placeholder="Find in table" keys="⌘F"/>
+					<SearchField sm value="alice"/>
+				</div>
+			</div>
+			<div class="gx-card">
+				<h3 class="gx-t">"Split"</h3>
+				<div class="gx-split">
+					<Split ref={&mut split}
+						props={Split::default().fraction(0.38).min(60.0, 60.0).label("Resize editor")}/>
+				</div>
+			</div>
+			<div class="gx-card">
+				<h3 class="gx-t">"Color"</h3>
+				<div class="gx-row">
+					<ColorWell label="Text color" value={Some("#3d6fff".into())}/>
+					<ColorWell label="Background" none="Default"/>
+				</div>
+			</div>
+		</div>
 	);
-	Component::mount(
-		Select::<App, &str>::default()
-			.label("Type")
-			.sm(true)
-			.mono(true)
-			.options(gx_types())
-			.value("INTEGER"),
-		ui,
-		row,
+	let split = Split::handle(doc, split).expect("editor panes");
+	ui!(retain doc, split.first => <div class="gx-fill">"tables"</div>);
+	let inner = ui!(retain doc, split.second =>
+		<Split props={Split::default().axis(Axis::Column).fraction(0.62)
+			.min(40.0, 32.0).label("Resize results")}/>
 	);
-	Component::mount(
-		Select::<App, &str>::default()
-			.label("Table")
-			.placeholder("Choose a table…")
-			.option("users", "users"),
-		ui,
-		col,
-	);
-	let combo = Combo::<App>::default()
-		.label("Type")
-		.mono(true)
-		.value("VARCHAR(255)")
-		.suggestions(
-			["INTEGER", "TEXT", "VARCHAR(255)", "BLOB"]
-				.map(String::from)
-				.to_vec(),
-		);
-	Component::mount(combo, ui, col);
+	let inner = Split::handle(doc, inner).expect("result panes");
+	ui!(retain doc, inner.first => <div class="gx-fill">"results"</div>);
+	ui!(retain doc, inner.second => <div class="gx-fill">"messages"</div>);
+	doc.after_layout(menu_card, move |doc| menu(doc, menu_card));
+}
 
-	let c = gx_card(ui, page, "Checkbox");
-	let col = gx_div(ui, c, "gx-col");
-	Component::mount(Checkbox::<App>::default().label("Not null").checked(true), ui, col);
-	Component::mount(Checkbox::<App>::default().label("Primary key"), ui, col);
-	Component::mount(
-		Checkbox::<App>::default()
-			.label("Select all columns")
-			.state(CheckState::Mixed),
-		ui,
-		col,
+/// The context menu over its card, opened from the keyboard down to Export
+/// and into its submenu.
+fn menu(doc: &mut Document, card: NodeId) {
+	let r = doc.rect_now(card).raw();
+	let row = |key: &str, label: &str| MenuRow {
+		key: key.into(),
+		label: label.into(),
+		..MenuRow::default()
+	};
+	// Popup adopts the contents of each leading slot into the corresponding row.
+	let mut lead = |icon| {
+		let slot = doc.create(Tag::Span);
+		doc.append(card, slot);
+		ui!(retain doc, slot => <i:{icon}/>);
+		Some(slot)
+	};
+	let spec = MenuSpec {
+		items: vec![
+			MenuItemSpec::Section { label: "Table users".into() },
+			MenuItemSpec::Row(MenuRow {
+				lead: lead(Icon::Grid),
+				keys: Some("⌘1".into()),
+				..row("browse", "Browse table")
+			}),
+			MenuItemSpec::Row(MenuRow {
+				lead: lead(Icon::Copy),
+				..row("copy", "Copy create statement")
+			}),
+			MenuItemSpec::Row(MenuRow { checked: Some(true), ..row("ids", "Show row ids") }),
+			MenuItemSpec::Row(MenuRow { checked: Some(false), ..row("wrap", "Wrap long values") }),
+			MenuItemSpec::Separator,
+			MenuItemSpec::Submenu {
+				row:   MenuRow { lead: lead(Icon::Download), ..row("export", "Export") },
+				items: vec![
+					MenuItemSpec::Row(MenuRow { keys: Some("⌘⇧E".into()), ..row("csv", "CSV…") }),
+					MenuItemSpec::Row(row("json", "JSON…")),
+					MenuItemSpec::Row(MenuRow { disabled: true, ..row("sql", "SQL dump…") }),
+				],
+			},
+			MenuItemSpec::Row(MenuRow {
+				lead: lead(Icon::Pen),
+				disabled: true,
+				..row("modify", "Modify table…")
+			}),
+			MenuItemSpec::Separator,
+			MenuItemSpec::Row(MenuRow {
+				lead: lead(Icon::Trash),
+				danger: true,
+				..row("delete", "Delete table…")
+			}),
+		],
+		select: Some(0),
+		..MenuSpec::default()
+	};
+	let place = PopupPlace {
+		owner:   card,
+		home:    card,
+		tier:    LayerTier::Menu,
+		trap:    InputTrap::None,
+		place:   None,
+		invoker: None,
+		confine: None,
+	};
+	let popup = ui!(retain doc, card =>
+		<Popup props={PopupProps { place, spec }} on:action={move |doc, _, action| {
+			let PopupAction::Menu(choice) = action else { return false };
+			if !choice.is_empty() {
+				ui!(retain doc, card => <span>{choice.as_str()}</span>);
+			}
+			true
+		}}/>
 	);
-	Component::mount(Checkbox::<App>::default().label("Unique").disabled(true), ui, col);
-
-	let c = gx_card(ui, page, "Fields");
-	let col = gx_div(ui, c, "gx-col");
-	Component::mount(
-		TextField::<App>::default()
-			.label("Table name")
-			.mono(true)
-			.value("users"),
-		ui,
-		col,
-	);
-	Component::mount(
-		TextField::<App>::default()
-			.label("Name")
-			.clearable(true)
-			.invalid(true)
-			.value("1st table"),
-		ui,
-		col,
-	);
-	Component::mount(
-		NumberField::<App>::default()
-			.label("Page size")
-			.number(4096)
-			.unit("bytes")
-			.range(NumberRange { min: 512, max: 65_536, step: 512 }),
-		ui,
-		col,
-	);
-	Component::mount(
-		SearchField::<App>::default()
-			.placeholder("Find in table")
-			.keys("⌘F"),
-		ui,
-		col,
-	);
-	Component::mount(SearchField::<App>::default().sm(true).value("alice"), ui, col);
-
-	let c = gx_card(ui, page, "Split");
-	let holder = gx_div(ui, c, "gx-split");
-	let split = Component::mount(
-		Split::<App>::default()
-			.fraction(0.38)
-			.min(60.0, 60.0)
-			.label("Resize editor"),
-		ui,
-		holder,
-	);
-	gx_fill(ui, split.first, "tables");
-	let inner = Component::mount(
-		Split::<App>::default()
-			.axis(Axis::Column)
-			.fraction(0.62)
-			.min(40.0, 32.0)
-			.label("Resize results"),
-		ui,
-		split.second,
-	);
-	gx_fill(ui, inner.first, "results");
-	gx_fill(ui, inner.second, "messages");
-
-	let c = gx_card(ui, page, "Color");
-	let row = gx_div(ui, c, "gx-row");
-	Component::mount(
-		ColorWell::<App>::default()
-			.label("Text color")
-			.value(Some("#3d6fff".into())),
-		ui,
-		row,
-	);
-	Component::mount(
-		ColorWell::<App>::default()
-			.label("Background")
-			.none("Default"),
-		ui,
-		row,
-	);
-
-	// The menu, opened from the keyboard over its card: down to Export and
-	// into its submenu.
-	ui.update(0.0);
-	let r = ui.rect(menu_card);
-	let menu = Menu::<App>::default()
-		.item(MenuItem::section("Table users"))
-		.item(MenuItem::new("Browse table").lead(Icon::Grid).keys("⌘1"))
-		.item(MenuItem::new("Copy create statement").lead(Icon::Copy))
-		.item(MenuItem::new("Show row ids").checked(true))
-		.item(MenuItem::new("Wrap long values").checked(false))
-		.item(MenuItem::separator())
-		.item(
-			MenuItem::submenu("Export", vec![
-				MenuItem::new("CSV…").keys("⌘⇧E"),
-				MenuItem::new("JSON…"),
-				MenuItem::new("SQL dump…").disabled(true),
-			])
-			.lead(Icon::Download),
-		)
-		.item(
-			MenuItem::new("Modify table…")
-				.lead(Icon::Pen)
-				.disabled(true),
-		)
-		.item(MenuItem::separator())
-		.item(MenuItem::new("Delete table…").lead(Icon::Trash).danger())
-		.select(0);
-	menu.open(ui, r.x + 18.0, r.y + 40.0);
+	place_at(doc, popup, r.x + 18.0, r.y + 40.0);
 	for key in [Key::Down, Key::Down, Key::Down, Key::Down, Key::Right] {
-		gx_press(app, key);
+		gx_press(doc, key);
 	}
 }
 
@@ -831,104 +746,120 @@ fn controls(app: &mut App) {
 /// a two-column section with an inline error and a color well whose picker
 /// is open; help text, an error banner and the footer (Show SQL lead,
 /// Cancel, Save ⌘⏎).
-fn dialog(app: &mut App) {
-	let ui = &mut app.ui;
-	let body = ui.body();
-	ui.set_style(body, "margin:0");
-	let win = gx_div(ui, body, "gx-win");
-	let split = Component::mount(
-		Split::<App>::default()
-			.fraction(0.76)
-			.min(420.0, 160.0)
-			.label("Resize sidebar"),
-		ui,
-		win,
+fn dialog(doc: &mut Document) {
+	let body = doc.body();
+	doc.set_style(body, "margin:0");
+	let mut split = NodeId::default();
+	ui!(retain doc, body =>
+		<div class="gx-win">
+			<Split ref={&mut split}
+				props={Split::default().fraction(0.76).min(420.0, 160.0).label("Resize sidebar")}/>
+		</div>
 	);
-	let lines = gx_div(ui, split.first, "gx-lines");
-	for w in [62_u8, 88, 74, 91, 55, 80, 67, 85, 72, 60, 90, 77, 58, 83, 70, 64, 92, 75, 81, 69] {
-		let l = gx_div(ui, lines, "gx-line");
-		ui.style(l).set(P::Width, Length::Percent(f32::from(w)));
-	}
-	let side = gx_div(ui, split.second, "gx-side");
-	ui.append_text(side, "Schema");
-	ui.update(0.0);
+	let split = Split::handle(doc, split).expect("window panes");
+	let widths = [62, 88, 74, 91, 55, 80, 67, 85, 72, 60, 90, 77, 58, 83, 70, 64, 92, 75, 81, 69];
+	ui!(retain doc, split.first =>
+		<div class="gx-lines">
+			for (i, width) in widths.into_iter().enumerate(), key = i {
+				<div class="gx-line" style={format!("width:{width}%")}/>
+			}
+		</div>
+	);
+	ui!(retain doc, split.second => <div class="gx-side">"Schema"</div>);
+	doc.after_layout(split.first, move |doc| edit_table(doc, split.first));
+}
+
+/// Opens the table form over the editor pane, not the sidebar.
+fn edit_table(doc: &mut Document, pane: NodeId) {
 	let tabs = [("fields", "Fields"), ("constraints", "Constraints"), ("sql", "SQL")]
+		.into_iter()
 		.map(|(v, l)| (v.to_owned(), l.to_owned()))
-		.to_vec();
-	let dlg = Dialog::<App>::new("Edit table")
+		.collect();
+	let props = Dialog::new("Edit table")
 		.subtitle("main.users · 4 columns")
 		.icon(Icon::Database)
 		.size(DialogSize::Md)
-		.tabs(tabs, "fields", |_: &mut App, _| {})
-		.primary("Save", |_: &mut App| {})
-		.button("Show SQL", Side::Lead, |_: &mut App| {})
-		.open(ui, split.first);
+		.tabs_action(tabs, "fields")
+		.primary_action("Save")
+		.button_action("Show SQL", Side::Lead);
+	let layer = ui!(retain doc, pane => <Dialog props={props}/>);
+	let dlg = doc
+		.component_state::<Dialog>(layer)
+		.expect("open dialog")
+		.handle;
 
-	let rows = form::section(ui, dlg.body, None);
-	let name = form::row(ui, rows, "Table name");
-	Component::mount(TextField::<App>::default().mono(true).value("users"), ui, name.control);
-	let schema = form::row(ui, rows, "Schema");
-	Component::mount(
-		Select::<App, &str>::default()
-			.option("main", "main")
-			.option("temp", "temp")
-			.value("main"),
-		ui,
-		schema.control,
+	let rows = form::section(doc, dlg.body, None);
+	let name = form::row(doc, rows, "Table name");
+	let table = ui!(retain doc, name.control => <TextField mono value="users"/>);
+	let schema = form::row(doc, rows, "Schema");
+	let database = ui!(retain doc, schema.control =>
+		<Select options={options(["main", "temp"])} value={"main".into()}/>
 	);
-	let opts = form::bare(ui, rows);
-	Component::mount(Checkbox::<App>::default().label("Without rowid"), ui, opts.control);
-	Component::mount(Checkbox::<App>::default().label("Strict").checked(true), ui, opts.control);
+	let opts = form::bare(doc, rows);
+	ui!(retain doc, opts.control => <Checkbox label="Without rowid"/>);
+	ui!(retain doc, opts.control => <Checkbox label="Strict" checked/>);
 
-	let section = form::section(ui, dlg.body, Some("Column"));
-	let [left, right] = form::columns(ui, section);
-	let col = form::row(ui, left, "Name");
-	Component::mount(TextField::<App>::default().mono(true).value("email"), ui, col.control);
-	col.set_error(ui, Some("A column named email already exists"));
-	let ty = form::row(ui, left, "Type");
-	Component::mount(
-		Combo::<App>::default()
-			.mono(true)
-			.value("TEXT")
-			.suggestions(["INTEGER", "TEXT", "BLOB"].map(String::from).to_vec()),
-		ui,
-		ty.control,
+	let section = form::section(doc, dlg.body, Some("Column"));
+	let [left, right] = form::columns(doc, section);
+	let col = form::row(doc, left, "Name");
+	ui!(retain doc, col.control => <TextField mono value="email"/>);
+	col.set_error(doc, Some("A column named email already exists"));
+	let ty = form::row(doc, left, "Type");
+	ui!(retain doc, ty.control =>
+		<Combo mono value="TEXT" suggestions={["INTEGER", "TEXT", "BLOB"].map(String::from).into()}/>
 	);
-	let def = form::row(ui, right, "Default");
-	Component::mount(TextField::<App>::default().mono(true).placeholder("NULL"), ui, def.control);
-	let collation = form::row(ui, right, "Collation");
-	Component::mount(
-		Select::<App, &str>::default()
-			.mono(true)
-			.options(
-				["BINARY", "NOCASE", "RTRIM"]
-					.map(|c| SelectOption::new(c, c))
-					.to_vec(),
-			)
-			.value("NOCASE"),
-		ui,
-		collation.control,
+	let def = form::row(doc, right, "Default");
+	ui!(retain doc, def.control => <TextField mono placeholder="NULL"/>);
+	let collation = form::row(doc, right, "Collation");
+	ui!(retain doc, collation.control =>
+		<Select mono options={options(["BINARY", "NOCASE", "RTRIM"])} value={"NOCASE".into()}/>
 	);
-	let color = form::row(ui, left, "Color");
-	let well = Component::mount(
-		ColorWell::<App>::default()
-			.label("Color")
-			.value(Some("#2fae74".into())),
-		ui,
-		color.control,
+	let color = form::row(doc, left, "Color");
+	let well = ui!(retain doc, color.control =>
+		<ColorWell label="Color" value={Some("#2fae74".into())} none="Default"
+			recent={["#e5484d", "#2fae74", "#6e56cf"].map(String::from).into()}/>
 	);
-	form::help(
-		ui,
+	let help = form::help(
+		doc,
 		dlg.body,
 		"Saving rebuilds the table in one transaction; nothing changes until then.",
 	);
-	dlg.set_error(ui, Some("near \"FORM\": syntax error"));
-	dlg.focus_first(ui);
-	ui.update(0.0);
-	let anchor = stencil_ui::Handle::root(&well);
-	ColorPicker::<App>::default()
-		.value(Some("#2fae74".into()))
-		.none("Default")
-		.recent(["#e5484d", "#2fae74", "#6e56cf"].map(String::from).to_vec())
-		.open_below(ui, anchor);
+	dlg.set_error(doc, Some("near \"FORM\": syntax error"));
+	let fields = doc.parent(rows).expect("table section");
+	let column = doc.parent(section).expect("column section");
+	doc.on_action::<DialogAction>(layer, move |doc, action| {
+		let tab = match action {
+			DialogAction::Tab(value) => value.as_str(),
+			DialogAction::Extra(_) => {
+				dlg.tabs.expect("header tabs").set_value(doc, "sql");
+				"sql"
+			},
+			DialogAction::Primary => {
+				dlg.shake(doc);
+				return true;
+			},
+			DialogAction::Close => return false,
+		};
+		let sql = tab == "sql";
+		doc.set_attr(fields, "hidden", sql);
+		doc.set_attr(column, "hidden", tab != "fields");
+		doc.set_attr(help, "hidden", sql);
+		let preview = sql.then(|| {
+			let schema = Select::current(doc, database).expect("selected schema");
+			let name = doc
+				.component_state::<TextField>(table)
+				.expect("table name")
+				.field()
+				.value(doc);
+			format!("INSERT INTO new_users SELECT * FORM {schema}.\"{}\";", name.replace('"', "\"\""))
+		});
+		ui!(retain doc, dlg.body => <pre class="mono" hidden={!sql}>{preview}</pre>);
+		true
+	});
+	dlg.focus_first(doc);
+	// Use the well's own picker so a choice updates the swatch and recent
+	// colors.
+	doc.after_layout(well, move |doc| {
+		doc.click(well);
+	});
 }

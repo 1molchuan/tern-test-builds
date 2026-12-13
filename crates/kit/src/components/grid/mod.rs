@@ -2,20 +2,29 @@
 //! model ([`GridModel`]), for result sets of any size (1M rows × 200
 //! columns scroll at the cost of what is on screen).
 //!
-//! The app owns a [`Grid`] and implements [`GridHost`], which lends the grid,
-//! its model and the UI to the grid's event handlers and receives
-//! [`GridEvent`]s (header clicks to sort, commits, context menus, drops,
-//! resizes). Configuration setters mark the grid dirty; [`Grid::refresh`]
-//! applies them and re-reads the model, [`Grid::sync`] follows scrolling and
-//! resizes cheaply.
+//! [`GridHandle::mount`] puts a grid in the document: its [`Grid`] state
+//! (selection, the inline editor, pointer gestures, pools) lives on its root
+//! node, and its handlers read the app's data through the [`GridSource`] it
+//! was given, so every decision an event needs (what a key edits, whether a
+//! drop is taken, what a newly mounted row shows) is made at once, in event
+//! order. The app reaches the grid only through its [`GridHandle`]
+//! ([`GridHandle::with`] lends grid, document and model together) and
+//! receives [`GridEvent`]s as typed actions from the root
+//! ([`stencil_ui::Document::on_action`]): header clicks to sort, commits,
+//! context menus, drops, resizes, the rows to load. Configuration setters
+//! mark the grid dirty; [`Grid::refresh`] applies them and re-reads the
+//! model, [`Grid::sync`] follows scrolling and resizes cheaply.
 //!
 //! **Model.** Counts, header cells ([`Header`]: text, sort direction and
 //! ordinal, underline/italic emphasis, title) and body cells ([`Cell`]:
 //! display text the app already truncated, a [`CellKind`] class, an
 //! optional [`CellStyle`] override, thumbnail and title). Rows the model
 //! has not loaded answer [`Cell::loading`] (a skeleton bar);
-//! [`GridModel::need`] tells it which rows are mounted, so it can load
-//! pages lazily and call [`Grid::refresh_rows`] when they arrive.
+//! [`GridEvent::Need`] tells the app which rows are mounted, so it can load
+//! pages lazily and call [`Grid::refresh_rows`] when they arrive;
+//! [`GridEvent::Shown`] names the cells only a horizontal change painted.
+//! A source that cannot read (its data away) leaves the grid as it is; the
+//! first read after it comes back asks the engine for the rows again.
 //!
 //! **Layout.** One scroller. A sticky header (labels, plus an optional
 //! extra row of per-column app slots such as filter inputs) and, in every
@@ -25,7 +34,9 @@
 //! virtual container (`div.gr-rows`, uniform `stride` px items): the
 //! engine picks the rows in view and mounts or releases them through the
 //! grid, each row holding a ring of cells over the shown columns in view
-//! (`p mod Q`) rewritten only when what they show changes. Past
+//! (`p mod Q`) rewritten only when what they show changes. A far jump
+//! binds a band of rows per refresh ([`stencil_ui::Document::item_bind_band`]),
+//! the rowgroup `aria-busy` until the view is whole. Past
 //! [`stencil_ui::MAX_EXTENT`] px of rows the engine maps the scroll range
 //! ([`geom::Rows`] mirrors it for hits and reveals). Under a CSS `zoom`
 //! the grid's px
@@ -83,10 +94,34 @@ pub mod table;
 mod tests;
 mod view;
 
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc};
 
 use stencil_math::Vec2;
-use stencil_ui::{DragData, HasUi, ImageKey, Modifiers, NodeId, Ui, color::Rgba};
+use stencil_ui::{
+	Document, DragData, ImageKey, Modifiers, NodeId, RetainedComponent, Sheet, color::Rgba, sheet,
+};
+
+/// The `data-component` identity of a [`Grid`].
+pub const GRID_HOST: &str = "grid";
+
+/// The [`Grid`] component sheet (`:host`, `:host::part(...)`).
+pub const GRID_SHEET: Sheet = sheet!("kit-grid.css", "../../../styles/kit-grid.css");
+
+impl RetainedComponent for Grid {
+	type Action = GridEvent;
+	type Props<'a> = GridSource;
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((GRID_HOST, &GRID_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, source: GridSource) -> (NodeId, ()) {
+		(GridHandle::mount(doc, parent, source).root(), ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, _: &mut (), source: GridSource) {
+		GridHandle::from_root(root).set_source(doc, source);
+	}
+}
 
 use self::view::{Editor, HeadSlot, RowSlot};
 pub use self::{
@@ -299,8 +334,8 @@ pub enum EditMode {
 	Custom,
 }
 
-/// The data a grid shows, implemented by the app over its state (borrowed
-/// for the duration of one call; see [`GridHost::with_grid`]).
+/// The data a grid shows, implemented by the app over its state (lent for
+/// the duration of one call by the grid's [`GridSource`]).
 pub trait GridModel {
 	/// Row count.
 	fn rows(&self) -> usize;
@@ -310,12 +345,6 @@ pub trait GridModel {
 	fn header(&self, col: usize) -> Header<'_>;
 	/// Body cell (`row`, `col`); [`Cell::loading`] while not loaded.
 	fn cell(&self, row: usize, col: usize) -> Cell<'_>;
-	/// The rows the view wants mounted (the view plus overscan), on every
-	/// refresh and whenever they change: start loading only what is missing
-	/// (a page that arrives calls [`Grid::refresh_rows`], which asks again).
-	fn need(&mut self, rows: Range<usize>) {
-		let _ = rows;
-	}
 	/// How cell (`row`, `col`) edits.
 	fn edit_mode(&self, row: usize, col: usize) -> EditMode {
 		let _ = (row, col);
@@ -333,28 +362,200 @@ pub trait GridModel {
 	}
 }
 
-/// What one grid event handler needs at once.
-pub struct GridCtx<'a, A: 'static> {
-	/// The UI.
-	pub ui:    &'a mut Ui<A>,
-	/// The grid.
-	pub grid:  &'a mut Grid,
-	/// Its data.
-	pub model: &'a mut dyn GridModel,
+/// Where a mounted grid reads its data: the app's canonical rows and the
+/// inputs of how they look, shared with the grid rather than copied. The
+/// grid asks for the model on every event and row mount, so what it answers
+/// is always current.
+pub trait GridData {
+	/// Lends the current model to `f` for one call and returns true; false
+	/// when the data is disconnected (gone, or being changed by the app),
+	/// in which case the grid does nothing and keeps what it shows.
+	fn with_model(&self, f: &mut dyn FnMut(&dyn GridModel)) -> bool;
 }
 
-/// The app side of every mounted [`Grid`] (an app implements it once and
-/// routes by key). Its rows mount and release through it as the engine
-/// settles the grid's row container ([`stencil_ui::settle_items`]).
-///
-/// Keys are 128 bits so a host can pack a whole 64-bit id (a block, a
-/// document) beside its own routing.
-pub trait GridHost: HasUi + Sized + 'static {
-	/// Calls `f` with grid `key`'s parts; does nothing when it is gone.
-	/// The model is typically a stack adapter borrowing app state.
-	fn with_grid(&mut self, key: u128, f: &mut dyn FnMut(GridCtx<'_, Self>));
-	/// Grid `key` reports user input the app decides about.
-	fn grid_event(&mut self, key: u128, event: GridEvent);
+/// A model owned by one shared cell is its own source.
+impl<M: GridModel> GridData for RefCell<M> {
+	fn with_model(&self, f: &mut dyn FnMut(&dyn GridModel)) -> bool {
+		let Ok(model) = self.try_borrow() else {
+			return false;
+		};
+		f(&*model);
+		true
+	}
+}
+
+/// A grid's data source ([`GridData`]).
+pub type GridSource = Rc<dyn GridData>;
+
+/// What a grid's root node holds: its state and where its data comes from.
+pub(super) struct GridNode {
+	/// The grid.
+	pub(super) grid:   Grid,
+	/// Its data.
+	pub(super) source: GridSource,
+	/// The source refused a read since: rows the engine wanted meanwhile
+	/// went unbound, so its demand is asked again once it reads.
+	pub(super) stale:  bool,
+}
+
+/// Marks a row demand the engine asked for while the grid was busy (lent
+/// to a handler or the app): the grid binds its rows when it is returned.
+pub(super) struct DeferredRows;
+
+/// A mounted grid: the one way the app reaches its state. A `Copy` of its
+/// root; every call does nothing (or answers `None`) once the root is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GridHandle {
+	root: NodeId,
+}
+
+impl GridHandle {
+	/// Mounts an empty grid under `parent` reading `source`. Call
+	/// [`Grid::refresh`] next (through [`GridHandle::with`] or
+	/// [`GridHandle::refresh`]); its events come as [`GridEvent`] actions
+	/// from [`GridHandle::root`].
+	pub fn mount(doc: &mut Document, parent: NodeId, source: GridSource) -> Self {
+		let grid = Grid::mount(doc, parent);
+		let root = grid.root;
+		doc.set_state(root, GridNode { grid, source, stale: false });
+		doc.attach_component::<Grid>(root, ());
+		Self { root }
+	}
+
+	/// Wraps an already-mounted grid root (`div.gr`).
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `div.gr`: give it a size (it fills its box: `position:relative`).
+	/// Receive its [`GridEvent`]s here.
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// The grid's state (selection, widths, the editor), when mounted and
+	/// not lent out.
+	pub fn get(self, doc: &Document) -> Option<&Grid> {
+		doc.state::<GridNode>(self.root).map(|n| &n.grid)
+	}
+
+	/// The grid's state, mutably, for configuration that needs neither the
+	/// document nor the model (widths, hidden and frozen columns, policy);
+	/// [`Grid::refresh`] applies it.
+	pub fn get_mut(self, doc: &mut Document) -> Option<&mut Grid> {
+		doc.state_mut::<GridNode>(self.root).map(|n| &mut n.grid)
+	}
+
+	/// Reads `source` from now on (a different result set, a reopened
+	/// table). Call [`Grid::refresh`] after.
+	pub fn set_source(self, doc: &mut Document, source: GridSource) {
+		let Some(node) = doc.state_mut::<GridNode>(self.root) else {
+			return;
+		};
+		node.source = source;
+		node.stale = false;
+		let items = node.grid.items;
+		// The new data's rows are asked for on the next flush.
+		doc.refresh_item_demand(items);
+	}
+
+	/// Calls `f` with the grid, the document and the current model; `None`
+	/// when the grid is gone or its source is disconnected. What the app
+	/// calls reports nothing ([`GridEvent`]s are user input), except the
+	/// rows to load ([`GridEvent::Need`]).
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Grid, &mut Document, &dyn GridModel) -> R,
+	) -> Option<R> {
+		let mut out = None;
+		lend(doc, self.root, |grid, doc, model| out = Some(f(grid, doc, model)));
+		out
+	}
+
+	/// [`GridHandle::with`] over `model`, which the app lends itself because
+	/// it holds the source's data at the moment (it must answer as the
+	/// source would). `None` when the grid is gone.
+	pub fn with_model<R>(
+		self,
+		doc: &mut Document,
+		model: &dyn GridModel,
+		f: impl FnOnce(&mut Grid, &mut Document, &dyn GridModel) -> R,
+	) -> Option<R> {
+		let mut node = doc.take_state::<GridNode>(self.root)?;
+		let out = f(&mut node.grid, doc, model);
+		if doc.take_state::<DeferredRows>(self.root).is_some() {
+			node.grid.render_rows(doc, model);
+		}
+		if std::mem::take(&mut node.stale) {
+			// The data is back ([`lend`]).
+			doc.refresh_item_demand(node.grid.items);
+		}
+		doc.set_state(self.root, node);
+		Some(out)
+	}
+
+	/// Re-reads the model; see [`Grid::refresh`]. Whether the column count
+	/// changed.
+	pub fn refresh(self, doc: &mut Document) -> bool {
+		self
+			.with(doc, |grid, doc, model| grid.refresh(doc, model))
+			.unwrap_or(false)
+	}
+
+	/// Re-reads the rows in `rows`; see [`Grid::refresh_rows`].
+	pub fn refresh_rows(self, doc: &mut Document, rows: &[Range<usize>]) -> bool {
+		self
+			.with(doc, |grid, doc, model| grid.refresh_rows(doc, model, rows))
+			.unwrap_or(false)
+	}
+
+	/// Follows scrolling and resizes; see [`Grid::sync`].
+	pub fn sync(self, doc: &mut Document) {
+		self.with(doc, |grid, doc, model| grid.sync(doc, model));
+	}
+
+	/// Focuses the grid (its keys work then).
+	pub fn focus(self, doc: &mut Document) {
+		if doc.contains(self.root) {
+			doc.focus(self.root);
+		}
+	}
+}
+
+/// Lends grid `root`'s state, the document and its model to `f`, then
+/// binds the rows the engine asked for meanwhile and gives the state back.
+/// False when the grid is gone or its source disconnected (`f` did not
+/// run).
+pub(super) fn lend(
+	doc: &mut Document,
+	root: NodeId,
+	f: impl FnOnce(&mut Grid, &mut Document, &dyn GridModel),
+) -> bool {
+	let Some(mut node) = doc.take_state::<GridNode>(root) else {
+		return false;
+	};
+	let source = Rc::clone(&node.source);
+	let mut f = Some(f);
+	let ran = source.with_model(&mut |model| {
+		if let Some(f) = f.take() {
+			f(&mut node.grid, doc, model);
+			if doc.take_state::<DeferredRows>(root).is_some() {
+				node.grid.render_rows(doc, model);
+			}
+			if std::mem::take(&mut node.stale) {
+				// Reconnected: what the engine wanted while the source was
+				// away is asked again on the next flush, not left to an
+				// unrelated layout.
+				doc.refresh_item_demand(node.grid.items);
+			}
+		}
+	});
+	if !ran {
+		node.stale = true;
+	}
+	doc.set_state(root, node);
+	ran
 }
 
 /// What a secondary click hit.
@@ -370,10 +571,27 @@ pub enum MenuTarget {
 	Corner,
 }
 
-/// User input a grid reports to its host ([`GridHost::grid_event`]).
-/// Methods the app calls itself report nothing.
+/// What a grid reports to the app: typed actions emitted from its root
+/// ([`GridHandle::root`]; receive them with
+/// [`stencil_ui::Document::on_action`]), delivered in event order right after
+/// the handler that caused them. Methods the app calls itself report nothing
+/// but [`GridEvent::Need`] and [`GridEvent::Shown`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum GridEvent {
+	/// The rows the view wants mounted (the view plus overscan), on every
+	/// refresh and whenever they change: start loading only what is missing
+	/// (a page that arrives calls [`Grid::refresh_rows`], which asks again).
+	Need(Range<usize>),
+	/// A horizontal change (a scroll, a column shown or resized) painted
+	/// the cells of model columns `cols` anew in mounted rows `rows`, with
+	/// no row loaded or damaged: what reading them asked of the app
+	/// (conditions to decide) concerns only those cells.
+	Shown {
+		/// The rows painted.
+		rows: Range<usize>,
+		/// The model columns painted.
+		cols: Range<usize>,
+	},
 	/// A header was clicked (not resized): sort, or select the
 	/// column through [`Grid::select_columns`].
 	HeaderClick {
@@ -510,11 +728,9 @@ enum Drag {
 	},
 }
 
-/// A data grid's state, DOM and pools. Owned by the app; see the module
-/// docs.
+/// A data grid's state, DOM and pools. Owned by its root node and reached
+/// through its [`GridHandle`]; see the module docs.
 pub struct Grid {
-	/// The host's key for this grid.
-	key:         u128,
 	/// `div.gr` (focusable, `role=grid`).
 	root:        NodeId,
 	/// The scroll container.
@@ -597,7 +813,7 @@ pub struct Grid {
 	resized:     bool,
 	/// Cell a drag hovers.
 	drop:        Option<Pos>,
-	/// Events for the host.
+	/// Events for the app, emitted when the handler that queued them ends.
 	outbox:      Vec<GridEvent>,
 	/// Double-click reports [`GridEvent::Activated`] instead of editing.
 	activate:    bool,
@@ -606,11 +822,6 @@ pub struct Grid {
 }
 
 impl Grid {
-	/// The host's key.
-	pub const fn key(&self) -> u128 {
-		self.key
-	}
-
 	/// `div.gr`: give it a size (it fills its box: `position:relative`).
 	pub const fn root(&self) -> NodeId {
 		self.root
@@ -622,8 +833,8 @@ impl Grid {
 	}
 
 	/// Focuses the grid (its keys work then).
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(self.root);
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(self.root);
 	}
 
 	/// Row pitch in CSS px.
@@ -642,9 +853,9 @@ impl Grid {
 	}
 
 	/// Wraps cell text onto several lines, top-aligned (for taller rows).
-	pub fn set_wrap<A: 'static>(&mut self, ui: &mut Ui<A>, wrap: bool) {
+	pub fn set_wrap(&mut self, doc: &mut Document, wrap: bool) {
 		self.wrap = wrap;
-		ui.toggle_class(self.root, "wrap", wrap);
+		doc.toggle_class(self.root, "wrap", wrap);
 	}
 
 	/// Makes a double-click on a cell report [`GridEvent::Activated`]

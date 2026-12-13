@@ -18,7 +18,7 @@
 
 use stencil_editor::{Bar, FileView};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, NodeId, PointerButton, ui};
+use stencil_ui::{Document, NodeId, PointerButton, RetainedComponent, Tag, ui};
 
 use super::{Open, Where, open_from};
 use crate::{
@@ -49,14 +49,11 @@ pub struct Return {
 /// What a page's Back runs once the page went.
 pub type Restore = Box<dyn FnOnce(&mut Tern)>;
 
-/// The pages' ways back, by page block, and the top bar's editing tools (a
-/// field of the window's files).
+/// The pages' ways back, by page block (a field of the window's files).
 #[derive(Default)]
 pub struct Pages {
 	/// Each page's [`Return`], when its caller gave one.
 	backs:      Vec<(u64, Return)>,
-	/// Undo, Redo and Done in the top bar, once mounted.
-	tools:      Option<Tools>,
 	/// The phone shell showed at the last sync ([`follow_shell`]).
 	shell:      bool,
 	/// When the render [`follow_saving`] set up runs (ms, the app's clock).
@@ -89,17 +86,67 @@ pub(super) fn follow_shell(app: &mut Tern) {
 	}
 }
 
-/// The top bar's editing tools ([`sync_bar`]).
+/// Inputs to [`PhoneTools`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ToolsProps {
+	editing: bool,
+	undo:    bool,
+	redo:    bool,
+}
+
+/// Actions emitted by [`PhoneTools`].
 #[derive(Clone, Copy)]
-struct Tools {
-	/// Where they mounted (the shell's page tools slot).
-	slot: NodeId,
-	/// Undo.
-	undo: NodeId,
-	/// Redo.
-	redo: NodeId,
-	/// Done.
-	done: NodeId,
+enum ToolsAction {
+	Undo,
+	Redo,
+	Revert,
+	Done,
+}
+
+/// Undo, Redo and Done buttons in the phone top bar's editing slot.
+struct PhoneTools;
+
+impl RetainedComponent for PhoneTools {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ToolsProps;
+	type State = ToolsProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: ToolsProps) -> (NodeId, ToolsProps) {
+		let root = doc.create(Tag::Span);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut ToolsProps, props: ToolsProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut ToolsProps) {
+		let ToolsProps { editing, undo, redo } = *state;
+		ui!(patch doc, root =>
+			<span class="fp-tools" memo={(editing, undo, redo)}>
+				<button class="icon-btn fp-undo tp-press tp-btn" hidden={(!editing).then_some(true)}
+					aria-disabled={!undo}
+					aria-label={stencil_i18n::tr!("files_carly.file_phone.undo")}
+					title={stencil_i18n::tr!("files_carly.file_phone.undo")}
+					on:click={ToolsAction::Undo}
+					on:pointerdown={|doc, ev| {
+						if ev.button == PointerButton::Secondary {
+							ev.prevent();
+							ev.stop();
+							doc.emit(ev.current, ToolsAction::Revert);
+						}
+					}}><i:undo/></button>
+				<button class="icon-btn fp-redo tp-press tp-btn" hidden={(!editing).then_some(true)}
+					disabled={(!redo).then_some(true)}
+					aria-label={stencil_i18n::tr!("files_carly.file_phone.redo")}
+					title={stencil_i18n::tr!("files_carly.file_phone.redo")}
+					on:click={ToolsAction::Redo}><i:redo/></button>
+				<button class="fp-done tp-press tp-btn" hidden={(!editing).then_some(true)}
+					on:click={ToolsAction::Done}>{stencil_i18n::tr!("files_carly.file_phone.done")}</button>
+			</span>
+		);
+	}
 }
 
 /// What the phone's top bar shows on file page `pane`.
@@ -197,9 +244,12 @@ pub(super) fn follow_saving(app: &mut Tern) {
 		return;
 	}
 	app.files.pages.saving_due = Some(due);
-	app.ui.after(due - now + 1.0, |app: &mut Tern| {
-		app.files.pages.saving_due = None;
-		app.render();
+	let owner = app.ui.body();
+	app.ui.after_for(owner, due - now + 1.0, |doc| {
+		crate::view::defer(doc, |app| {
+			app.files.pages.saving_due = None;
+			app.render();
+		});
 	});
 }
 
@@ -216,8 +266,8 @@ pub fn phone_title(app: &mut Tern, pane: u64) -> bool {
 /// The viewer's one fact under the title, where it has one: an image's
 /// size and file size.
 fn fact(app: &Tern, pane: u64) -> Option<String> {
-	let view = app.stage.file(pane)?;
-	let f = view.image_facts().filter(|f| f.width > 0)?;
+	let view = super::file_handle(app, pane)?.view(&app.ui)?;
+	let f = view.image_facts(&app.ui).filter(|f| f.width > 0)?;
 	Some(format!("{} × {} · {}", f.width, f.height, stencil_editor::human_size(f.bytes)))
 }
 
@@ -248,7 +298,10 @@ pub(super) fn show_in_files(app: &mut Tern, file: &FileRef) {
 /// folder once [`SAVED_MS`] passed.
 pub(super) fn saved(app: &mut Tern) {
 	if phone::on(app) {
-		app.ui.after(SAVED_MS + 16.0, |app: &mut Tern| app.render());
+		let owner = app.ui.body();
+		app.ui.after_for(owner, SAVED_MS + 16.0, |doc| {
+			crate::view::defer(doc, |app| app.render());
+		});
 	}
 }
 
@@ -258,7 +311,10 @@ pub(super) fn saved(app: &mut Tern) {
 /// top bar ([`sync_bar`]) showing the keyboard as it now stands.
 pub(super) fn keyboard_moved(app: &mut Tern) {
 	if phone::on(app) {
-		app.ui.after(0.0, |app: &mut Tern| app.render());
+		let owner = app.ui.body();
+		app.ui.after_for(owner, 0.0, |doc| {
+			crate::view::defer(doc, |app| app.render());
+		});
 	}
 }
 
@@ -269,17 +325,13 @@ pub(super) fn keyboard_moved(app: &mut Tern) {
 /// the shell's page tools slot `slot` and the bar `bar` takes
 /// `.ph-editing` (its own tools step aside).
 pub fn sync_bar(app: &mut Tern, slot: NodeId, bar: NodeId) {
-	let tools = match app.files.pages.tools {
-		Some(t) if t.slot == slot => t,
-		_ => {
-			let t = mount_tools(app, slot);
-			app.files.pages.tools = Some(t);
-			t
-		},
-	};
 	let focus = app.session.focus_id();
 	let editing = phone::on(app)
-		&& focus.is_some_and(|id| app.stage.file(id).is_some_and(|v| v.editing(&app.ui)));
+		&& focus.is_some_and(|id| {
+			super::file_handle(app, id)
+				.and_then(|h| h.view(&app.ui))
+				.is_some_and(|v| v.editing(&app.ui))
+		});
 	let (undo, redo) = focus
 		.filter(|_| editing)
 		.and_then(|id| app.files.doc_of_block(id))
@@ -288,30 +340,24 @@ pub fn sync_bar(app: &mut Tern, slot: NodeId, bar: NodeId) {
 			let t = t.borrow();
 			(t.history.can_undo(), t.history.can_redo())
 		});
-	let ui = &mut app.ui;
-	ui.toggle_class(bar, "ph-editing", editing);
-	for node in [tools.undo, tools.redo, tools.done] {
-		ui.set_attr(node, "hidden", !editing);
-	}
-	ui.set_attr(tools.undo, "aria-disabled", !undo);
-	ui.set_attr(tools.redo, "disabled", !redo);
-}
-
-/// Mounts Undo, Redo and Done into `slot`.
-fn mount_tools(app: &mut Tern, slot: NodeId) -> Tools {
-	let ui = &mut app.ui;
-	let r = ui!(ui, slot =>
-		<span class="fp-tools">
-			<button ref=undo class="icon-btn fp-undo tp-press tp-btn" hidden aria-label={stencil_i18n::tr!("files_carly.file_phone.undo")} title={stencil_i18n::tr!("files_carly.file_phone.undo")}
-				on:click={|app: &mut Tern, _| step(app, false)}
-				on:pointerdown={undo_press}><i:undo/></button>
-			<button ref=redo class="icon-btn fp-redo tp-press tp-btn" hidden aria-label={stencil_i18n::tr!("files_carly.file_phone.redo")} title={stencil_i18n::tr!("files_carly.file_phone.redo")}
-				on:click={|app: &mut Tern, _| step(app, true)}><i:redo/></button>
-			<button ref=done class="fp-done tp-press tp-btn" hidden
-				on:click={|app: &mut Tern, _| done(app)}>{stencil_i18n::tr!("files_carly.file_phone.done")}</button>
-		</span>
+	app.ui.toggle_class(bar, "ph-editing", editing);
+	let root = ui!(retain &mut app.ui, slot =>
+		<PhoneTools props={ToolsProps { editing, undo, redo }}/>
 	);
-	Tools { slot, undo: r.undo, redo: r.redo, done: r.done }
+	app.ui.on_action::<ToolsAction>(root, |doc, &action| {
+		crate::view::defer(doc, move |app| match action {
+			ToolsAction::Undo => step(app, false),
+			ToolsAction::Redo => step(app, true),
+			ToolsAction::Revert => {
+				if let Some(id) = app.session.focus_id() {
+					touch::haptic(app, Haptic::Medium);
+					super::sheets::revert(app, id);
+				}
+			},
+			ToolsAction::Done => done(app),
+		});
+		true
+	});
 }
 
 /// Undo (`redo`: Redo) in the focused file page; an error tap when there is
@@ -337,22 +383,10 @@ fn step(app: &mut Tern, redo: bool) {
 		return;
 	}
 	touch::haptic(app, Haptic::Selection);
-	stencil_editor::file::undo(app, id, redo);
+	if let Some(handle) = super::file_handle(app, id) {
+		stencil_editor::file::undo(&mut app.ui, handle.root(), redo);
+	}
 	app.render();
-}
-
-/// Holding Undo (a long press arrives as a secondary press): Revert to
-/// saved, naming what it drops.
-fn undo_press(app: &mut Tern, ev: &mut Event) {
-	if ev.button != PointerButton::Secondary {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	if let Some(id) = app.session.focus_id() {
-		touch::haptic(app, Haptic::Medium);
-		super::sheets::revert(app, id);
-	}
 }
 
 /// Done: the keyboard goes down and the pill comes back; with auto-save on
@@ -449,7 +483,9 @@ pub fn phone_crumbs(app: &Tern, pane: u64) -> Vec<Crumb> {
 	};
 	crumbs.extend(chain.into_iter().rev());
 	// Compare is a page pushed over the file: Back names the file.
-	if app.stage.file(pane).is_some_and(FileView::comparing)
+	if super::file_handle(app, pane)
+		.and_then(|h| h.view(&app.ui))
+		.is_some_and(FileView::comparing)
 		&& let Some(block) = app.session.pane(pane).and_then(Pane::file)
 	{
 		crumbs.push(Crumb { label: block.name().to_owned() });
@@ -463,11 +499,11 @@ pub fn phone_crumbs(app: &Tern, pane: u64) -> Vec<Crumb> {
 pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
 	let mut at = pane;
 	let mut left = levels;
-	if left > 0 && app.stage.file(pane).is_some_and(FileView::comparing) {
-		let Tern { ui, stage, .. } = app;
-		if let Some(view) = stage.file_mut(pane) {
-			view.close_compare(ui);
-		}
+	if left > 0
+		&& let Some(handle) = super::file_handle(app, pane)
+		&& handle.view(&app.ui).is_some_and(FileView::comparing)
+	{
+		handle.with_view(&mut app.ui, |ui, view| view.close_compare(ui));
 		left -= 1;
 		app.render();
 	}
@@ -565,11 +601,10 @@ pub(super) fn share(app: &mut Tern, id: u64) {
 			Vec::new()
 		},
 	};
-	let anchor = app
-		.stage
-		.file_mut(id)
+	let anchor = super::file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
 		.map(|v| v.toolbar())
-		.map_or_default(|bar| app.ui.rect(bar));
+		.map_or_default(|bar| app.ui.rect(bar).raw());
 	app.system.share(data, anchor);
 }
 

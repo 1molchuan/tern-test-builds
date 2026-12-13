@@ -28,7 +28,7 @@ use stencil_math::{Rect, Vec2};
 use stencil_term::surface::{Kind, Node, part};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Key, Modifiers, NodeId,
+	Document, EventKind, Key, Modifiers, NodeId,
 	anim::{AnimId, AnimPlayState, Fill, Timing},
 	css::{Length, Property, TimingFunction},
 	ui,
@@ -108,9 +108,6 @@ impl Target {
 pub struct Xp {
 	/// The surface, open or closing.
 	cur:    Option<Open>,
-	/// Pane roots that hear Escape for the surface already: a block shown
-	/// again keeps its listener.
-	armed:  Vec<NodeId>,
 	/// Last surface handed out: callbacks check theirs is still the one.
 	serial: u64,
 }
@@ -128,8 +125,6 @@ struct Open {
 	center:  Vec2,
 	/// `.wp-xp-shell`: the glass.
 	shell:   NodeId,
-	/// `.wp-xp-head` in it.
-	head:    NodeId,
 	/// `.wp-xp-dim`, over the plane.
 	dim:     NodeId,
 	/// Where it is in its life.
@@ -164,6 +159,23 @@ enum Phase {
 }
 
 impl Xp {
+	/// The pane outlives the plane when it is moved to another tab.
+	pub(super) fn release(&self, ui: &mut Document, stage: &super::Stage, id: u64) {
+		if let Some(o) = &self.cur {
+			for a in o
+				.droplet
+				.iter()
+				.map(|(a, _)| *a)
+				.chain(o.anims.iter().copied())
+			{
+				ui.anim_cancel(a);
+			}
+			if let Some(root) = stage.pane_root(o.target.pane()) {
+				restore(ui, root, id);
+			}
+		}
+	}
+
 	/// Whether a surface is open, or closing.
 	pub const fn is_open(&self) -> bool {
 		self.cur.is_some()
@@ -297,7 +309,9 @@ fn stage_box(p: &Placed) -> Rect {
 /// (neither receding nor showing a surface), with its corner radius at the
 /// zoom it shows at.
 fn source(app: &Tern, id: u64, target: &Target) -> Option<DropRect> {
-	let view = app.stage.workplane(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)?;
 	let tab = tab_of(app, id)?;
 	let lens = Lens { recede: None, ..view.lens() };
 	let sheets = view.sheets(tab);
@@ -333,7 +347,7 @@ fn put_rect(app: &mut Tern, node: NodeId, r: Rect) {
 /// The open surface of Workplane `id`, while it is surface `serial`.
 fn current(app: &Tern, id: u64, serial: u64) -> Option<&Open> {
 	app.stage
-		.workplane(id)?
+		.registered::<crate::view::workplane::WorkplaneView>(id)?
 		.xp
 		.cur
 		.as_ref()
@@ -343,17 +357,32 @@ fn current(app: &Tern, id: u64, serial: u64) -> Option<&Open> {
 /// [`current`], to change.
 fn current_mut(app: &mut Tern, id: u64, serial: u64) -> Option<&mut Open> {
 	app.stage
-		.workplane_mut(id)?
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)?
 		.xp
 		.cur
 		.as_mut()
 		.filter(|o| o.serial == serial)
 }
 
+#[derive(Clone, Copy)]
+enum XpAction {
+	Close,
+}
+
+/// The entrance and exit animate the same retained header. The shell
+/// owns its slot, including while the droplet changes shape.
+fn header(ui: &mut Document, shell: NodeId) -> NodeId {
+	ui!(retain ui, shell => <header class="wp-xp-head"/>)
+}
+
 /// Opens a surface on Workplane `id` into `target`, growing out of where it
 /// shows on the plane.
 pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
-	if let Some(o) = app.stage.workplane(id).and_then(|v| v.xp.cur.as_ref()) {
+	if let Some(o) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.and_then(|v| v.xp.cur.as_ref())
+	{
 		if o.target == target && !matches!(o.phase, Phase::Closing { .. }) {
 			return;
 		}
@@ -366,7 +395,10 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 	};
 	bar::close(app, id, true);
 	let tile = matches!(target, Target::Tile(_));
-	let Some(view) = app.stage.workplane(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let (over, rect) = (view.over, stage_rect(view, tile));
@@ -381,37 +413,36 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 	let (kind, title) = heading(app, &target);
 	let live = app.session.pane(pane).is_some_and(|p| p.working());
 	let ui = &mut app.ui;
-	let dim = ui!(ui, over =>
-		<div class="wp-xp-dim" aria-hidden="true"
-			on:click={move |app: &mut Tern, _| { close(app, id, false); }}/>
-	)
-	.root;
-	let r = ui!(ui, over =>
-		<div ref=shell class="wp-xp-shell" role="group" aria-label={title.clone()}>
-			<div ref=spec class="wp-xp-spec"/>
-			<header ref=head class="wp-xp-head">
-				<i class="dot"/>
-				<span class="kind">{kind}</span>
-				<span class="title">{title}</span>
-				<span class="grow"/>
-				<button class="wp-xp-x" aria-label={tr!("stage.workplane.xp_close")}
-					title={tr!("stage.workplane.xp_close_hint")}
-					on:click={move |app: &mut Tern, _| { close(app, id, false); }}><i:x/></button>
-			</header>
-		</div>
+	let dim = ui!(retain ui, over =>
+		<div class="wp-xp-dim" aria-hidden="true" on:click={XpAction::Close}/>
 	);
-	ui.toggle_class(r.shell, "live", live);
+	let shell = ui!(retain ui, over =>
+		<div class="wp-xp-shell" class:live={live} role="group" aria-label={title.as_str()}/>
+	);
+	let spec = ui!(retain ui, shell => <div class="wp-xp-spec"/>);
+	let head = header(ui, shell);
+	ui!(patch ui, head =>
+		<header>
+			<i class="dot"/>
+			<span class="kind">{kind}</span>
+			<span class="title">{title}</span>
+			<span class="grow"/>
+			<button class="wp-xp-x" aria-label={tr!("stage.workplane.xp_close")}
+				title={tr!("stage.workplane.xp_close_hint")}
+				on:click={XpAction::Close}><i:x/></button>
+		</header>
+	);
 	ui.add_class(over, "xp");
 	ui.add_class(root, "xp");
 	let to = DropRect { r: RADIUS, ..drop_rect(rect, 0.0) };
 	let (samples, dur) = droplet(from, to, true);
-	let a = ui.animate(r.shell, frames(droplet_frames(&samples)), Timing {
+	let a = ui.animate(shell, frames(droplet_frames(&samples)), Timing {
 		duration: dur,
 		fill: Fill::Both,
 		..Timing::default()
 	});
 	let sweep = ui.animate(
-		r.spec,
+		spec,
 		frames([
 			Frame::new()
 				.set(Property::Transform, "translateY(-60%)")
@@ -429,7 +460,7 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 		},
 	);
 	let mut anims = vec![sweep];
-	for node in [root, r.head] {
+	for node in [root, head] {
 		anims.push(
 			ui.animate(
 				node,
@@ -453,12 +484,15 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 			),
 		);
 	}
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	view.xp.serial += 1;
 	let serial = view.xp.serial;
-	app.ui.add_class(r.shell, "refract");
+	app.ui.add_class(shell, "refract");
 	let c = from.rect.center();
 	#[expect(clippy::cast_possible_truncation, reason = "stage px")]
 	let center = Vec2::new(c.x as f32, c.y as f32);
@@ -467,8 +501,7 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 		serial,
 		rect,
 		center,
-		shell: r.shell,
-		head: r.head,
+		shell,
 		dim,
 		phase: Phase::Opening,
 		droplet: Some((a, dur)),
@@ -477,8 +510,19 @@ pub(super) fn open(app: &mut Tern, id: u64, target: Target) {
 		dimmed: 0.0,
 	});
 	app.ui
-		.on_finish(a, move |app: &mut Tern| settle(app, id, serial));
-	arm(app, id, pane, root);
+		.on_finish(a, move |doc| super::super::defer(doc, move |app| settle(app, id, serial)));
+	for owner in [dim, shell] {
+		app.ui.on_action::<XpAction>(owner, move |doc, _| {
+			super::super::defer(doc, move |app| {
+				if current(app, id, serial).is_some() {
+					close(app, id, false);
+				}
+			});
+			true
+		});
+	}
+	let free = escape_free(app, pane);
+	app.ui.provide(root, Expanded { id, pane, free });
 	apply(app, id);
 }
 
@@ -524,13 +568,18 @@ fn settle(app: &mut Tern, id: u64, serial: u64) {
 	app.ui.remove_class(shell, "frost");
 	app.ui.add_class(shell, "settled");
 	apply(app, id);
-	focus_block(app, id, pane);
+	if super::shown(app) == Some(id) {
+		focus_block(app, id, pane);
+	}
 }
 
 /// Gives block `pane` the session's focus and the keys, without the plane
 /// moving to show where it lay.
 fn focus_block(app: &mut Tern, id: u64, pane: u64) {
-	if let Some(view) = app.stage.workplane_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	{
 		view.focus = Some(pane);
 	}
 	if app.session.focus_id() != Some(pane) {
@@ -543,7 +592,11 @@ fn focus_block(app: &mut Tern, id: u64, pane: u64) {
 /// Closes Workplane `id`'s surface, back into where it came from
 /// (`instant`: at once); whether one was open.
 pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
-	let Some(o) = app.stage.workplane(id).and_then(|v| v.xp.cur.as_ref()) else {
+	let Some(o) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.and_then(|v| v.xp.cur.as_ref())
+	else {
 		return false;
 	};
 	let serial = o.serial;
@@ -553,7 +606,7 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 		}
 		return true;
 	}
-	let (shell, head, rect, target) = (o.shell, o.head, o.rect, o.target.clone());
+	let (shell, rect, target) = (o.shell, o.rect, o.target.clone());
 	if let Target::Subagent { sheet, .. } = &target {
 		go_home(app, *sheet);
 	}
@@ -562,7 +615,9 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 		app.session.focus(id);
 		app.render();
 	}
-	if let Some(view) = app.stage.workplane(id) {
+	if super::shown(app) == Some(id)
+		&& let Some(view) = app.stage.registered::<WorkplaneView>(id)
+	{
 		view.focus(&mut app.ui);
 	}
 	if instant {
@@ -575,14 +630,18 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 		if o.phase == Phase::Settled {
 			return rect;
 		}
-		let (box_, stage) = (app.ui.rect_now(o.shell), app.ui.rect_now(app.stage.root()));
+		let (box_, stage) = (app.ui.rect_now(o.shell).raw(), app.ui.rect_now(app.stage.root()).raw());
 		Rect::new(box_.x - stage.x, box_.y - stage.y, box_.w, box_.h)
 	});
 	let to = source(app, id, &target).unwrap_or_else(|| {
 		let c = Vec2::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
 		drop_rect(Rect::new(c.x - 60.0, c.y - 40.0, 120.0, 80.0), TILE_RADIUS)
 	});
-	let root = app.stage.pane_root(target.pane());
+	let pane = target.pane();
+	let root = app.stage.pane_root(pane);
+	if let Some(root) = root {
+		app.ui.provide(root, Expanded { id, pane, free: false });
+	}
 	let Some(o) = current_mut(app, id, serial) else {
 		return true;
 	};
@@ -601,6 +660,7 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 	ui.remove_class(shell, "settled");
 	ui.remove_class(shell, "frost");
 	let mut anims = Vec::new();
+	let head = header(ui, shell);
 	for node in root.into_iter().chain([head]) {
 		anims.push(
 			ui.animate(
@@ -645,14 +705,17 @@ pub(super) fn close(app: &mut Tern, id: u64, instant: bool) -> bool {
 		o.anims = anims;
 	}
 	app.ui
-		.on_finish(a, move |app: &mut Tern| finish(app, id, serial));
+		.on_finish(a, move |doc| super::super::defer(doc, move |app| finish(app, id, serial)));
 	true
 }
 
 /// The surface is gone: its shell and dim go, the plane comes back whole,
 /// and its block returns to the plane.
 fn finish(app: &mut Tern, id: u64, serial: u64) {
-	let Some(view) = app.stage.workplane_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::workplane::WorkplaneView>(id)
+	else {
 		return;
 	};
 	let Some(o) = view.xp.cur.take_if(|o| o.serial == serial) else {
@@ -670,7 +733,7 @@ fn finish(app: &mut Tern, id: u64, serial: u64) {
 	}
 	ui.remove_class(over, "xp");
 	if let Some(root) = app.stage.pane_root(o.target.pane()) {
-		app.ui.remove_class(root, "xp");
+		restore(&mut app.ui, root, id);
 	}
 	if let Target::Subagent { sheet, agent } = &o.target {
 		ring::set_open(app, id, *sheet, agent, false);
@@ -685,7 +748,11 @@ fn finish(app: &mut Tern, id: u64, serial: u64) {
 /// plane recedes and dims with it; closing, the plane comes back and the
 /// dim clears on their own curves.
 pub(super) fn tick(app: &mut Tern, id: u64, _now: f64) -> bool {
-	let Some(o) = app.stage.workplane(id).and_then(|v| v.xp.cur.as_ref()) else {
+	let Some(o) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.and_then(|v| v.xp.cur.as_ref())
+	else {
 		return false;
 	};
 	let Some((anim, end)) = o.droplet else {
@@ -733,21 +800,34 @@ pub(super) fn tick(app: &mut Tern, id: u64, _now: f64) -> bool {
 /// block left the plane closes at once; the shell's dot follows whether its
 /// block works.
 pub(super) fn sync(app: &mut Tern, id: u64) {
-	let Some(o) = app.stage.workplane(id).and_then(|v| v.xp.cur.as_ref()) else {
+	let Some(o) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.and_then(|v| v.xp.cur.as_ref())
+	else {
 		return;
 	};
 	let (pane, shell, phase, rect) = (o.target.pane(), o.shell, o.phase, o.rect);
-	let gone =
-		!tab_of(app, id).is_some_and(|tab| tab.on_plane(pane)) || app.stage.pane_root(pane).is_none();
-	if gone {
+	let Some(root) = app
+		.stage
+		.pane_root(pane)
+		.filter(|_| tab_of(app, id).is_some_and(|tab| tab.on_plane(pane)))
+	else {
 		close(app, id, true);
 		return;
-	}
+	};
 	let live = app.session.pane(pane).is_some_and(|p| p.working());
 	app.ui.toggle_class(shell, "live", live);
+	let free = !matches!(phase, Phase::Closing { .. }) && escape_free(app, pane);
+	app.ui.add_class(root, "xp");
+	app.ui.provide(root, Expanded { id, pane, free });
 	// The plane's surface changed size: a landed surface fits it again.
 	let tile = matches!(o.target, Target::Tile(_));
-	let Some(fit) = app.stage.workplane(id).map(|view| stage_rect(view, tile)) else {
+	let Some(fit) = app
+		.stage
+		.registered::<crate::view::workplane::WorkplaneView>(id)
+		.map(|view| stage_rect(view, tile))
+	else {
 		return;
 	};
 	if phase == Phase::Settled && fit != rect {
@@ -773,41 +853,56 @@ pub(super) fn state(view: &WorkplaneView) -> Value {
 	})
 }
 
-/// Wires block `pane`'s root `root` to hear Escape for Workplane `id`'s
-/// surface, once.
-fn arm(app: &mut Tern, id: u64, pane: u64, root: NodeId) {
-	let Some(view) = app.stage.workplane_mut(id) else {
-		return;
-	};
-	if view.xp.armed.contains(&root) {
-		return;
+/// Which expanded pane owns Escape, inherited by the pane's focused child.
+/// The stage listener follows the live tree, including a remounted block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Expanded {
+	id:   u64,
+	pane: u64,
+	free: bool,
+}
+
+pub(super) fn restore(doc: &mut Document, root: NodeId, id: u64) {
+	if let Some(&expanded) = doc.context::<Expanded>(root)
+		&& expanded.id == id
+	{
+		doc.provide(root, Expanded { free: false, ..expanded });
+		doc.remove_class(root, "xp");
 	}
-	view.xp.armed.push(root);
-	app.ui
-		.on_capture(root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-			escape(app, id, pane, ev);
-		});
+}
+
+pub(super) fn attach(doc: &mut Document, stage: NodeId) {
+	doc.on_capture_event(stage, EventKind::KeyDown, |doc, ev| {
+		let Some(press) = ev.key_press() else {
+			return;
+		};
+		if press.key != Key::Escape
+			|| press.mods != Modifiers::default()
+			|| doc.input_trap() != stencil_ui::top_layer::InputTrap::None
+			|| doc.layer_owns_keys()
+		{
+			return;
+		}
+		let Some(&Expanded { id, pane, free: true }) = doc.context::<Expanded>(ev.target) else {
+			return;
+		};
+		ev.prevent();
+		ev.stop();
+		super::super::defer(doc, move |app| escape(app, id, pane));
+	});
 }
 
 /// Escape in block `pane` while Workplane `id`'s surface shows it: closes
 /// the surface when the block's program would not use the key.
-fn escape(app: &mut Tern, id: u64, pane: u64, ev: &mut Event) {
-	let Some(press) = ev.key_press() else {
-		return;
-	};
-	if press.key != Key::Escape || press.mods != Modifiers::default() {
-		return;
-	}
+fn escape(app: &mut Tern, id: u64, pane: u64) {
 	let showing = app
 		.stage
-		.workplane(id)
+		.registered::<crate::view::workplane::WorkplaneView>(id)
 		.and_then(|v| v.xp.cur.as_ref())
 		.is_some_and(|o| o.target.pane() == pane && !matches!(o.phase, Phase::Closing { .. }));
 	if !showing || !escape_free(app, pane) {
 		return;
 	}
-	ev.prevent();
-	ev.stop();
 	close(app, id, false);
 }
 
@@ -889,8 +984,8 @@ fn show_agent(app: &mut Tern, sheet: u64, agent: &str) {
 	let (Some(composer), Some(view)) = (
 		composer,
 		stage
-			.surfaces_mut(sheet)
-			.and_then(|(_, views)| views.live_mut(term)),
+			.surfaces_only_mut(sheet)
+			.and_then(|views| views.live_mut(term)),
 	) else {
 		return;
 	};
@@ -909,8 +1004,8 @@ fn go_home(app: &mut Tern, sheet: u64) {
 		return;
 	};
 	let popped = stage
-		.surfaces_mut(sheet)
-		.and_then(|(_, views)| views.live_mut(term))
+		.surfaces_only_mut(sheet)
+		.and_then(|views| views.live_mut(term))
 		.is_some_and(|view| view.pop(surface, usize::MAX));
 	if popped {
 		app.render();

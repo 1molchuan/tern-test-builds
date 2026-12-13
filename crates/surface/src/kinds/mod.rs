@@ -7,12 +7,15 @@
 //!
 //! Contract for a kind's `render`:
 //! - `m.el` is the node's element (`.sf.sf-<kind>`, common props applied by the
-//!   view). Build inside it on `pass.first`, patch on `pass.props`. Never
-//!   `set_style` on `m.el` (inline style there is the common props'); classes,
-//!   attributes and `ui.style(el).set(…)` are fine, but the common props
-//!   replace that inline style on every props pass, so a value set there
-//!   restyles whatever reads it each time: set one many descendants read (a
-//!   gutter width) on a child the kind owns.
+//!   view). Build inside it on `pass.first`; otherwise patch: the view calls a
+//!   kind that does not own its children only when the node's own props or text
+//!   are newer than what it shows, so it never gates on [`Pass::props`], and
+//!   keys any cache it keeps by the node's revision. Never `set_style` on
+//!   `m.el` (inline style there is the common props'); classes, attributes and
+//!   `ui.style(el).set(…)` are fine, but the common props replace that inline
+//!   style on every props pass, so a value set there restyles whatever reads it
+//!   each time: set one many descendants read (a gutter width) on a child the
+//!   kind owns.
 //! - Container kinds set `m.slot` (default `m.el`) and the view reconciles
 //!   children into it after `render`.
 //! - Kinds that own their children ([`Children::Own`]) are rendered on every
@@ -21,7 +24,7 @@
 //! - Kind state lives in `m.state::<T>()`.
 
 use stencil_term::{Kind, Node};
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, Tag};
 
 use crate::view::{Cx, Mounted, Pass};
 
@@ -169,7 +172,7 @@ pub fn tag(node: &Node) -> Tag {
 }
 
 /// Builds or patches `node` (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
 		Kind::Col if crate::tray::is_tray(node) => crate::tray::render(cx, node, m, pass),
 		Kind::Col if crate::tape::is_tape(node) => crate::tape::render(cx, node, m, pass),
@@ -261,7 +264,7 @@ pub fn previews(m: &Mounted) -> bool {
 
 /// Restores natural text and status widths before the level's shared
 /// measurement.
-pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn unfit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Text => text::unfit(cx, node, m),
 		Kind::Status => chrome::unfit(cx, m),
@@ -271,7 +274,7 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Fits `node` to its measured size (layout is up to date).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Card => layout::fit(cx, node, m),
 		Kind::Text => text::fit(cx, node, m),
@@ -312,7 +315,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Updates output windows and caret scrolling after the level's fits are laid
 /// out.
-pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn settle(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	match node.kind() {
 		Kind::Ansi | Kind::Rows => term::settle(cx, m),
 		Kind::Editor | Kind::Input => editor::settle(cx, node, m),
@@ -351,12 +354,7 @@ pub fn card_host(m: &Mounted) -> NodeId {
 ///
 /// Node `id` is still in the document when a window let go of it. Toasts
 /// outlive their element in `Chrome::toasts` ([`chrome::prune`]).
-pub fn unmount<A: 'static>(
-	ui: &mut Ui<A>,
-	st: &mut crate::view::State,
-	id: Option<&str>,
-	m: &mut Mounted,
-) {
+pub fn unmount(ui: &mut Document, st: &mut crate::view::State, id: Option<&str>, m: &mut Mounted) {
 	match m.kind {
 		Kind::Code => {
 			code::unhost(&mut st.chrome.hover, m);

@@ -30,7 +30,10 @@ use std::{cell::RefCell, rc::Rc};
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{
+	Document, EventKind, NodeId, PointerButton, Tag,
+	top_layer::{InputTrap, LayerTier},
+};
 
 use crate::{
 	icons,
@@ -102,9 +105,11 @@ struct Local {
 #[derive(Default)]
 struct Bar {
 	/// Shared with the handlers.
-	local:    Rc<RefCell<Local>>,
+	local:     Rc<RefCell<Local>>,
 	/// Whether the shared keyboard controller is installed.
-	attached: bool,
+	attached:  bool,
+	/// Generation counter for rebuilding menu bar children.
+	build_seq: u64,
 }
 
 /// Every row's `checked` prop, depth first.
@@ -148,15 +153,24 @@ fn radio_groups(items: &[Item], out: &mut HashMap<String, String>) {
 }
 
 /// Draws `local.shown` open and every other menu closed.
-fn show<A: 'static>(ui: &mut Ui<A>, local: &Local) {
+fn show(ui: &mut Document, local: &Local) {
 	for part in &local.parts {
 		let open = local.shown.as_deref() == Some(part.id.as_str());
 		ui.toggle_class(part.wrap, "open", open);
 		ui.set_attr(part.title, "aria-expanded", if open { "true" } else { "false" });
+		if !open {
+			ui.hide_top_layer(part.wrap);
+		}
 	}
 	if let Some(root) = local.root {
 		ui.toggle_class(root, "open", local.shown.is_some());
 	}
+}
+
+/// Presents open menu box `wrap` in the popover top layer.
+fn present(ui: &mut Document, wrap: NodeId) {
+	ui.show_top_layer(wrap, LayerTier::Popover, InputTrap::None);
+	ui.set_layer_light_dismiss(wrap, None);
 }
 
 /// The part of menu `id`.
@@ -170,16 +184,9 @@ fn toggled(st: &mut State, node: &str, item: &str, open: bool) {
 	st.dirty = true;
 }
 
-/// Shows menu `id` open, as the pointer did: closes any other, and arms
-/// the light dismiss of its box.
-fn open_menu<A: HasUi>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	rc: &Rc<RefCell<State>>,
-	local: &Rc<RefCell<Local>>,
-	node: &str,
-	id: &str,
-) {
+/// Shows menu `id` open, as the pointer did: closes any other, and promotes
+/// its box into the top layer for light dismiss.
+fn open_menu(st: &mut State, ui: &mut Document, local: &Rc<RefCell<Local>>, node: &str, id: &str) {
 	let wrap = {
 		let mut l = local.borrow_mut();
 		l.shown = Some(id.to_owned());
@@ -188,12 +195,12 @@ fn open_menu<A: HasUi>(
 	};
 	toggled(st, node, id, true);
 	if let Some(wrap) = wrap {
-		dismiss(ui, rc, local, wrap, node, id);
+		present(ui, wrap);
 	}
 }
 
 /// Closes menu `id` when it is the one shown; whether it was.
-fn close_menu<A: 'static>(ui: &mut Ui<A>, local: &Rc<RefCell<Local>>, id: &str) -> bool {
+fn close_menu(ui: &mut Document, local: &Rc<RefCell<Local>>, id: &str) -> bool {
 	let mut l = local.borrow_mut();
 	if l.shown.as_deref() != Some(id) {
 		return false;
@@ -203,52 +210,27 @@ fn close_menu<A: 'static>(ui: &mut Ui<A>, local: &Rc<RefCell<Local>>, id: &str) 
 	true
 }
 
-/// Closes menu `id`'s box `wrap` on a press outside it (another title, the
-/// bar's padding, anything else), as a click on its title would. A stale
-/// registration (the bar switched menus since) leaves the bar alone.
-fn dismiss<A: HasUi>(
-	ui: &mut Ui<A>,
-	rc: &Rc<RefCell<State>>,
-	local: &Rc<RefCell<Local>>,
-	wrap: NodeId,
-	node: &str,
-	id: &str,
-) {
-	let (rc, local, node, id) = (Rc::clone(rc), Rc::clone(local), node.to_owned(), id.to_owned());
-	ui.light_dismiss(wrap, None, move |app: &mut A| {
-		let ui = app.ui();
-		if !ui.contains(wrap) || !close_menu(ui, &local, &id) {
-			return;
-		}
-		if let Ok(mut st) = rc.try_borrow_mut() {
-			toggled(&mut st, &node, &id, false);
-		}
-	});
-}
-
-/// Appends a `<tag class=class>` to `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+/// Creates a detached `<tag class=class>`.
+fn detached(ui: &mut Document, tag: Tag, class: &str) -> NodeId {
 	let n = ui.create(tag);
 	ui.add_class(n, class);
-	ui.append(parent, n);
 	n
 }
 
 /// Builds or patches a `menubar` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let root = m.el;
 	let id = node.id();
 	let p = Props(node.props());
 	let mut bar = parse_menus(p);
 	let state = m.state::<Bar>();
+	state.build_seq = state.build_seq.wrapping_add(1);
+	let seq = state.build_seq;
 	let local = Rc::clone(&state.local);
 	if !state.attached {
 		state.attached = true;
 		let (rc, local, node) = (Rc::clone(cx.rc), Rc::clone(&local), id.to_owned());
-		stencil_kit::MenuBar::attach(cx.ui, root, move |app: &mut A, title| {
+		stencil_kit::MenuBar::attach_with(cx.ui, root, move |ui, title| {
 			let id = local
 				.borrow()
 				.parts
@@ -260,37 +242,67 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				&& let Ok(mut st) = rc.try_borrow_mut()
 				&& st.host.listens
 			{
-				open_menu(&mut st, app.ui(), &rc, &local, &node, &id);
+				open_menu(&mut st, ui, &local, &node, &id);
 			}
 		});
 	}
 	settle(&mut local.borrow_mut(), p, &mut bar, root);
 
-	let ui = &mut *cx.ui;
-	let pill = p.str("variant") == Some("pill");
-	ui.set_attr(root, "data-variant", if pill { "pill" } else { "strip" });
-	ui.set_attr(root, "role", "menubar");
-	ui.clear_children(root);
+	cx.ui.set_attr(
+		root,
+		"data-variant",
+		if p.str("variant") == Some("pill") {
+			"pill"
+		} else {
+			"strip"
+		},
+	);
+	cx.ui.set_attr(root, "role", "menubar");
+	let mut children = Vec::with_capacity(bar.len() + 1);
 	if let Some(icon) = p.str("icon").and_then(icons::named) {
-		let mark = el(ui, root, Tag::Span, "sf-mb-mark");
-		ui.set_attr(mark, "aria-hidden", "true");
-		chips::append_icon(ui, mark, icon);
+		let mark = detached(cx.ui, Tag::Span, "sf-mb-mark");
+		cx.ui.set_attr(mark, "aria-hidden", "true");
+		chips::append_icon(cx.ui, mark, icon);
+		children.push(mark);
 	}
 	for mb in &bar {
-		draw_menu(cx, &local, root, id, mb, p.str("active"));
+		children.push(draw_menu(cx, &local, id, mb, p.str("active")));
 	}
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct BarChild(u64, usize);
+	cx.ui.reconcile_children(
+		root,
+		children
+			.into_iter()
+			.enumerate()
+			.map(|(i, c)| (root, BarChild(seq, i), c)),
+		|doc, parent, _, &child| {
+			doc.append(parent, child);
+			child
+		},
+		|_, _, _, _| {},
+	);
 
-	let shown = {
+	let shown_wrap = {
 		let l = local.borrow();
 		show(cx.ui, &l);
-		l.shown
-			.clone()
-			.and_then(|s| part(&l, &s).map(|p| (s, p.wrap)))
+		l.shown.as_deref().and_then(|s| part(&l, s).map(|p| p.wrap))
 	};
-	if let Some((open, wrap)) = shown
+	if let Some(wrap) = shown_wrap
 		&& cx.st.host.listens
 	{
-		dismiss(cx.ui, cx.rc, &local, wrap, id, &open);
+		if cx.ui.is_attached(wrap) {
+			present(cx.ui, wrap);
+		} else {
+			// A newly built bar joins its parent after this walk. Bind light
+			// dismissal on the first frame, even if the program sends no more
+			// props.
+			cx.ui.after_layout(wrap, move |ui| {
+				if ui.has_class(wrap, "open") {
+					present(ui, wrap);
+				}
+			});
+		}
 	}
 }
 
@@ -326,20 +338,21 @@ fn settle(l: &mut Local, p: Props<'_>, bar: &mut [Menu], root: NodeId) {
 	l.parts.clear();
 }
 
-/// Draws menu `mb`'s title and popover into bar element `root`, with its
-/// handlers; `active` is the open menu's highlighted row.
-fn draw_menu<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+/// Draws menu `mb`'s title and popover into a detached wrapper element with
+/// its handlers; `active` is the open menu's highlighted row.
+fn draw_menu(
+	cx: &mut Cx<'_>,
 	local: &Rc<RefCell<Local>>,
-	root: NodeId,
 	node: &str,
 	mb: &Menu,
 	active: Option<&str>,
-) {
+) -> NodeId {
 	let ui = &mut *cx.ui;
-	let wrap = el(ui, root, Tag::Span, "sf-mb-menu");
+	let wrap = detached(ui, Tag::Span, "sf-mb-menu");
 	ui.set_attr(wrap, "data-menu", mb.id.clone());
-	let title = el(ui, wrap, Tag::Span, "sf-mb-title");
+	let title = ui.create(Tag::Span);
+	ui.add_class(title, "sf-mb-title");
+	ui.append(wrap, title);
 	stencil_kit::MenuBar::title(ui, title, local.borrow().parts.is_empty());
 	ui.append_text(title, &mb.label);
 	local
@@ -352,7 +365,7 @@ fn draw_menu<A: HasUi>(
 			ev.keep_focus();
 		}
 	});
-	let (rc, tl, nid, mid) = (Rc::clone(cx.rc), Rc::clone(local), node.to_owned(), mb.id.clone());
+	let (tl, nid, mid) = (Rc::clone(local), node.to_owned(), mb.id.clone());
 	cx.on(title, EventKind::Click, move |st, ui, ev| {
 		ev.stop();
 		if !st.host.listens {
@@ -361,12 +374,12 @@ fn draw_menu<A: HasUi>(
 		if close_menu(ui, &tl, &mid) {
 			toggled(st, &nid, &mid, false);
 		} else {
-			open_menu(st, ui, &rc, &tl, &nid, &mid);
+			open_menu(st, ui, &tl, &nid, &mid);
 		}
 	});
 	// Menubar tracking: while a menu is open, resting on another title
 	// switches to it.
-	let (rc, tl, nid, mid) = (Rc::clone(cx.rc), Rc::clone(local), node.to_owned(), mb.id.clone());
+	let (tl, nid, mid) = (Rc::clone(local), node.to_owned(), mb.id.clone());
 	cx.on(title, EventKind::PointerEnter, move |st, ui, _| {
 		if !st.host.listens {
 			return;
@@ -377,14 +390,24 @@ fn draw_menu<A: HasUi>(
 			.as_deref()
 			.is_some_and(|shown| shown != mid);
 		if switch {
-			open_menu(st, ui, &rc, &tl, &nid, &mid);
+			open_menu(st, ui, &tl, &nid, &mid);
+		}
+	});
+	let (tl, nid, mid) = (Rc::clone(local), node.to_owned(), mb.id.clone());
+	cx.on(wrap, EventKind::Dismiss, move |st, ui, ev| {
+		if ev.target != wrap {
+			return;
+		}
+		ev.prevent();
+		if close_menu(ui, &tl, &mid) {
+			toggled(st, &nid, &mid, false);
 		}
 	});
 
 	let mut groups = HashMap::default();
 	radio_groups(&mb.items, &mut groups);
 	let (pl, nid, mid) = (Rc::clone(local), node.to_owned(), mb.id.clone());
-	let pick = move |st: &mut State, ui: &mut Ui<A>, act: &str, checked: Option<bool>| {
+	let pick = move |st: &mut State, ui: &mut Document, act: &str, checked: Option<bool>| {
 		if let Some(on) = checked {
 			let mut l = pl.borrow_mut();
 			match groups.get(act) {
@@ -416,4 +439,5 @@ fn draw_menu<A: HasUi>(
 	let opts =
 		Opts { variant: Variant::Default, active: active.filter(|_| is_open), end: false };
 	menu::open(cx, wrap, &mb.items, opts, pick);
+	wrap
 }

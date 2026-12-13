@@ -10,12 +10,20 @@
    what can't be undone confirms in .gp-confirm. Phone only: every rule sits
    under html.tn-phone. */
 
-html.tn-phone {
-	--gp-bar: var(--ph-bar-h, 56px);
-	--gp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 31, 36, 0.78));
-	--gp-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
-	--gp-prim: var(--accent-fill);
-	--gp-prim-ink: #fff;
+@layer defaults {
+	@scope (html.tn-phone) {
+		:host {
+			--gp-bar: var(--ph-bar-h, 56px);
+			--gp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 31, 36, 0.78));
+			--gp-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
+			--gp-prim: var(--accent-fill);
+			--gp-prim-ink: #fff;
+		}
+	}
+}
+
+@scope (html.tn-phone) {
+:scope {
 
 	.gb.gp {
 		position: relative;
@@ -1888,4 +1896,5 @@ html.tn-phone .gp-norepo {
 	from {
 		opacity: 0;
 	}
+}
 }

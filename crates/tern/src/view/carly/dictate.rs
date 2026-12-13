@@ -12,8 +12,7 @@
 //! without sending.
 
 use stencil_carly::Dictation;
-use stencil_kit::KeyHandled;
-use stencil_ui::{Event, Key, NodeId, TimerId};
+use stencil_ui::{Document, EventKind, Key, NodeId, TimerId};
 
 use super::Brain;
 use crate::view::Tern;
@@ -36,6 +35,45 @@ pub(super) struct State {
 struct Field {
 	input: NodeId,
 	block: Option<u64>,
+}
+
+/// Action emitted when a Space hold reaches [`HOLD`] ms.
+#[derive(Clone, Copy)]
+struct Hold(Field);
+
+/// A second Space keydown before release is autorepeat, not another tap.
+struct SpaceDown;
+
+pub(super) fn bind(doc: &mut Document, input: NodeId, block: Option<u64>) {
+	let field = Field { input, block };
+	doc.on_capture(input, EventKind::KeyDown, move |doc, ev| {
+		let m = ev.mods;
+		let space = ev.key == Some(Key::Space) && !(m.shift || m.alt || m.primary || m.secondary);
+		if space && doc.state::<SpaceDown>(input).is_some() {
+			ev.prevent();
+			ev.stop();
+			return;
+		}
+		if space {
+			doc.set_state(input, SpaceDown);
+		}
+		crate::view::defer(doc, move |app| key_at(app, field, space));
+	});
+	doc.on(input, EventKind::KeyUp, move |doc, ev| {
+		if ev.key == Some(Key::Space) {
+			doc.take_state::<SpaceDown>(input);
+			crate::view::defer(doc, move |app| key_up_at(app, field));
+		}
+	});
+	doc.on(input, EventKind::FocusOut, move |doc, _| {
+		doc.take_state::<SpaceDown>(input);
+		crate::view::defer(doc, move |app| blurred(app, input));
+	});
+	doc.on_action::<Hold>(input, |doc, Hold(field)| {
+		let field = *field;
+		crate::view::defer(doc, move |app| hold(app, field));
+		true
+	});
 }
 
 /// Space down in a field.
@@ -62,43 +100,43 @@ struct Capture {
 }
 
 /// Space and the keys around a hold, before Carly's field (`block`: a Carly
-/// block's) handles them: a plain Space arms a hold, its auto-repeat is
-/// swallowed, any other key ends the hold.
-pub(super) fn key(app: &mut Tern, ev: &Event, block: Option<u64>) -> KeyHandled {
-	let field = Field { input: ev.current, block };
-	let m = ev.mods;
-	let space = ev.key == Some(Key::Space) && !(m.shift || m.alt || m.primary || m.secondary);
+/// block's) handles them: a plain Space arms a hold, any other key ends the
+/// hold.
+fn key_at(app: &mut Tern, field: Field, space: bool) {
 	match app.carly.dictation.press {
-		Some(Press::Armed(at, _) | Press::Held(at)) if space && at == field => KeyHandled::Handled,
-		Some(_) => {
-			cancel(app);
-			KeyHandled::Continue
-		},
+		Some(Press::Armed(at, _) | Press::Held(at)) if space && at == field => {},
+		Some(_) => cancel(app),
 		None => {
-			if space && available(app) {
-				let timer = app.ui.after(HOLD, move |app: &mut Tern| hold(app, field));
+			if space && available(app) && app.ui.state::<SpaceDown>(field.input).is_some() {
+				let timer = app.ui.after_for(field.input, HOLD, move |doc| {
+					doc.emit(field.input, Hold(field));
+				});
 				app.carly.dictation.press = Some(Press::Armed(field, timer));
+			} else if space {
+				app.ui.take_state::<SpaceDown>(field.input);
 			}
-			KeyHandled::Continue
 		},
 	}
 }
 
 /// Space came up in a Carly field: a tap stays a space, a hold's recording
 /// stops to be sent.
-pub(super) fn key_up(app: &mut Tern, ev: &Event) {
-	if ev.key != Some(Key::Space) {
+fn key_up_at(app: &mut Tern, field: Field) {
+	if !matches!(app.carly.dictation.press, Some(Press::Armed(at, _) | Press::Held(at)) if at == field)
+	{
 		return;
 	}
 	match app.carly.dictation.press.take() {
-		Some(Press::Armed(_, timer)) => app.ui.cancel_timer(timer),
+		Some(Press::Armed(field, timer)) => {
+			app.ui.cancel_timer_for(field.input, timer);
+		},
 		Some(Press::Held(_)) => stop(app, true),
 		None => {},
 	}
 }
 
 /// Carly field `input` lost the keys: its hold stops without sending.
-pub(super) fn blurred(app: &mut Tern, input: NodeId) {
+fn blurred(app: &mut Tern, input: NodeId) {
 	let d = &app.carly.dictation;
 	let pressed = matches!(d.press, Some(Press::Armed(f, _) | Press::Held(f)) if f.input == input);
 	if pressed || d.capture.as_ref().is_some_and(|c| c.field.input == input) {
@@ -196,8 +234,15 @@ fn hold(app: &mut Tern, field: Field) {
 
 /// Ends the press and has omp stop the capture, without sending.
 fn cancel(app: &mut Tern) {
-	if let Some(Press::Armed(_, timer)) = app.carly.dictation.press.take() {
-		app.ui.cancel_timer(timer);
+	match app.carly.dictation.press.take() {
+		Some(Press::Armed(field, timer)) => {
+			app.ui.take_state::<SpaceDown>(field.input);
+			app.ui.cancel_timer_for(field.input, timer);
+		},
+		Some(Press::Held(field)) => {
+			app.ui.take_state::<SpaceDown>(field.input);
+		},
+		None => {},
 	}
 	stop(app, false);
 }

@@ -3,10 +3,10 @@
 /// ignored, and only under the root asked.
 #[test]
 fn fragments_find_their_headings_as_github_anchors_them() {
-	use stencil_ui::{Tag, Ui};
-	let mut ui = Ui::<()>::new();
+	use stencil_ui::{Document, Tag};
+	let mut ui = Document::new();
 	let body = ui.body();
-	let view = |ui: &mut Ui<()>, parent, anchors: &[&str]| {
+	let view = |ui: &mut Document, parent, anchors: &[&str]| {
 		let md = ui.create(Tag::Div);
 		ui.add_class(md, "md");
 		ui.append(parent, md);
@@ -51,8 +51,41 @@ fn plugin_scheme_links_are_never_handed_to_the_system() {
 /// its declarations deferred to their rule's first match, as
 /// `Document::add_compiled` registers it.
 #[test]
-fn stylesheets_parse() {
+fn stylesheets_parse() -> std::io::Result<()> {
+	use std::{fs, path::Path};
+
 	use stencil_ui::css::{StyleRule, parse_stylesheet, parse_stylesheet_deferred};
+
+	fn check(name: &str, css: &str) {
+		let (eager, errors) = parse_stylesheet(css, name);
+		assert!(errors.is_empty(), "{name}: {errors:?}");
+		let (deferred, errors) = parse_stylesheet_deferred(css, name);
+		assert!(errors.is_empty(), "{name}: {errors:?}");
+		assert_eq!(eager.rules.len(), deferred.rules.len(), "{name}");
+		for (eager, rule) in eager.rules.iter().zip(deferred.rules) {
+			let (declarations, errors) = rule.declarations.parse(css, name);
+			assert!(errors.is_empty(), "{name}: {errors:?}");
+			let StyleRule { selectors, media, layer, conditions, starting, line, column, .. } = rule;
+			let rule =
+				StyleRule { selectors, declarations, media, layer, conditions, starting, line, column };
+			assert_eq!(eager, &rule, "{name}");
+		}
+		assert_eq!(eager.keyframes, deferred.keyframes, "{name}");
+	}
+
+	// Cover lazy and platform-specific views without mounting them all.
+	fn check_dir(dir: &Path) -> std::io::Result<()> {
+		for entry in fs::read_dir(dir)? {
+			let entry = entry?;
+			let path = entry.path();
+			if entry.file_type()?.is_dir() {
+				check_dir(&path)?;
+			} else if path.extension().is_some_and(|ext| ext == "css") {
+				check(&path.to_string_lossy(), &fs::read_to_string(&path)?);
+			}
+		}
+		Ok(())
+	}
 
 	<super::Tern as stencil_window::App>::register_plugins();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
@@ -66,48 +99,37 @@ fn stylesheets_parse() {
 		.chain(stencil_markdown_view::SHEETS)
 		.chain([&stencil_termview::SHEET])
 		.chain(stencil_surface::SHEETS)
-		.chain(super::SHEETS)
+		.chain([&stencil_canvas::view::SHEET])
 		.chain(stencil_editor::SHEETS);
 	for sheet in sheets {
-		let name = sheet.name;
-		let (eager, errors) = parse_stylesheet(sheet.css, name);
-		assert!(errors.is_empty(), "{name}: {errors:?}");
-		let (deferred, errors) = parse_stylesheet_deferred(sheet.css, name);
-		assert!(errors.is_empty(), "{name}: {errors:?}");
-		assert_eq!(eager.rules.len(), deferred.rules.len(), "{name}");
-		for (eager, rule) in eager.rules.iter().zip(deferred.rules) {
-			let (declarations, errors) = rule.declarations.parse(sheet.css, name);
-			assert!(errors.is_empty(), "{name}: {errors:?}");
-			let StyleRule { selectors, media, layer, line, column, .. } = rule;
-			let rule = StyleRule { selectors, declarations, media, layer, line, column };
-			assert_eq!(eager, &rule, "{name}");
-		}
-		assert_eq!(eager.keyframes, deferred.keyframes, "{name}");
+		check(sheet.name, sheet.css);
 	}
+	check_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("styles"))
 }
 
 /// Shared class names must not leak styles between unrelated components.
 #[test]
 fn component_styles_stay_in_their_components() {
 	use stencil_ui::{
-		Tag, Ui,
+		Document, Tag,
 		css::{Keyword, Property},
+		sheet,
 	};
 
 	<super::Tern as stencil_window::App>::register_plugins();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
-	let mut ui = Ui::<()>::new();
+	let mut ui = Document::new();
 	let packs = [&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT];
 	stencil_kit::install(&mut ui, &packs);
 	stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
 	stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
 	stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
-	stencil_kit::add_sheets(&mut ui, super::SHEETS);
+	stencil_kit::add_sheets(&mut ui, &[super::SHELL, super::THEMES]);
 	stencil_kit::add_sheets(&mut ui, stencil_editor::SHEETS);
 	let root = ui.root();
 	ui.style(root).var("--tn-zoom", 1.25);
 
-	let el = |ui: &mut Ui<()>, parent, classes: &str| {
+	let el = |ui: &mut Document, parent, classes: &str| {
 		let el = ui.create(Tag::Div);
 		for class in classes.split_whitespace() {
 			ui.add_class(el, class);
@@ -117,20 +139,53 @@ fn component_styles_stay_in_their_components() {
 	};
 	let body = ui.body();
 	let tn_sql = el(&mut ui, body, "tn-sql");
+	ui.attach_component_sheets(
+		tn_sql,
+		"tn-sql",
+		std::iter::once(&super::sqlite::SHEET).chain(super::sqlite::SKINS),
+	);
 	let sqlite_bar = el(&mut ui, tn_sql, "sq-bar");
 	let region = el(&mut ui, body, "sf-region sf-layer");
 	ui.style(region).set(Property::Zoom, 1.25);
 	let picker = el(&mut ui, region, "sf sf-picker sq-bar");
 	let picker_icon = el(&mut ui, picker, "pk-ic");
-	let card = el(&mut ui, body, "pk-c");
+	let hand = el(&mut ui, body, "pk-hand");
+	ui.attach_component_sheets(hand, "park", &[sheet!(
+		"park.css",
+		"../../styles/park.css",
+		tokens = "styles/sheets.tokens"
+	)]);
+	let card = el(&mut ui, hand, "pk-c");
 	let card_icon = el(&mut ui, card, "pk-ic");
 	let avatar = el(&mut ui, region, "sf-avatar logo");
 	let plain_avatar = el(&mut ui, region, "sf-avatar");
 	let peek = el(&mut ui, body, "tp zoom");
-	let guide = el(&mut ui, body, "tn-pip-g tl");
-	let head = el(&mut ui, body, "tn-head");
+	ui.attach_component_sheets(peek, "peek", &[sheet!(
+		"peek.css",
+		"../../styles/peek.css",
+		tokens = "styles/sheets.tokens"
+	)]);
+	let stage = el(&mut ui, body, "tn-stage");
+	ui.attach_component_sheets(stage, super::stage::STAGE_HOST, &[
+		super::stage::STAGE,
+		sheet!("pip.css", "../../styles/pip.css", tokens = "styles/sheets.tokens"),
+	]);
+	let guide = el(&mut ui, stage, "tn-pip-g tl");
+	let tabs = el(&mut ui, body, "tl-ctl");
+	ui.attach_component_sheets(tabs, "tabs", &[sheet!(
+		"tabs.css",
+		"../../styles/tabs.css",
+		tokens = "styles/sheets.tokens"
+	)]);
+	let head = el(&mut ui, stage, "tn-head");
 	let head_status = el(&mut ui, head, "tn-st");
-	let palette_status = el(&mut ui, body, "tn-st tn-pl-st");
+	let palette = el(&mut ui, body, "");
+	ui.set_attr(palette, "id", "pal");
+	ui.attach_component_sheets(palette, "palette", &[
+		sheet!("overlays.css", "../../styles/overlays.css", tokens = "styles/sheets.tokens"),
+		sheet!("deck.css", "../../styles/deck.css", tokens = "styles/sheets.tokens"),
+	]);
+	let palette_status = el(&mut ui, palette, "tn-st tn-pl-st");
 	ui.set_attr(palette_status, "data-st", "working");
 	ui.update(0.0);
 
@@ -207,4 +262,28 @@ fn component_styles_stay_in_their_components() {
 			.is(Property::Display, Keyword::InlineFlex),
 		"palette status chips are not hidden by the pane header"
 	);
+}
+
+/// A click outside Settings closes it from a deferred action that no view
+/// tracks: the drain that runs it must present the sheet's scrim again, or the
+/// dark scrim stays and keeps catching clicks until something else renders.
+#[test]
+fn a_scrim_click_closes_settings_and_its_scrim_in_the_same_turn() {
+	use super::{Tern, defer, prefs};
+	use crate::{session::Session, settings::Settings};
+
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	// As the palette's or a menu's command opens it.
+	defer(&mut app.ui, |app| prefs::open(app, None));
+	app.drain_deferred();
+	let scrim = app.ui.query_all(".tn-pf-scrim").unwrap()[0];
+	assert!(prefs::is_open(&app), "the command opened Settings");
+	assert!(app.ui.matches(scrim, ".on"), "the open sheet dims the stage");
+
+	assert!(app.ui.click(scrim));
+	app.drain_deferred();
+	assert!(!prefs::is_open(&app), "the scrim click closed Settings");
+	assert!(!app.ui.matches(scrim, ".on"), "the scrim went with the sheet");
 }

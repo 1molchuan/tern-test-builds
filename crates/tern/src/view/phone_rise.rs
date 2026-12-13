@@ -10,10 +10,13 @@
 //! finger held, rests it on a neck with concave fillets, and draws it back
 //! in as it closes (`-stencil-island` and `-stencil-bridge`, `phone.css`).
 //! While it is drawn, closing included, the composer wears the menu's opaque
-//! face (`#panel.ph-risen`), which the join needs; [`fit`] takes that off
-//! once it is gone.
+//! face, which the join needs. The selector follows the joined menu's
+//! lifetime, including its closing animation.
 
-use stencil_ui::{NodeId, css::Property as P, gfx::Rect};
+use stencil_ui::{
+	Document, NodeId,
+	top_layer::{Anchor, AnchorGeometry, AnchorPlacement, AnchorSizing},
+};
 
 use super::Tern;
 
@@ -26,13 +29,6 @@ const LEAST: f32 = 120.0;
 /// How far from the composer's ends the neck's middle stays (px): half the
 /// neck and a fillet past the composer's 24px corner, on its flat edge.
 const CLEAR: f32 = 64.0;
-
-/// The menu risen out of the composer (a field of [`super::PhoneUi`]).
-#[derive(Default)]
-pub struct Rise {
-	/// Its root while drawn, closing too.
-	menu: Option<NodeId>,
-}
 
 /// Stands menu `root`, just opened by a finger held at viewport `x` on
 /// `from` (the composer), on `from`'s top edge on the phone.
@@ -47,48 +43,42 @@ pub fn seat(app: &mut Tern, root: NodeId, from: NodeId, x: f32) -> bool {
 	if !super::phone::on(app) || !app.ui.contains(from) {
 		return false;
 	}
-	// Its box at rest, as the bridge takes it (`stencil_effects`): the hold
-	// that opened the menu has it pressed in about its center, and it springs
-	// back as the menu rises.
-	let pressed = app.ui.rect(from);
-	let size = app.ui.box_size(from);
-	let r = Rect::from_center_size(pressed.center(), size);
 	let bar = super::phone::top_bar(app);
-	let room = r.y - app.ui.rect(bar).bottom() - ROOM;
-	if r.is_empty() || room < LEAST {
+	let at = app.ui.rect_now(from).raw();
+	let room = at.y - app.ui.rect_now(bar).raw().bottom() - ROOM;
+	if at.is_empty() || room < LEAST {
 		return false;
 	}
-	let zoom = app.ui.current_zoom(root);
-	app.ui.style(root).set(P::Width, r.w / zoom);
-	app.ui.add_class(root, "ph-risen");
-	// Laid out at its new width, measured by its box.
-	app.ui.rect(root);
-	let mut h = app.ui.box_size(root).h;
-	if h > room {
-		app.ui.add_class(root, "scroll");
-		app.ui.style(root).set(P::MaxHeight, room / zoom);
-		h = room;
-	}
-	let at = x.max(r.x + CLEAR).min(r.right() - CLEAR);
-	app.ui
-		.style(root)
-		.set(P::Left, r.x / zoom)
-		.set(P::Top, (r.y - h) / zoom)
-		.var("--ph-anchor", super::dock::anchor(at, r.x, r.w));
-	app.ui.add_class(app.regions.panel, "ph-risen");
-	app.phone_ui.rise.menu = Some(root);
+	app.ui.observe_layer_anchor(root, placed);
+	app.ui.set_layer_anchor_sizing(
+		root,
+		Some(AnchorPlacement {
+			anchor: Anchor::Point([x, at.y].into()),
+			prefer: stencil_ui::placement::Side::Above,
+			gap:    0.0,
+			margin: ROOM,
+		}),
+		AnchorSizing::Joined {
+			edge:     from,
+			control:  None,
+			ceiling:  Some(bar),
+			stretch:  true,
+			min_room: LEAST,
+		},
+	);
 	true
 }
 
-/// After layout: once the risen menu is gone, its exit played out, the
-/// composer takes back its own face.
-pub fn fit(app: &mut Tern) {
-	let Some(root) = app.phone_ui.rise.menu else {
-		return;
-	};
-	if app.ui.contains(root) {
-		return;
+fn placed(doc: &mut Document, root: NodeId, at: AnchorGeometry) {
+	doc.toggle_class(root, "ph-risen", at.joined);
+	doc.toggle_class(root, "scroll", at.joined);
+	if at.joined {
+		let x = at
+			.reference
+			.x
+			.max(at.bounds.x + CLEAR)
+			.min(at.bounds.right() - CLEAR);
+		doc.style(root)
+			.var("--ph-anchor", super::dock::anchor(x, at.bounds.x, at.bounds.w));
 	}
-	app.phone_ui.rise.menu = None;
-	app.ui.remove_class(app.regions.panel, "ph-risen");
 }

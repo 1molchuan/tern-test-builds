@@ -49,7 +49,7 @@ pub struct ImportedDoc {
 	/// Optional table of contents for in-document anchor navigation.
 	pub toc:         Vec<TocEntry>,
 	/// Optional attachments offered for opening via
-	/// [`crate::EditorHost::open_attachment`].
+	/// [`crate::EditorAction::OpenAttachment`].
 	pub attachments: Vec<Attachment>,
 }
 

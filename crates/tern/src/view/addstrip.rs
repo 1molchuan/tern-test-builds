@@ -18,7 +18,11 @@
 use stencil_i18n::tr;
 use stencil_icons::IconHandle;
 use stencil_math::Vec2;
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, ui};
+use stencil_ui::{
+	Document, Event, EventKind, Key, NodeId, PointerButton, Tag, TimerId,
+	top_layer::{InputTrap, LayerTier},
+	ui,
+};
 
 use super::{
 	Tern,
@@ -82,34 +86,40 @@ pub struct AddStrip {
 /// Fills `strip` with the blocks' icons but [`LEAD`]'s and wires New tab
 /// button `button`, whose icon is `icon` ([`click`] stays its click
 /// handler).
-pub fn mount(ui: &mut Ui<Tern>, button: NodeId, icon: IconHandle, strip: NodeId) -> AddStrip {
+pub fn mount(ui: &mut Document, button: NodeId, icon: IconHandle, strip: NodeId) -> AddStrip {
 	for (i, &(key, command)) in BLOCKS[1..].iter().enumerate() {
 		let name = tr!(key);
-		let r = ui!(ui, strip =>
+		let btn = ui.create(Tag::Button);
+		ui.append(strip, btn);
+		ui!(patch ui, btn =>
 			<button class="icon-btn tb-blk" aria-label={name.clone()} title={title(&name, command)}
-				on:pointerdown={move |app: &mut Tern, ev: &mut Event| {
-					panedrag::arm(app, Dragged::Block(command), ev);
+				on:pointerdown={move |doc, ev| {
+					let ev = ev.clone();
+					super::defer(doc, move |app| panedrag::arm(app, Dragged::Block(command), &ev));
 				}}
-				on:click={move |app: &mut Tern, _| choose(app, command)}/>
+				on:click={move |doc, _| super::defer(doc, move |app| choose(app, command))}/>
 		);
-		ui.set_attr(r.root, "style", format!("--i:{i}"));
-		Component::<Tern>::mount(command.icon(), ui, r.root);
+		ui.set_attr(btn, "style", format!("--i:{i}"));
+		IconHandle::mount(command.icon(), ui, btn);
 	}
 	ui.set_attr(strip, "id", "tb-blocks");
 	ui.set_attr(strip, "inert", true);
 	ui.set_attr(button, "aria-haspopup", "true");
 	ui.set_attr(button, "aria-controls", "tb-blocks");
 	ui.set_attr(button, "aria-expanded", "false");
-	ui.on(button, EventKind::PointerDown, press);
-	ui.on(button, EventKind::PointerUp, |app: &mut Tern, _| stop_timer(app));
-	ui.on(button, EventKind::PointerCancel, |app: &mut Tern, _| stop_timer(app));
+	ui.on_layer_dismiss(strip, |doc| super::defer(doc, close));
+	ui.on_event(button, EventKind::PointerDown, press);
+	ui.on_event(button, EventKind::PointerUp, |doc, _| super::defer(doc, stop_timer));
+	ui.on_event(button, EventKind::PointerCancel, |doc, _| super::defer(doc, stop_timer));
 	for node in [button, strip] {
-		ui.on(node, EventKind::KeyDown, key);
-		ui.on(node, EventKind::PointerEnter, enter);
-		ui.on(node, EventKind::PointerLeave, |app: &mut Tern, _| {
-			app.tabbar.add.over = false;
-			stop_timer(app);
-			leave(app);
+		ui.on_event(node, EventKind::KeyDown, move |doc, ev| key(doc, button, strip, ev));
+		ui.on_event(node, EventKind::PointerEnter, |doc, _| super::defer(doc, enter));
+		ui.on_event(node, EventKind::PointerLeave, |doc, _| {
+			super::defer(doc, |app| {
+				app.tabbar.add.over = false;
+				stop_timer(app);
+				leave(app);
+			});
 		});
 	}
 	AddStrip { button: Some(button), icon: Some(icon), strip: Some(strip), ..AddStrip::default() }
@@ -146,14 +156,22 @@ pub fn click(app: &mut Tern, _: &mut Event) {
 /// A press on +: the secondary button (⌃ on macOS) opens the strip now, the
 /// primary one once held [`HOLD_MS`]; with the strip out, it may start
 /// dragging [`LEAD`] as the strip's icons do.
-fn press(app: &mut Tern, ev: &mut Event) {
-	app.tabbar.add.held = false;
-	stop_timer(app);
+fn press(doc: &mut Document, ev: &mut Event) {
 	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary) {
 		ev.stop();
-		open(app, false);
+		super::defer(doc, |app| {
+			app.tabbar.add.held = false;
+			open(app, false);
+		});
 		return;
 	}
+	let ev = ev.clone();
+	super::defer(doc, move |app| arm(app, &ev));
+}
+
+fn arm(app: &mut Tern, ev: &Event) {
+	app.tabbar.add.held = false;
+	stop_timer(app);
 	if ev.button != PointerButton::Primary {
 		return;
 	}
@@ -161,26 +179,36 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		panedrag::arm(app, Dragged::Block(LEAD.1), ev);
 		return;
 	}
-	let timer = app.ui.after(HOLD_MS, |app: &mut Tern| {
-		app.tabbar.add.timer = None;
-		app.tabbar.add.held = true;
-		open(app, false);
+	let Some(button) = app.tabbar.add.button else {
+		return;
+	};
+	let timer = app.ui.after_for(button, HOLD_MS, |doc| {
+		super::defer(doc, |app| {
+			app.tabbar.add.timer = None;
+			app.tabbar.add.held = true;
+			open(app, false);
+		});
 	});
 	app.tabbar.add.timer = Some(timer);
 }
 
 /// The pointer came over + or the strip: resting on + opens it after
 /// [`HOVER_MS`].
-fn enter(app: &mut Tern, _: &mut Event) {
+fn enter(app: &mut Tern) {
 	app.tabbar.add.over = true;
 	if app.tabbar.add.timer.is_some() || app.tabbar.add.open {
 		return;
 	}
-	let timer = app.ui.after(HOVER_MS, |app: &mut Tern| {
-		app.tabbar.add.timer = None;
-		if app.tabbar.add.over && !app.tabbar.add.open {
-			open(app, true);
-		}
+	let Some(button) = app.tabbar.add.button else {
+		return;
+	};
+	let timer = app.ui.after_for(button, HOVER_MS, |doc| {
+		super::defer(doc, |app| {
+			app.tabbar.add.timer = None;
+			if app.tabbar.add.over && !app.tabbar.add.open {
+				open(app, true);
+			}
+		});
 	});
 	app.tabbar.add.timer = Some(timer);
 }
@@ -191,30 +219,35 @@ fn leave(app: &mut Tern) {
 	if !app.tabbar.add.hovered || !app.tabbar.add.open {
 		return;
 	}
-	app.ui.after(LEAVE_MS, |app: &mut Tern| {
-		let add = &app.tabbar.add;
-		if add.open && add.hovered && !add.over {
-			close(app);
-		}
+	let Some(button) = app.tabbar.add.button else {
+		return;
+	};
+	app.ui.after_for(button, LEAVE_MS, |doc| {
+		super::defer(doc, |app| {
+			let add = &app.tabbar.add;
+			if add.open && add.hovered && !add.over {
+				close(app);
+			}
+		});
 	});
 }
 
 /// Cancels the pending hold or hover timer.
 fn stop_timer(app: &mut Tern) {
-	if let Some(timer) = app.tabbar.add.timer.take() {
-		app.ui.cancel_timer(timer);
+	let Some(timer) = app.tabbar.add.timer.take() else {
+		return;
+	};
+	if let Some(button) = app.tabbar.add.button {
+		app.ui.cancel_timer_for(button, timer);
 	}
 }
 
 /// The blocks that can open now, in the strip's order: + ([`LEAD`]), then
 /// the strip's icons.
-fn shown(app: &Tern) -> Vec<NodeId> {
-	let (Some(button), Some(strip)) = (app.tabbar.add.button, app.tabbar.add.strip) else {
-		return Vec::new();
-	};
-	let icons = app.ui.children(strip).iter().copied();
+fn shown(ui: &Document, button: NodeId, strip: NodeId) -> Vec<NodeId> {
+	let icons = ui.children(strip).iter().copied();
 	std::iter::once(button)
-		.chain(icons.filter(|&n| !app.ui.has_class(n, "off")))
+		.chain(icons.filter(|&n| !ui.has_class(n, "off")))
 		.collect()
 }
 
@@ -240,7 +273,9 @@ fn open(app: &mut Tern, hovered: bool) {
 	app.ui.set_attr(button, "aria-expanded", "true");
 	app.ui.set_attr(button, "aria-label", name.clone());
 	app.ui.set_attr(button, "title", title(&name, lead));
-	app.ui.light_dismiss(strip, Some(button), close);
+	app.ui
+		.show_top_layer(strip, LayerTier::Popover, InputTrap::None);
+	app.ui.set_layer_light_dismiss(strip, Some(button));
 	let add = &mut app.tabbar.add;
 	add.open = true;
 	add.hovered = hovered;
@@ -256,6 +291,7 @@ fn close(app: &mut Tern) {
 	if !add.open {
 		return;
 	}
+	app.ui.hide_top_layer(strip);
 	let had_focus = app
 		.ui
 		.focused()
@@ -281,24 +317,23 @@ fn close(app: &mut Tern) {
 /// Keys on + and in the strip: ↓ or → on + opens it, focus staying on +
 /// (now [`LEAD`]); while it is out, ← → Home End move between + and the
 /// strip's icons, Esc folds it.
-fn key(app: &mut Tern, ev: &mut Event) {
-	if !app.tabbar.add.open {
+fn key(doc: &mut Document, button: NodeId, strip: NodeId, ev: &mut Event) {
+	if !doc.has_class(strip, "open") {
 		if matches!(ev.key, Some(Key::Down | Key::Right)) {
 			ev.prevent();
-			open(app, false);
+			super::defer(doc, |app| open(app, false));
 		}
 		return;
 	}
-	let items = shown(app);
-	let at = app
-		.ui
+	let items = shown(doc, button, strip);
+	let at = doc
 		.focused()
 		.and_then(|f| items.iter().position(|&n| n == f));
 	let next = match (&ev.key, at) {
 		(Some(Key::Escape), _) => {
 			ev.prevent();
 			ev.stop();
-			close(app);
+			super::defer(doc, close);
 			return;
 		},
 		(Some(Key::Right), Some(i)) => (i + 1) % items.len(),
@@ -309,7 +344,7 @@ fn key(app: &mut Tern, ev: &mut Event) {
 	};
 	ev.prevent();
 	ev.stop();
-	app.ui.focus(items[next]);
+	doc.focus(items[next]);
 }
 
 /// A block's icon chosen: the strip folds and the block opens in a new tab.

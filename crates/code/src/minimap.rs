@@ -8,7 +8,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use smallvec::SmallVec;
-use stencil_ui::{ComputedStyle, PaintCx, Painted, Ui, VarColor, color::Rgba, gfx};
+use stencil_ui::{ComputedStyle, PaintCx, Painted, VarColor, color::Rgba, gfx};
 
 use crate::{
 	CodeView, Document, Layout,
@@ -164,7 +164,10 @@ impl Painted for MinimapPainted {
 		paint_minimap(&mut self.0.borrow_mut(), cx);
 	}
 
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -174,7 +177,7 @@ fn paint_minimap(frame: &mut MinimapFrame, cx: &mut PaintCx<'_>) {
 	if !frame.enabled || frame.lines.is_empty() {
 		return;
 	}
-	let content = cx.content;
+	let content = cx.content.raw();
 	if content.w <= 4.0 || content.h <= 4.0 {
 		return;
 	}
@@ -405,7 +408,7 @@ impl CodeView {
 	}
 
 	/// Shows or hides the code minimap beside the scrollbar rail.
-	pub fn set_minimap<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, on: bool) {
+	pub fn set_minimap(&mut self, ui: &mut stencil_ui::Document, doc: &Document, on: bool) {
 		let on = on && self.layout == Layout::Block;
 		if self.minimap_on == on {
 			return;
@@ -427,7 +430,7 @@ impl CodeView {
 
 	/// Synchronizes the minimap's sampled lines and viewport slider with the
 	/// current document and scroll offset.
-	pub(crate) fn sync_minimap<A: 'static>(&self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn sync_minimap(&self, ui: &mut stencil_ui::Document, doc: &Document) {
 		if !self.minimap_on || self.layout == Layout::Inline {
 			return;
 		}
@@ -529,8 +532,8 @@ impl CodeView {
 	}
 
 	/// Scrubs scroll offset from a pointer event on the minimap at viewport `y`.
-	pub(crate) fn scrub_minimap<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, y: f32) {
-		let rect = ui.rect(self.nodes.minimap);
+	pub(crate) fn scrub_minimap(&mut self, ui: &mut stencil_ui::Document, doc: &Document, y: f32) {
+		let rect = ui.rect(self.nodes.minimap).raw();
 		let local_y = y - rect.y;
 		let (drawn, total) = {
 			let mm = self.minimap.borrow();

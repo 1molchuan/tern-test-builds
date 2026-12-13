@@ -26,22 +26,63 @@
 //! tooltip cuts through any page it lands on (a native-view hole,
 //! `Document::set_native_hole`).
 
+#[cfg(test)]
 use stencil_math::Vec2;
-use stencil_ui::{Document, NodeId, Tag, Ui, css::Property as P, gfx, input::Tooltip};
+use stencil_ui::{
+	Document, ExitTransition, NodeId, RetainedComponent, Sheet, Tag, gfx,
+	input::Tooltip,
+	sheet,
+	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
+};
+
+use super::popover::show_overlay;
+
+/// The `data-component` identity of a mounted tooltip.
+pub const TOOLTIP_HOST: &str = "kit-tooltip";
+
+/// The [`TooltipNote`] component sheet (`:host`/`::part`).
+pub const TOOLTIP_SHEET: Sheet =
+	sheet!("tooltip.css", "../../styles/tooltip.css", tokens = "styles/sheets.tokens");
+
+/// A tooltip's retained host: [`TOOLTIP_SHEET`] styles it
+/// through its `data-component` identity.
+struct TooltipNote;
+
+impl RetainedComponent for TooltipNote {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((TOOLTIP_HOST, &TOOLTIP_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, (): ()) -> (NodeId, ()) {
+		let root = doc.create(Tag::Div);
+		doc.set_attr(root, "role", "tooltip");
+		doc.append(parent, root);
+		(root, ())
+	}
+
+	fn patch(_: &mut Document, _: NodeId, _: &mut (), (): ()) {}
+}
 
 /// Mounts a live tooltip whose placement and lifetime are owned by the caller.
-pub fn mount_tooltip<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str) -> NodeId {
-	let node = tooltip_node(ui, parent);
-	ui.set_attr(node, "aria-live", "polite");
-	ui.append_text(node, text);
+pub fn mount_tooltip(doc: &mut Document, parent: NodeId, text: &str) -> NodeId {
+	let node = tooltip_node(doc, parent);
+	doc.set_attr(node, "aria-live", "polite");
+	doc.append_text(node, text);
 	node
 }
 
 /// Creates the shared accessible tooltip container.
 fn tooltip_node(doc: &mut Document, parent: NodeId) -> NodeId {
-	let node = doc.create(Tag::Div);
-	doc.set_attr(node, "role", "tooltip");
-	doc.append(parent, node);
+	let node = doc.mount_component::<TooltipNote>(parent, ());
+	show_overlay(
+		doc,
+		node,
+		None,
+		stencil_ui::top_layer::LayerTier::Tooltip,
+		stencil_ui::top_layer::InputTrap::None,
+	);
 	node
 }
 
@@ -185,11 +226,9 @@ fn band(anchor: gfx::Rect, bar: gfx::Rect) -> gfx::Rect {
 /// `banded`: the rect is a floating container's band ([`band`]); the tip
 /// clears all of it, so neither the tall-anchor rule (at the pointer) nor
 /// the cursor's room applies.
-fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2, banded: bool) -> (Vec2, bool) {
+fn attachment(tip: &Tooltip, side: Side, banded: bool) -> AnchorPlacement {
 	let gfx::Rect { x, y, w, h } = tip.rect;
 	let (px, py) = (tip.pointer.x, tip.pointer.y);
-	let tw = size.x;
-	let (vw, vh) = (viewport.x, viewport.y);
 	let (top, bottom) = if h > TALL && !banded {
 		(py, py)
 	} else {
@@ -201,21 +240,35 @@ fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2, banded: bool) ->
 		(top.min(py), bottom.max(py + CURSOR))
 	};
 	let cx = if w > WIDE { px } else { x + w / 2.0 };
-	let anchor = gfx::Rect::new(cx - tw / 2.0, top, 0.0, bottom - top);
+	let anchor = Anchor::Rect(stencil_ui::PxRect::new(gfx::Rect::new(cx, top, 0.0, bottom - top)));
 	let prefer = match side {
 		Side::Above => stencil_ui::placement::Side::Above,
 		Side::Below => stencil_ui::placement::Side::Below,
 	};
-	let at = stencil_ui::placement::place_fixed(
-		anchor,
-		gfx::Size::from(size),
-		gfx::Rect::new(0.0, 0.0, vw, vh),
-		GAP,
-		EDGE,
-		prefer,
-		stencil_ui::placement::Overflow::Prefer,
+	AnchorPlacement { anchor, prefer, gap: GAP, margin: EDGE }
+}
+
+fn position(doc: &mut Document, node: NodeId, tip: &Tooltip, side: Side, banded: bool) {
+	doc.observe_layer_anchor(node, |doc, node, p| {
+		doc.toggle_class(node, "above", p.side == stencil_ui::placement::Side::Above)
+	});
+	doc.set_layer_anchor_sizing(
+		node,
+		Some(attachment(tip, side, banded)),
+		AnchorSizing::Centered(stencil_ui::placement::Overflow::Prefer),
 	);
-	(Vec2::new(at.x, at.y), at.side == stencil_ui::placement::Side::Above)
+}
+
+#[cfg(test)]
+fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2, banded: bool) -> (Vec2, bool) {
+	let mut doc = Document::new();
+	doc.set_viewport(viewport.x, viewport.y, 1.0);
+	let body = doc.body();
+	let node = tooltip_node(&mut doc, body);
+	doc.set_style(node, format!("position:fixed;width:{}px;height:{}px", size.x, size.y).as_str());
+	position(&mut doc, node, tip, side, banded);
+	doc.update(0.0);
+	(doc.rect_now(node).raw().origin(), doc.has_class(node, "above"))
 }
 
 /// The overlay drawing a document's tooltip; one per document, owned by the
@@ -232,8 +285,8 @@ fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2, banded: bool) ->
 /// with `popIn` and, while warm, moves to the next
 /// anchor in place; one shown again after a gap, still warm, is `.warm` and
 /// has no entrance, as it has no delay. Hidden, it leaves with the exit its
-/// stylesheet gives it (`--leave` and `.closing`, [`crate::motion::exit`]),
-/// then goes; one shown again while it
+/// stylesheet gives `.closing` ([`Document::exit_then`]), then goes; one
+/// shown again while it
 /// leaves turns back at once. It is `aria-hidden` because the
 /// anchor already carries the text as its accessible description.
 #[derive(Debug, Default)]
@@ -246,9 +299,6 @@ pub struct TooltipLayer {
 	/// ([`InputState::tooltip_warm`](stencil_ui::input::InputState::tooltip_warm))
 	/// when it last showed nothing: whether the next tooltip comes at once.
 	warm:  bool,
-	/// When the overlay, hidden and leaving (`.closing`), goes (document
-	/// ms).
-	gone:  Option<f64>,
 }
 
 impl TooltipLayer {
@@ -256,22 +306,6 @@ impl TooltipLayer {
 	/// and places, or removes it. Returns whether the document changed (the
 	/// driver draws another frame).
 	pub fn sync(&mut self, doc: &mut Document) -> bool {
-		if let Some(gone) = self.gone
-			&& doc.input().tooltip().is_none()
-		{
-			self.warm = doc.input().tooltip_warm(doc.now);
-			let node = self.node.filter(|&n| doc.contains(n));
-			if node.is_some() && doc.now < gone {
-				// Draw the exit's frames until it ends.
-				return true;
-			}
-			self.gone = None;
-			if let Some(node) = node {
-				doc.remove(node);
-			}
-			self.node = None;
-			return true;
-		}
 		let tip = doc.input().tooltip();
 		if tip.is_none() {
 			self.warm = doc.input().tooltip_warm(doc.now);
@@ -295,19 +329,13 @@ impl TooltipLayer {
 				self.node = None;
 				return true;
 			};
-			if let Some(ms) = crate::motion::exit(doc, node) {
-				doc.add_class(node, "closing");
-				self.gone = Some(doc.now + ms);
-				return true;
-			}
-			doc.remove(node);
-			self.node = None;
+			// The inert exit must not keep a hole in the native page.
+			doc.set_native_hole(node, false);
+			doc.exit_node(node, ExitTransition::class("closing"));
 			return true;
 		};
-		if self.gone.take().is_some()
-			&& let Some(node) = self.node.filter(|&n| doc.contains(n))
-		{
-			doc.remove_class(node, "closing");
+		if let Some(node) = self.node.filter(|&n| doc.contains(n)) {
+			doc.cancel_exit(node);
 		}
 		let live = self.node.filter(|&n| doc.contains(n) && doc.is_attached(n));
 		let node = if let Some(node) = live {
@@ -321,13 +349,11 @@ impl TooltipLayer {
 			doc.add_class(node, "tooltip");
 			doc.toggle_class(node, "warm", self.warm);
 			doc.set_attr(node, "aria-hidden", "true");
-			doc.set_native_hole(node, true);
 			node
 		};
+		// Also restore the cutout when reversing a pending exit in place.
+		doc.set_native_hole(node, true);
 		fill(doc, node, &tip.text);
-		doc.flush();
-		let layout = doc.node(node).layout();
-		let size = Vec2::new(layout.width, layout.height);
 		// A control inside a floating container: the tip clears the whole
 		// container (above it when there is room, else below), aligned to
 		// the control and clamped to the window by `place`.
@@ -337,15 +363,9 @@ impl TooltipLayer {
 		let side = Side::of(doc, tip.anchor, bar.is_some());
 		let mut at = tip.clone();
 		if let Some(bar) = bar {
-			at.rect = band(tip.rect, doc.rect(bar));
+			at.rect = band(tip.rect, doc.rect_now(bar).raw());
 		}
-		let (Vec2 { x, y }, above) = place(&at, side, size, Vec2::from(doc.viewport), bar.is_some());
-		// Placed in window px; an app's sheet may zoom the overlay, which
-		// multiplies the px written into its style.
-		let zoom = doc.current_zoom(node);
-		let (x, y) = (x / zoom, y / zoom);
-		doc.style(node).set(P::Left, x).set(P::Top, y);
-		doc.toggle_class(node, "above", above);
+		position(doc, node, &at, side, bar.is_some());
 		self.node = Some(node);
 		self.shown = Some(tip);
 		true
@@ -368,6 +388,7 @@ fn fill(doc: &mut Document, node: NodeId, text: &str) {
 		let into = if stacked {
 			let row = doc.create(Tag::Div);
 			doc.add_class(row, "tt-row");
+			doc.set_attr(row, "part", "row");
 			doc.append(node, row);
 			row
 		} else {
@@ -412,6 +433,7 @@ fn fill_parts(doc: &mut Document, node: NodeId, parts: Vec<TooltipPart<'_>>) {
 		match part {
 			TooltipPart::Text(text) => {
 				doc.add_class(span, "tt-lbl");
+				doc.set_attr(span, "part", "label");
 				doc.append_text(span, text);
 			},
 			TooltipPart::Keys(keys) => {
@@ -601,9 +623,6 @@ mod tests {
 		use stencil_webview::WebDocument as _;
 		let mut doc = Document::new();
 		doc.set_viewport(400.0, 300.0, 1.0);
-		#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
-		let errors = doc.add_sheet("tooltip", ".tooltip{position:fixed}");
-		assert!(errors.is_empty(), "{errors:?}");
 		let body = doc.body();
 		doc.set_style(body, "margin:0");
 		let page = doc.create(Tag::Div);
@@ -618,12 +637,15 @@ mod tests {
 			pointer: Vec2::new(374.0, 22.0),
 		};
 		let mut layer = TooltipLayer::default();
-		assert!(layer.show(&mut doc, Some(tip)));
+		assert!(layer.show(&mut doc, Some(tip.clone())));
 		let (mut layers, mut holes): (_, Vec<stencil_ui::NativeHole>) = (Vec::new(), Vec::new());
 		doc.web_layers(&mut layers, &mut holes);
 		assert_eq!(layers[0].holes.len(), 1, "the page does not hide the tooltip");
 		assert!(layer.show(&mut doc, None));
 		doc.web_layers(&mut layers, &mut holes);
 		assert!(layers[0].holes.is_empty(), "gone, it cuts nothing");
+		assert!(layer.show(&mut doc, Some(tip)));
+		doc.web_layers(&mut layers, &mut holes);
+		assert_eq!(layers[0].holes.len(), 1, "reopening restores just one cutout");
 	}
 }

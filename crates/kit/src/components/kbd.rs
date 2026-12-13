@@ -1,6 +1,10 @@
 //! Keycaps (`.kbd`, `.kbds`).
 
-use stencil_ui::{Component, NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, sheet};
+
+/// The [`Kbd`]/[`Kbds`] component sheet (`:host`/`::part`).
+pub const KBD_SHEET: Sheet =
+	sheet!("kit-kbd.css", "../../styles/kbd.css", tokens = "styles/sheets.tokens");
 
 /// One keycap: `<span class="kbd">⌘</span>`.
 #[derive(Clone, Debug, Default)]
@@ -18,21 +22,41 @@ impl Kbd {
 	}
 
 	/// Sets the keycap glyph in an existing element.
-	pub fn mount_into<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) -> NodeId {
-		ui.set_text(root, &self.key);
+	/// Appends the keycap `<span class="kbd">` under `parent`.
+	pub fn mount_in(self, doc: &mut stencil_ui::Document, parent: NodeId) -> NodeId {
+		doc.mount_component::<Kbd>(parent, self)
+	}
+
+	/// Sets the keycap glyph in an existing element.
+	pub fn mount_into(self, doc: &mut Document, root: NodeId) -> NodeId {
+		Self::write(doc, root, &self.key);
 		root
+	}
+
+	/// Writes the keycap glyph into an existing `span.kbd`.
+	fn write(doc: &mut Document, root: NodeId, key: &str) {
+		doc.set_text(root, key);
 	}
 }
 
-impl<A: 'static> Component<A> for Kbd {
-	type Handle = NodeId;
+impl RetainedComponent for Kbd {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Kbd;
+	type State = ();
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
-		let root = ui.create(Tag::Span);
-		ui.add_class(root, "kbd");
-		ui.append_text(root, &self.key);
-		ui.append(parent, root);
-		root
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("kbd", &KBD_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Kbd) -> (NodeId, ()) {
+		let root = doc.create(Tag::Span);
+		doc.add_class(root, "kbd");
+		doc.set_attr(root, "part", "key");
+		doc.append_text(root, &props.key);
+		doc.append(parent, root);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, _state: &mut (), props: Kbd) {
+		Self::write(doc, root, &props.key);
 	}
 }
 
@@ -42,7 +66,7 @@ impl<A: 'static> Component<A> for Kbd {
 /// [`Kbds::THEN`] between chords (`<span class="kbd-then">›</span>`).
 /// [`Kbds::plain`] draws it as one glyph string instead (`<span class="kbds
 /// plain">⇧⌘C</span>`), the way menus and dense rows show shortcuts.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Kbds {
 	/// The keys in order.
 	keys:         Vec<String>,
@@ -153,8 +177,8 @@ impl Kbds {
 	/// Draws the chord as one plain glyph string (`.kbds.plain`, `⇧⌘C`)
 	/// rather than boxed caps; a sequence's chords stand a space apart.
 	#[must_use]
-	pub const fn plain(mut self) -> Self {
-		self.plain = true;
+	pub const fn plain(mut self, plain: bool) -> Self {
+		self.plain = plain;
 		self
 	}
 
@@ -180,35 +204,56 @@ impl Kbds {
 	}
 
 	/// Mounts keycaps into an existing chord container.
-	pub fn mount_into<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) -> NodeId {
-		ui.add_class(root, "kbds");
-		if self.plain {
-			ui.add_class(root, "plain");
-			ui.append_text(root, &self.plain_text());
-			return root;
+	pub fn mount_into(self, doc: &mut Document, root: NodeId) -> NodeId {
+		self.build(doc, root);
+		root
+	}
+
+	/// Rebuilds the chord inside `root` (the one body mount and patch share).
+	fn build(&self, doc: &mut Document, root: NodeId) {
+		for child in doc.children(root).to_vec() {
+			doc.remove(child);
 		}
-		for key in self.keys {
+		doc.add_class(root, "kbds");
+		doc.toggle_class(root, "plain", self.plain);
+		if self.plain {
+			doc.append_text(root, &self.plain_text());
+			return;
+		}
+		for key in &self.keys {
 			if !self.literal_then && key == Self::THEN {
-				let then = ui.create(Tag::Span);
-				ui.add_class(then, "kbd-then");
-				ui.append_text(then, Self::THEN);
-				ui.append(root, then);
+				let then = doc.create(Tag::Span);
+				doc.add_class(then, "kbd-then");
+				doc.set_attr(then, "part", "then");
+				doc.append_text(then, Self::THEN);
+				doc.append(root, then);
 			} else {
-				Component::<A>::mount(Kbd { key }, ui, root);
+				doc.mount_component::<Kbd>(root, Kbd { key: key.clone() });
 			}
 		}
-		root
 	}
 }
 
-impl<A: 'static> Component<A> for Kbds {
-	type Handle = NodeId;
+impl RetainedComponent for Kbds {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Kbds;
+	type State = Kbds;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
-		let root = ui.create(Tag::Span);
-		self.mount_into(ui, root);
-		ui.append(parent, root);
-		root
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("kbds", &KBD_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Kbds) -> (NodeId, Kbds) {
+		let root = doc.create(Tag::Span);
+		doc.append(parent, root);
+		props.build(doc, root);
+		(root, props)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut Kbds, props: Kbds) {
+		if *state == props {
+			return;
+		}
+		props.build(doc, root);
+		*state = props;
 	}
 }
 
@@ -229,7 +274,7 @@ mod tests {
 
 	#[test]
 	fn a_plain_chord_runs_glyphs_together_and_joins_names() {
-		let plain = |caps: &[&str]| Kbds::default().keys(caps).plain().plain_text();
+		let plain = |caps: &[&str]| Kbds::default().keys(caps).plain(true).plain_text();
 		assert_eq!(plain(&written_caps("⇧⌘C")), "⇧⌘C");
 		assert_eq!(plain(&written_caps("Ctrl+Shift+T")), "Ctrl+Shift+T");
 		assert_eq!(plain(&written_caps("⌃B %")), "⌃B %");

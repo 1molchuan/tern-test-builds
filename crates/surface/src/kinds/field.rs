@@ -20,7 +20,7 @@
 use stencil_kit::form::FormSlots;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{HasUi, NodeId, css::Property};
+use stencil_ui::{NodeId, css::Property};
 
 use crate::{
 	kinds::chips,
@@ -62,10 +62,7 @@ fn message(p: Props<'_>, key: &str) -> Option<Vec<Span>> {
 }
 
 /// Builds or patches a `field` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	if pass.first {
 		let ids = format!("{}-{}", cx.st.scope, node.id());

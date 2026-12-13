@@ -22,7 +22,7 @@ use std::{
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, Tag, ui};
 
 use super::{
 	Tern,
@@ -94,12 +94,12 @@ fn build(app: &mut Tern, parts: Parts, deck: Option<&Deck>, tab_named: bool) {
 
 /// The search field: the palette, scoped to everything (its pill on Home is
 /// the shell's).
-fn search(ui: &mut Ui<Tern>, page: NodeId) {
-	ui!(ui, page =>
-		<button class="ps-search" type="button" on:click={|app: &mut Tern, _| {
+fn search(ui: &mut Document, page: NodeId) {
+	ui!(retain ui, page =>
+		<button class="ps-search" type="button" on:click={|doc, _| crate::view::defer(doc, |app| {
 			phone_sheet::close(app);
 			palette::open(app);
-		}}>
+		})}>
 			<i:search/><span class="ps-search-t">{tr!("phone.actions.search_actions_files_branches")}</span>
 		</button>
 	);
@@ -140,25 +140,25 @@ fn quick_tiles(app: &mut Tern, page: NodeId) {
 	Tile::new(tr!("phone.actions.files"), Icon::Files)
 		.meta(folder)
 		.key("files")
-		.on_click(|app| run(app, Command::Files))
+		.on_click(|doc| crate::view::defer(doc, |app| run(app, Command::Files)))
 		.mount(ui, tiles);
 	Tile::new(tr!("phone.actions.git"), Icon::Branch)
 		.meta(git)
 		.key("git")
 		.disabled(!git_ok)
-		.on_click(|app| run(app, Command::NewGitBlock))
+		.on_click(|doc| crate::view::defer(doc, |app| run(app, Command::NewGitBlock)))
 		.mount(ui, tiles);
 	Tile::new(tr!("phone.actions.find"), Icon::Search)
 		.meta(tr!("phone.actions.in_output"))
 		.key("find")
 		.disabled(!has_pane)
-		.on_click(|app| run(app, Command::Find))
+		.on_click(|doc| crate::view::defer(doc, |app| run(app, Command::Find)))
 		.mount(ui, tiles);
 	Tile::new(tr!("phone.actions.note"), Icon::Note)
 		.meta(tr!("phone.actions.this_pane"))
 		.key("note")
 		.disabled(!has_pane)
-		.on_click(|app| run(app, Command::PaneNote))
+		.on_click(|doc| crate::view::defer(doc, |app| run(app, Command::PaneNote)))
 		.mount(ui, tiles);
 }
 
@@ -177,23 +177,25 @@ fn this_pane(app: &mut Tern, page: NodeId) {
 		.icon(Command::Pip.icon())
 		.value(tr!("phone.actions.stays_live"))
 		.key("watch")
-		.on_click(move |app| {
-			phone_sheet::close(app);
-			super::phone_watch::watch(app, pane);
+		.on_click(move |doc| {
+			crate::view::defer(doc, move |app| {
+				phone_sheet::close(app);
+				super::phone_watch::watch(app, pane);
+			})
 		})
 		.mount(ui, group);
 	Row::new(tr!("phone.actions.park_pane"))
 		.icon(Command::ParkPane.icon())
 		.key("park")
 		.disabled(!parks)
-		.on_click(move |app| park_pane(app, pane))
+		.on_click(move |doc| crate::view::defer(doc, move |app| park_pane(app, pane)))
 		.mount(ui, group);
 	Row::new(tr!("phone.actions.move_to"))
 		.icon(Command::MovePaneToTab.icon())
 		.value(tr!("phone.actions.tab_session"))
 		.chevron()
 		.key("move")
-		.on_click(move_page)
+		.on_click(|doc| crate::view::defer(doc, move_page))
 		.mount(ui, group);
 	command_row(Command::Restart)
 		.key("restart")
@@ -230,7 +232,7 @@ fn this_tab(app: &mut Tern, page: NodeId, tab_named: bool) {
 	Row::new(tr!("phone.actions.rename"))
 		.icon(Command::Rename.icon())
 		.key("rename")
-		.on_click(|app| run(app, Command::Rename))
+		.on_click(|doc| crate::view::defer(doc, |app| run(app, Command::Rename)))
 		.mount(ui, group);
 	colors(ui, group, id, color);
 	if let Some(command) = cloud {
@@ -241,14 +243,14 @@ fn this_tab(app: &mut Tern, page: NodeId, tab_named: bool) {
 		.value(limits_text(limits))
 		.chevron()
 		.key("limits")
-		.on_click(move |app| limits_page(app, id))
+		.on_click(move |doc| crate::view::defer(doc, move |app| limits_page(app, id)))
 		.mount(ui, group);
 	// Close tab closes the tabs picked together, as the tab menu's does.
 	let close = match tabbar::picked(app).len() {
 		0 => command_row(Command::CloseTab),
 		picked => Row::new(tr!("phone.actions.close_tabs", count = picked))
 			.icon(Command::CloseTab.icon())
-			.on_click(|app| run(app, Command::CloseTab)),
+			.on_click(|doc| crate::view::defer(doc, |app| run(app, Command::CloseTab))),
 	};
 	close
 		.destructive()
@@ -260,7 +262,7 @@ fn this_tab(app: &mut Tern, page: NodeId, tab_named: bool) {
 fn command_row(command: Command) -> Row {
 	Row::new(command.label())
 		.icon(command.icon())
-		.on_click(move |app| run(app, command))
+		.on_click(move |doc| crate::view::defer(doc, move |app| run(app, command)))
 }
 
 /// Closes the sheet and runs `command`.
@@ -318,7 +320,7 @@ fn move_page(app: &mut Tern) {
 			.value(tr!("phone.actions.or_a_new_one"))
 			.key("move-tab")
 			.disabled(!other_tab)
-			.on_click(|app| run(app, Command::MovePaneToTab))
+			.on_click(|doc| super::defer(doc, |app| run(app, Command::MovePaneToTab)))
 			.mount(ui, group);
 		Row::new(tr!("phone.actions.another_session"))
 			.icon(Command::MovePaneToSession.icon())
@@ -329,7 +331,7 @@ fn move_page(app: &mut Tern) {
 			} else {
 				tr!("phone.actions.no_other_session_on_this_host")
 			})
-			.on_click(|app| run(app, Command::MovePaneToSession))
+			.on_click(|doc| super::defer(doc, |app| run(app, Command::MovePaneToSession)))
 			.mount(ui, group);
 	});
 }
@@ -347,8 +349,14 @@ fn text_size(app: &mut Tern, group: NodeId) {
 		row,
 		&tr!("phone.actions.text_size_2"),
 		&font.to_string(),
-		move |app| step_font(app, Command::FontDown, minus.get()),
-		move |app| step_font(app, Command::FontUp, plus.get()),
+		move |doc| {
+			let step = minus.get();
+			super::defer(doc, move |app| step_font(app, Command::FontDown, step));
+		},
+		move |doc| {
+			let step = plus.get();
+			super::defer(doc, move |app| step_font(app, Command::FontUp, step));
+		},
 	);
 	parts.set(Some(step));
 	show_font(ui, step, font);
@@ -374,7 +382,7 @@ fn step_font(app: &mut Tern, command: Command, step: Option<phone_sheet::Stepper
 }
 
 /// Shows font size `font` in stepper `step`, its − and + off at the ends.
-fn show_font(ui: &mut Ui<Tern>, step: phone_sheet::Stepper, font: u16) {
+fn show_font(ui: &mut Document, step: phone_sheet::Stepper, font: u16) {
 	let (min, max) = stencil_termview::FONT_RANGE;
 	ui.set_text(step.value, &font.to_string());
 	ui.set_attr(step.minus, "disabled", font <= min);
@@ -383,29 +391,36 @@ fn show_font(ui: &mut Ui<Tern>, step: phone_sheet::Stepper, font: u16) {
 
 /// Color: the tab's color as a line of dots (none, then each color); a tap
 /// colors the tab and draws the ring round its dot.
-fn colors(ui: &mut Ui<Tern>, group: NodeId, tab: u64, current: Option<TabColor>) {
+fn colors(ui: &mut Document, group: NodeId, tab: u64, current: Option<TabColor>) {
 	let row = phone_sheet::control_row(ui, group, &tr!("phone.actions.color"), Some(Icon::Palette));
 	ui.add_class(row, "ps-colors");
-	let dots = ui!(ui, row => <span class="ps-dots" role="radiogroup" aria-label={tr!("phone.actions.tab_color")}/>).root;
+	let dots = ui.create(Tag::Span);
+	ui.append(row, dots);
+	ui!(patch ui, dots =>
+		<span class="ps-dots" role="radiogroup" aria-label={tr!("phone.actions.tab_color")}/>
+	);
 	for color in std::iter::once(None).chain(TabColor::ALL.map(Some)) {
 		let (key, label) = color
 			.map_or_else(|| ("none", tr!("phone.actions.no_color")), |c| (c.key(), c.label().into()));
 		let on = color == current;
-		let dot = ui!(ui, dots =>
+		let dot = ui.create(Tag::Button);
+		ui.append(dots, dot);
+		ui!(patch ui, dot =>
 			<button class="ps-dot" class:on={on} type="button" data-tc={key} role="radio"
 				aria-checked={on.to_string()} aria-label={label.clone()} title={label}/>
-		)
-		.root;
-		ui.on(dot, EventKind::Click, move |app: &mut Tern, _| {
-			app.session.color_tab(tab, color);
-			let ui = &mut app.ui;
-			for &other in &ui.children(dots).to_vec() {
-				let on = other == dot;
-				ui.toggle_class(other, "on", on);
-				ui.set_attr(other, "aria-checked", on.to_string());
-			}
-			touch::haptic(app, Haptic::Selection);
-			app.render();
+		);
+		ui.on(dot, EventKind::Click, move |doc, _| {
+			crate::view::defer(doc, move |app| {
+				app.session.color_tab(tab, color);
+				let ui = &mut app.ui;
+				for &other in &ui.children(dots).to_vec() {
+					let on = other == dot;
+					ui.toggle_class(other, "on", on);
+					ui.set_attr(other, "aria-checked", on.to_string());
+				}
+				touch::haptic(app, Haptic::Selection);
+				app.render();
+			})
 		});
 	}
 }
@@ -476,7 +491,7 @@ fn limits_page(app: &mut Tern, tab: u64) {
 						}
 					},
 				);
-				ui!(ui, page =>
+				ui!(retain ui, page =>
 					<p class="ps-note">{tr!("phone.actions.a_limited_tab_s_programs_restart_held_to")}</p>
 				);
 			},
@@ -486,7 +501,7 @@ fn limits_page(app: &mut Tern, tab: u64) {
 					.value(limits_text(was))
 					.disabled(true)
 					.mount(ui, group);
-				ui!(ui, page => <p class="ps-note">{why}</p>);
+				ui!(retain ui, page => <p class="ps-note">{why}</p>);
 			},
 		}
 		phone_sheet::on_leave(app, move |app| {
@@ -511,7 +526,7 @@ fn ram_text(mib: Option<NonZeroU32>) -> String {
 /// A stepper row for one limit over `steps`, starting on the last not over
 /// `now`; each step runs `set` with its value.
 fn limit_stepper<T: Copy + Ord + 'static>(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	group: NodeId,
 	label: &str,
 	icon: Icon,
@@ -530,8 +545,14 @@ fn limit_stepper<T: Copy + Ord + 'static>(
 		row,
 		label,
 		&text(state.steps[at]),
-		move |app| down.go(app, -1),
-		move |app| up.go(app, 1),
+		move |doc| {
+			let down = Rc::clone(&down);
+			crate::view::defer(doc, move |app| down.go(app, -1));
+		},
+		move |doc| {
+			let up = Rc::clone(&up);
+			crate::view::defer(doc, move |app| up.go(app, 1));
+		},
 	);
 	state.parts.set(Some(step));
 	ui.set_attr(step.minus, "disabled", at == 0);

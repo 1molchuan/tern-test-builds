@@ -24,6 +24,7 @@ pub(super) mod view;
 
 use std::{
 	path::{Path, PathBuf},
+	rc::Rc,
 	sync::Arc,
 	time::{Duration, SystemTime},
 };
@@ -39,15 +40,14 @@ use stencil_deps::{
 };
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
-use stencil_kit::MenuItem;
 use stencil_textbuf::{ChangeSet, EditKind};
 use stencil_thread::Wake;
-use stencil_ui::{Event, Key, NodeId, Ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, ScrollBlock, ui};
 
 pub(super) use self::job::{Job, Poll};
 use self::model::{Group, Manifest, Origin, Preview, Recipe, Row};
-use super::{Net, ScriptState, Show};
-use crate::{EditorHost, EditorMut};
+use super::{DataHandle, Net, ScriptState, Show, popup_row};
+use crate::host::{EditorAction, FileHandle, PopupItem, apply_edit, open_popup, with_state};
 
 /// How long registry answers stay fresh in the cache.
 const REGISTRY_AGE: Duration = Duration::from_hours(1);
@@ -197,10 +197,44 @@ struct Pop {
 	el:      Option<NodeId>,
 }
 
+/// A mounted [`FormView`]: the `Copy` handle apps use to reach its state
+/// on its `.ed-df` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FormHandle {
+	root: NodeId,
+}
+
+impl FormHandle {
+	/// Wraps an already-mounted `.ed-df` root node as a [`FormHandle`].
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-df` root element.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// The manifest form view, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &Document) -> Option<&FormView> {
+		doc.state::<FormView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and manifest form view.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut FormView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// A manifest's form (see the module docs).
 pub struct FormView {
-	/// The host's block id.
-	id:        u64,
 	/// `.ed-df`.
 	root:      NodeId,
 	/// `.ed-df-head`.
@@ -280,28 +314,26 @@ pub struct FormView {
 }
 
 impl FormView {
-	/// Mounts block `id`'s form under `parent`; `waker` wakes the window
+	/// Mounts the manifest form under `parent`; `waker` wakes the window
 	/// when registry answers arrive.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
-		let r = stencil_ui::ui!(ui, parent =>
-			<div class="ed-df" tabindex="0" role="form" aria-label={tr!("data_form.region")}
-				on:keydown={move |app: &mut A, ev| key(app, id, ev)}>
-				<div ref=head class="ed-df-head"/>
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> FormHandle {
+		let (mut head, mut side, mut main) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
+			<div class="ed-df" tabindex="0" role="form" aria-label={tr!("data_form.region")}>
+				<div ref={&mut head} class="ed-df-head"/>
 				<div class="ed-df-body">
-					<div ref=side class="ed-df-side"/>
-					<div ref=main class="ed-df-main"/>
+					<div ref={&mut side} class="ed-df-side"/>
+					<div ref={&mut main} class="ed-df-main"/>
 				</div>
 			</div>
 		);
-		ui.observe_size(r.root, move |app: &mut A, _, size| {
-			with(app, id, |ui, f| ui.toggle_class(f.root, "narrow", size.w < 600.0));
-		});
-		Self {
-			id,
-			root: r.root,
-			head: r.head,
-			side: r.side,
-			main: r.main,
+		doc.on(root, EventKind::KeyDown, move |doc, ev| key(doc, root, ev));
+		let view = Self {
+			root,
+			head,
+			side,
+			main,
 			waker: waker.clone(),
 			seen: None,
 			path: String::new(),
@@ -336,7 +368,9 @@ impl FormView {
 			pop: None,
 			scripts: HashMap::default(),
 			ticking: false,
-		}
+		};
+		doc.set_state(root, view);
+		FormHandle { root }
 	}
 
 	/// The root element.
@@ -347,9 +381,9 @@ impl FormView {
 	/// Shows the manifest `tree`, parsed from `text` at document `version`
 	/// (`package.json` or `Cargo.toml`, by `show.path`); cheap when
 	/// `version` is the one shown.
-	pub fn show<A: EditorHost>(
+	pub fn show(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		text: &str,
 		tree: &Tree,
 		version: u64,
@@ -360,7 +394,7 @@ impl FormView {
 			self.infos.retain(|_, info| info.is_some());
 			self.ask_registry();
 		}
-		let lock_moved = self.lock_moved(ui.now);
+		let lock_moved = self.lock_moved(doc.now);
 		if self.seen == Some(version) && self.path == show.path {
 			if lock_moved {
 				// An install moves the lockfile and may move the members.
@@ -415,7 +449,7 @@ impl FormView {
 		}
 		self.ask_registry();
 		tracing::debug!(deps = self.rows.len(), recipe = ?self.recipe, "form read");
-		self.render(ui);
+		self.render(doc);
 	}
 
 	/// The dependencies whose range differs from `head`'s (new ones
@@ -588,12 +622,12 @@ impl FormView {
 
 	/// Applies registry answers and lockfile reads; true when anything
 	/// changed.
-	pub fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn refresh(&mut self, doc: &mut Document) -> bool {
 		let changed =
-			self.took_lock(ui.now) | self.took_workspace() | self.took_infos() | self.took_hits(ui);
+			self.took_lock(doc.now) | self.took_workspace() | self.took_infos() | self.took_hits(doc);
 		self.pump();
 		if changed {
-			self.render(ui);
+			self.render(doc);
 		}
 		changed
 	}
@@ -643,14 +677,14 @@ impl FormView {
 	}
 
 	/// Applies search hits for the query still typed.
-	fn took_hits<A: 'static>(&mut self, ui: &Ui<A>) -> bool {
+	fn took_hits(&mut self, doc: &Document) -> bool {
 		let Some(Poll::Done(hits)) = self.search.as_ref().map(|(_, job)| job.poll()) else {
 			return false;
 		};
 		let Some((query, _)) = self.search.take() else {
 			return false;
 		};
-		if self.editing_text(ui, 0).as_deref().map(str::trim) == Some(query.as_str()) {
+		if self.editing_text(doc, 0).as_deref().map(str::trim) == Some(query.as_str()) {
 			self.hits = hits.unwrap_or_default();
 			self.hit = (!self.hits.is_empty()).then_some(0);
 		}
@@ -667,10 +701,10 @@ impl FormView {
 	}
 
 	/// Gives the form the keyboard.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn focus(&self, doc: &mut Document) {
 		match self.editing.as_ref().and_then(|e| e.inputs.get(e.at)) {
-			Some(&input) => ui.focus(input),
-			None => ui.focus(self.root),
+			Some(&input) => doc.focus(input),
+			None => doc.focus(self.root),
 		}
 	}
 
@@ -718,7 +752,7 @@ impl FormView {
 	}
 
 	/// Selects the field at `path` when the form shows it.
-	pub fn select<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &[Seg]) {
+	pub fn select(&mut self, doc: &mut Document, path: &[Seg]) {
 		// The deepest shown field holding `path`, switching tabs for a
 		// dependency of another table.
 		let mut best: Option<(usize, Sel)> = None;
@@ -743,27 +777,27 @@ impl FormView {
 		{
 			self.group = Some(group.clone());
 			self.sel = Some(sel);
-			self.render(ui);
+			self.render(doc);
 		} else {
-			self.set_sel(ui, Some(sel));
+			self.set_sel(doc, Some(sel));
 		}
-		self.reveal_sel(ui);
+		self.reveal_sel(doc);
 	}
 
 	/// Shows script `name`'s run state.
-	pub fn set_script<A: EditorHost>(&mut self, ui: &mut Ui<A>, name: &str, state: ScriptState) {
+	pub fn set_script(&mut self, doc: &mut Document, name: &str, state: ScriptState) {
 		if self.scripts.get(name) == Some(&state) {
 			return;
 		}
 		self.scripts.insert(name.to_owned(), state);
 		if self.recipe == Some(Recipe::Npm) {
-			self.render(ui);
+			self.render(doc);
 		}
-		self.tick(ui);
+		self.tick(doc);
 	}
 
 	/// Keeps running scripts' elapsed time ticking while the form shows.
-	fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn tick(&mut self, doc: &mut Document) {
 		let running = self
 			.scripts
 			.values()
@@ -772,21 +806,21 @@ impl FormView {
 			return;
 		}
 		self.ticking = true;
-		let id = self.id;
-		ui.after(TICK, move |app: &mut A| {
-			with(app, id, |ui, f| {
+		let root = self.root;
+		doc.after_for(root, TICK, move |doc| {
+			with(doc, root, |doc, f| {
 				f.ticking = false;
-				let shown = ui.rect(f.root).w > 0.0;
+				let shown = doc.rect_now(f.root).raw().w > 0.0;
 				if shown {
-					f.render(ui);
-					f.tick(ui);
+					f.render(doc);
+					f.tick(doc);
 				}
 			});
 		});
 	}
 
 	/// Moves the selection to `sel`, marking its row.
-	fn set_sel<A: EditorHost>(&mut self, ui: &mut Ui<A>, sel: Option<Sel>) {
+	fn set_sel(&mut self, doc: &mut Document, sel: Option<Sel>) {
 		if self.sel == sel {
 			return;
 		}
@@ -795,34 +829,34 @@ impl FormView {
 		self.sel = sel;
 		if feature_change {
 			// The dependencies a feature turns on light up with it.
-			self.render(ui);
+			self.render(doc);
 		} else {
-			self.paint_sel(ui);
+			self.paint_sel(doc);
 		}
 	}
 
 	/// Marks the selected row.
-	fn paint_sel<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn paint_sel(&self, doc: &mut Document) {
 		for (sel, node) in &self.marks {
-			ui.toggle_class(*node, "sel", Some(sel) == self.sel.as_ref());
+			doc.toggle_class(*node, "sel", Some(sel) == self.sel.as_ref());
 		}
 	}
 
 	/// Scrolls the selected row into view.
-	fn reveal_sel<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn reveal_sel(&self, doc: &mut Document) {
 		if let Some((_, node)) = self
 			.marks
 			.iter()
 			.find(|(s, _)| Some(s) == self.sel.as_ref())
 		{
-			ui.scroll_into_view(*node, stencil_ui::ScrollBlock::Nearest);
+			doc.scroll_into_view(*node, ScrollBlock::Nearest);
 		}
 	}
 
 	/// The text of the inline editor's field `i`.
-	fn editing_text<A: 'static>(&self, ui: &Ui<A>, i: usize) -> Option<String> {
+	fn editing_text(&self, doc: &Document, i: usize) -> Option<String> {
 		let e = self.editing.as_ref()?;
-		e.inputs.get(i).map(|&n| ui.input_value(n).to_owned())
+		e.inputs.get(i).map(|&n| doc.input_value(n).to_owned())
 	}
 
 	/// The row of the selected dependency.
@@ -988,70 +1022,75 @@ impl FormView {
 	}
 }
 
-/// The form of block `id` with its UI, if it shows one.
-fn with<A: EditorHost, R>(
-	app: &mut A,
-	id: u64,
-	f: impl FnOnce(&mut Ui<A>, &mut FormView) -> R,
+/// The form mounted at `root`, if it shows one.
+pub(super) fn with<R>(
+	doc: &mut Document,
+	root: NodeId,
+	f: impl FnOnce(&mut Document, &mut FormView) -> R,
 ) -> Option<R> {
-	let EditorMut { ui, view, .. } = app.editor(id)?;
-	let form = view.data_mut()?.form_mut()?;
-	Some(f(ui, form))
+	with_state(doc, root, f)
 }
 
-/// Applies the splices `f` computes on block `id`'s tree as one undoable
+/// Applies the splices `f` computes on `root`'s tree as one undoable
 /// edit; false when nothing changed or the edit was refused.
-pub(super) fn commit<A: EditorHost>(
-	app: &mut A,
-	id: u64,
+pub(super) fn commit(
+	doc: &mut Document,
+	root: NodeId,
 	f: impl FnOnce(&Tree, &str) -> Result<Vec<Splice>, EditError>,
 ) -> bool {
-	let changes = {
-		let Some(EditorMut { view, doc: Some(doc), .. }) = app.editor(id) else {
-			return false;
-		};
-		if doc.read_only() {
-			return false;
-		}
-		let len = doc.text.len();
-		let text = doc.text.text(0..len);
-		let Some(data) = view.data_mut() else {
-			return false;
-		};
-		let tree = data.tree(&doc);
-		match f(tree, &text) {
-			Ok(splices) if !splices.is_empty() => ChangeSet::from_edits(
-				len,
-				splices
-					.into_iter()
-					.map(|s| (s.range, Arc::<str>::from(s.text))),
-			)
-			.ok(),
-			Ok(_) => None,
-			Err(error) => {
-				tracing::debug!(%error, "form edit refused");
-				None
-			},
-		}
-	};
-	let Some(changes) = changes else {
-		app.feel(Feel::Error);
+	let (Some(file_root), Some(data_root)) =
+		(doc.closest(root, ".ed"), doc.closest(root, ".ed-data"))
+	else {
+		doc.emit(root, EditorAction::Feel(Feel::Error));
 		return false;
 	};
-	crate::host::apply_edit(app, id, changes, EditKind::Other);
+	let changes = FileHandle::from_root(file_root)
+		.with(doc, |doc, _, text_doc| {
+			let text_doc = text_doc?;
+			if text_doc.read_only() {
+				return None;
+			}
+			let len = text_doc.text.len();
+			let text = text_doc.text.text(0..len);
+			DataHandle::from_root(data_root)
+				.with(doc, |_, data| {
+					let tree = data.tree(text_doc);
+					match f(tree, &text) {
+						Ok(splices) if !splices.is_empty() => ChangeSet::from_edits(
+							len,
+							splices
+								.into_iter()
+								.map(|s| (s.range, Arc::<str>::from(s.text))),
+						)
+						.ok(),
+						Ok(_) => None,
+						Err(error) => {
+							tracing::debug!(%error, "form edit refused");
+							None
+						},
+					}
+				})
+				.flatten()
+		})
+		.flatten();
+	let Some(changes) = changes else {
+		doc.emit(root, EditorAction::Feel(Feel::Error));
+		return false;
+	};
+	apply_edit(doc, file_root, changes, EditKind::Other);
 	true
 }
 
 /// Sets the value at `path` to `value`, inserting it after the last of the
 /// parent's `after` keys when it is missing.
-fn set_value<A: EditorHost>(
-	app: &mut A,
-	id: u64,
+fn set_value(
+	doc: &mut Document,
+	root: NodeId,
 	path: Vec<Seg>,
 	value: New<'_>,
 	after: &[&str],
 ) -> bool {
-	commit(app, id, |tree, text| {
+	commit(doc, root, |tree, text| {
 		if let Some(node) = tree.find(&path) {
 			return stencil_data::edit(tree, text, &Op::Set { node, value });
 		}
@@ -1071,8 +1110,8 @@ fn set_value<A: EditorHost>(
 }
 
 /// Removes the entry at `path`.
-fn remove<A: EditorHost>(app: &mut A, id: u64, path: Vec<Seg>) -> bool {
-	commit(app, id, |tree, text| {
+fn remove(doc: &mut Document, root: NodeId, path: Vec<Seg>) -> bool {
+	commit(doc, root, |tree, text| {
 		let node = tree.find(&path).ok_or(EditError::Missing)?;
 		stencil_data::edit(tree, text, &Op::Remove { node })
 	})
@@ -1080,33 +1119,33 @@ fn remove<A: EditorHost>(app: &mut A, id: u64, path: Vec<Seg>) -> bool {
 
 /// Inserts `key` = `value` into the table at `table` (created when
 /// missing), alphabetically when the table is sorted.
-fn insert<A: EditorHost>(
-	app: &mut A,
-	id: u64,
+fn insert(
+	doc: &mut Document,
+	root: NodeId,
 	table: Vec<Seg>,
 	roots: &[&str],
 	key: &str,
 	value: New<'_>,
 ) -> bool {
-	commit(app, id, |tree, text| {
+	commit(doc, root, |tree, text| {
 		let new = model::insert(tree, text, &table, roots, key, value)?;
 		Ok(vec![model::splice(text, &new)])
 	})
 }
 
 /// The form's keys (the inline editors handle their own).
-fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(key) = ev.key else { return };
 	let mods = ev.mods;
 	let handled = match key.lowercase() {
 		Key::Up | Key::Down if !mods.primary && !mods.alt => {
-			step(app, id, if key == Key::Up { -1 } else { 1 });
+			step(doc, root, if key == Key::Up { -1 } else { 1 });
 			true
 		},
 		Key::Home | Key::End => {
 			step(
-				app,
-				id,
+				doc,
+				root,
 				if key == Key::Home {
 					isize::MIN
 				} else {
@@ -1116,34 +1155,34 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			true
 		},
 		Key::Left | Key::Right if !mods.primary => {
-			switch_group(app, id, if key == Key::Left { -1 } else { 1 })
+			switch_group(doc, root, if key == Key::Left { -1 } else { 1 })
 		},
-		Key::Enter if mods.primary => run_selected(app, id),
+		Key::Enter if mods.primary => run_selected(doc, root),
 		Key::Enter => {
-			let sel = with(app, id, |_, f| f.sel.clone()).flatten();
+			let sel = with(doc, root, |_, f| f.sel.clone()).flatten();
 			sel.is_some_and(|sel| {
-				activate(app, id, &sel);
+				activate(doc, root, &sel);
 				true
 			})
 		},
 		Key::Char('n') if mods.primary => {
-			add_dep(app, id);
+			add_dep(doc, root);
 			true
 		},
-		Key::Backspace | Key::Delete if mods.primary => remove_selected(app, id),
+		Key::Backspace | Key::Delete if mods.primary => remove_selected(doc, root),
 		Key::Space => {
-			let sel = with(app, id, |_, f| f.sel.clone()).flatten();
+			let sel = with(doc, root, |_, f| f.sel.clone()).flatten();
 			match sel {
 				Some(sel @ Sel::Chip(Chip::Private | Chip::Module)) => {
-					activate(app, id, &sel);
+					activate(doc, root, &sel);
 					true
 				},
 				_ => false,
 			}
 		},
-		Key::Escape => with(app, id, |ui, f| {
+		Key::Escape => with(doc, root, |doc, f| {
 			let had = f.sel.is_some();
-			f.set_sel(ui, None);
+			f.set_sel(doc, None);
 			had
 		})
 		.unwrap_or(false),
@@ -1156,8 +1195,8 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Moves the selection by `by` rows (`isize::MIN`/`MAX`: to the ends).
-fn step<A: EditorHost>(app: &mut A, id: u64, by: isize) {
-	with(app, id, |ui, f| {
+fn step(doc: &mut Document, root: NodeId, by: isize) {
+	with(doc, root, |doc, f| {
 		if f.marks.is_empty() {
 			return;
 		}
@@ -1174,16 +1213,16 @@ fn step<A: EditorHost>(app: &mut A, id: u64, by: isize) {
 			(Some(i), b) => (i as isize + b).clamp(0, last),
 		};
 		let sel = f.marks[next as usize].0.clone();
-		f.set_sel(ui, Some(sel));
-		f.reveal_sel(ui);
+		f.set_sel(doc, Some(sel));
+		f.reveal_sel(doc);
 	});
-	app.feel(Feel::Selection);
+	doc.emit(root, EditorAction::Feel(Feel::Selection));
 }
 
 /// Shows the next (`1`) or previous (`-1`) dependency table when a
 /// dependency is selected.
-fn switch_group<A: EditorHost>(app: &mut A, id: u64, by: isize) -> bool {
-	with(app, id, |ui, f| {
+fn switch_group(doc: &mut Document, root: NodeId, by: isize) -> bool {
+	with(doc, root, |doc, f| {
 		if !matches!(f.sel, Some(Sel::Dep(..) | Sel::AddDep)) || f.groups.len() < 2 {
 			return false;
 		}
@@ -1194,7 +1233,7 @@ fn switch_group<A: EditorHost>(app: &mut A, id: u64, by: isize) -> bool {
 			.unwrap_or(0);
 		let next = (at as isize + by).rem_euclid(f.groups.len() as isize) as usize;
 		let group = f.groups[next].0.clone();
-		f.show_group(ui, group);
+		f.show_group(doc, group);
 		true
 	})
 	.unwrap_or(false)
@@ -1202,7 +1241,7 @@ fn switch_group<A: EditorHost>(app: &mut A, id: u64, by: isize) -> bool {
 
 impl FormView {
 	/// Shows dependency table `group`, selecting its first row.
-	fn show_group<A: EditorHost>(&mut self, ui: &mut Ui<A>, group: Group) {
+	fn show_group(&mut self, doc: &mut Document, group: Group) {
 		let first = self
 			.rows
 			.iter()
@@ -1214,47 +1253,47 @@ impl FormView {
 		}
 		self.editing = None;
 		self.pop = None;
-		self.render(ui);
+		self.render(doc);
 	}
 }
 
 /// What ⏎ (or a click on its control) does on `sel`: what lives in another
 /// manifest (a field or dependency the workspace sets, a catalog's range, a
 /// member) opens it beside at its key.
-fn activate<A: EditorHost>(app: &mut A, id: u64, sel: &Sel) {
-	let Some(beside) = with(app, id, |_, f| f.beside(sel)) else {
+fn activate(doc: &mut Document, root: NodeId, sel: &Sel) {
+	let Some(beside) = with(doc, root, |_, f| f.beside(sel)) else {
 		return;
 	};
 	if let Some((path, key)) = beside {
-		app.open_beside(id, &path, &key);
+		doc.emit(root, EditorAction::OpenBeside { path, key });
 		return;
 	}
 	match sel {
-		Sel::Chip(Chip::Private) => toggle_private(app, id),
-		Sel::Chip(Chip::Module) => toggle_module(app, id),
-		Sel::Chip(Chip::Manager | Chip::Engines) | Sel::More(_) => open_outline(app, id, sel),
-		Sel::Chip(Chip::Edition) => edition_menu(app, id),
-		Sel::Feature(name) => edit(app, id, Target::Enable(name.clone())),
-		Sel::AddScript => edit(app, id, Target::Script),
-		Sel::AddFeature => edit(app, id, Target::Feature),
-		Sel::AddField => edit(app, id, Target::NewField),
-		Sel::AddDep => add_dep(app, id),
+		Sel::Chip(Chip::Private) => toggle_private(doc, root),
+		Sel::Chip(Chip::Module) => toggle_module(doc, root),
+		Sel::Chip(Chip::Manager | Chip::Engines) | Sel::More(_) => open_outline(doc, root, sel),
+		Sel::Chip(Chip::Edition) => edition_menu(doc, root),
+		Sel::Feature(name) => edit(doc, root, Target::Enable(name.clone())),
+		Sel::AddScript => edit(doc, root, Target::Script),
+		Sel::AddFeature => edit(doc, root, Target::Feature),
+		Sel::AddField => edit(doc, root, Target::NewField),
+		Sel::AddDep => add_dep(doc, root),
 		Sel::Member(_) | Sel::Chip(Chip::Root) => {},
 		Sel::Dep(group, name) => {
 			// Registry ranges edit in place; paths, git sources and the rest
 			// in the outline.
-			let text = with(app, id, |_, f| {
+			let text = with(doc, root, |_, f| {
 				f.row(group, name).is_some_and(|r| {
 					r.origin.registry() && (r.req.is_some() || f.recipe == Some(Recipe::Npm))
 				})
 			});
 			if text == Some(true) {
-				edit(app, id, Target::Field(sel.clone()));
+				edit(doc, root, Target::Field(sel.clone()));
 			} else {
-				open_outline(app, id, sel);
+				open_outline(doc, root, sel);
 			}
 		},
-		_ => edit(app, id, Target::Field(sel.clone())),
+		_ => edit(doc, root, Target::Field(sel.clone())),
 	}
 }
 
@@ -1330,8 +1369,8 @@ impl FormView {
 }
 
 /// Opens an inline editor for `target`.
-fn edit<A: EditorHost>(app: &mut A, id: u64, target: Target) {
-	with(app, id, |ui, f| {
+fn edit(doc: &mut Document, root: NodeId, target: Target) {
+	with(doc, root, |doc, f| {
 		if let Target::Field(Sel::Dep(group, name)) = &target {
 			f.open_pop(group, name);
 		} else {
@@ -1345,29 +1384,29 @@ fn edit<A: EditorHost>(app: &mut A, id: u64, target: Target) {
 			f.sel = Some(Sel::Feature(name.clone()));
 		}
 		f.editing = Some(Editing { target, inputs: Vec::new(), texts: Vec::new(), at: 0 });
-		f.render(ui);
+		f.render(doc);
 	});
 }
 
 /// Closes the inline editor without writing.
-fn cancel<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, f| {
+fn cancel(doc: &mut Document, root: NodeId) {
+	with(doc, root, |doc, f| {
 		f.editing = None;
 		f.pop = None;
 		f.search = None;
-		f.render(ui);
-		ui.focus(f.root);
+		f.render(doc);
+		doc.focus(f.root);
 	});
 }
 
 /// Writes the inline editor's text.
-fn submit<A: EditorHost>(app: &mut A, id: u64) {
-	let Some((target, texts, recipe, writes, extra)) = with(app, id, |ui, f| {
+fn submit(doc: &mut Document, root: NodeId) {
+	let Some((target, texts, recipe, writes, extra)) = with(doc, root, |doc, f| {
 		let e = f.editing.as_ref()?;
 		let texts: Vec<String> = e
 			.inputs
 			.iter()
-			.map(|&n| ui.input_value(n).to_owned())
+			.map(|&n| doc.input_value(n).to_owned())
 			.collect();
 		let writes = f
 			.pop
@@ -1389,31 +1428,31 @@ fn submit<A: EditorHost>(app: &mut A, id: u64) {
 	let cargo = recipe == Recipe::Cargo;
 	let done = match &target {
 		Target::Field(sel) => {
-			let path = with(app, id, |_, f| f.path_of(sel)).flatten();
+			let path = with(doc, root, |_, f| f.path_of(sel)).flatten();
 			match (sel, path) {
 				(Sel::Dep(group, name), Some(_)) => {
 					let value = writes.unwrap_or_else(|| first.to_owned());
-					set_range(app, id, group, name, &value)
+					set_range(doc, root, group, name, &value)
 				},
-				(Sel::Script(_), Some(path)) => set_value(app, id, path, New::Str(first), &[]),
+				(Sel::Script(_), Some(path)) => set_value(doc, root, path, New::Str(first), &[]),
 				(Sel::Name, Some(path)) if !first.is_empty() => {
-					set_value(app, id, path, New::Str(first), &[])
+					set_value(doc, root, path, New::Str(first), &[])
 				},
 				(Sel::Version, Some(path)) if !first.is_empty() => {
-					set_value(app, id, path, New::Str(first), &["name"])
+					set_value(doc, root, path, New::Str(first), &["name"])
 				},
 				(Sel::Description, Some(path)) => {
 					if first.is_empty() {
-						remove(app, id, path)
+						remove(doc, root, path)
 					} else {
-						set_value(app, id, path, New::Str(first), &["name", "version"])
+						set_value(doc, root, path, New::Str(first), &["name", "version"])
 					}
 				},
 				(Sel::Chip(Chip::Rust | Chip::License), Some(path)) => {
 					if first.is_empty() {
-						remove(app, id, path)
+						remove(doc, root, path)
 					} else {
-						set_value(app, id, path, New::Str(first), &["name", "version", "edition"])
+						set_value(doc, root, path, New::Str(first), &["name", "version", "edition"])
 					}
 				},
 				_ => false,
@@ -1422,16 +1461,16 @@ fn submit<A: EditorHost>(app: &mut A, id: u64) {
 		Target::Script => {
 			let command = texts.get(1).map_or("", |t| t.trim());
 			!first.is_empty()
-				&& insert(app, id, vec![Seg::key("scripts")], &[], first, New::Str(command))
+				&& insert(doc, root, vec![Seg::key("scripts")], &[], first, New::Str(command))
 		},
 		Target::Feature => {
 			!first.is_empty()
-				&& insert(app, id, vec![Seg::key("features")], &["package"], first, New::List)
+				&& insert(doc, root, vec![Seg::key("features")], &["package"], first, New::List)
 		},
 		Target::Enable(name) => {
 			!first.is_empty() && {
 				let path = vec![Seg::key("features"), Seg::key(name.as_str())];
-				commit(app, id, |tree, text| {
+				commit(doc, root, |tree, text| {
 					let parent = tree.find(&path).ok_or(EditError::Missing)?;
 					let index = tree.node(parent).children.len();
 					stencil_data::edit(tree, text, &Op::Insert {
@@ -1444,8 +1483,8 @@ fn submit<A: EditorHost>(app: &mut A, id: u64) {
 			}
 		},
 		Target::NewField => {
-			!first.is_empty() && set_value(app, id, vec![Seg::key(first)], New::Str(""), &[]) && {
-				open_path(app, id, vec![Seg::key(first)]);
+			!first.is_empty() && set_value(doc, root, vec![Seg::key(first)], New::Str(""), &[]) && {
+				open_path(doc, root, vec![Seg::key(first)]);
 				true
 			}
 		},
@@ -1460,39 +1499,39 @@ fn submit<A: EditorHost>(app: &mut A, id: u64) {
 					(None, false) => String::from("latest"),
 					(None, true) => String::from("*"),
 				};
-				let group = with(app, id, |_, f| f.group.clone()).flatten();
+				let group = with(doc, root, |_, f| f.group.clone()).flatten();
 				group.is_some_and(|group| {
 					let ok =
-						insert(app, id, group.path(), Group::roots(recipe), &name, New::Str(&range));
+						insert(doc, root, group.path(), Group::roots(recipe), &name, New::Str(&range));
 					if ok {
-						with(app, id, |_, f| f.sel = Some(Sel::Dep(group.clone(), name.clone())));
+						with(doc, root, |_, f| f.sel = Some(Sel::Dep(group.clone(), name.clone())));
 					}
 					ok
 				})
 			}
 		},
 	};
-	with(app, id, |ui, f| {
+	with(doc, root, |doc, f| {
 		if let Target::Field(sel) = &target {
 			f.sel = Some(sel.clone());
 		}
 		f.editing = None;
 		f.pop = None;
 		f.search = None;
-		f.render(ui);
-		ui.focus(f.root);
+		f.render(doc);
+		doc.focus(f.root);
 	});
 	if done {
-		app.feel(Feel::Light);
+		doc.emit(root, EditorAction::Feel(Feel::Light));
 	}
 }
 
 /// Writes `value` as dependency `name`'s range or requirement (a Cargo
 /// table's `version`).
-fn set_range<A: EditorHost>(app: &mut A, id: u64, group: &Group, name: &str, value: &str) -> bool {
+fn set_range(doc: &mut Document, root: NodeId, group: &Group, name: &str, value: &str) -> bool {
 	let mut path = group.path();
 	path.push(Seg::key(name));
-	commit(app, id, |tree, text| {
+	commit(doc, root, |tree, text| {
 		let mut node = tree.find(&path).ok_or(EditError::Missing)?;
 		if tree.node(node).value == stencil_data::Value::Map {
 			match tree.child(node, "version") {
@@ -1512,21 +1551,21 @@ fn set_range<A: EditorHost>(app: &mut A, id: u64, group: &Group, name: &str, val
 }
 
 /// Toggles npm `private`.
-fn toggle_private<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(private) = with(app, id, |_, f| match &f.manifest {
+fn toggle_private(doc: &mut Document, root: NodeId) {
+	let Some(private) = with(doc, root, |_, f| match &f.manifest {
 		Some(Manifest::Npm(m)) => Some(m.private),
 		_ => None,
 	})
 	.flatten() else {
 		return;
 	};
-	set_value(app, id, vec![Seg::key("private")], New::Bool(!private), &["version", "name"]);
-	app.feel(Feel::Selection);
+	set_value(doc, root, vec![Seg::key("private")], New::Bool(!private), &["version", "name"]);
+	doc.emit(root, EditorAction::Feel(Feel::Selection));
 }
 
 /// Switches npm `type` between `module` and `commonjs`.
-fn toggle_module<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(esm) = with(app, id, |_, f| match &f.manifest {
+fn toggle_module(doc: &mut Document, root: NodeId) {
+	let Some(esm) = with(doc, root, |_, f| match &f.manifest {
 		Some(Manifest::Npm(m)) => Some(m.module.as_deref() == Some("module")),
 		_ => None,
 	})
@@ -1534,13 +1573,13 @@ fn toggle_module<A: EditorHost>(app: &mut A, id: u64) {
 		return;
 	};
 	let value = if esm { "commonjs" } else { "module" };
-	set_value(app, id, vec![Seg::key("type")], New::Str(value), &["private", "version", "name"]);
-	app.feel(Feel::Selection);
+	set_value(doc, root, vec![Seg::key("type")], New::Str(value), &["private", "version", "name"]);
+	doc.emit(root, EditorAction::Feel(Feel::Selection));
 }
 
 /// The Cargo edition menu.
-fn edition_menu<A: EditorHost>(app: &mut A, id: u64) {
-	let Some((invoker, current)) = with(app, id, |_, f| {
+fn edition_menu(doc: &mut Document, root: NodeId) {
+	let Some((invoker, current)) = with(doc, root, |_, f| {
 		let node = f
 			.marks
 			.iter()
@@ -1560,31 +1599,35 @@ fn edition_menu<A: EditorHost>(app: &mut A, id: u64) {
 	};
 	let items = ["2015", "2018", "2021", "2024"]
 		.into_iter()
-		.map(|e| {
-			let mut item = MenuItem::new(e).on_click(move |app: &mut A| {
-				set_value(app, id, vec![Seg::key("package"), Seg::key("edition")], New::Str(e), &[
+		.map(|e| PopupItem::Row {
+			label:    e.to_owned(),
+			detail:   (current.as_deref() == Some(e)).then(|| String::from("✓")),
+			keys:     None,
+			icon:     None,
+			checked:  None,
+			radio:    false,
+			disabled: false,
+			danger:   false,
+			on_click: Rc::new(move |doc| {
+				set_value(doc, root, vec![Seg::key("package"), Seg::key("edition")], New::Str(e), &[
 					"version", "name",
 				]);
-			});
-			if current.as_deref() == Some(e) {
-				item = item.detail("✓");
-			}
-			item
+			}),
 		})
 		.collect();
-	popup(app, id, invoker, items);
+	popup(doc, root, invoker, items);
 }
 
 /// Opens `items` as a menu under `invoker`.
-fn popup<A: EditorHost>(app: &mut A, id: u64, invoker: NodeId, items: Vec<MenuItem<A>>) {
-	let rect = app.ui().rect(invoker);
-	app.feel(Feel::Medium);
-	app.popup(id, rect.x, rect.y + rect.h + 4.0, invoker, items);
+fn popup(doc: &mut Document, root: NodeId, invoker: NodeId, items: Vec<PopupItem>) {
+	let rect = doc.rect(invoker).raw();
+	doc.emit(root, EditorAction::Feel(Feel::Medium));
+	open_popup(doc, root, rect.x, rect.y + rect.h + 4.0, Some(invoker), items);
 }
 
 /// The version pill's menu: the bumps, then Edit.
-fn version_menu<A: EditorHost>(app: &mut A, id: u64, invoker: NodeId) {
-	let Some((path, version)) = with(app, id, |_, f| {
+fn version_menu(doc: &mut Document, root: NodeId, invoker: NodeId) {
+	let Some((path, version)) = with(doc, root, |_, f| {
 		let version = match &f.manifest {
 			Some(Manifest::Npm(m)) => m.version.clone(),
 			Some(Manifest::Cargo(m)) => match m.package.as_ref().map(|p| &p.version) {
@@ -1609,43 +1652,47 @@ fn version_menu<A: EditorHost>(app: &mut A, id: u64, invoker: NodeId) {
 			let next = semver::bump(&version, bump).to_string();
 			let path = path.clone();
 			let shown = next.clone();
-			items.push(
-				MenuItem::new(tr!(key))
-					.detail(shown)
-					.on_click(move |app: &mut A| {
-						set_value(app, id, path.clone(), New::Str(&next), &["name"]);
-					}),
-			);
+			items.push(PopupItem::Row {
+				label:    tr!(key).into_owned(),
+				detail:   Some(shown),
+				keys:     None,
+				icon:     None,
+				checked:  None,
+				radio:    false,
+				disabled: false,
+				danger:   false,
+				on_click: Rc::new(move |doc| {
+					set_value(doc, root, path.clone(), New::Str(&next), &["name"]);
+				}),
+			});
 		}
-		items.push(MenuItem::separator());
+		items.push(PopupItem::Separator);
 	}
-	items.push(MenuItem::new(tr!("data_form.edit_version")).on_click(move |app: &mut A| {
-		with(app, id, |ui, f| f.set_sel(ui, Some(Sel::Version)));
-		edit(app, id, Target::Field(Sel::Version));
+	items.push(popup_row(tr!("data_form.edit_version"), move |doc| {
+		with(doc, root, |doc, f| f.set_sel(doc, Some(Sel::Version)));
+		edit(doc, root, Target::Field(Sel::Version));
 	}));
-	popup(app, id, invoker, items);
+	popup(doc, root, invoker, items);
 }
 
 /// Switches to the outline at `sel`'s path.
-fn open_outline<A: EditorHost>(app: &mut A, id: u64, sel: &Sel) {
-	if let Some(path) = with(app, id, |_, f| f.path_of(sel)).flatten() {
-		open_path(app, id, path);
+fn open_outline(doc: &mut Document, root: NodeId, sel: &Sel) {
+	if let Some(path) = with(doc, root, |_, f| f.path_of(sel)).flatten() {
+		open_path(doc, root, path);
 	}
 }
 
 /// Switches to the outline at `path`.
-fn open_path<A: EditorHost>(app: &mut A, id: u64, path: Vec<Seg>) {
-	app.mode(id, Mode::Outline);
-	if let Some(EditorMut { ui, view, .. }) = app.editor(id)
-		&& let Some(data) = view.data_mut()
-	{
-		data.reveal_path(ui, &path);
+fn open_path(doc: &mut Document, root: NodeId, path: Vec<Seg>) {
+	if let Some(data_root) = doc.closest(root, ".ed-data") {
+		DataHandle::from_root(data_root).with(doc, |_, data| data.queue_reveal_path(path));
 	}
+	doc.emit(root, EditorAction::Mode(Mode::Outline));
 }
 
 /// Runs script `name` in a pane beside.
-fn run_script<A: EditorHost>(app: &mut A, id: u64, name: &str) {
-	let Some((command, dir)) = with(app, id, |_, f| match &f.manifest {
+fn run_script(doc: &mut Document, root: NodeId, name: &str) {
+	let Some((command, dir)) = with(doc, root, |_, f| match &f.manifest {
 		Some(Manifest::Npm(m)) => Some((npm::Manager::detect(m, &f.dir).run(name), f.dir.clone())),
 		_ => None,
 	})
@@ -1653,15 +1700,15 @@ fn run_script<A: EditorHost>(app: &mut A, id: u64, name: &str) {
 		return;
 	};
 	tracing::debug!(script = name, command = command.as_str(), "script run");
-	app.run_script(id, name, &command, &dir);
-	app.feel(Feel::Light);
+	doc.emit(root, EditorAction::RunScript { script: name.to_owned(), command, cwd: dir });
+	doc.emit(root, EditorAction::Feel(Feel::Light));
 }
 
 /// ⌘⏎: runs the selected script.
-fn run_selected<A: EditorHost>(app: &mut A, id: u64) -> bool {
-	let sel = with(app, id, |_, f| f.sel.clone()).flatten();
+fn run_selected(doc: &mut Document, root: NodeId) -> bool {
+	let sel = with(doc, root, |_, f| f.sel.clone()).flatten();
 	if let Some(Sel::Script(name)) = sel {
-		run_script(app, id, &name);
+		run_script(doc, root, &name);
 		true
 	} else {
 		false
@@ -1669,8 +1716,8 @@ fn run_selected<A: EditorHost>(app: &mut A, id: u64) -> bool {
 }
 
 /// Installs the dependencies with the package's manager.
-fn install<A: EditorHost>(app: &mut A, id: u64) {
-	let Some((command, dir)) = with(app, id, |_, f| match &f.manifest {
+fn install(doc: &mut Document, root: NodeId) {
+	let Some((command, dir)) = with(doc, root, |_, f| match &f.manifest {
 		Some(Manifest::Npm(m)) => {
 			let dir = f
 				.lock_path
@@ -1685,32 +1732,32 @@ fn install<A: EditorHost>(app: &mut A, id: u64) {
 	.flatten() else {
 		return;
 	};
-	app.run_command(id, &command, &dir);
-	app.feel(Feel::Light);
+	doc.emit(root, EditorAction::RunCommand { command, cwd: dir });
+	doc.emit(root, EditorAction::Feel(Feel::Light));
 }
 
 /// ⌘N: "Add package…" takes the keyboard.
-fn add_dep<A: EditorHost>(app: &mut A, id: u64) {
-	if with(app, id, |ui, f| f.set_sel(ui, Some(Sel::AddDep))).is_some() {
-		edit(app, id, Target::Dep);
+fn add_dep(doc: &mut Document, root: NodeId) {
+	if with(doc, root, |doc, f| f.set_sel(doc, Some(Sel::AddDep))).is_some() {
+		edit(doc, root, Target::Dep);
 	}
 }
 
 /// ⌘⌫: removes the selected dependency, script or feature.
-fn remove_selected<A: EditorHost>(app: &mut A, id: u64) -> bool {
-	let Some(path) = with(app, id, |_, f| match &f.sel {
+fn remove_selected(doc: &mut Document, root: NodeId) -> bool {
+	let Some(path) = with(doc, root, |_, f| match &f.sel {
 		Some(sel @ (Sel::Dep(..) | Sel::Script(_) | Sel::Feature(_))) => f.path_of(sel),
 		_ => None,
 	})
 	.flatten() else {
 		return false;
 	};
-	remove(app, id, path)
+	remove(doc, root, path)
 }
 
 /// Updates dependency `name`'s range to allow the latest release.
-fn bump_latest<A: EditorHost>(app: &mut A, id: u64, group: &Group, name: &str) {
-	let Some(value) = with(app, id, |_, f| {
+fn bump_latest(doc: &mut Document, root: NodeId, group: &Group, name: &str) {
+	let Some(value) = with(doc, root, |_, f| {
 		let row = f.row(group, name)?;
 		let latest = f.info(&row.package)?.latest()?.version.clone();
 		let range = row.range.as_deref()?;
@@ -1723,18 +1770,18 @@ fn bump_latest<A: EditorHost>(app: &mut A, id: u64, group: &Group, name: &str) {
 	.flatten() else {
 		return;
 	};
-	set_range(app, id, group, name, &value);
+	set_range(doc, root, group, name, &value);
 }
 
 /// Moves dependency `name` from `from` to table `to`.
-fn move_dep<A: EditorHost>(app: &mut A, id: u64, from: &Group, name: &str, to: &Group) {
-	let Some(recipe) = with(app, id, |_, f| f.recipe).flatten() else {
+fn move_dep(doc: &mut Document, root: NodeId, from: &Group, name: &str, to: &Group) {
+	let Some(recipe) = with(doc, root, |_, f| f.recipe).flatten() else {
 		return;
 	};
 	let mut path = from.path();
 	path.push(Seg::key(name));
 	let to_path = to.path();
-	let moved = commit(app, id, |tree, text| {
+	let moved = commit(doc, root, |tree, text| {
 		let node = tree.find(&path).ok_or(EditError::Missing)?;
 		let new = model::move_entry(tree, text, node, &to_path, Group::roots(recipe))?;
 		Ok(vec![model::splice(text, &new)])
@@ -1742,7 +1789,7 @@ fn move_dep<A: EditorHost>(app: &mut A, id: u64, from: &Group, name: &str, to: &
 	if moved {
 		let to = to.clone();
 		let name = name.to_owned();
-		with(app, id, |_, f| {
+		with(doc, root, |_, f| {
 			f.group = Some(to.clone());
 			f.sel = Some(Sel::Dep(to, name));
 		});
@@ -1750,8 +1797,8 @@ fn move_dep<A: EditorHost>(app: &mut A, id: u64, from: &Group, name: &str, to: &
 }
 
 /// A dependency row's ⋯ menu.
-fn dep_menu<A: EditorHost>(app: &mut A, id: u64, group: Group, name: String, invoker: NodeId) {
-	let Some((recipe, groups, package, notes)) = with(app, id, |_, f| {
+fn dep_menu(doc: &mut Document, root: NodeId, group: Group, name: String, invoker: NodeId) {
+	let Some((recipe, groups, package, notes)) = with(doc, root, |_, f| {
 		let row = f.row(&group, &name)?;
 		let recipe = f.recipe?;
 		let mut groups: Vec<Group> = match recipe {
@@ -1784,81 +1831,94 @@ fn dep_menu<A: EditorHost>(app: &mut A, id: u64, group: Group, name: String, inv
 	.flatten() else {
 		return;
 	};
-	let moves = groups
+	let moves: Vec<PopupItem> = groups
 		.into_iter()
 		.map(|to| {
 			let (from, name) = (group.clone(), name.clone());
-			MenuItem::new(view::group_label(&to))
-				.on_click(move |app: &mut A| move_dep(app, id, &from, &name, &to))
+			popup_row(view::group_label(&to), move |doc| move_dep(doc, root, &from, &name, &to))
 		})
 		.collect();
-	let mut items = vec![MenuItem::submenu(tr!("data_form.move_to"), moves)];
+	let mut items = vec![PopupItem::Submenu {
+		label:    tr!("data_form.move_to").into_owned(),
+		disabled: moves.is_empty(),
+		items:    moves,
+	}];
 	if let Some(package) = package {
 		let (registry, url) = match recipe {
 			Recipe::Npm => ("npm", format!("https://www.npmjs.com/package/{package}")),
 			Recipe::Cargo => ("crates.io", format!("https://crates.io/crates/{package}")),
 		};
-		items.push(
-			MenuItem::new(tr!("data_form.open_registry", registry = registry))
-				.on_click(move |app: &mut A| app.open_url(&url)),
-		);
+		items.push(popup_row(tr!("data_form.open_registry", registry = registry), move |doc| {
+			doc.emit(root, EditorAction::OpenUrl(url.clone()));
+		}));
 	}
 	if let Some(notes) = notes {
-		items.push(
-			MenuItem::new(tr!("data_form.release_notes"))
-				.on_click(move |app: &mut A| app.open_url(&notes)),
-		);
+		items.push(popup_row(tr!("data_form.release_notes"), move |doc| {
+			doc.emit(root, EditorAction::OpenUrl(notes.clone()));
+		}));
 	}
-	items.push(MenuItem::separator());
+	items.push(PopupItem::Separator);
 	let mut path = group.path();
 	path.push(Seg::key(name.as_str()));
-	items.push(
-		MenuItem::new(tr!("data_form.remove"))
-			.danger()
-			.on_click(move |app: &mut A| {
-				remove(app, id, path.clone());
-			}),
-	);
-	popup(app, id, invoker, items);
+	items.push(PopupItem::Row {
+		label:    tr!("data_form.remove").into_owned(),
+		detail:   None,
+		keys:     None,
+		icon:     None,
+		checked:  None,
+		radio:    false,
+		disabled: false,
+		danger:   true,
+		on_click: Rc::new(move |doc| {
+			remove(doc, root, path.clone());
+		}),
+	});
+	popup(doc, root, invoker, items);
 }
 
 /// A feature's enable chip's menu: remove it.
-fn enable_menu<A: EditorHost>(
-	app: &mut A,
-	id: u64,
+fn enable_menu(
+	doc: &mut Document,
+	root: NodeId,
 	feature: String,
 	index: usize,
 	label: String,
 	invoker: NodeId,
 ) {
 	let path = vec![Seg::key("features"), Seg::key(feature.as_str()), Seg::Index(index)];
-	let items = vec![
-		MenuItem::new(tr!("data_form.remove_enable", enable = label.as_str()))
-			.danger()
-			.on_click(move |app: &mut A| {
-				remove(app, id, path.clone());
-			}),
-	];
-	popup(app, id, invoker, items);
+	let items = vec![PopupItem::Row {
+		label:    tr!("data_form.remove_enable", enable = label.as_str()),
+		detail:   None,
+		keys:     None,
+		icon:     None,
+		checked:  None,
+		radio:    false,
+		disabled: false,
+		danger:   true,
+		on_click: Rc::new(move |doc| {
+			remove(doc, root, path.clone());
+		}),
+	}];
+	popup(doc, root, invoker, items);
 }
 
 /// The "Add package…" field changed: the registry is asked once typing
 /// rests.
-fn searched<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(query) = with(app, id, |ui, f| {
+fn searched(doc: &mut Document, root: NodeId) {
+	let Some(query) = with(doc, root, |doc, f| {
 		f.hit = None;
-		f.editing_text(ui, 0)
+		f.editing_text(doc, 0)
 	})
 	.flatten() else {
 		return;
 	};
 	let query = query.trim().to_owned();
-	app.ui().after(SEARCH_DELAY, move |app: &mut A| {
-		with(app, id, |ui, f| {
+	doc.after_for(root, SEARCH_DELAY, move |doc| {
+		with(doc, root, |doc, f| {
 			let (Some(cache), Some(recipe)) = (f.net.cache.clone(), f.recipe) else {
 				return;
 			};
-			if f.editing_text(ui, 0).as_deref().map(str::trim) != Some(query.as_str())
+			if f.editing_text(doc, 0).as_deref().map(str::trim) != Some(query.as_str())
 				|| query.is_empty()
 			{
 				return;
@@ -1875,52 +1935,52 @@ fn searched<A: EditorHost>(app: &mut A, id: u64) {
 
 /// Keys of an inline editor: ⏎ writes, Esc cancels; the version popover
 /// cycles styles with ⇥ and walks releases with ↑↓; the search walks hits.
-fn editor_key<A: EditorHost>(app: &mut A, id: u64, field: usize, ev: &mut Event) {
+fn editor_key(doc: &mut Document, root: NodeId, field: usize, ev: &mut Event) {
 	let Some(key) = ev.key else { return };
 	let handled = match key {
 		Key::Enter => {
-			let two = with(app, id, |_, f| {
+			let two = with(doc, root, |_, f| {
 				f.editing
 					.as_ref()
 					.is_some_and(|e| e.inputs.len() > field + 1)
 			});
 			if two == Some(true) {
-				with(app, id, |ui, f| {
+				with(doc, root, |doc, f| {
 					if let Some(e) = &mut f.editing {
 						e.at = field + 1;
-						ui.focus(e.inputs[field + 1]);
+						doc.focus(e.inputs[field + 1]);
 					}
 				});
 			} else {
-				submit(app, id);
+				submit(doc, root);
 			}
 			true
 		},
 		Key::Escape => {
-			cancel(app, id);
+			cancel(doc, root);
 			true
 		},
-		Key::Tab => with(app, id, |ui, f| {
+		Key::Tab => with(doc, root, |doc, f| {
 			if let Some(pop) = &mut f.pop {
 				pop.style = if ev.mods.shift {
 					model::cycle(model::cycle(pop.style))
 				} else {
 					model::cycle(pop.style)
 				};
-				f.render_pop(ui);
+				f.render_pop(doc);
 				true
 			} else if let Some(e) = &mut f.editing
 				&& e.inputs.len() > 1
 			{
 				e.at = (field + 1) % e.inputs.len();
-				ui.focus(e.inputs[e.at]);
+				doc.focus(e.inputs[e.at]);
 				true
 			} else {
 				false
 			}
 		})
 		.unwrap_or(false),
-		Key::Up | Key::Down => with(app, id, |ui, f| {
+		Key::Up | Key::Down => with(doc, root, |doc, f| {
 			let down = key == Key::Down;
 			if let Some(pop) = &mut f.pop {
 				let n = pop.choices.len();
@@ -1933,7 +1993,7 @@ fn editor_key<A: EditorHost>(app: &mut A, id: u64, field: usize, ev: &mut Event)
 					Some(i) => i.saturating_sub(1),
 				});
 				pop.typed = false;
-				f.render_pop(ui);
+				f.render_pop(doc);
 				true
 			} else if matches!(f.editing.as_ref().map(|e| &e.target), Some(Target::Dep))
 				&& !f.hits.is_empty()
@@ -1944,7 +2004,7 @@ fn editor_key<A: EditorHost>(app: &mut A, id: u64, field: usize, ev: &mut Event)
 					Some(i) if down => (i + 1).min(n - 1),
 					Some(i) => i.saturating_sub(1),
 				});
-				f.render(ui);
+				f.render(doc);
 				true
 			} else {
 				false
@@ -1961,18 +2021,18 @@ fn editor_key<A: EditorHost>(app: &mut A, id: u64, field: usize, ev: &mut Event)
 }
 
 /// An inline editor's text changed.
-fn editor_input<A: EditorHost>(app: &mut A, id: u64) {
-	let target = with(app, id, |ui, f| {
+fn editor_input(doc: &mut Document, root: NodeId) {
+	let target = with(doc, root, |doc, f| {
 		if let Some(pop) = &mut f.pop {
 			pop.typed = true;
 			pop.pick = None;
-			f.render_pop(ui);
+			f.render_pop(doc);
 		}
 		f.editing.as_ref().map(|e| e.target.clone())
 	})
 	.flatten();
 	if target == Some(Target::Dep) {
-		searched(app, id);
+		searched(doc, root);
 	}
 }
 

@@ -1,365 +1,585 @@
-//! The app side of a file view: [`EditorHost`], the trait an app implements
-//! so the views' event handlers can reach their document and view by id.
+//! The app side of a file view: [`FileHandle`], [`EditorSource`],
+//! [`EditorPolicy`], and [`EditorAction`].
 //!
-//! It extends `stencil-code`'s [`CodeHost`] (the code view's borrow, edits,
-//! links, menus, font size) with the file views': every handler re-borrows
-//! through [`EditorHost::editor`] (or the narrower [`CodeHost::code`] /
-//! [`EditorHost::hex`] / [`EditorHost::media`] / [`EditorHost::image`])
-//! with the id it was mounted with. Everything only the app can do —
-//! saving, mode switches, assets, popovers, history — comes back through
-//! the trait's other methods. Hosts implement what they need: beyond
-//! [`CodeHost`]'s required methods only [`EditorHost::editor`],
-//! [`EditorHost::save`], [`EditorHost::mode`], [`EditorHost::action`] and
-//! [`EditorHost::waker`] are required.
+//! Ownership follows `stencil-kit`'s `Grid` and `stencil-code`'s `CodeHandle`:
+//! the app owns the file's text [`Document`] (lent mutably through
+//! [`EditorSource`] / [`EditorData`]), while the mounted view ([`FileView`])
+//! lives on its root node inside `stencil_ui::Document`. Synchronous host
+//! decisions (opening value editors, lightbox preview, history, Markdown
+//! chords, image paste/pick, link resolution) are supplied through
+//! [`EditorPolicy`] (`Document::provide`), and requests/notifications leave the
+//! view as typed [`EditorAction`]s via `Document::emit`.
 
-use std::path::PathBuf;
-
-use stencil_code::{CodeHost, CodeMut, DocMut, Mode};
-use stencil_i18n::tr;
-use stencil_kit::{MenuHandle, MenuItem};
-use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
-use stencil_thread::Wake;
-use stencil_ui::{KeyPress, Ui};
-
-use crate::{
-	FileView,
-	av::{AudioView, VideoView},
-	hex::HexView,
-	media::{ImageView, MediaView},
-	pdf::PdfView,
-	slides::SlidesView,
+use std::{
+	cell::RefCell,
+	fmt,
+	path::{Path, PathBuf},
+	rc::Rc,
+	sync::Arc,
 };
 
-/// The app document hosting file views (see the module docs).
-pub trait EditorHost: CodeHost {
+use stencil_code::{CodeData, CodeHandle, Document, Feel, MenuContext, Mode, OpenTarget, Undoable};
+use stencil_i18n::tr;
+use stencil_icons::AnyIcon;
+use stencil_kit::popup::{
+	MenuClose, MenuItemSpec, MenuRow, MenuSpec, PopupAction, PopupHandle, PopupPlace, close_menu,
+	open_menu,
+};
+use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
+use stencil_thread::Wake;
+use stencil_ui::{
+	ClipboardData, KeyPress, Modifiers, NodeId,
+	placement::Side,
+	top_layer::{Anchor, AnchorPlacement, InputTrap, LayerTier},
+};
+
+use crate::{FileView, hex::HexHandle, pdf::PdfHandle};
+
+/// The document a file view edits and displays (if any — binary/media views
+/// have `None`), lent for the duration of one call by [`EditorSource`].
+pub trait EditorData {
+	/// Lends the document mutably (or `None` when none is loaded/applicable) to
+	/// `f` and returns `true`; `false` when the source is already borrowed or
+	/// disconnected.
+	fn with_doc(&self, f: &mut dyn FnMut(Option<&mut Document>)) -> bool;
+}
+
+impl EditorData for RefCell<Option<Document>> {
+	fn with_doc(&self, f: &mut dyn FnMut(Option<&mut Document>)) -> bool {
+		let Ok(mut doc) = self.try_borrow_mut() else {
+			return false;
+		};
+		f(doc.as_mut());
+		true
+	}
+}
+
+impl EditorData for RefCell<Document> {
+	fn with_doc(&self, f: &mut dyn FnMut(Option<&mut Document>)) -> bool {
+		let Ok(mut doc) = self.try_borrow_mut() else {
+			return false;
+		};
+		f(Some(&mut doc));
+		true
+	}
+}
+
+/// A file view's document source ([`EditorData`]).
+pub type EditorSource = Rc<dyn EditorData>;
+
+/// Bridges an [`EditorSource`] into `stencil-code`'s [`CodeData`].
+pub(crate) struct CodeSourceAdapter(pub EditorSource);
+
+impl CodeData for CodeSourceAdapter {
+	fn with_doc(&self, f: &mut dyn FnMut(&mut Document)) -> bool {
+		self.0.with_doc(&mut |doc| {
+			if let Some(doc) = doc {
+				f(doc);
+			}
+		})
+	}
+}
+
+/// A mounted file view: the `Copy` handle apps use to reach its state and
+/// document. Every call does nothing (or answers `None`) once the root is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FileHandle {
+	pub(crate) root: NodeId,
+}
+
+impl FileHandle {
+	/// Mounts a new [`FileView`] under `parent` backed by `source`.
+	pub fn mount(
+		doc: &mut stencil_ui::Document,
+		parent: NodeId,
+		kind: stencil_code::Kind,
+		mode: Mode,
+		rendered: bool,
+		source: EditorSource,
+	) -> Self {
+		FileView::mount(doc, parent, kind, mode, rendered, source)
+	}
+
+	/// Wraps an already-mounted root node as a [`FileHandle`].
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed` file view root node: where [`EditorAction`]s emit and where an
+	/// [`EditorPolicy`] provided ([`stencil_ui::Document::provide`]) applies.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Replaces the document source this file view reads and edits.
+	pub fn set_source(self, doc: &mut stencil_ui::Document, source: EditorSource) {
+		let Some(view) = doc.state_mut::<FileView>(self.root) else {
+			return;
+		};
+		let code = view.code().map(|h| (h, Rc::clone(&source)));
+		let markdown = view.markdown().map(|h| (h, Rc::clone(&source)));
+		view.source = source;
+		if let Some((code, source)) = code {
+			code.set_source(doc, Rc::new(CodeSourceAdapter(source)));
+		}
+		if let Some((markdown, source)) = markdown {
+			markdown.set_source(doc, source);
+		}
+	}
+
+	/// The view, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &stencil_ui::Document) -> Option<&FileView> {
+		doc.state::<FileView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and file view without borrowing
+	/// [`EditorSource`]. Returns `None` when unmounted or lent out.
+	pub fn with_view<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut FileView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+
+	/// Calls `f` with the UI document, the file view, and its text document (if
+	/// loaded). Returns `None` when the view is gone or its source is already
+	/// borrowed.
+	pub fn with<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut FileView, Option<&mut Document>) -> R,
+	) -> Option<R> {
+		self.with_view(doc, |ui, view| {
+			let source = Rc::clone(&view.source);
+			let mut f = Some(f);
+			let mut out = None;
+			source.with_doc(&mut |data| {
+				if let Some(f) = f.take() {
+					out = Some(f(ui, view, data));
+				}
+			});
+			out
+		})?
+	}
+
+	/// [`FileHandle::with`] over `data`, lent directly when the caller already
+	/// holds it exclusively. Returns `None` when the view is gone.
+	pub fn with_data<R>(
+		self,
+		doc: &mut stencil_ui::Document,
+		data: Option<&mut Document>,
+		f: impl FnOnce(&mut stencil_ui::Document, &mut FileView, Option<&mut Document>) -> R,
+	) -> Option<R> {
+		self.with_view(doc, |ui, view| f(ui, view, data))
+	}
+
+	/// Advances one frame of the view's tick; see [`FileView::tick`].
+	pub fn tick(self, doc: &mut stencil_ui::Document, now: f64, window: bool) -> bool {
+		self
+			.with(doc, |ui, view, data| view.tick_with(ui, data, now, window))
+			.unwrap_or(false)
+	}
+}
+
+/// Synchronous host policy and hooks provided at a file view's root (or an
+/// ancestor) via [`stencil_ui::Document::provide`].
+#[derive(Clone)]
+pub struct EditorPolicy {
 	/// Whether the host shows mermaid diagrams large
-	/// ([`EditorHost::view_diagram`]): rendered Markdown's figures carry an
-	/// Open button only then.
-	const VIEWS_DIAGRAMS: bool = false;
+	/// (`EditorAction::ViewDiagram`).
+	pub views_diagrams:     bool,
+	/// Whether executable metadata cards show "Open in Disassembler".
+	pub opens_disassembler: bool,
+	/// Whether Markdown code block language menus end with "Add a language…".
+	pub adds_languages:     bool,
+	/// Mode toggle shortcut shown in tooltips (`"⌘E"` by default).
+	pub mode_keys:          String,
+	/// Window waker handed to background decode/parse workers.
+	pub waker:              Option<Rc<dyn Fn(&stencil_ui::Document, NodeId) -> Wake>>,
+	/// Opens a scratch editor for a structured string from an outline view.
+	pub open_value_editor: Option<
+		Rc<dyn Fn(&mut stencil_ui::Document, NodeId, crate::data::outline::ValueDraft) -> bool>,
+	>,
+	/// Opens an inline image view's picture large (lightbox); `false` toggles
+	/// fit ↔ 100% in place.
+	pub view_image:         Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId) -> bool>>,
+	/// Goes back (`forward == false`) or forward through shown files.
+	pub history:            Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, bool) -> bool>>,
+	/// The rendered Markdown chord `press` presses (defaults to
+	/// [`crate::markdown::keys::chord`]).
+	pub markdown_chord:
+		fn(&stencil_ui::Document, NodeId, &KeyPress) -> Option<crate::markdown::keys::Chord>,
+	/// Pastes a clipboard image into rendered Markdown (`false` when none).
+	pub paste_image:        Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId) -> bool>>,
+	/// Offers a file picker for an image in rendered Markdown.
+	pub pick_image:         Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId) -> bool>>,
+	/// Resolves a dropped file `path` into a document link target.
+	pub link_path: Option<Rc<dyn Fn(&stencil_ui::Document, NodeId, &Path) -> Option<String>>>,
+	/// Optional host override for opening popup menus (`open_popup` falls back
+	/// to `stencil_kit::popup::open_menu` when `None`).
+	pub popup:
+		Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, PopupPlace, &MenuSpec) -> PopupHandle>>,
+}
 
-	/// Whether the host can open executable binaries in a native disassembler
-	/// ([`FileAction::OpenInDisassembler`]): executable metadata cards carry an
-	/// "Open in Disassembler" button only then.
-	const OPENS_DISASSEMBLER: bool = false;
+fn default_markdown_chord(
+	_doc: &stencil_ui::Document,
+	_root: NodeId,
+	press: &KeyPress,
+) -> Option<crate::markdown::keys::Chord> {
+	crate::markdown::keys::chord(press)
+}
 
-	/// The view and document of file block `id`; `None` when the block is
-	/// gone.
-	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>>;
-
-	/// Saves `id` (the document version to write; `as_path` for Save As).
-	fn save(&mut self, id: u64, req: SaveRequest);
-
-	/// The user switched `id`'s mode (the segmented control, ⌘E): persist it
-	/// and apply it with [`FileView::set_mode`].
-	fn mode(&mut self, id: u64, mode: Mode);
-
-	/// The keys the host shows for the mode toggle (the segmented control
-	/// and the folded button), appended to their tooltips: `⌘E` by default.
-	/// A host whose users can rebind the toggle answers with the label of
-	/// the first keys its keymap binds it to in a view, on the keyboard in
-	/// effect — `⌘E` on Apple keyboards, `Ctrl+E` on PCs — or nothing when
-	/// no key runs it.
-	fn mode_keys() -> String {
-		String::from("⌘E")
-	}
-
-	/// A toolbar, bar or card button of `id` that only the app can carry
-	/// out.
-	fn action(&mut self, id: u64, action: FileAction);
-
-	/// Opens a scratch file editor for a structured string from block `id`.
-	/// Hosts without an expanded editor return false.
-	fn open_value_editor(&mut self, _id: u64, _draft: crate::data::outline::ValueDraft) -> bool {
-		false
-	}
-
-	/// The window's waker, handed to worker threads.
-	fn waker(&self) -> Wake;
-
-	/// Fetches the bytes of an asset `id` references (a Markdown image) and
-	/// answers through the view. Hosts without assets ignore it.
-	fn asset(&mut self, _id: u64, _path: &str) {}
-
-	/// Shows mermaid diagram `source` of `id` large, to pan and zoom (a
-	/// figure's Open); only asked of hosts with
-	/// [`EditorHost::VIEWS_DIAGRAMS`].
-	fn view_diagram(&mut self, _id: u64, _source: &str) {}
-
-	/// Whether Markdown code blocks' language menus end with an "Add a
-	/// language…" row, which runs [`EditorHost::add_language`].
-	fn adds_languages(&self) -> bool {
-		false
-	}
-
-	/// "Add a language…" was chosen in a code block's language menu of `id`:
-	/// the host shows how to give it a language the menu lacks. Only asked of
-	/// hosts whose [`EditorHost::adds_languages`] is true.
-	fn add_language(&mut self, _id: u64) {}
-
-	/// Shows image view `id`'s picture large, as a double-click or smart
-	/// magnify on it asks (Tern opens an inline media slot's picture in its
-	/// lightbox); false when the host has nowhere larger to show it, and the
-	/// gesture toggles fit ↔ 100% in place.
-	fn view_image(&mut self, _id: u64) -> bool {
-		false
-	}
-
-	/// Shows popover menu `items` of `id`, opened from control `invoker`
-	/// (the image view's zoom button), with its top-left corner at viewport
-	/// (`x`, `y`). The app keeps one popover open at a time, on screen,
-	/// closed by input outside it and `invoker` (light dismiss) or Esc;
-	/// asked again for the same `invoker` while its menu shows, it closes
-	/// that menu instead (the control toggles it) and returns `None`, else
-	/// the mounted menu. Hosts without popovers ignore it.
-	fn popup(
-		&mut self,
-		_id: u64,
-		_x: f32,
-		_y: f32,
-		_invoker: stencil_ui::NodeId,
-		_items: Vec<MenuItem<Self>>,
-	) -> Option<MenuHandle> {
-		None
-	}
-
-	/// A finger tapped the row of record `record` of `id`'s table (the
-	/// phone's CSV view, [`crate::table`]; 0 names the columns), or its `+`
-	/// appended it: the host edits it as a record, writing values back with
-	/// [`crate::table::set_field`]. Hosts without one ignore it.
-	fn record(&mut self, _id: u64, _record: usize) {}
-
-	/// Crumb `at` of `id`'s location was clicked (`crumb`, its button): the
-	/// host shows what lies beside it to browse to and open (Tern: the
-	/// folder holding it, under the crumb), marking the crumb `.open` while
-	/// that shows. Hosts that browse nothing ignore it.
-	fn crumb(&mut self, _id: u64, _at: Crumb, _crumb: stencil_ui::NodeId) {}
-
-	/// Goes back (`forward` false) or forward through the files `id` showed;
-	/// false when there is nowhere to go (the swipe is then not claimed).
-	fn history(&mut self, _id: u64, _forward: bool) -> bool {
-		false
-	}
-
-	/// The rendered Markdown chord `press` presses (asked after
-	/// [`CodeHost::keeps`]). Hosts that let users rebind keys answer
-	/// from their keymap.
-	fn markdown_chord(&self, press: &KeyPress) -> Option<crate::markdown::keys::Chord> {
-		crate::markdown::keys::chord(press)
-	}
-
-	/// A paste into rendered Markdown brought no text: when the clipboard
-	/// holds an image, save it beside the document as `<doc-stem>-<n>.png`
-	/// and answer with `MarkdownEditor::insert_image`. False without one.
-	fn paste_image(&mut self, _id: u64) -> bool {
-		false
-	}
-
-	/// Offers a file picker for an image (the slash menu's Image) and
-	/// answers with `MarkdownEditor::insert_image`. False without a
-	/// picker: the view inserts an image whose path the user types.
-	fn pick_image(&mut self, _id: u64) -> bool {
-		false
-	}
-
-	/// How document `id` links to dropped file `path` (relative to the
-	/// document's folder when it can be); `None`: the path as given.
-	fn link_path(&self, _id: u64, _path: &std::path::Path) -> Option<String> {
-		None
-	}
-
-	/// Block `id` took keyboard focus or a press anywhere inside it, or its
-	/// external page took focus: hosts tracking an active view among several
-	/// update it here (Tern selects a notebook's cell; which pane has focus
-	/// it decides from its pane containers' own listeners).
-	fn activate(&mut self, _id: u64) {}
-
-	/// Keyboard focus left block `id` (DOM `focusout` on its view or its
-	/// toolbar; [`FileView::contains_focus`] tells whether it only moved
-	/// inside the block): hosts that save on focus change save here.
-	fn focus_left(&mut self, _id: u64) {}
-
-	/// The context menu's Paste in `id`: read the clipboard and deliver it
-	/// as a paste to the focused view (it has focus when this is called).
-	/// Hosts without a clipboard ignore it.
-	fn request_paste(&mut self, _id: u64) {}
-
-	/// Puts the image `id` shows on the clipboard (⌘C, the context menu's
-	/// Copy image): `data` with its image set, natively its pixels, in the
-	/// browser its SVG for the page to draw inside the copy's gesture
-	/// ([`stencil_ui::picture::copy`]). Hosts without a clipboard ignore it.
-	fn copy_image(&mut self, _id: u64, _data: stencil_ui::ClipboardData) {}
-
-	/// Opens an attachment extracted from document `id` (e.g. an email
-	/// attachment in Document mode): `name` is its file name, `bytes` its raw
-	/// contents. Hosts that do not open attachments ignore it.
-	fn open_attachment(&mut self, _id: u64, _name: &str, _bytes: std::sync::Arc<[u8]>) {}
-
-	/// Runs package script `script` (its text `command`) in a terminal
-	/// pane beside block `id`, in folder `cwd` (a manifest form's ▶): the
-	/// run's state comes back through [`FileView::set_script`]. Hosts
-	/// without terminals ignore it.
-	fn run_script(&mut self, _id: u64, _script: &str, _command: &str, _cwd: &std::path::Path) {}
-
-	/// Runs the one-off `command` (an install) in a terminal pane beside
-	/// block `id`, in folder `cwd`. Hosts without terminals ignore it.
-	fn run_command(&mut self, _id: u64, _command: &str, _cwd: &std::path::Path) {}
-
-	/// Opens the file at `path` beside block `id`, revealing the entry at
-	/// key path `key` (empty: the top): a workspace-inherited Cargo field,
-	/// a tsconfig's `extends`. Hosts that show one file ignore it.
-	fn open_beside(&mut self, _id: u64, _path: &std::path::Path, _key: &[String]) {}
-
-	/// Opens `url` outside (release notes, a registry's package page).
-	/// Hosts without a browser ignore it.
-	fn open_url(&mut self, _url: &str) {}
-
-	/// Checks `rel` (a path relative to the rules file's folder, as typed)
-	/// against the rules in effect for block `id`'s ignore or attributes
-	/// file; the answer comes back through [`FileView::feed`] as
-	/// [`crate::data::Feed::Verdict`]. Hosts without a worktree ignore it.
-	fn check_path(&mut self, _id: u64, _rel: &str) {}
-
-	/// Asks for the tags of action repository `repo` (`owner/repo`) for
-	/// block `id`'s workflow (Update, Pin to SHA); the answer comes back
-	/// through [`FileView::feed`] as [`crate::data::Feed::Tags`]. Offline
-	/// hosts ignore it.
-	fn action_tags(&mut self, _id: u64, _repo: &str) {}
-
-	/// Carries out git operation `op` for block `id`'s rules file (the host
-	/// confirms destructive ones first). Hosts without git ignore it.
-	fn git_op(&mut self, _id: u64, _op: GitOp) {}
-
-	/// The hex view of block `id` with its document, if any.
-	fn hex(&mut self, id: u64) -> Option<HexMut<'_, Self>> {
-		let EditorMut { ui, view, doc } = self.editor(id)?;
-		Some(HexMut { ui, view: view.hex_mut()?, doc })
-	}
-
-	/// The media viewer `id` (a file block's, by default): its model and
-	/// external views' handlers reach them through it. Hosts showing
-	/// [`MediaView`]s outside file views (a git compare, a surface's media
-	/// node) return them here, keyed by the id each was made with.
-	fn media(&mut self, id: u64) -> Option<MediaMut<'_, Self>> {
-		let EditorMut { ui, view, .. } = self.editor(id)?;
-		Some(MediaMut { ui, view: view.media_mut() })
-	}
-
-	/// The image view `id` (a media viewer's, [`EditorHost::media`], by
-	/// default). Hosts showing bare [`ImageView`]s (the lightbox) return them
-	/// here, keyed by the id each was mounted with.
-	fn image(&mut self, id: u64) -> Option<ImageMut<'_, Self>> {
-		let MediaMut { ui, view } = self.media(id)?;
-		Some(ImageMut { ui, view: view.image_mut()? })
-	}
-
-	/// The PDF view of block `id`, if mounted.
-	fn pdf(&mut self, id: u64) -> Option<PdfMut<'_, Self>> {
-		let EditorMut { ui, view, .. } = self.editor(id)?;
-		Some(PdfMut { ui, view: view.pdf_mut()? })
-	}
-
-	/// The Slides view of block `id`, if mounted.
-	fn slides(&mut self, id: u64) -> Option<SlidesMut<'_, Self>> {
-		let EditorMut { ui, view, .. } = self.editor(id)?;
-		Some(SlidesMut { ui, view: view.slides_mut()? })
-	}
-
-	/// The Audio view of block `id`, if mounted.
-	fn audio(&mut self, id: u64) -> Option<AudioMut<'_, Self>> {
-		let EditorMut { ui, view, .. } = self.editor(id)?;
-		Some(AudioMut { ui, view: view.audio_mut()? })
-	}
-
-	/// The Video view of block `id`, if mounted.
-	fn video(&mut self, id: u64) -> Option<VideoMut<'_, Self>> {
-		let EditorMut { ui, view, .. } = self.editor(id)?;
-		Some(VideoMut { ui, view: view.video_mut()? })
+impl Default for EditorPolicy {
+	fn default() -> Self {
+		Self {
+			views_diagrams:     false,
+			opens_disassembler: false,
+			adds_languages:     false,
+			mode_keys:          String::from("⌘E"),
+			waker:              None,
+			open_value_editor:  None,
+			view_image:         None,
+			history:            None,
+			markdown_chord:     default_markdown_chord,
+			paste_image:        None,
+			pick_image:         None,
+			link_path:          None,
+			popup:              None,
+		}
 	}
 }
 
-/// The code view of file block `id` with its document: what a host's
-/// [`CodeHost::code`] answers for its file blocks (only slot 0; other slots
-/// are the host's own, a notebook's cells).
-pub fn file_code<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> Option<CodeMut<'_, A>> {
-	if slot != 0 {
-		return None;
+fn opt_rc_eq<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+	match (a, b) {
+		(Some(a), Some(b)) => Rc::ptr_eq(a, b),
+		(None, None) => true,
+		_ => false,
 	}
-	let EditorMut { ui, view, doc } = app.editor(id)?;
-	let doc = doc?;
-	Some(CodeMut { ui, view: view.code_mut()?, doc })
 }
 
-/// A hex view borrowed with its document, if any ([`EditorHost::hex`]:
-/// binaries have none; the view shows bytes the host handed it).
-pub struct HexMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The hex view.
-	pub view: &'a mut HexView,
-	/// Its document.
-	pub doc:  Option<DocMut<'a>>,
+impl PartialEq for EditorPolicy {
+	fn eq(&self, other: &Self) -> bool {
+		self.views_diagrams == other.views_diagrams
+			&& self.opens_disassembler == other.opens_disassembler
+			&& self.adds_languages == other.adds_languages
+			&& self.mode_keys == other.mode_keys
+			&& opt_rc_eq(&self.waker, &other.waker)
+			&& opt_rc_eq(&self.open_value_editor, &other.open_value_editor)
+			&& opt_rc_eq(&self.view_image, &other.view_image)
+			&& opt_rc_eq(&self.history, &other.history)
+			&& std::ptr::fn_addr_eq(self.markdown_chord, other.markdown_chord)
+			&& opt_rc_eq(&self.paste_image, &other.paste_image)
+			&& opt_rc_eq(&self.pick_image, &other.pick_image)
+			&& opt_rc_eq(&self.link_path, &other.link_path)
+			&& opt_rc_eq(&self.popup, &other.popup)
+	}
 }
 
-/// An image view borrowed from its [`EditorHost`] ([`EditorHost::image`]).
-pub struct ImageMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The image view.
-	pub view: &'a mut ImageView,
+impl fmt::Debug for EditorPolicy {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("EditorPolicy")
+			.field("views_diagrams", &self.views_diagrams)
+			.field("opens_disassembler", &self.opens_disassembler)
+			.field("adds_languages", &self.adds_languages)
+			.field("mode_keys", &self.mode_keys)
+			.field("waker", &self.waker.is_some())
+			.field("open_value_editor", &self.open_value_editor.is_some())
+			.field("view_image", &self.view_image.is_some())
+			.field("history", &self.history.is_some())
+			.field("paste_image", &self.paste_image.is_some())
+			.field("pick_image", &self.pick_image.is_some())
+			.field("link_path", &self.link_path.is_some())
+			.field("popup", &self.popup.is_some())
+			.finish_non_exhaustive()
+	}
 }
 
-/// A media viewer borrowed from its [`EditorHost`] ([`EditorHost::media`]).
-pub struct MediaMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The viewer.
-	pub view: &'a mut MediaView,
+/// Returns the [`Wake`] from [`EditorPolicy`] at `node`, or `Wake::default()`.
+pub(crate) fn policy_waker(doc: &stencil_ui::Document, node: NodeId) -> Wake {
+	doc.context::<EditorPolicy>(node)
+		.and_then(|p| p.waker.as_ref().map(|f| f(doc, node)))
+		.unwrap_or_default()
 }
 
-/// A PDF view borrowed from its [`EditorHost`] ([`EditorHost::pdf`]).
-pub struct PdfMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The PDF view.
-	pub view: &'a mut PdfView,
+/// Temporarily takes `S` off `root`, passes `(doc, &mut state)` to `f`, and
+/// puts `state` back on `root` (as long as `root` is still attached).
+pub(crate) fn with_state<S: 'static, R>(
+	doc: &mut stencil_ui::Document,
+	root: NodeId,
+	f: impl FnOnce(&mut stencil_ui::Document, &mut S) -> R,
+) -> Option<R> {
+	let mut state = doc.take_state::<S>(root)?;
+	let out = f(doc, &mut state);
+	if doc.contains(root) {
+		doc.set_state(root, state);
+	}
+	Some(out)
 }
 
-/// A Slides view borrowed from its [`EditorHost`] ([`EditorHost::slides`]).
-pub struct SlidesMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The Slides view.
-	pub view: &'a mut SlidesView,
+/// One row of a view's in-document popup menu ([`open_popup`]).
+#[derive(Clone)]
+pub(crate) enum PopupItem {
+	/// A clickable row.
+	Row {
+		label:    String,
+		detail:   Option<String>,
+		keys:     Option<String>,
+		icon:     Option<AnyIcon>,
+		checked:  Option<bool>,
+		radio:    bool,
+		disabled: bool,
+		danger:   bool,
+		on_click: Rc<dyn Fn(&mut stencil_ui::Document)>,
+	},
+	/// A submenu of rows.
+	Submenu { label: String, disabled: bool, items: Vec<Self> },
+	/// A separator line.
+	Separator,
 }
 
-/// An Audio view borrowed from its [`EditorHost`] ([`EditorHost::audio`]).
-pub struct AudioMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The Audio view.
-	pub view: &'a mut AudioView,
+#[derive(Clone, Copy)]
+struct ActivePopup {
+	handle:  PopupHandle,
+	invoker: Option<NodeId>,
 }
 
-/// A Video view borrowed from its [`EditorHost`] ([`EditorHost::video`]).
-pub struct VideoMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The Video view.
-	pub view: &'a mut VideoView,
+fn build_popup_items(
+	doc: &mut stencil_ui::Document,
+	home: NodeId,
+	items: Vec<PopupItem>,
+	actions: &mut Vec<Rc<dyn Fn(&mut stencil_ui::Document)>>,
+) -> Vec<MenuItemSpec> {
+	items
+		.into_iter()
+		.map(|item| match item {
+			PopupItem::Row {
+				label,
+				detail,
+				keys,
+				icon,
+				checked,
+				radio,
+				disabled,
+				danger,
+				on_click,
+			} => {
+				let key = actions.len().to_string();
+				actions.push(on_click);
+				let lead = icon.map(|ic| {
+					let holder = doc.create(stencil_ui::Tag::Span);
+					doc.append(home, holder);
+					stencil_kit::decorative_icon(doc, ic, holder);
+					holder
+				});
+				MenuItemSpec::Row(MenuRow {
+					key,
+					label,
+					detail,
+					keys,
+					disabled,
+					danger,
+					checked,
+					radio,
+					lead,
+					..Default::default()
+				})
+			},
+			PopupItem::Submenu { label, disabled, items } => {
+				let key = actions.len().to_string();
+				actions.push(Rc::new(|_| {}));
+				let sub_items = build_popup_items(doc, home, items, actions);
+				MenuItemSpec::Submenu {
+					row:   MenuRow { key, label, disabled, ..Default::default() },
+					items: sub_items,
+				}
+			},
+			PopupItem::Separator => MenuItemSpec::Separator,
+		})
+		.collect()
 }
 
-/// A file block borrowed from its [`EditorHost`]: the UI, the view and its
-/// document (`None` for kinds without a text buffer: images, media).
-pub struct EditorMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The block's view.
-	pub view: &'a mut FileView,
-	/// Its document.
-	pub doc:  Option<DocMut<'a>>,
+/// Opens (or toggles closed when clicking the same `invoker`) a Document-native
+/// popup menu anchored at viewport `(x, y)` under `owner`.
+pub(crate) fn open_popup(
+	doc: &mut stencil_ui::Document,
+	owner: NodeId,
+	x: f32,
+	y: f32,
+	invoker: Option<NodeId>,
+	items: Vec<PopupItem>,
+) -> Option<PopupHandle> {
+	if let Some(active) = doc.take_state::<ActivePopup>(owner) {
+		let same = invoker.is_some() && active.invoker == invoker;
+		if active.handle.is_open(doc) {
+			close_menu(doc, active.handle.root, None, MenuClose::Silent);
+			if same {
+				return None;
+			}
+		}
+	}
+	let home = doc.body();
+	let mut actions = Vec::new();
+	let spec = MenuSpec {
+		items: build_popup_items(doc, home, items, &mut actions),
+		highlight_first: false,
+		..Default::default()
+	};
+	let place = PopupPlace {
+		owner,
+		home,
+		tier: LayerTier::Menu,
+		trap: InputTrap::None,
+		place: Some(AnchorPlacement {
+			anchor: Anchor::Point([x, y].into()),
+			prefer: Side::Below,
+			gap:    0.0,
+			margin: 8.0,
+		}),
+		invoker,
+		confine: None,
+	};
+	let custom = doc
+		.context::<EditorPolicy>(owner)
+		.and_then(|p| p.popup.clone());
+	let handle = if let Some(open) = custom {
+		open(doc, owner, place, &spec)
+	} else {
+		open_menu(doc, place, &spec)
+	};
+	let pop_root = handle.root;
+	let actions = Rc::new(actions);
+	doc.set_state(owner, ActivePopup { handle, invoker });
+	doc.on_action::<PopupAction>(pop_root, move |doc, action| {
+		match action {
+			PopupAction::Menu(key) => {
+				if let Ok(i) = key.parse::<usize>()
+					&& let Some(f) = actions.get(i)
+				{
+					f(doc);
+				}
+			},
+			PopupAction::MenuClosed => {
+				if doc
+					.state::<ActivePopup>(owner)
+					.is_some_and(|a| a.handle.root == pop_root)
+				{
+					let _ = doc.take_state::<ActivePopup>(owner);
+				}
+			},
+			_ => {},
+		}
+		true
+	});
+	Some(handle)
 }
 
-/// A git operation a rules view asks of the host ([`EditorHost::git_op`]).
+/// What an editor or file view reports to its host, emitted from its root
+/// ([`stencil_ui::Document::emit`]; receive via
+/// [`stencil_ui::Document::receive_action`] on [`FileHandle::root`] or a
+/// standalone view's root).
+#[derive(Clone, Debug, PartialEq)]
+pub enum EditorAction {
+	/// Saves the document (`version` to write; `as_path` / `ask` for Save As).
+	Save(SaveRequest),
+	/// Switches or persists the view's mode.
+	Mode(Mode),
+	/// A toolbar, bar, card, or menu action (`FileAction`).
+	File(FileAction),
+	/// A local edit was applied to the document (by Markdown, data, or table
+	/// views).
+	Edited(Transaction),
+	/// The carets or selections changed.
+	SelectionChanged,
+	/// Opens a link or path clicked in a view.
+	Open {
+		/// What to open.
+		target: OpenTarget,
+		/// Modifiers held at the click.
+		mods:   Modifiers,
+	},
+	/// Opens the context menu at viewport `(x, y)`.
+	Menu {
+		/// Viewport x.
+		x:  f32,
+		/// Viewport y.
+		y:  f32,
+		/// Context under the pointer.
+		at: MenuContext,
+	},
+	/// Plays a haptic feel for a meaningful moment.
+	Feel(Feel),
+	/// A bulk edit that the host offers to undo.
+	Undoable(Undoable),
+	/// Copies plain text to the clipboard.
+	CopyText(String),
+	/// Copies rendered pixels or SVG data to the clipboard.
+	CopyImage(ClipboardData),
+	/// Requests decoded bytes for asset `path` (e.g. a Markdown image).
+	Asset(String),
+	/// Opens mermaid diagram `source` large.
+	ViewDiagram(String),
+	/// Opens the host's flow for adding a syntax highlighting language.
+	AddLanguage,
+	/// Selects or appends record `index` in a touch CSV table (`0` = columns).
+	Record(usize),
+	/// Clicked a location breadcrumb (`crumb`).
+	Crumb {
+		/// Which crumb was clicked.
+		at:   Crumb,
+		/// Its button node.
+		node: NodeId,
+	},
+	/// The view took focus or a pointer press.
+	Activate,
+	/// Keyboard focus left the view.
+	FocusLeft,
+	/// Context-menu Paste was chosen; read and deliver clipboard contents.
+	RequestPaste,
+	/// Opens an extracted attachment (`name`, `bytes`).
+	OpenAttachment {
+		/// File name.
+		name:  String,
+		/// Raw contents.
+		bytes: Arc<[u8]>,
+	},
+	/// Runs package script `script` (`command`) in a terminal beside the block.
+	RunScript {
+		/// Script name.
+		script:  String,
+		/// Command string.
+		command: String,
+		/// Working directory.
+		cwd:     PathBuf,
+	},
+	/// Runs a one-off `command` in a terminal beside the block.
+	RunCommand {
+		/// Command string.
+		command: String,
+		/// Working directory.
+		cwd:     PathBuf,
+	},
+	/// Opens `path` beside the block, revealing key path `key`.
+	OpenBeside {
+		/// Target file path.
+		path: PathBuf,
+		/// Structured key path to reveal.
+		key:  Vec<String>,
+	},
+	/// Opens external URL `url`.
+	OpenUrl(String),
+	/// Checks relative path `rel` against ignore/attribute rules.
+	CheckPath(String),
+	/// Fetches tags for GitHub Actions repository `repo`.
+	ActionTags(String),
+	/// Executes git operation `op` for a rules file.
+	GitOp(GitOp),
+}
+
+/// A git operation a rules view asks of the host ([`EditorAction::GitOp`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GitOp {
 	/// Stop tracking these paths, keeping the files (`git rm --cached`):
@@ -371,7 +591,7 @@ pub enum GitOp {
 	LfsUntrack(String),
 }
 
-/// A crumb of a file view's location ([`EditorHost::crumb`]).
+/// A crumb of a file view's location ([`EditorAction::Crumb`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Crumb {
 	/// The `i`th folder of [`crate::Status::crumbs`], outermost first.
@@ -380,7 +600,7 @@ pub enum Crumb {
 	File,
 }
 
-/// A save the user asked for ([`EditorHost::save`]).
+/// A save the user asked for ([`EditorAction::Save`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveRequest {
 	/// The document version to write.
@@ -397,7 +617,7 @@ pub struct SaveRequest {
 ///
 /// The host builds its menu from these, with the keys its keymap gives the
 /// rows' actions, and hands a chosen row's [`FileAction`] back to
-/// [`EditorHost::action`].
+/// [`EditorAction::File`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuEntry {
 	/// The label.
@@ -529,61 +749,77 @@ pub enum ContextCommand {
 	CopyColor,
 }
 
-/// Runs context-menu item `what` on block `id`'s shown view.
-pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand) {
+/// Runs context-menu item `what` on file block `root`'s shown view.
+pub fn context_command(doc: &mut stencil_ui::Document, root: NodeId, what: ContextCommand) {
 	use stencil_ui::EditCommand;
-	let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
+	let Some((mode, is_markup, code_root, hex_root, pdf_root, video_root, media_root, md_root)) =
+		FileHandle::from_root(root).with_view(doc, |doc, view| {
+			view.focus(doc);
+			(
+				view.mode(),
+				view.kind() == stencil_code::Kind::Markup,
+				view.code().map(CodeHandle::root),
+				view.hex().map(HexHandle::root),
+				view.pdf().map(PdfHandle::root),
+				view.video_root(),
+				view.media_root(),
+				view.markdown_root(),
+			)
+		})
+	else {
 		return;
 	};
-	let mode = view.mode();
-	let is_markup = view.kind() == stencil_code::Kind::Markup;
-	view.focus(ui);
 	match (mode, what) {
 		(Mode::Rendered, ContextCommand::CopyImage | ContextCommand::CopySource) if !is_markup => {
-			drop(doc);
-			crate::markdown::menu_diagram(app, id, what == ContextCommand::CopySource);
+			if let Some(md) = md_root {
+				crate::markdown::menu_diagram(doc, md, what == ContextCommand::CopySource);
+			}
 		},
 		(Mode::Video, ContextCommand::CopyImage) => {
-			drop(doc);
-			crate::av::copy_video_frame(app, id);
+			if let Some(video) = video_root {
+				crate::av::copy_video_frame(doc, video);
+			}
 		},
 		(_, ContextCommand::CopyImage) => {
-			drop(doc);
-			crate::media::copy_image(app, id);
+			if let Some(media) = media_root {
+				crate::media::copy_image(doc, media);
+			}
 		},
 		(_, ContextCommand::CopySource) => {},
 		(Mode::Rendered, ContextCommand::CopyMarkdown) if !is_markup => {
-			drop(doc);
-			crate::markdown::menu_copy_markdown(app, id);
+			if let Some(md) = md_root {
+				crate::markdown::menu_copy_markdown(doc, md);
+			}
 		},
 		(_, ContextCommand::CopyColor) => {
-			drop(doc);
-			crate::media::copy_color(app, id);
+			if let Some(media) = media_root {
+				crate::media::copy_color(doc, media);
+			}
 		},
 		(Mode::Hex, ContextCommand::Copy | ContextCommand::CopyMarkdown | ContextCommand::Cut) => {
-			if let Some(hex) = view.hex_mut() {
-				hex.copy(ui);
+			if let Some(hex) = hex_root {
+				HexHandle::from_root(hex).with(doc, |doc, hex| hex.copy(doc));
 			}
 		},
 		(Mode::Hex, ContextCommand::SelectAll) => {
-			if let Some(hex) = view.hex_mut() {
-				hex.select_all(ui);
+			if let Some(hex) = hex_root {
+				HexHandle::from_root(hex).with(doc, |doc, hex| hex.select_all(doc));
 			}
 		},
 		(Mode::Hex, _) => {},
 		(Mode::Pdf, ContextCommand::Copy | ContextCommand::CopyMarkdown | ContextCommand::Cut) => {
-			if let Some(pdf) = view.pdf_mut() {
-				pdf.copy(ui);
+			if let Some(pdf) = pdf_root {
+				PdfHandle::from_root(pdf).with(doc, |doc, pdf| pdf.copy(doc));
 			}
 		},
 		(Mode::Pdf, ContextCommand::SelectAll) => {
-			if let Some(pdf) = view.pdf_mut() {
-				pdf.select_all(ui);
+			if let Some(pdf) = pdf_root {
+				PdfHandle::from_root(pdf).with(doc, |doc, pdf| pdf.select_all(doc));
 			}
 		},
 		(Mode::Pdf, ContextCommand::FindSelection) => {
-			if let Some(pdf) = view.pdf_mut() {
-				pdf.use_selection_for_find(ui);
+			if let Some(pdf) = pdf_root {
+				PdfHandle::from_root(pdf).with(doc, |doc, pdf| pdf.use_selection_for_find(doc));
 			}
 		},
 		(Mode::Pdf, _) => {},
@@ -591,18 +827,24 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 		(Mode::Font, _) => {},
 		(Mode::Audio | Mode::Video, _) => {},
 		(Mode::Rendered, ContextCommand::FindSelection) if !is_markup => {
-			drop(doc);
-			crate::markdown::find::use_selection(app, id);
+			if let Some(md) = md_root {
+				crate::markdown::find::use_selection(doc, md);
+			}
 		},
 		(Mode::Rendered, _) if is_markup => {},
 		(_, ContextCommand::FindSelection) => {
-			if let (Some(code), Some(doc)) = (view.code_mut(), doc.as_deref()) {
-				code.use_selection_for_find(ui, doc);
+			if let Some(code) = code_root {
+				FileHandle::from_root(root).with(doc, |ui, _, data| {
+					if let Some(data) = data {
+						CodeHandle::from_root(code).with_data(ui, data, |ui, v, d| {
+							v.use_selection_for_find(ui, d);
+						});
+					}
+				});
 			}
 		},
 		(_, ContextCommand::Paste) => {
-			drop(doc);
-			app.request_paste(id);
+			doc.emit(root, EditorAction::RequestPaste);
 		},
 		(
 			_,
@@ -611,23 +853,24 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			| ContextCommand::CopyMarkdown
 			| ContextCommand::SelectAll,
 		) => {
-			drop(doc);
 			let cmd = match what {
 				ContextCommand::Cut => EditCommand::Cut,
 				ContextCommand::Copy | ContextCommand::CopyMarkdown => EditCommand::Copy,
 				_ => EditCommand::SelectAll,
 			};
 			if mode == Mode::Rendered {
-				crate::markdown::menu_command(app, id, cmd);
-			} else {
-				stencil_code::command(app, id, 0, cmd);
+				if let Some(md) = md_root {
+					crate::markdown::menu_command(doc, md, cmd);
+				}
+			} else if let Some(code) = code_root {
+				CodeHandle::from_root(code).command(doc, cmd);
 			}
 		},
 	}
 }
 
 /// A button of the file view that only the app can carry out
-/// ([`EditorHost::action`]).
+/// ([`EditorAction::File`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileAction {
 	/// Conflict bar: compare the disk version with the buffer.
@@ -769,34 +1012,44 @@ impl FileAction {
 	}
 }
 
-/// Applies `changes` to block `id`'s document as one undo group.
+/// Applies `changes` to file block `root`'s document as one undo group.
 ///
 /// The changes are made by the host or the file view (line-ending
 /// conversion, trimming at save, "Take disk"): the block's code view's
-/// selections map through it, the views follow, and the host is told.
-pub fn apply_edit<A: EditorHost>(app: &mut A, id: u64, changes: ChangeSet, kind: EditKind) {
-	let tx = {
-		let Some(EditorMut { ui, view, doc: Some(mut doc) }) = app.editor(id) else {
-			return;
-		};
-		let now = ui.now;
-		let before = view
-			.code_mut()
-			.map_or_else(|| Selections::caret(0), |v| v.selections().clone());
-		let after = before.mapped(&changes);
-		let tx = Transaction { changes, before, after, kind, at_ms: now };
-		match view.code_mut() {
-			Some(code) => code.apply(ui, &mut doc, &tx),
-			None => doc.apply(&tx),
-		}
-		// A data view shows the edit now: the host re-shows a block only
-		// when its dirty state flips.
-		if matches!(view.mode(), Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules) {
-			view.show(ui, Some(&*doc));
-		}
-		drop(doc);
-		tx
-	};
-	app.edited(id, &tx);
-	app.selection_changed(id);
+/// selections map through it, the views follow, and [`EditorAction::Edited`] /
+/// [`EditorAction::SelectionChanged`] emit from `root`.
+pub fn apply_edit(
+	doc: &mut stencil_ui::Document,
+	root: NodeId,
+	changes: ChangeSet,
+	kind: EditKind,
+) {
+	let tx = FileHandle::from_root(root)
+		.with(doc, |ui, view, data| {
+			let data = data?;
+			let now = ui.now;
+			let code = view.code();
+			let before = code
+				.and_then(|c| c.with_view(ui, |_, v| v.selections().clone()))
+				.unwrap_or_else(|| Selections::caret(0));
+			let after = before.mapped(&changes);
+			let tx = Transaction { changes, before, after, kind, at_ms: now };
+			match code {
+				Some(code) => {
+					code.with_data(ui, data, |ui, v, d| v.apply(ui, d, &tx));
+				},
+				None => data.apply(&tx),
+			}
+			// A data view shows the edit now: the host re-shows a block only
+			// when its dirty state flips.
+			if matches!(view.mode(), Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules) {
+				view.show(ui, Some(data));
+			}
+			Some(tx)
+		})
+		.flatten();
+	if let Some(tx) = tx {
+		doc.emit(root, EditorAction::Edited(tx));
+		doc.emit(root, EditorAction::SelectionChanged);
+	}
 }

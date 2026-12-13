@@ -15,13 +15,13 @@
 use serde_json::{Map, Value};
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, Tag};
 
 use crate::{
 	icons,
 	kinds::{chips, media, picker},
 	props::Props,
-	view::{Cx, Mounted, Pass, State},
+	view::{self, Cx, Mounted, Pass, State},
 };
 
 /// The props drawn, to skip identical redraws, and how many pictures (keys
@@ -33,10 +33,7 @@ struct Drawn {
 }
 
 /// Builds or patches an `avatar` or `avatars` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let props = node.props();
 	let drawn = m.state::<Drawn>();
 	if !pass.first && drawn.props.as_ref() == Some(props) {
@@ -44,15 +41,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	drawn.props = Some(props.clone());
 	let had = drawn.thumbs;
-	cx.ui.clear_children(m.el);
+	let el = m.el;
 	let p = Props(props);
 	// Each face that may show a picture, with its blob and corner radius.
 	let faces = if node.kind() == Kind::Avatars {
-		stack(cx.ui, m.el, p)
+		stack(cx.ui, el, p)
 	} else {
-		cx.ui.set_attr(m.el, "role", "img");
+		cx.ui.set_attr(el, "role", "img");
 		let size = size(p.str("size"));
-		vec![(draw(cx.ui, m.el, p, size), p.str("blob"), radius(p, size))]
+		vec![(draw(cx.ui, el, p, size), p.str("blob"), radius(p, size))]
 	};
 	for (i, &(face, blob, radius)) in faces.iter().enumerate() {
 		media::thumb(cx, &thumb_key(node.id(), i), face, blob, radius);
@@ -64,7 +61,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Lets go of the node's pictures.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &Mounted) {
+pub fn unmount(ui: &mut Document, st: &mut State, id: Option<&str>, m: &Mounted) {
 	let (Some(drawn), Some(id)) = (m.get::<Drawn>(), id) else {
 		return;
 	};
@@ -104,7 +101,7 @@ fn size(s: Option<&str>) -> &'static str {
 }
 
 /// Sets `class` on `el`, removing the other classes of `all`.
-fn one_of<A: 'static>(ui: &mut Ui<A>, el: NodeId, all: &[&str], class: &str) {
+fn one_of(ui: &mut Document, el: NodeId, all: &[&str], class: &str) {
 	for c in all {
 		ui.toggle_class(el, c, *c == class);
 	}
@@ -112,7 +109,7 @@ fn one_of<A: 'static>(ui: &mut Ui<A>, el: NodeId, all: &[&str], class: &str) {
 
 /// Draws avatar `p` into `el` (an `.sf-avatar` or a stack's `.av`) and
 /// returns its face.
-fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>, size: &str) -> NodeId {
+fn draw(ui: &mut Document, el: NodeId, p: Props<'_>, size: &str) -> NodeId {
 	let square = p.str("variant") == Some("square");
 	one_of(ui, el, &["circle", "square"], if square { "square" } else { "circle" });
 	one_of(ui, el, &["s-xs", "s-sm", "s-md", "s-lg"], size);
@@ -130,7 +127,12 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>, size: &str) -> Nod
 			ui.set_attr(el, "title", name.to_owned());
 		},
 	}
-	let face = stencil_kit::Avatar::face(ui, el, "av-face");
+	let tone = p.str("status").filter(|t| crate::tokens::TONES.contains(t));
+	let parts = std::iter::once((Tag::Span, "av-face")).chain(tone.map(|_| (Tag::Span, "av-dot")));
+	let mut slots = view::slots(ui, el, parts);
+	let (face, _) = slots.next().expect("avatar face");
+	ui.set_attr(face, "aria-hidden", "true");
+	ui.set_style(face, stencil_ui::InlineStyle::new());
 	let blank = text.trim().is_empty() && icon.is_none();
 	ui.toggle_class(el, "blank", blank);
 	ui.toggle_class(el, "logo", icon.is_some() && !square);
@@ -142,33 +144,28 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>, size: &str) -> Nod
 		ui.style(face).var("--av-h", stencil_kit::avatar_hue(seed));
 		match icon {
 			Some(icon) => {
-				chips::append_icon(ui, face, icon);
+				chips::set_icon(ui, face, Some(icon));
 			},
 			None => {
-				ui.append_text(face, &picker::mark_initials(text));
+				ui.set_text(face, &picker::mark_initials(text));
 			},
 		}
 	} else {
 		picker::fill_mark(ui, face, text, seed, icon);
 		ui.remove_class(face, "logo");
 	}
-	if let Some(tone) = p.str("status").filter(|t| crate::tokens::TONES.contains(t)) {
-		let dot = ui.create(Tag::Span);
-		ui.add_class(dot, "av-dot");
+	if let Some((dot, _)) = slots.next()
+		&& let Some(tone) = tone
+	{
 		ui.set_attr(dot, "data-tone", tone.to_owned());
 		ui.set_attr(dot, "aria-hidden", "true");
-		ui.append(el, dot);
 	}
 	face
 }
 
 /// Draws an `avatars` stack into `el`; returns the shown faces with their
 /// blobs and radii.
-fn stack<'p, A: 'static>(
-	ui: &mut Ui<A>,
-	el: NodeId,
-	p: Props<'p>,
-) -> Vec<(NodeId, Option<&'p str>, f32)> {
+fn stack<'p>(ui: &mut Document, el: NodeId, p: Props<'p>) -> Vec<(NodeId, Option<&'p str>, f32)> {
 	let size = size(p.str("size"));
 	one_of(ui, el, &["s-xs", "s-sm", "s-md", "s-lg"], size);
 	ui.set_attr(el, "role", "group");
@@ -202,23 +199,37 @@ fn stack<'p, A: 'static>(
 		Some(l) => ui.set_attr(el, "aria-label", l.to_owned()),
 		None => ui.set_attr(el, "aria-label", names.join(", ")),
 	}
-	let row = ui.create(Tag::Div);
-	ui.add_class(row, "av-stack");
-	ui.append(el, row);
+	let parts =
+		std::iter::once((Tag::Div, "av-stack")).chain(label.map(|_| (Tag::Span, "av-label")));
+	let mut slots = view::slots(ui, el, parts);
+	let (row, _) = slots.next().expect("avatar stack");
 	let mut faces = Vec::with_capacity(shown);
-	for &item in &items[..shown] {
+	let people = items[..shown].iter().map(|&item| {
+		let id = item
+			.str("id")
+			.or_else(|| item.str("seed"))
+			.or_else(|| item.str("text"))
+			.unwrap_or_default();
+		(Some(id.to_owned()), Some(item))
+	});
+	let entries = people.chain((shown < items.len()).then_some((None, None)));
+	let avatars = view::keyed_rows(ui, row, entries, |ui, item| {
 		let av = ui.create(Tag::Span);
 		ui.add_class(av, "av");
-		ui.set_attr(av, "role", "img");
-		ui.append(row, av);
-		faces.push((draw(ui, av, item, size), item.str("blob"), radius(item, size)));
-	}
-	if shown < items.len() {
+		if item.is_some() {
+			ui.set_attr(av, "role", "img");
+		} else {
+			ui.add_class(av, "more");
+		}
+		av
+	});
+	for (more, item) in avatars {
+		if let Some(item) = item {
+			faces.push((draw(ui, more, item, size), item.str("blob"), radius(item, size)));
+			continue;
+		}
 		let rest = &items[shown..];
-		let more = ui.create(Tag::Span);
-		ui.add_class(more, "av");
-		ui.add_class(more, "more");
-		ui.add_class(more, size);
+		one_of(ui, more, &["s-xs", "s-sm", "s-md", "s-lg"], size);
 		let names: Vec<&str> = rest
 			.iter()
 			.filter_map(|i| {
@@ -239,19 +250,18 @@ fn stack<'p, A: 'static>(
 			"aria-label",
 			format!("{} more: {}", rest.len(), title.replace('\n', ", ")),
 		);
-		let face = ui.create(Tag::Span);
-		ui.add_class(face, "av-face");
-		ui.set_attr(face, "aria-hidden", "true");
-		ui.append_text(face, &format!("+{}", rest.len()));
-		ui.append(more, face);
-		ui.append(row, more);
+		let face = ui
+			.children(more)
+			.first()
+			.copied()
+			.unwrap_or_else(|| stencil_kit::Avatar::face(ui, more, "av-face"));
+		ui.set_text(face, &format!("+{}", rest.len()));
 	}
-	if let Some(l) = label {
-		let t = ui.create(Tag::Span);
-		ui.add_class(t, "av-label");
+	if let Some(l) = label
+		&& let Some((t, _)) = slots.next()
+	{
 		ui.set_attr(t, "aria-hidden", "true");
-		ui.append_text(t, l);
-		ui.append(el, t);
+		ui.set_text(t, l);
 	}
 	faces
 }

@@ -3,7 +3,10 @@
    ⇧-drag span), the line and point combos, and the column list (type chip,
    X radio, Y1/Y2 boxes with their colors). */
 
-.sq-plot .sq-empty.off {
+@layer defaults;
+
+@scope (.sq-plot) {
+	:scope .sq-empty.off {
 	display: none;
 }
 .sq-pl {
@@ -390,7 +393,8 @@
 			inset 0 0 0 1px rgba(0, 0, 0, 0.14),
 			0 0 0 3px var(--l2);
 	}
-	.sq-pl-y.on & {
-		display: block;
+		.sq-pl-y.on & {
+			display: block;
+		}
 	}
 }

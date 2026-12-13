@@ -14,7 +14,7 @@
 use stencil_git::repo::{Selection, Travel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
+	Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, SwipeKind,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -49,27 +49,56 @@ struct Swipe {
 	moved:  bool,
 }
 
+/// Synchronous travel readiness and claim state stored on a git block root.
+#[derive(Clone, Copy, Debug, Default)]
+struct SwipeGate {
+	back:    bool,
+	forward: bool,
+	claimed: bool,
+}
+
 /// Mounts git block `id`'s edge chevron and listens for swipes over the
 /// block and for the end of its regions' swipe motion.
 pub fn mount(app: &mut Tern, id: u64) {
 	let Some(root) = view(app, id).map(|v| v.regions.root) else {
 		return;
 	};
-	let ui = &mut app.ui;
-	let r = ui!(ui, root =>
+	let edge = ui!(retain &mut app.ui, root =>
 		<div class="gb-swipe" aria-hidden="true">
 			<span class="gb-swipe-b"><i:back/></span>
 			<span class="gb-swipe-f"><i:chev-r/></span>
 		</div>
 	);
-	ui.on(root, EventKind::Swipe, move |app: &mut Tern, ev: &mut Event| swipe(app, id, ev));
-	let settled = move |app: &mut Tern, ev: &mut Event| settled(app, id, ev);
-	ui.on(root, EventKind::TransitionEnd, settled);
-	ui.on(root, EventKind::TransitionCancel, settled);
+	let ui = &mut app.ui;
+	ui.set_state(root, SwipeGate::default());
+	ui.on(root, EventKind::Swipe, move |doc, ev| swipe_event(doc, root, id, ev));
+	let settled_ev = move |doc: &mut Document, ev: &mut Event| {
+		let target = ev.target;
+		let prop = ev.property;
+		crate::view::defer(doc, move |app| settled(app, id, target, prop));
+	};
+	ui.on(root, EventKind::TransitionEnd, settled_ev);
+	ui.on(root, EventKind::TransitionCancel, settled_ev);
 	ui.on(root, EventKind::AnimationEnd, arrived);
 	ui.on(root, EventKind::AnimationCancel, arrived);
 	if let Some(view) = view_mut(app, id) {
-		view.travel.edge = r.root;
+		view.travel.edge = edge;
+	}
+}
+
+/// Updates the synchronous swipe availability cached on git block `id`'s root.
+pub fn sync(app: &mut Tern, id: u64) {
+	let Some(root) = block_root(app, id) else {
+		return;
+	};
+	let back = can(app, id, Travel::Back);
+	let forward = can(app, id, Travel::Forward);
+	if let Some(gate) = app.ui.state_mut::<SwipeGate>(root) {
+		gate.back = back;
+		gate.forward = forward;
+	} else {
+		app.ui
+			.set_state(root, SwipeGate { back, forward, claimed: false });
 	}
 }
 
@@ -114,12 +143,12 @@ pub fn go(app: &mut Tern, id: u64, way: Travel) -> bool {
 }
 
 /// Git block `id`'s two-finger swipe listener.
-fn swipe(app: &mut Tern, id: u64, ev: &mut Event) {
+fn swipe_event(doc: &mut Document, root: NodeId, id: u64, ev: &mut Event) {
 	if ev.swipe_kind != SwipeKind::Scroll {
 		return;
 	}
 	let _span = tracing::trace_span!("git_swipe", id).entered();
-	let claimed = state(app, id).swipe.is_some();
+	let mut gate = doc.state::<SwipeGate>(root).copied().unwrap_or_default();
 	match ev.phase {
 		ScrollPhase::Began => {
 			let way = match ev.swipe {
@@ -127,28 +156,47 @@ fn swipe(app: &mut Tern, id: u64, ev: &mut Event) {
 				Some(SwipeDirection::Left) => Travel::Forward,
 				_ => return,
 			};
-			if !can(app, id, way) {
+			let allowed = match way {
+				Travel::Back => gate.back,
+				Travel::Forward => gate.forward,
+			};
+			if !allowed {
 				return;
 			}
+			gate.claimed = true;
+			doc.set_state(root, gate);
 			ev.prevent();
-			begin(app, id, way);
+			crate::view::defer(doc, move |app| {
+				if can(app, id, way) {
+					begin(app, id, way);
+				} else if let Some(root) = block_root(app, id)
+					&& let Some(g) = app.ui.state_mut::<SwipeGate>(root)
+				{
+					g.claimed = false;
+				}
+			});
 		},
 		ScrollPhase::Changed => {
-			if claimed {
+			if gate.claimed {
+				let progress = ev.progress;
 				ev.prevent();
-				follow(app, id, ev.progress);
+				crate::view::defer(doc, move |app| follow(app, id, progress));
 			}
 		},
 		ScrollPhase::Ended => {
-			if claimed {
+			if gate.claimed {
+				gate.claimed = false;
+				doc.set_state(root, gate);
 				ev.prevent();
-				commit(app, id);
+				crate::view::defer(doc, move |app| commit(app, id));
 			}
 		},
 		ScrollPhase::Canceled => {
-			if claimed {
+			if gate.claimed {
+				gate.claimed = false;
+				doc.set_state(root, gate);
 				ev.prevent();
-				cancel(app, id);
+				crate::view::defer(doc, move |app| cancel(app, id));
 			}
 		},
 		ScrollPhase::None => {},
@@ -236,7 +284,7 @@ fn commit(app: &mut Tern, id: u64) {
 		return;
 	};
 	let sign = if s.way == Travel::Back { 1.0 } else { -1.0 };
-	let w = app.ui.rect(node).w.max(FOLLOW_PX);
+	let w = app.ui.rect_now(node).raw().w.max(FOLLOW_PX);
 	let ui = &mut app.ui;
 	ui.remove_class(node, "gb-swiping");
 	ui.add_class(node, "gb-swipe-go");
@@ -272,9 +320,8 @@ fn cancel(app: &mut Tern, id: u64) {
 /// (`.gb-swipe-back`) drops the spring (and the block's `.gb-swiping`
 /// unless a swipe is claimed again). A swipe begun meanwhile cleared both
 /// classes first.
-fn settled(app: &mut Tern, id: u64, ev: &Event) {
-	let node = ev.target;
-	match ev.property {
+fn settled(app: &mut Tern, id: u64, node: NodeId, property: Option<P>) {
+	match property {
 		Some(P::Opacity) if app.ui.has_class(node, "gb-swipe-go") => {
 			if let Some(s) = take_swipe(app, id) {
 				settle(app, id, s);
@@ -339,10 +386,10 @@ fn arrive(app: &mut Tern, id: u64, way: Travel) {
 /// A git block's listener for its animations' ends and cancels: an
 /// arrival that ran its course or was cut short (its region hid) drops its
 /// class, so it does not play again on the next reveal.
-fn arrived(app: &mut Tern, ev: &mut Event) {
+fn arrived(doc: &mut Document, ev: &mut Event) {
 	for (class, keyframes) in ARRIVALS {
 		if ev.animation.as_deref() == Some(keyframes) {
-			app.ui.remove_class(ev.target, class);
+			doc.remove_class(ev.target, class);
 		}
 	}
 }

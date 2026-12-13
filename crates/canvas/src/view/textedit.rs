@@ -13,9 +13,9 @@ use std::fmt::Write as _;
 
 use stencil_math::DVec2;
 use stencil_text::FontSystem;
-use stencil_ui::{EventKind, Key, NodeId, Ui};
+use stencil_ui::{Document, EventKind, Key, NodeId};
 
-use super::{CanvasHost, Inner, Measurer, inner_of, settle};
+use super::{Inner, Measurer, inner_of, settle};
 use crate::{
 	editor::{Editing, Side},
 	model::{Align, Color, Look, VAlign},
@@ -24,16 +24,16 @@ use crate::{
 };
 
 /// Wires the textarea's handlers.
-pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, area: NodeId, key: u64) {
-	ui.on(area, EventKind::Input, move |app: &mut A, _| {
-		let Some(inner) = inner_of(app, key) else {
+pub(super) fn wire(doc: &mut Document, area: NodeId, cv_root: NodeId) {
+	doc.on_event(area, EventKind::Input, move |doc, _| {
+		let Some(inner) = inner_of(doc, cv_root) else {
 			return;
 		};
-		retype(app.ui(), &inner);
-		settle(app, &inner, false);
+		retype(doc, &inner);
+		settle(doc, &inner, false);
 	});
-	ui.on(area, EventKind::KeyDown, move |app: &mut A, ev| {
-		let Some(inner) = inner_of(app, key) else {
+	doc.on_event(area, EventKind::KeyDown, move |doc, ev| {
+		let Some(inner) = inner_of(doc, cv_root) else {
 			return;
 		};
 		// ⌘, or a PC's Ctrl: hosts report both as `primary`.
@@ -57,8 +57,8 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, area: NodeId, key: u64) {
 		{
 			ev.stop();
 			ev.prevent();
-			beside(app.ui(), &inner, side);
-			settle(app, &inner, true);
+			beside(doc, &inner, side);
+			settle(doc, &inner, true);
 			return;
 		}
 		let ends = match ev.key {
@@ -70,67 +70,67 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, area: NodeId, key: u64) {
 		// Other keys are the field's, never the canvas's.
 		if ends {
 			ev.prevent();
-			commit(app.ui(), &inner);
-			settle(app, &inner, true);
+			commit(doc, &inner);
+			settle(doc, &inner, true);
 		}
 	});
-	ui.on(area, EventKind::Blur, move |app: &mut A, _| {
-		let Some(inner) = inner_of(app, key) else {
+	doc.on_event(area, EventKind::Blur, move |doc, _| {
+		let Some(inner) = inner_of(doc, cv_root) else {
 			return;
 		};
 		if inner.state.borrow().edit.is_some() {
-			commit(app.ui(), &inner);
-			settle(app, &inner, true);
+			commit(doc, &inner);
+			settle(doc, &inner, true);
 		}
 	});
 }
 
 /// Ends an open edit with the textarea's text.
-pub(super) fn commit<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
-	let text = ui.input_value(inner.text).to_owned();
+pub(super) fn commit(doc: &mut Document, inner: &Inner) {
+	let text = doc.input_value(inner.text).to_owned();
 	{
 		let mut st = inner.state.borrow_mut();
 		if st.edit.take().is_none() {
 			return;
 		}
-		st.editor.commit_edit(&text, &mut Measurer(&mut ui.fonts));
+		st.editor.commit_edit(&text, &mut Measurer(&mut doc.fonts));
 	}
-	close(ui, inner);
+	close(doc, inner);
 }
 
 /// Ends a note's edit with the textarea's text and edits the note on
 /// `side` of it ([`crate::editor::Editor::edit_beside`]); [`sync`] then
 /// moves the textarea there.
-fn beside<A: 'static>(ui: &mut Ui<A>, inner: &Inner, side: Side) {
-	let text = ui.input_value(inner.text).to_owned();
+fn beside(doc: &mut Document, inner: &Inner, side: Side) {
+	let text = doc.input_value(inner.text).to_owned();
 	let mut st = inner.state.borrow_mut();
 	if st.edit.is_some() {
 		st.editor
-			.edit_beside(&text, side, &mut Measurer(&mut ui.fonts));
+			.edit_beside(&text, side, &mut Measurer(&mut doc.fonts));
 	}
 }
 
 /// Shows the textarea's text in the edited shape as typed.
-pub(super) fn retype<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
-	let text = ui.input_value(inner.text).to_owned();
+pub(super) fn retype(doc: &mut Document, inner: &Inner) {
+	let text = doc.input_value(inner.text).to_owned();
 	let mut st = inner.state.borrow_mut();
 	if st.edit.is_some() {
-		st.editor.edit_text(&text, &mut Measurer(&mut ui.fonts));
+		st.editor.edit_text(&text, &mut Measurer(&mut doc.fonts));
 	}
 }
 
 /// Hides the textarea, handing the keys back to the surface when it had
 /// them.
-fn close<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
-	if ui.focused() == Some(inner.text) {
-		ui.focus(inner.surface);
+fn close(doc: &mut Document, inner: &Inner) {
+	if doc.focused() == Some(inner.text) {
+		doc.focus(inner.surface);
 	}
-	ui.set_attr(inner.text, "hidden", true);
-	ui.set_input_value(inner.text, "");
+	doc.set_attr(inner.text, "hidden", true);
+	doc.set_input_value(inner.text, "");
 }
 
 /// Opens, moves or closes the textarea to match the editor.
-pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+pub(super) fn sync(doc: &mut Document, inner: &Inner) {
 	let (editing, open) = {
 		let st = inner.state.borrow();
 		(st.editor.editing().map(|e| (e.id, e.text.clone())), st.edit)
@@ -138,36 +138,36 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	match (editing, open) {
 		(Some((id, text)), open) if open != Some(id) => {
 			inner.state.borrow_mut().edit = Some(id);
-			ui.set_input_value(inner.text, &text);
-			ui.set_attr(inner.text, "hidden", false);
-			place(ui, inner);
-			ui.focus(inner.text);
-			ui.select_input(inner.text);
+			doc.set_input_value(inner.text, &text);
+			doc.set_attr(inner.text, "hidden", false);
+			place(doc, inner);
+			doc.focus(inner.text);
+			doc.select_input(inner.text);
 		},
-		(Some(_), _) => place(ui, inner),
+		(Some(_), _) => place(doc, inner),
 		(None, Some(_)) => {
 			inner.state.borrow_mut().edit = None;
-			close(ui, inner);
+			close(doc, inner);
 		},
 		(None, None) => {},
 	}
 }
 
 /// Lays the textarea over the edited text for its current content.
-fn place<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
-	let value = ui.input_value(inner.text).to_owned();
+fn place(doc: &mut Document, inner: &Inner) {
+	let value = doc.input_value(inner.text).to_owned();
 	let css = {
 		let st = inner.state.borrow();
 		let Some(editing) = st.editor.editing() else {
 			return;
 		};
 		let camera = st.editor.camera();
-		let zoom = f64::from(ui.current_zoom(inner.root)).max(1e-6);
-		let laid = laid_out(&mut ui.fonts, editing, &value);
+		let zoom = f64::from(doc.current_zoom(inner.root)).max(1e-6);
+		let laid = laid_out(&mut doc.fonts, editing, &value);
 		let size = DVec2::new(laid.width, laid.height);
 		style(editing, camera.to_view(editing.corners[0]), camera.zoom, zoom, size, laid.size)
 	};
-	ui.set_style(inner.text, css);
+	doc.set_style(inner.text, css);
 }
 
 /// `value` laid out as the canvas draws the edited text: a shape label

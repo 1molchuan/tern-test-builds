@@ -5,6 +5,7 @@
    the view's ground (--kit-web-bg), the toolbar and the tab shown (one body with it) a step lighter, the address field
    inside the toolbar darker again. They are opaque mixes, not ink alphas, so the shown tab's fillets and the toolbar
    meet without a seam */
+@scope (.kit-web) {
 .kit-web {
 	position: relative;
 	flex: 1;
@@ -169,11 +170,6 @@
 	background-repeat: no-repeat;
 	.ico {
 		display: none;
-	}
-}
-@keyframes kitWebSpin {
-	to {
-		transform: rotate(360deg);
 	}
 }
 .kit-web-tab-t {
@@ -709,5 +705,11 @@
 	}
 	.kit-web.tabbed > & {
 		top: calc(var(--kit-web-strip-h) + var(--kit-web-bar-h) - 2px);
+	}
+}
+}
+@keyframes kitWebSpin {
+	to {
+		transform: rotate(360deg);
 	}
 }

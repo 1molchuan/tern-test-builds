@@ -27,7 +27,7 @@ pub fn takes(app: &Tern, press: &KeyPress) -> bool {
 /// Whether text is selected in pane `id`'s surfaces (the document
 /// selection, inside its grid).
 fn selects(app: &Tern, id: u64) -> bool {
-	let (Some(grid), Some(sel)) = (app.stage.grid(id), app.ui.input().selection()) else {
+	let (Some(grid), Some(sel)) = (app.stage.grid(&app.ui, id), app.ui.input().selection()) else {
 		return false;
 	};
 	sel.anchor != sel.focus
@@ -46,8 +46,13 @@ pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
 	let Some(id) = super::composer::focused_grid(app) else {
 		return false;
 	};
-	let Tern { ui, stage, .. } = app;
-	if !stage.grid_mut(id).is_some_and(|grid| grid.copy(ui, None)) {
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return false;
+	};
+	if !handle
+		.with_grid(&mut app.ui, |grid, ui| grid.copy(ui, None))
+		.unwrap_or(false)
+	{
 		return false;
 	}
 	app.ui.clear_selection();

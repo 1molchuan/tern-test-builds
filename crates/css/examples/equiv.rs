@@ -98,6 +98,9 @@ fn same_rule(a: &StyleRule, b: &StyleRule) -> bool {
 	a.selectors == b.selectors
 		&& same_declarations(&a.declarations, &b.declarations)
 		&& a.media == b.media
+		&& a.conditions == b.conditions
+		&& a.starting == b.starting
+		&& a.layer == b.layer
 }
 
 /// Equality of two `@keyframes` blocks, their declarations as
@@ -215,6 +218,7 @@ fn selector_text(selector: &Selector) -> String {
 		if i > 0 {
 			out.push_str(match combinator {
 				Combinator::Descendant => " ",
+				Combinator::Part => "::part",
 				Combinator::Child => " > ",
 				Combinator::NextSibling => " + ",
 				Combinator::SubsequentSibling => " ~ ",

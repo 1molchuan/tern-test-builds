@@ -36,7 +36,7 @@ use stencil_term::{
 	surface::part::{self, Chat},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document as UiDocument, EventKind, NodeId, Tag};
 
 use crate::{
 	clock::{self, Format},
@@ -84,7 +84,7 @@ impl Chain {
 /// its lead. Without `rescan` (only the blocks mounted changed, not what a
 /// chain reads of them) the chains found stand and only take their marks and
 /// labels again.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
+pub fn sync(cx: &mut Cx<'_>, main: &Node, rescan: bool) {
 	let mut found: Vec<(String, Chain)> = if rescan {
 		rescan_chains(cx, main)
 	} else {
@@ -111,7 +111,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
 /// The chains among `main`'s blocks, found again: the marks of the chains
 /// drawn before that no chain wants any more go, and a lead kept keeps its
 /// drawn label.
-fn rescan_chains<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) -> Vec<(String, Chain)> {
+fn rescan_chains(cx: &mut Cx<'_>, main: &Node) -> Vec<(String, Chain)> {
 	let mut found = chains(cx.doc(), main);
 	let old = std::mem::take(&mut cx.st.transcript.thoughts);
 	let leads: HashSet<&str> = found.iter().map(|(lead, _)| lead.as_str()).collect();
@@ -142,7 +142,7 @@ fn rescan_chains<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) -> Vec<(String, Chai
 				cx.ui.remove(sum);
 			}
 		}
-		let unmark = |ids: &[String], keep: &HashSet<&str>, class: &str, ui: &mut Ui<A>| {
+		let unmark = |ids: &[String], keep: &HashSet<&str>, class: &str, ui: &mut UiDocument| {
 			for id in ids.iter().filter(|id| !keep.contains(id.as_str())) {
 				if let Some(e) = el(id) {
 					ui.toggle_class(e, class, false);
@@ -172,7 +172,7 @@ pub fn lead_of<'a>(st: &'a State, id: &str) -> Option<&'a str> {
 /// Opens or folds the followers of the chain led by `lead` with it (now
 /// `collapsed`), and shows the chain's messages accordingly. A no-op for
 /// sections that lead no chain.
-pub fn follow<A: 'static>(ui: &mut Ui<A>, st: &mut State, lead: &str, collapsed: bool) {
+pub fn follow(ui: &mut UiDocument, st: &mut State, lead: &str, collapsed: bool) {
 	let Some(chain) = st.transcript.thoughts.get(lead) else {
 		return;
 	};
@@ -204,23 +204,21 @@ pub fn follow<A: 'static>(ui: &mut Ui<A>, st: &mut State, lead: &str, collapsed:
 
 /// Puts the chain's label into its lead's head (the lead may have been
 /// drawn again, or virtualized away: then it waits for the next sync).
-fn draw_sum<A: 'static>(ui: &mut Ui<A>, st: &State, lead: &str, chain: &mut Chain) {
+fn draw_sum(ui: &mut UiDocument, st: &State, lead: &str, chain: &mut Chain) {
 	let Some(title) = st.nodes.get(lead).and_then(layout::title) else {
 		chain.sum = None;
 		return;
 	};
-	let sum = if let Some(sum) = chain
-		.sum
-		.filter(|&s| ui.contains(s) && ui.parent(s) == Some(title))
-	{
-		sum
-	} else {
+	// The head shows the sum alone (the sheet hides the rest), so it leads
+	// the head's children as their projected decoration: no text of the
+	// lead's, and moved on to the lead's new head.
+	let sum = chain.sum.filter(|&s| ui.contains(s)).unwrap_or_else(|| {
 		let sum = ui.create(Tag::Span);
 		ui.add_class(sum, "sf-deco");
 		ui.add_class(sum, "sf-thought-sum");
-		ui.append(title, sum);
 		sum
-	};
+	});
+	crate::view::lead(ui, title, &[sum]);
 	ui.set_text(sum, &chain.label);
 	chain.sum = Some(sum);
 }
@@ -259,7 +257,7 @@ fn chains(doc: &Document, main: &Node) -> Vec<(String, Chain)> {
 /// Keeps only the rails after the last tool, reply text or other transcript
 /// content eligible to open automatically. Notes and reply footers don't
 /// move the conversation on.
-pub(crate) fn sync_tail<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
+pub(crate) fn sync_tail(cx: &mut Cx<'_>, main: &Node) {
 	let doc = cx.doc();
 	let mut tail = HashSet::default();
 	let mut thought = |section: &Node| {
@@ -345,7 +343,7 @@ fn close(doc: &Document, out: &mut Vec<(String, Chain)>, cur: &mut Vec<(&str, &s
 /// `button.sf-thought-copy` sits beside the head and body, so neither
 /// folding nor *Expand thoughts* hides it (`omp-transcript.css` shows it on
 /// hover). A click copies [`text`].
-pub fn copy_button<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
+pub fn copy_button(cx: &mut Cx<'_>, id: &str, el: NodeId) {
 	let ui = &mut *cx.ui;
 	let copy = ui.create(Tag::Button);
 	ui.add_class(copy, "sf-thought-copy");

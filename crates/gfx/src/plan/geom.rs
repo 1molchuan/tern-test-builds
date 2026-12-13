@@ -239,8 +239,14 @@ pub(super) fn layer_scale(
 	area: &Rect,
 	max: f32,
 ) -> f32 {
-	// A turning layer's stretch is 1 give or take rounding: taken as 1, it
-	// keeps one density and with it its cached raster.
+	let fit = (max / area.w.max(1e-3)).min(max / area.h.max(1e-3));
+	let requested = layer.raster_scale.filter(|s| s.is_finite() && *s > 0.0);
+	if let Some(density) = requested
+		&& layer.raster_hold
+	{
+		return density.min(fit);
+	}
+	// A rotating layer nominally at 1:1 keeps its parent's density.
 	let stretch = raster_stretch(transform, area);
 	let stretch = if (stretch - 1.0).abs() < 1e-4 {
 		1.0
@@ -248,12 +254,7 @@ pub(super) fn layer_scale(
 		stretch
 	};
 	let ideal = (parent * stretch).max(device / 64.0);
-	let s = layer
-		.raster_scale
-		.filter(|s| s.is_finite() && *s > 0.0)
-		.map_or(ideal, |s| if layer.raster_hold { s } else { s.max(ideal) });
-	let fit = (max / area.w.max(1e-3)).min(max / area.h.max(1e-3));
-	s.min(fit)
+	requested.unwrap_or(ideal).max(ideal).min(fit)
 }
 
 /// `m` with its translation nudged (by under half a parent texel) so the

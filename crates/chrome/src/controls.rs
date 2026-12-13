@@ -17,10 +17,12 @@
 //! headless shots have no window, so [`WindowControls::force`] shows them
 //! regardless.
 
+use std::{cell::Cell, rc::Rc};
+
 use stencil_icons::Icon;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Decorations, Host};
-use stencil_ui::{HasUi, NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, ui};
 use stencil_window::grammar::Grammar;
 
 /// Who draws the window controls (`system|lights|buttons`).
@@ -63,7 +65,7 @@ pub enum Action {
 
 /// An app drawing its own window controls: lends them to their click
 /// handlers.
-pub trait HasWindowControls: HasUi {
+pub trait HasWindowControls {
 	/// The document's window controls.
 	fn window_controls(&mut self) -> &mut WindowControls;
 }
@@ -91,103 +93,125 @@ pub struct WindowControls {
 		not(any(target_os = "macos", target_os = "linux", windows)),
 		allow(dead_code, reason = "carried out by `apply` on desktop hosts only")
 	)]
-	action:   Option<Action>,
-}
-
-/// Records `action` for the next [`WindowControls::apply`].
-fn ask<A: HasWindowControls>(app: &mut A, action: Action) {
-	app.window_controls().action = Some(action);
+	action:   Rc<Cell<Option<Action>>>,
 }
 
 impl WindowControls {
 	/// Mounts the minimize, maximize and close buttons (once) under `<body>`.
-	fn mount_buttons<A: HasWindowControls>(&mut self, ui: &mut Ui<A>) {
+	fn mount_buttons(&mut self, doc: &mut Document) {
 		if self.buttons.is_some() {
 			return;
 		}
-		let body = ui.body();
+		let body = doc.body();
 		let minimize = stencil_i18n::tr!("controls.minimize");
 		let maximize = stencil_i18n::tr!("controls.maximize");
 		let close = stencil_i18n::tr!("controls.close");
-		let r = ui!(ui, body =>
+		let (mut min_btn, mut max_btn, mut close_btn) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, body =>
 			<div class="csd-ctl" role="group" aria-label={stencil_i18n::tr!("controls.window")}>
-				<button class="icon-btn csd-min" title={minimize.clone()} aria-label={minimize}
-					on:click={|app: &mut A, _| ask(app, Action::Minimize)}><i:minus/></button>
-				<button ref=maximize class="icon-btn csd-max"
-					title={maximize.clone()} aria-label={maximize}
-					on:click={|app: &mut A, _| ask(app, Action::Maximize)}><i:expand/></button>
-				<button class="icon-btn csd-close" title={close.clone()} aria-label={close}
-					on:click={|app: &mut A, _| ask(app, Action::Close)}><i:x/></button>
+				<button ref={&mut min_btn} class="icon-btn csd-min" title={minimize.clone()} aria-label={minimize}>
+					<i:minus/>
+				</button>
+				<button ref={&mut max_btn} class="icon-btn csd-max"
+					title={maximize.clone()} aria-label={maximize}>
+					<i:expand/>
+				</button>
+				<button ref={&mut close_btn} class="icon-btn csd-close" title={close.clone()} aria-label={close}>
+					<i:x/>
+				</button>
 			</div>
 		);
-		self.buttons = Some(r.root);
-		self.maximize = Some(r.maximize);
+		let bind = |doc: &mut Document, node: NodeId, kind: Action| {
+			let action = Rc::clone(&self.action);
+			doc.on_event(node, EventKind::Click, move |_, _| action.set(Some(kind)));
+		};
+		bind(doc, min_btn, Action::Minimize);
+		bind(doc, max_btn, Action::Maximize);
+		bind(doc, close_btn, Action::Close);
+		self.buttons = Some(root);
+		self.maximize = Some(max_btn);
 	}
 
 	/// Mounts the traffic lights (once) under `<body>`.
-	fn mount_lights<A: HasWindowControls>(&mut self, ui: &mut Ui<A>) {
+	fn mount_lights(&mut self, doc: &mut Document) {
 		if self.lights.is_some() {
 			return;
 		}
-		let body = ui.body();
+		let body = doc.body();
 		let close = stencil_i18n::tr!("controls.close");
 		let minimize = stencil_i18n::tr!("controls.minimize");
 		let full_screen = stencil_i18n::tr!("controls.full_screen");
-		let r = ui!(ui, body =>
+		let (mut close_btn, mut min_btn, mut zoom_btn) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, body =>
 			<div class="csd-ctl tl-ctl" role="group" aria-label={stencil_i18n::tr!("controls.window")}>
-				<button ref=close class="tl tl-close" title={close.clone()} aria-label={close}
-					on:click={|app: &mut A, _| ask(app, Action::Close)}><i:x/></button>
-				<button class="tl tl-min" title={minimize.clone()} aria-label={minimize}
-					on:click={|app: &mut A, _| ask(app, Action::Minimize)}><i:minus/></button>
-				<button class="tl tl-zoom" title={full_screen.clone()} aria-label={full_screen}
-					on:click={|app: &mut A, ev| {
-						ask(app, if ev.mods.alt { Action::Maximize } else { Action::FullScreen });
-					}}><i:full-screen/></button>
+				<button ref={&mut close_btn} class="tl tl-close" title={close.clone()} aria-label={close}>
+					<i:x/>
+				</button>
+				<button ref={&mut min_btn} class="tl tl-min" title={minimize.clone()} aria-label={minimize}>
+					<i:minus/>
+				</button>
+				<button ref={&mut zoom_btn} class="tl tl-zoom" title={full_screen.clone()} aria-label={full_screen}>
+					<i:full-screen/>
+				</button>
 			</div>
 		);
-		self.lights = Some(r.root);
-		self.close = Some(r.close);
-		self.paint_lights(ui);
+		let close_action = Rc::clone(&self.action);
+		doc.on_event(close_btn, EventKind::Click, move |_, _| close_action.set(Some(Action::Close)));
+		let min_action = Rc::clone(&self.action);
+		doc.on_event(min_btn, EventKind::Click, move |_, _| min_action.set(Some(Action::Minimize)));
+		let zoom_action = Rc::clone(&self.action);
+		doc.on_event(zoom_btn, EventKind::Click, move |_, ev| {
+			zoom_action.set(Some(if ev.mods.alt {
+				Action::Maximize
+			} else {
+				Action::FullScreen
+			}));
+		});
+		self.lights = Some(root);
+		self.close = Some(close_btn);
+		self.paint_lights(doc);
 	}
 
 	/// Shows `controls`, unless [`WindowControls::force`]d otherwise: mounts
 	/// the app's own once and sets the root class their CSS hangs on.
 	/// Returns what shows.
-	fn show<A: HasWindowControls>(&mut self, ui: &mut Ui<A>, controls: Controls) -> Controls {
+	fn show(&mut self, doc: &mut Document, controls: Controls) -> Controls {
 		let controls = self.forced.unwrap_or(controls);
 		match controls {
 			Controls::System => {},
-			Controls::Lights => self.mount_lights(ui),
-			Controls::Buttons => self.mount_buttons(ui),
+			Controls::Lights => self.mount_lights(doc),
+			Controls::Buttons => self.mount_buttons(doc),
 		}
-		let html = ui.root();
-		ui.toggle_class(html, "csd", controls == Controls::Buttons);
-		ui.toggle_class(html, "csd-tl", controls == Controls::Lights);
+		let html = doc.root();
+		doc.toggle_class(html, "csd", controls == Controls::Buttons);
+		doc.toggle_class(html, "csd-tl", controls == Controls::Lights);
 		controls
 	}
 
 	/// Shows `controls` from now on regardless of the host (headless shots).
-	pub fn force<A: HasWindowControls>(&mut self, ui: &mut Ui<A>, controls: Controls) {
+	pub fn force(&mut self, doc: &mut Document, controls: Controls) {
 		self.forced = Some(controls);
-		self.show(ui, controls);
+		self.show(doc, controls);
 	}
 
 	/// Keeps the traffic lights in step with the window: gray while it is
 	/// in the background (`focused` false), the close light dotted while it
 	/// has unsaved changes (`edited`).
-	pub fn sync<A: 'static>(&mut self, ui: &mut Ui<A>, focused: bool, edited: bool) {
+	pub fn sync(&mut self, doc: &mut Document, focused: bool, edited: bool) {
 		self.blurred = !focused;
 		self.edited = edited;
-		self.paint_lights(ui);
+		self.paint_lights(doc);
 	}
 
 	/// Writes the last synced window state onto the traffic lights.
-	fn paint_lights<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn paint_lights(&self, doc: &mut Document) {
 		let (Some(lights), Some(close)) = (self.lights, self.close) else {
 			return;
 		};
-		ui.toggle_class(lights, "blur", self.blurred);
-		ui.toggle_class(close, "edited", self.edited);
+		doc.toggle_class(lights, "blur", self.blurred);
+		doc.toggle_class(close, "edited", self.edited);
 	}
 
 	/// Asks `host` for the system's decorations (`system`) or none, so the
@@ -207,21 +231,16 @@ impl WindowControls {
 	/// control. Returns whether close was clicked: closing is the app's
 	/// call ([`Host::close`]).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	pub fn apply<A: HasWindowControls>(
-		&mut self,
-		ui: &mut Ui<A>,
-		host: &mut Host,
-		system: bool,
-	) -> bool {
+	pub fn apply(&mut self, doc: &mut Document, host: &mut Host, system: bool) -> bool {
 		Self::request(host, system);
 		let own = host.decorations() == Decorations::Client;
-		let shown = self.show(ui, if own { Controls::OWN } else { Controls::System });
+		let shown = self.show(doc, if own { Controls::OWN } else { Controls::System });
 		#[cfg(windows)]
 		{
 			let rect = self
 				.maximize
 				.filter(|_| shown == Controls::Buttons)
-				.map(|node| ui.rect(node));
+				.map(|node| doc.rect(node).raw());
 			host.set_maximize_rect(rect);
 		}
 		#[cfg(not(windows))]

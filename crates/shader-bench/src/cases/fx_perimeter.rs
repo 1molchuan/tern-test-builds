@@ -47,7 +47,7 @@ fn radii_for(i: u32, base: f32) -> Radii {
 
 /// 20x12 grid of nested rings, varied radii, widths and stop counts.
 fn rings() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for row in 0..12u32 {
 		for col in 0..20u32 {
 			let i = row * 20 + col;
@@ -75,7 +75,7 @@ fn rings() -> Scene {
 
 /// A few window-sized thick rings.
 fn large() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for k in 0..6u32 {
 		let inset = k as f32 * 60.0;
 		let rect = Rect::new(inset, inset, 1280.0 - 2.0 * inset, 800.0 - 2.0 * inset);
@@ -87,7 +87,7 @@ fn large() -> Scene {
 
 /// Full-window fills painted with the gradient (every pixel evaluates it).
 fn fills() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	for k in 0..3u32 {
 		let rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
 		let pr = Rect::new(100.0 + k as f32 * 50.0, 80.0, 1000.0, 600.0);

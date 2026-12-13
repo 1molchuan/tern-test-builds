@@ -1,18 +1,16 @@
 /* SQLite on the phone (view/sqlite/phone_query.rs): the SQL page and its results sheet, the plot page, the schema pages, pragmas and the database sheet. */
 
 /* The phone parts are mounted on the desktop too: hidden there. */
-.sqq-head,
-.sqq-err,
-.sqq-res,
-.sqq-keys,
-.sqq-pr,
-.sqq-pl,
-.sqq-log-list,
-.sqq-et-ph {
-	display: none;
+@layer defaults;
+
+@scope (.sqq-head, .sqq-err, .sqq-res, .sqq-keys, .sqq-pr, .sqq-pl, .sqq-log-list, .sqq-et-ph) {
+	:scope {
+		display: none;
+	}
 }
 
-html.tn-phone {
+@scope (html.tn-phone) {
+	:scope {
 	/* A page header: title, meta line, at most two trailing icons. */
 	.sqq-head {
 		display: grid;
@@ -488,13 +486,13 @@ html.tn-phone {
 			padding: 0;
 			border-radius: var(--ctl-r-touch);
 		}
-		.sq-log-head .seg button {
+		.sq-log-head .seg::part(segment) {
 			height: 100%;
 			padding: 0 12px;
 			border-radius: 0;
 			font-size: 14px;
 		}
-		.sq-log-head .seg .mthumb {
+		.sq-log-head .seg::part(thumb) {
 			border-radius: 0;
 		}
 		.sq-log-head .btn.sm {
@@ -1196,6 +1194,7 @@ html.tn-phone {
 			align-items: center;
 			justify-content: center;
 		}
+	}
 	}
 }
 

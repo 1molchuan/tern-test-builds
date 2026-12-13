@@ -21,7 +21,7 @@
 //! changed computations and their users without re-deciding the order:
 //! scrolling, resizing and moving boxes changes where boxes, sticky boxes,
 //! clips and transformed spaces are, not what paints in what order, as long
-//! as no node reads differently to the order ([`Plan::holds`]).
+//! as no node reads differently to the order ([`Plan::holds_or_affected`]).
 //!
 //! When the DOM changes or a node reads differently, [`Plan::patch`] walks
 //! again only the subtrees that changed and the boxes and stacking contexts
@@ -46,7 +46,7 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_math::{Mat4, Vec2};
 
 use super::{
-	geometry::{self, BoxGeom},
+	geometry,
 	look::{self, BlendReach, Look},
 };
 use crate::{Document, Node, NodeId, gfx, layout};
@@ -79,6 +79,8 @@ pub struct Clip {
 }
 
 /// A coordinate space (the viewport, or a transformed layer's local space).
+/// `parent` is an arena index, only meaningful within its plan
+/// ([`Plan::same`] compares through the arena correspondence).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Space {
 	/// Local to viewport CSS px.
@@ -86,27 +88,144 @@ pub struct Space {
 	/// Local to the enclosing space: the transform of the layer that opens
 	/// it (identity for the viewport).
 	pub transform:   Mat4,
+	/// Element owning this raster space; the window has none.
+	owner:           Option<NodeId>,
+	parent:          u32,
 }
 
 impl Space {
 	/// The viewport (also what a new space holds until its transform is
 	/// applied).
-	const VIEWPORT: Self = Self { to_viewport: Mat4::IDENTITY, transform: Mat4::IDENTITY };
+	const VIEWPORT: Self = Self {
+		to_viewport: Mat4::IDENTITY,
+		transform:   Mat4::IDENTITY,
+		owner:       None,
+		parent:      0,
+	};
+
+	/// The grid a native surface in this space will land on, even if it
+	/// asks before the first scene has been emitted. Reuse an emitted grid
+	/// when current; otherwise resolve each enclosing space in order, as
+	/// `Emitter::raster` does (not the stretch of the final projected AABB).
+	fn density(self, doc: &Document, plan: &Plan) -> (f32, bool) {
+		let Some(owner) = self.owner else {
+			return (doc.scale, false);
+		};
+		let enclosing = plan.spaces[self.parent as usize];
+		if doc.anim.value_slots.forces_space(owner) {
+			return enclosing.density(doc, plan);
+		}
+		let last = doc
+			.paint
+			.caches
+			.raster
+			.get(&owner)
+			.filter(|r| r.screen.is_some() && r.device == doc.scale);
+		if let Some(r) = last
+			&& r.screen == Some(self.to_viewport)
+		{
+			return (r.scale, r.moving);
+		}
+		let (parent, parent_moving) = enclosing.density(doc, plan);
+		let sampled = Sampling::of(
+			parent,
+			doc.scale,
+			&self.transform,
+			&plan.border(owner).local().raw(),
+			self.to_viewport,
+			last,
+		);
+		(sampled.density, sampled.moving || parent_moving)
+	}
 }
 
 /// Where a box paints: border-box origin in `space`, active clip chain.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Geo {
 	/// Border-box top-left in `space` coordinates.
-	pub origin: Vec2,
+	pub origin:        Vec2,
+	/// Border edges on this space's snapping grid.
+	pub(super) border: geometry::SnappedBox,
 	/// Innermost clip.
-	pub clip:   u32,
+	pub clip:          u32,
 	/// Coordinate space.
-	pub space:  u32,
+	pub space:         u32,
 	/// Snapping origin in `space` (the nearest transform node's local origin,
 	/// possibly at a fractional translation): box edges and baselines round
 	/// to whole device pixels from here.
-	pub snap:   Vec2,
+	pub snap:          Vec2,
+}
+
+/// The density decision for a compositing space. Paint publishes it with
+/// the chosen texel phase; a native slot asking before paint gets the same
+/// decision from the ordered transform.
+pub(super) struct Sampling {
+	pub(super) density:     f32,
+	pub(super) ideal:       f32,
+	pub(super) moving:      bool,
+	pub(super) translation: Vec2,
+}
+
+impl Sampling {
+	pub(super) fn of(
+		parent: f32,
+		device: f32,
+		transform: &Mat4,
+		bounds: &gfx::Rect,
+		screen: Mat4,
+		previous: Option<&super::Raster>,
+	) -> Self {
+		let stretch = gfx::raster_stretch(transform, bounds);
+		let ideal = parent * stretch;
+		let translation = screen.w_axis.project().truncate();
+		let moving = previous.is_some_and(|r| r.moved(ideal, translation));
+		let density = if stretch == 1.0 {
+			parent
+		} else {
+			gfx::raster_scale(ideal, device, previous.map(|r| r.scale), !moving)
+		};
+		Self { density, ideal, moving, translation }
+	}
+}
+
+/// How a native raster in a paint item is sampled and composited.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RasterSpec {
+	pub(super) density:         f32,
+	pub(super) moving:          bool,
+	pub(super) effective_alpha: f32,
+	pub(super) visible:         bool,
+}
+
+impl RasterSpec {
+	pub(super) fn of(doc: &Document, plan: &Plan, node: NodeId, geo: Geo) -> Self {
+		use crate::css::Property as P;
+		let space = plan.spaces[geo.space as usize];
+		let (density, mut moving) = space.density(doc, plan);
+		let animating = !doc.anim.running().is_empty();
+		let effective_alpha = Self::alpha(doc, node);
+		if animating && !moving {
+			moving = doc.paint_ancestors(node).any(|id| {
+				let anim = &doc.node(id).anim;
+				!anim.is_empty()
+					&& [P::Transform, P::Translate, P::Rotate, P::Scale, P::Zoom]
+						.iter()
+						.any(|&p| anim.running_source(p).is_some())
+			});
+		}
+		let visible = effective_alpha > 0.0 && !Look::of_node(doc.node(node)).hidden();
+		Self { density, moving, effective_alpha, visible }
+	}
+
+	pub(super) fn alpha(doc: &Document, node: NodeId) -> f32 {
+		doc.paint_ancestors(node)
+			.map(|id| super::convert::opacity(&doc.node(id).style.computed))
+			.product()
+	}
+
+	pub(super) fn shows(doc: &Document, node: NodeId) -> bool {
+		!Look::of_node(doc.node(node)).hidden() && Self::alpha(doc, node) > 0.0
+	}
 }
 
 /// One paint step. Geometry is an index into [`Plan::geos`].
@@ -275,7 +394,7 @@ enum Step {
 
 /// What the order read of one walked node's own state: while every changed
 /// node reads the same, the order holds and only its geometry needs redoing
-/// ([`Plan::holds`]).
+/// ([`Plan::holds_or_affected`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Sig {
 	/// The order's part of the node's look ([`Look::order`]).
@@ -374,34 +493,37 @@ enum Deferred {
 #[derive(Clone, Copy, Debug)]
 struct Slots {
 	/// The geometry of its box ([`Plan::place`]).
-	place:     u32,
+	place:      u32,
 	/// The clip of its children ([`Plan::child_clip`]).
-	clip:      u32,
+	clip:       u32,
+	/// Clip confining an embedded document's scoped presentation roots.
+	scope_clip: u32,
 	/// Its transform, in [`Plan::transforms`].
-	transform: u32,
+	transform:  u32,
 	/// The geometry its translation folds into.
-	folded:    u32,
+	folded:     u32,
 	/// The space its transform opens.
-	space:     u32,
+	space:      u32,
 	/// Its geometry at the local origin of `space`.
-	local:     u32,
+	local:      u32,
 	/// Its `clip-path` clip.
-	basic:     u32,
+	basic:      u32,
 	/// Its geometry inside the basic clip.
-	inner:     u32,
+	inner:      u32,
 }
 
 impl Slots {
 	/// No entries yet.
 	const EMPTY: Self = Self {
-		place:     NONE,
-		clip:      NONE,
-		transform: NONE,
-		folded:    NONE,
-		space:     NONE,
-		local:     NONE,
-		basic:     NONE,
-		inner:     NONE,
+		place:      NONE,
+		clip:       NONE,
+		scope_clip: NONE,
+		transform:  NONE,
+		folded:     NONE,
+		space:      NONE,
+		local:      NONE,
+		basic:      NONE,
+		inner:      NONE,
 	};
 }
 
@@ -1002,6 +1124,8 @@ pub struct Plan {
 /// effects ([`local_effects`]).
 fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 	look.stacking()
+		|| doc.layer_root(node)
+		|| doc.owns_layers(node)
 		|| effects
 		|| slotted(doc, node)
 		|| (look.z_set()
@@ -1143,9 +1267,13 @@ impl Plan {
 		self.recs.clear();
 		self.extents.get_mut().clear();
 		// The viewport's origin (the root's base) and space.
-		self
-			.geos
-			.push(Geo { origin: Vec2::ZERO, clip: NO_CLIP, space: 0, snap: Vec2::ZERO });
+		self.geos.push(Geo {
+			origin: Vec2::ZERO,
+			border: geometry::SnappedBox::EMPTY,
+			clip:   NO_CLIP,
+			space:  0,
+			snap:   Vec2::ZERO,
+		});
 		self.spaces.push(Space::VIEWPORT);
 	}
 
@@ -1389,7 +1517,15 @@ impl Plan {
 		/// Whether space `a` of `x` corresponds to space `b` of `y`.
 		fn space(iso: &mut Iso, x: &Plan, y: &Plan, a: u32, b: u32) -> bool {
 			match link(&mut iso.spaces, a, b) {
-				(true, true) => x.spaces[a as usize] == y.spaces[b as usize],
+				(true, true) => {
+					// `parent` indexes each plan's own arena: compare the
+					// enclosing spaces they name, not the slots.
+					let (sa, sb) = (x.spaces[a as usize], y.spaces[b as usize]);
+					sa.to_viewport == sb.to_viewport
+						&& sa.transform == sb.transform
+						&& sa.owner == sb.owner
+						&& (sa.owner.is_none() || space(iso, x, y, sa.parent, sb.parent))
+				},
 				(ok, _) => ok,
 			}
 		}
@@ -1417,6 +1553,7 @@ impl Plan {
 				(true, true) => {
 					let (ga, gb) = (x.geos[a as usize], y.geos[b as usize]);
 					ga.origin == gb.origin
+						&& ga.border == gb.border
 						&& ga.snap == gb.snap
 						&& space(iso, x, y, ga.space, gb.space)
 						&& clip(iso, x, y, ga.clip, gb.clip)
@@ -1460,14 +1597,10 @@ impl Plan {
 	/// DOM is unchanged ([`Plan::same_tree`]): each changed node the order
 	/// walked still reads the same ([`Sig`]). Nodes it did not walk (inside
 	/// `display: none` or `svg` content) cannot change it while the walked
-	/// ancestor that cut them off reads the same.
-	pub fn holds(&self, doc: &Document, changed: &[NodeId]) -> bool {
-		self.holds_or_affected(doc, changed).is_ok()
-	}
-
-	/// Like [`Plan::holds`], returning the already-computed `affected` blend
-	/// ancestors on mismatch so a fallthrough [`Plan::patch_with_affected`]
-	/// does not re-run `invalidate_blends` a second time.
+	/// ancestor that cut them off reads the same. The already-computed
+	/// `affected` blend ancestors are returned on mismatch so a fallthrough
+	/// [`Plan::patch_with_affected`] does not re-run `invalidate_blends` a
+	/// second time.
 	pub(crate) fn holds_or_affected(
 		&self,
 		doc: &Document,
@@ -1475,12 +1608,16 @@ impl Plan {
 	) -> Result<(), SmallVec<[NodeId; 8]>> {
 		let affected = self.invalidate_blends(doc, changed);
 		let mut blends = self.blends.borrow_mut();
-		let ok = changed.iter().copied().chain(affected.iter().copied()).all(|node| {
-			self
-				.recs
-				.get(node)
-				.is_none_or(|rec| !doc.contains(node) || rec.sig == Sig::of(doc, node, &mut blends))
-		});
+		let ok = changed
+			.iter()
+			.copied()
+			.chain(affected.iter().copied())
+			.all(|node| {
+				self
+					.recs
+					.get(node)
+					.is_none_or(|rec| !doc.contains(node) || rec.sig == Sig::of(doc, node, &mut blends))
+			});
 		if ok { Ok(()) } else { Err(affected) }
 	}
 
@@ -1593,6 +1730,10 @@ impl Plan {
 			let output = match step {
 				Step::Place { geo, .. } | Step::Follow { geo, .. } => Some(geo),
 				Step::Transform { outcome: Outcome::Folded(geo), .. } => Some(geo),
+				Step::Transform { transform, outcome: Outcome::Space(_) } => self
+					.recs
+					.get(self.transforms[transform as usize].node)
+					.map(|r| r.slots.local),
 				_ => None,
 			};
 			let old_geo = output.map(|geo| self.geos[geo as usize]);
@@ -1734,6 +1875,7 @@ impl Plan {
 				let snap = self.geos[parent as usize].snap;
 				let g = &mut self.geos[geo as usize];
 				let origin = base + Vec2::new(l.x, l.y) + sticky - scroll;
+				g.border = geometry::SnappedBox::of(doc.node(node), origin, snap, doc.scale);
 				if g.origin != origin || g.snap != snap {
 					g.origin = origin;
 					g.snap = snap;
@@ -1749,7 +1891,23 @@ impl Plan {
 				}
 				let t = *t;
 				let m = self.matrix(&t, doc.scale);
-				self.apply(outcome, t.outer, m, t.force_space)
+				if !self.apply(t.node, outcome, t.outer, m, t.force_space) {
+					return false;
+				}
+				let geo = match outcome {
+					Outcome::Space(_) => {
+						self
+							.recs
+							.get(t.node)
+							.expect("transformed context")
+							.slots
+							.local
+					},
+					Outcome::Folded(geo) => geo,
+				};
+				let g = &mut self.geos[geo as usize];
+				g.border = geometry::SnappedBox::of(doc.node(t.node), g.origin, g.snap, doc.scale);
+				true
 			},
 			Step::Clip { node, clip, geo, axes } => {
 				let Some(shape) = clip_shape(doc, node, self.geos[geo as usize], axes) else {
@@ -1766,6 +1924,7 @@ impl Plan {
 				let g = &mut self.geos[geo as usize];
 				g.origin = from.origin;
 				g.snap = from.snap;
+				g.border = from.border;
 				true
 			},
 			Step::Untransformed { node } => {
@@ -1847,15 +2006,32 @@ impl Plan {
 		if !axes[0] && !axes[1] {
 			return g.clip;
 		}
+		self.clip_axes(doc, node, geo, &mut slots.clip, axes)
+	}
+
+	fn clip_axes(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		geo: u32,
+		slot: &mut u32,
+		axes: [bool; 2],
+	) -> u32 {
+		let g = self.geos[geo as usize];
 		let empty = Clip {
 			shape:    geometry::ResolvedClip::Rounded(gfx::Rect::default(), gfx::Radii::ZERO),
 			on_layer: false,
 			parent:   g.clip,
 			space:    g.space,
 		};
-		let clip = Self::fill(&mut self.clips, &mut self.live, &mut slots.clip, empty);
+		let clip = Self::fill(&mut self.clips, &mut self.live, slot, empty);
 		self.record(doc, Step::Clip { node, clip, geo, axes: Some(axes) });
 		clip
+	}
+
+	/// Snapped local border of the box owning a compositing layer.
+	pub(super) fn border(&self, node: NodeId) -> geometry::SnappedBox {
+		self.geos[self.by_node(node).expect("layer owns a box") as usize].border
 	}
 
 	/// The geometry descendants of `node` position against, when it has a
@@ -1884,7 +2060,7 @@ impl Plan {
 	) -> u32 {
 		let placed = layout::layout_parent(doc, node).and_then(|p| Some((p, self.by_node(p)?)));
 		let (base, scroll) = match placed {
-			Some((p, g)) => (g, (!look.fixed()).then_some(p)),
+			Some((p, g)) => (g, (!look.fixed() && !doc.has_layer_anchor(node)).then_some(p)),
 			None => (parent, None),
 		};
 		let sticky = look.sticky();
@@ -1897,7 +2073,7 @@ impl Plan {
 			let g = self.geos[slots.place as usize];
 			[g.origin, g.snap]
 		};
-		let unplaced = Geo { origin, clip, space, snap };
+		let unplaced = Geo { origin, border: geometry::SnappedBox::EMPTY, clip, space, snap };
 		let geo = self.geo_in(&mut slots.place, unplaced);
 		self.record(doc, Step::Place { node, geo, base, parent, scroll, sticky });
 		geo
@@ -1926,7 +2102,14 @@ impl Plan {
 
 	/// Stores layer transform `m` of the context with outer geometry `outer`
 	/// into `outcome`. `false` when `m` no longer fits it.
-	fn apply(&mut self, outcome: Outcome, outer: u32, m: Mat4, force_space: bool) -> bool {
+	fn apply(
+		&mut self,
+		node: NodeId,
+		outcome: Outcome,
+		outer: u32,
+		m: Mat4,
+		force_space: bool,
+	) -> bool {
 		match (outcome, geometry::as_translation(&m)) {
 			(Outcome::Folded(geo), Some(t)) if !force_space => {
 				let g = &mut self.geos[geo as usize];
@@ -1936,7 +2119,8 @@ impl Plan {
 			(Outcome::Space(space), translation) if force_space || translation.is_none() => {
 				let outer = self.geos[outer as usize].space;
 				let to_viewport = self.spaces[outer as usize].to_viewport * m;
-				self.spaces[space as usize] = Space { to_viewport, transform: m };
+				self.spaces[space as usize] =
+					Space { to_viewport, transform: m, owner: Some(node), parent: outer };
 			},
 			_ => return false,
 		}
@@ -2168,7 +2352,42 @@ impl Plan {
 		let geo = self.place(doc, root, &look, 0, NO_CLIP, &mut rec.slots);
 		self.recs.insert(root, rec);
 		self.context(doc, root, geo, reuse);
+		// The viewport's top layers are separate roots, not children of the
+		// CSS root's span (including when that span is a retained layer).
+		self.presented(doc, None, 0, NO_CLIP);
 		self.index_steps(doc);
+	}
+
+	fn presented(&mut self, doc: &Document, owner: Option<NodeId>, parent: u32, clip: u32) {
+		for entry in &doc.layers.entries {
+			if entry.owner != owner {
+				continue;
+			}
+			let root = entry.root;
+			let n = doc.node(root);
+			if !n.layout.has_box
+				|| !doc.is_attached(root)
+				|| doc
+					.ancestors(root)
+					.any(|p| Look::of_node(doc.node(p)).none())
+			{
+				continue;
+			}
+			let look = Look::of_node(n);
+			if look.none() {
+				continue;
+			}
+			let sig = Sig::new(doc, root, n, look, self.blends.get_mut());
+			let mut r = self
+				.recs
+				.get(root)
+				.copied()
+				.unwrap_or_else(|| Rec::new(sig));
+			r.sig = sig;
+			let outer = self.place(doc, root, &look, parent, clip, &mut r.slots);
+			self.recs.insert(root, r);
+			self.context(doc, root, outer, false);
+		}
 	}
 
 	/// Emits stacking context `node` whose untransformed geometry is `outer`,
@@ -2233,12 +2452,14 @@ impl Plan {
 			None
 		};
 		if let Some(local) = local {
-			let persp = layout::layout_parent(doc, node).and_then(|parent| {
-				let pg = self.by_node(parent)?;
-				let pn = doc.node(parent);
-				geometry::perspective(&pn.style.computed, pn.layout.width, pn.layout.height)
-					.map(|p| (parent, pg, p))
-			});
+			let persp = layout::layout_parent(doc, node)
+				.filter(|_| !doc.layer_root(node))
+				.and_then(|parent| {
+					let pg = self.by_node(parent)?;
+					let pn = doc.node(parent);
+					geometry::perspective(&pn.style.computed, pn.layout.width, pn.layout.height)
+						.map(|p| (parent, pg, p))
+				});
 			let t = Transform { node, outer, local, force_space, persp };
 			let slot = &mut rec.slots.transform;
 			let transform = Self::fill(&mut self.transforms, &mut self.live, slot, t);
@@ -2257,7 +2478,11 @@ impl Plan {
 				Outcome::Space(s)
 			};
 			self.steps.push(Step::Transform { transform, outcome });
-			self.apply(outcome, outer, m, force_space);
+			self.apply(node, outcome, outer, m, force_space);
+			if let Outcome::Folded(geo) = outcome {
+				let g = &mut self.geos[geo as usize];
+				g.border = geometry::SnappedBox::of(n, g.origin, g.snap, doc.scale);
+			}
 		}
 		let fold = space.is_none() && folds(doc, node, n, &look);
 		let layered = space.is_some()
@@ -2268,7 +2493,8 @@ impl Plan {
 		}
 		if let Some(space) = space {
 			let clip = self.geos[geo as usize].clip;
-			let at_origin = Geo { origin: Vec2::ZERO, clip, space, snap: Vec2::ZERO };
+			let border = geometry::SnappedBox::of(n, Vec2::ZERO, Vec2::ZERO, doc.scale);
+			let at_origin = Geo { origin: Vec2::ZERO, border, clip, space, snap: Vec2::ZERO };
 			geo = self.geo_in(&mut rec.slots.local, at_origin);
 		}
 		let g = self.geos[geo as usize];
@@ -2306,6 +2532,10 @@ impl Plan {
 		self.emit(doc, &mut lists.zero);
 		self.emit(doc, &mut lists.pos);
 		self.lists.push(lists);
+		if doc.owns_layers(node) {
+			let scoped = self.clip_axes(doc, node, geo, &mut rec.slots.scope_clip, [true, true]);
+			self.presented(doc, Some(node), geo, scoped);
+		}
 		if self.over(node, n, &look) {
 			self.items.push(Item::Over { node, geo });
 		}
@@ -2417,6 +2647,9 @@ impl Plan {
 		target: Target,
 		base: Base,
 	) {
+		if doc.layer_root(node) {
+			return;
+		}
 		let mark = self.mark_of(node);
 		// An unmarked box in a reused part reads as it did ([`Plan::patch`]
 		// marks every node that reads differently) and its walk parent,
@@ -2613,7 +2846,7 @@ fn clip_shape(
 	geo: Geo,
 	axes: Option<[bool; 2]>,
 ) -> Option<geometry::ResolvedClip> {
-	let b = BoxGeom::of(doc, node, geo.origin, geo.snap, doc.scale);
+	let b = geo.border.geometry(doc, node);
 	if let Some(axes) = axes {
 		let (rect, radii) = b.overflow_clip(axes);
 		Some(geometry::ResolvedClip::Rounded(rect, radii))
@@ -2853,7 +3086,7 @@ mod tests {
 		}
 		doc.update(0.0);
 		let (initial, _) = cached(&doc);
-		assert_eq!(doc.rect(sticky).y, 150.0);
+		assert_eq!(doc.rect(sticky).raw().y, 150.0);
 
 		// Neither Look's clip nor scroll bits changes here. Sticky must
 		// switch from the inner hidden scrollport to the outer auto one.
@@ -2862,14 +3095,14 @@ mod tests {
 		let (switched, _) = cached(&doc);
 		assert_eq!(switched[0], initial[0], "changing scrollport does not rebuild");
 		assert!(switched[1] > initial[1], "scrollport identity invalidates dependencies");
-		assert_eq!(doc.rect(sticky).y, 80.0);
+		assert_eq!(doc.rect(sticky).raw().y, 80.0);
 		assert_eq!(crate::paint::hit_test(&doc, 10.0, 85.0), Some(sticky));
 
 		// The origins of both ancestors stay put; only the new scrollport's
 		// height changes, so geometry propagation alone cannot notify sticky.
 		doc.style(outer).set(P::Height, 120.0);
 		doc.update(2.0);
-		assert_eq!(doc.rect(sticky).y, 100.0);
+		assert_eq!(doc.rect(sticky).raw().y, 100.0);
 		assert_ne!(crate::paint::hit_test(&doc, 10.0, 85.0), Some(sticky));
 		assert_eq!(crate::paint::hit_test(&doc, 10.0, 105.0), Some(sticky));
 		assert_eq!(cached(&doc).0, switched, "resize reuses the patched order");

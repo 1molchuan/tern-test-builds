@@ -897,7 +897,7 @@ mod tests {
 				version: 1,
 				size:    region.size(),
 				origin:  Vec2::ZERO,
-				scene:   crate::Scene::new(),
+				scene:   crate::Scene::new(stencil_color::Rgba8::TRANSPARENT),
 			});
 			Arc::new(FilterGraph::new(
 				region,
@@ -915,7 +915,7 @@ mod tests {
 		use crate::damage::hash_of;
 		assert_eq!(hash_of(first.as_ref()), hash_of(next.as_ref()));
 		assert_ne!(hash_of(first.as_ref()), hash_of(graph(ImageId(1), ImageId(3)).as_ref()));
-		let mut scene = crate::Scene::new();
+		let mut scene = crate::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut layer = crate::Layer::new(region);
 		layer.filters.push(crate::Filter::Graph(first));
 		scene.push_layer(layer);

@@ -3,10 +3,17 @@
 //! (`rowspan` is ignored: every cell takes one row), with `border-collapse`
 //! (no spacing between cells) and the separated model (2px `border-spacing`,
 //! Chrome's default).
+//!
+//! Column widths follow css-tables-3 as Blink implements it, percentages
+//! aside (a percentage `width` leaves a cell auto): a cell contributes its
+//! content's min- and max-content widths, a fixed `width` making its column
+//! constrained at that width; the table's width goes first to constrained
+//! columns, then to auto ones. Chrome's measurements of these rules are the
+//! fixture `tests/fixtures/chrome/table-intrinsic.html`.
 
 use stencil_layout::{
-	AvailableSpace, Baselines, Bfc, Layout, LayoutInput, LayoutOutput, LayoutTree, Point, Rect,
-	RequestedAxis, RunMode, Size,
+	AbsoluteAxis, AvailableSpace, Baselines, Bfc, Layout, LayoutInput, LayoutOutput, LayoutTree,
+	Line, Point, Rect, RequestedAxis, RunMode, Size, SizingMode,
 };
 
 use super::{
@@ -16,7 +23,7 @@ use super::{
 };
 use crate::{
 	Atom, AttrValue, NodeId, Tag,
-	css::{Keyword as K, Property as P},
+	css::{Keyword as K, Length, Property as P, Value},
 	gfx, style, text,
 };
 
@@ -121,15 +128,94 @@ fn span(tree: &Tree<'_>, cell: NodeId, name: Option<Atom>) -> Option<u32> {
 	}
 }
 
-/// The part of a spanning cell's extra width that a spanned column with
-/// max-content width `weight` takes: its share of the `n` spanned columns'
-/// max-content widths summing to `total`, or an equal share when that is
-/// zero.
-const fn share(weight: f32, total: f32, n: usize) -> f32 {
-	if total > 0.0 {
-		weight / total
-	} else {
-		1.0 / n as f32
+/// A column's width constraints: its cells' border boxes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Column {
+	/// Min-content width: narrower, a cell overflows.
+	min:         f32,
+	/// Max-content width, or its cells' fixed `width`.
+	max:         f32,
+	/// Whether a cell of it has a fixed `width`, which it keeps before auto
+	/// columns grow and gives way beyond only once every auto column is at
+	/// its max-content width.
+	constrained: bool,
+}
+
+/// Cell `cell`'s contribution to its columns, from its content (its own
+/// `width` aside) and its sizing properties (css-tables-3 §4.1): min-content
+/// raised by a fixed `min-width`; max-content capped by a fixed `max-width`,
+/// or its fixed `width` (then `constrained`); both at least the min.
+fn cell_column(tree: &mut Tree<'_>, cell: NodeId) -> Column {
+	let mut content = |space| {
+		tree.measure_child_size(
+			tid(cell),
+			Size::NONE,
+			Size::NONE,
+			Size { width: space, height: AvailableSpace::MaxContent },
+			SizingMode::ContentSize,
+			AbsoluteAxis::Horizontal,
+			Line::FALSE,
+		)
+	};
+	let min_content = content(AvailableSpace::MinContent);
+	let max_content = content(AvailableSpace::MaxContent).max(min_content);
+	let cs = computed(tree.doc, cell);
+	let inset = edges(&cs, BORDER, 0.0).horizontal() + edges(&cs, PADDING, 0.0).horizontal();
+	let border_box = cs.is(P::BoxSizing, K::BorderBox);
+	// A percentage resolves against the table, unknown while it is sized.
+	let fixed = |p| {
+		if matches!(cs.get(p), Value::Length(Length::Percent(_) | Length::Calc(_))) {
+			return None;
+		}
+		cs.px_opt(p, 0.0)
+			.map(|w| if border_box { w.max(inset) } else { w + inset })
+	};
+	let min = min_content.max(fixed(P::MinWidth).unwrap_or(0.0));
+	match fixed(P::Width) {
+		Some(width) => Column { min, max: width.max(min), constrained: true },
+		None => Column {
+			min,
+			max: max_content
+				.min(fixed(P::MaxWidth).unwrap_or(f32::INFINITY))
+				.max(min),
+			constrained: false,
+		},
+	}
+}
+
+/// Weights sharing width beyond every column's max-content width: the auto
+/// columns' max-content widths, else the constrained ones', else equal.
+fn excess_weights(columns: &[Column]) -> Vec<f32> {
+	let by = |constrained: bool| -> Vec<f32> {
+		columns
+			.iter()
+			.map(|c| {
+				if c.constrained == constrained {
+					c.max
+				} else {
+					0.0
+				}
+			})
+			.collect()
+	};
+	let auto = by(false);
+	if auto.iter().sum::<f32>() > 0.0 {
+		return auto;
+	}
+	let fixed = by(true);
+	if fixed.iter().sum::<f32>() > 0.0 {
+		return fixed;
+	}
+	vec![1.0; columns.len()]
+}
+
+/// Grows `columns`' max-content widths by `excess` along [`excess_weights`]
+/// (a spanning cell wanting more than the columns it spans).
+fn grow_max(columns: &mut [Column], excess: f32) {
+	let weights = excess_weights(columns);
+	let total: f32 = weights.iter().sum();
+	for (c, w) in columns.iter_mut().zip(weights) {
+		c.max += excess * w / total;
 	}
 }
 
@@ -148,29 +234,48 @@ enum Shrink {
 	Widest,
 }
 
-/// Distributes `width` over columns with `min`/`max` content widths (CSS
-/// 2.1 automatic table layout as implemented by Blink),
-/// taking width from columns as `shrink` says when it falls short of their
-/// max-content widths.
-fn distribute(min: &[f32], max: &[f32], width: f32, shrink: Shrink) -> Vec<f32> {
-	let sum_min: f32 = min.iter().sum();
-	let sum_max: f32 = max.iter().sum();
-	if width <= sum_min {
-		return min.to_vec();
+/// Distributes `width` over `columns` (css-tables-3 §3.9.4, as Blink does,
+/// percentages aside): no less than their min-content widths; above them the
+/// constrained columns grow to their fixed widths first, then the auto ones
+/// toward their max-content widths, each by the same fraction of what it has
+/// left (or as `shrink` says when every column is auto); past every
+/// max-content width the rest goes along [`excess_weights`].
+fn distribute(columns: &[Column], width: f32, shrink: Shrink) -> Vec<f32> {
+	let min_guess: f32 = columns.iter().map(|c| c.min).sum();
+	let specified_guess: f32 = columns
+		.iter()
+		.map(|c| if c.constrained { c.max } else { c.min })
+		.sum();
+	let max_guess: f32 = columns.iter().map(|c| c.max).sum();
+	let grow = |c: &Column, t: f32| c.min + (c.max - c.min) * t;
+	if columns.is_empty() || width <= min_guess {
+		return columns.iter().map(|c| c.min).collect();
 	}
-	if width <= sum_max && sum_max > sum_min {
-		if shrink == Shrink::Widest {
-			return share_widest(min, max, width);
-		}
-		let t = (width - sum_min) / (sum_max - sum_min);
-		return min.iter().zip(max).map(|(a, b)| a + (b - a) * t).collect();
+	if width <= max_guess && shrink == Shrink::Widest && !columns.iter().any(|c| c.constrained) {
+		let (min, max): (Vec<f32>, Vec<f32>) = columns.iter().map(|c| (c.min, c.max)).unzip();
+		return share_widest(&min, &max, width);
 	}
-	if sum_max > 0.0 {
-		let scale = width / sum_max;
-		return max.iter().map(|m| m * scale).collect();
+	if width <= specified_guess {
+		let t = (width - min_guess) / (specified_guess - min_guess);
+		return columns
+			.iter()
+			.map(|c| if c.constrained { grow(c, t) } else { c.min })
+			.collect();
 	}
-	let each = width / max.len().max(1) as f32;
-	vec![each; max.len()]
+	if width <= max_guess {
+		let t = (width - specified_guess) / (max_guess - specified_guess);
+		return columns
+			.iter()
+			.map(|c| if c.constrained { c.max } else { grow(c, t) })
+			.collect();
+	}
+	let weights = excess_weights(columns);
+	let total: f32 = weights.iter().sum();
+	columns
+		.iter()
+		.zip(weights)
+		.map(|(c, w)| c.max + (width - max_guess) * w / total)
+		.collect()
 }
 
 /// The share of the wide columns' common cap ([`widest_cap`]) each wide
@@ -315,45 +420,42 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	let rows = rows(tree, table);
 	let (slots, columns) = grid(tree, &rows);
 
-	// Column min/max-content widths: single-column cells first, then each
-	// spanning cell (fewest columns first) widens the columns it spans by
-	// what it needs beyond them and the spacing between them.
-	let mut min = vec![0.0f32; columns];
-	let mut max = vec![0.0f32; columns];
+	// Column constraints: single-column cells first, then each spanning cell
+	// (fewest columns first) widens the columns it spans by what it needs
+	// beyond them and the spacing between them: its min-content width as the
+	// table's width goes to columns, its max-content width along
+	// `excess_weights`.
+	let mut cols = vec![Column::default(); columns];
 	let mut spanning = Vec::new();
-	let parent = Size { width: None, height: None };
 	for slot in &slots {
-		let lo = tree.intrinsic_width(slot.cell, AvailableSpace::MinContent, parent);
-		let hi = tree
-			.intrinsic_width(slot.cell, AvailableSpace::MaxContent, parent)
-			.max(lo);
+		let cell = cell_column(tree, slot.cell);
 		if slot.cols == 1 {
-			min[slot.col] = min[slot.col].max(lo);
-			max[slot.col] = max[slot.col].max(hi);
+			let c = &mut cols[slot.col];
+			c.min = c.min.max(cell.min);
+			c.max = c.max.max(cell.max);
+			c.constrained |= cell.constrained;
 		} else {
-			spanning.push((slot, lo, hi));
+			spanning.push((slot, cell));
 		}
 	}
-	spanning.sort_by_key(|(slot, ..)| slot.cols);
-	for (slot, lo, hi) in spanning {
-		let cols = slot.col..slot.col + slot.cols;
+	spanning.sort_by_key(|(slot, _)| slot.cols);
+	for (slot, cell) in spanning {
+		let span = &mut cols[slot.col..slot.col + slot.cols];
 		let inner = spacing * (slot.cols - 1) as f32;
-		let total: f32 = max[cols.clone()].iter().sum();
-		let extra = lo - inner - min[cols.clone()].iter().sum::<f32>();
-		if extra > 0.0 {
-			for (lo, hi) in min[cols.clone()].iter_mut().zip(&mut max[cols.clone()]) {
-				*lo += extra * share(*hi, total, slot.cols);
-				*hi = hi.max(*lo);
+		if cell.min - inner > span.iter().map(|c| c.min).sum::<f32>() {
+			let widths = distribute(span, cell.min - inner, Shrink::Auto);
+			for (c, w) in span.iter_mut().zip(widths) {
+				c.min = w;
+				c.max = c.max.max(w);
 			}
 		}
-		let total: f32 = max[cols.clone()].iter().sum();
-		let extra = hi - inner - total;
-		if extra > 0.0 {
-			for hi in &mut max[cols] {
-				*hi += extra * share(*hi, total, slot.cols);
-			}
+		let excess = cell.max - inner - span.iter().map(|c| c.max).sum::<f32>();
+		if excess > 0.0 {
+			grow_max(span, excess);
 		}
 	}
+	let mut min: Vec<f32> = cols.iter().map(|c| c.min).collect();
+	let max: Vec<f32> = cols.iter().map(|c| c.max).collect();
 	let spacing_total = if columns > 0 {
 		spacing * (columns + 1) as f32
 	} else {
@@ -390,6 +492,9 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 			*lo = lo.max(hi.min(floor));
 		}
 	}
+	for (c, &lo) in cols.iter_mut().zip(&min) {
+		c.min = lo;
+	}
 	let sum_min: f32 = min.iter().sum();
 	let sum_max: f32 = max.iter().sum();
 	let content_w = if outer.is_some() {
@@ -402,7 +507,7 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	} else {
 		Shrink::Auto
 	};
-	let widths = distribute(&min, &max, content_w, shrink);
+	let widths = distribute(&cols, content_w, shrink);
 	let table_w = outer
 		.unwrap_or(0.0)
 		.max(content_w + inset_w + spacing_total);
@@ -546,16 +651,37 @@ fn set_box(tree: &mut Tree<'_>, node: NodeId, origin: gfx::Vec2, size: gfx::Size
 
 #[cfg(test)]
 mod tests {
-	use super::{Shrink, distribute};
+	use super::{Column, Shrink, distribute};
+
+	fn auto(min: f32, max: f32) -> Column {
+		Column { min, max, constrained: false }
+	}
 
 	#[test]
 	fn widest_keeps_a_column_under_the_cap_whole_and_shares_the_rest_by_content() {
 		// A head like "All 20" (min 20, max 110) beside two prose columns: the
 		// cap is 125, so it keeps its line, and the prose wanting 600 gets more
 		// than the one wanting 300.
-		let widths = distribute(&[20.0, 40.0, 40.0], &[110.0, 600.0, 300.0], 360.0, Shrink::Widest);
+		let columns = [auto(20.0, 110.0), auto(40.0, 600.0), auto(40.0, 300.0)];
+		let widths = distribute(&columns, 360.0, Shrink::Widest);
 		assert!((widths[0] - 110.0).abs() < 0.01, "{widths:?}");
 		assert!(widths[1] > widths[2] && widths[2] >= 125.0 * 0.75 - 0.01, "{widths:?}");
 		assert!((widths.iter().sum::<f32>() - 360.0).abs() < 0.01, "{widths:?}");
+	}
+
+	#[test]
+	fn constrained_columns_reach_their_width_before_auto_columns_grow() {
+		let fixed = Column { min: 20.0, max: 100.0, constrained: true };
+		let columns = [fixed, auto(20.0, 220.0)];
+		// Halfway from the min-content guess (40) to the specified one (120):
+		// only the fixed column grows.
+		assert_eq!(distribute(&columns, 80.0, Shrink::Auto), [60.0, 20.0]);
+		// Past it the auto column takes the rest up to its max-content width.
+		assert_eq!(distribute(&columns, 220.0, Shrink::Auto), [100.0, 120.0]);
+		// Beyond every max-content width the auto column takes all the excess.
+		assert_eq!(distribute(&columns, 420.0, Shrink::Auto), [100.0, 320.0]);
+		// With no auto column, the constrained ones share it by width.
+		let both = [fixed, Column { min: 0.0, max: 300.0, constrained: true }];
+		assert_eq!(distribute(&both, 600.0, Shrink::Auto), [150.0, 450.0]);
 	}
 }

@@ -7,16 +7,19 @@
    zoomed: their px paddings, markers and hunk buttons multiply by
    --tn-zoom instead. */
 
-.gb-surface .kd-head,
-.gb-surface .kd-cols,
-.gb-surface .kd-find,
-.gb-surface .kd-hist,
-.gb-surface .kd-foot,
-.gb-surface .kd-state > .kd-card,
-.gb-surface .kd-skel,
-.gb-surface .kd-mlab,
-.gb-surface .kd-mcard,
-.gb-surface .kd-mmeta {
+@layer defaults;
+
+@scope (.gb-surface) {
+:scope .kd-head,
+:scope .kd-cols,
+:scope .kd-find,
+:scope .kd-hist,
+:scope .kd-foot,
+:scope .kd-state > .kd-card,
+:scope .kd-skel,
+:scope .kd-mlab,
+:scope .kd-mcard,
+:scope .kd-mmeta {
 	zoom: var(--tn-zoom, 1);
 }
 
@@ -1686,4 +1689,5 @@
 		font-size: 11px;
 		color: var(--t4);
 	}
+}
 }

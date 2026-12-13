@@ -103,7 +103,7 @@ fn sent(pane: &mut Pane) -> Vec<(String, String)> {
 fn a_press_on_a_modal_backdrop_sends_the_modals_own_outside() {
 	let mut p = modal();
 	let el = p.el("dlg").expect("drawn");
-	let r = p.app.ui.rect(el);
+	let r = p.app.ui.rect(el).raw();
 	let at = stencil_math::Vec2::new(r.x + 4.0, r.y + 4.0);
 	p.press(at, 1);
 	p.release(at);

@@ -93,7 +93,10 @@ pub fn guard_close(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'stat
 	let block = app.session.pane(id).and_then(Pane::sqlite);
 	let project_capable = block.is_some_and(|b| !matches!(b.target, Target::Memory));
 	let buffers = app.session.settings.sqlite.ask_sql_tabs && project_capable;
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		then(app);
 		return false;
 	};
@@ -110,7 +113,7 @@ pub fn guard_close(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'stat
 			key:      t.key,
 			file:     t.file.is_some(),
 			modified: t.modified,
-			text:     !t.doc.text.to_string().trim().is_empty(),
+			text:     !t.doc.borrow().text.to_string().trim().is_empty(),
 		})
 		.collect();
 	let steps = steps(&facts, buffers, x.running.is_some());
@@ -127,7 +130,11 @@ pub fn guard_close(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'stat
 /// Asks block `id`'s next question, or goes on with the close after the
 /// last.
 fn next(app: &mut Tern, id: u64) {
-	let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute) else {
+	let Some(x) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.execute)
+	else {
 		return;
 	};
 	let Some(guard) = x.guard.as_mut() else {
@@ -247,7 +254,10 @@ fn file_name(path: &Path) -> String {
 
 /// The close of block `id` stops: the questions end, `then` never runs.
 pub fn cancel(app: &mut Tern, id: u64) {
-	if let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute)
+	if let Some(x) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.execute)
 		&& x.guard.take().is_some()
 	{
 		tracing::debug!(block = id, "sql close cancelled");
@@ -262,7 +272,7 @@ pub fn answer_file(app: &mut Tern, id: u64, key: u32, button: usize) {
 		0 => {
 			let path = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.and_then(|v| v.execute.index(key).map(|i| v.execute.tabs[i].file.clone()))
 				.flatten();
 			let Some(path) = path else {
@@ -271,7 +281,7 @@ pub fn answer_file(app: &mut Tern, id: u64, key: u32, button: usize) {
 			};
 			if let Some(guard) = app
 				.stage
-				.sqlite_mut(id)
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
 				.and_then(|v| v.execute.guard.as_mut())
 			{
 				guard.waiting = Some(Wait::File(key));
@@ -293,7 +303,7 @@ pub fn answer_buffers(app: &mut Tern, id: u64, button: usize) {
 		0 => {
 			if let Some(guard) = app
 				.stage
-				.sqlite_mut(id)
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
 				.and_then(|v| v.execute.guard.as_mut())
 			{
 				guard.waiting = Some(Wait::Project);
@@ -314,7 +324,7 @@ pub fn answer_running(app: &mut Tern, id: u64, button: usize) {
 	}
 	let running = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| v.execute.running.is_some());
 	if !running {
 		next(app, id);
@@ -322,7 +332,7 @@ pub fn answer_running(app: &mut Tern, id: u64, button: usize) {
 	}
 	if let Some(guard) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.execute.guard.as_mut())
 	{
 		guard.waiting = Some(Wait::Stop);
@@ -334,7 +344,7 @@ pub fn answer_running(app: &mut Tern, id: u64, button: usize) {
 fn resume(app: &mut Tern, id: u64, wait: Wait) {
 	let waited = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.execute.guard.as_mut())
 		.is_some_and(|g| {
 			let hit = g.waiting == Some(wait);
@@ -363,7 +373,7 @@ pub fn file_saved(app: &mut Tern, id: u64, key: u32) {
 pub fn file_unsaved(app: &mut Tern, id: u64, key: u32) {
 	let waiting = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.execute.guard.as_ref())
 		.is_some_and(|g| g.waiting == Some(Wait::File(key)));
 	if waiting {
@@ -376,11 +386,14 @@ pub fn file_unsaved(app: &mut Tern, id: u64, key: u32) {
 /// with it (DB4S clears their modified mark), and a close waiting for the
 /// save goes on.
 pub fn project_saved(app: &mut Tern, id: u64) {
-	if let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute) {
+	if let Some(x) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.execute)
+	{
 		for tab in x.tabs.iter_mut().filter(|t| t.file.is_none()) {
 			tab.modified = false;
 		}
-		x.strip_shown = None;
 	}
 	resume(app, id, Wait::Project);
 }
@@ -390,7 +403,7 @@ pub fn project_saved(app: &mut Tern, id: u64) {
 pub fn project_unsaved(app: &mut Tern, id: u64) {
 	let waiting = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.execute.guard.as_ref())
 		.is_some_and(|g| g.waiting == Some(Wait::Project));
 	if waiting {

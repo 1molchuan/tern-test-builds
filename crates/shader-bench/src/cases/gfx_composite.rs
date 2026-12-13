@@ -142,7 +142,7 @@ fn about_center(m: Mat4) -> Mat4 {
 /// small opaque card (overlapping, so the layer cannot fold into its
 /// parent), over an opaque background; `clip` puts them under a rounded clip.
 fn stack(layers: u32, clip: bool, f: fn(u32, &mut Layer)) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let full = Rect::new(0.0, 0.0, W, H);
 	scene.fill(full, Radii::all(0.0), &Paint::Solid(Rgba::new(0.9, 0.9, 0.85, 1.0)));
 	if clip {

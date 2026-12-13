@@ -10,16 +10,14 @@
 //! - **Columns**: a switch per column, and the pinned column's.
 //! - **Go to row**: a row number (the index chip's tap).
 
-use std::{cell::Cell, rc::Rc};
-
 use stencil_db::sqlite::{
 	Class, Value,
 	ops::{Op, Reply},
 };
 use stencil_i18n::tr;
-use stencil_kit::Segmented;
+use stencil_kit::{Segmented, SegmentedAction};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component as _, EventKind, NodeId, ui};
+use stencil_ui::{Document, NodeId, ui};
 
 use super::super::{
 	browse::{self, columns, condformats, filters},
@@ -39,11 +37,9 @@ use crate::{
 pub struct Sheets {
 	/// The cell editor's cell and its line, while it shows.
 	pub cell: Option<(CellRef, String)>,
-	/// The filter sheet's state.
-	filter:   Option<Filter>,
 }
 
-/// The filter sheet's choices and parts.
+/// A draft owned by the sheet page, including its in-flight count.
 struct Filter {
 	/// The grid column.
 	col:   usize,
@@ -51,14 +47,8 @@ struct Filter {
 	op:    FilterOp,
 	/// Also color matching rows.
 	color: bool,
-	/// The column chips' host.
-	chips: NodeId,
-	/// The value field.
-	input: NodeId,
-	/// The value's type.
-	ty:    NodeId,
-	/// The primary pill.
-	go:    NodeId,
+	/// The value being edited.
+	value: String,
 	/// Bumped by every change: a stale count is dropped.
 	seq:   u32,
 }
@@ -90,13 +80,17 @@ pub fn open_cell(app: &mut Tern, id: u64, cell: CellRef, sub: String) {
 	let name = cell.name.clone();
 	let value = cell.value.clone();
 	cell::follow(app, id, Some(cell.clone()));
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	view.phone.sheets.cell = Some((cell, sub.clone()));
 	let root = view.cell.root;
 	let wrap = app.session.settings.sqlite.editor_word_wrap;
 	let spec = Spec::new(name)
+		.skins(super::super::PHONE_SKINS)
 		.sub(sub)
 		.dismiss(Dismiss::Done)
 		.large_only()
@@ -106,43 +100,65 @@ pub fn open_cell(app: &mut Tern, id: u64, cell: CellRef, sub: String) {
 		let ui = &mut app.ui;
 		// Edit Cell's pane loads now that it shows.
 		ui.add_class(root, "on");
-		let mode = app.stage.sqlite(id).map_or(Mode::Text, |v| v.cell.mode());
-		let seg = Segmented::default()
+		let mode = app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.map_or(Mode::Text, |v| v.cell.mode());
+		let seg = Segmented::<()>::default()
+			.class("mode-seg sqp-types")
 			.options(
 				TYPES
 					.iter()
 					.map(|(v, l)| ((*v).to_owned(), (*l).to_owned()))
 					.collect(),
 			)
-			.value(type_of(mode, &value))
-			.on_change(move |app: &mut Tern, v| set_type(app, id, v))
-			.mount(&mut app.ui, parts.page);
-		let ui = &mut app.ui;
-		ui.add_class(seg.root, "mode-seg");
-		ui.add_class(seg.root, "sqp-types");
-		ui.set_attr(seg.root, "aria-label", tr!("sqlite.phone_sheets.type"));
-		ui.append(parts.page, root);
-		let bar = ui!(ui, parts.foot =>
-			<div class="sqp-acc" data-keyrow="" role="toolbar" aria-label={tr!("sqlite.phone_sheets.cell")}>
-				<button class="sqp-acc-b tp-press tp-btn" type="button"
-					on:click={move |app: &mut Tern, _| cell::set_null(app, id)}><i:slash-circle/><span>"NULL"</span></button>
-				<button ref=wrap class="sqp-acc-b tp-press tp-btn" type="button" aria-pressed="false"
-					on:click={move |app: &mut Tern, ev| {
-						cell::toggle(app, id, Toggle::Wrap);
-						let on = app.session.settings.sqlite.editor_word_wrap;
-						app.ui.toggle_class(ev.current, "on", on);
-					}}><i:corner-down-right/><span>{tr!("sqlite.phone_sheets.wrap")}</span></button>
-				<button class="sqp-acc-b tp-press tp-btn" type="button"
-					on:click={move |app: &mut Tern, _| cell::ask_import(app, id, false)}><i:download/><span>{tr!("sqlite.phone_sheets.file")}</span></button>
-				<span class="sqp-sp"/>
-				<button class="sqp-acc-go tp-press tp-btn" type="button"
-					on:click={move |app: &mut Tern, _| apply_cell(app, id)}>{tr!("sqlite.phone_sheets.apply")}</button>
+			.value(type_of(mode, &value));
+		ui!(patch ui, parts.page =>
+			<div class="ps-page">
+				<Segmented props={seg} aria-label={tr!("sqlite.phone_sheets.type")}
+					on:action={move |doc, _, act: &SegmentedAction| {
+						let SegmentedAction::Select(v) = act;
+						let v = v.clone();
+						crate::view::defer(doc, move |app| set_type(app, id, &v));
+						true
+					}}/>
+				{root}
 			</div>
 		);
-		ui.toggle_class(bar.wrap, "on", wrap);
+		cell_bar(ui, parts.foot, id, wrap);
 	});
 	app.render();
 	cell::focus_editor(app, id);
+}
+
+fn cell_bar(ui: &mut Document, foot: NodeId, id: u64, wrap: bool) {
+	ui!(retain ui, foot =>
+		<div class="sqp-acc" data-keyrow="" role="toolbar" aria-label={tr!("sqlite.phone_sheets.cell")}>
+			<button class="sqp-acc-b tp-press tp-btn" type="button"
+				on:click={move |doc, _| crate::view::defer(doc, move |app| cell::set_null(app, id))}>
+				<i:slash-circle/><span>"NULL"</span>
+			</button>
+			<button class="sqp-acc-b tp-press tp-btn" type="button" class:on={wrap}
+				aria-pressed={if wrap { "true" } else { "false" }}
+				on:click={move |doc, _| {
+					crate::view::defer(doc, move |app| {
+						cell::toggle(app, id, Toggle::Wrap);
+						cell_bar(&mut app.ui, foot, id, app.session.settings.sqlite.editor_word_wrap);
+					});
+				}}>
+				<i:corner-down-right/><span>{tr!("sqlite.phone_sheets.wrap")}</span>
+			</button>
+			<button class="sqp-acc-b tp-press tp-btn" type="button"
+				on:click={move |doc, _| crate::view::defer(doc, move |app| cell::ask_import(app, id, false))}>
+				<i:download/><span>{tr!("sqlite.phone_sheets.file")}</span>
+			</button>
+			<span class="sqp-sp"/>
+			<button class="sqp-acc-go tp-press tp-btn" type="button"
+				on:click={move |doc, _| crate::view::defer(doc, move |app| apply_cell(app, id))}>
+				{tr!("sqlite.phone_sheets.apply")}
+			</button>
+		</div>
+	);
 }
 
 /// A type segment: the editor's mode (Number edits as text, which the
@@ -162,7 +178,11 @@ fn set_type(app: &mut Tern, id: u64, code: &str) {
 /// the sheet drops.
 fn apply_cell(app: &mut Tern, id: u64) {
 	cell::apply(app, id);
-	if app.stage.sqlite(id).is_some_and(|v| !v.cell.pending()) {
+	if app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| !v.cell.pending())
+	{
 		touch::haptic(app, Haptic::Light);
 		phone_sheet::close(app);
 	}
@@ -176,11 +196,14 @@ fn cell_closed(app: &mut Tern, id: u64) {
 		.pane(id)
 		.and_then(Pane::sqlite)
 		.is_some_and(|b| b.sheet == Some(Sheet::Cell));
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let open = view.phone.sheets.cell.take();
-	let (root, home) = (view.cell.root, view.sheet_body);
+	let (root, home) = (view.cell.root, view.pane(&app.ui).sheet_body);
 	let pending = view.cell.pending();
 	app.ui.append(home, root);
 	if !desk {
@@ -313,7 +336,7 @@ pub fn split_filter(text: &str) -> (FilterOp, &str) {
 /// Opens the filter sheet on grid column `col` (the pinned one when
 /// `None`), starting from `text` (else the column's filter).
 pub fn open_filter(app: &mut Tern, id: u64, col: Option<usize>, text: Option<String>) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(tab) = view.browse.tab() else {
@@ -328,6 +351,7 @@ pub fn open_filter(app: &mut Tern, id: u64, col: Option<usize>, text: Option<Str
 		.row_count(&tab.table.name)
 		.map_or_default(|n| format!(" · {} rows", browse::thousands(n as usize)));
 	let sub = format!("{}{rows}", tab.table.name);
+	drop(tab);
 	let text = text
 		.or_else(|| super::row::filter_text(app, id, col))
 		.unwrap_or_default();
@@ -339,203 +363,191 @@ pub fn open_filter(app: &mut Tern, id: u64, col: Option<usize>, text: Option<Str
 	let (op, value) = split_filter(&text);
 	let (op, value) = (op, value.to_owned());
 	let spec = Spec::new(title)
+		.skins(super::super::PHONE_SKINS)
 		.sub(sub)
 		.dismiss(Dismiss::Done)
 		.at(Detent::Medium)
 		.class("sqp-filtersheet");
 	phone_sheet::open(app, spec, move |app, parts| {
+		let (page, foot) = (parts.page, parts.foot);
+		let draft = Filter { col, op, color: false, value, seq: 0 };
+		let Some(group) = filter_form(app, id, page, foot, &draft) else {
+			return;
+		};
 		let ui = &mut app.ui;
-		phone_sheet::section(ui, parts.page, "Column");
-		let chips =
-			ui!(ui, parts.page => <div class="sqp-cchips" role="radiogroup" aria-label={tr!("sqlite.phone_sheets.column")}/>)
-				.root;
-		phone_sheet::section(ui, parts.page, "Condition");
-		let seg = Segmented::default()
-			.options(
-				FilterOp::ALL
-					.iter()
-					.map(|o| (o.code().to_owned(), o.symbol().to_owned()))
-					.collect(),
-			)
-			.value(op.code())
-			.on_change(move |app: &mut Tern, v| {
-				if let Some(op) = FilterOp::ALL.iter().find(|o| o.code() == v)
-					&& let Some(f) = app
-						.stage
-						.sqlite_mut(id)
-						.and_then(|v| v.phone.sheets.filter.as_mut())
-				{
-					f.op = *op;
-				}
-				touch::haptic(app, Haptic::Selection);
-				recount(app, id);
-			})
-			.mount(&mut app.ui, parts.page);
-		let ui = &mut app.ui;
-		ui.add_class(seg.root, "mode-seg");
-		ui.add_class(seg.root, "sqp-ops");
-		ui.set_attr(seg.root, "aria-label", tr!("sqlite.phone_sheets.condition"));
-		let v = ui!(ui, parts.page =>
-			<div class="sqp-vhead"><h3 class="ps-section">{tr!("sqlite.phone_sheets.value")}</h3><span ref=ty class="sqp-vty"/></div>
-		);
-		let input = ui!(ui, parts.page =>
-			<input class="sqp-vin" type="text" spellcheck="false" autocapitalize="off" aria-label={tr!("sqlite.phone_sheets.value")}
-				on:input={move |app: &mut Tern, _| recount(app, id)}/>
-		)
-		.root;
-		ui.set_input_value(input, &value);
-		let group = phone_sheet::group(ui, parts.page, "Options");
+		ui.set_state(page, draft);
 		Row::new(tr!("sqlite.phone_sheets.also_color_matching_rows"))
-			.switch(false, move |app, on| {
-				if let Some(f) = app
-					.stage
-					.sqlite_mut(id)
-					.and_then(|v| v.phone.sheets.filter.as_mut())
-				{
-					f.color = on;
+			.switch(false, move |doc, on| {
+				if let Some(draft) = doc.state_mut::<Filter>(page) {
+					draft.color = on;
 				}
 			})
 			.mount(ui, group);
-		let go =
-			phone_sheet::primary(ui, parts.foot, &tr!("sqlite.phone_sheets.show_rows"), move |app| {
-				apply_filter(app, id);
+		ui.on_action(page, move |doc, change: &FilterChange| {
+			let change = *change;
+			crate::view::defer(doc, move |app| {
+				let Some(mut draft) = app.ui.take_state::<Filter>(page) else {
+					return;
+				};
+				match change {
+					FilterChange::Column(col) => draft.col = col,
+					FilterChange::Operator(op) => draft.op = op,
+				}
+				touch::haptic(app, Haptic::Selection);
+				filter_form(app, id, page, foot, &draft);
+				app.ui.set_state(page, draft);
+				recount(app, id, page, foot);
 			});
-		if let Some(view) = app.stage.sqlite_mut(id) {
-			view.phone.sheets.filter =
-				Some(Filter { col, op, color: false, chips, input, ty: v.ty, go, seq: 0 });
-		}
-		phone_sheet::on_leave(app, move |app| {
-			if let Some(view) = app.stage.sqlite_mut(id) {
-				view.phone.sheets.filter = None;
-			}
+			true
 		});
+		phone_sheet::on_leave(app, move |app| {
+			app.ui.take_state::<Filter>(page);
+		});
+		recount(app, id, page, foot);
 	});
-	column_chips(app, id);
-	recount(app, id);
 }
 
-/// Lists the column chips, the chosen one tinted, and the value's type.
-fn column_chips(app: &mut Tern, id: u64) {
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite(id) else {
-		return;
-	};
-	let (Some(f), Some(tab)) = (view.phone.sheets.filter.as_ref(), view.browse.tab()) else {
-		return;
-	};
-	ui.clear_children(f.chips);
-	for (i, meta) in tab.meta.columns.iter().enumerate() {
-		let col = i + 1;
-		let on = col == f.col;
-		let b = ui!(ui, f.chips =>
-			<button class="sqp-cchip tp-press tp-btn" type="button" role="radio">{meta.name.clone()}</button>
-		)
-		.root;
-		ui.toggle_class(b, "on", on);
-		ui.set_attr(b, "aria-checked", if on { "true" } else { "false" });
-		ui.on(b, EventKind::Click, move |app: &mut Tern, _| {
-			if let Some(f) = app
-				.stage
-				.sqlite_mut(id)
-				.and_then(|v| v.phone.sheets.filter.as_mut())
-			{
-				f.col = col;
-			}
-			touch::haptic(app, Haptic::Selection);
-			column_chips(app, id);
-			recount(app, id);
-		});
-	}
+#[derive(Clone, Copy)]
+enum FilterChange {
+	Column(usize),
+	Operator(FilterOp),
+}
+
+/// The column and condition share one form. Changing a column updates the
+/// keyboard hint without replacing the input or its current selection.
+fn filter_form(
+	app: &mut Tern,
+	id: u64,
+	page: NodeId,
+	foot: NodeId,
+	draft: &Filter,
+) -> Option<NodeId> {
+	let view = app.stage.registered::<super::super::SqliteView>(id)?;
+	let tab = view.browse.tab()?;
 	let ty = view
 		.schema
 		.table(&tab.table)
-		.and_then(|t| t.fields.get(f.col - 1))
+		.and_then(|t| t.fields.get(draft.col - 1))
 		.map_or_default(|fd| fd.ty.to_uppercase());
-	ui.set_text(f.ty, &ty);
 	let numeric = tab
 		.meta
 		.columns
-		.get(f.col - 1)
+		.get(draft.col - 1)
 		.is_some_and(|c| matches!(c.affinity, Some(Class::Integer | Class::Real)));
-	ui.set_attr(f.input, "inputmode", if numeric { "decimal" } else { "text" });
+	let seg = Segmented::<()>::default()
+		.class("mode-seg sqp-ops")
+		.options(
+			FilterOp::ALL
+				.iter()
+				.map(|o| (o.code().to_owned(), o.symbol().to_owned()))
+				.collect(),
+		)
+		.value(draft.op.code());
+	let mut group = NodeId::default();
+	let ui = &mut app.ui;
+	ui!(patch ui, page =>
+		<div class="ps-page">
+			<h3 class="ps-section">{tr!("sqlite.phone_sheets.column")}</h3>
+			<div class="sqp-cchips" role="radiogroup" aria-label={tr!("sqlite.phone_sheets.column")}>
+				for (i, column) in tab.meta.columns.iter().enumerate(), key = column.name.clone() {
+					<button class="sqp-cchip tp-press tp-btn" class:on={i + 1 == draft.col} type="button" role="radio"
+						aria-checked={if i + 1 == draft.col { "true" } else { "false" }}
+						on:click={FilterChange::Column(i + 1)}>{column.name.as_str()}</button>
+				}
+			</div>
+			<h3 class="ps-section">{tr!("sqlite.phone_sheets.condition")}</h3>
+			<Segmented props={seg} aria-label={tr!("sqlite.phone_sheets.condition")}
+				on:action={move |doc, _, act: &SegmentedAction| {
+					let SegmentedAction::Select(value) = act;
+					if let Some(&op) = FilterOp::ALL.iter().find(|op| op.code() == value.as_str()) {
+						doc.emit(page, FilterChange::Operator(op));
+					}
+					true
+				}}/>
+			<div class="sqp-vhead">
+				<h3 class="ps-section">{tr!("sqlite.phone_sheets.value")}</h3>
+				<span class="sqp-vty">{ty}</span>
+			</div>
+			<input class="sqp-vin" type="text" spellcheck="false" autocapitalize="off"
+				inputmode={if numeric { "decimal" } else { "text" }} aria-label={tr!("sqlite.phone_sheets.value")}
+				value:sync={draft.value}
+				on:input={move |doc, ev| {
+					let value = doc.input_value(ev.current).to_owned();
+					if let Some(draft) = doc.state_mut::<Filter>(page) {
+						draft.value = value;
+						crate::view::defer(doc, move |app| recount(app, id, page, foot));
+					}
+				}}/>
+			<div ref={&mut group} class="ps-group" role="group" aria-label="Options"/>
+		</div>
+	);
+	Some(group)
 }
 
-/// The filter the sheet spells now: its column and text.
-fn spelled(app: &Tern, id: u64) -> Option<(usize, String)> {
-	let f = app.stage.sqlite(id)?.phone.sheets.filter.as_ref()?;
-	let value = app.ui.input_value(f.input).trim().to_owned();
-	Some((f.col, f.op.text(&value)))
+fn filter_primary(ui: &mut Document, foot: NodeId, id: u64, page: NodeId, count: Option<i64>) {
+	let label = match count {
+		Some(1) => tr!("sqlite.phone_sheets.show_1_row").into_owned(),
+		Some(n) => tr!(
+			"sqlite.phone_sheets.show_value_rows",
+			value = stencil_i18n::Arg::display(&browse::thousands(usize::try_from(n).unwrap_or(0)))
+		),
+		None => tr!("sqlite.phone_sheets.show_rows").into_owned(),
+	};
+	ui!(retain ui, foot =>
+		<button class="ps-primary" type="button"
+			on:click={move |doc, _| crate::view::defer(doc, move |app| apply_filter(app, id, page))}>
+			{label}
+		</button>
+	);
 }
 
-/// Counts the rows the filter would show; the primary pill names them.
-fn recount(app: &mut Tern, id: u64) {
-	let Some((col, text)) = spelled(app, id) else {
+/// The page lifetime rejects replies from a previous sheet. The sequence
+/// rejects out-of-order replies within this one.
+fn recount(app: &mut Tern, id: u64, page: NodeId, foot: NodeId) {
+	let Some(f) = app.ui.state_mut::<Filter>(page) else {
 		return;
 	};
+	f.seq = f.seq.wrapping_add(1);
+	let (seq, col, text) = (f.seq, f.col, f.op.text(f.value.trim()));
+	filter_primary(&mut app.ui, foot, id, page, None);
 	let escape = browse::escape(&app.session.settings.sqlite);
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app.stage.registered_mut::<super::super::SqliteView>(id) else {
 		return;
 	};
 	let Some(tab) = view.browse.tab() else {
 		return;
 	};
-	let Some(name) = tab.query.columns.get(col - 1).cloned() else {
+	let Some(name) = tab.query.columns.get(col - 1) else {
 		return;
 	};
 	let mut query = tab.query.clone();
-	query.set_filter(&name, &text, escape);
+	query.set_filter(name, &text, escape);
+	drop(tab);
 	let sql = query.count_sql();
-	let Some(f) = view.phone.sheets.filter.as_mut() else {
-		return;
-	};
-	f.seq = f.seq.wrapping_add(1);
-	let (seq, go) = (f.seq, f.go);
-	app.ui.set_text(go, &tr!("sqlite.phone_sheets.show_rows"));
-	let Some(view) = app.stage.sqlite_mut(id) else {
-		return;
-	};
 	columns::submit(view, Op::Value { sql }, move |app: &mut Tern, reply: Reply| {
-		let current = app
-			.stage
-			.sqlite(id)
-			.and_then(|v| v.phone.sheets.filter.as_ref())
-			.is_some_and(|f| f.seq == seq);
-		if !current {
+		if app.ui.state::<Filter>(page).is_none_or(|f| f.seq != seq) {
 			return;
 		}
-		let label = match reply {
-			Reply::Value(Ok(Value::Integer(1))) => tr!("sqlite.phone_sheets.show_1_row").into_owned(),
-			Reply::Value(Ok(Value::Integer(n))) => {
-				tr!(
-					"sqlite.phone_sheets.show_value_rows",
-					value =
-						stencil_i18n::Arg::display(&(browse::thousands(usize::try_from(n).unwrap_or(0))))
-				)
-			},
-			_ => tr!("sqlite.phone_sheets.show_rows").into_owned(),
-		};
-		app.ui.set_text(go, &label);
-		app.render();
+		if let Reply::Value(Ok(Value::Integer(n))) = reply {
+			filter_primary(&mut app.ui, foot, id, page, Some(n));
+			app.render();
+		}
 	});
 	app.render();
 }
 
 /// The primary pill: the filter lands as a chip (and, asked, as a
 /// conditional format), the sheet drops.
-fn apply_filter(app: &mut Tern, id: u64) {
-	let Some((col, text)) = spelled(app, id) else {
+fn apply_filter(app: &mut Tern, id: u64, page: NodeId) {
+	let Some(f) = app.ui.state::<Filter>(page) else {
 		return;
 	};
-	let color = app
-		.stage
-		.sqlite(id)
-		.and_then(|v| v.phone.sheets.filter.as_ref())
-		.is_some_and(|f| f.color);
+	let (col, text, color) = (f.col, f.op.text(f.value.trim()), f.color);
 	phone_sheet::close(app);
 	// Back on the grid, where the chip shows.
 	while app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| !v.phone.rows.is_empty())
 	{
 		super::phone_pop(app, id, 1);
@@ -552,7 +564,7 @@ fn apply_filter(app: &mut Tern, id: u64) {
 
 /// The Columns sheet: which columns the grid shows.
 pub fn open_columns(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(tab) = view.browse.tab() else {
@@ -571,7 +583,9 @@ pub fn open_columns(app: &mut Tern, id: u64) {
 			(i + 1, c.name.clone(), !hidden)
 		})
 		.collect();
+	drop(tab);
 	let spec = Spec::new(tr!("sqlite.phone_sheets.columns"))
+		.skins(super::super::PHONE_SKINS)
 		.sub(table.name.clone())
 		.dismiss(Dismiss::Done)
 		.at(Detent::Medium);
@@ -585,7 +599,10 @@ pub fn open_columns(app: &mut Tern, id: u64) {
 				"sqlite.phone_sheets.pin_name_first",
 				name = stencil_i18n::Arg::display(&(name))
 			))
-			.switch(pinned, move |app, on| set_pinned(app, id, &t, on))
+			.switch(pinned, move |doc, on| {
+				let t = t.clone();
+				crate::view::defer(doc, move |app| set_pinned(app, id, &t, on));
+			})
 			.mount(ui, group);
 		}
 		phone_sheet::section(ui, parts.page, "Shown");
@@ -594,7 +611,10 @@ pub fn open_columns(app: &mut Tern, id: u64) {
 			let lead = pinned && pin.is_some_and(|p| col < p);
 			let t = table.clone();
 			Row::new(name)
-				.switch(shown && !lead, move |app, on| show_column(app, id, &t, col, on, lead))
+				.switch(shown && !lead, move |doc, on| {
+					let t = t.clone();
+					crate::view::defer(doc, move |app| show_column(app, id, &t, col, on, lead));
+				})
 				.mount(ui, group);
 		}
 	});
@@ -602,7 +622,10 @@ pub fn open_columns(app: &mut Tern, id: u64) {
 
 /// The pinned-column switch: the columns before it show again, or hide.
 fn set_pinned(app: &mut Tern, id: u64, table: &stencil_db::sqlite::ObjectId, on: bool) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.phone.lead_shown.retain(|t| t != table);
 		if !on {
 			view.phone.lead_shown.push(table.clone());
@@ -641,45 +664,47 @@ fn show_column(
 pub fn open_goto(app: &mut Tern, id: u64) {
 	let rows = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.tab())
 		.map_or(0, |t| t.model.rows());
-	let field: Rc<Cell<NodeId>> = Rc::default();
-	let at = Rc::clone(&field);
+	let mut field = None;
 	let spec = Spec::new(tr!("sqlite.phone_sheets.go_to_row"))
+		.skins(super::super::PHONE_SKINS)
 		.sub(format!("1 – {}", browse::thousands(rows)))
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium);
-	phone_sheet::open(app, spec, move |app, parts| {
+	phone_sheet::open(app, spec, |app, parts| {
 		let ui = &mut app.ui;
-		let input = ui!(ui, parts.page =>
+		let input = ui!(retain ui, parts.page =>
 			<input class="sqp-vin" type="text" inputmode="numeric" aria-label={tr!("sqlite.phone_sheets.row_number")}/>
-		)
-		.root;
-		at.set(input);
-		phone_sheet::primary(ui, parts.foot, "Go", move |app| {
-			let text = app.ui.input_value(field.get()).trim().replace(',', "");
+		);
+		field = Some(input);
+		phone_sheet::primary(ui, parts.foot, "Go", move |doc| {
+			let text = doc.input_value(input).trim().replace(',', "");
 			let Ok(n) = text.parse::<usize>() else {
 				return;
 			};
-			phone_sheet::close(app);
-			goto(app, id, n.saturating_sub(1));
+			crate::view::defer(doc, move |app| {
+				phone_sheet::close(app);
+				goto(app, id, n.saturating_sub(1));
+			});
 		});
-		ui.focus(input);
 	});
+	if let Some(field) = field {
+		app.ui.focus(field);
+	}
 }
 
 /// Scrolls the grid to row `row` and selects it.
 fn goto(app: &mut Tern, id: u64, row: usize) {
-	browse::with_current(app, id, &mut |ctx| {
-		let rows = ctx.model.rows();
+	browse::with_current(app, id, |grid, ui, model| {
+		let rows = model.rows();
 		if rows == 0 {
 			return;
 		}
-		let p =
-			stencil_kit::grid::Pos::new(row.min(rows - 1), ctx.grid.current().map_or(1, |p| p.col));
-		ctx.grid.select(ctx.ui, p, stencil_kit::SelectMode::Replace);
-		ctx.grid.scroll_to(ctx.ui, ctx.model, p, true);
+		let p = stencil_kit::grid::Pos::new(row.min(rows - 1), grid.current().map_or(1, |p| p.col));
+		grid.select(ui, p, stencil_kit::SelectMode::Replace);
+		grid.scroll_to(ui, model, p, true);
 	});
 	touch::haptic(app, Haptic::Selection);
 	app.render();

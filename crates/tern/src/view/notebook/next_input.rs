@@ -12,7 +12,10 @@ use crate::view::Tern;
 
 /// Applies block `id`'s pending next inputs; whether any landed.
 pub fn apply(app: &mut Tern, id: u64) -> bool {
-	let asks = match app.stage.notebook_mut(id) {
+	let asks = match app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		Some(view) if !view.kernel.set_inputs.is_empty() => {
 			std::mem::take(&mut view.kernel.set_inputs)
 		},
@@ -34,16 +37,17 @@ pub fn apply(app: &mut Tern, id: u64) -> bool {
 fn replace_source(app: &mut Tern, id: u64, cell: u32, text: &str) {
 	let tx = {
 		let Tern { ui, stage, .. } = app;
-		let Some(view) = stage.notebook_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 			return;
 		};
 		let Some(c) = view.model.as_mut().and_then(|m| m.get_mut(cell)) else {
 			return;
 		};
-		let len = c.doc.text.len();
-		let code = view.views.get_mut(cell).and_then(|v| v.code.as_mut());
+		let mut cell_doc = c.doc.borrow_mut();
+		let len = cell_doc.text.len();
+		let code = view.views.get_mut(cell).and_then(|v| v.code);
 		let before = code
-			.as_ref()
+			.and_then(|c| c.view(ui))
 			.map_or_else(|| Selections::caret(len), |v| v.selections().clone());
 		let tx = Transaction {
 			changes: ChangeSet::replace(len, 0..len, text),
@@ -53,8 +57,10 @@ fn replace_source(app: &mut Tern, id: u64, cell: u32, text: &str) {
 			at_ms: ui.now,
 		};
 		match code {
-			Some(code) => code.apply(ui, &mut c.doc, &tx),
-			None => c.doc.apply(&tx),
+			Some(code) => {
+				code.with_data(ui, &mut *cell_doc, |ui, v, d| v.apply(ui, d, &tx));
+			},
+			None => cell_doc.apply(&tx),
 		}
 		tx
 	};
@@ -64,7 +70,11 @@ fn replace_source(app: &mut Tern, id: u64, cell: u32, text: &str) {
 /// Inserts a code cell holding `text` below cell `cell` (undoably), the
 /// selection kept.
 fn insert_below(app: &mut Tern, id: u64, cell: u32, text: &str) {
-	let Some(model) = app.stage.notebook_mut(id).and_then(|v| v.model.as_mut()) else {
+	let Some(model) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.model.as_mut())
+	else {
 		return;
 	};
 	let at = model.index(cell).map_or(model.cells.len(), |i| i + 1);

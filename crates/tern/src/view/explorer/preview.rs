@@ -13,18 +13,20 @@
 //! - The main Gallery preview stage (Gallery mode)
 //! - The full-pane Quick Look overlay (Space key)
 
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use stencil_code::{DocMut, Document, FileMeta, Kind, Mode, work};
-use stencil_editor::{EditorMut, Failure, FileView, Load, Status, human_size, markdown::Parsed};
+use stencil_code::{CodeAction, Document, FileMeta, Kind, Mode, work};
+use stencil_editor::{
+	EditorAction, EditorPolicy, EditorSource, Failure, FileHandle, Load, Status, human_size,
+	markdown::Parsed,
+};
 use stencil_textbuf::Rope;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Document as UiDocument, NodeId, RetainedComponent, ui};
 
 use crate::{
 	session::{file::FileRef, hosts},
 	view::{Tern, file},
 };
-
 
 /// Decoded result ready for the preview `FileView`.
 enum Ready {
@@ -74,19 +76,50 @@ struct Reading {
 	cut:    bool,
 }
 
+/// The editor owns the contents of the body slot. The status strip patches
+/// independently, without rebuilding that body when the preview moves.
+struct PreviewShell;
+
+impl RetainedComponent for PreviewShell {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Option<String>;
+	type State = Option<String>;
+
+	fn mount(doc: &mut UiDocument, parent: NodeId, note: Self::State) -> (NodeId, Self::State) {
+		let root = ui!(retain doc, parent => <div class="ex-pv-host"/>);
+		(root, note)
+	}
+
+	fn patch(_: &mut UiDocument, _: NodeId, state: &mut Self::State, note: Self::State) {
+		*state = note;
+	}
+
+	fn slot(doc: &UiDocument, root: NodeId, _: &Self::State) -> NodeId {
+		super::views::part(doc, root, &["ex-pv-body"]).unwrap_or(root)
+	}
+
+	fn render(doc: &mut UiDocument, root: NodeId, note: &mut Self::State) {
+		let note = note.as_deref().unwrap_or_default();
+		ui!(patch doc, root =>
+			<div class="ex-pv-host">
+				<div class="ex-pv-body"/>
+				<div class="ex-pv-note" class:on={!note.is_empty()}>{note}</div>
+			</div>
+		);
+	}
+}
+
 /// One Explorer block's live `FileView` preview host.
 pub struct EmbeddedPreview {
 	/// Container `.ex-pv-host` reparented into whichever slot currently hosts
 	/// the live preview.
 	pub host:   NodeId,
-	/// Container for `FileView` inside `host`.
-	body:       NodeId,
-	/// Optional note strip below the preview (e.g. truncated large file).
-	note:       NodeId,
-	/// The mounted `FileView` (created lazily on first file preview).
-	pub view:   Option<FileView>,
-	/// Read-only document for text-based previews.
-	pub doc:    Option<Document>,
+	/// The mounted `FileHandle` (created lazily on first file preview).
+	pub view:   Option<FileHandle>,
+	/// Read-only document for text-based previews, shared with [`FileHandle`].
+	pub doc:    Rc<RefCell<Option<Document>>>,
+	/// Window waker handed to background decode/parse workers.
+	waker:      stencil_thread::Wake,
 	/// The file currently shown (`None` when showing a folder or empty state).
 	pub target: Option<FileRef>,
 	/// A streamed remote audio/video file for the native player.
@@ -107,32 +140,60 @@ pub struct EmbeddedPreview {
 
 impl EmbeddedPreview {
 	/// Mounts the preview shell under `parent`.
-	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="ex-pv-host">
-				<div ref=body class="ex-pv-body"/>
-				<div ref=note class="ex-pv-note"/>
-			</div>
-		);
+	pub fn mount(
+		ui: &mut UiDocument,
+		parent: NodeId,
+		pane_id: u64,
+		waker: stencil_thread::Wake,
+	) -> Self {
+		let host = ui.mount_component::<PreviewShell>(parent, None);
+		let policy_waker = waker.clone();
+		ui.provide(host, EditorPolicy {
+			waker: Some(Rc::new(move |_, _| policy_waker.clone())),
+			mode_keys: file::editor_host::mode_keys(),
+			views_diagrams: true,
+			..EditorPolicy::default()
+		});
+		ui.on_action::<EditorAction>(host, move |doc, action| {
+			let action = action.clone();
+			crate::view::defer(doc, move |app| {
+				if !app.ui.contains(host) {
+					return;
+				}
+				match action {
+					EditorAction::Mode(mode) => set_mode(app, pane_id, mode),
+					other => file::editor_host::dispatch(app, pane_id, other),
+				}
+			});
+			true
+		});
+		ui.on_action::<CodeAction>(host, move |doc, action| {
+			let action = action.clone();
+			crate::view::defer(doc, move |app| {
+				if app.ui.contains(host) {
+					file::code_host::dispatch(app, pane_id, 0, action);
+				}
+			});
+			true
+		});
 		Self {
-			host:    r.root,
-			body:    r.body,
-			note:    r.note,
-			view:    None,
-			doc:     None,
-			target:  None,
-			copy:    None,
-			mode:    None,
-			kind:    Kind::Code,
-			seq:     0,
-			loaded:  true,
-			ready:   None,
+			host,
+			view: None,
+			doc: Rc::new(RefCell::new(None)),
+			waker,
+			target: None,
+			copy: None,
+			mode: None,
+			kind: Kind::Code,
+			seq: 0,
+			loaded: true,
+			ready: None,
 			reading: None,
 		}
 	}
 
 	/// Moves the preview host into `slot` if it isn't already there.
-	pub fn attach_to(&self, ui: &mut Ui<Tern>, slot: NodeId) {
+	pub fn attach_to(&self, ui: &mut UiDocument, slot: NodeId) {
 		if ui.parent(self.host) != Some(slot) {
 			ui.append(slot, self.host);
 		}
@@ -140,32 +201,25 @@ impl EmbeddedPreview {
 
 	/// Clears the current file target (e.g. when a folder or nothing is
 	/// selected).
-	pub fn clear(&mut self, ui: &mut Ui<Tern>) {
+	pub fn clear(&mut self, ui: &mut UiDocument) {
 		self.seq += 1;
 		self.target = None;
 		self.copy = None;
 		self.ready = None;
 		self.reading = None;
-		self.doc = None;
+		*self.doc.borrow_mut() = None;
 		self.loaded = true;
-		if let Some(view) = self.view.as_mut() {
-			view.reset(ui);
+		if let Some(handle) = self.view {
+			handle.with_view(ui, |ui, fv| fv.reset(ui));
 		}
-		ui.set_text(self.note, "");
-		ui.remove_class(self.note, "on");
-	}
-
-	/// Returns an `EditorMut` for `EditorHost::editor`.
-	pub fn editor_mut<'a>(&'a mut self, ui: &'a mut Ui<Tern>) -> Option<EditorMut<'a, Tern>> {
-		let view = self.view.as_mut()?;
-		let doc = self.doc.as_mut().map(DocMut::from);
-		Some(EditorMut { ui, view, doc })
+		ui.patch_component::<PreviewShell>(self.host, None);
 	}
 
 	/// Fits the mounted `FileView` to its laid-out box.
-	pub fn fit(&mut self, ui: &mut Ui<Tern>) {
-		if let Some(view) = self.view.as_mut() {
-			view.fit(ui, self.doc.as_ref());
+	pub fn fit(&mut self, ui: &mut UiDocument) {
+		if let Some(handle) = self.view {
+			let doc = self.doc.borrow();
+			handle.with_view(ui, |ui, fv| fv.fit(ui, doc.as_ref()));
 		}
 	}
 }
@@ -174,7 +228,7 @@ impl EmbeddedPreview {
 pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 	let same = app
 		.stage
-		.explorer(pane_id)
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
 		.and_then(|v| v.preview.target.as_ref())
 		== Some(target);
 	if same {
@@ -185,11 +239,10 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 	let rendered = app.session.settings.files.markdown_rendered;
 	let mode = kind.default_mode(rendered);
 	let headless = app.session.ephemeral();
-	let waker = stencil_editor::EditorHost::waker(app);
 
 	let seq = {
 		let Tern { ui, stage, .. } = app;
-		let Some(view) = stage.explorer_mut(pane_id) else {
+		let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
 			return;
 		};
 		let pv = &mut view.preview;
@@ -198,20 +251,21 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		pv.copy = None;
 		pv.mode = None;
 		pv.kind = kind;
-		pv.doc = None;
+		*pv.doc.borrow_mut() = None;
 		pv.ready = None;
 		pv.reading = None;
 		pv.loaded = false;
-		ui.set_text(pv.note, "");
-		ui.remove_class(pv.note, "on");
-
-		if let Some(fv) = pv.view.as_mut() {
-			fv.restart(ui, kind, mode, rendered);
-			fv.set_headless(headless);
+		if let Some(handle) = pv.view {
+			handle.with_view(ui, |ui, fv| {
+				fv.restart(ui, kind, mode, rendered);
+				fv.set_headless(ui, headless);
+			});
 		} else {
-			let mut fv = FileView::mount(ui, pv.body, pane_id, kind, mode, rendered, waker);
-			fv.set_headless(headless);
-			pv.view = Some(fv);
+			let body = ui.component_slot::<PreviewShell>(pv.host);
+			let handle =
+				FileHandle::mount(ui, body, kind, mode, rendered, Rc::clone(&pv.doc) as EditorSource);
+			handle.with_view(ui, |ui, fv| fv.set_headless(ui, headless));
+			pv.view = Some(handle);
 		}
 		pv.seq
 	};
@@ -233,7 +287,7 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		move |app, kind, _| {
 			if !app
 				.stage
-				.explorer(pane_id)
+				.registered::<crate::view::explorer::ExplorerView>(pane_id)
 				.is_some_and(|v| v.preview.seq == seq)
 			{
 				return false;
@@ -244,7 +298,7 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		move |app, result| {
 			if let Some(target) = app
 				.stage
-				.explorer(pane_id)
+				.registered::<crate::view::explorer::ExplorerView>(pane_id)
 				.filter(|v| v.preview.seq == seq)
 				.and_then(|v| v.preview.target.clone())
 			{
@@ -258,15 +312,16 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 /// `pane_id`.
 pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.explorer_mut(pane_id) else {
+	let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
 		return;
 	};
 	let pv = &mut view.preview;
 	if pv.kind.modes(true).contains(&mode)
-		&& let Some(fv) = pv.view.as_mut()
+		&& let Some(handle) = pv.view
 	{
 		pv.mode = Some(mode);
-		fv.set_mode(ui, pv.doc.as_ref(), mode);
+		let doc = pv.doc.borrow();
+		handle.with_view(ui, |ui, fv| fv.set_mode(ui, doc.as_ref(), mode));
 	}
 }
 
@@ -274,14 +329,17 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode) {
 /// for Explorer block `pane_id`. Returns whether more frames are needed.
 pub fn tick(app: &mut Tern, pane_id: u64, window: bool) -> bool {
 	// Drain off-thread `Prepare` decode job.
-	let ready = app.stage.explorer_mut(pane_id).and_then(|v| {
-		let handle = v.preview.ready.as_ref()?;
-		let mut got = None;
-		if handle.drain(|r| got = Some(r)) {
-			v.preview.ready = None;
-		}
-		got
-	});
+	let ready = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+		.and_then(|v| {
+			let handle = v.preview.ready.as_ref()?;
+			let mut got = None;
+			if handle.drain(|r| got = Some(r)) {
+				v.preview.ready = None;
+			}
+			got
+		});
 	match ready {
 		Some(Ready::Text { text, meta, size, cut }) => {
 			show_text(app, pane_id, text, meta, size, cut);
@@ -289,26 +347,29 @@ pub fn tick(app: &mut Tern, pane_id: u64, window: bool) -> bool {
 		Some(Ready::Bytes(bytes, note)) => {
 			set_status(app, pane_id, Load::Ready, note);
 			let Tern { ui, stage, .. } = app;
-			if let Some(fv) = stage
-				.explorer_mut(pane_id)
-				.and_then(|v| v.preview.view.as_mut())
+			if let Some(handle) = stage
+				.registered::<crate::view::explorer::ExplorerView>(pane_id)
+				.and_then(|v| v.preview.view)
 			{
-				fv.show_bytes(ui, &bytes);
+				handle.with_view(ui, |ui, fv| fv.show_bytes(ui, &bytes));
 			}
 		},
 		None => {},
 	}
 
 	// 3. Drain off-thread Markdown `Preparse` job.
-	let parsed_reading = app.stage.explorer_mut(pane_id).and_then(|v| {
-		let reading = v.preview.reading.as_ref()?;
-		let mut parsed = None;
-		let done = reading.handle.drain(|tree| parsed = Some(tree));
-		if parsed.is_none() && !done {
-			return None;
-		}
-		v.preview.reading.take().map(|r| (r, parsed))
-	});
+	let parsed_reading = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+		.and_then(|v| {
+			let reading = v.preview.reading.as_ref()?;
+			let mut parsed = None;
+			let done = reading.handle.drain(|tree| parsed = Some(tree));
+			if parsed.is_none() && !done {
+				return None;
+			}
+			v.preview.reading.take().map(|r| (r, parsed))
+		});
 	if let Some((Reading { text, meta, size, cut, .. }, parsed)) = parsed_reading {
 		present_text(app, pane_id, text, meta, size, cut, parsed);
 	}
@@ -316,15 +377,13 @@ pub fn tick(app: &mut Tern, pane_id: u64, window: bool) -> bool {
 	// 4. Advance `FileView::tick` (syntax highlighting, animations, decoded
 	//    frames).
 	let now = app.ui.now;
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.explorer_mut(pane_id) else {
-		return false;
-	};
-	let pv = &mut view.preview;
-	let Some(fv) = pv.view.as_mut() else {
-		return false;
-	};
-	fv.tick(ui, pv.doc.as_mut(), now, window)
+	let handle = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+		.and_then(|v| v.preview.view);
+	let ticked = handle.is_some_and(|h| h.tick(&mut app.ui, now, window));
+	work::drive(&mut app.ui);
+	ticked
 }
 
 fn on_fetched(
@@ -340,27 +399,33 @@ fn on_fetched(
 	let bytes = match data {
 		file::PreviewData::Bytes(bytes) => bytes,
 		file::PreviewData::Player(copy) => {
-			if let Some(v) = app.stage.explorer_mut(pane_id) {
+			if let Some(v) = app
+				.stage
+				.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+			{
 				v.preview.copy = copy;
 				let path = v
 					.preview
 					.copy
 					.as_ref()
-					.map_or(target.path.as_path(), file::LocalCopy::path);
-				if let Some(fv) = v.preview.view.as_mut() {
-					fv.show_media_path(&mut app.ui, path);
+					.map_or(target.path.as_path(), file::LocalCopy::path)
+					.to_path_buf();
+				if let Some(handle) = v.preview.view {
+					handle.with_view(&mut app.ui, |ui, fv| fv.show_media_path(ui, &path));
 				}
 			}
 			return set_status(app, pane_id, Load::Ready, None);
 		},
 		file::PreviewData::External => {
 			let path = hosts::on_this_machine(target.host).then_some(target.path.as_path());
-			if let Some(fv) = app
+			if let Some(handle) = app
 				.stage
-				.explorer_mut(pane_id)
-				.and_then(|v| v.preview.view.as_mut())
+				.registered::<crate::view::explorer::ExplorerView>(pane_id)
+				.and_then(|v| v.preview.view)
 			{
-				fv.show_external(&mut app.ui, path, "Remote media can be opened in a File block");
+				handle.with_view(&mut app.ui, |ui, fv| {
+					fv.show_external(ui, path, "Remote media can be opened in a File block");
+				});
 			}
 			return set_status(app, pane_id, Load::Ready, None);
 		},
@@ -373,10 +438,20 @@ fn on_fetched(
 			);
 		},
 	};
+	let Some(waker) = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+		.map(|v| v.preview.waker.clone())
+	else {
+		return;
+	};
 	let task = Prepare { bytes, path: target.path.to_string_lossy().into_owned(), kind, size };
-	let handle = work::spawn(task, stencil_editor::EditorHost::waker(app));
+	let handle = work::spawn(task, waker);
 	work::drive(&mut app.ui);
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.preview.ready = Some(handle);
 	}
 }
@@ -385,18 +460,18 @@ fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
 	let kind = file::shown_kind(&app.session.settings, kind);
 	let rendered = app.session.settings.files.markdown_rendered;
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.explorer_mut(pane_id) else {
+	let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
 		return;
 	};
 	let pv = &mut view.preview;
 	if pv.kind != kind {
 		pv.kind = kind;
-		if let Some(fv) = pv.view.as_mut() {
+		if let Some(handle) = pv.view {
 			let mode = pv
 				.mode
 				.filter(|m| kind.modes(rendered).contains(m))
 				.unwrap_or_else(|| kind.default_mode(rendered));
-			fv.set_kind(ui, kind, mode);
+			handle.with_view(ui, |ui, fv| fv.set_kind(ui, kind, mode));
 		}
 	}
 }
@@ -404,22 +479,34 @@ fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
 fn show_text(app: &mut Tern, pane_id: u64, text: Rope, meta: FileMeta, size: u64, cut: bool) {
 	let kind = meta.kind;
 	set_kind(app, pane_id, kind);
-	let rendered = app.stage.explorer(pane_id).is_some_and(|v| {
-		kind == Kind::Markdown
-			&& v
-				.preview
-				.view
-				.as_ref()
-				.is_some_and(|fv| fv.mode() == Mode::Rendered)
-	});
+	let rendered = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+		.is_some_and(|v| {
+			kind == Kind::Markdown
+				&& v
+					.preview
+					.view
+					.and_then(|h| h.view(&app.ui))
+					.is_some_and(|fv| fv.mode() == Mode::Rendered)
+		});
 	if !rendered {
 		present_text(app, pane_id, text, meta, size, cut, None);
 		return;
 	}
-	let waker = stencil_editor::EditorHost::waker(app);
+	let Some(waker) = app
+		.stage
+		.registered::<crate::view::explorer::ExplorerView>(pane_id)
+		.map(|v| v.preview.waker.clone())
+	else {
+		return;
+	};
 	let handle = work::spawn(Preparse { text: text.clone() }, waker);
 	work::drive(&mut app.ui);
-	if let Some(view) = app.stage.explorer_mut(pane_id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::explorer::ExplorerView>(pane_id)
+	{
 		view.preview.reading = Some(Reading { handle, text, meta, size, cut });
 	}
 }
@@ -434,20 +521,23 @@ fn present_text(
 	parsed: Option<Parsed>,
 ) {
 	meta.read_only = Some(String::from("Preview — double-click or press ⏎ to open"));
-	let waker = stencil_editor::EditorHost::waker(app);
+	let files_settings = app.session.settings.files.clone();
 	{
 		let Tern { ui, stage, .. } = app;
-		let Some(view) = stage.explorer_mut(pane_id) else {
+		let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
 			return;
 		};
 		let pv = &mut view.preview;
-		let doc = pv.doc.insert(Document::new(text, meta, &waker));
-		if let Some(fv) = pv.view.as_mut() {
-			file::sync_preview(ui, fv, doc, &app.session.settings.files);
-			match parsed {
-				Some(parsed) => fv.show_parsed(ui, doc, parsed),
-				None => fv.show(ui, Some(doc)),
-			}
+		*pv.doc.borrow_mut() = Some(Document::new(text, meta, &pv.waker));
+		let doc_ref = pv.doc.borrow();
+		if let (Some(handle), Some(doc)) = (pv.view, doc_ref.as_ref()) {
+			handle.with_view(ui, |ui, fv| {
+				file::sync_preview(ui, fv, doc, &files_settings);
+				match parsed {
+					Some(parsed) => fv.show_parsed(ui, doc, parsed),
+					None => fv.show(ui, Some(doc)),
+				}
+			});
 		}
 	}
 	let note = cut.then(|| {
@@ -463,23 +553,21 @@ fn present_text(
 fn set_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>) {
 	let now = app.ui.now;
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.explorer_mut(pane_id) else {
+	let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
 		return;
 	};
 	let pv = &mut view.preview;
 	pv.loaded = !matches!(load, Load::Opening | Load::Loading { .. });
-	if let (Some(fv), Some(target)) = (pv.view.as_mut(), &pv.target) {
+	if let (Some(handle), Some(target)) = (pv.view, &pv.target) {
 		let status = Status {
 			path: target.path.to_string_lossy().into_owned(),
 			load,
 			read_only: Some(String::from("Preview")),
 			..Status::default()
 		};
-		fv.status(ui, &status, now);
+		handle.with_view(ui, |ui, fv| fv.status(ui, &status, now));
 	}
-	let note = note.unwrap_or_default();
-	ui.toggle_class(pv.note, "on", !note.is_empty());
-	ui.set_text(pv.note, &note);
+	ui.patch_component::<PreviewShell>(pv.host, note);
 }
 
 fn prepare_bytes(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {

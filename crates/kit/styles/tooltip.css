@@ -1,8 +1,9 @@
 /* tooltips (TooltipLayer), kit-only: small floating glass, 12px, over everything, never hit. Its
    ink is vibrant, the second row's secondary; it flips with its backdrop both ways (its scheme
    picks the glass's appearance and the theme's glass inks), as Apple's small glass does */
-.tooltip {
+:host {
 	position: fixed;
+	box-sizing: border-box;
 	left: 0;
 	top: 0;
 	z-index: 1000;
@@ -34,61 +35,64 @@
 		glassIn 0.16s var(--out),
 		tipMove 0.16s var(--out);
 	transform-origin: 50% 0;
-	&:-stencil-backdrop-busy {
-		box-shadow: var(--pop-shadow-busy);
-	}
-	&:-stencil-backdrop-dark {
-		color-scheme: dark;
-	}
-	&:-stencil-backdrop-light:where([data-theme='dark'] *) {
-		color-scheme: light;
-	}
-	&.above {
-		transform-origin: 50% 100%;
-	}
-	/* shown right after another one hid (TooltipLayer marks it): there at once, as it is undelayed */
-	&.warm:not(.closing) {
-		animation: none;
-	}
-	/* a label wraps between words and never shrinks below its longest one (a word breaks only when it
-	   alone overflows the tooltip) */
-	.tt-lbl {
-		overflow-wrap: break-word;
-	}
-	&.rows {
-		flex-direction: column;
-		align-items: stretch;
-		gap: 2px;
-		padding: 6px 10px;
-	}
-	.tt-row {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		color: var(--t2);
-		-stencil-vibrancy: secondary;
-		&:first-child {
-			font-weight: 500;
-			color: var(--t1);
-			-stencil-vibrancy: primary;
-		}
-		/* a row's shortcut ends it, the rows' keys aligned */
-		.kbds {
-			margin-left: auto;
-			padding-left: 12px;
-		}
-	}
-	.kbds {
-		flex: none;
-		gap: 2px;
-	}
-	.kbd {
-		min-width: var(--kbd-tip);
-		height: var(--kbd-tip);
-		padding: 0 4px;
-		border-radius: 4px;
-		font-size: var(--fs-cap);
-	}
+}
+:host(:-stencil-backdrop-busy) {
+	box-shadow: var(--pop-shadow-busy);
+}
+:host(:-stencil-backdrop-dark) {
+	color-scheme: dark;
+}
+:host(:-stencil-backdrop-light:where([data-theme='dark'] *)) {
+	color-scheme: light;
+}
+:host(.above) {
+	transform-origin: 50% 100%;
+}
+/* shown right after another one hid (TooltipLayer marks it): there at once, as it is undelayed */
+:host(.warm:not(.closing)) {
+	animation: none;
+}
+/* a label wraps between words and never shrinks below its longest one (a word breaks only when it
+   alone overflows the tooltip) */
+:host .tt-lbl,
+:host::part(label) {
+	overflow-wrap: break-word;
+}
+:host(.rows) {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2px;
+	padding: 6px 10px;
+}
+:host .tt-row,
+:host::part(row) {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--t2);
+	-stencil-vibrancy: secondary;
+}
+:host .tt-row:first-child,
+:host::part(row):first-child {
+	font-weight: 500;
+	color: var(--t1);
+	-stencil-vibrancy: primary;
+}
+/* a row's shortcut ends it, the rows' keys aligned */
+:host .tt-row .kbds {
+	margin-left: auto;
+	padding-left: 12px;
+}
+:host .kbds {
+	flex: none;
+	gap: 2px;
+}
+:host .kbd {
+	min-width: var(--kbd-tip);
+	height: var(--kbd-tip);
+	padding: 0 4px;
+	border-radius: 4px;
+	font-size: var(--fs-cap);
 }
 @keyframes tipMove {
 	from {

@@ -23,10 +23,9 @@
 //! it, [`menus::branch_folder`]), branches and tags drag onto each other
 //! ([`super::refdrag`]); ↑↓ move between them, ⏎ activates. The list is
 //! one Tab stop (the row last focused); Esc in the filter clears it, then
-//! goes back to that row. Each section rebuilds only when its content
-//! changes, focus staying on the row it was on.
+//! goes back to that row. Ref identities keep focus across reordering.
 
-use std::{cmp::Ordering, path::PathBuf};
+use std::{cmp::Ordering, ffi::OsString, path::PathBuf, rc::Rc};
 
 use stencil_git::{
 	model::{Branch, Head, Oid, OperationKind, SubmoduleState, WorktreeKind, short},
@@ -36,15 +35,11 @@ use stencil_git::{
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_kit::{
-	DotState, NavGroup, NavGroupHandle, Selection, StatusDot, TreeDriver, TreeNav, TreeNavAction,
-	TreeNavRow, TreeNodes, TreeSelectMode,
+	DotState, NavGroup, NavGroupAction, NavGroupHandle, Selection, StatusDot, TreeDriver, TreeNav,
+	TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock,
-	css::{Keyword as K, Property as P},
-	ui,
-};
+use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ScrollBlock, Tag, ui};
 use stencil_window::grammar::Grammar;
 
 use super::{
@@ -133,17 +128,18 @@ impl Kind {
 		}
 	}
 
-	/// Position in [`Self::ALL`].
-	const fn index(self) -> usize {
-		self as usize
+	fn group(self) -> NavGroup {
+		let group = NavGroup::default().key(self.key()).label(&self.label());
+		match self.action() {
+			Some((icon, label, title)) => group.action((icon, &label, &title)),
+			None => group,
+		}
 	}
 }
 
-/// The Refs tab's nodes and state.
+/// Repository and user choices in the Refs tab.
 #[derive(Default)]
 pub struct Refs {
-	/// The mounted digest ([`mount`]).
-	nodes: Option<Nodes>,
 	/// The repository the tab last showed.
 	pub(in crate::view::git) root: Option<Place>,
 	/// Collapsed folder keys (`b:feature`, `b:feature/ui`) and remotes
@@ -153,32 +149,6 @@ pub struct Refs {
 	query: String,
 	/// Sections folded while filtering (reset with the filter).
 	shut: HashSet<Kind>,
-	/// What each section last showed.
-	shown: [Option<Section>; 6],
-	/// What the chrome (foot) last showed.
-	chrome: Option<Chrome>,
-}
-
-/// The mounted parts.
-struct Nodes {
-	/// `.ks`: filter, sections and foot.
-	body:   NodeId,
-	/// `label.nv-filter`.
-	filter: NodeId,
-	/// The filter `<input>`.
-	input:  NodeId,
-	/// `.ks-list`, the scrolling sections.
-	list:   NodeId,
-	/// One section per [`Kind`].
-	groups: [NavGroupHandle; 6],
-	/// `.nav-fold`: the empty kinds' line.
-	fold:   NodeId,
-	/// `.nv-empty`: nothing matches the filter.
-	none:   NodeId,
-	/// `.op-host` in the foot.
-	op:     NodeId,
-	/// `.gb-branch`, the branch footer.
-	card:   NodeId,
 }
 
 /// One section's content and header count.
@@ -309,6 +279,23 @@ enum Item {
 	},
 }
 
+impl Item {
+	/// A branch keeps its row when its tip moves. A stash follows its
+	/// commit, not the stack position that changes after a pop.
+	fn identity(&self) -> (std::mem::Discriminant<Self>, OsString) {
+		let path = match self {
+			Self::Folder { key, .. } => key.into(),
+			Self::Branch { name, .. } | Self::Tag { name, .. } | Self::Remote { name, .. } => {
+				name.into()
+			},
+			Self::Stash { target, .. } => target.into(),
+			Self::Worktree { path, .. } => path.as_os_str().to_owned(),
+			Self::Submodule { path } => path.into(),
+		};
+		(std::mem::discriminant(self), path)
+	}
+}
+
 /// A row's trailing meta.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Meta {
@@ -354,6 +341,39 @@ struct Card {
 	loading:  bool,
 }
 
+#[derive(Clone)]
+enum RefItemAction {
+	Filter(String),
+	Click(Item),
+	DblClick(Item),
+	Context(Item, f32, f32),
+	Nav(Kind, NavGroupAction),
+	Finish(Op),
+}
+
+fn handle_action(app: &mut Tern, act: &RefItemAction) -> bool {
+	match act {
+		RefItemAction::Filter(query) => set_query(app, query),
+		RefItemAction::Click(item) => {
+			if refdrag::swallow_click(app) {
+				return true;
+			}
+			click(app, item);
+		},
+		RefItemAction::DblClick(item) => double(app, item),
+		RefItemAction::Context(item, x, y) => context(app, item, *x, *y),
+		RefItemAction::Nav(kind, nav_act) => match *nav_act {
+			NavGroupAction::Action => self::act(app, *kind),
+			NavGroupAction::Toggle(folded) => fold(app, *kind, folded),
+		},
+		RefItemAction::Finish(op) => finish(app, op.clone()),
+	}
+	true
+}
+
+/// The keyboard shortcut can focus the field outside a render pass.
+struct FilterFocus(NodeId);
+
 /// Mounts the digest into the Files pane's Refs tab body (the pane calls
 /// this once it mounted its tab bodies).
 pub fn mount(app: &mut Tern) {
@@ -361,55 +381,76 @@ pub fn mount(app: &mut Tern) {
 	if !app.ui.contains(host) {
 		return;
 	}
-	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div ref=body class="ks">
-			<label ref=filter class="nv-filter">
+	digest(app, host);
+}
+
+/// Projects the controls from the current repository and query. Only this
+/// pass uses the section and status slots; the field owns keyboard routing.
+fn digest(app: &mut Tern, host: NodeId) -> (NodeId, NodeId) {
+	let repo = app.git.refs.root.is_some();
+	let query = &app.git.refs.query;
+	let mut input = NodeId::default();
+	let mut list = NodeId::default();
+	let mut foot = NodeId::default();
+	let body = ui!(retain &mut app.ui, host =>
+		<div class="ks">
+			<label class="nv-filter" class:has={!query.is_empty()} class:gone={!repo}>
 				<i:funnel/>
-				<input ref=input placeholder={tr!("git.refs.filter_refs")} aria-label={tr!("git.refs.filter_refs")} autocomplete="off" spellcheck="false"/>
-				<button ref=clear class="x" aria-label={tr!("git.refs.clear_filter")} title={tr!("git.refs.clear_filter_esc")}><i:x/></button>
+				<input ref={&mut input} placeholder={tr!("git.refs.filter_refs")}
+					aria-label={tr!("git.refs.filter_refs")} autocomplete="off" spellcheck="false"
+					on:input={|doc: &mut Document, ev: &mut stencil_ui::Event| {
+						let query = doc.input_value(ev.target).to_owned();
+						doc.emit(ev.current, RefItemAction::Filter(query));
+					}}/>
+				<button class="x" aria-label={tr!("git.refs.clear_filter")}
+					title={tr!("git.refs.clear_filter_esc")}
+					on:click={move |doc: &mut Document, ev: &mut stencil_ui::Event| {
+						ev.prevent();
+						doc.focus(input);
+						crate::view::defer(doc, clear_filter);
+					}}><i:x/></button>
 			</label>
-			<nav ref=list class="ks-list" aria-label={tr!("git.refs.refs")}/>
-			<div class="ks-foot">
-				<div ref=op class="op-host" style="display:contents"/>
-				<div ref=card class="gb-branch"/>
-			</div>
+			<nav ref={&mut list} class="ks-list" aria-label={tr!("git.refs.refs")}>
+				for kind in Kind::ALL, key = kind.key() {
+					<NavGroup props={kind.group()} memo={kind}
+						on:action={move |doc, node, action: &NavGroupAction| {
+							doc.emit(node, RefItemAction::Nav(kind, *action));
+							true
+						}}/>
+				}
+			</nav>
+			<div ref={&mut foot} class="ks-foot"/>
 		</div>
 	);
-	let groups = Kind::ALL.map(|kind| {
-		let mut g = NavGroup::<Tern>::default()
-			.key(kind.key())
-			.label(&kind.label())
-			.on_toggle(move |app: &mut Tern, &folded| fold(app, kind, folded));
-		if let Some(action) = kind.action() {
-			g = g
-				.action((action.0, &action.1, &action.2))
-				.on_action(move |app: &mut Tern| act(app, kind));
-		}
-		Component::mount(g, &mut app.ui, r.list)
+	if app.ui.state::<FilterFocus>(host).is_some() {
+		return (list, foot);
+	}
+	app.ui.set_state(host, FilterFocus(input));
+	if !query.is_empty() {
+		app.ui.set_input_value(input, query);
+	}
+	app.ui
+		.attach_component_sheets(body, "tn-git-refs", &[super::GRAPH, super::REFS]);
+	for index in 0..Kind::ALL.len() {
+		let root = app.ui.children(list)[index];
+		app.ui
+			.attach_component_sheets(root, "navgroup", &[super::GRAPH, super::REFS]);
+	}
+	app.ui.on_action::<RefItemAction>(body, |doc, act| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| {
+			handle_action(app, &act);
+		});
+		true
 	});
-	let ui = &mut app.ui;
-	let fold = ui!(ui, r.list => <div class="nav-fold"><span class="lbl"/></div>).root;
-	let none = stencil_kit::Empty::default()
-		.skin(stencil_kit::EmptySkin { root: "nv-empty", ..Default::default() })
-		.mount(ui, r.list)
-		.root;
-	wire_filter(app, r.input, r.clear);
-	wire_keys(app, r.list);
-	app.git.refs = Refs {
-		nodes: Some(Nodes {
-			body: r.body,
-			filter: r.filter,
-			input: r.input,
-			list: r.list,
-			groups,
-			fold,
-			none,
-			op: r.op,
-			card: r.card,
-		}),
-		..Refs::default()
-	};
+	wire_filter(app, input, list);
+	wire_keys(app, list, input);
+	(list, foot)
+}
+
+fn input(app: &Tern) -> Option<NodeId> {
+	let host = crate::view::files::tab_body(app, FilesTab::Refs);
+	app.ui.state::<FilterFocus>(host).map(|target| target.0)
 }
 
 /// The repository the tab acts on.
@@ -417,213 +458,195 @@ fn origin(app: &Tern) -> Option<Origin> {
 	app.git.refs.root.clone().map(Origin::repo)
 }
 
-/// The filter's typing, Esc (clear, then blur), ↓ (into the list) and
-/// clear button.
-fn wire_filter(app: &mut Tern, input: NodeId, clear: NodeId) {
-	let ui = &mut app.ui;
-	ui.on(input, EventKind::Input, |app: &mut Tern, ev: &mut Event| {
-		let text = app.ui.input_value(ev.target).to_owned();
-		set_query(app, &text);
-	});
-	ui.on(input, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| match ev.key {
-		Some(Key::Escape) => {
-			if app.git.refs.query.is_empty() {
-				// Out of the filter: to the list's row, else the focused pane.
-				let stop = focusables(app).into_iter().find(|&n| {
-					app.ui
-						.attr(n, "tabindex")
-						.and_then(|v| v.text().map(|t| t == "0"))
-						== Some(true)
+/// Esc clears, then leaves the filter. Down moves into the list.
+fn wire_filter(app: &mut Tern, input: NodeId, list: NodeId) {
+	app.ui
+		.on(input, EventKind::KeyDown, move |doc, ev| match ev.key {
+			Some(Key::Escape) => {
+				ev.prevent();
+				ev.stop();
+				crate::view::defer(doc, move |app| {
+					if app.git.refs.query.is_empty() {
+						// Out of the filter: to the list's row, else the focused
+						// pane.
+						let stop = focusables_in(&app.ui, list).into_iter().find(|&n| {
+							app.ui
+								.attr(n, "tabindex")
+								.and_then(|v| v.text().map(|t| t == "0"))
+								== Some(true)
+						});
+						match stop {
+							Some(row) => focus(app, row),
+							None => crate::view::stage::focus_grid(app),
+						}
+					} else {
+						clear_filter(app);
+					}
 				});
-				match stop {
-					Some(row) => focus(app, row),
-					None => crate::view::stage::focus_grid(app),
+			},
+			Some(Key::Down) => {
+				ev.prevent();
+				ev.stop();
+				let first = focusables_in(doc, list).first().copied();
+				if let Some(first) = first {
+					doc.focus(first);
+					doc.scroll_into_view(first, ScrollBlock::Nearest);
 				}
-			} else {
-				clear_filter(app);
-			}
-			ev.prevent();
-			ev.stop();
-		},
-		Some(Key::Down) => {
-			if let Some(&first) = focusables(app).first() {
-				focus(app, first);
-			}
-			ev.prevent();
-			ev.stop();
-		},
-		_ => {},
-	});
-	ui.on(clear, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		clear_filter(app);
-		app.ui.focus(input);
-		ev.prevent();
-	});
+			},
+			_ => {},
+		});
 }
 
 /// Navigate the list's rows, chips and section titles. Up from the first
 /// returns to the filter; the list is one Tab stop ([`rove`]).
-fn wire_keys(app: &mut Tern, list: NodeId) {
+fn wire_keys(app: &mut Tern, list: NodeId, input: NodeId) {
 	app.ui.set_state(list, TreeNav::default());
 	app.ui.set_state(list, Selection::<NodeId>::new());
-	app.ui
-		.on(list, EventKind::FocusIn, |app: &mut Tern, ev: &mut Event| {
-			rove(app, Some(ev.target));
-		});
-	app.ui
-		.on(list, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-			let Some(key) = ev.key else {
-				return;
-			};
-			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
-				return;
-			}
-			// Leave activation to the buttons and existing Git shortcuts to
-			// the window. Other printable keys can drive type-ahead.
-			if matches!(
-				key,
-				Key::Enter
-					| Key::Char(
-						'/' | 'j' | 'k' | 'w' | 'c' | 'r' | 'b' | 'v' | 'z' | 'e' | 's' | 'u' | 'x'
-					)
-			) {
-				return;
-			}
-			let all = focusables(app);
-			let at = all.iter().position(|&n| n == ev.target);
-			if matches!(key, Key::Up) && at == Some(0) {
-				if let Some(input) = app.git.refs.nodes.as_ref().map(|n| n.input) {
-					app.ui.focus(input);
-				}
-				ev.prevent();
-				ev.stop();
-				return;
-			}
-			let labels: Vec<String> = all
-				.iter()
-				.map(|&node| {
-					let label = app
-						.ui
-						.children(node)
-						.iter()
-						.copied()
-						.find(|&child| app.ui.has_class(child, "lbl"))
-						.unwrap_or(node);
-					app.ui.text_content(label)
-				})
-				.collect();
-			let rows: Vec<_> = all
-				.iter()
-				.enumerate()
-				.map(|(i, &node)| {
-					let depth = app
-						.ui
-						.attr(node, "data-ref-depth")
-						.and_then(|v| v.text()?.parse::<usize>().ok())
-						.unwrap_or(0);
-					let expanded = app
-						.ui
-						.attr(node, "aria-expanded")
-						.and_then(|v| v.text().map(|t| t == "true"));
-					TreeNavRow {
-						depth,
-						has_children: expanded.is_some() && app.ui.has_class(node, "folder"),
-						open: expanded == Some(true),
-						label: &labels[i],
-					}
-				})
-				.collect();
-			let scroller = app.ui.closest(ev.target, ".ks-sub").unwrap_or(list);
-			let driver = TreeDriver {
-				root: list,
-				scroller,
-				stride: app.ui.zoom_of(list).window(24.0),
-				nodes: TreeNodes::Roving(&all),
-				keys: &all,
-				rows: &rows,
-				mode: TreeSelectMode::Cursor,
-			};
-			let page = driver.page(&app.ui);
-			let Some(nav) = app.ui.state_mut::<TreeNav>(list) else {
-				return;
-			};
-			let action = nav.key(key, &rows, at, page, ev.time);
-			let Some(mut selection) = app.ui.take_state::<Selection<NodeId>>(list) else {
-				return;
-			};
-			selection.retain(|key| all.contains(key));
-			if let Some(index) = at {
-				selection.set_cursor(all[index]);
-			}
-			let action = driver.apply(&mut app.ui, &mut selection, action);
-			app.ui.set_state(list, selection);
-			match action {
-				TreeNavAction::Move(_) => {},
-				TreeNavAction::Fold(_) => {
-					if let Some(node) = at.map(|i| all[i])
-						&& let Some(key) = app
-							.ui
-							.attr(node, "data-ref-fold")
-							.and_then(|v| v.text().map(|t| t.into_owned()))
-					{
-						app.git.refs.closed.toggle(&key);
-						sync(app);
-					}
-				},
-				TreeNavAction::Handled => {},
-				TreeNavAction::Activate | TreeNavAction::Ignored => return,
-			}
+	app.ui.on(list, EventKind::FocusIn, move |doc, ev| {
+		rove(doc, list, Some(ev.target));
+	});
+	app.ui.on(list, EventKind::KeyDown, move |doc, ev| {
+		let Some(key) = ev.key else {
+			return;
+		};
+		if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+			return;
+		}
+		// Leave activation to the buttons and existing Git shortcuts to
+		// the window. Other printable keys can drive type-ahead.
+		if matches!(
+			key,
+			Key::Enter
+				| Key::Char(
+					'/' | 'j' | 'k' | 'w' | 'c' | 'r' | 'b' | 'v' | 'z' | 'e' | 's' | 'u' | 'x'
+				)
+		) {
+			return;
+		}
+		let all = focusables_in(doc, list);
+		let at = all.iter().position(|&n| n == ev.target);
+		if matches!(key, Key::Up) && at == Some(0) {
+			doc.focus(input);
 			ev.prevent();
 			ev.stop();
-		});
+			return;
+		}
+		let labels: Vec<String> = all
+			.iter()
+			.map(|&node| {
+				let label = doc
+					.children(node)
+					.iter()
+					.copied()
+					.find(|&child| doc.has_class(child, "lbl"))
+					.unwrap_or(node);
+				doc.text_content(label)
+			})
+			.collect();
+		let rows: Vec<_> = all
+			.iter()
+			.enumerate()
+			.map(|(i, &node)| {
+				let depth = doc
+					.attr(node, "data-ref-depth")
+					.and_then(|v| v.text()?.parse::<usize>().ok())
+					.unwrap_or(0);
+				let expanded = doc
+					.attr(node, "aria-expanded")
+					.and_then(|v| v.text().map(|t| t == "true"));
+				TreeNavRow {
+					depth,
+					has_children: expanded.is_some() && doc.has_class(node, "folder"),
+					open: expanded == Some(true),
+					label: &labels[i],
+				}
+			})
+			.collect();
+		let scroller = doc.closest(ev.target, ".ks-sub").unwrap_or(list);
+		let driver = TreeDriver {
+			root: list,
+			scroller,
+			stride: doc.zoom_of(list).window(24.0),
+			nodes: TreeNodes::Roving(&all),
+			keys: &all,
+			rows: &rows,
+			mode: TreeSelectMode::Cursor,
+		};
+		let page = driver.page(doc);
+		let Some(nav) = doc.state_mut::<TreeNav>(list) else {
+			return;
+		};
+		let action = nav.key(key, &rows, at, page, ev.time);
+		let Some(mut selection) = doc.take_state::<Selection<NodeId>>(list) else {
+			return;
+		};
+		selection.retain(|key| all.contains(key));
+		if let Some(index) = at {
+			selection.set_cursor(all[index]);
+		}
+		let action = driver.apply(doc, &mut selection, action);
+		doc.set_state(list, selection);
+		match action {
+			TreeNavAction::Move(_) => {},
+			TreeNavAction::Fold(_) => {
+				if let Some(node) = at.map(|i| all[i])
+					&& let Some(key) = doc
+						.attr(node, "data-ref-fold")
+						.and_then(|v| v.text().map(|t| t.into_owned()))
+				{
+					crate::view::defer(doc, move |app| {
+						app.git.refs.closed.toggle(&key);
+						sync(app);
+					});
+				}
+			},
+			TreeNavAction::Handled => {},
+			TreeNavAction::Activate | TreeNavAction::Ignored => return,
+		}
+		ev.prevent();
+		ev.stop();
+	});
 }
 
 /// The list's buttons in document order, skipping hidden sections and the
 /// insides of folded ones.
-fn focusables(app: &Tern) -> Vec<NodeId> {
+fn focusables_in(doc: &Document, list: NodeId) -> Vec<NodeId> {
 	let mut out = Vec::new();
-	let Some(n) = &app.git.refs.nodes else {
-		return out;
-	};
-	let mut stack = vec![n.list];
+	let mut stack = vec![list];
 	while let Some(node) = stack.pop() {
-		let folded =
-			app.ui.has_class(node, "nav-items") && app.ui.closest(node, ".collapsed").is_some();
-		if folded || app.ui.has_class(node, "gone") {
+		let folded = doc.has_class(node, "nav-items") && doc.closest(node, ".collapsed").is_some();
+		if folded || doc.has_class(node, "gone") {
 			continue;
 		}
-		if app.ui.matches(node, "button") {
+		if doc.matches(node, "button") {
 			out.push(node);
 			continue;
 		}
-		stack.extend(app.ui.children(node).iter().rev().copied());
+		stack.extend(doc.children(node).iter().rev().copied());
 	}
 	out
 }
 
 /// Makes one of the list's buttons its Tab stop (`tabindex="0"`, the
 /// others `-1`): `stop`, else the one that was, else the first.
-fn rove(app: &mut Tern, stop: Option<NodeId>) {
-	let all = focusables(app);
-	let is_stop = |app: &Tern, n: NodeId| {
-		app.ui
-			.attr(n, "tabindex")
-			.and_then(|v| v.text().map(|t| t == "0"))
-			== Some(true)
-	};
+fn rove(doc: &mut Document, list: NodeId, stop: Option<NodeId>) {
+	let all = focusables_in(doc, list);
 	let stop = stop
 		.filter(|s| all.contains(s))
-		.or_else(|| all.iter().copied().find(|&n| is_stop(app, n)))
+		.or_else(|| {
+			all.iter().copied().find(|&n| {
+				doc.attr(n, "tabindex")
+					.is_some_and(|v| v.text().is_some_and(|t| t == "0"))
+			})
+		})
 		.or_else(|| all.first().copied());
 	for n in all {
 		let index = if Some(n) == stop { "0" } else { "-1" };
-		if app
-			.ui
+		if !doc
 			.attr(n, "tabindex")
-			.and_then(|v| v.text().map(|t| t == index))
-			!= Some(true)
+			.is_some_and(|v| v.text().is_some_and(|t| t == index))
 		{
-			app.ui.set_attr(n, "tabindex", index);
+			doc.set_attr(n, "tabindex", index);
 		}
 	}
 }
@@ -640,17 +663,12 @@ fn set_query(app: &mut Tern, text: &str) {
 		app.git.refs.shut.clear();
 	}
 	text.clone_into(&mut app.git.refs.query);
-	if let Some(n) = &app.git.refs.nodes {
-		let filter = n.filter;
-		app.ui.toggle_class(filter, "has", !text.is_empty());
-	}
 	sync(app);
 }
 
 /// Types `text` into the filter.
 pub fn filter(app: &mut Tern, text: &str) {
-	if let Some(n) = &app.git.refs.nodes {
-		let input = n.input;
+	if let Some(input) = input(app) {
 		app.ui.set_input_value(input, text);
 	}
 	set_query(app, text);
@@ -686,19 +704,15 @@ pub fn set_folded(app: &mut Tern, kind: Kind, folded: bool) {
 
 /// Whether the tab (its filter or list) has keyboard focus.
 pub fn has_focus(app: &Tern) -> bool {
-	let Some(n) = &app.git.refs.nodes else {
-		return false;
-	};
-	let body = n.body;
+	let host = crate::view::files::tab_body(app, FilesTab::Refs);
 	app.ui
 		.focused()
-		.is_some_and(|f| f == body || app.ui.ancestors(f).any(|a| a == body))
+		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == host))
 }
 
 /// `/` while the tab has focus: focuses the filter.
 pub fn focus_filter(app: &mut Tern) {
-	if let Some(n) = &app.git.refs.nodes {
-		let input = n.input;
+	if let Some(input) = input(app) {
 		app.ui.focus(input);
 	}
 }
@@ -707,14 +721,14 @@ pub fn focus_filter(app: &mut Tern) {
 /// (count, on screen, folded).
 pub fn state(app: &Tern) -> serde_json::Value {
 	let sections: Vec<serde_json::Value> = Kind::ALL
-		.iter()
-		.zip(&app.git.refs.shown)
-		.map(|(kind, shown)| {
+		.into_iter()
+		.map(|kind| {
+			let shown = section(app, kind);
 			serde_json::json!({
 				"kind": kind.key(),
-				"count": shown.as_ref().map_or_default(|s| s.count),
-				"shown": shown.as_ref().is_some_and(|s| !s.content.is_empty()),
-				"folded": folded(app, *kind),
+				"count": shown.count,
+				"shown": !shown.content.is_empty(),
+				"folded": folded(app, kind),
 			})
 		})
 		.collect();
@@ -769,7 +783,6 @@ fn act(app: &mut Tern, kind: Kind) {
 /// Section `kind` for the followed repository and filter (empty content:
 /// the section hides).
 fn section(app: &Tern, kind: Kind) -> Section {
-	let empty = Section { count: 0, content: Content::Rows(Vec::new()) };
 	let Some(repo) = app
 		.git
 		.refs
@@ -777,7 +790,12 @@ fn section(app: &Tern, kind: Kind) -> Section {
 		.as_ref()
 		.and_then(|root| app.session.repos.get(root))
 	else {
-		return empty;
+		let content = match kind {
+			Kind::Remotes => Content::Remotes(Vec::new()),
+			Kind::Tags => Content::Chips(Vec::new()),
+			_ => Content::Rows(Vec::new()),
+		};
+		return Section { count: 0, content };
 	};
 	let snap = &repo.snap;
 	let q = app.git.refs.query.trim().to_lowercase();
@@ -1161,13 +1179,11 @@ fn fold_line(present: [bool; 6]) -> String {
 /// repository for it.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("git_refs_sync").entered();
-	let Some(body) = app.git.refs.nodes.as_ref().map(|n| n.body) else {
+	let host = crate::view::files::tab_body(app, FilesTab::Refs);
+	if !app.ui.contains(host) {
 		return;
-	};
-	if !app.ui.contains(body)
-		|| !crate::view::files::is_open(app)
-		|| crate::view::files::tab(app) != FilesTab::Refs
-	{
+	}
+	if !crate::view::files::is_open(app) || crate::view::files::tab(app) != FilesTab::Refs {
 		app.git.refs.root = None;
 		return;
 	}
@@ -1178,125 +1194,71 @@ pub fn sync(app: &mut Tern) {
 	let chrome = chrome(app);
 	let filtering = !app.git.refs.query.trim().is_empty();
 	let mut hits = 0;
-	let list = app.git.refs.nodes.as_ref().map(|n| n.list);
-	let kept = list.and_then(|list| super::keep(&mut app.ui, list));
-	for kind in Kind::ALL {
+	let (list, foot) = digest(app, host);
+	let kept = super::keep(&mut app.ui, list);
+	for (index, kind) in Kind::ALL.into_iter().enumerate() {
 		let next = section(app, kind);
 		hits += next.count;
-		let i = kind.index();
-		let Some(n) = &app.git.refs.nodes else {
-			return;
-		};
-		let group = n.groups[i];
-		if app.git.refs.shown[i].as_ref() != Some(&next) {
-			mount_section(app, group, &next);
-			app.git.refs.shown[i] = Some(next);
-		}
+		let root = app.ui.children(list)[index];
+		let group = *app
+			.ui
+			.component_state::<NavGroup>(root)
+			.expect("mounted ref section");
+		mount_section(app, group, next);
 		let fold = folded(app, kind);
 		group.set_collapsed(&mut app.ui, fold);
 	}
-	if let Some(list) = list {
-		super::refocus(&mut app.ui, list, kept);
-	}
-	rove(app, None);
-	let Some(n) = &app.git.refs.nodes else {
-		return;
-	};
-	let (fold, none, filter) = (n.fold, n.none, n.filter);
 	let line = if repo && !filtering {
 		fold_line(chrome.present)
 	} else {
 		String::new()
 	};
-	let lbl = app.ui.children(fold).first().copied();
-	if let Some(lbl) = lbl
-		&& app.ui.text_content(lbl) != line
-	{
-		app.ui.set_text(lbl, &line);
-	}
-	app.ui.toggle_class(fold, "gone", line.is_empty());
 	let miss = repo && filtering && hits == 0;
-	if miss {
-		let text = tr!("git.refs.no_refs_match_value", value = app.git.refs.query.trim());
-		app.ui.set_text(none, &text);
-	}
-	app.ui.toggle_class(none, "gone", !miss);
-	app.ui.toggle_class(filter, "gone", !repo);
-	if app.git.refs.chrome.as_ref() != Some(&chrome) {
-		sync_chrome(app, &chrome);
-		app.git.refs.chrome = Some(chrome);
-	}
+	let query = &app.git.refs.query;
+	ui!(retain &mut app.ui, list =>
+		<div style="display:contents">
+			<div class="nav-fold" class:gone={line.is_empty()}><span class="lbl">{line}</span></div>
+			<div class="nv-empty" class:gone={!miss}>
+				if miss { {tr!("git.refs.no_refs_match_value", value = query.trim())} }
+			</div>
+		</div>
+	);
+	super::refocus(&mut app.ui, list, kept);
+	rove(&mut app.ui, list, None);
+	sync_chrome(&mut app.ui, foot, chrome);
 }
 
 /// Replaces a section's content and count (hidden when empty).
-fn mount_section(app: &mut Tern, group: NavGroupHandle, s: &Section) {
-	let items = group.items;
-	app.ui.clear_children(items);
+fn mount_section(app: &mut Tern, group: NavGroupHandle, section: Section) {
+	let origin = origin(app);
+	let section = Rc::new(section);
+	// The repo is part of the input: even identical branch names may
+	// have to arm a drag from a different checkout.
 	app.ui
-		.toggle_class(group.root, "gone", s.content.is_empty());
-	group.set_count(&mut app.ui, s.count);
-	match &s.content {
-		Content::Rows(rows) => {
-			for row in rows {
-				mount_row(app, items, row);
+		.memo::<Section, _>(group.root, (origin.clone(), Rc::clone(&section)), |doc, root| {
+			doc.toggle_class(root, "gone", section.content.is_empty());
+			group.set_count(doc, section.count);
+			match &section.content {
+				Content::Rows(rows) => patch_rows(doc, group.items, origin.as_ref(), rows),
+				Content::Remotes(remotes) => patch_remotes(doc, group.items, origin.as_ref(), remotes),
+				Content::Chips(chips) => patch_chips(doc, group.items, origin.as_ref(), chips),
 			}
-		},
-		Content::Remotes(remotes) => {
-			for remote in remotes {
-				mount_remote(app, items, remote);
-			}
-		},
-		Content::Chips(chips) => {
-			let cloud = ui!(&mut app.ui, items => <div class="ks-cloud"/>).root;
-			for chip in chips {
-				mount_chip(app, cloud, chip);
-			}
-		},
-	}
-}
-
-/// One remote: its row, then its branches' sub-list (capped, fading when
-/// it scrolls).
-fn mount_remote(app: &mut Tern, items: NodeId, remote: &Remote) {
-	let key = format!("r:{}", remote.name);
-	let ui = &mut app.ui;
-	let r = ui!(ui, items =>
-		<button ref=el class="nav-row folder ks-remote" class:closed={remote.closed}
-			aria-expanded={if remote.closed { "false" } else { "true" }}
-			title={format!("{} · {}", remote.name, tr!("git.refs.count_plural_one_branch_other_branches", count = remote.count))}>
-			<i:chev class="fchev"/>
-			<i:globe/>
-			<span class="lbl">{remote.name.clone()}</span>
-			<span class="meta">{remote.count.to_string()}</span>
-		</button>
-	);
-	app.ui.set_attr(r.el, "data-ref-depth", "0");
-	app.ui.set_attr(r.el, "data-ref-fold", key.clone());
-	wire(app, r.el, Item::Folder { key, closed: remote.closed });
-	if remote.rows.is_empty() {
-		return;
-	}
-	let sub =
-		ui!(&mut app.ui, items => <div class="ks-sub" class:ovf={remote.rows.len() > SUB_ROWS}/>)
-			.root;
-	for row in &remote.rows {
-		mount_row(app, sub, row);
-	}
-	if remote.rows.len() > SUB_ROWS {
-		// The fade says “more below” until the sub-list reaches its end.
-		app.ui.on(sub, EventKind::Scroll, move |app: &mut Tern, _| {
-			let end = app.ui.node(sub).scroll[1] >= app.ui.max_scroll(sub)[1] - 1.0;
-			app.ui.toggle_class(sub, "end", end);
 		});
+}
+
+fn ref_target_of(item: &Item) -> Option<RefTarget> {
+	match item {
+		Item::Branch { name, .. } => Some(RefTarget { name: name.clone(), tag: false }),
+		Item::Remote { remote, name, .. } => {
+			Some(RefTarget { name: format!("{remote}/{name}"), tag: false })
+		},
+		Item::Tag { name, .. } => Some(RefTarget { name: name.clone(), tag: true }),
+		_ => None,
 	}
 }
 
-/// Mounts one row into `items`.
-fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
-	let ui = &mut app.ui;
-	let folder = matches!(row.item, Item::Folder { .. });
-	let closed = matches!(row.item, Item::Folder { closed: true, .. });
-	let icon = match &row.item {
+fn row_icon(row: &Row) -> Icon {
+	match &row.item {
 		Item::Folder { .. } => Icon::Folder,
 		Item::Branch { .. } => super::ref_label::icon(super::ref_label::Identity {
 			kind:     stencil_git::model::RefKind::Branch,
@@ -1324,103 +1286,201 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 			checkout: *kind == WorktreeKind::Checkout,
 		}),
 		Item::Submodule { .. } => Icon::Box,
-	};
-	let full = match &row.item {
-		Item::Worktree { path, kind: WorktreeKind::Checkout } => {
-			tr!(
-				"git.refs.ovnfs_checkout_value_value2",
-				value = &row.label,
-				value2 = stencil_i18n::Arg::display(&path.display())
-			)
-		},
+	}
+}
+
+fn row_title(row: &Row) -> String {
+	match &row.item {
+		Item::Worktree { path, kind: WorktreeKind::Checkout } => tr!(
+			"git.refs.ovnfs_checkout_value_value2",
+			value = &row.label,
+			value2 = stencil_i18n::Arg::display(&path.display())
+		),
 		_ => format!("{}{}", row.dim, row.label),
-	};
-	let r = ui!(ui, items =>
-		<button ref=el class="nav-row" class:cur={row.cur} class:folder={folder} class:closed={closed} title={full}>
-			if folder { <i:chev class="fchev"/> }
-			{icon}
-			<span ref=lbl class="lbl"/>
-			<span ref=meta class="meta"/>
-		</button>
-	);
-	ui.set_attr(r.el, "data-ref-depth", row.depth.to_string());
-	if let Item::Folder { key, .. } = &row.item {
-		ui.set_attr(r.el, "aria-expanded", if closed { "false" } else { "true" });
-		ui.set_attr(r.el, "data-ref-fold", key.clone());
 	}
-	if row.dim.is_empty() {
-		ui.set_text(r.lbl, &row.label);
-	} else {
-		ui!(ui, r.lbl => <span class="dim">{row.dim.clone()}</span>);
-		ui!(ui, r.lbl => <span>{row.label.clone()}</span>);
-	}
-	if row.depth > 0 {
-		ui.add_class(r.el, &format!("depth-{}", row.depth.min(4)));
-	}
-	match &row.meta {
-		Meta::None => {},
-		Meta::Text(t) => ui.set_text(r.meta, t),
-		Meta::Gone => {
-			ui!(ui, r.meta => <span class="gone">{tr!("git.refs.gone")}</span>);
-		},
-		Meta::AheadBehind(a, b) => {
-			let ab = ui!(ui, r.meta => <span class="ab"/>).root;
-			if *a > 0 {
-				ui!(ui, ab => <span class="up">{format!("↑{a}")}</span>);
-			}
-			if *b > 0 {
-				ui!(ui, ab => <span class="dn">{format!("↓{b}")}</span>);
-			}
-		},
-	}
-	wire(app, r.el, row.item.clone());
 }
 
-/// Mounts one chip into `cloud`.
-fn mount_chip(app: &mut Tern, cloud: NodeId, chip: &Chip) {
-	let r = ui!(&mut app.ui, cloud =>
-		<button ref=el class="ks-chip" class:latest={chip.latest} title={chip.title.clone()}>
-			<span>{chip.label.clone()}</span>
-		</button>
-	);
-	wire(app, r.el, chip.item.clone());
-}
-
-/// A row's or chip's handlers: drag (refs), click, double-click, menu.
-fn wire(app: &mut Tern, el: NodeId, item: Item) {
-	let target = match &item {
-		Item::Branch { name, .. } => Some(RefTarget { name: name.clone(), tag: false }),
-		Item::Remote { remote, name, .. } => {
-			Some(RefTarget { name: format!("{remote}/{name}"), tag: false })
-		},
-		Item::Tag { name, .. } => Some(RefTarget { name: name.clone(), tag: true }),
-		_ => None,
-	};
-	if let Some(target) = target
-		&& let Some(origin) = origin(app)
-	{
-		refdrag::attach(app, &origin, el, &target);
-	}
-	let k = item.clone();
-	app.ui.on(el, EventKind::Click, move |app: &mut Tern, _| {
-		if refdrag::swallow_click(app) {
-			return;
-		}
-		click(app, &k);
-	});
-	let k = item.clone();
-	app.ui
-		.on(el, EventKind::DblClick, move |app: &mut Tern, _| double(app, &k));
-	app.ui
-		.on(el, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			if ev.button == PointerButton::Secondary
-				|| (ev.button == PointerButton::Primary && ev.mods.secondary)
+/// A row or chip keeps one current command target. A ref that moves
+/// during a refresh dispatches its new tip without replacing the button.
+fn bind_item(doc: &mut Document, node: NodeId, origin: Option<&Origin>, item: &Item) {
+	if doc.state::<Item>(node).is_none() {
+		doc.on(node, EventKind::Click, |doc, ev| {
+			if let Some(item) = doc.state::<Item>(ev.current).cloned() {
+				doc.emit(ev.current, RefItemAction::Click(item));
+			}
+		});
+		doc.on(node, EventKind::DblClick, |doc, ev| {
+			if let Some(item) = doc.state::<Item>(ev.current).cloned() {
+				doc.emit(ev.current, RefItemAction::DblClick(item));
+			}
+		});
+		doc.on(node, EventKind::PointerDown, |doc, ev| {
+			if (ev.button == PointerButton::Secondary
+				|| (ev.button == PointerButton::Primary && ev.mods.secondary))
+				&& let Some(item) = doc.state::<Item>(ev.current).cloned()
 			{
-				context(app, &item, ev.x, ev.y);
+				doc.emit(ev.current, RefItemAction::Context(item, ev.x, ev.y));
 				ev.prevent();
 				ev.stop();
 			}
 		});
+	}
+	doc.set_state(node, item.clone());
+	if let Some(origin) = origin
+		&& let Some(target) = ref_target_of(item)
+	{
+		refdrag::attach_doc(doc, origin, node, &target);
+	}
+}
+
+fn buttons<T>(
+	doc: &mut Document,
+	parent: NodeId,
+	origin: Option<&Origin>,
+	rows: &[T],
+	item: fn(&T) -> &Item,
+	patch: impl Fn(&mut Document, NodeId, &T),
+) {
+	let render = |doc: &mut Document, node, row: &T| {
+		bind_item(doc, node, origin, item(row));
+		patch(doc, node, row);
+	};
+	doc.reconcile_children(
+		parent,
+		rows.iter().map(|row| (parent, item(row).identity(), row)),
+		|doc, _, _, row| {
+			let node = doc.create(Tag::Button);
+			render(doc, node, row);
+			node
+		},
+		|doc, node, _, row| render(doc, node, row),
+	);
+}
+
+fn patch_rows(doc: &mut Document, container: NodeId, origin: Option<&Origin>, rows: &[Row]) {
+	buttons(
+		doc,
+		container,
+		origin,
+		rows,
+		|row| &row.item,
+		|doc, node, row| {
+			let fold_key = match &row.item {
+				Item::Folder { key, .. } => Some(key.as_str()),
+				_ => None,
+			};
+			let folder = fold_key.is_some();
+			let closed = matches!(row.item, Item::Folder { closed: true, .. });
+			let class = if row.depth > 0 {
+				format!("nav-row depth-{}", row.depth.min(4))
+			} else {
+				String::from("nav-row")
+			};
+			ui!(patch doc, node =>
+				<button class={class} class:cur={row.cur} class:folder={folder}
+					class:closed={closed} title={row_title(row)}
+					data-ref-depth={row.depth.to_string()}
+					aria-expanded={folder.then_some(if closed { "false" } else { "true" })}
+					data-ref-fold={fold_key}>
+					if folder { <i:chev class="fchev"/> }
+					<i:{row_icon(row)}/>
+					<span class="lbl">
+						if row.dim.is_empty() {
+							{&row.label}
+						} else {
+							<span class="dim">{&row.dim}</span><span>{&row.label}</span>
+						}
+					</span>
+					<span class="meta">
+						match &row.meta {
+							Meta::None => {},
+							Meta::Text(t) => { {t} },
+							Meta::Gone => { <span class="gone">{tr!("git.refs.gone")}</span> },
+							Meta::AheadBehind(a, b) => {
+								<span class="ab">
+									if *a > 0 { <span class="up">{format!("↑{a}")}</span> }
+									if *b > 0 { <span class="dn">{format!("↓{b}")}</span> }
+								</span>
+							},
+						}
+					</span>
+				</button>
+			);
+		},
+	);
+}
+
+fn patch_remotes(doc: &mut Document, items: NodeId, origin: Option<&Origin>, remotes: &[Remote]) {
+	// The button and its independently scrolling subgroup are siblings.
+	let entries = remotes.iter().flat_map(|remote| {
+		[false, true]
+			.into_iter()
+			.take(if remote.rows.is_empty() { 1 } else { 2 })
+			.map(move |sub| (items, (remote.name.clone(), sub), remote))
+	});
+	let render = |doc: &mut Document, node: NodeId, sub: bool, remote: &Remote| {
+		if sub {
+			let ovf = remote.rows.len() > SUB_ROWS;
+			ui!(patch doc, node =>
+				<div class="ks-sub" class:ovf={ovf}
+					on:scroll={move |doc, ev| {
+						if ovf {
+							let s = ev.current;
+							let end = doc.node(s).scroll[1] >= doc.max_scroll(s)[1] - 1.0;
+							doc.toggle_class(s, "end", end);
+						}
+					}}/>
+			);
+			patch_rows(doc, node, origin, &remote.rows);
+		} else {
+			let key = format!("r:{}", remote.name);
+			let item = Item::Folder { key: key.clone(), closed: remote.closed };
+			bind_item(doc, node, origin, &item);
+			let title = format!(
+				"{} · {}",
+				remote.name,
+				tr!("git.refs.count_plural_one_branch_other_branches", count = remote.count)
+			);
+			ui!(patch doc, node =>
+				<button class="nav-row folder ks-remote" class:closed={remote.closed}
+					aria-expanded={if remote.closed { "false" } else { "true" }}
+					title={title} data-ref-depth="0" data-ref-fold={key}>
+					<i:chev class="fchev"/>
+					<i:globe/>
+					<span class="lbl">{&remote.name}</span>
+					<span class="meta">{remote.count}</span>
+				</button>
+			);
+		}
+	};
+	doc.reconcile_children(
+		items,
+		entries,
+		|doc, _, (_, sub), remote| {
+			let node = doc.create(if *sub { Tag::Div } else { Tag::Button });
+			render(doc, node, *sub, remote);
+			node
+		},
+		|doc, node, (_, sub), remote| render(doc, node, *sub, remote),
+	);
+}
+
+fn patch_chips(doc: &mut Document, items: NodeId, origin: Option<&Origin>, chips: &[Chip]) {
+	let cloud = ui!(retain doc, items => <div class="ks-cloud"/>);
+	buttons(
+		doc,
+		cloud,
+		origin,
+		chips,
+		|chip| &chip.item,
+		|doc, node, chip| {
+			ui!(patch doc, node =>
+				<button class="ks-chip" class:latest={chip.latest} title={&chip.title}>
+					<span>{&chip.label}</span>
+				</button>
+			);
+		},
+	);
 }
 
 /// A plain click: folders and remotes toggle, refs jump to their commit in
@@ -1515,32 +1575,43 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 				.lead(Icon::Fetch)
 				.on_click({
 					let origin = origin.clone();
-					move |app: &mut Tern| {
-						app.session.repos.fetch(&origin.root);
-						app.render();
+					move |doc| {
+						let origin = origin.clone();
+						crate::view::defer(doc, move |app| {
+							app.session.repos.fetch(&origin.root);
+							app.render();
+						});
 					}
 				}),
 				stencil_kit::MenuItem::new(tr!("git.refs.open_on_the_web"))
 					.lead(Icon::Globe)
 					.on_click({
 						let (origin, remote) = (origin.clone(), remote.clone());
-						move |app: &mut Tern| menus::open_remote(app, &origin, &remote)
+						move |doc| {
+							let (origin, remote) = (origin.clone(), remote.clone());
+							crate::view::defer(doc, move |app| {
+								menus::open_remote(app, &origin, &remote);
+							});
+						}
 					}),
 				stencil_kit::MenuItem::new(tr!("git.refs.copy_url"))
 					.lead(Icon::Copy)
 					.on_click({
 						let (root, remote) = (origin.root.clone(), remote.clone());
-						move |app: &mut Tern| {
-							let url = app.session.repos.get(&root).and_then(|r| {
-								r.snap
-									.remotes
-									.iter()
-									.find(|x| x.name == remote)
-									.map(|x| x.url.clone())
+						move |doc| {
+							let (root, remote) = (root.clone(), remote.clone());
+							crate::view::defer(doc, move |app| {
+								let url = app.session.repos.get(&root).and_then(|r| {
+									r.snap
+										.remotes
+										.iter()
+										.find(|x| x.name == remote)
+										.map(|x| x.url.clone())
+								});
+								if let Some(url) = url {
+									menus::copy(app, &url);
+								}
 							});
-							if let Some(url) = url {
-								menus::copy(app, &url);
-							}
 						}
 					}),
 				stencil_kit::MenuItem::separator(),
@@ -1549,16 +1620,20 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 					remote = stencil_i18n::Arg::display(&remote)
 				))
 				.lead(Icon::Trash)
-				.on_click(move |app: &mut Tern| {
-					super::dialog::open(app, &origin, Form::Confirm {
-						title:  tr!(
-							"git.refs.remove_remote_remote",
-							remote = stencil_i18n::Arg::display(&remote)
-						),
-						body:   tr!("git.refs.its_remote_tracking_branches_are_deleted").into_owned(),
-						action: tr!("git.refs.remove").into_owned(),
-						danger: true,
-						op:     Op::RemoveRemote(remote.clone()),
+				.on_click(move |doc| {
+					let origin = origin.clone();
+					let remote = remote.clone();
+					crate::view::defer(doc, move |app| {
+						super::dialog::open(app, &origin, Form::Confirm {
+							title:  tr!(
+								"git.refs.remove_remote_remote",
+								remote = stencil_i18n::Arg::display(&remote)
+							),
+							body:   tr!("git.refs.its_remote_tracking_branches_are_deleted").into_owned(),
+							action: tr!("git.refs.remove").into_owned(),
+							danger: true,
+							op:     Op::RemoveRemote(remote),
+						});
 					});
 				}),
 			];
@@ -1569,93 +1644,86 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 }
 
 /// Syncs the operation card and the branch footer.
-fn sync_chrome(app: &mut Tern, c: &Chrome) {
-	let Some(n) = &app.git.refs.nodes else {
-		return;
-	};
-	let (op, card) = (n.op, n.card);
-	let ui = &mut app.ui;
-
-	ui.clear_children(op);
-	if let Some((kind, conflicts)) = &c.op {
-		let r = ui!(ui, op =>
+fn sync_chrome(doc: &mut Document, foot: NodeId, c: Chrome) {
+	let op_card = c.op.map(|(kind, mut conflicts)| {
+		let more = conflicts.len().saturating_sub(6);
+		conflicts.truncate(6);
+		(kind.label(), conflicts, more)
+	});
+	let branch_card = c.card.map(|k| {
+		let (n, more) = c.commits;
+		let commits = if more {
+			tr!("git.refs.n_commits", n = n)
+		} else {
+			tr!("git.refs.count_plural_one_commit_other_commits", count = n)
+		};
+		let base = match &k.upstream {
+			_ if k.detached => tr!("git.refs.detached_head"),
+			Some(upstream) => std::borrow::Cow::Borrowed(upstream.as_str()),
+			None => tr!("git.refs.no_upstream"),
+		};
+		let detail = format!("{base} · {commits}");
+		let fetched = k.fetched.map_or_default(|t| {
+			tr!(
+				"git.refs.fetched_value",
+				value = stencil_time::ago(fmt::now(), t, stencil_time::Format::COMPACT)
+			)
+		});
+		let ab_title = tr!(
+			"git.refs.value_ahead_value2_behind_fetched",
+			value = k.ab.0,
+			value2 = k.ab.1,
+			fetched = &fetched
+		);
+		let running = k
+			.running
+			.into_iter()
+			.next()
+			.or_else(|| k.loading.then(|| tr!("git.refs.loading").into_owned()));
+		(k.detached, k.head, k.ab, ab_title, detail, running)
+	});
+	ui!(patch doc, foot =>
+		<div class="ks-foot">
+		if let Some((kind_lbl, conflicts, more)) = op_card {
 			<div class="op-card">
-				<div class="sc-title"><i:warn/>{tr!("git.refs.value_in_progress", value = super::fmt::capitalize(&kind.label()))}</div>
-				<ul ref=list/>
+				<div class="sc-title"><i:warn/>{tr!("git.refs.value_in_progress", value = super::fmt::capitalize(&kind_lbl))}</div>
+				<ul style={if conflicts.is_empty() { "display:none" } else { "" }}>
+					for path in conflicts, key = path.clone() {
+						<li>{path}</li>
+					}
+					if more > 0 {
+						<li>{tr!("git.refs.count_more", count = more)}</li>
+					}
+				</ul>
 				<div class="row">
-					<button class="btn sm" on:click={|app: &mut Tern, _| finish(app, Op::Abort)}>{tr!("git.refs.abort")}</button>
-					<button class="btn sm on" on:click={|app: &mut Tern, _| finish(app, Op::Continue)}>{tr!("git.refs.continue")}</button>
+					<button class="btn sm" on:click={RefItemAction::Finish(Op::Abort)}>{tr!("git.refs.abort")}</button>
+					<button class="btn sm on" on:click={RefItemAction::Finish(Op::Continue)}>{tr!("git.refs.continue")}</button>
 				</div>
 			</div>
-		);
-		if conflicts.is_empty() {
-			ui.style(r.list).set(P::Display, K::None);
 		}
-		for path in conflicts.iter().take(6) {
-			ui!(ui, r.list => <li>{path.clone()}</li>);
-		}
-		if conflicts.len() > 6 {
-			ui!(ui, r.list => <li>{tr!("git.refs.count_more", count = conflicts.len() - 6)}</li>);
-		}
-	}
-
-	ui.clear_children(card);
-	if c.card.is_some() {
-		ui.style(card).clear(P::Display);
-	} else {
-		ui.style(card).set(P::Display, K::None);
-	}
-	let Some(k) = &c.card else {
-		return;
-	};
-	let (n, more) = c.commits;
-	let commits = if more {
-		tr!("git.refs.n_commits", n = n)
-	} else {
-		tr!("git.refs.count_plural_one_commit_other_commits", count = n)
-	};
-	let base = match &k.upstream {
-		_ if k.detached => tr!("git.refs.detached_head"),
-		Some(upstream) => std::borrow::Cow::Borrowed(upstream.as_str()),
-		None => tr!("git.refs.no_upstream"),
-	};
-	let detail = format!("{base} · {commits}");
-	let fetched = k.fetched.map_or_default(|t| {
-		tr!(
-			"git.refs.fetched_value",
-			value = stencil_time::ago(fmt::now(), t, stencil_time::Format::COMPACT)
-		)
-	});
-	let ab_title = tr!(
-		"git.refs.value_ahead_value2_behind_fetched",
-		value = k.ab.0,
-		value2 = k.ab.1,
-		fetched = &fetched
-	);
-	let r = ui!(ui, card =>
-		<div class="gb-branch-body" style="display:contents">
-			<div class="r1" class:detached={k.detached} title={k.head.clone()}>
-				if k.detached { <i:commit/> } else { <i:branch/> }
-				<span class="nm">{k.head.clone()}</span>
-				if !k.detached {
-					<span class="ab" title={ab_title}><span>{format!("↑{}", k.ab.0)}</span><span>{format!("↓{}", k.ab.1)}</span></span>
+		if let Some((detached, head, ab, ab_title, detail, running)) = branch_card {
+			<div class="gb-branch">
+				<div class="r1" class:detached={detached} title={head.clone()}>
+					if detached { <i:commit/> } else { <i:branch/> }
+					<span class="nm">{head}</span>
+					if !detached {
+						<span class="ab" title={ab_title}>
+							<span>{format!("↑{}", ab.0)}</span>
+							<span>{format!("↓{}", ab.1)}</span>
+						</span>
+					}
+				</div>
+				<div class="r2" title={detail.clone()}>{detail}</div>
+				if let Some(label) = running {
+					<div class="run">
+						<StatusDot props={StatusDot::new(DotState::Live)}/>
+						<span class="lbl">{label}</span>
+					</div>
 				}
 			</div>
-			<div class="r2" title={detail.clone()}>{detail}</div>
-			<div ref=run class="run"/>
+		}
 		</div>
 	);
-	let running = k
-		.running
-		.first()
-		.map(|label| std::borrow::Cow::Borrowed(label.as_str()))
-		.or_else(|| k.loading.then(|| tr!("git.refs.loading")));
-	if let Some(label) = running {
-		Component::mount(StatusDot::new(DotState::Live), ui, r.run);
-		ui!(ui, r.run => <span class="lbl">{label}</span>);
-	} else {
-		ui.remove(r.run);
-	}
 }
 
 /// The operation card's Abort / Continue.

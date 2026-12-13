@@ -1,40 +1,126 @@
 //! Stacked banners: cards announced in a corner, newest on top, each up
-//! until its clock runs out, a hand swipes it off or the app takes it down.
+//! until its clock runs out, a hand swipes it off or the host takes it down.
 //!
-//! The app builds each card's DOM under the stack's root (a slot holding
+//! The host builds each card's DOM under the stack's root (a slot holding
 //! the card) and its content; [`push`] puts the slot on top and wires the
-//! mechanics, reaching the app through [`BannerHost`]:
-//! - **Hold while hovered**: a card's clock ([`BannerHost::stay`], started by
+//! mechanics, reading [`BannerPolicy`] via [`Document::context`] and emitting
+//! [`BannerAction`] via [`Document::emit`] on the stack root:
+//! - **Hold while hovered**: a card's clock ([`BannerPolicy::stay`], started by
 //!   [`arm`]) waits while the pointer rests on it or a hand holds it;
-//!   [`BannerHost::expire`] runs once it runs out.
+//!   [`BannerAction::Expire`] fires once it runs out.
 //! - **Swipe to dismiss**: two or three fingers swiping right over it
-//!   ([`SwipeFollow`]), or a press dragging it sideways past [`SLOP`] (up or
-//!   down is the app's: [`sideways`]), take it along (`.held`), fading as it
-//!   goes; let go past the swipe's commit threshold
-//!   ([`SwipeTuning`](stencil_ui::SwipeTuning)) and it slides off ([`dismiss`]:
-//!   `.go`, [`BannerHost::dismissed`]), short of that it springs back
-//!   (`.back`). Its close button and a discrete three-finger swipe right
-//!   dismiss it at once.
-//! - **Leaving**: dismissed, faded ([`fade`]: `.out`) or taken down by the app
+//!   ([`SwipeFollow`]), or a press the engine's gesture arena gives the card
+//!   (`data-gesture-drag="x"`, past the slop sideways, any pointer; an app that
+//!   also takes the card up or down declares `both` and reads the way from its
+//!   own handlers), take it along (`.held`), fading as it goes; let go past the
+//!   swipe's commit threshold ([`SwipeTuning`](stencil_ui::SwipeTuning)) and it
+//!   slides off ([`dismiss`]: `.go`, [`BannerAction::Dismissed`]), short of
+//!   that it springs back (`.back`). Its close button and a discrete
+//!   three-finger swipe right dismiss it at once.
+//! - **Leaving**: dismissed, faded ([`fade`]: `.out`) or taken down by the host
 //!   ([`take_down`]), its slot closes ([`close`]: `.gone`) so the cards below
 //!   glide, and it is dropped ([`remove`]).
-//! - A click on it that was no drag is [`BannerHost::activate`].
+//! - A click on it that was no drag emits [`BannerAction::Activate`].
 //!
-//! The app's sheet styles the stack and the state classes; [`BannerTimes`]
+//! The host's sheet styles the stack and the state classes; [`BannerTimes`]
 //! says how long its transitions take.
 
+use std::rc::Rc;
+
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, PointerButton, SwipeDirection, SwipeKind, TimerId,
+	Document, Event, EventKind, NodeId, PointerButton, RetainedComponent, Sheet, SwipeDirection,
+	SwipeKind, Tag, TimerId,
 	css::{Property as P, TransformFn},
+	sheet,
 };
 
 use crate::gesture::{SwipeFollow, SwipeStep};
 
-/// Pointer travel (px) before a press on a card drags it.
-pub const SLOP: f32 = 6.0;
+/// The `data-component` identity of a [`Banners`] stack root.
+pub const BANNERS_HOST: &str = "banners";
+
+/// The [`Banners`] component sheet (`:host`/`::part`).
+pub const BANNERS_SHEET: Sheet = sheet!("kit-banners.css", "../../styles/banners.css");
 
 /// How far past its own width a dismissed card slides off (px).
 const GO_PAST: f32 = 48.0;
+
+/// Closure computing how long a card stays up from now (ms), or `None` to
+/// pause its clock.
+pub type BannerStay = Rc<dyn Fn(&Document, NodeId) -> Option<f64>>;
+
+/// Ambient policy provided on a [`Banners`] stack root via
+/// [`Document::provide`].
+#[derive(Clone)]
+pub struct BannerPolicy {
+	/// How long card `slot` stays up from now; `None` stops its clock (the
+	/// window in the background).
+	pub stay: BannerStay,
+}
+
+impl PartialEq for BannerPolicy {
+	fn eq(&self, other: &Self) -> bool {
+		Rc::ptr_eq(&self.stay, &other.stay)
+	}
+}
+
+/// Typed actions emitted on a [`Banners`] stack root via [`Document::emit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BannerAction {
+	/// Card `slot`'s clock ran out.
+	Expire(NodeId),
+	/// A click on card `slot` that was not a drag.
+	Activate(NodeId),
+	/// Card `slot` was dismissed (swiped off or close button clicked).
+	Dismissed(NodeId),
+}
+
+/// Props and retained host for a [`Banners`] stack.
+#[derive(Clone, Default)]
+pub struct Banners {
+	/// The sheet's transition times.
+	pub times: BannerTimes,
+	/// Optional clock duration policy (`BannerPolicy::stay`).
+	pub stay:  Option<BannerStay>,
+}
+
+impl Banners {
+	/// Creates a banners host with `times`.
+	pub const fn new(times: BannerTimes) -> Self {
+		Self { times, stay: None }
+	}
+
+	/// Sets the clock duration policy (`BannerPolicy::stay`).
+	#[must_use]
+	pub fn stay(mut self, stay: impl Fn(&Document, NodeId) -> Option<f64> + 'static) -> Self {
+		self.stay = Some(Rc::new(stay));
+		self
+	}
+}
+
+impl RetainedComponent for Banners {
+	type Action = BannerAction;
+	type Props<'a> = Self;
+	type State = BannerTimes;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((BANNERS_HOST, &BANNERS_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, BannerTimes) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		if let Some(stay) = props.stay {
+			doc.provide(root, BannerPolicy { stay });
+		}
+		(root, props.times)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut BannerTimes, props: Self) {
+		*state = props.times;
+		if let Some(stay) = props.stay {
+			doc.provide(root, BannerPolicy { stay });
+		}
+	}
+}
 
 /// How long the app's sheet takes for each of a card's transitions (ms).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -158,126 +244,157 @@ struct Press {
 	x0:       f32,
 	/// Where it went down (window px).
 	y0:       f32,
-	/// Past [`SLOP`]: whether it went sideways (the card follows it) or up
-	/// or down ([`sideways`]).
+	/// Once the arena gave the card the press: whether it went sideways (the
+	/// card follows it) or up or down (the app's).
 	sideways: Option<bool>,
 }
 
-/// Which way a press that traveled (`dx`, `dy`) window px went.
-///
-/// Past [`SLOP`]: `Some(true)` sideways, where the card follows it,
-/// `Some(false)` up or down, left to the app (a phone's card swiped up);
-/// `None` within it. The first answer holds for the rest of the press.
-pub fn sideways(dx: f32, dy: f32) -> Option<bool> {
-	(dx.abs().max(dy.abs()) >= SLOP).then_some(dx.abs() >= dy.abs())
+/// Attaches [`Banners`] and initializes a [`Stack<T>`] on an existing stack
+/// root node `root`.
+pub fn init<T: 'static>(
+	doc: &mut Document,
+	root: NodeId,
+	times: BannerTimes,
+	stay: Option<BannerStay>,
+) {
+	doc.attach_component::<Banners>(root, times);
+	if let Some(stay) = stay {
+		doc.provide(root, BannerPolicy { stay });
+	}
+	doc.set_state(root, Stack::<T>::new(root, times));
 }
 
-/// An app showing a [`Stack`]: where it keeps it and what its cards do.
-pub trait BannerHost: HasUi {
-	/// What each card carries.
-	type Data;
-
-	/// The stack.
-	fn stack(&self) -> &Stack<Self::Data>;
-
-	/// The stack, to change.
-	fn stack_mut(&mut self) -> &mut Stack<Self::Data>;
-
-	/// How long card `slot` stays up from now; `None` stops its clock (the
-	/// window in the background).
-	fn stay(&self, slot: NodeId) -> Option<f64>;
-
-	/// Card `slot`'s clock ran out.
-	fn expire(&mut self, slot: NodeId);
-
-	/// A click on card `slot` that was no drag.
-	fn activate(&mut self, slot: NodeId);
-
-	/// Card `slot` was dismissed (swiped off, its close button): it slides
-	/// off.
-	fn dismissed(&mut self, slot: NodeId);
+/// Returns the [`Stack<T>`] attached to `root`, if initialized.
+pub fn stack<T: 'static>(doc: &Document, root: NodeId) -> Option<&Stack<T>> {
+	doc.state::<Stack<T>>(root)
 }
 
-/// Puts `slot` (mounted under the stack's root, holding `card`, with an
+/// Returns a mutable reference to the [`Stack<T>`] attached to `root`, if
+/// initialized.
+pub fn stack_mut<T: 'static>(doc: &mut Document, root: NodeId) -> Option<&mut Stack<T>> {
+	doc.state_mut::<Stack<T>>(root)
+}
+
+/// Ensures `root` has a [`Stack<T>`] and [`Banners`] sheet attached.
+fn ensure_stack<T: 'static>(doc: &mut Document, root: NodeId) {
+	if doc.state::<Stack<T>>(root).is_none() {
+		let times = doc
+			.component_state::<Banners>(root)
+			.copied()
+			.unwrap_or_default();
+		doc.attach_component::<Banners>(root, times);
+		doc.set_state(root, Stack::<T>::new(root, times));
+	}
+}
+
+/// Puts `slot` (mounted under the stack's `root`, holding `card`, with an
 /// optional `close` button inside) on top of the stack with `data` and
 /// wires its mechanics. Its clock waits for [`arm`].
-pub fn push<A: BannerHost>(
-	app: &mut A,
+pub fn push<T: 'static>(
+	doc: &mut Document,
+	root: NodeId,
 	slot: NodeId,
 	card: NodeId,
 	close: Option<NodeId>,
-	data: A::Data,
+	data: T,
 ) {
-	let root = app.stack().root;
-	let ui = app.ui();
-	if let Some(top) = ui.children(root).first().copied()
+	ensure_stack::<T>(doc, root);
+	if let Some(top) = doc.children(root).first().copied()
 		&& top != slot
 	{
-		ui.insert_before(root, slot, Some(top));
+		doc.insert_before(root, slot, Some(top));
 	}
-	ui.on(card, EventKind::Click, move |app: &mut A, _| click(app, slot));
+	doc.set_attr(slot, "part", "slot");
+	doc.set_attr(card, "part", "card");
+	// The arena gives the card a press that goes sideways past the slop,
+	// over a scroller's pan and the tap of what it holds.
+	if doc.attr(card, "data-gesture-drag").is_none() {
+		doc.set_attr(card, "data-gesture-drag", "x");
+	}
+	doc.on_event(card, EventKind::Click, move |doc, _| click::<T>(doc, root, slot));
 	if let Some(x) = close {
-		ui.on(x, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+		doc.set_attr(x, "part", "close");
+		doc.on_event(x, EventKind::Click, move |doc, ev| {
 			ev.stop();
-			dismiss(app, slot);
+			dismiss::<T>(doc, root, slot);
 		});
 	}
-	ui.on(card, EventKind::PointerEnter, move |app: &mut A, _| hover(app, slot, true));
-	ui.on(card, EventKind::PointerLeave, move |app: &mut A, _| hover(app, slot, false));
-	ui.on(card, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| press(app, slot, ev));
-	ui.on(card, EventKind::PointerMove, move |app: &mut A, ev: &mut Event| drag(app, slot, ev));
-	ui.on(card, EventKind::PointerUp, move |app: &mut A, ev: &mut Event| release(app, slot, ev));
-	ui.on(card, EventKind::PointerCancel, move |app: &mut A, _| let_go(app, slot));
-	ui.on(card, EventKind::Swipe, move |app: &mut A, ev: &mut Event| swipe(app, slot, ev));
-	app.stack_mut().cards.insert(0, Banner {
-		data,
-		slot,
-		card,
-		close,
-		up: true,
-		timer: None,
-		hover: false,
-		swipe: SwipeFollow::new(),
-		press: None,
-		dragged: false,
-	});
+	doc.on_event(card, EventKind::PointerEnter, move |doc, _| hover::<T>(doc, root, slot, true));
+	doc.on_event(card, EventKind::PointerLeave, move |doc, _| hover::<T>(doc, root, slot, false));
+	doc.on_event(card, EventKind::PointerDown, move |doc, ev| press::<T>(doc, root, slot, ev));
+	doc.on_event(card, EventKind::PointerMove, move |doc, ev| drag::<T>(doc, root, slot, ev));
+	doc.on_event(card, EventKind::PointerUp, move |doc, ev| release::<T>(doc, root, slot, ev));
+	doc.on_event(card, EventKind::PointerCancel, move |doc, _| let_go::<T>(doc, root, slot));
+	doc.on_event(card, EventKind::Swipe, move |doc, ev| swipe::<T>(doc, root, slot, ev));
+	if let Some(s) = doc.state_mut::<Stack<T>>(root) {
+		s.cards.insert(0, Banner {
+			data,
+			slot,
+			card,
+			close,
+			up: true,
+			timer: None,
+			hover: false,
+			swipe: SwipeFollow::new(),
+			press: None,
+			dragged: false,
+		});
+	}
 }
 
-/// Starts card `slot`'s clock over ([`BannerHost::stay`]), unless the
+/// Starts card `slot`'s clock over ([`BannerPolicy::stay`]), unless the
 /// pointer rests on it or a hand holds it.
-pub fn arm<A: BannerHost>(app: &mut A, slot: NodeId) {
-	disarm(app, slot);
-	let Some(ms) = app
-		.stack()
-		.get(slot)
-		.filter(|b| b.up && !b.hover && !b.is_held())
-		.and_then(|_| app.stay(slot))
-	else {
+pub fn arm<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	disarm::<T>(doc, root, slot);
+	let ready = doc
+		.state::<Stack<T>>(root)
+		.and_then(|s| s.get(slot))
+		.is_some_and(|b| b.up && !b.hover && !b.is_held());
+	if !ready {
+		return;
+	}
+	let stay = doc
+		.context::<BannerPolicy>(root)
+		.map(|p| Rc::clone(&p.stay));
+	let Some(ms) = stay.and_then(|f| f(doc, slot)) else {
 		return;
 	};
-	let timer = app.ui().after(ms, move |app: &mut A| {
-		if let Some(b) = app.stack_mut().get_mut(slot) {
+	let timer = doc.after_for(slot, ms, move |doc| {
+		if let Some(b) = doc
+			.state_mut::<Stack<T>>(root)
+			.and_then(|s| s.get_mut(slot))
+		{
 			b.timer = None;
 		}
-		app.expire(slot);
+		doc.emit(root, BannerAction::Expire(slot));
 	});
-	if let Some(b) = app.stack_mut().get_mut(slot) {
+	if let Some(b) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+	{
 		b.timer = Some(timer);
 	}
 }
 
 /// Stops card `slot`'s clock.
-fn disarm<A: BannerHost>(app: &mut A, slot: NodeId) {
-	if let Some(timer) = app.stack_mut().get_mut(slot).and_then(|b| b.timer.take()) {
-		app.ui().cancel_timer(timer);
+fn disarm<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	if let Some(timer) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+		.and_then(|b| b.timer.take())
+	{
+		doc.cancel_timer_for(slot, timer);
 	}
 }
 
 /// Takes card `slot` down: its clock stops, a hand on it lets go and it is
 /// no longer up. Returns its card; `None` when it was not up.
-pub fn take_down<A: BannerHost>(app: &mut A, slot: NodeId) -> Option<NodeId> {
-	disarm(app, slot);
-	let b = app.stack_mut().get_mut(slot).filter(|b| b.up)?;
+pub fn take_down<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) -> Option<NodeId> {
+	disarm::<T>(doc, root, slot);
+	let b = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+		.filter(|b| b.up)?;
 	b.up = false;
 	b.swipe.take();
 	b.press = None;
@@ -285,162 +402,182 @@ pub fn take_down<A: BannerHost>(app: &mut A, slot: NodeId) -> Option<NodeId> {
 }
 
 /// Card `slot` goes where it is: it fades (`.out`), then its slot closes.
-pub fn fade<A: BannerHost>(app: &mut A, slot: NodeId) {
-	let Some(card) = take_down(app, slot) else {
+pub fn fade<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	let Some(card) = take_down::<T>(doc, root, slot) else {
 		return;
 	};
-	app.ui().add_class(card, "out");
-	let ms = app.stack().times.fade;
-	leave(app, slot, ms);
+	doc.add_class(card, "out");
+	let ms = doc.state::<Stack<T>>(root).map_or(0.0, |s| s.times.fade);
+	leave::<T>(doc, root, slot, ms);
 }
 
 /// Card `slot` is dismissed: it slides out to the right from wherever the
-/// hand left it (`.go`), its slot closes and [`BannerHost::dismissed`]
-/// runs.
-pub fn dismiss<A: BannerHost>(app: &mut A, slot: NodeId) {
-	if slide_off(app, slot).is_some() {
-		app.dismissed(slot);
+/// hand left it (`.go`), its slot closes and [`BannerAction::Dismissed`]
+/// is emitted.
+pub fn dismiss<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	if slide_off::<T>(doc, root, slot).is_some() {
+		doc.emit(root, BannerAction::Dismissed(slot));
 	}
 }
 
 /// Card `slot` slides out to the right from wherever it is (`.go`) and its
 /// slot closes, without dismissing its contents. Returns its card; `None`
 /// when it was not up.
-pub fn slide_off<A: BannerHost>(app: &mut A, slot: NodeId) -> Option<NodeId> {
-	let card = take_down(app, slot)?;
-	let ui = app.ui();
-	let w = ui.local_rect(card).w;
-	ui.remove_class(card, "held");
-	ui.add_class(card, "go");
-	ui.style(card)
+pub fn slide_off<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) -> Option<NodeId> {
+	let card = take_down::<T>(doc, root, slot)?;
+	let w = doc.local_rect(card).raw().w;
+	doc.remove_class(card, "held");
+	doc.add_class(card, "go");
+	doc.style(card)
 		.set(P::Transform, TransformFn::translate_x(w + GO_PAST))
 		.set(P::Opacity, 0.0);
-	let ms = app.stack().times.go;
-	leave(app, slot, ms);
+	let ms = doc.state::<Stack<T>>(root).map_or(0.0, |s| s.times.go);
+	leave::<T>(doc, root, slot, ms);
 	Some(card)
 }
 
 /// Closes card `slot`'s slot `after` ms (its card gone by then) and drops
 /// the card once it closed.
-pub fn leave<A: BannerHost>(app: &mut A, slot: NodeId, after: f64) {
-	close(app, slot, after);
-	let ms = after + app.stack().times.close;
-	app.ui().after(ms, move |app: &mut A| remove(app, slot));
+pub fn leave<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, after: f64) {
+	close(doc, root, slot, after);
+	let ms = after + doc.state::<Stack<T>>(root).map_or(0.0, |s| s.times.close);
+	doc.after_for(root, ms, move |doc| remove::<T>(doc, root, slot));
 }
 
 /// Closes slot `slot` in `after` ms (`.gone`): the cards below glide.
-pub fn close<A: BannerHost>(app: &mut A, slot: NodeId, after: f64) {
-	app.ui().after(after, move |app: &mut A| {
-		let ui = app.ui();
-		if ui.contains(slot) {
-			ui.add_class(slot, "gone");
+pub fn close(doc: &mut Document, root: NodeId, slot: NodeId, after: f64) {
+	doc.after_for(root, after, move |doc| {
+		if doc.contains(slot) {
+			doc.add_class(slot, "gone");
 		}
 	});
 }
 
 /// Drops card `slot` and its slot.
-pub fn remove<A: BannerHost>(app: &mut A, slot: NodeId) {
-	app.stack_mut().cards.retain(|b| b.slot != slot);
-	let ui = app.ui();
-	if ui.contains(slot) {
-		ui.remove(slot);
+pub fn remove<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	if let Some(s) = doc.state_mut::<Stack<T>>(root) {
+		s.cards.retain(|b| b.slot != slot);
+	}
+	if doc.contains(slot) {
+		doc.remove(slot);
 	}
 }
 
 /// A click on card `slot`: the click a drag's release makes goes nowhere.
-fn click<A: BannerHost>(app: &mut A, slot: NodeId) {
-	let Some(b) = app.stack_mut().get_mut(slot) else {
+fn click<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	let Some(b) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+	else {
 		return;
 	};
 	if std::mem::take(&mut b.dragged) || !b.up {
 		return;
 	}
-	app.activate(slot);
+	doc.emit(root, BannerAction::Activate(slot));
 }
 
 /// The pointer came to rest on card `slot` (`on`), stopping its clock, or
 /// left it, starting it over.
-fn hover<A: BannerHost>(app: &mut A, slot: NodeId, on: bool) {
-	if let Some(b) = app.stack_mut().get_mut(slot) {
+fn hover<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, on: bool) {
+	if let Some(b) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+	{
 		b.hover = on;
 	}
 	if on {
-		disarm(app, slot);
+		disarm::<T>(doc, root, slot);
 	} else {
-		arm(app, slot);
+		arm::<T>(doc, root, slot);
 	}
 }
 
 /// A hand took card `slot`: it follows without easing, its clock stopped.
-fn hold<A: BannerHost>(app: &mut A, slot: NodeId) {
-	disarm(app, slot);
-	let Some(card) = app.stack().get(slot).map(|b| b.card) else {
+fn hold<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	disarm::<T>(doc, root, slot);
+	let Some(card) = doc
+		.state::<Stack<T>>(root)
+		.and_then(|s| s.get(slot))
+		.map(|b| b.card)
+	else {
 		return;
 	};
-	let ui = app.ui();
-	ui.remove_class(card, "back");
-	ui.add_class(card, "held");
+	doc.remove_class(card, "back");
+	doc.add_class(card, "held");
 }
 
 /// Moves card `slot` `dx` window px right of its place (left only a
 /// little, resisting), fading as it goes.
-fn follow<A: BannerHost>(app: &mut A, slot: NodeId, dx: f32) {
-	let Some(card) = app.stack().get(slot).map(|b| b.card) else {
+fn follow<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, dx: f32) {
+	let Some(card) = doc
+		.state::<Stack<T>>(root)
+		.and_then(|s| s.get(slot))
+		.map(|b| b.card)
+	else {
 		return;
 	};
-	let ui = app.ui();
-	let (w, zoom) = (ui.rect(card).w.max(1.0), ui.current_zoom(card));
+	let (w, zoom) = (doc.rect(card).raw().w.max(1.0), doc.current_zoom(card));
 	let x = if dx < 0.0 { dx * 0.2 } else { dx };
 	let gone = (x / w).clamp(0.0, 1.0);
-	ui.style(card)
+	doc.style(card)
 		.set(P::Transform, TransformFn::translate_x(x / zoom))
 		.set(P::Opacity, gone.mul_add(-0.7, 1.0));
 }
 
 /// The hand on card `slot` let go short of dismissing it: it springs back
 /// (`.back`) and its clock starts over.
-pub fn spring<A: BannerHost>(app: &mut A, slot: NodeId) {
-	let Some(b) = app.stack_mut().get_mut(slot).filter(|b| b.up) else {
+pub fn spring<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	let Some(b) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+		.filter(|b| b.up)
+	else {
 		return;
 	};
 	b.swipe.take();
 	b.press = None;
 	let card = b.card;
-	let ms = app.stack().times.back;
-	let ui = app.ui();
-	ui.remove_class(card, "held");
-	ui.add_class(card, "back");
-	ui.style(card).clear(P::Transform).clear(P::Opacity);
-	ui.after(ms, move |app: &mut A| {
-		let ui = app.ui();
-		if ui.contains(card) {
-			ui.remove_class(card, "back");
+	let ms = doc.state::<Stack<T>>(root).map_or(0.0, |s| s.times.back);
+	doc.remove_class(card, "held");
+	doc.add_class(card, "back");
+	doc.style(card).clear(P::Transform).clear(P::Opacity);
+	doc.after_for(card, ms, move |doc| {
+		if doc.contains(card) {
+			doc.remove_class(card, "back");
 		}
 	});
-	arm(app, slot);
+	arm::<T>(doc, root, slot);
 }
 
 /// Two or three fingers swiping right over card `slot` take it along; the
 /// engine's verdict when they lift dismisses it or springs it back. A
 /// discrete three-finger swipe right (a lone `Ended`) dismisses it at once.
 /// A swipe the card claims goes no further.
-fn swipe<A: BannerHost>(app: &mut A, slot: NodeId, ev: &mut Event) {
-	let tuning = app.ui().host_config().tuning.swipe;
+fn swipe<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, ev: &mut Event) {
+	let tuning = doc.host_config().tuning.swipe;
 	let right = ev.swipe == Some(SwipeDirection::Right);
-	let Some(b) = app.stack_mut().get_mut(slot) else {
-		return;
-	};
-	let (up, free) = (b.up, !b.is_held());
-	match b.swipe.step(ev, tuning) {
-		SwipeStep::Begin if up && free && right => {
+	let step = {
+		let Some(b) = doc
+			.state_mut::<Stack<T>>(root)
+			.and_then(|s| s.get_mut(slot))
+		else {
+			return;
+		};
+		let (up, free) = (b.up, !b.is_held());
+		let s = b.swipe.step(ev, tuning);
+		if matches!(s, SwipeStep::Begin) && up && free && right {
 			b.swipe.claim(());
-			hold(app, slot);
-		},
-		SwipeStep::Follow((), reach) => follow(app, slot, reach.travel),
-		SwipeStep::Commit(()) => dismiss(app, slot),
-		SwipeStep::Cancel(()) => spring(app, slot),
-		SwipeStep::Discrete if up && free && right && ev.swipe_kind == SwipeKind::Fingers => {
-			dismiss(app, slot);
+		}
+		(s, up, free)
+	};
+	match step.0 {
+		SwipeStep::Begin if step.1 && step.2 && right => hold::<T>(doc, root, slot),
+		SwipeStep::Follow((), reach) => follow::<T>(doc, root, slot, reach.travel),
+		SwipeStep::Commit(()) => dismiss::<T>(doc, root, slot),
+		SwipeStep::Cancel(()) => spring::<T>(doc, root, slot),
+		SwipeStep::Discrete if step.1 && step.2 && right && ev.swipe_kind == SwipeKind::Fingers => {
+			dismiss::<T>(doc, root, slot);
 		},
 		_ => return,
 	}
@@ -451,21 +588,27 @@ fn swipe<A: BannerHost>(app: &mut A, slot: NodeId, ev: &mut Event) {
 /// A primary press on card `slot` (not on its close button) may become a
 /// drag; its clock waits while it is down (a finger never hovers) and the
 /// keyboard stays where it was.
-fn press<A: BannerHost>(app: &mut A, slot: NodeId, ev: &mut Event) {
+fn press<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, ev: &mut Event) {
 	ev.keep_focus();
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(close) = app.stack().get(slot).map(|b| b.close) else {
+	let Some(close) = doc
+		.state::<Stack<T>>(root)
+		.and_then(|s| s.get(slot))
+		.map(|b| b.close)
+	else {
 		return;
 	};
 	if let Some(x) = close {
-		let ui = app.ui();
-		if ev.target == x || ui.ancestors(ev.target).any(|n| n == x) {
+		if ev.target == x || doc.ancestors(ev.target).any(|n| n == x) {
 			return;
 		}
 	}
-	let Some(b) = app.stack_mut().get_mut(slot) else {
+	let Some(b) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+	else {
 		return;
 	};
 	b.dragged = false;
@@ -473,72 +616,84 @@ fn press<A: BannerHost>(app: &mut A, slot: NodeId, ev: &mut Event) {
 		return;
 	}
 	b.press = Some(Press { x0: ev.x, y0: ev.y, sideways: None });
-	let card = b.card;
-	disarm(app, slot);
-	app.ui().set_pointer_capture(card);
+	disarm::<T>(doc, root, slot);
 }
 
-/// The pointer moving with a press on card `slot`: once it went past
-/// [`SLOP`] sideways ([`sideways`]), the card follows it.
-fn drag<A: BannerHost>(app: &mut A, slot: NodeId, ev: &Event) {
-	let Some(Press { x0, y0, sideways: locked }) = app.stack().get(slot).and_then(|b| b.press)
+/// The pointer moving with a press on card `slot`: once the gesture arena
+/// gave the card the press ([`stencil_ui::Document::gesture_won`]) going
+/// sideways, the card follows it; up or down is the host's.
+fn drag<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, ev: &Event) {
+	let Some((Press { x0, y0, sideways: locked }, card)) = doc
+		.state::<Stack<T>>(root)
+		.and_then(|s| s.get(slot))
+		.and_then(|b| Some((b.press?, b.card)))
 	else {
 		return;
 	};
+	if !doc.gesture_won(card) {
+		return;
+	}
 	let dx = ev.x - x0;
-	let way = locked.or_else(|| sideways(dx, ev.y - y0));
-	if locked.is_none()
-		&& let Some(way) = way
-	{
-		if let Some(b) = app.stack_mut().get_mut(slot) {
+	let way = locked.unwrap_or_else(|| dx.abs() > (ev.y - y0).abs());
+	if locked.is_none() {
+		if let Some(b) = doc
+			.state_mut::<Stack<T>>(root)
+			.and_then(|s| s.get_mut(slot))
+		{
 			b.press = Some(Press { x0, y0, sideways: Some(way) });
 		}
 		if way {
-			hold(app, slot);
+			hold::<T>(doc, root, slot);
 		}
 	}
-	if way == Some(true) {
-		follow(app, slot, dx);
+	if way {
+		follow::<T>(doc, root, slot, dx);
 	}
 }
 
 /// The press on card `slot` let go: dragged past the swipe's commit
 /// threshold it dismisses the card, shorter it springs back; otherwise its
-/// clock starts over and it stays a click (unmoved) or the app's swipe.
-fn release<A: BannerHost>(app: &mut A, slot: NodeId, ev: &Event) {
+/// clock starts over and it stays a click (unmoved) or the host's swipe.
+fn release<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId, ev: &Event) {
 	// A touch's long press dispatches a secondary press and release of its
 	// own: the finger is still down.
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(b) = app.stack_mut().get_mut(slot) else {
+	let Some(b) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+	else {
 		return;
 	};
 	let Some(Press { x0, sideways, .. }) = b.press.take() else {
 		return;
 	};
 	if sideways != Some(true) {
-		arm(app, slot);
+		arm::<T>(doc, root, slot);
 		return;
 	}
 	b.dragged = true;
-	let swipe = app.ui().host_config().tuning.swipe;
+	let swipe = doc.host_config().tuning.swipe;
 	if ev.x - x0 >= swipe.commit * swipe.distance {
-		dismiss(app, slot);
+		dismiss::<T>(doc, root, slot);
 	} else {
-		spring(app, slot);
+		spring::<T>(doc, root, slot);
 	}
 }
 
 /// The host took the press on card `slot` away: a dragged card springs
 /// back, any other's clock starts over.
-fn let_go<A: BannerHost>(app: &mut A, slot: NodeId) {
-	let Some(b) = app.stack_mut().get_mut(slot) else {
+fn let_go<T: 'static>(doc: &mut Document, root: NodeId, slot: NodeId) {
+	let Some(b) = doc
+		.state_mut::<Stack<T>>(root)
+		.and_then(|s| s.get_mut(slot))
+	else {
 		return;
 	};
 	match b.press.take() {
-		Some(Press { sideways: Some(true), .. }) => spring(app, slot),
-		Some(_) => arm(app, slot),
+		Some(Press { sideways: Some(true), .. }) => spring::<T>(doc, root, slot),
+		Some(_) => arm::<T>(doc, root, slot),
 		None => {},
 	}
 }

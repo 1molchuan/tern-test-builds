@@ -70,7 +70,7 @@ fn fragment(
 	size: Size,
 	record: impl FnOnce(&mut Scene),
 ) -> Arc<Fragment> {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	record(&mut scene);
 	Arc::new(Fragment { id, version, size, origin: Vec2::ZERO, scene })
 }
@@ -83,7 +83,7 @@ fn card_fragment(id: FragmentId, version: u64, tint: Rgba, text: bool) -> Arc<Fr
 /// The window around `body`: a white page with a gray stripe crossing where
 /// the cards go, so translucent fragment content blends over something.
 fn window(body: impl FnOnce(&mut Scene)) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(Rect::from_origin_size(Vec2::ZERO, WINDOW), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	scene.fill(
 		Rect::new(0.0, 40.0, WINDOW.w, 30.0),
@@ -225,7 +225,7 @@ fn side_render_of_another_size_keeps_the_window_frame_partial() {
 	let scene = window(|s| s.fragment(Rect::from_origin_size(Vec2::new(30.0, 20.0), CARD), &frag));
 	renderer.render_offscreen(&gpu, &scene, &mut Blocks, 200, 140, 1.0, Rgba::WHITE);
 	assert!(renderer.frame_timings().full_redraw, "the first window frame draws everything");
-	let mut side = Scene::new();
+	let mut side = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	card(&mut side, Vec2::ZERO, GREEN, true);
 	let capture = renderer.render_to_texture(&gpu, &side, &mut Blocks, 96, 64, 0.8, Rgba::BLACK);
 	renderer.remove_image(capture);

@@ -3,7 +3,7 @@
 //! Pages name their icon ([`stencil_kit::browser::Page::icon`]: the
 //! web view's report, else the origin's `/favicon.ico`), and the browser
 //! views ask the window for the image of each address they have none of
-//! ([`stencil_kit::browser::BrowserHost::fetch_icon`]). A worker ([`Icons`])
+//! ([`stencil_kit::browser::BrowserAction::FetchIcon`]). A worker ([`Icons`])
 //! loads it on the network, each address once a window: through the
 //! block's host when its pages load from there ([`super::browser::route`]),
 //! at most [`ICON_BYTES`] within [`ICON_TIMEOUT`], kept only when it reads
@@ -20,7 +20,7 @@ use stencil_hash::HashMap;
 use stencil_thread::{Qos, Wake};
 use stencil_webview::WebProxy;
 
-use super::Tern;
+use super::{Tern, services::Capability};
 
 /// How long an icon may take to load.
 const ICON_TIMEOUT: Duration = Duration::from_secs(6);
@@ -45,6 +45,11 @@ pub struct Icons {
 	done:   HashMap<String, Option<String>>,
 }
 
+/// One load and one cache entry serve every pane and Quick Look.
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Icons], poll);
+}
+
 /// Browser block `id`'s page names icon address `url`: every view shows the
 /// image loaded already, else the worker loads it (started now the first
 /// time). Nothing headless.
@@ -60,14 +65,14 @@ pub fn fetch(app: &mut Tern, id: u64, url: &str) {
 		app.icons.worker = start();
 	}
 	let proxy = super::browser::route(&app.session, id).map(|(_, proxy)| proxy);
-	let wake = app.source_wake(super::woken::Source::Icons);
+	let wake = app.service_wake(Capability::Icons);
 	if let Some((asks, _)) = &app.icons.worker {
 		let _ = asks.send((url.to_owned(), proxy, wake));
 	}
 }
 
 /// Hands the icons the worker loaded to every browser view.
-pub fn poll(app: &mut Tern) {
+fn poll(app: &mut Tern) {
 	while let Some((url, image)) = app
 		.icons
 		.worker
@@ -83,11 +88,11 @@ pub fn poll(app: &mut Tern) {
 /// stage's and the peek's.
 fn show(app: &mut Tern, url: &str, image: Option<&str>) {
 	let Tern { ui, stage, .. } = app;
-	for view in stage.webs_mut() {
-		view.show_icon(ui, url, image);
+	for &web in stage.registered_views::<stencil_kit::browser::Browser>() {
+		web.with(ui, |ui, view| view.show_icon(ui, url, image));
 	}
-	if let Some(view) = super::quicklook::browser(app) {
-		view.view.show_icon(view.ui, url, image);
+	if let Some(web) = super::quicklook::browser(app) {
+		web.with(&mut app.ui, |ui, view| view.show_icon(ui, url, image));
 	}
 }
 

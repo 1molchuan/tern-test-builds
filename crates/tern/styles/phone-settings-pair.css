@@ -1,6 +1,9 @@
 /* Pairing from the phone (html.tn-phone; view/scan.rs): the camera sheet and the confirm card. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	/* ---------- the frame: the picture under corner brackets, the pill at its foot */
 	.tn-pp-view {
 		position: relative;
@@ -275,6 +278,7 @@ html.tn-phone {
 		font: 13px/18px var(--sans);
 		color: var(--t3);
 		text-wrap: pretty;
+	}
 	}
 }
 

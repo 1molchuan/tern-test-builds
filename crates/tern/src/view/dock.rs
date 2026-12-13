@@ -2,23 +2,13 @@
 //! joins their ink to the dock's capsule through `-stencil-bridge` in
 //! `dock.css`.
 
-use stencil_ui::{
-	NodeId,
-	css::{Length, Property as P},
-	gfx::Rect,
-};
+use stencil_ui::{Document, NodeId, css::Length, gfx::Rect};
 
 use super::{Tern, palette, picker, tabbar, theme_picker};
 use crate::settings::Layout;
 
 /// The narrowest the palette's card stands (px at the default font size).
 const SHEET_MIN: f32 = 600.0;
-
-/// Measured positions last passed to the dock layout's palette layers.
-#[derive(Default)]
-pub struct Dock {
-	told: Option<(Rect, f32)>,
-}
 
 /// How wide the palette's and the pickers' cards stand on `dock` (window
 /// px; `zoom`: the frame's): as wide as the dock, their sides running
@@ -41,15 +31,6 @@ pub fn anchor(x: f32, left: f32, width: f32) -> Length {
 	Length::Percent(((x - left) / width.max(1.0)).clamp(0.0, 1.0) * 100.0)
 }
 
-/// The dock's capsule (window px) under the dock layout, laid out.
-pub fn rect(app: &mut Tern) -> Option<Rect> {
-	if super::shell::layout(app) != Some(Layout::Dock) {
-		return None;
-	}
-	let strip = tabbar::strip(app);
-	Some(app.ui.rect(strip)).filter(|r| r.w > 0.0 && r.h > 0.0)
-}
-
 /// Seats popover `root` on the dock when a dock control (`invoker`) or a
 /// press on the dock (`x`, `y`) opened it; returns whether it seated.
 ///
@@ -60,43 +41,57 @@ pub fn rect(app: &mut Tern) -> Option<Rect> {
 /// control on a short neck; one taller than the available room stays where it
 /// opened.
 pub fn seat(app: &mut Tern, root: NodeId, invoker: Option<NodeId>, x: f32, y: f32) -> bool {
-	let Some(dock) = rect(app) else {
-		return false;
-	};
-	// Where the popover's left edge wants to be, and what it rises out of.
-	let (from, at, anchor_x, control_width) = if let Some(invoker) = invoker {
-		let r = app.ui.rect(invoker);
-		(!r.is_empty() && app.ui.closest(invoker, "#tabbar").is_some(), r.x, r.center().x, r.w)
-	} else {
-		let on = x >= dock.x && x < dock.x + dock.w && y >= dock.y && y < dock.y + dock.h;
-		(on, x, x, dock.h * 0.7)
-	};
-	app.ui.rect(root);
-	let size = app.ui.box_size(root);
-	if !from || size.h > dock.y - 8.0 {
+	use stencil_ui::top_layer::{Anchor, AnchorPlacement, AnchorSizing};
+	if super::shell::layout(app) != Some(Layout::Dock) {
 		return false;
 	}
-	// The room a fillet takes beside the capsule's corner.
-	let clear = dock.h;
-	let (first, last) = (dock.x, dock.x + dock.w - size.w);
-	let left = if last < first {
-		f32::midpoint(first, last)
-	} else if at < first + clear {
-		first
-	} else if at > last - clear {
-		last
-	} else {
-		at
-	};
-	let zoom = app.ui.current_zoom(root);
-	app.ui.add_class(root, "docked");
-	app.ui
-		.style(root)
-		.set(P::Left, left / zoom)
-		.set(P::Top, (dock.y - size.h) / zoom)
-		.var("--dock-anchor", anchor(anchor_x, left, size.w))
-		.var("--dock-control-width", Length::Px(control_width / zoom));
+	let edge = tabbar::strip(app);
+	let dock = app.ui.rect_now(edge).raw();
+	let from = invoker.map_or_else(
+		|| x >= dock.x && x < dock.right() && y >= dock.y && y < dock.bottom(),
+		|n| app.ui.closest(n, "#tabbar").is_some(),
+	);
+	if !from {
+		return false;
+	}
+	if invoker.is_none() {
+		let zoom = app.ui.node(root).style().computed.zoom();
+		app.ui
+			.style(root)
+			.var("--dock-control-width", Length::Px(dock.h * 0.7 / zoom));
+	}
+	app.ui.observe_layer_anchor(root, seated);
+	app.ui.set_layer_anchor_sizing(
+		root,
+		Some(AnchorPlacement {
+			anchor: Anchor::Point([x, y].into()),
+			prefer: stencil_ui::placement::Side::Below,
+			gap:    0.0,
+			margin: 8.0,
+		}),
+		AnchorSizing::Joined { edge, control: invoker, ceiling: None, stretch: false, min_room: 0.0 },
+	);
 	true
+}
+
+/// Layout publishes the join's material and transform origin, not new box
+/// constraints.
+fn seated(doc: &mut Document, root: NodeId, at: stencil_ui::top_layer::AnchorGeometry) {
+	doc.toggle_class(root, "docked", at.joined);
+	if doc.has_class(root, "tn-hp")
+		&& let Some(back) = doc.parent(root)
+	{
+		doc.toggle_class(back, "seated", at.joined);
+	}
+	if !at.joined {
+		return;
+	}
+	doc.style(root)
+		.var("--dock-anchor", anchor(at.reference.center().x, at.bounds.x, at.bounds.w));
+	if at.reference.w > 0.0 {
+		doc.style(root)
+			.var("--dock-control-width", Length::Px(at.reference.w / at.zoom));
+	}
 }
 
 /// Moves the palette, picker and theme picker query rows (`.ck-top`) out of
@@ -106,7 +101,8 @@ pub fn seat(app: &mut Tern, root: NodeId, invoker: Option<NodeId>, x: f32, y: f3
 /// shared panel moves from one control to the next.
 pub fn sync_queries(app: &mut Tern) {
 	let docked = super::shell::layout(app) == Some(Layout::Dock);
-	let mut items = [
+	let dock_keys = docked.then(|| tabbar::strip(app));
+	let items = [
 		palette::query_parts(app).map(|(l, c, t)| (l, c, t, docked)),
 		Some({
 			let (l, c, t) = picker::query_parts(app);
@@ -118,10 +114,11 @@ pub fn sync_queries(app: &mut Tern) {
 		}),
 	];
 	let ui = &mut app.ui;
-	for (layer, card, top, detach) in items.iter_mut().filter_map(|i| *i) {
+	for (layer, card, top, detach) in items.into_iter().flatten() {
 		if !ui.contains(layer) || !ui.contains(card) || !ui.contains(top) {
 			continue;
 		}
+		ui.set_layer_accessory(layer, dock_keys);
 		if detach {
 			if ui.parent(top) != Some(layer) {
 				ui.append(layer, top);
@@ -138,7 +135,7 @@ pub fn fit(app: &mut Tern) {
 	sync_queries(app);
 	let strip = tabbar::strip(app);
 	let bar = tabbar::bar(app);
-	let dock = app.ui.rect_now(strip);
+	let dock = app.ui.rect_now(strip).raw();
 	let active = super::shell::layout(app) == Some(Layout::Dock) && !dock.is_empty();
 	let query = active
 		&& (palette::is_open(app)
@@ -150,30 +147,29 @@ pub fn fit(app: &mut Tern) {
 	if !active {
 		return;
 	}
-	let field = app.ui.rect_now(tabbar::command_field(app));
+	let field = app.ui.rect_now(tabbar::command_field(app)).raw();
 	let width = sheet_width(dock, super::zoom::factor(app));
-	if app.dock.told == Some((field, width)) {
-		return;
-	}
-	let Some((palette, ..)) = palette::query_parts(app) else {
-		return;
-	};
-	let (picker, ..) = picker::query_parts(app);
-	let (theme, ..) = theme_picker::query_parts(app);
-	app.dock.told = Some((field, width));
-	for layer in [palette, picker, theme] {
+	let layers = [
+		palette::query_parts(app).map(|p| p.0),
+		Some(picker::query_parts(app).0),
+		Some(theme_picker::query_parts(app).0),
+	];
+	// Each layer owns its geometry. A picker mounted at a stationary dock
+	// must receive the current measurements even if its siblings have them.
+	struct QueryGeometry;
+	let left = dock.x + (dock.w - width) * 0.5;
+	for layer in layers.into_iter().flatten() {
 		app.ui
-			.style(layer)
-			.var("--dock-cmd-x", Length::Px(field.x))
-			.var("--dock-cmd-y", Length::Px(field.y))
-			.var("--dock-cmd-w", Length::Px(field.w))
-			.var("--dock-cmd-h", Length::Px(field.h))
-			.var("--dock-sheet-w", Length::Px(width))
-			// The card stands centered on the dock and rises out of the field.
-			.var(
-				"--dock-anchor",
-				anchor(field.x + field.w * 0.5, dock.x + (dock.w - width) * 0.5, width),
-			);
+			.memo::<QueryGeometry, _>(layer, (field, left, width), |doc, layer| {
+				doc.style(layer)
+					.var("--dock-cmd-x", Length::Px(field.x))
+					.var("--dock-cmd-y", Length::Px(field.y))
+					.var("--dock-cmd-w", Length::Px(field.w))
+					.var("--dock-cmd-h", Length::Px(field.h))
+					.var("--dock-sheet-w", Length::Px(width))
+					// The card stands centered on the dock and rises out of the field.
+					.var("--dock-anchor", anchor(field.x + field.w * 0.5, left, width));
+			});
 	}
 }
 
@@ -199,7 +195,7 @@ mod tests {
 	#[test]
 	#[cfg(native)]
 	fn dock_switches_live_panel_on_the_first_click() {
-		use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton, Ui};
+		use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 		use super::super::{account, hosts, inbox, prefs};
 		use crate::{session::Session, settings::Settings};
@@ -219,12 +215,15 @@ mod tests {
 		let click = |app: &mut Tern, x, y| {
 			let (button, pointer, mods) =
 				(PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
-			Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-			Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
+			app.ui
+				.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			app.ui
+				.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+			app.drain_deferred();
 			fit(app);
 		};
 		let press = |app: &mut Tern, node| {
-			let p = app.ui.rect(node).center();
+			let p = app.ui.rect(node).raw().center();
 			click(app, p.x, p.y);
 		};
 		for tool in [peers, commands, bell, commands, peers, bell, peers] {
@@ -252,12 +251,13 @@ mod tests {
 		prefs::open(&mut app, None);
 		press(&mut app, commands);
 		assert!(palette::is_open(&app) && !prefs::is_open(&app));
-		Ui::handle_input(&mut app, InputEvent::KeyDown {
+		app.ui.handle_input(InputEvent::KeyDown {
 			key:      Key::Escape,
 			mods:     Modifiers::default(),
 			repeat:   false,
 			physical: Default::default(),
 		});
+		app.drain_deferred();
 		assert!(!palette::is_open(&app), "Escape dismisses the current owner");
 
 		theme_picker::open(&mut app);
@@ -287,30 +287,35 @@ mod tests {
 		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
-		app.ui.update(1000.0);
+		stencil_window::update(&mut app, 1000.0);
 
 		let bar_node = super::super::widgets::bar(&app);
-		let bar = app.ui.rect(bar_node);
-		let dock = rect(&mut app).expect("dock laid out");
+		let bar = app.ui.rect(bar_node).raw();
+		let strip = tabbar::strip(&app);
+		let dock = app.ui.rect_now(strip).raw();
+		assert!(!dock.is_empty(), "dock laid out");
 		assert!(bar.y < 1.0, "widget bar sits at the top edge: {bar:?}");
 		assert!(bar.bottom() <= 32.0, "widget bar fills the title bar strip: {bar:?}");
 		assert!(dock.y > 700.0, "dock sits cleanly near the window foot: {dock:?}");
 
 		// The open panel sits on a short neck above its dock control.
 		let invoker = tabbar::command_field(&app);
-		let at = app.ui.rect(invoker);
-		super::super::hosts::open_popover(&mut app, LOCAL, at.x, at.y + at.h + 6.0);
+		let at = app.ui.rect(invoker).raw();
+		// A point-opened popover reuses its opening position on every sync.
+		// Open on the control, not six pixels below it and outside the dock.
+		super::super::hosts::open_popover(&mut app, LOCAL, at.x, at.center().y);
 		let card = app.ui.query_all(".tn-hp").unwrap()[0];
 		assert!(seat(&mut app, card, Some(invoker), at.x, at.y));
-		app.ui.update(1500.0);
+		// Commit the anchor observer's docked style before advancing the island.
+		stencil_window::update(&mut app, 1500.0);
 		assert!(app.ui.has_class(card, "docked"));
 		// After the surface settles, the neck still attaches it to the dock.
-		app.ui.update(2400.0);
-		let gap = dock.y - app.ui.rect_now(card).bottom();
+		stencil_window::update(&mut app, 2400.0);
+		let gap = dock.y - app.ui.rect_now(card).raw().bottom();
 		assert!(
 			(9.0..=11.0).contains(&gap),
 			"the panel stands above its control on a neck: gap={gap}, panel={:?}, dock={dock:?}",
-			app.ui.rect_now(card)
+			app.ui.rect_now(card).raw()
 		);
 		assert!(
 			stencil_effects::bridge::is_joined(&app.ui, tabbar::strip(&app)),

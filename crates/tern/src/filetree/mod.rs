@@ -531,7 +531,7 @@ fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 			if !session.wake_ready() {
 				return false;
 			}
-			let wake = session.waker_for(crate::view::woken::Source::FileTree);
+			let wake = session.waker_for(crate::view::services::Capability::FileTree);
 			let trash = if session.files.headless {
 				let sandbox = session.files.store.sandbox();
 				stencil_files::ops::Trash::Sandbox(sandbox)

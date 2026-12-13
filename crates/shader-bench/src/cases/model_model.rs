@@ -68,7 +68,7 @@ fn view() -> ModelView {
 }
 
 fn scene(model: &Arc<Model>) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	ModelNode::new().draw(
 		&mut scene,
 		Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32),

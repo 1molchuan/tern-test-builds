@@ -694,6 +694,9 @@ impl Document {
 			}
 			return;
 		};
+		if !y.is_finite() {
+			return;
+		}
 		match self.anchors.get_mut(&root) {
 			Some(a) if a.held && (a.line - y).abs() < 1.0 / 64.0 => {},
 			_ => {

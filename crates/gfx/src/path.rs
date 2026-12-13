@@ -697,7 +697,8 @@ impl Tiles {
 		for (i, (bin, reference)) in bins.enumerate() {
 			let [factor, first] = self.splits[i];
 			if factor > 0 {
-				out[records + 2 * i] = [(records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
+				out[records + 2 * i] =
+					[f32::from_bits((records + 2 * first as usize) as u32), 0.0, 0.0, 0.0];
 				out[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
 				continue;
 			}
@@ -706,11 +707,12 @@ impl Tiles {
 			for chunk in bin.chunks(4) {
 				let mut row = [0.0; 4];
 				for (dst, &src) in row.iter_mut().zip(chunk) {
-					*dst = (edge_base + src) as f32;
+					*dst = f32::from_bits(edge_base + src);
 				}
 				out.push(row);
 			}
-			out[records + 2 * i] = [indices as f32, bin.len() as f32, reference[0], reference[1]];
+			out[records + 2 * i] =
+				[f32::from_bits(indices as u32), bin.len() as f32, reference[0], reference[1]];
 			out[records + 2 * i + 1] = [reference[2], 0.0, 0.0, 0.0];
 		}
 		lists
@@ -922,23 +924,19 @@ const SPARE_GRIDS: usize = 32;
 const SPARE_BYTES: usize = 64 << 10;
 /// Strokes a cache tells apart at a time ([`Strokes::token`]).
 const STROKES: usize = 64;
-/// Data rows an `f32` names exactly: a block ending within them holds its
-/// row indices as the integers they are.
-const EXACT_ROWS: usize = 1 << 24;
 
 /// Moves the row indices of a block [`Tiles::encode`] wrote (`bins` bins,
 /// edge lists from row `lists`) from a block starting at data row `from` to
-/// one starting at `to`. The indices must be exact (the block ends within
-/// [`EXACT_ROWS`] at `from`): each becomes what `encode` casts at `to`.
+/// one starting at `to`. Each index occupies a full u32 lane of the row.
 fn relocate(rows: &mut [[f32; 4]], bins: usize, lists: usize, from: usize, to: usize) {
-	let moved = |index: f32| (index as usize - from + to) as f32;
+	let moved = |index: f32| f32::from_bits((index.to_bits() as usize - from + to) as u32);
 	let (records, _) = rows[2..2 + 2 * bins].as_chunks_mut::<2>();
 	for [record, _] in records {
 		record[0] = moved(record[0]);
 	}
 	// A list row's unused tail is zero; no row index of a block is.
 	for index in rows[lists..].as_flattened_mut() {
-		if *index != 0.0 {
+		if index.to_bits() != 0 {
 			*index = moved(*index);
 		}
 	}
@@ -1119,8 +1117,7 @@ struct Placed {
 struct Cached {
 	/// Plan that last drew it.
 	used:  u64,
-	/// Data row the block's row indices take it to start at; it ends within
-	/// [`EXACT_ROWS`] there.
+	/// Data row the block's row indices take it to start at.
 	at:    usize,
 	/// Its bins.
 	bins:  usize,
@@ -1308,16 +1305,8 @@ impl TileCache {
 			hash_map::Entry::Occupied(slot) => {
 				let cached = slot.into_mut();
 				cached.used = frame;
-				// The indices move with the block: in the cache while they
-				// stay exact there (the next plan likely draws it at the same
-				// row again), else in the copy.
-				if base + cached.rows.len() <= EXACT_ROWS {
-					cached.move_to(base);
-				}
+				cached.move_to(base);
 				data.extend_from_slice(&cached.rows);
-				if cached.at != base {
-					relocate(&mut data[base..], cached.bins, cached.lists, cached.at, base);
-				}
 			},
 			hash_map::Entry::Vacant(slot) => {
 				if !local {
@@ -1326,7 +1315,7 @@ impl TileCache {
 				}
 				self.tiles.bin(origin, width, height, scale);
 				let lists = self.tiles.encode(data);
-				if !full && data.len() <= EXACT_ROWS {
+				if !full {
 					let mut rows = self.spare.pop().unwrap_or_default();
 					rows.clear();
 					rows.extend_from_slice(&data[base..]);
@@ -1547,7 +1536,7 @@ impl Stored {
 		}
 		let base = data.len();
 		data.push([0.0, 0.0, self.step, width as f32]);
-		data.push([height as f32, 0.0, 0.0, self.at as f32]);
+		data.push([height as f32, 0.0, 0.0, f32::from_bits(self.at as u32)]);
 		head(&mut data[base..], grid_corner(origin, t), rule, edges == Edges::Smooth);
 		Some((bounds, base as u32))
 	}
@@ -1689,9 +1678,9 @@ mod tests {
 		let outline = PathBuilder::from_circle(Vec2::splat(18.0), 9.0).unwrap();
 		let paint = crate::Paint::Solid(stencil_color::Rgba::WHITE);
 		let transform = Affine2::IDENTITY;
-		let mut smooth = crate::Scene::new();
+		let mut smooth = crate::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		smooth.fill_path(&outline, FillRule::NonZero, transform, &paint);
-		let mut crisp = crate::Scene::new();
+		let mut crisp = crate::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		crisp.fill_path_edges(&outline, FillRule::NonZero, transform, &paint, Edges::Crisp);
 
 		let draw = |scene: &crate::Scene| {
@@ -1730,6 +1719,12 @@ mod tests {
 		let mut inline = vec![[0.0; 4]; OFFSET];
 		tiles.encode(&mut inline);
 		assert_eq!(scratch, inline[OFFSET..], "same bin and edge indices at the same rows");
+		// Moving a cached block to an odd row beyond the consecutive f32
+		// integers and back must not change any edge or bin it names.
+		let distant = (1 << 24) + 1;
+		relocate(&mut scratch, tiles.count, lists, OFFSET, distant);
+		relocate(&mut scratch, tiles.count, lists, distant, OFFSET);
+		assert_eq!(scratch, inline[OFFSET..]);
 	}
 
 	#[test]
@@ -1762,7 +1757,7 @@ mod tests {
 			.append((FillRule::EvenOdd, Edges::Smooth), move_by, visible, 2.0, &mut data)
 			.unwrap();
 		assert_eq!((placement.1, data.len()), (0, 2));
-		assert_eq!(data[1], [second.height as f32, 1.0, 1.0, first.at as f32]);
+		assert_eq!(data[1], [second.height as f32, 1.0, 1.0, f32::from_bits(first.at as u32)]);
 		data.clear();
 		assert!(
 			second
@@ -2187,7 +2182,7 @@ mod tests {
 		let edges = path_edges(&p, 1.0, Some(&prepare_stroke(&p, &stroke)));
 		assert!(edges.iter().any(|e| e[0].x < 0.0 || e[1].x < 0.0));
 		assert!(edges.len() >= 12);
-		let mut scene = crate::Scene::new();
+		let mut scene = crate::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.stroke_path(
 			&p,
 			&stroke,

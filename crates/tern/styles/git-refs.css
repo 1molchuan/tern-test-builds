@@ -1,8 +1,16 @@
 /* The Files pane's Refs tab: the ref digest (every kind at once), the
    operation card and the branch footer, filling the tab body. */
 
+@layer defaults {
+	@scope (.ks) {
+		:scope {
+			--ks-row: 24px;
+		}
+	}
+}
+
+@scope (.ks, .gb-branch) {
 .ks {
-	--ks-row: 24px;
 	flex: 1;
 	min-height: 0;
 	display: flex;
@@ -349,4 +357,5 @@
 			text-overflow: ellipsis;
 		}
 	}
+}
 }

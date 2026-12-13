@@ -1,5 +1,6 @@
 /* styles and computed panes (dt-st, dt-cp): toolbar with filter, :hov and .cls panels, rule sections, declaration rows, in-place editors, completions, swatches, box model diagram, computed rows */
-.dt-st-sug {
+@scope (.dt-st-sug) {
+:scope {
 	min-width: 180px;
 	padding: 3px;
 	border-radius: 7px;
@@ -20,7 +21,9 @@
 		}
 	}
 }
-.dt-st {
+}
+@scope (.dt-st) {
+:scope {
 	display: flex;
 	flex: 1 1 0;
 	flex-direction: column;
@@ -647,4 +650,5 @@
 			font-family: var(--sans);
 		}
 	}
+}
 }

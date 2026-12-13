@@ -89,7 +89,7 @@ use windows_sys::Win32::{
 use super::{
 	clipboard, clock, cursor,
 	input::{self, KeyMessage},
-	webview::{arrange, frame_window, holds_focus, report},
+	webview::{Placement, frame_window, holds_focus, report},
 	window::Shared,
 };
 #[cfg(feature = "webview-drive")]
@@ -1015,7 +1015,7 @@ struct Entry {
 	/// The page window, at the page's box in `frame`.
 	page:    HWND,
 	/// How it shows.
-	look:    WebViewLook,
+	look:    Rc<WebViewLook>,
 	/// `frame` has a region.
 	shaped:  bool,
 	/// Focus was asked for and has not landed: the page is not shown (a
@@ -1048,7 +1048,7 @@ pub struct Moved {
 	/// Its rectangle (points).
 	pub rect:    DRect,
 	/// How it showed.
-	pub look:    WebViewLook,
+	pub look:    Rc<WebViewLook>,
 	/// Shown by the app.
 	pub visible: bool,
 	/// It had the keyboard.
@@ -1109,13 +1109,22 @@ impl Entry {
 
 	/// Places the container and the page window in it for the page's
 	/// rectangle and look at `scale` pixels per point.
-	fn arrange(&mut self, scale: f64) {
-		let rect = self.web.present.borrow().page();
-		let page = arrange(self.frame, rect, &self.look, &mut self.shaped, scale);
+	fn placement(&mut self, scale: f64) -> Placement {
+		Placement::new(
+			self.frame,
+			self.web.present.borrow().page(),
+			&self.look,
+			&mut self.shaped,
+			scale,
+		)
+	}
+
+	fn arrange(bounds: &Placement, window: HWND) {
+		let page = bounds.apply();
 		// SAFETY: this thread's own child window.
 		unsafe {
 			SetWindowPos(
-				self.page,
+				window,
 				std::ptr::null_mut(),
 				page.left,
 				page.top,
@@ -1129,16 +1138,19 @@ impl Entry {
 	/// Shows the container while [`shown`](Self::shown); returns whether
 	/// the page should draw (a driven page draws on while hidden: its
 	/// scripts wait for its frames).
-	fn show(&self) -> bool {
+	fn visibility(&self) -> (bool, bool) {
 		let shown = self.shown();
-		// SAFETY: this thread's own child window.
-		unsafe { ShowWindow(self.frame, if shown { SW_SHOWNA } else { SW_HIDE }) };
 		#[cfg(feature = "webview-drive")]
 		let driven = self.web.driver.borrow().is_some();
 		#[cfg(not(feature = "webview-drive"))]
 		let driven = false;
-		shown || driven
+		(shown, shown || driven)
 	}
+}
+
+fn show(frame: HWND, shown: bool) {
+	// SAFETY: this thread's own child window.
+	unsafe { ShowWindow(frame, if shown { SW_SHOWNA } else { SW_HIDE }) };
 }
 
 /// A window's web views drawn by WPE WebKit.
@@ -1223,15 +1235,15 @@ impl Views {
 			web: Rc::clone(&web),
 			frame,
 			page,
-			look: WebViewLook::default(),
+			look: Rc::default(),
 			shaped: false,
 			focus: false,
 			address: Rc::clone(&address),
 			store: KeptStore::of(store),
 			proxy: proxy.map(KeptProxy::of),
 		};
-		entry.arrange(scale);
-		entry.show();
+		Entry::arrange(&entry.placement(scale), entry.page);
+		show(entry.frame, entry.shown());
 		self.0.borrow_mut().push(entry);
 		let page = match open(&web, &address, store, proxy) {
 			Ok(page) => page,
@@ -1293,17 +1305,15 @@ impl Views {
 
 	/// Places every web view again for a new DPI.
 	pub fn rescale(&self, scale: f64) {
-		let placed: Vec<(Rc<Web>, WebViewLook)> = self
+		let placed: Vec<_> = self
 			.0
 			.borrow_mut()
 			.iter_mut()
-			.map(|entry| {
-				entry.arrange(scale);
-				(Rc::clone(&entry.web), entry.look.clone())
-			})
+			.map(|entry| (Rc::clone(&entry.web), entry.placement(scale), entry.page))
 			.collect();
-		for (web, look) in placed {
-			web.relayout(&look, scale);
+		for (web, bounds, page) in placed {
+			Entry::arrange(&bounds, page);
+			web.relayout(&bounds.look, scale);
 		}
 	}
 
@@ -1311,9 +1321,16 @@ impl Views {
 	/// container's region (corners, clip, holes) and input, placing it once
 	/// for both; a transformed or translucent page hides. A page the new
 	/// look hides or stops taking input gives the window the focus it held.
-	pub fn update(&self, shared: &Shared, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
+	pub fn update(
+		&self,
+		shared: &Shared,
+		id: WebViewId,
+		rect: DRect,
+		look: Option<Rc<WebViewLook>>,
+	) {
+		let changed = look.is_some();
 		let scale = shared.scale.get();
-		let (web, kept, running, released) = {
+		let (web, bounds, page, visibility, released) = {
 			let mut views = self.0.borrow_mut();
 			let Some(entry) = views.iter_mut().find(|entry| entry.web.id == id) else {
 				return;
@@ -1321,46 +1338,44 @@ impl Views {
 			let held = holds_focus(entry.frame);
 			entry.web.present.borrow_mut().page = rect;
 			if let Some(look) = look {
-				entry.look.clone_from(look);
 				entry.web.present.borrow().state.escapes.set(look.escapes);
+				entry.look = look;
 			}
-			entry.arrange(scale);
-			let running = look.is_some().then(|| {
-				// SAFETY: this thread's own child window.
-				unsafe { EnableWindow(entry.frame, i32::from(entry.look.interactive)) };
-				entry.show()
-			});
+			let visibility = changed.then(|| entry.visibility());
 			let released = held && !(entry.shown() && entry.look.interactive);
-			(Rc::clone(&entry.web), entry.look.clone(), running, released)
+			(Rc::clone(&entry.web), entry.placement(scale), entry.page, visibility, released)
 		};
+		Entry::arrange(&bounds, page);
+		if let Some((shown, _)) = visibility {
+			// SAFETY: this thread's own container window.
+			unsafe { EnableWindow(bounds.frame, i32::from(bounds.look.interactive)) };
+			show(bounds.frame, shown);
+		}
 		if released {
 			shared.take_focus_back();
 		}
-		if let Some(running) = running {
+		if let Some((_, running)) = visibility {
 			web.with_page(|page| page.set_visible(running));
 		}
-		web.relayout(&kept, scale);
+		web.relayout(&bounds.look, scale);
 		self.settle_focus(id);
 	}
 
 	/// Stacks the containers in `order`, back to front, above the ones it
 	/// leaves out.
 	pub fn order(&self, order: &[WebViewId]) {
-		let views = self.0.borrow();
 		for id in order {
-			if let Some(entry) = views.iter().find(|entry| entry.web.id == *id) {
+			let frame = self
+				.0
+				.borrow()
+				.iter()
+				.find(|entry| entry.web.id == *id)
+				.map(|entry| entry.frame);
+			if let Some(frame) = frame {
 				// SAFETY: this thread's own child window; only its z-order
 				// changes.
 				unsafe {
-					SetWindowPos(
-						entry.frame,
-						HWND_TOP,
-						0,
-						0,
-						0,
-						0,
-						SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-					);
+					SetWindowPos(frame, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 				}
 			}
 		}
@@ -1370,7 +1385,7 @@ impl Views {
 	/// the page held (a window that loses it by being hidden leaves the
 	/// thread without a focus window).
 	pub fn set_visible(&self, shared: &Shared, id: WebViewId, visible: bool) {
-		let (web, running) = {
+		let (web, frame, (shown, running), held) = {
 			let views = self.0.borrow();
 			let Some(entry) = views.iter().find(|entry| entry.web.id == id) else {
 				return;
@@ -1378,11 +1393,17 @@ impl Views {
 			if entry.web.visible.replace(visible) == visible {
 				return;
 			}
-			if !visible && holds_focus(entry.frame) {
-				shared.take_focus_back();
-			}
-			(Rc::clone(&entry.web), entry.show())
+			(
+				Rc::clone(&entry.web),
+				entry.frame,
+				entry.visibility(),
+				!visible && holds_focus(entry.frame),
+			)
 		};
+		if held {
+			shared.take_focus_back();
+		}
+		show(frame, shown);
 		web.with_page(|page| page.set_visible(running));
 		self.settle_focus(id);
 	}

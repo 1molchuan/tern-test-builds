@@ -57,7 +57,7 @@ use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_markdown::{Block, Math, Options};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, HasUi, Key, NodeId, Tag, Ui,
+	Document, Event, Key, NodeId, Tag,
 	anim::Fill,
 	css::{Keyword, Property},
 };
@@ -266,9 +266,9 @@ impl Rail {
 	/// stays open ([`hold`]). A shown step that opens or folds goes on
 	/// `moves` with its height, to ease from it ([`ease`]).
 	#[expect(clippy::too_many_arguments, reason = "one draw of the rail's inputs")]
-	pub(super) fn draw<A: 'static>(
+	pub(super) fn draw(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		el: NodeId,
 		roots: &[NodeId],
 		steps: Vec<Step>,
@@ -356,9 +356,9 @@ impl Rail {
 	/// of sight when a long thought reads inline
 	/// ([`crate::fold`]). `el` goes on `moves` with its height, to ease from
 	/// it ([`ease`]). A no-op until the rail is drawn.
-	pub(super) fn seat<A: 'static>(
+	pub(super) fn seat(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		el: NodeId,
 		seat: Seat,
 		current: bool,
@@ -402,7 +402,7 @@ impl Rail {
 
 	/// Takes the rail away from `el`, whose chunk views were placed in it
 	/// again.
-	pub(super) fn clear<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
+	pub(super) fn clear(&mut self, ui: &mut Document, el: NodeId) {
 		if self.els.is_empty() {
 			return;
 		}
@@ -437,7 +437,7 @@ impl Rail {
 	}
 
 	/// Whether step `i` is drawn open.
-	pub(super) fn is_open<A: 'static>(&self, ui: &Ui<A>, i: usize) -> bool {
+	pub(super) fn is_open(&self, ui: &Document, i: usize) -> bool {
 		self
 			.els
 			.get(i)
@@ -447,8 +447,8 @@ impl Rail {
 
 /// Opens or folds `step` (its `els`), easing its height ([`moving`]); a
 /// step with something to fold takes clicks on its head.
-fn show_open<A: 'static>(
-	ui: &mut Ui<A>,
+fn show_open(
+	ui: &mut Document,
 	els: &Els,
 	step: &Step,
 	open: bool,
@@ -469,7 +469,7 @@ fn show_open<A: 'static>(
 
 /// Marks rail `el` with where it is seated in its run step ([`Seat`]);
 /// `held`: the run's head holds every step.
-fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId, seat: Seat, held: bool) {
+fn mark(ui: &mut Document, el: NodeId, seat: Seat, held: bool) {
 	ui.toggle_class(el, "sf-rail-join", seat.above);
 	ui.toggle_class(el, "sf-rail-on", seat.below);
 	ui.toggle_class(el, "sf-rail-held", held);
@@ -477,7 +477,7 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId, seat: Seat, held: bool) {
 
 /// The first step's brain (`span.sf-step-ic`), hidden unless a work run
 /// reads the thought inline.
-fn brain<A: 'static>(ui: &mut Ui<A>) -> NodeId {
+fn brain(ui: &mut Document) -> NodeId {
 	let ic = ui.create(Tag::Span);
 	ui.add_class(ic, "sf-step-ic");
 	ui.set_attr(ic, "aria-hidden", "true");
@@ -515,7 +515,7 @@ pub(super) fn hold(
 
 /// Puts shown step `step` on `moves` with its laid-out height when it is
 /// about to open (`open`) or fold.
-fn moving<A: 'static>(ui: &Ui<A>, step: NodeId, open: bool, moves: &mut Vec<(NodeId, f32)>) {
+fn moving(ui: &Document, step: NodeId, open: bool, moves: &mut Vec<(NodeId, f32)>) {
 	if ui.has_class(step, "sf-step-open") != open {
 		changing(ui, step, moves);
 	}
@@ -523,7 +523,7 @@ fn moving<A: 'static>(ui: &Ui<A>, step: NodeId, open: bool, moves: &mut Vec<(Nod
 
 /// Puts `el` on `moves` with its laid-out height, about to change, when it
 /// has a box.
-fn changing<A: 'static>(ui: &Ui<A>, el: NodeId, moves: &mut Vec<(NodeId, f32)>) {
+fn changing(ui: &Document, el: NodeId, moves: &mut Vec<(NodeId, f32)>) {
 	let layout = ui.node(el).layout();
 	if layout.has_box {
 		moves.retain(|&(m, _)| m != el);
@@ -545,7 +545,7 @@ pub(super) fn count(src: &str) -> usize {
 /// showed to their new one over the work fold's motion ([`fold::motion_ms`]),
 /// what overflows meanwhile cut ([`fold::CUT`]). The view's fit calls it;
 /// returns whether a step moved.
-pub(super) fn ease<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
+pub(super) fn ease(ui: &mut Document, st: &mut State) -> bool {
 	if st.rail_moves.is_empty() {
 		return false;
 	}
@@ -592,11 +592,11 @@ pub(super) fn ease<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
 
 /// Opens (`open`) or folds step `i` of `md` node `id`'s rail, and keeps the
 /// choice over the default.
-pub(super) fn set_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, i: usize, open: bool) {
+pub(super) fn set_open(st: &mut State, ui: &mut Document, id: &str, i: usize, open: bool) {
 	let Some(els) = st
 		.nodes
 		.get(id)
-		.and_then(|m| m.get::<MdState<A>>())
+		.and_then(|m| m.get::<MdState>())
 		.and_then(|s| s.rail.els.get(i))
 		.map(|els| (els.step, els.head))
 	else {
@@ -617,7 +617,7 @@ pub(super) fn set_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, i: us
 /// A click on, or Enter or Space at, a foldable step's head in `md` node
 /// `id`: opens or folds the step. Links in the head keep their clicks, and a
 /// click that ended a text selection leaves it as it is.
-pub(super) fn press<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+pub(super) fn press(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let Some(head) = ui.closest(ev.target, ".sf-step-head[role='button']") else {
 		return;
 	};
@@ -636,20 +636,14 @@ pub(super) fn press<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut
 	if ev.key.is_some() {
 		ev.prevent();
 	}
-	let Some(i) = st
-		.nodes
-		.get(id)
-		.and_then(|m| m.get::<MdState<A>>())
-		.and_then(|s| s.rail.els.iter().position(|els| els.head == head))
-	else {
+	let Some(s) = st.nodes.get(id).and_then(|m| m.get::<MdState>()) else {
+		return;
+	};
+	let Some(i) = s.rail.els.iter().position(|els| els.head == head) else {
 		return;
 	};
 	ev.stop();
-	let open = st
-		.nodes
-		.get(id)
-		.and_then(|m| m.get::<MdState<A>>())
-		.is_some_and(|s| s.rail.is_open(ui, i));
+	let open = s.rail.is_open(ui, i);
 	set_open(st, ui, id, i, !open);
 }
 

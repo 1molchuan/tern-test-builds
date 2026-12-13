@@ -4,7 +4,7 @@
 use stencil_math::DVec2;
 pub use stencil_ui::css::physics::FollowParams;
 use stencil_ui::{
-	NodeId, Ui,
+	Document, NodeId,
 	css::{Property, TransformFn, physics::FollowState},
 };
 
@@ -92,17 +92,17 @@ impl Follow {
 	/// document wake while moving. Call again from the app's tick with its
 	/// current target. Owns only `transform`, never layout or other styles.
 	/// Removed nodes neither update styles nor request wakeups.
-	pub fn apply<A>(
+	pub fn apply(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		node: NodeId,
 		target: DVec2,
 		squash: SquashStretch,
 	) -> FollowSample {
-		if !ui.contains(node) || !target.is_finite() {
+		if !doc.contains(node) || !target.is_finite() {
 			return self.sample(squash);
 		}
-		let now = ui.now;
+		let now = doc.now;
 		let dt = self
 			.last
 			.map_or_default(|last| ((now - last) / 1000.0).max(0.0));
@@ -112,7 +112,7 @@ impl Follow {
 		self.advance(target, velocity, dt);
 		let moving = !self.state.is_settled(target);
 		if moving {
-			ui.wake_at(now + 1000.0 / 120.0);
+			doc.wake_at(now + 1000.0 / 120.0);
 		} else {
 			self.state.snap(target);
 		}
@@ -121,7 +121,7 @@ impl Follow {
 			return sample;
 		}
 		self.applied = Some((node, sample));
-		ui.style(node).set(Property::Transform, vec![
+		doc.style(node).set(Property::Transform, vec![
 			TransformFn::translate(sample.position.x as f32, sample.position.y as f32),
 			TransformFn::Scale(sample.scale.x as f32, sample.scale.y as f32, 1.0),
 		]);

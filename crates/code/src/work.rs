@@ -10,8 +10,8 @@
 //! and the task goes to the back of the queue — so batches stream in steadily,
 //! a new task never waits behind a long one, and a canceled task stops within
 //! one slice. wasm32 has no threads: the same queue runs cooperatively on the
-//! UI thread, one [`SLICE_MS`] slice per `ui.after(0)` callback ([`drive`]),
-//! so the page stays responsive.
+//! UI thread, one [`SLICE_MS`] slice per `ui.after_for(root, 0)` callback
+//! ([`drive`]), so the page stays responsive.
 //!
 //! Results arrive through the task's [`Handle`], which the view drains in
 //! its tick. Dropping the handle cancels the task.
@@ -32,7 +32,7 @@ use parking_lot::{Condvar, Mutex};
 use stencil_thread::Wake;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
-use stencil_ui::{HasUi, Ui};
+use stencil_ui::Document;
 use web_time::Instant;
 
 /// Longest slice of one task before its results are published (ms).
@@ -283,7 +283,7 @@ fn worker_loop() {
 /// Keeps cooperative work going on targets without threads; nothing to do
 /// natively (dedicated workers run on their own).
 #[cfg(native)]
-pub const fn drive<A: HasUi>(_ui: &mut Ui<A>) {}
+pub const fn drive(_doc: &mut Document) {}
 
 // ---------------------------------------------------------------- wasm32
 
@@ -291,7 +291,7 @@ pub const fn drive<A: HasUi>(_ui: &mut Ui<A>) {}
 thread_local! {
 	/// Queued jobs, front first.
 	static JOBS: RefCell<VecDeque<Box<dyn Job>>> = const { RefCell::new(VecDeque::new()) };
-	/// A pump is scheduled with `ui.after(0)`.
+	/// A pump is scheduled with `ui.after_for(root, 0)`.
 	static SCHEDULED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -317,18 +317,19 @@ fn pump() -> bool {
 	})
 }
 
-/// Schedules one cooperative slice with `ui.after(0)` while jobs are
+/// Schedules one cooperative slice with `doc.after_for` while jobs are
 /// queued, each slice scheduling the next.
 #[cfg(wasm)]
-pub fn drive<A: HasUi>(ui: &mut Ui<A>) {
+pub fn drive(doc: &mut Document) {
 	if SCHEDULED.with(Cell::get) || JOBS.with(|jobs| jobs.borrow().is_empty()) {
 		return;
 	}
 	SCHEDULED.with(|s| s.set(true));
-	ui.after(0.0, |app: &mut A| {
+	let root = doc.root();
+	doc.after_for(root, 0.0, |doc| {
 		SCHEDULED.with(|s| s.set(false));
 		if pump() {
-			drive(app.ui());
+			drive(doc);
 		}
 	});
 }

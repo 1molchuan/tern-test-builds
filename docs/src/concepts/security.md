@@ -1,8 +1,8 @@
 # Trust and Security
 
-Installing a plugin means trusting it. A plugin runs as you, with the same
-access to your files, programs and shells that you have, and Tern has no
-permission system to narrow that. This page explains the trust model, what
+Installing a plugin means trusting its service and window entries. They run
+as you, with the same access to your files, programs and shells that you have.
+Plugin UI bundles are separate and restricted. This page explains what
 the Luau sandbox is and is not for, what a plugin can reach, how remote
 hosts change the picture, and how to install and write plugins with that in
 mind.
@@ -85,27 +85,33 @@ play, and they run in different places with different rights:
 | The remote host's host halves | The remote machine, in its daemon | The user that daemon runs as | That machine's files, programs and panes |
 | Your window halves | Your machine, in your window | You | Your machine, and every pane in your window, remote ones included |
 
-A remote host's plugins never run code on your machine. What reaches your
-window from them is data: their catalog (block titles and icons, lens
-globs), block frames, lens views, effects (toasts, clipboard text, opens)
-and their manifest styles, which your window installs as a global sheet
-(`plugin:<host>:<id>:styles`). Which plugins a remote host runs is that
-host's owner's decision, made in that host's plugins folder.
+A remote host's service and window entries do not run on your machine. Its
+catalog carries titles, icons, lens claims and any restricted UI bundle.
+A native client can run that bundle locally with only its model and keyed UI
+operations, not the privileged `tern` APIs. The web client receives rendered
+operations instead. The host can also send surface or lens views, effects
+(toasts, clipboard text, opens) and manifest styles. Which plugins a remote
+host runs is that host's owner's decision.
 
 Your window half, on the other hand, works across hosts: `cx:run` accepts
 any pane in the window, so text a window plugin types into a remote shell
 runs on that host with that shell's rights. Install a window
 plugin as if it could type into every shell you have open, because it can.
 
-## No permission system
+## Package trust
 
-Tern does not declare, check or prompt for capabilities, and does not sign
-or verify packages. Everything a plugin can do, it can do from the moment
-its entry runs. The controls that exist are coarse:
+Tern does not sign or verify plugin packages. Dataset declarations gate
+access through that API only; they do not sandbox a privileged service or
+window entry. The installation controls are coarse:
 
 - `plugins: false` in `settings.json` loads no plugin on that machine.
 - `plugins_disabled` keeps listed plugins from loading; Preferences ›
   Plugins has a switch per plugin.
+- A restricted UI entry (`[ui.<name>]`) and a window entry's `cx.cap` reach
+  native data only through the capabilities they declare and you approve
+  (`plugin_grants`, a switch per name in Preferences › Plugins). Approvals
+  belong to the machine whose plugin it is; turning one off revokes it at
+  once, and every lease ends with its instance, a reload or a reconnect.
 - Each machine reads its own settings and plugins folder: disabling a
   plugin on your Mac does not disable it on a remote host, and the other
   way round. In a tab on that host, Preferences › Plugins can switch its
@@ -117,7 +123,7 @@ See [Packages and Manifests](packages.md#settings).
 
 **Installing.**
 
-- Read a plugin before you install it: `plugin.toml`, both entries, every
+- Read a plugin before you install it: `plugin.toml`, its entries, every
   module they `require`, and every `tern.process.run`, `tern.fetch`,
   `tern.fs.write`, `tern.fs.remove`, `tern.pane.write` and `cx:run` call.
 - Install the code you read. `tern plugin install` with a git URL makes a

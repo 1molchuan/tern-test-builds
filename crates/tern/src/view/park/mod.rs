@@ -46,17 +46,35 @@ mod table;
 mod turn;
 
 use stencil_i18n::tr;
-use stencil_ui::NodeId;
+use stencil_ui::{Document, NodeId};
 use stencil_window::grammar::Grammar;
 
 use self::face::{Face, Request, Taking};
-pub use self::pile::{dodge, lift};
-use super::{Tern, deck, stage, standing::Group};
+pub use self::pile::{dodge, dragging};
+use super::{
+	Tern,
+	reactive::{self, Change, Phase, Reaction},
+	stage,
+	standing::Group,
+};
 use crate::{
 	layout::Place,
-	session::{Alert, Pane, Session},
+	session::{Alert, Pane},
 	settings::PARK_PILE_SIZE_RANGE,
 };
+
+const PARK: stencil_ui::Sheet =
+	stencil_ui::sheet!("park.css", "../../../styles/park.css", tokens = "styles/sheets.tokens");
+
+/// Find the direct slot in a retained layer, excluding generated
+/// pseudo-elements.
+fn slot(doc: &Document, root: NodeId, class: &str) -> NodeId {
+	doc.children(root)
+		.iter()
+		.copied()
+		.find(|&node| doc.has_class(node, class))
+		.expect("mounted park slot")
+}
 
 /// What a card's paper says: its suit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,9 +90,6 @@ enum Suit {
 }
 
 impl Suit {
-	/// Every suit, for toggling their classes.
-	const ALL: [Self; 4] = [Self::Idle, Self::Working, Self::Calling, Self::Failed];
-
 	/// Pane `p`'s suit.
 	fn of(p: &Pane) -> Self {
 		match p.signals.alert {
@@ -93,44 +108,6 @@ impl Suit {
 			Self::Working => "working",
 			Self::Calling => "calling",
 			Self::Failed => "failed",
-		}
-	}
-}
-
-/// What a card shows of its pane, in the pile and the hand.
-#[derive(Clone, Debug, PartialEq)]
-struct Look {
-	/// The pane's label (tooltips, names for assistive tech).
-	label:  String,
-	/// The pane's title: the label without its card form's icon and code
-	/// ([`Pane::mark`]).
-	title:  String,
-	/// The card form's code: it names the card in place of the title.
-	code:   Option<String>,
-	/// Its paper.
-	suit:   Suit,
-	/// Its state in words (the pile card's back).
-	status: String,
-	/// Its program and session icon.
-	icon:   deck::Card,
-}
-
-impl Look {
-	/// Pane `p`'s look in session `s`.
-	fn of(s: &Session, p: &Pane) -> Self {
-		let label = p.label();
-		let (code, title) = match p.mark() {
-			Some(mark) => (Some(mark.code.to_owned()), mark.title.to_owned()),
-			None => (None, label.clone()),
-		};
-		Self {
-			label,
-			title,
-			code,
-			suit: Suit::of(p),
-			status: status(p),
-			// The suit carries the state: the icon wears no mark of its own.
-			icon: deck::Card { mark: None, ..deck::Card::of(s, p) },
 		}
 	}
 }
@@ -197,6 +174,44 @@ impl View {
 	pub fn is_open(&self) -> bool {
 		self.hand.is_open()
 	}
+}
+
+impl Reaction for View {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+	const SCREENS: bool = true;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-park", &PARK));
+
+	fn react(app: &mut Tern, _: NodeId, (): &(), change: Change) {
+		match change {
+			Change::Screens => {
+				pile::dodge(app);
+				face::refresh_preview(app);
+			},
+			Change::Full => {
+				let session = &app.session;
+				app.park.faces.retain(|f| session.parked(f.pane));
+				app.park.due.retain(|r| session.parked(r.pane));
+				face::cancel_unparked(app);
+				// Receiving a missing screen need not invalidate any painted node.
+				face::wake_queued(app);
+				pile::render(app);
+				if app.park.hand.raised() {
+					if app.session.park().is_empty() {
+						hand::close(app);
+					} else {
+						hand::render(app);
+						face::refresh_preview(app);
+					}
+				}
+			},
+		}
+	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<View>(&mut app.ui, app.park.root(), ());
 }
 
 /// Mounts the pile into the stage and the hand into the panel (after the
@@ -301,33 +316,6 @@ pub fn tick(app: &mut Tern) -> bool {
 
 // ------------------------------------------------------------ sync
 
-/// Structural render: forgets faces of panes no longer parked, syncs the
-/// pile and an open hand.
-pub fn sync(app: &mut Tern) {
-	let session = &app.session;
-	app.park.faces.retain(|f| session.parked(f.pane));
-	app.park.due.retain(|r| session.parked(r.pane));
-	face::cancel_unparked(app);
-	// A face waiting for its pane's screen: the render that brings it may
-	// change nothing a frame would be drawn for.
-	face::wake_queued(app);
-	pile::sync(app);
-	if app.park.hand.raised() {
-		if app.session.park().is_empty() {
-			hand::close(app);
-		} else {
-			hand::sync(app);
-			face::refresh_preview(app);
-		}
-	}
-}
-
-/// Refreshes the hovered pane and dodges the caret after screen-only output.
-pub(super) fn screens_changed(app: &mut Tern) {
-	pile::dodge(app);
-	face::refresh_preview(app);
-}
-
 /// The stage resized (the stage's size observer): the pile zooms and moves
 /// for it, and an open hand lays itself out again.
 pub fn stage_resized(app: &mut Tern, stage: stencil_ui::gfx::Size) {
@@ -341,7 +329,7 @@ pub fn stage_resized(app: &mut Tern, stage: stencil_ui::gfx::Size) {
 /// ([`pile::dodge`]), then starts the next waiting face capture
 /// ([`face::fit`]); both read the frame's layout and are flag- or
 /// queue-driven, cheap while idle. The cards' session icons are fitted with
-/// the tabs' ([`deck::fit_faces`]).
+/// the tabs' ([`super::deck::fit_faces`]).
 pub fn fit(app: &mut Tern) {
 	pile::fit(app);
 	face::fit(app);
@@ -455,13 +443,12 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.cards()
 		.filter_map(|pane| {
 			let p = s.pane(pane)?;
-			let look = Look::of(s, p);
 			Some(serde_json::json!({
 				"pane": pane,
-				"label": look.label,
+				"label": p.label(),
 				"stack": if park.calls(pane) { "calling" } else { "quiet" },
 				"group": Group::of(p).key(),
-				"suit": look.suit.class(),
+				"suit": Suit::of(p).class(),
 				"face": app.park.face(pane).is_some_and(|f| f.fragment.is_some()),
 			}))
 		})
@@ -481,7 +468,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Key, PointerButton, Ui, gfx};
+	use stencil_ui::{Key, PointerButton, gfx};
 
 	use super::*;
 
@@ -499,6 +486,7 @@ mod tests {
 		Command::SplitRight.run(&mut app);
 		app.render();
 		app.ui.update(1000.0);
+		laid_out(&mut app);
 		let [left, right] = leaves(&app)[..] else {
 			panic!("two panes");
 		};
@@ -509,11 +497,19 @@ mod tests {
 		app.session.tab().expect("a tab").root.leaves()
 	}
 
-	/// The window's post-layout pass: the size observers (the stage's sizes
-	/// the pile), then the park's [`fit`].
+	/// Use the window's post-layout pass: the stage now publishes the size
+	/// used to place the pile during fit, before the park's capture pass.
 	fn laid_out(app: &mut Tern) {
 		app.ui.begin_layout_batch();
-		stencil_ui::finish_layout(app, fit);
+		stencil_ui::finish_layout_with(
+			app,
+			|app| &mut app.ui,
+			|app| {
+				let now = app.ui.now;
+				stencil_window::Doc::fit(app, now);
+			},
+		);
+		app.drain_deferred();
 	}
 
 	/// ⌃⇧↓ parks the focused pane; ⌃⇧↑ raises the hand on the first card and
@@ -562,14 +558,18 @@ mod tests {
 		app.render();
 		stage::focus_grid(&mut app);
 		assert_eq!(app.ui.focused(), Some(hand), "the hand keeps the keys");
-		Ui::handle_input(&mut app, InputEvent::KeyDown {
+		app.ui.handle_input(InputEvent::KeyDown {
 			key:      Key::Escape,
 			mods:     Modifiers::default(),
 			repeat:   false,
 			physical: Default::default(),
 		});
+		app.drain_deferred();
 		assert!(!app.park.hand.raised(), "Esc puts the hand away");
-		let grid = app.stage.grid(left).map(stencil_termview::Grid::root);
+		let grid = app
+			.stage
+			.grid(&app.ui, left)
+			.map(stencil_termview::Grid::root);
 		let focused = app.ui.focused().expect("focus");
 		assert!(
 			grid.is_some_and(|g| app.ui.closest(focused, ".tv").is_some_and(|tv| tv == g)),
@@ -588,12 +588,15 @@ mod tests {
 		let (mut app, left, right) = split_app();
 		panedrag::begin(&mut app, Dragged::Pane(left));
 		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
-		let r = app.ui.rect(pile);
+		let r = app.ui.rect(pile).raw();
 		assert!(r.w > 0.0, "the pile shows while a pane is dragged");
 		let (x, y) = (r.center().x, r.bottom() - 20.0);
 		let mods = Modifiers::default();
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
 		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pile takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{left}")), ..DragData::default() };
@@ -618,10 +621,13 @@ mod tests {
 		park(&mut app, right);
 		app.ui.update(2000.0);
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
-		let r = app.ui.rect(card);
+		let r = app.ui.rect(card).raw();
 		let (x, y) = (r.center().x, r.y + 12.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		let button = PointerButton::Primary;
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 40.0, pointer, mods });
@@ -640,7 +646,8 @@ mod tests {
 
 		let pane = app
 			.ui
-			.rect(app.stage.pane_root(left).expect("the pane's view"));
+			.rect(app.stage.pane_root(left).expect("the pane's view"))
+			.raw();
 		let (x, y) = (pane.x + pane.w * 0.1, pane.center().y);
 		input(&mut app, InputEvent::DragOver { x, y, allowed, mods });
 		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pane takes it");
@@ -676,7 +683,7 @@ mod tests {
 		app.ui.update(2000.0);
 		app.ui.update(3000.0);
 		let first = app.session.park().first().expect("parked");
-		let (bottom, angle, _) = pile::spot(&mut app, first).expect("in the pile");
+		let (bottom, angle, _) = pile::spot(&app.ui, &app.park.pile, first).expect("in the pile");
 		assert!(angle < 0.0, "the first card leans left");
 		// Into the card's top, past where it stands once lifted.
 		let (sin, cos) = angle.to_radians().sin_cos();
@@ -684,14 +691,17 @@ mod tests {
 		let (x, y) = (bottom.x + up * sin + out * cos, bottom.y - up * cos + out * sin);
 		let pointer = Pointer::MOUSE;
 		let mods = Modifiers::default();
-		Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+		app.drain_deferred();
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
 		// A second and a half of frames: the lift, the turn and their ease.
 		for frame in 1..=90_u32 {
 			let now = 3000.0 + 16.0 * f64::from(frame);
 			app.ui.update(now);
 			tick(&mut app);
-			Ui::update_hover(&mut app);
+			app.ui.update_hover();
+			app.drain_deferred();
 			let hovered = app.ui.query_all(".pk-card:hover").expect("parses");
 			assert_eq!(hovered, [card], "the pointed card at {now} ms");
 		}
@@ -711,12 +721,15 @@ mod tests {
 		laid_out(&mut app);
 		app.ui.update(2000.0);
 		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
-		let before = app.ui.rect(pile);
+		let before = app.ui.rect(pile).raw();
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
-		let r = app.ui.rect(card);
+		let r = app.ui.rect(card).raw();
 		let (x, y) = (r.center().x, r.y + 12.0);
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x: x - 30.0, y: y - 4.0, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x: x - 200.0, y: y - 6.0, pointer, mods });
@@ -725,9 +738,9 @@ mod tests {
 		assert!(app.pane_drag.dragging().is_none(), "no pane drag");
 		assert_eq!(leaves(&app), [left], "nothing dealt");
 		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [right]);
-		let after = app.ui.rect(pile);
+		let after = app.ui.rect(pile).raw();
 		assert!((before.x - 200.0 - after.x).abs() < 0.5, "it followed the pointer");
-		let stage = app.ui.rect(app.stage.root());
+		let stage = app.ui.rect(app.stage.root()).raw();
 		let share = (after.center().x - stage.x) / stage.w;
 		assert!((app.session.settings.park_pile - share).abs() < 1e-3, "and keeps that place");
 	}
@@ -746,17 +759,20 @@ mod tests {
 		laid_out(&mut app);
 		app.ui.update(2000.0);
 		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
-		let before = app.ui.rect(pile);
+		let before = app.ui.rect(pile).raw();
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
-		let r = app.ui.rect(card);
+		let r = app.ui.rect(card).raw();
 		let (x, y) = (r.center().x, r.y + 12.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let button = PointerButton::Secondary;
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 120.0, pointer, mods });
 		app.render();
-		let grown = app.ui.rect(pile);
+		let grown = app.ui.rect(pile).raw();
 		assert!((grown.w - 2.0 * before.w).abs() < 0.5, "120 px up doubles it");
 		let middle = |r: gfx::Rect| r.center().x;
 		assert!((middle(grown) - middle(before)).abs() < 0.5, "about its center");
@@ -766,7 +782,7 @@ mod tests {
 		input(&mut app, InputEvent::PointerUp { x, y: y + 360.0, button, pointer, mods });
 		app.render();
 		assert_eq!(app.session.settings.park_pile_size, PARK_PILE_SIZE_RANGE.0);
-		let shrunk = app.ui.rect(pile);
+		let shrunk = app.ui.rect(pile).raw();
 		assert!((shrunk.w - before.w * PARK_PILE_SIZE_RANGE.0).abs() < 0.5);
 		assert!(app.pane_drag.dragging().is_none(), "no pane drag");
 		assert_eq!(leaves(&app), [left], "nothing dealt");
@@ -801,12 +817,13 @@ mod tests {
 	fn press(app: &mut Tern, key: Key) {
 		use stencil_ui::{InputEvent, Modifiers};
 
-		Ui::handle_input(app, InputEvent::KeyDown {
+		app.ui.handle_input(InputEvent::KeyDown {
 			key,
 			mods: Modifiers::default(),
 			repeat: false,
 			physical: Default::default(),
 		});
+		app.drain_deferred();
 	}
 
 	/// Each card stands in its column and the hand opens on the first card at
@@ -838,7 +855,7 @@ mod tests {
 			.collect();
 		assert_eq!(groups, ["waiting", "working", "idle"]);
 		let mut heads = app.ui.query_all(".pk-col").expect("parses");
-		heads.sort_by(|&a, &b| app.ui.rect(a).x.total_cmp(&app.ui.rect(b).x));
+		heads.sort_by(|&a, &b| app.ui.rect(a).raw().x.total_cmp(&app.ui.rect(b).raw().x));
 		let headings: Vec<_> = heads
 			.iter()
 			.map(|&head| {
@@ -850,7 +867,10 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(headings, ["waiting", "done", "failed", "working", "idle"]);
-		let lefts: Vec<f32> = cards.iter().map(|&card| app.ui.rect(card).x).collect();
+		let lefts: Vec<f32> = cards
+			.iter()
+			.map(|&card| app.ui.rect(card).raw().x)
+			.collect();
 		assert!(lefts.is_sorted_by(|a, b| a < b), "a column each, in that order: {lefts:?}");
 		assert!(cards.iter().all(|&card| app.ui.has_class(card, "landed")), "dealt at rest");
 	}

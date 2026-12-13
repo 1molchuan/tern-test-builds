@@ -210,7 +210,7 @@ impl Paint {
 				if fill < OPAQUE {
 					return None;
 				}
-				let r = doc.rect_now(n);
+				let r = doc.rect_now(n).raw();
 				(fill * opacity(doc, n) >= OPAQUE && r.intersects(&screen)).then_some((i, n, r))
 			})
 			.collect();
@@ -280,7 +280,7 @@ fn targets(doc: &Document, elements: &[NodeId], screen: Rect) -> Vec<NodeId> {
 		if doc.ancestors(node).any(|a| seen.contains(&a)) || hidden_from_users(doc, node) {
 			continue;
 		}
-		let r = doc.rect_now(node);
+		let r = doc.rect_now(node).raw();
 		if r.w * r.h > surface {
 			continue;
 		}
@@ -370,7 +370,7 @@ fn shown(doc: &Document, node: NodeId, rect: Rect, screen: Rect) -> Shown {
 		if part.is_empty() {
 			continue;
 		}
-		let r = doc.rect_now(a);
+		let r = doc.rect_now(a).raw();
 		let clip = Rect::new(
 			if x == Keyword::Visible {
 				f32::MIN / 4.0
@@ -417,7 +417,7 @@ fn within(doc: &Document, node: NodeId, of: NodeId) -> bool {
 
 /// Checks control `node`: hidden, cut, covered, or too small.
 fn check_target(doc: &Document, paint: &Paint, node: NodeId, screen: Rect, report: &mut Report) {
-	let rect = doc.rect_now(node);
+	let rect = doc.rect_now(node).raw();
 	if rect.w < 1.0 || rect.h < 1.0 || style(doc, node).is(Property::PointerEvents, Keyword::None) {
 		return;
 	}
@@ -527,7 +527,7 @@ fn sample(
 /// `part`: a layer over the control (a backdrop takes taps across it; a bar
 /// or a button drawn over a control is no layer, even inside one).
 fn layer(doc: &Document, hit: NodeId, part: Rect, screen: Rect) -> bool {
-	let r = doc.rect_now(hit);
+	let r = doc.rect_now(hit).raw();
 	r.w * r.h >= screen.w * screen.h * LAYER
 		&& r.x <= part.x
 		&& r.y <= part.y
@@ -564,7 +564,7 @@ fn check_texts(
 		if !has_text {
 			continue;
 		}
-		let rect = doc.rect_now(node);
+		let rect = doc.rect_now(node).raw();
 		if rect.w < 1.0 || rect.h < 1.0 || opacity(doc, node) < FAINT {
 			continue;
 		}
@@ -650,7 +650,7 @@ fn overlaps(doc: &Document, paint: &Paint, texts: &[Text], report: &mut Report) 
 			report.findings.push(Finding {
 				kind:    Kind::Overlap,
 				node:    upper.node,
-				rect:    doc.rect_now(upper.node),
+				rect:    doc.rect_now(upper.node).raw(),
 				other:   Some(lower.node),
 				measure: meet.w * meet.h / smaller,
 			});
@@ -663,7 +663,7 @@ fn pointer_leftovers(doc: &Document, elements: &[NodeId], screen: Rect, report: 
 	let mut keycaps: HashSet<NodeId> = HashSet::default();
 	for &node in elements {
 		let n = doc.node(node);
-		let rect = doc.rect_now(node);
+		let rect = doc.rect_now(node).raw();
 		if rect.w < 1.0 || rect.h < 1.0 {
 			continue;
 		}

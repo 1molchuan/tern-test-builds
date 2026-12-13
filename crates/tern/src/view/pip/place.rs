@@ -317,7 +317,10 @@ pub(super) fn guests(
 		.flat_map(|t| &t.pips)
 		.filter(|p| {
 			p.stashed.is_none()
-				&& app.stage.web(p.pane).is_some()
+				&& app
+					.stage
+					.registered::<stencil_kit::browser::Browser>(p.pane)
+					.is_some()
 				&& app.automation.busy(p.pane, app.ui.now)
 				&& !app.automation.adopted(p.pane)
 		})

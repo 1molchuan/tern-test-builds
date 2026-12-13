@@ -21,22 +21,26 @@ use std::rc::Rc;
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, RetainedComponent, Tag, ui};
 
-use super::Tern;
+/// Shared by the block hosts, including the process table's Luau toolbar.
+/// Their scrollers inherit `--bp-clear` and can style their own controls.
+pub(super) const BLOCK_PILL: stencil_ui::Sheet = stencil_ui::sheet!(
+	"block-pill.css",
+	"../../styles/block-pill.css",
+	tokens = "styles/sheets.tokens"
+);
 
 /// What a press on an action does.
-type Press = Rc<dyn Fn(&mut Tern)>;
+type Press = Rc<dyn Fn(&mut Document)>;
 
 /// The pill a block mounted ([`mount`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pill {
 	/// `.bp`: the dock holding the capsule over the pill.
 	pub root: NodeId,
-	/// `.bp-pill`: the actions.
+	/// `.bp-pill`: anchor for block menus and measurements.
 	pub pill: NodeId,
-	/// `.bp-cap`: the change capsule.
-	pub cap:  NodeId,
 }
 
 /// One action in the pill: a quiet button, or the white primary pill.
@@ -52,6 +56,8 @@ pub struct Act {
 	primary: bool,
 	/// A status line, not a button ("Updated live"): dim, at the far end.
 	note:    bool,
+	/// A timer's extra class and spoken duration, without live announcements.
+	timer:   Option<(&'static str, String)>,
 	/// Busy: the primary pill shows its label dimmed and ignores presses.
 	busy:    bool,
 	/// Can't be pressed now.
@@ -73,6 +79,7 @@ impl Act {
 			bare:    false,
 			primary: false,
 			note:    false,
+			timer:   None,
 			busy:    false,
 			off:     false,
 			key:     None,
@@ -85,6 +92,12 @@ impl Act {
 	/// before the primary pill.
 	pub fn note(text: impl Into<String>) -> Self {
 		Self { note: true, ..Self::new(text) }
+	}
+
+	/// A clock note. Its accessible duration is available on demand, not
+	/// spoken again every time it ticks.
+	pub fn timer(text: String, class: &'static str, duration: String) -> Self {
+		Self { timer: Some((class, duration)), ..Self::note(text) }
 	}
 
 	/// Leads with `icon`.
@@ -124,58 +137,85 @@ impl Act {
 	}
 
 	/// What a tap does.
-	pub fn on_click(mut self, f: impl Fn(&mut Tern) + 'static) -> Self {
+	pub fn on_click(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.click = Some(Rc::new(f));
 		self
 	}
 
 	/// What a long press does (Run's options).
-	pub fn on_hold(mut self, f: impl Fn(&mut Tern) + 'static) -> Self {
+	pub fn on_hold(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.hold = Some(Rc::new(f));
 		self
 	}
 
-	/// Appends it to `parent`.
-	fn mount(self, ui: &mut Ui<Tern>, parent: NodeId) -> NodeId {
-		if self.note {
-			return ui!(ui, parent => <span class="bp-note" role="status">{self.label}</span>).root;
-		}
-		let b = ui!(ui, parent => <button class="tp-press tp-btn" type="button"/>).root;
-		ui.add_class(b, if self.primary { "bp-go" } else { "bp-act" });
-		ui.set_attr(b, "aria-label", self.label.clone());
-		if let Some(key) = self.key {
-			ui.set_attr(b, "data-key", key);
-		}
-		if let Some(icon) = self.icon {
-			stencil_kit::decorative_icon(ui, icon, b);
-		}
-		if self.bare && self.icon.is_some() {
-			ui.add_class(b, "bare");
-		} else {
-			ui!(ui, b => <span class="bp-l">{self.label}</span>);
-		}
-		if self.busy {
-			ui.add_class(b, "busy");
-			ui.set_attr(b, "aria-busy", "true");
-		}
-		if self.off || self.busy {
-			ui.set_attr(b, "disabled", true);
-			return b;
-		}
-		if let Some(f) = self.click {
-			ui.on(b, EventKind::Click, move |app: &mut Tern, _| f(app));
-		}
-		if let Some(f) = self.hold {
-			ui.add_class(b, "bp-hold");
-			ui.on(b, EventKind::PointerDown, move |app: &mut Tern, ev| {
-				if ev.button == PointerButton::Secondary {
-					ev.prevent();
-					ev.stop();
-					f(app);
+	fn identity(&self) -> String {
+		self.key.as_ref().unwrap_or(&self.label).clone()
+	}
+}
+
+/// The action and both of its callbacks follow the button's display key.
+struct PillButton;
+
+#[derive(Clone, Copy)]
+enum Invoke {
+	Tap,
+	Hold,
+}
+
+impl RetainedComponent for PillButton {
+	type Action = Invoke;
+	type Props<'a> = Act;
+	type State = Act;
+
+	fn mount(doc: &mut Document, parent: NodeId, act: Act) -> (NodeId, Act) {
+		let node = doc.create(Tag::Button);
+		doc.append(parent, node);
+		(node, act)
+	}
+
+	fn patch(_: &mut Document, _: NodeId, state: &mut Act, act: Act) {
+		*state = act;
+	}
+
+	fn render(doc: &mut Document, node: NodeId, act: &mut Act) {
+		let bare = act.bare && act.icon.is_some();
+		let disabled = act.off || act.busy;
+		let hold = !disabled && act.hold.is_some();
+		ui!(patch doc, node =>
+			<button class="tp-press tp-btn" type="button" class:bp-go={act.primary}
+				class:bp-act={!act.primary} class:bare={bare} class:busy={act.busy}
+				class:bp-hold={hold} aria-label={act.label.as_str()} data-key={act.key.as_deref()}
+				aria-busy={act.busy.then_some("true")} disabled={disabled.then_some(true)}
+				on:click={Invoke::Tap}
+				on:pointerdown={move |doc, ev| {
+					if hold && ev.button == PointerButton::Secondary {
+						ev.prevent();
+						ev.stop();
+						doc.emit(ev.current, Invoke::Hold);
+					}
+				}}>
+				if let Some(icon) = act.icon {
+					<i:{icon} aria-hidden="true"/>
 				}
-			});
+				if !bare {
+					<span class="bp-l">{act.label.as_str()}</span>
+				}
+			</button>
+		);
+	}
+
+	fn action(doc: &mut Document, _: NodeId, act: &mut Act, invoke: &Invoke) -> bool {
+		let press = match invoke {
+			Invoke::Tap => &act.click,
+			Invoke::Hold => &act.hold,
+		};
+		if !act.off
+			&& !act.busy
+			&& let Some(f) = press
+		{
+			f(doc);
 		}
-		b
+		true
 	}
 }
 
@@ -220,13 +260,13 @@ impl Capsule {
 	}
 
 	/// The quiet button `label` doing `f`.
-	pub fn undo(mut self, label: impl Into<String>, f: impl Fn(&mut Tern) + 'static) -> Self {
+	pub fn undo(mut self, label: impl Into<String>, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.undo = Some((label.into(), Rc::new(f)));
 		self
 	}
 
 	/// The commit pill `label` doing `f`.
-	pub fn commit(mut self, label: impl Into<String>, f: impl Fn(&mut Tern) + 'static) -> Self {
+	pub fn commit(mut self, label: impl Into<String>, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.commit = Some((label.into(), Rc::new(f)));
 		self
 	}
@@ -246,90 +286,85 @@ impl Capsule {
 
 /// Mounts an empty pill at the foot of `parent` (a block's root, which
 /// must be positioned); fill it with [`set`].
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId) -> Pill {
-	let r = ui!(ui, parent =>
-		<div class="bp" role="toolbar" aria-label={tr!("phone.block_pill.actions")}>
-			<div ref=cap class="bp-cap" role="status" hidden/>
-			<div ref=pill class="bp-pill"/>
-		</div>
+pub fn mount(ui: &mut Document, parent: NodeId) -> Pill {
+	let root = ui!(retain ui, parent =>
+		<div class="bp" role="toolbar" aria-label={tr!("phone.block_pill.actions")}/>
 	);
-	ui.on(r.cap, EventKind::AnimationEnd, |app: &mut Tern, ev| {
+	let cap = capsule_slot(ui, root);
+	let pill = ui!(retain ui, root => <div class="bp-pill"/>);
+	ui.on_event(cap, EventKind::AnimationEnd, |doc, ev| {
 		if ev.animation.as_deref() == Some("bpBud") {
-			app.ui.remove_class(ev.current, "bp-bud");
+			doc.remove_class(ev.current, "bp-bud");
 		}
 	});
-	Pill { root: r.root, pill: r.pill, cap: r.cap }
+	Pill { root, pill }
+}
+
+fn capsule_slot(doc: &mut Document, root: NodeId) -> NodeId {
+	ui!(retain doc, root => <div class="bp-cap" role="status" hidden/>)
 }
 
 /// Replaces the pill's actions with `acts` (at most four: the quiet ones,
 /// then the primary). Call it when what the block offers changes.
-pub fn set(ui: &mut Ui<Tern>, pill: Pill, acts: Vec<Act>) {
+pub fn set(ui: &mut Document, pill: Pill, mut acts: Vec<Act>) {
 	debug_assert!(acts.len() <= 4, "the action pill holds at most four actions");
-	ui.clear_children(pill.pill);
-	let mut quiet = Vec::new();
-	let mut end = Vec::new();
-	for act in acts {
-		if act.primary || act.note {
-			end.push(act);
-		} else {
-			quiet.push(act);
-		}
-	}
-	// notes, then the primary pill, sit at the far end
-	end.sort_by_key(|act| act.primary);
-	for act in quiet {
-		act.mount(ui, pill.pill);
-	}
-	if !end.is_empty() {
-		ui!(ui, pill.pill => <span class="bp-gap"/>);
-	}
-	for act in end {
-		act.mount(ui, pill.pill);
-	}
-	let empty = ui.children(pill.pill).is_empty();
-	ui.toggle_class(pill.root, "empty", empty);
+	ui.toggle_class(pill.root, "empty", acts.is_empty());
+	acts.sort_by_key(|a| (a.note || a.primary, a.primary));
+	let quiet = acts.partition_point(|a| !a.note && !a.primary);
+	let notes = acts.partition_point(|a| !a.primary) - quiet;
+	let gap = quiet < acts.len();
+	let mut actions = acts.into_iter();
+	ui!(patch ui, pill.pill =>
+		<div class="bp-pill">
+			for act in actions.by_ref().take(quiet), key = act.identity() {
+				<PillButton props={act}/>
+			}
+			if gap {
+				<span class="bp-gap"/>
+			}
+			for (i, note) in actions.by_ref().take(notes).enumerate(), key = i {
+				<span class="bp-note" class={note.timer.as_ref().map_or("", |t| t.0)}
+					role="status" aria-live={note.timer.is_some().then_some("off")}
+					aria-label={note.timer.as_ref().map(|t| t.1.as_str())}>{note.label}</span>
+			}
+			for act in actions, key = act.identity() {
+				<PillButton props={act}/>
+			}
+		</div>
+	);
 }
 
 /// Shows the change capsule `cap` over the pill, or hides it (`None`); it
 /// buds out of the pill as it shows.
-pub fn capsule(ui: &mut Ui<Tern>, pill: Pill, cap: Option<Capsule>) {
-	let node = pill.cap;
-	let was = !ui.has_class(pill.root, "pending");
-	ui.clear_children(node);
-	let Some(cap) = cap else {
-		ui.set_attr(node, "hidden", true);
-		ui.remove_class(pill.root, "pending");
-		return;
-	};
-	ui.remove_attr(node, "hidden");
-	ui.add_class(pill.root, "pending");
-	ui.toggle_class(node, "bad", cap.error.is_some());
-	if was {
+pub fn capsule(ui: &mut Document, pill: Pill, cap: Option<Capsule>) {
+	let node = capsule_slot(ui, pill.root);
+	let pending = cap.is_some();
+	if pending && !ui.has_class(pill.root, "pending") {
 		ui.add_class(node, "bp-bud");
+	} else if !pending {
+		ui.remove_class(node, "bp-bud");
 	}
-	let r = ui!(ui, node =>
-		<span class="bp-cap-t">
-			<span class="bp-cap-l">{cap.text}</span>
-			<span ref=msg class="bp-cap-e"/>
-		</span>
+	ui.toggle_class(pill.root, "pending", pending);
+	ui!(patch ui, node =>
+		<div class="bp-cap" hidden={(!pending).then_some(true)}
+			class:bad={cap.as_ref().is_some_and(|c| c.error.is_some())}>
+			if let Some(c) = cap {
+				<span class="bp-cap-t">
+					<span class="bp-cap-l">{c.text}</span>
+					if let Some(line) = c.error.or(c.sub) {
+						<span class="bp-cap-e">{line}</span>
+					}
+				</span>
+				if let Some((label, click)) = c.undo {
+					<PillButton props={Act { click: Some(click), ..Act::new(label).key("undo") }}/>
+				}
+				if let Some((label, click)) = c.commit {
+					<PillButton props={Act {
+						click: Some(click),
+						..Act::new(label).key("commit").primary().busy(c.busy)
+					}}/>
+				}
+			}
+		</div>
 	);
-	match cap.error.or(cap.sub) {
-		Some(line) => ui.set_text(r.msg, &line),
-		None => ui.remove(r.msg),
-	}
-	if let Some((label, f)) = cap.undo {
-		Act::new(label)
-			.key("undo")
-			.on_click(move |app| f(app))
-			.mount(ui, node);
-	}
-	if let Some((label, f)) = cap.commit {
-		let busy = cap.busy;
-		let b = Act::new(label)
-			.primary()
-			.busy(busy)
-			.key("commit")
-			.on_click(move |app| f(app));
-		b.mount(ui, node);
-	}
 }

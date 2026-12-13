@@ -119,15 +119,15 @@
 //!
 //! # Actions
 //!
-//! [`Ui::accessibility_action`] performs an assistive technology's request:
-//! `Click` (and `Expand` / `Collapse`) runs the element's primary-click path
-//! (`PointerDown`, `:active`, focus, `PointerUp`, `Click`), `Focus` / `Blur`
-//! move keyboard focus, `ScrollIntoView` and the scroll actions scroll
-//! containers, `SetValue` / `ReplaceSelectedText` edit a text field through
-//! its normal edit path (undo, `Input` events), `SetTextSelection` moves its
-//! caret, `ShowContextMenu` sends the secondary press apps open context menus
-//! from, `Increment` / `Decrement` send `ArrowUp` / `ArrowDown` to the
-//! element.
+//! [`Document::accessibility_action`] performs an assistive technology's
+//! request: `Click` (and `Expand` / `Collapse`) runs the element's
+//! primary-click path (`PointerDown`, `:active`, focus, `PointerUp`, `Click`),
+//! `Focus` / `Blur` move keyboard focus, `ScrollIntoView` and the scroll
+//! actions scroll containers, `SetValue` / `ReplaceSelectedText` edit a text
+//! field through its normal edit path (undo, `Input` events),
+//! `SetTextSelection` moves its caret, `ShowContextMenu` sends the secondary
+//! press apps open context menus from, `Increment` / `Decrement` send `ArrowUp`
+//! / `ArrowDown` to the element.
 
 #[cfg(feature = "inspect")]
 pub mod audit;
@@ -146,12 +146,11 @@ pub use accesskit;
 use accesskit::{ActionRequest, TextSelection, TreeUpdate};
 use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
-use stencil_hash::{HashMap, HashSet};
+use stencil_hash::HashMap;
 
 use self::build::Trim;
 use crate::{
-	AccessibleText, Atom, ComputedStyle, Document, EventKind, HasUi, NodeId, Nodes, Ui,
-	css::Property,
+	AccessibleText, Atom, ComputedStyle, Document, EventKind, NodeId, Nodes, css::Property,
 };
 
 /// An element's painted text ([`crate::Painted::accessible_text`]) and the
@@ -283,7 +282,7 @@ pub(crate) fn horizontal(doc: &Document, node: NodeId) -> bool {
 }
 
 /// The event subscriptions of an element that make it actionable for
-/// assistive technologies (kept by [`Ui::on`] / [`Ui::off`]).
+/// assistive technologies (kept by [`Document::on`] / [`Document::off`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Listeners(u8);
 
@@ -331,7 +330,7 @@ pub const INTERACTING_DEFER_MS: f64 = 400.0;
 pub enum Pending {
 	/// Nothing to send yet: nothing the tree shows changed, or only
 	/// geometry while a wheel scroll goes on (the document asks for a frame
-	/// when the scroll pauses, see [`crate::Ui::next_timer_due`]).
+	/// when the scroll pauses, see [`Document::next_timer_due`]).
 	None,
 	/// Changes away from the focus (content arriving, layout, scrolling,
 	/// the title): they may wait and coalesce, [`DEFER_MS`] apart.
@@ -348,27 +347,30 @@ pub enum Pending {
 #[derive(Default)]
 pub struct A11yState {
 	/// Elements with handlers that make them actionable.
-	listeners: HashMap<NodeId, Listeners>,
+	listeners:     HashMap<NodeId, Listeners>,
 	/// Changes since the last update.
-	changes:   Changes,
+	changes:       Changes,
 	/// Window title of the last update.
-	title:     Option<String>,
+	title:         Option<String>,
 	/// The focused element at the last update.
-	focus:     Option<NodeId>,
+	focus:         Option<NodeId>,
 	/// How many of the recorded changed nodes
 	/// ([`build::Record::changed`]) [`Document::accessibility_pending`]
 	/// checked against the focus.
-	scanned:   usize,
+	scanned:       usize,
 	/// One of the checked changed nodes is at or inside the focus.
-	urgent:    bool,
+	urgent:        bool,
 	/// Nodes the checks found outside the focus of the last update, each
 	/// with its parent (so a check stops at the first one it meets).
 	/// Cleared by each update and when one of them moves.
-	outside:   HashSet<NodeId>,
+	outside:       HashMap<NodeId, u64>,
+	/// Invalidates ancestry memoization on reparent without visiting cached
+	/// nodes.
+	outside_epoch: u64,
 	/// The incremental walk's state.
-	cache:     build::Cache,
+	cache:         build::Cache,
 	/// Elements whose text they paint themselves.
-	contents:  HashMap<NodeId, Content>,
+	contents:      HashMap<NodeId, Content>,
 }
 
 /// Changes recorded for the next incremental update.
@@ -380,11 +382,18 @@ enum Changes {
 	/// What changed.
 	Some(build::Record),
 	/// More nodes changed than the document holds (no update ran for a
-	/// while): every node is rebuilt.
-	All,
+	/// while): every node is rebuilt. Keep the superseded record until
+	/// emission so invalidating it doesn't clear a hash table during input.
+	All(build::Record),
 }
 
 impl A11yState {
+	pub(crate) fn invalidate_all(&mut self) {
+		if let Changes::Some(record) = &mut self.changes {
+			self.changes = Changes::All(std::mem::take(record));
+		}
+	}
+
 	/// Records a change of node `id` (`nodes`: the document's node count,
 	/// bounding the record).
 	pub(crate) fn record(&mut self, id: NodeId, change: Change, nodes: usize) {
@@ -401,7 +410,7 @@ impl A11yState {
 		}
 		*bits |= bit;
 		if record.nodes.len() > nodes.max(64) {
-			self.changes = Changes::All;
+			self.invalidate_all();
 		}
 	}
 
@@ -410,16 +419,23 @@ impl A11yState {
 	pub(crate) fn reparented(&mut self, root: NodeId) {
 		// Every ancestor of a node outside the focus is too: none of `root`'s
 		// subtree is known unless `root` is.
-		if self.outside.contains(&root) {
-			self.outside.clear();
+		if self.outside.get(&root) == Some(&self.outside_epoch) {
+			self.outside_epoch = self.outside_epoch.wrapping_add(1);
+			self.scanned = 0;
 		}
 		let Changes::Some(record) = &mut self.changes else {
 			return;
 		};
 		record.subtrees.push(root);
 		if record.subtrees.len() > 2 * record.nodes.len() + 64 {
-			self.changes = Changes::All;
+			self.invalidate_all();
 		}
+	}
+
+	/// Adds the accessibility action exposed by a newly registered listener.
+	pub(crate) fn add_listener(&mut self, node: NodeId, kind: EventKind) -> bool {
+		let next = Listeners(self.listeners(node).0 | Listeners::of(std::iter::once(kind)).0);
+		self.set_listeners(node, next)
 	}
 
 	/// Records `node`'s subscriptions; returns whether they changed.
@@ -699,10 +715,10 @@ impl Document {
 				cache.invalidate(self, &record);
 				(build::update(self, title, &mut cache, false, false), record)
 			},
-			Changes::All if !full && cache.built() => {
+			Changes::All(record) if !full && cache.built() => {
 				cache.scan(self);
 				cache.invalidate_all();
-				(build::update(self, title, &mut cache, true, false), build::Record::default())
+				(build::update(self, title, &mut cache, true, false), record)
 			},
 			_ => {
 				cache.scan(self);
@@ -712,10 +728,9 @@ impl Document {
 		// An update the platform could not apply would panic its adapter:
 		// replace its whole tree instead, naming the children it lacked (the
 		// walk lost track of them: a bug to find, not a state to live with).
-		#[cfg(debug_assertions)]
 		let update = {
 			let dangling = match &update {
-				Some(update) if update.tree.is_none() => cache.dangling(update),
+				Some(update) if update.tree.is_none() => cache.dangling(self, update),
 				_ => Vec::new(),
 			};
 			if dangling.is_empty() {
@@ -760,13 +775,19 @@ impl Document {
 			_ if !state.cache.built() => return Pending::Urgent,
 			Changes::Off => return Pending::Urgent,
 			_ if focus != state.focus => return Pending::Urgent,
-			Changes::All => return Pending::Deferrable,
+			Changes::All(_) => return Pending::Deferrable,
 			Changes::Some(record) => record,
 		};
 		let (mut scanned, mut urgent) = (state.scanned, state.urgent);
 		if let Some(focus) = focus {
 			while !urgent && scanned < record.changed.len() {
-				urgent = within(&self.nodes, &mut state.outside, record.changed[scanned], focus);
+				urgent = within(
+					&self.nodes,
+					&mut state.outside,
+					state.outside_epoch,
+					record.changed[scanned],
+					focus,
+				);
 				scanned += 1;
 			}
 		}
@@ -831,30 +852,36 @@ impl Document {
 /// Whether node `id` (live or not) is `focus` or inside it. The walk up
 /// stops at the first node of `outside` (see [`A11yState::outside`]), where
 /// the nodes it passed join it when it does not reach `focus`.
-fn within(nodes: &Nodes, outside: &mut HashSet<NodeId>, id: NodeId, focus: NodeId) -> bool {
+fn within(
+	nodes: &Nodes,
+	outside: &mut HashMap<NodeId, u64>,
+	epoch: u64,
+	id: NodeId,
+	focus: NodeId,
+) -> bool {
 	let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
 	let mut at = Some(id);
 	while let Some(node) = at {
 		if node == focus {
 			return true;
 		}
-		if outside.contains(&node) {
+		if outside.get(&node) == Some(&epoch) {
 			break;
 		}
 		path.push(node);
 		at = nodes.get(node).and_then(|n| n.parent);
 	}
-	outside.extend(path);
+	outside.extend(path.into_iter().map(|node| (node, epoch)));
 	false
 }
 
-impl<A: HasUi> Ui<A> {
+impl Document {
 	/// Performs an assistive technology's action request on its target
 	/// element (see the [module docs](self)) and delivers the events it
-	/// raised, like [`Ui::handle_input`]. Returns whether it was performed:
-	/// `false` for unknown targets, actions the target does not support and
-	/// disabled controls.
-	pub fn accessibility_action(app: &mut A, request: &ActionRequest) -> bool {
-		crate::input::perform_action(app, request)
+	/// raised, like [`Document::handle_input`]. Returns whether it was
+	/// performed: `false` for unknown targets, actions the target does not
+	/// support and disabled controls.
+	pub fn accessibility_action(&mut self, request: &ActionRequest) -> bool {
+		crate::input::perform_action(self, request)
 	}
 }

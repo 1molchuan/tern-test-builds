@@ -39,12 +39,15 @@ mod tree;
 
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
-use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Retention, Ui, ui};
+use stencil_math::Vec2;
+use stencil_ui::{
+	Atom, Document, Event, EventKind, Key, NodeId, PointerButton, Retention, Sheet, Tag, sheet, ui,
+};
 
 #[cfg(native)]
 pub use self::script::{Script, state};
 use self::{
-	draw::{Act, Face, Parts},
+	draw::{Act, Face},
 	face::Cx,
 };
 pub use self::{
@@ -52,7 +55,7 @@ pub use self::{
 	feeds::Feeds,
 	pane::{Status, status},
 };
-use super::{Tern, keymap, menus};
+use super::{Tern, keymap, menus, services::Capability};
 use crate::{
 	plugins::PaneInput,
 	widgets::{Builtin, Kind, Look, Placed, StyleDef},
@@ -67,10 +70,6 @@ pub struct Widgets {
 	row:       NodeId,
 	/// `.wg-empty`, what an empty bar says in the editor.
 	empty:     NodeId,
-	/// The widgets shown, in order.
-	slots:     Vec<Slot>,
-	/// The next [`Slot::key`].
-	keys:      u64,
 	/// The pane widgets' facts last shown.
 	facts:     Option<pane::Facts>,
 	/// What feeds the meters, usage and clock.
@@ -81,46 +80,189 @@ pub struct Widgets {
 	cards:     cards::Cards,
 	/// The widget whose menu previews a style (its key, the style's word):
 	/// the pointer or the keys rest on that style's item.
-	preview:   Option<(u64, &'static str)>,
+	preview:   Option<(NodeId, &'static str)>,
 	/// [`hidden`] as the menu bar's Widget Bar item last showed it.
 	menu:      Option<bool>,
 }
 
-/// One widget in the bar.
-struct Slot {
-	/// What it is.
-	placed: Placed,
-	/// Its `.wg` element.
-	root:   NodeId,
-	/// Its key, steady while it stays in the bar (FLIP and handlers).
-	key:    u64,
-	/// Its drawn parts.
-	parts:  Option<Parts>,
-	/// What it shows.
-	face:   Option<Face>,
-	/// Its remove button while the editor is open.
-	remove: Option<NodeId>,
+const WIDGETS: Sheet =
+	sheet!("widgets.css", "../../../styles/widgets.css", tokens = "styles/sheets.tokens");
+
+fn attach_skin(doc: &mut Document, root: NodeId, placed: &Placed) {
+	let (host, sheets): (&'static str, &[Sheet]) = match placed.kind() {
+		Some(Kind::Builtin(Builtin::Cwd)) => ("tn-widget-skin-cwd", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-cwd.css",
+				"../../../styles/skins/cwd.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Git)) => ("tn-widget-skin-git", &[
+			crate::view::place::PLACE,
+			WIDGETS,
+			sheet!(
+				"widget-skin-git.css",
+				"../../../styles/skins/git.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Run)) => ("tn-widget-skin-run", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-run.css",
+				"../../../styles/skins/run.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Lines)) => ("tn-widget-skin-lines", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-lines.css",
+				"../../../styles/skins/lines.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Size)) => ("tn-widget-skin-size", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-size.css",
+				"../../../styles/skins/size.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Status)) => ("tn-widget-skin-status", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-status.css",
+				"../../../styles/skins/status.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Cpu)) => ("tn-widget-skin-cpu", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-cpu.css",
+				"../../../styles/skins/cpu.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Memory)) => ("tn-widget-skin-memory", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-memory.css",
+				"../../../styles/skins/memory.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Gpu)) => ("tn-widget-skin-gpu", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-gpu.css",
+				"../../../styles/skins/gpu.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Disk)) => ("tn-widget-skin-disk", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-disk.css",
+				"../../../styles/skins/disk.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Network)) => ("tn-widget-skin-network", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-network.css",
+				"../../../styles/skins/network.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Load)) => ("tn-widget-skin-load", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-load.css",
+				"../../../styles/skins/load.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Agents)) => ("tn-widget-skin-agents", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-agents.css",
+				"../../../styles/skins/agents.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Builtin(Builtin::Clock)) => ("tn-widget-skin-clock", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-clock.css",
+				"../../../styles/skins/clock.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		Some(Kind::Usage(_)) => ("tn-widget-skin-usage", &[
+			WIDGETS,
+			sheet!(
+				"widget-skin-usage.css",
+				"../../../styles/skins/usage.css",
+				tokens = "styles/sheets.tokens"
+			),
+		]),
+		_ => ("tn-widgets", &[WIDGETS]),
+	};
+	doc.attach_component_sheets(root, host, sheets);
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	// The first render starts samplers before the window attaches. Give
+	// them the bus wake now; it follows the driver when it connects.
+	let wake = app.service_wake(Capability::Widgets);
+	app.widgets.feeds.set_wake(wake);
+	// Remote vitals and process samples arrive as daemon process replies.
+	app.subscribe(app.widgets.bar, &[Capability::Widgets, Capability::Procs], poll);
 }
 
 /// Mounts the bar (hidden until it holds a widget).
 pub fn mount(app: &mut Tern) {
 	let body = app.ui.body();
-	let ui = &mut app.ui;
-	let r = ui!(ui, body =>
+	let doc = &mut app.ui;
+	let mut row = NodeId::default();
+	let mut empty = NodeId::default();
+	let bar = ui!(retain doc, body =>
 		<footer id="widgetbar" aria-label={tr!("widgets.mod.widgets")}>
-			<div ref=row class="wg-row">
-				<span ref=empty class="wg-empty" hidden>{tr!("widgets.mod.drag_widgets_here")}</span>
+			<div ref={&mut row} class="wg-row">
+				<span ref={&mut empty} class="wg-empty" hidden>{tr!("widgets.mod.drag_widgets_here")}</span>
 			</div>
 		</footer>
 	);
+	doc.attach_component_sheets(bar, "tn-widgets", &[WIDGETS]);
 	// A change to a widget records the bar alone.
-	ui.set_retention(r.root, Retention::FRAGMENT);
-	ui.on(r.root, EventKind::PointerDown, bar_press);
-	edit::attach(ui, r.root);
-	cards::attach(ui, r.root);
-	app.widgets.bar = r.root;
-	app.widgets.row = r.row;
-	app.widgets.empty = r.empty;
+	doc.set_retention(bar, Retention::FRAGMENT);
+	doc.on(bar, EventKind::PointerDown, |doc, ev| {
+		let secondary = ev.button == PointerButton::Secondary
+			|| (cfg!(target_os = "macos") && ev.button == PointerButton::Primary && ev.mods.secondary);
+		if !secondary || doc.closest(ev.target, "#widgetbar.editing").is_some() {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| bar_press(app, x, y));
+	});
+	edit::attach(doc, bar);
+	cards::attach(doc, bar);
+	stencil_plugins::replica::slots::register(
+		doc,
+		body,
+		stencil_plugins::replica::slots::Slot::Widget,
+		row,
+	);
+	app.widgets.bar = bar;
+	app.widgets.row = row;
+	app.widgets.empty = empty;
 }
 
 /// Whether window `app` has a widget bar: not the phone shell (its top bar
@@ -136,21 +278,24 @@ pub(super) fn at_top(app: &Tern) -> bool {
 	super::shell::layout(app) == Some(crate::settings::Layout::Dock)
 }
 
-/// Hands the feeds the window's wake (tagged for the widgets).
-pub fn set_wake(app: &mut Tern, wake: stencil_thread::Wake) {
-	app.widgets.feeds.set_wake(wake);
-}
-
 /// `#widgetbar`.
 pub const fn bar(app: &Tern) -> NodeId {
 	app.widgets.bar
+}
+
+fn external(app: &Tern) -> bool {
+	app.ui.contains(app.widgets.row)
+		&& app.ui.children(app.widgets.row).iter().any(|&node| {
+			app.ui.has_class(node, "plugin-mount") && app.ui.attr(node, "hidden").is_none()
+		})
 }
 
 /// Whether the user put the bar away ([`toggle`]), or `None` with no bar
 /// to put away: none in this window ([`has_bar`]), or no widget in it.
 pub fn hidden(app: &Tern) -> Option<bool> {
 	let settings = &app.session.settings;
-	(has_bar(app) && !settings.widgets.is_empty()).then_some(settings.widgets_hidden)
+	(has_bar(app) && (!settings.widgets.is_empty() || external(app)))
+		.then_some(settings.widgets_hidden)
 }
 
 /// Puts the bar away, keeping its widgets, or shows it again, and saves it
@@ -185,12 +330,6 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// The post-layout work of a frame ([`stencil_window::Doc::fit`]): the card
-/// showing keeps to its widget.
-pub fn fit(app: &mut Tern) {
-	cards::fit(app);
-}
-
 /// On app frames, including occlusion changes: pause out-of-sight meters.
 pub fn tick(app: &mut Tern) {
 	feeds::tick(app);
@@ -211,7 +350,8 @@ pub fn sync(app: &mut Tern) {
 	cards::sync(app);
 	let editing = editing(app);
 	let away = app.session.settings.widgets_hidden;
-	let shows = bar && ((!app.widgets.slots.is_empty() && !away) || editing);
+	let shows =
+		bar && ((!away && (!app.session.settings.widgets.is_empty() || external(app))) || editing);
 	let menu = hidden(app);
 	if app.widgets.menu != menu {
 		app.widgets.menu = menu;
@@ -237,24 +377,23 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Computes every widget's face (and the editor's previews) and redraws
-/// the changed ones.
+/// Read every widget and its live previews from one snapshot. The retained
+/// faces patch their own leaves.
 fn draw_all(app: &mut Tern, editing: bool) {
-	let kinds: Vec<Option<Kind<'_>>> = app.widgets.slots.iter().map(|s| s.placed.kind()).collect();
+	let list = &app.session.settings.widgets;
 	let paned = editing
-		|| kinds.iter().any(|k| {
+		|| list.iter().any(|placed| {
 			matches!(
-				k,
+				placed.kind(),
 				Some(Kind::Builtin(
 					Builtin::Cwd | Builtin::Git | Builtin::Run | Builtin::Lines | Builtin::Size
 				))
 			)
 		});
 	let plugged = editing
-		|| kinds
-			.iter()
-			.any(|k| matches!(k, Some(Kind::Plugin { .. } | Kind::Builtin(Builtin::Status))));
-	drop(kinds);
+		|| list.iter().any(|placed| {
+			matches!(placed.kind(), Some(Kind::Plugin { .. } | Kind::Builtin(Builtin::Status)))
+		});
 	let facts = paned.then(|| pane::facts(app, app.widgets.facts.as_ref()));
 	let decls = if plugged {
 		crate::plugins::widgets(app)
@@ -271,41 +410,41 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	let now = stencil_time::clock::now();
 	let mut card = cards::take(app);
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane: pane.clone(), now };
-	let preview = app.widgets.preview;
-	let (faces, words): (Vec<Face>, Vec<&'static str>) = app
-		.widgets
-		.slots
-		.iter()
-		.map(|s| {
-			let placed = shown(s, preview);
-			let face = face::named(app, face::face(&cx, &placed), &placed);
-			(face, style_of(&placed))
-		})
-		.unzip();
-	let read = card.as_mut().is_some_and(|c| c.read(&cx));
-	let Tern { ui, widgets, .. } = app;
-	for ((slot, face), word) in widgets.slots.iter_mut().zip(faces).zip(words) {
-		ui.set_attr(slot.root, "data-style", word);
-		if slot.face.as_ref() == Some(&face) {
-			continue;
-		}
-		slot.parts = Some(draw::draw(ui, slot.root, slot.parts, slot.face.as_ref(), &face));
-		ui.toggle_class(slot.root, "blank", face.blank());
-		slot.face = Some(face);
-	}
-	// A widget shown after another, with no space between them, is `.next`:
-	// the divided look draws a hairline before it.
 	let mut after = false;
-	for slot in &widgets.slots {
-		let space = matches!(slot.face, Some(Face::Spacer));
-		let shown = editing || !slot.face.as_ref().is_some_and(Face::blank);
-		ui.toggle_class(slot.root, "next", shown && after && !space);
-		if shown {
-			after = !space;
+	let faces: Vec<_> = slots(app)
+		.map(|root| {
+			let at = index_of(app, root).expect("mounted widget");
+			let base = &app.session.settings.widgets[at];
+			let preview = app
+				.widgets
+				.preview
+				.filter(|(key, _)| *key == root)
+				.map(|(_, word)| Placed { id: base.id.clone(), style: Some(word.to_owned()) });
+			let placed = preview.as_ref().unwrap_or(base);
+			let face = face::named(app, face::face(&cx, placed), placed);
+			let space = matches!(face, Face::Spacer);
+			let visible = editing || !face.blank();
+			let next = visible && after && !space;
+			if visible {
+				after = !space;
+			}
+			let label = editing.then(|| name(app, placed));
+			(root, at, preview, face, next, label)
+		})
+		.collect();
+	let read = card.as_mut().is_some_and(|c| c.read(&cx));
+	let ui = &mut app.ui;
+	for (root, at, preview, face, next, name) in faces {
+		let placed = preview
+			.as_ref()
+			.unwrap_or(&app.session.settings.widgets[at]);
+		ui.toggle_class(root, "next", next);
+		ui.patch_component::<Face>(root, (placed, Some(face)));
+		if let Some(name) = name {
+			edit::mark(ui, root, at, app.session.settings.widgets.len(), &name);
 		}
 	}
-	let empty = widgets.slots.is_empty();
-	ui.set_attr(widgets.empty, "hidden", !(editing && empty));
+	ui.set_attr(app.widgets.empty, "hidden", !(editing && app.session.settings.widgets.is_empty()));
 	cards::give(app, card, read);
 	if editing {
 		edit::sync(app, &Seen { facts: facts.as_ref(), decls: &decls, pane, now });
@@ -313,21 +452,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	app.widgets.facts = facts;
 }
 
-/// What slot `slot` shows: its widget, in the style a menu previews on it
-/// (`preview`) if any.
-fn shown(slot: &Slot, preview: Option<(u64, &'static str)>) -> Placed {
-	let mut placed = slot.placed.clone();
-	if let Some((key, word)) = preview
-		&& key == slot.key
-	{
-		placed.style = Some(word.to_owned());
-	}
-	placed
-}
-
 /// Previews style `word` on widget `key` (its menu's item for it has the
 /// highlight), or ends the preview (`None`).
-fn preview(app: &mut Tern, key: u64, word: Option<&'static str>) {
+fn preview(app: &mut Tern, key: NodeId, word: Option<&'static str>) {
 	// A highlight that came in as its menu closed previews nothing.
 	let next = word.map(|w| (key, w)).filter(|_| menus::is_open(app));
 	if app.widgets.preview != next {
@@ -364,77 +491,103 @@ impl Seen<'_> {
 	}
 }
 
-/// Keeps one `.wg` element per placed widget, in the settings' order: an
-/// element whose widget stays (same id and style) is kept, with what it
-/// shows; new ones mount, removed ones go.
-fn reconcile(app: &mut Tern) {
-	let list = &app.session.settings.widgets;
-	let same = list.len() == app.widgets.slots.len()
-		&& list
-			.iter()
-			.zip(&app.widgets.slots)
-			.all(|(p, s)| *p == s.placed);
-	if same {
-		return;
-	}
-	let list = list.clone();
-	let Tern { ui, widgets, .. } = app;
-	let mut old: Vec<Option<Slot>> = std::mem::take(&mut widgets.slots)
-		.into_iter()
-		.map(Some)
-		.collect();
-	let mut slots = Vec::with_capacity(list.len());
-	for placed in list {
-		let kept = old
-			.iter_mut()
-			.find(|s| s.as_ref().is_some_and(|s| s.placed == placed))
-			.and_then(Option::take);
-		let slot = kept.unwrap_or_else(|| {
-			widgets.keys += 1;
-			mount_slot(ui, widgets.row, widgets.empty, placed, widgets.keys)
-		});
-		slots.push(slot);
-	}
-	for slot in old.into_iter().flatten() {
-		ui.remove(slot.root);
-	}
-	let order: Vec<NodeId> = slots.iter().map(|s| s.root).collect();
-	let shown: Vec<NodeId> = ui
-		.children(widgets.row)
+/// Index in settings, independent of temporary drag order. Widget identity
+/// is its retained node, keyed by id and occurrence (spaces may repeat).
+struct Position(usize);
+
+fn slots(app: &Tern) -> impl Iterator<Item = NodeId> + '_ {
+	app.ui
+		.children(app.widgets.row)
 		.iter()
 		.copied()
-		.filter(|n| order.contains(n))
-		.collect();
-	if shown != order {
-		for &root in &order {
-			ui.insert_before(widgets.row, root, Some(widgets.empty));
-		}
-	}
-	widgets.slots = slots;
+		.filter(|&root| app.ui.state::<Position>(root).is_some())
 }
 
-/// Mounts a `.wg` element for `placed` (key `key`) into `row`, before the
-/// empty bar's words (`empty`).
-fn mount_slot(ui: &mut Ui<Tern>, row: NodeId, empty: NodeId, placed: Placed, key: u64) -> Slot {
-	let style = style_of(&placed);
-	let root =
-		ui!(ui, row => <div class="wg" data-widget={placed.id.clone()} data-style={style}/>).root;
-	// Before the empty bar's words, which stay last: a drag drops at the
-	// bar's end by going before them.
-	ui.insert_before(row, root, Some(empty));
-	if cards::has_card(&placed) {
-		ui.add_class(root, "carded");
-		ui.set_attr(root, "role", "button");
-		ui.set_attr(root, "aria-haspopup", "dialog");
+fn slot_at(app: &Tern, at: usize) -> Option<NodeId> {
+	slots(app).find(|&node| index_of(app, node) == Some(at))
+}
+
+/// Keep each dialog's owner beside its button, never inside one. Both keys
+/// leave together; unrelated plugin mounts remain unmanaged by the list.
+fn reconcile(app: &mut Tern) {
+	let list = &app.session.settings.widgets;
+	let row = app.widgets.row;
+	let rows = list.iter().enumerate().flat_map(|(at, placed)| {
+		let id = Atom::new(&placed.id);
+		let occurrence = list[..at].iter().filter(|p| p.id == placed.id).count();
+		[false, true].map(|overlay| (row, (id, occurrence, overlay), (at, placed)))
+	});
+	let ui = &mut app.ui;
+	let mut invoker = None;
+	ui.reconcile_children(
+		row,
+		rows,
+		|doc, parent, &(_, _, overlay), &(at, placed)| {
+			if overlay {
+				let node = doc.create(Tag::Div);
+				doc.append(parent, node);
+				doc.add_class(node, "wg-host");
+				let root = invoker
+					.take()
+					.expect("the widget and its overlay mount together");
+				stencil_plugins::replica::slots::register(
+					doc,
+					root,
+					stencil_plugins::replica::slots::Slot::Popover,
+					node,
+				);
+				node
+			} else {
+				let node = doc.mount_component::<Face>(parent, (placed, None));
+				doc.set_state(node, Position(at));
+				mount_slot(doc, node, placed);
+				invoker = Some(node);
+				node
+			}
+		},
+		|doc, node, &(_, _, overlay), &(at, _)| {
+			if !overlay && let Some(position) = doc.state_mut::<Position>(node) {
+				position.0 = at;
+			}
+		},
+	);
+	edit::restore_drag(app);
+}
+
+fn mount_slot(doc: &mut Document, root: NodeId, placed: &Placed) {
+	let key = root;
+	if matches!(placed.kind(), Some(Kind::Builtin(Builtin::Status))) {
+		draw::attach(doc, root);
 	}
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| slot_click(app, key, ev));
-	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		edit::press_slot(app, key, ev);
+	if cards::has_card(placed) {
+		doc.add_class(root, "carded");
+		doc.set_attr(root, "role", "button");
+		doc.set_attr(root, "aria-haspopup", "dialog");
+	}
+	doc.on(root, EventKind::Click, move |doc, ev| {
+		if editing_root(doc, root) || doc.has_class(root, "on") || doc.has_class(root, "carded") {
+			ev.stop();
+		}
+		crate::view::defer(doc, move |app| slot_click(app, key));
 	});
-	ui.on(root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-		edit::slot_key(app, key, ev);
+	doc.on(root, EventKind::PointerDown, move |doc, ev| {
+		if !editing_root(doc, root) {
+			return;
+		}
+		let (button, mods, at) = (ev.button, ev.mods, Vec2::new(ev.x, ev.y));
+		crate::view::defer(doc, move |app| edit::press_slot(app, key, button, mods, at));
 	});
-	Slot { placed, root, key, parts: None, face: None, remove: None }
+	doc.on(root, EventKind::KeyDown, move |doc, ev| {
+		if !editing_root(doc, root) {
+			return;
+		}
+		let Some(edit) = edit_key(ev) else {
+			return;
+		};
+		ev.prevent();
+		ev.stop();
+		crate::view::defer(doc, move |app| edit::slot_key(app, key, edit));
+	});
 }
 
 /// The word of the style `placed` draws in: its own where its widget offers
@@ -485,13 +638,13 @@ fn name(app: &Tern, placed: &Placed) -> String {
 
 /// Whether widget element `root` sits in the bar while its editor is open
 /// (`#widgetbar.editing`), which makes every widget a button.
-fn editing_root(ui: &Ui<Tern>, root: NodeId) -> bool {
-	ui.closest(root, "#widgetbar.editing").is_some()
+fn editing_root(doc: &Document, root: NodeId) -> bool {
+	doc.closest(root, "#widgetbar.editing").is_some()
 }
 
 /// The slot keyed `key`'s index in the bar.
-fn index_of(app: &Tern, key: u64) -> Option<usize> {
-	app.widgets.slots.iter().position(|s| s.key == key)
+fn index_of(app: &Tern, key: NodeId) -> Option<usize> {
+	app.ui.state::<Position>(key).map(|pos| pos.0)
 }
 
 /// A click on widget `key`: in the editor, its menu; else what the widget
@@ -499,25 +652,25 @@ fn index_of(app: &Tern, key: u64) -> Option<usize> {
 /// widget's review), its card going, or its card. A glimpse the click opens
 /// (the review) stays open on presses on the widget, whose next click
 /// decides.
-fn slot_click(app: &mut Tern, key: u64, ev: &mut Event) {
+fn slot_click(app: &mut Tern, key: NodeId) {
 	if editing(app) {
-		ev.stop();
 		edit::open_menu(app, key);
 		return;
 	}
-	let Some(slot) = index_of(app, key).map(|at| &app.widgets.slots[at]) else {
-		return;
-	};
-	let act = slot.face.as_ref().and_then(Face::click).cloned();
-	let carded = cards::has_card(&slot.placed);
-	let root = slot.root;
+	let Some(at) = index_of(app, key) else { return };
+	let root = key;
+	let act = app
+		.ui
+		.component_state::<Face>(root)
+		.and_then(Option::as_ref)
+		.and_then(Face::click)
+		.cloned();
+	let carded = cards::has_card(&app.session.settings.widgets[at]);
 	if let Some(act) = act {
-		ev.stop();
 		cards::dismissed(app, key);
 		super::glimpse::set_invoker(app, root);
 		self::act(app, &act);
 	} else if carded {
-		ev.stop();
 		cards::toggle(app, key);
 	}
 }
@@ -547,24 +700,12 @@ fn act(app: &mut Tern, act: &Act) {
 
 /// A press on the bar: a secondary one (⌃-click on a Mac) opens its menu
 /// for the widget under the pointer, outside the editor.
-fn bar_press(app: &mut Tern, ev: &mut Event) {
-	let secondary = ev.button == PointerButton::Secondary
-		|| (cfg!(target_os = "macos") && ev.button == PointerButton::Primary && ev.mods.secondary);
-	if !secondary || editing(app) {
+fn bar_press(app: &mut Tern, x: f32, y: f32) {
+	if editing(app) {
 		return;
 	}
-	ev.prevent();
-	ev.stop();
-	let hit = app
-		.ui
-		.hit_test(ev.x, ev.y)
-		.and_then(|n| app.ui.closest(n, ".wg"));
-	let key = app
-		.widgets
-		.slots
-		.iter()
-		.find(|s| Some(s.root) == hit)
-		.map(|s| s.key);
+	let hit = app.ui.hit_test(x, y).and_then(|n| app.ui.closest(n, ".wg"));
+	let key = hit.filter(|&node| index_of(app, node).is_some());
 	let mut items = key.map_or_default(|key| widget_items(app, key));
 	if !items.is_empty() {
 		items.push(MenuItem::separator());
@@ -572,7 +713,7 @@ fn bar_press(app: &mut Tern, ev: &mut Event) {
 	items.push(
 		MenuItem::new(tr!("widgets.mod.edit_widgets"))
 			.lead(stencil_tern_icons::Icon::Sliders)
-			.on_click(|app: &mut Tern| edit(app)),
+			.on_click(|doc| crate::view::defer(doc, edit)),
 	);
 	if hidden(app).is_some() {
 		let command = super::commands::Command::WidgetBar;
@@ -580,20 +721,20 @@ fn bar_press(app: &mut Tern, ev: &mut Event) {
 			MenuItem::new(tr!("widgets.mod.hide_widget_bar"))
 				.lead(command.icon())
 				.sub(menus::keycaps(command))
-				.on_click(move |app: &mut Tern| command.run(app)),
+				.on_click(move |doc| crate::view::defer(doc, move |app| command.run(app))),
 		);
 	}
-	menus::open_at(app, ev.x, ev.y, items);
+	menus::open_at(app, x, y, items);
 }
 
 /// Widget `key`'s menu items: its name, its styles (when it offers more
 /// than one, each previewed on the widget while it has the highlight), and
 /// Remove.
-fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
+fn widget_items(app: &Tern, key: NodeId) -> Vec<MenuItem> {
 	let Some(at) = index_of(app, key) else {
 		return Vec::new();
 	};
-	let placed = &app.widgets.slots[at].placed;
+	let placed = &app.session.settings.widgets[at];
 	let offered = styles(app, placed);
 	let current = placed.style_in(&offered);
 	let mut items = vec![MenuItem::section(name(app, placed))];
@@ -605,10 +746,10 @@ fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 					_ => std::borrow::Cow::Borrowed(style.label),
 				})
 				.radio(style == current)
-				.on_highlight(move |app: &mut Tern, on| {
-					preview(app, key, on.then_some(style.word));
+				.on_highlight(move |doc, on| {
+					crate::view::defer(doc, move |app| preview(app, key, on.then_some(style.word)));
 				})
-				.on_click(move |app: &mut Tern| restyle(app, key, style)),
+				.on_click(move |doc| crate::view::defer(doc, move |app| restyle(app, key, style))),
 			);
 		}
 		items.push(MenuItem::separator());
@@ -617,13 +758,13 @@ fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 		MenuItem::new(tr!("widgets.mod.remove"))
 			.lead(stencil_tern_icons::Icon::Trash)
 			.danger()
-			.on_click(move |app: &mut Tern| remove(app, key)),
+			.on_click(move |doc| crate::view::defer(doc, move |app| remove(app, key))),
 	);
 	items
 }
 
 /// Draws widget `key` in `style` from now on.
-fn restyle(app: &mut Tern, key: u64, style: StyleDef) {
+fn restyle(app: &mut Tern, key: NodeId, style: StyleDef) {
 	let Some(at) = index_of(app, key) else {
 		return;
 	};
@@ -636,7 +777,7 @@ fn restyle(app: &mut Tern, key: u64, style: StyleDef) {
 }
 
 /// Takes widget `key` out of the bar.
-fn remove(app: &mut Tern, key: u64) {
+fn remove(app: &mut Tern, key: NodeId) {
 	let Some(at) = index_of(app, key) else {
 		return;
 	};
@@ -708,7 +849,7 @@ mod tests {
 			tone:    None,
 			command: None,
 		};
-		let root = app.widgets.slots[0].root;
+		let root = slot_at(&app, 0).unwrap();
 		app.ui.remove_class(root, "blank");
 		draw::segments_into(&mut app.ui, root, &[segment("provider:openai"), segment("sparkle")]);
 		app.ui.update(1000.0);
@@ -731,10 +872,10 @@ mod tests {
 		sync(&mut app);
 		assert!(app.ui.has_class(html, "tn-widgets"));
 		assert!(app.ui.has_class(html, "tn-w-cwd") && !app.ui.has_class(html, "tn-w-git"));
-		let kept = app.widgets.slots[1].root;
+		let kept = slot_at(&app, 1).expect("clock widget");
 		app.session.set_widgets(vec![Placed::new("clock")]);
 		sync(&mut app);
-		assert_eq!(app.widgets.slots[0].root, kept, "a widget that stays keeps its element");
+		assert_eq!(slot_at(&app, 0).unwrap(), kept, "a widget that stays keeps its element");
 		assert!(!app.ui.has_class(html, "tn-w-cwd"));
 	}
 

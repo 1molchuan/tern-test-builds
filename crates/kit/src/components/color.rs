@@ -2,29 +2,34 @@
 //! to the current theme, a "none"/default swatch, recent colors and a hex
 //! field; and [`ColorWell`], the button showing a color that opens it.
 //! Colors are `#rrggbb` (or `#rrggbbaa`) strings; none is `None`.
+//!
+//! All three are retained, Document-level components behind one render/state
+//! path: [`ColorSpectrum`] and [`ColorWell`] mount in retained markup, and
+//! [`ColorPicker`] builds its popover body as a [`RetainedComponent`] a host
+//! (the well, or [`ColorPicker::open`]) shows as a top layer. Live effects
+//! leave as typed actions ([`SpectrumAction`], [`ColorPickerAction`],
+//! [`ColorWellAction`]) the host receives via [`Document::on_action`].
 
 use std::{marker::PhantomData, rc::Rc};
 
 use stencil_math::Vec2;
 use stencil_ui::{
-	Component, Document, Event, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui,
-	css::Property as P,
+	Document, Event, EventKind, Handle, Key, NodeId, Props, RetainedComponent, Sheet, Tag, sheet,
 };
 
+use super::{
+	FieldHandle, TextField, TextFieldState,
+	popover::{OverlayHome, PopoverOwner, overlay_home, show_overlay},
+};
 use crate::{Glyphs, Installed, Theme};
 
-/// Pick callback: the chosen color, `None` for none / default.
-type OnPick<A> = Rc<dyn Fn(&mut A, &Option<String>)>;
-/// Close callback.
-type OnClose<A> = Rc<dyn Fn(&mut A)>;
+/// The color components' sheet (`:host`/`::part`).
+pub const COLOR_SHEET: Sheet = sheet!("kit-color.css", "../../styles/color.css");
 
-/// How a picker closed.
-enum Outcome {
-	/// Without a choice.
-	Cancelled,
-	/// With a color, or none (the theme's).
-	Picked(Option<String>),
-}
+/// Pick callback: the chosen color, `None` for none / default.
+type OnPick = Rc<dyn Fn(&mut Document, &Option<String>)>;
+/// Close callback.
+type OnClose = Rc<dyn Fn(&mut Document)>;
 
 /// Swatches per palette row ([`Swatches`]).
 pub const SWATCH_COLUMNS: usize = 9;
@@ -156,8 +161,16 @@ pub struct ColorSpectrumClasses {
 	pub chips:        &'static str,
 }
 
-/// Callback receiving a spectrum point as hue in degrees and HSL lightness.
-type OnSpectrum<A> = Rc<dyn Fn(&mut A, &Vec2)>;
+/// What a retained [`ColorSpectrum`] reports ([`Document::emit`]).
+#[derive(Clone, Copy, Debug)]
+pub enum SpectrumAction {
+	/// A live pointer drag moved the point.
+	Preview(Vec2),
+	/// The pointer was released, or an arrow key moved the point.
+	Commit(Vec2),
+	/// A drag was cancelled; the caller restores its previous point.
+	Cancel,
+}
 
 /// Inline swatch and recent-color slots around a two-dimensional HSL spectrum.
 ///
@@ -165,7 +178,7 @@ type OnSpectrum<A> = Rc<dyn Fn(&mut A, &Vec2)>;
 /// slots with [`ColorSpectrumHandle::swatch`], and synchronize the field with
 /// [`ColorSpectrumHandle::set_point`]. Pointer drags preview until release;
 /// cancellation restores the previous point. Arrow keys commit immediately.
-pub struct ColorSpectrum<A: 'static> {
+pub struct ColorSpectrum<A: 'static = ()> {
 	classes:        ColorSpectrumClasses,
 	root_role:      Option<String>,
 	label:          String,
@@ -174,9 +187,7 @@ pub struct ColorSpectrum<A: 'static> {
 	field_title:    Option<String>,
 	recent_label:   String,
 	recent_text:    String,
-	on_preview:     Option<OnSpectrum<A>>,
-	on_commit:      Option<OnSpectrum<A>>,
-	on_cancel:      Option<OnClose<A>>,
+	_marker:        PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> ColorSpectrum<A> {
@@ -195,9 +206,7 @@ impl<A: 'static> ColorSpectrum<A> {
 			)),
 			recent_label: stencil_i18n::tr!("color.recent_colors").into(),
 			recent_text: stencil_i18n::tr!("color.recent").into(),
-			on_preview: None,
-			on_commit: None,
-			on_cancel: None,
+			_marker: PhantomData,
 		}
 	}
 
@@ -249,27 +258,6 @@ impl<A: 'static> ColorSpectrum<A> {
 		self.recent_text = text.into();
 		self
 	}
-
-	/// Sets the callback for live pointer previews.
-	#[must_use]
-	pub fn on_preview(mut self, f: impl Fn(&mut A, &Vec2) + 'static) -> Self {
-		self.on_preview = Some(Rc::new(f));
-		self
-	}
-
-	/// Sets the callback for pointer release and keyboard commits.
-	#[must_use]
-	pub fn on_commit(mut self, f: impl Fn(&mut A, &Vec2) + 'static) -> Self {
-		self.on_commit = Some(Rc::new(f));
-		self
-	}
-
-	/// Sets the callback for a cancelled pointer drag.
-	#[must_use]
-	pub fn on_cancel(mut self, f: impl Fn(&mut A) + 'static) -> Self {
-		self.on_cancel = Some(Rc::new(f));
-		self
-	}
 }
 
 /// Retained nodes and slot operations for an inline [`ColorSpectrum`].
@@ -299,85 +287,79 @@ impl Handle for ColorSpectrumHandle {
 
 impl ColorSpectrumHandle {
 	/// Restores the last keyboard point without changing the displayed knob.
-	pub fn seed_point<A: 'static>(self, ui: &mut Ui<A>, point: Vec2) {
-		if let Some(s) = ui.state_mut::<SpectrumState<A>>(self.root) {
-			s.point = Some(point);
-		}
+	pub fn seed_point(self, doc: &mut Document, point: Vec2) {
+		let _ = doc.update_component::<ColorSpectrum<()>, _>(self.root, |_, s| s.point = Some(point));
 	}
 
 	/// Shows a point, or hides the knob while retaining the last keyboard point.
-	pub fn set_point<A: 'static>(self, ui: &mut Ui<A>, point: Option<Vec2>) {
-		if let Some(s) = ui.state_mut::<SpectrumState<A>>(self.root) {
+	pub fn set_point(self, doc: &mut Document, point: Option<Vec2>) {
+		let _ = doc.update_component::<ColorSpectrum<()>, _>(self.root, |_, s| {
 			s.shown = point;
 			if point.is_some() {
 				s.point = point;
 			}
-		}
-		show_spectrum(ui, self, point);
+		});
+		show_spectrum(doc, self, point);
 	}
 
 	/// Marks whether the recent slot is empty, retaining its layout space.
-	pub fn set_recent_empty<A: 'static>(self, ui: &mut Ui<A>, empty: bool) {
-		ui.toggle_class(self.recent, "empty", empty);
-		ui.set_attr(self.recent, "aria-hidden", if empty { "true" } else { "false" });
+	pub fn set_recent_empty(self, doc: &mut Document, empty: bool) {
+		set_recent_empty(doc, self, empty);
 	}
 
-	/// Appends a radio swatch with a CSS background and application-owned
-	/// action.
-	pub fn swatch<A: 'static>(
+	/// Appends a radio swatch with a CSS background and document action.
+	pub fn swatch(
 		self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		parent: NodeId,
 		label: &str,
 		background: &str,
 		button_class: &str,
 		chip_class: &str,
-		action: impl Fn(&mut A) + 'static,
+		action: impl Fn(&mut Document) + 'static,
 	) -> NodeId {
-		let button = ui.create(Tag::Button);
-		spectrum_class(ui, button, button_class);
-		ui.set_attr(button, "role", "radio");
-		ui.set_attr(button, "aria-label", label.to_owned());
-		ui.set_attr(button, "title", label.to_owned());
-		ui.set_attr(button, "aria-checked", "false");
-		let chip = ui.create(Tag::Span);
-		spectrum_class(ui, chip, chip_class);
-		ui.set_style(chip, format!("background:{background}"));
-		ui.append(button, chip);
-		ui.append(parent, button);
-		ui.on(button, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.keep_focus());
-		ui.on(button, EventKind::Click, move |app: &mut A, _: &mut Event| action(app));
+		let button = doc.create(Tag::Button);
+		spectrum_class(doc, button, button_class);
+		doc.set_attr(button, "role", "radio");
+		doc.set_attr(button, "aria-label", label.to_owned());
+		doc.set_attr(button, "title", label.to_owned());
+		doc.set_attr(button, "aria-checked", "false");
+		let chip = doc.create(Tag::Span);
+		spectrum_class(doc, chip, chip_class);
+		doc.set_style(chip, format!("background:{background}"));
+		doc.append(button, chip);
+		doc.append(parent, button);
+		doc.set_attr(button, "data-preserve-focus", "");
+		doc.on_event(button, EventKind::Click, move |doc, _| action(doc));
 		button
 	}
 
 	/// Updates a swatch's `on` class and radio selection state.
-	pub fn select<A: 'static>(self, ui: &mut Ui<A>, node: NodeId, selected: bool) {
-		ui.toggle_class(node, "on", selected);
-		ui.set_attr(node, "aria-pressed", if selected { "true" } else { "false" });
-		ui.set_attr(node, "aria-checked", if selected { "true" } else { "false" });
+	pub fn select(self, doc: &mut Document, node: NodeId, selected: bool) {
+		doc.toggle_class(node, "on", selected);
+		doc.set_attr(node, "aria-pressed", if selected { "true" } else { "false" });
+		doc.set_attr(node, "aria-checked", if selected { "true" } else { "false" });
 	}
 }
 
-struct SpectrumState<A: 'static> {
+/// A mounted spectrum's selection and active drag.
+pub struct SpectrumState {
 	point:        Option<Vec2>,
 	shown:        Option<Vec2>,
 	before:       Option<Vec2>,
 	before_point: Option<Vec2>,
 	dragging:     bool,
-	on_preview:   Option<OnSpectrum<A>>,
-	on_commit:    Option<OnSpectrum<A>>,
-	on_cancel:    Option<OnClose<A>>,
 }
 
 /// Adds a class only when supplied.
-fn spectrum_class<A: 'static>(ui: &mut Ui<A>, node: NodeId, class: &str) {
+fn spectrum_class(ui: &mut Document, node: NodeId, class: &str) {
 	for name in class.split_whitespace() {
 		ui.add_class(node, name);
 	}
 }
 
 /// Shows the field's current hue and lightness.
-fn show_spectrum<A: 'static>(ui: &mut Ui<A>, handle: ColorSpectrumHandle, point: Option<Vec2>) {
+fn show_spectrum(ui: &mut Document, handle: ColorSpectrumHandle, point: Option<Vec2>) {
 	if let Some(Vec2 { x: h, y: l }) = point {
 		let color = spectrum_hex(h, l);
 		let x = h / 360.0 * 100.0;
@@ -389,6 +371,12 @@ fn show_spectrum<A: 'static>(ui: &mut Ui<A>, handle: ColorSpectrumHandle, point:
 		ui.set_attr(handle.knob, "hidden", true);
 		ui.set_attr(handle.field, "aria-valuetext", stencil_i18n::tr!("color.none"));
 	}
+}
+
+/// Marks whether the recent slot is empty, retaining its layout space.
+fn set_recent_empty(ui: &mut Document, handle: ColorSpectrumHandle, empty: bool) {
+	ui.toggle_class(handle.recent, "empty", empty);
+	ui.set_attr(handle.recent, "aria-hidden", if empty { "true" } else { "false" });
 }
 
 /// Converts a fully saturated HSL point to CSS hex.
@@ -414,128 +402,146 @@ fn spectrum_hex(h: f32, l: f32) -> String {
 	format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
 }
 
-/// Updates the point from a pointer event and dispatches preview or commit.
-fn spectrum_pointer<A: HasUi>(app: &mut A, handle: ColorSpectrumHandle, ev: &mut Event, phase: u8) {
-	let ui = app.ui();
-	let Some(s) = ui.state_mut::<SpectrumState<A>>(handle.root) else {
+/// Updates the point from a pointer event and emits preview or commit.
+fn spectrum_pointer(doc: &mut Document, handle: ColorSpectrumHandle, ev: &mut Event, phase: u8) {
+	if doc
+		.component_state::<ColorSpectrum<()>>(handle.root)
+		.is_none()
+	{
 		return;
-	};
+	}
 	if phase == 0 {
-		s.before = s.shown;
-		s.before_point = s.point;
-		s.dragging = true;
-	} else if !s.dragging {
+		doc.update_component::<ColorSpectrum<()>, _>(handle.root, |_, s| {
+			s.before = s.shown;
+			s.before_point = s.point;
+			s.dragging = true;
+		});
+	} else if !doc
+		.component_state::<ColorSpectrum<()>>(handle.root)
+		.is_some_and(|s| s.dragging)
+	{
 		return;
 	}
 	ev.stop();
 	if phase == 0 {
 		ev.keep_focus();
-		ui.set_pointer_capture(handle.field);
+		doc.set_pointer_capture(handle.field);
 	}
-	let r = ui.rect(handle.field);
+	let r = doc.rect(handle.field).raw();
 	let x = ((ev.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
 	let y = ((ev.y - r.y) / r.h.max(1.0)).clamp(0.0, 1.0);
 	let point = Vec2::new(x * 360.0, 0.92 - 0.84 * y);
-	let s = ui.state_mut::<SpectrumState<A>>(handle.root).unwrap();
-	s.point = Some(point);
-	s.shown = Some(point);
-	let callback = if phase == 2 {
-		s.dragging = false;
-		s.on_commit.clone()
-	} else {
-		s.on_preview.clone()
-	};
-	show_spectrum(ui, handle, Some(point));
+	doc.update_component::<ColorSpectrum<()>, _>(handle.root, |_, s| {
+		s.point = Some(point);
+		s.shown = Some(point);
+	});
+	show_spectrum(doc, handle, Some(point));
 	if phase == 2 {
-		ui.release_pointer_capture();
-	}
-	if let Some(f) = callback {
-		f(app, &point);
+		doc.update_component::<ColorSpectrum<()>, _>(handle.root, |_, s| s.dragging = false);
+		doc.release_pointer_capture();
+		doc.emit(handle.root, SpectrumAction::Commit(point));
+	} else {
+		doc.emit(handle.root, SpectrumAction::Preview(point));
 	}
 }
 
-impl<A: HasUi> Component<A> for ColorSpectrum<A> {
-	type Handle = ColorSpectrumHandle;
+/// The private binding sites of a spectrum's field.
+struct SpectrumPointerDown;
+struct SpectrumPointerMove;
+struct SpectrumPointerUp;
+struct SpectrumPointerCancel;
+struct SpectrumKeys;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> ColorSpectrumHandle {
-		let root = ui.create(Tag::Div);
-		spectrum_class(ui, root, self.classes.root);
-		if let Some(role) = self.root_role {
-			ui.set_attr(root, "role", role);
+impl RetainedComponent for ColorSpectrum<()> {
+	type Action = SpectrumAction;
+	type Props<'a> = ColorSpectrum<()>;
+	type State = SpectrumState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("colorspectrum", &COLOR_SHEET));
+
+	fn mount(
+		doc: &mut Document,
+		parent: NodeId,
+		props: ColorSpectrum<()>,
+	) -> (NodeId, SpectrumState) {
+		let root = doc.create(Tag::Div);
+		spectrum_class(doc, root, props.classes.root);
+		if let Some(role) = &props.root_role {
+			doc.set_attr(root, "role", role.clone());
 		}
-		ui.set_attr(root, "aria-label", self.label);
-		ui.append(parent, root);
-		let swatches = ui.create(Tag::Div);
-		spectrum_class(ui, swatches, self.classes.swatches);
-		ui.set_attr(swatches, "role", "radiogroup");
-		ui.set_attr(swatches, "aria-label", self.swatches_label);
-		ui.append(root, swatches);
-		let field = ui.create(Tag::Div);
-		spectrum_class(ui, field, self.classes.field);
-		ui.set_attr(field, "role", "slider");
-		ui.set_attr(field, "tabindex", "0");
-		ui.set_attr(field, "aria-label", self.field_label);
-		if let Some(title) = self.field_title {
-			ui.set_attr(field, "title", title);
+		doc.set_attr(root, "aria-label", props.label.clone());
+		doc.set_attr(root, "part", "root");
+		doc.append(parent, root);
+		let swatches = doc.create(Tag::Div);
+		spectrum_class(doc, swatches, props.classes.swatches);
+		doc.set_attr(swatches, "role", "radiogroup");
+		doc.set_attr(swatches, "aria-label", props.swatches_label.clone());
+		doc.append(root, swatches);
+		let field = doc.create(Tag::Div);
+		spectrum_class(doc, field, props.classes.field);
+		doc.set_attr(field, "role", "slider");
+		doc.set_attr(field, "tabindex", "0");
+		doc.set_attr(field, "aria-label", props.field_label.clone());
+		if let Some(title) = &props.field_title {
+			doc.set_attr(field, "title", title.clone());
 		}
-		ui.append(root, field);
-		let knob = ui.create(Tag::Span);
-		spectrum_class(ui, knob, self.classes.knob);
-		ui.append(field, knob);
-		let recent = ui.create(Tag::Div);
-		spectrum_class(ui, recent, self.classes.recent);
-		ui.set_attr(recent, "role", "radiogroup");
-		ui.set_attr(recent, "aria-label", self.recent_label);
-		ui.append(root, recent);
-		let recent_label = ui.create(Tag::Span);
-		spectrum_class(ui, recent_label, self.classes.recent_label);
-		ui.append_text(recent_label, &self.recent_text);
-		ui.append(recent, recent_label);
-		let chips = ui.create(Tag::Div);
-		spectrum_class(ui, chips, self.classes.chips);
-		ui.append(recent, chips);
+		doc.set_attr(field, "part", "field");
+		doc.append(root, field);
+		let knob = doc.create(Tag::Span);
+		spectrum_class(doc, knob, props.classes.knob);
+		doc.set_attr(knob, "part", "knob");
+		doc.append(field, knob);
+		let recent = doc.create(Tag::Div);
+		spectrum_class(doc, recent, props.classes.recent);
+		doc.set_attr(recent, "role", "radiogroup");
+		doc.set_attr(recent, "aria-label", props.recent_label.clone());
+		doc.set_attr(recent, "part", "recent");
+		doc.append(root, recent);
+		let recent_label = doc.create(Tag::Span);
+		spectrum_class(doc, recent_label, props.classes.recent_label);
+		doc.append_text(recent_label, &props.recent_text);
+		doc.append(recent, recent_label);
+		let chips = doc.create(Tag::Div);
+		spectrum_class(doc, chips, props.classes.chips);
+		doc.append(recent, chips);
 		let handle = ColorSpectrumHandle { root, swatches, field, knob, recent, recent_label, chips };
-		ui.set_state(root, SpectrumState {
-			point:        None,
-			shown:        None,
-			before:       None,
-			before_point: None,
-			dragging:     false,
-			on_preview:   self.on_preview,
-			on_commit:    self.on_commit,
-			on_cancel:    self.on_cancel,
+		show_spectrum(doc, handle, None);
+		set_recent_empty(doc, handle, true);
+		doc.bind_event::<SpectrumPointerDown, _>(field, EventKind::PointerDown, move |doc, ev| {
+			spectrum_pointer(doc, handle, ev, 0);
 		});
-		handle.set_point(ui, None);
-		handle.set_recent_empty(ui, true);
-		ui.on(field, EventKind::PointerDown, move |app: &mut A, ev| {
-			spectrum_pointer(app, handle, ev, 0);
+		doc.bind_event::<SpectrumPointerMove, _>(field, EventKind::PointerMove, move |doc, ev| {
+			spectrum_pointer(doc, handle, ev, 1);
 		});
-		ui.on(field, EventKind::PointerMove, move |app: &mut A, ev| {
-			spectrum_pointer(app, handle, ev, 1);
+		doc.bind_event::<SpectrumPointerUp, _>(field, EventKind::PointerUp, move |doc, ev| {
+			spectrum_pointer(doc, handle, ev, 2);
 		});
-		ui.on(field, EventKind::PointerUp, move |app: &mut A, ev| {
-			spectrum_pointer(app, handle, ev, 2);
-		});
-		ui.on(field, EventKind::PointerCancel, move |app: &mut A, ev: &mut Event| {
-			let ui = app.ui();
-			let Some(s) = ui.state_mut::<SpectrumState<A>>(root) else {
-				return;
-			};
-			if !s.dragging {
-				return;
-			}
-			s.dragging = false;
-			s.point = s.before_point;
-			s.shown = s.before;
-			let (point, callback) = (s.shown, s.on_cancel.clone());
-			ev.stop();
-			show_spectrum(ui, handle, point);
-			ui.release_pointer_capture();
-			if let Some(f) = callback {
-				f(app);
-			}
-		});
-		ui.on(field, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		doc.bind_event::<SpectrumPointerCancel, _>(
+			field,
+			EventKind::PointerCancel,
+			move |doc, ev| {
+				let handled = doc.update_component::<ColorSpectrum<()>, _>(handle.root, |_, s| {
+					if !s.dragging {
+						return false;
+					}
+					s.dragging = false;
+					s.point = s.before_point;
+					s.shown = s.before;
+					true
+				});
+				if handled != Some(true) {
+					return;
+				}
+				let point = doc
+					.component_state::<ColorSpectrum<()>>(handle.root)
+					.and_then(|s| s.shown);
+				ev.stop();
+				show_spectrum(doc, handle, point);
+				doc.release_pointer_capture();
+				doc.emit(handle.root, SpectrumAction::Cancel);
+			},
+		);
+		doc.bind_event::<SpectrumKeys, _>(field, EventKind::KeyDown, move |doc, ev| {
 			let step = match ev.key {
 				Some(Key::Left) => Vec2::new(-6.0, 0.0),
 				Some(Key::Right) => Vec2::new(6.0, 0.0),
@@ -545,32 +551,57 @@ impl<A: HasUi> Component<A> for ColorSpectrum<A> {
 			};
 			ev.prevent();
 			ev.stop();
-			let ui = app.ui();
-			let Some(s) = ui.state_mut::<SpectrumState<A>>(root) else {
+			let Some(point) = doc.update_component::<ColorSpectrum<()>, _>(handle.root, |_, s| {
+				let Vec2 { x: h, y: l } = s.point.unwrap_or(Vec2::new(210.0, 0.5));
+				let point = Vec2::new((h + step.x).rem_euclid(360.0), (l + step.y).clamp(0.08, 0.92));
+				s.point = Some(point);
+				s.shown = Some(point);
+				point
+			}) else {
 				return;
 			};
-			let Vec2 { x: h, y: l } = s.point.unwrap_or(Vec2::new(210.0, 0.5));
-			let point = Vec2::new((h + step.x).rem_euclid(360.0), (l + step.y).clamp(0.08, 0.92));
-			s.point = Some(point);
-			s.shown = Some(point);
-			let callback = s.on_commit.clone();
-			show_spectrum(ui, handle, Some(point));
-			if let Some(f) = callback {
-				f(app, &point);
-			}
+			show_spectrum(doc, handle, Some(point));
+			doc.emit(handle.root, SpectrumAction::Commit(point));
 		});
-		handle
+		(root, SpectrumState {
+			point:        None,
+			shown:        None,
+			before:       None,
+			before_point: None,
+			dragging:     false,
+		})
 	}
+
+	fn patch(
+		_doc: &mut Document,
+		_root: NodeId,
+		_state: &mut SpectrumState,
+		_props: ColorSpectrum<()>,
+	) {
+	}
+}
+
+/// What a retained [`ColorPicker`] reports ([`Document::emit`]).
+#[derive(Clone, Debug)]
+pub enum ColorPickerAction {
+	/// A color was chosen, or none (the theme's).
+	Pick(Option<String>),
+	/// It closed without a choice (Esc, input or focus elsewhere).
+	Cancel,
 }
 
 /// A color popover: [`ColorPicker::open`] / [`ColorPicker::open_below`].
 ///
 /// Keys: arrows move between swatches (rows keep the column), ⏎/Space
 /// choose, Tab reaches the hex field (⏎ there applies a valid color), Esc
-/// closes. Input outside it and its anchor ([`Ui::light_dismiss`]) or focus
+/// closes. Input outside it and its anchor or focus
 /// leaving it closes it.
+///
+/// In retained markup, mount it with `ui!(retain …)`/`props={…}` and receive
+/// its [`ColorPickerAction`]; [`ColorPicker::open`] shows it as a top layer
+/// and routes the action to `on_pick`/`on_close`.
 #[derive(Props)]
-pub struct ColorPicker<A: 'static> {
+pub struct ColorPicker<A: 'static = ()> {
 	/// Sets the current color (marked in the palette, filled in the field).
 	#[prop(option)]
 	value:    Option<String>,
@@ -582,33 +613,35 @@ pub struct ColorPicker<A: 'static> {
 	recent:   Vec<String>,
 	/// Sets the callback run with the choice; the picker has closed.
 	#[prop(skip)]
-	on_pick:  Option<OnPick<A>>,
+	on_pick:  Option<OnPick>,
 	/// Sets the callback run when it closed without a pick (Esc, input or
 	/// focus elsewhere).
 	#[prop(skip)]
-	on_close: Option<OnClose<A>>,
+	on_close: Option<OnClose>,
 	/// The control it opened under ([`ColorPicker::open_below`]), whose
 	/// own toggle closes it.
 	#[prop(skip)]
 	invoker:  Option<NodeId>,
+	#[prop(skip)]
+	_marker:  PhantomData<fn() -> A>,
 }
 
-impl<A: 'static> ColorPicker<A> {
+impl ColorPicker<()> {
 	/// Creates an inline spectrum layout with application-owned color slots.
-	pub fn spectrum(classes: ColorSpectrumClasses) -> ColorSpectrum<A> {
+	pub fn spectrum(classes: ColorSpectrumClasses) -> ColorSpectrum<()> {
 		ColorSpectrum::new(classes)
 	}
 
 	/// Sets the callback run with the choice; the picker has closed.
 	#[must_use]
-	pub fn on_pick(mut self, f: impl Fn(&mut A, &Option<String>) + 'static) -> Self {
+	pub fn on_pick(mut self, f: impl Fn(&mut Document, &Option<String>) + 'static) -> Self {
 		self.on_pick = Some(Rc::new(f));
 		self
 	}
 
 	/// Sets the callback run when the picker closed without a pick.
 	#[must_use]
-	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+	pub fn on_close(mut self, f: impl Fn(&mut Document) + 'static) -> Self {
 		self.on_close = Some(Rc::new(f));
 		self
 	}
@@ -631,201 +664,200 @@ impl Handle for ColorPickerHandle {
 
 impl ColorPickerHandle {
 	/// Removes the popover (no-op when closed), giving focus back.
-	pub fn close<A: 'static>(self, ui: &mut Ui<A>) {
-		if !ui.contains(self.root) {
+	pub fn close(self, doc: &mut Document) {
+		if !doc.contains(self.root) {
 			return;
 		}
-		let inside = ui
+		let inside = doc
 			.focused()
-			.is_none_or(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root));
-		ui.remove(self.root);
-		if inside && let Some(r) = self.restore.filter(|&r| ui.contains(r)) {
-			ui.focus(r);
+			.is_none_or(|f| f == self.root || doc.ancestors(f).any(|a| a == self.root));
+		doc.retire_top_layer(self.root);
+		doc.remove(self.root);
+		if inside && let Some(r) = self.restore.filter(|&r| doc.contains(r)) {
+			doc.focus(r);
 		}
 	}
 
 	/// Whether it is still mounted.
-	pub fn is_open<A: 'static>(self, ui: &Ui<A>) -> bool {
-		ui.contains(self.root)
+	pub fn is_open(self, doc: &Document) -> bool {
+		doc.contains(self.root)
 	}
 }
 
 /// An open picker's live state, on its popover.
-struct PickerState<A: 'static> {
-	/// The popover.
-	handle:   ColorPickerHandle,
+pub struct PickerState {
 	/// Swatch rows for arrow keys.
-	rows:     Vec<Vec<NodeId>>,
-	/// Pick callback.
-	on_pick:  Option<OnPick<A>>,
-	/// Close callback.
-	on_close: Option<OnClose<A>>,
-	/// Set once a pick closed it (focus-out after that is not a cancel).
-	done:     bool,
+	rows: Vec<Vec<NodeId>>,
+	/// Set once a pick closed it (so a later focus-out is not a cancel).
+	done: bool,
 }
 
-/// Closes the picker on popover `root` with `pick`.
-fn finish<A: HasUi>(app: &mut A, root: NodeId, pick: Outcome) {
-	let ui = app.ui();
-	let Some(s) = ui.state_mut::<PickerState<A>>(root) else {
+/// The private binding sites of a picker's popover.
+struct PickerSwatch;
+struct PickerNone;
+struct PickerHexInput;
+struct PickerHexEnter;
+struct PickerKeys;
+struct PickerDismiss;
+struct PickerFocusOut;
+struct PickerClick;
+
+/// The well root a mounted picker reports to (set on the popover root by the
+/// [`ColorWell`] that opened it).
+#[derive(Clone, Copy)]
+struct WellRoot(NodeId);
+
+/// Emits `action` from picker `root` once.
+fn picker_finish(doc: &mut Document, root: NodeId, action: ColorPickerAction) {
+	let Some(already) =
+		doc.update_component::<ColorPicker<()>, _>(root, |_, s| std::mem::replace(&mut s.done, true))
+	else {
 		return;
 	};
-	if std::mem::replace(&mut s.done, true) {
+	if already {
 		return;
 	}
-	let (handle, on_pick, on_close) = (s.handle, s.on_pick.clone(), s.on_close.clone());
-	handle.close(ui);
-	match pick {
-		Outcome::Picked(color) => {
-			if let Some(f) = on_pick {
-				f(app, &color);
-			}
-		},
-		Outcome::Cancelled => {
-			if let Some(f) = on_close {
-				f(app);
-			}
-		},
-	}
+	doc.emit(root, action);
 }
 
-impl<A: HasUi> ColorPicker<A> {
-	/// Opens the picker under `<body>` at viewport (`x`, `y`), focused on
-	/// the current color's swatch (else the first).
-	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> ColorPickerHandle {
-		let restore = ui.focused();
-		let invoker = self.invoker;
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "pop");
-		ui.add_class(root, "cp");
-		ui.set_attr(root, "role", "dialog");
-		ui.set_attr(root, "aria-label", stencil_i18n::tr!("color.picker"));
-		ui.set_attr(root, "tabindex", "-1");
-		let body = ui.body();
-		ui.append(body, root);
-		put(ui, root, x, y);
-		let handle = ColorPickerHandle { root, restore };
-		let current = self.value.as_deref().and_then(parse_hex);
+impl RetainedComponent for ColorPicker<()> {
+	type Action = ColorPickerAction;
+	type Props<'a> = ColorPicker<()>;
+	type State = PickerState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("colorpicker", &COLOR_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: ColorPicker<()>) -> (NodeId, PickerState) {
+		let restore = doc.focused();
+		let invoker = props.invoker;
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "pop");
+		doc.add_class(root, "cp");
+		doc.set_attr(root, "role", "dialog");
+		doc.set_attr(root, "aria-label", stencil_i18n::tr!("color.picker"));
+		doc.set_attr(root, "tabindex", "-1");
+		doc.set_attr(root, "part", "root");
+		doc.append(parent, root);
+		let current = props.value.as_deref().and_then(parse_hex);
 		let mut rows: Vec<Vec<NodeId>> = Vec::new();
-		let mut picks: Vec<(NodeId, Option<String>)> = Vec::new();
 		let mut focus = None;
 
-		if let Some(label) = &self.none {
-			let b = ui.create(Tag::Button);
-			ui.add_class(b, "cp-none");
-			ui.toggle_class(b, "on", current.is_none());
-			ui.set_attr(b, "aria-pressed", if current.is_none() { "true" } else { "false" });
-			let sw = ui.create(Tag::Span);
-			ui.add_class(sw, "cp-sw");
-			ui.add_class(sw, "none");
-			ui.set_attr(sw, "aria-hidden", "true");
-			ui.append(b, sw);
-			ui.append_text(b, label);
-			ui.append(root, b);
+		if let Some(label) = &props.none {
+			let b = doc.create(Tag::Button);
+			doc.add_class(b, "cp-none");
+			doc.set_attr(b, "part", "none");
+			doc.toggle_class(b, "on", current.is_none());
+			doc.set_attr(b, "aria-pressed", if current.is_none() { "true" } else { "false" });
+			let sw = doc.create(Tag::Span);
+			doc.add_class(sw, "cp-sw");
+			doc.add_class(sw, "none");
+			doc.set_attr(sw, "aria-hidden", "true");
+			doc.append(b, sw);
+			doc.append_text(b, label);
+			doc.append(root, b);
 			rows.push(vec![b]);
-			picks.push((b, None));
+			doc.bind_event::<PickerNone, _>(b, EventKind::Click, move |doc, ev| {
+				ev.stop();
+				picker_finish(doc, root, ColorPickerAction::Pick(None));
+			});
 			if current.is_none() {
 				focus = Some(b);
 			}
 		}
-		let grid = ui.create(Tag::Div);
-		ui.add_class(grid, "cp-grid");
-		ui.append(root, grid);
-		for row in Swatches::of(ui).palette(Theme::current(ui)) {
-			let line = ui.create(Tag::Div);
-			ui.add_class(line, "cp-row");
-			ui.append(grid, line);
+		let grid = doc.create(Tag::Div);
+		doc.add_class(grid, "cp-grid");
+		doc.append(root, grid);
+		for row in Swatches::of(doc).palette(Theme::current(doc)) {
+			let line = doc.create(Tag::Div);
+			doc.add_class(line, "cp-row");
+			doc.append(grid, line);
 			let mut nodes = Vec::new();
 			for &hex in row {
-				let b = swatch(ui, line, hex, current.as_deref());
+				let b = swatch(doc, line, hex, current.as_deref());
+				let color = hex.to_owned();
+				doc.bind_event::<PickerSwatch, _>(b, EventKind::Click, move |doc, ev| {
+					ev.stop();
+					picker_finish(doc, root, ColorPickerAction::Pick(Some(color.clone())));
+				});
 				if current.as_deref() == Some(hex) {
 					focus = Some(b);
 				}
 				nodes.push(b);
-				picks.push((b, Some(hex.to_owned())));
 			}
 			rows.push(nodes);
 		}
-		let recent: Vec<String> = self
+		let recent: Vec<String> = props
 			.recent
 			.iter()
 			.filter_map(|c| parse_hex(c))
 			.take(RECENT_MAX)
 			.collect();
 		if !recent.is_empty() {
-			let t = ui.create(Tag::Div);
-			ui.add_class(t, "cp-sec");
-			ui.append_text(t, &stencil_i18n::tr!("color.recent"));
-			ui.append(root, t);
-			let line = ui.create(Tag::Div);
-			ui.add_class(line, "cp-row");
-			ui.append(root, line);
+			let t = doc.create(Tag::Div);
+			doc.add_class(t, "cp-sec");
+			doc.append_text(t, &stencil_i18n::tr!("color.recent"));
+			doc.append(root, t);
+			let line = doc.create(Tag::Div);
+			doc.add_class(line, "cp-row");
+			doc.append(root, line);
 			let mut nodes = Vec::new();
 			for hex in recent {
-				let b = swatch(ui, line, &hex, current.as_deref());
+				let b = swatch(doc, line, &hex, current.as_deref());
+				let color = hex.clone();
+				doc.bind_event::<PickerSwatch, _>(b, EventKind::Click, move |doc, ev| {
+					ev.stop();
+					picker_finish(doc, root, ColorPickerAction::Pick(Some(color.clone())));
+				});
 				if focus.is_none() && current.as_deref() == Some(hex.as_str()) {
 					focus = Some(b);
 				}
 				nodes.push(b);
-				picks.push((b, Some(hex)));
 			}
 			rows.push(nodes);
 		}
-		let hexrow = ui.create(Tag::Div);
-		ui.add_class(hexrow, "cp-hex");
-		ui.append(root, hexrow);
-		let prev = ui.create(Tag::Span);
-		ui.add_class(prev, "cp-prev");
-		ui.set_attr(prev, "aria-hidden", "true");
-		ui.append(hexrow, prev);
-		let field = Component::mount(
-			super::TextField::<A>::default()
+		let hexrow = doc.create(Tag::Div);
+		doc.add_class(hexrow, "cp-hex");
+		doc.append(root, hexrow);
+		let prev = doc.create(Tag::Span);
+		doc.add_class(prev, "cp-prev");
+		doc.set_attr(prev, "aria-hidden", "true");
+		doc.append(hexrow, prev);
+		let fld_root = doc.mount_component::<TextField<()>>(
+			hexrow,
+			TextField::<()>::default()
 				.label(stencil_i18n::tr!("color.hex"))
 				.placeholder("#rrggbb")
 				.sm(true)
 				.value(current.clone().unwrap_or_default()),
-			ui,
-			hexrow,
 		);
-		set_preview(ui, prev, current.as_deref());
+		let field = doc
+			.component_state::<TextField<()>>(fld_root)
+			.map(TextFieldState::field)
+			.unwrap_or(FieldHandle { root: fld_root, input: fld_root, clear: None });
+		set_preview(doc, prev, current.as_deref());
 
 		let first = rows.first().and_then(|r| r.first().copied());
-		ui.set_state(root, PickerState {
-			handle,
-			rows,
-			on_pick: self.on_pick,
-			on_close: self.on_close,
-			done: false,
-		});
-		for (node, color) in picks {
-			ui.on(node, EventKind::Click, move |app: &mut A, ev: &mut Event| {
-				ev.stop();
-				finish(app, root, Outcome::Picked(color.clone()));
-			});
-		}
 		let input = field.input;
-		ui.on(input, EventKind::Input, move |app: &mut A, _| {
-			let ui = app.ui();
-			let text = field.value(ui);
+		doc.bind_event::<PickerHexInput, _>(input, EventKind::Input, move |doc, _| {
+			let text = field.value(doc);
 			let parsed = parse_hex(&text);
-			field.set_invalid(ui, parsed.is_none() && !text.trim().is_empty());
+			field.set_invalid(doc, parsed.is_none() && !text.trim().is_empty());
 			if let Some(c) = parsed {
-				set_preview(ui, prev, Some(&c));
+				set_preview(doc, prev, Some(&c));
 			}
 		});
-		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		doc.bind_event::<PickerHexEnter, _>(input, EventKind::KeyDown, move |doc, ev| {
 			if ev.key != Some(Key::Enter) {
 				return;
 			}
 			ev.prevent();
 			ev.stop();
-			let ui = app.ui();
-			match parse_hex(&field.value(ui)) {
-				Some(c) => finish(app, root, Outcome::Picked(Some(c))),
-				None => field.set_invalid(ui, true),
+			match parse_hex(&field.value(doc)) {
+				Some(c) => picker_finish(doc, root, ColorPickerAction::Pick(Some(c))),
+				None => field.set_invalid(doc, true),
 			}
 		});
-		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		doc.bind_event::<PickerKeys, _>(root, EventKind::KeyDown, move |doc, ev| {
 			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
@@ -835,97 +867,188 @@ impl<A: HasUi> ColorPicker<A> {
 			if key == Key::Escape {
 				ev.prevent();
 				ev.stop();
-				finish(app, root, Outcome::Cancelled);
+				picker_finish(doc, root, ColorPickerAction::Cancel);
 				return;
 			}
-			let ui = app.ui();
-			let Some(s) = ui.state::<PickerState<A>>(root) else {
-				return;
+			let next = {
+				let Some(s) = doc.component_state::<ColorPicker<()>>(root) else {
+					return;
+				};
+				let Some(at) = doc.focused().and_then(|f| locate(&s.rows, f)) else {
+					return;
+				};
+				arrow(&s.rows, at, key).map(|n| s.rows[n.0][n.1])
 			};
-			let Some(at) = ui.focused().and_then(|f| locate(&s.rows, f)) else {
-				return;
-			};
-			if let Some(next) = arrow(&s.rows, at, key) {
-				let to = s.rows[next.0][next.1];
+			if let Some(to) = next {
 				ev.prevent();
 				ev.stop();
-				ui.focus(to);
+				doc.focus(to);
 			}
 		});
-		ui.light_dismiss(root, invoker, move |app: &mut A| finish(app, root, Outcome::Cancelled));
-		// Focus moving elsewhere without a press (Tab out) closes it too;
-		// focus going back where it was or to the anchor is its own closing
-		// or the anchor's toggle.
-		ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
-			let ui = app.ui();
-			if !ui.contains(root) {
+		doc.bind_event::<PickerClick, _>(root, EventKind::Click, |_, ev| ev.stop());
+		doc.bind_event::<PickerDismiss, _>(root, EventKind::Dismiss, move |doc, ev| {
+			if ev.target == root {
+				ev.prevent();
+				picker_finish(doc, root, ColorPickerAction::Cancel);
+			}
+		});
+		doc.bind_event::<PickerFocusOut, _>(root, EventKind::FocusOut, move |doc, _| {
+			if !doc.contains(root) {
 				return;
 			}
-			let stays = ui.focused().is_some_and(|to| {
+			let stays = doc.focused().is_some_and(|to| {
 				Some(to) == restore
-					|| ui
+					|| doc
 						.inclusive_ancestors(to)
 						.any(|a| a == root || Some(a) == invoker)
 			});
 			if !stays {
-				finish(app, root, Outcome::Cancelled);
+				picker_finish(doc, root, ColorPickerAction::Cancel);
 			}
 		});
-		ui.on(root, EventKind::Click, |_: &mut A, ev: &mut Event| ev.stop());
-		ui.focus(focus.or(first).unwrap_or(root));
-		handle
+		doc.focus(focus.or(first).unwrap_or(root));
+		(root, PickerState { rows, done: false })
 	}
 
-	/// Opens the picker under `anchor` (above it without room), kept in the
-	/// viewport.
-	pub fn open_below(mut self, ui: &mut Ui<A>, anchor: NodeId) -> ColorPickerHandle {
-		self.invoker = Some(anchor);
-		let r = ui.rect(anchor);
-		let handle = self.open(ui, r.x, r.y + r.h + 4.0);
-		ui.rect(handle.root);
-		let stencil_ui::gfx::Size { w, h } = ui.box_size(handle.root);
-		let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-		let left = r.x.min(vw - w - 8.0).max(8.0);
-		let below = r.y + r.h + 4.0;
-		let top = if below + h > vh - 8.0 && r.y - 4.0 - h >= 8.0 {
-			r.y - 4.0 - h
-		} else {
-			below
-		};
-		put(ui, handle.root, left, top);
-		handle
+	fn patch(_doc: &mut Document, _root: NodeId, _state: &mut PickerState, _props: ColorPicker<()>) {
 	}
 }
 
-/// Moves `pop` to viewport (`left`, `top`): its own px, which an app's
-/// `zoom` on popovers multiplies, are those over the zoom.
-fn put<A: 'static>(ui: &mut Ui<A>, pop: NodeId, left: f32, top: f32) {
-	let z = ui.current_zoom(pop);
-	ui.style(pop).set(P::Left, left / z).set(P::Top, top / z);
+impl ColorPicker<()> {
+	/// Opens the picker under `<body>` at viewport (`x`, `y`), focused on
+	/// the current color's swatch (else the first). Window ownership, for an
+	/// explicit global open; use [`ColorPicker::open_below`] to hang it on a
+	/// control.
+	pub fn open(self, doc: &mut Document, x: f32, y: f32) -> ColorPickerHandle {
+		self.mount_at(
+			doc,
+			OverlayHome::window(doc),
+			stencil_ui::top_layer::Anchor::Point([x, y].into()),
+		)
+	}
+
+	/// Opens the picker below `anchor` under the slot that owns it, or `None`
+	/// when that slot is gone or detached (refused; never promoted to the
+	/// window). The picker mounts under the slot so its lifetime follows it and
+	/// escapes the slot's clipping in the regular top layer.
+	pub fn open_below(self, doc: &mut Document, anchor: NodeId) -> Option<ColorPickerHandle> {
+		let owner = doc.parent(anchor).map(PopoverOwner::Node)?;
+		self.open_below_owned(doc, owner, anchor)
+	}
+
+	/// Opens the picker below `anchor` under `owner` (a pane, panel or widget
+	/// slot), or `None` when that owner is gone or detached.
+	pub fn open_below_owned(
+		mut self,
+		doc: &mut Document,
+		owner: PopoverOwner,
+		anchor: NodeId,
+	) -> Option<ColorPickerHandle> {
+		self.invoker = Some(anchor);
+		let home = overlay_home(doc, owner)?;
+		Some(self.mount_at(doc, home, stencil_ui::top_layer::Anchor::Node(anchor)))
+	}
+
+	/// Mounts the picker under `home` and presents it in the regular top layer,
+	/// focused on the current color's swatch (else the first). The engine flips
+	/// it on overflow and clamps it into the viewport; the picker's own
+	/// geometry is its intrinsic box.
+	fn mount_at(
+		self,
+		doc: &mut Document,
+		home: OverlayHome,
+		anchor: stencil_ui::top_layer::Anchor,
+	) -> ColorPickerHandle {
+		let restore = doc.focused();
+		let on_pick = self.on_pick.clone();
+		let on_close = self.on_close.clone();
+		let invoker = self.invoker;
+		let props = ColorPicker::<()> {
+			value: self.value,
+			none: self.none,
+			recent: self.recent,
+			on_pick: None,
+			on_close: None,
+			invoker,
+			_marker: PhantomData,
+		};
+		let root = doc.mount_component::<ColorPicker<()>>(home.parent, props);
+		show_overlay(
+			doc,
+			root,
+			home.confine,
+			stencil_ui::top_layer::LayerTier::Popover,
+			stencil_ui::top_layer::InputTrap::None,
+		);
+		doc.set_layer_light_dismiss(root, invoker);
+		place_picker(doc, root, anchor);
+		doc.on_action::<ColorPickerAction>(root, move |doc, action| {
+			match action {
+				ColorPickerAction::Pick(color) => {
+					close_popover(doc, root, restore);
+					if let Some(f) = &on_pick {
+						f(doc, color);
+					}
+				},
+				ColorPickerAction::Cancel => {
+					close_popover(doc, root, restore);
+					if let Some(f) = &on_close {
+						f(doc);
+					}
+				},
+			}
+			true
+		});
+		ColorPickerHandle { root, restore }
+	}
+}
+
+/// Removes the popover `root` (a no-op once gone) and restores focus when it
+/// was inside.
+fn close_popover(doc: &mut Document, root: NodeId, restore: Option<NodeId>) {
+	ColorPickerHandle { root, restore }.close(doc);
+}
+
+/// Places picker `pop` relative to `anchor` (a viewport point for an explicit
+/// open, a node for an owned well): it opens below, flips above on overflow,
+/// and clamps its intrinsic box into the viewport. The picker's own geometry
+/// and the viewport clipping stay separate — the engine sizes and clips.
+fn place_picker(doc: &mut Document, pop: NodeId, anchor: stencil_ui::top_layer::Anchor) {
+	doc.set_layer_anchor_sizing(
+		pop,
+		Some(stencil_ui::top_layer::AnchorPlacement {
+			anchor,
+			prefer: stencil_ui::placement::Side::Below,
+			gap: 4.0,
+			margin: 8.0,
+		}),
+		stencil_ui::top_layer::AnchorSizing::Fixed(stencil_ui::placement::Overflow::Flip),
+	);
 }
 
 /// Appends a swatch button for `hex` to `parent` (`.on` when current).
-fn swatch<A: 'static>(ui: &mut Ui<A>, parent: NodeId, hex: &str, current: Option<&str>) -> NodeId {
-	let b = ui.create(Tag::Button);
-	ui.add_class(b, "cp-sw");
-	ui.style(b).var("--c", hex);
-	ui.set_attr(b, "aria-label", hex.to_owned());
-	ui.set_attr(b, "title", hex.to_owned());
+fn swatch(doc: &mut Document, parent: NodeId, hex: &str, current: Option<&str>) -> NodeId {
+	let b = doc.create(Tag::Button);
+	doc.add_class(b, "cp-sw");
+	doc.set_attr(b, "part", "swatch");
+	doc.style(b).var("--c", hex);
+	doc.set_attr(b, "aria-label", hex.to_owned());
+	doc.set_attr(b, "title", hex.to_owned());
 	let on = current == Some(hex);
-	ui.toggle_class(b, "on", on);
-	ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
-	ui.append(parent, b);
+	doc.toggle_class(b, "on", on);
+	doc.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
+	doc.append(parent, b);
 	b
 }
 
 /// Paints the hex row's preview chip.
-fn set_preview<A: 'static>(ui: &mut Ui<A>, prev: NodeId, color: Option<&str>) {
+fn set_preview(doc: &mut Document, prev: NodeId, color: Option<&str>) {
 	match color {
 		Some(c) => {
-			ui.style(prev).var("--c", c);
-			ui.remove_class(prev, "none");
+			doc.style(prev).var("--c", c);
+			doc.remove_class(prev, "none");
 		},
-		None => ui.add_class(prev, "none"),
+		None => doc.add_class(prev, "none"),
 	}
 }
 
@@ -953,63 +1076,59 @@ fn arrow(rows: &[Vec<NodeId>], at: (usize, usize), key: Key) -> Option<(usize, u
 	}
 }
 
-/// Pick-or-clear callback of a [`ColorWell`].
-type OnChange<A> = Rc<dyn Fn(&mut A, &Option<String>)>;
+/// What a retained [`ColorWell`] reports ([`Document::emit`]) after a pick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ColorWellAction {
+	/// The color changed.
+	Change(Option<String>),
+}
 
 /// A button showing a color (swatch + hex, or the none label) that
 /// opens a [`ColorPicker`] under itself; picks update it and the recent
 /// colors it keeps.
 #[derive(Props)]
-pub struct ColorWell<A: 'static> {
+pub struct ColorWell<A: 'static = ()> {
 	/// Sets the color.
 	#[prop(option)]
-	value:     Option<String>,
+	value:   Option<String>,
 	/// Allows no color, shown and offered as this label (`None`: a color is
 	/// required).
 	#[prop(into)]
-	none:      Option<String>,
+	none:    Option<String>,
 	/// Names the well (`"Text color"`).
 	#[prop(into)]
-	label:     Option<String>,
+	label:   Option<String>,
 	/// Sets the recent colors, shared by the app's wells if it passes the
 	/// same list.
-	recent:    Vec<String>,
-	/// Sets the callback run with the picked color.
+	recent:  Vec<String>,
 	#[prop(skip)]
-	on_change: Option<OnChange<A>>,
-}
-
-impl<A: 'static> ColorWell<A> {
-	/// Sets the callback run with the picked color.
-	#[must_use]
-	pub fn on_change(mut self, f: impl Fn(&mut A, &Option<String>) + 'static) -> Self {
-		self.on_change = Some(Rc::new(f));
-		self
-	}
+	_marker: PhantomData<fn() -> A>,
 }
 
 /// A [`ColorWell`]'s live state, on its `.cw` button.
-struct WellState<A: 'static> {
+pub struct WellState {
 	/// Its swatch.
-	chip:      NodeId,
+	chip:    NodeId,
 	/// Its text node.
-	text:      NodeId,
+	text:    NodeId,
 	/// The color.
-	value:     Option<String>,
+	value:   Option<String>,
 	/// The none label.
-	none:      Option<String>,
+	none:    Option<String>,
 	/// Recent colors.
-	recent:    Vec<String>,
+	recent:  Vec<String>,
 	/// The open picker.
-	open:      Option<ColorPickerHandle>,
+	open:    Option<ColorPickerHandle>,
 	/// A press on the well closed the picker: the click must not reopen it.
-	toggled:   bool,
-	/// Change callback.
-	on_change: Option<OnChange<A>>,
+	toggled: bool,
 }
 
+/// The private binding sites of a well's button.
+struct WellPress;
+struct WellClick;
+
 /// A mounted [`ColorWell`]: its `.cw` button, whose state it reads.
-pub struct ColorWellHandle<A: 'static> {
+pub struct ColorWellHandle<A: 'static = ()> {
 	/// The `.cw` button.
 	root:   NodeId,
 	/// The state's type.
@@ -1030,154 +1149,220 @@ impl<A: 'static> Handle for ColorWellHandle<A> {
 	}
 }
 
-impl<A: HasUi> ColorWellHandle<A> {
+impl<A: 'static> ColorWellHandle<A> {
 	/// The color.
-	pub fn value(self, ui: &Ui<A>) -> Option<String> {
-		ui.state::<WellState<A>>(self.root)
+	pub fn value(self, doc: &Document) -> Option<String> {
+		doc.component_state::<ColorWell<()>>(self.root)
 			.and_then(|s| s.value.clone())
 	}
 
 	/// Shows `value` (no callback runs).
-	pub fn set_value(self, ui: &mut Ui<A>, value: Option<String>) {
-		if let Some(s) = ui.state_mut::<WellState<A>>(self.root) {
-			s.value = value;
-		}
-		render_well(ui, self.root);
+	pub fn set_value(self, doc: &mut Document, value: Option<String>) {
+		let _ = doc.update_component::<ColorWell<()>, _>(self.root, |_, s| s.value = value);
+		render_well(doc, self.root);
 	}
 
 	/// The recent colors (newest first), to persist.
-	pub fn recent(self, ui: &Ui<A>) -> Vec<String> {
-		ui.state::<WellState<A>>(self.root)
+	pub fn recent(self, doc: &Document) -> Vec<String> {
+		doc.component_state::<ColorWell<()>>(self.root)
 			.map_or_default(|s| s.recent.clone())
 	}
 
 	/// Replaces the recent colors.
-	pub fn set_recent(self, ui: &mut Ui<A>, recent: Vec<String>) {
-		if let Some(s) = ui.state_mut::<WellState<A>>(self.root) {
-			s.recent = recent;
-		}
+	pub fn set_recent(self, doc: &mut Document, recent: Vec<String>) {
+		let _ = doc.update_component::<ColorWell<()>, _>(self.root, |_, s| s.recent = recent);
+	}
+}
+
+impl ColorWellHandle<()> {
+	/// Wraps an already-mounted [`ColorWell`] root (`.cw` button).
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root, marker: PhantomData }
 	}
 }
 
 /// Shows the color of the well `root`.
-fn render_well<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
-	let Some(s) = ui.state::<WellState<A>>(root) else {
+fn render_well(ui: &mut Document, root: NodeId) {
+	let Some((chip, text, value, none)) = ui
+		.component_state::<ColorWell<()>>(root)
+		.map(|s| (s.chip, s.text, s.value.clone(), s.none.clone()))
+	else {
 		return;
 	};
-	let (chip, text) = (s.chip, s.text);
-	let empty = s.value.is_none();
-	let label = s
-		.value
-		.as_deref()
-		.or(s.none.as_deref())
-		.unwrap_or("")
-		.to_owned();
+	paint_well(ui, root, chip, text, value.as_deref(), none.as_deref());
+}
+
+/// Paints a well's swatch and label from its values.
+fn paint_well(
+	ui: &mut Document,
+	root: NodeId,
+	chip: NodeId,
+	text: NodeId,
+	value: Option<&str>,
+	none: Option<&str>,
+) {
+	let empty = value.is_none();
+	let label = value.or(none).unwrap_or("");
 	if empty {
 		ui.add_class(chip, "none");
 	} else {
-		ui.style(chip).var("--c", &label);
+		ui.style(chip).var("--c", label);
 		ui.remove_class(chip, "none");
 	}
-	ui.set_text(text, &label);
+	ui.set_text(text, label);
 	ui.toggle_class(root, "empty", empty);
 }
 
-impl<A: HasUi> Component<A> for ColorWell<A> {
-	type Handle = ColorWellHandle<A>;
+/// Opens the picker under well `root`, keeping the well's recent colors.
+fn well_open(doc: &mut Document, root: NodeId) {
+	// Mount under the slot that owns the well (never the button itself), so
+	// the picker retires with it; refuse a gone or detached slot.
+	let Some(owner) = doc.parent(root).map(PopoverOwner::Node) else {
+		return;
+	};
+	let Some(home) = overlay_home(doc, owner) else {
+		return;
+	};
+	let Some((value, recent, none)) = doc
+		.component_state::<ColorWell<()>>(root)
+		.map(|s| (s.value.clone(), s.recent.clone(), s.none.clone()))
+	else {
+		return;
+	};
+	let mut props = ColorPicker::<()>::default().value(value).recent(recent);
+	if let Some(none) = none {
+		props = props.none(none);
+	}
+	props.invoker = Some(root);
+	let restore = doc.focused();
+	let pop = doc.mount_component::<ColorPicker<()>>(home.parent, props);
+	doc.set_state(pop, WellRoot(root));
+	doc.receive_action::<ColorPickerAction>(pop, well_picker_action);
+	show_overlay(
+		doc,
+		pop,
+		home.confine,
+		stencil_ui::top_layer::LayerTier::Popover,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	doc.set_layer_light_dismiss(pop, Some(root));
+	place_picker(doc, pop, stencil_ui::top_layer::Anchor::Node(root));
+	let _ = doc.update_component::<ColorWell<()>, _>(root, |_, s| {
+		s.open = Some(ColorPickerHandle { root: pop, restore });
+	});
+}
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> ColorWellHandle<A> {
-		let root = ui.create(Tag::Button);
-		ui.add_class(root, "cw");
-		ui.set_attr(root, "aria-haspopup", "dialog");
-		if let Some(l) = &self.label {
-			ui.set_attr(root, "aria-label", l.clone());
-			ui.set_attr(root, "title", l.clone());
-		}
-		let chip = ui.create(Tag::Span);
-		ui.add_class(chip, "cp-sw");
-		ui.set_attr(chip, "aria-hidden", "true");
-		ui.append(root, chip);
-		let t = ui.create(Tag::Span);
-		ui.add_class(t, "v");
-		let text = ui.append_text(t, "");
-		ui.append(root, t);
-		let chev = Glyphs::of(ui).chev;
-		super::decorative_icon(ui, chev, root);
-		ui.append(parent, root);
-		ui.set_state(root, WellState {
-			chip,
-			text,
-			value: self.value.as_deref().and_then(parse_hex),
-			none: self.none,
-			recent: self.recent,
-			open: None,
-			toggled: false,
-			on_change: self.on_change,
-		});
-		render_well(ui, root);
-		ui.on(root, EventKind::PointerDown, move |app: &mut A, _| {
-			let ui = app.ui();
-			let open = ui
-				.state_mut::<WellState<A>>(root)
-				.and_then(|s| s.open.take());
-			let open = open.filter(|p| p.is_open(ui));
-			if let Some(s) = ui.state_mut::<WellState<A>>(root) {
-				s.toggled = open.is_some();
-			}
-			if let Some(p) = open {
-				p.close(ui);
-			}
-		});
-		ui.on(root, EventKind::Click, move |app: &mut A, ev: &mut Event| {
-			ev.stop();
-			let ui = app.ui();
-			let Some(s) = ui.state_mut::<WellState<A>>(root) else {
-				return;
-			};
-			if std::mem::take(&mut s.toggled) {
-				return;
-			}
-			let mut picker = ColorPicker::default()
-				.value(s.value.clone())
-				.recent(s.recent.clone());
-			if let Some(n) = &s.none {
-				picker = picker.none(n.clone());
-			}
-			picker = picker.on_pick(move |app: &mut A, color: &Option<String>| {
-				let ui = app.ui();
-				let Some(s) = ui.state_mut::<WellState<A>>(root) else {
-					return;
-				};
-				s.open = None;
-				if let Some(c) = color {
+/// The [`ColorPickerAction`] a well's picker reports: take the color on the
+/// well recorded on the popover root ([`WellRoot`]).
+fn well_picker_action(doc: &mut Document, node: NodeId, action: &ColorPickerAction) -> bool {
+	let Some(root) = doc.state::<WellRoot>(node).map(|r| r.0) else {
+		return false;
+	};
+	let Some(Some(open)) = doc.update_component::<ColorWell<()>, _>(root, |_, s| {
+		s.open.take_if(|picker| picker.root == node)
+	}) else {
+		return false;
+	};
+	open.close(doc);
+	match action {
+		ColorPickerAction::Cancel => true,
+		ColorPickerAction::Pick(color) => {
+			let color = color.clone();
+			let _ = doc.update_component::<ColorWell<()>, _>(root, |_, s| {
+				if let Some(c) = &color {
 					push_recent(&mut s.recent, c, RECENT_MAX);
 				}
-				s.value.clone_from(color);
-				let on_change = s.on_change.clone();
-				render_well(ui, root);
-				if let Some(f) = on_change {
-					f(app, color);
-				}
+				s.value = color.clone();
 			});
-			picker = picker.on_close(move |app: &mut A| {
-				if let Some(s) = app.ui().state_mut::<WellState<A>>(root) {
-					s.open = None;
-				}
-			});
-			let handle = picker.open_below(ui, root);
-			if let Some(s) = ui.state_mut::<WellState<A>>(root) {
-				s.open = Some(handle);
+			render_well(doc, root);
+			doc.emit(root, ColorWellAction::Change(color));
+			true
+		},
+	}
+}
+
+impl RetainedComponent for ColorWell<()> {
+	type Action = ColorWellAction;
+	type Props<'a> = ColorWell<()>;
+	type State = WellState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("colorwell", &COLOR_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: ColorWell<()>) -> (NodeId, WellState) {
+		let root = doc.create(Tag::Button);
+		doc.add_class(root, "cw");
+		doc.set_attr(root, "part", "root");
+		doc.set_attr(root, "aria-haspopup", "dialog");
+		if let Some(l) = &props.label {
+			doc.set_attr(root, "aria-label", l.clone());
+			doc.set_attr(root, "title", l.clone());
+		}
+		let chip = doc.create(Tag::Span);
+		doc.add_class(chip, "cp-sw");
+		doc.set_attr(chip, "part", "swatch");
+		doc.set_attr(chip, "aria-hidden", "true");
+		doc.append(root, chip);
+		let t = doc.create(Tag::Span);
+		doc.add_class(t, "v");
+		let text = doc.append_text(t, "");
+		doc.append(root, t);
+		let chev = Glyphs::of(doc).chev;
+		super::decorative_icon(doc, chev, root);
+		doc.append(parent, root);
+		doc.bind_event::<WellPress, _>(root, EventKind::PointerDown, move |doc, _| {
+			if let Some(Some(open)) = doc.update_component::<ColorWell<()>, _>(root, |_, s| {
+				let open = s.open.take()?;
+				s.toggled = true;
+				Some(open)
+			}) {
+				open.close(doc);
 			}
 		});
-		ColorWellHandle { root, marker: PhantomData }
+		doc.bind_event::<WellClick, _>(root, EventKind::Click, move |doc, ev| {
+			ev.stop();
+			let toggled = doc
+				.update_component::<ColorWell<()>, _>(root, |_, s| std::mem::take(&mut s.toggled))
+				.unwrap_or(false);
+			if toggled {
+				return;
+			}
+			well_open(doc, root);
+		});
+		(root, WellState {
+			chip,
+			text,
+			value: props.value.as_deref().and_then(parse_hex),
+			none: props.none,
+			recent: props.recent,
+			open: None,
+			toggled: false,
+		})
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut WellState, props: ColorWell<()>) {
+		if let Some(l) = &props.label {
+			doc.set_attr(root, "aria-label", l.clone());
+			doc.set_attr(root, "title", l.clone());
+		} else {
+			doc.remove_attr(root, "aria-label");
+			doc.remove_attr(root, "title");
+		}
+		state.value = props.value.as_deref().and_then(parse_hex);
+		state.none = props.none;
+		state.recent = props.recent;
+		paint_well(doc, root, state.chip, state.text, state.value.as_deref(), state.none.as_deref());
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut WellState) {
+		paint_well(doc, root, state.chip, state.text, state.value.as_deref(), state.none.as_deref());
 	}
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Key, Tag, Ui};
+	use stencil_ui::{Document, InputEvent, Key, Modifiers, Tag};
 
-	use super::{arrow, parse_hex, push_recent};
+	use super::{ColorSpectrum, ColorSpectrumClasses, arrow, parse_hex, push_recent};
 
 	#[test]
 	fn hex_normalizes_short_and_long_forms() {
@@ -1201,8 +1386,8 @@ mod tests {
 
 	#[test]
 	fn arrows_keep_the_column_and_clamp_short_rows() {
-		let mut ui = Ui::<()>::new();
-		let mut n = || ui.create(Tag::Div);
+		let mut doc = Document::new();
+		let mut n = || doc.create(Tag::Div);
 		let rows = vec![vec![n()], vec![n(), n(), n()], vec![n(), n()]];
 		assert_eq!(arrow(&rows, (0, 0), Key::Down), Some((1, 0)));
 		assert_eq!(arrow(&rows, (1, 2), Key::Down), Some((2, 1)));
@@ -1210,5 +1395,39 @@ mod tests {
 		assert_eq!(arrow(&rows, (1, 0), Key::Left), Some((0, 0)));
 		assert_eq!(arrow(&rows, (2, 1), Key::Down), None);
 		assert_eq!(arrow(&rows, (0, 0), Key::Up), None);
+	}
+
+	#[test]
+	fn arrow_keys_move_the_spectrum_point() {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let root = doc.mount_component::<ColorSpectrum<()>>(
+			body,
+			ColorSpectrum::new(ColorSpectrumClasses::default()),
+		);
+		doc.update(0.0);
+		let field = doc
+			.children(root)
+			.iter()
+			.copied()
+			.find(|&n| doc.attr(n, "role").and_then(|v| v.text()).as_deref() == Some("slider"))
+			.expect("the spectrum has a slider");
+		doc.focus(field);
+		doc.handle_input(InputEvent::KeyDown {
+			key:      Key::Right,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		doc.update(0.0);
+		let point = doc
+			.component_state::<ColorSpectrum<()>>(root)
+			.and_then(|s| s.point);
+		assert!(
+			point.is_some_and(|p| (p.x - 216.0).abs() < 0.01),
+			"→ moves the hue six degrees and retains the lightness, got {point:?}"
+		);
 	}
 }

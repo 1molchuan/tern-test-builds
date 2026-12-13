@@ -9,14 +9,21 @@
    edit's summary and the note secondary, the primary and an error in
    their own colors); it flips with what lies under it both ways. */
 
-.bp {
-	display: none;
+@layer defaults;
+
+@scope (.bp) {
+	:scope {
+		display: none;
+	}
 }
 
-html.tn-phone {
-	/* what a scroller under the pill pads its foot by */
-	--bp-clear: 84px;
-	--bp-in: var(--ph-bar-inset);
+@scope (html.tn-phone) {
+	html:scope {
+	/* Inherit the clearance through each block's own scrolling content. */
+	:host {
+		--bp-clear: 84px;
+		--bp-in: var(--ph-bar-inset);
+	}
 
 	.bp {
 		position: absolute;
@@ -202,6 +209,7 @@ html.tn-phone {
 	.bp-cap.bp-bud {
 		transform-origin: 50% 100%;
 		animation: bpBud 0.4s spring(400ms, 0.15) both;
+	}
 	}
 }
 

@@ -28,7 +28,7 @@ impl GlyphSource for Blocks {
 /// A gradient backdrop under a shadowed rounded card, a blurred glass layer,
 /// a path and text.
 fn scene() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 160.0, 120.0),
 		Radii::ZERO,

@@ -200,6 +200,7 @@ pub fn snapshot(seq: u64) -> Snapshot {
 				disk_write: r.disk.1,
 				threads:    Some(r.threads),
 				started:    NOW - r.age,
+				born:       0,
 			}
 		})
 		.collect();

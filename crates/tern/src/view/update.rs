@@ -22,19 +22,23 @@
 //! ([`section`]) shows this build, where the update stands, the Check or
 //! Restart button and "Update automatically".
 
-use std::{fmt, str::FromStr};
+use std::{convert::Infallible, fmt, str::FromStr};
 
 use serde_json::{Value, json};
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
-	ToastLevel,
-	prefs::{actions, section as prefs_section, switch},
+	Meter, ToastLevel,
+	prefs::{Prefs, PrefsModel, actions, section as prefs_section, switch},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, TimerId, sheet, ui};
 use stencil_window::grammar::{Arg, Grammar};
 
-use super::{Tern, inbox};
+use super::{
+	Tern, inbox,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+};
 use crate::update::{self, Relaunch, Release, Status, Updater};
 
 /// The window's side of the updater.
@@ -58,16 +62,6 @@ pub struct View {
 	relaunch:  Option<Relaunch>,
 	/// Automatic checks as the updater was last told.
 	auto:      bool,
-	/// The chrome's Restart to update pills (tab bar, the vertical tab
-	/// column).
-	pills:     Vec<NodeId>,
-	/// Ends the pills' arrival ([`arrive`]).
-	arrival:   Option<TimerId>,
-	/// What the pills and the menu bar last showed: whether the window
-	/// updates, and the pending release.
-	shown:     (bool, Option<String>),
-	/// The Updates section of the open preferences page.
-	rows:      Option<Rows>,
 }
 
 /// How long a chrome pill's arrival runs (ms): its color field settles
@@ -77,41 +71,85 @@ pub struct View {
 /// end.
 const ARRIVE_MS: f64 = 1600.0;
 
-/// The Updates section's live nodes.
-#[derive(Clone, Debug)]
-struct Rows {
-	/// The status line.
-	line:   NodeId,
-	/// Check for Updates / Restart to Update.
-	button: NodeId,
-	/// What they last showed: the line's text and whether a restart was
-	/// pending.
-	shown:  Option<(String, bool)>,
+const UPDATE: Sheet =
+	sheet!("update.css", "../../styles/update.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	app.subscribe(owner, &[Capability::Update], poll);
+	reactive::install::<View>(&mut app.ui, owner, ());
+	mount_pills::<RestartPill>(app);
 }
 
-/// Mounts the hidden Restart to update pills.
-///
-/// One in the tab bar, before the inbox bell, and one at the foot of the
-/// vertical tab column (rail and studio with vertical tabs shrink their tab
-/// bar to the column's head row); `update.css` shows the one the layout
-/// has.
-pub fn mount(app: &mut Tern) {
-	let slots = [inbox::badge_button(app), None];
+/// Update chrome and preferences inputs provided on the document root.
+#[derive(Clone, PartialEq)]
+pub(super) struct UpdateState {
+	pub show:     bool,
+	pub restart:  bool,
+	pub title:    String,
+	pub busy:     bool,
+	pub label:    String,
+	pub tone:     &'static str,
+	pub icon:     Icon,
+	pub words:    String,
+	pub progress: Option<f64>,
+}
+
+/// Snapshot of the update UI inputs for retained components.
+pub(super) fn snapshot(app: &Tern) -> UpdateState {
+	let ready = pending(app);
+	let show = ready.is_some() && !super::account::is_shown(app);
+	let restart = ready.is_some();
+	let title = ready.map_or_default(|release| {
+		stencil_i18n::tr!(
+			"core.update_view.tern_l_is_ready_restart_to_update",
+			l = stencil_i18n::Arg::display(&release.label())
+		)
+	});
+	let (busy, label) = if restart {
+		(false, stencil_i18n::tr!("core.update_view.restart_to_update").into_owned())
+	} else {
+		match app.desktop.update.status {
+			Some(Status::Downloading { .. }) => {
+				(true, stencil_i18n::tr!("core.update_view.downloading").into_owned())
+			},
+			Some(Status::Preparing { .. }) => {
+				(true, stencil_i18n::tr!("core.update_view.preparing").into_owned())
+			},
+			Some(Status::Checking) => {
+				(true, stencil_i18n::tr!("core.update_view.checking").into_owned())
+			},
+			_ => (false, stencil_i18n::tr!("core.update_view.check_for_updates").into_owned()),
+		}
+	};
+	let (tone, icon, words) = describe(app);
+	let progress = match &app.desktop.update.status {
+		Some(
+			Status::Downloading { received: done, total, .. } | Status::Preparing { done, total, .. },
+		) if *total > 0 => {
+			#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
+			let fraction = *done as f64 / *total as f64;
+			Some(fraction)
+		},
+		_ => None,
+	};
+	UpdateState { show, restart, title, busy, label, tone, icon, words, progress }
+}
+
+/// Update and cloud each have a button before the inbox bell and another
+/// at the foot of the vertical tab column. Each owns its lifetime and timer.
+pub(super) fn mount_pills<V>(app: &mut Tern)
+where
+	V: for<'a> RetainedComponent<Props<'a> = ()>,
+{
 	let sidebar = app.regions.sidebar;
-	for before in slots {
+	for before in [inbox::badge_button(app), None] {
 		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);
 		let ui = &mut app.ui;
-		let pill = ui!(ui, parent =>
-			<button class="tn-up" aria-label={stencil_i18n::tr!("core.update_view.restart_to_update")} on:click={|app: &mut Tern, _| restart(app)}>
-				<span class="tn-up-fx" aria-hidden="true"/>
-				<i:download/><span class="lbl">{stencil_i18n::tr!("core.update_view.restart_to_update")}</span>
-			</button>
-		)
-		.root;
-		if before.is_some() {
-			ui.insert_before(parent, pill, before);
-		}
-		app.desktop.update.pills.push(pill);
+		let pill = ui.create(Tag::Button);
+		ui.insert_before(parent, pill, before);
+		ui.set_attr(pill, "hidden", true);
+		ui.mount_component::<V>(pill, ());
 	}
 }
 
@@ -129,7 +167,8 @@ pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 		Ok(updater) => {
 			app.desktop.update.updater = Some(updater);
 			app.desktop.update.auto = auto;
-			sync(app);
+			app.bar.set_bar(super::window::menu_bar(app));
+			app.render();
 		},
 		Err(e) => tracing::warn!(error = %e, "cannot start updater"),
 	}
@@ -145,6 +184,7 @@ pub fn poll(app: &mut Tern) {
 /// Takes `status` in: announces a release the first time it is pending,
 /// answers a check the user asked for once it settles, and shows it.
 fn apply(app: &mut Tern, status: Status) {
+	let menu = (applies(app), pending(app).is_some());
 	let settled =
 		!matches!(status, Status::Checking | Status::Downloading { .. } | Status::Preparing { .. });
 	if settled {
@@ -167,7 +207,10 @@ fn apply(app: &mut Tern, status: Status) {
 	} else if settled && std::mem::take(&mut app.desktop.update.asked) {
 		answer(app);
 	}
-	sync(app);
+	if menu != (applies(app), pending(app).is_some()) {
+		app.bar.set_bar(super::window::menu_bar(app));
+	}
+	app.render();
 }
 
 /// The "Update ready" toast, with Restart.
@@ -190,7 +233,7 @@ fn announce(app: &mut Tern, release: &Release) {
 		},
 		&stencil_i18n::tr!("core.update_view.restart"),
 		"",
-		restart,
+		|doc| crate::view::defer(doc, restart),
 	);
 }
 
@@ -346,66 +389,79 @@ pub fn pending(app: &Tern) -> Option<&Release> {
 	}
 }
 
-/// Brings the chrome in step: the pills and the menu bar with the pending
-/// release, the updater with the Update automatically setting, and the
-/// open Updates section with the status.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("update_sync").entered();
-	let auto = app.session.settings.auto_update;
-	if app.desktop.update.auto != auto
-		&& let Some(updater) = &app.desktop.update.updater
-	{
-		updater.set_auto(auto);
-		app.desktop.update.auto = auto;
-	}
-	let html = app.ui.root();
-	let show = pending(app).is_some() && !super::account::is_shown(app);
-	if show != app.ui.has_class(html, "tn-update") {
-		app.ui.toggle_class(html, "tn-update", show);
-		let pills = app.desktop.update.pills.clone();
-		arrive(&mut app.ui, &pills, show, &mut app.desktop.update.arrival);
-	}
-	let shown = (applies(app), pending(app).map(Release::label));
-	if app.desktop.update.shown != shown {
-		let title = shown.1.as_ref().map_or_default(|l| {
-			stencil_i18n::tr!(
-				"core.update_view.tern_l_is_ready_restart_to_update",
-				l = stencil_i18n::Arg::display(&l)
-			)
-		});
-		for &pill in &app.desktop.update.pills {
-			app.ui.set_attr(pill, "title", title.clone());
+impl Reaction for View {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Effects;
+
+	fn react(app: &mut Tern, _: NodeId, (): &(), _: Change) {
+		let auto = app.session.settings.auto_update;
+		if app.desktop.update.auto != auto
+			&& let Some(updater) = &app.desktop.update.updater
+		{
+			updater.set_auto(auto);
+			app.desktop.update.auto = auto;
 		}
-		app.desktop.update.shown = shown;
-		app.bar.set_bar(super::window::menu_bar(app));
+		let show = pending(app).is_some() && !super::account::is_shown(app);
+		app.ui.toggle_class(app.ui.root(), "tn-update", show);
 	}
-	sync_rows(app);
 }
 
-/// Plays the chrome `pills`' arrival as they show (`shows`).
-///
-/// `.arrive` stays for [`ARRIVE_MS`] (the field's run and the label's
-/// reveal), then goes so the label is plain text again and the field
-/// rests. Hiding them drops it at once. `timer` is the owner's slot for
-/// the end, so a pill shown again soon after gets its whole arrival.
-pub fn arrive(ui: &mut Ui<Tern>, pills: &[NodeId], shows: bool, timer: &mut Option<TimerId>) {
-	if let Some(end) = timer.take() {
-		ui.cancel_timer(end);
+struct RestartPill;
+
+impl RetainedComponent for RestartPill {
+	type Action = Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-update", &UPDATE));
+
+	fn mount(_doc: &mut Document, pill: NodeId, (): ()) -> (NodeId, ()) {
+		(pill, ())
 	}
-	for &pill in pills {
-		ui.toggle_class(pill, "arrive", shows);
+
+	fn patch(_doc: &mut Document, _pill: NodeId, _state: &mut (), (): ()) {}
+
+	fn render(doc: &mut Document, pill: NodeId, _state: &mut ()) {
+		let Some(state) = doc.use_context::<UpdateState>(pill).cloned() else {
+			return;
+		};
+		arrive(doc, pill, state.show);
+		if !state.show && !doc.children(pill).is_empty() {
+			return;
+		}
+		ui!(patch doc, pill =>
+			<button class="tn-up" title={state.title} aria-label={stencil_i18n::tr!("core.update_view.restart_to_update")}
+				on:click={|doc, _| crate::view::defer(doc, restart)}>
+				<span class="tn-up-fx" aria-hidden="true"/>
+				<i:download/><span class="lbl">{stencil_i18n::tr!("core.update_view.restart_to_update")}</span>
+			</button>
+		);
 	}
-	if !shows {
+}
+
+/// The timer belongs to the pill, including when a layout hides it during
+/// the arrival. A quick hide and re-show gets a fresh animation.
+pub(super) fn arrive(ui: &mut Document, pill: NodeId, show: bool) {
+	struct Arrival(TimerId);
+
+	if show == ui.attr(pill, "hidden").is_none() {
 		return;
 	}
-	let pills = pills.to_vec();
-	*timer = Some(ui.after(ARRIVE_MS, move |app: &mut Tern| {
-		for &pill in &pills {
-			if app.ui.contains(pill) {
-				app.ui.remove_class(pill, "arrive");
-			}
-		}
-	}));
+	if let Some(end) = ui.take_state::<Arrival>(pill) {
+		ui.cancel_timer_for(pill, end.0);
+	}
+	ui.toggle_class(pill, "arrive", show);
+	if show {
+		ui.remove_attr(pill, "hidden");
+		let end = ui.after_for(pill, ARRIVE_MS, move |doc| {
+			doc.remove_class(pill, "arrive");
+			doc.take_state::<Arrival>(pill);
+		});
+		ui.set_state(pill, Arrival(end));
+	} else {
+		ui.set_attr(pill, "hidden", true);
+	}
 }
 
 /// Where the update stands, for the status line (and the Version widget's
@@ -486,12 +542,16 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 
 /// Preferences › General › Updates: the status line, this build with the
 /// Check or Restart button, and Update automatically.
-pub fn section(app: &mut Tern) {
-	let sec = prefs_section(app, &stencil_i18n::tr!("core.update_view.updates"));
-	let ui = &mut app.ui;
-	let line = ui!(ui, sec => <div class="pf-status tn-up-line"/>).root;
+pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
+	doc: &mut Document,
+	prefs: Prefs,
+	model: &mut M,
+) {
+	let sec = prefs_section(doc, prefs, &stencil_i18n::tr!("core.update_view.updates"));
+	status_line(doc, sec, None);
 	let ctl = actions(
-		app,
+		doc,
+		prefs,
 		sec,
 		&stencil_i18n::tr!(
 			"core.update_view.tern_value1",
@@ -499,11 +559,11 @@ pub fn section(app: &mut Tern) {
 		),
 		&stencil_i18n::tr!("core.update_view.new_builds_come_from_build_stencil_so_restart_to"),
 	);
-	let ui = &mut app.ui;
-	let button =
-		ui!(ui, ctl => <button class="btn sm" on:click={|app: &mut Tern, _| press(app)}/>).root;
+	doc.mount_component::<UpdateControl>(ctl, ());
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("core.update_view.update_automatically"),
 		"Check every hour, download new builds in the background and install them when you quit. \
@@ -512,8 +572,6 @@ pub fn section(app: &mut Tern) {
 		|s| s.auto_update,
 		|s, v| s.auto_update = v,
 	);
-	app.desktop.update.rows = Some(Rows { line, button, shown: None });
-	sync_rows(app);
 }
 
 /// The Updates section's button: Restart to Update while a build is
@@ -523,77 +581,92 @@ fn press(app: &mut Tern) {
 		restart(app);
 	} else {
 		check(app);
-		sync(app);
 	}
 }
 
-/// Shows where the update stands in the open Updates section.
-fn sync_rows(app: &mut Tern) {
-	let Some((line, button)) = app.desktop.update.rows.as_ref().map(|r| (r.line, r.button)) else {
-		return;
-	};
-	if !app.ui.contains(line) || !app.ui.contains(button) {
-		app.desktop.update.rows = None;
-		return;
+/// Updates and the managed tools share the same preference status line.
+pub(super) fn status_line(
+	doc: &mut Document,
+	section: NodeId,
+	tool: Option<&'static crate::managed::Tool>,
+) {
+	let line = doc.create(Tag::Div);
+	doc.append(section, line);
+	doc.mount_component::<StatusLine>(line, tool);
+}
+
+struct StatusLine;
+
+impl RetainedComponent for StatusLine {
+	type Action = Infallible;
+	type Props<'a> = Option<&'static crate::managed::Tool>;
+	type State = Option<&'static crate::managed::Tool>;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-update", &UPDATE));
+
+	fn mount(_doc: &mut Document, line: NodeId, tool: Self::Props<'_>) -> (NodeId, Self::State) {
+		(line, tool)
 	}
-	let (tone, icon, words) = describe(app);
-	let restart = pending(app).is_some();
-	let key = (words.clone(), restart);
-	if app
-		.desktop
-		.update
-		.rows
-		.as_ref()
-		.and_then(|r| r.shown.as_ref())
-		== Some(&key)
-	{
-		return;
+
+	fn patch(_doc: &mut Document, _line: NodeId, state: &mut Self::State, tool: Self::Props<'_>) {
+		*state = tool;
 	}
-	let ui = &mut app.ui;
-	ui.clear_children(line);
-	ui.toggle_class(line, "ok", tone == "ok");
-	ui.toggle_class(line, "warn", tone == "warn");
-	Component::<Tern>::mount(icon, ui, line);
-	ui!(ui, line => <span class="tn-up-say">{words}</span>);
-	// A download or its preparation shows its progress as a meter; while the
-	// updater works, the button itself is the busy indicator.
-	// The busy label names the operation under way.
-	let (progress, busy) = match &app.desktop.update.status {
-		Some(Status::Downloading { received: done, total, .. }) => {
-			#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
-			let fraction = (*total > 0).then_some(*done as f64 / *total as f64);
-			(fraction, Some(stencil_i18n::tr!("core.update_view.downloading")))
-		},
-		Some(Status::Preparing { done, total, .. }) => {
-			#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
-			let fraction = (*total > 0).then_some(*done as f64 / *total as f64);
-			(fraction, Some(stencil_i18n::tr!("core.update_view.preparing")))
-		},
-		Some(Status::Checking) => (None, Some(stencil_i18n::tr!("core.update_view.checking"))),
-		_ => (None, None),
-	};
-	if let Some(fraction) = progress {
-		let _ = Component::<Tern>::mount(
-			stencil_kit::Meter::new(&stencil_i18n::tr!("core.update_view.download"), fraction),
-			ui,
-			line,
+
+	fn render(doc: &mut Document, line: NodeId, tool: &mut Self::State) {
+		let (tone, icon, words, progress) = match *tool {
+			Some(tool) => {
+				let Some(state) = doc.use_context::<super::managed::ManagedState>(line) else {
+					return;
+				};
+				let Some(entry) = state.for_tool(tool) else {
+					return;
+				};
+				(entry.tone, entry.icon, entry.words.clone(), None)
+			},
+			None => {
+				let Some(state) = doc.use_context::<UpdateState>(line) else {
+					return;
+				};
+				(state.tone, state.icon, state.words.clone(), state.progress)
+			},
+		};
+		ui!(patch doc, line =>
+			<div class="pf-status tn-up-line" class:ok={tone == "ok"} class:warn={tone == "warn"}>
+				<Icon props={icon}/><span class="tn-up-say">{words}</span>
+				if let Some(value) = progress {
+					<Meter props={Meter::new(&stencil_i18n::tr!("core.update_view.download"), value)}/>
+				}
+			</div>
 		);
 	}
-	let is_busy = busy.is_some() && !restart;
-	let (icon, label) = if restart {
-		(Icon::Download, stencil_i18n::tr!("core.update_view.restart_to_update"))
-	} else if let Some(label) = busy {
-		(Icon::Fetch, label)
-	} else {
-		(Icon::Fetch, stencil_i18n::tr!("core.update_view.check_for_updates"))
-	};
-	ui.clear_children(button);
-	ui.toggle_class(button, "busy", is_busy);
-	ui.toggle_class(button, "tint", restart);
-	ui.set_attr(button, "disabled", is_busy);
-	Component::<Tern>::mount(icon, ui, button);
-	ui.append_text(button, &label);
-	app.desktop.update.rows = Some(Rows { line, button, shown: Some(key) });
+}
+
+struct UpdateControl;
+
+impl RetainedComponent for UpdateControl {
+	type Action = Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-update", &UPDATE));
+
+	fn mount(_doc: &mut Document, ctl: NodeId, (): ()) -> (NodeId, ()) {
+		(ctl, ())
+	}
+
+	fn patch(_doc: &mut Document, _ctl: NodeId, _state: &mut (), (): ()) {}
+
+	fn render(doc: &mut Document, ctl: NodeId, _state: &mut ()) {
+		let Some(state) = doc.use_context::<UpdateState>(ctl).cloned() else {
+			return;
+		};
+		ui!(retain doc, ctl =>
+			<button class="btn sm" class:busy={state.busy} class:tint={state.restart} disabled={state.busy}
+				on:click={|doc, _| crate::view::defer(doc, press)}>
+				<Icon props={if state.restart { Icon::Download } else { Icon::Fetch }}/>{state.label}
+			</button>
+		);
+	}
 }
 
 /// The update for `state`.
@@ -718,7 +791,6 @@ impl Script {
 			Self::Unsupported(message) => Status::Unsupported(message.clone()),
 		};
 		apply(app, status);
-		app.render();
 		Ok(Settle::After(450.0))
 	}
 }

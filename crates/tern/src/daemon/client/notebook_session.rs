@@ -252,7 +252,7 @@ impl NotebookSession {
 	/// Wakes the window (an answer the driver made up waits).
 	pub(super) fn wake(&self) {
 		let link = self.link.lock();
-		link.1.mark(Source::Notebooks);
+		link.1.notify(Capability::Notebooks);
 		link.1.wake();
 	}
 

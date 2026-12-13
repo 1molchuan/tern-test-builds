@@ -1300,27 +1300,42 @@ pub fn keys(hint: &Hint) -> Vec<Cow<'static, str>> {
 	}
 }
 
-/// Dresses palette row `root` for listed hit `n`: the author's avatar in
-/// place of the icon tile, a trailing text hint.
-pub fn decorate(app: &mut Tern, root: NodeId, n: usize) {
-	let Some(item) = app.palette.git.borrow().hits.get(n).map(|h| h.item.clone()) else {
-		return;
+/// What a listed hit's palette row draws beyond its option ([`dress`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dress {
+	/// The author whose avatar takes the icon tile's place: name, email.
+	pub avatar: Option<(String, String)>,
+	/// A trailing text hint.
+	pub hint:   Option<String>,
+}
+
+/// Listed hit `n`'s palette row [`Dress`], read as the palette lists it.
+pub fn dress(app: &Tern, n: usize) -> Dress {
+	let git = app.palette.git.borrow();
+	let Some(item) = git.hits.get(n).map(|h| &h.item) else {
+		return Dress::default();
 	};
-	let Some(tile) = app.ui.children(root).first().copied() else {
-		return;
-	};
-	match &item.lead {
-		Lead::Icon(_) => {},
-		Lead::Avatar { name, email } => {
-			app.ui.clear_children(tile);
-			app.ui.add_class(tile, "tn-pl-avatar");
-			super::avatar::mount(app, tile, name, email, "sm");
+	Dress {
+		avatar: match &item.lead {
+			Lead::Icon(_) => None,
+			Lead::Avatar { name, email } => Some((name.clone(), email.clone())),
+		},
+		hint:   match &item.hint {
+			Hint::Text(text) => Some(text.clone()),
+			_ => None,
 		},
 	}
-	if let Hint::Text(text) = &item.hint {
-		let ui = &mut app.ui;
-		ui!(ui, root => <span class="ck-hint">{text.as_str()}</span>);
-	}
+}
+
+/// Puts `name`'s avatar in place of palette row icon tile `tile`.
+pub fn avatar(app: &mut Tern, tile: NodeId, name: &str, email: &str) {
+	app.git.avatars.request(&app.session.repos, email);
+	let images = app.git.avatars.images();
+	ui!(patch &mut app.ui, tile =>
+		<span class="tn-pl-avatar">
+			<super::avatar::AuthorAvatar name={name} email={email} class="sm" images={images}/>
+		</span>
+	);
 }
 
 // ---------------------------------------------------------------- actions

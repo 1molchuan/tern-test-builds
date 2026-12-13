@@ -52,29 +52,48 @@
 use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem,
-	banners::{self, Banner, BannerHost, BannerTimes, Stack},
+	banners::{self, Banner, BannerAction, BannerTimes, Stack},
 	motion::{Frame, OUT, fling::VelocityTracker, frames, timing},
 };
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, NodeId, PointerButton, Ui,
+	Document, EventKind, NodeId, PointerButton, Sheet, Tag,
 	anim::Fill,
 	css::{Property as P, TimingFunction, TransformFn},
-	ui,
+	sheet, ui,
 };
 
 use super::{
 	Tern,
 	deck::{self, Card, Deck},
-	inbox::{self, Row},
-	phone,
+	inbox, phone,
+	reactive::{self, Change, Phase, Reaction},
 	touch::{self, Haptic},
 };
 use crate::{
-	inbox::{Entry, completes},
+	inbox::{Entry, completes, line},
 	session::{Alert, Session},
 };
+
+pub(in crate::view) const SHEET: Sheet =
+	sheet!("banners.css", "../../styles/banners.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Banners>(&mut app.ui, app.banners.root, ());
+}
+
+impl Reaction for Banners {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((banners::BANNERS_HOST, &SHEET));
+	const SKINS: &'static [Sheet] = &[super::needs::SHEET, super::attention::ATTENTION];
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		present(app);
+	}
+}
 
 /// Most cards up at once; another sends the oldest into the bell early.
 const MAX: usize = 3;
@@ -99,11 +118,15 @@ const GAP: f32 = 10.0;
 /// The mounted stack and its cards.
 #[derive(Debug, Default)]
 pub struct Banners {
-	/// `#banners` and its cards, the newest (top) first.
-	stack: Stack<Note>,
+	/// `#banners`, holding [`Stack<Note>`] in document state.
+	root: NodeId,
 	/// Inbox entries numbered below it were offered already.
-	next:  u64,
+	next: u64,
 }
+
+/// Whether the window is in front (read by [`banners::BannerPolicy::stay`]).
+#[derive(Clone, Copy)]
+struct BannerFocused(bool);
 
 /// What a card announces and shows.
 #[derive(Debug)]
@@ -116,16 +139,6 @@ pub struct Note {
 	alert:  Alert,
 	/// On its way to the bell: the badge counts its entries once it is gone.
 	flying: bool,
-	/// The app icon and its badge.
-	icon:   NodeId,
-	/// The pane's label.
-	title:  NodeId,
-	/// The pane's session, when it is another one.
-	sub:    NodeId,
-	/// What happened.
-	body:   NodeId,
-	/// What it shows.
-	shown:  Option<Shown>,
 	/// A finger on it (the phone).
 	finger: Option<Finger>,
 	/// That finger swiped it up or down: its lift is no tap.
@@ -137,8 +150,8 @@ pub struct Note {
 struct Finger {
 	/// Where it went down.
 	at:       Vec2,
-	/// Past the slop: whether it went up or down, the card following it,
-	/// rather than sideways, the kit's drag ([`banners::sideways`]).
+	/// Once the gesture arena gave the card the finger: whether it went up
+	/// or down, the card following it, rather than sideways, the kit's drag.
 	vertical: Option<bool>,
 	/// Its long press opened the card's menu; sliding on closes it.
 	menu:     bool,
@@ -146,50 +159,77 @@ struct Finger {
 	velocity: VelocityTracker,
 }
 
-/// What a card shows: its newest entry still listed, the pane's session
-/// when it is another one and the pane's app icon.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-	/// The entry.
-	row:     Row,
-	/// The pane's session's name when it is not the current one, else empty.
-	session: String,
-	/// The pane's program alone (the card is about the pane, not its state).
-	face:    Option<Card>,
-}
-
-impl Shown {
-	/// What card `b` should show; `None` once none of its entries is listed.
-	fn of(s: &Session, b: &Note) -> Option<Self> {
-		let e = b
-			.seqs
-			.iter()
-			.rev()
-			.find_map(|&seq| s.inbox.entries().iter().find(|e| e.seq == seq))?;
-		let row = Row::of(s, e)?;
-		let session = s
-			.pane_tab(row.pane)
-			.map(|t| t.space)
-			.filter(|&id| id != s.space)
-			.and_then(|id| s.space_of(id))
-			.map_or_default(|sp| sp.name.clone());
-		let face = s
-			.pane(row.pane)
-			.map(|p| Card { mark: None, ..Card::of(s, p) });
-		Some(Self { row, session, face })
-	}
+/// Commands originating on the stack, including its phone gestures.
+#[derive(Clone, Copy)]
+enum Action {
+	Land,
+	Press(NodeId, PointerButton, f64, f32, f32),
+	Move(NodeId, f64, f32, f32, bool),
+	Release(NodeId, PointerButton, f64, f32, f32),
+	Cancel(NodeId),
+	Open(u64),
+	Mute(u64),
 }
 
 /// Mounts the empty stack into `<body>`.
 pub fn mount(app: &mut Tern) {
+	let front = app.session.window_focused;
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let root = ui!(ui, body =>
+	let root = ui!(retain ui, body =>
 		<div id="banners" class="tn-bn-stack" role="region" aria-label={tr!("phone.banners.notifications")} aria-live="polite"/>
-	)
-	.root;
-	app.banners.stack = Stack::new(root, TIMES);
+	);
+	let stay = std::rc::Rc::new(move |doc: &Document, slot: NodeId| {
+		let focused = doc.state::<BannerFocused>(root).is_some_and(|f| f.0);
+		if !focused {
+			return None;
+		}
+		banners::stack::<Note>(doc, root)
+			.and_then(|s| s.get(slot))
+			.map(|b| stay(b.data.alert))
+	});
+	banners::init::<Note>(ui, root, TIMES, Some(stay));
+	ui.set_state(root, BannerFocused(front));
+	ui.on_action::<BannerAction>(root, move |doc, act| {
+		match *act {
+			BannerAction::Expire(slot) => crate::view::defer(doc, move |app| fly(app, slot)),
+			BannerAction::Activate(slot) => crate::view::defer(doc, move |app| activate(app, slot)),
+			BannerAction::Dismissed(slot) => {
+				crate::view::defer(doc, move |app| dismissed(app, slot));
+			},
+		}
+		true
+	});
+	ui.on_action(root, |doc, action: &Action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| match action {
+			Action::Land => inbox::land(app),
+			Action::Press(slot, button, time, x, y) => phone_press(app, slot, button, time, x, y),
+			Action::Move(slot, time, x, y, won) => phone_move(app, slot, time, x, y, won),
+			Action::Release(slot, button, time, x, y) => phone_release(app, slot, button, time, x, y),
+			Action::Cancel(slot) => phone_cancel(app, slot),
+			Action::Open(pane) => {
+				app.session.focus(pane);
+				app.render();
+			},
+			Action::Mute(pane) => {
+				if let Some(tab) = app.session.pane_tab(pane).map(|t| t.id) {
+					app.session.mute_tab(tab, true);
+					app.render();
+				}
+			},
+		});
+		true
+	});
+	app.banners.root = root;
 	app.banners.next = app.session.inbox.next();
+}
+
+/// Syncs [`BannerFocused`] on the stack root when window focus changes.
+fn sync_focus(app: &mut Tern) {
+	if let Some(front) = app.ui.state_mut::<BannerFocused>(app.banners.root) {
+		front.0 = app.session.window_focused;
+	}
 }
 
 /// Brings the cards up to date with the inbox.
@@ -197,52 +237,70 @@ pub fn mount(app: &mut Tern) {
 /// Announces its new entries a banner is for ([`announces`]; none while the
 /// Notification Center lists them), fades the cards whose entries went,
 /// sends the oldest past [`MAX`] into the bell. Runs before
-/// [`inbox::sync`], which leaves what the cards hold out of its count
+/// the inbox reaction, which leaves what the cards hold out of its count
 /// ([`held`]).
-pub fn sync(app: &mut Tern) {
+fn present(app: &mut Tern) {
+	sync_focus(app);
 	let next = app.session.inbox.next();
-	if app.banners.stack.cards().is_empty() && app.banners.next == next {
+	let empty =
+		banners::stack::<Note>(&app.ui, app.banners.root).is_none_or(|s| s.cards().is_empty());
+	if empty && app.banners.next == next {
 		return;
 	}
 	let _span = tracing::trace_span!("banners_sync").entered();
 	let from = std::mem::replace(&mut app.banners.next, next);
 	// Before the cards whose entries went fade: a repeat replaces its
 	// pane's entry, and the card showing it takes the new one.
-	if !inbox::is_open(app) {
+	if from < next && !inbox::is_open(app) && !super::attention::is_open(app) {
 		let phone = phone::on(app);
-		let news: Vec<Entry> = app
+		// Newest first in the log; push oldest first, without copying
+		// entries or their details. Announcing never mutates the log.
+		let news = app
+			.session
+			.inbox
+			.entries()
+			.partition_point(|e| e.seq >= from);
+		for i in (0..news).rev() {
+			let e = &app.session.inbox.entries()[i];
+			if announces(phone, e.alert) && !super::summon::holds(app, e.pane) {
+				announce(app, e.pane, e.seq, e.alert);
+			}
+		}
+	}
+	let root = app.banners.root;
+	let mut visible = 0;
+	for slot in up(app) {
+		let Some(b) = banners::stack_mut::<Note>(&mut app.ui, root).and_then(|s| s.get_mut(slot))
+		else {
+			continue;
+		};
+		b.data.seqs.retain(|&seq| listed(&app.session, seq));
+		let latest = b.data.seqs.last().copied();
+		let Some(entry) = app
 			.session
 			.inbox
 			.entries()
 			.iter()
-			.rev()
-			.filter(|e| e.seq >= from && announces(phone, e.alert))
-			.cloned()
-			.collect();
-		for e in &news {
-			// A summoned pane's card says it ([`super::summon`]).
-			if !super::summon::holds(app, e.pane) {
-				announce(app, e);
-			}
+			.find(|e| Some(e.seq) == latest)
+		else {
+			banners::fade::<Note>(&mut app.ui, root, slot);
+			continue;
+		};
+		let card = b.card();
+		let changed = b.data.alert != entry.alert;
+		b.data.alert = entry.alert;
+		// A tab may have been renamed, a session switched, or just the
+		// newest entry dismissed while an older one remains live.
+		if !patch(&mut app.ui, card, &app.session, entry) {
+			banners::fade::<Note>(&mut app.ui, root, slot);
+			continue;
 		}
-	}
-	let seen: Vec<NodeId> = app
-		.banners
-		.stack
-		.cards()
-		.iter()
-		.filter(|b| b.is_up() && !b.data.seqs.iter().any(|&seq| listed(&app.session, seq)))
-		.map(Banner::slot)
-		.collect();
-	for slot in seen {
-		banners::fade(app, slot);
-	}
-	for slot in up(app).into_iter().skip(MAX) {
-		fly(app, slot);
-	}
-	// Tabs renamed, sessions switched since.
-	for slot in up(app) {
-		fill(app, slot);
+		visible += 1;
+		if visible > MAX {
+			fly(app, slot);
+		} else if changed {
+			banners::arm::<Note>(&mut app.ui, root, slot);
+		}
 	}
 }
 
@@ -256,33 +314,36 @@ const fn announces(phone: bool, alert: Alert) -> bool {
 	}
 }
 
-/// Mounts pane card `face`'s app icon wearing `alert`'s badge into `host`
-/// (emptied first; `.tn-bn-ic` styles it). Banners and the Notification
-/// Center's cards show a pane this way.
-pub(super) fn icon(ui: &mut Ui<Tern>, host: NodeId, face: Option<Card>, alert: Alert) {
-	ui.clear_children(host);
-	if let Some(face) = face {
-		deck::mount(ui, host, &Deck { cards: vec![face], ..Deck::default() }, None);
-	}
+/// The deck and the alert glyph are independent leaves. A clock, title
+/// or repeat count changing never remounts the pane's icon.
+pub(super) fn icon(ui: &mut Document, host: NodeId, face: Option<Card>, alert: Alert) {
 	let (kind, tone) = inbox::look(alert);
-	let badge = ui!(ui, host => <span class="tn-bn-k"/>).root;
-	ui.add_class(badge, tone);
-	Component::<Tern>::mount(kind, ui, badge);
+	ui!(patch ui, host =>
+		<span>
+			if let Some(card) = face {
+				<span class="tn-bn-deck" memo={card}>
+					{|doc, parent| deck::mount(doc, parent, &Deck { cards: vec![card], ..Deck::default() }, None)}
+				</span>
+			}
+			<span class={format!("tn-bn-k {tone}")} memo={alert}>
+				<i:{kind}/>
+			</span>
+		</span>
+	);
 }
 
 /// The stack (`#banners`), for a card no inbox entry makes (the session
 /// daemon's, [`super::daemon`]), which stays at its foot: the cards arrive
 /// above it.
 pub const fn root(app: &Tern) -> NodeId {
-	app.banners.stack.root()
+	app.banners.root
 }
 
 /// How many inbox entries cards still hold (up, or on their way into the
 /// bell): the badge counts them once they land.
 pub fn held(app: &Tern) -> usize {
-	app.banners
-		.stack
-		.cards()
+	banners::stack::<Note>(&app.ui, app.banners.root)
+		.map_or(&[][..], Stack::cards)
 		.iter()
 		.filter(|b| b.is_up() || b.data.flying)
 		.flat_map(|b| &b.data.seqs)
@@ -292,9 +353,8 @@ pub fn held(app: &Tern) -> usize {
 
 /// Whether a card about pane `pane` is up: its toasts would only repeat it.
 pub fn shows(app: &Tern, pane: u64) -> bool {
-	app.banners
-		.stack
-		.cards()
+	banners::stack::<Note>(&app.ui, app.banners.root)
+		.map_or(&[][..], Stack::cards)
 		.iter()
 		.any(|b| b.data.pane == pane && b.is_up())
 }
@@ -302,8 +362,9 @@ pub fn shows(app: &Tern, pane: u64) -> bool {
 /// Puts every card away: the Notification Center opens and lists their
 /// entries.
 pub fn stow(app: &mut Tern) {
+	let root = app.banners.root;
 	for slot in up(app) {
-		banners::fade(app, slot);
+		banners::fade::<Note>(&mut app.ui, root, slot);
 	}
 	app.banners.next = app.session.inbox.next();
 }
@@ -311,8 +372,10 @@ pub fn stow(app: &mut Tern) {
 /// Starts the cards' clocks over as the window comes to the front, stops
 /// them while it is in the background.
 pub fn rearm(app: &mut Tern) {
+	sync_focus(app);
+	let root = app.banners.root;
 	for slot in up(app) {
-		banners::arm(app, slot);
+		banners::arm::<Note>(&mut app.ui, root, slot);
 	}
 }
 
@@ -320,9 +383,8 @@ pub fn rearm(app: &mut Tern) {
 /// the card is (`up`, `flying`, `gone`) and whether a hand holds it (a
 /// press or a swipe on it not yet let go).
 pub fn state(app: &Tern) -> serde_json::Value {
-	app.banners
-		.stack
-		.cards()
+	banners::stack::<Note>(&app.ui, app.banners.root)
+		.map_or(&[][..], Stack::cards)
 		.iter()
 		.map(|b| {
 			let phase = if b.is_up() {
@@ -349,9 +411,8 @@ fn listed(s: &Session, seq: u64) -> bool {
 
 /// The slots of the cards up, top first.
 fn up(app: &Tern) -> Vec<NodeId> {
-	app.banners
-		.stack
-		.cards()
+	banners::stack::<Note>(&app.ui, app.banners.root)
+		.map_or(&[][..], Stack::cards)
 		.iter()
 		.filter(|b| b.is_up())
 		.map(Banner::slot)
@@ -360,64 +421,62 @@ fn up(app: &Tern) -> Vec<NodeId> {
 
 /// The card in slot `slot`.
 fn banner(app: &Tern, slot: NodeId) -> Option<&Banner<Note>> {
-	app.banners.stack.get(slot)
+	banners::stack::<Note>(&app.ui, app.banners.root).and_then(|s| s.get(slot))
 }
 
-/// Shows entry `e`: on its pane's card when one is up (which nudges), else
+/// Announces an entry on its pane's card when one is up (which nudges), else
 /// on a new card on top; either way the card's clock starts over.
-fn announce(app: &mut Tern, e: &Entry) {
-	if app.session.pane(e.pane).is_none() {
+fn announce(app: &mut Tern, pane: u64, seq: u64, alert: Alert) {
+	if app.session.pane(pane).is_none() {
 		return;
 	}
-	let shown = app
-		.banners
-		.stack
-		.cards_mut()
-		.iter_mut()
-		.find(|b| b.data.pane == e.pane && b.is_up())
-		.map(|b| {
-			b.data.seqs.push(e.seq);
-			b.data.alert = e.alert;
-			b.slot()
-		});
-	let slot = shown.unwrap_or_else(|| create(app, e));
-	fill(app, slot);
+	let root = app.banners.root;
+	let shown = banners::stack_mut::<Note>(&mut app.ui, root).and_then(|s| {
+		s.cards_mut()
+			.iter_mut()
+			.find(|b| b.data.pane == pane && b.is_up())
+			.map(|b| {
+				b.data.seqs.push(seq);
+				b.data.alert = alert;
+				b.slot()
+			})
+	});
+	let slot = shown.unwrap_or_else(|| create(app, pane, seq, alert));
 	if shown.is_some() {
 		nudge(app, slot);
 	} else {
 		// What calls for you is felt on the phone as it arrives.
-		match e.alert {
+		match alert {
 			Alert::Waiting => touch::haptic(app, Haptic::Warning),
 			Alert::Done(status) if status != 0 => touch::haptic(app, Haptic::Error),
 			Alert::Exited(_) | Alert::Failed => touch::haptic(app, Haptic::Error),
 			_ => {},
 		}
 	}
-	banners::arm(app, slot);
+	banners::arm::<Note>(&mut app.ui, root, slot);
 }
 
 /// A finger down on card `slot` (the phone): it may swipe it up; a long
 /// press opens its menu.
-fn phone_press(app: &mut Tern, slot: NodeId, ev: &mut Event) {
+fn phone_press(app: &mut Tern, slot: NodeId, button: PointerButton, time: f64, x: f32, y: f32) {
 	if !phone::on(app) {
 		return;
 	}
-	let Some(b) = app.banners.stack.get_mut(slot) else {
+	let root = app.banners.root;
+	let Some(b) = banners::stack_mut::<Note>(&mut app.ui, root).and_then(|s| s.get_mut(slot)) else {
 		return;
 	};
-	if ev.button == PointerButton::Secondary {
-		ev.prevent();
-		ev.stop();
+	if button == PointerButton::Secondary {
 		if let Some(f) = &mut b.data.finger {
 			f.menu = true;
 		}
-		card_menu(app, slot, ev.x, ev.y);
+		card_menu(app, slot, x, y);
 		return;
 	}
 	if b.is_up() {
 		let mut velocity = VelocityTracker::default();
-		velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-		let at = Vec2::new(ev.x, ev.y);
+		velocity.add(time, f64::from(x), f64::from(y));
+		let at = Vec2::new(x, y);
 		b.data.finger = Some(Finger { at, vertical: None, menu: false, velocity });
 		b.data.swiped = false;
 	}
@@ -426,21 +485,24 @@ fn phone_press(app: &mut Tern, slot: NodeId, ev: &mut Event) {
 /// The finger moving: past the slop up or down more than sideways, the
 /// card follows it (resisting downward); past it any way, the menu its long
 /// press opened closes.
-fn phone_move(app: &mut Tern, slot: NodeId, ev: &Event) {
-	let Some(b) = app.banners.stack.get_mut(slot) else {
+fn phone_move(app: &mut Tern, slot: NodeId, time: f64, x: f32, y: f32, won: bool) {
+	let root = app.banners.root;
+	let Some(b) = banners::stack_mut::<Note>(&mut app.ui, root).and_then(|s| s.get_mut(slot)) else {
 		return;
 	};
 	let card = b.card();
 	let Some(f) = &mut b.data.finger else {
 		return;
 	};
-	f.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	let d = Vec2::new(ev.x, ev.y) - f.at;
+	f.velocity.add(time, f64::from(x), f64::from(y));
+	let d = Vec2::new(x, y) - f.at;
 	let mut close = false;
 	if f.vertical.is_none() {
-		let Some(sideways) = banners::sideways(d.x, d.y) else {
+		if !won {
 			return;
-		};
+		}
+		// The arena's way: sideways when it went more across than down.
+		let sideways = d.x.abs() > d.y.abs();
 		f.vertical = Some(!sideways);
 		close = std::mem::take(&mut f.menu);
 		b.data.swiped = !sideways;
@@ -462,37 +524,38 @@ fn phone_move(app: &mut Tern, slot: NodeId, ev: &Event) {
 /// The finger lifted: swiped up past a third of the card (not flicked back
 /// down) or flicked up, it stows into the bell; short of that it springs
 /// back. The long press's own (secondary) release leaves the finger down.
-fn phone_release(app: &mut Tern, slot: NodeId, ev: &Event) {
-	if ev.button != PointerButton::Primary {
+fn phone_release(app: &mut Tern, slot: NodeId, button: PointerButton, time: f64, x: f32, y: f32) {
+	if button != PointerButton::Primary {
 		return;
 	}
-	let Some(b) = app.banners.stack.get_mut(slot) else {
+	let root = app.banners.root;
+	let Some(b) = banners::stack_mut::<Note>(&mut app.ui, root).and_then(|s| s.get_mut(slot)) else {
 		return;
 	};
+	let card = b.card();
 	let Some(mut f) = b.data.finger.take().filter(|f| f.vertical == Some(true)) else {
 		return;
 	};
-	f.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	let vy = f.velocity.velocity(ev.time).y;
-	let h = app.ui.rect(b.card()).h.max(1.0);
-	if vy < -FLICK || (f.at.y - ev.y > h / 3.0 && vy < FLICK) {
+	f.velocity.add(time, f64::from(x), f64::from(y));
+	let vy = f.velocity.velocity(time).y;
+	let h = app.ui.rect(card).raw().h.max(1.0);
+	if vy < -FLICK || (f.at.y - y > h / 3.0 && vy < FLICK) {
 		touch::haptic(app, Haptic::Light);
 		fly(app, slot);
 	} else {
-		banners::spring(app, slot);
+		banners::spring::<Note>(&mut app.ui, root, slot);
 	}
 }
 
 /// The system took the finger away: a card it swiped springs back.
 fn phone_cancel(app: &mut Tern, slot: NodeId) {
-	let swiped = app
-		.banners
-		.stack
-		.get_mut(slot)
+	let root = app.banners.root;
+	let swiped = banners::stack_mut::<Note>(&mut app.ui, root)
+		.and_then(|s| s.get_mut(slot))
 		.and_then(|b| b.data.finger.take())
 		.is_some_and(|f| f.vertical == Some(true));
 	if swiped {
-		banners::spring(app, slot);
+		banners::spring::<Note>(&mut app.ui, root, slot);
 	}
 }
 
@@ -501,117 +564,121 @@ fn card_menu(app: &mut Tern, slot: NodeId, x: f32, y: f32) {
 	let Some(pane) = banner(app, slot).map(|b| b.data.pane) else {
 		return;
 	};
+	let stack = app.banners.root;
 	touch::haptic(app, Haptic::Medium);
 	let items = vec![
 		MenuItem::new(tr!("phone.banners.open_pane"))
 			.lead(Icon::Open)
-			.on_click(move |app: &mut Tern| {
-				app.session.focus(pane);
-				app.render();
+			.on_click(move |doc| {
+				doc.emit(stack, Action::Open(pane));
 			}),
 		MenuItem::new(tr!("phone.banners.dismiss"))
 			.lead(Icon::X)
-			.on_click(move |app: &mut Tern| banners::dismiss(app, slot)),
+			.on_click(move |doc| banners::dismiss::<Note>(doc, stack, slot)),
 		MenuItem::new(tr!("phone.banners.mute_this_tab"))
 			.lead(Icon::Bell)
-			.on_click(move |app: &mut Tern| {
-				if let Some(tab) = app.session.pane_tab(pane).map(|t| t.id) {
-					app.session.mute_tab(tab, true);
-					app.render();
-				}
+			.on_click(move |doc| {
+				doc.emit(stack, Action::Mute(pane));
 			}),
 	];
 	super::menus::open_at(app, x, y, items);
 }
 
-/// Mounts an empty card for entry `e` on top of the stack; it slides in.
-fn create(app: &mut Tern, e: &Entry) -> NodeId {
-	let stack = app.banners.stack.root();
+/// Mounts one slot per live pane. The kit owns its timers, exit and hand.
+fn create(app: &mut Tern, pane: u64, seq: u64, alert: Alert) -> NodeId {
+	let stack = app.banners.root;
 	let ui = &mut app.ui;
-	let r = ui!(ui, stack =>
+	let slot = ui.create(Tag::Div);
+	ui.append(stack, slot);
+	let mut card = NodeId::default();
+	let mut x = NodeId::default();
+	ui!(patch ui, slot =>
 		<div class="tn-bn">
 			<div class="tn-bn-in">
-				<div ref=card class="tn-bn-card" role="group">
-					<span ref=icon class="tn-bn-ic" aria-hidden="true"/>
-					<div class="tn-bn-tx">
-						<div class="tn-bn-hd">
-							<span ref=title class="tn-bn-t"/>
-							<span ref=sub class="tn-bn-s"/>
-						</div>
-						<div ref=body class="tn-bn-b"/>
-					</div>
-					<button ref=x class="tn-bn-x" tabindex="-1" aria-label={tr!("phone.banners.dismiss")} title={tr!("phone.banners.dismiss")}><i:x/></button>
+				<div ref={&mut card} class="tn-bn-card" role="group">
+					<span class="tn-bn-ic" aria-hidden="true"/>
+					<div class="tn-bn-tx"/>
+					<button ref={&mut x} class="tn-bn-x" tabindex="-1" aria-label={tr!("phone.banners.dismiss")} title={tr!("phone.banners.dismiss")}><i:x/></button>
 				</div>
 			</div>
 		</div>
 	);
-	ui.set_native_hole(r.card, true);
-	ui.set_native_hole(r.x, true);
-	let note = Note {
-		pane:   e.pane,
-		seqs:   vec![e.seq],
-		alert:  e.alert,
-		flying: false,
-		icon:   r.icon,
-		title:  r.title,
-		sub:    r.sub,
-		body:   r.body,
-		shown:  None,
-		finger: None,
-		swiped: false,
-	};
-	banners::push(app, r.root, r.card, Some(r.x), note);
-	let (slot, ui) = (r.root, &mut app.ui);
-	ui.on(r.card, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		phone_press(app, slot, ev);
+	ui.set_native_hole(card, true);
+	ui.set_native_hole(x, true);
+	let note = Note { pane, seqs: vec![seq], alert, flying: false, finger: None, swiped: false };
+	banners::push::<Note>(ui, stack, slot, card, Some(x), note);
+	ui.on(card, EventKind::PointerDown, move |doc, ev| {
+		if !doc.has_class(doc.root(), "tn-phone") {
+			return;
+		}
+		let button = ev.button;
+		let (time, x, y) = (ev.time, ev.x, ev.y);
+		if button == PointerButton::Secondary {
+			ev.prevent();
+			ev.stop();
+		}
+		doc.emit(slot, Action::Press(slot, button, time, x, y));
 	});
-	ui.on(r.card, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		phone_move(app, slot, ev);
+	ui.on(card, EventKind::PointerMove, move |doc, ev| {
+		if !doc.has_class(doc.root(), "tn-phone") {
+			return;
+		}
+		let won = doc.gesture_won(ev.current);
+		let (time, x, y) = (ev.time, ev.x, ev.y);
+		doc.emit(slot, Action::Move(slot, time, x, y, won));
 	});
-	ui.on(r.card, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| {
-		phone_release(app, slot, ev);
+	ui.on(card, EventKind::PointerUp, move |doc, ev| {
+		let (button, time, x, y) = (ev.button, ev.time, ev.x, ev.y);
+		doc.emit(slot, Action::Release(slot, button, time, x, y));
 	});
-	ui.on(r.card, EventKind::PointerCancel, move |app: &mut Tern, _| phone_cancel(app, slot));
-	r.root
+	ui.on(card, EventKind::PointerCancel, move |doc, _| {
+		doc.emit(slot, Action::Cancel(slot));
+	});
+	slot
 }
 
-/// Shows card `slot`'s newest entry when it changed ([`Shown`]): the
-/// pane's app icon wearing the alert's badge, the pane's label (its session
-/// when it is another one) and the line.
-fn fill(app: &mut Tern, slot: NodeId) {
-	let Some(b) = banner(app, slot) else {
-		return;
+/// Patch the slot in place, keeping the very same card and close control
+/// that the kit wired when the pane first announced an entry.
+fn patch(ui: &mut Document, card: NodeId, s: &Session, e: &Entry) -> bool {
+	let Some(label) = inbox::label(s, e.pane) else {
+		return false;
 	};
-	let Some(want) = Shown::of(&app.session, &b.data).filter(|w| b.data.shown.as_ref() != Some(w))
-	else {
-		return;
+	let session = s
+		.pane_tab(e.pane)
+		.map(|t| t.space)
+		.filter(|&id| id != s.space)
+		.and_then(|id| s.space_of(id))
+		.map_or("", |sp| sp.name.as_str());
+	let face = s
+		.pane(e.pane)
+		.map(|p| Card { mark: None, ..Card::of(s, p) });
+	let (line, machine) = line(e.alert, &label, &e.detail);
+	let label = match face {
+		Some(f) => f.beside(label),
+		None => label,
 	};
-	let card = b.card();
-	let Note { icon, title, sub, body, .. } = b.data;
-	let row = &want.row;
-	let (line, machine) = row.line();
-	// The icon wears the session's glyph (`🧪 FLAKY: …`): the title leaves it
-	// out.
-	let label = want
-		.face
-		.map_or_else(|| row.label.clone(), |f| f.beside(row.label.clone()));
-	let ui = &mut app.ui;
-	self::icon(ui, icon, want.face, row.alert);
-	ui.set_text(title, &label);
-	ui.set_text(sub, &want.session);
-	if machine {
-		inbox::machine_line(ui, body, &line);
-	} else {
-		ui.set_text(body, &line);
-	}
-	ui.set_attr(
+	let glyph = inbox::child(ui, card, "tn-bn-ic");
+	let text = inbox::child(ui, card, "tn-bn-tx");
+	let mut body = NodeId::default();
+	ui.patch_attr(
 		card,
 		"aria-label",
 		tr!("phone.banners.notification_item", label = &label, line = &line,),
 	);
-	if let Some(b) = app.banners.stack.get_mut(slot) {
-		b.data.shown = Some(want);
-	}
+	let phone = ui.has_class(ui.root(), "tn-phone");
+	ui.patch_attr(card, "data-gesture-drag", if phone { "both" } else { "x" });
+	ui!(patch ui, text =>
+		<div>
+			<div class="tn-bn-hd">
+				<span class="tn-bn-t">{label}</span>
+				<span class="tn-bn-s">{session}</span>
+			</div>
+			<div ref={&mut body} class="tn-bn-b"/>
+		</div>
+	);
+	icon(ui, glyph, face, e.alert);
+	inbox::detail(ui, body, &line, machine);
+	true
 }
 
 /// Card `slot` took a newer entry: it nudges (not while a hand holds it).
@@ -636,82 +703,63 @@ const fn stay(alert: Alert) -> f64 {
 	}
 }
 
-/// The cards' clocks run while the window is in front; a click goes to the
-/// card's pane; a dismissed card's entries are dismissed.
-impl BannerHost for Tern {
-	type Data = Note;
-
-	fn stack(&self) -> &Stack<Note> {
-		&self.banners.stack
+/// Goes to card `slot`'s pane, switching tab and session; seeing it clears
+/// its entries, and the card fades.
+fn activate(app: &mut Tern, slot: NodeId) {
+	let root = app.banners.root;
+	let Some(b) = banners::stack_mut::<Note>(&mut app.ui, root).and_then(|s| s.get_mut(slot)) else {
+		return;
+	};
+	if std::mem::take(&mut b.data.swiped) {
+		return;
 	}
-
-	fn stack_mut(&mut self) -> &mut Stack<Note> {
-		&mut self.banners.stack
+	let pane = b.data.pane;
+	// On the phone the cards under the face-up one are its edges: they
+	// open the Attention sheet.
+	if phone::on(app) && up(app).first() != Some(&slot) {
+		super::attention::open(app, false);
+		return;
 	}
+	touch::haptic(app, Haptic::Light);
+	app.session.focus(pane);
+	app.render();
+}
 
-	fn stay(&self, slot: NodeId) -> Option<f64> {
-		let front = self.session.window_focused;
-		self
-			.banners
-			.stack
-			.get(slot)
-			.filter(|_| front)
-			.map(|b| stay(b.data.alert))
+/// Dismisses card `slot`'s entries.
+fn dismissed(app: &mut Tern, slot: NodeId) {
+	let seqs = banner(app, slot).map_or_default(|b| b.data.seqs.clone());
+	for seq in seqs {
+		app.session.dismiss_entry(seq);
 	}
-
-	fn expire(&mut self, slot: NodeId) {
-		fly(self, slot);
-	}
-
-	/// Goes to the card's pane, switching tab and session; seeing it clears
-	/// its entries, and the card fades.
-	fn activate(&mut self, slot: NodeId) {
-		let Some(b) = self.banners.stack.get_mut(slot) else {
-			return;
-		};
-		if std::mem::take(&mut b.data.swiped) {
-			return;
-		}
-		let pane = b.data.pane;
-		// On the phone the cards under the face-up one are its edges: they
-		// open the Attention sheet.
-		if phone::on(self) && up(self).first() != Some(&slot) {
-			super::attention::open(self, false);
-			return;
-		}
-		touch::haptic(self, Haptic::Light);
-		self.session.focus(pane);
-		self.render();
-	}
-
-	fn dismissed(&mut self, slot: NodeId) {
-		let seqs = banner(self, slot).map_or_default(|b| b.data.seqs.clone());
-		for seq in seqs {
-			self.session.dismiss_entry(seq);
-		}
-		self.render();
-	}
+	app.render();
 }
 
 /// Sends card `slot` to the bell: it slides off to the right (up on the
 /// phone) as a swiped one does, its slot closes, and once it is gone the
 /// badge takes its entries in.
 fn fly(app: &mut Tern, slot: NodeId) {
-	let Some(card) = banners::slide_off(app, slot) else {
+	let stack = app.banners.root;
+	let Some(card) = banners::slide_off::<Note>(&mut app.ui, stack, slot) else {
 		return;
 	};
 	if phone::on(app) {
 		// The phone's card borrows the top bar: it goes up and away.
-		let h = app.ui.local_rect(card).h;
+		let h = app.ui.local_rect(card).raw().h;
 		app.ui
 			.style(card)
 			.set(P::Transform, TransformFn::translate_y(-(h + GO_PAST)));
 	}
-	if let Some(b) = app.banners.stack.get_mut(slot) {
+	if let Some(b) = banners::stack_mut::<Note>(&mut app.ui, stack).and_then(|s| s.get_mut(slot)) {
 		b.data.flying = true;
 	}
-	app.ui
-		.after(TIMES.go + TIMES.close, |app: &mut Tern| inbox::land(app));
+	app.ui.after_for(stack, TIMES.go + TIMES.close, move |doc| {
+		// The kit removes the slot at this same deadline. Release its
+		// entries before counting even if this timer runs first.
+		if let Some(b) = banners::stack_mut::<Note>(doc, stack).and_then(|s| s.get_mut(slot)) {
+			b.data.flying = false;
+		}
+		doc.emit(stack, Action::Land);
+	});
 }
 
 /// Places the stack below Carly from this frame's layout, or below the bar when
@@ -721,7 +769,7 @@ fn fly(app: &mut Tern, slot: NodeId) {
 /// forcing a layout in the middle of render.
 pub fn place(app: &mut Tern) {
 	let below = super::carly::bottom(app);
-	let stack = app.banners.stack.root();
+	let stack = app.banners.root;
 	match below {
 		Some(y) => {
 			// The stack's px are at its zoom.

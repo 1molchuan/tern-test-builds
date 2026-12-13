@@ -12,7 +12,7 @@ impl Grid {
 
 	/// Scrolls the view to content y `s` (clamped) as the user asked,
 	/// ending any glide: tail-locked when it reaches the end.
-	pub(super) fn scroll_to<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {
+	pub(super) fn scroll_to(&mut self, ui: &mut Document, term: &mut Terminal, s: f64) {
 		self.scrolling.glide = None;
 		self.scrolling.motion.clear();
 		self.place(ui, term, s);
@@ -27,7 +27,7 @@ impl Grid {
 	/// moves by the scroll from where it is now: one taken at `s` would sit
 	/// on whatever slid under that place, and the draw would keep the
 	/// content's move instead of holding the view through it.
-	fn place<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {
+	fn place(&mut self, ui: &mut Document, term: &mut Terminal, s: f64) {
 		let tail = self.tail();
 		let s = s.clamp(0.0, tail);
 		// A clamped view's line holds content below the view, not at it.
@@ -52,7 +52,7 @@ impl Grid {
 
 	/// Scrolls `lines` rows back into the scrollback (negative: towards the
 	/// end), a surface block counting by the pixel.
-	pub fn scroll_by<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, lines: i32) {
+	pub fn scroll_by(&mut self, ui: &mut Document, term: &mut Terminal, lines: i32) {
 		self.scrolling.glide = None;
 		self.scrolling.motion.clear();
 		if self.view.layout.segmented() || self.view.pixels {
@@ -69,7 +69,7 @@ impl Grid {
 	/// chat's view eases there (the wheel's glide, following output that
 	/// arrives on the way) unless smooth scrolling is off; elsewhere it
 	/// jumps ([`Grid::scroll_to_end`]).
-	pub fn glide_to_end<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+	pub fn glide_to_end(&mut self, ui: &mut Document, term: &mut Terminal) {
 		if !self.view.layout.segmented() || !self.options.smooth_scroll {
 			self.scroll_to_end(ui, term);
 			return;
@@ -86,7 +86,7 @@ impl Grid {
 	}
 
 	/// Back to the live end, tail-locked.
-	pub fn scroll_to_end<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+	pub fn scroll_to_end(&mut self, ui: &mut Document, term: &mut Terminal) {
 		self.scrolling.glide = None;
 		self.scrolling.motion.clear();
 		self.follow();
@@ -100,12 +100,7 @@ impl Grid {
 	/// position moves with the terminal's, so a smooth or segmented view
 	/// keeps the prompt at its top rather than settling back. Returns whether
 	/// the view moved.
-	pub fn scroll_to_prompt<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		term: &mut Terminal,
-		delta: i32,
-	) -> bool {
+	pub fn scroll_to_prompt(&mut self, ui: &mut Document, term: &mut Terminal, delta: i32) -> bool {
 		let screen = term.screen_mut();
 		if !screen.scroll_to_prompt(delta) {
 			return false;
@@ -125,7 +120,7 @@ impl Grid {
 	/// Folds or unfolds the long command output nearest the view
 	/// ([`stencil_term::Screen::toggle_fold_in_view`]); false when there is
 	/// none.
-	pub fn toggle_fold<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+	pub fn toggle_fold(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
 		if !term.screen_mut().toggle_fold_in_view() {
 			return false;
 		}
@@ -143,7 +138,7 @@ impl Grid {
 
 	/// Scrolls the focused field's caret in a block ([`Grid::set_caret`])
 	/// into view by as little as it takes, while it is out of view.
-	pub(super) fn reveal_field<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+	pub(super) fn reveal_field(&mut self, ui: &mut Document, term: &mut Terminal) {
 		let Some(caret) = self.editor.field.filter(|&c| ui.contains(c)) else {
 			return;
 		};
@@ -161,7 +156,7 @@ impl Grid {
 		};
 		// In the block's own px, whatever scales the pane.
 		let zoom = self.zoom(ui);
-		let (at, origin) = (ui.rect(caret), ui.rect(el));
+		let (at, origin) = (ui.rect(caret).raw(), ui.rect(el).raw());
 		let (top, h) = ((at.y - origin.y) / zoom, at.h / zoom);
 		let caret_y = y + f64::from(top);
 		if caret_y >= self.view.scroll
@@ -173,13 +168,7 @@ impl Grid {
 	}
 
 	/// Scrolls `target` into view, placed by `align`.
-	pub fn reveal<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		term: &mut Terminal,
-		target: Target,
-		align: Align,
-	) {
+	pub fn reveal(&mut self, ui: &mut Document, term: &mut Terminal, target: Target, align: Align) {
 		self.scrolling.glide = None;
 		self.scrolling.motion.clear();
 		let (top, h) = match target {
@@ -236,9 +225,9 @@ impl Grid {
 
 	/// Glides the view to mark `index` of surface `key`'s block (a tick
 	/// pressed), or with `reply` to the reply after it.
-	pub(super) fn glide_to<A: 'static>(
+	pub(super) fn glide_to(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		term: &mut Terminal,
 		key: SurfaceId,
 		index: usize,
@@ -263,7 +252,7 @@ impl Grid {
 	/// reply read from its end goes back to its start, then on to the one
 	/// before (from where a glide under way lands, so presses in a row
 	/// step back reply by reply). False when no reply starts above it.
-	pub fn scroll_to_reply<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+	pub fn scroll_to_reply(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
 		let from = self
 			.scrolling
 			.glide
@@ -290,7 +279,7 @@ impl Grid {
 	/// One frame of the glide: eases toward its mark (found again, so it
 	/// follows the content settling on the way) and lands on it at the
 	/// end. A mark or layout gone ends it where it is.
-	pub(super) fn step_glide<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+	pub(super) fn step_glide(&mut self, ui: &mut Document, term: &mut Terminal) {
 		let Some(glide) = self.scrolling.glide else {
 			return;
 		};
@@ -321,7 +310,7 @@ impl Grid {
 
 	/// Applies one frame of discrete wheel travel relative to the anchored
 	/// view, so output arriving during the animation does not move its goal.
-	pub(super) fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+	pub(super) fn step_wheel(&mut self, ui: &mut Document, term: &mut Terminal) {
 		if !self.scrolling.motion.active() {
 			return;
 		}

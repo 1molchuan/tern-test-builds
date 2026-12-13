@@ -77,7 +77,7 @@ use crate::{
 		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, MarkdownColors,
 		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
 	},
-	view::woken::{Source, Woken},
+	view::services::{Capability, CapabilityBus},
 };
 
 /// The room for tab resource limits a headless session offers on any
@@ -208,7 +208,7 @@ pub struct Session {
 	/// with its daemon client and id block.
 	hosts:                 Vec<hosts::Host>,
 	/// How background work wakes the window ([`Wakes`]).
-	pub(crate) wakes:      Wakes,
+	wakes:                 Wakes,
 	/// Where this window started: where tabs start when no pane has a
 	/// directory to inherit and no start folder is set ([`Self::local_home`]).
 	home:                  PathBuf,
@@ -500,49 +500,78 @@ impl LocalDaemon {
 /// hear, their icons and catalog version, what waits for its block, and the
 /// host halves run here.
 pub struct PluginState {
+	/// Current direct UI models and their accumulated browser images, keyed by
+	/// tagged pane.
+	ui_models:       std::collections::HashMap<u64, plugin::Replica>,
+	/// Answers to directory capabilities asked of the daemon that owns the
+	/// pane ([`crate::daemon::client::Client::cap_call`]): host, ticket,
+	/// result; drained by `caps::window::poll`.
+	pub cap_answers: Vec<(hosts::HostId, u64, Result<String, String>)>,
 	/// What happened since the window's plugins last heard, oldest first
 	/// ([`crate::plugins::poll`] drains it after the render).
-	pub events:     Vec<crate::plugins::Event>,
+	pub events:      Vec<crate::plugins::Event>,
 	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
-	focus:          Option<u64>,
+	focus:           Option<u64>,
 	/// Bumped whenever a host's plugin catalog changes (the palette's block
 	/// rows and the plugins' style sheets follow).
-	pub version:    u64,
+	pub version:     u64,
 	/// The icons this window's plugins chose for programs
 	/// (`tern.chrome.program_icon`: program key or command name, icon),
 	/// first registered first; [`Self::set_plugin_icons`] keeps it.
-	pub icons:      Vec<(String, stencil_tern_icons::Icon)>,
+	pub icons:       Vec<(String, stencil_tern_icons::Icon)>,
 	/// Lens views that arrived before their block ([`plugin`]), retried
 	/// on every poll for a while.
-	pending_views:  Vec<plugin::PendingView>,
+	pending_views:   Vec<plugin::PendingView>,
 	/// Canvas envelopes waiting for their pane's terminal transport.
-	pending_canvas: Vec<(u64, Vec<u8>)>,
+	pending_canvas:  Vec<(u64, Vec<u8>)>,
 	/// The window's resolved locale, also for hosts that attach later.
-	locale:         stencil_i18n::Locale,
+	locale:          stencil_i18n::Locale,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
 	#[cfg(desktop)]
-	local:          Option<plugin::Local>,
+	local:           Option<plugin::Local>,
 	/// What the timers of those host halves read: real time, or in an
 	/// ephemeral (headless) session its virtual time, which its frames move
 	/// ([`Self::tick_plugin_clock`]).
 	#[cfg(desktop)]
-	clock:          Clock,
+	clock:           Clock,
 }
 
 /// How background work wakes the window.
-pub(crate) struct Wakes {
-	/// Wakes the window when a terminal has output.
-	wake:             Wake,
+struct Wakes {
+	/// Session delivery for terminal output, or a standalone caller's wake.
+	wake:         Wake,
 	/// The window has installed its wake and may start programs.
-	ready:            bool,
-	/// Routes background results to their owning consumers.
-	pub(crate) woken: Option<Woken>,
+	ready:        bool,
+	/// Window consumers receive their own results; standalone sessions poll
+	/// directly.
+	bus:          Option<CapabilityBus>,
 	/// A wake to poll after [`BACKLOG_POLL`] is on its way
-	/// ([`Self::poll_backlog_later`]).
+	/// ([`Session::poll_backlog_later`]).
 	#[cfg(native)]
-	backlog_poll:     Arc<AtomicBool>,
+	backlog_poll: Arc<AtomicBool>,
+}
+
+impl Wakes {
+	/// Routes a new connection, including any results received before attach.
+	fn connect(&self, client: &crate::daemon::client::Client) {
+		if let Some(bus) = &self.bus {
+			client.set_bus(bus.clone());
+		} else {
+			client.set_wake(self.wake.clone());
+		}
+	}
+
+	/// A session update handed work to another consumer.
+	#[cfg(native)]
+	fn publish(&self, capability: Capability) {
+		if let Some(bus) = &self.bus {
+			bus.publish(capability);
+		} else {
+			self.wake.wake();
+		}
+	}
 }
 
 impl Session {
@@ -696,7 +725,7 @@ impl Session {
 			wakes: Wakes {
 				wake: Wake::Noop,
 				ready: false,
-				woken: None,
+				bus: None,
 				#[cfg(native)]
 				backlog_poll: Arc::default(),
 			},
@@ -722,6 +751,8 @@ impl Session {
 			agents: crate::agents::Agents::default(),
 			checkout_epoch: 0,
 			plugin: PluginState {
+				ui_models:             Default::default(),
+				cap_answers:           Vec::new(),
 				events:                Vec::new(),
 				focus:                 None,
 				version:               0,
@@ -827,54 +858,48 @@ impl Session {
 		self.wakes.ready
 	}
 
-	/// Installs source routes on this session and its attached clients.
-	pub(crate) fn set_woken(&mut self, woken: Woken) {
+	/// Connects the session and existing clients before the window starts panes.
+	pub(crate) fn set_bus(&mut self, bus: CapabilityBus) {
+		self.wakes.wake = bus.waker(Capability::Session);
+		self.repos.set_wake(bus.waker(Capability::Git));
+		self.wakes.bus = Some(bus);
 		for client in self.clients() {
-			client.set_woken(woken.clone());
+			self.wakes.connect(client);
 		}
-		self.repos.set_wake(woken.tagged(Source::Git));
-		self.wakes.woken = Some(woken);
 	}
 
-	/// Routes terminal output wakes to `wake` and starts every pane waiting
-	/// for it.
+	/// Starts every waiting pane. Without a window bus, all results wake
+	/// the standalone session's caller through `wake`.
 	pub fn set_wake(&mut self, wake: Wake) {
-		let wake = self
-			.wakes
-			.woken
-			.as_ref()
-			.map_or(wake, |woken| woken.tagged(Source::Session));
+		if self.wakes.bus.is_none() {
+			self.wakes.wake = wake;
+			for client in self.clients() {
+				self.wakes.connect(client);
+			}
+			self.repos.set_wake(self.wakes.wake.clone());
+		}
 		#[cfg(native)]
 		self.finish_attach();
-		for client in self.clients() {
-			if let Some(woken) = &self.wakes.woken {
-				client.set_woken(woken.clone());
-			} else {
-				client.set_wake(wake.clone());
+		#[cfg(native)]
+		{
+			let git_wake = self.waker_for(Capability::Git);
+			self.git.start(git_wake.clone());
+			// Headless sessions ask GitHub nothing, so their output does not
+			// depend on this machine's `gh`.
+			#[cfg(desktop)]
+			if !self.ephemeral {
+				self.pulls.start(git_wake);
 			}
 		}
-		let git_wake = self
-			.wakes
-			.woken
-			.as_ref()
-			.map_or_else(|| wake.clone(), |woken| woken.tagged(Source::Git));
-		#[cfg(native)]
-		self.git.start(git_wake.clone());
-		// Headless sessions ask GitHub nothing, so their output does not
-		// depend on this machine's `gh`.
-		#[cfg(desktop)]
-		if !self.ephemeral {
-			self.pulls.start(git_wake.clone());
-		}
-		self.repos.set_wake(git_wake);
-		self.themes.watch(wake.clone());
+		self.themes.watch(self.wakes.wake.clone());
 		// Headless sessions list no agents, so their output does not depend
 		// on this machine.
 		#[cfg(desktop)]
 		if !self.ephemeral {
-			self.agents.start(wake.clone(), &self.settings.agents);
+			self
+				.agents
+				.start(self.wakes.wake.clone(), &self.settings.agents);
 		}
-		self.wakes.wake = wake;
 		self.wakes.ready = true;
 		#[cfg(native)]
 		if std::mem::take(&mut self.daemon.silent) {
@@ -2349,6 +2374,7 @@ impl Session {
 				.push(crate::plugins::Event::PaneClosed { pane: id });
 		}
 		self.panes.retain(|p| !ids.contains(&p.id));
+		self.plugin.ui_models.retain(|k, _| !ids.contains(k));
 		for space in &mut self.spaces {
 			space.park.retain(|id| !ids.contains(&id));
 		}
@@ -3290,18 +3316,18 @@ impl Session {
 		Some((name, before))
 	}
 
-	/// The window's conservative wake for work with an unspecified consumer.
+	/// Wakes the session to consume its updates.
 	pub fn waker(&self) -> Wake {
-		self.waker_for(Source::All)
+		self.wakes.wake.clone()
 	}
 
-	/// The wake for `source`, falling back to the headless session's wake.
-	pub(crate) fn waker_for(&self, source: Source) -> Wake {
+	/// Delivers directly to a window consumer, or wakes the standalone caller.
+	pub(crate) fn waker_for(&self, capability: Capability) -> Wake {
 		self
 			.wakes
-			.woken
+			.bus
 			.as_ref()
-			.map_or_else(|| self.wakes.wake.clone(), |woken| woken.tagged(source))
+			.map_or_else(|| self.waker(), |bus| bus.waker(capability))
 	}
 
 	/// The tab shown before the current one (Show previous tab), while it
@@ -3986,6 +4012,7 @@ impl Session {
 		self.apply_lenses();
 		self.apply_prompt_config();
 		self.apply_omp_dir();
+		self.tell_viewer_settings();
 		if self.ephemeral {
 			return;
 		}
@@ -4017,17 +4044,16 @@ impl Session {
 
 	/// What wakes the window when output of a pane was parsed in the
 	/// background ([`Terminal::parse_in_background`]): every program pane's
-	/// terminal does, once the window routes wakes, so a flood of output
-	/// keeps off the window's thread. Headless sessions keep their explicit
-	/// surface clock even when they install routes. `None` for a session
-	/// without routes, whose terminals parse in its polls.
+	/// terminal does once a driver can wake for the result. A session with
+	/// routes but no driver still parses synchronously in its explicit polls.
 	#[cfg(native)]
 	fn parse_wake(&self) -> Option<Wake> {
 		self
 			.wakes
-			.woken
+			.bus
 			.as_ref()
-			.map(|woken| woken.tagged(Source::Session))
+			.filter(|bus| bus.has_driver())
+			.map(|_| self.waker())
 	}
 
 	/// Ends the window's turn with its terminals' screens
@@ -4073,14 +4099,14 @@ impl Session {
 	/// way.
 	#[cfg(native)]
 	fn poll_backlog_later(&self) {
-		let Some(woken) = &self.wakes.woken else {
-			return;
-		};
-		if !self.backlogged() || self.wakes.backlog_poll.swap(true, Ordering::AcqRel) {
+		if self.wakes.bus.is_none()
+			|| !self.backlogged()
+			|| self.wakes.backlog_poll.swap(true, Ordering::AcqRel)
+		{
 			return;
 		}
 		let armed = Arc::clone(&self.wakes.backlog_poll);
-		let wake = woken.tagged(Source::Session);
+		let wake = self.waker();
 		stencil_io::io(stencil_thread::Qos::User).spawn(async move {
 			tokio::time::sleep(BACKLOG_POLL).await;
 			armed.store(false, Ordering::Release);
@@ -4131,6 +4157,7 @@ impl NotificationFilters {
 }
 
 mod arrangement;
+mod bundled;
 mod looks;
 mod outbox;
 mod pane;

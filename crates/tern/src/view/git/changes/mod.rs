@@ -12,8 +12,8 @@
 //! repository (one drawn in the tab, else a new one beside the focused
 //! pane); the diff surface stages lines.
 //!
-//! Like the inspector it keeps what it last rendered: the frame (header
-//! and body) rebuilds only when its model changes, list rows only when
+//! The sheet patches its header and body only when its model changes,
+//! list rows only when
 //! their window, marks or items change, and the composer's fields only
 //! when the repository's composer stamp moves (or, in a field without
 //! focus, when another sheet's composer edited the message), so a render
@@ -45,7 +45,7 @@ use stencil_git::{
 use stencil_i18n::tr;
 use stencil_kit::Empty;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, ui};
+use stencil_ui::{NodeId, Tag, ui};
 
 use self::files::Sheet;
 pub(super) use self::sheets::sync_peek;
@@ -67,12 +67,10 @@ pub struct Panel {
 	pub(in crate::view::git) foot: NodeId,
 	/// The file lists (and the `.ki-scroll` they are in).
 	pub(in crate::view::git) lists: files::Lists,
-	/// The mounted composer.
-	composer: Option<composer::Refs>,
-	/// The AI staging banner's progress line, while it runs.
-	stage_line: Option<NodeId>,
-	/// The progress text it shows.
-	stage_text: String,
+	/// Lifetime of the composer across list and header rebuilds.
+	composer: Option<NodeId>,
+	/// The live AI staging section in the keyed working-tree list.
+	staging: Option<NodeId>,
 }
 
 impl Panel {
@@ -80,19 +78,36 @@ impl Panel {
 	/// composer stays.
 	pub(in crate::view::git) fn clear(&mut self) {
 		self.lists.clear();
-		self.stage_line = None;
+		self.staging = None;
 	}
+}
+
+/// All sheet layouts share one key scope under the scroll or actions
+/// host. Keep a section by role, including virtual lists across refreshes.
+pub(in crate::view::git) fn reconcile_slots(
+	doc: &mut stencil_ui::Document,
+	container: NodeId,
+	specs: &[(&'static str, Tag)],
+) -> Vec<NodeId> {
+	let mut slots = Vec::with_capacity(specs.len());
+	doc.patch_key_scope::<Panel, _>(container, |doc, sections| {
+		let mut cursor = doc.patch_cursor(container);
+		for &(name, tag) in specs {
+			sections.item(doc, container, &mut cursor, name, |doc, _, old, _| {
+				let slot = old.unwrap_or_else(|| doc.create(tag));
+				slots.push(slot);
+				slot
+			});
+		}
+	});
+	slots
 }
 
 /// The mounted Changes tab.
 #[derive(Default)]
 pub struct Changes {
-	/// Mounted (the Files pane mounted its body).
-	mounted: bool,
 	/// Its sheet; the repository is the followed checkout's, once open.
 	pub(in crate::view::git) panel: Panel,
-	/// What the frame last showed, for which repository.
-	shown: Option<(Place, View)>,
 	/// The phone's row being swiped, or resting open on its actions.
 	swipe: Option<swipe::Swipe>,
 	/// A row whose swipe just ended: its lift's click opens nothing.
@@ -115,25 +130,31 @@ pub(in crate::view::git) enum View {
 /// Mounts the tab's header, body and footer into the pane's Changes host.
 pub fn mount(app: &mut Tern) {
 	let host = tab_body(app, FilesTab::Changes);
-	let r = ui!(&mut app.ui, host =>
+	let mut head = NodeId::default();
+	let mut scroll = NodeId::default();
+	let mut foot = NodeId::default();
+	let root = ui!(retain &mut app.ui, host =>
 		<div class="ki gb-changes ki-wip">
-			<div ref=head class="ki-head"/>
-			<div ref=scroll class="ki-scroll"/>
-			<div ref=foot class="ki-foot"/>
+			<div ref={&mut head} class="ki-head"/>
+			<div ref={&mut scroll} class="ki-scroll"/>
+			<div ref={&mut foot} class="ki-foot"/>
 		</div>
 	);
+	app.ui.attach_component_sheets(root, "tn-git-changes", &[
+		git::GRAPH,
+		git::INSPECTOR,
+		git::PHONE,
+	]);
 	let c = &mut app.git.changes;
-	c.mounted = true;
-	c.panel.head = r.head;
-	c.panel.lists.scroll = r.scroll;
-	c.panel.foot = r.foot;
-	let _ = r.root;
+	c.panel.head = head;
+	c.panel.lists.scroll = scroll;
+	c.panel.foot = foot;
 }
 
 /// Syncs the tab with the followed repository while it shows.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("git_changes_sync").entered();
-	if !app.git.changes.mounted
+	if !app.ui.contains(app.git.changes.panel.head)
 		|| !crate::view::files::is_open(app)
 		|| crate::view::files::tab(app) != FilesTab::Changes
 	{
@@ -146,14 +167,23 @@ pub fn sync(app: &mut Tern) {
 		.map(|(root, _)| root)
 		.filter(|root| app.session.repos.get(root).is_some())
 		.cloned();
-	if next != app.git.changes.shown {
-		let subject = |s: &Option<(Place, View)>| {
-			s.as_ref()
-				.map(|(root, view)| (root.clone(), std::mem::discriminant(view)))
-		};
-		let moved = subject(&next) != subject(&app.git.changes.shown);
+	// Repository changes reset the scroll and composer. A status refresh
+	// patches the same sheet, preserving the field, list focus and offset.
+	struct Subject;
+	let scroll = app.git.changes.panel.lists.scroll;
+	let subject = next
+		.as_ref()
+		.map(|(root, view)| (root.clone(), std::mem::discriminant(view)));
+	let moved = app.ui.memo::<Subject, _>(scroll, subject, |doc, scroll| {
+		doc.scroll_to(scroll, 0.0, 0.0, stencil_ui::ScrollBehavior::Instant);
+	});
+	let phone = crate::view::phone::on(app);
+	if app
+		.ui
+		.memo::<View, _>(scroll, (phone, next.clone()), |doc, scroll| {
+			doc.toggle_class(scroll, "enter", moved);
+		}) {
 		rebuild(app, next.as_ref(), moved);
-		app.git.changes.shown = next;
 	}
 	sync_sheet(app, Sheet::Changes);
 	files::refill(app, Sheet::Changes);
@@ -163,7 +193,7 @@ pub fn sync(app: &mut Tern) {
 /// and AI staging progress up to date.
 pub(in crate::view::git) fn sync_sheet(app: &mut Tern, sheet: Sheet) {
 	composer::sync(app, sheet);
-	wip::sync_progress(app, sheet);
+	wip::sync_staging(app, sheet);
 }
 
 /// The repository at (or around) `dir`, opening it: its root once found,
@@ -204,9 +234,6 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 		composer::unmount(app, Sheet::Changes);
 	}
 	let offset = git::KeptScroll::new(&app.ui, scroll, moved);
-	app.ui.clear_children(head);
-	app.ui.clear_children(scroll);
-	app.ui.toggle_class(scroll, "enter", moved);
 	if let Some((root, view)) = next {
 		// No branch tag: the pane is narrow, and the Refs tab and the
 		// block's toolbar name the branch.
@@ -218,6 +245,9 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 			"",
 		);
 		mount_view(app, Sheet::Changes, acts, root, view);
+	} else {
+		inspector::clear_head(&mut app.ui, head);
+		reconcile_slots(&mut app.ui, scroll, &[]);
 	}
 	offset.restore(&mut app.ui);
 	// The control focus was on (a list, a button) takes it again.
@@ -236,9 +266,13 @@ pub(in crate::view::git) fn mount_view(
 ) {
 	match view {
 		View::Opening => {
+			reconcile_slots(&mut app.ui, acts, &[]);
 			card(app, sheet, &tr!("git.changes_mod.reading_the_repository"), &fmt::root(root));
 		},
-		View::Failed(error) => card(app, sheet, &git::cannot_open(), error),
+		View::Failed(error) => {
+			reconcile_slots(&mut app.ui, acts, &[]);
+			card(app, sheet, &git::cannot_open(), error);
+		},
 		View::Wip(w) => wip::mount(app, sheet, acts, w),
 	}
 }
@@ -248,7 +282,8 @@ fn card(app: &mut Tern, sheet: Sheet, title: &str, sub: &str) {
 	let Some(scroll) = sheet.panel(app).map(|p| p.lists.scroll) else {
 		return;
 	};
-	Empty::default()
+	let slots = reconcile_slots(&mut app.ui, scroll, &[("card", Tag::Div)]);
+	let props = Empty::default()
 		.title(title)
 		.body(sub)
 		.skin(stencil_kit::EmptySkin {
@@ -256,14 +291,16 @@ fn card(app: &mut Tern, sheet: Sheet, title: &str, sub: &str) {
 			title: "t",
 			body: "s",
 			..Default::default()
-		})
-		.mount(&mut app.ui, scroll);
+		});
+	ui!(patch &mut app.ui, slots[0] =>
+		<div><Empty props={props}/></div>
+	);
 }
 
 /// Whether `sheet` shows a read working tree (its lists and composer).
 fn shows_wip(app: &Tern, sheet: Sheet) -> bool {
 	match sheet {
-		Sheet::Changes => matches!(app.git.changes.shown, Some((_, View::Wip(_)))),
+		Sheet::Changes => sheet.repo(app).is_some_and(|repo| repo.ready),
 		Sheet::Block(id) => matches!(inspector::tree_view(app, id), Some(View::Wip(_))),
 	}
 }
@@ -302,11 +339,7 @@ pub fn focus_composer(app: &mut Tern, origin: &Origin) {
 		app.session.focus(id);
 		app.render();
 	}
-	let summary = sheet
-		.panel(app)
-		.and_then(|p| p.composer.as_ref())
-		.map(composer::Refs::summary);
-	if let Some(summary) = summary {
+	if let Some(summary) = composer::summary(app, sheet) {
 		app.ui.focus(summary);
 	}
 }
@@ -314,7 +347,7 @@ pub fn focus_composer(app: &mut Tern, origin: &Origin) {
 /// Whether keyboard focus is in the Changes tab.
 pub fn has_focus(app: &Tern) -> bool {
 	let host = tab_body(app, FilesTab::Changes);
-	app.git.changes.mounted
+	app.ui.contains(app.git.changes.panel.head)
 		&& app
 			.ui
 			.focused()
@@ -360,7 +393,7 @@ mod tests {
 	};
 
 	use stencil_git::repo::RepoSession;
-	use stencil_ui::{InputEvent, Key, Modifiers, ScrollBehavior, Ui};
+	use stencil_ui::{InputEvent, Key, Modifiers, ScrollBehavior};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -438,17 +471,12 @@ mod tests {
 	}
 
 	fn input(app: &mut Tern, event: InputEvent) {
-		Ui::handle_input(app, event);
+		app.ui.handle_input(event);
+		app.drain_deferred();
 	}
 
 	fn summary_field(app: &Tern) -> NodeId {
-		app.git
-			.changes
-			.panel
-			.composer
-			.as_ref()
-			.expect("the working tree mounts the composer")
-			.summary()
+		composer::summary(app, Sheet::Changes).expect("the working tree mounts the composer")
 	}
 
 	#[test]
@@ -556,7 +584,8 @@ mod tests {
 		let scroll = app.git.changes.panel.lists.scroll;
 		let list = app.ui.query_all(".ki-list").expect("selector")[0];
 		app.ui.focus(list);
-		Ui::dispatch_pending(&mut app);
+		app.ui.dispatch_pending();
+		app.drain_deferred();
 		app.render();
 		app.ui
 			.scroll_to(scroll, 0.0, 600.0, ScrollBehavior::Instant);

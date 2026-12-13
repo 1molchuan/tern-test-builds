@@ -14,7 +14,7 @@ use std::{cell::RefCell, rc::Rc};
 use stencil_code::Mode;
 use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, Ui, anim::Fill, css::Property as P, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, anim::Fill, css::Property as P, ui};
 
 use crate::{
 	session::Pane,
@@ -82,24 +82,17 @@ pub(super) fn leave_tables(app: &mut Tern) {
 	}
 }
 
-/// The open record sheet.
-struct Rec {
-	/// The file block.
-	id:     u64,
-	/// The record edited (0 names the columns).
+/// Live draft values of the open record sheet (pure data, kept in sync
+/// across field edits, step changes, and close teardown).
+struct RecordDraft {
 	record: usize,
-	/// One field per column.
-	fields: Vec<NodeId>,
-	/// The page holding them.
-	page:   NodeId,
-	/// ↑ and ↓.
-	steps:  [NodeId; 2],
+	values: Vec<String>,
 }
 
-/// What the sheet shows of record `record` of block `id`'s table: the
+/// What the sheet reads of record `record` of block `id`'s table: the
 /// columns' names, its values, where it shows among the rows and of how
 /// many.
-struct Shown {
+struct RecordData {
 	/// The columns' names.
 	names:  Vec<String>,
 	/// Its values, one per column.
@@ -111,17 +104,150 @@ struct Shown {
 }
 
 /// Reads record `record` of block `id`'s table.
-fn shown(app: &Tern, id: u64, record: usize) -> Option<Shown> {
-	let t = app.stage.file(id)?.table()?;
+fn record_data(app: &Tern, id: u64, record: usize) -> Option<RecordData> {
+	let t = super::file_handle(app, id)?
+		.view(&app.ui)?
+		.table()?
+		.get(&app.ui)?;
 	let r = t.record(record)?;
 	let names = t.columns();
 	let values = (0..names.len()).map(|c| r.value(c).to_owned()).collect();
-	Some(Shown {
+	Some(RecordData {
 		names,
 		values,
 		at: t.shown().iter().position(|&s| s == record),
 		of: t.shown().len(),
 	})
+}
+
+/// Whether file block `id`'s document is read-only.
+fn is_read_only(app: &Tern, id: u64) -> bool {
+	app.files
+		.doc_of_block(id)
+		.and_then(|d| d.text.as_ref())
+		.is_none_or(|t| t.borrow().read_only())
+}
+
+/// Inputs to [`RecordSteps`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StepsProps {
+	first: bool,
+	last:  bool,
+}
+
+/// Computed end-of-table flags for [`RecordSteps`].
+fn steps_props(at: Option<usize>, of: usize) -> StepsProps {
+	StepsProps { first: at.is_none_or(|a| a == 0), last: at.is_none_or(|a| a + 1 >= of) }
+}
+
+/// Action emitted by [`RecordSteps`] (`true` = next row, `false` = previous).
+#[derive(Clone, Copy)]
+struct StepAction(bool);
+
+/// Retained ↑ / ↓ step controls in the record sheet header's lead slot.
+struct RecordSteps;
+
+impl RetainedComponent for RecordSteps {
+	type Action = std::convert::Infallible;
+	type Props<'a> = StepsProps;
+	type State = StepsProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: StepsProps) -> (NodeId, StepsProps) {
+		let root = doc.create(Tag::Span);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut StepsProps, props: StepsProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut StepsProps) {
+		let StepsProps { first, last } = *state;
+		ui!(patch doc, root =>
+			<span class="fo-rec-steps" memo={(first, last)}>
+				<button class="fo-rec-step tp-press tp-btn" type="button"
+					disabled={first.then_some(true)}
+					aria-label={stencil_i18n::tr!("files_carly.file_record.previous_row")}
+					on:click={StepAction(false)}><i:chev-up/></button>
+				<button class="fo-rec-step tp-press tp-btn" type="button"
+					disabled={last.then_some(true)}
+					aria-label={stencil_i18n::tr!("files_carly.file_record.next_row")}
+					on:click={StepAction(true)}><i:chev/></button>
+			</span>
+		);
+	}
+}
+
+/// State and props for [`RecordFields`].
+struct FieldsState {
+	record:    usize,
+	names:     Vec<String>,
+	values:    Vec<String>,
+	read_only: bool,
+}
+
+/// Actions emitted by [`RecordFields`].
+#[derive(Clone)]
+enum FieldAction {
+	Edit(usize, String),
+	Commit(usize),
+}
+
+/// Retained column field list attached to the record sheet's page.
+struct RecordFields;
+
+impl RetainedComponent for RecordFields {
+	type Action = FieldAction;
+	type Props<'a> = FieldsState;
+	type State = FieldsState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: FieldsState) -> (NodeId, FieldsState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut FieldsState, props: FieldsState) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut FieldsState) {
+		let record_key = state.record as u64;
+		let read_only = state.read_only;
+		ui!(patch doc, root =>
+			<div>
+				for (c, (name, value)) in state.names.iter().zip(&state.values).enumerate(), key = c {
+					<label class="fo-field">
+						<span class="fo-field-l">{name.as_str()}</span>
+						<textarea class="fo-field-in" rows="1" spellcheck="false"
+							readonly={read_only.then_some(true)}
+							aria-label={name.clone()}
+							value:sync={(record_key, value.as_str())}
+							on:input={move |doc, ev| {
+								let text = doc.input_value(ev.target).to_owned();
+								doc.emit(ev.current, FieldAction::Edit(c, text));
+							}}
+							on:blur={FieldAction::Commit(c)}/>
+					</label>
+				}
+			</div>
+		);
+	}
+
+	fn action(
+		_doc: &mut Document,
+		_root: NodeId,
+		state: &mut FieldsState,
+		action: &FieldAction,
+	) -> bool {
+		if let FieldAction::Edit(col, text) = action
+			&& let Some(slot) = state.values.get_mut(*col)
+		{
+			*slot = text.clone();
+		}
+		false
+	}
 }
 
 /// The sheet's title for `values`: the first that is text, not a number;
@@ -146,88 +272,73 @@ fn sub(at: Option<usize>, of: usize) -> String {
 }
 
 /// Opens record `record` of file block `id`'s table as the record sheet
-/// (`EditorHost::record`: a tapped row, or the `+`'s new one).
+/// (`EditorAction::Record`: a tapped row, or the `+`'s new one).
 pub(super) fn open(app: &mut Tern, id: u64, record: usize) {
-	let Some(s) = shown(app, id, record) else {
+	let Some(s) = record_data(app, id, record) else {
 		return;
 	};
-	let read_only = app
-		.files
-		.doc_of_block(id)
-		.and_then(|d| d.text.as_ref())
-		.is_none_or(|t| t.borrow().read_only());
+	let read_only = is_read_only(app, id);
 	touch::haptic(app, Haptic::Light);
-	let st = Rc::new(RefCell::new(None::<Rec>));
-	let last = Rc::clone(&st);
+	let draft = Rc::new(RefCell::new(RecordDraft { record, values: s.values.clone() }));
+	let last = Rc::clone(&draft);
 	let spec = Spec::new(title(&s.values))
 		.sub(sub(s.at, s.of))
 		.at(Detent::Medium)
 		.class("fo-rec")
+		.skins(&[super::PHONE_TABLE])
 		.on_close(move |app: &mut Tern| {
-			commit(app, &last, None);
+			commit(app, id, &last, None);
 			closed(app, id);
 		});
 	phone_sheet::open(app, spec, move |app, parts| {
-		let ui = &mut app.ui;
-		let (up, down) = {
-			let a = Rc::clone(&st);
-			let b = Rc::clone(&st);
-			let r = ui!(ui, parts.lead =>
-				<span class="fo-rec-steps">
-					<button ref=up class="fo-rec-step tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("files_carly.file_record.previous_row")}
-						on:click={move |app: &mut Tern, _| step(app, &a, false)}><i:chev-up/></button>
-					<button ref=down class="fo-rec-step tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("files_carly.file_record.next_row")}
-						on:click={move |app: &mut Tern, _| step(app, &b, true)}><i:chev/></button>
-				</span>
-			);
-			(r.up, r.down)
-		};
-		let mut fields = Vec::with_capacity(s.names.len());
-		for (c, (name, value)) in s.names.iter().zip(&s.values).enumerate() {
-			let blur = Rc::clone(&st);
-			let r = ui!(ui, parts.page =>
-				<label class="fo-field">
-					<span class="fo-field-l">{name.as_str()}</span>
-					<textarea ref=input class="fo-field-in" rows="1" spellcheck="false"
-						aria-label={name.clone()}
-						on:blur={move |app: &mut Tern, _| commit(app, &blur, Some(c))}/>
-				</label>
-			);
-			ui.set_input_value(r.input, value);
-			if read_only {
-				ui.set_attr(r.input, "readonly", true);
-			}
-			fields.push(r.input);
-		}
-		let steps = [up, down];
-		paint_steps(ui, steps, s.at, s.of);
-		*st.borrow_mut() = Some(Rec { id, record, fields, page: parts.page, steps });
+		let steps = app
+			.ui
+			.mount_component::<RecordSteps>(parts.lead, steps_props(s.at, s.of));
+		let page = parts.page;
+		app.ui.attach_component::<RecordFields>(page, FieldsState {
+			record,
+			names: s.names,
+			values: s.values,
+			read_only,
+		});
+		let draft_act = Rc::clone(&draft);
+		app.ui.on_action::<FieldAction>(page, move |doc, action| {
+			let action = action.clone();
+			let draft_act = Rc::clone(&draft_act);
+			crate::view::defer(doc, move |app| match action {
+				FieldAction::Edit(col, text) => {
+					if let Some(slot) = draft_act.borrow_mut().values.get_mut(col) {
+						*slot = text;
+					}
+				},
+				FieldAction::Commit(col) => commit(app, id, &draft_act, Some(col)),
+			});
+			true
+		});
+		app.ui
+			.on_action::<StepAction>(steps, move |doc, &StepAction(down)| {
+				let draft = Rc::clone(&draft);
+				crate::view::defer(doc, move |app| {
+					step(app, id, &draft, steps, page, down);
+				});
+				true
+			});
 	});
 }
 
-/// ↑ and ↓ go dim at the ends of the rows.
-fn paint_steps(ui: &mut Ui<Tern>, steps: [NodeId; 2], at: Option<usize>, of: usize) {
-	let first = at.is_none_or(|a| a == 0);
-	let last = at.is_none_or(|a| a + 1 >= of);
-	ui.set_attr(steps[0], "disabled", first);
-	ui.set_attr(steps[1], "disabled", last);
-}
-
 /// Writes field `col` back (every field for `None`) into the file.
-fn commit(app: &mut Tern, st: &Rc<RefCell<Option<Rec>>>, col: Option<usize>) {
-	let Some((id, record, fields)) = st
-		.borrow()
-		.as_ref()
-		.map(|r| (r.id, r.record, r.fields.clone()))
-	else {
-		return;
+fn commit(app: &mut Tern, id: u64, draft: &Rc<RefCell<RecordDraft>>, col: Option<usize>) {
+	let (record, values) = {
+		let d = draft.borrow();
+		(d.record, d.values.clone())
 	};
-	for (c, node) in fields.into_iter().enumerate() {
-		if col.is_some_and(|col| col != c) {
-			continue;
+	if let Some(handle) = super::file_handle(app, id) {
+		for (c, value) in values.into_iter().enumerate() {
+			if col.is_some_and(|col| col != c) {
+				continue;
+			}
+			stencil_editor::table::set_field(&mut app.ui, handle.root(), record, c, &value);
 		}
-		let value = app.ui.input_value(node).to_owned();
-		stencil_editor::table::set_field(app, id, record, c, &value);
 	}
 	// The table reads the edited text.
 	app.render();
@@ -235,71 +346,63 @@ fn commit(app: &mut Tern, st: &Rc<RefCell<Option<Rec>>>, col: Option<usize>) {
 
 /// ↑ (`down` false) or ↓: the fields write back, then show the row above
 /// or below as the table shows them.
-fn step(app: &mut Tern, st: &Rc<RefCell<Option<Rec>>>, down: bool) {
-	commit(app, st, None);
-	let Some((id, record)) = st.borrow().as_ref().map(|r| (r.id, r.record)) else {
+fn step(
+	app: &mut Tern,
+	id: u64,
+	draft: &Rc<RefCell<RecordDraft>>,
+	steps: NodeId,
+	page: NodeId,
+	down: bool,
+) {
+	commit(app, id, draft, None);
+	let record = draft.borrow().record;
+	let Some(next) = super::file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.and_then(|v| v.table())
+		.and_then(|t| t.get(&app.ui))
+		.and_then(|t| {
+			let shown = t.shown();
+			let at = shown.iter().position(|&r| r == record)?;
+			let to = if down { at + 1 } else { at.checked_sub(1)? };
+			shown.get(to).copied()
+		})
+	else {
 		return;
 	};
-	let Some(next) = app.stage.file(id).and_then(|v| v.table()).and_then(|t| {
-		let shown = t.shown();
-		let at = shown.iter().position(|&r| r == record)?;
-		let to = if down { at + 1 } else { at.checked_sub(1)? };
-		shown.get(to).copied()
-	}) else {
-		return;
-	};
-	let Some(s) = shown(app, id, next) else {
+	let Some(s) = record_data(app, id, next) else {
 		return;
 	};
 	tracing::debug!(id, from = record, to = next, "record stepped");
-	let Some((fields, page, steps)) = st.borrow_mut().as_mut().map(|r| {
-		r.record = next;
-		(r.fields.clone(), r.page, r.steps)
-	}) else {
-		return;
-	};
+	*draft.borrow_mut() = RecordDraft { record: next, values: s.values.clone() };
+	let read_only = is_read_only(app, id);
+	app.ui
+		.patch_component::<RecordSteps>(steps, steps_props(s.at, s.of));
+	app.ui.patch_component::<RecordFields>(page, FieldsState {
+		record: next,
+		names: s.names,
+		values: s.values.clone(),
+		read_only,
+	});
+	phone_sheet::retitle(app, title(&s.values), Some(sub(s.at, s.of)));
+	let keys = frames([Frame::new().set(P::Opacity, "0"), Frame::new().set(P::Opacity, "1")]);
+	app.ui.animate(page, keys, timing(STEP_MS, OUT, Fill::None));
+	if let Some(t) = super::file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.and_then(|v| v.table())
 	{
-		let Tern { ui, stage, .. } = app;
-		for (node, value) in fields.iter().zip(&s.values) {
-			ui.set_input_value(*node, value);
-		}
-		paint_steps(ui, steps, s.at, s.of);
-		let sheet = ui.ancestors(page).find(|&a| ui.has_class(a, "ps-sheet"));
-		if let Some(sheet) = sheet {
-			if let Some(t) = find_class(ui, sheet, "ps-title") {
-				ui.set_text(t, &title(&s.values));
-			}
-			if let Some(t) = find_class(ui, sheet, "ps-sub") {
-				ui.set_text(t, &sub(s.at, s.of));
-			}
-		}
-		let keys = frames([Frame::new().set(P::Opacity, "0"), Frame::new().set(P::Opacity, "1")]);
-		ui.animate(page, keys, timing(STEP_MS, OUT, Fill::None));
-		if let Some(t) = stage.file_mut(id).and_then(|v| v.table_mut()) {
-			t.set_open(ui, Some(next));
-		}
+		t.with(&mut app.ui, |ui, t| t.set_open(ui, Some(next)));
 	}
 	touch::haptic(app, Haptic::Selection);
 }
 
 /// The sheet closed (its fields wrote back): the row's mark goes.
 fn closed(app: &mut Tern, id: u64) {
-	let Tern { ui, stage, .. } = app;
-	if let Some(t) = stage.file_mut(id).and_then(|v| v.table_mut()) {
-		t.set_open(ui, None);
+	if let Some(t) = super::file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.and_then(|v| v.table())
+	{
+		t.with(&mut app.ui, |ui, t| t.set_open(ui, None));
 	}
-}
-
-/// The first node under `root` (itself included) with class `class`.
-fn find_class(ui: &Ui<Tern>, root: NodeId, class: &str) -> Option<NodeId> {
-	let mut stack = vec![root];
-	while let Some(n) = stack.pop() {
-		if ui.has_class(n, class) {
-			return Some(n);
-		}
-		stack.extend(ui.children(n).iter().rev().copied());
-	}
-	None
 }
 
 #[cfg(test)]

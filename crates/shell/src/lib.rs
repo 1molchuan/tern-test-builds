@@ -15,9 +15,15 @@ use stencil_kit::ThemePack;
 use stencil_ui::{Sheet, sheet};
 
 /// The product tokens (`:root` custom properties).
-pub const TOKENS: Sheet = sheet!("product.css", "../styles/product.css");
+pub const TOKENS: Sheet = sheet!(
+	"product.css",
+	"../styles/product.css",
+	tokens = "styles/sheets.tokens",
+	provides = "styles/product.tokens"
+);
 /// The product skins, after the design system's.
-pub const SKINS: Sheet = sheet!("product-skins.css", "../styles/product-skins.css");
+pub const SKINS: Sheet =
+	sheet!("product-skins.css", "../styles/product-skins.css", tokens = "styles/sheets.tokens");
 
 /// The product overlay: [`TOKENS`] and [`SKINS`], no fonts of its own.
 pub const PRODUCT: ThemePack = ThemePack { tokens: &[TOKENS], skins: &[SKINS], ..ThemePack::EMPTY };

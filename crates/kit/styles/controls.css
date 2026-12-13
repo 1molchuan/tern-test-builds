@@ -1,6 +1,7 @@
 /* form controls — menu extras (sections, checks, disabled, danger, submenus, keyboard highlight), select, combo, checkbox, slider, text/number/search fields, color picker and well, kit-only */
 
 /* menus: the keyboard (and pointer) highlight is .sel; focus moves with it, so the ring stays off */
+@scope (.pop) {
 .pop {
 	&:focus-visible {
 		box-shadow: var(--pop-shadow);
@@ -105,6 +106,7 @@
 		animation: subIn 0.18s var(--out);
 	}
 }
+}
 @keyframes subIn {
 	from {
 		opacity: 0;
@@ -115,6 +117,7 @@
 /* select: the current option on a flat chip (the `.btn` recipe); its menu is a .pop.sel-menu. The fill steps with the
    pointer, a press tints it on the pointerdown frame and never dips (its menu hangs from it), and it holds the
    pressed fill while the menu is open */
+@scope (.sel-btn, .sel-ic) {
 .sel-btn {
 	height: var(--ctl-h);
 	max-width: 100%;
@@ -160,6 +163,8 @@
 		color: var(--t3);
 	}
 }
+/* `.sel-ic` is the select trigger's icon slot; its host sheet
+   (kit/styles/select.css) exposes it as `:host::part(icon)`. */
 .sel-ic {
 	display: grid;
 	place-items: center;
@@ -188,11 +193,15 @@
 		pointer-events: none;
 	}
 }
-/* a menu taller than the room beside its anchor (Menu::open_below caps its height) */
+}
+/* a menu taller than the room beside its anchor caps its height */
+@scope (.pop) {
 .pop.scroll {
 	overflow-y: auto;
 	scrollbar-width: thin;
 }
+/* The select's options menu is reparented to the body, so its skin stays
+   document-level here rather than in the select family's host sheet. */
 .pop.sel-menu {
 	min-width: 160px;
 	max-height: 360px;
@@ -207,8 +216,10 @@
 		letter-spacing: 0;
 	}
 }
+}
 
 /* checkbox: a 15px square, accent filled with a white check (or dash when mixed) */
+@scope (.cbx) {
 .cbx {
 	display: inline-flex;
 	align-items: center;
@@ -307,100 +318,17 @@
 		min-width: 0;
 	}
 }
+}
 
 /* slider: a thin bar filled to a white knob, the step's text beside it in tabular figures; the knob swells a little while held,
    lifting into clear glass that shows the bar under it, and carries the focus ring */
-.sld {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	.sld-track {
-		width: 112px;
-		height: 20px;
-		padding: 0 7px;
-		display: flex;
-		align-items: center;
-		flex: none;
-		cursor: default;
-		&:focus-visible {
-			box-shadow: none;
-		}
-	}
-	.sld-bar {
-		position: relative;
-		flex: 1;
-		height: 4px;
-		border-radius: 999px;
-		background: var(--l2);
-	}
-	.sld-fill {
-		position: absolute;
-		left: 0;
-		top: 0;
-		bottom: 0;
-		right: 0;
-		border-radius: 999px;
-		background: var(--t3);
-		transform: scaleX(var(--v, 0));
-		transform-origin: left center;
-		transition: transform 400ms spring(400ms, 0);
-	}
-	.sld-thumb {
-		position: absolute;
-		top: -5px;
-		width: 14px;
-		height: 14px;
-		margin-left: -7px;
-		border-radius: 999px;
-		background: light-dark(#fff, #e4e4e8);
-		box-shadow:
-			0 0 0 0.5px rgba(0, 0, 0, 0.2),
-			0 1px 3px rgba(0, 0, 0, 0.18);
-		/* the grab swells and turns to glass fast (.drag) and settles back slowly */
-		transition:
-			left 0.14s var(--ease),
-			transform 0.3s var(--out),
-			box-shadow 0.15s var(--ease),
-			background-color 0.3s var(--out),
-			backdrop-filter 0.3s var(--out);
-	}
-	.sld-track:focus-visible .sld-thumb {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
-	}
-	&.drag {
-		.sld-fill {
-			transition: transform 0.1s var(--out);
-		}
-		.sld-thumb {
-			transform: scale(1.14);
-			background-color: transparent;
-			backdrop-filter: glass(clear);
-			transition:
-				transform 0.1s var(--out),
-				background-color 0.1s var(--ease),
-				backdrop-filter 0.1s var(--ease);
-		}
-	}
-	.sld-v {
-		min-width: 38px;
-		font: 12px var(--sans);
-		font-variant-numeric: tabular-nums;
-		text-align: right;
-		color: var(--t2);
-	}
-	&.min .sld-v {
-		color: var(--t3);
-	}
-	&.dis {
-		opacity: 0.45;
-		pointer-events: none;
-	}
-}
+/* The sliders' `.sld` track/bar/fill/thumb/value rules moved to the slider
+   family's component sheet (kit/styles/slider.css), scoped to
+   `data-component="slider"` by the retained `Slider`/`ContinuousSlider`. */
 
 /* fields: the wrapper is the well (a step darker than its surface, drawn by a hairline that turns accent on focus and
    danger when invalid); icons and buttons sit inside. Text and search fields share the shape: no capsules */
+@scope (.fld) {
 .fld {
 	position: relative;
 	display: flex;
@@ -564,18 +492,9 @@
 .fld-area-suffix:empty {
 	display: none;
 }
-.fld-status {
-	flex: none;
-	color: var(--t3);
-	font: var(--fs-meta) var(--sans);
-	font-variant-numeric: tabular-nums;
-}
-
-.fld-unit {
-	flex: none;
-	font: 12px var(--sans);
-	color: var(--t3);
-}
+/* `.fld-status` and `.fld-unit` moved to the field family's component sheet
+   (kit/styles/field.css): they are field-owned parts, exposed through
+   `:host::part(status)` / `:host::part(unit)`. */
 .fld-step {
 	display: flex;
 	flex-direction: column;
@@ -644,12 +563,13 @@
 		color: var(--accent-ink);
 	}
 }
+}
+@scope (.pop) {
 .pop.combo-list {
 	min-width: 160px;
 	max-height: 240px;
 	overflow-y: auto;
 	scrollbar-width: thin;
-	z-index: 96;
 	.mi {
 		white-space: nowrap;
 		cursor: default;
@@ -668,7 +588,6 @@
 	padding: 0;
 	display: flex;
 	flex-direction: column;
-	z-index: 96;
 	.font-list {
 		max-height: 268px;
 		padding: var(--menu-pad);
@@ -718,8 +637,10 @@
 		}
 	}
 }
+}
 
 /* color picker: theme-tuned swatches, a none swatch, recents, hex */
+@scope (.cp, .cw, .cp-grid, .cp-none, .cp-row, .cp-sw, .cp-sec, .cp-hex, .cp-prev) {
 .pop.cp {
 	min-width: 0;
 	padding: 10px;
@@ -836,10 +757,12 @@ button.cp-sw:hover {
 .cp-hex .fld {
 	flex: 1;
 }
+}
 
 /* color well: a swatch and its hex on a card button */
 /* Shared empty states and metadata chips. The empty state's own box sits at
    zero specificity (`:where`) so a host's rules (showing or hiding it) win. */
+@scope (.kit-empty) {
 :where(.kit-empty.standard) {
 	display: flex;
 	flex-direction: column;
@@ -873,8 +796,9 @@ button.cp-sw:hover {
 .kit-empty-actions:empty {
 	display: none;
 }
-.kit-chip,
-.sq-chip {
+}
+@scope (.kit-chip) {
+.kit-chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
@@ -908,11 +832,15 @@ button.cp-sw:hover {
 	min-height: 20px;
 	color: inherit;
 }
+}
+@scope (.pf-sw) {
 .pf-sw.labeled {
 	width: auto;
 	min-width: 36px;
 	padding-left: 42px;
 }
+}
+@scope (.cp, .cw, .cp-grid, .cp-none, .cp-row, .cp-sw, .cp-sec, .cp-hex, .cp-prev) {
 .cw {
 	height: 30px;
 	display: inline-flex;
@@ -951,8 +879,10 @@ button.cp-sw:hover {
 		color: var(--t3);
 	}
 }
+}
 
 /* Pointer-controlled select: field and quiet variants, with optional search. */
+@scope (.kit-controlled-select) {
 .kit-controlled-select {
 	position: relative;
 	display: inline-flex;
@@ -1238,4 +1168,5 @@ button.cp-sw:hover {
 			box-shadow: none;
 		}
 	}
+}
 }

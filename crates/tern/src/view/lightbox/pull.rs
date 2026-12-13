@@ -16,13 +16,14 @@
 //! to swallow it (else it would scroll what the lightbox covered) until it
 //! ends, a new gesture begins or [`COAST_MS`] pass.
 
+use stencil_editor::ImageHandle;
 use stencil_kit::motion::fling::VelocityTracker;
 use stencil_ui::{
-	Event, EventKind, NodeId, PointerButton, ScrollPhase, TimerId, Ui, css::Property as P, gfx::Vec2,
+	Document, Event, EventKind, NodeId, PointerButton, ScrollPhase, TimerId, css::Property as P,
+	gfx::Vec2,
 };
 
-use super::{Shown, close};
-use crate::view::Tern;
+use super::Action;
 
 /// How far a gesture moves before a pull is told from a pan (px).
 const SLOP: f32 = 10.0;
@@ -38,9 +39,15 @@ const LEAVE_MS: f64 = 200.0;
 /// momentum to end (ms).
 const COAST_MS: f64 = 1000.0;
 
-/// Where the lightbox's pull stands ([`Shown::pull`]).
+/// Pull gesture state stored on `.tn-lb`.
+struct PullState {
+	frame: NodeId,
+	pull:  Pull,
+}
+
+/// Where the lightbox's pull stands.
 #[derive(Default)]
-pub(super) enum Pull {
+enum Pull {
 	/// No gesture on the picture.
 	#[default]
 	Idle,
@@ -59,7 +66,7 @@ pub(super) enum Pull {
 }
 
 /// A gesture holding the picture.
-pub(super) struct Grip {
+struct Grip {
 	/// What holds it.
 	by:       By,
 	/// Travel since it began (px, positive right and down).
@@ -90,61 +97,71 @@ impl Grip {
 
 /// Listens on overlay `root` for pulls, in the capture phase: a pull takes
 /// the gesture before the image view sees it.
-pub(super) fn wire(ui: &mut Ui<Tern>, root: NodeId) {
-	ui.on_capture(root, EventKind::PointerDown, press);
-	ui.on_capture(root, EventKind::PointerMove, moved);
-	ui.on_capture(root, EventKind::PointerUp, lifted);
-	ui.on_capture(root, EventKind::PointerCancel, canceled);
-	ui.on_capture(root, EventKind::Wheel, wheel);
+pub(super) fn wire(ui: &mut Document, root: NodeId, frame: NodeId) {
+	ui.set_state(root, PullState { frame, pull: Pull::Idle });
+	ui.on_capture_event(root, EventKind::PointerDown, press);
+	ui.on_capture_event(root, EventKind::PointerMove, moved);
+	ui.on_capture_event(root, EventKind::PointerUp, lifted);
+	ui.on_capture_event(root, EventKind::PointerCancel, canceled);
+	ui.on_capture_event(root, EventKind::Wheel, wheel);
 }
 
 /// Lets go of a held gesture, settling a pulled picture back (another image
 /// shows, another gesture begins); a picture sliding out goes on.
-pub(super) fn reset(ui: &mut Ui<Tern>, lb: &mut Shown) {
-	if let Pull::Held(grip) = &lb.pull {
+pub(super) fn reset(ui: &mut Document, root: NodeId) {
+	let Some(mut state) = ui.take_state::<PullState>(root) else {
+		return;
+	};
+	if let Pull::Held(grip) = &state.pull {
 		if grip.pulling {
-			settle(ui, lb);
+			settle(ui, root, state.frame);
 		}
-		lb.pull = Pull::Idle;
+		state.pull = Pull::Idle;
 	}
+	ui.set_state(root, state);
 }
 
 /// Stops the timer of a picture sliding out (the lightbox closes).
-pub(super) fn stop(ui: &mut Ui<Tern>, pull: &Pull) {
-	if let Pull::Leaving { timer, .. } = pull {
-		ui.cancel_timer(*timer);
-	}
+pub(super) fn stop(ui: &mut Document, root: NodeId) {
+	let timer = match ui.state::<PullState>(root) {
+		Some(PullState { pull: Pull::Leaving { timer, .. }, .. }) => *timer,
+		_ => return,
+	};
+	ui.cancel_timer_for(root, timer);
 }
 
 /// Whether a gesture at `target` may pull the shown picture: it cannot pan
 /// (fitted, or settling back there), the gesture is in the frame or the
 /// margin around it, off the view's own chrome over it (a GIF's controls, the
 /// info card), and the phone's Source does not cover it.
-fn grabbable(ui: &Ui<Tern>, lb: &Shown, target: NodeId) -> bool {
-	lb.view.as_ref().is_some_and(|v| !v.pannable())
-		&& lb.phone.as_ref().is_none_or(|ch| !ch.source_shown())
-		&& (target == lb.root || ui.closest(target, ".tn-lb-frame").is_some())
+fn grabbable(ui: &Document, root: NodeId, target: NodeId) -> bool {
+	ui.state::<ImageHandle>(root)
+		.and_then(|v| v.get(ui))
+		.is_some_and(|v| !v.pannable())
+		&& !ui.has_class(root, "source")
+		&& (target == root || ui.closest(target, ".tn-lb-frame").is_some())
 		&& ui.closest(target, ".ed-anim, .ed-info").is_none()
 }
 
 /// A press: on a picture that cannot pan it may pull it.
-fn press(app: &mut Tern, ev: &mut Event) {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
+fn press(ui: &mut Document, ev: &mut Event) {
+	let root = ev.current;
+	reset(ui, root);
+	let Some(mut state) = ui.take_state::<PullState>(root) else {
 		return;
 	};
-	reset(ui, lb);
-	if matches!(lb.pull, Pull::Idle)
+	if matches!(state.pull, Pull::Idle)
 		&& ev.button == PointerButton::Primary
-		&& grabbable(ui, lb, ev.target)
+		&& grabbable(ui, root, ev.target)
 	{
-		lb.pull = Pull::Held(Grip::new(By::Press(Vec2::new(ev.x, ev.y)), ev.time));
+		state.pull = Pull::Held(Grip::new(By::Press(Vec2::new(ev.x, ev.y)), ev.time));
 	}
+	ui.set_state(root, state);
 }
 
 /// Where the pointer holding the picture pressed.
-fn pressed_at(app: &Tern) -> Option<Vec2> {
-	match &app.lightbox.open.as_ref()?.pull {
+fn pressed_at(ui: &Document, root: NodeId) -> Option<Vec2> {
+	match &ui.state::<PullState>(root)?.pull {
 		Pull::Held(grip) => match grip.by {
 			By::Press(at) => Some(at),
 			By::Trackpad => None,
@@ -154,49 +171,48 @@ fn pressed_at(app: &Tern) -> Option<Vec2> {
 }
 
 /// The pointer moves: [`follow`]; a pull keeps the move from the view.
-fn moved(app: &mut Tern, ev: &mut Event) {
-	let Some(at) = pressed_at(app) else {
+fn moved(ui: &mut Document, ev: &mut Event) {
+	let root = ev.current;
+	let Some(at) = pressed_at(ui, root) else {
 		return;
 	};
-	if follow(app, Vec2::new(ev.x, ev.y) - at, ev.time) {
+	if follow(ui, root, Vec2::new(ev.x, ev.y) - at, ev.time) {
 		ev.stop();
 	}
 }
 
 /// The pointer lifts: [`release`]. The view sees it, ending its drag.
-fn lifted(app: &mut Tern, ev: &mut Event) {
-	let Some(at) = pressed_at(app) else {
+fn lifted(ui: &mut Document, ev: &mut Event) {
+	let root = ev.current;
+	let Some(at) = pressed_at(ui, root) else {
 		return;
 	};
-	follow(app, Vec2::new(ev.x, ev.y) - at, ev.time);
-	release(app, ev.time);
+	follow(ui, root, Vec2::new(ev.x, ev.y) - at, ev.time);
+	release(ui, root, ev.time);
 }
 
 /// The press ended without a release (a second finger came for a pinch):
 /// the picture settles back.
-fn canceled(app: &mut Tern, _ev: &mut Event) {
-	if pressed_at(app).is_some() {
-		let Tern { ui, lightbox, .. } = app;
-		if let Some(lb) = lightbox.open.as_mut() {
-			reset(ui, lb);
-		}
+fn canceled(ui: &mut Document, ev: &mut Event) {
+	let root = ev.current;
+	if pressed_at(ui, root).is_some() {
+		reset(ui, root);
 	}
 }
 
 /// Two fingers scroll on the trackpad: a phased gesture over a picture that
 /// cannot pan pulls it as a press does; while the picture slides out, the
 /// gesture's momentum is swallowed.
-fn wheel(app: &mut Tern, ev: &mut Event) {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
-		return;
-	};
-	if let Pull::Leaving { coasting, out, .. } = &mut lb.pull {
+fn wheel(ui: &mut Document, ev: &mut Event) {
+	let root = ev.current;
+	if let Some(PullState { pull: Pull::Leaving { coasting, out, .. }, .. }) =
+		ui.state_mut::<PullState>(root)
+	{
 		ev.prevent();
 		ev.stop();
 		*coasting = matches!(ev.momentum, ScrollPhase::Began | ScrollPhase::Changed);
 		if *out && !*coasting {
-			close(app);
+			ui.emit(root, Action::Close);
 		}
 		return;
 	}
@@ -205,31 +221,35 @@ fn wheel(app: &mut Tern, ev: &mut Event) {
 	}
 	match ev.phase {
 		ScrollPhase::Began => {
-			reset(ui, lb);
-			if grabbable(ui, lb, ev.target) {
-				lb.pull = Pull::Held(Grip::new(By::Trackpad, ev.time));
+			reset(ui, root);
+			let Some(mut state) = ui.take_state::<PullState>(root) else {
+				return;
+			};
+			if grabbable(ui, root, ev.target) {
+				state.pull = Pull::Held(Grip::new(By::Trackpad, ev.time));
 			}
+			ui.set_state(root, state);
 		},
 		ScrollPhase::Changed => {},
 		ScrollPhase::Ended => {
-			if release(app, ev.time) {
+			if release(ui, root, ev.time) {
 				ev.prevent();
 				ev.stop();
 			}
 			return;
 		},
 		ScrollPhase::Canceled => {
-			reset(ui, lb);
+			reset(ui, root);
 			return;
 		},
 		ScrollPhase::None => return,
 	}
-	let travel = match &lb.pull {
-		Pull::Held(grip) if matches!(grip.by, By::Trackpad) => grip.travel,
+	let travel = match ui.state::<PullState>(root).map(|s| &s.pull) {
+		Some(Pull::Held(grip)) if matches!(grip.by, By::Trackpad) => grip.travel,
 		_ => return,
 	};
 	// Wheel deltas scroll content: the picture moves against them.
-	if follow(app, travel - ev.delta, ev.time) {
+	if follow(ui, root, travel - ev.delta, ev.time) {
 		ev.prevent();
 		ev.stop();
 	}
@@ -239,12 +259,12 @@ fn wheel(app: &mut Tern, ev: &mut Event) {
 /// down more than sideways past [`SLOP`] it pulls the picture 1:1, shrinking
 /// it a little as the backdrop fades; sideways first, it lets go. Whether
 /// it pulls (the gesture is then the pull's alone).
-fn follow(app: &mut Tern, travel: Vec2, time: f64) -> bool {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
+fn follow(ui: &mut Document, root: NodeId, travel: Vec2, time: f64) -> bool {
+	let Some(mut state) = ui.take_state::<PullState>(root) else {
 		return false;
 	};
-	let Pull::Held(grip) = &mut lb.pull else {
+	let Pull::Held(grip) = &mut state.pull else {
+		ui.set_state(root, state);
 		return false;
 	};
 	grip.travel = travel;
@@ -254,78 +274,84 @@ fn follow(app: &mut Tern, travel: Vec2, time: f64) -> bool {
 	if !grip.pulling {
 		if travel.y.abs() > SLOP && travel.y.abs() > travel.x.abs() {
 			grip.pulling = true;
-			ui.add_class(lb.root, "pulling");
+			ui.add_class(root, "pulling");
 		} else {
 			if travel.x.abs() > SLOP {
-				lb.pull = Pull::Idle;
+				state.pull = Pull::Idle;
 			}
+			ui.set_state(root, state);
 			return false;
 		}
 	}
-	let pulled = pulled(ui, lb, travel.y);
-	ui.style(lb.frame)
+	let pulled = pulled(ui, root, travel.y);
+	ui.style(state.frame)
 		.text(P::Transform, &transform(travel.y, pulled));
-	ui.style(lb.root).text(
+	ui.style(root).text(
 		P::BackgroundColor,
 		&format!("rgb(from var(--lb-dim) r g b / calc(alpha * {:.3}))", 1.0 - 0.7 * pulled),
 	);
+	ui.set_state(root, state);
 	true
 }
 
 /// The gesture let go at `time` (ms): pulled past [`DISMISS_PX`] or flicked
 /// on, the picture slides out and the lightbox closes; else it settles
 /// back. Whether it pulled.
-fn release(app: &mut Tern, time: f64) -> bool {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
+fn release(ui: &mut Document, root: NodeId, time: f64) -> bool {
+	let Some(mut state) = ui.take_state::<PullState>(root) else {
 		return false;
 	};
-	let Pull::Held(grip) = &lb.pull else {
+	let Pull::Held(grip) = &state.pull else {
+		ui.set_state(root, state);
 		return false;
 	};
 	if !grip.pulling {
-		lb.pull = Pull::Idle;
+		state.pull = Pull::Idle;
+		ui.set_state(root, state);
 		return false;
 	}
 	let dy = grip.travel.y;
 	// The release's speed along the pull: negative flicks back.
 	let along = grip.velocity.velocity(time).y * f64::from(dy.signum());
 	if (dy.abs() > DISMISS_PX && along > -DISMISS_SPEED) || along > DISMISS_SPEED {
-		let out = dy.signum() * ui.box_size(lb.root).h;
-		let pulled = pulled(ui, lb, dy);
-		ui.remove_class(lb.root, "pulling");
-		ui.add_class(lb.root, "leaving");
-		ui.style(lb.frame)
+		let out = dy.signum() * ui.box_size(root).h;
+		let pulled = pulled(ui, root, dy);
+		ui.remove_class(root, "pulling");
+		ui.add_class(root, "leaving");
+		ui.style(state.frame)
 			.text(P::Transform, &transform(out, pulled));
-		let timer = ui.after(LEAVE_MS, slid);
-		lb.pull = Pull::Leaving { timer, coasting: false, out: false };
+		let timer = ui.after_for(root, LEAVE_MS, move |doc| slid(doc, root));
+		state.pull = Pull::Leaving { timer, coasting: false, out: false };
 	} else {
-		settle(ui, lb);
-		lb.pull = Pull::Idle;
+		settle(ui, root, state.frame);
+		state.pull = Pull::Idle;
 	}
+	ui.set_state(root, state);
 	true
 }
 
 /// The slide played: the lightbox closes, unless the trackpad's momentum
 /// still coasts (then once it ends, at the latest [`COAST_MS`] on).
-fn slid(app: &mut Tern) {
-	let Tern { ui, lightbox, .. } = app;
-	if let Some(Shown { pull: Pull::Leaving { timer, coasting: true, out }, .. }) =
-		lightbox.open.as_mut()
-	{
-		*out = true;
-		*timer = ui.after(COAST_MS, |app: &mut Tern| {
-			close(app);
-		});
+fn slid(ui: &mut Document, root: NodeId) {
+	let Some(mut state) = ui.take_state::<PullState>(root) else {
 		return;
+	};
+	if let Pull::Leaving { timer, coasting: true, out } = &mut state.pull {
+		*out = true;
+		*timer = ui.after_for(root, COAST_MS, move |doc| {
+			doc.emit(root, Action::Close);
+		});
+		ui.set_state(root, state);
+	} else {
+		ui.set_state(root, state);
+		ui.emit(root, Action::Close);
 	}
-	close(app);
 }
 
 /// How far `dy` px pulls the picture, as a share of the overlay's height
 /// (`0..=1`).
-fn pulled(ui: &Ui<Tern>, lb: &Shown, dy: f32) -> f32 {
-	(dy.abs() / ui.box_size(lb.root).h.max(1.0)).min(1.0)
+fn pulled(ui: &Document, root: NodeId, dy: f32) -> f32 {
+	(dy.abs() / ui.box_size(root).h.max(1.0)).min(1.0)
 }
 
 /// The frame's transform `dy` px off its rest, `pulled` of the way.
@@ -334,8 +360,8 @@ fn transform(dy: f32, pulled: f32) -> String {
 }
 
 /// Puts a pulled picture back where it rests (CSS eases it there).
-fn settle(ui: &mut Ui<Tern>, lb: &Shown) {
-	ui.style(lb.frame).clear(P::Transform);
-	ui.style(lb.root).clear(P::BackgroundColor);
-	ui.remove_class(lb.root, "pulling");
+fn settle(ui: &mut Document, root: NodeId, frame: NodeId) {
+	ui.style(frame).clear(P::Transform);
+	ui.style(root).clear(P::BackgroundColor);
+	ui.remove_class(root, "pulling");
 }

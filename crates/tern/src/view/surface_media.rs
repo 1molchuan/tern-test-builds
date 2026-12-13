@@ -68,7 +68,7 @@ use std::{
 use smallvec::SmallVec;
 use stencil_code::{Kind, limits::FULL};
 use stencil_editor::{
-	EditorHost, ImageMut, MediaMut, MediaView, SNIFF_LEN,
+	EditorAction, EditorPolicy, MediaHandle, MediaView, SNIFF_LEN,
 	file::human_size,
 	media::{self, Link, Media, Zoom},
 };
@@ -82,7 +82,7 @@ use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_term::{NamedMedia, SurfaceId, SurfaceMode};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 use stencil_window::grammar::Grammar;
 
 use super::{
@@ -90,6 +90,7 @@ use super::{
 	file::{self, LocalCopy, ReadFrom},
 	lightbox::{self, Shot},
 	menus,
+	services::Capability,
 };
 use crate::{
 	files::wire,
@@ -277,18 +278,8 @@ struct Hosted {
 	key:    SurfaceId,
 	/// The node.
 	node:   String,
-	/// The slot (`div.sf-media`) it mounted in.
-	el:     NodeId,
-	/// `.tn-smedia-bar`: the name and the viewer's controls.
-	bar:    NodeId,
-	/// `.tn-smedia-name`.
-	name:   NodeId,
-	/// `.tn-smedia-rev`.
-	rev:    NodeId,
-	/// `.tn-smedia-full`: Expand, hidden (`off`) unless a picture shows.
-	full:   NodeId,
-	/// The viewer.
-	view:   MediaView,
+	/// The viewer on the surface's `div.sf-media` slot.
+	view:   MediaHandle,
 	/// What the node asked for.
 	asked:  Asked,
 	/// The file resolved (`None`: it could not be).
@@ -339,6 +330,12 @@ pub fn mount(
 	rev: Option<String>,
 	link: Option<String>,
 ) {
+	// An off-screen slot can be mounted and retired before its queued
+	// outputs reach the window. Its following Unmedia still releases the
+	// previous lease, but there is no viewer to create here.
+	if !app.ui.contains(el) {
+		return;
+	}
 	let asked = Asked { path, rev, link };
 	let at = app
 		.surface_media
@@ -346,7 +343,7 @@ pub fn mount(
 		.iter()
 		.position(|h| h.pane == pane && h.key == key && h.node == node);
 	let (at, kept) = match at {
-		Some(at) if app.surface_media.hosted[at].el == el => {
+		Some(at) if app.surface_media.hosted[at].view.root() == el => {
 			let h = &app.surface_media.hosted[at];
 			if h.asked == asked {
 				return;
@@ -355,7 +352,9 @@ pub fn mount(
 			let hosted = &mut app.surface_media.hosted;
 			if hosted[at].asked.link != asked.link {
 				let link = shared(hosted, pane, key, asked.link.as_deref());
-				hosted[at].view.link(link.as_ref());
+				hosted[at]
+					.view
+					.with(&mut app.ui, |doc, view| view.link(doc, link.as_ref()));
 				hosted[at].link = link;
 			}
 			hosted[at].asked = asked;
@@ -415,34 +414,96 @@ fn shared(hosted: &[Hosted], pane: u64, key: SurfaceId, name: Option<&str>) -> O
 	)
 }
 
+#[derive(Clone, Copy)]
+struct Expand;
+
+/// The controls slot stays mounted across file changes. Its contents belong
+/// to the editor; changing the caption must not interrupt a zoom or drag.
+fn toolbar(
+	ui: &mut Document,
+	el: NodeId,
+	caption: Option<(&Asked, Option<&FileRef>, bool)>,
+) -> Option<NodeId> {
+	let mut tools = None;
+	ui!(patch ui, el =>
+		<div>
+			if let Some((asked, file, picture)) = caption {
+				<div class="tn-smedia-bar"
+					title={file.map_or_else(|| std::borrow::Cow::Borrowed(asked.path.as_str()), |f| f.path.to_string_lossy())}>
+					<span class="tn-smedia-name">{file.map_or(asked.path.as_str(), FileRef::name)}</span>
+					<span class="tn-smedia-rev" class:on={asked.rev.is_some()}>{asked.rev.as_deref().unwrap_or_default()}</span>
+					<span ref={&mut tools} class="tn-smedia-tools"/>
+					<button class="icon-btn tn-smedia-full" class:off={!picture}
+						title={tr!("stage.surface_media.expand")} aria-label={tr!("stage.surface_media.expand_image")}
+						on:pointerdown={|_, ev| ev.stop()} on:click={Expand}><i:expand/></button>
+				</div>
+			}
+		</div>
+	);
+	tools
+}
+
 /// Mounts a new viewer for `asked` into slot `el`; its index.
 fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, asked: Asked) -> usize {
 	let headless = app.session.ephemeral();
+	let waker = app.service_wake(Capability::Files);
 	let Tern { ui, surface_media, .. } = app;
 	let id = surface_media.next_id();
-	let r = ui!(ui, el =>
-		<div class="tn-smedia-bar">
-			<span ref=name class="tn-smedia-name"/>
-			<span ref=rev class="tn-smedia-rev"/>
-			<span ref=tools class="tn-smedia-tools"/>
-			<button ref=full class="icon-btn tn-smedia-full off" title={tr!("stage.surface_media.expand")} aria-label={tr!("stage.surface_media.expand_image")}
-				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-				on:click={move |app: &mut Tern, _| { expand(app, id); }}><i:expand/></button>
-		</div>
-	);
+	let tools = toolbar(ui, el, Some((&asked, None, false))).expect("mounted media tools");
+	ui.on_action::<Expand>(el, move |doc, _| {
+		super::defer(doc, move |app| {
+			expand(app, id);
+		});
+		true
+	});
+	ui.provide(el, EditorPolicy {
+		waker: Some(std::rc::Rc::new(move |_, _| waker.clone())),
+		view_image: Some(std::rc::Rc::new(move |doc, _| {
+			super::defer(doc, move |app| {
+				expand(app, id);
+			});
+			true
+		})),
+		..EditorPolicy::default()
+	});
+	ui.on_action::<EditorAction>(el, move |doc, action| match action {
+		EditorAction::Asset(path) => {
+			let path = path.clone();
+			super::defer(doc, move |app| asset(app, id, &path));
+			true
+		},
+		EditorAction::CopyText(text) => {
+			doc.copy(text.clone());
+			true
+		},
+		EditorAction::CopyImage(data) => {
+			let data = data.clone();
+			super::defer(doc, move |app| {
+				app.system.set_clipboard(data);
+			});
+			true
+		},
+		EditorAction::Menu { x, y, at: stencil_code::MenuContext::Image { pixel } } => {
+			let (x, y, pixel) = (*x, *y, pixel.is_some());
+			super::defer(doc, move |app| menu(app, id, x, y, pixel));
+			true
+		},
+		EditorAction::Feel(feel) => {
+			let feel = *feel;
+			super::defer(doc, move |app| super::file::code_host::feel(app, feel));
+			true
+		},
+		_ => false,
+	});
 	let link = shared(&surface_media.hosted, pane, key, asked.link.as_deref());
-	let mut view = MediaView::new(el, r.tools, id).with_headless(headless);
-	view.link(link.as_ref());
+	let mut raw_view = MediaView::new(el, tools).with_headless(headless);
+	raw_view.link(ui, link.as_ref());
+	let view = MediaHandle::mount_view(ui, raw_view);
 	surface_media.hosted.push(Hosted {
 		id,
 		pane,
 		key,
 		node,
-		el,
-		bar: r.root,
-		name: r.name,
-		rev: r.rev,
-		full: r.full,
 		view,
 		asked,
 		file: None,
@@ -505,10 +566,10 @@ pub fn keep_panes(app: &mut Tern, alive: &[u64]) {
 fn release(app: &mut Tern, gone: Hosted) {
 	file::cancel_fetches(app, gone.id);
 	cancel_blobs(app, blobs(&gone));
-	let Hosted { view, bar, copy, .. } = gone;
+	let Hosted { view, copy, .. } = gone;
 	view.unmount(&mut app.ui);
-	if app.ui.contains(bar) {
-		app.ui.remove(bar);
+	if app.ui.contains(view.root()) {
+		toolbar(&mut app.ui, view.root(), None);
 	}
 	drop(copy);
 }
@@ -583,7 +644,8 @@ fn load(app: &mut Tern, at: usize) {
 		},
 		Err(why) => Err(why),
 	};
-	caption(ui, h, file.as_ref().ok());
+	let picture = h.view.get(ui).and_then(MediaView::picture).is_some();
+	toolbar(ui, h.view.root(), Some((&h.asked, file.as_ref().ok(), picture)));
 	let file = match file {
 		Ok(file) => file,
 		Err(why) => {
@@ -668,23 +730,10 @@ fn drop_snaps(app: &mut Tern, which: impl Fn(&Snap) -> bool) -> bool {
 fn restore(app: &mut Tern, at: usize, kept: Kept) {
 	let Tern { ui, surface_media, .. } = app;
 	let h = &mut surface_media.hosted[at];
-	caption(ui, h, Some(&kept.file));
+	toolbar(ui, h.view.root(), Some((&h.asked, Some(&kept.file), false)));
 	h.file = Some(kept.file);
 	let id = h.id;
 	show_bytes(app, id, &kept.bytes);
-}
-
-/// Names `h`'s file in its bar: `file`'s name, its path as the tooltip
-/// (the node's path for both when it did not resolve), and the `rev`.
-fn caption(ui: &mut Ui<Tern>, h: &Hosted, file: Option<&FileRef>) {
-	let (shown, title) = file.map_or_else(
-		|| (h.asked.path.clone(), h.asked.path.clone()),
-		|f| (f.name().to_owned(), f.path.display().to_string()),
-	);
-	ui.set_text(h.name, &shown);
-	ui.set_attr(h.bar, "title", title);
-	ui.set_text(h.rev, h.asked.rev.as_deref().unwrap_or_default());
-	ui.toggle_class(h.rev, "on", h.asked.rev.is_some());
 }
 
 /// Viewer `id`'s index.
@@ -694,31 +743,33 @@ fn find(app: &Tern, id: u64) -> Option<usize> {
 
 /// Shows `media` in viewer `id`.
 fn show(app: &mut Tern, id: u64, media: Media<'_>) {
-	let waker = EditorHost::waker(app);
+	let waker = app.service_wake(Capability::Files);
 	let Tern { ui, surface_media, .. } = app;
 	let Some(h) = surface_media.hosted.iter_mut().find(|h| h.id == id) else {
 		return;
 	};
 	h.load = Load::Done;
 	let name = h.label();
-	h.view.show(ui, media, &name, &waker);
-	ui.toggle_class(h.full, "off", h.view.picture().is_none());
+	h.view.with(ui, |ui, view| {
+		view.show(ui, media, &name, &waker);
+		toolbar(ui, h.view.root(), Some((&h.asked, h.file.as_ref(), view.picture().is_some())));
+	});
 }
 
 /// Opens viewer `id`'s picture in the lightbox (its Expand button, and
-/// `EditorHost::view_image` for a double-click on it); whether one showed
+/// `EditorPolicy::view_image` for a double-click on it); whether one showed
 /// to open.
 pub fn expand(app: &mut Tern, id: u64) -> bool {
 	let Some(h) = app.surface_media.hosted.iter().find(|h| h.id == id) else {
 		return false;
 	};
-	let Some(bytes) = h.view.picture() else {
+	let Some(bytes) = h.view.get(&app.ui).and_then(MediaView::picture).cloned() else {
 		return false;
 	};
 	let shot = Shot {
-		bytes:  Arc::clone(bytes),
-		name:   h.file.as_ref().map_or_default(|f| f.name().to_owned()),
-		href:   None,
+		bytes,
+		name: h.file.as_ref().map_or_default(|f| f.name().to_owned()),
+		href: None,
 		source: None,
 	};
 	lightbox::open(app, vec![shot], 0);
@@ -1118,7 +1169,7 @@ fn poll_assets(app: &mut Tern, id: u64) {
 		}),
 	}
 	for (path, answer) in answers {
-		h.view.asset(ui, &path, answer);
+		h.view.with(ui, |ui, view| view.asset(ui, &path, answer));
 	}
 }
 
@@ -1131,25 +1182,8 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	let now = ui.now;
 	// The frame's list of viewers: on the stack for the usual handful.
-	let mut views: SmallVec<[&mut MediaView; 8]> = surface_media
-		.hosted
-		.iter_mut()
-		.map(|h| &mut h.view)
-		.collect();
-	media::tick(ui, &mut views, now)
-}
-
-/// Viewer `id`, for `EditorHost::media`.
-pub fn media(app: &mut Tern, id: u64) -> Option<MediaMut<'_, Tern>> {
-	let Tern { ui, surface_media, .. } = app;
-	let h = surface_media.hosted.iter_mut().find(|h| h.id == id)?;
-	Some(MediaMut { ui, view: &mut h.view })
-}
-
-/// Viewer `id`'s image view, for `EditorHost::image`.
-pub fn image(app: &mut Tern, id: u64) -> Option<ImageMut<'_, Tern>> {
-	let MediaMut { ui, view } = media(app, id)?;
-	Some(ImageMut { ui, view: view.image_mut()? })
+	let handles: SmallVec<[MediaHandle; 8]> = surface_media.hosted.iter().map(|h| h.view).collect();
+	media::tick_handles(ui, &handles, now)
 }
 
 /// Viewer `id`'s model asks for sibling file `path` (relative to the
@@ -1185,7 +1219,9 @@ pub fn asset(app: &mut Tern, id: u64, path: &str) {
 	let h = &mut surface_media.hosted[at];
 	match answer {
 		Ok(ticket) => h.assets.push((ticket, path.to_owned())),
-		Err(why) => h.view.asset(ui, path, Err(why)),
+		Err(why) => {
+			h.view.with(ui, |ui, view| view.asset(ui, path, Err(why)));
+		},
 	}
 }
 
@@ -1193,24 +1229,28 @@ pub fn asset(app: &mut Tern, id: u64, path: &str) {
 /// the pointer is over the image (Copy color applies). As a git compare
 /// side's.
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
+	let Some(at) = find(app, id) else {
+		return;
+	};
+	let el = app.surface_media.hosted[at].view.root();
 	let mut items = vec![
 		MenuItem::new(tr!("stage.surface_media.copy_image"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
-			.on_click(move |app: &mut Tern| media::copy_image(app, id)),
+			.on_click(move |doc| media::copy_image(doc, el)),
 	];
 	if pixel {
 		items.push(
 			MenuItem::new(tr!("stage.surface_media.copy_color"))
 				.lead(Icon::Image)
 				.sub(crate::view::menus::glyphs("⇧⌘C"))
-				.on_click(move |app: &mut Tern| media::copy_color(app, id)),
+				.on_click(move |doc| media::copy_color(doc, el)),
 		);
 	}
 	let zoom = move |to: Zoom| {
-		move |app: &mut Tern| {
-			if let Some(ImageMut { ui, view }) = image(app, id) {
-				view.zoom(ui, to, None);
+		move |doc: &mut Document| {
+			if let Some(img) = MediaHandle::from_root(el).get(doc).and_then(|v| v.image()) {
+				img.with(doc, |ui, view| view.zoom(ui, to, None));
 			}
 		}
 	};
@@ -1239,11 +1279,11 @@ pub fn settled(app: &Tern) -> bool {
 	lightbox::settled(app)
 		&& super::surface_read::settled(app)
 		&& app.surface_media.snaps.is_empty()
-		&& app
-			.surface_media
-			.hosted
-			.iter()
-			.all(|h| h.load == Load::Done && h.assets.is_empty() && h.view.settled())
+		&& app.surface_media.hosted.iter().all(|h| {
+			h.load == Load::Done
+				&& h.assets.is_empty()
+				&& h.view.get(&app.ui).is_some_and(|v| v.settled(&app.ui))
+		})
 }
 
 /// The surfaces' media viewers' world commands.

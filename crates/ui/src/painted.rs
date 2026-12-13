@@ -53,7 +53,10 @@ pub trait Painted: Any {
 	/// more, and `None` paints wherever the node lies (never culled). Asked
 	/// once per paint while culling applies and
 	/// once per content change for its ancestors' extents.
-	fn ink(&self, border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		border_box: crate::PxRect<crate::LocalPx>,
+	) -> Option<crate::PxRect<crate::LocalPx>> {
 		Some(border_box)
 	}
 

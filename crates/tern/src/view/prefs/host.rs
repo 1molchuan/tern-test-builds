@@ -21,15 +21,18 @@
 //! Either rebuilds as the hosts change ([`sync`]): a link's state, its next
 //! try, who acts there.
 
+use std::rc::Rc;
+
 use stencil_kit::{MenuItem, prefs::section};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, TimerId, ui};
+use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag, TimerId, ui};
 use web_time::Instant;
 
-use super::{Page, Tern};
+use super::{HostSnapshot, TernPrefsModel, kit};
 use crate::{
 	session::hosts::{HostId, HostState},
 	view::{
+		Tern,
 		hosts::{self as hostview, Pick},
 		menus,
 		phone_sheet::{self, Detent, Dismiss, Row, Spec},
@@ -77,6 +80,21 @@ impl Item {
 		})
 	}
 
+	/// From a cached host snapshot.
+	fn from_snapshot(h: &HostSnapshot) -> Self {
+		Self {
+			id:       h.id,
+			name:     h.name.clone(),
+			address:  h.address.clone(),
+			state:    h.state.clone(),
+			retry_at: h.retry_at,
+			identity: h.identity.clone(),
+			local:    h.local,
+			shared:   h.shared.clone(),
+			changed:  h.changed.clone(),
+		}
+	}
+
 	/// The line under its name: why it failed, what it waits on, else who
 	/// acts there (or its address).
 	fn line(&self) -> String {
@@ -107,189 +125,170 @@ fn sentence(text: &str) -> String {
 		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
-/// The hosts as the phone's Hosts page last showed them
-/// ([`super::Prefs::hosts_seen`]).
-#[derive(PartialEq)]
-pub(super) struct Seen(Vec<Item>);
-
-/// Rebuilds the phone's Hosts page, or the host page over it, once what it
-/// shows of the hosts changed (links come and go while it shows).
-pub(super) fn sync(app: &mut Tern) {
-	let k = &app.prefs.kit;
-	let showing = crate::view::phone::on(app)
-		&& super::is_open(app)
-		&& !k.listing()
-		&& k.query().is_empty()
-		&& k.page() == Some(Page::Hosts);
-	if !showing {
-		app.prefs.hosts_seen = None;
-		return;
-	}
-	let now = Seen(
-		app.session
-			.hosts()
-			.iter()
-			.filter_map(|h| Item::of(app, h.id))
-			.collect(),
-	);
-	if app
-		.prefs
-		.hosts_seen
-		.as_ref()
-		.is_some_and(|seen| *seen != now)
+/// Builds the page: the list, or the host `model.host` names.
+pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	stop_countdown(doc, prefs.root());
+	match model
+		.host
+		.and_then(|id| model.hosts.iter().find(|h| h.id == id))
 	{
-		stencil_kit::prefs::refresh(app);
-	}
-	app.prefs.hosts_seen = Some(now);
-}
-
-/// Builds the page: the list, or the host `app.prefs.host` names.
-pub fn build(app: &mut Tern) {
-	stop_countdown(app);
-	match app.prefs.host.and_then(|id| Item::of(app, id)) {
-		Some(item) => page(app, &item),
-		None => list(app),
+		Some(h) => page(doc, prefs, model, h),
+		None => list(doc, prefs, model),
 	}
 }
 
 // ------------------------------------------------------------------ the list
 
 /// The list of computers and hosts, with the thumb-zone bar.
-fn list(app: &mut Tern) {
-	let items: Vec<Item> = app
-		.session
-		.hosts()
-		.iter()
-		.filter_map(|h| Item::of(app, h.id))
-		.collect();
+fn list(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	let items: Vec<Item> = model.hosts.iter().map(Item::from_snapshot).collect();
 	let mut first = None;
 	// iOS and Android only connect: no sessions of their own to list.
 	if cfg!(hosts)
 		&& let Some(local) = items.iter().find(|h| h.local)
 	{
-		let rows = section(app, &stencil_i18n::tr!("prefs.host.your_computer"));
+		let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.your_computer"));
 		first = Some(rows);
-		host_row(app, rows, local);
+		host_row(doc, prefs, rows, local);
 	}
-	let rows = section(app, &stencil_i18n::tr!("prefs.host.remote_hosts"));
+	let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.remote_hosts"));
 	let first = first.unwrap_or(rows);
 	let mut any = false;
 	for item in items.iter().filter(|h| !h.local) {
-		host_row(app, rows, item);
+		host_row(doc, prefs, rows, item);
 		any = true;
 	}
 	#[cfg(native)]
 	{
-		any |= saved(app, rows);
+		any |= saved(doc, prefs, model, rows);
 	}
 	if !any {
-		let ui = &mut app.ui;
-		ui!(ui, rows =>
+		let empty = doc.create(Tag::Div);
+		doc.append(rows, empty);
+		ui!(patch doc, empty =>
 			<div class="pf-row tn-hr-none">{stencil_i18n::tr!("prefs.host.no_remote_hosts_yet_add_one_by")}</div>
 		);
 	}
 	#[cfg(native)]
 	{
-		shared(app);
-		let rows = section(app, &stencil_i18n::tr!("prefs.host.notices"));
-		let on = app.session.settings.host_notices;
-		let ui = &mut app.ui;
+		shared(doc, prefs, model);
+		let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.notices"));
+		let on = model.settings.host_notices;
 		Row::new(stencil_i18n::tr!("prefs.host.connection_notices"))
 			.icon(Icon::Bell)
 			.title(stencil_i18n::tr!("prefs.host.say_when_a_remote_host_can_t"))
 			.key("host-notices")
-			.switch(on, |app, on| {
-				app.session.settings.host_notices = on;
-				app.session.save_settings();
-				app.render();
+			.switch(on, move |doc, on| {
+				super::with_model(doc, prefs, |m| m.settings.host_notices = on);
+				crate::view::defer(doc, move |app| {
+					app.session.settings.host_notices = on;
+					app.session.save_settings();
+					app.render();
+				});
 			})
-			.mount(ui, rows);
+			.mount(doc, rows);
 	}
-	let ssh = hostview::ssh_suggestions(app);
-	if !ssh.is_empty() {
-		let rows = section(app, &stencil_i18n::tr!("prefs.host.in_your_ssh_config"));
-		let ui = &mut app.ui;
-		for alias in ssh {
+	if !model.ssh_suggestions.is_empty() {
+		let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.in_your_ssh_config"));
+		for alias in &model.ssh_suggestions {
 			let picked = alias.clone();
-			ui!(ui, rows =>
+			let ssh_row = doc.create(Tag::Div);
+			doc.append(rows, ssh_row);
+			ui!(patch doc, ssh_row =>
 				<div class="pf-row tn-hr ssh">
 					<i:terminal/>
-					<span class="tn-hr-nm">{alias}</span>
-					<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
-						hostview::open_setup(app, &picked);
+					<span class="tn-hr-nm">{alias.clone()}</span>
+					<button class="tn-hr-act tp-press tp-btn" on:click={move |doc: &mut Document, _| {
+						let picked = picked.clone();
+						crate::view::defer(doc, move |app| hostview::open_setup(app, &picked));
 					}}>{stencil_i18n::tr!("prefs.host.set_up")}</button>
 				</div>
 			);
 		}
 	}
-	bar(app, first);
+	bar(doc, first);
 }
 
 /// One host's row: dot, name (this machine's tag), its line, Verify or a
 /// chevron. A tap pushes its page; a long press (the secondary button)
 /// opens its menu.
-fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
+fn host_row(doc: &mut Document, prefs: kit::Prefs, rows: NodeId, item: &Item) {
 	let id = item.id;
 	let line = item.line();
 	let verify = matches!(item.state, HostState::Verify(_));
 	let label = format!("{}, {}", item.name, item.state.describe());
-	let ui = &mut app.ui;
-	let r = ui!(ui, rows =>
+	let mut dot = NodeId::default();
+	let mut head = NodeId::default();
+	let hr = doc.create(Tag::Div);
+	doc.append(rows, hr);
+	ui!(patch doc, hr =>
 		<div class="pf-row tn-hr" role="button" tabindex="0" aria-label={label}
-			on:click={move |app: &mut Tern, _| super::push_host(app, id)}>
-			<span ref=dot aria-hidden="true"/>
+			on:click={move |doc: &mut Document, _| super::push_host(doc, prefs, id)}>
+			<span ref={&mut dot} aria-hidden="true"/>
 			<div class="tn-hr-who">
-				<div ref=head class="tn-hr-t">
+				<div ref={&mut head} class="tn-hr-t">
 					<span class="tn-hr-nm">{item.name.clone()}</span>
 				</div>
-				<div ref=line class="tn-hr-s">{line}</div>
+				<div class="tn-hr-s">{line}</div>
 			</div>
 		</div>
 	);
 	if item.local {
-		ui!(ui, r.head => <span class="tn-hr-tag">{crate::session::hosts::this_machine_label()}</span>);
+		let tag = doc.create(Tag::Span);
+		doc.append(head, tag);
+		ui!(patch doc, tag => <span class="tn-hr-tag">{crate::session::hosts::this_machine_label()}</span>);
 	}
-	crate::view::hosts::set_dot(ui, r.dot, &item.state);
+	crate::view::hosts::set_dot(doc, dot, &item.state);
 	if verify {
-		ui!(ui, r.root =>
-			<button class="tn-hr-verify tp-press tp-btn" on:click={move |app: &mut Tern, ev: &mut Event| {
+		let btn = doc.create(Tag::Button);
+		doc.append(hr, btn);
+		ui!(patch doc, btn =>
+			<button class="tn-hr-verify tp-press tp-btn" on:click={move |doc: &mut Document, ev: &mut Event| {
 				ev.stop();
-				touch::haptic(app, Haptic::Light);
-				hostview::open_verify(app, id);
+				crate::view::defer(doc, move |app| {
+					touch::haptic(app, Haptic::Light);
+					hostview::open_verify(app, id);
+				});
 			}}>{stencil_i18n::tr!("prefs.host.verify")}</button>
 		);
 	} else if item.changed.is_some() {
-		ui!(ui, r.root =>
-			<button class="tn-hr-verify tp-press tp-btn" on:click={move |app: &mut Tern, ev: &mut Event| {
+		let btn = doc.create(Tag::Button);
+		doc.append(hr, btn);
+		ui!(patch doc, btn =>
+			<button class="tn-hr-verify tp-press tp-btn" on:click={move |doc: &mut Document, ev: &mut Event| {
 				ev.stop();
-				touch::haptic(app, Haptic::Light);
-				confirm_retrust(app, id);
+				crate::view::defer(doc, move |app| {
+					touch::haptic(app, Haptic::Light);
+					confirm_retrust(app, id);
+				});
 			}}>{stencil_i18n::tr!("prefs.host.trust_new_key")}</button>
 		);
 	} else {
-		ui!(ui, r.root => <span class="tn-hr-chev" aria-hidden="true"><i:chev-r/></span>);
+		let chev = doc.create(Tag::Span);
+		doc.append(hr, chev);
+		ui!(patch doc, chev => <span class="tn-hr-chev" aria-hidden="true"><i:chev-r/></span>);
 	}
 	if !item.local {
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		doc.on(hr, EventKind::PointerDown, move |doc: &mut Document, ev| {
 			if ev.button != PointerButton::Secondary {
 				return;
 			}
 			ev.prevent();
 			ev.stop();
-			touch::haptic(app, Haptic::Medium);
-			host_menu(app, id, ev.x, ev.y);
+			host_menu(doc, prefs, id, ev.x, ev.y);
 		});
 	}
 }
 
 /// A remote host's long-press menu: Disconnect… and Forget… (the host
 /// page's twins).
-fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
-	let Some((name, changed)) = app
-		.session
-		.host(id)
-		.map(|h| (h.name.clone(), h.changed_key.is_some()))
-	else {
+fn host_menu(doc: &mut Document, prefs: kit::Prefs, id: HostId, x: f32, y: f32) {
+	let Some((name, changed, can_up, can_down)) = super::with_model(doc, prefs, |m| {
+		m.hosts
+			.iter()
+			.find(|h| h.id == id)
+			.map(|h| (h.name.clone(), h.changed.is_some(), h.can_move_up, h.can_move_down))
+	}) else {
 		return;
 	};
 	let mut items = Vec::new();
@@ -297,75 +296,87 @@ fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
 		items.push(
 			MenuItem::new(stencil_i18n::tr!("prefs.host.trust_new_key"))
 				.lead(Icon::Lock)
-				.on_click(move |app: &mut Tern| confirm_retrust(app, id)),
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| confirm_retrust(app, id));
+				}),
 		);
 	}
 	items.extend([
 		MenuItem::new(stencil_i18n::tr!("prefs.host.move_up"))
 			.lead(Icon::ArrowUp)
-			.disabled(!app.session.can_move_host(id, true))
-			.on_click(move |app: &mut Tern| move_host(app, id, true)),
+			.disabled(!can_up)
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| move_host(app, id, true));
+			}),
 		MenuItem::new(stencil_i18n::tr!("prefs.host.move_down"))
 			.lead(Icon::ArrowDown)
-			.disabled(!app.session.can_move_host(id, false))
-			.on_click(move |app: &mut Tern| move_host(app, id, false)),
+			.disabled(!can_down)
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| move_host(app, id, false));
+			}),
 		MenuItem::new(stencil_i18n::tr!("prefs.host.disconnect_2"))
 			.lead(Icon::Plug)
-			.on_click(move |app: &mut Tern| confirm_disconnect(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| confirm_disconnect(app, id));
+			}),
 		MenuItem::new(stencil_i18n::tr!(
 			"prefs.host.forget_name_ellipsis",
 			name = stencil_i18n::Arg::display(&(name))
 		))
 		.lead(Icon::Trash)
-		.on_click(move |app: &mut Tern| confirm_forget(app, id)),
+		.on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| confirm_forget(app, id));
+		}),
 	]);
-	menus::open_at(app, x, y, items);
+	crate::view::defer(doc, move |app| {
+		touch::haptic(app, Haptic::Medium);
+		menus::open_at(app, x, y, items);
+	});
 }
 
 /// Saved hosts not in the window now, each with Connect; whether any.
 #[cfg(native)]
-fn saved(app: &mut Tern, rows: NodeId) -> bool {
-	if app.session.is_ephemeral() {
+fn saved(doc: &mut Document, _prefs: kit::Prefs, model: &TernPrefsModel, rows: NodeId) -> bool {
+	if model.ephemeral {
 		return false;
 	}
-	let shown: Vec<String> = app
-		.session
-		.hosts()
-		.iter()
-		.map(|h| h.address().to_owned())
-		.collect();
+	let shown: Vec<&str> = model.hosts.iter().map(|h| h.address.as_str()).collect();
 	let mut any = false;
 	for crate::daemon::remote::SavedHost { spec, name } in crate::daemon::remote::hosts() {
 		let address = spec.to_string();
-		if shown.contains(&address) {
+		if shown.contains(&address.as_str()) {
 			continue;
 		}
 		any = true;
 		let name = name.unwrap_or_else(|| spec.name());
 		let label = name.clone();
-		let ui = &mut app.ui;
-		let r = ui!(ui, rows =>
+		let hr = doc.create(Tag::Div);
+		doc.append(rows, hr);
+		ui!(patch doc, hr =>
 			<div class="pf-row tn-hr off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-hr-who">
 					<div class="tn-hr-t"><span class="tn-hr-nm">{name}</span></div>
 					<div class="tn-hr-s">{address.clone()}</div>
 				</div>
-				<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
-					if let Err(error) = app.session.add_host(&address) {
-						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.host.could_not_connect"), &error);
-					}
-					app.render();
+				<button class="tn-hr-act tp-press tp-btn" on:click={move |doc: &mut Document, _| {
+					let address = address.clone();
+					crate::view::defer(doc, move |app| {
+						if let Err(error) = app.session.add_host(&address) {
+							stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.host.could_not_connect"), &error);
+						}
+						app.render();
+					});
 				}}>{stencil_i18n::tr!("prefs.host.connect")}</button>
 			</div>
 		);
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		doc.on(hr, EventKind::PointerDown, move |doc: &mut Document, ev| {
 			if ev.button != PointerButton::Secondary {
 				return;
 			}
 			ev.prevent();
 			ev.stop();
-			touch::haptic(app, Haptic::Medium);
+			let (x, y) = (ev.x, ev.y);
 			let (spec, name) = (spec.clone(), label.clone());
 			let items = vec![
 				MenuItem::new(stencil_i18n::tr!(
@@ -373,11 +384,17 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 					name = stencil_i18n::Arg::display(&(name))
 				))
 				.lead(Icon::Trash)
-				.on_click(move |app: &mut Tern| {
-					confirm_forget_saved(app, spec.clone(), name.clone());
+				.on_click(move |doc: &mut Document| {
+					let (spec, name) = (spec.clone(), name.clone());
+					crate::view::defer(doc, move |app| {
+						confirm_forget_saved(app, spec, name);
+					});
 				}),
 			];
-			menus::open_at(app, ev.x, ev.y, items);
+			crate::view::defer(doc, move |app| {
+				touch::haptic(app, Haptic::Medium);
+				menus::open_at(app, x, y, items);
+			});
 		});
 	}
 	any
@@ -387,31 +404,36 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 /// with Connect ([`crate::session::Session::shared_hosts`]); nothing when
 /// there are none.
 #[cfg(native)]
-fn shared(app: &mut Tern) {
-	let offered = app.session.shared_hosts();
-	if offered.is_empty() {
+fn shared(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	if model.shared_hosts.is_empty() {
 		return;
 	}
-	let rows = section(app, &stencil_i18n::tr!("prefs.host.from_your_hosts"));
-	for offer in offered {
-		let from = app
-			.session
-			.host(offer.from)
-			.map_or_default(|h| h.name.clone());
+	let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.from_your_hosts"));
+	for offer in &model.shared_hosts {
+		let from = model
+			.hosts
+			.iter()
+			.find(|h| h.id == offer.from)
+			.map_or_default(|h| h.name.as_str());
 		let (name, line) = (offer.name.clone(), format!("Saved on {from} · {}", offer.address));
-		let ui = &mut app.ui;
-		ui!(ui, rows =>
+		let offer = offer.clone();
+		let hr = doc.create(Tag::Div);
+		doc.append(rows, hr);
+		ui!(patch doc, hr =>
 			<div class="pf-row tn-hr off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-hr-who">
 					<div class="tn-hr-t"><span class="tn-hr-nm">{name}</span></div>
 					<div class="tn-hr-s">{line}</div>
 				</div>
-				<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
-					if let Err(error) = app.session.add_shared_host(&offer) {
-						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.host.could_not_connect"), &error);
-					}
-					app.render();
+				<button class="tn-hr-act tp-press tp-btn" on:click={move |doc: &mut Document, _| {
+					let offer = offer.clone();
+					crate::view::defer(doc, move |app| {
+						if let Err(error) = app.session.add_shared_host(&offer) {
+							stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.host.could_not_connect"), &error);
+						}
+						app.render();
+					});
 				}}>{stencil_i18n::tr!("prefs.host.connect")}</button>
 			</div>
 		);
@@ -422,18 +444,20 @@ fn shared(app: &mut Tern) {
 /// at the screen's foot: Scan code (as Settings' Pair a computer, the
 /// scanner says so where there is no camera; none in a browser tab) and the
 /// white Add host pill.
-fn bar(app: &mut Tern, first: NodeId) {
-	let ui = &mut app.ui;
-	let Some(page) = ui.parent(first).and_then(|sec| ui.parent(sec)) else {
+fn bar(doc: &mut Document, first: NodeId) {
+	let Some(page) = doc.parent(first).and_then(|sec| doc.parent(sec)) else {
 		return;
 	};
-	let r = ui!(ui, page =>
+	let mut scan_btn = NodeId::default();
+	let bar_el = doc.create(Tag::Div);
+	doc.append(page, bar_el);
+	ui!(patch doc, bar_el =>
 		<div class="tn-hl-bar">
-			<button ref=scan class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| scan(app)}><i:scan-qr/>{stencil_i18n::tr!("prefs.host.scan_code")}</button>
-			<button class="ps-primary tp-press" on:click={|app: &mut Tern, _| hostview::open_dialog(app, "")}><i:plus/>{stencil_i18n::tr!("prefs.host.add_host")}</button>
+			<button ref={&mut scan_btn} class="tn-hs-pill tp-press" on:click={|doc: &mut Document, _| crate::view::defer(doc, scan)}><i:scan-qr/>{stencil_i18n::tr!("prefs.host.scan_code")}</button>
+			<button class="ps-primary tp-press" on:click={|doc: &mut Document, _| crate::view::defer(doc, |app| hostview::open_dialog(app, ""))}><i:plus/>{stencil_i18n::tr!("prefs.host.add_host")}</button>
 		</div>
 	);
-	ui.set_attr(r.scan, "hidden", cfg!(wasm));
+	doc.set_attr(scan_btn, "hidden", cfg!(wasm));
 }
 
 /// Scan code: the scanner, which pairs with the computer whose code it
@@ -456,39 +480,40 @@ fn scan(app: &mut Tern) {
 // ------------------------------------------------------------------ a host's
 // page
 
-/// Host `item`'s page.
-fn page(app: &mut Tern, item: &Item) {
-	let id = item.id;
-	let card = status(app, item);
+/// Host `snap`'s page.
+fn page(doc: &mut Document, prefs: kit::Prefs, _model: &TernPrefsModel, snap: &HostSnapshot) {
+	let id = snap.id;
+	let item = Item::from_snapshot(snap);
+	let card = status(doc, prefs, &item);
 	if let Some(identity) = &item.identity {
-		let rows = section(app, &stencil_i18n::tr!("prefs.host.signed_in_as"));
-		let ui = &mut app.ui;
-		ui!(ui, rows => <div class="pf-row tn-hp-who">{identity.clone()}</div>);
+		let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.signed_in_as"));
+		let who = doc.create(Tag::Div);
+		doc.append(rows, who);
+		ui!(patch doc, who => <div class="pf-row tn-hp-who">{identity.clone()}</div>);
 	}
-	let here = hostview::attached_here(app, id);
-	if !here.is_empty() {
-		let rows = section(app, &stencil_i18n::tr!("prefs.host.also_attached_here"));
-		let ui = &mut app.ui;
-		for (name, chain, since) in here {
+	if !snap.attached_here.is_empty() {
+		let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.also_attached_here"));
+		for (name, chain, since) in &snap.attached_here {
 			let initial = name
 				.chars()
 				.next()
 				.map_or_default(|c| c.to_uppercase().collect::<String>());
-			ui!(ui, rows =>
+			let peer = doc.create(Tag::Div);
+			doc.append(rows, peer);
+			ui!(patch doc, peer =>
 				<div class="pf-row tn-hp-peer">
 					<span class="tn-hp-av" aria-hidden="true">{initial}</span>
 					<div class="tn-hr-who">
-						<div class="tn-hr-t"><span class="tn-hr-nm">{name}</span></div>
-						<div class="tn-hr-s">{chain}</div>
+						<div class="tn-hr-t"><span class="tn-hr-nm">{name.clone()}</span></div>
+						<div class="tn-hr-s">{chain.clone()}</div>
 					</div>
-					<span class="tn-hp-since">{since}</span>
+					<span class="tn-hp-since">{since.clone()}</span>
 				</div>
 			);
 		}
 	}
-	let rows = section(app, &item.name);
+	let rows = section(doc, prefs, &item.name);
 	let connected = item.state == HostState::Connected;
-	let ui = &mut app.ui;
 	Row::new(stencil_i18n::tr!(
 		"prefs.host.new_session_on_name",
 		name = stencil_i18n::Arg::display(&(item.name))
@@ -496,46 +521,50 @@ fn page(app: &mut Tern, item: &Item) {
 	.icon(Icon::Plus)
 	.tall()
 	.disabled(!connected)
-	.on_click(move |app| {
-		app.session.new_space_on(id, None);
-		super::close(app);
-		app.render();
+	.on_click(move |doc| {
+		crate::view::defer(doc, move |app| {
+			app.session.new_space_on(id, None);
+			super::close(app);
+			app.render();
+		});
 	})
-	.mount(ui, rows);
+	.mount(doc, rows);
 	Row::new(stencil_i18n::tr!("prefs.host.switch_host"))
 		.icon(Icon::Swap)
 		.tall()
 		.chevron()
-		.on_click(|app| {
-			super::close(app);
-			hostview::open_pick(app, Pick::Switch);
+		.on_click(|doc| {
+			crate::view::defer(doc, |app| {
+				super::close(app);
+				hostview::open_pick(app, Pick::Switch);
+			});
 		})
-		.mount(ui, rows);
+		.mount(doc, rows);
 	#[cfg(desktop)]
-	if hostview::update::offered(app, id).is_some() {
-		let ui = &mut app.ui;
+	if snap.update_offered.is_some() {
 		Row::new(stencil_i18n::tr!("prefs.host.update_tern"))
 			.icon(Icon::Download)
 			.tall()
-			.on_click(move |app| hostview::update::start(app, id))
-			.mount(ui, rows);
+			.on_click(move |doc| {
+				crate::view::defer(doc, move |app| hostview::update::start(app, id));
+			})
+			.mount(doc, rows);
 	}
 	if !item.local {
-		let rows = section(app, "");
-		let (up, down) = (app.session.can_move_host(id, true), app.session.can_move_host(id, false));
-		let ui = &mut app.ui;
+		let rows = section(doc, prefs, "");
+		let (up, down) = (snap.can_move_up, snap.can_move_down);
 		Row::new(stencil_i18n::tr!("prefs.host.move_up"))
 			.icon(Icon::ArrowUp)
 			.disabled(!up)
 			.key("move-up")
-			.on_click(move |app| move_host(app, id, true))
-			.mount(ui, rows);
+			.on_click(move |doc| crate::view::defer(doc, move |app| move_host(app, id, true)))
+			.mount(doc, rows);
 		Row::new(stencil_i18n::tr!("prefs.host.move_down"))
 			.icon(Icon::ArrowDown)
 			.disabled(!down)
 			.key("move-down")
-			.on_click(move |app| move_host(app, id, false))
-			.mount(ui, rows);
+			.on_click(move |doc| crate::view::defer(doc, move |app| move_host(app, id, false)))
+			.mount(doc, rows);
 		let address = item.address.clone();
 		Row::new(stencil_i18n::tr!("prefs.host.notices"))
 			.icon(Icon::Bell)
@@ -544,25 +573,32 @@ fn page(app: &mut Tern, item: &Item) {
 				item.name
 			))
 			.key("notices")
-			.switch(!app.session.host_quiet(&item.address), move |app, on| {
-				app.session.set_host_quiet(&address, !on);
-				app.render();
+			.switch(!snap.quiet, move |doc, on| {
+				let addr = address.clone();
+				super::with_model(doc, prefs, |m| {
+					m.set_host_quiet(&addr, !on);
+				});
+				let addr = address.clone();
+				crate::view::defer(doc, move |app| {
+					app.session.set_host_quiet(&addr, !on);
+					app.render();
+				});
 			})
-			.mount(ui, rows);
+			.mount(doc, rows);
 		if item.changed.is_some() {
 			Row::new(stencil_i18n::tr!("prefs.host.trust_new_key"))
 				.icon(Icon::Lock)
 				.tall()
 				.key("retrust")
-				.on_click(move |app| confirm_retrust(app, id))
-				.mount(ui, rows);
+				.on_click(move |doc| crate::view::defer(doc, move |app| confirm_retrust(app, id)))
+				.mount(doc, rows);
 		}
 		Row::new(stencil_i18n::tr!("prefs.host.disconnect_2"))
 			.icon(Icon::Plug)
 			.tall()
 			.key("disconnect")
-			.on_click(move |app| confirm_disconnect(app, id))
-			.mount(ui, rows);
+			.on_click(move |doc| crate::view::defer(doc, move |app| confirm_disconnect(app, id)))
+			.mount(doc, rows);
 		Row::new(stencil_i18n::tr!(
 			"prefs.host.forget_name",
 			name = stencil_i18n::Arg::display(&(item.name))
@@ -571,21 +607,24 @@ fn page(app: &mut Tern, item: &Item) {
 		.tall()
 		.destructive()
 		.key("forget")
-		.on_click(move |app| confirm_forget(app, id))
-		.mount(ui, rows);
+		.on_click(move |doc| crate::view::defer(doc, move |app| confirm_forget(app, id)))
+		.mount(doc, rows);
 	}
 	if item.state.retryable() {
-		let ui = &mut app.ui;
-		let Some(page) = ui.parent(card).and_then(|sec| ui.parent(sec)) else {
+		let Some(page) = doc.parent(card).and_then(|sec| doc.parent(sec)) else {
 			return;
 		};
-		ui!(ui, page =>
+		let bar_el = doc.create(Tag::Div);
+		doc.append(page, bar_el);
+		ui!(patch doc, bar_el =>
 			<div class="tn-hl-bar">
-				<button class="ps-primary tp-press" data-key="retry" on:click={move |app: &mut Tern, _| {
-					touch::haptic(app, Haptic::Light);
-					#[cfg(native)]
-					app.session.retry_host(id);
-					app.render();
+				<button class="ps-primary tp-press" data-key="retry" on:click={move |doc: &mut Document, _| {
+					crate::view::defer(doc, move |app| {
+						touch::haptic(app, Haptic::Light);
+						#[cfg(native)]
+						app.session.retry_host(id);
+						app.render();
+					});
 				}}><i:refresh/>{stencil_i18n::tr!("prefs.host.retry_now")}</button>
 			</div>
 		);
@@ -595,7 +634,7 @@ fn page(app: &mut Tern, item: &Item) {
 /// The status card: dot, the connection in words, the whole error
 /// (selectable) with Copy error, and what it is doing about it; returns its
 /// section's rows.
-fn status(app: &mut Tern, item: &Item) -> NodeId {
+fn status(doc: &mut Document, prefs: kit::Prefs, item: &Item) -> NodeId {
 	let (title, error, meta) = match &item.state {
 		HostState::Connected => (
 			stencil_i18n::tr!("prefs.host.connected"),
@@ -629,31 +668,38 @@ fn status(app: &mut Tern, item: &Item) -> NodeId {
 			),
 		),
 	};
-	let rows = section(app, &stencil_i18n::tr!("prefs.host.connection"));
-	let ui = &mut app.ui;
-	let r = ui!(ui, rows =>
+	let rows = section(doc, prefs, &stencil_i18n::tr!("prefs.host.connection"));
+	let mut dot = NodeId::default();
+	let card = doc.create(Tag::Div);
+	doc.append(rows, card);
+	ui!(patch doc, card =>
 		<div class="pf-row tn-hp-card">
-			<div class="tn-hp-st"><span ref=dot aria-hidden="true"/><span class="tn-hp-stt">{title}</span></div>
+			<div class="tn-hp-st"><span ref={&mut dot} aria-hidden="true"/><span class="tn-hp-stt">{title}</span></div>
 		</div>
 	);
-	crate::view::hosts::set_dot(ui, r.dot, &item.state);
+	crate::view::hosts::set_dot(doc, dot, &item.state);
 	if let Some(error) = &error {
-		ui!(ui, r.root => <div class="tn-hp-err">{error.clone()}</div>);
+		let err_el = doc.create(Tag::Div);
+		doc.append(card, err_el);
+		ui!(patch doc, err_el => <div class="tn-hp-err">{error.clone()}</div>);
 	}
 	if let Some(meta) = meta {
-		let m =
-			ui!(ui, r.root => <div class="tn-hp-meta"><i:clock/><span ref=text>{meta}</span></div>);
+		let mut text = NodeId::default();
+		let meta_el = doc.create(Tag::Div);
+		doc.append(card, meta_el);
+		ui!(patch doc, meta_el => <div class="tn-hp-meta"><i:clock/><span ref={&mut text}>{meta}</span></div>);
 		if let HostState::Reconnecting { attempt, .. } = item.state {
-			ui.add_class(m.text, "tn-hp-retry");
-			start_countdown(app, m.text, attempt, item.retry_at);
+			doc.add_class(text, "tn-hp-retry");
+			start_countdown(doc, prefs.root(), text, attempt, item.retry_at);
 		}
 	}
-	let ui = &mut app.ui;
 	if let Some(error) = error {
-		ui!(ui, rows =>
-			<button class="pf-row tn-hp-copy" on:click={move |app: &mut Tern, _| {
-				app.ui.copy(error.clone());
-				stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, &stencil_i18n::tr!("prefs.host.copied"), "");
+		let copy_btn = doc.create(Tag::Button);
+		doc.append(rows, copy_btn);
+		ui!(patch doc, copy_btn =>
+			<button class="pf-row tn-hp-copy" on:click={move |doc: &mut Document, _| {
+				doc.copy(error.clone());
+				stencil_kit::toast_level(doc, stencil_kit::ToastLevel::Info, &stencil_i18n::tr!("prefs.host.copied"), "");
 			}}><i:copy/>{stencil_i18n::tr!("prefs.host.copy_error")}</button>
 		);
 	}
@@ -664,9 +710,9 @@ fn status(app: &mut Tern, item: &Item) -> NodeId {
 // countdown
 
 /// A host page's countdown to its reconnecting link's next try
-/// ([`super::Prefs::countdown`]).
+/// (stored on the sheet root).
 #[derive(Default)]
-pub(super) struct Countdown {
+struct Countdown {
 	/// The status card's line it rewrites (`.tn-hp-retry`).
 	text:    Option<NodeId>,
 	/// The attempt the link reported.
@@ -691,44 +737,55 @@ fn retrying(attempt: u32, left: Option<f64>) -> String {
 /// Counts down on `text` to the next try at `retry_at` of a link at
 /// attempt `attempt`, on the window's clock (which a headless window
 /// advances itself).
-fn start_countdown(app: &mut Tern, text: NodeId, attempt: u32, retry_at: Option<Instant>) {
-	stop_countdown(app);
-	let now = app.ui.now;
+fn start_countdown(
+	doc: &mut Document,
+	root: NodeId,
+	text: NodeId,
+	attempt: u32,
+	retry_at: Option<Instant>,
+) {
+	stop_countdown(doc, root);
+	let now = doc.now;
 	let due = retry_at.map(|at| {
 		let left = at.saturating_duration_since(Instant::now());
 		now + left.as_secs_f64() * 1000.0
 	});
-	app.prefs.countdown = Countdown { text: Some(text), attempt, due, timer: None };
-	tick(app);
+	doc.set_state(root, Countdown { text: Some(text), attempt, due, timer: None });
+	tick(doc, root);
 }
 
+#[derive(Clone, Copy)]
+struct HostCountdownTick;
+
 /// Stops the countdown (the page rebuilds or goes).
-fn stop_countdown(app: &mut Tern) {
-	if let Some(timer) = std::mem::take(&mut app.prefs.countdown).timer {
-		app.ui.cancel_timer(timer);
+pub(super) fn stop_countdown(doc: &mut Document, root: NodeId) {
+	let Some(c) = doc.state_mut::<Countdown>(root).map(std::mem::take) else {
+		return;
+	};
+	if let (Some(text), Some(timer)) = (c.text, c.timer) {
+		doc.cancel_timer_for(text, timer);
 	}
 }
 
 /// Shows the seconds left, and again when the whole seconds change, until
 /// the try starts; stops once the line is gone.
-fn tick(app: &mut Tern) {
-	let c = &mut app.prefs.countdown;
-	c.timer = None;
-	let Some(text) = c.text else {
+fn tick(doc: &mut Document, root: NodeId) {
+	let Some((text, attempt, due)) = doc.state_mut::<Countdown>(root).and_then(|c| {
+		c.timer = None;
+		c.text.map(|text| (text, c.attempt, c.due))
+	}) else {
 		return;
 	};
-	let (attempt, due) = (c.attempt, c.due);
-	let live = app
-		.ui
+	let live = doc
 		.query_all(".tn-hp-retry")
 		.unwrap_or_default()
 		.contains(&text);
 	if !live {
-		app.prefs.countdown = Countdown::default();
+		doc.set_state(root, Countdown::default());
 		return;
 	}
-	let left = due.map(|due| due - app.ui.now);
-	app.ui.set_text(text, &retrying(attempt, left));
+	let left = due.map(|due| due - doc.now);
+	doc.set_text(text, &retrying(attempt, left));
 	let Some(left) = left.filter(|&ms| ms > 0.0) else {
 		return;
 	};
@@ -736,7 +793,20 @@ fn tick(app: &mut Tern) {
 		ms if ms > 0.0 => ms,
 		_ => 1000.0,
 	};
-	app.prefs.countdown.timer = Some(app.ui.after(next, tick));
+	struct CountdownWired;
+	if doc.state::<CountdownWired>(text).is_none() {
+		doc.set_state(text, CountdownWired);
+		doc.on_action(text, move |doc: &mut Document, _: &HostCountdownTick| {
+			tick(doc, root);
+			true
+		});
+	}
+	let timer = doc.after_for(text, next, move |doc| {
+		doc.emit(text, HostCountdownTick);
+	});
+	if let Some(c) = doc.state_mut::<Countdown>(root) {
+		c.timer = Some(timer);
+	}
 }
 
 // ------------------------------------------------------------------
@@ -753,21 +823,27 @@ fn confirm(
 	f: impl Fn(&mut Tern) + 'static,
 ) {
 	touch::haptic(app, Haptic::Warning);
+	let f = Rc::new(f);
 	let spec = Spec::new(title)
 		.sub(sentence)
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium)
-		.class("tn-hc");
+		.class("tn-hc")
+		.skins(&[super::PHONE_SETTINGS_HOSTS]);
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
 		let group = phone_sheet::group(ui, parts.page, &action);
+		let f = Rc::clone(&f);
 		Row::new(action)
 			.destructive()
 			.key("confirm")
-			.on_click(move |app| {
-				touch::haptic(app, Haptic::Rigid);
-				phone_sheet::close(app);
-				f(app);
+			.on_click(move |doc| {
+				let f = Rc::clone(&f);
+				crate::view::defer(doc, move |app| {
+					touch::haptic(app, Haptic::Rigid);
+					phone_sheet::close(app);
+					f(app);
+				});
 			})
 			.mount(ui, group);
 	});
@@ -801,7 +877,7 @@ fn confirm_disconnect(app: &mut Tern, id: HostId) {
 		move |app| {
 			#[cfg(native)]
 			app.session.detach_host(id);
-			app.prefs.host = None;
+			super::clear_host(app);
 			app.render();
 		},
 	);
@@ -902,7 +978,7 @@ fn forget(app: &mut Tern, id: HostId) {
 	let pins = unpin(app, &item);
 	#[cfg(native)]
 	app.session.disconnect_host(id);
-	app.prefs.host = None;
+	super::clear_host(app);
 	touch::haptic(app, Haptic::Success);
 	app.render();
 	#[cfg(native)]

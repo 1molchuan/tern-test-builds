@@ -300,6 +300,10 @@ pub(crate) fn options(title: String) -> WindowOptions {
 const TITLE_ATTR: &str = "data-window-title";
 
 impl Doc for Front {
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
 	fn waker(&mut self, wake: Wake) {
 		self.set_waker(wake);
 	}

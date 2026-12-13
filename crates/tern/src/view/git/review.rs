@@ -75,13 +75,14 @@ use stencil_git::{
 };
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
-use stencil_kit::{Empty, MenuItem, Segmented, ToastLevel};
+use stencil_kit::{Empty, MenuItem, Segmented, SegmentedAction, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, Tag, ui};
 
 use super::{
 	GitView,
 	changes::{
+		self,
 		files::{self, Entry, ListKind, Sheet},
 		wip,
 	},
@@ -99,6 +100,32 @@ use crate::{
 		git, guard, stage,
 	},
 };
+
+#[derive(Clone, Copy)]
+enum ReviewAction {
+	SourceMenu(u64, NodeId),
+	SetSide(u64, Side),
+	AskAgent(u64),
+}
+
+fn on_review_action(doc: &mut Document, node: NodeId) {
+	doc.on_action::<ReviewAction>(node, |doc, act| {
+		let act = *act;
+		crate::view::defer(doc, move |app| {
+			handle_action(app, &act);
+		});
+		true
+	});
+}
+
+fn handle_action(app: &mut Tern, act: &ReviewAction) -> bool {
+	match act {
+		ReviewAction::SourceMenu(id, anchor) => source_menu(app, *id, *anchor),
+		ReviewAction::SetSide(id, side) => set_side(app, *id, *side),
+		ReviewAction::AskAgent(id) => request_edits(app, *id),
+	}
+	true
+}
 
 /// Recent commits the source switcher offers.
 const COMMITS: usize = 12;
@@ -159,8 +186,6 @@ pub struct Review {
 	/// ([`Snapshot::refs_sig`](stencil_git::model::Snapshot::refs_sig)):
 	/// asked again once a ref moved.
 	asked:  Option<(ReviewSource, u64)>,
-	/// Mounted parts.
-	n:      Nodes,
 	/// What the sheet last showed.
 	shown:  Option<Frame>,
 }
@@ -183,17 +208,6 @@ pub struct Ending {
 	left:   Option<(String, Scope)>,
 	/// What the repository had open before it.
 	before: Before,
-}
-
-/// A review's mounted parts.
-#[derive(Clone, Copy, Debug, Default)]
-struct Nodes {
-	/// `.gr`, the sheet.
-	sheet: NodeId,
-	/// `.gr-srcs`, the source switcher's row.
-	srcs:  NodeId,
-	/// `.gr-empty`, over the center: the card while there is no file.
-	empty: NodeId,
 }
 
 /// What the sheet shows.
@@ -266,20 +280,42 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let Some(regions) = git::view(app, id).map(|v| v.regions) else {
 		return;
 	};
-	let ui = &mut app.ui;
-	let r = ui!(ui, regions.inspector =>
+	let (head, scroll) = sheet(&mut app.ui, regions.inspector, None);
+	on_review_action(&mut app.ui, regions.inspector);
+	empty(&mut app.ui, regions.surface, None);
+	if let Some(view) = git::view_mut(app, id) {
+		view.inspector.panel.head = head;
+		view.inspector.panel.lists.scroll = scroll;
+	}
+}
+
+fn sheet(
+	doc: &mut Document,
+	host: NodeId,
+	source: Option<(u64, Icon, &str, &str)>,
+) -> (NodeId, NodeId) {
+	let mut head = NodeId::default();
+	let mut scroll = NodeId::default();
+	ui!(retain doc, host =>
 		<div class="ki gr" role="region" aria-label={tr!("git.review.files_to_review")}>
-			<div ref=srcs class="gr-srcs"/>
-			<div ref=head class="ki-head"/>
-			<div ref=scroll class="ki-scroll"/>
+			<div class="gr-srcs">
+				if let Some((id, icon, label, more)) = source {
+					<button class="gr-src" title={tr!("git.review.what_to_review")} aria-haspopup="menu"
+						on:click={move |doc: &mut Document, ev| doc.emit(ev.current, ReviewAction::SourceMenu(id, ev.current))}>
+						<span class="gr-src-ic"><i:{icon}/></span>
+						<span class="gr-src-t">
+							<span class="gr-src-l">{label}</span>
+							<span class="gr-src-d">{more}</span>
+						</span>
+						<i:chev class="gr-src-chev"/>
+					</button>
+				}
+			</div>
+			<div ref={&mut head} class="ki-head"/>
+			<div ref={&mut scroll} class="ki-scroll"/>
 		</div>
 	);
-	let empty = ui!(ui, regions.center => <div class="gr-empty"/>).root;
-	if let Some(view) = git::view_mut(app, id) {
-		view.inspector.panel.head = r.head;
-		view.inspector.panel.lists.scroll = r.scroll;
-		view.review.n = Nodes { sheet: r.root, srcs: r.srcs, empty };
-	}
+	(head, scroll)
 }
 
 /// Reviews `source` (`None`: the working tree) in `root`'s repository: in
@@ -381,8 +417,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 		None => (Reading::Side(side), status),
 	};
 	let next = Frame { reading, detail, error, status, counts, tree, read, notes, pull };
-	let shown = git::view(app, id).and_then(|v| v.review.shown.clone());
-	if shown.as_ref() != Some(&next) {
+	let shown = git::view(app, id).and_then(|v| v.review.shown.as_ref());
+	if shown != Some(&next) {
 		let moved = shown.is_none_or(|s| s.reading != next.reading);
 		rebuild(app, id, &next, moved);
 		if let Some(view) = git::view_mut(app, id) {
@@ -871,8 +907,12 @@ fn source_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 		return;
 	};
 	let now = source_of(app, id);
-	let pick =
-		|source: Option<ReviewSource>| move |app: &mut Tern| set_source(app, id, source.clone());
+	let pick = |source: Option<ReviewSource>| {
+		move |doc: &mut Document| {
+			let source = source.clone();
+			crate::view::defer(doc, move |app| set_source(app, id, source));
+		}
+	};
 	let mut items = vec![
 		MenuItem::new(tr!("git.review.working_tree"))
 			.lead(Icon::Diff)
@@ -985,10 +1025,10 @@ pub fn focus(app: &mut Tern, id: u64) {
 		diff::focus(app, id);
 		return;
 	}
-	let Some(sheet) = git::view(app, id).map(|v| v.review.n.sheet) else {
+	let Some(sheet) = git::view(app, id).map(|v| v.regions.inspector) else {
 		return;
 	};
-	if let Some(&first) = stencil_kit::focus::focusables(&mut app.ui, sheet).first() {
+	if let Some(&first) = app.ui.tab_stops(sheet).first() {
 		stencil_kit::focus::focus(&mut app.ui, first);
 	}
 }
@@ -1093,43 +1133,55 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	let Some(view) = git::view(app, id) else {
 		return;
 	};
-	let (n, head, scroll) =
-		(view.review.n, view.inspector.panel.head, view.inspector.panel.lists.scroll);
+	let regions = view.regions;
 	let kept = if moved {
 		None
 	} else {
-		git::keep(&mut app.ui, n.sheet)
+		git::keep(&mut app.ui, regions.inspector)
 	};
+	let (icon, label, more) = source_label(app, id);
+	let (head, scroll) = sheet(&mut app.ui, regions.inspector, Some((id, icon, &label, &more)));
 	let offset = git::KeptScroll::new(&app.ui, scroll, moved);
 	if let Some(view) = git::view_mut(app, id) {
 		view.inspector.panel.clear();
 	}
-	let (icon, label, more) = source_label(app, id);
-	let ui = &mut app.ui;
-	ui.clear_children(n.srcs);
-	ui.clear_children(head);
-	ui.clear_children(scroll);
-	ui!(ui, n.srcs =>
-		<button class="gr-src" title={tr!("git.review.what_to_review")} aria-haspopup="menu"
-			on:click={move |app: &mut Tern, ev| source_menu(app, id, ev.current)}>
-			<span class="gr-src-ic">{icon}</span>
-			<span class="gr-src-t">
-				<span class="gr-src-l">{label.clone()}</span>
-				<span class="gr-src-d">{more}</span>
-			</span>
-			<i:chev class="gr-src-chev"/>
-		</button>
-	);
-	match &f.reading {
-		Reading::Side(side) => side_switch(ui, head, id, *side, f.counts),
-		Reading::Source(_) => {
-			ui!(ui, head =>
+	let sides = match &f.reading {
+		Reading::Side(side) => Some(
+			Segmented::default()
+				.option(Side::Unstaged.value(), tr!("git.review.unstaged"))
+				.option(Side::Staged.value(), tr!("git.review.staged"))
+				.value(side.value())
+				.class("ki-seg gr-side"),
+		),
+		Reading::Source(_) => None,
+	};
+	let mut side_seg = None;
+	let mut mode_slot = NodeId::default();
+	ui!(patch &mut app.ui, head =>
+		<div class="ki-head">
+			if let Some(props) = sides {
+				<Segmented ref={&mut side_seg} props={props} aria-label={tr!("git.review.side")}
+					on:action={move |doc, node, act: &SegmentedAction| {
+						let SegmentedAction::Select(value) = act;
+						let side = if value == Side::Staged.value() {
+							Side::Staged
+						} else {
+							Side::Unstaged
+						};
+						doc.emit(node, ReviewAction::SetSide(id, side));
+						true
+					}}/>
+			} else {
 				<span class="gr-files">{tr!("git.review.files")}<span class="gr-n">{f.count().to_string()}</span></span>
-			);
-		},
+			}
+			<span class="grow"/>
+			<span ref={&mut mode_slot}/>
+		</div>
+	);
+	if let Some(seg) = side_seg {
+		sync_side_counts(&mut app.ui, seg, f.counts);
 	}
-	ui!(ui, head => <span class="grow"/>);
-	files::mount_mode(app, head, true);
+	files::mount_mode(app, mode_slot, true);
 	let (entries, list) = match &f.reading {
 		Reading::Side(side) => {
 			let entries = git::repo(app, id).map_or_default(|r| entries(r, *side));
@@ -1140,55 +1192,50 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 			None => (Vec::new(), ListKind::Unstaged),
 		},
 	};
-	if !entries.is_empty() {
-		let sum = ui!(&mut app.ui, scroll =>
+	if entries.is_empty() {
+		changes::reconcile_slots(&mut app.ui, scroll, &[]);
+	} else {
+		let slots = changes::reconcile_slots(&mut app.ui, scroll, &[
+			("review_sum", Tag::Section),
+			("review_list", Tag::Div),
+		]);
+		let sum_sec = slots[0];
+		let mut counts_slot = NodeId::default();
+		let ask_label = (f.notes > 0).then(|| tr!("git.review.send_count_to_agent", count = f.notes));
+		ui!(patch &mut app.ui, sum_sec =>
 			<section class="ki-sec gr-sum">
-				<div ref=counts class="ki-counts"/>
+				<div ref={&mut counts_slot} class="ki-counts"/>
 				<div class="gr-read" class:all={f.read == f.count()}>
 					<i:check/>{tr!("git.review.value_of_value2_reviewed", value = f.read, value2 = f.count())}
 				</div>
+				if let Some(ask_label) = ask_label {
+					<button class="btn sm gr-ask" title={tr!("git.review.ask_an_agent_in_this_repository")}
+						on:click={ReviewAction::AskAgent(id)}>
+						<i:sparkle/>{ask_label}
+					</button>
+				}
 			</section>
 		);
-		if f.notes > 0 {
-			let label = tr!("git.review.send_count_to_agent", count = f.notes);
-			ui!(&mut app.ui, sum.root =>
-				<button class="btn sm gr-ask" title={tr!("git.review.ask_an_agent_in_this_repository")}
-					on:click={move |app: &mut Tern, _| request_edits(app, id)}><i:sparkle/>{label}</button>
-			);
-		}
-		files::mount_counts(app, sum.counts, &entries, None);
-		files::mount(app, Sheet::Block(id), scroll, list, entries);
+		files::mount_counts(app, counts_slot, &entries, None);
+		files::mount(app, Sheet::Block(id), slots[1], list, entries);
 	}
 	offset.restore(&mut app.ui);
-	empty(app, n.empty, f, &label);
-	git::refocus(&mut app.ui, n.sheet, kept);
+	empty(&mut app.ui, regions.surface, empty_card(f, &label));
+	git::refocus(&mut app.ui, regions.inspector, kept);
 }
 
-/// Mounts the side switch (Unstaged | Staged, with their file `counts`)
-/// of review `id`, on `side`, into its sheet's `head`.
-fn side_switch(ui: &mut Ui<Tern>, head: NodeId, id: u64, side: Side, counts: (usize, usize)) {
-	let seg = Segmented::default()
-		.option(Side::Unstaged.value(), tr!("git.review.unstaged"))
-		.option(Side::Staged.value(), tr!("git.review.staged"))
-		.value(side.value())
-		.on_change(move |app: &mut Tern, value| {
-			let side = if value == Side::Staged.value() {
-				Side::Staged
-			} else {
-				Side::Unstaged
-			};
-			set_side(app, id, side);
-		})
-		.mount(ui, head);
-	ui.add_class(seg.root, "ki-seg");
-	ui.add_class(seg.root, "gr-side");
-	ui.set_attr(seg.root, "aria-label", tr!("git.review.side"));
-	let buttons = ui.children(seg.root).to_vec();
-	for (&button, (label, count)) in buttons[1..]
-		.iter()
-		.zip([(tr!("git.review.unstaged"), counts.0), (tr!("git.review.staged"), counts.1)])
+/// Updates the file count badges (`.gr-n`) on the side switch `Segmented`
+/// buttons.
+fn sync_side_counts(ui: &mut Document, seg: NodeId, counts: (usize, usize)) {
+	// The track's thumb comes before its two segment buttons.
+	let first = ui.patch_cursor(seg) + 1;
+	for (index, (label, count)) in
+		[(tr!("git.review.unstaged"), counts.0), (tr!("git.review.staged"), counts.1)]
+			.into_iter()
+			.enumerate()
 	{
-		ui!(ui, button => <span class="gr-n">{count.to_string()}</span>);
+		let button = ui.children(seg)[first + index];
+		ui!(retain ui, button => <span class="gr-n">{count.to_string()}</span>);
 		ui.set_attr(
 			button,
 			"aria-label",
@@ -1211,58 +1258,64 @@ fn entries(repo: &RepoSession, side: Side) -> Vec<Entry> {
 		.collect()
 }
 
-/// Fills `host` (`.gr-empty`) with the card of `f` while it has no file
-/// (`label` names its source), and shows it.
-fn empty(app: &mut Tern, host: NodeId, f: &Frame, label: &str) {
-	let ui = &mut app.ui;
-	ui.clear_children(host);
-	let none = f.count() == 0;
-	ui.toggle_class(host, "on", none);
-	if !none {
-		return;
-	}
-	let (icon, title, body) = match &f.reading {
-		Reading::Side(Side::Unstaged) if f.counts.1 > 0 => (
-			Icon::Check,
-			tr!("git.review.no_unstaged_changes").into_owned(),
-			tr!("git.review.count_staged", count = f.counts.1),
-		),
-		Reading::Side(Side::Unstaged) => (
-			Icon::Check,
-			tr!("git.review.no_unstaged_changes").into_owned(),
-			tr!("git.review.the_working_tree_is_clean").into_owned(),
-		),
-		Reading::Side(Side::Staged) => (
-			Icon::Check,
-			tr!("git.review.nothing_staged").into_owned(),
-			tr!("git.review.files_you_stage_show_here").into_owned(),
-		),
-		Reading::Source(_) => match (&f.error, &f.detail) {
-			(Some(error), _) => {
-				(Icon::Warn, tr!("git.review.can_t_review_label", label = label), error.clone())
-			},
-			(None, None) => {
-				(Icon::History, tr!("git.review.reading_label", label = label), String::new())
-			},
-			(None, Some(_)) => (
+/// The card for `f` while it has no file (`label` names its source).
+fn empty_card(f: &Frame, label: &str) -> Option<Empty> {
+	(f.count() == 0).then(|| {
+		let (icon, title, body) = match &f.reading {
+			Reading::Side(Side::Unstaged) if f.counts.1 > 0 => (
 				Icon::Check,
-				tr!("git.review.no_changes").into_owned(),
-				tr!("git.review.label_changes_no_files", label = label),
+				tr!("git.review.no_unstaged_changes").into_owned(),
+				tr!("git.review.count_staged", count = f.counts.1),
 			),
-		},
+			Reading::Side(Side::Unstaged) => (
+				Icon::Check,
+				tr!("git.review.no_unstaged_changes").into_owned(),
+				tr!("git.review.the_working_tree_is_clean").into_owned(),
+			),
+			Reading::Side(Side::Staged) => (
+				Icon::Check,
+				tr!("git.review.nothing_staged").into_owned(),
+				tr!("git.review.files_you_stage_show_here").into_owned(),
+			),
+			Reading::Source(_) => match (&f.error, &f.detail) {
+				(Some(error), _) => {
+					(Icon::Warn, tr!("git.review.can_t_review_label", label = label), error.clone())
+				},
+				(None, None) => {
+					(Icon::History, tr!("git.review.reading_label", label = label), String::new())
+				},
+				(None, Some(_)) => (
+					Icon::Check,
+					tr!("git.review.no_changes").into_owned(),
+					tr!("git.review.label_changes_no_files", label = label),
+				),
+			},
+		};
+		Empty::default()
+			.icon(icon)
+			.title(title)
+			.body(body)
+			.skin(stencil_kit::EmptySkin {
+				root: "ki-empty",
+				icon: "ring",
+				title: "t",
+				body: "s",
+				..Default::default()
+			})
+	})
+}
+
+fn empty(doc: &mut Document, surface: NodeId, card: Option<Empty>) {
+	let Some(center) = doc.parent(surface) else {
+		return;
 	};
-	Empty::default()
-		.icon(icon)
-		.title(title)
-		.body(body)
-		.skin(stencil_kit::EmptySkin {
-			root: "ki-empty",
-			icon: "ring",
-			title: "t",
-			body: "s",
-			..Default::default()
-		})
-		.mount(ui, host);
+	ui!(retain doc, center =>
+		<div class="gr-empty" class:on={card.is_some()}>
+			if let Some(props) = card {
+				<Empty props={props}/>
+			}
+		</div>
+	);
 }
 
 #[cfg(test)]

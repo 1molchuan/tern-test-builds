@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use stencil_kit::{RangeFormat, RangeSlider, RangeSpec, slider_decimals, slider_default_step};
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi};
+use stencil_ui::EventKind;
 
 use crate::{
 	kinds::button,
@@ -108,7 +108,7 @@ fn number(v: f64) -> Value {
 }
 
 /// Builds or patches a slider.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let root = m.el;
 	if pass.first {
 		let slider = RangeSlider::mount(cx.ui, root, "sf-slider");
@@ -150,9 +150,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			});
 		}
 		cx.on(track, EventKind::Click, |_: &mut State, _ui, ev| ev.stop());
-	}
-	if !pass.props {
-		return;
 	}
 	let p = Props(node.props());
 	let spec = spec(p);

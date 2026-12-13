@@ -20,11 +20,12 @@
 
 use stencil_i18n::tr;
 use stencil_kit::{
-	Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
+	Empty, EmptySkin, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
+	TreeSelectMode,
 };
 use stencil_notebook::CellKind;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Document, Event, Key, NodeId, RetainedComponent, ScrollBlock, Tag, ui};
 
 use super::{
 	Focus, NotebookView,
@@ -255,183 +256,203 @@ pub fn unfold(model: &mut Model, key: u32) {
 
 /// The mounted pane.
 pub struct Pane {
-	/// `.nb-toc`.
+	/// `.nb-toc` (`ContentsPane` root).
 	pub root: NodeId,
-	/// The count.
-	count:    NodeId,
-	/// The numbering toggle.
-	numbers:  NodeId,
-	/// The rows.
-	list:     NodeId,
 	/// Numbering on.
 	numbered: bool,
-	/// What the rows show.
-	shown:    Option<(Vec<Entry>, bool)>,
+}
+
+/// Props passed to [`ContentsPane`].
+#[derive(Clone, PartialEq, Eq)]
+struct ContentsProps {
+	entries:  Vec<Entry>,
+	numbered: bool,
+}
+
+/// Retained state of [`ContentsPane`].
+#[derive(Default)]
+struct ContentsState {
+	list:  Option<NodeId>,
+	props: Option<ContentsProps>,
+}
+
+/// Actions emitted by [`ContentsPane`].
+#[derive(Clone, Copy, Debug)]
+enum ContentsAction {
+	ToggleNumbers,
+	Go(u32),
+	ToggleHeading(u32),
+}
+
+/// Table-of-contents sheet pane.
+struct ContentsPane;
+
+impl RetainedComponent for ContentsPane {
+	type Action = ContentsAction;
+	type Props<'a> = ContentsProps;
+	type State = ContentsState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: ContentsProps) -> (NodeId, ContentsState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		let mut state = ContentsState::default();
+		Self::patch(doc, root, &mut state, props);
+		if let Some(list) = state.list {
+			doc.set_state(list, TreeNav::default());
+			doc.set_state(list, Selection::<NodeId>::new());
+		}
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut ContentsState, props: ContentsProps) {
+		if state.props.as_ref() == Some(&props) {
+			return;
+		}
+		let was = doc
+			.focused()
+			.and_then(|f| doc.closest(f, ".nb-toc-row"))
+			.and_then(|r| {
+				doc.attr(r, "data-i")
+					.and_then(|v| v.text().map(String::from))
+			});
+		let list_ref = &mut state.list;
+		let count_text = match props.entries.len() {
+			0 => String::new(),
+			n => tr!("blocks.notebook.heading_count", count = n),
+		};
+		ui!(patch doc, root =>
+			<div class="nb-pane nb-toc" class:none={props.entries.is_empty()}
+				role="navigation" aria-label={tr!("blocks.notebook.table_of_contents")}>
+				<div class="nb-pane-head">
+					<span class="nb-pane-n">{count_text}</span>
+					<span class="nb-sp"/>
+					<button class="icon-btn nb-hb nb-tg"
+						class:on={props.numbered}
+						aria-pressed={if props.numbered { "true" } else { "false" }}
+						title={tr!("blocks.notebook.number_headings")}
+						aria-label={tr!("blocks.notebook.number_headings")}
+						on:click={ContentsAction::ToggleNumbers}><i:hash/></button>
+				</div>
+				<div ref={list_ref} class="nb-toc-list" role="tree"
+					aria-label={tr!("blocks.notebook.headings")}
+					on:keydown={|doc, ev| list_key(doc, ev)}>
+					for (i, e) in props.entries.iter().enumerate().filter(|(_, e)| !e.hidden), key = (e.cell, i) {
+						<div class="nb-toc-row" role="treeitem" tabindex="-1"
+							class:cur={e.current}
+							class:live={e.live}
+							class:collapsed={e.collapsed}
+							class:caret={e.caret}
+							style={format!("--d:{}", e.depth)}
+							data-level={e.heading.level.to_string()}
+							aria-level={(e.depth + 1).to_string()}
+							data-i={i.to_string()}
+							data-cell={e.cell.to_string()}
+							title={e.heading.text.as_str()}
+							aria-expanded={e.caret.then_some(if e.collapsed { "false" } else { "true" })}
+							on:click={ContentsAction::Go(e.cell)}>
+							<button class="nb-toc-caret" tabindex="-1"
+								aria-label={if !e.caret || !e.collapsed { tr!("blocks.notebook.collapse_section") } else { tr!("blocks.notebook.expand_section") }}
+								title={if !e.caret || !e.collapsed { tr!("blocks.notebook.collapse_section") } else { tr!("blocks.notebook.expand_section") }}
+								on:click={|doc, ev| {
+									ev.stop();
+									if let Some(row) = doc.closest(ev.current, ".nb-toc-row")
+										&& let Some(cell) = doc.attr(row, "data-cell").and_then(|v| v.text()?.parse::<u32>().ok())
+									{
+										doc.emit(ev.current, ContentsAction::ToggleHeading(cell));
+									}
+								}}><i:chev/></button>
+							<span class="nb-toc-num">{if props.numbered { e.number.as_str() } else { "" }}</span>
+							<span class="nb-toc-t">{e.heading.text.as_str()}</span>
+							<span class="nb-toc-live" role="img" aria-label={tr!("blocks.notebook.running")}/>
+						</div>
+					}
+				</div>
+				<Empty icon={Icon::List}
+					title={tr!("blocks.notebook.no_headings_yet")}
+					body={tr!("blocks.notebook.markdown_headings_title_list_here_nested_by_level")}
+					skin={EmptySkin {
+						root: "nb-pane-empty",
+						icon: "nb-pane-ring",
+						title: "nb-pane-empty-t",
+						body: "nb-pane-empty-s",
+						..Default::default()
+					}}/>
+			</div>
+		);
+		if let Some(list) = state.list {
+			let children: Vec<NodeId> = doc.children(list).to_vec();
+			let refocus = was.and_then(|w| {
+				children.iter().copied().find(|&r| {
+					doc.attr(r, "data-i").and_then(|v| v.text()).as_deref() == Some(w.as_str())
+				})
+			});
+			let current = children.iter().copied().find(|&r| doc.has_class(r, "cur"));
+			sheets::rove_to(doc, list, "nb-toc-row", refocus.or(current));
+			if let Some(row) = refocus {
+				sheets::focus_row(doc, list, "nb-toc-row", row);
+			} else if let Some(row) = current {
+				doc.scroll_into_view(row, ScrollBlock::Nearest);
+			}
+		}
+		state.props = Some(props);
+	}
 }
 
 /// Mounts the pane into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
-	let r = ui!(ui, parent =>
-		<div class="nb-pane nb-toc" role="navigation" aria-label={tr!("blocks.notebook.table_of_contents")}>
-			<div class="nb-pane-head">
-				<span ref=count class="nb-pane-n"/>
-				<span class="nb-sp"/>
-				<button ref=numbers class="icon-btn nb-hb nb-tg" aria-pressed="false" title={tr!("blocks.notebook.number_headings")}
-					aria-label={tr!("blocks.notebook.number_headings")}
-					on:click={move |app: &mut Tern, _| toggle_numbers(app, id)}><i:hash/></button>
-			</div>
-			<div ref=list class="nb-toc-list" role="tree" aria-label={tr!("blocks.notebook.headings")}
-				on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}/>
-			<div ref=empty/>
-		</div>
-	);
-	stencil_kit::Empty::default()
-		.icon(Icon::List)
-		.title(tr!("blocks.notebook.no_headings_yet"))
-		.body(tr!("blocks.notebook.markdown_headings_title_list_here_nested_by_level"))
-		.skin(stencil_kit::EmptySkin {
-			root: "nb-pane-empty",
-			icon: "nb-pane-ring",
-			title: "nb-pane-empty-t",
-			body: "nb-pane-empty-s",
-			..Default::default()
-		})
-		.mount_into(ui, r.empty);
-	ui.set_state(r.list, TreeNav::default());
-	ui.set_state(r.list, Selection::<NodeId>::new());
-	Pane {
-		root:     r.root,
-		count:    r.count,
-		numbers:  r.numbers,
-		list:     r.list,
+pub fn mount(doc: &mut Document, parent: NodeId, id: u64) -> Pane {
+	let root = doc.mount_component::<ContentsPane>(parent, ContentsProps {
+		entries:  Vec::new(),
 		numbered: false,
-		shown:    None,
-	}
+	});
+	doc.on_action::<ContentsAction>(root, move |doc, act| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			ContentsAction::ToggleNumbers => toggle_numbers(app, id),
+			ContentsAction::Go(cell) => go(app, id, cell),
+			ContentsAction::ToggleHeading(cell) => ops::toggle_heading(app, id, cell),
+		});
+		true
+	});
+	Pane { root, numbered: false }
 }
 
 /// Brings the pane up to date with block `id`'s cells.
-pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
-	let id = view.id;
+pub fn sync(doc: &mut Document, pane: &mut Pane, view: &NotebookView) {
 	let entries = view.model.as_ref().map_or_default(model_entries);
-	let shown = (entries, pane.numbered);
-	if pane.shown.as_ref() == Some(&shown) {
-		return;
-	}
-	let (entries, numbered) = &shown;
-	// The heading focus was on, found again among the new rows.
-	let was = ui
-		.focused()
-		.and_then(|f| ui.closest(f, ".nb-toc-row"))
-		.and_then(|r| {
-			ui.attr(r, "data-i")
-				.and_then(|v| v.text().map(String::from))
-		});
-	let mut refocus = None;
-	ui.clear_children(pane.list);
-	let n = entries.len();
-	ui.set_text(pane.count, &match n {
-		0 => String::new(),
-		n => tr!("blocks.notebook.heading_count", count = n),
+	doc.patch_component::<ContentsPane>(pane.root, ContentsProps {
+		entries,
+		numbered: pane.numbered,
 	});
-	ui.toggle_class(pane.root, "none", entries.is_empty());
-	ui.toggle_class(pane.numbers, "on", *numbered);
-	ui.set_attr(pane.numbers, "aria-pressed", if *numbered { "true" } else { "false" });
-	let mut current = None;
-	for (i, e) in entries.iter().enumerate() {
-		if e.hidden {
-			continue;
-		}
-		let cell = e.cell;
-		let r = ui!(ui, pane.list =>
-			<div class="nb-toc-row" role="treeitem" tabindex="-1"
-				on:click={move |app: &mut Tern, _| go(app, id, cell)}>
-				<button ref=caret class="nb-toc-caret" tabindex="-1" aria-label={tr!("blocks.notebook.collapse_section")} title={tr!("blocks.notebook.collapse_section")}
-					on:click={move |app: &mut Tern, ev| {
-						ev.stop();
-						ops::toggle_heading(app, id, cell);
-					}}><i:chev/></button>
-				<span ref=num class="nb-toc-num"/>
-				<span ref=text class="nb-toc-t"/>
-				<span class="nb-toc-live" role="img" aria-label={tr!("blocks.notebook.running")}/>
-			</div>
-		);
-		ui.style(r.root).var("--d", e.depth);
-		ui.set_attr(r.root, "data-level", e.heading.level.to_string());
-		ui.set_attr(r.root, "aria-level", (e.depth + 1).to_string());
-		ui.set_attr(r.root, "data-i", i.to_string());
-		ui.set_attr(r.root, "data-cell", cell.to_string());
-		if was.as_deref() == Some(i.to_string().as_str()) {
-			refocus = Some(r.root);
-		}
-		ui.set_text(r.text, &e.heading.text);
-		ui.set_attr(r.root, "title", e.heading.text.clone());
-		if *numbered {
-			ui.set_text(r.num, &e.number);
-		}
-		ui.toggle_class(r.root, "cur", e.current);
-		ui.toggle_class(r.root, "live", e.live);
-		ui.toggle_class(r.root, "collapsed", e.collapsed);
-		ui.toggle_class(r.root, "caret", e.caret);
-		if e.caret {
-			ui.set_attr(r.root, "aria-expanded", if e.collapsed { "false" } else { "true" });
-			let title = if e.collapsed {
-				tr!("blocks.notebook.expand_section")
-			} else {
-				tr!("blocks.notebook.collapse_section")
-			};
-			ui.set_attr(r.caret, "title", title.clone());
-			ui.set_attr(r.caret, "aria-label", title);
-		}
-		if e.current {
-			current = Some(r.root);
-		}
-	}
-	sheets::rove_to(ui, pane.list, "nb-toc-row", refocus.or(current));
-	if let Some(row) = refocus {
-		sheets::focus_row(ui, pane.list, "nb-toc-row", row);
-	} else if let Some(row) = current {
-		ui.scroll_into_view(row, ScrollBlock::Nearest);
-	}
-	pane.shown = Some(shown);
 }
 
-/// Keys on a heading of block `id`'s tree: ↑↓ Home End `PgUp` `PgDn` move,
+/// Keys on a heading of the tree: ↑↓ Home End `PgUp` `PgDn` move,
 /// ⏎/Space go to it, ←/→ collapse/expand its section.
-fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(list) = app
-		.stage
-		.notebook(id)
-		.and_then(|v| v.sheets.contents_list())
-	else {
-		return;
-	};
+fn list_key(doc: &mut Document, ev: &mut Event) {
+	let list = ev.current;
 	let m = ev.mods;
 	if m.primary || m.secondary || m.alt {
 		return;
 	}
-	let Some(row) = app.ui.closest(ev.target, ".nb-toc-row") else {
+	let Some(row) = doc.closest(ev.target, ".nb-toc-row") else {
 		return;
 	};
-	let Some(cell) = app
-		.ui
+	let Some(cell) = doc
 		.attr(row, "data-cell")
 		.and_then(|v| v.text()?.parse::<u32>().ok())
 	else {
 		return;
 	};
 	let Some(key) = ev.key else { return };
-	let nodes: Vec<_> = app
-		.ui
+	let nodes: Vec<_> = doc
 		.children(list)
 		.iter()
 		.copied()
-		.filter(|&n| app.ui.has_class(n, "nb-toc-row"))
+		.filter(|&n| doc.has_class(n, "nb-toc-row"))
 		.collect();
 	let labels: Vec<String> = nodes
 		.iter()
 		.map(|&n| {
-			app.ui
-				.attr(n, "title")
+			doc.attr(n, "title")
 				.and_then(|v| v.text())
 				.map_or_default(|v| v.into_owned())
 		})
@@ -440,56 +461,62 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		.iter()
 		.enumerate()
 		.map(|(i, &n)| TreeNavRow {
-			depth:        app
-				.ui
+			depth:        doc
 				.attr(n, "data-level")
 				.and_then(|v| v.text()?.parse().ok())
 				.unwrap_or(1),
-			has_children: app.ui.has_class(n, "caret"),
-			open:         !app.ui.has_class(n, "collapsed"),
+			has_children: doc.has_class(n, "caret"),
+			open:         !doc.has_class(n, "collapsed"),
 			label:        &labels[i],
 		})
 		.collect();
 	let at = nodes.iter().position(|&n| n == row);
-	let Some(scroller) = app.ui.closest(list, ".nb-sheet-body") else {
+	let Some(scroller) = doc.closest(list, ".nb-sheet-body") else {
 		return;
 	};
 	let driver = TreeDriver {
 		root: list,
 		scroller,
-		stride: app.ui.zoom_of(list).window(27.0),
+		stride: doc.zoom_of(list).window(27.0),
 		nodes: TreeNodes::Roving(&nodes),
 		keys: &nodes,
 		rows: &rows,
 		mode: TreeSelectMode::Cursor,
 	};
-	let page = driver.page(&app.ui);
-	let Some(nav) = app.ui.state_mut::<TreeNav>(list) else {
+	let page = driver.page(doc);
+	let Some(nav) = doc.state_mut::<TreeNav>(list) else {
 		return;
 	};
 	let action = nav.key(if key == Key::Space { Key::Enter } else { key }, &rows, at, page, ev.time);
-	let Some(mut selection) = app.ui.take_state::<Selection<NodeId>>(list) else {
+	let Some(mut selection) = doc.take_state::<Selection<NodeId>>(list) else {
 		return;
 	};
 	selection.retain(|key| nodes.contains(key));
 	selection.set_cursor(row);
-	let action = driver.apply(&mut app.ui, &mut selection, action);
-	app.ui.set_state(list, selection);
+	let action = driver.apply(doc, &mut selection, action);
+	doc.set_state(list, selection);
 	if action == TreeNavAction::Ignored {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
 	match action {
-		TreeNavAction::Fold(_) => ops::toggle_heading(app, id, cell),
-		TreeNavAction::Activate => go(app, id, cell),
+		TreeNavAction::Fold(_) => {
+			doc.emit(list, ContentsAction::ToggleHeading(cell));
+		},
+		TreeNavAction::Activate => {
+			doc.emit(list, ContentsAction::Go(cell));
+		},
 		TreeNavAction::Move(_) | TreeNavAction::Handled | TreeNavAction::Ignored => {},
 	}
 }
 
 /// Turns the numbering on or off.
 fn toggle_numbers(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.sheets.toggle_numbers();
 	}
 	app.render();
@@ -498,7 +525,10 @@ fn toggle_numbers(app: &mut Tern, id: u64) {
 /// A click on a heading: its cell becomes the selection (its collapsed
 /// parents expand) and scrolls to the top of the notebook.
 pub(super) fn go(app: &mut Tern, id: u64, cell: u32) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let Some(model) = &mut view.model else {
@@ -520,11 +550,6 @@ impl Pane {
 	/// Turns the numbering on or off.
 	pub const fn toggle_numbers(&mut self) {
 		self.numbered = !self.numbered;
-	}
-
-	/// The heading rows' parent.
-	pub const fn list(&self) -> NodeId {
-		self.list
 	}
 }
 

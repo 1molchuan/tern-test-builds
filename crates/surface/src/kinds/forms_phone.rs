@@ -32,7 +32,7 @@ use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EditCommand, Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, css::Length,
+	Document as UiDoc, EditCommand, Event, EventKind, NodeId, PointerButton, Tag, css::Length,
 };
 
 use super::{chips::append_icon, editing::Op, editor, phone_sheet};
@@ -55,7 +55,7 @@ const MULTI_INLINE: usize = 6;
 const FLING: f32 = 0.8;
 
 /// Whether `el` is one of omp's hook sheets (prompt or editor).
-fn hook_role<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<&'static str> {
+fn hook_role(ui: &UiDoc, el: NodeId) -> Option<&'static str> {
 	let role = ui.attr(el, "data-role").and_then(|v| v.text())?;
 	[HOOK_INPUT, HOOK_EDITOR].into_iter().find(|r| *role == **r)
 }
@@ -63,7 +63,7 @@ fn hook_role<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<&'static str> {
 /// Marks the dock `.ph-hook` while it holds a hook sheet on a phone: the
 /// status strip under it hides, the sheet sits on the keyboard (after the
 /// dock's sync).
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub fn sync(cx: &mut Cx<'_>) {
 	let dock = cx.st.regions[1];
 	let ui = &*cx.ui;
 	let on = cx.env.phone
@@ -98,8 +98,8 @@ pub struct Sheet {
 /// Builds the phone parts of settings page `root`: the grabber and its
 /// drag, Done in the head `brand`, the pushed editor's bar last and the
 /// footer after `scroll`.
-pub fn prefs<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub fn prefs(
+	cx: &mut Cx<'_>,
 	root: NodeId,
 	brand: NodeId,
 	search: NodeId,
@@ -150,7 +150,7 @@ pub fn prefs<A: HasUi>(
 }
 
 /// A pressable text button with class `class`.
-fn button<A: 'static>(ui: &mut Ui<A>, class: &str, text: &str) -> NodeId {
+fn button(ui: &mut UiDoc, class: &str, text: &str) -> NodeId {
 	let b = ui.create(Tag::Button);
 	for c in [class, "tp-press", "tp-btn"] {
 		ui.add_class(b, c);
@@ -164,13 +164,7 @@ fn button<A: 'static>(ui: &mut Ui<A>, class: &str, text: &str) -> NodeId {
 /// The back capsule names the page (`title`, less omp's `· unsaved`), the
 /// footer offers the current page's `save` and `delete` actions (rows
 /// `sections` hold), and the search pill shows while `query` is typed.
-pub fn prefs_patch<A: 'static>(
-	ui: &mut Ui<A>,
-	sheet: Sheet,
-	title: &str,
-	sections: &[Value],
-	query: &str,
-) {
+pub fn prefs_patch(ui: &mut UiDoc, sheet: Sheet, title: &str, sections: &[Value], query: &str) {
 	let name = title.split(" \u{b7} ").next().unwrap_or(title).trim();
 	ui.set_text(sheet.back, name);
 	ui.toggle_class(sheet.search, "ph-on", !query.is_empty());
@@ -215,7 +209,7 @@ static EMPTY_MAP: std::sync::LazyLock<serde_json::Map<String, Value>> =
 
 /// Makes `b` run action `act` of row `row` (the page's click handler sends
 /// it, as the row's own button would).
-fn action<A: 'static>(ui: &mut Ui<A>, b: NodeId, row: &str, act: &str) {
+fn action(ui: &mut UiDoc, b: NodeId, row: &str, act: &str) {
 	ui.set_attr(b, "data-row", row.to_owned());
 	ui.set_attr(b, "data-act", "act");
 	ui.set_attr(b, "data-a", act.to_owned());
@@ -224,7 +218,7 @@ fn action<A: 'static>(ui: &mut Ui<A>, b: NodeId, row: &str, act: &str) {
 /// Tells the sheet what its pushed editor holds (`kid`, the first editor
 /// child, or none): a hook editor brings its own head (Cancel and Submit),
 /// so the back bar hides under it (`.ph-own` on the page).
-pub fn prefs_editor<A: 'static>(ui: &mut Ui<A>, sheet: Sheet, doc: &Document, kid: Option<&str>) {
+pub fn prefs_editor(ui: &mut UiDoc, sheet: Sheet, doc: &Document, kid: Option<&str>) {
 	let own_head = kid.and_then(|id| doc.get(id)).is_some_and(|n| {
 		std::iter::once(n)
 			.chain(doc.children(n))
@@ -240,7 +234,7 @@ pub fn prefs_editor<A: 'static>(ui: &mut Ui<A>, sheet: Sheet, doc: &Document, ki
 /// Its `edit` action (a model) or multi summary, so the row presses as a whole,
 /// as the grammar's disclosure rows do. Other actions (Delete, Save) keep to
 /// their buttons.
-pub fn row_target<A: 'static>(ui: &Ui<A>, row: NodeId) -> Option<NodeId> {
+pub fn row_target(ui: &UiDoc, row: NodeId) -> Option<NodeId> {
 	let text = |n: NodeId, name: &str| ui.attr(n, name).and_then(|v| v.text());
 	below(ui, row, &|_, n| match text(n, "data-act").as_deref() {
 		Some("ph-more") => true,
@@ -250,7 +244,7 @@ pub fn row_target<A: 'static>(ui: &Ui<A>, row: NodeId) -> Option<NodeId> {
 }
 
 /// The first element under `el` (depth first) `f` accepts.
-fn below<A: 'static>(ui: &Ui<A>, el: NodeId, f: &dyn Fn(&Ui<A>, NodeId) -> bool) -> Option<NodeId> {
+fn below(ui: &UiDoc, el: NodeId, f: &dyn Fn(&UiDoc, NodeId) -> bool) -> Option<NodeId> {
 	for &kid in ui.children(el) {
 		if ui.node(kid).is_text() {
 			continue;
@@ -274,7 +268,7 @@ pub fn summarizes(c: Props<'_>) -> bool {
 /// A multi row's summary on a phone ([`summarizes`]): the values on and
 /// "4 of 12", a press on which opens the program's own editor for it
 /// (`activate`), as a pushed page.
-pub fn multi<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>) {
+pub fn multi(ui: &mut UiDoc, slot: NodeId, c: Props<'_>) {
 	let total = c.arr("options").len();
 	let on: Vec<&str> = c.arr("values").iter().filter_map(Value::as_str).collect();
 	let b = ui.create(Tag::Button);
@@ -297,7 +291,7 @@ pub fn multi<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>) {
 /// The haptic a press on a stepper's button gives on a phone: a selection
 /// tick per step, rigid at an end (a disabled button, or the step that
 /// reaches it).
-pub fn step_haptic<A: 'static>(st: &mut State, ui: &Ui<A>, target: NodeId) {
+pub fn step_haptic(st: &mut State, ui: &UiDoc, target: NodeId) {
 	let Some(b) = ui.closest(target, ".pf-step button") else {
 		return;
 	};
@@ -324,7 +318,7 @@ struct Drag {
 /// Hooks the sheet drag on `el` (the grabber or the head) of page `root`:
 /// it follows the finger (`--ph-dy`) and, released past
 /// [`phone_sheet::DISMISS`] or flung, asks the program to close (Escape).
-fn drag<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, el: NodeId) {
+fn drag(cx: &mut Cx<'_>, root: NodeId, el: NodeId) {
 	let d = Rc::new(Cell::new(Drag::default()));
 	let down = Rc::clone(&d);
 	cx.on(el, EventKind::PointerDown, move |_st, ui, ev| {
@@ -371,7 +365,7 @@ fn drag<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, el: NodeId) {
 }
 
 /// Moves the sheet `dy` CSS px down (back at 0; never above its detent).
-fn follow<A: 'static>(ui: &mut Ui<A>, root: NodeId, dy: f32) {
+fn follow(ui: &mut UiDoc, root: NodeId, dy: f32) {
 	let dy = dy.max(0.0);
 	ui.toggle_class(root, "ph-held", dy > 0.0);
 	ui.style(root).var("--ph-dy", Length::Px(dy));
@@ -381,7 +375,7 @@ fn follow<A: 'static>(ui: &mut Ui<A>, root: NodeId, dy: f32) {
 
 /// Asks for [`fit`] on every pass for a hook sheet drawn on a phone (after
 /// its render: a column fits only then).
-pub fn mark<A: HasUi>(cx: &Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn mark(cx: &Cx<'_>, node: &Node, m: &mut Mounted) {
 	if cx.env.phone && matches!(role(node), HOOK_INPUT | HOOK_EDITOR) {
 		m.fit = Some(FitWhen { always: true, ..FitWhen::default() });
 	}
@@ -389,7 +383,7 @@ pub fn mark<A: HasUi>(cx: &Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Fits a hook sheet's phone parts (node `node`, drawn as `m`) after
 /// layout: everything is in the DOM by then. Nothing for other nodes.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &Mounted) {
 	if !cx.env.phone || node.kind() != Kind::Col {
 		return;
 	}
@@ -422,7 +416,7 @@ fn role(node: &Node) -> &str {
 }
 
 /// The child element of `el` (depth first) with `data-role` `role`.
-fn by_role<A: 'static>(ui: &Ui<A>, el: NodeId, role: &str) -> Option<NodeId> {
+fn by_role(ui: &UiDoc, el: NodeId, role: &str) -> Option<NodeId> {
 	below(ui, el, &|ui, n| {
 		ui.attr(n, "data-role")
 			.and_then(|v| v.text())
@@ -431,7 +425,7 @@ fn by_role<A: 'static>(ui: &Ui<A>, el: NodeId, role: &str) -> Option<NodeId> {
 }
 
 /// The first child of `el` with class `class`.
-fn deco<A: 'static>(ui: &Ui<A>, el: NodeId, class: &str) -> Option<NodeId> {
+fn deco(ui: &UiDoc, el: NodeId, class: &str) -> Option<NodeId> {
 	ui.children(el)
 		.iter()
 		.copied()
@@ -440,7 +434,7 @@ fn deco<A: 'static>(ui: &Ui<A>, el: NodeId, class: &str) -> Option<NodeId> {
 
 /// The hook prompt: its field's clear button, and the shake and error
 /// haptic as omp refuses a submit (the field's `tone` turns `error`).
-fn fit_input<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
+fn fit_input(cx: &mut Cx<'_>, node: &Node, el: NodeId) {
 	let doc = cx.doc();
 	let Some(input) = find(doc, node, &|n| matches!(n.kind(), Kind::Input | Kind::Editor)) else {
 		return;
@@ -488,13 +482,13 @@ fn fit_input<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 }
 
 /// Empties field `id` as a select-all and delete would (`edit` events).
-fn clear_field<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn clear_field(st: &mut State, ui: &mut UiDoc, id: &str) {
 	edit(st, ui, id, Op::Command(EditCommand::SelectAll));
 	edit(st, ui, id, Op::Command(EditCommand::DeleteBackward));
 }
 
 /// Applies `op` to field `id` natively and sends the program its `edit`.
-fn edit<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, op: Op<'_>) {
+fn edit(st: &mut State, ui: &mut UiDoc, id: &str, op: Op<'_>) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -511,7 +505,7 @@ fn edit<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, op: Op<'_>) {
 
 /// The hook editor: the detail's file list as a collapsible bar, a commit
 /// subject's counter, and chips inserting the files' names at the caret.
-fn fit_editor<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
+fn fit_editor(cx: &mut Cx<'_>, node: &Node, el: NodeId) {
 	let doc = cx.doc();
 	let detail = find(doc, node, &|n| role(n) == "omp.hook-editor.detail")
 		.map_or_default(|n| span_text(Props(n.props())));

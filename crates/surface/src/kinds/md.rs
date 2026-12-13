@@ -89,7 +89,6 @@ use std::{
 	borrow::Cow,
 	cell::RefCell,
 	fmt::Write as _,
-	marker::PhantomData,
 	rc::{Rc, Weak},
 	sync::Arc,
 };
@@ -99,11 +98,12 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_markdown::{Block, Definitions, Math, Options};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
-use stencil_term::{Document, Kind, Node};
-use stencil_termview::pathlink::{self, Found};
-use stencil_ui::{
-	Component, EventKind, HasUi, NodeId, ScrollBlock, SourceCopy, Tag, TextPos, Ui, gfx,
+use stencil_term::{
+	Document as TermDoc, Kind, Node,
+	surface::{Derived, EpochId},
 };
+use stencil_termview::pathlink::{self, Found};
+use stencil_ui::{Document, EventKind, NodeId, ScrollBlock, SourceCopy, Tag, TextPos, gfx};
 
 pub(crate) use self::typing::Typing;
 use crate::{
@@ -146,13 +146,13 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 }
 
 /// One chunk.
-struct Chunk<A: 'static> {
+struct Chunk {
 	/// Its source.
 	src:   String,
 	/// Byte position in the complete Markdown source.
 	start: usize,
 	/// Its view, once drawn.
-	view:  Option<MarkdownHandle<A>>,
+	view:  Option<MarkdownHandle>,
 	/// Hover hosts reported by the retained view's inline renderers.
 	hosts: MarkHosts,
 	/// Its source, tokens or definitions changed since its view was drawn.
@@ -167,49 +167,36 @@ struct Chunk<A: 'static> {
 }
 
 /// A drawn `md` node.
-struct MdState<A: 'static> {
+#[derive(Default)]
+struct MdState {
 	/// Mounted chunks, in order: of `source` up to `shown`.
-	chunks:   Vec<Chunk<A>>,
+	chunks:       Vec<Chunk>,
 	/// The source (`text`).
-	source:   String,
+	source:       String,
 	/// Bytes of `source` drawn: all of them unless it types out
 	/// ([`Typing`]).
-	shown:    usize,
+	shown:        Derived<usize>,
+	/// The revision of the retained source and marks used by detached copy
+	/// handlers. A fit or pace can update these before the ordinary walk.
+	source_epoch: Option<EpochId>,
 	/// `stream` drawn.
-	stream:   bool,
+	stream:       bool,
 	/// [`crate::Env::run_code`] drawn.
-	run_code: bool,
+	run_code:     bool,
 	/// The code blocks' options drawn (`cwd`, `run`, `icons`, `head`).
-	code:     run::CodeOpts,
+	code:         run::CodeOpts,
 	/// How to draw this body and interpret its math.
-	body:     Body,
+	body:         Body,
 	/// The rail of a thought in the live transcript.
-	rail:     rail::Rail,
+	rail:         rail::Rail,
 	/// `marks` drawn.
-	marks:    Marks,
+	marks:        Marks,
 	/// The source's link reference definitions, shared by the chunks.
-	defs:     Rc<Definitions>,
-}
-
-impl<A: 'static> Default for MdState<A> {
-	fn default() -> Self {
-		Self {
-			chunks:   Vec::new(),
-			source:   String::new(),
-			shown:    0,
-			stream:   false,
-			run_code: false,
-			code:     run::CodeOpts::default(),
-			body:     Body::Prose,
-			rail:     rail::Rail::default(),
-			marks:    Marks::default(),
-			defs:     Rc::default(),
-		}
-	}
+	defs:         Rc<Definitions>,
 }
 
 /// Source and host context for one retained Markdown chunk.
-pub(crate) struct Content<'a, A: 'static> {
+pub(crate) struct Content<'a> {
 	/// The complete source chunk.
 	pub source:      &'a str,
 	/// An unfinished streamed chunk.
@@ -226,7 +213,7 @@ pub(crate) struct Content<'a, A: 'static> {
 	pub state:       Weak<RefCell<State>>,
 	/// The host's images ([`crate::Env::images`]): what the chunk's
 	/// `![alt](src)` images resolve through, `None` for their chips.
-	pub images:      Option<OnImage<A>>,
+	pub images:      Option<OnImage>,
 	/// Code blocks' Copy is an icon ([`MarkdownView::code_icons`]).
 	pub code_icons:  bool,
 	/// The node's `cwd`: where file location chips resolve
@@ -242,11 +229,11 @@ pub(crate) struct Content<'a, A: 'static> {
 /// [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`], its
 /// 3D model figures' drawings [`Output::Model`] and its drawn images
 /// [`Output::Image`] on the view state.
-pub(crate) fn mount_view<A: HasUi>(
-	ui: &mut Ui<A>,
+pub(crate) fn mount_view(
+	ui: &mut Document,
 	parent: NodeId,
-	content: Content<'_, A>,
-) -> MarkdownHandle<A> {
+	content: Content<'_>,
+) -> MarkdownHandle {
 	let Content {
 		source,
 		streaming,
@@ -261,7 +248,7 @@ pub(crate) fn mount_view<A: HasUi>(
 	} = content;
 	let code_marks = Rc::clone(&marks);
 	let code_hosts = Rc::clone(&mark_hosts);
-	let mut view = MarkdownView::<A>::default()
+	let mut view = MarkdownView::default()
 		.source(footnote_marks(source).into_owned())
 		.breaks(true)
 		.math(math)
@@ -301,14 +288,13 @@ pub(crate) fn mount_view<A: HasUi>(
 		})
 		.on_copy({
 			let st = st.clone();
-			move |_app: &mut A, text: &str| {
+			move |_ui, text: &str| {
 				push(&st, Output::Copy { text: text.to_owned(), node: None });
 			}
 		})
 		.on_zoom({
 			let st = st.clone();
-			move |app: &mut A, fig| {
-				let ui = app.ui();
+			move |ui, fig| {
 				if let Some(source) = figure::source_at(ui, fig)
 					&& let Some(palette) = figure::palette_at(ui, fig)
 					&& let Some(svg) = media::standalone_svg(ui, fig, &source, &palette)
@@ -319,25 +305,23 @@ pub(crate) fn mount_view<A: HasUi>(
 		})
 		.on_open({
 			let st = st.clone();
-			move |_app: &mut A, _, source: &str, _| {
+			move |_ui, _, source: &str, _| {
 				push(&st, Output::Diagram(source.to_owned()));
 			}
 		});
 	if let Some(images) = images {
 		let st = st.clone();
-		view =
-			view
-				.on_image(move |ui, src| images(ui, src))
-				.on_image_zoom(move |_app: &mut A, image| {
-					let (src, name) = (image.src.to_owned(), image.name.to_owned());
-					push(&st, Output::Image { src, name });
-				});
+		view = view
+			.on_image(move |ui, src| images(ui, src))
+			.on_image_zoom(move |_ui, image| {
+				let (src, name) = (image.src.to_owned(), image.name.to_owned());
+				push(&st, Output::Image { src, name });
+			});
 	}
-	let handle = Component::<A>::mount(view, ui, parent);
+	let handle = view.mount(ui, parent);
 	// Model figures come from an embed with no hooks of its own: a click on
 	// one's drawing (not its header's buttons) is caught as it bubbles.
-	ui.on(handle.root, EventKind::Click, move |app: &mut A, ev| {
-		let ui = app.ui();
+	ui.on(handle.root, EventKind::Click, move |ui, ev| {
 		if ui.closest(ev.target, ".m3d-body").is_some()
 			&& let Some(figure) = ui.closest(ev.target, ".m3d")
 		{
@@ -350,14 +334,14 @@ pub(crate) fn mount_view<A: HasUi>(
 /// Draws again the `md` images whose pixels the host has since uploaded
 /// ([`crate::Env::images_version`]); [`crate::View::sync`] calls it when
 /// that version moved. Returns whether any node had images waiting for it.
-pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn arrived(cx: &mut Cx<'_>) -> bool {
 	let waiting: Vec<String> = cx
 		.st
 		.nodes
 		.iter()
 		.filter(|(_, m)| m.kind == Kind::Md)
 		.filter_map(|(id, m)| {
-			let s = m.get::<MdState<A>>()?;
+			let s = m.get::<MdState>()?;
 			s.chunks
 				.iter()
 				.any(|chunk| {
@@ -373,11 +357,7 @@ pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let Some(mut m) = cx.st.nodes.remove(id) else {
 			continue;
 		};
-		if let Some(s) = m
-			.state
-			.as_mut()
-			.and_then(|s| s.downcast_mut::<MdState<A>>())
-		{
+		if let Some(s) = m.state.as_mut().and_then(|s| s.downcast_mut::<MdState>()) {
 			for chunk in &mut s.chunks {
 				if let Some(view) = chunk.view.as_mut() {
 					view.refresh_images(cx.ui);
@@ -401,26 +381,19 @@ fn push(st: &Weak<RefCell<State>>, out: Output) {
 
 /// What a selection in a drawn `md` node copies: the Markdown that draws
 /// what it selects (see the module docs).
-struct MdCopy<A> {
+struct MdCopy {
 	/// The view state holding the node's [`MdState`].
-	st:  Weak<RefCell<State>>,
+	st: Weak<RefCell<State>>,
 	/// The node.
-	id:  String,
-	/// The app the chunks' views draw for.
-	app: PhantomData<fn() -> A>,
+	id: String,
 }
 
-impl<A: HasUi> SourceCopy for MdCopy<A> {
-	fn copy(
-		&self,
-		doc: &stencil_ui::Document,
-		from: Option<TextPos>,
-		to: Option<TextPos>,
-	) -> Option<String> {
+impl SourceCopy for MdCopy {
+	fn copy(&self, doc: &Document, from: Option<TextPos>, to: Option<TextPos>) -> Option<String> {
 		let st = self.st.upgrade()?;
 		let st = st.try_borrow().ok()?;
-		let s = st.nodes.get(&self.id)?.get::<MdState<A>>()?;
-		let drawn = s.source.get(..s.shown)?;
+		let s = st.nodes.get(&self.id)?.get::<MdState>()?;
+		let drawn = s.source.get(..*s.shown.get(s.source_epoch?)?)?;
 		// A selection end in the node is in one of its chunks.
 		let offset = |pos: TextPos, end: bool| {
 			s.chunks.iter().find_map(|chunk| {
@@ -446,9 +419,9 @@ impl<A: HasUi> SourceCopy for MdCopy<A> {
 
 /// Only transcript Markdown participates in a paced fill; a dock or layer
 /// widget with a virtual list of its own keeps its normal sizing contract.
-pub(crate) fn pace_measurements<A: 'static>(
-	ui: &mut Ui<A>,
-	doc: &Document,
+pub(crate) fn pace_measurements(
+	ui: &mut Document,
+	doc: &TermDoc,
 	id: &str,
 	el: NodeId,
 	pace: bool,
@@ -458,15 +431,16 @@ pub(crate) fn pace_measurements<A: 'static>(
 
 /// Rewind picks a whole recorded thought, so its body is readable Markdown, not
 /// folding rail steps.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Body {
+	#[default]
 	Prose,
 	Thought,
 	Rail,
 }
 
 impl Body {
-	fn of<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Self {
+	fn of(cx: &Cx<'_>, node: &Node) -> Self {
 		if !node
 			.parent()
 			.and_then(|id| cx.doc().get(id))
@@ -491,27 +465,40 @@ impl Body {
 }
 
 /// Re-renders the chunks whose source, marks, definitions or streaming
-/// changed, and the prefix of the source a typing stream shows by now.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+/// changed, and the prefix of the source a typing stream shows by now. The
+/// walk's draw also takes the view's paced fill for the node's
+/// measurements.
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let doc = cx.doc();
+	pace_measurements(cx.ui, doc, node.id(), m.el, cx.st.transcript.paced && cx.env.visible);
+	draw_node(cx, node, m, pass.first);
+}
+
+/// The node's own redraw between the walk's: a typing step, a rail that
+/// settles, a fit before the walk drew a new revision. Everything it draws
+/// is keyed by the node's revision ([`MdState::source_epoch`]), so it reads
+/// the node as it stands.
+fn redraw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
+	draw_node(cx, node, m, false);
+}
+
+/// [`render`] and [`redraw`]: `first` when the node was just mounted.
+fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let source = p.str("text").unwrap_or_default();
 	let stream = p.flag("stream");
 	let doc = cx.doc();
 	let body = Body::of(cx, node);
 	let el = m.el;
-	if pass.first || pass.props {
-		pace_measurements(cx.ui, doc, node.id(), el, cx.st.transcript.paced && cx.env.visible);
-	}
-	if pass.first {
-		let copy =
-			MdCopy::<A> { st: Rc::downgrade(cx.rc), id: node.id().to_owned(), app: PhantomData };
+	if first {
+		let copy = MdCopy { st: Rc::downgrade(cx.rc), id: node.id().to_owned() };
 		cx.ui.set_copy_source(el, Some(Rc::new(copy)));
 		// A fleet chip unfolds its item's thread; a thought's step head opens
 		// or folds its step.
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
 			let Some(chip) = ui.closest(ev.target, ".sf-fleet") else {
-				rail::press::<A>(st, ui, &id, ev);
+				rail::press(st, ui, &id, ev);
 				return;
 			};
 			if view::click_selected(ui) {
@@ -526,23 +513,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		});
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {
-			rail::press::<A>(st, ui, &id, ev);
+			rail::press(st, ui, &id, ev);
 		});
 	}
-	let s = m.state::<MdState<A>>();
-	let marks = pass.props.then(|| read_marks(node, p));
-	let remark = marks
-		.as_ref()
-		.is_some_and(|marks| *s.marks.borrow() != *marks);
-	if remark {
-		*s.marks.borrow_mut() = marks.expect("changed marks were read");
+	let s = m.state::<MdState>();
+	let epoch = doc.node_epoch(node);
+	let new_revision = s.source_epoch != Some(epoch);
+	let marks = new_revision
+		.then(|| read_marks(node, p))
+		.filter(|marks| *s.marks.borrow() != *marks);
+	let remark = marks.is_some();
+	if let Some(marks) = marks {
+		*s.marks.borrow_mut() = marks;
 	}
 	// Any pass reads the node's text as it stands: a fit or a typing step
 	// can come before the pass that brings the node's new props (a fit
 	// before the view syncs, a node the walk did not draw again). The
 	// typing and the chunks follow the text then too, else they would cut
 	// the new text where the old one was cut.
-	let changed = s.source != source;
+	let changed = new_revision && s.source != source;
 	let redefined = if changed {
 		let definitions = stencil_markdown::definitions(source);
 		if *s.defs == definitions {
@@ -555,11 +544,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		false
 	};
 	let old = changed.then_some(s.source.as_str());
-	let shown = typed(cx, node, old, source, stream, body.math(), pass);
+	let shown = typed(cx, node, old, source, stream, body.math(), first);
 	let drawn = &source[..shown];
-	if pass.first
+	if first
 		|| body != s.body
-		|| shown != s.shown
+		|| Some(&shown) != s.shown.get(epoch)
 		|| (changed && s.source.get(..shown) != Some(drawn))
 	{
 		// A thought's rail steps by paragraph: the one being written is a
@@ -615,11 +604,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		if !moves.is_empty() {
 			cx.st.resources.runs.relocate(node.id(), &moves);
 		}
-		s.shown = shown;
+		s.shown.set(epoch, shown);
 	}
 	if changed {
 		source.clone_into(&mut s.source);
 	}
+	s.source_epoch = Some(epoch);
 	let run_code = cx.env.run_code;
 	let code = run::CodeOpts::of(p);
 	if remark
@@ -637,8 +627,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.run_code = run_code;
 	s.code = code;
 	s.body = body;
-	if !pass.first
-		&& !pass.props
+	if !first
+		&& !new_revision
 		&& !stream
 		&& !s.rail.held()
 		&& s.chunks.iter().all(|c| !c.dirty && c.view.is_some())
@@ -653,14 +643,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// How much of `source` (bytes) `node` draws, `old` the source it drew from
 /// until now when that changed: all of it, unless it streams in a shown
 /// pane and types out ([`Typing`]).
-fn typed<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn typed(
+	cx: &mut Cx<'_>,
 	node: &Node,
 	old: Option<&str>,
 	source: &str,
 	stream: bool,
 	math: Math,
-	pass: Pass,
+	first: bool,
 ) -> usize {
 	let id = node.id();
 	if !stream || !cx.env.visible {
@@ -671,32 +661,25 @@ fn typed<A: HasUi>(
 	// A stream arriving as the view watches types out from its start; one
 	// on the screen the view first draws, coming into reach as it was, or
 	// starting to stream later shows what it has.
-	let fresh = pass.first && cx.st.arrived(node);
+	let epoch = cx.doc().node_epoch(node);
+	let fresh = first && cx.st.arrived(epoch);
 	let typing = cx
 		.st
 		.clocks
 		.typing
 		.entry(id.to_owned())
-		.or_insert_with(|| Typing::new(if fresh { 0 } else { source.len() }, now));
-	// Mounted again (back in reach), it shows what it showed; else what
-	// still reads as before.
-	let kept = if pass.first {
-		Some(source.floor_char_boundary(typing.shown()))
-	} else {
-		old.map(|old| text::common_prefix(old, source))
-	};
-	if let Some(kept) = kept {
-		typing.retarget(kept, source.len(), now);
-	}
-	typing.step(source, now, math);
-	typing.shown()
+		.or_insert_with(|| Typing::new(epoch, if fresh { 0 } else { source.len() }, now));
+	let kept = old
+		.filter(|_| !first)
+		.map(|old| text::common_prefix(old, source));
+	typing.step(epoch, source, kept, now, math)
 }
 
 /// Steps the typing streams due by now ([`Typing::ready`]): draws more of
 /// each mounted one; one out of reach shows whole, as nothing of it is in
 /// view. [`crate::View::sync`] calls it on the frames
 /// [`crate::View::tick`] asks for. Returns whether any drew.
-pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn pace(cx: &mut Cx<'_>) -> bool {
 	let now = cx.env.now;
 	let due: Vec<String> = cx
 		.st
@@ -710,15 +693,14 @@ pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	for id in &due {
 		match cx.doc().get(id) {
 			Some(_) if cx.st.nodes.contains_key(id) => {
-				view::with_mounted(cx, id, |cx, node, m| {
-					render(cx, node, m, Pass { first: false, props: false });
-				});
+				view::with_mounted(cx, id, redraw);
 				drew = true;
 			},
 			Some(node) => {
 				let len = Props(node.props()).str("text").map_or(0, str::len);
+				let epoch = cx.doc().node_epoch(node);
 				if let Some(typing) = cx.st.clocks.typing.get_mut(id) {
-					typing.finish(len);
+					typing.finish(epoch, len);
 				}
 			},
 			None => {
@@ -734,7 +716,7 @@ pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// of reach drops its clock, as nothing of it is in view.
 /// [`crate::View::sync`] calls it on the frames [`crate::View::tick`] asks
 /// for. Returns whether any drew.
-pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn settle(cx: &mut Cx<'_>) -> bool {
 	let now = cx.env.now;
 	let due: Vec<String> = cx
 		.st
@@ -747,9 +729,7 @@ pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let mut drew = false;
 	for id in &due {
 		if cx.doc().get(id).is_some() && cx.st.nodes.contains_key(id) {
-			view::with_mounted(cx, id, |cx, node, m| {
-				render(cx, node, m, Pass { first: false, props: false });
-			});
+			view::with_mounted(cx, id, redraw);
 			drew = true;
 		}
 		cx.st.clocks.rails.remove(id);
@@ -759,14 +739,14 @@ pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// Eases the rail steps that opened or folded since the last layout
 /// ([`rail::ease`]). The view's fit calls it; returns whether any moved.
-pub(crate) fn ease<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
+pub(crate) fn ease(ui: &mut Document, st: &mut State) -> bool {
 	rail::ease(ui, st)
 }
 
 /// Forgets the typing, the rails holding their steps open, the steps picked
 /// on the rails, and the rails counted or held by the work fold, of nodes no
 /// longer in `doc`.
-pub(crate) fn prune(st: &mut State, doc: &Document) {
+pub(crate) fn prune(st: &mut State, doc: &TermDoc) {
 	st.clocks.typing.retain(|id, _| doc.get(id).is_some());
 	st.clocks.rails.retain(|id, _| doc.get(id).is_some());
 	st.local.steps.retain(|id, _| doc.get(id).is_some());
@@ -780,7 +760,7 @@ pub(crate) fn prune(st: &mut State, doc: &Document) {
 
 /// Updates the rails that gained or lost their automatic opening, without
 /// waiting for their own Markdown or any tool output to change.
-pub(crate) fn sync_rail_tail<A: HasUi>(cx: &mut Cx<'_, A>, tail: HashSet<Arc<str>>) {
+pub(crate) fn sync_rail_tail(cx: &mut Cx<'_>, tail: HashSet<Arc<str>>) {
 	let old = std::mem::replace(&mut cx.st.transcript.rail_tail, tail);
 	let changed: Vec<_> = old
 		.symmetric_difference(&cx.st.transcript.rail_tail)
@@ -788,8 +768,8 @@ pub(crate) fn sync_rail_tail<A: HasUi>(cx: &mut Cx<'_, A>, tail: HashSet<Arc<str
 		.collect();
 	for id in changed {
 		view::with_mounted(cx, &id, |cx, _, m| {
-			if m.get::<MdState<A>>().is_some() {
-				draw(cx, &id, m.el, m.state::<MdState<A>>());
+			if m.get::<MdState>().is_some() {
+				draw(cx, &id, m.el, m.state::<MdState>());
 			}
 		});
 	}
@@ -798,16 +778,19 @@ pub(crate) fn sync_rail_tail<A: HasUi>(cx: &mut Cx<'_, A>, tail: HashSet<Arc<str
 /// How many steps thought body `node` reads on its rail once finished
 /// ([`rail::count`]), remembered in `lens` at the node's version so a body
 /// is counted again only when it changed.
-pub(crate) fn rail_len(lens: &mut HashMap<String, (u64, usize)>, node: &Node) -> usize {
-	let version = node.version();
-	if let Some(&(at, n)) = lens.get(node.id())
-		&& at == version
-	{
-		return n;
+pub(crate) fn rail_len(
+	lens: &mut HashMap<String, Derived<usize>>,
+	doc: &TermDoc,
+	node: &Node,
+) -> usize {
+	let epoch = doc.node_epoch(node);
+	if let Some(&steps) = lens.get(node.id()).and_then(|v| v.get(epoch)) {
+		return steps;
 	}
-	let n = rail::count(Props(node.props()).str("text").unwrap_or_default());
-	lens.insert(node.id().to_owned(), (version, n));
-	n
+	*lens
+		.entry(node.id().to_owned())
+		.or_default()
+		.update(epoch, |_| rail::count(Props(node.props()).str("text").unwrap_or_default()))
 }
 
 /// Where the work fold seats a thought body's rail in the run step showing it,
@@ -828,7 +811,7 @@ pub(crate) struct Seat {
 
 /// Seats thought body `id`'s rail in its run step ([`Seat`]); a drawn rail
 /// eases to its new height ([`rail::ease`]).
-pub(crate) fn seat<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, seat: Seat) {
+pub(crate) fn seat(ui: &mut Document, st: &mut State, id: &str, seat: Seat) {
 	let seats = &mut st.transcript.rail_seats;
 	let was = if seat == Seat::default() {
 		seats.remove(id)
@@ -841,7 +824,7 @@ pub(crate) fn seat<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, seat: S
 	let Some(m) = st.nodes.get(id) else {
 		return;
 	};
-	if let Some(s) = m.get::<MdState<A>>() {
+	if let Some(s) = m.get::<MdState>() {
 		s.rail.seat(
 			ui,
 			m.el,
@@ -854,7 +837,7 @@ pub(crate) fn seat<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, seat: S
 }
 
 /// Draws the chunks whose views are missing or stale, in order.
-fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) {
+fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 	let images = cx.env.images.clone();
 	let mut order = Vec::with_capacity(s.chunks.len());
 	let tail = s.chunks.len().saturating_sub(1);
@@ -951,7 +934,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 ///
 /// A run output panel that moved has the node (and `main`) measure again
 /// once that is laid out.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	if run::fit(cx, node.id()) {
 		cx.st.refit.push(node.id().to_owned());
 		cx.st.refit.push(String::from("main"));
@@ -959,8 +942,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// A plain, current view reflows through CSS alone. Don't reread its
 	// source, code options or chunk list on every geometry revision. A
 	// changed role in its parent can still turn it into a thought rail.
-	if m.version == node.version()
-		&& let Some(s) = m.get::<MdState<A>>()
+	if let Some(s) = m.get::<MdState>()
+		&& s.source_epoch == Some(cx.doc().node_epoch(node))
 		&& !s.stream
 		&& !s.rail.held()
 		&& s.run_code == cx.env.run_code
@@ -968,7 +951,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	{
 		return;
 	}
-	render(cx, node, m, Pass { first: false, props: false });
+	redraw(cx, node, m);
 }
 
 /// The element drawing a find occurrence (its code line, list item or
@@ -978,8 +961,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// lays nothing out (far from the viewport: `content-visibility: auto`),
 /// the box standing in for it instead (viewport px): where the host scrolls
 /// to, the occurrence marked once laid out there.
-pub(crate) fn reveal_hit<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub(crate) fn reveal_hit(
+	cx: &mut Cx<'_>,
 	node: &Node,
 	m: &Mounted,
 	query: &crate::find::Query,
@@ -989,7 +972,7 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		.find_in(Props(node.props()).str("text")?)
 		.nth(nth)?
 		.start;
-	let state = m.get::<MdState<A>>()?;
+	let state = m.get::<MdState>()?;
 	let at = state
 		.chunks
 		.iter()
@@ -1019,24 +1002,19 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		.filter(|&n| cx.ui.skips_contents(n))
 		.last();
 	if let Some(away) = standing_in {
-		return Some(Err(cx.ui.rect(away)));
+		return Some(Err(cx.ui.rect(away).raw()));
 	}
 	Some(Ok((target, nth.saturating_sub(skipped))))
 }
 
 /// Opens the folded step of thought body `id`'s [`rail`] that holds
 /// occurrence `nth` of `query`, for find to show it; true when it opened one.
-pub(crate) fn open_hit<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	id: &str,
-	query: &crate::find::Query,
-	nth: usize,
-) -> bool {
+pub(crate) fn open_hit(cx: &mut Cx<'_>, id: &str, query: &crate::find::Query, nth: usize) -> bool {
 	let folded = cx
 		.st
 		.nodes
 		.get(id)
-		.and_then(|m| m.get::<MdState<A>>())
+		.and_then(|m| m.get::<MdState>())
 		.and_then(|s| {
 			let byte = query.find_in(&s.source).nth(nth)?.start;
 			let at = s
@@ -1054,8 +1032,8 @@ pub(crate) fn open_hit<A: HasUi>(
 }
 
 /// Hides the runs of node `id` (still in the document) as it unmounts.
-pub fn unmount<A: 'static>(_ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &mut Mounted) {
-	if let Some(s) = m.get::<MdState<A>>() {
+pub fn unmount(_ui: &mut Document, st: &mut State, id: Option<&str>, m: &mut Mounted) {
+	if let Some(s) = m.get::<MdState>() {
 		for chunk in &s.chunks {
 			forget_hosts(st, &chunk.hosts);
 		}
@@ -1074,9 +1052,9 @@ fn forget_hosts(st: &mut State, hosts: &MarkHosts) {
 /// The markdown of the block (top-level chunk) of drawn `md` node `m` that
 /// element `el` is in, with the mermaid or SVG figure, table and formula
 /// (kit's `data-tex`) `el` is in; `None` when `el` is in none of them.
-pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
+pub fn block_of(ui: &Document, m: &Mounted, el: NodeId) -> Option<MarkdownAt> {
 	let inside = |root: NodeId| ui.inclusive_ancestors(el).any(|n| n == root);
-	let state = m.get::<MdState<A>>()?;
+	let state = m.get::<MdState>()?;
 	let chunk = state
 		.chunks
 		.iter()
@@ -1106,8 +1084,8 @@ pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<Markd
 /// The clipboard flavors of rendered `table` in the chunk drawn from `src`
 /// into `root`: the table parsed with `opts` at the same place among the
 /// chunk's tables (in tree order, nested ones included).
-fn copied_table<A: 'static>(
-	ui: &Ui<A>,
+fn copied_table(
+	ui: &Document,
 	root: NodeId,
 	table: NodeId,
 	src: &str,
@@ -1164,8 +1142,8 @@ fn tables_in<'d, 'a>(blocks: &'d [Block<'a>], out: &mut Vec<&'d Block<'a>>) {
 }
 
 /// Draws marked runs, keeping each card's hit target local to its inline run.
-fn marked_spans<A: 'static>(
-	ui: &mut Ui<A>,
+fn marked_spans(
+	ui: &mut Document,
 	el: NodeId,
 	spans: Vec<(Span, Option<&str>)>,
 	linked: bool,
@@ -1204,11 +1182,11 @@ fn marked_spans<A: 'static>(
 /// Draws prose `spans` into `el`: fleet mentions as chips ([`fleet_chip`]),
 /// the rest as text with the file paths in it linked unless the prose is
 /// inside a link already.
-fn prose_spans<A: 'static>(ui: &mut Ui<A>, el: NodeId, spans: Vec<Span>, linked: bool) {
+fn prose_spans(ui: &mut Document, el: NodeId, spans: Vec<Span>, linked: bool) {
 	fn fleet(s: &Span) -> Option<&str> {
 		s.href.as_deref().and_then(fleet_ref)
 	}
-	let flush = |ui: &mut Ui<A>, run: Vec<Span>| {
+	let flush = |ui: &mut Document, run: Vec<Span>| {
 		if linked {
 			text::append(ui, el, &run);
 		} else {
@@ -1245,7 +1223,7 @@ pub fn fleet_ref(href: &str) -> Option<&str> {
 /// Draws fleet mention `span` of item `id` into `parent` as a chip: the
 /// state's glyph, then the text, in the state's color, titled with the
 /// name, its state and what a click does.
-fn fleet_chip<A: 'static>(ui: &mut Ui<A>, parent: NodeId, span: &Span, id: &str) {
+fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
 	let chip = ui.create(Tag::Span);
 	ui.add_class(chip, "sf-fleet");
 	ui.set_attr(chip, "data-fleet", id.to_owned());
@@ -1344,7 +1322,7 @@ fn footnote_runs(mut prose: &str) -> impl Iterator<Item = (&str, Option<&str>)> 
 
 /// Draws footnote `n` as a superscript citation chip (`span.sf-fnref`,
 /// cite.css) with its number.
-fn footnote_ref<A: 'static>(ui: &mut Ui<A>, parent: NodeId, n: &str) {
+fn footnote_ref(ui: &mut Document, parent: NodeId, n: &str) {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, "sf-fnref");
 	ui.set_attr(el, "title", tr!("md.source_number", number = n));

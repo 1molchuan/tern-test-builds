@@ -282,7 +282,7 @@ fn a_changed_picked_prop_wins_over_local_picks() {
 fn a_selectable_multi_table_still_selects_and_activates() {
 	let mut pane = shown(services(&json!({"multi": true, "selectable": true})));
 	let at = cell(&pane, "c");
-	let r = pane.app.ui.rect(at);
+	let r = pane.app.ui.rect(at).raw();
 	let point = (r.x + 4.0, r.center().y);
 	pane.press(Vec2::from(point), 1);
 	pane.release(Vec2::from(point));

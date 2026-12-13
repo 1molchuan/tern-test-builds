@@ -21,7 +21,7 @@ pub fn cases() -> Vec<Case> {
 
 /// A grid of shadowed rounded cards.
 fn cards() -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let shadow = Shadow {
 		offset: Vec2::new(0.0, 4.0),
 		blur:   12.0,

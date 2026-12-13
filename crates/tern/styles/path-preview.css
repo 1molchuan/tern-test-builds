@@ -10,7 +10,10 @@
    around its line, numbered, the line tinted. Under it a glass menu whose
    44px rows unfold 30ms apart. It fades out over .16s. */
 
-html.tn-phone .tn-marks {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope .tn-marks {
 	position: absolute;
 	inset: 0;
 	z-index: 4;
@@ -26,9 +29,11 @@ html.tn-phone .tn-marks {
 			transition: none;
 		}
 	}
+	}
 }
 
-.tpp {
+@scope (.tpp) {
+	:scope {
 	position: fixed;
 	inset: 0;
 	z-index: 200;
@@ -183,7 +188,7 @@ html.tn-phone .tn-marks {
 		background-color: var(--l2);
 		transition: background-color 0s;
 	}
-	&:last-child {
+	.tpp-item:last-child > & {
 		box-shadow: none;
 	}
 }
@@ -209,6 +214,7 @@ html.tn-phone .tn-marks {
 .tpp-sep {
 	height: 8px;
 	background: light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 28%));
+}
 }
 
 @keyframes ppFade {

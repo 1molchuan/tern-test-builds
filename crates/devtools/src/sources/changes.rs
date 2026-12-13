@@ -10,12 +10,12 @@ use stencil_diff::{Hunk, structured_patch_hunks};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::Empty;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, Tag, ui};
 
 use super::Request;
 use crate::{
 	link::{DrawerTab, Request as LinkRequest},
-	view::Front,
+	view::{FrontState, with_front},
 };
 
 /// Context lines around each change.
@@ -51,21 +51,22 @@ pub(super) struct Drawer {
 
 impl Drawer {
 	/// Mounts the drawer into `host`.
-	pub(super) fn mount(ui: &mut Ui<Front>, host: NodeId) -> Self {
-		let r = ui!(ui, host =>
+	pub(super) fn mount(ui: &mut Document, host: NodeId) -> Self {
+		let (mut count, mut copy, mut list, mut empty) = Default::default();
+		ui!(retain ui, host =>
 			<div class="dt-changes">
 				<div class="dt-chg-bar">
-					<span ref=count class="dt-chg-count"/>
+					<span ref={&mut count} class="dt-chg-count"/>
 					<span class="dt-fill"/>
-					<button ref=copy class="dt-chg-btn" title={tr!("changes.copy_all_title")}
+					<button ref={&mut copy} class="dt-chg-btn" title={tr!("changes.copy_all_title")}
 						aria-label={tr!("changes.copy_all")}
-						on:click={|dt: &mut Front, _| copy_all(dt)}><i:copy/><span>{tr!("changes.copy_all")}</span></button>
+						on:click={|doc, _| with_front(doc, |doc, dt| copy_all(doc, dt))}><i:copy/><span>{tr!("changes.copy_all")}</span></button>
 				</div>
-				<div ref=list class="dt-chg-list" role="list" aria-label={tr!("changes.list_label")}/>
-				<div ref=empty/>
+				<div ref={&mut list} class="dt-chg-list" role="list" aria-label={tr!("changes.list_label")}/>
+				<div ref={&mut empty}/>
 			</div>
 		);
-		Empty::<Front>::default()
+		Empty::default()
 			.title(tr!("changes.empty_title"))
 			.body(tr!("changes.empty_body"))
 			.skin(stencil_kit::EmptySkin {
@@ -73,20 +74,13 @@ impl Drawer {
 				title: "dt-chg-empty-title",
 				..Default::default()
 			})
-			.mount_into(ui, r.empty);
-		Self {
-			list:     r.list,
-			count:    r.count,
-			copy:     r.copy,
-			empty:    r.empty,
-			sections: Vec::new(),
-			seen:     None,
-		}
+			.mount_into(ui, empty);
+		Self { list, count, copy, empty, sections: Vec::new(), seen: None }
 	}
 }
 
 /// The edited sheets: name, original and current text, in model order.
-fn edited(dt: &Front) -> Vec<(String, Arc<str>, Arc<str>)> {
+fn edited(dt: &FrontState) -> Vec<(String, Arc<str>, Arc<str>)> {
 	dt.model()
 		.sources
 		.sheets
@@ -99,7 +93,7 @@ fn edited(dt: &Front) -> Vec<(String, Arc<str>, Arc<str>)> {
 }
 
 /// Renders the drawer while it shows and the model changed.
-pub(super) fn render(dt: &mut Front) {
+pub(super) fn render(ui: &mut Document, dt: &mut FrontState) {
 	if !dt.view().drawer_shows(DrawerTab::Changes) {
 		return;
 	}
@@ -109,8 +103,7 @@ pub(super) fn render(dt: &mut Front) {
 	}
 	dt.panels.sources.changes.seen = Some(version);
 	let sheets = edited(dt);
-	let Front { ui, panels, .. } = dt;
-	let d = &mut panels.sources.changes;
+	let d = &mut dt.panels.sources.changes;
 	let mut kept = Vec::with_capacity(sheets.len());
 	let mut old = std::mem::take(&mut d.sections);
 	for (name, original, source) in sheets {
@@ -159,45 +152,53 @@ fn stats(original: &str, source: &str) -> (usize, usize) {
 }
 
 /// One sheet's section: head (name, counts, Revert) and its diff.
-fn section(ui: &mut Ui<Front>, name: &str, original: &str, source: &str) -> NodeId {
+fn section(ui: &mut Document, name: &str, original: &str, source: &str) -> NodeId {
 	let hunks = structured_patch_hunks(original, source, Some(CONTEXT));
 	let (added, removed) = stats(original, source);
 	let first = hunks.first().map_or(1, |h| h.new_start.max(1));
 	let open_name = name.to_owned();
 	let revert_name = name.to_owned();
-	let body = ui.body();
-	let r = ui!(ui, body =>
+	let root = ui.create(Tag::Section);
+	let mut diff = NodeId::default();
+	ui!(patch ui, root =>
 		<section class="dt-chg-file" role="listitem" aria-label={name.to_owned()}>
 			<div class="dt-chg-head">
 				<button class="dt-chg-name" title={tr!("changes.open_in_sources")}
-					on:click={move |dt: &mut Front, _| dt.reveal_source(&open_name, first, 1)}>{name}</button>
+					on:click={move |doc, _| {
+						let open_name = open_name.clone();
+						with_front(doc, |doc, dt| dt.reveal_source(doc, &open_name, first, 1));
+					}}>{name}</button>
 				<span class="dt-chg-stat"><span class="add">{format!("+{added}")}</span>" "<span class="del">{format!("−{removed}")}</span></span>
 				<span class="dt-fill"/>
 				<button class="dt-chg-btn" title={tr!("changes.revert_title")}
-					on:click={move |dt: &mut Front, _| {
-						dt.send(LinkRequest::Sources(Request::Revert(revert_name.clone())));
+					on:click={move |doc, _| {
+						let revert_name = revert_name.clone();
+						with_front(doc, |_, dt| {
+							dt.send(LinkRequest::Sources(Request::Revert(revert_name.clone())));
+						});
 					}}><i:revert/><span>{tr!("changes.revert")}</span></button>
 			</div>
-			<div ref=diff class="dt-chg-diff"/>
+			<div ref={&mut diff} class="dt-chg-diff"/>
 		</section>
 	);
 	if hunks.is_empty() {
-		ui!(ui, r.diff => <div class="dt-chg-same">"Same text as the original"</div>);
+		ui!(retain ui, diff => <div class="dt-chg-same">"Same text as the original"</div>);
 	}
 	for hunk in &hunks {
-		diff_rows(ui, r.diff, hunk);
+		diff_rows(ui, diff, hunk);
 	}
-	ui.detach(r.root);
-	r.root
+	root
 }
 
 /// A hunk's header row and its line rows under `parent`.
-fn diff_rows(ui: &mut Ui<Front>, parent: NodeId, hunk: &Hunk) {
+fn diff_rows(ui: &mut Document, parent: NodeId, hunk: &Hunk) {
 	let header = format!(
 		"@@ -{},{} +{},{} @@",
 		hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines
 	);
-	ui!(ui, parent => <div class="dt-chg-hunk">{header}</div>);
+	let h = ui.create(Tag::Div);
+	ui.append(parent, h);
+	ui!(patch ui, h => <div class="dt-chg-hunk">{header}</div>);
 	let (mut old, mut new) = (hunk.old_start, hunk.new_start);
 	for line in &hunk.lines {
 		let (sign, text) = line.split_at(line.chars().next().map_or_default(char::len_utf8));
@@ -222,7 +223,9 @@ fn diff_rows(ui: &mut Ui<Front>, parent: NodeId, hunk: &Hunk) {
 			"del" => "−",
 			_ => " ",
 		};
-		let row = ui!(ui, parent =>
+		let row = ui.create(Tag::Div);
+		ui.append(parent, row);
+		ui!(patch ui, row =>
 			<div class="dt-chg-line">
 				<span class="dt-chg-no" aria-hidden="true">{old_no}</span>
 				<span class="dt-chg-no" aria-hidden="true">{new_no}</span>
@@ -230,12 +233,12 @@ fn diff_rows(ui: &mut Ui<Front>, parent: NodeId, hunk: &Hunk) {
 				<span class="dt-chg-text">{text}</span>
 			</div>
 		);
-		ui.add_class(row.root, class);
+		ui.add_class(row, class);
 	}
 }
 
 /// Every edited sheet's changes as one unified diff.
-pub(super) fn unified(dt: &Front) -> String {
+pub(super) fn unified(dt: &FrontState) -> String {
 	let mut out = String::new();
 	for (name, original, source) in edited(dt) {
 		let hunks = structured_patch_hunks(&original, &source, Some(CONTEXT));
@@ -259,9 +262,9 @@ pub(super) fn unified(dt: &Front) -> String {
 }
 
 /// Copies every change to the clipboard.
-fn copy_all(dt: &mut Front) {
+fn copy_all(ui: &mut Document, dt: &mut FrontState) {
 	let text = unified(dt);
 	if !text.is_empty() {
-		dt.copy(text);
+		dt.copy(ui, text);
 	}
 }

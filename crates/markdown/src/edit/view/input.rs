@@ -14,8 +14,6 @@
 //! one for one: text is its bytes, a hard break a line break, every other
 //! inline leaf one [`LEAF`] byte.
 
-use std::cell::RefCell;
-
 use stencil_textbuf::segment;
 use stencil_ui::{
 	Document, NodeId, ScrollBehavior, ScrollBlock,
@@ -46,20 +44,18 @@ pub enum Unit {
 }
 
 /// The view's layout as [`commands`](crate::edit::commands) read it:
-/// [`DocView::end_of_textblock`]
-/// over a document whose layout it flushes on demand.
+/// [`DocView::end_of_textblock`] over the last committed layout.
 pub struct ViewLayout<'a> {
 	/// The view.
 	view: &'a DocView,
-	/// The stencil-ui document it is drawn in (borrowed mutably to flush
-	/// layout; commands only read through `&self`).
-	doc:  RefCell<&'a mut Document>,
+	/// The stencil-ui document it is drawn in.
+	doc:  &'a Document,
 }
 
 impl<'a> ViewLayout<'a> {
 	/// The layout of `view`, drawn in `doc`.
-	pub const fn new(view: &'a DocView, doc: &'a mut Document) -> Self {
-		Self { view, doc: RefCell::new(doc) }
+	pub const fn new(view: &'a DocView, doc: &'a Document) -> Self {
+		Self { view, doc }
 	}
 }
 
@@ -82,8 +78,7 @@ impl Layout for ViewLayout<'_> {
 				},
 			);
 		}
-		let mut doc = self.doc.borrow_mut();
-		self.view.end_of_textblock(&mut doc, pos, dir)
+		self.view.end_of_textblock(self.doc, pos, dir)
 	}
 }
 
@@ -244,22 +239,31 @@ fn same_line(a: Rect, b: Rect) -> bool {
 /// Scrolls the block holding `pos` into view when nothing at `pos` is laid
 /// out (its section is away from the viewport), so its geometry exists.
 pub fn reveal(view: &DocView, ui: &mut Document, doc: &Node, pos: usize) {
+	if let Some(dom) = reveal_target(view, ui, doc, pos) {
+		ui.scroll_into_view(dom, ScrollBlock::Nearest);
+	}
+}
+
+/// The block to reveal before measuring a caret in a skipped section.
+pub(in crate::edit) fn reveal_target(
+	view: &DocView,
+	ui: &Document,
+	doc: &Node,
+	pos: usize,
+) -> Option<NodeId> {
 	let r = doc.resolve(pos);
 	let target = if r.depth() > 0 && r.parent().inline_content() {
 		r.before(r.depth())
 	} else {
 		pos.min(doc.content().size())
 	};
-	let dom = view.node_dom(target).map(|d| {
+	view.node_dom(target).map(|d| {
 		if ui.node(d).is_text() {
 			ui.parent(d).unwrap_or(d)
 		} else {
 			d
 		}
-	});
-	if let Some(dom) = dom {
-		ui.scroll_into_view(dom, ScrollBlock::Nearest);
-	}
+	})
 }
 
 /// The caret rect of `pos` (`side` < 0: on the line before a soft wrap),
@@ -271,6 +275,7 @@ pub fn caret_coords(
 	pos: usize,
 	side: i8,
 ) -> Option<Rect> {
+	view.flush(ui);
 	if let Some(r) = view.coords_at_pos(ui, pos, side) {
 		return Some(r);
 	}
@@ -523,14 +528,13 @@ pub fn textblock_selection(doc: &Node, inside: Option<usize>) -> Option<Selectio
 
 /// The scroll container the user scrolls `node` in: its nearest ancestor
 /// with something to scroll vertically.
-pub fn scroller(ui: &mut Document, node: NodeId) -> Option<NodeId> {
-	ui.flush();
+pub fn scroller(ui: &Document, node: NodeId) -> Option<NodeId> {
 	ui.ancestors(node).find(|&a| ui.user_scrollable(a)[1])
 }
 
 /// The visible part (viewport px) of scroll container `s`.
 fn visible_rect(ui: &Document, s: NodeId) -> Rect {
-	let rect = ui.rect_now(s);
+	let rect = ui.rect_now(s).raw();
 	let stencil_ui::gfx::Size { w, h } = ui.client_size(s);
 	Rect::new(rect.x, rect.y, w, h)
 }

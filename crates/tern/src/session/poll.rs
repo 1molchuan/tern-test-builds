@@ -498,7 +498,7 @@ impl Session {
 		self.out.toasts.extend(toasts);
 		// Routed windows drain git independently; headless sessions still
 		// get every result through this full poll.
-		let git_changed = self.wakes.woken.is_none() && self.poll_git();
+		let git_changed = self.wakes.bus.is_none() && self.poll_git();
 		changed |= git_changed;
 		changed |= self.themes.poll();
 		#[cfg(desktop)]

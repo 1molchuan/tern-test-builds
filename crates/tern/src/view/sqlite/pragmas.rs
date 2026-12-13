@@ -27,12 +27,12 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
-	SelectHandle, SelectOption,
+	CheckAction, CheckState, Checkbox, NumberAction, NumberField, NumberRange, Select, SelectAction,
+	SelectOption,
 };
 use stencil_system::{MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 use stencil_window::grammar::Grammar;
 
 use super::{Inbox, Reload, SqliteView, tools};
@@ -314,65 +314,278 @@ pub fn ordered<S: BuildHasher>(
 		.collect()
 }
 
-/// A pragma's mounted control.
-enum Handle {
-	/// A checkbox.
-	Check(CheckboxHandle),
-	/// A choice.
-	Choice(SelectHandle<Tern, String>),
-	/// A number.
-	Number(NumberHandle),
-}
-
-/// A pragma's row.
-struct RowUi {
-	/// The pragma.
-	name:   &'static str,
-	/// `.sq-pr-row`.
-	root:   NodeId,
-	/// Its control.
-	handle: Handle,
-}
-
 /// Values read from the database.
 type Read = Result<Vec<(&'static str, String)>, String>;
 
+/// Actions emitted by [`PragmasPane`] and [`PragmaRow`].
+#[derive(Clone)]
+enum PragmasAct {
+	Refresh,
+	Reset,
+	Save,
+	Edit(&'static str, String),
+}
+
+/// Snapshot of state passed into [`PragmasPane`].
+#[derive(Clone, PartialEq)]
+struct PragmasProps {
+	writable:    bool,
+	read:        bool,
+	failed:      Option<String>,
+	values:      Vec<(&'static str, String, bool)>,
+	edits_count: usize,
+	control_seq: u64,
+	save_caps:   String,
+	reset_title: String,
+	save_title:  String,
+}
+
+impl PragmasProps {
+	fn row_for(&self, name: &'static str) -> (String, bool) {
+		self
+			.values
+			.iter()
+			.find(|(n, ..)| *n == name)
+			.map(|(_, v, c)| (v.clone(), *c))
+			.unwrap_or_default()
+	}
+}
+
+/// Persistent state inside [`PragmasPane`].
+struct PragmasPaneState {
+	props:      PragmasProps,
+	phone_root: NodeId,
+}
+
+/// Retained root component for `.sq-area.sq-pragmas`.
+struct PragmasPane;
+
+impl RetainedComponent for PragmasPane {
+	type Action = PragmasAct;
+	type Props<'a> = PragmasProps;
+	type State = PragmasPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Section);
+		doc.add_class(root, "sq-area");
+		doc.add_class(root, "sq-pragmas");
+		doc.set_attr(root, "aria-label", tr!("sqlite.pragmas.edit_pragmas"));
+		doc.append(parent, root);
+		(root, PragmasPaneState { props, phone_root: NodeId::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let p = &state.props;
+		let n = p.edits_count;
+		let count_text = match n {
+			0 if p.writable => tr!("sqlite.pragmas.no_changes").into_owned(),
+			0 => String::new(),
+			n => tr!("sqlite.pragmas.n_changes", count = n),
+		};
+		let disabled = (!(n > 0 && p.writable)).then_some("");
+		ui!(patch doc, root =>
+			<section class="sq-area sq-pragmas" aria-label={tr!("sqlite.pragmas.edit_pragmas")}>
+				<div class="sq-pr-scroll">
+					<div class="sq-pr-page">
+						<div class="sq-pr-top">
+							<div class="sq-pr-title">{tr!("sqlite.pragmas.pragmas")}</div>
+							<div class="sq-pr-sub">{tr!("sqlite.pragmas.settings_of_the_main_database_changes_apply")}</div>
+						</div>
+						<div class="sq-note" class:on={!p.writable}>
+							<i:lock/><span>{tr!("sqlite.pragmas.opened_read_only_pragmas_can_t_be")}</span>
+						</div>
+						<div class="sq-pr-skel" class:off={p.read || p.failed.is_some()} aria-hidden="true">
+							for idx in 0..8usize, key = idx {
+								<div class="sq-pr-skrow"><span class="sk a"/><span class="sk b"/></div>
+							}
+						</div>
+						<div class="sq-pr-err" class:on={p.failed.is_some() && !p.read}>
+							<span class="sq-ring bad"><i:warn/></span>
+							<div class="sq-empty-t">{tr!("sqlite.pragmas.couldn_t_read_the_pragmas")}</div>
+							<div class="sq-err-msg">{p.failed.clone().unwrap_or_default()}</div>
+							<button class="btn sm" on:click={PragmasAct::Refresh}>{tr!("sqlite.pragmas.try_again")}</button>
+						</div>
+						<div class="sq-pr-form" class:off={!p.read}>
+							for (gi, (title, pragmas)) in GROUPS.iter().enumerate(), key = gi {
+								<div class="sq-pr-group">
+									<div class="sq-pr-gt">{title()}</div>
+									<div class="sq-pr-list">
+										for pr in *pragmas, key = pr.name {
+											<PragmaRow props={PragmaRowProps::new(pr, p.row_for(pr.name), p.writable, p.control_seq)}/>
+										}
+									</div>
+								</div>
+							}
+						</div>
+					</div>
+				</div>
+				<div class="sq-pr-foot">
+					<span class="sq-pr-count" class:on={n > 0}>{count_text}</span>
+					<span class="sq-sp"/>
+					<button class="btn sm quiet" class:off={!p.writable} disabled={disabled}
+						title={p.reset_title.clone()} on:click={PragmasAct::Reset}>{tr!("sqlite.pragmas.reset")}</button>
+					<button class="btn sm" class:off={!p.writable} disabled={disabled}
+						title={p.save_title.clone()} on:click={PragmasAct::Save}>
+						{tr!("sqlite.pragmas.save")}<span class="kbd" class:off={p.save_caps.is_empty()}>{p.save_caps.clone()}</span>
+					</button>
+				</div>
+				<div ref={&mut state.phone_root} class="sqq-pr"/>
+			</section>
+		);
+	}
+}
+
+/// Props for one pragma row (`PragmaRow`).
+#[derive(Clone)]
+struct PragmaRowProps {
+	pragma:      &'static Pragma,
+	value:       String,
+	changed:     bool,
+	writable:    bool,
+	control_seq: u64,
+}
+
+impl PragmaRowProps {
+	fn new(
+		pragma: &'static Pragma,
+		(value, changed): (String, bool),
+		writable: bool,
+		control_seq: u64,
+	) -> Self {
+		Self { pragma, value, changed, writable, control_seq }
+	}
+
+	fn choice(&self, choices: &[(&str, &str)]) -> Select {
+		let sel = Select::default()
+			.sm(true)
+			.label((self.pragma.label)())
+			.placeholder("—")
+			.options(options(choices, Some(&self.value)))
+			.disabled(!self.writable);
+		if self.value.is_empty() {
+			sel
+		} else {
+			sel.value(self.value.clone())
+		}
+	}
+
+	fn number(&self, min: i64, max: i64, unit: CopyText) -> NumberField {
+		let num = NumberField::default()
+			.sm(true)
+			.label((self.pragma.label)())
+			.unit(unit())
+			.range(NumberRange { min, max, step: 1 })
+			.key(self.control_seq)
+			.disabled(!self.writable);
+		match self.value.parse::<i64>() {
+			Ok(v) => num.number(v),
+			Err(_) => num.empty(),
+		}
+	}
+}
+
+impl PartialEq for PragmaRowProps {
+	fn eq(&self, other: &Self) -> bool {
+		self.pragma.name == other.pragma.name
+			&& self.value == other.value
+			&& self.changed == other.changed
+			&& self.writable == other.writable
+			&& self.control_seq == other.control_seq
+	}
+}
+
+/// Retained row component for `.sq-pr-row`.
+struct PragmaRow;
+
+impl RetainedComponent for PragmaRow {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PragmaRowProps;
+	type State = PragmaRowProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-pr-row");
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let p = state.pragma;
+		let name = p.name;
+		let writable = state.writable;
+		let value = &state.value;
+		ui!(patch doc, root =>
+			<div class="sq-pr-row" class:changed={state.changed}>
+				<div class="sq-pr-l">
+					<div class="sq-pr-lt"><span class="sq-pr-dot"/><span class="sq-pr-label">{(p.label)()}</span><span class="sq-pr-n">{name}</span></div>
+					<div class="sq-pr-help">{(p.help)()}</div>
+				</div>
+				<div class="sq-pr-c">
+					match p.control {
+						Control::Check => {
+							<Checkbox props={Checkbox::<()>::default()
+								.aria_label((p.label)())
+								.state(if value == "1" { CheckState::On } else { CheckState::Off })
+								.disabled(!writable)} on:action={move |doc, node, act: &CheckAction| {
+								let CheckAction::Changed(on) = act;
+								doc.emit(node, PragmasAct::Edit(name, String::from(if *on { "1" } else { "0" })));
+								true
+							}}/>
+						},
+						Control::Choice(choices) => {
+							<Select props={state.choice(choices)} on:action={move |doc, node, act: &SelectAction| {
+								let SelectAction::Change(v) = act;
+								doc.emit(node, PragmasAct::Edit(name, v.clone()));
+								true
+							}}/>
+						},
+						Control::Number { min, max, unit } => {
+							<NumberField props={state.number(min, max, unit)} on:action={move |doc, node, act: &NumberAction| {
+								if let NumberAction::Int(n) = act {
+									doc.emit(node, PragmasAct::Edit(name, n.to_string()));
+								}
+								true
+							}}/>
+						},
+					}
+				</div>
+			</div>
+		);
+	}
+}
+
 /// The Edit Pragmas area.
 pub struct PragmasView {
-	/// `.sq-area.sq-pragmas`.
-	pub root: NodeId,
-	/// The form (hidden until values land).
-	form:     NodeId,
-	/// The skeleton while the first read runs.
-	skeleton: NodeId,
-	/// The error card and its message.
-	error:    (NodeId, NodeId),
-	/// The read-only note.
-	ro_note:  NodeId,
-	/// The foot: count, Reset, Save.
-	foot:     (NodeId, NodeId, NodeId),
-	/// The rows.
-	rows:     Vec<RowUi>,
+	/// `.sq-area.sq-pragmas` (`PragmasPane`).
+	pub root:    NodeId,
 	/// The values last read.
-	loaded:   HashMap<&'static str, String>,
+	loaded:      HashMap<&'static str, String>,
 	/// Whether anything was read.
-	read:     bool,
+	read:        bool,
 	/// Edits not saved yet.
-	edits:    HashMap<&'static str, String>,
+	edits:       HashMap<&'static str, String>,
 	/// The read's error.
-	failed:   Option<String>,
+	failed:      Option<String>,
 	/// The schema and data sequences last read at.
-	at:       Option<(u64, u64)>,
+	at:          Option<(u64, u64)>,
 	/// Read again at the next sync.
-	stale:    bool,
+	stale:       bool,
 	/// The read in flight.
-	pending:  Option<Ticket>,
-	/// Bumped when values or edits change (the form repaints).
-	version:  u64,
-	/// What the form last showed: version, writable.
-	shown:    Option<(u64, bool)>,
+	pending:     Option<Ticket>,
+	/// Bumped when values or edits change (the phone page repaints).
+	version:     u64,
+	/// Bumped when database reads, Reset, or `Script::Set` should sync controls.
+	control_seq: u64,
 	/// The phone's page.
-	phone:    phone::Phone,
+	phone:       phone::Phone,
 }
 
 impl PragmasView {
@@ -406,83 +619,78 @@ impl PragmasView {
 			Err(e) => self.failed = Some(e),
 		}
 		self.version += 1;
+		self.control_seq += 1;
 		true
 	}
 }
 
-/// Mounts block `id`'s Edit Pragmas area into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
-	let r = ui!(ui, parent =>
-		<section class="sq-area sq-pragmas" aria-label={tr!("sqlite.pragmas.edit_pragmas")}>
-			<div class="sq-pr-scroll">
-				<div class="sq-pr-page">
-					<div class="sq-pr-top">
-						<div class="sq-pr-title">{tr!("sqlite.pragmas.pragmas")}</div>
-						<div class="sq-pr-sub">{tr!("sqlite.pragmas.settings_of_the_main_database_changes_apply")}</div>
-					</div>
-					<div ref=ro class="sq-note">
-						<i:lock/><span>{tr!("sqlite.pragmas.opened_read_only_pragmas_can_t_be")}</span>
-					</div>
-					<div ref=skeleton class="sq-pr-skel" aria-hidden="true"/>
-					<div ref=err class="sq-pr-err">
-						<span class="sq-ring bad"><i:warn/></span>
-						<div class="sq-empty-t">{tr!("sqlite.pragmas.couldn_t_read_the_pragmas")}</div>
-						<div ref=err_msg class="sq-err-msg"/>
-						<button class="btn sm" on:click={move |app: &mut Tern, _| refresh(app, id)}>{tr!("sqlite.pragmas.try_again")}</button>
-					</div>
-					<div ref=form class="sq-pr-form"/>
-				</div>
-			</div>
-			<div class="sq-pr-foot">
-				<span ref=count class="sq-pr-count"/>
-				<span class="sq-sp"/>
-				<button ref=reset class="btn sm quiet" on:click={move |app: &mut Tern, _| reset(app, id)}>{tr!("sqlite.pragmas.reset")}</button>
-				<button ref=save class="btn sm" on:click={move |app: &mut Tern, _| save(app, id)}>
-					{tr!("sqlite.pragmas.save")}<span ref=save_k class="kbd"/>
-				</button>
-			</div>
-		</section>
-	);
-	let phone = phone::mount(ui, r.root, id);
-	for _ in 0..8 {
-		ui!(ui, r.skeleton => <div class="sq-pr-skrow"><span class="sk a"/><span class="sk b"/></div>);
-	}
+fn build_props(
+	loaded: &HashMap<&'static str, String>,
+	edits: &HashMap<&'static str, String>,
+	read: bool,
+	failed: &Option<String>,
+	writable: bool,
+	control_seq: u64,
+) -> PragmasProps {
+	let values = SAVE_ORDER
+		.iter()
+		.map(|&name| {
+			let value = edits
+				.get(name)
+				.or_else(|| loaded.get(name))
+				.cloned()
+				.unwrap_or_default();
+			(name, value, edits.contains_key(name))
+		})
+		.collect();
 	let save_caps = keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(
 		SqliteChord::Pragmas(Chord::Save),
 	)));
-	ui.set_text(r.save_k, &save_caps);
-	ui.toggle_class(r.save_k, "off", save_caps.is_empty());
-	ui.set_attr(r.reset, "title", chord_title(Chord::Reset));
-	ui.set_attr(r.save, "title", chord_title(Chord::Save));
-	let mut rows = Vec::new();
-	for (title, pragmas) in GROUPS {
-		let g = ui!(ui, r.form =>
-			<div class="sq-pr-group">
-				<div class="sq-pr-gt">{title()}</div>
-				<div ref=list class="sq-pr-list"/>
-			</div>
-		);
-		for p in pragmas {
-			rows.push(mount_row(ui, g.list, p, id));
-		}
+	PragmasProps {
+		writable,
+		read,
+		failed: failed.clone(),
+		values,
+		edits_count: edits.len(),
+		control_seq,
+		save_caps,
+		reset_title: chord_title(Chord::Reset),
+		save_title: chord_title(Chord::Save),
 	}
+}
+
+/// Mounts block `id`'s Edit Pragmas area into `parent`.
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> PragmasView {
+	let loaded = HashMap::new();
+	let edits = HashMap::new();
+	let props = build_props(&loaded, &edits, false, &None, true, 0);
+	let root = ui.mount_component::<PragmasPane>(parent, props);
+	ui.on_action(root, move |doc, act: &PragmasAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			PragmasAct::Refresh => refresh(app, id),
+			PragmasAct::Reset => reset(app, id),
+			PragmasAct::Save => save(app, id),
+			PragmasAct::Edit(name, value) => edit(app, id, name, value),
+		});
+		true
+	});
+	let phone_root = ui
+		.component_state::<PragmasPane>(root)
+		.expect("mounted pragmas pane")
+		.phone_root;
+	let phone = phone::mount_into(ui, root, phone_root, id);
 	PragmasView {
-		root: r.root,
-		form: r.form,
-		skeleton: r.skeleton,
-		error: (r.err, r.err_msg),
-		ro_note: r.ro,
-		foot: (r.count, r.reset, r.save),
-		rows,
-		loaded: HashMap::new(),
+		root,
+		loaded,
 		read: false,
-		edits: HashMap::new(),
+		edits,
 		failed: None,
 		at: None,
 		stale: false,
 		pending: None,
 		version: 0,
-		shown: None,
+		control_seq: 0,
 		phone,
 	}
 }
@@ -490,7 +698,9 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
 /// Whether block `id`'s Pragmas page shows a choice's picker page (the
 /// phone).
 pub fn phone_picking(app: &Tern, id: u64) -> bool {
-	app.stage.sqlite(id).is_some_and(phone::picking)
+	app.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(phone::picking)
 }
 
 /// Back from block `id`'s picker page (the phone); whether one showed.
@@ -514,53 +724,6 @@ fn chord_title(chord: Chord) -> String {
 	}
 }
 
-/// One pragma's row: label, its name and what it does; the control.
-fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> RowUi {
-	let r = ui!(ui, list =>
-		<div class="sq-pr-row">
-			<div class="sq-pr-l">
-				<div class="sq-pr-lt"><span class="sq-pr-dot"/><span class="sq-pr-label">{(p.label)()}</span><span class="sq-pr-n">{p.name}</span></div>
-				<div class="sq-pr-help">{(p.help)()}</div>
-			</div>
-			<div ref=ctl class="sq-pr-c"/>
-		</div>
-	);
-	let name = p.name;
-	let handle = match p.control {
-		Control::Check => Handle::Check(Component::mount(
-			Checkbox::<Tern>::default()
-				.aria_label((p.label)())
-				.on_change(move |app: &mut Tern, &on| {
-					edit(app, id, name, String::from(if on { "1" } else { "0" }));
-				}),
-			ui,
-			r.ctl,
-		)),
-		Control::Choice(choices) => Handle::Choice(Component::mount(
-			Select::<Tern, String>::default()
-				.sm(true)
-				.label((p.label)())
-				.placeholder("—")
-				.options(options(choices, None))
-				.on_change(move |app: &mut Tern, v: &String| edit(app, id, name, v.clone())),
-			ui,
-			r.ctl,
-		)),
-		Control::Number { min, max, unit } => Handle::Number(Component::mount(
-			NumberField::<Tern>::default()
-				.sm(true)
-				.label((p.label)())
-				.empty()
-				.unit(unit())
-				.range(NumberRange { min, max, step: 1 })
-				.on_change(move |app: &mut Tern, n| edit(app, id, name, n.to_string())),
-			ui,
-			r.ctl,
-		)),
-	};
-	RowUi { name, root: r.root, handle }
-}
-
 /// `choices` as options, plus `extra` when the database reports a value
 /// they don't list.
 fn options(choices: &[(&str, &str)], extra: Option<&str>) -> Vec<SelectOption<String>> {
@@ -577,7 +740,7 @@ fn options(choices: &[(&str, &str)], extra: Option<&str>) -> Vec<SelectOption<St
 /// Brings the area up to date: reads the pragmas when needed, then shows
 /// the values, the edits and the foot.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	_block: &SqliteBlock,
 	_settings: &SqliteSettings,
@@ -597,77 +760,18 @@ pub fn sync(
 		phone::sync(ui, view);
 	}
 	let writable = view.writable();
-	let p = &mut view.pragmas;
-	let key = (p.version, writable);
-	if p.shown == Some(key) {
-		return;
-	}
-	let first = p.shown.is_none_or(|(v, _)| v != p.version);
-	p.shown = Some(key);
-	ui.toggle_class(p.skeleton, "off", p.read || p.failed.is_some());
-	ui.toggle_class(p.error.0, "on", p.failed.is_some() && !p.read);
-	ui.set_text(p.error.1, p.failed.as_deref().unwrap_or_default());
-	ui.toggle_class(p.form, "off", !p.read);
-	ui.toggle_class(p.ro_note, "on", !writable);
-	for row in &p.rows {
-		let value = p
-			.edits
-			.get(row.name)
-			.or_else(|| p.loaded.get(row.name))
-			.cloned()
-			.unwrap_or_default();
-		ui.toggle_class(row.root, "changed", p.edits.contains_key(row.name));
-		if !first {
-			continue;
-		}
-		match &row.handle {
-			Handle::Check(c) => {
-				c.set_state(
-					ui,
-					if value == "1" {
-						CheckState::On
-					} else {
-						CheckState::Off
-					},
-				);
-				c.set_disabled(ui, !writable);
-			},
-			Handle::Choice(s) => {
-				if let Some(Control::Choice(choices)) = pragma(row.name).map(|p| p.control) {
-					s.set_options(ui, options(choices, Some(&value)));
-				}
-				s.set_value(ui, (!value.is_empty()).then(|| value.clone()));
-				s.set_disabled(ui, !writable);
-			},
-			Handle::Number(n) => {
-				if let Ok(v) = value.parse::<i64>() {
-					n.set_number(ui, v);
-				}
-				n.field.set_disabled(ui, !writable);
-			},
-		}
-	}
-	let (count, reset, save) = p.foot;
-	let n = p.edits.len();
-	ui.set_text(count, &match n {
-		0 if writable => tr!("sqlite.pragmas.no_changes").into_owned(),
-		0 => String::new(),
-		n => tr!("sqlite.pragmas.n_changes", count = n),
-	});
-	ui.toggle_class(count, "on", n > 0);
-	for b in [reset, save] {
-		ui.toggle_class(b, "off", !writable);
-		if n > 0 && writable {
-			ui.remove_attr(b, "disabled");
-		} else {
-			ui.set_attr(b, "disabled", "");
-		}
-	}
+	let p = &view.pragmas;
+	let props = build_props(&p.loaded, &p.edits, p.read, &p.failed, writable, p.control_seq);
+	ui.patch_component::<PragmasPane>(p.root, props);
 }
 
 /// The form changed pragma `name` to `value`.
 fn edit(app: &mut Tern, id: u64, name: &'static str, value: String) {
-	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	let p = &mut view.pragmas;
@@ -677,39 +781,18 @@ fn edit(app: &mut Tern, id: u64, name: &'static str, value: String) {
 		p.edits.insert(name, value);
 	}
 	p.version += 1;
-	// The edited control shows what was typed: only marks and the foot
-	// repaint.
-	p.shown = Some((p.version, true));
-	let (count, reset, save) = p.foot;
-	let n = p.edits.len();
-	let marks: Vec<(NodeId, bool)> = p
-		.rows
-		.iter()
-		.map(|r| (r.root, p.edits.contains_key(r.name)))
-		.collect();
-	for (node, on) in marks {
-		app.ui.toggle_class(node, "changed", on);
-	}
-	app.ui.set_text(count, &match n {
-		0 => tr!("sqlite.pragmas.no_changes").into_owned(),
-		n => tr!("sqlite.pragmas.n_changes", count = n),
-	});
-	app.ui.toggle_class(count, "on", n > 0);
-	for b in [reset, save] {
-		if n > 0 {
-			app.ui.remove_attr(b, "disabled");
-		} else {
-			app.ui.set_attr(b, "disabled", "");
-		}
-	}
 	app.render();
 }
 
 /// Reset (DB4S Cancel): drops the edits, back to the values read.
 pub fn reset(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.pragmas.edits.clear();
 		view.pragmas.version += 1;
+		view.pragmas.control_seq += 1;
 	}
 	app.render();
 }
@@ -717,7 +800,10 @@ pub fn reset(app: &mut Tern, id: u64) {
 /// Refresh: reads every pragma again (edits stay where they still
 /// differ).
 pub fn refresh(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.pragmas.stale = true;
 		view.pragmas.failed = None;
 	}
@@ -729,7 +815,7 @@ pub fn refresh(app: &mut Tern, id: u64) {
 pub fn save(app: &mut Tern, id: u64) {
 	let Some(view) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.writable() && !v.pragmas.edits.is_empty())
 	else {
 		return;
@@ -756,7 +842,11 @@ pub fn save(app: &mut Tern, id: u64) {
 
 /// Sets each edited pragma in DB4S's order, then reads them all back.
 pub fn save_now(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	let changes = ordered(&view.pragmas.edits);
@@ -784,23 +874,27 @@ pub fn save_now(app: &mut Tern, id: u64) {
 /// Whether the area shows in block `view` and keys are its: focus isn't
 /// in the right sheet (Edit Cell's ⌘⏎ and ⎋ are its own).
 fn shown(app: &Tern, view: &SqliteView) -> bool {
-	let in_sheet = app.ui.focused().is_some_and(|f| {
-		f == view.sheet
-			|| app.ui.ancestors(f).any(|a| a == view.sheet)
-			|| app.ui.closest(f, ".mdl-layer").is_some()
-	});
+	let in_sheet = view.in_sheet(&app.ui)
+		|| app
+			.ui
+			.focused()
+			.is_some_and(|f| app.ui.closest(f, ".mdl-layer").is_some());
 	super::block_of(&app.session, view.id).is_some_and(|b| b.area == Area::Pragmas)
 		&& view.is_open()
 		&& !in_sheet
 }
 
+fn any_select_open(doc: &Document, node: NodeId) -> bool {
+	if doc.has_class(node, "sel-btn") && Select::is_open(doc, node) {
+		return true;
+	}
+	doc.children(node).iter().any(|&c| any_select_open(doc, c))
+}
+
 /// Whether `chord` can run.
 pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 	let p = &view.pragmas;
-	let menu_open = p
-		.rows
-		.iter()
-		.any(|r| matches!(&r.handle, Handle::Choice(s) if s.is_open(&app.ui)));
+	let menu_open = any_select_open(&app.ui, p.root);
 	match chord {
 		Chord::Save => shown(app, view) && view.writable() && !p.edits.is_empty(),
 		Chord::Reset => shown(app, view) && !p.edits.is_empty() && !menu_open,
@@ -862,7 +956,11 @@ impl Script {
 						name = stencil_i18n::Arg::display(&(name))
 					))
 				})?;
-				if !app.stage.sqlite(id).is_some_and(SqliteView::writable) {
+				if !app
+					.stage
+					.registered::<crate::view::sqlite::SqliteView>(id)
+					.is_some_and(SqliteView::writable)
+				{
 					return Err(CommandError::Failed(
 						tr!("sqlite.pragmas.the_database_is_read_only").into_owned(),
 					));
@@ -886,12 +984,12 @@ impl Script {
 					Control::Number { .. } => value.clone(),
 				};
 				// Show the value in the control as a person setting it would.
-				if let Some(view) = app.stage.sqlite_mut(id) {
-					view.pragmas.shown = None;
-				}
 				edit(app, id, p.name, value);
-				if let Some(view) = app.stage.sqlite_mut(id) {
-					view.pragmas.version += 1;
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
+					view.pragmas.control_seq += 1;
 				}
 			},
 			Self::Save => save(app, id),

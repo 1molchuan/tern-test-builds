@@ -871,6 +871,8 @@ impl Daemon {
 		} else {
 			self.windows.layouts.remove(&window);
 		}
+		#[cfg(hosts)]
+		self.refresh_board_targets();
 		self.saves.relaid = true;
 		self.tell_notes();
 		self.emit(&Event::LayoutChanged { by });

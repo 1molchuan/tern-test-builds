@@ -1288,6 +1288,7 @@ impl Display for Combinator {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.write_str(match self {
 			Self::Descendant => " ",
+			Self::Part => "::part",
 			Self::Child => " > ",
 			Self::NextSibling => " + ",
 			Self::SubsequentSibling => " ~ ",
@@ -1394,6 +1395,8 @@ impl Display for PseudoClass {
 			Self::NthLastOfType(Nth::FIRST) => f.write_str(":last-of-type"),
 			Self::NthLastOfType(n) => nth(f, "nth-last-of-type", *n, None),
 			Self::Root => f.write_str(":root"),
+			Self::Host => f.write_str(":host"),
+			Self::Scope => f.write_str(":scope"),
 			Self::Empty => f.write_str(":empty"),
 			Self::Checked => f.write_str(":checked"),
 			Self::BackdropDark => f.write_str(":-stencil-backdrop-dark"),
@@ -1455,6 +1458,15 @@ impl Display for Selector {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		let last = self.parts.len().saturating_sub(1);
 		for (i, (combinator, compound)) in self.parts.iter().enumerate() {
+			if *combinator == Combinator::Part
+				&& let Some(part) = compound.attrs.first()
+			{
+				write!(f, "::part({})", part.value)?;
+				for state in &compound.pseudo {
+					write!(f, "{state}")?;
+				}
+				continue;
+			}
 			if i > 0 {
 				write!(f, "{combinator}")?;
 			}

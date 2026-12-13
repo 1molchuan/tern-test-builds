@@ -1,5 +1,6 @@
 /* Split view (sv-): pane and separator slots; the default two-pane view has
    a 1px hairline grip with a 7px hit strip. */
+@scope (.sv) {
 .sv {
 	display: flex;
 	flex: 1 1 auto;
@@ -79,4 +80,5 @@
 	&.resizing > .sv-pane {
 		pointer-events: none;
 	}
+}
 }

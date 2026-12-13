@@ -13,13 +13,13 @@ use stencil_surface::{
 use stencil_term::{Config, Screen};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton,
-	PointerType, ScrollBehavior, Tag, Ui,
+	Document, Event, EventKind, InputEvent, Key, Modifiers, NodeId, Physical, Pointer,
+	PointerButton, PointerType, ScrollBehavior, Tag,
 	css::{Keyword, Property},
 };
 
 /// Regions for a view: three hosts appended to the body.
-fn body_hosts(ui: &mut Ui<App>) -> Hosts {
+fn body_hosts(ui: &mut Document) -> Hosts {
 	let body = ui.body();
 	let mut host = || {
 		let el = ui.create(Tag::Div);
@@ -34,13 +34,7 @@ pub const FINGER: Pointer =
 	Pointer { kind: PointerType::Touch, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE };
 
 pub struct App {
-	pub ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	pub ui: Document,
 }
 
 /// A pane: the app, its screen and view.
@@ -111,7 +105,7 @@ pub struct Pane {
 	/// ([`Pane::clip`]).
 	pub host:            NodeId,
 	/// The host's Markdown images ([`stencil_surface::Env::images`]).
-	pub images:          Option<stencil_markdown_view::OnImage<App>>,
+	pub images:          Option<stencil_markdown_view::OnImage>,
 	/// Their version ([`stencil_surface::Env::images_version`]).
 	pub images_version:  u64,
 }
@@ -125,11 +119,13 @@ impl Pane {
 	/// A pane whose program's `hello` lists `features`.
 	pub fn for_program(features: &[&str]) -> Self {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
-		let mut app = App { ui: Ui::new() };
+		let mut app = App { ui: Document::new() };
 		let ui = &mut app.ui;
+		<stencil_effects::Effects as stencil_ui::Plugin>::install(ui);
 		stencil_kit::install(ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 		stencil_kit::add_sheets(ui, stencil_markdown_view::SHEETS);
 		<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
+		<stencil_markdown_view::Markdown as stencil_ui::Plugin>::install(ui);
 		stencil_termview::add_symbols(&mut ui.fonts);
 		// As the hosts do: the grid's sheet lays out the mini terminals.
 		stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);
@@ -193,7 +189,7 @@ impl Pane {
 		let ui = &mut self.app.ui;
 		ui.set_style(self.host, format!("height:{height}px;overflow-y:auto"));
 		ui.set_lazy(true);
-		ui.flush();
+		ui.update(self.now);
 	}
 
 	/// Hides `main`'s host (a pane in a tab out of sight) or shows it again.
@@ -204,20 +200,20 @@ impl Pane {
 		} else {
 			ui.style(self.host).clear(Property::Display);
 		}
-		ui.flush();
+		ui.update(self.now);
 	}
 
 	/// Scrolls `main`'s host ([`Pane::clip`]) to `top` at once.
 	pub fn scroll_to(&mut self, top: f32) {
 		let ui = &mut self.app.ui;
-		ui.flush();
+		ui.update(self.now);
 		ui.scroll_to(self.host, 0.0, top, ScrollBehavior::Instant);
-		ui.flush();
+		ui.update(self.now);
 	}
 
 	/// Scrolls `main`'s host to its end at once.
 	pub fn scroll_end(&mut self) {
-		self.app.ui.flush();
+		self.app.ui.update(self.now);
 		let end = self.app.ui.max_scroll(self.host)[1];
 		self.scroll_to(end);
 	}
@@ -348,11 +344,15 @@ impl Pane {
 		self.app.ui.update(self.now);
 		let (view, beside) = (&mut self.view, &mut self.beside);
 		let mut fitted = false;
-		stencil_ui::finish_layout(&mut self.app, |app| {
-			for view in std::iter::once(&mut *view).chain(beside.as_mut()) {
-				fitted |= view.fit(&mut app.ui, surface, &env);
-			}
-		});
+		stencil_ui::finish_layout_with(
+			&mut self.app,
+			|app| &mut app.ui,
+			|app| {
+				for view in std::iter::once(&mut *view).chain(beside.as_mut()) {
+					fitted |= view.fit(&mut app.ui, surface, &env);
+				}
+			},
+		);
 		synced || fitted
 	}
 
@@ -383,7 +383,7 @@ impl Pane {
 
 	/// The middle of `el`.
 	pub fn middle(&mut self, el: NodeId) -> Vec2 {
-		self.app.ui.rect(el).center()
+		self.app.ui.rect(el).raw().center()
 	}
 
 	/// The text of `el`'s child with class `class`.
@@ -460,13 +460,13 @@ impl Pane {
 	/// Presses and releases `key` (no modifiers) at the focused element.
 	pub fn key(&mut self, key: Key) {
 		self.app.ui.update(self.now);
-		Ui::handle_input(&mut self.app, InputEvent::KeyDown {
+		self.app.ui.handle_input(InputEvent::KeyDown {
 			key,
 			mods: Modifiers::default(),
 			repeat: false,
 			physical: Physical::default(),
 		});
-		Ui::handle_input(&mut self.app, InputEvent::KeyUp {
+		self.app.ui.handle_input(InputEvent::KeyUp {
 			key,
 			mods: Modifiers::default(),
 			physical: Physical::default(),
@@ -476,7 +476,7 @@ impl Pane {
 	/// Presses the primary button at `(x, y)` as press number `clicks` of a
 	/// multi-click.
 	pub fn press(&mut self, at: Vec2, clicks: u32) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+		self.app.ui.handle_input(InputEvent::PointerDown {
 			x: at.x,
 			y: at.y,
 			button: PointerButton::Primary,
@@ -488,7 +488,7 @@ impl Pane {
 
 	/// Moves the pointer to `(x, y)`.
 	pub fn move_to(&mut self, at: Vec2) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
+		self.app.ui.handle_input(InputEvent::PointerMove {
 			x:       at.x,
 			y:       at.y,
 			pointer: Pointer::default(),
@@ -498,7 +498,7 @@ impl Pane {
 
 	/// Releases the primary button at `(x, y)`.
 	pub fn release(&mut self, at: Vec2) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
+		self.app.ui.handle_input(InputEvent::PointerUp {
 			x:       at.x,
 			y:       at.y,
 			button:  PointerButton::Primary,
@@ -520,10 +520,10 @@ impl Pane {
 
 	/// Clicks near `el`'s left edge holding `mods`.
 	pub fn click_with(&mut self, el: NodeId, mods: Modifiers) {
-		let r = self.app.ui.rect(el);
+		let r = self.app.ui.rect(el).raw();
 		let (x, y) = (r.x + 4.0, r.center().y);
 		let pointer = Pointer::default();
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+		self.app.ui.handle_input(InputEvent::PointerDown {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -531,7 +531,7 @@ impl Pane {
 			pointer,
 			mods,
 		});
-		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
+		self.app.ui.handle_input(InputEvent::PointerUp {
 			x,
 			y,
 			button: PointerButton::Primary,
@@ -543,7 +543,7 @@ impl Pane {
 	/// Puts the finger down at `(x, y)` and keeps it there until its long
 	/// press fires.
 	pub fn hold_at(&mut self, at: Vec2) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+		self.app.ui.handle_input(InputEvent::PointerDown {
 			x:       at.x,
 			y:       at.y,
 			button:  PointerButton::Primary,
@@ -555,12 +555,12 @@ impl Pane {
 		// Later syncs go on from here.
 		self.now = due;
 		self.app.ui.update(due);
-		stencil_ui::run_callbacks(&mut self.app);
+		self.app.ui.run_callbacks();
 	}
 
 	/// Moves the finger to `(x, y)`.
 	pub fn drag_to(&mut self, at: Vec2) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
+		self.app.ui.handle_input(InputEvent::PointerMove {
 			x:       at.x,
 			y:       at.y,
 			pointer: FINGER,
@@ -570,7 +570,7 @@ impl Pane {
 
 	/// A finger's tap at `(x, y)`: down and lifted there.
 	pub fn tap_at(&mut self, at: Vec2) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+		self.app.ui.handle_input(InputEvent::PointerDown {
 			x:       at.x,
 			y:       at.y,
 			button:  PointerButton::Primary,
@@ -583,7 +583,7 @@ impl Pane {
 
 	/// Lifts the finger at `(x, y)`.
 	pub fn lift(&mut self, at: Vec2) {
-		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
+		self.app.ui.handle_input(InputEvent::PointerUp {
 			x:       at.x,
 			y:       at.y,
 			button:  PointerButton::Primary,
@@ -609,7 +609,7 @@ impl Pane {
 		self
 			.app
 			.ui
-			.on(body, EventKind::PointerDown, move |_: &mut App, ev: &mut Event| {
+			.on(body, EventKind::PointerDown, move |_: &mut Document, ev: &mut Event| {
 				if ev.button == PointerButton::Secondary {
 					seen.set(true);
 				}

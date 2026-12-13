@@ -55,17 +55,24 @@ use stencil_kit::{
 	motion::{Spring, fling::SpringParams},
 };
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollPhase, SwipeDirection,
+	Document, Event, EventKind, Key, NodeId, PointerButton, ScrollPhase, SwipeDirection,
 	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
 	ui,
 };
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, deck, menus, stage, tabbar, thumbs};
+use super::{
+	Tern, deck, menus,
+	reactive::{self, Change, Phase, Reaction},
+	stage, thumbs,
+};
 use crate::{
 	layout::Rect,
-	session::{Session, Tab, TabColor, hosts::host_of},
+	session::{Session, Tab, hosts::host_of},
 };
+
+const PEEK: stencil_ui::Sheet =
+	stencil_ui::sheet!("peek.css", "../../styles/peek.css", tokens = "styles/sheets.tokens");
 
 /// Swipe progress that moves one level.
 pub const LEVEL_PROGRESS: f32 = 0.5;
@@ -353,132 +360,23 @@ enum Motion {
 	},
 }
 
-/// What a card shows.
-#[derive(Clone, Debug, PartialEq)]
-struct CardKey {
-	/// Title.
-	title:  String,
-	/// Its color label.
-	color:  Option<TabColor>,
-	/// The pane ids and their rects (fractions of the stage).
-	panes:  Vec<(u64, Rect)>,
-	/// The focused pane.
-	focus:  u64,
-	/// An unseen alert (the card's attention ring).
-	alert:  bool,
-	/// The active tab.
-	active: bool,
-	/// Its Deck icon, its tiles wearing their panes' states.
-	deck:   deck::Deck,
+/// The destination of a retained option: a tab, or one block of it.
+/// The document's keyed order is also the keyboard and accessibility order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Target {
+	tab:  u64,
+	pane: Option<u64>,
 }
 
-/// One mounted card.
-struct Card {
-	/// The tab's index into [`Session::tabs`].
-	index:       usize,
-	/// The tab's id.
-	tab:         u64,
-	/// `.tp-card`.
-	node:        NodeId,
-	/// `.tp-thumb`.
-	thumb:       NodeId,
-	/// Placeholder Deck glyph, hidden when a retained image is available.
-	placeholder: NodeId,
-	/// `.tp-t`.
-	title:       NodeId,
-	/// `.tp-dk`, the Deck icon's host.
-	deck:        NodeId,
-	/// What it shows.
-	key:         Option<CardKey>,
-}
+#[derive(Clone, Copy)]
+struct Space(u64);
 
-/// What a Mission Control block shows.
-#[derive(Clone, Debug, PartialEq)]
-struct BlockKey {
-	/// The pane's label.
-	title: String,
-	/// Its tab's title (for its accessible name).
-	tab:   String,
-	/// Its box in its tab ([`explode`]: x, y, w, h px).
-	rect:  Rect,
-	/// An unseen alert (the block's attention ring).
-	alert: bool,
-	/// The active tab's focused block.
-	cur:   bool,
-	/// Its tile, wearing the pane's state.
-	deck:  deck::Deck,
-}
-
-/// One mounted Mission Control block: a pane where its tab lays it out.
-struct Block {
-	/// Its tab's id.
-	tab:         u64,
-	/// The pane's id.
-	pane:        u64,
-	/// `.tp-blk`.
-	node:        NodeId,
-	/// `.tp-bt`, the image under the title row.
-	thumb:       NodeId,
-	/// Placeholder tile, hidden when the tab's image shows the pane.
-	placeholder: NodeId,
-	/// `.tp-t`.
-	title:       NodeId,
-	/// `.tp-dk`, the tile's host.
-	deck:        NodeId,
-	/// What it shows.
-	key:         Option<BlockKey>,
-}
-
-/// One mounted Mission Control group: a session's head and its tabs.
-struct Group {
-	/// The session's id.
-	space:   u64,
-	/// `.tp-group`.
-	node:    NodeId,
-	/// How many tabs it holds (the next ones in [`Peek::clusters`]).
-	tabs:    usize,
-	/// `.tp-gm`, the host the session runs on: hidden while the views
-	/// don't name hosts ([`Session::named`]).
-	machine: NodeId,
-	/// The host's connection dot.
-	dot:     NodeId,
-	/// The host's name.
-	name:    NodeId,
-}
-
-/// What a Mission Control tab shows around its blocks.
-#[derive(Clone, Debug, PartialEq)]
-struct ClusterKey {
-	/// Title.
-	title:  String,
-	/// Its color label.
-	color:  Option<TabColor>,
-	/// How many blocks it shows.
-	blocks: usize,
-	/// Its blocks' box (px).
-	size:   stencil_math::Size,
-	/// The active tab.
-	active: bool,
-}
-
-/// One mounted Mission Control tab: its blocks pulled apart, captioned.
-struct Cluster {
-	/// The tab's index into [`Session::tabs`].
-	index:  usize,
-	/// The tab's id.
-	tab:    u64,
-	/// `.tp-tab`.
-	node:   NodeId,
-	/// `.tp-tv`, the blocks' host.
-	view:   NodeId,
-	/// The caption's `.tp-t`.
-	title:  NodeId,
-	/// The caption's block count.
-	count:  NodeId,
-	/// How many blocks it holds (the next ones in [`Peek::blocks`]).
-	blocks: usize,
-	/// What it shows.
-	key:    Option<ClusterKey>,
+#[derive(Clone, Copy)]
+enum Action {
+	Prepare,
+	Close,
+	Menu(Target, f32, f32),
+	Open(Target, u32),
 }
 
 /// Geometry of the open levels, from the panel's size.
@@ -503,10 +401,6 @@ struct Geometry {
 pub struct Peek {
 	/// `.tp`, over the stage in the panel.
 	root:     NodeId,
-	/// `.tp-strip`.
-	strip:    NodeId,
-	/// `.tp-mc`.
-	mc:       NodeId,
 	/// The level shown or settling on.
 	level:    Level,
 	/// The position shown (0 closed … 2 Mission Control).
@@ -518,14 +412,6 @@ pub struct Peek {
 	/// The selected card (index into the strip's cards or Mission
 	/// Control's blocks).
 	selected: Selection<usize>,
-	/// Strip cards: the current session's tabs.
-	cards:    Vec<Card>,
-	/// Mission Control tabs, group by group.
-	clusters: Vec<Cluster>,
-	/// Mission Control blocks, tab by tab.
-	blocks:   Vec<Block>,
-	/// Mission Control groups, session by session.
-	groups:   Vec<Group>,
 	/// The geometry last applied.
 	geometry: Geometry,
 }
@@ -536,14 +422,22 @@ impl Peek {
 		self.root
 	}
 
-	/// How many cards the open level selects among (Mission Control's
-	/// blocks).
-	const fn count(&self) -> usize {
-		if matches!(self.level, Level::Mission) {
-			self.blocks.len()
-		} else {
-			self.cards.len()
-		}
+	fn strip(&self, doc: &Document) -> NodeId {
+		slot(doc, self.root, "tp-strip")
+	}
+
+	fn grid(&self, doc: &Document) -> NodeId {
+		slot(doc, self.root, "tp-mc")
+	}
+
+	fn options<'a>(&self, doc: &'a Document) -> impl Iterator<Item = NodeId> + 'a {
+		let mission = self.level == Level::Mission;
+		let strip = (!mission).then(|| self.strip(doc));
+		let grid = mission.then(|| self.grid(doc));
+		strip
+			.into_iter()
+			.flat_map(move |strip| doc.children(strip).iter().copied())
+			.chain(grid.into_iter().flat_map(move |grid| blocks(doc, grid)))
 	}
 
 	/// The selected index, defaulting to the first card.
@@ -556,14 +450,58 @@ impl Peek {
 		self.selected.select_only(at);
 	}
 
-	/// The selected card's (or block's) node and tab.
-	fn selection(&self) -> Option<(NodeId, u64)> {
-		if self.level == Level::Mission {
-			self.blocks.get(self.selected()).map(|b| (b.node, b.tab))
-		} else {
-			self.cards.get(self.selected()).map(|c| (c.node, c.tab))
+	fn selection(&self, doc: &Document) -> Option<(NodeId, Target)> {
+		let node = self.options(doc).nth(self.selected())?;
+		Some((node, *doc.state::<Target>(node)?))
+	}
+}
+
+/// Resolve a template's direct child, never a descendant in a nested deck.
+fn slot(doc: &Document, root: NodeId, class: &str) -> NodeId {
+	doc.children(root)
+		.iter()
+		.copied()
+		.find(|&node| doc.has_class(node, class))
+		.expect("mounted overview slot")
+}
+
+fn clusters(doc: &Document, grid: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+	doc.children(grid)
+		.iter()
+		.flat_map(move |&group| doc.children(slot(doc, group, "tp-tabs")).iter().copied())
+}
+
+fn blocks(doc: &Document, grid: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+	clusters(doc, grid)
+		.flat_map(move |cluster| doc.children(slot(doc, cluster, "tp-tv")).iter().copied())
+}
+
+impl Reaction for Peek {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+	const SCREENS: bool = true;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-peek", &PEEK));
+	const SKINS: &'static [stencil_ui::Sheet] =
+		&[super::tabbar::TABS, super::hosts::HOSTS, super::pip::PIP];
+
+	fn react(app: &mut Tern, _: NodeId, (): &(), change: Change) {
+		match change {
+			Change::Screens => thumbs::schedule(app),
+			Change::Full => {
+				// Prune the bounded frame cache even with the overview closed.
+				thumbs::sync(app);
+				if is_open(app) && !zooming(app) {
+					sync_geometry(app);
+					sync_views(app);
+				}
+			},
 		}
 	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Peek>(&mut app.ui, app.peek.root, ());
 }
 
 /// Whether the peek or Mission Control is open (or closing).
@@ -581,34 +519,74 @@ pub const fn zooming(app: &Tern) -> bool {
 pub fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let ui = &mut app.ui;
-	let r = ui!(ui, panel =>
-		<div class="tp" tabindex="-1" aria-label={tr!("stage.peek.tab_overview")} on:keydown={keydown}>
-			<div ref=strip class="tp-strip" role="listbox" aria-label={tr!("stage.peek.tabs_in_this_session")}/>
-			<div class="tp-back" title={tr!("stage.peek.back_to_the_terminal_esc")}
-				on:click={|app: &mut Tern, _| go(app, Level::Closed, false)}/>
-			<div ref=mc class="tp-mc" role="listbox" aria-label={tr!("stage.peek.every_block_by_session_and_tab")}/>
-			<div ref=room class="tp-room" aria-hidden="true"/>
+	let mut room = NodeId::default();
+	let root = ui!(retain ui, panel =>
+		<div class="tp" tabindex="-1" aria-label={tr!("stage.peek.tab_overview")}
+			on:keydown={|doc, ev| keydown(doc, ev)}>
+			<div class="tp-strip" role="listbox" aria-label={tr!("stage.peek.tabs_in_this_session")}/>
+			<div class="tp-back" title={tr!("stage.peek.back_to_the_terminal_esc")} on:click={Action::Close}/>
+			<div class="tp-mc" role="listbox" aria-label={tr!("stage.peek.every_block_by_session_and_tab")}/>
+			<div ref={&mut room} class="tp-room" aria-hidden="true"/>
 		</div>
 	);
-	stencil_kit::focus::contain(ui, r.root);
-	app.peek.root = r.root;
-	app.peek.strip = r.strip;
-	app.peek.mc = r.mc;
-	thumbs::mount(app, r.room);
-	let body = app.ui.body();
-	app.ui.on(body, EventKind::Swipe, swipe);
+	ui.set_focus_boundary(root, true);
+	ui.on_action(root, |doc, &action: &Action| {
+		super::defer(doc, move |app| match action {
+			Action::Prepare => {
+				if is_open(app) || app.peek.gesture.is_some() {
+					sync_geometry(app);
+					thumbs::sync(app);
+					thumbs::open(app);
+					sync_views(app);
+				}
+			},
+			Action::Close => go(app, Level::Closed, false),
+			Action::Menu(target, x, y) => choose(app, target, Some((x, y)), 0),
+			Action::Open(target, clicks) => choose(app, target, None, clicks),
+		});
+		true
+	});
+	ui.on_event(ui.body(), EventKind::Swipe, move |doc, ev| swipe(doc, root, ev));
+	app.peek.root = root;
+	thumbs::mount(app, room);
 }
 
 // ---------------------------------------------------------------- gesture
 
 /// Three fingers moving up or down: claims the gesture when it has
 /// somewhere to go, follows it and settles it.
-fn swipe(app: &mut Tern, ev: &mut Event) {
+fn swipe(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(way) = ev.swipe.and_then(Way::of) else {
 		return;
 	};
+	if ev.phase == ScrollPhase::Began {
+		// The claim is synchronous: use the presented level and the stage's
+		// active tab context, without mirroring the session onto a listener.
+		let mission = doc.has_class(root, "at-mission");
+		let strip = doc.has_class(root, "at-peek");
+		let room = match way {
+			Way::Deeper => {
+				!mission
+					&& (strip
+						|| doc
+							.context::<super::ActivePane>(root)
+							.is_some_and(|p| p.tab.is_some()))
+			},
+			Way::Back => mission || strip,
+		};
+		if !room {
+			return;
+		}
+		ev.prevent();
+	}
+	let phase = ev.phase;
+	let progress = ev.progress;
+	crate::view::defer(doc, move |app| swipe_deferred(app, way, phase, progress));
+}
+
+fn swipe_deferred(app: &mut Tern, way: Way, phase: ScrollPhase, progress: f32) {
 	let level = app.peek.level;
-	match ev.phase {
+	match phase {
 		ScrollPhase::Began => {
 			let room = match way {
 				Way::Deeper => level != Level::Mission,
@@ -617,7 +595,6 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 			if !room || (app.session.tab().is_none() && level == Level::Closed) {
 				return;
 			}
-			ev.prevent();
 			app.peek.gesture = Some((level, way));
 			if level == Level::Closed {
 				open_views(app);
@@ -628,21 +605,21 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 			let Some((from, way)) = app.peek.gesture else {
 				return;
 			};
-			let pos = position(from, way, ev.progress);
+			let pos = position(from, way, progress);
 			app.peek.pos = pos;
 			app.peek.motion = Motion::Held;
-			if pos > 1.0 && app.peek.blocks.is_empty() {
+			if pos > 1.0 && app.ui.children(app.peek.grid(&app.ui)).is_empty() {
 				sync_views(app);
 			} else {
 				apply(app);
 			}
 		},
 		ScrollPhase::Ended | ScrollPhase::Canceled => {
-			let committed = ev.phase == ScrollPhase::Ended;
+			let committed = phase == ScrollPhase::Ended;
 			let to = match app.peek.gesture.take() {
 				Some((from, way)) => {
 					let commit = app.ui.host_config().tuning.swipe.commit;
-					settle(from, way, ev.progress, committed, commit)
+					settle(from, way, progress, committed, commit)
 				},
 				// A discrete three-finger swipe: one level.
 				None if committed => {
@@ -671,6 +648,17 @@ pub fn go(app: &mut Tern, to: Level, spring: bool) {
 	let from = app.peek.level;
 	if from == Level::Closed && to != Level::Closed {
 		open_views(app);
+		let root = app.peek.root;
+		app.ui.show_top_layer(
+			root,
+			stencil_ui::top_layer::LayerTier::StageOverlay,
+			stencil_ui::top_layer::InputTrap::None,
+		);
+		app.ui
+			.set_layer_key_scope(root, stencil_ui::top_layer::KeyScope::Back);
+		app.ui.on_layer_dismiss(root, |doc| {
+			crate::view::defer(doc, |app| go(app, Level::Closed, false))
+		});
 	}
 	app.peek.level = to;
 	if to != Level::Closed {
@@ -744,19 +732,16 @@ pub fn show(app: &mut Tern, level: Level) {
 /// Activates tab `index` from its strip card's `thumb`: the stage zooms
 /// from the thumbnail into its own rect while the overlay fades.
 fn activate(app: &mut Tern, index: usize, thumb: NodeId) {
-	let card = app.ui.rect(thumb);
+	let card = app.ui.rect(thumb).raw();
 	app.session.select_tab(index);
 	zoom_in(app, card, crate::layout::FULL);
 }
 
-/// Opens Mission Control's block `at`: its session and tab, with it
+/// Opens Mission Control's block `pane`: its session and tab, with it
 /// focused. The stage zooms from the block's image into place while the
 /// overlay fades.
-fn open_block(app: &mut Tern, at: usize) {
-	let Some((pane, thumb)) = app.peek.blocks.get(at).map(|b| (b.pane, b.thumb)) else {
-		return;
-	};
-	let card = app.ui.rect(thumb);
+fn open_block(app: &mut Tern, pane: u64, thumb: NodeId) {
+	let card = app.ui.rect(thumb).raw();
 	app.session.focus(pane);
 	let stage = app.peek.geometry.stage;
 	let place = app
@@ -782,7 +767,7 @@ fn place_of(tab: &Tab, pane: u64, stage: stencil_math::Size) -> Option<Rect> {
 /// width in window px) that shows the stage's `place` (fractions) at
 /// its width; the overlay fades.
 fn zoom_in(app: &mut Tern, card: Rect, place: Rect) {
-	let panel = app.ui.rect(app.regions.panel);
+	let panel = app.ui.rect(app.regions.panel).raw();
 	app.peek.level = Level::Closed;
 	app.render();
 	if panel.w <= 0.0 || place.w <= 0.0 {
@@ -808,15 +793,15 @@ fn zoom_in(app: &mut Tern, card: Rect, place: Rect) {
 fn open_views(app: &mut Tern) {
 	super::tabswipe::settle(app);
 	super::park::close_now(app);
-	app.ui.flush();
-	sync_geometry(app);
-	thumbs::sync(app);
-	thumbs::open(app);
-	sync_views(app);
+	let root = app.peek.root;
+	app.ui.after_layout(root, move |doc| {
+		doc.emit(root, Action::Prepare);
+	});
 }
 
 /// Back at the terminal: drops the thumbnails and gives the grid focus.
 fn closed(app: &mut Tern) {
+	app.ui.hide_top_layer(app.peek.root);
 	app.peek.motion = Motion::Still;
 	app.peek.pos = 0.0;
 	clear_cards(app);
@@ -826,18 +811,22 @@ fn closed(app: &mut Tern) {
 
 /// Selects the active tab's card, or in Mission Control its focused block.
 fn select_active(app: &mut Tern) {
-	let s = &app.session;
-	let p = &app.peek;
-	let at = if p.level == Level::Mission {
-		let (tab, focus) = s.tab().map_or_default(|t| (t.id, t.focus));
-		p.blocks
-			.iter()
-			.position(|b| b.tab == tab && b.pane == focus)
-			.or_else(|| p.blocks.iter().position(|b| b.tab == tab))
-	} else {
-		p.cards.iter().position(|c| c.index == s.nav.active)
-	};
-	app.peek.select(at.unwrap_or(0));
+	let mut first = None;
+	let mut focus = None;
+	if let Some(tab) = app.session.tab() {
+		for (at, node) in app.peek.options(&app.ui).enumerate() {
+			if let Some(target) = app.ui.state::<Target>(node)
+				&& target.tab == tab.id
+			{
+				first.get_or_insert(at);
+				if target.pane.is_none_or(|id| id == tab.focus) {
+					focus = Some(at);
+					break;
+				}
+			}
+		}
+	}
+	app.peek.select(focus.or(first).unwrap_or(0));
 	mark_selected(app);
 }
 
@@ -846,51 +835,53 @@ fn select_active(app: &mut Tern) {
 /// Keys while the overlay has focus: arrows (or h/j/k/l) select, Home/End the
 /// first or last card, ⏎ (Space) opens, Esc closes; Tab stays in the overlay;
 /// ⌃⌥ chords and ⌘ chords go on to the app's shortcuts.
-fn keydown(app: &mut Tern, ev: &mut Event) {
+fn keydown(doc: &mut Document, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
 	if ev.mods.primary || ev.mods.secondary {
 		return;
 	}
-	let handled = if let Some(arrow) = arrow_of(key, ev.mods) {
-		move_selection(app, arrow);
-		true
-	} else {
-		match key {
-			Key::F(10) if ev.mods.shift => {
-				if let Some((node, _)) = app.peek.selection() {
-					let r = app.ui.rect(node);
-					card_menu(app, r.x, r.y + r.h);
-				}
-				true
-			},
-			Key::Enter | Key::Space => {
-				open_selected(app);
-				true
-			},
-			Key::Home | Key::End => {
-				// Home and End have always worked with Shift or Option here.
-				let mut nav = ev.clone();
-				nav.mods.shift = false;
-				nav.mods.alt = false;
-				let at = list_jump(&nav, app.peek.selected(), app.peek.count(), ListboxQuery::Empty)
-					.unwrap_or(0);
-				app.peek.select(at);
-				mark_selected(app);
-				reveal_selected(app);
-				true
-			},
-			Key::Escape => {
-				go(app, Level::Closed, false);
-				true
-			},
-			_ => false,
-		}
-	};
+	let handled = arrow_of(key, ev.mods).is_some()
+		|| matches!(key, Key::Enter | Key::Space | Key::Home | Key::End | Key::Escape)
+		|| matches!(key, Key::F(10) if ev.mods.shift);
 	if handled {
 		ev.prevent();
 		ev.stop();
+		let nav = ev.clone();
+		crate::view::defer(doc, move |app| keydown_deferred(app, &nav));
+	}
+}
+
+fn keydown_deferred(app: &mut Tern, ev: &Event) {
+	let Some(key) = ev.key else {
+		return;
+	};
+	if let Some(arrow) = arrow_of(key, ev.mods) {
+		move_selection(app, arrow);
+		return;
+	}
+	match key {
+		Key::F(10) if ev.mods.shift => {
+			if let Some((node, _)) = app.peek.selection(&app.ui) {
+				let r = app.ui.rect(node).raw();
+				card_menu(app, r.x, r.y + r.h);
+			}
+		},
+		Key::Enter | Key::Space => open_selected(app),
+		Key::Home | Key::End => {
+			// Home and End have always worked with Shift or Option here.
+			let mut nav = ev.clone();
+			nav.mods.shift = false;
+			nav.mods.alt = false;
+			let count = app.peek.options(&app.ui).count();
+			let at = list_jump(&nav, app.peek.selected(), count, ListboxQuery::Empty).unwrap_or(0);
+			app.peek.select(at);
+			mark_selected(app);
+			reveal_selected(app);
+		},
+		Key::Escape => go(app, Level::Closed, false),
+		_ => {},
 	}
 }
 
@@ -915,12 +906,13 @@ const fn arrow_of(key: Key, mods: stencil_ui::Modifiers) -> Option<Arrow> {
 /// ([`nearest`]).
 pub fn move_selection(app: &mut Tern, arrow: Arrow) {
 	let Tern { ui, peek, .. } = app;
-	let mut rect = |node: NodeId| ui.rect(node);
-	let rects: Vec<Rect> = if peek.level == Level::Mission {
-		peek.blocks.iter().map(|b| rect(b.node)).collect()
-	} else {
-		peek.cards.iter().map(|c| rect(c.node)).collect()
-	};
+	// Resolve pending layout once, then walk the retained options in display
+	// order.
+	let _ = ui.rect(peek.root);
+	let rects: Vec<Rect> = peek
+		.options(ui)
+		.map(|node| ui.rect_now(node).raw())
+		.collect();
 	peek.select(nearest(&rects, peek.selected(), arrow));
 	mark_selected(app);
 	reveal_selected(app);
@@ -928,48 +920,32 @@ pub fn move_selection(app: &mut Tern, arrow: Arrow) {
 
 /// Scrolls the selected card of the open level into view.
 fn reveal_selected(app: &mut Tern) {
-	if let Some((node, _)) = app.peek.selection() {
+	if let Some((node, _)) = app.peek.selection(&app.ui) {
 		stencil_kit::focus::reveal(&mut app.ui, node);
 	}
 }
 
 /// Opens the selected card's tab, or the selected block.
 pub fn open_selected(app: &mut Tern) {
-	if app.peek.level == Level::Mission {
-		open_block(app, app.peek.selected());
-	} else if let Some((index, thumb)) = app
-		.peek
-		.cards
-		.get(app.peek.selected())
-		.map(|c| (c.index, c.thumb))
-	{
-		activate(app, index, thumb);
+	if let Some((node, target)) = app.peek.selection(&app.ui) {
+		open(app, node, target);
+	}
+}
+
+fn open(app: &mut Tern, node: NodeId, target: Target) {
+	if let Some(pane) = target.pane {
+		open_block(app, pane, slot(&app.ui, node, "tp-bt"));
+	} else if let Some(index) = app.session.tab_index(target.tab) {
+		activate(app, index, slot(&app.ui, node, "tp-thumb"));
 	}
 }
 
 // ------------------------------------------------------------------ sync
 
 /// Space ids in Mission Control order: the current one, then the others
-/// as the switcher lists them; empty ones left out.
-fn spaces(s: &Session) -> Vec<u64> {
-	let mut ids = vec![s.space];
-	ids.extend(s.spaces.iter().map(|sp| sp.id).filter(|&id| id != s.space));
-	ids.retain(|&id| !s.space_tabs(id).is_empty());
-	ids
-}
-
-/// Structural render: prune even while closed, update chrome and cache keys.
-pub fn sync(app: &mut Tern) {
-	thumbs::sync(app);
-	if is_open(app) && !zooming(app) {
-		sync_geometry(app);
-		sync_views(app);
-	}
-}
-
-/// Output-only render: no geometry flush, titles or card reconstruction.
-pub fn screens_changed(app: &mut Tern) {
-	thumbs::schedule(app);
+/// as the switcher lists them.
+fn spaces(s: &Session) -> impl Iterator<Item = u64> + '_ {
+	std::iter::once(s.space).chain(s.spaces.iter().map(|sp| sp.id).filter(|&id| id != s.space))
 }
 
 /// Whether a refresh can run: gestures and every arrival/zoom freeze work.
@@ -997,23 +973,40 @@ pub fn fit(app: &mut Tern) {
 
 /// The open level's tabs and the nodes holding their images: strip
 /// cards' thumbnails, or Mission Control tabs' blocks.
-fn images(p: &Peek) -> (NodeId, Vec<(u64, NodeId)>) {
-	if p.level == Level::Mission {
-		(p.mc, p.clusters.iter().map(|c| (c.tab, c.view)).collect())
+fn images(app: &Tern) -> (NodeId, impl Iterator<Item = (u64, NodeId)> + '_) {
+	let doc = &app.ui;
+	let mission = app.peek.level == Level::Mission;
+	let host = if mission {
+		app.peek.grid(doc)
 	} else {
-		(p.strip, p.cards.iter().map(|c| (c.tab, c.thumb)).collect())
-	}
+		app.peek.strip(doc)
+	};
+	let tabs = mission
+		.then_some(host)
+		.into_iter()
+		.flat_map(move |grid| clusters(doc, grid));
+	let cards = (!mission)
+		.then_some(host)
+		.into_iter()
+		.flat_map(move |strip| doc.children(strip).iter().copied());
+	let part = if mission { "tp-tv" } else { "tp-thumb" };
+	(
+		host,
+		tabs.chain(cards).map(move |node| {
+			let target = doc.state::<Target>(node).expect("retained tab");
+			(target.tab, slot(doc, node, part))
+		}),
+	)
 }
 
 /// Visible tab ids and the selection, without forcing layout.
 pub fn candidates(app: &Tern) -> (Option<u64>, Vec<(u64, bool)>) {
-	let selected = app.peek.selection().map(|(_, tab)| tab);
-	let (host, shown) = images(&app.peek);
-	let viewport = app.ui.rect_now(host);
+	let selected = app.peek.selection(&app.ui).map(|(_, target)| target.tab);
+	let (host, shown) = images(app);
+	let viewport = app.ui.rect_now(host).raw();
 	let tabs = shown
-		.into_iter()
 		.map(|(tab, node)| {
-			let r = app.ui.rect_now(node);
+			let r = app.ui.rect_now(node).raw();
 			let visible = r.w > 0.0
 				&& r.h > 0.0
 				&& r.x < viewport.x + viewport.w
@@ -1036,25 +1029,34 @@ pub const fn stage_size(app: &Tern) -> stencil_math::Size {
 /// (each its place in it).
 pub fn paint_tab(app: &mut Tern, tab: u64) {
 	let Tern { ui, peek, thumbs, .. } = app;
-	let painter = thumbs.painter(tab);
-	for card in peek.cards.iter().filter(|c| c.tab == tab) {
-		ui.toggle_class(card.placeholder, "off", painter.is_some());
-		show_thumb(ui, card.thumb, painter.clone());
+	let is_tab = |doc: &Document, node| doc.state::<Target>(node).is_some_and(|t| t.tab == tab);
+	if let Some(card) = ui
+		.children(peek.strip(ui))
+		.iter()
+		.copied()
+		.find(|&n| is_tab(ui, n))
+	{
+		let node = slot(ui, card, "tp-thumb");
+		show_thumb(ui, node, thumbs.painter(tab));
 	}
-	for block in peek.blocks.iter().filter(|b| b.tab == tab) {
-		paint_block(ui, thumbs, block);
+	let cluster = clusters(ui, peek.grid(ui)).find(|&n| is_tab(ui, n));
+	if let Some(cluster) = cluster {
+		let view = slot(ui, cluster, "tp-tv");
+		for i in 0..ui.children(view).len() {
+			let block = ui.children(view)[i];
+			let pane = ui
+				.state::<Target>(block)
+				.and_then(|b| b.pane)
+				.expect("retained block");
+			let node = slot(ui, block, "tp-bt");
+			show_thumb(ui, node, thumbs.pane_painter(tab, pane));
+		}
 	}
 }
 
-/// Installs block `block`'s place in its tab's image, or shows its tile.
-fn paint_block(ui: &mut stencil_ui::Ui<Tern>, thumbs: &thumbs::Thumbs, block: &Block) {
-	let painter = thumbs.pane_painter(block.tab, block.pane);
-	ui.toggle_class(block.placeholder, "off", painter.is_some());
-	show_thumb(ui, block.thumb, painter);
-}
-
-/// Installs `thumb` on `node`, or clears it.
-fn show_thumb(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, thumb: Option<thumbs::Thumb>) {
+fn show_thumb(ui: &mut Document, node: NodeId, thumb: Option<thumbs::Thumb>) {
+	let placeholder = slot(ui, node, "tp-placeholder");
+	ui.toggle_class(placeholder, "off", thumb.is_some());
 	match thumb {
 		Some(thumb) => ui.set_painted(node, thumb),
 		None => ui.clear_painted(node),
@@ -1074,12 +1076,12 @@ pub fn ready(app: &Tern) -> bool {
 	// first layout. Zero rectangles then mean "not measured", not "all
 	// cards are offscreen": otherwise the empty visible set succeeds and
 	// a cold overlay is photographed while its bounded queue still runs.
-	let (host, shown) = images(&app.peek);
-	if !shown.is_empty()
-		&& (!app.ui.node(host).layout().has_box
-			|| shown.iter().any(|&(_, node)| {
-				!app.ui.node(node).layout().has_box || app.ui.box_size(node).is_empty()
-			})) {
+	let (host, mut shown) = images(app);
+	if shown.any(|(_, node)| {
+		!app.ui.node(host).layout().has_box
+			|| !app.ui.node(node).layout().has_box
+			|| app.ui.box_size(node).is_empty()
+	}) {
 		return false;
 	}
 	let (selected, mut cards) = candidates(app);
@@ -1091,14 +1093,15 @@ pub fn ready(app: &Tern) -> bool {
 		.all(|(id, _)| thumbs::ready(app, id))
 }
 
-/// Rebuilds changed card chrome; images and work scenes are independent.
+/// Patches chrome independently of the shared images and darkroom.
 fn sync_views(app: &mut Tern) {
 	let _span = tracing::trace_span!("peek_views").entered();
-	sync_strip(app);
+	render_strip(app, true);
 	if app.peek.level == Level::Mission || app.peek.pos > 1.0 {
-		sync_grid(app);
+		render_grid(app, true);
 	}
-	let selected = app.peek.selected().min(app.peek.count().saturating_sub(1));
+	let count = app.peek.options(&app.ui).count();
+	let selected = app.peek.selected().min(count.saturating_sub(1));
 	app.peek.select(selected);
 	mark_selected(app);
 	thumbs::schedule(app);
@@ -1108,7 +1111,14 @@ fn sync_views(app: &mut Tern) {
 /// Measures the stage and lays out the strip and the grid's columns.
 fn sync_geometry(app: &mut Tern) {
 	let stencil_ui::gfx::Size { w, h } = app.ui.box_size(app.stage.root());
-	let n = app.session.space_tabs(app.session.space).len().max(1);
+	let count = |space| {
+		app.session
+			.tabs
+			.iter()
+			.filter(|tab| tab.space == space)
+			.count()
+	};
+	let n = count(app.session.space).max(1);
 	#[expect(clippy::cast_precision_loss, reason = "a handful of tabs")]
 	let nf = n as f32;
 	let strip = ((w - 2.0 * PAD - GAP * (nf - 1.0)) / nf).clamp(STRIP_W.0, STRIP_W.1);
@@ -1123,10 +1133,11 @@ fn sync_geometry(app: &mut Tern) {
 	// No more columns than the busiest session fills (two at least): a few
 	// tabs share the row instead of keeping the width many would get.
 	let busiest = spaces(&app.session)
-		.into_iter()
-		.map(|space| app.session.space_tabs(space).len())
+		.skip(1)
+		.map(count)
 		.max()
-		.unwrap_or(0);
+		.unwrap_or(0)
+		.max(n);
 	let cols = fit.min(busiest.max(2));
 	#[expect(clippy::cast_precision_loss, reason = "≤ 6 columns")]
 	let colsf = cols as f32;
@@ -1144,180 +1155,232 @@ fn sync_geometry(app: &mut Tern) {
 		.var("--tp-strip-w", Length::Px(strip))
 		.var("--tp-grid-w", Length::Px(grid))
 		.var("--tp-grid-max", Length::Px(grid * colsf + GAP * (colsf - 1.0)));
-	// Keep ready images visible while a replacement at the new size settles.
-	for card in &mut app.peek.cards {
-		card.key = None;
-	}
-	for cluster in &mut app.peek.clusters {
-		cluster.key = None;
-	}
-	for block in &mut app.peek.blocks {
-		block.key = None;
-	}
+	// Ready images stay on their keyed hosts while replacements settle.
 	thumbs::geometry_changed(app);
 	thumbs::sync(app);
 }
 
-/// Rebuilds the strip's cards when the current session's tabs changed and
-/// syncs each.
-fn sync_strip(app: &mut Tern) {
-	let indices = app.session.space_tabs(app.session.space);
-	let ids: Vec<u64> = indices.iter().map(|&i| app.session.tabs[i].id).collect();
-	let shown: Vec<u64> = app.peek.cards.iter().map(|c| c.tab).collect();
-	if shown != ids {
-		for card in std::mem::take(&mut app.peek.cards) {
-			drop_card(app, card);
-		}
-		let strip = app.peek.strip;
-		for (n, &index) in indices.iter().enumerate() {
-			let card = mount_card(app, strip, index, n);
-			app.peek.cards.push(card);
-		}
-	}
-	let width = app.peek.geometry.strip;
-	let mut cards = std::mem::take(&mut app.peek.cards);
-	for (card, &index) in cards.iter_mut().zip(&indices) {
-		card.index = index;
-		sync_card(app, card, width);
-	}
-	app.peek.cards = cards;
+/// The strip's animation and focus stay on each tab through a reorder.
+fn render_strip(app: &mut Tern, visible: bool) {
+	let Tern { ui, peek, session: s, thumbs, .. } = app;
+	let host = peek.strip(ui);
+	let s = &*s;
+	let tabs: &[Tab] = if visible { &s.tabs } else { &[] };
+	let cards = tabs
+		.iter()
+		.enumerate()
+		.filter(|(_, tab)| tab.space == s.space)
+		.enumerate()
+		.map(|(i, (index, tab))| {
+			let deck = deck::Deck::of(s, tab);
+			let title = deck.beside(s.tab_title(tab));
+			(i, index, tab, deck, title)
+		});
+	let Geometry { stage, strip: w, .. } = peek.geometry;
+	let h = w * stage.h / stage.w.max(1.0);
+	ui!(patch ui, host =>
+		<div>
+			for (i, index, tab, deck, title) in cards, key = tab.id {
+				<div class="tp-card" role="option" aria-selected="false"
+					aria-label={format!("{title}{}", deck::spoken(&deck.cards))}
+					title={tr!("stage.peek.tab_menu_f10", key_title = title.as_str())}
+					data-tc={tab.color.map(|color| color.key())}
+					class:cur={index == s.nav.active} class:alert={s.tab_alert(tab).is_some()}
+					on:pointerdown={|doc, ev| menu_press(doc, ev)}
+					on:click={|doc, ev| click(doc, ev)}>
+					{|doc, card| {
+						doc.style(card).var("--i", i);
+						let target = Target { tab: tab.id, pane: None };
+						let thumb = thumbnail(doc, card, target, thumbs, &deck);
+						doc.style(thumb).set(P::Width, w).set(P::Height, h);
+						thumb
+					}}
+					<div class="tp-label">
+						<span class="tp-dk">{deck::IconStack(&deck)}</span>
+						{|doc, parent| path(doc, parent, &title)}
+						<span class="tn-tc" aria-hidden="true"/>
+					</div>
+				</div>
+			}
+		</div>
+	);
 }
 
-/// One Mission Control tab as [`lay_out`] places it: its index into
-/// [`Session::tabs`], its blocks' height and each block's box.
-type Laid = (usize, f32, Vec<(u64, Rect)>);
+/// The placeholder belongs to the thumbnail. Only a new destination needs
+/// to fetch the current frame; publications and eviction go through
+/// `paint_tab`.
+fn thumbnail(
+	doc: &mut Document,
+	card: NodeId,
+	target: Target,
+	thumbs: &thumbs::Thumbs,
+	deck: &deck::Deck,
+) -> NodeId {
+	let class = if target.pane.is_some() {
+		"tp-bt"
+	} else {
+		"tp-thumb"
+	};
+	let node = ui!(retain doc, card =>
+		<div class={class} aria-hidden="true">
+			<span class="tp-placeholder">{deck::IconStack(deck)}</span>
+		</div>
+	);
+	if doc.state::<Target>(card) != Some(&target) {
+		doc.set_state(card, target);
+		let image = match target.pane {
+			Some(pane) => thumbs.pane_painter(target.tab, pane),
+			None => thumbs.painter(target.tab),
+		};
+		show_thumb(doc, node, image);
+	}
+	node
+}
 
-/// Rebuilds Mission Control's groups, tabs and blocks when the sessions,
-/// their tabs or the tabs' blocks changed; syncs every tab and block.
-fn sync_grid(app: &mut Tern) {
-	let g = app.peek.geometry;
-	let s = &app.session;
-	let wanted: Vec<(u64, Vec<Laid>)> = spaces(s)
+fn path(doc: &mut Document, parent: NodeId, title: &str) -> NodeId {
+	let node = ui!(retain doc, parent => <span class="tp-t"/>);
+	super::place::path(doc, node, title);
+	node
+}
+
+/// One laid-out tab: session index, shared caption, height and each block's
+/// box.
+type Laid = (usize, String, f32, Vec<(u64, Rect)>);
+
+/// The group key is the session. A tab or pane changing parents in this
+/// view moves with its image, focus and handlers intact.
+fn render_grid(app: &mut Tern, visible: bool) {
+	let Tern { ui, peek, session: s, thumbs, .. } = app;
+	let grid = peek.grid(ui);
+	let g = peek.geometry;
+	let s = &*s;
+	let groups = visible
+		.then(|| spaces(s))
 		.into_iter()
-		.map(|space| {
-			let tabs = s
-				.space_tabs(space)
-				.into_iter()
-				.map(|i| {
-					let (height, boxes) = lay_out(&s.tabs[i], g);
-					(i, height, boxes)
+		.flatten()
+		.filter_map(|space| {
+			let tabs: Vec<Laid> = s
+				.tabs
+				.iter()
+				.enumerate()
+				.filter(|(_, tab)| tab.space == space)
+				.map(|(index, tab)| {
+					let (height, boxes) = lay_out(tab, g);
+					(index, s.tab_title(tab), height, boxes)
 				})
 				.collect();
-			(space, tabs)
-		})
-		.collect();
-	// Every block as (session, tab, pane): every tab has one at least.
-	let ids: Vec<(u64, u64, u64)> = wanted
-		.iter()
-		.flat_map(|(space, tabs)| {
-			tabs.iter().flat_map(move |(i, _, boxes)| {
-				let tab = s.tabs[*i].id;
-				boxes.iter().map(move |&(pane, _)| (*space, tab, pane))
-			})
-		})
-		.collect();
-	let mut shown = Vec::with_capacity(app.peek.blocks.len());
-	let (mut tabs, mut panes) = (app.peek.clusters.iter(), app.peek.blocks.iter());
-	for group in &app.peek.groups {
-		let space = group.space;
-		for cluster in tabs.by_ref().take(group.tabs) {
-			shown.extend(
-				panes
-					.by_ref()
-					.take(cluster.blocks)
-					.map(|b| (space, b.tab, b.pane)),
-			);
-		}
-	}
-	if shown != ids {
-		clear_grid(app);
-		let mc = app.peek.mc;
-		for (space, tabs) in &wanted {
-			let name = app
-				.session
-				.space_of(*space)
-				.map_or_default(|sp| sp.name.clone());
-			let current = *space == app.session.space;
-			let count = tabs.len();
-			// What lies on a tab's plane counts with the blocks of its split.
-			let blocks: usize = tabs
-				.iter()
-				.map(|t| t.2.len() + app.session.tabs[t.0].plane_panes().count())
-				.sum();
-			let counts = format!(
-				"{count} {} · {blocks} {}",
-				if count == 1 { "tab" } else { "tabs" },
-				if blocks == 1 { "block" } else { "blocks" }
-			);
-			let ui = &mut app.ui;
-			let super::tabrow::Group::Overview {
-				root,
-				tabs: tab_host,
-				current: cur,
-				machine,
-				dot,
-				host,
-			} = super::tabrow::group(ui, mc, super::tabrow::GroupLayout::Overview {
-				name:   &name,
-				counts: &counts,
-			})
-			else {
-				unreachable!()
-			};
-			if !current {
-				app.ui.remove(cur);
+			if tabs.is_empty() {
+				return None;
 			}
-			for (index, _, boxes) in tabs {
-				let cluster = mount_cluster(app, tab_host, *index, boxes.len());
-				for &(pane, _) in boxes {
-					let block = mount_block(app, cluster.view, cluster.tab, pane);
-					app.peek.blocks.push(block);
-				}
-				app.peek.clusters.push(cluster);
+			let name = s.space_of(space).map_or("", |sp| sp.name.as_str());
+			Some((space, name, tabs))
+		});
+	let mut view = NodeId::default();
+	ui!(patch ui, grid =>
+		<div>
+			for (space, name, tabs) in groups, key = space {
+				<section class="tp-group" aria-label={tr!("stage.tabrow.session", name = name)}>
+					{|doc, group| heading(doc, group, s, space, name, &tabs)}
+					<div class="tp-tabs">
+						for (index, caption, height, boxes) in tabs, key = s.tabs[index].id {
+							<div key-scope=tabs class="tp-tab" role="group"
+								aria-label={&caption}
+								data-tc={s.tabs[index].color.map(|color| color.key())}
+								class:cur={index == s.nav.active}>
+								<div ref={&mut view} class="tp-tv">
+									for (target, rect, deck, title, alert) in block_rows(s, &s.tabs[index], &boxes), key = target.pane {
+										<div key-scope=panes class="tp-blk" role="option" aria-selected="false"
+											aria-label={format!("{title} in {caption}{}", deck::spoken(&deck.cards))}
+											title={tr!("stage.peek.tab_menu_f10", key_title = title.as_str())}
+											class:alert={alert} class:cur={index == s.nav.active && target.pane == Some(s.tabs[index].focus)}
+											on:pointerdown={|doc, ev| menu_press(doc, ev)}
+											on:click={|doc, ev| click(doc, ev)}>
+											<div class="tp-bh">
+												<span class="tp-dk">{deck::IconStack(&deck)}</span>
+												{|doc, parent| path(doc, parent, &title)}
+											</div>
+											{|doc, block| {
+												doc.style(block)
+													.set(P::Left, rect.x).set(P::Top, rect.y)
+													.set(P::Width, rect.w).set(P::Height, rect.h);
+												thumbnail(doc, block, target, thumbs, &deck)
+											}}
+										</div>
+									}
+								</div>
+								{|doc, cluster| {
+									doc.set_state(cluster, Target { tab: s.tabs[index].id, pane: None });
+									doc.style(view).set(P::Width, g.grid).set(P::Height, height);
+									ui!(retain doc, cluster =>
+										<div class="tp-cap">
+											<span class="tn-tc" aria-hidden="true"/>
+											{|doc, parent| path(doc, parent, &caption)}
+											<span class="tp-ck">{(boxes.len() > 1).then(|| format!("{} blocks", boxes.len()))}</span>
+										</div>
+									)
+								}}
+							</div>
+						}
+					</div>
+				</section>
 			}
-			app.peek.groups.push(Group {
-				space: *space,
-				node: root,
-				tabs: count,
-				machine,
-				dot,
-				name: host,
-			});
-		}
-	}
-	sync_machines(app);
-	let mut clusters = std::mem::take(&mut app.peek.clusters);
-	let mut blocks = std::mem::take(&mut app.peek.blocks);
-	let mut next = blocks.iter_mut();
-	for (cluster, (index, height, boxes)) in clusters
-		.iter_mut()
-		.zip(wanted.iter().flat_map(|(_, tabs)| tabs))
-	{
-		cluster.index = *index;
-		sync_cluster(app, cluster, stencil_math::Size::new(g.grid, *height));
-		for (block, &(_, rect)) in next.by_ref().take(boxes.len()).zip(boxes) {
-			sync_block(app, block, rect);
-		}
-	}
-	app.peek.clusters = clusters;
-	app.peek.blocks = blocks;
+		</div>
+	);
 }
 
-/// Names each Mission Control group's host, with its connection dot, while
-/// the views name hosts ([`Session::named`]): which machine a session's
-/// blocks run on.
-fn sync_machines(app: &mut Tern) {
-	let Tern { ui, session, peek, .. } = app;
-	for group in &peek.groups {
-		let host = session
-			.host(host_of(group.space))
-			.filter(|h| session.named(h));
-		ui.toggle_class(group.machine, "off", host.is_none());
-		if let Some(host) = host {
-			ui.set_text(group.name, &host.name);
-			super::hosts::set_dot(ui, group.dot, &host.link.state);
-		}
+fn block_rows<'a>(
+	s: &'a Session,
+	tab: &'a Tab,
+	boxes: &'a [(u64, Rect)],
+) -> impl Iterator<Item = (Target, Rect, deck::Deck, String, bool)> + 'a {
+	boxes.iter().filter_map(move |&(pane, rect)| {
+		let p = s.pane(pane)?;
+		let deck = deck::Deck::pane(s, p);
+		let title = deck.beside(p.label());
+		let target = Target { tab: tab.id, pane: Some(pane) };
+		Some((target, rect, deck, title, p.signals.alert.is_some()))
+	})
+}
+
+fn heading(
+	doc: &mut Document,
+	group: NodeId,
+	s: &Session,
+	space: u64,
+	name: &str,
+	tabs: &[Laid],
+) -> NodeId {
+	doc.set_state(group, Space(space));
+	let count = tabs.len();
+	let blocks: usize = tabs
+		.iter()
+		.map(|(index, _, _, boxes)| boxes.len() + s.tabs[*index].plane_panes().count())
+		.sum();
+	let counts = format!(
+		"{count} {} · {blocks} {}",
+		if count == 1 { "tab" } else { "tabs" },
+		if blocks == 1 { "block" } else { "blocks" }
+	);
+	let host = s.host(host_of(space)).filter(|h| s.named(h));
+	let mut dot = NodeId::default();
+	let head = ui!(retain doc, group =>
+		<h3 class="tp-gh">
+			<span class="tp-gn">{name}</span>
+			if space == s.space {
+				<span class="tp-gc">{tr!("stage.tabrow.current")}</span>
+			}
+			if let Some(host) = host {
+				<span class="tp-gm">
+					<span ref={&mut dot} aria-hidden="true"/><span class="nm">{&host.name}</span>
+				</span>
+			}
+			<span class="tp-gk">{counts}</span>
+		</h3>
+	);
+	if let Some(host) = host {
+		super::hosts::set_dot(doc, dot, &host.link.state);
 	}
+	head
 }
 
 /// Tab `tab`'s blocks in its Mission Control card ([`explode`]): its
@@ -1348,119 +1411,68 @@ fn lay_out(tab: &Tab, g: Geometry) -> (f32, Vec<(u64, Rect)>) {
 	(height, order)
 }
 
-/// Mounts the Mission Control tab of tab `index`, which shows `blocks`
-/// blocks, into `host`.
-fn mount_cluster(app: &mut Tern, host: NodeId, index: usize, blocks: usize) -> Cluster {
-	let tab = app.session.tabs[index].id;
-	let ui = &mut app.ui;
-	let super::tabrow::Row::Overview { root, view, title, meta } =
-		super::tabrow::mount(ui, host, super::tabrow::Layout::Overview)
-	else {
-		unreachable!()
-	};
-	Cluster { index, tab, node: root, view, title, count: meta, blocks, key: None }
+fn is_menu_press(ev: &Event) -> bool {
+	ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary)
 }
 
-/// Mounts the block of pane `pane` of tab `tab` into its tab's `host`.
-fn mount_block(app: &mut Tern, host: NodeId, tab: u64, pane: u64) -> Block {
-	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div class="tp-blk" role="option" aria-selected="false"
-			on:pointerdown={move |app: &mut Tern, ev| {
-				let at = app.peek.blocks.iter().position(|b| b.pane == pane);
-				menu_press(app, at, ev);
-			}}
-			on:click={move |app: &mut Tern, ev: &mut Event| block_click(app, pane, ev)}>
-			<div class="tp-bh">
-				<span ref=deck class="tp-dk"/>
-				<span ref=title class="tp-t"/>
-			</div>
-			<div ref=thumb class="tp-bt" aria-hidden="true">
-				<span ref=placeholder class="tp-placeholder"/>
-			</div>
-		</div>
-	);
-	Block {
-		tab,
-		pane,
-		node: r.root,
-		thumb: r.thumb,
-		placeholder: r.placeholder,
-		title: r.title,
-		deck: r.deck,
-		key: None,
+fn is_primary_click(ev: &Event) -> bool {
+	ev.button == PointerButton::Primary && !(cfg!(target_os = "macos") && ev.mods.secondary)
+}
+
+fn menu_press(doc: &mut Document, ev: &mut Event) {
+	if is_menu_press(ev)
+		&& let Some(&target) = doc.state::<Target>(ev.current)
+	{
+		ev.prevent();
+		ev.stop();
+		doc.emit(ev.current, Action::Menu(target, ev.x, ev.y));
 	}
 }
 
-/// Mounts the card of tab `index` into `host` (`n`: its place, for the
-/// arrival stagger).
-fn mount_card(app: &mut Tern, host: NodeId, index: usize, n: usize) -> Card {
-	let tab = app.session.tabs[index].id;
-	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div class="tp-card" role="option" aria-selected="false"
-			on:pointerdown={move |app: &mut Tern, ev| {
-				let at = app.peek.cards.iter().position(|c| c.tab == tab);
-				menu_press(app, at, ev);
-			}}
-			on:click={move |app: &mut Tern, ev: &mut Event| card_click(app, tab, ev)}>
-			<div ref=thumb class="tp-thumb" aria-hidden="true">
-				<span ref=placeholder class="tp-placeholder"/>
-			</div>
-			<div class="tp-label">
-				<span ref=deck class="tp-dk"/>
-				<span ref=title class="tp-t"/>
-				<span class="tn-tc" aria-hidden="true"/>
-			</div>
-		</div>
-	);
-	ui.style(r.root).var("--i", n);
-	Card {
-		index,
-		tab,
-		node: r.root,
-		thumb: r.thumb,
-		placeholder: r.placeholder,
-		title: r.title,
-		deck: r.deck,
-		key: None,
+fn click(doc: &mut Document, ev: &mut Event) {
+	if is_primary_click(ev)
+		&& let Some(&target) = doc.state::<Target>(ev.current)
+	{
+		ev.stop();
+		doc.emit(ev.current, Action::Open(target, ev.clicks));
 	}
 }
 
-/// A secondary press on card `at` of the open level (a strip card or a
-/// block) selects it and opens its tab's menu, never the card.
-fn menu_press(app: &mut Tern, at: Option<usize>, ev: &mut Event) {
-	if ev.button != PointerButton::Secondary && !(cfg!(target_os = "macos") && ev.mods.secondary) {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	if let Some(at) = at {
+/// Resolve an action against the current keyed order, not an index captured
+/// before another session's tabs moved.
+fn choose(app: &mut Tern, target: Target, menu: Option<(f32, f32)>, clicks: u32) {
+	let picked = app
+		.peek
+		.options(&app.ui)
+		.enumerate()
+		.find(|&(_, node)| app.ui.state::<Target>(node) == Some(&target));
+	let Some((at, node)) = picked else { return };
+	if let Some((x, y)) = menu {
 		app.peek.select(at);
 		mark_selected(app);
-		card_menu(app, ev.x, ev.y);
+		card_menu(app, x, y);
+	} else if let Some(index) = app.session.tab_index(target.tab)
+		&& opens(app, at, index, clicks)
+	{
+		open(app, node, target);
 	}
 }
 
-/// Opens the context menu of the selected card's tab, returning keyboard
-/// focus to the overview even if the action removes that card.
+/// Opens the selected tab's menu. Focus returns to the overview, including
+/// when the action removes the selected tab.
 fn card_menu(app: &mut Tern, x: f32, y: f32) {
-	if let Some((anchor, id)) = app.peek.selection() {
+	if let Some((anchor, target)) = app.peek.selection(&app.ui) {
 		app.ui.focus(app.peek.root);
-		menus::overview_tab(app, id, anchor, x, y);
+		menus::overview_tab(app, target.tab, anchor, x, y);
 	}
 }
 
-/// Whether click `ev` on card `at` of the open level, of tab `index`,
+/// Whether click `clicks` on card `at` of the open level, of tab `index`,
 /// opens it: a primary click does, but a single one that
 /// [`Session::holds_press`] (another session's card, set to stay) only
 /// selects it; ⏎ or a double click opens it.
-fn opens(app: &mut Tern, at: usize, index: usize, ev: &mut Event) -> bool {
-	if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.secondary) {
-		return false;
-	}
-	ev.stop();
-	if ev.clicks < 2 && app.session.holds_press(index) {
+fn opens(app: &mut Tern, at: usize, index: usize, clicks: u32) -> bool {
+	if clicks < 2 && app.session.holds_press(index) {
 		app.peek.select(at);
 		mark_selected(app);
 		return false;
@@ -1468,238 +1480,33 @@ fn opens(app: &mut Tern, at: usize, index: usize, ev: &mut Event) -> bool {
 	true
 }
 
-/// A click on tab `tab`'s strip card: opens the tab ([`opens`]).
-fn card_click(app: &mut Tern, tab: u64, ev: &mut Event) {
-	let Some(at) = app.peek.cards.iter().position(|c| c.tab == tab) else {
-		return;
-	};
-	let (index, thumb) = (app.peek.cards[at].index, app.peek.cards[at].thumb);
-	if opens(app, at, index, ev) {
-		activate(app, index, thumb);
-	}
-}
-
-/// A click on pane `pane`'s block: opens it ([`opens`]).
-fn block_click(app: &mut Tern, pane: u64, ev: &mut Event) {
-	let Some(at) = app.peek.blocks.iter().position(|b| b.pane == pane) else {
-		return;
-	};
-	let tab = app.peek.blocks[at].tab;
-	let Some(index) = app.session.tab_index(tab) else {
-		return;
-	};
-	if opens(app, at, index, ev) {
-		open_block(app, at);
-	}
-}
-
-/// Shows `deck` in a card's icon `host` and its `placeholder`: mounted
-/// again (moving on from `before`), or, when only its marks changed, in
-/// place ([`deck::remark`]).
-fn sync_deck(
-	ui: &mut stencil_ui::Ui<Tern>,
-	host: NodeId,
-	placeholder: NodeId,
-	deck: &deck::Deck,
-	before: Option<&deck::Deck>,
-) {
-	if before.is_some_and(|b| b.same_icons(deck)) {
-		for parent in [host, placeholder] {
-			if let Some(&root) = ui.children(parent).first() {
-				deck::remark(ui, root, &deck.cards);
-			}
-		}
-		return;
-	}
-	ui.clear_children(host);
-	deck::mount(ui, host, deck, before);
-	ui.clear_children(placeholder);
-	deck::mount(ui, placeholder, deck, None);
-}
-
-/// Syncs a Mission Control tab's caption, color and its blocks' box
-/// (`size`, px).
-fn sync_cluster(app: &mut Tern, cluster: &mut Cluster, size: stencil_math::Size) {
-	let s = &app.session;
-	let Some(tab) = s.tabs.get(cluster.index) else {
-		return;
-	};
-	let key = ClusterKey {
-		title: s.tab_title(tab),
-		color: tab.color,
-		blocks: cluster.blocks,
-		size,
-		active: cluster.index == s.nav.active,
-	};
-	if cluster.key.as_ref() == Some(&key) {
-		return;
-	}
-	let ui = &mut app.ui;
-	// A title that is a path keeps its leaf when it is cut (peek.css).
-	super::place::path(ui, cluster.title, &key.title);
-	let count = if key.blocks > 1 {
-		format!("{} blocks", key.blocks)
-	} else {
-		String::new()
-	};
-	ui.set_text(cluster.count, &count);
-	ui.set_attr(cluster.node, "aria-label", key.title.clone());
-	tabbar::color(ui, cluster.node, key.color);
-	ui.toggle_class(cluster.node, "cur", key.active);
-	ui.set_style(
-		cluster.view,
-		InlineStyle::new()
-			.with(P::Width, size.w)
-			.with(P::Height, size.h),
-	);
-	cluster.key = Some(key);
-}
-
-/// Syncs a block's place in its tab (`rect`, px), title, tile, state and
-/// image.
-fn sync_block(app: &mut Tern, block: &mut Block, rect: Rect) {
-	let s = &app.session;
-	let (Some(pane), Some(tab)) = (s.pane(block.pane), s.tab_by_id(block.tab)) else {
-		return;
-	};
-	let deck = deck::Deck::pane(s, pane);
-	let key = BlockKey {
-		title: deck.beside(pane.label()),
-		tab: s.tab_title(tab),
-		rect,
-		alert: pane.signals.alert.is_some(),
-		cur: s.tab().is_some_and(|t| t.id == tab.id) && tab.focus == block.pane,
-		deck,
-	};
-	if block.key.as_ref() == Some(&key) {
-		return;
-	}
-	let before = block.key.take();
-	let ui = &mut app.ui;
-	super::place::path(ui, block.title, &key.title);
-	let state = deck::spoken(&key.deck.cards);
-	ui.set_attr(block.node, "aria-label", format!("{} in {}{state}", key.title, key.tab));
-	ui.set_attr(
-		block.node,
-		"title",
-		tr!("stage.peek.tab_menu_f10", key_title = AsRef::<str>::as_ref(&key.title),),
-	);
-	ui.toggle_class(block.node, "cur", key.cur);
-	ui.toggle_class(block.node, "alert", key.alert);
-	let Rect { x, y, w, h } = key.rect;
-	ui.set_style(
-		block.node,
-		InlineStyle::new()
-			.with(P::Left, x)
-			.with(P::Top, y)
-			.with(P::Width, w)
-			.with(P::Height, h),
-	);
-	if before.as_ref().is_none_or(|b| b.deck != key.deck) {
-		let was = before.as_ref().map(|b| &b.deck);
-		sync_deck(ui, block.deck, block.placeholder, &key.deck, was);
-	}
-	paint_block(&mut app.ui, &app.thumbs, block);
-	block.key = Some(key);
-}
-
-/// Syncs a card's label, Deck icon, state and retained image dimensions.
-fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
-	let s = &app.session;
-	let Some(tab) = s.tabs.get(card.index) else {
-		return;
-	};
-	let mut panes = if tab.zoomed {
-		vec![(tab.focused_leaf(), crate::layout::FULL)]
-	} else {
-		tab.root.layout(crate::layout::FULL).0
-	};
-	// Pictures in picture float over their owners' corners, on top.
-	let pips = super::pip::thumbs(tab, app.peek.geometry.stage);
-	panes.extend(pips);
-	let deck = deck::Deck::of(s, tab);
-	let key = CardKey {
-		title: deck.beside(s.tab_title(tab)),
-		color: tab.color,
-		panes,
-		focus: tab.focus,
-		alert: s.tab_alert(tab).is_some(),
-		active: card.index == s.nav.active,
-		deck,
-	};
-	if card.key.as_ref() == Some(&key) {
-		return;
-	}
-	let before = card.key.take();
-	let (sw, sh) = (app.peek.geometry.stage.w, app.peek.geometry.stage.h);
-	let ui = &mut app.ui;
-	super::place::path(ui, card.title, &key.title);
-	let state = deck::spoken(&key.deck.cards);
-	ui.set_attr(card.node, "aria-label", format!("{}{state}", key.title));
-	ui.set_attr(
-		card.node,
-		"title",
-		tr!("stage.peek.tab_menu_f10", key_title = AsRef::<str>::as_ref(&key.title),),
-	);
-	tabbar::color(ui, card.node, key.color);
-	ui.toggle_class(card.node, "cur", key.active);
-	ui.toggle_class(card.node, "alert", key.alert);
-	ui.set_style(
-		card.thumb,
-		InlineStyle::new()
-			.with(P::Width, width)
-			.with(P::Height, width * sh / sw.max(1.0)),
-	);
-	if before.as_ref().is_none_or(|b| b.deck != key.deck) {
-		let was = before.as_ref().map(|b| &b.deck);
-		sync_deck(ui, card.deck, card.placeholder, &key.deck, was);
-	}
-	let painter = app.thumbs.painter(card.tab);
-	app.ui
-		.toggle_class(card.placeholder, "off", painter.is_some());
-	show_thumb(&mut app.ui, card.thumb, painter);
-	card.key = Some(key);
-}
-
-/// Removes a chrome-only card; images remain in the shared cache.
-fn drop_card(app: &mut Tern, card: Card) {
-	app.ui.remove(card.node);
-}
-
-/// Removes Mission Control's groups with their tabs and blocks; images
-/// remain in the shared cache.
-fn clear_grid(app: &mut Tern) {
-	app.peek.clusters.clear();
-	app.peek.blocks.clear();
-	for group in std::mem::take(&mut app.peek.groups) {
-		app.ui.remove(group.node);
-	}
-}
-
-/// Removes every card (the overlay closed: nothing mirrors or redraws).
+/// Release only the chrome. Successful frames stay in the shared cache.
 fn clear_cards(app: &mut Tern) {
-	for card in std::mem::take(&mut app.peek.cards) {
-		drop_card(app, card);
-	}
-	clear_grid(app);
+	render_strip(app, false);
+	render_grid(app, false);
 	thumbs::close(app);
 }
 
-/// Marks the selected card of the open level.
+/// Only the formerly selected and newly selected options change.
 fn mark_selected(app: &mut Tern) {
-	let selected = app.peek.selected();
-	let mission = app.peek.level == Level::Mission;
 	let Tern { ui, peek, .. } = app;
-	let mut mark = |i: usize, node: NodeId, on: bool| {
-		let sel = on && i == selected;
-		ui.toggle_class(node, "sel", sel);
-		ui.set_attr(node, "aria-selected", if sel { "true" } else { "false" });
-	};
-	for (i, card) in peek.cards.iter().enumerate() {
-		mark(i, card.node, !mission);
+	let previous = ui
+		.children(peek.strip(ui))
+		.iter()
+		.copied()
+		.chain(blocks(ui, peek.grid(ui)))
+		.find(|&node| ui.has_class(node, "sel"));
+	let selected = peek.options(ui).nth(peek.selected());
+	if previous == selected {
+		return;
 	}
-	for (i, block) in peek.blocks.iter().enumerate() {
-		mark(i, block.node, mission);
+	if let Some(node) = previous {
+		ui.remove_class(node, "sel");
+		ui.set_attr(node, "aria-selected", "false");
+	}
+	if let Some(node) = selected {
+		ui.add_class(node, "sel");
+		ui.set_attr(node, "aria-selected", "true");
 	}
 }
 
@@ -1758,7 +1565,7 @@ pub fn tick(app: &mut Tern) -> bool {
 		match app.peek.level {
 			Level::Closed => closed(app),
 			// Back at the strip: Mission Control's chrome unmounts.
-			Level::Peek => clear_grid(app),
+			Level::Peek => render_grid(app, false),
 			Level::Mission => {},
 		}
 		thumbs::schedule(app);
@@ -1773,7 +1580,9 @@ fn apply(app: &mut Tern) {
 	let p = app.peek.pos.max(0.0);
 	let g = app.peek.geometry;
 	let stage = app.stage.root();
-	let Peek { root, strip, mc, level, .. } = app.peek;
+	let Peek { root, level, .. } = app.peek;
+	let strip = app.peek.strip(&app.ui);
+	let mc = app.peek.grid(&app.ui);
 	let ui = &mut app.ui;
 	if let Motion::Zoom { from: Rect { x, y, w: sx, h: sy }, start } = app.peek.motion {
 		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
@@ -1837,32 +1646,31 @@ fn apply(app: &mut Tern) {
 pub fn state(app: &Tern) -> serde_json::Value {
 	let p = &app.peek;
 	let s = &app.session;
-	let title = |index: usize| s.tabs.get(index).map(|t| s.tab_title(t));
-	let blocks: Vec<serde_json::Value> = p
-		.blocks
-		.iter()
-		.map(|b| {
-			let tab = s.tab_by_id(b.tab).map(|t| s.tab_title(t));
-			let title = s.pane(b.pane).map(crate::session::Pane::label);
-			serde_json::json!({ "tab": tab, "title": title })
+	let doc = &app.ui;
+	let grid = p.grid(doc);
+	let groups = doc.children(grid);
+	let title = |node| {
+		s.tab_by_id(doc.state::<Target>(node)?.tab)
+			.map(|t| s.tab_title(t))
+	};
+	let blocks: Vec<_> = blocks(doc, grid)
+		.filter_map(|node| {
+			let pane = doc.state::<Target>(node)?.pane?;
+			let label = s.pane(pane).map(crate::session::Pane::label);
+			Some(serde_json::json!({ "tab": title(node), "title": label }))
 		})
 		.collect();
 	serde_json::json!({
 		"level": p.level.name(),
 		"pos": (p.pos * 100.0).round() / 100.0,
 		"selected": p.selected(),
-		"strip": p.cards.iter().filter_map(|c| title(c.index)).collect::<Vec<_>>(),
-		"groups": p.groups.iter().map(|g| g.tabs).collect::<Vec<_>>(),
-		"hosts": p
-			.groups
-			.iter()
-			.map(|g| {
-				s.host(host_of(g.space))
-					.filter(|h| s.named(h))
-					.map(|h| h.name.clone())
-			})
-			.collect::<Vec<_>>(),
-		"tabs": p.clusters.iter().filter_map(|c| title(c.index)).collect::<Vec<_>>(),
+		"strip": doc.children(p.strip(doc)).iter().copied().filter_map(title).collect::<Vec<_>>(),
+		"groups": groups.iter().map(|&g| doc.children(slot(doc, g, "tp-tabs")).len()).collect::<Vec<_>>(),
+		"hosts": groups.iter().map(|&g| {
+			let space = doc.state::<Space>(g)?.0;
+			s.host(host_of(space)).filter(|h| s.named(h)).map(|h| &h.name)
+		}).collect::<Vec<_>>(),
+		"tabs": clusters(doc, grid).filter_map(title).collect::<Vec<_>>(),
 		"blocks": blocks,
 		"thumbnails": thumbs::state(app),
 	})
@@ -1919,7 +1727,7 @@ mod tests {
 	#[test]
 	fn three_fingers_open_the_peek_unless_turned_off_or_two_fingers_scroll() {
 		use ScrollPhase::{Began, Changed, Ended};
-		use stencil_ui::{InputEvent, Modifiers, Ui};
+		use stencil_ui::{InputEvent, Modifiers};
 
 		let app_with = |three_finger_swipes| {
 			let settings = crate::settings::Settings {
@@ -1948,7 +1756,8 @@ mod tests {
 		};
 		let play = |app: &mut Tern, events: &[InputEvent]| {
 			for ev in events {
-				Ui::handle_input(app, ev.clone());
+				app.ui.handle_input(ev.clone());
+				app.drain_deferred();
 			}
 		};
 		let swipe =

@@ -17,13 +17,13 @@ use stencil_thread::Wake;
 #[cfg(target_os = "linux")]
 use stencil_ui::WindowCorners;
 use stencil_ui::{
-	InputEvent, PointerButton, PointerSample, Preferences, Ui, a11y,
+	Document, InputEvent, PointerButton, PointerSample, Preferences, a11y,
 	anim::{AnimClass, FramePolicy, grid_after, grid_cap},
 	color::Rgba,
 	css::Length,
 	gfx::{ErrorScope, Gpu, Presented, RenderOptions, Renderer, Surface},
 };
-use web_time::Instant;
+use web_time::{Duration, Instant};
 
 #[cfg(native)]
 use crate::channel::Channel;
@@ -75,7 +75,9 @@ pub const INPUT_HOLD_MS: f64 = 1000.0;
 /// While an assistive technology reads the window, every frame that changed
 /// the document sends the host its AccessKit tree (complete on activation;
 /// the root `Window` node is named by the window title), and the actions it
-/// requests go to the document ([`Ui::accessibility_action`]).
+/// requests go to the document
+/// ([`Document::accessibility_action`](stencil_ui::Document::accessibility_action)).
+///
 ///
 /// System drags over the window go to the document as its drag events, and
 /// its answer
@@ -232,8 +234,9 @@ pub struct DocWindow<D: Doc> {
 	/// on|off` set it, over [`stencil_platform::saving_power`]'s answer,
 	/// until the window closes.
 	pub(crate) battery:     Option<bool>,
-	/// Cached `(checked_at, saving_power)` from [`stencil_platform::saving_power`]
-	/// so 165 Hz frames do not query OS power state on every refresh.
+	/// Cached `(checked_at, saving_power)` from
+	/// [`stencil_platform::saving_power`] so 165 Hz frames do not query OS power
+	/// state on every refresh.
 	battery_polled:         Option<(Instant, bool)>,
 	/// App time (ms) of the user's last input ([`interactive`]).
 	input_at:               f64,
@@ -607,6 +610,24 @@ pub fn follow_preferences<D: Doc>(doc: &mut D, system: Preferences, before: Opti
 enum FrameSource {
 	Drawn,
 	Scene { scale: f32, clear: Rgba },
+}
+
+/// The document immediately after building (or reusing) the screen scene,
+/// before native view staging, hover and app sync can change it again.
+#[derive(Clone, Copy)]
+struct ScenePass {
+	drawn:      bool,
+	generation: u64,
+	dirty:      bool,
+}
+
+impl ScenePass {
+	/// A paint may already owe a later, paced raster settle. Don't turn that
+	/// into an unpaced redraw loop. A new paint request or a changed document
+	/// with outstanding paint, on the other hand, missed this scene.
+	fn changed(self, ui: &Document) -> bool {
+		(!self.dirty || self.generation != ui.generation()) && ui.needs_paint()
+	}
 }
 
 /// A tick that updated the document but could not paint: if a drawable
@@ -1133,7 +1154,9 @@ impl<D: Doc> DocWindow<D> {
 	/// events an earlier turn queued, and a stale Focus would reach its
 	/// handlers after focus moved on.
 	fn deliver_queued(&mut self, host: &mut Host) {
-		if Ui::dispatch_pending(&mut *self.doc) {
+		let delivered = self.doc.ui().dispatch_pending();
+		self.doc.document_frame_done();
+		if delivered {
 			self.frame_state.invalidate();
 			host.request_frame();
 		}
@@ -1142,7 +1165,7 @@ impl<D: Doc> DocWindow<D> {
 	/// Feeds one input event to the document.
 	pub(crate) fn dispatch(&mut self, event: InputEvent) -> bool {
 		self.frame_state.invalidate();
-		Ui::handle_input(&mut *self.doc, event)
+		self.doc.ui().handle_input(event)
 	}
 
 	/// Pushes document state (the cursor unless the pointer is injected), the
@@ -1151,30 +1174,34 @@ impl<D: Doc> DocWindow<D> {
 	/// A drag out requested by an injected event stays with the control
 	/// channel (the host can only drag from a real press), which ends it with
 	/// `drag-end`; on iOS and Android, which drag nothing out of the window,
-	/// the document carries a real press's drag itself ([`Ui::drag_inside`]).
+	/// the document carries a real press's drag itself
+	/// ([`Document::drag_inside`](stencil_ui::Document::drag_inside)).
 	fn sync(&mut self, host: &mut Host) {
 		self.sync_locale();
 		// Elsewhere there is no primary selection to paste: `push` drops the
 		// request.
 		#[cfg(target_os = "linux")]
 		self.paste_primary(host);
+		// App sync drains actions deferred by document handlers. Collect the
+		// resulting focus, IME and drag requests while this input is still
+		// the host's current event, not on the following display refresh.
+		self.doc.sync(host);
 		let cursor = !self.synthetic_pointer;
 		if self.injecting {
 			self.synced.drop_drag(self.doc.ui());
 		}
 		#[cfg(not(hosts))]
-		if Ui::drag_inside(&mut *self.doc) {
+		if self.doc.ui().drag_inside() {
 			host.request_frame();
 		}
 		// A browser drags out only from the mouse or pen press it is
 		// delivering; one asked for later (past a move threshold, as pane and
 		// file drags are) or from a finger is carried inside the page.
 		#[cfg(wasm)]
-		if !host.drags_out() && Ui::drag_inside(&mut *self.doc) {
+		if !host.drags_out() && self.doc.ui().drag_inside() {
 			host.request_frame();
 		}
 		self.synced.push(host, self.doc.ui(), cursor);
-		self.doc.sync(host);
 		// After the document's own sync, which may move its region.
 		self.synced.push_input_region(host, self.doc.ui());
 		// The document may have traded the native traffic lights for its own.
@@ -1420,10 +1447,7 @@ impl<D: Doc> DocWindow<D> {
 	/// `focused_only` answers `AXFocusedUIElement` probes without hydrating
 	/// the whole document or mutating incremental change tracking.
 	fn read_accessibility(&mut self, host: &mut Host, full: bool, focused_only: bool) {
-		let ui = self.doc.ui();
-		if ui.needs_flush() {
-			ui.flush();
-		}
+		let ui = crate::inspect_document(&mut *self.doc);
 		if focused_only {
 			let _a11y =
 				tracing::trace_span!("accessibility", full = false, focused_only = true).entered();
@@ -1545,23 +1569,23 @@ impl<D: Doc> DocWindow<D> {
 			return;
 		};
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		if web || host.live_resizing() {
-			// A frame can run after AppKit starts live resize but before it
-			// reports the first new size.
-			surface.set_present_with_transaction(true);
-		}
+		surface.set_presentation_mode(stencil_ui::gfx::PresentationMode::for_resize(
+			web || host.live_resizing(),
+		));
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
 		if web {
 			host.begin_geometry();
 		}
 		if web {
 			self.extensions.present(host, now);
-			// Wayland: the commit the present makes carries what they staged.
-			#[cfg(target_os = "linux")]
-			host.flush_webviews();
 		}
 		let presented = match source {
-			FrameSource::Drawn => self.renderer.present(&self.gpu, surface),
+			FrameSource::Drawn => self.renderer.present_with(&self.gpu, surface, || {
+				#[cfg(target_os = "linux")]
+				if web {
+					host.flush_webviews();
+				}
+			}),
 			FrameSource::Scene { scale, clear } => {
 				let (scene, glyphs) = self.doc.ui().last_frame();
 				let _span = tracing::trace_span!("render").entered();
@@ -1596,7 +1620,9 @@ impl<D: Doc> DocWindow<D> {
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			{
 				host.commit_geometry();
-				surface.set_present_with_transaction(host.live_resizing());
+				surface.set_presentation_mode(stencil_ui::gfx::PresentationMode::for_resize(
+					host.live_resizing(),
+				));
 			}
 			self
 				.extensions
@@ -1632,10 +1658,8 @@ impl<D: Doc> DocWindow<D> {
 		options: RenderOptions,
 		clear: Rgba,
 		sample: &mut perf::Sample,
-	) -> bool {
-		let Some(surface) = self.surface.as_mut() else {
-			return false;
-		};
+	) -> Option<ScenePass> {
+		let surface = self.surface.as_mut()?;
 		// Failed or interrupted work can leave holes in otherwise clean caches.
 		let failures = self.gpu.failures();
 		let woke = std::mem::take(&mut self.woke);
@@ -1665,6 +1689,8 @@ impl<D: Doc> DocWindow<D> {
 			sample.paint = start.elapsed().as_secs_f64() * 1000.0;
 			sample.painted(ui.take_paint_counts());
 		}
+		let generation = ui.generation();
+		let dirty = stale && ui.needs_paint();
 		let web = self.extensions.stage(host, ui, now);
 		let drawn = stale || web;
 		// Hidden canvases age even while idle. Trim before present: trimming
@@ -1691,7 +1717,15 @@ impl<D: Doc> DocWindow<D> {
 			sample.web = web;
 			sample.gfx = self.renderer.frame_timings();
 		}
-		drawn
+		Some(ScenePass { drawn, generation, dirty })
+	}
+
+	/// Sample deadlines again even when an earlier stage already requested
+	/// a frame. Callbacks and fit can start delayed motion, and a painter's
+	/// first request arrives only while building the scene.
+	fn after_scene(&mut self, scene: Option<ScenePass>) -> bool {
+		let ui = self.doc.ui();
+		ui.schedule_motion() || ui.refresh_pending() || scene.is_some_and(|pass| pass.changed(ui))
 	}
 
 	/// Presents `held` now that the surface has a drawable free, and asks
@@ -1703,12 +1737,18 @@ impl<D: Doc> DocWindow<D> {
 		let Held { mut sample, at, more, next, ticking, options, clear, now, .. } = held;
 		let scope = self.setup_scope();
 		let cpu = perf::thread_cpu_ms();
-		let drawn = !self.device_lost() && self.draw_updated(host, now, options, clear, &mut sample);
+		let scene = if self.device_lost() {
+			None
+		} else {
+			self.draw_updated(host, now, options, clear, &mut sample)
+		};
+		let late = self.after_scene(scene);
+		let more = more || late;
 		sample.thread += perf::thread_cpu_ms() - cpu;
 		if !self.setup_ok(host, scope) {
 			return;
 		}
-		if drawn {
+		if scene.is_some_and(|pass| pass.drawn) {
 			self.record(sample, at, more);
 			#[cfg(native)]
 			if self.perf.frames() == 1 {
@@ -1720,8 +1760,9 @@ impl<D: Doc> DocWindow<D> {
 		let paced = self.paced(self.now);
 		// This callback consumed a frame request. Input that arrived while
 		// waiting still needs its own refresh and scroll sample.
-		let next = next || self.pending_move.is_some() || self.scrolls.pending();
+		let next = next || late || self.pending_move.is_some() || self.scrolls.pending();
 		self.request_next(host, next, ticking, paced);
+		self.doc.document_frame_done();
 		if let Some(due) = self.a11y_due {
 			host.request_frame_after(((due - self.now) / 1000.0).max(0.0));
 		}
@@ -1941,7 +1982,7 @@ impl<D: Doc> DocWindow<D> {
 				self.a11y_full = active;
 				true
 			},
-			Event::AccessibilityAction(request) => Ui::accessibility_action(&mut *self.doc, &request),
+			Event::AccessibilityAction(request) => self.doc.ui().accessibility_action(&request),
 			ref other if self.doc.host_event(host, other) => true,
 			Event::Command(EditCommand::Paste) => {
 				if self.doc.paste(&*host) {
@@ -2200,7 +2241,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// thread is presenting the other way; the iOS host only says it
 			// resizes and leaves turning the flag on to this.
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
-			surface.set_present_with_transaction(host.live_resizing());
+			surface.set_presentation_mode(stencil_ui::gfx::PresentationMode::for_resize(
+				host.live_resizing(),
+			));
 		}
 		if !self.setup_ok(host, scope) {
 			return;
@@ -2314,7 +2357,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.tick = ms(start);
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
-		let mut work = self.frame_state.finish_document(&mut *self.doc, now, tick);
+		let mut work = self.frame_state.finish_document(&mut *self.doc, tick);
 		if work.updated || work.check {
 			self.doc.document_frame_done();
 		}
@@ -2340,11 +2383,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			more
 		};
 		drop(span);
-		// Host extensions and document_frame_done can write after fit. The
-		// order built for this scene and reused by hover must see those writes.
-		if self.doc.ui().needs_flush() {
-			self.doc.ui().flush();
-		}
 		sample.update = ms(start);
 		let clear = clear_color(self.doc.background(), self.transparent);
 		#[cfg(target_os = "linux")]
@@ -2365,25 +2403,28 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let full =
 			visible && !lost && self.surface.is_some() && !drawable_ready(host, self.surface.as_ref());
 		let waiting = (full && DRAWABLE_RETURNS).then(|| self.doc.ui().generation());
-		let drawn = if !visible {
+		let scene = if !visible {
 			self.stale = true;
-			false
+			None
+		} else if lost {
+			None
 		} else if full {
 			self.perf.deferred();
 			#[cfg(target_os = "macos")]
 			host.request_frame();
 			#[cfg(target_os = "ios")]
 			host.request_frame_when_presentable(time.target);
-			false
+			None
 		} else if behind && (self.stale || self.doc.ui().needs_paint()) {
 			self.perf.deferred();
 			host.request_frame();
-			false
+			None
 		} else {
-			!lost && self.draw_updated(host, now, options, clear, &mut sample)
+			self.draw_updated(host, now, options, clear, &mut sample)
 		};
-		// Exports (`Ui::picture`) answer whether or not this frame painted:
-		// offscreen while hidden, and `None` while the GPU is lost.
+		let drawn = scene.is_some_and(|pass| pass.drawn);
+		// Exports (`Document::picture_for`) answer whether or not this frame
+		// painted: offscreen while hidden, and `None` while the GPU is lost.
 		#[cfg(native)]
 		self.doc.ui().render_pictures(&self.gpu, &mut self.renderer);
 		// Hit-test the final frame, not a provisional tree between fit and
@@ -2483,6 +2524,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		} else if let Some(due) = self.a11y_due.filter(|due| *due > self.now) {
 			host.request_frame_after((due - self.now) / 1000.0);
 		}
+		let more = self.after_scene(scene) || more;
 		// Animations and scrolls want the next refresh, and so does the app's
 		// tick unless it is paced ([`Self::paced`]), which holds back timers
 		// come due too. Out of sight, only the tick keeps frames coming.
@@ -2520,9 +2562,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		} else {
 			self.perf.idle(more, Some(time.now));
 		}
-		self.request_next(host, next, ticking, paced);
 		#[cfg(native)]
 		self.pump(host);
+		self.request_next(host, next, ticking, paced);
 		self.deliver_queued(host);
 	}
 
@@ -2589,6 +2631,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// document learns whether it shows before it handles what woke it.
 		self.doc.ui().set_occluded(!on_screen(host));
 		self.doc.refresh();
+		// Worker results land now, frames or not: the frame path drains the
+		// same way first thing in `run_callbacks`.
+		self.doc.ui().drain_work();
 		#[cfg(native)]
 		self.serve_extensions(host);
 		#[cfg(native)]
@@ -2596,9 +2641,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(native)]
 		self.pump(host);
 		self.sync(host);
-		self.deliver_queued(host);
 		let now = ((host.now() - self.start) * 1000.0).max(self.now);
-		host.request_frame_after(self.paced(now).unwrap_or(0.0));
+		let wait = self.paced(now).unwrap_or(0.0);
+		self.deliver_queued(host);
+		host.request_frame_after(wait);
 	}
 }
 

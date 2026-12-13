@@ -23,11 +23,11 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 	}
 
 	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)> {
-		HasUi::ui(&mut self.session.app).listeners(node)
+		self.document().listeners(node)
 	}
 
 	fn remove_listeners(&mut self, node: NodeId, kind: EventKind) {
-		HasUi::ui(&mut self.session.app).off(node, kind);
+		self.document().off(node, kind);
 	}
 
 	fn input(&mut self, event: InputEvent) -> bool {
@@ -37,7 +37,7 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 
 	fn click(&mut self, node: NodeId) -> bool {
 		self.session.pacing.wants = true;
-		Ui::click(&mut self.session.app, node)
+		self.document().click(node)
 	}
 
 	fn state(&mut self) -> Value {

@@ -40,8 +40,8 @@ use stencil_thread::Wake;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{
-	Component, ComputedStyle, Document, Handle, HasUi, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
-	gfx, picture::Picture,
+	ComputedStyle, Document, Handle, NodeId, PaintCx, Painted, RetainedComponent, Tag, VarColor,
+	gfx, picture::Picture, ui,
 };
 
 /// How the diagram sits in the `<svg>` box (the SVG's `preserveAspectRatio`).
@@ -61,7 +61,7 @@ pub enum DiagramFit {
 
 /// A mermaid diagram: `<div class="mmd"><svg></svg></div>`; with a
 /// [`DiagramView::label`] the host is `role="img"` with that `aria-label`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DiagramView {
 	/// Mermaid source.
 	source: String,
@@ -99,11 +99,20 @@ impl DiagramView {
 	/// adds class `mmd` and fills it with the diagram's `<svg>` (or a
 	/// `pre.mmd-fallback` with the source when mermaid rejects it, host
 	/// `.failed`).
-	pub fn attach<A: 'static>(self, ui: &mut Ui<A>, host: NodeId) -> DiagramHandle {
-		label_host(ui, host, self.label);
+	pub fn attach(self, doc: &mut Document, host: NodeId) -> DiagramHandle {
+		label_host(doc, host, self.label);
 		let mut handle = DiagramHandle { root: host, svg: host, fit: self.fit };
-		handle.set_source(ui, &self.source);
+		handle.set_source(doc, &self.source);
+		doc.attach_component::<Self>(host, handle);
 		handle
+	}
+
+	/// Mounts the diagram under `parent` and returns its handle.
+	pub fn mount(self, doc: &mut Document, parent: NodeId) -> DiagramHandle {
+		let root = doc.mount_component::<Self>(parent, self);
+		*doc
+			.component_state::<Self>(root)
+			.expect("a just-mounted diagram has state")
 	}
 }
 
@@ -127,7 +136,7 @@ impl Handle for DiagramHandle {
 
 impl DiagramHandle {
 	/// Replaces the diagram (re-renders the host's content).
-	pub fn set_source<A: 'static>(&mut self, ui: &mut Ui<A>, source: &str) {
+	pub fn set_source(&mut self, ui: &mut Document, source: &str) {
 		crate::adopt_fonts(&ui.fonts);
 		let theme = theme_at(ui, self.root);
 		let source: Arc<str> = Arc::from(source);
@@ -141,27 +150,38 @@ impl DiagramHandle {
 	/// `svg.querySelector('g.node…').getBoundingClientRect()`. Review mode's
 	/// `placeAnn` pins its note to the `limiter` node with it. `None` without
 	/// a render or a matching node.
-	pub fn node_rect<A: 'static>(
+	pub fn node_rect(
 		&self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		source: &str,
 		matches: impl Fn(&str) -> bool,
 	) -> Option<gfx::Rect> {
-		let diagram = diagram(source, &theme_at(ui, self.root))?;
+		let diagram = diagram(source, &theme_at(doc, self.root))?;
 		let node = diagram.node_box(matches)?;
-		let (dest, _) = place(self.fit, ui.rect(self.svg), diagram.width, diagram.height)?;
+		let (dest, _) = place(self.fit, doc.rect(self.svg).raw(), diagram.width, diagram.height)?;
 		let s = dest.w / diagram.width;
 		Some(gfx::Rect::from_origin_size(dest.origin() + node.origin() * s, node.size() * s))
 	}
 }
 
-impl<A: 'static> Component<A> for DiagramView {
-	type Handle = DiagramHandle;
+impl RetainedComponent for DiagramView {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Self;
+	type State = DiagramHandle;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> DiagramHandle {
-		let root = ui.create(Tag::Div);
-		ui.append(parent, root);
-		self.attach(ui, root)
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, DiagramHandle) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		label_host(doc, root, props.label);
+		let mut handle = DiagramHandle { root, svg: root, fit: props.fit };
+		handle.set_source(doc, &props.source);
+		(root, handle)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut DiagramHandle, props: Self) {
+		label_host(doc, root, props.label);
+		state.fit = props.fit;
+		state.set_source(doc, &props.source);
 	}
 }
 
@@ -172,15 +192,18 @@ impl<A: 'static> Component<A> for DiagramView {
 /// long left-to-right chain on a narrow card or a phone reads top-down. Its
 /// host is `.turns` (a sheet may give other diagrams more room instead); its
 /// Open, Copy and Source keep the authored source.
-pub fn attach_fence<A: HasUi>(ui: &mut Ui<A>, host: NodeId, source: Arc<str>, label: String) {
-	crate::adopt_fonts(&ui.fonts);
-	label_host(ui, host, Some(label));
+pub fn attach_fence(doc: &mut Document, host: NodeId, source: Arc<str>, label: String) {
+	crate::adopt_fonts(&doc.fonts);
+	label_host(doc, host, Some(label));
 	let other = turned(&source);
-	ui.toggle_class(host, "turns", other.is_some());
-	match other {
-		Some(other) => observe_turn(ui, host, Arc::clone(&source), Arc::from(other)),
-		None => ui.unobserve_size(host),
-	}
+	doc.toggle_class(host, "turns", other.is_some());
+	let turn = match other {
+		Some(other) => Some(observe_turn(doc, host, Arc::clone(&source), Arc::from(other))),
+		None => {
+			doc.observe_size(host, |_, _, _| {});
+			None
+		},
+	};
 	let hash = source_hash(&source);
 	// The wasm queue runs its jobs while collecting results. Let the
 	// callback collect them there, never the Markdown build itself.
@@ -190,24 +213,24 @@ pub fn attach_fence<A: HasUi>(ui: &mut Ui<A>, host: NodeId, source: Arc<str>, la
 		cached_size(hash)
 	};
 	if let Some(layout) = layout {
-		show(ui, host, source, DiagramFit::Natural, layout.as_deref(), true);
+		show(doc, host, source, DiagramFit::Natural, layout.as_deref(), true);
 		return;
 	}
-	request_layout((hash, theme_at(ui, host)), &source, ui.work_wake());
+	request_layout((hash, theme_at(doc, host)), &source, doc.work_wake());
 	let shown = Shown::new(hash);
-	let wait = ui.create(Tag::Div);
-	ui.add_class(wait, "mmd-wait");
-	ui.append(host, wait);
-	ui.after_work(move |app| {
+	let wait = patch_host(doc, host, HostChild::Wait);
+	doc.after_work_for(host, move |doc| {
 		let _shown = &shown;
-		let ui = app.ui();
-		if !ui.contains(wait) || ui.parent(wait) != Some(host) {
+		if !doc.contains(wait) || doc.parent(wait) != Some(host) {
 			return true;
 		}
 		let Some(layout) = ready_size(hash) else {
 			return false;
 		};
-		show(ui, host, Arc::clone(&source), DiagramFit::Natural, layout.as_deref(), true);
+		show(doc, host, Arc::clone(&source), DiagramFit::Natural, layout.as_deref(), true);
+		if let Some(turn) = &turn {
+			fit_turn(doc, host, turn);
+		}
 		true
 	});
 }
@@ -283,26 +306,33 @@ struct Turn {
 
 /// Shows `authored` or `turned` in fence `host`, whichever its width
 /// favours ([`fit_turn`]), again whenever the host's size changes.
-fn observe_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, authored: Arc<str>, turned: Arc<str>) {
+fn observe_turn(
+	doc: &mut Document,
+	host: NodeId,
+	authored: Arc<str>,
+	turned: Arc<str>,
+) -> Rc<Turn> {
 	let turn = Rc::new(Turn {
 		_pins: [Shown::new(source_hash(&authored)), Shown::new(source_hash(&turned))],
 		authored,
 		turned,
 		shown: Cell::new(false),
 	});
-	ui.observe_size(host, move |app: &mut A, host, _| fit_turn(app.ui(), host, &turn));
+	let observed = Rc::clone(&turn);
+	doc.observe_size(host, move |doc, host, _| fit_turn(doc, host, &observed));
+	turn
 }
 
 /// Shows `turn`'s turned layout in `host` when it fits the host's content
 /// width at [`TURN_GAIN`] times the authored layout's scale, else the
 /// authored one. A turned layout not laid out yet is requested, and the host
 /// told again once it lands.
-fn fit_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, turn: &Turn) {
-	let width = ui.content_size(host).w;
-	let waiting = ui
+fn fit_turn(doc: &mut Document, host: NodeId, turn: &Rc<Turn>) {
+	let width = doc.content_size(host).w;
+	let waiting = doc
 		.children(host)
 		.first()
-		.is_some_and(|&child| ui.has_class(child, "mmd-wait"));
+		.is_some_and(|&child| doc.has_class(child, "mmd-wait"));
 	if width <= 0.0 || waiting {
 		return;
 	}
@@ -314,13 +344,15 @@ fn fit_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, turn: &Turn) {
 		Some(Some(turned)) => turned,
 		Some(None) => return,
 		None => {
-			request_layout((turned_hash, theme_at(ui, host)), &turn.turned, ui.work_wake());
-			ui.after_work(move |app: &mut A| {
-				let ui = app.ui();
-				if ui.contains(host) && ready_size(turned_hash).is_none() {
+			request_layout((turned_hash, theme_at(doc, host)), &turn.turned, doc.work_wake());
+			let turn = Rc::clone(turn);
+			doc.after_work_for(host, move |doc| {
+				if doc.contains(host) && ready_size(turned_hash).is_none() {
 					return false;
 				}
-				ui.renotify_size(host);
+				if doc.contains(host) {
+					fit_turn(doc, host, &turn);
+				}
 				true
 			});
 			return;
@@ -337,16 +369,43 @@ fn fit_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, turn: &Turn) {
 	} else {
 		(&turn.authored, authored)
 	};
-	show(ui, host, Arc::clone(source), DiagramFit::Natural, Some(&layout), true);
+	show(doc, host, Arc::clone(source), DiagramFit::Natural, Some(&layout), true);
 }
 
 /// Marks the host and gives labelled diagrams image semantics.
 fn label_host(doc: &mut Document, host: NodeId, label: Option<String>) {
 	doc.add_class(host, "mmd");
-	if let Some(label) = label {
-		doc.set_attr(host, "role", "img");
-		doc.set_attr(host, "aria-label", label);
+	match label {
+		Some(label) => {
+			doc.set_attr(host, "role", "img");
+			doc.set_attr(host, "aria-label", label);
+		},
+		None => {
+			doc.remove_attr(host, "role");
+			doc.remove_attr(host, "aria-label");
+		},
 	}
+}
+
+/// Each arm owns a distinct retained slot in the same host template.
+enum HostChild<'a> {
+	Wait,
+	Svg,
+	Fallback(&'a str),
+}
+
+fn patch_host(doc: &mut Document, host: NodeId, child: HostChild<'_>) -> NodeId {
+	let mut shown = NodeId::default();
+	ui!(patch doc, host =>
+		<div class:failed={matches!(child, HostChild::Fallback(_))}>
+			match child {
+				HostChild::Wait => <div ref={&mut shown} class="mmd-wait"/>,
+				HostChild::Svg => <svg ref={&mut shown}/>,
+				HostChild::Fallback(source) => <pre ref={&mut shown} class="mmd-fallback">{source}</pre>,
+			}
+		</div>
+	);
+	shown
 }
 
 /// Shows a known layout (of any theme: only its size is read) or the source
@@ -359,23 +418,16 @@ fn show(
 	layout: Option<&Diagram>,
 	asynchronous: bool,
 ) -> NodeId {
-	doc.clear_children(host);
-	doc.toggle_class(host, "failed", layout.is_none());
-	let node = if let Some(layout) = layout {
-		let svg = doc.create(Tag::Svg);
-		if fit == DiagramFit::Natural {
-			doc.set_intrinsic(svg, Some(gfx::Size::new(layout.width, layout.height)));
-		}
-		doc.set_painted(svg, DiagramPaint::new(source, fit, asynchronous));
-		svg
-	} else {
-		let pre = doc.create(Tag::Pre);
-		doc.add_class(pre, "mmd-fallback");
-		doc.append_text(pre, &source);
-		pre
+	let Some(layout) = layout else {
+		return patch_host(doc, host, HostChild::Fallback(&source));
 	};
-	doc.append(host, node);
-	node
+	let svg = patch_host(doc, host, HostChild::Svg);
+	doc.set_intrinsic(
+		svg,
+		(fit == DiagramFit::Natural).then(|| gfx::Size::new(layout.width, layout.height)),
+	);
+	doc.set_painted(svg, DiagramPaint::new(source, fit, asynchronous));
+	svg
 }
 
 /// Cached entries above which a sweep looks for idle ones.
@@ -451,7 +503,8 @@ thread_local! {
 /// does not render.
 ///
 /// `scale` device px per CSS px (capped at 16 Mpx) over the theme's paper;
-/// laid out and parsed on this thread, drawn by [`Ui::picture`].
+/// laid out and parsed on this thread, drawn by
+/// [`stencil_ui::Document::picture_for`].
 pub fn diagram_picture(source: &str, appearance: Appearance, scale: f32) -> Option<Picture> {
 	let theme = kit_theme(appearance);
 	let diagram = diagram(source, &theme)?;
@@ -1023,7 +1076,7 @@ impl DiagramPaint {
 /// Records `shot` placed per `fit` in the content box, once per source and
 /// theme while the box keeps its size.
 fn record(cx: &mut PaintCx<'_>, shot: &Shot, fit: DiagramFit) {
-	let rect = cx.content;
+	let rect = cx.content.raw();
 	let (w, h) = shot.size;
 	if place(fit, rect, w, h).is_none() {
 		return;
@@ -1031,10 +1084,10 @@ fn record(cx: &mut PaintCx<'_>, shot: &Shot, fit: DiagramFit) {
 	let mut hasher = stencil_hash::hasher();
 	shot.key.hash(&mut hasher);
 	let drawing = Arc::clone(&shot.drawing);
-	cx.retained(hasher.finish(), 0, rect, move |cx| {
+	cx.retained(hasher.finish(), 0, stencil_ui::PxRect::new(rect), move |cx| {
 		#[cfg(test)]
 		RECORDS.set(RECORDS.get() + 1);
-		let rect = cx.content;
+		let rect = cx.content.raw();
 		let Some((dest, slice)) = place(fit, rect, w, h) else {
 			return;
 		};
@@ -1054,45 +1107,67 @@ mod tests {
 
 	use super::*;
 
+	/// `DiagramView::mount` and `patch_component` work directly on `&mut
+	/// Document`.
+	#[test]
+	fn retained_diagram_mounts_and_patches_on_document() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let handle = DiagramView::default()
+			.source("flowchart LR\n  A --> B")
+			.label("Flow")
+			.mount(&mut doc, body);
+		assert!(doc.has_class(handle.root, "mmd"));
+		assert!(!doc.has_class(handle.root, "failed"));
+		assert_eq!(
+			doc.attr(handle.root, "aria-label")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some("Flow")
+		);
+		let svg = doc.children(handle.root)[0];
+		doc.patch_component::<DiagramView>(
+			handle.root,
+			DiagramView::default().source("not a diagram"),
+		);
+		assert!(doc.has_class(handle.root, "failed"));
+		assert!(!doc.contains(svg));
+		assert!(doc.has_class(doc.children(handle.root)[0], "mmd-fallback"));
+	}
+
 	/// Cold fences wake the UI, and success and rejection both survive a
 	/// remount.
 	#[test]
 	fn fence_settles_and_remounts_from_cache() {
-		struct App(Ui<Self>);
-
-		impl HasUi for App {
-			fn ui(&mut self) -> &mut Ui<Self> {
-				&mut self.0
-			}
-		}
-
-		let mut app = App(Ui::new());
+		let mut doc = Document::new();
 		let (tx, rx) = flume::bounded(1);
-		app.0.set_work_wake(Wake::Channel(tx));
+		doc.set_work_wake(Wake::Channel(tx));
 		let cases = [
 			(Arc::<str>::from("flowchart LR\n  Start --> Finish"), false),
 			(Arc::<str>::from("not a mermaid diagram"), true),
 		];
 		let hosts = cases.each_ref().map(|(source, _)| {
-			let host = app.0.create(Tag::Div);
-			let body = app.0.body();
-			app.0.append(body, host);
-			attach_fence(&mut app.0, host, Arc::clone(source), String::from("Mermaid"));
-			assert!(app.0.has_class(app.0.children(host)[0], "mmd-wait"));
+			let host = doc.create(Tag::Div);
+			let body = doc.body();
+			doc.append(body, host);
+			attach_fence(&mut doc, host, Arc::clone(source), String::from("Mermaid"));
+			assert!(doc.has_class(doc.children(host)[0], "mmd-wait"));
 			host
 		});
 		rx.recv_timeout(std::time::Duration::from_secs(10))
 			.expect("the renderer wakes the UI");
 		assert!(settle_layouts());
-		stencil_ui::run_callbacks(&mut app);
+		doc.run_callbacks();
 		for ((source, fails), host) in cases.into_iter().zip(hosts) {
-			assert_eq!(app.0.has_class(host, "failed"), fails);
-			let child = app.0.children(host)[0];
-			assert!(!app.0.has_class(child, "mmd-wait"));
-			assert_eq!(app.0.has_class(child, "mmd-fallback"), fails);
-			app.0.clear_children(host);
-			attach_fence(&mut app.0, host, source, String::from("Mermaid"));
-			assert!(!app.0.has_class(app.0.children(host)[0], "mmd-wait"));
+			assert_eq!(doc.has_class(host, "failed"), fails);
+			let child = doc.children(host)[0];
+			assert!(!doc.has_class(child, "mmd-wait"));
+			assert_eq!(doc.has_class(child, "mmd-fallback"), fails);
+			let remount = doc.create(Tag::Div);
+			let body = doc.body();
+			doc.append(body, remount);
+			attach_fence(&mut doc, remount, source, String::from("Mermaid"));
+			assert!(!doc.has_class(doc.children(remount)[0], "mmd-wait"));
 		}
 		assert!(!settle_layouts(), "both remounts were cache hits");
 	}
@@ -1121,38 +1196,29 @@ mod tests {
 	/// there, and left to right again once the fence is wide enough.
 	#[test]
 	fn a_flowchart_turns_to_fit_its_fence() {
-		struct App(Ui<Self>);
-
-		impl HasUi for App {
-			fn ui(&mut self) -> &mut Ui<Self> {
-				&mut self.0
-			}
-		}
-
-		let mut app = App(Ui::new());
-		app.0.set_work_wake(Wake::Noop);
-		let host = app.0.create(Tag::Div);
-		let body = app.0.body();
-		app.0.append(body, host);
+		let mut doc = Document::new();
+		doc.set_work_wake(Wake::Noop);
+		let host = doc.create(Tag::Div);
+		let body = doc.body();
+		doc.append(body, host);
 		let chain =
 			"flowchart LR\n  fetch --> parse --> validate --> transform --> store --> publish";
-		attach_fence(&mut app.0, host, Arc::from(chain), String::from("Mermaid"));
-		let top_down = |app: &mut App, width: f32| {
-			app.0
-				.set_style(host, format!("width:{width}px;padding:0 20px"));
+		attach_fence(&mut doc, host, Arc::from(chain), String::from("Mermaid"));
+		let top_down = |doc: &mut Document, width: f32| {
+			doc.set_style(host, format!("width:{width}px;padding:0 20px"));
 			for _ in 0..3 {
 				settle_layouts();
-				stencil_ui::run_callbacks(app);
-				app.0.begin_layout_batch();
-				stencil_ui::finish_layout(app, |_| {});
+				doc.run_callbacks();
+				doc.begin_layout_batch();
+				doc.finish_layout(|_| {});
 			}
-			let svg = app.0.children(host)[0];
-			let size = app.0.node(svg).intrinsic.expect("the diagram is drawn");
+			let svg = doc.children(host)[0];
+			let size = doc.node(svg).intrinsic.expect("the diagram is drawn");
 			size.h > size.w
 		};
-		assert!(top_down(&mut app, 240.0), "a narrow fence turns the chain");
-		assert!(!top_down(&mut app, 2000.0), "a wide one shows it as authored");
-		assert!(top_down(&mut app, 240.0), "and narrow again turns it back");
+		assert!(top_down(&mut doc, 240.0), "a narrow fence turns the chain");
+		assert!(!top_down(&mut doc, 2000.0), "a wide one shows it as authored");
+		assert!(top_down(&mut doc, 240.0), "and narrow again turns it back");
 	}
 
 	/// A diagram's recording is reused while it scrolls and repaints, and

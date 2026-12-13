@@ -164,6 +164,8 @@ event_kinds! {
 	/// the element stopped rendering or left the document (a reveal starts
 	/// it afresh). `Event::animation` is its name. Bubbles.
 	AnimationCancel = "animationcancel",
+	/// A top-layer owner may prevent this request and choose how to close.
+	Dismiss = "dismiss",
 }
 
 #[cfg(test)]

@@ -15,6 +15,19 @@ serde.workspace = true
 serde_json.workspace = true
 stencil-lens.workspace = true
 stencil-term.workspace = true
+stencil-ui.workspace = true
+# Verify UI bundle identities on every receiving platform.
+sha2.workspace = true
+stencil-encoding.workspace = true
+stencil-kit.workspace = true
+stencil-icons.workspace = true
+stencil-math.workspace = true
+stencil-path.workspace = true
+stencil-diagram-view.workspace = true
+stencil-markdown-view.workspace = true
+stencil-tex.workspace = true
+stencil-xml.workspace = true
+postcard.workspace = true
 tern-sdk.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -29,11 +42,6 @@ stencil-cfg.workspace = true
 jiff.workspace = true
 mlua.workspace = true
 parking_lot.workspace = true
-# `tern.base64`, and plugin blocks' TSP blobs (base64 bodies named by their
-# SHA-256).
-stencil-encoding.workspace = true
-# `tern.sha256`, and the names of plugin blocks' TSP blobs.
-sha2.workspace = true
 stencil-surface.workspace = true
 stencil-os.workspace = true
 stencil-sys.workspace = true

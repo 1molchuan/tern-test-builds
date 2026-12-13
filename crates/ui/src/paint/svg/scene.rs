@@ -85,7 +85,7 @@ fn coverage_scene(
 	luminance: bool,
 	draw: impl FnOnce(&mut Emitter<'_>),
 ) -> Arc<gfx::Scene> {
-	let mut scene = gfx::Scene::new();
+	let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	if bounds.is_empty() {
 		return Arc::new(scene);
 	}

@@ -58,7 +58,11 @@ use std::collections::HashMap;
 use stencil_i18n::tr;
 use stencil_system::{AppPhase, Notification, NotificationAction, NotificationChannel};
 
-use super::{Tern, inbox::Row};
+use super::{
+	Tern,
+	inbox::Row,
+	reactive::{self, Change, Phase, Reaction},
+};
 use crate::{
 	attention::{self, Answer, Prompt},
 	inbox::{Entry, notice_body},
@@ -123,6 +127,20 @@ pub struct Notices {
 /// Starts after the entries the inbox holds as the window opens.
 pub const fn mount(app: &mut Tern) {
 	app.notices.next = app.session.inbox.next();
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Notices>(&mut app.ui, app.stage.root(), ());
+}
+
+impl Reaction for Notices {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Overlays;
+
+	fn react(app: &mut Tern, _: stencil_ui::NodeId, _: &(), _: Change) {
+		sync(app);
+	}
 }
 
 /// Posts a notification for each inbox entry recorded since the last sync

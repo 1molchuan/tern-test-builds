@@ -15,17 +15,19 @@ use std::{
 	num::{NonZeroU16, NonZeroU32},
 };
 
-use stencil_kit::{InlineEdit, Kbds, Menu, MenuHandle, MenuItem, Slider, place_at};
+use stencil_kit::{
+	InlineEdit, InlineEditAction, Kbds, Menu, MenuChild, MenuHandle, MenuItem, Slider, SliderAction,
+	place_at,
+};
 use stencil_math::Vec2;
 use stencil_surface::Misspelling;
-use stencil_termview::{GridMenu, TermHost};
+use stencil_termview::GridMenu;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Fragment, Modifiers, NodeId, Tag, Ui,
-	css::Property,
-	gfx::Rect,
+	Document, Modifiers, NodeId,
 	input::EditMenu,
-	placement::{Overflow, Side, place_fixed},
+	placement::{Overflow, Side},
+	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
 	ui,
 };
 #[cfg(cloud)]
@@ -56,10 +58,8 @@ pub struct Menus {
 	open:    Option<MenuHandle>,
 	/// The control the open menu was opened from ([`toggle_at`]).
 	invoker: Option<NodeId>,
-	/// The rename popover and its input.
-	rename:  Option<(NodeId, NodeId)>,
-	/// What the rename field names.
-	target:  Renaming,
+	/// The rename layer, which owns its target and input.
+	rename:  Option<NodeId>,
 	/// Where focus was when the popover opened (outside any popover): the
 	/// rename field returns focus there ([`super::stage::return_focus`]).
 	opener:  Option<NodeId>,
@@ -72,17 +72,13 @@ pub struct Menus {
 #[derive(Clone, Copy, Debug)]
 struct Draft {
 	/// The menu.
-	menu:  MenuHandle,
+	menu: MenuHandle,
 	/// The tab.
-	tab:   u64,
+	tab:  u64,
 	/// Its limits when the menu opened.
-	was:   Limits,
+	was:  Limits,
 	/// The sliders' values.
-	now:   Limits,
-	/// The tab menu's Send to cloud tiles, smallest first, whose
-	/// recommended one follows `now` ([`recommend`]).
-	#[cfg(cloud)]
-	tiles: Option<[NodeId; 3]>,
+	now:  Limits,
 }
 
 /// Copies SVG figure `source` as an image (Copy Image on a figure): drawn
@@ -103,23 +99,32 @@ fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_diagram_view::fig
 	};
 	let [width, height] = picture.size;
 	let data = stencil_ui::ClipboardData::default();
-	stencil_ui::picture::copy(app, picture, 1.0, data, move |app: &mut Tern, data| {
-		let Some(data) = data else {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				stencil_kit::ToastLevel::Error,
-				&stencil_i18n::tr!("blocks.notebook.couldn_t_copy_the_image"),
-				&stencil_i18n::tr!("blocks.notebook.w_h_px", w = width, h = height),
-			);
-			return;
-		};
-		stencil_editor::EditorHost::copy_image(app, 0, data);
-		stencil_kit::toast(
-			&mut app.ui,
-			&stencil_i18n::tr!("core.menus.copied_image"),
-			&format!("{width} × {height}"),
-		);
-	});
+	stencil_ui::picture::copy(
+		&mut app.ui,
+		app.stage.root(),
+		picture,
+		1.0,
+		data,
+		move |doc, data| {
+			super::defer(doc, move |app| {
+				let Some(data) = data else {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						stencil_kit::ToastLevel::Error,
+						&stencil_i18n::tr!("blocks.notebook.couldn_t_copy_the_image"),
+						&stencil_i18n::tr!("blocks.notebook.w_h_px", w = width, h = height),
+					);
+					return;
+				};
+				app.system.set_clipboard(data);
+				stencil_kit::toast(
+					&mut app.ui,
+					&stencil_i18n::tr!("core.menus.copied_image"),
+					&format!("{width} × {height}"),
+				);
+			});
+		},
+	);
 }
 
 /// The focused node when it is outside every popover, for
@@ -133,11 +138,7 @@ fn opener(app: &Tern) -> Option<NodeId> {
 }
 
 /// What the rename field names.
-#[derive(Clone, Debug, Default)]
 enum Renaming {
-	/// No rename field is open.
-	#[default]
-	None,
 	/// The tab with this stable id.
 	Tab(u64),
 	/// Session (space) `id`.
@@ -156,17 +157,14 @@ enum Renaming {
 impl Menus {
 	/// The open popover's root (menu or rename field).
 	pub fn root(&self) -> Option<NodeId> {
-		self
-			.open
-			.map(|m| m.root)
-			.or_else(|| self.rename.map(|(root, _)| root))
+		self.open.map(|m| m.root).or(self.rename)
 	}
 }
 
 /// Opens `items` as a context menu with the top-left corner at viewport
 /// (`x`, `y`), kept on screen ([`place_at`]); replaces any open popover (a
 /// shortcut's, or the menu whose item opens this one).
-pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> MenuHandle {
+pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem>) -> MenuHandle {
 	open(app, x, y, None, items)
 }
 
@@ -180,13 +178,7 @@ pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> Me
 /// The keys stay where
 /// they are ([`Menu::keep_focus`]): a composer being typed in keeps its
 /// keyboard, and stays open under the menu.
-pub fn rise(
-	app: &mut Tern,
-	from: NodeId,
-	x: f32,
-	y: f32,
-	items: Vec<MenuItem<Tern>>,
-) -> MenuHandle {
+pub fn rise(app: &mut Tern, from: NodeId, x: f32, y: f32, items: Vec<MenuItem>) -> MenuHandle {
 	super::softkeys::held(app);
 	let menu = show(app, x, y, None, Menu::default().items(items).keep_focus());
 	super::phone_rise::seat(app, menu.root, from, x);
@@ -203,7 +195,7 @@ pub fn toggle_at(
 	invoker: NodeId,
 	x: f32,
 	y: f32,
-	items: Vec<MenuItem<Tern>>,
+	items: Vec<MenuItem>,
 ) -> Option<MenuHandle> {
 	if untoggle(app, invoker) {
 		return None;
@@ -224,13 +216,24 @@ pub fn untoggle(app: &mut Tern, invoker: NodeId) -> bool {
 }
 
 /// [`toggle_at`] under toggle control `anchor`, left-aligned with it.
-pub fn toggle_below(
-	app: &mut Tern,
-	anchor: NodeId,
-	items: Vec<MenuItem<Tern>>,
-) -> Option<MenuHandle> {
-	let r = app.ui.rect(anchor);
-	toggle_at(app, anchor, r.x, r.y + r.h + 4.0, items)
+pub fn toggle_below(app: &mut Tern, anchor: NodeId, items: Vec<MenuItem>) -> Option<MenuHandle> {
+	let r = app.ui.rect_now(anchor).raw();
+	let handle = toggle_at(app, anchor, r.x, r.bottom() + 4.0, items)?;
+	if super::shell::layout(app) != Some(crate::settings::Layout::Dock)
+		|| app.ui.closest(anchor, "#tabbar").is_none()
+	{
+		app.ui.set_layer_anchor_sizing(
+			handle.root,
+			Some(AnchorPlacement {
+				anchor: Anchor::Node(anchor),
+				prefer: Side::Below,
+				gap:    4.0,
+				margin: 6.0,
+			}),
+			AnchorSizing::Fixed(Overflow::Flip),
+		);
+	}
+	Some(handle)
 }
 
 /// Opens `menu` over toggle control `anchor` as [`toggle_at`] does,
@@ -241,7 +244,7 @@ pub fn toggle_below(
 /// has no room above. The keys stay where they are
 /// ([`Menu::keep_focus`]): in the field the control stands by, so its
 /// keyboard, and the control on top of it, stay put under the menu.
-pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu<Tern>) -> Option<MenuHandle> {
+pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu) -> Option<MenuHandle> {
 	/// Between the control and its menu, and the menu and the window's
 	/// edges (px).
 	const GAP: f32 = 6.0;
@@ -249,22 +252,21 @@ pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu<Tern>) -> Option<
 	if untoggle(app, anchor) {
 		return None;
 	}
-	let r = app.ui.rect(anchor);
+	let r = app.ui.rect_now(anchor).raw();
 	let menu = show(app, r.x, r.y, Some(anchor), menu.keep_focus());
-	// Laid out, measured by its box: its rect is still scaled down by the
-	// opening animation.
-	app.ui.rect(menu.root);
-	let size = app.ui.box_size(menu.root);
-	let view = app.ui.viewport;
-	let bounds = Rect::from_origin_size(Vec2::ZERO, view);
-	let at = place_fixed(r, size, bounds, GAP, GAP, Side::Above, Overflow::Flip);
-	let zoom = app.ui.current_zoom(menu.root);
-	app.ui
-		.style(menu.root)
-		.set(Property::Left, at.x / zoom)
-		.set(Property::Top, at.y / zoom);
-	app.ui
-		.toggle_class(menu.root, "up", matches!(at.side, Side::Above));
+	app.ui.observe_layer_anchor(menu.root, |doc, node, at| {
+		doc.toggle_class(node, "up", at.side == Side::Above)
+	});
+	app.ui.set_layer_anchor_sizing(
+		menu.root,
+		Some(AnchorPlacement {
+			anchor: Anchor::Node(anchor),
+			prefer: Side::Above,
+			gap:    GAP,
+			margin: GAP,
+		}),
+		AnchorSizing::Fixed(Overflow::Flip),
+	);
 	Some(menu)
 }
 
@@ -275,19 +277,13 @@ fn open(
 	x: f32,
 	y: f32,
 	invoker: Option<NodeId>,
-	items: Vec<MenuItem<Tern>>,
+	items: Vec<MenuItem>,
 ) -> MenuHandle {
 	show(app, x, y, invoker, Menu::default().items(items))
 }
 
 /// [`open`] for a menu already made.
-fn show(
-	app: &mut Tern,
-	x: f32,
-	y: f32,
-	invoker: Option<NodeId>,
-	mut menu: Menu<Tern>,
-) -> MenuHandle {
+fn show(app: &mut Tern, x: f32, y: f32, invoker: Option<NodeId>, mut menu: Menu) -> MenuHandle {
 	close(app);
 	app.menus.opener = opener(app);
 	if let Some(invoker) = invoker {
@@ -296,17 +292,19 @@ fn show(
 	let handle = menu
 		// An item may have opened the next menu (a submenu) before this
 		// one closed: that one stays tracked.
-		.on_close(|app: &mut Tern| {
-			app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui));
-			if app.menus.open.is_none() {
-				app.menus.invoker = None;
-			}
-			settle(app);
+		.on_close(|doc: &mut Document| {
+			super::defer(doc, |app| {
+				app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui));
+				if app.menus.open.is_none() {
+					app.menus.invoker = None;
+				}
+				settle(app);
+			});
 		})
 		.open_at(&mut app.ui, x, y);
 	app.menus.open = Some(handle);
 	app.menus.invoker = invoker;
-	dismissible(app, handle.root, invoker);
+	app.ui.set_layer_light_dismiss(handle.root, invoker);
 	super::dock::seat(app, handle.root, invoker, x, y);
 	handle
 }
@@ -318,19 +316,6 @@ fn at_pointer(app: &mut Tern, menu: MenuHandle, invoker: Option<NodeId>) {
 	if invoker.is_none() {
 		app.ui.add_class(menu.root, "ctx");
 	}
-}
-
-/// Light-dismisses popover `root` (a menu, in place of the kit's own
-/// registration, or the rename field) toggled by `invoker`: input outside
-/// them closes it, and the keys go back to the focused pane's grid
-/// ([`super::stage::focus_grid`]) unless that input's target takes them.
-fn dismissible(app: &mut Tern, root: NodeId, invoker: Option<NodeId>) {
-	app.ui.light_dismiss(root, invoker, move |app: &mut Tern| {
-		if app.menus.root() == Some(root) {
-			close(app);
-			super::stage::focus_grid(app);
-		}
-	});
 }
 
 /// Ends a widget's style preview, and applies the limit sliders' draft once
@@ -357,10 +342,10 @@ pub fn close(app: &mut Tern) -> bool {
 		closed = menu.is_open(&app.ui);
 		menu.close(&mut app.ui);
 	}
-	if let Some((root, _)) = app.menus.rename.take() {
-		app.menus.target = Renaming::None;
+	if let Some(root) = app.menus.rename.take() {
 		if app.ui.contains(root) {
-			app.ui.end_light_dismiss(root);
+			app.ui.take_state::<Renaming>(root);
+			app.ui.retire_top_layer(root);
 			stencil_kit::motion::leave(&mut app.ui, root, move |ui| {
 				if ui.contains(root) {
 					ui.remove(root);
@@ -402,24 +387,24 @@ pub const fn editing(app: &Tern) -> bool {
 }
 
 /// A menu item running `command`, with its icon and shortcut.
-pub(super) fn item(command: Command) -> MenuItem<Tern> {
+pub(super) fn item(command: Command) -> MenuItem {
 	MenuItem::new(command.label())
 		.lead(command.icon())
 		.sub(keycaps(command))
-		.on_click(move |app: &mut Tern| command.run(app))
+		.on_click(move |doc: &mut Document| super::defer(doc, move |app| command.run(app)))
 }
 
 /// `command`'s chord for a menu row's trailing slot: the palette's keycaps
 /// at menu scale (`.mi > .sub .kbd`, the kit's base.css); nothing when no
 /// key runs it.
-pub(super) fn keycaps(command: Command) -> Fragment<Tern> {
+pub(super) fn keycaps(command: Command) -> MenuChild {
 	chord_fragment(command.keys())
 }
 
 /// Keycaps `caps` (a chord's, `["⌘", "C"]`; [`super::keymap::caps`]) for a
 /// menu row's trailing slot, drawn as [`keycaps`] draws a command's; nothing
 /// when empty.
-pub(super) fn chord<S: AsRef<str>>(caps: &[S]) -> Fragment<Tern> {
+pub(super) fn chord<S: AsRef<str>>(caps: &[S]) -> MenuChild {
 	chord_fragment(
 		caps
 			.iter()
@@ -429,10 +414,10 @@ pub(super) fn chord<S: AsRef<str>>(caps: &[S]) -> Fragment<Tern> {
 }
 
 /// Paints already-owned or static keycaps in a menu row.
-fn chord_fragment(caps: Vec<Cow<'static, str>>) -> Fragment<Tern> {
-	Fragment::new(move |ui: &mut Ui<Tern>, slot: NodeId| {
+fn chord_fragment(caps: Vec<Cow<'static, str>>) -> MenuChild {
+	MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 		if !caps.is_empty() {
-			let _ = Component::mount(Kbds::default().keys(&caps).plain(), ui, slot);
+			doc.mount_component::<Kbds>(slot, Kbds::default().keys(&caps).plain(true));
 		}
 	})
 }
@@ -441,20 +426,20 @@ fn chord_fragment(caps: Vec<Cow<'static, str>>) -> Fragment<Tern> {
 /// [`super::keymap::label`]'s `⌃⇧T`, `Ctrl+Shift+T`, `⌃B %`) as keycaps
 /// ([`chord`]), split as the kit splits a menu row's written shortcut
 /// ([`stencil_kit::written_caps`]).
-pub(super) fn glyphs(written: &str) -> Fragment<Tern> {
+pub(super) fn glyphs(written: &str) -> MenuChild {
 	chord(&stencil_kit::written_caps(written))
 }
 
 /// A view's own fixed chord `spelled` as keybinds spell it (`cmd+shift+.`)
 /// as the keycaps ([`chord`]) of the keyboard in effect; the spelling itself
 /// where it does not parse ([`super::keymap::chord_label`]).
-pub(super) fn spelled(spelled: &str) -> Fragment<Tern> {
+pub(super) fn spelled(spelled: &str) -> MenuChild {
 	if let Ok(shortcut) = spelled.parse::<stencil_ui::Shortcut>() {
 		chord_fragment(super::keymap::caps(&[shortcut]))
 	} else {
 		let text = spelled.to_owned();
-		Fragment::new(move |ui: &mut Ui<Tern>, slot: NodeId| {
-			ui.append_text(slot, &text);
+		MenuChild::new(move |doc: &mut Document, slot: NodeId| {
+			doc.append_text(slot, &text);
 		})
 	}
 }
@@ -521,18 +506,20 @@ pub fn field_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		MenuItem::new(label)
 			.lead(icon)
 			.sub(spelled(keys))
-			.on_click(move |app: &mut Tern| {
-				close(app);
-				if command == E::Paste {
-					Command::Paste.run(app);
-				} else {
-					super::composer::run(app, command);
-				}
-				if command == E::SelectAll {
-					field_menu(app, id, x, y);
-				} else {
-					retype(app);
-				}
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					close(app);
+					if command == E::Paste {
+						Command::Paste.run(app);
+					} else {
+						super::composer::run(app, command);
+					}
+					if command == E::SelectAll {
+						field_menu(app, id, x, y);
+					} else {
+						retype(app);
+					}
+				});
 			})
 	};
 	let applies = |command| super::composer::applies(app, command);
@@ -583,7 +570,7 @@ pub fn grip_menu(app: &mut Tern, id: u64, grip: NodeId) {
 	if untoggle(app, grip) {
 		return;
 	}
-	let r = app.ui.rect(grip);
+	let r = app.ui.rect(grip).raw();
 	open_pane_menu(app, id, None, Some(grip), r.x, r.y + r.h + 4.0);
 }
 
@@ -703,7 +690,10 @@ fn open_pane_menu(
 		items.push(
 			MenuItem::new(stencil_i18n::tr!("core.menus.reply_with_selection"))
 				.lead(Icon::TextQuote)
-				.on_click(move |app: &mut Tern| super::composer::reply(app, id, &quoted)),
+				.on_click(move |doc: &mut Document| {
+					let quoted = quoted.clone();
+					super::defer(doc, move |app| super::composer::reply(app, id, &quoted));
+				}),
 		);
 	}
 	if let Some(block) = block {
@@ -714,11 +704,14 @@ fn open_pane_menu(
 			items.push(
 				MenuItem::new(stencil_i18n::tr!("core.menus.copy_table"))
 					.lead(Icon::Copy)
-					.on_click(move |app: &mut Tern| {
-						app.system.set_clipboard(stencil_window::ClipboardData {
-							text: Some(table.text.clone()),
-							html: Some(table.html.clone()),
-							..stencil_window::ClipboardData::default()
+					.on_click(move |doc: &mut Document| {
+						let table = table.clone();
+						super::defer(doc, move |app| {
+							app.system.set_clipboard(stencil_window::ClipboardData {
+								text: Some(table.text),
+								html: Some(table.html),
+								..stencil_window::ClipboardData::default()
+							});
 						});
 					}),
 			);
@@ -731,8 +724,12 @@ fn open_pane_menu(
 			items.push(
 				MenuItem::new(stencil_i18n::tr!("core.menus.copy_image"))
 					.lead(Icon::Image)
-					.on_click(move |app: &mut Tern| {
-						stencil_editor::media::copy_diagram(app, id, &source);
+					.on_click(move |doc: &mut Document| {
+						let source = source.clone();
+						super::defer(doc, move |app| {
+							let owner = app.stage.pane_root(id).unwrap_or_else(|| app.ui.body());
+							stencil_editor::media::copy_diagram(&mut app.ui, owner, &source);
+						});
 					}),
 			);
 			items.push(copy_item(&stencil_i18n::tr!("core.menus.copy_mermaid_source"), diagram));
@@ -742,7 +739,11 @@ fn open_pane_menu(
 			items.push(
 				MenuItem::new(stencil_i18n::tr!("core.menus.copy_image"))
 					.lead(Icon::Image)
-					.on_click(move |app: &mut Tern| copy_figure(app, &image, &palette)),
+					.on_click(move |doc: &mut Document| {
+						let image = image.clone();
+						let palette = palette.clone();
+						super::defer(doc, move |app| copy_figure(app, &image, &palette));
+					}),
 			);
 			items.push(copy_item(&stencil_i18n::tr!("core.menus.copy_svg_source"), source));
 		}
@@ -767,7 +768,7 @@ fn open_pane_menu(
 			MenuItem::new(stencil_i18n::tr!("core.menus.restore_pane"))
 				.lead(Icon::Shrink)
 				.sub(keycaps(Command::Zoom))
-				.on_click(|app: &mut Tern| Command::Zoom.run(app))
+				.on_click(|doc: &mut Document| super::defer(doc, |app| Command::Zoom.run(app)))
 		} else {
 			item(Command::Zoom)
 		};
@@ -802,9 +803,11 @@ fn open_pane_menu(
 				MenuItem::new(label)
 					.lead(icon)
 					.sub(keycaps(Command::RecordPane))
-					.on_click(move |app: &mut Tern| {
-						close(app);
-						super::record::toggle(app, id);
+					.on_click(move |doc: &mut Document| {
+						super::defer(doc, move |app| {
+							close(app);
+							super::record::toggle(app, id);
+						});
 					}),
 			);
 		}
@@ -816,7 +819,7 @@ fn open_pane_menu(
 			MenuItem::new(stencil_i18n::tr!("core.menus.filter_processes"))
 				.lead(Icon::Search)
 				.sub(keycaps(Command::Find))
-				.on_click(|app: &mut Tern| Command::Find.run(app)),
+				.on_click(|doc: &mut Document| super::defer(doc, |app| Command::Find.run(app))),
 		);
 		items.push(MenuItem::separator());
 	}
@@ -830,7 +833,7 @@ fn open_pane_menu(
 /// without guesses. A guess replaces the word through the program; in the
 /// field's menu (`field`, [`field_menu`]) the field then takes the keys
 /// back ([`retype`]).
-fn spelling_items(app: &Tern, id: u64, x: f32, y: f32, field: bool) -> Vec<MenuItem<Tern>> {
+fn spelling_items(app: &Tern, id: u64, x: f32, y: f32, field: bool) -> Vec<MenuItem> {
 	let typo = app
 		.session
 		.pane(id)
@@ -840,20 +843,23 @@ fn spelling_items(app: &Tern, id: u64, x: f32, y: f32, field: bool) -> Vec<MenuI
 	let Some(typo) = typo.filter(|t| !t.guesses.is_empty()) else {
 		return Vec::new();
 	};
-	let mut items: Vec<MenuItem<Tern>> = typo
+	let mut items: Vec<MenuItem> = typo
 		.guesses
 		.iter()
 		.take(MAX_GUESSES)
 		.map(|guess| {
 			let (typo, guess) = (typo.clone(), guess.clone());
-			MenuItem::new(guess.clone()).on_click(move |app: &mut Tern| {
-				if field {
-					close(app);
-				}
-				correct(app, id, &typo, &guess);
-				if field {
-					retype(app);
-				}
+			MenuItem::new(guess.clone()).on_click(move |doc: &mut Document| {
+				let (typo, guess) = (typo.clone(), guess.clone());
+				super::defer(doc, move |app| {
+					if field {
+						close(app);
+					}
+					correct(app, id, &typo, &guess);
+					if field {
+						retype(app);
+					}
+				});
 			})
 		})
 		.collect();
@@ -891,7 +897,7 @@ pub(super) fn link_items(
 	url: String,
 	hyperlink: bool,
 	target: LinkTarget,
-) -> Vec<MenuItem<Tern>> {
+) -> Vec<MenuItem> {
 	let mut items = Vec::new();
 	let host = host_of(id);
 	// The path as written (copied) and as a click resolves it (opened).
@@ -908,7 +914,7 @@ pub(super) fn link_items(
 			&url,
 			hyperlink,
 			move |app, url| {
-				app.open_url(id, &url, Modifiers::default());
+				super::open_url(app, id, &url, Modifiers::default());
 			},
 		));
 		if crate::session::hosts::on_this_machine(host) {
@@ -925,7 +931,10 @@ pub(super) fn link_items(
 			items.push(
 				MenuItem::new(stencil_platform::reveal_label())
 					.lead(Icon::FolderGo)
-					.on_click(move |app: &mut Tern| app.system.reveal_path(shown.clone())),
+					.on_click(move |doc: &mut Document| {
+						let shown = shown.clone();
+						super::defer(doc, move |app| app.system.reveal_path(shown));
+					}),
 			);
 		}
 		copy_item(&stencil_i18n::tr!("core.menus.copy_path"), written)
@@ -962,7 +971,7 @@ pub(super) fn link_items(
 			&url,
 			hyperlink,
 			move |app, url| {
-				app.open_url(id, &url, Modifiers::default());
+				super::open_url(app, id, &url, Modifiers::default());
 			},
 		));
 		copy_item(&stencil_i18n::tr!("core.menus.copy_link"), url)
@@ -980,25 +989,27 @@ fn open_item(
 	url: &str,
 	hyperlink: bool,
 	open: impl Fn(&mut Tern, String) + Clone + 'static,
-) -> MenuItem<Tern> {
+) -> MenuItem {
 	let url = url.to_owned();
 	MenuItem::new(label)
 		.lead(icon)
-		.on_click(move |app: &mut Tern| {
-			let (open, target) = (open.clone(), url.clone());
-			if hyperlink {
-				ask::hyperlink(app, &url, move |app| open(app, target));
-			} else {
-				open(app, target);
-			}
+		.on_click(move |doc: &mut Document| {
+			let (open, target, url) = (open.clone(), url.clone(), url.clone());
+			super::defer(doc, move |app| {
+				if hyperlink {
+					ask::hyperlink(app, &url, move |app| open(app, target));
+				} else {
+					open(app, target);
+				}
+			});
 		})
 }
 
 /// A menu item labeled `label` putting `text` on the clipboard.
-fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
+fn copy_item(label: &str, text: String) -> MenuItem {
 	MenuItem::new(label)
 		.lead(Icon::Copy)
-		.on_click(move |app: &mut Tern| app.ui.copy(text.clone()))
+		.on_click(move |doc: &mut Document| doc.copy(text.clone()))
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects
@@ -1022,7 +1033,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	// Close block lives here, beside Close tab, which would end them all.
 	let split = super::phone::on(app) && s.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let locked = s.is_locked(s.space);
-	let swatches = swatches(&mut app.ui, color);
+	let swatches = swatches(id, color);
 	let mut items = vec![item(Command::Rename), item(Command::TidyTabTitle)];
 	// A tab running an omp chat: a link back to it.
 	if Command::CopySessionLink.available(app) {
@@ -1034,7 +1045,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	]);
 	items.extend(limit_rows(app, id));
 	#[cfg(cloud)]
-	let (send, tiles) = send_row(app, limits);
+	let send = send_row(app, limits);
 	#[cfg(not(cloud))]
 	let _ = limits;
 	#[cfg(cloud)]
@@ -1056,7 +1067,9 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 				MenuItem::new(command.label_in(app))
 					.lead(command.icon())
 					.sub(keycaps(command))
-					.on_click(move |app: &mut Tern| command.run(app)),
+					.on_click(move |doc: &mut Document| {
+						super::defer(doc, move |app| command.run(app));
+					}),
 			);
 		}
 	}
@@ -1072,7 +1085,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	items.push(
 		MenuItem::new(lock)
 			.lead(Icon::Lock)
-			.on_click(|app: &mut Tern| Command::LockSession.run(app)),
+			.on_click(|doc: &mut Document| super::defer(doc, |app| Command::LockSession.run(app))),
 	);
 	if split {
 		items.push(item(Command::ClosePane));
@@ -1090,10 +1103,6 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
 	draft(app, menu, id);
-	#[cfg(cloud)]
-	if let Some(d) = app.menus.draft.as_mut() {
-		d.tiles = Some(tiles);
-	}
 }
 
 /// The tab menus' resource limit rows for tab `id`: a vCPU slider (Off,
@@ -1103,7 +1112,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 /// draft ([`draft`]). On this Mac, while Tern's limits helper waits to be
 /// allowed, a row under them opens Login Items for it
 /// ([`crate::limits::allow_helper`]).
-fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
+fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem> {
 	let s = &app.session;
 	let Some(tab) = s.tab_by_id(id) else {
 		return Vec::new();
@@ -1143,47 +1152,51 @@ fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 /// between them) sends the tab at that size; the size Send would pick for
 /// tab `limits` ([`super::cloud::recommended`]) is ringed (`.rec`). Without
 /// a send possible, the row and its tiles are disabled with why as their
-/// tooltip. Returns the row and the tiles, smallest first.
+/// tooltip.
 #[cfg(cloud)]
-fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
+fn send_row(app: &Tern, limits: Limits) -> MenuItem {
 	let why = super::cloud::unavailable(app);
-	let rec = super::cloud::recommended(app, limits);
-	let ui = &mut app.ui;
-	let host = ui.create(Tag::Span);
-	ui.add_class(host, "tn-szs");
-	let tiles = MachineSize::ALL.map(|size| {
-		let title = why
-			.clone()
-			.unwrap_or_else(|| stencil_i18n::tr!("core.menus.send_to_cloud_on_a_value1_machine", value1 = stencil_i18n::Arg::display(&(size_name(size)))));
-		let r = ui!(ui, host =>
-			<button ref=tile class="tn-sz" data-size={size.wire()} role="menuitem" title={title}
-				on:click={move |app: &mut Tern, _| send_at(app, size)}
-				on:keydown={move |app: &mut Tern, ev: &mut Event| {
-					if matches!(ev.key, Some(Key::Enter | Key::Space)) {
-						ev.prevent();
-						ev.stop();
-						send_at(app, size);
+	let initial = super::cloud::recommended(app, limits);
+	let hint = why.clone();
+	let tiles = MenuChild::new(move |ui, slot| {
+		let host = ui!(retain ui, slot => <span class="tn-szs"/>);
+		tab_menu_skin(ui, host);
+		ui.watch_context::<Recommended>(host, move |ui, host| {
+			let rec = ui.context::<Recommended>(host).map_or(initial, |r| r.0);
+			ui!(patch ui, host =>
+				<span class="tn-szs">
+					for size in MachineSize::ALL, key = size.wire() {
+						<button class="tn-sz" class:rec={size == rec} data-size={size.wire()} role="menuitem"
+							disabled={hint.is_some()} aria-label={size_label(size, size == rec)}
+							title={hint.clone().unwrap_or_else(|| stencil_i18n::tr!("core.menus.send_to_cloud_on_a_value1_machine", value1 = stencil_i18n::Arg::display(&(size_name(size)))))}
+							on:click={move |doc: &mut Document, _| super::defer(doc, move |app| send_at(app, size))}
+							on:keydown={move |doc: &mut Document, ev: &mut Event| {
+								if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+									ev.prevent();
+									ev.stop();
+									super::defer(doc, move |app| send_at(app, size));
+								}
+							}}>
+							<span class="tn-sz-g" aria-hidden="true"><span/><span/><span/><span/></span>
+							<span class="tn-sz-c">{stencil_i18n::tr!("core.menus.value1_vcpu", value1 = stencil_i18n::Arg::display(&(size.vcpus())))}</span>
+							<span class="tn-sz-m">{tabbar::memory_text(size.memory_mib())}</span>
+						</button>
 					}
-				}}>
-				<span class="tn-sz-g" aria-hidden="true"><span/><span/><span/><span/></span>
-				<span class="tn-sz-c">{stencil_i18n::tr!("core.menus.value1_vcpu", value1 = stencil_i18n::Arg::display(&(size.vcpus())))}</span>
-				<span class="tn-sz-m">{tabbar::memory_text(size.memory_mib())}</span>
-			</button>
-		);
-		if why.is_some() {
-			ui.set_attr(r.tile, "disabled", true);
-		}
-		mark(ui, r.tile, size, size == rec);
-		r.tile
+				</span>
+			);
+		});
+		stencil_kit::focus::roving_manual(ui, host, stencil_kit::focus::Axis::Row);
 	});
-	stencil_kit::focus::roving_manual(ui, host, stencil_kit::focus::Axis::Row);
-	let row = MenuItem::bare_row(stencil_i18n::tr!("core.menus.send_to_cloud"), host);
-	let row = match why {
+	let row = MenuItem::bare_row(stencil_i18n::tr!("core.menus.send_to_cloud"), tiles);
+	match why {
 		Some(why) => row.disabled(true).title(why),
 		None => row,
-	};
-	(row, tiles)
+	}
 }
+
+#[cfg(cloud)]
+#[derive(PartialEq)]
+struct Recommended(MachineSize);
 
 /// Size `size`'s name, as the tab menu's tile tooltips say it.
 #[cfg(cloud)]
@@ -1201,39 +1214,31 @@ fn size_name(size: MachineSize) -> std::borrow::Cow<'static, str> {
 	}
 }
 
-/// Rings size tile `tile` (`.rec`) when `rec`, and names it for
-/// assistive tech.
+/// Names the tile and its recommendation for assistive tech.
 #[cfg(cloud)]
-fn mark(ui: &mut Ui<Tern>, tile: NodeId, size: MachineSize, rec: bool) {
-	ui.toggle_class(tile, "rec", rec);
+fn size_label(size: MachineSize, rec: bool) -> String {
 	let cue = if rec {
 		stencil_i18n::tr!("core.menus.recommended")
 	} else {
 		"".into()
 	};
-	ui.set_attr(
-		tile,
-		"aria-label",
-		stencil_i18n::tr!(
-			"core.menus.send_to_cloud_on_a_value1_machine_value2_cue",
-			value1 = stencil_i18n::Arg::display(&(size_name(size))),
-			value2 = stencil_i18n::Arg::from(size.localized_label()),
-			cue = cue.as_ref()
-		),
-	);
+	stencil_i18n::tr!(
+		"core.menus.send_to_cloud_on_a_value1_machine_value2_cue",
+		value1 = stencil_i18n::Arg::display(&(size_name(size))),
+		value2 = stencil_i18n::Arg::from(size.localized_label()),
+		cue = cue.as_ref()
+	)
 }
 
 /// Moves the tab menu's recommended size tile to the size the sliders'
 /// draft calls for.
 #[cfg(cloud)]
 fn recommend(app: &mut Tern) {
-	let Some(Draft { tiles: Some(tiles), now, .. }) = app.menus.draft else {
+	let Some(Draft { menu, now, .. }) = app.menus.draft else {
 		return;
 	};
 	let rec = super::cloud::recommended(app, now);
-	for (tile, size) in tiles.into_iter().zip(MachineSize::ALL) {
-		mark(&mut app.ui, tile, size, size == rec);
-	}
+	app.ui.provide(menu.root, Recommended(rec));
 }
 
 /// A size tile chosen: the menu closes (its limits draft applying) and the
@@ -1245,7 +1250,7 @@ fn send_at(app: &mut Tern, size: MachineSize) {
 }
 
 /// A limit slider's row, disabled with `why` as its tooltip.
-fn limit_row(label: &str, icon: Icon, slider: Slider<Tern>, why: Option<&str>) -> MenuItem<Tern> {
+fn limit_row(label: &str, icon: Icon, slider: MenuChild, why: Option<&str>) -> MenuItem {
 	let row = MenuItem::row(label, slider).lead(icon);
 	match why {
 		Some(why) => row.disabled(true).title(why),
@@ -1263,22 +1268,38 @@ fn limit_slider<T: Copy + Ord + 'static>(
 	why: Option<&str>,
 	text: fn(T) -> String,
 	set: fn(&mut Limits, Option<T>),
-) -> Slider<Tern> {
+) -> MenuChild {
 	let value = steps.iter().rposition(|&s| s <= now).unwrap_or(0);
 	let texts = steps
 		.iter()
 		.map(|s| s.map_or_else(|| String::from(stencil_i18n::tr!("core.menus.off")), text))
 		.collect();
-	Slider::new(label, texts)
+	let slider = Slider::new(label, texts)
 		.value(value)
-		.disabled(why.is_some())
-		.on_input(move |app: &mut Tern, &i| {
-			if let (Some(d), Some(&v)) = (app.menus.draft.as_mut(), steps.get(i)) {
-				set(&mut d.now, v);
+		.disabled(why.is_some());
+	MenuChild::new(move |doc: &mut Document, slot: NodeId| {
+		let root = doc.mount_component::<Slider>(slot, slider);
+		#[cfg(desktop)]
+		doc.attach_component_sheets(root, "slider", &[super::cloud::CLOUD]);
+		doc.on_action::<SliderAction>(root, move |doc, act| {
+			if let SliderAction::Input(i) = *act
+				&& let Some(&v) = steps.get(i)
+			{
+				super::defer(doc, move |app| {
+					let Some(d) = app.menus.draft.as_mut() else {
+						return;
+					};
+					if !app.ui.inclusive_ancestors(root).any(|n| n == d.menu.root) {
+						return;
+					}
+					set(&mut d.now, v);
+					#[cfg(cloud)]
+					recommend(app);
+				});
 			}
-			#[cfg(cloud)]
-			recommend(app);
-		})
+			true
+		});
+	})
 }
 
 /// The vCPU slider's steps: Off, then 1 up to the host's logical CPUs.
@@ -1318,14 +1339,7 @@ fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
 	let Some(was) = app.session.tab_by_id(id).map(|t| t.limits) else {
 		return;
 	};
-	app.menus.draft = Some(Draft {
-		menu,
-		tab: id,
-		was,
-		now: was,
-		#[cfg(cloud)]
-		tiles: None,
-	});
+	app.menus.draft = Some(Draft { menu, tab: id, was, now: was });
 }
 
 /// Opens an overview card's menu without activating its tab or session.
@@ -1333,16 +1347,18 @@ pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
 	let Some(tab) = app.session.tab_by_id(id) else {
 		return;
 	};
-	let destinations: Vec<MenuItem<Tern>> = app
+	let destinations: Vec<MenuItem> = app
 		.session
 		.spaces
 		.iter()
 		.filter(|s| s.id != tab.space && host_of(s.id) == host_of(tab.space))
 		.map(|space| {
 			let to = space.id;
-			MenuItem::new(space.name.clone()).on_click(move |app: &mut Tern| {
-				app.session.move_tab_to_space(id, to);
-				app.render();
+			MenuItem::new(space.name.clone()).on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					app.session.move_tab_to_space(id, to);
+					app.render();
+				});
 			})
 		})
 		.collect();
@@ -1350,7 +1366,9 @@ pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
 	let mut items = vec![
 		MenuItem::new(stencil_i18n::tr!("core.menus.rename_tab"))
 			.lead(Icon::Pen)
-			.on_click(move |app: &mut Tern| rename_tab(app, id, anchor)),
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| rename_tab(app, id, anchor));
+			}),
 		MenuItem::submenu(stencil_i18n::tr!("core.menus.move_tab_to_session"), destinations)
 			.disabled(no_destination),
 		MenuItem::separator(),
@@ -1360,22 +1378,30 @@ pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
 		MenuItem::separator(),
 		MenuItem::new(stencil_i18n::tr!("core.menus.close_tab"))
 			.lead(Command::CloseTab.icon())
-			.on_click(move |app: &mut Tern| {
-				super::guard::close(app, super::guard::Target::Tab(id));
+			.on_click(move |doc: &mut Document| {
+				super::defer(doc, move |app| {
+					super::guard::close(app, super::guard::Target::Tab(id));
+				});
 			}),
 	]);
 	let menu = open_at(app, x, y, items);
 	draft(app, menu, id);
 }
 
-/// The tab menu's color swatches (`.tn-tc-sws`, detached): none, then
-/// every [`TabColor`], `current` checked. A click labels the active tab.
-fn swatches(ui: &mut Ui<Tern>, current: Option<TabColor>) -> NodeId {
-	let host = ui.create(Tag::Span);
-	ui.add_class(host, "tn-tc-sws");
-	for color in std::iter::once(None).chain(TabColor::ALL.map(Some)) {
-		let key = color.map_or("none", TabColor::key);
-		let label = match color {
+fn tab_menu_skin(ui: &mut Document, host: NodeId) {
+	ui.attach_component_sheets(host, "tn-tab-menu", &[
+		tabbar::TABS,
+		#[cfg(desktop)]
+		super::cloud::CLOUD,
+	]);
+}
+
+/// The tab menu's color swatches: none, then every [`TabColor`],
+/// `current` checked. A click labels the tab that opened the menu.
+fn swatches(id: u64, current: Option<TabColor>) -> MenuChild {
+	MenuChild::new(move |ui, slot| {
+		let colors = std::iter::once(None).chain(TabColor::ALL.map(Some));
+		let label = |color| match color {
 			None => stencil_i18n::tr!("core.menus.no_color"),
 			Some(TabColor::Red) => stencil_i18n::tr!("core.menus.swatch_red"),
 			Some(TabColor::Orange) => stencil_i18n::tr!("core.menus.swatch_orange"),
@@ -1386,19 +1412,23 @@ fn swatches(ui: &mut Ui<Tern>, current: Option<TabColor>) -> NodeId {
 			Some(TabColor::Purple) => stencil_i18n::tr!("core.menus.swatch_purple"),
 			Some(TabColor::Pink) => stencil_i18n::tr!("core.menus.swatch_pink"),
 		};
-		let on = color == current;
-		ui!(ui, host =>
-			<button class="tn-tc-sw" class:on={on} data-tc={key} role="menuitemradio"
-				aria-checked={on.to_string()} aria-label={label.clone()} title={label}
-				on:click={move |app: &mut Tern, _| {
-					if let Some(id) = app.session.tab().map(|t| t.id) {
-						app.session.color_tab(id, color);
-					}
-					app.render();
-				}}/>
+		let host = ui!(retain ui, slot =>
+			<span class="tn-tc-sws">
+				for color in colors, key = color.map_or("none", TabColor::key) {
+					<button class="tn-tc-sw" class:on={color == current}
+						data-tc={color.map_or("none", TabColor::key)} role="menuitemradio"
+						aria-checked={(color == current).to_string()} aria-label={label(color)} title={label(color)}
+						on:click={move |doc: &mut Document, _| {
+							super::defer(doc, move |app| {
+								app.session.color_tab(id, color);
+								app.render();
+							});
+						}}/>
+				}
+			</span>
 		);
-	}
-	host
+		tab_menu_skin(ui, host);
+	})
 }
 
 /// Opens the rename field under the tab switcher (or the active tab),
@@ -1422,8 +1452,8 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 		&current,
 		&stencil_i18n::tr!("core.menus.empty_follows_the_pane"),
 		anchor,
+		Renaming::Tab(id),
 	);
-	app.menus.target = Renaming::Tab(id);
 }
 
 /// Opens the rename field under `anchor` for session `id`, holding its name:
@@ -1440,8 +1470,8 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 		&current,
 		&stencil_i18n::tr!("core.menus.empty_keeps_the_name"),
 		anchor,
+		Renaming::Session(id),
 	);
-	app.menus.target = Renaming::Session(id);
 }
 
 /// Opens the rename field under `anchor` for remote host `id`, holding
@@ -1461,8 +1491,8 @@ pub fn rename_host(
 		current,
 		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
 		anchor,
+		Renaming::Host(id),
 	);
-	app.menus.target = Renaming::Host(id);
 }
 
 /// Opens the rename field under `anchor` for saved host `spec` (in the
@@ -1481,8 +1511,8 @@ pub fn rename_saved_host(
 		current,
 		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
 		anchor,
+		Renaming::Saved(spec),
 	);
-	app.menus.target = Renaming::Saved(spec);
 }
 
 /// Opens the name field under `anchor` (the block's profile chip) for a new
@@ -1495,19 +1525,37 @@ pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
 		"",
 		&stencil_i18n::tr!("core.menus.empty_cancels"),
 		anchor,
+		Renaming::Profile(id),
 	);
-	app.menus.target = Renaming::Profile(id);
 }
 
 /// The rename field titled `title` holding `current`, under `anchor`.
-fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: NodeId) {
+fn open_rename(
+	app: &mut Tern,
+	title: &str,
+	current: &str,
+	empty: &str,
+	anchor: NodeId,
+	target: Renaming,
+) {
 	app.menus.opener = opener(app);
-	let body = app.ui.body();
+	let origin = if app.ui.contains(anchor) {
+		anchor
+	} else {
+		app.ui.body()
+	};
+	let body = stencil_plugins::replica::slots::resolve(
+		&app.ui,
+		origin,
+		stencil_plugins::replica::slots::Slot::Menu,
+	)
+	.expect("shell menu mount");
 	let ui = &mut app.ui;
-	let r = ui!(ui, body =>
+	let mut field = NodeId::default();
+	let pop = ui!(retain ui, body =>
 		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
 			<div class="tn-rename-t">{title.to_owned()}</div>
-			<div ref=field></div>
+			<div ref={&mut field}></div>
 			<div class="tn-rename-s">
 				<span><span class="kbd">"↵"</span>"save"</span>
 				<span><span class="kbd">"esc"</span>"cancel"</span>
@@ -1515,27 +1563,49 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 			</div>
 		</div>
 	);
-	let input = InlineEdit::<Tern>::default()
-		.value(current)
-		.label(title)
-		.class("tn-rename-in")
-		.on_commit(rename_commit)
-		.on_cancel(rename_cancel)
-		.on_move(|_, _, _| {})
-		.mount(ui, r.field)
-		.input;
-	let rect = app.ui.rect(anchor);
-	place_at(&mut app.ui, r.root, rect.x, rect.y + rect.h + 6.0);
-	super::dock::seat(app, r.root, Some(anchor), rect.x, rect.y);
-	app.menus.rename = Some((r.root, input));
-	app.menus.target = Renaming::None;
-	dismissible(app, r.root, None);
+	ui.set_state(pop, target);
+	let edit_root = ui.mount_component::<InlineEdit>(
+		field,
+		InlineEdit::default()
+			.value(current)
+			.label(title)
+			.class("tn-rename-in"),
+	);
+	ui.on_action::<InlineEditAction>(edit_root, move |doc, act| {
+		match act {
+			InlineEditAction::Commit(name) => {
+				let name = name.clone();
+				super::defer(doc, move |app| rename_commit(app, pop, &name));
+			},
+			InlineEditAction::Blur(_) | InlineEditAction::Cancel => {
+				super::defer(doc, move |app| rename_cancel(app, pop));
+			},
+			InlineEditAction::Input(_) | InlineEditAction::Move(..) => {},
+		}
+		true
+	});
+	let rect = app.ui.rect(origin).raw();
+	place_at(&mut app.ui, pop, rect.x, rect.y + rect.h + 6.0);
+	super::dock::seat(app, pop, Some(origin), rect.x, rect.y);
+	app.menus.rename = Some(pop);
+	app.ui.show_top_layer(
+		pop,
+		stencil_ui::top_layer::LayerTier::Popover,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	app.ui
+		.set_layer_key_scope(pop, stencil_ui::top_layer::KeyScope::Local);
+	app.ui.set_layer_light_dismiss(pop, None);
+	app.ui
+		.on_layer_dismiss(pop, move |doc| super::defer(doc, move |app| rename_cancel(app, pop)));
 }
 
 /// Saves the edited name through the target's own operation.
-fn rename_commit(app: &mut Tern, name: &str) {
-	match std::mem::take(&mut app.menus.target) {
-		Renaming::None => return,
+fn rename_commit(app: &mut Tern, pop: NodeId, name: &str) {
+	let Some(target) = app.ui.take_state::<Renaming>(pop) else {
+		return;
+	};
+	match target {
 		Renaming::Tab(id) => app.session.name_tab(id, Some(name)),
 		Renaming::Session(id) => app.session.rename_space(id, name.to_owned()),
 		Renaming::Profile(id) => super::webdata::new_profile(app, id, name),
@@ -1553,18 +1623,18 @@ fn rename_commit(app: &mut Tern, name: &str) {
 			}
 		},
 	}
-	rename_cancel(app);
+	rename_cancel(app, pop);
 }
 
-/// Closes the editor and restores the original focus.
-fn rename_cancel(app: &mut Tern) {
-	let open = app.menus.root().is_some();
+/// A retiring editor's blur must not close its replacement.
+fn rename_cancel(app: &mut Tern, pop: NodeId) {
+	if app.menus.rename != Some(pop) {
+		return;
+	}
+	let restore = app.menus.opener.take();
 	close(app);
 	app.render();
-	if open {
-		let restore = app.menus.opener.take();
-		super::stage::return_focus(app, restore);
-	}
+	super::stage::return_focus(app, restore);
 }
 
 #[cfg(test)]
@@ -1572,7 +1642,7 @@ mod tests {
 	use std::path::PathBuf;
 
 	use stencil_kit::{Menu, MenuItem};
-	use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Tag, Ui};
+	use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Tag};
 
 	use super::super::{Paste, Tern, phone, softkeys};
 	use crate::{session::Session, settings::Settings};
@@ -1588,7 +1658,7 @@ mod tests {
 		app.render();
 		app.ui.update(1000.0);
 		let id = app.session.focus_id().expect("a pane");
-		let input = app.stage.grid(id).expect("its grid").input();
+		let input = app.stage.grid(&app.ui, id).expect("its grid").input();
 		softkeys::resume(&mut app, true);
 		app.ui.focus(input);
 		(app, id, input)
@@ -1617,7 +1687,7 @@ mod tests {
 		// Past its entrance: bounding rects include the growth.
 		app.ui.update(3000.0);
 		assert_eq!(app.ui.focused(), Some(input), "the field keeps the keys");
-		let (card, control) = (app.ui.rect(menu.root), app.ui.rect(plus));
+		let (card, control) = (app.ui.rect(menu.root).raw(), app.ui.rect(plus).raw());
 		assert!(card.y + card.h <= control.y, "above the control: {card:?} {control:?}");
 		assert!((card.x - control.x).abs() < 0.5, "from its left edge: {card:?}");
 		assert!(super::typed(&mut app));
@@ -1654,9 +1724,8 @@ mod tests {
 			..Pointer::MOUSE
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let center = |app: &mut Tern, node: NodeId| app.ui.rect(node).center();
-		let c = center(&mut app, rows[0]);
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
+		let c = app.ui.rect(rows[0]).raw().center();
+		app.ui.handle_input(InputEvent::PointerDown {
 			x: c.x,
 			y: c.y,
 			button,
@@ -1664,7 +1733,9 @@ mod tests {
 			pointer,
 			mods,
 		});
-		Ui::handle_input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+		app.drain_deferred();
 		assert_eq!(app.input.paste, Some(Paste::Pane), "Paste pastes into the pane");
 		assert!(!super::is_open(&app), "the menu closed");
 		assert_eq!(app.ui.focused(), Some(input), "the field has the keys again");

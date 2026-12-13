@@ -76,6 +76,8 @@ pub fn show(doc: &mut Document, node: NodeId, pixels: WebPixels) {
 	if !doc.web_slot(node).is_some_and(|s| s.in_scene) {
 		return;
 	}
+	#[cfg(target_os = "macos")]
+	let external = matches!(pixels, WebPixels::Surface { .. });
 	let (key, size) = match pixels {
 		WebPixels::Still(still) => {
 			let size = [still.width, still.height];
@@ -85,7 +87,7 @@ pub fn show(doc: &mut Document, node: NodeId, pixels: WebPixels) {
 				format: ImageFormat::Rgba8Premul,
 				bytes:  still.rgba,
 			};
-			(doc.add_image(image), size)
+			(doc.add_image_for(node, image), size)
 		},
 		#[cfg(target_os = "macos")]
 		WebPixels::Surface { surface, release } => {
@@ -94,7 +96,13 @@ pub fn show(doc: &mut Document, node: NodeId, pixels: WebPixels) {
 			(doc.add_external_image(image), size)
 		},
 	};
-	let old = slot_mut(doc, node).and_then(|s| s.frame.replace((key, size)));
+	let old = slot_mut(doc, node).and_then(|s| {
+		#[cfg(target_os = "macos")]
+		{
+			s.external_frame = external;
+		}
+		s.frame.replace((key, size))
+	});
 	if let Some((old, _)) = old {
 		doc.remove_image(old);
 	}
@@ -135,7 +143,10 @@ struct Screen {
 }
 
 impl Painted for Screen {
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		// Covering scales the still past the box.
 		None
 	}
@@ -144,7 +155,7 @@ impl Painted for Screen {
 		let Some(slot) = cx.doc.web_slot(self.page) else {
 			return;
 		};
-		let r = cx.content;
+		let r = cx.content.raw();
 		if slot.in_scene {
 			let Some(image) = slot
 				.frame

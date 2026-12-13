@@ -4,7 +4,68 @@
 //! extents and snap positions).
 
 use super::{scroll::apply, *};
-use crate::{AttrValue, Dirty, Document, ElementState, InputTuning, NodeId, Tag, Ui};
+use crate::{AttrValue, Dirty, Document, ElementState, InputTuning, NodeId, Tag};
+
+#[derive(Clone, Default)]
+struct Log(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+impl Log {
+	fn push(&self, entry: impl Into<String>) {
+		self.0.borrow_mut().push(entry.into());
+	}
+
+	fn clear(&self) {
+		self.0.borrow_mut().clear();
+	}
+
+	fn is_empty(&self) -> bool {
+		self.0.borrow().is_empty()
+	}
+
+	fn len(&self) -> usize {
+		self.0.borrow().len()
+	}
+
+	fn borrow(&self) -> std::cell::Ref<'_, Vec<String>> {
+		self.0.borrow()
+	}
+}
+
+impl std::fmt::Debug for Log {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		std::fmt::Debug::fmt(&*self.0.borrow(), f)
+	}
+}
+
+impl<const N: usize> PartialEq<[&str; N]> for Log {
+	fn eq(&self, other: &[&str; N]) -> bool {
+		self.0.borrow().as_slice() == other.as_slice()
+	}
+}
+
+impl PartialEq<&[&str]> for Log {
+	fn eq(&self, other: &&[&str]) -> bool {
+		self.0.borrow().as_slice() == *other
+	}
+}
+
+impl PartialEq<Vec<String>> for Log {
+	fn eq(&self, other: &Vec<String>) -> bool {
+		*self.0.borrow() == *other
+	}
+}
+
+impl PartialEq<Log> for Vec<String> {
+	fn eq(&self, other: &Log) -> bool {
+		*self == *other.0.borrow()
+	}
+}
+
+fn push_log(doc: &Document, entry: impl Into<String>) {
+	if let Some(log) = doc.state::<Log>(doc.root()) {
+		log.push(entry);
+	}
+}
 
 /// The input tuning test documents run with (their host config's default).
 fn tuning() -> InputTuning {
@@ -12,12 +73,16 @@ fn tuning() -> InputTuning {
 }
 
 struct App {
-	ui:  Ui<Self>,
-	log: Vec<String>,
+	ui:  Document,
+	log: Log,
 }
 
 fn app() -> App {
-	App { ui: Ui::new(), log: Vec::new() }
+	let mut ui = Document::new();
+	let log = Log::default();
+	let root = ui.root();
+	ui.set_state(root, log.clone());
+	App { ui, log }
 }
 
 fn el(app: &mut App, parent: NodeId, tag: Tag) -> NodeId {
@@ -29,10 +94,18 @@ fn el(app: &mut App, parent: NodeId, tag: Tag) -> NodeId {
 /// Logs `label` whenever `kind` reaches `node`, checking `current`.
 fn log(app: &mut App, node: NodeId, kind: EventKind, label: &'static str) {
 	app.ui
-		.on(node, kind, move |app: &mut App, event: &mut Event| {
+		.on(node, kind, move |doc: &mut Document, event: &mut Event| {
 			assert_eq!(event.current, node);
-			app.log.push(label.to_owned());
+			push_log(doc, label.to_owned());
 		});
+}
+
+fn handle(app: &mut App, event: InputEvent, hit_test: HitTest<'_>) -> bool {
+	super::handle(&mut app.ui, event, hit_test)
+}
+
+fn update_hover(app: &mut App, hit_test: HitTest<'_>) -> bool {
+	super::update_hover(&mut app.ui, hit_test)
 }
 
 /// Sends `event` with every point hitting `hit`.
@@ -98,7 +171,7 @@ fn bubbles_from_target_to_root_until_stopped() {
 
 	app.log.clear();
 	app.ui
-		.on(outer, EventKind::PointerDown, |_: &mut App, event: &mut Event| event.stop());
+		.on(outer, EventKind::PointerDown, |_: &mut Document, event: &mut Event| event.stop());
 	send(&mut app, down(1), Some(inner));
 	send(&mut app, up(), Some(inner));
 	assert_eq!(app.log, ["inner", "outer"], "handlers on the stopping node all run");
@@ -111,7 +184,9 @@ fn handler_removing_an_ancestor_ends_the_path() {
 	let outer = el(&mut app, body, Tag::Div);
 	let inner = el(&mut app, outer, Tag::Span);
 	app.ui
-		.on(inner, EventKind::PointerDown, move |app: &mut App, _: &mut Event| app.ui.remove(outer));
+		.on(inner, EventKind::PointerDown, move |doc: &mut Document, _: &mut Event| {
+			doc.remove(outer);
+		});
 	log(&mut app, outer, EventKind::PointerDown, "outer");
 	log(&mut app, body, EventKind::PointerDown, "body");
 	send(&mut app, down(1), Some(inner));
@@ -121,9 +196,9 @@ fn handler_removing_an_ancestor_ends_the_path() {
 /// Logs `label` whenever `kind` reaches `node` in the capture phase.
 fn log_capture(app: &mut App, node: NodeId, kind: EventKind, label: &'static str) {
 	app.ui
-		.on_capture(node, kind, move |app: &mut App, event: &mut Event| {
+		.on_capture(node, kind, move |doc: &mut Document, event: &mut Event| {
 			assert_eq!(event.current, node);
-			app.log.push(label.to_owned());
+			push_log(doc, label.to_owned());
 		});
 }
 
@@ -135,7 +210,7 @@ fn capture_runs_root_first_before_bubbling_and_outlives_a_stop_below() {
 	let inner = el(&mut app, outer, Tag::Span);
 	log(&mut app, inner, EventKind::PointerDown, "inner");
 	app.ui
-		.on(inner, EventKind::PointerDown, |_: &mut App, event: &mut Event| event.stop());
+		.on(inner, EventKind::PointerDown, |_: &mut Document, event: &mut Event| event.stop());
 	log(&mut app, outer, EventKind::PointerDown, "outer");
 	log_capture(&mut app, inner, EventKind::PointerDown, "inner capture");
 	log_capture(&mut app, outer, EventKind::PointerDown, "outer capture");
@@ -146,7 +221,9 @@ fn capture_runs_root_first_before_bubbling_and_outlives_a_stop_below() {
 
 	app.log.clear();
 	app.ui
-		.on_capture(outer, EventKind::PointerDown, |_: &mut App, event: &mut Event| event.stop());
+		.on_capture(outer, EventKind::PointerDown, |_: &mut Document, event: &mut Event| {
+			event.stop()
+		});
 	send(&mut app, down(1), Some(inner));
 	send(&mut app, up(), Some(inner));
 	assert_eq!(app.log, ["body capture", "outer capture"], "a stop here keeps it from below");
@@ -163,7 +240,7 @@ fn capture_sees_events_that_do_not_bubble_until_its_node_goes() {
 	log_capture(&mut app, outer, EventKind::Focus, "outer capture");
 	log_capture(&mut app, body, EventKind::Focus, "body capture");
 	let focus = |app: &mut App| {
-		dispatch::dispatch(app, &mut Event::new(EventKind::Focus, inner));
+		dispatch::dispatch(&mut app.ui, &mut Event::new(EventKind::Focus, inner));
 	};
 	focus(&mut app);
 	assert_eq!(app.log, ["body capture", "outer capture", "inner"], "no bubbling to outer");
@@ -241,6 +318,73 @@ fn moves_and_release_go_to_the_press_target() {
 }
 
 #[test]
+fn mixed_component_and_app_handlers_run_in_registration_order() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+	let before = log.clone();
+	app.ui
+		.on(button, EventKind::PointerDown, move |_, _| before.borrow_mut().push("before"));
+	let component = log.clone();
+	app.ui
+		.on_event(button, EventKind::PointerDown, move |_, e| {
+			component.borrow_mut().push("component");
+			e.stop();
+		});
+	let after = log.clone();
+	app.ui
+		.on(button, EventKind::PointerDown, move |_, _| after.borrow_mut().push("after"));
+	send(&mut app, down(1), Some(button));
+	assert_eq!(log.borrow().as_slice(), ["before", "component", "after"]);
+}
+
+#[test]
+fn keyed_transfer_preserves_press_capture_focus_and_release_path() {
+	let mut app = app();
+	let body = app.ui.body();
+	let left = el(&mut app, body, Tag::Div);
+	let right = el(&mut app, body, Tag::Div);
+	let render = |ui: &mut Document, destination| {
+		ui.reconcile_children(
+			body,
+			[(destination, 7_u8, ())],
+			|doc, p, _, _| {
+				let n = doc.create(Tag::Button);
+				doc.append(p, n);
+				n
+			},
+			|_, _, _, _| {},
+		);
+	};
+	render(&mut app.ui, left);
+	let row = app.ui.children(left)[0];
+	log(&mut app, row, EventKind::PointerUp, "row");
+	log(&mut app, right, EventKind::PointerUp, "destination");
+	log(&mut app, body, EventKind::LostPointerCapture, "lost");
+	send(&mut app, down(1), Some(row));
+	app.ui.set_pointer_capture(row);
+	app.ui.focus(row);
+	render(&mut app.ui, right);
+	assert_eq!(app.ui.focused(), Some(row));
+	assert!(
+		app.ui
+			.node(right)
+			.element_state
+			.contains(ElementState::FOCUS_WITHIN)
+	);
+	assert!(
+		!app
+			.ui
+			.node(left)
+			.element_state
+			.contains(ElementState::FOCUS_WITHIN)
+	);
+	send(&mut app, up(), Some(left));
+	assert_eq!(app.log, ["row", "destination"]);
+}
+
+#[test]
 fn removed_capture_target_reports_lost_capture_before_the_release() {
 	let mut app = app();
 	let root = app.ui.root();
@@ -286,12 +430,12 @@ fn enter_and_leave_follow_the_hovered_chain() {
 	let b = el(&mut app, body, Tag::Div);
 	for (node, name) in [(a, "a"), (a1, "a1"), (b, "b")] {
 		app.ui
-			.on(node, EventKind::PointerEnter, move |app: &mut App, _: &mut Event| {
-				app.log.push(format!("enter {name}"));
+			.on(node, EventKind::PointerEnter, move |doc: &mut Document, _: &mut Event| {
+				push_log(doc, format!("enter {name}"));
 			});
 		app.ui
-			.on(node, EventKind::PointerLeave, move |app: &mut App, _: &mut Event| {
-				app.log.push(format!("leave {name}"));
+			.on(node, EventKind::PointerLeave, move |doc: &mut Document, _: &mut Event| {
+				push_log(doc, format!("leave {name}"));
 			});
 	}
 	send(&mut app, move_to(), Some(a1));
@@ -475,12 +619,12 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	let b = el(&mut app, body, Tag::Div);
 	for (node, name) in [(a, "a"), (b, "b")] {
 		app.ui
-			.on(node, EventKind::PointerEnter, move |app: &mut App, _: &mut Event| {
-				app.log.push(format!("enter {name}"));
+			.on(node, EventKind::PointerEnter, move |doc: &mut Document, _: &mut Event| {
+				push_log(doc, format!("enter {name}"));
 			});
 		app.ui
-			.on(node, EventKind::PointerLeave, move |app: &mut App, _: &mut Event| {
-				app.log.push(format!("leave {name}"));
+			.on(node, EventKind::PointerLeave, move |doc: &mut Document, _: &mut Event| {
+				push_log(doc, format!("leave {name}"));
 			});
 	}
 	log(&mut app, b, EventKind::PointerMove, "move b");
@@ -834,12 +978,12 @@ fn log_drags(app: &mut App, node: NodeId, names: &[(NodeId, &'static str)]) {
 	{
 		let names = names.to_vec();
 		app.ui
-			.on(node, kind, move |app: &mut App, event: &mut Event| {
+			.on(node, kind, move |doc: &mut Document, event: &mut Event| {
 				let name = names
 					.iter()
 					.find(|(n, _)| *n == event.target)
 					.map_or("?", |(_, name)| name);
-				app.log.push(format!("{label} {name}"));
+				push_log(doc, format!("{label} {name}"));
 			});
 	}
 }
@@ -881,16 +1025,15 @@ fn a_drop_reaches_only_an_accepting_target() {
 	let plain = el(&mut app, body, Tag::Div);
 	log_drags(&mut app, body, &[(zone, "zone"), (plain, "plain")]);
 	app.ui
-		.on(zone, EventKind::DragOver, |_: &mut App, event: &mut Event| {
+		.on(zone, EventKind::DragOver, |_: &mut Document, event: &mut Event| {
 			if event.kinds.files > 0 {
 				event.set_drop_operation(Some(DropOp::Copy));
 			}
 		});
 	app.ui
-		.on(zone, EventKind::Drop, |app: &mut App, event: &mut Event| {
+		.on(zone, EventKind::Drop, |doc: &mut Document, event: &mut Event| {
 			let data = event.data.as_ref().expect("drop data");
-			app.log
-				.push(format!("{:?} {:?}", data.files, event.drop_operation()));
+			push_log(doc, format!("{:?} {:?}", data.files, event.drop_operation()));
 		});
 	let data = DragData { files: vec!["/tmp/a.png".into()], ..DragData::default() };
 	let dropped = |data: &DragData| InputEvent::Drop {
@@ -926,7 +1069,7 @@ fn the_deepest_answering_handler_chooses_the_operation() {
 	let quiet = el(&mut app, outer, Tag::Span);
 	let answer = |app: &mut App, node: NodeId, op: Option<DropOp>| {
 		app.ui
-			.on(node, EventKind::DragOver, move |_: &mut App, event: &mut Event| {
+			.on(node, EventKind::DragOver, move |_: &mut Document, event: &mut Event| {
 				event.set_drop_operation(op);
 			});
 	};
@@ -957,15 +1100,14 @@ fn start_drag_ends_at_the_source_element() {
 	let row = el(&mut app, body, Tag::Div);
 	let label = el(&mut app, row, Tag::Span);
 	app.ui
-		.on(row, EventKind::PointerDown, |app: &mut App, _: &mut Event| {
+		.on(row, EventKind::PointerDown, |doc: &mut Document, _: &mut Event| {
 			let data = DragData { text: Some("row".into()), ..DragData::default() };
-			app.ui
-				.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
+			doc.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
 		});
 	log(&mut app, row, EventKind::Click, "click");
 	app.ui
-		.on(row, EventKind::DragEnd, |app: &mut App, event: &mut Event| {
-			app.log.push(format!("end {:?}", event.drop_operation()));
+		.on(row, EventKind::DragEnd, |doc: &mut Document, event: &mut Event| {
+			push_log(doc, format!("end {:?}", event.drop_operation()));
 		});
 
 	send(&mut app, down(1), Some(label));
@@ -997,25 +1139,23 @@ fn carried_app() -> (App, NodeId, NodeId, NodeId, NodeId) {
 	let plain = el(&mut app, body, Tag::Div);
 	let button = el(&mut app, body, Tag::Button);
 	app.ui
-		.on(row, EventKind::PointerDown, |app: &mut App, _: &mut Event| {
+		.on(row, EventKind::PointerDown, |doc: &mut Document, _: &mut Event| {
 			let data = DragData { text: Some("row".into()), ..DragData::default() };
-			app.ui
-				.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
+			doc.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
 		});
 	log_presses(&mut app, row);
 	app.ui
-		.on(row, EventKind::DragEnd, |app: &mut App, event: &mut Event| {
-			app.log.push(format!("end {:?}", event.drop_operation()));
+		.on(row, EventKind::DragEnd, |doc: &mut Document, event: &mut Event| {
+			push_log(doc, format!("end {:?}", event.drop_operation()));
 		});
 	app.ui
-		.on(zone, EventKind::DragOver, |_: &mut App, event: &mut Event| {
+		.on(zone, EventKind::DragOver, |_: &mut Document, event: &mut Event| {
 			event.set_drop_operation(Some(DropOp::Move));
 		});
 	app.ui
-		.on(zone, EventKind::Drop, |app: &mut App, event: &mut Event| {
+		.on(zone, EventKind::Drop, |doc: &mut Document, event: &mut Event| {
 			let text = event.data.as_ref().and_then(|d| d.text.clone());
-			app.log
-				.push(format!("{text:?} {:?}", event.drop_operation()));
+			push_log(doc, format!("{text:?} {:?}", event.drop_operation()));
 		});
 	log_drags(&mut app, body, &[(zone, "zone"), (plain, "plain")]);
 	log(&mut app, button, EventKind::Click, "click button");
@@ -1026,7 +1166,7 @@ fn carried_app() -> (App, NodeId, NodeId, NodeId, NodeId) {
 fn a_carried_drag_follows_its_finger_and_drops_where_accepted() {
 	let (mut app, row, zone, plain, button) = carried_app();
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
-	assert!(!Ui::drag_inside(&mut app), "nothing runs until the finger moves");
+	assert!(!app.ui.drag_inside(), "nothing runs until the finger moves");
 	assert!(app.ui.input.start_drag().is_none(), "the document carries it, not the host");
 	assert_eq!(app.ui.next_timer_due(), None, "a dragging finger opens no context menu");
 
@@ -1062,7 +1202,7 @@ fn a_carried_drag_abandoned_or_rejected_ends_with_no_operation() {
 	] {
 		let (mut app, row, _, plain, _) = carried_app();
 		send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
-		Ui::drag_inside(&mut app);
+		app.ui.drag_inside();
 		send(&mut app, touch_move(1, 5.0, 40.0), Some(plain));
 		app.log.clear();
 		send(&mut app, end.clone(), Some(plain));
@@ -1073,7 +1213,7 @@ fn a_carried_drag_abandoned_or_rejected_ends_with_no_operation() {
 	// After Esc the finger moves on as a plain press that clicks nothing.
 	let (mut app, row, _, plain, _) = carried_app();
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
-	Ui::drag_inside(&mut app);
+	app.ui.drag_inside();
 	send(&mut app, key(Key::Escape, false), None);
 	app.log.clear();
 	send(&mut app, touch_move(1, 5.0, 60.0), Some(plain));
@@ -1091,7 +1231,7 @@ fn a_carried_drag_with_no_press_to_follow_ends_at_once() {
 		None,
 		DragOps::COPY,
 	);
-	assert!(Ui::drag_inside(&mut app));
+	assert!(app.ui.drag_inside());
 	assert_eq!(app.log, ["end"]);
 	assert!(app.ui.input.drag_out().is_none());
 }
@@ -1160,6 +1300,58 @@ fn tooltip_stays_warm_across_neighbors() {
 	let cold = 700.0 + tuning().tooltip_warm_ms + 1.0;
 	assert_eq!(tip_at(&mut app, cold + 16.0), None, "cooled down");
 	assert_eq!(tip_at(&mut app, cold + tuning().tooltip_delay_ms).map(|t| t.0), Some(b));
+}
+
+#[test]
+fn top_layer_escape_respects_tiers_and_returns_modal_focus() {
+	use crate::top_layer::{InputTrap, LayerTier};
+	let mut app = app();
+	let body = app.ui.body();
+	let opener = el(&mut app, body, Tag::Input);
+	let modal = el(&mut app, body, Tag::Div);
+	let field = el(&mut app, modal, Tag::Input);
+	let menu = el(&mut app, modal, Tag::Div);
+	let old_menu = el(&mut app, body, Tag::Div);
+	app.ui
+		.show_top_layer(old_menu, LayerTier::Menu, InputTrap::None);
+	app.ui.focus(opener);
+	app.ui
+		.show_top_layer(modal, LayerTier::Modal, InputTrap::Modal);
+	assert!(!app.ui.layer_allows(old_menu), "an earlier page menu cannot poke through a modal");
+	assert_eq!(app.ui.top_layer(), Some(modal));
+	app.ui.focus(field);
+	app.ui
+		.show_top_layer(menu, LayerTier::Menu, InputTrap::None);
+	app.ui.focus(opener);
+	assert_eq!(app.ui.focused(), Some(field));
+	assert!(send(&mut app, key(Key::Escape, false), None));
+	assert_eq!(app.ui.top_layer(), Some(modal));
+	assert!(app.ui.attr(menu, "hidden").is_some());
+	log(&mut app, body, EventKind::KeyDown, "background hotkey");
+	send(&mut app, key(Key::Enter, false), None);
+	assert!(app.log.is_empty(), "a modal shortcut must not escape to the window keymap");
+	assert!(send(&mut app, key(Key::Escape, false), None));
+	assert_eq!(app.ui.focused(), Some(opener));
+}
+
+#[test]
+fn top_layer_outside_press_exempts_invoker_then_reaches_target() {
+	use crate::top_layer::{InputTrap, LayerTier};
+	let mut app = app();
+	let body = app.ui.body();
+	let opener = el(&mut app, body, Tag::Button);
+	let other = el(&mut app, body, Tag::Button);
+	let pop = el(&mut app, body, Tag::Div);
+	app.ui
+		.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+	app.ui.set_layer_light_dismiss(pop, Some(opener));
+	send(&mut app, down(1), Some(opener));
+	assert_eq!(app.ui.top_layer(), Some(pop));
+	send(&mut app, up(), Some(opener));
+	log(&mut app, other, EventKind::PointerDown, "outside");
+	send(&mut app, down(1), Some(other));
+	assert!(app.ui.top_layer().is_none());
+	assert_eq!(app.log, ["outside"]);
 }
 
 #[test]
@@ -1273,14 +1465,14 @@ fn a_wake_up_stays_a_timer_until_the_clock_reaches_it() {
 	app.ui.wake_at(300.0);
 	app.ui.wake_at(200.0);
 	assert_eq!(app.ui.next_timer_due(), Some(200.0), "the earliest wins");
-	app.ui.set_time(200.0);
+	let frame = app.ui.begin_frame(200.0);
 	assert_eq!(app.ui.next_timer_due(), Some(300.0), "the one reached goes, the later one stays");
 	// A tick asks for its next wake-up after the frame's start; the
 	// frame's update keeps it.
 	app.ui.wake_at(730.0);
-	app.ui.update(200.0);
+	app.ui.advance_frame(frame);
 	assert_eq!(app.ui.next_timer_due(), Some(300.0));
-	app.ui.set_time(300.0);
+	app.ui.update(300.0);
 	assert_eq!(app.ui.next_timer_due(), Some(730.0));
 }
 
@@ -1511,7 +1703,7 @@ fn a_long_press_in_a_field_shows_its_edit_menu() {
 	app.ui.update(0.0);
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
 	app.ui.update(tuning().long_press_ms);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	let menu = app
 		.ui
 		.input
@@ -1542,7 +1734,7 @@ fn a_long_press_in_a_field_shows_its_edit_menu() {
 	app.ui.set_attr(input, "readonly", "");
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
 	app.ui.update(tuning().long_press_ms * 3.0);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	let menu = app
 		.ui
 		.input
@@ -1595,7 +1787,7 @@ fn keys_go_to_the_focused_field_and_are_left_to_the_host_unless_prevented() {
 	log(&mut app, body, EventKind::KeyDown, "body");
 	assert!(!send(&mut app, key(Key::Char('x'), false), None), "unprevented keys reach text input");
 	app.ui
-		.on(input, EventKind::KeyDown, |_: &mut App, event: &mut Event| {
+		.on(input, EventKind::KeyDown, |_: &mut Document, event: &mut Event| {
 			if event.key == Some(Key::Enter) {
 				event.prevent();
 			}
@@ -1620,9 +1812,9 @@ fn keys_go_to_the_focused_field_and_are_left_to_the_host_unless_prevented() {
 fn a_key_the_ime_passes_back_after_committing_reaches_handlers() {
 	let (mut app, area) = textarea_app("");
 	app.ui
-		.on(area, EventKind::KeyDown, |app: &mut App, event: &mut Event| {
+		.on(area, EventKind::KeyDown, |doc: &mut Document, event: &mut Event| {
 			if event.key == Some(Key::Enter) {
-				app.log.push("enter".into());
+				push_log(doc, "enter");
 				event.prevent();
 			}
 		});
@@ -1665,9 +1857,9 @@ fn keys_go_on_to_a_focused_page_unless_prevented() {
 	send(&mut app, up(), Some(first));
 	let body = app.ui.body();
 	app.ui
-		.on(body, EventKind::KeyDown, |app: &mut App, event: &mut Event| {
+		.on(body, EventKind::KeyDown, |doc: &mut Document, event: &mut Event| {
 			if let Some(Key::Char(c)) = event.key {
-				app.log.push(c.to_string());
+				push_log(doc, c.to_string());
 			}
 			if event.key == Some(Key::Char('t')) {
 				event.prevent();
@@ -1765,8 +1957,8 @@ fn a_press_never_rings_what_its_own_handler_focuses() {
 	app.ui.set_attr(list, "tabindex", -1);
 	let row = el(&mut app, list, Tag::Div);
 	app.ui
-		.on(list, EventKind::PointerDown, move |app: &mut App, ev: &mut Event| {
-			app.ui.focus(list);
+		.on(list, EventKind::PointerDown, move |doc: &mut Document, ev: &mut Event| {
+			doc.focus(list);
 			ev.prevent();
 		});
 	let visible = |app: &App, n| state(app, n, ElementState::FOCUS_VISIBLE);
@@ -1794,8 +1986,8 @@ fn a_press_keeping_focus_leaves_it_where_a_handler_put_it() {
 	let content = el(&mut app, pane, Tag::Div);
 	let button = el(&mut app, content, Tag::Button);
 	app.ui
-		.on(pane, EventKind::PointerDown, move |app: &mut App, ev: &mut Event| {
-			app.ui.focus(input);
+		.on(pane, EventKind::PointerDown, move |doc: &mut Document, ev: &mut Event| {
+			doc.focus(input);
 			if ev.mods.shift {
 				ev.keep_focus();
 			}
@@ -1830,10 +2022,14 @@ fn a_press_keeping_focus_leaves_it_where_a_handler_put_it() {
 /// Mounts a light-dismiss popup under `parent` toggled by `invoker`; its
 /// dismissal logs `dismiss NAME` and removes it.
 fn popup(app: &mut App, parent: NodeId, invoker: Option<NodeId>, name: &'static str) -> NodeId {
+	use crate::top_layer::{InputTrap, LayerTier};
 	let pop = el(app, parent, Tag::Div);
-	app.ui.light_dismiss(pop, invoker, move |app: &mut App| {
-		app.log.push(format!("dismiss {name}"));
-		app.ui.remove(pop);
+	app.ui
+		.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+	app.ui.set_layer_light_dismiss(pop, invoker);
+	app.ui.on_layer_dismiss(pop, move |doc: &mut Document| {
+		push_log(doc, format!("dismiss {name}"));
+		doc.remove(pop);
 	});
 	pop
 }
@@ -1846,11 +2042,11 @@ fn a_press_outside_dismisses_a_popup_before_any_handler_can_keep_it() {
 	let button = el(&mut app, body, Tag::Button);
 	// A drawing surface keeps every press to itself.
 	app.ui
-		.on(canvas, EventKind::PointerDown, |app: &mut App, ev: &mut Event| {
+		.on(canvas, EventKind::PointerDown, |doc: &mut Document, ev: &mut Event| {
 			ev.prevent();
 			ev.stop();
 			ev.keep_focus();
-			app.log.push("canvas down".into());
+			push_log(doc, "canvas down");
 		});
 	let menu = popup(&mut app, body, Some(button), "menu");
 	let item = el(&mut app, menu, Tag::Button);
@@ -2227,7 +2423,7 @@ fn a_password_field_shows_a_mask_per_character() {
 		assert_eq!(caret_x(&app, password, at), mask_x(&app, k), "boundary {k}");
 	}
 
-	let r = app.ui.rect_now(password);
+	let r = app.ui.rect_now(password).raw();
 	let origin = app
 		.ui
 		.node(password)
@@ -2318,6 +2514,76 @@ fn overwrite_mode_types_over_graphemes_up_to_the_line_break() {
 	app.ui.set_field_behavior(area, None);
 	send(&mut app, InputEvent::Text("y".into()), None);
 	assert_eq!(app.ui.input_value(area), "xyf", "insertion again");
+}
+
+#[test]
+fn controlled_field_echo_preserves_composition_undo_and_selection() {
+	let (mut app, area) = textarea_app("");
+	app.ui.sync_input_value(area, Some("draft"), "ab");
+	app.ui.update(1.0);
+	let lines = app.ui.field_lines_key(area);
+	let (value, selection) = app.ui.field_generations(area);
+	app.ui.select_input_range(area, 1, 1);
+	let (moved_value, moved_selection) = app.ui.field_generations(area);
+	assert_eq!(value, moved_value);
+	assert_ne!(selection, moved_selection);
+	assert_eq!(lines, app.ui.field_lines_key(area), "only the insertion point moved");
+	send(&mut app, InputEvent::Text("é".into()), None);
+	app.ui.sync_input_value(area, Some("draft"), "ab");
+	assert_eq!(app.ui.input_value(area), "aéb", "a stale render doesn't overwrite the user's edit");
+	send(&mut app, InputEvent::Preedit { text: "ni".into(), cursor: None }, None);
+	app.ui.sync_input_value(area, Some("draft"), "aéb");
+	let f = app.ui.node(area).input.field();
+	assert_eq!(f.caret, 3);
+	assert_eq!(f.preedit.as_ref().map(|p| p.text.as_str()), Some("ni"));
+	send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
+	command(&mut app, EditCommand::Undo);
+	assert_eq!(app.ui.input_value(area), "ab");
+	app.ui.sync_input_value(area, Some("draft"), "!ab");
+	assert_eq!(app.ui.node(area).input().caret(), 2, "model prefix insertion maps the caret");
+}
+
+#[test]
+fn rekeying_a_focused_field_rejects_old_spans_and_undo() {
+	let (mut app, area) = textarea_app("");
+	app.ui.sync_input_value(area, Some("one"), "日本");
+	app.ui.insert_input_text(area, "語");
+	let old = app.ui.field_span(area, 0..3).unwrap();
+	assert!(app.ui.field_span(area, 0..2).is_none());
+	send(&mut app, InputEvent::Preedit { text: "ni".into(), cursor: None }, None);
+	app.ui.sync_input_value(area, Some("two"), "日本語");
+	assert_eq!(app.ui.focused(), Some(area));
+	assert!(app.ui.node(area).input.field().preedit.is_none());
+	assert!(!app.ui.replace_field_span(area, old, "x"), "prior identity even with identical bytes");
+	command(&mut app, EditCommand::Undo);
+	assert_eq!(app.ui.input_value(area), "日本語");
+}
+
+#[test]
+fn viewport_resize_follows_an_active_caret_but_not_a_scrolled_draft() {
+	let (mut app, area) = textarea_app("height:50vh;line-height:20px");
+	app.ui.set_viewport(320.0, 180.0, 1.0);
+	app.ui.set_input_value(area, &"a\n".repeat(16));
+	app.ui.update(1.0);
+	let old = scroll_top(&app, area);
+	app.ui.set_viewport(320.0, 100.0, 1.0);
+	app.ui.update(2.0);
+	assert!(scroll_top(&app, area) > old, "keyboard resize while following");
+	app.ui.set_scroll(area, 0.0, 20.0);
+	app.ui.set_viewport(320.0, 80.0, 1.0);
+	app.ui.update(3.0);
+	assert_eq!(scroll_top(&app, area), 20.0, "keyboard resize after scrolling the draft");
+}
+
+#[test]
+fn nonfinite_scroll_ingress_preserves_axes_or_normalizes_cssom() {
+	let (mut doc, [outer, ..], _) = nested_doc("");
+	doc.set_scroll(outer, 35.0, 45.0);
+	doc.set_scroll(outer, f32::NAN, 55.0);
+	doc.set_scroll(outer, 65.0, f32::INFINITY);
+	assert_eq!(doc.node(outer).scroll, gfx::Vec2::new(65.0, 55.0));
+	doc.scroll_to(outer, f32::NEG_INFINITY, f32::NAN, ScrollBehavior::Instant);
+	assert_eq!(doc.node(outer).scroll, gfx::Vec2::ZERO);
 }
 
 #[test]
@@ -2535,9 +2801,9 @@ fn prevented_wheel_does_not_scroll() {
 	let body = app.ui.body();
 	let canvas = el(&mut app, body, Tag::Div);
 	app.ui
-		.on(canvas, EventKind::Wheel, |app: &mut App, event: &mut Event| {
+		.on(canvas, EventKind::Wheel, |doc: &mut Document, event: &mut Event| {
 			event.prevent();
-			app.log.push(format!("{:?}", event.delta));
+			push_log(doc, format!("{:?}", event.delta));
 		});
 	let wheel = InputEvent::Wheel {
 		x:        1.0,
@@ -2772,7 +3038,7 @@ fn a_prevented_precise_gesture_still_catches_pending_wheel_motion() {
 	app.ui.update(16.0);
 	let at = scroll_top(&app, s);
 	app.ui
-		.on(s, EventKind::Wheel, |_: &mut App, event| event.prevent());
+		.on(s, EventKind::Wheel, |_: &mut Document, event| event.prevent());
 	send(&mut app, pad(0.0, 7.0, ScrollPhase::Began, ScrollPhase::None), Some(items[0]));
 	assert!(app.ui.input.wheels.is_empty());
 	run_frames(&mut app, 16.0);
@@ -3191,14 +3457,14 @@ fn a_wheel_handler_redirects_vertical_travel_sideways() {
 	let wide = el(&mut app, strip, Tag::Div);
 	app.ui.add_class(wide, "wide");
 	app.ui
-		.on(strip, EventKind::Wheel, |_: &mut App, e: &mut Event| {
+		.on(strip, EventKind::Wheel, |_: &mut Document, e: &mut Event| {
 			e.delta = gfx::Vec2::new(e.delta[0] + e.delta[1], 0.0);
 		});
 	let body = app.ui.body();
 	app.ui
-		.on(body, EventKind::Swipe, |app: &mut App, e: &mut Event| {
+		.on(body, EventKind::Swipe, |doc: &mut Document, e: &mut Event| {
 			e.prevent();
-			app.log.push(format!("swipe {:?}", e.phase));
+			push_log(doc, format!("swipe {:?}", e.phase));
 		});
 	app.ui.update(16.0);
 	let scrolls = |app: &App| (app.ui.node(strip).scroll, scroll_top(app, s));
@@ -3247,7 +3513,10 @@ fn paragraphs_app() -> (App, NodeId, NodeId) {
 /// Replaces `node`'s text node with a new one, as an app re-rendering it does.
 fn rerender(app: &mut App, node: NodeId) {
 	let text = app.ui.text_content(node);
-	app.ui.clear_children(node);
+	let old = app.ui.children(node).first().copied();
+	if let Some(old) = old {
+		app.ui.remove(old);
+	}
 	app.ui.append_text(node, &text);
 }
 
@@ -3270,11 +3539,14 @@ fn selection_bounds_exclude_subtrees_outside_the_selection() {
 	let start_text = app.ui.children(a)[0];
 	let end_text = app.ui.children(b)[0];
 	app.ui.update(0.0);
-	super::select::set_selection(
-		&mut app.ui,
-		Some(Selection { anchor: TextPos::new(start_text, 0), focus: TextPos::new(end_text, 3) }),
-	);
-	let doc = app.ui.document();
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&app.ui, start_text, 0),
+			focus:  TextPos::new(&app.ui, end_text, 3),
+		});
+		super::select::set_selection(&mut app.ui, selection);
+	};
+	let doc = &app.ui;
 	let bounds = super::select::Bounds::new(doc).expect("the selection has bounds");
 	assert!(bounds.excludes_subtree(doc, pre), "a subtree before the start");
 	assert!(bounds.excludes_subtree(doc, post), "a subtree after the end");
@@ -3380,15 +3652,18 @@ fn selection_bounds_match_brute_force_tree_order() {
 		.children(app.ui.children(app.ui.children(ancestor_el)[1])[0])[0];
 
 	let cases = [
-		(TextPos::new(shallow_start, 2), TextPos::new(deep_end, 4)),
-		(TextPos::new(deep_start, 1), TextPos::new(shallow_end, 5)),
-		(TextPos::new(same_text, 1), TextPos::new(same_text, 6)),
-		(TextPos::new(ancestor_el, 0), TextPos::new(descendant_text, 4)),
+		(TextPos::new(&app.ui, shallow_start, 2), TextPos::new(&app.ui, deep_end, 4)),
+		(TextPos::new(&app.ui, deep_start, 1), TextPos::new(&app.ui, shallow_end, 5)),
+		(TextPos::new(&app.ui, same_text, 1), TextPos::new(&app.ui, same_text, 6)),
+		(TextPos::new(&app.ui, ancestor_el, 0), TextPos::new(&app.ui, descendant_text, 4)),
 	];
 
 	for (anchor, focus) in cases {
-		super::select::set_selection(&mut app.ui, Some(Selection { anchor, focus }));
-		let doc = app.ui.document();
+		{
+			let selection = Some(Selection { anchor, focus });
+			super::select::set_selection(&mut app.ui, selection);
+		};
+		let doc = &app.ui;
 		let bounds = super::select::Bounds::new(doc).expect("the selection has bounds");
 		let (start, end) = bounds.ends();
 		let mut all = Vec::new();
@@ -3439,13 +3714,13 @@ fn extending_a_selection_repaints_only_the_end_that_moved() {
 	app.ui.update(0.0);
 
 	let select = |app: &mut App, anchor: usize, focus: usize| {
-		super::select::set_selection(
-			&mut app.ui,
-			Some(Selection {
-				anchor: TextPos::new(texts[anchor], 0),
-				focus:  TextPos::new(texts[focus], 0),
-			}),
-		);
+		{
+			let selection = Some(Selection {
+				anchor: TextPos::new(&app.ui, texts[anchor], 0),
+				focus:  TextPos::new(&app.ui, texts[focus], 0),
+			});
+			super::select::set_selection(&mut app.ui, selection);
+		};
 	};
 	let marked = |app: &App, node: NodeId| app.ui.node(node).dirty.contains(Dirty::PAINT);
 
@@ -3605,14 +3880,17 @@ fn a_copied_list_keeps_each_marker_on_its_items_line() {
 	let second = el(&mut app, ol, Tag::Li);
 	app.ui.append_text(second, "two");
 	app.ui.update(0.0);
-	let doc = app.ui.document();
+	let doc = &app.ui;
 	let marker = doc.node(first).children[0];
 	let start = doc.node(marker).children[0];
 	let end = *doc.node(second).children.last().expect("item text");
-	super::select::set_selection(
-		&mut app.ui,
-		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, 3) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&app.ui, start, 0),
+			focus:  TextPos::new(&app.ui, end, 3),
+		});
+		super::select::set_selection(&mut app.ui, selection);
+	};
 	assert_eq!(selection_text(&app.ui), "1. one\n   \u{25e6} nested\n2. two");
 }
 
@@ -3622,10 +3900,13 @@ fn select_between(app: &mut App, from: NodeId, to: NodeId) {
 	let start = app.ui.children(from)[0];
 	let end = *app.ui.children(to).last().expect("text");
 	let len = app.ui.text_content(end).len();
-	super::select::set_selection(
-		&mut app.ui,
-		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, len) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&app.ui, start, 0),
+			focus:  TextPos::new(&app.ui, end, len),
+		});
+		super::select::set_selection(&mut app.ui, selection);
+	};
 }
 
 /// A selected table copies as tab-separated values: a tab between a row's
@@ -3839,8 +4120,8 @@ fn a_generated_grip_strip_shows_its_own_cursor() {
 fn a_captured_resize_keeps_its_cursor_until_release() {
 	let (mut app, grip) = grip_app(".g{width:7px;height:100px;cursor:row-resize}");
 	app.ui
-		.on(grip, EventKind::PointerDown, |app: &mut App, event: &mut Event| {
-			app.ui.set_pointer_capture(event.current);
+		.on(grip, EventKind::PointerDown, |doc: &mut Document, event: &mut Event| {
+			doc.set_pointer_capture(event.current);
 		});
 	let press = |x, y| InputEvent::PointerDown {
 		x,
@@ -3926,12 +4207,6 @@ fn programmatic_scrolls_land_on_mandatory_snap_positions() {
 	assert_eq!(scroll_top(&app, s), 700.0, "scrollIntoView (740) lands on a snap position too");
 }
 
-impl crate::HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
 /// Logs `kind` events reaching `node` as `label`, with `detail` of them.
 fn log_with(
 	app: &mut App,
@@ -3941,13 +4216,16 @@ fn log_with(
 	detail: fn(&Event) -> String,
 ) {
 	app.ui
-		.on(node, kind, move |app: &mut App, event: &mut Event| {
+		.on(node, kind, move |doc: &mut Document, event: &mut Event| {
 			let detail = detail(event);
-			app.log.push(if detail.is_empty() {
-				label.to_owned()
-			} else {
-				format!("{label} {detail}")
-			});
+			push_log(
+				doc,
+				if detail.is_empty() {
+					label.to_owned()
+				} else {
+					format!("{label} {detail}")
+				},
+			);
 		});
 }
 
@@ -4001,7 +4279,7 @@ fn pointer_events_carry_their_pointer_and_mouse_pressure() {
 		mods,
 	};
 	app.ui
-		.on(button, EventKind::PointerDown, move |_: &mut App, event: &mut Event| {
+		.on(button, EventKind::PointerDown, move |_: &mut Document, event: &mut Event| {
 			assert_eq!(event.pointer, pen, "tilt and primary pass through");
 		});
 	send(&mut app, at(pen), Some(button));
@@ -4094,18 +4372,16 @@ fn magnify_and_rotate_stay_with_the_element_their_gesture_began_on() {
 	let b = el(&mut app, body, Tag::Div);
 	let name = move |event: &Event| if event.target == a { "a" } else { "b" };
 	app.ui
-		.on(body, EventKind::Magnify, move |app: &mut App, e: &mut Event| {
-			app.log
-				.push(format!("magnify {} {:?} {}", name(e), e.phase, e.scale));
+		.on(body, EventKind::Magnify, move |doc: &mut Document, e: &mut Event| {
+			push_log(doc, format!("magnify {} {:?} {}", name(e), e.phase, e.scale));
 		});
 	app.ui
-		.on(body, EventKind::Rotate, move |app: &mut App, e: &mut Event| {
-			app.log
-				.push(format!("rotate {} {:?} {}", name(e), e.phase, e.rotation));
+		.on(body, EventKind::Rotate, move |doc: &mut Document, e: &mut Event| {
+			push_log(doc, format!("rotate {} {:?} {}", name(e), e.phase, e.rotation));
 		});
 	app.ui
-		.on(body, EventKind::SmartMagnify, move |app: &mut App, e: &mut Event| {
-			app.log.push(format!("smart {} {},{}", name(e), e.x, e.y));
+		.on(body, EventKind::SmartMagnify, move |doc: &mut Document, e: &mut Event| {
+			push_log(doc, format!("smart {} {},{}", name(e), e.x, e.y));
 		});
 	let magnify = |scale, phase| InputEvent::Magnify { x: 1.0, y: 1.0, scale, phase };
 	let rotate = |degrees, phase| InputEvent::Rotate { x: 1.0, y: 1.0, degrees, phase };
@@ -4165,8 +4441,8 @@ fn wheel_handlers_see_the_gesture_and_momentum_phases() {
 	let mut app = app();
 	let body = app.ui.body();
 	app.ui
-		.on(body, EventKind::Wheel, |app: &mut App, e: &mut Event| {
-			app.log.push(format!("{:?} {:?}", e.phase, e.momentum));
+		.on(body, EventKind::Wheel, |doc: &mut Document, e: &mut Event| {
+			push_log(doc, format!("{:?} {:?}", e.phase, e.momentum));
 		});
 	for (phase, momentum) in [
 		(Began, ScrollPhase::None),
@@ -4204,14 +4480,13 @@ fn swipe_app_with(css: &str, claim: bool) -> (App, NodeId, NodeId) {
 	let (mut app, s, items) = scroller_app(css);
 	let body = app.ui.body();
 	app.ui
-		.on(body, EventKind::Swipe, move |app: &mut App, e: &mut Event| {
+		.on(body, EventKind::Swipe, move |doc: &mut Document, e: &mut Event| {
 			if claim && e.phase == ScrollPhase::Began {
 				e.prevent();
 			}
 			let direction = e.swipe.expect("a swipe has a direction");
 			let kind = e.swipe_kind;
-			app.log
-				.push(format!("{kind:?} {direction:?} {:?} {:.2}", e.phase, e.progress));
+			push_log(doc, format!("{kind:?} {direction:?} {:?} {:.2}", e.phase, e.progress));
 		});
 	log(&mut app, body, EventKind::Wheel, "wheel");
 	(app, s, items[0])
@@ -4252,7 +4527,7 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	{
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("Scroll Right Canceled 0.19"));
+	assert_eq!(app.log.borrow().last().map(String::as_str), Some("Scroll Right Canceled 0.19"));
 
 	// Far, then a flick back: springs back too.
 	let (mut app, _, item) = swipe_app(true);
@@ -4261,7 +4536,7 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	{
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
-	assert_eq!(app.log[2..], [
+	assert_eq!(app.log.borrow()[2..], [
 		"Scroll Left Began 0.00",
 		"Scroll Left Changed 0.73",
 		"Scroll Left Changed 0.65",
@@ -4273,7 +4548,11 @@ fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	for (dx, phase) in [(-6.0, Began), (-30.0, Changed), (-6.0, Began)] {
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 	}
-	assert_eq!(app.log[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14", "wheel"]);
+	assert_eq!(app.log.borrow()[2..], [
+		"Scroll Right Began 0.00",
+		"Scroll Right Canceled 0.14",
+		"wheel"
+	]);
 }
 
 /// Chrome's Mac history swipe starts only when the overscroll's behavior
@@ -4289,7 +4568,10 @@ fn overscroll_behavior_x_keeps_a_sideways_scroll_from_becoming_a_swipe() {
 		for (dx, phase) in [(-6.0, Began), (-30.0, Changed), (-100.0, Changed)] {
 			send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), Some(item));
 		}
-		app.log.iter().any(|line| line.ends_with("Began 0.00"))
+		app.log
+			.borrow()
+			.iter()
+			.any(|line| line.ends_with("Began 0.00"))
 	};
 	assert!(offered(""), "nothing stops the sideways travel");
 	assert!(!offered(".s{overscroll-behavior-x:contain}"), "a scroller with nothing to scroll on x");
@@ -4333,12 +4615,12 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 	for (dy, phase) in [(0.0, Began), (-20.0, Changed), (-5.0, Changed), (0.0, Ended)] {
 		send(&mut app, fingers(0.0, dy, phase), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("Fingers Up Canceled 0.10"));
+	assert_eq!(app.log.borrow().last().map(String::as_str), Some("Fingers Up Canceled 0.10"));
 	let (mut app, _, item) = swipe_app(true);
 	for (dy, phase) in [(0.0, Began), (200.0, Changed), (0.0, Canceled)] {
 		send(&mut app, fingers(0.0, dy, phase), Some(item));
 	}
-	assert_eq!(app.log.last().map(String::as_str), Some("Fingers Down Canceled 0.78"));
+	assert_eq!(app.log.borrow().last().map(String::as_str), Some("Fingers Down Canceled 0.78"));
 
 	// Unclaimed: offered once, then ignored.
 	let (mut app, _, item) = swipe_app(false);
@@ -4545,7 +4827,7 @@ fn a_claimed_swipe_whose_element_is_removed_goes_on_to_its_claimant() {
 	for (dx, phase) in [(-2.0, Changed), (0.0, Ended)] {
 		send(&mut app, pad(dx, 0.0, phase, ScrollPhase::None), None);
 	}
-	assert_eq!(app.log[2..], [
+	assert_eq!(app.log.borrow()[2..], [
 		"Scroll Right Began 0.00",
 		"Scroll Right Changed 0.15",
 		"Scroll Right Canceled 0.15",
@@ -4567,7 +4849,7 @@ fn a_claimed_swipe_whose_end_never_comes_still_ends_at_its_claimant() {
 	for (dx, momentum) in [(-20.0, Began), (-5.0, Changed), (0.0, Ended)] {
 		assert!(send(&mut app, pad(dx, 0.0, ScrollPhase::None, momentum), Some(item)));
 	}
-	assert_eq!(app.log[2..], [
+	assert_eq!(app.log.borrow()[2..], [
 		"Scroll Right Began 0.00",
 		"Scroll Right Changed 0.53",
 		"Scroll Right Ended 0.53"
@@ -4577,7 +4859,7 @@ fn a_claimed_swipe_whose_end_never_comes_still_ends_at_its_claimant() {
 	let (mut app, _, item) = swipe_app(true);
 	claim(&mut app, item, &[(-6.0, Began), (-30.0, Changed), (-2.0, Changed)]);
 	send(&mut app, pad(-1.0, 0.0, ScrollPhase::None, Began), Some(item));
-	assert_eq!(app.log.last().map(String::as_str), Some("Scroll Right Canceled 0.15"));
+	assert_eq!(app.log.borrow().last().map(String::as_str), Some("Scroll Right Canceled 0.15"));
 
 	// A mouse wheel turning mid-swipe cancels it and scrolls.
 	let (mut app, _, item) = swipe_app(true);
@@ -4593,14 +4875,18 @@ fn a_claimed_swipe_whose_end_never_comes_still_ends_at_its_claimant() {
 		mods:     Modifiers::default(),
 	};
 	send(&mut app, wheel, Some(item));
-	assert_eq!(app.log[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14", "wheel"]);
+	assert_eq!(app.log.borrow()[2..], [
+		"Scroll Right Began 0.00",
+		"Scroll Right Canceled 0.14",
+		"wheel"
+	]);
 
 	// The window losing key focus mid-swipe cancels it; the rest coasts.
 	let (mut app, _, item) = swipe_app(true);
 	claim(&mut app, item, &[(-6.0, Began), (-30.0, Changed)]);
 	send(&mut app, InputEvent::WindowFocus(false), None);
 	assert!(send(&mut app, pad(-4.0, 0.0, ScrollPhase::None, Began), Some(item)));
-	assert_eq!(app.log[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14"]);
+	assert_eq!(app.log.borrow()[2..], ["Scroll Right Began 0.00", "Scroll Right Canceled 0.14"]);
 
 	// Three fingers too.
 	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
@@ -4641,7 +4927,7 @@ fn unclaimed_prevented_or_vertical_scrolls_stay_scrolls() {
 	// A canvas that pans on Wheel never sees a swipe.
 	let (mut app, _, item) = swipe_app(true);
 	app.ui
-		.on(item, EventKind::Wheel, |_: &mut App, event: &mut Event| event.prevent());
+		.on(item, EventKind::Wheel, |_: &mut Document, event: &mut Event| event.prevent());
 	gesture(&mut app, item, &[
 		(gfx::Vec2::new(-6.0, 0.0), Began),
 		(gfx::Vec2::new(-30.0, 0.0), Changed),
@@ -4678,7 +4964,7 @@ fn force_click_fires_once_per_press_and_prevented_takes_the_click() {
 		log(&mut app, node, EventKind::Click, "click");
 	}
 	app.ui
-		.on(deep, EventKind::ForceClick, |_: &mut App, event: &mut Event| event.prevent());
+		.on(deep, EventKind::ForceClick, |_: &mut Document, event: &mut Event| event.prevent());
 	let pressure = |stage, pressure| InputEvent::Pressure { x: 1.0, y: 1.0, stage, pressure };
 	assert!(!send(&mut app, pressure(2, 0.5), Some(plain)), "no press, no force click");
 	send(&mut app, down(1), Some(plain));
@@ -4785,7 +5071,9 @@ fn a_second_finger_pinches_after_the_panned_scroller_was_rerendered_away() {
 fn a_pan_whose_scroller_the_cancel_rerendered_pans_nothing() {
 	let (mut app, s, items) = scroller_app("");
 	app.ui
-		.on(items[0], EventKind::PointerCancel, move |app: &mut App, _: &mut Event| app.ui.remove(s));
+		.on(items[0], EventKind::PointerCancel, move |doc: &mut Document, _: &mut Event| {
+			doc.remove(s);
+		});
 	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
 	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
 	send(&mut app, touch_move(1, 50.0, 20.0), None);
@@ -4809,9 +5097,9 @@ fn a_move_handler_capturing_the_touch_lets_go_of_the_press() {
 	let row = el(&mut app, sheet, Tag::Button);
 	log_presses(&mut app, row);
 	app.ui
-		.on(sheet, EventKind::PointerMove, |app: &mut App, event: &mut Event| {
+		.on(sheet, EventKind::PointerMove, |doc: &mut Document, event: &mut Event| {
 			if event.y >= 11.0 {
-				app.ui.set_pointer_capture(event.current);
+				doc.set_pointer_capture(event.current);
 			}
 		});
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
@@ -4822,7 +5110,7 @@ fn a_move_handler_capturing_the_touch_lets_go_of_the_press() {
 	assert_eq!(app.ui.next_timer_due(), None, "no long press");
 	send(&mut app, touch_move(1, 5.0, 12.0), Some(row));
 	send(&mut app, touch_up(1, 5.0, 12.0), Some(row));
-	assert_eq!(app.log, ["down", "move", "move"], "later events go to the sheet; no click");
+	assert_eq!(app.log, ["down", "move", "move", "cancel"], "losing row gets one cancel; no click");
 	assert!(!state(&app, row, ElementState::ACTIVE));
 }
 
@@ -4838,7 +5126,7 @@ fn a_press_past_the_slop_lets_go_of_active_unless_kept_from_its_start() {
 
 	// A control that runs its own drag from the press keeps its pressed look.
 	app.ui
-		.on(button, EventKind::PointerDown, |_: &mut App, event: &mut Event| event.prevent());
+		.on(button, EventKind::PointerDown, |_: &mut Document, event: &mut Event| event.prevent());
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
 	send(&mut app, touch_move(1, 5.0, 30.0), Some(button));
 	assert!(state(&app, button, ElementState::ACTIVE), "kept from its start");
@@ -4886,7 +5174,7 @@ fn a_touch_drag_pans_the_scroller_after_canceling_the_press() {
 	let (mut app, s, items) = scroller_app("");
 	log_presses(&mut app, items[0]);
 	app.ui
-		.on(items[0], EventKind::PointerDown, |_: &mut App, event: &mut Event| event.prevent());
+		.on(items[0], EventKind::PointerDown, |_: &mut Document, event: &mut Event| event.prevent());
 	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
 	send(&mut app, touch_move(1, 50.0, 20.0), Some(items[0]));
 	send(&mut app, touch_up(1, 50.0, 20.0), Some(items[0]));
@@ -4914,7 +5202,7 @@ fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 	let mut tops = vec![lifted];
 	while app.ui.update(t + 16.0) {
 		t += 16.0;
-		crate::run_callbacks(&mut app);
+		app.ui.run_callbacks();
 		tops.push(scroll_top(&app, s));
 		assert!(t < 10_000.0, "never settles");
 	}
@@ -4965,7 +5253,7 @@ fn kinetic_wheel_coasts_a_lifted_trackpad_scroll_on_as_momentum_wheels() {
 	let mut tops = vec![scroll_top(&app, s)];
 	while app.ui.update(t + 16.0) {
 		t += 16.0;
-		crate::run_callbacks(&mut app);
+		app.ui.run_callbacks();
 		tops.push(scroll_top(&app, s));
 		assert!(t < 10_000.0, "never settles");
 	}
@@ -4973,7 +5261,7 @@ fn kinetic_wheel_coasts_a_lifted_trackpad_scroll_on_as_momentum_wheels() {
 	// 0.6 px/ms coasts (0.6 − fling_stop) / −ln fling_decay ≈ 290 px.
 	assert!((300.0..340.0).contains(&end), "coasted on: {end}");
 	let delta = |l: &String| l["wheel ".len()..].parse::<f32>().unwrap();
-	let deltas: Vec<f32> = app.log.iter().map(delta).collect();
+	let deltas: Vec<f32> = app.log.borrow().iter().map(delta).collect();
 	assert!(deltas.len() > 50, "Wheel handlers see the momentum: {}", deltas.len());
 	assert!((deltas[0] - 9.4).abs() < 0.2, "at the lift velocity at once: {deltas:?}");
 	assert!(deltas.is_sorted_by(|a, b| a >= b), "decays: {deltas:?}");
@@ -4982,7 +5270,7 @@ fn kinetic_wheel_coasts_a_lifted_trackpad_scroll_on_as_momentum_wheels() {
 	// Off (the platform supplies momentum): the scroll stops at the lift.
 	let (mut app, s, _, t) = lifted_pad(false);
 	run_frames(&mut app, t);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	assert_eq!((scroll_top(&app, s), app.log.len()), (30.0, 0));
 }
 
@@ -4993,18 +5281,18 @@ fn new_wheel_input_or_a_press_stops_the_kinetic_coast() {
 		for _ in 0..3 {
 			t += 16.0;
 			app.ui.update(t);
-			crate::run_callbacks(&mut app);
+			app.ui.run_callbacks();
 		}
 		let coasting = scroll_top(&app, s);
 		assert!(coasting > 50.0, "{coasting}");
 		app.log.clear();
 		send(&mut app, interrupt, Some(item));
-		assert_eq!(app.log[0], "wheel 0.0", "its momentum is canceled first: {:?}", app.log);
+		assert_eq!(app.log.borrow()[0], "wheel 0.0", "its momentum is canceled first: {:?}", app.log);
 		let stopped = scroll_top(&app, s);
 		app.log.clear();
 		while app.ui.update(t + 16.0) {
 			t += 16.0;
-			crate::run_callbacks(&mut app);
+			app.ui.run_callbacks();
 			assert!(t < 10_000.0, "never settles");
 		}
 		assert_eq!((scroll_top(&app, s), app.log.len()), (stopped, 0), "no coast after it");
@@ -5025,7 +5313,7 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 		gfx::Vec2::new(0.0, painted),
 		"whole device px"
 	);
-	assert!((app.ui.rect(items[0]).y + painted).abs() < 1e-3, "painted pulled down");
+	assert!((app.ui.rect(items[0]).raw().y + painted).abs() < 1e-3, "painted pulled down");
 
 	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
 	let back = app.ui.node(s).input.overscroll[1];
@@ -5252,15 +5540,15 @@ fn a_long_press_opens_the_context_menu_instead_of_clicking() {
 	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
 	assert_eq!(app.ui.next_timer_due(), Some(tuning().long_press_ms), "drivers wake for it");
 	app.ui.update(tuning().long_press_ms - 1.0);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	assert_eq!(app.log, ["down"]);
 	app.ui.update(tuning().long_press_ms);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	assert_eq!(app.log, ["down", "down Secondary", "up Secondary"]);
 	assert!(state(&app, button, ElementState::ACTIVE), "held until the finger lifts");
 	assert_eq!(app.ui.next_timer_due(), None);
 	send(&mut app, touch_up(1, 5.0, 5.0), Some(button));
-	assert_eq!(app.log[3..], ["up"], "no click");
+	assert_eq!(app.log.borrow()[3..], ["up"], "no click");
 	assert!(!state(&app, button, ElementState::ACTIVE));
 
 	// Moving past the slop first (nothing to pan): no menu, no tap.
@@ -5269,7 +5557,7 @@ fn a_long_press_opens_the_context_menu_instead_of_clicking() {
 	send(&mut app, touch_move(1, 5.0, 30.0), Some(button));
 	assert_eq!(app.ui.next_timer_due(), None);
 	app.ui.update(tuning().long_press_ms * 3.0);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	send(&mut app, touch_up(1, 5.0, 30.0), Some(button));
 	assert_eq!(app.log, ["down", "move", "up"]);
 }
@@ -5314,7 +5602,7 @@ fn a_held_touch_presses_in_its_hold_and_lets_go() {
 	let body = app.ui.body();
 	let button = el(&mut app, body, Tag::Button);
 	app.ui
-		.on(button, EventKind::PointerDown, |_: &mut App, event: &mut Event| {
+		.on(button, EventKind::PointerDown, |_: &mut Document, event: &mut Event| {
 			if event.button == PointerButton::Secondary {
 				event.stop();
 			}
@@ -5327,7 +5615,7 @@ fn a_held_touch_presses_in_its_hold_and_lets_go() {
 	let half = animated_scale(&app, button);
 	assert!(half > 0.9 && half < 1.0, "pressing in: {half}");
 	app.ui.update(long);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	assert!((animated_scale(&app, button) - 0.9).abs() < 1e-3, "at depth as it fires");
 	let peak = peak_scale(&mut app, button, long);
 	assert!(peak > 1.0, "the taken long press pops back past rest: {peak}");
@@ -5365,7 +5653,7 @@ fn a_hold_taller_than_its_scroller_presses_in_about_the_part_showing() {
 
 	send(&mut app, touch_down(1, 50.0, 50.0), Some(t));
 	app.ui.update(tuning().long_press_ms - 1.0);
-	let r = app.ui.rect_now(t);
+	let r = app.ui.rect_now(t).raw();
 	assert!(r.h < 950.0, "pressed in: {r:?}");
 	// The middle of the part showing (950px down the element) is where it was.
 	let middle = r.y + 950.0 * r.h / 1000.0;
@@ -5390,7 +5678,7 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 	app.ui.host.caps.edit_menus = true;
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
 	app.ui.update(tuning().long_press_ms);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	assert_eq!(selection_text(&app.ui), "hello");
 	assert_eq!(app.log, ["down"], "no context menu");
 	send(&mut app, touch_move(1, 500.0, 5.0), Some(p));
@@ -5408,7 +5696,7 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
 	assert_eq!(selection_text(&app.ui), "", "a press clears the selection");
 	app.ui.update(tuning().long_press_ms * 2.0);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	assert_eq!(selection_text(&app.ui), "hello");
 	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
 	assert_eq!(app.log, ["down", "up", "down Secondary", "up Secondary"]);
@@ -5433,7 +5721,7 @@ fn a_handle_drag_extends_a_touch_selection() {
 	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
 	app.ui.update(tuning().long_press_ms);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
 	assert_eq!(selection_text(&app.ui), "hello");
 	app.ui.input.edit_menu = None;
@@ -5479,7 +5767,7 @@ fn a_long_press_in_a_field_selects_its_word_where_handles_show() {
 	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
 	assert_eq!(app.ui.focused(), Some(input));
 	app.ui.update(tuning().long_press_ms);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	assert_eq!(caret(&app, input), (0, 5), "the word under the finger");
 	assert_eq!(app.log, ["down Primary"], "no context menu press");
 	assert_eq!(app.ui.input.edit_menu, None, "not while the finger is down");
@@ -5547,13 +5835,13 @@ fn a_host_text_handle_drag_delivers_select() {
 		}),
 	);
 	app.ui
-		.on(area, EventKind::BeforeInput, move |app: &mut App, e: &mut Event| {
+		.on(area, EventKind::BeforeInput, move |doc: &mut Document, e: &mut Event| {
 			if let Some(BeforeInput::Select { anchor, focus }) = &e.before_input {
 				let (anchor, focus) = (*anchor, *focus);
-				app.log.push(format!("select {anchor} {focus}"));
-				let mut text = app.ui.host_text(area).cloned().expect("host text");
+				push_log(doc, format!("select {anchor} {focus}"));
+				let mut text = doc.host_text(area).cloned().expect("host text");
 				text.selection = (anchor, focus);
-				app.ui.set_host_text(area, Some(text));
+				doc.set_host_text(area, Some(text));
 			}
 		});
 	// A tap on the input: selections show handles from now on.
@@ -5584,7 +5872,7 @@ fn a_long_press_in_host_text_offers_paste() {
 	let composer = el(&mut app, body, Tag::Div);
 	app.ui.set_attr(composer, "role", "textbox");
 	app.ui
-		.on(composer, EventKind::PointerDown, |_: &mut App, e: &mut Event| e.keep_focus());
+		.on(composer, EventKind::PointerDown, |_: &mut Document, e: &mut Event| e.keep_focus());
 	app.ui.focus(area);
 	app.ui.update(0.0);
 	app.ui.host.caps.edit_menus = true;
@@ -5600,7 +5888,7 @@ fn a_long_press_in_host_text_offers_paste() {
 	);
 	send(&mut app, touch_down(1, 20.0, 10.0), Some(composer));
 	app.ui.update(tuning().long_press_ms);
-	crate::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	send(&mut app, touch_up(1, 20.0, 10.0), Some(composer));
 	assert_eq!(app.ui.focused(), Some(area));
 	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
@@ -5617,10 +5905,13 @@ fn copy_in_a_field_without_a_selection_copies_the_document_selection() {
 	app.ui.focus(field);
 	assert_eq!(app.ui.focused(), Some(field));
 	let text = app.ui.children(first)[0];
-	super::select::set_selection(
-		&mut app.ui,
-		Some(Selection { anchor: TextPos::new(text, 0), focus: TextPos::new(text, 5) }),
-	);
+	{
+		let selection = Some(Selection {
+			anchor: TextPos::new(&app.ui, text, 0),
+			focus:  TextPos::new(&app.ui, text, 5),
+		});
+		super::select::set_selection(&mut app.ui, selection);
+	};
 	assert!(command(&mut app, EditCommand::Copy));
 	assert_eq!(app.ui.input.copied.as_deref(), Some("first"));
 }
@@ -5634,20 +5925,18 @@ fn two_fingers_pinch_and_rotate_about_their_centroid() {
 	log_presses(&mut app, a);
 	let name = move |event: &Event| if event.target == a { "a" } else { "b" };
 	app.ui
-		.on(body, EventKind::Magnify, move |app: &mut App, e: &mut Event| {
-			app.log
-				.push(format!("magnify {} {:?} {:.2} @{},{}", name(e), e.phase, e.scale, e.x, e.y));
+		.on(body, EventKind::Magnify, move |doc: &mut Document, e: &mut Event| {
+			push_log(
+				doc,
+				format!("magnify {} {:?} {:.2} @{},{}", name(e), e.phase, e.scale, e.x, e.y),
+			);
 		});
 	app.ui
-		.on(body, EventKind::Rotate, move |app: &mut App, e: &mut Event| {
-			app.log.push(format!(
-				"rotate {} {:?} {:.1} @{},{}",
-				name(e),
-				e.phase,
-				e.rotation,
-				e.x,
-				e.y
-			));
+		.on(body, EventKind::Rotate, move |doc: &mut Document, e: &mut Event| {
+			push_log(
+				doc,
+				format!("rotate {} {:?} {:.1} @{},{}", name(e), e.phase, e.rotation, e.x, e.y),
+			);
 		});
 	let send = |app: &mut App, event: InputEvent| {
 		handle(app, event, &move |_: &Document, x: f32, _: f32| {
@@ -5686,6 +5975,264 @@ fn log_contacts(app: &mut App, node: NodeId) {
 		log_with(app, node, kind, label, |e| e.pointer.id.to_string());
 	}
 	log(app, node, EventKind::Magnify, "magnify");
+}
+
+#[test]
+fn independent_buttons_do_not_steal_each_others_hold_timer_or_click() {
+	let mut app = app();
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::Button);
+	let b = el(&mut app, body, Tag::Button);
+	log(&mut app, a, EventKind::Click, "tap a");
+	app.ui.on(b, EventKind::PointerDown, |doc, ev| {
+		if ev.button == PointerButton::Secondary {
+			push_log(doc, "held b");
+			ev.prevent();
+		}
+	});
+	log(&mut app, b, EventKind::Click, "tap b");
+	send(&mut app, touch_down(1, 1.0, 1.0), Some(a));
+	assert!(app.ui.input.raw_touches(), "the platform must deliver the other control's pointer");
+	send(&mut app, touch_down(2, 20.0, 1.0), Some(b));
+	assert!(state(&app, a, ElementState::ACTIVE) && state(&app, b, ElementState::ACTIVE));
+	send(&mut app, touch_up(1, 1.0, 1.0), Some(a));
+	assert!(state(&app, b, ElementState::ACTIVE));
+	app.ui.update(tuning().long_press_ms);
+	app.ui.run_callbacks();
+	send(&mut app, touch_up(2, 20.0, 1.0), Some(b));
+	assert_eq!(app.log, ["tap a", "held b"]);
+}
+
+#[test]
+fn axis_drag_cancels_the_nested_tap_and_long_press() {
+	let mut app = app();
+	let body = app.ui.body();
+	let drag = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(drag, "data-gesture-drag", "x");
+	let tap = el(&mut app, drag, Tag::Button);
+	log(&mut app, tap, EventKind::PointerCancel, "cancel");
+	log(&mut app, tap, EventKind::Click, "tap");
+	log(&mut app, drag, EventKind::PointerMove, "drag");
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(tap));
+	send(&mut app, touch_move(1, 36.0, 6.0), Some(tap));
+	assert_eq!(app.ui.next_timer_due(), None);
+	send(&mut app, touch_up(1, 36.0, 6.0), Some(tap));
+	assert_eq!(app.log, ["cancel", "drag"]);
+}
+
+#[test]
+fn passive_edge_preserves_a_tap_and_takes_only_an_outward_horizontal_drag() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	let strip = el(&mut app, body, Tag::Div);
+	app.ui
+		.set_style(button, "position:absolute;left:0;top:0;width:100px;height:60px");
+	app.ui
+		.set_style(strip, "position:absolute;left:0;top:0;width:16px;height:60px;z-index:2");
+	app.ui.set_attr(strip, "data-gesture-edge", "right");
+	log(&mut app, button, EventKind::Click, "tap");
+	log(&mut app, button, EventKind::PointerCancel, "cancel");
+	log(&mut app, strip, EventKind::PointerDown, "edge");
+	send(&mut app, touch_down(1, 8.0, 12.0), Some(strip));
+	send(&mut app, touch_up(1, 8.0, 12.0), Some(strip));
+	send(&mut app, touch_down(2, 8.0, 12.0), Some(strip));
+	send(&mut app, touch_move(2, 8.0, 40.0), Some(strip));
+	send(&mut app, touch_up(2, 8.0, 40.0), Some(strip));
+	send(&mut app, touch_down(3, 8.0, 12.0), Some(strip));
+	send(&mut app, touch_move(3, 40.0, 12.0), Some(button));
+	send(&mut app, touch_up(3, 40.0, 12.0), Some(button));
+	assert_eq!(app.log, ["tap", "cancel", "edge"]);
+}
+
+#[test]
+fn accessory_pointer_activation_preserves_the_field() {
+	let mut app = app();
+	let body = app.ui.body();
+	let field = el(&mut app, body, Tag::Input);
+	let button = el(&mut app, body, Tag::Button);
+	app.ui.set_attr(button, "data-preserve-focus", "");
+	app.ui.focus(field);
+	log(&mut app, button, EventKind::Click, "accessory");
+	send(&mut app, down(1), Some(button));
+	send(&mut app, up(), Some(button));
+	assert_eq!(app.ui.focused(), Some(field));
+	assert_eq!(app.log, ["accessory"]);
+}
+
+#[test]
+fn a_preserving_bar_keeps_the_editor_yet_its_own_field_takes_focus() {
+	let mut app = app();
+	let body = app.ui.body();
+	let editor = el(&mut app, body, Tag::Textarea);
+	let bar = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(bar, "data-preserve-focus", "");
+	let key = el(&mut app, bar, Tag::Button);
+	let label = el(&mut app, key, Tag::Span);
+	let search = el(&mut app, bar, Tag::Input);
+	app.ui.focus(editor);
+	send(&mut app, down(1), Some(label));
+	send(&mut app, up(), Some(label));
+	assert_eq!(app.ui.focused(), Some(editor), "a control under the bar leaves the editor");
+	assert!(app.ui.preserves_focus(label) && !app.ui.preserves_focus(search));
+	send(&mut app, down(1), Some(search));
+	send(&mut app, up(), Some(search));
+	assert_eq!(app.ui.focused(), Some(search), "a true field in the bar is typed into");
+}
+
+#[test]
+fn a_mouse_drag_past_the_slop_goes_to_its_declared_owner_only_that_way() {
+	let mut app = app();
+	let body = app.ui.body();
+	let card = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(card, "data-gesture-drag", "x");
+	let button = el(&mut app, card, Tag::Button);
+	log(&mut app, button, EventKind::PointerCancel, "cancel");
+	log(&mut app, button, EventKind::Click, "click");
+	let to = |x: f32, y: f32| InputEvent::PointerMove {
+		x,
+		y,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	};
+	send(&mut app, down(1), Some(button));
+	send(&mut app, to(5.0, 1.0), Some(button));
+	assert!(!app.ui.gesture_won(card), "within the slop it is still the button's");
+	send(&mut app, to(40.0, 3.0), Some(button));
+	assert!(app.ui.gesture_won(card), "sideways past it the card holds the press");
+	send(&mut app, up(), Some(button));
+	assert_eq!(app.log, ["cancel"], "the button lost it: no click");
+	app.log.clear();
+	send(&mut app, down(1), Some(button));
+	send(&mut app, to(2.0, 40.0), Some(button));
+	assert!(!app.ui.gesture_won(card), "an undeclared way stays the button's");
+	send(&mut app, up(), Some(button));
+	assert_eq!(app.log, ["click"]);
+}
+
+#[test]
+fn a_row_declining_a_direction_leaves_it_to_the_owner_around_it() {
+	let mut app = app();
+	let body = app.ui.body();
+	let pager = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(pager, "data-gesture-drag", "x");
+	let row = el(&mut app, pager, Tag::Div);
+	// Actions only on the right swipe, and a pull up.
+	app.ui.set_attr(row, "data-gesture-drag", "right up");
+	let button = el(&mut app, row, Tag::Button);
+	let to = |x: f32, y: f32| InputEvent::PointerMove {
+		x,
+		y,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	};
+	let drag = |app: &mut App, x: f32, y: f32| {
+		send(app, down(1), Some(button));
+		send(app, to(x, y), Some(button));
+		let won = (app.ui.gesture_won(row), app.ui.gesture_won(pager));
+		send(app, up(), Some(button));
+		won
+	};
+	assert_eq!(drag(&mut app, 40.0, 1.0), (true, false), "right: the row's");
+	assert_eq!(drag(&mut app, -40.0, 1.0), (false, true), "left: declined, the pager's");
+	assert_eq!(drag(&mut app, 1.0, -40.0), (true, false), "up: in the row's list");
+	assert_eq!(drag(&mut app, 1.0, 40.0), (false, false), "down: nobody's");
+}
+
+#[test]
+fn a_modal_accessory_click_keeps_the_composing_field() {
+	use crate::top_layer::{InputTrap, LayerTier};
+	let mut app = app();
+	let body = app.ui.body();
+	let layer = el(&mut app, body, Tag::Div);
+	let field = el(&mut app, layer, Tag::Input);
+	let strip = el(&mut app, body, Tag::Div);
+	let tab = el(&mut app, strip, Tag::Button);
+	let command = el(&mut app, strip, Tag::Input);
+	app.ui
+		.show_top_layer(layer, LayerTier::Modal, InputTrap::Modal);
+	app.ui.set_layer_accessory(layer, Some(strip));
+	app.ui.focus(field);
+	send(&mut app, InputEvent::Preedit { text: "ni".into(), cursor: None }, None);
+	log(&mut app, tab, EventKind::Click, "tab");
+	send(&mut app, down(1), Some(tab));
+	send(&mut app, up(), Some(tab));
+	assert_eq!(app.log, ["tab"], "the accessory still activates");
+	assert_eq!(app.ui.focused(), Some(field), "without taking focus");
+	assert_eq!(
+		app.ui.node(field).input.field().preedit,
+		Some(Preedit { text: "ni".into(), cursor: None }),
+		"nor ending the composition"
+	);
+	send(&mut app, down(1), Some(command));
+	send(&mut app, up(), Some(command));
+	assert_eq!(app.ui.focused(), Some(command), "text in the accessory still takes focus");
+}
+
+#[test]
+fn nested_modals_trap_tab_both_ways_and_hand_focus_back() {
+	use crate::top_layer::{InputTrap, LayerTier};
+	let mut app = app();
+	let body = app.ui.body();
+	let page = el(&mut app, body, Tag::Button);
+	let outer = el(&mut app, body, Tag::Div);
+	let a = el(&mut app, outer, Tag::Button);
+	let b = el(&mut app, outer, Tag::Button);
+	let inner = el(&mut app, body, Tag::Div);
+	let c = el(&mut app, inner, Tag::Button);
+	let d = el(&mut app, inner, Tag::Input);
+	app.ui
+		.show_top_layer(outer, LayerTier::Modal, InputTrap::Modal);
+	app.ui.focus(b);
+	app.ui
+		.show_top_layer(inner, LayerTier::Modal, InputTrap::Modal);
+	assert!(!app.ui.layer_exposes_branch(page), "assistive tech sees only the front band");
+	assert!(!app.ui.layer_exposes_branch(a));
+	let tab = |app: &mut App, shift| {
+		send(app, key(Key::Tab, shift), None);
+		app.ui.focused()
+	};
+	assert_eq!(tab(&mut app, false), Some(c));
+	assert_eq!(tab(&mut app, false), Some(d));
+	assert_eq!(tab(&mut app, false), Some(c), "wraps inside the front modal");
+	assert_eq!(tab(&mut app, true), Some(d), "and backwards");
+	app.ui.focus(page);
+	assert_eq!(app.ui.focused(), Some(d), "nothing behind takes focus");
+	app.ui.hide_top_layer(inner);
+	assert_eq!(app.ui.focused(), Some(b), "the opener in the modal under it");
+	assert!(app.ui.layer_exposes_branch(a));
+	assert_eq!(tab(&mut app, false), Some(a), "Tab wraps in the remaining band");
+	assert_eq!(tab(&mut app, true), Some(b));
+	// An opener that went away: the band under it takes its first stop.
+	app.ui
+		.show_top_layer(inner, LayerTier::Modal, InputTrap::Modal);
+	app.ui.focus(c);
+	app.ui.set_layer_return_focus(inner, Some(a));
+	app.ui.remove(a);
+	app.ui.hide_top_layer(inner);
+	assert_eq!(app.ui.focused(), Some(b));
+}
+
+#[test]
+fn a_focus_boundary_keeps_tab_and_its_keydown_inside() {
+	let mut app = app();
+	let body = app.ui.body();
+	let grid = el(&mut app, body, Tag::Div);
+	log(&mut app, grid, EventKind::KeyDown, "grid");
+	let bar = el(&mut app, grid, Tag::Div);
+	app.ui.set_focus_boundary(bar, true);
+	let field = el(&mut app, bar, Tag::Input);
+	let close = el(&mut app, bar, Tag::Button);
+	el(&mut app, body, Tag::Button);
+	app.ui.focus(close);
+	send(&mut app, key(Key::Tab, false), None);
+	assert_eq!(app.ui.focused(), Some(field), "wraps inside the bar");
+	send(&mut app, key(Key::Tab, true), None);
+	assert_eq!(app.ui.focused(), Some(close));
+	assert!(app.log.is_empty(), "the grid holding the bar never sees its Tab");
+	send(&mut app, key(Key::Escape, false), None);
+	assert_eq!(app.log, ["grid"], "other keys still bubble");
+	assert_eq!(app.ui.tab_stops(bar), [field, close]);
 }
 
 #[test]
@@ -5824,18 +6371,21 @@ fn pencil_gestures_reach_the_focused_element_and_bubble() {
 	app.ui.blur();
 	let root = app.ui.root();
 	app.ui
-		.on(root, EventKind::Pencil, |app: &mut App, e: &mut Event| {
+		.on(root, EventKind::Pencil, |doc: &mut Document, e: &mut Event| {
 			let pencil = e.pencil.expect("pencil details");
 			let at = e.target;
-			app.log.push(format!(
-				"{:?} {:?} {:?} @{},{} focused:{}",
-				pencil.gesture,
-				pencil.preferred,
-				e.phase,
-				e.x,
-				e.y,
-				app.ui.focused() == Some(at)
-			));
+			push_log(
+				doc,
+				format!(
+					"{:?} {:?} {:?} @{},{} focused:{}",
+					pencil.gesture,
+					pencil.preferred,
+					e.phase,
+					e.x,
+					e.y,
+					doc.focused() == Some(at)
+				),
+			);
 		});
 	let tap = Pencil {
 		gesture:   PencilGesture::DoubleTap,
@@ -6126,12 +6676,11 @@ fn motion_ends_dispatch_only_with_listeners() {
 	];
 	for kind in kinds {
 		app.ui
-			.on(parent, kind, move |app: &mut App, ev: &mut Event| {
+			.on(parent, kind, move |doc: &mut Document, ev: &mut Event| {
 				assert_eq!(ev.target, node);
 				let name = ev.animation.as_deref().unwrap_or_default();
 				let opacity = ev.property == Some(Property::Opacity);
-				app.log
-					.push(format!("{} {opacity} {name}", ev.kind.dom_name()));
+				push_log(doc, format!("{} {opacity} {name}", ev.kind.dom_name()));
 			});
 	}
 	app.ui.remove_class(node, "off");
@@ -6139,26 +6688,26 @@ fn motion_ends_dispatch_only_with_listeners() {
 	app.ui.update(260.0);
 	app.ui.add_class(node, "off");
 	app.ui.update(270.0);
-	Ui::dispatch_pending(&mut app);
+	app.ui.dispatch_pending();
 	assert_eq!(app.log, ["transitioncancel true "], "retargeting cancels the running one");
 	app.ui.update(400.0);
-	Ui::dispatch_pending(&mut app);
-	assert_eq!(app.log[1..], ["transitionend true "]);
+	app.ui.dispatch_pending();
+	assert_eq!(app.log.borrow()[1..], ["transitionend true "]);
 	app.ui.add_class(node, "spin");
 	app.ui.update(410.0);
 	app.ui.update(500.0);
-	Ui::dispatch_pending(&mut app);
-	assert_eq!(app.log[2..], ["animationend false spin"]);
+	app.ui.dispatch_pending();
+	assert_eq!(app.log.borrow()[2..], ["animationend false spin"]);
 	app.ui.remove_class(node, "spin");
 	app.ui.update(510.0);
-	Ui::dispatch_pending(&mut app);
+	app.ui.dispatch_pending();
 	assert_eq!(app.log.len(), 3, "a finished animation that goes is no cancel");
 	app.ui.add_class(node, "spin");
 	app.ui.update(520.0);
 	app.ui.remove_class(node, "spin");
 	app.ui.update(530.0);
-	Ui::dispatch_pending(&mut app);
-	assert_eq!(app.log[3..], ["animationcancel false spin"]);
+	app.ui.dispatch_pending();
+	assert_eq!(app.log.borrow()[3..], ["animationcancel false spin"]);
 }
 
 /// The runs of input `input`'s published line: whether it ends in an

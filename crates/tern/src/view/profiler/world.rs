@@ -153,7 +153,10 @@ impl Script {
 			Self::Zoom(name) => input::zoom(app, id, node(app, id, name)?),
 			Self::Select(name) => {
 				let node = node(app, id, name)?;
-				if let Some(view) = app.stage.profiler_mut(id) {
+				if let Some(view) = app
+					.stage
+					.registered_mut::<crate::view::profiler::ProfilerView>(id)
+				{
 					view.flame.borrow_mut().reveal(node);
 				}
 				input::select(app, id, Some(node));
@@ -168,10 +171,10 @@ impl Script {
 				input::pick(app, id, Some(frame));
 			},
 			Self::Find(text) => {
-				if let Some(filter) = app.stage.profiler(id).map(|v| v.filter) {
-					app.ui.set_input_value(filter, text);
+				if let Some(view) = app.stage.registered::<super::ProfilerView>(id) {
+					view.bindings(&app.ui).field.set_value(&mut app.ui, text);
 				}
-				input::set_query(app, id, text.to_lowercase());
+				input::set_query(app, id, text.trim().to_lowercase());
 			},
 			Self::Invert(on) => app.session.set_profile_inverted(id, on.on()),
 			Self::Idle(on) => app.session.set_profile_show_idle(id, on.on()),
@@ -179,7 +182,7 @@ impl Script {
 			Self::Thread(name) => {
 				let thread = app
 					.stage
-					.profiler(id)
+					.registered::<crate::view::profiler::ProfilerView>(id)
 					.and_then(|v| v.profile.as_ref())
 					.and_then(|p| p.threads.iter().position(|t| t == name))
 					.and_then(|t| u32::try_from(t).ok())
@@ -203,7 +206,10 @@ impl Script {
 fn settled(app: &Tern) -> bool {
 	app.session
 		.focus_id()
-		.and_then(|id| app.stage.profiler(id))
+		.and_then(|id| {
+			app.stage
+				.registered::<crate::view::profiler::ProfilerView>(id)
+		})
 		.is_some_and(|v| matches!(v.show, Show::Ready | Show::Failed(..)))
 }
 
@@ -213,7 +219,7 @@ fn settled(app: &Tern) -> bool {
 fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	let view = app
 		.stage
-		.profiler(id)
+		.registered::<crate::view::profiler::ProfilerView>(id)
 		.filter(|v| v.show == Show::Ready)
 		.ok_or_else(|| {
 			CommandError::Failed(
@@ -248,7 +254,7 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 fn node(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	let frame = frame(app, id, name)?;
 	app.stage
-		.profiler(id)
+		.registered::<crate::view::profiler::ProfilerView>(id)
 		.and_then(|v| v.heaviest(frame))
 		.ok_or_else(|| {
 			CommandError::Failed(tr!(
@@ -262,10 +268,13 @@ fn node(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 /// shows, as a real pointer would.
 #[cfg(native)]
 fn hover(app: &mut Tern, id: u64, node: u32) {
-	let Some(view) = app.stage.profiler_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::profiler::ProfilerView>(id)
+	else {
 		return;
 	};
-	let canvas = view.canvas;
+	let canvas = view.canvas(&app.ui);
 	let rect = {
 		let mut flame = view.flame.borrow_mut();
 		flame.advance(app.ui.now);
@@ -275,7 +284,7 @@ fn hover(app: &mut Tern, id: u64, node: u32) {
 	let Some(Rect { x: left, y: top, w: width, h: height }) = rect else {
 		return;
 	};
-	let r = app.ui.rect(canvas);
+	let r = app.ui.rect(canvas).raw();
 	let x = left.max(0.0);
 	let x = r.x + x + (width.min(r.w - x) * 0.5).min(60.0);
 	input::hover_at(app, id, x, r.y + top + height * 0.5);

@@ -139,8 +139,11 @@ pub(super) fn watched(app: &mut Tern, doc: u64, stat: Result<wire::Stat, wire::E
 		d.mtime = Some(s.mtime);
 	}
 	if !first {
-		app.ui
-			.after(SETTLE_MS, move |app: &mut Tern| reread(app, doc, &stat));
+		let owner = app.ui.body();
+		app.ui.after_for(owner, SETTLE_MS, move |d| {
+			let stat = stat.clone();
+			crate::view::defer(d, move |app| reread(app, doc, &stat));
+		});
 	}
 }
 
@@ -179,8 +182,11 @@ pub(super) fn reread(app: &mut Tern, doc: u64, stat: &Result<wire::Stat, wire::E
 	// A player/reader showing the same local path must reopen it.
 	let Tern { ui, stage, files, .. } = app;
 	for shown in files.blocks.iter().filter(|s| s.doc == doc) {
-		if let Some(view) = stage.file_mut(shown.id) {
-			view.reset(ui);
+		if let Some(handle) = stage
+			.registered::<stencil_editor::FileHandle>(shown.id)
+			.copied()
+		{
+			handle.with_view(ui, |ui, view| view.reset(ui));
 		}
 	}
 	app.render();

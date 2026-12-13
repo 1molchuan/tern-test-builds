@@ -1,8 +1,8 @@
 /* the widgets' base skins (Button, IconButton, Kbd/Kbds, Segmented, Menu, NavGroup/NavRow, Badge, StatusDot) and the accessibility media policy, in the theme's tokens; kit adds it after a theme's tokens and before its skins, which carry the theme's deltas */
 
 /* segmented (Segmented, .seg.mode-seg): an outlined group, a hairline around segments sized to their labels and between
-   them, the chosen one on a flat plate. The plate (the thumb) shares the chosen segment's grid cell (--seg-i, set by
-   Segmented / slide_thumb, which glide it from cell to cell). A segment's ink answers the pointer at once and eases
+   them, the chosen one on a flat plate. The plate (the thumb) covers the chosen segment's box, placed by the layout
+   pass (Segmented / slide_thumb: glide_to), which glides it from segment to segment. A segment's ink answers the pointer at once and eases
    back; a press tints it on the pointerdown frame (a segment never dips: the plate is what moves) */
 .seg.mode-seg,
 .pf-seg {
@@ -97,11 +97,12 @@
 	/* the flat plate, inside the outline; held, it lifts into clear glass (the track shows through
 	   it) and settles back to the plate on release */
 	.mthumb {
-		position: relative;
+		position: absolute;
+		top: 0;
+		left: 0;
 		z-index: 0;
-		grid-row: 1;
-		grid-column: var(--seg-i, 1);
-		margin: 1px 0;
+		/* inside the outline */
+		clip-path: inset(1px 0);
 		background: var(--l1);
 		transition:
 			background-color 0.3s var(--out),

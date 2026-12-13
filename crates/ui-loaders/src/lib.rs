@@ -29,7 +29,7 @@ use stencil_encoding::data_url;
 use stencil_hash::{HashMap, HashSet};
 use stencil_media::{Svg, SvgFonts};
 use stencil_ui::{
-	HasUi, ImageLimits, Plugin, Ui, UrlLoader, UrlResource, decode_image_url, gfx,
+	Document, ImageLimits, Plugin, UrlLoader, UrlResource, decode_image_url, gfx,
 	headless::{self, Phase},
 };
 
@@ -86,8 +86,8 @@ impl Plugin for Files {
 		register_settler();
 	}
 
-	fn install<A: HasUi>(ui: &mut Ui<A>) {
-		ui.set_url_loader(FileLoader::new());
+	fn install(doc: &mut Document) {
+		doc.set_url_loader(FileLoader::new());
 	}
 }
 

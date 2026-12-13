@@ -61,6 +61,8 @@ pub mod ask;
 pub mod attention;
 pub mod browse;
 pub mod canvas;
+#[cfg(native)]
+pub mod caps;
 pub mod changelog;
 #[cfg(desktop)]
 pub mod cloud;

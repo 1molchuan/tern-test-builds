@@ -135,4 +135,5 @@ pub mod wpe;
 
 pub use host::{Host, Proxy, Window};
 pub use system::idle_seconds;
+pub(crate) use window::QueuedCommand;
 pub use window::run;

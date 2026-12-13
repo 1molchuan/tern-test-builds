@@ -16,17 +16,23 @@
 //! ([`crate::session::Session::await_choice`]). A note at the foot says
 //! where to choose what new tabs and splits open, and opens Settings ›
 //! General.
+//!
+//! The block registers its mount with the stage ([`FACTORY`]); its tiles
+//! fill on its first sync, where the commands' availability can be read.
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Document, Event, Key, NodeId, RetainedComponent, ScrollBlock, Tag, ui};
 
-use super::{Tern, addstrip, commands::Command, guard, prefs};
+use super::{Tern, addstrip, block::Factory, commands::Command, guard, prefs};
 use crate::session::file::Where;
 
-/// The most tiles a number key reaches (1–9).
-const NUMBERED: usize = 9;
+const CHOOSER_SHEET: stencil_ui::Sheet =
+	stencil_ui::sheet!("chooser.css", "../../styles/chooser.css", tokens = "styles/sheets.tokens");
+
+/// The key for each numbered tile, in filtered order.
+const NUMBERS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// What a tile opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +44,7 @@ pub enum Choice {
 }
 
 /// A block type the chooser offers.
+#[derive(Clone)]
 pub struct Entry {
 	/// Its name on the tile.
 	pub name:   String,
@@ -131,74 +138,246 @@ pub fn entries(app: &Tern) -> Vec<Entry> {
 	out
 }
 
-/// One tile.
-struct Tile {
-	/// The tile (`.ch-item`).
-	root: NodeId,
-	/// Its number's keycap.
-	key:  NodeId,
+/// Actions produced by or sent to [`ChooserPane`].
+#[derive(Clone)]
+enum ChooserAction {
+	/// Filter query changed.
+	Filter(String),
+	/// Move selection forward (`true`) or back (`false`).
+	Step(bool),
+	/// Clear the filter query.
+	Clear,
+	/// Type a character into the filter field.
+	Type(char),
+	/// Open entry `usize`.
+	Choose(usize),
+	/// Close the chooser block.
+	Close,
+	/// Open Settings › General.
+	OpenPrefs,
+	/// Focus the filter field.
+	Focus,
 }
 
-/// A mounted chooser block.
-pub struct ChooserView {
-	/// Its pane.
+/// The first block sync supplies the available commands and plugin entries.
+struct PaneProps {
 	id:      u64,
-	/// `.tn-chooser`.
-	root:    NodeId,
-	/// The filter field.
-	field:   NodeId,
-	/// The note shown when the filter keeps nothing.
-	empty:   NodeId,
-	/// The block types, in order.
-	entries: Vec<Entry>,
-	/// Their tiles, in the same order.
-	tiles:   Vec<Tile>,
-	/// The entries the filter keeps, in order.
+	entries: Option<Vec<Entry>>,
+}
+
+/// Retained state of [`ChooserPane`].
+struct PaneState {
+	id:      u64,
+	field:   Option<NodeId>,
+	entries: Option<Vec<Entry>>,
+	query:   String,
 	shown:   Vec<usize>,
-	/// The selected one, an index into [`Self::shown`].
 	at:      usize,
 }
 
-impl ChooserView {
-	/// Whether keyboard focus is in the block.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
-		ui.focused()
-			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
-	}
-
-	/// Gives the filter field keyboard focus.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
-		ui.focus(self.field);
-	}
-
+impl PaneState {
 	/// The entry selected, if the filter keeps any.
 	fn selected(&self) -> Option<usize> {
 		self.shown.get(self.at).copied()
 	}
 
-	/// Shows the tiles the filter keeps, numbers the first [`NUMBERED`] and
-	/// marks the selected one (the field's active descendant).
-	fn sync(&self, ui: &mut Ui<Tern>) {
-		let selected = self.selected();
-		for (i, tile) in self.tiles.iter().enumerate() {
-			let place = self.shown.iter().position(|&s| s == i);
-			ui.toggle_class(tile.root, "off", place.is_none());
-			let number = place
-				.filter(|&p| p < NUMBERED)
-				.map_or_default(|p| (p + 1).to_string());
-			ui.set_text(tile.key, &number);
-			let on = selected == Some(i);
-			ui.toggle_class(tile.root, "on", on);
-			ui.set_attr(tile.root, "aria-selected", if on { "true" } else { "false" });
-		}
-		match selected {
-			Some(i) => {
-				ui.set_attr(self.field, "aria-activedescendant", tile_id(self.id, i));
-				ui.scroll_into_view(self.tiles[i].root, ScrollBlock::Nearest);
+	/// Recomputes `shown` from `query` and resets selection to the first item.
+	fn refilter(&mut self) {
+		let q = self.query.trim().to_lowercase();
+		self.shown.clear();
+		self.shown.extend(
+			self
+				.entries
+				.as_deref()
+				.unwrap_or_default()
+				.iter()
+				.enumerate()
+				.filter_map(|(i, entry)| entry.matches(&q).then_some(i)),
+		);
+		self.at = 0;
+	}
+}
+
+/// Retained DOM component for a chooser block.
+struct ChooserPane;
+
+impl RetainedComponent for ChooserPane {
+	type Action = ChooserAction;
+	type Props<'a> = PaneProps;
+	type State = PaneState;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-chooser", &CHOOSER_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: PaneProps) -> (NodeId, PaneState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		let mut state = PaneState {
+			id:      props.id,
+			field:   None,
+			entries: props.entries,
+			query:   String::new(),
+			shown:   Vec::new(),
+			at:      0,
+		};
+		state.refilter();
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut PaneState, props: PaneProps) {
+		state.entries = props.entries;
+		state.refilter();
+		reveal_selection(doc, root);
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut PaneState) {
+		let id = state.id;
+		let active = doc
+			.use_context::<super::ActivePane>(root)
+			.is_some_and(|pane| pane.id == Some(id));
+		let phone = doc
+			.use_context::<super::ShellMode>(root)
+			.is_some_and(|mode| mode.phone);
+		let list_id = format!("ch-{id}-list");
+		let selected = state.selected();
+		let active_id = selected.map(|i| tile_id(id, i));
+		let field_ref = &mut state.field;
+		let query = state.query.as_str();
+		let shown = &state.shown;
+		let entries = state.entries.as_deref().unwrap_or_default();
+		let tiles = entries.iter().enumerate().map(|(i, entry)| {
+			let position = shown.binary_search(&i).ok();
+			let number = position.and_then(|p| NUMBERS.get(p).copied());
+			(i, entry, position.is_some(), number)
+		});
+
+		ui!(patch doc, root =>
+			<div class="tn-chooser" role="group" aria-label={tr!("stage.chooser.choose_a_block")}
+				on:keydown={move |doc, ev| on_pane_key(doc, root, ev)}>
+				<div class="ch-in">
+					<h2 class="ch-title">{tr!("stage.chooser.open_a_block_here")}</h2>
+					<label class="ch-search">
+						<i:search/>
+						<input ref={field_ref} class="ch-q" type="search"
+							placeholder={tr!("stage.chooser.filter_block_types")}
+							aria-label={tr!("stage.chooser.filter_block_types")}
+							role="combobox" aria-expanded="true"
+							aria-autocomplete="list"
+							aria-controls={list_id.as_str()}
+							aria-activedescendant={active_id}
+							spellcheck="false" autocapitalize="off" autocomplete="off"
+							value:sync={query}
+							on:input={move |doc, ev| {
+								let text = doc.input_value(ev.target).to_owned();
+								doc.emit(ev.current, ChooserAction::Filter(text));
+							}}/>
+					</label>
+					<div id={list_id} class="ch-list" role="listbox"
+						aria-label={tr!("stage.chooser.block_types")}>
+						for (i, entry, visible, number) in tiles, key = i {
+							<button id={tile_id(id, i)} class="ch-item"
+								class:off={!visible}
+								class:on={selected == Some(i)}
+								type="button" role="option"
+								aria-selected={if selected == Some(i) { "true" } else { "false" }}
+								aria-keyshortcuts={number.filter(|_| active && !phone)}
+								tabindex="-1" title={entry.title.as_str()}
+								on:click={ChooserAction::Choose(i)}>
+								<span class="ch-icon" aria-hidden="true"><i:{entry.icon}/></span>
+								<span class="ch-name">{entry.name.as_str()}</span>
+								<span class="kbd ch-key" aria-hidden="true">{number.unwrap_or_default()}</span>
+							</button>
+						}
+					</div>
+					<p class="ch-empty" class:on={shown.is_empty()}>{tr!("stage.chooser.no_block_type_matches")}</p>
+					<p class="ch-note">
+						{tr!("stage.chooser.settings_hint")}
+						<button class="ch-link" type="button" on:click={ChooserAction::OpenPrefs}>
+							{tr!("stage.chooser.settings_general")}
+						</button>
+					</p>
+				</div>
+			</div>
+		);
+	}
+
+	fn action(
+		doc: &mut Document,
+		root: NodeId,
+		state: &mut PaneState,
+		action: &ChooserAction,
+	) -> bool {
+		let selected = state.selected();
+		match action {
+			ChooserAction::Filter(text) => {
+				state.query.clone_from(text);
+				state.refilter();
 			},
-			None => ui.remove_attr(self.field, "aria-activedescendant"),
+			ChooserAction::Step(forward) => {
+				let n = state.shown.len();
+				if n > 0 {
+					state.at = if *forward {
+						(state.at + 1) % n
+					} else {
+						(state.at + n - 1) % n
+					};
+				}
+			},
+			ChooserAction::Clear => {
+				state.query.clear();
+				state.refilter();
+			},
+			ChooserAction::Type(c) => {
+				state.query.push(*c);
+				state.refilter();
+				if let Some(field) = state.field {
+					doc.focus(field);
+				}
+			},
+			ChooserAction::Focus => {
+				if let Some(field) = state.field {
+					doc.focus(field);
+				}
+			},
+			ChooserAction::Choose(_) | ChooserAction::Close | ChooserAction::OpenPrefs => {
+				return false;
+			},
 		}
-		ui.toggle_class(self.empty, "on", self.shown.is_empty());
+		if selected != state.selected() {
+			reveal_selection(doc, root);
+		}
+		true
+	}
+}
+
+/// Resolve the current option after the keyed patch; a later key may have
+/// moved it again, or the filter may have removed the selection entirely.
+fn reveal_selection(doc: &mut Document, root: NodeId) {
+	doc.after_layout(root, move |doc| {
+		if let Some(state) = doc.component_state::<ChooserPane>(root)
+			&& let Some(i) = state.selected()
+			&& let Some(tile) = doc.get_element_by_id(&tile_id(state.id, i))
+		{
+			doc.scroll_into_view(tile, ScrollBlock::Nearest);
+		}
+	});
+}
+
+/// A mounted chooser block.
+pub struct ChooserView {
+	/// `.tn-chooser` ([`ChooserPane`] root).
+	root: NodeId,
+}
+
+impl ChooserView {
+	/// Whether keyboard focus is in the block.
+	pub fn holds_focus(&self, ui: &Document) -> bool {
+		ui.focused_within(self.root).is_some()
+	}
+
+	/// Gives the filter field keyboard focus.
+	pub fn focus(&self, ui: &mut Document) {
+		ui.emit(self.root, ChooserAction::Focus);
 	}
 }
 
@@ -207,107 +386,68 @@ fn tile_id(id: u64, i: usize) -> String {
 	format!("ch-{id}-{i}")
 }
 
-/// Mounts chooser block `id`'s view in `body`, offering `entries`.
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, entries: Vec<Entry>) -> ChooserView {
-	let list_id = format!("ch-{id}-list");
-	let r = ui!(ui, body =>
-		<div class="tn-chooser" role="group" aria-label={tr!("stage.chooser.choose_a_block")}
-			on:keydown={move |app: &mut Tern, ev: &mut Event| key(app, id, ev)}>
-			<div class="ch-in">
-				<h2 class="ch-title">{tr!("stage.chooser.open_a_block_here")}</h2>
-				<label class="ch-search">
-					<i:search/>
-					<input ref=field class="ch-q" type="search" placeholder={tr!("stage.chooser.filter_block_types")}
-						aria-label={tr!("stage.chooser.filter_block_types")} role="combobox" aria-expanded="true"
-						aria-autocomplete="list" spellcheck="false" autocapitalize="off"
-						autocomplete="off" on:input={move |app: &mut Tern, _| filter(app, id)}/>
-				</label>
-				<div ref=list class="ch-list" role="listbox" aria-label={tr!("stage.chooser.block_types")}/>
-				<p ref=empty class="ch-empty">{tr!("stage.chooser.no_block_type_matches")}</p>
-				<p class="ch-note">
-					{tr!("stage.chooser.settings_hint")}
-					<button class="ch-link" type="button"
-						on:click={|app: &mut Tern, _| prefs::open(app, Some(prefs::Page::General))}>
-						{tr!("stage.chooser.settings_general")}
-					</button>
-				</p>
-			</div>
-		</div>
-	);
-	ui.set_attr(r.list, "id", list_id.clone());
-	ui.set_attr(r.field, "aria-controls", list_id);
-	let tiles = entries
-		.iter()
-		.enumerate()
-		.map(|(i, entry)| {
-			let t = ui!(ui, r.list =>
-				<button class="ch-item" type="button" role="option" aria-selected="false"
-					tabindex="-1" title={entry.title.clone()}
-					on:click={move |app: &mut Tern, _| choose(app, id, i)}>
-					<span ref=icon class="ch-icon" aria-hidden="true"/>
-					<span class="ch-name">{entry.name.clone()}</span>
-					<span ref=key class="kbd ch-key" aria-hidden="true"/>
-				</button>
-			);
-			ui.set_attr(t.root, "id", tile_id(id, i));
-			Component::<Tern>::mount(entry.icon, ui, t.icon);
-			Tile { root: t.root, key: t.key }
-		})
-		.collect();
-	let view = ChooserView {
-		id,
-		root: r.root,
-		field: r.field,
-		empty: r.empty,
-		shown: (0..entries.len()).collect(),
-		entries,
-		tiles,
-		at: 0,
-	};
-	view.sync(ui);
-	view
+/// The chooser block's stage registration.
+pub(super) static FACTORY: Factory = Factory {
+	accepts: |_, pane| pane.is_chooser(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(Icon::Plus, "chooser");
+		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id))
+	},
+	sync:    Some(fill),
+	detach:  None,
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, ChooserView::holds_focus, ChooserView::focus);
+	}),
+	fit:     None,
+	head:    None,
+	phone:   None,
+};
+
+/// Mounts chooser block `id`'s view in `body`; [`fill`] adds its tiles.
+fn mount(ui: &mut Document, body: NodeId, id: u64) -> ChooserView {
+	let root = ui.mount_component::<ChooserPane>(body, PaneProps { id, entries: None });
+	ui.on_action::<ChooserAction>(root, move |doc, action| match action {
+		ChooserAction::Choose(entry) => {
+			let entry = *entry;
+			crate::view::defer(doc, move |app| choose(app, id, entry));
+			true
+		},
+		ChooserAction::Close => {
+			crate::view::defer(doc, move |app| {
+				guard::close(app, guard::Target::Pane(id));
+				app.render();
+			});
+			true
+		},
+		ChooserAction::OpenPrefs => {
+			crate::view::defer(doc, move |app| prefs::open(app, Some(prefs::Page::General)));
+			true
+		},
+		_ => false,
+	});
+	ChooserView { root }
 }
 
-/// The filter changed: the tiles it keeps show, the first selected.
-fn filter(app: &mut Tern, id: u64) {
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.chooser_mut(id) else {
+/// Gives chooser block `id` its tiles, once: the blocks it can become
+/// ([`entries`]).
+fn fill(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.registered::<ChooserView>(id) else {
 		return;
 	};
-	let query = ui.input_value(view.field).trim().to_lowercase();
-	view.shown = view
-		.entries
-		.iter()
-		.enumerate()
-		.filter(|(_, e)| e.matches(&query))
-		.map(|(i, _)| i)
-		.collect();
-	view.at = 0;
-	view.sync(ui);
-}
-
-/// Moves the selection to the next tile shown (`forward`) or the previous
-/// one, wrapping.
-fn step(app: &mut Tern, id: u64, forward: bool) {
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.chooser_mut(id) else {
-		return;
-	};
-	let n = view.shown.len();
-	if n == 0 {
-		return;
+	if app
+		.ui
+		.component_state::<ChooserPane>(view.root)
+		.is_some_and(|s| s.entries.is_none())
+	{
+		let props = PaneProps { id, entries: Some(entries(app)) };
+		app.ui.patch_component::<ChooserPane>(view.root, props);
 	}
-	view.at = if forward {
-		(view.at + 1) % n
-	} else {
-		(view.at + n - 1) % n
-	};
-	view.sync(ui);
 }
 
 /// Keys in the block (see the module docs). Chords (⌘, ⌃, ⌥) go on to
 /// the window's shortcuts.
-fn key(app: &mut Tern, id: u64, ev: &mut Event) {
+fn on_pane_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
@@ -315,79 +455,60 @@ fn key(app: &mut Tern, id: u64, ev: &mut Event) {
 	if m.primary || m.secondary || m.alt {
 		return;
 	}
-	let Some(view) = app.stage.chooser(id) else {
+	let Some(state) = doc.component_state::<ChooserPane>(root) else {
 		return;
 	};
-	let field = view.field;
-	let in_field = ev.target == field;
-	let typed = !app.ui.input_value(field).is_empty();
-	let selected = view.selected();
-	let numbered = |n: usize| view.shown.get(n).copied();
+	let in_field = state.field == Some(ev.target);
+	let typed = !state.query.is_empty();
+	let selected = state.selected();
+	let numbered = |n: usize| state.shown.get(n).copied();
 	let act = match key {
-		Key::Down => Act::Step(true),
-		Key::Up => Act::Step(false),
-		Key::Right if !typed => Act::Step(true),
-		Key::Left if !typed => Act::Step(false),
+		Key::Down => Some(ChooserAction::Step(true)),
+		Key::Up => Some(ChooserAction::Step(false)),
+		Key::Right if !typed => Some(ChooserAction::Step(true)),
+		Key::Left if !typed => Some(ChooserAction::Step(false)),
 		// On the Settings link, ↵ follows it.
-		Key::Enter if in_field => selected.map_or(Act::Swallow, Act::Choose),
-		Key::Char(c @ '1'..='9') if !m.shift => c
-			.to_digit(10)
-			.and_then(|d| usize::try_from(d).ok())
-			.and_then(|d| numbered(d - 1))
-			.map_or(Act::Swallow, Act::Choose),
-		Key::Escape if typed => Act::Clear,
-		Key::Escape => Act::Close,
+		Key::Enter if in_field => {
+			ev.prevent();
+			ev.stop();
+			if let Some(entry) = selected {
+				doc.emit(root, ChooserAction::Choose(entry));
+			}
+			return;
+		},
+		Key::Char(c @ '1'..='9') if !m.shift => {
+			ev.prevent();
+			ev.stop();
+			if let Some(entry) = c
+				.to_digit(10)
+				.and_then(|d| usize::try_from(d).ok())
+				.and_then(|d| numbered(d - 1))
+			{
+				doc.emit(root, ChooserAction::Choose(entry));
+			}
+			return;
+		},
+		Key::Escape if typed => Some(ChooserAction::Clear),
+		Key::Escape => Some(ChooserAction::Close),
 		// Typing elsewhere in the block (the Settings link) goes on in the
 		// field.
-		Key::Char(c) if !in_field && !c.is_control() && c != ' ' => Act::Type(c),
-		_ => return,
+		Key::Char(c) if !in_field && !c.is_control() && c != ' ' => Some(ChooserAction::Type(c)),
+		_ => None,
 	};
-	ev.prevent();
-	ev.stop();
-	match act {
-		Act::Step(forward) => step(app, id, forward),
-		Act::Choose(entry) => choose(app, id, entry),
-		Act::Swallow => {},
-		Act::Clear => {
-			app.ui.set_input_value(field, "");
-			filter(app, id);
-		},
-		Act::Close => {
-			guard::close(app, guard::Target::Pane(id));
-			app.render();
-		},
-		Act::Type(c) => {
-			let mut text = app.ui.input_value(field).to_owned();
-			text.push(c);
-			app.ui.set_input_value(field, &text);
-			app.ui.focus(field);
-			filter(app, id);
-		},
+	if let Some(act) = act {
+		ev.prevent();
+		ev.stop();
+		doc.emit(root, act);
 	}
-}
-
-/// What a key in the block does.
-enum Act {
-	/// Moves the selection forward (`true`) or back.
-	Step(bool),
-	/// Opens entry `n`.
-	Choose(usize),
-	/// Nothing, but the key is the block's (a number no tile has).
-	Swallow,
-	/// Clears the filter.
-	Clear,
-	/// Closes the chooser.
-	Close,
-	/// Types the character into the filter.
-	Type(char),
 }
 
 /// Opens chooser `id`'s entry `entry` in its place.
 fn choose(app: &mut Tern, id: u64, entry: usize) {
 	let Some(choice) = app
 		.stage
-		.chooser(id)
-		.and_then(|v| v.entries.get(entry))
+		.registered::<ChooserView>(id)
+		.and_then(|v| app.ui.component_state::<ChooserPane>(v.root))
+		.and_then(|s| s.entries.as_ref()?.get(entry))
 		.map(|e| e.choice.clone())
 	else {
 		return;
@@ -409,16 +530,21 @@ fn choose(app: &mut Tern, id: u64, entry: usize) {
 /// What chooser block `id` offers, for `read`: the block types the filter
 /// keeps, the selected one and the filter.
 pub fn read(app: &Tern, id: u64) -> Value {
-	let Some(view) = app.stage.chooser(id) else {
+	let Some((state, entries)) = app
+		.stage
+		.registered::<ChooserView>(id)
+		.and_then(|view| app.ui.component_state::<ChooserPane>(view.root))
+		.and_then(|state| Some((state, state.entries.as_deref()?)))
+	else {
 		let choices: Vec<String> = entries(app).into_iter().map(|e| e.name).collect();
 		return json!({ "title": crate::session::chooser::TITLE, "choices": choices });
 	};
-	let choices: Vec<&str> = view
+	let choices: Vec<&str> = state
 		.shown
 		.iter()
-		.map(|&i| view.entries[i].name.as_str())
+		.map(|&i| entries[i].name.as_str())
 		.collect();
-	let selected = view.selected().map(|i| view.entries[i].name.as_str());
+	let selected = state.selected().map(|i| entries[i].name.as_str());
 	json!({ "title": crate::session::chooser::TITLE, "choices": choices,
-		"selected": selected, "query": app.ui.input_value(view.field) })
+		"selected": selected, "query": state.query.as_str() })
 }

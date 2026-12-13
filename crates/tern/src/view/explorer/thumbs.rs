@@ -2,33 +2,32 @@
 //!
 //! Decodes raster images (PNG, JPEG, WebP, GIF, BMP, TIFF, AVIF, PSD, ICO,
 //! QOI, etc.) off the UI thread via `stencil-image`, downsamples them with
-//! `halve_premul` to at most [`MAX_THUMB_PX`] on the long edge, uploads them
+//! `halve` to a two-scale texture, uploads them
 //! into `stencil-ui` as `ImageKey`s, and caches them in a bounded LRU.
 //!
 //! Works on both local hosts (direct read on the utility worker thread) and
 //! remote hosts (bytes fetched through the host's file hub via
 //! `file::fetch_range`).
 
-use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::VecDeque, path::Path, rc::Rc, sync::Arc};
 
-use stencil_hash::{HashMap, HashSet};
+use stencil_hash::HashMap;
 use stencil_image::{Format, Limits, PremulBitmap, decode, halve, thumbnail};
 use stencil_thread::{Builder, Qos, Wake};
 use stencil_ui::{
-	ImageKey, NodeId, PaintCx, Painted, Ui,
+	Document, ImageKey, NodeId, PaintCx, Painted, RetainedComponent, Signal,
 	gfx::{self, ImageData, ImageFormat},
+	ui,
 };
 
+use super::{PaneContext, model::EntryItem};
 use crate::{
-	session::{
-		file::FileRef,
-		hosts::{self, HostId},
-	},
-	view::{Tern, file},
+	session::{file::FileRef, hosts},
+	view::{Tern, defer, file, services::Capability},
 };
 
-/// Maximum thumbnail dimension along the long edge (px).
-const MAX_THUMB_PX: u32 = 256;
+/// Maximum texture dimension along the long edge, including 2× displays.
+const MAX_THUMB_PX: u32 = 512;
 /// Maximum file size read for a thumbnail (bytes).
 const MAX_THUMB_BYTES: u64 = 16 << 20;
 /// Maximum cached GPU thumbnails across all Explorer blocks.
@@ -38,68 +37,92 @@ const MAX_REMOTE_INFLIGHT: usize = 8;
 /// Prefix for `file::fetch_range` keys belonging to Explorer thumbnails.
 pub const FETCH_PREFIX: &str = "exp-thumb:";
 
-/// Cache key: `(host, path, mtime, size)`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ThumbKey {
-	pub host:  HostId,
-	pub path:  PathBuf,
-	pub mtime: i64,
-	pub size:  u64,
-}
+/// A tile's request lives exactly as long as that file version occupies the
+/// retained slot. A virtual row may be rebound before its host effect runs.
+pub(super) struct ThumbSlot;
 
-impl ThumbKey {
-	fn encode_fetch_key(&self) -> String {
-		format!("{FETCH_PREFIX}{}:{}:{}:{}", self.host, self.mtime, self.size, self.path.display())
+impl RetainedComponent for ThumbSlot {
+	type Action = std::convert::Infallible;
+	type Props<'a> = (&'a EntryItem, bool);
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, ()) {
+		let root = ui!(retain doc, parent => <div class="ex-thumb"/>);
+		Self::patch(doc, root, &mut (), props);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, _: &mut (), (entry, cover): Self::Props<'_>) {
+		let meta = entry.has_meta.then_some((entry.mtime, entry.size));
+		let context = doc.context::<PaneContext>(root).copied();
+		doc.hold_keyed(root, (context, entry.path.clone(), meta, cover), |doc| {
+			let lease = Rc::new(());
+			let active = Rc::downgrade(&lease);
+			let path = entry.path.clone();
+			defer(doc, move |app| {
+				if active.strong_count() == 0 {
+					return;
+				}
+				// A virtual row may first mount detached. Resolve its pane after
+				// placement and transfer the signal subscription with the slot.
+				let Some(&PaneContext { id, host }) = app.ui.context::<PaneContext>(root) else {
+					return;
+				};
+				let file = FileRef { host, path };
+				let ready = ThumbCache::request(app, id, file, meta);
+				// Rebinding also delivers None for a pending replacement. Never
+				// clear a ready image when the same signal still owns the slot.
+				ready.bind_site::<ThumbSlot>(&mut app.ui, root, move |doc, node, uploaded| {
+					doc.toggle_class(node, "has-thumb", uploaded.is_some());
+					if let Some(image) = *uploaded {
+						doc.set_painted(node, ThumbBox { image, cover });
+					} else {
+						doc.clear_painted(node);
+					}
+				});
+			});
+			lease
+		});
 	}
 }
 
-/// Work submitted to the background thumbnail thread.
+/// The same allocation follows a read through the hub and decoder. A new
+/// version of the same file gets a new allocation, even after an A→B→A change.
 enum Job {
-	Local(ThumbKey),
-	Bytes(ThumbKey, Arc<[u8]>),
+	Local(Arc<FileRef>, Option<u64>),
+	Bytes(Arc<FileRef>, Arc<[u8]>),
 }
 
-/// Result returned from the background thumbnail thread.
 struct Decoded {
-	key:    ThumbKey,
+	file:   Arc<FileRef>,
 	bitmap: Option<PremulBitmap>,
 }
 
-/// Shared map from cache key to uploaded GPU `ImageKey` + aspect ratio.
-#[derive(Clone, Copy)]
-pub struct Uploaded {
-	pub image:  ImageKey,
-	pub width:  u32,
-	pub height: u32,
+#[derive(Clone, Copy, PartialEq)]
+struct Uploaded {
+	image:  ImageKey,
+	width:  u32,
+	height: u32,
 }
 
-type ImageMap = Rc<RefCell<HashMap<ThumbKey, Uploaded>>>;
+struct Thumbnail {
+	/// Listing metadata is absent for some remote entries, not a zero-size file.
+	meta:  Option<(i64, u64)>,
+	ready: Signal<Option<Uploaded>>,
+	image: Option<ImageKey>,
+}
 
-/// Window-wide thumbnail cache and worker for Explorer blocks.
+/// Window-wide file cache. Bindings belong to the slots, not the cache;
+/// removing a virtual row automatically unsubscribes its painter.
+#[derive(Default)]
 pub struct ThumbCache {
-	images:  ImageMap,
-	order:   VecDeque<ThumbKey>,
-	failed:  HashSet<ThumbKey>,
-	pending: HashSet<ThumbKey>,
-	remote:  HashMap<String, ThumbKey>,
-	nodes:   HashMap<ThumbKey, Vec<NodeId>>,
+	files:   HashMap<Arc<FileRef>, Thumbnail>,
+	order:   VecDeque<Arc<FileRef>>,
+	waiting: VecDeque<(u64, Arc<FileRef>)>,
+	remote:  HashMap<String, (u64, Arc<FileRef>)>,
+	next:    u64,
 	tx:      Option<flume::Sender<Job>>,
 	rx:      Option<flume::Receiver<Decoded>>,
-}
-
-impl Default for ThumbCache {
-	fn default() -> Self {
-		Self {
-			images:  Rc::new(RefCell::new(HashMap::default())),
-			order:   VecDeque::new(),
-			failed:  HashSet::default(),
-			pending: HashSet::default(),
-			remote:  HashMap::default(),
-			nodes:   HashMap::default(),
-			tx:      None,
-			rx:      None,
-		}
-	}
 }
 
 impl ThumbCache {
@@ -113,15 +136,15 @@ impl ThumbCache {
 		if Builder::new("explorer-thumbs", Qos::Utility)
 			.spawn(move || {
 				while let Ok(job) = job_rx.recv() {
-					let (key, bytes) = match job {
-						Job::Local(key) => {
-							let bytes = read_local_capped(&key.path);
-							(key, bytes)
+					let (file, bytes) = match job {
+						Job::Local(file, size) => {
+							let bytes = read_local_capped(&file.path, size);
+							(file, bytes)
 						},
-						Job::Bytes(key, bytes) => (key, Some(bytes)),
+						Job::Bytes(file, bytes) => (file, Some(bytes)),
 					};
 					let bitmap = bytes.as_deref().and_then(decode_thumb);
-					if out_tx.send(Decoded { key, bitmap }).is_err() {
+					if out_tx.send(Decoded { file, bitmap }).is_err() {
 						break;
 					}
 					wake.wake();
@@ -134,136 +157,199 @@ impl ThumbCache {
 		}
 	}
 
-	/// Requests a thumbnail for `key`, attaching repaint notification to `node`.
-	/// Returns whether an uploaded image is already ready.
-	pub fn request(app: &mut Tern, pane_id: u64, key: ThumbKey, node: NodeId, cover: bool) -> bool {
-		let wake = app.source_wake(crate::view::woken::Source::Explorer);
-		let images = Rc::clone(&app.explorer.thumbs.images);
-		app.ui
-			.set_painted(node, ThumbBox { images, key: key.clone(), cover });
-
-		if app.explorer.thumbs.images.borrow().contains_key(&key) {
-			app.ui.add_class(node, "has-thumb");
-			return true;
-		}
-
-		let slot = app.explorer.thumbs.nodes.entry(key.clone()).or_default();
-		if slot.len() >= 16 {
-			let ui = &app.ui;
-			slot.retain(|&n| ui.contains(n));
-		}
-		slot.push(node);
-
-		if app.explorer.thumbs.failed.contains(&key) || app.explorer.thumbs.pending.contains(&key) {
-			return false;
-		}
-
-		app.explorer.thumbs.ensure_worker(wake);
-
-		if hosts::on_this_machine(key.host) {
-			app.explorer.thumbs.pending.insert(key.clone());
-			if let Some(tx) = &app.explorer.thumbs.tx {
-				let _ = tx.send(Job::Local(key));
-			}
-		} else if app.explorer.thumbs.remote.len() < MAX_REMOTE_INFLIGHT {
-			let fetch_key = key.encode_fetch_key();
-			app.explorer.thumbs.pending.insert(key.clone());
-			app.explorer
-				.thumbs
-				.remote
-				.insert(fetch_key.clone(), key.clone());
-			let file_ref = FileRef { host: key.host, path: key.path };
-			file::fetch_range(app, pane_id, &file_ref, 0..MAX_THUMB_BYTES, fetch_key);
-		}
-		false
+	fn current(&self, file: &Arc<FileRef>) -> bool {
+		self
+			.files
+			.get_key_value(file)
+			.is_some_and(|(active, _)| Arc::ptr_eq(active, file))
 	}
 
-	/// Hands completed remote byte fetches for `pane_id` to the decoder thread.
-	pub fn poll_remote(app: &mut Tern, pane_id: u64) {
-		let arrived = file::fetched_bytes_under(app, pane_id, FETCH_PREFIX);
+	fn retire(&mut self, doc: &mut Document, owner: NodeId, file: &FileRef) {
+		if let Some(old) = self.files.remove(file) {
+			old.ready.set(doc, None);
+			if let Some(image) = old.image {
+				doc.release_image_for(owner, image);
+			}
+		}
+		self.waiting.retain(|(_, f)| f.as_ref() != file);
+	}
+
+	fn request(
+		app: &mut Tern,
+		pane: u64,
+		file: FileRef,
+		meta: Option<(i64, u64)>,
+	) -> Signal<Option<Uploaded>> {
+		let owner = app.stage.root();
+		let cache = &mut app.explorer.thumbs;
+		if let Some((key, existing)) = cache.files.get_key_value(&file) {
+			cache.order.retain(|f| f.as_ref() != &file);
+			if existing.meta == meta {
+				cache.order.push_back(Arc::clone(key));
+				return existing.ready.clone();
+			}
+			cache.retire(&mut app.ui, owner, &file);
+		}
+		if cache.order.len() >= CACHE_CAP
+			&& let Some(old) = cache.order.pop_front()
+		{
+			cache.retire(&mut app.ui, owner, &old);
+		}
+		let ready = Signal::new(None);
+		let file = Arc::new(file);
+		cache.order.push_back(Arc::clone(&file));
+		cache
+			.files
+			.insert(Arc::clone(&file), Thumbnail { meta, ready: ready.clone(), image: None });
+		if meta.is_some_and(|(_, size)| size == 0 || size > MAX_THUMB_BYTES) {
+			return ready;
+		}
+		if cache.tx.is_none() {
+			let wake = app.service_wake(Capability::Explorer);
+			app.explorer.thumbs.ensure_worker(wake);
+		}
+		if hosts::on_this_machine(file.host) {
+			if let Some(tx) = &app.explorer.thumbs.tx {
+				let _ = tx.send(Job::Local(file, meta.map(|(_, size)| size)));
+			}
+		} else {
+			app.explorer.thumbs.waiting.push_back((pane, file));
+			Self::start_reads(app);
+		}
+		ready
+	}
+
+	fn start_reads(app: &mut Tern) {
+		while app.explorer.thumbs.remote.len() < MAX_REMOTE_INFLIGHT {
+			let cache = &mut app.explorer.thumbs;
+			let Some((pane, file)) = cache.waiting.pop_front() else {
+				break;
+			};
+			cache.next += 1;
+			let key = format!("{FETCH_PREFIX}{}", cache.next);
+			cache.remote.insert(key.clone(), (pane, Arc::clone(&file)));
+			// One byte beyond the limit distinguishes an oversized file
+			// without metadata from an exact fit.
+			file::fetch_range(app, pane, &file, 0..MAX_THUMB_BYTES + 1, key);
+		}
+	}
+
+	pub fn poll_remote(app: &mut Tern, pane: u64) {
+		let arrived = file::fetched_bytes_under(app, pane, FETCH_PREFIX);
 		if arrived.is_empty() {
 			return;
 		}
-		let wake = app.source_wake(crate::view::woken::Source::Explorer);
-		app.explorer.thumbs.ensure_worker(wake);
-		for (fetch_key, res) in arrived {
-			let Some(key) = app.explorer.thumbs.remote.remove(&fetch_key) else {
+		let cache = &mut app.explorer.thumbs;
+		for (key, result) in arrived {
+			let Some((_, file)) = cache.remote.remove(&key) else {
 				continue;
 			};
-			match res {
-				Ok(bytes) => {
-					if let Some(tx) = &app.explorer.thumbs.tx {
-						let _ = tx.send(Job::Bytes(key, bytes));
-					}
-				},
-				Err(_) => {
-					app.explorer.thumbs.pending.remove(&key);
-					app.explorer.thumbs.failed.insert(key);
-				},
+			if let Ok(bytes) = result
+				&& cache.current(&file)
+				&& !bytes.is_empty()
+				&& bytes.len() as u64 <= MAX_THUMB_BYTES
+				&& cache.files.get(&file).is_some_and(|entry| {
+					entry
+						.meta
+						.is_none_or(|(_, size)| size == bytes.len() as u64)
+				})
+				&& let Some(tx) = &cache.tx
+			{
+				let _ = tx.send(Job::Bytes(file, bytes));
 			}
 		}
+		Self::start_reads(app);
 	}
 
-	/// Drains decoded thumbnails, uploads them into `ui`, and marks mounted
-	/// thumbnail nodes for repaint.
-	pub fn poll_decoded(&mut self, ui: &mut Ui<Tern>) -> bool {
+	/// Hub responses are delivered by pane. Move shared reads to another
+	/// Explorer if that pane closes; never leave its tickets occupying slots.
+	pub(super) fn detach(app: &mut Tern, pane: u64) {
+		let next = app
+			.session
+			.panes
+			.iter()
+			.find(|p| p.id != pane && p.is_explorer())
+			.map(|p| p.id);
+		let cache = &mut app.explorer.thumbs;
+		let pending = cache
+			.remote
+			.extract_if(|_, (id, _)| *id == pane)
+			.map(|(_, v)| v);
+		cache.waiting.extend(pending);
+		let mut retired = Vec::new();
+		cache.waiting.retain_mut(|(id, file)| {
+			if *id != pane {
+				return true;
+			}
+			if !cache
+				.files
+				.get_key_value(&*file)
+				.is_some_and(|(f, _)| Arc::ptr_eq(f, file))
+			{
+				return false;
+			}
+			if let Some(next) = next {
+				*id = next;
+				true
+			} else {
+				retired.push(Arc::clone(file));
+				false
+			}
+		});
+		for file in retired {
+			cache.files.remove(&file);
+			cache.order.retain(|f| !Arc::ptr_eq(f, &file));
+		}
+		Self::start_reads(app);
+	}
+
+	/// Drain the wake's entire batch. Old generations may still arrive after
+	/// a refresh, eviction, or rapid change of directory.
+	pub fn poll_decoded(&mut self, doc: &mut Document, owner: NodeId) -> bool {
 		let Some(rx) = &self.rx else {
 			return false;
 		};
 		let mut changed = false;
-		let mut batch = Vec::new();
-		while let Ok(item) = rx.try_recv() {
-			batch.push(item);
-			if batch.len() >= 16 {
-				break;
+		while let Ok(Decoded { file, bitmap }) = rx.try_recv() {
+			let Some(bm) = bitmap else { continue };
+			if !self.current(&file) {
+				continue;
 			}
-		}
-		for Decoded { key, bitmap } in batch {
-			self.pending.remove(&key);
-			if let Some(bm) = bitmap {
-				let image = ui.add_image(ImageData {
-					width:  bm.width,
-					height: bm.height,
-					format: ImageFormat::Rgba8Premul,
-					bytes:  bm.pixels.iter().flat_map(|px| px.0).collect(),
-				});
-				self.images.borrow_mut().insert(key.clone(), Uploaded {
-					image,
-					width: bm.width,
-					height: bm.height,
-				});
-				self.order.push_back(key.clone());
-				while self.order.len() > CACHE_CAP {
-					if let Some(old) = self.order.pop_front() {
-						if let Some(removed) = self.images.borrow_mut().remove(&old) {
-							ui.remove_image(removed.image);
-						}
-						self.nodes.remove(&old);
-					}
-				}
-				if let Some(nodes) = self.nodes.get_mut(&key) {
-					nodes.retain(|&n| ui.contains(n));
-					for &n in nodes.iter() {
-						ui.add_class(n, "has-thumb");
-						ui.mark_paint(n);
-					}
-				}
-				changed = true;
-			} else {
-				self.failed.insert(key);
-			}
+			let Some(entry) = self.files.get_mut(&file) else {
+				continue;
+			};
+			let image = doc.add_image_for(owner, ImageData {
+				width:  bm.width,
+				height: bm.height,
+				format: ImageFormat::Rgba8Premul,
+				bytes:  bm.pixels.iter().flat_map(|px| px.0).collect(),
+			});
+			entry.image = Some(image);
+			entry
+				.ready
+				.set(doc, Some(Uploaded { image, width: bm.width, height: bm.height }));
+			changed = true;
 		}
 		changed
 	}
 }
 
 /// Reads a local file up to [`MAX_THUMB_BYTES`].
-fn read_local_capped(path: &PathBuf) -> Option<Arc<[u8]>> {
-	let meta = std::fs::metadata(path).ok()?;
-	if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_THUMB_BYTES {
+fn read_local_capped(path: &Path, size: Option<u64>) -> Option<Arc<[u8]>> {
+	use std::io::Read;
+
+	let file = std::fs::File::open(path).ok()?;
+	let meta = file.metadata().ok()?;
+	if !meta.is_file()
+		|| meta.len() == 0
+		|| meta.len() > MAX_THUMB_BYTES
+		|| size.is_some_and(|expected| expected != meta.len())
+	{
 		return None;
 	}
-	std::fs::read(path).ok().map(Arc::from)
+	let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+	file.take(meta.len() + 1).read_to_end(&mut bytes).ok()?;
+	(bytes.len() as u64 == meta.len()).then(|| Arc::from(bytes))
 }
 
 /// Decodes and downsamples `bytes` into a premultiplied thumbnail bitmap.
@@ -279,7 +365,7 @@ fn decode_thumb(bytes: &[u8]) -> Option<PremulBitmap> {
 		decode(format, bytes, Limits::EMBEDDED).ok()?
 	};
 	let mut premul = bm.premultiply();
-	while premul.width > MAX_THUMB_PX * 2 || premul.height > MAX_THUMB_PX * 2 {
+	while premul.width > MAX_THUMB_PX || premul.height > MAX_THUMB_PX {
 		premul = halve(&premul);
 	}
 	if premul.width == 0 || premul.height == 0 {
@@ -290,20 +376,17 @@ fn decode_thumb(bytes: &[u8]) -> Option<PremulBitmap> {
 
 /// Painter for one thumbnail slot.
 struct ThumbBox {
-	images: ImageMap,
-	key:    ThumbKey,
-	cover:  bool,
+	image: Uploaded,
+	cover: bool,
 }
 
 impl Painted for ThumbBox {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let Some(uploaded) = self.images.borrow().get(&self.key).copied() else {
-			return;
-		};
+		let uploaded = self.image;
 		let Some(image) = cx.image(uploaded.image) else {
 			return;
 		};
-		let box_rect = cx.content;
+		let box_rect = cx.content.raw();
 		if box_rect.w <= 0.0 || box_rect.h <= 0.0 || uploaded.width == 0 || uploaded.height == 0 {
 			return;
 		}
@@ -317,7 +400,7 @@ impl Painted for ThumbBox {
 		let x = box_rect.x + (box_rect.w - w) * 0.5;
 		let y = box_rect.y + (box_rect.h - h) * 0.5;
 		let draw_rect = gfx::Rect::new(x, y, w, h);
-		let radii = gfx::Radii::all(6.0 * cx.scale.max(1.0) / cx.scale.max(1.0));
+		let radii = gfx::Radii::all(6.0);
 		if self.cover {
 			cx.scene.push_clip(box_rect, radii);
 			cx.scene

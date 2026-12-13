@@ -2,7 +2,7 @@
 //! edited code cell's caret (the call around it, inside an argument list)
 //! from the kernel (`obj?`), on a glass card under the caret (over it near
 //! the window's bottom). Its `text/plain` keeps the kernel's ANSI headings
-//! ([`super::output::text::append_spans`]); the card scrolls past
+//! ([`super::output::text::set_spans`]); the card scrolls past
 //! 420×320. A second ⇧⇥ while it shows expands it: taller, with the
 //! source when the kernel has it (`obj??`). Esc, typing, the caret
 //! moving or the editor losing focus close it; nothing found shows
@@ -14,7 +14,7 @@
 use stencil_i18n::tr;
 use stencil_notebook::{MimeBundle, kernel::RequestId};
 use stencil_ui::{
-	Event, InlineStyle, Key, KeyPress, NodeId, Ui, Zoom,
+	Document, InlineStyle, NodeId, Tag, Zoom,
 	css::Property as P,
 	gfx::{Rect, Vec2},
 	ui,
@@ -75,13 +75,13 @@ impl Tooltip {
 	}
 
 	/// What `state` reports.
-	pub fn state(&self, ui: &Ui<Tern>) -> serde_json::Value {
+	pub fn state(&self, doc: &Document) -> serde_json::Value {
 		serde_json::json!({
 			"asking": self.asked.is_some(),
 			"open": self.open.as_ref().map(|o| serde_json::json!({
 				"cell": o.at.0,
 				"expanded": o.detail > 0,
-				"text": ui.text_content(o.root).chars().take(200).collect::<String>(),
+				"text": doc.text_content(o.root).chars().take(200).collect::<String>(),
 			})),
 		})
 	}
@@ -99,7 +99,11 @@ pub fn toggle(app: &mut Tern, id: u64) {
 	let Some(at) = caret(app, id) else {
 		return;
 	};
-	let detail = match app.stage.notebook(id).and_then(|v| v.tip.open.as_ref()) {
+	let detail = match app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| v.tip.open.as_ref())
+	{
 		Some(open) if open.at == at && open.detail == 0 => 1,
 		Some(open) if open.at == at => {
 			close(app, id);
@@ -109,12 +113,15 @@ pub fn toggle(app: &mut Tern, id: u64) {
 	};
 	if app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.is_some_and(|v| v.kernel.kernel_mut().is_none())
 	{
 		kernel::start(app, id);
 	}
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let cursor = at.1[..at.2].chars().count();
@@ -131,7 +138,10 @@ pub fn toggle(app: &mut Tern, id: u64) {
 /// anything changed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let replies = {
-		let Some(view) = app.stage.notebook_mut(id) else {
+		let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+		else {
 			return false;
 		};
 		if let Some(asked) = view.tip.asked.as_mut()
@@ -151,11 +161,14 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	for (request, found, data) in replies {
 		let mine = app
 			.stage
-			.notebook(id)
+			.registered::<crate::view::notebook::NotebookView>(id)
 			.and_then(|v| v.tip.asked.as_ref())
 			.is_some_and(|a| a.request == Some(request));
 		if mine {
-			let asked = app.stage.notebook_mut(id).and_then(|v| v.tip.asked.take());
+			let asked = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+				.and_then(|v| v.tip.asked.take());
 			if let Some(asked) = asked {
 				show(app, id, asked, found, &data);
 			}
@@ -177,37 +190,51 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 		tracing::debug!(id, found, "notebook inspection: nothing to show");
 		return;
 	}
-	close(app, id);
 	let Some(caret_box) = ({
 		let Tern { ui, stage, .. } = &mut *app;
-		stage.notebook_mut(id).and_then(|v| {
-			let doc = &v.model.as_ref()?.get(asked.at.0)?.doc;
-			v.views
-				.get_mut(asked.at.0)?
-				.code
-				.as_mut()?
-				.caret_box(ui, doc)
-		})
+		stage
+			.registered_mut::<crate::view::notebook::NotebookView>(id)
+			.and_then(|v| {
+				let doc = v.model.as_ref()?.get(asked.at.0)?.doc.borrow();
+				v.views
+					.get_mut(asked.at.0)?
+					.code?
+					.with_view(ui, |ui, view| view.caret_box(ui, &doc))
+					.flatten()
+			})
 	}) else {
 		return;
 	};
-	let ui = &mut app.ui;
-	let body = ui.body();
-	let r = ui!(ui, body =>
+	let Some(view) = app.stage.registered_mut::<super::NotebookView>(id) else {
+		return;
+	};
+	let viewport = Vec2::from(app.ui.viewport);
+	let doc = &mut app.ui;
+	let tall = asked.detail > 0;
+	// Expanding a reply keeps the card and the reader's scroll position.
+	let root = view.tip.open.as_ref().map_or_else(
+		|| {
+			let root = doc.create(Tag::Div);
+			doc.append(doc.body(), root);
+			doc.attach_component_sheets(root, "tn-notebook-tip", &[super::NOTEBOOK]);
+			root
+		},
+		|open| open.root,
+	);
+	let mut text_node = NodeId::default();
+	ui!(patch doc, root =>
 		<div class="nb-tip" role="tooltip" aria-label={tr!("blocks.notebook.inspection")}
-			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-			<div ref=text class="nb-tip-text nbo-text"/>
+			class:more={tall}
+			on:pointerdown={|_doc, ev| ev.stop()}>
+			<div ref={&mut text_node} class="nb-tip-text nbo-text"/>
 		</div>
 	);
-	text::append_spans(ui, r.text, &stencil_notebook::ansi::parse(text.trim_end()));
-	let tall = asked.detail > 0;
-	ui.toggle_class(r.root, "more", tall);
-	let z = ui.zoom_of(r.root);
-	let style = place(Vec2::from(ui.viewport), caret_box, if tall { TALL } else { HEIGHT }, z);
-	ui.set_style(r.root, style);
-	if let Some(view) = app.stage.notebook_mut(id) {
-		view.tip.open = Some(Open { root: r.root, at: asked.at, detail: asked.detail });
-	}
+	text::set_spans(doc, text_node, &stencil_notebook::ansi::parse(text.trim_end()));
+	let z = doc.zoom_of(root);
+	let style = place(viewport, caret_box, if tall { TALL } else { HEIGHT }, z);
+	doc.set_style(root, style);
+	view.tip.open = Some(Open { root, at: asked.at, detail: asked.detail });
+	super::sync_assist(app, id);
 }
 
 /// The card's position by the viewport box `caret`, in its own px at zoom
@@ -233,25 +260,31 @@ fn place(viewport: Vec2, caret: Rect, height: f32, z: Zoom) -> InlineStyle {
 
 /// Closes block `id`'s card and forgets its request.
 pub fn close(app: &mut Tern, id: u64) {
-	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.notebook_mut(id) {
-		view.tip.asked = None;
-		if let Some(open) = view.tip.open.take() {
-			ui.remove(open.root);
+	{
+		let Tern { ui, stage, .. } = app;
+		if let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) {
+			view.tip.asked = None;
+			if let Some(open) = view.tip.open.take() {
+				ui.remove(open.root);
+			}
 		}
 	}
+	super::sync_assist(app, id);
 }
 
 /// The caret moved or the text changed in block `id`: the card describing
 /// another spot closes.
 pub fn caret_moved(app: &mut Tern, id: u64) {
-	let at = app.stage.notebook(id).and_then(|v| {
-		v.tip
-			.open
-			.as_ref()
-			.map(|o| o.at.clone())
-			.or_else(|| v.tip.asked.as_ref().map(|a| a.at.clone()))
-	});
+	let at = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| {
+			v.tip
+				.open
+				.as_ref()
+				.map(|o| o.at.clone())
+				.or_else(|| v.tip.asked.as_ref().map(|a| a.at.clone()))
+		});
 	if let Some(at) = at
 		&& caret(app, id).as_ref() != Some(&at)
 	{
@@ -263,30 +296,11 @@ pub fn caret_moved(app: &mut Tern, id: u64) {
 pub fn sync(app: &mut Tern, id: u64) {
 	let open = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.is_some_and(|v| v.tip.open.is_some() || v.tip.asked.is_some());
 	if open && caret(app, id).is_none() {
 		close(app, id);
 	}
-}
-
-/// Whether the focused block keeps `press` from its cell editor (Esc
-/// while the card shows).
-pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
-	press.key == Key::Escape
-		&& super::focused(app)
-			.and_then(|id| app.stage.notebook(id))
-			.is_some_and(|v| v.tip.is_open())
-}
-
-/// A key bubbling out of block `id`'s cell editor: Esc closes the card;
-/// whether it took it.
-pub fn key(app: &mut Tern, id: u64, ev: &Event) -> bool {
-	if ev.key != Some(Key::Escape) || app.stage.notebook(id).is_none_or(|v| !v.tip.is_open()) {
-		return false;
-	}
-	close(app, id);
-	true
 }
 
 #[cfg(test)]

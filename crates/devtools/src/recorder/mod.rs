@@ -487,7 +487,7 @@ fn press_target(target: &mut dyn Driver, overlay: &Overlay, x: f32, y: f32) -> S
 		})
 		.unwrap_or(leaf);
 	let doc = target.document();
-	let r = doc.rect(node);
+	let r = doc.rect(node).raw();
 	let center = r.center();
 	let lands = doc
 		.hit_test(center.x, center.y)
@@ -502,7 +502,9 @@ fn press_target(target: &mut dyn Driver, overlay: &Overlay, x: f32, y: f32) -> S
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{EventKind, InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, Tag};
+	use stencil_ui::{
+		Document, EventKind, InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, Tag,
+	};
 	use stencil_window::Driver as _;
 
 	use super::{Request as R, Status};
@@ -531,7 +533,7 @@ mod tests {
 		p.target
 			.app
 			.ui
-			.on(card, EventKind::Click, |_: &mut crate::testing::App, _| {});
+			.on(card, EventKind::Click, |_: &mut Document, _| {});
 		p.settle();
 		p
 	}

@@ -10,7 +10,10 @@
    the font size (view/zoom.rs): complete.rs places it in window px over
    the zoom. */
 
-#cmp {
+@layer defaults;
+
+@scope (#cmp) {
+	:scope {
 	position: fixed;
 	z-index: 94;
 	zoom: var(--tn-zoom, 1);
@@ -79,7 +82,7 @@
 }
 
 /* The shared list is composed inside the shell's persistent filter card. */
-#cmp .tn-cmp-completion {
+	:scope .tn-cmp-completion {
 	position: static;
 	zoom: 1;
 	flex: 1;
@@ -148,8 +151,11 @@
    pill. It rises out of the key row (smooth), its groups' rows 20ms apart
    (--cmp-g) while it does (.rise), and sinks back (.out, .25s).
    Chrome: it keeps its size whatever the font size. */
-html.tn-phone {
-	#cmp {
+}
+
+@scope (html.tn-phone) {
+	:scope {
+		#cmp {
 		left: 0;
 		right: 0;
 		top: auto;
@@ -283,11 +289,6 @@ html.tn-phone {
 		animation: cmpRow 0.32s var(--out) backwards;
 		animation-delay: calc(var(--cmp-g, 0) * 20ms);
 	}
-	/* the pane's body lifts as far as the sheet would cover the cursor's
-	   row (complete.rs dock) */
-	.tn-pane.cmp-lift > .tn-body {
-		transform: translateY(calc(var(--cmp-lift) * -1));
-		transition: transform 0.5s spring(500ms, 0);
 	}
 }
 @keyframes cmpRise {

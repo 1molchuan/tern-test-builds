@@ -564,8 +564,8 @@ impl CanvasLink {
 		};
 		let mut bytes = start(&canvas.title);
 		super::title(&mut bytes, &canvas.title);
-		super::frame(&mut bytes, 1, Doc::default().ops(&view, SURFACE));
-		shared.push(vec![Out::PaneBytes { pane, bytes }]);
+		let frame = super::frame(1, Doc::default().ops(&view, SURFACE));
+		shared.push(vec![Out::PaneBytes { pane, bytes }, Out::SurfaceFrame { pane, frame }]);
 		Ok(Self { pane, canvas, view, seq: 1, decoder: Decoder::default(), shared })
 	}
 }
@@ -604,19 +604,19 @@ impl stencil_term::Link for CanvasLink {
 					continue;
 				},
 			};
-			let mut bytes = Vec::new();
 			self.seq += 1;
-			super::frame(&mut bytes, self.seq, self.view.ops(&next, SURFACE));
+			let pane = self.pane;
+			let frame = super::frame(self.seq, self.view.ops(&next, SURFACE));
+			let mut outs = Vec::with_capacity(if title_changed { 3 } else { 2 });
+			outs.push(Out::SurfaceFrame { pane, frame });
 			if title_changed {
+				let mut bytes = Vec::new();
 				super::title(&mut bytes, &self.canvas.title);
+				outs.push(Out::PaneBytes { pane, bytes });
 			}
 			self.view = next;
-			self
-				.shared
-				.push(vec![Out::PaneBytes { pane: self.pane, bytes }, Out::PaneState {
-					pane:  self.pane,
-					state: self.canvas.state().to_string(),
-				}]);
+			outs.push(Out::PaneState { pane, state: self.canvas.state().to_string() });
+			self.shared.push(outs);
 		}
 	}
 
@@ -680,16 +680,19 @@ mod tests {
 		)
 	}
 
-	fn bytes(outs: &[Out]) -> Vec<u8> {
-		outs
-			.iter()
-			.filter_map(|out| match out {
-				Out::PaneBytes { bytes, .. } => Some(bytes.as_slice()),
-				_ => None,
-			})
-			.flatten()
-			.copied()
-			.collect()
+	fn opening(pane: u64, canvas: &Canvas) -> [Out; 2] {
+		let mut bytes = super::start(&canvas.title);
+		super::super::title(&mut bytes, &canvas.title);
+		let view = Doc::from_json(&canvas.tree()).unwrap();
+		let frame = super::super::frame(1, Doc::default().ops(&view, SURFACE));
+		[Out::PaneBytes { pane, bytes }, Out::SurfaceFrame { pane, frame }]
+	}
+
+	fn screen() -> stencil_term::Screen {
+		stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+			surfaces: true,
+			..Default::default()
+		})
 	}
 
 	fn saved(outs: &[Out]) -> String {
@@ -941,16 +944,16 @@ mod tests {
 		assert!(rt.catalog().plugins.is_empty());
 		let launch = BlockLaunch { kind: CANVAS.into(), ..BlockLaunch::default() };
 		let mut link = rt.start_block(19, &launch, 80, 24).unwrap();
-		let start = bytes(&rt.drain());
+		let start = rt.drain();
 		let initial = Canvas::default();
-		let mut expected = super::start("Canvas");
-		super::super::title(&mut expected, "Canvas");
-		super::super::frame(
-			&mut expected,
-			1,
-			Doc::default().ops(&Doc::from_json(&initial.tree()).unwrap(), SURFACE),
-		);
-		assert_eq!(start, expected);
+		assert_eq!(start.as_slice(), &opening(19, &initial));
+		let mut pane = screen();
+		crate::block::feed_screen(&mut pane, 19, &start);
+		assert_eq!(pane.title(), "Canvas");
+		let surface = pane.surfaces().iter().find(|s| s.is_open()).unwrap();
+		assert_eq!(surface.role(), Some("plugin.tern.canvas"));
+		assert_eq!(surface.seq(), 1);
+		assert!(surface.doc().get("main.__canvas").is_some());
 
 		let change = change(json!({"title": "CI", "about": "Retry builds",
 			"view": {"k": "col", "c": [text("status", "failing")]}}));
@@ -962,16 +965,22 @@ mod tests {
 		let state = saved(&changed);
 		let mut updated = Canvas::default();
 		updated.apply(change).unwrap();
-		let mut expected = Vec::new();
-		super::super::frame(
-			&mut expected,
-			2,
-			Doc::from_json(&initial.tree())
-				.unwrap()
-				.ops(&Doc::from_json(&updated.tree()).unwrap(), SURFACE),
-		);
-		super::super::title(&mut expected, "CI");
-		assert_eq!(bytes(&changed), expected);
+		let previous = Doc::from_json(&initial.tree()).unwrap();
+		let next = Doc::from_json(&updated.tree()).unwrap();
+		let mut bytes = Vec::new();
+		super::super::title(&mut bytes, &updated.title);
+		assert_eq!(&changed[..2], &[
+			Out::SurfaceFrame {
+				pane:  19,
+				frame: super::super::frame(2, previous.ops(&next, SURFACE)),
+			},
+			Out::PaneBytes { pane: 19, bytes }
+		]);
+		crate::block::feed_screen(&mut pane, 19, &changed);
+		assert_eq!(pane.title(), "CI");
+		let surface = pane.surfaces().iter().find(|s| s.is_open()).unwrap();
+		assert_eq!(surface.seq(), 2);
+		assert_eq!(surface.doc().node_text("main.1.status"), Some("failing"));
 		assert_eq!(Canvas::from_state(&serde_json::from_str(&state).unwrap()).unwrap(), updated);
 
 		let attack =
@@ -990,14 +999,18 @@ mod tests {
 		let rt = runtime(&tmp);
 		let restored = BlockLaunch { state: Some(state), ..launch };
 		let _link = rt.start_block(19, &restored, 120, 30).unwrap();
-		let mut expected = super::start(&updated.title);
-		super::super::title(&mut expected, &updated.title);
-		super::super::frame(
-			&mut expected,
-			1,
-			Doc::default().ops(&Doc::from_json(&updated.tree()).unwrap(), SURFACE),
-		);
-		assert_eq!(bytes(&rt.drain()), expected);
+		let restored_out = rt.drain();
+		assert_eq!(restored_out.as_slice(), &opening(19, &updated));
+		let mut restored_pane = screen();
+		crate::block::feed_screen(&mut restored_pane, 19, &restored_out);
+		assert_eq!(restored_pane.title(), "CI");
+		let surface = restored_pane
+			.surfaces()
+			.iter()
+			.find(|s| s.is_open())
+			.unwrap();
+		assert_eq!(surface.seq(), 1);
+		assert_eq!(surface.doc().node_text("main.1.status"), Some("failing"));
 		assert!(
 			rt.start_block(
 				20,

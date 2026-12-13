@@ -1142,7 +1142,9 @@ mod tests {
 	#[test]
 	fn agents_glow_only_while_working_on_carly_prompts() {
 		use stencil_term::{Key, Mods};
-		use stencil_termview::{Sending, TermHost};
+		use stencil_termview::Sending;
+
+		use crate::view::grid_sending;
 
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let id = app
@@ -1169,10 +1171,10 @@ mod tests {
 		ask(&mut app, Caller::Carly { origin: stencil_carly::Origin::User, turn: 1 });
 		assert!(!report(&mut app, b"\x1b]9;4;0\x07"), "an idle report before acceptance");
 		assert!(report(&mut app, b"\x1b]9;4;3\x07"), "Carly's prompt glows while it works");
-		app.grid_sending(id, Sending::Text("try again"));
-		app.grid_sending(id, Sending::Key(Key::Enter, Mods::SHIFT));
+		grid_sending(&mut app, id, Sending::Text("try again"));
+		grid_sending(&mut app, id, Sending::Key(Key::Enter, Mods::SHIFT));
 		assert!(app.session.pane(id).expect("agent").carly_working(), "drafting keeps the glow");
-		app.grid_sending(id, Sending::Key(Key::Enter, Mods::EMPTY));
+		grid_sending(&mut app, id, Sending::Key(Key::Enter, Mods::EMPTY));
 		let pane = app.session.pane(id).expect("agent");
 		assert!(pane.working() && !pane.carly_working(), "the user's send takes over mid-turn");
 		assert!(!report(&mut app, b"\x1b]9;4;0\x07"));

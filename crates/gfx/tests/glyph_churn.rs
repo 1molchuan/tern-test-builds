@@ -71,7 +71,7 @@ fn cached_and_redrawn_glyphs_survive_font_and_atlas_churn() {
 		let font = if frame % 17 == 16 { 0 } else { frame + 1 };
 		let cached_width = if (frame / 16) % 2 == 0 { 112 } else { 120 };
 		let shift = (frame % 3) * 2;
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		for (row, face, extent, dx) in [(0, 0, cached_width, 0), (1, font, width, shift)] {
 			let mut layer = Layer::new(Rect::new(0.0, (row * 24) as f32, extent as f32, 24.0));
 			layer.transform = Mat4::from_translation(Vec3::new(dx as f32, 0.0, 0.0));
@@ -115,7 +115,7 @@ fn reused_glyph_runs_follow_their_evicted_glyphs() {
 	for churn_first in [true, false] {
 		let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
 		for frame in 0..48_u32 {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			if churn_first {
 				row(&mut scene, 1, frame + 1);
 			}
@@ -171,7 +171,7 @@ fn one_glyph_batch_spans_fragments_and_root_without_changing_pixels() {
 			.collect();
 		scene.glyphs(&glyphs, &Paint::Solid(Rgba::BLACK));
 	};
-	let mut recording = Scene::new();
+	let mut recording = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	row(&mut recording, 0..20, 16.0);
 	let fragment = Arc::new(Fragment {
 		id:      FragmentId::next(),
@@ -180,7 +180,7 @@ fn one_glyph_batch_spans_fragments_and_root_without_changing_pixels() {
 		origin:  stencil_math::Vec2::ZERO,
 		scene:   recording,
 	});
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(Rect::new(0.0, 0.0, 288.0, 24.0), &fragment);
 	row(&mut scene, 18..40, 42.0);
 	let expected =

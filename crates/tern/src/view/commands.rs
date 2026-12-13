@@ -2752,7 +2752,7 @@ impl Command {
 			Self::ReplyStart => app
 				.session
 				.focus_id()
-				.and_then(|id| app.stage.grid(id))
+				.and_then(|id| app.stage.grid(&app.ui, id))
 				.is_some_and(stencil_termview::Grid::has_marks),
 			// The draft editor is open, or the focused pane's composer holds
 			// a draft.
@@ -3130,10 +3130,8 @@ impl Command {
 			// the grid's or document's selection, else the composer's.
 			Self::Copy => {
 				if super::surface::doc_editing(app) {
-					stencil_ui::Ui::handle_input(
-						app,
-						stencil_ui::InputEvent::Command(stencil_ui::EditCommand::Copy),
-					);
+					app.ui
+						.handle_input(stencil_ui::InputEvent::Command(stencil_ui::EditCommand::Copy));
 					return;
 				}
 				let copied = app
@@ -3816,19 +3814,23 @@ fn scroll(app: &mut Tern, by: Scroll) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	let Tern { ui, session, stage, .. } = app;
-	let (Some(term), Some(grid)) =
-		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
-	else {
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return;
+	};
+	let Tern { ui, session, .. } = app;
+	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
 		return;
 	};
 	let page = i32::from(term.screen().rows().saturating_sub(1).max(1));
-	match by {
-		Scroll::Lines(n) => grid.scroll_by(ui, term, n),
-		Scroll::Pages(n) => grid.scroll_by(ui, term, n.saturating_mul(page)),
-		Scroll::Top => grid.scroll_by(ui, term, i32::MAX),
-		Scroll::Bottom => grid.scroll_to_end(ui, term),
-	}
+	handle.with_term(ui, Some(term), |grid, ui, term| {
+		let Some(term) = term else { return };
+		match by {
+			Scroll::Lines(n) => grid.scroll_by(ui, term, n),
+			Scroll::Pages(n) => grid.scroll_by(ui, term, n.saturating_mul(page)),
+			Scroll::Top => grid.scroll_by(ui, term, i32::MAX),
+			Scroll::Bottom => grid.scroll_to_end(ui, term),
+		}
+	});
 }
 
 /// Scrolls the focused pane `delta` prompts (shell integration marks).
@@ -3836,11 +3838,16 @@ fn jump_prompt(app: &mut Tern, delta: i32) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	let Tern { ui, session, stage, .. } = app;
-	if let (Some(term), Some(grid)) =
-		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
-	{
-		grid.scroll_to_prompt(ui, term, delta);
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return;
+	};
+	let Tern { ui, session, .. } = app;
+	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		handle.with_term(ui, Some(term), |grid, ui, term| {
+			if let Some(term) = term {
+				grid.scroll_to_prompt(ui, term, delta);
+			}
+		});
 	}
 }
 
@@ -3850,11 +3857,16 @@ fn jump_reply(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	let Tern { ui, session, stage, .. } = app;
-	if let (Some(term), Some(grid)) =
-		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
-	{
-		grid.scroll_to_reply(ui, term);
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return;
+	};
+	let Tern { ui, session, .. } = app;
+	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		handle.with_term(ui, Some(term), |grid, ui, term| {
+			if let Some(term) = term {
+				grid.scroll_to_reply(ui, term);
+			}
+		});
 	}
 }
 
@@ -3864,16 +3876,21 @@ fn fold_output(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
 	};
-	let Tern { ui, session, stage, .. } = app;
-	if let (Some(term), Some(grid)) =
-		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
-	{
-		grid.toggle_fold(ui, term);
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return;
+	};
+	let Tern { ui, session, .. } = app;
+	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		handle.with_term(ui, Some(term), |grid, ui, term| {
+			if let Some(term) = term {
+				grid.toggle_fold(ui, term);
+			}
+		});
 	}
 }
 
 /// Writes command output a pane's scrollback keeps only in part (the
-/// whole of it, [`stencil_termview::TermHost::grid_output`]) to a
+/// whole of it, [`stencil_termview::TermAction::Output`]) to a
 /// temporary file and opens it in the default editor, as
 /// [`open_scrollback`] does the scrollback.
 #[cfg(native)]
@@ -4080,10 +4097,12 @@ pub fn select_all(app: &mut Tern) -> bool {
 	if super::composer::run(app, stencil_ui::EditCommand::SelectAll) {
 		return true;
 	}
-	if let Some(stencil_termview::GridMut { ui, grid, term: Some(term) }) =
-		stencil_termview::TermHost::grid(app, id)
-	{
-		grid.select_all(ui, term);
+	if let Some(handle) = app.stage.grid_handle(id) {
+		handle.with_term(&mut app.ui, app.session.term_or_mirror_mut(id), |grid, doc, term| {
+			if let Some(term) = term {
+				grid.select_all(doc, term);
+			}
+		});
 	}
 	true
 }
@@ -4146,7 +4165,7 @@ fn caret_along(app: &mut Tern, dir: Dir) -> f32 {
 	let Some(root) = stage.pane_root(id) else {
 		return 0.5;
 	};
-	let frame = ui.rect(root);
+	let frame = ui.rect(root).raw();
 	let caret = session
 		.pane(id)
 		.and_then(|p| p.term.as_ref())

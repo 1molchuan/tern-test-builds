@@ -8,7 +8,7 @@ use super::Page;
 ///
 /// Each tab has a key, unique among the tabs and kept while the tab is
 /// open: what the view's page areas, the host's reports
-/// ([`super::BrowserHost::page_event`]) and hosts showing the same tabs in
+/// ([`super::BrowserAction::Page`]) and hosts showing the same tabs in
 /// several windows match them by.
 ///
 /// ```ignore
@@ -27,7 +27,7 @@ pub struct Tabs {
 }
 
 /// What the user did to a browser view's tabs (its strip, its + button),
-/// for its host to apply ([`super::BrowserHost::edit_tabs`], [`Tabs::edit`]).
+/// for its host to apply ([`super::BrowserAction::EditTabs`], [`Tabs::edit`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabEdit {
 	/// A blank tab opens at the end, in the shown tab's website data store,

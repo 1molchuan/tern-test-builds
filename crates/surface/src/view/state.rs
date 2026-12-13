@@ -73,9 +73,9 @@ impl State {
 	/// its `(top, height)` in `main`'s px (from its border box) by the
 	/// blocks' laid-out, else estimated, extents. `None` when `id` is not
 	/// in `main` or `main`'s items are not taken yet.
-	pub(super) fn estimate<A: 'static>(
+	pub(super) fn estimate(
 		&self,
-		ui: &Ui<A>,
+		ui: &stencil_ui::Document,
 		doc: &Document,
 		id: &str,
 	) -> Option<(f32, f32)> {
@@ -94,10 +94,10 @@ impl State {
 	/// holds, and nothing local (a toggle, an action, an unfolding
 	/// composer) waits. Refits, windows to pick again and overlays
 	/// following their anchors are [`View::fit`]'s.
-	pub(super) fn idle<A: 'static>(
+	pub(super) fn idle(
 		&self,
 		surface: &Surface,
-		env: &Env<'_, A>,
+		env: &Env<'_>,
 		look: (u32, u32, u32, u32, u32),
 	) -> bool {
 		!self.dirty
@@ -140,8 +140,11 @@ impl State {
 	/// Whether `node` changed with the latest document change a sync drew:
 	/// it arrives as the view watches, rather than with the screen the view
 	/// first draws, or comes back into reach as it was.
-	pub(crate) fn arrived(&self, node: &Node) -> bool {
-		self.sync.since.is_some_and(|since| node.version() > since)
+	pub(crate) fn arrived(&self, epoch: EpochId) -> bool {
+		// Nothing arrives with the screen first drawn, nor with a document
+		// read anew: only after a baseline of this instance.
+		let since = epoch.baseline(self.sync.since);
+		since.is_some() && epoch.newer_than(since)
 	}
 
 	/// Whether a [`View::fit`] now would find nothing due and change
@@ -151,15 +154,16 @@ impl State {
 	/// and the UI document either has not changed at all (its generation
 	/// moves with every DOM, style, layout and scroll change) or changed
 	/// nothing the fits read ([`State::still`]).
-	pub(super) fn fit_idle<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
-		self.fit.settled.is_some_and(|settled| {
-			settled.doc == surface.doc().version() && self.ui_idle(ui, &settled)
-		})
+	pub(super) fn fit_idle(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
+		self
+			.fit
+			.settled
+			.is_some_and(|settled| settled.doc == surface.doc().epoch() && self.ui_idle(ui, &settled))
 	}
 
 	/// The UI-document half of [`Self::fit_idle`]: an unchanged generation
 	/// and placement need no further reads, else [`Self::still`] decides.
-	pub(super) fn ui_idle<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
+	pub(super) fn ui_idle(&self, ui: &stencil_ui::Document, settled: &Settled) -> bool {
 		!ui.needs_flush()
 			&& self.quiet(ui)
 			&& ((settled.generation == ui.generation() && settled.placement == ui.placement_epoch())
@@ -185,7 +189,7 @@ impl State {
 	/// what they show, or a fitter's box, sight or rows, so those reads
 	/// (each [`stencil_ui::Document::visible_part`] an ancestor walk) are
 	/// skipped while the last fit pass left its fitters fitted.
-	pub(super) fn still<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
+	pub(super) fn still(&self, ui: &stencil_ui::Document, settled: &Settled) -> bool {
 		let same_placement = settled.placement == ui.placement_epoch()
 			&& (self.fit.layout.is_some() || self.fit.fitters.is_empty());
 		let regions = self.regions;
@@ -212,7 +216,7 @@ impl State {
 	/// a glide, a pin, a find match, the bar's own due fit, a paced fill to
 	/// end ([`Filling`]). Windows that still want items and overlays fitted
 	/// on every pass always fit.
-	pub(super) fn quiet<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub(super) fn quiet(&self, ui: &stencil_ui::Document) -> bool {
 		!self.transcript.fill.hidden
 			&& self.refit.is_empty()
 			&& self.fit.due.is_empty()
@@ -327,7 +331,7 @@ impl State {
 		let mut at = Some(id.to_owned());
 		while let Some(id) = at {
 			if let Some(m) = self.nodes.get_mut(&id) {
-				m.subtree = u64::MAX;
+				m.subtree = None;
 			}
 			at = self
 				.nodes
@@ -342,7 +346,7 @@ impl State {
 	/// tool, agent; the `toggle` action, a head click or a preview button in
 	/// it): updates the DOM, tells the program and asks for a refit. False
 	/// when `id` is not a disclosure, so nothing flipped.
-	pub fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) -> bool {
+	pub fn toggle(&mut self, ui: &mut stencil_ui::Document, id: &str) -> bool {
 		let Some(m) = self.nodes.get_mut(id) else {
 			return false;
 		};

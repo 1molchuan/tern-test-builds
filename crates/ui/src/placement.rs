@@ -9,6 +9,29 @@ pub enum Side {
 	Below,
 	/// Over the anchor.
 	Above,
+	/// Past the anchor's left edge (a submenu with no room on the right).
+	Left,
+	/// Past the anchor's right edge (a submenu).
+	Right,
+}
+
+impl Side {
+	/// The side across the anchor.
+	#[must_use]
+	pub const fn opposite(self) -> Self {
+		match self {
+			Self::Below => Self::Above,
+			Self::Above => Self::Below,
+			Self::Left => Self::Right,
+			Self::Right => Self::Left,
+		}
+	}
+
+	/// Whether the panel opens beside the anchor rather than over or under
+	/// it.
+	pub const fn is_horizontal(self) -> bool {
+		matches!(self, Self::Left | Self::Right)
+	}
 }
 
 /// A panel's place (viewport px).
@@ -52,10 +75,16 @@ pub fn place(
 	margin: f32,
 	prefer: Side,
 ) -> Placement {
+	if prefer.is_horizontal() {
+		return beside(anchor, size, bounds, gap, margin, prefer, None);
+	}
 	let Size { w, h } = size;
-	let (top, bottom) = (bounds.y + margin, bounds.bottom() - margin);
-	let below = (bottom - (anchor.bottom() + gap)).max(0.0);
-	let above = ((anchor.y - gap) - top).max(0.0);
+	let ym = margin.min(bounds.h / 2.0);
+	let (top, bottom) = (bounds.y + ym, bounds.bottom() - ym);
+	let lower = (anchor.bottom() + gap).clamp(top, bottom);
+	let upper = (anchor.y - gap).clamp(top, bottom);
+	let below = bottom - lower;
+	let above = upper - top;
 	let side = match prefer {
 		Side::Below if h <= below => Side::Below,
 		Side::Above if h <= above => Side::Above,
@@ -64,10 +93,11 @@ pub fn place(
 		_ => prefer,
 	};
 	let (room, y) = match side {
-		Side::Below => (below, anchor.bottom() + gap),
-		Side::Above => (above, anchor.y - gap - h.min(above)),
+		Side::Above => (above, upper - h.min(above)),
+		_ => (below, lower),
 	};
-	let (left, right) = (bounds.x + margin, bounds.right() - margin);
+	let xm = margin.min(bounds.w / 2.0);
+	let (left, right) = (bounds.x + xm, bounds.right() - xm);
 	let x = if w >= right - left {
 		left
 	} else {
@@ -96,40 +126,81 @@ pub fn place_fixed(
 	prefer: Side,
 	overflow: Overflow,
 ) -> Placement {
-	let below = bounds.bottom() - margin - anchor.bottom() - gap;
-	let above = anchor.y - gap - bounds.y - margin;
-	let (first, second) = match prefer {
-		Side::Below => (below, above),
-		Side::Above => (above, below),
+	if prefer.is_horizontal() {
+		return beside(anchor, size, bounds, gap, margin, prefer, Some(overflow));
+	}
+	let xm = margin.min(bounds.w / 2.0);
+	let ym = margin.min(bounds.h / 2.0);
+	let below = bounds.bottom() - ym - anchor.bottom() - gap;
+	let above = anchor.y - gap - bounds.y - ym;
+	let (first, second) = if prefer == Side::Above {
+		(above, below)
+	} else {
+		(below, above)
 	};
 	let keep = size.h <= first || (size.h > second && overflow == Overflow::Prefer);
-	let side = if keep {
-		prefer
-	} else {
-		match prefer {
-			Side::Above => Side::Below,
-			Side::Below => Side::Above,
-		}
-	};
+	let side = if keep { prefer } else { prefer.opposite() };
 	let x = anchor
 		.x
-		.clamp(bounds.x + margin, (bounds.right() - margin - size.w).max(bounds.x + margin));
-	let y = match side {
-		Side::Below => anchor.bottom() + gap,
-		Side::Above => anchor.y - gap - size.h,
-	}
-	.clamp(bounds.y + margin, (bounds.bottom() - margin - size.h).max(bounds.y + margin));
-	let max_h = match side {
-		Side::Above => above,
-		Side::Below => below,
-	}
-	.max(0.0);
-	Placement { x, y, max_h, side }
+		.clamp(bounds.x + xm, (bounds.right() - xm - size.w).max(bounds.x + xm));
+	let (y, room) = if side == Side::Above {
+		(anchor.y - gap - size.h, above)
+	} else {
+		(anchor.bottom() + gap, below)
+	};
+	let y = y.clamp(bounds.y + ym, (bounds.bottom() - ym - size.h).max(bounds.y + ym));
+	Placement { x, y, max_h: room.max(0.0), side }
+}
+
+/// [`place`] (`overflow: None`: the roomier side when the preferred one is
+/// short, the height capped to the bounds) and [`place_fixed`] (flip or keep
+/// on overflow) for a panel opening `gap` px past the anchor's left or right
+/// edge, top-aligned with it. Both clamp the whole box inside `bounds` less
+/// `margin`; a panel wider than the room starts at their left edge.
+fn beside(
+	anchor: Rect,
+	size: Size,
+	bounds: Rect,
+	gap: f32,
+	margin: f32,
+	prefer: Side,
+	overflow: Option<Overflow>,
+) -> Placement {
+	let xm = margin.min(bounds.w / 2.0);
+	let ym = margin.min(bounds.h / 2.0);
+	let (lo, hi) = (bounds.x + xm, bounds.right() - xm);
+	let (top, bottom) = (bounds.y + ym, bounds.bottom() - ym);
+	let right = hi - anchor.right() - gap;
+	let left = anchor.x - gap - lo;
+	let (first, second) = if prefer == Side::Left {
+		(left, right)
+	} else {
+		(right, left)
+	};
+	let keep = match overflow {
+		Some(overflow) => size.w <= first || (size.w > second && overflow == Overflow::Prefer),
+		None => size.w <= first || first >= second,
+	};
+	let side = if keep { prefer } else { prefer.opposite() };
+	let x = if side == Side::Left {
+		anchor.x - gap - size.w
+	} else {
+		anchor.right() + gap
+	};
+	let x = x.clamp(lo, (hi - size.w).max(lo));
+	let room = (bottom - top).max(0.0);
+	let h = if overflow.is_some() {
+		size.h
+	} else {
+		size.h.min(room)
+	};
+	let y = anchor.y.clamp(top, (bottom - h).max(top));
+	Placement { x, y, max_h: (bottom - y).max(0.0), side }
 }
 
 #[cfg(test)]
 mod tests {
-	use super::{Placement, Side, place};
+	use super::{Overflow, Placement, Side, place, place_fixed};
 	use crate::gfx::{Rect, Size, Vec2};
 
 	/// A 400×600 pane at (100, 50).
@@ -239,5 +310,31 @@ mod tests {
 			Side::Below,
 		);
 		assert_eq!(at.x, 8.0);
+	}
+
+	#[test]
+	fn a_side_panel_opens_beside_flips_without_room_and_stays_on_screen() {
+		let bounds = Rect::new(0.0, 0.0, 800.0, 600.0);
+		let size = Size::new(200.0, 300.0);
+		// Room on the right: past its edge, overlapping by a negative gap,
+		// top-aligned.
+		let row = Rect::new(100.0, 40.0, 180.0, 24.0);
+		let at = place_fixed(row, size, bounds, -4.0, 8.0, Side::Right, Overflow::Flip);
+		assert_eq!((at.side, at.x, at.y), (Side::Right, 276.0, 40.0));
+		// None on the right: the left, mirrored.
+		let row = Rect::new(500.0, 400.0, 180.0, 24.0);
+		let at = place_fixed(row, size, bounds, -4.0, 8.0, Side::Right, Overflow::Flip);
+		assert_eq!((at.side, at.x), (Side::Left, 304.0));
+		assert_eq!(at.y, 292.0, "clamped up so the whole box shows");
+		// Kept on its side when told, clamped inside the bounds.
+		let at = place_fixed(row, size, bounds, -4.0, 8.0, Side::Right, Overflow::Prefer);
+		assert_eq!((at.side, at.x), (Side::Left, 304.0), "the left fits, so it flips");
+		let wide = Size::new(700.0, 40.0);
+		let at = place_fixed(row, wide, bounds, 0.0, 8.0, Side::Right, Overflow::Prefer);
+		assert_eq!((at.side, at.x), (Side::Right, 92.0), "neither fits: kept, clamped");
+		// The fitting placer picks the roomier side and caps the height.
+		let at = place(row, Size::new(200.0, 900.0), bounds, 0.0, 8.0, Side::Right);
+		assert_eq!((at.side, at.y, at.max_h), (Side::Left, 8.0, 584.0));
+		assert_eq!(Side::Left.opposite(), Side::Right);
 	}
 }

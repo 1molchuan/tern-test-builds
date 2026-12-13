@@ -1,9 +1,12 @@
 //! Pill badges (`.badge`): "new" / "updated" artifact markers.
 
-use std::rc::Rc;
+use std::marker::PhantomData;
 
 use stencil_icons::{AnyIcon, IconSet};
-use stencil_ui::{Component, EventKind, Handle, IntoChild, NodeId, Tag, Ui, ui};
+use stencil_ui::{Document, EventKind, Handle, NodeId, RetainedComponent, Sheet, Tag, sheet, ui};
+
+/// The [`Chip`] component sheet (`:host`/`::part`).
+pub const CHIP_SHEET: Sheet = sheet!("kit-chip.css", "../../styles/chip.css");
 
 /// `<span class="badge">text</span>`.
 #[derive(Clone, Debug, Default)]
@@ -26,9 +29,11 @@ impl Badge {
 	}
 
 	/// Builds a badge in an existing element.
-	pub fn mount_into<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) -> BadgeHandle {
-		ui.set_text(root, &self.text);
-		BadgeHandle { root }
+	pub fn mount_into(self, doc: &mut Document, root: NodeId) -> BadgeHandle {
+		doc.attach_component::<Badge>(root, ());
+		let handle = BadgeHandle { root };
+		handle.set_text(doc, &self.text);
+		handle
 	}
 }
 
@@ -41,8 +46,8 @@ pub struct BadgeHandle {
 
 impl BadgeHandle {
 	/// Replaces the text.
-	pub fn set_text<A: 'static>(self, ui: &mut Ui<A>, text: &str) {
-		ui.set_text(self.root, text);
+	pub fn set_text(self, doc: &mut Document, text: &str) {
+		doc.patch_component::<Badge>(self.root, text);
 	}
 }
 
@@ -52,18 +57,21 @@ impl Handle for BadgeHandle {
 	}
 }
 
-impl<A: 'static> Component<A> for Badge {
-	type Handle = BadgeHandle;
+impl RetainedComponent for Badge {
+	type Action = std::convert::Infallible;
+	type Props<'a> = &'a str;
+	type State = ();
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> BadgeHandle {
-		let r = ui!(ui, parent => <span class="badge">{self.text}</span>);
-		BadgeHandle { root: r.root }
+	fn mount(doc: &mut Document, parent: NodeId, text: &str) -> (NodeId, ()) {
+		let root = doc.create(Tag::Span);
+		doc.add_class(root, "badge");
+		doc.append(parent, root);
+		Self::patch(doc, root, &mut (), text);
+		(root, ())
 	}
-}
 
-impl<A: 'static> IntoChild<A> for Badge {
-	fn mount_child(self, ui: &mut Ui<A>, parent: NodeId) {
-		Component::mount(self, ui, parent);
+	fn patch(doc: &mut Document, root: NodeId, _state: &mut (), text: &str) {
+		ui!(patch doc, root => <span>{text}</span>);
 	}
 }
 
@@ -83,18 +91,38 @@ pub enum ChipTone {
 	Danger,
 }
 
-/// A dismiss button's accessible label and action.
-type Dismiss<A> = (String, Rc<dyn Fn(&mut A)>);
+/// What a [`Chip`] reports: its dismiss button was activated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipAction {
+	/// The dismiss button was activated.
+	Dismiss,
+}
+
+/// The `(data-tone, class)` a chip tone maps to.
+fn tone_of(tone: ChipTone) -> (&'static str, &'static str) {
+	match tone {
+		ChipTone::Neutral => ("neutral", "kit-chip-neutral"),
+		ChipTone::Accent => ("accent", "kit-chip-accent"),
+		ChipTone::Success => ("success", "kit-chip-success"),
+		ChipTone::Warning => ("warning", "kit-chip-warning"),
+		ChipTone::Danger => ("danger", "kit-chip-danger"),
+	}
+}
 
 /// An inline label with optional icon and dismiss action.
-pub struct Chip<A: 'static> {
+///
+/// The retained chip is [`Chip`], whose [`ChipAction::Dismiss`] is
+/// emitted when its dismiss button is activated.
+pub struct Chip<A: 'static = ()> {
 	text:       String,
 	icon:       Option<AnyIcon>,
 	tone:       ChipTone,
 	class:      String,
 	title:      Option<String>,
-	dismiss:    Option<Dismiss<A>>,
+	/// The dismiss button's accessible label, when the chip has one.
+	dismiss:    Option<String>,
 	label_slot: bool,
+	_marker:    PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Default for Chip<A> {
@@ -107,6 +135,7 @@ impl<A: 'static> Default for Chip<A> {
 			title:      None,
 			dismiss:    None,
 			label_slot: false,
+			_marker:    PhantomData,
 		}
 	}
 }
@@ -144,20 +173,15 @@ impl<A: 'static> Chip<A> {
 
 	/// Uses an element for the label so callers can mount styled children into
 	/// it.
-	pub const fn label_slot(mut self) -> Self {
-		self.label_slot = true;
+	pub const fn label_slot(mut self, label_slot: bool) -> Self {
+		self.label_slot = label_slot;
 		self
 	}
 
-	/// Adds a named dismiss button and its callback.
-	pub fn on_dismiss(mut self, label: impl Into<String>, f: impl Fn(&mut A) + 'static) -> Self {
-		self.dismiss = Some((label.into(), Rc::new(f)));
+	/// Adds a dismiss button named `label` that emits [`ChipAction::Dismiss`].
+	pub fn dismissable(mut self, label: impl Into<String>) -> Self {
+		self.dismiss = Some(label.into());
 		self
-	}
-
-	/// Builds the chip inside an existing, independently skinned element.
-	pub fn mount_into(self, ui: &mut Ui<A>, root: NodeId) -> ChipHandle {
-		self.build(ui, root)
 	}
 }
 
@@ -179,19 +203,13 @@ impl Handle for ChipHandle {
 
 impl ChipHandle {
 	/// Replaces the label without disturbing the icon or dismiss button.
-	pub fn set_label<A: 'static>(self, ui: &mut Ui<A>, label: &str) {
-		ui.set_text(self.label, label);
+	pub fn set_label(self, doc: &mut Document, label: &str) {
+		doc.set_text(self.label, label);
 	}
 
 	/// Changes the chip's semantic tone.
-	pub fn set_tone<A: 'static>(self, ui: &mut Ui<A>, tone: ChipTone) {
-		let (name, class) = match tone {
-			ChipTone::Neutral => ("neutral", "kit-chip-neutral"),
-			ChipTone::Accent => ("accent", "kit-chip-accent"),
-			ChipTone::Success => ("success", "kit-chip-success"),
-			ChipTone::Warning => ("warning", "kit-chip-warning"),
-			ChipTone::Danger => ("danger", "kit-chip-danger"),
-		};
+	pub fn set_tone(self, doc: &mut Document, tone: ChipTone) {
+		let (name, class) = tone_of(tone);
 		for tone_class in [
 			"kit-chip-neutral",
 			"kit-chip-accent",
@@ -199,57 +217,126 @@ impl ChipHandle {
 			"kit-chip-warning",
 			"kit-chip-danger",
 		] {
-			ui.toggle_class(self.root, tone_class, tone_class == class);
+			doc.toggle_class(self.root, tone_class, tone_class == class);
 		}
-		ui.set_attr(self.root, "data-tone", name);
+		doc.set_attr(self.root, "data-tone", name);
 	}
 }
 
-impl<A: 'static> Chip<A> {
-	fn build(self, ui: &mut Ui<A>, root: NodeId) -> ChipHandle {
-		ui.add_class(root, "kit-chip");
-		if !self.class.is_empty() {
-			ui.add_class(root, &self.class);
+/// Opaque retained state of a mounted [`Chip`]: its label node and its icon
+/// and dismiss button, when shown. Public so [`RetainedComponent::State`]
+/// is nameable; its fields stay private.
+pub struct ChipState {
+	/// The label (a text node, or a span with [`Chip::label_slot`]).
+	label:   NodeId,
+	/// The decorative icon and its identity, once mounted.
+	icon:    Option<(AnyIcon, NodeId)>,
+	/// The dismiss button, once mounted.
+	dismiss: Option<NodeId>,
+}
+
+/// The private binding site of a chip's dismiss button.
+struct ChipKeys;
+
+impl Chip<()> {
+	/// Writes `props` into `root`, creating the icon and dismiss button when
+	/// they appear. The one body mount and patch share.
+	fn sync(doc: &mut Document, root: NodeId, state: &mut ChipState, props: &Chip<()>) {
+		doc.add_class(root, "kit-chip");
+		for name in props.class.split_whitespace() {
+			doc.add_class(root, name);
 		}
-		if let Some(title) = self.title {
-			ui.set_attr(root, "title", title);
+		match &props.title {
+			Some(title) => doc.set_attr(root, "title", title.clone()),
+			None => doc.remove_attr(root, "title"),
 		}
-		if let Some(icon) = self.icon {
-			super::decorative_icon(ui, icon, root);
+		let (name, class) = tone_of(props.tone);
+		for tone_class in [
+			"kit-chip-neutral",
+			"kit-chip-accent",
+			"kit-chip-success",
+			"kit-chip-warning",
+			"kit-chip-danger",
+		] {
+			doc.toggle_class(root, tone_class, tone_class == class);
 		}
-		let label = if self.label_slot {
-			let label = ui.create(Tag::Span);
-			ui.append_text(label, &self.text);
-			ui.append(root, label);
-			label
+		doc.set_attr(root, "data-tone", name);
+		match (props.icon, state.icon) {
+			(Some(icon), Some((old, _))) if icon == old => {},
+			(Some(icon), existing) => {
+				if let Some((_, node)) = existing {
+					doc.remove(node);
+				}
+				let node = super::decorative_icon(doc, icon, root);
+				doc.set_attr(node, "part", "icon");
+				doc.insert_before(root, node, Some(state.label));
+				state.icon = Some((icon, node));
+			},
+			(None, Some((_, node))) => {
+				doc.remove(node);
+				state.icon = None;
+			},
+			(None, None) => {},
+		}
+		if !doc.contains(state.label) {
+			state.label = doc.append_text(root, "");
+		}
+		if !props.label_slot {
+			doc.set_text(state.label, &props.text);
+		}
+		match (&props.dismiss, state.dismiss) {
+			(Some(label), None) => {
+				let button = doc.create(Tag::Button);
+				doc.add_class(button, "kit-chip-dismiss");
+				doc.set_attr(button, "part", "dismiss");
+				doc.set_attr(button, "aria-label", label.clone());
+				doc.set_attr(button, "title", label.clone());
+				doc.append_text(button, "×");
+				doc.append(root, button);
+				doc.bind_event::<ChipKeys, _>(button, EventKind::Click, move |doc, ev| {
+					ev.stop();
+					doc.emit(button, ChipAction::Dismiss);
+				});
+				state.dismiss = Some(button);
+			},
+			(Some(label), Some(node)) => {
+				doc.set_attr(node, "aria-label", label.clone());
+				doc.set_attr(node, "title", label.clone());
+			},
+			(None, Some(node)) => {
+				doc.remove(node);
+				state.dismiss = None;
+			},
+			(None, None) => {},
+		}
+	}
+}
+
+impl RetainedComponent for Chip<()> {
+	type Action = ChipAction;
+	type Props<'a> = Chip<()>;
+	type State = ChipState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("chip", &CHIP_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Chip<()>) -> (NodeId, ChipState) {
+		let root = doc.create(Tag::Span);
+		doc.append(parent, root);
+		let label = if props.label_slot {
+			let span = doc.create(Tag::Span);
+			doc.set_attr(span, "part", "label");
+			doc.append_text(span, &props.text);
+			doc.append(root, span);
+			span
 		} else {
-			ui.append_text(root, &self.text)
+			doc.append_text(root, "")
 		};
-		let handle = ChipHandle { root, label };
-		handle.set_tone(ui, self.tone);
-		if let Some((label, callback)) = self.dismiss {
-			let button = ui.create(Tag::Button);
-			ui.add_class(button, "kit-chip-dismiss");
-			ui.set_attr(button, "aria-label", label.clone());
-			ui.set_attr(button, "title", label);
-			ui.append_text(button, "×");
-			ui.on(button, EventKind::Click, move |app: &mut A, ev| {
-				ev.stop();
-				callback(app);
-			});
-			ui.append(root, button);
-		}
-		handle
+		let mut state = ChipState { label, icon: None, dismiss: None };
+		Self::sync(doc, root, &mut state, &props);
+		(root, state)
 	}
-}
 
-impl<A: 'static> Component<A> for Chip<A> {
-	type Handle = ChipHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> ChipHandle {
-		let root = ui.create(Tag::Span);
-		let handle = self.build(ui, root);
-		ui.append(parent, root);
-		handle
+	fn patch(doc: &mut Document, root: NodeId, state: &mut ChipState, props: Chip<()>) {
+		Self::sync(doc, root, state, &props);
 	}
 }

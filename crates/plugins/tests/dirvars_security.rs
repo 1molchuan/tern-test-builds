@@ -85,22 +85,12 @@ fn collect(rt: &Runtime, done: impl Fn(&[Out]) -> bool) -> Vec<Out> {
 }
 
 fn frame(outs: &[Out]) -> bool {
-	outs.iter().any(
-		|out| matches!(out, Out::PaneBytes { bytes, .. } if bytes.array_windows().any(|s| s == b"tsp;f;")),
-	)
-}
-
-fn bytes(outs: &[Out]) -> String {
 	outs
 		.iter()
-		.filter_map(|out| match out {
-			Out::PaneBytes { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
-			_ => None,
-		})
-		.collect()
+		.any(|out| matches!(out, Out::SurfaceFrame { .. }))
 }
 
-fn click(outs: &[Out], action: &str) -> Vec<u8> {
+fn control<'a>(outs: &'a [Out], action: &str) -> Option<&'a str> {
 	fn value<'a>(node: &'a serde_json::Value, prefix: &str) -> Option<&'a str> {
 		if let Some(click) = node
 			.pointer("/actions/click")
@@ -115,17 +105,18 @@ fn click(outs: &[Out], action: &str) -> Vec<u8> {
 			_ => None,
 		}
 	}
-	let output = bytes(outs);
 	let prefix = format!("{action}=");
-	for frame in output.split("\x1b_tsp;f;").skip(1) {
-		let (body, _) = frame.split_once("\x1b\\").expect("complete surface frame");
-		let body: serde_json::Value = serde_json::from_str(body).unwrap();
-		if let Some(token) = value(&body, &prefix) {
-			let event = serde_json::json!({"ev":"action","act":action,"value":token});
-			return format!("\x1b_tsp;e;{event}\x1b\\").into_bytes();
-		}
-	}
-	panic!("no {action} control in the rendered frame: {output}");
+	outs.iter().find_map(|out| match out {
+		Out::SurfaceFrame { frame, .. } => frame.ops.iter().find_map(|op| value(op, &prefix)),
+		_ => None,
+	})
+}
+
+fn click(outs: &[Out], action: &str) -> Vec<u8> {
+	let token =
+		control(outs, action).unwrap_or_else(|| panic!("no {action} control in the rendered frame"));
+	let event = serde_json::json!({"ev":"action","act":action,"value":token});
+	format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()
 }
 
 fn env<'a>(spec: &'a SpawnSpec, key: &str) -> Option<&'a str> {
@@ -208,7 +199,7 @@ fn dirvars_oversize_files_never_offer_approval() {
 	};
 	let _link = project.rt.start_block(9, &launch, 100, 30).unwrap();
 	let shown = collect(&project.rt, frame);
-	assert!(!bytes(&shown).contains("approve="));
+	assert!(control(&shown, "approve").is_none());
 }
 
 #[cfg(unix)]

@@ -25,7 +25,7 @@
 //!
 //! A whole-window cross-fade (a theme retint: one image fade instead of
 //! per-node transitions) is
-//! `play_then(ui, ScreenTransition::Fade(ms), |app| /* swap the tokens */)`:
+//! `play_then(doc, ScreenTransition::Fade(ms), |doc| /* swap the tokens */)`:
 //! the capture holds the old theme, `then` applies the new one, and the old
 //! frame dissolves into the live document over `ms`.
 //!
@@ -37,8 +37,7 @@ use std::sync::OnceLock;
 
 use smallvec::SmallVec;
 use stencil_ui::{
-	Document, ElementExtension, ExtensionDesc, ExtensionId, HasUi, Ui, color::Rgba, gfx,
-	register_extension,
+	Document, ElementExtension, ExtensionDesc, ExtensionId, color::Rgba, gfx, register_extension,
 };
 
 /// Share of a [`ScreenTransition::Fade`]'s run by which the old frame is
@@ -134,14 +133,14 @@ pub fn play(doc: &mut Document, effect: ScreenTransition) {
 
 /// [`play`]s `effect` and runs `then`, the change the effect uncovers, once
 /// the next paint has captured the frame (in the following
-/// [`stencil_ui::run_callbacks`], [`Ui::after_capture`]).
-pub fn play_then<A: HasUi>(
-	ui: &mut Ui<A>,
+/// [`Document::run_callbacks`], [`Document::after_capture`]).
+pub fn play_then(
+	doc: &mut Document,
 	effect: ScreenTransition,
-	then: impl FnOnce(&mut A) + 'static,
+	then: impl FnOnce(&mut Document) + 'static,
 ) {
-	play(ui, effect);
-	ui.after_capture(then);
+	play(doc, effect);
+	doc.after_capture(then);
 }
 
 /// Whether a [`play`] request still waits for the paint that captures the

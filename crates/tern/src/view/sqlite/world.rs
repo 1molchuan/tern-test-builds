@@ -199,7 +199,7 @@ impl Script {
 			Self::Exec(sql) => {
 				let view = app
 					.stage
-					.sqlite_mut(id)
+					.registered_mut::<super::SqliteView>(id)
 					.filter(|v| v.writable())
 					.ok_or_else(|| {
 						CommandError::Failed(

@@ -7,16 +7,16 @@ use std::{cmp::Reverse, fmt::NumBuffer, ops::Range};
 
 use stencil_math::{Rect, Vec2};
 use stencil_ui::{
-	ImageKey, InlineStyle, ItemSelection, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag,
-	Ui,
+	Document, ImageKey, InlineStyle, ItemSelection, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior,
+	Tag,
 	css::{FontFamily, Keyword, Property, Value},
 	gfx,
 };
 
 use super::{
-	Align, COLUMN_REACH, CellKind, CellStyle, Columns, DEFAULT_WIDTH, EXTRA_HEIGHT, EditMode,
-	EditStart, FIT_CELLS, FIT_ROWS, Grid, GridCtx, GridHost, GridModel, GridPolicy, HEADER_HEIGHT,
-	Pos, ROW_HEIGHT, Rows, Sort, geom::float,
+	Align, COLUMN_REACH, CellKind, CellStyle, Columns, DEFAULT_WIDTH, DeferredRows, EXTRA_HEIGHT,
+	EditMode, EditStart, FIT_CELLS, FIT_ROWS, Grid, GridEvent, GridModel, GridNode, GridPolicy,
+	HEADER_HEIGHT, Pos, ROW_HEIGHT, Rows, Sort, geom::float,
 };
 use crate::components::{SelectMode, decorative_glyph};
 
@@ -27,7 +27,7 @@ pub(super) const NONE: usize = usize::MAX;
 /// a band of cell binds per refresh; the engine counts entering rows, not
 /// rows already in the overlapping window.
 const ATOMIC_VIEW_CELLS: usize = 360;
-const BAND_CELLS: usize = 128;
+pub(super) const BAND_CELLS: usize = 128;
 const ROW_OVERSCAN: usize = 4;
 
 /// Selection state bits of a cell.
@@ -155,7 +155,7 @@ pub(super) struct Editor {
 }
 
 /// Creates a `tag` element with `class` under `parent`.
-pub(super) fn el<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str, parent: NodeId) -> NodeId {
+pub(super) fn el(ui: &mut Document, tag: Tag, class: &str, parent: NodeId) -> NodeId {
 	let node = ui.create(tag);
 	for c in class.split_whitespace() {
 		ui.add_class(node, c);
@@ -165,7 +165,7 @@ pub(super) fn el<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str, parent: Node
 }
 
 /// Sets a px property when it differs from `last`.
-fn set_px<A: 'static>(ui: &mut Ui<A>, node: NodeId, prop: Property, last: &mut f32, value: f32) {
+fn set_px(ui: &mut Document, node: NodeId, prop: Property, last: &mut f32, value: f32) {
 	if *last != value {
 		*last = value;
 		ui.style(node).set(prop, value);
@@ -173,7 +173,16 @@ fn set_px<A: 'static>(ui: &mut Ui<A>, node: NodeId, prop: Property, last: &mut f
 }
 
 /// Shows or hides `node` when it differs from `last`.
-fn set_hidden<A: 'static>(ui: &mut Ui<A>, node: NodeId, last: &mut bool, hidden: bool) {
+/// Widens `span` to cover column `col`.
+fn widen(span: &mut Option<Range<usize>>, col: usize) {
+	*span = Some(
+		span
+			.take()
+			.map_or(col..col + 1, |s| s.start.min(col)..s.end.max(col + 1)),
+	);
+}
+
+fn set_hidden(ui: &mut Document, node: NodeId, last: &mut bool, hidden: bool) {
 	if *last != hidden {
 		*last = hidden;
 		ui.set_attr(node, "hidden", hidden);
@@ -193,12 +202,7 @@ const fn kind_class(kind: CellKind) -> Option<&'static str> {
 }
 
 /// Writes the difference between forced looks `old` and `new` on `node`.
-fn apply_style<A: 'static>(
-	ui: &mut Ui<A>,
-	node: NodeId,
-	old: Option<&CellStyle>,
-	new: Option<&CellStyle>,
-) {
+fn apply_style(ui: &mut Document, node: NodeId, old: Option<&CellStyle>, new: Option<&CellStyle>) {
 	let none = CellStyle::default();
 	let (o, n) = (old.unwrap_or(&none), new.unwrap_or(&none));
 	if o.family != n.family {
@@ -249,7 +253,7 @@ impl stencil_ui::Painted for Thumb {
 			return;
 		};
 		let [iw, ih] = entry.size.map(|v| v.max(1) as f32);
-		let b = cx.content;
+		let b = cx.content.raw();
 		let s = (b.w / iw).min(b.h / ih);
 		let (w, h) = (iw * s, ih * s);
 		let size = gfx::Size::new(w, h);
@@ -265,7 +269,7 @@ struct LoadingBar(f32);
 
 impl stencil_ui::Painted for LoadingBar {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let b = cx.content;
+		let b = cx.content.raw();
 		let h = 8.0 * cx.style.zoom();
 		let y = if cx.style.is(Property::AlignContent, Keyword::Start) {
 			b.y
@@ -283,7 +287,7 @@ impl stencil_ui::Painted for LoadingBar {
 
 impl CellSlot {
 	/// A new cell under `parent`.
-	fn new<A: 'static>(ui: &mut Ui<A>, parent: NodeId, frozen: bool) -> Self {
+	fn new(ui: &mut Document, parent: NodeId, frozen: bool) -> Self {
 		let node = el(ui, Tag::Div, if frozen { "gr-c fzc" } else { "gr-c" }, parent);
 		ui.set_attr(node, "role", "gridcell");
 		let text = ui.append_text(node, "");
@@ -305,7 +309,7 @@ impl CellSlot {
 	}
 
 	/// Shows model cell (`row`, `col`).
-	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, row: usize, col: usize) {
+	fn fill(&mut self, ui: &mut Document, model: &dyn GridModel, row: usize, col: usize) {
 		let cell = model.cell(row, col);
 		if self.col != col {
 			self.col = col;
@@ -389,9 +393,9 @@ impl CellSlot {
 	}
 
 	/// Marks this visible cell after a row/column rebind or selection change.
-	fn mark_at<A: 'static>(
+	fn mark_at(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		row: usize,
 		sel: &super::GridSelection,
 		drop: Option<Pos>,
@@ -411,7 +415,7 @@ impl CellSlot {
 	}
 
 	/// Writes selection bits.
-	fn mark<A: 'static>(&mut self, ui: &mut Ui<A>, state: u8) {
+	fn mark(&mut self, ui: &mut Document, state: u8) {
 		if state == self.state {
 			return;
 		}
@@ -427,7 +431,7 @@ impl CellSlot {
 
 impl HeadSlot {
 	/// A new header cell under `parent`.
-	fn new<A: 'static>(ui: &mut Ui<A>, parent: NodeId, frozen: bool) -> Self {
+	fn new(ui: &mut Document, parent: NodeId, frozen: bool) -> Self {
 		let node = el(ui, Tag::Div, if frozen { "gr-h fzc" } else { "gr-h" }, parent);
 		ui.set_attr(node, "role", "columnheader");
 		let span = el(ui, Tag::Span, "gr-hl", node);
@@ -457,7 +461,7 @@ impl HeadSlot {
 	}
 
 	/// Shows model column `col`'s header.
-	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, col: usize) {
+	fn fill(&mut self, ui: &mut Document, model: &dyn GridModel, col: usize) {
 		let h = model.header(col);
 		if self.col != col {
 			self.col = col;
@@ -498,7 +502,7 @@ impl HeadSlot {
 	}
 
 	/// Highlights it (its column holds selected cells).
-	fn mark<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	fn mark(&mut self, ui: &mut Document, on: bool) {
 		if on != self.on {
 			self.on = on;
 			ui.toggle_class(self.node, "on", on);
@@ -508,7 +512,7 @@ impl HeadSlot {
 
 impl RowSlot {
 	/// A new detached row, ready for layout and binding.
-	fn new<A: 'static>(ui: &mut Ui<A>) -> Self {
+	fn new(ui: &mut Document) -> Self {
 		let node = ui.create(Tag::Div);
 		ui.add_class(node, "gr-row");
 		ui.set_attr(node, "role", "row");
@@ -531,7 +535,7 @@ impl RowSlot {
 	}
 
 	/// Applies pitch, row number width and frozen-column geometry.
-	fn layout<A: 'static>(&mut self, ui: &mut Ui<A>, columns: &Columns, stride: f32) {
+	fn layout(&mut self, ui: &mut Document, columns: &Columns, stride: f32) {
 		ui.style(self.node).set(Property::Height, stride);
 		ui.style(self.fz).set(Property::Width, columns.sticky());
 		ui.style(self.num).set(Property::Width, columns.head);
@@ -550,7 +554,7 @@ impl RowSlot {
 
 	/// Only data changed: retain geometry and selection. Hidden ring
 	/// columns must read fresh data if the viewport exposes them again.
-	fn refresh<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel) {
+	fn refresh(&mut self, ui: &mut Document, model: &dyn GridModel) {
 		self.deferred = false;
 		let mut busy = false;
 		for cell in self.frozen.iter_mut().chain(&mut self.cells) {
@@ -564,7 +568,7 @@ impl RowSlot {
 		self.set_busy(ui, busy);
 	}
 
-	fn set_busy<A: 'static>(&mut self, ui: &mut Ui<A>, busy: bool) {
+	fn set_busy(&mut self, ui: &mut Document, busy: bool) {
 		if busy != self.busy {
 			self.busy = busy;
 			if busy {
@@ -575,7 +579,7 @@ impl RowSlot {
 		}
 	}
 
-	fn mark_number<A: 'static>(&mut self, ui: &mut Ui<A>, sel: &super::GridSelection) {
+	fn mark_number(&mut self, ui: &mut Document, sel: &super::GridSelection) {
 		let on = sel.ranges().iter().any(|r| r.rows.contains(&self.row));
 		if on != self.on {
 			self.on = on;
@@ -585,18 +589,38 @@ impl RowSlot {
 }
 
 /// Writes selection classes on mounted row `slot`'s number and cells.
-fn mark_row<A: 'static>(
-	ui: &mut Ui<A>,
-	slot: &mut RowSlot,
-	sel: &super::GridSelection,
-	drop: Option<Pos>,
-) {
+fn mark_row(ui: &mut Document, slot: &mut RowSlot, sel: &super::GridSelection, drop: Option<Pos>) {
 	slot.mark_number(ui, sel);
 	for cell in slot.frozen.iter_mut().chain(slot.cells.iter_mut()) {
 		if cell.col != NONE && !cell.hidden {
 			cell.mark_at(ui, slot.row, sel, drop);
 		}
 	}
+}
+
+/// Publishes grid `root`'s deferred rows one band per layout. If the
+/// source is away, hand the pending publication back to row demand.
+fn publish_later(doc: &mut Document, root: NodeId) {
+	doc.after_layout(root, move |doc| {
+		let mut done = true;
+		if !super::lend(doc, root, |grid, doc, model| done = grid.publish_page(doc, model)) {
+			let Some(node) = doc.state_mut::<GridNode>(root) else {
+				// A nested layout ran while the grid itself was lent.
+				publish_later(doc, root);
+				return;
+			};
+			node.grid.publishing = false;
+			let items = node.grid.items;
+			// A writer can hold the model for this entire layout. Ask again
+			// next frame; if still disconnected, the next successful loan or
+			// set_source reissues demand without polling a closed source.
+			doc.after_layout(root, move |doc| doc.refresh_item_demand(items));
+			return;
+		}
+		if !done {
+			publish_later(doc, root);
+		}
+	});
 }
 
 /// The row header's width for `rows` rows (room for the longest number).
@@ -608,20 +632,22 @@ fn number_width(rows: usize) -> f32 {
 }
 
 impl Grid {
-	/// Mounts an empty grid under `parent`; `key` is what the host's
-	/// [`GridHost::with_grid`] receives to find it. Call
-	/// [`Grid::refresh`] with the model next.
-	pub fn mount<A: GridHost>(ui: &mut Ui<A>, parent: NodeId, key: u128) -> Self {
+	/// Mounts an empty grid under `parent` (see [`super::GridHandle::mount`],
+	/// which keeps it on its root).
+	pub(super) fn mount(ui: &mut Document, parent: NodeId) -> Self {
 		let root = el(ui, Tag::Div, "gr", parent);
 		ui.set_attr(root, "role", "grid");
 		ui.set_attr(root, "tabindex", 0);
 		ui.set_attr(root, "aria-multiselectable", "true");
 		let scroller = el(ui, Tag::Div, "gr-scroll", root);
+		ui.set_attr(scroller, "part", "scroller");
 		ui.style(scroller)
 			.var("--gr-head-h", format!("{HEADER_HEIGHT}px").as_str())
 			.var("--gr-extra-h", format!("{EXTRA_HEIGHT}px").as_str());
 		let body = el(ui, Tag::Div, "gr-body", scroller);
+		ui.set_attr(body, "part", "body");
 		let head = el(ui, Tag::Div, "gr-head", body);
+		ui.set_attr(head, "part", "head");
 		ui.set_attr(head, "role", "row");
 		let head_row = el(ui, Tag::Div, "gr-hrow", head);
 		let extra_row = el(ui, Tag::Div, "gr-xrow", head);
@@ -633,37 +659,21 @@ impl Grid {
 		let extra_gap = el(ui, Tag::Div, "gr-xgap", extra_fz);
 		let items = el(ui, Tag::Div, "gr-rows", body);
 		ui.set_attr(items, "role", "rowgroup");
-		ui.set_uniform_items(items, 0, ROW_HEIGHT);
+		ui.set_uniform_items(items, ItemSelection::Widget, 0, ROW_HEIGHT);
 		ui.set_item_overscan(items, ROW_OVERSCAN);
-		ui.set_item_selection(items, ItemSelection::Widget);
 		ui.set_painted(
 			items,
 			super::pending::PendingRows::new(root, scroller, head, head_row, head_top, corner),
 		);
-		let builders = Items {
-			mount:   Box::new(move |app: &mut A, i| {
-				let mut node = None;
-				app.with_grid(key, &mut |GridCtx { ui, grid, model }| {
-					if grid.items == items {
-						node = Some(grid.mount_row(ui, model, i));
-					}
-				});
-				node.unwrap_or_else(|| app.ui().create(Tag::Div))
-			}),
-			unmount: Box::new(move |app: &mut A, _, node| {
-				app.with_grid(key, &mut |GridCtx { grid, ui, .. }| grid.unmount_row(ui, node));
-				app.ui().remove(node);
-			}),
-		};
-		ui.set_rebinding_items(items, builders, move |app: &mut A, row, node| {
-			let mut rebound = false;
-			app.with_grid(key, &mut |GridCtx { ui, grid, model }| {
-				if let Some(j) = grid.live.iter().position(|s| s.node == node) {
-					grid.bind_row(ui, model, j, row);
-					rebound = true;
-				}
-			});
-			rebound
+		// The engine asks for rows as the window moves; the grid binds them
+		// from its own pool (rows leaving the window show the entering ones).
+		ui.on_item_demand(items, move |doc, _| {
+			if doc.state::<GridNode>(root).is_none() {
+				// Lent to a handler or the app: bound when it comes back.
+				doc.set_state(root, DeferredRows);
+				return;
+			}
+			super::lend(doc, root, |grid, doc, model| grid.render_rows(doc, model));
 		});
 		let input = el(ui, Tag::Input, "gr-ed", body);
 		ui.set_attr(input, "hidden", true);
@@ -676,7 +686,6 @@ impl Grid {
 		let slot = el(ui, Tag::Div, "gr-eslot", body);
 		ui.set_attr(slot, "hidden", true);
 		let grid = Self {
-			key,
 			root,
 			scroller,
 			body,
@@ -744,7 +753,7 @@ impl Grid {
 
 	/// Vertical geometry for the current counts and scrollport, as the
 	/// engine maps the rows (see [`Rows`]).
-	pub(super) fn row_geom<A: 'static>(&self, ui: &Ui<A>) -> Rows {
+	pub(super) fn row_geom(&self, ui: &Document) -> Rows {
 		let (_, Vec2 { y: ch, .. }) = self.viewport(ui);
 		let cap = MAX_EXTENT / self.zoom(ui);
 		Rows::new(self.rows, self.stride, self.head_height(), ch, cap)
@@ -753,14 +762,14 @@ impl Grid {
 	/// The grid's effective CSS `zoom`: its px (widths, row pitch, the
 	/// header) are multiplied by it on screen, while measurements (rects,
 	/// scroll offsets, pointer positions) are window px.
-	pub(super) fn zoom<A: 'static>(&self, ui: &Ui<A>) -> f32 {
+	pub(super) fn zoom(&self, ui: &Document) -> f32 {
 		ui.node(self.scroller).style().computed.zoom()
 	}
 
 	/// The scroller's `[left, top]` offset and client `[width, height]`
 	/// as laid out (the window's size before the first layout), in the
 	/// grid's px (window px over its zoom).
-	pub(super) fn viewport<A: 'static>(&self, ui: &Ui<A>) -> (Vec2, Vec2) {
+	pub(super) fn viewport(&self, ui: &Document) -> (Vec2, Vec2) {
 		let gfx::Size { w, h } = ui.client_size(self.scroller);
 		let client = if w > 0.0 && h > 0.0 {
 			[w, h]
@@ -780,7 +789,7 @@ impl Grid {
 	/// hidden or frozen columns changed. Returns whether
 	/// the column count changed (extra-row slots past the old count are
 	/// new; filters on the old ones survive).
-	pub fn refresh<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) -> bool {
+	pub fn refresh(&mut self, ui: &mut Document, model: &dyn GridModel) -> bool {
 		self.refresh_model(ui, model, Update::All)
 	}
 
@@ -788,10 +797,10 @@ impl Grid {
 	/// missing page again. Use for row data changes in the same model with
 	/// unchanged headers and formats. Changed counts trigger a full refresh;
 	/// as with [`Grid::refresh`], returns whether the column count changed.
-	pub fn refresh_rows<A: GridHost>(
+	pub fn refresh_rows(
 		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
+		ui: &mut Document,
+		model: &dyn GridModel,
 		rows: &[Range<usize>],
 	) -> bool {
 		self.pace_page(ui, model, rows);
@@ -801,12 +810,7 @@ impl Grid {
 	/// A slow read can finish after the whole viewport has mounted skeletons.
 	/// Publish those rows in bands too; a change to an actual displayed value
 	/// is not a placeholder and still appears immediately.
-	fn pace_page<A: GridHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &dyn GridModel,
-		rows: &[Range<usize>],
-	) {
+	fn pace_page(&mut self, ui: &mut Document, model: &dyn GridModel, rows: &[Range<usize>]) {
 		let cells = (self.colwin.len() + self.columns.frozen).max(1);
 		let atomic = ATOMIC_VIEW_CELLS / cells;
 		if self.dirty
@@ -831,22 +835,18 @@ impl Grid {
 		for row in self.live.iter_mut().filter(|r| blank(r)) {
 			row.deferred = true;
 		}
+		self.schedule_publication(ui);
+	}
+
+	fn schedule_publication(&mut self, ui: &mut Document) {
 		if !self.publishing {
 			self.publishing = true;
-			let (key, items) = (self.key, self.items);
-			ui.on_refresh(move |app: &mut A| {
-				let mut done = true;
-				app.with_grid(key, &mut |GridCtx { ui, grid, model }| {
-					if grid.items == items {
-						done = grid.publish_page(ui, model);
-					}
-				});
-				done
-			});
+			publish_later(ui, self.root);
 		}
 	}
 
-	fn publish_page<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel) -> bool {
+	/// Publishes one band of deferred rows; whether none are left.
+	fn publish_page(&mut self, ui: &mut Document, model: &dyn GridModel) -> bool {
 		// Never charge both a new window and its deferred data to the same
 		// refresh.
 		if self.pending != 0 {
@@ -866,10 +866,10 @@ impl Grid {
 		!self.publishing
 	}
 
-	fn refresh_model<A: 'static>(
+	fn refresh_model(
 		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
+		ui: &mut Document,
+		model: &dyn GridModel,
 		mut update: Update<'_>,
 	) -> bool {
 		let (rows, cols) = (model.rows(), model.columns());
@@ -903,14 +903,14 @@ impl Grid {
 	/// Follows the scroll offset and the grid's size (call after a resize;
 	/// scrolling calls it itself): rewrites only cells whose column changed
 	/// (the engine mounts and releases rows). Applies pending configuration.
-	pub fn sync<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) {
+	pub fn sync(&mut self, ui: &mut Document, model: &dyn GridModel) {
 		let layout = self.prepare_layout(ui);
 		self.update(ui, model, Update::View, layout);
 	}
 
 	/// Auto-scroll moved the drag pointer's logical target. Mark its new
 	/// extent together with any horizontal remap.
-	pub(super) fn sync_drag<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) {
+	pub(super) fn sync_drag(&mut self, ui: &mut Document, model: &dyn GridModel) {
 		let layout = self.prepare_layout(ui);
 		let update = if self.extend_drag(ui) {
 			Update::Selection
@@ -922,18 +922,18 @@ impl Grid {
 
 	/// Apply pending grid geometry before measuring the viewport or revealing
 	/// a cell. Mounted rows take that geometry during the single refill pass.
-	fn prepare_layout<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	fn prepare_layout(&mut self, ui: &mut Document) -> bool {
 		let dirty = self.dirty;
 		if dirty {
 			self.relayout(ui);
 		}
 		let stride = self.stride * self.zoom(ui);
-		ui.set_uniform_items(self.items, self.rows, stride);
+		ui.set_uniform_items(self.items, stencil_ui::ItemSelection::Widget, self.rows, stride);
 		dirty
 	}
 
 	/// Rebuilds the horizontal layout and the header sized by it.
-	fn relayout<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn relayout(&mut self, ui: &mut Document) {
 		self.dirty = false;
 		let head = if self.numbers {
 			number_width(self.rows)
@@ -977,7 +977,7 @@ impl Grid {
 
 	/// Creates or removes extra-row slots to match the column count and
 	/// places each beside its column (frozen ones in the sticky part).
-	fn place_slots<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn place_slots(&mut self, ui: &mut Document) {
 		if !self.extra {
 			return;
 		}
@@ -1014,12 +1014,12 @@ impl Grid {
 	}
 
 	/// A vertical scroll leaves existing slots alone: new and recycled rows
-	/// are filled by the item callbacks. A horizontal remap and row damage
+	/// are filled by [`Grid::render_rows`]. A horizontal remap and row damage
 	/// share one pass so a changed cell is never read twice.
-	fn update<A: 'static>(
+	fn update(
 		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
+		ui: &mut Document,
+		model: &dyn GridModel,
 		update: Update<'_>,
 		layout: bool,
 	) {
@@ -1028,13 +1028,6 @@ impl Grid {
 		let (Vec2 { x: left, y: offset }, Vec2 { x: cw, .. }) = self.viewport(ui);
 		self.visible = self.row_geom(ui).visible(offset);
 		let colwin = self.columns.window(left, cw, COLUMN_REACH);
-		let cells = (colwin.len() + self.columns.frozen).max(1);
-		let budget = if self.visible.len().saturating_mul(cells) <= ATOMIC_VIEW_CELLS {
-			self.visible.len() + 2 * ROW_OVERSCAN + 1
-		} else {
-			(BAND_CELLS / cells).max(1)
-		};
-		ui.set_item_bind_budget(self.items, budget);
 		let remap = layout || self.colwin != colwin;
 		let mark = remap || matches!(update, Update::Selection);
 		if remap {
@@ -1054,6 +1047,9 @@ impl Grid {
 			Update::Rows(rows) => rows,
 			_ => &[],
 		};
+		// Cells only a horizontal change painted (no damage, no deferred
+		// page): the rows and model columns they span.
+		let mut shown: Option<(Range<usize>, Range<usize>)> = None;
 		if mark || all || !changed.is_empty() {
 			for j in 0..self.live.len() {
 				let slot = &mut self.live[j];
@@ -1063,13 +1059,27 @@ impl Grid {
 				let read = all || changed.iter().any(|r| r.contains(&slot.row));
 				if remap {
 					let read = read || slot.deferred;
-					self.fill_row(ui, model, j, read);
+					if let Some(cols) = self.fill_row(ui, model, j, read)
+						&& !read
+					{
+						let row = self.live[j].row;
+						shown = Some(match shown {
+							Some((rows, span)) => (
+								rows.start.min(row)..rows.end.max(row + 1),
+								span.start.min(cols.start)..span.end.max(cols.end),
+							),
+							None => (row..row + 1, cols),
+						});
+					}
 				} else if read && slot.row < self.rows && (all || !slot.deferred) {
 					slot.refresh(ui, model);
 				} else if mark {
 					mark_row(ui, slot, &self.sel, self.drop);
 				}
 			}
+		}
+		if let Some((rows, cols)) = shown {
+			ui.emit(self.root, GridEvent::Shown { rows, cols });
 		}
 		self.place_editor(ui);
 		let mut wanted = ui.wanted_items(self.items);
@@ -1082,19 +1092,13 @@ impl Grid {
 		{
 			wanted = self.visible.clone();
 		}
-		self.need(ui, model, wanted, matches!(update, Update::All | Update::Rows(_)));
+		self.need(ui, wanted, matches!(update, Update::All | Update::Rows(_)));
 	}
 
-	/// Tells the model which rows the view wants when they changed (`all`:
-	/// always). A binding callback has the engine's exact paging goal even
-	/// when the host hasn't handled the scroll event yet.
-	fn need<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
-		wanted: Range<usize>,
-		all: bool,
-	) {
+	/// Tells the app which rows the view wants ([`GridEvent::Need`]) when
+	/// they changed (`all`: always). A row bind has the engine's exact
+	/// paging goal even when the app hasn't seen the scroll yet.
+	fn need(&mut self, ui: &mut Document, wanted: Range<usize>, all: bool) {
 		if self.needed != wanted {
 			let bound = self.live.iter().filter(|s| wanted.contains(&s.row)).count();
 			self.set_pending(ui, wanted.len() - bound);
@@ -1102,10 +1106,10 @@ impl Grid {
 		} else if !all {
 			return;
 		}
-		model.need(wanted);
+		ui.emit(self.root, GridEvent::Need(wanted));
 	}
 
-	fn set_pending<A: 'static>(&mut self, ui: &mut Ui<A>, missing: usize) {
+	fn set_pending(&mut self, ui: &mut Document, missing: usize) {
 		if self.pending == 0 && missing != 0 {
 			ui.set_attr(self.items, "aria-busy", "true");
 		} else if self.pending != 0 && missing == 0 {
@@ -1114,14 +1118,95 @@ impl Grid {
 		self.pending = missing;
 	}
 
-	/// Builds row `row`'s element for the engine to mount (see
-	/// [`stencil_ui::Items`]).
-	fn mount_row<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
-		row: usize,
-	) -> NodeId {
+	/// Binds the rows the engine wants (its window, then the held selection
+	/// ends) from the pool: a row still showing a wanted index keeps it,
+	/// rows leaving the window are rebound to entering ones without
+	/// rebuilding their cells, and new rows are built only past the pool.
+	/// A jump binds at most a band of [`BAND_CELLS`] cells per refresh
+	/// ([`Document::item_bind_band`]); until the rest arrives, rows it can
+	/// still reuse stay parked at their own index and the rowgroup is busy.
+	pub(super) fn render_rows(&mut self, ui: &mut Document, model: &dyn GridModel) {
+		// After reconnection, rows already bound to the right index are
+		// kept below, but their deferred cells still need the model. Resume
+		// even if this refresh's row-binding budget has already been spent.
+		if !self.publishing && self.live.iter().any(|slot| slot.deferred) {
+			self.schedule_publication(ui);
+		}
+		let cells = (self.colwin.len() + self.columns.frozen).max(1);
+		ui.set_item_bind_budget(self.items, (BAND_CELLS / cells).max(1));
+		let Some(band) = ui.item_bind_band(self.items) else {
+			return;
+		};
+		let wanted = ui.wanted_items(self.items);
+		let indices: Vec<usize> = band.indices().collect();
+		let mut keep: Vec<Option<usize>> = vec![None; indices.len()];
+		// Rows of the demand this band doesn't reach yet already show their
+		// own index: they stay.
+		let mut parked: Vec<usize> = Vec::new();
+		let mut spare = Vec::new();
+		for (j, slot) in self.live.iter().enumerate() {
+			match indices.iter().position(|&i| i == slot.row) {
+				Some(at) if keep[at].is_none() => keep[at] = Some(j),
+				None
+					if wanted.contains(&slot.row)
+						&& slot.row < self.rows
+						&& !parked.iter().any(|&p| self.live[p].row == slot.row) =>
+				{
+					parked.push(j);
+				},
+				_ => spare.push(j),
+			}
+		}
+		// Recycle in index order: the first entering row takes the slot
+		// that showed the lowest leaving one.
+		spare.sort_unstable_by_key(|&j| Reverse(self.live[j].row));
+		let mut roots = Vec::with_capacity(indices.len());
+		for (&i, kept) in indices.iter().zip(&keep) {
+			let node = if let Some(j) = *kept {
+				self.live[j].node
+			} else if let Some(j) = spare.pop() {
+				self.bind_row(ui, model, j, i);
+				self.live[j].node
+			} else {
+				self.mount_row(ui, model, i)
+			};
+			roots.push(node);
+		}
+		// Keep as many leftovers as the later bands can reuse.
+		let mut reserve = wanted
+			.len()
+			.saturating_sub(band.window().len() + parked.len());
+		let mut gone = Vec::with_capacity(spare.len());
+		for j in spare {
+			let row = self.live[j].row;
+			if reserve > 0
+				&& row < self.rows
+				&& !indices.contains(&row)
+				&& !parked.iter().any(|&p| self.live[p].row == row)
+			{
+				reserve -= 1;
+				parked.push(j);
+			} else {
+				gone.push(j);
+			}
+		}
+		let parked: Vec<(usize, NodeId)> = parked
+			.iter()
+			.map(|&j| (self.live[j].row, self.live[j].node))
+			.collect();
+		gone.sort_unstable_by_key(|&j| Reverse(j));
+		for j in gone {
+			let old = self.live.swap_remove(j);
+			if self.needed.contains(&old.row) {
+				self.set_pending(ui, self.pending + 1);
+			}
+			ui.remove(old.node);
+		}
+		band.place_parking(ui, &roots, &parked);
+	}
+
+	/// Builds row `row`'s element, detached, for [`Grid::render_rows`].
+	fn mount_row(&mut self, ui: &mut Document, model: &dyn GridModel, row: usize) -> NodeId {
 		let mut slot = RowSlot::new(ui);
 		slot.layout(ui, &self.columns, self.stride);
 		let node = slot.node;
@@ -1132,13 +1217,7 @@ impl Grid {
 
 	/// Rewrites every row-dependent value while retaining the geometry and
 	/// cells.
-	fn bind_row<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
-		j: usize,
-		row: usize,
-	) {
+	fn bind_row(&mut self, ui: &mut Document, model: &dyn GridModel, j: usize, row: usize) {
 		let slot = &mut self.live[j];
 		let old = slot.row;
 		slot.row = row;
@@ -1151,22 +1230,12 @@ impl Grid {
 			_ => {},
 		}
 		let wanted = ui.wanted_items(self.items);
-		self.need(ui, model, wanted, false);
-	}
-
-	/// Forgets the row the engine released as `node` (it removes it).
-	fn unmount_row<A: 'static>(&mut self, ui: &mut Ui<A>, node: NodeId) {
-		if let Some(j) = self.live.iter().position(|s| s.node == node) {
-			let old = self.live.swap_remove(j);
-			if self.needed.contains(&old.row) {
-				self.set_pending(ui, self.pending + 1);
-			}
-		}
+		self.need(ui, wanted, false);
 	}
 
 	/// Fills the frozen header cells and the header ring for the column
 	/// window.
-	fn fill_heads<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, all: bool) {
+	fn fill_heads(&mut self, ui: &mut Document, model: &dyn GridModel, all: bool) {
 		let Self { heads, frozen_head, columns, colwin, q, .. } = self;
 		for (p, slot) in frozen_head.iter_mut().enumerate() {
 			let col = columns.shown[p];
@@ -1198,7 +1267,14 @@ impl Grid {
 	/// Shows the cells of mounted row `j` for the column window; `all`
 	/// rereads them. Rows past the model's end wait for the engine to
 	/// release them.
-	fn fill_row<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, j: usize, all: bool) {
+	/// Returns the span of the model columns it read (none read: `None`).
+	fn fill_row(
+		&mut self,
+		ui: &mut Document,
+		model: &dyn GridModel,
+		j: usize,
+		all: bool,
+	) -> Option<Range<usize>> {
 		let Self { live, columns, colwin, q, rows, sel, drop, .. } = self;
 		let slot = &mut live[j];
 		let row = slot.row;
@@ -1206,14 +1282,16 @@ impl Grid {
 			slot.deferred = false;
 		}
 		if row >= *rows {
-			return;
+			return None;
 		}
+		let mut read = None;
 		slot.mark_number(ui, sel);
 		let mut busy = false;
 		for (p, cell) in slot.frozen.iter_mut().enumerate() {
 			let col = columns.shown[p];
 			if all || cell.col != col {
 				cell.fill(ui, model, row, col);
+				widen(&mut read, col);
 			}
 			cell.mark_at(ui, row, sel, *drop);
 			busy |= cell.shade != 0;
@@ -1240,23 +1318,25 @@ impl Grid {
 			let col = columns.shown[p];
 			if all || cell.col != col {
 				cell.fill(ui, model, row, col);
+				widen(&mut read, col);
 			}
 			cell.mark_at(ui, row, sel, *drop);
 			busy |= cell.shade != 0;
 		}
 		slot.set_busy(ui, busy);
+		read
 	}
 
 	/// Writes selection classes on every mounted cell, row number and
 	/// header.
-	pub(super) fn mark<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn mark(&mut self, ui: &mut Document) {
 		for slot in &mut self.live {
 			mark_row(ui, slot, &self.sel, self.drop);
 		}
 		self.mark_heads(ui);
 	}
 
-	fn mark_heads<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn mark_heads(&mut self, ui: &mut Document) {
 		for h in self.heads.iter_mut().chain(&mut self.frozen_head) {
 			if h.col != NONE && !h.hidden {
 				let col = h.col;
@@ -1267,7 +1347,7 @@ impl Grid {
 
 	/// The content-space box `[left, top, width, height]` of cell `p` as
 	/// laid out now (frozen cells at the scroll's left).
-	pub(super) fn cell_box<A: 'static>(&self, ui: &Ui<A>, p: Pos) -> Option<Rect> {
+	pub(super) fn cell_box(&self, ui: &Document, p: Pos) -> Option<Rect> {
 		let at = self.columns.pos_exact(p.col)?;
 		let (Vec2 { x: left, y: offset }, _) = self.viewport(ui);
 		let y = self.row_geom(ui).y(p.row, offset) + offset;
@@ -1280,7 +1360,7 @@ impl Grid {
 	}
 
 	/// Places the inline editor and its slot over the edited cell.
-	pub(super) fn place_editor<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn place_editor(&mut self, ui: &mut Document) {
 		let (Some(p), Some(field)) = (self.editor.pos, self.editor.field) else {
 			return;
 		};
@@ -1319,37 +1399,41 @@ impl Grid {
 
 	/// Scrolls so cell `p` is in view (as little as possible, or
 	/// centered vertically), then syncs.
-	pub fn scroll_to<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
-		p: Pos,
-		center: bool,
-	) {
+	pub fn scroll_to(&mut self, ui: &mut Document, model: &dyn GridModel, p: Pos, center: bool) {
 		self.reveal(ui, model, p, center, Update::View);
 	}
 
 	/// Reveals a keyboard destination and marks the new selection in the
 	/// same pass as any column remap.
-	pub(super) fn reveal_selection<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
-		p: Pos,
-	) {
+	pub(super) fn reveal_selection(&mut self, ui: &mut Document, model: &dyn GridModel, p: Pos) {
 		self.reveal(ui, model, p, false, Update::Selection);
 	}
 
-	fn reveal<A: 'static>(
+	fn reveal(
 		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
+		ui: &mut Document,
+		model: &dyn GridModel,
 		p: Pos,
 		center: bool,
 		update: Update<'_>,
 	) {
 		let layout = self.prepare_layout(ui);
-		ui.flush();
+		self.scroll_to_revealed(ui, p, center);
+		self.update(ui, model, update, layout);
+		if layout || ui.client_size(self.scroller).w <= 0.0 {
+			let root = self.root;
+			ui.after_layout(root, move |doc| {
+				super::GridHandle::from_root(root).with(doc, |grid, doc, model| {
+					grid.scroll_to_revealed(doc, p, center);
+					grid.sync(doc, model);
+				});
+			});
+		}
+	}
+
+	/// Computes the scroll offset that reveals `p` and scrolls the grid
+	/// scroller there if needed.
+	fn scroll_to_revealed(&self, ui: &mut Document, p: Pos, center: bool) {
 		let (Vec2 { x: left, y: offset }, Vec2 { x: cw, .. }) = self.viewport(ui);
 		let top = if p.row < self.rows {
 			self.row_geom(ui).reveal(p.row, offset, center)
@@ -1364,19 +1448,18 @@ impl Grid {
 			let z = self.zoom(ui);
 			ui.scroll_to(self.scroller, x * z, top * z, ScrollBehavior::Auto);
 		}
-		self.update(ui, model, update, layout);
 	}
 
 	/// Selects cell `p` in `mode` (making it current) and repaints the
 	/// selection; does not scroll.
-	pub fn select<A: 'static>(&mut self, ui: &mut Ui<A>, p: Pos, mode: SelectMode) {
+	pub fn select(&mut self, ui: &mut Document, p: Pos, mode: SelectMode) {
 		self.sel.click(p, mode);
 		self.mark(ui);
 	}
 
 	/// Selects whole rows: `row` in `mode` (⇧ extends from the anchor, ⌘
 	/// toggles).
-	pub fn select_rows<A: 'static>(&mut self, ui: &mut Ui<A>, row: usize, mode: SelectMode) {
+	pub fn select_rows(&mut self, ui: &mut Document, row: usize, mode: SelectMode) {
 		let col = self
 			.sel
 			.cursor()
@@ -1387,14 +1470,14 @@ impl Grid {
 
 	/// Selects whole columns: `col` in `mode` (the app calls it from a
 	/// header click when it selects rather than sorts).
-	pub fn select_columns<A: 'static>(&mut self, ui: &mut Ui<A>, col: usize, mode: SelectMode) {
+	pub fn select_columns(&mut self, ui: &mut Document, col: usize, mode: SelectMode) {
 		let row = self.sel.cursor().map_or_default(|c| c.row);
 		self.sel.columns(col, row, self.rows, mode);
 		self.mark(ui);
 	}
 
 	/// Selects every cell.
-	pub fn select_all<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn select_all(&mut self, ui: &mut Document) {
 		if self.sel.cursor().is_none()
 			&& let Some(&col) = self.columns.shown.first()
 			&& self.rows > 0
@@ -1406,7 +1489,7 @@ impl Grid {
 	}
 
 	/// Replaces the selection.
-	pub fn set_selection<A: 'static>(&mut self, ui: &mut Ui<A>, sel: super::GridSelection) {
+	pub fn set_selection(&mut self, ui: &mut Document, sel: super::GridSelection) {
 		self.sel = sel;
 		self.sel.clamp(self.rows, self.cols);
 		self.mark(ui);
@@ -1416,10 +1499,10 @@ impl Grid {
 	/// from `initial` (typed text) or the model's [`GridModel::edit_text`]
 	/// (all selected). An open editor is canceled first: [`Grid::commit`]
 	/// it beforehand to keep its text.
-	pub fn edit<A: 'static>(
+	pub fn edit(
 		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
+		ui: &mut Document,
+		model: &dyn GridModel,
 		p: Pos,
 		initial: Option<&str>,
 	) -> EditStart {
@@ -1453,7 +1536,9 @@ impl Grid {
 			ui.select_input_range(field, 0, end);
 		}
 		ui.set_attr(field, "hidden", false);
-		ui.clear_children(self.editor.slot);
+		while let Some(child) = ui.children(self.editor.slot).last().copied() {
+			ui.remove(child);
+		}
 		ui.set_attr(self.editor.slot, "hidden", false);
 		self.place_editor(ui);
 		ui.focus(field);
@@ -1462,7 +1547,7 @@ impl Grid {
 
 	/// Closes the inline editor and returns its cell and text for the app
 	/// to write (refocusing the grid when the editor had focus).
-	pub fn commit<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<(Pos, String)> {
+	pub fn commit(&mut self, ui: &mut Document) -> Option<(Pos, String)> {
 		let field = self.editor.field?;
 		let text = ui.input_value(field).to_owned();
 		self.cancel(ui).map(|p| (p, text))
@@ -1470,14 +1555,16 @@ impl Grid {
 
 	/// Closes the inline editor without a commit; returns the cell it
 	/// edited.
-	pub fn cancel<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<Pos> {
+	pub fn cancel(&mut self, ui: &mut Document) -> Option<Pos> {
 		let p = self.editor.pos.take()?;
 		let field = self.editor.field.take()?;
 		if ui.focused() == Some(field) {
 			ui.focus(self.root);
 		}
 		ui.set_attr(field, "hidden", true);
-		ui.clear_children(self.editor.slot);
+		while let Some(child) = ui.children(self.editor.slot).last().copied() {
+			ui.remove(child);
+		}
 		ui.set_attr(self.editor.slot, "hidden", true);
 		Some(p)
 	}
@@ -1488,10 +1575,10 @@ impl Grid {
 	/// measured), capped at `cap` px ([`GridPolicy::autofit_cap`]
 	/// for a table's first look). Returns the new (column, width) pairs
 	/// for the app to persist; the layout follows at once.
-	pub fn fit<A: 'static>(
+	pub fn fit(
 		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
+		ui: &mut Document,
+		model: &dyn GridModel,
 		cols: &[usize],
 		cap: Option<f32>,
 	) -> Vec<(usize, f32)> {
@@ -1500,19 +1587,29 @@ impl Grid {
 			return Vec::new();
 		}
 		// Bound the reads: ~20k sample cells across all columns, of which
-		// only each column's longest texts are laid out.
+		// only each column's longest texts are shaped.
 		let per = (20_000 / cols.len()).clamp(20, 2 * FIT_ROWS);
 		let mid = self.visible.start;
 		let start = mid.saturating_sub(per / 2);
 		let rows = start..(start + per).min(self.rows);
+		// Measure inside the grid's cascade. A host may override the data
+		// font and padding without changing either the grid or its headers.
 		let measure = el(ui, Tag::Div, "gr-measure", self.root);
-		let mut items: Vec<(usize, NodeId)> = Vec::with_capacity(cols.len() * (FIT_CELLS + 1));
+		let mut samples = Vec::with_capacity(cols.len() * (FIT_CELLS + 1));
+		let floor = if self.extra {
+			MIN_WIDTH_FIT_EXTRA
+		} else {
+			MIN_WIDTH_FIT
+		};
+		let mut out: Vec<_> = cols.iter().map(|&col| (col, floor)).collect();
 		// (chars, row) of a column's sampled cells; a thumbnail counts as
 		// two characters.
 		let mut longest: Vec<(usize, usize)> = Vec::with_capacity(rows.len());
-		for &col in &cols {
+		for (index, &col) in cols.iter().enumerate() {
 			let h = model.header(col);
 			let node = el(ui, Tag::Div, "gr-h", measure);
+			ui.toggle_class(node, "i", h.italic);
+			ui.toggle_class(node, "u", h.underline);
 			let label = el(ui, Tag::Span, "gr-hl", node);
 			ui.append_text(label, &h.text);
 			if let Some(sort) = h.sort {
@@ -1524,7 +1621,7 @@ impl Grid {
 					ui.append_text(b, o.format_into(&mut NumBuffer::new()));
 				}
 			}
-			items.push((col, node));
+			samples.push((index, node));
 			longest.clear();
 			longest.extend(rows.clone().filter_map(|row| {
 				let cell = model.cell(row, col);
@@ -1550,29 +1647,23 @@ impl Grid {
 					node
 				};
 				ui.append_text(label, &cell.text);
-				items.push((col, node));
+				samples.push((index, node));
 			}
 		}
-		ui.flush();
-		// An extra row's inputs (filters) need room to read their
-		// placeholder rather than show a clipped fragment of it.
-		let floor = if self.extra {
-			MIN_WIDTH_FIT_EXTRA
-		} else {
-			MIN_WIDTH_FIT
-		};
-		let mut out: Vec<(usize, f32)> = cols.iter().map(|&c| (c, floor)).collect();
-		let z = self.zoom(ui);
-		for (col, node) in items {
-			let w = (ui.rect(node).w / z).ceil() + 1.0;
-			if let Some(slot) = out.iter_mut().find(|(c, _)| *c == col) {
-				slot.1 = slot.1.max(w);
-			}
+		// A single geometry read lays out all the samples before we read
+		// their border boxes. Column widths are in the grid's own pixels.
+		ui.rect(measure);
+		let zoom = self.zoom(ui);
+		for (index, node) in samples {
+			let width = (ui.box_size(node).w / zoom).ceil() + 1.0;
+			out[index].1 = out[index].1.max(width);
 		}
 		ui.remove(measure);
-		for (col, w) in &mut out {
-			*w = cap.map_or(*w, |cap| w.min(cap));
-			self.set_width(*col, *w);
+		for (col, width) in &mut out {
+			if let Some(cap) = cap {
+				*width = width.min(cap);
+			}
+			self.set_width(*col, *width);
 		}
 		self.sync(ui, model);
 		out
@@ -1580,11 +1671,7 @@ impl Grid {
 
 	/// Fits every column that has no persisted width: the first look
 	/// at a table ([`Grid::fit`] capped at [`GridPolicy::autofit_cap`]).
-	pub fn fit_all<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
-	) -> Vec<(usize, f32)> {
+	pub fn fit_all(&mut self, ui: &mut Document, model: &dyn GridModel) -> Vec<(usize, f32)> {
 		let cols: Vec<usize> = (0..self.cols).filter(|&c| !self.is_hidden(c)).collect();
 		self.fit(ui, model, &cols, self.policy.autofit_cap)
 	}

@@ -1,5 +1,5 @@
 use stencil_kit::Select;
-use stencil_ui::{Component, InputEvent, Key, Modifiers, Pointer, PointerButton, Ui};
+use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::*;
 use crate::{session::Session, settings::Settings};
@@ -76,9 +76,11 @@ fn a_tab_never_shown_warms_up_while_the_window_rests() {
 	assert_eq!(asked, 0, "frames asked for at rest once warm");
 }
 
-/// Delivers the Focus/Blur events focus moves queued, as a frame does.
+/// Delivers the Focus/Blur events focus moves queued, then the frame's
+/// deferred hooks, as a frame does.
 fn deliver(app: &mut Tern) {
-	Ui::dispatch_pending(app);
+	app.ui.dispatch_pending();
+	app.drain_deferred();
 }
 
 /// A window with the native canvas Lua `code` opens (run as Carly), drawn,
@@ -158,15 +160,18 @@ fn canvas_actions_are_delivered_without_a_layout_pass() {
 		.ui
 		.query_all("[data-surface='plugin.tern.canvas'] .sf-badge")
 		.unwrap()[0];
-	let r = app.ui.rect(badge);
+	let r = app.ui.rect(badge).raw();
 	let c = r.center();
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
-	Ui::handle_input(&mut app, InputEvent::PointerMove { x: c.x, y: c.y, pointer, mods });
+	app.ui
+		.handle_input(InputEvent::PointerMove { x: c.x, y: c.y, pointer, mods });
+	app.drain_deferred();
+	app.ui.dispatch_pending();
 	stencil_window::Doc::tick(&mut app, 1000.0);
 	app.ui.update(1000.0);
 	stencil_window::Doc::fit(&mut app, 1000.0);
 	app.ui.update(1000.0);
-	Ui::handle_input(&mut app, InputEvent::PointerDown {
+	app.ui.handle_input(InputEvent::PointerDown {
 		x: c.x,
 		y: c.y,
 		button,
@@ -174,7 +179,11 @@ fn canvas_actions_are_delivered_without_a_layout_pass() {
 		pointer,
 		mods,
 	});
-	Ui::handle_input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+	app.drain_deferred();
+	app.ui.dispatch_pending();
+	app.ui
+		.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+	app.drain_deferred();
 	deliver(&mut app);
 	// Only the input-frame update follows: no later tick or terminal wake.
 	stencil_window::update(&mut app, 1000.0);
@@ -206,17 +215,18 @@ fn escape_closes_a_canvas_glimpse() {
 	assert_eq!(app.session.focus_id(), Some(pane), "the glimpse has the keys");
 	let owner = app.session.glimpse().expect("glimpse").owner;
 	let Tern { ui, stage, .. } = &mut app;
-	assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "its grid reads the keys");
+	assert!(stage.grid(ui, pane).is_some_and(|g| g.focused(ui)), "its grid reads the keys");
 	assert!(
-		stage.grid_mut(owner).is_some_and(|g| !g.focused(ui)),
+		stage.grid(ui, owner).is_some_and(|g| !g.focused(ui)),
 		"the pane behind reads none, so Esc cannot reach its program"
 	);
-	Ui::handle_input(&mut app, InputEvent::KeyDown {
+	app.ui.handle_input(InputEvent::KeyDown {
 		key:      Key::Escape,
 		mods:     Modifiers::default(),
 		repeat:   false,
 		physical: Default::default(),
 	});
+	app.drain_deferred();
 	deliver(&mut app);
 	assert!(app.session.glimpse().is_none(), "Esc closed the glimpse");
 	assert_eq!(app.session.focus_id(), Some(owner), "the keys went back to the pane behind");
@@ -231,17 +241,17 @@ fn a_sync_leaves_the_keys_in_an_open_popover() {
 	app.render();
 	let pane = app.session.focus_id().expect("the first tab's pane");
 	let Tern { ui, stage, .. } = &mut app;
-	assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "the grid takes the keys");
+	assert!(stage.grid(ui, pane).is_some_and(|g| g.focused(ui)), "the grid takes the keys");
 
 	// A select's options open under `<body>`, outside every pane; a sync
 	// (pane output re-renders the stage) must not take the keys back,
 	// which would close them.
 	let body = app.ui.body();
-	let select = Select::<Tern, u8>::default()
+	let select = Select::<u8>::default()
 		.option(0, "Code")
 		.option(1, "Markdown")
 		.value(0)
-		.mount(&mut app.ui, body);
+		.mount_in(&mut app.ui, body);
 	app.ui.focus(select.root());
 	select.open(&mut app.ui);
 	deliver(&mut app);
@@ -265,12 +275,14 @@ fn a_crashed_pane_gives_its_runner_the_keys() {
 	app.render();
 	deliver(&mut app);
 	assert_eq!(app.ui.focused(), Some(runner), "the runner has the keys");
-	Ui::handle_input(&mut app, InputEvent::KeyDown {
+	app.ui.handle_input(InputEvent::KeyDown {
 		key:      Key::Space,
 		mods:     Modifiers::default(),
 		repeat:   false,
 		physical: Default::default(),
 	});
+	app.drain_deferred();
+	app.ui.dispatch_pending();
 	let Tern { ui, stage, .. } = &mut app;
 	let cover = stage.panes.iter_mut().find_map(|v| v.crash.as_mut());
 	let now = ui.now;
@@ -287,7 +299,7 @@ fn a_render_while_new_tab_is_pressed_keeps_the_new_tab() {
 	app.ui.update(0.0);
 	deliver(&mut app);
 	let add = app.ui.query_all(".tb-add").expect("parses")[0];
-	let r = app.ui.rect(add);
+	let r = app.ui.rect(add).raw();
 	let c = r.center();
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
 
@@ -295,16 +307,21 @@ fn a_render_while_new_tab_is_pressed_keeps_the_new_tab() {
 	// wake: no frame delivers its events), handing the keys back to the
 	// first tab's grid; the click then opens a tab whose grid takes them.
 	let press = InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods };
-	Ui::handle_input(&mut app, press);
+	app.ui.handle_input(press);
+	app.drain_deferred();
+	deliver(&mut app);
 	app.render();
-	Ui::handle_input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+	app.ui
+		.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+	app.drain_deferred();
+	deliver(&mut app);
 	assert_eq!(app.session.nav.active, 1, "the new tab shows");
 	let pane = app.session.focus_id().expect("the new tab's pane");
 	let Tern { ui, stage, .. } = &mut app;
-	assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "its grid has the keys");
+	assert!(stage.grid(ui, pane).is_some_and(|g| g.focused(ui)), "its grid has the keys");
 	// The first tab's stale Focus took nothing back: no refocus queued the
 	// next one, the two tabs trading focus every frame.
-	assert!(!Ui::dispatch_pending(&mut app), "focus settled");
+	assert!(!app.ui.dispatch_pending(), "focus settled");
 }
 
 /// Of two stacked panes only the lower one reaches the stage's foot
@@ -324,7 +341,7 @@ fn only_a_pane_at_the_stages_foot_is_marked_so() {
 		.ui
 		.query_all(".tn-stage > .tn-pane:not(.off)")
 		.expect("parses");
-	panes.sort_by(|&a, &b| app.ui.rect(a).y.total_cmp(&app.ui.rect(b).y));
+	panes.sort_by(|&a, &b| app.ui.rect(a).raw().y.total_cmp(&app.ui.rect(b).raw().y));
 	let at_foot: Vec<bool> = panes
 		.iter()
 		.map(|&pane| app.ui.has_class(pane, "foot"))

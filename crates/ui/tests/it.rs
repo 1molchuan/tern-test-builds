@@ -4,6 +4,7 @@
 //! binary's global allocator; it counts only on a thread that turns counting
 //! on, so the other tests allocate as they would anywhere.
 
+mod chrome_cases;
 mod element_extension;
 mod frame_allocs;
 mod gradients;

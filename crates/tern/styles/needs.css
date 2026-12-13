@@ -24,7 +24,9 @@
    the theme's tint (its text dense, it never lets the backdrop's detail
    through); a pill or round button on the stage is the floats' glass
    (--pop-filter). Its geometry, edges, inks and in-card fills: */
-:root {
+@layer defaults {
+	@scope (.tn-nd, .tn-ib, #banners.tn-bn-stack) {
+		:scope {
 	--plat-w: 344px;
 	--plat-r: 18px;
 	/* the dark hairline outside, and the one soft drop under it */
@@ -45,9 +47,12 @@
 	--plat-hl: light-dark(rgb(0 0 0/8%), rgb(255 255 255/6%));
 	/* behind text standing on the stage itself (a group's name) */
 	--plat-halo: 0 0 6px light-dark(rgb(255 255 255/70%), rgb(0 0 0/55%));
+		}
+	}
 }
 
-.tn-nd {
+@scope (.tn-nd) {
+	:scope {
 	/* how far back a card behind a folded front leans, a level (motion.rs
 	   reads it; the second edge below spells twice this) */
 	--nd-tilt: 2deg;
@@ -61,9 +66,9 @@
 	}
 
 	/* ---------- the stage's stacks: over the stage, never pushing it */
+	/* a StageOverlay top layer (needs/mod.rs `mount`): over the stage, under menus, sheets and modals */
 	&.stage {
 		position: fixed;
-		z-index: 93;
 		top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px);
 		right: 12px;
 		width: var(--plat-w);
@@ -834,6 +839,7 @@
 			animation: tnNdLater var(--leave) cubic-bezier(0.3, 0.6, 0.4, 1) both;
 		}
 	}
+	}
 }
 @keyframes tnNdHeadOut {
 	to {
@@ -857,16 +863,4 @@
 		opacity: 0;
 		transform: translateX(64px);
 	}
-}
-
-/* A card's Options (needs.rs `options`): over the Notification Center, whose
-   kit popover layer (100) holds the Center's cards (`.pop` is 95). */
-.pop.tn-nd-menu {
-	z-index: 101;
-}
-
-/* ---------- where the located card's pane lives: its tab, its pane */
-.tn-nd-locate {
-	outline: 1.5px solid rgb(from var(--accent) r g b/70%);
-	outline-offset: -1.5px;
 }

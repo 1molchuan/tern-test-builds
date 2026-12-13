@@ -51,22 +51,18 @@ use stencil_markdown::{
 		view::input as view_input,
 	},
 };
-use stencil_math::{Size, Vec2};
+use stencil_math::Vec2;
 use stencil_ui::{
-	Component, Event, EventKind, Handle as _, Key, KeyPress, NodeId, PointerButton, PointerType, Ui,
+	Document as UiDoc, Event, EventKind, Key, KeyPress, NodeId, PointerButton, PointerType,
 	css::Property as P,
 	placement::{Side, place},
 	ui,
 };
 
 use super::{slash, source};
-use crate::{
-	EditorHost,
-	markdown::{
-		MarkdownEditor, heading_slug, hooks,
-		input::{Did, report, with},
-		overlay,
-	},
+use crate::markdown::{
+	MarkdownEditor, MarkdownHandle, heading_slug, hooks,
+	input::{Did, report, with},
 };
 
 /// How far a grip press moves before it drags (px).
@@ -172,50 +168,50 @@ pub(in crate::markdown) fn picked(doc: &Node, sel: Selection) -> Option<BlockRan
 }
 
 /// Mounts the handle into the column and wires it (first tick).
-fn mount<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> Els {
+fn mount(ed: &mut MarkdownEditor, ui: &mut UiDoc) -> Els {
 	if let Some(els) = ed.chrome.handle.els {
 		return els;
 	}
-	let id = ed.id;
-	let r = ui!(ui, ed.col => <div class="mde-handle"/>);
+	let root = ed.root;
+	let handle = ui!(retain ui, ed.col => <div class="mde-handle"/>);
 	let add = IconButton::default()
 		.icon(Icon::Plus)
 		.label(stencil_i18n::tr!("markdown_handle.add_block_below"))
 		.title(stencil_i18n::tr!("markdown_handle.add_a_block_below"))
-		.mount(ui, r.root);
+		.mount_in(ui, handle);
 	let grip = IconButton::default()
 		.icon(Icon::Grip)
 		.label(stencil_i18n::tr!("markdown_handle.block_menu"))
 		.title(stencil_i18n::tr!("markdown_handle.drag_to_move_click_for_the_block_menu"))
-		.mount(ui, r.root);
+		.mount_in(ui, handle);
 	ui.add_class(add, "mde-plus");
 	ui.add_class(grip, "mde-grip");
 	ui.set_attr(add, "tabindex", "-1");
 	ui.set_attr(grip, "tabindex", "-1");
 	ui.set_attr(grip, "aria-haspopup", "menu");
-	ui.on(grip, EventKind::PointerDown, move |app: &mut A, ev| grip_down(app, id, ev));
-	ui.on(grip, EventKind::PointerMove, move |app: &mut A, ev| {
+	ui.on_event(grip, EventKind::PointerDown, move |ui, ev| grip_down(ui, root, ev));
+	ui.on_event(grip, EventKind::PointerMove, move |ui, ev| {
 		let (x, y) = (ev.x, ev.y);
-		let _ = with(app, id, |ed, ui, _| grip_move(ed, ui, x, y));
+		let _ = with(ui, root, |ed, ui, _| grip_move(ed, ui, x, y));
 	});
-	ui.on(grip, EventKind::PointerUp, move |app: &mut A, ev| grip_up(app, id, ev));
-	ui.on(grip, EventKind::PointerCancel, move |app: &mut A, _| {
-		let _ = with(app, id, |ed, ui, _| cancel(ed, ui));
+	ui.on_event(grip, EventKind::PointerUp, move |ui, ev| grip_up(ui, root, ev));
+	ui.on_event(grip, EventKind::PointerCancel, move |ui, _| {
+		let _ = with(ui, root, |ed, ui, _| cancel(ed, ui));
 	});
-	ui.on(add, EventKind::PointerDown, move |_: &mut A, ev| {
+	ui.on_event(add, EventKind::PointerDown, move |_, ev| {
 		// The editor keeps focus and its selection.
 		ev.prevent();
 		ev.stop();
 	});
-	ui.on(add, EventKind::Click, move |app: &mut A, ev| {
+	ui.on_event(add, EventKind::Click, move |ui, ev| {
 		ev.prevent();
 		ev.stop();
-		plus(app, id);
+		plus(ui, root);
 	});
 	// A finger shows the handle beside the caret's block (no hover).
-	ui.on_capture(ed.root, EventKind::PointerDown, move |app: &mut A, ev| {
+	ui.on_capture_event(root, EventKind::PointerDown, move |ui, ev| {
 		let touch = ev.pointer.kind == PointerType::Touch;
-		let _ = with(app, id, |ed, ui, _| {
+		let _ = with(ui, root, |ed, ui, _| {
 			if ed.chrome.handle.touch != touch {
 				ed.chrome.handle.touch = touch;
 				ui.toggle_class(ed.root, "touch", touch);
@@ -225,7 +221,7 @@ fn mount<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> Els {
 			}
 		});
 	});
-	let els = Els { root: r.root, grip };
+	let els = Els { root: handle, grip };
 	ed.chrome.handle.els = Some(els);
 	els
 }
@@ -252,13 +248,8 @@ fn unit_around(doc: &Node, pos: usize) -> Option<(usize, usize)> {
 
 /// The block at viewport (`x`, `y`), the point clamped into the text
 /// column.
-fn block_at<A: 'static>(
-	ed: &MarkdownEditor,
-	ui: &mut Ui<A>,
-	x: f32,
-	y: f32,
-) -> Option<(usize, usize)> {
-	let col = ui.rect_now(ed.editor.root());
+fn block_at(ed: &MarkdownEditor, ui: &mut UiDoc, x: f32, y: f32) -> Option<(usize, usize)> {
+	let col = ui.rect_now(ed.editor.root()).raw();
 	if col.w < 2.0 || y < col.y || y > col.bottom() {
 		return None;
 	}
@@ -268,13 +259,28 @@ fn block_at<A: 'static>(
 }
 
 /// Shows the handle beside block `unit`.
-fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, usize)) {
+fn show(ed: &mut MarkdownEditor, ui: &mut UiDoc, unit: (usize, usize)) {
 	let els = mount(ed, ui);
 	let Some(el) = ed.editor.view().node_dom(unit.0) else {
 		return hide(ed, ui);
 	};
-	ui.flush();
-	let rect = ui.rect_now(el);
+	ed.chrome.handle.block = Some(unit);
+	if !ed.chrome.handle.touch {
+		return position(ed, ui, els, unit, el);
+	}
+	let handle = MarkdownHandle::from_root(ed.root);
+	ui.after_layout(els.root, move |ui| {
+		let _ = handle.with_view(ui, |ui, ed| {
+			if ed.chrome.handle.block == Some(unit) && ed.editor.view().node_dom(unit.0) == Some(el) {
+				position(ed, ui, els, unit, el);
+			}
+		});
+	});
+}
+
+/// Center the grip on the first laid-out line, including on touch edits.
+fn position(ed: &MarkdownEditor, ui: &mut UiDoc, els: Els, unit: (usize, usize), el: NodeId) {
+	let rect = ui.rect_now(el).raw();
 	let doc = &ed.editor.state().doc;
 	let item = doc
 		.resolve(unit.0)
@@ -283,7 +289,7 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, us
 	// A list item's handle sits left of its marker (drawn in the list's
 	// padding), never over it.
 	let left = match ui.parent(el) {
-		Some(list) if item => ui.rect_now(list).x,
+		Some(list) if item => ui.rect_now(list).raw().x,
 		_ => rect.x,
 	};
 	let line = Selection::find_from(&doc.resolve(unit.0 + 1), 1, true)
@@ -292,17 +298,16 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, us
 		.and_then(|h| ed.editor.coords_at_pos(ui, h, 1))
 		.filter(|l| l.y >= rect.y - 1.0 && l.bottom() <= rect.bottom() + 1.0);
 	let mid = line.map_or_else(|| rect.y + rect.h.min(HANDLE_H) / 2.0, |l| l.y + l.h / 2.0);
-	let col = ui.rect_now(ed.col);
+	let col = ui.rect_now(ed.col).raw();
 	let z = ui.current_zoom(ed.col).max(0.01);
 	ui.style(els.root)
 		.set(P::Top, ((mid - HANDLE_H / 2.0 - col.y) / z).round())
 		.set(P::Left, ((left - col.x) / z).round());
 	ui.add_class(els.root, "on");
-	ed.chrome.handle.block = Some(unit);
 }
 
 /// Hides the handle (not while a drag or its menu holds it).
-fn hide<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn hide(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	let h = &mut ed.chrome.handle;
 	if h.press.is_some() || h.drag.is_some() || h.menu.is_some_and(|m| m.is_open(ui)) {
 		return;
@@ -314,7 +319,7 @@ fn hide<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 }
 
 /// Shows the handle beside the caret's block (touch).
-fn show_at_caret<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn show_at_caret(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	let state = ed.editor.state();
 	let unit = unit_around(&state.doc, state.selection.head());
 	match unit {
@@ -325,13 +330,7 @@ fn show_at_caret<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 
 /// The pointer rests at (`x`, `y`) over `target`: the handle goes beside
 /// the block there.
-pub(super) fn hover<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	x: f32,
-	y: f32,
-	target: NodeId,
-) {
+pub(super) fn hover(ed: &mut MarkdownEditor, ui: &mut UiDoc, x: f32, y: f32, target: NodeId) {
 	let h = &ed.chrome.handle;
 	if h.touch || h.press.is_some() || h.drag.is_some() || h.menu.is_some_and(|m| m.is_open(ui)) {
 		return;
@@ -352,7 +351,7 @@ pub(super) fn hover<A: EditorHost>(
 }
 
 /// The pointer left the pane.
-pub(super) fn leave<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn leave(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	if ed.chrome.handle.dragging() {
 		cancel(ed, ui);
 	} else if !ed.chrome.handle.touch {
@@ -362,7 +361,7 @@ pub(super) fn leave<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 
 /// The pane scrolled: a drag measures again; the handle hides (on touch it
 /// follows the caret's block).
-pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn scrolled(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	if let Some(last) = ed.chrome.handle.drag.as_ref().map(|d| d.last) {
 		update(ed, ui, last.x, last.y);
 	} else if ed.chrome.handle.touch {
@@ -373,7 +372,7 @@ pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 }
 
 /// An editor event: the selection's look follows it.
-pub(super) fn event<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn event(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	paint_picked(ed, ui);
 	if ed.chrome.handle.touch && !ed.chrome.handle.dragging() {
 		show_at_caret(ed, ui);
@@ -382,11 +381,7 @@ pub(super) fn event<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 
 /// A key press: Esc cancels a drag (keys wait while one is on); otherwise
 /// the handle hides.
-pub(super) fn key<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	press: &KeyPress,
-) -> bool {
+pub(super) fn key(ed: &mut MarkdownEditor, ui: &mut UiDoc, press: &KeyPress) -> bool {
 	let h = &ed.chrome.handle;
 	if h.drag.is_some() || h.press.is_some() {
 		if press.key == Key::Escape {
@@ -404,7 +399,7 @@ pub(super) fn key<A: EditorHost>(
 /// Per frame: mounts the handle, paints the block selection, scrolls a
 /// drag at the pane's edges and ends a settle. Whether more frames are
 /// needed.
-pub(super) fn tick<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool {
+pub(super) fn tick(ed: &mut MarkdownEditor, ui: &mut UiDoc, now: f64) -> bool {
 	mount(ed, ui);
 	paint_picked(ed, ui);
 	if let Some(d) = &ed.chrome.handle.drag {
@@ -439,7 +434,7 @@ pub(super) fn tick<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: 
 }
 
 /// Paints `.mde-picked` on the blocks of the block selection.
-fn paint_picked<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn paint_picked(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	let state = ed.editor.state();
 	let (sel, doc) = (state.selection, &state.doc);
 	if ed
@@ -495,14 +490,14 @@ fn unit_range(doc: &Node, sel: Selection, unit: (usize, usize)) -> BlockRange {
 /// A press on the grip: the drag or, released in place, the block menu
 /// (closing it when it was open); the secondary button opens the menu at
 /// once.
-fn grip_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn grip_down(ui: &mut UiDoc, root: NodeId, ev: &mut Event) {
 	let (x, y, button) = (ev.x, ev.y, ev.button);
 	ev.prevent();
 	ev.stop();
 	if !matches!(button, PointerButton::Primary | PointerButton::Secondary) {
 		return;
 	}
-	let _ = with(app, id, |ed, ui, _| {
+	let _ = with(ui, root, |ed, ui, _| {
 		let Some(unit) = ed.chrome.handle.block else {
 			return;
 		};
@@ -525,7 +520,7 @@ fn grip_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// The pointer moved with the grip pressed: past the slop the drag starts,
 /// then follows.
-fn grip_move<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) {
+fn grip_move(ed: &mut MarkdownEditor, ui: &mut UiDoc, x: f32, y: f32) {
 	if ed.chrome.handle.drag.is_some() {
 		let view = ed.viewport(ui);
 		if x < view.x || x > view.right() || y < view.y || y > view.bottom() {
@@ -547,10 +542,10 @@ fn grip_move<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, x: f32, y: 
 }
 
 /// Release on the grip: drops the dragged blocks, or opens the block menu.
-fn grip_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn grip_up(ui: &mut UiDoc, root: NodeId, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
-	let out = with(app, id, |ed, ui, doc| {
+	let out = with(ui, root, |ed, ui, doc| {
 		let mut out = Vec::new();
 		ui.release_pointer_capture();
 		if ed.chrome.handle.drag.is_some() {
@@ -562,12 +557,12 @@ fn grip_up<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		}
 		out
 	});
-	report(app, id, out.unwrap_or_default());
+	report(ui, root, out.unwrap_or_default());
 }
 
 /// Lifts the blocks of `press`: measures their siblings and marks what
 /// moves. False when there is nothing to drag.
-fn start<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, press: Press) -> bool {
+fn start(ed: &mut MarkdownEditor, ui: &mut UiDoc, press: Press) -> bool {
 	if !ed.editor.editable() {
 		return false;
 	}
@@ -614,15 +609,15 @@ fn start<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, press: Press) -
 }
 
 /// Viewport (`x`, `y`) in the column's px.
-fn col_point<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) -> Vec2 {
-	let col = ui.rect_now(ed.col);
+fn col_point(ed: &MarkdownEditor, ui: &mut UiDoc, x: f32, y: f32) -> Vec2 {
+	let col = ui.rect_now(ed.col).raw();
 	let z = ui.current_zoom(ed.col).max(0.01);
 	(Vec2::new(x, y) - col.origin()) / z
 }
 
 /// A sibling's top and height in the column (px, before any transform);
 /// `None` while it is not laid out (a section away from the viewport).
-fn geometry<A: 'static>(ui: &Ui<A>, el: Option<NodeId>, col: NodeId) -> Option<(f32, f32)> {
+fn geometry(ui: &UiDoc, el: Option<NodeId>, col: NodeId) -> Option<(f32, f32)> {
 	let el = el.filter(|&e| ui.contains(e))?;
 	if !ui.node(el).layout().has_box || ui.ancestors(el).any(|a| ui.skips_contents(a)) {
 		return None;
@@ -631,14 +626,13 @@ fn geometry<A: 'static>(ui: &Ui<A>, el: Option<NodeId>, col: NodeId) -> Option<(
 }
 
 /// Sets `el`'s vertical translation (column px).
-fn translate<A: 'static>(ui: &mut Ui<A>, el: NodeId, dy: f32) {
+fn translate(ui: &mut UiDoc, el: NodeId, dy: f32) {
 	ui.style(el).text(P::Translate, &format!("0px {dy}px"));
 }
 
 /// The drag follows the pointer at viewport (`x`, `y`): the lifted blocks
 /// move with it, the gap goes where they would land, the siblings shift.
-fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) {
-	ui.flush();
+fn update(ed: &mut MarkdownEditor, ui: &mut UiDoc, x: f32, y: f32) {
 	let py = col_point(ed, ui, x, y).y;
 	let col = ed.col;
 	let Some(drag) = ed.chrome.handle.drag.as_mut() else {
@@ -774,12 +768,7 @@ pub(in crate::markdown) fn move_blocks(
 
 /// Release: commits the move at the gap and lets the blocks settle from
 /// where they were dropped; in place, they slide back.
-fn drop_blocks<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	doc: &mut Document,
-	out: &mut Vec<Did>,
-) {
+fn drop_blocks(ed: &mut MarkdownEditor, ui: &mut UiDoc, doc: &mut Document, out: &mut Vec<Did>) {
 	let Some(drag) = ed.chrome.handle.drag.take() else {
 		return;
 	};
@@ -801,7 +790,6 @@ fn drop_blocks<A: EditorHost>(
 		ed.chrome.handle.drag = Some(drag);
 		return cancel(ed, ui);
 	}
-	ui.flush();
 	// The siblings already stand where the move put them, the lifted
 	// blocks where they were dropped: no easing for either, then the lifted
 	// blocks ease into place.
@@ -816,29 +804,41 @@ fn drop_blocks<A: EditorHost>(
 			translate(ui, el, 0.0);
 		}
 	}
-	for (el, was) in lifted.iter().zip(&old) {
-		let now = geometry(ui, Some(*el), col);
-		if let (Some(was), Some(now)) = (was, now) {
-			translate(ui, *el, was.0 + drag.dy - now.0);
+	// Invert the move using the new layout, then let the transition run
+	// only once the lifted blocks are back at the drop point.
+	let root = ed.root;
+	let dy = drag.dy;
+	ui.after_layout(root, move |ui| {
+		if !ui.has_class(root, "mde-snap") {
+			return;
 		}
-	}
-	ui.flush();
-	ui.remove_class(ed.root, "mde-snap");
-	ui.remove_class(ed.root, "mde-dragging");
-	for &el in &lifted {
-		if ui.contains(el) {
-			ui.remove_class(el, "mde-lifted");
-			ui.add_class(el, "mde-landing");
-			translate(ui, el, 0.0);
+		for (&el, was) in lifted.iter().zip(old) {
+			if let (Some(was), Some(now)) = (was, geometry(ui, Some(el), col)) {
+				translate(ui, el, was.0 + dy - now.0);
+			}
 		}
-	}
+		ui.after_layout(root, move |ui| {
+			if !ui.has_class(root, "mde-snap") {
+				return;
+			}
+			ui.remove_class(root, "mde-snap");
+			ui.remove_class(root, "mde-dragging");
+			for el in lifted {
+				if ui.contains(el) {
+					ui.remove_class(el, "mde-lifted");
+					ui.add_class(el, "mde-landing");
+					translate(ui, el, 0.0);
+				}
+			}
+		});
+	});
 	els.retain(|&el| ui.contains(el));
 	settle(ed, ui, els);
 	hide(ed, ui);
 }
 
 /// Cancels a drag or a press: everything slides back.
-fn cancel<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn cancel(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	ed.chrome.handle.press = None;
 	let Some(drag) = ed.chrome.handle.drag.take() else {
 		return;
@@ -868,18 +868,20 @@ fn cancel<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 }
 
 /// The blocks `els` ease into place.
-fn settle<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Vec<NodeId>) {
+fn settle(ed: &mut MarkdownEditor, ui: &mut UiDoc, els: Vec<NodeId>) {
 	let until = ui.now + SETTLE_MS;
 	ed.chrome.handle.settle = Some(Settle { until, els });
 	ui.wake_at(until);
 }
 
 /// A settle is over: the blocks lose their transforms and classes.
-fn finish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn finish(ed: &mut MarkdownEditor, ui: &mut UiDoc) {
 	let Some(settle) = ed.chrome.handle.settle.take() else {
 		return;
 	};
-	ui.add_class(ed.root, "mde-snap");
+	ui.remove_class(ed.root, "mde-snap");
+	ui.remove_class(ed.root, "mde-dragging");
+	ui.remove_class(ed.root, "mde-shifting");
 	for el in settle.els {
 		if ui.contains(el) {
 			ui.style(el).clear(P::Translate);
@@ -887,9 +889,6 @@ fn finish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 			ui.remove_class(el, "mde-lifted");
 		}
 	}
-	ui.flush();
-	ui.remove_class(ed.root, "mde-snap");
-	ui.remove_class(ed.root, "mde-shifting");
 }
 
 /// A kind of block the block menu turns a block into.
@@ -1067,9 +1066,9 @@ pub(in crate::markdown) fn op_command(
 	}
 }
 
-/// Runs block menu entry `op` on the handle's block `unit` of block `id`.
-fn run_op<A: EditorHost>(app: &mut A, id: u64, unit: (usize, usize), op: Op) {
-	let out = with(app, id, |ed, ui, doc| {
+/// Runs block menu entry `op` on the handle's block `unit` of `root`.
+fn run_op(ui: &mut UiDoc, root: NodeId, unit: (usize, usize), op: Op) {
+	let out = with(ui, root, |ed, ui, doc| {
 		let mut out = Vec::new();
 		if !ed.editor.editable() || doc.read_only() {
 			out.push(Did::Refused);
@@ -1079,28 +1078,28 @@ fn run_op<A: EditorHost>(app: &mut A, id: u64, unit: (usize, usize), op: Op) {
 		source::run(ed, ui, doc, &mut out, op_command(unit, op));
 		out
 	});
-	report(app, id, out.unwrap_or_default());
+	report(ui, root, out.unwrap_or_default());
 }
 
 /// Opens the block menu of the handle's block `unit`, beside the grip.
-fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, usize)) {
+fn open_menu(ed: &mut MarkdownEditor, ui: &mut UiDoc, unit: (usize, usize)) {
 	let Some(els) = ed.chrome.handle.els else {
 		return;
 	};
-	let id = ed.id;
+	let root = ed.root;
 	let state = ed.editor.state();
 	let doc = &state.doc;
 	let editable = ed.editor.editable();
 	let can = |op: Op| editable && ed.editor.can(op_command(unit, op));
-	let mut items: Vec<MenuItem<A>> = Vec::new();
+	let mut items: Vec<MenuItem> = Vec::new();
 	if editable && current_turn(doc, unit.0).is_some() {
 		// Its own menu, placed like this one (a nested submenu would sit
 		// beside it, wherever there is room in the window).
 		items.push(
 			MenuItem::new(stencil_i18n::tr!("markdown_format.turn_into"))
 				.sub("›")
-				.on_click(move |app: &mut A| {
-					let _ = with(app, id, |ed, ui, _| open_turn_menu(ed, ui, unit));
+				.on_click(move |ui| {
+					let _ = with(ui, root, |ed, ui, _| open_turn_menu(ed, ui, unit));
 				}),
 		);
 	}
@@ -1108,7 +1107,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usiz
 		MenuItem::new(label)
 			.sub(sub)
 			.disabled(!can(op))
-			.on_click(move |app: &mut A| run_op(app, id, unit, op))
+			.on_click(move |ui| run_op(ui, root, unit, op))
 	};
 	items.push(op(stencil_i18n::tr!("markdown_handle.duplicate"), "⌘D", Op::Duplicate));
 	items.push(op(stencil_i18n::tr!("markdown_handle.move_up"), "⌥↑", Op::Move(false)));
@@ -1121,8 +1120,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usiz
 		let slug = heading_slug(&node);
 		items.push(
 			MenuItem::new(stencil_i18n::tr!("markdown_handle.copy_link_to_heading")).on_click(
-				move |app: &mut A| {
-					let ui = app.ui();
+				move |ui| {
 					ui.copy(format!("#{slug}"));
 					stencil_kit::toast(
 						ui,
@@ -1139,7 +1137,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usiz
 		ed,
 		ui,
 		els,
-		Menu::default()
+		Menu::<()>::default()
 			.items(items)
 			.label(stencil_i18n::tr!("markdown_handle.block")),
 	);
@@ -1149,25 +1147,25 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usiz
 /// Opens the Turn into menu of the handle's block `unit` where the block
 /// menu was, on its first entry (it is opened by choosing Turn into, from
 /// the pointer or the keyboard).
-fn open_turn_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, usize)) {
+fn open_turn_menu(ed: &mut MarkdownEditor, ui: &mut UiDoc, unit: (usize, usize)) {
 	let Some(els) = ed.chrome.handle.els else {
 		return;
 	};
-	let id = ed.id;
+	let root = ed.root;
 	let doc = &ed.editor.state().doc;
 	let Some(current) = current_turn(doc, unit.0).filter(|_| ed.editor.editable()) else {
 		return;
 	};
-	let items: Vec<MenuItem<A>> = TURNS
+	let items: Vec<MenuItem> = TURNS
 		.iter()
 		.map(|&(label_key, turn)| {
 			let on = current == turn;
 			MenuItem::new(stencil_i18n::tr!(label_key))
 				.radio(on)
 				.disabled(!on && !ed.editor.can(op_command(unit, Op::Turn(turn))))
-				.on_click(move |app: &mut A| {
+				.on_click(move |ui| {
 					if !on {
-						run_op(app, id, unit, Op::Turn(turn));
+						run_op(ui, root, unit, Op::Turn(turn));
 					}
 				})
 		})
@@ -1177,7 +1175,7 @@ fn open_turn_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: 
 		ed,
 		ui,
 		els,
-		Menu::default()
+		Menu::<()>::default()
 			.items(items)
 			.label(stencil_i18n::tr!("markdown_format.turn_into"))
 			.select(at),
@@ -1188,23 +1186,32 @@ fn open_turn_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: 
 /// else on the side with more room, its height capped to that room (its
 /// rows scroll inside its glass). The grip toggles it (its press closes
 /// an open one), so it is the menu's invoker.
-fn show_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Els, menu: Menu<A>) {
+fn show_menu(ed: &mut MarkdownEditor, ui: &mut UiDoc, els: Els, menu: Menu) {
 	if let Some(open) = ed.chrome.handle.menu.take() {
 		open.close(ui);
 	}
-	ui.flush();
-	let anchor = ui.rect_now(els.grip);
+	let anchor = ui.rect_now(els.grip).raw();
 	let menu = menu
 		.class("mde-block-menu")
 		.invoker(els.grip)
 		.open(ui, anchor.x, anchor.bottom());
-	ui.flush();
-	let root = menu.root();
+	ed.chrome.handle.menu = Some(menu);
+	let pane = ed.root;
+	ui.after_layout(menu.root, move |ui| {
+		if menu.is_open(ui) && ui.contains(els.grip) {
+			position_menu(ui, menu.root, els.grip, pane);
+		}
+	});
+}
+
+/// Fit the menu after its rows and the grip have their final boxes.
+fn position_menu(ui: &mut UiDoc, root: NodeId, grip: NodeId, pane: NodeId) {
+	let anchor = ui.rect_now(grip).raw();
 	let size = ui.box_size(root);
-	let z = ui.current_zoom(root).max(0.01);
-	let bounds = super::place::pane(ui, ed.root);
-	let (h, margin) = (size.h * z, 8.0);
-	let mut p = place(anchor, Size::new(size.w * z, h), bounds, 4.0, margin, Side::Below);
+	let z = ui.node(root).style().computed.zoom();
+	let bounds = super::place::pane(ui, pane);
+	let (h, margin) = (size.h, 8.0);
+	let mut p = place(anchor, size, bounds, 4.0, margin, Side::Below);
 	if p.max_h < h && h <= bounds.h - 2.0 * margin {
 		// Too tall for either side of the grip but not for the pane: it
 		// slides over the grip's line to show whole, as a context menu does.
@@ -1215,13 +1222,12 @@ fn show_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Els, m
 		.set(P::Left, p.x / z)
 		.set(P::Top, p.y / z)
 		.set(P::MaxHeight, p.max_h / z);
-	ed.chrome.handle.menu = Some(menu);
 }
 
 /// `+`: an empty block below the handle's block (an empty item below a list
 /// item), with the slash palette open in it.
-fn plus<A: EditorHost>(app: &mut A, id: u64) {
-	let out = with(app, id, |ed, ui, doc| {
+fn plus(ui: &mut UiDoc, root: NodeId) {
+	let out = with(ui, root, |ed, ui, doc| {
 		let mut out = Vec::new();
 		let Some(unit) = ed.chrome.handle.block else {
 			return out;
@@ -1231,7 +1237,7 @@ fn plus<A: EditorHost>(app: &mut A, id: u64) {
 			return out;
 		}
 		ed.focus(ui);
-		let hooks = hooks::<A>(ed.id);
+		let hooks = hooks(ui, root);
 		if ed
 			.editor
 			.run(ui, add_below(unit), &mut ed.kit.views(&hooks))
@@ -1241,11 +1247,11 @@ fn plus<A: EditorHost>(app: &mut A, id: u64) {
 			slash::open_at(ed, ui, at);
 		}
 		ed.drain(ui, doc, &mut out);
-		overlay::update(ed, ui);
+		ed.dirty = true;
 		hide(ed, ui);
 		out
 	});
-	report(app, id, out.unwrap_or_default());
+	report(ui, root, out.unwrap_or_default());
 }
 
 /// Inserts an empty paragraph after block `unit` (an empty item after a

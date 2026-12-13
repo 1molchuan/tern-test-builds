@@ -20,7 +20,7 @@ use stencil_diagram_view::figure::{self, Fence as FigureFence};
 
 use super::*;
 
-impl<A: HasUi> Builder<'_, A> {
+impl Builder<'_> {
 	/// Draws SVG fence `source` (`closed` once its fence ended), the source
 	/// map's block `index`.
 	pub fn svg(&mut self, parent: NodeId, index: Option<u32>, source: &str, closed: bool) -> NodeId {
@@ -30,7 +30,7 @@ impl<A: HasUi> Builder<'_, A> {
 				.hooks
 				.on_code
 				.clone()
-				.and_then(|f| f(self.ui, &block, parent));
+				.and_then(|f| f(self.doc, &block, parent));
 			return hooked.unwrap_or_else(|| self.code(parent, "svg", source, true));
 		}
 		let partial = self.streaming && !closed;
@@ -52,9 +52,9 @@ impl<A: HasUi> Builder<'_, A> {
 		svg: &str,
 		partial: bool,
 	) -> NodeId {
-		let root = self.ui.closest(parent, ".md").unwrap_or(parent);
+		let root = self.doc.closest(parent, ".md").unwrap_or(parent);
 		let at = self.fence_at(source, root);
-		let (state, size) = match figure::fence(self.ui, root, at, svg, partial) {
+		let (state, size) = match figure::fence(self.doc, root, at, svg, partial) {
 			FigureFence::Figure { state, size } => (state, size),
 			FigureFence::Code => return self.code(parent, lang, source, true),
 		};
@@ -69,21 +69,22 @@ impl<A: HasUi> Builder<'_, A> {
 			self.figure_tools(fig, head, lang, source);
 		}
 		let body = self.el(fig, Tag::Div, &["mfig-body", "sfig-body"]);
-		self.ui.set_attr(body, "role", "img");
+		self.doc.set_attr(body, "role", "img");
 		if let Some(name) = figure::label(svg) {
-			self.ui.set_attr(body, "aria-label", name);
+			self.doc.set_attr(body, "aria-label", name);
 		} else {
-			set_local_text(self.ui, body, label);
+			set_local_text(self.doc, body, label);
 		}
 		if !partial && let Some(f) = self.hooks.on_zoom.clone() {
-			self.ui.add_class(body, "mfig-zoom");
-			self
-				.ui
-				.on(body, EventKind::Click, move |app: &mut A, _| f(app, fig));
+			self.doc.add_class(body, "mfig-zoom");
+			self.doc.on_event(body, EventKind::Click, move |doc, _| {
+				f(doc, fig);
+				doc.emit(body, MarkdownAction::Zoom(fig));
+			});
 		}
 		if let Some(size) = size {
 			let svg = self.el(body, Tag::Svg, &[]);
-			figure::attach(self.ui, svg, state, size);
+			figure::attach(self.doc, svg, state, size);
 		}
 		fig
 	}
@@ -100,7 +101,7 @@ impl<A: HasUi> Builder<'_, A> {
 			.and_then(|backing| backing.substr_range(source));
 		backed.map_or_else(
 			|| {
-				let mut classes = super::embed::classes::<A>();
+				let mut classes = super::embed::classes();
 				classes.push("sfig");
 				usize::MAX - self.figures_in(root, &classes)
 			},
@@ -110,9 +111,9 @@ impl<A: HasUi> Builder<'_, A> {
 
 	/// How many figures of `classes` `node`'s subtree holds.
 	fn figures_in(&self, node: NodeId, classes: &[&str]) -> usize {
-		usize::from(classes.iter().any(|class| self.ui.has_class(node, class)))
+		usize::from(classes.iter().any(|class| self.doc.has_class(node, class)))
 			+ self
-				.ui
+				.doc
 				.children(node)
 				.iter()
 				.map(|&child| self.figures_in(child, classes))

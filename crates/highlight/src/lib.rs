@@ -79,7 +79,12 @@ pub use self::{
 
 /// The `.tk-*` classes and their `--tk-*` palette on `:root`, light and
 /// dark: added after kit's widget sheets, before the app's.
-pub const SHEET: Sheet = sheet!("highlight.css", "../styles/highlight.css");
+pub const SHEET: Sheet = sheet!(
+	"highlight.css",
+	"../styles/highlight.css",
+	tokens = "styles/sheets.tokens",
+	provides = "styles/highlight.tokens"
+);
 
 /// Highlighting as a [`Plugin`] (`#[app(plugins = [..])]`): registers
 /// the native [`settle_trackers`] and [`settle`] with offscreen capture,

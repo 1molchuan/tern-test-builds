@@ -3,9 +3,10 @@
 //! which editor "Open in editor" starts. These settings used to be spread
 //! over General, Appearance and Git.
 
-use stencil_kit::prefs::{Steps, section, segmented, stepper, switch, text};
+use stencil_kit::prefs::{self as kit, Steps, section, segmented, stepper, switch, text};
+use stencil_ui::Document;
 
-use super::Tern;
+use super::TernPrefsModel;
 use crate::{
 	settings::{self, AutoSave, LineNumberSetting, WhitespaceSetting, format_rulers, parse_rulers},
 	view::{
@@ -16,14 +17,14 @@ use crate::{
 
 /// The page's sections, by what the person is doing: finding files, reading
 /// them, saving them, sending them elsewhere.
-pub fn build(app: &mut Tern) {
-	opening(app);
-	reading(app);
-	ai(app);
-	saving(app);
-	language_servers(app);
+pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	opening(doc, prefs, model);
+	reading(doc, prefs, model);
+	ai(doc, prefs, model);
+	saving(doc, prefs, model);
+	language_servers(doc, prefs, model);
 	#[cfg(desktop)]
-	editor(app);
+	editor(doc, prefs, model);
 }
 
 /// `settings` without free-form text fields edited live while typing so
@@ -35,10 +36,12 @@ pub fn discrete_lsp(
 }
 
 /// Language servers, their launch commands and the features they provide.
-fn language_servers(app: &mut Tern) {
-	let sec = section(app, "Language Servers (LSP)");
+fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, "Language Servers (LSP)");
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Enable Language Servers",
 		"Use language servers installed on the file’s host for completions, navigation and \
@@ -46,9 +49,11 @@ fn language_servers(app: &mut Tern) {
 		|s| s.lsp.enabled,
 		|s, v| s.lsp.enabled = v,
 	);
-	if app.session.settings.lsp.enabled {
+	if model.settings.lsp.enabled {
 		switch(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Autocomplete",
 			"Show fuzzy-filtered completion suggestions while typing or on Ctrl+Space.",
@@ -56,7 +61,9 @@ fn language_servers(app: &mut Tern) {
 			|s, v| s.lsp.completion = v,
 		);
 		switch(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Hover documentation",
 			"Show symbol type and Markdown documentation popovers on hover.",
@@ -64,7 +71,9 @@ fn language_servers(app: &mut Tern) {
 			|s, v| s.lsp.hover = v,
 		);
 		switch(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Signature help",
 			"Show parameter hints while typing inside function call parentheses.",
@@ -72,7 +81,9 @@ fn language_servers(app: &mut Tern) {
 			|s, v| s.lsp.signature_help = v,
 		);
 		switch(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Inlay hints",
 			"Render inline type and parameter hints inside code lines.",
@@ -80,7 +91,9 @@ fn language_servers(app: &mut Tern) {
 			|s, v| s.lsp.inlay_hints = v,
 		);
 		switch(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Diagnostics",
 			"Show language server errors and warnings as squiggles, gutter indicators, and scrollbar \
@@ -89,7 +102,9 @@ fn language_servers(app: &mut Tern) {
 			|s, v| s.lsp.diagnostics = v,
 		);
 		text(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Custom server commands",
 			"Override server binaries per language as semicolon-separated `lang=command [args]` \
@@ -102,10 +117,12 @@ fn language_servers(app: &mut Tern) {
 }
 
 /// Files pane: what it lists and what a click does.
-fn opening(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.files.files_pane"));
+fn opening(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.files.files_pane"));
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.show_hidden_files"),
 		&stencil_i18n::tr!(
@@ -116,7 +133,9 @@ fn opening(app: &mut Tern) {
 		|s, v| s.file_tree.hidden = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.show_ignored_files"),
 		&stencil_i18n::tr!("prefs.pages.what_git_ignores_shows_dimmed"),
@@ -124,7 +143,9 @@ fn opening(app: &mut Tern) {
 		|s, v| s.file_tree.ignored = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.search_ignored_files"),
 		&stencil_i18n::tr!(
@@ -135,7 +156,9 @@ fn opening(app: &mut Tern) {
 		|s, v| s.file_tree.search_ignored = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.compact_folders"),
 		&stencil_i18n::tr!("prefs.pages.a_lone_subfolder_joins_its_parent_s"),
@@ -143,7 +166,9 @@ fn opening(app: &mut Tern) {
 		|s, v| s.file_tree.compact = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.reveal_the_active_file"),
 		&stencil_i18n::tr!("prefs.pages.files_follows_the_editor_block_you_work"),
@@ -151,7 +176,9 @@ fn opening(app: &mut Tern) {
 		|s, v| s.file_tree.reveal = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.open_on_click"),
 		&stencil_i18n::tr!("prefs.pages.a_click_previews_a_file_otherwise_double"),
@@ -159,7 +186,9 @@ fn opening(app: &mut Tern) {
 		|s, v| s.file_tree.preview_click = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.move_focus_left_into_files"),
 		&stencil_i18n::tr!("prefs.pages.from_a_block_on_the_left_edge"),
@@ -169,11 +198,13 @@ fn opening(app: &mut Tern) {
 }
 
 /// Reading: how file blocks show text.
-fn reading(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.files.reading"));
+fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.files.reading"));
 	let (min, max) = stencil_code::FONT_RANGE;
 	stepper(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.font_size"),
 		&stencil_i18n::tr!("prefs.files.font_size_hint"),
@@ -183,7 +214,9 @@ fn reading(app: &mut Tern) {
 	);
 	let (min, max) = settings::CODE_LINE_HEIGHT;
 	stepper(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.line_height"),
 		&stencil_i18n::tr!("prefs.files.line_height_hint"),
@@ -193,7 +226,9 @@ fn reading(app: &mut Tern) {
 	);
 	if cfg!(target_os = "macos") {
 		stepper(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			&stencil_i18n::tr!("prefs.files.font_thicken"),
 			&stencil_i18n::tr!("prefs.files.font_thicken_hint"),
@@ -203,7 +238,9 @@ fn reading(app: &mut Tern) {
 		);
 	}
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.markdown_opens_as"),
 		&stencil_i18n::tr!(
@@ -218,7 +255,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.markdown_rendered = v,
 	);
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.line_numbers"),
 		&stencil_i18n::tr!("prefs.files.line_numbers_hint"),
@@ -235,7 +274,9 @@ fn reading(app: &mut Tern) {
 		},
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.font_ligatures"),
 		&stencil_i18n::tr!("prefs.files.font_ligatures_hint"),
@@ -243,7 +284,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.font_ligatures = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.minimap"),
 		&stencil_i18n::tr!("prefs.files.minimap_hint"),
@@ -251,7 +294,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.minimap = v,
 	);
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.whitespace"),
 		&stencil_i18n::tr!("prefs.files.whitespace_hint"),
@@ -266,7 +311,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.render_whitespace = v,
 	);
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.rulers"),
 		&stencil_i18n::tr!("prefs.files.rulers_hint"),
@@ -275,7 +322,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.rulers = parse_rulers(&v),
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.git_blame_inline"),
 		&stencil_i18n::tr!("prefs.files.git_blame_inline_hint"),
@@ -283,7 +332,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.git_blame_inline = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.git_blame_gutter"),
 		&stencil_i18n::tr!("prefs.files.git_blame_gutter_hint"),
@@ -291,7 +342,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.git_blame_gutter = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.sticky_scroll"),
 		&stencil_i18n::tr!("prefs.files.sticky_scroll_hint"),
@@ -299,7 +352,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.sticky_scroll = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.wrap_code"),
 		&stencil_i18n::tr!(
@@ -310,7 +365,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.wrap_code = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.wrap_prose"),
 		&stencil_i18n::tr!("prefs.files.wrap_prose_hint"),
@@ -318,7 +375,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.wrap_prose = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.structured"),
 		&stencil_i18n::tr!("prefs.files.structured_hint"),
@@ -326,7 +385,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.structured = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.online"),
 		&stencil_i18n::tr!("prefs.files.online_hint"),
@@ -334,7 +395,9 @@ fn reading(app: &mut Tern) {
 		|s, v| s.files.online = v,
 	);
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Vim mode",
 		"Modal editing with motions, operators, text objects, macros, and Ex commands in file \
@@ -346,10 +409,12 @@ fn reading(app: &mut Tern) {
 
 /// AI & Edit Predictions: inline ghost-text completions and custom FIM
 /// endpoint.
-fn ai(app: &mut Tern) {
-	let sec = section(app, "AI & Edit Predictions");
+fn ai(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, "AI & Edit Predictions");
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Edit predictions",
 		&format!(
@@ -363,7 +428,9 @@ fn ai(app: &mut Tern) {
 	#[cfg(desktop)]
 	{
 		text(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Prediction endpoint",
 			"Optional custom FIM / Ollama / OpenAI-compatible URL (leave blank to use omp / Carly).",
@@ -372,7 +439,9 @@ fn ai(app: &mut Tern) {
 			|s, v| s.files.edit_prediction_endpoint = v,
 		);
 		text(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			"Prediction model",
 			"Optional model override for edit predictions (leave blank for @smol / provider default).",
@@ -384,10 +453,12 @@ fn ai(app: &mut Tern) {
 }
 
 /// Saving: auto-save and its delay.
-fn saving(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.pages.saving"));
+fn saving(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.pages.saving"));
 	segmented(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.auto_save"),
 		&stencil_i18n::tr!(
@@ -402,9 +473,11 @@ fn saving(app: &mut Tern) {
 		|s| AutoSaveKind::of(s.files.auto_save),
 		|s, v| s.files.auto_save = v.with(s.files.auto_save),
 	);
-	if let AutoSave::AfterDelay(_) = app.session.settings.files.auto_save {
+	if let AutoSave::AfterDelay(_) = model.settings.files.auto_save {
 		stepper(
-			app,
+			doc,
+			prefs,
+			model,
 			sec,
 			&stencil_i18n::tr!("prefs.pages.delay"),
 			&stencil_i18n::tr!("prefs.pages.how_long_after_typing_stops_a_file"),
@@ -420,7 +493,9 @@ fn saving(app: &mut Tern) {
 		);
 	}
 	switch(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		"Format on save",
 		"Run the language's external formatter before saving a file.",
@@ -432,10 +507,12 @@ fn saving(app: &mut Tern) {
 /// Open in editor: the program "Open in <editor>" starts (also what Git
 /// blocks open), this machine's.
 #[cfg(desktop)]
-fn editor(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.git.external_editor"));
+fn editor(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.git.external_editor"));
 	text(
-		app,
+		doc,
+		prefs,
+		model,
 		sec,
 		&stencil_i18n::tr!("prefs.git.editor"),
 		&stencil_i18n::tr!("prefs.files.editor_hint"),

@@ -57,10 +57,15 @@ use stencil_kit::drag::{self, Arm, Axis, Zone};
 use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	DragData, DragOps, DropOp, Event, EventKind, InlineStyle, NodeId, PointerButton,
+	Document, DragData, DragOps, DropOp, Event, EventKind, InlineStyle, NodeId, PointerButton,
 	css::{Length, Property as P},
 	ui,
 };
+
+/// Current drag payload stored on `doc.body()` so dragover/drop listeners
+/// answer drop operations synchronously inside document callbacks.
+#[derive(Clone, Copy, Default)]
+struct ActiveDrag(Option<Dragged>);
 
 use super::{Tern, commands::Command, workplane};
 use crate::{
@@ -147,8 +152,8 @@ pub struct PaneDrag {
 	files_on: Option<u64>,
 	/// The Workplane, or the card on one, the overlay shows a landing on.
 	on_plane: Option<u64>,
-	/// The tab the drag rests on (its index), and since when (app ms).
-	resting:  Option<(usize, f64)>,
+	/// The tab the drag rests on (its stable id), and since when (app ms).
+	resting:  Option<(u64, f64)>,
 }
 
 impl PaneDrag {
@@ -166,21 +171,49 @@ impl PaneDrag {
 /// How far below a pane's top edge (viewport px) the pointer shows its grip.
 const GRIP_REACH: f32 = 24.0;
 
+/// Typed actions emitted by the pane-drag overlay and its spring timer.
+#[derive(Clone, Copy)]
+enum PaneDragAction {
+	Spring { tab: u64, since: f64 },
+}
+
 /// Mounts the overlay into the stage and the document-level listeners.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
-	let r = ui!(ui, stage =>
-		<div class="tn-drop" aria-hidden="true"><span ref=label class="tn-drop-l"/></div>
+	let mut label = NodeId::default();
+	let overlay = ui!(retain ui, stage =>
+		<div class="tn-drop" aria-hidden="true"><span ref={&mut label} class="tn-drop-l"/></div>
 	);
-	app.pane_drag.overlay = r.root;
-	app.pane_drag.label = r.label;
+	ui.attach_component_sheets(overlay, "tn-tab-drop", &[super::tabbar::TABS]);
+	app.pane_drag.overlay = overlay;
+	app.pane_drag.label = label;
+	ui.on_layer_dismiss(overlay, |doc| {
+		super::defer(doc, |app| {
+			cancel(app);
+		});
+	});
+	ui.on_action::<PaneDragAction>(overlay, |doc, action| {
+		let PaneDragAction::Spring { tab, since } = *action;
+		super::defer(doc, move |app| {
+			if app.pane_drag.resting == Some((tab, since)) {
+				spring(app, tab);
+			}
+		});
+		true
+	});
 	let body = app.ui.body();
-	app.ui.on(body, EventKind::PointerMove, pointermove);
+	// Most moves arm nothing: only one that starts a drag presents anew
+	// ([`pointermove_at`]).
+	app.ui.on_event(body, EventKind::PointerMove, |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		super::defer_tracked(doc, move |app| pointermove_at(app, x, y));
+	});
+	app.ui.on_event(body, EventKind::PointerUp, |doc, _| {
+		super::defer(doc, |app| app.pane_drag.press = None);
+	});
 	app.ui
-		.on(body, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| app.pane_drag.press = None);
-	app.ui
-		.on(body, EventKind::DragEnd, |app: &mut Tern, _: &mut Event| end(app));
+		.on_event(body, EventKind::DragEnd, |doc, _| super::defer(doc, end));
 }
 
 /// Makes pane `pane`'s view a drop target and gives it its grip.
@@ -188,151 +221,207 @@ pub fn mount(app: &mut Tern) {
 /// The view takes a dragged pane in the capture phase, so the content inside
 /// (an editor, a page) never sees the drag nor takes its payload as dropped
 /// text; other drags pass on to it.
-pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
-	ui!(ui, root =>
+pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
+	ui!(retain ui, root =>
 		<button class="tn-grip" title={tr!("stage.panedrag.drag_to_move_the_pane_click_for")}
 			aria-label={tr!("stage.panedrag.pane_menu")} aria-haspopup="menu"
-			on:pointerdown={move |app: &mut Tern, ev| {
-				if !middle_close(app, pane, ev) {
-					arm(app, Dragged::Pane(pane), ev);
+			on:pointerdown={move |doc, ev| {
+				if ev.button == PointerButton::Auxiliary {
+					ev.prevent();
+					ev.stop();
+					super::defer(doc, move |app| {
+						super::guard::close(app, super::guard::Target::Pane(pane));
+					});
+				} else {
+					let ev = ev.clone();
+					super::defer(doc, move |app| {
+						arm(app, Dragged::Pane(pane), &ev);
+					});
 				}
 			}}
-			on:click={move |app: &mut Tern, ev: &mut Event| {
+			on:click={move |doc, ev| {
 				ev.stop();
-				super::menus::grip_menu(app, pane, ev.current);
+				let current = ev.current;
+				super::defer(doc, move |app| super::menus::grip_menu(app, pane, current));
 			}}><i:grip/></button>
 	);
 	// The grip shows once the pointer comes near the pane's top edge
 	// (`.near-top`, stage.css), not wherever it is in the pane.
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		let top = app.ui.rect_now(root).y;
-		app.ui
-			.toggle_class(root, "near-top", ev.y - top <= GRIP_REACH);
+	ui.on_event(root, EventKind::PointerMove, move |doc, ev| {
+		let top = doc.rect_now(root).raw().y;
+		doc.toggle_class(root, "near-top", ev.y - top <= GRIP_REACH);
 	});
-	ui.on(root, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
-		app.ui.remove_class(root, "near-top");
+	ui.on_event(root, EventKind::PointerLeave, move |doc, _| {
+		doc.remove_class(root, "near-top");
 	});
 	for kind in [EventKind::DragEnter, EventKind::DragOver] {
-		ui.on_capture(root, kind, move |app: &mut Tern, ev: &mut Event| {
-			over_pane(app, pane, root, ev);
+		ui.on_capture_event(root, kind, move |doc, ev| {
+			let Some(dragged) = doc
+				.state::<ActiveDrag>(doc.body())
+				.and_then(|d| d.0)
+				.filter(|_| ev.kinds.text)
+			else {
+				return;
+			};
+			ev.stop();
+			// What the pane answered the drag's last move (a workplane
+			// without a landing there, a block alone in its tab) holds
+			// until its answer to this one ([`over_pane`]).
+			let op = match doc.state::<DropAnswer>(root) {
+				Some(&DropAnswer(op)) => op,
+				None => {
+					(dragged != Dragged::Pane(pane) && !doc.has_class(root, "pip")).then(|| dragged.op())
+				},
+			};
+			ev.set_drop_operation(op);
+			let ev = ev.clone();
+			super::defer(doc, move |app| over_pane(app, pane, root, &ev));
 		});
 	}
-	ui.on(root, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| leave(app, pane));
-	ui.on_capture(root, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
-		drop_on_pane(app, pane, ev);
+	ui.on_event(root, EventKind::DragLeave, move |doc, _| {
+		let _ = doc.take_state::<DropAnswer>(root);
+		super::defer(doc, move |app| leave(app, pane));
+	});
+	ui.on_capture_event(root, EventKind::Drop, move |doc, ev| {
+		if dropped(ev).is_none() {
+			return;
+		}
+		ev.stop();
+		let _ = doc.take_state::<DropAnswer>(root);
+		let mut ev = ev.clone();
+		super::defer(doc, move |app| drop_on_pane(app, pane, &mut ev));
 	});
 }
 
-/// A drag of ours rests on tab `index`: once it has for [`SPRING_MS`] the
-/// tab opens, so what is dragged can land on a place in it. The drag's
-/// events tell, and the clock does for a pointer held still.
-fn rest(app: &mut Tern, index: usize) {
-	if app.session.nav.active == index || index >= app.session.tabs.len() {
+/// A drag resting on a tab for [`SPRING_MS`] opens it. Resolve its index
+/// only when it opens: other tabs can close or move while the timer runs.
+fn rest(app: &mut Tern, tab: u64) {
+	if app.session.tab().is_some_and(|active| active.id == tab) {
 		app.pane_drag.resting = None;
 		return;
 	}
 	let now = app.ui.now;
 	match app.pane_drag.resting {
-		Some((at, since)) if at == index => {
+		Some((at, since)) if at == tab => {
 			if now - since >= SPRING_MS {
-				spring(app, index);
+				spring(app, tab);
 			}
 		},
 		_ => {
-			app.pane_drag.resting = Some((index, now));
-			app.ui.after(SPRING_MS, move |app: &mut Tern| {
-				if app.pane_drag.resting == Some((index, now)) {
-					spring(app, index);
-				}
+			app.pane_drag.resting = Some((tab, now));
+			let overlay = app.pane_drag.overlay;
+			app.ui.debounce(overlay, SPRING_MS, move |doc| {
+				doc.emit(overlay, PaneDragAction::Spring { tab, since: now });
 			});
 		},
 	}
 }
 
-/// Opens tab `index` under the drag that rested on it.
-fn spring(app: &mut Tern, index: usize) {
+fn spring(app: &mut Tern, tab: u64) {
 	app.pane_drag.resting = None;
-	super::tabbar::select(app, index);
+	if let Some(index) = app.session.tab_index(tab) {
+		super::tabbar::select(app, index);
+	}
 }
 
-/// Makes tab `index`'s element `node` (in any tab list) take dropped panes,
-/// and open under a drag that rests on it ([`rest`]).
-pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
-	let over = move |app: &mut Tern, ev: &mut Event| {
-		if app.pane_drag.dragging.is_none() || !ev.kinds.text {
-			return;
-		}
-		if let Some(pane) = accepts(app, ev) {
-			let tab = app.session.tabs.get(index);
-			let own = tab.is_some_and(|t| t.root.contains(pane));
-			ev.set_drop_operation((!own).then_some(DropOp::Move));
+/// Makes the retained row for `tab` take dropped panes and open on hover.
+pub fn attach_tab(ui: &mut Document, node: NodeId, tab: u64) {
+	let over = move |doc: &mut Document, ev: &mut Event| {
+		let dragged = doc
+			.state::<ActiveDrag>(doc.body())
+			.and_then(|d| d.0)
+			.and_then(Dragged::pane)
+			.filter(|_| ev.kinds.text);
+		if let Some(pane) = dragged {
+			ev.set_drop_operation(Some(DropOp::Move));
 			ev.stop();
-			let fits = tab.is_some_and(|t| host_of(t.space) == host_of(pane));
-			app.ui.toggle_class(node, "drop", !own && fits);
+			super::defer(doc, move |app| {
+				let target = app.session.tab_by_id(tab);
+				let own = target.is_some_and(|t| t.root.contains(pane));
+				let fits = target.is_some_and(|t| host_of(t.space) == host_of(pane));
+				app.ui.toggle_class(node, "drop", !own && fits);
+				rest(app, tab);
+			});
+		} else {
+			super::defer(doc, move |app| {
+				rest(app, tab);
+			});
 		}
-		// Last: the tab opening draws the tabs anew.
-		rest(app, index);
 	};
-	ui.on(node, EventKind::DragEnter, over);
-	ui.on(node, EventKind::DragOver, over);
-	ui.on(node, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| {
-		app.ui.remove_class(node, "drop");
-		app.pane_drag.resting.take_if(|(at, _)| *at == index);
+	ui.on_event(node, EventKind::DragEnter, over);
+	ui.on_event(node, EventKind::DragOver, over);
+	ui.on_event(node, EventKind::DragLeave, move |doc, _| {
+		doc.remove_class(node, "drop");
+		super::defer(doc, move |app| {
+			app.pane_drag.resting.take_if(|(at, _)| *at == tab);
+		});
 	});
-	ui.on(node, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
-		app.ui.remove_class(node, "drop");
+	ui.on_event(node, EventKind::Drop, move |doc, ev| {
+		doc.remove_class(node, "drop");
 		let Some(pane) = payload(ev) else {
 			return;
 		};
 		ev.stop();
-		clear(app);
-		// A refusal (another host) toasts.
-		if app.session.move_pane_to_tab(pane, index) {
-			app.session.focus(pane);
-		}
-		app.render();
+		super::defer(doc, move |app| {
+			clear(app);
+			// A refusal (another host) toasts.
+			if let Some(index) = app.session.tab_index(tab)
+				&& app.session.move_pane_to_tab(pane, index)
+			{
+				app.session.focus(pane);
+			}
+			app.render();
+		});
 	});
 }
 
 /// Makes element `node` take dropped panes into a new tab of space `space`
 /// (`None`: the current one, for the tab bar's New tab and session buttons).
-pub fn attach_space(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, space: Option<u64>) {
-	let over = move |app: &mut Tern, ev: &mut Event| {
-		let Some(pane) = accepts(app, ev) else {
+pub fn attach_space(ui: &mut Document, node: NodeId, space: Option<u64>) {
+	let over = move |doc: &mut Document, ev: &mut Event| {
+		let Some(pane) = doc
+			.state::<ActiveDrag>(doc.body())
+			.and_then(|d| d.0)
+			.and_then(Dragged::pane)
+			.filter(|_| ev.kinds.text)
+		else {
 			return;
 		};
-		let s = &app.session;
-		let space = space.unwrap_or(s.space);
-		// A tab's only pane is already a tab of its own session.
-		let own = !s.parked(pane)
-			&& s
-				.tabs
-				.iter()
-				.find(|t| t.holds(pane))
-				.is_none_or(|t| t.space == space && t.root.leaves() == [pane]);
-		ev.set_drop_operation((!own).then_some(DropOp::Move));
+		ev.set_drop_operation(Some(DropOp::Move));
 		ev.stop();
-		let fits = !own && host_of(pane) == host_of(space);
-		app.ui.toggle_class(node, "drop", fits);
+		super::defer(doc, move |app| {
+			let s = &app.session;
+			let target_space = space.unwrap_or(s.space);
+			let own = !s.parked(pane)
+				&& s
+					.tabs
+					.iter()
+					.find(|t| t.holds(pane))
+					.is_none_or(|t| t.space == target_space && t.root.leaves() == [pane]);
+			let fits = !own && host_of(pane) == host_of(target_space);
+			app.ui.toggle_class(node, "drop", fits);
+		});
 	};
-	ui.on(node, EventKind::DragEnter, over);
-	ui.on(node, EventKind::DragOver, over);
-	ui.on(node, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| {
-		app.ui.remove_class(node, "drop");
+	ui.on_event(node, EventKind::DragEnter, over);
+	ui.on_event(node, EventKind::DragOver, over);
+	ui.on_event(node, EventKind::DragLeave, move |doc, _| {
+		doc.remove_class(node, "drop");
 	});
-	ui.on(node, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
-		app.ui.remove_class(node, "drop");
+	ui.on_event(node, EventKind::Drop, move |doc, ev| {
+		doc.remove_class(node, "drop");
 		let Some(pane) = payload(ev) else {
 			return;
 		};
 		ev.stop();
-		clear(app);
-		let space = space.unwrap_or(app.session.space);
-		// A refusal (another host) toasts.
-		if app.session.move_pane_to_space(pane, space) {
-			app.session.focus(pane);
-		}
-		app.render();
+		super::defer(doc, move |app| {
+			clear(app);
+			let target_space = space.unwrap_or(app.session.space);
+			// A refusal (another host) toasts.
+			if app.session.move_pane_to_space(pane, target_space) {
+				app.session.focus(pane);
+			}
+			app.render();
+		});
 	});
 }
 
@@ -357,16 +446,17 @@ pub fn arm(app: &mut Tern, dragged: Dragged, ev: &Event) {
 }
 
 /// Past the threshold, an armed press starts the system drag.
-fn pointermove(app: &mut Tern, ev: &mut Event) {
+fn pointermove_at(app: &mut Tern, x: f32, y: f32) {
 	let _span = tracing::trace_span!("pane_drag").entered();
 	let Some((dragged, arm)) = &mut app.pane_drag.press else {
 		return;
 	};
-	if !arm.advance(Vec2::new(ev.x, ev.y)) {
+	if !arm.advance(Vec2::new(x, y)) {
 		return;
 	}
 	let dragged = *dragged;
 	app.pane_drag.press = None;
+	app.edited();
 	start(app, dragged);
 }
 
@@ -386,14 +476,25 @@ pub fn start(app: &mut Tern, dragged: Dragged) {
 /// pane's view, or a parked pane's card, is lifted.
 pub fn begin(app: &mut Tern, dragged: Dragged) {
 	app.pane_drag.dragging = Some(dragged);
+	let body = app.ui.body();
+	app.ui.set_state(body, ActiveDrag(Some(dragged)));
+	let overlay = app.pane_drag.overlay;
+	app.ui.show_top_layer(
+		overlay,
+		stencil_ui::top_layer::LayerTier::StageOverlay,
+		stencil_ui::top_layer::InputTrap::None,
+	);
+	app.ui
+		.set_layer_key_scope(overlay, stencil_ui::top_layer::KeyScope::Back);
 	let Dragged::Pane(pane) = dragged else {
 		return;
 	};
 	let html = app.ui.root();
 	app.ui.add_class(html, "tn-dragging");
-	if app.session.parked(pane) {
-		super::park::lift(app, pane, true);
-	} else if let Some(view) = app.stage.pane_root(pane) {
+	super::park::dragging(app, pane, true);
+	if !app.session.parked(pane)
+		&& let Some(view) = app.stage.pane_root(pane)
+	{
 		app.ui.add_class(view, "lifted");
 	}
 }
@@ -454,35 +555,45 @@ fn nearest_edge(fx: f32, fy: f32) -> Dir {
 		.map_or(Dir::Right, |(_, dir)| dir)
 }
 
-/// A drag over pane `pane` (view `root`): answers it and shows where it
-/// would land.
-fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &mut Event) {
-	let Some(dragged) = app.pane_drag.dragging.filter(|_| ev.kinds.text) else {
-		return;
-	};
-	ev.stop();
+/// The drop operation a pane answered a drag's move over it with
+/// ([`over_pane`]): its drag handlers answer the next move with it, during
+/// dispatch.
+#[derive(Clone, Copy)]
+struct DropAnswer(Option<DropOp>);
+
+/// A drag over pane `pane` (view `root`): shows where it would land, and
+/// keeps the operation it answers for the next move ([`DropAnswer`]).
+fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) {
+	if let Some(op) = over_pane_op(app, pane, root, ev)
+		&& app.ui.contains(root)
+	{
+		app.ui.set_state(root, DropAnswer(op));
+	}
+}
+
+/// [`over_pane`]'s showing; the operation it answers, if any.
+fn over_pane_op(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) -> Option<Option<DropOp>> {
+	let dragged = app.pane_drag.dragging.filter(|_| ev.kinds.text)?;
 	if let Some(plane) = app.session.workplane_of(pane) {
 		let landing = workplane::drop::landing(app, plane, pane, dragged, Vec2::new(ev.x, ev.y));
-		ev.set_drop_operation(landing.map(|_| dragged.op()));
 		set_hover(app, None);
 		workplane::drop::show(app, plane, landing);
 		app.pane_drag.on_plane = landing.map(|_| pane);
-		return;
+		return Some(landing.map(|_| dragged.op()));
 	}
 	// A picture in picture is no split target, and a block that has its tab
 	// to itself takes no block in.
 	if dragged == Dragged::Pane(pane) || app.session.is_pip(pane) || app.session.indivisible(pane) {
-		ev.set_drop_operation(None);
 		set_hover(app, None);
-		return;
+		return Some(None);
 	}
-	let r = app.ui.rect(root);
+	let r = app.ui.rect(root).raw();
 	if r.w <= 0.0 || r.h <= 0.0 {
-		return;
+		return None;
 	}
-	ev.set_drop_operation(Some(dragged.op()));
 	let place = dragged.place((ev.x - r.x) / r.w, (ev.y - r.y) / r.h);
 	set_hover(app, Some(Hover { pane, place }));
+	Some(Some(dragged.op()))
 }
 
 /// The drag left pane `pane`: its overlay goes (the next pane's enter
@@ -512,7 +623,7 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 		return;
 	}
 	let hover = app.pane_drag.hover.filter(|h| h.pane == pane);
-	let r = app.stage.pane_root(pane).map(|n| app.ui.rect(n));
+	let r = app.stage.pane_root(pane).map(|n| app.ui.rect(n).raw());
 	let place = hover.map(|h| h.place).or_else(|| {
 		r.filter(|r| r.w > 0.0 && r.h > 0.0)
 			.map(|r| dropped.place((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
@@ -605,7 +716,7 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 }
 
 /// Puts the overlay over `z` (fractions of the stage).
-fn place_overlay(ui: &mut stencil_ui::Ui<Tern>, overlay: NodeId, z: Rect) {
+fn place_overlay(ui: &mut Document, overlay: NodeId, z: Rect) {
 	ui.set_style(
 		overlay,
 		InlineStyle::new()
@@ -665,7 +776,7 @@ fn pane_rect(app: &mut Tern, pane: u64) -> Option<Rect> {
 		return Some(r);
 	}
 	let (stage, view) = (app.stage.root(), app.stage.pane_root(pane)?);
-	let (s, p) = (app.ui.rect(stage), app.ui.rect(view));
+	let (s, p) = (app.ui.rect(stage).raw(), app.ui.rect(view).raw());
 	(s.w > 0.0 && s.h > 0.0).then_some(Rect {
 		x: (p.x - s.x) / s.w,
 		y: (p.y - s.y) / s.h,
@@ -706,6 +817,9 @@ fn zone(r: Rect, place: Place, stage: Size, size: Size) -> Rect {
 /// Clears the drag: overlay, lifted pane or card, a dragged glimpse's lean,
 /// highlighted tabs.
 pub fn clear(app: &mut Tern) {
+	let body = app.ui.body();
+	app.ui.set_state(body, ActiveDrag(None));
+	app.ui.hide_top_layer(app.pane_drag.overlay);
 	set_hover(app, None);
 	if app.pane_drag.on_plane.take().is_some() {
 		show_zone(app, None);
@@ -716,7 +830,7 @@ pub fn clear(app: &mut Tern) {
 		if let Some(view) = app.stage.pane_root(pane) {
 			app.ui.remove_class(view, "lifted");
 		}
-		super::park::lift(app, pane, false);
+		super::park::dragging(app, pane, false);
 	}
 	app.pane_drag.press = None;
 	let html = app.ui.root();
@@ -758,7 +872,7 @@ mod tests {
 	/// inside never takes the pane's payload as dropped text.
 	#[test]
 	fn a_pane_dropped_on_a_markdown_block_moves_and_types_nothing() {
-		use stencil_ui::{InputEvent, Modifiers, Ui, input::DragKinds};
+		use stencil_ui::{InputEvent, Modifiers, input::DragKinds};
 
 		use crate::view::file::{self, FileRef, Open, Where};
 
@@ -777,7 +891,10 @@ mod tests {
 		let block = file::open(&mut app, Open::new(file, Where::Beside)).expect("a file block");
 		let start = std::time::Instant::now();
 		while file::load(&app, block) != Some(stencil_editor::Load::Ready)
-			|| app.stage.file(block).is_none()
+			|| app
+				.stage
+				.registered::<stencil_editor::FileHandle>(block)
+				.is_none()
 		{
 			assert!(start.elapsed().as_secs() < 20, "the file never loaded");
 			std::thread::sleep(std::time::Duration::from_millis(10));
@@ -795,11 +912,15 @@ mod tests {
 		begin(&mut app, Dragged::Pane(other));
 		let r = app
 			.ui
-			.rect(app.stage.pane_root(block).expect("the block's view"));
+			.rect(app.stage.pane_root(block).expect("the block's view"))
+			.raw();
 		let Vec2 { x, y } = r.center();
 		let mods = Modifiers::default();
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
 		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pane takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{other}")), ..DragData::default() };
@@ -815,7 +936,7 @@ mod tests {
 	/// there, and not a tab it only passed over.
 	#[test]
 	fn a_drag_resting_on_another_tab_opens_it() {
-		use stencil_ui::{InputEvent, Modifiers, Ui, input::DragKinds, run_callbacks};
+		use stencil_ui::{InputEvent, Modifiers, input::DragKinds};
 
 		use crate::view::commands::Command;
 
@@ -834,23 +955,28 @@ mod tests {
 		app.ui.update(1000.0);
 		let pills = app.ui.query_all(".tb-tabs .tt").expect("parses");
 		assert_eq!(pills.len(), 3, "a button per tab");
-		let pill = |app: &mut Tern, index: usize| app.ui.rect(pills[index]).center();
+		let pill = |app: &mut Tern, index: usize| app.ui.rect(pills[index]).raw().center();
 
 		begin(&mut app, Dragged::Pane(pane));
 		let (mods, allowed) = (Modifiers::default(), DragOps::MOVE);
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		// Passing over the second tab on the way to the third opens neither.
 		let Vec2 { x, y } = pill(&mut app, 1);
 		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed, mods });
 		let Vec2 { x, y } = pill(&mut app, 2);
 		input(&mut app, InputEvent::DragOver { x, y, allowed, mods });
 		app.ui.update(1000.0 + SPRING_MS / 2.0);
-		run_callbacks(&mut app);
+		app.ui.run_callbacks();
+		app.drain_deferred();
 		assert_eq!(app.session.nav.active, 0, "not yet");
 		// Resting on the third does.
 		app.ui.update(1000.0 + SPRING_MS + 1.0);
-		run_callbacks(&mut app);
+		app.ui.run_callbacks();
+		app.drain_deferred();
 		assert_eq!(app.session.nav.active, 2);
 		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)), "the drag goes on");
 	}
@@ -858,7 +984,7 @@ mod tests {
 	/// A middle press on a block's grip closes the block, as on a tab.
 	#[test]
 	fn a_middle_click_on_the_grip_closes_its_block() {
-		use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
 
 		use crate::view::commands::Command;
 
@@ -887,11 +1013,14 @@ mod tests {
 			.into_iter()
 			.find(|&g| app.ui.parent(g) == Some(root))
 			.expect("the block's grip");
-		let r = app.ui.rect(grip);
+		let r = app.ui.rect(grip).raw();
 		assert!(r.w > 0.0, "the grip is laid out");
 		let Vec2 { x, y } = r.center();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
-		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
 		let button = PointerButton::Auxiliary;
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -904,7 +1033,7 @@ mod tests {
 	/// the block can be neither moved nor closed from its top edge.
 	#[test]
 	fn the_grip_of_a_git_block_on_no_repository_stays_reachable() {
-		use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
 
 		let dir = tempfile::tempdir().expect("a temp dir");
 		let settings = crate::settings::Settings {
@@ -939,18 +1068,14 @@ mod tests {
 			.into_iter()
 			.find(|&g| app.ui.parent(g) == Some(root))
 			.expect("the block's grip");
-		let Vec2 { x, y } = app.ui.rect(grip).center();
+		let Vec2 { x, y } = app.ui.rect(grip).raw().center();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let button = PointerButton::Auxiliary;
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
-			x,
-			y,
-			button,
-			clicks: 1,
-			pointer,
-			mods,
-		});
-		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.drain_deferred();
 		app.render();
 		assert!(!leaves(&app).contains(&pane), "the grip under the card closed its block");
 	}

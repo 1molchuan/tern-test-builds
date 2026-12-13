@@ -3,8 +3,11 @@
    the results grid and the message pane, in kit splits. The SQL completion
    popover floats under the caret (glass, the shell completion's rows). */
 
-/* ---------- bar: tabs · + · spacer · Execute ⌘⏎ · line · stop · ⋯ */
-.sq-x-bar {
+@layer defaults;
+
+@scope (.tn-sql) {
+	/* ---------- bar: tabs · + · spacer · Execute ⌘⏎ · line · stop · ⋯ */
+	.sq-x-bar {
 	flex: none;
 	height: 38px;
 	display: flex;
@@ -175,10 +178,16 @@
 		background: color-mix(in srgb, var(--bad) 10%, transparent);
 	}
 }
-.narrow .sq-x-run .lbl,
-.narrow .sq-x-run .kbds {
-	display: none;
-}
+	.narrow .sq-x-run .lbl,
+	.narrow .sq-x-run .kbds {
+		display: none;
+	}
+	@container sqlite (width < 720px) {
+		.sq-x-run .lbl,
+		.sq-x-run .kbds {
+			display: none;
+		}
+	}
 
 /* ---------- the splits */
 .sq-x-frame {
@@ -365,6 +374,7 @@
 		display: flex;
 	}
 }
-.sq-log.empty .sq-log-ed {
-	visibility: hidden;
+	.sq-log.empty .sq-log-ed {
+		visibility: hidden;
+	}
 }

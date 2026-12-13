@@ -16,7 +16,7 @@ use stencil_hash::HashMap;
 use stencil_media::{Look, Options, Svg, Tint, TintPaints};
 use stencil_svg::eval::{positive_size, rect_transform};
 use stencil_ui::{
-	ComputedStyle, Handle, NodeId, PaintCx, Painted, Tag, Ui,
+	ComputedStyle, Document, Handle, NodeId, PaintCx, Painted, Tag,
 	css::{Property, Value},
 	gfx,
 };
@@ -49,8 +49,9 @@ impl Handle for IconHandle {
 
 impl IconHandle {
 	/// Mounts `icon` as a new `<svg>` under `parent`: every set's
-	/// `Component::mount` (`icon_component!`).
-	pub fn mount<A: 'static>(icon: impl IconSet, ui: &mut Ui<A>, parent: NodeId) -> Self {
+	/// [`RetainedComponent::mount`](stencil_ui::RetainedComponent::mount)
+	/// (`icon_component!`).
+	pub fn mount(icon: impl IconSet, ui: &mut Document, parent: NodeId) -> Self {
 		let handle = Self { root: ui.create(Tag::Svg) };
 		handle.show(ui, icon);
 		ui.append(parent, handle.root);
@@ -58,7 +59,7 @@ impl IconHandle {
 	}
 
 	/// The icon this element currently paints, if it still has an icon painter.
-	pub fn current<A: 'static>(self, ui: &Ui<A>) -> Option<AnyIcon> {
+	pub fn current(self, ui: &Document) -> Option<AnyIcon> {
 		ui.painted::<IconPainted>(self.root).map(|p| p.icon)
 	}
 
@@ -66,7 +67,7 @@ impl IconHandle {
 	/// (pooled rows swap icons as they scroll). Icons on the 16-unit grid
 	/// carry kit's `.ico` (16 px unless their context sizes it); other marks
 	/// (the logo) take their viewBox size.
-	pub fn show<A: 'static>(self, ui: &mut Ui<A>, icon: impl IconSet) {
+	pub fn show(self, ui: &mut Document, icon: impl IconSet) {
 		let icon = icon.any();
 		let root = self.root;
 		let size = icon.size();
@@ -260,7 +261,7 @@ impl IconPainted {
 
 impl Painted for IconPainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let rect = cx.content;
+		let rect = cx.content.raw();
 		if rect.w <= 0.0 || rect.h <= 0.0 {
 			return;
 		}
@@ -272,7 +273,10 @@ impl Painted for IconPainted {
 		self.draw(cx.scene, rect, &self.look(cx.style), grid);
 	}
 
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -367,12 +371,29 @@ mod tests {
 	use stencil_math::Affine2;
 	use stencil_svg::{Color, Node, Paint};
 	use stencil_ui::{
-		ComputedStyle,
+		ComputedStyle, Document, NodeId, Tag,
 		css::{Length, Property, Value},
+		ui,
 	};
 
-	use super::{IconPainted, Look, Rgba, accent_gradient, gfx, parsed};
+	use super::{IconHandle, IconPainted, Look, Rgba, accent_gradient, gfx, parsed};
 	use crate::{AnyIcon, Icon, IconData, IconStyle};
+
+	#[test]
+	fn dynamic_icon_changes_the_glyph_without_replacing_the_node() {
+		fn draw(doc: &mut Document, parent: NodeId, icon: Icon) {
+			ui!(patch doc, parent => <button><i:{icon}/></button>);
+		}
+		let mut doc = Document::new();
+		let button = doc.create(Tag::Button);
+		doc.append(doc.body(), button);
+		draw(&mut doc, button, Icon::Check);
+		let glyph = IconHandle { root: doc.children(button)[0] };
+		assert_eq!(glyph.current(&doc), Some(Icon::Check.to_any()));
+		draw(&mut doc, button, Icon::Minus);
+		assert_eq!(doc.children(button), &[glyph.root]);
+		assert_eq!(glyph.current(&doc), Some(Icon::Minus.to_any()));
+	}
 
 	#[test]
 	fn every_icon_parses_plain_and_with_the_gradient() {
@@ -385,7 +406,7 @@ mod tests {
 				.parsed()
 				.unwrap_or_else(|| panic!("{} does not parse", icon.name()));
 			let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, parsed.svg.size());
-			let mut scene = gfx::Scene::new();
+			let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			painted.draw(&mut scene, rect, &Look::default(), None);
 			if icon.style() == IconStyle::Stroke {
 				painted.draw(
@@ -442,7 +463,7 @@ mod tests {
 		assert_eq!(look.current, current);
 		assert_eq!(look.stroke_width, Some(3.0));
 		assert!(look.tint.is_none());
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		painted.draw(&mut scene, rect, &look, None);
 		let stroke_style = gfx::StrokeStyle { width: 3.0, ..stroke.style.clone() };
 		let thick = gfx::prepare_stroke(&path.data, &stroke_style);
@@ -454,7 +475,7 @@ mod tests {
 
 		style.set(Property::Stroke, Value::Url("#ag".into()));
 		let look = painted.look(&style);
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		painted.draw(&mut scene, rect, &look, None);
 		assert!((0..scene.command_count()).any(|i| scene.inspect_command(i, |cmd| {
 			let gfx::RecordedCommand::StrokePath {
@@ -484,7 +505,7 @@ mod tests {
 		] {
 			let expected = transform.map(|m| accent_gradient(Affine2::from_cols_array(&m)));
 			let painted = IconPainted::new(icon.any());
-			let mut scene = gfx::Scene::new();
+			let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			painted.draw(&mut scene, rect, &painted.look(&style), None);
 			let (mut saw_gradient, mut saw_fill) = (false, false);
 			for i in 0..scene.command_count() {
@@ -541,7 +562,7 @@ mod tests {
 		let painted = IconPainted::new(icon);
 		let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, svg.size());
 		for current in [Rgba::from_u32(0xeeeef0), Rgba::from_u32(0x111112)] {
-			let mut scene = gfx::Scene::new();
+			let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			painted.draw(&mut scene, rect, &Look { current, ..Look::default() }, None);
 			let fills: Vec<_> = (0..scene.command_count())
 				.filter_map(|i| {
@@ -580,9 +601,9 @@ mod tests {
 	/// visible to the renderer until immutable and moved chunks meet.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn file_sheet(count: u32, mut place: impl FnMut(&mut gfx::Scene, u32, gfx::Rect)) -> gfx::Scene {
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		for i in 0..count {
-			let mut chunk = gfx::Scene::new();
+			let mut chunk = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			let rect = gfx::Rect::new((i % 40 * 16) as f32, (i / 40 * 16) as f32, 16.0, 16.0);
 			place(&mut chunk, i, rect);
 			if i % 2 == 0 {
@@ -629,7 +650,7 @@ mod tests {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn explicit_file_fragment(look: &Look<'_>) -> std::sync::Arc<gfx::Fragment> {
 		let tile = gfx::Rect::new(0.0, 0.0, 16.0, 16.0);
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		IconPainted::new(Icon::File.any()).draw(&mut scene, tile, look, None);
 		std::sync::Arc::new(gfx::Fragment {
 			id: gfx::FragmentId::next(),
@@ -750,7 +771,7 @@ mod tests {
 		for scale in [1.0, 2.0] {
 			for rotated in [false, true] {
 				let render = |share: bool| {
-					let mut scene = gfx::Scene::new();
+					let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 					let offset = if rotated {
 						gfx::Vec2::ZERO
 					} else {
@@ -818,7 +839,7 @@ mod tests {
 
 	/// What `painted` draws into `rect` as `look`, as the scene's debug text.
 	fn drawn(painted: &IconPainted, rect: gfx::Rect, look: &Look<'_>) -> String {
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		painted.draw(&mut scene, rect, look, None);
 		format!("{scene:?}")
 	}

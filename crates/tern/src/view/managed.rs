@@ -19,7 +19,7 @@
 //! that: only the palette's actions, when the user runs them, and the
 //! status lines speak of it.
 
-use std::path::Path;
+use std::{convert::Infallible, path::Path};
 
 use stencil_i18n::tr;
 use stencil_kit::{
@@ -28,9 +28,9 @@ use stencil_kit::{
 };
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, ui};
 
-use super::{Tern, git::pathpick::tilde};
+use super::{Tern, git::pathpick::tilde, services::Capability};
 use crate::managed::{
 	Busy, COUNT, Kind, Manager, Occupant, OfferKind, Origin, Other, Report, Root, Source, TOOLS,
 	Theirs, Tool, Via,
@@ -51,8 +51,6 @@ pub struct View {
 	report:  Option<Report>,
 	/// What the user asked for that the next settled report answers.
 	asked:   Option<Asked>,
-	/// The tool's section of the open preferences page.
-	rows:    Option<Rows>,
 	/// The first-time offer's dialog is open.
 	asking:  bool,
 }
@@ -68,16 +66,8 @@ enum Asked {
 	Stop,
 }
 
-/// A tool section's live nodes.
-#[derive(Clone, Debug)]
-struct Rows {
-	/// The status line.
-	line:    NodeId,
-	/// The buttons' slot.
-	buttons: NodeId,
-	/// What they last showed: the line's words and whether Tern managed the
-	/// tool.
-	shown:   Option<(String, bool)>,
+pub(in crate::view) fn subscribe(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Managed], poll);
 }
 
 /// The window's side of `tool`'s manager.
@@ -145,7 +135,6 @@ fn apply(app: &mut Tern, tool: &'static Tool, report: Report) {
 			);
 		}
 	}
-	sync_rows(app, tool);
 	app.render();
 }
 
@@ -543,7 +532,7 @@ pub fn summary(app: &Tern, tool: &'static Tool) -> String {
 
 /// Where `tool` stands, for the status line: a tone class, an icon and the
 /// words.
-fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
+pub(super) fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 	let name = tool.title;
 	let view = seen(app, tool);
 	let Some(report) = &view.report else {
@@ -714,13 +703,45 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 	}
 }
 
+/// Snapshot of one managed tool's preferences UI inputs.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ManagedToolState {
+	pub name:      &'static str,
+	pub installed: bool,
+	pub tone:      &'static str,
+	pub icon:      Icon,
+	pub words:     String,
+}
+
+/// Snapshot of every managed tool provided on the document root.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ManagedState(pub Vec<ManagedToolState>);
+
+impl ManagedState {
+	pub(super) fn for_tool(&self, tool: &'static Tool) -> Option<&ManagedToolState> {
+		self.0.iter().find(|entry| entry.name == tool.name)
+	}
+}
+
+/// Snapshot of every managed tool's preferences status and controls.
+pub(super) fn snapshot(app: &Tern) -> ManagedState {
+	ManagedState(
+		TOOLS
+			.iter()
+			.map(|tool| {
+				let (tone, icon, words) = describe(app, tool);
+				ManagedToolState { name: tool.name, installed: managed(app, tool), tone, icon, words }
+			})
+			.collect(),
+	)
+}
+
 /// Preferences › General › omp (› ovnfs, › ABKit): `tool`'s status line
 /// and buttons.
-pub fn section(app: &mut Tern, tool: &'static Tool) {
+pub fn section(doc: &mut Document, prefs: stencil_kit::prefs::Prefs, tool: &'static Tool) {
 	let name = tool.title;
-	let sec = prefs_section(app, name);
-	let ui = &mut app.ui;
-	let line = ui!(ui, sec => <div class="pf-status tn-up-line"/>).root;
+	let sec = prefs_section(doc, prefs, name);
+	super::update::status_line(doc, sec, Some(tool));
 	let what = match tool.kind {
 		Kind::Command(_) => format!(
 			"Tern installs {name} from build.stencil.so, keeps it up to date, puts it first on PATH \
@@ -736,51 +757,59 @@ pub fn section(app: &mut Tern, tool: &'static Tool) {
 		.after_update
 		.map_or_default(|after| format!(" {after}."));
 	let buttons =
-		actions(app, sec, &tr!("stage.managed.managed_by_tern"), &format!("{what}{after}"));
-	side(app, tool).rows = Some(Rows { line, buttons, shown: None });
-	sync_rows(app, tool);
+		actions(doc, prefs, sec, &tr!("stage.managed.managed_by_tern"), &format!("{what}{after}"));
+	doc.mount_component::<Controls>(buttons, tool);
+	doc.on_action::<Control>(buttons, move |doc, &action| {
+		super::defer(doc, move |app| match action {
+			Control::Install => install(app, tool),
+			Control::Check => check(app, tool),
+			Control::Stop => stop(app, tool),
+		});
+		true
+	});
 }
 
-/// Shows where `tool` stands in its open section.
-fn sync_rows(app: &mut Tern, tool: &'static Tool) {
-	let Some((line, buttons)) = seen(app, tool).rows.as_ref().map(|r| (r.line, r.buttons)) else {
-		return;
-	};
-	if !app.ui.contains(line) || !app.ui.contains(buttons) {
-		side(app, tool).rows = None;
-		return;
+#[derive(Clone, Copy)]
+enum Control {
+	Install,
+	Check,
+	Stop,
+}
+
+struct Controls;
+
+impl RetainedComponent for Controls {
+	type Action = Infallible;
+	type Props<'a> = &'static Tool;
+	type State = &'static Tool;
+
+	fn mount(_doc: &mut Document, buttons: NodeId, tool: &'static Tool) -> (NodeId, &'static Tool) {
+		(buttons, tool)
 	}
-	let (tone, icon, words) = describe(app, tool);
-	let key = (words.clone(), managed(app, tool));
-	if seen(app, tool).rows.as_ref().and_then(|r| r.shown.as_ref()) == Some(&key) {
-		return;
+
+	fn patch(_doc: &mut Document, _buttons: NodeId, state: &mut &'static Tool, tool: &'static Tool) {
+		*state = tool;
 	}
-	let ui = &mut app.ui;
-	ui.clear_children(line);
-	ui.toggle_class(line, "ok", tone == "ok");
-	ui.toggle_class(line, "warn", tone == "warn");
-	Component::<Tern>::mount(icon, ui, line);
-	ui!(ui, line => <span class="tn-up-say">{words}</span>);
-	ui.clear_children(buttons);
-	if key.1 {
-		let check = ui!(ui, buttons =>
-			<button class="btn sm" on:click={move |app: &mut Tern, _| check(app, tool)}/>
-		)
-		.root;
-		Component::<Tern>::mount(Icon::Fetch, ui, check);
-		ui.append_text(check, &tr!("stage.managed.check_for_updates"));
-		ui!(ui, buttons =>
-			<button class="btn sm" on:click={move |app: &mut Tern, _| stop(app, tool)}>
-				{tr!("stage.managed.stop_managing")}
-			</button>
+
+	fn render(doc: &mut Document, buttons: NodeId, tool: &mut &'static Tool) {
+		let tool = *tool;
+		let installed = doc
+			.use_context::<ManagedState>(buttons)
+			.and_then(|s| s.for_tool(tool))
+			.is_some_and(|s| s.installed);
+		ui!(patch doc, buttons =>
+			<div class="pf-ctl acts">
+				if installed {
+					<button class="btn sm" on:click={Control::Check}>
+						<Icon props={Icon::Fetch}/>{tr!("stage.managed.check_for_updates")}
+					</button>
+					<button class="btn sm" on:click={Control::Stop}>{tr!("stage.managed.stop_managing")}</button>
+				} else {
+					<button class="btn sm" on:click={Control::Install}>
+						<i:download/>{tr!("stage.managed.install", tool_title = tool.title)}
+					</button>
+				}
+			</div>
 		);
-	} else {
-		let install = ui!(ui, buttons =>
-			<button class="btn sm" on:click={move |app: &mut Tern, _| install(app, tool)}/>
-		)
-		.root;
-		Component::<Tern>::mount(Icon::Download, ui, install);
-		ui.append_text(install, &tr!("stage.managed.install", tool_title = tool.title));
 	}
-	side(app, tool).rows = Some(Rows { line, buttons, shown: Some(key) });
 }

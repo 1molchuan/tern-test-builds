@@ -4,13 +4,15 @@
 //! place in Source), the format, schema and read-only chips, and what the
 //! host pushes for them (what may be fetched, package scripts' runs).
 
+use std::rc::Rc;
+
 use stencil_ast::{OutlineSymbol, ScopeHeader};
 use stencil_data::{Format, Seg, Tree};
-use stencil_kit::MenuItem;
 use stencil_textbuf::{Selection, Selections};
+use stencil_ui::{Tag, ui};
 
 use super::*;
-use crate::data::{DataView, Feed, Net, ScriptState, Show};
+use crate::data::{DataHandle, Feed, Net, ScriptState, Show};
 
 /// Source files larger than this (bytes) keep their crumbs to the file
 /// name: following the caret would parse them on the UI thread.
@@ -125,53 +127,55 @@ impl FileView {
 	/// Says what the data views may fetch and where they cache it (the host
 	/// pushes it at bind and when its settings change); shown views take it
 	/// at their next [`Self::show`].
-	pub fn set_net<A: EditorHost>(&mut self, _ui: &mut Ui<A>, net: Net) {
+	pub fn set_net(&mut self, _ui: &mut UiDocument, net: Net) {
 		self.data.net = net;
 	}
 
 	/// Shows package script `script`'s run as the host saw it on the
 	/// manifest's form (kept for a form mounted later).
-	pub fn set_script<A: EditorHost>(&mut self, ui: &mut Ui<A>, script: &str, state: ScriptState) {
+	pub fn set_script(&mut self, ui: &mut UiDocument, script: &str, state: ScriptState) {
 		match self.data.script.iter_mut().find(|(name, _)| name == script) {
 			Some((_, shown)) => *shown = state,
 			None => self.data.script.push((script.to_owned(), state)),
 		}
-		if let Some(data) = self.views.data.as_mut() {
-			data.set_script(ui, script, state);
+		if let Some(data) = self.views.data {
+			data.with(ui, |ui, data| data.set_script(ui, script, state));
 		}
 	}
 
 	/// Pushes what the host measured or fetched for the file (a rules
 	/// census, a checked path's verdict, a workflow's runs, an action's
 	/// tags) to its data view, kept for a view mounted later.
-	pub fn feed<A: EditorHost>(&mut self, ui: &mut Ui<A>, feed: Feed) {
+	pub fn feed(&mut self, ui: &mut UiDocument, feed: Feed) {
 		let slot = feed_slot(&feed);
-		if let Some(data) = self.views.data.as_mut() {
-			data.feed(ui, feed.clone());
+		if let Some(data) = self.views.data {
+			data.with(ui, |ui, data| data.feed(ui, feed.clone()));
 		}
 		self.data.feeds[slot] = Some(feed);
 	}
 
 	/// Mounts the data views into the body unless they are there, with the
 	/// scripts' runs the host pushed so far.
-	pub(super) fn ensure_data<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut DataView {
-		let (body, id, waker) = (self.frame.body, self.id, &self.waker);
+	pub(super) fn ensure_data(&mut self, ui: &mut UiDocument) -> DataHandle {
+		let (body, waker) = (self.frame.body, &self.waker);
 		let (script, feeds) = (&self.data.script, &self.data.feeds);
-		self.views.data.get_or_insert_with(|| {
-			let mut data = DataView::mount(ui, body, id, waker);
-			for (name, state) in script {
-				data.set_script(ui, name, *state);
-			}
-			for feed in feeds.iter().flatten() {
-				data.feed(ui, feed.clone());
-			}
+		*self.views.data.get_or_insert_with(|| {
+			let data = DataHandle::mount(ui, body, waker);
+			data.with(ui, |ui, view| {
+				for (name, state) in script {
+					view.set_script(ui, name, *state);
+				}
+				for feed in feeds.iter().flatten() {
+					view.feed(ui, feed.clone());
+				}
+			});
 			data
 		})
 	}
 
 	/// Shows `doc` in the data view the mode names, once it loaded, at the
 	/// place a mode switch carried over.
-	pub(super) fn show_data<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(super) fn show_data(&mut self, ui: &mut UiDocument, doc: &Document) {
 		let loaded = self
 			.disk
 			.shown
@@ -182,41 +186,37 @@ impl FileView {
 		}
 		let path = self.shown_path();
 		let pending = self.fed.pending_anchor.take();
-		self.ensure_data(ui);
-		let Self { views, git, data: state, mode, .. } = self;
-		let Some(data) = views.data.as_mut() else {
-			return;
-		};
-		let head = git.bases.as_ref().and_then(|b| b.head.as_ref());
-		data.show(ui, doc, &Show { path: &path, mode: *mode, head, net: &state.net });
-		if let Some((at, _, sel)) = pending {
-			data.reveal(ui, sel.map_or(at, |s| s.head));
-		}
+		let data = self.ensure_data(ui);
+		let head = self.git.bases.as_ref().and_then(|b| b.head.as_ref());
+		let show = Show { path: &path, mode: self.mode, head, net: &self.data.net };
+		data.with(ui, |ui, data| {
+			data.show(ui, doc, &show);
+			if let Some((at, _, sel)) = pending {
+				data.reveal(ui, sel.map_or(at, |s| s.head));
+			}
+		});
 	}
 
 	/// Shows a binary data file's `bytes` as a read-only outline.
-	pub(super) fn show_data_bytes<A: EditorHost>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>) {
+	pub(super) fn show_data_bytes(&mut self, ui: &mut UiDocument, bytes: &Arc<[u8]>) {
 		let path = self.shown_path();
-		self.ensure_data(ui);
-		let Self { views, data: state, .. } = self;
-		if let Some(data) = views.data.as_mut() {
-			let show = Show { path: &path, mode: Mode::Outline, head: None, net: &state.net };
-			data.show_bytes(ui, bytes, &show);
-		}
+		let data = self.ensure_data(ui);
+		let show = Show { path: &path, mode: Mode::Outline, head: None, net: &self.data.net };
+		data.with(ui, |ui, data| data.show_bytes(ui, bytes, &show));
 	}
 
 	/// The place a switch from a data mode carries to the text view: the
 	/// data view's selection (or the place [`source_at`] asked for), its
 	/// line a third down the view.
-	pub(super) fn data_anchor<A: 'static>(
+	pub(super) fn data_anchor(
 		&mut self,
-		ui: &Ui<A>,
+		ui: &UiDocument,
 	) -> Option<(usize, f32, Option<Selection>)> {
 		let at = self
 			.data
 			.jump
 			.take()
-			.or_else(|| self.views.data.as_ref().and_then(DataView::offset))?;
+			.or_else(|| self.views.data.and_then(|h| h.view(ui)?.offset(ui)))?;
 		let body = self.frame.body;
 		let y = ui.box_size(body).h / ui.node(body).style().computed.zoom() / 3.0;
 		Some((at, y, Some(Selection::caret(at))))
@@ -224,7 +224,7 @@ impl FileView {
 
 	/// Drops the data view and what the toolbar showed of it (the block
 	/// shows another file).
-	pub(super) fn reset_data<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn reset_data(&mut self, ui: &mut UiDocument) {
 		if let Some(data) = self.views.data.take() {
 			ui.remove(data.root());
 		}
@@ -241,15 +241,20 @@ impl FileView {
 
 	/// Applies the data view's finished background work and syncs the key
 	/// crumbs and the chip with it (and, in Source, with the caret).
-	pub(super) fn tick_data<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
-		if let Some(data) = self.views.data.as_mut() {
-			data.refresh(ui);
+	pub(super) fn tick_data(&mut self, ui: &mut UiDocument, doc: Option<&Document>) {
+		if let Some(data) = self.views.data {
+			data.with(ui, |ui, data| data.refresh(ui));
 		}
 		let (keys, is_symbols) = if data_mode(self.mode) {
 			self.data.follow = None;
 			self.data.symbol_follow = None;
 			self.data.symbols.clear();
-			(self.views.data.as_ref().map_or_default(DataView::crumbs), false)
+			let crumbs = self
+				.views
+				.data
+				.and_then(|h| h.view(ui).map(|d| d.crumbs(ui)))
+				.unwrap_or_default();
+			(crumbs, false)
 		} else if self.mode == Mode::Source && data_kind(self.kind) {
 			self.data.symbol_follow = None;
 			self.data.symbols.clear();
@@ -259,7 +264,7 @@ impl FileView {
 			}
 		} else if self.mode.is_code() {
 			self.data.follow = None;
-			match self.symbol_crumbs(doc) {
+			match self.symbol_crumbs(ui, doc) {
 				Some(labels) => (labels, true),
 				None => return self.sync_data_chip(ui),
 			}
@@ -275,8 +280,8 @@ impl FileView {
 
 	/// Computes the enclosing AST symbol breadcrumbs for the caret's current
 	/// line in code views; `None` when unchanged since last tick.
-	fn symbol_crumbs(&mut self, doc: Option<&Document>) -> Option<Vec<String>> {
-		let (Some(doc), Some(code)) = (doc, self.views.code.as_ref()) else {
+	fn symbol_crumbs(&mut self, ui: &UiDocument, doc: Option<&Document>) -> Option<Vec<String>> {
+		let (Some(doc), Some(code)) = (doc, self.views.code.and_then(|h| h.view(ui))) else {
 			if self.data.symbols.is_empty() && self.data.symbol_follow.is_none() {
 				return None;
 			}
@@ -305,11 +310,7 @@ impl FileView {
 	/// view's tree, mounted hidden for it once the text loaded; none past
 	/// [`FOLLOW_MAX`]); `None` while the caret and the text are where the
 	/// crumbs follow already.
-	fn source_keys<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		doc: Option<&Document>,
-	) -> Option<Vec<String>> {
+	fn source_keys(&mut self, ui: &mut UiDocument, doc: Option<&Document>) -> Option<Vec<String>> {
 		let loaded = self
 			.disk
 			.shown
@@ -323,14 +324,19 @@ impl FileView {
 			let root = self.ensure_data(ui).root();
 			ui.add_class(root, "ed-off");
 		}
-		let (Some(doc), Some(code), Some(data)) =
-			(doc, self.views.code.as_ref(), self.views.data.as_mut())
-		else {
+		let (Some(doc), Some(at), Some(data)) = (
+			doc,
+			self
+				.views
+				.code
+				.and_then(|h| h.view(ui))
+				.map(|c| c.selections().primary().head),
+			self.views.data,
+		) else {
 			self.data.follow = None;
 			self.data.path.clear();
 			return Some(Vec::new());
 		};
-		let at = code.selections().primary().head;
 		if self.data.follow == Some((doc.version, at)) {
 			return None;
 		}
@@ -338,31 +344,34 @@ impl FileView {
 		self.data.path = if doc.text.len() > FOLLOW_MAX {
 			Vec::new()
 		} else {
-			path_at(data.tree(doc), at)
+			data
+				.with(ui, |_, d| path_at(d.tree(doc), at))
+				.unwrap_or_default()
 		};
 		Some(self.data.path.iter().map(seg_label).collect())
 	}
 
 	/// Shows `keys` as the location's key or symbol crumbs, the last the
 	/// current one.
-	fn set_keys<A: EditorHost>(&mut self, ui: &mut Ui<A>, keys: Vec<String>, is_symbols: bool) {
+	fn set_keys(&mut self, ui: &mut UiDocument, keys: Vec<String>, is_symbols: bool) {
 		if self.data.shown == keys {
 			return;
 		}
-		let id = self.id;
-		ui.clear_children(self.data.keys);
+		let root = self.root;
 		let n = keys.len();
-		for (i, key) in keys.iter().enumerate() {
-			let r = ui!(ui, self.data.keys =>
+		let patch_crumb = |ui: &mut UiDocument, node: NodeId, i: usize, key: &String| {
+			let mut crumb = NodeId::default();
+			let current = i + 1 == n;
+			ui!(patch ui, node =>
 				<span class="ed-step ed-kstep">
 					<i:chev-r class="ed-sep"/>
-					<button ref=crumb class="ed-crumb ed-key"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, ev| {
+					<button ref={&mut crumb} class="ed-crumb ed-key"
+						on:pointerdown={|_, ev| ev.stop()}
+						on:click={move |ui, ev| {
 							if is_symbols {
-								symbol_crumb(app, id, i, ev.current);
+								symbol_crumb(ui, root, i, ev.current);
 							} else {
-								key_crumb(app, id, i);
+								key_crumb(ui, root, i);
 							}
 						}}>
 						{key.clone()}
@@ -370,13 +379,33 @@ impl FileView {
 				</span>
 			);
 			if is_symbols {
-				ui.set_attr(r.crumb, "aria-haspopup", "menu");
+				ui.set_attr(crumb, "aria-haspopup", "menu");
+			} else {
+				ui.remove_attr(crumb, "aria-haspopup");
 			}
-			if i + 1 == n {
-				ui.add_class(r.crumb, "cur");
-				ui.set_attr(r.crumb, "aria-current", "location");
+			ui.toggle_class(crumb, "cur", current);
+			if current {
+				ui.set_attr(crumb, "aria-current", "location");
+			} else {
+				ui.remove_attr(crumb, "aria-current");
 			}
-		}
+		};
+		ui.reconcile_children(
+			self.data.keys,
+			keys
+				.iter()
+				.cloned()
+				.enumerate()
+				.map(|(i, k)| (self.data.keys, i, k)),
+			|ui, _parent, &i, key| {
+				let node = ui.create(Tag::Span);
+				patch_crumb(ui, node, i, key);
+				node
+			},
+			|ui, node, &i, key| {
+				patch_crumb(ui, node, i, key);
+			},
+		);
 		self.data.shown = keys;
 		self.head.fitting.widths = None;
 	}
@@ -384,21 +413,20 @@ impl FileView {
 	/// Syncs the chip with the kind, mode and the data view's format and
 	/// schema: read-only for a lockfile's packages and binary data, else
 	/// the schema when the file follows one, else the syntax.
-	fn sync_data_chip<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn sync_data_chip(&mut self, ui: &mut UiDocument) {
 		let chip = if !data_kind(self.kind) || !(data_mode(self.mode) || self.mode == Mode::Source) {
 			DataChip::None
 		} else if self.kind == Kind::BinaryData || self.mode == Mode::Packages {
 			DataChip::ReadOnly
 		} else if let Some((name, problems)) =
-			self.views.data.as_ref().and_then(DataView::schema_chip)
+			self.views.data.and_then(|h| h.view(ui)?.schema_chip(ui))
 		{
 			DataChip::Schema(name, problems)
 		} else {
 			let format = self
 				.views
 				.data
-				.as_ref()
-				.and_then(DataView::format)
+				.and_then(|h| h.view(ui)?.format())
 				.or_else(|| {
 					self
 						.disk
@@ -412,58 +440,52 @@ impl FileView {
 	}
 
 	/// Shows `chip` in `.ed-dchips`.
-	fn set_data_chip<A: 'static>(&mut self, ui: &mut Ui<A>, chip: DataChip) {
+	fn set_data_chip(&mut self, ui: &mut UiDocument, chip: DataChip) {
 		if self.data.chip == chip {
 			return;
 		}
-		ui.clear_children(self.data.chips);
-		let at = self.data.chips;
-		match &chip {
-			DataChip::None => {},
-			DataChip::Format(name) => {
-				Chip::default()
-					.class("ed-chip")
-					.label(*name)
-					.title(tr!("file_data.format_hint", format = *name))
-					.mount(ui, at);
-			},
-			DataChip::Schema(name, 0) => {
-				let chip = Chip::default()
-					.class("ed-chip")
-					.tone(ChipTone::Success)
-					.icon(Icon::Check)
-					.label(name.clone())
-					.title(tr!("file_data.schema_hint", schema = name.as_str()))
-					.mount(ui, at)
-					.root;
-				ui.add_class(chip, "schema");
-			},
-			DataChip::Schema(name, n) => {
-				let chip = Chip::default()
-					.class("ed-chip")
-					.tone(ChipTone::Warning)
-					.label(tr!("file_data.schema_problems", schema = name.as_str(), count = *n))
-					.title(tr!("file_data.schema_hint", schema = name.as_str()))
-					.mount(ui, at)
-					.root;
-				ui.add_class(chip, "schema");
-			},
-			DataChip::ReadOnly => {
-				Chip::default()
-					.class("ed-chip")
-					.icon(Icon::Lock)
-					.label(tr!("file_data.read_only"))
-					.title(tr!("file_data.read_only_hint"))
-					.mount(ui, at);
-			},
-		}
+		ui!(patch ui, self.data.chips =>
+			<span class="ed-chips ed-dchips">
+				match &chip {
+					DataChip::None => {},
+					DataChip::Format(name) => {
+						<Chip props={Chip::default()
+							.class("ed-chip")
+							.label(*name)
+							.title(tr!("file_data.format_hint", format = *name))}/>
+					},
+					DataChip::Schema(name, 0) => {
+						<Chip props={Chip::default()
+							.class("ed-chip schema")
+							.tone(ChipTone::Success)
+							.icon(Icon::Check)
+							.label(name.clone())
+							.title(tr!("file_data.schema_hint", schema = name.as_str()))}/>
+					},
+					DataChip::Schema(name, n) => {
+						<Chip props={Chip::default()
+							.class("ed-chip schema")
+							.tone(ChipTone::Warning)
+							.label(tr!("file_data.schema_problems", schema = name.as_str(), count = *n))
+							.title(tr!("file_data.schema_hint", schema = name.as_str()))}/>
+					},
+					DataChip::ReadOnly => {
+						<Chip props={Chip::default()
+							.class("ed-chip")
+							.icon(Icon::Lock)
+							.label(tr!("file_data.read_only"))
+							.title(tr!("file_data.read_only_hint"))}/>
+					},
+				}
+			</span>
+		);
 		self.data.chip = chip;
 		self.head.fitting.widths = None;
 	}
 
 	/// Goes to the entry key crumb `i` names: the data view selects it; in
 	/// Source the caret moves to its key.
-	fn reveal_key<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>, i: usize) {
+	fn reveal_key(&mut self, ui: &mut UiDocument, doc: Option<&Document>, i: usize) {
 		let Some(doc) = doc else {
 			return;
 		};
@@ -471,51 +493,62 @@ impl FileView {
 			// A rules file's lines and a justfile's recipes have no key
 			// tree to walk: a crumb goes back to the selection.
 			if !data_kind(self.kind) {
-				if let Some(data) = self.views.data.as_mut() {
-					if let Some(at) = data.offset() {
-						data.reveal(ui, at);
-					}
-					data.focus(ui);
+				if let Some(data) = self.views.data {
+					data.with(ui, |ui, data| {
+						if let Some(at) = data.offset(ui) {
+							data.reveal(ui, at);
+						}
+						data.focus(ui);
+					});
 				}
 				return;
 			}
 			let n = self.data.shown.len();
-			let Some(data) = self.views.data.as_mut() else {
+			let Some(data) = self.views.data else {
 				return;
 			};
-			let Some(at) = data.offset() else {
-				return;
-			};
-			let path = path_at(data.tree(doc), at);
-			// Crumbs one per step (the outline and the form); a lockfile's
-			// package names no path in the text.
-			if path.len() == n && i < n {
-				data.reveal_path(ui, &path[..=i]);
-				data.focus(ui);
-			}
+			data.with(ui, |ui, data| {
+				let Some(at) = data.offset(ui) else {
+					return;
+				};
+				let path = path_at(data.tree(doc), at);
+				// Crumbs one per step (the outline and the form); a lockfile's
+				// package names no path in the text.
+				if path.len() == n && i < n {
+					data.reveal_path(ui, &path[..=i]);
+					data.focus(ui);
+				}
+			});
 			return;
 		}
 		if self.mode != Mode::Source || i >= self.data.path.len() {
 			return;
 		}
-		let (Some(data), Some(code)) = (self.views.data.as_mut(), self.views.code.as_mut()) else {
+		let (Some(data), Some(code)) = (self.views.data, self.views.code) else {
 			return;
 		};
-		let tree = data.tree(doc);
-		let Some(node) = tree.find(&self.data.path[..=i]) else {
-			return;
-		};
-		let node = tree.node(node);
-		let at = node.key.as_ref().map_or(node.span.start, |k| k.span.start);
-		code.set_selections(ui, doc, Selections::single(Selection::caret(at)));
-		code.reveal(ui, doc, at, true);
-		code.focus(ui);
+		let target_path = &self.data.path[..=i];
+		let at = data
+			.with(ui, |_, data| {
+				let tree = data.tree(doc);
+				let node = tree.find(target_path)?;
+				let node = tree.node(node);
+				Some(node.key.as_ref().map_or(node.span.start, |k| k.span.start))
+			})
+			.flatten();
+		if let Some(at) = at {
+			code.with_view(ui, |ui, code| {
+				code.set_selections(ui, doc, Selections::single(Selection::caret(at)));
+				code.reveal(ui, doc, at, true);
+				code.focus(ui);
+			});
+		}
 	}
 
 	/// The data modes' facts: how the file is stored when it is not the
 	/// usual UTF-8 with LF endings (the place is in the key crumbs).
 	pub(super) fn data_summary(&self) -> Option<String> {
-		self.views.data.as_ref()?;
+		self.views.data?;
 		let status = self.disk.shown.as_ref()?;
 		let parts: Vec<&str> = [&status.encoding, &status.eol]
 			.into_iter()
@@ -527,56 +560,57 @@ impl FileView {
 	}
 }
 
-/// A key crumb's click: block `id` goes to the entry crumb `i` names.
-fn key_crumb<A: EditorHost>(app: &mut A, id: u64, i: usize) {
-	{
-		let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
-			return;
-		};
+/// A key crumb's click: block `root` goes to the entry crumb `i` names.
+fn key_crumb(ui: &mut UiDocument, root: NodeId, i: usize) {
+	FileHandle::from_root(root).with(ui, |ui, view, doc| {
 		view.reveal_key(ui, doc.as_deref(), i);
-	}
-	app.selection_changed(id);
+	});
+	ui.emit(root, EditorAction::SelectionChanged);
 }
 
 /// A symbol breadcrumb click: shows a dropdown of sibling symbols at level `i`
 /// (from the file's AST outline) to jump to, or jumps directly to the symbol's
 /// line when it has no siblings.
-fn symbol_crumb<A: EditorHost>(app: &mut A, id: u64, i: usize, invoker: NodeId) {
-	let (target_line, siblings) = {
-		let Some(EditorMut { view, doc, .. }) = app.editor(id) else {
-			return;
-		};
-		let Some(scope) = view.data.symbols.get(i).cloned() else {
-			return;
-		};
-		let outline = doc.as_deref().and_then(Document::ast_outline);
-		let siblings = outline
-			.map(|roots| sibling_symbols(&roots, &view.data.symbols[..i]))
-			.unwrap_or_default();
-		(scope.line, siblings)
+fn symbol_crumb(ui: &mut UiDocument, root: NodeId, i: usize, invoker: NodeId) {
+	let Some((target_line, siblings)) = FileHandle::from_root(root)
+		.with(ui, |_, view, doc| {
+			let scope = view.data.symbols.get(i).cloned()?;
+			let outline = doc.as_deref().and_then(Document::ast_outline);
+			let siblings = outline
+				.map(|roots| sibling_symbols(&roots, &view.data.symbols[..i]))
+				.unwrap_or_default();
+			Some((scope.line, siblings))
+		})
+		.flatten()
+	else {
+		return;
 	};
 
 	if siblings.len() <= 1 {
-		jump_symbol_line(app, id, target_line);
+		jump_symbol_line(ui, root, target_line);
 		return;
 	}
 
-	let items: Vec<MenuItem<A>> = siblings
+	let items: Vec<crate::host::PopupItem> = siblings
 		.into_iter()
 		.map(|sym| {
 			let line = sym.start_line;
 			let label = format!("{}  {}", sym.kind.short_label(), sym.name);
-			let mut item = MenuItem::new(label).on_click(move |app: &mut A| {
-				jump_symbol_line(app, id, line);
-			});
-			if line == target_line {
-				item = item.checked(true);
+			crate::host::PopupItem::Row {
+				label,
+				detail: None,
+				keys: None,
+				icon: None,
+				checked: (line == target_line).then_some(true),
+				radio: false,
+				disabled: false,
+				danger: false,
+				on_click: Rc::new(move |ui| jump_symbol_line(ui, root, line)),
 			}
-			item
 		})
 		.collect();
-	let rect = app.ui().rect(invoker);
-	app.popup(id, rect.x, rect.y + rect.h + 4.0, invoker, items);
+	let rect = ui.rect(invoker).raw();
+	let _ = crate::host::open_popup(ui, root, rect.x, rect.y + rect.h + 4.0, Some(invoker), items);
 }
 
 /// Locates the list of sibling symbols at the level addressed by `ancestors`.
@@ -596,47 +630,43 @@ fn sibling_symbols(roots: &[OutlineSymbol], ancestors: &[ScopeHeader]) -> Vec<Ou
 	current.to_vec()
 }
 
-/// Jumps block `id`'s code view to 0-based `line` and focuses it.
-fn jump_symbol_line<A: EditorHost>(app: &mut A, id: u64, line: usize) {
-	{
-		let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
-			return;
-		};
-		if let (Some(doc), Some(code)) = (doc.as_deref(), view.views.code.as_mut()) {
-			code.goto(ui, doc, line + 1, None);
-			code.focus(ui);
+/// Jumps block `root`'s code view to 0-based `line` and focuses it.
+fn jump_symbol_line(ui: &mut UiDocument, root: NodeId, line: usize) {
+	FileHandle::from_root(root).with(ui, |ui, view, doc| {
+		if let (Some(doc), Some(code)) = (doc.as_deref(), view.views.code) {
+			code.with_view(ui, |ui, code| {
+				code.goto(ui, doc, line + 1, None);
+				code.focus(ui);
+			});
 		}
-	}
-	app.selection_changed(id);
+	});
+	ui.emit(root, EditorAction::SelectionChanged);
 }
 
-/// Shows block `id`'s text in Source with the caret at byte `offset`, in
+/// Shows block `root`'s text in Source with the caret at byte `offset`, in
 /// view: an outline's broken-source ribbon's Go to line.
-pub fn source_at<A: EditorHost>(app: &mut A, id: u64, offset: usize) {
-	let switch = {
-		let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
-			return;
-		};
-		if view.mode == Mode::Source {
-			if let (Some(doc), Some(code)) = (doc.as_deref(), view.views.code.as_mut()) {
-				let at = offset.min(doc.text.len());
-				code.set_selections(ui, doc, Selections::single(Selection::caret(at)));
-				code.reveal(ui, doc, at, true);
-				code.focus(ui);
+pub fn source_at(ui: &mut UiDocument, root: NodeId, offset: usize) {
+	let switch = FileHandle::from_root(root)
+		.with(ui, |ui, view, doc| {
+			if view.mode == Mode::Source {
+				if let (Some(doc), Some(code)) = (doc.as_deref(), view.views.code) {
+					let at = offset.min(doc.text.len());
+					code.with_view(ui, |ui, code| {
+						code.set_selections(ui, doc, Selections::single(Selection::caret(at)));
+						code.reveal(ui, doc, at, true);
+						code.focus(ui);
+					});
+				}
+				false
+			} else {
+				view.data.jump = Some(offset);
+				true
 			}
-			false
-		} else {
-			view.data.jump = Some(offset);
-			true
-		}
-	};
+		})
+		.unwrap_or(false);
 	if switch {
-		app.mode(id, Mode::Source);
-		// A host that did not switch leaves no place waiting.
-		if let Some(EditorMut { view, .. }) = app.editor(id) {
-			view.data.jump = None;
-		}
+		ui.emit(root, EditorAction::Mode(Mode::Source));
 	} else {
-		app.selection_changed(id);
+		ui.emit(root, EditorAction::SelectionChanged);
 	}
 }

@@ -32,8 +32,8 @@ use stencil_db::sqlite::{Class, ObjectId, Value, project::BrowseSettings, query:
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
-use stencil_kit::grid::{CellStyle, Grid, GridEvent};
-use stencil_ui::{NodeId, Ui};
+use stencil_kit::grid::{CellStyle, GridEvent};
+use stencil_ui::{Document, NodeId};
 use stencil_window::grammar::Grammar;
 pub(super) use table::follow_idx;
 
@@ -169,9 +169,8 @@ pub struct PhoneView {
 	pub rows:       Vec<RowLevel>,
 	/// Pending changes.
 	pub edits:      Edits,
-	/// The edited cells' tint, while any wait.
-	pub tint:       Option<Tint>,
-	/// Edits changed since the grid last painted their tint.
+	/// Edits changed since the grid last painted their tint (kept in the
+	/// browse area's [`super::grid::Presentation`]).
 	tint_dirty:     bool,
 	/// The new record's values while its page shows.
 	pub draft:      Option<Draft>,
@@ -197,29 +196,44 @@ impl PhoneView {
 /// Mounts block `id`'s phone pages: the database page into the Structure
 /// area, the table and row pages into the Browse area.
 pub fn mount(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	structure: &StructureView,
 	browse: &browse::BrowseView,
 	id: u64,
 ) -> PhoneView {
+	let db = db::mount(ui, structure.root, id);
+	ui.on_action(db.pill.root, move |doc, act: &PhoneAct| {
+		let PhoneAct::RevertTimeout(seq) = *act;
+		crate::view::defer(doc, move |app| {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				&& view.phone.edits.seq == seq
+			{
+				view.phone.edits.revert = true;
+				app.render();
+			}
+		});
+		true
+	});
+	let body = browse.body(ui);
 	PhoneView {
-		on:         false,
-		db:         db::mount(ui, structure.root, id),
-		table:      table::mount(ui, browse.root, browse.body, id),
-		row:        row::mount(ui, browse.root, id),
-		rows:       Vec::new(),
-		edits:      Edits::default(),
-		tint:       None,
+		on: false,
+		db,
+		table: table::mount(ui, browse.root, body, id),
+		row: row::mount(ui, browse.root, id),
+		rows: Vec::new(),
+		edits: Edits::default(),
 		tint_dirty: false,
-		draft:      None,
+		draft: None,
 		lead_shown: Vec::new(),
-		sheets:     sheets::Sheets::default(),
+		sheets: sheets::Sheets::default(),
 	}
 }
 
 /// Brings the phone pages of `view` up to date (the phone shell is on).
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
@@ -241,24 +255,19 @@ pub fn sync(
 
 /// The edited cells' look (the warn tone's tint and ink) and which they
 /// are.
-pub(super) fn sync_tint(ui: &Ui<Tern>, view: &mut SqliteView) -> bool {
+pub(super) fn sync_tint(ui: &Document, view: &mut SqliteView) -> bool {
 	let dirty = std::mem::take(&mut view.phone.tint_dirty);
 	let warn = (view.phone.on && !view.phone.edits.list.is_empty())
 		.then(|| ui.node(view.root).style().computed.var_color("--warn"))
 		.flatten();
+	let mut look = view.browse.look.borrow_mut();
 	let Some(warn) = warn else {
-		return view.phone.tint.take().is_some();
+		return look.tint.take().is_some();
 	};
-	if !dirty
-		&& view
-			.phone
-			.tint
-			.as_ref()
-			.is_some_and(|t| t.style.fg == Some(warn))
-	{
+	if !dirty && look.tint.as_ref().is_some_and(|t| t.style.fg == Some(warn)) {
 		return false;
 	}
-	view.phone.tint = Some(Tint {
+	look.tint = Some(Tint {
 		style: CellStyle { fg: Some(warn), bg: Some(warn.with_alpha(0.14)), ..CellStyle::default() },
 		cells: view
 			.phone
@@ -284,7 +293,9 @@ pub fn db_label(app: &Tern, id: u64) -> String {
 
 /// Whether block `id` has a database page (a data file opens on its table).
 fn has_db_page(app: &Tern, id: u64) -> bool {
-	app.stage.sqlite(id).is_some_and(|v| !v.status.data_file)
+	app.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| !v.status.data_file)
 }
 
 /// The phone's levels above where SQLite block `id` is
@@ -300,7 +311,7 @@ pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<Crumb> {
 	if block.area != Area::Browse {
 		return Vec::new();
 	}
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
 	let mut labels = Vec::new();
@@ -313,7 +324,7 @@ pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<Crumb> {
 		let base = rows
 			.iter()
 			.find_map(|r| r.jump.as_ref())
-			.and_then(|j| view.browse.tabs.get(j.from))
+			.and_then(|j| view.browse.tabs.get(j.from).map(|t| t.borrow()))
 			.or_else(|| view.browse.tab())
 			.map_or_default(|t| t.table.name.clone());
 		labels.push(base);
@@ -330,7 +341,11 @@ pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
 	}
 	let mut left = levels;
 	while left > 0 {
-		let Some(level) = app.stage.sqlite_mut(id).and_then(|v| v.phone.rows.pop()) else {
+		let Some(level) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			.and_then(|v| v.phone.rows.pop())
+		else {
 			break;
 		};
 		left -= 1;
@@ -347,14 +362,19 @@ pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
 /// its foreign key's tab and filter.
 fn leave_row(app: &mut Tern, id: u64, level: &RowLevel) {
 	if level.new
-		&& let Some(view) = app.stage.sqlite_mut(id)
+		&& let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::sqlite::SqliteView>(id)
 	{
 		view.phone.draft = None;
 	}
 	let Some(jump) = &level.jump else {
 		return;
 	};
-	let at = app.stage.sqlite(id).map_or(0, |v| v.browse.current);
+	let at = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map_or(0, |v| v.browse.current);
 	browse::close_tab(app, id, at);
 	let (table, column, before) = (jump.table.clone(), jump.column.clone(), jump.before.clone());
 	app.session.update_sqlite_project(id, |p| {
@@ -369,7 +389,10 @@ fn leave_row(app: &mut Tern, id: u64, level: &RowLevel) {
 
 /// Pushes the table page of `table` over the database page.
 pub fn open_table(app: &mut Tern, id: u64, table: &ObjectId) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.phone.rows.clear();
 		view.phone.draft = None;
 	}
@@ -388,11 +411,17 @@ pub fn open_filter(app: &mut Tern, id: u64, col: Option<usize>) {
 	sheets::open_filter(app, id, col, None);
 }
 
+/// Scoped action emitted when the capsule's undo window expires.
+#[derive(Clone, Copy)]
+enum PhoneAct {
+	RevertTimeout(u32),
+}
+
 /// `page` arrives as a pushed page: it slides in from the right on a
 /// smooth spring (`.sqp-in`).
-fn push_in(ui: &mut Ui<Tern>, page: NodeId) {
+fn push_in(ui: &mut Document, page: NodeId) {
 	ui.add_class(page, "sqp-in");
-	ui.after(600.0, move |app: &mut Tern| app.ui.remove_class(page, "sqp-in"));
+	ui.after_for(page, 600.0, move |doc| doc.remove_class(page, "sqp-in"));
 }
 
 /// A secondary press on a page's object: the long-press menu's impact.
@@ -404,7 +433,11 @@ fn lifted(app: &mut Tern) {
 /// page, a header tap steps the sort (↑ ↓ off), a long press lifts its
 /// menu. Whether the event was the phone's alone.
 pub fn grid_event(app: &mut Tern, id: u64, event: &GridEvent) -> bool {
-	if !app.stage.sqlite(id).is_some_and(|v| v.phone.on) {
+	if !app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| v.phone.on)
+	{
 		return false;
 	}
 	match *event {
@@ -431,12 +464,16 @@ pub fn grid_event(app: &mut Tern, id: u64, event: &GridEvent) -> bool {
 /// left (the columns before it hidden unless the table is in
 /// [`PhoneView::lead_shown`]).
 pub fn shape_grid(
-	grid: &mut Grid,
+	ui: &mut Document,
+	grid: stencil_kit::GridHandle,
 	query: &Query,
 	meta: &browse::Meta,
 	settings: &BrowseSettings,
 	phone: &PhoneView,
 ) {
+	let Some(grid) = grid.get_mut(ui) else {
+		return;
+	};
 	grid.set_row_numbers(false);
 	grid.set_extra_row(false);
 	grid.set_activate(true);
@@ -488,7 +525,7 @@ pub fn take_draft(app: &mut Tern, id: u64, cell: &super::cell::CellRef, value: &
 	}
 	if let Some(draft) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.phone.draft.as_mut())
 		&& let Some(slot) = draft.values.get_mut(cell.column)
 	{
@@ -558,7 +595,11 @@ fn changed(view: &mut SqliteView) {
 /// Undo takes the last change back. Whether its toast is the phone's to
 /// leave out (the capsule shows the outcome).
 pub fn landed(app: &mut Tern, id: u64, done: &str, failure: Option<&str>) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.phone.on) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.phone.on)
+	else {
 		return false;
 	};
 	let edits = &mut view.phone.edits;
@@ -602,7 +643,7 @@ pub fn landed(app: &mut Tern, id: u64, done: &str, failure: Option<&str>) -> boo
 
 /// The change capsule over the visible page's pill: the last change and
 /// where it is, Undo (Revert… after 4 s) and Write.
-fn sync_capsule(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
+fn sync_capsule(ui: &mut Document, view: &mut SqliteView, block: &SqliteBlock) {
 	let id = view.id;
 	let dirty = view.status.dirty && !view.status.read_only;
 	// Nothing pending once the database says so; a change just noted waits
@@ -641,24 +682,24 @@ fn sync_capsule(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 	};
 	// The quiet button says Undo for 4 s after a change, then Revert….
 	if !revert {
-		ui.after(UNDO_MS, move |app: &mut Tern| {
-			if let Some(view) = app.stage.sqlite_mut(id)
-				&& view.phone.edits.seq == seq
-			{
-				view.phone.edits.revert = true;
-				app.render();
-			}
+		let owner = pills[0].root;
+		ui.after_for(owner, UNDO_MS, move |doc| {
+			doc.emit(owner, PhoneAct::RevertTimeout(seq));
 		});
 	}
 	for pill in pills {
 		let mut cap = Capsule::new(text.clone())
 			.sub(sub.clone())
-			.commit("Write", move |app| super::write(app, id))
+			.commit("Write", move |doc| crate::view::defer(doc, move |app| super::write(app, id)))
 			.busy(writing);
 		cap = if revert {
-			cap.undo(tr!("sqlite.phone.revert"), move |app| ask_revert(app, id))
+			cap.undo(tr!("sqlite.phone.revert"), move |doc| {
+				crate::view::defer(doc, move |app| ask_revert(app, id));
+			})
 		} else {
-			cap.undo(tr!("sqlite.phone.undo"), move |app| super::undo(app, id))
+			cap.undo(tr!("sqlite.phone.undo"), move |doc| {
+				crate::view::defer(doc, move |app| super::undo(app, id));
+			})
 		};
 		if let Some(message) = &error {
 			cap = cap.error(message.clone());
@@ -670,7 +711,7 @@ fn sync_capsule(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 /// Revert… in the capsule: confirms with the exact scope, then drops every
 /// unwritten change.
 fn ask_revert(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let list = &view.phone.edits.list;
@@ -756,7 +797,7 @@ impl Script {
 			Self::Table(name) => {
 				let table = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.schema.browsables().into_iter().find(|t| t.name == *name));
 				let Some(table) = table else {
 					return fail(tr!(
@@ -810,7 +851,7 @@ impl Script {
 			Self::Filter(name) => {
 				let col = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.browse.tab())
 					.and_then(|t| t.meta.columns.iter().position(|c| c.name == *name))
 					.map(|i| i + 1);

@@ -23,93 +23,65 @@ use stencil_git::{
 	repo::{OpenMode, PendingKind, RowAction},
 };
 use stencil_i18n::tr;
+use stencil_kit::{Segmented, SegmentedAction};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, ui};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{body, head, nodes, open, surface, surface_mut};
+use super::{body, head, open, split};
 use crate::view::{
 	Tern,
-	git::{self, Origin, changes, fmt, patch_view},
+	git::{
+		self, Origin, changes, fmt,
+		patch_view::{self, Zeros},
+	},
 	touch::{self, Haptic},
 };
 
-/// What the phone's parts of block `id`'s surface last showed.
-#[derive(Default)]
-pub struct Phone {
-	/// The control row.
-	head: Option<HeadKey>,
-	/// The thumb bar.
-	bar:  Option<BarKey>,
-	/// The pinned hunk bar.
-	pin:  Option<PinKey>,
+#[derive(Clone, Copy)]
+enum PhoneDiffAction {
+	ToggleScope(bool),
+	BackToDiff,
+	ViewSheet,
+	Step(isize),
+	StageFile,
+	ClearRows,
+	ConfirmRows,
+	ApplyRows(RowAction),
 }
 
-/// What the control row shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct HeadKey {
-	/// Which trees.
-	scope: Scope,
-	/// Diff, whole file or history.
-	mode:  OpenMode,
-	/// Working-tree files: whether the staged and unstaged sides exist.
-	sides: Option<(bool, bool)>,
-	/// Added / removed lines once the diff loaded.
-	stats: Option<(u32, u32)>,
-}
-
-/// What the thumb bar shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BarKey {
-	/// Reading: the change stepper and, for a working-tree side, the
-	/// stage or unstage pill.
-	Read {
-		/// Current change and change count.
-		hunks: (usize, usize),
-		/// `Some(staged)` for a working-tree side.
-		side:  Option<bool>,
-		/// A stage, unstage or discard is running.
-		busy:  bool,
-	},
-	/// Lines picked: clear, Discard… (unstaged), Stage (Unstage) N lines.
-	Pick {
-		/// Picked change lines.
-		lines:  usize,
-		/// The pick is on the staged side.
-		staged: bool,
-	},
-}
-
-/// What the pinned hunk bar shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PinKey {
-	/// The hunk under the top of the view.
-	hunk:   usize,
-	/// Its header row.
-	row:    usize,
-	/// Its `@@ … @@` range and context.
-	header: String,
-	/// Its actions: `Some(staged)` on a working-tree side.
-	side:   Option<bool>,
-}
-
-/// Forgets what block `id`'s phone parts showed (the surface closed, or
-/// the desktop's header took over).
-pub fn reset(app: &mut Tern, id: u64) {
-	let Some(diff) = surface_mut(app, id) else {
-		return;
-	};
-	let was = std::mem::take(&mut diff.phone);
-	let n = diff.n;
-	if was.head.is_some() {
-		app.ui.clear_children(n.head);
-	}
-	if was.bar.is_some() {
-		app.ui.clear_children(n.foot);
-	}
-	if was.pin.is_some() {
-		app.ui.clear_children(n.pin);
-		app.ui.add_class(n.pin, "none");
-	}
+pub(super) fn install(doc: &mut Document, root: NodeId, id: u64) {
+	doc.on_action::<PhoneDiffAction>(root, move |doc, &action| {
+		crate::view::defer(doc, move |app| match action {
+			PhoneDiffAction::ToggleScope(staged) => {
+				touch::haptic(app, Haptic::Selection);
+				head::toggle_scope(
+					app,
+					id,
+					if staged {
+						Scope::Staged
+					} else {
+						Scope::Unstaged
+					},
+				);
+			},
+			PhoneDiffAction::BackToDiff => head::set_mode(app, id, OpenMode::Diff),
+			PhoneDiffAction::ViewSheet => super::view_sheet(app, id),
+			PhoneDiffAction::Step(delta) => step(app, id, delta),
+			PhoneDiffAction::StageFile => stage_file(app, id),
+			PhoneDiffAction::ClearRows => {
+				git::with_repo(app, id, |repo, _| repo.clear_rows());
+				touch::haptic(app, Haptic::Selection);
+				app.render();
+			},
+			PhoneDiffAction::ConfirmRows => changes::confirm_rows(app, id),
+			PhoneDiffAction::ApplyRows(action) => {
+				git::with_repo(app, id, |repo, notes| repo.apply_rows(action, notes));
+				touch::haptic(app, Haptic::Light);
+				app.render();
+			},
+		});
+		true
+	});
 }
 
 /// The working-tree side block `id`'s open file shows (`Some(staged)`).
@@ -121,8 +93,8 @@ fn side(app: &Tern, id: u64) -> Option<bool> {
 	}
 }
 
-/// Rebuilds block `id`'s control row when what it shows changed.
-pub fn sync_head(app: &mut Tern, id: u64) {
+/// Patches block `id`'s control row.
+pub(super) fn sync_head(app: &mut Tern, id: u64, ctl: NodeId) {
 	let Some(repo) = git::repo(app, id) else {
 		return;
 	};
@@ -131,193 +103,179 @@ pub fn sync_head(app: &mut Tern, id: u64) {
 	};
 	let req = &open.request;
 	let doc = open.doc.as_ref().filter(|d| d.request == *req);
-	let next = HeadKey {
-		scope: req.scope.clone(),
-		mode:  open.mode,
-		sides: matches!(req.scope, Scope::Staged | Scope::Unstaged).then(|| {
-			let file = repo.snap.working.files.iter().find(|f| f.path == req.path);
-			file.map_or_default(|f| (f.staged.is_some(), f.unstaged.is_some()))
-		}),
-		stats: doc.filter(|d| !d.binary).map(|d| (d.adds, d.dels)),
-	};
-	if surface(app, id).is_some_and(|d| d.phone.head.as_ref() == Some(&next)) {
-		return;
-	}
-	let Some(head) = nodes(app, id).map(|n| n.head) else {
-		return;
-	};
-	let ui = &mut app.ui;
-	ui.clear_children(head);
-	let r = ui!(ui, head =>
-		<div class="kp-dctl">
-			<div ref=sides class="kp-sides"/>
-			<span class="spacer"/>
-			<span ref=stat class="kp-dstat"/>
-			<button class="kp-vbtn tp-press tp-btn" title={tr!("git.diff_phone.view_options")} aria-label={tr!("git.diff_phone.view_options")}
-				on:click={move |app: &mut Tern, _| super::view_sheet(app, id)}><i:sliders/></button>
-		</div>
-	);
-	if let Some((staged, unstaged)) = next.sides {
-		let on_staged = next.scope == Scope::Staged;
-		let other = if on_staged { unstaged } else { staged };
-		let seg = stencil_kit::Segmented::default()
+	let sides = side(app, id).map(|on_staged| {
+		let other = repo.snap.working.files.iter().any(|f| {
+			f.path == req.path
+				&& if on_staged {
+					f.unstaged.is_some()
+				} else {
+					f.staged.is_some()
+				}
+		});
+		let props = Segmented::default()
 			.option("unstaged", tr!("git.diff_phone.unstaged"))
 			.option("staged", tr!("git.diff_phone.staged"))
-			.value(if on_staged { "staged" } else { "unstaged" })
-			.on_change(move |app: &mut Tern, value| {
-				touch::haptic(app, Haptic::Selection);
-				let scope = if value == "staged" {
-					Scope::Staged
-				} else {
-					Scope::Unstaged
-				};
-				head::toggle_scope(app, id, scope);
-			})
-			.mount(ui, r.sides);
-		ui.add_class(seg.root, "kd-sides");
-		ui.toggle_class(seg.root, "locked", !other);
-		ui.set_attr(seg.root, "aria-label", tr!("git.diff_phone.side"));
-		if !other {
-			ui.set_attr(seg.root, "aria-disabled", "true");
-			ui.set_attr(seg.root, "title", tr!("git.diff_phone.this_file_has_no_change_on"));
-		}
-	}
-	let mode = match next.mode {
+			.value(if on_staged { "staged" } else { "unstaged" });
+		(props, other)
+	});
+	let mode = match open.mode {
 		OpenMode::Diff => None,
 		OpenMode::File => Some(tr!("git.diff_phone.whole_file")),
 		OpenMode::History => Some(tr!("git.diff_phone.history")),
 	};
-	if let Some(mode) = mode {
-		ui!(ui, r.sides =>
-			<button class="kp-mode tp-press tp-btn" title={tr!("git.diff_phone.back_to_the_diff")} aria-label={tr!("git.diff_phone.mode_back_to_the_diff", mode = &mode)}
-				on:click={move |app: &mut Tern, _| head::set_mode(app, id, OpenMode::Diff)}>
-				{mode}<i:x/>
-			</button>
+	let stat_parts = doc.filter(|d| !d.binary).map(|d| {
+		patch_view::diffstat_parts(
+			stencil_diff::patch::Diffstat { added: d.adds as usize, removed: d.dels as usize },
+			Zeros::Show,
+		)
+	});
+	let mut sides_node = None;
+	let locked = sides.as_ref().is_some_and(|(_, other)| !other);
+	ui!(patch &mut app.ui, ctl =>
+		<div>
+		<div class="kp-sides">
+			if let Some((props, other)) = sides {
+				<Segmented ref={&mut sides_node} props={props} class="kd-sides" class:locked={!other}
+					aria-label={tr!("git.diff_phone.side")}
+					aria-disabled={(!other).then_some("true")}
+					on:action={move |doc, node, act: &SegmentedAction| {
+						let SegmentedAction::Select(value) = act;
+						if other {
+							doc.emit(node, PhoneDiffAction::ToggleScope(value == "staged"));
+						}
+						true
+					}}/>
+			}
+			if let Some(mode) = mode {
+				<button class="kp-mode tp-press tp-btn"
+					title={tr!("git.diff_phone.back_to_the_diff")}
+					aria-label={tr!("git.diff_phone.mode_back_to_the_diff", mode = &mode)}
+					on:click={PhoneDiffAction::BackToDiff}>
+					{mode}<i:x/>
+				</button>
+			}
+		</div>
+		<span class="spacer"/>
+		<span class="kp-dstat">
+			if let Some((plus, minus)) = stat_parts
+				&& (plus.is_some() || minus.is_some())
+			{
+				<span class="ki-lines">
+					if let Some(a) = plus { <span class="a">{a}</span> }
+					if let Some(d) = minus { <span class="d">{d}</span> }
+				</span>
+			}
+		</span>
+		<button class="kp-vbtn tp-press tp-btn"
+			title={tr!("git.diff_phone.view_options")}
+			aria-label={tr!("git.diff_phone.view_options")}
+			on:click={PhoneDiffAction::ViewSheet}><i:sliders/></button>
+		</div>
+	);
+	if let Some(node) = sides_node {
+		app.ui.patch_attr(
+			node,
+			"title",
+			locked.then(|| tr!("git.diff_phone.this_file_has_no_change_on")),
 		);
-	}
-	if let Some((a, d)) = next.stats {
-		patch_view::diffstat(
-			ui,
-			r.stat,
-			stencil_diff::patch::Diffstat { added: a as usize, removed: d as usize },
-			patch_view::Zeros::Show,
-		);
-	}
-	if let Some(diff) = surface_mut(app, id) {
-		diff.phone.head = Some(next);
 	}
 }
 
-/// Rebuilds block `id`'s thumb bar when what it shows changed.
-pub fn sync_bar(app: &mut Tern, id: u64) {
-	let next = open(app, id).filter(|o| o.mode == OpenMode::Diff).map(|o| {
-		let side = side(app, id);
-		if let (false, Some(staged)) = (o.rows.is_empty(), side) {
-			return BarKey::Pick { lines: o.line_selection().len(), staged };
-		}
-		let hunks = o
-			.doc
-			.as_ref()
-			.filter(|d| d.request == o.request)
-			.map_or((0, 0), |d| (o.hunk, d.hunks.len()));
-		let busy = git::repo(app, id).is_some_and(|r| {
+/// A pick replaces the stepper *inside* the same toolbar. Only that
+/// transition plays the morph, not cursor or busy-state changes.
+pub(super) fn sync_bar(app: &mut Tern, id: u64, bar: NodeId) {
+	let Some(o) = open(app, id) else {
+		return;
+	};
+	let side = side(app, id);
+	let pick = side.filter(|_| !o.rows.is_empty());
+	let selection = pick.map(|staged| {
+		let lines = head::picked_lines(o);
+		let count = tr!("git.diff_phone.count_plural_one_line_other_lines", count = lines);
+		let (verb, action) = if staged {
+			(tr!("git.diff_phone.unstage"), RowAction::Unstage)
+		} else {
+			(tr!("git.diff_phone.stage"), RowAction::Stage)
+		};
+		let primary_label = format!("{verb} {count}");
+		(staged, lines, count, action, primary_label)
+	});
+	let (cur, n) = o
+		.doc
+		.as_ref()
+		.filter(|d| d.request == o.request)
+		.map_or((0, 0), |d| (o.hunk, d.hunks.len()));
+	let busy = side.is_some()
+		&& pick.is_none()
+		&& git::repo(app, id).is_some_and(|r| {
 			r.running
 				.iter()
 				.any(|p| r.pending_kind(p.ticket) == Some(PendingKind::Worktree))
 		});
-		BarKey::Read { hunks, side, busy }
-	});
-	let Some(diff) = surface_mut(app, id) else {
-		return;
-	};
-	if diff.phone.bar == next {
-		return;
-	}
-	let (foot, was) = (diff.n.foot, diff.phone.bar);
-	diff.phone.bar = next;
 	let ui = &mut app.ui;
-	ui.clear_children(foot);
-	let Some(k) = next else {
-		return;
-	};
-	let morphed = matches!(
-		(was, k),
-		(Some(BarKey::Read { .. }), BarKey::Pick { .. })
-			| (Some(BarKey::Pick { .. }), BarKey::Read { .. })
-	);
-	let bar = ui!(ui, foot => <div class="kp-thumb" class:morph={morphed} role="toolbar" aria-label={tr!("git.diff_phone.diff_actions")}/>).root;
-	match k {
-		BarKey::Read { hunks: (cur, n), side, busy } => {
-			let label = if n == 0 {
-				String::from("0/0")
-			} else {
-				format!("{}/{n}", cur + 1)
-			};
-			ui!(ui, bar =>
-				<span class="kp-step">
-					<button class="kp-tb tp-press tp-btn" title={tr!("git.diff_phone.previous_change")} aria-label={tr!("git.diff_phone.previous_change")}
-						on:click={move |app: &mut Tern, _| step(app, id, -1)}><i:chev-up/></button>
-					<span class="kp-hn" title={tr!("git.diff_phone.current_change")}>{label}</span>
-					<button class="kp-tb tp-press tp-btn" title={tr!("git.diff_phone.next_change_rolls_into_the_next")} aria-label={tr!("git.diff_phone.next_change")}
-						on:click={move |app: &mut Tern, _| step(app, id, 1)}><i:chev/></button>
-				</span>
-			);
-			ui!(ui, bar => <span class="spacer"/>);
-			if let Some(staged) = side {
-				let b = if staged {
-					ui!(ui, bar =>
-						<button class="kp-primary tp-press tp-btn" title={tr!("git.diff_phone.unstage_the_whole_file_and_open")}
-							on:click={move |app: &mut Tern, _| stage_file(app, id)}><i:minus/>{tr!("git.diff_phone.unstage_file")}</button>
-					)
-					.root
-				} else {
-					ui!(ui, bar =>
-						<button class="kp-primary tp-press tp-btn" title={tr!("git.diff_phone.stage_the_whole_file_and_open")}
-							on:click={move |app: &mut Tern, _| stage_file(app, id)}><i:plus/>{tr!("git.diff_phone.stage_file")}</button>
-					)
-					.root
-				};
-				if busy {
-					ui.set_attr(b, "disabled", true);
-				}
-			}
-		},
-		BarKey::Pick { lines, staged } => {
-			let count = tr!("git.diff_phone.count_plural_one_line_other_lines", count = lines);
-			ui!(ui, bar =>
-				<button class="kp-tb tp-press tp-btn" title={tr!("git.diff_phone.clear_the_pick")} aria-label={tr!("git.diff_phone.clear_the_pick")}
-					on:click={move |app: &mut Tern, _| {
-						git::with_repo(app, id, |repo, _| repo.clear_rows());
-						touch::haptic(app, Haptic::Selection);
-						app.render();
-					}}><i:x/></button>
-			);
-			if !staged {
-				ui!(ui, bar =>
-					<button class="kp-quiet bad tp-press tp-btn" title={tr!("git.diff_phone.discard_count_from_the_working_tree", count = &count)}
-						on:click={move |app: &mut Tern, _| changes::confirm_rows(app, id)}>{tr!("git.diff_phone.discard")}</button>
-				);
-			}
-			ui!(ui, bar => <span class="spacer"/>);
-			let (verb, action) = if staged {
-				(tr!("git.diff_phone.unstage"), RowAction::Unstage)
-			} else {
-				(tr!("git.diff_phone.stage"), RowAction::Stage)
-			};
-			let b = ui!(ui, bar =>
-				<button class="kp-primary tp-press tp-btn" title={format!("{verb} {count}")}
-					on:click={move |app: &mut Tern, _| {
-						git::with_repo(app, id, |repo, notes| repo.apply_rows(action, notes));
-						touch::haptic(app, Haptic::Light);
-						app.render();
-					}}>{format!("{verb} {count}")}</button>
-			)
-			.root;
-			if lines == 0 {
-				ui.set_attr(b, "disabled", true);
-			}
-		},
+	if !ui.children(bar).is_empty()
+		&& ui
+			.children(bar)
+			.iter()
+			.any(|&node| ui.has_class(node, "kp-step"))
+			== pick.is_some()
+	{
+		ui.add_class(bar, "morph");
+		ui.after_for(bar, 300.0, move |doc| doc.remove_class(bar, "morph"));
 	}
+	ui!(patch ui, bar =>
+		<div>
+			if pick.is_none() {
+				<span class="kp-step">
+					<button class="kp-tb tp-press tp-btn"
+						title={tr!("git.diff_phone.previous_change")}
+						aria-label={tr!("git.diff_phone.previous_change")}
+						on:click={PhoneDiffAction::Step(-1)}><i:chev-up/></button>
+					<span class="kp-hn" title={tr!("git.diff_phone.current_change")}>
+						{if n == 0 { String::from("0/0") } else { format!("{}/{n}", cur + 1) }}
+					</span>
+					<button class="kp-tb tp-press tp-btn"
+						title={tr!("git.diff_phone.next_change_rolls_into_the_next")}
+						aria-label={tr!("git.diff_phone.next_change")}
+						on:click={PhoneDiffAction::Step(1)}><i:chev/></button>
+				</span>
+				<span class="spacer"/>
+				if let Some(staged) = side {
+					if staged {
+						<button class="kp-primary tp-press tp-btn" disabled={busy}
+							title={tr!("git.diff_phone.unstage_the_whole_file_and_open")}
+							on:click={PhoneDiffAction::StageFile}>
+							<i:minus/>{tr!("git.diff_phone.unstage_file")}
+						</button>
+					} else {
+						<button class="kp-primary tp-press tp-btn" disabled={busy}
+							title={tr!("git.diff_phone.stage_the_whole_file_and_open")}
+							on:click={PhoneDiffAction::StageFile}>
+							<i:plus/>{tr!("git.diff_phone.stage_file")}
+						</button>
+					}
+				}
+			} else if let Some((staged, lines, count, action, primary_label)) = selection {
+				<button class="kp-tb tp-press tp-btn"
+					title={tr!("git.diff_phone.clear_the_pick")}
+					aria-label={tr!("git.diff_phone.clear_the_pick")}
+					on:click={PhoneDiffAction::ClearRows}><i:x/></button>
+				if !staged {
+					<button class="kp-quiet bad tp-press tp-btn"
+						title={tr!("git.diff_phone.discard_count_from_the_working_tree", count = &count)}
+						on:click={PhoneDiffAction::ConfirmRows}>
+						{tr!("git.diff_phone.discard")}
+					</button>
+				}
+				<span class="spacer"/>
+				<button class="kp-primary tp-press tp-btn" disabled={lines == 0}
+					title={&primary_label}
+					on:click={PhoneDiffAction::ApplyRows(action)}>
+					{primary_label}
+				</button>
+			}
+		</div>
+	);
 }
 
 /// The thumb bar's ⌃ / ⌄: block `id`'s previous or next change, rolling
@@ -400,61 +358,54 @@ fn stage_file(app: &mut Tern, id: u64) {
 
 /// Shows the hunk under the top of block `id`'s rows in its pinned bar.
 pub fn sync_pin(app: &mut Tern, id: u64) {
-	let side = side(app, id);
-	let pick = surface(app, id).is_some_and(body::picks);
-	let next = body::top_hunk(app, id).map(|(hunk, row, header)| PinKey {
-		hunk,
-		row,
-		header,
-		side: side.filter(|_| pick),
-	});
-	let Some(diff) = surface_mut(app, id) else {
+	let phone = crate::view::phone::on(app) && open(app, id).is_some();
+	let side = side(app, id).filter(|_| open(app, id).is_some_and(|o| body::picks(o, true)));
+	let Some((ui, diff)) = split(app, id) else {
 		return;
 	};
-	if diff.phone.pin == next {
-		return;
-	}
-	let pin = diff.n.pin;
-	diff.phone.pin.clone_from(&next);
-	let ui = &mut app.ui;
-	ui.clear_children(pin);
-	ui.toggle_class(pin, "none", next.is_none());
-	let Some(k) = next else {
-		return;
-	};
-	let (range, context) = patch_view::hunk_header(&k.header);
-	let r = ui!(ui, pin =>
-		<div class="kp-hbar">
-			<span class="kd-hh">{range}</span>
-			<span class="kd-hx">{context.to_owned()}</span>
-			<span class="spacer"/>
-			<span ref=acts class="kp-hacts"/>
+	let pin = super::child(ui, diff.n.view(ui), "kp-hpin");
+	let hunk = phone.then(|| body::top_hunk(ui, diff)).flatten();
+	let hidden = hunk.is_none();
+	ui!(patch ui, pin =>
+		<div class:none={hidden}>
+		for (revision, h) in hunk.into_iter(), key = (revision, h.row) {
+			<div class="kp-hbar" memo={side}>
+				{|doc, parent| {
+					let (range, context) = patch_view::hunk_header(&h.header);
+					ui!(retain doc, parent =>
+						<span class="kd-w">
+							<span class="kd-hh">{range}</span>
+							<span class="kd-hx">{context}</span>
+						</span>
+					)
+				}}
+				<span class="spacer"/>
+				<span class="kp-hacts">
+					match side {
+						Some(false) => {
+							<button class="kp-hb bad tp-press tp-btn"
+								title={tr!("git.diff_phone.discard_this_hunk_from_the_working")}
+								on:click={body::RowsAction::ApplyHunk { revision, header: h.row, action: RowAction::Discard }}>
+								{tr!("git.diff_phone.discard_2")}
+							</button>
+							<button class="kp-hb tp-press tp-btn"
+								title={tr!("git.diff_phone.stage_this_hunk")}
+								on:click={body::RowsAction::ApplyHunk { revision, header: h.row, action: RowAction::Stage }}>
+								{tr!("git.diff_phone.stage_hunk")}
+							</button>
+						},
+						Some(true) => {
+							<button class="kp-hb tp-press tp-btn"
+								title={tr!("git.diff_phone.unstage_this_hunk")}
+								on:click={body::RowsAction::ApplyHunk { revision, header: h.row, action: RowAction::Unstage }}>
+								{tr!("git.diff_phone.unstage_hunk")}
+							</button>
+						},
+						None => {},
+					}
+				</span>
+			</div>
+		}
 		</div>
 	);
-	let row = k.row;
-	match k.side {
-		Some(false) => {
-			ui!(ui, r.acts =>
-				<button class="kp-hb bad tp-press tp-btn" title={tr!("git.diff_phone.discard_this_hunk_from_the_working")}
-					on:click={move |app: &mut Tern, _| body::apply_hunk(app, id, row, RowAction::Discard)}>{tr!("git.diff_phone.discard_2")}</button>
-			);
-			ui!(ui, r.acts =>
-				<button class="kp-hb tp-press tp-btn" title={tr!("git.diff_phone.stage_this_hunk")}
-					on:click={move |app: &mut Tern, _| {
-						body::apply_hunk(app, id, row, RowAction::Stage);
-						touch::haptic(app, Haptic::Light);
-					}}>{tr!("git.diff_phone.stage_hunk")}</button>
-			);
-		},
-		Some(true) => {
-			ui!(ui, r.acts =>
-				<button class="kp-hb tp-press tp-btn" title={tr!("git.diff_phone.unstage_this_hunk")}
-					on:click={move |app: &mut Tern, _| {
-						body::apply_hunk(app, id, row, RowAction::Unstage);
-						touch::haptic(app, Haptic::Light);
-					}}>{tr!("git.diff_phone.unstage_hunk")}</button>
-			);
-		},
-		None => {},
-	}
 }

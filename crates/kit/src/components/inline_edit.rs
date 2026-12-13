@@ -1,16 +1,24 @@
 //! Single-line edit-in-place field with host-owned positioning and validation.
 
-use std::rc::Rc;
+use std::marker::PhantomData;
 
-use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Document, EventKind, Handle, Key, NodeId, RetainedComponent, Tag};
 
-type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
-type OnEvent<A> = Rc<dyn Fn(&mut A)>;
-type Validate<A> = Rc<dyn Fn(&mut A, &str) -> bool>;
-type OnMove<A> = Rc<dyn Fn(&mut A, &str, InlineEditDirection)>;
-
-/// A key handler that reports whether it handled the event.
-type OnKey<A> = Rc<dyn Fn(&mut A, &mut Event) -> bool>;
+/// What a retained [`InlineEdit`] bubbles ([`Document::emit`]): an edit, a
+/// commit (Enter or blur), a cancel (Esc) or a Tab field-walk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InlineEditAction {
+	/// The text after an edit.
+	Input(String),
+	/// The text on Enter.
+	Commit(String),
+	/// The text when the field loses focus.
+	Blur(String),
+	/// Esc was pressed.
+	Cancel,
+	/// Tab was pressed, with the field-walk direction.
+	Move(String, InlineEditDirection),
+}
 
 /// Initial selection in an inline editor.
 #[derive(Clone, Copy, Default)]
@@ -47,18 +55,14 @@ impl Handle for InlineEditHandle {
 }
 
 /// Edit a row or span in place; the host controls positioning and lifetime.
-pub struct InlineEdit<A: 'static> {
+pub struct InlineEdit<A: 'static = ()> {
 	value:          String,
 	label:          String,
 	class:          String,
 	selection:      InlineSelection,
 	focus_on_mount: bool,
-	on_input:       Option<OnText<A>>,
-	on_commit:      Option<OnText<A>>,
-	on_cancel:      Option<OnEvent<A>>,
-	on_move:        Option<OnMove<A>>,
-	on_key:         Option<OnKey<A>>,
-	validate:       Option<Validate<A>>,
+	walk:           bool,
+	_marker:        PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Default for InlineEdit<A> {
@@ -69,12 +73,8 @@ impl<A: 'static> Default for InlineEdit<A> {
 			class:          String::new(),
 			selection:      InlineSelection::All,
 			focus_on_mount: true,
-			on_input:       None,
-			on_commit:      None,
-			on_cancel:      None,
-			on_move:        None,
-			on_key:         None,
-			validate:       None,
+			walk:           false,
+			_marker:        PhantomData,
 		}
 	}
 }
@@ -116,45 +116,10 @@ impl<A: 'static> InlineEdit<A> {
 		self
 	}
 
-	/// Called after each edit.
+	/// Enables Tab / Shift+Tab field-walk emission ([`InlineEditAction::Move`]).
 	#[must_use]
-	pub fn on_input(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_input = Some(Rc::new(f));
-		self
-	}
-
-	/// Rejects a commit when the callback returns false.
-	#[must_use]
-	pub fn validate(mut self, f: impl Fn(&mut A, &str) -> bool + 'static) -> Self {
-		self.validate = Some(Rc::new(f));
-		self
-	}
-
-	/// Called on Enter or blur with the validated text.
-	#[must_use]
-	pub fn on_commit(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_commit = Some(Rc::new(f));
-		self
-	}
-
-	/// Called on Escape.
-	#[must_use]
-	pub fn on_cancel(mut self, f: impl Fn(&mut A) + 'static) -> Self {
-		self.on_cancel = Some(Rc::new(f));
-		self
-	}
-
-	/// Handles a key before the standard edit keys; return true when consumed.
-	#[must_use]
-	pub fn on_key(mut self, f: impl Fn(&mut A, &mut Event) -> bool + 'static) -> Self {
-		self.on_key = Some(Rc::new(f));
-		self
-	}
-
-	/// Called on Tab with the current value and field-walking direction.
-	#[must_use]
-	pub fn on_move(mut self, f: impl Fn(&mut A, &str, InlineEditDirection) + 'static) -> Self {
-		self.on_move = Some(Rc::new(f));
+	pub const fn walk(mut self, walk: bool) -> Self {
+		self.walk = walk;
 		self
 	}
 }
@@ -169,77 +134,20 @@ fn stem_end(value: &str) -> usize {
 	}
 }
 
-impl<A: HasUi> Component<A> for InlineEdit<A> {
-	type Handle = InlineEditHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> InlineEditHandle {
+impl<A: 'static> InlineEdit<A> {
+	/// The editor's canonical Document mount: the input, its host classes,
+	/// initial value and initial selection; the typed [`InlineEditAction`]s
+	/// bubble on edit.
+	pub fn render(self, ui: &mut Document, parent: NodeId) -> InlineEditHandle {
 		let input = ui.create(Tag::Input);
 		for class in self.class.split_whitespace() {
 			ui.add_class(input, class);
 		}
 		ui.set_attr(input, "type", "text");
 		ui.set_attr(input, "spellcheck", "false");
-		ui.set_attr(input, "aria-label", self.label);
+		ui.set_attr(input, "aria-label", self.label.clone());
 		ui.append(parent, input);
 		ui.set_input_value(input, &self.value);
-		if let Some(on_input) = self.on_input {
-			ui.on(input, EventKind::Input, move |app: &mut A, _| {
-				let value = app.ui().input_value(input).to_owned();
-				on_input(app, &value);
-			});
-		}
-		let commit = self.on_commit;
-		let validate = self.validate;
-		let on_blur = commit.clone();
-		let validate_blur = validate.clone();
-		ui.on(input, EventKind::Blur, move |app: &mut A, _| {
-			let value = app.ui().input_value(input).to_owned();
-			if validate_blur.as_ref().is_none_or(|f| f(app, &value))
-				&& let Some(f) = &on_blur
-			{
-				f(app, &value);
-			}
-		});
-		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev| {
-			if self.on_key.as_ref().is_some_and(|f| f(app, ev)) {
-				return;
-			}
-			match ev.key {
-				Some(Key::Enter) => {
-					ev.prevent();
-					ev.stop();
-					let value = app.ui().input_value(input).to_owned();
-					if validate.as_ref().is_none_or(|f| f(app, &value))
-						&& let Some(f) = &commit
-					{
-						f(app, &value);
-					}
-				},
-				Some(Key::Escape) => {
-					ev.prevent();
-					ev.stop();
-					if let Some(f) = &self.on_cancel {
-						f(app);
-					}
-				},
-				Some(Key::Tab) if self.on_move.is_some() => {
-					ev.prevent();
-					ev.stop();
-					let value = app.ui().input_value(input).to_owned();
-					if validate.as_ref().is_none_or(|f| f(app, &value))
-						&& let Some(f) = &self.on_move
-					{
-						let direction = if ev.mods.shift {
-							InlineEditDirection::Previous
-						} else {
-							InlineEditDirection::Next
-						};
-						f(app, &value, direction);
-					}
-				},
-				_ => ev.stop(),
-			}
-		});
 		if self.focus_on_mount {
 			let len = self.value.chars().count();
 			let selection = match self.selection {
@@ -251,6 +159,76 @@ impl<A: HasUi> Component<A> for InlineEdit<A> {
 			ui.select_input_range(input, selection.0, selection.1);
 		}
 		InlineEditHandle { input }
+	}
+}
+
+/// Persistent state of a retained [`InlineEdit`].
+pub struct InlineEditState {
+	handle:  InlineEditHandle,
+	walk:    bool,
+	value:   String,
+	applied: String,
+}
+
+impl<A: 'static> RetainedComponent for InlineEdit<A> {
+	type Action = InlineEditAction;
+	type Props<'a> = Self;
+	type State = InlineEditState;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = None;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, InlineEditState) {
+		let value = props.value.clone();
+		let walk = props.walk;
+		let handle = props.render(doc, parent);
+		let input = handle.input;
+		doc.on_event(input, EventKind::Input, move |doc, _| {
+			let value = doc.input_value(input).to_owned();
+			doc.emit(input, InlineEditAction::Input(value));
+		});
+		doc.on_event(input, EventKind::Blur, move |doc, _| {
+			let value = doc.input_value(input).to_owned();
+			doc.emit(input, InlineEditAction::Blur(value));
+		});
+		doc.on_event(input, EventKind::KeyDown, move |doc, ev| match ev.key {
+			Some(Key::Enter) => {
+				ev.prevent();
+				ev.stop();
+				let value = doc.input_value(input).to_owned();
+				doc.emit(input, InlineEditAction::Commit(value));
+			},
+			Some(Key::Escape) => {
+				ev.prevent();
+				ev.stop();
+				doc.emit(input, InlineEditAction::Cancel);
+			},
+			Some(Key::Tab) if doc.component_state::<Self>(input).is_some_and(|s| s.walk) => {
+				ev.prevent();
+				ev.stop();
+				let value = doc.input_value(input).to_owned();
+				let direction = if ev.mods.shift {
+					InlineEditDirection::Previous
+				} else {
+					InlineEditDirection::Next
+				};
+				doc.emit(input, InlineEditAction::Move(value, direction));
+			},
+			_ => ev.stop(),
+		});
+		(handle.input, InlineEditState { handle, walk, applied: value.clone(), value })
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut InlineEditState, props: Self) {
+		doc.patch_attr(root, "aria-label", props.label);
+		state.value = props.value;
+		state.walk = props.walk;
+	}
+
+	fn render(doc: &mut Document, _root: NodeId, state: &mut InlineEditState) {
+		if state.value != state.applied {
+			doc.set_input_value(state.handle.input, &state.value);
+			state.applied = state.value.clone();
+		}
 	}
 }
 

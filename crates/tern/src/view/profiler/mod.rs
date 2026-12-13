@@ -45,19 +45,23 @@ mod input;
 mod phone;
 pub mod world;
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use stencil_i18n::tr;
-use stencil_kit::{Kbds, Segmented, SegmentedHandle, Switch, ToastLevel, rows as vrows};
+use stencil_kit::{
+	Breadcrumbs, BreadcrumbsAction, FieldAction, FieldHandle, Kbds, SearchField, Segmented,
+	SegmentedAction, Switch, SwitchAction, Table, ToastLevel,
+	table::{SortDirection, TableAction},
+};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, EventKind, Items, NodeId, TimerId, Ui, css::Property as P, ui};
+use stencil_ui::{
+	Document, ItemSelection, NodeId, RetainedComponent, Sheet, Tag, TimerId, css::Property as P,
+	sheet, ui,
+};
 
 pub use self::world::Script;
-use self::{
-	flame::Flame,
-	functions::{Fill, Sort},
-};
-use super::Tern;
+use self::{flame::Flame, functions::Sort, input::HoverCard};
+use super::{ShellMode, Tern, services::Capability};
 use crate::{
 	daemon::{
 		client::{Client, ProfileSession},
@@ -73,6 +77,14 @@ use crate::{
 	},
 };
 
+const PROFILER: Sheet =
+	sheet!("profiler.css", "../../../styles/profiler.css", tokens = "styles/sheets.tokens");
+const PROFILER_PHONE: Sheet = sheet!(
+	"profiler-phone.css",
+	"../../../styles/profiler-phone.css",
+	tokens = "styles/sheets.tokens"
+);
+
 /// The default duration of a process recording (s).
 pub const SECONDS: u32 = 20;
 /// The largest profile file a block reads (bytes): a larger one fails before
@@ -81,10 +93,8 @@ pub const MAX_PROFILE_BYTES: u64 = 256 << 20;
 /// How often the recording dials tick, and a read waiting for its host's
 /// hub looks again (ms).
 const TICK_MS: f64 = 100.0;
-/// Below this width (the sheet's px) the functions sheet and the facts go.
-const NARROW: f32 = 760.0;
-/// Below this width the bar keeps only what it must (a picture in picture).
-const TINY: f32 = 520.0;
+/// The hover card's offset from the pointer (px).
+const TIP_GAP: f32 = 14.0;
 /// How long past its end a recording another window runs may still be
 /// going (ms); later, that window went away with it.
 const STALE_MS: u64 = 60_000;
@@ -101,7 +111,7 @@ pub struct Profiles {
 	hosted:  HashMap<u64, Hosted>,
 	/// Files being read through their host's hub, by block.
 	reads:   HashMap<u64, Read>,
-	/// The dials' next tick.
+	/// One stage-owned tick for recording dials and reads awaiting a host.
 	timer:   Option<TimerId>,
 	/// The task-manager block each block was recorded from (the phone's
 	/// Back goes there).
@@ -328,94 +338,532 @@ enum Show {
 	Ready,
 }
 
-/// The recording dial's parts.
-struct Dial {
-	/// The progress ring.
-	ring: NodeId,
-	/// The time sampled.
-	time: NodeId,
-	/// What it is doing.
-	sub:  NodeId,
+/// The recording dial's view model.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct DialProps {
+	clock:      String,
+	dashoffset: String,
+	sub:        String,
+	seconds:    u32,
+	process:    String,
+	here:       bool,
 }
 
-/// The selection's details under the graph.
-struct Foot {
-	/// `.fl-foot`.
-	root:  NodeId,
-	/// The binary's chip.
-	from:  NodeId,
-	/// The function's whole name.
-	name:  NodeId,
-	/// Its shares.
-	facts: NodeId,
+/// Desktop details and phone readout of the same selected box.
+struct FootProps {
+	node:  u32,
+	from:  String,
+	name:  String,
+	facts: String,
+	share: String,
+	aria:  String,
 }
 
-/// The hover card over the graph.
-struct Tip {
-	/// `.fl-tip`.
-	root:  NodeId,
-	/// The function's name.
-	name:  NodeId,
-	/// Its binary.
-	from:  NodeId,
-	/// Total share and samples.
-	total: NodeId,
-	/// Self share and samples.
-	own:   NodeId,
+/// Actions emitted by [`ProfilerPane`].
+#[derive(Clone, Copy)]
+enum ProfilerAction {
+	ThreadMenu(NodeId),
+	SetInverted(bool),
+	SetIdle(bool),
+	Again,
+	OpenReport,
+	ToggleSide,
+	ZoomCrumb(usize),
+	ZoomSelected,
+	Copy,
+	Stop,
+	Cancel,
+	PhoneFit,
+	PhoneMore(NodeId),
+}
+
+/// Inputs patched into [`ProfilerPane`].
+#[derive(Default)]
+struct PaneProps {
+	id:          u64,
+	zoom:        f32,
+	process:     String,
+	pid:         u32,
+	inverted:    bool,
+	show_idle:   bool,
+	side_open:   bool,
+	show:        Show,
+	dial:        Option<DialProps>,
+	facts:       String,
+	facts_title: String,
+	thread_name: String,
+	searching:   bool,
+	count:       String,
+	crumbs:      Vec<stencil_kit::Breadcrumb>,
+	crumb_nodes: Vec<u32>,
+	hint:        Cow<'static, str>,
+	foot:        Option<FootProps>,
+	side_len:    usize,
+	/// Esc on the graph has something to undo (a pick, the search, a zoom
+	/// or a selection); otherwise it goes on to the window.
+	escapes:     bool,
+	sort:        Sort,
+	can_again:   bool,
+	phone:       phone::Header,
+}
+
+impl Default for Show {
+	fn default() -> Self {
+		Self::Blank
+	}
+}
+
+/// The handles needed outside the template for focus, painting and virtual
+/// rows.
+struct Bindings {
+	field:  FieldHandle,
+	canvas: NodeId,
+	tip:    NodeId,
+	table:  Table,
+}
+
+struct PaneState {
+	props:    PaneProps,
+	bindings: Option<Bindings>,
+}
+
+impl PaneState {
+	fn bindings(&self) -> &Bindings {
+		self.bindings.as_ref().expect("rendered profile pane")
+	}
+}
+
+/// Retained DOM component for a profile block.
+struct ProfilerPane;
+
+impl RetainedComponent for ProfilerPane {
+	type Action = ProfilerAction;
+	type Props<'a> = PaneProps;
+	type State = PaneState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-profiler", &PROFILER));
+	const SKINS: &'static [Sheet] = &[PROFILER_PHONE];
+
+	fn mount(doc: &mut Document, parent: NodeId, props: PaneProps) -> (NodeId, PaneState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, PaneState { props, bindings: None })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut PaneState, props: PaneProps) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut PaneState) {
+		let p = &state.props;
+		let id = p.id;
+		let ready = p.show == Show::Ready;
+		let phone = doc
+			.use_context::<ShellMode>(root)
+			.is_some_and(|mode| mode.phone);
+		let foot = p.foot.as_ref();
+		let aria = tr!("widgets.profiler.flame_graph");
+		let (mut canvas, mut tip, mut find, mut table_slot) = (None, None, None, None);
+		ui!(patch doc, root =>
+			<div class="tn-prof"
+				class:no-side={!p.side_open}
+				class:ready={ready}
+				class:noted={!ready}
+				role="region" aria-label={tr!("widgets.profiler.profile")}
+				on:pointerdown={move |doc, ev| input::pane_press(doc, id, ev)}>
+				<div class="fl-ph">
+					<span class="fl-ph-sp"/>
+					<div class="fl-ph-t">
+						<span class="fl-ph-n">{p.phone.title.as_str()}</span>
+						<span class="fl-ph-s">{p.phone.sub.as_str()}</span>
+					</div>
+					<button class="fl-ph-fit tp-press tp-btn" type="button"
+						on:click={ProfilerAction::PhoneFit}>
+						{tr!("widgets.profiler_phone.fit_100")}
+					</button>
+					<button class="fl-ph-more tp-press tp-btn" type="button"
+						aria-label={tr!("widgets.profiler_phone.more")}
+						on:click={|doc, ev| doc.emit(ev.current, ProfilerAction::PhoneMore(ev.current))}>
+						<i:more/>
+					</button>
+				</div>
+				<div class="fl-bar">
+					<span class="fl-id">
+						<span class="fl-glyph" aria-hidden="true"><i:flame/></span>
+						<span class="fl-name">{p.process.as_str()}</span>
+						<span class="fl-pid">{if p.pid == 0 { String::new() } else { p.pid.to_string() }}</span>
+					</span>
+					<span class="fl-facts" title={p.facts_title.as_str()}>{p.facts.as_str()}</span>
+					<span class="fl-sp"/>
+					<button class="btn sm quiet fl-threads" aria-haspopup="menu"
+						title={tr!("widgets.profiler.thread")}
+						on:click={|doc, ev| doc.emit(ev.current, ProfilerAction::ThreadMenu(ev.current))}>
+						{p.thread_name.as_str()}
+					</button>
+					<Segmented class="fl-modes mode-seg" aria-label={tr!("widgets.profiler.call_tree")}
+						on:action={|doc, node, act: &SegmentedAction| {
+							let SegmentedAction::Select(val) = act;
+							doc.emit(node, ProfilerAction::SetInverted(val == "up"));
+							true
+						}}
+						props={Segmented::default()
+							.option("down", tr!("widgets.profiler.top_down"))
+							.option("up", tr!("widgets.profiler.bottom_up"))
+							.value(if p.inverted { "up" } else { "down" })}/>
+					<Switch class="fl-idle"
+						on:action={|doc, node, act: &SwitchAction| {
+							let SwitchAction::Changed(idle) = *act;
+							doc.emit(node, ProfilerAction::SetIdle(idle));
+							true
+						}}
+						props={Switch::default()
+							.label(tr!("widgets.profiler.idle"))
+							.title(tr!("widgets.profiler.show_wait_samples"))
+							.checked(p.show_idle)}/>
+					<SearchField ref={&mut find} class="fl-find" class:on={p.searching}
+						on:keydown={move |doc, ev| input::search_key_doc(doc, id, root, ev)}
+						on:action={move |doc, _, act: &FieldAction| match act {
+							FieldAction::Input(text) => {
+								let query = text.trim().to_lowercase();
+								super::defer(doc, move |app| input::set_query(app, id, query));
+								true
+							},
+							_ => false,
+						}}
+						props={SearchField::default().host_escape(true).status("")}/>
+					<button class="icon-btn fl-again"
+						hidden={p.pid == 0}
+						title={tr!("widgets.profiler.profile_again")}
+						aria-label={tr!("widgets.profiler.profile_again")}
+						on:click={ProfilerAction::Again}><i:repeat/></button>
+					<button class="icon-btn fl-report"
+						title={tr!("widgets.profiler.open_the_profiler_s_report")}
+						aria-label={tr!("widgets.profiler.open_the_report")}
+						on:click={ProfilerAction::OpenReport}><i:doc/></button>
+					<button class="icon-btn fl-side-btn" class:on={p.side_open}
+						title={tr!("widgets.profiler.functions")}
+						aria-label={tr!("widgets.profiler.functions")}
+						on:click={ProfilerAction::ToggleSide}><i:dock-right/></button>
+				</div>
+				<div class="fl-main">
+					<div class="fl-graph">
+						<div class="fl-crumbs" role="navigation" aria-label={tr!("widgets.profiler.zoom")}>
+							<Breadcrumbs
+								on:action={|doc, node, act: &BreadcrumbsAction| {
+									let BreadcrumbsAction::Select(index) = act;
+									doc.emit(node, ProfilerAction::ZoomCrumb(*index));
+									true
+								}}
+								props={Breadcrumbs::default()
+									.items(p.crumbs.clone())
+									.max(6)
+									.separator("›")
+									.label(tr!("widgets.profiler.zoom"))}/>
+							<span class="fl-hint">{p.hint.clone()}</span>
+						</div>
+						<div ref={&mut canvas} class="fl-canvas" tabindex="0" role="img"
+							aria-label={foot.map_or(aria.as_ref(), |f| f.aria.as_str())}
+							on:keydown={move |doc, ev| input::graph_key_doc(doc, id, root, ev)}
+							on:pointerdown={move |doc, ev| input::graph_press_doc(doc, id, root, ev)}
+							on:pointermove={move |doc, ev| {
+								let (x, y) = (ev.x, ev.y);
+								super::defer(doc, move |app| input::hover_at(app, id, x, y));
+							}}
+							on:pointerleave={move |doc, _| {
+								super::defer(doc, move |app| input::graph_leave(app, id));
+							}}
+							on:click={move |doc, ev| {
+								let (x, y) = (ev.x, ev.y);
+								super::defer(doc, move |app| phone::tap_at(app, id, x, y));
+							}}
+							on:dblclick={move |doc, ev| {
+								let (x, y) = (ev.x, ev.y);
+								super::defer(doc, move |app| input::graph_double_at(app, id, x, y));
+							}}
+							on:wheel={move |doc, ev| input::graph_wheel_doc(doc, id, root, ev)}
+							on:magnify={move |doc, ev| input::graph_pinch_doc(doc, id, root, ev)}/>
+						<HoverCard ref={&mut tip} props={ready}/>
+					</div>
+					<div class="fl-side">
+						<div class="fl-side-head">
+							<span class="fl-side-t">{tr!("widgets.profiler.functions")}</span>
+							<span class="fl-side-n">{stencil_code::find::thousands(p.side_len)}</span>
+						</div>
+						<div ref={&mut table_slot} style="display:contents"/>
+					</div>
+				</div>
+				<div class="fl-foot" class:on={foot.is_some()}>
+					<span class="fl-from" class:none={foot.is_none_or(|f| f.from.is_empty())}>
+						{foot.map_or("", |f| f.from.as_str())}
+					</span>
+					<div class="fl-fmain">
+						<div class="fl-fname" title={foot.map_or("", |f| f.name.as_str())}>
+							{foot.map_or("", |f| f.name.as_str())}
+						</div>
+						<div class="fl-ffacts">{foot.map_or("", |f| f.facts.as_str())}</div>
+					</div>
+					<button class="btn sm quiet" title={tr!("widgets.profiler.zoom_into_it")}
+						on:click={ProfilerAction::ZoomSelected}>
+						{tr!("widgets.profiler.zoom")}<Kbds keys={&["⏎"]}/>
+					</button>
+					<button class="btn sm quiet" title={tr!("widgets.profiler.copy_its_name_c")}
+						on:click={ProfilerAction::Copy}>
+						{tr!("widgets.profiler.copy")}<Kbds keys={&["⌘", "C"]}/>
+					</button>
+				</div>
+				<div class="fl-ph-foot">
+					<div class="fl-ph-hint" hidden={foot.is_some()}>
+						{tr!("widgets.profiler_phone.pinch_to_zoom_tap_any_bar_to_inspect")}
+					</div>
+					for readout in p.foot.iter(), key = readout.node {
+						<div class="fl-ph-read" role="status" aria-live="polite">
+							<div class="fl-ph-sym">{readout.name.as_str()}</div>
+							<div class="fl-ph-meta">
+								<span class="fl-ph-share">{readout.share.as_str()}</span>
+								<span class="fl-ph-from">{readout.from.as_str()}</span>
+							</div>
+							<div class="fl-ph-acts">
+								<button class="fl-ph-btn tp-press tp-btn" type="button"
+									on:click={ProfilerAction::ZoomSelected}>
+									<i:zoom-in/><span>{tr!("widgets.profiler_phone.zoom_subtree")}</span>
+								</button>
+								<button class="fl-ph-btn tp-press tp-btn" type="button"
+									on:click={ProfilerAction::Copy}>
+									<i:copy/><span>{tr!("widgets.profiler_phone.copy_symbol")}</span>
+								</button>
+							</div>
+						</div>
+					}
+				</div>
+				<div class="fl-state">
+					match &p.show {
+						Show::Ready => {},
+						Show::Blank | Show::Reading => {
+							<div class="fl-card">
+								<span class="fl-ring"><i:flame/></span>
+								<div class="fl-card-t">{tr!("widgets.profiler.reading_symbols")}</div>
+								<div class="fl-card-s">{tr!(
+									"widgets.profiler.naming_the_frames_sampled_from_and_building_the_call_tr",
+									process = stencil_i18n::Arg::display(&p.process),
+								)}</div>
+								<div class="fl-skel" aria-hidden="true"><i/><i/><i/></div>
+							</div>
+						},
+						Show::Sampling | Show::Elsewhere => {
+							if let Some(dial) = &p.dial {
+								<div class="fl-card rec">
+									<div class="fl-dial">
+										<svg class="fl-dial-svg" viewBox="0 0 100 100" aria-hidden="true">
+											<circle class="fl-dial-track" cx="50" cy="50" r="40" fill="none" stroke-width="5"/>
+											<circle class="fl-dial-ring" cx="50" cy="50" r="40" fill="none" stroke-width="5"
+												stroke-linecap="round"
+												stroke-dasharray={format!("{RING}")}
+												stroke-dashoffset={dial.dashoffset.as_str()}
+												transform="rotate(-90 50 50)"/>
+										</svg>
+										<div class="fl-dial-c">
+											<span class="fl-dial-t">{dial.clock.as_str()}</span>
+											<span class="fl-dial-of">{tr!(
+												"widgets.profiler.of",
+												value = stencil_i18n::Arg::display(&(clock(u64::from(dial.seconds) * 1000))),
+											)}</span>
+										</div>
+									</div>
+									<div class="fl-card-t">
+										<span class="fl-live" aria-hidden="true"/>
+										{tr!(
+											"widgets.profiler.profiling",
+											process = stencil_i18n::Arg::display(&dial.process),
+										)}
+									</div>
+									<div class="fl-card-s">{dial.sub.as_str()}</div>
+									<div class="fl-card-acts">
+										if dial.here {
+											<button class="btn sm" title={tr!("widgets.profiler.stop_and_show_the_profile")}
+												on:click={ProfilerAction::Stop}>
+												{tr!("widgets.profiler.stop")}<Kbds keys={&["⏎"]}/>
+											</button>
+											<button class="btn sm quiet" title={tr!("widgets.profiler.cancel_and_close_the_block_esc")}
+												on:click={ProfilerAction::Cancel}>
+												{tr!("widgets.profiler.cancel")}<Kbds keys={&["esc"]}/>
+											</button>
+										}
+									</div>
+								</div>
+							}
+						},
+						Show::Interrupted(host) => {
+							<div class="fl-card">
+								<span class="fl-ring"><i:flame/></span>
+								<div class="fl-card-t">{tr!("widgets.profiler.the_recording_was_interrupted")}</div>
+								<div class="fl-card-s">{host.as_ref().map_or_else(
+									|| tr!(
+										"widgets.profiler.the_window_profiling_closed_before_it_finished",
+										process = stencil_i18n::Arg::display(&p.process),
+									),
+									|host| tr!(
+										"widgets.profiler.s_tern_stopped_before_the_recording_finished",
+										host = stencil_i18n::Arg::display(host),
+									),
+								)}</div>
+								<div class="fl-card-acts">
+									if p.pid != 0 && p.can_again {
+										<button class="btn sm" on:click={ProfilerAction::Again}>
+											<i:repeat/>{tr!("widgets.profiler.profile_again")}
+										</button>
+									}
+								</div>
+							</div>
+						},
+						Show::Failed(title, detail) => {
+							<div class="fl-card">
+								<span class="fl-ring bad"><i:flame/></span>
+								<div class="fl-card-t">{title.as_str()}</div>
+								<div class="fl-card-err">{detail.as_str()}</div>
+								<div class="fl-card-acts">
+									if p.pid != 0 && p.can_again {
+										<button class="btn sm" on:click={ProfilerAction::Again}>
+											<i:repeat/>{tr!("widgets.profiler.profile_again")}
+										</button>
+									}
+								</div>
+							</div>
+						},
+					}
+				</div>
+			</div>
+		);
+
+		let labels = [
+			tr!("widgets.profiler_functions.self"),
+			tr!("widgets.profiler_functions.total"),
+			tr!("widgets.profiler_functions.function"),
+		];
+		let bindings = state.bindings.get_or_insert_with(|| {
+			let canvas = canvas.expect("flame canvas");
+			doc.set_painted(canvas, flame::Canvas(Rc::default()));
+			Bindings {
+				field: doc
+					.component_state::<SearchField>(find.expect("profile search"))
+					.expect("mounted search field")
+					.field(),
+				canvas,
+				tip: tip.expect("flame hover card"),
+				table: mount_table(doc, table_slot.expect("functions slot"), id, root, &labels),
+			}
+		});
+		// Phone rows follow the shell even when the profile and font size did not
+		// change.
+		let zoom = p.zoom * if phone { phone::ROWS } else { 1.0 };
+		let resized = {
+			let canvas = doc
+				.painted::<flame::Canvas>(bindings.canvas)
+				.expect("flame painter");
+			let mut flame = canvas.0.borrow_mut();
+			std::mem::replace(&mut flame.zoom, zoom) != zoom
+		};
+		if resized {
+			doc.mark_paint(bindings.canvas);
+		}
+		bindings.field.set_status(doc, &p.count);
+		doc.set_attr(bindings.field.input, "placeholder", tr!("widgets.profiler.search"));
+		doc.set_attr(bindings.field.input, "aria-label", tr!("widgets.profiler.search_functions"));
+		let table = &bindings.table;
+		doc.set_attr(table.root, "aria-label", tr!("widgets.profiler.functions"));
+		for (&header, label) in table.headers.iter().zip(labels) {
+			doc.set_text(doc.children(header)[0], &label);
+		}
+		table.set_sort(doc, Some((usize::from(p.sort != Sort::Own), SortDirection::Descending)));
+	}
+
+	fn action(
+		doc: &mut Document,
+		root: NodeId,
+		state: &mut PaneState,
+		action: &ProfilerAction,
+	) -> bool {
+		let id = state.props.id;
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			ProfilerAction::ThreadMenu(anchor) => input::thread_menu(app, id, anchor),
+			ProfilerAction::SetInverted(inverted) => {
+				app.session.set_profile_inverted(id, inverted);
+				app.render();
+			},
+			ProfilerAction::SetIdle(idle) => {
+				app.session.set_profile_show_idle(id, idle);
+				app.render();
+			},
+			ProfilerAction::Again => again(app, id),
+			ProfilerAction::OpenReport => open_report(app, id),
+			ProfilerAction::ToggleSide => input::toggle_side(app, id),
+			ProfilerAction::ZoomCrumb(index) => {
+				if let Some(node) = app
+					.ui
+					.component_state::<ProfilerPane>(root)
+					.and_then(|s| s.props.crumb_nodes.get(index).copied())
+				{
+					input::zoom(app, id, node);
+				}
+			},
+			ProfilerAction::ZoomSelected => input::zoom_selected(app, id),
+			ProfilerAction::Copy if super::phone::on(app) => phone::copy(app, id),
+			ProfilerAction::Copy => {
+				copy(app, id);
+			},
+			ProfilerAction::Stop => stop(app, id),
+			ProfilerAction::Cancel => cancel(app, id),
+			ProfilerAction::PhoneFit => phone::fit(app, id),
+			ProfilerAction::PhoneMore(anchor) => phone::more(app, id, anchor),
+		});
+		true
+	}
+}
+
+/// The kit owns the grid's column geometry, sort state and virtual body.
+fn mount_table(
+	doc: &mut Document,
+	slot: NodeId,
+	id: u64,
+	root: NodeId,
+	labels: &[Cow<'static, str>; 3],
+) -> Table {
+	let head = ui!(retain doc, slot => <div class="fl-heads"/>);
+	let list = ui!(retain doc, slot =>
+		<div class="fl-list" tabindex="0"
+			on:keydown={move |doc, ev| input::list_key_doc(doc, id, root, ev)}
+			on:pointerdown={move |doc, ev| {
+				if !input::secondary(ev) {
+					let target = ev.target;
+					super::defer(doc, move |app| input::list_press_at(app, id, target));
+				}
+			}}/>
+	);
+	let table =
+		Table::mount_pull(doc, head, list, &functions::columns(labels), stencil_kit::TREE_ROW);
+	doc.add_class(table.root, "fl-table");
+	doc.on_action::<TableAction>(table.root, move |doc, action| {
+		match *action {
+			TableAction::Sort(col, _) => {
+				let sort = if col == 0 { Sort::Own } else { Sort::Total };
+				super::defer(doc, move |app| input::sort(app, id, sort));
+			},
+			TableAction::Activate(row) => {
+				super::defer(doc, move |app| input::list_double_at(app, id, row));
+			},
+			TableAction::Menu(..) => return false,
+		}
+		true
+	});
+	table
 }
 
 /// One profile block's mounted view.
 pub struct ProfilerView {
 	/// The block.
 	id:        u64,
-	/// `.tn-prof`.
+	/// `.tn-prof` ([`ProfilerPane`] root).
 	root:      NodeId,
-	/// The process's name.
-	name:      NodeId,
-	/// Its id.
-	pid:       NodeId,
-	/// Profile again button.
-	again:     NodeId,
-	/// Samples, duration, interval.
-	facts:     NodeId,
-	/// The thread picker.
-	threads:   NodeId,
-	/// Top down or bottom up.
-	mode:      SegmentedHandle,
-	/// Show idle (a switch).
-	idle:      NodeId,
-	/// The search pill.
-	find:      NodeId,
-	/// The search field.
-	filter:    NodeId,
-	/// What the search lights.
-	count:     NodeId,
-	/// The functions sheet's switch.
-	side_btn:  NodeId,
-	/// The graph's column (the hover card's containing block).
-	graph:     NodeId,
-	/// The breadcrumbs of the zoom.
-	crumbs:    NodeId,
-	/// The painted graph (focusable: it takes the keys).
-	canvas:    NodeId,
-	/// The hover card.
-	tip:       Tip,
-	/// How many functions the sheet lists.
-	side_n:    NodeId,
-	/// Shared table headers and column geometry.
-	heads:     stencil_kit::Table<Tern>,
-	/// The sheet's scroller (focusable).
-	list:      NodeId,
-	/// The sheet's rows' virtual container (in `list`).
-	table:     NodeId,
-	/// Each mounted row's elements, by row element.
-	cells:     HashMap<NodeId, functions::Cells>,
-	/// The selection's details.
-	foot:      Foot,
-	/// The state card's host.
-	state:     NodeId,
-	/// The recording dial, while one shows.
-	dial:      Option<Dial>,
 	/// What the painter draws.
 	flame:     Rc<RefCell<Flame>>,
 	/// The profile shown.
@@ -429,13 +877,16 @@ pub struct ProfilerView {
 	/// The tree drawn.
 	tree:      Option<Rc<Tree>>,
 	/// Every function the tree shows.
-	functions: Vec<Function>,
+	functions: Rc<Vec<Function>>,
 	/// The sheet's rows: indices into `functions`.
-	rows:      Vec<usize>,
+	rows:      Rc<Vec<usize>>,
 	/// What the sheet sorts by.
 	sort:      Sort,
 	/// The search, lowercase.
 	query:     String,
+	/// Samples covered by the highlighted branches, without double-counting
+	/// recursion.
+	matched:   u64,
 	/// The function picked in the sheet (its frame).
 	picked:    Option<u32>,
 	/// The sheet's keyboard cursor.
@@ -448,24 +899,28 @@ pub struct ProfilerView {
 	show:      Show,
 	/// Bumped whenever the rows' contents change.
 	epoch:     u64,
-	/// What the crumbs, foot and lights were last drawn from.
-	drawn:     Option<(u64, u32, Option<u32>, Option<u32>)>,
-	/// The width the bar was last fitted to (the sheet's px).
-	width:     f32,
-	/// The phone's page header and frame readout.
-	phone:     phone::Parts,
 }
 
 impl ProfilerView {
+	fn bindings<'a>(&self, ui: &'a Document) -> &'a Bindings {
+		ui.component_state::<ProfilerPane>(self.root)
+			.expect("mounted profile pane")
+			.bindings()
+	}
+
+	fn canvas(&self, ui: &Document) -> NodeId {
+		self.bindings(ui).canvas
+	}
+
 	/// Whether keyboard focus is inside the block.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
+	pub fn holds_focus(&self, ui: &Document) -> bool {
 		ui.focused()
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
 	/// Gives the graph keyboard focus.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
-		ui.focus(self.canvas);
+	pub fn focus(&self, ui: &mut Document) {
+		ui.focus(self.canvas(ui));
 	}
 
 	/// The samples the tree shows.
@@ -522,204 +977,47 @@ impl ProfilerView {
 }
 
 /// Mounts profile block `id`'s view into its pane body.
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> ProfilerView {
-	let r = ui!(ui, body =>
-		<div class="tn-prof" role="region" aria-label={tr!("widgets.profiler.profile")}
-			on:pointerdown={move |app: &mut Tern, ev| input::pressed(app, id, ev)}>
-			<div class="fl-bar">
-				<span class="fl-id">
-					<span class="fl-glyph" aria-hidden="true"><i:flame/></span>
-					<span ref=name class="fl-name"/>
-					<span ref=pid class="fl-pid"/>
-				</span>
-				<span ref=facts class="fl-facts"/>
-				<span class="fl-sp"/>
-				<button ref=threads class="btn sm quiet fl-threads" aria-haspopup="menu"
-					on:click={move |app: &mut Tern, ev| input::thread_menu(app, id, ev)}/>
-				<span ref=modes class="fl-modes"/>
-				<span ref=idle_host/>
-				<span ref=find_host/>
-				<button ref=again class="icon-btn fl-again" title={tr!("widgets.profiler.profile_again")} aria-label={tr!("widgets.profiler.profile_again")}
-					on:click={move |app: &mut Tern, _| again(app, id)}><i:repeat/></button>
-				<button class="icon-btn fl-report" title={tr!("widgets.profiler.open_the_profiler_s_report")} aria-label={tr!("widgets.profiler.open_the_report")}
-					on:click={move |app: &mut Tern, _| open_report(app, id)}><i:doc/></button>
-				<button ref=side_btn class="icon-btn fl-side-btn" title={tr!("widgets.profiler.functions")} aria-label={tr!("widgets.profiler.functions")}
-					on:click={move |app: &mut Tern, _| input::toggle_side(app, id)}><i:dock-right/></button>
-			</div>
-			<div class="fl-main">
-				<div ref=graph class="fl-graph">
-					<div ref=crumbs class="fl-crumbs" role="navigation" aria-label={tr!("widgets.profiler.zoom")}/>
-					<div ref=canvas class="fl-canvas" tabindex="0" role="img" aria-label={tr!("widgets.profiler.flame_graph")}
-						on:keydown={move |app: &mut Tern, ev| input::graph_key(app, id, ev)}
-						on:pointerdown={move |app: &mut Tern, ev| input::graph_press(app, id, ev)}
-						on:pointermove={move |app: &mut Tern, ev| input::graph_move(app, id, ev)}
-						on:pointerleave={move |app: &mut Tern, _| input::graph_leave(app, id)}
-						on:click={move |app: &mut Tern, ev| phone::tap(app, id, ev)}
-						on:dblclick={move |app: &mut Tern, ev| input::graph_double(app, id, ev)}/>
-					<div ref=tip class="fl-tip" aria-hidden="true">
-						<div ref=tip_name class="fl-tip-n"/>
-						<div ref=tip_from class="fl-tip-m"/>
-						<div class="fl-tip-g">
-							<span class="k">{tr!("widgets.profiler.total")}</span><span ref=tip_total class="v"/>
-							<span class="k">{tr!("widgets.profiler.self")}</span><span ref=tip_own class="v"/>
-						</div>
-					</div>
-				</div>
-				<div class="fl-side">
-					<div class="fl-side-head">
-						<span class="fl-side-t">{tr!("widgets.profiler.functions")}</span>
-						<span ref=side_n class="fl-side-n"/>
-					</div>
-					<div ref=head class="fl-heads"/>
-					<div ref=list class="fl-list" role="grid" aria-label={tr!("widgets.profiler.functions")} tabindex="0"
-						on:keydown={move |app: &mut Tern, ev| input::list_key(app, id, ev)}
-						on:pointerdown={move |app: &mut Tern, ev| input::list_press(app, id, ev)}
-						on:dblclick={move |app: &mut Tern, ev| input::list_double(app, id, ev)}/>
-				</div>
-			</div>
-			<div ref=foot class="fl-foot">
-				<span ref=from class="fl-from"/>
-				<div class="fl-fmain">
-					<div ref=fname class="fl-fname"/>
-					<div ref=ffacts class="fl-ffacts"/>
-				</div>
-				<button class="btn sm quiet" title={tr!("widgets.profiler.zoom_into_it")}
-					on:click={move |app: &mut Tern, _| input::zoom_selected(app, id)}>{tr!("widgets.profiler.zoom")}<Kbds keys={&["⏎"]}/></button>
-				<button class="btn sm quiet" title={tr!("widgets.profiler.copy_its_name_c")}
-					on:click={move |app: &mut Tern, _| { copy(app, id); }}>{tr!("widgets.profiler.copy")}<Kbds keys={&["⌘", "C"]}/></button>
-			</div>
-			<div ref=state class="fl-state"/>
-		</div>
-	);
-	let find = stencil_kit::SearchField::default()
-		.placeholder(tr!("widgets.profiler.search"))
-		.label(tr!("widgets.profiler.search_functions"))
-		.host_escape()
-		.on_input(move |app: &mut Tern, text| input::set_query(app, id, text.trim().to_lowercase()))
-		.mount(ui, r.find_host);
-	ui.add_class(find.root, "fl-find");
-	let count = ui.create(stencil_ui::Tag::Span);
-	ui.add_class(count, "fl-count");
-	ui.append(find.root, count);
-	ui.on(find.input, EventKind::KeyDown, move |app: &mut Tern, ev| input::search_key(app, id, ev));
-	let idle = Switch::default()
-		.label(tr!("widgets.profiler.idle"))
-		.title(tr!("widgets.profiler.show_wait_samples"))
-		.checked(block.show_idle)
-		.on_change(move |app: &mut Tern, _| input::toggle_idle(app, id))
-		.mount(ui, r.idle_host);
-	ui.add_class(idle.root, "fl-idle");
-	let mode = Segmented::default()
-		.option("down", tr!("widgets.profiler.top_down"))
-		.option("up", tr!("widgets.profiler.bottom_up"))
-		.value(if block.inverted { "up" } else { "down" })
-		.on_change(move |app: &mut Tern, value| {
-			app.session.set_profile_inverted(id, value == "up");
-			app.render();
-		})
-		.mount(ui, r.modes);
-	ui.add_class(mode.root, "mode-seg");
-	ui.set_attr(mode.root, "aria-label", tr!("widgets.profiler.call_tree"));
-	ui.on(find.input, EventKind::FocusIn, move |app: &mut Tern, _| input::show_find(app, id));
-	ui.on(find.input, EventKind::FocusOut, move |app: &mut Tern, _| {
-		app.ui
-			.after(0.0, move |app: &mut Tern| input::show_find(app, id));
-	});
-	ui.on(r.canvas, EventKind::Wheel, move |app: &mut Tern, ev| input::graph_wheel(app, id, ev));
-	ui.on(r.canvas, EventKind::Magnify, move |app: &mut Tern, ev| {
-		input::graph_pinch(app, id, ev);
-	});
-	let flame = Rc::new(RefCell::new(Flame::default()));
-	ui.set_painted(r.canvas, flame::Canvas(Rc::clone(&flame)));
-	let labels = [
-		tr!("widgets.profiler_functions.self"),
-		tr!("widgets.profiler_functions.total"),
-		tr!("widgets.profiler_functions.function"),
-	];
-	let columns = functions::columns(&labels);
-	let table = stencil_kit::Table::mount(
-		ui,
-		r.head,
-		r.list,
-		&columns,
-		stencil_kit::TREE_ROW,
-		Items {
-			mount:   Box::new(move |app: &mut Tern, row| {
-				let node = vrows::row(&mut app.ui, "tree-row");
-				let Tern { ui, stage, .. } = app;
-				if let Some(view) = stage.profiler_mut(id) {
-					let cells = Fill::create(ui, node, &view.heads.columns);
-					view.cells.insert(node, cells);
-					refill_rows(ui, view, Some((node, row)));
-				}
-				node
-			}),
-			unmount: Box::new(move |app: &mut Tern, _, node| {
-				if let Some(view) = app.stage.profiler_mut(id) {
-					view.cells.remove(&node);
-				}
-				app.ui.remove(node);
-			}),
-		},
-		move |app: &mut Tern, col, _| {
-			input::sort(app, id, if col == 0 { Sort::Own } else { Sort::Total });
-		},
-	);
-	let body = table.body;
-	let heads = table;
-	ui.observe_size(r.root, resized);
-	let phone = phone::mount(ui, r.root, id);
+fn mount(ui: &mut Document, body: NodeId, id: u64, block: &ProfileBlock) -> ProfilerView {
+	let initial = PaneProps {
+		id,
+		zoom: 1.0,
+		process: block.process.clone(),
+		pid: block.pid,
+		inverted: block.inverted,
+		show_idle: block.show_idle,
+		side_open: true,
+		can_again: !hosts::on_this_machine(hosts::host_of(id)) || profile::SUPPORTED,
+		hint: tr!("widgets.profiler.click_a_box_to_select_it_double_click_to_zoom"),
+		..PaneProps::default()
+	};
+	let root = ui.mount_component::<ProfilerPane>(body, initial);
+	let pane = ui
+		.component_state::<ProfilerPane>(root)
+		.expect("mounted profile pane");
+	let canvas = ui
+		.painted::<flame::Canvas>(pane.bindings().canvas)
+		.expect("flame painter");
+	let flame = Rc::clone(&canvas.0);
 	ProfilerView {
 		id,
-		root: r.root,
-		name: r.name,
-		pid: r.pid,
-		again: r.again,
-		facts: r.facts,
-		threads: r.threads,
-		mode,
-		idle: idle.root,
-		find: find.root,
-		filter: find.input,
-		count,
-		side_btn: r.side_btn,
-		graph: r.graph,
-		crumbs: r.crumbs,
-		canvas: r.canvas,
-		tip: Tip {
-			root:  r.tip,
-			name:  r.tip_name,
-			from:  r.tip_from,
-			total: r.tip_total,
-			own:   r.tip_own,
-		},
-		side_n: r.side_n,
-		heads,
-		list: r.list,
-		table: body,
-		cells: HashMap::new(),
-		foot: Foot { root: r.foot, from: r.from, name: r.fname, facts: r.ffacts },
-		state: r.state,
-		dial: None,
+		root,
 		flame,
 		profile: None,
 		source: None,
 		error: None,
 		shape: None,
 		tree: None,
-		functions: Vec::new(),
-		rows: Vec::new(),
+		functions: Rc::default(),
+		rows: Rc::default(),
 		sort: Sort::Own,
 		query: String::new(),
+		matched: 0,
 		picked: None,
 		cursor: None,
 		thread: None,
 		side_open: true,
 		show: Show::Blank,
 		epoch: 0,
-		drawn: None,
-		width: 0.0,
-		phone,
 	}
 }
 
@@ -871,13 +1169,18 @@ pub fn again(app: &mut Tern, id: u64) {
 	app.profiles.reads.remove(&id);
 	app.session
 		.rerecord_profile(id, path, Take::Recording { since, secs: SECONDS, hosted });
-	if let Some(view) = app.stage.profiler_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::profiler::ProfilerView>(id)
+	{
 		view.profile = None;
 		view.source = None;
 		view.error = None;
 		view.tree = None;
 		view.shape = None;
+		view.thread = None;
 		view.picked = None;
+		view.cursor = None;
 		view.flame.borrow_mut().clear();
 	}
 	app.render();
@@ -950,6 +1253,10 @@ pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
 /// Whether the focused pane is a profile block.
 pub fn focused(app: &Tern) -> bool {
 	app.session.focused().is_some_and(|p| p.profile().is_some())
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Profiles, Capability::Files], poll);
 }
 
 /// Takes recordings that ended since the last sync (the wake) and what
@@ -1045,7 +1352,11 @@ fn poll_here(app: &mut Tern) -> bool {
 					.pane(id)
 					.and_then(Pane::profile)
 					.map(|b| b.path.clone());
-				if let (Some(view), Some(path)) = (app.stage.profiler_mut(id), path) {
+				if let (Some(view), Some(path)) = (
+					app.stage
+						.registered_mut::<crate::view::profiler::ProfilerView>(id),
+					path,
+				) {
 					view.profile = Some(Rc::new(profile));
 					view.source = Some(path);
 					view.error = None;
@@ -1061,10 +1372,13 @@ fn poll_here(app: &mut Tern) -> bool {
 		}
 	}
 	// A recording that stopped sampling shows it at once.
-	let reading = app.stage.profiler_views_ref().any(|v| {
-		v.show == Show::Sampling
-			&& matches!(app.profiles.live.state(v.id, app.ui.now), Some(live::Local::Reading))
-	});
+	let reading = app
+		.stage
+		.registered_views::<crate::view::profiler::ProfilerView>()
+		.any(|v| {
+			v.show == Show::Sampling
+				&& matches!(app.profiles.live.state(v.id, app.ui.now), Some(live::Local::Reading))
+		});
 	changed || reading
 }
 
@@ -1103,7 +1417,10 @@ pub(super) fn piece(
 		return false;
 	};
 	let read = fed.and_then(|()| parser.finish());
-	if let Some(view) = app.stage.profiler_mut(block) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::profiler::ProfilerView>(block)
+	{
 		match read {
 			Ok(profile) => {
 				view.profile = Some(Rc::new(profile));
@@ -1131,24 +1448,57 @@ pub(super) fn unread(app: &mut Tern, block: u64, ticket: u64, error: &wire::Erro
 	let Some(read) = app.profiles.reads.remove(&block) else {
 		return;
 	};
-	if let Some(view) = app.stage.profiler_mut(block) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::profiler::ProfilerView>(block)
+	{
 		let why = profile::Error::Unreadable(format!("{}: {error}", read.path.display()));
 		view.error = Some((read.path, why));
 	}
 }
 
+/// The profile block's stage registration: its views sync together while one
+/// is mounted, sharing the window's reads and tick ([`Profiles`]).
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.profile().is_some(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(Icon::Flame, "profile");
+		let block = cx.pane.profile().expect("a profile block");
+		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, block))
+	},
+	sync:    None,
+	detach:  None,
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, ProfilerView::holds_focus, ProfilerView::focus);
+	}),
+	fit:     None,
+	head:    None,
+	phone:   None,
+};
+
 /// Brings every profile block's view up to date with its block, the
 /// window's recordings and what was read.
-pub fn sync(app: &mut Tern) {
+pub(in crate::view) fn sync_provider(app: &mut Tern) {
+	let owner = app.stage.root();
+	if app
+		.stage
+		.registered_views::<ProfilerView>()
+		.next()
+		.is_none()
+	{
+		if let Some(timer) = app.profiles.timer.take() {
+			app.ui.cancel_timer_for(owner, timer);
+		}
+		return;
+	}
 	let _span = tracing::trace_span!("profiler_sync").entered();
-	// The phone's rows are taller, for a finger.
-	let rows = if super::phone::on(app) {
-		phone::ROWS
-	} else {
-		1.0
-	};
-	let zoom = super::zoom::factor(app) * rows;
-	let ids: Vec<u64> = app.stage.profiler_views_ref().map(|v| v.id).collect();
+	let zoom = super::zoom::factor(app);
+	let ids: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::profiler::ProfilerView>()
+		.map(|v| v.id)
+		.collect();
 	let mut ticking = false;
 	for id in ids {
 		let Some(block) = app.session.pane(id).and_then(Pane::profile).cloned() else {
@@ -1177,26 +1527,27 @@ pub fn sync(app: &mut Tern) {
 				None => ticking = true,
 			}
 		}
-		ticking |= matches!(show, Show::Sampling | Show::Elsewhere);
+		let ticking_now = matches!(show, Show::Sampling | Show::Elsewhere);
+		ticking |= ticking_now;
 		let Tern { ui, stage, profiles, .. } = app;
-		let Some(view) = stage.profiler_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::profiler::ProfilerView>(id) else {
 			continue;
 		};
-		{
-			let mut flame = view.flame.borrow_mut();
-			if flame.zoom != zoom {
-				flame.zoom = zoom;
-				ui.mark_paint(view.canvas);
-			}
-		}
-		sync_view(ui, view, &block, show, profiles);
-		phone::head(ui, view, &block);
+		view.show = show;
+		sync_view(ui, view, &block, profiles, zoom);
 	}
-	if ticking && app.profiles.timer.is_none() {
-		app.profiles.timer = Some(app.ui.after(TICK_MS, |app: &mut Tern| {
-			app.profiles.timer = None;
-			sync(app);
-		}));
+	if ticking {
+		app.profiles.timer.get_or_insert_with(|| {
+			app.ui.after_for(owner, TICK_MS, |doc| {
+				// The provider patches its own panes: no full presentation.
+				super::defer_tracked(doc, |app| {
+					app.profiles.timer = None;
+					sync_provider(app);
+				});
+			})
+		});
+	} else if let Some(timer) = app.profiles.timer.take() {
+		app.ui.cancel_timer_for(owner, timer);
 	}
 }
 
@@ -1257,7 +1608,10 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 			}
 		},
 		Take::Recorded { .. } => {
-			let Some(view) = app.stage.profiler(id) else {
+			let Some(view) = app
+				.stage
+				.registered::<crate::view::profiler::ProfilerView>(id)
+			else {
 				return Show::Blank;
 			};
 			if let Some((path, err)) = &view.error
@@ -1303,40 +1657,18 @@ fn hosted_show(app: &Tern, id: u64) -> Show {
 /// Brings `view` up to date: the bar, the state card or the graph, the
 /// sheet and the foot.
 fn sync_view(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut ProfilerView,
 	block: &ProfileBlock,
-	show: Show,
 	profiles: &Profiles,
+	zoom: f32,
 ) {
-	ui.set_text(view.name, &block.process);
-	ui.set_text(
-		view.pid,
-		&if block.pid == 0 {
-			String::new()
-		} else {
-			block.pid.to_string()
-		},
-	);
-	view
-		.mode
-		.set_value(ui, if block.inverted { "up" } else { "down" });
-	ui.toggle_class(view.idle, "on", block.show_idle);
-	ui.set_attr(view.idle, "aria-checked", if block.show_idle { "true" } else { "false" });
-	ui.set_attr(view.again, "hidden", block.pid == 0);
-	ui.toggle_class(view.side_btn, "on", view.side_open);
-	ui.toggle_class(view.root, "no-side", !view.side_open);
-	if view.show != show {
-		view.show = show.clone();
-		card(ui, view, block);
-	}
-	ui.toggle_class(view.root, "ready", show == Show::Ready);
-	match show {
-		Show::Sampling | Show::Elsewhere => tick_dial(ui, view, block, profiles),
+	let dial = match view.show {
+		Show::Sampling | Show::Elsewhere => dial_props(ui.now, view, block, profiles),
 		Show::Ready => {
 			// Zooms and reveals before the first paint scroll against the
 			// laid-out size.
-			let size = ui.client_size(view.canvas);
+			let size = ui.client_size(view.canvas(ui));
 			if size.w > 0.0 && size.h > 0.0 {
 				view.flame.borrow_mut().size = size;
 			}
@@ -1348,16 +1680,48 @@ fn sync_view(
 			if view.shape != Some(shape) {
 				build(ui, view, shape);
 			}
-			sync_facts(ui, view, block);
-			sync_drawn(ui, view);
+			None
 		},
-		_ => {},
-	}
+		_ => None,
+	};
+	let (focus, selected) = {
+		let flame = view.flame.borrow();
+		(flame.focus, flame.selected)
+	};
+	let (crumbs, crumb_nodes, hint) = crumbs(view, focus);
+	let (facts, facts_title, count) = facts_of(view, block);
+	let props = PaneProps {
+		id: view.id,
+		zoom,
+		process: block.process.clone(),
+		pid: block.pid,
+		inverted: block.inverted,
+		show_idle: block.show_idle,
+		side_open: view.side_open,
+		show: view.show.clone(),
+		dial,
+		facts,
+		facts_title,
+		thread_name: view.root_name(),
+		searching: !view.query.is_empty(),
+		count,
+		crumbs,
+		crumb_nodes,
+		hint,
+		foot: foot(view, selected),
+		side_len: view.rows.len(),
+		escapes: view.tree.is_some()
+			&& (view.picked.is_some() || !view.query.is_empty() || focus != 0 || selected.is_some()),
+		sort: view.sort,
+		can_again: !hosts::on_this_machine(hosts::host_of(view.id)) || profile::SUPPORTED,
+		phone: phone::head(view, block),
+	};
+	ui.patch_component::<ProfilerPane>(view.root, props);
 }
 
 /// Builds the tree and the function table of `view`'s profile in `shape`,
 /// keeping the zoom and the selection where the same calls still are.
-fn build(ui: &mut Ui<Tern>, view: &mut ProfilerView, shape: Shape) {
+fn build(ui: &mut Document, view: &mut ProfilerView, shape: Shape) {
 	let Some(profile) = view.profile.clone() else {
 		return;
 	};
@@ -1374,10 +1738,13 @@ fn build(ui: &mut Ui<Tern>, view: &mut ProfilerView, shape: Shape) {
 	let fresh = view.shape.is_none() && view.tree.is_none();
 	view.shape = Some(shape);
 	view.tree = Some(Rc::clone(&tree));
-	view.functions = profile.functions(shape);
-	view.epoch += 1;
+	view.functions = Rc::new(profile.functions(shape));
 	{
 		let mut flame = view.flame.borrow_mut();
+		if flame.hover.is_some() {
+			let tip = view.bindings(ui).tip;
+			input::hide_tip(ui, tip);
+		}
 		flame.set(Rc::clone(&profile), Rc::clone(&tree), !same_way);
 		if same_way {
 			let found = |labels: &[Label]| {
@@ -1400,68 +1767,147 @@ fn build(ui: &mut Ui<Tern>, view: &mut ProfilerView, shape: Shape) {
 	}
 	arrange(ui, view);
 	light(view);
-	ui.mark_paint(view.canvas);
+	ui.mark_paint(view.canvas(ui));
 }
 
 /// Sorts and filters the sheet's rows and refills them.
-fn arrange(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
-	let Some(profile) = view.profile.clone() else {
+fn arrange(ui: &mut Document, view: &mut ProfilerView) {
+	let Some(profile) = &view.profile else {
 		return;
 	};
-	view.rows = functions::arrange(&profile, &view.functions, view.sort, &view.query);
+	view.rows = Rc::new(functions::arrange(profile, &view.functions, view.sort, &view.query));
 	view.cursor = view
 		.picked
 		.and_then(|p| view.rows.iter().position(|&i| view.functions[i].frame == p));
 	view.epoch += 1;
-	ui.set_text(view.side_n, &stencil_code::find::thousands(view.rows.len()));
-	let index = usize::from(view.sort != Sort::Own);
-	view
-		.heads
-		.set_sort(ui, Some((index, stencil_kit::table::SortDirection::Descending)));
 	refill(ui, view);
 }
 
-/// Sets the sheet's row count and cursor pin and fills its rows again.
-fn refill(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
-	ui.set_uniform_items(view.table, view.rows.len(), stencil_kit::TREE_ROW);
-	ui.pin_item(view.table, view.cursor);
-	refill_rows(ui, view, None);
+/// Pull model for the functions sheet's `<VirtualList>`.
+struct FunctionRows {
+	profile:   Rc<Profile>,
+	functions: Rc<Vec<Function>>,
+	rows:      Rc<Vec<usize>>,
+	whole:     u64,
+	picked:    Option<u32>,
+	cursor:    Option<usize>,
+	epoch:     u64,
 }
 
-/// Fills the sheet's mounted rows again (`only`: that row element alone,
-/// showing that row).
-fn refill_rows(ui: &mut Ui<Tern>, view: &mut ProfilerView, only: Option<(NodeId, usize)>) {
+impl FunctionRows {
+	fn item(&self, index: usize) -> (u64, u64) {
+		let at = self.rows[index];
+		let f = self.functions[at];
+		let picked = self.picked == Some(f.frame);
+		let cursor = self.cursor == Some(index);
+		(u64::from(f.frame), stencil_hash::hash((self.epoch, at, picked, cursor)))
+	}
+
+	fn row_class(&self, index: usize) -> String {
+		let at = self.rows[index];
+		let f = self.functions[at];
+		let picked = self.picked == Some(f.frame);
+		let cursor = self.cursor == Some(index);
+		let idle = self.profile.frames[f.frame as usize].idle;
+		let mut class = String::from("tree-row fl-row");
+		if picked {
+			class.push_str(" on");
+		}
+		if cursor {
+			class.push_str(" cur");
+		}
+		if idle {
+			class.push_str(" idle");
+		}
+		class
+	}
+
+	fn selected_attr(&self, index: usize) -> &'static str {
+		let f = self.functions[self.rows[index]];
+		if self.picked == Some(f.frame) {
+			"true"
+		} else {
+			"false"
+		}
+	}
+
+	fn title(&self, index: usize) -> &str {
+		let f = self.functions[self.rows[index]];
+		self.profile.frames[f.frame as usize].name.as_str()
+	}
+
+	fn own_style(&self, index: usize) -> String {
+		let f = self.functions[self.rows[index]];
+		#[expect(clippy::cast_possible_truncation, reason = "a percentage")]
+		let bar = functions::percent(f.own, self.whole) as f32;
+		format!("--p: {bar}%")
+	}
+
+	fn own_text(&self, index: usize) -> String {
+		let f = self.functions[self.rows[index]];
+		functions::share(f.own, self.whole)
+	}
+
+	fn total_text(&self, index: usize) -> String {
+		let f = self.functions[self.rows[index]];
+		functions::share(f.total, self.whole)
+	}
+
+	fn name(&self, index: usize) -> String {
+		let f = self.functions[self.rows[index]];
+		let name = &self.profile.frames[f.frame as usize].name;
+		profile::compact(&profile::short(name)).into_owned()
+	}
+
+	fn from(&self, index: usize) -> &str {
+		let f = self.functions[self.rows[index]];
+		self.profile.module(f.frame).unwrap_or_default()
+	}
+}
+
+/// Sets the sheet's row count and cursor pin and patches its `<VirtualList>`.
+fn refill(ui: &mut Document, view: &mut ProfilerView) {
 	let Some(profile) = view.profile.clone() else {
 		return;
 	};
-	let whole = view.whole();
-	let ProfilerView { table, cells, rows, functions, picked, cursor, epoch, .. } = view;
-	let fill = Fill {
-		profile: &profile,
-		functions,
-		rows,
-		whole,
-		picked: *picked,
-		cursor: *cursor,
-		epoch: *epoch,
+	let data = FunctionRows {
+		profile,
+		functions: Rc::clone(&view.functions),
+		rows: Rc::clone(&view.rows),
+		whole: view.whole(),
+		picked: view.picked,
+		cursor: view.cursor,
+		epoch: view.epoch,
 	};
-	if let Some((node, row)) = only {
-		if let Some(slot) = cells.get_mut(&node) {
-			fill.fill(ui, node, slot, row);
-		}
-		return;
-	}
-	for (&node, slot) in cells.iter_mut() {
-		if let Some(row) = ui.item_index(*table, node) {
-			fill.fill(ui, node, slot, row);
-		}
-	}
+	let table = view.bindings(ui).table.body;
+	ui!(patch ui, table =>
+		<VirtualList selection={ItemSelection::Widget}
+			rows={(0..data.rows.len()).map(|i| data.item(i))}
+			estimate={|_, _| stencil_kit::TREE_ROW}>
+			|index, _key| <div class={data.row_class(index)} role="row" part="row"
+				aria-selected={data.selected_attr(index)}
+				title={data.title(index)}>
+				<span class="fl-c own" part="cell" role="gridcell" style={data.own_style(index)}>
+					<span part="bar" aria-hidden="true"/>
+					{data.own_text(index)}
+				</span>
+				<span class="fl-c total" part="cell" role="gridcell">
+					{data.total_text(index)}
+				</span>
+				<span class="lbl" part="label" role="gridcell">
+					<span class="fl-fn" part="function">{data.name(index)}</span>
+					<span class="fl-fm" part="module">{data.from(index)}</span>
+				</span>
+			</div>
+		</VirtualList>
+	);
+	ui.pin_item(table, view.cursor);
 }
 
 /// Lights the frames the picked function or the search names; the rest of
 /// the graph fades.
-fn light(view: &ProfilerView) {
-	let Some(profile) = view.profile.clone() else {
+fn light(view: &mut ProfilerView) {
+	let Some(profile) = &view.profile else {
 		return;
 	};
 	let lit: Option<Vec<bool>> = if let Some(picked) = view.picked {
@@ -1478,6 +1924,10 @@ fn light(view: &ProfilerView) {
 				.map(|f| f.name.to_lowercase().contains(&view.query))
 				.collect(),
 		)
+	};
+	view.matched = match (&view.tree, &lit) {
+		(Some(tree), Some(lit)) if !view.query.is_empty() => lit_samples(tree, lit),
+		_ => 0,
 	};
 	view.flame.borrow_mut().lit = lit.map(Rc::new);
 }
@@ -1499,11 +1949,10 @@ fn lit_samples(tree: &Tree, lit: &[bool]) -> u64 {
 	sum
 }
 
-/// The bar's facts: samples, how long, how often, idle hidden; the thread
-/// picker's label; the search's count.
-fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
+/// The bar's facts (`facts`, `title`) and search count.
+fn facts_of(view: &ProfilerView, block: &ProfileBlock) -> (String, String, String) {
 	let (Some(profile), Some(tree)) = (&view.profile, &view.tree) else {
-		return;
+		return (String::new(), String::new(), String::new());
 	};
 	let weight = functions::weight(tree.nodes[0].total, profile.meta.time_weighted);
 	let mut facts = vec![if profile.meta.time_weighted {
@@ -1538,52 +1987,28 @@ fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
 			),
 		));
 	}
-	ui.set_text(view.facts, &facts.join(" · "));
-	ui.set_attr(
-		view.facts,
-		"title",
-		profile
-			.meta
-			.path
-			.clone()
-			.unwrap_or_else(|| profile.meta.process.clone()),
-	);
-	let thread = view.root_name();
-	ui.set_text(view.threads, &thread);
-	ui.set_attr(view.threads, "title", tr!("widgets.profiler.thread"));
-	if view.query.is_empty() {
-		ui.set_text(view.count, "");
-	} else if let Some(lit) = view.flame.borrow().lit.as_deref() {
-		let found = lit_samples(tree, lit);
-		ui.set_text(view.count, &functions::share(found, tree.nodes[0].total));
-	}
+	let title = profile
+		.meta
+		.path
+		.clone()
+		.unwrap_or_else(|| profile.meta.process.clone());
+	let count = if view.query.is_empty() {
+		String::new()
+	} else {
+		functions::share(view.matched, tree.nodes[0].total)
+	};
+	(facts.join(" · "), title, count)
 }
 
-/// The crumbs, the foot and the canvas's name, when the zoom, the
-/// selection or the picked function changed.
-fn sync_drawn(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
-	let (focus, selected) = {
-		let f = view.flame.borrow();
-		(f.focus, f.selected)
-	};
-	let key = (view.epoch, focus, selected, view.picked);
-	if view.drawn == Some(key) {
-		return;
-	}
-	view.drawn = Some(key);
-	crumbs(ui, view, focus);
-	foot(ui, view, selected);
-	phone::read(ui, view, selected);
-}
-
-/// The zoom's breadcrumbs: the root, the focus's ancestors (the middle
-/// ones folded past a few) and the focus.
-fn crumbs(ui: &mut Ui<Tern>, view: &ProfilerView, focus: u32) {
-	let Some(tree) = view.tree.clone() else {
-		return;
-	};
-	let path = tree.path(focus);
-	let id = view.id;
+/// The zoom's breadcrumbs and the call each item targets.
+fn crumbs(
+	view: &ProfilerView,
+	focus: u32,
+) -> (Vec<stencil_kit::Breadcrumb>, Vec<u32>, Cow<'static, str>) {
+	let path = view
+		.tree
+		.as_ref()
+		.map_or_else(Vec::new, |tree| tree.path(focus));
 	let items = path
 		.iter()
 		.map(|&node| stencil_kit::Breadcrumb {
@@ -1597,46 +2022,33 @@ fn crumbs(ui: &mut Ui<Tern>, view: &ProfilerView, focus: u32) {
 			arrive:     false,
 		})
 		.collect();
-	stencil_kit::Breadcrumbs::default()
-		.items(items)
-		.max(6)
-		.separator("›")
-		.label(tr!("widgets.profiler.zoom"))
-		.on_select(move |app: &mut Tern, index| input::zoom(app, id, path[*index]))
-		.render(ui, view.crumbs);
 	let hint = if focus == 0 {
 		tr!("widgets.profiler.click_a_box_to_select_it_double_click_to_zoom")
 	} else {
 		tr!("widgets.profiler.esc_zooms_out_0_shows_everything")
 	};
-	ui!(ui, view.crumbs => <span class="fl-hint">{hint.clone()}</span>);
+	(items, path, hint)
 }
 
 /// The selected box's details: its function, binary and shares.
-fn foot(ui: &mut Ui<Tern>, view: &ProfilerView, selected: Option<u32>) {
-	let (Some(profile), Some(tree)) = (&view.profile, &view.tree) else {
-		return;
-	};
-	let Some(node) = selected.and_then(|s| tree.nodes.get(s as usize)) else {
-		ui.toggle_class(view.foot.root, "on", false);
-		ui.set_attr(view.canvas, "aria-label", tr!("widgets.profiler.flame_graph"));
-		return;
-	};
-	ui.toggle_class(view.foot.root, "on", true);
+fn foot(view: &ProfilerView, selected: Option<u32>) -> Option<FootProps> {
+	let (profile, tree) = (view.profile.as_ref()?, view.tree.as_ref()?);
+	let selected = selected?;
+	let node = tree.nodes.get(selected as usize)?;
 	let whole = tree.nodes[0].total;
-	let name = view.label(selected.unwrap_or_default());
+	let name = view.label(selected);
 	let from = match node.label {
 		Label::Frame(f) => profile.module(f).unwrap_or("").to_owned(),
-		Label::Thread(_) => String::from("thread"),
+		Label::Thread(_) => tr!("widgets.profiler.thread").into_owned(),
 		Label::Root => String::new(),
 	};
+	let total = functions::share(node.total, whole);
+	let weight = functions::weight(node.total, profile.meta.time_weighted);
 	let mut facts = vec![
 		tr!(
 			"widgets.profiler.total_2",
-			value1 = stencil_i18n::Arg::display(&(functions::share(node.total, whole))),
-			value2 = stencil_i18n::Arg::display(
-				&(functions::weight(node.total, profile.meta.time_weighted))
-			),
+			value1 = stencil_i18n::Arg::display(&total),
+			value2 = stencil_i18n::Arg::display(&weight),
 		),
 		tr!(
 			"widgets.profiler.self_2",
@@ -1661,139 +2073,17 @@ fn foot(ui: &mut Ui<Tern>, view: &ProfilerView, selected: Option<u32>) {
 			));
 		}
 	}
-	ui.set_text(view.foot.from, &from);
-	ui.toggle_class(view.foot.from, "none", from.is_empty());
-	ui.set_text(view.foot.name, &name);
-	ui.set_attr(view.foot.name, "title", name.clone());
-	ui.set_text(view.foot.facts, &facts.join("   "));
-	ui.set_attr(
-		view.canvas,
-		"aria-label",
-		tr!(
-			"widgets.profiler.flame_graph_selected",
-			value1 = stencil_i18n::Arg::display(&(profile::short(&name))),
-			value2 = stencil_i18n::Arg::display(&(functions::share(node.total, whole))),
-		),
+	let aria = tr!(
+		"widgets.profiler.flame_graph_selected",
+		value1 = stencil_i18n::Arg::display(&(profile::short(&name))),
+		value2 = stencil_i18n::Arg::display(&total),
 	);
-}
-
-/// Rebuilds `view`'s state card for what it shows.
-fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
-	ui.clear_children(view.state);
-	view.dial = None;
-	let id = view.id;
-	let process = block.process.clone();
-	ui.toggle_class(view.root, "noted", view.show != Show::Ready);
-	match view.show.clone() {
-		Show::Ready => {},
-		Show::Blank | Show::Reading => {
-			ui!(ui, view.state =>
-				<div class="fl-card">
-					<span class="fl-ring"><i:flame/></span>
-					<div class="fl-card-t">{tr!("widgets.profiler.reading_symbols")}</div>
-					<div class="fl-card-s">{tr!(
-						"widgets.profiler.naming_the_frames_sampled_from_and_building_the_call_tr",
-						process = stencil_i18n::Arg::display(&process),
-					)}</div>
-					<div class="fl-skel" aria-hidden="true"><i/><i/><i/></div>
-				</div>
-			);
-		},
-		Show::Sampling | Show::Elsewhere => {
-			let here = view.show == Show::Sampling;
-			let seconds = match block.take {
-				Take::Recording { secs, .. } => secs,
-				_ => SECONDS,
-			};
-			let r = ui!(ui, view.state =>
-				<div class="fl-card rec">
-					<div class="fl-dial">
-						<svg class="fl-dial-svg" viewBox="0 0 100 100" aria-hidden="true">
-							<circle class="fl-dial-track" cx="50" cy="50" r="40" fill="none" stroke-width="5"/>
-							<circle ref=ring class="fl-dial-ring" cx="50" cy="50" r="40" fill="none" stroke-width="5"
-								stroke-linecap="round" stroke-dasharray={format!("{RING}")} stroke-dashoffset={format!("{RING}")}
-								transform="rotate(-90 50 50)"/>
-						</svg>
-						<div class="fl-dial-c">
-							<span ref=time class="fl-dial-t"/>
-							<span class="fl-dial-of">{tr!(
-								"widgets.profiler.of",
-								value = stencil_i18n::Arg::display(&(clock(u64::from(seconds) * 1000))),
-							)}</span>
-						</div>
-					</div>
-					<div class="fl-card-t"><span class="fl-live" aria-hidden="true"/>{tr!(
-						"widgets.profiler.profiling",
-						process = stencil_i18n::Arg::display(&process),
-					)}</div>
-					<div ref=sub class="fl-card-s"/>
-					<div ref=acts class="fl-card-acts"/>
-				</div>
-			);
-			if here {
-				ui!(ui, r.acts =>
-					<button class="btn sm" title={tr!("widgets.profiler.stop_and_show_the_profile")}
-						on:click={move |app: &mut Tern, _| stop(app, id)}>{tr!("widgets.profiler.stop")}<Kbds keys={&["⏎"]}/></button>
-				);
-				ui!(ui, r.acts =>
-					<button class="btn sm quiet" title={tr!("widgets.profiler.cancel_and_close_the_block_esc")}
-						on:click={move |app: &mut Tern, _| cancel(app, id)}>{tr!("widgets.profiler.cancel")}<Kbds keys={&["esc"]}/></button>
-				);
-			}
-			view.dial = Some(Dial { ring: r.ring, time: r.time, sub: r.sub });
-		},
-		Show::Interrupted(host) => {
-			let why = host.map_or_else(
-				|| {
-					tr!(
-						"widgets.profiler.the_window_profiling_closed_before_it_finished",
-						process = stencil_i18n::Arg::display(&process),
-					)
-				},
-				|host| {
-					tr!(
-						"widgets.profiler.s_tern_stopped_before_the_recording_finished",
-						host = stencil_i18n::Arg::display(&host),
-					)
-				},
-			);
-			let r = ui!(ui, view.state =>
-				<div class="fl-card">
-					<span class="fl-ring"><i:flame/></span>
-					<div class="fl-card-t">{tr!("widgets.profiler.the_recording_was_interrupted")}</div>
-					<div class="fl-card-s">{why}</div>
-					<div ref=acts class="fl-card-acts"/>
-				</div>
-			);
-			if block.pid != 0 {
-				again_button(ui, r.acts, id);
-			}
-		},
-		Show::Failed(title, detail) => {
-			let r = ui!(ui, view.state =>
-				<div class="fl-card">
-					<span class="fl-ring bad"><i:flame/></span>
-					<div class="fl-card-t">{title}</div>
-					<div class="fl-card-err">{detail}</div>
-					<div ref=acts class="fl-card-acts"/>
-				</div>
-			);
-			if block.pid != 0 {
-				again_button(ui, r.acts, id);
-			}
-		},
-	}
-}
-
-/// The Profile again button in `parent`, where block `id`'s process can be
-/// sampled: on another host (its daemon samples), or here where processes
-/// can be.
-fn again_button(ui: &mut Ui<Tern>, parent: NodeId, id: u64) {
-	if !hosts::on_this_machine(hosts::host_of(id)) || profile::SUPPORTED {
-		ui!(ui, parent =>
-			<button class="btn sm" on:click={move |app: &mut Tern, _| again(app, id)}><i:repeat/>{tr!("widgets.profiler.profile_again")}</button>
-		);
-	}
+	let share = tr!(
+		"widgets.profiler_phone.of_total",
+		value1 = stencil_i18n::Arg::display(&total),
+		value2 = stencil_i18n::Arg::display(&weight),
+	);
+	Some(FootProps { node: selected, from, name, facts: facts.join("   "), share, aria })
 }
 
 /// `ms` as a clock (`0:07`, `1:20`).
@@ -1802,13 +2092,15 @@ fn clock(ms: u64) -> String {
 	format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// The recording dial: the time sampled and the ring's progress.
-fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profiles: &Profiles) {
-	let Some(dial) = &view.dial else {
-		return;
-	};
+/// The recording dial's view model: the time sampled and the ring's progress.
+fn dial_props(
+	now: f64,
+	view: &ProfilerView,
+	block: &ProfileBlock,
+	profiles: &Profiles,
+) -> Option<DialProps> {
 	let Take::Recording { since, secs, hosted } = block.take else {
-		return;
+		return None;
 	};
 	let cap = u64::from(secs) * 1000;
 	let (ms, stopping) = if hosted {
@@ -1821,20 +2113,18 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 					clippy::cast_sign_loss,
 					reason = "a non-negative span of ms"
 				)]
-				let since_heard = (ui.now - at).max(0.0) as u64;
+				let since_heard = (now - at).max(0.0) as u64;
 				(elapsed_ms.saturating_add(since_heard), stopping)
 			},
 			_ => (0, false),
 		}
 	} else {
-		sampled_here(profiles, view.id, ui.now)
+		sampled_here(profiles, view.id, now)
 			.unwrap_or_else(|| (now_ms().saturating_sub(since), false))
 	};
 	let ms = ms.min(cap);
-	ui.set_text(dial.time, &clock(ms));
 	#[expect(clippy::cast_precision_loss, reason = "a share of the dial")]
 	let done = ms as f32 / cap.max(1) as f32;
-	ui.set_attr(dial.ring, "stroke-dashoffset", format!("{:.2}", RING * (1.0 - done)));
 	let sub = if stopping {
 		tr!("widgets.profiler.stopping").into_owned()
 	} else if view.show == Show::Elsewhere {
@@ -1845,7 +2135,14 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 			value = stencil_i18n::Arg::display(&block.pid),
 		)
 	};
-	ui.set_text(dial.sub, &sub);
+	Some(DialProps {
+		clock: clock(ms),
+		dashoffset: format!("{:.2}", RING * (1.0 - done)),
+		sub,
+		seconds: secs,
+		process: block.process.clone(),
+		here: view.show == Show::Sampling,
+	})
 }
 
 /// The time block `id`'s recording in this window sampled (ms) and whether
@@ -1866,23 +2163,13 @@ const fn sampled_here(_profiles: &Profiles, _id: u64, _now: f64) -> Option<(u64,
 	None
 }
 
-/// Drops columns and the sheet that don't fit the profile block whose root
-/// is `root` (`narrow`, `tiny`) as its pane resizes or the font size
-/// changes (its size observer, [`Ui::observe_size`]).
-fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
-	let z = super::zoom::factor(app);
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.profiler_views().find(|v| v.root == root) else {
-		return;
-	};
-	let width = size.w / z;
-	if width <= 0.0 || (width - view.width).abs() < 1.0 {
-		return;
-	}
-	view.width = width;
-	ui.toggle_class(view.root, "narrow", width < NARROW);
-	ui.toggle_class(view.root, "tiny", width < TINY);
-	ui.mark_paint(view.canvas);
+/// Moves absolutely positioned `node` to (`left`, `top`) window px from its
+/// containing block (written over its zoom).
+fn place_doc(doc: &mut Document, node: NodeId, left: f32, top: f32) {
+	let z = doc.zoom_of(node).at_least(0.01);
+	doc.style(node)
+		.set(P::Left, stencil_ui::css::Length::Px(z.local(left)))
+		.set(P::Top, stencil_ui::css::Length::Px(z.local(top)));
 }
 
 /// Gives the focused profile block's search keyboard focus (⌘F); whether
@@ -1891,21 +2178,23 @@ pub fn focus_filter(app: &mut Tern) -> bool {
 	let Some(id) = app.session.focus_id().filter(|_| focused(app)) else {
 		return false;
 	};
-	let Some(filter) = app.stage.profiler(id).map(|v| v.filter) else {
+	let Some(view) = app.stage.registered::<ProfilerView>(id) else {
 		return false;
 	};
-	app.ui.focus(filter);
-	input::show_find(app, id);
+	app.ui.focus(view.bindings(&app.ui).field.input);
 	true
 }
 
 /// Copies the selected box's function name in block `id`; false when it
 /// has none selected or the search holds the keys.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.profiler(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::profiler::ProfilerView>(id)
+	else {
 		return false;
 	};
-	if app.ui.focused() == Some(view.filter) {
+	if app.ui.focused() == Some(view.bindings(&app.ui).field.input) {
 		return false;
 	}
 	let Some(selected) = view.flame.borrow().selected else {
@@ -1922,7 +2211,10 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 /// Reads the current profile's function sheet, including its unloaded state.
 pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
 	use serde_json::json;
-	let Some(v) = app.stage.profiler(id) else {
+	let Some(v) = app
+		.stage
+		.registered::<crate::view::profiler::ProfilerView>(id)
+	else {
 		return json!({ "show": "blank", "functions": [] });
 	};
 	let block = app.session.pane(id).and_then(Pane::profile);
@@ -1978,7 +2270,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 pub fn state(app: &Tern) -> serde_json::Value {
 	let blocks: Vec<serde_json::Value> = app
 		.stage
-		.profiler_views_ref()
+		.registered_views::<crate::view::profiler::ProfilerView>()
 		.map(|v| {
 			let block = app.session.pane(v.id).and_then(Pane::profile);
 			let f = v.flame.borrow();
@@ -2018,15 +2310,6 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		})
 		.collect();
 	serde_json::json!({ "blocks": blocks })
-}
-
-/// Moves absolutely positioned `node` to (`left`, `top`) window px from its
-/// containing block (written over its zoom).
-fn place(ui: &mut Ui<Tern>, node: NodeId, left: f32, top: f32) {
-	let z = ui.zoom_of(node).at_least(0.01);
-	ui.style(node)
-		.set(P::Left, stencil_ui::css::Length::Px(z.local(left)))
-		.set(P::Top, stencil_ui::css::Length::Px(z.local(top)));
 }
 
 /// The phone's levels above where block `id` is

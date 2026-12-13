@@ -6,7 +6,7 @@ use super::*;
 impl Grid {
 	/// Sets the field's `spellcheck`: on at the composer's caret while
 	/// [`Options::autocorrect`] is, off where the cells take commands.
-	pub(super) fn spellcheck<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub(super) fn spellcheck(&self, ui: &mut Document) {
 		let on = self.editor.composer && self.options.autocorrect;
 		ui.set_attr(self.typing.input, "spellcheck", if on { "true" } else { "false" });
 	}
@@ -14,7 +14,7 @@ impl Grid {
 	/// The IME composition under way in the field (`None`: none). At a
 	/// surface caret ([`Grid::set_caret`]) the cells leave it to the host,
 	/// which draws it in the editor (`stencil_surface::View::compose`).
-	pub fn composition<'a, A: 'static>(&self, ui: &'a Ui<A>) -> Option<&'a Preedit> {
+	pub fn composition<'a>(&self, ui: &'a Document) -> Option<&'a Preedit> {
 		ui.node(self.typing.input).input().preedit()
 	}
 
@@ -25,7 +25,7 @@ impl Grid {
 	/// `spellcheck` on unless [`Options::autocorrect`] is off: the host's
 	/// text system corrects words, as in a chat app's message field) where
 	/// the cells take commands.
-	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
+	pub fn set_caret(&mut self, ui: &mut Document, caret: Option<NodeId>) {
 		let composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock.el));
 		if self.editor.composer != composer {
 			self.editor.composer = composer;
@@ -39,7 +39,7 @@ impl Grid {
 		let caret = caret.and_then(|c| {
 			// The composer's glide read it already (its gliding class only
 			// hides it).
-			let at = read.unwrap_or_else(|| ui.rect(c));
+			let at = read.unwrap_or_else(|| ui.rect(c).raw());
 			ui.to_local(self.drawn.rows_el, at.x, at.y)
 				.map(|v| v.round())
 		});
@@ -58,11 +58,7 @@ impl Grid {
 	/// on the frames that follow; none while the host draws the caret
 	/// ([`Grid::composer_hosted`]). Returns the caret's viewport rect when
 	/// it read it.
-	fn follow_composer<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		caret: Option<NodeId>,
-	) -> Option<gfx::Rect> {
+	fn follow_composer(&mut self, ui: &mut Document, caret: Option<NodeId>) -> Option<gfx::Rect> {
 		if self.editor.composer_at != caret
 			&& let Some(old) = self.editor.composer_at.filter(|&c| ui.contains(c))
 		{
@@ -73,7 +69,7 @@ impl Grid {
 		let style = self.options.composer;
 		let rect = caret
 			.filter(|_| (style.glide_ms > 0 || style.effects()) && !self.composer_hosted(ui))
-			.map(|c| ui.rect(c));
+			.map(|c| ui.rect(c).raw());
 		let at = rect.and_then(|r| {
 			let p0 = ui.to_local(self.editor.fx_top, r.x, r.y)?;
 			let p1 = ui.to_local(self.editor.fx_top, r.right(), r.bottom())?;
@@ -99,7 +95,7 @@ impl Grid {
 	/// Whether the host's text interaction draws the composer's caret (its
 	/// editor `.hosted`, `stencil_surface::View::host_text`): the caret
 	/// Tern draws there hides, and so do its glide's stand-in and effects.
-	fn composer_hosted<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	fn composer_hosted(&self, ui: &Document) -> bool {
 		self
 			.editor
 			.composer_at
@@ -112,7 +108,7 @@ impl Grid {
 	/// (`termview.css`): the picked shape, unless programs may switch it and
 	/// Vim's normal or visual mode has (the editor's `data-mode`), whose own
 	/// caret then shows.
-	pub(super) fn style_composer<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub(super) fn style_composer(&self, ui: &mut Document) {
 		let style = self.options.composer;
 		let moded = style.programs
 			&& self
@@ -154,7 +150,7 @@ impl Grid {
 	/// the cursor takes it along at every write of the program, which only
 	/// composites again, where `left` / `top` would lay the grid out each
 	/// time. The place it has writes nothing.
-	pub(super) fn place_input<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub(super) fn place_input(&self, ui: &mut Document) {
 		let at = if let Some(at) = self.editor.caret_at {
 			at
 		} else {
@@ -173,7 +169,7 @@ impl Grid {
 
 	/// Shows the cursor element at its box as of now: on its way while it
 	/// glides.
-	pub(super) fn place_cursor<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(super) fn place_cursor(&mut self, ui: &mut Document) {
 		let Some(to) = self.cursor.travel.target() else {
 			return;
 		};
@@ -195,7 +191,7 @@ impl Grid {
 	/// A frame of the cursor's and the composer caret's glides and of their
 	/// trails and pulses, which run only while the grid has focus in a
 	/// focused window; true while any goes on.
-	pub(super) fn step_cursor<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(super) fn step_cursor(&mut self, ui: &mut Document) -> bool {
 		if self.cursor.travel.gliding() {
 			self.place_cursor(ui);
 		}
@@ -268,7 +264,7 @@ impl Grid {
 	/// Whether the program reads a password (a line without echo,
 	/// [`Terminal::password_input`]): its cursor draws as a lock in the
 	/// cursor's color, blinking, hollow and hidden as the cursor would.
-	pub fn set_password_input<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_password_input(&mut self, ui: &mut Document, on: bool) {
 		if self.cursor.password != on {
 			self.cursor.password = on;
 			self.cursor.restyled = true;
@@ -279,11 +275,11 @@ impl Grid {
 
 	/// Shows the lock icon in the cursor element, as tall as the cell
 	/// (`m`) and centered on it.
-	pub(super) fn show_lock<A: 'static>(&mut self, ui: &mut Ui<A>, m: Metrics) {
+	pub(super) fn show_lock(&mut self, ui: &mut Document, m: Metrics) {
 		let cursor = self.cursor.el;
 		let svg = *self.cursor.lock.get_or_insert_with(|| {
 			ui.set_text(cursor, "");
-			let svg = Component::<A>::mount(Icon::Lock, ui, cursor).root;
+			let svg = IconHandle::mount(Icon::Lock, ui, cursor).root;
 			ui.set_attr(svg, "aria-hidden", "true");
 			svg
 		});
@@ -302,7 +298,7 @@ impl Grid {
 	/// [`CARET_BLINK_TIMEOUT_MS`] past [`Cursor::epoch`] no off phase starts:
 	/// the cursor holds on and `.caret-idle` on the root stills the carets
 	/// of the grid's content (`termview.css`); blinking text blinks on.
-	pub(super) fn blink<A: 'static>(&self, ui: &mut Ui<A>, animate: bool) {
+	pub(super) fn blink(&self, ui: &mut Document, animate: bool) {
 		let focused = self.cursor.window && self.focused(ui);
 		let live = animate && focused;
 		let phases = ((ui.now - self.cursor.epoch).max(0.0) / BLINK_MS).floor();

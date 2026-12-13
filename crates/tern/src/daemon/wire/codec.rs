@@ -174,6 +174,32 @@ impl From<&Request> for pb::Request {
 			Request::PluginLocale(locale) => {
 				Kind::PluginLocale(request::PluginLocale { tag: locale.tag().to_owned() })
 			},
+			Request::PluginUiInput { pane, input } => Kind::PluginUiInput(request::PluginUiInput {
+				pane:     *pane,
+				epoch:    input.epoch,
+				headless: input.headless,
+				// A bound or sent event is valid by construction; an empty
+				// packet is dropped as malformed by the daemon.
+				event:    input.event.encode().unwrap_or_default().into(),
+			}),
+			Request::PluginUiSync { pane, headless } => {
+				Kind::PluginUiSync(request::PluginUiSync { pane: *pane, headless: *headless })
+			},
+			Request::BundledView { view, packet } => {
+				Kind::BundledView(request::BundledView { view: *view, packet: packet.clone() })
+			},
+			Request::ViewerSettings(settings) => {
+				Kind::ViewerSettings(request::ViewerSettings { settings: settings.clone() })
+			},
+			Request::CapCall { ticket, plugin, entry, pane, query } => {
+				Kind::CapCall(request::CapCall {
+					ticket: *ticket,
+					plugin: plugin.clone(),
+					entry:  entry.clone(),
+					pane:   *pane,
+					query:  query.clone(),
+				})
+			},
 			Request::BlockEvent { pane, block, event } => Kind::BlockEvent(request::BlockEvent {
 				pane:  *pane,
 				block: *block,
@@ -393,6 +419,25 @@ impl TryFrom<pb::Request> for Request {
 			Kind::PluginLocale(m) => Self::PluginLocale(
 				stencil_i18n::Locale::parse(&m.tag).map_err(|_| DecodeError::Malformed)?,
 			),
+			Kind::PluginUiInput(m) => Self::PluginUiInput {
+				pane:  m.pane,
+				input: stencil_plugins::replica::UiInput {
+					epoch:    m.epoch,
+					headless: m.headless,
+					event:    stencil_plugins::replica::UiEvent::decode(&m.event)
+						.map_err(|_| DecodeError::Malformed)?,
+				},
+			},
+			Kind::PluginUiSync(m) => Self::PluginUiSync { pane: m.pane, headless: m.headless },
+			Kind::BundledView(m) => Self::BundledView { view: m.view, packet: m.packet },
+			Kind::ViewerSettings(m) => Self::ViewerSettings(m.settings),
+			Kind::CapCall(m) => Self::CapCall {
+				ticket: m.ticket,
+				plugin: m.plugin,
+				entry:  m.entry,
+				pane:   m.pane,
+				query:  m.query,
+			},
 			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },
 			Kind::Open(m) => Self::Open { id: m.id, request: m.request },
 			Kind::OpenAnswer(m) => Self::OpenAnswer { call: m.call, reply: m.reply },
@@ -638,6 +683,17 @@ impl From<&Reply> for pb::Reply {
 				catalog: catalog.clone(),
 				plugin:  plugin.clone(),
 			}),
+			Reply::UiFrame { pane, packet } => {
+				Kind::UiFrame(reply::UiFrame { pane: *pane, packet: packet.clone() })
+			},
+			Reply::BundledFrame { view, packet } => {
+				Kind::BundledFrame(reply::BundledFrame { view: *view, packet: packet.clone() })
+			},
+			Reply::CapAnswer { ticket, ok, value } => Kind::CapAnswer(reply::CapAnswer {
+				ticket: *ticket,
+				ok:     *ok,
+				value:  value.clone(),
+			}),
 			Reply::LensView { pane, block, view } => {
 				Kind::LensView(reply::LensView { pane: *pane, block: *block, view: view.clone() })
 			},
@@ -836,6 +892,9 @@ impl TryFrom<pb::Reply> for Reply {
 				event: stencil_screen::proto::Event::decode(&m.event).map_err(screen_error)?,
 			},
 			Kind::Plugins(m) => Self::Plugins { id: m.id, catalog: m.catalog, plugin: m.plugin },
+			Kind::UiFrame(m) => Self::UiFrame { pane: m.pane, packet: m.packet },
+			Kind::BundledFrame(m) => Self::BundledFrame { view: m.view, packet: m.packet },
+			Kind::CapAnswer(m) => Self::CapAnswer { ticket: m.ticket, ok: m.ok, value: m.value },
 			Kind::LensView(m) => Self::LensView { pane: m.pane, block: m.block, view: m.view },
 			Kind::Effects(m) => Self::Effects { effects: m.effects },
 			Kind::Widgets(m) => Self::Widgets { widgets: m.widgets },
@@ -998,6 +1057,7 @@ impl Reply {
 			| Self::Tmux { pane, .. }
 			| Self::PromptValues { pane, .. }
 			| Self::PromptConfig { pane, .. }
+			| Self::UiFrame { pane, .. }
 			| Self::LensView { pane, .. }
 			| Self::Synced { pane, .. } => Some(Route::Pane(*pane)),
 			Self::Screen { id, event: stencil_screen::proto::Event::Audio { .. } } => {

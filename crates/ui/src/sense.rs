@@ -35,8 +35,8 @@
 //! a sensing element paints as a layer, and the renderer reduces the
 //! backdrop it reads to a few bytes, read back off the frame's thread. They
 //! arrive a frame or two after the frame that sensed, wake the document
-//! ([`crate::Ui::set_work_wake`]) and apply at its next update, before style.
-//! During interaction changed backdrops are sampled together at 25 Hz.
+//! ([`crate::Document::set_work_wake`]) and apply at its next update, before
+//! style. During interaction changed backdrops are sampled together at 25 Hz.
 //! The first idle frame catches up to the final backdrop; a stable one
 //! needs no more samples. Headless captures sample eagerly and await the
 //! readback like other background work (a [`Phase::Render`] and

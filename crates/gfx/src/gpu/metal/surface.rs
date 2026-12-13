@@ -27,17 +27,21 @@ use objc2_quartz_core::CAMetalLayer;
 use parking_lot::{Condvar, Mutex};
 
 use super::{Metal, Obj, device::Shared, done::Done, resources::Texture};
-use crate::gpu::{
-	backend,
-	types::{Acquired, Error, Format, Pacing, SurfaceCaps, SurfaceConfig},
-};
 #[cfg(target_os = "macos")]
 use crate::presentation::DisplayMonitor;
+use crate::{
+	PresentationMode,
+	gpu::{
+		backend,
+		types::{Acquired, Error, Format, Pacing, SurfaceCaps, SurfaceConfig},
+	},
+};
 
 /// A window's `CAMetalLayer` presenting its frames.
 pub struct Surface {
 	shared: Arc<Shared>,
 	layer:  Arc<Layer>,
+	mode:   PresentationMode,
 }
 
 /// Shared by the surface, its drawables and their pending presents.
@@ -79,6 +83,33 @@ impl Drop for PendingPresent {
 }
 
 impl crate::gpu::Surface<Metal> {
+	/// The mode inherited by each acquired drawable.
+	pub(crate) const fn presentation_mode(&self) -> PresentationMode {
+		self.raw.mode
+	}
+
+	/// Hand the layer to its next owner only once both asynchronous stages
+	/// (courier submission and Metal scheduling) have finished presenting.
+	pub(crate) fn set_presentation_mode(
+		&mut self,
+		next: PresentationMode,
+		settle_courier: impl FnOnce(),
+	) {
+		let layer = &self.raw.layer;
+		self.raw.mode = self.raw.mode.transition(
+			next,
+			|| {
+				settle_courier();
+				layer.wait_for_presents();
+			},
+			|mode| {
+				layer
+					.raw
+					.setPresentsWithTransaction(mode == PresentationMode::SyncTransaction)
+			},
+		);
+	}
+
 	/// The courier has submitted its frame. Wait for the presents already
 	/// handed to Metal before enabling Core Animation transactions.
 	pub(crate) fn wait_for_presents(&self) {
@@ -128,6 +159,7 @@ impl Surface {
 		}
 		Ok(Self {
 			shared: Arc::clone(shared),
+			mode:   PresentationMode::for_resize(layer.presentsWithTransaction()),
 			layer:  Arc::new(Layer {
 				raw: Obj(layer.retain()),
 				#[cfg(target_os = "macos")]
@@ -234,6 +266,7 @@ impl backend::Surface<Metal> for Surface {
 				texture: lease.texture(),
 				raw:     lease,
 				layer:   Arc::clone(&self.layer),
+				mode:    self.mode,
 			}),
 			Ok(None) => Acquired::Timeout,
 			Err(error) => {
@@ -251,6 +284,7 @@ impl backend::Surface<Metal> for Surface {
 				raw: Obj(ProtocolObject::from_retained(drawable)),
 				texture,
 				layer: Arc::clone(&self.layer),
+				mode: self.mode,
 			})
 		})
 	}
@@ -276,6 +310,7 @@ pub struct Drawable {
 	raw:     Obj<ProtocolObject<dyn MTLDrawable>>,
 	texture: Texture,
 	layer:   Arc<Layer>,
+	mode:    PresentationMode,
 }
 
 /// A frame to show inside the window's Core Animation transaction, on the
@@ -315,7 +350,7 @@ impl Drawable {
 		done: &mut Done,
 	) -> Option<Scheduled> {
 		self.layer.presented.store(true, Ordering::Relaxed);
-		if self.layer.raw.presentsWithTransaction() {
+		if self.mode == PresentationMode::SyncTransaction {
 			return Some(Scheduled(self.raw));
 		}
 		*self.layer.pending.lock() += 1;

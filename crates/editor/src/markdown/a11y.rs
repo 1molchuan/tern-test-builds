@@ -14,7 +14,7 @@
 
 use stencil_code::limits;
 use stencil_markdown::edit::{Node, NodeType};
-use stencil_ui::{AccessibleText, Ui, gfx};
+use stencil_ui::{AccessibleText, Document, gfx};
 
 use super::MarkdownEditor;
 
@@ -275,12 +275,11 @@ pub fn document_text(doc: &Node) -> (String, Window) {
 /// Publishes the window over the blocks on screen to assistive
 /// technologies (at most [`limits::A11Y_CHARS`] characters) and keeps it
 /// for [`Window::pos_at`].
-pub fn publish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, text: &stencil_textbuf::Rope) {
+pub fn publish(ed: &mut MarkdownEditor, ui: &mut Document, text: &stencil_textbuf::Rope) {
 	let _span = tracing::trace_span!("md_a11y").entered();
-	ui.flush();
 	let root = ed.editor.root();
-	let view = ui.rect_now(ed.root);
-	let column = ui.rect_now(root);
+	let view = ui.rect_now(ed.root).raw();
+	let column = ui.rect_now(root).raw();
 	let doc = ed.editor.state().doc.clone();
 	let size = doc.content().size();
 	let x = column.x + 1.0;
@@ -316,9 +315,9 @@ pub fn publish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, text: &stenc
 /// Each line's box in the editor root's border box: a block that is one
 /// line is its box; a line of several (code, hard breaks) runs from its
 /// caret to the next line's (the last: its caret's line).
-fn line_rects<A: 'static>(
+fn line_rects(
 	ed: &MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	lines: &[Line],
 	column: gfx::Rect,
 ) -> Vec<gfx::Rect> {
@@ -328,7 +327,7 @@ fn line_rects<A: 'static>(
 			.editor
 			.view()
 			.node_dom(line.block)
-			.map_or_default(|dom| ui.rect_now(dom));
+			.map_or_default(|dom| ui.rect_now(dom).raw());
 		let rect = if line.whole {
 			block
 		} else {

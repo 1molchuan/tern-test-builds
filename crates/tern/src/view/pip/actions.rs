@@ -319,18 +319,21 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 	let Some(p) = app.session.pip(id).cloned() else {
 		return;
 	};
-	let item = |label: Cow<'static, str>, icon: Icon, keys: String, f: Box<dyn Fn(&mut Tern)>| {
+	let item = |label: Cow<'static, str>, icon: Icon, keys: String, f: Rc<dyn Fn(&mut Tern)>| {
 		MenuItem::new(label)
 			.lead(icon)
 			.sub(menus::glyphs(&keys))
-			.on_click(move |app: &mut Tern| f(app))
+			.on_click(move |doc| {
+				let f = Rc::clone(&f);
+				super::super::defer(doc, move |app| f(app));
+			})
 	};
 	let mut items = vec![
 		item(
 			tr!("blocks.pip.focus"),
 			Icon::Expand,
 			Command::NextPane.shortcut(),
-			Box::new(move |app| {
+			Rc::new(move |app| {
 				app.session.focus(id);
 				app.render();
 			}),
@@ -339,7 +342,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 			tr!("blocks.pip.return_to_split"),
 			Icon::PipExit,
 			Command::Pip.shortcut(),
-			Box::new(move |app| {
+			Rc::new(move |app| {
 				app.session.focus(id);
 				dock_focused(app, None);
 			}),
@@ -352,7 +355,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 			command.label(),
 			command.icon(),
 			String::new(),
-			Box::new(move |app| {
+			Rc::new(move |app| {
 				app.session.focus(id);
 				dock_focused(app, Some(dir));
 			}),
@@ -365,7 +368,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 			command.label(),
 			command.icon(),
 			String::new(),
-			Box::new(move |app| {
+			Rc::new(move |app| {
 				app.session.focus(id);
 				to_corner(app, corner);
 			}),
@@ -375,7 +378,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 		Command::PipOver.label(),
 		Command::PipOver.icon(),
 		String::new(),
-		Box::new(move |app| {
+		Rc::new(move |app| {
 			app.session.focus(id);
 			crate::view::picker::open_pip_over(app);
 		}),
@@ -390,7 +393,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 				command.label(),
 				command.icon(),
 				command.shortcut(),
-				Box::new(move |app| {
+				Rc::new(move |app| {
 					app.session.focus(id);
 					command.run(app);
 				}),
@@ -402,7 +405,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 		tr!("blocks.pip.close_block"),
 		Icon::X,
 		Command::ClosePane.shortcut(),
-		Box::new(move |app| {
+		Rc::new(move |app| {
 			crate::view::guard::close(app, crate::view::guard::Target::Pane(id));
 		}),
 	));

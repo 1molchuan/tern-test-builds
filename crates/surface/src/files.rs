@@ -33,7 +33,7 @@ use stencil_hash::HashMap;
 use stencil_icons::Entry;
 use stencil_term::Document;
 use stencil_tern_icons::Icon;
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document as UiDocument, NodeId, Tag};
 
 use crate::{
 	kinds::chips,
@@ -56,12 +56,12 @@ const KEEP: usize = 8;
 struct Noted(Vec<NodeId>);
 
 /// Notes link `el` for its view's next [`sweep`].
-pub(crate) fn note<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+pub(crate) fn note(ui: &mut UiDocument, el: NodeId) {
 	ui.ext::<Noted>().0.push(el);
 }
 
 /// Notes the Markdown links (`a[href]`) under `root`, a chunk just drawn.
-pub(crate) fn note_links<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
+pub(crate) fn note_links(ui: &mut UiDocument, root: NodeId) {
 	let mut stack = vec![root];
 	let mut links = Vec::new();
 	while let Some(n) = stack.pop() {
@@ -77,7 +77,7 @@ pub(crate) fn note_links<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 
 /// The target of link `el`: an `a`'s `href`, an `href` span's
 /// (`.sf-link`) `data-href`.
-pub(crate) fn href<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Cow<'_, str>> {
+pub(crate) fn href(ui: &UiDocument, el: NodeId) -> Option<Cow<'_, str>> {
 	let attr = if ui.node(el).tag() == Some(Tag::A) {
 		"href"
 	} else if ui.has_class(el, "sf-link") {
@@ -166,7 +166,7 @@ pub(crate) fn icon(path: &str, kind: FileKind) -> Option<Icon> {
 /// folder icon: the stylesheet hides it once the link beside it (in its row,
 /// list item, tree row or table cell) wears the icon of what it names.
 /// Other icons, such as a status, stay.
-pub(crate) fn mark_entry<A: 'static>(ui: &mut Ui<A>, el: NodeId, icon: Option<Icon>) {
+pub(crate) fn mark_entry(ui: &mut UiDocument, el: NodeId, icon: Option<Icon>) {
 	ui.toggle_class(el, "sf-entry-icon", matches!(icon, Some(Icon::File | Icon::Folder)));
 }
 
@@ -211,7 +211,7 @@ impl Files {
 
 /// Asks about the links noted in this view since the last sweep and gives
 /// those whose answers came their icon; true when the DOM changed.
-pub(crate) fn sweep<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn sweep(cx: &mut Cx<'_>) -> bool {
 	let doc = cx.doc();
 	let mut changed = false;
 	// Looked at before it is taken: taking it marks the document changed.
@@ -253,13 +253,7 @@ pub(crate) fn sweep<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// answered, else once it does (asked the first time). A partial path the
 /// host does not find is looked up in the history ([`alias`]), and the link
 /// leads to the path found there. True when it drew an icon.
-fn resolve<A: 'static>(
-	ui: &mut Ui<A>,
-	st: &mut State,
-	doc: &Document,
-	el: NodeId,
-	path: String,
-) -> bool {
+fn resolve(ui: &mut UiDocument, st: &mut State, doc: &Document, el: NodeId, path: String) -> bool {
 	let kind = if let Some(kind) = st.resources.files.kinds.get(&path) {
 		*kind
 	} else {
@@ -369,7 +363,7 @@ fn href_of(path: &str) -> Cow<'_, str> {
 
 /// Points link `el` at `path`, its `#L12` position kept, when it led to
 /// another (a partial path found in the history, [`alias`]).
-fn retarget<A: 'static>(ui: &mut Ui<A>, el: NodeId, path: &str) {
+fn retarget(ui: &mut UiDocument, el: NodeId, path: &str) {
 	let Some(href) = href(ui, el).map(Cow::into_owned) else {
 		return;
 	};
@@ -389,7 +383,7 @@ fn retarget<A: 'static>(ui: &mut Ui<A>, el: NodeId, path: &str) {
 
 /// Puts the icon of what `path` is ([`icon`]) first in link `el`, once;
 /// true when it drew one.
-fn decorate<A: 'static>(ui: &mut Ui<A>, el: NodeId, path: &str, kind: FileKind) -> bool {
+fn decorate(ui: &mut UiDocument, el: NodeId, path: &str, kind: FileKind) -> bool {
 	let Some(glyph) = icon(path, kind) else {
 		return false;
 	};

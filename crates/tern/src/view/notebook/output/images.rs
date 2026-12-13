@@ -45,17 +45,17 @@ use stencil_notebook::MimeBundle;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{
-	ImageKey, Ui,
+	Document, ImageKey, NodeId,
 	gfx::{self, ImageData, ImageFormat},
 };
 
 use crate::{
 	session::hosts::{self, HostId},
-	view::{
-		Tern,
-		lightbox::{self, Shot},
-	},
+	view::lightbox::{self, Shot},
 };
+
+#[derive(Clone)]
+struct ZoomShot(Shot);
 
 /// Unheld entries kept for a quick re-show, at most this many…
 const SPARE: usize = 48;
@@ -338,28 +338,28 @@ impl Images {
 	/// promises, for the placeholder.
 	pub fn picture(
 		&self,
-		ui: &mut Ui<Tern>,
+		doc: &mut Document,
 		src: Src<'_>,
 		hint: Option<gfx::Size>,
 	) -> (Option<Key>, Picture, Option<Hold>) {
 		let Some(key) = Self::key(src) else {
 			return (None, Picture::Missing, None);
 		};
-		self.start(ui, &key, src, hint);
-		let (picture, hold) = self.show(ui, &key);
+		self.start(doc, &key, src, hint);
+		let (picture, hold) = self.show(doc, &key);
 		(Some(key), picture, hold)
 	}
 
 	/// Releases the least recently used entries no element holds past
 	/// [`SPARE`] or [`SPARE_BYTES`]. The window calls it as it syncs, so the
 	/// images of a notebook or chat that closed go then.
-	pub fn sweep(&self, ui: &mut Ui<Tern>) {
-		self.0.borrow_mut().sweep(ui);
+	pub fn sweep(&self, doc: &mut Document) {
+		self.0.borrow_mut().sweep(doc);
 	}
 
 	/// What the image under `key` shows now (after [`Self::picture`]
 	/// started it). SVGs share the same retained commands at every scale.
-	pub fn show(&self, ui: &mut Ui<Tern>, key: &Key) -> (Picture, Option<Hold>) {
+	pub fn show(&self, doc: &mut Document, key: &Key) -> (Picture, Option<Hold>) {
 		let mut state = self.0.borrow_mut();
 		state.tick += 1;
 		let tick = state.tick;
@@ -367,7 +367,7 @@ impl Images {
 			return (Picture::Missing, None);
 		};
 		entry.used = tick;
-		upload(ui, entry);
+		upload(doc, entry);
 		let picture = match &entry.slot {
 			Slot::Ready(image, size, _) => Picture::Ready { key: *image, size: *size },
 			Slot::Vector(svg) => Picture::Vector { svg: svg.clone() },
@@ -375,17 +375,17 @@ impl Images {
 			Slot::Landed(..) | Slot::Missing => Picture::Missing,
 		};
 		let hold = Hold::new(Rc::clone(&entry.anchor));
-		state.sweep(ui);
+		state.sweep(doc);
 		(picture, Some(hold))
 	}
 
 	/// Starts the work for `key` unless it is cached.
-	fn start(&self, ui: &mut Ui<Tern>, key: &Key, src: Src<'_>, hint: Option<gfx::Size>) {
+	fn start(&self, doc: &mut Document, key: &Key, src: Src<'_>, hint: Option<gfx::Size>) {
 		let mut state = self.0.borrow_mut();
 		if state.entries.contains_key(key) {
 			return;
 		}
-		let fonts = SvgFonts::of(&mut ui.fonts);
+		let fonts = SvgFonts::of(&mut doc.fonts);
 		state.fonts = Some(fonts.clone());
 		state.entries.insert(key.clone(), Entry {
 			slot:    Slot::Loading(hint),
@@ -422,10 +422,10 @@ impl Images {
 		block: u64,
 		dir: PathBuf,
 		attachments: Option<std::collections::BTreeMap<String, MimeBundle>>,
-	) -> OnImage<Tern> {
+	) -> OnImage {
 		let images = self.clone();
-		Rc::new(move |ui: &mut Ui<Tern>, src: &str| {
-			let (_, picture, hold) = images.lookup(ui, block, &dir, attachments.as_ref(), src);
+		Rc::new(move |doc: &mut Document, src: &str| {
+			let (_, picture, hold) = images.lookup(doc, block, &dir, attachments.as_ref(), src);
 			Answer { picture, hold }
 		})
 	}
@@ -435,28 +435,37 @@ impl Images {
 	/// the [`lightbox`].
 	pub fn wire(
 		&self,
-		view: MarkdownView<Tern>,
+		view: MarkdownView,
 		block: u64,
 		dir: PathBuf,
 		attachments: Option<std::collections::BTreeMap<String, MimeBundle>>,
-	) -> MarkdownView<Tern> {
+	) -> MarkdownView {
 		let place = Rc::new((dir, attachments));
 		let (images, at) = (self.clone(), Rc::clone(&place));
-		let resolve = move |ui: &mut Ui<Tern>, src: &str| {
-			let (_, picture, hold) = images.lookup(ui, block, &at.0, at.1.as_ref(), src);
+		let resolve = move |doc: &mut Document, src: &str| {
+			let (_, picture, hold) = images.lookup(doc, block, &at.0, at.1.as_ref(), src);
 			Answer { picture, hold }
 		};
 		let images = self.clone();
 		view
 			.on_image(resolve)
-			.on_image_zoom(move |app: &mut Tern, image| {
+			.on_image_zoom(move |doc: &mut Document, image| {
 				let (dir, attachments) = &*place;
 				if let Some(shot) = images.shot(block, dir, attachments.as_ref(), image.src, image.name)
 				{
 					// After the click finishes bubbling, as `lightbox::hooked`'s
 					// diagrams open.
-					app.ui
-						.after(0.0, move |app: &mut Tern| lightbox::open(app, vec![shot], 0));
+					let owner = doc.body();
+					doc.on_action(owner, |doc, ZoomShot(shot): &ZoomShot| {
+						let shot = shot.clone();
+						crate::view::defer(doc, move |app| {
+							lightbox::open(app, vec![shot], 0);
+						});
+						true
+					});
+					doc.after_for(owner, 0.0, move |doc| {
+						doc.emit(owner, ZoomShot(shot));
+					});
 				}
 			})
 	}
@@ -466,7 +475,7 @@ impl Images {
 	/// showing or waiting for it.
 	pub fn lookup(
 		&self,
-		ui: &mut Ui<Tern>,
+		doc: &mut Document,
 		block: u64,
 		dir: &Path,
 		attachments: Option<&std::collections::BTreeMap<String, MimeBundle>>,
@@ -474,8 +483,8 @@ impl Images {
 	) -> (Option<Key>, Picture, Option<Hold>) {
 		read_from(block, dir, attachments, src, |from| {
 			let key = Self::key(from)?;
-			self.start(ui, &key, from, header_size(from));
-			let (picture, hold) = self.show(ui, &key);
+			self.start(doc, &key, from, header_size(from));
+			let (picture, hold) = self.show(doc, &key);
 			Some((Some(key), picture, hold))
 		})
 		.flatten()
@@ -616,7 +625,7 @@ impl State {
 
 	/// Releases the least recently used entries no [`Hold`] is on past
 	/// [`SPARE`] of them or [`SPARE_BYTES`].
-	fn sweep(&mut self, ui: &mut Ui<Tern>) {
+	fn sweep(&mut self, doc: &mut Document) {
 		let unheld = |e: &Entry| Rc::strong_count(&e.anchor) == 1;
 		let (mut count, mut bytes) = (0, 0);
 		for entry in self.entries.values().filter(|e| unheld(e)) {
@@ -643,14 +652,25 @@ impl State {
 			count -= 1;
 			bytes -= entry.bytes();
 			if let Slot::Ready(image, ..) = entry.slot {
-				ui.remove_image(image);
+				// The upload is the document's ([`cache_owner`]); releasing it
+				// here is the eviction.
+				let owner = cache_owner(doc);
+				doc.release_image_for(owner, image);
 			}
 		}
 	}
 }
 
-/// Uploads `entry`'s landed raster. Retained SVGs need no upload.
-fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
+/// The node every cached upload belongs to: the window's root, so a whole
+/// document's decoded images are released with it
+/// ([`stencil_ui::Document::add_mipmapped_image_for`]).
+fn cache_owner(doc: &Document) -> NodeId {
+	doc.body()
+}
+
+/// Uploads `entry`'s landed raster, once per content key, owned by the
+/// document ([`cache_owner`]). Retained SVGs need no upload.
+fn upload(doc: &mut Document, entry: &mut Entry) {
 	if !matches!(entry.slot, Slot::Landed(..)) {
 		return;
 	}
@@ -659,7 +679,10 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 	};
 	// A full mip chain adds a third to the base level.
 	let bytes = raster.bytes.len() as u64 * 4 / 3;
-	let image = ui.add_mipmapped_image(ImageData {
+	let owner = cache_owner(doc);
+	// Mipmapped and node-owned, so minified rasters keep their chain and the
+	// upload goes with the document.
+	let image = doc.add_mipmapped_image_for(owner, ImageData {
 		width:  raster.width,
 		height: raster.height,
 		format: ImageFormat::Rgba8Premul,

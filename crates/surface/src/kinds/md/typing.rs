@@ -18,6 +18,7 @@
 use std::ops::Range;
 
 use stencil_markdown::Math;
+use stencil_term::surface::{Derived, EpochId};
 
 /// Time between steps (ms).
 const STEP_MS: f64 = 1000.0 / 30.0;
@@ -33,10 +34,10 @@ const EARLY_MS: f64 = 1.0;
 const MATH_TRIES: usize = 3;
 
 /// How far a streaming `md` node has typed its source out.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Typing {
-	/// Bytes of the source shown.
-	shown:  usize,
+	/// Bytes shown, valid only for this revision of the source.
+	shown:  Derived<usize>,
 	/// Document time (ms) of the last step.
 	at:     f64,
 	/// Graphemes owed to the next step (less than one).
@@ -48,13 +49,10 @@ pub struct Typing {
 impl Typing {
 	/// Typing that shows `shown` bytes as of `now`; [`Self::retarget`] tells
 	/// it the source.
-	pub const fn new(shown: usize, now: f64) -> Self {
+	pub fn new(epoch: EpochId, initial: usize, now: f64) -> Self {
+		let mut shown = Derived::default();
+		shown.set(epoch, initial);
 		Self { shown, at: now, carry: 0.0, behind: false }
-	}
-
-	/// Bytes of the source shown.
-	pub const fn shown(&self) -> usize {
-		self.shown
 	}
 
 	/// When the next step is due (document ms); `None` while the whole
@@ -68,36 +66,47 @@ impl Typing {
 		self.due().is_some_and(|due| now + EARLY_MS >= due)
 	}
 
-	/// The source is now `len` bytes, of which the first `kept` read as
-	/// before: what shows past them goes. Text arriving after a lull shows
-	/// its first step at once, then at the pace.
-	pub fn retarget(&mut self, kept: usize, len: usize, now: f64) {
-		self.shown = self.shown.min(kept);
-		let behind = self.shown < len;
+	/// Carries only a validated prefix into the new revision. When a node
+	/// remounts without its old source, round the old cut down against the
+	/// new source instead. A different instance cannot carry a cut at all.
+	fn retarget(&mut self, epoch: EpochId, source: &str, kept: Option<usize>, now: f64) -> usize {
+		let shown = *self.shown.update(epoch, |old| {
+			source.floor_char_boundary(old.unwrap_or(0).min(kept.unwrap_or(source.len())))
+		});
+		let behind = shown < source.len();
 		if behind && !self.behind {
 			self.at = now - STEP_MS;
 			self.carry = 0.0;
 		}
 		self.behind = behind;
+		shown
 	}
 
-	/// Shows the whole source of `len` bytes.
-	pub const fn finish(&mut self, len: usize) {
-		self.shown = len;
+	/// Shows this revision's whole source without mounting it.
+	pub fn finish(&mut self, epoch: EpochId, len: usize) {
+		self.shown.set(epoch, len);
 		self.behind = false;
 		self.carry = 0.0;
 	}
 
 	/// Shows more of `source` when a step is due at `now` ([`Self::due`]),
 	/// the cut [`settle`]d (`math`: the math the source typesets). Returns
-	/// whether more shows.
-	pub fn step(&mut self, source: &str, now: f64, math: Math) -> bool {
+	/// the validated number of bytes now showing.
+	pub fn step(
+		&mut self,
+		epoch: EpochId,
+		source: &str,
+		kept: Option<usize>,
+		now: f64,
+		math: Math,
+	) -> usize {
+		let shown = self.retarget(epoch, source, kept, now);
 		if !self.ready(now) {
-			return false;
+			return shown;
 		}
 		let steps = (now - self.at) / STEP_MS;
 		self.at = now;
-		let rest = &source[self.shown..];
+		let rest = &source[shown..];
 		let backlog = xutf::graphemes_str(rest).count();
 		let caught = backlog as f64 * (1.0 - (1.0 - CATCH_UP).powf(steps));
 		let owed = (MIN_STEP * steps).max(caught) + self.carry;
@@ -106,16 +115,18 @@ impl Typing {
 		self.carry = (owed - whole).max(0.0);
 		let n = (whole as usize).min(backlog);
 		if n == 0 {
-			return false;
+			return shown;
 		}
 		let cut = xutf::grapheme_indices_str(rest)
 			.nth(n)
-			.map_or(source.len(), |(at, _)| self.shown + at);
-		self.shown = settle(source, cut, math);
-		if self.shown >= source.len() {
-			self.finish(source.len());
+			.map_or(source.len(), |(at, _)| shown + at);
+		let shown = settle(source, cut, math);
+		if shown == source.len() {
+			self.finish(epoch, shown);
+		} else {
+			self.shown.set(epoch, shown);
 		}
-		true
+		shown
 	}
 }
 
@@ -384,12 +395,12 @@ mod tests {
 	/// `text` typed on `frames` frames `every` ms apart from 0: what shows
 	/// after each.
 	fn typed(text: &str, every: f64, frames: u32) -> Vec<String> {
-		let mut typing = Typing::new(0, 0.0);
-		typing.retarget(0, text.len(), 0.0);
+		let epoch = EpochId::new(stencil_term::surface::InstanceUid::fresh(), 1);
+		let mut typing = Typing::new(epoch, 0, 0.0);
 		(0..frames)
 			.map(|k| {
-				typing.step(text, f64::from(k) * every, Math::On);
-				text[..typing.shown()].to_owned()
+				let cut = typing.step(epoch, text, None, f64::from(k) * every, Math::On);
+				text[..cut].to_owned()
 			})
 			.collect()
 	}
@@ -436,26 +447,33 @@ mod tests {
 	fn a_step_counts_graphemes_not_bytes() {
 		let family = "👨\u{200d}👩\u{200d}👧";
 		let text = format!("{family}é漢字{family}{family}");
-		let mut typing = Typing::new(0, 0.0);
-		typing.retarget(0, text.len(), 0.0);
-		assert!(typing.step(&text, 0.0, Math::On));
+		let epoch = EpochId::new(stencil_term::surface::InstanceUid::fresh(), 1);
+		let mut typing = Typing::new(epoch, 0, 0.0);
+		let cut = typing.step(epoch, &text, None, 0.0, Math::On);
 		// Three clusters: the family whole, é and 漢.
-		assert_eq!(&text[..typing.shown()], format!("{family}é漢"));
+		assert_eq!(&text[..cut], format!("{family}é漢"));
 	}
 
 	#[test]
 	fn retargeting_drops_what_no_longer_reads_as_shown_and_a_lull_shows_at_once() {
-		let mut typing = Typing::new(0, 0.0);
-		typing.retarget(0, 4, 0.0);
-		assert!(typing.step("see)", 0.0, Math::On));
-		typing.step("see)", 100.0, Math::On);
-		assert_eq!((typing.shown(), typing.due()), (4, None), "caught up, nothing due");
+		let instance = stencil_term::surface::InstanceUid::fresh();
+		let (first, next) = (EpochId::new(instance, 1), EpochId::new(instance, 2));
+		let mut typing = Typing::new(first, 0, 0.0);
+		typing.step(first, "see)", None, 0.0, Math::On);
+		let cut = typing.step(first, "see)", None, 100.0, Math::On);
+		assert_eq!((cut, typing.due()), (4, None), "caught up, nothing due");
 		// The closer it showed was rewritten: what still matches stays.
-		typing.retarget(3, 6, 500.0);
-		assert_eq!(typing.shown(), 3);
-		assert!(!typing.step("seeab)", 490.0, Math::On), "nothing is due before the text came");
-		assert!(typing.step("seeab)", 500.0, Math::On), "text after a lull shows on its frame");
-		assert_eq!(typing.shown(), 6);
+		assert_eq!(typing.retarget(next, "seeab)", Some(3), 500.0), 3);
+		assert_eq!(
+			typing.step(next, "seeab)", None, 490.0, Math::On),
+			3,
+			"nothing is due before the text came"
+		);
+		assert_eq!(
+			typing.step(next, "seeab)", None, 500.0, Math::On),
+			6,
+			"text after a lull shows on its frame"
+		);
 	}
 
 	#[test]

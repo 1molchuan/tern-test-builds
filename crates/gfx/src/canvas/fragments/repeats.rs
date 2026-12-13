@@ -181,7 +181,7 @@ mod tests {
 	}
 
 	fn pane(id: FragmentId, version: u64, draw: Option<&Arc<RepeatDrawing>>) -> Arc<Fragment> {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		if let Some(draw) = draw {
 			scene.repeatable(Vec2::ONE, draw);
 		}
@@ -192,15 +192,15 @@ mod tests {
 	fn repeat_ink_across_chunks_preserves_the_clip_and_surrounding_commands() {
 		let ink = drawing();
 		let lone = drawing();
-		let mut kept = Scene::new();
+		let mut kept = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		kept.push_clip(Rect::new(2.0, 3.0, 4.0, 4.0), Radii::ZERO);
 		kept.repeatable(Vec2::new(2.0, 3.0), &ink);
 		let kept = Arc::new(kept);
-		let mut moved = Scene::new();
+		let mut moved = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		moved.pop_clip();
 		moved.repeatable(Vec2::new(9.0, 4.0), &lone);
 		moved.repeatable(Vec2::new(5.0, 6.0), &ink);
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.append_cached(&kept);
 		scene.append(&mut moved);
 		let mut frags = Fragments::default();
@@ -231,7 +231,7 @@ mod tests {
 		let ink = drawing();
 		let a = pane(FragmentId::next(), 1, Some(&ink));
 		let b = pane(FragmentId::next(), 1, None);
-		let mut root = Scene::new();
+		let mut root = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let rect = Rect::from_origin_size(Vec2::ZERO, a.size);
 		root.fragment(rect, &a);
 		root.fragment(rect, &a);

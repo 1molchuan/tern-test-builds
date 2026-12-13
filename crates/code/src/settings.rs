@@ -6,9 +6,9 @@ use std::{ops::Range, rc::Rc};
 
 use stencil_kit::caret::CursorStyle;
 use stencil_textbuf::Selections;
-use stencil_ui::{NodeId, Ui};
+use stencil_ui::NodeId;
 
-use crate::{Anchor, CodeHost, CodeView, Document, FONT_RANGE, Layout, WrapMode, paint};
+use crate::{Anchor, CodeView, Document, FONT_RANGE, Layout, WrapMode, paint};
 
 /// How line numbers display in the gutter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,11 +141,6 @@ impl CodeView {
 		paint::TextPainted(Rc::clone(&self.rows.frame))
 	}
 
-	/// The host's block id and slot.
-	pub const fn key(&self) -> (u64, u32) {
-		(self.id, self.slot)
-	}
-
 	/// The selections.
 	pub const fn selections(&self) -> &Selections {
 		&self.sels
@@ -172,7 +167,7 @@ impl CodeView {
 	}
 
 	/// Whether the view has keyboard focus.
-	pub fn focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn focused(&self, ui: &stencil_ui::Document) -> bool {
 		ui.focused() == Some(self.nodes.root)
 	}
 
@@ -188,7 +183,7 @@ impl CodeView {
 	}
 
 	/// Gives the view keyboard focus.
-	pub fn focus<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn focus(&mut self, ui: &mut stencil_ui::Document) {
 		if ui.focused() != Some(self.nodes.root) {
 			ui.focus(self.nodes.root);
 		}
@@ -197,7 +192,7 @@ impl CodeView {
 
 	/// Sets the host's caret style: its shape, blink, glide and the trails
 	/// and pulses the primary caret leaves (focused).
-	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
+	pub fn set_cursor(&mut self, ui: &mut stencil_ui::Document, style: CursorStyle) {
 		if style != self.carets.cursor {
 			self.carets.cursor = style;
 			self.rows.frame.borrow_mut().shape = self.effective_cursor_shape();
@@ -209,7 +204,7 @@ impl CodeView {
 	}
 
 	/// Sets the font size; the cell is re-measured on the next tick.
-	pub fn set_font<A: 'static>(&mut self, ui: &mut Ui<A>, px: u16) {
+	pub fn set_font(&mut self, ui: &mut stencil_ui::Document, px: u16) {
 		let px = px.clamp(FONT_RANGE.0, FONT_RANGE.1);
 		if px != self.font.size {
 			self.font.size = px;
@@ -220,7 +215,7 @@ impl CodeView {
 	}
 
 	/// Sets the row height as a multiple of the font size.
-	pub fn set_line_height<A: 'static>(&mut self, ui: &mut Ui<A>, factor: f32) {
+	pub fn set_line_height(&mut self, ui: &mut stencil_ui::Document, factor: f32) {
 		if (factor - self.font.line_height).abs() > f32::EPSILON {
 			self.font.line_height = factor;
 			self.font.metrics = None;
@@ -230,7 +225,7 @@ impl CodeView {
 	}
 
 	/// Turns line numbers on (`Absolute`) or off (`Off`).
-	pub fn set_line_numbers<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_line_numbers(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		let mode = if on {
 			if self.text.line_numbers.shows_gutter() {
 				self.text.line_numbers
@@ -244,7 +239,7 @@ impl CodeView {
 	}
 
 	/// Sets the gutter line-number display mode ([`LineNumberMode`]).
-	pub fn set_line_number_mode<A: 'static>(&mut self, ui: &mut Ui<A>, mode: LineNumberMode) {
+	pub fn set_line_number_mode(&mut self, ui: &mut stencil_ui::Document, mode: LineNumberMode) {
 		if mode != self.text.line_numbers {
 			self.text.line_numbers = mode;
 			self.rows.stale = true;
@@ -253,7 +248,7 @@ impl CodeView {
 	}
 
 	/// Turns Sticky Scroll enclosing scope headers on or off.
-	pub fn set_sticky_scroll<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_sticky_scroll(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		if on != self.text.sticky_scroll {
 			self.text.sticky_scroll = on;
 			self.rows.stale = true;
@@ -272,7 +267,7 @@ impl CodeView {
 	}
 
 	/// Sets which whitespace characters draw visibly (`·` / `→`).
-	pub fn set_whitespace<A: 'static>(&mut self, ui: &mut Ui<A>, mode: WhitespaceMode) {
+	pub fn set_whitespace(&mut self, ui: &mut stencil_ui::Document, mode: WhitespaceMode) {
 		if mode != self.text.whitespace {
 			self.text.whitespace = mode;
 			self.rows.frame.borrow_mut().whitespace = mode;
@@ -287,7 +282,7 @@ impl CodeView {
 
 	/// Sets vertical column rulers / wrap guides (display columns, e.g. `&[80,
 	/// 100]`).
-	pub fn set_rulers<A: 'static>(&mut self, ui: &mut Ui<A>, rulers: &[u32]) {
+	pub fn set_rulers(&mut self, ui: &mut stencil_ui::Document, rulers: &[u32]) {
 		if self.text.rulers.as_slice() != rulers {
 			self.text.rulers.clear();
 			self.text.rulers.extend_from_slice(rulers);
@@ -307,7 +302,7 @@ impl CodeView {
 	}
 
 	/// Turns programming font ligatures (`->`, `=>`, `!=`, `===`, …) on or off.
-	pub fn set_font_ligatures<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_font_ligatures(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		if self.text.ligatures != on {
 			self.text.ligatures = on;
 			self.rows.frame.borrow_mut().ligatures = on;
@@ -322,7 +317,7 @@ impl CodeView {
 
 	/// Numbers the first line shown `n` and the rest on from it (a hunk's
 	/// first line in its file); `None`: document line `k` is `k + 1`.
-	pub fn set_first_number<A: 'static>(&mut self, ui: &mut Ui<A>, n: Option<usize>) {
+	pub fn set_first_number(&mut self, ui: &mut stencil_ui::Document, n: Option<usize>) {
 		if n != self.text.first_number {
 			self.text.first_number = n;
 			self.rows.stale = true;
@@ -340,7 +335,7 @@ impl CodeView {
 
 	/// Wraps `key: value` lines with their continuation rows under the
 	/// value (front matter, properties) instead of the line's indent.
-	pub fn set_hang<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, hang: bool) {
+	pub fn set_hang(&mut self, ui: &mut stencil_ui::Document, doc: &Document, hang: bool) {
 		if self.text.map.set_hang(hang) {
 			self.rewrap();
 			self.layout(ui, doc);
@@ -349,7 +344,7 @@ impl CodeView {
 
 	/// Whether a finger drives the view (a phone's shell): the root carries
 	/// `.touch`.
-	pub fn set_touch<A: CodeHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		if self.input.touch != on {
 			self.input.touch = on;
 			ui.toggle_class(self.nodes.root, "touch", on);
@@ -373,7 +368,7 @@ impl CodeView {
 
 	/// Sets where soft wrap breaks lines ([`WrapMode::Never`]: off; off past
 	/// the wrap tier too); the anchor line stays at the top.
-	pub fn set_wrap<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, mode: WrapMode) {
+	pub fn set_wrap(&mut self, ui: &mut stencil_ui::Document, doc: &Document, mode: WrapMode) {
 		if mode != self.text.wrap {
 			tracing::debug!(?mode, "soft wrap mode");
 		}
@@ -389,7 +384,7 @@ impl CodeView {
 	}
 
 	/// Puts tab stops every `cells` cells (a host's tab size setting).
-	pub fn set_tab_width<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, cells: u32) {
+	pub fn set_tab_width(&mut self, ui: &mut stencil_ui::Document, doc: &Document, cells: u32) {
 		if self.text.map.set_tab(cells) {
 			self.rewrap();
 			self.layout(ui, doc);
@@ -433,7 +428,7 @@ impl CodeView {
 
 	/// Shows `range` of the document (an inline view's lines: a code
 	/// fence's body, starting at a line start); a no-op when unchanged.
-	pub fn set_range<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, range: Range<usize>) {
+	pub fn set_range(&mut self, ui: &mut stencil_ui::Document, doc: &Document, range: Range<usize>) {
 		// The carets map through the edits since the version shown first:
 		// clamped unmapped, they could land inside a character the edits
 		// moved under them.
@@ -458,7 +453,7 @@ impl CodeView {
 	/// Stands the rail beside the text as a column, always shown (a file's
 	/// view: its changes and matches in sight), or (`false`) lays it over
 	/// the text, fading in while scrolling. The text's box is the view's.
-	pub fn set_railed<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_railed(&self, ui: &mut stencil_ui::Document, on: bool) {
 		ui.toggle_class(self.nodes.root, "railed", on);
 	}
 }

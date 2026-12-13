@@ -22,14 +22,14 @@
 //! ring around it) is no occluder.
 //!
 //! What a view reports reaches its element as [`EventKind::Native`] (with
-//! [`Event::native`]) through [`Ui::native_event`], bubbling like other
+//! [`Event::native`]) through [`Document::native_event`], bubbling like other
 //! events.
 
 use std::{any::Any, ops::Range, rc::Rc};
 
 use stencil_math::{Corners, Mat4, Rect, Size};
 
-use crate::{Document, Event, EventKind, HasUi, NodeId, Ui, input::dispatch};
+use crate::{Document, Event, EventKind, NodeId, input::dispatch};
 
 /// What a native view slot holds for the extension owning its kind of view
 /// (a web view's address, title and requests).
@@ -94,6 +94,9 @@ pub struct NativeLayer {
 	/// `transform`: the view keeps its layout at `size` and is drawn `zoom`
 	/// times as large at `rect`.
 	pub zoom:        f32,
+	/// Compositor texels per untransformed CSS pixel, independently of
+	/// placement.
+	pub density:     f32,
 	/// A running animation or transition on the element or one of its
 	/// ancestors overrides a property that moves or scales it (`transform`,
 	/// `translate`, `rotate`, `scale` or `zoom`): where and how large it
@@ -263,7 +266,11 @@ impl Document {
 	/// Whether a native view has the keyboard ([`NativeSlot::keyboard`]):
 	/// key presses the document's handlers leave unprevented go on to it.
 	pub(crate) fn native_keyboard(&self) -> bool {
-		self.native_views.slots.iter().any(|s| s.keyboard)
+		self
+			.native_views
+			.slots
+			.iter()
+			.any(|s| s.keyboard && self.layer_allows(s.node))
 	}
 
 	/// Drops the slots, holes and decoration of removed elements, the slots'
@@ -296,23 +303,25 @@ impl Document {
 	}
 }
 
-impl<A: HasUi> Ui<A> {
+impl Document {
 	/// Delivers what element `node`'s native view reported:
 	/// [`EventKind::Native`] with `payload` ([`Event::native`]) runs at `node`
 	/// and bubbles. Returns whether a handler ran.
-	pub fn native_event(app: &mut A, node: NodeId, payload: Rc<dyn Any>) -> bool {
+	pub fn native_event(&mut self, node: NodeId, payload: Rc<dyn Any>) -> bool {
 		let mut dispatched = Event::new(EventKind::Native, node);
 		dispatched.native = Some(payload);
-		dispatch::dispatch(app, &mut dispatched)
+		dispatch::dispatch(self, &mut dispatched)
 	}
 }
 
 #[cfg(test)]
 mod tests {
+	use std::cell::RefCell;
+
 	use stencil_math::{Corners, Rect, Size};
 
 	use super::*;
-	use crate::{HasUi, Tag};
+	use crate::Tag;
 
 	/// A test view.
 	struct Pane;
@@ -320,20 +329,6 @@ mod tests {
 	impl NativeView for Pane {
 		fn kind(&self) -> &'static str {
 			"pane"
-		}
-	}
-
-	/// An app logging the native reports its root sees.
-	struct App {
-		/// The UI.
-		ui:  Ui<Self>,
-		/// Reports as the body sees them.
-		log: Vec<u32>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
 		}
 	}
 
@@ -611,16 +606,41 @@ mod tests {
 	}
 
 	#[test]
+	fn rotating_a_wide_native_view_does_not_magnify_its_raster() {
+		let (mut doc, ..) = scene(
+			"position:absolute;left:100px;top:100px;width:80px;height:20px;transform:rotate(90deg)",
+		);
+		doc.set_viewport(400.0, 300.0, 2.0);
+		let layer = derive(&mut doc).0.remove(0);
+		let rect = layer.rect.expect("rotated page on screen");
+		assert!((rect.w - 20.0).abs() < 1e-4 && (rect.h - 80.0).abs() < 1e-4);
+		assert!((layer.density - 2.0).abs() < 1e-4, "a rotation preserves texel density");
+	}
+
+	#[test]
+	fn native_rect_uses_snapped_edges_and_detaches_at_zero_composited_alpha() {
+		let (mut doc, stage, _) =
+			scene("position:absolute;left:10.4px;top:20.6px;width:40.4px;height:10.6px");
+		let layer = derive(&mut doc).0.remove(0);
+		assert_eq!(layer.rect, Some(Rect::new(10.0, 21.0, 41.0, 10.0)));
+		assert_eq!(layer.size, Size::new(41.0, 10.0));
+		doc.style(stage).text(crate::css::Property::Opacity, "0");
+		assert!(derive(&mut doc).0[0].rect.is_none());
+	}
+
+	#[test]
 	fn reports_bubble_to_handlers() {
-		let mut app = App { ui: Ui::new(), log: Vec::new() };
-		let page = app.ui.create(Tag::Div);
-		let body = app.ui.body();
-		app.ui.append(body, page);
-		app.ui.on(body, EventKind::Native, |app: &mut App, ev| {
-			app.log.extend(ev.native::<u32>().copied());
+		let mut doc = Document::new();
+		let log = Rc::new(RefCell::new(Vec::new()));
+		let page = doc.create(Tag::Div);
+		let body = doc.body();
+		doc.append(body, page);
+		let out = log.clone();
+		doc.on(body, EventKind::Native, move |_, ev| {
+			out.borrow_mut().extend(ev.native::<u32>().copied());
 		});
-		assert!(Ui::native_event(&mut app, page, Rc::new(7_u32)));
-		assert!(Ui::native_event(&mut app, page, Rc::new("other")));
-		assert_eq!(app.log, [7], "handlers read the payloads they know");
+		assert!(doc.native_event(page, Rc::new(7_u32)));
+		assert!(doc.native_event(page, Rc::new("other")));
+		assert_eq!(*log.borrow(), [7], "handlers read the payloads they know");
 	}
 }

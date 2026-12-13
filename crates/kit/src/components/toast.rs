@@ -1,7 +1,38 @@
 //! One transient notice per window. App commands and hosted surfaces share
 //! the same priority, lifetime, sheet avoidance and dismissal policy.
 
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{Document, EventKind, NodeId, RetainedComponent, Sheet, Tag, css::Length, sheet};
+
+use super::popover::show_overlay;
+
+/// The `data-component` identity of a toast (`.toast`): its message and
+/// detail lines carry `::part()` hooks (`text`/`detail`).
+pub const TOAST_HOST: &str = "kit-toast";
+
+/// The [`ToastNote`] component sheet (`:host`/`::part`).
+pub const TOAST_SHEET: Sheet =
+	sheet!("toast.css", "../../styles/toast.css", tokens = "styles/sheets.tokens");
+
+/// A toast's retained host: [`TOAST_SHEET`] styles it through
+/// its `data-component` identity, and its message and detail lines are
+/// `::part()` hooks. Mounted by [`ToastSpec::mount`].
+struct ToastNote;
+
+impl RetainedComponent for ToastNote {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((TOAST_HOST, &TOAST_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, (): ()) -> (NodeId, ()) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, ())
+	}
+
+	fn patch(_: &mut Document, _: NodeId, _: &mut (), (): ()) {}
+}
 
 /// How long a success toast stays before fading, in ms.
 const TOAST_MS: f64 = 2200.0;
@@ -78,8 +109,8 @@ pub struct ToastSpec<'a> {
 }
 
 /// Shows a success toast: [`toast_level`] with [`ToastLevel::Success`].
-pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
-	toast_level(ui, ToastLevel::Success, text, sub);
+pub fn toast(doc: &mut Document, text: &str, sub: &str) {
+	toast_level(doc, ToastLevel::Success, text, sub);
 }
 
 /// Shows a toast under `<body>`. Passive updates never displace a live
@@ -103,8 +134,8 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 /// then it shows for its full time), and goes back down once the sheet leaves
 /// ([`clear_sheet`], checked again while the toast is up, so a sheet opening
 /// over a toast already shown lifts it too).
-pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub: &str) {
-	let _ = ToastSpec { level, text, sub, ..ToastSpec::default() }.show(ui);
+pub fn toast_level(doc: &mut Document, level: ToastLevel, text: &str, sub: &str) {
+	let _ = ToastSpec { level, text, sub, ..ToastSpec::default() }.show(doc);
 }
 
 /// Shows a toast with one action button (e.g. **Undo ⌘Z**) that stays 6 s.
@@ -112,63 +143,65 @@ pub fn toast_level<A: HasUi>(ui: &mut Ui<A>, level: ToastLevel, text: &str, sub:
 /// It is [`toast_level`]'s toast plus `<button class="toast-act">label<kbd>keys
 /// </kbd></button>` (no `kbd` when `keys` is empty). Clicking the button
 /// removes the toast and runs `on_click`.
-pub fn toast_action<A: HasUi>(
-	ui: &mut Ui<A>,
+pub fn toast_action(
+	doc: &mut Document,
 	level: ToastLevel,
 	text: &str,
 	sub: &str,
 	label: &str,
 	keys: &str,
-	on_click: impl Fn(&mut A) + 'static,
+	on_click: impl Fn(&mut Document) + 'static,
 ) {
-	let _ = ToastSpec { level, text, sub, ..ToastSpec::default() }.action(ui, label, keys, on_click);
+	let _ =
+		ToastSpec { level, text, sub, ..ToastSpec::default() }.action(doc, label, keys, on_click);
 }
 
 impl ToastSpec<'_> {
 	/// Show a passive notice, returning its element unless expired or
 	/// superseded.
-	pub fn show<A: HasUi>(self, ui: &mut Ui<A>) -> Option<NodeId> {
-		self.mount(ui, Interaction::Passive)
+	pub fn show(self, doc: &mut Document) -> Option<NodeId> {
+		self.mount(doc, Interaction::Passive)
 	}
 
 	/// Show a notice with a button, returning its element unless already
 	/// expired.
-	pub fn action<A: HasUi>(
+	pub fn action(
 		self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		label: &str,
 		keys: &str,
-		on_click: impl Fn(&mut A) + 'static,
+		on_click: impl Fn(&mut Document) + 'static,
 	) -> Option<NodeId> {
-		let root = self.mount(ui, Interaction::Button)?;
-		let btn = ui.create(Tag::Button);
-		ui.add_class(btn, "toast-act");
-		ui.set_attr(btn, "type", "button");
-		ui.append_text(btn, label);
+		let root = self.mount(doc, Interaction::Button)?;
+		let btn = doc.create(Tag::Button);
+		doc.add_class(btn, "toast-act");
+		doc.set_attr(btn, "part", "action");
+		doc.set_attr(btn, "type", "button");
+		doc.append_text(btn, label);
 		if !keys.is_empty() {
-			let kbd = ui.create(Tag::Kbd);
-			ui.append_text(kbd, keys);
-			ui.append(btn, kbd);
+			let kbd = doc.create(Tag::Kbd);
+			doc.append_text(kbd, keys);
+			doc.append(btn, kbd);
 		}
-		ui.append(root, btn);
-		ui.on(btn, EventKind::Click, move |app: &mut A, _| {
-			go(app.ui(), root);
-			on_click(app);
+		doc.append(root, btn);
+		doc.on_event(btn, EventKind::Click, move |doc, _| {
+			go(doc, root);
+			on_click(doc);
 		});
-		clear_sheet(ui, root);
+		clear_sheet(doc, root);
 		Some(root)
 	}
 }
 
 /// Takes toast `root` away with its exit ([`crate::motion::leave`]),
 /// unless it is gone or going already.
-fn go<A: HasUi>(ui: &mut Ui<A>, root: NodeId) {
-	if !ui.contains(root) || crate::motion::leaving(ui, root) {
+fn go(doc: &mut Document, root: NodeId) {
+	if !doc.contains(root) || doc.is_exiting(root) {
 		return;
 	}
-	crate::motion::leave(ui, root, move |ui| {
-		if ui.contains(root) {
-			ui.remove(root);
+	crate::motion::leave(doc, root, move |doc| {
+		if doc.contains(root) {
+			doc.remove(root);
 		}
 	});
 }
@@ -184,109 +217,115 @@ fn go<A: HasUi>(ui: &mut Ui<A>, root: NodeId) {
 /// A sheet too tall to clear (less than [`TOP_EDGE`] above it) holds the
 /// toast instead (`.held`: hidden, its time not running, [`expire`]) until
 /// the sheet leaves: a toast never covers a sheet's buttons.
-fn clear_sheet<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
-	if ui.has_class(root, "raised") {
-		ui.remove_class(root, "raised");
-		ui.style(root).clear_var("--toast-raised");
+fn clear_sheet(doc: &mut Document, root: NodeId) {
+	if doc.has_class(root, "raised") {
+		doc.remove_class(root, "raised");
+		doc.style(root).clear_var("--toast-raised");
 	}
-	ui.remove_class(root, "held");
-	let Ok(modals) = ui.query_all("[aria-modal=\"true\"]") else {
+	doc.remove_class(root, "held");
+	doc.after_layout(root, move |doc| {
+		place_over_sheet(doc, root);
+	});
+}
+
+/// Anchors toast `root` over any open modal sheet using post-layout bounds.
+fn place_over_sheet(doc: &mut Document, root: NodeId) {
+	if !doc.contains(root) || doc.is_exiting(root) {
+		return;
+	}
+	let Ok(modals) = doc.query_all("[aria-modal=\"true\"]") else {
 		return;
 	};
-	ui.flush();
 	let Some(sheet) = modals
 		.into_iter()
 		.rev()
-		.filter(|&n| ui.closest(n, ".closing").is_none())
+		.filter(|&n| doc.closest(n, ".closing").is_none())
 		// A sheet kept in the DOM while closed (hidden, or hidden from
 		// assistive tech) covers nothing.
 		.filter(|&n| {
-			ui.closest(n, "[hidden], [aria-hidden=\"true\"], [inert]")
+			doc.closest(n, "[hidden], [aria-hidden=\"true\"], [inert]")
 				.is_none()
 		})
-		.map(|n| (n, ui.rect_now(n)))
+		.map(|n| (n, doc.rect_now(n).raw()))
 		// Kept laid out but `visibility: hidden`, it covers nothing either.
-		.find(|&(n, r)| r.w > 0.0 && r.h > 0.0 && ui.visible(n))
+		.find(|&(n, r)| r.w > 0.0 && r.h > 0.0 && doc.visible(n))
 		.map(|(_, r)| r)
 	else {
 		return;
 	};
-	let toast = ui.rect_now(root);
+	let toast = doc.rect_now(root).raw();
 	if !toast.intersects(&sheet) {
 		return;
 	}
 	if sheet.y - SHEET_GAP - toast.h < TOP_EDGE {
-		ui.add_class(root, "held");
+		doc.add_class(root, "held");
 		return;
 	}
-	let vh = ui.viewport.h;
+	let vh = doc.viewport.h;
 	let bottom = vh - (sheet.y - SHEET_GAP);
-	let zoom = ui.current_zoom(root);
-	ui.style(root)
+	let zoom = doc.current_zoom(root);
+	doc.style(root)
 		.var("--toast-raised", Length::Px(bottom / zoom));
-	ui.add_class(root, "raised");
+	doc.add_class(root, "raised");
 }
 
 /// Takes toast `root` away `stay` ms from now; held then ([`clear_sheet`]),
 /// it waits for its sheet to leave and then stays its full `stay` shown.
-fn expire<A: HasUi>(ui: &mut Ui<A>, root: NodeId, stay: f64) {
-	ui.after(stay, move |app: &mut A| {
-		let ui = app.ui();
-		if ui.contains(root) && ui.has_class(root, "held") {
-			wait_shown(ui, root, stay);
+fn expire(doc: &mut Document, root: NodeId, stay: f64) {
+	doc.after_for(root, stay, move |doc| {
+		if doc.contains(root) && doc.has_class(root, "held") {
+			wait_shown(doc, root, stay);
 		} else {
-			go(ui, root);
+			go(doc, root);
 		}
 	});
 }
 
 /// Checks every [`SHEET_CHECK_MS`] whether held toast `root` shows again,
 /// then gives it its `stay` ([`expire`]).
-fn wait_shown<A: HasUi>(ui: &mut Ui<A>, root: NodeId, stay: f64) {
-	ui.after(SHEET_CHECK_MS, move |app: &mut A| {
-		let ui = app.ui();
-		if !ui.contains(root) || crate::motion::leaving(ui, root) {
+fn wait_shown(doc: &mut Document, root: NodeId, stay: f64) {
+	doc.after_for(root, SHEET_CHECK_MS, move |doc| {
+		if !doc.contains(root) || doc.is_exiting(root) {
 			return;
 		}
-		if ui.has_class(root, "held") {
-			wait_shown(ui, root, stay);
+		if doc.has_class(root, "held") {
+			wait_shown(doc, root, stay);
 		} else {
-			expire(ui, root, stay);
+			expire(doc, root, stay);
 		}
 	});
 }
 
 /// While toast `root` is up, places it again every [`SHEET_CHECK_MS`]
 /// ([`clear_sheet`]): it follows a sheet opening over it or leaving.
-fn watch_sheets<A: HasUi>(ui: &mut Ui<A>, root: NodeId) {
-	ui.after(SHEET_CHECK_MS, move |app: &mut A| {
-		let ui = app.ui();
-		if !ui.contains(root) || crate::motion::leaving(ui, root) {
+fn watch_sheets(doc: &mut Document, root: NodeId) {
+	doc.after_for(root, SHEET_CHECK_MS, move |doc| {
+		if !doc.contains(root) || doc.is_exiting(root) {
 			return;
 		}
-		clear_sheet(ui, root);
-		watch_sheets(ui, root);
+		clear_sheet(doc, root);
+		watch_sheets(doc, root);
 	});
 }
 
 /// Shows a clickable toast (e.g. "the command finished" leading to its
 /// pane): [`toast_level`]'s toast plus `.click`; clicking anywhere on it
 /// removes it and runs `on_click`.
-pub fn toast_click<A: HasUi>(
-	ui: &mut Ui<A>,
+pub fn toast_click(
+	doc: &mut Document,
 	level: ToastLevel,
 	text: &str,
 	sub: &str,
-	on_click: impl Fn(&mut A) + 'static,
+	on_click: impl Fn(&mut Document) + 'static,
 ) {
 	let spec = ToastSpec { level, text, sub, ..ToastSpec::default() };
-	let Some(root) = spec.mount(ui, Interaction::Click) else {
+	let Some(root) = spec.mount(doc, Interaction::Click) else {
 		return;
 	};
-	ui.add_class(root, "click");
-	ui.on(root, EventKind::Click, move |app: &mut A, _| {
-		go(app.ui(), root);
-		on_click(app);
+	doc.add_class(root, "click");
+	doc.on_event(root, EventKind::Click, move |doc, _| {
+		go(doc, root);
+		on_click(doc);
 	});
 }
 
@@ -298,30 +337,30 @@ enum Interaction {
 }
 
 impl ToastSpec<'_> {
-	fn mount<A: HasUi>(self, ui: &mut Ui<A>, interaction: Interaction) -> Option<NodeId> {
+	fn mount(self, doc: &mut Document, interaction: Interaction) -> Option<NodeId> {
 		let Self { level, text, sub, ttl_ms, age_ms, previous } = self;
 		let limit = level.stay(interaction == Interaction::Button);
 		let stay = ttl_ms.map_or(limit, |ttl| ttl.min(limit)) - age_ms;
 		if stay <= 0.0 {
 			return None;
 		}
-		let body = ui.body();
-		let old = ui
+		let body = doc.body();
+		let old = doc
 			.children(body)
 			.iter()
 			.rev()
 			.copied()
-			.find(|&n| ui.has_class(n, "toast"));
-		let swap = old.is_some_and(|n| !crate::motion::leaving(ui, n));
+			.find(|&n| doc.has_class(n, "toast"));
+		let swap = old.is_some_and(|n| !doc.is_exiting(n));
 		let protected = interaction == Interaction::Button
 			|| matches!(level, ToastLevel::Warning | ToastLevel::Error);
 		if let Some(n) = old {
-			if swap && !protected && Some(n) != previous && ui.has_class(n, "protected") {
+			if swap && !protected && Some(n) != previous && doc.has_class(n, "protected") {
 				return None;
 			}
-			ui.remove(n);
+			doc.remove(n);
 		}
-		let glyphs = crate::Glyphs::of(ui);
+		let glyphs = crate::Glyphs::of(doc);
 		let (icon, class) = match level {
 			ToastLevel::Success => (glyphs.check, None),
 			ToastLevel::Info => (glyphs.info, Some("info")),
@@ -332,40 +371,50 @@ impl ToastSpec<'_> {
 			ToastLevel::Success | ToastLevel::Info | ToastLevel::Warning => ("status", "polite"),
 			ToastLevel::Error => ("alert", "assertive"),
 		};
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "toast");
-		ui.toggle_class(root, "protected", protected);
-		ui.toggle_class(
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "toast");
+		doc.attach_component::<ToastNote>(root, ());
+		doc.toggle_class(root, "protected", protected);
+		doc.toggle_class(
 			root,
 			"receipt",
 			!protected && interaction == Interaction::Passive && sub.is_empty(),
 		);
-		ui.toggle_class(root, "swap", swap);
+		doc.toggle_class(root, "swap", swap);
 		if let Some(class) = class {
-			ui.add_class(root, class);
+			doc.add_class(root, class);
 		}
-		ui.set_attr(root, "role", role);
-		ui.set_attr(root, "aria-live", live);
-		ui.set_attr(root, "aria-atomic", "true");
-		super::decorative_icon(ui, icon, root);
-		let main = ui.create(Tag::Span);
-		ui.append_text(main, text);
-		ui.append(root, main);
+		doc.set_attr(root, "role", role);
+		doc.set_attr(root, "aria-live", live);
+		doc.set_attr(root, "aria-atomic", "true");
+		super::decorative_icon(doc, icon, root);
+		let main = doc.create(Tag::Span);
+		doc.set_attr(main, "part", "text");
+		doc.append_text(main, text);
+		doc.append(root, main);
 		if let Some(line) = sub.lines().next().filter(|line| !line.is_empty()) {
-			let detail = ui.create(Tag::Span);
-			ui.add_class(detail, "toast-sub");
+			let detail = doc.create(Tag::Span);
+			doc.add_class(detail, "toast-sub");
+			doc.set_attr(detail, "part", "detail");
 			if let Some((cut, _)) = line.char_indices().nth(SUB_MAX) {
-				ui.append_text(detail, line[..cut].trim_end());
-				ui.append_text(detail, "…");
+				doc.append_text(detail, line[..cut].trim_end());
+				doc.append_text(detail, "…");
 			} else {
-				ui.append_text(detail, line);
+				doc.append_text(detail, line);
 			}
-			ui.append(root, detail);
+			doc.append(root, detail);
 		}
-		ui.append(body, root);
-		clear_sheet(ui, root);
-		watch_sheets(ui, root);
-		expire(ui, root, stay);
+		doc.append(body, root);
+		show_overlay(
+			doc,
+			root,
+			None,
+			stencil_ui::top_layer::LayerTier::Tooltip,
+			stencil_ui::top_layer::InputTrap::None,
+		);
+		clear_sheet(doc, root);
+		watch_sheets(doc, root);
+		expire(doc, root, stay);
 		Some(root)
 	}
 }

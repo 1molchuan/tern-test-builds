@@ -24,7 +24,7 @@
 use serde_json::{Value, json};
 use stencil_i18n::tr;
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, Tag};
 
 use crate::{
 	props::Props,
@@ -162,10 +162,7 @@ struct Otp {
 }
 
 /// Builds or patches an `otp` node (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	let code = Code::from_props(p);
 	// `true`, or a reason string (as a button's).
@@ -179,7 +176,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if pass.first {
 		ui.set_attr(el, "role", "group");
 		// Pointer-only: a press leaves the keys where they are.
-		ui.on(el, EventKind::PointerDown, |_app: &mut A, ev| {
+		ui.on(el, EventKind::PointerDown, |_ui, ev| {
 			if ev.button == PointerButton::Primary {
 				ev.keep_focus();
 			}
@@ -264,7 +261,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// (Re)builds `st`'s row of cells for `shape` (`length`, `group`) at the
 /// start of `el`, each cell clickable.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, st: &mut Otp, shape: (usize, usize)) {
+fn build(cx: &mut Cx<'_>, id: &str, el: NodeId, st: &mut Otp, shape: (usize, usize)) {
 	let ui = &mut *cx.ui;
 	if let Some(row) = st.row.take() {
 		ui.remove(row);
@@ -312,8 +309,12 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, st: &mut Otp, shape
 }
 
 /// Draws `shows` into cell element `cell`.
-fn fill<A: 'static>(ui: &mut Ui<A>, cell: NodeId, shows: Shows) {
-	ui.clear_children(cell);
+fn fill(ui: &mut Document, cell: NodeId, shows: Shows) {
+	for c in ui.children(cell).to_vec() {
+		if ui.node(c).pseudo.is_none() {
+			ui.remove(c);
+		}
+	}
 	match shows {
 		Shows::Empty => {},
 		Shows::Char(c) => {
@@ -332,7 +333,7 @@ fn fill<A: 'static>(ui: &mut Ui<A>, cell: NodeId, shows: Shows) {
 
 /// Makes cell `active` (or none) the drawn active cell: its `.on`, and the
 /// caret while it is empty.
-fn show_active<A: 'static>(ui: &mut Ui<A>, st: &mut Otp, active: Option<usize>) {
+fn show_active(ui: &mut Document, st: &mut Otp, active: Option<usize>) {
 	let active = active.filter(|&i| i < st.cells.len());
 	if st.active == active && active.is_none_or(|i| caret_matches(ui, &st.cells[i])) {
 		return;
@@ -357,7 +358,7 @@ fn show_active<A: 'static>(ui: &mut Ui<A>, st: &mut Otp, active: Option<usize>) 
 }
 
 /// Whether `cell` holds a caret exactly when it is empty.
-fn caret_matches<A: 'static>(ui: &Ui<A>, cell: &Cell) -> bool {
+fn caret_matches(ui: &Document, cell: &Cell) -> bool {
 	let has = ui
 		.children(cell.el)
 		.iter()
@@ -366,7 +367,7 @@ fn caret_matches<A: 'static>(ui: &Ui<A>, cell: &Cell) -> bool {
 }
 
 /// Removes the caret from cell element `cell`.
-fn drop_caret<A: 'static>(ui: &mut Ui<A>, cell: NodeId) {
+fn drop_caret(ui: &mut Document, cell: NodeId) {
 	let carets: Vec<NodeId> = ui
 		.children(cell)
 		.iter()
@@ -381,7 +382,7 @@ fn drop_caret<A: 'static>(ui: &mut Ui<A>, cell: NodeId) {
 /// A click on cell `i` of `otp` node `id`: when its surface listens and it
 /// is enabled, the caret moves there (the first empty cell when `i` is past
 /// the text) and `action` `focus` names that cell.
-fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, i: usize) {
+fn click(st: &mut State, ui: &mut Document, id: &str, i: usize) {
 	if !st.host.listens {
 		return;
 	}

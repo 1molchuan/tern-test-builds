@@ -33,6 +33,7 @@
 //! [`Needs::waits`]: crate::needs::Needs::waits
 
 use stencil_i18n::tr;
+use stencil_kit::{AttachedPopover, Popover};
 use stencil_term::Key as TermKey;
 use stencil_termview::Sending;
 use stencil_ui::{
@@ -41,7 +42,10 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{Tern, glimpse, phone};
+use super::{
+	Tern, glimpse, phone,
+	reactive::{self, Change, Phase, Reaction},
+};
 use crate::{layout::Rect, session::Alert};
 
 /// Where the front card sits, in fractions of the stage: a glimpse's width,
@@ -52,6 +56,14 @@ pub const RECT: Rect = Rect { x: 0.06, y: 0.12, w: 0.88, h: 0.835 };
 const QUIET_MS: f64 = 1000.0;
 /// Most cards that peek out behind the front one.
 const BEHIND: usize = 3;
+
+#[derive(Clone, Copy)]
+enum SummonAction {
+	Wake,
+	Render,
+	Later,
+	Focus(u64),
+}
 
 /// The summoned panes' view state.
 #[derive(Default)]
@@ -68,11 +80,11 @@ pub struct Summons {
 	peeked:  Vec<(u64, bool)>,
 	/// The render that summons the pending panes once the typing pauses.
 	wake:    Option<TimerId>,
-	/// `.tn-sm-stack`: the cards behind the front one.
-	stack:   NodeId,
-	/// What those cards show, nearest first: the pane, its label and what
-	/// it asks.
-	behind:  Vec<(u64, String, String)>,
+}
+
+fn stack(app: &mut Tern) -> NodeId {
+	let stage = app.stage.root();
+	ui!(retain &mut app.ui, stage => <div class="tn-sm-stack"/>)
 }
 
 /// Mounts the cards' stack into the stage, after the glimpse's dim, whose
@@ -80,11 +92,9 @@ pub struct Summons {
 /// summon nothing.
 pub fn mount(app: &mut Tern) {
 	app.summon.next = app.session.inbox.next();
-	let stage = app.stage.root();
-	let ui = &mut app.ui;
-	let stack = ui!(ui, stage => <div class="tn-sm-stack"/>).root;
+	let stack = stack(app);
 	let Rect { x, y, w, h } = RECT;
-	ui.set_style(
+	app.ui.set_style(
 		stack,
 		InlineStyle::new()
 			.with(Property::Left, Length::Percent(x * 100.0))
@@ -92,10 +102,74 @@ pub fn mount(app: &mut Tern) {
 			.with(Property::Width, Length::Percent(w * 100.0))
 			.with(Property::Height, Length::Percent(h * 100.0)),
 	);
-	app.summon.stack = stack;
+	app.ui.on_action::<SummonAction>(stack, |doc, action| {
+		let action = *action;
+		super::defer(doc, move |app| match action {
+			SummonAction::Wake => {
+				app.summon.wake = None;
+				app.render();
+			},
+			SummonAction::Render => {
+				app.render();
+			},
+			SummonAction::Later => {
+				escape(app);
+			},
+			SummonAction::Focus(id) => {
+				app.session.focus(id);
+				app.render();
+			},
+		});
+		true
+	});
 	let scrim = glimpse::scrim(app);
 	app.ui
-		.on(scrim, EventKind::PointerDown, |app: &mut Tern, _| later_all(app));
+		.on_event(scrim, EventKind::PointerDown, |doc, _| super::defer(doc, later_all));
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = stack(app);
+	reactive::install::<Summons>(&mut app.ui, owner, ());
+}
+
+impl Reaction for Summons {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Summon;
+
+	fn react(app: &mut Tern, stack: NodeId, (): &(), _: Change) {
+		update(app, stack);
+		let s = &app.session;
+		let behind = s
+			.summoned()
+			.iter()
+			.skip(1)
+			.take(BEHIND)
+			.enumerate()
+			.rev()
+			.filter_map(|(k, &id)| {
+				let pane = s.pane(id)?;
+				let asks = s
+					.inbox
+					.entries()
+					.iter()
+					.find(|e| e.pane == id && e.alert == Alert::Waiting)
+					.map_or("", |e| e.detail.as_str());
+				Some((k, id, pane.label(), asks))
+			});
+		ui!(patch &mut app.ui, stack =>
+			<div class:on={s.summoned().len() > 1}>
+				for (k, id, label, asks) in behind, key = id {
+					<button class="tn-sm-card" data-k={(k + 1).to_string()}
+						aria-label={tr!("stage.summon.bring_label_forward", label = stencil_i18n::Arg::display(&label))}
+						on:click={SummonAction::Focus(id)}>
+						<span class="tn-sm-label">{label.as_str()}</span>
+						<span class="tn-sm-asks">{asks}</span>
+					</button>
+				}
+			</div>
+		);
+	}
 }
 
 /// Brings the stack up to date before the stage lays it out.
@@ -103,7 +177,7 @@ pub fn mount(app: &mut Tern) {
 /// Runs after the needs-you model ([`crate::needs`]): the panes no longer
 /// waiting go back, and the inbox's new waiting entries summon theirs, into
 /// an empty stack once the typing pauses.
-pub fn sync(app: &mut Tern) {
+fn update(app: &mut Tern, stack: NodeId) {
 	let next = app.session.inbox.next();
 	let from = std::mem::replace(&mut app.summon.next, next);
 	let s = &app.session;
@@ -146,7 +220,7 @@ pub fn sync(app: &mut Tern) {
 	let quiet = app.summon.typed.map_or(QUIET_MS, |at| app.ui.now - at);
 	if pending.is_empty() || !s.summoned().is_empty() || quiet >= QUIET_MS {
 		if let Some(timer) = app.summon.wake.take() {
-			app.ui.cancel_timer(timer);
+			app.ui.cancel_timer_for(stack, timer);
 		}
 		for id in pending {
 			app.session.summon(id);
@@ -154,58 +228,38 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	if app.summon.wake.is_none() {
-		let wake = app.ui.after(QUIET_MS - quiet, |app: &mut Tern| {
-			app.summon.wake = None;
-			app.render();
+		let wake = app.ui.after_for(stack, QUIET_MS - quiet, move |doc| {
+			doc.emit(stack, SummonAction::Wake);
 		});
 		app.summon.wake = Some(wake);
 	}
 	app.summon.pending = pending;
 }
 
-/// Shows the cards behind the front one (at the end of `stage::sync`).
+/// Promotes the front pane once the stage has mounted its real root.
 pub fn show(app: &mut Tern) {
-	let s = &app.session;
-	let behind: Vec<(u64, String, String)> = s
+	use stencil_ui::top_layer::{InputTrap, KeyScope, LayerTier};
+
+	let stack = stack(app);
+	let front = app
+		.session
 		.summoned()
-		.iter()
-		.skip(1)
-		.take(BEHIND)
-		.filter_map(|&id| {
-			let pane = s.pane(id)?;
-			let asks = s
-				.inbox
-				.entries()
-				.iter()
-				.find(|e| e.pane == id && e.alert == Alert::Waiting)
-				.map_or_default(|e| e.detail.clone());
-			Some((id, pane.label(), asks))
-		})
-		.collect();
-	if behind == app.summon.behind {
-		return;
-	}
-	let stack = app.summon.stack;
-	let ui = &mut app.ui;
-	ui.clear_children(stack);
-	ui.toggle_class(stack, "on", !behind.is_empty());
-	// The farthest first: the nearer cards draw over it.
-	for (k, (id, label, asks)) in behind.iter().enumerate().rev() {
-		let id = *id;
-		let card = ui!(ui, stack =>
-			<button class="tn-sm-card" aria-label={tr!("stage.summon.bring_label_forward", label = stencil_i18n::Arg::display(label))}
-				on:click={move |app: &mut Tern, _| {
-					app.session.focus(id);
-					app.render();
-				}}>
-				<span class="tn-sm-label">{label.clone()}</span>
-				<span class="tn-sm-asks">{asks.clone()}</span>
-			</button>
-		)
-		.root;
-		ui.set_attr(card, "data-k", (k + 1).to_string());
-	}
-	app.summon.behind = behind;
+		.first()
+		.and_then(|&id| app.stage.pane_root(id));
+	app.ui.memo::<Summons, _>(stack, front, |doc, stack| {
+		if let Some(previous) = doc.take_state::<AttachedPopover>(stack) {
+			previous.close(doc);
+		}
+		if let Some(root) = front {
+			let layer = Popover::new()
+				.layer(LayerTier::StageOverlay, InputTrap::OverStage)
+				.attach_with(doc, root, move |doc| {
+					doc.emit(stack, SummonAction::Later);
+				});
+			doc.set_layer_key_scope(root, KeyScope::Back);
+			doc.set_state(stack, layer);
+		}
+	});
 }
 
 /// Esc or the front card's Later button: puts the front pane off, its
@@ -295,7 +349,10 @@ pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 		return;
 	}
 	// Once the key went: the card goes back on the render after.
-	app.ui.after(0.0, |app: &mut Tern| app.render());
+	let stack = stack(app);
+	app.ui.after_for(stack, 0.0, move |doc| {
+		doc.emit(stack, SummonAction::Render);
+	});
 }
 
 /// Whether a summoned pane is up: Esc is its.
@@ -312,7 +369,7 @@ pub fn holds(app: &Tern, id: u64) -> bool {
 #[cfg(test)]
 mod tests {
 	use stencil_term::{Inbox, Screen, Terminal};
-	use stencil_ui::{InputEvent, Key, Modifiers, Ui};
+	use stencil_ui::{InputEvent, Key, Modifiers};
 
 	use super::*;
 	use crate::{
@@ -362,19 +419,20 @@ mod tests {
 
 	/// A plain `key` pressed where the keys are.
 	fn press(app: &mut Tern, key: Key) {
-		Ui::handle_input(app, InputEvent::KeyDown {
+		app.ui.handle_input(InputEvent::KeyDown {
 			key,
 			mods: Modifiers::default(),
 			repeat: false,
 			physical: Default::default(),
 		});
-		Ui::dispatch_pending(app);
+		app.ui.dispatch_pending();
+		app.drain_deferred();
 	}
 
 	/// Whether pane `id`'s grid reads the keys.
 	fn keyed(app: &mut Tern, id: u64) -> bool {
 		let Tern { ui, stage, .. } = app;
-		stage.grid_mut(id).is_some_and(|g| g.focused(ui))
+		stage.grid(ui, id).is_some_and(|g| g.focused(ui))
 	}
 
 	fn listed(app: &Tern, id: u64) -> bool {
@@ -418,12 +476,13 @@ mod tests {
 		play(&mut app, &first, BLOCKED);
 		play(&mut app, &second, BLOCKED);
 		assert_eq!(app.session.summoned(), [first.0, second.0], "a later one waits behind");
-		assert!(app.ui.has_class(app.summon.stack, "on"), "its card peeks out");
+		let stack = super::stack(&mut app);
+		assert!(app.ui.has_class(stack, "on"), "its card peeks out");
 		assert!(keyed(&mut app, first.0));
 		press(&mut app, Key::Escape);
 		assert_eq!(app.session.summoned(), [second.0]);
 		assert!(listed(&app, first.0), "put off, it stays in the inbox");
-		assert!(!app.ui.has_class(app.summon.stack, "on"));
+		assert!(!app.ui.has_class(stack, "on"));
 		assert!(keyed(&mut app, second.0), "the next one has the keys");
 		play(&mut app, &second, WORKING);
 		assert!(app.session.summoned().is_empty());
@@ -448,11 +507,13 @@ mod tests {
 	fn a_pane_arriving_while_you_type_waits_for_the_typing_to_pause() {
 		let (mut app, [agent, _, here]) = window();
 		stencil_window::update(&mut app, 100.0);
+		app.drain_deferred();
 		press(&mut app, Key::Enter);
 		play(&mut app, &agent, BLOCKED);
 		assert!(app.session.summoned().is_empty(), "keys meant for the pane shown stay there");
 		assert!(keyed(&mut app, here.0));
 		stencil_window::update(&mut app, 100.0 + QUIET_MS);
+		app.drain_deferred();
 		assert_eq!(app.session.summoned(), [agent.0]);
 	}
 

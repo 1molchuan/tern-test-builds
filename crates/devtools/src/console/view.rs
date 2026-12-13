@@ -17,17 +17,18 @@ use stencil_highlight::{self as highlight, Grammar};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
-	Completion, Empty, HistoryDirection, KeyHandled, KeyOutcome, ListboxReveal, ListboxRow, Menu,
-	MenuItem, SearchField, TextArea, TextAreaHandle,
+	Completion, Empty, FieldAction, HistoryDirection, KeyHandled, KeyOutcome, ListboxAction,
+	ListboxReveal, ListboxRow, SearchField, TextArea, TextAreaAction, TextAreaHandle,
 	components::json_tree::{JsonLoads, JsonTree},
+	popup::{MenuItemSpec, MenuRow, MenuSpec},
 };
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, Tag, Ui, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, ui};
 
 use super::{Entry, Kind, Model, Remote, Request, ValueKind};
 use crate::{
 	agent::Level,
 	link::{DrawerTab, Highlight, Tab},
-	view::{Front, Hosts},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// Lines the prompt grows to before it scrolls.
@@ -106,7 +107,7 @@ struct Suggest {
 	/// The items.
 	items: Vec<String>,
 	/// The mounted completion popup.
-	popup: Completion<Front>,
+	popup: Completion,
 }
 
 /// The mounted Console panel.
@@ -171,78 +172,166 @@ pub struct Panel {
 	open:        Option<Suggest>,
 }
 
+/// A completion list dismissed from outside: the typed hook the top
+/// layer's dismiss event emits back to the panel.
+#[derive(Clone, Copy, Debug)]
+struct SuggestDismissed;
+
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let tab_host = hosts.panel(Tab::Console);
 		let drawer_host = hosts.drawer(DrawerTab::Console);
-		let away = Empty::<Front>::default()
+		let away = Empty::default()
 			.title(tr!("console.open_elsewhere"))
 			.skin(stencil_kit::EmptySkin { root: "dc-away", ..Default::default() })
 			.mount(ui, drawer_host)
 			.root;
 		ui.add_class(away, "dt-empty");
-		let r = ui!(ui, tab_host =>
+		let (
+			mut search_host,
+			mut levels_btn,
+			mut hidden,
+			mut time_btn,
+			mut keep_btn,
+			mut list,
+			mut elided,
+			mut prompt_host,
+		) = Default::default();
+		let root = ui!(retain ui, tab_host =>
 			<div class="dt-console" role="region" aria-label={tr!("console.panel_label")}
-				on:keydown={|dt: &mut Front, ev| key(dt, ev)}>
+				on:keydown={|doc, ev| with_front(doc, |_, dt| key(dt, ev))}>
 				<div class="dt-toolbar dc-bar" role="toolbar" aria-label={tr!("console.panel_label")}>
 					<button class="dt-tool" title={tr!("console.clear_shortcut")} aria-label={tr!("console.clear")}
-						on:click={|dt: &mut Front, _| dt.send(Request::Clear.into())}><i:slash-circle/></button>
+						on:click={|doc, _| with_front(doc, |_, dt| dt.send(Request::Clear.into()))}><i:slash-circle/></button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<span ref=search_host class="dc-search-host"/>
-					<button ref=levels_btn class="dc-levels" title={tr!("console.log_levels")} aria-haspopup="menu"
-						on:click={|dt: &mut Front, _| levels_menu(dt)}>
+					<span ref={&mut search_host} class="dc-search-host"/>
+					<button ref={&mut levels_btn} class="dc-levels" title={tr!("console.log_levels")} aria-haspopup="menu"
+						on:click={|doc, _| with_front(doc, |doc, dt| levels_menu(doc, dt))}>
 						<span class="dc-levels-l">{tr!("console.default_levels")}</span><i:chev/></button>
 					<span class="dt-fill"/>
-					<span ref=hidden class="dc-hidden"/>
-					<button ref=time_btn class="dt-tool" title={tr!("console.show_timestamps")}
+					<span ref={&mut hidden} class="dc-hidden"/>
+					<button ref={&mut time_btn} class="dt-tool" title={tr!("console.show_timestamps")}
 						aria-label={tr!("console.show_timestamps")} aria-pressed="false"
-						on:click={|dt: &mut Front, _| toggle_time(dt)}><i:clock/></button>
-					<button ref=keep_btn class="dt-tool" title={tr!("console.preserve_log_title")}
+						on:click={|doc, _| with_front(doc, |doc, dt| toggle_time(doc, dt))}><i:clock/></button>
+					<button ref={&mut keep_btn} class="dt-tool" title={tr!("console.preserve_log_title")}
 						aria-label={tr!("console.preserve_log")} aria-pressed="false"
-						on:click={|dt: &mut Front, _| toggle_preserve(dt)}><i:pin/></button>
+						on:click={|doc, _| with_front(doc, |doc, dt| toggle_preserve(doc, dt))}><i:pin/></button>
 				</div>
-				<div ref=list class="dc-list" role="log" aria-label={tr!("console.messages")}
-					on:scroll={|dt: &mut Front, _| scrolled(dt)}
-					on:click={|dt: &mut Front, ev| list_click(dt, ev)}>
-					<div ref=elided class="dc-elided"/>
+				<div ref={&mut list} class="dc-list" role="log" aria-label={tr!("console.messages")}
+					on:scroll={|doc, _| with_front(doc, |doc, dt| scrolled(doc, dt))}
+					on:click={|doc, ev| {
+						let target = ev.target;
+						with_front(doc, |doc, dt| list_click(doc, dt, target));
+					}}>
+					<div ref={&mut elided} class="dc-elided"/>
 				</div>
-				<div ref=prompt_host class="dc-prompt"/>
+				<div ref={&mut prompt_host} class="dc-prompt"/>
 			</div>
 		);
-		let filter = SearchField::<Front>::default()
-			.label(tr!("console.filter"))
-			.on_input(|dt, _| filtered(dt))
-			.mount(ui, r.search_host);
+		let filter_root = ui.mount_component::<SearchField<()>>(
+			search_host,
+			SearchField::<()>::default().label(tr!("console.filter")),
+		);
+		ui.on_action::<FieldAction>(filter_root, |doc, action| {
+			if matches!(action, FieldAction::Input(_)) {
+				with_front(doc, |doc, dt| filtered(doc, dt));
+				true
+			} else {
+				false
+			}
+		});
+		let filter = ui
+			.component_state::<SearchField<()>>(filter_root)
+			.expect("console filter mounted")
+			.field();
 		ui.add_class(filter.root, "dc-search");
 		ui.add_class(filter.input, "dc-filter");
-		let prompt = TextArea::<Front>::default()
-			.label(tr!("console.prompt"))
-			.placeholder(tr!("console.prompt_placeholder"))
-			.spellcheck(false)
-			.max_rows(PROMPT_LINES)
-			.on_key(prompt_key)
-			.on_submit(run)
-			.history(walk)
-			.on_input(|dt, _| typed(dt))
-			.mount(ui, r.prompt_host);
+		let prompt_root = ui.mount_component::<TextArea<()>>(
+			prompt_host,
+			TextArea::<()>::default()
+				.label(tr!("console.prompt"))
+				.placeholder(tr!("console.prompt_placeholder"))
+				.spellcheck(false)
+				.max_rows(PROMPT_LINES),
+		);
+		let prompt = ui
+			.component_state::<TextArea<()>>(prompt_root)
+			.expect("console prompt mounted")
+			.area();
+		ui.on_action::<TextAreaAction>(prompt_root, |doc, _| {
+			with_front(doc, |doc, dt| typed(doc, dt));
+			true
+		});
+		let prompt_input = prompt.input;
+		ui.on(prompt_input, EventKind::KeyDown, move |doc, ev: &mut Event| {
+			let mut handled = false;
+			with_front(doc, |doc, dt| {
+				if prompt_key(doc, dt, ev) == KeyHandled::Handled {
+					handled = true;
+					return;
+				}
+				let mods = ev.mods;
+				match ev.key {
+					Some(Key::Enter) if !mods.shift && !mods.alt && !mods.primary && !mods.secondary => {
+						let code = doc.input_value(prompt_input).to_owned();
+						handled = true;
+						run(doc, dt, &code);
+					},
+					Some(Key::Up) if !mods.shift && !mods.alt && !mods.primary && !mods.secondary => {
+						let value = doc.input_value(prompt_input).to_owned();
+						let caret = doc.node(prompt_input).input().caret().min(value.len());
+						if !value[..caret].contains('\n')
+							&& let Some(text) = walk(dt, HistoryDirection::Older, &value)
+						{
+							handled = true;
+							let handle = dt.panels.console.prompt;
+							handle.set_value(doc, &text);
+						}
+					},
+					Some(Key::Down) if !mods.shift && !mods.alt && !mods.primary && !mods.secondary => {
+						let value = doc.input_value(prompt_input).to_owned();
+						let caret = doc.node(prompt_input).input().caret().min(value.len());
+						if !value[caret..].contains('\n')
+							&& let Some(text) = walk(dt, HistoryDirection::Newer, &value)
+						{
+							handled = true;
+							let handle = dt.panels.console.prompt;
+							handle.set_value(doc, &text);
+						}
+					},
+					_ => {},
+				}
+			});
+			if handled {
+				ev.prevent();
+				ev.stop();
+			}
+		});
 		ui.add_class(prompt.root, "dc-area");
 		ui.add_class(prompt.input, "dc-input");
-		ui!(ui, prompt.prefix => <span class="dc-chev" aria-hidden="true"><i:chev-r/></span>);
+		ui!(retain ui, prompt.prefix => <span class="dc-chev" aria-hidden="true"><i:chev-r/></span>);
 		let (warn_issue, error_issue) = mount_issues(ui, hosts.issues);
+		ui.on_action(root, |doc, _: &SuggestDismissed| {
+			with_front(doc, |_, dt| {
+				dt.panels.console.open = None;
+				dt.panels.console.asked = None;
+			});
+			true
+		});
 		Self {
-			root: r.root,
+			root,
 			tab_host,
 			drawer_host,
 			away,
-			list: r.list,
-			elided: r.elided,
+			list,
+			elided,
 			prompt,
 			filter: filter.input,
-			levels_btn: r.levels_btn,
-			hidden: r.hidden,
-			time_btn: r.time_btn,
-			keep_btn: r.keep_btn,
+			levels_btn,
+			hidden,
+			time_btn,
+			keep_btn,
 			warn_issue,
 			error_issue,
 			rows: VecDeque::new(),
@@ -264,9 +353,9 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		let view = dt.view();
-		place(dt, view.tab == Tab::Console, view.drawer_shows(DrawerTab::Console));
+		place(ui, dt, view.tab == Tab::Console, view.drawer_shows(DrawerTab::Console));
 		let link = Rc::clone(&dt.link);
 		let reveal = {
 			let link = link.borrow();
@@ -274,11 +363,11 @@ impl Panel {
 			let p = &mut dt.panels.console;
 			if p.seen_issues != Some(model.version) {
 				p.seen_issues = Some(model.version);
-				counters(&mut dt.ui, p, model);
+				counters(ui, p, model);
 			}
 			if view.console_shows() && p.seen != Some(model.version) {
 				p.seen = Some(model.version);
-				sync(&mut dt.ui, p, model);
+				sync(ui, p, model);
 			}
 			let reveal = (model.reveal.0 != p.revealed)
 				.then_some(model.reveal.1)
@@ -287,16 +376,15 @@ impl Panel {
 			reveal
 		};
 		if let Some(node) = reveal {
-			dt.reveal_node(node);
+			dt.reveal_node(ui, node);
 		}
-		complete(dt);
+		complete(ui, dt);
 	}
 }
 
 /// Keeps the prompt and its history when the shell is remounted.
-pub(crate) fn preserve_for_locale(dt: &mut Front, new: &mut Panel) {
-	close_list(dt);
-	let ui = &mut dt.ui;
+pub(crate) fn preserve_for_locale(ui: &mut Document, dt: &mut FrontState, new: &mut Panel) {
+	close_list(ui, dt);
 	let old = &mut dt.panels.console;
 	new.history = std::mem::take(&mut old.history);
 	new.walking = old.walking;
@@ -319,7 +407,7 @@ impl From<Request> for crate::Request {
 }
 
 /// Moves the root into the Console tab or the drawer, whichever shows it.
-fn place(dt: &mut Front, main: bool, drawer: bool) {
+fn place(ui: &mut Document, dt: &mut FrontState, main: bool, drawer: bool) {
 	let p = &mut dt.panels.console;
 	let host = if main {
 		p.tab_host
@@ -334,34 +422,34 @@ fn place(dt: &mut Front, main: bool, drawer: bool) {
 	}
 	let (root, away, prompt, list, stick) = (p.root, p.away, p.prompt, p.list, p.stick);
 	p.at = Some(host);
-	dt.ui.append(host, root);
-	dt.ui.toggle_class(away, "on", main);
-	prompt.focus(&mut dt.ui);
+	ui.append(host, root);
+	ui.toggle_class(away, "on", main);
+	prompt.focus(ui);
 	if stick {
-		dt.ui
-			.scroll_to(list, 0.0, f32::MAX, stencil_ui::ScrollBehavior::Instant);
+		ui.scroll_to(list, 0.0, f32::MAX, stencil_ui::ScrollBehavior::Instant);
 	}
 }
 
 /// The toolbar's warning and error counters, in `host`.
-fn mount_issues(ui: &mut Ui<Front>, host: NodeId) -> ((NodeId, NodeId), (NodeId, NodeId)) {
-	let r = ui!(ui, host =>
+fn mount_issues(ui: &mut Document, host: NodeId) -> ((NodeId, NodeId), (NodeId, NodeId)) {
+	let (mut warn, mut warn_n, mut error, mut error_n) = Default::default();
+	ui!(retain ui, host =>
 		<span class="dc-issues">
-			<button ref=warn class="dc-issue warn" title={tr!("console.warnings_title")}
+			<button ref={&mut warn} class="dc-issue warn" title={tr!("console.warnings_title")}
 				aria-label={tr!("console.warnings")}
-				on:click={|dt: &mut Front, _| show_only(dt, Level::Warn)}>
-				<i:warn/><span ref=warn_n class="dc-issue-n"/></button>
-			<button ref=error class="dc-issue error" title={tr!("console.errors_title")}
+				on:click={|doc, _| with_front(doc, |doc, dt| show_only(doc, dt, Level::Warn))}>
+				<i:warn/><span ref={&mut warn_n} class="dc-issue-n"/></button>
+			<button ref={&mut error} class="dc-issue error" title={tr!("console.errors_title")}
 				aria-label={tr!("console.errors")}
-				on:click={|dt: &mut Front, _| show_only(dt, Level::Error)}>
-				<i:x-circle/><span ref=error_n class="dc-issue-n"/></button>
+				on:click={|doc, _| with_front(doc, |doc, dt| show_only(doc, dt, Level::Error))}>
+				<i:x-circle/><span ref={&mut error_n} class="dc-issue-n"/></button>
 		</span>
 	);
-	((r.warn, r.warn_n), (r.error, r.error_n))
+	((warn, warn_n), (error, error_n))
 }
 
 /// Updates the toolbar's counters.
-fn counters(ui: &mut Ui<Front>, p: &Panel, model: &Model) {
+fn counters(ui: &mut Document, p: &Panel, model: &Model) {
 	for ((button, number), count, label, title) in [
 		(p.warn_issue, model.warnings, "console.warning_count", "console.warning_count_title"),
 		(p.error_issue, model.errors, "console.error_count", "console.error_count_title"),
@@ -374,16 +462,16 @@ fn counters(ui: &mut Ui<Front>, p: &Panel, model: &Model) {
 }
 
 /// Opens the Console showing only `level`.
-fn show_only(dt: &mut Front, level: Level) {
+fn show_only(ui: &mut Document, dt: &mut FrontState, level: Level) {
 	let mut levels = [false; 4];
 	levels[index(level)] = true;
 	dt.panels.console.levels = Levels(levels);
-	dt.show(Tab::Console);
-	refilter(dt);
+	dt.show(ui, Tab::Console);
+	refilter(ui, dt);
 }
 
 /// Brings the rows in line with `model`.
-fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
+fn sync(ui: &mut Document, p: &mut Panel, model: &Model) {
 	if p.epoch != model.epoch {
 		p.epoch = model.epoch;
 		for row in p.rows.drain(..) {
@@ -455,7 +543,7 @@ fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
 
 /// Builds the row of `entry` at the end of `list`; code lines to highlight
 /// go to `code`.
-fn row(ui: &mut Ui<Front>, list: NodeId, entry: &Entry, code: &mut Vec<(NodeId, String)>) -> Row {
+fn row(ui: &mut Document, list: NodeId, entry: &Entry, code: &mut Vec<(NodeId, String)>) -> Row {
 	let kind = match entry.kind {
 		Kind::Input => "dc-in",
 		Kind::Result => "dc-out",
@@ -467,40 +555,38 @@ fn row(ui: &mut Ui<Front>, list: NodeId, entry: &Entry, code: &mut Vec<(NodeId, 
 		Level::Warn => "lv-warn",
 		Level::Error => "lv-error",
 	};
-	let r = ui!(ui, list =>
+	let node = ui.create(Tag::Div);
+	ui.append(list, node);
+	let (mut gutter, mut badge, mut time, mut msg, mut src) = Default::default();
+	ui!(patch ui, node =>
 		<div class="dc-row" role="listitem">
-			<span ref=gutter class="dc-gut" aria-hidden="true"/>
-			<span ref=badge class="dc-count"/>
-			<span ref=time class="dc-time"/>
-			<div ref=msg class="dc-msg"/>
-			<span ref=src class="dc-src"/>
+			<span ref={&mut gutter} class="dc-gut" aria-hidden="true"/>
+			<span ref={&mut badge} class="dc-count"/>
+			<span ref={&mut time} class="dc-time"/>
+			<div ref={&mut msg} class="dc-msg"/>
+			<span ref={&mut src} class="dc-src"/>
 		</div>
 	);
-	ui.add_class(r.root, kind);
-	ui.add_class(r.root, level);
-	ui.toggle_class(r.root, "rep", entry.count > 1);
-	ui.set_text(r.badge, entry.count.format_into(&mut NumBuffer::new()));
-	ui.set_text(r.time, &entry.time);
-	match (entry.kind, entry.level) {
-		(Kind::Input, _) => {
-			ui!(ui, r.gutter => <i:chev-r/>);
-		},
-		(Kind::Result, _) => {
-			ui!(ui, r.gutter => <i:back/>);
-		},
-		(_, Level::Warn) => {
-			ui!(ui, r.gutter => <i:warn/>);
-		},
-		(_, Level::Error) => {
-			ui!(ui, r.gutter => <i:x-circle/>);
-		},
-		_ => {},
+	ui.add_class(node, kind);
+	ui.add_class(node, level);
+	ui.toggle_class(node, "rep", entry.count > 1);
+	ui.set_text(badge, entry.count.format_into(&mut NumBuffer::new()));
+	ui.set_text(time, &entry.time);
+	let icon = match (entry.kind, entry.level) {
+		(Kind::Input, _) => Some(Icon::ChevR),
+		(Kind::Result, _) => Some(Icon::Back),
+		(_, Level::Warn) => Some(Icon::Warn),
+		(_, Level::Error) => Some(Icon::XCircle),
+		_ => None,
+	};
+	if let Some(icon) = icon {
+		ui.mount_component::<Icon>(gutter, icon);
 	}
 	if entry.source.is_empty() {
-		ui.add_class(r.src, "none");
+		ui.add_class(src, "none");
 	} else {
-		ui.set_text(r.src, &entry.source);
-		ui.set_attr(r.src, "title", entry.source.clone());
+		ui.set_text(src, &entry.source);
+		ui.set_attr(src, "title", entry.source.clone());
 	}
 	let mut search = entry.text.to_lowercase();
 	if entry.kind == Kind::Input {
@@ -513,19 +599,19 @@ fn row(ui: &mut Ui<Front>, list: NodeId, entry: &Entry, code: &mut Vec<(NodeId, 
 			ui.append(block, node);
 			code.push((node, line.to_owned()));
 		}
-		ui.append(r.msg, block);
+		ui.append(msg, block);
 	} else {
 		if !entry.text.is_empty() {
 			let text = ui.create(Tag::Span);
 			ui.add_class(text, "dc-text");
 			ui.append_text(text, &entry.text);
-			ui.append(r.msg, text);
+			ui.append(msg, text);
 		}
 		for v in &entry.values {
-			if !ui.children(r.msg).is_empty() && v.kind != ValueKind::Text {
-				ui.append_text(r.msg, " ");
+			if !ui.children(msg).is_empty() && v.kind != ValueKind::Text {
+				ui.append_text(msg, " ");
 			}
-			value(ui, r.msg, v);
+			value(ui, msg, v);
 			search.push(' ');
 			search.push_str(&v.text.to_lowercase());
 		}
@@ -537,26 +623,18 @@ fn row(ui: &mut Ui<Front>, list: NodeId, entry: &Entry, code: &mut Vec<(NodeId, 
 				ui.append_text(line, frame);
 				ui.append(trace, line);
 			}
-			ui.append(r.msg, trace);
+			ui.append(msg, trace);
 		}
 	}
 	search.push(' ');
 	search.push_str(&entry.source.to_lowercase());
-	Row {
-		seq: entry.seq,
-		node: r.root,
-		badge: r.badge,
-		time: r.time,
-		count: entry.count,
-		level: entry.level,
-		search,
-	}
+	Row { seq: entry.seq, node, badge, time, count: entry.count, level: entry.level, search }
 }
 
 /// Appends the widget of value `v` to `parent`: a link for an element, a
 /// disclosure tree for a value with children, a colored token otherwise.
-fn value(ui: &mut Ui<Front>, parent: NodeId, v: &Remote) {
-	let label = |ui: &mut Ui<Front>, at: NodeId| {
+fn value(ui: &mut Document, parent: NodeId, v: &Remote) {
+	let label = |ui: &mut Document, at: NodeId| {
 		if v.kind == ValueKind::Element {
 			element_label(ui, at, &v.text);
 		} else {
@@ -580,31 +658,33 @@ fn value(ui: &mut Ui<Front>, parent: NodeId, v: &Remote) {
 		ui.append(parent, token);
 		return;
 	};
-	let r = ui!(ui, parent =>
+	let root = ui.create(Tag::Span);
+	ui.append(parent, root);
+	let (mut head, mut kids) = Default::default();
+	ui!(patch ui, root =>
 		<span class="dc-tree">
-			<button ref=head class="dc-tw" aria-expanded="false"><i:chev-r/></button>
-			<div ref=kids class="dc-kids" role="group"/>
+			<button ref={&mut head} class="dc-tw" aria-expanded="false"><i:chev-r/></button>
+			<div ref={&mut kids} class="dc-kids" role="group"/>
 		</span>
 	);
 	let token = ui.create(Tag::Span);
 	ui.add_class(token, "dc-v");
 	ui.add_class(token, kind_class(v.kind));
 	label(ui, token);
-	ui.append(r.head, token);
-	let tree = JsonTree::retained(r.root);
-	let kids = r.kids;
-	ui.on(r.head, EventKind::Click, move |dt: &mut Front, ev| {
+	ui.append(head, token);
+	let tree = JsonTree::retained(root);
+	ui.on(head, EventKind::Click, move |doc, ev| {
 		ev.stop();
-		toggle(dt, &tree, kids, id);
+		with_front(doc, |doc, dt| toggle(doc, dt, &tree, kids, id));
 	});
 	if let Some(node) = v.node {
-		ui.set_attr(r.head, "title", tr!("console.expand_title"));
-		element_events(ui, r.head, node);
+		ui.set_attr(head, "title", tr!("console.expand_title"));
+		element_events(ui, head, node);
 	}
 }
 
 /// `<div#app.card>` with the tag in the tag color.
-fn element_label(ui: &mut Ui<Front>, at: NodeId, text: &str) {
+fn element_label(ui: &mut Document, at: NodeId, text: &str) {
 	let split = text.find(['#', '.']).unwrap_or(text.len());
 	let (tag, rest) = text.split_at(split);
 	for (class, part) in [("dt-tag", "<"), ("dt-tag", tag), ("dt-attr", rest), ("dt-tag", ">")] {
@@ -620,17 +700,21 @@ fn element_label(ui: &mut Ui<Front>, at: NodeId, text: &str) {
 
 /// Hover highlights element `node` in the inspected window; a click (a
 /// double-click on a disclosure) reveals it in Elements.
-fn element_events(ui: &mut Ui<Front>, at: NodeId, node: NodeId) {
-	ui.on(at, EventKind::PointerEnter, move |dt: &mut Front, _| {
-		dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
+fn element_events(ui: &mut Document, at: NodeId, node: NodeId) {
+	ui.on(at, EventKind::PointerEnter, move |doc, _| {
+		with_front(doc, |_, dt| {
+			dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
+		});
 	});
-	ui.on(at, EventKind::PointerLeave, |dt: &mut Front, _| {
-		dt.send(crate::Request::Highlight(None));
+	ui.on(at, EventKind::PointerLeave, |doc, _| {
+		with_front(doc, |_, dt| dt.send(crate::Request::Highlight(None)));
 	});
-	let reveal = move |dt: &mut Front, ev: &mut Event| {
+	let reveal = move |doc: &mut Document, ev: &mut Event| {
 		ev.stop();
-		dt.send(crate::Request::Highlight(None));
-		dt.reveal_node(node);
+		with_front(doc, |doc, dt| {
+			dt.send(crate::Request::Highlight(None));
+			dt.reveal_node(doc, node);
+		});
 	};
 	if ui.has_class(at, "dc-tw") {
 		ui.on(at, EventKind::DblClick, reveal);
@@ -656,15 +740,15 @@ const fn kind_class(kind: ValueKind) -> &'static str {
 
 /// Opens or closes a value tree, asking the agent for its children the
 /// first time.
-fn toggle(dt: &mut Front, tree: &JsonTree, kids: NodeId, id: u32) {
-	let Some(head) = dt.ui.children(tree.root).first().copied() else {
+fn toggle(ui: &mut Document, dt: &mut FrontState, tree: &JsonTree, kids: NodeId, id: u32) {
+	let Some(head) = ui.children(tree.root).first().copied() else {
 		return;
 	};
 	let p = &mut dt.panels.console;
-	if tree.toggle_retained_load(&mut dt.ui, head, kids, &mut p.pending, id) {
+	if tree.toggle_retained_load(ui, head, kids, &mut p.pending, id) {
 		p.seen = None;
 		if dt.link.borrow().model.console.props.contains_key(&id) {
-			Panel::render(dt);
+			Panel::render(ui, dt);
 		} else {
 			dt.send(Request::Expand(id).into());
 		}
@@ -677,18 +761,18 @@ fn visible(p: &Panel, row: &Row) -> bool {
 }
 
 /// Applies the filters to every row.
-fn refilter(dt: &mut Front) {
+fn refilter(ui: &mut Document, dt: &FrontState) {
 	let p = &dt.panels.console;
 	for row in &p.rows {
-		dt.ui.toggle_class(row.node, "off", !visible(p, row));
+		ui.toggle_class(row.node, "off", !visible(p, row));
 	}
-	let label = first_child(&dt.ui, p.levels_btn);
-	dt.ui.set_text(label, &p.levels.label());
-	hidden_note(&mut dt.ui, p);
+	let label = first_child(ui, p.levels_btn);
+	ui.set_text(label, &p.levels.label());
+	hidden_note(ui, p);
 }
 
 /// Updates the "N hidden" note.
-fn hidden_note(ui: &mut Ui<Front>, p: &Panel) {
+fn hidden_note(ui: &mut Document, p: &Panel) {
 	let hidden = p.rows.iter().filter(|r| !visible(p, r)).count();
 	ui.toggle_class(p.hidden, "on", hidden > 0);
 	if hidden > 0 {
@@ -697,81 +781,91 @@ fn hidden_note(ui: &mut Ui<Front>, p: &Panel) {
 }
 
 /// The first child of `node` (the label span of a button).
-fn first_child(ui: &Ui<Front>, node: NodeId) -> NodeId {
+fn first_child(ui: &Document, node: NodeId) -> NodeId {
 	ui.children(node).first().copied().unwrap_or(node)
 }
 
 /// The filter field changed.
-fn filtered(dt: &mut Front) {
+fn filtered(ui: &mut Document, dt: &mut FrontState) {
 	let filter = dt.panels.console.filter;
-	dt.panels.console.query = dt.ui.input_value(filter).trim().to_lowercase();
-	refilter(dt);
+	dt.panels.console.query = ui.input_value(filter).trim().to_lowercase();
+	refilter(ui, dt);
 }
 
 /// The levels menu.
-fn levels_menu(dt: &mut Front) {
+fn levels_menu(ui: &mut Document, dt: &mut FrontState) {
 	let levels = dt.panels.console.levels;
-	let mut menu = Menu::<Front>::default().label(tr!("console.log_levels"));
+	let mut actions: Vec<Rc<dyn Fn(&mut Document, &mut FrontState)>> = Vec::new();
+	let mut items = Vec::with_capacity(Levels::NAME_KEYS.len() + 2);
 	for (i, name) in Levels::NAME_KEYS.iter().enumerate() {
-		menu = menu.item(MenuItem::new(tr!(*name)).checked(levels.0[i]).on_click(
-			move |dt: &mut Front| {
-				let p = &mut dt.panels.console;
-				p.levels.0[i] = !p.levels.0[i];
-				refilter(dt);
-			},
-		));
+		let key = actions.len().to_string();
+		actions.push(Rc::new(move |doc, dt| {
+			let p = &mut dt.panels.console;
+			p.levels.0[i] = !p.levels.0[i];
+			refilter(doc, dt);
+		}));
+		items.push(MenuItemSpec::Row(MenuRow {
+			key,
+			label: tr!(*name).into_owned(),
+			checked: Some(levels.0[i]),
+			..Default::default()
+		}));
 	}
-	menu =
-		menu
-			.item(MenuItem::separator())
-			.item(MenuItem::new(tr!("console.default_levels")).on_click(|dt: &mut Front| {
-				dt.panels.console.levels = Levels::default();
-				refilter(dt);
-			}));
+	items.push(MenuItemSpec::Separator);
+	let reset_key = actions.len().to_string();
+	actions.push(Rc::new(|doc, dt| {
+		dt.panels.console.levels = Levels::default();
+		refilter(doc, dt);
+	}));
+	items.push(MenuItemSpec::Row(MenuRow {
+		key: reset_key,
+		label: tr!("console.default_levels").into_owned(),
+		..Default::default()
+	}));
+	let spec =
+		MenuSpec { items, label: Some(tr!("console.log_levels").into_owned()), ..Default::default() };
 	let anchor = dt.panels.console.levels_btn;
-	dt.open_menu_below(menu, anchor);
+	dt.open_menu_below(ui, spec, actions, anchor);
 }
 
 /// Shows or hides the timestamps.
-fn toggle_time(dt: &mut Front) {
+fn toggle_time(ui: &mut Document, dt: &FrontState) {
 	let p = &dt.panels.console;
-	let on = !dt.ui.has_class(p.root, "stamps");
+	let on = !ui.has_class(p.root, "stamps");
 	let (root, button) = (p.root, p.time_btn);
-	dt.ui.toggle_class(root, "stamps", on);
-	dt.ui.toggle_class(button, "on", on);
-	dt.ui
-		.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
+	ui.toggle_class(root, "stamps", on);
+	ui.toggle_class(button, "on", on);
+	ui.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
 }
 
 /// Turns Preserve log on or off.
-fn toggle_preserve(dt: &mut Front) {
+fn toggle_preserve(ui: &mut Document, dt: &mut FrontState) {
 	let button = dt.panels.console.keep_btn;
-	let on = !dt.ui.has_class(button, "on");
-	dt.ui.toggle_class(button, "on", on);
-	dt.ui
-		.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
+	let on = !ui.has_class(button, "on");
+	ui.toggle_class(button, "on", on);
+	ui.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
 	dt.send(Request::Preserve(on).into());
 }
 
 /// The list scrolled: it follows new messages while at the bottom.
-fn scrolled(dt: &mut Front) {
+fn scrolled(ui: &Document, dt: &mut FrontState) {
 	let list = dt.panels.console.list;
-	let top = dt.ui.node(list).scroll[1];
-	let max = dt.ui.max_scroll(list)[1];
+	let top = ui.node(list).scroll[1];
+	let max = ui.max_scroll(list)[1];
 	dt.panels.console.stick = top >= max - 4.0;
 }
 
 /// A click on the list's empty space focuses the prompt.
-fn list_click(dt: &mut Front, ev: &Event) {
+fn list_click(ui: &mut Document, dt: &FrontState, target: NodeId) {
 	let p = &dt.panels.console;
-	if ev.target == p.list && dt.ui.focused() != Some(p.prompt.input) {
+	if target == p.list && ui.focused() != Some(p.prompt.input) {
 		let prompt = p.prompt;
-		prompt.focus(&mut dt.ui);
+		prompt.focus(ui);
 	}
 }
 
 /// The panel's own keys: ⌘K and ⌃L clear (Ctrl+K and Ctrl+L on a PC).
-fn key(dt: &mut Front, ev: &mut Event) {
+fn key(dt: &mut FrontState, ev: &mut Event) {
 	let Some(Key::Char(c)) = ev.key else {
 		return;
 	};
@@ -792,21 +886,21 @@ fn key(dt: &mut Front, ev: &mut Event) {
 }
 
 /// Routes completion keys before the textarea handles submit and history.
-fn prompt_key(dt: &mut Front, ev: &Event) -> KeyHandled {
+fn prompt_key(ui: &mut Document, dt: &mut FrontState, ev: &Event) -> KeyHandled {
 	if let Some(open) = &dt.panels.console.open {
-		match open.popup.key(ev) {
+		match open.popup.key(ui, ev) {
 			KeyOutcome::Select(index) => {
 				if let Some(open) = &mut dt.panels.console.open {
-					open.popup.select(&mut dt.ui, index, ListboxReveal::Nearest);
+					open.popup.select(ui, index, ListboxReveal::Nearest);
 				}
 				return KeyHandled::Handled;
 			},
 			KeyOutcome::Accept(index) => {
-				accept(dt, index);
+				accept(ui, dt, index);
 				return KeyHandled::Handled;
 			},
 			KeyOutcome::Dismiss => {
-				close_list(dt);
+				close_list(ui, dt);
 				return KeyHandled::Handled;
 			},
 			KeyOutcome::Ignored => {},
@@ -817,14 +911,14 @@ fn prompt_key(dt: &mut Front, ev: &Event) -> KeyHandled {
 		&& !ev.mods.alt
 		&& (ev.mods.primary || ev.mods.secondary)
 	{
-		let value = dt.ui.input_value(dt.panels.console.prompt.input).to_owned();
-		run(dt, &value);
+		let value = ui.input_value(dt.panels.console.prompt.input).to_owned();
+		run(ui, dt, &value);
 		return KeyHandled::Handled;
 	}
 	if ev.key == Some(Key::Tab) && !ev.mods.shift && !ev.mods.primary && !ev.mods.secondary {
 		let prompt = dt.panels.console.prompt.input;
-		let value = dt.ui.input_value(prompt);
-		let caret = dt.ui.node(prompt).input().caret().min(value.len());
+		let value = ui.input_value(prompt);
+		let caret = ui.node(prompt).input().caret().min(value.len());
 		let before = value[..caret].to_owned();
 		dt.panels.console.asked = Some(before.clone());
 		dt.send(Request::Complete(before).into());
@@ -834,7 +928,7 @@ fn prompt_key(dt: &mut Front, ev: &Event) -> KeyHandled {
 }
 
 /// Runs the prompt's code.
-fn run(dt: &mut Front, code: &str) {
+fn run(ui: &mut Document, dt: &mut FrontState, code: &str) {
 	if code.trim().is_empty() {
 		return;
 	}
@@ -845,14 +939,14 @@ fn run(dt: &mut Front, code: &str) {
 	p.walking = None;
 	p.draft.clear();
 	p.stick = true;
-	let prompt = p.prompt;
-	close_list(dt);
-	prompt.set_value(&mut dt.ui, "");
+	close_list(ui, dt);
+	let prompt = dt.panels.console.prompt;
+	prompt.set_value(ui, "");
 	dt.send(Request::Eval(code.to_owned()).into());
 }
 
 /// Steps through the command history.
-fn walk(dt: &mut Front, direction: HistoryDirection, value: &str) -> Option<String> {
+fn walk(dt: &mut FrontState, direction: HistoryDirection, value: &str) -> Option<String> {
 	let p = &mut dt.panels.console;
 	let next = match (p.walking, direction) {
 		(None, HistoryDirection::Older) if !p.history.is_empty() => {
@@ -870,20 +964,20 @@ fn walk(dt: &mut Front, direction: HistoryDirection, value: &str) -> Option<Stri
 }
 
 /// The prompt changed: refines an open completion list.
-fn typed(dt: &mut Front) {
+fn typed(ui: &Document, dt: &mut FrontState) {
 	if dt.panels.console.open.is_none() {
 		return;
 	}
 	let prompt = dt.panels.console.prompt.input;
-	let value = dt.ui.input_value(prompt);
-	let caret = dt.ui.node(prompt).input().caret().min(value.len());
+	let value = ui.input_value(prompt);
+	let caret = ui.node(prompt).input().caret().min(value.len());
 	let before = value[..caret].to_owned();
 	dt.panels.console.asked = Some(before.clone());
 	dt.send(Request::Complete(before).into());
 }
 
 /// Shows completions that answer the last Tab.
-fn complete(dt: &mut Front) {
+fn complete(ui: &mut Document, dt: &mut FrontState) {
 	let (input, start, items) = {
 		let link = dt.link.borrow();
 		let completion = &link.model.console.completion;
@@ -895,10 +989,10 @@ fn complete(dt: &mut Front) {
 	};
 	dt.panels.console.asked = None;
 	match items.len() {
-		0 => close_list(dt),
+		0 => close_list(ui, dt),
 		1 if dt.panels.console.open.is_none() => {
 			if items[0] != input[start..] {
-				apply(dt, &input, start, &items[0]);
+				apply(ui, dt, &input, start, &items[0]);
 			}
 		},
 		_ => {
@@ -907,10 +1001,10 @@ fn complete(dt: &mut Front) {
 				.console
 				.open
 				.as_ref()
-				.and_then(|s| items.iter().position(|i| *i == s.items[s.popup.sel()]))
+				.and_then(|s| items.iter().position(|i| *i == s.items[s.popup.sel(ui)]))
 				.unwrap_or(0);
 			if let Some(old) = dt.panels.console.open.take() {
-				old.popup.remove(&mut dt.ui);
+				old.popup.remove(ui);
 			}
 			let rows: Vec<ListboxRow> = items
 				.iter()
@@ -918,57 +1012,70 @@ fn complete(dt: &mut Front) {
 				.collect();
 			let prompt = dt.panels.console.prompt;
 			let caret = prompt
-				.caret_rect(&dt.ui)
-				.unwrap_or_else(|| dt.ui.rect(prompt.input));
-			let mut popup = Completion::mount_capped(
-				&mut dt.ui,
+				.caret_rect(ui)
+				.unwrap_or_else(|| ui.rect(prompt.input).raw());
+			let popup = Completion::mount_capped(
+				ui,
 				"dc-suggest",
 				&tr!("console.completions"),
 				&rows,
 				caret,
 				SUGGESTIONS,
-				accept,
-				|dt: &mut Front, index| {
-					if let Some(open) = &mut dt.panels.console.open {
-						open.popup.select(&mut dt.ui, index, ListboxReveal::Nearest);
-					}
-				},
 			);
-			popup.attach_anchor(&mut dt.ui, prompt.input);
-			popup.select(&mut dt.ui, at, ListboxReveal::Nearest);
+			ui.on_action(popup.root(), |doc, action: &ListboxAction| {
+				if let ListboxAction::Activate(index, _) = *action {
+					with_front(doc, |doc, dt| accept(doc, dt, index));
+				}
+				true
+			});
+			popup.attach_anchor(ui, prompt.input);
+			popup.select(ui, at, ListboxReveal::Nearest);
 			let root = popup.root();
+			let console_root = dt.panels.console.root;
 			dt.panels.console.open = Some(Suggest { input, start, items, popup });
-			dt.ui
-				.light_dismiss(root, Some(prompt.input), |dt: &mut Front| close_list(dt));
+			ui.show_top_layer(
+				root,
+				stencil_ui::top_layer::LayerTier::Popover,
+				stencil_ui::top_layer::InputTrap::None,
+			);
+			ui.set_layer_light_dismiss(root, Some(prompt.input));
+			ui.on_event(root, EventKind::Dismiss, move |doc, ev| {
+				if ev.target == root {
+					ev.prevent();
+					doc.retire_top_layer(root);
+					doc.remove(root);
+					doc.emit(console_root, SuggestDismissed);
+				}
+			});
 		},
 	}
 }
 
 /// Takes the selected completion.
-fn accept(dt: &mut Front, index: usize) {
+fn accept(ui: &mut Document, dt: &mut FrontState, index: usize) {
 	let Some(open) = dt.panels.console.open.take() else {
 		return;
 	};
 	if let Some(item) = open.items.get(index) {
-		apply(dt, &open.input, open.start, item);
+		apply(ui, dt, &open.input, open.start, item);
 	}
-	open.popup.remove(&mut dt.ui);
+	open.popup.remove(ui);
 }
 
 /// Closes the completion list.
-fn close_list(dt: &mut Front) {
+fn close_list(ui: &mut Document, dt: &mut FrontState) {
 	if let Some(open) = dt.panels.console.open.take() {
-		open.popup.remove(&mut dt.ui);
+		open.popup.remove(ui);
 	}
 	dt.panels.console.asked = None;
 }
 
 /// Replaces the word starting at `start` of the prompt text `input`
 /// (before the caret) with `item`, keeping the text after the caret.
-fn apply(dt: &mut Front, input: &str, start: usize, item: &str) {
+fn apply(ui: &mut Document, dt: &mut FrontState, input: &str, start: usize, item: &str) {
 	let prompt = dt.panels.console.prompt.input;
-	let value = dt.ui.input_value(prompt).to_owned();
-	let caret = dt.ui.node(prompt).input().caret().min(value.len());
+	let value = ui.input_value(prompt).to_owned();
+	let caret = ui.node(prompt).input().caret().min(value.len());
 	let tail = if value.starts_with(input) {
 		&value[input.len().max(caret)..]
 	} else {
@@ -976,7 +1083,7 @@ fn apply(dt: &mut Front, input: &str, start: usize, item: &str) {
 	};
 	let head = format!("{}{item}", &input[..start.min(input.len())]);
 	let text = format!("{head}{tail}");
-	dt.panels.console.prompt.set_value(&mut dt.ui, &text);
+	dt.panels.console.prompt.set_value(ui, &text);
 	let at = head.chars().count();
-	dt.ui.select_input_range(prompt, at, at);
+	ui.select_input_range(prompt, at, at);
 }

@@ -17,7 +17,12 @@
    changing it restyles the stage alone. bottom: the window's foot, but for what a terminal's rows need, past
    their padding (--tn-pad-y, the Padding setting's, view/stage.rs), to clear the home indicator
    (--tn-home-clear, layouts.css) */
+@layer defaults;
+
+@scope (.tn-stage, .pe-frame) {
 .tn-stage {
+	container-type: inline-size;
+	container-name: stage;
 	position: absolute;
 	top: 0;
 	left: 0;
@@ -27,6 +32,8 @@
 
 /* ---------- panes */
 .tn-pane {
+	container-type: inline-size;
+	container-name: pane;
 	position: absolute;
 	display: flex;
 	flex-direction: column;
@@ -92,13 +99,6 @@
 	display: flex;
 	flex-direction: column;
 	overflow: auto;
-}
-/* the close button ending a browser or file block's own toolbar (stage.rs
-   `closes`): a pane that wears its header (Preferences › Panes, a PiP's
-   strip) closes from the header's, and the phone from the block's sheets */
-.tn-pane:is(.headed, .pip) .tn-bar-x,
-html.tn-phone .tn-bar-x {
-	display: none;
 }
 .tn-head {
 	position: relative;
@@ -553,8 +553,7 @@ html.tn-w-git .tn-head .tn-git {
 	--tn-edge-stops: transparent 0%, transparent 60%, var(--accent) 96%, transparent 100%;
 	animation: tnEdgeLap 6s linear infinite paused;
 }
-.tn-zoomring::after,
-.tn-draft-edge {
+.tn-zoomring::after {
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
@@ -569,8 +568,7 @@ html.tn-w-git .tn-head .tn-git {
 .tn-pane.zoomed .tn-zoomring::after {
 	animation-play-state: running;
 }
-html.inactive .tn-pane.zoomed .tn-zoomring::after,
-html.inactive .tn-draft-edge {
+html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	animation-play-state: paused;
 }
 @keyframes tnEdgeLap {
@@ -1180,10 +1178,6 @@ html.inactive .tn-draft-edge {
 /* an image's transparent pixels sit on the theme's opaque background, in a
    file block or the lightbox alike: a see-through window never shows the
    desktop inside an image (media.css draws the squares) */
-html.tn-themed .ed-img-stage {
-	--ed-check-a: color-mix(in srgb, var(--ink) 6%, var(--tv-bg));
-	--ed-check-b: color-mix(in srgb, var(--ink) 9%, var(--tv-bg));
-}
 .tn-dirty {
 	display: inline-block;
 	width: 7px;
@@ -1207,8 +1201,16 @@ html.tn-themed .ed-img-stage {
 		transform: rotate(360deg);
 	}
 }
-.tn-pane.file .tn-body {
+.tn-pane.file .tn-body,
+.tn-pane.git .tn-body,
+.tn-pane.profile .tn-body,
+.tn-pane.sqlite .tn-body,
+.tn-pane.disasm .tn-body,
+.tn-pane.explorer .tn-body {
 	background: var(--tv-bg);
+}
+.tn-pane.canvas .tn-body {
+	background: var(--panel);
 }
 
 /* ---------- browser blocks: the kit toolbar and its loading bar under it
@@ -1235,7 +1237,7 @@ html.tn-themed .ed-img-stage {
    the cards, the load hairline, Compare, the code view's floating parts (find, the hunk bar, the diagnostic note,
    the hunk peek's bar), the image's overlays and rendered Markdown (its inline code views follow its zoom) are
    zoomed one by one, here and in quick look (overlays.css) */
-:is(.tn-pane.file, .tn-ql)
+.tn-pane.file
 	:is(
 		.ed-bar,
 		.ed-bars,
@@ -1253,14 +1255,14 @@ html.tn-themed .ed-img-stage {
 	) {
 	zoom: var(--tn-zoom, 1);
 }
-:is(.tn-pane.file, .tn-ql) .mde :is(.ed-findhost, .ed-hunk, .ed-diag, .ed-peek-bar) {
+.tn-pane.file .mde :is(.ed-findhost, .ed-hunk, .ed-diag, .ed-peek-bar) {
 	zoom: 1;
 }
 /* a zoomed find bar is wider: the host spans the view so the bar never runs past its left edge (the field gives) */
-:is(.tn-pane.file, .tn-ql) .ed-findhost {
+.tn-pane.file .ed-findhost {
 	left: 0;
 }
-:is(.tn-pane.file, .tn-ql) .ed-find {
+.tn-pane.file .ed-find {
 	min-width: min(340px, calc(100% - 28px));
 	max-width: calc(100% - 28px);
 }
@@ -1472,64 +1474,148 @@ html.tn-themed .ed-img-stage {
 	background: var(--accent-fill);
 }
 
+@container pane (width < 420px) {
+	.tn-head .tn-cwd,
+	.tn-head .tn-git,
+	.tn-head .tn-size {
+		display: none;
+	}
+}
+@container pane (width < 260px) {
+	.tn-head {
+		padding: 0 4px 0 8px;
+		gap: 4px;
+	}
+	.tn-head .tn-st {
+		display: none;
+	}
+}
+@container stage (width < 600px) {
+	:scope .tn-empty.kit-empty {
+		padding: 0 24px;
+		text-align: center;
+	}
+}
+}
+
+@scope (.tn-draft-edge) {
+	:scope {
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		padding: 1.5px;
+		background-image: perimeter-gradient(12px, 0, var(--tn-edge-stops));
+		-webkit-mask:
+			linear-gradient(#000 0 0) content-box,
+			linear-gradient(#000 0 0);
+		-webkit-mask-composite: xor;
+		mask-composite: exclude;
+	}
+	html.inactive :scope {
+		animation-play-state: paused;
+	}
+}
+
+@scope (.ed-img-stage) {
+	html.tn-themed :scope {
+		--ed-check-a: color-mix(in srgb, var(--ink) 6%, var(--tv-bg));
+		--ed-check-b: color-mix(in srgb, var(--ink) 9%, var(--tv-bg));
+	}
+}
+
+@scope (.tn-ql) {
+	:scope
+		:is(
+			.ed-bar,
+			.ed-bars,
+			.ed-card,
+			.ed-prog,
+			.ed-compare,
+			.ed-findhost,
+			.ed-hunk,
+			.ed-diag,
+			.ed-peek-bar,
+			.ed-anim,
+			.ed-info,
+			.ed-img-err,
+			.mde
+		) {
+		zoom: var(--tn-zoom, 1);
+	}
+	:scope .mde :is(.ed-findhost, .ed-hunk, .ed-diag, .ed-peek-bar) {
+		zoom: 1;
+	}
+	:scope .ed-findhost {
+		left: 0;
+	}
+	:scope .ed-find {
+		min-width: min(340px, calc(100% - 28px));
+		max-width: calc(100% - 28px);
+	}
+}
+
 /* ---------- Settings › Context line off (`tn-no-context`, view/shell.rs): omp's composer draws
    no context line */
-.tn-no-context .sf-meter[data-role='omp.composer.context'] {
-	display: none;
+@scope (html.tn-no-context) {
+	.sf-meter[data-role='omp.composer.context'] {
+		display: none;
+	}
 }
 
 /* ---------- a surface's `media` node (view/surface_media.rs): inside its slot (`.sf-media`, a
    flex column) a bar naming the file, its git revision, the viewer's controls (zoom menu,
    `ⓘ`) and Expand (a picture into the lightbox), the viewer (`.ed-img`, `.ed-mdl`, `.ed-ext`,
    `.ed-mcard`) filling the rest. */
-.tn-smedia-bar {
-	display: flex;
-	align-items: center;
-	gap: 7px;
-	height: 28px;
-	padding: 0 4px 0 10px;
-	flex: none;
-	font: 550 12px/1 var(--sans);
-	letter-spacing: -0.003em;
-	color: var(--t2);
-	box-shadow: inset 0 -1px 0 var(--l1);
-	.icon-btn {
-		width: 22px;
-		height: 22px;
-		border-radius: 6px;
+@scope (.sf-media) {
+	.tn-smedia-bar {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		height: 28px;
+		padding: 0 4px 0 10px;
+		flex: none;
+		font: 550 12px/1 var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t2);
+		box-shadow: inset 0 -1px 0 var(--l1);
+		.icon-btn {
+			width: 22px;
+			height: 22px;
+			border-radius: 6px;
+		}
 	}
-}
-.tn-smedia-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.tn-smedia-rev {
-	display: none;
-	padding: 2px 5px;
-	border-radius: 4px;
-	font: 500 11px/1 var(--sans);
-	color: var(--t2);
-	background: var(--l1);
-	&.on {
-		display: block;
+	.tn-smedia-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
-}
-.tn-smedia-tools {
-	display: flex;
-	align-items: center;
-	font-weight: 400;
-	.ed-zoom {
-		height: 22px;
-		min-width: 54px;
-		font-size: 11px;
-	}
-}
-.tn-smedia-full {
-	flex: none;
-	&.off {
+	.tn-smedia-rev {
 		display: none;
+		padding: 2px 5px;
+		border-radius: 4px;
+		font: 500 11px/1 var(--sans);
+		color: var(--t2);
+		background: var(--l1);
+		&.on {
+			display: block;
+		}
+	}
+	.tn-smedia-tools {
+		display: flex;
+		align-items: center;
+		font-weight: 400;
+		.ed-zoom {
+			height: 22px;
+			min-width: 54px;
+			font-size: 11px;
+		}
+	}
+	.tn-smedia-full {
+		flex: none;
+		&.off {
+			display: none;
+		}
 	}
 }

@@ -593,6 +593,44 @@ message Request {
   message PluginLocale {
     string tag = 1;
   }
+  // A direct, keyed event addressed to one pane's current UI instance.
+  message PluginUiInput {
+    uint64 pane = 1;
+    uint64 epoch = 2;
+    bool headless = 3;
+    // `stencil_plugins::replica::UiEvent` (postcard): key, name, value,
+    // target, modifiers, button, clicks, coordinates, field selection.
+    bytes event = 4;
+  }
+  message PluginUiSync {
+    uint64 pane = 1;
+    bool headless = 2;
+  }
+  // One step (open with a built-in bundle's hash and model, model, input,
+  // close) of a window's private view, as postcard; level 77.
+  message BundledView {
+    uint64 view = 1;
+    bytes packet = 2;
+  }
+  // A plugin UI instance in this window asks for a directory capability of
+  // pane `pane` on this daemon (level 78): `query` is one
+  // `tern::caps::Query` (JSON) for entry `entry` of plugin `plugin`. The
+  // daemon authorizes it itself against its own catalog and approvals and
+  // answers `Reply.CapAnswer` with `ticket`.
+  message CapCall {
+    uint64 ticket = 1;
+    string plugin = 2;
+    string entry = 3;
+    uint64 pane = 4;
+    string query = 5;
+  }
+  // The window's own settings a plugin UI's `settings` capability reads
+  // (level 78): JSON of the allowed keys only, sent as the window joins and
+  // whenever they change, so a VM the daemon runs for this window reads the
+  // window's values, not the host's.
+  message ViewerSettings {
+    string settings = 1;
+  }
   // An event from a lens block's native surface (fire-and-forget).
   message BlockEvent {
     uint64 pane = 1;
@@ -950,6 +988,13 @@ message Request {
     PluginLocale plugin_locale = 77;
     // Level 74.
     Checkout checkout = 78;
+    // Level 77: keyed UI input and private browser VM checkpoints.
+    PluginUiInput plugin_ui_input = 79;
+    PluginUiSync plugin_ui_sync = 80;
+    BundledView bundled_view = 81;
+    // Level 78.
+    CapCall cap_call = 82;
+    ViewerSettings viewer_settings = 83;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;
@@ -1420,6 +1465,23 @@ message Reply {
     string catalog = 2;
     string plugin = 3;
   }
+  // Restricted plugin UI model and binary keyed operations; base 0 is a checkpoint.
+  message UiFrame {
+    uint64 pane = 1;
+    bytes packet = 2;
+  }
+  // A bundled view's keyed operations and provider events (postcard).
+  message BundledFrame {
+    uint64 view = 1;
+    bytes packet = 2;
+  }
+  // The answer to `Request.CapCall` (level 78): `value` the JSON result
+  // when `ok`, else why it was refused or failed.
+  message CapAnswer {
+    uint64 ticket = 1;
+    bool ok = 2;
+    string value = 3;
+  }
   // A lens block's native view after a block event (unset: none).
   message LensView {
     uint64 pane = 1;
@@ -1791,6 +1853,11 @@ message Reply {
     // Level 65.
     Recording recording = 62;
     Recorded recorded = 63;
+    // Level 77.
+    UiFrame ui_frame = 64;
+    BundledFrame bundled_frame = 65;
+    // Level 78.
+    CapAnswer cap_answer = 66;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

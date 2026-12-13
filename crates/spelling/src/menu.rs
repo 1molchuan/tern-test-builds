@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use stencil_platform::{Action, Menu, Role};
-use stencil_ui::{Misspelling, NodeId, Tag, Ui};
+use stencil_ui::{Misspelling, NodeId, Tag};
 use stencil_window::Doc;
 
 /// Prefix of the text-field menu's guess action ids (`…guess.0` to `…guess.4`).
@@ -120,7 +120,7 @@ pub fn text_field_action<D: Doc>(doc: &mut D, id: &str) -> bool {
 				&& current
 				&& ui.replace_misspelling(field, misspelling.range, guess)
 			{
-				Ui::dispatch_pending(doc);
+				doc.ui().dispatch_pending();
 			}
 		},
 	}

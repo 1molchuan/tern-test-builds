@@ -9,12 +9,19 @@
 mod sheet;
 
 #[cfg(desktop)]
-pub use sheet::{Script, Sheet, Step, is_open, open, poll, state};
+pub use sheet::{Script, Sheet, Step, is_open, open, state};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 
 use super::Tern;
+#[cfg(desktop)]
+use super::services::Capability;
 use crate::daemon::remote::pair::{Link, is_pair_link};
+
+#[cfg(desktop)]
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Pair], sheet::poll);
+}
 
 /// Asks whether to pair with the host a "Connect from mobile" link names,
 /// and pairs once the user agrees; `false` for any other link.
@@ -116,7 +123,6 @@ mod tests {
 
 	use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 	use stencil_system::{DialogResult, HasSystem as _, SystemEvent};
-	use stencil_ui::Ui;
 
 	use super::*;
 	use crate::{
@@ -155,7 +161,8 @@ mod tests {
 		assert_eq!(count(&app, "body > .toast"), 0, "no toast");
 		assert!(!paired(&app), "nothing is paired before the answer");
 		let pair = app.ui.query_all(".tn-pp-pair").expect("selector")[0];
-		Ui::click(&mut app, pair);
+		assert!(app.ui.click(pair), "the Pair button handles the click");
+		app.drain_deferred();
 		assert!(paired(&app), "Pair adds the host the code names");
 	}
 

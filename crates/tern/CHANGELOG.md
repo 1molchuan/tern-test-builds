@@ -16,10 +16,20 @@ versions (`src/changelog.rs`).
 ### Breaking Changes
 
 - Plugin CSS: `--pop-bg`, `--pop-glass`, `--modal-bg`, `--modal-rim`, `--glass-tone`, `--glass-veil` and `analytic-lens()` are gone; float a surface on `background: var(--pop-fill)` and `backdrop-filter: var(--pop-filter)`, or on `backdrop-filter: glass()`
+- `plugin.toml`: a UI is now a named `[ui.<name>]` table (`entry`, `slot`, `styles`, `modules`, `locales`, `images`, `capabilities`); the old `ui = "…"`, `slot`, `ui_styles` and `ui_modules` keys no longer load. Move them to `[ui.main]` (`ui_styles` → `styles`, `ui_modules` → `modules`) and repeat `terminal.embed`/`web.embed` in the entry's `capabilities`. A plugin UI from a host running an older Tern, or one shown in an older Tern, now fails with the reason instead of appearing without its UI
+- Plugins' declared capabilities are no longer granted on install: turn each one on per UI entry (and for the window entry) in Settings › Plugins
 
 ### Added
 
 - **Code intelligence**: complete names, jump to definitions and hover over symbols or inline hints for scrollable Markdown docs. The Language Server widget follows the focused file.
+- Plugin and program stylesheets can adapt to block size with `@container`, confine rules with `@scope`, and animate elements as they appear with `@starting-style`
+- Plugin blocks can pair a host service with a restricted UI bundle using native text fields, layers and virtual lists
+- Plugins can show their UI in the sidebar, the widget bar, a popover, a dialog, a menu or their command lens blocks without opening a pane (`tern.ui.mount`), and it stays put when you switch tabs
+- Plugins can ship several named UIs and, with your approval, use Git, files and SQLite on Windows, macOS and Linux, read panes and settings, and copy to the clipboard
+- Plugins can read boards in a browser tab and edit them in a native window
+- `tern.kit` includes selects, switches, sliders, tooltips and tables, and supports split panes, canvas drawings and scroll following in keyed views
+- The command palette and Settings › Keyboard list the focused plugin pane's own shortcuts (the Task Manager's Quit, Force Quit, Filter and Copy among them), and choosing one there runs it in that pane
+- Plugin UIs can follow pointer moves for scrubbers and sliders, hover and scroll over regions of their drawings, clip and transform drawings, keep a log scrolled to its end until you scroll back, and scroll any of their elements into view
 - In Claude Code, Codex and Antigravity chats, click a subagent above the composer to follow its work live. Esc returns to your draft
 
 #### omp & agent chats
@@ -28,6 +38,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Boards**: one board for every width: a narrow pane or a split stacks the lanes under lane chips that follow the scroll and opens a card as a full page, as the phone does, and a board keeps its selection, folds and an unfinished card title when it's closed and reopened or hidden and shown again. A card's details take any due date (Today, Tomorrow and In a week stay as presets), add and remove tags, and reorder subtasks by dragging them, with ⌥↑ ⌥↓ or from their menu
+- **Task manager**: one view for every width and client: a narrow pane drops columns and the phone and the browser show the same table, meters, process page and actions, scrolling smoothly however many processes run. On the phone a row swiped left past a short distance rests open on Quit and Force; a long swipe asks to quit it. Quit, Stop and Copy act on the whole selection, however large; one that changed while the confirmation was open is left alone, and each process is named by when the system created it, so a new process that took a confirmed one's id is left alone, and one Tern can't identify is not signaled
 - **Liquid glass**: menus, popovers, the palette, notifications, toasts and floating bars are glass that bends what's behind it at the rim and takes on its colors while its text stays legible; larger glass frosts more
 - Phone sheets turn from glass to solid as you pull them to full height, and the knob of a switch, slider or segmented control turns to glass while you hold it
 - While Tern's window isn't focused, floating glass frosts over and working panes' glows pause
@@ -47,6 +59,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Closing a Project Search block stops a search still running in it
 - The focus ring in Find in scrollback now follows the curve of the floating bar
 - The image annotator's Cancel and Done buttons line up with its tools, without the bent divider before Cancel
 - The caret in chat composers and form fields lines up with the text even when the terminal uses a different line height

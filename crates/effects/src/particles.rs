@@ -769,7 +769,7 @@ impl ElementExtension for Extension {
 	fn paint(&self, cx: &mut PaintCx<'_>) {
 		let reduced = cx.doc.reduced_motion;
 		if let Some(system) = self.runs.borrow_mut().system(cx.node, cx.style) {
-			system.paint(cx.scene, cx.content, css_time(cx.style), reduced);
+			system.paint(cx.scene, cx.content.raw(), css_time(cx.style), reduced);
 		}
 	}
 

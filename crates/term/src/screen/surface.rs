@@ -330,7 +330,11 @@ impl Screen {
 	pub fn owning_anchor(&self) -> Option<(i64, SurfaceId)> {
 		let surfaces = &self.tsp.surfaces;
 		let key = if let Some(stand_in) = surfaces.stand_in() {
-			if stand_in.drawn { stand_in.screen } else { stand_in.inline }
+			if stand_in.drawn {
+				stand_in.screen
+			} else {
+				stand_in.inline
+			}
 		} else {
 			let live = surfaces.live()?;
 			if live.mode() != SurfaceMode::Inline || live.state() != SurfaceState::Live {
@@ -815,6 +819,34 @@ impl Screen {
 			return;
 		};
 		let seq = body.get("s").and_then(Value::as_u64).unwrap_or(0);
+		let ops = body.get("ops").and_then(Value::as_array).map(Vec::as_slice);
+		self.apply_surface_ops(sf, seq, ops);
+	}
+
+	/// Applies a native frame without disturbing the byte parser. Returns
+	/// false for a body that cannot be sent to a mirror (oversize/too deep).
+	pub fn apply_surface_frame(&mut self, frame: &crate::surface::Frame) -> bool {
+		let enabled =
+			self.tsp.surfaces.env.enabled || self.tsp.block_surfaces || self.tsp.surfaces_restoring;
+		if enabled && let Some(msg) = self.tsp.surfaces.chunks.interrupt() {
+			self.surface_error(None, None, msg);
+		}
+		if let Err(error) = frame.check_body(wire::MAX_FRAME) {
+			if enabled {
+				self.surface_error(None, None, error);
+			}
+			return false;
+		}
+		if enabled {
+			self.touch();
+			self.apply_surface_ops(&frame.sf, frame.s, Some(&frame.ops));
+			self.enforce_surface_budget();
+			self.sweep_surface_anchors();
+		}
+		true
+	}
+
+	fn apply_surface_ops(&mut self, sf: &str, seq: u64, ops: Option<&[Value]>) {
 		let restored_block = || {
 			self
 				.tsp
@@ -829,7 +861,7 @@ impl Screen {
 			self.surface_error(Some(sf), Some(seq), format!("unknown surface {sf}"));
 			return;
 		};
-		let Some(ops) = body.get("ops").and_then(Value::as_array) else {
+		let Some(ops) = ops else {
 			self.surface_error(Some(sf), Some(seq), "frame ops must be an array".to_owned());
 			return;
 		};
@@ -1744,20 +1776,5 @@ fn push_op(frame: &mut Vec<u8>, op: &Value) {
 /// each, chunked with `c=` (`chunk`) when it doesn't fit one, cut only where
 /// the parser reads every piece back whole ([`wire::tsp_chunks`]).
 fn chunked(out: &mut Vec<u8>, verb: &str, chunk: &str, body: &[u8]) {
-	let pieces: Vec<&[u8]> = wire::tsp_chunks(body, SNAPSHOT_CHUNK).collect();
-	let last = pieces.len().saturating_sub(1);
-	for (i, piece) in pieces.iter().enumerate() {
-		out.extend_from_slice(b"\x1b_tsp;");
-		out.extend_from_slice(verb.as_bytes());
-		if pieces.len() > 1 {
-			out.push(b';');
-			out.extend_from_slice(chunk.as_bytes());
-			if i < last {
-				out.extend_from_slice(b";m=1");
-			}
-		}
-		out.push(b';');
-		out.extend_from_slice(piece);
-		out.extend_from_slice(b"\x1b\\");
-	}
+	wire::chunked(out, verb, chunk, body, SNAPSHOT_CHUNK);
 }

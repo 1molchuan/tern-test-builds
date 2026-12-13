@@ -15,13 +15,12 @@
 use std::{fmt::Write as _, path::Path};
 
 use stencil_notebook::html::Node;
-use stencil_ui::{InlineStyle, NodeId, Tag, Ui, css};
+use stencil_ui::{Document, InlineStyle, NodeId, Tag, css};
 
 use super::{
 	ImageSlot,
 	images::{Images, Src},
 };
-use crate::view::Tern;
 
 /// Elements mounted at most; the rest is cut with a note.
 const MAX_ELEMENTS: usize = 20_000;
@@ -179,8 +178,8 @@ pub struct Built {
 }
 
 /// Mounts `nodes` under `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, nodes: &[Node], cx: &Cx<'_>) -> Built {
-	let mut b = Builder { ui, cx, built: Built::default(), count: 0 };
+pub fn mount(doc: &mut Document, parent: NodeId, nodes: &[Node], cx: &Cx<'_>) -> Built {
+	let mut b = Builder { ui: doc, cx, built: Built::default(), count: 0 };
 	b.nodes(parent, nodes, false);
 	b.built
 }
@@ -188,7 +187,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, nodes: &[Node], cx: &Cx<'_>) -> 
 /// A mount in progress.
 struct Builder<'u, 'c> {
 	/// Target UI.
-	ui:    &'u mut Ui<Tern>,
+	ui:    &'u mut Document,
 	/// Context.
 	cx:    &'u Cx<'c>,
 	/// What it produced.
@@ -263,6 +262,7 @@ impl Builder<'_, '_> {
 						.cx
 						.images
 						.lookup(self.ui, self.cx.block, self.cx.dir, None, src);
+				let hold = ImageSlot::own(self.ui, el, hold);
 				let slot = ImageSlot { el, key, want, hold };
 				slot.show(self.ui, picture);
 				self.built.images.push(slot);
@@ -280,6 +280,7 @@ impl Builder<'_, '_> {
 						.cx
 						.images
 						.picture(self.ui, Src::Bytes(markup.as_bytes()), None);
+				let hold = ImageSlot::own(self.ui, el, hold);
 				let slot = ImageSlot { el, key, want, hold };
 				slot.show(self.ui, picture);
 				self.built.images.push(slot);

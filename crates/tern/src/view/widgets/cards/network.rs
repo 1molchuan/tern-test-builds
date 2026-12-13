@@ -20,20 +20,20 @@
 //! For a remote host the speeds are the host's; the header names the host,
 //! and the link (this machine's) and the settings button hide.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::{
+	net::{IpAddr, Ipv4Addr, Ipv6Addr},
+	rc::Rc,
+};
 
 use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, ui};
 
 use super::{
-	super::{
-		draw::{Glyph, SPAN},
-		feeds::EVERY,
-	},
-	Card, Tern, glyph_into,
+	super::{draw::SPAN, feeds::EVERY},
+	Card,
 };
 use crate::view::{procs::units, widgets::face::Cx};
 
@@ -215,111 +215,211 @@ struct Looks {
 	asked: Option<web_time::Instant>,
 }
 
-/// The card's content, and the parts it drew.
+/// The last window of samples and the independently sampled link.
 #[derive(Default)]
 struct Network {
-	/// The traffic it shows.
-	traffic:  Traffic,
-	/// The link it shows.
-	linked:   Linked,
-	/// [`Self::traffic`] changed since the last paint.
-	new_rate: bool,
-	/// [`Self::linked`] changed since the last paint.
-	new_link: bool,
-	/// Its link lookups.
+	traffic: Option<Rc<Traffic>>,
+	linked:  Linked,
 	#[cfg(desktop)]
-	looks:    Option<Looks>,
-	/// The remote host the meters show, by name (`None`: this machine).
-	remote:   Option<String>,
-	/// The parts it drew (after the first paint).
-	parts:    Option<Parts>,
-}
-
-/// The card's parts updated in place.
-struct Parts {
-	/// The header's icon.
-	ico:    NodeId,
-	/// The header's link name.
-	kind:   NodeId,
-	/// The header's interface.
-	iface:  NodeId,
-	/// The download figure and its unit.
-	rx:     (NodeId, NodeId),
-	/// The upload figure and its unit.
-	tx:     (NodeId, NodeId),
-	/// The graph's received area, line and newest point.
-	g_rx:   (NodeId, NodeId, NodeId),
-	/// The graph's sent area, line and newest point.
-	g_tx:   (NodeId, NodeId, NodeId),
-	/// The graph's scale.
-	scale:  NodeId,
-	/// The table's rows' value cells: peak, average, window, since boot.
-	cells:  [(NodeId, NodeId); 4],
-	/// The window row's label.
-	window: NodeId,
-	/// The link's section.
-	conn:   NodeId,
-	/// The foot's note.
-	note:   NodeId,
-	/// The foot's network settings button, where there is one.
-	manage: Option<NodeId>,
+	looks:   Option<Looks>,
+	remote:  Option<String>,
+	fixed:   bool,
 }
 
 impl Card for Network {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let feeds = &cx.app.widgets.feeds;
-		let seq = feeds.vitals.back().map_or(0, |v| v.seq);
-		if seq != self.traffic.seq || feeds.vitals.is_empty() != self.traffic.series.is_empty() {
-			let traffic = Traffic::of(&feeds.vitals);
-			if traffic != self.traffic {
-				self.traffic = traffic;
-				self.new_rate = true;
-			}
-		}
 		let remote = super::super::feeds::remote(cx.app);
-		if remote != self.remote.as_deref() {
+		let mut changed = self.remote.as_deref() != remote || self.fixed != feeds.fixed();
+		if changed {
 			self.remote = remote.map(str::to_owned);
-			self.linked = Linked::Unknown;
+			self.fixed = feeds.fixed();
+			self.linked = if self.fixed {
+				Linked::Up(fixture())
+			} else {
+				Linked::Unknown
+			};
 			#[cfg(desktop)]
 			{
 				self.looks = None;
 			}
-			self.new_link = true;
 		}
-		let linked = if feeds.fixed() {
-			Some(Linked::Up(fixture()))
-		} else if self.remote.is_some() {
-			None
-		} else {
-			self.poll(cx)
-		};
-		if let Some(linked) = linked
+		let seq = feeds.vitals.back().map_or(0, |v| v.seq);
+		if changed
+			|| self
+				.traffic
+				.as_ref()
+				.is_none_or(|t| seq != t.seq || feeds.vitals.len() != t.series.len())
+		{
+			self.traffic = Some(Rc::new(Traffic::of(&feeds.vitals)));
+			changed = true;
+		}
+		if !self.fixed
+			&& remote.is_none()
+			&& let Some(linked) = self.poll(cx)
 			&& linked != self.linked
 		{
 			self.linked = linked;
-			self.new_link = true;
+			changed = true;
 		}
-		self.parts.is_none() || self.new_rate || self.new_link
+		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let parts = if let Some(parts) = self.parts.take() {
-			parts
-		} else {
-			self.new_rate = true;
-			self.new_link = true;
-			mount(ui, body)
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let Some(t) = &self.traffic else { return };
+		let none = t.series.is_empty();
+		let link = match (&self.linked, self.remote.as_deref()) {
+			(Linked::Up(link), None) => Some(link),
+			_ => None,
 		};
-		if self.new_rate {
-			self.paint_traffic(ui, &parts);
-		}
-		if self.new_link {
-			self.paint_link(ui, &parts);
-		}
-		self.new_rate = false;
-		self.new_link = false;
-		self.parts = Some(parts);
+		let offline = self.remote.is_none() && matches!(self.linked, Linked::Offline);
+		let name = match (self.remote.as_deref(), link) {
+			(Some(host), _) => std::borrow::Cow::Borrowed(host),
+			(_, Some(link)) => link.name(),
+			_ if offline => tr!("widgets.cards_network.offline"),
+			_ => std::borrow::Cow::Borrowed(""),
+		};
+		let iface = link.map_or("", |l| l.interface.as_str());
+		let kind = link.map_or(Kind::Other, |l| l.kind);
+		let boot = link.and_then(|l| l.boot);
+		let figure = |n| {
+			if none {
+				(String::from("—"), "")
+			} else {
+				figure(n)
+			}
+		};
+		let speed = |n| if none { String::from("—") } else { rate(n) };
+		let size = |n| {
+			if none {
+				String::from("—")
+			} else {
+				units::size(n)
+			}
+		};
+		let every = EVERY.as_secs();
+		doc.memo::<NetworkAction, _>(body, (), |doc, body| {
+			doc.on_action::<NetworkAction>(body, |doc, &action| {
+				match action {
+					NetworkAction::Copy(ip) => doc.copy(ip.to_string()),
+					NetworkAction::Settings => {
+						#[cfg(target_os = "macos")]
+						crate::view::defer(doc, |app| {
+							app.system
+								.open_url("x-apple.systempreferences:com.apple.Network-Settings.extension");
+						});
+					},
+				}
+				true
+			});
+		});
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:{kind.icon()}/></span>
+					<span class="wgc-title">{tr!("widgets.cards_network.network")}</span>
+					<span class="wgc-network-link">
+						<span class="wgc-network-kind">{name}</span>
+						<span class="wgc-network-if" class:none={iface.is_empty()}>{iface}</span>
+					</span>
+				</div>
+				<div class="wgc-network-heroes" memo={(none, t.now)}>
+					for (dir, (num, unit)) in [("rx", figure(t.now.rx)), ("tx", figure(t.now.tx))], key = dir {
+						<div class="wgc-network-hero" data-dir={dir}>
+							<span class="wgc-network-cap">
+								if dir == "rx" { <i:arrow-down/>{tr!("widgets.cards_network.download")} }
+								else { <i:arrow-up/>{tr!("widgets.cards_network.upload")} }
+							</span>
+							<span class="wgc-network-fig"><span class="wgc-num">{num}</span><span class="wgc-unit">{unit}</span></span>
+						</div>
+					}
+				</div>
+				{|doc, parent| graph(doc, parent, t)}
+				<div class="wgc-sec wgc-network-table">
+					<div class="wgc-sh">
+						<span>{tr!("widgets.cards_network.traffic")}</span>
+						<span class="wgc-network-cols"><span>{tr!("widgets.cards_network.down")}</span><span>{tr!("widgets.cards_network.up")}</span></span>
+					</div>
+					<div class="wgc-row" memo={(none, t.peak)}>
+						<span class="wgc-k">{tr!("widgets.cards_network.peak")}</span>
+						<span class="wgc-v wgc-network-c">{speed(t.peak.rx)}</span><span class="wgc-v wgc-network-c">{speed(t.peak.tx)}</span>
+					</div>
+					<div class="wgc-row" memo={(none, t.avg)}>
+						<span class="wgc-k">{tr!("widgets.cards_network.average")}</span>
+						<span class="wgc-v wgc-network-c">{speed(t.avg.rx)}</span><span class="wgc-v wgc-network-c">{speed(t.avg.tx)}</span>
+					</div>
+					<div class="wgc-row" memo={(t.span, t.moved)}>
+						<span class="wgc-k">{tr!("widgets.cards_network.last", value = stencil_i18n::Arg::display(&(span(t.span))),)}</span>
+						<span class="wgc-v wgc-network-c">{size(t.moved.rx)}</span><span class="wgc-v wgc-network-c">{size(t.moved.tx)}</span>
+					</div>
+					<div class="wgc-row" memo={boot}>
+						<span class="wgc-k">{tr!("widgets.cards_network.since_boot")}</span>
+						<span class="wgc-v wgc-network-c">{boot.map_or_else(|| String::from("—"), |b| units::size(b.rx))}</span>
+						<span class="wgc-v wgc-network-c">{boot.map_or_else(|| String::from("—"), |b| units::size(b.tx))}</span>
+					</div>
+				</div>
+				<div class="wgc-sec wgc-network-conn" hidden={!offline && link.is_none()}>
+					if offline {
+						<div class="wgc-row wgc-network-off">
+							<span class="wgc-k">{tr!("widgets.cards_network.not_connected")}</span>
+							<span class="wgc-network-hint">{tr!("widgets.cards_network.no_route_to_the_internet")}</span>
+						</div>
+					} else if let Some(link) = link {
+						<div class="wgc-sh"><span>{tr!("widgets.cards_network.connection")}</span></div>
+						if let Some(ip) = link.address() {
+							<div class="wgc-row" memo={ip}>
+								<span class="wgc-k">{if ip.is_ipv4() { tr!("widgets.cards_network.ip_address") } else { tr!("widgets.cards_network.ipv6_address") }}</span>
+								<span class="wgc-v wgc-network-ip">{ip.to_string()}</span>
+								<button class="wgc-act wgc-network-copy" class:done={false} aria-label={tr!("widgets.cards_network.copy_ip_address")} title={tr!("widgets.cards_network.copy_ip_address")}
+									on:click={move |doc, ev| {
+										ev.stop();
+										doc.emit(ev.current, NetworkAction::Copy(ip));
+										doc.add_class(ev.current, "done");
+										doc.set_attr(ev.current, "title", tr!("widgets.cards_network.copied"));
+									}}
+									on:pointerleave={|doc, ev| {
+										doc.remove_class(ev.current, "done");
+										doc.set_attr(ev.current, "title", tr!("widgets.cards_network.copy_ip_address"));
+									}}>
+									<i:copy class="wgc-ic-copy"/><i:check class="wgc-ic-done"/>
+								</button>
+							</div>
+						}
+						if let Some(router) = link.router {
+							<div class="wgc-row" memo={router}>
+								<span class="wgc-k">{tr!("widgets.cards_network.router")}</span><span class="wgc-v">{router.to_string()}</span>
+							</div>
+						}
+						for (iface, ip) in &link.others, key = iface.clone() {
+							<div class="wgc-row" memo={*ip}>
+								<span class="wgc-k">{tr!("widgets.cards_network.also_on")}<span class="wgc-network-also">{iface.as_str()}</span></span>
+								<span class="wgc-v">{ip.to_string()}</span>
+							</div>
+						}
+					}
+				</div>
+				<div class="wgc-foot" memo={(none, self.remote.is_some())}>
+					<span class="wgc-hint">{if none {
+						tr!("widgets.cards_network.waiting_for_the_first_reading").into_owned()
+					} else {
+						tr!("widgets.cards_network.measured_every_s", every = stencil_i18n::Arg::display(&every))
+					}}</span>
+					if cfg!(target_os = "macos") {
+						<button class="wgc-btn" hidden={self.remote.is_some()} title={tr!("widgets.cards_network.open_system_settings_network")}
+							on:click={|doc, ev| { ev.stop(); doc.emit(ev.current, NetworkAction::Settings); }}>
+							<i:gear/>{tr!("widgets.cards_network.network_settings")}
+						</button>
+					}
+				</div>
+			</div>
+		);
 	}
+}
+
+#[derive(Clone, Copy)]
+enum NetworkAction {
+	Copy(IpAddr),
+	Settings,
 }
 
 impl Network {
@@ -358,302 +458,52 @@ impl Network {
 		let _ = (self, cx);
 		None
 	}
-
-	/// Shows the speeds, graph and table.
-	fn paint_traffic(&self, ui: &mut Ui<Tern>, p: &Parts) {
-		let t = &self.traffic;
-		let none = t.series.is_empty();
-		for ((num, unit), speed) in [(p.rx, t.now.rx), (p.tx, t.now.tx)] {
-			let (n, u) = if none {
-				(String::from("—"), "")
-			} else {
-				figure(speed)
-			};
-			ui.set_text(num, &n);
-			ui.set_text(unit, u);
-		}
-		let top = scale(t.peak.rx.max(t.peak.tx));
-		ui.set_text(p.scale, if none { "" } else { &top.1 });
-		let DSize { w, h } = GRAPH;
-		let mid = h / 2.0;
-		for (half, sign, of) in
-			[(p.g_rx, -1.0_f64, (|p: &Pair| p.rx) as fn(&Pair) -> u64), (p.g_tx, 1.0, |p: &Pair| p.tx)]
-		{
-			let n = t.series.len().min(SPAN);
-			let pts: Vec<Option<DVec2>> = t.series[t.series.len() - n..]
-				.iter()
-				.enumerate()
-				.map(|(i, s)| {
-					let x = stencil_kit::meter::at(SPAN - n + i, SPAN);
-					#[expect(clippy::cast_precision_loss, reason = "a graph's share")]
-					let share = (of(s) as f64 / top.0 as f64).min(1.0);
-					let y = sign.mul_add(share * (mid - 3.0), mid);
-					Some(DVec2::new(x, 1.0 - y / h))
-				})
-				.collect();
-			let (line, area) = stencil_kit::meter::paths(&pts, w, h, mid);
-			ui.set_attr(half.0, "d", area);
-			ui.set_attr(half.1, "d", line);
-			match pts.last().copied().flatten() {
-				Some(p) => {
-					ui.set_attr(half.2, "cx", format!("{:.1}", p.x * w));
-					ui.set_attr(half.2, "cy", format!("{:.1}", (1.0 - p.y) * h));
-					ui.remove_attr(half.2, "hidden");
-				},
-				None => ui.set_attr(half.2, "hidden", ""),
-			}
-		}
-		let speed = |n: u64| if none { String::from("—") } else { rate(n) };
-		let size = |n: u64| {
-			if none {
-				String::from("—")
-			} else {
-				units::size(n)
-			}
-		};
-		let rows = [
-			(speed(t.peak.rx), speed(t.peak.tx)),
-			(speed(t.avg.rx), speed(t.avg.tx)),
-			(size(t.moved.rx), size(t.moved.tx)),
-		];
-		for ((a, b), (x, y)) in p.cells.iter().zip(rows) {
-			ui.set_text(*a, &x);
-			ui.set_text(*b, &y);
-		}
-		ui.set_text(
-			p.window,
-			&tr!("widgets.cards_network.last", value = stencil_i18n::Arg::display(&(span(t.span))),),
-		);
-		let every = EVERY.as_secs();
-		ui.set_text(
-			p.note,
-			&if none {
-				tr!("widgets.cards_network.waiting_for_the_first_reading").into_owned()
-			} else {
-				tr!(
-					"widgets.cards_network.measured_every_s",
-					every = stencil_i18n::Arg::display(&every)
-				)
-			},
-		);
-	}
-
-	/// Shows the link: the header's name, the since-boot row and the
-	/// link's section (rebuilt: a few rows).
-	fn paint_link(&self, ui: &mut Ui<Tern>, p: &Parts) {
-		if let Some(manage) = p.manage {
-			ui.set_attr(manage, "hidden", self.remote.is_some());
-		}
-		let (kind, word, iface) = match &self.linked {
-			_ if self.remote.is_some() => {
-				(Kind::Other, self.remote.clone().unwrap_or_default(), String::new())
-			},
-			Linked::Unknown => (Kind::Other, String::new(), String::new()),
-			Linked::Offline => {
-				(Kind::Other, String::from(tr!("widgets.cards_network.offline")), String::new())
-			},
-			Linked::Up(link) => (link.kind, link.name().into_owned(), link.interface.clone()),
-		};
-		ui.clear_children(p.ico);
-		glyph_into(ui, p.ico, &Glyph::Icon(kind.icon()));
-		ui.set_text(p.kind, &word);
-		ui.set_text(p.iface, &iface);
-		ui.toggle_class(p.iface, "none", iface.is_empty());
-		let boot = match &self.linked {
-			Linked::Up(Link { boot: Some(b), .. }) => (units::size(b.rx), units::size(b.tx)),
-			_ => (String::from("—"), String::from("—")),
-		};
-		let (a, b) = p.cells[3];
-		ui.set_text(a, &boot.0);
-		ui.set_text(b, &boot.1);
-
-		ui.clear_children(p.conn);
-		let link = match &self.linked {
-			Linked::Unknown => {
-				ui.set_attr(p.conn, "hidden", "");
-				return;
-			},
-			Linked::Offline => {
-				ui.remove_attr(p.conn, "hidden");
-				ui!(ui, p.conn =>
-					<div class="wgc-row wgc-network-off">
-						<span class="wgc-k">{tr!("widgets.cards_network.not_connected")}</span>
-						<span class="wgc-network-hint">{tr!("widgets.cards_network.no_route_to_the_internet")}</span>
-					</div>
-				);
-				return;
-			},
-			Linked::Up(link) => link,
-		};
-		ui.remove_attr(p.conn, "hidden");
-		ui!(ui, p.conn => <div class="wgc-sh"><span>{tr!("widgets.cards_network.connection")}</span></div>);
-		if let Some(ip) = link.address() {
-			let k = if link.ipv4.is_some() {
-				tr!("widgets.cards_network.ip_address")
-			} else {
-				tr!("widgets.cards_network.ipv6_address")
-			};
-			let r = ui!(ui, p.conn =>
-				<div class="wgc-row">
-					<span class="wgc-k">{k}</span>
-					<span class="wgc-v wgc-network-ip">{ip.to_string()}</span>
-					<button ref=copy class="wgc-act wgc-network-copy" aria-label={tr!("widgets.cards_network.copy_ip_address")} title={tr!("widgets.cards_network.copy_ip_address")}>
-						<i:copy class="wgc-ic-copy"/><i:check class="wgc-ic-done"/>
-					</button>
-				</div>
-			);
-			let copy = r.copy;
-			let text = ip.to_string();
-			ui.on(copy, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-				ev.stop();
-				app.ui.copy(text.clone());
-				app.ui.add_class(copy, "done");
-				app.ui
-					.set_attr(copy, "title", tr!("widgets.cards_network.copied"));
-			});
-			ui.on(copy, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
-				app.ui.remove_class(copy, "done");
-				app.ui
-					.set_attr(copy, "title", tr!("widgets.cards_network.copy_ip_address"));
-			});
-		}
-		if let Some(router) = link.router {
-			ui!(ui, p.conn =>
-				<div class="wgc-row">
-					<span class="wgc-k">{tr!("widgets.cards_network.router")}</span>
-					<span class="wgc-v">{router.to_string()}</span>
-				</div>
-			);
-		}
-		for (iface, ip) in &link.others {
-			ui!(ui, p.conn =>
-				<div class="wgc-row">
-					<span class="wgc-k">{tr!("widgets.cards_network.also_on")}<span class="wgc-network-also">{iface.clone()}</span></span>
-					<span class="wgc-v">{ip.to_string()}</span>
-				</div>
-			);
-		}
-	}
 }
 
-/// Mounts the card's skeleton into `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
-	let DSize { w, h } = GRAPH;
-	let mid = format!("{:.1}", h / 2.0);
-	let viewbox = format!("0 0 {w} {h}");
-	let head = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">{tr!("widgets.cards_network.network")}</span>
-			<span class="wgc-network-link">
-				<span ref=kind class="wgc-network-kind"/>
-				<span ref=iface class="wgc-network-if none"/>
-			</span>
-		</div>
-	);
-	let hero = ui!(ui, body =>
-		<div class="wgc-network-heroes">
-			<div class="wgc-network-hero" data-dir="rx">
-				<span class="wgc-network-cap"><i:arrow-down/>{tr!("widgets.cards_network.download")}</span>
-				<span class="wgc-network-fig"><span ref=rxn class="wgc-num"/><span ref=rxu class="wgc-unit"/></span>
-			</div>
-			<div class="wgc-network-hero" data-dir="tx">
-				<span class="wgc-network-cap"><i:arrow-up/>{tr!("widgets.cards_network.upload")}</span>
-				<span class="wgc-network-fig"><span ref=txn class="wgc-num"/><span ref=txu class="wgc-unit"/></span>
-			</div>
-		</div>
-	);
-	let graph = ui!(ui, body =>
-		<div class="wgc-network-graph">
-			<svg class="wgc-network-svg" viewBox={viewbox} aria-hidden="true">
-				<line class="wgc-network-axis" x1="0" y1={mid.clone()} x2={format!("{w}")} y2={mid} stroke="currentColor" stroke-width="1"/>
-				<g class="wgc-network-rx">
-					<path ref=rxa fill="currentColor" fill-opacity="0.18" stroke="none"/>
-					<path ref=rxl fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-					<circle ref=rxd r="2" fill="currentColor" hidden=""/>
-				</g>
-				<g class="wgc-network-tx">
-					<path ref=txa fill="currentColor" fill-opacity="0.14" stroke="none"/>
-					<path ref=txl fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-					<circle ref=txd r="2" fill="currentColor" hidden=""/>
-				</g>
-			</svg>
-			<span ref=scale class="wgc-network-scale"/>
-		</div>
-	);
-	let table = ui!(ui, body =>
-		<div class="wgc-sec wgc-network-table">
-			<div class="wgc-sh">
-				<span>{tr!("widgets.cards_network.traffic")}</span>
-				<span class="wgc-network-cols"><span>{tr!("widgets.cards_network.down")}</span><span>{tr!("widgets.cards_network.up")}</span></span>
-			</div>
-			<div class="wgc-row">
-				<span class="wgc-k">{tr!("widgets.cards_network.peak")}</span>
-				<span ref=pa class="wgc-v wgc-network-c"/><span ref=pb class="wgc-v wgc-network-c"/>
-			</div>
-			<div class="wgc-row">
-				<span class="wgc-k">{tr!("widgets.cards_network.average")}</span>
-				<span ref=aa class="wgc-v wgc-network-c"/><span ref=ab class="wgc-v wgc-network-c"/>
-			</div>
-			<div class="wgc-row">
-				<span ref=window class="wgc-k"/>
-				<span ref=ma class="wgc-v wgc-network-c"/><span ref=mb class="wgc-v wgc-network-c"/>
-			</div>
-			<div class="wgc-row">
-				<span class="wgc-k">{tr!("widgets.cards_network.since_boot")}</span>
-				<span ref=ba class="wgc-v wgc-network-c"/><span ref=bb class="wgc-v wgc-network-c"/>
-			</div>
-		</div>
-	);
-	let conn = ui!(ui, body => <div class="wgc-sec wgc-network-conn" hidden=""/>).root;
-	let foot = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span ref=note class="wgc-hint"/>
-		</div>
-	);
-	let manage = settings(ui, foot.root);
-	Parts {
-		ico: head.ico,
-		kind: head.kind,
-		iface: head.iface,
-		rx: (hero.rxn, hero.rxu),
-		tx: (hero.txn, hero.txu),
-		g_rx: (graph.rxa, graph.rxl, graph.rxd),
-		g_tx: (graph.txa, graph.txl, graph.txd),
-		scale: graph.scale,
-		cells: [
-			(table.pa, table.pb),
-			(table.aa, table.ab),
-			(table.ma, table.mb),
-			(table.ba, table.bb),
-		],
-		window: table.window,
-		conn,
-		note: foot.note,
-		manage,
-	}
-}
-
-/// The foot's button opening System Settings › Network.
-#[cfg(target_os = "macos")]
-#[expect(clippy::unnecessary_wraps, reason = "other platforms have no settings pane")]
-fn settings(ui: &mut Ui<Tern>, foot: NodeId) -> Option<NodeId> {
-	let b = ui!(ui, foot =>
-		<button class="wgc-btn" title={tr!("widgets.cards_network.open_system_settings_network")}><i:gear/>{tr!("widgets.cards_network.network_settings")}</button>
-	)
-	.root;
-	ui.on(b, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		app.system
-			.open_url("x-apple.systempreferences:com.apple.Network-Settings.extension");
+/// Both directions share one axis and scale. A link lookup alone must
+/// not regenerate the sample paths.
+fn graph(doc: &mut Document, parent: NodeId, traffic: &Rc<Traffic>) -> NodeId {
+	let root = ui!(retain doc, parent => <div class="wgc-network-graph"/>);
+	doc.memo::<Traffic, _>(root, Rc::clone(traffic), |doc, root| {
+		plot_window(doc, root, traffic);
 	});
-	Some(b)
+	root
 }
 
-/// No settings pane to open here.
-#[cfg(not(target_os = "macos"))]
-const fn settings(_: &mut Ui<Tern>, _: NodeId) -> Option<NodeId> {
-	None
+fn plot_window(doc: &mut Document, parent: NodeId, traffic: &Traffic) {
+	let DSize { w, h } = GRAPH;
+	let mid = h / 2.0;
+	let (top, label) = scale(traffic.peak.rx.max(traffic.peak.tx));
+	let n = traffic.series.len().min(SPAN);
+	let samples = &traffic.series[traffic.series.len() - n..];
+	let plot = |rx: bool| {
+		let sign: f64 = if rx { -1.0 } else { 1.0 };
+		let mut points = [None; SPAN];
+		for (i, sample) in samples.iter().enumerate() {
+			let x = stencil_kit::meter::at(SPAN - n + i, SPAN);
+			let value = if rx { sample.rx } else { sample.tx };
+			#[expect(clippy::cast_precision_loss, reason = "a graph's share")]
+			let share = (value as f64 / top as f64).min(1.0);
+			let y = sign.mul_add(share * (mid - 3.0), mid);
+			points[i] = Some(DVec2::new(x, 1.0 - y / h));
+		}
+		let points = &points[..n];
+		let (line, area) = stencil_kit::meter::paths(points, w, h, mid);
+		(rx, line, area, points.last().copied().flatten())
+	};
+	ui!(retain doc, parent =>
+		<svg class="wgc-network-svg" viewBox={format!("0 0 {w} {h}")} aria-hidden="true">
+			<line class="wgc-network-axis" x1="0" y1={format!("{mid:.1}")} x2={format!("{w}")} y2={format!("{mid:.1}")} stroke="currentColor" stroke-width="1"/>
+			for (rx, line, area, dot) in [plot(true), plot(false)], key = rx {
+				<g class={if rx { "wgc-network-rx" } else { "wgc-network-tx" }}>
+					<path d={area} fill="currentColor" fill-opacity={if rx { "0.18" } else { "0.14" }} stroke="none"/>
+					<path d={line} fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+					<circle r="2" fill="currentColor" hidden={dot.is_none()} cx={dot.map(|p| format!("{:.1}", p.x * w))} cy={dot.map(|p| format!("{:.1}", (1.0 - p.y) * h))}/>
+				</g>
+			}
+		</svg>
+	);
+	ui!(retain doc, parent => <span class="wgc-network-scale">{(n != 0).then_some(label)}</span>);
 }
 
 /// A speed as a figure and its unit: `1.2` `MB/s` (idle: `0` `B/s`).

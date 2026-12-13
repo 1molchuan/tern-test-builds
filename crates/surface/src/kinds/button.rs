@@ -1,12 +1,15 @@
 //! Buttons (`docs/src/elements/input.md`): `button`, a labeled push button
 //! with an optional icon and keycaps, in four variants and two sizes.
 //!
-//! DOM: `button.sf.sf-button[data-variant=default|primary|quiet|danger]
-//! [data-size=md|sm][.on][.disabled][.busy][.only-ic](aria-pressed,
-//! aria-disabled, aria-busy) > [span.sf-btn-ic > (svg.ico | span.sf-orbit > i),
-//! span.sf-btn-label, span.sf-kbd.kbds > span.kbd…]`, each part present only
-//! when it shows something; busy draws the ring in the icon's place (before
-//! the label when there is no icon).
+//! The canonical kit [`Button`] is mounted into the node's own element
+//! ([`Button::mount_into`], `bare` so the surface skin is the only one) with
+//! its label/keycap slots: `button.sf.sf-button[data-variant=default|primary|
+//! quiet|danger][data-size=md|sm][.on][.disabled][.busy][.only-ic]
+//! (aria-pressed, aria-disabled, aria-busy) > [svg.ico |
+//! span.sf-btn-ic > span.sf-orbit > i, span.sf-btn-label,
+//! span.sf-kbd.kbds > span.kbd…]`, each part present only when it shows
+//! something; busy draws the ring in the icon's place (before the label when
+//! there is no icon).
 //!
 //! A click sends the node's `actions.click`, else `click`; disabled and busy
 //! buttons send nothing (the view's common actions, [`sends`]). Like `el`
@@ -15,13 +18,13 @@
 //! the label and its keycaps (`"Refresh  R"`, [`tooltip`]); a `disabled`
 //! reason string wins over both. [`draw`] is shared with table button cells.
 
+use stencil_kit::{Button, Kbds};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, Tag};
 
 use crate::{
 	icons,
-	kinds::chips,
 	props::Props,
 	view::{Cx, Mounted, Pass, State},
 };
@@ -130,43 +133,43 @@ pub fn sends(node: &Node) -> Option<String> {
 	)
 }
 
-/// A drawn button, to skip identical redraws (a busy ring keeps turning).
-#[derive(Default, PartialEq, Eq)]
-struct Shown {
-	/// The label.
-	text:    String,
-	/// The icon.
-	icon:    Option<Icon>,
-	/// The key names.
-	keys:    Vec<String>,
-	/// The variant.
-	variant: &'static str,
-	/// The size.
-	size:    &'static str,
-	/// The flags: on, disabled, busy.
-	flags:   [bool; 3],
+/// What a drawn button keeps between passes: the keys drawn into its slot
+/// and the busy ring's node.
+#[derive(Default)]
+pub(super) struct Btn {
+	/// The key names drawn.
+	keys:         Vec<String>,
+	/// Whether [`Kbds`] has been attached to the keys slot.
+	kbd_attached: bool,
+	/// The busy ring holder, while busy.
+	orbit:        Option<NodeId>,
 }
 
-impl Shown {
-	/// Whether this is what `look` draws.
-	fn shows(&self, look: &Look<'_>) -> bool {
-		self.text == look.text
-			&& self.icon == look.icon
-			&& self
-				.keys
-				.iter()
-				.map(String::as_str)
-				.eq(look.keys.iter().copied())
-			&& self.variant == look.variant
-			&& self.size == look.size
-			&& self.flags == [look.on, look.disabled, look.busy]
+/// The kit props of a button showing `look`, with `title` as its tooltip.
+fn props(look: &Look<'_>, title: Option<String>) -> Button {
+	let button = Button::default()
+		.label(look.text)
+		.label_slot(true)
+		.keys_slot(true)
+		.bare(true)
+		.icon(if look.busy { None } else { look.icon })
+		.accent(look.variant == "primary")
+		.quiet(look.variant == "quiet")
+		.danger(look.variant == "danger")
+		.sm(look.size == "sm")
+		.on(look.on)
+		.disabled(look.disabled)
+		.busy(look.busy);
+	match title {
+		Some(title) => button.title(title),
+		None => button,
 	}
 }
 
-/// Builds or patches a `button` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+/// Builds or patches a `button` node on the kit's retained [`Button`].
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
+	let el = m.el;
 	if pass.first {
-		let el = m.el;
 		// Pointer-only: the press leaves focus where it is.
 		cx.on(el, EventKind::PointerDown, |_: &mut State, _ui, ev| {
 			if ev.button == PointerButton::Primary {
@@ -180,79 +183,97 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		});
 	}
-	if !pass.props {
-		return;
-	}
-	let look = Look::from_props(Props(node.props()));
-	let shown = m.state::<Shown>();
-	if !pass.first && shown.shows(&look) {
-		return;
-	}
-	*shown = Shown {
-		text:    look.text.to_owned(),
-		icon:    look.icon,
-		keys:    look.keys.iter().map(|&k| k.to_owned()).collect(),
-		variant: look.variant,
-		size:    look.size,
-		flags:   [look.on, look.disabled, look.busy],
-	};
-	draw(cx.ui, m.el, &look);
+	let p = Props(node.props());
+	let look = Look::from_props(p);
+	let title = tooltip(&look, p.str("title"), disabled(p));
+	sync(cx.ui, el, &look, title, m.state::<Btn>(), pass.first);
 }
 
 /// Draws `look` into button element `el` (see the module docs for the DOM;
-/// `el`'s title and handlers are the caller's).
-pub fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, look: &Look<'_>) {
+/// `el`'s title and handlers are the caller's). Shared with table button
+/// cells, which build the element fresh.
+pub fn draw(ui: &mut Document, el: NodeId, look: &Look<'_>) {
+	// A node's button gets `sf-button` from the walk; one drawn into a kind's
+	// own element (a table cell, a bar) is named here, as the sheets expect.
 	ui.add_class(el, "sf-button");
-	ui.set_attr(el, "data-variant", look.variant);
-	ui.set_attr(el, "data-size", look.size);
-	ui.toggle_class(el, "on", look.on);
-	ui.toggle_class(el, "disabled", look.disabled);
-	ui.toggle_class(el, "busy", look.busy);
-	ui.toggle_class(el, "only-ic", look.text.is_empty() && look.keys.is_empty());
-	if look.on {
-		ui.set_attr(el, "aria-pressed", "true");
-	} else {
-		ui.remove_attr(el, "aria-pressed");
-	}
-	if look.disabled {
-		ui.set_attr(el, "aria-disabled", "true");
-	} else {
-		ui.remove_attr(el, "aria-disabled");
-	}
-	if look.busy {
-		ui.set_attr(el, "aria-busy", "true");
-	} else {
-		ui.remove_attr(el, "aria-busy");
-	}
-	ui.clear_children(el);
-	if look.busy || look.icon.is_some() {
-		let ic = span(ui, el, "sf-btn-ic");
-		ui.set_attr(ic, "aria-hidden", "true");
-		if let Some(icon) = look.icon.filter(|_| !look.busy) {
-			chips::append_icon(ui, ic, icon);
-		} else {
-			let ring = span(ui, ic, "sf-orbit");
-			let dot = ui.create(Tag::I);
-			ui.append(ring, dot);
-		}
-	}
-	if !look.text.is_empty() {
-		let label = span(ui, el, "sf-btn-label");
-		ui.append_text(label, look.text);
-	}
-	if !look.keys.is_empty() {
-		let caps = span(ui, el, "sf-kbd");
-		ui.set_attr(caps, "aria-hidden", "true");
-		stencil_kit::Kbds::default()
-			.named_keys(&look.keys)
-			.mount_into(ui, caps);
-	}
+	// Drawn again (a kept bar button whose action changed): patch, with the
+	// slots it drew last time.
+	let first = ui.component_state::<Button>(el).is_none();
+	let mut b = ui.take_state::<Btn>(el).unwrap_or_default();
+	sync(ui, el, look, None, &mut b, first);
+	ui.set_state(el, b);
 }
 
-/// Appends a `span.<class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
+/// Mounts or patches the kit button and the surface-owned slots.
+pub(super) fn sync(
+	ui: &mut Document,
+	el: NodeId,
+	look: &Look<'_>,
+	title: Option<String>,
+	b: &mut Btn,
+	first: bool,
+) {
+	let button = props(look, title);
+	if first {
+		button.mount_into(ui, el);
+	} else {
+		ui.patch_component::<Button>(el, button);
+	}
+	ui.set_attr(el, "data-variant", look.variant);
+	ui.set_attr(el, "data-size", look.size);
+	ui.toggle_class(el, "disabled", look.disabled);
+	ui.toggle_class(el, "only-ic", look.text.is_empty() && look.keys.is_empty());
+	let part = |ui: &Document, n: NodeId| {
+		ui.attr(n, "part")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	};
+	let children = ui.children(el).to_vec();
+	let parts: Vec<Option<String>> = children.iter().map(|&n| part(ui, n)).collect();
+	let named = |name: &str| parts.iter().position(|p| p.as_deref() == Some(name));
+	for (i, &child) in children.iter().enumerate() {
+		if parts[i].as_deref() == Some("icon") {
+			ui.add_class(child, "ico");
+		}
+	}
+	let label = named("label").map(|i| children[i]);
+	if let Some(label) = label {
+		ui.add_class(label, "sf-btn-label");
+		if !first {
+			ui.set_text(label, look.text);
+		}
+	}
+	if let Some(slot) = named("keys").map(|i| children[i]) {
+		let want: Vec<String> = look.keys.iter().map(|&k| k.to_owned()).collect();
+		if b.keys != want {
+			if !look.keys.is_empty() || b.kbd_attached {
+				if !b.kbd_attached {
+					ui.attach_component::<Kbds>(slot, Kbds::default());
+					b.kbd_attached = true;
+				}
+				ui.patch_component::<Kbds>(slot, Kbds::default().named_keys(&look.keys));
+			}
+			b.keys = want;
+		}
+		ui.toggle_class(slot, "sf-kbd", !look.keys.is_empty());
+	}
+	// The ring shows in the icon's place while busy.
+	if look.busy {
+		if b.orbit.is_none_or(|n| !ui.contains(n)) {
+			let holder = ui.create(Tag::Span);
+			ui.add_class(holder, "sf-btn-ic");
+			ui.set_attr(holder, "aria-hidden", "true");
+			let ring = ui.create(Tag::Span);
+			ui.add_class(ring, "sf-orbit");
+			let dot = ui.create(Tag::I);
+			ui.append(ring, dot);
+			ui.append(holder, ring);
+			ui.insert_before(el, holder, label);
+			b.orbit = Some(holder);
+		}
+	} else if let Some(node) = b.orbit.take()
+		&& ui.contains(node)
+	{
+		ui.remove(node);
+	}
 }

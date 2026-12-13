@@ -12,7 +12,7 @@
 //! does closing the sheet while it holds focus. In the Contents and
 //! Variables lists ↑↓ Home End `PgUp` `PgDn` move between rows.
 
-use stencil_ui::{Event, EventKind, Key, NodeId, Ui};
+use stencil_ui::{Document, EventKind, NodeId};
 
 use super::{Phase, contents, properties, variables};
 use crate::{
@@ -41,18 +41,13 @@ impl Sheets {
 		}
 	}
 
-	/// The Contents tree, once mounted.
-	pub fn contents_list(&self) -> Option<NodeId> {
-		self.contents.as_ref().map(contents::Pane::list)
-	}
-
 	/// Every frame: the Properties editors; whether frames are still
 	/// needed.
-	pub fn tick(&mut self, ui: &mut Ui<Tern>, now: f64, window: bool) -> bool {
+	pub fn tick(&mut self, doc: &mut Document, now: f64, window: bool) -> bool {
 		self
 			.properties
 			.as_mut()
-			.is_some_and(|p| ui.has_class(p.root, "on") && p.tick(ui, now, window))
+			.is_some_and(|p| doc.has_class(p.root, "on") && p.tick(doc, now, window))
 	}
 }
 
@@ -65,33 +60,12 @@ pub fn waiting(view: &super::NotebookView) -> bool {
 		.is_some_and(|p| p.waiting(view))
 }
 
-/// Keys anywhere in block `id`'s sheet: Tab stays inside it, Esc gives
-/// focus back to the cells.
-pub fn key(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some(view) = app.stage.notebook(id) else {
-		return;
-	};
-	let (scroll, body) = (view.scroll, view.sheet_body);
-	let Some(sheet) = app.ui.parent(body) else {
-		return;
-	};
-	if stencil_kit::focus::trap(&mut app.ui, sheet, ev) {
-		return;
-	}
-	let m = ev.mods;
-	if ev.key == Some(Key::Escape) && !(m.primary || m.secondary || m.alt || m.shift) {
-		ev.prevent();
-		ev.stop();
-		app.ui.focus(scroll);
-	}
-}
-
 /// Whether focus is inside block `id`'s sheet.
 pub fn holds_focus(app: &Tern, id: u64) -> bool {
 	let Some(sheet) = app
 		.stage
-		.notebook(id)
-		.and_then(|v| app.ui.parent(v.sheet_body))
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.and_then(|v| app.ui.parent(v.sheet_body(&app.ui)))
 	else {
 		return false;
 	};
@@ -104,12 +78,16 @@ pub fn holds_focus(app: &Tern, id: u64) -> bool {
 /// current heading, Variables' filter, else the pane's first control;
 /// Help keeps focus where it is.
 pub fn enter(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.notebook(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let ui = &mut app.ui;
+	let body = view.sheet_body(ui);
 	let Some(pane) = ui
-		.children(view.sheet_body)
+		.children(body)
 		.iter()
 		.copied()
 		.find(|&n| ui.has_class(n, "on"))
@@ -119,7 +97,7 @@ pub fn enter(app: &mut Tern, id: u64) {
 	if ui.has_class(pane, "nb-help") {
 		return;
 	}
-	let all = stencil_kit::focus::focusables(ui, pane);
+	let all = ui.tab_stops(pane);
 	let target = all
 		.iter()
 		.copied()
@@ -132,27 +110,27 @@ pub fn enter(app: &mut Tern, id: u64) {
 
 /// The rows of a sheet list (`list`'s children with class `row`, its
 /// header left out).
-fn rows(ui: &Ui<Tern>, list: NodeId, row: &str) -> Vec<NodeId> {
-	ui.children(list)
+fn rows(doc: &Document, list: NodeId, row: &str) -> Vec<NodeId> {
+	doc.children(list)
 		.iter()
 		.copied()
-		.filter(|&n| ui.has_class(n, row) && !ui.has_class(n, "head"))
+		.filter(|&n| doc.has_class(n, row) && !doc.has_class(n, "head"))
 		.collect()
 }
 
 /// Makes `node` (one of `list`'s rows) the list's one Tab stop.
-pub fn rove_to(ui: &mut Ui<Tern>, list: NodeId, row: &str, node: Option<NodeId>) {
-	let all = rows(ui, list, row);
+pub fn rove_to(doc: &mut Document, list: NodeId, row: &str, node: Option<NodeId>) {
+	let all = rows(doc, list, row);
 	let node = node.or_else(|| all.first().copied());
 	for n in all {
-		ui.set_attr(n, "tabindex", if Some(n) == node { "0" } else { "-1" });
+		doc.set_attr(n, "tabindex", if Some(n) == node { "0" } else { "-1" });
 	}
 }
 
 /// Focuses `node`, a row of `list`, as its Tab stop, scrolled into view.
-pub fn focus_row(ui: &mut Ui<Tern>, list: NodeId, row: &str, node: NodeId) {
-	rove_to(ui, list, row, Some(node));
-	stencil_kit::focus::focus(ui, node);
+pub fn focus_row(doc: &mut Document, list: NodeId, row: &str, node: NodeId) {
+	rove_to(doc, list, row, Some(node));
+	stencil_kit::focus::focus_doc(doc, node);
 }
 
 /// Brings block `id`'s sheet up to date: the shown pane mounted and
@@ -163,30 +141,32 @@ pub fn sync(app: &mut Tern, id: u64) {
 		.pane(id)
 		.and_then(Pane::notebook)
 		.and_then(|b| b.sheet);
-	let waker = <Tern as stencil_editor::EditorHost>::waker(app);
+	let waker = crate::view::file::editor_host::waker(app);
 	{
 		let Tern { ui, stage, .. } = app;
-		let Some(view) = stage.notebook_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 			return;
 		};
 		let ready = view.phase == Phase::Ready;
 		let shown = |s: Sheet| ready && sheet == Some(s);
 		let opened = view.sheets.last != sheet;
 		view.sheets.last = sheet;
-		let body = view.sheet_body;
+		let body = view.sheet_body(ui);
 		if shown(Sheet::Contents) && view.sheets.contents.is_none() {
 			view.sheets.contents = Some(contents::mount(ui, body, id));
 		}
 		if shown(Sheet::Properties) && view.sheets.properties.is_none() {
 			view.sheets.properties = Some(properties::mount(ui, body, id, &waker));
-			ui.on(body, EventKind::Scroll, move |app: &mut Tern, _| {
-				let Tern { ui, stage, .. } = app;
-				if let Some(p) = stage
-					.notebook_mut(id)
-					.and_then(|v| v.sheets.properties.as_mut())
-				{
-					p.page_scrolled(ui);
-				}
+			ui.on(body, EventKind::Scroll, move |doc, _| {
+				crate::view::defer(doc, move |app| {
+					let Tern { ui, stage, .. } = app;
+					if let Some(p) = stage
+						.registered_mut::<crate::view::notebook::NotebookView>(id)
+						.and_then(|v| v.sheets.properties.as_mut())
+					{
+						p.page_scrolled(ui);
+					}
+				});
 			});
 		}
 		if shown(Sheet::Variables) && view.sheets.variables.is_none() {

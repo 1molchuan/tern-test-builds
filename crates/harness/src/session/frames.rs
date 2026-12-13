@@ -54,6 +54,10 @@ impl<A: Harness> Session<A> {
 		// size before it prints its first prompt).
 		let mut first = true;
 		loop {
+			// Late dispatch, extension sampling and recording all borrow the
+			// document again after layout. Give the app its resources back
+			// before a predicate inspects it, even on a skipped frame.
+			stencil_window::Doc::document_frame_done(&mut self.app);
 			let step = match on(&self.app) {
 				Awaiting::Nothing => return Ok(()),
 				Awaiting::Clock => FRAME_MS,

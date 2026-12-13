@@ -29,7 +29,7 @@ impl RepeatDrawing {
 
 	fn paint_fragment(&self, out: &mut Scene, at: Vec2) {
 		let fragment = self.fragment.get_or_init(|| {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			(self.paint)(&mut scene, Vec2::ZERO);
 			Arc::new(Fragment { id: self.id, version: 1, size: self.size, origin: Vec2::ZERO, scene })
 		});
@@ -97,10 +97,9 @@ impl Scene {
 			glyph_effects: self.glyph_effects.clone(),
 			points: self.points.clone(),
 			leases: self.leases.clone(),
-			ground: self.ground,
 			deferred_rasters: self.deferred_rasters,
 			realized: true,
-			..Self::default()
+			..Self::new(self.ground)
 		};
 		out.cmds.reserve(self.cmds.len() + self.repeats.len());
 		let mut cursor = CopyRuns {

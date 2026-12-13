@@ -91,21 +91,21 @@ fn layer(pane: &mut Pane) -> WebLayer {
 fn pass(pane: &mut Pane, ms: f64) {
 	pane.now += ms;
 	pane.app.ui.update(pane.now);
-	stencil_ui::run_callbacks(&mut pane.app);
+	pane.app.ui.run_callbacks();
 	pane.sync();
 }
 
 /// The page reports `event`, as its web view would.
 fn report(pane: &mut Pane, event: WebEvent) {
 	let page = page(pane);
-	assert!(deliver(&mut pane.app, page, event), "the page has a web view");
+	assert!(deliver(&mut pane.app.ui, page, event), "the page has a web view");
 	pane.sync();
 }
 
 /// The page's still arrives, as the window's driver delivers it; its
 /// image.
 fn still(pane: &mut Pane) -> ImageKey {
-	let key = pane.app.ui.add_image(ImageData {
+	let key = pane.app.ui.add_image_for(page(pane), ImageData {
 		width:  4,
 		height: 4,
 		format: ImageFormat::Rgba8Premul,
@@ -162,8 +162,8 @@ fn the_box_is_16_by_10_of_its_column_capped_by_the_window_unless_w_and_h_say_oth
 	let mut size = |id: &str| {
 		let root = pane.el(id).expect("drawn");
 		let frame = pane.child(root, "sf-web-box");
-		let column = pane.app.ui.rect(root).w;
-		let r = pane.app.ui.rect(frame);
+		let column = pane.app.ui.rect(root).raw().w;
+		let r = pane.app.ui.rect(frame).raw();
 		(r.w, r.h, column)
 	};
 	let near = |a: f32, b: f32| (a - b).abs() < 1.0;
@@ -229,7 +229,7 @@ fn an_address_no_web_view_loads_shows_only_its_caption() {
 	assert!(is(&pane, "none"));
 	assert_eq!(pane.app.ui.web_slots().count(), 0);
 	let frame = part(&pane, ".sf-web-box");
-	assert_eq!(pane.app.ui.rect(frame).h, 0.0, "no box for a page that cannot show");
+	assert_eq!(pane.app.ui.rect(frame).raw().h, 0.0, "no box for a page that cannot show");
 	assert_eq!(text(&pane, ".sf-web-title"), "Nope");
 	pane.click(frame);
 	pane.sync();

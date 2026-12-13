@@ -11,16 +11,16 @@ use super::{
 	dispatch::{dispatch, flush_pending},
 	edit, field, focus, set_chain,
 };
-use crate::{Document, HasUi, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y, gfx};
+use crate::{Document, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y, gfx};
 
 /// Distance of an item scroll (`ScrollUnit::Item`), CSS px: an arrow key's
 /// line.
 const ITEM_SCROLL: f32 = 40.0;
 
-/// Performs `request` (see [`crate::Ui::accessibility_action`]).
-pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
-	let doc: &mut Document = app.ui();
-	let Some(target) = a11y::element(doc, request.target_node) else {
+/// Performs `request` (see [`Document::accessibility_action`]).
+pub fn perform(doc: &mut Document, request: &ActionRequest) -> bool {
+	let Some(target) = a11y::element(doc, request.target_node).filter(|&n| doc.layer_allows(n))
+	else {
 		return false;
 	};
 	doc.flush();
@@ -28,7 +28,7 @@ pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
 	let data = request.data.as_ref();
 	let handled = match request.action {
 		Action::Click | Action::Expand | Action::Collapse if !disabled => {
-			click(app, target);
+			click(doc, target);
 			true
 		},
 		Action::Focus if focus::focusable(doc, target) => {
@@ -64,14 +64,14 @@ pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
 		},
 		Action::ReplaceSelectedText if !disabled && edit_writable(doc, target) => match data {
 			Some(ActionData::Value(value)) => {
-				edit::deliver(app, target, BeforeInput::Insert(value.to_string()));
+				edit::deliver(doc, target, BeforeInput::Insert(value.to_string()));
 				true
 			},
 			_ => false,
 		},
 		Action::SetTextSelection if !disabled && edit::is_edit(doc, target) => match data {
 			Some(ActionData::SetTextSelection(selection)) => {
-				edit_select(app, target, selection.anchor, selection.focus)
+				edit_select(doc, target, selection.anchor, selection.focus)
 			},
 			_ => false,
 		},
@@ -92,9 +92,9 @@ pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
 			_ => false,
 		},
 		Action::ShowContextMenu => {
-			let rect = doc.rect_now(target);
+			let rect = doc.rect_now(target).raw();
 			let center = rect.center();
-			context_menu(app, target, center, Pointer::MOUSE).ran
+			context_menu(doc, target, center, Pointer::MOUSE).ran
 		},
 		Action::Increment if !disabled && a11y::adjustable(doc, target) => {
 			let up = if a11y::horizontal(doc, target) {
@@ -102,7 +102,7 @@ pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
 			} else {
 				Key::Up
 			};
-			key(app, target, up)
+			key(doc, target, up)
 		},
 		Action::Decrement if !disabled && a11y::adjustable(doc, target) => {
 			let down = if a11y::horizontal(doc, target) {
@@ -110,18 +110,12 @@ pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
 			} else {
 				Key::Down
 			};
-			key(app, target, down)
+			key(doc, target, down)
 		},
 		_ => false,
 	};
-	flush_pending(app);
-	let doc: &mut Document = app.ui();
-	if std::mem::take(&mut doc.input.reveal) {
-		doc.flush();
-		if let Some(node) = focus::focused_field(doc) {
-			field::reveal(doc, node, true);
-		}
-	}
+	flush_pending(doc);
+	field::flush_reveal(doc);
 	handled
 }
 
@@ -150,13 +144,12 @@ fn edit_writable(doc: &Document, node: NodeId) -> bool {
 /// and `focus`: its app gets them as a [`BeforeInput::Select`] in its text
 /// window. False before the app reported a window, or for positions in
 /// another node.
-fn edit_select<A: HasUi>(
-	app: &mut A,
+fn edit_select(
+	doc: &mut Document,
 	target: NodeId,
 	anchor: accesskit::TextPosition,
 	focus: accesskit::TextPosition,
 ) -> bool {
-	let doc: &mut Document = app.ui();
 	let Some(window) = edit::state(doc, target).and_then(|s| s.text.as_ref()) else {
 		return false;
 	};
@@ -169,13 +162,13 @@ fn edit_select<A: HasUi>(
 	) else {
 		return false;
 	};
-	edit::deliver(app, target, BeforeInput::Select { anchor, focus });
+	edit::deliver(doc, target, BeforeInput::Select { anchor, focus });
 	true
 }
 
 /// A pointer event of `kind` with `button` at the center of `target`.
 fn pointer_event(doc: &Document, kind: EventKind, target: NodeId, button: PointerButton) -> Event {
-	let rect = doc.rect_now(target);
+	let rect = doc.rect_now(target).raw();
 	let mut event = Event::new(kind, target);
 	let c = rect.center();
 	event.x = c.x;
@@ -188,12 +181,10 @@ fn pointer_event(doc: &Document, kind: EventKind, target: NodeId, button: Pointe
 /// A primary click on `target` without moving the pointer: `PointerDown`
 /// with `:active`, focus of the nearest focusable inclusive ancestor (unless
 /// prevented), `PointerUp`, `Click`.
-fn click<A: HasUi>(app: &mut A, target: NodeId) {
-	let doc: &mut Document = app.ui();
+fn click(doc: &mut Document, target: NodeId) {
 	let mut down = pointer_event(doc, EventKind::PointerDown, target, PointerButton::Primary);
 	set_chain(doc, ChainKind::Active, Some(target));
-	dispatch(app, &mut down);
-	let doc: &mut Document = app.ui();
+	dispatch(doc, &mut down);
 	if !down.is_prevented() && doc.contains(target) {
 		let focus_target = doc
 			.inclusive_ancestors(target)
@@ -207,11 +198,10 @@ fn click<A: HasUi>(app: &mut A, target: NodeId) {
 		return;
 	}
 	let mut up = pointer_event(doc, EventKind::PointerUp, target, PointerButton::Primary);
-	dispatch(app, &mut up);
-	let doc: &mut Document = app.ui();
+	dispatch(doc, &mut up);
 	if doc.contains(target) {
 		let mut click = pointer_event(doc, EventKind::Click, target, PointerButton::Primary);
-		dispatch(app, &mut click);
+		dispatch(doc, &mut click);
 	}
 }
 
@@ -221,8 +211,8 @@ fn click<A: HasUi>(app: &mut A, target: NodeId) {
 /// context menu, unless a handler prevented the press, is the system edit
 /// menu ([`field_menu`]), as is a press inside the focused input's host
 /// text (a composer the app edits itself, [`super::HostText`]).
-pub(super) fn context_menu<A: HasUi>(
-	app: &mut A,
+pub(super) fn context_menu(
+	doc: &mut Document,
 	target: NodeId,
 	pos: gfx::Vec2,
 	pointer: Pointer,
@@ -238,10 +228,9 @@ pub(super) fn context_menu<A: HasUi>(
 	};
 	let mut down = press(EventKind::PointerDown);
 	let mut up = press(EventKind::PointerUp);
-	let ran = dispatch(app, &mut down);
-	let ran = dispatch(app, &mut up) || ran;
+	let ran = dispatch(doc, &mut down);
+	let ran = dispatch(doc, &mut up) || ran;
 	let menu = MenuPress { ran, taken: down.is_stopped() || down.is_prevented() };
-	let doc: &mut Document = app.ui();
 	let focused = doc
 		.inclusive_ancestors(target)
 		.find(|&n| field::is_field(doc, n))
@@ -297,13 +286,13 @@ pub(super) fn field_menu(doc: &mut Document, node: NodeId, rect: gfx::Rect) {
 
 /// `key` pressed and released on `target` (Increment / Decrement). Returns
 /// whether a handler ran.
-fn key<A: HasUi>(app: &mut A, target: NodeId, key: Key) -> bool {
+fn key(doc: &mut Document, target: NodeId, key: Key) -> bool {
 	let mut down = Event::new(EventKind::KeyDown, target);
 	down.key = Some(key);
 	let mut up = Event::new(EventKind::KeyUp, target);
 	up.key = Some(key);
-	let ran = dispatch(app, &mut down);
-	dispatch(app, &mut up) || ran
+	let ran = dispatch(doc, &mut down);
+	dispatch(doc, &mut up) || ran
 }
 
 /// Scrolls `target` one item or page (`data`, a page by default) in the

@@ -6,7 +6,10 @@
 use std::{f64::consts::TAU, fmt::Write as _};
 
 use stencil_math::{DVec2, Vec2};
-use stencil_ui::{Component, Handle, IntoChild, NodeId, Tag, Ui};
+use stencil_ui::{Document, Handle, NodeId, RetainedComponent, Sheet, Tag, sheet};
+
+/// The [`Meter`] component sheet (`:host`/`::part`).
+pub const METER_SHEET: Sheet = sheet!("kit-meter.css", "../../styles/kit-meter.css");
 
 /// A meter's visual size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -642,14 +645,19 @@ pub struct MeterHandle {
 impl MeterHandle {
 	/// Updates the fill and accessible value. Nonfinite values are treated as
 	/// zero.
-	pub fn set_value<A: 'static>(self, ui: &mut Ui<A>, value: f64) {
+	pub fn set_value(self, doc: &mut Document, value: f64) {
+		self.set_value_in(doc, value);
+	}
+
+	/// [`Self::set_value`] against a document (the retained component's body).
+	pub(crate) fn set_value_in(self, doc: &mut Document, value: f64) {
 		let value = if value.is_finite() {
 			value.clamp(0.0, 1.0)
 		} else {
 			0.0
 		};
-		ui.set_attr(self.root, "aria-valuenow", format!("{}", value * 100.0));
-		ui.style(self.fill).var("--v", value);
+		doc.set_attr(self.root, "aria-valuenow", format!("{}", value * 100.0));
+		doc.style(self.fill).var("--v", value);
 	}
 }
 
@@ -659,32 +667,44 @@ impl Handle for MeterHandle {
 	}
 }
 
-impl<A: 'static> Component<A> for Meter {
-	type Handle = MeterHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> MeterHandle {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "kit-meter");
-		ui.set_attr(root, "data-size", self.size.as_str());
-		if let Some(level) = self.level {
-			ui.set_attr(root, "data-level", level.as_str());
+impl Meter {
+	/// Writes `props` into `root`/`handle` (the one body mount and patch
+	/// share).
+	fn sync(doc: &mut Document, root: NodeId, handle: MeterHandle, props: &Meter) {
+		doc.set_attr(root, "data-size", props.size.as_str());
+		match props.level {
+			Some(level) => doc.set_attr(root, "data-level", level.as_str()),
+			None => doc.remove_attr(root, "data-level"),
 		}
-		ui.set_attr(root, "role", "meter");
-		ui.set_attr(root, "aria-label", self.label);
-		ui.set_attr(root, "aria-valuemin", "0");
-		ui.set_attr(root, "aria-valuemax", "100");
-		let fill = ui.create(Tag::Div);
-		ui.add_class(fill, "kit-meter-fill");
-		ui.append(root, fill);
-		ui.append(parent, root);
-		let handle = MeterHandle { root, fill };
-		handle.set_value(ui, self.value);
-		handle
+		doc.set_attr(root, "aria-label", props.label.clone());
+		handle.set_value_in(doc, props.value);
 	}
 }
 
-impl<A: 'static> IntoChild<A> for Meter {
-	fn mount_child(self, ui: &mut Ui<A>, parent: NodeId) {
-		Component::mount(self, ui, parent);
+impl RetainedComponent for Meter {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Meter;
+	type State = MeterHandle;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("meter", &METER_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Meter) -> (NodeId, MeterHandle) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "kit-meter");
+		doc.set_attr(root, "role", "meter");
+		doc.set_attr(root, "aria-valuemin", "0");
+		doc.set_attr(root, "aria-valuemax", "100");
+		let fill = doc.create(Tag::Div);
+		doc.add_class(fill, "kit-meter-fill");
+		doc.set_attr(fill, "part", "fill");
+		doc.append(root, fill);
+		doc.append(parent, root);
+		let handle = MeterHandle { root, fill };
+		Self::sync(doc, root, handle, &props);
+		(root, handle)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut MeterHandle, props: Meter) {
+		Self::sync(doc, root, *state, &props);
 	}
 }

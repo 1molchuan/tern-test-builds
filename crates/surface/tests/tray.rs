@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use stencil_math::Vec2;
 use stencil_surface::{Output, tray};
-use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Ui};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId};
 
 use crate::support::Pane;
 
@@ -210,7 +210,7 @@ fn without_room_for_the_panel_a_click_opens_the_card() {
 fn a_double_click_opens_the_card() {
 	let mut p = four();
 	let el = p.el("b").expect("card b");
-	let r = p.app.ui.rect(el);
+	let r = p.app.ui.rect(el).raw();
 	let at = (r.x + 8.0, r.center().y);
 	p.press(Vec2::from(at), 1);
 	p.release(Vec2::from(at));
@@ -297,7 +297,7 @@ fn the_row_keeps_up_with_arrows_pressed_in_a_row() {
 	assert_eq!(selected(&p).as_deref(), Some("x6"));
 	let card = p.el("x6").expect("card drawn");
 	let row = strip(&p);
-	let (row, card) = (p.app.ui.rect(row), p.app.ui.rect(card));
+	let (row, card) = (p.app.ui.rect(row).raw(), p.app.ui.rect(card).raw());
 	assert!(row.w < 12.0 * card.w, "the cards overflow the row: {row:?} {card:?}");
 	assert!(
 		card.x >= row.x - 0.5 && card.x + card.w <= row.x + row.w + 0.5,
@@ -329,8 +329,8 @@ fn room(p: &mut Pane, room: f32) {
 	let ui = &mut p.app.ui;
 	let layer = ui.query_all(".sf-layer").expect("selector")[0];
 	let dock = ui.query_all(".sf-dock").expect("selector")[0];
-	let d = ui.rect(dock);
-	let rest = d.y + d.h - ui.rect(composer).y;
+	let d = ui.rect(dock).raw();
+	let rest = d.y + d.h - ui.rect(composer).raw().y;
 	ui.set_style(layer, format!("height:{}px", rest + tray::TRANSCRIPT + room));
 	p.sync();
 	p.sync();
@@ -374,7 +374,7 @@ fn a_queue_shows_between_the_status_row_and_the_tray_which_joins_the_composer() 
 	p.sync();
 	p.sync();
 	let [q, head, tray, composer] = ["q", "act", "tray", "n"].map(|id| p.el(id).expect("drawn"));
-	let [q, head, tray_r, composer] = [q, head, tray, composer].map(|el| p.app.ui.rect(el));
+	let [q, head, tray_r, composer] = [q, head, tray, composer].map(|el| p.app.ui.rect(el).raw());
 	assert!(head.y + head.h <= q.y + 0.5, "the status row over the queue: {head:?} {q:?}");
 	assert!(q.y + q.h <= tray_r.y + 0.5, "the queue over the tray: {q:?} {tray_r:?}");
 	assert!(
@@ -396,7 +396,7 @@ fn the_tier_counts_a_queue_above_the_tray() {
 	p.sync();
 	p.sync();
 	let queue = p.el("q").expect("queue drawn");
-	let queued = p.app.ui.rect(queue).h + 4.0;
+	let queued = p.app.ui.rect(queue).raw().h + 4.0;
 	room(&mut p, tray::FULL_H + queued);
 	assert_eq!(tier(&p), "tier-full");
 	room(&mut p, tray::FULL_H + queued - 1.0);
@@ -467,7 +467,7 @@ fn a_short_pane_shows_a_dot_per_card_in_card_order() {
 	assert_eq!(counts, ["4", "2", ""], "a shared dot counts its cards");
 	// Resting on a shared dot floats the first of its cards.
 	let dot = ui.query_all(".sf-tray-pip").expect("selector")[1];
-	let r = p.app.ui.rect(dot);
+	let r = p.app.ui.rect(dot).raw();
 	p.move_to(r.center());
 	p.sync();
 	assert_eq!(selected(&p).as_deref(), Some("d"));
@@ -590,7 +590,7 @@ fn the_cards_fold_once_the_pointer_has_left_them() {
 	let mut p = four();
 	room(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
-	let r = p.app.ui.rect(tray_el);
+	let r = p.app.ui.rect(tray_el).raw();
 	p.move_to(r.center());
 	quiet_is(&mut p, true);
 	later(&mut p, tray::CARDS_OUT_MS);
@@ -676,29 +676,29 @@ fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_aft
 			.ui
 			.query_all("[data-role='omp.composer.context'] .sf-mt-track")
 			.expect("selector")[0];
-		p.app.ui.rect(track).y
+		p.app.ui.rect(track).raw().y
 	};
 	// On the composer the line rides its top rim, just clear of the glass.
 	let on_rim = |line_top: f32, edge: f32| (-2.0..=0.0).contains(&(line_top - edge));
 	let tray = p.el("tray").expect("tray drawn");
 	let composer = p.el("n").expect("composer drawn");
-	let (top, line_top) = (p.app.ui.rect(tray).y, line(&mut p));
+	let (top, line_top) = (p.app.ui.rect(tray).raw().y, line(&mut p));
 	assert!((line_top - top).abs() <= 1.0, "on the tray's top edge: {line_top} vs {top}");
 	room(&mut p, 80.0);
 	assert_eq!(tier(&p), "tier-row");
-	let (top, line_top) = (p.app.ui.rect(tray).y, line(&mut p));
+	let (top, line_top) = (p.app.ui.rect(tray).raw().y, line(&mut p));
 	assert!((line_top - top).abs() <= 1.0, "and the one line's: {line_top} vs {top}");
 	room(&mut p, tray::ROW_H - 1.0);
 	assert_eq!(tier(&p), "tier-dots");
 	// The line keeps to the cards' top while they fold.
 	later(&mut p, 400.0);
-	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
+	let (edge, line_top) = (p.app.ui.rect(composer).raw().y, line(&mut p));
 	assert!(on_rim(line_top, edge), "dots: on the composer's rim: {line_top} vs {edge}");
 	room(&mut p, 400.0);
 	p.frame(json!([["set", "tray", {"hidden": true}]]));
 	p.sync();
 	p.sync();
-	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
+	let (edge, line_top) = (p.app.ui.rect(composer).raw().y, line(&mut p));
 	assert!(on_rim(line_top, edge), "back on the composer's rim: {line_top} vs {edge}");
 }
 
@@ -753,7 +753,7 @@ fn viewed(p: &Pane) -> Option<String> {
 /// Whether the composer's viewing header shows (it has a box).
 fn header_shows(p: &mut Pane) -> bool {
 	let header = p.el("n.focus").expect("header drawn");
-	p.app.ui.rect(header).h > 0.0
+	p.app.ui.rect(header).raw().h > 0.0
 }
 
 #[test]
@@ -761,12 +761,12 @@ fn the_viewed_agents_card_is_marked_and_stands_in_for_the_viewing_header() {
 	let mut p = four();
 	room(&mut p, 400.0);
 	let composer = p.el("n").expect("composer drawn");
-	let before = p.app.ui.rect(composer);
+	let before = p.app.ui.rect(composer).raw();
 	view(&mut p, "c", &[]);
 	assert_eq!(viewed(&p).as_deref(), Some("c"));
 	assert_eq!(selected(&p).as_deref(), Some("c"), "viewing selects its card");
 	assert!(!header_shows(&mut p), "the card says it: the header gives way");
-	assert_eq!(p.app.ui.rect(composer), before, "the composer as with no header");
+	assert_eq!(p.app.ui.rect(composer).raw(), before, "the composer as with no header");
 	let card = p.el("c").expect("card c");
 	let title = p
 		.app
@@ -857,7 +857,11 @@ fn a_quiet_tray_at_rest_is_its_dots_and_takes_no_room() {
 	room(&mut b, 400.0);
 	assert!(off(&p));
 	let composer = (p.el("n").expect("drawn"), b.el("n").expect("drawn"));
-	assert_eq!(p.app.ui.rect(composer.0), b.app.ui.rect(composer.1), "the composer as with no tray");
+	assert_eq!(
+		p.app.ui.rect(composer.0).raw(),
+		b.app.ui.rect(composer.1).raw(),
+		"the composer as with no tray"
+	);
 	let act = p.el("act").expect("status row");
 	assert!(p.app.ui.has_class(act, "sf-tray-dotted"), "the dots in the status row");
 	assert!(!p.app.ui.has_class(act, "sf-tray-low"), "in its own place");
@@ -899,7 +903,7 @@ fn an_opened_quiet_tray_folds_away_once_the_pointer_has_left_it() {
 	// The cards open from nothing: the pointer needs them there to be over.
 	later(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
-	let r = p.app.ui.rect(tray_el);
+	let r = p.app.ui.rect(tray_el).raw();
 	p.move_to(r.center());
 	key(&mut p, Key::Escape);
 	later(&mut p, tray::HOLD_MS * 2.0);
@@ -933,7 +937,7 @@ fn turning_quiet_folds_the_cards_once_settled_and_never_under_the_pointer() {
 	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
 	room(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
-	let r = p.app.ui.rect(tray_el);
+	let r = p.app.ui.rect(tray_el).raw();
 	p.move_to(r.center());
 	p.frame(json!([["set", "tray", {"quiet": true}]]));
 	p.sync();
@@ -1034,8 +1038,8 @@ fn moving_onto_a_card_without_a_look_closes_the_open_one() {
 /// Holds (a secondary press on) `el` and returns the menu it opened: the
 /// node it is for and its rows' actions.
 fn hold(p: &mut Pane, el: NodeId) -> Option<(String, Vec<String>)> {
-	let r = p.app.ui.rect(el);
-	Ui::handle_input(&mut p.app, InputEvent::PointerDown {
+	let r = p.app.ui.rect(el).raw();
+	p.app.ui.handle_input(InputEvent::PointerDown {
 		x:       r.center().x,
 		y:       r.center().y,
 		button:  stencil_ui::PointerButton::Secondary,
@@ -1062,7 +1066,7 @@ fn a_read_only_tray_opens_live_and_finished_chats_without_offering_control() {
 		assert_eq!(click(&mut p, id), [act("tray.open", id)]);
 	}
 	let tape = p.app.ui.query_all(".sf-tray-tape").expect("selector")[0];
-	assert_eq!(p.app.ui.rect(tape).w, 0.0);
+	assert_eq!(p.app.ui.rect(tape).raw().w, 0.0);
 	view(&mut p, "a", &[]);
 	assert_eq!(viewed(&p).as_deref(), Some("a"));
 	assert!(header_shows(&mut p), "the only read-only caption must stay visible");
@@ -1138,7 +1142,7 @@ fn narrow_cards_give_up_their_clocks_second_unit_before_the_name() {
 	let text = |p: &Pane, id: &str| p.app.ui.text_content(p.el(id).expect("drawn"));
 	let width = |p: &mut Pane, id: &str| {
 		let el = p.el(id).expect("drawn");
-		p.app.ui.rect(el).w
+		p.app.ui.rect(el).raw().w
 	};
 	assert_eq!(text(&wide, "t0.time"), "47m 00s", "wide cards keep the clock as sent");
 	assert!(width(&mut wide, "t0.tools.ic") > 0.0, "and the gear");
@@ -1236,7 +1240,7 @@ fn the_main_bar_goes_back_to_the_main_session_only_while_viewing_a_subagent() {
 		["a", "b", "c", "d"]
 			.map(|id| {
 				let el = p.el(id).expect("card");
-				p.app.ui.rect(el)
+				p.app.ui.rect(el).raw()
 			})
 			.to_vec()
 	};
@@ -1262,10 +1266,10 @@ fn the_cards_share_the_row_beside_the_main_bar() {
 	let mut p = four();
 	room(&mut p, 400.0);
 	let (bar, row) = (main_bar(&p), strip(&p));
-	let (bar, row) = (p.app.ui.rect(bar), p.app.ui.rect(row));
+	let (bar, row) = (p.app.ui.rect(bar).raw(), p.app.ui.rect(row).raw());
 	assert!((row.x - (bar.x + bar.w)).abs() < 0.5, "the cards after the bar: {bar:?} {row:?}");
 	let a = p.el("a").expect("card a");
-	let card = p.app.ui.rect(a).w;
+	let card = p.app.ui.rect(a).raw().w;
 	// As many cards as are at least MIN_CARD wide (three of the four here).
 	let per = (row.w / tray::MIN_CARD).floor();
 	assert_eq!(per, 3.0, "a row of {}", row.w);
@@ -1287,13 +1291,13 @@ fn the_scrubbers_label_stays_on_the_tray_for_a_name_longer_than_the_last() {
 	let segs = ui.query_all(".sf-tray-segs > i").expect("selector");
 	let cards = ui.query_all(".sf-tray-cards").expect("selector")[0];
 	let tip = ui.query_all(".sf-tray-tip").expect("selector")[0];
-	let (short, at) = (ui.rect(segs[0]).center(), ui.rect(segs[1]).center());
+	let (short, at) = (ui.rect(segs[0]).raw().center(), ui.rect(segs[1]).raw().center());
 	// The short name first: the label's last layout is narrow when the long one
 	// comes.
 	p.move_to(short);
 	p.move_to(at);
 	let ui = &mut p.app.ui;
-	let (box_, label) = (ui.rect(cards), ui.rect(tip));
+	let (box_, label) = (ui.rect(cards).raw(), ui.rect(tip).raw());
 	assert!(ui.has_class(tip, "on"), "hovering names the card");
 	assert!(
 		label.x >= box_.x && label.x + label.w <= box_.x + box_.w,
@@ -1306,13 +1310,13 @@ fn the_scrubbers_label_stays_on_the_tray_for_a_name_longer_than_the_last() {
 fn shifted(p: &mut Pane, key: Key) -> Vec<Value> {
 	let mods = Modifiers { shift: true, ..Modifiers::default() };
 	p.app.ui.update(p.now);
-	Ui::handle_input(&mut p.app, InputEvent::KeyDown {
+	p.app.ui.handle_input(InputEvent::KeyDown {
 		key,
 		mods,
 		repeat: false,
 		physical: stencil_ui::Physical::default(),
 	});
-	Ui::handle_input(&mut p.app, InputEvent::KeyUp {
+	p.app.ui.handle_input(InputEvent::KeyUp {
 		key,
 		mods,
 		physical: stencil_ui::Physical::default(),
@@ -1500,7 +1504,7 @@ fn the_status_row_floats_above_the_tray_as_with_no_tray() {
 	let mut b = bare();
 	room(&mut b, 400.0);
 	let (with, without) = (p.el("act").expect("drawn"), b.el("act").expect("drawn"));
-	let (rw, rb) = (p.app.ui.rect(with), b.app.ui.rect(without));
+	let (rw, rb) = (p.app.ui.rect(with).raw(), b.app.ui.rect(without).raw());
 	assert_eq!((rw.x, rw.w, rw.h), (rb.x, rb.w, rb.h), "the same box");
 	let classes = |p: &Pane, el: NodeId| {
 		let ui = &p.app.ui;
@@ -1508,7 +1512,7 @@ fn the_status_row_floats_above_the_tray_as_with_no_tray() {
 	};
 	assert_eq!(classes(&p, with), classes(&b, without), "and the same classes");
 	let tray = p.el("tray").expect("tray drawn");
-	assert!(p.app.ui.rect(tray).y >= rw.y + rw.h, "the tray starts under it");
+	assert!(p.app.ui.rect(tray).raw().y >= rw.y + rw.h, "the tray starts under it");
 }
 
 /// omp redraws its status row as another kind (its empty slot is a col, its
@@ -1700,7 +1704,7 @@ fn a_press_the_row_scrolls_under_clicks_nothing() {
 		.collect();
 	let mut p = fleet(cards);
 	let button = p.el("x0.b0").expect("button drawn");
-	let at = p.app.ui.rect(button).center();
+	let at = p.app.ui.rect(button).raw().center();
 	p.press(at, 1);
 	let s = strip(&p);
 	p.app
@@ -1728,8 +1732,8 @@ fn on_one_line_the_tray_is_an_urgency_bar() {
 	let n = |shape: &str, count: &str| (shape.to_owned(), count.to_owned());
 	assert_eq!(counted(&p), [n("failed", "2"), n("running", "2"), n("done", "1")]);
 	let (retry, log) = (p.el("x.b0").expect("drawn"), p.el("x.b1").expect("drawn"));
-	assert!(p.app.ui.rect(retry).w > 0.0, "its first action on the line");
-	assert!(p.app.ui.rect(log).w <= 0.0, "the rest in its menu");
+	assert!(p.app.ui.rect(retry).raw().w > 0.0, "its first action on the line");
+	assert!(p.app.ui.rect(log).raw().w <= 0.0, "the rest in its menu");
 }
 
 #[test]

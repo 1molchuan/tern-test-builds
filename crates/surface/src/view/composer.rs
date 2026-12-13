@@ -120,11 +120,12 @@ fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
 		return [None, None];
 	};
 	let mut ids = st.composer.ids.borrow_mut();
-	if ids.at != Some(dock.subtree()) {
+	let epoch = doc.subtree_epoch(dock);
+	if ids.at != Some(epoch) {
 		let col = find(doc, dock, |n| part::composer(n) == Some("composer"));
 		let bar = col.and_then(|col| find(doc, col, |n| part::composer(n) == Some("bar")));
 		*ids = ComposerIds {
-			at:  Some(dock.subtree()),
+			at:  Some(epoch),
 			col: col.map(|n| n.id().into()),
 			bar: bar.map(|n| n.id().into()),
 		};
@@ -133,7 +134,7 @@ fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
 }
 
 /// The dock's composer ([`composer_node`]) as drawn.
-pub fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+pub fn composer(cx: &Cx<'_>) -> Option<NodeId> {
 	Some(cx.st.nodes.get(composer_node(cx.st, cx.doc())?.id())?.el)
 }
 
@@ -141,7 +142,7 @@ pub fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 const FOLD_MS: f64 = 320.0;
 
 /// The composer's rows whose height closes while the pane is unfocused.
-fn composer_rows<A: HasUi>(cx: &Cx<'_, A>) -> Vec<NodeId> {
+fn composer_rows(cx: &Cx<'_>) -> Vec<NodeId> {
 	let Some(col) = composer(cx) else {
 		return Vec::new();
 	};
@@ -161,7 +162,7 @@ fn composer_rows<A: HasUi>(cx: &Cx<'_, A>) -> Vec<NodeId> {
 }
 
 /// Measures new folded rows and remembers open heights at the frame's layout.
-pub(super) fn measure_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn measure_fold(cx: &mut Cx<'_>) {
 	if cx.st.composer.fold.folded {
 		for row in std::mem::take(&mut cx.st.composer.fold.due) {
 			if cx.ui.contains(row) {
@@ -187,7 +188,7 @@ pub(super) fn measure_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 }
 
 /// Moves a row from its last laid-out height to its new cap without a flush.
-fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
+fn fold_row(cx: &mut Cx<'_>, row: NodeId, height: f32) {
 	let from = cx.st.css(cx.ui.box_size(row).h);
 	let to = cx.st.css(height);
 	if let Some(anim) = cx.st.composer.fold.anims.remove(&row) {
@@ -211,13 +212,10 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 /// slot left the row or rejoined it) from their last frame's places into
 /// their new ones, across only: the rows' height motion carries the bar down
 /// and up. Runs once the bar's fit laid the new row out.
-pub(super) fn glide_bar<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn glide_bar(cx: &mut Cx<'_>) {
 	let glide = std::mem::take(&mut cx.st.composer.fold.glide);
 	if glide.is_empty() || cx.st.out_of_sight() {
 		return;
-	}
-	if cx.ui.needs_flush() {
-		cx.ui.flush_layout();
 	}
 	for (el, from) in glide {
 		if !cx.ui.contains(el) {
@@ -246,7 +244,7 @@ pub(super) fn glide_bar<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// ([`unfocused_fold`]), or the program folds it itself
 /// (`folded`: its keys are elsewhere in its document, such as on omp's
 /// question above the composer).
-pub(super) fn composer_folds<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
+pub(super) fn composer_folds(env: &Env<'_>, st: &State, doc: &Document) -> bool {
 	unfocused_fold(env, st, doc)
 		|| composer_node(st, doc).is_some_and(|n| Props(n.props()).bool("folded").unwrap_or(false))
 }
@@ -255,7 +253,7 @@ pub(super) fn composer_folds<A>(env: &Env<'_, A>, st: &State, doc: &Document) ->
 /// ([`Env::focused`]): the user ([`Env::fold_unfocused`]) and the composer
 /// (`foldUnfocused`) let it fold. The tray folds to its dots with it
 /// ([`crate::tray::sync`]).
-pub fn unfocused_fold<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
+pub fn unfocused_fold(env: &Env<'_>, st: &State, doc: &Document) -> bool {
 	!env.focused
 		&& env.fold_unfocused
 		&& composer_node(st, doc)
@@ -264,7 +262,7 @@ pub fn unfocused_fold<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
 
 /// Folds from the last frame's geometry; unfolded rows grow freely once motion
 /// lands.
-pub(super) fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn sync_fold(cx: &mut Cx<'_>) {
 	let folded = composer_folds(cx.env, cx.st, cx.doc());
 	let flipped = cx.st.composer.fold.folded != folded;
 	cx.st.composer.fold.folded = folded;
@@ -321,7 +319,8 @@ pub(super) fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 		let end = cx.env.now + FOLD_MS;
 		cx.st.composer.fold.unfold_end = Some(end);
 		let rc = Rc::clone(cx.rc);
-		cx.ui.after(FOLD_MS + 40.0, move |app: &mut A| {
+		let dock = cx.st.regions[1];
+		cx.ui.after_for(dock, FOLD_MS + 40.0, move |ui| {
 			let Ok(mut st) = rc.try_borrow_mut() else {
 				return;
 			};
@@ -329,7 +328,6 @@ pub(super) fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 				return;
 			}
 			st.composer.fold.unfold_end = None;
-			let ui = app.ui();
 			for &row in &rows {
 				if ui.contains(row) {
 					ui.style(row).clear(Property::MaxHeight);
@@ -397,7 +395,7 @@ pub(super) fn draft(doc: &Document, col: &Node) -> String {
 /// goes to ([`crate::agents::addressee`]), and what omp says it is doing
 /// moves in ahead of it ([`sync_status`]). Nowhere when there is no bar, or
 /// neither name nor draft. True when the DOM changed.
-pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_caption(cx: &mut Cx<'_>) -> bool {
 	let name = if cx.env.phone {
 		Cow::Owned(tr!("view_composer.message_recipient", name = crate::agents::addressee(cx)))
 	} else {
@@ -474,7 +472,7 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// On a phone, writes the composer's usage as one total of what it bills
 /// ([`total`]) over the text omp drew, which its `title` keeps whole.
-fn fold_usage<A: HasUi>(cx: &mut Cx<'_, A>) {
+fn fold_usage(cx: &mut Cx<'_>) {
 	if !cx.env.phone {
 		return;
 	}
@@ -519,7 +517,7 @@ fn total(p: Props<'_>) -> Option<String> {
 /// While it shows something the caption is `.sf-busy` and holds the
 /// composer's usage too, which the sheet sets under the turn's time. True
 /// when the DOM changed.
-fn sync_status<A: HasUi>(cx: &mut Cx<'_, A>, cap: &mut Caption) -> bool {
+fn sync_status(cx: &mut Cx<'_>, cap: &mut Caption) -> bool {
 	let doc = cx.doc();
 	let status = (cx.env.phone && composer_folds(cx.env, cx.st, doc))
 		.then(|| status_column(doc))
@@ -543,8 +541,8 @@ fn sync_status<A: HasUi>(cx: &mut Cx<'_, A>, cap: &mut Caption) -> bool {
 /// Keeps drawn node `want` (its id and element) shown in caption element
 /// `host` ([`port`]), the node `held` names until then going back where it
 /// was ([`unport`]); `held` names `want` after. True when the DOM changed.
-fn hold<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+fn hold(
+	cx: &mut Cx<'_>,
 	held: &mut Option<String>,
 	want: Option<(&str, NodeId)>,
 	host: NodeId,
@@ -583,7 +581,7 @@ fn status_column(doc: &Document) -> Option<&Node> {
 /// that draw the bar as a status strip led by it (Console); others hide it.
 /// A program that never said `hello` but speaks omp's composer roles is omp;
 /// an app without an icon gets no mark. True when the DOM changed.
-pub(super) fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_brand(cx: &mut Cx<'_>) -> bool {
 	let app = cx.env.surfaces.app().unwrap_or("omp");
 	let host = bar_el(cx).zip(crate::icons::named(app));
 	let mut old = cx
@@ -642,7 +640,7 @@ const COMPOSER_BUTTONS: &str = concat!(
 /// asked for the field's menu where the finger is ([`Output::FieldMenu`]),
 /// as a hold in the field asks on its lift ([`kinds::editor`]). Held on one
 /// of its buttons ([`COMPOSER_BUTTONS`]), nothing opens.
-pub(super) fn composer_hold<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
+pub(super) fn composer_hold(st: &mut State, ui: &stencil_ui::Document, ev: &mut Event) {
 	// The finger's own press is still down (an assistive context menu
 	// request has none, and a mouse's secondary button is the pane's).
 	if ev.button != PointerButton::Secondary
@@ -667,7 +665,7 @@ pub(super) fn composer_hold<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Eve
 /// (after the program's mark) while the host can attach to the prompt
 /// ([`Env::attach`]): a tap asks the host what to attach
 /// ([`Output::Attach`]). Nowhere without a bar. True when the DOM changed.
-pub(super) fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_attach(cx: &mut Cx<'_>) -> bool {
 	let host = bar_el(cx).filter(|_| cx.env.attach);
 	let old = cx
 		.st
@@ -727,7 +725,7 @@ pub(super) fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// `edit` events: a click asks the host to ([`Output::EditDraft`]). It
 /// shows (`.on`) once the draft runs past a line ([`fit_expand`]). True when
 /// the DOM changed.
-pub(super) fn sync_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_expand(cx: &mut Cx<'_>) -> bool {
 	let host = (cx.env.draft_editor && cx.st.host.features.edit)
 		.then(|| expand_host(cx))
 		.flatten();
@@ -774,7 +772,7 @@ pub(super) fn sync_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// composer's top right over them, else the editor's own row. A style
 /// that frames the prompt line alone ([`Chat::frames_line`]) keeps it on
 /// the editor's row, inside the frame.
-fn expand_host<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+fn expand_host(cx: &Cx<'_>) -> Option<NodeId> {
 	let doc = cx.doc();
 	let chips = (!cx.st.look.skin.is_some_and(Chat::frames_line))
 		.then(|| composer_node(cx.st, doc))
@@ -790,7 +788,7 @@ fn expand_host<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 /// Shows the expand button ([`sync_expand`]) while the composer's draft runs
 /// past a line as laid out ([`kinds::editor::multiline`]). True when that
 /// changed.
-pub(super) fn fit_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn fit_expand(cx: &mut Cx<'_>) -> bool {
 	let Some(el) = cx.st.composer.expand.filter(|&el| cx.ui.contains(el)) else {
 		return false;
 	};
@@ -808,7 +806,7 @@ pub(super) fn fit_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// by the host's `--tv-dock-h`), where the host seats the dock
 /// ([`View::slot`]). Once something is said it closes (the sheet's
 /// transition) and stays, empty, with its card. True when the DOM changed.
-pub(super) fn sync_slot<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_slot(cx: &mut Cx<'_>) -> bool {
 	let old = cx.st.composer.slot.filter(|&el| cx.ui.contains(el));
 	let card = cx
 		.st
@@ -848,7 +846,7 @@ pub(super) fn sync_slot<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// to the top of `main`'s host (the pane; `main` itself starts at the card
 /// while the chat is empty). Read after layout, written only when they move
 /// half a px; nothing while the chat is not fresh.
-pub(super) fn fit_slot<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn fit_slot(cx: &mut Cx<'_>) {
 	let Some(slot) = cx.st.composer.slot.filter(|_| cx.st.composer.fresh) else {
 		return;
 	};
@@ -861,16 +859,16 @@ pub(super) fn fit_slot<A: HasUi>(cx: &mut Cx<'_, A>) {
 	};
 	let main = cx.st.regions[0];
 	let host = cx.ui.parent(main).unwrap_or(main);
-	let s = cx.ui.rect(slot);
-	let l = cx.ui.rect(logo);
-	let top = cx.ui.rect(host).y;
+	let s = cx.ui.rect_now(slot).raw();
+	let l = cx.ui.rect_now(logo).raw();
+	let top = cx.ui.rect_now(host).raw().y;
 	let laid = cx.ui.node(slot).layout().width;
 	if laid <= 0.0 || s.w <= 0.0 {
 		return;
 	}
 	// Rects are viewport px after transforms: undo a transform scaling the
 	// pane, then the regions' zoom.
-	let per_px = s.w / laid * cx.ui.zoom_of(slot).factor();
+	let per_px = s.w / laid * cx.ui.node(slot).style().computed.zoom();
 	let own = |px: f32| (px / per_px * 2.0).round() / 2.0;
 	let (hx, hy) = (s.x + s.w / 2.0, s.y + s.h / 2.0);
 	let mark = [own(l.x + l.w / 2.0 - hx), own(hy - (l.y + l.h / 2.0)), own(l.w), own(hy - top)];
@@ -894,7 +892,7 @@ pub(super) fn fit_slot<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// (`span.sf-place-leaf`), the whole path in its tooltip; a click asks the
 /// host to move the session elsewhere ([`Output::MoveSession`]). Nowhere
 /// without a bar or a place. True when the DOM changed.
-pub(super) fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_place(cx: &mut Cx<'_>) -> bool {
 	let place = cx.env.place;
 	let col = composer_node(cx.st, cx.doc()).filter(|_| !place.label.is_empty());
 	let host = col.and_then(|_| bar_el(cx));
@@ -951,23 +949,46 @@ pub(super) fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// that `/`, absent for a root's `/tmp`) and `span.sf-place-sep` (the `/`),
 /// then `span.sf-place-leaf`; the path as the tooltip. The `/` stands apart
 /// so that an ellipsized dir still reads as a path (`stencil/cra…/src`).
-fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
-	ui.clear_children(el);
-	chips::append_icon(ui, el, place.icon);
+fn draw_place(ui: &mut stencil_ui::Document, el: NodeId, place: Place<'_>) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum PlacePart {
+		Icon,
+		Text(&'static str),
+	}
+	enum PlaceVal<'a> {
+		Icon(Icon),
+		Text(&'a str),
+	}
 	let label = place.label;
 	let (dir, sep, leaf) = match label.trim_end_matches('/').rfind('/') {
 		Some(i) => (&label[..i], "/", &label[i + 1..]),
 		None => ("", "", label),
 	};
+	let mut rows = vec![(el, PlacePart::Icon, PlaceVal::Icon(place.icon))];
 	for (class, text) in [("sf-place-dir", dir), ("sf-place-sep", sep), ("sf-place-leaf", leaf)] {
-		if text.is_empty() {
-			continue;
+		if !text.is_empty() {
+			rows.push((el, PlacePart::Text(class), PlaceVal::Text(text)));
 		}
-		let s = ui.create(Tag::Span);
-		ui.add_class(s, class);
-		ui.append_text(s, text);
-		ui.append(el, s);
 	}
+	ui.reconcile_children(
+		el,
+		rows,
+		|ui, parent, part, val| match (part, val) {
+			(PlacePart::Icon, PlaceVal::Icon(icon)) => chips::append_icon(ui, parent, *icon),
+			(PlacePart::Text(class), PlaceVal::Text(text)) => {
+				let s = ui.create(Tag::Span);
+				ui.add_class(s, class);
+				ui.append_text(s, text);
+				ui.append(parent, s);
+				s
+			},
+			_ => unreachable!(),
+		},
+		|ui, row, _, val| match val {
+			PlaceVal::Icon(icon) => chips::patch_icon_node(ui, row, *icon),
+			PlaceVal::Text(text) => ui.set_text(row, text),
+		},
+	);
 	ui.set_attr(el, "title", place.path.to_owned());
 }
 
@@ -980,7 +1001,7 @@ fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
 /// request (`#123`, its title in the tooltip), which opens it
 /// ([`Output::Open`]). Nowhere without a bar or a tag. True when the DOM
 /// changed.
-pub(super) fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_tags(cx: &mut Cx<'_>) -> bool {
 	let tags = cx.env.tags;
 	let shown = !tags.profile.is_empty() || tags.pull.is_some() || tags.git.is_some();
 	let col = composer_node(cx.st, cx.doc()).filter(|_| shown);
@@ -1068,7 +1089,7 @@ pub(super) fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// count, their text its tooltip. A click shows them under the composer
 /// (`.sf-notes-open` on `main`, `.on` on the chip) or folds them again.
 /// Nowhere otherwise. True when the DOM changed.
-pub(super) fn sync_notes<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_notes(cx: &mut Cx<'_>) -> bool {
 	let main = cx.st.regions[0];
 	let notes = if cx.env.compact && cx.st.composer.fresh {
 		notices(cx.doc())
@@ -1140,7 +1161,7 @@ pub(super) fn sync_notes<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// host ([`Env::compact`]), whose sheet shows it in place of omp's model
 /// icon. Nowhere otherwise, or for a vendor without a logo. True when the
 /// DOM changed.
-pub(super) fn sync_provider<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_provider(cx: &mut Cx<'_>) -> bool {
 	let doc = cx.doc();
 	let found = cx
 		.env
@@ -1189,8 +1210,7 @@ pub(super) fn sync_provider<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		changed = true;
 	}
 	if drawn != Some(logo) {
-		cx.ui.clear_children(el);
-		chips::append_icon(cx.ui, el, logo);
+		chips::set_icon(cx.ui, el, Some(logo));
 		changed = true;
 	}
 	cx.ui.set_attr(el, "title", model);
@@ -1229,28 +1249,57 @@ fn notices(doc: &Document) -> Vec<(Option<String>, Option<String>, String)> {
 }
 
 /// Fills notices chip `el` with `notes` ([`sync_notes`]).
-fn draw_notes<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_notes(
+	ui: &mut stencil_ui::Document,
 	el: NodeId,
 	notes: &[(Option<String>, Option<String>, String)],
 ) {
-	ui.clear_children(el);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum NotePart {
+		Icon,
+		Count,
+	}
+	enum NoteVal {
+		Icon(Icon),
+		Count(usize),
+	}
 	let Some((icon, tone, _)) = notes.first() else {
+		ui.reconcile_children(
+			el,
+			std::iter::empty::<(NodeId, NotePart, NoteVal)>(),
+			|_, _, _, _| unreachable!(),
+			|_, _, _, _| {},
+		);
 		return;
 	};
 	let icon = icon
 		.as_deref()
 		.and_then(crate::icons::named)
 		.unwrap_or(Icon::Info);
-	chips::append_icon(ui, el, icon);
+	let mut rows = vec![(el, NotePart::Icon, NoteVal::Icon(icon))];
+	if notes.len() > 1 {
+		rows.push((el, NotePart::Count, NoteVal::Count(notes.len())));
+	}
+	ui.reconcile_children(
+		el,
+		rows,
+		|ui, parent, _, val| match val {
+			NoteVal::Icon(icon) => chips::append_icon(ui, parent, *icon),
+			NoteVal::Count(len) => {
+				let n = ui.create(Tag::Span);
+				ui.append_text(n, len.format_into(&mut std::fmt::NumBuffer::new()));
+				ui.append(parent, n);
+				n
+			},
+		},
+		|ui, row, _, val| match val {
+			NoteVal::Icon(icon) => chips::patch_icon_node(ui, row, *icon),
+			NoteVal::Count(len) => ui.set_text(row, len.format_into(&mut std::fmt::NumBuffer::new())),
+		},
+	);
 	match tone {
 		Some(tone) => ui.set_attr(el, "data-tone", tone.clone()),
 		None => ui.remove_attr(el, "data-tone"),
-	}
-	if notes.len() > 1 {
-		let n = ui.create(Tag::Span);
-		ui.append_text(n, notes.len().format_into(&mut std::fmt::NumBuffer::new()));
-		ui.append(el, n);
 	}
 	let text: Vec<&str> = notes.iter().map(|(_, _, t)| t.as_str()).collect();
 	ui.set_attr(el, "title", text.join("\n"));
@@ -1258,30 +1307,32 @@ fn draw_notes<A: 'static>(
 }
 
 /// Fills tags chip `el` with `tags` ([`sync_tags`]).
-fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
-	ui.clear_children(el);
+fn draw_tags(ui: &mut stencil_ui::Document, el: NodeId, tags: Tags<'_>) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum TagPart {
+		Profile,
+		Git,
+		Pull,
+	}
+	enum TagVal<'a> {
+		Profile(&'a str),
+		Git(&'a Checkout),
+		Pull(Pull<'a>),
+	}
+	let mut rows = Vec::new();
 	if !tags.profile.is_empty() {
-		let s = ui.create(Tag::Span);
-		ui.add_class(s, "sf-profile");
-		chips::append_icon(ui, s, Icon::PiMark);
-		let t = ui.create(Tag::Span);
-		ui.append_text(t, tags.profile);
-		ui.append(s, t);
-		ui.set_attr(s, "title", tr!("view_composer.profile_named", name = tags.profile));
-		ui.append(el, s);
+		rows.push((el, TagPart::Profile, TagVal::Profile(tags.profile)));
 	}
 	if let Some(git) = tags.git {
-		draw_git(ui, el, git);
+		rows.push((el, TagPart::Git, TagVal::Git(git)));
 	}
 	if let Some(pull) = tags.pull {
-		let a = ui.create(Tag::Span);
-		ui.add_class(a, "sf-pull");
-		ui.set_attr(a, "role", "link");
+		rows.push((el, TagPart::Pull, TagVal::Pull(pull)));
+	}
+	let patch_pull = |ui: &mut stencil_ui::Document, a: NodeId, pull: &Pull<'_>| {
 		ui.set_attr(a, "data-href", pull.url.to_owned());
-		chips::append_icon(ui, a, Icon::Merge);
-		let t = ui.create(Tag::Span);
-		ui.append_text(t, &format!("#{}", pull.number));
-		ui.append(a, t);
+		let t = ui.children(a)[1];
+		ui.set_text(t, &format!("#{}", pull.number));
 		let title = if pull.title.is_empty() {
 			tr!("view_composer.open_pull_request", number = pull.number)
 		} else {
@@ -1289,34 +1340,84 @@ fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 		};
 		ui.set_attr(a, "aria-label", tr!("view_composer.pull_request", number = pull.number));
 		ui.set_attr(a, "title", title);
-		ui.append(el, a);
-	}
+	};
+	ui.reconcile_children(
+		el,
+		rows,
+		|ui, parent, _, val| match val {
+			TagVal::Profile(profile) => {
+				let s = ui.create(Tag::Span);
+				ui.add_class(s, "sf-profile");
+				chips::append_icon(ui, s, Icon::PiMark);
+				let t = ui.create(Tag::Span);
+				ui.append_text(t, profile);
+				ui.append(s, t);
+				ui.set_attr(s, "title", tr!("view_composer.profile_named", name = *profile));
+				ui.append(parent, s);
+				s
+			},
+			TagVal::Git(git) => {
+				let s = ui.create(Tag::Span);
+				ui.add_class(s, "sf-git");
+				ui.append(parent, s);
+				draw_git(ui, s, git);
+				s
+			},
+			TagVal::Pull(pull) => {
+				let a = ui.create(Tag::Span);
+				ui.add_class(a, "sf-pull");
+				ui.set_attr(a, "role", "link");
+				chips::append_icon(ui, a, Icon::Merge);
+				let t = ui.create(Tag::Span);
+				ui.append(a, t);
+				patch_pull(ui, a, pull);
+				ui.append(parent, a);
+				a
+			},
+		},
+		|ui, row, _, val| match val {
+			TagVal::Profile(profile) => {
+				let t = ui.children(row)[1];
+				ui.set_text(t, profile);
+				ui.set_attr(row, "title", tr!("view_composer.profile_named", name = *profile));
+			},
+			TagVal::Git(git) => draw_git(ui, row, git),
+			TagVal::Pull(pull) => patch_pull(ui, row, pull),
+		},
+	);
 }
 
-/// Fills tags chip `el` with the checkout ([`Tags::git`]): the branch icon
-/// (a commit when `HEAD` is detached), `span.sf-git-br` with the branch — or
-/// its short commit, dim (`.det`) — then `span.sf-git-c` counts (`n.bad`,
-/// `n.mod`, `n.stg`, `n.new`) and the upstream distance (`ab.up`, `ab.dn`),
-/// each hidden at 0. The whole story is the tooltip.
-fn draw_git<A: 'static>(ui: &mut Ui<A>, el: NodeId, git: &Checkout) {
-	let s = ui.create(Tag::Span);
-	ui.add_class(s, "sf-git");
+/// Fills tags chip `el` (`span.sf-git`) with the checkout ([`Tags::git`]): the
+/// branch icon (a commit when `HEAD` is detached), `span.sf-git-br` with the
+/// branch — or its short commit, dim (`.det`) — then `span.sf-git-c` counts
+/// (`n.bad`, `n.mod`, `n.stg`, `n.new`) and the upstream distance
+/// (`ab.up`, `ab.dn`), each hidden at 0. The whole story is the tooltip.
+fn draw_git(ui: &mut stencil_ui::Document, s: NodeId, git: &Checkout) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum GitPart {
+		Icon,
+		Branch,
+		Count(&'static str, &'static str),
+	}
+	enum GitVal {
+		Icon(Icon),
+		Branch(String, bool),
+		Count(&'static str, &'static str, u32),
+	}
 	let lead = if git.branch.is_some() {
 		Icon::Branch
 	} else {
 		Icon::Commit
 	};
-	chips::append_icon(ui, s, lead);
 	let name = match (&git.branch, &git.commit) {
 		(Some(branch), _) => branch.clone(),
 		(None, Some(commit)) => commit.chars().take(7).collect(),
 		(None, None) => String::from("HEAD"),
 	};
-	let br = ui.create(Tag::Span);
-	ui.add_class(br, "sf-git-br");
-	ui.append_text(br, &name);
-	ui.toggle_class(br, "det", git.branch.is_none());
-	ui.append(s, br);
+	let mut rows = vec![
+		(s, GitPart::Icon, GitVal::Icon(lead)),
+		(s, GitPart::Branch, GitVal::Branch(name, git.branch.is_none())),
+	];
 	for (part, kind, n) in [
 		("n", "bad", git.conflicted),
 		("n", "mod", git.modified),
@@ -1325,18 +1426,51 @@ fn draw_git<A: 'static>(ui: &mut Ui<A>, el: NodeId, git: &Checkout) {
 		("ab", "up", git.ahead),
 		("ab", "dn", git.behind),
 	] {
-		let c = ui.create(Tag::Span);
-		ui.add_class(c, "sf-git-c");
-		ui.add_class(c, part);
-		ui.add_class(c, kind);
-		ui.append_text(c, &n.to_string());
-		if n == 0 {
-			ui.set_attr(c, "hidden", true);
-		}
-		ui.append(s, c);
+		rows.push((s, GitPart::Count(part, kind), GitVal::Count(part, kind, n)));
 	}
+	ui.reconcile_children(
+		s,
+		rows,
+		|ui, parent, _, val| match val {
+			GitVal::Icon(icon) => chips::append_icon(ui, parent, *icon),
+			GitVal::Branch(name, detached) => {
+				let br = ui.create(Tag::Span);
+				ui.add_class(br, "sf-git-br");
+				ui.append_text(br, name);
+				ui.toggle_class(br, "det", *detached);
+				ui.append(parent, br);
+				br
+			},
+			GitVal::Count(part, kind, n) => {
+				let c = ui.create(Tag::Span);
+				ui.add_class(c, "sf-git-c");
+				ui.add_class(c, part);
+				ui.add_class(c, kind);
+				ui.append_text(c, &n.to_string());
+				if *n == 0 {
+					ui.set_attr(c, "hidden", true);
+				}
+				ui.append(parent, c);
+				c
+			},
+		},
+		|ui, row, _, val| match val {
+			GitVal::Icon(icon) => chips::patch_icon_node(ui, row, *icon),
+			GitVal::Branch(name, detached) => {
+				ui.set_text(row, name);
+				ui.toggle_class(row, "det", *detached);
+			},
+			GitVal::Count(_, _, n) => {
+				ui.set_text(row, &n.to_string());
+				if *n == 0 {
+					ui.set_attr(row, "hidden", true);
+				} else {
+					ui.remove_attr(row, "hidden");
+				}
+			},
+		},
+	);
 	ui.set_attr(s, "title", git.describe());
-	ui.append(el, s);
 }
 
 /// Keeps the composer bar's model and effort chips, as last drawn, in an
@@ -1347,13 +1481,13 @@ fn draw_git<A: 'static>(ui: &mut Ui<A>, el: NodeId, git: &Checkout) {
 /// question: `span.sf-ask-model` (the model's icon and name) and
 /// `span.sf-ask-effort` (the level's glyph and label). Gone once the
 /// composer returns. True when the DOM changed.
-pub(super) fn sync_ask_bar<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(super) fn sync_ask_bar(cx: &mut Cx<'_>) -> bool {
 	let doc = cx.doc();
 	if let Some(bar) = composer_bar(cx.st, doc)
-		&& cx.st.composer.bar_chips.0 != Some(bar.subtree())
+		&& cx.st.composer.bar_chips.0 != Some(doc.subtree_epoch(bar))
 	{
 		let chips = bar_chips(cx.st, doc, bar);
-		cx.st.composer.bar_chips = (Some(bar.subtree()), chips);
+		cx.st.composer.bar_chips = (Some(doc.subtree_epoch(bar)), chips);
 	}
 	let chips = &cx.st.composer.bar_chips.1;
 	let shows = !chips.model.is_empty() || !chips.level.is_empty() || !chips.effort.is_empty();
@@ -1433,46 +1567,124 @@ fn bar_chips(st: &State, doc: &Document, bar: &Node) -> BarChips {
 
 /// Fills ask bar `el` with `shown` (see [`sync_ask_bar`]), its effort glyph
 /// drawn anew into `glyph`, still.
-fn draw_ask_bar<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_ask_bar(
+	ui: &mut stencil_ui::Document,
 	el: NodeId,
 	shown: &BarChips,
 	glyph: &mut kinds::effort::Glyph,
 ) {
-	ui.clear_children(el);
-	*glyph = kinds::effort::Glyph::default();
-	if !shown.model.is_empty() {
-		let model = ui.create(Tag::Span);
-		ui.add_class(model, "sf-ask-model");
-		if let Some(icon) = crate::icons::named(&shown.icon) {
-			chips::append_icon(ui, model, icon);
-		}
-		let name = ui.create(Tag::Span);
-		ui.append_text(name, &shown.model);
-		ui.append(model, name);
-		ui.append(el, model);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum AskPart {
+		Model,
+		Effort,
 	}
-	if !shown.level.is_empty() || !shown.effort.is_empty() {
-		let effort = ui.create(Tag::Span);
-		ui.add_class(effort, "sf-ask-effort");
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum ModelPart {
+		Icon,
+		Name,
+	}
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum EffortPart {
+		Glyph,
+		Label,
+	}
+	let glyph_cell = RefCell::new(glyph);
+	let reconcile_model = |ui: &mut stencil_ui::Document, model: NodeId| {
+		let mut m_rows = Vec::new();
+		if let Some(icon) = crate::icons::named(&shown.icon) {
+			m_rows.push((model, ModelPart::Icon, Some(icon)));
+		}
+		m_rows.push((model, ModelPart::Name, None));
+		ui.reconcile_children(
+			model,
+			m_rows,
+			|ui, parent, part, icon| match part {
+				ModelPart::Icon => chips::append_icon(ui, parent, icon.expect("icon")),
+				ModelPart::Name => {
+					let name = ui.create(Tag::Span);
+					ui.append_text(name, &shown.model);
+					ui.append(parent, name);
+					name
+				},
+			},
+			|ui, row, part, icon| match part {
+				ModelPart::Icon => chips::patch_icon_node(ui, row, icon.expect("icon")),
+				ModelPart::Name => ui.set_text(row, &shown.model),
+			},
+		);
+	};
+	let reconcile_effort = |ui: &mut stencil_ui::Document, effort: NodeId| {
+		let mut e_rows = Vec::new();
 		if !shown.level.is_empty() {
-			let g = ui.create(Tag::Span);
-			ui.add_class(g, "sf-effort");
-			kinds::effort::paint(ui, g, glyph, &shown.level, true);
-			ui.append(effort, g);
+			e_rows.push((effort, EffortPart::Glyph, ()));
 		}
 		if !shown.effort.is_empty() {
-			let label = ui.create(Tag::Span);
-			ui.append_text(label, &shown.effort);
-			ui.append(effort, label);
+			e_rows.push((effort, EffortPart::Label, ()));
 		}
-		ui.append(el, effort);
+		ui.reconcile_children(
+			effort,
+			e_rows,
+			|ui, parent, part, _| match part {
+				EffortPart::Glyph => {
+					let g = ui.create(Tag::Span);
+					ui.add_class(g, "sf-effort");
+					let mut glyph = glyph_cell.borrow_mut();
+					**glyph = kinds::effort::Glyph::default();
+					kinds::effort::paint(ui, g, &mut glyph, &shown.level, true);
+					ui.append(parent, g);
+					g
+				},
+				EffortPart::Label => {
+					let label = ui.create(Tag::Span);
+					ui.append_text(label, &shown.effort);
+					ui.append(parent, label);
+					label
+				},
+			},
+			|ui, row, part, _| match part {
+				EffortPart::Glyph => {
+					kinds::effort::paint(ui, row, *glyph_cell.borrow_mut(), &shown.level, true);
+				},
+				EffortPart::Label => ui.set_text(row, &shown.effort),
+			},
+		);
+	};
+	let mut rows = Vec::new();
+	if !shown.model.is_empty() {
+		rows.push((el, AskPart::Model, ()));
 	}
+	if !shown.level.is_empty() || !shown.effort.is_empty() {
+		rows.push((el, AskPart::Effort, ()));
+	}
+	ui.reconcile_children(
+		el,
+		rows,
+		|ui, parent, part, _| match part {
+			AskPart::Model => {
+				let model = ui.create(Tag::Span);
+				ui.add_class(model, "sf-ask-model");
+				ui.append(parent, model);
+				reconcile_model(ui, model);
+				model
+			},
+			AskPart::Effort => {
+				let effort = ui.create(Tag::Span);
+				ui.add_class(effort, "sf-ask-effort");
+				ui.append(parent, effort);
+				reconcile_effort(ui, effort);
+				effort
+			},
+		},
+		|ui, row, part, _| match part {
+			AskPart::Model => reconcile_model(ui, row),
+			AskPart::Effort => reconcile_effort(ui, row),
+		},
+	);
 	ui.set_attr(el, "title", tr!("view_composer.model_and_thinking_effort_change_them"));
 }
 
 /// The drawn element of the composer's bar ([`composer_bar`]).
-fn bar_el<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+fn bar_el(cx: &Cx<'_>) -> Option<NodeId> {
 	composer_bar(cx.st, cx.doc())
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el)
@@ -1481,7 +1693,7 @@ fn bar_el<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 /// Fills caption `el`: `span.sf-caption-name`, then `span.sf-caption-draft`
 /// (a pen and the preview) when `draft` isn't empty, `.sf-drafted` on `el`
 /// meanwhile. A status column shown in it ([`sync_status`]) stays first.
-fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str) {
+fn draw_caption(ui: &mut stencil_ui::Document, el: NodeId, name: &str, draft: &str) {
 	for i in (0..ui.children(el).len()).rev() {
 		let part = ui.children(el)[i];
 		if ui.has_class(part, "sf-caption-name") || ui.has_class(part, "sf-caption-draft") {

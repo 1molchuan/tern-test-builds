@@ -14,7 +14,7 @@
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Document, Key, NodeId, PointerButton, ui};
 
 use super::{
 	Tern,
@@ -30,17 +30,19 @@ use crate::session::hosts::{HostId, HostKind, HostState};
 #[derive(Default)]
 pub struct Page {
 	/// `#tn-ph-hosts`.
-	root:      NodeId,
-	/// Its list.
-	list:      NodeId,
-	/// The heading over New session and Settings (`On studio`).
-	here_head: NodeId,
+	root: NodeId,
 	/// It shows.
-	open:      bool,
-	/// What it lists.
-	shown:     Option<Vec<Item>>,
-	/// The saved hosts it offers, by address.
-	saved:     Vec<String>,
+	open: bool,
+}
+
+/// The page's inputs, including changes to an offer under the same address.
+#[derive(Default, PartialEq, Eq)]
+struct Listing {
+	hosts:  Vec<Item>,
+	#[cfg(native)]
+	saved:  Vec<OfferRow>,
+	#[cfg(native)]
+	shared: Vec<OfferRow>,
 }
 
 /// A host as the page lists it.
@@ -73,6 +75,7 @@ struct Item {
 /// A host the page offers to connect to: saved here, or saved and shared by
 /// a host's machine.
 #[cfg(native)]
+#[derive(Clone, PartialEq, Eq)]
 enum Offer {
 	/// Saved here, not in the window.
 	Saved(crate::daemon::remote::SavedHost),
@@ -80,66 +83,172 @@ enum Offer {
 	Shared(crate::session::hosts::Offered),
 }
 
+/// One row under a section offering a host to connect to.
+#[cfg(native)]
+#[derive(PartialEq, Eq)]
+struct OfferRow {
+	/// Its address (its key, and the line under its name).
+	address: String,
+	/// Its name.
+	name:    String,
+	/// What its status line says.
+	status:  String,
+	/// What a tap connects to.
+	offer:   Offer,
+	/// Saved here: the spec to forget, with the name to show.
+	forget:  Option<(crate::daemon::remote::HostSpec, String)>,
+}
+
 /// Mounts the hidden page into `<body>`.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
+	app.phone_ui.bar.hosts.root = ui!(retain ui, body =>
 		<section id="tn-ph-hosts" role="dialog" aria-modal="true" aria-labelledby="tn-ph-hosts-t"
-			tabindex="-1" hidden on:keydown={key}>
+			tabindex="-1" hidden on:keydown={|doc, ev| {
+				if ev.key == Some(Key::Escape) {
+					ev.prevent();
+					ev.stop();
+					crate::view::defer(doc, |app| {
+						let id = app.session.current_host();
+						choose(app, id);
+					});
+				}
+			}}/>
+	);
+	render(ui, app.phone_ui.bar.hosts.root, &Listing::default());
+}
+
+/// The shell and its section slots are retained together. A row is keyed
+/// inside its own section so its gesture stays with the same host.
+fn render(ui: &mut Document, root: NodeId, list: &Listing) {
+	let here = list.hosts.iter().find(|h| h.current).map_or_else(
+		|| tr!("phone.hosts.this_host").into_owned(),
+		|h| tr!("phone.hosts.on_host", host = &h.name),
+	);
+	#[cfg(native)]
+	let (saved, shared) = (!list.saved.is_empty(), !list.shared.is_empty());
+	#[cfg(wasm)]
+	let (saved, shared) = (false, false);
+	let mut hosts_group = None;
+	let mut saved_group: Option<NodeId> = None;
+	let mut shared_group: Option<NodeId> = None;
+	ui!(patch ui, root =>
+		<section>
 			<header class="hp-top">
 				<button class="icon-btn hp-gear tp-press tp-btn" aria-label={tr!("phone.hosts.settings")} title={tr!("phone.hosts.settings")}
-					on:click={|app: &mut Tern, _| {
+					on:click={|doc, _| crate::view::defer(doc, |app| {
 						close(app);
 						super::prefs::open(app, None);
-					}}><i:gear/></button>
+					})}><i:gear/></button>
 			</header>
 			<div class="hp-body">
 				<h1 id="tn-ph-hosts-t" class="hp-t">{tr!("phone.hosts.hosts")}</h1>
-				<div ref=list class="hp-list"/>
+				<div class="hp-list">
+					if !list.hosts.is_empty() {
+						<h3 class="ps-section">{tr!("phone.hosts.your_computers")}</h3>
+						<div class="ps-group hp-group" role="list" aria-label={tr!("phone.hosts.your_computers")}
+							ref={&mut hosts_group}/>
+					}
+					if saved {
+						<h3 class="ps-section">{tr!("phone.hosts.saved")}</h3>
+						<div class="ps-group hp-group" role="list" aria-label={tr!("phone.hosts.saved")}
+							ref={&mut saved_group}/>
+					}
+					if shared {
+						<h3 class="ps-section">{tr!("phone.hosts.from_your_hosts")}</h3>
+						<div class="ps-group hp-group" role="list" aria-label={tr!("phone.hosts.from_your_hosts")}
+							ref={&mut shared_group}/>
+					}
+				</div>
 				<h3 class="ps-section">{tr!("phone.hosts.add")}</h3>
 				<div class="ps-group hp-group" role="group" aria-label={tr!("phone.hosts.add")}>
-					<button ref=scan class="ps-row hp-add tp-press" type="button"
-						on:click={|app: &mut Tern, _| {
+					<button class="ps-row hp-add tp-press" type="button" hidden={!stencil_platform::camera::SUPPORTED}
+						on:click={|doc, _| crate::view::defer(doc, |app| {
 							close(app);
 							#[cfg(native)]
 							super::scan::open(app);
-						}}>
+						})}>
 						<i:scan-qr/><span class="ps-lbl">{tr!("phone.hosts.connect_a_computer")}</span><span class="ps-val">{tr!("phone.hosts.scan_its_code")}</span>
 					</button>
 					<button class="ps-row hp-add tp-press" type="button"
-						on:click={|app: &mut Tern, _| {
+						on:click={|doc, _| crate::view::defer(doc, |app| {
 							close(app);
 							Command::AddRemoteHost.run(app);
-						}}>
+						})}>
 						<i:server/><span class="ps-lbl">{tr!("phone.hosts.add_a_host_by_address")}</span><span class="ps-val">{tr!("phone.hosts.ssh_tailnet")}</span>
 					</button>
 				</div>
-				<h3 ref=here class="ps-section"/>
+				<h3 class="ps-section">{here}</h3>
 				<div class="ps-group hp-group" role="group" aria-label={tr!("phone.hosts.this_host")}>
 					<button class="ps-row hp-add tp-press" type="button"
-						on:click={|app: &mut Tern, _| {
+						on:click={|doc, _| crate::view::defer(doc, |app| {
 							close(app);
 							Command::NewSession.run(app);
 							super::phone::open(app);
-						}}>
+						})}>
 						<i:plus/><span class="ps-lbl">{tr!("phone.hosts.new_session")}</span><span class="ps-chev"><i:chev-r/></span>
 					</button>
 					<button class="ps-row hp-add tp-press" type="button"
-						on:click={|app: &mut Tern, _| {
+						on:click={|doc, _| crate::view::defer(doc, |app| {
 							close(app);
 							super::prefs::open(app, None);
-						}}>
+						})}>
 						<i:gear/><span class="ps-lbl">{tr!("phone.hosts.settings")}</span><span class="ps-chev"><i:chev-r/></span>
 					</button>
 				</div>
 			</div>
 		</section>
 	);
-	ui.set_attr(r.scan, "hidden", !stencil_platform::camera::SUPPORTED);
-	app.phone_ui.bar.hosts.root = r.root;
-	app.phone_ui.bar.hosts.list = r.list;
-	app.phone_ui.bar.hosts.here_head = r.here;
+	if let Some(group) = hosts_group {
+		ui.reconcile_children(
+			group,
+			list.hosts.iter().map(|item| (group, item.id, item)),
+			|doc, parent, _, item| {
+				let wrap = phone_swipe::wrap(doc, parent);
+				host_row(doc, wrap, item);
+				wrap
+			},
+			|doc, wrap, _, item| host_row(doc, wrap, item),
+		);
+	}
+	#[cfg(native)]
+	{
+		if let Some(group) = saved_group {
+			ui.reconcile_children(
+				group,
+				list
+					.saved
+					.iter()
+					.map(|row| (group, row.address.clone(), row)),
+				|doc, parent, _, row| {
+					let wrap = phone_swipe::wrap(doc, parent);
+					let button = saved_button(doc, wrap, row);
+					offer_acts(doc, wrap, button, row);
+					wrap
+				},
+				|doc, wrap, _, row| {
+					saved_button(doc, wrap, row);
+				},
+			);
+		}
+		if let Some(group) = shared_group {
+			ui.reconcile_children(
+				group,
+				list
+					.shared
+					.iter()
+					.map(|row| (group, row.address.clone(), row)),
+				|doc, parent, _, row| {
+					let button = doc.create(stencil_ui::Tag::Button);
+					doc.append(parent, button);
+					offer_button(doc, button, row);
+					button
+				},
+				|doc, button, _, row| offer_button(doc, button, row),
+			);
+		}
+	}
 }
 
 /// Opens the page over the window (the drawer closing under it).
@@ -149,7 +258,6 @@ pub fn open(app: &mut Tern) {
 	}
 	super::phone::close(app);
 	app.phone_ui.bar.hosts.open = true;
-	app.phone_ui.bar.hosts.shown = None;
 	let root = app.phone_ui.bar.hosts.root;
 	app.ui.remove_attr(root, "hidden");
 	app.ui.add_class(root, "on");
@@ -226,41 +334,26 @@ fn status(state: &HostState, local: bool) -> (String, &'static str) {
 	(words.into_owned(), tone)
 }
 
-/// Rebuilds the list when the hosts changed.
+/// Rebuilds the list when the hosts changed, reusing the row of a host or an
+/// offer that is still there.
 pub fn sync(app: &mut Tern) {
 	if !app.phone_ui.bar.hosts.open {
 		return;
 	}
-	let next = items(app);
 	#[cfg(native)]
-	let saved: Vec<String> = saved(app).iter().map(|h| h.spec.to_string()).collect();
-	#[cfg(wasm)]
-	let saved: Vec<String> = Vec::new();
-	if app.phone_ui.bar.hosts.shown.as_ref() == Some(&next) && app.phone_ui.bar.hosts.saved == saved
-	{
-		return;
+	let (saved, shared) = offers(app);
+	let next = Listing {
+		hosts: items(app),
+		#[cfg(native)]
+		saved,
+		#[cfg(native)]
+		shared,
+	};
+	let root = app.phone_ui.bar.hosts.root;
+	if app.ui.state::<Listing>(root) != Some(&next) {
+		render(&mut app.ui, root, &next);
+		app.ui.set_state(root, next);
 	}
-	let here = next.iter().find(|h| h.current).map_or_else(
-		|| tr!("phone.hosts.this_host").into_owned(),
-		|h| tr!("phone.hosts.on_host", host = &h.name),
-	);
-	let (list, head) = (app.phone_ui.bar.hosts.list, app.phone_ui.bar.hosts.here_head);
-	let ui = &mut app.ui;
-	ui.set_text(head, &here);
-	ui.clear_children(list);
-	if !next.is_empty() {
-		ui!(ui, list => <h3 class="ps-section">{tr!("phone.hosts.your_computers")}</h3>);
-		let group =
-			ui!(ui, list => <div class="ps-group hp-group" role="list" aria-label={tr!("phone.hosts.your_computers")}/>)
-				.root;
-		for item in &next {
-			row(ui, group, item);
-		}
-	}
-	#[cfg(native)]
-	offers(app, list);
-	app.phone_ui.bar.hosts.shown = Some(next);
-	app.phone_ui.bar.hosts.saved = saved;
 }
 
 /// The saved hosts not in the window now (none in a session that saves no
@@ -280,109 +373,118 @@ fn saved(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
 }
 
 /// The saved hosts not in the window now, then the hosts your hosts'
-/// machines saved and share, under their headings in `list`; a tap
-/// connects one. No saved ones in a session that saves no hosts.
+/// machines saved and share, as the rows the page lists; a tap connects one.
+/// No saved ones in a session that saves no hosts.
 #[cfg(native)]
-fn offers(app: &mut Tern, list: NodeId) {
-	let saved: Vec<Offer> = saved(app).into_iter().map(Offer::Saved).collect();
-	let shared: Vec<Offer> = app
+fn offers(app: &Tern) -> (Vec<OfferRow>, Vec<OfferRow>) {
+	let saved = saved(app)
+		.into_iter()
+		.map(|h| {
+			let name = h.name.clone().unwrap_or_else(|| h.spec.name());
+			OfferRow {
+				address: h.spec.to_string(),
+				name:    name.clone(),
+				status:  tr!("phone.hosts.saved_tap_to_connect").into_owned(),
+				forget:  Some((h.spec.clone(), name)),
+				offer:   Offer::Saved(h),
+			}
+		})
+		.collect();
+	let shared = app
 		.session
 		.shared_hosts()
 		.into_iter()
-		.map(Offer::Shared)
+		.map(|o| {
+			let from = app.session.host(o.from).map_or_default(|h| h.name.clone());
+			OfferRow {
+				address: o.address.clone(),
+				name:    o.name.clone(),
+				status:  tr!("phone.hosts.saved_on_host", host = &from),
+				offer:   Offer::Shared(o),
+				forget:  None,
+			}
+		})
 		.collect();
-	for (head, offers) in
-		[(tr!("phone.hosts.saved"), saved), (tr!("phone.hosts.from_your_hosts"), shared)]
-	{
-		if offers.is_empty() {
-			continue;
-		}
-		let ui = &mut app.ui;
-		ui!(ui, list => <h3 class="ps-section">{head.as_ref()}</h3>);
-		let group =
-			ui!(ui, list => <div class="ps-group hp-group" role="list" aria-label={head}/>).root;
-		for offer in offers {
-			offer_row(app, group, offer);
-		}
-	}
+	(saved, shared)
 }
 
-/// Mounts `offer`'s row into `group`: its name, address and where it is
-/// saved; a tap connects to it.
+/// Saved offers have a swipe wrapper; the button stays above its actions.
 #[cfg(native)]
-fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
-	let (name, address, status) = match &offer {
-		Offer::Saved(h) => (
-			h.name.clone().unwrap_or_else(|| h.spec.name()),
-			h.spec.to_string(),
-			tr!("phone.hosts.saved_tap_to_connect").into_owned(),
-		),
-		Offer::Shared(o) => {
-			let from = app.session.host(o.from).map_or_default(|h| h.name.clone());
-			(o.name.clone(), o.address.clone(), tr!("phone.hosts.saved_on_host", host = &from))
-		},
-	};
-	let forget = match &offer {
-		Offer::Saved(h) => Some((h.spec.clone(), name.clone())),
-		Offer::Shared(_) => None,
-	};
-	let ui = &mut app.ui;
-	let parent = if forget.is_some() {
-		phone_swipe::wrap(ui, group)
-	} else {
-		group
-	};
-	let r = ui!(ui, parent =>
-		<button class="hp-host tp-press" role="listitem"
-			aria-label={tr!(
-				"phone.hosts.saved_host_description",
-				name = &name,
-				status = &status,
-				address = &address,
-			)}>
-			<span ref=av class="hp-av" aria-hidden="true">{hosts::initial(&name)}</span>
+fn saved_button(doc: &mut Document, wrap: NodeId, row: &OfferRow) -> NodeId {
+	let button = ui!(retain doc, wrap => <button/>);
+	offer_button(doc, button, row);
+	button
+}
+
+/// Patches one offer in place. A tap connects; a hold opens its menu.
+#[cfg(native)]
+fn offer_button(doc: &mut Document, button: NodeId, row: &OfferRow) {
+	let mut av = NodeId::default();
+	let forget = row.forget.clone();
+	let offer = row.offer.clone();
+	let label = tr!(
+		"phone.hosts.saved_host_description",
+		name = &row.name,
+		status = &row.status,
+		address = &row.address,
+	);
+	ui!(patch doc, button =>
+		<button class="hp-host tp-press" role="listitem" aria-label={label}
+			on:click={move |doc, _| {
+				let offer = offer.clone();
+				crate::view::defer(doc, move |app| {
+					if phone_swipe::swallow(app) {
+						return;
+					}
+					touch::haptic(app, Haptic::Light);
+					let added = match &offer {
+						Offer::Saved(h) => app.session.add_host(&h.spec.to_string()),
+						Offer::Shared(o) => app.session.add_shared_host(o),
+					};
+					if let Err(error) = added {
+						stencil_kit::toast_level(
+							&mut app.ui,
+							stencil_kit::ToastLevel::Error,
+							&tr!("phone.hosts.could_not_connect"),
+							&error,
+						);
+					}
+					app.render();
+				});
+			}}
+			on:pointerdown={move |doc, ev| {
+				if ev.button == PointerButton::Secondary
+					&& let Some((spec, name)) = forget.clone()
+				{
+					ev.prevent();
+					crate::view::defer(doc, move |app| {
+						touch::haptic(app, Haptic::Medium);
+						saved_menu(app, spec.clone(), name.clone());
+					});
+				}
+			}}>
+			<span ref={&mut av} class="hp-av" aria-hidden="true">{hosts::initial(&row.name)}</span>
 			<span class="hp-tx">
-				<span class="hp-nm"><span class="hp-name">{name.clone()}</span></span>
-				<span class="hp-line">{address}</span>
-				<span class="hp-st">{status}</span>
+				<span class="hp-nm"><span class="hp-name">{&row.name}</span></span>
+				<span class="hp-line">{&row.address}</span>
+				<span class="hp-st">{&row.status}</span>
 			</span>
 		</button>
 	);
-	ui.style(r.av)
-		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&name));
-	if let Some((spec, name)) = forget {
-		let (held, held_name) = (spec.clone(), name.clone());
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			if ev.button == PointerButton::Secondary {
-				ev.prevent();
-				touch::haptic(app, Haptic::Medium);
-				saved_menu(app, held.clone(), held_name.clone());
-			}
-		});
-		let acts = vec![Act::new(tr!("phone.hosts.forget"), "close", move |app| {
-			super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
-		})];
-		phone_swipe::actions(ui, parent, r.root, acts);
-	}
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-		if phone_swipe::swallow(app) {
-			return;
-		}
-		touch::haptic(app, Haptic::Light);
-		let added = match &offer {
-			Offer::Saved(h) => app.session.add_host(&h.spec.to_string()),
-			Offer::Shared(o) => app.session.add_shared_host(o),
-		};
-		if let Err(error) = added {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				stencil_kit::ToastLevel::Error,
-				&tr!("phone.hosts.could_not_connect"),
-				&error,
-			);
-		}
-		app.render();
-	});
+	doc.style(av)
+		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&row.name));
+}
+
+/// Mounts `row`'s swipe-left Forget under `wrap`, over its `button`.
+#[cfg(native)]
+fn offer_acts(doc: &mut Document, wrap: NodeId, button: NodeId, row: &OfferRow) {
+	let Some((spec, name)) = row.forget.clone() else {
+		return;
+	};
+	let acts = vec![Act::new(tr!("phone.hosts.forget"), "close", move |app| {
+		super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
+	})];
+	phone_swipe::actions(doc, wrap, button, acts);
 }
 
 /// Saved host `spec`'s long-press menu, shown as `name`: Connect, Forget.
@@ -398,17 +500,20 @@ fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: Strin
 		Row::new(tr!("phone.hosts.connect"))
 			.icon(Icon::Plug)
 			.key("connect")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				if let Err(error) = app.session.add_host(&address) {
-					stencil_kit::toast_level(
-						&mut app.ui,
-						stencil_kit::ToastLevel::Error,
-						&tr!("phone.hosts.could_not_connect"),
-						&error,
-					);
-				}
-				app.render();
+			.on_click(move |doc| {
+				let address = address.clone();
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					if let Err(error) = app.session.add_host(&address) {
+						stencil_kit::toast_level(
+							&mut app.ui,
+							stencil_kit::ToastLevel::Error,
+							&tr!("phone.hosts.could_not_connect"),
+							&error,
+						);
+					}
+					app.render();
+				});
 			})
 			.mount(ui, group);
 		let spec = spec.clone();
@@ -416,18 +521,21 @@ fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: Strin
 			.icon(Icon::Trash)
 			.destructive()
 			.key("forget")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
+			.on_click(move |doc| {
+				let spec = spec.clone();
+				let name = name.clone();
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
+				});
 			})
 			.mount(ui, group);
 	});
 }
 
-/// Mounts host `item`'s row into `group`.
-fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
+/// Patches the button and available actions in the host's swipe wrapper.
+fn host_row(doc: &mut Document, wrap: NodeId, item: &Item) {
 	let id = item.id;
-	let wrap = phone_swipe::wrap(ui, group);
 	let (sessions, tabs) = item.counts;
 	let mut line = vec![item.place.clone()];
 	if let Some(user) = &item.user {
@@ -436,7 +544,8 @@ fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
 	line.push(tr!("phone.hosts.session_count", count = sessions));
 	line.push(tr!("phone.hosts.tab_count", count = tabs));
 	let line = line.join(" · ");
-	let r = ui!(ui, wrap =>
+	let mut av = NodeId::default();
+	let button = ui!(retain doc, wrap =>
 		<button class="hp-host tp-press" role="listitem" class:on={item.current}
 			aria-current={if item.current { "true" } else { "false" }}
 			aria-label={tr!(
@@ -444,45 +553,71 @@ fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
 				host = &item.name,
 				status = &item.status.0,
 				line = &line,
-			)}>
-			<span ref=av class="hp-av" aria-hidden="true">{hosts::initial(&item.name)}</span>
+			)}
+			on:click={move |doc, _| crate::view::defer(doc, move |app| {
+				if is_open(app) && !phone_swipe::swallow(app) && app.session.host(id).is_some() {
+					choose(app, id);
+				}
+			})}
+			on:pointerdown={move |doc, ev| {
+				if ev.button == PointerButton::Secondary {
+					ev.prevent();
+					crate::view::defer(doc, move |app| {
+						touch::haptic(app, Haptic::Medium);
+						menu(app, id);
+					});
+				}
+			}}>
+			<span ref={&mut av} class="hp-av" aria-hidden="true">{hosts::initial(&item.name)}</span>
 			<span class="hp-tx">
-				<span class="hp-nm"><span class="hp-name">{item.name.clone()}</span><span ref=cur class="hp-cur">{tr!("phone.hosts.current")}</span></span>
+				<span class="hp-nm"><span class="hp-name">{&item.name}</span><span class="hp-cur" hidden={!item.current}>{tr!("phone.hosts.current")}</span></span>
 				<span class="hp-line">{line}</span>
-				<span class="hp-st" data-tone={item.status.1}>{item.status.0.clone()}</span>
+				<span class="hp-st" data-tone={item.status.1}>{&item.status.0}</span>
 			</span>
 			<span class="hp-chev" aria-hidden="true"><i:chev-r/></span>
 		</button>
 	);
-	ui.set_attr(r.cur, "hidden", !item.current);
-	ui.style(r.av)
+	doc.style(av)
 		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&item.name));
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-		if !phone_swipe::swallow(app) {
-			choose(app, id);
-		}
-	});
-	ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		if ev.button == PointerButton::Secondary {
-			ev.prevent();
-			touch::haptic(app, Haptic::Medium);
-			menu(app, id);
-		}
-	});
-	if item.remote {
-		let mut acts = Vec::new();
-		if UPDATES {
-			acts.push(Act::new(tr!("phone.hosts.update"), "park", move |app| update(app, id)));
-		}
-		if item.changed {
-			acts.push(Act::new(tr!("phone.hosts.trust_key"), "park", move |app| {
-				super::prefs::host::confirm_retrust(app, id);
-			}));
-		}
-		acts.push(Act::new(tr!("phone.hosts.disconnect"), "park", move |app| disconnect(app, id)));
-		acts.push(Act::new(tr!("phone.hosts.forget"), "close", move |app| forget(app, id)));
-		phone_swipe::actions(ui, wrap, r.root, acts);
+	host_acts(doc, wrap, button, item);
+}
+
+/// Whether the swipe actions mounted on a host row still match its item.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct HostActs(bool, bool);
+
+/// Mounts host `item`'s swipe-left actions under `wrap` (Update, Trust key,
+/// Disconnect, Forget), replacing them when what they offer changes.
+fn host_acts(doc: &mut Document, wrap: NodeId, button: NodeId, item: &Item) {
+	let sig = HostActs(item.remote, item.changed);
+	if doc.state::<HostActs>(wrap) == Some(&sig) {
+		return;
 	}
+	doc.set_state(wrap, sig);
+	let existing = doc
+		.children(wrap)
+		.iter()
+		.copied()
+		.find(|&c| doc.has_class(c, "ph-sw-acts"));
+	if let Some(acts) = existing {
+		doc.remove(acts);
+	}
+	if !item.remote {
+		return;
+	}
+	let id = item.id;
+	let mut acts = Vec::new();
+	if UPDATES {
+		acts.push(Act::new(tr!("phone.hosts.update"), "park", move |app| update(app, id)));
+	}
+	if item.changed {
+		acts.push(Act::new(tr!("phone.hosts.trust_key"), "park", move |app| {
+			super::prefs::host::confirm_retrust(app, id);
+		}));
+	}
+	acts.push(Act::new(tr!("phone.hosts.disconnect"), "park", move |app| disconnect(app, id)));
+	acts.push(Act::new(tr!("phone.hosts.forget"), "close", move |app| forget(app, id)));
+	phone_swipe::actions(doc, wrap, button, acts);
 }
 
 /// Whether this build updates a remote host's Tern (the phone apps can't).
@@ -552,9 +687,11 @@ fn menu(app: &mut Tern, id: HostId) {
 			let group = phone_sheet::group(ui, parts.page, &tr!("phone.hosts.host"));
 			Row::new(tr!("phone.hosts.open"))
 				.icon(Icon::Home)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					choose(app, id);
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						choose(app, id);
+					})
 				})
 				.mount(ui, group);
 			#[cfg(native)]
@@ -563,9 +700,11 @@ fn menu(app: &mut Tern, id: HostId) {
 					.icon(Icon::Monitor)
 					.title(tr!("phone.hosts.show_another_of_its_windows"))
 					.key("windows")
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						super::picker::open_host_windows(app, id);
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							phone_sheet::close(app);
+							super::picker::open_host_windows(app, id);
+						})
 					})
 					.mount(ui, group);
 			}
@@ -574,18 +713,22 @@ fn menu(app: &mut Tern, id: HostId) {
 					.icon(Icon::Lock)
 					.title(tr!("phone.hosts.it_presented_another_key_than_the_pinned_one"))
 					.key("retrust")
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						super::prefs::host::confirm_retrust(app, id);
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							phone_sheet::close(app);
+							super::prefs::host::confirm_retrust(app, id);
+						})
 					})
 					.mount(ui, group);
 			}
 			if remote && UPDATES {
 				Row::new(tr!("phone.hosts.update_tern_there"))
 					.icon(Icon::Download)
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						update(app, id);
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							phone_sheet::close(app);
+							update(app, id);
+						})
 					})
 					.mount(ui, group);
 			}
@@ -597,13 +740,21 @@ fn menu(app: &mut Tern, id: HostId) {
 					.icon(Icon::ArrowUp)
 					.disabled(!up)
 					.key("move-up")
-					.on_click(move |app| super::prefs::host::move_host(app, id, true))
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							super::prefs::host::move_host(app, id, true);
+						})
+					})
 					.mount(ui, group);
 				Row::new(tr!("phone.hosts.move_down"))
 					.icon(Icon::ArrowDown)
 					.disabled(!down)
 					.key("move-down")
-					.on_click(move |app| super::prefs::host::move_host(app, id, false))
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							super::prefs::host::move_host(app, id, false);
+						})
+					})
 					.mount(ui, group);
 				let address = app
 					.session
@@ -615,27 +766,34 @@ fn menu(app: &mut Tern, id: HostId) {
 					.icon(Icon::Bell)
 					.title(tr!("phone.hosts.say_when_it_can_t_be_reached_or"))
 					.key("notices")
-					.switch(!quiet, move |app, on| {
-						app.session.set_host_quiet(&address, !on);
-						app.render();
+					.switch(!quiet, move |doc, on| {
+						let address = address.clone();
+						crate::view::defer(doc, move |app| {
+							app.session.set_host_quiet(&address, !on);
+							app.render();
+						});
 					})
 					.mount(ui, group);
 				Row::new(tr!("phone.hosts.disconnect"))
 					.icon(Icon::Plug)
 					.title(tr!("phone.hosts.it_stays_saved_its_tabs_keep_running_there"))
 					.key("disconnect")
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						disconnect(app, id);
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							phone_sheet::close(app);
+							disconnect(app, id);
+						})
 					})
 					.mount(ui, group);
 				Row::new(tr!("phone.hosts.forget_2"))
 					.icon(Icon::Trash)
 					.destructive()
 					.key("forget")
-					.on_click(move |app| {
-						phone_sheet::close(app);
-						forget(app, id);
+					.on_click(move |doc| {
+						crate::view::defer(doc, move |app| {
+							phone_sheet::close(app);
+							forget(app, id);
+						})
 					})
 					.mount(ui, group);
 			}
@@ -654,16 +812,6 @@ fn choose(app: &mut Tern, id: HostId) {
 	}
 	if !super::phone::hostless(app) || app.session.current_host() != crate::session::hosts::LOCAL {
 		super::phone::open(app);
-	}
-}
-
-/// The page's keys: Esc goes to the current host's Home.
-fn key(app: &mut Tern, ev: &mut Event) {
-	if ev.key == Some(Key::Escape) {
-		ev.prevent();
-		ev.stop();
-		let id = app.session.current_host();
-		choose(app, id);
 	}
 }
 

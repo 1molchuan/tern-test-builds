@@ -30,19 +30,20 @@ mod run;
 mod script;
 mod tabs;
 
-use stencil_code::{CodeMut, MenuContext, keys::Chord as CodeChord};
+use stencil_code::{MenuContext, keys::Chord as CodeChord};
 use stencil_db::sqlite::run::Scope;
 use stencil_i18n::tr;
-use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
+use stencil_kit::{Axis, DialogHandle, Kbds, MenuChild, Split, SplitAction, SplitHandle};
 use stencil_system::DialogResult;
 use stencil_tern_icons::Icon;
-use stencil_textbuf::Transaction;
-use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, css::Length, ui};
+use stencil_ui::{
+	Document, Event, EventKind, Key, NodeId, RetainedComponent, Tag, css::Length, ui,
+};
 
 pub use self::{
 	close::{guard_close, project_saved, project_unsaved},
 	log::{LogView, find as find_log, focused as log_focused, mount_log, sync_log},
-	results::{grid_event, load_all, plot_feed, select_rows, with_grid},
+	results::{load_all, plot_feed, select_rows},
 	script::Script,
 	tabs::{flush, insert_text, open_sql, save_files},
 };
@@ -53,26 +54,104 @@ use crate::{
 	view::{Tern, keymap::sqlite::execute::Key as Chord},
 };
 
+#[derive(Clone, Copy)]
+enum ExecAct {
+	NewTab,
+	Run(Scope),
+	Stop,
+	MoreMenu(NodeId),
+}
+
+#[derive(Default)]
+struct ExecuteProps {
+	can_run: bool,
+	running: bool,
+	chips:   Vec<tabs::Chip>,
+}
+
+#[derive(Default)]
+struct ExecuteState {
+	props: ExecuteProps,
+	strip: NodeId,
+	frame: NodeId,
+}
+
+struct ExecutePane;
+
+impl RetainedComponent for ExecutePane {
+	type Action = ExecAct;
+	type Props<'a> = ExecuteProps;
+	type State = ExecuteState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Section);
+		doc.append(parent, root);
+		(root, ExecuteState { props, ..Default::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let p = &state.props;
+		let fresh = state.frame == NodeId::default();
+		let mut bar = NodeId::default();
+		let run_dis = (!p.can_run).then_some("");
+		let stop_dis = (!p.running).then_some("");
+		let kbds = Kbds::default().keys(&["⌘", "⏎"]);
+		ui!(patch doc, root =>
+			<section class="sq-area sq-execute" class:running={p.running} aria-label={tr!("sqlite.execute.execute_sql")}>
+			<div ref={&mut bar} class="sq-x-bar" aria-label={tr!("sqlite.execute.execute_sql")}>
+				<div ref={&mut state.strip} class="sq-x-tabs"/>
+				<button class="icon-btn sq-hb sq-x-add" aria-label={tr!("sqlite.execute.new_sql_tab")}
+					on:click={ExecAct::NewTab}><i:plus/></button>
+				<span class="sq-sp"/>
+				<span class="sq-x-acts sq-hbs" on:pointerdown={|_, ev| ev.stop()}>
+					<button class="btn sm sq-x-run" class:dis={!p.can_run} class:busy={p.running}
+						disabled={run_dis} title={chord_title(Chord::Execute)} aria-label={Chord::Execute.label()}
+						on:click={ExecAct::Run(Scope::All)}>
+						<i:play/><span class="lbl">{tr!("sqlite.execute.execute")}</span><Kbds props={kbds}/>
+					</button>
+					<button class="icon-btn sq-hb" class:dis={!p.can_run} disabled={run_dis}
+						title={chord_title(Chord::ExecuteLine)} aria-label={Chord::ExecuteLine.label()}
+						on:click={ExecAct::Run(Scope::Line)}><i:corner-down-right/></button>
+					<button class="icon-btn sq-hb sq-x-stop" class:dis={!p.running} disabled={stop_dis}
+						title={chord_title(Chord::Stop)} aria-label={Chord::Stop.label()}
+						on:click={ExecAct::Stop}><i:stop/></button>
+					<span class="sq-div"/>
+					<button class="icon-btn sq-hb" aria-label={tr!("sqlite.execute.sql_menu")} title="SQL"
+						on:click={move |doc, ev| doc.emit(ev.current, ExecAct::MoreMenu(ev.current))}><i:more/></button>
+				</span>
+			</div>
+			<div ref={&mut state.frame} class="sq-x-frame"/>
+			</section>
+		);
+		if fresh {
+			stencil_kit::Toolbar::attach(doc, bar);
+			stencil_kit::Tabs::<()>::attach(doc, state.strip, "SQL tabs");
+		}
+		tabs::render_strip(doc, state.strip, &p.chips);
+	}
+}
+
+/// Whether a SQL completion list is open in [`ExecuteView::eds`] (read
+/// synchronously by [`stencil_code::CodePolicy::keeps`]).
+#[derive(Clone, Copy, Default)]
+pub(super) struct CompletionOpen(pub(super) bool);
+
 /// The Execute SQL area.
 pub struct ExecuteView {
 	/// `.sq-area.sq-execute`.
 	pub root:         NodeId,
-	/// The tab chips.
-	strip:            NodeId,
-	/// Execute all.
-	run_btn:          NodeId,
-	/// Execute current line.
-	line_btn:         NodeId,
-	/// Stop.
-	stop_btn:         NodeId,
-	/// The editor/results split's container.
-	frame:            NodeId,
 	/// Editor │ results.
 	split:            SplitHandle,
 	/// Results / messages.
 	lower:            SplitHandle,
 	/// The editors' container.
 	eds:              NodeId,
+	/// The window's wake for new SQL tab documents.
+	waker:            stencil_thread::Wake,
 	/// The results pane.
 	res:              results::Pane,
 	/// The SQL tabs.
@@ -94,8 +173,6 @@ pub struct ExecuteView {
 	zoom:             i16,
 	/// What the editors last showed of the settings.
 	applied:          Option<Applied>,
-	/// The strip's last content.
-	strip_shown:      Option<Vec<tabs::Chip>>,
 	/// The tabs' text waits to go into the project.
 	persist_due:      bool,
 	/// The tab being renamed inline: its key.
@@ -104,6 +181,9 @@ pub struct ExecuteView {
 	close_after_save: Option<u32>,
 	/// A tab chip being dragged.
 	chip_drag:        Option<tabs::ChipDrag>,
+	/// Document time when a dragged chip released, to suppress its trailing
+	/// click.
+	drag_ended_at:    Option<f64>,
 	/// The Save as view dialog, while open.
 	view_dialog:      Option<DialogHandle>,
 	/// A close of the database waiting on the area's questions.
@@ -134,9 +214,14 @@ struct Applied {
 }
 
 impl ExecuteView {
+	fn parts<'a>(&self, doc: &'a Document) -> &'a ExecuteState {
+		doc.component_state::<ExecutePane>(self.root)
+			.expect("mounted SQL editor")
+	}
+
 	/// Whether it waits for a job of its own (statements, result pages).
 	pub fn busy(&self) -> bool {
-		self.running.is_some() || self.tabs.iter().any(|t| t.results.busy())
+		self.running.is_some() || self.tabs.iter().any(|t| t.results.borrow().busy())
 	}
 
 	/// The current tab.
@@ -156,52 +241,36 @@ impl ExecuteView {
 }
 
 /// Mounts block `id`'s Execute SQL area into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
-	let r = ui!(ui, parent =>
-		<section class="sq-area sq-execute" aria-label={tr!("sqlite.execute.execute_sql")}>
-			<div ref=bar class="sq-x-bar">
-				<div ref=strip class="sq-x-tabs"/>
-				<button class="icon-btn sq-hb sq-x-add" aria-label={tr!("sqlite.execute.new_sql_tab")}
-					on:click={move |app: &mut Tern, _| tabs::new_tab(app, id, None, String::new())}><i:plus/></button>
-				<span class="sq-sp"/>
-				<span class="sq-x-acts sq-hbs" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-					<button ref=run class="btn sm sq-x-run"
-						on:click={move |app: &mut Tern, _| run::execute(app, id, Scope::All)}>
-						<i:play/><span class="lbl">{tr!("sqlite.execute.execute")}</span><Kbds keys={&["⌘", "⏎"]}/>
-					</button>
-					<button ref=line class="icon-btn sq-hb"
-						on:click={move |app: &mut Tern, _| run::execute(app, id, Scope::Line)}><i:corner-down-right/></button>
-					<button ref=stop class="icon-btn sq-hb sq-x-stop"
-						on:click={move |app: &mut Tern, _| run::stop(app, id)}><i:stop/></button>
-					<span class="sq-div"/>
-					<button class="icon-btn sq-hb" aria-label={tr!("sqlite.execute.sql_menu")} title="SQL"
-						on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
-				</span>
-			</div>
-			<div ref=frame class="sq-x-frame"/>
-		</section>
-	);
-	stencil_kit::Toolbar::attach(ui, r.bar);
-	ui.set_attr(r.bar, "aria-label", tr!("sqlite.execute.execute_sql"));
-	for (node, chord) in
-		[(r.run, Chord::Execute), (r.line, Chord::ExecuteLine), (r.stop, Chord::Stop)]
-	{
-		ui.set_attr(node, "title", chord_title(chord));
-		ui.set_attr(node, "aria-label", chord.label());
-	}
-	stencil_kit::Tabs::<Tern>::attach(ui, r.strip, "SQL tabs");
-	let (split, lower, eds, res) = mount_panes(ui, r.frame, id, false, 500, 720);
-	let phone = phone::mount(ui, r.root, r.frame, id);
+pub fn mount(
+	ui: &mut Document,
+	parent: NodeId,
+	id: u64,
+	waker: stencil_thread::Wake,
+) -> ExecuteView {
+	let root = ui.mount_component::<ExecutePane>(parent, ExecuteProps::default());
+	let parts = ui
+		.component_state::<ExecutePane>(root)
+		.expect("mounted SQL editor");
+	let (strip, frame) = (parts.strip, parts.frame);
+	ui.on_action(root, move |doc, act: &ExecAct| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			ExecAct::NewTab => tabs::new_tab(app, id, None, String::new()),
+			ExecAct::Run(scope) => run::execute(app, id, scope),
+			ExecAct::Stop => run::stop(app, id),
+			ExecAct::MoreMenu(anchor) => more_menu_at(app, id, anchor),
+		});
+		true
+	});
+	tabs::wire_strip(ui, strip, id);
+	let (split, lower, eds, res) = mount_panes(ui, frame, id, false, 500, 720);
+	let phone = phone::mount(ui, root, frame, id);
 	ExecuteView {
-		root: r.root,
-		strip: r.strip,
-		run_btn: r.run,
-		line_btn: r.line,
-		stop_btn: r.stop,
-		frame: r.frame,
+		root,
 		split,
 		lower,
 		eds,
+		waker,
 		res,
 		tabs: Vec::new(),
 		current: 0,
@@ -212,64 +281,103 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 		completion: None,
 		zoom: 0,
 		applied: None,
-		strip_shown: None,
 		persist_due: false,
 		renaming: None,
 		close_after_save: None,
 		chip_drag: None,
+		drag_ended_at: None,
 		view_dialog: None,
 		guard: None,
 		phone,
 	}
 }
 
+fn mount_split(
+	ui: &mut Document,
+	parent: NodeId,
+	axis: Axis,
+	fraction: f32,
+	default_fraction: f32,
+	min: (f32, f32),
+	label: String,
+	editor: bool,
+) -> SplitHandle {
+	let split = ui.mount_component::<Split<()>>(
+		parent,
+		Split::<()>::default()
+			.axis(axis)
+			.fraction(fraction)
+			.default_fraction(default_fraction)
+			.min(min.0, min.1)
+			.label(label),
+	);
+	ui.on_action::<SplitAction>(split, move |doc, action| {
+		let SplitAction::Resize(f) = *action;
+		crate::view::defer(doc, move |app| save_split(app, f, editor));
+		true
+	});
+	Split::<()>::handle(&ui, split).expect("the split mounted")
+}
+
 /// Mounts the editor/results split (side by side with `tiling`) into
 /// `frame` with the fractions (per mille) the settings keep: the split,
 /// the lower split, the editors' container and the results pane.
 fn mount_panes(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	frame: NodeId,
 	id: u64,
 	tiling: bool,
 	editor: u16,
 	results: u16,
 ) -> (SplitHandle, SplitHandle, NodeId, results::Pane) {
-	let split = Split::<Tern>::default()
-		.axis(if tiling { Axis::Row } else { Axis::Column })
-		.fraction(f32::from(editor) / 1000.0)
-		.default_fraction(0.5)
-		.min(80.0, 96.0)
-		.label(tr!("sqlite.execute.resize_the_editor_and_the_results"))
-		.on_resize(move |app: &mut Tern, &f| save_split(app, f, true))
-		.mount(ui, frame);
-	let eds = ui!(ui, split.first =>
-		<div class="sq-x-eds" on:keydown={move |app: &mut Tern, ev| editor_keys(app, id, ev)}
-			on:dragover={|_app: &mut Tern, ev| {
-				if ev.data.as_ref().is_some_and(|d| d.files.len() == 1) {
-					ev.set_drop_operation(Some(stencil_ui::DropOp::Copy));
-					ev.prevent();
-					ev.stop();
-				}
-			}}
-			on:drop={move |app: &mut Tern, ev| {
-				let file = ev.data.as_ref().filter(|d| d.files.len() == 1).map(|d| d.files[0].clone());
-				if let Some(path) = file {
-					ev.prevent();
-					ev.stop();
-					tabs::drop_file(app, id, &path);
-				}
-			}}/>
-	)
-	.root;
-	let lower = Split::<Tern>::default()
-		.axis(Axis::Column)
-		.fraction(f32::from(results) / 1000.0)
-		.default_fraction(0.72)
-		.min(64.0, 44.0)
-		.label(tr!("sqlite.execute.resize_the_results_and_the_messages"))
-		.on_resize(move |app: &mut Tern, &f| save_split(app, f, false))
-		.mount(ui, split.second);
+	let split = mount_split(
+		ui,
+		frame,
+		if tiling { Axis::Row } else { Axis::Column },
+		f32::from(editor) / 1000.0,
+		0.5,
+		(80.0, 96.0),
+		tr!("sqlite.execute.resize_the_editor_and_the_results").into_owned(),
+		true,
+	);
+	let eds = ui.create(Tag::Div);
+	ui.add_class(eds, "sq-x-eds");
+	ui.set_state(eds, CompletionOpen(false));
+	ui.append(split.first, eds);
+	ui.on(eds, EventKind::KeyDown, move |doc, ev| editor_keys_at(doc, eds, id, ev));
+	ui.on(eds, EventKind::DragOver, |_, ev| {
+		if ev.data.as_ref().is_some_and(|d| d.files.len() == 1) {
+			ev.set_drop_operation(Some(stencil_ui::DropOp::Copy));
+			ev.prevent();
+			ev.stop();
+		}
+	});
+	ui.on(eds, EventKind::Drop, move |doc, ev| {
+		let file = ev
+			.data
+			.as_ref()
+			.filter(|d| d.files.len() == 1)
+			.map(|d| d.files[0].clone());
+		if let Some(path) = file {
+			ev.prevent();
+			ev.stop();
+			crate::view::defer(doc, move |app| tabs::drop_file(app, id, &path));
+		}
+	});
+	let lower = mount_split(
+		ui,
+		split.second,
+		Axis::Column,
+		f32::from(results) / 1000.0,
+		0.72,
+		(64.0, 44.0),
+		tr!("sqlite.execute.resize_the_results_and_the_messages").into_owned(),
+		false,
+	);
 	let res = results::mount(ui, lower.first, lower.second, id);
+	super::attach_execution(ui, eds);
+	super::attach_execution(ui, res.root);
+	super::attach_execution(ui, res.msg_root);
 	(split, lower, eds, res)
 }
 
@@ -304,7 +412,7 @@ fn chord_title(chord: Chord) -> String {
 }
 
 /// A chord's keycaps for a menu row.
-fn chord_sub(chord: Chord) -> stencil_ui::Fragment<Tern> {
+fn chord_sub(chord: Chord) -> MenuChild {
 	crate::view::menus::chord(&super::super::keymap::shown_caps(
 		&super::super::keymap::Action::Sqlite(super::super::keymap::SqliteChord::Execute(chord)),
 	))
@@ -316,7 +424,7 @@ fn chord_sub(chord: Chord) -> stencil_ui::Fragment<Tern> {
 pub fn prepare(app: &mut Tern) {
 	let ids: Vec<u64> = app
 		.stage
-		.sqlite_views_ref()
+		.registered_views::<crate::view::sqlite::SqliteView>()
 		.filter(|v| v.is_open() && !v.execute.loaded)
 		.map(|v| v.id)
 		.collect();
@@ -328,9 +436,9 @@ pub fn prepare(app: &mut Tern) {
 
 /// Brings the area up to date with the view, its block and the settings.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
-	block: &SqliteBlock,
+	_block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
 	apply_settings(ui, view, settings);
@@ -339,27 +447,16 @@ pub fn sync(
 	let in_editor = ui
 		.focused()
 		.is_some_and(|f| f == eds || ui.ancestors(f).any(|a| a == eds));
-	if !in_editor && let Some(c) = view.execute.completion.take() {
-		complete::remove(ui, c);
+	if !in_editor {
+		complete::remove(ui, &mut view.execute);
 	}
-	tabs::sync_strip(ui, view, block, settings);
-	results::sync(ui, view, settings);
 	let running = view.execute.running.is_some();
-	let open = view.is_open();
-	let x = &view.execute;
-	let can = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
-		if on {
-			ui.remove_attr(node, "disabled");
-		} else {
-			ui.set_attr(node, "disabled", "");
-		}
-		ui.toggle_class(node, "dis", !on);
-	};
-	can(ui, x.run_btn, open && !running);
-	can(ui, x.line_btn, open && !running);
-	can(ui, x.stop_btn, running);
-	ui.toggle_class(x.run_btn, "busy", running);
-	ui.toggle_class(view.execute.root, "running", running);
+	ui.patch_component::<ExecutePane>(view.execute.root, ExecuteProps {
+		can_run: view.is_open() && !running,
+		running,
+		chips: tabs::chips(&view.execute, settings),
+	});
+	results::sync(ui, view, settings);
 	if super::phone_query::on(ui) {
 		phone::sync(ui, view, in_editor);
 	} else {
@@ -382,7 +479,7 @@ const fn wrap_mode(wrap: crate::settings::sqlite::Wrap) -> stencil_code::WrapMod
 
 /// Applies the editor settings (font, size, zoom, tabs, wrap) to every
 /// tab and the tiling to the split.
-fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSettings) {
+fn apply_settings(ui: &mut Document, view: &mut SqliteView, settings: &SqliteSettings) {
 	let x = &mut view.execute;
 	let base = i32::from(super::code_font_px(settings.editor_font_size.max(6)));
 	let size = u16::try_from((base + i32::from(x.zoom)).clamp(6, 40)).unwrap_or(13);
@@ -440,36 +537,40 @@ fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSet
 /// Mounts the split again for the other tiling, moving the editors and
 /// the results into it.
 fn retile(
-	ui: &mut Ui<Tern>,
-	id: u64,
+	ui: &mut Document,
+	_id: u64,
 	x: &mut ExecuteView,
 	want: &Applied,
 	settings: &SqliteSettings,
 ) {
 	let old = (x.split.root, x.eds, x.res.root, x.res.msg_root);
-	let split = Split::<Tern>::default()
-		.axis(if want.tiling { Axis::Row } else { Axis::Column })
-		.fraction(f32::from(settings.editor_split) / 1000.0)
-		.default_fraction(0.5)
-		.min(80.0, 96.0)
-		.label(tr!("sqlite.execute.resize_the_editor_and_the_results"))
-		.on_resize(move |app: &mut Tern, &f| save_split(app, f, true))
-		.mount(ui, x.frame);
-	let lower = Split::<Tern>::default()
-		.axis(Axis::Column)
-		.fraction(f32::from(settings.results_split) / 1000.0)
-		.default_fraction(0.72)
-		.min(64.0, 44.0)
-		.label(tr!("sqlite.execute.resize_the_results_and_the_messages"))
-		.on_resize(move |app: &mut Tern, &f| save_split(app, f, false))
-		.mount(ui, split.second);
+	let frame = x.parts(ui).frame;
+	let split = mount_split(
+		ui,
+		frame,
+		if want.tiling { Axis::Row } else { Axis::Column },
+		f32::from(settings.editor_split) / 1000.0,
+		0.5,
+		(80.0, 96.0),
+		tr!("sqlite.execute.resize_the_editor_and_the_results").into_owned(),
+		true,
+	);
+	let lower = mount_split(
+		ui,
+		split.second,
+		Axis::Column,
+		f32::from(settings.results_split) / 1000.0,
+		0.72,
+		(64.0, 44.0),
+		tr!("sqlite.execute.resize_the_results_and_the_messages").into_owned(),
+		false,
+	);
 	ui.append(split.first, old.1);
 	ui.append(lower.first, old.2);
 	ui.append(lower.second, old.3);
 	ui.remove(old.0);
 	x.split = split;
 	x.lower = lower;
-	let _ = id;
 }
 
 /// Takes the area's job results (statements, result pages) and its SQL
@@ -490,7 +591,7 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 	let now = app.ui.now;
 	let shown: Vec<u64> = app
 		.stage
-		.sqlite_views_ref()
+		.registered_views::<crate::view::sqlite::SqliteView>()
 		.filter(|v| {
 			app.session
 				.pane(v.id)
@@ -502,16 +603,20 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 	let Tern { ui, stage, .. } = app;
 	let mut frames = false;
 	for id in shown {
-		let Some(view) = stage.sqlite_mut(id) else {
+		let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 			continue;
 		};
 		let x = &mut view.execute;
 		let current = x.current;
 		if let Some(tab) = x.tabs.get_mut(current) {
-			frames |= tab.code.tick(ui, &mut tab.doc, now, window);
+			frames |= tab.code.tick(ui, now, window);
 		}
 	}
-	let ids: Vec<u64> = app.stage.sqlite_views_ref().map(|v| v.id).collect();
+	let ids: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::sqlite::SqliteView>()
+		.map(|v| v.id)
+		.collect();
 	for id in ids {
 		frames |= log::tick(app, id, window);
 	}
@@ -521,17 +626,13 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 /// Whether `chord` can run in `view` now (never while focus is in the
 /// right sheet, whose own chords share keys).
 pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
-	let in_sheet = app
-		.ui
-		.focused()
-		.is_some_and(|f| f == view.sheet || app.ui.ancestors(f).any(|a| a == view.sheet));
-	if in_sheet {
+	if view.in_sheet(&app.ui) {
 		return false;
 	}
 	let x = &view.execute;
 	let open = view.is_open();
 	let running = x.running.is_some();
-	let has_rows = x.tab().is_some_and(|t| t.results.has_rows());
+	let has_rows = x.tab().is_some_and(|t| t.results.borrow().has_rows());
 	let editor = editor_focused(app, view);
 	match chord {
 		Chord::Execute | Chord::ExecuteLine => open && !running,
@@ -552,7 +653,12 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		Chord::CopyHeaders | Chord::CopySql => results::focused(app, view) && has_rows,
 		// A query exports through its SQL, `… RETURNING` rows as captured.
 		Chord::ExportCsv | Chord::ExportJson => has_rows,
-		Chord::SaveView => view.writable() && x.tab().is_some_and(|t| t.results.query().is_some()),
+		Chord::SaveView => {
+			view.writable()
+				&& x
+					.tab()
+					.is_some_and(|t| t.results.borrow().query().is_some())
+		},
 	}
 }
 
@@ -597,7 +703,10 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 
 /// Zooms block `id`'s editors a step in (`1`), out (`-1`) or back (`0`).
 fn zoom(app: &mut Tern, id: u64, by: i16) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		let x = &mut view.execute;
 		x.zoom = if by == 0 {
 			0
@@ -619,14 +728,17 @@ pub fn editor_focused(app: &Tern, view: &SqliteView) -> bool {
 /// SQL Log's among them (the editor chords apply there).
 pub fn any_editor_focused(app: &Tern) -> bool {
 	super::focused(app)
-		.and_then(|id| app.stage.sqlite(id))
+		.and_then(|id| app.stage.registered::<crate::view::sqlite::SqliteView>(id))
 		.is_some_and(|v| editor_focused(app, v) || log::editor_focused(app, v))
 }
 
 /// Gives block `id`'s current SQL editor keyboard focus.
 pub fn focus_editor(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(tab) = stage.sqlite_mut(id).and_then(|v| v.execute.tab_mut()) {
+	if let Some(tab) = stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.execute.tab_mut())
+	{
 		tab.code.focus(ui);
 	}
 }
@@ -636,7 +748,7 @@ pub fn focus_editor(app: &mut Tern, id: u64) {
 pub fn copy(app: &mut Tern, id: u64) -> bool {
 	let in_results = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| results::focused(app, v));
 	in_results && results::copy(app, id, results::CopyMode::Plain)
 }
@@ -644,12 +756,15 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 /// ⌘F in the area: the editor's find bar; whether it took the key.
 pub fn find(app: &mut Tern, id: u64) -> bool {
 	let Tern { ui, stage, .. } = app;
-	let Some(tab) = stage.sqlite_mut(id).and_then(|v| v.execute.tab_mut()) else {
+	let Some(tab) = stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(|v| v.execute.tab_mut())
+	else {
 		return false;
 	};
 	tab.code
-		.open_find(ui, &tab.doc, stencil_code::find::Mode::Find, false);
-	true
+		.with(ui, |ui, cv, doc| cv.open_find(ui, doc, stencil_code::find::Mode::Find, false))
+		.is_some()
 }
 
 /// Reads the active SQL tab without serializing the area's other editors.
@@ -658,24 +773,25 @@ pub(super) fn read(view: &SqliteView, caps: &super::super::read::Caps) -> serde_
 	let Some(tab) = view.execute.tab() else {
 		return serde_json::Value::Null;
 	};
-	let end = if caps.lines >= tab.doc.text.len_lines() {
-		tab.doc.text.len()
+	let doc = tab.doc.borrow();
+	let end = if caps.lines >= doc.text.len_lines() {
+		doc.text.len()
 	} else {
-		tab.doc.text.line_to_byte(caps.lines)
+		doc.text.line_to_byte(caps.lines)
 	};
-	let char_end: usize = tab
-		.doc
+	let char_end: usize = doc
 		.text
 		.chars_at(0)
-		.take(caps.chars.min(tab.doc.text.byte_to_char(end)))
+		.take(caps.chars.min(doc.text.byte_to_char(end)))
 		.map(char::len_utf8)
 		.sum();
-	let sql = tab.doc.text.text(0..end.min(char_end));
+	let sql = doc.text.text(0..end.min(char_end));
 	let mut value = json!({
-		"sql": sql, "sql_more": tab.doc.text.len_lines().saturating_sub(caps.lines),
+		"sql": sql, "sql_more": doc.text.len_lines().saturating_sub(caps.lines),
 		"sql_chars_clipped": char_end < end,
 	});
-	match &tab.results {
+	drop(doc);
+	match &*tab.results.borrow() {
 		results::Results::None => {},
 		results::Results::Query { model, .. } => {
 			if let serde_json::Value::Object(fields) = super::read_query(model, caps) {
@@ -723,27 +839,34 @@ pub(super) fn read(view: &SqliteView, caps: &super::super::read::Caps) -> serde_
 
 /// The area's `state`: tabs, the running state, the last message, the
 /// results, diagnostics, completion and the log.
-pub fn state(view: &SqliteView) -> serde_json::Value {
+pub fn state(view: &SqliteView, doc: &stencil_ui::Document) -> serde_json::Value {
 	let x = &view.execute;
 	let tabs: Vec<serde_json::Value> = x
 		.tabs
 		.iter()
 		.map(|t| {
+			let code_doc = t.doc.borrow();
+			let view = t.code.view(doc);
 			serde_json::json!({
 				"key": t.key,
 				"title": t.title,
 				"file": t.file,
 				"modified": t.modified,
-				"text": t.doc.text.to_string(),
-				"caret": t.code.selections().primary().head,
-				"read_only": t.doc.read_only(),
+				"text": code_doc.text.to_string(),
+				"caret": view.map_or(0, |cv| cv.selections().primary().head),
+				"read_only": code_doc.read_only(),
 				"message": t.message.text,
 				"error": t.message.error,
-				"results": t.results.state(),
-				"diagnostics": t.code.diagnostics().iter().map(|d| serde_json::json!({
-					"from": d.range.start, "to": d.range.end, "message": d.message,
-				})).collect::<Vec<_>>(),
-				"note": t.code.diagnostic_note(),
+				"results": t.results.borrow().state(),
+				"diagnostics": view.map_or_else(Vec::new, |cv| {
+					cv.diagnostics()
+						.iter()
+						.map(|d| serde_json::json!({
+							"from": d.range.start, "to": d.range.end, "message": d.message,
+						}))
+						.collect::<Vec<_>>()
+				}),
+				"note": view.and_then(|cv| cv.diagnostic_note()),
 			})
 		})
 		.collect();
@@ -751,7 +874,7 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 		serde_json::json!({
 			"prefix": c.word.prefix,
 			"qualifier": c.word.qualifier,
-			"selected": c.chosen().map(|h| h.label.clone()),
+			"selected": c.chosen(doc).map(|h| h.label.clone()),
 			"items": c.hits.iter().take(20).map(|h| serde_json::json!({ "label": h.label, "kind": h.kind.code() })).collect::<Vec<_>>(),
 			"count": c.hits.len(),
 		})
@@ -768,13 +891,9 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 
 /// Keys inside the editors while the completion list is open: ↑ ↓ move,
 /// ⏎ ⇥ insert, Esc closes (the editor keeps them through
-/// [`keeps`]).
-fn editor_keys(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app
-		.stage
-		.sqlite(id)
-		.is_none_or(|v| v.execute.completion.is_none())
-	{
+/// [`stencil_code::CodePolicy::keeps`]).
+fn editor_keys_at(doc: &mut Document, eds: NodeId, id: u64, ev: &mut Event) {
+	if !doc.state::<CompletionOpen>(eds).is_some_and(|c| c.0) {
 		return;
 	}
 	let Some(key) = ev.key else {
@@ -784,76 +903,29 @@ fn editor_keys(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	}
 	match key {
+		Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Tab | Key::Escape => {},
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+	crate::view::defer(doc, move |app| match key {
 		Key::Up => complete::step(app, id, -1),
 		Key::Down => complete::step(app, id, 1),
 		Key::PageUp => complete::step(app, id, -8),
 		Key::PageDown => complete::step(app, id, 8),
 		Key::Enter | Key::Tab => complete::accept(app, id, None),
 		Key::Escape => complete::close(app, id),
-		_ => return,
-	}
-	ev.prevent();
-	ev.stop();
-}
-
-/// Whether the focused SQL editor leaves `press` to the area (the
-/// completion list's keys while it is open).
-pub fn keeps(app: &Tern, press: &KeyPress) -> bool {
-	let Some(view) = super::focused(app).and_then(|id| app.stage.sqlite(id)) else {
-		return false;
-	};
-	if view.execute.completion.is_none() || !editor_focused(app, view) {
-		return false;
-	}
-	let m = press.mods;
-	!(m.primary || m.secondary || m.alt)
-		&& matches!(
-			press.key,
-			Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Tab | Key::Escape
-		)
-}
-
-/// SQL tab `slot`'s code view of block `block` with its document
-/// (`CodeHost::code`).
-pub fn code(app: &mut Tern, block: u64, slot: u32) -> Option<CodeMut<'_, Tern>> {
-	if slot == log::SLOT {
-		return log::code(app, block);
-	}
-	let Tern { ui, stage, .. } = app;
-	let tab = stage
-		.sqlite_mut(block)?
-		.execute
-		.tabs
-		.iter_mut()
-		.find(|t| t.key == slot)?;
-	Some(CodeMut { ui, view: &mut tab.code, doc: stencil_code::DocMut::from(&mut tab.doc) })
-}
-
-/// The user edited SQL tab `slot` of block `block` (`CodeHost::edited`):
-/// it is modified, its text goes into the project soon, completion
-/// follows the typing.
-pub fn edited(app: &mut Tern, block: u64, slot: u32, tx: &Transaction) {
-	if slot != log::SLOT {
-		tabs::edited(app, block, slot, tx);
-	}
-}
-
-/// The carets moved in SQL tab `slot` (`CodeHost::selection_changed`):
-/// a completion list whose word the caret left closes.
-pub fn selection_changed(app: &mut Tern, block: u64, slot: u32) {
-	if slot != log::SLOT {
-		tabs::caret_moved(app, block, slot);
-	}
+		_ => {},
+	});
 }
 
 /// The user tried to type into SQL tab `slot` while it is read-only
 /// (statements run in it); the SQL Log is read-only for good.
-pub fn refused(app: &mut Tern, block: u64, slot: u32) {
-	if slot != log::SLOT
-		&& app
-			.stage
-			.sqlite(block)
-			.is_some_and(|v| v.execute.running.is_some())
+fn refused(app: &mut Tern, block: u64, _slot: u32) {
+	if app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(block)
+		.is_some_and(|v| v.execute.running.is_some())
 	{
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -866,9 +938,12 @@ pub fn refused(app: &mut Tern, block: u64, slot: u32) {
 
 /// The editor's text size keys and pinch in SQL tab `slot`: the area's
 /// zoom (DB4S's editor zoom), not Tern's font size.
-pub fn set_font_size(app: &mut Tern, block: u64, px: u16) {
+fn set_font_size(app: &mut Tern, block: u64, px: u16) {
 	let base = i32::from(super::code_font_px(app.session.settings.sqlite.editor_font_size.max(6)));
-	if let Some(view) = app.stage.sqlite_mut(block) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(block)
+	{
 		view.execute.zoom = i16::try_from(i32::from(px) - base)
 			.unwrap_or(0)
 			.clamp(-6, 24);
@@ -876,39 +951,42 @@ pub fn set_font_size(app: &mut Tern, block: u64, px: u16) {
 	app.render();
 }
 
-/// The SQL editor's context menu (`CodeHost::menu`): the text commands,
-/// find and replace, comment, execution and zoom.
-pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext) {
-	if slot == log::SLOT {
-		log::menu(app, block, x, y, at);
-		return;
-	}
+/// The SQL editor's context menu: the text commands, find and replace,
+/// comment, execution and zoom.
+fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuContext) {
 	let MenuContext::Text { selection, read_only, .. } = *at else {
 		return;
 	};
-	let code_id = super::code_id(block, slot);
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(block)
+	else {
+		return;
+	};
+	let Some(code) = view.execute.index(slot).map(|i| view.execute.tabs[i].code) else {
+		return;
+	};
 	let item = |label: &str, keys: &[&str], disabled: bool, cmd: stencil_ui::EditCommand| {
 		stencil_kit::MenuItem::new(label)
 			.sub(crate::view::menus::chord(keys))
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| stencil_code::command(app, code_id, 0, cmd))
+			.on_click(move |doc: &mut Document| code.command(doc, cmd))
 	};
 	let chord_item = |label: &str, keys: &[&str], c: CodeChord, disabled: bool| {
 		stencil_kit::MenuItem::new(label)
 			.sub(crate::view::menus::chord(keys))
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| stencil_code::run_chord(app, code_id, 0, c))
+			.on_click(move |doc: &mut Document| code.run_chord(doc, c))
 	};
 	let area = |key: Chord, disabled: bool| {
 		stencil_kit::MenuItem::new(key.label())
 			.sub(chord_sub(key))
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| chord(app, block, key))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| chord(app, block, key))
+			})
 	};
-	let running = app
-		.stage
-		.sqlite(block)
-		.is_some_and(|v| v.execute.running.is_some());
+	let running = view.execute.running.is_some();
 	let items = vec![
 		chord_item(&tr!("sqlite.execute.undo"), &["⌘", "Z"], CodeChord::Undo, read_only),
 		chord_item(&tr!("sqlite.execute.redo"), &["⇧", "⌘", "Z"], CodeChord::Redo, read_only),
@@ -923,9 +1001,11 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 		stencil_kit::MenuItem::new(tr!("sqlite.execute.paste"))
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(read_only)
-			.on_click(move |app: &mut Tern| {
-				focus_editor(app, block);
-				app.input.paste = Some(super::super::Paste::Text);
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					focus_editor(app, block);
+					app.input.paste = Some(super::super::Paste::Text);
+				});
 			}),
 		item(
 			&tr!("sqlite.execute.delete"),
@@ -962,10 +1042,9 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 	super::super::menus::open_at(app, x, y, items);
 }
 
-/// The ⋯ SQL menu under its button: tabs, files, results and layout.
-fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
+pub(super) fn more_menu_at(app: &mut Tern, id: u64, anchor: NodeId) {
 	app.session.focus(id);
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let ready = |k: Chord| applies(app, view, k);
@@ -973,7 +1052,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		let mut item = stencil_kit::MenuItem::new(k.label())
 			.sub(chord_sub(k))
 			.disabled(!ready(k))
-			.on_click(move |app: &mut Tern| chord(app, id, k));
+			.on_click(move |doc: &mut Document| crate::view::defer(doc, move |app| chord(app, id, k)));
 		if let Some(icon) = icon {
 			item = item.lead(icon);
 		}
@@ -996,14 +1075,16 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		stencil_kit::MenuItem::separator(),
 		stencil_kit::MenuItem::new(Chord::Tiling.label())
 			.checked(tiling)
-			.on_click(move |app: &mut Tern| chord(app, id, Chord::Tiling)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| chord(app, id, Chord::Tiling));
+			}),
 		stencil_kit::MenuItem::submenu(tr!("sqlite.execute.zoom"), vec![
 			row(Chord::ZoomIn, None),
 			row(Chord::ZoomOut, None),
 			row(Chord::ZoomReset, None),
 		]),
 	];
-	super::super::menus::toggle_below(app, ev.current, items);
+	super::super::menus::toggle_below(app, anchor, items);
 }
 
 /// A native dialog an Execute area opened.

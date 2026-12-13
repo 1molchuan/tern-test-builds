@@ -3,11 +3,12 @@
    `stencil-editor` preview stack. Uses house Geist Glass tokens so every
    theme and both light/dark modes render cleanly. */
 
-.tn-pane.explorer .tn-body {
-	background: var(--tv-bg);
-}
+@layer defaults;
 
-.ex-root {
+@scope (.ex-root) {
+:scope {
+	container-type: inline-size;
+	container-name: ex-root;
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -521,6 +522,8 @@
 /* ---------- center stage */
 
 .ex-stage {
+	container-type: inline-size;
+	container-name: ex-stage;
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
@@ -532,6 +535,8 @@
 /* ---------- List (Details) view */
 
 .ex-list-wrap {
+	container-type: inline-size;
+	container-name: ex-list;
 	flex: 1;
 	min-height: 0;
 	display: flex;
@@ -638,8 +643,48 @@
 	}
 }
 
-/* A narrowing stage (`w-md`, `w-sm`, `w-xs` on the root, `views::fit_width`)
-   drops Kind, then Date, then Size, so names never get cut off. */
+/* A narrowing stage (< 600px / 440px / 300px via @container ex-list, or
+   `w-md`, `w-sm`, `w-xs` on the root) drops Kind, then Date, then Size,
+   so names never get cut off. */
+@container ex-list (width < 600px) {
+	.ex-cols-head,
+	.ex-row {
+		grid-template-columns: minmax(0, 1fr) 136px 82px;
+	}
+	.ex-ch-kind,
+	.ex-c-kind {
+		display: none;
+	}
+}
+@container ex-list (width < 440px) {
+	.ex-cols-head,
+	.ex-row {
+		grid-template-columns: minmax(0, 1fr) 82px;
+	}
+	.ex-ch-date,
+	.ex-c-date {
+		display: none;
+	}
+}
+@container ex-list (width < 300px) {
+	.ex-cols-head,
+	.ex-row {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.ex-ch-size,
+	.ex-c-size {
+		display: none;
+	}
+}
+@container ex-root (width < 560px) {
+	.ex-bar {
+		gap: 4px;
+		padding: 0 6px;
+	}
+	.ex-search-box {
+		width: 112px;
+	}
+}
 .ex-root {
 	&.w-md {
 		.ex-cols-head,
@@ -1471,4 +1516,5 @@
 	display: flex;
 	align-items: center;
 	gap: 5px;
+}
 }

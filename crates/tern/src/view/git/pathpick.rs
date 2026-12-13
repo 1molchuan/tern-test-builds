@@ -15,9 +15,8 @@
 //!
 //! Inline pickers (dialogs) keep the list open under the field, like a
 //! small browser; floating pickers (preferences) drop it down while the
-//! field has focus. Hosts keep their [`Picker`]s (the git dialog's and the
-//! Git preferences page's state) and hear about edits through
-//! [`Picker::on_change`].
+//! field has focus. Hosts register the inputs for polling; each input owns
+//! its listing, navigation and [`Opts::on_change`] callback.
 //!
 //! A picker lists where its [`Source`] is: this machine's folders at once,
 //! a remote host's through its daemon ([`poll`] shows them as they
@@ -25,17 +24,17 @@
 //! there).
 
 use std::{
-	cell::RefCell,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
 
 use stencil_i18n::tr;
 use stencil_kit::{
-	Completion, CompletionPointer, Empty, EmptySize, ListboxReveal, ListboxRow, TextField,
+	Completion, CompletionHover, CompletionPointer, CompletionProps, Empty, EmptySize, FieldAction,
+	ListboxAction, ListboxReveal, ListboxRow, TextField,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, ui};
 
 use crate::{browse::Source, daemon::client::Depth, view::Tern};
 
@@ -171,36 +170,26 @@ struct Pending {
 	/// The typed name prefix it filters by.
 	prefix:  String,
 	/// The entries that arrived so far.
-	listed:  RefCell<Vec<crate::browse::Entry>>,
+	listed:  Vec<crate::browse::Entry>,
 }
 
-/// One mounted picker's state.
-#[derive(Clone)]
+/// The host's registration for a mounted picker.
+#[derive(Clone, Copy)]
 pub struct Picker {
-	/// The `<input>`.
-	pub input:     NodeId,
-	/// The wrapper (`.pp`).
-	root:          NodeId,
-	/// The completion list.
-	list:          NodeId,
-	/// The directory line above the inline list.
-	here:          NodeId,
-	/// The mounted completion list, shared across picker snapshots.
-	completion:    Rc<RefCell<Option<Completion<Tern>>>>,
-	/// What completes.
-	kind:          Kind,
-	/// The listed entries.
-	entries:       Vec<Entry>,
-	/// The highlighted entry.
-	sel:           usize,
-	/// The user moved the highlight (Enter then completes).
-	navigated:     bool,
-	/// Where it lists.
-	source:        Source,
-	/// The remote listing being waited for.
-	pending:       Option<Rc<Pending>>,
-	/// Hears edits and completions.
-	pub on_change: OnChange,
+	/// The text input, also the owner of the listing.
+	pub input: NodeId,
+}
+
+struct Listing {
+	root:       NodeId,
+	kind:       Kind,
+	source:     Source,
+	on_change:  OnChange,
+	entries:    Vec<Entry>,
+	completion: Option<Completion>,
+	/// Enter completes only after the user moved the highlight.
+	navigated:  bool,
+	pending:    Option<Pending>,
 }
 
 /// How to mount a picker.
@@ -220,54 +209,51 @@ pub struct Opts<'a> {
 	pub on_change:   OnChange,
 }
 
-/// Mounts a picker into `parent` and lists the initial completions; the
-/// host stores the returned [`Picker`] where [`find`] looks.
+/// Mounts a picker into `parent` and lists the initial completions.
 pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
-	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
+	let doc = &mut app.ui;
+	let root = doc.create(Tag::Div);
+	doc.append(parent, root);
+	let mut field_node = NodeId::default();
+	ui!(patch doc, root =>
 		<div class="pp" class:inline={opts.inline} class:float={!opts.inline}>
-			<div ref=field class="pp-field">
+			<div class="pp-field">
 				<i:folder/>
-			</div>
-			<div ref=pop class="pp-pop">
-				<div ref=here class="pp-here"/>
-				<div ref=list class="pp-list"/>
+				<TextField ref={&mut field_node} value={opts.value} placeholder={opts.placeholder}
+					on:action={|doc, node, act| {
+						if !matches!(act, FieldAction::Input(_)) {
+							return false;
+						}
+						let field = doc.component_state::<TextField>(node)
+							.expect("mounted path picker").field().input;
+						crate::view::defer(doc, move |app| input(app, field));
+						true
+					}}/>
+				<span class="pp-git" title={tr!("git.pathpick.a_git_repository")}>
+					<i:branch/>{tr!("git.pathpick.git")}
+				</span>
 			</div>
 		</div>
 	);
-	let field = TextField::default()
-		.value(opts.value)
-		.placeholder(opts.placeholder)
-		.mount(ui, r.field);
-	ui.on(field.input, EventKind::Input, input);
-	ui.on(field.input, EventKind::KeyDown, keydown);
-	ui!(ui, r.field => <span class="pp-git" title={tr!("git.pathpick.a_git_repository")}><i:branch/>{tr!("git.pathpick.git")}</span>);
-	let _ = r.pop;
-	let mut picker = Picker {
-		input:      field.input,
-		root:       r.root,
-		list:       r.list,
-		here:       r.here,
-		completion: Rc::new(RefCell::new(None)),
-		kind:       opts.kind,
-		entries:    Vec::new(),
-		sel:        0,
-		navigated:  false,
-		source:     opts.source.clone(),
-		pending:    None,
-		on_change:  Rc::clone(&opts.on_change),
+	let field_input = doc
+		.component_state::<TextField>(field_node)
+		.expect("mounted pathpick field")
+		.field()
+		.input;
+	doc.on(field_input, EventKind::KeyDown, keydown);
+	let mut listing = Listing {
+		root,
+		kind: opts.kind,
+		source: opts.source.clone(),
+		on_change: Rc::clone(&opts.on_change),
+		entries: Vec::new(),
+		completion: None,
+		navigated: false,
+		pending: None,
 	};
-	fill(app, &mut picker);
-	picker
-}
-
-/// The picker whose `<input>` is `input` (dialog or preferences).
-fn find(app: &mut Tern, input: NodeId) -> Option<&mut Picker> {
-	let at = app.git.dialog.pickers.iter().position(|p| p.input == input);
-	if let Some(at) = at {
-		return app.git.dialog.pickers.get_mut(at);
-	}
-	app.prefs.git.pickers.iter_mut().find(|p| p.input == input)
+	fill(doc, field_input, &mut listing);
+	doc.set_state(field_input, listing);
+	Picker { input: field_input }
 }
 
 /// What an empty list says: why the folder could not be listed
@@ -289,178 +275,185 @@ fn empty_note(kind: Kind, prefix: &str, missing: Option<String>) -> String {
 
 /// Re-lists `picker`'s completions from its text: at once on this
 /// machine, as they arrive from a remote host ([`poll`]).
-fn fill(app: &mut Tern, picker: &mut Picker) {
-	let text = app.ui.input_value(picker.input).to_owned();
-	picker.sel = 0;
+fn fill(doc: &mut Document, input: NodeId, picker: &mut Listing) {
+	let text = doc.input_value(input);
 	picker.navigated = false;
-	let (dir, prefix) = split(&text);
+	let (dir, prefix) = split(text);
 	if let Source::Remote(client) = &picker.source {
 		let dir_path = expand(&dir, Some(Path::new("~")));
 		let depth = Depth::Children { hidden: prefix.starts_with('.') };
 		let listing = client.list_dir(&dir_path.to_string_lossy(), depth, picker.kind == Kind::Dir);
-		picker.entries = Vec::new();
-		picker.pending =
-			Some(Rc::new(Pending { listing, prefix: prefix.clone(), listed: RefCell::default() }));
-		app.ui.toggle_class(picker.root, "repo", false);
-		app.ui
-			.set_text(picker.here, &dir_path.display().to_string());
-		render(app, picker, &prefix, || tr!("git.pathpick.listing").into_owned());
+		picker.entries.clear();
+		picker.pending = Some(Pending { listing, prefix, listed: Vec::new() });
+		render(doc, input, picker, &dir_path.to_string_lossy(), false, "", || {
+			tr!("git.pathpick.listing").into_owned()
+		});
 		return;
 	}
-	let home = Some(crate::session::home_dir());
-	picker.entries = completions(&text, picker.kind, home.as_deref());
+	let home = crate::session::home_dir();
+	let dir_path = expand(&dir, Some(&home));
+	let target = expand(text, Some(&home));
+	let repo = target.is_dir() && is_repo(&target);
+	let here = tilde(&dir_path, Some(&home));
+	let kind = picker.kind;
+	picker.entries = list(&dir_path, &prefix, kind);
 	picker.pending = None;
-	let dir_path = expand(&dir, home.as_deref());
-	let target = expand(&text, home.as_deref());
-	app.ui
-		.toggle_class(picker.root, "repo", target.is_dir() && is_repo(&target));
-	app.ui
-		.set_text(picker.here, &tilde(&dir_path, home.as_deref()));
-	let missing = (!dir_path.is_dir())
-		.then(|| tr!("git.pathpick.value_does_not_exist", value = tilde(&dir_path, home.as_deref())));
-	render(app, picker, &prefix, || empty_note(picker.kind, &prefix, missing));
+	render(doc, input, picker, &here, repo, &prefix, || {
+		let missing =
+			(!dir_path.is_dir()).then(|| tr!("git.pathpick.value_does_not_exist", value = &here));
+		empty_note(kind, &prefix, missing)
+	});
 }
 
 /// Shows remote listings that finished in the pickers waiting for them.
 pub fn poll(app: &mut Tern) {
-	let waiting: Vec<NodeId> = app
-		.git
-		.dialog
-		.pickers
-		.iter()
-		.chain(&app.prefs.git.pickers)
-		.filter(|p| p.pending.is_some())
-		.map(|p| p.input)
-		.collect();
-	for input in waiting {
-		let Some(mut picker) = find(app, input).cloned() else {
-			continue;
-		};
-		let Some(pending) = picker.pending.take() else {
+	let doc = &mut app.ui;
+	for &Picker { input } in app.git.dialog.pickers.iter().chain(&app.prefs.git.pickers) {
+		let Some(pending) = doc
+			.state_mut::<Listing>(input)
+			.and_then(|p| p.pending.as_mut())
+		else {
 			continue;
 		};
 		let (more, done) = pending.listing.drain();
-		pending.listed.borrow_mut().extend(more);
+		pending.listed.extend(more);
 		if !done {
 			continue;
 		}
+		let mut picker = doc.take_state::<Listing>(input).expect("pending picker");
+		let pending = picker.pending.take().expect("pending listing");
 		let want = pending.prefix.to_lowercase();
-		let mut entries: Vec<Entry> = pending
-			.listed
-			.take()
-			.into_iter()
-			.filter(|e| e.name().to_lowercase().starts_with(&want))
-			.filter(|e| e.dir || picker.kind == Kind::File)
-			.map(|e| Entry { name: e.name().to_owned(), dir: e.dir, repo: false })
-			.collect();
-		entries.sort_by(|a, b| {
+		let kind = picker.kind;
+		picker.entries.extend(
+			pending
+				.listed
+				.into_iter()
+				.filter(|e| e.name().to_lowercase().starts_with(&want))
+				.filter(|e| e.dir || kind == Kind::File)
+				.map(|e| Entry { name: e.name().to_owned(), dir: e.dir, repo: false }),
+		);
+		picker.entries.sort_by(|a, b| {
 			b.dir
 				.cmp(&a.dir)
 				.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
 		});
-		entries.truncate(LIMIT);
-		picker.entries = entries;
-		if let Some(root) = pending.listing.root() {
-			app.ui.set_text(picker.here, &root);
-		}
-		let note = || empty_note(picker.kind, &pending.prefix, pending.listing.error());
-		render(app, &picker, &pending.prefix, note);
-		if let Some(slot) = find(app, input) {
-			*slot = picker;
-		}
+		picker.entries.truncate(LIMIT);
+		let here = pending.listing.root().unwrap_or_else(|| {
+			let (dir, _) = split(doc.input_value(input));
+			expand(&dir, Some(Path::new("~"))).display().to_string()
+		});
+		render(doc, input, &mut picker, &here, false, &pending.prefix, || {
+			empty_note(kind, &pending.prefix, pending.listing.error())
+		});
+		doc.set_state(input, picker);
 	}
 }
 
-/// Lists `picker`'s entries (the typed `prefix` in bold), or `note` when
-/// there are none.
-fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> String) {
-	let ui = &mut app.ui;
-	ui.toggle_class(picker.root, "has", !picker.entries.is_empty());
-	let old = picker.completion.borrow_mut().take();
-	if let Some(old) = old {
-		old.remove(ui);
-	}
-	ui.clear_children(picker.list);
-	let list = picker.list;
-	if picker.entries.is_empty() {
-		Empty::default()
-			.body(note())
-			.size(EmptySize::Inline)
-			.skin(stencil_kit::EmptySkin { root: "pp-empty", ..Default::default() })
-			.mount(ui, list);
-		return;
-	}
+/// The popup retains its completion list across edits. Its listbox owns the
+/// selected row and the input's active-descendant relation.
+fn render(
+	doc: &mut Document,
+	input: NodeId,
+	picker: &mut Listing,
+	here: &str,
+	repo: bool,
+	prefix: &str,
+	note: impl FnOnce() -> String,
+) {
 	let cut = prefix.chars().count();
 	let rows: Vec<_> = picker
 		.entries
 		.iter()
-		.map(|entry| ListboxRow {
-			label: entry.name.clone(),
-			marks: Some((0..cut).collect()),
-			detail: if entry.repo {
-				tr!("git.pathpick.repository").into_owned()
+		.map(|entry| {
+			let icon = if entry.repo {
+				Icon::Branch
+			} else if entry.dir {
+				Icon::Folder
 			} else {
-				String::new()
-			},
-			..Default::default()
+				Icon::File
+			};
+			ListboxRow {
+				icon: Some(stencil_icons::IconSet::any(icon)),
+				label: entry.name.clone(),
+				marks: Some((0..cut).collect()),
+				detail: if entry.repo {
+					tr!("git.pathpick.repository").into_owned()
+				} else {
+					String::new()
+				},
+				revision: u64::from(entry.dir),
+				..Default::default()
+			}
 		})
 		.collect();
-	let input = picker.input;
-	let mut completion = Completion::mount_in(
-		ui,
-		list,
-		"pp-completion",
-		&tr!("git.pathpick.paths"),
-		&rows,
-		LIMIT,
-		move |app: &mut Tern, i| apply(app, input, i),
-		|_: &mut Tern, _| {},
-		CompletionPointer::KeepFocus,
+	if rows.is_empty()
+		&& let Some(old) = picker.completion.take()
+	{
+		old.list().set_anchor(doc, None);
+	}
+	let label = tr!("git.pathpick.paths");
+	let mut popup = None;
+	ui!(patch doc, picker.root => <div class:repo={repo} class:has={!rows.is_empty()}/>);
+	ui!(retain doc, picker.root =>
+		<div class="pp-pop">
+			<div class="pp-here">{here}</div>
+			<div class="pp-list">
+				if rows.is_empty() {
+					<Empty body={note()} size={EmptySize::Inline}
+						skin={stencil_kit::EmptySkin { root: "pp-empty", ..Default::default() }}/>
+				} else {
+					<Completion ref={&mut popup} props={CompletionProps {
+						class: "pp-completion",
+						label: &label,
+						rows: &rows,
+						max_rows: LIMIT,
+						pointer: CompletionPointer::KeepFocus,
+						hover: CompletionHover::Ignore,
+					}} on:action={move |doc, _, action| {
+						if let ListboxAction::Activate(i, _) = *action {
+							crate::view::defer(doc, move |app| apply(app, input, i));
+						}
+						true
+					}}/>
+				}
+			</div>
+		</div>
 	);
-	completion.attach_anchor(ui, input);
-	for (i, entry) in picker.entries.iter().enumerate() {
-		let icon = if entry.repo {
-			Icon::Branch
-		} else if entry.dir {
-			Icon::Folder
-		} else {
-			Icon::File
-		};
-		if let Some(row) = completion.row(i).map(|parts| parts.root) {
-			ui.add_class(row, "pp-item");
-			ui.toggle_class(row, "dir", entry.dir);
-			ui.toggle_class(row, "repo", entry.repo);
-		}
-		if let Some(lead) = completion.lead_slot(ui, i) {
-			ui!(ui, lead => <span>{icon}</span>);
-		}
-		if entry.dir
-			&& let Some(row) = completion.row(i).map(|parts| parts.root)
-		{
-			ui!(ui, row => <i:chev-r/>);
+	let Some(popup) = popup else { return };
+	let completion = *doc
+		.component_state::<Completion>(popup)
+		.expect("mounted path completions");
+	completion.attach_anchor(doc, input);
+	completion.select(doc, 0, ListboxReveal::Nearest);
+	for (i, row) in completion.list().shown_nodes(doc) {
+		let entry = &picker.entries[i];
+		ui!(patch doc, row => <div class="pp-item" class:dir={entry.dir} class:repo={entry.repo}/>);
+		if entry.dir {
+			ui!(retain doc, row => <Icon props={Icon::ChevR}/>);
 		}
 	}
-	*picker.completion.borrow_mut() = Some(completion);
+	picker.completion = Some(completion);
 }
 
 /// Re-lists the completions of the picker at `input` (after the host set
 /// its text).
 pub fn refresh(app: &mut Tern, input: NodeId) {
 	let _span = tracing::trace_span!("git_path_complete").entered();
-	let Some(mut picker) = find(app, input).cloned() else {
+	let Some(mut picker) = app.ui.take_state::<Listing>(input) else {
 		return;
 	};
-	fill(app, &mut picker);
-	if let Some(slot) = find(app, input) {
-		*slot = picker;
-	}
+	fill(&mut app.ui, input, &mut picker);
+	app.ui.set_state(input, picker);
 }
 
 /// The field changed: re-list and tell the host.
-fn input(app: &mut Tern, ev: &mut Event) {
-	let node = ev.current;
+fn input(app: &mut Tern, node: NodeId) {
 	refresh(app, node);
-	let Some(on_change) = find(app, node).map(|p| Rc::clone(&p.on_change)) else {
+	let Some(on_change) = app
+		.ui
+		.state::<Listing>(node)
+		.map(|p| Rc::clone(&p.on_change))
+	else {
 		return;
 	};
 	let text = app.ui.input_value(node).to_owned();
@@ -469,80 +462,59 @@ fn input(app: &mut Tern, ev: &mut Event) {
 
 /// Replaces the name part with entry `i` and re-lists.
 fn apply(app: &mut Tern, input: NodeId, i: usize) {
-	let Some(entry) = find(app, input).and_then(|p| p.entries.get(i).cloned()) else {
+	let Some(picker) = app.ui.state::<Listing>(input) else {
 		return;
 	};
-	let text = complete(app.ui.input_value(input), &entry);
+	let Some(entry) = picker.entries.get(i) else {
+		return;
+	};
+	let text = complete(app.ui.input_value(input), entry);
+	let on_change = Rc::clone(&picker.on_change);
 	app.ui.set_input_value(input, &text);
 	app.ui.focus(input);
 	refresh(app, input);
-	if let Some(on_change) = find(app, input).map(|p| Rc::clone(&p.on_change)) {
-		on_change(app, &text);
-	}
+	on_change(app, &text);
 }
 
-/// Moves the highlight down (`forward`) or up, wrapping.
-fn step(app: &mut Tern, input: NodeId, forward: bool) {
-	let Some(picker) = find(app, input) else {
+/// ↑/↓ highlight; Tab completes a partial name or moved highlight (otherwise
+/// moves focus on); Enter completes after navigating.
+fn keydown(doc: &mut Document, ev: &mut Event) {
+	let input = ev.current;
+	let Some(picker) = doc.state::<Listing>(input) else {
 		return;
 	};
-	let n = picker.entries.len();
-	if n == 0 {
-		return;
-	}
-	let sel = picker
-		.completion
-		.borrow()
-		.as_ref()
-		.map_or(picker.sel, |completion| completion.step_to(if forward { 1 } else { -1 }));
-	picker.sel = sel;
-	picker.navigated = true;
-	let completion = Rc::clone(&picker.completion);
-	if let Some(completion) = completion.borrow_mut().as_mut() {
-		completion.select(&mut app.ui, sel, ListboxReveal::Nearest);
-	}
-}
-
-/// ↑/↓ highlight, Tab completes a partial name or the moved highlight (else
-/// moves focus on), Enter completes after navigating.
-fn keydown(app: &mut Tern, ev: &mut Event) {
-	let input = ev.current;
-	let Some((n, sel, navigated)) = find(app, input).map(|p| (p.entries.len(), p.sel, p.navigated))
-	else {
+	let Some(completion) = picker.completion else {
 		return;
 	};
 	let m = ev.mods;
 	let plain = !m.primary && !m.secondary && !m.alt;
-	// Tab completes a partly typed name (or the highlight the user moved
-	// to); with nothing to complete it moves focus on, as everywhere.
-	let completes = navigated || {
-		let value = app.ui.input_value(input).to_owned();
-		let entry = find(app, input).and_then(|p| p.entries.get(sel).cloned());
-		!split(&value).1.is_empty() && entry.is_some_and(|e| complete(&value, &e) != value)
-	};
-	let handled = match ev.key {
-		Some(Key::Down) if n > 0 => {
-			step(app, input, true);
-			true
+	match ev.key {
+		Some(Key::Down | Key::Up) => {
+			let step = if ev.key == Some(Key::Down) { 1 } else { -1 };
+			let sel = completion.step_to(doc, step);
+			doc.state_mut::<Listing>(input)
+				.expect("mounted picker")
+				.navigated = true;
+			completion.select(doc, sel, ListboxReveal::Nearest);
 		},
-		Some(Key::Up) if n > 0 => {
-			step(app, input, false);
-			true
+		Some(Key::Tab) if plain && !m.shift => {
+			let sel = completion.sel(doc);
+			if !picker.navigated {
+				let value = doc.input_value(input);
+				if split(value).1.is_empty() || complete(value, &picker.entries[sel]) == value {
+					return;
+				}
+			}
+			crate::view::defer(doc, move |app| apply(app, input, sel));
 		},
-		Some(Key::Tab) if plain && !m.shift && n > 0 && completes => {
-			apply(app, input, sel);
-			true
+		Some(Key::Enter) if plain && picker.navigated => {
+			let sel = completion.sel(doc);
+			crate::view::defer(doc, move |app| apply(app, input, sel));
 		},
-		Some(Key::Enter) if plain && navigated && n > 0 => {
-			apply(app, input, sel);
-			true
-		},
-		_ => false,
-	};
-	if handled {
-		ev.prevent();
-		ev.stop();
+		_ => return,
 	}
+	ev.prevent();
+	ev.stop();
 }
 
 #[cfg(test)]

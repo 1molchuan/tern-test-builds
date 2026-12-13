@@ -14,8 +14,8 @@
 //! ```text
 //! .tn-pane.notebook
 //!   .tn-body
-//!     .nb-bar      [py] dir/name ●  + ✂ ⧉ ▤ ↑ ↓ ▶ ■ ⟲ ⏩ [Code ▾]  (● Python 3.14 · .venv) ⋯
 //!     .tn-nb
+//!       .nb-bar    [py] dir/name ●  + ✂ ⧉ ▤ ↑ ↓ ▶ ■ ⟲ ⏩ [Code ▾]  (● Python 3.14 · .venv) ⋯
 //!       .nb-main
 //!         .nb-scroll     the cells (.nb-cells, see `cells`), the "+ Code + Markdown" end
 //!         .nb-sheet      the right sheet (Contents, Properties, Variables, Help), resizable
@@ -62,16 +62,23 @@ mod variables;
 mod views;
 
 use std::{
+	borrow::Cow,
 	collections::HashMap,
 	path::{Path, PathBuf},
+	rc::Rc,
 };
 
+use stencil_code::{CodeAction, CodeHandle, CodePolicy};
 use stencil_i18n::tr;
-use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
+use stencil_kit::{
+	Empty, EmptyKind, EmptySkin, MenuChild, MenuItem, Segmented, SegmentedAction, Select,
+	SelectAction,
+};
 use stencil_notebook::{CellKind, store::Export};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, css::Length, ui,
+	Document, Event, EventKind, Key, NodeId, PointerButton, RetainedComponent, ScrollBehavior, Tag,
+	css::Length, sheet, ui,
 };
 
 pub(crate) use self::io::reattach;
@@ -84,9 +91,10 @@ use self::{
 /// The keymap's notebook module, by a name that reads here.
 use super::keymap::notebook as keymap_notebook;
 use super::{
-	Tern, guard,
+	ShellMode, Tern, guard,
 	keymap::{self, NotebookChord},
 	menus,
+	services::Capability,
 };
 use crate::{
 	session::{
@@ -97,9 +105,6 @@ use crate::{
 	},
 	settings::DEFAULT_FONT,
 };
-
-/// Below this width (the toolbar's px) it drops its secondary buttons.
-const NARROW: f32 = 640.0;
 
 /// How long a double press's second press may wait (ms).
 pub const TWICE_MS: f64 = 500.0;
@@ -172,99 +177,55 @@ pub enum Phase {
 /// One notebook block's mounted view.
 pub struct NotebookView {
 	/// The block.
-	pub id:         u64,
-	/// `.tn-nb`.
-	root:           NodeId,
-	/// `.nb-bar`.
-	bar:            NodeId,
-	/// The location.
-	loc:            NodeId,
-	/// Its folder part.
-	dir:            NodeId,
-	/// Its name part.
-	name:           NodeId,
-	/// The unsaved-changes dot.
-	dot:            NodeId,
-	/// The cell type chooser.
-	kind_select:    SelectHandle<Tern, CellKind>,
-	/// Run and interrupt (disabled while there's nothing to do).
-	run_btn:        NodeId,
-	/// Interrupt.
-	stop_btn:       NodeId,
-	/// The kernel chip.
-	chip:           NodeId,
-	/// Its label.
-	chip_label:     NodeId,
-	/// The sheet toggles, by [`Sheet::ALL`].
-	sheet_toggles:  [NodeId; 4],
-	/// `.nb-scroll`, the scroll container (command mode's focus).
-	pub scroll:     NodeId,
-	/// `.nb-cells`.
-	list:           NodeId,
-	/// The sheet's switch.
-	sheet_modes:    SegmentedHandle,
-	/// The sheet's body: the side tools mount their panes here.
-	pub sheet_body: NodeId,
-	/// The state card.
-	state_card:     NodeId,
-	/// The bar under the toolbar saying why cells can't run.
-	note:           NodeId,
-	/// Its headline.
-	note_title:     NodeId,
-	/// Its detail.
-	note_detail:    NodeId,
+	pub id:      u64,
+	/// `.tn-nb` ([`NotebookPane`] root).
+	root:        NodeId,
 	/// The cells, once loaded.
-	pub model:      Option<Model>,
+	pub model:   Option<Model>,
 	/// Where the file stands.
-	pub phase:      Phase,
+	pub phase:   Phase,
 	/// The file as a block document, once opened (`None`: untitled).
-	file:           Option<io::File>,
+	file:        Option<io::File>,
 	/// A question about the file changing on disk is open.
-	asking_disk:    bool,
+	asking_disk: bool,
 	/// The kernel.
-	pub kernel:     kernel::Runner,
+	pub kernel:  kernel::Runner,
 	/// The cells' views, by key.
-	views:          Views,
-	/// The [`model::Cells::rev`] the views and the list last followed.
-	synced:         u64,
+	views:       Views,
 	/// The folds of the cells' collapsed headings.
-	folds:          ops::FoldCache,
+	folds:       ops::FoldCache,
 	/// The text size ⌘+ ⌘− set in this block (px; `None`: the font size,
 	/// followed as it changes).
-	font:           Option<u16>,
-	/// What the chrome last showed.
-	shown:          Option<Shown>,
+	font:        Option<u16>,
 	/// A double press's first press and when.
-	twice:          Option<(Twice, f64)>,
+	twice:       Option<(Twice, f64)>,
 	/// When the next autosave is due (document ms).
-	autosave_at:    Option<f64>,
+	autosave_at: Option<f64>,
 	/// Closing was settled (saved, or its loss accepted).
-	settled:        bool,
+	settled:     bool,
 	/// A close waits on this block's question.
-	closing:        Option<io::Then>,
+	closing:     Option<io::Then>,
 	/// A gutter drag.
-	drag:           Option<drag::Drag>,
-	/// The width the toolbar last fitted.
-	width:          f32,
+	drag:        Option<drag::Drag>,
 	/// The sheet grip's drag: pointer x and width at the press.
-	grip:           Option<(f32, f32)>,
+	grip:        Option<(f32, f32)>,
 	/// Where keyboard focus goes after the next sync (a command moved
 	/// between modes or cells).
-	refocus:        Option<Focus>,
+	refocus:     Option<Focus>,
 	/// The active cell scrolls into view after the next sync.
-	reveal:         bool,
+	reveal:      bool,
 	/// Find & replace across the cells.
-	find:           find::Find,
+	find:        find::Find,
 	/// The right sheet's panes.
-	sheets:         sheets::Sheets,
+	sheets:      sheets::Sheets,
 	/// Kernel completion in the edited cell.
-	complete:       complete::Completer,
+	complete:    complete::Completer,
 	/// The ⇧⇥ inspection tooltip.
-	tip:            inspect::Tooltip,
+	tip:         inspect::Tooltip,
 	/// The Help sheet.
-	help:           help::Help,
+	help:        help::Help,
 	/// The phone's chips, action pill, key row and inspector sheet.
-	phone:          phone::Phone,
+	phone:       phone::Phone,
 }
 
 /// Where keyboard focus goes after a sync.
@@ -287,29 +248,432 @@ enum Caret {
 	End,
 }
 
-/// What the chrome shows, to skip unchanged syncs.
-#[derive(Clone, Debug, PartialEq)]
-struct Shown {
-	/// The file.
-	path:  PathBuf,
-	/// Unsaved changes.
+/// The block identity inherited by the pane's cells.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotebookId(u64);
+
+/// Props rendered by [`NotebookPane`].
+struct NotebookProps {
+	id:    u64,
+	name:  String,
+	dir:   String,
+	loc:   String,
 	dirty: bool,
-	/// The phase.
 	phase: Phase,
-	/// The kernel chip.
 	chip:  (kernel::Chip, String, String),
-	/// The selection's kind (`None`: mixed).
 	kind:  Option<CellKind>,
-	/// Something runs or waits.
 	busy:  bool,
-	/// The sheet and its width.
 	sheet: (Option<Sheet>, u16),
-	/// No cells.
 	empty: bool,
-	/// The text size.
 	font:  u16,
-	/// Why cells can't run (title, detail).
 	note:  Option<(String, String)>,
+}
+
+const NOTEBOOK: stencil_ui::Sheet =
+	sheet!("notebook.css", "../../../styles/notebook.css", tokens = "styles/sheets.tokens");
+const OUTPUT: stencil_ui::Sheet = sheet!(
+	"notebook-output.css",
+	"../../../styles/notebook-output.css",
+	tokens = "styles/sheets.tokens"
+);
+const PHONE: stencil_ui::Sheet = sheet!(
+	"notebook-phone.css",
+	"../../../styles/notebook-phone.css",
+	tokens = "styles/sheets.tokens"
+);
+
+/// An immediate slot in the retained template. Never search another cell's
+/// subtree.
+fn slot(doc: &Document, parent: NodeId, class: &str) -> NodeId {
+	doc.children(parent)
+		.iter()
+		.copied()
+		.find(|&node| doc.has_class(node, class))
+		.expect("notebook template slot")
+}
+
+/// Actions emitted by [`NotebookPane`] and notebook timers/subviews.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum NotebookAction {
+	Chord(NotebookChord),
+	SetKind(CellKind),
+	ChipMenu(NodeId),
+	MoreMenu(NodeId),
+	ToggleSheet(Sheet),
+	SetSheet(Option<Sheet>),
+	Append(CellKind),
+	Retry,
+	OpenAnother,
+	PageScrolled,
+	GripDown { x: f32, grip: NodeId },
+	GripMove(f32),
+	GripUp(NodeId),
+	Autosave,
+	Complete(u64),
+	HelpFollow(u64),
+}
+
+/// Retained chrome and slots of one notebook block.
+struct NotebookPane;
+
+/// The accessible label for a toolbar chord (dropping trailing ellipsis).
+fn chord_aria(chord: NotebookChord) -> Cow<'static, str> {
+	match chord.label() {
+		Cow::Borrowed(text) => Cow::Borrowed(text.trim_end_matches('…')),
+		Cow::Owned(mut text) => {
+			text.truncate(text.trim_end_matches('…').len());
+			Cow::Owned(text)
+		},
+	}
+}
+
+impl RetainedComponent for NotebookPane {
+	type Action = NotebookAction;
+	type Props<'a> = NotebookProps;
+	type State = NotebookProps;
+
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some(("tn-notebook", &NOTEBOOK));
+	const SKINS: &'static [stencil_ui::Sheet] = &[OUTPUT, super::block_pill::BLOCK_PILL, PHONE];
+
+	fn mount(doc: &mut Document, parent: NodeId, props: NotebookProps) -> (NodeId, NotebookProps) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		doc.provide(root, NotebookId(props.id));
+		doc.provide(root, AssistState::default());
+		doc.provide(root, notebook_code_policy());
+		(root, props)
+	}
+
+	fn slot(doc: &Document, root: NodeId, _: &NotebookProps) -> NodeId {
+		slot(doc, Self::scroll(doc, root), "nb-cells")
+	}
+
+	fn patch(_: &mut Document, _: NodeId, state: &mut NotebookProps, props: NotebookProps) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, props: &mut NotebookProps) {
+		let on_phone = doc
+			.use_context::<ShellMode>(root)
+			.is_some_and(|mode| mode.phone);
+		let ready = props.phase == Phase::Ready;
+		let run_on = ready && !props.empty;
+		let stop_on = props.busy;
+		let (chip_state, chip_label, chip_title) = &props.chip;
+		let chip_aria =
+			tr!("blocks.notebook.kernel_title", title = stencil_i18n::Arg::display(chip_title));
+		let mut kind_sel = Select::default()
+			.options(kind_options())
+			.placeholder("—")
+			.label(tr!("blocks.notebook.cell_type"))
+			.sm(true);
+		if let Some(kind) = props.kind {
+			kind_sel = kind_sel.value(kind_key(kind).to_owned());
+		}
+		let sheet_seg = Segmented::default()
+			.options(
+				Sheet::ALL
+					.iter()
+					.map(|s| (s.code().to_owned(), s.label().to_owned()))
+					.collect(),
+			)
+			.value(props.sheet.0.unwrap_or(Sheet::Contents).code());
+		let (note_title, note_detail) = match &props.note {
+			Some((t, d)) => (t.as_str(), d.as_str()),
+			None => ("", ""),
+		};
+		let mut empty_node = None;
+		let mut loading_node = None;
+		let mut failed_node = None;
+		let aria_nb =
+			tr!("blocks.notebook.notebook_name", name = stencil_i18n::Arg::display(&props.name));
+		let active_sheet = props.sheet.0;
+		ui!(patch doc, root =>
+			<div class="tn-nb" role="region" aria-label={aria_nb}
+				class:sheeted={active_sheet.is_some()}
+				class:empty={ready && props.empty}
+				class:noted={props.phase != Phase::Ready}>
+				<div class="nb-bar" aria-label={tr!("blocks.notebook.notebook")}>
+					<span class="nb-ic" aria-hidden="true"><i:app-python/></span>
+					<span class="nb-loc" title={props.loc.as_str()}>
+						<span class="nb-dir">{props.dir.as_str()}</span>
+						<span class="nb-name">{props.name.as_str()}</span>
+					</span>
+					<span class="nb-dot" class:on={props.dirty} role="img"
+						aria-label={tr!("blocks.notebook.unsaved_changes")}
+						title={tr!("blocks.notebook.unsaved_changes_s")}/>
+					<span class="nb-sp"/>
+					<span class="nb-acts" on:pointerdown={|_doc, ev| ev.stop()}>
+						<button class="icon-btn nb-hb"
+							title={chord_title(NotebookChord::InsertBelow)}
+							aria-label={chord_aria(NotebookChord::InsertBelow)}
+							on:click={NotebookAction::Chord(NotebookChord::InsertBelow)}><i:plus/></button>
+						<span class="nb-div"/>
+						<button class="icon-btn nb-hb nb-x"
+							title={chord_title(NotebookChord::Cut)}
+							aria-label={chord_aria(NotebookChord::Cut)}
+							on:click={NotebookAction::Chord(NotebookChord::Cut)}><i:scissors/></button>
+						<button class="icon-btn nb-hb nb-x"
+							title={chord_title(NotebookChord::Copy)}
+							aria-label={chord_aria(NotebookChord::Copy)}
+							on:click={NotebookAction::Chord(NotebookChord::Copy)}><i:copy/></button>
+						<button class="icon-btn nb-hb nb-x"
+							title={chord_title(NotebookChord::PasteBelow)}
+							aria-label={chord_aria(NotebookChord::PasteBelow)}
+							on:click={NotebookAction::Chord(NotebookChord::PasteBelow)}><i:clipboard/></button>
+						<span class="nb-div nb-x"/>
+						<button class="icon-btn nb-hb nb-x"
+							title={chord_title(NotebookChord::MoveUp)}
+							aria-label={chord_aria(NotebookChord::MoveUp)}
+							on:click={NotebookAction::Chord(NotebookChord::MoveUp)}><i:arrow-up/></button>
+						<button class="icon-btn nb-hb nb-x"
+							title={chord_title(NotebookChord::MoveDown)}
+							aria-label={chord_aria(NotebookChord::MoveDown)}
+							on:click={NotebookAction::Chord(NotebookChord::MoveDown)}><i:arrow-down/></button>
+						<span class="nb-div nb-x"/>
+						<button class="icon-btn nb-hb nb-run"
+							class:dis={!run_on}
+							disabled={(!run_on).then_some("")}
+							aria-disabled={(!run_on).then_some("true")}
+							title={chord_title(NotebookChord::RunSelectBelow)}
+							aria-label={chord_aria(NotebookChord::RunSelectBelow)}
+							on:click={NotebookAction::Chord(NotebookChord::RunSelectBelow)}><i:play/></button>
+						<button class="icon-btn nb-hb"
+							class:dis={!stop_on}
+							disabled={(!stop_on).then_some("")}
+							aria-disabled={(!stop_on).then_some("true")}
+							title={chord_title(NotebookChord::Interrupt)}
+							aria-label={chord_aria(NotebookChord::Interrupt)}
+							on:click={NotebookAction::Chord(NotebookChord::Interrupt)}><i:stop/></button>
+						<button class="icon-btn nb-hb"
+							title={chord_title(NotebookChord::Restart)}
+							aria-label={chord_aria(NotebookChord::Restart)}
+							on:click={NotebookAction::Chord(NotebookChord::Restart)}><i:repeat/></button>
+						<button class="icon-btn nb-hb nb-x"
+							title={chord_title(NotebookChord::RestartRunAll)}
+							aria-label={chord_aria(NotebookChord::RestartRunAll)}
+							on:click={NotebookAction::Chord(NotebookChord::RestartRunAll)}><i:fast-forward/></button>
+						<span class="nb-div"/>
+						<span class="nb-kind">
+							<Select
+								on:action={|doc, node, action: &SelectAction| {
+									let SelectAction::Change(key) = action;
+									if let Some(kind) = kind_of(key) {
+										doc.emit(node, NotebookAction::SetKind(kind));
+									}
+									true
+								}}
+								props={kind_sel}/>
+						</span>
+						<button class="nb-chip" aria-haspopup="menu"
+							class:off={*chip_state == kernel::Chip::NotStarted}
+							class:starting={*chip_state == kernel::Chip::Starting}
+							class:idle={*chip_state == kernel::Chip::Idle}
+							class:busy={*chip_state == kernel::Chip::Busy}
+							class:dead={*chip_state == kernel::Chip::Dead}
+							title={chip_title.as_str()}
+							aria-label={chip_aria}
+							on:click={|doc, ev| { doc.emit(ev.current, NotebookAction::ChipMenu(ev.current)); }}>
+							<i:app-python/>
+							<span class="nb-chip-l">{chip_label.as_str()}</span>
+							<span class="nb-chip-dot"/>
+						</button>
+						<span class="nb-div nb-x"/>
+						<button class="icon-btn nb-hb nb-tg nb-x"
+							class:on={active_sheet == Some(Sheet::Contents)}
+							aria-pressed={if active_sheet == Some(Sheet::Contents) { "true" } else { "false" }}
+							title={chord_title(NotebookChord::Sheet(Sheet::Contents))}
+							aria-label={chord_aria(NotebookChord::Sheet(Sheet::Contents))}
+							on:click={NotebookAction::ToggleSheet(Sheet::Contents)}><i:list/></button>
+						<button class="icon-btn nb-hb nb-tg nb-x"
+							class:on={active_sheet == Some(Sheet::Properties)}
+							aria-pressed={if active_sheet == Some(Sheet::Properties) { "true" } else { "false" }}
+							title={chord_title(NotebookChord::Sheet(Sheet::Properties))}
+							aria-label={chord_aria(NotebookChord::Sheet(Sheet::Properties))}
+							on:click={NotebookAction::ToggleSheet(Sheet::Properties)}><i:sliders/></button>
+						<button class="icon-btn nb-hb nb-tg nb-x"
+							class:on={active_sheet == Some(Sheet::Variables)}
+							aria-pressed={if active_sheet == Some(Sheet::Variables) { "true" } else { "false" }}
+							title={chord_title(NotebookChord::Sheet(Sheet::Variables))}
+							aria-label={chord_aria(NotebookChord::Sheet(Sheet::Variables))}
+							on:click={NotebookAction::ToggleSheet(Sheet::Variables)}><i:braces/></button>
+						<button class="icon-btn nb-hb nb-tg nb-x"
+							class:on={active_sheet == Some(Sheet::Help)}
+							aria-pressed={if active_sheet == Some(Sheet::Help) { "true" } else { "false" }}
+							title={chord_title(NotebookChord::Sheet(Sheet::Help))}
+							aria-label={chord_aria(NotebookChord::Sheet(Sheet::Help))}
+							on:click={NotebookAction::ToggleSheet(Sheet::Help)}><i:help/></button>
+						<button class="icon-btn nb-hb"
+							aria-label={tr!("blocks.notebook.notebook_menu")}
+							title={tr!("blocks.notebook.notebook")}
+							on:click={|doc, ev| { doc.emit(ev.current, NotebookAction::MoreMenu(ev.current)); }}><i:more/></button>
+					</span>
+				</div>
+				if on_phone {
+					{|doc, parent| phone::chips(doc, parent, *chip_state, chip_label)}
+				}
+				<div class="nb-note" role="status" hidden={props.note.is_none().then_some("")}>
+					<span class="nb-note-ic" aria-hidden="true"><i:warn/></span>
+					<span class="nb-note-text">
+						<span class="nb-note-t">{note_title}</span>
+						<span class="nb-note-d">{note_detail}</span>
+					</span>
+				</div>
+				<div class="nb-main">
+					<div class="nb-scroll" tabindex="0" role="list"
+						aria-label={tr!("blocks.notebook.cells")}
+						on:scroll={NotebookAction::PageScrolled}>
+						<div class="nb-cells"/>
+						<Empty ref={&mut empty_node} icon={Icon::AppPython}
+							title={tr!("blocks.notebook.an_empty_notebook")}
+							body={tr!("blocks.notebook.add_a_cell_to_start_code_runs_in_the")}
+							skin={EmptySkin {
+								root: "nb-empty",
+								icon: "nb-ring",
+								title: "nb-empty-t",
+								body: "nb-empty-s",
+								actions: "nb-empty-acts",
+								..Default::default()
+							}}/>
+						<div class="nb-end">
+							<button class="nb-add" title={tr!("blocks.notebook.add_a_code_cell_at_the_end")}
+								on:click={NotebookAction::Append(CellKind::Code)}><i:plus/>{tr!("blocks.notebook.code")}</button>
+							<button class="nb-add" title={tr!("blocks.notebook.add_a_markdown_cell_at_the_end")}
+								on:click={NotebookAction::Append(CellKind::Markdown)}><i:plus/>{tr!("blocks.notebook.markdown")}</button>
+						</div>
+					</div>
+					<aside class="nb-sheet" aria-label={tr!("blocks.notebook.sheet")}
+						on:keydown={|doc, ev| {
+							let m = ev.mods;
+							if ev.key == Some(Key::Escape)
+								&& !(m.primary || m.secondary || m.alt || m.shift)
+								&& let Some(nb) = doc.closest(ev.current, ".tn-nb")
+							{
+								ev.prevent();
+								ev.stop();
+								doc.focus(NotebookPane::scroll(doc, nb));
+							}
+						}}>
+						<div class="nb-grip" title={tr!("blocks.notebook.drag_to_resize")}
+							on:pointerdown={|doc, ev| {
+								if ev.button == PointerButton::Primary {
+									ev.stop();
+									ev.prevent();
+									doc.emit(ev.current, NotebookAction::GripDown { x: ev.x, grip: ev.current });
+								}
+							}}
+							on:pointermove={|doc, ev| { doc.emit(ev.current, NotebookAction::GripMove(ev.x)); }}
+							on:pointerup={|doc, ev| { doc.emit(ev.current, NotebookAction::GripUp(ev.current)); }}/>
+						<div class="nb-sheet-head">
+							<span class="nb-sheet-modes">
+								<Segmented class:mode-seg={true}
+									aria-label={tr!("blocks.notebook.sheet")}
+									on:action={|doc, node, action: &SegmentedAction| {
+										let SegmentedAction::Select(val) = action;
+										if let Some(sheet) = Sheet::from_code(val) {
+											doc.emit(node, NotebookAction::SetSheet(Some(sheet)));
+										}
+										true
+									}}
+									props={sheet_seg}/>
+							</span>
+							<span class="nb-sp"/>
+							<button class="icon-btn nb-hb"
+								aria-label={tr!("blocks.notebook.close_sheet")}
+								title={tr!("blocks.notebook.close_sheet")}
+								on:click={NotebookAction::SetSheet(None)}><i:x/></button>
+						</div>
+						<div class="nb-sheet-body"/>
+					</aside>
+				</div>
+				<div class="nb-state">
+					if props.phase == Phase::Loading {
+						<Empty ref={&mut loading_node}
+							class:loading={true}
+							icon={Icon::AppPython}
+							title={tr!("blocks.notebook.opening_name", name = stencil_i18n::Arg::display(&props.name))}
+							kind={EmptyKind::Loading}
+							skin={EmptySkin {
+								root: "nb-card",
+								icon: "nb-ring",
+								title: "nb-card-t",
+								..Default::default()
+							}}/>
+					} else if let Phase::Failed(message) = &props.phase {
+						<Empty ref={&mut failed_node}
+							icon={Icon::Warn}
+							title={tr!("blocks.notebook.couldn_t_open_name", name = stencil_i18n::Arg::display(&props.name))}
+							body={message.as_str()}
+							kind={EmptyKind::Error}
+							skin={EmptySkin {
+								root: "nb-card",
+								icon: "nb-ring",
+								title: "nb-card-t",
+								body: "nb-card-err",
+								actions: "nb-card-acts",
+								..Default::default()
+							}}/>
+					}
+				</div>
+			</div>
+		);
+		if let Some(empty) = empty_node
+			&& let Some(actions) = doc.component_state::<Empty>(empty).map(|s| s.actions)
+		{
+			// Kit's Empty owns its descendants, including caller-supplied
+			// actions (the loading skeleton and Help's start button).
+			doc.attach_component_sheets(empty, "empty", &[NOTEBOOK]);
+			ui!(patch doc, actions =>
+				<div>
+					<button class="btn" on:click={NotebookAction::Append(CellKind::Code)}>
+						<i:plus/>{tr!("blocks.notebook.code")}
+					</button>
+					<button class="btn quiet" on:click={NotebookAction::Append(CellKind::Markdown)}>
+						<i:plus/>{tr!("blocks.notebook.markdown")}
+					</button>
+				</div>
+			);
+		}
+		if let Some(empty) = loading_node
+			&& let Some(actions) = doc.component_state::<Empty>(empty).map(|s| s.actions)
+		{
+			ui!(patch doc, actions =>
+				<div>
+					<div class="nb-skel"><i/><i/><i/></div>
+				</div>
+			);
+		}
+		if let Some(empty) = failed_node
+			&& let Some(actions) = doc.component_state::<Empty>(empty).map(|s| s.actions)
+		{
+			ui!(patch doc, actions =>
+				<div>
+					<button class="btn" on:click={NotebookAction::Retry}>
+						<i:repeat/>"Try again"
+					</button>
+					<button class="btn quiet" on:click={NotebookAction::OpenAnother}>
+						{tr!("blocks.notebook.open_another")}
+					</button>
+				</div>
+			);
+		}
+		let zoom = f32::from(props.font) / f32::from(DEFAULT_FONT);
+		doc.style(root)
+			.var("--nb-sheet-w", Length::Px(f32::from(props.sheet.1)))
+			.var("--nb-fs", Length::Px(f32::from(props.font)))
+			.var("--nb-zoom", zoom);
+	}
+}
+
+impl NotebookPane {
+	fn scroll(doc: &Document, root: NodeId) -> NodeId {
+		slot(doc, slot(doc, root, "nb-main"), "nb-scroll")
+	}
+
+	fn sheet(doc: &Document, root: NodeId) -> NodeId {
+		slot(doc, slot(doc, root, "nb-main"), "nb-sheet")
+	}
 }
 
 impl Drop for NotebookView {
@@ -320,23 +684,61 @@ impl Drop for NotebookView {
 }
 
 impl NotebookView {
+	/// `.nb-scroll`, the scroll container (command mode's focus).
+	pub fn scroll(&self, doc: &Document) -> NodeId {
+		NotebookPane::scroll(doc, self.root)
+	}
+
+	/// `.nb-cells`, the cell views container.
+	pub fn list(&self, doc: &Document) -> NodeId {
+		doc.component_slot::<NotebookPane>(self.root)
+	}
+
+	/// `.nb-sheet-body`, where side sheet panes mount.
+	pub fn sheet_body(&self, doc: &Document) -> NodeId {
+		slot(doc, NotebookPane::sheet(doc, self.root), "nb-sheet-body")
+	}
+
+	/// The active shell's anchor for the interpreter picker.
+	fn chip(&self, doc: &Document) -> NodeId {
+		if doc
+			.context::<ShellMode>(self.root)
+			.is_some_and(|mode| mode.phone)
+		{
+			slot(doc, slot(doc, self.root, "nb-pchips"), "nb-pc-k")
+		} else {
+			let bar = slot(doc, self.root, "nb-bar");
+			slot(doc, slot(doc, bar, "nb-acts"), "nb-chip")
+		}
+	}
+
+	/// The compatibility note banner under the toolbar.
+	#[cfg(all(test, desktop))]
+	pub fn note(&self, doc: &Document) -> NodeId {
+		slot(doc, self.root, "nb-note")
+	}
+
+	/// Whether the toolbar last rendered `dirty` true.
+	fn dirty_shown(&self, doc: &Document) -> bool {
+		doc.component_state::<NotebookPane>(self.root)
+			.is_some_and(|p| p.dirty)
+	}
+
 	/// Whether keyboard focus is inside the block.
-	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
-		ui.focused().is_some_and(|f| {
-			[self.root, self.bar]
-				.iter()
-				.any(|&r| f == r || ui.ancestors(f).any(|a| a == r))
-		})
+	pub fn holds_focus(&self, doc: &Document) -> bool {
+		doc.focused()
+			.is_some_and(|f| doc.inclusive_ancestors(f).any(|node| node == self.root))
 	}
 
 	/// Command mode: the cell list takes the keys.
-	pub fn focus(&self, ui: &mut Ui<Tern>) {
-		ui.focus(self.scroll);
+	pub fn focus(&self, doc: &mut Document) {
+		let scroll = self.scroll(doc);
+		doc.focus(scroll);
 	}
 
 	/// The key of the cell whose editor has focus (edit mode).
-	pub fn editing(&self, ui: &Ui<Tern>) -> Option<u32> {
-		self.views.values().find(|v| v.editing(ui)).map(|v| v.key)
+	pub fn editing(&self, doc: &Document) -> Option<u32> {
+		self.views.values().find(|v| v.editing(doc)).map(|v| v.key)
 	}
 
 	/// The text size the cells show (px): this block's own, else the font
@@ -368,204 +770,220 @@ impl NotebookView {
 	}
 }
 
+/// The stable logical id of a cell kind in the kind select.
+fn kind_key(kind: CellKind) -> &'static str {
+	match kind {
+		CellKind::Code => "code",
+		CellKind::Markdown => "markdown",
+		CellKind::Raw => "raw",
+	}
+}
+
+/// The cell kind a kind-select logical id names.
+fn kind_of(key: &str) -> Option<CellKind> {
+	match key {
+		"code" => Some(CellKind::Code),
+		"markdown" => Some(CellKind::Markdown),
+		"raw" => Some(CellKind::Raw),
+		_ => None,
+	}
+}
+
+/// The kind select's choices under their stable ids.
+fn kind_options() -> Vec<stencil_kit::SelectOption<String>> {
+	vec![
+		stencil_kit::SelectOption::new(
+			kind_key(CellKind::Code).to_owned(),
+			tr!("blocks.notebook.code"),
+		),
+		stencil_kit::SelectOption::new(
+			kind_key(CellKind::Markdown).to_owned(),
+			tr!("blocks.notebook.markdown"),
+		),
+		stencil_kit::SelectOption::new(
+			kind_key(CellKind::Raw).to_owned(),
+			tr!("blocks.notebook.raw"),
+		),
+	]
+}
+
+/// Synchronous popup/drag state provided on `.tn-nb` for `CodePolicy::keeps`
+/// and key handlers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AssistState {
+	complete_open: bool,
+	tip_open:      bool,
+	drag_moving:   bool,
+}
+
+/// Updates `view.root`'s [`AssistState`] context after completion, tooltip, or
+/// drag visibility changes.
+pub(super) fn sync_assist(app: &mut Tern, id: u64) {
+	let Some((root, state)) = app.stage.registered::<NotebookView>(id).map(|v| {
+		(v.root, AssistState {
+			complete_open: v.complete.is_open(),
+			tip_open:      v.tip.is_open(),
+			drag_moving:   v.drag.as_ref().is_some_and(drag::Drag::is_moving),
+		})
+	}) else {
+		return;
+	};
+	app.ui.provide(root, state);
+}
+
+/// Synchronous code-view policy provided at a notebook's root: the window's
+/// (its actions such as ⇧⏎ and Esc, rebound code chords) plus the open
+/// completion list's and tooltip's keys.
+fn notebook_code_policy() -> CodePolicy {
+	let mut policy = crate::view::keys::code_policy();
+	let window = policy.keeps.take();
+	policy.keeps = Some(Rc::new(move |doc, root, press| {
+		let assist = doc
+			.context::<AssistState>(root)
+			.copied()
+			.unwrap_or_default();
+		(assist.complete_open && complete::takes_key(press))
+			|| (assist.tip_open && press.key == Key::Escape)
+			|| window.as_ref().is_some_and(|keeps| keeps(doc, root, press))
+	}));
+	policy
+}
+
+/// Subscribes a cell or metadata [`CodeHandle`] to actions and activation.
+pub(super) fn wire_code_editor(doc: &mut Document, code: CodeHandle, block: u64, key: u32) {
+	let root = code.root();
+	let id = code_id(block, key);
+	doc.on_action::<CodeAction>(root, move |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| match action {
+			CodeAction::Edited(tx) => edited(app, id, &tx),
+			CodeAction::SelectionChanged => selection_changed(app, id),
+			CodeAction::Menu { x, y, at } => {
+				editor_menu_at(app, code, block, !properties::owns(key), x, y, &at);
+			},
+			CodeAction::FontSize(px) => set_font_size(app, id, px),
+			CodeAction::Exit(exit) => code_exit(app, id, exit),
+			CodeAction::Feel(feel) => play_feel(app, feel),
+			CodeAction::Open { target, mods } => open_code_target(app, target, mods),
+			CodeAction::ToggleWrap
+			| CodeAction::Stage(_)
+			| CodeAction::Refused
+			| CodeAction::Undoable(_)
+			| CodeAction::AtomHover(_)
+			| CodeAction::RunTarget(_)
+			| CodeAction::LspHover(_)
+			| CodeAction::LspTyped(_)
+			| CodeAction::LspBlur
+			| CodeAction::InlineAiSubmit(_)
+			| CodeAction::InlineAiCancel
+			| CodeAction::VimEx(_)
+			| CodeAction::JumpRecord(_)
+			| CodeAction::OpenCommit(_) => {},
+		});
+		true
+	});
+	doc.on_capture(root, EventKind::PointerDown, move |doc, _| {
+		crate::view::defer(doc, move |app| activate(app, id));
+	});
+	doc.on_capture(root, EventKind::FocusIn, move |doc, ev| {
+		let target = ev.target;
+		if doc.focused() == Some(target) {
+			crate::view::defer(doc, move |app| activate(app, id));
+		}
+	});
+}
+
+fn play_feel(app: &mut Tern, feel: stencil_code::Feel) {
+	use crate::view::touch::Haptic;
+	let h = match feel {
+		stencil_code::Feel::Selection => Haptic::Selection,
+		stencil_code::Feel::Light => Haptic::Light,
+		stencil_code::Feel::Medium => Haptic::Medium,
+		stencil_code::Feel::Success => Haptic::Success,
+		stencil_code::Feel::Warning => Haptic::Warning,
+		stencil_code::Feel::Error => Haptic::Error,
+	};
+	crate::view::touch::haptic(app, h);
+}
+
+fn open_code_target(app: &mut Tern, target: stencil_code::OpenTarget, mods: stencil_ui::Modifiers) {
+	if let stencil_code::OpenTarget::Url(url) = target {
+		if mods.alt {
+			crate::view::browser::open(app, &url);
+		} else {
+			app.system.open_url(url);
+		}
+	}
+}
+
 /// Mounts notebook block `id`'s view into its pane body: the toolbar, the
 /// cell list, the sheet and the state card. The file loads on the first
 /// sync.
-pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) -> NotebookView {
-	let bar = ui!(ui, body =>
-		<div class="nb-bar" aria-label={tr!("blocks.notebook.notebook")}>
-			<span class="nb-ic" aria-hidden="true"><i:app-python/></span>
-			<span ref=loc class="nb-loc"><span ref=dir class="nb-dir"/><span ref=name class="nb-name"/></span>
-			<span ref=dot class="nb-dot" role="img" aria-label={tr!("blocks.notebook.unsaved_changes")} title={tr!("blocks.notebook.unsaved_changes_s")}/>
-			<span class="nb-sp"/>
-			<span class="nb-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-				<button ref=insert class="icon-btn nb-hb" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::InsertBelow)}><i:plus/></button>
-				<span class="nb-div"/>
-				<button ref=cut class="icon-btn nb-hb nb-x" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::Cut)}><i:scissors/></button>
-				<button ref=copy class="icon-btn nb-hb nb-x" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::Copy)}><i:copy/></button>
-				<button ref=paste class="icon-btn nb-hb nb-x" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::PasteBelow)}><i:clipboard/></button>
-				<span class="nb-div nb-x"/>
-				<button ref=up class="icon-btn nb-hb nb-x" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::MoveUp)}><i:arrow-up/></button>
-				<button ref=down class="icon-btn nb-hb nb-x" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::MoveDown)}><i:arrow-down/></button>
-				<span class="nb-div nb-x"/>
-				<button ref=run class="icon-btn nb-hb nb-run" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::RunSelectBelow)}><i:play/></button>
-				<button ref=stop class="icon-btn nb-hb" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::Interrupt)}><i:stop/></button>
-				<button ref=restart class="icon-btn nb-hb" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::Restart)}><i:repeat/></button>
-				<button ref=again class="icon-btn nb-hb nb-x" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::RestartRunAll)}><i:fast-forward/></button>
-				<span class="nb-div"/>
-				<span ref=kind class="nb-kind"/>
-				<button ref=chip class="nb-chip" aria-haspopup="menu"
-					on:click={move |app: &mut Tern, ev| kernel::chip_menu(app, id, ev)}>
-					<i:app-python/><span ref=label class="nb-chip-l"/><span class="nb-chip-dot"/>
-				</button>
-				<span class="nb-div nb-x"/>
-				<button ref=contents class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Contents)}><i:list/></button>
-				<button ref=props class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Properties)}><i:sliders/></button>
-				<button ref=vars class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Variables)}><i:braces/></button>
-				<button ref=help class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
-					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Help)}><i:help/></button>
-				<button class="icon-btn nb-hb" aria-label={tr!("blocks.notebook.notebook_menu")} title={tr!("blocks.notebook.notebook")}
-					on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
-			</span>
-		</div>
-	);
-	stencil_kit::Toolbar::attach(ui, bar.root);
-	for (node, chord) in [
-		(bar.insert, NotebookChord::InsertBelow),
-		(bar.cut, NotebookChord::Cut),
-		(bar.copy, NotebookChord::Copy),
-		(bar.paste, NotebookChord::PasteBelow),
-		(bar.up, NotebookChord::MoveUp),
-		(bar.down, NotebookChord::MoveDown),
-		(bar.run, NotebookChord::RunSelectBelow),
-		(bar.stop, NotebookChord::Interrupt),
-		(bar.restart, NotebookChord::Restart),
-		(bar.again, NotebookChord::RestartRunAll),
-		(bar.contents, NotebookChord::Sheet(Sheet::Contents)),
-		(bar.props, NotebookChord::Sheet(Sheet::Properties)),
-		(bar.vars, NotebookChord::Sheet(Sheet::Variables)),
-		(bar.help, NotebookChord::Sheet(Sheet::Help)),
-	] {
-		ui.set_attr(node, "title", chord_title(chord));
-		let label = match chord.label() {
-			std::borrow::Cow::Borrowed(text) => std::borrow::Cow::Borrowed(text.trim_end_matches('…')),
-			std::borrow::Cow::Owned(mut text) => {
-				text.truncate(text.trim_end_matches('…').len());
-				std::borrow::Cow::Owned(text)
-			},
-		};
-		ui.set_attr(node, "aria-label", label);
-	}
-	let kind_select = Select::default()
-		.options(vec![
-			stencil_kit::SelectOption::new(CellKind::Code, tr!("blocks.notebook.code")),
-			stencil_kit::SelectOption::new(CellKind::Markdown, tr!("blocks.notebook.markdown")),
-			stencil_kit::SelectOption::new(CellKind::Raw, tr!("blocks.notebook.raw")),
-		])
-		.value(CellKind::Code)
-		.placeholder("—")
-		.label(tr!("blocks.notebook.cell_type"))
-		.sm(true)
-		.on_change(move |app: &mut Tern, kind: &CellKind| ops::set_kind(app, id, *kind))
-		.mount(ui, bar.kind);
-	let r = ui!(ui, body =>
-		<div class="tn-nb" role="region" aria-label={tr!("blocks.notebook.notebook")}
-			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}
-			on:keydown={move |app: &mut Tern, ev| assist_key(app, id, ev)}>
-			<div ref=note class="nb-note" role="status" hidden>
-				<span class="nb-note-ic" aria-hidden="true"><i:warn/></span>
-				<span class="nb-note-text"><span ref=note_title class="nb-note-t"/><span ref=note_detail class="nb-note-d"/></span>
-			</div>
-			<div ref=main class="nb-main">
-				<div ref=scroll class="nb-scroll" tabindex="0" role="list" aria-label={tr!("blocks.notebook.cells")}>
-					<div ref=list class="nb-cells"/>
-					<div ref=empty/>
-					<div class="nb-end">
-						<button class="nb-add" title={tr!("blocks.notebook.add_a_code_cell_at_the_end")}
-							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>{tr!("blocks.notebook.code")}</button>
-						<button class="nb-add" title={tr!("blocks.notebook.add_a_markdown_cell_at_the_end")}
-							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>{tr!("blocks.notebook.markdown")}</button>
-					</div>
-				</div>
-				<aside ref=sheet class="nb-sheet" aria-label={tr!("blocks.notebook.sheet")}
-					on:keydown={move |app: &mut Tern, ev| sheets::key(app, id, ev)}>
-					<div class="nb-grip" title={tr!("blocks.notebook.drag_to_resize")}
-						on:pointerdown={move |app: &mut Tern, ev| grip_down(app, id, ev)}
-						on:pointermove={move |app: &mut Tern, ev| grip_move(app, id, ev)}
-						on:pointerup={move |app: &mut Tern, ev| grip_up(app, id, ev)}/>
-					<div class="nb-sheet-head">
-						<span ref=sheet_modes class="nb-sheet-modes"/>
-						<span class="nb-sp"/>
-						<button class="icon-btn nb-hb" aria-label={tr!("blocks.notebook.close_sheet")} title={tr!("blocks.notebook.close_sheet")}
-							on:click={move |app: &mut Tern, _| set_sheet(app, id, None)}><i:x/></button>
-					</div>
-					<div ref=sheet_body class="nb-sheet-body"/>
-				</aside>
-			</div>
-			<div ref=state class="nb-state"/>
-		</div>
-	);
-	let empty = stencil_kit::Empty::default()
-		.icon(Icon::AppPython)
-		.title(tr!("blocks.notebook.an_empty_notebook"))
-		.body(tr!("blocks.notebook.add_a_cell_to_start_code_runs_in_the"))
-		.skin(stencil_kit::EmptySkin {
-			root: "nb-empty",
-			icon: "nb-ring",
-			title: "nb-empty-t",
-			body: "nb-empty-s",
-			actions: "nb-empty-acts",
-			..Default::default()
-		})
-		.mount_into(ui, r.empty);
-	ui!(ui, empty.actions =>
-		<button class="btn" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>{tr!("blocks.notebook.code")}</button>
-	);
-	ui!(ui, empty.actions =>
-		<button class="btn quiet" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>{tr!("blocks.notebook.markdown")}</button>
-	);
-	// The toolbar is the block's top row, over the note and the cells.
-	ui.insert_before(r.root, bar.root, Some(r.note));
-	let phone = phone::mount(ui, r.root, r.note, id);
-	ui.on(r.scroll, EventKind::Scroll, move |app: &mut Tern, _| page_scrolled(app, id));
-	let sheet_modes = Segmented::default()
-		.options(
-			Sheet::ALL
-				.iter()
-				.map(|s| (s.code().to_owned(), s.label().to_owned()))
-				.collect(),
-		)
-		.value(block.sheet.unwrap_or(Sheet::Contents).code())
-		.on_change(move |app: &mut Tern, value| {
-			if let Some(sheet) = Sheet::from_code(value) {
-				set_sheet(app, id, Some(sheet));
-			}
-		})
-		.mount(ui, r.sheet_modes);
-	ui.add_class(sheet_modes.root, "mode-seg");
-	ui.set_attr(sheet_modes.root, "aria-label", tr!("blocks.notebook.sheet"));
-	ui.observe_size(r.root, resized);
+fn mount(doc: &mut Document, body: NodeId, id: u64, block: &NotebookBlock) -> NotebookView {
+	let dir = block
+		.path
+		.parent()
+		.map_or_default(|p| format!("{}/", crate::session::display_path(p)));
+	let initial = NotebookProps {
+		id,
+		name: block.name().to_owned(),
+		dir,
+		loc: block.path.to_string_lossy().into_owned(),
+		dirty: false,
+		phase: Phase::Loading,
+		chip: (kernel::Chip::NotStarted, String::new(), String::new()),
+		kind: Some(CellKind::Code),
+		busy: false,
+		sheet: (block.sheet, block.sheet_width),
+		empty: false,
+		font: DEFAULT_FONT,
+		note: None,
+	};
+	let root = doc.mount_component::<NotebookPane>(body, initial);
+	let bar = slot(doc, root, "nb-bar");
+	stencil_kit::Toolbar::attach(doc, bar);
+	doc.set_focus_boundary(NotebookPane::sheet(doc, root), true);
+	doc.on(root, EventKind::PointerDown, move |doc, ev| pressed(doc, id, ev));
+	doc.on(root, EventKind::KeyDown, move |doc, ev| assist_key(doc, id, ev));
+	doc.on_action::<NotebookAction>(root, move |doc, act| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			NotebookAction::Chord(chord) => chord_in(app, id, chord),
+			NotebookAction::SetKind(kind) => ops::set_kind(app, id, kind),
+			NotebookAction::ChipMenu(anchor) => kernel::chip_menu(app, id, anchor),
+			NotebookAction::MoreMenu(anchor) => more_menu(app, id, anchor),
+			NotebookAction::ToggleSheet(sheet) => toggle_sheet(app, id, sheet),
+			NotebookAction::SetSheet(sheet) => set_sheet(app, id, sheet),
+			NotebookAction::Append(kind) => ops::append(app, id, kind),
+			NotebookAction::Retry => io::retry(app, id),
+			NotebookAction::OpenAnother => open_dialog(app),
+			NotebookAction::PageScrolled => page_scrolled(app, id),
+			NotebookAction::GripDown { x, grip } => grip_down(app, id, x, grip),
+			NotebookAction::GripMove(x) => grip_move(app, id, x),
+			NotebookAction::GripUp(grip) => grip_up(app, id, grip),
+			NotebookAction::Autosave => autosave(app, id),
+			NotebookAction::Complete(typed_now) => complete::due_complete(app, id, typed_now),
+			NotebookAction::HelpFollow(moves) => help::due(app, id, moves),
+		});
+		true
+	});
+	let phone = phone::mount(doc, root, id);
 	NotebookView {
 		id,
-		root: r.root,
-		bar: bar.root,
-		loc: bar.loc,
-		dir: bar.dir,
-		name: bar.name,
-		dot: bar.dot,
-		kind_select,
-		run_btn: bar.run,
-		stop_btn: bar.stop,
-		chip: bar.chip,
-		chip_label: bar.label,
-		sheet_toggles: [bar.contents, bar.props, bar.vars, bar.help],
-		scroll: r.scroll,
-		list: r.list,
-		sheet_modes,
-		sheet_body: r.sheet_body,
-		state_card: r.state,
-		note: r.note,
-		note_title: r.note_title,
-		note_detail: r.note_detail,
+		root,
 		model: None,
 		phase: Phase::Loading,
 		file: None,
 		asking_disk: false,
 		kernel: kernel::Runner::default(),
 		views: Views::default(),
-		synced: 0,
 		folds: ops::FoldCache::default(),
 		font: None,
-		shown: None,
 		twice: None,
 		autosave_at: None,
 		settled: false,
 		closing: None,
 		drag: None,
-		width: 0.0,
 		grip: None,
 		refocus: None,
 		reveal: false,
@@ -590,15 +1008,25 @@ fn chord_title(chord: NotebookChord) -> String {
 }
 
 /// The keycaps a menu row shows for `chord`.
-fn chord_sub(chord: NotebookChord) -> stencil_ui::Fragment<Tern> {
+fn chord_sub(chord: NotebookChord) -> MenuChild {
 	crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Notebook(chord)))
+}
+
+/// Kernels and files share a window's image cache, including chat images
+/// that can finish loading with no notebook mounted.
+pub(in crate::view) fn install(app: &mut Tern) {
+	app.subscribe(app.stage.root(), &[Capability::Notebooks, Capability::Files], poll);
 }
 
 /// Applies what landed since the last poll: kernel events, finished
 /// starts, decoded images, the files' loads, saves and changes on disk;
 /// re-renders when anything did.
 pub fn poll(app: &mut Tern) {
-	let ids: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
+	let ids: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::notebook::NotebookView>()
+		.map(|v| v.id)
+		.collect();
 	let mut landed = false;
 	for id in ids {
 		landed |= kernel::poll(app, id);
@@ -613,10 +1041,11 @@ pub fn poll(app: &mut Tern) {
 	fetch_images(app);
 	if app.notebooks.images.poll() {
 		let Tern { ui, stage, .. } = app;
-		for view in stage.notebook_views() {
+		for view in stage.registered_views_mut::<crate::view::notebook::NotebookView>() {
 			for cell in view.views.ordered_mut() {
 				cell.refresh_images(ui);
 			}
+			view.phone.refresh_images(ui);
 		}
 		landed = true;
 	}
@@ -653,21 +1082,46 @@ fn fetch_images(app: &mut Tern) {
 	stencil_code::work::drive(&mut app.ui);
 }
 
+/// The notebook block's stage registration. Its sync also sweeps the output
+/// image cache chats share, so it runs with no notebook mounted too.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.notebook().is_some(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(Icon::AppPython, "notebook");
+		let block = cx.pane.notebook().expect("a notebook block");
+		Box::new(mount(cx.ui, cx.slots.body, cx.pane.id, block))
+	},
+	sync:    None,
+	detach:  None,
+	focus:   Some(|app, id| {
+		super::block::take_keys(app, id, NotebookView::holds_focus, NotebookView::focus);
+	}),
+	fit:     None,
+	head:    None,
+	phone:   None,
+};
+
 /// Brings every notebook block's view up to date: loads files not read
 /// yet, then the chrome and the cells.
-pub fn sync(app: &mut Tern) {
+pub(in crate::view) fn sync_provider(app: &mut Tern) {
 	let _span = tracing::trace_span!("notebook_sync").entered();
 	let loading: Vec<u64> = app
 		.stage
-		.notebook_views_ref()
+		.registered_views::<crate::view::notebook::NotebookView>()
 		.filter(|v| v.phase == Phase::Loading)
 		.map(|v| v.id)
 		.collect();
 	for id in loading {
 		io::load(app, id);
 	}
-	let ids: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
+	let ids: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::notebook::NotebookView>()
+		.map(|v| v.id)
+		.collect();
 	for id in ids {
+		drag::cancel_replaced(app, id);
 		find::prepare(app, id);
 		sync_view(app, id);
 		phone::sync(app, id);
@@ -687,7 +1141,7 @@ fn schedule_autosaves(app: &mut Tern) {
 	let now = app.ui.now;
 	let mut armed = Vec::new();
 	let Tern { session, stage, .. } = app;
-	for view in stage.notebook_views() {
+	for view in stage.registered_views_mut::<crate::view::notebook::NotebookView>() {
 		// An untitled notebook has no file to autosave to.
 		let untitled = session
 			.pane(view.id)
@@ -699,11 +1153,13 @@ fn schedule_autosaves(app: &mut Tern) {
 		} else if view.autosave_at.is_none() {
 			let ms = f64::from(secs) * 1000.0;
 			view.autosave_at = Some(now + ms);
-			armed.push((view.id, ms));
+			armed.push((view.root, ms));
 		}
 	}
-	for (id, ms) in armed {
-		app.ui.after(ms, move |app: &mut Tern| autosave(app, id));
+	for (root, ms) in armed {
+		app.ui.after_for(root, ms, move |doc| {
+			doc.emit(root, NotebookAction::Autosave);
+		});
 	}
 }
 
@@ -713,9 +1169,12 @@ fn autosave(app: &mut Tern, id: u64) {
 	let now = app.ui.now;
 	let due = app
 		.stage
-		.notebook(id)
+		.registered::<crate::view::notebook::NotebookView>(id)
 		.is_some_and(|v| v.dirty() && v.autosave_at.is_some_and(|at| now + 1.0 >= at));
-	if let Some(view) = app.stage.notebook_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.autosave_at = None;
 	}
 	if due {
@@ -741,23 +1200,31 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let interactive = settings.interactive_html && cfg!(hosts);
 	let note = kernel::note(app, id);
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let font = view.text_size(base);
 	let dir = block.path.parent().map_or_default(Path::to_path_buf);
+	let bar_dir = block
+		.path
+		.parent()
+		.map_or_default(|p| format!("{}/", crate::session::display_path(p)));
 	let editing = view.editing(ui);
-	let shown = Shown {
-		path: block.path.clone(),
+	let props = NotebookProps {
+		id,
+		name: block.name().to_owned(),
+		dir: bar_dir,
+		loc: block.path.to_string_lossy().into_owned(),
 		dirty: view.dirty(),
 		phase: view.phase.clone(),
 		chip: view.kernel.chip(),
 		kind: view.model.as_ref().and_then(|m| {
-			let kinds: Vec<CellKind> = m.cells[m.selected()].iter().map(|c| c.kind).collect();
-			kinds
-				.first()
-				.copied()
-				.filter(|k| kinds.iter().all(|x| x == k))
+			let selected = &m.cells[m.selected()];
+			let kind = selected.first()?.kind;
+			selected
+				.iter()
+				.all(|cell| cell.kind == kind)
+				.then_some(kind)
 		}),
 		busy: view.busy(),
 		sheet: (block.sheet, block.sheet_width),
@@ -765,38 +1232,19 @@ fn sync_view(app: &mut Tern, id: u64) {
 		font,
 		note,
 	};
-	if view.shown.as_ref() != Some(&shown) {
-		sync_chrome(ui, view, &block, &shown);
-		view.shown = Some(shown);
-	}
+	ui.patch_component::<NotebookPane>(view.root, props);
 	let Some(model) = &view.model else {
 		return;
 	};
-	if view.synced != model.cells.rev() {
-		view.synced = model.cells.rev();
-		// Cells gone or rebuilt (a type change, an undo) drop their views.
-		view.views.rebuild(ui, view.list, id, model);
-		// DOM order follows the model; a rebuilt cell's view mounted last.
-		let roots: Vec<NodeId> = view.views.values().map(|cv| cv.root).collect();
-		if ui.children(view.list) != roots.as_slice() {
-			for root in roots {
-				ui.append(view.list, root);
-			}
-		}
-	}
+	// Cell order and generations change only with the list revision. The
+	// editor handles survive moves; content and streaming outputs patch below.
+	let list = view.list(ui);
+	ui.memo::<Views, _>(list, model.cells.rev(), |doc, list| {
+		view.views.rebuild(doc, list, id, model);
+	});
 	let selected = model.selected();
 	let folds = view.folds.refresh(model);
-	let input = view
-		.kernel
-		.input
-		.as_ref()
-		.map(|i| (i.cell, i.prompt.clone(), i.password));
-	// The cells' text: the editors take the px, the rest zooms by the ratio
-	// (notebook.css).
-	let zoom = f32::from(font) / f32::from(DEFAULT_FONT);
-	ui.style(view.root)
-		.var("--nb-fs", Length::Px(f32::from(font)))
-		.var("--nb-zoom", zoom);
+	let input = view.kernel.input.as_ref();
 	for (i, ((cell, cv), fold)) in model
 		.cells
 		.iter()
@@ -819,16 +1267,16 @@ fn sync_view(app: &mut Tern, id: u64) {
 			edit: editing == Some(cell.key),
 			folded: fold.hidden,
 			hides: fold.hides,
-			input: input
-				.as_ref()
-				.filter(|(key, ..)| *key == cell.key)
-				.map(|(_, p, pw)| (p.clone(), *pw)),
+			input: input.filter(|i| i.cell == cell.key),
 		};
 		cv.sync(ui, id, cell, &cx);
 	}
 	let reveal = std::mem::take(&mut view.reveal);
 	match view.refocus.take() {
-		Some(Focus::List) => ui.focus(view.scroll),
+		Some(Focus::List) => {
+			let scroll = view.scroll(ui);
+			ui.focus(scroll);
+		},
 		Some(Focus::Editor(key, caret)) => {
 			if let (Some(cv), Some(cell)) = (view.views.get_mut(key), model.get(key)) {
 				let cx = cells::Cx {
@@ -846,14 +1294,20 @@ fn sync_view(app: &mut Tern, id: u64) {
 					edit: true,
 					folded: false,
 					hides: 0,
-					input: None,
+					input: input.filter(|i| i.cell == cell.key),
 				};
 				cv.focus_editor(ui, id, cell, &cx);
-				if let Some(code) = &mut cv.code {
+				if let Some(code) = cv.code {
+					let cell_doc = cell.doc.borrow();
 					match caret {
 						Caret::Keep => {},
-						Caret::Start => code.set_caret(ui, &cell.doc, 0),
-						Caret::End => code.set_caret(ui, &cell.doc, cell.doc.text.len()),
+						Caret::Start => {
+							code.with_view(ui, |ui, v| v.set_caret(ui, &cell_doc, 0));
+						},
+						Caret::End => {
+							let len = cell_doc.text.len();
+							code.with_view(ui, |ui, v| v.set_caret(ui, &cell_doc, len));
+						},
 					}
 				}
 				cv.sync(ui, id, cell, &cx);
@@ -866,152 +1320,13 @@ fn sync_view(app: &mut Tern, id: u64) {
 	}
 }
 
-/// The toolbar, the containers and the state card.
-fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, shown: &Shown) {
-	let dir = block
-		.path
-		.parent()
-		.map_or_default(|p| format!("{}/", crate::session::display_path(p)));
-	ui.set_text(view.dir, &dir);
-	ui.set_text(view.name, block.name());
-	ui.set_attr(view.loc, "title", block.path.to_string_lossy().into_owned());
-	ui.toggle_class(view.dot, "on", shown.dirty);
-	let (chip, label, title) = &shown.chip;
-	for (class, on) in [
-		("off", *chip == kernel::Chip::NotStarted),
-		("starting", *chip == kernel::Chip::Starting),
-		("idle", *chip == kernel::Chip::Idle),
-		("busy", *chip == kernel::Chip::Busy),
-		("dead", *chip == kernel::Chip::Dead),
-	] {
-		ui.toggle_class(view.chip, class, on);
-	}
-	ui.set_text(view.chip_label, label);
-	ui.set_attr(view.chip, "title", title.clone());
-	ui.set_attr(
-		view.chip,
-		"aria-label",
-		tr!("blocks.notebook.kernel_title", title = stencil_i18n::Arg::display(&title)),
-	);
-	view.kind_select.set_value(ui, shown.kind);
-	let ready = shown.phase == Phase::Ready;
-	let can = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
-		if on {
-			ui.remove_attr(node, "disabled");
-			ui.remove_attr(node, "aria-disabled");
-		} else {
-			ui.set_attr(node, "disabled", "");
-			ui.set_attr(node, "aria-disabled", "true");
-		}
-		ui.toggle_class(node, "dis", !on);
-	};
-	can(ui, view.run_btn, ready && !shown.empty);
-	can(ui, view.stop_btn, shown.busy);
-	for (node, sheet) in view.sheet_toggles.iter().zip(Sheet::ALL) {
-		let on = shown.sheet.0 == Some(sheet);
-		ui.toggle_class(*node, "on", on);
-		ui.set_attr(*node, "aria-pressed", if on { "true" } else { "false" });
-	}
-	if let Some(sheet) = shown.sheet.0 {
-		view.sheet_modes.set_value(ui, sheet.code());
-	}
-	ui.toggle_class(view.root, "sheeted", shown.sheet.0.is_some());
-	ui.style(view.root)
-		.var("--nb-sheet-w", Length::Px(f32::from(shown.sheet.1)));
-	ui.toggle_class(view.root, "empty", ready && shown.empty);
-	ui.set_attr(view.root, "aria-label", tr!("blocks.notebook.notebook_name", name = block.name()));
-	match &shown.note {
-		Some((title, detail)) => {
-			ui.set_text(view.note_title, title);
-			ui.set_text(view.note_detail, detail);
-			ui.remove_attr(view.note, "hidden");
-		},
-		None => ui.set_attr(view.note, "hidden", ""),
-	}
-	sync_state(ui, view, block, &shown.phase);
-}
-
-/// The card over the body while the notebook isn't loaded: loading
-/// (skeleton) or failed (the parser's message, Retry, Open another).
-fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, phase: &Phase) {
-	let card = view.state_card;
-	ui.clear_children(card);
-	ui.toggle_class(view.root, "noted", *phase != Phase::Ready);
-	let id = view.id;
-	let name = block.name().to_owned();
-	match phase {
-		Phase::Ready => {},
-		Phase::Loading => {
-			let state = stencil_kit::Empty::default()
-				.icon(Icon::AppPython)
-				.title(tr!("blocks.notebook.opening_name", name = stencil_i18n::Arg::display(&name)))
-				.kind(stencil_kit::EmptyKind::Loading)
-				.skin(stencil_kit::EmptySkin {
-					root: "nb-card",
-					icon: "nb-ring",
-					title: "nb-card-t",
-					..Default::default()
-				})
-				.mount(ui, card);
-			ui.add_class(state.root, "loading");
-			ui!(ui, state.actions => <div class="nb-skel"><i/><i/><i/></div>);
-		},
-		Phase::Failed(message) => {
-			let state = stencil_kit::Empty::default()
-				.icon(Icon::Warn)
-				.title(tr!(
-					"blocks.notebook.couldn_t_open_name",
-					name = stencil_i18n::Arg::display(&name)
-				))
-				.kind(stencil_kit::EmptyKind::Error)
-				.skin(stencil_kit::EmptySkin {
-					root: "nb-card",
-					icon: "nb-ring",
-					title: "nb-card-t",
-					actions: "nb-card-acts",
-					..Default::default()
-				})
-				.mount(ui, card);
-			let detail = ui!(ui, state.root => <pre class="nb-card-err">{message.clone()}</pre>).root;
-			ui.insert_before(state.root, detail, Some(state.actions));
-			ui!(ui, state.actions =>
-				<button class="btn" on:click={move |app: &mut Tern, _| io::retry(app, id)}>
-					<i:repeat/>"Try again"
-				</button>
-			);
-			ui!(ui, state.actions =>
-				<button class="btn quiet" on:click={|app: &mut Tern, _| open_dialog(app)}>
-					{tr!("blocks.notebook.open_another")}
-				</button>
-			);
-		},
-	}
-}
-
-/// Fits the toolbar of the notebook block whose root is `root` to its width
-/// (`narrow` drops the secondary buttons) as its pane resizes or the font
-/// size changes (its size observer, [`stencil_ui::Ui::observe_size`]).
-fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_views().find(|v| v.root == root) else {
-		return;
-	};
-	// The room in the toolbar's own px: it follows the font size.
-	let width = size.w / ui.node(view.bar).style().computed.zoom();
-	if width <= 0.0 || (width - view.width).abs() < 1.0 {
-		return;
-	}
-	view.width = width;
-	ui.toggle_class(view.bar, "narrow", width < NARROW);
-}
-
 /// Every frame: the cells' editors (highlighting, blink, wrap) and the
 /// double press window; whether frames are still needed.
 pub fn tick(app: &mut Tern, window: bool) -> bool {
 	// A light-dismissed cell menu doesn't render: its cell settles here.
 	let lifted: Vec<u64> = app
 		.stage
-		.notebook_views_ref()
+		.registered_views::<crate::view::notebook::NotebookView>()
 		.filter(|v| v.phone.lifted().is_some())
 		.map(|v| v.id)
 		.collect();
@@ -1021,29 +1336,37 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 	let now = app.ui.now;
 	let mut frames = false;
 	let Tern { ui, stage, .. } = app;
-	for view in stage.notebook_views() {
+	for view in stage.registered_views_mut::<crate::view::notebook::NotebookView>() {
 		frames |= view.sheets.tick(ui, now, window);
+		let scroll = view.scroll(ui);
 		let Some(model) = &mut view.model else {
 			continue;
 		};
-		if ui.box_size(view.scroll).h <= 0.0 {
+		if ui.box_size(scroll).h <= 0.0 {
 			continue;
 		}
-		let port = ui.rect(view.scroll);
+		let port = ui.rect(scroll).raw();
 		for cell in &mut model.cells {
 			let Some(cv) = view.views.get_mut(cell.key) else {
 				continue;
 			};
-			let Some(code) = &mut cv.code else {
+			let Some(code) = cv.code else {
 				continue;
 			};
 			// Views off screen tick once laid out (their height must be
 			// right for the scroll); after that only what shows, and the
 			// focused one, keeps frames.
-			let r = ui.rect(cv.root);
+			let r = ui.rect(cv.root).raw();
 			let near = r.y + r.h >= port.y - port.h && r.y <= port.y + port.h * 2.0;
-			if near || !code.laid_out() || code.focused(ui) {
-				frames |= code.tick(ui, &mut cell.doc, now, window);
+			let needs = near
+				|| code
+					.view(ui)
+					.is_some_and(|v| !v.laid_out() || v.focused(ui));
+			if needs {
+				let mut cell_doc = cell.doc.borrow_mut();
+				frames |= code
+					.with_data(ui, &mut *cell_doc, |ui, v, d| v.tick(ui, d, now, window))
+					.unwrap_or(false);
 			}
 		}
 	}
@@ -1053,7 +1376,7 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 /// The notebook scrolled: long editors and outputs fill what shows.
 fn page_scrolled(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	let Some(model) = &view.model else {
@@ -1077,14 +1400,20 @@ pub fn focused(app: &Tern) -> Option<u64> {
 /// Whether a notebook cell's editor has keyboard focus (edit mode).
 pub fn editor_focused(app: &Tern) -> bool {
 	focused(app)
-		.and_then(|id| app.stage.notebook(id))
+		.and_then(|id| {
+			app.stage
+				.registered::<crate::view::notebook::NotebookView>(id)
+		})
 		.is_some_and(|v| v.editing(&app.ui).is_some())
 }
 
 /// The mode of the focused block: `None` outside one, or while focus is in
 /// a field (the stdin row, a dialog) or its toolbar.
 fn mode(app: &Tern) -> Option<Mode> {
-	let view = focused(app).and_then(|id| app.stage.notebook(id))?;
+	let view = focused(app).and_then(|id| {
+		app.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+	})?;
 	if view.phase != Phase::Ready {
 		return None;
 	}
@@ -1092,7 +1421,8 @@ fn mode(app: &Tern) -> Option<Mode> {
 		return Some(Mode::Edit);
 	}
 	let f = app.ui.focused()?;
-	let in_list = f == view.scroll || app.ui.ancestors(f).any(|a| a == view.scroll);
+	let scroll = view.scroll(&app.ui);
+	let in_list = f == scroll || app.ui.ancestors(f).any(|a| a == scroll);
 	let field = app.ui.closest(f, "input,textarea,button").is_some();
 	(in_list && !field).then_some(Mode::Command)
 }
@@ -1135,7 +1465,10 @@ fn chord_in(app: &mut Tern, id: u64, chord: NotebookChord) {
 	match chord {
 		NotebookChord::Twice(twice) => {
 			let now = app.ui.now;
-			let Some(view) = app.stage.notebook_mut(id) else {
+			let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(id)
+			else {
 				return;
 			};
 			match view.twice {
@@ -1164,7 +1497,7 @@ fn chord_in(app: &mut Tern, id: u64, chord: NotebookChord) {
 		NotebookChord::Sheet(sheet) => toggle_sheet(app, id, sheet),
 		NotebookChord::Shortcuts => {
 			super::prefs::open(app, Some(super::prefs::Page::Keyboard));
-			stencil_kit::prefs::set_query(app, "notebook");
+			stencil_kit::prefs::set_query(&mut app.ui, app.prefs.kit, "notebook");
 			return;
 		},
 		NotebookChord::ZoomIn => zoom(app, id, 1),
@@ -1188,7 +1521,10 @@ fn chord_in(app: &mut Tern, id: u64, chord: NotebookChord) {
 /// The chords the palette lists while a notebook block has focus (the
 /// double presses' keys aside: their chords are listed).
 pub fn palette_chords(app: &Tern) -> Vec<NotebookChord> {
-	let Some(view) = focused(app).and_then(|id| app.stage.notebook(id)) else {
+	let Some(view) = focused(app).and_then(|id| {
+		app.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+	}) else {
 		return Vec::new();
 	};
 	if view.phase != Phase::Ready {
@@ -1210,12 +1546,12 @@ pub fn palette_chords(app: &Tern) -> Vec<NotebookChord> {
 }
 
 /// A menu item running `chord` in block `id`.
-fn chord_item(id: u64, chord: NotebookChord, icon: Option<Icon>, disabled: bool) -> MenuItem<Tern> {
+fn chord_item(id: u64, chord: NotebookChord, icon: Option<Icon>, disabled: bool) -> MenuItem {
 	let mut item = MenuItem::new(chord.label())
 		.sub(chord_sub(chord))
 		.disabled(disabled)
-		.on_click(move |app: &mut Tern| {
-			chord_in(app, id, chord);
+		.on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| chord_in(app, id, chord));
 		});
 	if let Some(icon) = icon {
 		item = item.lead(icon);
@@ -1225,8 +1561,11 @@ fn chord_item(id: u64, chord: NotebookChord, icon: Option<Icon>, disabled: bool)
 
 /// The pane menu's notebook rows for block `id`: run, the cell
 /// operations, the kernel.
-pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let Some(view) = app.stage.notebook(id) else {
+pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+	else {
 		return Vec::new();
 	};
 	if view.phase != Phase::Ready {
@@ -1256,8 +1595,10 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 }
 
 /// The ⋯ menu's rows: every notebook command, grouped.
-fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let view = app.stage.notebook(id);
+fn more_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let view = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id);
 	let model = view.and_then(|v| v.model.as_ref());
 	let ready = model.is_some();
 	let dirty = view.is_some_and(NotebookView::dirty);
@@ -1311,7 +1652,9 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 					MenuItem::new(NotebookChord::Sheet(s).label())
 						.sub(chord_sub(NotebookChord::Sheet(s)))
 						.checked(on)
-						.on_click(move |app: &mut Tern| toggle_sheet(app, id, s))
+						.on_click(move |doc: &mut Document| {
+							crate::view::defer(doc, move |app| toggle_sheet(app, id, s));
+						})
 				})
 				.collect(),
 		),
@@ -1323,50 +1666,59 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			tr!("blocks.notebook.close_notebook_2")
 		})
 		.lead(Icon::X)
-		.on_click(move |app: &mut Tern| {
-			guard::close(app, guard::Target::Pane(id));
+		.on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				guard::close(app, guard::Target::Pane(id));
+			});
 		}),
 	]
 }
 
 /// The ⋯ button's menu under it.
-fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
+fn more_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	app.session.focus(id);
 	let items = more_items(app, id);
-	menus::toggle_below(app, ev.current, items);
+	menus::toggle_below(app, anchor, items);
 }
 
 /// A press anywhere in block `id`: the secondary button off the outputs'
 /// own menus opens the pane menu.
-fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
+fn pressed(doc: &mut Document, id: u64, ev: &mut Event) {
 	let secondary =
 		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
-	if secondary && phone::held(app, id, ev) {
-		ev.prevent();
-		ev.stop();
+	if !secondary || doc.closest(ev.target, "input,textarea").is_some() {
 		return;
 	}
-	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
-		ev.prevent();
-		ev.stop();
-		menus::pane_menu(app, id, stencil_termview::GridMenu {
-			x: ev.x,
-			y: ev.y,
-			..Default::default()
-		});
+	ev.prevent();
+	ev.stop();
+	let (target, x, y) = (ev.target, ev.x, ev.y);
+	crate::view::defer(doc, move |app| pressed_secondary(app, id, target, x, y));
+}
+
+/// Handles a deferred secondary press in block `id`: cell menu on phone,
+/// otherwise pane menu.
+fn pressed_secondary(app: &mut Tern, id: u64, target: NodeId, x: f32, y: f32) {
+	if phone::held_at(app, id, target) {
+		return;
 	}
+	menus::pane_menu(app, id, stencil_termview::GridMenu { x, y, ..Default::default() });
 }
 
 /// A press on cell `key` outside its editor: it becomes the selection
 /// (⇧ extends it) and command mode takes the keys; a press in its editor
 /// selects it too and leaves the editor the caret.
-fn cell_press(app: &mut Tern, id: u64, key: u32, ev: &Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	let in_editor = app.ui.closest(ev.target, ".ed-code").is_some();
-	let in_output = app.ui.closest(ev.target, ".nbo,.nb-stdin").is_some();
-	let Some(view) = app.stage.notebook_mut(id) else {
+fn cell_press_action(
+	app: &mut Tern,
+	id: u64,
+	key: u32,
+	in_editor: bool,
+	in_output: bool,
+	shift: bool,
+) {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let Some(model) = &mut view.model else {
@@ -1375,7 +1727,7 @@ fn cell_press(app: &mut Tern, id: u64, key: u32, ev: &Event) {
 	let Some(index) = model.index(key) else {
 		return;
 	};
-	if ev.mods.shift && !in_editor {
+	if shift && !in_editor {
 		model.extend(index);
 	} else {
 		model.select(index);
@@ -1383,16 +1735,6 @@ fn cell_press(app: &mut Tern, id: u64, key: u32, ev: &Event) {
 	if !in_editor && !in_output {
 		view.refocus = Some(Focus::List);
 	}
-	app.render();
-}
-
-/// A double click on cell `key`: a rendered markdown or raw cell opens its
-/// editor (Jupyter's double-click to edit).
-fn cell_double(app: &mut Tern, id: u64, key: u32, ev: &Event) {
-	if app.ui.closest(ev.target, ".ed-code,.nbo").is_some() {
-		return;
-	}
-	ops::edit(app, id, key);
 	app.render();
 }
 
@@ -1414,8 +1756,11 @@ pub fn set_sheet(app: &mut Tern, id: u64, sheet: Option<Sheet>) {
 	match sheet {
 		Some(_) if !inside => sheets::enter(app, id),
 		None if inside => {
-			if let Some(view) = app.stage.notebook(id) {
-				let scroll = view.scroll;
+			if let Some(view) = app
+				.stage
+				.registered::<crate::view::notebook::NotebookView>(id)
+			{
+				let scroll = view.scroll(&app.ui);
 				app.ui.focus(scroll);
 			}
 		},
@@ -1434,34 +1779,34 @@ pub fn toggle_sheet(app: &mut Tern, id: u64, sheet: Sheet) {
 }
 
 /// Starts dragging block `id`'s sheet edge.
-fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	ev.stop();
-	ev.prevent();
+fn grip_down(app: &mut Tern, id: u64, x: f32, grip: NodeId) {
 	let width = app
 		.session
 		.pane(id)
 		.and_then(Pane::notebook)
 		.map_or_default(|b| b.sheet_width);
-	app.ui.add_class(ev.current, "dragging");
-	if let Some(view) = app.stage.notebook_mut(id) {
-		view.grip = Some((ev.x, f32::from(width)));
+	app.ui.add_class(grip, "dragging");
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
+		view.grip = Some((x, f32::from(width)));
 	}
 }
 
 /// Follows the pointer with block `id`'s sheet edge, within the block.
-fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(view) = app.stage.notebook_mut(id) else {
+fn grip_move(app: &mut Tern, id: u64, x: f32) {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let Some((x0, w0)) = view.grip else {
 		return;
 	};
 	let room = (app.ui.box_size(view.root).w - 320.0).max(f32::from(MIN_SHEET_WIDTH));
-	let raw =
-		(w0 + x0 - ev.x).clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
+	let raw = (w0 + x0 - x).clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
@@ -1476,9 +1821,12 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 }
 
 /// Ends block `id`'s sheet drag.
-fn grip_up(app: &mut Tern, id: u64, ev: &Event) {
-	app.ui.remove_class(ev.current, "dragging");
-	if let Some(view) = app.stage.notebook_mut(id) {
+fn grip_up(app: &mut Tern, id: u64, grip: NodeId) {
+	app.ui.remove_class(grip, "dragging");
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	{
 		view.grip = None;
 	}
 	app.render();
@@ -1488,7 +1836,10 @@ fn grip_up(app: &mut Tern, id: u64, ev: &Event) {
 /// size.
 fn zoom(app: &mut Tern, id: u64, step: i8) {
 	let base = app.session.settings.font_size;
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let now = view.text_size(base);
@@ -1527,7 +1878,10 @@ pub fn paste(app: &mut Tern, text: &str) -> bool {
 /// Whether a paste into the focused block may take an image: a markdown
 /// cell's editor has focus (it becomes an attachment).
 pub fn wants_image(app: &Tern) -> bool {
-	let Some(view) = focused(app).and_then(|id| app.stage.notebook(id)) else {
+	let Some(view) = focused(app).and_then(|id| {
+		app.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+	}) else {
 		return false;
 	};
 	view.editing(&app.ui).is_some_and(|key| {
@@ -1560,7 +1914,7 @@ pub fn paste_data(app: &mut Tern, data: stencil_window::ClipboardData) -> bool {
 pub fn find(app: &mut Tern) -> bool {
 	let Some(id) = focused(app).filter(|&id| {
 		app.stage
-			.notebook(id)
+			.registered::<crate::view::notebook::NotebookView>(id)
 			.is_some_and(|v| v.phase == Phase::Ready)
 	}) else {
 		return false;
@@ -1580,7 +1934,11 @@ pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
 
 /// [`guard_close`] for quitting: true while it asks (the answer quits).
 pub fn guard_quit(app: &mut Tern) -> bool {
-	let blocks: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
+	let blocks: Vec<u64> = app
+		.stage
+		.registered_views::<crate::view::notebook::NotebookView>()
+		.map(|v| v.id)
+		.collect();
 	io::ask_close(app, &blocks, io::Then::Quit)
 }
 
@@ -1661,7 +2019,10 @@ pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
 pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
 	use serde_json::json;
 	use stencil_notebook::Output;
-	let Some(view) = app.stage.notebook(id) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+	else {
 		return json!({ "phase": "loading", "cells": [] });
 	};
 	let block = app.session.pane(id).and_then(Pane::notebook);
@@ -1696,19 +2057,20 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 	let selected = model.cells.iter().enumerate().skip(from).take(caps.rows);
 	let cells: Vec<_> = selected
 		.map(|(i, c)| {
-			let end = if caps.lines >= c.doc.text.len_lines() {
-				c.doc.text.len()
+			let cell_doc = c.doc.borrow();
+			let end = if caps.lines >= cell_doc.text.len_lines() {
+				cell_doc.text.len()
 			} else {
-				c.doc.text.line_to_byte(caps.lines)
+				cell_doc.text.line_to_byte(caps.lines)
 			};
-			let char_end: usize = c
-				.doc
+			let char_end: usize = cell_doc
 				.text
 				.chars_at(0)
-				.take(caps.chars.min(c.doc.text.byte_to_char(end)))
+				.take(caps.chars.min(cell_doc.text.byte_to_char(end)))
 				.map(char::len_utf8)
 				.sum();
-			let source = c.doc.text.text(0..end.min(char_end));
+			let source = cell_doc.text.text(0..end.min(char_end));
+			let source_lines = cell_doc.text.len_lines();
 			let outputs: Vec<_> = c
 				.outputs
 				.items()
@@ -1785,7 +2147,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 				"count": c.count, "state": match c.run {
 					Run::Idle => "idle", Run::Queued => "queued", Run::Running(_) => "running",
 				},
-				"source": source, "source_more": c.doc.text.len_lines().saturating_sub(caps.lines),
+				"source": source, "source_more": source_lines.saturating_sub(caps.lines),
 				"source_chars_clipped": char_end < end,
 				"outputs_more": c.outputs.items().len().saturating_sub(outputs.len()),
 				"outputs": outputs, "tags": c.tags(),
@@ -1805,7 +2167,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	let focus = app.session.focus_id();
 	let blocks: Vec<serde_json::Value> = app
 		.stage
-		.notebook_views_ref()
+		.registered_views::<crate::view::notebook::NotebookView>()
 		.map(|view| {
 			let block = app.session.pane(view.id).and_then(Pane::notebook);
 			let editing = view.editing(&app.ui);
@@ -1835,7 +2197,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 								"count": c.count,
 								"state": state,
 								"prompt": cells::prompt(c),
-								"lines": c.doc.text.len_lines(),
+								"lines": c.doc.borrow().text.len_lines(),
 								"source": c.source().chars().take(80).collect::<String>(),
 								"outputs": c.outputs.items().iter().map(|item| ops::output_kind(&item.output)).collect::<Vec<_>>(),
 								"rendered": c.kind != CellKind::Code && c.rendered,
@@ -1870,9 +2232,9 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"can_redo": model.is_some_and(Model::can_redo),
 				"font": view.text_size(app.session.settings.font_size),
 				"kernel": view.kernel.state(),
-				"completion": view.complete.state(),
+				"completion": view.complete.state(&app.ui),
 				"tooltip": view.tip.state(&app.ui),
-				"help": view.help.state(),
+				"help": view.help.state(&app.ui),
 				"cells": cells,
 			})
 		})
@@ -1886,15 +2248,18 @@ pub fn state(app: &Tern) -> serde_json::Value {
 /// value its sheets asked the kernel for still out, no image in their cache
 /// still loading.
 pub fn settled(app: &Tern) -> bool {
-	app.stage.notebook_views_ref().all(|v| {
-		v.phase != Phase::Loading
+	app.stage
+		.registered_views::<crate::view::notebook::NotebookView>()
+		.all(|v| {
+			v.phase != Phase::Loading
 			&& !v.busy()
 			// The process can answer side requests before announcing readiness.
 			&& v.kernel.chip_state() != kernel::Chip::Starting
 			&& !sheets::waiting(v)
 			&& !phone::waiting(v)
 			&& v.file.as_ref().is_none_or(io::File::idle)
-	}) && !app.notebooks.images.loading()
+		})
+		&& !app.notebooks.images.loading()
 }
 
 /// The editor id of cell `key` of block `block`.
@@ -1918,26 +2283,20 @@ pub fn code_of(id: u64) -> Option<(u64, u32)> {
 	Some((crate::view::editor_block(id & ((1 << CODE_BLOCK_BITS) - 1))?, key))
 }
 
-/// Cell editor `id`'s code view with its document (`CodeHost::code`).
-pub fn code(app: &mut Tern, id: u64) -> Option<stencil_code::CodeMut<'_, Tern>> {
+/// Cell editor `id`'s [`CodeHandle`].
+fn code_handle(app: &Tern, id: u64) -> Option<CodeHandle> {
 	let (block, key) = code_of(id)?;
 	if properties::owns(key) {
-		return properties::code(app, block, key);
+		return properties::code_handle(app, block, key);
 	}
-	let Tern { ui, stage, .. } = app;
-	let view = stage.notebook_mut(block)?;
-	let cell = view
-		.model
-		.as_mut()?
-		.cells
-		.iter_mut()
-		.find(|c| c.key == key)?;
-	let code = view.views.get_mut(key)?.code.as_mut()?;
-	Some(stencil_code::CodeMut { ui, view: code, doc: stencil_code::DocMut::from(&mut cell.doc) })
+	app.stage
+		.registered::<NotebookView>(block)?
+		.views
+		.get(key)?
+		.code
 }
 
-/// An edit in cell editor `id` (`CodeHost::edited`): the notebook turns
-/// dirty.
+/// An edit in cell editor `id`: the notebook turns dirty.
 pub fn edited(app: &mut Tern, id: u64, tx: &stencil_textbuf::Transaction) {
 	let Some((block, key)) = code_of(id) else {
 		return;
@@ -1946,19 +2305,15 @@ pub fn edited(app: &mut Tern, id: u64, tx: &stencil_textbuf::Transaction) {
 		complete::edited(app, block, key, tx);
 		inspect::caret_moved(app, block);
 	}
-	let was = app
-		.stage
-		.notebook(block)
-		.and_then(|v| v.shown.as_ref())
-		.is_some_and(|s| s.dirty);
-	if !was {
+	if let Some(view) = app.stage.registered::<NotebookView>(block)
+		&& !view.dirty_shown(&app.ui)
+	{
 		app.render();
 	}
 }
 
-/// The caret moved in cell editor `id` (`CodeHost::selection_changed`):
-/// the completion list and the tooltip close once it leaves their spot,
-/// the Help sheet follows it.
+/// The caret moved in cell editor `id`: the completion list and the tooltip
+/// close once it leaves their spot, the Help sheet follows it.
 pub fn selection_changed(app: &mut Tern, id: u64) {
 	let Some((block, key)) = code_of(id) else {
 		return;
@@ -1981,13 +2336,23 @@ fn follow_caret(app: &mut Tern, id: u64) {
 	let Some((block, _)) = code_of(id) else {
 		return;
 	};
-	let Some(scroll) = app.stage.notebook(block).map(|v| v.scroll) else {
+	let Some(scroll) = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(block)
+		.map(|v| v.scroll(&app.ui))
+	else {
 		return;
 	};
-	let Some(caret) = code(app, id).and_then(|c| c.view.caret_box(c.ui, &c.doc)) else {
+	let Some(handle) = code_handle(app, id) else {
 		return;
 	};
-	let port = app.ui.rect(scroll);
+	let Some(caret) = handle
+		.with(&mut app.ui, |ui, view, doc| view.caret_box(ui, doc))
+		.flatten()
+	else {
+		return;
+	};
+	let port = app.ui.rect(scroll).raw();
 	let (left, top) = {
 		let s = app.ui.node(scroll).scroll;
 		(s.x, s.y)
@@ -2003,30 +2368,46 @@ fn follow_caret(app: &mut Tern, id: u64) {
 		.scroll_to(scroll, left, top + delta, ScrollBehavior::Instant);
 }
 
-/// Whether the focused block keeps `press` from its cell editor
-/// (`CodeHost::keeps`): the completion list's and the tooltip's keys
-/// while they show.
-pub fn keeps(app: &Tern, press: &stencil_ui::KeyPress) -> bool {
-	complete::keeps(app, press) || inspect::keeps(app, press)
-}
-
 /// A key bubbling out of block `id`'s cell editors: the completion list's
 /// and the tooltip's keys while they show.
-fn assist_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	if (ev.key == Some(Key::Escape) && drag::cancel(app, id))
-		|| complete::key(app, id, ev)
-		|| inspect::key(app, id, ev)
-	{
+fn assist_key(doc: &mut Document, id: u64, ev: &mut Event) {
+	let assist = doc
+		.context::<AssistState>(ev.current)
+		.copied()
+		.unwrap_or_default();
+	let m = ev.mods;
+	if ev.key == Some(Key::Escape) && assist.drag_moving {
 		ev.prevent();
 		ev.stop();
+		crate::view::defer(doc, move |app| {
+			drag::cancel(app, id);
+		});
 		return;
 	}
-	section_key(app, id, ev);
+	if assist.complete_open
+		&& !(m.primary || m.secondary || m.alt || m.shift)
+		&& let Some(key) = ev.key
+		&& matches!(
+			key,
+			Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter | Key::Tab | Key::Escape
+		) {
+		ev.prevent();
+		ev.stop();
+		crate::view::defer(doc, move |app| complete::handle_key(app, id, key));
+		return;
+	}
+	if assist.tip_open && ev.key == Some(Key::Escape) {
+		ev.prevent();
+		ev.stop();
+		crate::view::defer(doc, move |app| inspect::close(app, id));
+		return;
+	}
+	section_key(doc, ev);
 }
 
 /// ← / → in command mode on a heading cell: collapses or expands its
 /// section (the cell's caret, which takes no Tab stop).
-fn section_key(app: &mut Tern, id: u64, ev: &mut Event) {
+fn section_key(doc: &mut Document, ev: &mut Event) {
 	let m = ev.mods;
 	let expand = match ev.key {
 		Some(Key::Left) => false,
@@ -2036,40 +2417,41 @@ fn section_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	if m.primary || m.secondary || m.alt || m.shift {
 		return;
 	}
-	let Some(view) = app.stage.notebook(id) else {
-		return;
-	};
-	if app.ui.focused() != Some(view.scroll) {
+	let nb = ev.current;
+	if doc.focused() != Some(NotebookPane::scroll(doc, nb)) {
 		return;
 	}
-	let Some(cell) = view
-		.model
-		.as_ref()
-		.and_then(|m| Some(m.cells.get(m.active()?)?.key))
+	let list = doc.component_slot::<NotebookPane>(nb);
+	let Some(cell_root) = doc
+		.children(list)
+		.iter()
+		.copied()
+		.find(|&n| doc.has_class(n, "active"))
 	else {
 		return;
 	};
-	let Some(root) = view.views.get(cell).map(|cv| cv.root) else {
-		return;
-	};
-	if !app.ui.has_class(root, "heading") || app.ui.has_class(root, "h-collapsed") != expand {
+	if !doc.has_class(cell_root, "heading") || doc.has_class(cell_root, "h-collapsed") != expand {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
-	ops::toggle_heading(app, id, cell);
+	doc.emit(cell_root, cells::CellAction::ToggleHeading);
 }
 
 /// Cell editor `id`'s context menu at (`x`, `y`): the text commands, then
 /// the cell's run and split.
-pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::MenuContext) {
-	let Some((block, _)) = code_of(id) else {
-		return;
-	};
+fn editor_menu_at(
+	app: &mut Tern,
+	handle: CodeHandle,
+	block: u64,
+	cell: bool,
+	x: f32,
+	y: f32,
+	at: &stencil_code::MenuContext,
+) {
 	let stencil_code::MenuContext::Text { selection, read_only, .. } = *at else {
 		return;
 	};
-	let cell = code_of(id).is_some_and(|(_, key)| !properties::owns(key));
 	use stencil_code::keys::Chord as CodeChord;
 	use stencil_ui::EditCommand;
 	let item =
@@ -2077,12 +2459,12 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 			MenuItem::new(label)
 				.sub(crate::view::menus::glyphs(keys))
 				.disabled(disabled)
-				.on_click(move |app: &mut Tern| stencil_code::command(app, id, 0, cmd))
+				.on_click(move |doc: &mut Document| stencil_code::command(doc, handle, cmd))
 		};
 	let code_chord = |label: std::borrow::Cow<'static, str>, keys: &str, c: CodeChord| {
 		MenuItem::new(label)
 			.sub(crate::view::menus::glyphs(keys))
-			.on_click(move |app: &mut Tern| stencil_code::run_chord(app, id, 0, c))
+			.on_click(move |doc: &mut Document| stencil_code::run_chord(doc, handle, c))
 	};
 	let mut items = vec![
 		code_chord(tr!("blocks.notebook.undo"), &tr!("blocks.notebook.z"), CodeChord::Undo),
@@ -2092,7 +2474,9 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 		item(tr!("blocks.notebook.copy"), "⌘C", !selection, EditCommand::Copy),
 		MenuItem::new(tr!("blocks.notebook.paste"))
 			.sub(crate::view::menus::glyphs("⌘V"))
-			.on_click(|app: &mut Tern| app.input.paste = Some(super::Paste::Text)),
+			.on_click(|doc: &mut Document| {
+				crate::view::defer(doc, |app| app.input.paste = Some(super::Paste::Text));
+			}),
 		item(tr!("blocks.notebook.select_all"), "⌘A", false, EditCommand::SelectAll),
 		MenuItem::separator(),
 	];
@@ -2100,9 +2484,11 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 		items.extend([
 			MenuItem::new(tr!("blocks.notebook.find_in_notebook_2"))
 				.sub(crate::view::menus::glyphs("⌘F"))
-				.on_click(move |app: &mut Tern| {
-					find::open(app, block, false);
-					app.render();
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						find::open(app, block, false);
+						app.render();
+					});
 				}),
 			code_chord(tr!("blocks.notebook.toggle_comment"), "⌘/", CodeChord::Comment),
 			MenuItem::separator(),
@@ -2121,7 +2507,9 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 pub fn set_font_size(app: &mut Tern, id: u64, px: u16) {
 	let base = app.session.settings.font_size;
 	if let Some((block, _)) = code_of(id)
-		&& let Some(view) = app.stage.notebook_mut(block)
+		&& let Some(view) = app
+			.stage
+			.registered_mut::<crate::view::notebook::NotebookView>(block)
 	{
 		view.set_text_size(px, base);
 		app.render();
@@ -2134,7 +2522,10 @@ pub fn activate(app: &mut Tern, id: u64) {
 	let Some((block, key)) = code_of(id) else {
 		return;
 	};
-	if let Some(model) = app.stage.notebook_mut(block).and_then(|v| v.model.as_mut())
+	if let Some(model) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(block)
+		.and_then(|v| v.model.as_mut())
 		&& let Some(index) = model.index(key)
 		&& model.selection.active != key
 	{
@@ -2143,7 +2534,7 @@ pub fn activate(app: &mut Tern, id: u64) {
 	}
 }
 
-/// The caret leaves cell editor `id` (`CodeHost::code_exit`): Esc goes
+/// The caret leaves cell editor `id` (`CodeAction::Exit`): Esc goes
 /// to command mode; ↑ on its first row and ↓ on its last move to the
 /// neighbour cell (its editor, or the selection for rendered markdown).
 pub fn code_exit(app: &mut Tern, id: u64, exit: stencil_code::Exit) {
@@ -2152,7 +2543,10 @@ pub fn code_exit(app: &mut Tern, id: u64, exit: stencil_code::Exit) {
 	};
 	match exit {
 		stencil_code::Exit::Escape | stencil_code::Exit::Leave => {
-			if let Some(view) = app.stage.notebook_mut(block) {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::notebook::NotebookView>(block)
+			{
 				view.refocus = Some(Focus::List);
 			}
 		},
@@ -2236,10 +2630,17 @@ mod tests {
 		let (title, detail) = super::kernel::note(&app, id).expect("the too-old note");
 		assert_eq!(title, format!("{name} runs an older Tern"));
 		assert!(detail.ends_with("to run notebooks there."), "{detail}");
-		let view = app.stage.notebook(id).expect("the view mounts");
-		assert!(app.ui.attr(view.note, "hidden").is_none(), "the bar shows");
+		let view = app
+			.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+			.expect("the view mounts");
+		let note = view.note(&app.ui);
+		assert!(app.ui.attr(note, "hidden").is_none(), "the bar shows");
 		super::kernel::start(&mut app, id);
-		let view = app.stage.notebook(id).expect("the view");
+		let view = app
+			.stage
+			.registered::<crate::view::notebook::NotebookView>(id)
+			.expect("the view");
 		assert!(!view.kernel.started(), "nothing starts on the host");
 		assert!(
 			view

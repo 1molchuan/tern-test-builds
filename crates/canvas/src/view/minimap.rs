@@ -25,9 +25,9 @@ use stencil_gfx as gfx;
 use stencil_hash::HashSet;
 use stencil_math::{Affine2, DVec2, Mat4, Vec2};
 use stencil_path::{Path, PathBuilder};
-use stencil_ui::{Event, EventKind, NodeId, PaintCx, Painted, Ui, VarColor};
+use stencil_ui::{Document, Event, EventKind, NodeId, PaintCx, Painted, VarColor};
 
-use super::{CanvasEvent, CanvasHost, Inner, chrome, inner_of, input, settle};
+use super::{CanvasEvent, Inner, chrome, inner_of, input, settle};
 use crate::{doc::Doc, editor::Button, geom::DRect, model::Id};
 
 /// Room between the panel's edge and what it shows, CSS px.
@@ -228,7 +228,7 @@ impl Painted for Minimap {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let mut guard = self.0.state.borrow_mut();
 		let st = &mut *guard;
-		let content = cx.content;
+		let content = cx.content.raw();
 		if content.is_empty() {
 			return;
 		}
@@ -280,13 +280,13 @@ impl Painted for Minimap {
 }
 
 /// Gives the panel its painter and input (after the view's state exists).
-pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, inner: &Rc<Inner>) {
+pub(super) fn wire(doc: &mut Document, inner: &Rc<Inner>) {
 	let Some(chrome) = &inner.chrome else {
 		return;
 	};
 	let node = chrome.minimap.root;
-	ui.set_painted(node, Minimap(Rc::clone(inner)));
-	let key = inner.key;
+	doc.set_painted(node, Minimap(Rc::clone(inner)));
+	let cv_root = inner.root;
 	for kind in [
 		EventKind::PointerDown,
 		EventKind::PointerMove,
@@ -294,11 +294,11 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, inner: &Rc<Inner>) {
 		EventKind::PointerCancel,
 		EventKind::LostPointerCapture,
 	] {
-		ui.on(node, kind, move |app: &mut A, ev| pointer_event(app, key, ev));
+		doc.on_event(node, kind, move |doc, ev| pointer_event(doc, cv_root, ev));
 	}
 	// Scrolls and gestures over the panel stay with it.
 	for kind in [EventKind::Wheel, EventKind::Magnify, EventKind::SmartMagnify, EventKind::Rotate] {
-		ui.on(node, kind, |_app: &mut A, ev| {
+		doc.on_event(node, kind, |_, ev| {
 			ev.prevent();
 			ev.stop();
 		});
@@ -306,19 +306,18 @@ pub(super) fn wire<A: CanvasHost>(ui: &mut Ui<A>, inner: &Rc<Inner>) {
 }
 
 /// A pointer on the panel: a press glides or grabs, a drag pans.
-fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
-	let Some(inner) = inner_of(app, key) else {
+fn pointer_event(doc: &mut Document, cv_root: NodeId, ev: &mut Event) {
+	let Some(inner) = inner_of(doc, cv_root) else {
 		return;
 	};
 	let Some(node) = inner.chrome.as_ref().map(|c| c.minimap.root) else {
 		return;
 	};
-	let ui = app.ui();
 	if ev.kind == EventKind::PointerDown {
 		// A finger resizes the panel for touch before it is measured.
-		chrome::pointer(ui, &inner, ev.pointer.kind);
+		chrome::pointer(doc, &inner, ev.pointer.kind);
 	}
-	let r = ui.rect(node);
+	let r = doc.rect(node).raw();
 	let at = (Vec2::new(ev.x, ev.y) - r.origin()).as_dvec2();
 	let mut full = true;
 	match ev.kind {
@@ -329,8 +328,8 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			// Raw contacts: no long-press menu, no scrolling, focus stays.
 			ev.prevent();
 			ev.keep_focus();
-			inner.sync_size(ui);
-			let size = DVec2::from(ui.box_size(node).as_dsize());
+			inner.sync_size(doc);
+			let size = DVec2::from(doc.box_size(node).as_dsize());
 			let mut st = inner.state.borrow_mut();
 			let st = &mut *st;
 			let view = st.editor.camera().visible(st.editor.view());
@@ -338,7 +337,7 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			let Some(map) = Map::fit(content, view, size) else {
 				return;
 			};
-			ui.set_pointer_capture(node);
+			doc.set_pointer_capture(node);
 			let (grab, glide) = press(map, content, view, at);
 			st.minimap.drag = Some(Drag { id: ev.pointer.id, map, grab, from: at, moved: false });
 			if let Some(center) = glide {
@@ -374,16 +373,16 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			}
 			st.minimap.drag = None;
 			if !lost {
-				ui.release_pointer_capture();
+				doc.release_pointer_capture();
 			}
 		},
 		_ => return,
 	}
-	settle(app, &inner, full);
+	settle(doc, &inner, full);
 }
 
 /// Shows or hides the panel and marks its toggle.
-pub(super) fn show<A: 'static>(ui: &mut Ui<A>, inner: &Inner, on: bool) {
+pub(super) fn show(doc: &mut Document, inner: &Inner, on: bool) {
 	{
 		let mut st = inner.state.borrow_mut();
 		st.minimap.on = on;
@@ -393,28 +392,25 @@ pub(super) fn show<A: 'static>(ui: &mut Ui<A>, inner: &Inner, on: bool) {
 		return;
 	};
 	let panel = &chrome.minimap;
-	ui.set_attr(panel.root, "hidden", !on);
-	chrome::mark(ui, panel.toggle, on);
-	ui.mark_paint(panel.root);
+	doc.set_attr(panel.root, "hidden", !on);
+	chrome::mark(doc, panel.toggle, on);
+	doc.mark_paint(panel.root);
 }
 
 /// The user's toggle (the pill's button, the zoom menu): flips the panel and
 /// tells the host.
-pub(super) fn toggle<A: CanvasHost>(app: &mut A, key: u64) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
+pub(super) fn toggle(doc: &mut Document, inner: &Inner) {
 	let on = !inner.state.borrow().minimap.on;
-	show(app.ui(), &inner, on);
-	app.canvas_event(key, CanvasEvent::Minimap(on));
+	show(doc, inner, on);
+	doc.emit(inner.root, CanvasEvent::Minimap(on));
 }
 
 /// Repaints the panel when it shows (the camera or the document moved).
-pub(super) fn refresh<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+pub(super) fn refresh(doc: &mut Document, inner: &Inner) {
 	if let Some(chrome) = &inner.chrome
 		&& inner.state.borrow().minimap.on
 	{
-		ui.mark_paint(chrome.minimap.root);
+		doc.mark_paint(chrome.minimap.root);
 	}
 }
 

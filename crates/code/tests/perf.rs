@@ -5,16 +5,16 @@
 
 use std::{
 	alloc::{GlobalAlloc, Layout as AllocLayout, System},
-	cell::Cell,
+	cell::{Cell, RefCell},
 	rc::Rc,
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use stencil_code::{CodeHost, CodeMut, CodeView, DocMut, Document, FileMeta, Kind, Layout};
-use stencil_textbuf::{Builder, Transaction, encoding};
+use stencil_code::{CodeAction, CodeHandle, CodeView, Document, FileMeta, Kind, Layout};
+use stencil_textbuf::{Builder, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
-	HasUi, InputEvent, PaintCx, Painted, Ui,
+	Document as UiDocument, InputEvent, PaintCx, Painted,
 	css::{Keyword as K, Property as P},
 	gfx,
 };
@@ -44,7 +44,10 @@ impl Painted for CountedPaint {
 		self.seen.update(|seen| seen + n);
 	}
 
-	fn ink(&self, border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		self.inner.ink(border_box)
 	}
 }
@@ -97,36 +100,12 @@ fn counted<R>(f: impl FnOnce() -> R) -> (R, u64) {
 
 /// A host with one code view over one document.
 struct App {
-	/// The UI.
-	ui:   Ui<Self>,
-	/// The view.
-	view: Option<CodeView>,
+	/// The UI document.
+	ui:   UiDocument,
+	/// The code view handle.
+	code: CodeHandle,
 	/// The document.
-	doc:  Document,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-impl CodeHost for App {
-	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-	fn set_font_size(&mut self, _id: u64, px: u16) {
-		if let Some(view) = &mut self.view {
-			view.set_font(&mut self.ui, px);
-		}
-	}
-
-	fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-		Some(CodeMut {
-			ui:   &mut self.ui,
-			view: self.view.as_mut()?,
-			doc:  DocMut::Ref(&mut self.doc),
-		})
-	}
+	doc:  Rc<RefCell<Document>>,
 }
 
 /// `n` lines of Rust-like code (~60 bytes each).
@@ -166,26 +145,30 @@ fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 
 	// Open: document, mount, first frame painted.
 	let meta = FileMeta::new("bench.rs", Kind::Code, size, encoding::Meta::default(), false);
-	let doc = Document::new(text, meta, &waker);
-	let mut app = App { ui: Ui::new(), view: None, doc };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, &[stencil_highlight::SHEET]);
+	let doc = Rc::new(RefCell::new(Document::new(text, meta, &waker)));
+	let mut ui = UiDocument::new();
+	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut ui, &[stencil_highlight::SHEET]);
 	<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
-	stencil_kit::add_sheets(&mut app.ui, &[stencil_code::SHEET]);
-	app.ui.set_viewport(1440.0, 900.0, 2.0);
-	let body = app.ui.body();
-	app.ui
-		.style(body)
+	stencil_kit::add_sheets(&mut ui, &[stencil_code::SHEET]);
+	ui.set_viewport(1440.0, 900.0, 2.0);
+	let body = ui.body();
+	ui.style(body)
 		.set(P::Display, K::Flex)
 		.set(P::Height, 900.0);
-	let view = CodeView::mount(&mut app.ui, body, 1, 0, Layout::Block);
-	app.view = Some(view);
+	let code = CodeHandle::mount(&mut ui, body, Rc::clone(&doc) as _, Layout::Block);
+	let mut app = App { ui, code, doc };
+	app.ui
+		.on_action::<CodeAction>(code.root(), move |ui, action| {
+			if let CodeAction::FontSize(px) = action {
+				code.with_view(ui, |ui, view| view.set_font(ui, *px));
+			}
+			true
+		});
 	let mut now = 0.0;
 	let frame = |app: &mut App, renderer: &mut gfx::Renderer, now: f64| {
 		app.ui.update(now);
-		if let Some(view) = &mut app.view {
-			view.tick(&mut app.ui, &mut app.doc, now, true);
-		}
+		app.code.tick(&mut app.ui, now, true);
 		app.ui.update(now);
 		let _ = app.ui.scene(&gpu, renderer);
 	};
@@ -195,48 +178,56 @@ fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 	// Steady state: the first highlighting pass is done and its spans are
 	// in the rows (a highlighted line's spans allocate once, in the
 	// tracker's window slot, as they first arrive).
-	while app.doc.highlighter().is_some_and(|h| {
+	while app.doc.borrow().highlighter().is_some_and(|h| {
 		let (known, lines) = h.progress();
 		known < lines
 	}) {
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}
 	#[cfg(not(target_arch = "wasm32"))]
-	while app.doc.ast().is_some_and(|a| {
-		a.lang().is_some_and(stencil_ast::Lang::is_available)
-			&& a.tree().is_none_or(|t| t.version < app.doc.version)
-	}) {
-		app.doc.ast_pull();
+	while {
+		let doc = app.doc.borrow();
+		doc.ast().is_some_and(|a| {
+			a.lang().is_some_and(stencil_ast::Lang::is_available)
+				&& a.tree().is_none_or(|t| t.version < doc.version)
+		})
+	} {
+		app.doc.borrow_mut().ast_pull();
 		std::thread::sleep(std::time::Duration::from_millis(1));
 	}
 	frame(&mut app, &mut renderer, now);
 
 	// Count the view's own allocations inside the paint pass through a
 	// mirror of its painter.
-	let text_node = app.view.as_ref().map(CodeView::text_node).expect("mounted");
-	let inner = app.view.as_ref().map(CodeView::painted).expect("mounted");
+	let text_node = app
+		.code
+		.view(&app.ui)
+		.map(CodeView::text_node)
+		.expect("mounted");
+	let inner = app
+		.code
+		.view(&app.ui)
+		.map(CodeView::painted)
+		.expect("mounted");
 	let painted = Rc::new(Cell::new(0u64));
 	let seen = Rc::clone(&painted);
 	app.ui.set_painted(text_node, CountedPaint { inner, seen });
-	if let Some(view) = &mut app.view {
-		view.focus(&mut app.ui);
-	}
+	app.code.focus(&mut app.ui);
 
 	// Scroll: a steady trackpad fling (37 px a frame) through new content.
 	// Allocations per part: (scroll, tick, paint) and the rest of the frame.
 	let step = |app: &mut App, renderer: &mut gfx::Renderer, now: f64| -> ([u64; 3], u64) {
 		painted.set(0);
-		let App { ui, view, doc } = app;
-		let Some(view) = view else {
-			return ([0; 3], 0);
-		};
-		let ((), scrolled) = counted(|| view.scroll_by(ui, doc, 0.0, 37.0));
+		let ((), scrolled) = counted(|| {
+			app.code
+				.with(&mut app.ui, |ui, view, doc| view.scroll_by(ui, doc, 0.0, 37.0));
+		});
 		let ((), ticked) = counted(|| {
-			view.tick(ui, doc, now, true);
+			app.code.tick(&mut app.ui, now, true);
 		});
 		let ((), whole) = counted(|| {
-			ui.update(now);
-			let _ = ui.scene(&gpu, renderer);
+			app.ui.update(now);
+			let _ = app.ui.scene(&gpu, renderer);
 		});
 		([scrolled, ticked, painted.get()], whole - painted.get())
 	};
@@ -251,9 +242,8 @@ fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 		stencil_highlight::settle_trackers();
 		step(&mut app, &mut renderer, now);
 	}
-	if let App { ui, view: Some(view), doc } = &mut app {
-		view.scroll_by(ui, doc, 0.0, -37.0 * PRIME as f64);
-	}
+	app.code
+		.with(&mut app.ui, |ui, view, doc| view.scroll_by(ui, doc, 0.0, -37.0 * PRIME as f64));
 	for _ in 0..WARM {
 		now += 1000.0 / 120.0;
 		step(&mut app, &mut renderer, now);
@@ -270,9 +260,8 @@ fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 	let view_allocs: u64 = parts.iter().sum();
 
 	// Jump to the middle, then type the alphabet.
-	if let Some(CodeMut { ui, view, doc }) = app.code(1, 0) {
-		view.goto(ui, &doc, LINES / 2, None);
-	}
+	app.code
+		.with(&mut app.ui, |ui, view, doc| view.goto(ui, doc, LINES / 2, None));
 	for _ in 0..4 {
 		now += 1000.0 / 120.0;
 		frame(&mut app, &mut renderer, now);
@@ -280,10 +269,10 @@ fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 	for ch in 'a'..='z' {
 		now += 1000.0 / 120.0;
 		let ch = ch.to_string();
-		Ui::handle_input(&mut app, InputEvent::Text(ch));
+		app.ui.handle_input(InputEvent::Text(ch));
 		frame(&mut app, &mut renderer, now);
 	}
-	let typed = app.doc.text.line(LINES / 2 - 1).into_owned();
+	let typed = app.doc.borrow().text.line(LINES / 2 - 1).into_owned();
 	assert!(typed.contains("abcdefghijklmnopqrstuvwxyz"), "the keystrokes landed: {typed}");
 
 	assert_eq!(

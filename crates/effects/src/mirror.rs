@@ -216,6 +216,7 @@ impl ElementExtension for Mirrors {
 			return;
 		};
 		let (area, radii) = cx.padding_box();
+		let area = area.raw();
 		cx.scene.push_clip(area, radii);
 		draw_tiles(
 			snapshot,

@@ -491,7 +491,10 @@ pub fn set_many(app: &mut Tern, changes: &Map<String, Value>) -> Result<(), Stri
 			}
 		}
 	}
-	let plugins = old.plugins != next.plugins || old.plugins_disabled != next.plugins_disabled;
+	// A changed approval reloads too: the host's browser VMs lease anew.
+	let plugins = old.plugins != next.plugins
+		|| old.plugins_disabled != next.plugins_disabled
+		|| old.plugin_grants != next.plugin_grants;
 	app.session.apply_settings(next);
 	if keys {
 		crate::view::keys::apply(app);

@@ -334,7 +334,7 @@ pub enum HostRequest {
 	EndComposition,
 	/// Start the drag out of the window requested with
 	/// [`Document::start_drag`] (hosts that drag nothing out of the window
-	/// call [`crate::Ui::drag_inside`] before draining instead).
+	/// call [`crate::Document::drag_inside`] before draining instead).
 	StartDrag(DragOut),
 }
 
@@ -446,8 +446,8 @@ impl Document {
 		&self.paint
 	}
 
-	/// Style and layout time spent in [`Document::flush`] since a driver
-	/// last took it ([`Document::take_flush_times`]).
+	/// Style and layout time accumulated across frame updates and geometry
+	/// reads since the driver's last [`Document::take_flush_times`].
 	pub const fn flush_times(&self) -> &FlushTimes {
 		&self.flush_times
 	}

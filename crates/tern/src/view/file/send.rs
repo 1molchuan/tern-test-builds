@@ -141,12 +141,10 @@ pub fn snippet(app: &Tern, id: u64) -> Option<FileSnippet> {
 	if !block.mode.is_text() || block.is_note() {
 		return None;
 	}
-	let (selection, _) = app
-		.stage
-		.file(id)
-		.and_then(stencil_editor::FileView::text_selection)?;
-	let doc = app.files.doc_of_block(id)?.text.clone()?;
-	let doc = doc.borrow();
+	let (selection, _) = super::file_handle(app, id)?
+		.view(&app.ui)?
+		.text_selection(&app.ui)?;
+	let doc = app.files.doc_of_block(id)?.text.as_ref()?.borrow();
 	let rope = &doc.text;
 	let start = rope.floor_char(selection.start().min(rope.len()));
 	let end = rope.floor_char(selection.end().min(rope.len()));

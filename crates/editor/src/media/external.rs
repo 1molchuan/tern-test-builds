@@ -20,26 +20,94 @@
 //! the page covers it by itself) and says when the page takes keyboard focus
 //! ([`stencil_webview::WebDocument::web_focus`]).
 //! The page taking focus itself (a click into it, which the native view keeps
-//! from the document) activates the block ([`EditorHost::activate`]). Motion
+//! from the document) activates the block ([`EditorAction::Activate`]). Motion
 //! the native view cannot follow (a picture-in-picture morph) is stood in for
 //! by the window's stills.
 
 use std::path::Path;
 
-use stencil_ui::{NodeId, TimerId, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, TimerId, ui};
 use stencil_webview::{WebDocument as _, WebEvent, WebNav, WebNeeds};
 
-use crate::{EditorHost, MediaMut};
+use crate::{EditorAction, host::with_state};
 
-/// The block's external view, through the host.
-fn with<A: EditorHost, R>(
-	app: &mut A,
-	id: u64,
-	f: impl FnOnce(&mut Ui<A>, &mut ExternalView) -> R,
-) -> Option<R> {
-	let MediaMut { ui, view } = app.media(id)?;
-	let external = view.external_mut()?;
-	Some(f(ui, external))
+/// A mounted [`ExternalView`]: the `Copy` handle apps use to reach its state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ExternalHandle {
+	pub(crate) root: NodeId,
+}
+
+impl ExternalHandle {
+	/// Mounts an empty external view into `parent`.
+	pub fn mount(doc: &mut Document, parent: NodeId) -> Self {
+		let mut page = NodeId::default();
+		let root = ui!(retain doc, parent =>
+			<div class="ed-ext">
+				<div ref={&mut page} class="ed-ext-page" role="document" aria-label={stencil_i18n::tr!("media_external.file")}/>
+			</div>
+		);
+		doc.on(page, EventKind::Native, move |doc, ev| {
+			let Some(event) = WebEvent::of(ev) else {
+				return;
+			};
+			let focus = matches!(event, WebEvent::Focus(true));
+			with_state::<ExternalView, _>(doc, root, |doc, v| v.report(doc, event));
+			if focus {
+				doc.emit(root, EditorAction::Activate);
+			}
+		});
+		let view = ExternalView {
+			root,
+			page,
+			unavailable: None,
+			loaded: false,
+			changed: false,
+			failed: None,
+			url: None,
+			needs: WebNeeds::Basic,
+			retries: 0,
+			retry: None,
+		};
+		doc.set_state(root, view);
+		Self { root }
+	}
+
+	/// Wraps an already-mounted root node as an [`ExternalHandle`].
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `.ed-ext`.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// The view, when mounted and not lent out.
+	#[must_use]
+	pub fn get(self, doc: &Document) -> Option<&ExternalView> {
+		doc.state::<ExternalView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and external view. Returns `None` when
+	/// unmounted or lent out.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut ExternalView) -> R,
+	) -> Option<R> {
+		with_state::<ExternalView, R>(doc, self.root, f)
+	}
+
+	/// Unmounts the view and removes its root node.
+	pub fn unmount(self, doc: &mut Document) {
+		if let Some(view) = doc.take_state::<ExternalView>(self.root) {
+			view.unmount(doc);
+		} else if doc.contains(self.root) {
+			doc.remove(self.root);
+		}
+	}
 }
 
 /// What a page showing the file at `path` needs: playback, but for a PDF
@@ -62,8 +130,6 @@ const RETRIES: [f64; 3] = [2_000.0, 8_000.0, 30_000.0];
 
 /// Shows a file in the platform's reader or player (see the module docs).
 pub struct ExternalView {
-	/// The block's id.
-	id:          u64,
 	/// `.ed-ext`.
 	root:        NodeId,
 	/// `.ed-ext-page`: the element the web view fills.
@@ -89,35 +155,9 @@ pub struct ExternalView {
 }
 
 impl ExternalView {
-	/// Mounts an empty view of block `id` into `parent`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
-		let r = ui!(ui, parent =>
-			<div class="ed-ext">
-				<div ref=page class="ed-ext-page" role="document" aria-label={stencil_i18n::tr!("media_external.file")}
-					on:native={move |app: &mut A, ev| {
-						let Some(event) = WebEvent::of(ev) else {
-							return;
-						};
-						with(app, id, |ui, v| v.report(ui, event));
-						if matches!(event, WebEvent::Focus(true)) {
-							app.activate(id);
-						}
-					}}/>
-			</div>
-		);
-		Self {
-			id,
-			root: r.root,
-			page: r.page,
-			unavailable: None,
-			loaded: false,
-			changed: false,
-			failed: None,
-			url: None,
-			needs: WebNeeds::Basic,
-			retries: 0,
-			retry: None,
-		}
+	/// Mounts an empty view into `parent`, returning its [`ExternalHandle`].
+	pub fn mount(doc: &mut Document, parent: NodeId) -> ExternalHandle {
+		ExternalHandle::mount(doc, parent)
 	}
 
 	/// `.ed-ext`.
@@ -135,37 +175,31 @@ impl ExternalView {
 	/// on this machine, or the hub's per-session copy of a remote one);
 	/// `None` when there is none to show here: the view is unavailable with
 	/// `reason`.
-	pub fn show<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		local: Option<&Path>,
-		name: &str,
-		reason: &str,
-	) {
-		ui.set_attr(self.page, "aria-label", name.to_owned());
+	pub fn show(&mut self, doc: &mut Document, local: Option<&Path>, name: &str, reason: &str) {
+		doc.set_attr(self.page, "aria-label", name.to_owned());
 		tracing::trace!(name, local = local.is_some(), "external view shown");
 		if let Some(path) = local
 			&& let Some(url) = stencil_os::path::file_url(path)
 		{
 			self.failed = None;
 			self.needs = needs(path);
-			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
+			let same = doc.web_slot(self.page).is_some_and(|s| s.url == url);
 			if self.url.as_deref() != Some(url.as_str()) {
 				self.retries = 0;
 				if let Some(timer) = self.retry.take() {
-					ui.cancel_timer(timer);
+					doc.cancel_timer_for(self.root, timer);
 				}
 			}
 			if !same {
 				self.loaded = false;
-				ui.add_class(self.root, "loading");
+				doc.add_class(self.root, "loading");
 			}
 			self.set_unavailable(None);
-			ui.set_web_needs(self.page, self.needs);
-			ui.embed_web(self.page, &url);
+			doc.set_web_needs(self.page, self.needs);
+			doc.embed_web(self.page, &url);
 			self.url = Some(url);
 		} else {
-			ui.unembed_web(self.page);
+			doc.unembed_web(self.page);
 			self.set_unavailable(Some(reason.to_owned()));
 		}
 	}
@@ -173,18 +207,18 @@ impl ExternalView {
 	/// Loads the file again (it changed on disk): the engine keeps the
 	/// reader's place where it can. Nothing without a page showing.
 	/// A file the engine failed to open is tried again.
-	pub fn reload<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn reload(&mut self, doc: &mut Document) {
 		if let Some(url) = self.failed.take() {
 			self.loaded = false;
-			ui.add_class(self.root, "loading");
+			doc.add_class(self.root, "loading");
 			self.set_unavailable(None);
-			ui.set_web_needs(self.page, self.needs);
-			ui.embed_web(self.page, &url);
+			doc.set_web_needs(self.page, self.needs);
+			doc.embed_web(self.page, &url);
 			// The file view swaps its card out on the next frame.
-			let now = ui.now;
-			ui.wake_at(now);
-		} else if ui.web_slot(self.page).is_some() {
-			ui.web_nav(self.page, WebNav::Reload);
+			let now = doc.now;
+			doc.wake_at(now);
+		} else if doc.web_slot(self.page).is_some() {
+			doc.web_nav(self.page, WebNav::Reload);
 		}
 	}
 
@@ -195,7 +229,7 @@ impl ExternalView {
 	}
 
 	/// What the web view reported.
-	fn report<A: EditorHost>(&mut self, ui: &mut Ui<A>, event: &WebEvent) {
+	fn report(&mut self, doc: &mut Document, event: &WebEvent) {
 		match event {
 			// A navigation away from the file failed: the reader stays.
 			WebEvent::Failed(message) if self.loaded => {
@@ -204,20 +238,20 @@ impl ExternalView {
 			WebEvent::Failed(message) | WebEvent::Gone(message) => {
 				tracing::warn!(error = %message, "the web view failed to load a file");
 				self.failed.clone_from(&self.url);
-				ui.unembed_web(self.page);
-				ui.remove_class(self.root, "loading");
+				doc.unembed_web(self.page);
+				doc.remove_class(self.root, "loading");
 				self.set_unavailable(Some(message.clone()));
 				if matches!(event, WebEvent::Gone(_)) {
-					self.schedule_retry(ui);
+					self.schedule_retry(doc);
 				}
 				// The file view swaps in its card on the next frame.
-				let now = ui.now;
-				ui.wake_at(now);
+				let now = doc.now;
+				doc.wake_at(now);
 			},
 			WebEvent::Progress(p) if *p >= 1.0 => {
 				self.loaded = true;
 				self.retries = 0;
-				ui.remove_class(self.root, "loading");
+				doc.remove_class(self.root, "loading");
 			},
 			_ => {},
 		}
@@ -225,19 +259,19 @@ impl ExternalView {
 
 	/// Tries the file again after its page's web process ended (a crash, the
 	/// engine's host restarting), unless it ended [`RETRIES`] times in a row.
-	fn schedule_retry<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+	fn schedule_retry(&mut self, doc: &mut Document) {
 		let Some(&ms) = RETRIES.get(self.retries) else {
 			return;
 		};
 		self.retries += 1;
 		if let Some(timer) = self.retry.take() {
-			ui.cancel_timer(timer);
+			doc.cancel_timer_for(self.root, timer);
 		}
-		let id = self.id;
-		self.retry = Some(ui.after(ms, move |app: &mut A| {
-			with(app, id, |ui, v| {
+		let root = self.root;
+		self.retry = Some(doc.after_for(root, ms, move |doc| {
+			with_state::<ExternalView, _>(doc, root, |doc, v| {
 				v.retry = None;
-				v.reload(ui);
+				v.reload(doc);
 			});
 		}));
 	}
@@ -268,13 +302,13 @@ impl ExternalView {
 	}
 
 	/// Removes the view and its web view.
-	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+	pub fn unmount(self, doc: &mut Document) {
 		if let Some(timer) = self.retry {
-			ui.cancel_timer(timer);
+			doc.cancel_timer_for(self.root, timer);
 		}
-		ui.unembed_web(self.page);
-		if ui.contains(self.root) {
-			ui.remove(self.root);
+		doc.unembed_web(self.page);
+		if doc.contains(self.root) {
+			doc.remove(self.root);
 		}
 	}
 }

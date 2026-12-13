@@ -3,111 +3,87 @@
 //! todo list among the terminals.
 //!
 //! The file is the board (`stencil_board` has the format: `##` headings are
-//! lanes, list items cards, `[x]` done), on the block's host. It goes through
-//! that host's file hub ([`io`]): every change is saved at once (no Save,
-//! nothing unsaved), and what another program or an editor on the file writes
-//! shows as it happens, so an agent ticking off `TODO.md` in the next pane
-//! shows up here. A file that isn't there yet shows Todo · Doing · Done and is
-//! written with the first change.
-//!
-//! Two views of the same cards, the block's [`View`] (every window shows the
-//! same): **Board**, lanes side by side as columns of cards, and **List**, one
-//! checklist with a section per lane that folds. Both are one DOM laid out per
-//! view by `board.css` ([`render`]), so switching keeps the selection. A card
-//! shows its title (inline code, links), `#tags` as chips, a due date
-//! (`📅 2026-10-05`, `@{…}`, `due:…`; late in red, today in amber), subtask
-//! progress and a notes glyph; done cards dim. The toolbar filters by words and
-//! `#tags`, hides done cards and counts open and done ones. With a done lane
-//! (`**Complete**`, or a lane called Done), marking a card done moves it there
-//! and moving it there marks it done.
-//!
-//! | keys (the board focused, no field) | action |
-//! |---|---|
-//! | ↑↓ ←→, J K H L | select the card above / below, the lane left / right (List: ↑↓ run on through the sections) |
-//! | Home End | the lane's first / last card (List: the board's) |
-//! | ⌥↑↓ ⌥←→, ⇧J ⇧K ⇧H ⇧L | move the card up / down, to the lane left / right |
-//! | Space, X | mark done / open |
-//! | ⏎, F2 | edit the title (⏎ keeps it, Esc drops it) |
-//! | N O / ⇧N ⇧O | new card below / above (⏎ keeps it and starts the next) |
-//! | ⌫ ⌦ | delete the card (Undo in the toast) |
-//! | ⌘Z / ⇧⌘Z | undo / redo |
-//! | ⌘I, I | the card's details: title, subtasks to tick, Markdown notes |
-//! | /, ⌘F | filter (↓ ⏎ back to the cards, Esc clears) |
-//! | V / ⇧X | board ↔ list / hide done cards |
-//! | Esc | close the details, else clear the filter, else the selection |
-//!
-//! The palette lists these and the lane actions (new, rename, move, delete,
-//! done lane) while a board has focus (`keymap::board`). Mouse: a click
-//! selects, the circle marks done, a double click edits, a drag moves the card
-//! (between lanes too; a slot opens where it lands, [`drag`]); the secondary
-//! button opens the card menu, on a lane header the lane menu. Changes undo
-//! until the file changes outside (a reload starts a new history).
+//! lanes, list items cards, `[x]` done), on the block's host. Filtering,
+//! selection, cursor stepping, inline edits, details/notes/subtask formatting,
+//! and command routing all live in `board.luau`, speaking over the unified
+//! `board` capability ([`cap::BoardCap`] on desktop/iOS and
+//! `caps::daemon::Board` on daemon hosts).
 
 pub(crate) mod api;
-mod drag;
+mod cap;
 mod io;
-mod ops;
-mod phone;
-mod render;
+mod model;
+mod view;
 #[cfg(native)]
 pub mod world;
 
-use std::{
-	collections::{HashMap, HashSet},
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-use stencil_board::{Board, CardId, History, LaneId};
+use serde_json::{Value, json};
+use stencil_board::{Board, CardId, LaneId};
 use stencil_i18n::tr;
-use stencil_kit::MenuItem;
+use stencil_kit::{MenuItem, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_textbuf::Rope;
-use stencil_ui::{Event, NodeId, PointerButton};
+use stencil_ui::NodeId;
 
-use self::ops::Edit;
+use self::model::Phase;
+pub(crate) use self::model::set_wake;
+pub use self::view::BoardView;
 use super::{
 	Tern,
-	file::{self, DocHandle, FileRef, SaveState},
+	bundled::Bundle,
+	file::{self, FileRef},
 	guard,
 	keymap::{self, BoardChord},
 	menus,
+	services::Capability,
+	touch::{self, Haptic},
 };
 use crate::{
 	files::wire::EntryKind,
 	session::{
 		Pane,
-		board::BoardBlock,
+		board::View,
 		file::Where,
 		hosts::{self, HostId},
 	},
 };
 
-/// Below this width (the toolbar's px, window px over the font size's
-/// zoom) a block drops the file's folder from its toolbar and narrows the
-/// filter (`narrow`).
-const NARROW: f32 = 760.0;
-
-/// Below this width it also drops the counts, the filter and the view
-/// switch (`tiny`): a picture in picture.
-const TINY: f32 = 500.0;
-
 /// The task files New board block looks for at a project's root, in order;
 /// the first names the file a project without one gets.
 const NEW_FILES: [&str; 5] = ["TODO.md", "todo.md", "TASKS.md", "Tasks.md", "tasks.md"];
 
-/// The window's side of every board block: New board block's look for a
-/// project's task file on a host whose disk this window can't read, and
-/// the closed files plugins change.
+/// The board's renderer, one bundle for every client and width.
+pub static BOARD: Bundle = Bundle {
+	name: "board",
+	source: include_str!("board.luau"),
+	#[cfg(native)]
+	publications: &[
+		("board", "ui"),
+		("board", "haptic"),
+		("board", "refocus"),
+		("board", "reveal"),
+		("board", "undo-toast"),
+	],
+	daemon: None,
+};
+
+/// The window's side of every board block: the models, New board block's
+/// look for a project's task file on a host whose disk this window can't
+/// read, and the closed files plugins change.
 #[derive(Default)]
 pub struct Boards {
+	/// Every board block's model.
+	pub(crate) models: model::Models,
 	/// New board block's look under way.
-	probe:            Option<Probe>,
+	probe:             Option<Probe>,
 	/// The last look's generation: a newer New board block replaces an
 	/// older look.
-	probes:           u64,
+	probes:            u64,
 	/// Closed files retain model identities across API edits.
 	#[cfg(desktop)]
-	pub(crate) files: std::sync::Arc<parking_lot::Mutex<HashMap<PathBuf, api::Closed>>>,
+	pub(crate) files:
+		std::sync::Arc<parking_lot::Mutex<std::collections::HashMap<PathBuf, api::Closed>>>,
 }
 
 /// New board block on a host whose disk this window can't read: it asks the
@@ -131,160 +107,38 @@ struct Probe {
 	files:      Vec<Option<bool>>,
 }
 
-/// Where a block's file stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Phase {
-	/// Not read yet.
-	Loading,
-	/// Read (or missing: the template shows): the cards show.
-	Ready,
-	/// The file couldn't be read: the reason.
-	Failed(String),
-}
-
-/// What the view last synced from, to skip unchanged syncs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-	/// [`BoardView::rev`].
-	rev:   u64,
-	/// [`BoardView::edits`].
-	edits: u64,
-	/// The block.
-	block: BoardBlock,
-	/// The phase.
-	phase: Phase,
-	/// Shown on the phone shell.
-	phone: bool,
-}
-
-/// One board block's mounted view.
-pub struct BoardView {
-	/// The block.
-	pub id:    u64,
-	/// `.tn-board`.
-	root:      NodeId,
-	/// The toolbar's nodes.
-	bar:       render::Bar,
-	/// `.bd-lanes`, the cards' area: lanes (Board) or sections (List); it
-	/// takes the keys.
-	lanes_el:  NodeId,
-	/// The Add lane button, the area's last child.
-	add_lane:  NodeId,
-	/// The empty board's message (a file with no lanes).
-	empty:     NodeId,
-	/// The details sheet.
-	sheet:     render::Sheet,
-	/// The state card (loading, failed).
-	state:     NodeId,
-	/// The layer a dragged card floats in.
-	ghosts:    NodeId,
-	/// The lanes' nodes, in order.
-	lanes:     Vec<render::LaneNodes>,
-	/// The shown cards' nodes.
-	cards:     HashMap<CardId, render::CardNodes>,
-	/// Which card a card root shows.
-	owner:     HashMap<NodeId, CardId>,
-	/// Where the file stands.
-	phase:     Phase,
-	/// The board.
-	board:     Board,
-	/// Its undo and redo.
-	history:   History,
-	/// Invalidates API card and lane references when the file reloads.
-	epoch:     u64,
-	/// The block's file and its document (`None` until bound).
-	doc:       Option<(FileRef, DocHandle)>,
-	/// The text the board was last read from or wrote.
-	base:      Rope,
-	/// The document's version (`DocState::version`) that `base` matches.
-	seen:      u64,
-	/// The file doesn't exist: the template shows and the first change
-	/// creates it.
-	missing:   bool,
-	/// The board's last change, waiting for the hub to save it.
-	unsaved:   Option<io::Unsaved>,
-	/// The save state [`io::settle`] last told about.
-	settled:   SaveState,
-	/// Another writer changed the text while an edit or a drag was under
-	/// way: the board catches up once that ends.
-	stale:     bool,
-	/// The cards each lane shows (the filter and hide-done applied).
-	visible:   Vec<Vec<CardId>>,
-	/// The selected card.
-	cursor:    Option<CardId>,
-	/// The selected lane (the cursor's, or an empty one's).
-	lane:      usize,
-	/// The filter as typed.
-	query:     String,
-	/// The inline edit under way.
-	edit:      Option<Edit>,
-	/// The inline editor mounted for it.
-	editor:    Option<render::Editor>,
-	/// The card the details sheet shows.
-	details:   Option<CardId>,
-	/// When the details' notes are written (typing paused).
-	notes_due: Option<stencil_ui::TimerId>,
-	/// A card being dragged.
-	drag:      Option<drag::Drag>,
-	/// Folded sections (List).
-	folded:    HashSet<LaneId>,
-	/// Bumped by every change of the board.
-	rev:       u64,
-	/// Bumped by every change of the view's own state.
-	edits:     u64,
-	/// What the view last synced from.
-	shown:     Option<Shown>,
-	/// The cursor scrolls into view after the next sync.
-	reveal:    bool,
-	/// The cards' area takes keyboard focus after the next sync.
-	refocus:   bool,
-	/// The width the toolbar was last fitted to (px).
-	width:     f32,
-	/// Shown on the phone shell (lane sections, the card page, the pill).
-	phone:     bool,
-	/// The phone's own nodes and state ([`phone`]).
-	ph:        phone::Ph,
-}
-
-impl BoardView {
-	/// Whether keyboard focus is inside the block.
-	pub fn holds_focus(&self, ui: &stencil_ui::Ui<Tern>) -> bool {
-		ui.focused()
-			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
-	}
-
-	/// Gives the cards' area keyboard focus.
-	pub fn focus(&self, ui: &mut stencil_ui::Ui<Tern>) {
-		ui.focus(self.lanes_el);
-	}
-
-	/// Marks a change of the view's own state (selection, filter, edit).
-	const fn touch(&mut self) {
-		self.edits += 1;
-	}
-
-	/// Where card `id` is among the shown cards: lane and index.
-	fn shown_at(&self, id: CardId) -> Option<(usize, usize)> {
-		self
-			.visible
-			.iter()
-			.enumerate()
-			.find_map(|(l, cards)| cards.iter().position(|&c| c == id).map(|i| (l, i)))
+/// Models live with the session's boards, including unmounted ones.
+pub(super) fn sync_provider(app: &mut Tern) {
+	if model::needed(app) {
+		model::sync(app);
 	}
 }
 
-/// Mounts board block `id`'s view into its pane body; the file loads on the
-/// first sync.
-pub fn mount(
-	ui: &mut stencil_ui::Ui<Tern>,
-	body: NodeId,
-	id: u64,
-	block: &BoardBlock,
-) -> BoardView {
-	let view = render::mount(ui, body, id, block);
-	ui.observe_size(view.root, resized);
-	view
+pub(super) fn subscribe(app: &mut Tern, owner: NodeId) {
+	app.subscribe(owner, &[Capability::Files], |app| {
+		if model::needed(app) {
+			model::poll(app);
+		}
+	});
 }
+
+const SHEET: stencil_ui::Sheet =
+	stencil_ui::sheet!("board.css", "../../../styles/board.css", tokens = "styles/sheets.tokens");
+
+pub(super) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.board().is_some(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(Icon::Kanban, "board");
+		Box::new(BoardView::new(cx.pane.id, cx.slots.body))
+	},
+	sync:    Some(view::sync),
+	detach:  Some(view::detach),
+	focus:   Some(view::focus),
+	fit:     None,
+	head:    None,
+	phone:   Some((phone_crumbs, phone_pop)),
+};
 
 /// The focused pane, when it is a board block.
 pub fn focused(app: &Tern) -> Option<u64> {
@@ -294,75 +148,36 @@ pub fn focused(app: &Tern) -> Option<u64> {
 		.map(|p| p.id)
 }
 
-/// Drops toolbar parts that don't fit the board block whose root is `root`
-/// (`narrow`, `tiny`) as its pane resizes or the font size changes (its
-/// size observer, [`stencil_ui::Ui::observe_size`]).
-fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
-	let z = super::zoom::factor(app);
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.board_views().find(|v| v.root == root) else {
-		return;
-	};
-	let width = size.w / z;
-	if width <= 0.0 || (width - view.width).abs() < 1.0 {
-		return;
-	}
-	view.width = width;
-	ui.toggle_class(view.root, "narrow", width < NARROW);
-	ui.toggle_class(view.root, "tiny", width < TINY);
-}
-
-/// Brings every board block's view up to date: binds each to its file's
-/// document, follows what changed in it, then the toolbar, lanes and cards.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("board_sync").entered();
-	io::bind(app);
-	let ids: Vec<u64> = app.stage.board_views_ref().map(|v| v.id).collect();
-	for id in ids {
-		io::follow(app, id);
-		render::sync_view(app, id);
-	}
-}
-
-/// Applies what the file hubs said since the last poll (after
-/// `file::poll`): text another writer changed, how saves went; re-renders
-/// when a board or a toast changed.
-pub fn poll(app: &mut Tern) {
-	let ids: Vec<u64> = app.stage.board_views_ref().map(|v| v.id).collect();
-	let mut landed = false;
-	for id in ids {
-		landed |= io::follow(app, id);
-		landed |= io::settle(app, id);
-	}
-	if landed {
-		app.render();
-	}
-}
-
 /// Whether `chord`'s keys run it now: in the focused, read board block
 /// while its cards (not a field) hold the keys.
 ///
 /// Undo, redo and Esc apply only when there is something to undo, redo or
 /// clear, so the keys they share reach what comes after them otherwise.
 pub fn applies(app: &Tern, chord: BoardChord) -> bool {
-	let Some(view) = focused(app).and_then(|id| app.stage.board(id)) else {
+	let Some(id) = focused(app) else {
 		return false;
 	};
-	if view.phase != Phase::Ready || view.drag.is_some() {
+	let Some(m) = app.boards.models.get(id) else {
+		return false;
+	};
+	if m.phase != Phase::Ready {
 		return false;
 	}
-	let Some(f) = app.ui.focused() else {
-		return false;
-	};
-	let in_cards = f == view.lanes_el || app.ui.ancestors(f).any(|a| a == view.lanes_el);
-	if !in_cards || app.ui.closest(f, "input,textarea").is_some() {
+	if !app
+		.stage
+		.registered::<BoardView>(id)
+		.is_some_and(|view| view.cards_hold_keys(&app.ui))
+	{
 		return false;
 	}
 	match chord {
-		BoardChord::Undo => view.history.can_undo(),
-		BoardChord::Redo => view.history.can_redo(),
+		BoardChord::Undo => m.history.can_undo() || m.mirror.can_undo,
+		BoardChord::Redo => m.history.can_redo() || m.mirror.can_redo,
 		BoardChord::Clear => {
-			view.details.is_some() || !view.query.is_empty() || view.cursor.is_some()
+			m.mirror.moving.is_some()
+				|| m.mirror.details.is_some()
+				|| !m.mirror.query.is_empty()
+				|| m.mirror.cursor.is_some()
 		},
 		_ => true,
 	}
@@ -375,22 +190,28 @@ pub fn run_chord(app: &mut Tern, chord: BoardChord) {
 	}
 }
 
-/// Runs `chord` in block `id`.
+/// Runs `chord` in block `id` through `board.luau`'s keydown handler.
 fn chord_in(app: &mut Tern, id: u64, chord: BoardChord) {
 	if app.session.focus_id() != Some(id) {
 		app.session.focus(id);
 	}
 	let _span = tracing::debug_span!("board_chord", id, chord = %chord.id()).entered();
-	ops::chord(app, id, chord);
+	view::dispatch_event(
+		app,
+		id,
+		"board",
+		"keydown",
+		&json!({ "cmd": "chord", "chord": chord.id() }).to_string(),
+	);
 	app.render();
 }
 
 /// The chords the palette lists while a board block has focus.
 pub fn palette_chords(app: &Tern) -> Vec<BoardChord> {
-	let Some(view) = focused(app).and_then(|id| app.stage.board(id)) else {
+	let Some(m) = focused(app).and_then(|id| app.boards.models.get(id)) else {
 		return Vec::new();
 	};
-	if view.phase != Phase::Ready {
+	if m.phase != Phase::Ready {
 		return vec![BoardChord::OpenMarkdown];
 	}
 	BoardChord::all()
@@ -407,16 +228,16 @@ fn chord_title(chord: BoardChord) -> String {
 }
 
 /// The keycaps a menu row shows for `chord`.
-fn chord_keys(chord: BoardChord) -> stencil_ui::Fragment<Tern> {
+fn chord_keys(chord: BoardChord) -> stencil_kit::MenuChild {
 	crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Board(chord)))
 }
 
 /// A menu item running `chord` in block `id`.
-fn chord_item(id: u64, chord: BoardChord, icon: Option<Icon>, disabled: bool) -> MenuItem<Tern> {
+fn chord_item(id: u64, chord: BoardChord, icon: Option<Icon>, disabled: bool) -> MenuItem {
 	let mut item = MenuItem::new(chord.label())
 		.sub(chord_keys(chord))
 		.disabled(disabled)
-		.on_click(move |app: &mut Tern| chord_in(app, id, chord));
+		.on_click(move |doc| super::defer(doc, move |app| chord_in(app, id, chord)));
 	if let Some(icon) = icon {
 		item = item.lead(icon);
 	}
@@ -425,24 +246,24 @@ fn chord_item(id: u64, chord: BoardChord, icon: Option<Icon>, disabled: bool) ->
 
 /// The pane menu's board rows for block `id`: the selected card's actions,
 /// the views.
-pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let Some(view) = app.stage.board(id) else {
+pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(m) = app.boards.models.get(id) else {
 		return Vec::new();
 	};
-	if view.phase != Phase::Ready {
+	if m.phase != Phase::Ready {
 		return vec![
 			chord_item(id, BoardChord::OpenMarkdown, Some(Icon::Markdown), false),
 			MenuItem::separator(),
 		];
 	}
-	let card = view.cursor.is_some();
+	let card = m.mirror.cursor.is_some();
 	vec![
 		chord_item(id, BoardChord::NewBelow, Some(Icon::Plus), false),
 		chord_item(id, BoardChord::Edit, Some(Icon::Pen), !card),
 		chord_item(id, BoardChord::Toggle, Some(Icon::Check), !card),
 		chord_item(id, BoardChord::Details, Some(Icon::Note), !card),
 		chord_item(id, BoardChord::Delete, Some(Icon::Trash), !card),
-		chord_item(id, BoardChord::Undo, Some(Icon::Undo), !view.history.can_undo()),
+		chord_item(id, BoardChord::Undo, Some(Icon::Undo), !m.history.can_undo()),
 		MenuItem::separator(),
 		chord_item(id, BoardChord::SwitchView, None, false),
 		chord_item(id, BoardChord::HideDone, None, false),
@@ -451,11 +272,11 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 }
 
 /// The ⋯ menu's rows: the views, lanes, undo and the file.
-fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let view = app.stage.board(id);
-	let ready = view.is_some_and(|v| v.phase == Phase::Ready);
-	let undo = view.is_some_and(|v| v.history.can_undo());
-	let redo = view.is_some_and(|v| v.history.can_redo());
+fn more_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let m = app.boards.models.get(id);
+	let ready = m.is_some_and(|m| m.phase == Phase::Ready);
+	let undo = m.is_some_and(|m| m.history.can_undo());
+	let redo = m.is_some_and(|m| m.history.can_redo());
 	let block = app.session.pane(id).and_then(Pane::board).cloned();
 	let hide = block.as_ref().is_some_and(|b| b.hide_done);
 	let row =
@@ -470,28 +291,36 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		MenuItem::new(BoardChord::HideDone.label())
 			.sub(chord_keys(BoardChord::HideDone))
 			.checked(hide)
-			.on_click(move |app: &mut Tern| chord_in(app, id, BoardChord::HideDone)),
+			.on_click(move |doc| {
+				super::defer(doc, move |app| chord_in(app, id, BoardChord::HideDone))
+			}),
 		row(BoardChord::SwitchView, Some(Icon::List), true),
 		MenuItem::separator(),
 		row(BoardChord::OpenMarkdown, Some(Icon::Markdown), true),
 	];
 	if let Some(path) = block.map(|b| b.path) {
 		// Only a file on this machine shows in its file manager.
-		let exists = view.is_some_and(|v| v.phase == Phase::Ready && !v.missing)
+		let exists = m.is_some_and(|m| m.phase == Phase::Ready && !m.missing)
 			&& hosts::on_this_machine(hosts::host_of(id));
 		let reveal = path.clone();
 		items.push(
 			MenuItem::new(stencil_platform::reveal_label())
 				.lead(Icon::Folder)
 				.disabled(!exists)
-				.on_click(move |app: &mut Tern| app.system.reveal_path(reveal.clone())),
+				.on_click(move |doc| {
+					let reveal = reveal.clone();
+					super::defer(doc, move |app| app.system.reveal_path(reveal));
+				}),
 		);
 		items.push(
 			MenuItem::new(tr!("blocks.board.copy_path"))
 				.lead(Icon::Copy)
-				.on_click(move |app: &mut Tern| {
-					app.session.out.copy(path.to_string_lossy().into_owned());
-					app.render();
+				.on_click(move |doc| {
+					let path = path.clone();
+					super::defer(doc, move |app| {
+						app.session.out.copy(path.to_string_lossy().into_owned());
+						app.render();
+					});
 				}),
 		);
 	}
@@ -499,39 +328,438 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items.push(
 		MenuItem::new(tr!("blocks.board.close_board"))
 			.lead(Icon::X)
-			.on_click(move |app: &mut Tern| {
-				guard::close(app, guard::Target::Pane(id));
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					guard::close(app, guard::Target::Pane(id));
+				});
 			}),
 	);
 	items
 }
 
-/// The ⋯ button's menu under it.
-fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
-	app.session.focus(id);
+/// The ⋯ menu at (`x`, `y`).
+fn more_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let items = more_items(app, id);
-	menus::toggle_below(app, ev.current, items);
+	menus::open_at(app, x, y, items);
 }
 
-/// A press anywhere in block `id`: the secondary button off cards, lanes
-/// and fields opens the pane menu.
-fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
-	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
-	if secondary
-		&& app
-			.ui
-			.closest(ev.target, "input,textarea,.bd-card,.bd-lh")
-			.is_none()
-	{
-		ev.prevent();
-		ev.stop();
-		menus::pane_menu(app, id, stencil_termview::GridMenu {
-			x: ev.x,
-			y: ev.y,
-			..Default::default()
-		});
+/// The pane menu at (`x`, `y`): a secondary press off cards, lanes and
+/// fields.
+fn pane_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+	menus::pane_menu(app, id, stencil_termview::GridMenu { x, y, ..Default::default() });
+}
+
+/// Parses `"x,y"` CSS pixel point.
+fn parse_point(value: &str) -> Option<(f32, f32)> {
+	let (x, y) = value.split_once(',')?;
+	let (x, y) = (x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?);
+	(x.is_finite() && y.is_finite()).then_some((x, y))
+}
+
+/// Opens `card`'s context menu at (`x`, `y`).
+pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
+	let Some(m) = app.boards.models.get(id) else {
+		return;
+	};
+	let Some(done) = m.board.card(card).map(stencil_board::Card::done) else {
+		return;
+	};
+	let here = m.board.find(card).map_or_default(|(l, _)| l);
+	let untitled = tr!("blocks.board.tasks");
+	let lanes: Vec<MenuItem> = m
+		.board
+		.lanes
+		.iter()
+		.enumerate()
+		.map(|(l, lane)| {
+			MenuItem::new(
+				lane
+					.title
+					.clone()
+					.unwrap_or_else(|| untitled.clone().into_owned()),
+			)
+			.checked(l == here)
+			.on_click(move |doc| {
+				if l != here {
+					super::defer(doc, move |app| {
+						view::dispatch_event(
+							app,
+							id,
+							"board",
+							"click",
+							&json!({ "cmd": "move_to", "card": card.0, "lane": l, "slot": 0 }).to_string(),
+						);
+						app.render();
+					});
+				}
+			})
+		})
+		.collect();
+	let run = |cmd: &'static str| {
+		move |doc: &mut stencil_ui::Document| {
+			super::defer(doc, move |app| {
+				view::dispatch_event(
+					app,
+					id,
+					"board",
+					"click",
+					&json!({ "cmd": cmd, "card": card.0 }).to_string(),
+				);
+				app.render();
+			});
+		}
+	};
+	let items = vec![
+		MenuItem::new(BoardChord::Edit.label())
+			.lead(Icon::Pen)
+			.sub(chord_keys(BoardChord::Edit))
+			.on_click(run("edit")),
+		MenuItem::new(BoardChord::Details.label())
+			.lead(Icon::Note)
+			.sub(chord_keys(BoardChord::Details))
+			.on_click(run("page")),
+		MenuItem::new(if done {
+			tr!("blocks.board.mark_open")
+		} else {
+			tr!("blocks.board.mark_done")
+		})
+		.lead(Icon::Check)
+		.sub(chord_keys(BoardChord::Toggle))
+		.on_click(run("toggle")),
+		MenuItem::submenu(tr!("blocks.board.move_to"), lanes),
+		MenuItem::separator(),
+		MenuItem::new(tr!("blocks.board.copy_as_markdown"))
+			.lead(Icon::Copy)
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					copy_card(app, id, card);
+					app.render();
+				});
+			}),
+		MenuItem::separator(),
+		MenuItem::new(BoardChord::Delete.label())
+			.lead(Icon::Trash)
+			.danger()
+			.sub(chord_keys(BoardChord::Delete))
+			.on_click(run("delete")),
+	];
+	touch::haptic(app, Haptic::Medium);
+	menus::open_at(app, x, y, items);
+}
+
+/// Opens `lane`'s context menu at `at` (or anchored under the lane's ⋯ button).
+pub(super) fn open_lane_menu(app: &mut Tern, id: u64, lane: usize, at: Option<(f32, f32)>) {
+	let invoker = if at.is_none() {
+		app.boards
+			.models
+			.get(id)
+			.and_then(|m| m.board.lanes.get(lane))
+			.and_then(|l| view::lane_button(app, id, l.id))
+	} else {
+		None
+	};
+	if invoker.is_some_and(|i| menus::untoggle(app, i)) {
+		return;
 	}
+	let (x, y) = match (at, invoker) {
+		(Some(pt), _) => pt,
+		(None, Some(btn)) => {
+			let r = app.ui.rect(btn).raw();
+			(r.x, r.y + r.h + 4.0)
+		},
+		(None, None) => return,
+	};
+	let Some(m) = app.boards.models.get(id) else {
+		return;
+	};
+	let Some(complete) = m.board.lanes.get(lane).map(|l| l.complete) else {
+		return;
+	};
+	let lanes = m.board.lanes.len();
+	let by_name = !complete && m.board.done_lane() == Some(lane);
+	let item =
+		|chord: BoardChord, icon: Option<Icon>, enabled: bool| chord_item(id, chord, icon, !enabled);
+	let items = vec![
+		MenuItem::new(tr!("blocks.board.new_card"))
+			.lead(Icon::Plus)
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					view::dispatch_event(
+						app,
+						id,
+						"board",
+						"click",
+						&json!({ "cmd": "add_card", "lane": lane, "top": true }).to_string(),
+					);
+					app.render();
+				});
+			}),
+		MenuItem::new(BoardChord::RenameLane.label())
+			.lead(Icon::Pen)
+			.sub(chord_keys(BoardChord::RenameLane))
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					view::dispatch_event(
+						app,
+						id,
+						"board",
+						"click",
+						&json!({ "cmd": "rename_lane", "lane": lane }).to_string(),
+					);
+					app.render();
+				});
+			}),
+		item(BoardChord::NewLane, Some(Icon::Columns), true),
+		MenuItem::separator(),
+		item(BoardChord::MoveLaneLeft, Some(Icon::ArrowLeft), lane > 0),
+		item(BoardChord::MoveLaneRight, Some(Icon::ArrowRight), lane + 1 < lanes),
+		MenuItem::new(BoardChord::DoneLane.label())
+			.sub(if by_name {
+				tr!("blocks.board.by_its_name")
+			} else {
+				std::borrow::Cow::Borrowed("")
+			})
+			.checked(complete || by_name)
+			.disabled(by_name)
+			.on_click(move |doc| {
+				super::defer(doc, move |app| chord_in(app, id, BoardChord::DoneLane))
+			}),
+		MenuItem::separator(),
+		MenuItem::new(BoardChord::DeleteLane.label())
+			.lead(Icon::Trash)
+			.danger()
+			.sub(chord_keys(BoardChord::DeleteLane))
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					view::dispatch_event(
+						app,
+						id,
+						"board",
+						"click",
+						&json!({ "cmd": "delete_lane", "lane": lane }).to_string(),
+					);
+					app.render();
+				});
+			}),
+	];
+	if let Some(invoker) = invoker.filter(|&i| app.ui.contains(i)) {
+		menus::toggle_at(app, invoker, x, y, items);
+	} else {
+		menus::open_at(app, x, y, items);
+	}
+}
+
+/// Opens subtask `n`'s menu at (`x`, `y`).
+fn sub_menu(app: &mut Tern, id: u64, n: usize, count: usize, x: f32, y: f32) {
+	if n >= count {
+		return;
+	}
+	let items = vec![
+		MenuItem::new(tr!("blocks.board.move_up"))
+			.lead(Icon::ArrowUp)
+			.disabled(n == 0)
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					view::dispatch_event(
+						app,
+						id,
+						"board",
+						"click",
+						&json!({ "cmd": "sub_move", "from": n, "to": n - 1 }).to_string(),
+					);
+					app.render();
+				});
+			}),
+		MenuItem::new(tr!("blocks.board.move_down"))
+			.lead(Icon::ArrowDown)
+			.disabled(n + 1 >= count)
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					view::dispatch_event(
+						app,
+						id,
+						"board",
+						"click",
+						&json!({ "cmd": "sub_move", "from": n, "to": n + 1 }).to_string(),
+					);
+					app.render();
+				});
+			}),
+		MenuItem::separator(),
+		MenuItem::new(tr!("blocks.board.delete"))
+			.lead(Icon::Trash)
+			.danger()
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					let Some(card) = app.boards.models.get(id).and_then(|m| m.mirror.details) else {
+						return;
+					};
+					view::dispatch_event(
+						app,
+						id,
+						"board",
+						"click",
+						&json!({ "cmd": "sub_drop", "card": card.0, "index": n }).to_string(),
+					);
+					app.render();
+				});
+			}),
+	];
+	touch::haptic(app, Haptic::Medium);
+	menus::open_at(app, x, y, items);
+}
+
+/// Handles one event or model publication from `board.luau`.
+pub(super) fn handle_ui_event(app: &mut Tern, id: u64, op: &str, value: &str) {
+	match op {
+		"ui" => {
+			if let Ok(v) = serde_json::from_str::<Value>(value)
+				&& let Some(m) = app.boards.models.get_mut(id)
+			{
+				m.mirror.apply_json(&v);
+				if m.stale && m.mirror.editing.is_none() {
+					io::follow(app, id);
+				}
+			}
+		},
+		"scrolled" => view::follow_scroll(app, id),
+		"act" => {
+			view::dispatch_event(app, id, "board", "click", value);
+			app.render();
+		},
+		"view" => {
+			if let Some(view) = View::from_code(value) {
+				app.session.set_board_view(id, view);
+				app.render();
+			}
+		},
+		"hide-done" => {
+			app.session.set_board_hide_done(id, value == "1");
+			app.render();
+		},
+		"jump" => {
+			if let Ok(lane) = value.parse::<u64>()
+				&& let Some(m) = app.boards.models.get_mut(id)
+			{
+				m.jump = Some(LaneId(lane));
+				app.render();
+			}
+		},
+		"reveal" => {
+			if let Some(m) = app.boards.models.get_mut(id) {
+				m.reveal = true;
+				app.render();
+			}
+		},
+		"refocus" => {
+			if let Some(m) = app.boards.models.get_mut(id) {
+				m.refocus = true;
+				app.render();
+			}
+		},
+		"retry" => {
+			io::unbind(app, id);
+			app.render();
+		},
+		"open-markdown" => {
+			if let Some(path) = app
+				.session
+				.pane(id)
+				.and_then(Pane::board)
+				.map(|b| b.path.clone())
+			{
+				file::open(app, file::Open {
+					file: FileRef { host: hosts::host_of(id), path },
+					line: None,
+					col:  None,
+					how:  Where::Beside,
+				});
+			}
+		},
+		"more" => {
+			if let Some((x, y)) = parse_point(value) {
+				more_menu(app, id, x, y);
+			}
+		},
+		"menu" => {
+			if let Some((x, y)) = parse_point(value) {
+				pane_menu(app, id, x, y);
+			}
+		},
+		"card-menu" => {
+			if let Ok(v) = serde_json::from_str::<Value>(value)
+				&& let Some(card) = v.get("card").and_then(Value::as_u64).map(CardId)
+				&& let Some((x, y)) = v.get("at").and_then(Value::as_str).and_then(parse_point)
+			{
+				card_menu(app, id, card, x, y);
+			}
+		},
+		"lane-menu" => {
+			if let Ok(v) = serde_json::from_str::<Value>(value)
+				&& let Some(lane) = v
+					.get("lane")
+					.and_then(Value::as_u64)
+					.and_then(|n| usize::try_from(n).ok())
+			{
+				let at = v.get("at").and_then(Value::as_str).and_then(parse_point);
+				open_lane_menu(app, id, lane, at);
+			}
+		},
+		"sub-menu" => {
+			if let Ok(v) = serde_json::from_str::<Value>(value)
+				&& let Some(index) = v
+					.get("index")
+					.and_then(Value::as_u64)
+					.and_then(|n| usize::try_from(n).ok())
+				&& let Some(count) = v
+					.get("count")
+					.and_then(Value::as_u64)
+					.and_then(|n| usize::try_from(n).ok())
+				&& let Some((x, y)) = v.get("at").and_then(Value::as_str).and_then(parse_point)
+			{
+				sub_menu(app, id, index, count, x, y);
+			}
+		},
+		"haptic" => {
+			let feel = match value {
+				"success" => Haptic::Success,
+				"medium" => Haptic::Medium,
+				_ => Haptic::Selection,
+			};
+			touch::haptic(app, feel);
+		},
+		"undo-toast" => {
+			if let Ok(v) = serde_json::from_str::<Value>(value) {
+				let title = match v.get("kind").and_then(Value::as_str) {
+					Some("lane") => tr!("blocks.board.deleted_lane"),
+					Some("subtask") => tr!("blocks.board.deleted_subtask"),
+					_ => tr!("blocks.board.deleted_card"),
+				};
+				let sub = v.get("sub").and_then(Value::as_str).unwrap_or("");
+				stencil_kit::toast_action(
+					&mut app.ui,
+					ToastLevel::Info,
+					&title,
+					sub,
+					&tr!("blocks.board.undo"),
+					"",
+					move |doc| super::defer(doc, move |app| chord_in(app, id, BoardChord::Undo)),
+				);
+			}
+		},
+		_ => tracing::debug!(id, op, "unknown board UI event"),
+	}
+}
+
+/// Copies `card` as its Markdown line.
+fn copy_card(app: &mut Tern, id: u64, card: CardId) -> bool {
+	let Some(card) = app.boards.models.get(id).and_then(|m| m.board.card(card)) else {
+		return false;
+	};
+	let mark = if card.done() { 'x' } else { ' ' };
+	let line = format!("- [{mark}] {}", card.text);
+	app.session.out.copy(line);
+	true
 }
 
 /// Find on a focused board block: its filter takes the keys; whether one
@@ -540,16 +768,13 @@ pub fn find(app: &mut Tern) -> bool {
 	let Some(id) = focused(app) else {
 		return false;
 	};
-	ops::focus_filter(app, id);
+	view::focus_filter(app, id);
 	true
 }
 
 /// Copies block `id`'s selected card as its Markdown line; false when it
 /// isn't a board block, has nothing selected or a field holds the keys.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.board(id) else {
-		return false;
-	};
 	if app
 		.ui
 		.focused()
@@ -557,13 +782,14 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	{
 		return false;
 	}
-	let Some(card) = view.cursor.and_then(|c| view.board.card(c)) else {
+	let Some(card) = app.boards.models.get(id).and_then(|m| m.mirror.cursor) else {
 		return false;
 	};
-	let mark = if card.done() { 'x' } else { ' ' };
-	app.session.out.copy(format!("- [{mark}] {}", card.text));
-	app.render();
-	true
+	let copied = copy_card(app, id, card);
+	if copied {
+		app.render();
+	}
+	copied
 }
 
 /// Where New board block looks for a `.git` from `dir`: under `dir` itself,
@@ -766,7 +992,7 @@ pub fn open_dialog(app: &mut Tern) {
 /// template.
 pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value {
 	use serde_json::json;
-	let Some(v) = app.stage.board(id) else {
+	let Some(m) = app.boards.models.get(id) else {
 		return json!({ "phase": "loading" });
 	};
 	let block = app.session.pane(id).and_then(Pane::board);
@@ -774,30 +1000,26 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 		"path": block.map(|b| b.path.to_string_lossy()),
 		"view": block.map(|b| b.view.code()),
 		"hide_done": block.is_some_and(|b| b.hide_done),
-		"filter": super::read::prefix(&v.query, caps.chars),
-		"phase": match &v.phase {
-			Phase::Loading => "loading",
-			Phase::Ready => "ready",
-			Phase::Failed(_) => "failed",
-		},
+		"filter": super::read::prefix(&m.mirror.query, caps.chars),
+		"phase": m.phase.code(),
 	});
-	if let Phase::Failed(message) = &v.phase {
+	if let Phase::Failed(message) = &m.phase {
 		value["error"] = json!(super::read::prefix(message, caps.chars));
 	}
-	if v.phase != Phase::Ready {
+	if m.phase != Phase::Ready {
 		return value;
 	}
-	let model = read_model(&v.board, caps);
+	let model = read_model(&m.board, caps);
 	for (key, field) in model.as_object().expect("board object") {
 		value[key] = field.clone();
 	}
 	if let Some(lanes) = value["lanes"].as_array_mut() {
 		for lane in lanes {
 			let id = LaneId(lane["id"].as_u64().unwrap_or_default());
-			lane["folded"] = json!(v.folded.contains(&id));
+			lane["folded"] = json!(m.mirror.folded.contains(&id));
 			if let Some(cards) = lane["cards"].as_array_mut() {
 				for card in cards {
-					card["cursor"] = json!(v.cursor == card["id"].as_u64().map(CardId));
+					card["cursor"] = json!(m.mirror.cursor == card["id"].as_u64().map(CardId));
 				}
 			}
 		}
@@ -853,60 +1075,66 @@ pub(crate) fn read_model(board: &Board, caps: &super::read::Caps) -> serde_json:
 	})
 }
 
-/// Every board block's view for `state.board_blocks[]`: the file, view,
-/// lanes and cards shown, the selection, filter, edit and history.
+/// Every board block's model for `state.board_blocks[]`: the file, view,
+/// lanes and cards shown, the selection, filter, edit, details and history,
+/// and whether a renderer shows it in this window.
 pub fn state(app: &Tern) -> serde_json::Value {
-	let blocks: Vec<serde_json::Value> = app
-		.stage
-		.board_views_ref()
-		.map(|v| {
-			let block = app.session.pane(v.id).and_then(Pane::board);
-			let lanes: Vec<serde_json::Value> = v
+	let mut models: Vec<&model::BoardModel> = app.boards.models.iter().collect();
+	models.sort_by_key(|m| m.id);
+	let blocks: Vec<serde_json::Value> = models
+		.into_iter()
+		.map(|m| {
+			let block = app.session.pane(m.id).and_then(Pane::board);
+			let lanes: Vec<serde_json::Value> = m
 				.board
 				.lanes
 				.iter()
 				.enumerate()
 				.map(|(l, lane)| {
-					let shown = v.visible.get(l).map_or_default(Vec::len);
+					let shown = m
+						.mirror
+						.shown_cards
+						.get(l)
+						.map_or(lane.cards.len(), Vec::len);
 					let cards: Vec<serde_json::Value> = lane
 						.cards
 						.iter()
-						.map(|c| serde_json::json!({ "text": c.text, "done": c.done() }))
+						.map(|c| serde_json::json!({ "id": c.id.0, "text": c.text, "done": c.done() }))
 						.collect();
 					serde_json::json!({
+						"id": lane.id.0,
 						"title": lane.title,
 						"complete": lane.complete,
 						"shown": shown,
-						"folded": v.folded.contains(&lane.id),
+						"folded": m.mirror.folded.contains(&lane.id),
 						"cards": cards,
 					})
 				})
 				.collect();
-			let card = |id: Option<CardId>| id.and_then(|c| v.board.card(c)).map(|c| c.text.clone());
-			let (open, done) = v.board.counts();
+			let card = |id: Option<CardId>| id.and_then(|c| m.board.card(c)).map(|c| c.text.clone());
+			let (open, done) = m.board.counts();
 			serde_json::json!({
-				"id": v.id,
+				"id": m.id,
 				"path": block.map(|b| b.path.to_string_lossy().into_owned()),
 				"view": block.map(|b| b.view.code()),
 				"hide_done": block.is_some_and(|b| b.hide_done),
-				"phase": match &v.phase {
-					Phase::Loading => "loading",
-					Phase::Ready => "ready",
-					Phase::Failed(_) => "failed",
-				},
-				"exists": v.phase == Phase::Ready && !v.missing,
-				"done_lane": v.board.done_lane(),
+				"phase": m.phase.code(),
+				"exists": m.phase == Phase::Ready && !m.missing,
+				"done_lane": m.board.done_lane(),
 				"open": open,
 				"done": done,
 				"lanes": lanes,
-				"cursor": card(v.cursor),
-				"lane": v.lane,
-				"filter": v.query,
-				"editing": v.edit.map(|e| e.code()),
-				"details": card(v.details),
-				"dragging": v.drag.as_ref().map(|d| d.lifted()),
-				"can_undo": v.history.can_undo(),
-				"can_redo": v.history.can_redo(),
+				"cursor": card(m.mirror.cursor),
+				"lane": m.mirror.lane,
+				"filter": m.mirror.query,
+				"editing": m.mirror.editing,
+				"draft": m.mirror.editing.as_ref().and_then(|_| m.mirror.draft.clone()),
+				"details": card(m.mirror.details),
+				"moving": card(m.mirror.moving),
+				"can_undo": m.history.can_undo() || m.mirror.can_undo,
+				"can_redo": m.history.can_redo() || m.mirror.can_redo,
+				"revision": m.revision,
+				"mounted": app.stage.registered::<BoardView>(m.id).is_some(),
 			})
 		})
 		.collect();
@@ -917,12 +1145,36 @@ pub fn state(app: &Tern) -> serde_json::Value {
 /// ([`super::phone_nav`]), root first; empty at its root: the card page
 /// sits under the board (`["TODO.md"]`).
 pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<super::phone_nav::Crumb> {
-	phone::crumbs(app, id)
+	let open = crate::view::phone::on(app)
+		&& app
+			.boards
+			.models
+			.get(id)
+			.is_some_and(|m| m.mirror.details.is_some());
+	if !open {
+		return Vec::new();
+	}
+	let label = app
+		.session
+		.pane(id)
+		.and_then(Pane::board)
+		.map_or_else(|| tr!("blocks.board.board").into_owned(), |b| b.name().to_owned());
+	vec![super::phone_nav::Crumb { label }]
 }
 
-/// Goes up `levels` of block `id`'s [`phone_crumbs`]: the card page goes.
+/// Goes up `levels` of block `id`'s [`phone_crumbs`]: the card page closes
+/// (it leaves on its CSS exit).
 pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
-	phone::pop(app, id, levels);
+	if levels > 0 {
+		view::dispatch_event(
+			app,
+			id,
+			"board",
+			"click",
+			&json!({ "cmd": "close_details" }).to_string(),
+		);
+		app.render();
+	}
 }
 
 #[cfg(test)]

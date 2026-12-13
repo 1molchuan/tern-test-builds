@@ -4,14 +4,14 @@
 use std::rc::Rc;
 
 use stencil_kit::rail::{self, Mark, Tone};
-use stencil_ui::{Ui, gfx::Vec2};
+use stencil_ui::gfx::Vec2;
 
 use crate::{BAR_HOLD_MS, CodeView, Document, Jump, Layout, MarksKey, TICKS, git};
 
 impl CodeView {
 	/// Sizes the rail's thumb (px), and re-marks it when what its marks
 	/// depend on moved ([`MarksKey`]); a scroll frame only moves the thumb.
-	pub(crate) fn sync_bar<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn sync_bar(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		if self.layout == Layout::Inline {
 			return;
 		}
@@ -48,7 +48,7 @@ impl CodeView {
 	/// Marks the rail (px): the git changes as bands, the caret's lit; then
 	/// the find matches, the current one lit, else the selection's counted
 	/// occurrences, as points sampled evenly to [`TICKS`].
-	pub(crate) fn sync_marks<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+	pub(crate) fn sync_marks(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		if self.layout == Layout::Inline {
 			return;
 		}
@@ -134,7 +134,7 @@ impl CodeView {
 	/// Glides where rail mark `i` points: a change takes the caret, centered
 	/// with the goto flash as [`Self::step_change`] does; a find match or an
 	/// occurrence is centered, the caret staying. True when the caret moved.
-	pub(crate) fn jump<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) -> bool {
+	pub(crate) fn jump(&mut self, ui: &mut stencil_ui::Document, doc: &Document, i: usize) -> bool {
 		match self.rail.jumps.get(i).copied() {
 			Some(Jump::Change(k)) => self.goto_change(ui, doc, k),
 			Some(Jump::Found(at) | Jump::Occurrence(at)) => {
@@ -154,7 +154,7 @@ impl CodeView {
 	}
 
 	/// Shows the scrollbar for a moment.
-	pub(crate) fn show_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn show_bar(&mut self, ui: &mut stencil_ui::Document) {
 		self.rail.until = ui.now + BAR_HOLD_MS;
 		ui.add_class(self.nodes.bar, "on");
 	}

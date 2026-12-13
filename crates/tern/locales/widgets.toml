@@ -40955,3 +40955,9 @@ ur = "ورژن"
 vi = "Phiên bản"
 zh-Hans = "版本"
 zh-Hant = "版本"
+
+[widgets.procs.the_selection_changed]
+en = "The selection changed, so nothing was done"
+
+[widgets.procs.the_host_didn_t_answer]
+en = "The processes' host didn't answer"

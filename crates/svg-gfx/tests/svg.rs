@@ -117,7 +117,7 @@ fn render_with_look(source: &str, look: &Look<'_>) -> Image {
 
 fn render_look(gpu: &Gpu, renderer: &mut Renderer, svg: &Svg, look: &Look<'_>) -> Image {
 	let size = svg.size();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), look);
 	renderer.render_to_image(
 		gpu,
@@ -169,7 +169,7 @@ fn noise_matches_chrome() {
 	let mut renderer = Renderer::new(&gpu);
 	for &(name, source, captures) in NOISE {
 		let svg = Svg::new(Arc::new(Tree::from_str(source, &Options::default()).unwrap()));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, 48.0, 48.0), &Look::default());
 		for &(scale, png) in captures {
 			let px = 48 * scale;
@@ -292,7 +292,7 @@ fn check_filters(cases: &[FilterCase], options: &Options) {
 	for case in cases {
 		let svg = Svg::new(Arc::new(Tree::from_str(case.svg, options).unwrap()));
 		let size = svg.size();
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), &Look::default());
 		for (scale, png) in (1..).zip(case.captures) {
 			let ours = renderer.render_to_image(
@@ -433,7 +433,7 @@ fn retained_graph_bindings_resolve_each_recordings_current_color() {
 	let tree = Arc::new(Tree::from_str(source, &Options::default()).unwrap());
 	let svg = Svg::new(tree);
 	let draw = |current| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, 24.0, 18.0), &Look { current, ..Look::default() });
 		scene
 	};
@@ -506,7 +506,7 @@ fn svg_blends_do_not_read_the_scene_backdrop() {
 		);
 		let svg = Svg::new(Arc::new(Tree::from_str(&source, &Options::default()).unwrap()));
 		for &(revealed, uncovered) in passes {
-			let mut scene = Scene::new();
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			scene.fill(rect, Radii::ZERO, &background);
 			if revealed {
 				let tint = Tint { paints: TintPaints::PerShape(&tints), strokes_only: false };
@@ -553,7 +553,7 @@ fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 	for &(name, source) in CASES {
 		let tree = Arc::new(Tree::from_str(source, &Options::default()).unwrap());
 		let svg = Svg::new(Arc::clone(&tree));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		svg.draw(&mut scene, bounds, &Look::default());
 		// Keep the higher zoom for the tight comparison of resampled tiles.
 		let enlarged = if name == "patterns" { 16 } else { 4 };
@@ -562,7 +562,7 @@ fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 			let actual =
 				renderer.render_to_image(&gpu, &scene, &mut NoText, w, h, zoom as f32, Rgba::WHITE);
 			// The same tree drawn for the first time at this zoom.
-			let mut fresh = Scene::new();
+			let mut fresh = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			Svg::new(Arc::clone(&tree)).draw(&mut fresh, bounds, &Look::default());
 			let expected =
 				renderer.render_to_image(&gpu, &fresh, &mut NoText, w, h, zoom as f32, Rgba::WHITE);
@@ -647,7 +647,7 @@ fn static_svg_oracle_matches_chrome() {
 	let size = svg.size();
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), &Look::default());
 	let ours = renderer.render_to_image(
 		&gpu,

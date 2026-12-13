@@ -61,10 +61,10 @@ use serde_json::{Map, Value, json};
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_kit::{Kbd, keycap, prefs};
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{Document, Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
+	Document as UiDoc, Event, EventKind, NodeId, ScrollBlock, Tag,
 	css::{Length, Property},
 };
 
@@ -72,7 +72,7 @@ use super::{chips::append_icon, editor::utf16_to_byte, forms_phone};
 use crate::{
 	icons,
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// Page width (px) below which the nav collapses to an icon rail.
@@ -97,69 +97,92 @@ const ROLE_SEARCH: &str = "omp.prefs.search";
 #[derive(Default)]
 struct Pf {
 	/// `.pf`.
-	root:     Option<NodeId>,
+	root:      Option<NodeId>,
 	/// `.pf-brand` title text holder.
-	title:    Option<NodeId>,
+	title:     Option<NodeId>,
 	/// `.pf-search` query holder.
-	query:    Option<NodeId>,
+	query:     Option<NodeId>,
 	/// `.pf-search`.
-	search:   Option<NodeId>,
+	search:    Option<NodeId>,
 	/// `.pf-field` (the `search` child).
-	field:    Option<NodeId>,
+	field:     Option<NodeId>,
 	/// `.pf-groups`.
-	groups:   Option<NodeId>,
+	groups:    Option<NodeId>,
 	/// `.pf-scroll`.
-	scroll:   Option<NodeId>,
+	scroll:    Option<NodeId>,
 	/// `.pf-doc`.
-	doc:      Option<NodeId>,
+	doc:       Option<NodeId>,
 	/// `.pf-editor` (sub-editor children).
-	editor:   Option<NodeId>,
+	editor:    Option<NodeId>,
 	/// `.pf-preview` of each section drawn that children are placed after,
 	/// by section id.
-	previews: HashMap<String, NodeId>,
+	previews:  HashMap<String, NodeId>,
 	/// The sections children are placed after, as the document was drawn.
-	slotted:  Vec<String>,
+	slotted:   Vec<String>,
 	/// `.pf-extra` (other children), when drawn.
-	extra:    Option<NodeId>,
+	extra:     Option<NodeId>,
 	/// The nav drawn: pages JSON and current page.
-	nav:      Option<(Value, String)>,
+	nav:       Option<(Value, String)>,
 	/// The document structure drawn (see [`structure`]).
-	shape:    Option<String>,
+	shape:     Option<String>,
 	/// Page and query of the document drawn (a change re-runs `arrive`).
-	place:    Option<(String, String)>,
+	place:     Option<(String, String)>,
 	/// Rows drawn by id: element and the row JSON drawn.
-	rows:     HashMap<String, (NodeId, Value)>,
+	rows:      HashMap<String, (NodeId, Value)>,
 	/// Section title elements by section id.
-	sections: HashMap<String, NodeId>,
+	sections:  HashMap<String, NodeId>,
 	/// The element with the focus ring and its id.
-	focus:    Option<(String, NodeId)>,
+	focus:     Option<(String, NodeId)>,
 	/// The focus id last scrolled to.
-	revealed: Option<String>,
+	revealed:  Option<String>,
 	/// The page whose nav row was last scrolled into view (the phone's
 	/// sideways page strip hides the later pages past its edge).
-	shown:    Option<String>,
+	shown:     Option<String>,
 	/// The `editing` JSON drawn.
-	editing:  Value,
+	editing:   Value,
 	/// Whether the pointer handlers are attached.
-	bound:    bool,
+	bound:     bool,
 	/// The page height set (px).
-	height:   f32,
+	height:    f32,
 	/// The `scroll-padding-top` set on `.pf-scroll` (CSS px): the wide
 	/// window's sticky heading.
-	pad:      f32,
+	pad:       f32,
 	/// The open choice menu and the room (CSS px) set on it ([`fit_menu`]).
-	menu:     Option<(NodeId, f32)>,
+	menu:      Option<(NodeId, f32)>,
 	/// The phone sheet's parts, drawn on a phone ([`forms_phone::prefs`]).
-	phone:    Option<forms_phone::Sheet>,
+	phone:     Option<forms_phone::Sheet>,
+	/// Epoch-stamped props cache.
+	props:     Derived<()>,
+	/// Generation counter for `build`.
+	build_seq: u64,
+	/// Generation counter for `query`.
+	q_seq:     u64,
+	/// Generation counter for `draw_row`.
+	row_seq:   u64,
 }
 
 /// Builds or patches a prefs page.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first || m.get::<Pf>().is_none_or(|pf| pf.root.is_none()) {
 		build(cx, node, m);
 	}
 	let slotted = slotted(cx.doc(), node);
-	if pass.props || m.get::<Pf>().is_some_and(|pf| pf.slotted != slotted) {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let pf = m.state::<Pf>();
+		if force {
+			pf.props.clear();
+		}
+		let slot_changed = pf.slotted != slotted;
+		if pf.props.get(epoch).is_none() || slot_changed {
+			pf.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		patch(cx, node, m, &slotted);
 	}
 	place_children(cx, node, m);
@@ -169,7 +192,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// Sizes the page to its host (the pane cover of a screen surface, or the
 /// layer), collapses the nav on narrow panes and scrolls the focus into
 /// view (layout is up to date).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let pf = m.state::<Pf>();
 	let Some(root) = pf.root else { return };
@@ -225,7 +248,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let pad = if wide {
 		pf.doc
 			.and_then(|doc| find_class(cx.ui, doc, "pf-head"))
-			.map_or_default(|head| cx.st.css(cx.ui.rect_now(head).h))
+			.map_or_default(|head| cx.st.css(cx.ui.rect_now(head).raw().h))
 	} else {
 		0.0
 	};
@@ -264,7 +287,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 /// Tells the open choice menu its room (`--pf-room`): from its row's label
 /// edge to its button's right edge, which it hangs from. A long option then
 /// wraps inside the row instead of spilling past the page's left edge.
-fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
+fn fit_menu(cx: &mut Cx<'_>, pf: &mut Pf) {
 	let ui = &mut *cx.ui;
 	let open = editing_row(&pf.editing)
 		.and_then(|id| pf.rows.get(id))
@@ -276,7 +299,7 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 		return;
 	};
 	let Some(pop) = ui.parent(menu) else { return };
-	let (pop, lbl) = (ui.rect_now(pop), ui.rect_now(lbl));
+	let (pop, lbl) = (ui.rect_now(pop).raw(), ui.rect_now(lbl).raw());
 	let room = cx.st.css(pop.x + pop.w - lbl.x).floor();
 	if pf
 		.menu
@@ -291,12 +314,26 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 // ------------------------------------------------------------------ build
 
 /// Builds the page skeleton and its (delegated) pointer handlers.
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
+	let seq = m.state::<Pf>().build_seq.wrapping_add(1);
 	let ui = &mut *cx.ui;
 	let el = m.el;
-	ui.clear_children(el);
-	let frame = prefs::page_frame(ui, el);
+	let staging = ui.create(Tag::Div);
+	let frame = prefs::page_frame(ui, staging);
 	let root = frame.root;
+	ui.detach(root);
+	ui.remove(staging);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct PageRoot(u64);
+	ui.reconcile_children(
+		el,
+		[(el, PageRoot(seq), root)],
+		|doc, parent, _, &r| {
+			doc.append(parent, r);
+			r
+		},
+		|_, _, _, _| {},
+	);
 	ui.add_class(root, "on");
 	let chrome = prefs::page_chrome(ui, &frame);
 	append_icon(ui, chrome.mark, Icon::PiMark);
@@ -327,6 +364,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		scroll: Some(scroll),
 		doc: Some(doc),
 		editor: Some(editor),
+		build_seq: seq,
 		..Pf::default()
 	};
 	let phone = cx.env.phone;
@@ -359,7 +397,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Patches the page to the node's props.
-fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[String]) {
+fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slotted: &[String]) {
 	let p = Props(node.props());
 	let page = p.str("page").unwrap_or_default().to_owned();
 	let typed = p.str("query").unwrap_or_default();
@@ -384,15 +422,36 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[
 	} else {
 		query.as_str()
 	};
-	ui.clear_children(qel);
+	pf.q_seq = pf.q_seq.wrapping_add(1);
+	let q_seq = pf.q_seq;
+	let staging = ui.create(Tag::Div);
 	if let Some(cursor) = cursor {
-		caret_text(ui, qel, typed, cursor);
+		caret_text(ui, staging, typed, cursor);
 	}
 	if shown.is_empty() {
-		ui.append_text(qel, &tr!("prefs.search_settings"));
+		ui.append_text(staging, &tr!("prefs.search_settings"));
 	} else if cursor.is_none() {
-		ui.append_text(qel, shown);
+		ui.append_text(staging, shown);
 	}
+	let q_kids = ui.children(staging).to_vec();
+	for &c in &q_kids {
+		ui.detach(c);
+	}
+	ui.remove(staging);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct QueryPart(u64, usize);
+	ui.reconcile_children(
+		qel,
+		q_kids
+			.into_iter()
+			.enumerate()
+			.map(|(i, c)| (qel, QueryPart(q_seq, i), c)),
+		|doc, parent, _, &c| {
+			doc.append(parent, c);
+			c
+		},
+		|_, _, _, _| {},
+	);
 	ui.toggle_class(qel, "ph", shown.is_empty());
 	// Search results highlight no page.
 	let current = if query.is_empty() {
@@ -418,10 +477,19 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[
 	if pf.shape.as_deref() != Some(shape.as_str()) {
 		let place = (page, query.clone());
 		let arrive = pf.place.as_ref() != Some(&place);
-		pf.editing = editing;
+		let was = std::mem::replace(&mut pf.editing, editing);
 		slotted.clone_into(&mut pf.slotted);
 		ui.toggle_class(doc, "arrive", false);
-		draw_doc(ui, pf, p, &query);
+		draw_doc(ui, pf, p, &query, arrive);
+		// Kept rows whose editing state flips redraw below.
+		for id in [editing_row(&was), editing_row(&pf.editing)]
+			.into_iter()
+			.flatten()
+		{
+			if let Some((_, drawn)) = pf.rows.get_mut(id) {
+				*drawn = Value::Null;
+			}
+		}
 		if arrive {
 			ui.toggle_class(doc, "arrive", true);
 			if let Some(scroll) = pf.scroll {
@@ -430,7 +498,10 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[
 		}
 		pf.shape = Some(shape);
 		pf.place = Some(place);
-		pf.focus = None;
+		// A kept row may still wear the focus: the focus draws again below.
+		if let Some((_, old)) = pf.focus.take() {
+			ui.toggle_class(old, "focus", false);
+		}
 	} else if pf.editing != editing {
 		// Rows whose editing state flips redraw below.
 		let old = std::mem::replace(&mut pf.editing, editing);
@@ -453,7 +524,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[
 				continue;
 			};
 			if drawn != *row {
-				draw_row(ui, el, row, &pf.editing, &terms, pf.phone.is_some());
+				draw_row(ui, el, row, &pf.editing, &terms, pf.phone.is_some(), &mut pf.row_seq);
 				pf.rows.insert(id.to_owned(), (el, row.clone()));
 			}
 		}
@@ -527,209 +598,324 @@ fn structure(page: &str, query: &str, sections: &[Value], slotted: &[String]) ->
 
 // -------------------------------------------------------------------- nav
 
-/// Rebuilds the nav's page groups with `page` current.
-fn draw_nav<A: 'static>(ui: &mut Ui<A>, pf: &Pf, p: Props<'_>, page: Option<&str>) {
+/// Draws the nav's page groups with `page` current. A run of pages under
+/// one name is a group, keyed by the name (a name coming back after another
+/// group is a group of its own); a page is keyed by its id and icon: a page
+/// kept keeps its row (its focus with it) as another page turns current,
+/// and only its label, state and changed count are written again.
+fn draw_nav(ui: &mut UiDoc, pf: &Pf, p: Props<'_>, page: Option<&str>) {
 	let Some(into) = pf.groups else { return };
-	ui.clear_children(into);
-	let mut group: Option<(Option<String>, NodeId)> = None;
-	for entry in p.arr("pages") {
-		let e = obj(entry);
-		let Some(id) = e.str("id") else { continue };
+	let mut groups: Vec<(Option<String>, Vec<Props<'_>>)> = Vec::new();
+	for e in p.arr("pages").iter().map(obj) {
+		if e.str("id").is_none() {
+			continue;
+		}
 		let name = e.str("group").map(str::to_owned);
-		let items = match &group {
-			Some((g, items)) if *g == name => *items,
-			_ => {
-				let items = prefs::nav_group(ui, into, name.as_deref());
-				group = Some((name, items));
-				items
-			},
+		match groups.last_mut() {
+			Some((g, pages)) if *g == name => pages.push(e),
+			_ => groups.push((name, vec![e])),
+		}
+	}
+	let names = groups.iter().map(|(name, _)| (name.clone(), name.clone()));
+	let drawn =
+		view::keyed_rows(ui, into, names, |doc, name| prefs::nav_group(doc, name.as_deref()).0);
+	for ((group, _), (_, pages)) in drawn.into_iter().zip(&groups) {
+		let Some(&items) = ui.children(group).last() else {
+			continue;
 		};
-		let label = e.str("label").unwrap_or(id);
-		let row = prefs::nav_item(ui, items, label, |ui, row| {
-			append_icon(
-				ui,
-				row,
-				e.str("icon")
-					.and_then(icons::named)
-					.unwrap_or(Icon::Sliders),
-			);
+		let rows = pages.iter().map(|&e| {
+			let id = e.str("id").unwrap_or_default();
+			let icon = e
+				.str("icon")
+				.and_then(icons::named)
+				.unwrap_or(Icon::Sliders);
+			((id.to_owned(), icon.name()), (e, icon))
 		});
-		ui.set_attr(row, "data-act", "page");
-		ui.set_attr(row, "data-v", id.to_owned());
-		ui.set_attr(row, "title", e.str("disabled").unwrap_or(label).to_owned());
-		ui.toggle_class(row, "on", page == Some(id));
-		ui.toggle_class(row, "off", e.str("disabled").is_some());
-		if let Some(n) = e.count("changed").filter(|&n| n > 0) {
-			prefs::nav_changed(ui, row, n);
+		let rows = view::keyed_rows(ui, items, rows, |doc, &(e, icon)| {
+			let label = e.str("label").or_else(|| e.str("id")).unwrap_or_default();
+			prefs::nav_item(doc, label, |doc, row| {
+				append_icon(doc, row, icon);
+			})
+		});
+		for (row, (e, _)) in rows {
+			let id = e.str("id").unwrap_or_default();
+			let label = e.str("label").unwrap_or(id);
+			prefs::set_nav_label(ui, row, label);
+			ui.set_attr(row, "data-act", "page");
+			ui.set_attr(row, "data-v", id.to_owned());
+			ui.set_attr(row, "title", e.str("disabled").unwrap_or(label).to_owned());
+			ui.toggle_class(row, "on", page == Some(id));
+			ui.toggle_class(row, "off", e.str("disabled").is_some());
+			prefs::set_nav_changed(ui, row, e.count("changed").unwrap_or(0));
 		}
 	}
 }
 
 // --------------------------------------------------------------- document
 
-/// Rebuilds the document: the page header and its sections, or search
-/// results under their pages' headings.
-fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) {
+/// What the document shows, in order ([`draw_doc`]).
+#[derive(Clone)]
+enum Block<'a> {
+	/// The page's heading, or a search's.
+	Head { eyebrow: Option<String>, title: String, lead: Option<&'a str>, found: bool },
+	/// The calm empty state: a line and a hint.
+	Empty { title: String, hint: String },
+	/// A titled card of rows, plus its preview slot ([`Pf::slotted`]).
+	Section(&'a Value),
+	/// A search result page and the sections found on it.
+	Part(&'a str, Vec<&'a Value>),
+}
+
+/// Draws the document: the page header and its sections, or search
+/// results under their pages' headings. Every block is keyed: the heading
+/// and empty state by what they say, a section by its id, title and parts,
+/// a result page by its page, a row by its id; a block kept keeps its
+/// element (the focus and placed children in it), and a row kept keeps its
+/// drawing, which the patch after redraws when its value changed. `fresh`:
+/// another page or query, whose rows all draw again (their search
+/// highlights with them).
+fn draw_doc(ui: &mut UiDoc, pf: &mut Pf, p: Props<'_>, query: &str, fresh: bool) {
 	let Some(doc) = pf.doc else { return };
-	// Placed children survive the rebuild; `place_children` puts them back.
-	for slot in pf.previews.values().copied().chain(pf.extra) {
+	// Placed previews survive their section going; `place_children` puts
+	// them back.
+	for slot in pf.previews.values().copied() {
 		for child in ui.children(slot).to_vec() {
 			ui.detach(child);
 		}
 	}
-	ui.clear_children(doc);
-	pf.rows.clear();
-	pf.sections.clear();
-	pf.previews.clear();
-	pf.extra = None;
 	let sections = p.arr("sections");
-	let terms = terms(query);
+	let slotted = pf.slotted.clone();
+	let draws = |sec: &Value| {
+		let s = obj(sec);
+		!s.arr("rows").is_empty() || slotted.iter().any(|id| Some(id.as_str()) == s.str("id"))
+	};
+	let mut blocks: Vec<((u8, String), Block<'_>)> = Vec::new();
+	let mut say = |block| {
+		let key = block_key(&block, p, &slotted);
+		blocks.push((key, block));
+	};
 	if query.is_empty() {
 		let page = p.str("page").unwrap_or_default();
-		let pages = p.arr("pages");
-		let at = pages
+		let title = p
+			.arr("pages")
 			.iter()
-			.position(|e| e.get("id").and_then(Value::as_str) == Some(page));
-		let label = at
-			.and_then(|i| pages[i].get("label"))
+			.find(|e| e.get("id").and_then(Value::as_str) == Some(page))
+			.and_then(|e| e.get("label"))
 			.and_then(Value::as_str)
 			.unwrap_or(page);
-		prefs::page_heading(ui, doc, None, label, p.str("lead").filter(|l| !l.is_empty()), false);
+		let lead = p.str("lead").filter(|l| !l.is_empty());
+		say(Block::Head { eyebrow: None, title: title.to_owned(), lead, found: false });
 		if sections.iter().all(|s| {
 			s.get("rows")
 				.and_then(Value::as_array)
 				.is_none_or(Vec::is_empty)
 		}) {
-			none(
-				ui,
-				doc,
-				&tr!("prefs.nothing_to_set_here"),
-				&tr!("prefs.this_page_has_no_settings_that"),
-			);
+			say(Block::Empty {
+				title: tr!("prefs.nothing_to_set_here").into_owned(),
+				hint:  tr!("prefs.this_page_has_no_settings_that").into_owned(),
+			});
 		}
-		for sec in sections {
-			draw_section(ui, pf, doc, sec, &terms);
+		for sec in sections.iter().filter(|s| draws(*s)) {
+			say(Block::Section(sec));
 		}
-		return;
+	} else {
+		let hits: usize = sections
+			.iter()
+			.map(|s| {
+				s.get("rows")
+					.and_then(Value::as_array)
+					.map_or_default(Vec::len)
+			})
+			.sum();
+		say(Block::Head {
+			eyebrow: Some(tr!("prefs.search_count", total = count(hits))),
+			title:   tr!("prefs.settings_matching", query = query),
+			lead:    None,
+			found:   true,
+		});
+		if hits == 0 {
+			say(Block::Empty {
+				title: tr!("prefs.no_settings_match", query = query),
+				hint:  tr!("prefs.try_a_shorter_word_or_the").into_owned(),
+			});
+		} else {
+			// A run of sections on one page is one result page.
+			let mut parts: Vec<(&str, Vec<&Value>)> = Vec::new();
+			for sec in sections {
+				let page = sec.get("page").and_then(Value::as_str).unwrap_or_default();
+				match parts.last_mut() {
+					Some((pg, secs)) if *pg == page => secs.push(sec),
+					_ => parts.push((page, vec![sec])),
+				}
+			}
+			for (page, secs) in parts {
+				say(Block::Part(page, secs));
+			}
+		}
 	}
-	let hits: usize = sections
-		.iter()
-		.map(|s| {
-			s.get("rows")
-				.and_then(Value::as_array)
-				.map_or_default(Vec::len)
-		})
-		.sum();
-	prefs::page_heading(
-		ui,
-		doc,
-		Some(&tr!("prefs.search_count", total = count(hits))),
-		&tr!("prefs.settings_matching", query = query),
-		None,
-		true,
-	);
-	if hits == 0 {
-		none(
-			ui,
-			doc,
-			&tr!("prefs.no_settings_match", query = query),
-			&tr!("prefs.try_a_shorter_word_or_the"),
-		);
-		return;
-	}
-	let mut part: Option<(String, NodeId)> = None;
-	for sec in sections {
-		let page = sec.get("page").and_then(Value::as_str).unwrap_or_default();
-		let body = match &part {
-			Some((pg, body)) if pg == page => *body,
-			_ => {
-				let body = draw_part(ui, doc, p, page);
-				part = Some((page.to_owned(), body));
-				body
+	let drawn = view::keyed_rows(ui, doc, blocks, |doc, block| match block {
+		Block::Head { eyebrow, title, lead, found } => {
+			prefs::page_heading(doc, eyebrow.as_deref(), title, *lead, *found)
+		},
+		Block::Empty { title, hint } => prefs::empty_frame(doc, title, hint, |doc, node| {
+			append_icon(doc, node, Icon::Search);
+		}),
+		Block::Section(sec) => mount_section(doc, sec, &slotted),
+		Block::Part(page, _) => mount_part(doc, p, page),
+	});
+	let old = std::mem::take(&mut pf.rows);
+	pf.sections.clear();
+	pf.previews.clear();
+	for (el, block) in drawn {
+		match block {
+			Block::Section(sec) => fill_section(ui, pf, el, sec, (&old, fresh)),
+			Block::Part(page, secs) => {
+				draw_part(ui, el, p, page);
+				let Some(&body) = ui.children(el).last() else {
+					continue;
+				};
+				let secs = secs
+					.into_iter()
+					.filter(|s| draws(*s))
+					.map(|s| ((2, section_key(s, &slotted)), s));
+				let secs =
+					view::keyed_rows(ui, body, secs, |doc, sec| mount_section(doc, sec, &slotted));
+				for (el, sec) in secs {
+					fill_section(ui, pf, el, sec, (&old, fresh));
+				}
 			},
-		};
-		draw_section(ui, pf, body, sec, &terms);
+			Block::Head { .. } | Block::Empty { .. } => {},
+		}
 	}
+}
+
+/// Page `page`'s entry among `p`'s `pages`.
+fn page_entry<'a>(p: Props<'a>, page: &str) -> Option<Props<'a>> {
+	p.arr("pages")
+		.iter()
+		.find(|e| e.get("id").and_then(Value::as_str) == Some(page))
+		.and_then(Value::as_object)
+		.map(Props)
+}
+
+/// Builds search result page `page`'s frame (detached): its heading (the
+/// page's icon and label, then a chevron) over its body.
+fn mount_part(doc: &mut stencil_ui::Document, p: Props<'_>, page: &str) -> NodeId {
+	let e = page_entry(p, page);
+	let icon = e
+		.and_then(|e| e.str("icon"))
+		.and_then(icons::named)
+		.unwrap_or(Icon::Sliders);
+	let label = e.and_then(|e| e.str("label")).unwrap_or(page);
+	let (part, ..) = prefs::result_part(
+		doc,
+		label,
+		|doc, h| {
+			append_icon(doc, h, icon);
+		},
+		|doc, h| {
+			append_icon(doc, h, Icon::ChevR);
+		},
+	);
+	part
 }
 
 /// A search result page heading (click: open the page; a disabled page's
-/// heading is `.off`, titled with the reason, and opens nothing); returns
-/// its body.
-fn draw_part<A: 'static>(ui: &mut Ui<A>, doc: NodeId, p: Props<'_>, page: &str) -> NodeId {
-	let entry = p
-		.arr("pages")
-		.iter()
-		.find(|e| e.get("id").and_then(Value::as_str) == Some(page));
-	let e = entry.and_then(Value::as_object).map(Props);
-	let (h, body) = prefs::result_part(
-		ui,
-		doc,
-		e.and_then(|e| e.str("label")).unwrap_or(page),
-		|ui, h| {
-			append_icon(
-				ui,
-				h,
-				e.and_then(|e| e.str("icon"))
-					.and_then(icons::named)
-					.unwrap_or(Icon::Sliders),
-			);
-		},
-		|ui, h| {
-			append_icon(ui, h, Icon::ChevR);
-		},
-	);
+/// heading is `.off`, titled with the reason, and opens nothing).
+fn draw_part(ui: &mut UiDoc, part: NodeId, p: Props<'_>, page: &str) {
+	let Some(&h) = ui.children(part).first() else {
+		return;
+	};
 	ui.set_attr(h, "data-act", "page");
 	ui.set_attr(h, "data-v", page.to_owned());
-	let disabled = e.and_then(|e| e.str("disabled"));
-	if let Some(why) = disabled {
-		ui.set_attr(h, "title", why.to_owned());
+	let disabled = page_entry(p, page).and_then(|e| e.str("disabled"));
+	match disabled {
+		Some(why) => ui.set_attr(h, "title", why.to_owned()),
+		None => ui.remove_attr(h, "title"),
 	}
 	ui.toggle_class(h, "off", disabled.is_some());
-	body
 }
 
-/// The calm empty state: an icon, a line and a hint.
-fn none<A: 'static>(ui: &mut Ui<A>, doc: NodeId, title: &str, hint: &str) {
-	prefs::empty_frame(ui, doc, title, hint, |ui, node| {
-		append_icon(ui, node, Icon::Search);
-	});
+/// What keys `block` ([`draw_doc`]): what a heading or empty state says, a
+/// section's [`section_key`], a result page's page with its label and icon.
+fn block_key(block: &Block<'_>, p: Props<'_>, slotted: &[String]) -> (u8, String) {
+	match block {
+		Block::Head { eyebrow, title, lead, found } => {
+			(0, format!("{eyebrow:?}\u{1}{title}\u{1}{lead:?}\u{1}{found}"))
+		},
+		Block::Empty { title, hint } => (1, format!("{title}\u{1}{hint}")),
+		Block::Section(sec) => (2, section_key(sec, slotted)),
+		Block::Part(page, _) => {
+			let e = page_entry(p, page);
+			let label = e.and_then(|e| e.str("label")).unwrap_or(page);
+			let icon = e.and_then(|e| e.str("icon")).unwrap_or_default();
+			(3, format!("{page}\u{1}{label}\u{1}{icon}"))
+		},
+	}
 }
 
-/// A titled card of rows, plus the preview slot after it when children are
-/// placed there ([`Pf::slotted`]).
-fn draw_section<A: 'static>(
-	ui: &mut Ui<A>,
+/// What keys section `sec`: its id, title and parts (a rows card, a
+/// preview slot), the frame [`mount_section`] builds.
+fn section_key(sec: &Value, slotted: &[String]) -> String {
+	let p = obj(sec);
+	let id = p.str("id").unwrap_or_default();
+	let rows = !p.arr("rows").is_empty();
+	let slot = slotted.iter().any(|s| s == id);
+	format!("{id}\u{1}{}\u{1}{rows}\u{1}{slot}", p.str("title").unwrap_or_default())
+}
+
+/// Builds section `sec`'s frame (detached): its title, then its rows card
+/// when it has rows, then its preview slot when children are placed there.
+fn mount_section(doc: &mut stencil_ui::Document, sec: &Value, slotted: &[String]) -> NodeId {
+	let p = obj(sec);
+	let el = prefs::section_frame(doc, p.str("title").unwrap_or_default());
+	if !p.arr("rows").is_empty() {
+		prefs::section_rows(doc, el);
+	}
+	let id = p.str("id").unwrap_or_default();
+	if slotted.iter().any(|s| s == id) {
+		prefs::content_slot(doc, el, prefs::ContentSlot::Preview);
+	}
+	el
+}
+
+/// Fills section `el` from `sec`: its rows keyed by id in its card (a row
+/// kept keeps what it drew from `old` unless the document is `fresh`; a new
+/// one draws in the patch after), and its preview slot.
+fn fill_section(
+	ui: &mut UiDoc,
 	pf: &mut Pf,
-	into: NodeId,
+	el: NodeId,
 	sec: &Value,
-	terms: &[String],
+	(old, fresh): (&HashMap<String, (NodeId, Value)>, bool),
 ) {
 	let p = obj(sec);
-	let rows = p.arr("rows");
 	let id = p.str("id").unwrap_or_default();
-	let slotted = pf.slotted.iter().any(|s| s == id);
-	if rows.is_empty() && !slotted {
-		return;
-	}
-	let el = prefs::section_frame(ui, into, p.str("title").unwrap_or_default());
 	ui.set_attr(el, "data-sec", id.to_owned());
 	if !id.is_empty() {
 		pf.sections.insert(id.to_owned(), el);
 	}
-	if !rows.is_empty() {
-		let card = prefs::section_rows(ui, el);
-		for row in rows {
+	let rows = p.arr("rows");
+	if let (false, Some(&card)) = (rows.is_empty(), ui.children(el).get(1)) {
+		let rows = rows
+			.iter()
+			.filter_map(|row| Some((row.get("id")?.as_str()?.to_owned(), row)));
+		let rows = view::keyed_rows(ui, card, rows, |doc, _| prefs::row_frame(doc));
+		for (r, row) in rows {
 			let Some(rid) = row.get("id").and_then(Value::as_str) else {
 				continue;
 			};
-			let r = prefs::row_frame(ui, card);
 			ui.set_attr(r, "data-row", rid.to_owned());
-			draw_row(ui, r, row, &pf.editing, terms, pf.phone.is_some());
-			pf.rows.insert(rid.to_owned(), (r, row.clone()));
+			let drawn = old
+				.get(rid)
+				.filter(|(was, _)| *was == r && !fresh)
+				.map_or(Value::Null, |(_, drawn)| drawn.clone());
+			pf.rows.insert(rid.to_owned(), (r, drawn));
 		}
 	}
-	if slotted {
-		let slot = prefs::content_slot(ui, el, prefs::ContentSlot::Preview);
+	if pf.slotted.iter().any(|s| s == id)
+		&& let Some(&slot) = ui.children(el).last()
+	{
 		pf.previews.insert(id.to_owned(), slot);
 	}
 }
@@ -737,13 +923,14 @@ fn draw_section<A: 'static>(
 // -------------------------------------------------------------------- rows
 
 /// (Re)draws row `el` from `row`.
-fn draw_row<A: 'static>(
-	ui: &mut Ui<A>,
+fn draw_row(
+	ui: &mut UiDoc,
 	el: NodeId,
 	row: &Value,
 	editing: &Value,
 	terms: &[String],
 	phone: bool,
+	row_seq: &mut u64,
 ) {
 	let r = obj(row);
 	let id = r.str("id").unwrap_or_default();
@@ -770,7 +957,9 @@ fn draw_row<A: 'static>(
 	// The rebuilt menu starts at the top; hovering a scrolled one previews an
 	// option, which rebuilds it, so its scroll offset carries over.
 	let menu_scroll = open_menu.map(|m| ui.node(m).scroll);
-	ui.clear_children(el);
+	*row_seq = row_seq.wrapping_add(1);
+	let seq = *row_seq;
+	let staging = ui.create(Tag::Div);
 	let warning = r.str("warning").filter(|w| !w.is_empty());
 	let disabled = r.str("disabled").filter(|d| !d.is_empty());
 	ui.toggle_class(el, "warn", warning.is_some());
@@ -779,7 +968,7 @@ fn draw_row<A: 'static>(
 	let summary = phone && kind == "multi" && ctl.is_some_and(forms_phone::summarizes);
 	ui.toggle_class(el, "stack", kind == "multi" && !summary);
 	ui.set_attr(el, "data-sig", frame_sig(r));
-	let (lbl, t, slot) = prefs::row_slots(ui, el);
+	let (lbl, t, slot) = prefs::row_slots(ui, staging);
 	if warning.is_some() {
 		prefs::row_warning(ui, t, |ui, node| append_icon(ui, node, Icon::Warn));
 	}
@@ -797,37 +986,59 @@ fn draw_row<A: 'static>(
 		ui.append_text(h, d);
 		ui.set_attr(el, "title", d.to_owned());
 	}
-	set_changed(ui, el, r, resettable);
-	let Some(c) = ctl else { return };
+	set_changed(ui, staging, r, resettable);
 	let label = r.str("label").unwrap_or(id);
-	match kind {
-		"switch" => switch(ui, slot, c.flag("on"), label),
-		"choice" => {
-			choice(ui, slot, c, edit.then_some(editing), label);
-			if was_open && let Some(menu) = find_class(ui, slot, "pf-menu") {
-				ui.add_class(menu, "still");
-				if let Some(at) = menu_scroll {
-					ui.set_scroll(menu, at[0], at[1]);
+	if let Some(c) = ctl {
+		match kind {
+			"switch" => switch(ui, slot, c.flag("on"), label),
+			"choice" => {
+				choice(ui, slot, c, edit.then_some(editing), label);
+				if was_open && let Some(menu) = find_class(ui, slot, "pf-menu") {
+					ui.add_class(menu, "still");
+					if let Some(at) = menu_scroll {
+						ui.set_scroll(menu, at[0], at[1]);
+					}
 				}
-			}
-		},
-		"number" => number(ui, slot, c, label),
-		"text" => text_field(ui, slot, c, label, edit.then_some(editing)),
-		"keys" => keys(ui, el, slot, c),
-		"multi" if summary => forms_phone::multi(ui, slot, c),
-		"multi" => multi(ui, slot, c, edit.then_some(editing)),
-		"action" => {
-			let b = prefs::action_frame(
-				ui,
-				slot,
-				&c.str("label")
-					.map_or_else(|| tr!("prefs.edit"), std::borrow::Cow::Borrowed),
-			);
-			ui.set_attr(b, "data-act", "act");
-			ui.set_attr(b, "data-a", c.str("act").unwrap_or("edit").to_owned());
-		},
-		_ => {},
+			},
+			"number" => number(ui, slot, c, label),
+			"text" => text_field(ui, slot, c, label, edit.then_some(editing)),
+			"keys" => keys(ui, staging, slot, c),
+			"multi" if summary => forms_phone::multi(ui, slot, c),
+			"multi" => multi(ui, slot, c, edit.then_some(editing)),
+			"action" => {
+				let b = prefs::action_frame(
+					ui,
+					slot,
+					&c.str("label")
+						.map_or_else(|| tr!("prefs.edit"), std::borrow::Cow::Borrowed),
+				);
+				ui.set_attr(b, "data-act", "act");
+				ui.set_attr(b, "data-a", c.str("act").unwrap_or("edit").to_owned());
+			},
+			_ => {},
+		}
 	}
+	ui.toggle_class(el, "changed", ui.has_class(staging, "changed"));
+	ui.toggle_class(el, "pf-key", ui.has_class(staging, "pf-key"));
+	let kids = ui.children(staging).to_vec();
+	for &k in &kids {
+		ui.detach(k);
+	}
+	ui.remove(staging);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct RowPart(u64, usize);
+	ui.reconcile_children(
+		el,
+		kids
+			.into_iter()
+			.enumerate()
+			.map(|(i, k)| (el, RowPart(seq, i), k)),
+		|doc, parent, _, &k| {
+			doc.append(parent, k);
+			k
+		},
+		|_, _, _, _| {},
+	);
 }
 
 /// Everything about a row but a switch's state and the changed flag (which
@@ -845,7 +1056,7 @@ fn frame_sig(r: Props<'_>) -> String {
 /// Shows row `el`'s changed state: the class, the accent dot hung left of
 /// the label (its title names the default) and the Reset button before the
 /// control.
-fn set_changed<A: 'static>(ui: &mut Ui<A>, el: NodeId, r: Props<'_>, resettable: bool) {
+fn set_changed(ui: &mut UiDoc, el: NodeId, r: Props<'_>, resettable: bool) {
 	prefs::changed_frame(
 		ui,
 		el,
@@ -857,14 +1068,14 @@ fn set_changed<A: 'static>(ui: &mut Ui<A>, el: NodeId, r: Props<'_>, resettable:
 }
 
 /// Whether row `el` was drawn with the same frame as `r` ([`frame_sig`]).
-fn same_frame<A: 'static>(ui: &Ui<A>, el: NodeId, r: Props<'_>) -> bool {
+fn same_frame(ui: &UiDoc, el: NodeId, r: Props<'_>) -> bool {
 	ui.attr(el, "data-sig")
 		.and_then(|v| v.text())
 		.is_some_and(|s| *s == frame_sig(r))
 }
 
 /// The first descendant of `el` with `class` (depth-first).
-fn find_class<A: 'static>(ui: &Ui<A>, el: NodeId, class: &str) -> Option<NodeId> {
+fn find_class(ui: &UiDoc, el: NodeId, class: &str) -> Option<NodeId> {
 	for &child in ui.children(el) {
 		if ui.node(child).is_text() {
 			continue;
@@ -880,7 +1091,7 @@ fn find_class<A: 'static>(ui: &Ui<A>, el: NodeId, class: &str) -> Option<NodeId>
 }
 
 /// `.pf-sw` switch.
-fn switch<A: 'static>(ui: &mut Ui<A>, slot: NodeId, on: bool, label: &str) {
+fn switch(ui: &mut UiDoc, slot: NodeId, on: bool, label: &str) {
 	let b = prefs::switch_frame(ui, slot, on, label);
 	ui.set_attr(b, "data-act", "sw");
 }
@@ -920,13 +1131,7 @@ fn segmented(style: Option<&str>, labels: &[&str]) -> bool {
 
 /// A choice: `.pf-seg` segments, or a popup button with its menu open
 /// while the program edits the row.
-fn choice<A: 'static>(
-	ui: &mut Ui<A>,
-	slot: NodeId,
-	c: Props<'_>,
-	editing: Option<&Value>,
-	label: &str,
-) {
+fn choice(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, editing: Option<&Value>, label: &str) {
 	let value = c.str("value").unwrap_or_default();
 	let opts = options(c);
 	let labels: Vec<&str> = opts.iter().map(|o| o.label).collect();
@@ -1025,7 +1230,7 @@ fn fmt_num(v: f64) -> String {
 }
 
 /// `.pf-step`: − value +; each button carries the value it sets.
-fn number<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, label: &str) {
+fn number(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, label: &str) {
 	let value = c.num("value").unwrap_or(0.0);
 	let steps = steps(c);
 	let step = c.num("step").filter(|s| *s > 0.0).unwrap_or(1.0);
@@ -1052,13 +1257,7 @@ fn number<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, label: &str) {
 /// `.pf-in`: the value (dots when secret), or while the program edits the
 /// row its draft with a caret at `cursor`. Keys go to the program, so this is
 /// a field look, not an input.
-fn text_field<A: 'static>(
-	ui: &mut Ui<A>,
-	slot: NodeId,
-	c: Props<'_>,
-	label: &str,
-	editing: Option<&Value>,
-) {
+fn text_field(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, label: &str, editing: Option<&Value>) {
 	let f = prefs::text_frame(ui, slot, label, c.flag("mono"), editing.is_some());
 	ui.set_attr(f, "data-act", "text");
 	if let Some(e) = editing {
@@ -1082,13 +1281,13 @@ fn text_field<A: 'static>(
 }
 
 /// A shortcut row's keycaps (kit `.pf-key`).
-fn keys<A: 'static>(ui: &mut Ui<A>, row: NodeId, slot: NodeId, c: Props<'_>) {
+fn keys(ui: &mut UiDoc, row: NodeId, slot: NodeId, c: Props<'_>) {
 	prefs::key_row(ui, row);
 	for chord in c.arr("keys") {
 		let group = prefs::chord_frame(ui, row, slot);
 		for key in chord.as_array().map_or_default(Vec::as_slice) {
 			if let Some(k) = key.as_str() {
-				Component::<A>::mount(Kbd::default().key(keycap(k)), ui, group);
+				Kbd::default().key(keycap(k)).mount_in(ui, group);
 			}
 		}
 	}
@@ -1097,7 +1296,7 @@ fn keys<A: 'static>(ui: &mut Ui<A>, row: NodeId, slot: NodeId, c: Props<'_>) {
 /// Toggle chips, or for an `ordered` list a reorderable list (grip,
 /// position, label, toggle); the program's highlighted option (keyboard
 /// editing) gets the focus ring.
-fn multi<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, editing: Option<&Value>) {
+fn multi(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, editing: Option<&Value>) {
 	let values: Vec<&str> = c.arr("values").iter().filter_map(Value::as_str).collect();
 	let hi = editing
 		.and_then(|e| e.get("option"))
@@ -1173,7 +1372,7 @@ fn slotted(doc: &Document, node: &Node) -> Vec<String> {
 }
 
 /// Places the preview children by their [`slot`] (see the module docs).
-fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn place_children(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let mut sections: Vec<(String, Vec<String>)> = Vec::new();
 	let (mut editor, mut search, mut extra) = (Vec::new(), Vec::new(), Vec::new());
 	for id in node.children() {
@@ -1238,35 +1437,28 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 // ------------------------------------------------------------------ events
 
 /// The value of attribute `name` on `el`.
-fn attr<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<String> {
+fn attr(ui: &UiDoc, el: NodeId, name: &str) -> Option<String> {
 	ui.attr(el, name)
 		.and_then(|v| v.text())
 		.map(|v| v.into_owned())
 }
 
 /// `el` and its ancestors up to (not past) `root`.
-fn path<A: 'static>(ui: &Ui<A>, el: NodeId, root: NodeId) -> Vec<NodeId> {
+fn path(ui: &UiDoc, el: NodeId, root: NodeId) -> Vec<NodeId> {
 	let mut out = vec![el];
 	out.extend(ui.ancestors(el).take_while(|&n| n != root));
 	out
 }
 
 /// The row id around `el`.
-fn row_of<A: 'static>(ui: &Ui<A>, el: NodeId, root: NodeId) -> Option<String> {
+fn row_of(ui: &UiDoc, el: NodeId, root: NodeId) -> Option<String> {
 	path(ui, el, root)
 		.into_iter()
 		.find_map(|n| attr(ui, n, "data-row"))
 }
 
 /// Pointer clicks (see the module docs).
-fn on_click<A: 'static>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	e: &mut Event,
-	id: &str,
-	root: NodeId,
-	phone: bool,
-) {
+fn on_click(st: &mut State, ui: &mut UiDoc, e: &mut Event, id: &str, root: NodeId, phone: bool) {
 	if phone {
 		forms_phone::step_haptic(st, ui, e.target);
 	}
@@ -1378,8 +1570,8 @@ fn on_click<A: 'static>(
 /// The enabled values of multi row `row` in document order, with `toggle`
 /// flipped and `moved` = (dragged, before) moved before that value (or to
 /// the end of the enabled ones when `before` is `None`).
-fn multi_values<A: 'static>(
-	ui: &Ui<A>,
+fn multi_values(
+	ui: &UiDoc,
 	root: NodeId,
 	row: &str,
 	toggle: Option<&str>,
@@ -1413,7 +1605,7 @@ fn multi_values<A: 'static>(
 }
 
 /// Row `row`'s element under `root`.
-fn find_row<A: 'static>(ui: &Ui<A>, el: NodeId, row: &str) -> Option<NodeId> {
+fn find_row(ui: &UiDoc, el: NodeId, row: &str) -> Option<NodeId> {
 	for &child in ui.children(el) {
 		if ui.node(child).is_text() {
 			continue;
@@ -1429,7 +1621,7 @@ fn find_row<A: 'static>(ui: &Ui<A>, el: NodeId, row: &str) -> Option<NodeId> {
 }
 
 /// The (value, on) pairs of a multi row's chips or list items, in order.
-fn collect_multi<A: 'static>(ui: &Ui<A>, el: NodeId, out: &mut Vec<(String, bool)>) {
+fn collect_multi(ui: &UiDoc, el: NodeId, out: &mut Vec<(String, bool)>) {
 	for &child in ui.children(el) {
 		if ui.node(child).is_text() {
 			continue;
@@ -1445,7 +1637,7 @@ fn collect_multi<A: 'static>(ui: &Ui<A>, el: NodeId, out: &mut Vec<(String, bool
 }
 
 /// Pointer over a menu option: preview it once per option.
-fn on_hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &Event, id: &str) {
+fn on_hover(st: &mut State, ui: &mut UiDoc, e: &Event, id: &str) {
 	let Some(mi) = ui
 		.inclusive_ancestors(e.target)
 		.find(|&n| ui.has_class(n, "mi"))
@@ -1472,7 +1664,7 @@ fn on_hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &Event, id: &str) {
 
 /// A press on an ordered item's grip starts a drag (remembered on the
 /// page).
-fn on_grip<A: 'static>(ui: &mut Ui<A>, e: &mut Event, root: NodeId) {
+fn on_grip(ui: &mut UiDoc, e: &mut Event, root: NodeId) {
 	let chain = path(ui, e.target, root);
 	if !chain.iter().any(|&n| ui.has_class(n, "pf-grip")) {
 		return;
@@ -1486,7 +1678,7 @@ fn on_grip<A: 'static>(ui: &mut Ui<A>, e: &mut Event, root: NodeId) {
 
 /// Releasing a dragged item over another moves it before that one (after
 /// it when released on its lower half).
-fn on_drop<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str, root: NodeId) {
+fn on_drop(st: &mut State, ui: &mut UiDoc, e: &mut Event, id: &str, root: NodeId) {
 	let Some(src) = find_class(ui, root, "drag").filter(|&n| ui.has_class(n, "pf-oi")) else {
 		return;
 	};
@@ -1501,7 +1693,7 @@ fn on_drop<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str, 
 	if target == src || ui.parent(target) != Some(list) {
 		return;
 	}
-	let r = ui.rect(target);
+	let r = ui.rect(target).raw();
 	let below = e.y > r.y + r.h / 2.0;
 	let sibs = ui.children(list).to_vec();
 	let at = sibs.iter().position(|&n| n == target).unwrap_or(0);
@@ -1525,7 +1717,7 @@ fn on_drop<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str, 
 
 /// `text` into `parent` as `.pre`, `.pf-caret`, `.post`, the caret at
 /// UTF-16 offset `cursor` (clamped): a field the program edits.
-fn caret_text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, cursor: usize) {
+fn caret_text(ui: &mut UiDoc, parent: NodeId, text: &str, cursor: usize) {
 	let (before, after) = text.split_at(utf16_to_byte(text, cursor));
 	prefs::caret_frame(ui, parent, before, after);
 }
@@ -1573,7 +1765,7 @@ fn matches(text: &str, terms: &[String]) -> Vec<(usize, usize)> {
 }
 
 /// Appends `text` to `parent` with the words of `terms` in `<mark>`.
-fn marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, terms: &[String]) {
+fn marked(ui: &mut UiDoc, parent: NodeId, text: &str, terms: &[String]) {
 	let mut at = 0;
 	for (s, e) in matches(text, terms) {
 		if s > at {

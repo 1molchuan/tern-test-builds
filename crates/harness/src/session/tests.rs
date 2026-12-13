@@ -1,11 +1,15 @@
 //! Session tests.
 
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, Ordering},
+use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 };
 
-use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui, css::Property as P};
+use stencil_ui::{Document, DragData, DragOps, DropOp, EventKind, css::Property as P};
 use stencil_window::{
 	Action, App, Doc, GpuPolicy, Menu,
 	grammar::{Form, Grammar, Token},
@@ -18,20 +22,20 @@ use crate::scenario::{NoWorld, World};
 /// logging what its menu hooks see.
 struct Notes {
 	/// The UI.
-	ui:    Ui<Self>,
+	ui:      Document,
 	/// Its menus.
-	menus: Menus,
+	menus:   Menus,
+	/// A right-click context menu queued for [`Doc::menus`].
+	pending: Rc<RefCell<Option<(Menu, f32, f32)>>>,
 	/// Chosen action ids and `closed` per closed context menu.
-	log:   Vec<String>,
-}
-
-impl HasUi for Notes {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	log:     Rc<RefCell<Vec<String>>>,
 }
 
 impl Doc for Notes {
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
 	fn locale_changed(&mut self) {
 		let root = self.ui.root();
 		self
@@ -40,15 +44,18 @@ impl Doc for Notes {
 	}
 
 	fn menus(&mut self) -> Option<&mut Menus> {
+		if let Some((menu, x, y)) = self.pending.borrow_mut().take() {
+			self.menus.popup(menu, x, y);
+		}
 		Some(&mut self.menus)
 	}
 
 	fn menu_action(&mut self, id: &str) {
-		self.log.push(id.to_owned());
+		self.log.borrow_mut().push(id.to_owned());
 	}
 
 	fn menu_closed(&mut self) {
-		self.log.push("closed".to_owned());
+		self.log.borrow_mut().push("closed".to_owned());
 	}
 }
 
@@ -65,14 +72,16 @@ impl App for Notes {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		let root = ui.root();
-		ui.on(root, EventKind::PointerDown, |notes: &mut Self, event| {
+		let pending: Rc<RefCell<Option<(Menu, f32, f32)>>> = Rc::default();
+		let open = Rc::clone(&pending);
+		ui.on(root, EventKind::PointerDown, move |_, event| {
 			if event.button == PointerButton::Secondary {
 				let menu = Menu::new()
 					.item(Action::new("cut", "Cut").keys("CmdOrCtrl+X"))
 					.item(Action::new("paste", "Paste").enabled(false));
-				notes.menus.popup(menu, event.x, event.y);
+				*open.borrow_mut() = Some((menu, event.x, event.y));
 			}
 		});
 		let view = Menu::new()
@@ -80,7 +89,7 @@ impl App for Notes {
 			.item(Action::new("zoom", "Zoom").enabled(false));
 		let mut menus = Menus::default();
 		menus.set_bar(Some(Menu::new().submenu("View", view)));
-		Ok(Self { ui, menus, log: Vec::new() })
+		Ok(Self { ui, menus, pending, log: Rc::default() })
 	}
 }
 
@@ -92,7 +101,7 @@ fn menu_commands_choose_and_dismiss_like_native_menus() {
 		.open("menus", PathBuf::new(), viewport, false, "")
 		.expect("boots");
 	let mut run = |line: &str| session.control(line).0;
-	let log = |session: &mut Session<Notes>| std::mem::take(&mut session.app().log);
+	let log = |session: &mut Session<Notes>| std::mem::take(&mut *session.app().log.borrow_mut());
 
 	run("menu wrap").expect("bar item");
 	for missing in ["zoom", "nope", "cut"] {
@@ -153,7 +162,7 @@ fn locale_command_updates_every_hosted_document_and_restores_english() {
 /// the focus events its two focusable elements hear and its presses.
 struct Relay {
 	/// The UI.
-	ui:        Ui<Self>,
+	ui:        Document,
 	/// The focusable elements.
 	fields:    [stencil_ui::NodeId; 2],
 	/// The element the next wake focuses.
@@ -162,16 +171,14 @@ struct Relay {
 	/// delivery of queued events.
 	on_update: Option<stencil_ui::NodeId>,
 	/// `focus N`, `focusin N` and `down` as handlers run.
-	log:       Vec<String>,
-}
-
-impl HasUi for Relay {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	log:       Rc<RefCell<Vec<String>>>,
 }
 
 impl Doc for Relay {
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
 	fn fit(&mut self, _now_ms: f64) -> bool {
 		if let Some(node) = self.on_update.take() {
 			self.ui.focus(node);
@@ -199,26 +206,30 @@ impl App for Relay {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet("relay.css", "div{height:50px}");
 		let body = ui.body();
+		let log: Rc<RefCell<Vec<String>>> = Rc::default();
 		let fields = [0, 1].map(|n| {
 			let node = ui.create(stencil_ui::Tag::Div);
 			ui.append(body, node);
 			ui.set_attr(node, "tabindex", "0");
-			ui.on(node, EventKind::Focus, move |relay: &mut Self, _| {
-				relay.log.push(format!("focus {n}"));
+			let sink = Rc::clone(&log);
+			ui.on(node, EventKind::Focus, move |_, _| {
+				sink.borrow_mut().push(format!("focus {n}"));
 			});
-			ui.on(node, EventKind::FocusIn, move |relay: &mut Self, _| {
-				relay.log.push(format!("focusin {n}"));
+			let sink = Rc::clone(&log);
+			ui.on(node, EventKind::FocusIn, move |_, _| {
+				sink.borrow_mut().push(format!("focusin {n}"));
 			});
 			node
 		});
 		let root = ui.root();
-		ui.on(root, EventKind::PointerDown, |relay: &mut Self, _| {
-			relay.log.push("down".to_owned());
+		let sink = Rc::clone(&log);
+		ui.on(root, EventKind::PointerDown, move |_, _| {
+			sink.borrow_mut().push("down".to_owned());
 		});
-		Ok(Self { ui, fields, on_wake: None, on_update: None, log: Vec::new() })
+		Ok(Self { ui, fields, on_wake: None, on_update: None, log })
 	}
 }
 
@@ -239,7 +250,7 @@ fn focus_queued_by_a_wake_or_after_an_update_arrives_before_the_next_input() {
 		.open("relay", PathBuf::new(), viewport, false, "")
 		.expect("boots");
 	let below = platform::Vec2::new(200.0, 250.0);
-	let log = |session: &mut Session<Relay>| std::mem::take(&mut session.app().log);
+	let log = |session: &mut Session<Relay>| std::mem::take(&mut *session.app().log.borrow_mut());
 
 	// A wake moves focus; the next input comes before any frame.
 	let [first, second] = session.app().fields;
@@ -271,18 +282,16 @@ fn focus_queued_by_a_wake_or_after_an_update_arrives_before_the_next_input() {
 /// source, logging drops and drag ends.
 struct Board {
 	/// The UI.
-	ui:  Ui<Self>,
+	ui:  Document,
 	/// `drop FILES OP`, `up` and `end OP` as they arrive.
-	log: Vec<String>,
+	log: Rc<RefCell<Vec<String>>>,
 }
 
-impl HasUi for Board {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Board {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl Doc for Board {}
 
 impl Harness for Board {
 	type World = NoWorld<Self>;
@@ -297,7 +306,7 @@ impl App for Board {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet("board.css", "div{height:50px}");
 		let body = ui.body();
 		let mut div = |class: &str| {
@@ -307,28 +316,32 @@ impl App for Board {
 			node
 		};
 		let (zone, _plain, source) = (div("zone"), div("plain"), div("src"));
-		ui.on(zone, EventKind::DragOver, |_: &mut Self, event| {
+		let log: Rc<RefCell<Vec<String>>> = Rc::default();
+		ui.on(zone, EventKind::DragOver, |_, event| {
 			if event.kinds.files > 0 {
 				event.set_drop_operation(Some(DropOp::Copy));
 			}
 		});
-		ui.on(zone, EventKind::Drop, |board: &mut Self, event| {
+		let sink = Rc::clone(&log);
+		ui.on(zone, EventKind::Drop, move |_, event| {
 			let files = event.data.as_ref().map(|d| d.files.clone());
-			board
-				.log
+			sink
+				.borrow_mut()
 				.push(format!("drop {files:?} {:?}", event.drop_operation()));
 		});
-		ui.on(source, EventKind::PointerDown, |board: &mut Self, _| {
+		ui.on(source, EventKind::PointerDown, |doc, _| {
 			let data = DragData { text: Some("hi".to_owned()), ..DragData::default() };
-			board
-				.ui
-				.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
+			doc.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
 		});
-		ui.on(source, EventKind::PointerUp, |board: &mut Self, _| board.log.push("up".to_owned()));
-		ui.on(source, EventKind::DragEnd, |board: &mut Self, event| {
-			board.log.push(format!("end {:?}", event.drop_operation()));
+		let sink = Rc::clone(&log);
+		ui.on(source, EventKind::PointerUp, move |_, _| sink.borrow_mut().push("up".to_owned()));
+		let sink = Rc::clone(&log);
+		ui.on(source, EventKind::DragEnd, move |_, event| {
+			sink
+				.borrow_mut()
+				.push(format!("end {:?}", event.drop_operation()));
 		});
-		Ok(Self { ui, log: Vec::new() })
+		Ok(Self { ui, log })
 	}
 }
 
@@ -363,7 +376,7 @@ fn drop_and_drag_end_commands_play_the_system_drag() {
 	run("drag-end copy").expect("ends the drag");
 	assert_eq!(run("stats").expect("stats").expect("json")["drag"], Value::Null);
 	drop(run);
-	assert_eq!(session.app().log, [
+	assert_eq!(&*session.app().log.borrow(), &[
 		"drop Some([\"/tmp/a.png\"]) Some(Copy)",
 		"up",
 		"end Some(Copy)"
@@ -375,17 +388,11 @@ fn drop_and_drag_end_commands_play_the_system_drag() {
 /// input it gets and answering Copy with `sel`.
 struct Pad {
 	/// The UI.
-	ui:     Ui<Self>,
+	ui:     Document,
 	/// Text input as the edit context got it.
-	log:    Vec<stencil_ui::BeforeInput>,
+	log:    Rc<RefCell<Vec<stencil_ui::BeforeInput>>>,
 	/// Virtual frames since opening.
 	frames: usize,
-}
-
-impl HasUi for Pad {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
 }
 
 impl GpuPolicy for Pad {
@@ -395,6 +402,10 @@ impl GpuPolicy for Pad {
 }
 
 impl Doc for Pad {
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
+
 	fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
 		Some(self)
 	}
@@ -417,7 +428,7 @@ impl App for Pad {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 		ui.add_sheet("pad.css", "body{margin:0}div{height:80px}");
 		let pad = ui.create(stencil_ui::Tag::Div);
@@ -425,17 +436,19 @@ impl App for Pad {
 		ui.append(body, pad);
 		let context = stencil_ui::EditContext { multiline: true, read_only: false };
 		ui.set_edit_context(pad, Some(context));
-		ui.on(pad, EventKind::BeforeInput, |pad: &mut Self, event| {
+		let log: Rc<RefCell<Vec<stencil_ui::BeforeInput>>> = Rc::default();
+		let sink = Rc::clone(&log);
+		ui.on(pad, EventKind::BeforeInput, move |doc, event| {
 			if let Some(input) = event.before_input.clone() {
 				if input == stencil_ui::BeforeInput::Command(stencil_ui::EditCommand::Copy) {
-					pad.ui.copy("sel".to_owned());
+					doc.copy("sel".to_owned());
 				}
-				pad.log.push(input);
+				sink.borrow_mut().push(input);
 			}
 			event.prevent();
 		});
 		ui.focus(pad);
-		Ok(Self { ui, log: Vec::new(), frames: 0 })
+		Ok(Self { ui, log, frames: 0 })
 	}
 }
 
@@ -479,7 +492,7 @@ fn scenario_text_input_drives_an_edit_context() {
 	] {
 		session.control(line).0.expect(line);
 	}
-	assert_eq!(session.app().log, [
+	assert_eq!(&*session.app().log.borrow(), &[
 		BeforeInput::Insert("a".into()),
 		BeforeInput::Insert("b".into()),
 		BeforeInput::Preedit { text: "か".into(), cursor: Some((3, 3)) },
@@ -496,9 +509,9 @@ fn scenario_text_input_drives_an_edit_context() {
 /// [`Probe`] extension.
 struct Lab {
 	/// The UI.
-	ui:       Ui<Self>,
+	ui:       Document,
 	/// Clicks the button heard.
-	clicks:   u32,
+	clicks:   Rc<Cell<u32>>,
 	/// The fading box.
 	fade:     NodeId,
 	/// The sides `resize-pane` was given.
@@ -508,7 +521,7 @@ struct Lab {
 	/// The last `work` worker answered.
 	answered: Arc<AtomicBool>,
 	/// The timer a click sets ([`LAB_TIMER_MS`] later) fired.
-	timed:    bool,
+	timed:    Rc<Cell<bool>>,
 }
 
 /// How long after a click [`Lab`]'s timer fires (ms of document time).
@@ -522,13 +535,11 @@ impl Lab {
 	}
 }
 
-impl HasUi for Lab {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Lab {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
-}
 
-impl Doc for Lab {
 	fn waker(&mut self, wake: Wake) {
 		self.wake = wake;
 	}
@@ -609,16 +620,14 @@ impl World for LabWorld {
 /// A companion an extension opens.
 struct Panel {
 	/// The UI.
-	ui: Ui<Self>,
+	ui: Document,
 }
 
-impl HasUi for Panel {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Panel {
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
-
-impl Doc for Panel {}
 
 /// The `probe` words.
 const PROBE: stencil_window::grammar::CommandSet = stencil_window::grammar::CommandSet::new(
@@ -650,7 +659,7 @@ impl<D: Doc> stencil_window::Extension<D> for Probe {
 	) -> Result<Option<Value>, String> {
 		match line.get(1).map(|t| t.text.as_str()) {
 			Some("open") => {
-				let panel = Panel { ui: Ui::new() };
+				let panel = Panel { ui: Document::new() };
 				let options = platform::WindowOptions::default();
 				let opening = Opening::new("probe", options, panel, Extensions::default());
 				driver.open(opening).map(|()| None)
@@ -696,7 +705,7 @@ impl App for Lab {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet(
 			"lab.css",
 			".go{position:absolute;left:10px;top:10px;width:100px;height:40px}.fade{position:\
@@ -710,23 +719,18 @@ impl App for Lab {
 		let fade = ui.create(stencil_ui::Tag::Div);
 		ui.add_class(fade, "fade");
 		ui.append(body, fade);
-		ui.on(go, EventKind::Click, |lab: &mut Self, _| {
-			lab.clicks += 1;
-			let fade = lab.fade;
-			lab.ui.add_class(fade, "on");
-			lab.ui
-				.after(LAB_TIMER_MS, |lab: &mut Self| lab.timed = true);
+		let clicks = Rc::new(Cell::new(0));
+		let timed = Rc::new(Cell::new(false));
+		let click_count = Rc::clone(&clicks);
+		let timed_flag = Rc::clone(&timed);
+		ui.on(go, EventKind::Click, move |doc, _| {
+			click_count.set(click_count.get() + 1);
+			doc.add_class(fade, "on");
+			let fired = Rc::clone(&timed_flag);
+			doc.after_for(go, LAB_TIMER_MS, move |_| fired.set(true));
 		});
 		let answered = Arc::default();
-		Ok(Self {
-			ui,
-			clicks: 0,
-			fade,
-			resized: Vec::new(),
-			wake: Wake::Noop,
-			answered,
-			timed: false,
-		})
+		Ok(Self { ui, clicks, fade, resized: Vec::new(), wake: Wake::Noop, answered, timed })
 	}
 
 	fn extensions<D: Doc>() -> Extensions<D> {
@@ -756,9 +760,9 @@ fn an_extensions_words_open_and_close_its_companion_and_it_sees_input_first() {
 	run(&mut session, "target main");
 	run(&mut session, "probe grab");
 	run(&mut session, "click .go");
-	assert_eq!(session.app.clicks, 0, "the extension took the press");
+	assert_eq!(session.app.clicks.get(), 0, "the extension took the press");
 	run(&mut session, "click .go");
-	assert_eq!(session.app.clicks, 1, "then input reaches the app again");
+	assert_eq!(session.app.clicks.get(), 1, "then input reaches the app again");
 	let served = run(&mut session, "probe served").expect("a count");
 	assert!(served.as_u64().is_some_and(|n| n > 0), "served after the frames: {served}");
 	assert_eq!(
@@ -855,11 +859,11 @@ fn advance_runs_the_app_clock_while_style_motion_holds() {
 	run(&mut session, "click .go");
 	let opacity = session.app.opacity();
 	run(&mut session, "wait 300");
-	assert!(!session.app.timed, "a stopped timeline fires no timers");
+	assert!(!session.app.timed.get(), "a stopped timeline fires no timers");
 	run(&mut session, "advance 100");
-	assert!(!session.app.timed, "100 of {LAB_TIMER_MS} ms");
+	assert!(!session.app.timed.get(), "100 of {LAB_TIMER_MS} ms");
 	run(&mut session, "advance 100");
-	assert!(session.app.timed, "the app's timer fired once its time came");
+	assert!(session.app.timed.get(), "the app's timer fired once its time came");
 	assert_eq!(session.app.opacity(), opacity, "the fade held where it stood");
 	assert!(session.clock.frozen, "the timeline stays stopped");
 }
@@ -873,11 +877,11 @@ fn motion_at_brings_the_app_clock_to_the_frame() {
 	run(&mut session, "click .go");
 	let clicked = session.clock.doc_now;
 	run(&mut session, "motion-at 100");
-	assert!(!session.app.timed, "100 ms after the click");
+	assert!(!session.app.timed.get(), "100 ms after the click");
 	let fade = session.app.opacity();
 	assert!((0.05..0.15).contains(&fade), "the fade 100 of 1000 ms in: {fade}");
 	run(&mut session, "motion-at 400");
-	assert!(session.app.timed, "the app's timer fired on the way");
+	assert!(session.app.timed.get(), "the app's timer fired on the way");
 	let fade = session.app.opacity();
 	assert!((0.35..0.45).contains(&fade), "the fade 400 of 1000 ms in: {fade}");
 	let ran = session.clock.doc_now - clicked;
@@ -897,7 +901,7 @@ fn a_shot_lets_motion_finish_unless_the_timeline_stands_still() {
 	run(&mut session, "click .go");
 	run(&mut session, "shot settled");
 	assert_eq!(session.app.opacity(), 1.0, "the fade finished before the shot");
-	assert!(session.app.timed, "and the timer due during it fired");
+	assert!(session.app.timed.get(), "and the timer due during it fired");
 
 	let mut session = lab(out.path());
 	run(&mut session, "freeze-anims");

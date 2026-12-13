@@ -1,4 +1,5 @@
 /* Foldable JSON-style values. Hosts may override the token colors. */
+@scope (.dt-json) {
 .dt-json {
 	padding: 4px 0;
 	font-family: var(--mono);
@@ -88,4 +89,5 @@
 		font: inherit;
 		color: var(--accent-ink);
 	}
+}
 }

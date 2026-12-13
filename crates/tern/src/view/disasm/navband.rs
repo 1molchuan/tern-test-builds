@@ -10,7 +10,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_disasm::{NavBand, NavBandKind};
 use stencil_ui::{
-	Event, EventKind, NodeId, PaintCx, Painted, PointerButton, Ui, VarColor,
+	Document, Event, EventKind, NodeId, PaintCx, Painted, PointerButton, RetainedComponent,
+	VarColor,
 	color::Rgba,
 	css::{Length, Property as P, Scheme},
 	gfx, ui,
@@ -121,7 +122,7 @@ struct NavBandCanvas(Rc<RefCell<NavBandPaint>>);
 impl Painted for NavBandCanvas {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let mut st = self.0.borrow_mut();
-		let content = cx.content;
+		let content = cx.content.raw();
 		if content.w <= 0.0 || content.h <= 0.0 {
 			return;
 		}
@@ -249,31 +250,70 @@ impl Painted for NavBandCanvas {
 		cx.scene.pop_clip();
 	}
 
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
 
-/// Mounts the navigation band under `parent`, returning `(root, canvas, tip)`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> (NodeId, NodeId, NodeId) {
-	let r = ui!(ui, parent =>
-		<div class="da-navband" role="slider" aria-label="Address space navigation band">
-			<div ref=canvas class="da-navband-canvas"/>
-			<div ref=tip class="da-navband-tip hidden"/>
-		</div>
-	);
+/// Retained DOM component for the navigation band (`.da-navband`).
+pub(super) struct NavBandPane;
+
+pub(super) struct NavBandState {
+	canvas: NodeId,
+	tip:    NodeId,
+}
+
+impl RetainedComponent for NavBandPane {
+	type Action = std::convert::Infallible;
+	type Props<'a> = ();
+	type State = NavBandState;
+
+	fn mount(doc: &mut Document, parent: NodeId, _props: ()) -> (NodeId, NavBandState) {
+		let mut canvas = NodeId::default();
+		let mut tip = NodeId::default();
+		let root = ui!(retain doc, parent =>
+			<div class="da-navband" role="slider" aria-label="Address space navigation band">
+				<div ref={&mut canvas} class="da-navband-canvas"/>
+				<div ref={&mut tip} class="da-navband-tip hidden"/>
+			</div>
+		);
+		(root, NavBandState { canvas, tip })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, _state: &mut NavBandState, _props: ()) {}
+
+	fn render(_doc: &mut Document, _root: NodeId, _state: &mut NavBandState) {}
+}
+
+/// Mounts the navigation band under `parent`, returning its component `root`.
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> NodeId {
+	let root = ui.mount_component::<NavBandPane>(parent, ());
+	let (canvas, tip) = ui
+		.component_state::<NavBandPane>(root)
+		.map(|s| (s.canvas, s.tip))
+		.expect("mounted navband");
 
 	let state = Rc::new(RefCell::new(NavBandPaint::default()));
-	ui.set_painted(r.canvas, NavBandCanvas(Rc::clone(&state)));
+	ui.set_painted(canvas, NavBandCanvas(Rc::clone(&state)));
 
 	let st_down = Rc::clone(&state);
-	ui.on(r.canvas, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(canvas, EventKind::PointerDown, move |doc, ev: &mut Event| {
+		let x = ev.x;
+		let y = ev.y;
 		if ev.button == PointerButton::Secondary {
 			ev.prevent();
 			ev.stop();
-			let ea = update_hover(app, id, r.root, r.canvas, r.tip, ev.x)
-				.unwrap_or_else(|| app.stage.disasm(id).map_or(0, |v| v.cursor_ea));
-			super::menus::navband(app, id, ev.x, ev.y, ea);
+			crate::view::defer(doc, move |app| {
+				let ea = update_hover(app, id, root, canvas, tip, x).unwrap_or_else(|| {
+					app.stage
+						.registered::<crate::view::disasm::DisasmView>(id)
+						.map_or(0, |v| v.cursor_ea)
+				});
+				super::menus::navband(app, id, x, y, ea);
+			});
 			return;
 		}
 		if ev.button != PointerButton::Primary {
@@ -282,52 +322,64 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> (NodeId, NodeId, Nod
 		ev.prevent();
 		ev.stop();
 		st_down.borrow_mut().dragging = true;
-		app.ui.set_pointer_capture(r.canvas);
-		if let Some(ea) = update_hover(app, id, r.root, r.canvas, r.tip, ev.x) {
-			super::jump_to(app, id, ea);
-		}
+		doc.set_pointer_capture(canvas);
+		crate::view::defer(doc, move |app| {
+			if let Some(ea) = update_hover(app, id, root, canvas, tip, x) {
+				super::jump_to(app, id, ea);
+			}
+		});
 	});
 
 	let st_move = Rc::clone(&state);
-	ui.on(r.canvas, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		let Some(ea) = update_hover(app, id, r.root, r.canvas, r.tip, ev.x) else {
-			return;
-		};
-		if st_move.borrow().dragging {
-			scrub_to(app, id, ea);
-		}
+	ui.on(canvas, EventKind::PointerMove, move |doc, ev: &mut Event| {
+		let x = ev.x;
+		let dragging = st_move.borrow().dragging;
+		crate::view::defer(doc, move |app| {
+			let Some(ea) = update_hover(app, id, root, canvas, tip, x) else {
+				return;
+			};
+			if dragging {
+				scrub_to(app, id, ea);
+			}
+		});
 	});
 
 	let st_up = Rc::clone(&state);
-	ui.on(r.canvas, EventKind::PointerUp, move |app: &mut Tern, _ev: &mut Event| {
+	ui.on(canvas, EventKind::PointerUp, move |doc, _ev: &mut Event| {
 		if st_up.borrow().dragging {
 			st_up.borrow_mut().dragging = false;
-			app.ui.release_pointer_capture();
+			doc.release_pointer_capture();
 		}
 	});
 
 	let st_lost = Rc::clone(&state);
-	ui.on(r.canvas, EventKind::LostPointerCapture, move |app: &mut Tern, _ev: &mut Event| {
+	ui.on(canvas, EventKind::LostPointerCapture, move |doc, _ev: &mut Event| {
 		if st_lost.borrow().dragging {
 			st_lost.borrow_mut().dragging = false;
-			clear_hover(app, id, r.canvas, r.tip);
+			crate::view::defer(doc, move |app| clear_hover(app, id, canvas, tip));
 		}
 	});
 
 	let st_leave = Rc::clone(&state);
-	ui.on(r.canvas, EventKind::PointerLeave, move |app: &mut Tern, _ev: &mut Event| {
+	ui.on(canvas, EventKind::PointerLeave, move |doc, _ev: &mut Event| {
 		if !st_leave.borrow().dragging {
-			clear_hover(app, id, r.canvas, r.tip);
+			crate::view::defer(doc, move |app| clear_hover(app, id, canvas, tip));
 		}
 	});
 
-	(r.root, r.canvas, r.tip)
+	root
 }
 
 /// Synchronizes the painted navigation band with [`DisasmView`].
-pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView) {
+pub fn sync(ui: &mut Document, view: &mut DisasmView) {
+	let Some(canvas) = ui
+		.component_state::<NavBandPane>(view.navband_root)
+		.map(|s| s.canvas)
+	else {
+		return;
+	};
 	let changed = ui
-		.painted_mut::<NavBandCanvas>(view.navband_canvas)
+		.painted_mut::<NavBandCanvas>(canvas)
 		.is_some_and(|canvas| {
 			let mut st = canvas.0.borrow_mut();
 			let diff = st.cursor_ea != view.cursor_ea
@@ -341,7 +393,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView) {
 			diff
 		});
 	if changed {
-		ui.mark_paint(view.navband_canvas);
+		ui.mark_paint(canvas);
 	}
 }
 
@@ -355,13 +407,15 @@ fn update_hover(
 	tip: NodeId,
 	vx: f32,
 ) -> Option<u64> {
-	let rect = app.ui.rect(canvas);
+	let rect = app.ui.rect(canvas).raw();
 	if rect.w <= 0.0 {
 		return None;
 	}
 	let t = f64::from(((vx - rect.x) / rect.w).clamp(0.0, 1.0));
 	let (ea, label) = {
-		let view = app.stage.disasm_mut(id)?;
+		let view = app
+			.stage
+			.registered_mut::<crate::view::disasm::DisasmView>(id)?;
 		let (min_ea, max_ea) = band_span(view)?;
 		let span = max_ea.saturating_sub(min_ea);
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "t in 0..=1")]
@@ -380,7 +434,7 @@ fn update_hover(
 	app.ui.toggle_class(tip, "hidden", false);
 
 	let tip_size = app.ui.box_size(tip);
-	let root_rect = app.ui.rect(root);
+	let root_rect = app.ui.rect(root).raw();
 	let rel_x =
 		(vx - root_rect.x - tip_size.w * 0.5).clamp(4.0, (root_rect.w - tip_size.w - 4.0).max(4.0));
 	let z = app.ui.zoom_of(root).at_least(0.01);
@@ -392,7 +446,7 @@ fn update_hover(
 /// stack.
 fn scrub_to(app: &mut Tern, id: u64, ea: u64) {
 	let prev = {
-		let Some(view) = app.stage.disasm(id) else {
+		let Some(view) = app.stage.registered::<crate::view::disasm::DisasmView>(id) else {
 			return;
 		};
 		if view.cursor_ea == ea {
@@ -401,14 +455,20 @@ fn scrub_to(app: &mut Tern, id: u64, ea: u64) {
 		view.nav_back.clone()
 	};
 	super::jump_to(app, id, ea);
-	if let Some(view) = app.stage.disasm_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		view.nav_back = prev;
 	}
 }
 
 /// Clears hover state and hides the tooltip readout.
 fn clear_hover(app: &mut Tern, id: u64, canvas: NodeId, tip: NodeId) {
-	if let Some(view) = app.stage.disasm_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::disasm::DisasmView>(id)
+	{
 		view.nav_hover_ea = None;
 	}
 	if let Some(p) = app.ui.painted_mut::<NavBandCanvas>(canvas) {

@@ -1,5 +1,8 @@
+@layer defaults;
+
 /* Scratch editors share a quiet sweep around the edge, never over the text. */
-.tn-draft-edge {
+@scope (.tn-stage) {
+	.tn-draft-edge {
 	--tn-edge-stops:
 		rgb(from var(--accent) r g b/10%) 0%, rgb(from var(--accent) r g b/10%) 64%,
 		rgb(from var(--accent) r g b/75%) 88%, rgb(from var(--accent) r g b/10%) 100%;
@@ -12,13 +15,13 @@
 	margin-right: 4px;
 }
 
-.tn-stage .tn-pane.glimpse.tn-value .tn-draft-foot {
+	:scope .tn-pane.glimpse.tn-value .tn-draft-foot {
 	display: none;
 }
 
 /* Its foot (view/draft/attach.rs): the composer's attachments as a strip of cards beside the dismiss hint, which
    alone stays centered as a glimpse's. */
-.tn-stage .tn-pane.glimpse.tn-draft .tn-draft-foot.has-strip {
+	:scope .tn-pane.glimpse.tn-draft .tn-draft-foot.has-strip {
 	height: auto;
 	min-height: 26px;
 	justify-content: space-between;
@@ -130,7 +133,10 @@
 
 /* The peek at a pill under the pointer: its picture fitted (view/draft/attach.rs sizes it), or pasted text's first
    lines; its caption under it. Over the draft (a glimpse, z 29), never in the pointer's way. */
-.tn-draft-peek {
+}
+
+@scope (.tn-draft-peek) {
+	:scope {
 	position: absolute;
 	z-index: 30;
 	display: flex;
@@ -174,10 +180,11 @@
 		display: none;
 	}
 }
-.tn-draft-peek-cap {
-	padding: 0 2px;
-	font-size: 10.5px;
-	color: var(--t3);
+	.tn-draft-peek-cap {
+		padding: 0 2px;
+		font-size: 10.5px;
+		color: var(--t3);
+	}
 }
 @keyframes tnDraftPeek {
 	from {

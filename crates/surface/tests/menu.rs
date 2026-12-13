@@ -6,7 +6,7 @@ use stencil_surface::{
 	Output,
 	view::{MenuItem, MenuRow},
 };
-use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui};
+use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton};
 
 use crate::support::{Pane, apc};
 
@@ -53,8 +53,8 @@ impl Pane {
 	}
 
 	fn right_click(&mut self, el: NodeId) {
-		let r = self.app.ui.rect(el);
-		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+		let r = self.app.ui.rect(el).raw();
+		self.app.ui.handle_input(InputEvent::PointerDown {
 			x:       r.x + 4.0,
 			y:       r.center().y,
 			button:  PointerButton::Secondary,

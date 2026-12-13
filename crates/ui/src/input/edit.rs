@@ -47,7 +47,7 @@ use stencil_textbuf::segment;
 #[cfg(doc)]
 use super::InputState;
 use super::{EditCommand, Event, EventKind, dispatch::dispatch, field::CARET_WIDTH, focus};
-use crate::{Document, HasUi, NodeId, gfx};
+use crate::{Document, NodeId, gfx};
 
 #[cfg(test)]
 mod tests;
@@ -180,7 +180,7 @@ pub(super) fn publish_caret(doc: &mut Document, node: NodeId) {
 		return;
 	};
 	let rect = state.caret.unwrap_or_else(|| {
-		let rect = doc.rect_now(node);
+		let rect = doc.rect_now(node).raw();
 		let height = doc.node(node).style.computed.font_size();
 		gfx::Rect::from_origin_size(rect.origin(), gfx::Size::new(CARET_WIDTH, height))
 	});
@@ -196,8 +196,7 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 
 /// Dispatches `input` to edit context `node` as [`EventKind::BeforeInput`];
 /// returns the event (prevented when a handler handled it).
-pub(super) fn deliver<A: HasUi>(app: &mut A, node: NodeId, input: BeforeInput) -> Event {
-	let doc: &mut Document = app.ui();
+pub(super) fn deliver(doc: &mut Document, node: NodeId, input: BeforeInput) -> Event {
 	if let Some(state) = doc.node_mut(node).input.edit.as_deref_mut() {
 		match &input {
 			BeforeInput::Preedit { text, .. } => state.composing = !text.is_empty(),
@@ -207,7 +206,7 @@ pub(super) fn deliver<A: HasUi>(app: &mut A, node: NodeId, input: BeforeInput) -
 	}
 	let mut event = Event::new(EventKind::BeforeInput, node);
 	event.before_input = Some(input);
-	dispatch(app, &mut event);
+	dispatch(doc, &mut event);
 	event
 }
 
@@ -259,6 +258,12 @@ impl Document {
 	/// IME's candidate window opens beside it while `node` is focused. Call
 	/// after each layout or scroll that moves the primary caret.
 	pub fn set_edit_caret(&mut self, node: NodeId, rect: gfx::Rect) {
+		if ![rect.x, rect.y, rect.w, rect.h]
+			.into_iter()
+			.all(f32::is_finite)
+		{
+			return;
+		}
 		let Some(state) = self
 			.nodes
 			.get_mut(node)

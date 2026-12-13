@@ -2,172 +2,183 @@
 //! work pool, real layout, synthetic input.
 
 use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
 	sync::Arc,
 	time::{Duration, Instant},
 };
 
-use stencil_code::{CodeHost, CodeMut, Kind, Mode};
+use stencil_code::Kind;
 use stencil_color::Rgba8;
 use stencil_image::encode_png;
 use stencil_math::{Size, Vec2};
-use stencil_textbuf::Transaction;
 use stencil_thread::Wake;
 use stencil_ui::{
-	HasUi, InputEvent, Modifiers, Pointer, ScrollPhase, Ui,
+	Document, InputEvent, Modifiers, Pointer, ScrollPhase,
 	gfx::{Gpu, Renderer},
 };
 use stencil_webview::{WebDocument as _, WebEvent};
 
 use super::*;
-use crate::{EditorHost, EditorMut, FileAction, FileView, SaveRequest};
+use crate::{EditorAction, ExternalHandle};
 
-/// A host holding one file view.
+/// A host holding one mounted media view.
 struct App {
-	/// The UI.
-	ui:     Ui<Self>,
-	/// The block.
-	view:   Option<FileView>,
+	/// The document.
+	doc:      Document,
+	/// The mounted image view handle, when open for images/vectors.
+	image:    Option<ImageHandle>,
+	/// The mounted external view handle, when open for external files.
+	external: Option<ExternalHandle>,
 	/// Pixel dimensions and pixels per point put on the clipboard.
-	copied: Option<(u32, u32, f64)>,
+	copied:   Rc<RefCell<Option<(u32, u32, f64)>>>,
 	/// The vector representation offered beside the bitmap.
-	svg:    Option<Vec<u8>>,
+	svg:      Rc<RefCell<Option<Vec<u8>>>>,
 	/// Selection-changed calls.
-	picks:  u32,
+	picks:    Rc<Cell<u32>>,
 	/// Activate calls.
-	active: u32,
-	/// The host has a larger view for images ([`EditorHost::view_image`]).
-	larger: bool,
+	active:   Rc<Cell<u32>>,
+	/// The host has a larger view for images ([`EditorPolicy::view_image`]).
+	larger:   Rc<Cell<bool>>,
 	/// Pictures it was asked to show large.
-	large:  u32,
-	/// The GPU pictures ([`Ui::picture`]) draw on, once one is asked for.
-	gpu:    Option<(Gpu, Renderer)>,
+	large:    Rc<Cell<u32>>,
+	/// The GPU pictures ([`Document::picture_for`]) draw on, once one is asked
+	/// for.
+	gpu:      Option<(Gpu, Renderer)>,
 }
 
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
-impl CodeHost for App {
-	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
-		crate::file_code(self, id, slot)
-	}
-
-	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-	fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-	fn selection_changed(&mut self, _id: u64) {
-		self.picks += 1;
-	}
-}
-
-impl EditorHost for App {
-	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-		Some(EditorMut { ui: &mut self.ui, view: self.view.as_mut()?, doc: None })
-	}
-
-	fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-	fn mode(&mut self, _id: u64, _mode: Mode) {}
-
-	fn action(&mut self, _id: u64, _action: FileAction) {}
-
-	fn waker(&self) -> Wake {
-		Wake::Noop
-	}
-
-	fn activate(&mut self, _id: u64) {
-		self.active += 1;
-	}
-
-	fn copy_image(&mut self, _id: u64, data: stencil_ui::ClipboardData) {
-		self.copied = data
-			.image
-			.map(|image| (image.width, image.height, image.scale));
-		self.svg = data
-			.custom
-			.into_iter()
-			.find(|(t, _)| t == stencil_input::SVG_FLAVOR)
-			.map(|(_, bytes)| bytes);
-	}
-
-	fn view_image(&mut self, _id: u64) -> bool {
-		self.large += u32::from(self.larger);
-		self.larger
-	}
-}
-
-/// A mounted image block, 800 × 600 at 2× (the view's stage is smaller:
+/// A mounted media block, 800 × 600 at 2× (the view's stage is smaller:
 /// the toolbar takes its row).
 fn app(kind: Kind) -> App {
-	let mut ui = Ui::<App>::new();
-	stencil_kit::add_sheets(&mut ui, stencil_theme_geist::GEIST.tokens);
-	stencil_kit::add_sheets(&mut ui, &[stencil_kit::sheets::BASE]);
-	stencil_kit::add_sheets(&mut ui, stencil_theme_geist::GEIST.skins);
-	stencil_kit::add_sheets(&mut ui, stencil_kit::SHEETS);
-	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
-	ui.set_viewport(800.0, 600.0, 2.0);
-	let body = ui.body();
-	let host = ui.create(stencil_ui::Tag::Div);
-	ui.set_style(host, "position:absolute;left:0;top:0;width:800px;height:600px;display:flex");
-	ui.append(body, host);
-	let mut view = FileView::mount(&mut ui, host, 1, kind, Mode::Image, false, Wake::Noop);
-	view.ensure_image(&mut ui);
-	App {
-		ui,
-		view: Some(view),
-		copied: None,
-		svg: None,
-		picks: 0,
-		active: 0,
-		larger: false,
-		large: 0,
-		gpu: None,
-	}
+	let mut doc = Document::new();
+	stencil_kit::add_sheets(&mut doc, stencil_theme_geist::GEIST.tokens);
+	stencil_kit::add_sheets(&mut doc, &[stencil_kit::sheets::BASE]);
+	stencil_kit::add_sheets(&mut doc, stencil_theme_geist::GEIST.skins);
+	stencil_kit::add_sheets(&mut doc, stencil_kit::SHEETS);
+	stencil_kit::add_sheets(&mut doc, crate::SHEETS);
+	doc.set_viewport(800.0, 600.0, 2.0);
+	let doc_body = doc.body();
+	// `div.ed > .ed-tools + .ed-body`, as the file view mounts it: the
+	// editor's sheet scopes `.ed-body`'s flex box to `.ed`.
+	let host = doc.create(stencil_ui::Tag::Div);
+	doc.add_class(host, "ed");
+	doc.set_style(
+		host,
+		"position:absolute;left:0;top:0;width:800px;height:600px;display:flex;flex-direction:column",
+	);
+	doc.append(doc_body, host);
+	let tools = doc.create(stencil_ui::Tag::Div);
+	doc.add_class(tools, "ed-tools");
+	doc.append(host, tools);
+	let body = doc.create(stencil_ui::Tag::Div);
+	doc.add_class(body, "ed-body");
+	doc.append(host, body);
+
+	let copied = Rc::new(RefCell::new(None));
+	let svg = Rc::new(RefCell::new(None));
+	let picks = Rc::new(Cell::new(0u32));
+	let active = Rc::new(Cell::new(0u32));
+	let larger = Rc::new(Cell::new(false));
+	let large = Rc::new(Cell::new(0u32));
+
+	let copied_c = copied.clone();
+	let svg_c = svg.clone();
+	let picks_c = picks.clone();
+	let active_c = active.clone();
+	doc.on_action::<EditorAction>(host, move |_, action| {
+		match action {
+			EditorAction::CopyImage(data) => {
+				*copied_c.borrow_mut() = data
+					.image
+					.as_ref()
+					.map(|image| (image.width, image.height, image.scale));
+				*svg_c.borrow_mut() = data
+					.custom
+					.iter()
+					.find(|(t, _)| t == stencil_input::SVG_FLAVOR)
+					.map(|(_, bytes)| bytes.clone());
+			},
+			EditorAction::SelectionChanged => picks_c.set(picks_c.get() + 1),
+			EditorAction::Activate => active_c.set(active_c.get() + 1),
+			_ => {},
+		}
+		true
+	});
+
+	let larger_c = larger.clone();
+	let large_c = large.clone();
+	doc.provide(host, EditorPolicy {
+		view_image: Some(Rc::new(move |_, _| {
+			let on = larger_c.get();
+			large_c.set(large_c.get() + u32::from(on));
+			on
+		})),
+		..Default::default()
+	});
+
+	let (image, external) = match kind {
+		Kind::External => (None, Some(ExternalHandle::mount(&mut doc, body))),
+		_ => (Some(ImageHandle::mount(&mut doc, body, tools)), None),
+	};
+
+	App { doc, image, external, copied, svg, picks, active, larger, large, gpu: None }
 }
 
 impl App {
 	/// The image view.
-	fn image(&mut self) -> &mut ImageView {
+	fn image(&self) -> &ImageView {
 		self
-			.view
-			.as_mut()
-			.and_then(FileView::image_mut)
+			.image
 			.expect("mounted")
+			.get(&self.doc)
+			.expect("image state")
+	}
+
+	/// Mutates the mounted image view.
+	fn with_image<R>(&mut self, f: impl FnOnce(&mut Document, &mut ImageView) -> R) -> R {
+		self
+			.image
+			.expect("mounted")
+			.with(&mut self.doc, f)
+			.expect("image state")
 	}
 
 	/// Loads `bytes` named `name`.
 	fn load(&mut self, bytes: Vec<u8>, name: &str) {
-		let waker = self.waker();
-		let Self { ui, view, .. } = self;
-		view
-			.as_mut()
-			.and_then(FileView::image_mut)
-			.expect("mounted")
-			.load(ui, Arc::from(bytes), name, &waker);
+		self.with_image(|doc, v| v.load(doc, Arc::from(bytes), name, &Wake::Noop));
+	}
+
+	/// Last copied bitmap `(width, height, scale)`.
+	fn copied(&self) -> Option<(u32, u32, f64)> {
+		*self.copied.borrow()
+	}
+
+	/// Last copied SVG bytes.
+	fn svg_bytes(&self) -> Option<Vec<u8>> {
+		self.svg.borrow().clone()
+	}
+
+	/// Clears the recorded copied bitmap.
+	fn clear_copied(&self) {
+		*self.copied.borrow_mut() = None;
 	}
 
 	/// One frame at `now`: layout, due timers, then the view's tick; painted
 	/// on the GPU when a picture waits for a paint (as a window paints).
 	fn frame(&mut self, now: f64) -> bool {
-		self.ui.update(now);
-		stencil_ui::run_callbacks(self);
-		let Self { ui, view, gpu, .. } = self;
-		let more = view
-			.as_mut()
-			.and_then(FileView::image_mut)
-			.expect("mounted")
-			.tick(ui, now);
-		ui.update(now);
-		if ui.capture_pending() {
-			let (gpu, renderer) = gpu.get_or_insert_with(|| {
+		self.doc.update(now);
+		self.doc.run_callbacks();
+		let more = self
+			.image
+			.is_some_and(|handle| handle.tick(&mut self.doc, now));
+		self.doc.update(now);
+		if self.doc.capture_pending() {
+			let (gpu, renderer) = self.gpu.get_or_insert_with(|| {
 				let gpu = Gpu::new().expect("GPU");
 				let renderer = Renderer::new(&gpu);
 				(gpu, renderer)
 			});
-			ui.scene(gpu, renderer);
+			self.doc.scene(gpu, renderer);
 		}
 		more
 	}
@@ -189,20 +200,20 @@ impl App {
 
 	/// Sends `event`.
 	fn send(&mut self, event: InputEvent) {
-		Ui::handle_input(self, event);
+		self.doc.handle_input(event);
 	}
 
 	/// The stage's top-left in the viewport.
-	fn stage_at(&mut self) -> Vec2 {
+	fn stage_at(&self) -> Vec2 {
 		let stage = self.image().stage;
-		let r = self.ui.rect(stage);
+		let r = self.doc.rect_now(stage).raw();
 		r.origin()
 	}
 
 	/// Focuses the image.
 	fn focus(&mut self) {
 		let stage = self.image().stage;
-		self.ui.focus(stage);
+		self.doc.focus(stage);
 	}
 
 	/// Presses `key` with `mods` on the focused image.
@@ -280,7 +291,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	assert!((facts.zoom - 100.0).abs() < 0.01);
 	let stage = app.image().stage;
 	assert_eq!(
-		app.ui
+		app.doc
 			.attr(stage, "aria-label")
 			.and_then(|v| v.text())
 			.as_deref(),
@@ -301,7 +312,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	});
 	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(37, 21, 7, 200))));
 	assert_eq!(app.image().facts().readout().as_deref(), Some("37, 21  #251507C8"));
-	assert!(app.picks > 0);
+	assert!(app.picks.get() > 0);
 	// ⌘+ steps to 150% about the center; ⌘0 fits again; ⌘C copies.
 	app.focus();
 	app.key(Key::Char('='), META);
@@ -312,9 +323,9 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	app.until(now, "the fit flight", |a| !a.image().camera.as_ref().is_some_and(Camera::moving));
 	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
 	app.key(Key::Char('c'), META);
-	assert_eq!(app.copied, Some((300, 200, 2.0)));
+	assert_eq!(app.copied(), Some((300, 200, 2.0)));
 	app.key(Key::Char('c'), SHIFT_META);
-	assert_eq!(app.ui.copied(), Some("#251507C8"));
+	assert_eq!(app.doc.copied(), Some("#251507C8"));
 }
 
 /// Whether the shown still holds its exact pixels.
@@ -326,8 +337,8 @@ fn held(app: &mut App) -> bool {
 /// time and due timers, no ticks. Returns the time reached.
 fn idle(app: &mut App, now: f64) -> f64 {
 	let now = now + crate::media::pyramid::EXACT_IDLE_MS;
-	app.ui.update(now);
-	stencil_ui::run_callbacks(app);
+	app.doc.update(now);
+	app.doc.run_callbacks();
 	now
 }
 
@@ -337,12 +348,12 @@ fn idle(app: &mut App, now: f64) -> f64 {
 /// reached.
 fn hidden_until_released(app: &mut App, now: f64) -> f64 {
 	let root = app.image().root;
-	app.ui.set_style(root, "display:none");
+	app.doc.set_style(root, "display:none");
 	let now = idle(app, now);
 	assert!(held(app), "kept until hidden for the whole delay");
 	let now = idle(app, now);
 	assert!(!held(app), "released once hidden for the delay");
-	app.ui.set_style(root, "");
+	app.doc.set_style(root, "");
 	now
 }
 
@@ -356,7 +367,7 @@ fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_reado
 	use crate::media::pyramid::EXACT_KEEP_BYTES;
 	let mut app = app(Kind::Image);
 	// At 1× a fitted 1700 × 1300 picture needs level 1, not its pixels.
-	app.ui.set_viewport(800.0, 600.0, 1.0);
+	app.doc.set_viewport(800.0, 600.0, 1.0);
 	let (w, h) = (1700, 1300);
 	assert!((w * h * 4) as usize > EXACT_KEEP_BYTES);
 	app.load(png(w, h), "poster.png");
@@ -385,9 +396,9 @@ fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_reado
 	app.frame(now + 1.0);
 	app.focus();
 	app.key(Key::Char('c'), META);
-	assert_eq!(app.copied, None);
-	let now = app.until(now + 1.0, "the deferred copy", |a| a.copied.is_some());
-	assert_eq!(app.copied, Some((w, h, 1.0)));
+	assert_eq!(app.copied(), None);
+	let now = app.until(now + 1.0, "the deferred copy", |a| a.copied().is_some());
+	assert_eq!(app.copied(), Some((w, h, 1.0)));
 	assert!(held(&mut app));
 	// A readout waits for them, then is exact.
 	let now = hidden_until_released(&mut app, now);
@@ -425,13 +436,13 @@ fn a_double_click_shows_the_picture_large_where_the_host_can_else_zooms_in_place
 	};
 	let settled = |a: &mut App| !a.image().camera.as_ref().is_some_and(Camera::moving);
 	// The host's larger view takes it: the picture here stays fitted.
-	app.larger = true;
+	app.larger.set(true);
 	dblclick(&mut app);
-	assert_eq!(app.large, 1);
+	assert_eq!(app.large.get(), 1);
 	let now = app.until(now, "the view to settle", settled);
 	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
 	// Without one, it zooms to 100% in place.
-	app.larger = false;
+	app.larger.set(false);
 	dblclick(&mut app);
 	app.until(now, "the zoom flight", settled);
 	assert!((app.image().facts().zoom - 100.0).abs() < 0.01);
@@ -465,7 +476,7 @@ fn a_mouse_wheel_zooms_about_the_pointer_where_the_host_asks_and_trackpads_still
 	assert_eq!(app.image().facts().zoom, fit);
 	// Asked: two notches toward the screen zoom in, keeping the image
 	// point under the pointer.
-	app.image().set_wheel_zoom(true);
+	app.with_image(|_, v| v.set_wheel_zoom(true));
 	let before = cam(&mut app).to_image(local);
 	wheel(&mut app, -40.0, false);
 	wheel(&mut app, -40.0, false);
@@ -524,7 +535,7 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 	assert_eq!(app.image().facts().frame, Some((30, 30)));
 	assert!(app.image().resident_frames() <= stencil_code::limits::IMAGE_RING);
 	app.key(Key::Char('c'), META);
-	assert_eq!(app.copied, Some((16, 16, 3.0)));
+	assert_eq!(app.copied(), Some((16, 16, 3.0)));
 }
 
 #[test]
@@ -556,19 +567,20 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 		mods:    NONE,
 	});
 	app.frame(now);
-	assert!(!app.ui.capture_pending());
+	assert!(!app.doc.capture_pending());
 	assert_eq!(app.image().facts().pointer, None);
-	copy_color(&mut app, 1);
-	let now = app.until(now, "the copied SVG color", |a| a.ui.copied().is_some());
-	assert_eq!(app.ui.copied(), Some("#FF0000FF"));
+	let media_root = app.image().root;
+	copy_color(&mut app.doc, media_root);
+	let now = app.until(now, "the copied SVG color", |a| a.doc.copied().is_some());
+	assert_eq!(app.doc.copied(), Some("#FF0000FF"));
 	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(255, 0, 0, 255))));
-	copy_image(&mut app, 1);
-	let now = app.until(now, "the copied SVG", |a| a.copied.is_some());
-	assert_eq!(app.copied, Some((200, 100, 1.0)));
+	copy_image(&mut app.doc, media_root);
+	let now = app.until(now, "the copied SVG", |a| a.copied().is_some());
+	assert_eq!(app.copied(), Some((200, 100, 1.0)));
 	// A zoom changes only the painter's pose: the drawing is ready while
 	// the camera moves, with no settle timer or raster upload to wait for.
 	// A host showing the readout reads the pixel again once it settles.
-	app.image().set_readout(true);
+	app.with_image(|_, v| v.set_readout(true));
 	app.focus();
 	app.key(Key::Char('='), META);
 	app.frame(now + 1.0);
@@ -588,23 +600,15 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 		app.image().facts().pointer.map(|(_, _, color)| color),
 		Some(Rgba8::new(255, 0, 0, 255))
 	);
-	app.copied = None;
+	app.clear_copied();
 	app.key(Key::Char('c'), META);
-	let now = app.until(now, "copy at 150% on a 2× screen", |a| a.copied.is_some());
-	assert_eq!(app.copied, Some((300, 150, 1.0)));
-	assert_eq!(app.svg.as_deref(), Some(svg.as_bytes()));
+	let now = app.until(now, "copy at 150% on a 2× screen", |a| a.copied().is_some());
+	assert_eq!(app.copied(), Some((300, 150, 1.0)));
+	assert_eq!(app.svg_bytes().as_deref(), Some(svg.as_bytes()));
 
-	let waker = app.waker();
 	let edited =
 		svg.replace("width=\"100\" height=\"50\"><rect", "width=\"200\" height=\"100\"><rect");
-	{
-		let App { ui, view, .. } = &mut app;
-		view
-			.as_mut()
-			.and_then(FileView::image_mut)
-			.expect("image")
-			.set_svg_source(ui, &edited, &waker);
-	}
+	app.with_image(|doc, v| v.set_svg_source(doc, &edited, &Wake::Noop));
 	// Not before the typing pause.
 	app.frame(now + 100.0);
 	assert_eq!(app.image().facts().width, 100);
@@ -618,20 +622,13 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 		.expect("edited SVG")
 		.clone();
 	assert!(!drawing.ptr_eq(&edited_drawing));
-	{
-		let App { ui, view, .. } = &mut app;
-		view
-			.as_mut()
-			.and_then(FileView::image_mut)
-			.expect("image")
-			.set_svg_source(ui, "<svg", &waker);
-	}
+	app.with_image(|doc, v| v.set_svg_source(doc, "<svg", &Wake::Noop));
 	let err = app.image().err;
-	let now = app.until(now + 160.0, "the error chip", |a| a.ui.has_class(err, "on"));
-	app.copied = None;
+	let now = app.until(now + 160.0, "the error chip", |a| a.doc.has_class(err, "on"));
+	app.clear_copied();
 	app.key(Key::Char('c'), META);
-	app.until(now, "copy of the last good drawing", |a| a.copied.is_some());
-	assert_eq!(app.svg.as_deref(), Some(edited.as_bytes()));
+	app.until(now, "copy of the last good drawing", |a| a.copied().is_some());
+	assert_eq!(app.svg_bytes().as_deref(), Some(edited.as_bytes()));
 	assert_eq!(app.image().facts().width, 200);
 	assert!(app.image().failure().is_none());
 	assert!(
@@ -659,48 +656,49 @@ fn undecodable_bytes_fail_with_the_unsupported_card() {
 #[test]
 fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
 	let mut app = app(Kind::External);
-	let page = {
-		let App { ui, view, .. } = &mut app;
-		let ext = view.as_mut().expect("view").ensure_external(ui);
-		ext.show(ui, Some(std::path::Path::new("/tmp/Q3 report.pdf")), "Q3 report.pdf", "");
-		ext.page()
-	};
-	assert_eq!(app.ui.web_slot(page).map(|s| s.url.as_str()), Some("file:///tmp/Q3%20report.pdf"));
+	let ext = app.external.expect("external");
+	let page = ext
+		.with(&mut app.doc, |doc, v| {
+			v.show(doc, Some(std::path::Path::new("/tmp/Q3 report.pdf")), "Q3 report.pdf", "");
+			v.page()
+		})
+		.expect("external");
+	assert_eq!(app.doc.web_slot(page).map(|s| s.url.as_str()), Some("file:///tmp/Q3%20report.pdf"));
 	// The engine cannot open it (none installed, on Linux): unavailable, the
 	// web view gone.
 	stencil_webview::deliver(
-		&mut app,
+		&mut app.doc,
 		page,
 		WebEvent::Failed(String::from("web views are not supported")),
 	);
-	let ext = app
-		.view
-		.as_mut()
-		.and_then(FileView::external_mut)
-		.expect("external");
-	assert_eq!(ext.unavailable(), Some("web views are not supported"));
-	assert!(ext.take_changed());
-	assert!(app.ui.web_slot(page).is_none());
+	ext.with(&mut app.doc, |_, v| {
+		assert_eq!(v.unavailable(), Some("web views are not supported"));
+		assert!(v.take_changed());
+	})
+	.expect("external");
+	assert!(app.doc.web_slot(page).is_none());
 }
 
 #[test]
 fn a_click_into_the_external_page_activates_the_block() {
 	let mut app = app(Kind::External);
-	let page = {
-		let App { ui, view, .. } = &mut app;
-		let ext = view.as_mut().expect("view").ensure_external(ui);
-		ext.show(ui, Some(std::path::Path::new("/tmp/clip.mp4")), "clip.mp4", "");
-		ext.page()
-	};
+	let page = app
+		.external
+		.expect("external")
+		.with(&mut app.doc, |doc, v| {
+			v.show(doc, Some(std::path::Path::new("/tmp/clip.mp4")), "clip.mp4", "");
+			v.page()
+		})
+		.expect("external");
 	// The native view keeps the press from the document: its focus is all
 	// the block hears.
 	let focus = |app: &mut App, on| {
-		stencil_webview::deliver(app, page, WebEvent::Focus(on));
+		stencil_webview::deliver(&mut app.doc, page, WebEvent::Focus(on));
 	};
 	focus(&mut app, false);
-	assert_eq!(app.active, 0);
+	assert_eq!(app.active.get(), 0);
 	focus(&mut app, true);
-	assert_eq!(app.active, 1);
+	assert_eq!(app.active.get(), 1);
 }
 
 #[test]
@@ -762,9 +760,9 @@ fn extension_only_tga_and_svgz_load_in_image_view() {
 	assert!(svgz_app.image().failure().is_none());
 	svgz_app.focus();
 	svgz_app.key(Key::Char('c'), META);
-	svgz_app.until(now, "the copied SVGZ", |a| a.copied.is_some());
-	assert_eq!(svgz_app.copied, Some((16, 8, 1.0)));
-	assert_eq!(svgz_app.svg.as_deref(), Some(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="8" height="4" fill="red"/></svg>"#.as_slice()));
+	svgz_app.until(now, "the copied SVGZ", |a| a.copied().is_some());
+	assert_eq!(svgz_app.copied(), Some((16, 8, 1.0)));
+	assert_eq!(svgz_app.svg_bytes().as_deref(), Some(br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="8" height="4" fill="red"/></svg>"#.as_slice()));
 }
 
 /// `STENCIL_IMAGE_PERF=/path/to/24mp.jpg cango test -p stencil-editor
@@ -841,12 +839,7 @@ fn perf() {
 	while shown < 300 {
 		now += 5.0;
 		let at = Instant::now();
-		let App { ui, view, .. } = &mut app;
-		view
-			.as_mut()
-			.and_then(FileView::image_mut)
-			.expect("image")
-			.tick(ui, now);
+		app.image.expect("image").tick(&mut app.doc, now);
 		let t = at.elapsed().as_secs_f64() * 1000.0;
 		let frame = app.image().facts().frame;
 		if frame != last {
@@ -917,7 +910,7 @@ fn multipage_tiff_navigates_pages_in_image_view() {
 	let f0 = app.image().facts();
 	assert_eq!((f0.width, f0.height, f0.page), (4, 2, Some((1, 3))));
 	let nav = app.image().page_nav;
-	assert!(app.ui.has_class(nav, "on"));
+	assert!(app.doc.has_class(nav, "on"));
 
 	// Advance to page 2 (0-based 1) via `]`.
 	app.focus();

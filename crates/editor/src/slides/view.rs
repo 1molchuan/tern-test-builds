@@ -26,7 +26,7 @@ use stencil_math::Size;
 use stencil_media::{Look, Svg};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component as _, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, Ui,
+	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, Tag,
 	css::{Keyword as K, Length, Property as P},
 	gfx, ui,
 };
@@ -35,7 +35,7 @@ use super::{
 	BoxPct, Bullet, Paragraph, PictureElement, Presentation, ShapeElement, ShapeKind, Slide,
 	SlideElement, TableElement, TextAlign, VerticalAlign, parse,
 };
-use crate::{EditorHost, SlidesMut, pictures::Pictures};
+use crate::{host::with_state, pictures::Pictures};
 
 /// Padding around the aspect-fitted slide stage inside its viewport wrapper
 /// (CSS px).
@@ -66,14 +66,15 @@ impl Painted for SlidePicPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		match &self.art {
 			SlidePicArt::Raster(key, size) => {
-				let rect = cx.object_rect(*size);
+				let rect = cx.object_rect(*size).raw();
 				if let Some(image) = cx.image(*key) {
 					cx.scene
 						.image(rect, gfx::Radii::ZERO, image, 1.0, cx.image_sampling());
 				}
 			},
 			SlidePicArt::Vector(svg) => {
-				svg.drawing().draw(cx.scene, cx.content, &Look::default());
+				svg.drawing()
+					.draw(cx.scene, cx.content.raw(), &Look::default());
 			},
 		}
 	}
@@ -90,14 +91,52 @@ impl Painted for SvgShapePaint {
 		self
 			.svg
 			.drawing()
-			.draw(cx.scene, cx.content, &Look::default());
+			.draw(cx.scene, cx.content.raw(), &Look::default());
 	}
+}
+
+/// Handle to a mounted [`SlidesView`], identifying its root [`NodeId`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SlidesHandle {
+	root: NodeId,
+}
+
+impl SlidesHandle {
+	/// Wraps the root node of a mounted [`SlidesView`].
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-slides` root element.
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Borrows the mounted [`SlidesView`], if still present.
+	pub fn get(self, doc: &Document) -> Option<&SlidesView> {
+		doc.state::<SlidesView>(self.root)
+	}
+
+	/// Mutably accesses the mounted [`SlidesView`], returning `None` if removed.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut SlidesView) -> R,
+	) -> Option<R> {
+		with_state::<SlidesView, R>(doc, self.root, f)
+	}
+}
+
+/// Content item mounted directly under `.ed-slides-page`.
+#[derive(Clone)]
+enum PageChild {
+	Element(SlideElement),
+	Empty,
+	Error(String),
 }
 
 /// A presentation shown slide by slide in Slides mode (see the module docs).
 pub struct SlidesView {
-	/// Block id for [`EditorHost::slides`] callbacks.
-	id:           u64,
 	/// `div.ed-slides`: focusable root container.
 	root:         NodeId,
 	/// `.ed-slides-tools`: toolbar controls mounted in `.ed-tools`.
@@ -151,125 +190,137 @@ pub struct SlidesView {
 	pending_pics: HashSet<String>,
 	/// Mounted picture nodes on the active slide (`(node, src)`).
 	pic_nodes:    Vec<(NodeId, String)>,
+	/// Generation keys for `reconcile_children` scopes.
+	nav_gen:      u64,
+	page_gen:     u64,
+	notes_gen:    u64,
 }
 
 impl SlidesView {
-	/// Mounts a Slides viewer of block `id` into `parent` and its toolbar
-	/// controls into `tools`.
-	pub fn mount<A: EditorHost>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		tools: NodeId,
-		id: u64,
-		waker: &Wake,
-	) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts a Slides viewer into `parent` and its toolbar controls into
+	/// `tools`.
+	pub fn mount(ui: &mut Document, parent: NodeId, tools: NodeId, waker: &Wake) -> SlidesHandle {
+		let (mut nav, mut nav_list, mut stage_wrap, mut page, mut notes_panel, mut notes_body) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let root = ui!(retain ui, parent =>
 			<div class="ed-slides" tabindex="0" role="document" aria-label={stencil_i18n::tr!("data_slides.presentation")}>
 				<div class="ed-slides-shell">
-					<aside ref=nav class="ed-slides-nav" aria-label={stencil_i18n::tr!("data_slides.slides")}>
+					<aside ref={&mut nav} class="ed-slides-nav" aria-label={stencil_i18n::tr!("data_slides.slides")}>
 						<div class="ed-slides-nav-head">
 							<span class="ed-slides-nav-title">{stencil_i18n::tr!("data_slides.slides")}</span>
 						</div>
-						<div ref=nav_list class="ed-slides-nav-list" role="listbox"/>
+						<div ref={&mut nav_list} class="ed-slides-nav-list" role="listbox"/>
 					</aside>
 					<div class="ed-slides-main">
-						<div ref=stage_wrap class="ed-slides-stage-wrap">
-							<div ref=page class="ed-slides-page"/>
+						<div ref={&mut stage_wrap} class="ed-slides-stage-wrap">
+							<div ref={&mut page} class="ed-slides-page"/>
 						</div>
-						<section ref=notes_panel class="ed-slides-notes ed-off" aria-label={stencil_i18n::tr!("data_slides.speaker_notes")}>
+						<section ref={&mut notes_panel} class="ed-slides-notes ed-off" aria-label={stencil_i18n::tr!("data_slides.speaker_notes")}>
 							<div class="ed-slides-notes-head">
 								<span class="ed-slides-notes-title">{stencil_i18n::tr!("data_slides.speaker_notes")}</span>
 							</div>
-							<div ref=notes_body class="ed-slides-notes-body"/>
+							<div ref={&mut notes_body} class="ed-slides-notes-body"/>
 						</section>
 					</div>
 				</div>
 			</div>
 		);
 
-		let t = ui!(ui, tools =>
+		let (mut nav_slot, mut prev_slot, mut readout, mut next_slot, mut notes_slot) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let tools_root = ui!(retain ui, tools =>
 			<span class="ed-slides-tools">
-				<span ref=nav_slot/>
+				<span ref={&mut nav_slot}/>
 				<span class="ed-slides-sep" aria-hidden="true"/>
-				<span ref=prev_slot/>
-				<span ref=readout class="ed-slides-count">"—"</span>
-				<span ref=next_slot/>
+				<span ref={&mut prev_slot}/>
+				<span ref={&mut readout} class="ed-slides-count">"—"</span>
+				<span ref={&mut next_slot}/>
 				<span class="ed-slides-sep" aria-hidden="true"/>
-				<span ref=notes_slot/>
+				<span ref={&mut notes_slot}/>
 			</span>
 		);
 
 		let nav_btn = IconButton::default()
 			.icon(Icon::Sidebar)
 			.title(stencil_i18n::tr!("data_slides.toggle_slides"))
-			.mount(ui, t.nav_slot);
+			.mount_in(ui, nav_slot);
 		ui.add_class(nav_btn, "ed-slides-btn");
 		ui.add_class(nav_btn, "on");
 		ui.set_attr(nav_btn, "aria-pressed", "true");
-		ui.on(nav_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(nav_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(SlidesMut { ui, view }) = app.slides(id) {
+		ui.on_event(nav_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(nav_btn, EventKind::Click, move |ui, _| {
+			SlidesHandle::from_root(root).with(ui, |ui, view| {
 				view.toggle_nav(ui);
-			}
+			});
 		});
 
 		let prev_btn = IconButton::default()
 			.icon(Icon::Back)
 			.title(stencil_i18n::tr!("data_slides.previous_slide"))
-			.mount(ui, t.prev_slot);
+			.mount_in(ui, prev_slot);
 		ui.add_class(prev_btn, "ed-slides-btn");
 		ui.set_attr(prev_btn, "disabled", true);
-		ui.on(prev_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(prev_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(SlidesMut { ui, view }) = app.slides(id) {
+		ui.on_event(prev_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(prev_btn, EventKind::Click, move |ui, _| {
+			SlidesHandle::from_root(root).with(ui, |ui, view| {
 				view.prev_slide(ui);
-			}
+			});
 		});
 
 		let next_btn = IconButton::default()
 			.icon(Icon::ChevR)
 			.title(stencil_i18n::tr!("data_slides.next_slide"))
-			.mount(ui, t.next_slot);
+			.mount_in(ui, next_slot);
 		ui.add_class(next_btn, "ed-slides-btn");
 		ui.set_attr(next_btn, "disabled", true);
-		ui.on(next_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(next_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(SlidesMut { ui, view }) = app.slides(id) {
+		ui.on_event(next_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(next_btn, EventKind::Click, move |ui, _| {
+			SlidesHandle::from_root(root).with(ui, |ui, view| {
 				view.next_slide(ui);
-			}
+			});
 		});
 
 		let notes_btn = IconButton::default()
 			.icon(Icon::StickyNote)
 			.title(stencil_i18n::tr!("data_slides.toggle_notes"))
-			.mount(ui, t.notes_slot);
+			.mount_in(ui, notes_slot);
 		ui.add_class(notes_btn, "ed-slides-btn");
 		ui.set_attr(notes_btn, "aria-pressed", "false");
-		ui.on(notes_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.on(notes_btn, EventKind::Click, move |app: &mut A, _| {
-			if let Some(SlidesMut { ui, view }) = app.slides(id) {
+		ui.on_event(notes_btn, EventKind::PointerDown, |_, ev| ev.stop());
+		ui.on_event(notes_btn, EventKind::Click, move |ui, _| {
+			SlidesHandle::from_root(root).with(ui, |ui, view| {
 				view.toggle_notes(ui);
-			}
+			});
 		});
 
-		ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
+		ui.on_event(root, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
 
-		Self {
-			id,
-			root: r.root,
-			tools: t.root,
+		let view = Self {
+			root,
+			tools: tools_root,
 			nav_btn,
 			prev_btn,
-			readout: t.readout,
+			readout,
 			next_btn,
 			notes_btn,
-			nav: r.nav,
-			nav_list: r.nav_list,
+			nav,
+			nav_list,
 			thumbs: Vec::new(),
-			stage_wrap: r.stage_wrap,
-			page: r.page,
-			notes_panel: r.notes_panel,
-			notes_body: r.notes_body,
+			stage_wrap,
+			page,
+			notes_panel,
+			notes_body,
 			bytes: None,
 			reading: None,
 			presentation: None,
@@ -279,10 +330,15 @@ impl SlidesView {
 			notes_pinned: false,
 			fitted_size: None,
 			drawn_scale: 1.0,
-			pictures: Rc::new(RefCell::new(Pictures::new(waker.clone(), &mut ui.fonts))),
+			pictures: Rc::new(RefCell::new(Pictures::new(root, waker.clone(), &mut ui.fonts))),
 			pending_pics: HashSet::default(),
 			pic_nodes: Vec::new(),
-		}
+			nav_gen: 0,
+			page_gen: 0,
+			notes_gen: 0,
+		};
+		ui.set_state(root, view);
+		SlidesHandle::from_root(root)
 	}
 
 	/// `.ed-slides` root node.
@@ -296,13 +352,13 @@ impl SlidesView {
 	}
 
 	/// Gives the slides view keyboard focus.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub fn focus(&self, ui: &mut Document) {
 		ui.focus(self.root);
 	}
 
 	/// Starts parsing `bytes` on a background worker; cheap when `bytes` is
 	/// already shown (`Arc::ptr_eq`).
-	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: &Arc<[u8]>, waker: &Wake) {
+	pub fn show(&mut self, ui: &mut Document, bytes: &Arc<[u8]>, waker: &Wake) {
 		if self.bytes.as_ref().is_some_and(|b| Arc::ptr_eq(b, bytes)) {
 			return;
 		}
@@ -362,7 +418,7 @@ impl SlidesView {
 	}
 
 	/// Jumps to zero-based slide `index` (clamped to the deck's range).
-	pub fn go_to_slide<A: 'static>(&mut self, ui: &mut Ui<A>, index: usize) {
+	pub fn go_to_slide(&mut self, ui: &mut Document, index: usize) {
 		let total = self.slide_count();
 		if total == 0 {
 			return;
@@ -376,7 +432,7 @@ impl SlidesView {
 	}
 
 	/// Advances to the next slide, if any.
-	pub fn next_slide<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn next_slide(&mut self, ui: &mut Document) {
 		let total = self.slide_count();
 		if self.current + 1 < total {
 			self.go_to_slide(ui, self.current + 1);
@@ -384,14 +440,14 @@ impl SlidesView {
 	}
 
 	/// Moves to the previous slide, if any.
-	pub fn prev_slide<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn prev_slide(&mut self, ui: &mut Document) {
 		if self.current > 0 {
 			self.go_to_slide(ui, self.current - 1);
 		}
 	}
 
 	/// Toggles the slide navigator sidebar.
-	pub fn toggle_nav<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn toggle_nav(&mut self, ui: &mut Document) {
 		self.nav_open = !self.nav_open;
 		ui.toggle_class(self.nav, "ed-off", !self.nav_open);
 		ui.toggle_class(self.nav_btn, "on", self.nav_open);
@@ -400,7 +456,7 @@ impl SlidesView {
 	}
 
 	/// Toggles the speaker notes drawer.
-	pub fn toggle_notes<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn toggle_notes(&mut self, ui: &mut Document) {
 		self.notes_pinned = true;
 		self.notes_open = !self.notes_open;
 		self.sync_notes_visibility(ui);
@@ -409,7 +465,7 @@ impl SlidesView {
 
 	/// Per-frame tick: lands background parse results and decodes/paints
 	/// embedded slide pictures. Returns `true` while background work is active.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn tick(&mut self, ui: &mut Document) -> bool {
 		let mut busy = false;
 		if let Some(reading) = &self.reading {
 			let mut out = None;
@@ -459,7 +515,7 @@ impl SlidesView {
 
 	/// Post-layout pass: resizes `.ed-slides-page` to preserve the
 	/// presentation's exact aspect ratio inside `.ed-slides-stage-wrap`.
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn fit(&mut self, ui: &mut Document) {
 		let Some(pres) = &self.presentation else {
 			return;
 		};
@@ -494,14 +550,14 @@ impl SlidesView {
 	}
 
 	/// Releases uploaded GPU picture textures before unmounting.
-	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn release(&mut self, ui: &mut Document) {
 		self.pictures.borrow_mut().release(ui);
 		self.pending_pics.clear();
 		self.pic_nodes.clear();
 	}
 
 	/// Resets DOM and state before loading new bytes.
-	fn clear<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn clear(&mut self, ui: &mut Document) {
 		self.release(ui);
 		self.reading = None;
 		self.presentation = None;
@@ -510,9 +566,9 @@ impl SlidesView {
 		self.notes_pinned = false;
 		self.fitted_size = None;
 		self.thumbs.clear();
-		ui.clear_children(self.nav_list);
-		ui.clear_children(self.page);
-		ui.clear_children(self.notes_body);
+		clear_nav(ui, self.nav_list);
+		clear_page(ui, self.page);
+		clear_notes(ui, self.notes_body);
 		ui.remove_class(self.root, "loading");
 		ui.remove_class(self.root, "failed");
 		ui.remove_class(self.root, "empty");
@@ -524,17 +580,29 @@ impl SlidesView {
 
 	/// Installs a parsed [`Presentation`], builds the slide navigator and draws
 	/// slide 0.
-	fn apply_presentation<A: EditorHost>(&mut self, ui: &mut Ui<A>, pres: Presentation) {
+	fn apply_presentation(&mut self, ui: &mut Document, pres: Presentation) {
 		ui.remove_class(self.root, "loading");
 		let total = pres.slides.len();
 		if total == 0 {
 			self.presentation = Some(pres);
 			ui.add_class(self.root, "empty");
-			ui.clear_children(self.page);
-			ui!(ui, self.page =>
-				<div class="ed-slides-empty" role="status">
-					{stencil_i18n::tr!("data_slides.no_slides")}
-				</div>
+			self.page_gen = self.page_gen.wrapping_add(1);
+			let g = self.page_gen;
+			let page = self.page;
+			ui.reconcile_children(
+				page,
+				std::iter::once((page, (g, 0usize), PageChild::Empty)),
+				|ui, parent, _, _| {
+					let empty = ui.create(Tag::Div);
+					ui.append(parent, empty);
+					ui!(patch ui, empty =>
+						<div class="ed-slides-empty" role="status">
+							{stencil_i18n::tr!("data_slides.no_slides")}
+						</div>
+					);
+					empty
+				},
+				|_, _, _, _| {},
 			);
 			self.sync_toolbar(ui);
 			return;
@@ -547,47 +615,66 @@ impl SlidesView {
 	}
 
 	/// Populates the left slide navigator thumbnails.
-	fn build_navigator<A: EditorHost>(&mut self, ui: &mut Ui<A>, pres: &Presentation) {
-		ui.clear_children(self.nav_list);
+	fn build_navigator(&mut self, ui: &mut Document, pres: &Presentation) {
+		self.nav_gen = self.nav_gen.wrapping_add(1);
+		let g = self.nav_gen;
+		let nav_list = self.nav_list;
+		let root = self.root;
 		self.thumbs.clear();
-		let id = self.id;
-		for (idx, slide) in pres.slides.iter().enumerate() {
-			let num = (idx + 1).to_string();
-			let title = slide.title.clone();
-			let preview = slide.title.clone();
-			let r = ui!(ui, self.nav_list =>
-				<button class="ed-slides-thumb" role="option" aria-selected="false"
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| {
-						if let Some(SlidesMut { ui, view }) = app.slides(id) {
-							view.go_to_slide(ui, idx);
-						}
-					}}>
-					<span class="ed-slides-thumb-num">{num}</span>
-					<div ref=card class="ed-slides-thumb-card">
-						<span class="ed-slides-thumb-preview">{preview}</span>
-					</div>
-					<span class="ed-slides-thumb-title">{title}</span>
-				</button>
-			);
-			if let Some(bg) = slide.background {
-				ui.style(r.card).set(P::BackgroundColor, Rgba::from(bg));
-			}
-			self.thumbs.push(r.root);
-		}
+		let mut thumbs = Vec::with_capacity(pres.slides.len());
+		ui.reconcile_children(
+			nav_list,
+			pres
+				.slides
+				.iter()
+				.enumerate()
+				.map(|(idx, slide)| (nav_list, (g, idx), (idx, slide.title.clone(), slide.background))),
+			|ui, parent, _, (idx, title, background)| {
+				let idx = *idx;
+				let num = (idx + 1).to_string();
+				let preview = title.clone();
+				let mut card = NodeId::default();
+				let btn = ui.create(Tag::Button);
+				ui.append(parent, btn);
+				ui!(patch ui, btn =>
+					<button class="ed-slides-thumb" role="option" aria-selected="false"
+						on:pointerdown={|_, ev| ev.stop()}
+						on:click={move |ui, _| {
+							SlidesHandle::from_root(root).with(ui, |ui, view| {
+								view.go_to_slide(ui, idx);
+							});
+						}}>
+						<span class="ed-slides-thumb-num">{num}</span>
+						<div ref={&mut card} class="ed-slides-thumb-card">
+							<span class="ed-slides-thumb-preview">{preview}</span>
+						</div>
+						<span class="ed-slides-thumb-title">{title.clone()}</span>
+					</button>
+				);
+				if let Some(bg) = background {
+					ui.style(card).set(P::BackgroundColor, Rgba::from(*bg));
+				}
+				thumbs.push(btn);
+				btn
+			},
+			|_, _, _, _| {},
+		);
+		self.thumbs = thumbs;
 	}
 
 	/// Renders the active slide into [`Self::page`], updates speaker notes,
 	/// active thumbnail highlight and toolbar controls.
-	fn render_current_slide<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		ui.clear_children(self.page);
+	fn render_current_slide(&mut self, ui: &mut Document) {
 		self.pic_nodes.clear();
 		self.pending_pics.clear();
 
-		let Some(pres) = self.presentation.as_ref() else {
-			return;
-		};
-		let Some(slide) = pres.slides.get(self.current).cloned() else {
+		let Some(slide) = self
+			.presentation
+			.as_ref()
+			.and_then(|pres| pres.slides.get(self.current))
+			.cloned()
+		else {
+			clear_page(ui, self.page);
 			return;
 		};
 
@@ -597,98 +684,43 @@ impl SlidesView {
 			ui.style(self.page).clear(P::BackgroundColor);
 		}
 
+		self.page_gen = self.page_gen.wrapping_add(1);
+		let g = self.page_gen;
+		let page = self.page;
 		let scale = self.drawn_scale;
-		for element in &slide.elements {
-			match element {
-				SlideElement::Shape(shape) => self.mount_shape(ui, shape, scale),
-				SlideElement::Picture(pic) => self.mount_picture(ui, pic),
-				SlideElement::Table(tbl) => self.mount_table(ui, tbl, scale),
-			}
-		}
+		let pictures = Rc::clone(&self.pictures);
+		let mut pending_pics = HashSet::default();
+		let mut pic_nodes = Vec::new();
+		ui.reconcile_children(
+			page,
+			slide
+				.elements
+				.iter()
+				.cloned()
+				.enumerate()
+				.map(|(i, el)| (page, (g, i), PageChild::Element(el))),
+			|ui, parent, _, item| match item {
+				PageChild::Element(SlideElement::Shape(shape)) => mount_shape(ui, parent, shape, scale),
+				PageChild::Element(SlideElement::Picture(pic)) => {
+					let node = mount_picture(ui, parent, pic, &pictures, &mut pending_pics);
+					pic_nodes.push((node, pic.src.clone()));
+					node
+				},
+				PageChild::Element(SlideElement::Table(tbl)) => mount_table(ui, parent, tbl, scale),
+				PageChild::Empty | PageChild::Error(_) => unreachable!(),
+			},
+			|_, _, _, _| {},
+		);
+		self.pending_pics = pending_pics;
+		self.pic_nodes = pic_nodes;
 
 		self.render_notes(ui, &slide);
 		self.sync_toolbar(ui);
 		self.sync_active_thumb(ui);
 	}
 
-	/// Mounts one [`ShapeElement`] onto [`Self::page`].
-	fn mount_shape<A: 'static>(&self, ui: &mut Ui<A>, shape: &ShapeElement, scale: f32) {
-		let r = ui!(ui, self.page => <div class="ed-slides-shape"/>);
-		place_box(ui, r.root, shape.bounds);
-
-		let is_vector_shape =
-			!matches!(shape.kind, ShapeKind::Rect | ShapeKind::RoundRect | ShapeKind::Ellipse);
-		if is_vector_shape {
-			if let Some(svg) = build_shape_svg(shape) {
-				let bg = ui!(ui, r.root => <div class="ed-slides-shape-svg"/>).root;
-				ui.set_painted(bg, SvgShapePaint { svg });
-			}
-		} else {
-			if let Some(fill) = shape.fill {
-				ui.style(r.root).set(P::BackgroundColor, Rgba::from(fill));
-			}
-			if let Some(stroke) = shape.stroke {
-				let w = (stroke.width_pt * scale).clamp(1.0, 12.0);
-				ui.style(r.root)
-					.text(P::Border, &format!("{w:.1}px solid {}", stroke.color));
-			}
-			match shape.kind {
-				ShapeKind::RoundRect => {
-					let rad = (8.0 * scale).clamp(3.0, 20.0);
-					ui.style(r.root)
-						.text(P::BorderRadius, &format!("{rad:.1}px"));
-				},
-				ShapeKind::Ellipse => {
-					ui.style(r.root).text(P::BorderRadius, "50%");
-				},
-				_ => {},
-			}
-		}
-
-		let has_text = shape
-			.text
-			.iter()
-			.any(|p| p.runs.iter().any(|run| !run.text.is_empty()));
-		if !has_text {
-			return;
-		}
-		let body = ui!(ui, r.root => <div class="ed-slides-txbody"/>).root;
-		let justify = match shape.v_align {
-			VerticalAlign::Top => K::FlexStart,
-			VerticalAlign::Middle => K::Center,
-			VerticalAlign::Bottom => K::FlexEnd,
-		};
-		ui.style(body).set(P::JustifyContent, justify);
-		let default_pt = if shape.is_title {
-			DEFAULT_TITLE_PT
-		} else {
-			DEFAULT_BODY_PT
-		};
-		for para in &shape.text {
-			mount_paragraph(ui, body, para, default_pt, scale);
-		}
-	}
-
-	/// Mounts one [`PictureElement`] onto [`Self::page`] and requests async
-	/// decode through [`Self::pictures`].
-	fn mount_picture<A: 'static>(&mut self, ui: &mut Ui<A>, pic: &PictureElement) {
-		let r = ui!(ui, self.page => <div class="ed-slides-pic" role="img"/>);
-		place_box(ui, r.root, pic.bounds);
-		if !pic.alt.is_empty() {
-			ui.set_attr(r.root, "aria-label", pic.alt.clone());
-			ui.set_attr(r.root, "title", pic.alt.clone());
-		}
-		let state = self.pictures.borrow_mut().picture(&pic.src);
-		let loading = matches!(state, Picture::Loading { .. });
-		apply_picture_state(ui, r.root, state);
-		if loading {
-			self.pending_pics.insert(pic.src.clone());
-		}
-		self.pic_nodes.push((r.root, pic.src.clone()));
-	}
-
 	/// Refreshes any mounted picture nodes whose sources just finished decoding.
-	fn refresh_pictures<A: 'static>(&self, ui: &mut Ui<A>, landed: &HashSet<String>) {
+	fn refresh_pictures(&self, ui: &mut Document, landed: &HashSet<String>) {
 		for (node, src) in &self.pic_nodes {
 			if landed.contains(src) && ui.contains(*node) {
 				let state = self.pictures.borrow_mut().picture(src);
@@ -697,67 +729,61 @@ impl SlidesView {
 		}
 	}
 
-	/// Mounts one [`TableElement`] onto [`Self::page`] using CSS Grid.
-	fn mount_table<A: 'static>(&self, ui: &mut Ui<A>, tbl: &TableElement, scale: f32) {
-		let r = ui!(ui, self.page => <div class="ed-slides-tbl" role="table"/>);
-		place_box(ui, r.root, tbl.bounds);
-
-		let cols_css: String = tbl
-			.col_widths
-			.iter()
-			.map(|&w| format!("{:.2}fr", w.max(0.1)))
-			.collect::<Vec<_>>()
-			.join(" ");
-		ui.style(r.root).text(P::GridTemplateColumns, &cols_css);
-
-		for row in &tbl.rows {
-			for cell in &row.cells {
-				if cell.h_merge {
-					continue;
-				}
-				let cell_el = ui!(ui, r.root => <div class="ed-slides-cell" role="cell"/>).root;
-				if cell.grid_span > 1 {
-					ui.style(cell_el)
-						.text(P::GridColumn, &format!("span {}", cell.grid_span));
-				}
-				if let Some(fill) = cell.fill {
-					ui.style(cell_el).set(P::BackgroundColor, Rgba::from(fill));
-				}
-				for para in &cell.paragraphs {
-					mount_paragraph(ui, cell_el, para, 13.0, scale);
-				}
-			}
-		}
-	}
-
 	/// Updates the speaker notes drawer for `slide`.
-	fn render_notes<A: 'static>(&mut self, ui: &mut Ui<A>, slide: &Slide) {
-		ui.clear_children(self.notes_body);
+	fn render_notes(&mut self, ui: &mut Document, slide: &Slide) {
 		let has_notes = !slide.notes.is_empty();
 		if !self.notes_pinned {
 			self.notes_open = has_notes;
 		}
+		self.notes_gen = self.notes_gen.wrapping_add(1);
+		let g = self.notes_gen;
+		let notes_body = self.notes_body;
 		if has_notes {
-			for line in &slide.notes {
-				ui!(ui, self.notes_body => <p class="ed-slides-note-p">{line.clone()}</p>);
-			}
+			ui.reconcile_children(
+				notes_body,
+				slide
+					.notes
+					.iter()
+					.cloned()
+					.enumerate()
+					.map(|(i, line)| (notes_body, (g, i), (true, line))),
+				|ui, parent, _, (_, line)| {
+					let p = ui.create(Tag::P);
+					ui.append(parent, p);
+					ui!(patch ui, p => <p class="ed-slides-note-p">{line.clone()}</p>);
+					p
+				},
+				|_, _, _, _| {},
+			);
 		} else {
-			ui!(ui, self.notes_body =>
-				<p class="ed-slides-note-empty">{stencil_i18n::tr!("data_slides.no_notes")}</p>
+			ui.reconcile_children(
+				notes_body,
+				std::iter::once((
+					notes_body,
+					(g, 0usize),
+					(false, stencil_i18n::tr!("data_slides.no_notes").into_owned()),
+				)),
+				|ui, parent, _, (_, empty)| {
+					let p = ui.create(Tag::P);
+					ui.append(parent, p);
+					ui!(patch ui, p => <p class="ed-slides-note-empty">{empty.clone()}</p>);
+					p
+				},
+				|_, _, _, _| {},
 			);
 		}
 		self.sync_notes_visibility(ui);
 	}
 
 	/// Applies [`Self::notes_open`] visibility to the notes panel and button.
-	fn sync_notes_visibility<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn sync_notes_visibility(&self, ui: &mut Document) {
 		ui.toggle_class(self.notes_panel, "ed-off", !self.notes_open);
 		ui.toggle_class(self.notes_btn, "on", self.notes_open);
 		ui.set_attr(self.notes_btn, "aria-pressed", if self.notes_open { "true" } else { "false" });
 	}
 
 	/// Updates the `"1 / N"` indicator and prev/next button disabled state.
-	fn sync_toolbar<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn sync_toolbar(&self, ui: &mut Document) {
 		let total = self.slide_count();
 		if total == 0 {
 			ui.set_text(self.readout, "—");
@@ -772,7 +798,7 @@ impl SlidesView {
 	}
 
 	/// Highlights the active thumbnail in [`Self::thumbs`].
-	fn sync_active_thumb<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn sync_active_thumb(&self, ui: &mut Document) {
 		for (i, &thumb) in self.thumbs.iter().enumerate() {
 			let active = i == self.current;
 			ui.toggle_class(thumb, "active", active);
@@ -781,25 +807,199 @@ impl SlidesView {
 	}
 
 	/// Shows a read failure card inside `.ed-slides-page`.
-	fn fail<A: 'static>(&self, ui: &mut Ui<A>, why: &str) {
+	fn fail(&mut self, ui: &mut Document, why: &str) {
 		tracing::warn!(error = why, "cannot read a presentation");
 		ui.remove_class(self.root, "loading");
 		ui.add_class(self.root, "failed");
-		ui.clear_children(self.page);
-		ui!(ui, self.page =>
-			<div class="ed-err" role="status">
-				<span class="ed-err-ic"><i:layers/></span>
-				<div class="ed-err-t">{stencil_i18n::tr!("data_slides.read_failed")}</div>
-				<div class="ed-err-s">{why.to_owned()}</div>
-			</div>
+		self.page_gen = self.page_gen.wrapping_add(1);
+		let g = self.page_gen;
+		let page = self.page;
+		ui.reconcile_children(
+			page,
+			std::iter::once((page, (g, 0usize), PageChild::Error(why.to_owned()))),
+			|ui, parent, _, child| match child {
+				PageChild::Error(why) => {
+					let err = ui.create(Tag::Div);
+					ui.append(parent, err);
+					ui!(patch ui, err =>
+						<div class="ed-err" role="status">
+							<span class="ed-err-ic"><i:layers/></span>
+							<div class="ed-err-t">{stencil_i18n::tr!("data_slides.read_failed")}</div>
+							<div class="ed-err-s">{why.clone()}</div>
+						</div>
+					);
+					err
+				},
+				_ => unreachable!(),
+			},
+			|_, _, _, _| {},
 		);
 		self.sync_toolbar(ui);
 	}
 }
 
+/// Clears all thumbnails in `.ed-slides-nav-list`.
+fn clear_nav(ui: &mut Document, nav_list: NodeId) {
+	ui.reconcile_children(
+		nav_list,
+		std::iter::empty::<(NodeId, (u64, usize), (usize, String, Option<Rgba8>))>(),
+		|_, _, _, _| unreachable!(),
+		|_, _, _, _| {},
+	);
+}
+
+/// Clears all children in `.ed-slides-page`.
+fn clear_page(ui: &mut Document, page: NodeId) {
+	ui.reconcile_children(
+		page,
+		std::iter::empty::<(NodeId, (u64, usize), PageChild)>(),
+		|_, _, _, _| unreachable!(),
+		|_, _, _, _| {},
+	);
+}
+
+/// Clears all note paragraphs in `.ed-slides-notes-body`.
+fn clear_notes(ui: &mut Document, notes_body: NodeId) {
+	ui.reconcile_children(
+		notes_body,
+		std::iter::empty::<(NodeId, (u64, usize), (bool, String))>(),
+		|_, _, _, _| unreachable!(),
+		|_, _, _, _| {},
+	);
+}
+
+/// Mounts one [`ShapeElement`] onto `parent`.
+fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f32) -> NodeId {
+	let shape_el = ui.create(Tag::Div);
+	ui.append(parent, shape_el);
+	ui!(patch ui, shape_el => <div class="ed-slides-shape"/>);
+	place_box(ui, shape_el, shape.bounds);
+
+	let is_vector_shape =
+		!matches!(shape.kind, ShapeKind::Rect | ShapeKind::RoundRect | ShapeKind::Ellipse);
+	if is_vector_shape {
+		if let Some(svg) = build_shape_svg(shape) {
+			let bg = ui.create(Tag::Div);
+			ui.append(shape_el, bg);
+			ui!(patch ui, bg => <div class="ed-slides-shape-svg"/>);
+			ui.set_painted(bg, SvgShapePaint { svg });
+		}
+	} else {
+		if let Some(fill) = shape.fill {
+			ui.style(shape_el).set(P::BackgroundColor, Rgba::from(fill));
+		}
+		if let Some(stroke) = shape.stroke {
+			let w = (stroke.width_pt * scale).clamp(1.0, 12.0);
+			ui.style(shape_el)
+				.text(P::Border, &format!("{w:.1}px solid {}", stroke.color));
+		}
+		match shape.kind {
+			ShapeKind::RoundRect => {
+				let rad = (8.0 * scale).clamp(3.0, 20.0);
+				ui.style(shape_el)
+					.text(P::BorderRadius, &format!("{rad:.1}px"));
+			},
+			ShapeKind::Ellipse => {
+				ui.style(shape_el).text(P::BorderRadius, "50%");
+			},
+			_ => {},
+		}
+	}
+
+	let has_text = shape
+		.text
+		.iter()
+		.any(|p| p.runs.iter().any(|run| !run.text.is_empty()));
+	if !has_text {
+		return shape_el;
+	}
+	let body = ui.create(Tag::Div);
+	ui.append(shape_el, body);
+	ui!(patch ui, body => <div class="ed-slides-txbody"/>);
+	let justify = match shape.v_align {
+		VerticalAlign::Top => K::FlexStart,
+		VerticalAlign::Middle => K::Center,
+		VerticalAlign::Bottom => K::FlexEnd,
+	};
+	ui.style(body).set(P::JustifyContent, justify);
+	let default_pt = if shape.is_title {
+		DEFAULT_TITLE_PT
+	} else {
+		DEFAULT_BODY_PT
+	};
+	for para in &shape.text {
+		mount_paragraph(ui, body, para, default_pt, scale);
+	}
+	shape_el
+}
+
+/// Mounts one [`PictureElement`] onto `parent` and requests async decode
+/// through `pictures`.
+fn mount_picture(
+	ui: &mut Document,
+	parent: NodeId,
+	pic: &PictureElement,
+	pictures: &Rc<RefCell<Pictures>>,
+	pending_pics: &mut HashSet<String>,
+) -> NodeId {
+	let pic_el = ui.create(Tag::Div);
+	ui.append(parent, pic_el);
+	ui!(patch ui, pic_el => <div class="ed-slides-pic" role="img"/>);
+	place_box(ui, pic_el, pic.bounds);
+	if !pic.alt.is_empty() {
+		ui.set_attr(pic_el, "aria-label", pic.alt.clone());
+		ui.set_attr(pic_el, "title", pic.alt.clone());
+	}
+	let state = pictures.borrow_mut().picture(&pic.src);
+	let loading = matches!(state, Picture::Loading { .. });
+	apply_picture_state(ui, pic_el, state);
+	if loading {
+		pending_pics.insert(pic.src.clone());
+	}
+	pic_el
+}
+
+/// Mounts one [`TableElement`] onto `parent` using CSS Grid.
+fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32) -> NodeId {
+	let tbl_el = ui.create(Tag::Div);
+	ui.append(parent, tbl_el);
+	ui!(patch ui, tbl_el => <div class="ed-slides-tbl" role="table"/>);
+	place_box(ui, tbl_el, tbl.bounds);
+
+	let cols_css: String = tbl
+		.col_widths
+		.iter()
+		.map(|&w| format!("{:.2}fr", w.max(0.1)))
+		.collect::<Vec<_>>()
+		.join(" ");
+	ui.style(tbl_el).text(P::GridTemplateColumns, &cols_css);
+
+	for row in &tbl.rows {
+		for cell in &row.cells {
+			if cell.h_merge {
+				continue;
+			}
+			let cell_el = ui.create(Tag::Div);
+			ui.append(tbl_el, cell_el);
+			ui!(patch ui, cell_el => <div class="ed-slides-cell" role="cell"/>);
+			if cell.grid_span > 1 {
+				ui.style(cell_el)
+					.text(P::GridColumn, &format!("span {}", cell.grid_span));
+			}
+			if let Some(fill) = cell.fill {
+				ui.style(cell_el).set(P::BackgroundColor, Rgba::from(fill));
+			}
+			for para in &cell.paragraphs {
+				mount_paragraph(ui, cell_el, para, 13.0, scale);
+			}
+		}
+	}
+	tbl_el
+}
+
 /// Applies percentage coordinates from `bounds` onto an absolutely positioned
 /// slide child element.
-fn place_box<A: 'static>(ui: &mut Ui<A>, node: NodeId, bounds: BoxPct) {
+fn place_box(ui: &mut Document, node: NodeId, bounds: BoxPct) {
 	ui.style(node)
 		.set(P::Left, Length::Percent(bounds.x))
 		.set(P::Top, Length::Percent(bounds.y))
@@ -808,14 +1008,16 @@ fn place_box<A: 'static>(ui: &mut Ui<A>, node: NodeId, bounds: BoxPct) {
 }
 
 /// Mounts one [`Paragraph`] inside a text body or table cell.
-fn mount_paragraph<A: 'static>(
-	ui: &mut Ui<A>,
+fn mount_paragraph(
+	ui: &mut Document,
 	parent: NodeId,
 	para: &Paragraph,
 	default_pt: f32,
 	scale: f32,
 ) {
-	let p = ui!(ui, parent => <div class="ed-slides-p"/>).root;
+	let p = ui.create(Tag::Div);
+	ui.append(parent, p);
+	ui!(patch ui, p => <div class="ed-slides-p"/>);
 	let align = match para.align {
 		TextAlign::Left => K::Left,
 		TextAlign::Center => K::Center,
@@ -832,18 +1034,24 @@ fn mount_paragraph<A: 'static>(
 			Bullet::Char(ch) => format!("{ch} "),
 			Bullet::Number(n) => format!("{n}. "),
 		};
-		let b_el = ui!(ui, p => <span class="ed-slides-bullet">{marker}</span>).root;
+		let b_el = ui.create(Tag::Span);
+		ui.append(p, b_el);
+		ui!(patch ui, b_el => <span class="ed-slides-bullet">{marker}</span>);
 		let px = (default_pt * scale).clamp(8.0, 96.0);
 		ui.style(b_el).set(P::FontSize, px);
 	}
 	if para.runs.is_empty() {
-		let sp = ui!(ui, p => <span class="ed-slides-run">"\u{a0}"</span>).root;
+		let sp = ui.create(Tag::Span);
+		ui.append(p, sp);
+		ui!(patch ui, sp => <span class="ed-slides-run">"\u{a0}"</span>);
 		let px = (default_pt * scale).clamp(8.0, 96.0);
 		ui.style(sp).set(P::FontSize, px);
 		return;
 	}
 	for run in &para.runs {
-		let span = ui!(ui, p => <span class="ed-slides-run">{run.text.clone()}</span>).root;
+		let span = ui.create(Tag::Span);
+		ui.append(p, span);
+		ui!(patch ui, span => <span class="ed-slides-run">{run.text.clone()}</span>);
 		let pt = run.font_size_pt.unwrap_or(default_pt);
 		let px = (pt * scale).clamp(7.0, 120.0);
 		let mut st = ui.style(span);
@@ -873,7 +1081,7 @@ fn mount_paragraph<A: 'static>(
 }
 
 /// Applies a [`Picture`] decode state to a mounted `.ed-slides-pic` node.
-fn apply_picture_state<A: 'static>(ui: &mut Ui<A>, node: NodeId, state: Picture) {
+fn apply_picture_state(ui: &mut Document, node: NodeId, state: Picture) {
 	match state {
 		Picture::Ready { key, size } => {
 			ui.remove_class(node, "loading");
@@ -972,39 +1180,38 @@ fn rgba_svg_hex(color: Rgba8) -> String {
 }
 
 /// Handles slide keyboard navigation on `.ed-slides`.
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let Some(key) = ev.key else {
 		return;
 	};
-	let Some(SlidesMut { ui, view }) = app.slides(id) else {
-		return;
-	};
-	match key {
-		Key::Right | Key::PageDown | Key::Char(' ') => {
-			view.next_slide(ui);
-			ev.stop();
-			ev.prevent();
-		},
-		Key::Left | Key::PageUp => {
-			view.prev_slide(ui);
-			ev.stop();
-			ev.prevent();
-		},
-		Key::Home => {
-			view.go_to_slide(ui, 0);
-			ev.stop();
-			ev.prevent();
-		},
-		Key::End => {
-			let last = view.slide_count().saturating_sub(1);
-			view.go_to_slide(ui, last);
-			ev.stop();
-			ev.prevent();
-		},
-		_ => {},
+	let handled = SlidesHandle::from_root(root)
+		.with(ui, |ui, view| match key {
+			Key::Right | Key::PageDown | Key::Char(' ') => {
+				view.next_slide(ui);
+				true
+			},
+			Key::Left | Key::PageUp => {
+				view.prev_slide(ui);
+				true
+			},
+			Key::Home => {
+				view.go_to_slide(ui, 0);
+				true
+			},
+			Key::End => {
+				let last = view.slide_count().saturating_sub(1);
+				view.go_to_slide(ui, last);
+				true
+			},
+			_ => false,
+		})
+		.unwrap_or(false);
+	if handled {
+		ev.stop();
+		ev.prevent();
 	}
 }
 
@@ -1034,79 +1241,57 @@ impl work::Task for ReadTask {
 mod tests {
 	use std::time::Duration;
 
-	use stencil_code::{CodeHost, CodeMut, Kind, MenuContext, Mode};
-	use stencil_textbuf::Transaction;
-	use stencil_ui::HasUi;
+	use stencil_code::{Kind, Mode};
 
 	use super::{super::tests::synthetic_pptx, *};
-	use crate::{EditorMut, FileAction, FileView, SaveRequest};
+	use crate::{EditorSource, FileHandle, FileView};
 
-	struct App {
-		ui:   Ui<Self>,
-		file: Option<FileView>,
+	struct Harness {
+		doc:  Document,
+		file: FileHandle,
 	}
 
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
+	impl Harness {
+		fn slides(&self) -> Option<SlidesHandle> {
+			self.file.view(&self.doc)?.slides()
 		}
 	}
 
-	impl CodeHost for App {
-		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
-			None
-		}
-
-		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
-
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-		fn menu(&mut self, _id: u64, _x: f32, _y: f32, _at: MenuContext) {}
-	}
-
-	impl EditorHost for App {
-		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-			Some(EditorMut { ui: &mut self.ui, view: self.file.as_mut()?, doc: None })
-		}
-
-		fn save(&mut self, _id: u64, _req: SaveRequest) {}
-
-		fn mode(&mut self, _id: u64, _mode: Mode) {}
-
-		fn action(&mut self, _id: u64, _action: FileAction) {}
-
-		fn waker(&self) -> Wake {
-			Wake::Noop
-		}
-	}
-
-	fn mount_slides(bytes: Arc<[u8]>) -> App {
-		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
-		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
-		ui.set_viewport(1000.0, 700.0, 1.0);
-		let body = ui.body();
-		ui.style(body)
+	fn mount_slides(bytes: Arc<[u8]>) -> Harness {
+		let mut doc = Document::new();
+		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+		stencil_kit::add_sheets(&mut doc, crate::SHEETS);
+		doc.set_viewport(1000.0, 700.0, 1.0);
+		let body = doc.body();
+		doc.style(body)
 			.set(P::Display, K::Flex)
 			.set(P::Height, 700.0);
-		let mut file =
-			FileView::mount(&mut ui, body, 1, Kind::Slides, Mode::Slides, false, Wake::Noop);
-		file.show_bytes(&mut ui, &bytes);
-		let mut app = App { ui, file: Some(file) };
+		let source: EditorSource = Rc::new(RefCell::new(None));
+		let file = FileView::mount(&mut doc, body, Kind::Slides, Mode::Slides, false, source);
+		file.with_view(&mut doc, |doc, view| view.show_bytes(doc, &bytes));
+		let mut app = Harness { doc, file };
 		settle(&mut app);
 		app
 	}
 
-	fn settle(app: &mut App) {
-		let base = app.ui.now;
+	fn settle(app: &mut Harness) {
+		let base = app.doc.now;
 		for step in 0..400 {
 			let now = base + f64::from(step) * 16.0;
-			app.ui.update(now);
-			let file = app.file.as_mut().expect("mounted");
-			let busy = file.tick(&mut app.ui, None, now, true);
-			file.fit(&mut app.ui, None);
-			app.ui.update(now);
-			if file.media_settled() && !busy {
+			app.doc.set_time(now);
+			app.doc.run_callbacks();
+			let busy = app.file.tick(&mut app.doc, now, true);
+			app.doc.begin_layout_batch();
+			app.doc.update(now);
+			app.doc.finish_layout(|doc| {
+				app.file
+					.with(doc, |doc, view, data| view.fit(doc, data.as_deref()));
+			});
+			let settled = app
+				.file
+				.view(&app.doc)
+				.is_some_and(|v| v.media_settled(&app.doc));
+			if settled && !busy {
 				return;
 			}
 			std::thread::sleep(Duration::from_millis(5));
@@ -1118,62 +1303,64 @@ mod tests {
 	fn slides_view_renders_navigates_and_toggles_notes() {
 		let bytes: Arc<[u8]> = Arc::from(synthetic_pptx());
 		let mut app = mount_slides(bytes);
-		let file = app.file.as_ref().expect("file");
-		assert!(file.media_settled());
-		assert_eq!(file.summary(), "1 / 3");
-		let slides = file.slides().expect("slides view");
-		assert_eq!(slides.slide_count(), 3);
-		assert_eq!(slides.current_slide(), 0);
-		// Slide 1 has speaker notes so the drawer auto-opens.
-		assert!(slides.notes_open());
-		assert!(slides.nav_open());
+		{
+			let file = app.file.view(&app.doc).expect("file");
+			assert!(file.media_settled(&app.doc));
+			assert_eq!(file.summary(&app.doc), "1 / 3");
+		}
+		let slides_h = app.slides().expect("slides view");
+		{
+			let slides = slides_h.get(&app.doc).unwrap();
+			assert_eq!(slides.slide_count(), 3);
+			assert_eq!(slides.current_slide(), 0);
+			// Slide 1 has speaker notes so the drawer auto-opens.
+			assert!(slides.notes_open());
+			assert!(slides.nav_open());
+		}
 
 		// Next slide advances to slide 2 (no notes -> auto-hides).
-		{
-			let slides = app.file.as_mut().unwrap().slides_mut().unwrap();
-			slides.next_slide(&mut app.ui);
+		slides_h.with(&mut app.doc, |doc, slides| {
+			slides.next_slide(doc);
 			assert_eq!(slides.current_slide(), 1);
 			assert!(!slides.notes_open());
-		}
-		assert_eq!(app.file.as_ref().unwrap().summary(), "2 / 3");
+		});
+		assert_eq!(app.file.view(&app.doc).unwrap().summary(&app.doc), "2 / 3");
 
 		// Jump to last slide (slide 3) and back via prev_slide.
-		{
-			let slides = app.file.as_mut().unwrap().slides_mut().unwrap();
-			slides.go_to_slide(&mut app.ui, 2);
+		slides_h.with(&mut app.doc, |doc, slides| {
+			slides.go_to_slide(doc, 2);
 			assert_eq!(slides.current_slide(), 2);
 			// Past end stays clamped.
-			slides.next_slide(&mut app.ui);
+			slides.next_slide(doc);
 			assert_eq!(slides.current_slide(), 2);
-			slides.prev_slide(&mut app.ui);
+			slides.prev_slide(doc);
 			assert_eq!(slides.current_slide(), 1);
-			slides.go_to_slide(&mut app.ui, 0);
+			slides.go_to_slide(doc, 0);
 			assert_eq!(slides.current_slide(), 0);
 			// Before start stays clamped.
-			slides.prev_slide(&mut app.ui);
+			slides.prev_slide(doc);
 			assert_eq!(slides.current_slide(), 0);
-		}
+		});
 
 		// Manual notes & navigator toggles.
-		{
-			let slides = app.file.as_mut().unwrap().slides_mut().unwrap();
-			slides.toggle_notes(&mut app.ui);
+		slides_h.with(&mut app.doc, |doc, slides| {
+			slides.toggle_notes(doc);
 			assert!(!slides.notes_open());
-			slides.toggle_notes(&mut app.ui);
+			slides.toggle_notes(doc);
 			assert!(slides.notes_open());
-			slides.toggle_nav(&mut app.ui);
+			slides.toggle_nav(doc);
 			assert!(!slides.nav_open());
-		}
+		});
 	}
 
 	#[test]
 	fn slides_view_handles_corrupt_bytes_gracefully() {
 		let bytes: Arc<[u8]> = Arc::from(b"PK\x03\x04not-a-valid-pptx".as_slice());
 		let app = mount_slides(bytes);
-		let file = app.file.as_ref().expect("file");
-		assert!(file.media_settled());
-		let slides = file.slides().expect("slides view");
+		let file = app.file.view(&app.doc).expect("file");
+		assert!(file.media_settled(&app.doc));
+		let slides = file.slides().expect("slides view").get(&app.doc).unwrap();
 		assert_eq!(slides.slide_count(), 0);
-		assert!(app.ui.has_class(slides.root(), "failed"));
+		assert!(app.doc.has_class(slides.root(), "failed"));
 	}
 }

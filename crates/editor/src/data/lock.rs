@@ -35,16 +35,17 @@ use stencil_deps::{
 };
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_thread::Wake;
-use stencil_ui::{Event, EventKind, Items, Key, NodeId, ScrollBlock, Tag, Ui, ui};
+use stencil_ui::{Document, Event, EventKind, Items, Key, NodeId, ScrollBlock, Tag, ui};
 
 use self::model::{Delta, Entry, Scope};
 use super::{
 	Net, Show,
 	form::{Job, Poll},
+	replace_children,
 };
-use crate::{EditorHost, EditorMut};
+use crate::host::{EditorAction, with_state};
 
 /// A list row's height (px).
 const ROW: f32 = 28.0;
@@ -85,10 +86,44 @@ impl Parsed {
 	}
 }
 
+/// A mounted [`LockView`]: the `Copy` handle apps use to reach its state on
+/// its `.ed-dl` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LockHandle {
+	root: NodeId,
+}
+
+impl LockHandle {
+	/// Wraps an already-mounted `.ed-dl` root node as a [`LockHandle`].
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// The `.ed-dl` root element.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// The package explorer, when mounted and not lent out.
+	#[must_use]
+	pub fn view(self, doc: &Document) -> Option<&LockView> {
+		doc.state::<LockView>(self.root)
+	}
+
+	/// Calls `f` with the UI document and package explorer.
+	pub fn with<R>(
+		self,
+		doc: &mut Document,
+		f: impl FnOnce(&mut Document, &mut LockView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// A lockfile's package explorer (see the module docs).
 pub struct LockView {
-	/// The host's block id.
-	id:       u64,
 	/// `.ed-dl`.
 	root:     NodeId,
 	/// The filter field.
@@ -130,40 +165,49 @@ pub struct LockView {
 }
 
 impl LockView {
-	/// Mounts block `id`'s explorer under `parent`; `waker` wakes the window
-	/// when off-thread parses and registry answers finish.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts the explorer under `parent`; `waker` wakes the window when
+	/// off-thread parses and registry answers finish.
+	pub fn mount(doc: &mut Document, parent: NodeId, waker: &Wake) -> LockHandle {
+		let (mut find, mut filter, mut scopes, mut summary, mut scroll, mut list, mut detail) = (
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+			NodeId::default(),
+		);
+		let root = ui!(retain doc, parent =>
 			<div class="ed-dl" role="region" aria-label={tr!("data_lock.region")}>
-				<div class="ed-dl-side">
-					<div class="ed-dl-find">
-						<i:search/>
-						<input ref=filter class="ed-dl-filter" type="search" autocomplete="off" spellcheck="false"
-							aria-label={tr!("data_lock.filter_label")}
-							on:input={move |app: &mut A, _| filtered(app, id)}
-							on:keydown={move |app: &mut A, ev| filter_key(app, id, ev)}/>
+				<div class="ed-dl-grid">
+					<div class="ed-dl-side">
+						<div ref={&mut find} class="ed-dl-find">
+							<input ref={&mut filter} class="ed-dl-filter" type="search" autocomplete="off" spellcheck="false"
+								aria-label={tr!("data_lock.filter_label")}/>
+						</div>
+						<div ref={&mut scopes} class="ed-dl-scopes" role="tablist"/>
+						<div ref={&mut summary} class="ed-dl-sum"/>
+						<div ref={&mut scroll} class="ed-dl-scroll" tabindex="0" role="listbox" aria-label={tr!("data_lock.region")}>
+							<div ref={&mut list} class="ed-dl-list"/>
+						</div>
 					</div>
-					<div ref=scopes class="ed-dl-scopes" role="tablist"/>
-					<div ref=summary class="ed-dl-sum"/>
-					<div class="ed-dl-scroll" tabindex="0" role="listbox" aria-label={tr!("data_lock.region")}
-						on:keydown={move |app: &mut A, ev| list_key(app, id, ev)}>
-						<div ref=list class="ed-dl-list"/>
-					</div>
+					<div ref={&mut detail} class="ed-dl-detail"/>
 				</div>
-				<div ref=detail class="ed-dl-detail" on:keydown={move |app: &mut A, ev| detail_key(app, id, ev)}/>
 			</div>
 		);
-		ui.observe_size(r.root, move |app: &mut A, _, size| {
-			with(app, id, |ui, v| ui.toggle_class(v.root, "narrow", size.w < 600.0));
-		});
-		Self {
-			id,
-			root: r.root,
-			filter: r.filter,
-			scopes: r.scopes,
-			summary: r.summary,
-			list: r.list,
-			detail: r.detail,
+		let search = IconHandle::mount(Icon::Search, doc, find).root;
+		doc.insert_before(find, search, Some(filter));
+		doc.on(filter, EventKind::Input, move |doc, _| filtered(doc, root));
+		doc.on(filter, EventKind::KeyDown, move |doc, ev| filter_key(doc, root, ev));
+		doc.on(scroll, EventKind::KeyDown, move |doc, ev| list_key(doc, root, ev));
+		doc.on(detail, EventKind::KeyDown, move |doc, ev| detail_key(doc, root, ev));
+		let view = Self {
+			root,
+			filter,
+			scopes,
+			summary,
+			list,
+			detail,
 			waker: waker.clone(),
 			seen: None,
 			job: None,
@@ -177,7 +221,9 @@ impl LockView {
 			net: Net::default(),
 			infos: HashMap::default(),
 			fetching: Vec::new(),
-		}
+		};
+		doc.set_state(root, view);
+		LockHandle { root }
 	}
 
 	/// The root element.
@@ -185,16 +231,16 @@ impl LockView {
 		self.root
 	}
 
+	/// The `Copy` handle for this view.
+	#[must_use]
+	pub const fn handle(&self) -> LockHandle {
+		LockHandle { root: self.root }
+	}
+
 	/// Shows the lockfile `text` at document `version` (its kind by
 	/// `show.path`, "Since HEAD" against `show.head`); cheap when `version`
 	/// is the one shown.
-	pub fn show<A: EditorHost>(
-		&mut self,
-		ui: &mut Ui<A>,
-		text: &str,
-		version: u64,
-		show: &Show<'_>,
-	) {
+	pub fn show(&mut self, doc: &mut Document, text: &str, version: u64, show: &Show<'_>) {
 		if *show.net != self.net {
 			self.net = show.net.clone();
 			self.infos.retain(|_, i| i.is_some());
@@ -217,7 +263,7 @@ impl LockView {
 			.map(|h| h.text(0..h.len()).into_owned())
 			.filter(|h| *h != text);
 		tracing::debug!(bytes = text.len(), name = name.as_str(), "lockfile read");
-		ui.add_class(self.root, "loading");
+		doc.add_class(self.root, "loading");
 		self.job = Some(Job::spawn(&self.waker, move || {
 			parse(&name, &text, head.as_deref(), dir.as_deref())
 		}));
@@ -225,22 +271,22 @@ impl LockView {
 
 	/// Applies finished parses and registry answers; true when anything
 	/// changed.
-	pub fn refresh<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
-		let parsed = self.took_parse(ui);
+	pub fn refresh(&mut self, doc: &mut Document) -> bool {
+		let parsed = self.took_parse(doc);
 		let answered = self.took_infos();
 		if answered {
-			self.render_detail(ui);
+			self.render_detail(doc);
 		}
 		parsed || answered
 	}
 
 	/// Applies a finished parse.
-	fn took_parse<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	fn took_parse(&mut self, doc: &mut Document) -> bool {
 		let Some(Poll::Done(out)) = self.job.as_ref().map(Job::poll) else {
 			return false;
 		};
 		self.job = None;
-		ui.remove_class(self.root, "loading");
+		doc.remove_class(self.root, "loading");
 		match out {
 			Some(Ok(parsed)) => {
 				let keep = self.selected_name();
@@ -256,12 +302,12 @@ impl LockView {
 				}
 				self.error = None;
 				self.data = Some(Arc::new(parsed));
-				self.relist(ui, keep.as_deref());
+				self.relist(doc, keep.as_deref());
 			},
 			Some(Err(error)) => {
 				self.error = Some(error);
 				self.data = None;
-				self.relist(ui, None);
+				self.relist(doc, None);
 			},
 			None => {},
 		}
@@ -289,9 +335,9 @@ impl LockView {
 	}
 
 	/// Gives the explorer the keyboard.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		if let Some(scroll) = ui.parent(self.list) {
-			ui.focus(scroll);
+	pub fn focus(&self, doc: &mut Document) {
+		if let Some(scroll) = doc.parent(self.list) {
+			doc.focus(scroll);
 		}
 	}
 
@@ -301,9 +347,9 @@ impl LockView {
 	}
 
 	/// Opens the package filter (⌘F).
-	pub fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		ui.focus(self.filter);
-		ui.select_input(self.filter);
+	pub fn open_find(&mut self, doc: &mut Document) {
+		doc.focus(self.filter);
+		doc.select_input(self.filter);
 	}
 
 	/// The selected package's name.
@@ -315,13 +361,13 @@ impl LockView {
 
 	/// Lists the scope again, keeping the package named `keep` selected
 	/// when it is still listed.
-	fn relist<A: EditorHost>(&mut self, ui: &mut Ui<A>, keep: Option<&str>) {
-		self.render_scopes(ui);
+	fn relist(&mut self, doc: &mut Document, keep: Option<&str>) {
+		self.render_scopes(doc);
 		let Some(data) = self.data.clone() else {
 			self.entries.clear();
 			self.sel = None;
-			self.fill(ui);
-			self.render_detail(ui);
+			self.fill(doc);
+			self.render_detail(doc);
 			return;
 		};
 		self.entries = model::entries(
@@ -348,21 +394,22 @@ impl LockView {
 			})
 			.or_else(|| (!self.entries.is_empty()).then_some(0));
 		let placeholder = tr!("data_lock.filter", n = data.lock.packages.len());
-		ui.set_attr(self.filter, "placeholder", placeholder);
-		self.fill(ui);
-		self.select(ui, self.sel);
+		doc.set_attr(self.filter, "placeholder", placeholder);
+		self.fill(doc);
+		self.select(doc, self.sel);
 	}
 
 	/// The scope tabs and the summary line.
-	fn render_scopes<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		let id = self.id;
-		ui.clear_children(self.scopes);
-		ui.clear_children(self.summary);
-		let Some(data) = &self.data else {
-			if let Some(error) = &self.error {
-				let s = el(ui, self.summary, Tag::Span, "bad");
-				ui.set_text(s, &tr!("data_lock.failed", error = error.as_str()));
-			}
+	fn render_scopes(&self, doc: &mut Document) {
+		let root = self.root;
+		let Some(data) = self.data.as_ref() else {
+			replace_children(doc, self.scopes, |_, _| {});
+			replace_children(doc, self.summary, |doc, summary| {
+				if let Some(error) = &self.error {
+					let s = el(doc, summary, Tag::Span, "bad");
+					doc.set_text(s, &tr!("data_lock.failed", error = error.as_str()));
+				}
+			});
 			return;
 		};
 		let mut tabs = vec![(Scope::All, tr!("data_lock.all"), data.lock.packages.len())];
@@ -373,28 +420,29 @@ impl LockView {
 		if data.members >= 2 {
 			tabs.push((Scope::Workspace, tr!("data_lock.workspace"), data.members));
 		}
-		for (scope, label, n) in tabs {
-			let b = el(ui, self.scopes, Tag::Button, "ed-dl-scope tp-press");
-			ui.set_attr(b, "type", "button");
-			ui.set_attr(b, "role", "tab");
-			ui.toggle_class(b, "on", scope == self.scope);
-			ui.set_attr(b, "aria-selected", scope == self.scope);
-			let l = el(ui, b, Tag::Span, "");
-			ui.set_text(l, &label);
-			let c = el(ui, b, Tag::Span, "n");
-			ui.set_text(c, &n.to_string());
-			ui.on(b, EventKind::Click, move |app: &mut A, _| {
-				with(app, id, |ui, v| {
-					if v.scope != scope {
-						let keep = v.selected_name();
-						v.scope = scope;
-						v.relist(ui, keep.as_deref());
-					}
+		replace_children(doc, self.scopes, |doc, scopes| {
+			for (scope, label, n) in tabs {
+				let b = el(doc, scopes, Tag::Button, "ed-dl-scope tp-press");
+				doc.set_attr(b, "type", "button");
+				doc.set_attr(b, "role", "tab");
+				doc.toggle_class(b, "on", scope == self.scope);
+				doc.set_attr(b, "aria-selected", scope == self.scope);
+				let l = el(doc, b, Tag::Span, "");
+				doc.set_text(l, &label);
+				let c = el(doc, b, Tag::Span, "n");
+				doc.set_text(c, &n.to_string());
+				doc.on(b, EventKind::Click, move |doc, _| {
+					with(doc, root, |doc, v| {
+						if v.scope != scope {
+							let keep = v.selected_name();
+							v.scope = scope;
+							v.relist(doc, keep.as_deref());
+						}
+					});
 				});
-			});
-		}
-		let sum = self.summary;
-		match self.scope {
+			}
+		});
+		replace_children(doc, self.summary, |doc, sum| match self.scope {
 			Scope::Head => {
 				let count = |f: fn(&Change) -> bool| data.changes.iter().filter(|c| f(c)).count();
 				let updated = count(|c| matches!(c, Change::Updated(..)));
@@ -410,87 +458,92 @@ impl LockView {
 						continue;
 					}
 					if !first {
-						let s = el(ui, sum, Tag::Span, "sep");
-						ui.set_text(s, " · ");
+						let s = el(doc, sum, Tag::Span, "sep");
+						doc.set_text(s, " · ");
 					}
 					first = false;
-					let s = el(ui, sum, Tag::Span, class);
-					ui.set_text(s, &tr!(key, n = n));
+					let s = el(doc, sum, Tag::Span, class);
+					doc.set_text(s, &tr!(key, n = n));
 				}
 			},
 			Scope::All => {
-				let s = el(ui, sum, Tag::Span, "");
-				ui.set_text(
+				let s = el(doc, sum, Tag::Span, "");
+				doc.set_text(
 					s,
 					&tr!("data_lock.summary_all", n = data.lock.packages.len(), members = data.members),
 				);
 			},
 			Scope::Workspace => {
-				let s = el(ui, sum, Tag::Span, "");
+				let s = el(doc, sum, Tag::Span, "");
 				let outside = data.lock.packages.len() - data.members;
-				ui.set_text(s, &tr!("data_lock.summary_members", n = data.members, outside = outside));
+				doc.set_text(s, &tr!("data_lock.summary_members", n = data.members, outside = outside));
 			},
 			Scope::Dups => {
-				let s = el(ui, sum, Tag::Span, "");
-				ui.set_text(s, &tr!("data_lock.summary_dups", n = data.dups.len()));
+				let s = el(doc, sum, Tag::Span, "");
+				doc.set_text(s, &tr!("data_lock.summary_dups", n = data.dups.len()));
 			},
-		}
+		});
 	}
 
 	/// Remounts the list's rows.
-	fn fill<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		ui.take_items(self.list);
-		ui.clear_items(self.list);
-		ui.clear_children(self.list);
-		let zoom = ui.zoom_of(self.list);
+	fn fill(&self, doc: &mut Document) {
+		doc.take_items(self.list);
+		doc.clear_items(self.list);
+		let show_empty = self.entries.is_empty() && self.data.is_some();
+		replace_children(doc, self.list, |doc, list| {
+			if show_empty {
+				let e = el(doc, list, Tag::Div, "ed-dl-empty");
+				doc.set_text(e, &tr!("data_lock.empty"));
+			}
+		});
+		let zoom = doc.zoom_of(self.list);
 		let rev = self.seen.unwrap_or(0) ^ (self.scope as u64) << 48;
-		ui.sync_items(self.list, (0..self.entries.len()).map(|i| (i as u64, rev)), |_, _| {
-			zoom.window(ROW)
+		doc.sync_items(
+			self.list,
+			stencil_ui::ItemSelection::Widget,
+			(0..self.entries.len()).map(|i| (i as u64, rev)),
+			|_, _| zoom.window(ROW),
+		);
+		let root = self.root;
+		doc.set_items(self.list, Items {
+			mount:   Box::new(move |doc, i| mount_row(doc, root, i)),
+			unmount: Box::new(|doc, _, node| doc.remove(node)),
 		});
-		let id = self.id;
-		ui.set_items(self.list, Items {
-			mount:   Box::new(move |app: &mut A, i| mount_row(app, id, i)),
-			unmount: Box::new(|app: &mut A, _, node| app.ui().remove(node)),
-		});
-		if self.entries.is_empty() && self.data.is_some() {
-			let e = el(ui, self.list, Tag::Div, "ed-dl-empty");
-			ui.set_text(e, &tr!("data_lock.empty"));
-		}
 	}
 
 	/// Builds list row `i` (detached).
-	fn row<A: EditorHost>(&self, ui: &mut Ui<A>, i: usize) -> NodeId {
-		let row = ui.create(Tag::Div);
-		ui.add_class(row, "ed-dl-row");
-		ui.set_attr(row, "role", "option");
+	fn row(&self, doc: &mut Document, i: usize) -> NodeId {
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "ed-dl-row");
+		doc.set_attr(row, "role", "option");
 		let (Some(data), Some(e)) = (&self.data, self.entries.get(i)) else {
 			return row;
 		};
-		ui.toggle_class(row, "sel", self.sel == Some(i));
-		let id = self.id;
-		ui.on(row, EventKind::Click, move |app: &mut A, _| {
-			with(app, id, |ui, v| {
-				v.select(ui, Some(i));
-				v.focus(ui);
+		doc.toggle_class(row, "sel", self.sel == Some(i));
+		let root = self.root;
+		doc.on(row, EventKind::Click, move |doc, _| {
+			with(doc, root, |doc, v| {
+				v.select(doc, Some(i));
+				v.focus(doc);
 			});
 		});
-		let glyph = el(ui, row, Tag::Span, "ed-dl-glyph");
+		let glyph = el(doc, row, Tag::Span, "ed-dl-glyph");
 		match e.delta {
 			Delta::Up => {
-				ui!(ui, glyph => <i:arrow-up/>);
+				IconHandle::mount(Icon::ArrowUp, doc, glyph);
 			},
 			Delta::Down => {
-				ui!(ui, glyph => <i:arrow-down/>);
+				IconHandle::mount(Icon::ArrowDown, doc, glyph);
 			},
 			Delta::Added => {
-				ui!(ui, glyph => <i:plus/>);
+				IconHandle::mount(Icon::Plus, doc, glyph);
 			},
 			Delta::Removed => {
-				ui!(ui, glyph => <i:minus/>);
+				IconHandle::mount(Icon::Minus, doc, glyph);
 			},
 			Delta::Same => {},
 		}
-		ui.add_class(row, match e.delta {
+		doc.add_class(row, match e.delta {
 			Delta::Up | Delta::Down => "up",
 			Delta::Added => "added",
 			Delta::Removed => "removed",
@@ -500,10 +553,10 @@ impl LockView {
 		let old = e
 			.old
 			.and_then(|o| data.head.as_ref().map(|h| &h.packages[o]));
-		let name = el(ui, row, Tag::Span, "ed-dl-name");
-		ui.set_text(name, e.name(&data.lock, data.head.as_ref()));
+		let name = el(doc, row, Tag::Span, "ed-dl-name");
+		doc.set_text(name, e.name(&data.lock, data.head.as_ref()));
 		if new.is_some_and(|p| p.member) {
-			ui.add_class(name, "member");
+			doc.add_class(name, "member");
 		}
 		if self.scope == Scope::Workspace
 			&& let Some(p) = new
@@ -512,44 +565,44 @@ impl LockView {
 				.as_deref()
 				.and_then(|d| model::folder_hint(&p.name, d))
 		{
-			ui.add_class(row, "dir");
-			let f = el(ui, row, Tag::Span, "ed-dl-dir");
-			ui.set_text(f, dir);
-			ui.set_attr(f, "title", dir.to_owned());
+			doc.add_class(row, "dir");
+			let f = el(doc, row, Tag::Span, "ed-dl-dir");
+			doc.set_text(f, dir);
+			doc.set_attr(f, "title", dir.to_owned());
 		}
-		let vers = el(ui, row, Tag::Span, "ed-dl-vers mono");
+		let vers = el(doc, row, Tag::Span, "ed-dl-vers mono");
 		match (old, new) {
 			(Some(o), Some(n)) => {
-				let a = el(ui, vers, Tag::Span, "old");
-				ui.set_text(a, &o.version);
-				ui!(ui, vers => <i:arrow-right/>);
-				let b = el(ui, vers, Tag::Span, "new");
-				ui.set_text(b, &n.version);
+				let a = el(doc, vers, Tag::Span, "old");
+				doc.set_text(a, &o.version);
+				IconHandle::mount(Icon::ArrowRight, doc, vers);
+				let b = el(doc, vers, Tag::Span, "new");
+				doc.set_text(b, &n.version);
 			},
-			(Some(p), None) | (None, Some(p)) => ui.set_text(vers, &p.version),
+			(Some(p), None) | (None, Some(p)) => doc.set_text(vers, &p.version),
 			(None, None) => {},
 		}
 		row
 	}
 
 	/// Selects row `i`, marking it and showing its detail.
-	fn select<A: EditorHost>(&mut self, ui: &mut Ui<A>, i: Option<usize>) {
+	fn select(&mut self, doc: &mut Document, i: Option<usize>) {
 		let old = self.sel;
 		self.sel = i.filter(|&i| i < self.entries.len());
 		if old != self.sel {
 			self.all_why = false;
 		}
-		if let Some(el) = old.and_then(|i| ui.item_element(self.list, i)) {
-			ui.remove_class(el, "sel");
+		if let Some(el) = old.and_then(|i| doc.item_element(self.list, i)) {
+			doc.remove_class(el, "sel");
 		}
 		if let Some(i) = self.sel {
-			if let Some(el) = ui.item_element(self.list, i) {
-				ui.add_class(el, "sel");
+			if let Some(el) = doc.item_element(self.list, i) {
+				doc.add_class(el, "sel");
 			}
-			ui.reveal_item(self.list, i, ScrollBlock::Nearest);
+			doc.reveal_item(self.list, i, ScrollBlock::Nearest);
 		}
 		self.ask_registry();
-		self.render_detail(ui);
+		self.render_detail(doc);
 	}
 
 	/// The selected package: its lock, its index there, and the other
@@ -601,253 +654,260 @@ impl LockView {
 	}
 
 	/// The selected package's detail.
-	fn render_detail<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		let id = self.id;
-		let d = self.detail;
-		ui.clear_children(d);
-		let Some((lock, pkg, from, entry)) = self.current() else {
-			if self.data.is_some() || self.error.is_some() {
+	fn render_detail(&self, doc: &mut Document) {
+		let root = self.root;
+		replace_children(doc, self.detail, |doc, d| {
+			let Some((lock, pkg, from, entry)) = self.current() else {
+				if self.data.is_some() || self.error.is_some() {
+					return;
+				}
+				let s = el(doc, d, Tag::Div, "ed-dl-wait");
+				doc.set_text(s, &tr!("data_lock.reading"));
+				return;
+			};
+			let data = self.data.as_deref();
+			let p = &lock.packages[pkg];
+			let info = self.infos.get(&p.name).and_then(Option::as_ref);
+			// Head: name, versions, chips, release notes.
+			let head = el(doc, d, Tag::Div, "ed-dl-dhead");
+			let title = el(doc, head, Tag::H2, "ed-dl-title");
+			doc.set_text(title, &p.name);
+			let vers = el(doc, head, Tag::Span, "ed-dl-dvers mono");
+			if let Some(from) = from {
+				let a = el(doc, vers, Tag::Span, "old");
+				doc.set_text(a, from);
+				IconHandle::mount(Icon::ArrowRight, doc, vers);
+			}
+			let b = el(doc, vers, Tag::Span, "new");
+			doc.set_text(b, &p.version);
+			let chip = el(doc, head, Tag::Span, "ed-dl-chip");
+			doc.set_text(chip, &model::source_label(p.source.as_deref(), p.member, lock.ecosystem));
+			match entry.delta {
+				Delta::Up | Delta::Down => {
+					let step = from.and_then(|f| model::step(f, &p.version));
+					let label = match (entry.delta, step) {
+						(Delta::Down, _) => Some(tr!("data_lock.downgrade")),
+						(_, Some(Jump::Major)) => Some(tr!("data_form.jump_major")),
+						(_, Some(Jump::Minor)) => Some(tr!("data_form.jump_minor")),
+						(_, Some(Jump::Patch)) => Some(tr!("data_form.jump_patch")),
+						_ => None,
+					};
+					if let Some(label) = label {
+						let c = el(doc, head, Tag::Span, "ed-dl-chip step");
+						doc.toggle_class(
+							c,
+							"major",
+							step == Some(Jump::Major) || entry.delta == Delta::Down,
+						);
+						doc.set_text(c, &label);
+					}
+				},
+				Delta::Added => {
+					let c = el(doc, head, Tag::Span, "ed-dl-chip added");
+					doc.set_text(c, &tr!("data_lock.added_chip"));
+				},
+				Delta::Removed => {
+					let c = el(doc, head, Tag::Span, "ed-dl-chip removed");
+					doc.set_text(c, &tr!("data_lock.removed_chip"));
+				},
+				Delta::Same => {},
+			}
+			el(doc, head, Tag::Span, "ed-dl-gap");
+			let manifest = data.filter(|_| p.member).and_then(|d| d.manifest(p));
+			if let Some(open) = manifest.clone() {
+				let file = open
+					.file_name()
+					.map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+				let b = button(doc, head, "ed-dl-notes", move |doc| {
+					doc.emit(root, EditorAction::OpenBeside { path: open.clone(), key: Vec::new() });
+				});
+				doc.set_attr(b, "title", tr!("data_just.open_beside"));
+				IconHandle::mount(Icon::Split, doc, b);
+				let l = el(doc, b, Tag::Span, "");
+				doc.set_text(l, &tr!("data_lock.open_manifest", file = file.as_str()));
+			}
+			let notes = info.and_then(|i| i.notes(&stencil_deps::semver::Version::parse(&p.version)?));
+			if let Some(url) = notes {
+				let b = button(doc, head, "ed-dl-notes", move |doc| {
+					doc.emit(root, EditorAction::OpenUrl(url.clone()));
+				});
+				let l = el(doc, b, Tag::Span, "");
+				doc.set_text(l, &tr!("data_lock.release_notes"));
+				IconHandle::mount(Icon::ArrowDiag, doc, b);
+			}
+			if let Some(desc) = info.and_then(|i| i.description.as_deref()) {
+				let p = el(doc, d, Tag::P, "ed-dl-desc");
+				doc.set_text(p, desc);
+			} else if p.member {
+				let line = el(doc, d, Tag::P, "ed-dl-desc");
+				doc.set_text(line, &tr!("data_lock.pulls_in", n = model::pulls_in(lock, pkg)));
+			}
+			// Why it's here.
+			if !p.member {
+				let total = lock.why(pkg, MAX_PATHS);
+				let sec =
+					section(doc, d, &tr!("data_lock.why"), &tr!("data_lock.paths", n = total.len()));
+				let shown = if self.all_why {
+					total.len()
+				} else {
+					PATHS.min(total.len())
+				};
+				for chain in &total[..shown] {
+					let line = el(doc, sec, Tag::Div, "ed-dl-chain");
+					for (i, &step) in chain.iter().enumerate() {
+						if i > 0 {
+							IconHandle::mount(Icon::ArrowRight, doc, line);
+						}
+						let q = &lock.packages[step];
+						let c = self.jump_chip(doc, line, &q.name);
+						doc.toggle_class(c, "member", q.member);
+						doc.toggle_class(c, "here", step == pkg);
+					}
+				}
+				if total.len() > shown {
+					let more = total.len() - shown;
+					let b = button(doc, sec, "ed-dl-more", move |doc| {
+						with(doc, root, |doc, v| {
+							v.all_why = true;
+							v.render_detail(doc);
+						});
+					});
+					doc.set_text(b, &tr!("data_lock.more_paths", n = more));
+				}
+			}
+			// Depends on (a member's fellow members apart), Required by.
+			let names = |ids: &[usize]| -> Vec<String> {
+				let mut v: Vec<String> = ids.iter().map(|&i| lock.packages[i].name.clone()).collect();
+				v.sort();
+				v.dedup();
+				v
+			};
+			let users = lock.dependents(pkg);
+			let several = lock.packages.iter().filter(|q| q.member).count() >= 2;
+			if p.member && several {
+				let (members, others) = model::member_deps(lock, pkg);
+				let n = members.len().to_string();
+				let sec = section(doc, d, &tr!("data_lock.workspace_deps"), &n);
+				self.chips(doc, sec, lock, &members);
+				let others = names(&others);
+				let sec = section(doc, d, &tr!("data_lock.other_deps"), &others.len().to_string());
+				self.links(doc, sec, &others);
+				let sec = section(doc, d, &tr!("data_lock.required_by"), &users.len().to_string());
+				self.chips(doc, sec, lock, &users);
+			} else {
+				let deps = names(&p.deps);
+				let users = names(&users);
+				for (title, list) in
+					[(tr!("data_lock.depends_on"), deps), (tr!("data_lock.required_by"), users)]
+				{
+					let sec = section(doc, d, &title, &list.len().to_string());
+					self.links(doc, sec, &list);
+				}
+			}
+			// Facts.
+			let needs = info
+				.and_then(|i| {
+					i.releases
+						.iter()
+						.find(|r| r.version.to_string() == p.version)
+				})
+				.and_then(|r| r.rust_version.clone());
+			if p.source.is_none() && p.checksum.is_none() && needs.is_none() && manifest.is_none() {
 				return;
 			}
-			let s = el(ui, d, Tag::Div, "ed-dl-wait");
-			ui.set_text(s, &tr!("data_lock.reading"));
-			return;
-		};
-		let data = self.data.as_deref();
-		let p = &lock.packages[pkg];
-		let info = self.infos.get(&p.name).and_then(Option::as_ref);
-		// Head: name, versions, chips, release notes.
-		let head = el(ui, d, Tag::Div, "ed-dl-dhead");
-		let title = el(ui, head, Tag::H2, "ed-dl-title");
-		ui.set_text(title, &p.name);
-		let vers = el(ui, head, Tag::Span, "ed-dl-dvers mono");
-		if let Some(from) = from {
-			let a = el(ui, vers, Tag::Span, "old");
-			ui.set_text(a, from);
-			ui!(ui, vers => <i:arrow-right/>);
-		}
-		let b = el(ui, vers, Tag::Span, "new");
-		ui.set_text(b, &p.version);
-		let chip = el(ui, head, Tag::Span, "ed-dl-chip");
-		ui.set_text(chip, &model::source_label(p.source.as_deref(), p.member, lock.ecosystem));
-		match entry.delta {
-			Delta::Up | Delta::Down => {
-				let step = from.and_then(|f| model::step(f, &p.version));
-				let label = match (entry.delta, step) {
-					(Delta::Down, _) => Some(tr!("data_lock.downgrade")),
-					(_, Some(Jump::Major)) => Some(tr!("data_form.jump_major")),
-					(_, Some(Jump::Minor)) => Some(tr!("data_form.jump_minor")),
-					(_, Some(Jump::Patch)) => Some(tr!("data_form.jump_patch")),
-					_ => None,
+			let facts = el(doc, d, Tag::Div, "ed-dl-facts");
+			let fact = |doc: &mut Document, label: &str, value: &str, title: &str| {
+				let k = el(doc, facts, Tag::Span, "k");
+				doc.set_text(k, label);
+				let v = el(doc, facts, Tag::Span, "v");
+				doc.set_text(v, value);
+				doc.set_attr(v, "title", title.to_owned());
+				v
+			};
+			if let Some(path) = &manifest {
+				let ws_root = data.and_then(|d| d.ws.as_ref()).map(|ws| ws.root.as_path());
+				let shown = ws_root
+					.and_then(|r| path.strip_prefix(r).ok())
+					.unwrap_or(path)
+					.to_string_lossy();
+				fact(doc, &tr!("data_lock.manifest"), &shown, &path.to_string_lossy());
+			}
+			if let Some(s) = &p.source {
+				fact(doc, &tr!("data_lock.source"), &model::middle(s, 64), s);
+			}
+			if let Some(c) = &p.checksum {
+				let v = fact(doc, &tr!("data_lock.checksum"), &model::middle(c, 27), c);
+				doc.add_class(v, "mono");
+			}
+			if let Some(need) = needs {
+				let have = data.and_then(|d| d.rust.clone());
+				let line = match have
+					.as_deref()
+					.and_then(|h| Some((h, model::fits(&need, h)?)))
+				{
+					Some((h, true)) => tr!("data_lock.fits", need = need.as_str(), have = h),
+					Some((h, false)) => tr!("data_lock.too_new", need = need.as_str(), have = h),
+					None => tr!("data_lock.needs_rust", need = need.as_str()),
 				};
-				if let Some(label) = label {
-					let c = el(ui, head, Tag::Span, "ed-dl-chip step");
-					ui.toggle_class(c, "major", step == Some(Jump::Major) || entry.delta == Delta::Down);
-					ui.set_text(c, &label);
-				}
-			},
-			Delta::Added => {
-				let c = el(ui, head, Tag::Span, "ed-dl-chip added");
-				ui.set_text(c, &tr!("data_lock.added_chip"));
-			},
-			Delta::Removed => {
-				let c = el(ui, head, Tag::Span, "ed-dl-chip removed");
-				ui.set_text(c, &tr!("data_lock.removed_chip"));
-			},
-			Delta::Same => {},
-		}
-		el(ui, head, Tag::Span, "ed-dl-gap");
-		let manifest = data.filter(|_| p.member).and_then(|d| d.manifest(p));
-		if let Some(open) = manifest.clone() {
-			let file = open
-				.file_name()
-				.map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-			let b = button(ui, head, "ed-dl-notes", move |app: &mut A| {
-				app.open_beside(id, &open, &[]);
-			});
-			ui.set_attr(b, "title", tr!("data_just.open_beside"));
-			ui!(ui, b => <i:split/>);
-			let l = el(ui, b, Tag::Span, "");
-			ui.set_text(l, &tr!("data_lock.open_manifest", file = file.as_str()));
-		}
-		let notes = info.and_then(|i| i.notes(&stencil_deps::semver::Version::parse(&p.version)?));
-		if let Some(url) = notes {
-			let b = button(ui, head, "ed-dl-notes", move |app: &mut A| app.open_url(&url));
-			let l = el(ui, b, Tag::Span, "");
-			ui.set_text(l, &tr!("data_lock.release_notes"));
-			ui!(ui, b => <i:arrow-diag/>);
-		}
-		if let Some(desc) = info.and_then(|i| i.description.as_deref()) {
-			let p = el(ui, d, Tag::P, "ed-dl-desc");
-			ui.set_text(p, desc);
-		} else if p.member {
-			let line = el(ui, d, Tag::P, "ed-dl-desc");
-			ui.set_text(line, &tr!("data_lock.pulls_in", n = model::pulls_in(lock, pkg)));
-		}
-		// Why it's here.
-		if !p.member {
-			let total = lock.why(pkg, MAX_PATHS);
-			let sec = section(ui, d, &tr!("data_lock.why"), &tr!("data_lock.paths", n = total.len()));
-			let shown = if self.all_why {
-				total.len()
-			} else {
-				PATHS.min(total.len())
-			};
-			for chain in &total[..shown] {
-				let line = el(ui, sec, Tag::Div, "ed-dl-chain");
-				for (i, &step) in chain.iter().enumerate() {
-					if i > 0 {
-						ui!(ui, line => <i:arrow-right/>);
-					}
-					let q = &lock.packages[step];
-					let c = self.jump_chip(ui, line, &q.name);
-					ui.toggle_class(c, "member", q.member);
-					ui.toggle_class(c, "here", step == pkg);
-				}
+				fact(doc, &tr!("data_lock.needs"), &line, "");
 			}
-			if total.len() > shown {
-				let more = total.len() - shown;
-				let b = button(ui, sec, "ed-dl-more", move |app: &mut A| {
-					with(app, id, |ui, v| {
-						v.all_why = true;
-						v.render_detail(ui);
-					});
-				});
-				ui.set_text(b, &tr!("data_lock.more_paths", n = more));
-			}
-		}
-		// Depends on (a member's fellow members apart), Required by.
-		let names = |ids: &[usize]| -> Vec<String> {
-			let mut v: Vec<String> = ids.iter().map(|&i| lock.packages[i].name.clone()).collect();
-			v.sort();
-			v.dedup();
-			v
-		};
-		let users = lock.dependents(pkg);
-		let several = lock.packages.iter().filter(|q| q.member).count() >= 2;
-		if p.member && several {
-			let (members, others) = model::member_deps(lock, pkg);
-			let n = members.len().to_string();
-			let sec = section(ui, d, &tr!("data_lock.workspace_deps"), &n);
-			self.chips(ui, sec, lock, &members);
-			let others = names(&others);
-			let sec = section(ui, d, &tr!("data_lock.other_deps"), &others.len().to_string());
-			self.links(ui, sec, &others);
-			let sec = section(ui, d, &tr!("data_lock.required_by"), &users.len().to_string());
-			self.chips(ui, sec, lock, &users);
-		} else {
-			let deps = names(&p.deps);
-			let users = names(&users);
-			for (title, list) in
-				[(tr!("data_lock.depends_on"), deps), (tr!("data_lock.required_by"), users)]
-			{
-				let sec = section(ui, d, &title, &list.len().to_string());
-				self.links(ui, sec, &list);
-			}
-		}
-		// Facts.
-		let needs = info
-			.and_then(|i| {
-				i.releases
-					.iter()
-					.find(|r| r.version.to_string() == p.version)
-			})
-			.and_then(|r| r.rust_version.clone());
-		if p.source.is_none() && p.checksum.is_none() && needs.is_none() && manifest.is_none() {
-			return;
-		}
-		let facts = el(ui, d, Tag::Div, "ed-dl-facts");
-		let fact = |ui: &mut Ui<A>, label: &str, value: &str, title: &str| {
-			let k = el(ui, facts, Tag::Span, "k");
-			ui.set_text(k, label);
-			let v = el(ui, facts, Tag::Span, "v");
-			ui.set_text(v, value);
-			ui.set_attr(v, "title", title.to_owned());
-			v
-		};
-		if let Some(path) = &manifest {
-			let root = data.and_then(|d| d.ws.as_ref()).map(|ws| ws.root.as_path());
-			let shown = root
-				.and_then(|r| path.strip_prefix(r).ok())
-				.unwrap_or(path)
-				.to_string_lossy();
-			fact(ui, &tr!("data_lock.manifest"), &shown, &path.to_string_lossy());
-		}
-		if let Some(s) = &p.source {
-			fact(ui, &tr!("data_lock.source"), &model::middle(s, 64), s);
-		}
-		if let Some(c) = &p.checksum {
-			let v = fact(ui, &tr!("data_lock.checksum"), &model::middle(c, 27), c);
-			ui.add_class(v, "mono");
-		}
-		if let Some(need) = needs {
-			let have = data.and_then(|d| d.rust.clone());
-			let line = match have
-				.as_deref()
-				.and_then(|h| Some((h, model::fits(&need, h)?)))
-			{
-				Some((h, true)) => tr!("data_lock.fits", need = need.as_str(), have = h),
-				Some((h, false)) => tr!("data_lock.too_new", need = need.as_str(), have = h),
-				None => tr!("data_lock.needs_rust", need = need.as_str()),
-			};
-			fact(ui, &tr!("data_lock.needs"), &line, "");
-		}
+		});
 	}
 
 	/// Packages `ids` of `lock` as chips that select them, members marked
 	/// ("Nothing" for none).
-	fn chips<A: EditorHost>(&self, ui: &mut Ui<A>, sec: NodeId, lock: &Lock, ids: &[usize]) {
-		let line = el(ui, sec, Tag::Div, "ed-dl-chips");
+	fn chips(&self, doc: &mut Document, sec: NodeId, lock: &Lock, ids: &[usize]) {
+		let line = el(doc, sec, Tag::Div, "ed-dl-chips");
 		if ids.is_empty() {
-			let s = el(ui, line, Tag::Span, "none");
-			ui.set_text(s, &tr!("data_lock.nothing"));
+			let s = el(doc, line, Tag::Span, "none");
+			doc.set_text(s, &tr!("data_lock.nothing"));
 		}
 		for &i in ids {
 			let q = &lock.packages[i];
-			let c = self.jump_chip(ui, line, &q.name);
-			ui.toggle_class(c, "member", q.member);
+			let c = self.jump_chip(doc, line, &q.name);
+			doc.toggle_class(c, "member", q.member);
 		}
 	}
 
 	/// Package names as a ` · `-separated line of links that select them
 	/// ("Nothing" for none).
-	fn links<A: EditorHost>(&self, ui: &mut Ui<A>, sec: NodeId, names: &[String]) {
-		let line = el(ui, sec, Tag::Div, "ed-dl-names");
+	fn links(&self, doc: &mut Document, sec: NodeId, names: &[String]) {
+		let line = el(doc, sec, Tag::Div, "ed-dl-names");
 		if names.is_empty() {
-			let s = el(ui, line, Tag::Span, "none");
-			ui.set_text(s, &tr!("data_lock.nothing"));
+			let s = el(doc, line, Tag::Span, "none");
+			doc.set_text(s, &tr!("data_lock.nothing"));
 		}
 		for (i, n) in names.iter().enumerate() {
 			if i > 0 {
-				let s = el(ui, line, Tag::Span, "sep");
-				ui.set_text(s, " · ");
+				let s = el(doc, line, Tag::Span, "sep");
+				doc.set_text(s, " · ");
 			}
-			let b = self.jump_link(ui, line, n);
-			ui.add_class(b, "ed-dl-link");
+			let b = self.jump_link(doc, line, n);
+			doc.add_class(b, "ed-dl-link");
 		}
 	}
 
 	/// A chip naming package `name` that selects it.
-	fn jump_chip<A: EditorHost>(&self, ui: &mut Ui<A>, parent: NodeId, name: &str) -> NodeId {
-		let b = self.jump_link(ui, parent, name);
-		ui.add_class(b, "ed-dl-pchip");
+	fn jump_chip(&self, doc: &mut Document, parent: NodeId, name: &str) -> NodeId {
+		let b = self.jump_link(doc, parent, name);
+		doc.add_class(b, "ed-dl-pchip");
 		b
 	}
 
 	/// A button naming package `name` that selects it (in All when this
 	/// scope doesn't list it).
-	fn jump_link<A: EditorHost>(&self, ui: &mut Ui<A>, parent: NodeId, name: &str) -> NodeId {
-		let id = self.id;
+	fn jump_link(&self, doc: &mut Document, parent: NodeId, name: &str) -> NodeId {
+		let root = self.root;
 		let target = name.to_owned();
-		let b = button(ui, parent, "", move |app: &mut A| {
-			with(app, id, |ui, v| v.go_to(ui, &target));
+		let b = button(doc, parent, "", move |doc| {
+			with(doc, root, |doc, v| v.go_to(doc, &target));
 		});
-		ui.set_text(b, name);
+		doc.set_text(b, name);
 		b
 	}
 
 	/// Selects package `name`, switching to All when needed.
-	fn go_to<A: EditorHost>(&mut self, ui: &mut Ui<A>, name: &str) {
+	fn go_to(&mut self, doc: &mut Document, name: &str) {
 		let Some(data) = self.data.clone() else {
 			return;
 		};
@@ -859,11 +919,11 @@ impl LockView {
 		if found(self).is_none() {
 			self.scope = Scope::All;
 			self.query.clear();
-			ui.set_input_value(self.filter, "");
-			self.relist(ui, Some(name));
+			doc.set_input_value(self.filter, "");
+			self.relist(doc, Some(name));
 		}
 		let i = found(self);
-		self.select(ui, i);
+		self.select(doc, i);
 	}
 }
 
@@ -909,88 +969,84 @@ fn parse(name: &str, text: &str, head: Option<&str>, dir: Option<&Path>) -> Resu
 }
 
 /// An element of `tag` with `class` appended to `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
-	let node = ui.create(tag);
+fn el(doc: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let node = doc.create(tag);
 	for c in class.split_whitespace() {
-		ui.add_class(node, c);
+		doc.add_class(node, c);
 	}
-	ui.append(parent, node);
+	doc.append(parent, node);
 	node
 }
 
 /// A button of `class` running `f` on a click.
-fn button<A: EditorHost>(
-	ui: &mut Ui<A>,
+fn button(
+	doc: &mut Document,
 	parent: NodeId,
 	class: &str,
-	f: impl Fn(&mut A) + 'static,
+	f: impl Fn(&mut Document) + 'static,
 ) -> NodeId {
-	let b = el(ui, parent, Tag::Button, class);
-	ui.add_class(b, "tp-press");
-	ui.set_attr(b, "type", "button");
-	ui.on(b, EventKind::Click, move |app: &mut A, ev| {
+	let b = el(doc, parent, Tag::Button, class);
+	doc.add_class(b, "tp-press");
+	doc.set_attr(b, "type", "button");
+	doc.on(b, EventKind::Click, move |doc, ev| {
 		ev.stop();
-		f(app);
+		f(doc);
 	});
 	b
 }
 
 /// A detail section headed `title` with `aside` on the right.
-fn section<A: 'static>(ui: &mut Ui<A>, parent: NodeId, title: &str, aside: &str) -> NodeId {
-	let sec = el(ui, parent, Tag::Section, "ed-dl-sec");
-	let head = el(ui, sec, Tag::Div, "ed-dl-sec-head");
-	let t = el(ui, head, Tag::H3, "");
-	ui.set_text(t, title);
-	let a = el(ui, head, Tag::Span, "aside");
-	ui.set_text(a, aside);
+fn section(doc: &mut Document, parent: NodeId, title: &str, aside: &str) -> NodeId {
+	let sec = el(doc, parent, Tag::Section, "ed-dl-sec");
+	let head = el(doc, sec, Tag::Div, "ed-dl-sec-head");
+	let t = el(doc, head, Tag::H3, "");
+	doc.set_text(t, title);
+	let a = el(doc, head, Tag::Span, "aside");
+	doc.set_text(a, aside);
 	sec
 }
 
-/// The explorer of block `id` with its UI, if it shows one.
-fn with<A: EditorHost, R>(
-	app: &mut A,
-	id: u64,
-	f: impl FnOnce(&mut Ui<A>, &mut LockView) -> R,
+/// The explorer at `root` with its UI, if mounted.
+fn with<R>(
+	doc: &mut Document,
+	root: NodeId,
+	f: impl FnOnce(&mut Document, &mut LockView) -> R,
 ) -> Option<R> {
-	let EditorMut { ui, view, .. } = app.editor(id)?;
-	let lock = view.data_mut()?.lock_mut()?;
-	Some(f(ui, lock))
+	with_state(doc, root, f)
 }
 
-/// Mounts list row `i` of block `id` (the virtual container's builder).
-fn mount_row<A: EditorHost>(app: &mut A, id: u64, i: usize) -> NodeId {
-	if let Some(EditorMut { ui, view, .. }) = app.editor(id)
-		&& let Some(lock) = view.data_mut().and_then(|d| d.lock_mut())
-	{
-		return lock.row(ui, i);
+/// Mounts list row `i` of explorer `root` (the virtual container's builder).
+fn mount_row(doc: &mut Document, root: NodeId, i: usize) -> NodeId {
+	if let Some(node) = with(doc, root, |doc, lock| lock.row(doc, i)) {
+		return node;
 	}
-	app.ui().create(Tag::Div)
+	doc.create(Tag::Div)
 }
 
 /// The filter changed: the list follows.
-fn filtered<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, v| {
-		let query = ui.input_value(v.filter).to_owned();
+fn filtered(doc: &mut Document, root: NodeId) {
+	with(doc, root, |doc, v| {
+		let query = doc.input_value(v.filter).to_owned();
 		if query != v.query {
 			let keep = v.selected_name();
 			v.query = query;
-			v.relist(ui, keep.as_deref());
+			v.relist(doc, keep.as_deref());
 		}
 	});
 }
 
 /// The filter's keys: ↓ and ⏎ go to the list, Esc clears it.
-fn filter_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn filter_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let handled = match ev.key {
-		Some(Key::Down | Key::Enter) => with(app, id, |ui, v| v.focus(ui)).is_some(),
-		Some(Key::Escape) => with(app, id, |ui, v| {
-			ui.set_input_value(v.filter, "");
+		Some(Key::Down | Key::Enter) => with(doc, root, |doc, v| v.focus(doc)).is_some(),
+		Some(Key::Escape) => with(doc, root, |doc, v| {
+			doc.set_input_value(v.filter, "");
 			if !v.query.is_empty() {
 				let keep = v.selected_name();
 				v.query.clear();
-				v.relist(ui, keep.as_deref());
+				v.relist(doc, keep.as_deref());
 			}
-			v.focus(ui);
+			v.focus(doc);
 		})
 		.is_some(),
 		_ => false,
@@ -1002,11 +1058,11 @@ fn filter_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// The list's keys: ↑↓ Home End move, ⏎ and → go into the detail.
-fn list_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn list_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.alt {
 		return;
 	}
-	let handled = with(app, id, |ui, v| {
+	let handled = with(doc, root, |doc, v| {
 		let n = v.entries.len();
 		if n == 0 {
 			return false;
@@ -1020,15 +1076,15 @@ fn list_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			Some(Key::PageUp) => at.saturating_sub(10),
 			Some(Key::PageDown) => (at + 10).min(n - 1),
 			Some(Key::Enter | Key::Right) => {
-				let first = first_button(ui, v.detail);
+				let first = first_button(doc, v.detail);
 				if let Some(b) = first {
-					ui.focus(b);
+					doc.focus(b);
 				}
 				return first.is_some();
 			},
 			_ => return false,
 		};
-		v.select(ui, Some(next));
+		v.select(doc, Some(next));
 		true
 	})
 	.unwrap_or(false);
@@ -1039,9 +1095,9 @@ fn list_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// The detail's keys: ← and Esc go back to the list.
-fn detail_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn detail_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if matches!(ev.key, Some(Key::Left | Key::Escape))
-		&& with(app, id, |ui, v| v.focus(ui)).is_some()
+		&& with(doc, root, |doc, v| v.focus(doc)).is_some()
 	{
 		ev.prevent();
 		ev.stop();
@@ -1049,12 +1105,12 @@ fn detail_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// The first button under `node`, depth first.
-fn first_button<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<NodeId> {
-	for &c in ui.children(node) {
-		if ui.has_class(c, "tp-press") {
+fn first_button(doc: &Document, node: NodeId) -> Option<NodeId> {
+	for &c in doc.children(node) {
+		if doc.has_class(c, "tp-press") {
 			return Some(c);
 		}
-		if let Some(b) = first_button(ui, c) {
+		if let Some(b) = first_button(doc, c) {
 			return Some(b);
 		}
 	}

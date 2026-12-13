@@ -2,40 +2,53 @@
 //! global input, permissions, launches, shares, registration and clipboard
 //! writes, answered by the extension's words.
 
-use std::{fs, path::PathBuf};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform as platform;
 use stencil_system::{HasSystem, Integration, System, SystemEvent};
-use stencil_ui::{EventKind, HasUi, Ui};
+use stencil_ui::{Document, EventKind};
 use stencil_window::{App, ClipboardData, Doc, Extensions, Mode, Service};
+
+/// Click handlers' deferred app mutations, flushed when the extension reads
+/// [`HasSystem::system`].
+type Actions<T> = Rc<RefCell<Vec<Box<dyn FnOnce(&mut T)>>>>;
+
+/// Drains `pending` and runs each queued action against `app`.
+fn flush<T>(app: &mut T, pending: &Actions<T>) {
+	for action in std::mem::take(&mut *pending.borrow_mut()) {
+		action(app);
+	}
+}
 
 /// A document whose buttons open a file dialog and a message box and
 /// set Dock and window state, logging its system events.
 struct Desk {
 	/// The UI.
-	ui:       Ui<Self>,
+	ui:       Document,
 	/// Its system integration.
 	system:   System,
+	/// Click actions queued for [`HasSystem::system`].
+	pending:  Actions<Self>,
 	/// Dialog answers its continuations took, as they arrive.
 	answered: Vec<platform::DialogResult>,
 	/// System events as they arrive.
 	events:   Vec<SystemEvent>,
 }
 
-impl HasUi for Desk {
-	fn ui(&mut self) -> &mut Ui<Self> {
+impl Doc for Desk {
+	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+
+	fn ui(&mut self) -> &mut Document {
 		&mut self.ui
 	}
 }
 
-impl Doc for Desk {
-	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
-}
-
 impl HasSystem for Desk {
 	fn system(&mut self) -> &mut System {
+		let pending = Rc::clone(&self.pending);
+		flush(self, &pending);
 		&mut self.system
 	}
 
@@ -61,7 +74,7 @@ impl App for Desk {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet("desk.css", "div{height:50px}");
 		let body = ui.body();
 		let mut div = |class: &str| {
@@ -71,33 +84,43 @@ impl App for Desk {
 			node
 		};
 		let (open, ask, status) = (div("open"), div("ask"), div("status"));
-		ui.on(open, EventKind::Click, |desk: &mut Self, _| {
-			let dialog = platform::OpenDialog { multiple: true, ..Default::default() };
-			desk
-				.system
-				.open_dialog_then(dialog, |desk: &mut Self, result| desk.answered.push(result));
+		let pending: Actions<Self> = Rc::default();
+		let q = Rc::clone(&pending);
+		ui.on(open, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|desk: &mut Self| {
+				let dialog = platform::OpenDialog { multiple: true, ..Default::default() };
+				desk
+					.system
+					.open_dialog_then(dialog, |desk: &mut Self, result| desk.answered.push(result));
+			}));
 		});
-		ui.on(ask, EventKind::Click, |desk: &mut Self, _| {
-			let message = platform::MessageBox {
-				message: "Discard changes?".to_owned(),
-				buttons: vec!["Keep".to_owned(), "Discard".to_owned()],
-				cancel: Some(0),
-				checkbox: Some(("Don't ask again".to_owned(), false)),
-				..Default::default()
-			};
-			desk
-				.system
-				.message_box_then(message, |desk: &mut Self, result| desk.answered.push(result));
+		let q = Rc::clone(&pending);
+		ui.on(ask, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|desk: &mut Self| {
+				let message = platform::MessageBox {
+					message: "Discard changes?".to_owned(),
+					buttons: vec!["Keep".to_owned(), "Discard".to_owned()],
+					cancel: Some(0),
+					checkbox: Some(("Don't ask again".to_owned(), false)),
+					..Default::default()
+				};
+				desk
+					.system
+					.message_box_then(message, |desk: &mut Self, result| desk.answered.push(result));
+			}));
 		});
-		ui.on(status, EventKind::Click, |desk: &mut Self, _| {
-			desk.system.set_badge(Some("3"));
-			desk.system.set_title("Desk — a.txt");
-			desk.system.set_progress(platform::Progress::Normal(0.5));
-			desk
-				.system
-				.register_global_shortcut("CmdOrCtrl+Shift+D".parse().expect("accelerator"));
+		let q = Rc::clone(&pending);
+		ui.on(status, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|desk: &mut Self| {
+				desk.system.set_badge(Some("3"));
+				desk.system.set_title("Desk — a.txt");
+				desk.system.set_progress(platform::Progress::Normal(0.5));
+				desk
+					.system
+					.register_global_shortcut("CmdOrCtrl+Shift+D".parse().expect("accelerator"));
+			}));
 		});
-		Ok(Self { ui, system: System::default(), answered: Vec::new(), events: Vec::new() })
+		Ok(Self { ui, system: System::default(), pending, answered: Vec::new(), events: Vec::new() })
 	}
 }
 
@@ -366,29 +389,31 @@ fn secure_input_needs_window_focus_and_a_password_field_or_the_app() {
 /// system events.
 struct Launcher {
 	/// The UI.
-	ui:     Ui<Self>,
+	ui:      Document,
 	/// Its system integration.
-	system: System,
+	system:  System,
+	/// Click actions queued for [`HasSystem::system`].
+	pending: Actions<Self>,
 	/// The arguments it booted from.
-	args:   Vec<String>,
+	args:    Vec<String>,
 	/// System events as they arrive.
-	events: Vec<SystemEvent>,
+	events:  Vec<SystemEvent>,
 	/// How many times it showed its live activity.
-	live:   u32,
-}
-
-impl HasUi for Launcher {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	live:    u32,
 }
 
 impl Doc for Launcher {
 	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
 }
 
 impl HasSystem for Launcher {
 	fn system(&mut self) -> &mut System {
+		let pending = Rc::clone(&self.pending);
+		flush(self, &pending);
 		&mut self.system
 	}
 
@@ -414,7 +439,7 @@ impl App for Launcher {
 	}
 
 	fn boot(args: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet("launcher.css", "div{height:50px}");
 		let body = ui.body();
 		let mut div = |class: &str| {
@@ -425,42 +450,65 @@ impl App for Launcher {
 		};
 		let (share, register, push) = (div("share"), div("register"), div("push"));
 		let (live, live_end) = (div("live"), div("live-end"));
-		ui.on(share, EventKind::Click, |app: &mut Self, _| {
-			let data = platform::ShareData {
-				text: Some("hello".to_owned()),
-				urls: vec!["https://stencil.so".to_owned()],
-				..Default::default()
-			};
-			let anchor = platform::Rect::new(1.0, 2.0, 3.0, 4.0);
-			app.system.share(data, anchor);
+		let pending: Actions<Self> = Rc::default();
+		let q = Rc::clone(&pending);
+		ui.on(share, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|app: &mut Self| {
+				let data = platform::ShareData {
+					text: Some("hello".to_owned()),
+					urls: vec!["https://stencil.so".to_owned()],
+					..Default::default()
+				};
+				let anchor = platform::Rect::new(1.0, 2.0, 3.0, 4.0);
+				app.system.share(data, anchor);
+			}));
 		});
-		ui.on(register, EventKind::Click, |app: &mut Self, _| {
-			app.system.register_associations();
-			app.system.is_default_for_scheme("launcher");
+		let q = Rc::clone(&pending);
+		ui.on(register, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|app: &mut Self| {
+				app.system.register_associations();
+				app.system.is_default_for_scheme("launcher");
+			}));
 		});
-		ui.on(push, EventKind::Click, |app: &mut Self, _| {
-			app.system.register_push();
-			app.system.set_push_keys(&[stencil_system::PushKey {
-				grant: "g1".to_owned(),
-				key:   [7; 32],
-				host:  "devbox".to_owned(),
-			}]);
+		let q = Rc::clone(&pending);
+		ui.on(push, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|app: &mut Self| {
+				app.system.register_push();
+				app.system.set_push_keys(&[stencil_system::PushKey {
+					grant: "g1".to_owned(),
+					key:   [7; 32],
+					host:  "devbox".to_owned(),
+				}]);
+			}));
 		});
-		ui.on(live, EventKind::Click, |app: &mut Self, _| {
-			let waits = app.live > 0;
-			app.live += 1;
-			app.system.live_activity(stencil_system::LiveActivity {
-				id:      "g1".to_owned(),
-				state:   format!(r#"{{"state":"{}"}}"#, if waits { "waiting" } else { "working" }),
-				alert:   waits,
-				stale_s: 180,
-			});
+		let q = Rc::clone(&pending);
+		ui.on(live, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|app: &mut Self| {
+				let waits = app.live > 0;
+				app.live += 1;
+				app.system.live_activity(stencil_system::LiveActivity {
+					id:      "g1".to_owned(),
+					state:   format!(r#"{{"state":"{}"}}"#, if waits { "waiting" } else { "working" }),
+					alert:   waits,
+					stale_s: 180,
+				});
+			}));
 		});
-		ui.on(live_end, EventKind::Click, |app: &mut Self, _| {
-			app.system
-				.end_live_activity("g1", None, stencil_system::LiveActivityEnd::After(240));
+		let q = Rc::clone(&pending);
+		ui.on(live_end, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|app: &mut Self| {
+				app.system
+					.end_live_activity("g1", None, stencil_system::LiveActivityEnd::After(240));
+			}));
 		});
-		Ok(Self { ui, system: System::default(), args: args.to_vec(), events: Vec::new(), live: 0 })
+		Ok(Self {
+			ui,
+			system: System::default(),
+			pending,
+			args: args.to_vec(),
+			events: Vec::new(),
+			live: 0,
+		})
 	}
 }
 
@@ -645,27 +693,29 @@ fn the_state_shows_whether_background_grace_is_asked_for() {
 /// raw flavors itself, logging what each paste read.
 struct Clipper {
 	/// The UI.
-	ui:     Ui<Self>,
+	ui:      Document,
 	/// Its system integration.
-	system: System,
+	system:  System,
+	/// Click actions queued for [`HasSystem::system`].
+	pending: Actions<Self>,
 	/// One line per paste: the types present, then each flavor read.
-	log:    Vec<String>,
-}
-
-impl HasUi for Clipper {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	log:     Vec<String>,
 }
 
 impl HasSystem for Clipper {
 	fn system(&mut self) -> &mut System {
+		let pending = Rc::clone(&self.pending);
+		flush(self, &pending);
 		&mut self.system
 	}
 }
 
 impl Doc for Clipper {
 	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
 
 	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
 		let read = clipboard.flavors(&["com.example.board", "com.apple.drawing"]);
@@ -698,20 +748,24 @@ impl App for Clipper {
 	}
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-		let mut ui = Ui::new();
+		let mut ui = Document::new();
 		ui.add_sheet("clipper.css", "div{height:50px}");
 		let body = ui.body();
 		let copy = ui.create(stencil_ui::Tag::Div);
 		ui.append(body, copy);
 		ui.add_class(copy, "copy");
-		ui.on(copy, EventKind::Click, |doc: &mut Self, _| {
-			doc.system.set_clipboard(ClipboardData {
-				text: Some("2 shapes".to_owned()),
-				custom: vec![("com.example.board".to_owned(), b"{\"shapes\":2}".to_vec())],
-				..ClipboardData::default()
-			});
+		let pending: Actions<Self> = Rc::default();
+		let q = Rc::clone(&pending);
+		ui.on(copy, EventKind::Click, move |_, _| {
+			q.borrow_mut().push(Box::new(|doc: &mut Self| {
+				doc.system.set_clipboard(ClipboardData {
+					text: Some("2 shapes".to_owned()),
+					custom: vec![("com.example.board".to_owned(), b"{\"shapes\":2}".to_vec())],
+					..ClipboardData::default()
+				});
+			}));
 		});
-		Ok(Self { ui, system: System::default(), log: Vec::new() })
+		Ok(Self { ui, system: System::default(), pending, log: Vec::new() })
 	}
 }
 

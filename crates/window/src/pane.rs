@@ -3,7 +3,7 @@
 
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, InputEvent, Preferences, Ui, a11y::accesskit::ActionRequest, color::Rgba, gfx,
+	Document, InputEvent, Preferences, a11y::accesskit::ActionRequest, color::Rgba, gfx,
 };
 
 use crate::{Clipboard, Doc, FrameState, FrameTick, FrameWork, Lent, Menus, RenderOptions};
@@ -12,10 +12,13 @@ use crate::{Clipboard, Doc, FrameState, FrameTick, FrameWork, Lent, Menus, Rende
 pub trait Pane {
 	/// The document.
 	fn doc(&mut self) -> &mut Document;
+	/// The document for a synchronous host inspection between frames. Fit
+	/// outstanding changes without advancing either clock or firing timers.
+	fn inspect_document(&mut self) -> &mut Document;
 	/// Feeds one input event; returns whether a handler took it.
 	fn input(&mut self, event: InputEvent) -> bool;
 	/// Performs an assistive-technology action
-	/// ([`Ui::accessibility_action`]); returns whether it was performed.
+	/// ([`Document::accessibility_action`]); returns whether it was performed.
 	fn accessibility_action(&mut self, request: &ActionRequest) -> bool;
 	/// [`GpuPolicy::opened`](crate::GpuPolicy::opened).
 	fn gpu_opened(&mut self, info: &gfx::GpuInfo);
@@ -26,7 +29,7 @@ pub trait Pane {
 	/// Advances the app part of a display frame as in a window.
 	fn begin_frame(&mut self, state: &mut FrameState, now: f64, doc_now: f64) -> FrameTick;
 	/// Advances the document part of a display frame as in a window.
-	fn finish_frame(&mut self, state: &mut FrameState, doc_now: f64, tick: FrameTick) -> FrameWork;
+	fn finish_frame(&mut self, state: &mut FrameState, tick: FrameTick) -> FrameWork;
 	/// [`Doc::clock_work`].
 	fn clock_work(&mut self) -> bool;
 	/// The frame pipeline ([`crate::update`]).
@@ -36,7 +39,7 @@ pub trait Pane {
 	/// [`Doc::locale_changed`], after applying the active locale to the
 	/// document.
 	fn locale_changed(&mut self);
-	/// Delivers the events stencil-ui queued ([`Ui::dispatch_pending`]);
+	/// Delivers the events stencil-ui queued ([`Document::dispatch_pending`]);
 	/// returns whether a handler ran.
 	fn dispatch_pending(&mut self) -> bool;
 	/// Has the document follow the system's preferences `system`
@@ -50,7 +53,7 @@ pub trait Pane {
 	/// Document time (ms) of the earliest pending timer.
 	fn next_timer_due(&mut self) -> Option<f64>;
 	/// Document time (ms) of the earliest app or input deadline, leaving out
-	/// motion samples ([`Ui::next_app_timer_due`]).
+	/// motion samples ([`Document::next_app_timer_due`]).
 	fn next_app_timer_due(&mut self) -> Option<f64>;
 	/// [`Doc::menus`].
 	fn menus(&mut self) -> Option<&mut Menus>;
@@ -69,13 +72,16 @@ impl<D: Doc> Pane for D {
 		self.ui()
 	}
 
+	fn inspect_document(&mut self) -> &mut Document {
+		crate::inspect_document(self)
+	}
+
 	fn input(&mut self, event: InputEvent) -> bool {
-		Ui::handle_input(self, event)
+		self.ui().handle_input(event)
 	}
 
 	fn accessibility_action(&mut self, request: &ActionRequest) -> bool {
-		self.ui().flush();
-		Ui::accessibility_action(self, request)
+		self.ui().accessibility_action(request)
 	}
 
 	fn gpu_opened(&mut self, info: &gfx::GpuInfo) {
@@ -97,8 +103,8 @@ impl<D: Doc> Pane for D {
 		state.begin(self, now, doc_now)
 	}
 
-	fn finish_frame(&mut self, state: &mut FrameState, doc_now: f64, tick: FrameTick) -> FrameWork {
-		state.finish(self, doc_now, tick)
+	fn finish_frame(&mut self, state: &mut FrameState, tick: FrameTick) -> FrameWork {
+		state.finish(self, tick)
 	}
 
 	fn clock_work(&mut self) -> bool {
@@ -119,7 +125,9 @@ impl<D: Doc> Pane for D {
 	}
 
 	fn dispatch_pending(&mut self) -> bool {
-		Ui::dispatch_pending(self)
+		let delivered = self.ui().dispatch_pending();
+		self.document_frame_done();
+		delivered
 	}
 
 	fn preferences(&mut self, system: Preferences, before: Option<Preferences>) {

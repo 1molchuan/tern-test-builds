@@ -45,6 +45,27 @@ fn floats(session: &mut Session<Tern>) -> bool {
 }
 
 #[test]
+fn virtual_rows_keep_each_icon_and_name_on_one_line() {
+	let mut session = files("files-row-layout", 1280.0);
+	let ui = &session.app().ui;
+	let rows = ui.query_all(".ft-body .ft-row").unwrap();
+	let [first, second, ..] = rows.as_slice() else {
+		panic!("expected multiple file rows")
+	};
+	let row = ui.rect_now(*first).raw();
+	let next = ui.rect_now(*second).raw();
+	let part = |selector| {
+		ui.rect_now(ui.query_all_in(*first, selector).unwrap()[0])
+			.raw()
+	};
+	let icon = part(".ft-ic");
+	let name = part(".lbl");
+	assert!(row.h > 0.0 && row.bottom() <= next.y, "{row:?} overlaps {next:?}");
+	assert!(icon.w > 0.0 && icon.right() <= name.x && name.w > 0.0, "{icon:?}, {name:?}");
+	assert!(name.y <= icon.center().y && icon.center().y <= name.bottom(), "{icon:?}, {name:?}");
+}
+
+#[test]
 fn widening_a_narrow_window_docks_the_pane() {
 	let mut session = files("files-widen", 700.0);
 	assert!(floats(&mut session), "a 700px window is narrow");

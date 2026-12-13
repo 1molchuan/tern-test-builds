@@ -16,16 +16,16 @@ use stencil_icons::Icon;
 use stencil_kit::IconButton;
 use stencil_markdown_view::{Builder, Embed, EmbedFence};
 use stencil_mesh::Format;
-use stencil_ui::{Component, EventKind, HasUi, NodeId, Tag};
+use stencil_ui::{EventKind, NodeId, Tag};
 
 use crate::fence;
 
 /// The fence languages drawn as models (any case).
 const LANGS: &[&str] = &["obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "usda", "usd"];
 
-/// Kit markdown's renderer of model fences for app type `A`.
-pub fn embed<A: HasUi>() -> Embed<A> {
-	Embed { langs: LANGS, class: "m3d", render: render::<A>, height }
+/// Kit markdown's renderer of model fences.
+pub fn embed() -> Embed {
+	Embed { langs: LANGS, class: "m3d", render, height }
 }
 
 /// The extent of a model figure's body: its stage's fixed height, unless
@@ -38,22 +38,19 @@ fn height(fence: &EmbedFence<'_>) -> Option<f32> {
 /// Draws model fence `fence` under `parent`; a complete fence's head gets
 /// the Source toggle and Copy ([`Builder::figure_tools`]) before Reset view.
 /// None: the fence shows as its code block.
-fn render<A: HasUi>(
-	b: &mut Builder<'_, A>,
-	parent: NodeId,
-	fence: &EmbedFence<'_>,
-) -> Option<NodeId> {
+fn render(b: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Option<NodeId> {
 	let &EmbedFence { lang, source, partial, .. } = fence;
 	let format = Format::from_name(lang)?;
-	crate::adopt_fonts(&b.ui().fonts);
-	let root = b.ui().closest(parent, ".md").unwrap_or(parent);
+	crate::adopt_fonts(&b.doc().fonts);
+	let root = b.doc().closest(parent, ".md").unwrap_or(parent);
 	let at = b.fence_at(source, root);
-	let state = match fence::fence(b.ui(), root, at, format, source, partial) {
+	let state = match fence::fence(b.doc(), root, at, format, source, partial) {
 		fence::Fence::Model(state) => state,
 		fence::Fence::Code => return None,
 	};
 	let fig = b.el(parent, Tag::Figure, &["mfig", "m3d"]);
-	b.ui().set_attr(fig, "data-lang", lang.to_ascii_lowercase());
+	b.doc()
+		.set_attr(fig, "data-lang", lang.to_ascii_lowercase());
 	let head = b.el(fig, Tag::Div, &["mfig-head"]);
 	b.icon(head, Icon::Cube, &[]);
 	let kind = b.el(head, Tag::Span, &[]);
@@ -63,23 +60,20 @@ fn render<A: HasUi>(
 	if !partial {
 		b.figure_tools(fig, head, lang, source);
 	}
-	let ui = b.ui();
-	let reset = Component::<A>::mount(
-		IconButton::default()
-			.icon(Icon::Home)
-			.label(tr!("fence.reset_view"))
-			.title(tr!("fence.reset_view_hint")),
-		ui,
-		head,
-	);
+	let ui = b.doc();
+	let reset = IconButton::default()
+		.icon(Icon::Home)
+		.label(tr!("fence.reset_view"))
+		.title(tr!("fence.reset_view_hint"))
+		.mount_in(ui, head);
 	ui.add_class(reset, "m3d-reset");
 	let stage = fence::stage(&state);
-	ui.on(reset, EventKind::Click, move |app: &mut A, _| stage.reset(app.ui()));
+	ui.on_event(reset, EventKind::Click, move |doc, _| stage.reset(doc));
 	let body = b.el(fig, Tag::Div, &["mfig-body", "m3d-body"]);
-	let ui = b.ui();
+	let ui = b.doc();
 	ui.set_attr(body, "role", "img");
 	ui.set_attr(body, "aria-label", tr!("fence.model"));
 	let stage = b.el(body, Tag::Div, &[]);
-	fence::mount(b.ui(), &state, stage, facts);
+	fence::mount(b.doc(), &state, stage, facts);
 	Some(fig)
 }

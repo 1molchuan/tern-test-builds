@@ -1,8 +1,9 @@
 //! Plugin blocks: Lua programs (`tern.block.define`) and native [`canvas`]
 //! panes.
 //!
-//! A block speaks the Tern Surface Protocol like any program
-//! (`docs/src/protocol/`): at start it sends the hello query (listing the
+//! A legacy block edits the same Tern Surface Protocol document as an
+//! external program (`docs/src/protocol/`), delivering its frames natively.
+//! At start it sends the hello query (listing the
 //! features its type opts into: `edit` and `undo` for native editing, `send`
 //! for prompts), asks for kitty keyboard flags 9 (`CSI > 9 u`) and opens
 //! surface `p` (screen or inline, a chat when its type says so) with role
@@ -202,10 +203,22 @@ pub(crate) fn open(out: &mut Vec<u8>, start: &Start<'_>) {
 	message(out, "o", "", "", body.to_string().as_bytes());
 }
 
-/// Frame `seq` applying typed reconciler ops or a plugin's raw wire ops.
-pub(crate) fn frame(out: &mut Vec<u8>, seq: u64, ops: Vec<impl serde::Serialize>) {
-	let body = json!({"sf": SURFACE, "s": seq, "ops": ops});
-	message(out, "f", "", &format!("f{seq}"), body.to_string().as_bytes());
+/// Normalize SDK reconciler ops to the terminal document's in-memory op
+/// representation at the authoring boundary. `cx:frame` already has that
+/// representation and passes its vector through unchanged.
+#[cfg(hosts)]
+pub(crate) fn frame(seq: u64, ops: Vec<tern_sdk::wire::Op>) -> stencil_term::surface::Frame {
+	raw_frame(
+		seq,
+		ops.into_iter()
+			.map(|op| serde_json::to_value(op).expect("SDK op is JSON"))
+			.collect(),
+	)
+}
+
+#[cfg(hosts)]
+pub(crate) fn raw_frame(seq: u64, ops: Vec<serde_json::Value>) -> stencil_term::surface::Frame {
+	stencil_term::surface::Frame { sf: SURFACE.into(), s: seq, ops }
 }
 
 /// Blob `data` of type `mime`; its `id` ([`blob_id`], which Tern computes
@@ -259,6 +272,21 @@ pub(crate) fn close(out: &mut Vec<u8>, error: Option<&str>, keep: bool) {
 /// comes before an inline surface's [`open`].
 pub(crate) const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
+/// Feed host outputs to the actual terminal ingress in consumer tests.
+#[cfg(all(test, hosts))]
+pub(crate) fn feed_screen(screen: &mut stencil_term::Screen, pane: u64, outs: &[crate::host::Out]) {
+	use crate::host::Out;
+	for out in outs {
+		match out {
+			Out::PaneBytes { pane: p, bytes } if *p == pane => screen.feed(bytes),
+			Out::SurfaceFrame { pane: p, frame } if *p == pane => {
+				assert!(screen.apply_surface_frame(frame));
+			},
+			_ => {},
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use tern_sdk::wire::Op;
@@ -283,11 +311,12 @@ mod tests {
 
 		let mut out = Vec::new();
 		let big = "x".repeat(APC_LIMIT + 10);
-		frame(&mut out, 3, vec![Op::Text {
+		frame(3, vec![Op::Text {
 			id:   "main".into(),
 			mode: tern_sdk::wire::TextMode::Replace,
 			text: big,
-		}]);
+		}])
+		.write_tsp(&mut out);
 		let text = String::from_utf8(out).unwrap();
 		let parts: Vec<&str> = text.split("\x1b_tsp;").skip(1).collect();
 		assert_eq!(parts.len(), 2);
@@ -368,7 +397,7 @@ mod tests {
 		};
 		// Pad the text so a fixed-size cut lands right on the marker.
 		let mut out = Vec::new();
-		frame(&mut out, 1, add(marker.to_owned()));
+		frame(1, add(marker.to_owned())).write_tsp(&mut out);
 		let body = &out[b"\x1b_tsp;f;".len()..];
 		let at = body
 			.windows(marker.len())
@@ -376,7 +405,7 @@ mod tests {
 			.expect("the marker");
 		let text = format!("{}{marker}", ".".repeat(APC_LIMIT - at));
 		let mut out = counter();
-		frame(&mut out, 1, add(text.clone()));
+		frame(1, add(text.clone())).write_tsp(&mut out);
 		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
 		screen.feed(&out);
 		let surface = screen

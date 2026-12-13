@@ -482,10 +482,10 @@ mod tests {
 		add("wrong");
 		add("side");
 		let panel = add("panel");
-		doc.flush();
+		doc.update(doc.now);
 		assert_eq!(island_host(&doc, panel), Some(Rect::new(30.0, 100.0, 180.0, 30.0)));
 		doc.add_class(host, "hidden");
-		doc.flush();
+		doc.update(doc.now);
 		assert_eq!(island_host(&doc, panel), None);
 	}
 }

@@ -71,13 +71,13 @@ use std::{
 
 use stencil_i18n::{LanguagePref, Locale, available_locales, system_locales, tr};
 use stencil_kit::{
-	AttachedPopover, Empty, EmptyKind, EmptySize, Kbd, Listbox, ListboxHandle, ListboxReveal,
-	ListboxRow, Popover, PopoverDismiss, SelectOption, Theme, mark_hits,
+	AttachedPopover, Empty, EmptyKind, EmptySize, Kbd, Listbox, ListboxAction, ListboxHandle,
+	ListboxReveal, ListboxRow, Popover, PopoverDismiss, SelectOption, Theme,
 };
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
-	Component, Event, InlineStyle, Key, NodeId, Ui,
+	Document, Event, InlineStyle, Key, NodeId, Tag,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -86,6 +86,8 @@ use stencil_window::grammar::Grammar;
 use super::{
 	Tern, deck,
 	pathask::{PathAsk, PathKind, PathReply},
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
 	windows::{self, Moving, Target},
 };
 use crate::{
@@ -335,24 +337,10 @@ pub struct Picker {
 	root:     NodeId,
 	/// The glass card.
 	card:     NodeId,
-	/// The `.ck-top` query row.
-	top:      NodeId,
-	/// The leading icon slot.
-	icon:     NodeId,
-	/// The query field.
-	input:    NodeId,
-	/// The browsed directory line.
-	path:     NodeId,
-	/// The scrolling list.
-	list:     NodeId,
-	/// The key legend.
-	foot:     NodeId,
 	/// What it picks (`None`: closed).
 	mode:     Option<Mode>,
-	/// Row picks in list order.
-	picks:    Vec<Pick>,
 	/// Listbox owns the rendered options and their interactions.
-	listbox:  Option<ListboxHandle<Tern>>,
+	listbox:  Option<ListboxHandle>,
 	/// Content consumed by the listbox's row and empty slots.
 	content:  Rc<RefCell<ListContent>>,
 	/// Registered picker layer.
@@ -379,8 +367,6 @@ pub struct Picker {
 	/// The window has glass (`html.glass`, set at boot outside headless
 	/// runs), which the solid material takes off.
 	glass:    bool,
-	/// The opacity and appearance the glass alpha was set for.
-	alpha:    Option<(u8, bool)>,
 	/// Takes the answer to a plugin's question ([`ask`]).
 	reply:    Option<Reply>,
 	/// The open host path ask.
@@ -388,6 +374,53 @@ pub struct Picker {
 	/// The host windows Switch host window… lists.
 	#[cfg(native)]
 	windows:  Option<HostWindows>,
+}
+
+impl Picker {
+	fn list(&self) -> ListboxHandle {
+		self.listbox.expect("mounted picker list")
+	}
+
+	fn input(&self) -> NodeId {
+		self.list().input.expect("picker query")
+	}
+}
+
+const PICKER: stencil_ui::Sheet =
+	stencil_ui::sheet!("picker.css", "../../styles/picker.css", tokens = "styles/sheets.tokens");
+
+impl Reaction for Picker {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Layout;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-picker", &PICKER));
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync_style(app);
+	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let root = app.picker.root;
+	reactive::install::<Picker>(&mut app.ui, root, ());
+	app.subscribe(root, &[Capability::Picker, Capability::Browse], poll);
+}
+
+#[derive(Clone, Copy)]
+struct QueryChanged;
+
+fn query_row(ui: &mut Document, top: NodeId, icon: Icon, placeholder: &str) -> NodeId {
+	let mut input = None;
+	ui!(patch ui, top =>
+		<div class="ck-top">
+			<span class="tn-pk-ic"><i:{icon}/></span>
+			<input ref={&mut input} autocomplete="off" spellcheck="false"
+				aria-label={tr!("stage.picker.filter")} placeholder={placeholder}
+				on:input={QueryChanged} on:keydown={|doc, ev| keydown(doc, ev)}/>
+			<Kbd key="esc"/>
+		</div>
+	);
+	input.expect("picker query")
 }
 
 /// Per-render content for the listbox slots.
@@ -402,37 +435,37 @@ struct ListContent {
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
+	let (mut card, mut top) = (None, None);
+	let root = ui!(retain ui, body =>
 		<div id="pick" class="tn-pick" hidden>
-			<div ref=card class="cmdk tn-cmdk tn-pk" role="dialog" aria-label={tr!("stage.picker.picker")}>
-				<div ref=top class="ck-top">
-					<span ref=icon class="tn-pk-ic"/>
-					<input ref=input autocomplete="off" spellcheck="false" aria-label={tr!("stage.picker.filter")}
-						on:input={|app: &mut Tern, _| query_changed(app)}
-						on:keydown={keydown}/>
-					<Kbd key="esc"/>
-				</div>
-				<div ref=path class="tn-pk-path"/>
-				<div ref=foot class="ck-foot"/>
+			<div ref={&mut card} class="cmdk tn-cmdk tn-pk" role="dialog" aria-label={tr!("stage.picker.picker")}>
+				<div ref={&mut top} class="ck-top"/>
 			</div>
 		</div>
 	);
+	let card = card.expect("picker card");
+	let input = query_row(ui, top.expect("picker query row"), Icon::Search, "");
+	ui.on_action::<QueryChanged>(root, |doc, _| {
+		super::defer(doc, query_changed);
+		true
+	});
+	fill_path(ui, card, "", None);
 	let content = Rc::new(RefCell::new(ListContent::default()));
 	let row_content = Rc::clone(&content);
 	let empty_content = Rc::clone(&content);
 	let listbox = Listbox::new(Vec::new())
-		.virtual_rows()
+		.virtual_rows(true)
 		.class("ck-list")
 		.row_class("tn-pk-item")
-		.input(r.input)
+		.input(input)
 		.keep_focus(true)
-		.row_slot(move |ui, node, index| {
+		.row_slot(move |doc, node, index| {
 			let content = row_content.borrow();
 			if let Some(row) = content.rows.get(index) {
-				fill_row(ui, node, row);
+				fill_row(doc, node, row);
 			}
 		})
-		.empty(move |ui, parent| {
+		.empty(move |doc, parent| {
 			let content = empty_content.borrow();
 			if !content.text {
 				let (text, kind) = if content.walking {
@@ -445,31 +478,26 @@ pub fn mount(app: &mut Tern) {
 					.kind(kind)
 					.size(EmptySize::Inline)
 					.skin(stencil_kit::EmptySkin { root: "tn-pk-empty", ..Default::default() })
-					.mount(ui, parent);
-				ui.add_class(empty.root, "ck-empty");
+					.mount(doc, parent);
+				doc.add_class(empty.root, "ck-empty");
+				doc.attach_component_sheets(empty.root, "empty", &[PICKER]);
 			}
 		})
-		.on_select(|app: &mut Tern, index| select(app, *index))
-		.on_activate(|app: &mut Tern, index, activation| {
-			choose(app, *index, activation.mods.primary);
-		})
-		.mount(ui, r.card);
-	ui.insert_before(r.card, listbox.root, Some(r.foot));
+		.mount(ui, card);
+	ui.on_action::<ListboxAction>(listbox.root, |doc, action| {
+		let action = *action;
+		crate::view::defer(doc, move |app| match action {
+			ListboxAction::Select(index) => select(app, index),
+			ListboxAction::Activate(index, activation) => {
+				choose(app, index, activation.mods.primary);
+			},
+		});
+		true
+	});
 	ui.add_class(listbox.root, "tn-pl-list");
+	ui.attach_component_sheets(listbox.root, "listbox", &[PICKER]);
 	ui.set_attr(listbox.root, "aria-label", tr!("stage.picker.choices"));
-	app.picker = Picker {
-		root: r.root,
-		card: r.card,
-		top: r.top,
-		icon: r.icon,
-		input: r.input,
-		path: r.path,
-		list: listbox.root,
-		listbox: Some(listbox),
-		content,
-		foot: r.foot,
-		..Picker::default()
-	};
+	app.picker = Picker { root, card, listbox: Some(listbox), content, ..Picker::default() };
 }
 
 /// Applies the interface style's material, density and opacity to `<html>`.
@@ -494,13 +522,10 @@ pub fn sync_style(app: &mut Tern) {
 	ui.toggle_class(html, "mat-solid", material == Material::Solid);
 	ui.toggle_class(html, "dense-islands", islands);
 	ui.toggle_class(html, "dense-compact", !islands);
-	if app.picker.alpha != Some(alpha) {
-		app.picker.alpha = Some(alpha);
-		let (panel, page) = glass_alpha(alpha.0, alpha.1);
-		ui.style(html)
-			.var("--tn-panel-a", panel)
-			.var("--tn-page-a", page);
-	}
+	let (panel, page) = glass_alpha(alpha.0, alpha.1);
+	ui.style(html)
+		.var("--tn-panel-a", panel)
+		.var("--tn-page-a", page);
 }
 
 /// The glass's panel and page alpha for `opacity` (%) in the dark or light
@@ -525,8 +550,9 @@ pub(super) const fn root(app: &Tern) -> NodeId {
 }
 
 /// `#pick`, its `.cmdk` card and its `.ck-top` query row.
-pub(super) const fn query_parts(app: &Tern) -> (NodeId, NodeId, NodeId) {
-	(app.picker.root, app.picker.card, app.picker.top)
+pub(super) fn query_parts(app: &Tern) -> (NodeId, NodeId, NodeId) {
+	let top = app.ui.parent(app.picker.input()).expect("picker query row");
+	(app.picker.root, app.picker.card, top)
 }
 
 /// Whether a picker shows.
@@ -562,9 +588,12 @@ pub fn open_language(app: &mut Tern) {
 
 /// Updates an open language picker without losing the query or selection.
 pub(super) fn locale_changed(app: &mut Tern) {
-	let chosen = selected(app).and_then(|i| match app.picker.picks.get(i) {
-		Some(Pick::Language(pref)) => Some(pref.clone()),
-		_ => None,
+	let chosen = selected(app).and_then(|i| {
+		let content = app.picker.content.borrow();
+		match &content.rows.get(i)?.pick {
+			Pick::Language(pref) => Some(pref.clone()),
+			_ => None,
+		}
 	});
 	let Some(Mode::Language(choices)) = &mut app.picker.mode else {
 		return;
@@ -573,10 +602,10 @@ pub(super) fn locale_changed(app: &mut Tern) {
 	app.ui
 		.set_attr(app.picker.card, "aria-label", tr!("language.command").into_owned());
 	app.ui
-		.set_attr(app.picker.input, "placeholder", tr!("language.search").into_owned());
+		.set_attr(app.picker.input(), "placeholder", tr!("language.search").into_owned());
 	language_legend(app);
 	render(app);
-	if chosen.is_some() || app.ui.input_value(app.picker.input).is_empty() {
+	if chosen.is_some() || app.ui.input_value(app.picker.input()).is_empty() {
 		highlight_language(app, chosen.as_ref());
 	}
 }
@@ -591,11 +620,13 @@ fn highlight_language(app: &mut Tern, pref: Option<&LanguagePref>) {
 	let pref = pref.unwrap_or(&app.session.settings.language);
 	let index = app
 		.picker
-		.picks
+		.content
+		.borrow()
+		.rows
 		.iter()
-		.position(|pick| matches!(pick, Pick::Language(value) if value == pref));
+		.position(|row| matches!(&row.pick, Pick::Language(value) if value == pref));
 	if let (Some(list), Some(index)) = (app.picker.listbox, index) {
-		list.select(app, Some(index), ListboxReveal::Nearest);
+		list.select(&mut app.ui, Some(index), ListboxReveal::Nearest);
 	}
 }
 
@@ -830,7 +861,7 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'stati
 	};
 	open(app, mode, icon, &label, &placeholder);
 	app.picker.reply = Some(Box::new(reply));
-	let (root, input, list) = (app.picker.root, app.picker.input, app.picker.list);
+	let (root, input, list) = (app.picker.root, app.picker.input(), app.picker.list().root);
 	match value {
 		Some(value) => {
 			app.ui.set_attr(list, "hidden", true);
@@ -895,7 +926,7 @@ pub fn pick_path(
 	app.picker.source = source;
 	app.picker.host = name.map_or_default(|h| format!("{h}:"));
 	app.picker.asked = Some(PathPick { kind, host, reply: Box::new(reply), replace: None });
-	let input = app.picker.input;
+	let input = app.picker.input();
 	match &saving {
 		Some(name) => {
 			app.ui.set_input_value(input, name);
@@ -934,10 +965,10 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 		.ui
 		.focused()
 		.or_else(|| app.palette.handle.and_then(|handle| handle.opener(&app.ui)));
+	let (root, card, top) = query_parts(app);
 	let p = &mut app.picker;
 	p.restore = restore;
-	let (root, card, top, icon_host, input, list, path) =
-		(p.root, p.card, p.top, p.icon, p.input, p.list, p.path);
+	let list = p.list().root;
 	p.mode = Some(mode);
 	p.walk = None;
 	p.listing = None;
@@ -947,18 +978,15 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	p.children.clear();
 	p.walking = false;
 	let ui = &mut app.ui;
-	stencil_kit::motion::stay(ui, root);
+	ui.cancel_exit(root);
 	ui.remove_attr(root, "hidden");
 	ui.remove_class(root, "anchored");
 	ui.remove_attr(list, "hidden");
 	ui.set_style(card, "");
 	ui.set_attr(card, "aria-label", label.to_owned());
-	ui.clear_children(icon_host);
-	Component::<Tern>::mount(icon, ui, icon_host);
-	ui.set_attr(input, "placeholder", placeholder.to_owned());
+	let input = query_row(ui, top, icon, placeholder);
 	ui.set_input_value(input, "");
-	ui.set_text(path, "");
-	ui.set_attr(path, "hidden", true);
+	fill_path(ui, card, "", None);
 	ui.set_scroll(list, 0.0, 0.0);
 	if let Some(listbox) = app.picker.listbox {
 		listbox.clear_selection(ui);
@@ -966,9 +994,9 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	app.picker.layer = Some(
 		Popover::new()
 			.dismiss(PopoverDismiss::Light { invoker: Some(top) })
-			.on_close(|app: &mut Tern| cancel(app))
-			.attach(ui, card),
+			.attach_with(ui, card, |doc| crate::view::defer(doc, cancel)),
 	);
+	ui.set_layer_key_scope(card, stencil_ui::top_layer::KeyScope::Local);
 	super::dock::sync_queries(app);
 	render(app);
 	app.ui.focus(input);
@@ -976,16 +1004,19 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 
 /// Fills the key legend.
 fn legend(app: &mut Tern, keys: &[(&[&str], &str)]) {
-	let foot = app.picker.foot;
 	let ui = &mut app.ui;
-	ui.clear_children(foot);
-	for (caps, what) in keys {
-		let span = ui!(ui, foot => <span/>).root;
-		for &cap in *caps {
-			ui!(ui, span => <Kbd key={cap}/>);
-		}
-		ui.append_text(span, what);
-	}
+	ui!(retain ui, app.picker.card =>
+		<div class="ck-foot">
+			for &(caps, what) in keys.iter(), key = stencil_hash::hash(caps) {
+				<span>
+					for &cap in caps.iter(), key = stencil_hash::hash(cap) {
+						<Kbd key={cap}/>
+					}
+					{what}
+				</span>
+			}
+		</div>
+	);
 }
 
 /// Closes the picker, restoring a previewed style; focus returns to the
@@ -1073,13 +1104,13 @@ pub fn set_query<'q>(app: &mut Tern, query: &'q str) -> Option<&'q str> {
 		if !settled(app) {
 			return Some(query);
 		}
-		let input = app.picker.input;
+		let input = app.picker.input();
 		app.ui.set_input_value(input, segment);
 		query_changed(app);
 		slash(app);
 		query = rest;
 	}
-	let input = app.picker.input;
+	let input = app.picker.input();
 	app.ui.set_input_value(input, query);
 	query_changed(app);
 	None
@@ -1108,7 +1139,7 @@ pub fn step(app: &mut Tern, step: isize) {
 	if n > 0 {
 		let current = listbox.selected(&app.ui).unwrap_or(0);
 		let selected = (current as isize + step).rem_euclid(n as isize) as usize;
-		listbox.select(app, Some(selected), ListboxReveal::Nearest);
+		listbox.select(&mut app.ui, Some(selected), ListboxReveal::Nearest);
 	}
 }
 
@@ -1116,7 +1147,7 @@ pub fn step(app: &mut Tern, step: isize) {
 /// what was typed.
 pub fn choose_selected(app: &mut Tern, split: bool) {
 	if matches!(app.picker.mode, Some(Mode::Text)) {
-		let text = app.ui.input_value(app.picker.input).to_owned();
+		let text = app.ui.input_value(app.picker.input()).to_owned();
 		answer(app, Answer::Text(text));
 		return;
 	}
@@ -1163,7 +1194,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 	});
 	Some(serde_json::json!({
 		"mode": kind,
-		"query": app.ui.input_value(p.input),
+		"query": app.ui.input_value(p.input()),
 		"dir": dir,
 		"rows": p.listbox.map_or(0, |list| list.len(&app.ui)),
 		"walked": p.walked.len(),
@@ -1226,7 +1257,7 @@ fn take_listed(app: &mut Tern) -> bool {
 			);
 		}
 	}
-	let query = app.ui.input_value(app.picker.input).trim().to_owned();
+	let query = app.ui.input_value(app.picker.input()).trim().to_owned();
 	if let Some(walk) = &mut app.picker.walk {
 		let (entries, done) = walk.drain();
 		if done {
@@ -1248,8 +1279,7 @@ fn resolve_dir(app: &mut Tern, root: PathBuf) {
 		return;
 	}
 	dir.clone_from(&root);
-	let (path, host) = (app.picker.path, app.picker.host.clone());
-	fill_path(&mut app.ui, path, &host, &root);
+	fill_path(&mut app.ui, app.picker.card, &app.picker.host, Some(&root));
 }
 
 // ---------------------------------------------------------------- browse
@@ -1259,7 +1289,7 @@ fn resolve_dir(app: &mut Tern, root: PathBuf) {
 /// keeps the typed name (the proposed one again after `..` or `~`) and
 /// walks nothing.
 fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
-	let wake = app.source_wake(super::woken::Source::Picker);
+	let wake = app.service_wake(Capability::Picker);
 	let Some(Mode::Browse { kind, dir, .. }) = &mut app.picker.mode else {
 		return;
 	};
@@ -1280,7 +1310,7 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 	app.picker.walking = saving.is_none();
 	app.picker.walk = saving.is_none().then(|| source.walk(&dir, dirs_only, wake));
 	clear_selection(app);
-	let (input, path, host) = (app.picker.input, app.picker.path, app.picker.host.clone());
+	let input = app.picker.input();
 	match saving {
 		Some(name) => {
 			if matches!(app.ui.input_value(input), ".." | "../" | "~" | "~/") {
@@ -1289,20 +1319,21 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 		},
 		None => app.ui.set_input_value(input, ""),
 	}
-	fill_path(&mut app.ui, path, &host, &dir);
+	fill_path(&mut app.ui, app.picker.card, &app.picker.host, Some(&dir));
 	take_listed(app);
 	render(app);
 }
 
 /// Writes directory `dir` as a path: the host (remote panes) and the
 /// parent dim, the name strong.
-fn fill_path(ui: &mut Ui<Tern>, line: NodeId, host: &str, dir: &Path) {
-	ui.clear_children(line);
-	ui.remove_attr(line, "hidden");
-	let (parent, name, title) = path_line(host, dir);
-	ui!(ui, line => <span class="dim">{parent}</span>);
-	ui!(ui, line => <span class="nm">{name}</span>);
-	ui.set_attr(line, "title", title);
+fn fill_path(ui: &mut Document, card: NodeId, host: &str, dir: Option<&Path>) {
+	let (parent, name, title) = dir.map_or_default(|dir| path_line(host, dir));
+	ui!(retain ui, card =>
+		<div class="tn-pk-path" hidden={dir.is_none()} title={title}>
+			<span class="dim">{parent}</span>
+			<span class="nm">{name}</span>
+		</div>
+	);
 }
 
 /// Directory `dir` on the path line: the dim part (the host, `host:` or
@@ -1321,10 +1352,15 @@ fn descend(app: &mut Tern) -> bool {
 	let Some(Mode::Browse { dir, .. }) = &app.picker.mode else {
 		return false;
 	};
-	let target = match selected(app).and_then(|index| app.picker.picks.get(index)) {
-		Some(Pick::Entry(e)) if e.dir => dir.join(&e.rel),
-		Some(Pick::Up) => dir.parent().map_or_else(|| dir.clone(), Path::to_path_buf),
-		_ => return false,
+	let target = {
+		let content = app.picker.content.borrow();
+		match selected(app).and_then(|index| content.rows.get(index)) {
+			Some(Row { pick: Pick::Entry(e), .. }) if e.dir => dir.join(&e.rel),
+			Some(Row { pick: Pick::Up, .. }) => {
+				dir.parent().map_or_else(|| dir.clone(), Path::to_path_buf)
+			},
+			_ => return false,
+		}
 	};
 	enter_dir(app, Some(target));
 	true
@@ -1339,7 +1375,7 @@ fn slash(app: &mut Tern) {
 	let Some(Mode::Browse { dir, .. }) = &p.mode else {
 		return;
 	};
-	let query = app.ui.input_value(p.input);
+	let query = app.ui.input_value(p.input());
 	let windows = windows_tree(&p.source, dir);
 	let to = if query.is_empty() {
 		if mem::take(&mut p.owed) {
@@ -1440,7 +1476,7 @@ fn up(app: &mut Tern) {
 /// (pasted) goes to its directory with the name after it as the query,
 /// else re-list.
 fn query_changed(app: &mut Tern) {
-	let input = app.picker.input;
+	let input = app.picker.input();
 	let query = app.ui.input_value(input).to_owned();
 	app.picker.owed = false;
 	if let Some(Mode::Browse { dir, .. }) = &app.picker.mode {
@@ -1651,11 +1687,11 @@ fn place_at_cursor(app: &mut Tern) {
 	let Some(cursor) = cursor else {
 		return;
 	};
-	let r = app.ui.rect(cursor);
+	let r = app.ui.rect(cursor).raw();
 	if r.w <= 0.0 && r.h <= 0.0 {
 		return;
 	}
-	let size = app.ui.rect(app.picker.card);
+	let size = app.ui.rect(app.picker.card).raw();
 	let stencil_ui::gfx::Size { w: vw, h: vh } = app.ui.viewport;
 	let left = r.x.min(vw - size.w - 12.0).max(12.0);
 	let below = r.y + r.h + 6.0;
@@ -1673,11 +1709,11 @@ fn place_over(app: &mut Tern, pane: u64) -> bool {
 	let Some(node) = app.stage.pane_root(pane) else {
 		return false;
 	};
-	let r = app.ui.rect(node);
+	let r = app.ui.rect(node).raw();
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return false;
 	}
-	let size = app.ui.rect(app.picker.card);
+	let size = app.ui.rect(app.picker.card).raw();
 	let stencil_ui::gfx::Size { w: vw, h: vh } = app.ui.viewport;
 	let left = (r.x + (r.w - size.w) / 2.0)
 		.min(vw - size.w - 12.0)
@@ -2199,21 +2235,48 @@ fn other_spaces(app: &Tern, pane: u64) -> Vec<&crate::session::Space> {
 }
 
 /// Rebuilds the list.
+#[derive(Clone, Copy, Default)]
+struct PickerKeyState {
+	browsing:     bool,
+	is_text:      bool,
+	windows_tree: bool,
+	listbox:      Option<ListboxHandle>,
+}
+
 fn render(app: &mut Tern) {
 	let _span = tracing::trace_span!("picker_render").entered();
-	let query = app.ui.input_value(app.picker.input).trim().to_owned();
-	let rows = rows(app, &query);
+	let key_state = PickerKeyState {
+		browsing:     matches!(app.picker.mode, Some(Mode::Browse { .. })),
+		is_text:      matches!(app.picker.mode, Some(Mode::Text)),
+		windows_tree: matches!(&app.picker.mode, Some(Mode::Browse { dir, .. }) if windows_tree(&app.picker.source, dir)),
+		listbox:      app.picker.listbox,
+	};
+	app.ui.set_state(app.picker.input(), key_state);
+	let rows = rows(app, app.ui.input_value(app.picker.input()).trim());
 	let options = rows
 		.iter()
 		.map(|row| ListboxRow {
 			group: row.group.to_string(),
-			label: format!("{}{}", row.dim, row.label),
+			label: row.label.clone(),
 			score: Some(0.0),
-			marks: Some(row.hits.clone()),
+			marks: Some(if row.dim.is_empty() {
+				row.hits.clone()
+			} else {
+				let split = row.dim.chars().count();
+				row.hits
+					.iter()
+					.filter_map(|h| h.checked_sub(split))
+					.collect()
+			}),
+			key: pick_key(&row.pick).or_else(|| {
+				(!row.dim.is_empty()).then(|| stencil_hash::hash((&row.group, &row.dim, &row.label)))
+			}),
+			revision: super::palette::stamp(&(
+				row.icon, &row.deck, row.check, &row.sub, &row.dim, &row.hits,
+			)),
 			..ListboxRow::default()
 		})
 		.collect();
-	app.picker.picks = rows.iter().map(|row| row.pick.clone()).collect();
 	{
 		let mut content = app.picker.content.borrow_mut();
 		content.rows = rows;
@@ -2223,13 +2286,31 @@ fn render(app: &mut Tern) {
 	if let Some(listbox) = app.picker.listbox {
 		listbox.set_rows(&mut app.ui, options, "");
 		if let Some(index) = listbox.selected(&app.ui) {
-			listbox.select(app, Some(index), ListboxReveal::Nearest);
+			listbox.select(&mut app.ui, Some(index), ListboxReveal::Nearest);
 		}
 	}
 }
 
+/// The identity of a row whose label may repeat or change (tabs, blocks,
+/// windows and plugin items share titles); `None` lets the list key it by
+/// its group and label (paths, styles, languages).
+fn pick_key(pick: &Pick) -> Option<u64> {
+	let id = match pick {
+		Pick::Tab(i) => (1u8, *i as u64),
+		Pick::Space(id) => (2, *id),
+		Pick::Block(id) => (3, *id),
+		Pick::Item(i) => (4, *i as u64),
+		Pick::Snippet(i) => (5, *i as u64),
+		Pick::OpenWindow(slot) => (6, *slot),
+		#[cfg(native)]
+		Pick::HostWindow(key) => return Some(stencil_hash::hash((7u8, key))),
+		_ => return None,
+	};
+	Some(stencil_hash::hash(id))
+}
+
 /// Fills the listbox's option slot with the picker's path and deck content.
-fn fill_row(ui: &mut Ui<Tern>, root: NodeId, row: &Row) {
+fn fill_row(ui: &mut Document, root: NodeId, row: &Row) {
 	let children = ui.children(root);
 	let (Some(&ic), Some(&label)) = (children.first(), children.get(1)) else {
 		return;
@@ -2238,44 +2319,91 @@ fn fill_row(ui: &mut Ui<Tern>, root: NodeId, row: &Row) {
 	match &row.deck {
 		Some(d) => {
 			ui.add_class(ic, "deck");
-			deck::mount(ui, ic, d, None);
+			let stack = deck::mount(ui, ic, d, None);
+			ui.attach_component_sheets(stack, "tn-deck", &[PICKER]);
 		},
 		None => {
-			Component::<Tern>::mount(row.icon, ui, ic);
+			stencil_kit::decorative_icon(ui, row.icon, ic);
 		},
 	}
-	ui.clear_children(label);
 	ui.toggle_class(label, "path", matches!(row.pick, Pick::Entry(_)));
-	let split = row.dim.chars().count();
-	let (dim_hits, name_hits): (Vec<usize>, Vec<usize>) = row.hits.iter().partition(|&&h| h < split);
 	if !row.dim.is_empty() {
-		let dim = ui!(ui, label => <span class="dim"/>).root;
-		mark_hits(ui, dim, &row.dim, &dim_hits);
+		let before = ui.children(label).first().copied();
+		let dim = ui!(retain ui, label => <span class="dim"/>);
+		patch_hits(ui, dim, &row.dim, &row.hits, 0);
+		ui.insert_before(label, dim, before);
 	}
-	let name_hits: Vec<usize> = name_hits.into_iter().map(|h| h - split).collect();
-	mark_hits(ui, label, &row.label, &name_hits);
 	if !row.sub.is_empty() {
-		ui!(ui, label => <span class="ck-sub">{row.sub.clone()}</span>);
+		ui!(retain ui, label => <span class="ck-sub">{row.sub.as_str()}</span>);
 	}
 	if row.check {
-		ui!(ui, root => <span class="tn-pk-check" aria-label={tr!("stage.picker.current")}><i:check/></span>);
+		ui!(retain ui, root =>
+			<span class="tn-pk-check" aria-label={tr!("stage.picker.current")}><i:check/></span>
+		);
 	}
+}
+
+/// Patch contiguous marked and plain runs in a label slot. `offset` is the
+/// first character's index in the full name when a path has a dim parent.
+pub(super) fn patch_hits(
+	ui: &mut Document,
+	slot: NodeId,
+	text: &str,
+	hits: &[usize],
+	offset: usize,
+) {
+	let mut chars = text.char_indices().enumerate().peekable();
+	let runs = std::iter::from_fn(|| {
+		let (index, (start, _)) = chars.next()?;
+		let marked = hits.contains(&(offset + index));
+		while chars
+			.next_if(|(i, _)| hits.contains(&(offset + i)) == marked)
+			.is_some()
+		{}
+		let end = chars.peek().map_or(text.len(), |(_, (at, _))| *at);
+		Some((slot, (start, marked), &text[start..end]))
+	});
+	ui.reconcile_children(
+		slot,
+		runs,
+		|doc, parent, &(_, marked), run| {
+			if marked {
+				let mark = doc.create(Tag::Mark);
+				doc.append_text(mark, run);
+				doc.append(parent, mark);
+				mark
+			} else {
+				doc.append_text(parent, run)
+			}
+		},
+		|doc, node, _, run| doc.set_text(node, run),
+	);
 }
 
 /// Moves the highlight to the selected row; a style option previews.
 fn select(app: &mut Tern, sel: usize) {
-	if let (Some(Mode::Style(before)), Some(Pick::Style(option))) =
-		(&app.picker.mode, app.picker.picks.get(sel))
-	{
-		let preview = before.with(*option);
-		apply(app, preview);
-	}
+	let preview = {
+		let content = app.picker.content.borrow();
+		let (Some(Mode::Style(before)), Some(Row { pick: Pick::Style(option), .. })) =
+			(&app.picker.mode, content.rows.get(sel))
+		else {
+			return;
+		};
+		before.with(*option)
+	};
+	apply(app, preview);
 }
 
 /// Runs row `i` (`split`: ⌘↵, Go to directory opens a split).
 fn choose(app: &mut Tern, i: usize, split: bool) {
-	let (Some(pick), Some(mode)) = (app.picker.picks.get(i).cloned(), app.picker.mode.clone())
-	else {
+	let pick = app
+		.picker
+		.content
+		.borrow()
+		.rows
+		.get(i)
+		.map(|row| row.pick.clone());
+	let (Some(pick), Some(mode)) = (pick, app.picker.mode.clone()) else {
 		return;
 	};
 	match (mode, pick) {
@@ -2388,6 +2516,7 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 /// under the typed name, asking first (a second ↵) when that names an
 /// existing file. A directory's name opens it.
 fn choose_path(app: &mut Tern, dir: &Path, pick: Pick) {
+	let input = app.picker.input();
 	let Some(ask) = &mut app.picker.asked else {
 		return;
 	};
@@ -2400,7 +2529,6 @@ fn choose_path(app: &mut Tern, dir: &Path, pick: Pick) {
 		(Pick::Entry(e), None) => answer_path(app, dir.join(&e.rel)),
 		(Pick::Entry(e), Some(_)) => {
 			ask.replace = Some(dir.join(&e.rel));
-			let input = app.picker.input;
 			app.ui.set_input_value(input, e.name());
 			clear_selection(app);
 			render(app);
@@ -2410,15 +2538,14 @@ fn choose_path(app: &mut Tern, dir: &Path, pick: Pick) {
 			if app.picker.listing.is_some() {
 				return;
 			}
-			let typed = app.ui.input_value(app.picker.input).to_owned();
-			let Some(name) = save_name(&typed, &exts) else {
+			let typed = app.ui.input_value(input);
+			let Some(name) = save_name(typed, &exts) else {
 				return;
 			};
 			let target = dir.join(&name);
 			match app.picker.children.iter().find(|e| e.rel == name) {
 				Some(e) if e.dir => {
 					if let Some(proposed) = saving_name(&app.picker).map(str::to_owned) {
-						let input = app.picker.input;
 						app.ui.set_input_value(input, &proposed);
 					}
 					enter_dir(app, Some(target));
@@ -2459,10 +2586,10 @@ fn insert(app: &mut Tern, pane: u64, origin: &Path, target: PathBuf) {
 /// Moves pane `pane`'s agent session to `dir` (omp's `/move`).
 fn move_session(app: &mut Tern, pane: u64, dir: &Path) {
 	let Tern { session, stage, .. } = app;
-	if let Some((term, (_, views))) = session
+	if let Some((term, views)) = session
 		.pane_mut(pane)
 		.and_then(|p| p.term.as_mut())
-		.zip(stage.surfaces_mut(pane))
+		.zip(stage.surfaces_only_mut(pane))
 	{
 		views.move_session(term, &dir.to_string_lossy());
 	}
@@ -2473,51 +2600,66 @@ fn move_session(app: &mut Tern, pane: u64, dir: &Path) {
 /// where it was); in the browser ⇥ descends, `/` too ([`slash`]: on an
 /// empty query it goes to the root; `\` in a Windows tree), ⌫ on an empty
 /// query goes up and `~` goes home; elsewhere ⇥ stays in the picker.
-fn keydown(app: &mut Tern, ev: &mut Event) {
-	let browsing = matches!(app.picker.mode, Some(Mode::Browse { .. }));
-	let empty = app.ui.input_value(app.picker.input).is_empty();
+fn keydown(doc: &mut Document, ev: &mut Event) {
+	let state = doc
+		.state::<PickerKeyState>(ev.current)
+		.copied()
+		.unwrap_or_default();
+	let empty = doc.input_value(ev.current).is_empty();
 	let query = if empty {
 		stencil_kit::ListboxQuery::Empty
 	} else {
 		stencil_kit::ListboxQuery::NonEmpty
 	};
-	if !matches!(app.picker.mode, Some(Mode::Text))
-		&& let Some(listbox) = app.picker.listbox
-		&& listbox.key(app, ev, query)
+	if !state.is_text
+		&& let Some(listbox) = state.listbox
+		&& listbox.key(doc, ev, query)
 	{
 		ev.prevent();
 		ev.stop();
 		return;
 	}
-	let card = app.picker.card;
-	if !browsing && stencil_kit::focus::trap(&mut app.ui, card, ev) {
-		return;
-	}
+	let primary = ev.mods.primary;
 	match ev.key {
-		Some(Key::Down) => step(app, 1),
-		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => step(app, 1),
-		Some(Key::Up) => step(app, -1),
-		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => step(app, -1),
-		Some(Key::Enter) => choose_selected(app, ev.mods.primary),
+		Some(Key::Down) => crate::view::defer(doc, |app| step(app, 1)),
+		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => {
+			crate::view::defer(doc, |app| step(app, 1));
+		},
+		Some(Key::Up) => crate::view::defer(doc, |app| step(app, -1)),
+		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => {
+			crate::view::defer(doc, |app| step(app, -1));
+		},
+		Some(Key::Enter) => crate::view::defer(doc, move |app| choose_selected(app, primary)),
 		Some(Key::Escape) => {
-			if !stencil_kit::dismiss_top_layer(app) {
-				cancel(app);
+			if !stencil_kit::dismiss_top_layer(doc) {
+				crate::view::defer(doc, cancel);
 			}
 		},
-		Some(Key::Char('/')) if browsing => slash(app),
-		Some(Key::Char('\\'))
-			if matches!(&app.picker.mode, Some(Mode::Browse { dir, .. })
-				if windows_tree(&app.picker.source, dir)) =>
-		{
-			slash(app);
+		Some(Key::Char('/')) if state.browsing => {
+			crate::view::defer(doc, |app| {
+				slash(app);
+			});
 		},
-		Some(Key::Tab) if browsing => {
-			descend(app);
+		Some(Key::Char('\\')) if state.windows_tree => {
+			crate::view::defer(doc, |app| {
+				slash(app);
+			});
 		},
-		Some(Key::Backspace) if browsing && empty => up(app),
-		Some(Key::Char('~')) if browsing && empty => {
-			enter_dir(app, Some(app.picker.source.home()));
-			app.picker.owed = true;
+		Some(Key::Tab) if state.browsing => {
+			crate::view::defer(doc, |app| {
+				descend(app);
+			});
+		},
+		Some(Key::Backspace) if state.browsing && empty => {
+			crate::view::defer(doc, |app| {
+				up(app);
+			});
+		},
+		Some(Key::Char('~')) if state.browsing && empty => {
+			crate::view::defer(doc, |app| {
+				enter_dir(app, Some(app.picker.source.home()));
+				app.picker.owed = true;
+			});
 		},
 		_ => return,
 	}

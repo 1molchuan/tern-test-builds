@@ -19,7 +19,7 @@ use super::{
 	HitTest, Modifiers, ScrollPhase, momentum,
 	scroll::{self, Wheel},
 };
-use crate::{Document, HasUi, InputTuning, gfx::Vec2};
+use crate::{Document, InputTuning, gfx::Vec2};
 
 /// Kinetic scrolling state of the document.
 #[derive(Clone, Debug, Default)]
@@ -156,17 +156,16 @@ pub(super) const fn running(doc: &Document) -> bool {
 
 /// Stops the coast before new wheel input or a press, sending its
 /// momentum `Canceled` when it began. Returns whether a handler ran.
-pub(super) fn stop<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
-	match app.ui().input.kinetic.fling.take() {
-		Some(fling) if fling.began => emit(app, hit_test, &fling, Vec2::ZERO, ScrollPhase::Canceled),
+pub(super) fn stop(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
+	match doc.input.kinetic.fling.take() {
+		Some(fling) if fling.began => emit(doc, hit_test, &fling, Vec2::ZERO, ScrollPhase::Canceled),
 		_ => false,
 	}
 }
 
 /// Steps the coast to the document time, sending its travel as momentum.
 /// Returns whether a handler ran.
-pub(super) fn run<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
-	let doc: &mut Document = app.ui();
+pub(super) fn run(doc: &mut Document, hit_test: HitTest<'_>) -> bool {
 	let now = doc.now;
 	let Some(fling) = &mut doc.input.kinetic.fling else {
 		return false;
@@ -178,25 +177,24 @@ pub(super) fn run<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	if momentum == ScrollPhase::Ended {
 		doc.input.kinetic.fling = None;
 	}
-	emit(app, hit_test, &fling, travel, momentum)
+	emit(doc, hit_test, &fling, travel, momentum)
 }
 
 /// Sends one momentum step of `fling` through the Wheel path, at the
 /// pointer (where the fingers lifted once it left the window).
-fn emit<A: HasUi>(
-	app: &mut A,
+fn emit(
+	doc: &mut Document,
 	hit_test: HitTest<'_>,
 	fling: &Fling,
 	delta: Vec2,
 	momentum: ScrollPhase,
 ) -> bool {
-	let doc: &mut Document = app.ui();
 	// Hit testing reads laid-out spans (see `handle`).
 	doc.flush();
 	let pos = doc.input.pointer.unwrap_or(fling.pos);
 	let wheel =
 		Wheel { pos, delta, precise: true, phase: ScrollPhase::None, momentum, mods: fling.mods };
-	scroll::wheel(app, |doc| hit_test(doc, pos[0], pos[1]), wheel)
+	scroll::wheel(doc, |doc| hit_test(doc, pos[0], pos[1]), wheel)
 }
 
 #[cfg(test)]

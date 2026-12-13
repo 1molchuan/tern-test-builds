@@ -17,13 +17,13 @@
 use serde_json::{Value, json};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document, Event, EventKind, NodeId, Tag};
 
 use crate::{
 	icons,
 	kinds::chips::append_icon,
 	props::Props,
-	view::{Cx, Mounted, Pass, State},
+	view::{self, Cx, Mounted, Pass, State},
 };
 
 /// The looks, by `variant`.
@@ -52,12 +52,16 @@ impl Variant {
 	}
 }
 
-/// The variant and items last drawn.
+/// The items last drawn, by row: each with the variant and its index among
+/// the node's items.
 #[derive(Default)]
-struct Drawn(Option<(Variant, Vec<Value>)>);
+struct Drawn {
+	items:    view::KeyedDrawn<usize, (Variant, usize, Value)>,
+	fill_seq: u64,
+}
 
 /// Builds or patches a `suggestions` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		cx.ui.set_attr(m.el, "role", "list");
 		let el = m.el;
@@ -79,69 +83,79 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		});
 	}
-	if !pass.props {
-		return;
-	}
 	let p = Props(node.props());
 	let variant = Variant::parse(p.str("variant"));
-	let items = p.arr("items");
-	// Only a change redraws, so the entrance plays when items arrive.
+	// Items without text draw nothing; the rest keep their index among the
+	// node's items (their `--i`, their default key).
+	let items: Vec<(usize, &Value)> = p
+		.arr("items")
+		.iter()
+		.enumerate()
+		.filter(|(_, item)| field(item, "text").is_some())
+		.collect();
+	let el = m.el;
 	let drawn = m.state::<Drawn>();
-	let fresh = (variant, items.to_vec());
-	if drawn.0.as_ref() == Some(&fresh) {
-		return;
-	}
-	drawn.0 = Some(fresh);
 	let ui = &mut *cx.ui;
-	ui.set_attr(m.el, "data-variant", variant.name());
-	ui.clear_children(m.el);
-	for (i, item) in items.iter().enumerate() {
-		build_item(ui, m.el, item, i, variant);
+	ui.set_attr(el, "data-variant", variant.name());
+	// The rows are the list's keyed children by place: an unchanged row
+	// keeps its element (its entrance played once, when it arrived), a
+	// changed one (every one, in another variant) is refilled in place, and
+	// the rows past a shorter list go.
+	let rows = items
+		.into_iter()
+		.enumerate()
+		.map(|(j, (i, item))| (j, (variant, i, item.clone())));
+	let due = view::keyed_children(ui, el, rows, &mut drawn.items, |doc, _| {
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "sf-sug");
+		doc.set_attr(row, "role", "listitem");
+		row
+	});
+	for (row, (variant, i, item)) in due {
+		drawn.fill_seq = drawn.fill_seq.wrapping_add(1);
+		fill_item(ui, row, &item, i, variant, drawn.fill_seq);
 	}
 }
 
-/// Appends item `i` to `parent`.
-fn build_item<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	item: &Value,
-	i: usize,
-	variant: Variant,
-) {
-	fn field<'v>(item: &'v Value, k: &str) -> Option<&'v str> {
-		item
-			.get(k)
-			.and_then(Value::as_str)
-			.filter(|s| !s.is_empty())
-	}
+/// Field `k` of `item` when a non-empty string.
+fn field<'v>(item: &'v Value, k: &str) -> Option<&'v str> {
+	item
+		.get(k)
+		.and_then(Value::as_str)
+		.filter(|s| !s.is_empty())
+}
+
+/// Draws item `i` (one with text) on its row `row`.
+fn fill_item(ui: &mut Document, row: NodeId, item: &Value, i: usize, variant: Variant, seq: u64) {
 	let Some(text) = field(item, "text") else {
 		return;
 	};
 	let id = field(item, "id").unwrap_or(text);
-	let span = |ui: &mut Ui<A>, parent: NodeId, class: &str| {
+	let span = |ui: &mut Document, parent: NodeId, class: &str| {
 		let s = ui.create(Tag::Span);
 		ui.add_class(s, class);
 		ui.append(parent, s);
 		s
 	};
-	let row = ui.create(Tag::Div);
-	ui.add_class(row, "sf-sug");
-	ui.set_attr(row, "role", "listitem");
+	ui.remove_attr(row, "title");
 	ui.set_attr(row, "data-item", id.to_owned());
 	ui.style(row).var("--i", i.min(12));
-	ui.append(parent, row);
 
+	let mut children = Vec::with_capacity(3);
 	let icon = field(item, "icon").and_then(icons::named);
 	if variant != Variant::Cards || icon.is_some() {
-		let ic = span(ui, row, "sf-sug-ic");
+		let ic = ui.create(Tag::Span);
+		ui.add_class(ic, "sf-sug-ic");
 		let fallback = if variant == Variant::Rows {
 			Icon::ChevR
 		} else {
 			Icon::Sparkle
 		};
 		append_icon(ui, ic, icon.unwrap_or(fallback));
+		children.push(ic);
 	}
-	let body = span(ui, row, "sf-sug-body");
+	let body = ui.create(Tag::Span);
+	ui.add_class(body, "sf-sug-body");
 	let t = span(ui, body, "sf-sug-text");
 	ui.append_text(t, text);
 	if let Some(detail) = field(item, "detail") {
@@ -152,6 +166,7 @@ fn build_item<A: 'static>(
 			ui.append_text(d, detail);
 		}
 	}
+	children.push(body);
 	if variant == Variant::Rows {
 		let keys: Vec<String> = match item.get("keys").and_then(Value::as_array) {
 			Some(keys) => keys
@@ -163,10 +178,26 @@ fn build_item<A: 'static>(
 			None => Vec::new(),
 		};
 		if !keys.is_empty() {
-			let k = span(ui, row, "sf-sug-keys");
+			let k = ui.create(Tag::Span);
+			ui.add_class(k, "sf-sug-keys");
 			ui.set_attr(k, "aria-hidden", "true");
 			let glyphs: Vec<&str> = keys.iter().map(String::as_str).collect();
 			stencil_kit::Kbds::default().keys(&glyphs).mount_into(ui, k);
+			children.push(k);
 		}
 	}
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	struct SugPart(u64, usize);
+	ui.reconcile_children(
+		row,
+		children
+			.into_iter()
+			.enumerate()
+			.map(|(idx, c)| (row, SugPart(seq, idx), c)),
+		|doc, parent, _, &c| {
+			doc.append(parent, c);
+			c
+		},
+		|_, _, _, _| {},
+	);
 }

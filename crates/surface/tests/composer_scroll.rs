@@ -54,7 +54,7 @@ fn scroller(p: &Pane) -> NodeId {
 
 /// The draft's scroll offset and its furthest.
 fn offset(p: &mut Pane) -> (f32, f32) {
-	p.app.ui.flush();
+	p.app.ui.update(p.now);
 	let s = scroller(p);
 	(p.app.ui.node(s).scroll[1], p.app.ui.max_scroll(s)[1])
 }

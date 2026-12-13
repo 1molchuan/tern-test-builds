@@ -1,15 +1,12 @@
 //! The Sources editors: one [`File`] per open tab (a stylesheet or a
-//! snippet) with its [`CodeView`] over a [`Document`], and the
-//! [`CodeHost`] the views reach them through.
+//! snippet) with its [`CodeHandle`] over a shared [`Document`].
 
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use stencil_code::{CodeHost, CodeMut, CodeView, DocMut, Document};
-use stencil_textbuf::Transaction;
+use stencil_code::{CodeHandle, Document};
 use stencil_ui::{Key as UiKey, KeyPress, NodeId};
 
-use super::{SheetError, view};
-use crate::view::Front;
+use super::SheetError;
 
 /// What an open tab edits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -42,12 +39,13 @@ impl Key {
 pub struct File {
 	/// What it edits.
 	pub key:     Key,
-	/// The editor id its view was mounted with.
+	/// The editor id its tab was mounted with.
 	pub id:      u64,
-	/// The code view.
-	pub view:    CodeView,
-	/// Its text.
-	pub doc:     Document,
+	/// The mounted code view handle.
+	pub code:    CodeHandle,
+	/// Its text document, shared with `code` as its
+	/// [`stencil_code::CodeSource`].
+	pub doc:     Rc<RefCell<Document>>,
 	/// The tab in the strip.
 	pub tab:     NodeId,
 	/// The tab's label.
@@ -68,8 +66,8 @@ pub struct File {
 
 impl File {
 	/// Edits not yet saved.
-	pub const fn dirty(&self) -> bool {
-		self.doc.version != self.saved
+	pub fn dirty(&self) -> bool {
+		self.doc.borrow().version != self.saved
 	}
 }
 
@@ -90,30 +88,4 @@ pub fn panel_chord(press: &KeyPress) -> bool {
 	[UiKey::Char('s'), UiKey::Char('w'), UiKey::Enter]
 		.iter()
 		.any(|key| command(press, *key))
-}
-
-/// The Sources editors' host: lookup by id, edits schedule the live apply,
-/// the panel keeps its own chords.
-impl CodeHost for Front {
-	/// Open tab `id`'s view.
-	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
-		let Self { ui, panels, .. } = self;
-		let file = panels
-			.sources
-			.files
-			.iter_mut()
-			.find(|f| f.id == id && slot == 0)?;
-		Some(CodeMut { ui, view: &mut file.view, doc: DocMut::from(&mut file.doc) })
-	}
-
-	fn edited(&mut self, id: u64, _tx: &Transaction) {
-		view::edited(self, id);
-	}
-
-	/// The panel's text keeps its size.
-	fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-	fn keeps(&self, press: &KeyPress) -> bool {
-		panel_chord(press)
-	}
 }

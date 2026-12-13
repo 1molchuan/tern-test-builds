@@ -1,7 +1,10 @@
 /* Settings on the phone (html.tn-phone): the prompt segment editor (view/prefs/segments.rs),
    scheduled jobs (view/prefs/carly.rs) and database colors (view/prefs/databases.rs). */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	/* ---------- prompt segments: one column, the preview and the side choice pinned on top */
 	.tn-sd {
 		gap: 10px;
@@ -13,7 +16,7 @@ html.tn-phone {
 			flex-direction: column;
 			gap: 8px;
 			padding: 4px 0 8px;
-			background: var(--bg);
+			background: var(--ps-face);
 		}
 		.tn-sd-pv {
 			border-radius: 12px;
@@ -364,5 +367,6 @@ html.tn-phone {
 				line-height: var(--tp-text-lh);
 			}
 		}
+	}
 	}
 }

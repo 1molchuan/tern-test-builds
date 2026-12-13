@@ -477,6 +477,65 @@ fn a_plugin_block_is_a_pane_that_counts_and_survives_a_restart() {
 	});
 }
 
+#[test]
+fn direct_pane_reconnect_restores_model_and_rebuilds_browser_without_vt_replay() {
+	use stencil_plugins::replica::{Frame, UiEvent, UiInput, UiOp};
+	let config = config_dir(None, &[]);
+	let pkg = config.path().join("plugins/count");
+	std::fs::create_dir_all(&pkg).unwrap();
+	std::fs::write(
+		pkg.join("plugin.toml"),
+		"schema=1\nid='count'\nname='Count'\nversion='1'\nservice='service.luau'\n[ui.main]\nentry='\
+		 ui.luau'\n[[blocks]]\nid='pane'\ntitle='Count'\n",
+	)
+	.unwrap();
+	std::fs::write(pkg.join("service.luau"),r#"tern.block.define("pane",{init=function()return {n=0} end, model=function(s)return s.n end, event=function(s,e) if e.key=="plus" then s.n+=1 end end})"#).unwrap();
+	std::fs::write(pkg.join("ui.luau"),r#"return {mount=function(ui,n)ui.el("plus","","button");ui.text("plus",tostring(n));ui.bind("plus","click")end,update=function(ui,n)ui.text("plus",tostring(n))end}"#).unwrap();
+	let d = Daemon::start("direct-ui", config);
+	let (client, welcome) = connect(&d.socket);
+	let pane = welcome.ids + 1;
+	let _term = client.spawn(block(pane, "count.pane"), mirror_config(&welcome));
+	let next = |client: &Client, headless: bool, number: u64| {
+		eventually("plugin UI frame", || {
+			client.updates().into_iter().find_map(|u| {
+				let Update::UiFrame { pane: p, packet } = u else {
+					return None;
+				};
+				let frame = Frame::decode(&packet).unwrap();
+				(p == pane && frame.headless == headless && frame.data.as_u64() == Some(number))
+					.then_some(frame)
+			})
+		})
+	};
+	let start = next(&client, false, 0);
+	assert!(start.ops.is_empty(), "a native window runs the bundled UI locally");
+	client
+		.plugin_ui_input(pane, UiInput::new(start.epoch, false, UiEvent::named("plus", "click", "")));
+	next(&client, false, 1);
+	let (browser, _) = connect(&d.socket);
+	let checkpoint = next(&browser, false, 1);
+	assert_eq!(checkpoint.base, 0);
+	browser.plugin_ui_sync(pane, true);
+	let image = next(&browser, true, 1);
+	assert!(image.ops.contains(&UiOp::Text("plus".into(), "1".into())));
+	browser
+		.plugin_ui_input(pane, UiInput::new(start.epoch, true, UiEvent::named("plus", "click", "")));
+	let delta = next(&browser, true, 2);
+	assert_eq!(delta.base, image.revision);
+	browser.detach();
+	let (again, _) = connect(&d.socket);
+	next(&again, false, 2);
+	again.plugin_ui_sync(pane, true);
+	let replay = next(&again, true, 2);
+	assert_eq!(replay.base, 0);
+	assert!(
+		replay
+			.ops
+			.contains(&UiOp::El("plus".into(), String::new(), "button".into()))
+	);
+	assert!(replay.ops.contains(&UiOp::Text("plus".into(), "2".into())));
+}
+
 /// A raw connection, for requests [`Client`] has no call for.
 struct Raw(UnixStream);
 

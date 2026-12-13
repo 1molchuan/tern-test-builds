@@ -191,7 +191,7 @@ fn read(cx: &Cx<'_>) -> Option<Grid> {
 	}
 	let px = app
 		.stage
-		.grid(pane.id)
+		.grid(&app.ui, pane.id)
 		.map(|g| app.ui.box_size(g.root()))
 		.filter(|b| b.w > 0.0 && b.h > 0.0)
 		.map(|b| (b.w.round() as u32, b.h.round() as u32));

@@ -280,11 +280,13 @@ fn call(
 				if let Some(value) = &done {
 					return api::saved(app, id).map(|saved| saved.map(|()| value.clone()));
 				}
-				if app.stage.board(id).is_none() {
+				// The block's model is the provider's, shown or not; a block
+				// opened by this call gets it at the next render.
+				if app.boards.models.get(id).is_none() {
 					app.render();
 				}
-				app.stage.board(id)?;
-				match api::mounted(app, id, &op, &args) {
+				app.boards.models.get(id)?;
+				match api::live(app, id, &op, &args) {
 					Err(e) if e.starts_with("board has not loaded") => None,
 					Err(e) => Some(Err(e)),
 					Ok((value, false)) => Some(Ok(value)),

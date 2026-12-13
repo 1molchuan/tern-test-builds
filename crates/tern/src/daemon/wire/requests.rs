@@ -442,6 +442,47 @@ pub enum Request {
 	},
 	/// The window's resolved locale for host plugins (level 69).
 	PluginLocale(stencil_i18n::Locale),
+	/// An epoch-pinned input from a direct pane replica.
+	PluginUiInput {
+		/// Target service pane.
+		pane:  u64,
+		/// Key, event and the instance epoch it came from.
+		input: stencil_plugins::replica::UiInput,
+	},
+	/// One step of a connection-private view of a built-in bundle
+	/// (`stencil_plugins::replica::ViewOp`, postcard) for a window without a
+	/// local Luau VM; the frames come back only to this connection.
+	BundledView {
+		/// The window's id for the view.
+		view:   u64,
+		/// The encoded step.
+		packet: Bytes,
+	},
+	/// The window's own settings a plugin UI may read (the allowed keys,
+	/// JSON), for the VMs this daemon runs for it.
+	ViewerSettings(String),
+	/// A plugin UI instance asks for a directory capability (git, files,
+	/// SQLite) of pane `pane`, which this daemon owns; it authorizes the
+	/// query itself and answers [`Reply::CapAnswer`] with `ticket`.
+	CapCall {
+		/// The window's id for the call.
+		ticket: u64,
+		/// The plugin.
+		plugin: String,
+		/// Its UI entry.
+		entry:  String,
+		/// The pane, as this daemon knows it.
+		pane:   u64,
+		/// The query (`tern::caps::Query`, JSON).
+		query:  String,
+	},
+	/// Obtain the pane UI after attaching or missing a delta.
+	PluginUiSync {
+		/// Pane the connection is attaching.
+		pane:     u64,
+		/// The client needs operations from its private daemon VM.
+		headless: bool,
+	},
 	/// An event from a lens block's native surface (fire-and-forget).
 	BlockEvent {
 		/// The pane.

@@ -36,20 +36,16 @@ use stencil_math::{DSize, DVec2};
 #[cfg(desktop)]
 use stencil_procs::{Proc, Snapshot};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Event, EventKind, NodeId, Ui,
-	css::{Length, Property},
-	ui,
-};
+use stencil_ui::{Document, NodeId, css::Property, ui};
 
 #[cfg(desktop)]
 use super::super::feeds::ProcFeed;
 use super::{
 	super::{
-		draw::{Face, Glyph, SPAN},
+		draw::{Face, SPAN},
 		face::{self, Cx},
 	},
-	Card, Tern, glyph_into,
+	Card, Tern,
 };
 use crate::{
 	program::Program,
@@ -72,24 +68,7 @@ const LEVELS: (u8, u8) = (80, 95);
 
 /// The CPU widget's card.
 pub fn card() -> Box<dyn Card> {
-	Box::new(CpuCard {
-		shown:                   Shown::default(),
-		#[cfg(desktop)]
-		sampler:                 None,
-		parts:                   None,
-	})
-}
-
-/// The card: what it shows, the sampler behind its processes, and its
-/// elements.
-struct CpuCard {
-	/// What the card shows.
-	shown:   Shown,
-	/// The process sampler, while the card shows live data.
-	#[cfg(desktop)]
-	sampler: Option<Sampler>,
-	/// Its elements, once painted.
-	parts:   Option<Parts>,
+	Box::new(CpuCard::default())
 }
 
 /// The process sampler the card runs.
@@ -105,23 +84,23 @@ struct Sampler {
 	seen:   u64,
 }
 
-/// What the card shows, compared with what it painted.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Shown {
-	/// Use now (0–1), `None` before the first sample.
-	now:    Option<f32>,
+/// The meter history and the independent process stream on the same host.
+#[derive(Default)]
+struct CpuCard {
+	#[cfg(desktop)]
+	sampler: Option<Sampler>,
 	/// `data-level` of the use now.
-	level:  Option<&'static str>,
+	level:   Option<&'static str>,
 	/// Recent use (0–1, oldest first).
-	series: Vec<f32>,
+	series:  std::rc::Rc<[f32]>,
 	/// The 1, 5 and 15-minute load averages.
-	load:   Option<[f64; 3]>,
+	load:    Option<[f64; 3]>,
 	/// Logical cores.
-	cores:  usize,
+	cores:   usize,
 	/// The processor.
-	chip:   Chip,
+	chip:    Option<std::borrow::Cow<'static, Chip>>,
 	/// What the process sampler took.
-	procs:  Procs,
+	procs:   Procs,
 }
 
 /// What the process sampler took.
@@ -150,15 +129,17 @@ struct Sample {
 /// One of the busiest processes.
 #[derive(Clone, Debug, PartialEq)]
 struct Top {
+	/// Stable across changes in rank.
+	process: stencil_procs::Identity,
 	/// Its app icon.
-	icon:  Icon,
+	icon:    Icon,
 	/// Its name.
-	name:  String,
+	name:    String,
 	/// What it runs: its first argument that isn't a flag, a path down to
 	/// its file name; may be empty.
-	what:  String,
+	what:    String,
 	/// Its share of one core (`182.4`).
-	share: String,
+	share:   String,
 }
 
 /// The processor: its name and how its cores divide.
@@ -171,94 +152,180 @@ struct Chip {
 	kinds: String,
 }
 
-/// The card's elements.
-struct Parts {
-	/// The chip's name, in the head.
-	chip:   NodeId,
-	/// The hero's figure and unit, and its caption: the load averages
-	/// after their label, or what it waits for.
-	num:    NodeId,
-	unit:   NodeId,
-	cap:    NodeId,
-	ll:     NodeId,
-	load:   NodeId,
-	/// The graph: its box (`data-level`), area and line.
-	chart:  NodeId,
-	area:   NodeId,
-	line:   NodeId,
-	/// The graph's caption (its average and peak) and their figures.
-	stats:  NodeId,
-	mean:   NodeId,
-	peak:   NodeId,
-	/// The cores' heading (count, kinds) and their columns' row.
-	count:  NodeId,
-	kinds:  NodeId,
-	bars:   NodeId,
-	/// Each core's column fill.
-	fills:  Vec<NodeId>,
-	/// The processes' section, its rows' list and what it says without
-	/// them.
-	top:    NodeId,
-	list:   NodeId,
-	note:   NodeId,
-	/// The rows mounted, in order.
-	rows:   Vec<Row>,
-	/// The foot's uptime.
-	uptime: NodeId,
-}
-
-/// One process row's elements and the icon it shows.
-struct Row {
-	root: NodeId,
-	ico:  NodeId,
-	icon: Option<Icon>,
-	name: NodeId,
-	what: NodeId,
-	val:  NodeId,
-}
-
 impl Card for CpuCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
+		use std::borrow::Cow;
+
 		let feeds = &cx.app.widgets.feeds;
-		let fixed = feeds.fixed();
 		let latest = feeds.latest();
-		let (now, level, series) = match face::builtin(cx, Builtin::Cpu, Style::Graph) {
-			Face::Meter(m, _) => (m.value, m.level, m.series),
-			_ => (None, None, Vec::new()),
+		let cores = latest.map_or(0, |v| v.cores);
+		let load = latest.and_then(|v| v.load);
+		let chip = if feeds.fixed() {
+			Cow::Owned(Chip {
+				brand: tr!("widgets.cards_cpu.apple_m3_pro").into_owned(),
+				kinds: tr!("widgets.cards_cpu.label_6_performance_6_efficiency").into_owned(),
+			})
+		} else if let Some(host) = super::super::feeds::remote(cx.app) {
+			Cow::Owned(Chip { brand: host.to_owned(), kinds: String::new() })
+		} else {
+			Cow::Borrowed(&*CHIP)
 		};
-		let procs = if fixed {
+		let mut changed =
+			self.cores != cores || self.load != load || self.chip.as_ref() != Some(&chip);
+		self.cores = cores;
+		self.load = load;
+		self.chip = Some(chip);
+		if self
+			.series
+			.iter()
+			.copied()
+			.ne(feeds.vitals.iter().map(|s| s.cpu / 100.0))
+		{
+			let (series, level) = match face::builtin(cx, Builtin::Cpu, Style::Graph) {
+				Face::Meter(m, _) => (m.series, m.level),
+				_ => (Vec::new(), None),
+			};
+			self.series = series.into();
+			self.level = level;
+			changed = true;
+		}
+		let procs = if feeds.fixed() {
 			#[cfg(desktop)]
 			retire(self.sampler.take());
-			Procs::Sampled(fixture(latest.map_or(0, |v| v.cores), now.unwrap_or(0.0)))
+			changed.then(|| {
+				Procs::Sampled(fixture(cores, self.series.last().copied().unwrap_or_default()))
+			})
 		} else {
 			self.sample(cx.app)
 		};
-		let shown = Shown {
-			now,
-			level,
-			series,
-			load: latest.and_then(|v| v.load),
-			cores: latest.map_or(0, |v| v.cores),
-			chip: if fixed {
-				Chip {
-					brand: tr!("widgets.cards_cpu.apple_m3_pro").into_owned(),
-					kinds: tr!("widgets.cards_cpu.label_6_performance_6_efficiency").into_owned(),
-				}
-			} else if let Some(host) = super::super::feeds::remote(cx.app) {
-				Chip { brand: host.to_owned(), kinds: String::new() }
-			} else {
-				CHIP.clone()
-			},
-			procs,
-		};
-		let changed = shown != self.shown || self.parts.is_none();
-		self.shown = shown;
+		if let Some(procs) = procs {
+			changed |= self.procs != procs;
+			self.procs = procs;
+		}
 		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let parts = self.parts.get_or_insert_with(|| mount(ui, body));
-		draw(ui, parts, &self.shown);
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let Some(chip) = self.chip.as_deref() else {
+			return;
+		};
+		let now = self.series.last();
+		let loaded = now.is_some() && self.load.is_some();
+		let sample = match &self.procs {
+			Procs::Sampled(sample) => Some(sample),
+			Procs::Unsupported | Procs::Reading => None,
+		};
+		let columns = sample.map_or(self.cores, |s| s.cores.len());
+		let shares = (0..columns).map(|i| (i, sample.map_or(0, |s| s.cores[i])));
+		let top = sample.map_or(&[][..], |s| s.top.as_slice());
+		let up = sample.map_or("", |s| s.uptime.as_str());
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:{Builtin::Cpu.icon()}/></span>
+					<span class="wgc-title">{tr!("widgets.cards_cpu.cpu")}</span>
+					<span class="wgc-cpu-chip">{&chip.brand}</span>
+				</div>
+				<div class="wgc-hero" memo={(now.copied(), self.load)}>
+					<span class="wgc-num">{now.map_or_else(|| "–".to_owned(), |v| format!("{:.0}", v * 100.0))}</span>
+					<span class="wgc-unit">{if now.is_some() { "%" } else { "" }}</span>
+					<span class="wgc-cap" title={loaded.then(|| tr!("widgets.cards_cpu.load_average_over_1_5_and_15_minutes"))}>
+						if loaded {
+							<span class="wgc-cpu-ll">{tr!("widgets.cards_cpu.load")}</span>
+						}
+						<span>{match (now, self.load) {
+							(None, _) => tr!("widgets.cards_cpu.measuring").into_owned(),
+							(Some(_), Some([one, five, fifteen])) => format!("{one:.2} {five:.2} {fifteen:.2}"),
+							(Some(_), None) => String::new(),
+						}}</span>
+					</span>
+				</div>
+				<div class="wgc-cpu-chart" data-level={self.level} memo={(self.series.clone(), self.level)}>
+					{|doc, parent| spark(doc, parent, &self.series)}
+					<div class="wgc-cpu-axis">
+						<span>{tr!("widgets.cards_cpu.last_s", value = stencil_i18n::Arg::display(&(SPAN * STEP_SECS)))}</span>
+						if !self.series.is_empty() {
+							<span class="wgc-cpu-stats">
+								<span class="wgc-cpu-sk">{tr!("widgets.cards_cpu.avg")}</span>
+								<span class="wgc-cpu-sv">{format!("{:.0}%", mean(&self.series) * 100.0)}</span>
+								<span class="wgc-cpu-sk">{tr!("widgets.cards_cpu.peak")}</span>
+								<span class="wgc-cpu-sv">{format!("{:.0}%", self.series.iter().copied().fold(0.0, f32::max) * 100.0)}</span>
+							</span>
+						}
+					</div>
+				</div>
+				<div class="wgc-sec wgc-cpu-cores">
+					<div class="wgc-sh">
+						<span>{match self.cores {
+							0 => String::from("Cores"),
+							1 => tr!("widgets.cards_cpu.label_1_core").into_owned(),
+							n => tr!("widgets.cards_cpu.cores", n = stencil_i18n::Arg::display(&n)),
+						}}</span>
+						<span class="wgc-cpu-kinds">{&chip.kinds}</span>
+					</div>
+					<div class={if columns > 24 { "wgc-cpu-bars many" } else { "wgc-cpu-bars" }} aria-hidden="true">
+						for (core, v) in shares, key = core {
+							<span class="wgc-cpu-core" memo={v}>
+								<span class="wgc-cpu-cf" style={format!("height: {v}%")} data-level={match v {
+									v if v >= LEVELS.1 => Some("bad"),
+									v if v >= LEVELS.0 => Some("warn"),
+									_ => None,
+								}}/>
+							</span>
+						}
+					</div>
+				</div>
+				if !matches!(self.procs, Procs::Unsupported) {
+					<div class="wgc-sec wgc-cpu-top">
+						<div class="wgc-sh">
+							<span>{tr!("widgets.cards_cpu.top_processes")}</span>
+							<span class="wgc-cpu-col">{tr!("widgets.cards_cpu.cpu_2")}</span>
+						</div>
+						<div class="wgc-cpu-list">
+							for t in top, key = t.process {
+								<div class="wgc-row wgc-cpu-pr">
+									<span class="wgc-cpu-pi" aria-hidden="true" memo={t.icon}>
+										{|doc, parent| {
+											let icon = ui!(retain doc, parent => <i:{t.icon}/>);
+											doc.style(icon).clear(Property::Width).clear(Property::Height);
+											icon
+										}}
+									</span>
+									<span class="wgc-cpu-pn">{&t.name}</span>
+									<span class="wgc-cpu-pa">{&t.what}</span>
+									<span class="wgc-v">{&t.share}</span>
+								</div>
+							}
+						</div>
+						if top.is_empty() {
+							<div class="wgc-cpu-note">{if sample.is_some() {
+								tr!("widgets.cards_cpu.nothing_is_busy")
+							} else {
+								tr!("widgets.cards_cpu.reading_processes")
+							}}</div>
+						}
+					</div>
+				}
+				<div class="wgc-foot">
+					<span class="wgc-hint wgc-cpu-up">
+						if !up.is_empty() {
+							{tr!("widgets.cards_cpu.up", up = stencil_i18n::Arg::display(&up))}
+						}
+					</span>
+					<button class="wgc-btn" title={tr!("widgets.cards_cpu.new_task_manager_block")}
+						on:click={|doc, ev| {
+							ev.stop();
+							crate::view::defer(doc, |app| {
+								super::close(app);
+								crate::view::procs::open(app);
+							});
+						}}>
+						<i:activity/>
+						<span>{tr!("widgets.cards_cpu.task_manager")}</span>
+					</button>
+				</div>
+			</div>
+		);
 	}
 }
 
@@ -267,31 +334,28 @@ impl CpuCard {
 	/// starting it first (again when the host changed); it pauses while the
 	/// window is out of sight.
 	#[cfg(desktop)]
-	fn sample(&mut self, app: &Tern) -> Procs {
+	fn sample(&mut self, app: &Tern) -> Option<Procs> {
 		let hidden = app.ui.occluded();
 		if self.sampler.as_ref().is_some_and(|s| !s.feed.follows(app)) {
 			retire(self.sampler.take());
-			self.shown.procs = Procs::Reading;
 		}
 		if self.sampler.is_none() {
 			let Some(feed) = ProcFeed::start(app, Duration::from_secs(1)) else {
-				return Procs::Unsupported;
+				return Some(Procs::Unsupported);
 			};
 			self.sampler = Some(Sampler { feed, steady: false, paused: false, seen: 0 });
 		}
-		let Some(sampler) = self.sampler.as_mut() else {
-			return Procs::Unsupported;
-		};
+		let sampler = self.sampler.as_mut()?;
 		if sampler.paused != hidden {
 			sampler.paused = hidden;
 			sampler.feed.set_paused(hidden);
 		}
 		let Some(snap) = sampler.feed.latest() else {
-			return self.shown.procs.clone();
+			return (sampler.seen == 0).then_some(Procs::Reading);
 		};
 		// The first sample measures no process yet.
 		if snap.seq < 2 {
-			return Procs::Reading;
+			return Some(Procs::Reading);
 		}
 		if !sampler.steady {
 			sampler
@@ -300,10 +364,10 @@ impl CpuCard {
 			sampler.steady = true;
 		}
 		if snap.seq == sampler.seen {
-			return self.shown.procs.clone();
+			return None;
 		}
 		sampler.seen = snap.seq;
-		Procs::Sampled(sampled(&snap))
+		Some(Procs::Sampled(sampled(&snap)))
 	}
 
 	/// This platform samples no processes.
@@ -314,8 +378,8 @@ impl CpuCard {
 		clippy::missing_const_for_fn,
 		reason = "the desktop sampler's signature"
 	)]
-	fn sample(&mut self, _app: &Tern) -> Procs {
-		Procs::Unsupported
+	fn sample(&mut self, _app: &Tern) -> Option<Procs> {
+		Some(Procs::Unsupported)
 	}
 }
 
@@ -351,10 +415,11 @@ fn sampled(snap: &Snapshot) -> Sample {
 		top:    busy
 			.into_iter()
 			.map(|p| Top {
-				icon:  Program::of_process(&p.name, &p.cmd).icon(),
-				name:  p.name.clone(),
-				what:  what(&p.cmd),
-				share: units::share(p.cpu),
+				process: stencil_procs::Identity::of(p),
+				icon:    Program::of_process(&p.name, &p.cmd).icon(),
+				name:    p.name.clone(),
+				what:    what(&p.cmd),
+				share:   units::share(p.cpu),
 			})
 			.collect(),
 		uptime: uptime(snap.totals.uptime),
@@ -404,22 +469,23 @@ const fn whole(percent: f32) -> u8 {
 /// use now (`now`, 0–1), the performance cores busier, and a build at work.
 fn fixture(cores: usize, now: f32) -> Sample {
 	const WEIGHTS: [f32; 12] = [1.9, 1.6, 1.75, 1.3, 1.45, 1.1, 0.45, 0.3, 0.5, 0.25, 0.35, 0.2];
-	let top = |icon: &str, name: &str, what: &str, share: f32| Top {
-		icon:  Program::of_process(icon, &[]).icon(),
-		name:  name.to_owned(),
-		what:  what.to_owned(),
-		share: units::share(share),
+	let top = |pid, icon: &str, name: &str, what: &str, share: f32| Top {
+		process: stencil_procs::Identity { pid, born: 0 },
+		icon:    Program::of_process(icon, &[]).icon(),
+		name:    name.to_owned(),
+		what:    what.to_owned(),
+		share:   units::share(share),
 	};
 	Sample {
 		cores:  (0..cores)
 			.map(|i| whole(now * 100.0 * WEIGHTS[i % WEIGHTS.len()]))
 			.collect(),
 		top:    vec![
-			top("cargo", "cargo", "build", 284.6),
-			top("rustc", "rustc", "stencil_tern", 96.2),
-			top("claude", "node", "claude", 31.4),
-			top("tern", "tern", "", 12.8),
-			top("WindowServer", "WindowServer", "", 7.9),
+			top(1, "cargo", "cargo", "build", 284.6),
+			top(2, "rustc", "rustc", "stencil_tern", 96.2),
+			top(3, "claude", "node", "claude", 31.4),
+			top(4, "tern", "tern", "", 12.8),
+			top(5, "WindowServer", "WindowServer", "", 7.9),
 		],
 		uptime: uptime(3 * 86_400 + 4 * 3600 + 17 * 60),
 	}
@@ -534,235 +600,13 @@ fn sysctl_string(name: &str) -> Option<String> {
 	Some(String::from_utf8_lossy(text).into_owned())
 }
 
-/// Mounts the card's skeleton into `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
-	let viewbox = format!("0 0 {} {}", CHART.w, CHART.h);
-	let head = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">{tr!("widgets.cards_cpu.cpu")}</span>
-			<span ref=chip class="wgc-cpu-chip"/>
-		</div>
-	);
-	let hero = ui!(ui, body =>
-		<div class="wgc-hero">
-			<span ref=num class="wgc-num"/>
-			<span ref=unit class="wgc-unit"/>
-			<span ref=cap class="wgc-cap"><span ref=ll class="wgc-cpu-ll">{tr!("widgets.cards_cpu.load")}</span><span ref=load/></span>
-		</div>
-	);
-	let chart = ui!(ui, body =>
-		<div class="wgc-cpu-chart">
-			<svg class="wgc-spark" viewBox={viewbox} aria-hidden="true">
-				<path ref=area class="wgc-cpu-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
-				<path ref=line fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
-			</svg>
-			<div class="wgc-cpu-axis">
-				<span ref=span/>
-				<span ref=stats class="wgc-cpu-stats">
-					<span class="wgc-cpu-sk">{tr!("widgets.cards_cpu.avg")}</span>
-					<span ref=mean class="wgc-cpu-sv"/>
-					<span class="wgc-cpu-sk">{tr!("widgets.cards_cpu.peak")}</span>
-					<span ref=peak class="wgc-cpu-sv"/>
-				</span>
-			</div>
-		</div>
-	);
-	let cores = ui!(ui, body =>
-		<div class="wgc-sec wgc-cpu-cores">
-			<div class="wgc-sh">
-				<span ref=count/>
-				<span ref=kinds class="wgc-cpu-kinds"/>
-			</div>
-			<div ref=bars class="wgc-cpu-bars" aria-hidden="true"/>
-		</div>
-	);
-	let top = ui!(ui, body =>
-		<div class="wgc-sec wgc-cpu-top">
-			<div class="wgc-sh"><span>{tr!("widgets.cards_cpu.top_processes")}</span><span class="wgc-cpu-col">{tr!("widgets.cards_cpu.cpu_2")}</span></div>
-			<div ref=list class="wgc-cpu-list"/>
-			<div ref=note class="wgc-cpu-note">{tr!("widgets.cards_cpu.reading_processes")}</div>
-		</div>
-	);
-	let foot = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span ref=uptime class="wgc-hint wgc-cpu-up"/>
-			<button ref=open class="wgc-btn" title={tr!("widgets.cards_cpu.new_task_manager_block")}>
-				<i:activity/>
-				<span>{tr!("widgets.cards_cpu.task_manager")}</span>
-			</button>
-		</div>
-	);
-	glyph_into(ui, head.ico, &Glyph::Icon(Builtin::Cpu.icon()));
-	ui.set_text(
-		chart.span,
-		&tr!("widgets.cards_cpu.last_s", value = stencil_i18n::Arg::display(&(SPAN * STEP_SECS)),),
-	);
-	ui.on(foot.open, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		super::close(app);
-		crate::view::procs::open(app);
-	});
-	Parts {
-		chip:   head.chip,
-		num:    hero.num,
-		unit:   hero.unit,
-		cap:    hero.cap,
-		ll:     hero.ll,
-		load:   hero.load,
-		chart:  chart.root,
-		area:   chart.area,
-		line:   chart.line,
-		stats:  chart.stats,
-		mean:   chart.mean,
-		peak:   chart.peak,
-		count:  cores.count,
-		kinds:  cores.kinds,
-		bars:   cores.bars,
-		fills:  Vec::new(),
-		top:    top.root,
-		list:   top.list,
-		note:   top.note,
-		rows:   Vec::new(),
-		uptime: foot.uptime,
-	}
+#[expect(clippy::cast_precision_loss, reason = "at most SPAN samples")]
+fn mean(series: &[f32]) -> f32 {
+	series.iter().sum::<f32>() / series.len() as f32
 }
 
-/// Brings `p` up to date with `s`.
-fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
-	ui.set_text(p.chip, &s.chip.brand);
-
-	// The use now, the load beside it.
-	if let Some(v) = s.now {
-		ui.set_text(p.num, &format!("{:.0}", v * 100.0));
-		ui.set_text(p.unit, "%");
-	} else {
-		ui.set_text(p.num, "–");
-		ui.set_text(p.unit, "");
-	}
-	let load = match (s.now, s.load) {
-		(None, _) => tr!("widgets.cards_cpu.measuring").into_owned(),
-		(Some(_), Some([one, five, fifteen])) => format!("{one:.2} {five:.2} {fifteen:.2}"),
-		(Some(_), None) => String::new(),
-	};
-	ui.set_text(p.load, &load);
-	let loaded = s.now.is_some() && s.load.is_some();
-	ui.set_attr(p.ll, "hidden", !loaded);
-	if loaded {
-		ui.set_attr(p.cap, "title", tr!("widgets.cards_cpu.load_average_over_1_5_and_15_minutes"));
-	} else {
-		ui.remove_attr(p.cap, "title");
-	}
-
-	// The graph.
-	match s.level {
-		Some(level) => ui.set_attr(p.chart, "data-level", level),
-		None => ui.remove_attr(p.chart, "data-level"),
-	}
-	let (line, area, stats) = chart(&s.series);
-	ui.set_attr(p.line, "d", line);
-	ui.set_attr(p.area, "d", area);
-	ui.set_attr(p.stats, "hidden", stats.is_none());
-	if let Some((mean, peak)) = stats {
-		ui.set_text(p.mean, &format!("{:.0}%", mean * 100.0));
-		ui.set_text(p.peak, &format!("{:.0}%", peak * 100.0));
-	}
-
-	// The cores.
-	ui.set_text(p.count, &match s.cores {
-		0 => String::from("Cores"),
-		1 => tr!("widgets.cards_cpu.label_1_core").into_owned(),
-		n => tr!("widgets.cards_cpu.cores", n = stencil_i18n::Arg::display(&n)),
-	});
-	ui.set_text(p.kinds, &s.chip.kinds);
-	let sample = match &s.procs {
-		Procs::Sampled(sample) => Some(sample),
-		Procs::Unsupported | Procs::Reading => None,
-	};
-	let columns = sample.map_or(s.cores, |x| x.cores.len());
-	if p.fills.len() != columns {
-		let bars = p.bars;
-		ui.clear_children(bars);
-		ui.toggle_class(bars, "many", columns > 24);
-		p.fills = (0..columns)
-			.map(|_| {
-				ui!(ui, bars => <span class="wgc-cpu-core"><span ref=fill class="wgc-cpu-cf"/></span>)
-					.fill
-			})
-			.collect();
-	}
-	for (i, &fill) in p.fills.iter().enumerate() {
-		let v = sample.and_then(|x| x.cores.get(i)).copied().unwrap_or(0);
-		ui.style(fill)
-			.set(Property::Height, Length::Percent(f32::from(v)));
-		match v {
-			v if v >= LEVELS.1 => ui.set_attr(fill, "data-level", "bad"),
-			v if v >= LEVELS.0 => ui.set_attr(fill, "data-level", "warn"),
-			_ => ui.remove_attr(fill, "data-level"),
-		}
-	}
-
-	// The busiest processes.
-	ui.set_attr(p.top, "hidden", matches!(s.procs, Procs::Unsupported));
-	let top = sample.map_or(&[][..], |x| x.top.as_slice());
-	ui.set_attr(p.note, "hidden", sample.is_some_and(|x| !x.top.is_empty()));
-	ui.set_text(
-		p.note,
-		&if sample.is_some() {
-			tr!("widgets.cards_cpu.nothing_is_busy")
-		} else {
-			tr!("widgets.cards_cpu.reading_processes")
-		},
-	);
-	let list = p.list;
-	while p.rows.len() < top.len() {
-		let r = ui!(ui, list =>
-			<div class="wgc-row wgc-cpu-pr">
-				<span ref=ico class="wgc-cpu-pi" aria-hidden="true"/>
-				<span ref=name class="wgc-cpu-pn"/>
-				<span ref=what class="wgc-cpu-pa"/>
-				<span ref=val class="wgc-v"/>
-			</div>
-		);
-		p.rows.push(Row {
-			root: r.root,
-			ico:  r.ico,
-			icon: None,
-			name: r.name,
-			what: r.what,
-			val:  r.val,
-		});
-	}
-	for row in p.rows.drain(top.len()..) {
-		ui.remove(row.root);
-	}
-	for (row, t) in p.rows.iter_mut().zip(top) {
-		if row.icon != Some(t.icon) {
-			ui.clear_children(row.ico);
-			glyph_into(ui, row.ico, &Glyph::Icon(t.icon));
-			row.icon = Some(t.icon);
-		}
-		ui.set_text(row.name, &t.name);
-		ui.set_text(row.what, &t.what);
-		ui.set_text(row.val, &t.share);
-	}
-
-	// The foot.
-	let up = sample.map_or("", |x| x.uptime.as_str());
-	ui.set_text(
-		p.uptime,
-		&if up.is_empty() {
-			String::new()
-		} else {
-			tr!("widgets.cards_cpu.up", up = stencil_i18n::Arg::display(&up))
-		},
-	);
-}
-
-/// The graph of `series` (0–1, oldest first, its newest on the right edge,
-/// [`SPAN`] samples across): its line, its area, and its average and peak
-/// (0–1; none without samples).
-fn chart(series: &[f32]) -> (String, String, Option<(f32, f32)>) {
+/// The newest sample sits on the right edge, [`SPAN`] samples across.
+fn spark(doc: &mut Document, parent: NodeId, series: &[f32]) -> NodeId {
 	let DSize { w, h } = CHART;
 	let n = series.len().min(SPAN);
 	let recent = &series[series.len() - n..];
@@ -773,13 +617,12 @@ fn chart(series: &[f32]) -> (String, String, Option<(f32, f32)>) {
 		.map(|(i, &share)| Some(DVec2::new(stencil_kit::meter::at(SPAN - n + i, SPAN), y(share))))
 		.collect();
 	let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
-	if recent.is_empty() {
-		return (line, area, None);
-	}
-	#[expect(clippy::cast_precision_loss, reason = "at most SPAN samples")]
-	let mean = recent.iter().sum::<f32>() / recent.len() as f32;
-	let peak = recent.iter().copied().fold(0.0, f32::max);
-	(line, area, Some((mean, peak)))
+	ui!(retain doc, parent =>
+		<svg class="wgc-spark" viewBox={format!("0 0 {w} {h}")} aria-hidden="true">
+			<path class="wgc-cpu-area" d={area} fill="currentColor" fill-opacity="0.14" stroke="none"/>
+			<path d={line} fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+		</svg>
+	)
 }
 
 #[cfg(test)]

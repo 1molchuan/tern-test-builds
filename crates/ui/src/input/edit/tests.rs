@@ -2,26 +2,22 @@
 //! IME composition, Tab, clipboard answers, the IME caret, the
 //! accessibility text window, and document text geometry.
 
+use std::{cell::RefCell, rc::Rc};
+
 use accesskit::{Action, ActionData, ActionRequest, Role, TextPosition, TextSelection, TreeId};
 
 use super::super::handle;
 use crate::{
 	AccessibleText, BeforeInput, Document, EditCommand, EditContext, ElementState, Event, EventKind,
-	InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag, TextPos, Ui, gfx, paint::Hits,
+	InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag, TextPos, gfx, paint::Hits,
 };
 
 struct App {
-	ui:   Ui<Self>,
+	ui:   Document,
 	/// What reached the edit context.
-	got:  Vec<BeforeInput>,
+	got:  Rc<RefCell<Vec<BeforeInput>>>,
 	/// Keys that reached it.
-	keys: Vec<Key>,
-}
-
-impl crate::HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
+	keys: Rc<RefCell<Vec<Key>>>,
 }
 
 const EDITOR: EditContext = EditContext { multiline: true, read_only: false };
@@ -29,7 +25,11 @@ const EDITOR: EditContext = EditContext { multiline: true, read_only: false };
 /// An app with an `<input>` and an edit-context `<div>` after it (logging and
 /// handling what reaches it); the div is focused.
 fn editor(context: EditContext) -> (App, NodeId, NodeId) {
-	let mut app = App { ui: Ui::new(), got: Vec::new(), keys: Vec::new() };
+	let mut app = App {
+		ui:   Document::new(),
+		got:  Rc::new(RefCell::new(Vec::new())),
+		keys: Rc::new(RefCell::new(Vec::new())),
+	};
 	let errors = app
 		.ui
 		.add_sheet("t.css", "html, body { margin: 0 } div { width: 200px; height: 100px }");
@@ -40,14 +40,16 @@ fn editor(context: EditContext) -> (App, NodeId, NodeId) {
 	let node = app.ui.create(Tag::Div);
 	app.ui.append(body, node);
 	app.ui.set_edit_context(node, Some(context));
+	let got = app.got.clone();
 	app.ui
-		.on(node, EventKind::BeforeInput, |app: &mut App, ev: &mut Event| {
-			app.got.extend(ev.before_input.clone());
+		.on(node, EventKind::BeforeInput, move |_, ev: &mut Event| {
+			got.borrow_mut().extend(ev.before_input.clone());
 			ev.prevent();
 		});
+	let keys = app.keys.clone();
 	app.ui
-		.on(node, EventKind::KeyDown, |app: &mut App, ev: &mut Event| {
-			app.keys.extend(ev.key);
+		.on(node, EventKind::KeyDown, move |_, ev: &mut Event| {
+			keys.borrow_mut().extend(ev.key);
 		});
 	app.ui.update(0.0);
 	app.ui.focus(node);
@@ -56,7 +58,7 @@ fn editor(context: EditContext) -> (App, NodeId, NodeId) {
 }
 
 fn send(app: &mut App, event: InputEvent, hit: Option<NodeId>) -> bool {
-	handle(app, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
+	handle(&mut app.ui, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
 }
 
 fn key_with(key: Key, mods: Modifiers) -> InputEvent {
@@ -84,7 +86,7 @@ fn text_input_goes_to_the_focused_edit_context_not_to_fields() {
 		!send(&mut app, InputEvent::Command(EditCommand::Paste), None),
 		"the host answers Paste with clipboard text"
 	);
-	assert_eq!(app.got, [
+	assert_eq!(*app.got.borrow(), [
 		BeforeInput::Insert("a".into()),
 		BeforeInput::Preedit { text: "か".into(), cursor: Some((0, 3)) },
 		BeforeInput::Insert("家".into()),
@@ -94,10 +96,10 @@ fn text_input_goes_to_the_focused_edit_context_not_to_fields() {
 	assert_eq!(app.ui.input_value(field), "", "the field got nothing");
 
 	app.ui.focus(field);
-	app.got.clear();
+	app.got.borrow_mut().clear();
 	send(&mut app, InputEvent::Text("b".into()), None);
 	assert_eq!(app.ui.input_value(field), "b", "a focused field still edits itself");
-	assert!(app.got.is_empty());
+	assert!(app.got.borrow().is_empty());
 }
 
 #[test]
@@ -106,9 +108,9 @@ fn keys_reach_the_node_first_and_unprevented_ones_go_on_to_text_input() {
 	let cmd = Modifiers { primary: true, ..Modifiers::default() };
 	assert!(!send(&mut app, key_with(Key::Char('d'), cmd), None), "unprevented: to the platform");
 	assert!(!send(&mut app, key(Key::Enter), None), "Enter is the platform's insertNewline:");
-	assert_eq!(app.keys, [Key::Char('d'), Key::Enter]);
+	assert_eq!(*app.keys.borrow(), [Key::Char('d'), Key::Enter]);
 	app.ui
-		.on(node, EventKind::KeyDown, |_: &mut App, ev: &mut Event| {
+		.on(node, EventKind::KeyDown, |_: &mut Document, ev: &mut Event| {
 			if ev.key == Some(Key::Up) && ev.mods.alt {
 				ev.prevent();
 			}
@@ -123,24 +125,24 @@ fn plain_keys_belong_to_the_ime_while_composing() {
 	send(&mut app, preedit("k"), None);
 	assert!(!send(&mut app, key(Key::Enter), None));
 	assert!(!send(&mut app, key(Key::Char('a')), None));
-	assert!(app.keys.is_empty(), "the IME's keys are not dispatched");
+	assert!(app.keys.borrow().is_empty(), "the IME's keys are not dispatched");
 	let cmd = Modifiers { primary: true, ..Modifiers::default() };
 	send(&mut app, key_with(Key::Char('s'), cmd), None);
-	assert_eq!(app.keys, [Key::Char('s')], "chords still reach the node");
+	assert_eq!(*app.keys.borrow(), [Key::Char('s')], "chords still reach the node");
 	send(&mut app, InputEvent::Command(EditCommand::MoveLeft { extend: false }), None);
 	assert_eq!(
-		app.got.last(),
+		app.got.borrow().last(),
 		Some(&BeforeInput::Command(EditCommand::MoveLeft { extend: false })),
 		"commands arrive while composing"
 	);
 
 	send(&mut app, InputEvent::Text("か".into()), None);
 	send(&mut app, key(Key::Enter), None);
-	assert_eq!(app.keys, [Key::Char('s'), Key::Enter], "a commit ends the composition");
+	assert_eq!(*app.keys.borrow(), [Key::Char('s'), Key::Enter], "a commit ends the composition");
 	send(&mut app, preedit("k"), None);
 	send(&mut app, preedit(""), None);
 	send(&mut app, key(Key::Left), None);
-	assert_eq!(app.keys.last(), Some(&Key::Left), "so does an emptied one");
+	assert_eq!(app.keys.borrow().last(), Some(&Key::Left), "so does an emptied one");
 }
 
 #[test]
@@ -165,7 +167,7 @@ fn read_only_contexts_get_commands_and_expose_the_flag() {
 	assert_eq!(app.ui.edit_context(node), Some(read_only));
 	send(&mut app, InputEvent::Command(EditCommand::SelectAll), None);
 	send(&mut app, InputEvent::Command(EditCommand::MoveDown { extend: true }), None);
-	assert_eq!(app.got, [
+	assert_eq!(*app.got.borrow(), [
 		BeforeInput::Command(EditCommand::SelectAll),
 		BeforeInput::Command(EditCommand::MoveDown { extend: true }),
 	]);
@@ -175,12 +177,12 @@ fn read_only_contexts_get_commands_and_expose_the_flag() {
 fn copy_is_answered_synchronously_through_copied_text() {
 	let (mut app, _, node) = editor(EDITOR);
 	app.ui
-		.on(node, EventKind::BeforeInput, |app: &mut App, ev: &mut Event| {
+		.on(node, EventKind::BeforeInput, |doc: &mut Document, ev: &mut Event| {
 			if matches!(
 				ev.before_input,
 				Some(BeforeInput::Command(EditCommand::Copy | EditCommand::Cut))
 			) {
-				app.ui.input.copied = Some("selected".into());
+				doc.input.copied = Some("selected".into());
 			}
 		});
 	assert!(send(&mut app, InputEvent::Command(EditCommand::Cut), None));
@@ -189,7 +191,11 @@ fn copy_is_answered_synchronously_through_copied_text() {
 
 #[test]
 fn an_unhandled_copy_copies_the_document_selection() {
-	let mut app = App { ui: Ui::new(), got: Vec::new(), keys: Vec::new() };
+	let mut app = App {
+		ui:   Document::new(),
+		got:  Rc::new(RefCell::new(Vec::new())),
+		keys: Rc::new(RefCell::new(Vec::new())),
+	};
 	let body = app.ui.body();
 	let node = app.ui.create(Tag::Div);
 	app.ui.append(body, node);
@@ -202,7 +208,7 @@ fn an_unhandled_copy_copies_the_document_selection() {
 	app.ui.focus(node);
 	assert!(!send(&mut app, InputEvent::Command(EditCommand::Copy), None), "nothing selected");
 	let text = app.ui.children(para)[0];
-	let (anchor, focus) = (TextPos::new(text, 0), TextPos::new(text, 8));
+	let (anchor, focus) = (TextPos::new(&app.ui, text, 0), TextPos::new(&app.ui, text, 8));
 	super::super::select::set_selection(
 		&mut app.ui,
 		Some(super::super::Selection { anchor, focus }),
@@ -244,7 +250,7 @@ fn edit_contexts_take_focus_like_text_fields() {
 	app.ui.set_edit_context(node, None);
 	assert_eq!(app.ui.focused(), None, "without its context the div cannot hold focus");
 	send(&mut app, InputEvent::Text("a".into()), None);
-	assert!(app.got.is_empty());
+	assert!(app.got.borrow().is_empty());
 }
 
 #[test]
@@ -255,7 +261,7 @@ fn the_reported_caret_is_the_ime_rect_while_focused() {
 		.input
 		.caret
 		.expect("text input is on before any report");
-	let top = app.ui.rect_now(node).y;
+	let top = app.ui.rect_now(node).raw().y;
 	assert_eq!(first.origin(), gfx::Vec2::new(0.0, top), "at the element");
 
 	let caret = gfx::Rect::new(40.0, 60.0, 2.0, 18.0);
@@ -326,7 +332,7 @@ fn assistive_technologies_read_the_text_window_and_move_its_selection() {
 		.collect();
 	assert_eq!(lines, [Some("fn main() {\n"), Some("\tgo();\n"), Some("}")]);
 	let second = run(&update, n.children()[1]);
-	let top = f64::from(app.ui.rect_now(node).y);
+	let top = f64::from(app.ui.rect_now(node).raw().y);
 	assert_eq!(second.bounds().map(|b| b.y0), Some(top + 20.0), "the line's reported box");
 	let sel = |at| TextPosition { node: n.children()[1], character_index: at };
 	assert_eq!(n.text_selection(), Some(&TextSelection { anchor: sel(1), focus: sel(5) }));
@@ -341,8 +347,8 @@ fn assistive_technologies_read_the_text_window_and_move_its_selection() {
 		target_node: id,
 		data:        Some(ActionData::SetTextSelection(reselect)),
 	};
-	assert!(Ui::accessibility_action(&mut app, &request));
-	assert_eq!(app.got, [BeforeInput::Select { anchor: 3, focus: 20 }]);
+	assert!(app.ui.accessibility_action(&request));
+	assert_eq!(*app.got.borrow(), [BeforeInput::Select { anchor: 3, focus: 20 }]);
 
 	app.ui
 		.set_edit_text(node, AccessibleText { start_line: 42, ..window });
@@ -362,7 +368,7 @@ fn assistive_technologies_read_the_text_window_and_move_its_selection() {
 		target_node: id,
 		data:        Some(ActionData::Value("x".into())),
 	};
-	assert!(!Ui::accessibility_action(&mut app, &replace), "read-only takes no edits");
+	assert!(!app.ui.accessibility_action(&replace), "read-only takes no edits");
 }
 
 #[test]
@@ -377,7 +383,11 @@ fn unchanged_text_windows_leave_the_tree_alone() {
 
 /// A laid-out document with two paragraphs of text.
 fn prose() -> (App, NodeId, NodeId) {
-	let mut app = App { ui: Ui::new(), got: Vec::new(), keys: Vec::new() };
+	let mut app = App {
+		ui:   Document::new(),
+		got:  Rc::new(RefCell::new(Vec::new())),
+		keys: Rc::new(RefCell::new(Vec::new())),
+	};
 	let css =
 		"html, body { margin: 0 } p { margin: 0 0 10px 20px; font-size: 16px; line-height: 20px }";
 	let errors = app.ui.add_sheet("t.css", css);
@@ -397,33 +407,53 @@ fn prose() -> (App, NodeId, NodeId) {
 #[test]
 fn text_positions_round_trip_through_caret_rects() {
 	let (app, first, second) = prose();
-	for at in [TextPos::new(first, 0), TextPos::new(first, 6), TextPos::new(second, 11)] {
+	for at in [
+		TextPos::new(&app.ui, first, 0),
+		TextPos::new(&app.ui, first, 6),
+		TextPos::new(&app.ui, second, 11),
+	] {
 		let caret = app.ui.caret_rect(at).expect("laid out");
 		assert_eq!(caret.w, 0.0);
 		assert_eq!(caret.h, 20.0, "the line box");
 		let middle = gfx::Vec2::new(caret.x, caret.y + caret.h * 0.5);
 		assert_eq!(app.ui.text_position_at(middle), Some(at), "{at:?}");
 	}
-	let start = app.ui.caret_rect(TextPos::new(first, 0)).unwrap();
+	let start = app.ui.caret_rect(TextPos::new(&app.ui, first, 0)).unwrap();
 	assert_eq!(start.origin(), gfx::Vec2::new(20.0, 0.0), "the paragraph's content box");
 	assert_eq!(
 		app.ui.text_position_at(gfx::Vec2::new(500.0, 5.0)),
-		Some(TextPos::new(first, 11)),
+		Some(TextPos::new(&app.ui, first, 11)),
 		"past a line's end: its end"
 	);
 	assert_eq!(
 		app.ui.text_position_at(gfx::Vec2::new(0.0, 45.0)),
-		Some(TextPos::new(second, 0)),
+		Some(TextPos::new(&app.ui, second, 0)),
 		"left of a line: its start"
 	);
-	assert_eq!(app.ui.caret_rect(TextPos::new(app.ui.body(), 0)), None, "not text");
+	assert_eq!(app.ui.caret_rect(TextPos::new(&app.ui, app.ui.body(), 0)), None, "not text");
+}
+
+#[test]
+fn captured_utf8_boundary_rejects_replaced_text() {
+	let (mut app, first, _) = prose();
+	app.ui.set_text(first, "日本");
+	app.ui.update(1.0);
+	let start = TextPos::new(&app.ui, first, 0);
+	let end = TextPos::new(&app.ui, first, 3);
+	assert!(!app.ui.text_rects(start, end).is_empty());
+	assert!(app.ui.caret_rect(TextPos::new(&app.ui, first, 1)).is_none());
+	app.ui.set_text(first, "ab");
+	app.ui.set_text(first, "日本");
+	app.ui.update(2.0);
+	assert!(app.ui.caret_rect(end).is_none());
+	assert!(app.ui.text_rects(start, end).is_empty());
 }
 
 #[test]
 fn text_rects_cover_a_range_one_rect_per_line() {
 	let (app, first, second) = prose();
-	let caret = |node, at| app.ui.caret_rect(TextPos::new(node, at)).unwrap();
-	let (a, b) = (TextPos::new(first, 6), TextPos::new(second, 6));
+	let caret = |node, at| app.ui.caret_rect(TextPos::new(&app.ui, node, at)).unwrap();
+	let (a, b) = (TextPos::new(&app.ui, first, 6), TextPos::new(&app.ui, second, 6));
 	let rects = app.ui.text_rects(a, b);
 	assert_eq!(rects.len(), 2, "{rects:?}");
 	assert_eq!(rects[0].x, caret(first, 6).x);
@@ -434,7 +464,7 @@ fn text_rects_cover_a_range_one_rect_per_line() {
 	assert!(app.ui.text_rects(a, a).is_empty(), "collapsed");
 	let word = app
 		.ui
-		.text_rects(TextPos::new(first, 0), TextPos::new(first, 5));
+		.text_rects(TextPos::new(&app.ui, first, 0), TextPos::new(&app.ui, first, 5));
 	assert_eq!(word.len(), 1);
 	assert_eq!((word[0].y, word[0].h), (0.0, 20.0));
 }

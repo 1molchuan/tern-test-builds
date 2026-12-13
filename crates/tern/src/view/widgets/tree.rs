@@ -14,12 +14,9 @@
 //! }))
 //! ```
 
-use stencil_ui::{Event, EventKind, NodeId, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, Tag};
 
-use super::{
-	Tern,
-	draw::{Act, Glyph},
-};
+use super::draw::{Act, Glyph};
 
 /// One element of a widget's face.
 #[derive(Clone, Debug, PartialEq)]
@@ -161,22 +158,22 @@ impl El {
 /// showed; `None`: nothing of them is mounted): in place when `was` has
 /// their shape, else mounted afresh (children after them, such as the
 /// editor's remove button, stay).
-pub fn sync(ui: &mut Ui<Tern>, host: NodeId, was: Option<&[El]>, els: &[El]) {
-	let mounted = content(ui, host);
+pub fn sync(doc: &mut Document, host: NodeId, was: Option<&[El]>, els: &[El]) {
+	let mounted = content(doc, host);
 	match was {
 		Some(was) if same_shape(was, els) && mounted.len() >= els.len() => {
 			for ((&node, was), el) in mounted.iter().zip(was).zip(els) {
-				patch(ui, node, was, el);
+				patch(doc, node, was, el);
 			}
 		},
 		_ => {
 			let before = mounted.get(was.map_or(0, <[El]>::len)).copied();
 			for &node in mounted.iter().take(was.map_or(0, <[El]>::len)) {
-				ui.remove(node);
+				doc.remove(node);
 			}
 			for el in els {
-				let node = mount(ui, el);
-				ui.insert_before(host, node, before);
+				let node = mount(doc, el);
+				doc.insert_before(host, node, before);
 			}
 		},
 	}
@@ -199,34 +196,42 @@ fn same_shape(a: &[El], b: &[El]) -> bool {
 }
 
 /// Creates `el`'s element and what it holds (not yet in the document).
-fn mount(ui: &mut Ui<Tern>, el: &El) -> NodeId {
-	let node = ui.create(el.tag);
+fn mount(doc: &mut Document, el: &El) -> NodeId {
+	let node = doc.create(el.tag);
 	for class in el.class.split_whitespace() {
-		ui.add_class(node, class);
+		doc.add_class(node, class);
 	}
 	for (name, value) in &el.attrs {
-		ui.set_attr(node, name, value.clone());
+		doc.set_attr(node, name, value.clone());
 	}
 	if !el.style.is_empty() {
-		ui.set_style(node, el.style.as_str());
+		doc.set_style(node, el.style.as_str());
 	}
 	if let Some(act) = el.act.clone() {
-		ui.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-			if super::editing(app) {
+		doc.on(node, EventKind::Click, move |doc, ev| {
+			if doc
+				.closest(ev.current, "#widgetbar:not(.editing)")
+				.is_none()
+			{
 				return;
 			}
 			ev.stop();
-			super::act(app, &act);
+			let act = act.clone();
+			crate::view::defer(doc, move |app| {
+				if !super::editing(app) {
+					super::act(app, &act);
+				}
+			});
 		});
 	}
 	match &el.body {
 		Body::None => {},
-		Body::Text(text) => ui.set_text(node, text),
-		Body::Glyph(glyph) => super::draw::glyph_into(ui, node, glyph),
+		Body::Text(text) => doc.set_text(node, text),
+		Body::Glyph(glyph) => super::draw::glyph_into(doc, node, glyph),
 		Body::Kids(kids) => {
 			for kid in kids {
-				let child = mount(ui, kid);
-				ui.append(node, child);
+				let child = mount(doc, kid);
+				doc.append(node, child);
 			}
 		},
 	}
@@ -234,35 +239,35 @@ fn mount(ui: &mut Ui<Tern>, el: &El) -> NodeId {
 }
 
 /// Updates element `node`, which shows `was`, to show `el` (of its shape).
-fn patch(ui: &mut Ui<Tern>, node: NodeId, was: &El, el: &El) {
+fn patch(doc: &mut Document, node: NodeId, was: &El, el: &El) {
 	if was.class != el.class {
 		for class in was.class.split_whitespace() {
 			if !el.class.split_whitespace().any(|c| c == class) {
-				ui.remove_class(node, class);
+				doc.remove_class(node, class);
 			}
 		}
 		for class in el.class.split_whitespace() {
-			ui.add_class(node, class);
+			doc.add_class(node, class);
 		}
 	}
 	if was.attrs != el.attrs {
 		for (name, _) in &was.attrs {
 			if !el.attrs.iter().any(|(n, _)| n == name) {
-				ui.remove_attr(node, name);
+				doc.remove_attr(node, name);
 			}
 		}
 		for (name, value) in &el.attrs {
-			ui.set_attr(node, name, value.clone());
+			doc.set_attr(node, name, value.clone());
 		}
 	}
 	if was.style != el.style {
-		ui.set_style(node, el.style.as_str());
+		doc.set_style(node, el.style.as_str());
 	}
 	match (&was.body, &el.body) {
-		(Body::Text(a), Body::Text(b)) if a != b => ui.set_text(node, b),
+		(Body::Text(a), Body::Text(b)) if a != b => doc.set_text(node, b),
 		(Body::Kids(a), Body::Kids(b)) => {
-			for ((kid, was), el) in content(ui, node).into_iter().zip(a).zip(b) {
-				patch(ui, kid, was, el);
+			for ((kid, was), el) in content(doc, node).into_iter().zip(a).zip(b) {
+				patch(doc, kid, was, el);
 			}
 		},
 		_ => {},
@@ -274,11 +279,11 @@ fn patch(ui: &mut Ui<Tern>, node: NodeId, was: &El, el: &El) {
 /// starts matching (`::before` first: the divided look's hairline on
 /// `.wg.next`), so counting them would pair every element with the one
 /// before it.
-fn content(ui: &Ui<Tern>, node: NodeId) -> Vec<NodeId> {
-	ui.children(node)
+fn content(doc: &Document, node: NodeId) -> Vec<NodeId> {
+	doc.children(node)
 		.iter()
 		.copied()
-		.filter(|&c| ui.node(c).pseudo.is_none())
+		.filter(|&c| doc.node(c).pseudo.is_none())
 		.collect()
 }
 
@@ -287,7 +292,7 @@ mod tests {
 	use std::path::PathBuf;
 
 	use super::*;
-	use crate::{session::Session, settings::Settings};
+	use crate::{session::Session, settings::Settings, view::Tern};
 
 	/// A tree of the same shape updates the elements already drawn (so
 	/// transitions run); another shape replaces them, and what follows them
@@ -296,14 +301,13 @@ mod tests {
 	#[test]
 	fn a_tree_of_one_shape_updates_in_place() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
-		let ui = &mut app.ui;
-		ui.document_mut()
-			.add_sheet("probe", ".hair::before { content: ''; }");
-		let host = ui.create(Tag::Span);
-		let body = ui.body();
-		ui.append(body, host);
-		let tail = ui.create(Tag::Span);
-		ui.append(host, tail);
+		let doc = &mut app.ui;
+		doc.add_sheet("probe", ".hair::before { content: ''; }");
+		let host = doc.create(Tag::Span);
+		let body = doc.body();
+		doc.append(body, host);
+		let tail = doc.create(Tag::Span);
+		doc.append(host, tail);
 		let bar = |pct: u32, text: &str| {
 			vec![
 				El::span("bar").kid(El::span("fill").style(format!("width: {pct}%"))),
@@ -311,21 +315,21 @@ mod tests {
 			]
 		};
 		let a = bar(10, "10%");
-		sync(ui, host, None, &a);
-		let fill = ui.children(ui.children(host)[0])[0];
-		ui.add_class(host, "hair");
-		ui.update(0.0);
-		assert!(ui.node(ui.children(host)[0]).pseudo.is_some(), "the ::before comes first");
+		sync(doc, host, None, &a);
+		let fill = doc.children(doc.children(host)[0])[0];
+		doc.add_class(host, "hair");
+		doc.update(0.0);
+		assert!(doc.node(doc.children(host)[0]).pseudo.is_some(), "the ::before comes first");
 		let b = bar(40, "40%");
-		sync(ui, host, Some(&a), &b);
-		let drawn = content(ui, host);
-		assert_eq!(ui.children(drawn[0])[0], fill, "the fill is the one drawn before");
-		assert_eq!(ui.text_content(drawn[1]), "40%");
+		sync(doc, host, Some(&a), &b);
+		let drawn = content(doc, host);
+		assert_eq!(doc.children(drawn[0])[0], fill, "the fill is the one drawn before");
+		assert_eq!(doc.text_content(drawn[1]), "40%");
 		let c = vec![El::span("v").text("—")];
-		sync(ui, host, Some(&b), &c);
-		let drawn = content(ui, host);
+		sync(doc, host, Some(&b), &c);
+		let drawn = content(doc, host);
 		assert_eq!(drawn.len(), 2, "the new tree, then the tail");
-		assert_eq!(ui.text_content(drawn[0]), "—");
+		assert_eq!(doc.text_content(drawn[0]), "—");
 		assert_eq!(drawn[1], tail);
 	}
 }

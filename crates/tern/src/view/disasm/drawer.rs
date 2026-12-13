@@ -2,14 +2,9 @@
 //! `Alt+F7`), Output Log, Patched Bytes manager (with Apply to File & Revert
 //! All), Expression Calculator (`?`), and Navigation & Undo History.
 
-use std::{
-	cell::{Cell, RefCell},
-	rc::Rc,
-};
-
 use stencil_disasm::{DisasmOp, ExportKind, static_eval_expr};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, Key, NodeId, ScrollBlock, Ui, ui};
+use stencil_ui::{Document, Key, NodeId, RetainedComponent, ScrollBlock, Tag, ui};
 
 use super::{ActiveModal, BackendPhase, DisasmView, DrawerState, PendingKind, ReplEntry};
 use crate::{
@@ -20,144 +15,572 @@ use crate::{
 	view::Tern,
 };
 
-/// Mounts the bottom drawer inside `parent` and records DOM handles on `state`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut DrawerState) {
-	let r = ui!(ui, parent =>
-		<section class="da-drawer" aria-label="Disassembler Drawer">
-			<header class="da-drawer-head">
-				<div ref=tabs class="da-drawer-tabs" role="tablist"/>
-				<div ref=acts class="da-drawer-acts">
-					<button ref=script_btn class="da-ic-btn da-drawer-ic" title="Run Python/IDC script file (Alt+F7)"
-						aria-label="Run Script">
-						<i:play/>
-					</button>
-					<button ref=clear_btn class="da-ic-btn da-drawer-ic" title="Clear active drawer tab"
-						aria-label="Clear">
-						<i:trash/>
-					</button>
-					<button ref=close_btn class="da-ic-btn da-drawer-ic" title="Close drawer (⌘J)"
-						aria-label="Close drawer">
-						<i:x/>
-					</button>
+#[derive(Clone)]
+enum DrawerAct {
+	SelectTab(DrawerTab),
+	OpenRunScript,
+	ClearTab,
+	Close,
+	ReplInput(String),
+	ReplExecute(NodeId),
+	ReplCycleHistory(NodeId, bool),
+	FocusRoot,
+	ApplyPatchedExe,
+	RevertAllPatches,
+	Jump(u64),
+	RevertPatch(u64),
+	EvalCalc(String),
+	CopyText(String, String),
+	NavBack,
+	NavForward,
+	Undo,
+	Redo,
+}
+
+#[derive(Clone)]
+struct LogLineData {
+	text:    String,
+	is_err:  bool,
+	is_warn: bool,
+	is_ok:   bool,
+}
+
+#[derive(Clone)]
+struct PatchRowData {
+	ea:      u64,
+	ea_fmt:  String,
+	orig:    u8,
+	patched: u8,
+}
+
+#[derive(Clone)]
+struct CalcKvData {
+	label: &'static str,
+	value: String,
+}
+
+#[derive(Clone, Default)]
+struct CalcViewData {
+	expr:        String,
+	error:       Option<String>,
+	rows:        Vec<CalcKvData>,
+	jump_target: Option<(u64, String)>,
+	history:     Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+struct NavLogRow {
+	ea:     u64,
+	ea_fmt: String,
+	label:  String,
+	is_cur: bool,
+}
+
+#[derive(Clone, Default)]
+struct DrawerProps {
+	tab:        DrawerTab,
+	repl_hint:  &'static str,
+	entries:    Vec<ReplEntry>,
+	logs:       Vec<LogLineData>,
+	patches:    Vec<PatchRowData>,
+	calc:       CalcViewData,
+	nav_rows:   Vec<NavLogRow>,
+	nav_total:  usize,
+	undo_rows:  Vec<(usize, String)>,
+	undo_total: usize,
+	scroll_seq: u64,
+}
+
+struct DrawerPaneState {
+	props:           DrawerProps,
+	body:            NodeId,
+	input_node:      NodeId,
+	calc_in:         Option<NodeId>,
+	last_tab:        DrawerTab,
+	last_calc_expr:  String,
+	last_scroll_seq: u64,
+	hist_pos:        Option<usize>,
+	saved_draft:     String,
+}
+
+struct DrawerPane;
+
+impl RetainedComponent for DrawerPane {
+	type Action = std::convert::Infallible;
+	type Props<'a> = DrawerProps;
+	type State = DrawerPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: DrawerProps) -> (NodeId, DrawerPaneState) {
+		let root = doc.create(Tag::Section);
+		doc.append(parent, root);
+		(root, DrawerPaneState {
+			props,
+			body: NodeId::default(),
+			input_node: NodeId::default(),
+			calc_in: None,
+			last_tab: DrawerTab::Repl,
+			last_calc_expr: String::new(),
+			last_scroll_seq: 0,
+			hist_pos: None,
+			saved_draft: String::new(),
+		})
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut DrawerPaneState, props: DrawerProps) {
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut DrawerPaneState) {
+		state.calc_in = None;
+		let p = &state.props;
+		let is_repl = p.tab == DrawerTab::Repl;
+		let hide_clear = p.tab == DrawerTab::Patches;
+		let patch_cnt = p.patches.len();
+		let hist_cnt = p.nav_total + p.undo_total;
+		let tabs: [(DrawerTab, &'static str, Option<usize>); 5] = [
+			(DrawerTab::Repl, "REPL", None),
+			(DrawerTab::Log, "Output", None),
+			(DrawerTab::Patches, "Patches", (patch_cnt > 0).then_some(patch_cnt)),
+			(DrawerTab::Calculator, "Calculator", None),
+			(DrawerTab::History, "History", (hist_cnt > 0).then_some(hist_cnt)),
+		];
+		let body_ref = &mut state.body;
+		let input_ref = &mut state.input_node;
+		let calc_in_ref = &mut state.calc_in;
+
+		ui!(patch doc, root =>
+			<section class="da-drawer" aria-label="Disassembler Drawer">
+				<header class="da-drawer-head">
+					<div class="da-drawer-tabs" role="tablist">
+						for (tab, label, count) in tabs, key = tab as u8 {
+							<button class="da-drawer-tab" class:on={tab == p.tab} role="tab"
+								on:click={DrawerAct::SelectTab(tab)}>
+								<span class="da-drawer-tab-lbl">{label}</span>
+								if let Some(n) = count {
+									<span class="da-drawer-tab-cnt">{n.to_string()}</span>
+								}
+							</button>
+						}
+					</div>
+					<div class="da-drawer-acts">
+						<button class="da-ic-btn da-drawer-ic" class:hidden={!is_repl} hidden={!is_repl}
+							title="Run Python/IDC script file (Alt+F7)" aria-label="Run Script"
+							on:click={DrawerAct::OpenRunScript}>
+							<i:play/>
+						</button>
+						<button class="da-ic-btn da-drawer-ic" class:hidden={hide_clear} hidden={hide_clear}
+							title="Clear active drawer tab" aria-label="Clear"
+							on:click={DrawerAct::ClearTab}>
+							<i:trash/>
+						</button>
+						<button class="da-ic-btn da-drawer-ic" title="Close drawer (⌘J)" aria-label="Close drawer"
+							on:click={DrawerAct::Close}>
+							<i:x/>
+						</button>
+					</div>
+				</header>
+				<div ref={body_ref} class="da-drawer-body">
+					match p.tab {
+						DrawerTab::Repl => if p.entries.is_empty() {
+							<div class="da-drawer-empty">{p.repl_hint}</div>
+						} else {
+							for (i, entry) in p.entries.iter().enumerate(), key = i {
+								<div class="da-repl-entry">
+									<div class="da-repl-code da-mono da-sel">
+										<span class="da-repl-ps">{">>> "}</span>
+										<span>{entry.code.clone()}</span>
+									</div>
+									<div>
+										if !entry.output.is_empty() {
+											<pre class="da-repl-out da-mono da-sel">{entry.output.clone()}</pre>
+										}
+										if let Some(ref val) = entry.value {
+											<div class="da-repl-val da-mono da-sel">
+												<span class="da-repl-arrow">{"=> "}</span>
+												<span>{val.clone()}</span>
+											</div>
+										}
+										if let Some(ref err) = entry.error {
+											<pre class="da-repl-err da-mono da-sel">{err.clone()}</pre>
+										}
+									</div>
+								</div>
+							}
+						},
+						DrawerTab::Log => if p.logs.is_empty() {
+							<div class="da-drawer-empty">{"No log entries yet."}</div>
+						} else {
+							for (i, line) in p.logs.iter().enumerate(), key = i {
+								<div class="da-log-line da-mono da-sel"
+									class:is-err={line.is_err} class:is-warn={line.is_warn} class:is-ok={line.is_ok}>
+									{line.text.clone()}
+								</div>
+							}
+						},
+						DrawerTab::Patches => <div class="da-patches-wrap">
+							<div class="da-drawer-subbar">
+								<span class="da-types-bar-lbl">{if patch_cnt == 1 {
+									String::from("1 patched byte")
+								} else {
+									format!("{patch_cnt} patched bytes")
+								}}</span>
+								<div class="da-insp-head-acts">
+									<button class="da-insp-link" title="Write patched executable to disk"
+										on:click={DrawerAct::ApplyPatchedExe}>{"Apply to File…"}</button>
+									if !p.patches.is_empty() {
+										<button class="da-insp-link" title="Revert all patched bytes to their original values"
+											on:click={DrawerAct::RevertAllPatches}>
+											<i:revert/><span>{"Revert All"}</span>
+										</button>
+									}
+								</div>
+							</div>
+							if p.patches.is_empty() {
+								<div class="da-drawer-empty">{"No patched bytes recorded in this database."}</div>
+							} else {
+								<div class="da-patch-tbl">
+									<div class="da-patch-row da-patch-hdr">
+										<span class="da-patch-ea">{"EA"}</span>
+										<span class="da-patch-byte">{"Original"}</span>
+										<span class="da-patch-byte">{"Patched"}</span>
+										<span class="da-patch-act">{"Action"}</span>
+									</div>
+									for (ea, patch) in p.patches.iter().map(|patch| (patch.ea, patch)), key = ea {
+										<div class="da-patch-row" title={format!("Jump to {}", patch.ea_fmt)}
+											on:click={DrawerAct::Jump(ea)}>
+											<span class="da-patch-ea da-mono">{patch.ea_fmt.clone()}</span>
+											<span class="da-patch-byte da-mono">{format!("0x{:02x}", patch.orig)}</span>
+											<span class="da-patch-byte da-mono da-patch-new">{format!("0x{:02x}", patch.patched)}</span>
+											<span class="da-patch-act">
+												<button class="da-insp-link" title="Revert byte to original value"
+													on:click={move |doc, ev| {
+														ev.stop();
+														doc.emit(ev.current, DrawerAct::RevertPatch(ea));
+													}}>
+													<i:revert/><span>{"Revert"}</span>
+												</button>
+											</span>
+										</div>
+									}
+								</div>
+							}
+						</div>,
+						DrawerTab::Calculator => <div class="da-calc-wrap">
+							<div class="da-calc-bar">
+								<span class="da-repl-ps da-mono">{"?"}</span>
+								<input ref={calc_in_ref} class="da-repl-input da-mono" autocomplete="off" spellcheck="false"
+									placeholder="Expression (e.g. 0x401000 + 0x20, main + 8, (1 << 16) - 1)…"
+									on:keydown={|doc, ev| {
+										let Some(key_ev) = ev.as_key() else {
+											return;
+										};
+										match key_ev.key {
+											Key::Enter => {
+												ev.stop();
+												ev.prevent();
+												let expr = doc.input_value(ev.current).to_owned();
+												doc.emit(ev.current, DrawerAct::EvalCalc(expr));
+											},
+											Key::Escape => {
+												ev.stop();
+												ev.prevent();
+												doc.emit(ev.current, DrawerAct::FocusRoot);
+											},
+											_ => {
+												if !key_ev.mods.primary && !key_ev.mods.alt && !key_ev.mods.secondary {
+													ev.stop();
+												}
+											},
+										}
+									}}/>
+								<button class="da-insp-link" title="Evaluate expression (Enter)"
+									on:click={move |doc, ev| {
+										if let Some(calc_in) = doc.component_state::<DrawerPane>(root).and_then(|s| s.calc_in) {
+											let expr = doc.input_value(calc_in).to_owned();
+											doc.emit(ev.current, DrawerAct::EvalCalc(expr));
+										}
+									}}>{"Eval"}</button>
+							</div>
+							if let Some(ref err) = p.calc.error {
+								<pre class="da-repl-err da-mono da-sel">{err.clone()}</pre>
+							} else if p.calc.rows.is_empty() {
+								<div class="da-drawer-empty">{"Evaluate arithmetic, bitwise, or symbol expressions (?, e.g. main + 0x20)."}</div>
+							} else {
+								<div class="da-calc-tbl">
+									for kv in p.calc.rows.iter(), key = kv.label {
+										<div class="da-calc-item" title={format!("Click to copy {}: {}", kv.label, kv.value)}
+											on:click={DrawerAct::CopyText(kv.value.clone(), kv.label.to_owned())}>
+											<span class="da-calc-k">{kv.label}</span>
+											<span class="da-calc-v da-mono da-sel">{kv.value.clone()}</span>
+										</div>
+									}
+								</div>
+								if let Some((addr, ref lbl)) = p.calc.jump_target {
+									<button class="da-insp-link da-calc-jmp" title="Jump disassembler cursor to computed address"
+										on:click={DrawerAct::Jump(addr)}>
+										<i:arrow-right/><span>{lbl.clone()}</span>
+									</button>
+								}
+							}
+							if !p.calc.history.is_empty() {
+								<div class="da-insp-sub">{"Recent Expressions"}</div>
+								<div class="da-lvar-list">
+									for (i, (expr, summary)) in p.calc.history.iter().enumerate(), key = i {
+										<div class="da-lvar-row" title={format!("Re-evaluate: {expr}")}
+											on:click={DrawerAct::EvalCalc(expr.clone())}>
+											<span class="da-lvar-name da-mono">{expr.clone()}</span>
+											<span class="da-lvar-loc da-mono">{summary.clone()}</span>
+										</div>
+									}
+								</div>
+							}
+						</div>,
+						DrawerTab::History => <div class="da-hist-grid">
+							<section class="da-drawer-sec">
+								<div class="da-insp-head">
+									<span class="da-insp-head-lbl">
+										<span>{"Navigation"}</span>
+										<span class="da-insp-cnt">{p.nav_total.to_string()}</span>
+									</span>
+									<div class="da-insp-head-acts">
+										<button class="da-insp-link" title="Navigate back (Esc / ⌘[)"
+											on:click={DrawerAct::NavBack}>{"Back"}</button>
+										<button class="da-insp-link" title="Navigate forward (⌘])"
+											on:click={DrawerAct::NavForward}>{"Forward"}</button>
+									</div>
+								</div>
+								<div class="da-lvar-list">
+									if p.nav_rows.is_empty() {
+										<div class="da-insp-muted">{"No navigation history recorded yet."}</div>
+									} else {
+										for (i, row) in p.nav_rows.iter().enumerate(), key = (i, row.ea) {
+											<div class="da-lvar-row" class:on={row.is_cur}
+												title={format!("Jump to {} ({})", row.label, row.ea_fmt)}
+												on:click={DrawerAct::Jump(row.ea)}>
+												<span class="da-xref-ea da-mono">{row.ea_fmt.clone()}</span>
+												<span class="da-lvar-name">{row.label.clone()}</span>
+											</div>
+										}
+									}
+								</div>
+							</section>
+							<section class="da-drawer-sec">
+								<div class="da-insp-head">
+									<span class="da-insp-head-lbl">
+										<span>{"Undo Log"}</span>
+										<span class="da-insp-cnt">{p.undo_total.to_string()}</span>
+									</span>
+									<div class="da-insp-head-acts">
+										<button class="da-insp-link" title="Undo last database mutation (⌘Z)"
+											on:click={DrawerAct::Undo}>
+											<i:undo/><span>{"Undo"}</span>
+										</button>
+										<button class="da-insp-link" title="Redo undone mutation (⇧⌘Z)"
+											on:click={DrawerAct::Redo}>
+											<i:redo/><span>{"Redo"}</span>
+										</button>
+									</div>
+								</div>
+								<div class="da-lvar-list">
+									if p.undo_rows.is_empty() {
+										<div class="da-insp-muted">{"No database mutations recorded in this session."}</div>
+									} else {
+										for (step_num, summary) in p.undo_rows.iter(), key = *step_num {
+											<div class="da-lvar-row">
+												<span class="da-insp-cnt">{format!("#{step_num}")}</span>
+												<span class="da-lvar-name da-sel">{summary.clone()}</span>
+											</div>
+										}
+									}
+								</div>
+							</section>
+						</div>,
+					}
 				</div>
-			</header>
-			<div ref=body class="da-drawer-body"/>
-			<div ref=repl_bar class="da-repl-bar">
-				<span class="da-repl-ps da-mono">{">>>"}</span>
-				<input ref=input_node class="da-repl-input da-mono" autocomplete="off" spellcheck="false"
-					placeholder="Python snippet (idaapi / bv / currentProgram)…"/>
-				<button ref=run_btn class="da-insp-link da-repl-run" title="Run Python snippet (Enter)">{"Run"}</button>
-			</div>
-		</section>
-	);
+				<div class="da-repl-bar" class:hidden={!is_repl} hidden={!is_repl}>
+					<span class="da-repl-ps da-mono">{">>>"}</span>
+					<input ref={input_ref} class="da-repl-input da-mono" autocomplete="off" spellcheck="false"
+						placeholder="Python snippet (idaapi / bv / currentProgram)…"
+						on:input={|doc, ev| {
+							let val = doc.input_value(ev.current).to_owned();
+							doc.emit(ev.current, DrawerAct::ReplInput(val));
+						}}
+						on:keydown={|doc, ev| {
+							let Some(key_ev) = ev.as_key() else {
+								return;
+							};
+							match key_ev.key {
+								Key::Enter if !key_ev.mods.shift => {
+									ev.stop();
+									ev.prevent();
+									doc.emit(ev.current, DrawerAct::ReplExecute(ev.current));
+								},
+								Key::Up => {
+									ev.stop();
+									ev.prevent();
+									doc.emit(ev.current, DrawerAct::ReplCycleHistory(ev.current, true));
+								},
+								Key::Down => {
+									ev.stop();
+									ev.prevent();
+									doc.emit(ev.current, DrawerAct::ReplCycleHistory(ev.current, false));
+								},
+								Key::Escape => {
+									ev.stop();
+									ev.prevent();
+									doc.emit(ev.current, DrawerAct::FocusRoot);
+								},
+								_ => {
+									if !key_ev.mods.primary && !key_ev.mods.alt && !key_ev.mods.secondary {
+										ev.stop();
+									}
+								},
+							}
+						}}/>
+					<button class="da-insp-link da-repl-run" title="Run Python snippet (Enter)"
+						on:click={move |doc, ev| {
+							if let Some(input) = doc.component_state::<DrawerPane>(root).map(|s| s.input_node) {
+								doc.emit(ev.current, DrawerAct::ReplExecute(input));
+							}
+						}}>{"Run"}</button>
+				</div>
+			</section>
+		);
 
-	let hist_pos: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
-	let saved_draft: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
-	let input_node = r.input_node;
-
-	// Input editing updates state and resets history browsing cursor.
-	let hp_in = Rc::clone(&hist_pos);
-	ui.on(input_node, EventKind::Input, move |app: &mut Tern, ev| {
-		let val = app.ui.input_value(ev.target).to_owned();
-		hp_in.set(None);
-		if let Some(view) = app.stage.disasm_mut(id) {
-			view.drawer.input = val;
+		if let Some(calc_in) = state.calc_in
+			&& (state.last_tab != DrawerTab::Calculator || state.last_calc_expr != p.calc.expr)
+		{
+			doc.set_input_value(calc_in, &p.calc.expr);
+			state.last_calc_expr = p.calc.expr.clone();
 		}
-	});
+		state.last_tab = p.tab;
 
-	// Enter executes, Up/Down cycle command history, Escape returns focus to
-	// block root.
-	let hp_key = Rc::clone(&hist_pos);
-	let draft_key = Rc::clone(&saved_draft);
-	ui.on(input_node, EventKind::KeyDown, move |app: &mut Tern, ev| {
-		let Some(key_ev) = ev.as_key() else {
-			return;
-		};
-		match key_ev.key {
-			Key::Enter if !key_ev.mods.shift => {
-				ev.stop();
-				ev.prevent();
-				hp_key.set(None);
-				draft_key.borrow_mut().clear();
-				execute_repl(app, id, input_node);
+		if p.scroll_seq != state.last_scroll_seq {
+			state.last_scroll_seq = p.scroll_seq;
+			if matches!(p.tab, DrawerTab::Repl | DrawerTab::Log) {
+				let body = state.body;
+				doc.after_layout(body, move |doc| {
+					if let Some(last) = doc.children(body).last().copied() {
+						doc.scroll_into_view_within(last, body, ScrollBlock::End);
+					}
+				});
+			}
+		}
+	}
+}
+
+/// Mounts the bottom drawer inside `parent` and records DOM handles on `state`.
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64, state: &mut DrawerState) {
+	let root = ui.mount_component::<DrawerPane>(parent, DrawerProps::default());
+
+	ui.on_action::<DrawerAct>(root, move |doc, act| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match &act {
+			DrawerAct::SelectTab(tab) => {
+				if let Some(pane) = app.session.pane_mut(id)
+					&& let Some(b) = pane.disasm_mut()
+				{
+					b.drawer_tab = *tab;
+					b.drawer_open = true;
+				}
+				if let Some(view) = app.stage.registered_mut::<DisasmView>(id) {
+					view.drawer.rev = view.drawer.rev.wrapping_add(1);
+				}
+				app.render();
 			},
-			Key::Up => {
-				ev.stop();
-				ev.prevent();
-				cycle_history(app, id, input_node, &hp_key, &draft_key, true);
+			DrawerAct::OpenRunScript => {
+				super::open_modal(app, id, ActiveModal::RunScript { path: String::new() });
 			},
-			Key::Down => {
-				ev.stop();
-				ev.prevent();
-				cycle_history(app, id, input_node, &hp_key, &draft_key, false);
+			DrawerAct::ClearTab => {
+				let tab = app
+					.session
+					.pane(id)
+					.and_then(Pane::disasm)
+					.map_or(DrawerTab::Repl, |b| b.drawer_tab);
+				if let Some(view) = app.stage.registered_mut::<DisasmView>(id) {
+					match tab {
+						DrawerTab::Repl => view.drawer.entries.clear(),
+						DrawerTab::Log => view.drawer.logs.clear(),
+						DrawerTab::Patches => return,
+						DrawerTab::Calculator => {
+							view.calc_history.clear();
+							view.calc_result = None;
+						},
+						DrawerTab::History => {
+							view.nav_history_log.clear();
+							view.undo_history.clear();
+						},
+					}
+					view.drawer.rev = view.drawer.rev.wrapping_add(1);
+				}
+				app.render();
 			},
-			Key::Escape => {
-				ev.stop();
-				ev.prevent();
-				if let Some(view) = app.stage.disasm(id) {
+			DrawerAct::Close => super::toggle_drawer(app, id, None),
+			DrawerAct::ReplInput(val) => {
+				app.ui
+					.update_component::<DrawerPane, _>(root, |_, s| s.hist_pos = None);
+				if let Some(view) = app.stage.registered_mut::<DisasmView>(id) {
+					view.drawer.input = val.clone();
+				}
+			},
+			DrawerAct::ReplExecute(input) => {
+				app.ui.update_component::<DrawerPane, _>(root, |_, s| {
+					s.hist_pos = None;
+					s.saved_draft.clear();
+				});
+				execute_repl(app, id, *input);
+			},
+			DrawerAct::ReplCycleHistory(input, up) => {
+				cycle_history(app, id, root, *input, *up);
+			},
+			DrawerAct::FocusRoot => {
+				if let Some(view) = app.stage.registered::<DisasmView>(id) {
 					app.ui.focus(view.root);
 				}
 			},
-			_ => {
-				// Prevent bare single-key disasm hotkeys while typing in the REPL.
-				if !key_ev.mods.primary && !key_ev.mods.alt && !key_ev.mods.secondary {
-					ev.stop();
-				}
+			DrawerAct::ApplyPatchedExe => {
+				let path = super::default_export_path(app, id, ExportKind::PatchedExe);
+				super::open_modal(app, id, ActiveModal::ExportFile {
+					kind: ExportKind::PatchedExe,
+					path,
+				});
 			},
-		}
+			DrawerAct::RevertAllPatches => revert_all_patches(app, id),
+			DrawerAct::Jump(ea) => super::jump_to(app, id, *ea),
+			DrawerAct::RevertPatch(ea) => {
+				super::submit_op(
+					app,
+					id,
+					DisasmOp::RevertPatch { ea: *ea, size: 1 },
+					PendingKind::Mutation,
+				);
+			},
+			DrawerAct::EvalCalc(expr) => submit_calculator_expr(app, id, expr.clone()),
+			DrawerAct::CopyText(val, lbl) => super::menus::copy_text(app, val, lbl),
+			DrawerAct::NavBack => {
+				super::nav_back(app, id);
+			},
+			DrawerAct::NavForward => {
+				super::nav_forward(app, id);
+			},
+			DrawerAct::Undo => super::undo(app, id),
+			DrawerAct::Redo => super::redo(app, id),
+		});
+		true
 	});
 
-	let hp_run = Rc::clone(&hist_pos);
-	let draft_run = Rc::clone(&saved_draft);
-	ui.on(r.run_btn, EventKind::Click, move |app: &mut Tern, _| {
-		hp_run.set(None);
-		draft_run.borrow_mut().clear();
-		execute_repl(app, id, input_node);
-	});
-
-	ui.on(r.script_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::open_modal(app, id, ActiveModal::RunScript { path: String::new() });
-	});
-
-	ui.on(r.clear_btn, EventKind::Click, move |app: &mut Tern, _| {
-		let tab = app
-			.session
-			.pane(id)
-			.and_then(Pane::disasm)
-			.map_or(DrawerTab::Repl, |b| b.drawer_tab);
-		if let Some(view) = app.stage.disasm_mut(id) {
-			match tab {
-				DrawerTab::Repl => view.drawer.entries.clear(),
-				DrawerTab::Log => view.drawer.logs.clear(),
-				DrawerTab::Patches => return,
-				DrawerTab::Calculator => {
-					view.calc_history.clear();
-					view.calc_result = None;
-				},
-				DrawerTab::History => {
-					view.nav_history_log.clear();
-					view.undo_history.clear();
-				},
-			}
-			view.drawer.rev = view.drawer.rev.wrapping_add(1);
-		}
-		app.render();
-	});
-
-	ui.on(r.close_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::toggle_drawer(app, id, None);
-	});
-
-	state.root = Some(r.root);
-	state.tabs = Some(r.tabs);
-	state.body = Some(r.body);
-	state.input_node = Some(r.input_node);
+	state.root = Some(root);
 	state.rev = 1;
 }
 
 /// Focuses the Python REPL input if mounted.
-pub fn focus_input(ui: &mut Ui<Tern>, view: &DisasmView) -> bool {
-	let Some(input) = view.drawer.input_node else {
+pub fn focus_input(ui: &mut Document, view: &DisasmView) -> bool {
+	let Some(input) = view
+		.drawer
+		.root
+		.and_then(|root| ui.component_state::<DrawerPane>(root))
+		.map(|pane| pane.input_node)
+	else {
 		return false;
 	};
 	ui.focus(input);
@@ -165,286 +588,155 @@ pub fn focus_input(ui: &mut Ui<Tern>, view: &DisasmView) -> bool {
 }
 
 /// Synchronizes the bottom drawer DOM against `view.drawer` and `block`.
-pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
+pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
 	if !block.drawer_open {
 		return;
 	}
-	let (Some(root), Some(tabs), Some(body)) =
-		(view.drawer.root, view.drawer.tabs, view.drawer.body)
-	else {
+	let Some(root) = view.drawer.root else {
 		return;
 	};
 
-	let sig = stencil_hash::hash((
-		(
-			view.drawer.rev,
-			block.drawer_tab as u8,
-			view.drawer.entries.len(),
-			view.drawer.logs.len(),
-			view.drawer.patches.len(),
-			matches!(view.phase, BackendPhase::Ready),
-			view.meta.capabilities.python_repl,
-		),
-		(
-			&view.calc_expr,
-			view
-				.calc_result
-				.as_ref()
-				.map(|r| (r.ok, r.value, r.hex.as_str(), r.error.as_deref())),
-			view.calc_history.len(),
-			view.nav_history_log.len(),
-			view.undo_history.len(),
-			view.cursor_ea,
-		),
-	));
-	if sig == view.drawer.rendered_rev {
-		return;
-	}
-	view.drawer.rendered_rev = sig;
-
-	let id = view.id;
-
-	// Show Run Script button (child 0 of header acts) only on REPL tab, and
-	// show the REPL command bar (child 2 of root) only on REPL tab.
-	let children = ui.children(root).to_vec();
-	if let Some(&head) = children.first() {
-		let head_children = ui.children(head).to_vec();
-		if let Some(&acts) = head_children.get(1) {
-			let act_children = ui.children(acts).to_vec();
-			if let Some(&script_btn) = act_children.first() {
-				let hide_script = block.drawer_tab != DrawerTab::Repl;
-				ui.set_attr(script_btn, "hidden", hide_script);
-				ui.toggle_class(script_btn, "hidden", hide_script);
-			}
-			if let Some(&clear_btn) = act_children.get(1) {
-				let hide_clear = block.drawer_tab == DrawerTab::Patches;
-				ui.set_attr(clear_btn, "hidden", hide_clear);
-				ui.toggle_class(clear_btn, "hidden", hide_clear);
-			}
-		}
-	}
-	if children.len() >= 3 {
-		let hide_bar = block.drawer_tab != DrawerTab::Repl;
-		ui.set_attr(children[2], "hidden", hide_bar);
-		ui.toggle_class(children[2], "hidden", hide_bar);
-	}
-
-	render_tabs(ui, tabs, view, block, id);
-
-	ui.clear_children(body);
-	match block.drawer_tab {
-		DrawerTab::Repl => render_repl(ui, body, view),
-		DrawerTab::Log => render_log(ui, body, view),
-		DrawerTab::Patches => render_patches(ui, body, view, id),
-		DrawerTab::Calculator => render_calculator(ui, body, view, id),
-		DrawerTab::History => render_history(ui, body, view, id),
-	}
-}
-
-fn render_tabs(ui: &mut Ui<Tern>, tabs: NodeId, view: &DisasmView, block: &DisasmBlock, id: u64) {
-	ui.clear_children(tabs);
-
-	let patch_cnt = view.drawer.patches.len();
-	let hist_cnt = view.nav_history_log.len() + view.undo_history.len();
-	let specs: [(DrawerTab, &'static str, Option<usize>); 5] = [
-		(DrawerTab::Repl, "REPL", None),
-		(DrawerTab::Log, "Output", None),
-		(DrawerTab::Patches, "Patches", (patch_cnt > 0).then_some(patch_cnt)),
-		(DrawerTab::Calculator, "Calculator", None),
-		(DrawerTab::History, "History", (hist_cnt > 0).then_some(hist_cnt)),
-	];
-
-	for (tab, label, count) in specs {
-		let is_on = tab == block.drawer_tab;
-		let r = ui!(ui, tabs =>
-			<button class="da-drawer-tab" class:on={is_on} role="tab">
-				<span class="da-drawer-tab-lbl">{label}</span>
-			</button>
-		);
-		if let Some(n) = count {
-			ui!(ui, r.root => <span class="da-drawer-tab-cnt">{n.to_string()}</span>);
-		}
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-			if let Some(pane) = app.session.pane_mut(id)
-				&& let Some(b) = pane.disasm_mut()
-			{
-				b.drawer_tab = tab;
-				b.drawer_open = true;
-			}
-			if let Some(view) = app.stage.disasm_mut(id) {
-				view.drawer.rev = view.drawer.rev.wrapping_add(1);
-			}
-			app.render();
-		});
-	}
-}
-
-fn render_repl(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) {
-	if view.drawer.entries.is_empty() {
-		let hint = if view.phase != BackendPhase::Ready {
-			"Waiting for backend worker before Python REPL commands can execute."
-		} else if !view.meta.capabilities.python_repl {
-			"Active backend does not expose a live Python REPL."
-		} else {
-			"Run Python expressions directly inside the live backend session. Use ↑/↓ for history or \
-			 Alt+F7 to run a script file."
-		};
-		ui!(ui, body =>
-			<div class="da-drawer-empty">{hint}</div>
-		);
-		return;
-	}
-
-	let mut last_node: Option<NodeId> = None;
-	for entry in &view.drawer.entries {
-		let r = ui!(ui, body =>
-			<div class="da-repl-entry">
-				<div class="da-repl-code da-mono da-sel">
-					<span class="da-repl-ps">{">>> "}</span>
-					<span>{entry.code.clone()}</span>
-				</div>
-				<div ref=out_slot/>
-			</div>
-		);
-		if !entry.output.is_empty() {
-			ui!(ui, r.out_slot =>
-				<pre class="da-repl-out da-mono da-sel">{entry.output.clone()}</pre>
-			);
-		}
-		if let Some(val) = &entry.value {
-			ui!(ui, r.out_slot =>
-				<div class="da-repl-val da-mono da-sel">
-					<span class="da-repl-arrow">{"=> "}</span>
-					<span>{val.clone()}</span>
-				</div>
-			);
-		}
-		if let Some(err) = &entry.error {
-			ui!(ui, r.out_slot =>
-				<pre class="da-repl-err da-mono da-sel">{err.clone()}</pre>
-			);
-		}
-		last_node = Some(r.root);
-	}
-
-	if let Some(last) = last_node {
-		ui.scroll_into_view_within(last, body, ScrollBlock::End);
-	}
-}
-
-fn render_log(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) {
-	if view.drawer.logs.is_empty() {
-		ui!(ui, body =>
-			<div class="da-drawer-empty">{"No log entries yet."}</div>
-		);
-		return;
-	}
-
-	let mut last_node: Option<NodeId> = None;
-	for line in &view.drawer.logs {
-		let is_err = line.starts_with("Error:") || line.contains("exited");
-		let is_warn = !is_err && (line.contains("fallback") || line.contains("Fallback"));
-		let is_ok = !is_err
-			&& !is_warn
-			&& (line.contains("ready") || line.contains("Saved") || line.contains("Auto-saved"));
-		let node = ui!(ui, body =>
-			<div class="da-log-line da-mono da-sel" class:is-err={is_err} class:is-warn={is_warn} class:is-ok={is_ok}>
-				{line.clone()}
-			</div>
-		)
-		.root;
-		last_node = Some(node);
-	}
-
-	if let Some(last) = last_node {
-		ui.scroll_into_view_within(last, body, ScrollBlock::End);
-	}
-}
-
-fn render_patches(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
-	let has_patches = !view.drawer.patches.is_empty();
-	let count = view.drawer.patches.len();
-	let count_lbl = if count == 1 {
-		String::from("1 patched byte")
+	let repl_hint = if view.phase != BackendPhase::Ready {
+		"Waiting for backend worker before Python REPL commands can execute."
+	} else if !view.meta.capabilities.python_repl {
+		"Active backend does not expose a live Python REPL."
 	} else {
-		format!("{count} patched bytes")
+		"Run Python expressions directly inside the live backend session. Use ↑/↓ for history or \
+		 Alt+F7 to run a script file."
 	};
-	let bar = ui!(ui, body =>
-		<div class="da-drawer-subbar">
-			<span class="da-types-bar-lbl">{count_lbl}</span>
-			<div ref=acts class="da-insp-head-acts">
-				<button ref=apply_btn class="da-insp-link" title="Write patched executable to disk">
-					{"Apply to File…"}
-				</button>
-			</div>
-		</div>
-	);
-	ui.on(bar.apply_btn, EventKind::Click, move |app: &mut Tern, _| {
-		let path = super::default_export_path(app, id, ExportKind::PatchedExe);
-		super::open_modal(app, id, ActiveModal::ExportFile { kind: ExportKind::PatchedExe, path });
+
+	let logs: Vec<LogLineData> = view
+		.drawer
+		.logs
+		.iter()
+		.map(|line| {
+			let is_err = line.starts_with("Error:") || line.contains("exited");
+			let is_warn = !is_err && (line.contains("fallback") || line.contains("Fallback"));
+			let is_ok = !is_err
+				&& !is_warn
+				&& (line.contains("ready") || line.contains("Saved") || line.contains("Auto-saved"));
+			LogLineData { text: line.clone(), is_err, is_warn, is_ok }
+		})
+		.collect();
+
+	let patches: Vec<PatchRowData> = view
+		.drawer
+		.patches
+		.iter()
+		.map(|p| PatchRowData {
+			ea:      p.ea,
+			ea_fmt:  view.fmt_ea(p.ea),
+			orig:    p.original,
+			patched: p.patched,
+		})
+		.collect();
+
+	let calc = build_calc_data(view);
+
+	let nav_rows: Vec<NavLogRow> = view
+		.nav_history_log
+		.iter()
+		.rev()
+		.take(64)
+		.map(|(ea, label)| NavLogRow {
+			ea:     *ea,
+			ea_fmt: view.fmt_ea(*ea),
+			label:  label.clone(),
+			is_cur: view.cursor_ea == *ea,
+		})
+		.collect();
+
+	let undo_rows: Vec<(usize, String)> = view
+		.undo_history
+		.iter()
+		.rev()
+		.take(64)
+		.enumerate()
+		.map(|(idx, summary)| (view.undo_history.len().saturating_sub(idx), summary.clone()))
+		.collect();
+
+	let scroll_seq = (view.drawer.entries.len() as u64)
+		.wrapping_mul(1_000_003)
+		.wrapping_add(view.drawer.logs.len() as u64);
+
+	ui.patch_component::<DrawerPane>(root, DrawerProps {
+		tab: block.drawer_tab,
+		repl_hint,
+		entries: view.drawer.entries.clone(),
+		logs,
+		patches,
+		calc,
+		nav_rows,
+		nav_total: view.nav_history_log.len(),
+		undo_rows,
+		undo_total: view.undo_history.len(),
+		scroll_seq,
 	});
+}
 
-	if has_patches {
-		let revert_all_btn = ui!(ui, bar.acts =>
-			<button class="da-insp-link" title="Revert all patched bytes to their original values">
-				<i:revert/><span>{"Revert All"}</span>
-			</button>
-		)
-		.root;
-		ui.on(revert_all_btn, EventKind::Click, move |app: &mut Tern, _| {
-			revert_all_patches(app, id);
-		});
+fn build_calc_data(view: &DisasmView) -> CalcViewData {
+	let mut data = CalcViewData {
+		expr:        view.calc_expr.clone(),
+		error:       None,
+		rows:        Vec::new(),
+		jump_target: None,
+		history:     view.calc_history.iter().rev().take(20).cloned().collect(),
+	};
+	if let Some(res) = &view.calc_result {
+		if res.ok {
+			if !res.hex.is_empty() {
+				data
+					.rows
+					.push(CalcKvData { label: "Hex", value: res.hex.clone() });
+			}
+			if !res.dec.is_empty() {
+				data
+					.rows
+					.push(CalcKvData { label: "u64", value: res.dec.clone() });
+			}
+			if let Some(s) = res.signed {
+				data
+					.rows
+					.push(CalcKvData { label: "i64", value: s.to_string() });
+			}
+			if !res.bin.is_empty() {
+				data
+					.rows
+					.push(CalcKvData { label: "Bin", value: res.bin.clone() });
+			}
+			if !res.oct.is_empty() {
+				data
+					.rows
+					.push(CalcKvData { label: "Oct", value: res.oct.clone() });
+			}
+			if !res.ascii.is_empty() {
+				data
+					.rows
+					.push(CalcKvData { label: "ASCII", value: res.ascii.clone() });
+			}
+			if let Some(sym) = res.symbol.as_deref().filter(|s| !s.is_empty()) {
+				data
+					.rows
+					.push(CalcKvData { label: "Symbol", value: sym.to_owned() });
+			}
+			if let Some(addr) = res.value {
+				let in_range = addr != 0
+					&& (view.meta.max_ea == 0 || (addr >= view.meta.min_ea && addr < view.meta.max_ea));
+				if in_range {
+					data.jump_target = Some((addr, format!("Jump to {}", view.fmt_ea(addr))));
+				}
+			}
+		} else {
+			data.error = res.error.clone();
+		}
 	}
-
-	if !has_patches {
-		ui!(ui, body =>
-			<div class="da-drawer-empty">{"No patched bytes recorded in this database."}</div>
-		);
-		return;
-	}
-
-	let tbl = ui!(ui, body =>
-		<div class="da-patch-tbl">
-			<div class="da-patch-row da-patch-hdr">
-				<span class="da-patch-ea">{"EA"}</span>
-				<span class="da-patch-byte">{"Original"}</span>
-				<span class="da-patch-byte">{"Patched"}</span>
-				<span class="da-patch-act">{"Action"}</span>
-			</div>
-		</div>
-	)
-	.root;
-
-	for patch in &view.drawer.patches {
-		let ea = patch.ea;
-		let orig = patch.original;
-		let patched = patch.patched;
-		let r = ui!(ui, tbl =>
-			<div class="da-patch-row" title={format!("Jump to {}", view.fmt_ea(ea))}>
-				<span class="da-patch-ea da-mono">{view.fmt_ea(ea)}</span>
-				<span class="da-patch-byte da-mono">{format!("0x{orig:02x}")}</span>
-				<span class="da-patch-byte da-mono da-patch-new">{format!("0x{patched:02x}")}</span>
-				<span class="da-patch-act">
-					<button ref=revert_btn class="da-insp-link" title="Revert byte to original value">
-						<i:revert/><span>{"Revert"}</span>
-					</button>
-				</span>
-			</div>
-		);
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-			super::jump_to(app, id, ea);
-		});
-		ui.on(r.revert_btn, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			super::submit_op(app, id, DisasmOp::RevertPatch { ea, size: 1 }, PendingKind::Mutation);
-		});
-	}
+	data
 }
 
 fn revert_all_patches(app: &mut Tern, id: u64) {
 	let mut eas: Vec<u64> = app
 		.stage
-		.disasm(id)
+		.registered::<DisasmView>(id)
 		.map(|v| v.drawer.patches.iter().map(|p| p.ea).collect())
 		.unwrap_or_default();
 	if eas.is_empty() {
@@ -453,7 +745,6 @@ fn revert_all_patches(app: &mut Tern, id: u64) {
 	eas.sort_unstable();
 	eas.dedup();
 
-	// Merge contiguous byte EAs into compact RevertPatch ranges.
 	let mut runs: Vec<(u64, u32)> = Vec::new();
 	for ea in eas {
 		if let Some((start, len)) = runs.last_mut()
@@ -470,132 +761,6 @@ fn revert_all_patches(app: &mut Tern, id: u64) {
 	}
 }
 
-fn render_calculator(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
-	let bar = ui!(ui, body =>
-		<div class="da-calc-bar">
-			<span class="da-repl-ps da-mono">{"?"}</span>
-			<input ref=calc_in class="da-repl-input da-mono" autocomplete="off" spellcheck="false"
-				placeholder="Expression (e.g. 0x401000 + 0x20, main + 8, (1 << 16) - 1)…"/>
-			<button ref=eval_btn class="da-insp-link" title="Evaluate expression (Enter)">{"Eval"}</button>
-		</div>
-	);
-	let calc_in = bar.calc_in;
-	ui.set_input_value(calc_in, &view.calc_expr);
-
-	ui.on(calc_in, EventKind::KeyDown, move |app: &mut Tern, ev| {
-		let Some(key_ev) = ev.as_key() else {
-			return;
-		};
-		match key_ev.key {
-			Key::Enter => {
-				ev.stop();
-				ev.prevent();
-				let expr = app.ui.input_value(calc_in).to_owned();
-				submit_calculator_expr(app, id, expr);
-			},
-			Key::Escape => {
-				ev.stop();
-				ev.prevent();
-				if let Some(v) = app.stage.disasm(id) {
-					app.ui.focus(v.root);
-				}
-			},
-			_ => {
-				if !key_ev.mods.primary && !key_ev.mods.alt && !key_ev.mods.secondary {
-					ev.stop();
-				}
-			},
-		}
-	});
-	ui.on(bar.eval_btn, EventKind::Click, move |app: &mut Tern, _| {
-		let expr = app.ui.input_value(calc_in).to_owned();
-		submit_calculator_expr(app, id, expr);
-	});
-
-	if let Some(res) = &view.calc_result {
-		if res.ok {
-			let tbl = ui!(ui, body => <div class="da-calc-tbl"/>).root;
-			if !res.hex.is_empty() {
-				push_calc_row(ui, tbl, "Hex", &res.hex);
-			}
-			if !res.dec.is_empty() {
-				push_calc_row(ui, tbl, "u64", &res.dec);
-			}
-			if let Some(s) = res.signed {
-				push_calc_row(ui, tbl, "i64", &s.to_string());
-			}
-			if !res.bin.is_empty() {
-				push_calc_row(ui, tbl, "Bin", &res.bin);
-			}
-			if !res.oct.is_empty() {
-				push_calc_row(ui, tbl, "Oct", &res.oct);
-			}
-			if !res.ascii.is_empty() {
-				push_calc_row(ui, tbl, "ASCII", &res.ascii);
-			}
-			if let Some(sym) = res.symbol.as_deref().filter(|s| !s.is_empty()) {
-				push_calc_row(ui, tbl, "Symbol", sym);
-			}
-			if let Some(addr) = res.value {
-				let in_range = addr != 0
-					&& (view.meta.max_ea == 0 || (addr >= view.meta.min_ea && addr < view.meta.max_ea));
-				if in_range {
-					let jump_lbl = format!("Jump to {}", view.fmt_ea(addr));
-					let jmp_btn = ui!(ui, body =>
-						<button class="da-insp-link da-calc-jmp" title="Jump disassembler cursor to computed address">
-							<i:arrow-right/><span>{jump_lbl}</span>
-						</button>
-					)
-					.root;
-					ui.on(jmp_btn, EventKind::Click, move |app: &mut Tern, _| {
-						super::jump_to(app, id, addr);
-					});
-				}
-			}
-		} else if let Some(err) = &res.error {
-			ui!(ui, body =>
-				<pre class="da-repl-err da-mono da-sel">{err.clone()}</pre>
-			);
-		}
-	} else {
-		ui!(ui, body =>
-			<div class="da-drawer-empty">{"Evaluate arithmetic, bitwise, or symbol expressions (?, e.g. main + 0x20)."}</div>
-		);
-	}
-
-	if !view.calc_history.is_empty() {
-		ui!(ui, body => <div class="da-insp-sub">{"Recent Expressions"}</div>);
-		let list = ui!(ui, body => <div class="da-lvar-list"/>).root;
-		for (expr, summary) in view.calc_history.iter().rev().take(20) {
-			let r = ui!(ui, list =>
-				<div class="da-lvar-row" title={format!("Re-evaluate: {expr}")}>
-					<span class="da-lvar-name da-mono">{expr.clone()}</span>
-					<span class="da-lvar-loc da-mono">{summary.clone()}</span>
-				</div>
-			);
-			let expr_owned = expr.clone();
-			ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-				submit_calculator_expr(app, id, expr_owned.clone());
-			});
-		}
-	}
-}
-
-fn push_calc_row(ui: &mut Ui<Tern>, tbl: NodeId, label: &str, value: &str) {
-	let val_owned = value.to_owned();
-	let lbl_owned = label.to_owned();
-	let row = ui!(ui, tbl =>
-		<div class="da-calc-item" title={format!("Click to copy {label}: {value}")}>
-			<span class="da-calc-k">{label.to_owned()}</span>
-			<span class="da-calc-v da-mono da-sel">{value.to_owned()}</span>
-		</div>
-	)
-	.root;
-	ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
-		super::menus::copy_text(app, &val_owned, &lbl_owned);
-	});
-}
-
 fn submit_calculator_expr(app: &mut Tern, id: u64, expr: String) {
 	let trimmed = expr.trim().to_owned();
 	if trimmed.is_empty() {
@@ -603,14 +768,13 @@ fn submit_calculator_expr(app: &mut Tern, id: u64, expr: String) {
 	}
 	let is_ready = app
 		.stage
-		.disasm(id)
+		.registered::<DisasmView>(id)
 		.is_some_and(|v| v.phase == BackendPhase::Ready);
 	if is_ready {
 		super::eval_calculator(app, id, trimmed);
 		return;
 	}
-	// Tier-0 static fallback evaluation when backend is not connected.
-	if let Some(view) = app.stage.disasm_mut(id) {
+	if let Some(view) = app.stage.registered_mut::<DisasmView>(id) {
 		view.calc_expr = trimmed.clone();
 		let ea = (view.cursor_ea != 0).then_some(view.cursor_ea);
 		if let Some(snap) = &view.static_snap {
@@ -637,98 +801,6 @@ fn submit_calculator_expr(app: &mut Tern, id: u64, expr: String) {
 	app.render();
 }
 
-fn render_history(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
-	let grid = ui!(ui, body => <div class="da-hist-grid"/>).root;
-
-	// Column 1: Navigation History
-	let nav_sec = ui!(ui, grid =>
-		<section class="da-drawer-sec">
-			<div class="da-insp-head">
-				<span class="da-insp-head-lbl">
-					<span>{"Navigation"}</span>
-					<span class="da-insp-cnt">{view.nav_history_log.len().to_string()}</span>
-				</span>
-				<div class="da-insp-head-acts">
-					<button ref=back_btn class="da-insp-link" title="Navigate back (Esc / ⌘[)">{"Back"}</button>
-					<button ref=fwd_btn class="da-insp-link" title="Navigate forward (⌘])">{"Forward"}</button>
-				</div>
-			</div>
-			<div ref=nav_list class="da-lvar-list"/>
-		</section>
-	);
-	ui.on(nav_sec.back_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::nav_back(app, id);
-	});
-	ui.on(nav_sec.fwd_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::nav_forward(app, id);
-	});
-
-	if view.nav_history_log.is_empty() {
-		ui!(ui, nav_sec.nav_list =>
-			<div class="da-insp-muted">{"No navigation history recorded yet."}</div>
-		);
-	} else {
-		for (ea, label) in view.nav_history_log.iter().rev().take(64) {
-			let target_ea = *ea;
-			let ea_str = view.fmt_ea(target_ea);
-			let is_cur = view.cursor_ea == target_ea;
-			let row = ui!(ui, nav_sec.nav_list =>
-				<div class="da-lvar-row" class:on={is_cur} title={format!("Jump to {label} ({ea_str})")}>
-					<span class="da-xref-ea da-mono">{ea_str}</span>
-					<span class="da-lvar-name">{label.clone()}</span>
-				</div>
-			)
-			.root;
-			ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
-				super::jump_to(app, id, target_ea);
-			});
-		}
-	}
-
-	// Column 2: Recent Mutations / Undo Log
-	let undo_sec = ui!(ui, grid =>
-		<section class="da-drawer-sec">
-			<div class="da-insp-head">
-				<span class="da-insp-head-lbl">
-					<span>{"Undo Log"}</span>
-					<span class="da-insp-cnt">{view.undo_history.len().to_string()}</span>
-				</span>
-				<div class="da-insp-head-acts">
-					<button ref=undo_btn class="da-insp-link" title="Undo last database mutation (⌘Z)">
-						<i:undo/><span>{"Undo"}</span>
-					</button>
-					<button ref=redo_btn class="da-insp-link" title="Redo undone mutation (⇧⌘Z)">
-						<i:redo/><span>{"Redo"}</span>
-					</button>
-				</div>
-			</div>
-			<div ref=undo_list class="da-lvar-list"/>
-		</section>
-	);
-	ui.on(undo_sec.undo_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::undo(app, id);
-	});
-	ui.on(undo_sec.redo_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::redo(app, id);
-	});
-
-	if view.undo_history.is_empty() {
-		ui!(ui, undo_sec.undo_list =>
-			<div class="da-insp-muted">{"No database mutations recorded in this session."}</div>
-		);
-	} else {
-		for (idx, summary) in view.undo_history.iter().rev().take(64).enumerate() {
-			let step_num = view.undo_history.len().saturating_sub(idx);
-			ui!(ui, undo_sec.undo_list =>
-				<div class="da-lvar-row">
-					<span class="da-insp-cnt">{format!("#{step_num}")}</span>
-					<span class="da-lvar-name da-sel">{summary.clone()}</span>
-				</div>
-			);
-		}
-	}
-}
-
 fn execute_repl(app: &mut Tern, id: u64, input_node: NodeId) {
 	let code = app.ui.input_value(input_node).trim().to_owned();
 	if code.is_empty() {
@@ -736,7 +808,7 @@ fn execute_repl(app: &mut Tern, id: u64, input_node: NodeId) {
 	}
 	app.ui.set_input_value(input_node, "");
 
-	let ready = if let Some(view) = app.stage.disasm_mut(id) {
+	let ready = if let Some(view) = app.stage.registered_mut::<DisasmView>(id) {
 		view.drawer.input.clear();
 		if view.drawer.history.last().is_none_or(|prev| prev != &code) {
 			view.drawer.history.push(code.clone());
@@ -765,49 +837,49 @@ fn execute_repl(app: &mut Tern, id: u64, input_node: NodeId) {
 	app.render();
 }
 
-fn cycle_history(
-	app: &mut Tern,
-	id: u64,
-	input_node: NodeId,
-	hist_pos: &Cell<Option<usize>>,
-	saved_draft: &RefCell<String>,
-	up: bool,
-) {
-	let next_val = {
-		let Some(view) = app.stage.disasm_mut(id) else {
-			return;
-		};
-		let len = view.drawer.history.len();
-		if len == 0 {
-			return;
-		}
-		let current_text = app.ui.input_value(input_node).to_owned();
-		let val = if up {
-			let idx = match hist_pos.get() {
+fn cycle_history(app: &mut Tern, id: u64, root: NodeId, input_node: NodeId, up: bool) {
+	let Some(history) = app
+		.stage
+		.registered::<DisasmView>(id)
+		.map(|v| v.drawer.history.clone())
+	else {
+		return;
+	};
+	let len = history.len();
+	if len == 0 {
+		return;
+	}
+	let current_text = app.ui.input_value(input_node).to_owned();
+	let next_val = app.ui.update_component::<DrawerPane, _>(root, |_, st| {
+		if up {
+			let idx = match st.hist_pos {
 				None => {
-					*saved_draft.borrow_mut() = current_text;
+					st.saved_draft = current_text;
 					len - 1
 				},
 				Some(cur) => cur.saturating_sub(1),
 			};
-			hist_pos.set(Some(idx));
-			view.drawer.history[idx].clone()
+			st.hist_pos = Some(idx);
+			Some(history[idx].clone())
 		} else {
-			match hist_pos.get() {
-				None => return,
+			match st.hist_pos {
+				None => None,
 				Some(cur) if cur + 1 < len => {
 					let idx = cur + 1;
-					hist_pos.set(Some(idx));
-					view.drawer.history[idx].clone()
+					st.hist_pos = Some(idx);
+					Some(history[idx].clone())
 				},
 				Some(_) => {
-					hist_pos.set(None);
-					saved_draft.borrow().clone()
+					st.hist_pos = None;
+					Some(st.saved_draft.clone())
 				},
 			}
-		};
-		view.drawer.input = val.clone();
-		val
-	};
-	app.ui.set_input_value(input_node, &next_val);
+		}
+	});
+	if let Some(Some(val)) = next_val {
+		if let Some(view) = app.stage.registered_mut::<DisasmView>(id) {
+			view.drawer.input = val.clone();
+		}
+		app.ui.set_input_value(input_node, &val);
+	}
 }

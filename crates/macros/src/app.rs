@@ -17,8 +17,8 @@
 //! `plugins = [stencil_effects::Effects, …]` names `stencil_ui::Plugin`
 //! types: the generated `App::register_plugins` registers them in that
 //! order, which the generated `App::boot` and `App::web_boot` call before
-//! the boot function, and `App::install_plugins` installs them on the Ui
-//! `App::new_ui` makes.
+//! the boot function, and `App::install_plugins` installs them on each
+//! `Document` `App::new_ui` makes.
 //!
 //! The expansion names the runtime and the harness through `crate = path`
 //! (default `::stencil_window`) and `harness_crate = path` (default
@@ -442,15 +442,15 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		let register = list
 			.iter()
 			.map(|Entry { attrs, value }| quote!(#(#attrs)* <#value as #rt::Plugin>::register();));
-		let install = list.iter().map(
-			|Entry { attrs, value }| quote!(#(#attrs)* <#value as #rt::Plugin>::install::<Self>(ui);),
-		);
+		let install = list
+			.iter()
+			.map(|Entry { attrs, value }| quote!(#(#attrs)* <#value as #rt::Plugin>::install(doc);));
 		quote! {
 			fn register_plugins() {
 				#(#register)*
 			}
 
-			fn install_plugins(ui: &mut #rt::prelude::Ui<Self>) {
+			fn install_plugins(doc: &mut #rt::prelude::Document) {
 				#(#install)*
 			}
 		}
@@ -803,7 +803,7 @@ mod tests {
 					#native <md::Markdown as ::stencil_window::Plugin>::register();
 				}
 			),
-			quote!(<md::Markdown as ::stencil_window::Plugin>::install::<Self>(ui);),
+			quote!(<md::Markdown as ::stencil_window::Plugin>::install(doc);),
 			quote!(<Self as ::stencil_window::App>::register_plugins(); boot(args, mode)),
 		] {
 			let part = part.to_string();

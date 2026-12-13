@@ -250,7 +250,8 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 	let n = doc.node(node);
 	let l = &n.layout;
 	let parent = layout::layout_parent(doc, node);
-	let fixed = n.style.computed.is(Property::Position, css::Keyword::Fixed);
+	let fixed =
+		n.style.computed.is(Property::Position, css::Keyword::Fixed) || doc.has_layer_anchor(node);
 	let painted = parent.map_or_default(|p| doc.node(p).painted_scroll(doc.scale));
 	let scroll = match (content, fixed) {
 		(false, false) => painted,
@@ -261,12 +262,26 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 	let mut m = translate(l.x + sticky[0] - scroll[0], l.y + sticky[1] - scroll[1]);
 	if let Some(t) = node_transform(doc, node) {
 		m *= t;
-		if let Some(p) = parent {
+		if let Some(p) = parent.filter(|_| !doc.layer_root(node)) {
 			let pl = &doc.node(p).layout;
 			if let Some(persp) = perspective(&doc.node(p).style.computed, pl.width, pl.height) {
 				m = persp * m;
 			}
 		}
+	}
+	if doc.layer_root(node)
+		&& let Some(p) = parent
+	{
+		if doc.layer_owner(node) == Some(p) {
+			return (parent, m);
+		}
+		let from = to_viewport(doc, p);
+		let origin = project(&from, 0.0, 0.0).unwrap_or_default();
+		if let Some(owner) = doc.layer_owner(node) {
+			let local = unproject(&to_viewport(doc, owner), origin.x, origin.y).unwrap_or_default();
+			return (Some(owner), translate(local.x, local.y) * m);
+		}
+		return (None, translate(origin.x, origin.y) * m);
 	}
 	(parent, m)
 }
@@ -385,8 +400,105 @@ pub fn snap_rect(r: gfx::Rect, at: Vec2, scale: f32) -> gfx::Rect {
 	gfx::Rect::new(x, y, (rr - x).max(0.0), (b - y).max(0.0))
 }
 
+/// CSS px in a node's own paint space: what [`crate::PaintCx`] hands a
+/// painter and the scene it records into measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalPx {}
+/// CSS px of the window (viewport), after every transform: what
+/// [`crate::Document::rect`] measures and native views are placed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowPx {}
+/// Texels of a raster at its density.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevicePx {}
+
+/// A rectangle in the space `U`. It stays there until it is explicitly
+/// projected ([`Self::project`]) or rasterized ([`Self::cover`]); a
+/// recording command takes the plain rectangle ([`Self::raw`]) only in the
+/// space the scene records in, [`LocalPx`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PxRect<U>(gfx::Rect, std::marker::PhantomData<U>);
+
+impl<U> PxRect<U> {
+	/// `rect` taken as measured in `U`.
+	#[inline]
+	pub const fn new(rect: gfx::Rect) -> Self {
+		Self(rect, std::marker::PhantomData)
+	}
+
+	/// The rectangle, leaving the space it was measured in.
+	#[inline]
+	pub const fn raw(self) -> gfx::Rect
+	where
+		U: Copy,
+	{
+		self.0
+	}
+
+	/// The same rectangle moved by `offset` in its own space.
+	#[inline]
+	#[must_use]
+	pub fn translate(self, offset: Vec2) -> Self {
+		Self::new(self.0 + offset)
+	}
+
+	/// What the rectangles of one space share.
+	#[inline]
+	#[must_use]
+	pub fn intersect(&self, other: &Self) -> Self {
+		Self::new(self.0.intersect(&other.0))
+	}
+}
+
+impl PxRect<LocalPx> {
+	/// Projected through the node's paint space into the window.
+	pub fn project(self, to_window: &Mat4) -> PxRect<WindowPx> {
+		PxRect::new(map_rect(to_window, &self.0))
+	}
+
+	/// Smallest whole-texel rectangle covering this recording.
+	pub fn cover(self, density: f32) -> PxRect<DevicePx> {
+		let lo = (self.0.origin() * density).floor();
+		let hi = (self.0.max() * density).ceil();
+		PxRect::new(gfx::Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
+	}
+}
+
+impl PxRect<DevicePx> {
+	/// The texels back in local px at `density`.
+	pub fn at_density(self, density: f32) -> PxRect<LocalPx> {
+		let r = self.0;
+		PxRect::new(gfx::Rect::new(r.x / density, r.y / density, r.w / density, r.h / density))
+	}
+}
+
+/// The border edges resolved once by the order, in the item's local space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SnappedBox(PxRect<LocalPx>);
+
+impl SnappedBox {
+	pub(super) const EMPTY: Self = Self(PxRect::new(gfx::Rect::ZERO));
+
+	pub(super) fn of(n: &Node, origin: Vec2, snap: Vec2, device: f32) -> Self {
+		let r = gfx::Rect::from_origin_size(origin, gfx::Size::new(n.layout.width, n.layout.height));
+		Self(PxRect::new(snap_rect(r, snap, device)))
+	}
+
+	pub(super) const fn local(self) -> PxRect<LocalPx> {
+		self.0
+	}
+
+	pub(super) fn translated(self, offset: Vec2) -> Self {
+		Self(self.0.translate(offset))
+	}
+
+	pub(super) fn geometry(self, doc: &Document, node: NodeId) -> BoxGeom {
+		BoxGeom::from_border(doc, node, self.0.raw())
+	}
+}
+
 /// Box edges of a laid-out element at `origin`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxGeom {
 	/// Border box.
 	pub border:  gfx::Rect,
@@ -403,13 +515,12 @@ impl BoxGeom {
 	/// to whole device pixels (`scale` per CSS px) from snapping origin `at`
 	/// like Blink paints boxes.
 	pub fn of(doc: &Document, node: NodeId, origin: Vec2, at: Vec2, scale: f32) -> Self {
+		SnappedBox::of(doc.node(node), origin, at, scale).geometry(doc, node)
+	}
+
+	fn from_border(doc: &Document, node: NodeId, border: gfx::Rect) -> Self {
 		let n = doc.node(node);
 		let l = &n.layout;
-		let border = snap_rect(
-			gfx::Rect::from_origin_size(origin, gfx::Size::new(l.width, l.height)),
-			at,
-			scale,
-		);
 		let set = super::look::Look::of_node(n).transforms;
 		let radii = if set != 0
 			&& let Some(r) = crate::extension::local_radii(doc, node, set)
@@ -685,6 +796,40 @@ mod tests {
 	}
 
 	#[test]
+	fn local_rects_cross_to_device_texels_and_window_px_explicitly() {
+		let local = PxRect::<LocalPx>::new(gfx::Rect::new(0.25, 1.5, 10.0, 3.2));
+		let texels = local.cover(2.0);
+		assert_eq!(texels.raw(), gfx::Rect::new(0.0, 3.0, 21.0, 7.0), "whole texels covering it");
+		let back = texels.at_density(2.0);
+		assert_eq!(back.raw(), gfx::Rect::new(0.0, 1.5, 10.5, 3.5));
+		assert!(back.raw().contains_rect(&local.raw()));
+		// A zero-size rect covers no texel; a non-finite one stays non-finite
+		// so the retained canvas that takes it is refused.
+		let empty = PxRect::<LocalPx>::new(gfx::Rect::new(3.0, 3.0, 0.0, 0.0)).cover(2.0);
+		assert_eq!(empty.raw().size(), gfx::Size::new(0.0, 0.0));
+		let nan = PxRect::<LocalPx>::new(gfx::Rect::new(0.0, 0.0, f32::NAN, 1.0)).cover(2.0);
+		assert!(!nan.raw().w.is_finite());
+		let inf = PxRect::<LocalPx>::new(gfx::Rect::new(0.0, 0.0, f32::INFINITY, 1.0)).cover(2.0);
+		assert!(!inf.raw().w.is_finite());
+		// Projection is the only way into window px.
+		let window = local
+			.translate(Vec2::new(1.0, 1.0))
+			.project(&translate(10.0, 20.0));
+		assert_eq!(window.raw(), gfx::Rect::new(11.25, 22.5, 10.0, 3.2));
+		// Edges are exact; extents are differences of edges (f32 rounding).
+		let shared = local
+			.intersect(&PxRect::new(gfx::Rect::new(5.0, 0.0, 100.0, 100.0)))
+			.raw();
+		let want = gfx::Rect::new(5.0, 1.5, 5.25, 3.2);
+		assert!(
+			[shared.x - want.x, shared.y - want.y, shared.w - want.w, shared.h - want.h]
+				.iter()
+				.all(|d| d.abs() < 1e-4),
+			"{shared:?}"
+		);
+	}
+
+	#[test]
 	fn boxes_snap_edges_to_whole_device_pixels_half_up() {
 		let r = gfx::Rect::new(1267.25, 604.5, 10.5, 20.0);
 		assert_eq!(snap_rect(r, Vec2::ZERO, 1.0), gfx::Rect::new(1267.0, 605.0, 11.0, 20.0));
@@ -727,11 +872,11 @@ mod tests {
 			 transform:translateX(50%) scale(2); animation:box 1s linear both",
 		);
 		doc.update(0.0);
-		assert_eq!(doc.rect(node), gfx::Rect::new(60.0, 30.0, 240.0, 120.0));
+		assert_eq!(doc.rect(node).raw(), gfx::Rect::new(60.0, 30.0, 240.0, 120.0));
 		assert_eq!(doc.hit_test(61.0, 31.0), Some(node));
 		assert_ne!(doc.hit_test(59.0, 31.0), Some(node));
 		doc.update(750.0);
-		assert_eq!(doc.rect(node), gfx::Rect::new(100.0, 40.0, 240.0, 120.0));
+		assert_eq!(doc.rect(node).raw(), gfx::Rect::new(100.0, 40.0, 240.0, 120.0));
 		assert_ne!(doc.hit_test(61.0, 41.0), Some(node));
 		assert_eq!(doc.hit_test(101.0, 41.0), Some(node));
 	}
@@ -763,14 +908,14 @@ mod tests {
 		doc.update(0.0);
 		// Not scrolled: the normal position (4px) is above the 10px inset line.
 		assert_eq!(sticky_offset(&doc, head), Vec2::new(0.0, 6.0));
-		assert_eq!(doc.rect(head).y, 3.0 + 10.0);
+		assert_eq!(doc.rect(head).raw().y, 3.0 + 10.0);
 		doc.set_scroll(sc, 0.0, 50.0);
 		assert_eq!(sticky_offset(&doc, head), Vec2::new(0.0, 56.0));
-		assert_eq!(doc.rect(head).y, 3.0 + 10.0, "stays 10px below the scrollport top");
+		assert_eq!(doc.rect(head).raw().y, 3.0 + 10.0, "stays 10px below the scrollport top");
 		// The section's content box ends at 154; the head (20px) stops at 134.
 		doc.set_scroll(sc, 0.0, 140.0);
 		assert_eq!(sticky_offset(&doc, head), Vec2::new(0.0, 130.0));
-		assert_eq!(doc.rect(head).y, 3.0 + 134.0 - 140.0);
+		assert_eq!(doc.rect(head).raw().y, 3.0 + 134.0 - 140.0);
 		// Other boxes do not move.
 		assert_eq!(sticky_offset(&doc, sec), Vec2::ZERO);
 	}

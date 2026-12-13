@@ -97,7 +97,11 @@ pub fn scope_of(scope: Scope, text: &str, sel: std::ops::Range<usize>) -> Option
 /// Executes the current tab of block `id` (`scope` All picks the
 /// selection when there is one); asks first when statements already run.
 pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
-	let Some(view) = app.stage.sqlite(id).filter(|v| v.is_open()) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
+	else {
 		return;
 	};
 	if view.execute.running.is_some() {
@@ -126,7 +130,7 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 	let phone = crate::view::phone::on(app);
 	let error_indicators = app.session.settings.sqlite.error_indicators;
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(db) = view.db.as_deref() else {
@@ -136,18 +140,22 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 	let Some(tab) = x.tabs.get_mut(x.current) else {
 		return;
 	};
-	let text = tab.doc.text.to_string();
-	let sel = tab.code.selections().primary();
+	let text = tab.doc.borrow().text.to_string();
+	let sel = tab
+		.code
+		.view(ui)
+		.map_or_else(stencil_textbuf::Selection::default, |cv| cv.selections().primary());
 	let Some(scope) = scope_of(scope, &text, sel.range()) else {
 		return;
 	};
 	let caret = sel.head;
 	let range = sel.range();
-	tab.code.set_diagnostics(ui, &tab.doc, Vec::new());
+	tab.code
+		.with(ui, |ui, cv, doc| cv.set_diagnostics(ui, doc, Vec::new()));
 	let _ = error_indicators;
 	tab.message = results::Message::default();
 	tab.replace_results(results::Results::None);
-	tab.doc.meta.read_only =
+	tab.doc.borrow_mut().meta.read_only =
 		Some(tr!("sqlite.execute_run.statements_are_executing_in_this_tab").into_owned());
 	let header = scope.header(&tab.title);
 	let key = tab.key;
@@ -157,7 +165,6 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 		range
 	};
 	let pending = db.submit(Op::RunStart { text, scope, at });
-	x.strip_shown = None;
 	tracing::debug!(block = id, tab = key, ?scope, "sql run started");
 	x.running = Some(Running {
 		tab: key,
@@ -182,7 +189,10 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 /// Stops block `id`'s running statements: interrupts the one running and
 /// runs no more.
 pub fn stop(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(r) = view.execute.running.as_mut() else {
@@ -205,7 +215,7 @@ pub fn stop(app: &mut Tern, id: u64) {
 pub fn replace(app: &mut Tern, id: u64, scope: Scope) {
 	if let Some(r) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.execute.running.as_mut())
 	{
 		r.then = Some(scope);
@@ -216,7 +226,10 @@ pub fn replace(app: &mut Tern, id: u64, scope: Scope) {
 /// The commit question's answer: allow runs the statement (committing
 /// first), refuse ends the run with it failing.
 pub fn commit_answer(app: &mut Tern, id: u64, allow: bool) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(db) = view.db.as_deref() else {
@@ -234,7 +247,10 @@ pub fn commit_answer(app: &mut Tern, id: u64, allow: bool) {
 /// Takes block `id`'s statements that ran, its run's pause and the
 /// waiting statement's first page; whether anything landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let Some(ticket) = view.execute.running.as_ref().and_then(|r| r.pending) else {
@@ -263,10 +279,13 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 
 /// Applies where the run paused.
 fn apply(app: &mut Tern, id: u64, paused: Paused) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
-	view.status = paused.status;
+	view.set_status(paused.status);
 	if let Some(schema) = paused.schema {
 		view.set_schema(schema);
 	}
@@ -340,7 +359,7 @@ fn show(app: &mut Tern, id: u64, mut statement: Statement) -> bool {
 	statement.elapsed = shown(statement.elapsed);
 	let settings = app.session.settings.sqlite.clone();
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let Some(db) = view.db.as_deref() else {
@@ -374,17 +393,16 @@ fn show(app: &mut Tern, id: u64, mut statement: Statement) -> bool {
 		},
 		Outcome::Returned { rows } => tab.replace_results(results::Results::Rows(rows.clone())),
 		Outcome::Error { message, offset } => {
-			let at = offset
-				.unwrap_or(statement.range.start)
-				.min(tab.doc.text.len());
-			if settings.error_indicators {
-				let range = statement.range.start.min(tab.doc.text.len())
-					..statement.range.end.min(tab.doc.text.len());
-				tab.code
-					.set_diagnostics(ui, &tab.doc, vec![Diagnostic::error(range, message.clone())]);
-			}
-			tab.code.set_caret(ui, &tab.doc, at);
-			tab.code.reveal(ui, &tab.doc, at, true);
+			tab.code.with(ui, |ui, cv, doc| {
+				let at = offset.unwrap_or(statement.range.start).min(doc.text.len());
+				if settings.error_indicators {
+					let range = statement.range.start.min(doc.text.len())
+						..statement.range.end.min(doc.text.len());
+					cv.set_diagnostics(ui, doc, vec![Diagnostic::error(range, message.clone())]);
+				}
+				cv.set_caret(ui, doc, at);
+				cv.reveal(ui, doc, at, true);
+			});
 		},
 		Outcome::Changed { .. } | Outcome::Ok | Outcome::Interrupted => {},
 	}
@@ -395,7 +413,11 @@ fn show(app: &mut Tern, id: u64, mut statement: Statement) -> bool {
 
 /// Logs `statement` with `status` and shows it in the message pane.
 fn record(app: &mut Tern, id: u64, statement: Statement, status: String) {
-	let Some(x) = app.stage.sqlite_mut(id).map(|v| &mut v.execute) else {
+	let Some(x) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.execute)
+	else {
 		return;
 	};
 	let Some(r) = x.running.as_mut() else {
@@ -414,15 +436,15 @@ fn record(app: &mut Tern, id: u64, statement: Statement, status: String) {
 /// The waiting statement's result arrived (its first page and count, or
 /// SQLite's error): its status, then the next statement.
 fn rows_ready(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let x = &view.execute;
 	let Some(r) = x.running.as_ref().filter(|r| r.waiting.is_some()) else {
 		return false;
 	};
-	let model = x.index(r.tab).and_then(|i| x.tabs[i].results.query());
-	let outcome = match model {
+	let held = x.index(r.tab).map(|i| x.tabs[i].results.borrow());
+	let outcome = match held.as_deref().and_then(results::Results::query) {
 		None => Some(Err(tr!("sqlite.execute_run.the_results_went_away").into_owned())),
 		Some(m) if m.error().is_some() => Some(Err(m.error().unwrap_or_default().to_owned())),
 		Some(m) if !m.busy() && m.first_page().is_some() => {
@@ -435,12 +457,13 @@ fn rows_ready(app: &mut Tern, id: u64) -> bool {
 		Some(_) if r.stopping => Some(Ok((0, Duration::ZERO))),
 		Some(_) => None,
 	};
+	drop(held);
 	let Some(outcome) = outcome else {
 		return false;
 	};
 	let error_indicators = app.session.settings.sqlite.error_indicators;
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let x = &mut view.execute;
@@ -453,14 +476,14 @@ fn rows_ready(app: &mut Tern, id: u64) -> bool {
 			// A model error ends the run like a failing statement.
 			if let Some(i) = x.running.as_ref().and_then(|r| x.index(r.tab)) {
 				let tab = &mut x.tabs[i];
-				let len = tab.doc.text.len();
-				if error_indicators {
-					let range = statement.range.start.min(len)..statement.range.end.min(len);
-					tab.code
-						.set_diagnostics(ui, &tab.doc, vec![Diagnostic::error(range, message.clone())]);
-				}
-				tab.code
-					.set_caret(ui, &tab.doc, statement.range.start.min(len));
+				tab.code.with(ui, |ui, cv, doc| {
+					let len = doc.text.len();
+					if error_indicators {
+						let range = statement.range.start.min(len)..statement.range.end.min(len);
+						cv.set_diagnostics(ui, doc, vec![Diagnostic::error(range, message.clone())]);
+					}
+					cv.set_caret(ui, doc, statement.range.start.min(len));
+				});
 			}
 			if let Some(r) = x.running.as_mut() {
 				r.stopping = true;
@@ -476,7 +499,10 @@ fn rows_ready(app: &mut Tern, id: u64) -> bool {
 
 /// Steps on, or ends the run when it is done or was stopped.
 fn next(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(db) = view.db.as_deref() else {
@@ -500,7 +526,10 @@ fn next(app: &mut Tern, id: u64) {
 /// Ends block `id`'s run: the message pane's summary, the user's log
 /// entry, the editor writable again, the data and schema refreshed.
 fn end(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(r) = view.execute.running.take() else {
@@ -515,10 +544,9 @@ fn end(app: &mut Tern, id: u64) {
 		"sql run ended"
 	);
 	view.data_seq += 1;
-	view.execute.strip_shown = None;
 	if let Some(i) = view.execute.index(r.tab) {
 		let tab = &mut view.execute.tabs[i];
-		tab.doc.meta.read_only = None;
+		tab.doc.borrow_mut().meta.read_only = None;
 		if let Some((statement, status)) = &r.last {
 			tab.message = results::Message {
 				text:  run::finished_text(statement, status),

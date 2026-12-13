@@ -20,7 +20,7 @@ mod i18n;
 
 use stencil_kit::TooltipLayer;
 use stencil_platform::{Event, Vec2, menu::Entry};
-use stencil_ui::{Document, HasUi, Ui};
+use stencil_ui::Document;
 use stencil_window::{Extension, PopupEnded, Route};
 
 use crate::drawn_menu::DrawnMenu;
@@ -36,25 +36,25 @@ pub struct Chrome {
 	menu:    DrawnMenu,
 }
 
-impl<A: HasUi> Extension<A> for Chrome {
+impl<A: 'static> Extension<A> for Chrome {
 	fn updated(&mut self, doc: &mut Document) -> bool {
 		self.tooltip.sync(doc)
 	}
 
-	fn popup(&mut self, ui: &mut Ui<A>, rows: Vec<Entry>, at: Vec2) -> Result<(), Vec<Entry>> {
-		self.menu.open(ui, rows, at);
+	fn popup(&mut self, doc: &mut Document, rows: Vec<Entry>, at: Vec2) -> Result<(), Vec<Entry>> {
+		self.menu.open(doc, rows, at);
 		Ok(())
 	}
 
-	fn close_popup(&mut self, ui: &mut Ui<A>) -> bool {
-		self.menu.close(ui)
+	fn close_popup(&mut self, doc: &mut Document) -> bool {
+		self.menu.close(doc)
 	}
 
-	fn popup_ended(&mut self, ui: &mut Ui<A>) -> Option<PopupEnded> {
-		self.menu.ended(ui)
+	fn popup_ended(&mut self, doc: &mut Document) -> Option<PopupEnded> {
+		self.menu.ended(doc)
 	}
 
-	fn route(&mut self, ui: &Ui<A>, event: &Event) -> Route {
-		self.menu.route(ui, event)
+	fn route(&mut self, doc: &Document, event: &Event) -> Route {
+		self.menu.route(doc, event)
 	}
 }

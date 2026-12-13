@@ -40,14 +40,19 @@
 //!
 //! [`Env::phone`]: crate::Env::phone
 
+use std::{cell::RefCell, rc::Rc};
+
 use stencil_i18n::tr;
 use stencil_kit::card_stack;
 use stencil_term::{
 	Document, Key, Kind, Node, Surface,
-	surface::part::{self, Chat},
+	surface::{
+		EpochId,
+		part::{self, Chat},
+	},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document as UiDocument, EventKind, NodeId, Tag};
 
 use crate::{
 	Haptic, Output,
@@ -86,7 +91,7 @@ pub struct Rewind {
 	/// The outlined wire node, whether its block is mounted or not.
 	pub(crate) picked: Option<String>,
 	/// The document version the pick and fork were read at.
-	seen:              u64,
+	seen:              Option<EpochId>,
 	/// A stepper pressed since the last sync, which forwards its key to omp.
 	stepped:           Option<Dir>,
 	/// The pad in the bar.
@@ -124,8 +129,8 @@ struct Pad {
 struct Pills {
 	/// `div.sf-deco.sf-rw-pills`.
 	el:    NodeId,
-	/// The branches they show.
-	drawn: Vec<Branch>,
+	/// The branches they show, by place.
+	drawn: crate::view::KeyedDrawn<usize, (usize, Branch)>,
 	/// One `.sf-rw-pill` per branch.
 	nodes: Vec<NodeId>,
 }
@@ -172,7 +177,7 @@ pub fn slide(from: usize, to: usize) -> Vec<Key> {
 
 /// Keeps the pad and the pills in step with the page; true when the DOM
 /// changed.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub fn sync(cx: &mut Cx<'_>) -> bool {
 	let page = is_page(cx.surface);
 	let on = cx.env.phone && page;
 	let doc = cx.doc();
@@ -181,7 +186,8 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.filter(|_| page)
 		.and_then(|main| doc.children(main).find(|n| role(n) == Some(STRIP)));
 	let strip = fork.filter(|_| on);
-	if doc.version() != cx.st.chrome.rewind.seen
+	let epoch = doc.epoch();
+	if Some(epoch) != cx.st.chrome.rewind.seen
 		|| cx.st.chrome.rewind.fork.is_some() != strip.is_some()
 	{
 		let rewind = &mut cx.st.chrome.rewind;
@@ -200,7 +206,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 				cx.st.scrolling.follow_pick();
 			}
 		}
-		cx.st.chrome.rewind.seen = doc.version();
+		cx.st.chrome.rewind.seen = Some(epoch);
 		cx.st.chrome.rewind.fork = strip.map(|s| {
 			doc.children(s)
 				.filter(|n| role(n) == Some(BRANCH))
@@ -223,7 +229,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 /// Gives each fork mark in `main` its branch count (its last span) as
 /// `data-count`, which the sheet draws on the mark's badge.
-fn sync_forks<A: HasUi>(cx: &mut Cx<'_, A>, page: bool) {
+fn sync_forks(cx: &mut Cx<'_>, page: bool) {
 	let doc = cx.doc();
 	let Some(main) = doc.get("main").filter(|_| page) else {
 		return;
@@ -241,7 +247,7 @@ fn sync_forks<A: HasUi>(cx: &mut Cx<'_, A>, page: bool) {
 /// Stacks `strip`'s branch columns as a deck, omp's active branch in front
 /// (`None`: forgets the deck); a click on a card behind presses the ←/→
 /// that slide omp to it.
-fn sync_deck<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
+fn sync_deck(cx: &mut Cx<'_>, strip: Option<&Node>) -> bool {
 	let el = strip.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
 	let (Some(strip), Some(el)) = (strip, el) else {
 		cx.st.chrome.rewind.deck = None;
@@ -290,7 +296,7 @@ fn sync_deck<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
 }
 
 /// Draws the pad leading `bar` (`None`: drops it).
-fn sync_pad<A: HasUi>(cx: &mut Cx<'_, A>, bar: Option<&Node>) -> bool {
+fn sync_pad(cx: &mut Cx<'_>, bar: Option<&Node>) -> bool {
 	let host = bar.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
 	let old = match cx.st.chrome.rewind.pad.take() {
 		Some(p) if cx.ui.contains(p.el) => Some(p),
@@ -310,11 +316,7 @@ fn sync_pad<A: HasUi>(cx: &mut Cx<'_, A>, bar: Option<&Node>) -> bool {
 	let mut changed = old.is_none();
 	let mut pad = old.unwrap_or_else(|| mount_pad(cx));
 	draw_mode(cx.ui, pad.seg, cx.st.chrome.rewind.every);
-	if cx.ui.children(host).first() != Some(&pad.el) {
-		let first = cx.ui.children(host).first().copied();
-		cx.ui.insert_before(host, pad.el, first);
-		changed = true;
-	}
+	changed |= crate::view::lead(cx.ui, host, &[pad.el]);
 	let at = position(cx.doc(), bar);
 	if pad.shown != at {
 		cx.ui.set_text(pad.at, &at);
@@ -356,7 +358,7 @@ fn sync_pad<A: HasUi>(cx: &mut Cx<'_, A>, bar: Option<&Node>) -> bool {
 }
 
 /// Gives omp's Rewind here button back as omp draws it: no ↺, no white.
-fn unprime<A: 'static>(ui: &mut Ui<A>, primary: Option<(NodeId, NodeId)>) {
+fn unprime(ui: &mut UiDocument, primary: Option<(NodeId, NodeId)>) {
 	if let Some((el, glyph)) = primary.filter(|&(el, _)| ui.contains(el)) {
 		ui.remove_class(el, "sf-rw-primary");
 		if ui.contains(glyph) {
@@ -366,7 +368,7 @@ fn unprime<A: 'static>(ui: &mut Ui<A>, primary: Option<(NodeId, NodeId)>) {
 }
 
 /// Creates the pad (unplaced): steppers, position, segmented control.
-fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
+fn mount_pad(cx: &mut Cx<'_>) -> Pad {
 	let ui = &mut *cx.ui;
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-deco");
@@ -402,7 +404,7 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 	ui.add_class(thumb, "sf-rw-thumb");
 	ui.set_attr(thumb, "aria-hidden", "true");
 	ui.append(seg, thumb);
-	let option = |ui: &mut Ui<A>, label: &str| {
+	let option = |ui: &mut UiDocument, label: &str| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "sf-rw-opt");
 		ui.add_class(b, "tp-press");
@@ -435,14 +437,14 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 }
 
 /// Shows the segmented control's choice: `.sf-rw-every` slides its thumb.
-fn draw_mode<A: 'static>(ui: &mut Ui<A>, [seg, prompts, every]: [NodeId; 3], on: bool) {
+fn draw_mode(ui: &mut UiDocument, [seg, prompts, every]: [NodeId; 3], on: bool) {
 	ui.toggle_class(seg, "sf-rw-every", on);
 	ui.set_attr(prompts, "aria-checked", if on { "false" } else { "true" });
 	ui.set_attr(every, "aria-checked", if on { "true" } else { "false" });
 }
 
 /// Draws the pills leading `strip` (`None`: drops them).
-fn sync_pills<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
+fn sync_pills(cx: &mut Cx<'_>, strip: Option<&Node>) -> bool {
 	let host = strip.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
 	let old = cx
 		.st
@@ -470,45 +472,38 @@ fn sync_pills<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
 		cx.ui.add_class(el, "sf-rw-pills");
 		cx.ui.set_attr(el, "role", "tablist");
 		cx.ui.set_attr(el, "aria-label", tr!("rewind.branches"));
-		Pills { el, drawn: Vec::new(), nodes: Vec::new() }
+		Pills { el, drawn: crate::view::KeyedDrawn::default(), nodes: Vec::new() }
 	});
-	if pills.drawn != branches {
-		cx.ui.clear_children(pills.el);
-		pills.nodes = branches
-			.iter()
-			.enumerate()
-			.map(|(i, b)| mount_pill(cx, pills.el, i, b))
-			.collect();
-		pills.drawn = branches;
+	// A pill per branch, by place: one whose branch is unchanged keeps its
+	// element and handler untouched, one whose branch changed is refilled in
+	// place, and the strip's extra pills go.
+	let (el, rc) = (pills.el, Rc::clone(cx.rc));
+	let rows = branches.into_iter().enumerate().map(|(i, b)| (i, (i, b)));
+	let due = crate::view::keyed_children(cx.ui, el, rows, &mut pills.drawn, |doc, &(i, _)| {
+		mount_pill(doc, &rc, i)
+	});
+	changed |= !due.is_empty();
+	for (pill, (_, branch)) in due {
+		fill_pill(cx.ui, pill, &branch);
+	}
+	if cx.ui.children(el) != pills.nodes.as_slice() {
+		pills.nodes = cx.ui.children(el).to_vec();
 		changed = true;
 	}
-	if cx.ui.children(host).first() != Some(&pills.el) {
-		let first = cx.ui.children(host).first().copied();
-		cx.ui.insert_before(host, pills.el, first);
-		changed = true;
-	}
+	changed |= crate::view::lead(cx.ui, host, &[pills.el]);
 	draw_active(cx.ui, &pills.nodes, cx.st.chrome.rewind.fork);
 	cx.st.chrome.rewind.pills = Some(pills);
 	changed
 }
 
-/// Creates pill `i` for `branch` in `parent`; a tap slides omp to it.
-fn mount_pill<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId, i: usize, branch: &Branch) -> NodeId {
-	let ui = &mut *cx.ui;
-	let b = ui.create(Tag::Button);
-	ui.add_class(b, "sf-rw-pill");
-	ui.add_class(b, "tp-press");
-	ui.set_attr(b, "role", "tab");
-	ui.set_attr(b, "title", branch.label.clone());
-	chips::append_icon(ui, b, Icon::Branch);
-	for (class, text) in [("sf-rw-pill-n", &branch.n), ("sf-rw-pill-label", &branch.label)] {
-		let s = ui.create(Tag::Span);
-		ui.add_class(s, class);
-		ui.append_text(s, text);
-		ui.append(b, s);
-	}
-	ui.append(parent, b);
-	cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
+/// Creates the `i`th branch's pill (detached, empty: [`fill_pill`]); a tap
+/// slides omp to it.
+fn mount_pill(doc: &mut stencil_ui::Document, rc: &Rc<RefCell<State>>, i: usize) -> NodeId {
+	let b = doc.create(Tag::Button);
+	doc.add_class(b, "sf-rw-pill");
+	doc.add_class(b, "tp-press");
+	doc.set_attr(b, "role", "tab");
+	crate::view::on_doc(doc, rc, b, EventKind::Click, move |st, doc, ev| {
 		ev.stop();
 		let Some(from) = st.chrome.rewind.fork.filter(|&from| from != i) else {
 			return;
@@ -518,14 +513,54 @@ fn mount_pill<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId, i: usize, branch: &B
 		// Tinted at once; omp's redraw confirms it.
 		st.chrome.rewind.fork = Some(i);
 		if let Some(pills) = &st.chrome.rewind.pills {
-			draw_active(ui, &pills.nodes, Some(i));
+			draw_active(doc, &pills.nodes, Some(i));
 		}
 	});
 	b
 }
 
+/// Draws `branch` on pill `b`: its icon, place and label.
+fn fill_pill(ui: &mut UiDocument, b: NodeId, branch: &Branch) {
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum PillPart {
+		Icon,
+		Num,
+		Label,
+	}
+	ui.set_attr(b, "title", branch.label.clone());
+	ui.reconcile_children(
+		b,
+		[
+			(b, PillPart::Icon, ""),
+			(b, PillPart::Num, branch.n.as_str()),
+			(b, PillPart::Label, branch.label.as_str()),
+		],
+		|ui, parent, part, text| match part {
+			PillPart::Icon => chips::append_icon(ui, parent, Icon::Branch),
+			PillPart::Num | PillPart::Label => {
+				let s = ui.create(Tag::Span);
+				ui.add_class(
+					s,
+					if *part == PillPart::Num {
+						"sf-rw-pill-n"
+					} else {
+						"sf-rw-pill-label"
+					},
+				);
+				ui.append_text(s, text);
+				ui.append(parent, s);
+				s
+			},
+		},
+		|ui, row, part, text| match part {
+			PillPart::Icon => {},
+			PillPart::Num | PillPart::Label => ui.set_text(row, text),
+		},
+	);
+}
+
 /// Marks pill `active` as the branch shown.
-fn draw_active<A: 'static>(ui: &mut Ui<A>, pills: &[NodeId], active: Option<usize>) {
+fn draw_active(ui: &mut stencil_ui::Document, pills: &[NodeId], active: Option<usize>) {
 	for (i, &el) in pills.iter().enumerate() {
 		let on = active == Some(i);
 		ui.toggle_class(el, "sf-on", on);
@@ -598,8 +633,8 @@ fn picked(node: &Node) -> bool {
 
 /// Navigation changes marks, not focus. Search only branches changed since the
 /// last frame.
-fn moved_pick<'d>(doc: &'d Document, node: &'d Node, since: u64) -> Option<&'d Node> {
-	if node.subtree() <= since {
+fn moved_pick<'d>(doc: &'d Document, node: &'d Node, since: Option<EpochId>) -> Option<&'d Node> {
+	if !doc.subtree_epoch(node).newer_than(since) {
 		return None;
 	}
 	if picked(node) {

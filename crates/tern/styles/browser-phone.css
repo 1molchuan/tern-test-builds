@@ -8,14 +8,16 @@
    back. Tabs opens the tab overview (kit .kit-web-grid): tiles two by two over a bar of +, the tab count and Done.
    There is no tab strip. */
 
-.bw-menu,
-.bw-reload,
-.bw-tabs,
-.bw-url {
-	display: none;
+@layer defaults;
+
+@scope (.bw-menu, .bw-reload, .bw-tabs, .bw-url) {
+	:scope {
+		display: none;
+	}
 }
 
-html.tn-phone {
+@scope (html.tn-phone) {
+:scope {
 	.tn-pane .kit-web-tabs {
 		display: none;
 	}
@@ -61,14 +63,15 @@ html.tn-phone {
 			justify-content: center;
 			width: var(--bw-h);
 			border-radius: 50%;
-			.ico {
-				width: 22px;
-				height: 22px;
-			}
 			&[disabled] {
 				opacity: 1;
 				color: var(--t4);
 			}
+		}
+		.kit-web-back::part(icon),
+		.bw-tabs .ico {
+			width: 22px;
+			height: 22px;
 		}
 		.kit-web-field.fld {
 			position: relative;
@@ -256,9 +259,10 @@ html.tn-phone {
 		padding: 0 14px;
 		border-radius: var(--ctl-r-touch);
 		background-color: var(--fld-bg);
-		.fld-in {
+		&::part(input) {
 			height: 44px;
 			font: 400 var(--tp-text) / 1 var(--sans);
 		}
 	}
+}
 }

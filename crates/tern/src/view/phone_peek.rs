@@ -33,19 +33,41 @@ use stencil_surface::{RunId, Shell};
 use stencil_term::{CommandOutput, SurfaceId};
 use stencil_termview::{Align, Target};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, Ui, anim::Fill, css::Property as P, ui};
+use stencil_ui::{Document, NodeId, anim::Fill, css::Property as P, ui};
 
 use super::{
 	Tern,
 	deck::{self, Card},
 	phone,
 	phone_sheet::{self, Parts, Spec},
+	reactive::{self, Change, Phase, Reaction},
 	touch::{self, Haptic},
 };
 use crate::{
 	program::Program,
 	session::{Pane, Session},
 };
+
+const PEEK: stencil_ui::Sheet = stencil_ui::sheet!(
+	"phone-peek.css",
+	"../../styles/phone-peek.css",
+	tokens = "styles/sheets.tokens"
+);
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = phone::title_button(app);
+	reactive::install::<PhonePeek>(&mut app.ui, owner, ());
+}
+
+impl Reaction for PhonePeek {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		follow(app);
+	}
+}
 
 /// How long a peeked pane cross-fades in when another is chosen (ms).
 const SWAP_MS: f64 = 140.0;
@@ -62,24 +84,16 @@ pub struct PhonePeek {
 /// An open peek.
 struct Open {
 	/// Its tab.
-	tab:    u64,
+	tab:   u64,
 	/// The pane it peeks from (the chat), which keeps the focus.
-	chat:   u64,
+	chat:  u64,
 	/// The pane shown in the frame.
-	pane:   Option<u64>,
+	pane:  Option<u64>,
 	/// Where that pane's element came from: its parent and the sibling it
 	/// went before.
-	home:   Option<(NodeId, Option<NodeId>)>,
+	home:  Option<(NodeId, Option<NodeId>)>,
 	/// `.pe-frame`.
-	frame:  NodeId,
-	/// The header's lead: the peeked pane's icon.
-	lead:   NodeId,
-	/// `.pe-tabs`, the panes' pills (hidden for one pane).
-	tabs:   NodeId,
-	/// The panes listed, with their pills.
-	listed: Vec<(u64, NodeId)>,
-	/// Copy last output's label.
-	copied: NodeId,
+	frame: NodeId,
 }
 
 /// The pane whose element the open peek shows, which the stage lays out
@@ -87,12 +101,6 @@ struct Open {
 /// while no peek is open (always off the phone).
 pub fn peeked(app: &Tern) -> Option<u64> {
 	app.phone_ui.peek.open.as_ref().and_then(|o| o.pane)
-}
-
-/// Follows the session each render: an open peek follows its tab's panes
-/// (one closed shows the next, none left or another tab shown closes it).
-pub fn sync(app: &mut Tern) {
-	follow(app);
 }
 
 /// A long press on the top bar's title (a secondary press, as a touch's
@@ -118,9 +126,11 @@ pub fn switch_row(app: &mut Tern, page: NodeId) {
 	let group = phone_sheet::group(&mut app.ui, page, &tr!("phone.peek.peek"));
 	phone_sheet::Row::new(tr!("phone.peek.peek_at_other_panes"))
 		.icon(Icon::Eye)
-		.on_click(|app| {
-			phone_sheet::close(app);
-			open(app);
+		.on_click(|doc| {
+			crate::view::defer(doc, |app| {
+				phone_sheet::close(app);
+				open(app);
+			});
 		})
 		.mount(&mut app.ui, group);
 }
@@ -160,9 +170,11 @@ pub fn open(app: &mut Tern) {
 		.map(|p| tr!("phone.peek.quote_in", pane = p.label()));
 	let spec = Spec::new(tr!("phone.peek.panes"))
 		.class("pe-sheet")
+		.skins(&[super::stage::STAGE, super::place::PLACE, super::term_run::TERM_RUN, PEEK])
 		.on_close(unpeek);
 	phone_sheet::open(app, spec, move |app, parts| {
-		build(app, parts, tab, chat, &rest, quote);
+		build(app, parts, tab, chat, quote);
+		list(app, &rest, Some(first));
 	});
 	if phone_sheet::is_open(app) && app.phone_ui.peek.open.is_some() {
 		show(app, first);
@@ -172,82 +184,80 @@ pub fn open(app: &mut Tern) {
 
 /// Fills the sheet: Switch before Done, the panes' pills over the frame,
 /// and the foot's actions.
-fn build(app: &mut Tern, parts: Parts, tab: u64, chat: u64, rest: &[u64], quote: Option<String>) {
+fn build(app: &mut Tern, parts: Parts, tab: u64, chat: u64, quote: Option<String>) {
 	let ui = &mut app.ui;
-	let switch = ui!(ui, parts.root =>
+	ui.on_action(parts.root, |doc, action: &PeekAction| {
+		let action = *action;
+		crate::view::defer(doc, move |app| match action {
+			PeekAction::Pick(pane) => pick(app, pane),
+			PeekAction::Switch => switch(app),
+			PeekAction::Copy => copy(app),
+			PeekAction::Quote => quote_in(app),
+		});
+		true
+	});
+	ui.set_attr(parts.lead, "id", "tn-pe-lead");
+	let switch = ui!(retain ui, parts.end =>
 		<button class="pe-switch tp-press tp-btn" type="button"
 			title={tr!("phone.peek.show_this_pane_instead_of_the_chat")}
-			on:click={|app: &mut Tern, _| switch(app)}>{tr!("phone.peek.switch")}<i:arrow-diag/></button>
-	)
-	.root;
+			on:click={PeekAction::Switch}>{tr!("phone.peek.switch")}<i:arrow-diag/></button>
+	);
 	ui.insert_before(parts.end, switch, Some(parts.done));
-	let tabs = ui!(ui, parts.page =>
-		<div class="pe-tabs" role="tablist" aria-label={tr!("phone.peek.panes")}/>
-	)
-	.root;
-	let frame = ui!(ui, parts.page =>
+	ui!(retain ui, parts.page =>
+		<div id="tn-pe-tabs" class="pe-tabs" role="tablist" aria-label={tr!("phone.peek.panes")}/>
+	);
+	let frame = ui!(retain ui, parts.page =>
 		<div class="pe-frame" role="tabpanel" aria-label={tr!("phone.peek.pane")}
-			on:pointerdown={|_: &mut Tern, ev| ev.stop()}/>
-	)
-	.root;
-	let r = ui!(ui, parts.foot =>
-		<button class="pe-act tp-press tp-btn" type="button"
-			on:click={|app: &mut Tern, _| copy(app)}>
-			<i:copy/><span ref=copied>{tr!("phone.peek.copy_last_output")}</span>
+			on:pointerdown={|_, ev| ev.stop()}/>
+	);
+	ui!(retain ui, parts.foot =>
+		<button class="pe-act tp-press tp-btn" type="button" on:click={PeekAction::Copy}>
+			<i:copy/><span id="tn-pe-copy">{tr!("phone.peek.copy_last_output")}</span>
 		</button>
 	);
 	if let Some(label) = quote {
-		ui!(ui, parts.foot =>
+		ui!(retain ui, parts.foot =>
 			<button class="pe-act pe-quote tp-press tp-btn" type="button"
-				on:click={|app: &mut Tern, _| quote_in(app)}>
+				on:click={PeekAction::Quote}>
 				<i:text-quote/><span>{label}</span>
 			</button>
 		);
 	}
-	app.phone_ui.peek.open = Some(Open {
-		tab,
-		chat,
-		pane: None,
-		home: None,
-		frame,
-		lead: parts.lead,
-		tabs,
-		listed: Vec::new(),
-		copied: r.copied,
-	});
-	list(app, rest);
+	app.phone_ui.peek.open = Some(Open { tab, chat, pane: None, home: None, frame });
 }
 
-/// Lists panes `rest` as the pills over the frame, which show for two or
-/// more.
-fn list(app: &mut Tern, rest: &[u64]) {
-	let Tern { ui, session, phone_ui: super::PhoneUi { peek: phone_peek, .. }, .. } = app;
-	let Some(o) = phone_peek.open.as_mut() else {
-		return;
-	};
-	ui.clear_children(o.tabs);
-	o.listed.clear();
-	for &id in rest {
-		let Some(p) = session.pane(id) else {
-			continue;
-		};
+#[derive(Clone, Copy)]
+enum PeekAction {
+	Pick(u64),
+	Switch,
+	Copy,
+	Quote,
+}
+
+/// The identity of each pill follows its pane, even when a sibling closes.
+fn list(app: &mut Tern, rest: &[u64], active: Option<u64>) {
+	let ui = &mut app.ui;
+	let tabs = ui.get_element_by_id("tn-pe-tabs").expect("peek tabs");
+	let session = &app.session;
+	let rows = rest.iter().filter_map(|&id| {
+		let p = session.pane(id)?;
 		let (card, name) = named(session, p);
-		let r = ui!(ui, o.tabs =>
-			<button class="pe-tab tp-press tp-btn" type="button" role="tab"
-				aria-selected={(o.pane == Some(id)).to_string()}
-				on:click={move |app: &mut Tern, _| pick(app, id)}>
-				<span ref=dot class="pe-dot" aria-hidden="true"/>
-				<span ref=icon class="pe-ic"/>
-				<span class="pe-tn">{name.clone()}</span>
-			</button>
-		);
-		ui.toggle_class(r.dot, "live", p.busy());
-		deck::face(ui, r.icon, &card);
-		ui.set_attr(r.root, "title", name);
-		ui.toggle_class(r.root, "on", o.pane == Some(id));
-		o.listed.push((id, r.root));
-	}
-	ui.set_attr(o.tabs, "hidden", o.listed.len() < 2);
+		Some((id, card, name, p.busy(), active == Some(id)))
+	});
+	ui!(patch ui, tabs =>
+		<div id="tn-pe-tabs" class="pe-tabs" role="tablist" aria-label={tr!("phone.peek.panes")}
+			hidden={rest.len() < 2}>
+			for (id, card, name, busy, on) in rows, key = id {
+				<button class="pe-tab tp-press tp-btn" class:on={on} type="button" role="tab"
+					title={name.as_str()} aria-selected={if on { "true" } else { "false" }}
+					on:click={PeekAction::Pick(id)}>
+					<span class="pe-dot" class:live={busy} aria-hidden="true"/>
+					<span class="pe-ic">{deck::Face(&card)}</span>
+					<span class="pe-tn">{name}</span>
+				</button>
+			}
+		</div>
+	);
 }
 
 /// Pane `p`'s card and the name its pill and the header show.
@@ -283,37 +293,31 @@ fn show(app: &mut Tern, pane: u64) {
 		return;
 	};
 	let ui = &mut app.ui;
-	ui.clear_children(o.lead);
-	let name = app.session.pane(pane).map(|p| {
-		let (card, name) = named(&app.session, p);
-		deck::face(ui, o.lead, &card);
-		name
-	});
-	put_back(ui, o, &app.stage);
-	let home = ui.parent(root).map(|parent| {
-		let kids = ui.children(parent);
-		let next = kids
-			.iter()
-			.position(|&k| k == root)
-			.and_then(|i| kids.get(i + 1).copied());
-		(parent, next)
-	});
-	ui.append(o.frame, root);
-	ui.add_class(root, "pe-peeked");
-	o.pane = Some(pane);
-	o.home = home;
-	for &(id, el) in &o.listed {
-		ui.toggle_class(el, "on", id == pane);
-		ui.set_attr(el, "aria-selected", (id == pane).to_string());
-	}
-	if let Some(name) = name {
+	if let Some((card, name)) = app.session.pane(pane).map(|p| named(&app.session, p)) {
+		let lead = ui.get_element_by_id("tn-pe-lead").expect("peek lead");
+		ui!(patch ui, lead =>
+			<span id="tn-pe-lead" class="ps-lead" aria-hidden="true">{deck::Face(&card)}</span>
+		);
+		put_back(ui, o, &app.stage);
+		let home = ui.parent(root).map(|parent| {
+			let kids = ui.children(parent);
+			let next = kids
+				.iter()
+				.position(|&k| k == root)
+				.and_then(|i| kids.get(i + 1).copied());
+			(parent, next)
+		});
+		ui.append(o.frame, root);
+		ui.add_class(root, "pe-peeked");
+		o.pane = Some(pane);
+		o.home = home;
 		phone_sheet::retitle(app, name, None);
+		app.render();
 	}
-	app.render();
 }
 
 /// Puts the peeked pane's element back where it came from in the stage.
-fn put_back(ui: &mut Ui<Tern>, o: &mut Open, stage: &super::stage::Stage) {
+fn put_back(ui: &mut Document, o: &mut Open, stage: &super::stage::Stage) {
 	let Some(pane) = o.pane.take() else {
 		return;
 	};
@@ -322,17 +326,11 @@ fn put_back(ui: &mut Ui<Tern>, o: &mut Open, stage: &super::stage::Stage) {
 	};
 	ui.remove_class(root, "pe-peeked");
 	// The stage, its home, outlives every pane.
-	let home = o
+	let (parent, next) = o
 		.home
 		.take()
 		.filter(|(parent, _)| ui.contains(*parent))
-		.or_else(|| {
-			let stage = *ui.query_all(".tn-stage").ok()?.first()?;
-			Some((stage, None))
-		});
-	let Some((parent, next)) = home else {
-		return;
-	};
+		.unwrap_or_else(|| (stage.root(), None));
 	let next = next.filter(|&n| ui.parent(n) == Some(parent));
 	ui.insert_before(parent, root, next);
 }
@@ -360,36 +358,13 @@ fn follow(app: &mut Tern) {
 		unpeek(app);
 		return;
 	};
-	let listed: Vec<u64> = o.listed.iter().map(|&(id, _)| id).collect();
-	let peeked = o.pane;
-	if listed != rest {
-		list(app, &rest);
-	}
-	if let Some(pane) = peeked
-		.filter(|p| !rest.contains(p))
-		.and_then(|_| rest.first().copied())
+	let selected = o.pane;
+	if selected.is_some_and(|id| !rest.contains(&id))
+		&& let Some(&next) = rest.first()
 	{
-		if let Some(o) = app.phone_ui.peek.open.as_mut() {
-			// Its element went with the pane.
-			o.pane = None;
-			o.home = None;
-		}
-		show(app, pane);
+		show(app, next);
 	}
-	sync_dots(app);
-}
-
-/// The panes' pills' dots follow what their panes run.
-fn sync_dots(app: &mut Tern) {
-	let Some(o) = app.phone_ui.peek.open.as_ref() else {
-		return;
-	};
-	for &(id, el) in &o.listed {
-		let busy = app.session.pane(id).is_some_and(Pane::busy);
-		if let Some(&dot) = app.ui.children(el).first() {
-			app.ui.toggle_class(dot, "live", busy);
-		}
-	}
+	list(app, &rest, peeked(app));
 }
 
 /// Switch: the peeked pane becomes the tab's shown pane.
@@ -426,14 +401,12 @@ fn copy(app: &mut Tern) {
 	};
 	app.ui.copy(out);
 	touch::haptic(app, Haptic::Light);
-	let Some(label) = app.phone_ui.peek.open.as_ref().map(|o| o.copied) else {
+	let Some(label) = app.ui.get_element_by_id("tn-pe-copy") else {
 		return;
 	};
 	app.ui.set_text(label, &tr!("phone.peek.copied"));
-	app.ui.after(COPIED_MS, move |app: &mut Tern| {
-		if app.ui.contains(label) {
-			app.ui.set_text(label, &tr!("phone.peek.copy_last_output"));
-		}
+	app.ui.debounce(label, COPIED_MS, move |doc| {
+		doc.set_text(label, &tr!("phone.peek.copy_last_output"));
 	});
 }
 
@@ -545,8 +518,8 @@ pub fn run_ended(app: &mut Tern, end: RunEnd) {
 		&sub,
 		&tr!("phone.peek.peek"),
 		"",
-		move |app: &mut Tern| {
-			reveal_run(app, pane, surface, id);
+		move |doc| {
+			crate::view::defer(doc, move |app| reveal_run(app, pane, surface, id));
 		},
 	);
 }
@@ -559,13 +532,19 @@ fn reveal_run(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
 	}
 	touch::haptic(app, Haptic::Light);
 	let Tern { ui, session, stage, .. } = app;
-	let (Some(term), Some((grid, views))) =
-		(session.pane_mut(pane).and_then(|p| p.term.as_mut()), stage.surfaces_mut(pane))
-	else {
+	let Some(term) = session.pane_mut(pane).and_then(|p| p.term.as_mut()) else {
 		return;
 	};
-	if let Some((top, h)) = views.run_offset(ui, term, surface, id) {
-		grid.reveal(ui, term, Target::Block { key: surface, top, h }, Align::Third);
+	if let Some((top, h)) = stage
+		.surfaces(pane)
+		.and_then(|views| views.run_offset(ui, term, surface, id))
+		&& let Some(handle) = stage.grid_handle(pane)
+	{
+		handle.with_term(ui, Some(term), |grid, ui, term| {
+			if let Some(term) = term {
+				grid.reveal(ui, term, Target::Block { key: surface, top, h }, Align::Third);
+			}
+		});
 	}
 }
 

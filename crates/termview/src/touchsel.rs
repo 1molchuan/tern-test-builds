@@ -1,4 +1,4 @@
-//! Touch selection ([`TermHost::touch_select`]): a finger's long press
+//! Touch selection ([`crate::TermPolicy::touch_select`]): a finger's long press
 //! selects the word under it, iOS's way.
 //!
 //! The selection is the terminal's own (cells, the selection tint). Over it
@@ -17,9 +17,9 @@
 
 use stencil_math::{Size, Vec2};
 use stencil_term::{Prompt, Screen, SelectionMode, Terminal};
-use stencil_ui::{Document, Event, InlineStyle, NodeId, PointerButton, Ui, css::Property as P, ui};
+use stencil_ui::{Document, Event, InlineStyle, NodeId, PointerButton, css::Property as P, ui};
 
-use super::{Grid, GridMenu, GridMut, Pressed, TermHost, TouchSelect};
+use super::{Grid, GridMenu, Pressed, TermAction, TouchSelect, lend, policy};
 
 /// The smallest side of a handle's touch target (px): Apple's least target.
 const TARGET: f32 = 44.0;
@@ -90,7 +90,7 @@ impl Grid {
 
 	/// Widens the touch selection to the whole logical lines it touches.
 	/// False without one.
-	pub fn touch_select_line<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+	pub fn touch_select_line(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
 		let Some(((r0, _), (r1, _))) = term.screen().selection_ends() else {
 			return false;
 		};
@@ -105,7 +105,7 @@ impl Grid {
 
 	/// Selects the output of the command block the touch selection starts
 	/// in (shell integration's `OSC 133` marks). False without one.
-	pub fn touch_select_block<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+	pub fn touch_select_block(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
 		let Some(((r0, _), _)) = term.screen().selection_ends() else {
 			return false;
 		};
@@ -121,7 +121,7 @@ impl Grid {
 	/// Selects the output of the latest finished command block showing
 	/// (the one before the lowest prompt mark in the view) and shows the
 	/// touch selection's handles. False when no block's marks show.
-	pub fn touch_select_output<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+	pub fn touch_select_output(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
 		let screen = term.screen_mut();
 		let found = (1..screen.rows()).rev().any(|row| {
 			screen.prompt_mark(row) == Prompt::Start
@@ -141,7 +141,7 @@ impl Grid {
 	}
 
 	/// Drops the touch selection: the cells' selection and its chrome.
-	pub fn end_touch_select<A: 'static>(&mut self, ui: &mut Ui<A>, term: Option<&mut Terminal>) {
+	pub fn end_touch_select(&mut self, ui: &mut Document, term: Option<&mut Terminal>) {
 		hide(ui, self);
 		if let Some(term) = term {
 			term.screen_mut().clear_selection();
@@ -156,30 +156,32 @@ fn visible(row: i64, last: i64) -> u16 {
 }
 
 /// Shows the chrome over the selection, made on first use.
-fn show<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
+fn show(ui: &mut Document, grid: &mut Grid) {
 	let body = grid.body;
 	let ts = grid.fingers.tsel.get_or_insert_with(|| {
-		let r = ui!(ui, body =>
+		let (mut anchor, mut start, mut end, mut loupe) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let layer = ui!(retain ui, body =>
 			<div class="tv-tsel">
-				<div ref=anchor class="tv-tsel-anchor"/>
-				<div ref=start class="tv-handle start" aria-hidden="true">
+				<div ref={&mut anchor} class="tv-tsel-anchor"/>
+				<div ref={&mut start} class="tv-handle start" aria-hidden="true">
 					<span class="knob"/><span class="stem"/>
 				</div>
-				<div ref=end class="tv-handle end" aria-hidden="true">
+				<div ref={&mut end} class="tv-handle end" aria-hidden="true">
 					<span class="stem"/><span class="knob"/>
 				</div>
-				<div ref=loupe class="tv-loupe" aria-hidden="true"/>
+				<div ref={&mut loupe} class="tv-loupe" aria-hidden="true"/>
 			</div>
 		);
 		TouchSel {
-			layer:   r.root,
-			anchor:  r.anchor,
-			handles: [r.start, r.end],
-			loupe:   r.loupe,
-			lens:    None,
-			on:      false,
-			held:    false,
-			drag:    None,
+			layer,
+			anchor,
+			handles: [start, end],
+			loupe,
+			lens: None,
+			on: false,
+			held: false,
+			drag: None,
 		}
 	});
 	ts.on = true;
@@ -187,7 +189,7 @@ fn show<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
 }
 
 /// Hides the chrome and ends a handle's drag.
-fn hide<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
+fn hide(ui: &mut Document, grid: &mut Grid) {
 	let lens = grid.fingers.tsel.as_mut().and_then(|ts| {
 		ts.on = false;
 		ts.held = false;
@@ -203,7 +205,7 @@ fn hide<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
 
 /// Places the handles and the menu's band over the selection as drawn;
 /// hides them once nothing is selected (output overwrote it).
-pub fn place<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen) {
+pub fn place(grid: &mut Grid, ui: &mut Document, screen: &Screen) {
 	if !grid.touch_selection() {
 		return;
 	}
@@ -220,12 +222,11 @@ pub fn place<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen) {
 	let rows = i64::from(screen.rows());
 	let shown = |r: i64| (0..rows).contains(&r);
 	let (first, last) = (r0.max(0), r1.min(rows - 1));
-	let doc: &Document = ui;
-	let top = |r: i64| grid.row_top(doc, u16::try_from(r.max(0)).unwrap_or(0));
+	let top = |r: i64| grid.row_top(ui, u16::try_from(r.max(0)).unwrap_or(0));
 	let (top0, top1, y0, y1) = (top(r0), top(r1), top(first), top(last) + m.h);
 	let view_h = super::px(grid.view.view_h);
 	let tall = (m.h + KNOB).max(TARGET);
-	let handle = |ui: &mut Ui<A>, node: NodeId, at: Option<Vec2>| {
+	let handle = |ui: &mut Document, node: NodeId, at: Option<Vec2>| {
 		ui.toggle_class(node, "gone", at.is_none());
 		if let Some(at) = at {
 			ui.set_style(
@@ -256,8 +257,8 @@ pub fn place<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen) {
 /// A press on the touch selection's chrome: a handle starts its drag
 /// (`Grabbed`); the host's menu keeps its own press (`Done`). `None` for
 /// presses elsewhere.
-pub fn press<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn press(
+	ui: &mut Document,
 	grid: &mut Grid,
 	term: Option<&Terminal>,
 	ev: &mut Event,
@@ -281,7 +282,7 @@ pub fn press<A: 'static>(
 	};
 	let (row, col) = if start { (r0, c0) } else { (r1, c1) };
 	let row = u16::try_from(row).unwrap_or(0);
-	let origin = ui.rect(grid.drawn.rows_el);
+	let origin = ui.rect(grid.drawn.rows_el).raw();
 	let cx = origin.x + (f32::from(col) + 0.5) * m.w;
 	let cy = origin.y + grid.row_top(ui, row) + m.h / 2.0;
 	let lens = grid.mirror(ui, loupe_el);
@@ -296,14 +297,14 @@ pub fn press<A: 'static>(
 
 /// Puts the loupe above the finger at viewport `finger`, magnifying the
 /// cells around visible cell `at`.
-fn loupe<A: 'static>(ui: &mut Ui<A>, grid: &Grid, finger: Vec2, at: (u16, u16)) {
+fn loupe(ui: &mut Document, grid: &Grid, finger: Vec2, at: (u16, u16)) {
 	let Some(ts) = grid.fingers.tsel.as_ref() else {
 		return;
 	};
 	let (Some(m), Some(lens)) = (grid.sizing.metrics, ts.lens) else {
 		return;
 	};
-	let layer = ui.rect(ts.layer);
+	let layer = ui.rect(ts.layer).raw();
 	let Size { w, h } = LOUPE;
 	let x = (finger.x - layer.x - w / 2.0).clamp(4.0, (layer.w - w - 4.0).max(4.0));
 	let y = (finger.y - layer.y - LOUPE_LIFT - h).max(0.0);
@@ -318,18 +319,20 @@ fn loupe<A: 'static>(ui: &mut Ui<A>, grid: &Grid, finger: Vec2, at: (u16, u16)) 
 	);
 }
 
-/// A finger's long press at viewport (`x`, `y`) on grid `id`: the host's
-/// first ([`TermHost::grid_hold`]), else the word there is selected with
-/// the handles up; on no word (blank cells) the context menu opens as
-/// before.
-pub fn hold<A: TermHost>(app: &mut A, id: u64, x: f32, y: f32) {
-	if app.grid_hold(id, x, y) {
+/// A finger's long press at viewport (`x`, `y`) on grid `root`: the host's
+/// first ([`crate::TermPolicy::hold_gesture`]), else the word there is
+/// selected with the handles up; on no word (blank cells) the context menu
+/// opens as before.
+pub fn hold(doc: &mut Document, root: NodeId, x: f32, y: f32) {
+	if policy(doc, root)
+		.hold_gesture
+		.as_ref()
+		.is_some_and(|f| f(doc, root, x, y))
+	{
 		return;
 	}
-	let (word, cleared) = {
-		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-			return;
-		};
+	let mut res = (false, false);
+	let ran = lend(doc, root, |grid, ui, term| {
 		let had = grid.touch_selection();
 		let at = term
 			.as_deref()
@@ -357,42 +360,46 @@ pub fn hold<A: TermHost>(app: &mut A, id: u64, x: f32, y: f32) {
 			},
 			_ => false,
 		};
-		(word, had && !word)
-	};
+		res = (word, had && !word);
+	});
+	if !ran {
+		return;
+	}
+	let (word, cleared) = res;
 	if word {
-		app.grid_touch_select(id, TouchSelect::Started);
+		doc.emit(root, TermAction::TouchSelect(TouchSelect::Started));
 		return;
 	}
 	if cleared {
-		app.grid_touch_select(id, TouchSelect::Cleared);
+		doc.emit(root, TermAction::TouchSelect(TouchSelect::Cleared));
 	}
-	app.grid_menu(id, GridMenu { x, y, ..GridMenu::default() });
+	doc.emit(root, TermAction::Menu(GridMenu { x, y, ..GridMenu::default() }));
 }
 
-/// A move on grid `id` the touch selection takes: a dragged handle moves
+/// A move on grid `root` the touch selection takes: a dragged handle moves
 /// its end to the cell under the finger (less the grab's offset), and
 /// the long press that selected ignores its own moves. False for moves it
 /// leaves to the grid.
-pub fn moving<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
-	let crossed = {
-		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-			return false;
-		};
+pub fn moving(doc: &mut Document, root: NodeId, ev: &Event) -> bool {
+	let mut handled = false;
+	let mut crossed = false;
+	lend(doc, root, |grid, ui, term| {
 		let Some(ts) = grid.fingers.tsel.as_ref().filter(|t| t.on) else {
-			return false;
+			return;
 		};
+		handled = true;
 		if ts.held {
-			return true;
+			return;
 		}
 		let Some(drag) = ts.drag else {
-			return false;
+			return;
 		};
 		let Some(term) = term else {
-			return true;
+			return;
 		};
 		let (x, y) = (ev.x - drag.off.x, ev.y - drag.off.y);
 		let Some((at, _)) = grid.cell_at(ui, term, x, y) else {
-			return true;
+			return;
 		};
 		let start = term.screen_mut().move_selection_end(drag.start, at);
 		if let Some(ts) = grid.fingers.tsel.as_mut() {
@@ -401,35 +408,34 @@ pub fn moving<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		grid.mouse.mode = SelectionMode::Char;
 		grid.draw(ui, term);
 		loupe(ui, grid, stencil_math::Vec2::new(ev.x, ev.y), at);
-		at.0 != drag.row
-	};
+		crossed = at.0 != drag.row;
+	});
 	if crossed {
-		app.grid_touch_select(id, TouchSelect::Row);
+		doc.emit(root, TermAction::TouchSelect(TouchSelect::Row));
 	}
-	true
+	handled
 }
 
-/// A lift on grid `id` the touch selection takes: a handle's drag ends
+/// A lift on grid `root` the touch selection takes: a handle's drag ends
 /// (the loupe goes), the selecting long press ends, and a tap lands on the
 /// selection (the host's menu again) or off it (it clears). False for
 /// lifts it leaves to the grid (a pan's).
-pub fn lift<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
-	let what = {
-		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-			return false;
-		};
+pub fn lift(doc: &mut Document, root: NodeId, ev: &Event) -> bool {
+	let mut handled = false;
+	let mut what = None;
+	lend(doc, root, |grid, ui, term| {
 		let Some(ts) = grid.fingers.tsel.as_mut().filter(|t| t.on) else {
-			return false;
+			return;
 		};
+		handled = true;
 		if ts.drag.is_some() {
 			cancel(ui, grid);
-			TouchSelect::Released
+			what = Some(TouchSelect::Released);
 		} else if ts.held {
 			// The long press's own menu press (secondary) lifts first.
 			if ev.button == PointerButton::Primary {
 				ts.held = false;
 			}
-			return true;
 		} else if ev.button == PointerButton::Primary
 			&& grid.fingers.touch.as_ref().is_some_and(|t| !t.panned)
 		{
@@ -442,22 +448,24 @@ pub fn lift<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 						from <= at && at <= to
 					})
 			});
-			if on {
+			what = Some(if on {
 				TouchSelect::Tapped
 			} else {
 				grid.end_touch_select(ui, term);
 				TouchSelect::Cleared
-			}
+			});
 		} else {
-			return false;
+			handled = false;
 		}
-	};
-	app.grid_touch_select(id, what);
-	true
+	});
+	if let Some(what) = what {
+		doc.emit(root, TermAction::TouchSelect(what));
+	}
+	handled
 }
 
 /// A contact the system took away ends a handle's drag where it is.
-pub fn cancel<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
+pub fn cancel(ui: &mut Document, grid: &mut Grid) {
 	let lens = grid.fingers.tsel.as_mut().and_then(|ts| {
 		ts.held = false;
 		ts.drag = None;

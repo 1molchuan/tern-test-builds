@@ -3,37 +3,41 @@
 use super::*;
 
 /// Leaves the location field: the location shows as text again.
-pub(super) fn close_location<A: EditorHost>(app: &mut A, id: u64) {
-	if let Some(e) = app.editor(id) {
-		e.ui.remove_class(e.view.head.bar, "loc-edit");
-	}
+pub(super) fn close_location(ui: &mut UiDocument, root: NodeId) {
+	FileHandle::from_root(root).with_view(ui, |ui, view| {
+		ui.remove_class(view.head.bar, "loc-edit");
+	});
 }
 
 /// The location field's keys: ⏎ opens the typed path in this block, or
 /// goes to `:line[:col]`; Esc puts the path back. Either way the text takes
 /// focus again.
-pub(super) fn location_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+pub(super) fn location_key(ui: &mut UiDocument, root: NodeId, ev: &mut Event) {
 	let key = ev.key;
-	let Some(e) = app.editor(id) else {
+	let Some((bar, field)) =
+		FileHandle::from_root(root).with_view(ui, |_, view| (view.head.bar, view.head.loc_in))
+	else {
 		return;
 	};
-	let field = e.view.head.loc_in;
 	match key {
 		Some(Key::Enter) => {
 			ev.prevent();
-			let text = e.ui.input_value(field).to_owned();
-			e.ui.remove_class(e.view.head.bar, "loc-edit");
-			e.view.focus(e.ui);
-			drop(e);
+			let text = ui.input_value(field).to_owned();
+			ui.remove_class(bar, "loc-edit");
+			FileHandle::from_root(root).with_view(ui, |ui, view| {
+				view.focus(ui);
+			});
 			if let Some(target) = location_target(&text) {
-				app.open(id, &target, stencil_ui::Modifiers::default());
+				ui.emit(root, EditorAction::Open { target, mods: stencil_ui::Modifiers::default() });
 			}
 		},
 		Some(Key::Escape) => {
 			ev.prevent();
 			ev.stop();
-			e.ui.remove_class(e.view.head.bar, "loc-edit");
-			e.view.focus(e.ui);
+			ui.remove_class(bar, "loc-edit");
+			FileHandle::from_root(root).with_view(ui, |ui, view| {
+				view.focus(ui);
+			});
 		},
 		_ => {},
 	}

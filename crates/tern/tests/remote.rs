@@ -1278,8 +1278,17 @@ fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes
 		.arg("60")
 		.spawn()
 		.expect("sleep starts");
-	let target = vec![(sleeper.id(), String::from("sleep"))];
-	view::procs::signal(&mut app, host, target, stencil_sys::process::Signal::Terminate);
+	// Named as the host sampled it, birth and all: a bare id is refused.
+	let pid = sleeper.id();
+	let target = view_until(&mut app, "the host sampling the process", |app| {
+		app.procs.latest_snapshot(host).and_then(|s| {
+			s.procs
+				.iter()
+				.find(|p| p.pid == pid)
+				.map(view::procs::Target::of)
+		})
+	});
+	view::procs::signal(&mut app, host, vec![target], stencil_sys::process::Signal::Terminate);
 	view_until(&mut app, "the host ending the process", |_| {
 		sleeper.try_wait().expect("waits").map(|_| ())
 	});

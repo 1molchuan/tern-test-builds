@@ -10,7 +10,7 @@ use std::{cell::RefCell, fmt::NumBuffer, rc::Rc};
 
 use stencil_i18n::tr;
 use stencil_ui::{
-	EventKind, HasUi, Key, NodeId, PaintCx, Painted, PointerButton, Tag, Ui, css::Property, gfx,
+	Document, EventKind, Key, NodeId, PaintCx, Painted, PointerButton, Tag, css::Property, gfx,
 };
 
 const WIDTH: f32 = 600.0;
@@ -37,12 +37,12 @@ pub struct Dino {
 
 impl Dino {
 	/// Gives the runner the keys without a click ([`crate::View::focus_crash`]).
-	pub(crate) fn focus<A: HasUi>(&self, ui: &mut Ui<A>) {
+	pub(crate) fn focus(&self, ui: &mut Document) {
 		ui.focus(self.root);
 	}
 
 	/// Mounts idle: only a click, Space or `ArrowUp` starts the simulation.
-	pub(crate) fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId) -> Self {
+	pub(crate) fn mount(ui: &mut Document, parent: NodeId) -> Self {
 		let root = element(ui, parent, "sf-dino");
 		ui.set_attr(root, "tabindex", "0");
 		ui.set_attr(root, "role", "group");
@@ -78,8 +78,7 @@ impl Dino {
 		state.borrow_mut().render(ui);
 
 		let shared = Rc::clone(&state);
-		ui.on(root, EventKind::PointerDown, move |app: &mut A, ev| {
-			let ui = app.ui();
+		ui.on_event(root, EventKind::PointerDown, move |ui, ev| {
 			if !ui.direct(ev.pointer) {
 				return;
 			}
@@ -93,8 +92,7 @@ impl Dino {
 		});
 		for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
 			let shared = Rc::clone(&state);
-			ui.on(root, kind, move |app: &mut A, ev| {
-				let ui = app.ui();
+			ui.on_event(root, kind, move |ui, ev| {
 				if !ui.direct(ev.pointer) {
 					return;
 				}
@@ -106,13 +104,12 @@ impl Dino {
 			});
 		}
 		let shared = Rc::clone(&state);
-		ui.on(root, EventKind::Click, move |app: &mut A, ev| {
+		ui.on_event(root, EventKind::Click, move |ui, ev| {
 			if ev.button != PointerButton::Primary || ev.mods.secondary {
 				return;
 			}
 			ev.prevent();
 			ev.stop();
-			let ui = app.ui();
 			ui.focus(root);
 			let mut state = shared.borrow_mut();
 			// A finger that held to duck lifts without jumping.
@@ -125,7 +122,7 @@ impl Dino {
 			ui.wake_at(now);
 		});
 		let shared = Rc::clone(&state);
-		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| {
+		ui.on_event(root, EventKind::KeyDown, move |ui, ev| {
 			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
@@ -134,7 +131,6 @@ impl Dino {
 			};
 			ev.prevent();
 			ev.stop();
-			let ui = app.ui();
 			let mut state = shared.borrow_mut();
 			match key {
 				Key::Space | Key::Up => {
@@ -158,7 +154,7 @@ impl Dino {
 			}
 		});
 		let shared = Rc::clone(&state);
-		ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| {
+		ui.on_event(root, EventKind::KeyUp, move |ui, ev| {
 			let mut state = shared.borrow_mut();
 			match ev.key {
 				Some(Key::Space) => state.space_held = false,
@@ -168,16 +164,16 @@ impl Dino {
 			}
 			ev.prevent();
 			ev.stop();
-			state.render(app.ui());
+			state.render(ui);
 		});
 		let shared = Rc::clone(&state);
-		ui.on(root, EventKind::Blur, move |app: &mut A, _| {
+		ui.on_event(root, EventKind::Blur, move |ui, _| {
 			let mut state = shared.borrow_mut();
 			state.space_held = false;
 			state.up_held = false;
 			state.finger = None;
 			state.game.ducking = false;
-			state.render(app.ui());
+			state.render(ui);
 		});
 		Self { root, state }
 	}
@@ -185,7 +181,7 @@ impl Dino {
 	/// Advances at most 100 ms in twelve collision-checked steps. Suspended
 	/// windows do not fast-forward into an unavoidable death. Returns
 	/// whether the game still needs frames.
-	pub(crate) fn tick<A: HasUi>(&self, ui: &mut Ui<A>, now: f64) -> bool {
+	pub(crate) fn tick(&self, ui: &mut Document, now: f64) -> bool {
 		let mut state = self.state.borrow_mut();
 		if state.game.phase != Phase::Running || !ui.contains(state.stage) {
 			return false;
@@ -205,7 +201,7 @@ impl Dino {
 	}
 }
 
-fn element<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn element(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let node = ui.create(Tag::Div);
 	ui.add_class(node, class);
 	ui.append(parent, node);
@@ -213,7 +209,7 @@ fn element<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// A `<span class=class>` at the end of `parent`.
-fn span<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn span(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let node = ui.create(Tag::Span);
 	ui.add_class(node, class);
 	ui.append(parent, node);
@@ -221,7 +217,7 @@ fn span<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// Both private prefixes fit with every u32 into this stack buffer.
-fn score_label<A: HasUi>(ui: &mut Ui<A>, node: NodeId, prefix: &[u8], value: u32) {
+fn score_label(ui: &mut Document, node: NodeId, prefix: &[u8], value: u32) {
 	let mut buffer = [b'0'; 16];
 	let mut number = NumBuffer::new();
 	let digits = value.format_into(&mut number);
@@ -259,7 +255,7 @@ impl State {
 		self.game.jump();
 	}
 
-	fn render<A: HasUi>(&mut self, ui: &mut Ui<A>) {
+	fn render(&mut self, ui: &mut Document) {
 		let shown = (self.game.phase, self.game.score(), self.game.best);
 		if self.shown != Some(shown) {
 			if self.shown.is_none_or(|old| old.1 != shown.1) {
@@ -461,12 +457,12 @@ impl Painted for Pixels {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let state = self.0.borrow();
 		let game = &state.game;
-		let scale = (cx.content.w / WIDTH).min(cx.content.h / HEIGHT);
+		let scale = (cx.content.raw().w / WIDTH).min(cx.content.raw().h / HEIGHT);
 		if scale <= 0.0 {
 			return;
 		}
-		let x = cx.content.x + (cx.content.w - WIDTH * scale) * 0.5;
-		let y = cx.content.y + (cx.content.h - HEIGHT * scale) * 0.5;
+		let x = cx.content.raw().x + (cx.content.raw().w - WIDTH * scale) * 0.5;
+		let y = cx.content.raw().y + (cx.content.raw().h - HEIGHT * scale) * 0.5;
 		let ink: gfx::Paint = cx.style.color(Property::Color).into();
 		let mut fill = |left: f32, top: f32, width: f32, height: f32| {
 			cx.scene.fill(

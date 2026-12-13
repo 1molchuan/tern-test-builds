@@ -9,11 +9,9 @@
 //! and a mirror.
 
 use stencil_ui::{
-	NodeId, Ui,
+	Document, NodeId,
 	css::{Property as P, TimingFunction, TransformFn},
 };
-
-use super::Tern;
 
 /// A whole turn, face to back (ms).
 const TURN_MS: f64 = 440.0;
@@ -70,7 +68,7 @@ impl Turn {
 
 /// Draws card `card` (`.pk-c`) as `turn` has it at `now` ([`draw`]).
 /// Returns whether it is still turning.
-pub(super) fn show(ui: &mut Ui<Tern>, card: NodeId, turn: Turn, now: f64) -> bool {
+pub(super) fn show(ui: &mut Document, card: NodeId, turn: Turn, now: f64) -> bool {
 	let at = turn.at(now);
 	draw(ui, card, TimingFunction::EASE_IN_OUT.evaluate(at));
 	at != turn.to()
@@ -80,7 +78,7 @@ pub(super) fn show(ui: &mut Ui<Tern>, card: NodeId, turn: Turn, now: f64) -> boo
 /// back up): turned about its upright axis, a little larger mid-turn, its
 /// back showing (`.over`) once past edge-on, and flat at either end. The
 /// hand's cards turn over as they fly ([`super::hand`]).
-pub(super) fn draw(ui: &mut Ui<Tern>, card: NodeId, over: f32) {
+pub(super) fn draw(ui: &mut Document, card: NodeId, over: f32) {
 	let turning = over > 0.0 && over < 1.0;
 	let mut style = ui.style(card);
 	if turning {

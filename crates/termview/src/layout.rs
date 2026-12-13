@@ -5,14 +5,12 @@ use super::*;
 
 impl Grid {
 	/// Whether the last [`Grid::draw`] laid the content out from the
-	/// surface blocks' and the dock's heights as they are now (laid out
-	/// first when style or layout is pending): false asks the host for
-	/// another draw, once the frame's layout has moved them.
-	pub fn laid_out<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
+	/// surface blocks' and the dock's last committed heights: false asks
+	/// the host for another draw once the frame's layout has moved them.
+	pub fn laid_out(&self, ui: &Document) -> bool {
 		if self.surfaces.blocks.is_empty() {
 			return true;
 		}
-		ui.flush();
 		let held = |el: NodeId, h: f32| (ui.box_size(el).h - h).abs() < 0.01;
 		!self.view.stale
 			&& self
@@ -32,12 +30,14 @@ impl Grid {
 	/// Whether the line the viewport's top is held on is where the last
 	/// draw placed it (clamped or not): content settling above it inside its
 	/// block can move it without changing the block's height.
-	pub(super) fn anchor_held<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub(super) fn anchor_held(&self, ui: &Document) -> bool {
 		let Some(hold) = self.view.spot.filter(|_| !self.view.pos.follow) else {
 			return true;
 		};
+		// A replacement document can be exactly as tall as the old one.
+		// Its missing anchor still needs a draw to restore tail following.
 		ui.scroll_anchor(hold.el)
-			.is_none_or(|y| (f64::from(y) - hold.at).abs() < 0.5)
+			.is_some_and(|y| (f64::from(y) - hold.at).abs() < 0.5)
 	}
 
 	/// Measures the surface blocks and the dock, lays the content out and
@@ -52,7 +52,7 @@ impl Grid {
 	/// it here once it reads in a block on a current layout, unclamped. A
 	/// hold the engine let go (another document in the block) follows the
 	/// end.
-	pub(super) fn lay_out<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, m: Metrics) {
+	pub(super) fn lay_out(&mut self, ui: &mut Document, term: &mut Terminal, m: Metrics) {
 		let screen = term.screen();
 		let was_pixels = self.view.pixels;
 		self.view.pixels = self.options.smooth_scroll && !screen.alt_screen();
@@ -230,7 +230,7 @@ impl Grid {
 	}
 
 	/// Lets go of the lines held on every block but `except`'s element.
-	fn let_go<A: 'static>(&self, ui: &mut Ui<A>, except: Option<NodeId>) {
+	fn let_go(&self, ui: &mut Document, except: Option<NodeId>) {
 		for block in self.surfaces.blocks.iter().filter(|b| Some(b.el) != except) {
 			ui.set_scroll_anchor(block.el, None);
 		}
@@ -272,7 +272,7 @@ impl Grid {
 	/// Holds the viewport's top where it is now: a line on what lies there
 	/// inside the block it falls in ([`Hold`]), the lines on other blocks
 	/// let go; `None` on a grid row or a gap.
-	pub(super) fn hold<A: 'static>(&self, ui: &mut Ui<A>) -> Option<Hold> {
+	pub(super) fn hold(&self, ui: &mut Document) -> Option<Hold> {
 		let (row, into) = self.view.layout.at(self.view.scroll);
 		let hold = self
 			.surfaces

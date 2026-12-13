@@ -21,7 +21,7 @@ fn graph_reuses_targets_after_their_last_reader_but_retains_its_output() {
 	let gpu = Gpu::new().unwrap();
 	let renderer = Renderer::new(&gpu);
 	let sh = &renderer.sh;
-	let scene = Scene::new();
+	let scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let frags = FragViews::default();
 	let cx = Cx { device: &gpu.device, scene: &scene, scale: 1.0, frags: &frags, me: None };
 	let region = Rect::new(0.0, 0.0, 8.0, 8.0);
@@ -90,7 +90,7 @@ fn graph_morphology_uses_scaled_and_rotated_primitive_axes() {
 			}],
 			FilterInput::Node(0),
 		))));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_layer(layer);
 		scene.fill(shape, Radii::ZERO, &Paint::Solid(Rgba::new(0.4, 0.4, 0.4, 1.0)));
 		scene.pop_layer();
@@ -136,7 +136,7 @@ fn graph_blur_wider_than_its_taps_matches_the_gaussian() {
 			vec![FilterNode { transform, ..graph_node(region, blur) }],
 			FilterInput::Node(0),
 		))));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_layer(layer);
 		scene.fill(Rect::new(109.0, 109.0, 32.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		scene.pop_layer();
@@ -182,7 +182,7 @@ fn graph_blur_passes_stay_within_their_taps() {
 	let gpu = Gpu::new().unwrap();
 	let renderer = Renderer::new(&gpu);
 	let sh = &renderer.sh;
-	let scene = Scene::new();
+	let scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let frags = FragViews::default();
 	let cx = Cx { device: &gpu.device, scene: &scene, scale: 1.0, frags: &frags, me: None };
 	let region = Rect::new(0.0, 0.0, 512.0, 512.0);
@@ -237,7 +237,7 @@ fn graph_backdrop_reads_source_alpha_outside_its_visible_shape() {
 		})],
 		FilterInput::Node(0),
 	))));
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fill(
 		Rect::new(0.0, 0.0, 4.0, 8.0),
 		Radii::ZERO,
@@ -279,7 +279,7 @@ fn nested_graph_content_tracks_in_place_image_updates() {
 			vec![graph_node(region, op)],
 			FilterInput::Node(0),
 		))));
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.push_layer(layer);
 		scene.pop_layer();
 		scene
@@ -418,7 +418,7 @@ fn oversize_images_upload_intrinsic_tiles_once_and_retire_with_source() {
 	// Exercise tiling without requiring a huge viewport or allocation.
 	crate::renderer::shared_mut(&mut renderer.sh).max_dim = 16;
 	let source = TestImage::source([40, 40], Sampling::HighQuality);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.deferred(&source, Affine2::IDENTITY);
 	let mut glyphs = NoGlyphs;
 	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
@@ -439,7 +439,7 @@ fn oversize_images_upload_intrinsic_tiles_once_and_retire_with_source() {
 		handles.iter().all(|id| renderer.sh.images.contains_key(id)),
 		"other views and scales reuse the intrinsic tiles"
 	);
-	scene.clear();
+	scene.clear(stencil_color::Rgba8::TRANSPARENT);
 	drop(source);
 	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
 	assert!(renderer.sh.deferred_rasters.is_empty());
@@ -451,7 +451,7 @@ fn oversize_image_tiles_draw_like_one_texture() {
 	const SIDE: u32 = 128;
 	let gpu = Gpu::new().unwrap();
 	let render = |renderer: &mut Renderer, source: &Arc<dyn DeferredRaster>, transform| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		scene.deferred(source, transform);
 		renderer
 			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [SIDE; 2], 1.0, Rgba::TRANSPARENT)
@@ -694,7 +694,7 @@ fn planned_at_scale(scene: &Scene, scale: f32) -> (usize, Vec<Prim>) {
 #[test]
 fn identity_filter_layers_fold_at_their_raster_density() {
 	let rasters = |filters: Vec<Filter>, scale| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let rect = Rect::new(2.0, 2.0, 10.0, 10.0);
 		scene.push_layer(Layer { filters, ..Layer::new(rect) });
 		scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 1.0)));
@@ -722,7 +722,7 @@ fn identity_filter_layers_fold_at_their_raster_density() {
 fn a_fading_layer_over_draws_that_cannot_overlap_needs_no_raster() {
 	let white = Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 1.0));
 	let group = |rects: &[Rect]| {
-		let mut scene = Scene::new();
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		let mut layer = Layer::new(Rect::new(0.0, 0.0, 40.0, 40.0));
 		layer.opacity = 0.5;
 		layer.transform = Mat4::from_translation(Vec3::new(8.0, 4.0, 0.0));
@@ -798,15 +798,15 @@ fn a_known_fragment_scene_is_walked_once_per_parameters_and_slot_values() {
 		})
 	};
 	let whole = Rect::new(0.0, 0.0, 100.0, 100.0);
-	let leaf = fragment(Scene::new());
+	let leaf = fragment(Scene::new(stencil_color::Rgba8::TRANSPARENT));
 	let slot = SlotId::next();
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	scene.fragment(whole, &leaf);
 	scene.push_layer(Layer { slot: Some(slot), ..Layer::new(whole) });
 	scene.fragment(Rect::new(10.0, 10.0, 50.0, 50.0), &leaf);
 	scene.pop_layer();
 	let inner = fragment(scene);
-	let mut outer = Scene::new();
+	let mut outer = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	outer.fragment(whole, &inner);
 	let refs = |scene: &Scene, bounds: Rect, base: f32, slots: &Slots| {
 		let mut out = Vec::new();
@@ -984,17 +984,10 @@ fn rects_union_computes_tight_bounding_box() {
 	);
 }
 
-/// Past 2^24 data rows an `f32` names only some rows: a clip record placed
-/// between them was named by the next one, and the planner's clip walk read
-/// past the data's end (0.9.21 crash).
+/// A composite must name even an odd row beyond f32's consecutive integers.
 #[test]
-fn clip_records_land_on_rows_an_f32_names_exactly() {
-	let exact = |row: usize| row as f32 as usize == row;
-	for row in
-		[0, 7, (1 << 24) - 1, 1 << 24, (1 << 24) + 1, 20_671_195, (1 << 25) + 1, (1 << 26) + 3]
-	{
-		let at = exact_row(row);
-		assert!(at >= row && exact(at), "{row} -> {at}");
-		assert!((row..at).all(|r| !exact(r)), "{row} skips an exact row before {at}");
-	}
+fn composite_clip_link_is_exact_above_24_bits() {
+	let row = (1 << 24) + 1;
+	let clips = [level(Rect::ZERO, 0.0, row)];
+	assert_eq!(row_bits(clip_index(&clips, 1)).to_bits(), row);
 }

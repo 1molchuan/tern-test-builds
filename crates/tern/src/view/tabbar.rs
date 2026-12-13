@@ -25,7 +25,7 @@
 //! (`files::drag::attach_new_tab`), and tabs are dragged to new places
 //! ([`tabdrag`]). Shift-clicks and ⌘-clicks (Ctrl on PCs) pick tabs
 //! together (`.picked`), which closing closes together ([`pick`],
-//! [`close_picked`]). The strip rebuilds only when what it shows changes.
+//! [`close_picked`]). Buttons keep their identity across edits and moves.
 //!
 //! In the float layout the tab pill fades while you type into a grid
 //! ([`typed`]) and returns when the pointer moves. In the dock layout the
@@ -38,8 +38,9 @@
 //! (a dragged tab: where it was let go)
 //! to its new place (FLIP on `transform`) and, where the active tab is a
 //! floating fill (float, tiles, studio), the fill flows from the tab
-//! that was active to the new one as a liquid `.tb-pill` ([`glide`]): its
-//! leading end rides [`TAB_SPRING`] with the tabs (critically damped,
+//! that was active to the new one as a liquid `.tb-pill` ([`ride`]): its
+//! leading end is a box the layout pass carries to the active tab on
+//! [`TAB_SPRING`] with the tabs (critically damped,
 //! ~280 ms, no overshoot), its trailing end follows on the softer
 //! [`TRAIL_SPRING`], so the fill stretches toward the new tab, necks and
 //! parts on a long way, and draws back into one pill there, turning from
@@ -54,30 +55,31 @@
 //! flows to the tab taking over ([`carry`]). The strip gives a closed tab's
 //! room up on the tabs' spring, never ahead of the fill. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
-//! ([`SWAP_OUT_MS`]). Selecting another tab glides the fill the same way
-//! (`update_tabs`); a title or a status change snaps, and a fill on its way
-//! goes on to where its tab now is ([`refit`]). The fill holds still
+//! ([`SWAP_OUT_MS`]). Selecting another tab flows the fill the same way.
+//! Either way the fill follows its tab when a title or a status change
+//! moves or resizes it on the way, turning from where it shows, its tail
+//! picked up where it trails ([`retrace`]); a title or a status change
+//! with no fill on its way snaps. The fill holds still
 //! over the frame that shows the tab it glides to ([`hold_motion`]); a
 //! press on a tab lets it set off before then ([`select`]).
 
 use std::{collections::HashMap, sync::LazyLock};
 
 use stencil_kit::{
-	Kbd, Kbds,
+	Kbds,
 	motion::{
-		FlipMotion, FlipSpace, Frame, OUT, SAMPLE_HZ, Spring, flip_keyed, frames, px, spring_frames,
-		timing, translate,
+		FlipMotion, Frame, OUT, SAMPLE_HZ, Spring, frames, px, spring_frames, timing, translate,
 	},
 };
 use stencil_math::{DRect, DVec4, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, Retention,
-	TimerId, Zoom,
+	Document, Event, EventKind, Flip, FlipTravel, GlideFrom, InlineStyle, Key, Modifiers, NodeId,
+	PointerButton, Retention, Sheet, Tag, TimerId, Zoom,
 	anim::{AnimId, Fill, KeyframeSpec},
-	css::{Keyword, Length, Property, TimingFunction},
+	css::{Keyword, Length, Property, TimingFunction, TransformFn},
 	gfx::Rect,
-	ui,
+	sheet, ui,
 };
 
 use super::{
@@ -85,16 +87,42 @@ use super::{
 	commands::Command,
 	deck::{self, Card, Deck},
 	keymap, menus, palette, panedrag,
+	reactive::{self, Change, Phase, Reaction},
 	tabdrag::{self, List},
+	tabrow,
 	touch::{self, Haptic},
 };
 use crate::{limits::Limits, session::TabColor, settings::Layout};
+
+pub(in crate::view) const TABS: Sheet =
+	sheet!("tabs.css", "../../styles/tabs.css", tokens = "styles/sheets.tokens");
+/// Cross-window orientation policy, loaded before the studio and dock
+/// overrides in `shell::mount`.
+pub(in crate::view) const LAYOUT: Sheet =
+	sheet!("tabs-layout.css", "../../styles/tabs-layout.css", tokens = "styles/sheets.tokens");
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Tabbar>(&mut app.ui, app.tabbar.bar, ());
+}
+
+impl Reaction for Tabbar {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+	const SCREENS: bool = true;
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("tn-tabbar", &TABS));
+	const SKINS: &'static [Sheet] = &[super::hosts::HOSTS];
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
 
 /// The tabs' slides and the active fill's leading end: a critically damped
 /// spring, ω ≈ 23 rad/s (stiffness ω², damping 2ω), τ ≈ 43 ms: 90 % in
 /// ~170 ms, 98 % in 250 ms, no overshoot.
 pub(super) const TAB_SPRING: (f64, f64) = (529.0, 46.0);
-/// The active fill's trailing end ([`glide`]): critically damped and softer
+/// The active fill's trailing end ([`ride`]): critically damped and softer
 /// than [`TAB_SPRING`] (ω = 17 rad/s: 90 % in ~230 ms), started
 /// [`TRAIL_DELAY_MS`] late, so the fill stretches toward the new tab and
 /// draws in after it, up to ~40 % of the way behind.
@@ -171,71 +199,92 @@ pub struct TabRow {
 	pub peer:   u32,
 }
 
-/// One mounted tab button and the parts [`fill`] changes in place.
-#[derive(Clone, Copy, Debug)]
-struct Item {
-	/// `.tt`.
-	root: NodeId,
-	/// Its tab's id ([`TabRow::id`]).
-	id:   u64,
-	/// `.nm`, the title.
-	nm:   NodeId,
-	/// `.sub`, the second line.
-	sub:  NodeId,
-	/// `.mk`, the shortcut and the color label.
-	mk:   NodeId,
-	/// `.tn-lim`, the resource limits' gauge.
-	lim:  NodeId,
-	/// `.fc`, the blocks' icons ([`TabRow::faces`]).
-	fc:   NodeId,
-	/// Its Deck icon.
-	dk:   Option<NodeId>,
-}
-
 /// The strip's motion under way: its animations, the gliding fill, closing
 /// tabs and the timer that clears them.
 #[derive(Debug, Default)]
 struct Motion {
 	/// Every animation it started.
 	anims: Vec<AnimId>,
-	/// `.tb-pill`, and `.tb-view` with closed tabs' last frames.
+	/// `.tb-view` with what flies in it: the riding fill and closed tabs'
+	/// last frames.
 	nodes: Vec<NodeId>,
-	/// `.tb-view`: the strip's view as tabs opened or closed, which closed
-	/// tabs fade out in and the fill flows in ([`animate_tabs`]), and where
-	/// it sits in the strip's content.
+	/// `.tb-view`: the strip's view, which closed tabs fade out in and the
+	/// fill rides in ([`view`]), and where it sits in the strip's content.
 	view:  Option<(NodeId, Vec2)>,
-	/// The fill flowing to the active tab ([`glide`]).
-	flow:  Option<Flow>,
+	/// `.tb-glide`, the fill riding to the active tab ([`ride`]).
+	glide: Option<NodeId>,
 	/// The end.
 	timer: Option<TimerId>,
 }
 
-/// Where the active fill sits: what [`glide`] flows it from and to.
+/// Where the active fill sits: what [`ride`] plans it from and to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Spot {
 	/// The active tab ([`TabRow::id`]).
 	tab:   u64,
 	/// The active tab's box in the px of what the fill flows in: the strip's
-	/// content ([`placed`]) or its view ([`seen`]).
+	/// content ([`placed_last`]) or its view ([`seen`]).
 	rect:  Rect,
 	/// Its color label.
 	color: Option<TabColor>,
 }
 
-/// The active fill on its way ([`glide`]): what [`refit`] reshapes when the
-/// tab it flows to moves or resizes before it lands.
-#[derive(Clone, Copy, Debug)]
-struct Flow {
-	/// `.tb-pill`.
-	pill:  NodeId,
-	/// Its liquid body's animation ([`liquid_frames`]).
-	body:  AnimId,
-	/// Its shape.
-	shape: Pill,
-	/// The box it flows from.
-	from:  Rect,
-	/// Where it flows to.
-	to:    Spot,
+/// The fill riding a `.tb-glide` ([`ride`]), on the glide's node: what
+/// [`retrace`] plans its liquid body from as each travel starts.
+struct Ride {
+	/// Its liquid body's animation (the `.tb-pill`'s, [`WAYS`] long).
+	body:   AnimId,
+	/// Its corners (px).
+	radius: f64,
+	/// How far the body reaches past the glide on each side: what the plan
+	/// under way is drawn in. It only grows during a ride.
+	reach:  Sides,
+	/// The tail's unnarrowed box per sample of the plan under way, in the
+	/// travel's px: where a retarget picks the tail up.
+	trail:  Vec<DRect>,
+	/// The labels it may pass and their ink ([`ink`]), replanned with it.
+	inks:   Vec<Ink>,
+}
+
+/// How far a riding fill's body reaches past its glide on each side (px).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sides {
+	left:   f64,
+	top:    f64,
+	right:  f64,
+	bottom: f64,
+}
+
+impl Sides {
+	/// As far as either reaches on each side.
+	fn max(self, other: Self) -> Self {
+		Self {
+			left:   self.left.max(other.left),
+			top:    self.top.max(other.top),
+			right:  self.right.max(other.right),
+			bottom: self.bottom.max(other.bottom),
+		}
+	}
+
+	/// The body's inline style: its size reaches past the glide's far edges
+	/// (laid out), its origin moves to the near ones by a translation, which
+	/// restyles without a layout, so a plan drawn in grown reach lines up on
+	/// the frame it starts.
+	fn style(self) -> InlineStyle {
+		InlineStyle::new()
+			.with(Property::Left, 0.0_f32)
+			.with(Property::Top, 0.0_f32)
+			.with(Property::Right, -(self.left + self.right) as f32)
+			.with(Property::Bottom, -(self.top + self.bottom) as f32)
+			.with(
+				Property::Transform,
+				TransformFn::Translate(
+					Length::Px(-self.left as f32),
+					Length::Px(-self.top as f32),
+					Length::Px(0.0),
+				),
+			)
+	}
 }
 
 /// Mounted tab bar refs.
@@ -243,38 +292,13 @@ struct Flow {
 pub struct Tabbar {
 	/// `#tabbar`.
 	bar:            NodeId,
-	/// `.tb-in`, the strip (the float layout's pill).
-	inner:          NodeId,
-	/// `.tb-lead`, the host, peer and session buttons before the tabs.
-	lead:           NodeId,
-	/// `.tb-tabs`.
+	/// `.tb-tabs`, the strip's focus, drag and layout owner.
 	tabs:           NodeId,
-	/// The tools' Find button.
-	find:           NodeId,
-	/// The Find button is pressed: the find bar is open ([`sync_find`]).
-	finding:        bool,
-	/// The tools' Settings button.
-	prefs:          NodeId,
-	/// The Settings row rail draws in its column, where the tools hide
-	/// (`.tb-set`).
-	prefs_row:      NodeId,
-	/// The Settings button is pressed: the settings window shows
-	/// ([`sync_prefs`]).
-	prefs_open:     bool,
-	/// The tab buttons, in tab order.
-	items:          Vec<Item>,
-	/// Tabs last shown.
-	shown:          Option<Vec<TabRow>>,
-	/// `.tb-in.tn-typing` is set (float: the pill is hidden).
-	typing:         bool,
 	/// Where the pointer last moved to (viewport px): a move to the same
 	/// place is no move ([`moved`]).
 	pointer:        Option<Vec2>,
 	/// The strip's motion under way.
 	motion:         Option<Motion>,
-	/// Tabs hide before the strip's start and past its end
-	/// (`.tb-tabs.more-start`, `.more-end`; [`follow`]).
-	more:           [bool; 2],
 	/// ⌥'s tab numbers ([`hold_numbers`]).
 	nums:           Numbers,
 	/// The tabs picked together by Shift- and ⌘-clicks (Ctrl on PCs), by
@@ -282,12 +306,15 @@ pub struct Tabbar {
 	picked:         Vec<u64>,
 	/// The New tab button's block strip.
 	pub(super) add: super::addstrip::AddStrip,
-	/// The active tab should be scrolled into view once laid out ([`follow`]).
-	reveal:         bool,
-	/// The strip paints inline, not into a fragment of its own ([`retain`]).
-	inline:         bool,
-	/// `.tb-cmd`, the dock layout's command field.
-	cmd:            NodeId,
+	/// A request for the next layout pass, consumed by [`follow`].
+	reveal:         Option<Reveal>,
+}
+
+enum Reveal {
+	Selection,
+	/// Keep a visible tab in sight only when its strip actually reflows.
+	/// A screen update while scrolling must not snap back to the tab.
+	Reflow(u64),
 }
 
 /// Space `space`'s tabs' rows, in tab order (the tab bar shows the current
@@ -375,53 +402,57 @@ pub fn tab_name(
 		.or_else(|| t.name.clone())
 }
 
-/// The tab buttons by tab id (orientation switches animate them).
-pub fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
-	let s = &app.session;
-	let rows = app.tabbar.shown.as_deref().unwrap_or_default();
-	rows
+/// Only the live buttons. A flight layer and its closing tabs don't take
+/// part in the next selection, roving focus or drag.
+fn buttons(app: &Tern) -> impl Iterator<Item = (u64, NodeId)> + '_ {
+	app.ui
+		.children(app.tabbar.tabs)
 		.iter()
-		.zip(&app.tabbar.items)
-		.filter(|(row, _)| s.tabs.iter().any(|t| t.id == row.id))
-		.map(|(row, item)| (row.id, item.root))
+		.filter_map(|&node| tabrow::id(&app.ui, node).map(|id| (id, node)))
+}
+
+/// Live tab buttons in drag order, excluding tabs still animating out.
+pub fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
+	buttons(app)
+		.filter(|&(id, _)| app.session.tab_by_id(id).is_some())
 		.collect()
 }
 
-/// The tab buttons' container.
+/// The strip that owns horizontal tab drags.
 pub const fn tabs_host(app: &Tern) -> NodeId {
 	app.tabbar.tabs
 }
 
-/// `.tb-lead`, the host, peer and session buttons' box before the tabs
-/// ([`super::sessions`], [`super::hosts`]). Under tiles it moves the tabs
-/// clear of the Files pane ([`super::files`] gives it the pane's room).
-pub const fn lead(app: &Tern) -> NodeId {
-	app.tabbar.lead
+fn child(ui: &Document, parent: NodeId, class: &str) -> NodeId {
+	ui.children(parent)
+		.iter()
+		.copied()
+		.find(|&n| ui.has_class(n, class))
+		.expect("tab bar slot")
+}
+
+/// `.tb-lead`, the host, peer and session buttons' box before the tabs.
+pub fn lead(app: &Tern) -> NodeId {
+	child(&app.ui, strip(app), "tb-lead")
 }
 
 /// `.tb-cmd`, the dock layout's command field ([`super::dock`]).
-pub const fn command_field(app: &Tern) -> NodeId {
-	app.tabbar.cmd
+pub fn command_field(app: &Tern) -> NodeId {
+	child(&app.ui, strip(app), "tb-cmd")
 }
 
-/// `.tb-in`, the strip the bell ends while the bar holds it (the phone's top
-/// bar takes it meanwhile, [`super::phone`]).
-pub const fn strip(app: &Tern) -> NodeId {
-	app.tabbar.inner
+/// `.tb-in`, the strip the bell ends while the bar holds it.
+pub fn strip(app: &Tern) -> NodeId {
+	app.ui.parent(app.tabbar.tabs).expect("mounted tab strip")
 }
 
-/// The active tab's title as its tab shows it, once the tabs synced.
+/// The title the active tab actually shows (including a plugin rename).
 pub fn active_title(app: &Tern) -> Option<String> {
-	app.tabbar
-		.shown
-		.as_ref()?
-		.iter()
-		.find(|r| r.on)
-		.map(|r| r.title.clone())
+	let text = child(&app.ui, active_root(app)?, "tx");
+	Some(app.ui.text_content(child(&app.ui, text, "nm")))
 }
 
-/// Tab `index`'s shortcut (the keymap's: `⌘1` … `⌘9`, `Ctrl+Shift+1` …
-/// `Ctrl+Shift+0` on PCs; none past that).
+/// Tab `index`'s shortcut from the keymap, empty past the numbered tabs.
 pub fn hint(index: usize) -> String {
 	keymap::shown_label(&keymap::Action::Tab(index))
 }
@@ -455,21 +486,6 @@ pub fn tooltip(
 	out
 }
 
-/// Mounts the number badge of the current session's `nth` tab into `tab` before
-/// `before` (appended without one).
-///
-/// A kit keycap with the digit ⌥N picks it by (`1`…`9`; none past nine), shown
-/// while the tab lists show their numbers ([`hold_numbers`]).
-pub fn number(ui: &mut stencil_ui::Ui<Tern>, tab: NodeId, before: Option<NodeId>, nth: usize) {
-	if nth >= 9 {
-		return;
-	}
-	let cap = Kbd::default().key((nth + 1).to_string()).mount(ui, tab);
-	ui.add_class(cap, "tn-num");
-	ui.set_attr(cap, "aria-hidden", "true");
-	ui.insert_before(tab, cap, before);
-}
-
 /// How long ⌥ stays down alone before the tabs show their numbers (ms): the
 /// rest of a chord begun with it (⌃⌥⇧, ⌥⌫, ⌥←) comes well within it, so
 /// chords never flash them.
@@ -497,19 +513,31 @@ pub const fn numbers_held(app: &Tern) -> bool {
 	!matches!(app.tabbar.nums, Numbers::Hidden)
 }
 
+#[derive(Clone, Copy)]
+enum TabbarAction {
+	ShowNumbers,
+	EndMotion,
+}
+
+fn sync_lead_width(doc: &mut Document, lead: NodeId) {
+	let w = doc.box_size(lead).w;
+	doc.style(lead).var("--tb-lead-w", Length::Px(w));
+}
+
 /// Follows whether ⌥ alone is held (`keys::numbers`): the tabs show their
 /// numbers once it has stayed down for [`NUMBERS_MS`], and hide them (or
 /// never show them) as it ends.
 pub fn hold_numbers(app: &mut Tern, held: bool) {
+	let bar = app.tabbar.bar;
 	match (held, app.tabbar.nums) {
 		(true, Numbers::Hidden) => {
-			let timer = app
-				.ui
-				.after(NUMBERS_MS, |app: &mut Tern| show_numbers(app, true));
+			let timer = app.ui.after_for(bar, NUMBERS_MS, move |doc| {
+				doc.emit(bar, TabbarAction::ShowNumbers);
+			});
 			app.tabbar.nums = Numbers::Held(timer);
 		},
 		(false, Numbers::Held(timer)) => {
-			app.ui.cancel_timer(timer);
+			app.ui.cancel_timer_for(bar, timer);
 			app.tabbar.nums = Numbers::Hidden;
 		},
 		(false, Numbers::Shown) => show_numbers(app, false),
@@ -531,21 +559,6 @@ fn show_numbers(app: &mut Tern, on: bool) {
 /// `#tabbar`.
 pub const fn bar(app: &Tern) -> NodeId {
 	app.tabbar.bar
-}
-
-/// Fills a tab's trailing meta with its shortcut `hint`. The states of its
-/// panes are on their icons ([`deck::Mark`]); its color label's dot ends
-/// the row, after the meta ([`color`]).
-///
-/// `host` shows the hint as `.keys`: the side lists (`tabs.css`,
-/// `layouts.css` rail) show it only while it fits beside the title, which
-/// never gives way to it.
-pub fn meta(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, hint: &str) {
-	ui.clear_children(host);
-	ui.toggle_class(host, "keys", !hint.is_empty());
-	if !hint.is_empty() {
-		ui!(ui, host => <span class="hint">{hint.to_owned()}</span>);
-	}
 }
 
 /// Memory of `mib` MiB as the tab menu and tooltips show it: `8 GB` for
@@ -576,39 +589,15 @@ pub fn spoken_limits(limited: Option<&str>) -> String {
 	limited.map_or_default(|l| stencil_i18n::tr!("core.tabbar.limited_to_l", l = l))
 }
 
-/// Mounts the gauge a limited tab row shows (`.tn-lim`, titled with its
-/// [`limits_text`] `limited`) in `row`, before `before`: the vertical
-/// list's rows, which are built afresh.
-pub fn limits_gauge(ui: &mut stencil_ui::Ui<Tern>, row: NodeId, before: NodeId, limited: &str) {
-	let title = gauge_title(limited);
-	let gauge =
-		ui!(ui, row => <span class="tn-lim" aria-hidden="true" title={title}><i:gauge/></span>).root;
-	ui.insert_before(row, gauge, Some(before));
-}
-
 /// A limited tab's gauge's tooltip.
-fn gauge_title(limited: &str) -> String {
+pub(super) fn gauge_title(limited: &str) -> String {
 	stencil_i18n::tr!("core.tabbar.limited_to_limited", limited = limited)
-}
-
-/// Ends tab row `row` with its close button (`.tn-tx`).
-///
-/// `row` is a strip's tab button or a vertical list's row. The button shows
-/// on hover, on the active tab and with focus inside; a click closes tab `id`
-/// as Close tab would, locks and the close confirmation included
-/// ([`close_tab`]). It is no Tab stop of its own: the keys close tabs.
-pub fn close_button(ui: &mut stencil_ui::Ui<Tern>, row: NodeId, id: u64) {
-	ui!(ui, row =>
-		<button class="tn-tx" tabindex="-1" title={stencil_i18n::tr!("core.tabbar.close_tab")} aria-label={stencil_i18n::tr!("core.tabbar.close_tab")}
-			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-			on:click={move |app: &mut Tern, ev| { ev.stop(); close_tab(app, id); }}><i:x/></button>
-	);
 }
 
 /// Labels tab node `root` with `color` (`data-tc`, which tints the `.tn-tc`
 /// dot ending its row and, where the active tab is a floating fill, the
 /// fill), or clears it.
-pub fn color(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, color: Option<TabColor>) {
+pub fn color(ui: &mut Document, root: NodeId, color: Option<TabColor>) {
 	match color {
 		Some(c) => ui.set_attr(root, "data-tc", c.key()),
 		None => ui.remove_attr(root, "data-tc"),
@@ -672,9 +661,9 @@ pub(super) fn select(app: &mut Tern, index: usize) {
 /// picks the tab with others ([`pick`]), else it selects the tab alone. A
 /// Mac's ⌃-click opened the tab's menu on the press ([`tab_press`]) and
 /// keeps what that picked.
-fn click(app: &mut Tern, index: usize, ev: &Event) {
-	if !(cfg!(target_os = "macos") && ev.mods.secondary) {
-		if pick(app, index, ev.mods) {
+pub(super) fn click(app: &mut Tern, index: usize, mods: Modifiers) {
+	if !(cfg!(target_os = "macos") && mods.secondary) {
+		if pick(app, index, mods) {
 			return;
 		}
 		app.tabbar.picked.clear();
@@ -804,10 +793,8 @@ pub fn anchor(app: &Tern) -> NodeId {
 	{
 		return row;
 	}
-	s.space_tabs(s.space)
-		.iter()
-		.position(|&i| i == s.nav.active)
-		.and_then(|at| app.tabbar.items.get(at).map(|item| item.root))
+	s.tab()
+		.and_then(|tab| button(app, tab.id))
 		.unwrap_or(app.tabbar.tabs)
 }
 
@@ -836,115 +823,131 @@ pub fn mount(app: &mut Tern) {
 	let body = app.ui.body();
 	let files = super::files::is_open(app);
 	let ui = &mut app.ui;
-	let r = ui!(ui, body =>
+	// The strip paints into a retained fragment: a change in it records it
+	// alone, and the window's own scene stays a few references. The strip,
+	// not the bar: float's strip filters its backdrop, which a root draws in
+	// the scene around it. The dock layout takes it off again ([`retain`]).
+	let mut inner = None;
+	let mut lead = None;
+	let mut tabs = None;
+	let mut add = None;
+	let mut add_icon = None;
+	let mut blocks = None;
+	let bar = ui!(retain ui, body =>
 		<nav id="tabbar" aria-label={stencil_i18n::tr!("core.tabbar.tabs")}>
-			<div ref=inner class="tb-in">
-				<div ref=lead class="tb-lead"/>
-				<div ref=tabs class="tb-tabs"/>
-				<button ref=add class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label={stencil_i18n::tr!("core.tabbar.new_tab")}
-					on:click={super::addstrip::click}>
-					<i:plus ref=add_icon/><span class="lbl">{stencil_i18n::tr!("core.tabbar.new_tab")}</span><Kbds keys={&Command::NewTab.keys()}/>
+			<div ref={&mut inner} class="tb-in" retain="fragment">
+				<div ref={&mut lead} class="tb-lead"/>
+				<div ref={&mut tabs} class="tb-tabs"/>
+				<button ref={&mut add} class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label={stencil_i18n::tr!("core.tabbar.new_tab")}
+					on:click={|doc, ev| {
+						let mut cloned = ev.clone();
+						super::defer(doc, move |app| super::addstrip::click(app, &mut cloned));
+					}}>
+					<i:plus ref={&mut add_icon}/><span class="lbl">{stencil_i18n::tr!("core.tabbar.new_tab")}</span><Kbds keys={&Command::NewTab.keys()}/>
 				</button>
-				<div ref=blocks class="tb-blocks" role="toolbar" aria-label={stencil_i18n::tr!("core.tabbar.new_tab_with")}/>
+				<div ref={&mut blocks} class="tb-blocks" role="toolbar" aria-label={stencil_i18n::tr!("core.tabbar.new_tab_with")}/>
 				<button class="icon-btn tb-row tb-files tn-files-t" title={super::files::toggle_title(files)} aria-label={stencil_i18n::tr!("core.tabbar.files")}
 					aria-pressed={if files { "true" } else { "false" }}
-					on:click={|app: &mut Tern, _| Command::Files.run(app)}>
+					on:click={|doc, _| super::defer(doc, |app| Command::Files.run(app))}>
 					<i:files/><span class="lbl">{stencil_i18n::tr!("core.tabbar.files")}</span><Kbds keys={&Command::Files.keys()}/>
 				</button>
-				<button ref=prefs_row class="icon-btn tb-row tb-set" title={Command::Preferences.title()}
-					aria-label={stencil_i18n::tr!("core.tabbar.settings")} aria-pressed="false" on:click={toggle_prefs}>
+				<button class="icon-btn tb-row tb-set" title={Command::Preferences.title()}
+					aria-label={stencil_i18n::tr!("core.tabbar.settings")} aria-pressed="false"
+					on:click={|doc, _| super::defer(doc, toggle_prefs)}>
 					<i:gear/><span class="lbl">{stencil_i18n::tr!("core.tabbar.settings")}</span><Kbds keys={&Command::Preferences.keys()}/>
 				</button>
 				<span class="tb-sp"/>
-				<button ref=cmd class="tb-cmd" aria-label={stencil_i18n::tr!("core.tabbar.run_a_command")}
-					on:click={|app: &mut Tern, _| palette::open(app)}>
+				<button class="tb-cmd" aria-label={stencil_i18n::tr!("core.tabbar.run_a_command")}
+					on:click={|doc, _| super::defer(doc, |app| palette::open(app))}>
 					<i:search/><span class="lbl">{stencil_i18n::tr!("core.tabbar.run_a_command")}</span>
 					<Kbds keys={&keymap::shown_caps(&keymap::Action::Palette)}/>
 				</button>
 				<div class="tb-tools" role="group" aria-label={stencil_i18n::tr!("core.tabbar.blocks")}>
 					<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label={stencil_i18n::tr!("core.tabbar.files")}
 						aria-pressed={if files { "true" } else { "false" }}
-						on:click={|app: &mut Tern, _| Command::Files.run(app)}><i:files/></button>
+						on:click={|doc, _| super::defer(doc, |app| Command::Files.run(app))}><i:files/></button>
 					<button class="icon-btn" title={Command::SplitRight.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_right")}
-						on:click={|app: &mut Tern, _| Command::SplitRight.run(app)}><i:split/></button>
+						on:click={|doc, _| super::defer(doc, |app| Command::SplitRight.run(app))}><i:split/></button>
 					<button class="icon-btn" title={Command::SplitDown.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_down")}
-						on:click={|app: &mut Tern, _| Command::SplitDown.run(app)}><i:split-down/></button>
-					<button ref=find class="icon-btn" title={Command::Find.title()} aria-label={stencil_i18n::tr!("core.tabbar.find")}
+						on:click={|doc, _| super::defer(doc, |app| Command::SplitDown.run(app))}><i:split-down/></button>
+					<button class="icon-btn tb-find" title={Command::Find.title()} aria-label={stencil_i18n::tr!("core.tabbar.find")}
 						aria-pressed="false"
-						on:click={|app: &mut Tern, _| Command::Find.run(app)}><i:search/></button>
+						on:click={|doc, _| super::defer(doc, |app| Command::Find.run(app))}><i:search/></button>
 					<button class="icon-btn tb-cmdk"
 						title={stencil_i18n::tr!("core.tabbar.run_a_command_value1", value1 = stencil_i18n::Arg::display(&(keymap::shown_label(&keymap::Action::Palette))))}
 						aria-label={stencil_i18n::tr!("core.tabbar.run_a_command")}
-						on:click={|app: &mut Tern, _| palette::open(app)}><i:slash/></button>
-					<button ref=prefs class="icon-btn tb-prefs" title={Command::Preferences.title()}
-						aria-label={stencil_i18n::tr!("core.tabbar.settings")} aria-pressed="false" on:click={toggle_prefs}><i:gear/></button>
+						on:click={|doc, _| super::defer(doc, |app| palette::open(app))}><i:slash/></button>
+					<button class="icon-btn tb-prefs" title={Command::Preferences.title()}
+						aria-label={stencil_i18n::tr!("core.tabbar.settings")} aria-pressed="false"
+						on:click={|doc, _| super::defer(doc, toggle_prefs)}><i:gear/></button>
 				</div>
 			</div>
 		</nav>
 	);
-	// The strip paints into a retained fragment: a change in it records it
-	// alone, and the window's own scene stays a few references. The strip,
-	// not the bar: float's strip filters its backdrop, which a root draws in
-	// the scene around it. The dock layout takes it off again ([`retain`]).
-	ui.set_retention(r.inner, Retention::FRAGMENT);
+	let inner = inner.expect("mounted tabbar inner");
+	let lead = lead.expect("mounted tabbar lead");
+	let tabs = tabs.expect("mounted tabbar tabs");
+	let add_btn = add.expect("mounted tabbar add");
+	let add_icon = stencil_icons::IconHandle { root: add_icon.expect("mounted tabbar add icon") };
+	let blocks = blocks.expect("mounted tabbar blocks");
+	tabrow::listen(ui, tabs);
 	// Tiles move the tabs clear of the Files pane by the room the lead's
 	// width leaves (`--tb-lead-w`, files.css).
-	ui.observe_size(r.lead, |app: &mut Tern, lead, size| {
-		app.ui.style(lead).var("--tb-lead-w", Length::Px(size.w));
+	ui.after_layout(lead, move |doc| sync_lead_width(doc, lead));
+	ui.on_action::<TabbarAction>(bar, |doc, act| {
+		let act = *act;
+		super::defer(doc, move |app| match act {
+			TabbarAction::ShowNumbers => show_numbers(app, true),
+			TabbarAction::EndMotion => end_motion_when_landed(app),
+		});
+		true
 	});
-	super::sidebar::mount_rail_grip(ui, r.root);
-	let add = super::addstrip::mount(ui, r.add, r.add_icon, r.blocks);
-	panedrag::attach_space(ui, r.add, None);
-	super::files::drag::attach_new_tab(ui, r.add);
-	tabdrag::attach(ui, r.tabs, List::Bar);
+	super::sidebar::mount_rail_grip(ui, bar);
+	let add = super::addstrip::mount(ui, add_btn, add_icon, blocks);
+	panedrag::attach_space(ui, add_btn, None);
+	super::files::drag::attach_new_tab(ui, add_btn);
+	tabdrag::attach(ui, tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
 	// select it (`strip_key`).
-	stencil_kit::Tabs::<Tern>::attach_manual(ui, r.tabs, &stencil_i18n::tr!("core.tabbar.tabs"));
-	ui.on(r.tabs, EventKind::KeyDown, strip_key);
-	ui.on(r.tabs, EventKind::Wheel, sideways);
+	stencil_kit::Tabs::attach_manual(ui, tabs, &stencil_i18n::tr!("core.tabbar.tabs"));
+	ui.on_event(tabs, EventKind::KeyDown, strip_key);
+	ui.on_event(tabs, EventKind::Wheel, sideways);
 	// Settings' click-away scrim ends at the stage. A press on the dock is
 	// outside the sheet too, except on the gear whose own click toggles it.
-	ui.on_capture(r.root, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-		if super::prefs::is_open(app)
-			&& super::shell::layout(app) == Some(Layout::Dock)
-			&& app.ui.closest(ev.target, ".tb-prefs, .tb-set").is_none()
-		{
-			super::prefs::close(app);
+	ui.on_capture_event(bar, EventKind::PointerDown, |doc, ev| {
+		if doc.closest(ev.target, ".tb-prefs, .tb-set").is_none() {
+			super::defer(doc, |app| {
+				if super::prefs::is_open(app) && super::shell::layout(app) == Some(Layout::Dock) {
+					super::prefs::close(app);
+				}
+			});
 		}
 	});
-	ui.on(body, EventKind::PointerMove, moved);
+	// Tracked: `moved` and `sync_find` patch the classes and attributes
+	// they change themselves, so an idle sweep presents nothing.
+	ui.on_event(body, EventKind::PointerMove, |doc, ev| {
+		let at = Vec2::new(ev.x, ev.y);
+		super::defer_tracked(doc, move |app| moved(app, at));
+	});
 	// The find bar opens without a render (⌘F): its field taking the
 	// keyboard is when the Find button learns of it.
-	ui.on_capture(body, EventKind::FocusIn, |app: &mut Tern, _| sync_find(app));
-	app.tabbar = Tabbar {
-		bar: r.root,
-		inner: r.inner,
-		lead: r.lead,
-		tabs: r.tabs,
-		find: r.find,
-		prefs: r.prefs,
-		prefs_row: r.prefs_row,
-		cmd: r.cmd,
-		add,
-		..Tabbar::default()
-	};
-	super::inbox::badge(app, r.inner, None);
+	ui.on_capture_event(body, EventKind::FocusIn, |doc, _| {
+		super::defer_tracked(doc, sync_find);
+	});
+	app.tabbar = Tabbar { bar, tabs, add, ..Tabbar::default() };
+	super::inbox::badge(app, inner, None);
 }
 
 /// Keeps the strip a fragment root, except under the dock layout: its tools
 /// rise out of the strip in a tray (`dock.css`), and a root clips what it
 /// holds to its border box.
 pub fn retain(app: &mut Tern, layout: Option<Layout>) {
-	let inline = layout == Some(Layout::Dock);
-	if app.tabbar.inline != inline {
-		app.tabbar.inline = inline;
-		let retention = if inline {
-			Retention::NONE
-		} else {
-			Retention::FRAGMENT
-		};
-		app.ui.set_retention(app.tabbar.inner, retention);
-	}
+	let retention = if layout == Some(Layout::Dock) {
+		Retention::NONE
+	} else {
+		Retention::FRAGMENT
+	};
+	app.ui.set_retention(strip(app), retention);
 }
 
 /// Moves keyboard focus to the tab list: the vertical list's active row
@@ -957,13 +960,7 @@ pub fn focus_tabs(app: &mut Tern) {
 	}
 	let tabs = app.tabbar.tabs;
 	stencil_kit::focus::rove(&mut app.ui, tabs);
-	let on = app
-		.tabbar
-		.items
-		.iter()
-		.map(|i| i.root)
-		.find(|&n| app.ui.has_class(n, "on"));
-	if let Some(on) = on {
+	if let Some(on) = active_root(app) {
 		stencil_kit::focus::focus(&mut app.ui, on);
 	}
 }
@@ -995,22 +992,22 @@ pub fn keyed_on_chrome(app: &mut Tern) -> bool {
 	};
 	app.ui.matches(f, ":focus-visible")
 		&& app.ui.closest(f, CHROME).is_some()
-		&& app.ui.rect(f).w > 0.0
+		&& app.ui.rect(f).raw().w > 0.0
 }
 
 /// A wheel over a strip whose tabs overflow it sideways scrolls it sideways
 /// with its vertical travel too (a mouse wheel, a Magic Mouse, a trackpad
 /// swiping up or down), as browsers' tab strips do.
-fn sideways(app: &mut Tern, ev: &mut Event) {
+fn sideways(doc: &mut Document, ev: &mut Event) {
 	let d = ev.delta;
-	if d.y != 0.0 && app.ui.user_scrollable(ev.current)[0] {
+	if d.y != 0.0 && doc.user_scrollable(ev.current)[0] {
 		ev.delta = stencil_ui::gfx::Vec2::new(d.x + d.y, 0.0);
 	}
 }
 
 /// The strip's own keys beside its arrows (`focus::roving`): ↵ / Space go
 /// to the selected tab's terminal, Esc too.
-fn strip_key(app: &mut Tern, ev: &mut Event) {
+fn strip_key(doc: &mut Document, ev: &mut Event) {
 	let m = ev.mods;
 	if m.primary
 		|| m.secondary
@@ -1020,23 +1017,25 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	// Other buttons in the strip (the session and host tabs) keep theirs.
-	let Some(at) = app
-		.ui
-		.focused()
-		.and_then(|f| app.tabbar.items.iter().position(|i| i.root == f))
-	else {
+	let Some(focused) = doc.focused().filter(|&f| doc.has_class(f, "tt")) else {
 		return;
 	};
 	ev.prevent();
 	ev.stop();
-	if ev.key != Some(Key::Escape)
-		&& let Some(index) = tab_rows(app, app.session.space).get(at).map(|r| r.index)
-	{
-		app.session.select_tab(index);
-		app.render();
-	}
-	app.ui.blur();
-	super::stage::focus_grid(app);
+	let key = ev.key;
+	let Some(tab) = tabrow::id(doc, focused) else {
+		return;
+	};
+	super::defer(doc, move |app| {
+		if key != Some(Key::Escape)
+			&& let Some(index) = app.session.tab_index(tab)
+		{
+			app.session.select_tab(index);
+			app.render();
+		}
+		app.ui.blur();
+		super::stage::focus_grid(app);
+	});
 }
 
 /// Keeps the tools' Find button pressed while the find bar is open
@@ -1047,19 +1046,16 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 /// not render, but focuses its field: [`mount`]).
 fn sync_find(app: &mut Tern) {
 	let open = super::find::is_open(app);
-	if app.tabbar.finding == open {
-		return;
-	}
-	app.tabbar.finding = open;
-	let tool = app.tabbar.find;
+	let tools = child(&app.ui, strip(app), "tb-tools");
+	let tool = child(&app.ui, tools, "tb-find");
 	app.ui
-		.set_attr(tool, "aria-pressed", if open { "true" } else { "false" });
+		.patch_attr(tool, "aria-pressed", if open { "true" } else { "false" });
 }
 
 /// A press on a Settings button (the tools' gear, rail's row): opens the
 /// settings window, or closes it while it shows. The press took focus from
 /// the window, so a pressed button closes it rather than focusing it again.
-fn toggle_prefs(app: &mut Tern, _: &mut Event) {
+fn toggle_prefs(app: &mut Tern) {
 	if super::prefs::is_open(app) {
 		super::prefs::close(app);
 	} else {
@@ -1071,13 +1067,11 @@ fn toggle_prefs(app: &mut Tern, _: &mut Event) {
 /// the settings window shows, as Find is while its bar is open.
 fn sync_prefs(app: &mut Tern) {
 	let open = super::prefs::is_open(app);
-	if app.tabbar.prefs_open == open {
-		return;
-	}
-	app.tabbar.prefs_open = open;
 	let pressed = if open { "true" } else { "false" };
-	for tool in [app.tabbar.prefs, app.tabbar.prefs_row] {
-		app.ui.set_attr(tool, "aria-pressed", pressed);
+	let inner = strip(app);
+	let tools = child(&app.ui, inner, "tb-tools");
+	for tool in [child(&app.ui, tools, "tb-prefs"), child(&app.ui, inner, "tb-set")] {
+		app.ui.patch_attr(tool, "aria-pressed", pressed);
 	}
 }
 
@@ -1090,20 +1084,27 @@ pub fn sync(app: &mut Tern) {
 	// active) are dropped for good.
 	app.tabbar.picked = picked(app);
 	let rows = tab_rows(app, app.session.space);
-	if app.tabbar.shown.as_ref() != Some(&rows) {
-		let before = app.tabbar.shown.take();
-		let counted = before.as_ref().is_none_or(|old| old.len() != rows.len());
-		if counted {
-			tracing::debug!(count = rows.len(), "tab views changed");
+	let active = active_root(app).and_then(|root| tabrow::id(&app.ui, root));
+	let selected = active != rows.iter().find(|r| r.on).map(|r| r.id);
+	let count = buttons(app).count();
+	if count != rows.len() || selected {
+		app.tabbar.reveal = Some(Reveal::Selection);
+	} else if app.tabbar.reveal.is_none() && active_shows(app) {
+		app.tabbar.reveal = Some(Reveal::Reflow(app.ui.layout_revision(app.tabbar.tabs)));
+	}
+	if buttons(app)
+		.map(|(id, _)| id)
+		.eq(rows.iter().map(|row| row.id))
+	{
+		update_tabs(app, &rows, selected);
+	} else {
+		end_motion(app);
+		if count == 0 || rows.is_empty() {
+			patch_tabs(app, &rows);
+			stencil_kit::focus::rove(&mut app.ui, app.tabbar.tabs);
+		} else {
+			animate_tabs(app, &rows);
 		}
-		let active = |rows: &[TabRow]| rows.iter().find(|r| r.on).map(|r| r.id);
-		let selected = before.as_deref().and_then(active) != active(&rows);
-		let kept = before.as_deref().is_some_and(|b| active_shows(app, b));
-		sync_tabs(app, &rows, before.as_deref());
-		if counted || selected || kept {
-			app.tabbar.reveal = true;
-		}
-		app.tabbar.shown = Some(rows);
 	}
 	// After both tab lists refilled their tabs.
 	super::tabcard::sync(app);
@@ -1112,8 +1113,8 @@ pub fn sync(app: &mut Tern) {
 
 /// Whether some of the active tab among `rows` (the tabs the strip shows,
 /// as last laid out) shows in the strip, not scrolled out of it.
-fn active_shows(app: &Tern, rows: &[TabRow]) -> bool {
-	let Some(root) = active_root(app, rows) else {
+fn active_shows(app: &Tern) -> bool {
+	let Some(root) = active_root(app) else {
 		return false;
 	};
 	let host = app.tabbar.tabs;
@@ -1126,10 +1127,12 @@ fn active_shows(app: &Tern, rows: &[TabRow]) -> bool {
 	(0..2).all(|axis| place[axis] + size[axis] > at[axis] && place[axis] < at[axis] + view[axis])
 }
 
-/// The button of the active tab among `rows` (the tabs the strip shows).
-fn active_root(app: &Tern, rows: &[TabRow]) -> Option<NodeId> {
-	let at = rows.iter().position(|r| r.on)?;
-	app.tabbar.items.get(at).map(|item| item.root)
+fn button(app: &Tern, tab: u64) -> Option<NodeId> {
+	buttons(app).find_map(|(id, root)| (id == tab).then_some(root))
+}
+
+fn active_root(app: &Tern) -> Option<NodeId> {
+	buttons(app).find_map(|(_, root)| app.ui.has_class(root, "on").then_some(root))
 }
 
 /// Marks the strip's edges that tabs hide past after layout or scrolling.
@@ -1138,13 +1141,14 @@ fn active_root(app: &Tern, rows: &[TabRow]) -> Option<NodeId> {
 /// tabs overflow past its end: the horizontal layouts fade that edge.
 pub fn follow(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_follow").entered();
-	if std::mem::take(&mut app.tabbar.reveal)
-		&& let Some(root) = app
-			.tabbar
-			.shown
-			.as_deref()
-			.and_then(|rows| active_root(app, rows))
-	{
+	let lead = lead(app);
+	sync_lead_width(&mut app.ui, lead);
+	let reveal = match app.tabbar.reveal.take() {
+		Some(Reveal::Selection) => true,
+		Some(Reveal::Reflow(before)) => app.ui.layout_revision(app.tabbar.tabs) != before,
+		None => false,
+	};
+	if reveal && let Some(root) = active_root(app) {
 		app.ui
 			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
 	}
@@ -1152,19 +1156,15 @@ pub fn follow(app: &mut Tern) {
 	let at = app.ui.node(host).scroll;
 	let max = app.ui.max_scroll(host);
 	let more = [at.x > 0.5 || at.y > 0.5, max.x - at.x > 0.5 || max.y - at.y > 0.5];
-	if more != app.tabbar.more {
-		app.tabbar.more = more;
-		app.ui.toggle_class(host, "more-start", more[0]);
-		app.ui.toggle_class(host, "more-end", more[1]);
-	}
+	app.ui.toggle_class(host, "more-start", more[0]);
+	app.ui.toggle_class(host, "more-end", more[1]);
 }
 
 /// The pointer moved: the pill comes back. Only a move to another place:
 /// Windows repeats the last move where the pointer rests (as the cursor
 /// hides for typing, or the window changes under it), which would bring the
 /// pill back after every keystroke and fade it again with the next.
-fn moved(app: &mut Tern, ev: &mut Event) {
-	let at = Vec2::new(ev.x, ev.y);
+fn moved(app: &mut Tern, at: Vec2) {
 	if app.tabbar.pointer.replace(at) != Some(at) {
 		set_typing(app, false);
 	}
@@ -1183,9 +1183,8 @@ pub fn typed(app: &mut Tern) {
 /// the pill is hidden (`styles/layouts.css`), with the peek overlay that
 /// covers it.
 fn set_typing(app: &mut Tern, on: bool) {
-	if app.tabbar.typing != on {
-		app.tabbar.typing = on;
-		app.ui.toggle_class(app.tabbar.inner, "tn-typing", on);
+	if app.ui.has_class(app.tabbar.bar, "tn-typing") != on {
+		app.ui.toggle_class(strip(app), "tn-typing", on);
 		let stage = app.stage.root();
 		app.ui.toggle_class(stage, "tn-typing", on);
 		let peek = app.peek.root();
@@ -1194,88 +1193,57 @@ fn set_typing(app: &mut Tern, on: bool) {
 	}
 }
 
-/// Syncs the tab buttons with `rows` (`before`: the rows shown until now,
-/// whose decks the new ones animate from): in place while the same tabs
-/// show in the same order (so motion under way carries on through a title
-/// or status change), else rebuilt.
-fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
-	match before {
-		Some(b)
-			if b.len() == rows.len()
-				&& b
-					.iter()
-					.zip(rows)
-					.all(|(o, n)| o.id == n.id && o.index == n.index) =>
-		{
-			update_tabs(app, rows, b);
-		},
-		_ => rebuild_tabs(app, rows, before),
-	}
-}
-
-/// Refills the tab buttons of the same tabs in place. Selecting another
-/// tab lands any motion under way and, where the active tab is a floating
-/// fill, glides the fill there ([`glide`]); a fill on its way while tabs
-/// resize goes on to where its tab now is ([`refit`]).
-fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
-	let selected = rows.iter().zip(before).any(|(n, o)| n.on != o.on);
+/// Motion in progress follows a title or status change on the layout
+/// pass. A selection starts a new ride from the previously active button.
+fn update_tabs(app: &mut Tern, rows: &[TabRow], selected: bool) {
 	let pill = pill(app);
 	let from = if selected {
 		end_motion(app);
-		pill.and_then(|_| spot_last(app, before))
+		pill.and_then(|_| spot_last(app))
 	} else {
 		None
 	};
-	// Whether any tab's own geometry changed in `fill`: those need a flush
-	// to measure the fill's new place.
-	let mut resized = false;
-	for (i, (row, old)) in rows.iter().zip(before).enumerate() {
-		if row != old {
-			resized |= row.title != old.title
-				|| row.sub != old.sub
-				|| row.limits != old.limits
-				|| row.deck != old.deck
-				|| row.faces != old.faces;
-			let post = i > 0 && rows[i - 1].on;
-			let mut item = app.tabbar.items[i];
-			fill(&mut app.ui, &mut item, row, i, post, Some(old), false);
-			app.tabbar.items[i] = item;
-		}
-	}
+	patch_tabs(app, rows);
 	if let Some(from) = from
 		&& let Some(pill) = pill
 	{
-		// A hidden strip (laid out at no size) has nothing to glide.
-		let to = if resized {
-			spot(app, rows)
-		} else {
-			spot_last(app, rows)
-		};
+		let to = spot_last(app);
+		let root = |id: u64| button(app, id);
 		if let Some(to) = to
 			&& from.rect.w > 0.0
 			&& to.rect.w > 0.0
+			&& to.rect.h > 0.0
+			&& let (Some(from_root), Some(to_root)) = (root(from.tab), root(to.tab))
 		{
 			let mut motion = Motion::default();
-			let shown: &Tern = app;
-			let tabs: Vec<(u64, NodeId, Rect, Rect)> = shown
-				.tabbar
-				.items
-				.iter()
-				.map(|item| {
-					let place = placed_last(shown, item.root);
-					(item.id, item.root, place, place)
-				})
-				.collect();
-			let labels = labels(&shown.ui, (from.tab, to.tab), tabs);
-			let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to, &labels);
-			motion.timer = Some(app.ui.after(ms, end_motion));
+			let tabs = buttons(app).map(|(id, root)| {
+				let place = placed_last(app, root);
+				(id, root, place, place)
+			});
+			let labels = labels(&app.ui, (from.tab, to.tab), tabs);
+			let host = app.tabbar.tabs;
+			let zoom = Zoom::new(app.ui.node(host).style().computed.zoom().max(f32::EPSILON));
+			let origin = scrolled(app, zoom);
+			let ui = &mut app.ui;
+			view(ui, host, &mut motion, origin);
+			let ms = ride(
+				ui,
+				host,
+				pill,
+				&mut motion,
+				(GlideFrom::Drawn(from_root), from),
+				(to_root, to),
+				&labels,
+			);
+			let bar = app.tabbar.bar;
+			motion.timer = Some(app.ui.after_for(bar, ms, move |doc| {
+				doc.emit(bar, TabbarAction::EndMotion);
+			}));
 			app.tabbar.motion = Some(motion);
 			if !super::stage::lagging(app) {
 				hold_motion(app);
 			}
 		}
-	} else if resized {
-		refit(app);
 	}
 	if selected {
 		let tabs = app.tabbar.tabs;
@@ -1283,101 +1251,56 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	}
 }
 
-/// Where the active fill sits among `rows` (the tabs the strip shows): the
-/// active tab's box, as [`placed`] measures it (flushing pending layout),
-/// and color label.
-fn spot(app: &mut Tern, rows: &[TabRow]) -> Option<Spot> {
-	let on = rows.iter().find(|r| r.on)?;
-	let root = app.tabbar.items.iter().find(|item| item.id == on.id)?.root;
-	Some(Spot { tab: on.id, rect: placed(app, root), color: on.color })
+/// Geometry and tint of the selected button in the last layout. Reading the
+/// live node keeps this independent of the next session projection.
+fn spot_last(app: &Tern) -> Option<Spot> {
+	let root = active_root(app)?;
+	let tab = tabrow::id(&app.ui, root)?;
+	let color = app
+		.ui
+		.attr(root, "data-tc")
+		.and_then(|v| v.text())
+		.and_then(|s| TabColor::ALL.into_iter().find(|c| c.key() == s.as_ref()));
+	Some(Spot { tab, rect: placed_last(app, root), color })
 }
 
-/// Where the active fill sits among `rows` (the tabs the strip shows): the
-/// active tab's box, as [`placed_last`] measures it (the last layout, no
-/// flush), and color label.
-fn spot_last(app: &Tern, rows: &[TabRow]) -> Option<Spot> {
-	let on = rows.iter().find(|r| r.on)?;
-	let root = app.tabbar.items.iter().find(|item| item.id == on.id)?.root;
-	Some(Spot { tab: on.id, rect: placed_last(app, root), color: on.color })
-}
-
-/// Rebuilds the tab buttons; the strip animates from tabs it showed
-/// ([`animate_tabs`]; the first showing just appears).
-fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
-	end_motion(app);
-	if let Some(before) = before.filter(|b| !b.is_empty() && !rows.is_empty()) {
-		animate_tabs(app, rows, before);
-	} else {
-		remount(app, rows, None, &HashMap::new());
-	}
-}
-
-/// Swaps the tab buttons for `rows`' (`before`: the rows they showed, whose
-/// decks the new ones animate from). The buttons of closed tabs that `was`
-/// places (by tab id) stay for their exit: lifted out of the strip,
-/// returned with their places, the open one still in the open tab's ink
-/// (`.on`; `.leaving` hides its own fill). The rest go (the strip holds
-/// nothing else:
-/// `end_motion` took the last motion's nodes).
-fn remount(
-	app: &mut Tern,
-	rows: &[TabRow],
-	before: Option<&[TabRow]>,
-	was: &HashMap<u64, Rect>,
-) -> Vec<(NodeId, Rect)> {
+fn patch_tabs(app: &mut Tern, rows: &[TabRow]) {
 	let host = app.tabbar.tabs;
-	let mut leaving = Vec::new();
-	for &Item { root: node, id, .. } in &app.tabbar.items {
-		match was
-			.get(&id)
-			.filter(|_| !rows.iter().any(|new| new.id == id))
-		{
-			Some(&r) => {
-				app.ui.add_class(node, "leaving");
-				app.ui.set_attr(node, "aria-hidden", "true");
-				app.ui.set_attr(node, "aria-selected", "false");
-				app.ui.set_attr(node, "disabled", true);
-				app.ui.lift(node);
-				leaving.push((node, r));
+	let patch = |doc: &mut Document, node, i: usize| {
+		let row = &rows[i];
+		tabrow::patch(doc, node, tabrow::Row {
+			tab:     row.id,
+			title:   &row.title,
+			named:   row.named,
+			labels:  &row.labels,
+			color:   row.color,
+			limits:  &row.limits,
+			deck:    &row.deck,
+			on:      row.on,
+			picked:  row.picked,
+			nth:     Some(i),
+			content: tabrow::Content::Bar {
+				faces: &row.faces,
+				sub:   &row.sub,
+				post:  i > 0 && rows[i - 1].on,
+				peer:  row.peer,
 			},
-			None => app.ui.remove(node),
-		}
-	}
-	let ui = &mut app.ui;
-	app.tabbar.items.clear();
-	for (i, row) in rows.iter().enumerate() {
-		let (index, id) = (row.index, row.id);
-		let super::tabrow::Row::Bar { root, icon: fc, title: nm, sub, limits: lim, meta: mk } =
-			super::tabrow::mount(ui, host, super::tabrow::Layout::Bar)
-		else {
-			unreachable!()
-		};
-		ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| click(app, index, ev));
-		number(ui, root, Some(mk), i);
-		close_button(ui, root, id);
-		super::tabcard::watch(ui, root, id, hint(i), List::Bar);
-		panedrag::attach_tab(ui, root, index);
-		ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			// A plain primary press selects on `on:click`, unless it drags
-			// the tab to another place.
-			if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.secondary)
-			{
-				tab_press(app, index, ev);
-			} else {
-				tabdrag::arm(app, List::Bar, id, ev);
-			}
 		});
-		let mut item = Item { root, id, nm, sub, mk, lim, fc, dk: None };
-		let old = before.and_then(|b| b.iter().find(|p| p.id == row.id));
-		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true);
-		app.tabbar.items.push(item);
-	}
-	stencil_kit::focus::rove(&mut app.ui, host);
-	leaving
+	};
+	app.ui.reconcile_children(
+		host,
+		rows.iter().enumerate().map(|(i, row)| (host, row.id, i)),
+		|doc, parent, &id, &i| {
+			let root = tabrow::mount(doc, parent, id, List::Bar);
+			patch(doc, root, i);
+			root
+		},
+		|doc, node, _, &i| patch(doc, node, i),
+	);
 }
 
 /// Positions `node` absolutely at `place`, in its parent's px.
-fn pin(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, place: Rect) {
+fn pin(ui: &mut Document, node: NodeId, place: Rect) {
 	ui.set_style(
 		node,
 		InlineStyle::new()
@@ -1387,93 +1310,6 @@ fn pin(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, place: Rect) {
 			.with(Property::Width, place.w)
 			.with(Property::Height, place.h),
 	);
-}
-
-/// Fills tab button `item` (the `i`th) with `row`; `post`: it follows the
-/// active tab; `old`: what the same tab showed before (its deck animates
-/// from that one's); `fresh`: the button was just mounted (else parts that
-/// match `old` stay as they are, and icons that only changed marks show
-/// them in place, [`deck::remark`]).
-fn fill(
-	ui: &mut stencil_ui::Ui<Tern>,
-	item: &mut Item,
-	row: &TabRow,
-	i: usize,
-	post: bool,
-	old: Option<&TabRow>,
-	fresh: bool,
-) {
-	let keys = hint(i);
-	let root = item.root;
-	ui.toggle_class(root, "on", row.on);
-	// `.picked`: picked with other tabs, which closing closes together.
-	ui.toggle_class(root, "picked", row.picked);
-	// `.post`: the tab right after the active one drops its leading
-	// hairline (layouts that separate tabs with one).
-	ui.toggle_class(root, "post", post);
-	ui.toggle_class(root, "working", row.deck.working());
-	// Another client changed it: one flash per change (the two classes
-	// alternate so each change restarts the animation).
-	if row.peer > 0 && old.is_none_or(|o| o.peer != row.peer) {
-		ui.add_class(root, "tn-pc");
-		ui.toggle_class(root, "odd", row.peer % 2 == 1);
-	}
-	ui.set_attr(root, "aria-selected", if row.on { "true" } else { "false" });
-	let cards = if row.faces.is_empty() {
-		&row.deck.cards
-	} else {
-		&row.faces
-	};
-	let limited = limits_text(&row.limits);
-	let spoken = format!("{}{}", deck::spoken(cards), spoken_limits(limited.as_deref()));
-	ui.set_attr(root, "aria-label", format!("{}{spoken}", row.title));
-	match &limited {
-		Some(l) => {
-			ui.remove_attr(item.lim, "hidden");
-			ui.set_attr(item.lim, "title", gauge_title(l));
-		},
-		None => ui.set_attr(item.lim, "hidden", true),
-	}
-	color(ui, root, row.color);
-	let name = row.named.then_some(&*row.title);
-	ui.set_attr(root, "title", tooltip(name, &keys, &row.labels, row.deck.mark()));
-	ui.set_text(item.nm, &row.title);
-	ui.set_text(item.sub, &row.sub);
-	let was = old.map(|o| &o.deck);
-	match (item.dk, was) {
-		(Some(dk), Some(was)) if !fresh && was.same_icons(&row.deck) => {
-			deck::remark(ui, dk, &row.deck.cards);
-		},
-		_ => {
-			if let Some(dk) = item.dk.take() {
-				ui.remove(dk);
-			}
-			let dk = deck::mount(ui, root, &row.deck, was);
-			let first = ui.children(root).first().copied();
-			ui.insert_before(root, dk, first);
-			item.dk = Some(dk);
-		},
-	}
-	match old {
-		Some(old) if !fresh && deck::same_icons(&old.faces, &row.faces) => {
-			deck::remark(ui, item.fc, &row.faces);
-		},
-		_ => {
-			ui.clear_children(item.fc);
-			if let Some((lead, others)) = row.faces.split_last() {
-				// Faces further from the title pulse earlier (deck.css).
-				for (i, card) in others.iter().enumerate() {
-					let face = deck::face(ui, item.fc, card);
-					ui.style(face).var("--ahead", others.len() - i);
-				}
-				let face = deck::face(ui, item.fc, lead);
-				ui.add_class(face, "lead");
-			}
-		},
-	}
-	if fresh {
-		meta(ui, item.mk, &keys);
-	}
 }
 
 /// Tab button `root`'s box in the strip's content coordinates (what an
@@ -1487,12 +1323,6 @@ fn place(app: &Tern, root: NodeId, zoom: Zoom) -> Rect {
 	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)) + shift, size)
 }
 
-/// [`place`] at the frame's zoom, flushing pending layout.
-fn placed(app: &mut Tern, root: NodeId) -> Rect {
-	let zoom = app.ui.zoom_of(app.tabbar.tabs);
-	place(app, root, zoom)
-}
-
 /// [`place`] at the window's zoom as last laid out, without flushing
 /// pending stage changes.
 fn placed_last(app: &Tern, root: NodeId) -> Rect {
@@ -1500,7 +1330,7 @@ fn placed_last(app: &Tern, root: NodeId) -> Rect {
 	place(app, root, Zoom::new(zoom.max(f32::EPSILON)))
 }
 
-/// Tab button `root`'s box where it shows: its [`placed`] box less the
+/// Tab button `root`'s box where it shows: its [`place`] box less the
 /// strip's scroll offset, flushing pending layout.
 fn seen(app: &mut Tern, root: NodeId) -> Rect {
 	let zoom = app.ui.zoom_of(app.tabbar.tabs);
@@ -1548,12 +1378,7 @@ fn pill(app: &Tern) -> Option<Pill> {
 /// goes from tab box `from` to `to`, no further than the fill reaches past
 /// the tab, as it fades and blurs ([`CARRY_MS`]). Its close button goes at
 /// once: the fill's tail narrows off it first.
-fn carry(
-	ui: &mut stencil_ui::Ui<Tern>,
-	motion: &mut Motion,
-	node: NodeId,
-	(from, to): (Rect, Rect),
-) {
+fn carry(ui: &mut Document, motion: &mut Motion, node: NodeId, (from, to): (Rect, Rect)) {
 	let d = (to.center() - from.center()) * CARRY;
 	let drift = Vec2::new(
 		d.x.clamp((to.x - from.x).min(0.0), (to.right() - from.right()).max(0.0)),
@@ -1583,8 +1408,7 @@ fn carry(
 	}
 }
 
-/// Rebuilds the tab buttons from `before` (the rows shown until now) to
-/// `rows`, FLIP from where they show ([`seen`]).
+/// Moves the retained buttons to `rows`, FLIP from where they show ([`seen`]).
 ///
 /// The strip scrolls to show the active tab at once; as every tab travels
 /// from where it showed, it seems to scroll there on their spring. Closed
@@ -1593,19 +1417,26 @@ fn carry(
 /// and jump back as they go). With some tab staying (tabs opened, closed or
 /// moved): the ones that stay slide to their new places on [`TAB_SPRING`],
 /// new ones' contents fade in drifting [`ARRIVE_DX`] px leftward, closed
-/// ones fade out where they showed ([`remount`]), and the active fill flows
-/// to the active tab ([`glide`]), from a closed tab too: its label goes
+/// ones fade out where they showed, and the active fill flows
+/// to the active tab ([`ride`]), from a closed tab too: its label goes
 /// after the fill ([`carry`]) unless a tab slides over where it showed. The
 /// strip keeps the room it showed on the first frame and gives it up on the
 /// tabs' spring, never ahead of the fill (shrunk at once, it cut a closed
 /// tab and the fill leaving it off). With none staying (another session's
 /// tabs): the old contents fade out, the strip rests empty a beat, and the
 /// new contents fade in; the fill is there at once.
-fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
+fn animate_tabs(app: &mut Tern, rows: &[TabRow]) {
 	let host = app.tabbar.tabs;
-	let swap = !rows
+	let old = buttons(app).collect::<Vec<_>>();
+	let mut active_was = spot_last(app);
+	let was: HashMap<u64, Rect> = old
 		.iter()
-		.any(|row| before.iter().any(|old| old.id == row.id));
+		.map(|&(id, node)| (id, seen(app, node)))
+		.collect();
+	if let Some(spot) = &mut active_was {
+		spot.rect = was[&spot.tab];
+	}
+	let swap = !rows.iter().any(|row| was.contains_key(&row.id));
 	let on = rows.iter().find(|row| row.on);
 	let mut motion = Motion::default();
 	let mut span = if swap {
@@ -1615,82 +1446,84 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	};
 	let mut active = None;
 	let mut shown = Vec::new();
-	let (leaving, active_was, old_size) = flip_keyed(
-		app,
-		FlipSpace::Measured(&mut seen),
-		|app: &Tern| -> Vec<(u64, NodeId)> {
-			app.tabbar
-				.items
-				.iter()
-				.map(|item| (item.id, item.root))
-				.collect()
-		},
-		|app, was| {
-			let zoom = app.ui.zoom_of(host);
-			let old_size = zoom.local_size(app.ui.client_size(host));
-			let leaving = remount(app, rows, Some(before), was);
-			if let Some(root) = active_root(app, rows) {
-				app.ui
-					.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+	let zoom = app.ui.zoom_of(host);
+	let old_size = zoom.local_size(app.ui.client_size(host));
+	// Mark departing rows as exits before keyed removal. Once reconciled
+	// the flight layer assumes their lifetime until its last spring lands.
+	let mut leaving = Vec::new();
+	for (id, node) in old {
+		if !rows.iter().any(|r| r.id == id) {
+			app.ui.add_class(node, "leaving");
+			app.ui
+				.exit_node(node, stencil_ui::ExitTransition::class("leaving"));
+			if app.ui.contains(node) {
+				app.ui.set_attr(node, "aria-hidden", "true");
+				app.ui.set_attr(node, "aria-selected", "false");
+				app.ui.set_attr(node, "disabled", true);
+				leaving.push((node, was[&id]));
 			}
-			let active_was = before.iter().find(|r| r.on).and_then(|r| {
-				let &rect = was.get(&r.id)?;
-				Some(Spot { tab: r.id, rect, color: r.color })
-			});
-			(leaving, active_was, old_size)
-		},
-		FlipMotion::Spring(TAB_SPRING, Fill::Backwards),
-		|app, tab| {
-			if let Some(row) = on.filter(|row| row.id == tab.key) {
-				active = Some(Spot { tab: row.id, rect: tab.to, color: row.color });
+		}
+	}
+	patch_tabs(app, rows);
+	for &(node, _) in &leaving {
+		app.ui.cancel_exit(node);
+		app.ui.lift(node);
+	}
+	stencil_kit::focus::rove(&mut app.ui, host);
+	if let Some(root) = active_root(app) {
+		app.ui
+			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+	}
+	let flip_motion = FlipMotion::Spring(TAB_SPRING, Fill::Backwards);
+	for (key, node) in buttons(app).collect::<Vec<_>>() {
+		let from = was.get(&key).copied();
+		let to = seen(app, node);
+		let travel = from.and_then(|from| flip_motion.play(&mut app.ui, node, from, to));
+		if let Some(row) = on.filter(|row| row.id == key) {
+			active = Some(Spot { tab: row.id, rect: to, color: row.color });
+		}
+		shown.push((key, node, from.unwrap_or(to), to));
+		if from.is_some() {
+			if let Some((anim, ms)) = travel {
+				motion.anims.push(anim);
+				span = span.max(ms);
 			}
-			shown.push((tab.key, tab.node, tab.from.unwrap_or(tab.to), tab.to));
-			if tab.from.is_some() {
-				if let Some((anim, ms)) = tab.travel {
-					motion.anims.push(anim);
-					span = span.max(ms);
-				}
-				return;
-			}
-			let (ui, root) = (&mut app.ui, tab.node);
-			// A new tab's contents come in; its fill (when active) is the
-			// gliding pill's, or there at once.
-			let (keys, t) = if swap {
-				let mut t = timing(SWAP_IN_MS, TimingFunction::EASE, Fill::Backwards);
-				t.delay = SWAP_OUT_MS + SWAP_GAP_MS;
-				(fade(0.0, 1.0), t)
-			} else {
-				let keys = frames([
-					Frame::new()
-						.set(Property::Transform, translate(ARRIVE_DX, 0.0))
-						.set(Property::Opacity, "0"),
-					Frame::new().at(0.6).set(Property::Opacity, "1"),
-					Frame::new()
-						.set(Property::Transform, translate(0.0, 0.0))
-						.set(Property::Opacity, "1"),
-				]);
-				(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))
-			};
-			for part in ui.children(root).to_vec() {
-				motion.anims.push(ui.animate(part, keys.clone(), t));
-			}
-		},
-	);
+			continue;
+		}
+		let ui = &mut app.ui;
+		// A new tab's contents come in; its fill (when active) is the
+		// gliding pill's, or there at once.
+		let (keys, t) = if swap {
+			let mut t = timing(SWAP_IN_MS, TimingFunction::EASE, Fill::Backwards);
+			t.delay = SWAP_OUT_MS + SWAP_GAP_MS;
+			(fade(0.0, 1.0), t)
+		} else {
+			let keys = frames([
+				Frame::new()
+					.set(Property::Transform, translate(ARRIVE_DX, 0.0))
+					.set(Property::Opacity, "0"),
+				Frame::new().at(0.6).set(Property::Opacity, "1"),
+				Frame::new()
+					.set(Property::Transform, translate(0.0, 0.0))
+					.set(Property::Opacity, "1"),
+			]);
+			(keys, timing(ARRIVE_MS, OUT, Fill::Backwards))
+		};
+		for part in ui.children(node).to_vec() {
+			motion.anims.push(ui.animate(part, keys.clone(), t));
+		}
+	}
 	let zoom = app.ui.zoom_of(host);
 	let size = zoom.local_size(app.ui.client_size(host));
 	let origin = scrolled(app, zoom);
 	let pill = pill(app);
+	// The tab the fill leaves, where it shows: one that stays slides from
+	// there; a closed one's last frame stays there.
+	let stays = |id: u64| button(app, id);
+	let left_root = active_was.and_then(|was| stays(was.tab));
+	let to_root = active.and_then(|on| stays(on.tab));
 	let ui = &mut app.ui;
-	// After the tabs, so the first tab stays the strip's first child.
-	let layer = ui!(ui, host => <span class="tb-view" aria-hidden="true"/>).root;
-	ui.set_style(
-		layer,
-		InlineStyle::new()
-			.with(Property::Left, origin.x)
-			.with(Property::Top, origin.y),
-	);
-	motion.view = Some((layer, origin));
-	motion.nodes.push(layer);
+	let layer = view(ui, host, &mut motion, origin);
 	let hand = match (active_was, active, pill) {
 		(Some(from), Some(to), Some(pill))
 			if !swap && (from.tab != to.tab || from.rect != to.rect) =>
@@ -1732,9 +1565,13 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			span = span.max(ms);
 		}
 	}
+	let mut left_root = left_root;
 	for (node, place) in leaving {
 		pin(ui, node, place);
 		ui.append(layer, node);
+		if ui.has_class(node, "on") {
+			left_root.get_or_insert(node);
+		}
 		let after = shown
 			.iter()
 			.any(|&(_, _, was, _)| was.x > place.x || was.y > place.y);
@@ -1747,60 +1584,54 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			.anims
 			.push(ui.animate(node, fade(1.0, 0.0), timing(ms, OUT, Fill::Forwards)));
 	}
-	let switched = if let Some((from, to, pill)) = hand {
+	let switched = if let Some((from, to, pill)) = hand
+		&& let Some(left) = left_root
+		&& let Some(to_root) = to_root
+	{
 		let labels = labels(ui, (from.tab, to.tab), shown);
-		span = span.max(glide(ui, host, pill, &mut motion, from, to, &labels));
+		span = span.max(ride(
+			ui,
+			host,
+			pill,
+			&mut motion,
+			(GlideFrom::Drawn(left), from),
+			(to_root, to),
+			&labels,
+		));
 		from.tab != to.tab
 	} else {
 		false
 	};
-	motion.timer = Some(ui.after(span, end_motion));
+	let bar = app.tabbar.bar;
+	motion.timer = Some(ui.after_for(bar, span, move |doc| {
+		doc.emit(bar, TabbarAction::EndMotion);
+	}));
 	app.tabbar.motion = Some(motion);
 	if switched && !super::stage::lagging(app) {
 		hold_motion(app);
 	}
 }
 
-/// Flows the active fill shaped `shape` from `from` to `to` as a `.tb-pill` in
-/// `motion`'s view, else in `host` (`.tb-tabs`; the places are in the px of
-/// the one it goes in), laid out over both places and shaped as a liquid
-/// body on its way ([`liquid_frames`]), the tabs' own fill hidden meanwhile
-/// (`.flying` on `host`). Its `.tb-fill` layers wear the old tab's color label
-/// and the new one's ([`color`]) and crossfade on the leading end's spring, so
-/// it hands back exactly the new tab's fill. Records it in `motion` (its
-/// [`Flow`] too) and returns how long it takes (ms).
-fn glide(
-	ui: &mut stencil_ui::Ui<Tern>,
-	host: NodeId,
-	shape: Pill,
+/// Fills the gliding `pill` with `.tb-fill` layers wearing the color labels
+/// of the tab it leaves and the one it reaches ([`color`]): the new one
+/// comes in over the old one's as that goes, on the leading end's spring
+/// (one layer, still, when their colors match). Returns how long that
+/// takes (ms; none without a fade).
+fn tint(
+	ui: &mut Document,
 	motion: &mut Motion,
-	from: Spot,
-	to: Spot,
-	labels: &[Label],
+	pill: NodeId,
+	(from, to): (Option<TabColor>, Option<TabColor>),
 ) -> f64 {
-	let (a, b) = (from.rect, to.rect);
-	let over = a.union(&b);
-	let into = motion.view.map_or(host, |(view, _)| view);
-	let pill = ui!(ui, into => <span class="tb-pill" aria-hidden="true"/>).root;
-	pin(ui, pill, over);
-	ui.add_class(host, "flying");
-	let ms = WAYS.1;
-	let keys = liquid_frames(over, (a, b), shape.radius(b));
-	let t = timing(ms, TimingFunction::Linear, Fill::Forwards);
-	let body = ui.animate(pill, keys, t);
-	motion.anims.push(body);
-	motion.nodes.push(pill);
-	motion.flow = Some(Flow { pill, body, shape, from: a, to });
-	ink(ui, motion, (a, b), labels, t);
-	// The new tab's fill comes in over the old one's as that goes (one
-	// layer, still, when their colors match).
-	let fades = from.color != to.color;
-	let mut span = ms;
-	for (tint, rise) in [(from.color, false), (to.color, true)] {
+	let fades = from != to;
+	let mut span: f64 = 0.0;
+	for (tint, rise) in [(from, false), (to, true)] {
 		if !fades && !rise {
 			continue;
 		}
-		let fill = ui!(ui, pill => <span class="tb-fill"/>).root;
+		let fill = ui.create(Tag::Span);
+		ui.append(pill, fill);
+		ui!(patch ui, fill => <span class="tb-fill"/>);
 		color(ui, fill, tint);
 		if fades {
 			let (keys, ms) = spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
@@ -1817,42 +1648,295 @@ fn glide(
 	span
 }
 
-/// Lands the fill on its way ([`Flow`]) where the tab it flows to is now,
-/// after a title or a status change moved or resized that tab: the fill
-/// goes on from the same point of its way to the tab's new box, rather
-/// than landing on the one the tab left and holding there over half its
-/// title until the motion ends.
-fn refit(app: &mut Tern) {
-	let Some(motion) = &app.tabbar.motion else {
-		return;
+/// The active fill's leading end as a layout travel ([`ride`]):
+/// [`TAB_SPRING`] as the engine's perceptual spring (ω = √529 = 23 rad/s,
+/// critically damped: a duration of 2π/ω), moving the fill's box by
+/// position alone so its liquid shape is never scaled.
+fn tab_flip() -> Flip {
+	Flip::spring(std::f64::consts::TAU / TAB_SPRING.0.sqrt() * 1000.0, 0.0).translate_only()
+}
+
+/// Lays a `.tb-view` over the strip's view in `host` (`.tb-tabs`; its
+/// scroll offset `origin`, px of [`place`]) for `motion`: what flies over
+/// the tabs (the riding fill, closed tabs' last frames) lies in it, clipped
+/// to what the strip shows and adding no room to scroll into. After the
+/// tabs, so the first tab stays the strip's first child.
+fn view(ui: &mut Document, host: NodeId, motion: &mut Motion, origin: Vec2) -> NodeId {
+	let layer = ui.create(Tag::Span);
+	ui.append(host, layer);
+	ui!(patch ui, layer => <span class="tb-view" aria-hidden="true"/>);
+	ui.set_style(
+		layer,
+		InlineStyle::new()
+			.with(Property::Left, origin.x)
+			.with(Property::Top, origin.y),
+	);
+	motion.view = Some((layer, origin));
+	motion.nodes.push(layer);
+	layer
+}
+
+/// Rides the active fill shaped `shape` from tab `from` (`.0`: where the
+/// tab it leaves shows, [`GlideFrom::Drawn`]) to tab button `to.0` in
+/// `motion`'s view ([`view`]), the tabs' own fill hidden meanwhile
+/// (`.flying` on `host`): a `.tb-glide` the layout pass lays over the tab
+/// it flows to, in the strip's other layer, and carries there by position
+/// on [`tab_flip`] ([`stencil_ui::Document::glide_from`]), turning from
+/// where it shows when the tab moves or resizes on the way, so nothing
+/// measures it or rewrites its way. Its `.tb-pill` body lies around the
+/// glide and takes the liquid shape in the glide's own frame, planned as
+/// each travel starts ([`retrace`]), at rest the glide's box until then.
+/// Its `.tb-fill` layers crossfade the color labels ([`tint`]): a retarget
+/// changes where it goes, never which tab, so their colors stay. The labels
+/// it passes take the open tab's ink ([`ink`], planned from the spots, and
+/// replanned from a retarget's travel). Records it in `motion` and returns
+/// how long it takes (ms).
+fn ride(
+	ui: &mut Document,
+	host: NodeId,
+	shape: Pill,
+	motion: &mut Motion,
+	(from, from_spot): (GlideFrom, Spot),
+	(to, to_spot): (NodeId, Spot),
+	labels: &[Label],
+) -> f64 {
+	let into = match motion.view {
+		Some((layer, _)) => layer,
+		None => host,
 	};
-	let Some(flow) = motion.flow else {
-		return;
-	};
-	let origin = motion.view.map_or(Vec2::ZERO, |(_, origin)| origin);
-	let Some(root) = app
-		.tabbar
-		.items
+	let flip = tab_flip();
+	let (a, b) = (from_spot.rect, to_spot.rect);
+	let radius = shape.radius(b);
+	// Room for the fill from any tab the strip shows, on every side (the
+	// way may run either way, and the leading box may set off wider than
+	// the glide it ends as): [`bodies`] holds the tail within [`REACH`] of
+	// smoothing (at most half a tab's height) of the leading box, no wider
+	// or taller than the widest and tallest tab. Each travel's plan grows
+	// it to what it really reaches ([`retrace`]).
+	let (wide, tall) = labels
 		.iter()
-		.find(|item| item.id == flow.to.tab)
-		.map(|item| item.root)
-	else {
+		.flat_map(|l| [l.from, l.to])
+		.chain([a, b])
+		.fold((0.0_f64, 0.0_f64), |(w, h), r| (w.max(f64::from(r.w)), h.max(f64::from(r.h))));
+	let smooth = (tall / 2.0).max(SMOOTH_MIN);
+	let swell = REACH * smooth + smooth / 4.0 + REACH_MARGIN;
+	let side = wide.max(tall) + swell;
+	let reach = Sides { left: side, top: side, right: side, bottom: side };
+	let glide = ui.create(Tag::Span);
+	ui.append(into, glide);
+	ui!(patch ui, glide => <span class="tb-glide" aria-hidden="true"/>);
+	let pill = ui!(retain ui, glide => <span class="tb-pill"/>);
+	let rest = || rest_shape(reach, f64::from(b.w), f64::from(b.h), radius);
+	ui.set_style(pill, reach.style());
+	let ms = WAYS.1;
+	let t = timing(ms, TimingFunction::Linear, Fill::Forwards);
+	let body = ui.animate(pill, frames([rest(), rest()]), t);
+	ui.set_state(glide, Ride { body, radius, reach, trail: Vec::new(), inks: Vec::new() });
+	ui.on_flip_travel(glide, move |doc, travel| retrace(doc, glide, pill, travel));
+	ui.glide_from(glide, from, to, flip);
+	ui.add_class(host, "flying");
+	motion.anims.push(body);
+	motion.nodes.push(glide);
+	motion.glide = Some(glide);
+	let inks = ink(ui, motion, (a, b), labels, t);
+	if let Some(ride) = ui.state_mut::<Ride>(glide) {
+		ride.inks = inks;
+	}
+	ms.max(tint(ui, motion, pill, (from_spot.color, to_spot.color)))
+}
+
+/// The least room the riding body keeps past what its plan reaches (px):
+/// the union's swell past its bodies and the drop shadow's contact.
+const REACH_MARGIN: f64 = 2.0;
+
+/// The fill at rest on a glide `w` × `h` (px) in a body reaching `reach`
+/// past it, corners `radius`.
+fn rest_shape(reach: Sides, w: f64, h: f64, radius: f64) -> Frame {
+	let body = format!(
+		"round-rect({} {} {} {} / {})",
+		px(reach.left),
+		px(reach.top),
+		px(w),
+		px(h),
+		px(radius)
+	);
+	Frame::new().set(stencil_effects::shape::property(), format!("shape-union({}, {body})", px(0.0)))
+}
+
+/// Plans the riding fill's liquid body (`pill` on `glide`, [`Ride`]) for a
+/// travel as it starts, the first or a retarget, from the travel itself:
+/// the leading end is the glide's box, `travel.flip`'s progress of the way
+/// from where it set off to where it goes (so its size grows as the layout
+/// pass moves it), and sits at the body's corner, reach in from its edges;
+/// the tail's box follows on [`TRAIL_SPRING`] after [`TRAIL_DELAY_MS`] from
+/// where it was (on a retarget, where the plan under way had it now, so
+/// head and tail turn together) to the box the glide goes to, narrowed and
+/// held in [`REACH`] of the leading box ([`bodies`]). The body's reach
+/// grows to what this plan reaches on each side (a wider tab, a longer
+/// way): far edges by its size, laid out on the next layout, which the
+/// plan's first frames (still where the fill was, inside the old reach) do
+/// not need; a near edge, past the bound [`ride`] gave it from every tab
+/// the strip showed (a tab grown wider than all of them), by moving its
+/// origin with a translation on the frame the plan starts, so what is
+/// drawn stays put ([`Sides::style`]). A retarget also replans the
+/// labels' ink from this travel ([`reink`]). Restarts the body's animation
+/// on the new plan (held with the travel when that waits).
+fn retrace(doc: &mut Document, glide: NodeId, pill: NodeId, travel: FlipTravel) {
+	let Some(ride) = doc.state::<Ride>(glide) else {
 		return;
 	};
-	let to = placed(app, root) - origin;
-	if to == flow.to.rect {
+	let (body, radius, held) = (ride.body, ride.radius, ride.reach);
+	let (from, to) = (travel.from.as_drect(), travel.to.as_drect());
+	let last = WAYS.0.len().saturating_sub(1);
+	let step = 1000.0 / SAMPLE_HZ;
+	// The tail's box when the travel sets off: the head's, or, on a
+	// retarget, where the plan under way had it.
+	let tail_from = travel
+		.retarget
+		.then(|| {
+			let at = doc.anim_current_time(body)?;
+			let i = ((at / step).round() as usize).min(ride.trail.len().checked_sub(1)?);
+			ride.trail.get(i).copied()
+		})
+		.flatten()
+		.unwrap_or(from);
+	let size = (from.w.min(to.w), to.h);
+	let mut trail = Vec::with_capacity(WAYS.0.len());
+	// Each sample's leading box, tail and smoothness, and what they reach
+	// past the glide (its box is `to`'s size wherever it is drawn).
+	let mut need = Sides::default();
+	let plan: Vec<(DRect, DRect, f64)> = WAYS
+		.0
+		.iter()
+		.enumerate()
+		.map(|(i, &(_, behind))| {
+			let (lead, behind) = if i == last {
+				(1.0, 1.0)
+			} else {
+				(f64::from(travel.flip.progress(i as f64 * step)), behind)
+			};
+			let base = between(tail_from, to, behind);
+			trail.push(base);
+			let (head, tail, smooth) = bodies(between(from, to, lead), base, size);
+			let swell = smooth / 4.0 + REACH_MARGIN;
+			let (x, y) = (tail.x - head.x, tail.y - head.y);
+			need = need.max(Sides {
+				left:   -x + swell,
+				top:    -y + swell,
+				right:  (x + tail.w).max(head.w) - to.w + swell,
+				bottom: (y + tail.h).max(head.h) - to.h + swell,
+			});
+			(head, tail, smooth)
+		})
+		.collect();
+	let reach = held.max(need);
+	let keys: Vec<KeyframeSpec> = plan
+		.iter()
+		.map(|&(head, tail, smooth)| {
+			let round = |r: DRect| {
+				format!(
+					"round-rect({} {} {} {} / {})",
+					px(reach.left + r.x - head.x),
+					px(reach.top + r.y - head.y),
+					px(r.w),
+					px(r.h),
+					px(radius)
+				)
+			};
+			Frame::new()
+				.set(
+					stencil_effects::shape::property(),
+					format!("shape-union({}, {}, {})", px(smooth), round(head), round(tail)),
+				)
+				.into()
+		})
+		.collect();
+	let inks = match doc.state_mut::<Ride>(glide) {
+		Some(ride) => {
+			ride.trail = trail;
+			ride.reach = reach;
+			if travel.retarget {
+				ride.inks.clone()
+			} else {
+				Vec::new()
+			}
+		},
+		None => return,
+	};
+	if !doc.contains(pill) {
 		return;
 	}
-	let over = flow.from.union(&to);
-	let keys = liquid_frames(over, (flow.from, to), flow.shape.radius(to));
-	pin(&mut app.ui, flow.pill, over);
-	app.ui.anim_set_keyframes(flow.body, keys);
-	if let Some(motion) = &mut app.tabbar.motion {
-		motion.flow = Some(Flow { to: Spot { rect: to, ..flow.to }, ..flow });
+	if reach != held {
+		doc.set_style(pill, reach.style());
+	}
+	doc.anim_set_keyframes(body, keys);
+	doc.anim_seek(body, 0.0);
+	doc.anim_play(body);
+	if travel.deferred {
+		doc.anim_defer_start(body);
+	}
+	if travel.retarget {
+		let heads: Vec<DRect> = plan.iter().map(|&(head, ..)| head).collect();
+		let inks = reink(doc, inks, &heads, travel.deferred);
+		if let Some(ride) = doc.state_mut::<Ride>(glide) {
+			ride.inks = inks;
+		}
 	}
 }
 
-/// A tab's label as the gliding fill passes over it ([`glide`], [`ink`]):
+/// Replans the ink of the labels a retargeted fill may pass ([`Ink`]) from
+/// its new travel, the leading box per sample `heads` (the travel's px):
+/// each label, where it is laid out now in the same px, takes the open
+/// tab's ink as much as the fill covers it, frame for frame with the
+/// body's new plan; a label it now reaches gets an ink of its own, one
+/// already inked restarts on the new plan. Returns the inks as they are.
+fn reink(doc: &mut Document, mut inks: Vec<Ink>, heads: &[DRect], deferred: bool) -> Vec<Ink> {
+	let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
+	let root = doc.root();
+	let restart = |doc: &mut Document,
+	               anim: Option<AnimId>,
+	               node: NodeId,
+	               keys: Vec<KeyframeSpec>| match anim {
+		Some(anim) => {
+			doc.anim_set_keyframes(anim, keys);
+			doc.anim_seek(anim, 0.0);
+			doc.anim_play(anim);
+			if deferred {
+				doc.anim_defer_start(anim);
+			}
+			anim
+		},
+		None => {
+			let anim = doc.animate(node, keys, t);
+			if deferred {
+				doc.anim_defer_start(anim);
+			}
+			anim
+		},
+	};
+	for ink in &mut inks {
+		if !doc.contains(ink.root) || !doc.layout_ready(ink.root) {
+			continue;
+		}
+		let at = doc.offset_in(ink.root, root);
+		let size = doc.box_size(ink.root);
+		let label =
+			DRect::new(f64::from(at.x), f64::from(at.y), f64::from(size.w), f64::from(size.h));
+		let covers: Vec<f64> = heads.iter().map(|&head| covered(head, label)).collect();
+		if ink.color.is_none() && !ink.end && covers.iter().all(|&c| c <= 0.0) {
+			continue;
+		}
+		ink.color = Some(restart(doc, ink.color, ink.root, ink_keys(&covers)));
+		if let (true, Some(close)) = (ink.end, ink.close)
+			&& doc.contains(close)
+		{
+			ink.shown = Some(restart(doc, ink.shown, close, shown_keys(&covers)));
+		}
+	}
+	inks
+}
+
+/// A tab's label as the gliding fill passes over it ([`ride`], [`ink`]):
 /// its button, its close button, the box it travels from and the one it
 /// travels to on [`TAB_SPRING`] (both the fill's px), and whether the fill
 /// sets off from it or lands on it.
@@ -1871,7 +1955,7 @@ struct Label {
 }
 
 /// The close glyph follows the active fill on a switch or a close.
-fn tab_close_button(ui: &stencil_ui::Ui<Tern>, root: NodeId) -> Option<NodeId> {
+fn tab_close_button(ui: &Document, root: NodeId) -> Option<NodeId> {
 	ui.children(root)
 		.iter()
 		.copied()
@@ -1881,7 +1965,7 @@ fn tab_close_button(ui: &stencil_ui::Ui<Tern>, root: NodeId) -> Option<NodeId> {
 /// The labels of `tabs` (id, button, the box it travels from and to) the
 /// fill from tab `ends.0` to tab `ends.1` may pass over.
 fn labels(
-	ui: &stencil_ui::Ui<Tern>,
+	ui: &Document,
 	ends: (u64, u64),
 	tabs: impl IntoIterator<Item = (u64, NodeId, Rect, Rect)>,
 ) -> Vec<Label> {
@@ -1906,57 +1990,88 @@ fn labels(
 /// switch underneath lands with the motion's end (`.flying` holds the
 /// tabs' own transitions).
 fn ink(
-	ui: &mut stencil_ui::Ui<Tern>,
+	ui: &mut Document,
 	motion: &mut Motion,
 	(from, to): (Rect, Rect),
 	labels: &[Label],
 	t: stencil_ui::anim::Timing,
-) {
-	// A travel from box `a` to `b` as its start and its way, and the box `x`
-	// of the way along it.
-	let travel = |a: Rect, b: Rect| {
-		let a = DVec4::from(a.as_drect().to_array());
-		(a, DVec4::from(b.as_drect().to_array()) - a)
-	};
-	let along = |(a, d): (DVec4, DVec4), x: f64| DRect::from((a + d * x).to_array());
-	let fill = travel(from, to);
-	// How much of a label `x` of the way along its travel the fill covers.
-	let cover = |x: f64, tab: (DVec4, DVec4)| {
-		let l = along(fill, x);
-		let r = along(tab, x);
-		let ix = (l.x + l.w).min(r.x + r.w) - l.x.max(r.x);
-		let iy = (l.y + l.h).min(r.y + r.h) - l.y.max(r.y);
-		if r.w <= 0.0 || r.h <= 0.0 {
-			0.0
-		} else {
-			(ix.max(0.0) * iy.max(0.0) / (r.w * r.h)).clamp(0.0, 1.0)
-		}
-	};
+) -> Vec<Ink> {
+	let (from, to) = (from.as_drect(), to.as_drect());
+	let mut inks = Vec::with_capacity(labels.len());
 	for label in labels {
-		let tab = travel(label.from, label.to);
-		let covers: Vec<f64> = WAYS.0.iter().map(|&(x, _)| cover(x, tab)).collect();
+		let (a, b) = (label.from.as_drect(), label.to.as_drect());
+		let covers: Vec<f64> = WAYS
+			.0
+			.iter()
+			.map(|&(x, _)| covered(between(from, to, x), between(a, b, x)))
+			.collect();
+		let mut ink =
+			Ink { root: label.root, close: label.close, end: label.end, color: None, shown: None };
 		if !label.end && covers.iter().all(|&c| c <= 0.0) {
+			inks.push(ink);
 			continue;
 		}
-		let color = frames(covers.iter().map(|c| {
-			Frame::new().set(
-				Property::Color,
-				format!(
-					"color-mix(in oklab, var(--tt-ink, var(--t2)), var(--tt-ink-on, var(--t1)) {:.1}%)",
-					c * 100.0
-				),
-			)
-		}));
-		motion.anims.push(ui.animate(label.root, color, t));
+		let color = ui.animate(label.root, ink_keys(&covers), t);
+		motion.anims.push(color);
+		ink.color = Some(color);
 		if let (true, Some(close)) = (label.end, label.close) {
-			let shown = frames(
-				covers
-					.iter()
-					.map(|c| Frame::new().set(Property::Opacity, format!("{c:.3}"))),
-			);
-			motion.anims.push(ui.animate(close, shown, t));
+			let shown = ui.animate(close, shown_keys(&covers), t);
+			motion.anims.push(shown);
+			ink.shown = Some(shown);
 		}
+		inks.push(ink);
 	}
+	inks
+}
+
+/// A label the riding fill may pass ([`ink`]): its nodes, whether the fill
+/// leaves or reaches its tab, and the animations inking it, if any yet.
+#[derive(Clone, Copy, Debug)]
+struct Ink {
+	/// `.tt`.
+	root:  NodeId,
+	/// Its `.tn-tx`.
+	close: Option<NodeId>,
+	/// The tab the fill leaves or reaches.
+	end:   bool,
+	/// Its ink.
+	color: Option<AnimId>,
+	/// Its close button's.
+	shown: Option<AnimId>,
+}
+
+/// How much of box `label` box `fill` covers (0–1).
+fn covered(fill: DRect, label: DRect) -> f64 {
+	if label.w <= 0.0 || label.h <= 0.0 {
+		return 0.0;
+	}
+	let ix = (fill.x + fill.w).min(label.x + label.w) - fill.x.max(label.x);
+	let iy = (fill.y + fill.h).min(label.y + label.h) - fill.y.max(label.y);
+	(ix.max(0.0) * iy.max(0.0) / (label.w * label.h)).clamp(0.0, 1.0)
+}
+
+/// A label's ink, a keyframe per cover in `covers`: its rest ink mixed
+/// toward the open tab's as much as it is covered.
+fn ink_keys(covers: &[f64]) -> Vec<KeyframeSpec> {
+	frames(covers.iter().map(|c| {
+		Frame::new().set(
+			Property::Color,
+			format!(
+				"color-mix(in oklab, var(--tt-ink, var(--t2)), var(--tt-ink-on, var(--t1)) {:.1}%)",
+				c * 100.0
+			),
+		)
+	}))
+}
+
+/// A close button showing as much as its tab is covered, a keyframe per
+/// cover in `covers`.
+fn shown_keys(covers: &[f64]) -> Vec<KeyframeSpec> {
+	frames(
+		covers
+			.iter()
+			.map(|c| Frame::new().set(Property::Opacity, format!("{c:.3}"))),
+	)
 }
 
 /// The fill's way, a sample per 120 Hz frame: how far along its leading
@@ -1982,36 +2097,35 @@ static WAYS: LazyLock<(Vec<(f64, f64)>, f64)> = LazyLock::new(|| {
 	(ways, t * 1000.0)
 });
 
-/// The liquid fill's keyframes (one per sample of [`WAYS`]) from tab box
-/// `from` to `to` in a `.tb-pill` laid out at `over` with corners `radius`
-/// (px); the last frame is exactly `to`.
-fn liquid_frames(over: Rect, ends: (Rect, Rect), radius: f64) -> Vec<KeyframeSpec> {
-	WAYS
-		.0
-		.iter()
-		.map(|&way| liquid(over, ends, way, radius).into())
-		.collect()
+/// The box `x` of the way from `a` to `b`.
+fn between(a: DRect, b: DRect, x: f64) -> DRect {
+	let (a, b) = (DVec4::from(a.to_array()), DVec4::from(b.to_array()));
+	DRect::from((a + (b - a) * x).to_array())
 }
 
 /// The liquid fill's two bodies with its leading end `lead` and its
 /// trailing end `trail` of the way from tab box `from` to `to` (in their
-/// px), and the smoothness of their union (px): the leading box and the
-/// tail, whose smoothness (up to half the tab's height half a tab's width
-/// apart) and [`TAIL`] (in full a tab's width apart) grow with how far
-/// apart the ends are, the tail held within [`REACH`] of the leading box.
+/// px), and the smoothness of their union (px) ([`bodies`]).
 fn drops((from, to): (Rect, Rect), (lead, trail): (f64, f64)) -> (DRect, DRect, f64) {
-	let (a, b) = (DVec4::from(from.as_drect().to_array()), DVec4::from(to.as_drect().to_array()));
-	let at = |x: f64| DRect::from((a + (b - a) * x).to_array());
-	let lead_box = at(lead);
-	let trail_box = at(trail);
+	let (a, b) = (from.as_drect(), to.as_drect());
+	bodies(between(a, b, lead), between(a, b, trail), (a.w.min(b.w), b.h))
+}
+
+/// The liquid fill's two bodies from its leading box `lead_box` and its
+/// tail's unnarrowed box `trail_box`, on a way between tabs at least
+/// `size.0` wide that ends on one `size.1` high, and the smoothness of
+/// their union (px): the leading box and the tail, whose smoothness (up
+/// to half the tab's height half a tab's width apart) and [`TAIL`] (in
+/// full a tab's width apart) grow with how far apart the ends are, the
+/// tail held within [`REACH`] of the leading box.
+fn bodies(lead_box: DRect, trail_box: DRect, (narrow, high): (f64, f64)) -> (DRect, DRect, f64) {
 	let d = lead_box.center() - trail_box.center();
 	let apart = d.length();
-	let stretch = (apart / f64::from(from.w.min(to.w))).min(1.0);
+	let stretch = (apart / narrow.max(1.0)).min(1.0);
 	// Never sharper than SMOOTH_MIN once the ends part by a couple of px:
 	// two rectangles a pixel off each other in a near-sharp union show a
 	// step where they meet. Exactly one tab at rest (k 0).
-	let smooth =
-		((2.0 * stretch).min(1.0) * f64::from(to.h) / 2.0).max(SMOOTH_MIN * (apart / 2.0).min(1.0));
+	let smooth = ((2.0 * stretch).min(1.0) * high / 2.0).max(SMOOTH_MIN * (apart / 2.0).min(1.0));
 	let (nw, nh) = (trail_box.w * (1.0 - TAIL.0 * stretch), trail_box.h * (1.0 - TAIL.1 * stretch));
 	let reach = f64::midpoint(lead_box.w, nw) + REACH * smooth;
 	let pull = if apart > reach {
@@ -2021,25 +2135,6 @@ fn drops((from, to): (Rect, Rect), (lead, trail): (f64, f64)) -> (DRect, DRect, 
 	};
 	let c = trail_box.center() + d * pull;
 	(lead_box, DRect::new(c.x - nw / 2.0, c.y - nh / 2.0, nw, nh), smooth)
-}
-
-/// The liquid fill's frame with its leading end and its trailing end `way`
-/// of the way from tab box `ends.0` to `ends.1`, as a `-stencil-shape` in
-/// the px of a pill laid out at `over`: its two bodies ([`drops`]) as
-/// rounded rectangles (corners `radius`) in a smooth union, so the fill is
-/// exactly the tab at rest, one stretched body on a short way and a body
-/// that necks (never parting) on a long one.
-fn liquid(over: Rect, ends: (Rect, Rect), way: (f64, f64), radius: f64) -> Frame {
-	let origin = over.as_drect().origin();
-	let (lead, tail, smooth) = drops(ends, way);
-	let round = |r: DRect| {
-		let r = r - origin;
-		format!("round-rect({} {} {} {} / {})", px(r.x), px(r.y), px(r.w), px(r.h), px(radius))
-	};
-	Frame::new().set(
-		stencil_effects::shape::property(),
-		format!("shape-union({}, {}, {})", px(smooth), round(lead), round(tail)),
-	)
 }
 
 /// An opacity fade `from` → `to`.
@@ -2069,6 +2164,11 @@ pub(super) fn hold_motion(app: &mut Tern) {
 	for &anim in &motion.anims {
 		ui.anim_defer_start(anim);
 	}
+	// The fill's travel too, under way or about to start in this layout:
+	// its shape keeps pace with it.
+	if let Some(glide) = motion.glide {
+		ui.defer_flip(glide);
+	}
 	let end = |anim: AnimId| ui.anim_duration(anim).unwrap_or(0.0);
 	let Some(last) = motion
 		.anims
@@ -2079,9 +2179,38 @@ pub(super) fn hold_motion(app: &mut Tern) {
 		return;
 	};
 	if let Some(timer) = motion.timer.take() {
-		ui.cancel_timer(timer);
+		ui.cancel_timer_for(tabbar.bar, timer);
 	}
-	ui.on_finish(last, end_motion);
+	ui.on_finish(last, |doc| super::defer(doc, end_motion_when_landed));
+}
+
+/// Ends the strip's motion ([`end_motion`]) once its fill has landed: a
+/// retarget restarts the fill's plan ([`retrace`]), so while its body runs
+/// the end waits for what is left of it.
+fn end_motion_when_landed(app: &mut Tern) {
+	let left = app
+		.tabbar
+		.motion
+		.as_ref()
+		.and_then(|m| m.glide)
+		.and_then(|glide| app.ui.state::<Ride>(glide))
+		.and_then(|ride| {
+			let at = app.ui.anim_current_time(ride.body)?;
+			let all = app.ui.anim_duration(ride.body)?;
+			(at < all).then_some(all - at)
+		});
+	match left {
+		Some(ms) => {
+			let bar = app.tabbar.bar;
+			let timer = app.ui.after_for(bar, ms, move |doc| {
+				doc.emit(bar, TabbarAction::EndMotion);
+			});
+			if let Some(motion) = &mut app.tabbar.motion {
+				motion.timer = Some(timer);
+			}
+		},
+		None => end_motion(app),
+	}
 }
 
 /// Ends the strip's motion: the fill hands back to the active tab, closed
@@ -2091,9 +2220,25 @@ pub(super) fn end_motion(app: &mut Tern) {
 		return;
 	};
 	if let Some(timer) = motion.timer {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(app.tabbar.bar, timer);
 	}
 	for anim in motion.anims {
+		app.ui.anim_cancel(anim);
+	}
+	// Inks a retarget started on labels it newly reached ([`reink`]).
+	let inks: Vec<AnimId> = motion
+		.glide
+		.and_then(|glide| app.ui.state::<Ride>(glide))
+		.map(|ride| {
+			ride
+				.inks
+				.iter()
+				.flat_map(|ink| [ink.color, ink.shown])
+				.flatten()
+				.collect()
+		})
+		.unwrap_or_default();
+	for anim in inks {
 		app.ui.anim_cancel(anim);
 	}
 	for node in motion.nodes {
@@ -2106,7 +2251,7 @@ pub(super) fn end_motion(app: &mut Tern) {
 mod tests {
 	use std::path::PathBuf;
 
-	use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
+	use stencil_ui::{InputEvent, Modifiers, Pointer};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -2125,15 +2270,19 @@ mod tests {
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let to = |app: &mut Tern, x: f32, y: f32| {
 			let ev = InputEvent::PointerMove { x, y, pointer, mods };
-			Ui::handle_input(app, ev);
+			app.ui.handle_input(ev);
+			app.drain_deferred();
 		};
 		to(&mut app, 300.0, 300.0);
 		typed(&mut app);
-		assert!(app.tabbar.typing, "typing hid the pill");
+		assert!(app.ui.has_class(strip(&app), "tn-typing"), "typing hid the pill");
 		to(&mut app, 300.0, 300.0);
-		assert!(app.tabbar.typing, "a repeated move where the pointer rests keeps it hidden");
+		assert!(
+			app.ui.has_class(strip(&app), "tn-typing"),
+			"a repeated move where the pointer rests keeps it hidden"
+		);
 		to(&mut app, 302.0, 300.0);
-		assert!(!app.tabbar.typing, "moving the pointer brings it back");
+		assert!(!app.ui.has_class(strip(&app), "tn-typing"), "moving the pointer brings it back");
 	}
 
 	/// Float's compact terminal takes the bar's strip back while the pill
@@ -2147,13 +2296,189 @@ mod tests {
 		app.render();
 		app.ui.update(1000.0);
 		let stage = app.stage.root();
-		let bar = app.ui.rect(app.tabbar.bar).h;
+		let bar = app.ui.rect(app.tabbar.bar).raw().h;
 		typed(&mut app);
 		app.ui.update(2000.0);
-		assert_eq!(app.ui.rect(stage).y, 0.0, "without controls the terminal takes the strip");
+		assert_eq!(app.ui.rect(stage).raw().y, 0.0, "without controls the terminal takes the strip");
 		super::super::csd::force(&mut app, stencil_chrome::controls::Controls::Lights);
 		app.ui.update(3000.0);
-		assert!(app.tabbar.typing, "the pill stays hidden");
-		assert!(bar > 0.0 && app.ui.rect(stage).y >= bar, "the terminal starts under the lights");
+		assert!(app.ui.has_class(strip(&app), "tn-typing"), "the pill stays hidden");
+		assert!(
+			bar > 0.0 && app.ui.rect(stage).raw().y >= bar,
+			"the terminal starts under the lights"
+		);
+	}
+
+	/// Selecting another tab flows the fill on the shared layout motion: it
+	/// sets off from the tab left, the layout pass carries it to the one
+	/// selected without a measurement, and the strip's one Tab stop moves
+	/// with the selection.
+	#[test]
+	fn a_selection_glides_the_fill_on_the_layout_pass() {
+		let settings = Settings { layout: Layout::Float, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.session.new_tab();
+		app.render();
+		app.ui.update(1000.0);
+		let roots: Vec<NodeId> = buttons(&app).map(|(_, node)| node).collect();
+		assert_eq!(roots.len(), 2);
+		let active = app.session.tab().map(|t| t.id);
+		let left = buttons(&app)
+			.position(|(id, _)| Some(id) == active)
+			.expect("an active tab");
+		let picked = 1 - left;
+		select(&mut app, picked);
+		app.ui.update(1000.0);
+		let (from, to) = (app.ui.rect(roots[left]).raw(), app.ui.rect(roots[picked]).raw());
+		let glide = app
+			.tabbar
+			.motion
+			.as_ref()
+			.and_then(|m| m.glide)
+			.expect("a selection glides its fill");
+		let layer = app.ui.parent(glide).expect("the fill rides in a layer");
+		assert!(
+			app.ui.has_class(layer, "tb-view") && app.ui.parent(layer) == Some(app.tabbar.tabs),
+			"in the strip's view, beside the tabs it covers"
+		);
+		let start = app.ui.rect_now(glide).raw();
+		assert!(
+			(start.x - from.x).abs() < 1.0 && (start.w - to.w).abs() < 0.5,
+			"it sets off from the tab left at the size of the one selected: {start:?} {from:?}"
+		);
+		app.ui.update(3000.0);
+		let end = app.ui.rect_now(glide).raw();
+		assert!((end.x - to.x).abs() < 0.5 && (end.y - to.y).abs() < 0.5, "{end:?} vs {to:?}");
+		let stop = |app: &Tern, n: NodeId| {
+			app.ui
+				.attr(n, "tabindex")
+				.and_then(|v| v.text().map(|t| t.to_string()))
+		};
+		assert_eq!(
+			stop(&app, roots[picked]).as_deref(),
+			Some("0"),
+			"the Tab stop moves with the selection"
+		);
+		assert_eq!(stop(&app, roots[left]).as_deref(), Some("-1"));
+	}
+
+	/// A travel that turns mid-flight (its tab resized on the way) plans
+	/// the fill's tail from where the plan under way had it, not from the
+	/// head: head and tail turn together instead of the tail snapping in.
+	#[test]
+	fn a_retargeted_ride_picks_its_tail_up_where_it_trails() {
+		let (mut doc, glide, pill, anim) = riding(Vec::new());
+		let travel = |from: Rect, to: Rect, retarget: bool| FlipTravel {
+			from,
+			to,
+			effect: anim,
+			flip: tab_flip(),
+			retarget,
+			deferred: false,
+		};
+		let (a, b) = (Rect::new(0.0, 0.0, 80.0, 24.0), Rect::new(240.0, 0.0, 80.0, 24.0));
+		retrace(&mut doc, glide, pill, travel(a, b, false));
+		let first = doc.state::<Ride>(glide).expect("the ride").trail.clone();
+		assert_eq!(first.len(), WAYS.0.len());
+		assert!(first[0].x.abs() < 1e-6, "a fresh tail sets off with the head");
+		assert!((first[first.len() - 1].x - 240.0).abs() < 1e-6);
+		doc.update(100.0);
+		let at = doc.anim_current_time(anim).unwrap_or(0.0);
+		let then = first[((at * SAMPLE_HZ / 1000.0).round() as usize).min(first.len() - 1)];
+		let (drawn, moved) = (Rect::new(150.0, 0.0, 80.0, 24.0), Rect::new(260.0, 0.0, 100.0, 24.0));
+		retrace(&mut doc, glide, pill, travel(drawn, moved, true));
+		let second = doc.state::<Ride>(glide).expect("the ride").trail.clone();
+		assert!(
+			(second[0].x - then.x).abs() < 1e-6 && (second[0].x - 150.0).abs() > 1.0,
+			"the tail turns from where it trailed ({}), not the head (150): {}",
+			then.x,
+			second[0].x
+		);
+		let end = second[second.len() - 1];
+		assert!((end.x - 260.0).abs() < 1e-6 && (end.w - 100.0).abs() < 1e-6, "{end:?}");
+	}
+
+	/// A ride on a bare document: a glide and its body, resting in a small
+	/// reach, its [`Ride`] holding `inks`; and the body's animation.
+	fn riding(inks: Vec<Ink>) -> (Document, NodeId, NodeId, AnimId) {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let glide = doc.create(stencil_ui::Tag::Span);
+		let pill = doc.create(stencil_ui::Tag::Span);
+		doc.append(body, glide);
+		doc.append(glide, pill);
+		let reach = Sides { left: 20.0, top: 20.0, right: 20.0, bottom: 20.0 };
+		let t = timing(WAYS.1, TimingFunction::Linear, Fill::Forwards);
+		let rest = || rest_shape(reach, 80.0, 24.0, 12.0);
+		let anim = doc.animate(pill, frames([rest(), rest()]), t);
+		doc.set_state(glide, Ride { body: anim, radius: 12.0, reach, trail: Vec::new(), inks });
+		(doc, glide, pill, anim)
+	}
+
+	/// A retarget to a far tab several times as wide: the body's reach grows
+	/// to hold every frame of the new plan (the tail trailing a wide leading
+	/// box a long way), and a label the fill now reaches takes ink from the
+	/// same travel, where no ink was planned before.
+	#[test]
+	fn a_much_wider_retarget_grows_the_body_and_inks_what_it_now_reaches() {
+		let label = |doc: &mut Document| {
+			let n = doc.create(stencil_ui::Tag::Div);
+			doc.set_style(n, "position:absolute;left:600px;top:0;width:300px;height:24px");
+			let body = doc.body();
+			doc.append(body, n);
+			n
+		};
+		let (mut doc, glide, pill, anim) = riding(Vec::new());
+		let far = label(&mut doc);
+		doc.update(0.0);
+		if let Some(ride) = doc.state_mut::<Ride>(glide) {
+			ride.inks = vec![Ink { root: far, close: None, end: false, color: None, shown: None }];
+		}
+		let travel = |from: Rect, to: Rect, retarget: bool| FlipTravel {
+			from,
+			to,
+			effect: anim,
+			flip: tab_flip(),
+			retarget,
+			deferred: false,
+		};
+		let (a, b) = (Rect::new(0.0, 0.0, 80.0, 24.0), Rect::new(160.0, 0.0, 80.0, 24.0));
+		retrace(&mut doc, glide, pill, travel(a, b, false));
+		let before = doc.state::<Ride>(glide).expect("the ride").reach;
+		doc.update(80.0);
+		let (drawn, wide) = (Rect::new(100.0, 0.0, 80.0, 24.0), Rect::new(600.0, 0.0, 300.0, 24.0));
+		retrace(&mut doc, glide, pill, travel(drawn, wide, true));
+		let ride = doc.state::<Ride>(glide).expect("the ride");
+		let reach = ride.reach;
+		assert!(
+			reach.left > before.left,
+			"the tail trails further than the first plan's room: {reach:?}"
+		);
+		// Every frame of the new plan lies inside the body: the glide's box
+		// (the wide tab's size wherever it is drawn) and the reach around it.
+		let (from, to) = (drawn.as_drect(), wide.as_drect());
+		let step = 1000.0 / SAMPLE_HZ;
+		let last = ride.trail.len() - 1;
+		for (i, &base) in ride.trail.iter().enumerate() {
+			let lead = if i == last {
+				1.0
+			} else {
+				f64::from(tab_flip().progress(i as f64 * step))
+			};
+			let (head, tail, _) = bodies(between(from, to, lead), base, (from.w.min(to.w), to.h));
+			for r in [head, tail] {
+				let (x, y) = (r.x - head.x, r.y - head.y);
+				assert!(
+					x >= -reach.left
+						&& y >= -reach.top
+						&& x + r.w <= to.w + reach.right
+						&& y + r.h <= to.h + reach.bottom,
+					"frame {i}: {r:?} past {reach:?} around the glide at {head:?}"
+				);
+			}
+		}
+		let ink = ride.inks[0];
+		assert!(ink.color.is_some(), "the label the fill now reaches is inked from the new travel");
 	}
 }

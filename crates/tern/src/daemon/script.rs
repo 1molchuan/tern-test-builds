@@ -1664,7 +1664,7 @@ impl Script {
 				sqlite: None,
 				notebook: None,
 				disasm: None,
-			explorer: None,
+				explorer: None,
 				board: None,
 				canvas: None,
 				screen: None,

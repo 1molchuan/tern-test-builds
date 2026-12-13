@@ -16,13 +16,10 @@
    keys (.ek-mine, html.ek-two) ride a second row over the eight, scrolling
    sideways when they outgrow it. */
 
-html.tn-touch {
-	/* the bar */
-	--ek-bar: 48px;
+@layer defaults;
 
-	#panel.ph-keys {
-		bottom: var(--ek-bar);
-	}
+@scope (html.tn-touch) {
+	:scope {
 	#tn-ph-keys {
 		position: fixed;
 		z-index: 30;
@@ -45,7 +42,6 @@ html.tn-touch {
 	}
 	/* two rows: the user's keys over the eight */
 	&.ek-two {
-		--ek-bar: 96px;
 		#tn-ph-keys {
 			grid-template-rows: 44px 44px;
 			row-gap: 4px;
@@ -262,5 +258,6 @@ html.tn-touch {
 	.ek-ctl.ek-locked .ek-lock {
 		opacity: 1;
 		transform: none;
+	}
 	}
 }

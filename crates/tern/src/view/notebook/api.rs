@@ -15,7 +15,7 @@ use crate::{plugins::pending, view::Tern};
 fn view(app: &Tern, id: u64) -> Result<&NotebookView, String> {
 	let view = app
 		.stage
-		.notebook(id)
+		.registered::<NotebookView>(id)
 		.ok_or_else(|| tr!("blocks.notebook.no_notebook_in_that_block").into_owned())?;
 	match &view.phase {
 		Phase::Ready => Ok(view),
@@ -36,7 +36,7 @@ fn model(app: &Tern, id: u64) -> Result<&Model, String> {
 fn model_mut(app: &mut Tern, id: u64) -> Result<&mut Model, String> {
 	view(app, id)?;
 	app.stage
-		.notebook_mut(id)
+		.registered_mut::<NotebookView>(id)
 		.and_then(|v| v.model.as_mut())
 		.ok_or_else(|| tr!("blocks.notebook.notebook_is_still_loading").into_owned())
 }

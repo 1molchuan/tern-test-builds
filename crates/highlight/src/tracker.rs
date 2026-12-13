@@ -1827,17 +1827,6 @@ mod tests {
 		Tracker::start(Grammar::Name(String::from("rust")), Arc::new(Text(lines)), || {})
 	}
 
-	/// An app for [`super::super::refresh`].
-	struct App {
-		ui: stencil_ui::Ui<Self>,
-	}
-
-	impl stencil_ui::HasUi for App {
-		fn ui(&mut self) -> &mut stencil_ui::Ui<Self> {
-			&mut self.ui
-		}
-	}
-
 	/// After a grammar set swap, `refresh` re-highlights a tracker on the old
 	/// set with the new grammar; the old spans stay until then.
 	#[test]
@@ -1869,8 +1858,8 @@ mod tests {
 		std::fs::write(&file, grammar("comment.line.zedlive")).expect("a grammar");
 		assert!(crate::user_syntaxes(vec![file]));
 		assert_eq!(tokens(&t), [Token::Keyword], "spans stay until a refresh");
-		let mut app = App { ui: stencil_ui::Ui::new() };
-		crate::refresh(&mut app.ui);
+		let mut doc = stencil_ui::Document::new();
+		crate::refresh(&mut doc);
 		settle(&mut t, 0..1);
 		assert_eq!(tokens(&t), [Token::Comment]);
 		assert_eq!(t.lang.as_ref().map(Lang::generation), Some(1));

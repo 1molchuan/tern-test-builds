@@ -1,12 +1,14 @@
-//! The grid's input: handlers wired at mount ([`wire`]) reach the grid
-//! through [`GridHost::with_grid`] ([`run`]) and turn pointer, key, focus
-//! and drag input into selection changes, edits and [`GridEvent`]s.
+//! The grid's input: document handlers wired at mount ([`wire`]) borrow the
+//! grid from its root node and its model from its source ([`run`]), decide
+//! at once (what a key edits, whether a drop is taken) and turn pointer,
+//! key, focus and drag input into selection changes, edits and
+//! [`GridEvent`]s emitted from the root.
 
 use stencil_math::Vec2;
-use stencil_ui::{DropOp, Event, EventKind, Key, NodeId, PointerButton, Ui};
+use stencil_ui::{Document, DropOp, Event, EventKind, Key, NodeId, PointerButton};
 
 use super::{
-	EditStart, Grid, GridCtx, GridEvent, GridHost, GridModel, HEADER_HEIGHT, MenuTarget, Pos, Step,
+	EditStart, Grid, GridEvent, GridModel, GridNode, HEADER_HEIGHT, MenuTarget, Pos, Step,
 	geom::{HitX, MIN_WIDTH},
 	nav_for, step,
 };
@@ -18,86 +20,99 @@ const TICK_MS: f64 = 30.0;
 /// Most px an auto-scroll tick moves.
 const TICK_MAX: f32 = 80.0;
 
-/// Runs `f` on grid `key`'s parts, then delivers what it queued.
-fn run<A: GridHost>(
-	app: &mut A,
-	key: u128,
-	f: impl FnOnce(&mut Grid, &mut Ui<A>, &mut dyn GridModel),
+/// Runs `f` on grid `root`'s state, document and model (nothing when it is
+/// gone or its source is disconnected), then emits what it queued from the
+/// root, in order.
+pub(super) fn run(
+	doc: &mut Document,
+	root: NodeId,
+	f: impl FnOnce(&mut Grid, &mut Document, &dyn GridModel),
 ) {
-	let mut f = Some(f);
 	let mut out = Vec::new();
-	app.with_grid(key, &mut |ctx: GridCtx<'_, A>| {
-		if let Some(f) = f.take() {
-			f(ctx.grid, ctx.ui, ctx.model);
-			out = std::mem::take(&mut ctx.grid.outbox);
-		}
+	super::lend(doc, root, |grid, doc, model| {
+		f(grid, doc, model);
+		out = std::mem::take(&mut grid.outbox);
 	});
 	for event in out {
-		app.grid_event(key, event);
+		doc.emit(root, event);
+	}
+}
+
+/// [`run`] for input that reads no data (presses, focus, the editor's own
+/// text): it works while the source is disconnected too, so a blur still
+/// commits the open editor.
+fn run_bare(doc: &mut Document, root: NodeId, f: impl FnOnce(&mut Grid, &mut Document)) {
+	let Some(mut node) = doc.take_state::<GridNode>(root) else {
+		return;
+	};
+	f(&mut node.grid, doc);
+	let out = std::mem::take(&mut node.grid.outbox);
+	doc.set_state(root, node);
+	for event in out {
+		doc.emit(root, event);
 	}
 }
 
 /// Subscribes the grid's elements to their input.
-pub(super) fn wire<A: GridHost>(ui: &mut Ui<A>, grid: &Grid) {
-	let key = grid.key;
+pub(super) fn wire(ui: &mut Document, grid: &Grid) {
 	let (root, scroller) = (grid.root, grid.scroller);
-	ui.on(scroller, EventKind::Scroll, move |app: &mut A, _| {
-		run(app, key, |g, ui, m| g.sync(ui, m));
+	ui.on_event(scroller, EventKind::Scroll, move |doc, _| {
+		run(doc, root, |g, doc, m| g.sync(doc, m));
 	});
-	ui.on(scroller, EventKind::PointerDown, move |app: &mut A, ev| {
-		run(app, key, |g, ui, _| g.press(ui, ev));
+	ui.on_event(scroller, EventKind::PointerDown, move |doc, ev| {
+		run_bare(doc, root, |g, doc| g.press(doc, ev));
 	});
-	ui.on(scroller, EventKind::PointerMove, move |app: &mut A, ev| {
-		run(app, key, |g, ui, m| g.pointer_move(ui, m, ev));
+	ui.on_event(scroller, EventKind::PointerMove, move |doc, ev| {
+		run(doc, root, |g, doc, m| g.pointer_move(doc, m, ev));
 	});
-	ui.on(scroller, EventKind::PointerUp, move |app: &mut A, _| {
-		run(app, key, |g, _, _| g.release());
+	ui.on_event(scroller, EventKind::PointerUp, move |doc, _| {
+		run_bare(doc, root, |g, _| g.release());
 	});
-	ui.on(scroller, EventKind::PointerCancel, move |app: &mut A, _| {
-		run(app, key, |g, _, _| g.release());
+	ui.on_event(scroller, EventKind::PointerCancel, move |doc, _| {
+		run_bare(doc, root, |g, _| g.release());
 	});
-	ui.on(scroller, EventKind::Click, move |app: &mut A, ev| {
-		run(app, key, |g, ui, _| g.click(ui, ev));
+	ui.on_event(scroller, EventKind::Click, move |doc, ev| {
+		run_bare(doc, root, |g, doc| g.click(doc, ev));
 	});
-	ui.on(scroller, EventKind::DblClick, move |app: &mut A, ev| {
-		run(app, key, |g, ui, m| g.double_click(ui, m, ev));
+	ui.on_event(scroller, EventKind::DblClick, move |doc, ev| {
+		run(doc, root, |g, doc, m| g.double_click(doc, m, ev));
 	});
-	ui.on(scroller, EventKind::DragOver, move |app: &mut A, ev| {
-		run(app, key, |g, ui, m| g.drag_over(ui, m, ev));
+	ui.on_event(scroller, EventKind::DragOver, move |doc, ev| {
+		run(doc, root, |g, doc, m| g.drag_over(doc, m, ev));
 	});
-	ui.on(scroller, EventKind::DragLeave, move |app: &mut A, _| {
-		run(app, key, |g, ui, _| {
+	ui.on_event(scroller, EventKind::DragLeave, move |doc, _| {
+		run_bare(doc, root, |g, doc| {
 			if g.drop.take().is_some() {
-				g.mark(ui);
+				g.mark(doc);
 			}
 		});
 	});
-	ui.on(scroller, EventKind::Drop, move |app: &mut A, ev| {
-		run(app, key, |g, ui, m| g.dropped(ui, m, ev));
+	ui.on_event(scroller, EventKind::Drop, move |doc, ev| {
+		run(doc, root, |g, doc, m| g.dropped(doc, m, ev));
 	});
-	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| {
-		run(app, key, |g, ui, m| g.on_key(ui, m, ev));
+	ui.on_event(root, EventKind::KeyDown, move |doc, ev| {
+		run(doc, root, |g, doc, m| g.on_key(doc, m, ev));
 	});
 	for kind in [EventKind::FocusIn, EventKind::FocusOut] {
-		ui.on(root, kind, move |app: &mut A, _| {
-			run(app, key, |g, ui, _| {
-				let f = ui.focused();
+		ui.on_event(root, kind, move |doc, _| {
+			run_bare(doc, root, |g, doc| {
+				let f = doc.focused();
 				let focused = f == Some(g.root) || f.is_some() && f == g.editor.field;
-				ui.toggle_class(g.root, "focused", focused);
+				doc.toggle_class(g.root, "focused", focused);
 			});
 		});
 	}
 	for field in [grid.editor.input, grid.editor.area] {
-		ui.on(field, EventKind::KeyDown, move |app: &mut A, ev| {
-			run(app, key, |g, ui, m| g.editor_key(ui, m, ev));
+		ui.on_event(field, EventKind::KeyDown, move |doc, ev| {
+			run(doc, root, |g, doc, m| g.editor_key(doc, m, ev));
 		});
-		ui.on(field, EventKind::Input, move |app: &mut A, _| {
-			run(app, key, |g, ui, _| g.editor_grew(ui, field));
+		ui.on_event(field, EventKind::Input, move |doc, _| {
+			run_bare(doc, root, |g, doc| g.editor_grew(doc, field));
 		});
-		ui.on(field, EventKind::Blur, move |app: &mut A, _| {
-			run(app, key, |g, ui, _| {
+		ui.on_event(field, EventKind::Blur, move |doc, _| {
+			run_bare(doc, root, |g, doc| {
 				if g.editor.field == Some(field) {
-					g.finish(ui);
+					g.finish(doc);
 				}
 			});
 		});
@@ -124,21 +139,21 @@ enum Zone {
 impl Grid {
 	/// Grid-local coordinates of viewport point (`x`, `y`), in the grid's
 	/// px (window px over its zoom).
-	fn local<A: 'static>(&self, ui: &mut Ui<A>, x: f32, y: f32) -> Vec2 {
-		let r = ui.rect(self.scroller);
+	fn local(&self, ui: &mut Document, x: f32, y: f32) -> Vec2 {
+		let r = ui.rect(self.scroller).raw();
 		let z = self.zoom(ui);
 		Vec2::new((x - r.x) / z, (y - r.y) / z)
 	}
 
 	/// Use the same mapped item positions as the rendered rows, including
 	/// when an ancestor clips the scroller or the table exceeds MAX_EXTENT.
-	fn row_at<A: 'static>(&self, ui: &Ui<A>, ly: f32) -> Option<usize> {
+	fn row_at(&self, ui: &Document, ly: f32) -> Option<usize> {
 		let scroll = ui.node(self.scroller).scroll.y;
 		ui.item_at(self.items, (ly - self.head_height()).mul_add(self.zoom(ui), scroll))
 	}
 
 	/// What grid-local point `[lx, ly]` hits.
-	fn zone<A: 'static>(&self, ui: &Ui<A>, p: Vec2) -> Zone {
+	fn zone(&self, ui: &Document, p: Vec2) -> Zone {
 		let (lx, ly) = (p.x, p.y);
 		let (Vec2 { x: left, .. }, Vec2 { x: cw, y: ch }) = self.viewport(ui);
 		if lx < 0.0 || ly < 0.0 || lx >= cw || ly >= ch {
@@ -185,7 +200,7 @@ impl Grid {
 	}
 
 	/// A press: selection, drags, resizes and context menus.
-	fn press<A: 'static>(&mut self, ui: &mut Ui<A>, ev: &mut Event) {
+	fn press(&mut self, ui: &mut Document, ev: &mut Event) {
 		self.resized = false;
 		if self.in_app_content(ui, ev.target) {
 			if ui
@@ -272,14 +287,14 @@ impl Grid {
 
 	/// Whether `node` is app content inside the grid (extra-row slots,
 	/// the editor and its slot), which handles its own input.
-	fn in_app_content<A: 'static>(&self, ui: &Ui<A>, node: NodeId) -> bool {
+	fn in_app_content(&self, ui: &Document, node: NodeId) -> bool {
 		let ed = &self.editor;
 		ui.inclusive_ancestors(node)
 			.any(|n| n == ed.input || n == ed.area || n == ed.slot || self.slots.contains(&n))
 	}
 
 	/// Pointer moves: resize or extend the dragged selection.
-	fn pointer_move<A: GridHost>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &Event) {
+	fn pointer_move(&mut self, ui: &mut Document, model: &dyn GridModel, ev: &Event) {
 		let Some(drag) = &self.drag else {
 			return;
 		};
@@ -300,7 +315,7 @@ impl Grid {
 
 	/// Extends the dragged selection to the cell under the last pointer
 	/// position, clamped into the body. Returns whether marks changed.
-	pub(super) fn extend_drag<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(super) fn extend_drag(&mut self, ui: &mut Document) -> bool {
 		let rows_drag = matches!(self.drag, Some(super::Drag::Rows));
 		let (_, Vec2 { x: cw, y: ch }) = self.viewport(ui);
 		let Vec2 { x: lx, y: ly } = self.local(ui, self.pointer.x, self.pointer.y);
@@ -338,7 +353,7 @@ impl Grid {
 
 	/// How far past the body's edges the drag pointer is, `[dx, dy]` (0
 	/// inside).
-	fn overshoot<A: 'static>(&self, ui: &mut Ui<A>) -> Vec2 {
+	fn overshoot(&self, ui: &mut Document) -> Vec2 {
 		let (_, Vec2 { x: cw, y: ch }) = self.viewport(ui);
 		let Vec2 { x: lx, y: ly } = self.local(ui, self.pointer.x, self.pointer.y);
 		let head = self.head_height();
@@ -360,17 +375,17 @@ impl Grid {
 	}
 
 	/// Starts auto-scrolling while the drag pointer is past an edge.
-	fn auto_scroll<A: GridHost>(&mut self, ui: &mut Ui<A>) {
+	fn auto_scroll(&mut self, ui: &mut Document) {
 		if self.ticking || self.overshoot(ui) == Vec2::ZERO {
 			return;
 		}
 		self.ticking = true;
-		let key = self.key;
-		ui.after(TICK_MS, move |app: &mut A| run(app, key, |g, ui, m| g.tick(ui, m)));
+		let root = self.root;
+		ui.after_for(root, TICK_MS, move |doc| run(doc, root, |g, doc, m| g.tick(doc, m)));
 	}
 
 	/// One auto-scroll step: scroll toward the pointer, extend, go on.
-	fn tick<A: GridHost>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel) {
+	fn tick(&mut self, ui: &mut Document, model: &dyn GridModel) {
 		self.ticking = false;
 		if !matches!(self.drag, Some(super::Drag::Cells | super::Drag::Rows)) {
 			return;
@@ -404,7 +419,7 @@ impl Grid {
 	}
 
 	/// A click on a header label is the app's (sort, select).
-	fn click<A: 'static>(&mut self, ui: &mut Ui<A>, ev: &Event) {
+	fn click(&mut self, ui: &mut Document, ev: &Event) {
 		if std::mem::take(&mut self.resized)
 			|| ev.button != PointerButton::Primary
 			|| ev.mods.secondary && !ev.mods.shift && !ev.mods.primary
@@ -423,7 +438,7 @@ impl Grid {
 	}
 
 	/// Double-click: a header edge fits its columns, a cell edits.
-	fn double_click<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &Event) {
+	fn double_click(&mut self, ui: &mut Document, model: &dyn GridModel, ev: &Event) {
 		if ev.button != PointerButton::Primary || self.in_app_content(ui, ev.target) {
 			return;
 		}
@@ -447,10 +462,10 @@ impl Grid {
 
 	/// Opens an editor on `p` and reports how (an open editor commits
 	/// first).
-	fn start_edit<A: 'static>(
+	fn start_edit(
 		&mut self,
-		ui: &mut Ui<A>,
-		model: &mut dyn GridModel,
+		ui: &mut Document,
+		model: &dyn GridModel,
 		p: Pos,
 		initial: Option<String>,
 	) {
@@ -465,7 +480,7 @@ impl Grid {
 	}
 
 	/// Commits the open editor, reporting it.
-	fn finish<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn finish(&mut self, ui: &mut Document) {
 		if let Some((p, text)) = self.commit(ui) {
 			self
 				.outbox
@@ -477,7 +492,7 @@ impl Grid {
 	}
 
 	/// Moves the current cell to `p` (⇧: extending), revealed.
-	fn go<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, p: Pos, extend: bool) {
+	fn go(&mut self, ui: &mut Document, model: &dyn GridModel, p: Pos, extend: bool) {
 		if extend {
 			self.sel.extend(p);
 		} else {
@@ -496,7 +511,7 @@ impl Grid {
 	}
 
 	/// Keys on the focused grid (see the module's table).
-	fn on_key<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &mut Event) {
+	fn on_key(&mut self, ui: &mut Document, model: &dyn GridModel, ev: &mut Event) {
 		if ev.target != self.root {
 			return;
 		}
@@ -505,12 +520,10 @@ impl Grid {
 		};
 		let mods = ev.mods;
 		// ⌥Tab / ⌥⇧Tab leave the grid (Tab moves between its cells): the next
-		// or previous control in its dialog, else in the document.
+		// or previous control, as Tab would move outside it (within its
+		// dialog's modal band or focus boundary).
 		if key == Key::Tab && mods.alt && !mods.primary && !mods.secondary {
-			let scope = ui
-				.closest(self.root, "[role=dialog]")
-				.unwrap_or_else(|| ui.body());
-			crate::focus::cycle(ui, scope, !mods.shift);
+			ui.tab_focus(!mods.shift);
 			ev.prevent();
 			ev.stop();
 			return;
@@ -575,7 +588,7 @@ impl Grid {
 
 	/// Keys in the inline editor: ⏎ commits, Tab commits and moves, Esc
 	/// cancels.
-	fn editor_key<A: 'static>(&mut self, ui: &mut Ui<A>, model: &mut dyn GridModel, ev: &mut Event) {
+	fn editor_key(&mut self, ui: &mut Document, model: &dyn GridModel, ev: &mut Event) {
 		let Some(key) = ev.key else {
 			return;
 		};
@@ -612,7 +625,7 @@ impl Grid {
 	}
 
 	/// The multi-line editor grows with its lines.
-	fn editor_grew<A: 'static>(&mut self, ui: &mut Ui<A>, field: NodeId) {
+	fn editor_grew(&mut self, ui: &mut Document, field: NodeId) {
 		if field != self.editor.area || self.editor.field != Some(field) {
 			return;
 		}
@@ -625,13 +638,7 @@ impl Grid {
 
 	/// The body cell under a drag at viewport (`x`, `y`) when the model
 	/// takes drops there.
-	fn drop_cell<A: 'static>(
-		&self,
-		ui: &mut Ui<A>,
-		model: &dyn GridModel,
-		x: f32,
-		y: f32,
-	) -> Option<Pos> {
+	fn drop_cell(&self, ui: &mut Document, model: &dyn GridModel, x: f32, y: f32) -> Option<Pos> {
 		let local = self.local(ui, x, y);
 		match self.zone(ui, local) {
 			Zone::Cell(p) if model.accepts_drop(p.row, p.col) => Some(p),
@@ -640,7 +647,7 @@ impl Grid {
 	}
 
 	/// A drag hovers: accept (and highlight) cells the model takes.
-	fn drag_over<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, ev: &mut Event) {
+	fn drag_over(&mut self, ui: &mut Document, model: &dyn GridModel, ev: &mut Event) {
 		let at = self.drop_cell(ui, model, ev.x, ev.y);
 		if at.is_some() {
 			ev.set_drop_operation(Some(DropOp::Copy));
@@ -652,7 +659,7 @@ impl Grid {
 	}
 
 	/// A drop on an accepting cell is the app's.
-	fn dropped<A: 'static>(&mut self, ui: &mut Ui<A>, model: &dyn GridModel, ev: &mut Event) {
+	fn dropped(&mut self, ui: &mut Document, model: &dyn GridModel, ev: &mut Event) {
 		let at = self.drop_cell(ui, model, ev.x, ev.y);
 		self.drop = None;
 		self.mark(ui);

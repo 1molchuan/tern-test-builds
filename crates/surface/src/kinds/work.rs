@@ -12,10 +12,10 @@
 //!   span.t (the active item) + span.n` over a glass `div.sf-ck-pop` holding
 //!   the `full` list; a click opens or closes the popover and tells the program
 //!   (`activate`, item `hud`), as input outside the checklist closing it does
-//!   ([`Ui::light_dismiss`]). The pill stays between draws: a new active item
-//!   swaps in where the CSS asks (`--sf-swap`, `view::swap_text`), the count
-//!   changes as text (so a CSS text effect can roll it) and the ring's fill
-//!   moves on by its transition.
+//!   ([`stencil_ui::Document::show_top_layer`]). The pill stays between draws:
+//!   a new active item swaps in where the CSS asks (`--sf-swap`,
+//!   `view::swap_text`), the count changes as text (so a CSS text effect can
+//!   roll it) and the ring's fill moves on by its transition.
 //! - `reminder`: `div.sf-checklist.reminder[.open] > [div.sf-ck-rh` (role
 //!   button: icon, `span.t` "4 todos still open", `span.n` with the `note`,
 //!   chevron) `+ div.sf-ck-items]` (the open items only, disclosed on click).
@@ -54,11 +54,12 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 use stencil_i18n::tr;
-use stencil_term::{Kind, Node, RevealAt};
+use stencil_term::{Kind, Node, RevealAt, surface::Derived};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, Key, NodeId, SvgElement, Tag, Ui,
+	Document, EventKind, Key, NodeId, SvgElement, Tag,
 	css::{Length, Property as P, Value as CssValue},
+	top_layer::{InputTrap, LayerTier},
 };
 
 use crate::{
@@ -72,20 +73,16 @@ use crate::{
 };
 
 /// Builds or patches a `checklist` or `agent`.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
-		Kind::Checklist => {
-			if pass.props {
-				checklist(cx, node, m);
-			}
-		},
+		Kind::Checklist => checklist(cx, node, m),
 		Kind::Agent => agent(cx, node, m, pass),
 		_ => {},
 	}
 }
 
 /// Creates a `tag` element with `class` under `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let e = ui.create(tag);
 	ui.add_class(e, class);
 	ui.append(parent, e);
@@ -94,7 +91,7 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 
 /// A 14px progress ring for `done` of `total` (`success` fill): the `svg`
 /// and its fill circle.
-fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -> [NodeId; 2] {
+fn ring(ui: &mut Document, parent: NodeId, done: usize, total: usize) -> [NodeId; 2] {
 	let svg = el(ui, parent, Tag::Svg, "sf-ring");
 	ui.set_attr(svg, "viewBox", "0 0 16 16");
 	ui.set_attr(svg, "aria-hidden", "true");
@@ -114,7 +111,7 @@ fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -
 
 /// Fills [`ring`] `[svg, fill]` to `done` of `total`; a ring drawn before
 /// moves there by its CSS transition.
-fn fill_ring<A: 'static>(ui: &mut Ui<A>, [svg, fill]: [NodeId; 2], done: usize, total: usize) {
+fn fill_ring(ui: &mut Document, [svg, fill]: [NodeId; 2], done: usize, total: usize) {
 	#[expect(clippy::cast_precision_loss, reason = "small counts")]
 	let frac = if total == 0 {
 		0.0
@@ -227,30 +224,27 @@ fn phases(p: Props<'_>) -> Vec<Phase> {
 }
 
 /// Draws a checklist (see the module docs).
-fn checklist<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn checklist(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	// A HUD's popover is bounded by the pane ([`fit`]).
 	let hud = Props(node.props()).str("mode") == Some("hud");
 	m.fit = hud.then_some(FitWhen { resize: true, ..FitWhen::default() });
 	let value = Value::Object(node.props().clone());
 	m.state::<Checklist>().last = Some(value);
-	if let Some((was, ms)) = draw_checklist(cx.ui, m, node.id(), cx.rc) {
-		cx.st.linger(cx.ui, was, ms);
-	}
+	draw_checklist(cx.ui, m, node.id(), cx.rc);
 }
 
-/// (Re)draws a checklist from its last props. Returns the old text a HUD
-/// pill swapped out ([`view::swap_text`]), for the view to keep while it
-/// leaves.
-fn draw_checklist<A: HasUi>(
-	ui: &mut Ui<A>,
+/// (Re)draws a checklist from its last props; the old text a HUD pill
+/// swaps out leaves on its own ([`view::swap_text`]).
+fn draw_checklist(
+	ui: &mut Document,
 	m: &mut Mounted,
 	id: &str,
 	rc: &std::rc::Rc<std::cell::RefCell<State>>,
-) -> Option<(NodeId, f64)> {
+) {
 	let root = m.el;
 	let s = m.state::<Checklist>();
 	let Some(Value::Object(props)) = s.last.clone() else {
-		return None;
+		return;
 	};
 	let p = Props(&props);
 	let mode = p.str("mode").unwrap_or("full");
@@ -281,7 +275,6 @@ fn draw_checklist<A: HasUi>(
 	// What a kept pill shows; a new one shows nothing yet.
 	let shown = std::mem::take(&mut s.shown);
 	let shown = if pill.is_some() { shown } else { Vec::new() };
-	let mut swapped = None;
 	for kid in ui.children(root).to_vec() {
 		if pill.is_none_or(|p| p.el != kid) && ui.node(kid).pseudo.is_none() {
 			ui.remove(kid);
@@ -298,11 +291,10 @@ fn draw_checklist<A: HasUi>(
 				let ring = ring(ui, pill, done, total);
 				let t = el(ui, pill, Tag::Span, "t");
 				let n = el(ui, pill, Tag::Span, "n");
-				let (key, pop_rc) = (id.to_owned(), std::rc::Rc::clone(rc));
+				let key = id.to_owned();
 				on(ui, rc, pill, move |st, ui| {
 					flip_open(st, ui, &key);
 					st.event(serde_json::json!({ "ev": "activate", "id": key, "item": "hud" }));
-					light_dismiss(st, ui, &pop_rc, root, &key);
 				});
 				let pill = Pill { el: pill, ring, t, n };
 				m.state::<Checklist>().pill = Some(pill);
@@ -331,15 +323,11 @@ fn draw_checklist<A: HasUi>(
 			);
 			// A new active item blur-replaces the old where the CSS asks.
 			if words != shown {
-				swapped = if shown.is_empty() {
-					None
+				if shown.is_empty() || !view::swap_text(ui, pill.t) {
+					text::render(ui, pill.t, &words);
 				} else {
-					view::swap_text(ui, pill.t)
-				};
-				if swapped.is_none() {
-					ui.clear_children(pill.t);
+					text::append(ui, pill.t, &words);
 				}
-				text::append(ui, pill.t, &words);
 			}
 			m.state::<Checklist>().shown = words;
 			// The count changes as text, so a CSS text effect can roll it.
@@ -352,6 +340,23 @@ fn draw_checklist<A: HasUi>(
 			);
 			let pop = el(ui, root, Tag::Div, "sf-ck-pop");
 			ui.toggle_class(pop, "sf-hidden", !open);
+			let (pop_rc, pop_id) = (std::rc::Rc::clone(rc), id.to_owned());
+			view::on_doc(ui, &pop_rc, pop, EventKind::Dismiss, move |st, ui, ev| {
+				if ev.target == pop {
+					ev.prevent();
+					if st
+						.nodes
+						.get(&pop_id)
+						.is_some_and(|m| open_pop(ui, m).is_some())
+					{
+						flip_open(st, ui, &pop_id);
+						st.event(serde_json::json!({ "ev": "activate", "id": pop_id, "item": "hud" }));
+					}
+				}
+			});
+			if open {
+				present_pop(ui, pop, pill.el);
+			}
 			full(ui, pop, &phases, &folds, &fresh, id, rc);
 		},
 		"reminder" => {
@@ -397,43 +402,43 @@ fn draw_checklist<A: HasUi>(
 	}
 	ui.set_attr(root, "role", "group");
 	ui.set_attr(root, "aria-label", tr!("work.completed_todos", done = done, total = total));
-	swapped
 }
 
 /// Subscribes a click and Enter/Space on `el` to `f`.
-fn on<A: HasUi>(
-	ui: &mut Ui<A>,
+fn on(
+	ui: &mut Document,
 	rc: &std::rc::Rc<std::cell::RefCell<State>>,
 	target: NodeId,
-	f: impl Fn(&mut State, &mut Ui<A>) + 'static,
+	f: impl Fn(&mut State, &mut Document) + 'static,
 ) {
 	let f = std::rc::Rc::new(f);
 	let (rc1, f1) = (std::rc::Rc::clone(rc), std::rc::Rc::clone(&f));
-	ui.on(target, EventKind::Click, move |app: &mut A, ev| {
+	ui.on_event(target, EventKind::Click, move |ui, ev| {
 		ev.stop();
 		if let Ok(mut st) = rc1.try_borrow_mut() {
-			f1(&mut st, app.ui());
+			f1(&mut st, ui);
 		}
 	});
 	let rc2 = std::rc::Rc::clone(rc);
-	ui.on(target, EventKind::KeyDown, move |app: &mut A, ev| {
+	ui.on_event(target, EventKind::KeyDown, move |ui, ev| {
 		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
 			ev.prevent();
 			if let Ok(mut st) = rc2.try_borrow_mut() {
-				f(&mut st, app.ui());
+				f(&mut st, ui);
 			}
 		}
 	});
 }
 
 /// Flips a checklist's popover/reminder disclosure.
-fn flip_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn flip_open(st: &mut State, ui: &mut Document, id: &str) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
 	let s = m.state::<Checklist>();
 	s.open = !s.open;
 	let open = s.open;
+	let pill = s.pill.map(|p| p.el);
 	let root = m.el;
 	// Cheap flip without a full redraw: the classes carry it.
 	ui.toggle_class(root, "open", open);
@@ -444,6 +449,13 @@ fn flip_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 			.any(|k| k.text().as_ref() == "sf-ck-pop")
 	}) {
 		ui.toggle_class(pop, "sf-hidden", !open);
+		if let Some(pill) = pill {
+			if open {
+				present_pop(ui, pop, pill);
+			} else {
+				ui.hide_top_layer(pop);
+			}
+		}
 	}
 	if let Some(&head) = ui.children(root).first() {
 		ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
@@ -456,7 +468,7 @@ fn flip_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 }
 
 /// The open HUD checklist whose popover `m` draws: its `div.sf-ck-pop`.
-fn open_pop<A: 'static>(ui: &Ui<A>, m: &Mounted) -> Option<NodeId> {
+fn open_pop(ui: &Document, m: &Mounted) -> Option<NodeId> {
 	let s = m.get::<Checklist>()?;
 	if !s.open || s.pill.is_none() {
 		return None;
@@ -469,51 +481,25 @@ fn open_pop<A: 'static>(ui: &Ui<A>, m: &Mounted) -> Option<NodeId> {
 	})
 }
 
-/// Light-dismisses HUD checklist `id`'s popover when it is open: input
-/// outside the checklist (`root`, its pill included) closes it as a click
-/// on the pill does.
-fn light_dismiss<A: HasUi>(
-	st: &State,
-	ui: &mut Ui<A>,
-	rc: &std::rc::Rc<std::cell::RefCell<State>>,
-	root: NodeId,
-	id: &str,
-) {
-	let seen: &Ui<A> = ui;
-	if st.nodes.get(id).is_none_or(|m| open_pop(seen, m).is_none()) {
-		return;
-	}
-	let (rc, id) = (std::rc::Rc::clone(rc), id.to_owned());
-	ui.light_dismiss(root, None, move |app: &mut A| {
-		let Ok(mut st) = rc.try_borrow_mut() else {
-			return;
-		};
-		let ui = app.ui();
-		let seen: &Ui<A> = ui;
-		if st
-			.nodes
-			.get(&id)
-			.is_some_and(|m| open_pop(seen, m).is_some())
-		{
-			flip_open(&mut st, ui, &id);
-			st.event(serde_json::json!({ "ev": "activate", "id": id, "item": "hud" }));
-		}
-	});
+/// Presents HUD checklist popover `pop` in the top layer with light-dismiss
+/// excluding its invoking `pill`.
+fn present_pop(ui: &mut Document, pop: NodeId, pill: NodeId) {
+	ui.show_top_layer(pop, LayerTier::Popover, InputTrap::None);
+	ui.set_layer_light_dismiss(pop, Some(pill));
 }
 
 /// Whether a HUD checklist's popover is open.
-pub fn popover_open<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+pub fn popover_open(st: &State, ui: &Document) -> bool {
 	st.nodes.values().any(|m| open_pop(ui, m).is_some())
 }
 
 /// Closes every open HUD popover (Escape), as a click on its pill does;
 /// whether any closed.
-pub fn dismiss<A: HasUi>(st: &mut State, ui: &mut Ui<A>) -> bool {
-	let seen: &Ui<A> = ui;
+pub fn dismiss(st: &mut State, ui: &mut Document) -> bool {
 	let open: Vec<String> = st
 		.nodes
 		.iter()
-		.filter(|(_, m)| open_pop(seen, m).is_some())
+		.filter(|(_, m)| open_pop(ui, m).is_some())
 		.map(|(id, _)| id.clone())
 		.collect();
 	for id in &open {
@@ -529,12 +515,12 @@ pub fn dismiss<A: HasUi>(st: &mut State, ui: &mut Ui<A>) -> bool {
 /// ends [`POP_MARGIN`] under the top of the layer region (which covers the
 /// pane), so a long list scrolls inside it instead of running off the pane
 /// (`--sf-ck-room`, which its CSS `max-height` reads).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let Some(pop) = open_pop(ui, m) else {
 		return;
 	};
-	let (layer, pop_r) = (ui.rect_now(cx.st.regions[2]), ui.rect_now(pop));
+	let (layer, pop_r) = (ui.rect_now(cx.st.regions[2]).raw(), ui.rect_now(pop).raw());
 	if layer.h <= 0.0 || pop_r.h <= 0.0 {
 		return;
 	}
@@ -548,8 +534,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 const POP_MARGIN: f32 = 8.0;
 
 /// Draws the `full` list into `parent`.
-fn full<A: HasUi>(
-	ui: &mut Ui<A>,
+fn full(
+	ui: &mut Document,
 	parent: NodeId,
 	phases: &[Phase],
 	folds: &[(String, bool)],
@@ -589,7 +575,7 @@ fn full<A: HasUi>(
 					None => s.folds.push((phase.clone(), !folded)),
 				}
 				// A fold redraws the same pill text: nothing is swapped out.
-				let _ = draw_checklist(ui, m, &key, &own);
+				draw_checklist(ui, m, &key, &own);
 				// The redrawn popover is bounded again ([`fit`]).
 				st.refit.push(key.clone());
 				st.dirty = true;
@@ -603,7 +589,7 @@ fn full<A: HasUi>(
 }
 
 /// One item row.
-fn item_row<A: 'static>(ui: &mut Ui<A>, parent: NodeId, item: &Item, fresh: bool) {
+fn item_row(ui: &mut Document, parent: NodeId, item: &Item, fresh: bool) {
 	let row = el(ui, parent, Tag::Div, "sf-ck-item");
 	let status = match item.status.as_str() {
 		s @ ("active" | "done" | "dropped" | "blocked") => s,
@@ -672,6 +658,10 @@ struct Agent {
 	fold:        Option<(String, String)>,
 	/// Where focus was before a reveal took it.
 	restore:     Option<NodeId>,
+	/// Props epoch last drawn.
+	props:       Derived<()>,
+	/// Monotonic generation for reconciling agent row parts.
+	build_seq:   u64,
 }
 
 /// Statuses the row knows.
@@ -683,7 +673,7 @@ const AGENT_STATUSES: &[&str] =
 pub const KILL_GUARD_MS: f64 = 3000.0;
 
 /// Builds or patches an agent row (see the module docs).
-fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+fn agent(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let id = node.id().to_owned();
 	if pass.first {
 		let ui = &mut *cx.ui;
@@ -733,7 +723,21 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 			guard_kill(ui, agent_el, ev);
 		});
 	}
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let s = m.state::<Agent>();
+		if force {
+			s.props.clear();
+		}
+		if s.props.get(epoch).is_none() {
+			s.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		agent_props(cx, node, m, pass.first);
 	}
 	let collapsed = m.get::<Agent>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
@@ -765,7 +769,7 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 /// Marks the buttons of an unfolded agent's `omp.agent.acts` with their
 /// click action's name (`data-click`) and
 /// keeps its Fold button for Escape.
-fn thread_buttons<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn thread_buttons(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let mut fold = None;
 	let surface = cx.surface;
 	let doc = surface.doc();
@@ -796,7 +800,7 @@ fn thread_buttons<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Escape on unfolded agent `key`'s row: runs its Fold button's action and
 /// gives focus back to where a reveal took it from.
-fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, key: &str, ev: &mut stencil_ui::Event) {
+fn fold(st: &mut State, ui: &mut Document, key: &str, ev: &mut stencil_ui::Event) {
 	let Some(s) = st
 		.nodes
 		.get_mut(key)
@@ -823,7 +827,7 @@ fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, key: &str, ev: &mut stencil_
 /// Whether keyboard focus is on the head of an unfolded agent in the view
 /// (a reveal put it there): the keys its row does not take go on to the
 /// program as from the composer, as the tray's do.
-pub fn thread_focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+pub fn thread_focused(st: &State, ui: &Document) -> bool {
 	let main = st.regions[0];
 	ui.focused().is_some_and(|f| {
 		ui.matches(f, ".sf-agent.open > .sf-agent-row") && ui.ancestors(f).any(|a| a == main)
@@ -833,7 +837,7 @@ pub fn thread_focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 /// A click on Kill inside `agent` (not a nested agent's): the first arms
 /// it ("Kill? press again", [`KILL_GUARD_MS`]) and goes no further; a
 /// second while armed lets the click through to the button's action.
-fn guard_kill<A: HasUi>(ui: &mut Ui<A>, agent: NodeId, ev: &mut stencil_ui::Event) {
+fn guard_kill(ui: &mut Document, agent: NodeId, ev: &mut stencil_ui::Event) {
 	let Some(button) = ui.closest(ev.target, "[data-click='tray.kill']") else {
 		return;
 	};
@@ -855,8 +859,7 @@ fn guard_kill<A: HasUi>(ui: &mut Ui<A>, agent: NodeId, ev: &mut stencil_ui::Even
 	ui.set_attr(button, "data-armed", stamp.clone());
 	ui.set_attr(button, "data-confirm", tr!("work.kill_confirm").into_owned());
 	ui.add_class(button, "armed");
-	ui.after(KILL_GUARD_MS, move |app: &mut A| {
-		let ui = app.ui();
+	ui.after_for(button, KILL_GUARD_MS, move |ui| {
 		if ui.contains(button)
 			&& ui
 				.attr(button, "data-armed")
@@ -869,14 +872,14 @@ fn guard_kill<A: HasUi>(ui: &mut Ui<A>, agent: NodeId, ev: &mut stencil_ui::Even
 }
 
 /// Takes the second-press ask off Kill.
-fn disarm<A: 'static>(ui: &mut Ui<A>, button: NodeId) {
+fn disarm(ui: &mut Document, button: NodeId) {
 	ui.remove_attr(button, "data-armed");
 	ui.remove_attr(button, "data-confirm");
 	ui.remove_class(button, "armed");
 }
 
 /// Applies an agent's props.
-fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+fn agent_props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
 	let id = node.id().to_owned();
 	let status = p
@@ -922,33 +925,110 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	let depth = p.count("depth").unwrap_or(0).min(6);
 	ui.style(el_).var("--sf-depth", depth);
 	// Line 1.
-	ui.clear_children(row);
-	let g = el(ui, row, Tag::Span, "sf-agent-g");
-	ui.set_attr(g, "aria-hidden", "true");
-	let fleet = Status::of_agent(status);
-	match fleet {
-		Some(fleet) => {
-			crate::fleet::glyph(ui, g, fleet);
-		},
-		// At rest (idle, parked): a quiet ring.
-		None => {
-			el(ui, g, Tag::I, "hollow");
-		},
-	}
-	// Unfolded, the glyph is a pill with the state's word.
-	if open && let Some(fleet) = fleet {
-		let w = el(ui, g, Tag::Span, "w");
-		ui.append_text(w, &fleet.word());
-		ui.set_attr(g, "data-status", fleet.name());
-		ui.remove_attr(g, "aria-hidden");
-	} else {
-		ui.remove_attr(g, "data-status");
-	}
+	let seq = {
+		let s = m.state::<Agent>();
+		s.build_seq = s.build_seq.wrapping_add(1);
+		s.build_seq
+	};
 	let name = p.str("name").unwrap_or_default();
-	let n = el(ui, row, Tag::Span, "sf-agent-name");
-	ui.append_text(n, name);
-	// On the phone a tap enters the agent ([`crate::agents::enter`]).
 	let enters = cx.env.phone && !name.is_empty();
+	let fleet = Status::of_agent(status);
+	let task = p.text("task");
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum RowPart {
+		Glyph(u64),
+		Name(u64),
+		KindBadge(u64),
+		ArrBadge(u64, usize),
+		Task(u64),
+		Spacer(u64),
+		Stats(u64),
+	}
+	let mut row_items = vec![(row, RowPart::Glyph(seq), ()), (row, RowPart::Name(seq), ())];
+	if p.str("agent").is_some_and(|a| !a.is_empty()) {
+		row_items.push((row, RowPart::KindBadge(seq), ()));
+	}
+	for (i, badge) in p.arr("badges").iter().enumerate() {
+		if badge
+			.as_object()
+			.map(Props)
+			.and_then(|b| b.str("text"))
+			.is_some()
+		{
+			row_items.push((row, RowPart::ArrBadge(seq, i), ()));
+		}
+	}
+	if !task.is_empty() {
+		row_items.push((row, RowPart::Task(seq), ()));
+	}
+	row_items.push((row, RowPart::Spacer(seq), ()));
+	row_items.push((row, RowPart::Stats(seq), ()));
+	let mut stats_el = None;
+	ui.reconcile_children(
+		row,
+		row_items,
+		|ui, parent, part, _| match *part {
+			RowPart::Glyph(_) => {
+				let g = el(ui, parent, Tag::Span, "sf-agent-g");
+				ui.set_attr(g, "aria-hidden", "true");
+				match fleet {
+					Some(fleet) => {
+						crate::fleet::glyph(ui, g, fleet);
+					},
+					None => {
+						el(ui, g, Tag::I, "hollow");
+					},
+				}
+				if open && let Some(fleet) = fleet {
+					let w = el(ui, g, Tag::Span, "w");
+					ui.append_text(w, &fleet.word());
+					ui.set_attr(g, "data-status", fleet.name());
+					ui.remove_attr(g, "aria-hidden");
+				} else {
+					ui.remove_attr(g, "data-status");
+				}
+				g
+			},
+			RowPart::Name(_) => {
+				let n = el(ui, parent, Tag::Span, "sf-agent-name");
+				ui.append_text(n, name);
+				n
+			},
+			RowPart::KindBadge(_) => {
+				let kind = p.str("agent").unwrap_or_default();
+				let b = el(ui, parent, Tag::Span, "sf-badge");
+				stencil_kit::Badge::new(kind).mount_into(ui, b);
+				b
+			},
+			RowPart::ArrBadge(_, i) => {
+				let b = Props(p.arr("badges")[i].as_object().expect("checked object"));
+				let label = b.str("text").expect("checked text");
+				let chip = el(ui, parent, Tag::Span, "sf-badge");
+				stencil_kit::Badge::new(label).mount_into(ui, chip);
+				if let Some(tone) = b.tone() {
+					ui.set_attr(chip, "data-tone", tone.to_owned());
+				}
+				chip
+			},
+			RowPart::Task(_) => {
+				let t = el(ui, parent, Tag::Span, "sf-agent-task");
+				text::append(ui, t, &task);
+				if node.card().is_none() {
+					ui.set_attr(t, "title", text::plain(&task));
+				}
+				t
+			},
+			RowPart::Spacer(_) => el(ui, parent, Tag::Span, "sf-sp"),
+			RowPart::Stats(_) => {
+				let s = el(ui, parent, Tag::Span, "sf-agent-stats");
+				stats_el = Some(s);
+				s
+			},
+		},
+		|_, _, _, _| {},
+	);
+	let stats_el = stats_el.expect("stats element");
+	// On the phone a tap enters the agent ([`crate::agents::enter`]).
 	ui.toggle_class(row, "ag-enter", enters);
 	ui.toggle_class(row, "tp-press", enters);
 	if enters {
@@ -959,36 +1039,11 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		ui.remove_attr(row, "data-agent");
 		ui.remove_attr(row, "aria-label");
 	}
-	if let Some(kind) = p.str("agent").filter(|a| !a.is_empty()) {
-		let b = el(ui, row, Tag::Span, "sf-badge");
-		stencil_kit::Badge::new(kind).mount_into(ui, b);
-	}
-	for badge in p.arr("badges") {
-		let Some(b) = badge.as_object().map(Props) else {
-			continue;
-		};
-		let Some(label) = b.str("text") else { continue };
-		let chip = el(ui, row, Tag::Span, "sf-badge");
-		stencil_kit::Badge::new(label).mount_into(ui, chip);
-		if let Some(tone) = b.tone() {
-			ui.set_attr(chip, "data-tone", tone.to_owned());
-		}
-	}
-	let task = p.text("task");
-	if !task.is_empty() {
-		let t = el(ui, row, Tag::Span, "sf-agent-task");
-		text::append(ui, t, &task);
-		// The card stands in for the tooltip; this one would show over it.
-		if node.card().is_none() {
-			ui.set_attr(t, "title", text::plain(&task));
-		}
-	}
-	el(ui, row, Tag::Span, "sf-sp");
-	let stats_el = el(ui, row, Tag::Span, "sf-agent-stats");
 	if enters {
-		let chev = el(ui, row, Tag::Span, "ag-chev");
+		let chev = el(ui, stats_el, Tag::Span, "ag-chev");
 		ui.set_attr(chev, "aria-hidden", "true");
 		chips::append_icon(ui, chev, Icon::ChevR);
+		ui.insert_before(row, chev, Some(stats_el));
 	}
 	if let Some(model) = p.str("model").filter(|m| !m.is_empty()) {
 		let mc = el(ui, stats_el, Tag::Span, "model");
@@ -1073,48 +1128,90 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 			cx.st.clocks.timers.insert(id.clone(), (time, t));
 		}
 	}
-	// Line 2: the tool running now, or the retry countdown.
 	let ui = &mut *cx.ui;
-	ui.clear_children(line2);
 	let sub = sub_timer(&id);
 	cx.st.clocks.timers.remove(&sub);
 	let retry = p.obj("retry");
 	let tool = p.obj("tool");
 	let mut sub_t = None;
-	if let Some(r) = retry {
-		let (attempt, max) = (r.count("attempt").unwrap_or(1), r.count("max").unwrap_or(1));
-		let left = r.num("delay").unwrap_or(0.0) - r.num("age").map_or_default(|a| aged("retry", a));
-		let w = el(ui, line2, Tag::Span, "retry");
-		ui.append_text(w, &format!("\u{21bb} retry {attempt}/{max} in "));
-		let t = el(ui, w, Tag::Span, "time");
-		let timer = Timer::new(now, -left, None, Format::Short).counting_down();
-		ui.set_text(t, &timer.text(now));
-		sub_t = Some((t, timer));
-		if let Some(err) = r.str("error") {
-			ui.set_attr(w, "title", err.to_owned());
-		}
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum Line2Part {
+		Retry(u64),
+		Icon(u64),
+		ToolName(u64),
+		Intent(u64),
+		Time(u64),
+	}
+	let mut line2_rows = Vec::new();
+	if retry.is_some() {
+		line2_rows.push((line2, Line2Part::Retry(seq), ()));
 	} else if let (Some(t), "running") = (tool, status) {
-		let tname = t.str("name").unwrap_or_default();
-		let ic = el(ui, line2, Tag::Span, "ic");
-		if let Some(icon) = icons::for_role(&format!("omp.tool.{tname}")) {
-			chips::append_icon(ui, ic, icon);
+		line2_rows.push((line2, Line2Part::Icon(seq), ()));
+		line2_rows.push((line2, Line2Part::ToolName(seq), ()));
+		if !t.text("intent").is_empty() {
+			line2_rows.push((line2, Line2Part::Intent(seq), ()));
 		}
-		let tn = el(ui, line2, Tag::Span, "tn");
-		ui.append_text(tn, tname);
-		let intent = t.text("intent");
-		if !intent.is_empty() {
-			let i = el(ui, line2, Tag::Span, "intent");
-			// One band across the whole intent, not one per span.
-			text::effect(ui, i, "shimmer");
-			text::append(ui, i, &intent);
-		}
-		if let Some(age) = t.num("age") {
-			let tt = el(ui, line2, Tag::Span, "time");
-			let timer = Timer::new(now, aged("tool", age), None, Format::Short);
-			ui.set_text(tt, &timer.text(now));
-			sub_t = Some((tt, timer));
+		if t.num("age").is_some() {
+			line2_rows.push((line2, Line2Part::Time(seq), ()));
 		}
 	}
+	ui.reconcile_children(
+		line2,
+		line2_rows,
+		|ui, parent, part, _| match *part {
+			Line2Part::Retry(_) => {
+				let r = retry.expect("checked retry");
+				let (attempt, max) = (r.count("attempt").unwrap_or(1), r.count("max").unwrap_or(1));
+				let left =
+					r.num("delay").unwrap_or(0.0) - r.num("age").map_or_default(|a| aged("retry", a));
+				let w = el(ui, parent, Tag::Span, "retry");
+				ui.append_text(w, &format!("\u{21bb} retry {attempt}/{max} in "));
+				let t = el(ui, w, Tag::Span, "time");
+				let timer = Timer::new(now, -left, None, Format::Short).counting_down();
+				ui.set_text(t, &timer.text(now));
+				sub_t = Some((t, timer));
+				if let Some(err) = r.str("error") {
+					ui.set_attr(w, "title", err.to_owned());
+				}
+				w
+			},
+			Line2Part::Icon(_) => {
+				let t = tool.expect("checked tool");
+				let tname = t.str("name").unwrap_or_default();
+				let ic = el(ui, parent, Tag::Span, "ic");
+				if let Some(icon) = icons::for_role(&format!("omp.tool.{tname}")) {
+					chips::append_icon(ui, ic, icon);
+				}
+				ic
+			},
+			Line2Part::ToolName(_) => {
+				let t = tool.expect("checked tool");
+				let tname = t.str("name").unwrap_or_default();
+				let tn = el(ui, parent, Tag::Span, "tn");
+				ui.append_text(tn, tname);
+				tn
+			},
+			Line2Part::Intent(_) => {
+				let t = tool.expect("checked tool");
+				let intent = t.text("intent");
+				let i = el(ui, parent, Tag::Span, "intent");
+				// One band across the whole intent, not one per span.
+				text::effect(ui, i, "shimmer");
+				text::append(ui, i, &intent);
+				i
+			},
+			Line2Part::Time(_) => {
+				let t = tool.expect("checked tool");
+				let age = t.num("age").expect("checked age");
+				let tt = el(ui, parent, Tag::Span, "time");
+				let timer = Timer::new(now, aged("tool", age), None, Format::Short);
+				ui.set_text(tt, &timer.text(now));
+				sub_t = Some((tt, timer));
+				tt
+			},
+		},
+		|_, _, _, _| {},
+	);
 	let shown = !ui.children(line2).is_empty();
 	ui.toggle_class(line2, "sf-hidden", !shown);
 	if let Some((el_t, t)) = sub_t {
@@ -1145,7 +1242,7 @@ pub fn compact(n: f64) -> String {
 }
 
 /// Shows an agent's collapse state.
-fn apply_agent_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool) {
+fn apply_agent_collapsed(ui: &mut Document, m: &mut Mounted, collapsed: bool) {
 	let el_ = m.el;
 	let s = m.state::<Agent>();
 	s.collapsed = collapsed;
@@ -1172,7 +1269,7 @@ pub fn collapsed(m: &Mounted) -> Option<bool> {
 
 /// Flips an agent's local collapse state (the `toggle` action); `None` for
 /// anything else.
-pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Toggle> {
+pub fn toggle(ui: &mut Document, m: &mut Mounted) -> Option<layout::Toggle> {
 	let s = m.get::<Agent>()?;
 	if !s.collapsible {
 		return None;

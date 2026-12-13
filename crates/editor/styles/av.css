@@ -3,8 +3,8 @@
    video stage with bottom transport HUD bar. */
 
 /* ---------- shared audio / video root & tokens */
-.ed-audio,
-.ed-video {
+@scope (.ed-audio, .ed-video) {
+:scope {
 	position: relative;
 	flex: 1;
 	display: flex;
@@ -28,7 +28,7 @@
 }
 
 /* ---------- audio player layout */
-.ed-audio {
+:scope.ed-audio {
 	align-items: center;
 	justify-content: center;
 	padding: 24px;
@@ -141,7 +141,7 @@
 }
 
 /* ---------- video player layout */
-.ed-video {
+:scope.ed-video {
 	background: #0b0c0e;
 }
 .ed-video-stage {
@@ -356,8 +356,11 @@
 	color: var(--t3);
 	text-align: center;
 }
+}
 
-.ed[data-mode='hex'] .ed-audio,
-.ed[data-mode='hex'] .ed-video {
+@scope (.ed[data-mode='hex']) {
+:scope .ed-audio,
+:scope .ed-video {
 	display: none;
+}
 }

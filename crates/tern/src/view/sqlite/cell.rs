@@ -44,33 +44,36 @@
 mod hex;
 
 use std::{
+	cell::RefCell,
 	fmt::{self, Write as _},
 	num::ParseIntError,
 	path::{Path, PathBuf},
+	rc::Rc,
 	str::FromStr,
 	sync::Arc,
 };
 
 use stencil_code::{
-	CodeMut, CodeView, Diagnostic, DocMut, Document, FileMeta, Layout, MenuContext,
+	CodeAction, CodeData, CodeHandle, CodeSource, Diagnostic, Document as CodeDocument, FileMeta,
+	Layout, MenuContext,
 };
 use stencil_db::sqlite::{
 	ObjectId, Value,
 	data::{self, Kind, json, xml},
 	ops::{Op, Reply, Ticket},
 };
-use stencil_editor::{EditorHost, ImageMut, ImageView, Zoom};
+use stencil_editor::{EditorPolicy, ImageHandle, Zoom};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Chip, Empty, Kbds, MenuItem, Select, SelectHandle, SelectOption, SubmitPolicy, TextArea,
-	TextAreaHandle, ToastLevel, Toolbar,
+	Chip, Kbds, MenuChild, MenuItem, Select, SelectAction, SelectOption, SubmitPolicy, TextArea,
+	TextAreaAction, TextAreaHandle, ToastLevel, Toolbar,
 };
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{Rope, Transaction};
-use stencil_ui::{Component, Event, FieldBehavior, Key, NodeId, Ui, css::Length, ui};
+use stencil_ui::{Document, EventKind, FieldBehavior, Key, NodeId, Signal, Tag, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::hex::HexEditor;
@@ -327,252 +330,395 @@ enum Next {
 	To(Option<CellRef>),
 }
 
+/// Actions emitted by the Edit Cell sheet.
+#[derive(Clone)]
+enum CellAct {
+	Mode(Mode),
+	Toggle(Toggle),
+	Import,
+	Export,
+	SetNull,
+	More(NodeId),
+	ExternalApply,
+	ExternalCancel,
+	ToggleOverwrite,
+	Apply,
+}
+
+struct CellPaneProps<'a> {
+	has_cell:       bool,
+	wrap:           bool,
+	font_px:        Option<f32>,
+	mode:           Mode,
+	place:          String,
+	place_title:    String,
+	read_only:      bool,
+	why:            String,
+	auto_switch:    bool,
+	indent_compact: bool,
+	sort_keys:      bool,
+	unshown:        bool,
+	note_title:     &'a str,
+	note_detail:    &'a str,
+	null_mark:      Option<&'a str>,
+	ext_on:         bool,
+	ext_changed:    bool,
+	ext_text:       String,
+	ext_title:      String,
+	error:          String,
+	overwrite:      bool,
+	modified:       bool,
+	import_title:   String,
+	export_title:   String,
+	null_title:     String,
+	apply_title:    String,
+}
+
+impl Default for CellPaneProps<'_> {
+	fn default() -> Self {
+		Self {
+			has_cell:       false,
+			wrap:           false,
+			font_px:        None,
+			mode:           Mode::Text,
+			place:          String::new(),
+			place_title:    String::new(),
+			read_only:      true,
+			why:            String::new(),
+			auto_switch:    true,
+			indent_compact: true,
+			sort_keys:      false,
+			unshown:        false,
+			note_title:     "",
+			note_detail:    "",
+			null_mark:      None,
+			ext_on:         false,
+			ext_changed:    false,
+			ext_text:       String::new(),
+			ext_title:      String::new(),
+			error:          String::new(),
+			overwrite:      false,
+			modified:       false,
+			import_title:   String::new(),
+			export_title:   String::new(),
+			null_title:     String::new(),
+			apply_title:    String::new(),
+		}
+	}
+}
+
+impl CellPaneProps<'_> {
+	/// The returned hosts are used only on first mount. Later patches keep
+	/// the native editors, their selection and their documents in place.
+	fn patch(
+		self,
+		doc: &mut Document,
+		root: NodeId,
+		rtl: NodeId,
+		hex: NodeId,
+		info: &Signal<String>,
+	) -> (NodeId, NodeId, NodeId) {
+		let p = self;
+		let mode_opts: Vec<SelectOption<String>> = Mode::ALL
+			.iter()
+			.enumerate()
+			.map(|(i, m)| SelectOption::new(i.to_string(), m.label()).icon(m.icon()))
+			.collect();
+		let mode_idx = Mode::ALL.iter().position(|&m| m == p.mode).unwrap_or(0);
+		let mode_sel = Select::default()
+			.options(mode_opts)
+			.value(mode_idx.to_string())
+			.label(tr!("sqlite.cell.mode"))
+			.sm(true);
+		let ro_chip = Chip::<()>::default()
+			.label(tr!("sqlite.cell.read_only"))
+			.class(if p.read_only {
+				"sq-chip ro on"
+			} else {
+				"sq-chip ro"
+			})
+			.title(p.why);
+		let show_image = matches!(p.mode, Mode::Image | Mode::Svg) && !p.unshown;
+		let show_wrap = matches!(
+			p.mode,
+			Mode::Text | Mode::RtlText | Mode::Json | Mode::Xml | Mode::Svg | Mode::Evaluation
+		);
+		let show_ovr = p.mode != Mode::Image && !p.unshown && !p.read_only;
+		let dis = p.read_only.then_some("");
+		let sort_dis = (!p.indent_compact).then_some("");
+		let (ovr_label, ovr_title) = if p.overwrite {
+			("Overwrite", "Typing overwrites; click (or press Insert) to insert instead")
+		} else {
+			("Insert", "Typing inserts; click (or press Insert) to overwrite instead")
+		};
+		let font_style = p
+			.font_px
+			.map_or_default(|px| format!("--sq-ce-font:{px}px"));
+		let kbds = Kbds::default().keys(&["⌘", "⏎"]);
+		let mut bar = NodeId::default();
+		let mut mode_button = NodeId::default();
+		let mut tools = NodeId::default();
+		let mut code_box = NodeId::default();
+		let mut image_box = NodeId::default();
+		ui!(patch doc, root =>
+			<section class="sq-sheet-pane sq-cell" aria-label={tr!("sqlite.cell.edit_cell")}>
+				<div class="sq-empty" class:off={p.has_cell}>
+					<span class="sq-ring"><i:pen/></span>
+					<div class="sq-empty-t">{tr!("sqlite.cell.no_cell_selected")}</div>
+					<div class="sq-empty-s">{tr!("sqlite.cell.select_a_cell_in_browse_or_in")}</div>
+				</div>
+				<div class="sq-ce" class:on={p.has_cell} class:wrap={p.wrap}
+					data-mode={p.mode.code()} style={font_style}>
+					<div class="sq-ce-head">
+						<span class="sq-ce-mode">
+							<Select ref={&mut mode_button} props={mode_sel}
+								on:action={move |doc, node, act: &SelectAction| {
+									let SelectAction::Change(v) = act;
+									if let Ok(idx) = v.parse::<usize>()
+										&& let Some(&m) = Mode::ALL.get(idx)
+									{
+										doc.emit(node, CellAct::Mode(m));
+									}
+									true
+								}}/>
+						</span>
+						<span class="sq-ce-place" title={p.place_title}>{p.place}</span>
+						<span class="sq-sp"/>
+						<Chip props={ro_chip}/>
+					</div>
+					<div ref={&mut bar} class="sq-ce-bar" aria-label={tr!("sqlite.cell.edit_cell_2")}>
+						<button class="sq-ce-tg" class:on={p.auto_switch} role="switch"
+							aria-checked={if p.auto_switch { "true" } else { "false" }}
+							title={tr!("sqlite.cell.automatically_adjust_the_editor_mode_to_the")}
+							on:click={CellAct::Toggle(Toggle::AutoSwitch)}><i:check/>{tr!("sqlite.cell.auto")}</button>
+						<button class="sq-ce-tg" class:on={p.wrap} class:off={!show_wrap} role="switch"
+							aria-checked={if p.wrap { "true" } else { "false" }}
+							title={tr!("sqlite.cell.word_wrap")}
+							on:click={CellAct::Toggle(Toggle::Wrap)}><i:check/>{tr!("sqlite.cell.wrap")}</button>
+						<button class="sq-ce-tg" class:on={p.indent_compact} role="switch"
+							aria-checked={if p.indent_compact { "true" } else { "false" }}
+							title={tr!("sqlite.cell.auto_format_pretty_print_on_loading_compact")}
+							on:click={CellAct::Toggle(Toggle::Format)}><i:check/>{tr!("sqlite.cell.format")}</button>
+						<button class="sq-ce-tg" class:on={p.sort_keys} disabled={sort_dis} role="switch"
+							aria-checked={if p.sort_keys { "true" } else { "false" }}
+							title={tr!("sqlite.cell.sort_keys_when_pretty_print_is_on")}
+							on:click={CellAct::Toggle(Toggle::SortKeys)}><i:check/>{tr!("sqlite.cell.sort_keys")}</button>
+						<span class="sq-sp"/>
+						<span ref={&mut tools} class="sq-ce-tools" class:on={show_image}/>
+						<button class="icon-btn sq-hb" disabled={dis}
+							aria-label={tr!("sqlite.cell.import_from_file")} title={p.import_title}
+							on:click={CellAct::Import}><i:download/></button>
+						<button class="icon-btn sq-hb"
+							aria-label={tr!("sqlite.cell.export_to_file")} title={p.export_title}
+							on:click={CellAct::Export}><i:share/></button>
+						<button class="icon-btn sq-hb" disabled={dis}
+							aria-label={tr!("sqlite.cell.set_as_null")} title={p.null_title}
+							on:click={CellAct::SetNull}><i:slash-circle/></button>
+						<button class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.more_cell_actions")}
+							title={tr!("sqlite.cell.more_cell_actions")}
+							on:click={move |doc, ev| doc.emit(ev.current, CellAct::More(ev.current))}><i:more/></button>
+					</div>
+					<div class="sq-ce-body">
+						<div ref={&mut code_box} class="sq-ce-code" class:on={p.mode.coded() && !p.unshown}/>
+						{rtl}
+						{hex}
+						<div ref={&mut image_box} class="sq-ce-image" class:on={show_image}/>
+						<div class="sq-ce-note" class:on={p.unshown} role="note">
+							<span class="sq-ring"><i:eye-off/></span>
+							<div class="sq-empty-t">{p.note_title}</div>
+							<div class="sq-empty-s">{p.note_detail}</div>
+						</div>
+						<span class="sq-ce-null" class:on={p.null_mark.is_some()} aria-hidden="true">
+							{p.null_mark.unwrap_or_default()}
+						</span>
+					</div>
+					<div class="sq-ce-ext" class:on={p.ext_on} class:changed={p.ext_changed} role="status">
+						<i:open/>
+						<span class="sq-ce-ext-t" title={p.ext_title}>{p.ext_text}</span>
+						<button class="btn sm" on:click={CellAct::ExternalApply}>{tr!("sqlite.cell.apply_from_file")}</button>
+						<button class="btn sm quiet" on:click={CellAct::ExternalCancel}>{tr!("sqlite.cell.cancel")}</button>
+					</div>
+					<div class="sq-ce-foot">
+						<span class="sq-ce-msgs">
+							<span class="sq-ce-info" bind:attr:title={info} bind:text={info}/>
+							<span class="sq-ce-err" class:on={!p.error.is_empty()} role="alert">{p.error}</span>
+						</span>
+						<button class="sq-chip sq-ce-ovr" class:on={show_ovr} class:ovr={p.overwrite}
+							title={ovr_title} aria-pressed={if p.overwrite { "true" } else { "false" }}
+							on:click={CellAct::ToggleOverwrite}>{ovr_label}</button>
+						<button class="btn sm sq-ce-apply" class:dirty={p.modified} disabled={dis}
+							title={p.apply_title} on:click={CellAct::Apply}>
+							<span class="lbl">{tr!("sqlite.cell.apply")}</span><Kbds props={kbds}/>
+						</button>
+					</div>
+				</div>
+			</section>
+		);
+		Toolbar::attach(doc, bar);
+		doc.set_attr(mode_button, "title", tr!("sqlite.cell.editor_mode"));
+		(code_box, image_box, tools)
+	}
+}
+
+struct OptDoc(Rc<RefCell<Option<CodeDocument>>>);
+
+impl CodeData for OptDoc {
+	fn with_doc(&self, f: &mut dyn FnMut(&mut CodeDocument)) -> bool {
+		let Ok(mut guard) = self.0.try_borrow_mut() else {
+			return false;
+		};
+		let Some(doc) = guard.as_mut() else {
+			return false;
+		};
+		f(doc);
+		true
+	}
+}
+
 /// The Edit Cell sheet.
 pub struct CellView {
 	/// `.sq-sheet-pane.sq-cell`.
-	pub root:   NodeId,
-	/// The empty state.
-	empty:      NodeId,
-	/// Everything else.
-	main:       NodeId,
-	/// Where the cell is.
-	place:      NodeId,
-	/// The read-only chip.
-	ro:         NodeId,
-	/// The mode combo.
-	mode_sel:   SelectHandle<Tern, Mode>,
-	/// The toggles: auto-switch, wrap, format, sort keys.
-	toggles:    [NodeId; 4],
-	/// Buttons that change the value: import, set NULL.
-	mutators:   [NodeId; 2],
-	/// The image view's tools slot.
-	tools:      NodeId,
-	/// The code view's box.
-	code_box:   NodeId,
+	pub root:    NodeId,
 	/// The code view.
-	code:       CodeView,
+	code:        CodeHandle,
 	/// Its document.
-	doc:        Option<Document>,
+	doc:         Rc<RefCell<Option<CodeDocument>>>,
 	/// The right-to-left text field.
-	rtl:        TextAreaHandle,
+	rtl:         TextAreaHandle,
 	/// The hex editor.
-	hex:        HexEditor,
-	/// The image's box.
-	image_box:  NodeId,
+	hex:         HexEditor,
 	/// The image view.
-	image:      ImageView,
-	/// The note over the body (data the mode can't show).
-	note:       NodeId,
-	/// Its title.
-	note_t:     NodeId,
-	/// Its detail.
-	note_s:     NodeId,
-	/// The `NULL` mark.
-	null_mark:  NodeId,
-	/// The external-app banner.
-	ext:        NodeId,
-	/// Its text.
-	ext_t:      NodeId,
-	/// The info line.
-	info:       NodeId,
-	/// The validation message.
-	error:      NodeId,
-	/// The insert/overwrite chip.
-	ovr:        NodeId,
-	/// Apply.
-	apply_btn:  NodeId,
+	image:       ImageHandle,
+	/// Note shown instead of data: title & detail.
+	note_title:  String,
+	note_detail: String,
 	/// The cell.
-	cell:       Option<CellRef>,
+	cell:        Option<CellRef>,
 	/// The mode.
-	mode:       Mode,
+	mode:        Mode,
 	/// The editor holds `NULL`.
-	null:       bool,
+	null:        bool,
 	/// The byte order mark removed from the text.
-	bom:        Vec<u8>,
+	bom:         Vec<u8>,
 	/// The bytes the editors were filled with (the image's, unchanged
 	/// text the mode can't show).
-	data:       Vec<u8>,
+	data:        Vec<u8>,
 	/// The editor shows a note instead of the data.
-	unshown:    bool,
+	unshown:     bool,
 	/// Edits not applied yet.
-	modified:   bool,
+	modified:    bool,
 	/// Apply is refused.
-	read_only:  bool,
+	read_only:   bool,
 	/// Why, for the refusal.
-	why:        std::borrow::Cow<'static, str>,
+	why:         std::borrow::Cow<'static, str>,
 	/// The cell needs loading once the sheet shows.
-	stale:      bool,
+	stale:       bool,
 	/// The JSON or XML error Apply found.
-	invalid:    Option<data::Invalid>,
+	invalid:     Option<data::Invalid>,
 	/// Jobs.
-	jobs:       Vec<Job>,
+	jobs:        Vec<Job>,
 	/// The external edit.
-	external:   Option<External>,
+	external:    Option<External>,
 	/// Unapplied edits being resolved (a box or an evaluation is pending).
-	resolving:  Option<Resolving>,
+	resolving:   Option<Resolving>,
 	/// Becoming read-only waits for the unapplied edits to be resolved.
-	ro_due:     bool,
+	ro_due:      bool,
 	/// Apply's write is running (its own follow refreshes the value).
-	writing:    bool,
+	writing:     bool,
 	/// Typing replaces instead of inserting, in every editor (DB4S:
 	/// Insert; insertion at first).
-	overwrite:  bool,
+	overwrite:   bool,
 	/// The window's waker (the code view's highlighting, the image).
-	waker:      stencil_thread::Wake,
+	waker:       stencil_thread::Wake,
 	/// The settings last applied (wrap, font size), and whether the phone
 	/// shell showed (it hides the line-number gutter).
-	applied:    Option<(bool, u8, bool)>,
-	/// The shown info line (skip unchanged).
-	shown_info: String,
+	applied:     Option<(bool, u8, bool)>,
+	/// The info line updates independently as the caret moves.
+	info:        Signal<String>,
 }
 
 /// Mounts block `id`'s Edit Cell sheet into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
-	let r = ui!(ui, parent =>
-		<section class="sq-sheet-pane sq-cell" aria-label={tr!("sqlite.cell.edit_cell")}
-			on:keydown={move |app: &mut Tern, ev| key_down(app, id, ev)}>
-			<div ref=empty/>
-			<div ref=main class="sq-ce">
-				<div ref=head class="sq-ce-head">
-					<span ref=mode_slot class="sq-ce-mode"/>
-					<span ref=place class="sq-ce-place"/>
-					<span class="sq-sp"/>
-				</div>
-				<div ref=bar class="sq-ce-bar" aria-label={tr!("sqlite.cell.edit_cell_2")}>
-					<button ref=auto class="sq-ce-tg" role="switch" aria-checked="false"
-						title={tr!("sqlite.cell.automatically_adjust_the_editor_mode_to_the")}
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::AutoSwitch)}><i:check/>{tr!("sqlite.cell.auto")}</button>
-					<button ref=wrap class="sq-ce-tg" role="switch" aria-checked="false" title={tr!("sqlite.cell.word_wrap")}
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::Wrap)}><i:check/>{tr!("sqlite.cell.wrap")}</button>
-					<button ref=fmt class="sq-ce-tg" role="switch" aria-checked="false"
-						title={tr!("sqlite.cell.auto_format_pretty_print_on_loading_compact")}
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::Format)}><i:check/>{tr!("sqlite.cell.format")}</button>
-					<button ref=sort class="sq-ce-tg" role="switch" aria-checked="false"
-						title={tr!("sqlite.cell.sort_keys_when_pretty_print_is_on")}
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::SortKeys)}><i:check/>{tr!("sqlite.cell.sort_keys")}</button>
-					<span class="sq-sp"/>
-					<span ref=tools class="sq-ce-tools"/>
-					<button ref=import class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.import_from_file")}
-						on:click={move |app: &mut Tern, _| ask_import(app, id, false)}><i:download/></button>
-					<button ref=export class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.export_to_file")}
-						on:click={move |app: &mut Tern, _| ask_export(app, id, false)}><i:share/></button>
-					<button ref=null class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.set_as_null")}
-						on:click={move |app: &mut Tern, _| set_null(app, id)}><i:slash-circle/></button>
-					<button class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.more_cell_actions")} title={tr!("sqlite.cell.more_cell_actions")}
-						on:click={move |app: &mut Tern, ev| more(app, id, ev)}><i:more/></button>
-				</div>
-				<div ref=body class="sq-ce-body">
-					<div ref=code_box class="sq-ce-code"/>
-					<div ref=image_box class="sq-ce-image"/>
-					<div ref=note class="sq-ce-note" role="note">
-						<span class="sq-ring"><i:eye-off/></span>
-						<div ref=note_t class="sq-empty-t"/>
-						<div ref=note_s class="sq-empty-s"/>
-					</div>
-					<span ref=null_mark class="sq-ce-null" aria-hidden="true">"NULL"</span>
-				</div>
-				<div ref=ext class="sq-ce-ext" role="status">
-					<i:open/>
-					<span ref=ext_t class="sq-ce-ext-t"/>
-					<button class="btn sm" on:click={move |app: &mut Tern, _| external_apply(app, id)}>{tr!("sqlite.cell.apply_from_file")}</button>
-					<button class="btn sm quiet" on:click={move |app: &mut Tern, _| external_cancel(app, id)}>{tr!("sqlite.cell.cancel")}</button>
-				</div>
-				<div class="sq-ce-foot">
-					<span class="sq-ce-msgs">
-						<span ref=info class="sq-ce-info"/>
-						<span ref=error class="sq-ce-err" role="alert"/>
-					</span>
-					<button ref=ovr class="sq-chip sq-ce-ovr" title={tr!("sqlite.cell.typing_inserts_click_or_press_insert_to")}
-						on:click={move |app: &mut Tern, _| toggle_overwrite(app, id)}>{tr!("sqlite.cell.insert")}</button>
-					<button ref=apply class="btn sm sq-ce-apply"
-						on:click={move |app: &mut Tern, _| apply(app, id)}>
-						<span class="lbl">{tr!("sqlite.cell.apply")}</span><Kbds keys={&["⌘", "⏎"]}/>
-					</button>
-				</div>
-			</div>
-		</section>
-	);
-	Empty::default()
-		.icon(Icon::Pen)
-		.title(tr!("sqlite.cell.no_cell_selected"))
-		.body(tr!("sqlite.cell.select_a_cell_in_browse_or_in"))
-		.skin(stencil_kit::EmptySkin {
-			root: "sq-empty",
-			icon: "sq-ring",
-			title: "sq-empty-t",
-			body: "sq-empty-s",
-			..Default::default()
-		})
-		.mount_into(ui, r.empty);
-	let ro = Chip::default()
-		.label(tr!("sqlite.cell.read_only"))
-		.class("sq-chip")
-		.mount(ui, r.head)
-		.root;
-	ui.add_class(ro, "ro");
-	Toolbar::attach(ui, r.bar);
-	let rtl = TextArea::default()
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64, waker: stencil_thread::Wake) -> CellView {
+	let props = CellPaneProps {
+		import_title: title(Chord::Import),
+		export_title: title(Chord::Export),
+		null_title: title(Chord::SetNull),
+		apply_title: tr!("sqlite.cell.apply_data_to_cell").into_owned(),
+		..CellPaneProps::default()
+	};
+	let root = ui.create(Tag::Section);
+	ui.append(parent, root);
+	let rtl = TextArea::<()>::default()
 		.label(tr!("sqlite.cell.right_to_left_text"))
 		.spellcheck(false)
 		.submit_policy(SubmitPolicy::Never)
-		.on_input(move |app: &mut Tern, _| rtl_input(app, id))
-		.mount(ui, r.body);
+		.render(ui, root);
 	ui.add_class(rtl.root, "sq-ce-rtl");
 	ui.set_attr(rtl.input, "dir", "rtl");
-	ui.insert_before(r.body, rtl.root, Some(r.image_box));
-	let mode_sel = Select::default()
-		.options(
-			Mode::ALL
-				.iter()
-				.map(|m| SelectOption::new(*m, m.label()).icon(m.icon()))
-				.collect(),
-		)
-		.value(Mode::Text)
-		.label(tr!("sqlite.cell.mode"))
-		.sm(true)
-		.on_change(move |app: &mut Tern, mode: &Mode| set_mode(app, id, *mode))
-		.mount(ui, r.mode_slot);
-	ui.set_attr(mode_sel.root(), "title", tr!("sqlite.cell.editor_mode"));
-	let editor_id = super::code_id(id, SLOT);
-	let code = CodeView::mount(ui, r.code_box, editor_id, 0, Layout::Block);
-	let hex = HexEditor::mount(ui, r.body, id);
-	let image = ImageView::mount(ui, r.image_box, r.tools, editor_id);
-	for (node, chord) in [
-		(r.import, Chord::Import),
-		(r.export, Chord::Export),
-		(r.null, Chord::SetNull),
-		(r.apply, Chord::Apply),
-	] {
-		ui.set_attr(node, "title", title(chord));
-	}
-	ui.set_attr(r.apply, "title", tr!("sqlite.cell.apply_data_to_cell"));
+	ui.on_action(rtl.root, move |doc, act: &TextAreaAction| {
+		if matches!(act, TextAreaAction::Input(_)) {
+			crate::view::defer(doc, move |app| rtl_input(app, id));
+		}
+		true
+	});
+	let hex = HexEditor::mount(ui, root, id);
+	let info = Signal::new(String::new());
+	let (code_box, image_box, tools) = props.patch(ui, root, rtl.root, hex.root, &info);
+	let doc: Rc<RefCell<Option<CodeDocument>>> = Rc::new(RefCell::new(None));
+	let source: CodeSource = Rc::new(OptDoc(Rc::clone(&doc)));
+	let code = CodeHandle::mount(ui, code_box, source, Layout::Block);
+	ui.provide(code.root(), crate::view::keys::code_policy());
+	ui.on_action::<CodeAction>(code.root(), move |doc, action| {
+		let action = action.clone();
+		crate::view::defer(doc, move |app| match action {
+			CodeAction::Edited(tx) => edited(app, id, &tx),
+			CodeAction::Refused => refused(app, id),
+			CodeAction::Menu { x, y, at } => menu(app, id, x, y, &at),
+			_ => {},
+		});
+		true
+	});
+	let image = ImageHandle::mount(ui, image_box, tools);
+	let policy_waker = waker.clone();
+	ui.provide(image.root(), EditorPolicy {
+		waker: Some(Rc::new(move |_, _| policy_waker.clone())),
+		..EditorPolicy::default()
+	});
+	ui.on(root, EventKind::KeyDown, move |doc, ev| {
+		if ev.key == Some(Key::Other(stencil_ui::Code::Insert)) {
+			ev.prevent();
+			ev.stop();
+			crate::view::defer(doc, move |app| toggle_overwrite(app, id));
+		}
+	});
+	ui.on_action(root, move |doc, act: &CellAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			CellAct::Mode(mode) => set_mode(app, id, mode),
+			CellAct::Toggle(which) => toggle(app, id, which),
+			CellAct::Import => ask_import(app, id, false),
+			CellAct::Export => ask_export(app, id, false),
+			CellAct::SetNull => set_null(app, id),
+			CellAct::More(anchor) => {
+				let items = cell_items(app, id);
+				crate::view::menus::toggle_below(app, anchor, items);
+			},
+			CellAct::ExternalApply => external_apply(app, id),
+			CellAct::ExternalCancel => external_cancel(app, id),
+			CellAct::ToggleOverwrite => toggle_overwrite(app, id),
+			CellAct::Apply => apply(app, id),
+		});
+		true
+	});
 	CellView {
-		root: r.root,
-		empty: r.empty,
-		main: r.main,
-		place: r.place,
-		ro,
-		mode_sel,
-		toggles: [r.auto, r.wrap, r.fmt, r.sort],
-		mutators: [r.import, r.null],
-		tools: r.tools,
-		code_box: r.code_box,
+		root,
 		code,
-		doc: None,
+		doc,
 		rtl,
 		hex,
-		image_box: r.image_box,
 		image,
-		note: r.note,
-		note_t: r.note_t,
-		note_s: r.note_s,
-		null_mark: r.null_mark,
-		ext: r.ext,
-		ext_t: r.ext_t,
-		info: r.info,
-		error: r.error,
-		ovr: r.ovr,
-		apply_btn: r.apply,
+		note_title: String::new(),
+		note_detail: String::new(),
 		cell: None,
 		mode: Mode::Text,
 		null: false,
@@ -590,9 +736,9 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		ro_due: false,
 		writing: false,
 		overwrite: false,
-		waker: stencil_thread::Wake::Noop,
+		waker,
 		applied: None,
-		shown_info: String::new(),
+		info,
 	}
 }
 
@@ -606,14 +752,16 @@ impl CellView {
 	/// with the image view still decoding, parsing or not yet drawn sharp
 	/// (its `settled`), which [`tick`] lands. A live SVG edit waiting for
 	/// typing to pause comes due on the app's clock, not by waiting.
-	pub fn picture_pending(&self, ui: &Ui<Tern>) -> bool {
+	pub fn picture_pending(&self, ui: &Document) -> bool {
 		ui.has_class(self.root, "on")
 			&& self.cell.is_some()
 			&& matches!(self.mode, Mode::Image | Mode::Svg)
 			&& !self.unshown
 			&& !self.null
-			&& !self.image.debouncing()
-			&& !self.image.settled()
+			&& self
+				.image
+				.get(ui)
+				.is_some_and(|img| !img.debouncing() && !img.settled())
 	}
 
 	/// The editor's mode.
@@ -627,18 +775,22 @@ impl CellView {
 	}
 
 	/// Whether keyboard focus is inside the sheet.
-	fn focused(&self, ui: &Ui<Tern>) -> bool {
+	fn focused(&self, ui: &Document) -> bool {
 		ui.focused()
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
 	/// The code view's text.
 	fn text(&self) -> String {
-		self.doc.as_ref().map_or_default(|d| d.text.to_string())
+		self
+			.doc
+			.borrow()
+			.as_ref()
+			.map_or_default(|d| d.text.to_string())
 	}
 
 	/// The edited value's bytes (`None`: `NULL`).
-	fn bytes(&self, ui: &Ui<Tern>) -> Option<Vec<u8>> {
+	fn bytes(&self, ui: &Document) -> Option<Vec<u8>> {
 		if self.null {
 			return None;
 		}
@@ -668,7 +820,7 @@ fn title(chord: Chord) -> String {
 }
 
 /// A chord's keycaps for a menu's `.sub`.
-fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
+fn caps(chord: Chord) -> MenuChild {
 	let caps = crate::view::keymap::shown_caps(&crate::view::keymap::Action::Sqlite(
 		crate::view::keymap::SqliteChord::Cell(chord),
 	));
@@ -676,20 +828,10 @@ fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
 }
 
 /// Block `id`'s sheet with the UI and the settings.
-fn parts(app: &mut Tern, id: u64) -> Option<(&mut Ui<Tern>, &mut CellView, &SqliteSettings)> {
+fn parts(app: &mut Tern, id: u64) -> Option<(&mut Document, &mut CellView, &SqliteSettings)> {
 	let Tern { ui, stage, session, .. } = app;
-	let view = stage.sqlite_mut(id)?;
+	let view = stage.registered_mut::<crate::view::sqlite::SqliteView>(id)?;
 	Some((ui, &mut view.cell, &session.settings.sqlite))
-}
-
-/// Remembers the window's waker for the views.
-fn keep_waker(app: &mut Tern, id: u64) {
-	let waker = EditorHost::waker(app);
-	if let Some(view) = app.stage.sqlite_mut(id)
-		&& matches!(view.cell.waker, stencil_thread::Wake::Noop)
-	{
-		view.cell.waker = waker;
-	}
 }
 
 /// The current cell of block `id`'s grid moved to `cell` (or there is none).
@@ -698,7 +840,6 @@ fn keep_waker(app: &mut Tern, id: u64) {
 /// away from unapplied edits asks to apply them first (DB4S
 /// `promptSaveData`).
 pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
-	keep_waker(app, id);
 	let Some((ui, cv, settings)) = parts(app, id) else {
 		return;
 	};
@@ -748,7 +889,11 @@ pub fn follow(app: &mut Tern, id: u64, cell: Option<CellRef>) {
 /// grids, Browse's filters and the close chain call it before replacing
 /// what the sheet edits.
 pub fn resolve_then(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'static) -> bool {
-	let Some(cv) = app.stage.sqlite_mut(id).map(|v| &mut v.cell) else {
+	let Some(cv) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.cell)
+	else {
 		then(app);
 		return false;
 	};
@@ -771,7 +916,11 @@ pub fn resolve_then(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern) + 'sta
 /// is the cell to follow afterwards, `then` what runs; `cancel` offers
 /// Cancel (keep editing, nothing runs).
 fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: bool) {
-	let Some(cv) = app.stage.sqlite_mut(id).map(|v| &mut v.cell) else {
+	let Some(cv) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.cell)
+	else {
 		return;
 	};
 	let Some(cell) = cv.cell.clone() else {
@@ -808,7 +957,7 @@ fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: 
 fn apply_resolving(app: &mut Tern, id: u64) {
 	let Some(cell) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.cell.resolving.as_ref())
 		.map(|r| r.cell.clone())
 	else {
@@ -844,7 +993,7 @@ fn cancel_resolving(app: &mut Tern, id: u64) {
 fn resolved(app: &mut Tern, id: u64) {
 	let Some(resolving) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.cell.resolving.take())
 	else {
 		return;
@@ -867,7 +1016,7 @@ pub fn open(app: &mut Tern, id: u64, cell: CellRef) {
 }
 
 /// Loads the cell now when the sheet shows, else once it does.
-fn reload(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
+fn reload(ui: &mut Document, cv: &mut CellView, settings: &SqliteSettings) {
 	if ui.has_class(cv.root, "on") {
 		load(ui, cv, settings);
 	} else {
@@ -877,7 +1026,7 @@ fn reload(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 
 /// Fills the editors from the cell (DB4S `loadData`): Auto-switch picks
 /// the mode, edits are gone.
-fn load(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
+fn load(ui: &mut Document, cv: &mut CellView, settings: &SqliteSettings) {
 	cv.stale = false;
 	cv.modified = false;
 	cv.invalid = None;
@@ -895,19 +1044,21 @@ fn load(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 
 /// Puts `bytes` (ignored while the editor holds `NULL`) in the editor of
 /// the current mode (DB4S `setDataInBuffer`).
-fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: Vec<u8>) {
+fn fill(ui: &mut Document, cv: &mut CellView, settings: &SqliteSettings, bytes: Vec<u8>) {
 	let kind = if cv.null {
 		Kind::Null
 	} else {
 		data::kind(&bytes)
 	};
 	cv.unshown = false;
+	cv.note_title.clear();
+	cv.note_detail.clear();
 	cv.bom.clear();
 	let (bom, rest) = data::split_bom(&bytes);
-	let note = |cv: &mut CellView, ui: &mut Ui<Tern>, t: &str, s: &str| {
+	let note = |cv: &mut CellView, t: &str, s: &str| {
 		cv.unshown = true;
-		ui.set_text(cv.note_t, t);
-		ui.set_text(cv.note_s, s);
+		cv.note_title = t.to_owned();
+		cv.note_detail = s.to_owned();
 	};
 	match cv.mode {
 		Mode::Binary => cv
@@ -916,10 +1067,9 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		Mode::Image => match kind {
 			Kind::Image(image) => load_image(ui, cv, &bytes, image.format.extension()),
 			Kind::Svg { .. } => load_image(ui, cv, &bytes, "svg"),
-			Kind::Null => note(cv, ui, "NULL", &tr!("sqlite.cell.import_an_image_file_to_set_one")),
+			Kind::Null => note(cv, "NULL", &tr!("sqlite.cell.import_an_image_file_to_set_one")),
 			_ => note(
 				cv,
-				ui,
 				&tr!("sqlite.cell.not_an_image"),
 				&tr!("sqlite.cell.this_data_isn_t_an_image_tern"),
 			),
@@ -927,7 +1077,6 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		Mode::Svg if matches!(kind, Kind::Image(_) | Kind::Binary) => {
 			note(
 				cv,
-				ui,
 				&tr!("sqlite.cell.not_svg"),
 				&tr!("sqlite.cell.this_data_isn_t_text_try_switching"),
 			);
@@ -937,7 +1086,6 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		{
 			note(
 				cv,
-				ui,
 				&tr!("sqlite.cell.image_data_can_t_be_viewed_in"),
 				&tr!("sqlite.cell.try_switching_to_image_or_binary_mode"),
 			);
@@ -947,7 +1095,6 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		{
 			note(
 				cv,
-				ui,
 				&tr!("sqlite.cell.binary_data_can_t_be_viewed_in"),
 				&tr!("sqlite.cell.try_switching_to_binary_mode"),
 			);
@@ -980,9 +1127,8 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		},
 	}
 	cv.data = bytes;
-	if let Some(doc) = cv.doc.as_ref() {
-		cv.code.set_diagnostics(ui, doc, Vec::new());
-	}
+	cv.code
+		.with(ui, |ui, view, doc| view.set_diagnostics(ui, doc, Vec::new()));
 	show(ui, cv, settings);
 }
 
@@ -996,185 +1142,55 @@ const fn keys(settings: &SqliteSettings) -> json::Keys {
 }
 
 /// Shows `bytes` in the image view.
-fn load_image(ui: &mut Ui<Tern>, cv: &mut CellView, bytes: &[u8], ext: &str) {
+fn load_image(ui: &mut Document, cv: &mut CellView, bytes: &[u8], ext: &str) {
 	let waker = cv.waker.clone();
-	cv.image.load(
-		ui,
-		Arc::from(bytes),
-		&tr!("sqlite.cell.cell_ext", ext = stencil_i18n::Arg::display(&(ext))),
-		&waker,
-	);
-	cv.image.zoom(ui, Zoom::Fit, None);
+	cv.image.with(ui, |ui, img| {
+		img.load(
+			ui,
+			Arc::from(bytes),
+			&tr!("sqlite.cell.cell_ext", ext = stencil_i18n::Arg::display(&(ext))),
+			&waker,
+		);
+		img.zoom(ui, Zoom::Fit, None);
+	});
 }
 
 /// Replaces the code view's text (a new document when the grammar
 /// changes; the view starts over either way).
-fn set_doc(ui: &mut Ui<Tern>, cv: &mut CellView, text: &str) {
+fn set_doc(ui: &mut Document, cv: &mut CellView, text: &str) {
 	let path = cv.mode.grammar_path();
 	let read_only = cv.read_only.then(|| cv.why.to_string());
-	match cv.doc.as_mut() {
-		Some(doc) if doc.meta.path == path => {
-			doc.reset(Rope::from(text));
-			doc.meta.read_only = read_only;
-		},
-		_ => {
-			let waker = cv.waker.clone();
-			let mut meta = FileMeta::new(
-				path,
-				stencil_code::Kind::Code,
-				text.len() as u64,
-				Default::default(),
-				false,
-			);
-			meta.read_only = read_only;
-			meta.indent = stencil_textbuf::encoding::Indent::Spaces(4);
-			let mut doc = Document::new(Rope::from(text), meta, &waker);
-			// A new document reads as lost to the view: it starts over.
-			doc.version = cv.doc.as_ref().map_or(1, |d| d.version + 1);
-			cv.doc = Some(doc);
-		},
-	}
-	if let Some(doc) = cv.doc.as_ref() {
-		cv.code.show(ui, doc);
-	}
-}
-
-/// Brings the chrome up to date with the sheet's state.
-fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
-	let has = cv.cell.is_some();
-	ui.toggle_class(cv.empty, "off", has);
-	ui.toggle_class(cv.main, "on", has);
-	let Some(cell) = cv.cell.as_ref() else {
-		return;
-	};
-	let place = if let (Some(t), _) = (&cell.table, cell.source) {
-		tr!(
-			"sqlite.cell.value_1_row_value_2_value_3",
-			value_1 = stencil_i18n::Arg::display(&(t.name)),
-			value_2 = stencil_i18n::Arg::display(&(cell.row + 1)),
-			value_3 = stencil_i18n::Arg::display(&(cell.name))
-		)
-	} else {
-		tr!(
-			"sqlite.cell.result_row_value_1_value_2",
-			value_1 = stencil_i18n::Arg::display(&(cell.row + 1)),
-			value_2 = stencil_i18n::Arg::display(&(cell.name))
-		)
-	};
-	ui.set_text(cv.place, &place);
-	ui.set_attr(
-		cv.place,
-		"title",
-		tr!(
-			"sqlite.cell.editing_row_value_1_column_value_2",
-			value_1 = stencil_i18n::Arg::display(&(cell.row + 1)),
-			value_2 = stencil_i18n::Arg::display(&(cell.name))
-		),
-	);
-	ui.toggle_class(cv.ro, "on", cv.read_only);
-	ui.set_attr(cv.ro, "title", cv.why.clone());
-	cv.mode_sel.set_value(ui, Some(cv.mode));
-	let mode = cv.mode;
-	ui.set_attr(cv.main, "data-mode", mode.code());
-	let code = mode.coded() && !cv.unshown;
-	ui.toggle_class(cv.code_box, "on", code);
-	ui.toggle_class(cv.rtl.root, "on", mode == Mode::RtlText && !cv.unshown);
-	ui.toggle_class(cv.hex.root, "on", mode == Mode::Binary);
-	ui.toggle_class(cv.image_box, "on", matches!(mode, Mode::Image | Mode::Svg) && !cv.unshown);
-	ui.toggle_class(cv.tools, "on", matches!(mode, Mode::Image | Mode::Svg) && !cv.unshown);
-	ui.toggle_class(cv.note, "on", cv.unshown);
-	ui.toggle_class(cv.null_mark, "on", cv.null && !cv.unshown);
-	ui.set_text(
-		cv.null_mark,
-		if settings.null_text.is_empty() {
-			"NULL"
-		} else {
-			&settings.null_text
-		},
-	);
-	ui.toggle_class(cv.ovr, "on", mode != Mode::Image && !cv.unshown && !cv.read_only);
-	ui.toggle_class(cv.ovr, "ovr", cv.overwrite);
-	let (label, title) = if cv.overwrite {
-		("Overwrite", "Typing overwrites; click (or press Insert) to insert instead")
-	} else {
-		("Insert", "Typing inserts; click (or press Insert) to overwrite instead")
-	};
-	ui.set_text(cv.ovr, label);
-	ui.set_attr(cv.ovr, "title", title);
-	ui.set_attr(cv.ovr, "aria-pressed", if cv.overwrite { "true" } else { "false" });
-	if cv.read_only {
-		ui.set_attr(cv.rtl.input, "readonly", "");
-	} else {
-		ui.remove_attr(cv.rtl.input, "readonly");
-	}
-	cv.hex.set_read_only(ui, cv.read_only);
-	for node in cv.mutators.into_iter().chain([cv.apply_btn]) {
-		if cv.read_only {
-			ui.set_attr(node, "disabled", "");
-		} else {
-			ui.remove_attr(node, "disabled");
+	{
+		let mut slot = cv.doc.borrow_mut();
+		match slot.as_mut() {
+			Some(doc) if doc.meta.path == path => {
+				doc.reset(Rope::from(text));
+				doc.meta.read_only = read_only;
+			},
+			_ => {
+				let waker = cv.waker.clone();
+				let mut meta = FileMeta::new(
+					path,
+					stencil_code::Kind::Code,
+					text.len() as u64,
+					Default::default(),
+					false,
+				);
+				meta.read_only = read_only;
+				meta.indent = stencil_textbuf::encoding::Indent::Spaces(4);
+				let mut doc = CodeDocument::new(Rope::from(text), meta, &waker);
+				// A new document reads as lost to the view: it starts over.
+				doc.version = slot.as_ref().map_or(1, |d| d.version + 1);
+				*slot = Some(doc);
+			},
 		}
 	}
-	ui.toggle_class(cv.apply_btn, "dirty", cv.modified);
-	let on = [
-		settings.auto_switch_mode,
-		settings.editor_word_wrap,
-		settings.indent_compact,
-		settings.sort_keys,
-	];
-	for (node, on) in cv.toggles.iter().zip(on) {
-		ui.toggle_class(*node, "on", on);
-		ui.set_attr(*node, "aria-checked", if on { "true" } else { "false" });
-	}
-	// Sort keys only while formatting (DB4S).
-	if settings.indent_compact {
-		ui.remove_attr(cv.toggles[3], "disabled");
-	} else {
-		ui.set_attr(cv.toggles[3], "disabled", "");
-	}
-	ui.toggle_class(
-		cv.toggles[1],
-		"off",
-		!matches!(
-			mode,
-			Mode::Text | Mode::RtlText | Mode::Json | Mode::Xml | Mode::Svg | Mode::Evaluation
-		),
-	);
-	update_info(ui, cv);
-	let err = cv.invalid.as_ref().map_or_default(ToString::to_string);
-	ui.set_text(cv.error, &err);
-	ui.toggle_class(cv.error, "on", !err.is_empty());
-	match &cv.external {
-		Some(ext) => {
-			ui.toggle_class(cv.ext, "on", true);
-			ui.toggle_class(cv.ext, "changed", ext.changed);
-			let name = ext
-				.path
-				.file_name()
-				.map_or_default(|n| n.to_string_lossy().into_owned());
-			ui.set_text(
-				cv.ext_t,
-				&if ext.changed {
-					tr!(
-						"sqlite.cell.name_changed_apply_the_saved_data_to",
-						name = stencil_i18n::Arg::display(&(name))
-					)
-				} else {
-					tr!(
-						"sqlite.cell.opened_name_in_its_default_app_edit",
-						name = stencil_i18n::Arg::display(&(name))
-					)
-				},
-			);
-			ui.set_attr(cv.ext_t, "title", ext.path.to_string_lossy().into_owned());
-		},
-		None => ui.toggle_class(cv.ext, "on", false),
-	}
+	cv.code.show(ui);
 }
 
-/// The info line for the edited data (DB4S `updateCellInfoAndMode`).
-fn update_info(ui: &mut Ui<Tern>, cv: &mut CellView) {
-	let text = match cv.bytes(ui) {
+/// Computes the info text for the edited data.
+fn compute_info(ui: &Document, cv: &CellView) -> String {
+	match cv.bytes(ui) {
 		None => data::info_text(Kind::Null, b""),
 		Some(bytes) => {
 			let kind = data::kind(&bytes);
@@ -1193,18 +1209,126 @@ fn update_info(ui: &mut Ui<Tern>, cv: &mut CellView) {
 			}
 			line
 		},
-	};
-	if text != cv.shown_info {
-		ui.set_text(cv.info, &text);
-		ui.set_attr(cv.info, "title", text.clone());
-		cv.shown_info = text;
 	}
+}
+
+/// Brings the chrome up to date with the sheet's state.
+fn show(ui: &mut Document, cv: &mut CellView, settings: &SqliteSettings) {
+	let has = cv.cell.is_some();
+	let mode = cv.mode;
+	let points = settings.browse_font_size.max(8);
+	if !has {
+		cv.info.set(ui, String::new());
+		CellPaneProps {
+			has_cell: false,
+			wrap: settings.editor_word_wrap,
+			font_px: Some(super::font_px(points)),
+			import_title: title(Chord::Import),
+			export_title: title(Chord::Export),
+			null_title: title(Chord::SetNull),
+			apply_title: tr!("sqlite.cell.apply_data_to_cell").into_owned(),
+			..CellPaneProps::default()
+		}
+		.patch(ui, cv.root, cv.rtl.root, cv.hex.root, &cv.info);
+		return;
+	}
+	let cell = cv.cell.as_ref().expect("checked");
+	let place = if let (Some(t), _) = (&cell.table, cell.source) {
+		tr!(
+			"sqlite.cell.value_1_row_value_2_value_3",
+			value_1 = stencil_i18n::Arg::display(&(t.name)),
+			value_2 = stencil_i18n::Arg::display(&(cell.row + 1)),
+			value_3 = stencil_i18n::Arg::display(&(cell.name))
+		)
+	} else {
+		tr!(
+			"sqlite.cell.result_row_value_1_value_2",
+			value_1 = stencil_i18n::Arg::display(&(cell.row + 1)),
+			value_2 = stencil_i18n::Arg::display(&(cell.name))
+		)
+	};
+	let place_title = tr!(
+		"sqlite.cell.editing_row_value_1_column_value_2",
+		value_1 = stencil_i18n::Arg::display(&(cell.row + 1)),
+		value_2 = stencil_i18n::Arg::display(&(cell.name))
+	);
+	ui.toggle_class(cv.rtl.root, "on", mode == Mode::RtlText && !cv.unshown);
+	ui.toggle_class(cv.hex.root, "on", mode == Mode::Binary);
+	if cv.read_only {
+		ui.set_attr(cv.rtl.input, "readonly", "");
+	} else {
+		ui.remove_attr(cv.rtl.input, "readonly");
+	}
+	cv.hex.set_read_only(ui, cv.read_only);
+	let null_text = if settings.null_text.is_empty() {
+		"NULL"
+	} else {
+		settings.null_text.as_str()
+	};
+	update_info(ui, cv);
+	let error = cv.invalid.as_ref().map_or_default(ToString::to_string);
+	let (ext_on, ext_changed, ext_text, ext_title) = match &cv.external {
+		Some(ext) => {
+			let name = ext
+				.path
+				.file_name()
+				.map_or_default(|n| n.to_string_lossy().into_owned());
+			let text = if ext.changed {
+				tr!(
+					"sqlite.cell.name_changed_apply_the_saved_data_to",
+					name = stencil_i18n::Arg::display(&(name))
+				)
+			} else {
+				tr!(
+					"sqlite.cell.opened_name_in_its_default_app_edit",
+					name = stencil_i18n::Arg::display(&(name))
+				)
+			};
+			(true, ext.changed, text, ext.path.to_string_lossy().into_owned())
+		},
+		None => (false, false, String::new(), String::new()),
+	};
+	CellPaneProps {
+		has_cell: true,
+		wrap: settings.editor_word_wrap,
+		font_px: Some(super::font_px(points)),
+		mode,
+		place,
+		place_title,
+		read_only: cv.read_only,
+		why: cv.why.clone().into_owned(),
+		auto_switch: settings.auto_switch_mode,
+		indent_compact: settings.indent_compact,
+		sort_keys: settings.sort_keys,
+		unshown: cv.unshown,
+		note_title: &cv.note_title,
+		note_detail: &cv.note_detail,
+		null_mark: (cv.null && !cv.unshown).then_some(null_text),
+		ext_on,
+		ext_changed,
+		ext_text,
+		ext_title,
+		error,
+		overwrite: cv.overwrite,
+		modified: cv.modified,
+		import_title: title(Chord::Import),
+		export_title: title(Chord::Export),
+		null_title: title(Chord::SetNull),
+		apply_title: tr!("sqlite.cell.apply_data_to_cell").into_owned(),
+	}
+	.patch(ui, cv.root, cv.rtl.root, cv.hex.root, &cv.info);
+}
+
+/// The info line for the edited data (DB4S `updateCellInfoAndMode`).
+fn update_info(ui: &mut Document, cv: &mut CellView) {
+	let text = compute_info(ui, cv);
+	cv.info.set(ui, text);
 }
 
 /// Brings the sheet up to date with the view and its block: read-only
 /// state, the settings, a cell waiting to load.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
@@ -1238,7 +1362,7 @@ pub fn sync(
 	if !hold && (read_only, &why) != (cv.read_only, &cv.why) {
 		tracing::debug!(block = view.id, read_only, why = %why, "cell editor access");
 		cv.read_only = read_only;
-		if let Some(doc) = cv.doc.as_mut() {
+		if let Some(doc) = cv.doc.borrow_mut().as_mut() {
 			doc.meta.read_only = read_only.then(|| why.to_string());
 		}
 		cv.why = why;
@@ -1247,20 +1371,18 @@ pub fn sync(
 	let key = (settings.editor_word_wrap, settings.browse_font_size, phone);
 	if cv.applied != Some(key) {
 		cv.applied = Some(key);
-		cv.code.set_line_numbers(ui, !phone);
-		let points = settings.browse_font_size.max(8);
-		cv.code.set_font(ui, super::code_font_px(points));
-		ui.style(cv.main)
-			.var("--sq-ce-font", Length::Px(super::font_px(points)));
-		ui.toggle_class(cv.main, "wrap", settings.editor_word_wrap);
-		if let Some(doc) = cv.doc.as_ref() {
-			let wrap = if settings.editor_word_wrap {
-				stencil_code::WrapMode::Whitespace
-			} else {
-				stencil_code::WrapMode::Never
-			};
-			cv.code.set_wrap(ui, doc, wrap);
-		}
+		cv.code.with_view(ui, |ui, view| {
+			view.set_line_numbers(ui, !phone);
+			let points = settings.browse_font_size.max(8);
+			view.set_font(ui, super::code_font_px(points));
+		});
+		let wrap = if settings.editor_word_wrap {
+			stencil_code::WrapMode::Whitespace
+		} else {
+			stencil_code::WrapMode::Never
+		};
+		cv.code
+			.with(ui, |ui, view, doc| view.set_wrap(ui, doc, wrap));
 	}
 	if cv.stale {
 		load(ui, cv, settings);
@@ -1279,14 +1401,14 @@ pub fn tick(app: &mut Tern, id: u64, window: bool) -> bool {
 	watch(app, id);
 	let ask = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| v.cell.ro_due && v.cell.modified && v.cell.resolving.is_none());
 	if ask {
 		ask_unsaved(app, id, Next::Stay, None, false);
 	}
 	let now = app.ui.now;
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let cv = &mut view.cell;
@@ -1294,70 +1416,55 @@ pub fn tick(app: &mut Tern, id: u64, window: bool) -> bool {
 		return false;
 	}
 	let mut frames = false;
-	if cv.mode.coded()
-		&& !cv.unshown
-		&& let Some(doc) = cv.doc.as_mut()
-	{
-		frames |= cv.code.tick(ui, doc, now, window);
+	if cv.mode.coded() && !cv.unshown {
+		frames |= cv.code.tick(ui, now, window);
 	}
 	if matches!(cv.mode, Mode::Image | Mode::Svg) && !cv.unshown {
-		frames |= cv.image.tick(ui, now);
+		frames |= cv.image.with(ui, |ui, v| v.tick(ui, now)).unwrap_or(false);
 	}
 	frames
-}
-
-/// Code view `SLOT` of block `id` with its document
-/// (`CodeHost::code`).
-pub fn code(app: &mut Tern, id: u64) -> Option<CodeMut<'_, Tern>> {
-	let Tern { ui, stage, .. } = app;
-	let cv = &mut stage.sqlite_mut(id)?.cell;
-	let doc = cv.doc.as_mut()?;
-	Some(CodeMut { ui, view: &mut cv.code, doc: DocMut::Ref(doc) })
 }
 
 /// Whether keyboard focus is in an Edit Cell sheet's code view (Tern's
 /// editor chords apply there).
 pub fn editor_focused(app: &Tern) -> bool {
 	app.stage
-		.sqlite_views_ref()
-		.any(|v| v.cell.mode.coded() && v.cell.code.focused(&app.ui))
+		.registered_views::<crate::view::sqlite::SqliteView>()
+		.any(|v| {
+			v.cell.mode.coded()
+				&& v
+					.cell
+					.code
+					.view(&app.ui)
+					.is_some_and(|c| c.focused(&app.ui))
+		})
 }
 
-/// The image view of block `id`'s sheet (`EditorHost::image`).
-pub fn image(app: &mut Tern, id: u64) -> Option<ImageMut<'_, Tern>> {
-	let Tern { ui, stage, .. } = app;
-	let cv = &mut stage.sqlite_mut(id)?.cell;
-	Some(ImageMut { ui, view: &mut cv.image })
-}
-
-/// The code view applied an edit (`CodeHost::edited`): the buffer is
+/// The code view applied an edit (`CodeAction::Edited`): the buffer is
 /// modified; an SVG's preview follows.
-pub fn edited(app: &mut Tern, id: u64, _tx: &Transaction) {
+fn edited(app: &mut Tern, id: u64, _tx: &Transaction) {
 	let Some((ui, cv, settings)) = parts(app, id) else {
 		return;
 	};
 	cv.modified = true;
 	cv.null = false;
-	if cv.invalid.take().is_some() {
-		ui.set_text(cv.error, "");
-		ui.toggle_class(cv.error, "on", false);
-	}
+	cv.invalid = None;
 	if cv.mode == Mode::Svg {
 		let waker = cv.waker.clone();
 		let text = cv.text();
-		cv.image.set_svg_source(ui, &text, &waker);
+		cv.image
+			.with(ui, |ui, img| img.set_svg_source(ui, &text, &waker));
 	}
 	show(ui, cv, settings);
 }
 
-/// The code view's selection moved (`CodeHost::selection_changed`):
-/// nothing in the sheet depends on it.
-pub const fn selection_changed(_app: &mut Tern, _id: u64) {}
-
-/// The user tried to edit a read-only cell (`CodeHost::refused`): says
+/// The user tried to edit a read-only cell (`CodeAction::Refused`): says
 /// why.
-pub fn refused(app: &mut Tern, id: u64) {
-	let why = app.stage.sqlite(id).map_or("", |v| v.cell.why.as_ref());
+fn refused(app: &mut Tern, id: u64) {
+	let why = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map_or("", |v| v.cell.why.as_ref());
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -1366,20 +1473,26 @@ pub fn refused(app: &mut Tern, id: u64) {
 	);
 }
 
-/// The code view's context menu (`CodeHost::menu`).
-pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
+/// The code view's context menu (`CodeAction::Menu`).
+fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let (selection, read_only) = match at {
 		MenuContext::Text { selection, read_only, .. } => (*selection, *read_only),
 		_ => (false, true),
 	};
-	let editor = super::code_id(id, SLOT);
+	let Some(code) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.cell.code)
+	else {
+		return;
+	};
 	let command =
 		|label: &str, icon: Icon, keys: &str, cmd: stencil_ui::EditCommand, disabled: bool| {
 			MenuItem::new(label)
 				.lead(icon)
 				.sub(crate::view::menus::glyphs(keys))
 				.disabled(disabled)
-				.on_click(move |app: &mut Tern| stencil_code::command(app, editor, 0, cmd))
+				.on_click(move |doc: &mut Document| code.command(doc, cmd))
 		};
 	let mut items = vec![
 		command("Cut", Icon::Slash, "⌘X", stencil_ui::EditCommand::Cut, !selection || read_only),
@@ -1388,8 +1501,10 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			.lead(Icon::Clipboard)
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(read_only)
-			.on_click(move |app: &mut Tern| {
-				EditorHost::request_paste(app, editor);
+			.on_click(|doc: &mut Document| {
+				crate::view::defer(doc, |app| {
+					app.input.paste = Some(crate::view::Paste::Text);
+				});
 			}),
 		command("Select All", Icon::Selection, "⌘A", stencil_ui::EditCommand::SelectAll, false),
 		MenuItem::separator(),
@@ -1402,18 +1517,22 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 fn hex_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let selection = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| !v.cell.hex.selection().is_empty());
 	let mut items = vec![
 		MenuItem::new(tr!("sqlite.cell.copy"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.disabled(!selection)
-			.on_click(move |app: &mut Tern| hex::copy_selection(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| hex::copy_selection(app, id))
+			}),
 		MenuItem::new(tr!("sqlite.cell.select_all"))
 			.lead(Icon::Selection)
 			.sub(crate::view::menus::glyphs("⌘A"))
-			.on_click(move |app: &mut Tern| hex::select_all(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| hex::select_all(app, id))
+			}),
 		MenuItem::separator(),
 	];
 	items.extend(cell_items(app, id));
@@ -1421,8 +1540,8 @@ fn hex_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 }
 
 /// The sheet's own actions as menu rows.
-fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
-	let Some(view) = app.stage.sqlite(id) else {
+fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem> {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
 	let cv = &view.cell;
@@ -1433,14 +1552,18 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.lead(icon)
 			.sub(caps(chord))
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| self::chord(app, id, chord))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| self::chord(app, id, chord))
+			})
 	};
 	let check = |chord: Chord, on: bool, disabled: bool| {
 		MenuItem::new(chord.label().trim_start_matches("Edit cell: "))
 			.checked(on)
 			.sub(caps(chord))
 			.disabled(disabled)
-			.on_click(move |app: &mut Tern| self::chord(app, id, chord))
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| self::chord(app, id, chord))
+			})
 	};
 	let hex = cv.mode == Mode::Binary;
 	let mut items = vec![
@@ -1478,23 +1601,19 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items
 }
 
-/// The ⋯ menu under its button.
-fn more(app: &mut Tern, id: u64, ev: &Event) {
-	let items = cell_items(app, id);
-	crate::view::menus::toggle_below(app, ev.current, items);
-}
-
 /// Focuses the editor of the current mode.
 pub(super) fn focus_editor(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let cv = &mut view.cell;
 	match cv.mode {
 		Mode::Binary => cv.hex.focus(ui),
 		Mode::RtlText => cv.rtl.focus(ui),
-		Mode::Image => cv.image.focus(ui),
+		Mode::Image => {
+			cv.image.with(ui, |ui, img| img.focus(ui));
+		},
 		_ => cv.code.focus(ui),
 	}
 }
@@ -1566,7 +1685,6 @@ fn reformat(app: &mut Tern, id: u64) {
 
 /// Switches the editor to `mode`, carrying the buffer over.
 pub fn set_mode(app: &mut Tern, id: u64, mode: Mode) {
-	keep_waker(app, id);
 	let Some((ui, cv, settings)) = parts(app, id) else {
 		return;
 	};
@@ -1624,7 +1742,8 @@ pub fn toggle_overwrite(app: &mut Tern, id: u64) {
 	cv.overwrite = !cv.overwrite;
 	tracing::debug!(block = id, overwrite = cv.overwrite, "cell editor typing mode");
 	cv.hex.set_overwrite(ui, cv.overwrite);
-	cv.code.set_overwrite(cv.overwrite);
+	cv.code
+		.with_view(ui, |_, view| view.set_overwrite(cv.overwrite));
 	let rtl = cv
 		.overwrite
 		.then(|| Box::new(Overwrite) as Box<dyn FieldBehavior>);
@@ -1640,16 +1759,6 @@ struct Overwrite;
 impl FieldBehavior for Overwrite {
 	fn overwrite(&self) -> bool {
 		true
-	}
-}
-
-/// A key in the sheet: Insert switches between inserting and overwriting
-/// in every editor mode.
-fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.key == Some(Key::Other(stencil_ui::Code::Insert)) {
-		toggle_overwrite(app, id);
-		ev.prevent();
-		ev.stop();
 	}
 }
 
@@ -1757,14 +1866,14 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 			};
 			if let Err(invalid) = checked {
 				let what = if cv.mode == Mode::Json { "JSON" } else { "XML" };
-				if let Some(doc) = cv.doc.as_ref() {
+				cv.code.with(ui, |ui, view, doc| {
 					let at = invalid.offset.min(doc.text.len());
 					let end = (at + 1).min(doc.text.len());
-					cv.code.set_diagnostics(ui, doc, vec![Diagnostic::error(
+					view.set_diagnostics(ui, doc, vec![Diagnostic::error(
 						at..end,
 						invalid.message.clone(),
 					)]);
-				}
+				});
 				let reason = invalid.to_string();
 				cv.invalid = Some(invalid);
 				show(ui, cv, settings);
@@ -1822,7 +1931,7 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 			let expr = text();
 			let Some(ticket) = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.and_then(|v| v.db.as_ref())
 				.map(|db| db.submit(Op::Value { sql: format!("SELECT {expr}") }))
 			else {
@@ -1867,7 +1976,10 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 /// A read-only database refuses it: the edits stay and nothing waiting
 /// runs.
 fn write(app: &mut Tern, id: u64, cell: &CellRef, value: Value) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	if !view.writable() {
@@ -1884,7 +1996,10 @@ fn write(app: &mut Tern, id: u64, cell: &CellRef, value: Value) {
 	tracing::debug!(block = id, column = %cell.name, "cell value written");
 	view.cell.writing = true;
 	super::browse::apply_cell(app, id, cell, value);
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.cell.writing = false;
 	}
 	done(app, id);
@@ -1894,9 +2009,8 @@ fn write(app: &mut Tern, id: u64, cell: &CellRef, value: Value) {
 fn done(app: &mut Tern, id: u64) {
 	if let Some((ui, cv, _)) = parts(app, id) {
 		cv.invalid = None;
-		if let Some(doc) = cv.doc.as_ref() {
-			cv.code.set_diagnostics(ui, doc, Vec::new());
-		}
+		cv.code
+			.with(ui, |ui, view, doc| view.set_diagnostics(ui, doc, Vec::new()));
 	}
 	unmodified(app, id);
 }
@@ -1914,7 +2028,10 @@ fn unmodified(app: &mut Tern, id: u64) {
 
 /// Takes the sheet's landed jobs; whether any did.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let mut landed: Vec<Result<Result<CellRef, String>, _>> = Vec::new();
@@ -2003,7 +2120,7 @@ fn load_cell(
 ) -> Result<(), String> {
 	let view = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.ok_or_else(|| tr!("sqlite.cell.no_sqlite_block").into_owned())?;
 	let db = view
 		.db
@@ -2072,7 +2189,11 @@ fn import_filters(mode: Mode) -> Vec<FileFilter> {
 /// Import from file… (`reference`: Save file reference…, which loads the
 /// path as text).
 pub fn ask_import(app: &mut Tern, id: u64, reference: bool) {
-	let Some(cv) = app.stage.sqlite(id).map(|v| &v.cell) else {
+	let Some(cv) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &v.cell)
+	else {
 		return;
 	};
 	if cv.read_only || cv.cell.is_none() {
@@ -2163,7 +2284,7 @@ fn extension(kind: Kind, mode: Mode) -> &'static str {
 
 /// Export to file… (`dump`: as the hex editor's readable dump).
 pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let cv = &view.cell;
@@ -2228,7 +2349,10 @@ pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
 
 /// What exporting block `id`'s buffer writes (`dump`: its hex dump).
 fn export_bytes(app: &Tern, id: u64, dump: bool) -> Option<Vec<u8>> {
-	let cv = &app.stage.sqlite(id)?.cell;
+	let cv = &app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)?
+		.cell;
 	let bytes = cv.bytes(&app.ui)?;
 	Some(if dump {
 		let sel = cv.hex.selection();
@@ -2274,7 +2398,7 @@ pub fn export(app: &mut Tern, id: u64, path: &Path, dump: bool) {
 /// system opens; the sheet watches it and offers to apply it (DB4S
 /// `openDataWithExternal`).
 pub fn open_external(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let cv = &view.cell;
@@ -2300,7 +2424,9 @@ pub fn open_external(app: &mut Tern, id: u64) {
 	tracing::info!(block = id, path = %path.display(), "cell opened in its default app");
 	app.system.open_path(path.clone());
 	let now = app.ui.now;
-	if let Some(view) = app.stage.sqlite_mut(id)
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		&& let Some(old) = view.cell.external.replace(External {
 			path,
 			written,
@@ -2316,7 +2442,10 @@ pub fn open_external(app: &mut Tern, id: u64) {
 /// Looks at the external file once a second: a save shows in the banner.
 fn watch(app: &mut Tern, id: u64) {
 	let now = app.ui.now;
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(ext) = view.cell.external.as_mut() else {
@@ -2344,7 +2473,7 @@ fn watch(app: &mut Tern, id: u64) {
 pub fn external_apply(app: &mut Tern, id: u64) {
 	let Some(ext) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.cell.external.take())
 	else {
 		return;
@@ -2373,7 +2502,7 @@ pub fn external_apply(app: &mut Tern, id: u64) {
 pub fn external_cancel(app: &mut Tern, id: u64) {
 	if let Some(ext) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.cell.external.take())
 	{
 		let _ = std::fs::remove_file(&ext.path);
@@ -2421,7 +2550,7 @@ fn target_of(text: &str, base: Option<&Path>) -> Option<Target> {
 
 /// Open in default application or browser: the text as a URL or path.
 pub fn open_default(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(bytes) = view.cell.bytes(&app.ui) else {
@@ -2464,7 +2593,7 @@ pub fn open_default(app: &mut Tern, id: u64) {
 pub fn copy_hex_ascii(app: &mut Tern, id: u64) {
 	let Some(dump) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.cell.mode == Mode::Binary)
 		.map(|v| v.cell.hex.dump())
 	else {
@@ -2488,7 +2617,7 @@ pub fn copy_hex_ascii(app: &mut Tern, id: u64) {
 /// own); whether it did.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
 	let Tern { ui, stage, system, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	let cv = &mut view.cell;
@@ -2504,10 +2633,8 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 		}
 		return true;
 	}
-	if cv.mode.coded() && cv.code.focused(ui) {
-		if let Some(doc) = cv.doc.as_ref() {
-			cv.code.copy(ui, doc);
-		}
+	if cv.mode.coded() && cv.code.view(ui).is_some_and(|v| v.focused(ui)) {
+		cv.code.with(ui, |ui, view, doc| view.copy(ui, doc));
 		return true;
 	}
 	false
@@ -2517,10 +2644,11 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 pub fn paste(app: &mut Tern, id: u64, text: &str) -> bool {
 	let focused = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| v.cell.mode == Mode::Binary && v.cell.hex.focused(&app.ui));
 	if focused {
-		stencil_ui::Ui::handle_input(app, stencil_ui::InputEvent::Paste(text.to_owned()));
+		app.ui
+			.handle_input(stencil_ui::InputEvent::Paste(text.to_owned()));
 	}
 	focused
 }
@@ -2535,7 +2663,7 @@ fn answer(app: &mut Tern, id: u64, asked: Asked, result: DialogResult) {
 			// show now.
 			let cell = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.and_then(|v| v.cell.resolving.as_ref())
 				.map(|r| r.cell.clone());
 			match cell {
@@ -2647,7 +2775,7 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 }
 
 /// The sheet's `state`.
-pub fn state(view: &SqliteView) -> serde_json::Value {
+pub fn state(ui: &Document, view: &SqliteView) -> serde_json::Value {
 	let cv = &view.cell;
 	let text = cv.text();
 	serde_json::json!({
@@ -2665,10 +2793,10 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 		"modified": cv.modified,
 		"null": cv.null,
 		"unshown": cv.unshown,
-		"info": cv.shown_info,
+		"info": cv.cell.as_ref().map_or_else(String::new, |_| compute_info(ui, cv)),
 		"text": text.chars().take(4000).collect::<String>(),
 		"invalid": cv.invalid.as_ref().map(|i| serde_json::json!({ "message": i.message, "line": i.line, "column": i.column, "offset": i.offset })),
-		"diagnostics": cv.code.diagnostics().iter().map(|d| serde_json::json!({ "start": d.range.start, "end": d.range.end, "message": d.message })).collect::<Vec<_>>(),
+		"diagnostics": cv.code.view(ui).map_or(&[][..], |v| v.diagnostics()).iter().map(|d| serde_json::json!({ "start": d.range.start, "end": d.range.end, "message": d.message })).collect::<Vec<_>>(),
 		"hex": serde_json::json!({
 			"len": cv.hex.bytes().len(),
 			"caret": cv.hex.caret().0,
@@ -2770,7 +2898,10 @@ impl Script {
 	/// Runs it on block `id`.
 	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
-		let has_cell = app.stage.sqlite(id).is_some_and(|v| v.cell.cell.is_some());
+		let has_cell = app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.is_some_and(|v| v.cell.cell.is_some());
 		if !matches!(self, Self::Load(..)) && !has_cell {
 			return Err(CommandError::Failed(
 				tr!("sqlite.cell.the_edit_cell_sheet_has_no_cell").into_owned(),
@@ -2797,7 +2928,8 @@ impl Script {
 						set_doc(ui, cv, text);
 						if m == Mode::Svg {
 							let waker = cv.waker.clone();
-							cv.image.set_svg_source(ui, text, &waker);
+							cv.image
+								.with(ui, |ui, img| img.set_svg_source(ui, text, &waker));
 						}
 					},
 					_ => {
@@ -2859,7 +2991,7 @@ impl Script {
 			Self::Overwrite(on) => {
 				if app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.is_some_and(|v| v.cell.overwrite != on.on())
 				{
 					toggle_overwrite(app, id);

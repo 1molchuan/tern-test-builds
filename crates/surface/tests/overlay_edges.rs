@@ -41,7 +41,7 @@ fn has(pane: &Pane, class: &str) -> bool {
 /// The overlay's and its card's boxes.
 fn boxes(pane: &mut Pane) -> (gfx::Rect, gfx::Rect) {
 	let (el, card) = (ov(pane), pane.child(ov(pane), "sf-ov-card"));
-	(pane.app.ui.rect(el), pane.app.ui.rect(card))
+	(pane.app.ui.rect(el).raw(), pane.app.ui.rect(card).raw())
 }
 
 /// The card's distances to the overlay's left, top, right and bottom edges.
@@ -166,6 +166,32 @@ fn a_fraction_sizes_the_sheet_and_the_drawer_against_the_layer() {
 			.h
 	};
 	assert!(height("sm") < height("md") && height("md") < height("lg"));
+}
+
+#[test]
+fn a_wire_overlay_requests_escape_only_from_the_focused_pane() {
+	let mut pane = overlay(json!({"side":"right","modal":true}));
+	pane.view.take();
+	pane.key(stencil_ui::Key::Escape);
+	assert!(
+		pane
+			.view
+			.take()
+			.iter()
+			.any(|o| matches!(o, stencil_surface::Output::Escape))
+	);
+	assert!(pane.el("ov").is_some(), "the program owns removal");
+	pane.focused = false;
+	pane.sync();
+	pane.view.take();
+	pane.key(stencil_ui::Key::Escape);
+	assert!(
+		!pane
+			.view
+			.take()
+			.iter()
+			.any(|o| matches!(o, stencil_surface::Output::Escape))
+	);
 }
 
 #[test]

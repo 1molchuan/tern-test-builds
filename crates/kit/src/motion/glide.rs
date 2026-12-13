@@ -27,7 +27,7 @@
 use std::array;
 
 use stencil_ui::{
-	NodeId, Ui,
+	Document, NodeId,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
 	css::{Property, TimingFunction},
 	gfx::Rect,
@@ -207,7 +207,7 @@ impl Path {
 }
 
 /// Records what `anim` shows on `node` for [`presented`].
-pub(super) fn record<A>(ui: &mut Ui<A>, node: NodeId, anim: AnimId, path: Path) {
+pub(super) fn record(ui: &mut stencil_ui::Document, node: NodeId, anim: AnimId, path: Path) {
 	ui.set_state(node, Shown { anim, path });
 }
 
@@ -217,10 +217,10 @@ pub(super) fn record<A>(ui: &mut Ui<A>, node: NodeId, anim: AnimId, path: Path) 
 /// [`super::reveal_spring`], [`super::flip`], [`super::flip_spring`]. `None`
 /// once its animation is gone (cancelled, ended without a fill, or never
 /// started). A motion that ended with a fill shows where it landed, at rest.
-pub fn presented<A>(ui: &Ui<A>, node: NodeId) -> Option<Presented> {
-	let shown = ui.state::<Shown>(node)?;
-	let t = ui.anim_current_time(shown.anim)?;
-	let end = ui.anim_duration(shown.anim)?;
+pub fn presented(doc: &Document, node: NodeId) -> Option<Presented> {
+	let shown = doc.state::<Shown>(node)?;
+	let t = doc.anim_current_time(shown.anim)?;
+	let end = doc.anim_duration(shown.anim)?;
 	let (rect, velocity) = shown.path.at(t, end);
 	Some(Presented { rect: rect_of(rect), velocity })
 }
@@ -280,15 +280,15 @@ enum Draw {
 /// moving pane's lift shadow is not cropped.
 ///
 /// Returns the animation and how long it plays (ms).
-pub fn glide<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn glide(
+	doc: &mut Document,
 	node: NodeId,
 	layout: Rect,
 	from: Rect,
 	to: Rect,
 	glide: Glide,
 ) -> (AnimId, f64) {
-	run(ui, node, layout, (from, to), glide, Draw::Reveal)
+	run(doc, node, layout, (from, to), glide, Draw::Reveal)
 }
 
 /// [`glide`] for an active-label copy laid out at `layout` ([`clip_frame`]).
@@ -298,28 +298,28 @@ pub fn glide<A: 'static>(
 /// same frame as the fill's [`glide`] with the same spring and rectangles,
 /// the two stay frame-exact, through retargets too. Returns the animation
 /// and how long it plays (ms).
-pub fn clip_glide<A: 'static>(
-	ui: &mut Ui<A>,
+pub fn clip_glide(
+	doc: &mut Document,
 	overlay: NodeId,
 	layout: Rect,
 	from: Rect,
 	to: Rect,
 	glide: Glide,
 ) -> (AnimId, f64) {
-	run(ui, overlay, layout, (from, to), glide, Draw::Crop)
+	run(doc, overlay, layout, (from, to), glide, Draw::Crop)
 }
 
 /// [`glide`] and [`clip_glide`].
-fn run<A: 'static>(
-	ui: &mut Ui<A>,
+fn run(
+	doc: &mut Document,
 	node: NodeId,
 	layout: Rect,
 	(from, to): (Rect, Rect),
 	glide: Glide,
 	draw: Draw,
 ) -> (AnimId, f64) {
-	let previous = ui.state::<Shown>(node).map(|s| s.anim);
-	let (start, mut v0) = presented(ui, node).map_or((from, [0.0; 4]), |p| (p.rect, p.velocity));
+	let previous = doc.state::<Shown>(node).map(|s| s.anim);
+	let (start, mut v0) = presented(doc, node).map_or((from, [0.0; 4]), |p| (p.rect, p.velocity));
 	let full = |r: Rect| (r.w - layout.w).abs() < 0.5 && (r.h - layout.h).abs() < 0.5;
 	let slides =
 		draw == Draw::Reveal && full(start) && full(to) && v0[2].abs() < 1.0 && v0[3].abs() < 1.0;
@@ -337,12 +337,12 @@ fn run<A: 'static>(
 	}
 	let (keys, ms) =
 		edge_frames(glide.spring, x0, v0, |x| frame(rect_of(array::from_fn(|i| b[i] + x[i]))));
-	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, glide.fill));
+	let anim = doc.animate(node, keys, timing(ms, TimingFunction::Linear, glide.fill));
 	let path = Path::Edges { to, x0, v0, spring: glide.spring };
 	if let Some(previous) = previous.filter(|&p| p != anim) {
-		ui.anim_cancel(previous);
+		doc.anim_cancel(previous);
 	}
-	record(ui, node, anim, path);
+	record(doc, node, anim, path);
 	(anim, ms)
 }
 
@@ -380,13 +380,13 @@ mod tests {
 
 	use super::*;
 
-	fn node() -> (Ui<()>, NodeId) {
-		let mut ui = Ui::<()>::new();
-		let node = ui.create(Tag::Div);
-		let body = ui.body();
-		ui.append(body, node);
-		ui.update(0.0);
-		(ui, node)
+	fn node() -> (Document, NodeId) {
+		let mut doc = Document::new();
+		let node = doc.create(Tag::Div);
+		let body = doc.body();
+		doc.append(body, node);
+		doc.update(0.0);
+		(doc, node)
 	}
 
 	/// A glide interrupted mid-flight starts the new one where it was drawn,

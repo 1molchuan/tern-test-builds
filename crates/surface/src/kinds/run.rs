@@ -45,9 +45,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use stencil_i18n::tr;
 use stencil_markdown_view::Fence;
 use stencil_math::Size;
-use stencil_term::{Document, Node};
+use stencil_term::{Document as TermDoc, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, Tag};
 
 use crate::{
 	clock::{self, Format, Timer},
@@ -267,7 +267,7 @@ impl Runs {
 	}
 
 	/// When the next tick changes a running run's clock (document ms).
-	pub(crate) fn tick<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+	pub(crate) fn tick(&self, ui: &mut Document, now: f64) -> Option<f64> {
 		let mut next: Option<f64> = None;
 		for run in &self.list {
 			let Phase::Running { since, .. } = run.phase else {
@@ -291,12 +291,12 @@ impl Runs {
 
 impl Run {
 	/// Its DOM, when its elements are still in the document.
-	fn live<A: 'static>(&self, ui: &Ui<A>) -> Option<&Shown> {
+	fn live(&self, ui: &Document) -> Option<&Shown> {
 		self.shown.as_ref().filter(|s| ui.contains(s.el))
 	}
 
 	/// [`Run::live`], mutably.
-	fn live_mut<A: 'static>(&mut self, ui: &Ui<A>) -> Option<&mut Shown> {
+	fn live_mut(&mut self, ui: &Document) -> Option<&mut Shown> {
 		self.shown.as_mut().filter(|s| ui.contains(s.el))
 	}
 
@@ -308,9 +308,9 @@ impl Run {
 	/// Draws it in code block `card`, its Run button `button`, in the
 	/// terminal's font, cell and face advance (px, `St::grid`) under the
 	/// region's `zoom`.
-	fn show<A: HasUi>(
+	fn show(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		(grid, zoom, tab_width): ((f32, Size, f32), f32, u8),
 		card: NodeId,
 		button: Option<NodeId>,
@@ -347,7 +347,7 @@ impl Run {
 	}
 
 	/// Takes its DOM out of its code block, which offers Run again.
-	fn unshow<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn unshow(&mut self, ui: &mut Document) {
 		let Some(shown) = self.shown.take().filter(|s| ui.contains(s.el)) else {
 			return;
 		};
@@ -361,7 +361,7 @@ impl Run {
 	}
 
 	/// Keeps more output and feeds it to the panel shown.
-	fn write<A: 'static>(&mut self, ui: &Ui<A>, bytes: &[u8]) {
+	fn write(&mut self, ui: &Document, bytes: &[u8]) {
 		self.out.extend_from_slice(bytes);
 		if self.out.len() > KEPT {
 			let over = self.out.len() - KEPT;
@@ -378,7 +378,7 @@ impl Run {
 
 	/// Shows how it stands on its DOM: the foot line, the button and the
 	/// card's classes.
-	fn draw<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn draw(&self, ui: &mut Document) {
 		let Some(shown) = self.live(ui) else {
 			return;
 		};
@@ -443,7 +443,7 @@ const fn clock_of(since: f64) -> Timer {
 /// Draws Run button `button`: Run, Stop while its run runs (`Some(false)`),
 /// Stopping… once Stop was pressed (`Some(true)`); an icon head's
 /// (`.code-icon`) is the icon alone, the word its accessible name.
-fn label<A: 'static>(ui: &mut Ui<A>, button: NodeId, shell: Shell, running: Option<bool>) {
+fn label(ui: &mut Document, button: NodeId, shell: Shell, running: Option<bool>) {
 	let (icon, text) = match running {
 		None => (Icon::Play, tr!("run.run")),
 		Some(false) => (Icon::Stop, tr!("run.stop")),
@@ -456,11 +456,33 @@ fn label<A: 'static>(ui: &mut Ui<A>, button: NodeId, shell: Shell, running: Opti
 	if named {
 		return;
 	}
-	ui.clear_children(button);
-	chips::append_icon(ui, button, icon);
-	if !ui.has_class(button, "code-icon") {
-		ui.append_text(button, &text);
+	#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+	enum Part {
+		Icon,
+		Text,
 	}
+	let icon_only = ui.has_class(button, "code-icon");
+	let rows: Vec<(NodeId, Part, ())> = if icon_only {
+		vec![(button, Part::Icon, ())]
+	} else {
+		vec![(button, Part::Icon, ()), (button, Part::Text, ())]
+	};
+	ui.reconcile_children(
+		button,
+		rows,
+		|doc, p, part, ()| match part {
+			Part::Icon => chips::append_icon(doc, p, icon),
+			Part::Text => {
+				let t = doc.create_text(&text);
+				doc.append(p, t);
+				t
+			},
+		},
+		|doc, node, part, ()| match part {
+			Part::Icon => chips::patch_icon_node(doc, node, icon),
+			Part::Text => doc.set_text(node, &text),
+		},
+	);
 	ui.set_attr(button, "aria-label", text);
 	let title = match running {
 		None => tr!("run.run_shell", shell = shell.program()),
@@ -475,12 +497,31 @@ fn label<A: 'static>(ui: &mut Ui<A>, button: NodeId, shell: Shell, running: Opti
 	}
 }
 
+#[derive(Clone)]
+struct RunButton {
+	spot:  Spot,
+	shell: Shell,
+	code:  String,
+	cwd:   Option<String>,
+	card:  NodeId,
+}
+
+/// Triggers a Run button press (used by the full-page view's copied Run
+/// button).
+pub(crate) fn trigger(st: &mut State, ui: &mut Document, button: NodeId) {
+	let Some(btn) = ui.state::<RunButton>(button).cloned() else {
+		return;
+	};
+	let job = Job { shell: btn.shell, code: &btn.code, cwd: btn.cwd.as_deref() };
+	press(st, ui, &btn.spot, job, btn.card, button);
+}
+
 /// Offers Run on the shell code blocks of `md` node `node`'s chunk starting
 /// at byte `chunk`, which a render just drew as `fences`, as the node's
 /// `opts` say, shows the output of those that ran, and shapes every block's
 /// head. `streaming`: the chunk is still arriving.
-pub(crate) fn decorate<A: HasUi>(
-	cx: &mut Cx<'_, A>,
+pub(crate) fn decorate(
+	cx: &mut Cx<'_>,
 	node: &str,
 	chunk: usize,
 	streaming: bool,
@@ -522,6 +563,13 @@ pub(crate) fn decorate<A: HasUi>(
 			cx.ui.insert_before(fence.head, button, Some(fence.copy));
 			cx.ui.add_class(fence.card, "runnable");
 			label(cx.ui, button, shell, None);
+			cx.ui.set_state(button, RunButton {
+				spot: spot.clone(),
+				shell,
+				code: fence.code().to_owned(),
+				cwd: opts.cwd.clone(),
+				card: fence.card,
+			});
 			button
 		});
 		// One handler on the card takes its controls' clicks: the panel's
@@ -553,14 +601,14 @@ pub(crate) fn decorate<A: HasUi>(
 }
 
 /// The element with `class` that `target` is in, below `card`.
-fn hit<A: 'static>(ui: &Ui<A>, target: NodeId, card: NodeId, class: &str) -> Option<NodeId> {
+fn hit(ui: &Document, target: NodeId, card: NodeId, class: &str) -> Option<NodeId> {
 	ui.inclusive_ancestors(target)
 		.take_while(|&n| n != card)
 		.find(|&n| ui.has_class(n, class))
 }
 
 /// Whether node `id` is in `main`.
-pub(super) fn in_main(doc: &Document, id: &str) -> bool {
+pub(super) fn in_main(doc: &TermDoc, id: &str) -> bool {
 	let mut at = Some(id);
 	while let Some(id) = at {
 		if id == "main" {
@@ -573,9 +621,9 @@ pub(super) fn in_main(doc: &Document, id: &str) -> bool {
 
 /// The Run button `button` of the code block at `spot` (running `job`, in
 /// `card`) was pressed: Stop while its run runs, else a new run.
-fn press<A: HasUi>(
+fn press(
 	st: &mut State,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	spot: &Spot,
 	job: Job<'_>,
 	card: NodeId,
@@ -631,7 +679,7 @@ fn press<A: HasUi>(
 }
 
 /// Clears the output of the code block at `spot`, once its run is over.
-fn clear<A: 'static>(st: &mut State, ui: &mut Ui<A>, spot: &Spot) {
+fn clear(st: &mut State, ui: &mut Document, spot: &Spot) {
 	let Some(i) = st
 		.resources
 		.runs
@@ -647,7 +695,7 @@ fn clear<A: 'static>(st: &mut State, ui: &mut Ui<A>, spot: &Spot) {
 }
 
 /// Shows all of the output of the code block at `spot`, or its tail again.
-fn expand<A: 'static>(st: &mut State, ui: &Ui<A>, spot: &Spot) {
+fn expand(st: &mut State, ui: &Document, spot: &Spot) {
 	let Some(run) = st
 		.resources
 		.runs
@@ -666,7 +714,7 @@ fn expand<A: 'static>(st: &mut State, ui: &Ui<A>, spot: &Spot) {
 }
 
 /// Shows what became of run `id` ([`crate::View::ran`]).
-pub(crate) fn ran<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
+pub(crate) fn ran(st: &mut State, ui: &mut Document, id: RunId, ran: Ran<'_>) {
 	let Some(run) = st.resources.runs.list.iter_mut().find(|run| run.id == id) else {
 		return;
 	};
@@ -692,9 +740,9 @@ pub(crate) fn ran<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: RunId, ran: Ra
 
 /// The mounted output (if drawn) and owning `md` node, or `None` for a
 /// run the view no longer keeps.
-pub(crate) fn place<'a, A: 'static>(
+pub(crate) fn place<'a>(
 	st: &'a State,
-	ui: &Ui<A>,
+	ui: &Document,
 	id: RunId,
 ) -> Option<(Option<&'a Shown>, &'a str)> {
 	let run = st.resources.runs.list.iter().find(|run| run.id == id)?;
@@ -703,7 +751,7 @@ pub(crate) fn place<'a, A: 'static>(
 
 /// Fits the output panels drawn in `md` node `node` to their width and
 /// clamp; true when their geometry moved (the node measures again).
-pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {
+pub(crate) fn fit(cx: &mut Cx<'_>, node: &str) -> bool {
 	let zoom = cx.st.zoom;
 	let mut moved = false;
 	for run in cx
@@ -725,7 +773,7 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {
 
 /// Paints the visible lines of the output panels drawn in `md` node
 /// `node`, once their fits are laid out.
-pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) {
+pub(crate) fn settle(cx: &mut Cx<'_>, node: &str) {
 	let drawn: Vec<(usize, NodeId)> = cx
 		.st
 		.resources
@@ -760,7 +808,7 @@ pub(crate) fn lose(st: &mut State, node: &str, chunk: usize, holds: impl Fn(&str
 
 /// Forgets the runs of nodes gone from `doc` (their DOM went with them),
 /// telling the host to end those still running.
-pub(crate) fn prune(st: &mut State, doc: &Document) {
+pub(crate) fn prune(st: &mut State, doc: &TermDoc) {
 	let State { resources: Resources { runs, .. }, out, .. } = st;
 	runs.list.retain(|run| {
 		let kept = doc.get(&run.spot.node).is_some();

@@ -32,7 +32,10 @@
 //! from elsewhere (another block's tables) runs as SQL, as DB4S copies
 //! tables between databases.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+	collections::{HashMap, HashSet},
+	rc::Rc,
+};
 
 use stencil_db::sqlite::{
 	conn::ObjectKind,
@@ -52,7 +55,8 @@ use stencil_math::Vec2;
 use stencil_system::{MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, DragData, DragOps, DropOp, Event, NodeId, PointerButton, Ui, css::Length, ui,
+	Document, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, RetainedComponent, Tag,
+	css::Length, ui,
 };
 use stencil_window::grammar::Grammar;
 
@@ -115,16 +119,6 @@ impl Kind {
 			Self::Index => ObjectKind::Index,
 			Self::View => ObjectKind::View,
 			Self::Trigger => ObjectKind::Trigger,
-		}
-	}
-
-	/// Its row icon.
-	const fn icon(self) -> Icon {
-		match self {
-			Self::Table => Icon::Grid,
-			Self::Index => Icon::Key,
-			Self::View => Icon::Eye,
-			Self::Trigger => Icon::Bolt,
 		}
 	}
 
@@ -353,25 +347,10 @@ enum Carried {
 	Ready(String),
 }
 
-/// What a listing last showed, to skip unchanged rebuilds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-	/// The schema sequence.
-	schema: u64,
-	/// Bumped by folds.
-	folds:  u64,
-	/// SQL on one line.
-	one:    bool,
-	/// Bumped when row counts or database files land.
-	facts:  u64,
-}
-
 /// A list of objects mounted somewhere (the area, the sheet).
 struct Listing {
-	/// The scrolling list (focusable: it takes ↑↓ ←→).
+	/// The scrolling list (`TreeList`; focusable: it takes ↑↓ ←→).
 	list:      NodeId,
-	/// What it listed from.
-	shown:     Option<Shown>,
 	/// Unfolded objects (their keys).
 	open:      HashSet<String>,
 	/// Folded schema nodes and sections (their keys).
@@ -381,7 +360,7 @@ struct Listing {
 	/// Keyboard navigation and type-ahead state.
 	nav:       TreeNav,
 	/// Every selectable row in order.
-	rows:      Vec<Row>,
+	rows:      Rc<[Row]>,
 	/// Bumped by folds.
 	folds:     u64,
 	/// An armed press.
@@ -425,12 +404,11 @@ impl Listing {
 	fn new(list: NodeId) -> Self {
 		Self {
 			list,
-			shown: None,
 			open: HashSet::new(),
 			shut: HashSet::new(),
 			selection: Selection::new(),
 			nav: TreeNav::default(),
-			rows: Vec::new(),
+			rows: Rc::default(),
 			folds: 0,
 			press: None,
 			dragging: false,
@@ -439,15 +417,9 @@ impl Listing {
 		}
 	}
 
-	/// Sizes the list's text from the settings' structure font (pt).
-	fn set_font(&mut self, ui: &mut Ui<Tern>, pt: u8) {
-		if self.font == pt {
-			return;
-		}
+	/// Records the font size (pt) the list shows (Settings › Databases).
+	const fn set_font(&mut self, pt: u8) {
 		self.font = pt;
-		// Whole px: text never sits at a fraction (10pt reads 13px).
-		let px = (f32::from(pt.clamp(6, 32)) * 4.0 / 3.0).round();
-		ui.style(self.list).var("--sq-st-fs", Length::Px(px));
 	}
 
 	/// The current row.
@@ -533,19 +505,528 @@ impl Counts {
 	}
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum FieldMark {
+	None,
+	Key,
+	ForeignKey,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum CountBadge {
+	Off,
+	Skeleton,
+	Value(String),
+	Error(String),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum TreeEntry {
+	Empty {
+		sheet: bool,
+	},
+	Schema {
+		key:   String,
+		name:  String,
+		file:  String,
+		shut:  bool,
+		sheet: bool,
+	},
+	Section {
+		key:    String,
+		kind:   Kind,
+		count:  usize,
+		shut:   bool,
+		nested: bool,
+		sheet:  bool,
+	},
+	Object {
+		key:       String,
+		kind:      Kind,
+		id:        ObjectId,
+		sql_shown: String,
+		sql:       String,
+		foldable:  bool,
+		open:      bool,
+		nested:    bool,
+		count:     CountBadge,
+		sheet:     bool,
+	},
+	Field {
+		key:    String,
+		kind:   Kind,
+		id:     ObjectId,
+		name:   String,
+		ty:     String,
+		sql:    String,
+		mark:   FieldMark,
+		nested: bool,
+		sheet:  bool,
+	},
+}
+
+impl TreeEntry {
+	fn dom_key(&self) -> String {
+		match self {
+			Self::Empty { .. } => String::from("__empty__"),
+			Self::Schema { key, .. } => format!("schema:{key}"),
+			Self::Section { key, .. } => format!("sec:{key}"),
+			Self::Object { key, .. } => format!("obj:{key}"),
+			Self::Field { key, .. } => format!("fld:{key}"),
+		}
+	}
+
+	fn as_row(&self, node: NodeId) -> Option<Row> {
+		match self {
+			Self::Schema { key, name, file, .. } => Some(Row {
+				key: key.clone(),
+				item: Item::Schema(name.clone()),
+				node,
+				sql: file.clone(),
+			}),
+			Self::Object { key, kind, id, sql, .. } => Some(Row {
+				key: key.clone(),
+				item: Item::Object(*kind, id.clone()),
+				node,
+				sql: sql.clone(),
+			}),
+			Self::Field { key, kind, id, name, sql, .. } => Some(Row {
+				key: key.clone(),
+				item: Item::Field(*kind, id.clone(), name.clone()),
+				node,
+				sql: sql.clone(),
+			}),
+			Self::Empty { .. } | Self::Section { .. } => None,
+		}
+	}
+}
+
+#[derive(Clone)]
+enum StructureAct {
+	CreateTable,
+	CreateIndex,
+	Modify,
+	Delete,
+	ToggleCounts,
+	Refresh,
+	RowPress {
+		sheet:     bool,
+		key:       String,
+		secondary: bool,
+		chev:      bool,
+		sql:       bool,
+		mode:      SelectMode,
+		x:         f32,
+		y:         f32,
+	},
+	RowFold {
+		sheet: bool,
+		key:   String,
+	},
+	SectionPress {
+		sheet: bool,
+		key:   String,
+	},
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct TreeListProps {
+	sheet:   bool,
+	font:    u8,
+	entries: Vec<TreeEntry>,
+}
+
+struct TreeListState {
+	props:         TreeListProps,
+	content_dirty: bool,
+	font_dirty:    bool,
+	rows:          Rc<[Row]>,
+}
+
+struct TreeList;
+
+impl RetainedComponent for TreeList {
+	type Action = std::convert::Infallible;
+	type Props<'a> = TreeListProps;
+	type State = TreeListState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-st-list");
+		if props.sheet {
+			doc.add_class(root, "compact");
+		}
+		doc.set_attr(root, "role", "tree");
+		doc.set_attr(
+			root,
+			"aria-label",
+			if props.sheet {
+				tr!("sqlite.structure.schema")
+			} else {
+				tr!("sqlite.structure.database_structure")
+			},
+		);
+		doc.set_attr(root, "aria-multiselectable", "true");
+		doc.set_attr(root, "tabindex", "0");
+		doc.append(parent, root);
+		let font_dirty = props.font != 0;
+		let content_dirty = !props.entries.is_empty();
+		(root, TreeListState { props, content_dirty, font_dirty, rows: Rc::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props.font != props.font {
+			state.font_dirty = true;
+		}
+		if state.props.sheet != props.sheet || state.props.entries != props.entries {
+			state.content_dirty = true;
+		}
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if state.font_dirty {
+			state.font_dirty = false;
+			if state.props.font != 0 {
+				let px = (f32::from(state.props.font.clamp(6, 32)) * 4.0 / 3.0).round();
+				doc.style(root).var("--sq-st-fs", Length::Px(px));
+			}
+		}
+		if !state.content_dirty {
+			return;
+		}
+		state.content_dirty = false;
+		let items: Vec<(NodeId, String, &TreeEntry)> = state
+			.props
+			.entries
+			.iter()
+			.map(|entry| (root, entry.dom_key(), entry))
+			.collect();
+		doc.reconcile_children(
+			root,
+			items,
+			|doc, parent, _key, entry| {
+				let node = doc.create(Tag::Div);
+				doc.append(parent, node);
+				patch_tree_entry(doc, node, entry);
+				node
+			},
+			|doc, node, _key, entry| {
+				patch_tree_entry(doc, node, entry);
+			},
+		);
+		state.rows = doc
+			.children(root)
+			.iter()
+			.copied()
+			.zip(&state.props.entries)
+			.filter_map(|(node, entry)| entry.as_row(node))
+			.collect();
+	}
+}
+
+fn emit_row_press(doc: &mut Document, ev: &mut Event, sheet: bool, key: &str) {
+	let secondary =
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
+	if ev.button != PointerButton::Primary && !secondary {
+		return;
+	}
+	if secondary {
+		ev.prevent();
+	}
+	ev.stop();
+	let chev = doc.closest(ev.target, ".sq-st-chev").is_some();
+	let sql = doc.closest(ev.target, ".sql").is_some();
+	doc.emit(ev.current, StructureAct::RowPress {
+		sheet,
+		key: key.to_owned(),
+		secondary,
+		chev,
+		sql,
+		mode: SelectMode::of(ev.mods),
+		x: ev.x,
+		y: ev.y,
+	});
+}
+
+fn patch_tree_entry(doc: &mut Document, node: NodeId, entry: &TreeEntry) {
+	match entry {
+		TreeEntry::Empty { sheet } => {
+			let act = StructureAct::CreateTable;
+			ui!(patch doc, node =>
+				<div class="sq-empty">
+					<span class="sq-ring"><i:database/></span>
+					<div class="sq-empty-t">{tr!("sqlite.structure.no_tables_yet")}</div>
+					<div class="sq-empty-s">{tr!("sqlite.structure.create_the_first_one_write_create_table")}</div>
+					<button class="btn sm" class:off={*sheet} on:click={act}>{tr!("sqlite.structure.create_table_2")}</button>
+				</div>
+			);
+		},
+		TreeEntry::Schema { key, name, file, shut, sheet } => {
+			let label = if name == "temp" {
+				tr!("sqlite.structure.temporary").into_owned()
+			} else {
+				name.clone()
+			};
+			let title = if file.is_empty() {
+				name.clone()
+			} else {
+				file.clone()
+			};
+			let k1 = key.clone();
+			let k2 = key.clone();
+			let sh = *shut;
+			let is_sheet = *sheet;
+			ui!(patch doc, node =>
+				<div class="sq-st-row db" class:open={!sh} role="treeitem"
+					aria-expanded={if sh { "false" } else { "true" }}
+					title={title}
+					on:pointerdown={move |doc, ev| emit_row_press(doc, ev, is_sheet, &k1)}
+					on:dblclick={move |doc, ev| doc.emit(ev.current, StructureAct::RowFold { sheet: is_sheet, key: k2.clone() })}>
+					<span class="sq-st-c name">
+						<span class="sq-st-chev"><i:chev-r/></span>
+						<span class="sq-st-ic"><i:database/></span>
+						<span class="sq-st-n">{label}</span>
+					</span>
+					<span class="sq-st-c type">{tr!("sqlite.structure.database")}</span>
+					<span class="sq-st-c sql mono">{file.clone()}</span>
+				</div>
+			);
+		},
+		TreeEntry::Section { key, kind, count, shut, nested, sheet } => {
+			let k1 = key.clone();
+			let is_sheet = *sheet;
+			ui!(patch doc, node =>
+				<div class="sq-st-sec" class:none={*count == 0} class:open={!shut} class:nested={*nested} role="presentation"
+					on:pointerdown={move |doc, ev| {
+						if ev.button == PointerButton::Primary {
+							ev.stop();
+							doc.emit(ev.current, StructureAct::SectionPress { sheet: is_sheet, key: k1.clone() });
+						}
+					}}>
+					<span class="sq-st-chev"><i:chev-r/></span>
+					<span class="lbl">{kind.plural()}</span>
+					<span class="n">{count.to_string()}</span>
+				</div>
+			);
+		},
+		TreeEntry::Object { key, kind, id, sql_shown, sql, foldable, open, nested, count, sheet } => {
+			let k1 = key.clone();
+			let k2 = key.clone();
+			let is_sheet = *sheet;
+			let (cnt_text, cnt_bad, cnt_sk, cnt_off, cnt_title) = match count {
+				CountBadge::Off => (String::new(), false, false, true, None),
+				CountBadge::Skeleton => (String::new(), false, true, false, None),
+				CountBadge::Value(s) => (s.clone(), false, false, false, None),
+				CountBadge::Error(e) => (String::from("!"), true, false, false, Some(e.clone())),
+			};
+			ui!(patch doc, node =>
+				<div class="sq-st-row obj"
+					class:table={*kind == Kind::Table}
+					class:index={*kind == Kind::Index}
+					class:view={*kind == Kind::View}
+					class:trigger={*kind == Kind::Trigger}
+					class:nested={*nested}
+					class:open={*open}
+					role="treeitem"
+					aria-expanded={(*foldable).then_some(if *open { "true" } else { "false" })}
+					title={sql.clone()}
+					on:pointerdown={move |doc, ev| emit_row_press(doc, ev, is_sheet, &k1)}
+					on:dblclick={move |doc, ev| doc.emit(ev.current, StructureAct::RowFold { sheet: is_sheet, key: k2.clone() })}>
+					<span class="sq-st-c name">
+						<span class="sq-st-chev" class:off={!foldable}><i:chev-r/></span>
+						<span class="sq-st-ic">
+							match kind {
+								Kind::Table => <i:grid/>,
+								Kind::Index => <i:key/>,
+								Kind::View => <i:eye/>,
+								Kind::Trigger => <i:bolt/>,
+							}
+						</span>
+						<span class="sq-st-n">{id.name.clone()}</span>
+						<span class="sq-st-count" class:bad={cnt_bad} class:sk={cnt_sk} class:off={cnt_off} title={cnt_title}>{cnt_text}</span>
+					</span>
+					<span class="sq-st-c type">{kind.code()}</span>
+					<span class="sq-st-c sql mono">{sql_shown.clone()}</span>
+				</div>
+			);
+		},
+		TreeEntry::Field { key, name, ty, sql, mark, nested, sheet, .. } => {
+			let k1 = key.clone();
+			let is_sheet = *sheet;
+			let mark_title = match mark {
+				FieldMark::Key => Some(tr!("sqlite.structure.primary_key")),
+				FieldMark::ForeignKey => Some(tr!("sqlite.structure.foreign_key")),
+				FieldMark::None => None,
+			};
+			ui!(patch doc, node =>
+				<div class="sq-st-row field" class:nested={*nested} role="treeitem"
+					on:pointerdown={move |doc, ev| emit_row_press(doc, ev, is_sheet, &k1)}>
+					<span class="sq-st-c name">
+						<span class="sq-st-mk" title={mark_title}>
+							if *mark == FieldMark::Key {
+								<i:key/>
+							} else if *mark == FieldMark::ForeignKey {
+								<i:link/>
+							}
+						</span>
+						<span class="sq-st-n">{name.clone()}</span>
+					</span>
+					<span class="sq-st-c type">{ty.clone()}</span>
+					<span class="sq-st-c sql mono">{sql.clone()}</span>
+				</div>
+			);
+		},
+	}
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct StructureBarProps {
+	writable:      bool,
+	counts_on:     bool,
+	modify_label:  String,
+	delete_label:  String,
+	modify_title:  String,
+	delete_title:  String,
+	can_modify:    bool,
+	can_delete:    bool,
+	counts_title:  String,
+	refresh_title: String,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct StructureProps {
+	empty_schema: bool,
+	bar:          StructureBarProps,
+	tree:         TreeListProps,
+}
+
+struct StructurePaneState {
+	props:     StructureProps,
+	bar_dirty: bool,
+	list:      NodeId,
+}
+
+struct StructurePane;
+
+impl RetainedComponent for StructurePane {
+	type Action = StructureAct;
+	type Props<'a> = StructureProps;
+	type State = StructurePaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Section);
+		doc.add_class(root, "sq-area");
+		doc.add_class(root, "sq-structure");
+		doc.set_attr(root, "aria-label", tr!("sqlite.structure.database_structure"));
+		doc.append(parent, root);
+		(root, StructurePaneState { props, bar_dirty: true, list: NodeId::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		if state.props.empty_schema != props.empty_schema || state.props.bar != props.bar {
+			state.bar_dirty = true;
+		}
+		state.props = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if !state.bar_dirty && state.list != NodeId::default() {
+			doc.patch_component::<TreeList>(state.list, state.props.tree.clone());
+			return;
+		}
+		state.bar_dirty = false;
+		let p = &state.props;
+		let b = &p.bar;
+		let tree = p.tree.clone();
+		let create_dis = (!b.writable).then_some("");
+		let modify_dis = (!b.can_modify).then_some("");
+		let delete_dis = (!b.can_delete).then_some("");
+		ui!(patch doc, root =>
+			<section class="sq-area sq-structure" aria-label={tr!("sqlite.structure.database_structure")}>
+				<div class="sq-st-bar" role="toolbar" aria-label={tr!("sqlite.structure.structure")}>
+					<button class="sq-tb" disabled={create_dis} title={tr!("sqlite.structure.create_a_table")}
+						on:click={StructureAct::CreateTable}>
+						<i:plus/><span class="lbl">{tr!("sqlite.structure.create_table")}</span>
+					</button>
+					<button class="sq-tb" disabled={create_dis} title={tr!("sqlite.structure.create_an_index")}
+						on:click={StructureAct::CreateIndex}>
+						<i:key/><span class="lbl">{tr!("sqlite.structure.create_index")}</span>
+					</button>
+					<span class="sq-tb-sep"/>
+					<button class="sq-tb" disabled={modify_dis} title={b.modify_title.clone()}
+						on:click={StructureAct::Modify}>
+						<i:pen/><span class="lbl">{b.modify_label.clone()}</span>
+					</button>
+					<button class="sq-tb danger" disabled={delete_dis} title={b.delete_title.clone()}
+						on:click={StructureAct::Delete}>
+						<i:trash/><span class="lbl">{b.delete_label.clone()}</span>
+					</button>
+					<span class="sq-sp"/>
+					<button class="sq-tb" class:on={b.counts_on} role="switch"
+						aria-checked={if b.counts_on { "true" } else { "false" }}
+						title={b.counts_title.clone()}
+						on:click={StructureAct::ToggleCounts}>
+						<i:hash/><span class="lbl">{tr!("sqlite.structure.row_counts")}</span>
+					</button>
+					<button class="sq-tb icon" aria-label={tr!("sqlite.structure.refresh")}
+						title={b.refresh_title.clone()}
+						on:click={StructureAct::Refresh}><i:repeat/></button>
+				</div>
+				<div class="sq-st-head" class:off={p.empty_schema}>
+					<span class="sq-st-c name">{tr!("sqlite.structure.name")}</span>
+					<span class="sq-st-c type">{tr!("sqlite.structure.type")}</span>
+					<span class="sq-st-c sql">{tr!("sqlite.structure.schema")}</span>
+				</div>
+				<TreeList ref={&mut state.list} props={tree}/>
+			</section>
+		);
+	}
+}
+
+struct SchemaSheetPaneState {
+	tree: TreeListProps,
+	list: NodeId,
+}
+
+struct SchemaSheetPane;
+
+impl RetainedComponent for SchemaSheetPane {
+	type Action = StructureAct;
+	type Props<'a> = TreeListProps;
+	type State = SchemaSheetPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Section);
+		doc.add_class(root, "sq-sheet-pane");
+		doc.add_class(root, "sq-schema");
+		doc.set_attr(root, "aria-label", tr!("sqlite.structure.schema"));
+		doc.append(parent, root);
+		(root, SchemaSheetPaneState { tree: props, list: NodeId::default() })
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		state.tree = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		if state.list != NodeId::default() {
+			doc.patch_component::<TreeList>(state.list, state.tree.clone());
+			return;
+		}
+		let tree = state.tree.clone();
+		ui!(patch doc, root =>
+			<section class="sq-sheet-pane sq-schema" aria-label={tr!("sqlite.structure.schema")}>
+				<TreeList ref={&mut state.list} props={tree}/>
+			</section>
+		);
+	}
+}
+
 /// The Database Structure area.
 pub struct StructureView {
-	/// `.sq-area.sq-structure`.
+	/// `.sq-area.sq-structure` (`StructurePane`).
 	pub root:  NodeId,
-	/// The header line.
-	head:      NodeId,
-	/// The toolbar's buttons: Create table, Create index, Modify, Delete,
-	/// Row counts.
-	buttons:   [NodeId; 5],
-	/// Modify's and Delete's labels.
-	labels:    [NodeId; 2],
-	/// What the toolbar last showed.
-	bar_shown: Option<(Option<Item>, bool, bool)>,
 	/// The objects.
 	listing:   Listing,
 	/// Row counts.
@@ -625,105 +1106,162 @@ impl SchemaSheet {
 	}
 }
 
+#[derive(Clone, Copy, Default)]
+struct DropMeta {
+	writable: bool,
+	own:      bool,
+}
+
 /// The listing's events, wired the same in the area and the sheet.
-fn wire(ui: &mut Ui<Tern>, list: NodeId, id: u64, sheet: bool) {
+fn wire(ui: &mut Document, list: NodeId, id: u64, sheet: bool) {
 	use stencil_ui::EventKind as K;
-	ui.on(list, K::KeyDown, move |app: &mut Tern, ev: &mut Event| key(app, id, sheet, ev));
-	ui.on(list, K::PointerMove, move |app: &mut Tern, ev: &mut Event| drag_move(app, id, sheet, ev));
-	ui.on(list, K::PointerUp, move |app: &mut Tern, _: &mut Event| {
-		let Some(l) = listing_mut(app, id, sheet) else {
+	ui.set_state(list, DropMeta::default());
+	ui.on(list, K::KeyDown, move |doc, ev| {
+		let Some(key) = ev.key else {
 			return;
 		};
-		if let Some(key) = l.press.take().and_then(|p| p.collapse) {
-			l.select(&key);
-			repaint(app, id, sheet);
+		if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+			return;
+		}
+		if matches!(
+			key,
+			Key::Up
+				| Key::Down
+				| Key::Left
+				| Key::Right
+				| Key::Home
+				| Key::End
+				| Key::PageUp
+				| Key::PageDown
+		) {
+			ev.prevent();
+		}
+		let (shift, time) = (ev.mods.shift, ev.time);
+		crate::view::defer(doc, move |app| key_at(app, id, sheet, key, shift, time));
+	});
+	ui.on(list, K::PointerMove, move |doc, ev| {
+		let (x, y) = (ev.x, ev.y);
+		crate::view::defer(doc, move |app| drag_move_at(app, id, sheet, x, y));
+	});
+	ui.on(list, K::PointerUp, move |doc, _| {
+		crate::view::defer(doc, move |app| {
+			let Some(l) = listing_mut(app, id, sheet) else {
+				return;
+			};
+			if let Some(key) = l.press.take().and_then(|p| p.collapse) {
+				l.select(&key);
+				repaint(app, id, sheet);
+			}
+		});
+	});
+	ui.on(list, K::DragEnd, move |doc, _| {
+		crate::view::defer(doc, move |app| {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
+				view.structure.listing.dragging = false;
+				view.structure.listing.press = None;
+				view.schema_tree.listing.dragging = false;
+				view.schema_tree.listing.press = None;
+				let lists = [view.structure.listing.list, view.schema_tree.listing.list];
+				for l in lists {
+					if let Some(m) = app.ui.state_mut::<DropMeta>(l) {
+						m.own = false;
+					}
+				}
+			}
+		});
+	});
+	for kind in [K::DragEnter, K::DragOver] {
+		ui.on(list, kind, move |doc, ev| {
+			let meta = doc.state::<DropMeta>(list).copied().unwrap_or_default();
+			if !ev.kinds.text || ev.kinds.files > 0 || meta.own || !meta.writable {
+				return;
+			}
+			ev.set_drop_operation(Some(DropOp::Copy));
+			doc.add_class(list, "drop");
+		});
+	}
+	ui.on(list, K::DragLeave, move |doc, ev| {
+		if ev.target == ev.current {
+			doc.remove_class(list, "drop");
 		}
 	});
-	ui.on(list, K::DragEnd, move |app: &mut Tern, _: &mut Event| {
-		if let Some(l) = listing_mut(app, id, sheet) {
-			l.dragging = false;
-			l.press = None;
-		}
+	ui.on(list, K::Drop, move |doc, ev| {
+		doc.remove_class(list, "drop");
+		let Some(text) = ev
+			.data
+			.as_ref()
+			.and_then(|d| d.text.clone())
+			.filter(|t| !t.trim().is_empty())
+		else {
+			return;
+		};
+		ev.prevent();
+		crate::view::defer(doc, move |app| run_dropped(app, id, text));
 	});
-	ui.on(list, K::DragEnter, move |app: &mut Tern, ev: &mut Event| drop_over(app, id, sheet, ev));
-	ui.on(list, K::DragOver, move |app: &mut Tern, ev: &mut Event| drop_over(app, id, sheet, ev));
-	ui.on(list, K::DragLeave, move |app: &mut Tern, ev: &mut Event| {
-		if ev.target == ev.current
-			&& let Some(l) = listing_mut(app, id, sheet)
-		{
-			let list = l.list;
-			app.ui.remove_class(list, "drop");
-		}
-	});
-	ui.on(list, K::Drop, move |app: &mut Tern, ev: &mut Event| dropped(app, id, sheet, ev));
 }
 
 /// Mounts block `id`'s Structure area into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> StructureView {
-	let r = ui!(ui, parent =>
-		<section class="sq-area sq-structure" aria-label={tr!("sqlite.structure.database_structure")}>
-			<div class="sq-st-bar" role="toolbar" aria-label={tr!("sqlite.structure.structure")}>
-				<button ref=create class="sq-tb" title={tr!("sqlite.structure.create_a_table")}
-					on:click={move |app: &mut Tern, _| dialogs::edit_table(app, id, None)}>
-					<i:plus/><span class="lbl">{tr!("sqlite.structure.create_table")}</span>
-				</button>
-				<button ref=index class="sq-tb" title={tr!("sqlite.structure.create_an_index")}
-					on:click={move |app: &mut Tern, _| create_index(app, id)}>
-					<i:key/><span class="lbl">{tr!("sqlite.structure.create_index")}</span>
-				</button>
-				<span class="sq-tb-sep"/>
-				<button ref=modify class="sq-tb"
-					on:click={move |app: &mut Tern, _| modify(app, id, false)}>
-					<i:pen/><span ref=modify_l class="lbl">{tr!("sqlite.structure.modify")}</span>
-				</button>
-				<button ref=delete class="sq-tb danger"
-					on:click={move |app: &mut Tern, _| delete(app, id, false)}>
-					<i:trash/><span ref=delete_l class="lbl">{tr!("sqlite.structure.delete")}</span>
-				</button>
-				<span class="sq-sp"/>
-				<button ref=counts class="sq-tb" role="switch" aria-checked="false"
-					on:click={move |app: &mut Tern, _| toggle_counts(app, id)}>
-					<i:hash/><span class="lbl">{tr!("sqlite.structure.row_counts")}</span>
-				</button>
-				<button class="sq-tb icon" aria-label={tr!("sqlite.structure.refresh")}
-					title={chord_title(Chord::Refresh)}
-					on:click={move |app: &mut Tern, _| refresh(app, id)}><i:repeat/></button>
-			</div>
-			<div ref=head class="sq-st-head">
-				<span class="sq-st-c name">{tr!("sqlite.structure.name")}</span>
-				<span class="sq-st-c type">{tr!("sqlite.structure.type")}</span>
-				<span class="sq-st-c sql">{tr!("sqlite.structure.schema")}</span>
-			</div>
-			<div ref=list class="sq-st-list" role="tree" aria-label={tr!("sqlite.structure.database_structure")} aria-multiselectable="true" tabindex="0"/>
-		</section>
-	);
-	wire(ui, r.list, id, false);
-	ui.set_attr(r.counts, "title", chord_title(Chord::RowCounts));
+pub fn mount(ui: &mut Document, parent: NodeId, id: u64) -> StructureView {
+	let props = StructureProps {
+		empty_schema: true,
+		bar:          bar_props(None, true, false),
+		tree:         TreeListProps { sheet: false, font: 0, entries: Vec::new() },
+	};
+	let root = ui.mount_component::<StructurePane>(parent, props);
+	let list = ui
+		.component_state::<StructurePane>(root)
+		.map_or(NodeId::default(), |s| s.list);
+	ui.on_action(root, move |doc, act: &StructureAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| handle_action(app, id, &act));
+		true
+	});
+	wire(ui, list, id, false);
 	StructureView {
-		root:      r.root,
-		head:      r.head,
-		buttons:   [r.create, r.index, r.modify, r.delete, r.counts],
-		labels:    [r.modify_l, r.delete_l],
-		bar_shown: None,
-		listing:   Listing::new(r.list),
-		counts:    Counts::default(),
-		files:     HashMap::new(),
-		files_at:  None,
+		root,
+		listing: Listing::new(list),
+		counts: Counts::default(),
+		files: HashMap::new(),
+		files_at: None,
 		files_job: None,
-		facts:     0,
-		tools:     tools::Tools::default(),
+		facts: 0,
+		tools: tools::Tools::default(),
 	}
 }
 
 /// Mounts block `id`'s Schema sheet into `parent`.
-pub fn mount_sheet(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> SchemaSheet {
-	let r = ui!(ui, parent =>
-		<section class="sq-sheet-pane sq-schema" aria-label={tr!("sqlite.structure.schema")}>
-			<div ref=list class="sq-st-list compact" role="tree" aria-label={tr!("sqlite.structure.schema")} aria-multiselectable="true" tabindex="0"/>
-		</section>
-	);
-	wire(ui, r.list, id, true);
-	SchemaSheet { root: r.root, listing: Listing::new(r.list) }
+pub fn mount_sheet(ui: &mut Document, parent: NodeId, id: u64) -> SchemaSheet {
+	let props = TreeListProps { sheet: true, font: 0, entries: Vec::new() };
+	let root = ui.mount_component::<SchemaSheetPane>(parent, props);
+	let list = ui
+		.component_state::<SchemaSheetPane>(root)
+		.map_or(NodeId::default(), |s| s.list);
+	ui.on_action(root, move |doc, act: &StructureAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| handle_action(app, id, &act));
+		true
+	});
+	wire(ui, list, id, true);
+	SchemaSheet { root, listing: Listing::new(list) }
+}
+
+fn handle_action(app: &mut Tern, id: u64, act: &StructureAct) {
+	match act {
+		StructureAct::CreateTable => dialogs::edit_table(app, id, None),
+		StructureAct::CreateIndex => create_index(app, id),
+		StructureAct::Modify => modify(app, id, false),
+		StructureAct::Delete => delete(app, id, false),
+		StructureAct::ToggleCounts => toggle_counts(app, id),
+		StructureAct::Refresh => refresh(app, id),
+		StructureAct::RowPress { sheet, key, secondary, chev, sql, mode, x, y } => {
+			row_press(app, id, *sheet, key, *secondary, *chev, *sql, *mode, *x, *y);
+		},
+		StructureAct::RowFold { sheet, key } => fold(app, id, *sheet, key, None),
+		StructureAct::SectionPress { sheet, key } => section_press_key(app, id, *sheet, key),
+	}
 }
 
 /// A chord's tooltip: its label and keys.
@@ -743,37 +1281,66 @@ fn caps(chord: SqliteChord) -> String {
 
 /// Brings the area up to date with the view's schema.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
 	start_jobs(view);
-	ui.toggle_class(view.structure.head, "off", view.schema.is_empty());
-	let facts = view.structure.facts;
 	let counts = view.structure.counts.on.then_some(&view.structure.counts);
-	let f = Facts { counts, files: &view.structure.files, version: facts };
+	let files = &view.structure.files;
+	let writable = view.writable();
+	let own = view.structure.listing.dragging || view.schema_tree.listing.dragging;
+	ui.set_state(view.structure.listing.list, DropMeta { writable, own });
+	let counts_on = view.structure.counts.on;
+	let empty_schema = view.schema.is_empty();
 	let listing = &mut view.structure.listing;
-	listing.set_font(ui, settings.structure_font);
+	listing.set_font(settings.structure_font);
 	restore_expanded(listing, &view.schema, block);
-	fill(ui, listing, &view.schema, view.schema_seq, settings.hide_line_breaks, view.id, false, &f);
-	sync_bar(ui, view);
+	let entries =
+		build_entries(&view.schema, listing, settings.hide_line_breaks, false, counts, files);
+	forget_missing_entries(listing, &entries);
+	let cur = current_item_in_entries(&entries, listing.selection.cursor());
+	let props = StructureProps {
+		empty_schema,
+		bar: bar_props(cur, writable, counts_on),
+		tree: TreeListProps { sheet: false, font: listing.font, entries },
+	};
+	ui.patch_component::<StructurePane>(view.structure.root, props);
+	if let Some(rows) = ui
+		.component_state::<TreeList>(view.structure.listing.list)
+		.map(|s| Rc::clone(&s.rows))
+	{
+		view.structure.listing.rows = rows;
+	}
+	paint(ui, &view.structure.listing);
 }
 
 /// Brings the Schema sheet up to date with the view's schema.
 pub fn sync_sheet(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	_block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
 	start_jobs(view);
-	view
-		.schema_tree
-		.listing
-		.set_font(ui, settings.structure_font);
-	let f = Facts { counts: None, files: &view.structure.files, version: view.structure.facts };
-	fill(ui, &mut view.schema_tree.listing, &view.schema, view.schema_seq, true, view.id, true, &f);
+	let writable = view.writable();
+	let own = view.structure.listing.dragging || view.schema_tree.listing.dragging;
+	ui.set_state(view.schema_tree.listing.list, DropMeta { writable, own });
+	let files = &view.structure.files;
+	let listing = &mut view.schema_tree.listing;
+	listing.set_font(settings.structure_font);
+	let entries = build_entries(&view.schema, listing, true, true, None, files);
+	forget_missing_entries(listing, &entries);
+	let props = TreeListProps { sheet: true, font: listing.font, entries };
+	ui.patch_component::<SchemaSheetPane>(view.schema_tree.root, props);
+	if let Some(rows) = ui
+		.component_state::<TreeList>(view.schema_tree.listing.list)
+		.map(|s| Rc::clone(&s.rows))
+	{
+		view.schema_tree.listing.rows = rows;
+	}
+	paint(ui, &view.schema_tree.listing);
 }
 
 /// Starts the reads the listing shows beside the schema: the databases'
@@ -826,29 +1393,9 @@ fn start_jobs(view: &mut SqliteView) {
 	}
 }
 
-/// The toolbar: Modify and Delete name what the selection is (Detach for
-/// an attached database), and are off while nothing is selected or the
-/// database is read-only.
-fn sync_bar(ui: &mut Ui<Tern>, view: &mut SqliteView) {
-	let item = view.structure.listing.current().map(|r| r.item.clone());
-	let key = (item.clone(), view.writable(), view.structure.counts.on);
-	if view.structure.bar_shown.as_ref() == Some(&key) {
-		return;
-	}
-	let writable = view.writable();
-	let [create, index, modify, delete, counts] = view.structure.buttons;
-	let [modify_l, delete_l] = view.structure.labels;
-	let enable = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
-		if on {
-			ui.remove_attr(node, "disabled");
-		} else {
-			ui.set_attr(node, "disabled", "");
-		}
-	};
-	enable(ui, create, writable);
-	enable(ui, index, writable);
+fn bar_props(item: Option<Item>, writable: bool, counts_on: bool) -> StructureBarProps {
 	let object = item.as_ref().and_then(Item::object).map(|(k, _)| k);
-	let (m, d, can_m, can_d) = match (&item, object) {
+	let (modify_label, delete_label, can_modify, can_delete) = match (&item, object) {
 		(Some(Item::Schema(name)), _) => (
 			tr!("sqlite.structure.modify").into_owned(),
 			tr!("sqlite.structure.detach_database").into_owned(),
@@ -868,33 +1415,20 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			false,
 		),
 	};
-	ui.set_text(modify_l, &m);
-	ui.set_text(delete_l, &d);
-	ui.set_attr(modify, "title", format!("{m}…"));
-	ui.set_attr(delete, "title", format!("{d}…  {}", caps(SqliteChord::Structure(Chord::Delete))));
-	enable(ui, modify, can_m);
-	enable(ui, delete, can_d);
-	ui.toggle_class(counts, "on", view.structure.counts.on);
-	ui.set_attr(
-		counts,
-		"aria-checked",
-		if view.structure.counts.on {
-			"true"
-		} else {
-			"false"
-		},
-	);
-	view.structure.bar_shown = Some(key);
-}
-
-/// What a listing shows beside the schema.
-struct Facts<'a> {
-	/// Row counts, when shown.
-	counts:  Option<&'a Counts>,
-	/// Each schema's file.
-	files:   &'a HashMap<String, String>,
-	/// Their sequence.
-	version: u64,
+	let modify_title = format!("{modify_label}…");
+	let delete_title = format!("{delete_label}…  {}", caps(SqliteChord::Structure(Chord::Delete)));
+	StructureBarProps {
+		writable,
+		counts_on,
+		modify_label,
+		delete_label,
+		modify_title,
+		delete_title,
+		can_modify,
+		can_delete,
+		counts_title: chord_title(Chord::RowCounts),
+		refresh_title: chord_title(Chord::Refresh),
+	}
 }
 
 /// Opens the objects the block's project lists as expanded (DB4S's
@@ -1056,50 +1590,27 @@ fn shown_sql(sql: &str, one_line: bool) -> String {
 	}
 }
 
-/// Lists `schema` into `listing` when anything it shows changed.
-#[expect(clippy::too_many_arguments, reason = "one listing's inputs, from two callers")]
-fn fill(
-	ui: &mut Ui<Tern>,
-	listing: &mut Listing,
+/// Builds the visible tree entries for `schema`.
+fn build_entries(
 	schema: &Schema,
-	seq: u64,
+	listing: &Listing,
 	one_line: bool,
-	id: u64,
 	sheet: bool,
-	facts: &Facts<'_>,
-) {
-	let key = Shown { schema: seq, folds: listing.folds, one: one_line, facts: facts.version };
-	if listing.shown.as_ref() == Some(&key) {
-		return;
-	}
-	listing.shown = Some(key);
-	let list = listing.list;
-	ui.clear_children(list);
-	listing.rows.clear();
+	counts: Option<&Counts>,
+	files: &HashMap<String, String>,
+) -> Vec<TreeEntry> {
 	let schemata = every(schema);
 	if schemata.iter().all(|(_, objects)| objects.is_empty()) {
-		let r = ui!(ui, list =>
-			<div class="sq-empty">
-				<span class="sq-ring"><i:database/></span>
-				<div class="sq-empty-t">{tr!("sqlite.structure.no_tables_yet")}</div>
-				<div class="sq-empty-s">{tr!("sqlite.structure.create_the_first_one_write_create_table")}</div>
-				<button ref=create class="btn sm" on:click={move |app: &mut Tern, _| dialogs::edit_table(app, id, None)}>{tr!("sqlite.structure.create_table_2")}</button>
-			</div>
-		);
-		ui.toggle_class(r.create, "off", sheet);
-		forget_missing(listing);
-		return;
+		return vec![TreeEntry::Empty { sheet }];
 	}
+	let mut entries = Vec::new();
 	for (name, objects) in &schemata {
 		let nested = name != "main";
 		if nested {
 			let key = name.clone();
 			let shut = listing.shut.contains(&key);
-			let file = facts.files.get(name).cloned().unwrap_or_default();
-			let node = schema_row(ui, list, name, &file, shut, id, sheet);
-			listing
-				.rows
-				.push(Row { key, item: Item::Schema(name.clone()), node, sql: file });
+			let file = files.get(name).cloned().unwrap_or_default();
+			entries.push(TreeEntry::Schema { key, name: name.clone(), file, shut, sheet });
 			if shut {
 				continue;
 			}
@@ -1108,177 +1619,110 @@ fn fill(
 			let of_kind: Vec<&Object> = objects.iter().filter(|o| o.kind == kind).collect();
 			let skey = section_key(name, kind);
 			let shut = listing.shut.contains(&skey);
-			let k = skey;
-			let r = ui!(ui, list =>
-				<div class="sq-st-sec" role="presentation"
-					on:pointerdown={move |app: &mut Tern, ev| section_press(app, id, sheet, &k, ev)}>
-					<span class="sq-st-chev"><i:chev-r/></span>
-					<span class="lbl">{kind.plural()}</span>
-					<span class="n">{of_kind.len().to_string()}</span>
-				</div>
-			);
-			ui.toggle_class(r.root, "none", of_kind.is_empty());
-			ui.toggle_class(r.root, "open", !shut);
-			ui.toggle_class(r.root, "nested", nested);
+			entries.push(TreeEntry::Section {
+				key: skey,
+				kind,
+				count: of_kind.len(),
+				shut,
+				nested,
+				sheet,
+			});
 			if shut {
 				continue;
 			}
 			for object in of_kind {
-				row(ui, listing, object, one_line, id, sheet, nested, facts.counts);
+				let key = object.key();
+				let open = listing.open.contains(&key);
+				let foldable = !object.fields.is_empty();
+				let count = match counts {
+					Some(c) if object.kind.browsable() && object.id.schema == "main" => {
+						match (c.by_name.get(&object.id.name), &c.error, !c.pending.is_empty()) {
+							(Some(n), ..) => {
+								CountBadge::Value(n.format_into(&mut std::fmt::NumBuffer::new()).to_owned())
+							},
+							(None, Some(e), _) => CountBadge::Error(e.clone()),
+							(None, None, true) => CountBadge::Skeleton,
+							_ => CountBadge::Off,
+						}
+					},
+					_ => CountBadge::Off,
+				};
+				entries.push(TreeEntry::Object {
+					key: key.clone(),
+					kind: object.kind,
+					id: object.id.clone(),
+					sql_shown: shown_sql(&object.sql, one_line),
+					sql: object.sql.clone(),
+					foldable,
+					open,
+					nested,
+					count,
+					sheet,
+				});
+				if !open {
+					continue;
+				}
+				for (i, (fname, ty, fsql, mark)) in object.fields.iter().enumerate() {
+					// Index terms can repeat a column, e.g. with different
+					// collations.
+					let fkey = if object.kind == Kind::Index {
+						format!("{key}\u{1f}{i}\u{1f}{fname}")
+					} else {
+						format!("{key}\u{1f}{fname}")
+					};
+					let mark = match *mark {
+						"key" => FieldMark::Key,
+						"fk" => FieldMark::ForeignKey,
+						_ => FieldMark::None,
+					};
+					entries.push(TreeEntry::Field {
+						key: fkey,
+						kind: object.kind,
+						id: object.id.clone(),
+						name: fname.clone(),
+						ty: ty.clone(),
+						sql: fsql.clone(),
+						mark,
+						nested,
+						sheet,
+					});
+				}
 			}
 		}
 	}
-	forget_missing(listing);
-	paint(ui, listing);
+	entries
 }
 
 /// Drops selected and current rows that no longer exist.
-fn forget_missing(listing: &mut Listing) {
-	let keys: HashSet<&String> = listing.rows.iter().map(|r| &r.key).collect();
-	listing.selection.retain(|k| keys.contains(k));
+fn forget_missing_entries(listing: &mut Listing, entries: &[TreeEntry]) {
+	let keys: HashSet<&str> = entries
+		.iter()
+		.filter_map(|e| match e {
+			TreeEntry::Schema { key, .. }
+			| TreeEntry::Object { key, .. }
+			| TreeEntry::Field { key, .. } => Some(key.as_str()),
+			TreeEntry::Empty { .. } | TreeEntry::Section { .. } => None,
+		})
+		.collect();
+	listing.selection.retain(|k| keys.contains(k.as_str()));
 }
 
-/// A schema node (`temp`, an attached database).
-fn schema_row(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	name: &str,
-	file: &str,
-	shut: bool,
-	id: u64,
-	sheet: bool,
-) -> NodeId {
-	let (k, k2) = (name.to_owned(), name.to_owned());
-	let label = if name == "temp" {
-		tr!("sqlite.structure.temporary").into_owned()
-	} else {
-		name.to_owned()
-	};
-	let r = ui!(ui, list =>
-		<div class="sq-st-row db" role="treeitem"
-			on:pointerdown={move |app: &mut Tern, ev| press(app, id, sheet, &k, ev)}
-			on:dblclick={move |app: &mut Tern, _| fold(app, id, sheet, &k2, None)}>
-			<span class="sq-st-c name">
-				<span class="sq-st-chev"><i:chev-r/></span>
-				<span class="sq-st-ic"><i:database/></span>
-				<span class="sq-st-n">{label}</span>
-			</span>
-			<span class="sq-st-c type">{tr!("sqlite.structure.database")}</span>
-			<span class="sq-st-c sql mono">{file.to_owned()}</span>
-		</div>
-	);
-	ui.toggle_class(r.root, "open", !shut);
-	ui.set_attr(r.root, "aria-expanded", if shut { "false" } else { "true" });
-	ui.set_attr(
-		r.root,
-		"title",
-		if file.is_empty() {
-			name.to_owned()
-		} else {
-			file.to_owned()
+fn current_item_in_entries(entries: &[TreeEntry], cursor: Option<&String>) -> Option<Item> {
+	let key = cursor?;
+	entries.iter().find_map(|e| match e {
+		TreeEntry::Schema { key: k, name, .. } if k == key => Some(Item::Schema(name.clone())),
+		TreeEntry::Object { key: k, kind, id, .. } if k == key => {
+			Some(Item::Object(*kind, id.clone()))
 		},
-	);
-	r.root
-}
-
-/// One object's row, and its fields' when unfolded.
-#[expect(clippy::too_many_arguments, reason = "a row's inputs from the listing")]
-fn row(
-	ui: &mut Ui<Tern>,
-	listing: &mut Listing,
-	object: &Object,
-	one_line: bool,
-	id: u64,
-	sheet: bool,
-	nested: bool,
-	counts: Option<&Counts>,
-) {
-	let key = object.key();
-	let open = listing.open.contains(&key);
-	let foldable = !object.fields.is_empty();
-	let list = listing.list;
-	let (k, k2) = (key.clone(), key.clone());
-	let r = ui!(ui, list =>
-		<div class="sq-st-row obj" role="treeitem"
-			on:pointerdown={move |app: &mut Tern, ev| press(app, id, sheet, &k, ev)}
-			on:dblclick={move |app: &mut Tern, _| fold(app, id, sheet, &k2, None)}>
-			<span class="sq-st-c name">
-				<span ref=chev class="sq-st-chev"><i:chev-r/></span>
-				<span ref=icon class="sq-st-ic"/>
-				<span class="sq-st-n">{object.id.name.clone()}</span>
-				<span ref=count class="sq-st-count"/>
-			</span>
-			<span class="sq-st-c type">{object.kind.code()}</span>
-			<span class="sq-st-c sql mono">{shown_sql(&object.sql, one_line)}</span>
-		</div>
-	);
-	Component::<Tern>::mount(object.kind.icon(), ui, r.icon);
-	ui.add_class(r.root, object.kind.code());
-	ui.toggle_class(r.root, "nested", nested);
-	ui.toggle_class(r.chev, "off", !foldable);
-	ui.toggle_class(r.root, "open", open);
-	if foldable {
-		ui.set_attr(r.root, "aria-expanded", if open { "true" } else { "false" });
-	}
-	ui.set_attr(r.root, "title", object.sql.clone());
-	match counts {
-		Some(c) if object.kind.browsable() && object.id.schema == "main" => {
-			match (c.by_name.get(&object.id.name), &c.error, !c.pending.is_empty()) {
-				(Some(n), ..) => ui.set_text(r.count, n.format_into(&mut std::fmt::NumBuffer::new())),
-				(None, Some(e), _) => {
-					ui.set_text(r.count, "!");
-					ui.add_class(r.count, "bad");
-					ui.set_attr(r.count, "title", e.clone());
-				},
-				(None, None, true) => ui.add_class(r.count, "sk"),
-				_ => {},
-			}
+		TreeEntry::Field { key: k, kind, id, name, .. } if k == key => {
+			Some(Item::Field(*kind, id.clone(), name.clone()))
 		},
-		_ => ui.add_class(r.count, "off"),
-	}
-	listing.rows.push(Row {
-		key:  key.clone(),
-		item: Item::Object(object.kind, object.id.clone()),
-		node: r.root,
-		sql:  object.sql.clone(),
-	});
-	if !open {
-		return;
-	}
-	for (name, ty, sql, mark) in &object.fields {
-		let fkey = format!("{key}\u{1f}{name}");
-		let k = fkey.clone();
-		let f = ui!(ui, list =>
-			<div class="sq-st-row field" role="treeitem"
-				on:pointerdown={move |app: &mut Tern, ev| press(app, id, sheet, &k, ev)}>
-				<span class="sq-st-c name"><span ref=mark class="sq-st-mk"/><span class="sq-st-n">{name.clone()}</span></span>
-				<span class="sq-st-c type">{ty.clone()}</span>
-				<span class="sq-st-c sql mono">{sql.clone()}</span>
-			</div>
-		);
-		ui.toggle_class(f.root, "nested", nested);
-		match *mark {
-			"key" => {
-				Component::<Tern>::mount(Icon::Key, ui, f.mark);
-				ui.set_attr(f.mark, "title", tr!("sqlite.structure.primary_key"));
-			},
-			"fk" => {
-				Component::<Tern>::mount(Icon::Link, ui, f.mark);
-				ui.set_attr(f.mark, "title", tr!("sqlite.structure.foreign_key"));
-			},
-			_ => {},
-		}
-		listing.rows.push(Row {
-			key:  fkey,
-			item: Item::Field(object.kind, object.id.clone(), name.clone()),
-			node: f.root,
-			sql:  sql.clone(),
-		});
-	}
+		_ => None,
+	})
 }
 
 /// Marks the selected and current rows.
-fn paint(ui: &mut Ui<Tern>, listing: &Listing) {
+fn paint(ui: &mut Document, listing: &Listing) {
 	let mut active = None;
 	for (i, r) in listing.rows.iter().enumerate() {
 		let id = format!("tree-{:?}-{i}", listing.list);
@@ -1300,7 +1744,9 @@ fn paint(ui: &mut Ui<Tern>, listing: &Listing) {
 
 /// Block `id`'s listing (`sheet`: the Schema sheet's).
 fn listing_mut(app: &mut Tern, id: u64, sheet: bool) -> Option<&mut Listing> {
-	let view = app.stage.sqlite_mut(id)?;
+	let view = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)?;
 	Some(if sheet {
 		&mut view.schema_tree.listing
 	} else {
@@ -1310,7 +1756,9 @@ fn listing_mut(app: &mut Tern, id: u64, sheet: bool) -> Option<&mut Listing> {
 
 /// Block `id`'s listing to read.
 fn listing(app: &Tern, id: u64, sheet: bool) -> Option<&Listing> {
-	let view = app.stage.sqlite(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)?;
 	Some(if sheet {
 		&view.schema_tree.listing
 	} else {
@@ -1321,7 +1769,7 @@ fn listing(app: &Tern, id: u64, sheet: bool) -> Option<&Listing> {
 /// Repaints block `id`'s listing selection after a change.
 fn repaint(app: &mut Tern, id: u64, sheet: bool) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.sqlite_mut(id) {
+	if let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) {
 		let listing = if sheet {
 			&view.schema_tree.listing
 		} else {
@@ -1338,15 +1786,19 @@ fn repaint(app: &mut Tern, id: u64, sheet: bool) {
 /// A press on row `key`: selects it (⌘ toggles, ⇧ extends), on its
 /// chevron folds it; the secondary button opens its menu; a primary press
 /// arms a drag.
-fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
-	let secondary =
-		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
-	if ev.button != PointerButton::Primary && !secondary {
-		return;
-	}
-	let chev = app.ui.closest(ev.target, ".sq-st-chev").is_some();
-	let sql = app.ui.closest(ev.target, ".sql").is_some();
-	let mode = SelectMode::of(ev.mods);
+#[expect(clippy::too_many_arguments, reason = "forwarded pointerdown fields from retained row")]
+fn row_press(
+	app: &mut Tern,
+	id: u64,
+	sheet: bool,
+	key: &str,
+	secondary: bool,
+	chev: bool,
+	sql: bool,
+	mode: SelectMode,
+	x: f32,
+	y: f32,
+) {
 	let Some(listing) = listing_mut(app, id, sheet) else {
 		return;
 	};
@@ -1368,7 +1820,7 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 			listing.select(key);
 		}
 		listing.press = Some(Press {
-			at: Vec2::new(ev.x, ev.y),
+			at: Vec2::new(x, y),
 			sql,
 			collapse: within.then(|| key.to_owned()),
 			carried: Carried::Unasked,
@@ -1378,13 +1830,10 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 	app.ui.focus(list);
 	app.session.focus(id);
 	if secondary {
-		ev.prevent();
-		ev.stop();
 		repaint(app, id, sheet);
-		open_menu(app, id, sheet, ev.x, ev.y);
+		open_menu(app, id, sheet, x, y);
 		return;
 	}
-	ev.stop();
 	if chev {
 		fold(app, id, sheet, key, None);
 	} else {
@@ -1393,11 +1842,7 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 }
 
 /// A press on a section's head folds it.
-fn section_press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	ev.stop();
+fn section_press_key(app: &mut Tern, id: u64, sheet: bool, key: &str) {
 	if let Some(listing) = listing_mut(app, id, sheet) {
 		if !listing.shut.remove(key) {
 			listing.shut.insert(key.to_owned());
@@ -1448,13 +1893,7 @@ fn fold(app: &mut Tern, id: u64, sheet: bool, key: &str, open: Option<bool>) {
 
 /// Keys in a listing: ↑↓ Home End move (⇧ extends), ← folds (or goes to
 /// the object), → unfolds.
-fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
-	let Some(key) = ev.key else {
-		return;
-	};
-	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
-		return;
-	}
+fn key_at(app: &mut Tern, id: u64, sheet: bool, key: Key, shift: bool, time: f64) {
 	let Some(list) = listing(app, id, sheet) else {
 		return;
 	};
@@ -1492,7 +1931,7 @@ fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
 		nodes: TreeNodes::Active(&nodes),
 		keys: &keys,
 		rows: &rows,
-		mode: if ev.mods.shift {
+		mode: if shift {
 			TreeSelectMode::Extend
 		} else {
 			TreeSelectMode::Replace
@@ -1500,7 +1939,7 @@ fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
 	};
 	let page = driver.page(&app.ui);
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let listing = if sheet {
@@ -1512,26 +1951,23 @@ fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
 		.selection
 		.cursor()
 		.and_then(|s| keys.iter().position(|key| key == s));
-	let action = listing.nav.key(key, &rows, at, page, ev.time);
+	let action = listing.nav.key(key, &rows, at, page, time);
 	let action = driver.apply(ui, &mut listing.selection, action);
 	match action {
 		TreeNavAction::Move(_) => {
-			for row in &listing.rows {
+			for row in listing.rows.iter() {
 				ui.toggle_class(row.node, "sel", listing.selection.contains(&row.key));
 				ui.toggle_class(row.node, "cur", listing.selection.cursor() == Some(&row.key));
 			}
-			ev.prevent();
 			app.render();
 		},
 		TreeNavAction::Fold(open) => {
 			let Some(key) = listing.current().map(|r| r.key.clone()) else {
 				return;
 			};
-			ev.prevent();
 			fold(app, id, sheet, &key, Some(open));
 		},
-		TreeNavAction::Handled => ev.prevent(),
-		TreeNavAction::Activate | TreeNavAction::Ignored => {},
+		TreeNavAction::Handled | TreeNavAction::Activate | TreeNavAction::Ignored => {},
 	}
 }
 
@@ -1561,7 +1997,7 @@ fn target_of(app: &Tern, view: &SqliteView, strict: bool) -> Option<bool> {
 		};
 	}
 	// Keys in the other sheets (Edit Cell, Plot) are theirs.
-	if strict || inside(view.sheet) {
+	if strict || view.in_sheet(&app.ui) {
 		return None;
 	}
 	let typing = focused.is_some_and(|f| {
@@ -1628,7 +2064,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 
 /// Runs the Structure area's `chord` in block `id`.
 pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let sheet = target(app, view).unwrap_or(false);
@@ -1647,7 +2083,7 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 				.and_then(|l| l.current())
 				.map(|r| r.node);
 			if let Some(node) = at {
-				let r = app.ui.rect(node);
+				let r = app.ui.rect(node).raw();
 				let z = crate::view::zoom::factor(app);
 				open_menu(app, id, sheet, r.x + 24.0 * z, r.max().y);
 			}
@@ -1661,7 +2097,10 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 /// Unfolds every table, view and index of the area (`open`), or folds
 /// them.
 fn fold_all(app: &mut Tern, id: u64, open: bool) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let keys: Vec<String> = every(&view.schema)
@@ -1688,7 +2127,11 @@ fn current_item(app: &Tern, id: u64, sheet: bool) -> Option<Item> {
 
 /// Refresh: reads the schema again (DB4S's F5 in the Structure tab).
 pub fn refresh(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.is_open()) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
+	{
 		view.submit("", true, Op::Refresh { schema: true });
 		view.structure.counts.at = None;
 	}
@@ -1697,7 +2140,10 @@ pub fn refresh(app: &mut Tern, id: u64) {
 
 /// Shows or hides the row counts.
 fn toggle_counts(app: &mut Tern, id: u64) {
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		let c = &mut view.structure.counts;
 		c.on = !c.on;
 		c.at = None;
@@ -1758,7 +2204,9 @@ pub(crate) fn modify_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId)
 
 /// The stored `CREATE` statement of `oid`.
 fn object_sql(app: &Tern, id: u64, kind: Kind, oid: &ObjectId) -> Option<String> {
-	let view = app.stage.sqlite(id)?;
+	let view = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)?;
 	let objects = view.schema.schemata.get(&oid.schema)?;
 	let sql = match kind {
 		Kind::Table => &objects.tables.get(&oid.name)?.original_sql,
@@ -1782,7 +2230,11 @@ fn delete(app: &mut Tern, id: u64, sheet: bool) {
 /// Asks before deleting `oid` (DB4S's question, the `DROP` it runs, No
 /// the default).
 pub fn ask_delete(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
-	if !app.stage.sqlite(id).is_some_and(SqliteView::writable) {
+	if !app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(SqliteView::writable)
+	{
 		return;
 	}
 	let consequence = match kind {
@@ -1821,7 +2273,11 @@ pub fn ask_delete(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 
 /// Deletes `oid` (the question was answered).
 pub fn drop_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
-	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	let oid = oid.clone();
@@ -1909,7 +2365,7 @@ fn copy_drop(app: &mut Tern, id: u64, sheet: bool) {
 /// would insert it, the area the current `CREATE` statement; whether it
 /// copied.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return false;
 	};
 	match target(app, view) {
@@ -1926,13 +2382,17 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 /// (its ⌘C wins over the shown area's).
 pub fn sheet_focused(app: &Tern, id: u64) -> bool {
 	app.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|view| target(app, view) == Some(true))
 }
 
 /// ⌘F in the area: the listing takes focus; whether it took the key.
 pub fn find(app: &mut Tern, id: u64) -> bool {
-	let Some(list) = app.stage.sqlite(id).map(|v| v.structure.listing.list) else {
+	let Some(list) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.structure.listing.list)
+	else {
 		return false;
 	};
 	app.ui.focus(list);
@@ -1948,7 +2408,7 @@ fn open_menu(app: &mut Tern, id: u64, sheet: bool, x: f32, y: f32) {
 }
 
 /// A menu row running structure `chord` in block `id`.
-fn item(label: impl Into<String>, icon: Option<Icon>, chord: Option<Chord>) -> MenuItem<Tern> {
+fn item(label: impl Into<String>, icon: Option<Icon>, chord: Option<Chord>) -> MenuItem {
 	let mut item = MenuItem::new(label);
 	if let Some(icon) = icon {
 		item = item.lead(icon);
@@ -1963,8 +2423,8 @@ fn item(label: impl Into<String>, icon: Option<Icon>, chord: Option<Chord>) -> M
 
 /// The context menu of the current row (DB4S's tree menu; the Schema
 /// sheet adds Copy and the Clipboard/Drop options).
-fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
-	let Some(view) = app.stage.sqlite(id) else {
+fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem> {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return Vec::new();
 	};
 	let writable = view.writable();
@@ -1980,7 +2440,10 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 					Some(Chord::Delete),
 				)
 				.disabled(name == "temp" || !view.is_open())
-				.on_click(move |app: &mut Tern| tools::detach(app, id, &n)),
+				.on_click(move |doc: &mut Document| {
+					let n = n.clone();
+					crate::view::defer(doc, move |app| tools::detach(app, id, &n));
+				}),
 			);
 		},
 		Some(Item::Object(kind, oid) | Item::Field(kind, oid, _)) => {
@@ -1996,7 +2459,10 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 						Some(Icon::Grid),
 						Some(Chord::Browse),
 					)
-					.on_click(move |app: &mut Tern| browse::show_table(app, id, &o)),
+					.on_click(move |doc: &mut Document| {
+						let o = o.clone();
+						crate::view::defer(doc, move |app| browse::show_table(app, id, &o));
+					}),
 				);
 			}
 			let o = oid.clone();
@@ -2009,14 +2475,20 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 			items.push(
 				item(modify, Some(Icon::Pen), Some(Chord::Modify))
 					.disabled(!writable)
-					.on_click(move |app: &mut Tern| modify_object(app, id, kind, &o)),
+					.on_click(move |doc: &mut Document| {
+						let o = o.clone();
+						crate::view::defer(doc, move |app| modify_object(app, id, kind, &o));
+					}),
 			);
 			if kind == Kind::Table {
 				let o = oid.clone();
 				items.push(
 					item(tr!("sqlite.structure.create_index_2"), Some(Icon::Key), None)
 						.disabled(!writable)
-						.on_click(move |app: &mut Tern| dialogs::create_index_on(app, id, o.clone())),
+						.on_click(move |doc: &mut Document| {
+							let o = o.clone();
+							crate::view::defer(doc, move |app| dialogs::create_index_on(app, id, o));
+						}),
 				);
 			}
 			let o = oid;
@@ -2031,7 +2503,10 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 				)
 				.danger()
 				.disabled(!writable)
-				.on_click(move |app: &mut Tern| ask_delete(app, id, kind, &o)),
+				.on_click(move |doc: &mut Document| {
+					let o = o.clone();
+					crate::view::defer(doc, move |app| ask_delete(app, id, kind, &o));
+				}),
 			);
 		},
 		None => {},
@@ -2045,13 +2520,18 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 				Some(Icon::Copy),
 				(!sheet).then_some(Chord::CopyCreate),
 			)
-			.on_click(move |app: &mut Tern| {
-				copy_create(app, id, sheet);
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					copy_create(app, id, sheet);
+				});
 			}),
 		);
 		items.push(
-			item(tr!("sqlite.structure.copy_name"), Some(Icon::Tag), Some(Chord::CopyName))
-				.on_click(move |app: &mut Tern| copy_names(app, id, sheet)),
+			item(tr!("sqlite.structure.copy_name"), Some(Icon::Tag), Some(Chord::CopyName)).on_click(
+				move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| copy_names(app, id, sheet));
+				},
+			),
 		);
 	}
 	if let Some(oid) = current.as_ref().and_then(Item::browsable).cloned() {
@@ -2060,15 +2540,21 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		items.push(
 			MenuItem::new(tr!("sqlite.structure.export_as_csv_file"))
 				.lead(Icon::Download)
-				.on_click(move |app: &mut Tern| {
-					dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![o.clone()]);
+				.on_click(move |doc: &mut Document| {
+					let o = o.clone();
+					crate::view::defer(doc, move |app| {
+						dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![o]);
+					});
 				}),
 		);
 		items.push(
 			MenuItem::new(tr!("sqlite.structure.export_as_json_file"))
 				.lead(Icon::Download)
-				.on_click(move |app: &mut Tern| {
-					dialogs::export_data(app, id, dialogs::DataKind::Json, vec![oid.clone()]);
+				.on_click(move |doc: &mut Document| {
+					let oid = oid.clone();
+					crate::view::defer(doc, move |app| {
+						dialogs::export_data(app, id, dialogs::DataKind::Json, vec![oid]);
+					});
 				}),
 		);
 	}
@@ -2079,7 +2565,9 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		if current.is_some() {
 			items.push(
 				item(tr!("sqlite.structure.copy"), Some(Icon::Clipboard), Some(Chord::CopyCreate))
-					.on_click(move |app: &mut Tern| copy_drop(app, id, true)),
+					.on_click(move |doc: &mut Document| {
+						crate::view::defer(doc, move |app| copy_drop(app, id, true));
+					}),
 			);
 		}
 		items.push(
@@ -2096,14 +2584,14 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 /// Past the threshold, an armed press starts a drag of the selection:
 /// names (or a `SELECT`/`INSERT`) from the name column, statements (and a
 /// table's rows) from the Schema column.
-fn drag_move(app: &mut Tern, id: u64, sheet: bool, ev: &Event) {
+fn drag_move_at(app: &mut Tern, id: u64, sheet: bool, x: f32, y: f32) {
 	let Some(listing) = listing_mut(app, id, sheet) else {
 		return;
 	};
 	let Some(press) = &listing.press else {
 		return;
 	};
-	if Vec2::new(ev.x, ev.y).distance(press.at) < DRAG_THRESHOLD {
+	if Vec2::new(x, y).distance(press.at) < DRAG_THRESHOLD {
 		return;
 	}
 	let sql = press.sql;
@@ -2127,9 +2615,22 @@ fn drag_move(app: &mut Tern, id: u64, sheet: bool, ev: &Event) {
 		let items: Vec<Item> = items.into_iter().map(|(i, _)| i).collect();
 		drop_text(&items, app.session.settings.sqlite.drop)
 	};
-	if let Some(listing) = listing_mut(app, id, sheet) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
+		let listing = if sheet {
+			&mut view.schema_tree.listing
+		} else {
+			&mut view.structure.listing
+		};
 		listing.press = None;
 		listing.dragging = true;
+		for l in [view.structure.listing.list, view.schema_tree.listing.list] {
+			if let Some(m) = app.ui.state_mut::<DropMeta>(l) {
+				m.own = true;
+			}
+		}
 	}
 	app.ui
 		.start_drag(DragData { text: Some(text), ..DragData::default() }, None, DragOps::COPY);
@@ -2149,7 +2650,9 @@ fn statements(app: &mut Tern, id: u64, sheet: bool, items: &[(Item, String)]) ->
 			_ => None,
 		})
 		.collect();
-	let view = app.stage.sqlite_mut(id)?;
+	let view = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)?;
 	let SqliteView { db, structure, schema_tree, .. } = view;
 	let listing = if sheet {
 		&mut schema_tree.listing
@@ -2170,52 +2673,13 @@ fn statements(app: &mut Tern, id: u64, sheet: bool, items: &[(Item, String)]) ->
 	}
 }
 
-/// A drag over the listing: text from elsewhere (not this block's own
-/// rows, not files) can drop when the database is writable.
-fn drop_over(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
-	let Some(view) = app.stage.sqlite(id) else {
-		return;
-	};
-	let own = view.structure.listing.dragging || view.schema_tree.listing.dragging;
-	if !ev.kinds.text || ev.kinds.files > 0 || own || !view.writable() {
-		return;
-	}
-	ev.set_drop_operation(Some(DropOp::Copy));
-	let list = if sheet {
-		view.schema_tree.listing.list
-	} else {
-		view.structure.listing.list
-	};
-	app.ui.add_class(list, "drop");
-}
-
-/// Text dropped onto the listing runs as SQL in the block's savepoints
-/// (DB4S copying tables between databases).
-fn dropped(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
-		return;
-	};
-	let list = if sheet {
-		view.schema_tree.listing.list
-	} else {
-		view.structure.listing.list
-	};
-	app.ui.remove_class(list, "drop");
-	let Some(text) = ev
-		.data
-		.as_ref()
-		.and_then(|d| d.text.clone())
-		.filter(|t| !t.trim().is_empty())
-	else {
-		return;
-	};
-	ev.prevent();
-	run_dropped(app, id, text);
-}
-
 /// Runs dropped SQL `text` on block `id`.
 fn run_dropped(app: &mut Tern, id: u64, text: String) {
-	let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	tools::run(
@@ -2376,7 +2840,7 @@ impl Script {
 					.ok_or_else(|| {
 						CommandError::Failed(tr!("sqlite.structure.nothing_is_selected").into_owned())
 					})?;
-				let r = app.ui.rect(node);
+				let r = app.ui.rect(node).raw();
 				let z = crate::view::zoom::factor(app);
 				open_menu(app, id, *sheet, r.x + 120.0 * z, r.max().y);
 			},
@@ -2386,7 +2850,7 @@ impl Script {
 				}
 				let ready = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.is_some_and(|v| applies(app, v, *chord));
 				if !ready {
 					return Err(CommandError::Failed(tr!(

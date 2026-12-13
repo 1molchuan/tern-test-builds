@@ -33,7 +33,7 @@
 
 use std::ops::Range;
 
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{Document, NodeId, Tag};
 
 /// The narrowest a bar is drawn, gap included, in px of the strip's box.
 pub const PX_PER_BAR: f32 = 3.0;
@@ -75,7 +75,7 @@ pub struct Overview {
 impl Overview {
 	/// Builds the strip into `parent` before `before`, hidden until
 	/// [`Self::show`] shows it.
-	pub fn build<A: 'static>(ui: &mut Ui<A>, parent: NodeId, before: NodeId) -> Self {
+	pub fn build(ui: &mut Document, parent: NodeId, before: NodeId) -> Self {
 		let el = ui.create(Tag::Div);
 		ui.add_class(el, "sf-code-map");
 		ui.add_class(el, "sf-hidden");
@@ -100,14 +100,14 @@ impl Overview {
 	}
 
 	/// Shows or hides the strip.
-	pub fn show<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+	pub fn show(&self, ui: &mut Document, on: bool) {
 		ui.toggle_class(self.el, "sf-hidden", !on);
 	}
 
 	/// Draws `bars`, one per line of the source; a no-op when they equal the
 	/// last drawn and the strip's width gives the same slot count.
-	pub fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, bars: &[Bar]) {
-		let slots = slot_count(bars.len(), ui.rect_now(self.el).w);
+	pub fn draw(&mut self, ui: &mut Document, bars: &[Bar]) {
+		let slots = slot_count(bars.len(), ui.rect_now(self.el).raw().w);
 		if slots == self.slots && bars == self.drawn.as_slice() {
 			return;
 		}
@@ -150,7 +150,7 @@ impl Overview {
 
 	/// Spans the bracket over lines `view` (0-based, of the lines last
 	/// drawn); hidden when it covers none.
-	pub fn view<A: 'static>(&mut self, ui: &mut Ui<A>, view: Range<usize>) {
+	pub fn view(&mut self, ui: &mut Document, view: Range<usize>) {
 		if view == self.view {
 			return;
 		}
@@ -159,10 +159,10 @@ impl Overview {
 	}
 
 	/// The 0-based line under `x` (in the coordinates pointer events carry
-	/// and `Ui::rect` reports), clamped to the first and last; `None` when
+	/// and `Document::rect` reports), clamped to the first and last; `None` when
 	/// the strip has no box or nothing is drawn.
-	pub fn line_at<A: 'static>(&self, ui: &Ui<A>, x: f32) -> Option<usize> {
-		let r = ui.rect_now(self.el);
+	pub fn line_at(&self, ui: &Document, x: f32) -> Option<usize> {
+		let r = ui.rect_now(self.el).raw();
 		if r.w <= 0.0 || self.drawn.is_empty() {
 			return None;
 		}
@@ -170,7 +170,7 @@ impl Overview {
 	}
 
 	/// Places the bracket over `self.view` within the lines last drawn.
-	fn place_view<A: 'static>(&self, ui: &mut Ui<A>) {
+	fn place_view(&self, ui: &mut Document) {
 		let n = self.drawn.len();
 		let end = self.view.end.min(n);
 		let start = self.view.start.min(end);
@@ -350,32 +350,44 @@ mod tests {
 	}
 
 	/// A UI laid out by the strip's own rules from `content.css` in a 300px
-	/// wide viewport.
-	fn laid_out() -> Ui<()> {
+	/// wide viewport: from the overview section to the end of the `@scope`
+	/// block holding it, in a scope of their own whose root the strip is
+	/// built under ([`strip`]), as the app's regions are.
+	fn laid_out() -> Document {
 		let css = include_str!("../../../styles/content.css");
 		let start = css
 			.find("/* ---------- code overview")
 			.expect("the overview block");
 		let end = start
 			+ css[start..]
-				.find("/* ---------- diff")
-				.expect("the diff section after it");
-		let mut ui = Ui::<()>::new();
+				.find("\n@scope")
+				.expect("the next scope block after it");
+		let sheet = format!("@scope (.sf-region) {{\n{}", &css[start..end]);
+		let mut ui = Document::new();
 		#[expect(clippy::literal_string_with_formatting_args, reason = "CSS braces, not format args")]
 		let errors = ui.add_sheet("base.css", "html,body{margin:0} .sf-hidden{display:none}");
 		assert!(errors.is_empty(), "{errors:?}");
-		let errors = ui.add_sheet("content.css", &css[start..end]);
+		let errors = ui.add_sheet("content.css", &sheet);
 		assert!(errors.is_empty(), "{errors:?}");
 		ui.set_viewport(300.0, 200.0, 1.0);
 		ui
 	}
 
-	/// The strip built at the top of the body, before an empty line box.
-	fn strip(ui: &mut Ui<()>) -> Overview {
+	/// The strip built at the top of a `.sf-region` (a scope root of the
+	/// sheet, as in the app) filling the body, before an empty line box.
+	fn strip(ui: &mut Document) -> Overview {
 		let body = ui.body();
+		let region = ui.create(Tag::Div);
+		ui.add_class(region, "sf-region");
+		ui.append(body, region);
 		let lines = ui.create(Tag::Div);
-		ui.append(body, lines);
-		Overview::build(ui, body, lines)
+		ui.append(region, lines);
+		Overview::build(ui, region, lines)
+	}
+
+	/// The scope root [`strip`] builds into.
+	fn region(ui: &Document) -> NodeId {
+		ui.children(ui.body())[0]
 	}
 
 	#[test]
@@ -383,8 +395,8 @@ mod tests {
 		let mut ui = laid_out();
 		let mut map = strip(&mut ui);
 		let el = map.el();
-		assert_eq!(ui.parent(el), Some(ui.body()));
-		assert_eq!(ui.children(ui.body())[0], el, "the strip sits before the lines");
+		assert_eq!(ui.parent(el), Some(region(&ui)));
+		assert_eq!(ui.children(region(&ui))[0], el, "the strip sits before the lines");
 		assert!(ui.has_class(el, "sf-hidden"), "hidden until shown");
 		assert_eq!(ui.attr(el, "aria-hidden").and_then(|a| a.text()).as_deref(), Some("true"));
 		let bars =
@@ -392,7 +404,7 @@ mod tests {
 		map.draw(&mut ui, &bars);
 		let cells = ui.children(map.bars).to_vec();
 		assert_eq!(cells.len(), 3);
-		let tone = |ui: &Ui<()>, c: NodeId| {
+		let tone = |ui: &Document, c: NodeId| {
 			ui.attr(c, "data-tone")
 				.and_then(|a| a.text())
 				.map(|t| t.into_owned())
@@ -427,25 +439,26 @@ mod tests {
 		}
 		map.draw(&mut ui, &bars);
 		map.view(&mut ui, 5..10);
-		ui.flush();
-		let strip = ui.rect_now(map.el());
+		ui.update(ui.now);
+		let strip = ui.rect_now(map.el()).raw();
 		assert_eq!(strip.w, 300.0);
 		let cells = ui.children(map.bars).to_vec();
-		let (hot, half, cold) = (ui.rect_now(cells[0]), ui.rect_now(cells[1]), ui.rect_now(cells[2]));
+		let (hot, half, cold) =
+			(ui.rect_now(cells[0]).raw(), ui.rect_now(cells[1]).raw(), ui.rect_now(cells[2]).raw());
 		assert!(hot.h > 40.0, "a full-heat bar fills the bars' height: {hot:?}");
 		assert!((half.h - hot.h / 2.0).abs() < 1.0, "heat 0.5 is half as tall: {half:?}");
 		assert!(cold.h > 0.0 && cold.h < 3.0, "heat 0 is a sliver: {cold:?}");
 		assert!((hot.y + hot.h - (cold.y + cold.h)).abs() < 0.5, "bars stand on one baseline");
 		let runs = ui.children(map.band).to_vec();
 		assert_eq!(runs.len(), 2);
-		let (a, b) = (ui.rect_now(runs[0]), ui.rect_now(runs[1]));
+		let (a, b) = (ui.rect_now(runs[0]).raw(), ui.rect_now(runs[1]).raw());
 		assert!((a.x - strip.x).abs() < 0.5 && (a.w - 60.0).abs() < 0.5, "lines 1–2: {a:?}");
 		assert!(
 			(b.x - strip.x - 150.0).abs() < 0.5 && (b.w - 150.0).abs() < 0.5,
 			"lines 6–10: {b:?}"
 		);
 		assert!(a.y >= hot.y + hot.h, "the band sits under the bars");
-		let frame = ui.rect_now(map.frame);
+		let frame = ui.rect_now(map.frame).raw();
 		assert!(
 			(frame.x - strip.x - 150.0).abs() < 0.5 && (frame.w - 150.0).abs() < 0.5,
 			"{frame:?}"
@@ -453,8 +466,8 @@ mod tests {
 		assert!((frame.h - strip.h).abs() < 0.5, "the bracket spans the strip's height");
 		// A one-line view is still visible; an empty one hides the bracket.
 		map.view(&mut ui, 3..4);
-		ui.flush();
-		assert!(ui.rect_now(map.frame).w >= 3.0);
+		ui.update(ui.now);
+		assert!(ui.rect_now(map.frame).raw().w >= 3.0);
 		map.view(&mut ui, 4..4);
 		assert!(ui.has_class(map.frame, "sf-hidden"));
 	}
@@ -466,8 +479,8 @@ mod tests {
 		assert_eq!(map.line_at(&ui, 10.0), None, "nothing drawn");
 		map.show(&mut ui, true);
 		map.draw(&mut ui, &[bar(0.0, None, false); 10]);
-		ui.flush();
-		let r = ui.rect_now(map.el());
+		ui.update(ui.now);
+		let r = ui.rect_now(map.el()).raw();
 		assert_eq!(map.line_at(&ui, r.x + 1.0), Some(0));
 		assert_eq!(map.line_at(&ui, r.x + 45.0), Some(1));
 		assert_eq!(map.line_at(&ui, r.x + 299.0), Some(9));
@@ -484,7 +497,7 @@ mod tests {
 		map.draw(&mut ui, &bars);
 		assert_eq!(ui.children(map.bars).len(), DEFAULT_SLOTS);
 		map.show(&mut ui, true);
-		ui.flush();
+		ui.update(ui.now);
 		// The same lines in a 300px strip: one bar per 3px.
 		map.draw(&mut ui, &bars);
 		assert_eq!(ui.children(map.bars).len(), 100);

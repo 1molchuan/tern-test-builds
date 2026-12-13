@@ -15,7 +15,16 @@
 //! into it. `loading` puts a spinner in: after the range, in the current
 //! pill, in place of the more row's chevron (whose row then sends nothing).
 //!
-//! DOM: `div.sf.sf-pager[data-variant](role=navigation, aria-label, aria-busy)`
+//! The kind is a wire adapter: it reads the props, computes the range text,
+//! the seven-slot window and the more row, and mounts/patches the canonical
+//! retained kit [`Pager`](stencil_kit::Pager) with a
+//! [`PagerFace`](stencil_kit::PagerFace) carrying its own `sf-*`
+//! [`PagerSkin`](stencil_kit::PagerSkin). The kit's one shared pager renderer
+//! draws every button, page pill and step — the kind draws none of its own —
+//! and the kind maps the canonical [`PageAction`](stencil_kit::PageAction) at
+//! its event/state boundary. The renderer stamps the TSP pager's DOM:
+//!
+//! `div.sf.sf-pager[data-variant](role=navigation, aria-label, aria-busy)`
 //! holding:
 //!
 //! - for `range`: `span.sf-pager-range > [span.pre, span.cur, span.of,
@@ -41,12 +50,15 @@
 
 use serde_json::json;
 use stencil_i18n::tr;
+use stencil_kit::{
+	PageAction, Pager as KitPager, PagerFace, PagerMore, PagerSkin, PagerSlot, PagerStep,
+	PagerVariant,
+};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton};
 
 use crate::{
-	kinds::chips,
 	props::Props,
 	view::{Cx, Mounted, Pass, State},
 };
@@ -235,36 +247,156 @@ fn range_text(m: &Model, page: usize) -> (std::borrow::Cow<'static, str>, String
 	}
 }
 
-/// The elements a pager keeps between draws.
-#[derive(Default)]
-struct Dom {
-	/// The variant the skeleton was built for.
-	built: Option<Variant>,
-	/// `range`: the text.
-	range: Option<NodeId>,
-	/// The ‹ step.
-	prev:  Option<NodeId>,
-	/// The › step.
-	next:  Option<NodeId>,
-	/// `pages`: the slots' row.
-	list:  Option<NodeId>,
-	/// `pages`: one element per slot, reused as the window moves.
-	slots: Vec<NodeId>,
+/// The `more` row at `page` pages loaded: the button and what is left, or
+/// the end.
+fn more(m: &Model, page: usize) -> PagerMore {
+	let noun = m.noun();
+	let per = m.per();
+	let left_items = m
+		.total
+		.zip(per)
+		.map(|(total, per)| total.saturating_sub(page.saturating_mul(per)));
+	let left_pages = m.pages.map(|pages| pages.saturating_sub(page));
+	if left_items.or(left_pages) == Some(0) {
+		return PagerMore::Done(match m.total {
+			Some(total) => {
+				tr!("pager.all_noun_shown", count = total, digits = group(total), noun = noun.as_str())
+			},
+			None => tr!("pager.all_shown").into_owned(),
+		});
+	}
+	let text = if m.loading {
+		tr!("pager.loading").into_owned()
+	} else {
+		per.map_or_else(
+			|| tr!("pager.show_more", noun = noun.as_str()),
+			|per| {
+				let n = left_items.map_or(per, |left| per.min(left));
+				tr!("pager.show_count", count = n, digits = group(n), noun = noun.as_str())
+			},
+		)
+	};
+	let left = left_items
+		.map(|n| tr!("pager.items_left", count = n, digits = group(n)))
+		.or_else(|| left_pages.map(|n| tr!("pager.pages_left", count = n, digits = group(n))));
+	PagerMore::More { text, left, loading: m.loading, icon: Icon::Chev.any() }
 }
 
-/// A pager's kind state.
+/// The TSP pager's classes for the canonical pager's strip parts: the kind
+/// is the source of its own `sf-*` skin.
+fn skin() -> PagerSkin {
+	PagerSkin {
+		range: "sf-pager-range",
+		pre:   "pre",
+		cur:   "cur",
+		of:    "of",
+		steps: "sf-pager-steps",
+		step:  "sf-pager-step",
+		prev:  "prev",
+		next:  "next",
+		sep:   "sf-pager-sep",
+		list:  "sf-pager-list",
+		slot:  "sf-pager-pg",
+		num:   "n",
+		gap:   "gap",
+		on:    "on",
+		busy:  "busy",
+		off:   "off",
+		orbit: "sf-orbit",
+		more:  "sf-pager-more",
+		ic:    "sf-pager-ic",
+		t:     "t",
+		left:  "sf-pager-left",
+		done:  "sf-pager-done",
+		dot:   "dot",
+	}
+}
+
+/// A pager's kind state: the props last drawn and the page shown (the
+/// program's, or the user's click since).
 #[derive(Default)]
 struct Pager {
 	/// The props last drawn.
 	model: Model,
-	/// The page shown: the program's, or the user's click since.
+	/// The page shown.
 	page:  usize,
-	/// The drawn elements.
-	dom:   Dom,
 }
 
-/// Builds or patches a `pager` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+impl Pager {
+	/// The strip face of the page shown, for the canonical kit pager to draw.
+	fn face(&self) -> PagerFace {
+		let m = &self.model;
+		let page = self.page;
+		let last = m.last();
+		let prev = PagerStep {
+			label: tr!("pager.previous_page").into_owned(),
+			go:    (page > 1).then(|| page - 1),
+			icon:  Icon::ChevR.any(),
+		};
+		let next = PagerStep {
+			label: tr!("pager.next_page").into_owned(),
+			go:    (page < last).then(|| page + 1),
+			icon:  Icon::ChevR.any(),
+		};
+		match m.variant {
+			Variant::Range => {
+				let (pre, cur, of) = range_text(m, page);
+				PagerFace {
+					variant: PagerVariant::Range,
+					skin: skin(),
+					range: (pre.into_owned(), cur, of),
+					prev: Some(prev),
+					next: Some(next),
+					slots: Vec::new(),
+					width: 0,
+					page,
+					loading: m.loading,
+					more: None,
+				}
+			},
+			Variant::Pages => {
+				let slots = window(page, last)
+					.into_iter()
+					.map(|slot| match slot {
+						Slot::Page(n) => PagerSlot::Page {
+							n,
+							text: group(n),
+							label: tr!("pager.page_number", number = n),
+						},
+						Slot::Gap => PagerSlot::Gap,
+					})
+					.collect();
+				PagerFace {
+					variant: PagerVariant::Pages,
+					skin: skin(),
+					range: (String::new(), String::new(), String::new()),
+					prev: Some(prev),
+					next: Some(next),
+					slots,
+					width: group(last).len(),
+					page,
+					loading: m.loading,
+					more: None,
+				}
+			},
+			Variant::More => PagerFace {
+				variant: PagerVariant::More,
+				skin: skin(),
+				range: (String::new(), String::new(), String::new()),
+				prev: None,
+				next: None,
+				slots: Vec::new(),
+				width: 0,
+				page,
+				loading: m.loading,
+				more: Some(more(m, page)),
+			},
+		}
+	}
+}
+
+/// Builds or patches a `pager` node on the kit's retained pager strip.
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first {
 		// Pointer-only: a press leaves the keys with the program.
@@ -273,13 +405,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				ev.keep_focus();
 			}
 		});
+		// The canonical pager's typed actions reach the kind's boundary here.
 		let id = node.id().to_owned();
-		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev: &mut Event| {
-			click(st, ui, ev, &id, el);
-		});
-	}
-	if !pass.props {
-		return;
+		cx.on_action::<PageAction>(el, move |st, ui, action| actioned(st, ui, &id, el, action));
 	}
 	let p = Props(node.props());
 	let model = Model::read(p);
@@ -310,272 +438,42 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	pg.page = model.clamp(pg.page);
 	pg.model = model;
-	draw(ui, el, pg);
+	let props = KitPager::<()>::default().face(Some(pg.face()));
+	if pass.first {
+		props.mount_into(ui, el);
+	} else {
+		ui.patch_component::<KitPager<()>>(el, props);
+	}
 }
 
-/// A click inside pager `id` (element `root`): a step or pill pages, the
-/// more row asks for more; anything else is left to bubble.
-fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str, root: NodeId) {
-	let hit = ui
-		.inclusive_ancestors(ev.target)
-		.take_while(|&n| n != root)
-		.find(|&n| ui.attr(n, "data-go").is_some() || ui.attr(n, "data-act").is_some());
-	let Some(hit) = hit else {
-		return;
-	};
-	ev.stop();
+/// The kind's page boundary: a step or pill pages at once (the shown page
+/// holds until the program moves its own) and the more row asks for more.
+fn actioned(st: &mut State, ui: &mut Document, id: &str, el: NodeId, action: &PageAction) -> bool {
 	if !st.host.listens {
-		return;
+		return true;
 	}
-	if ui.attr(hit, "data-act").is_some() {
-		st.event(json!({ "ev": "action", "id": id, "act": "more" }));
-		return;
+	match action {
+		PageAction::More => {
+			st.event(json!({ "ev": "action", "id": id, "act": "more" }));
+		},
+		PageAction::Page(to) => {
+			let Some(m) = st.nodes.get_mut(id) else {
+				return false;
+			};
+			let pg = m.state::<Pager>();
+			let to = pg.model.clamp(*to);
+			if to == pg.page {
+				return true;
+			}
+			pg.page = to;
+			let props = KitPager::<()>::default().face(Some(pg.face()));
+			ui.patch_component::<KitPager<()>>(el, props);
+			st.event(json!({ "ev": "change", "id": id, "value": to }));
+			st.dirty = true;
+		},
+		_ => return false,
 	}
-	let to = ui
-		.attr(hit, "data-go")
-		.and_then(|v| v.text())
-		.and_then(|v| v.parse::<usize>().ok());
-	if let Some(to) = to {
-		go(st, ui, id, to);
-	}
-}
-
-/// Shows page `to` of pager `id` at once and tells the program.
-fn go<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, to: usize) {
-	let Some(m) = st.nodes.get_mut(id) else {
-		return;
-	};
-	let el = m.el;
-	let pg = m.state::<Pager>();
-	let to = pg.model.clamp(to);
-	if to == pg.page {
-		return;
-	}
-	pg.page = to;
-	draw(ui, el, pg);
-	st.event(json!({ "ev": "change", "id": id, "value": to }));
-	st.dirty = true;
-}
-
-/// Draws `pg` into pager element `el`, building the variant's skeleton when
-/// it changed.
-fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, pg: &mut Pager) {
-	let variant = pg.model.variant;
-	if pg.dom.built != Some(variant) {
-		ui.clear_children(el);
-		pg.dom = Dom { built: Some(variant), ..Dom::default() };
-		match variant {
-			Variant::Range => {
-				pg.dom.range = Some(span(ui, el, "sf-pager-range"));
-				let steps = span(ui, el, "sf-pager-steps");
-				pg.dom.prev = Some(step(ui, steps, "prev", tr!("pager.previous_page")));
-				let sep = span(ui, steps, "sf-pager-sep");
-				ui.set_attr(sep, "aria-hidden", "true");
-				pg.dom.next = Some(step(ui, steps, "next", tr!("pager.next_page")));
-			},
-			Variant::Pages => {
-				pg.dom.prev = Some(step(ui, el, "prev", tr!("pager.previous_page")));
-				pg.dom.list = Some(span(ui, el, "sf-pager-list"));
-				pg.dom.next = Some(step(ui, el, "next", tr!("pager.next_page")));
-			},
-			Variant::More => {},
-		}
-	}
-	let page = pg.page;
-	let last = pg.model.last();
-	if let Some(range) = pg.dom.range {
-		draw_range(ui, range, &pg.model, page);
-	}
-	if let Some(list) = pg.dom.list {
-		draw_pages(ui, list, &mut pg.dom.slots, &pg.model, page);
-	}
-	if let Some(prev) = pg.dom.prev {
-		arm(ui, prev, (page > 1).then(|| page - 1));
-	}
-	if let Some(next) = pg.dom.next {
-		arm(ui, next, (page < last).then(|| page + 1));
-	}
-	if variant == Variant::More {
-		draw_more(ui, el, &pg.model, page);
-	}
-}
-
-/// The `range` text, then the spinner while loading (after it, so the
-/// numbers stay put).
-fn draw_range<A: 'static>(ui: &mut Ui<A>, range: NodeId, m: &Model, page: usize) {
-	ui.clear_children(range);
-	let (pre, cur, of) = range_text(m, page);
-	for (class, text) in [("pre", pre.as_ref()), ("cur", cur.as_str()), ("of", of.as_str())] {
-		if !text.is_empty() {
-			let s = span(ui, range, class);
-			ui.append_text(s, text);
-		}
-	}
-	if m.loading {
-		orbit(ui, range);
-	}
-}
-
-/// The `pages` slots at `page`, reusing `slots`' elements in place so the
-/// current pill's tint moves between them.
-fn draw_pages<A: 'static>(
-	ui: &mut Ui<A>,
-	list: NodeId,
-	slots: &mut Vec<NodeId>,
-	m: &Model,
-	page: usize,
-) {
-	let last = m.last();
-	let shown = window(page, last);
-	// Every slot as wide as the widest number (the sheet's `data-w` widths).
-	ui.set_attr(list, "data-w", group(last).len().to_string());
-	while slots.len() < shown.len() {
-		slots.push(span(ui, list, "sf-pager-pg"));
-	}
-	while slots.len() > shown.len() {
-		if let Some(el) = slots.pop() {
-			ui.remove(el);
-		}
-	}
-	for (&el, slot) in slots.iter().zip(&shown) {
-		ui.clear_children(el);
-		match *slot {
-			Slot::Gap => {
-				for class in ["on", "busy"] {
-					ui.toggle_class(el, class, false);
-				}
-				ui.add_class(el, "gap");
-				for attr in ["role", "aria-label", "aria-current", "data-go"] {
-					ui.remove_attr(el, attr);
-				}
-				ui.set_attr(el, "aria-hidden", "true");
-				ui.append_text(el, "…");
-			},
-			Slot::Page(n) => {
-				let on = n == page;
-				ui.remove_class(el, "gap");
-				ui.remove_attr(el, "aria-hidden");
-				ui.toggle_class(el, "on", on);
-				ui.toggle_class(el, "busy", on && m.loading);
-				ui.set_attr(el, "role", "button");
-				ui.set_attr(el, "aria-label", tr!("pager.page_number", number = n));
-				if on {
-					ui.set_attr(el, "aria-current", "page");
-					ui.remove_attr(el, "data-go");
-				} else {
-					ui.remove_attr(el, "aria-current");
-					ui.set_attr(el, "data-go", n.to_string());
-				}
-				let num = span(ui, el, "n");
-				ui.append_text(num, &group(n));
-				if on && m.loading {
-					orbit(ui, el);
-				}
-			},
-		}
-	}
-}
-
-/// The `more` row at `page` pages loaded: the button and what is left, or
-/// the end.
-fn draw_more<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &Model, page: usize) {
-	ui.clear_children(el);
-	let noun = m.noun();
-	let per = m.per();
-	let left_items = m
-		.total
-		.zip(per)
-		.map(|(total, per)| total.saturating_sub(page.saturating_mul(per)));
-	let left_pages = m.pages.map(|pages| pages.saturating_sub(page));
-	if left_items.or(left_pages) == Some(0) {
-		let done = span(ui, el, "sf-pager-done");
-		let text = match m.total {
-			Some(total) => {
-				tr!("pager.all_noun_shown", count = total, digits = group(total), noun = noun.as_str())
-			},
-			None => tr!("pager.all_shown").into_owned(),
-		};
-		ui.append_text(done, &text);
-		return;
-	}
-	let more = span(ui, el, "sf-pager-more");
-	ui.set_attr(more, "role", "button");
-	let ic = span(ui, more, "sf-pager-ic");
-	ui.set_attr(ic, "aria-hidden", "true");
-	if m.loading {
-		ui.add_class(more, "busy");
-		ui.set_attr(more, "aria-disabled", "true");
-		orbit(ui, ic);
-	} else {
-		ui.set_attr(more, "data-act", "more");
-		chips::append_icon(ui, ic, Icon::Chev);
-	}
-	let text = if m.loading {
-		tr!("pager.loading").into_owned()
-	} else {
-		per.map_or_else(
-			|| tr!("pager.show_more", noun = noun.as_str()),
-			|per| {
-				let n = left_items.map_or(per, |left| per.min(left));
-				tr!("pager.show_count", count = n, digits = group(n), noun = noun.as_str())
-			},
-		)
-	};
-	let t = span(ui, more, "t");
-	ui.append_text(t, &text);
-	let left = left_items
-		.map(|n| tr!("pager.items_left", count = n, digits = group(n)))
-		.or_else(|| left_pages.map(|n| tr!("pager.pages_left", count = n, digits = group(n))));
-	if let Some(left) = left {
-		let row = span(ui, el, "sf-pager-left");
-		let dot = span(ui, row, "dot");
-		ui.set_attr(dot, "aria-hidden", "true");
-		ui.append_text(dot, "·");
-		ui.append_text(row, &left);
-	}
-}
-
-/// Appends a ‹ or › step (`class` `prev` or `next`) to `parent`.
-fn step<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	class: &str,
-	label: std::borrow::Cow<'static, str>,
-) -> NodeId {
-	let el = span(ui, parent, "sf-pager-step");
-	ui.add_class(el, class);
-	ui.set_attr(el, "role", "button");
-	ui.set_attr(el, "aria-label", label);
-	chips::append_icon(ui, el, Icon::ChevR);
-	el
-}
-
-/// Enables step `el` to go to page `to`, or disables it at a bound.
-fn arm<A: 'static>(ui: &mut Ui<A>, el: NodeId, to: Option<usize>) {
-	ui.toggle_class(el, "off", to.is_none());
-	if let Some(to) = to {
-		ui.set_attr(el, "data-go", to.to_string());
-		ui.remove_attr(el, "aria-disabled");
-	} else {
-		ui.remove_attr(el, "data-go");
-		ui.set_attr(el, "aria-disabled", "true");
-	}
-}
-
-/// Appends the turning ring (`span.sf-orbit > i`) to `parent`.
-fn orbit<A: 'static>(ui: &mut Ui<A>, parent: NodeId) {
-	let ring = span(ui, parent, "sf-orbit");
-	ui.set_attr(ring, "aria-hidden", "true");
-	let dot = ui.create(Tag::I);
-	ui.append(ring, dot);
-}
-
-/// Appends a `span.<class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
+	true
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@
 //!
 //! A pane seen for the first time, or a chat replaced by a new one, only
 //! sets the baseline. The walk for tool cards visits only the subtrees that
-//! changed since the last look ([`Node::subtree`] stamps).
+//! changed since the last look ([`Document::subtree_epoch`] stamps).
 
 use std::collections::{HashSet, hash_map::Entry};
 
@@ -26,7 +26,7 @@ use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
 use stencil_i18n::tr;
 use stencil_term::{
 	status::{Blocker, State},
-	surface::{Document, Kind, Node, SurfaceId, part},
+	surface::{Document, EpochId, Kind, Node, SurfaceId, part},
 };
 
 use crate::{
@@ -44,8 +44,8 @@ pub struct Watch {
 	working: Vec<String>,
 }
 
-/// Surface handles and document stamps are local to a terminal screen.
-type ChatStamp = (u64, SurfaceId, u64);
+/// The chat's surface handle and restorable document identity.
+type ChatStamp = (SurfaceId, EpochId);
 
 /// One completed parse, observed without taking the parser's screen.
 #[derive(Clone, Copy)]
@@ -58,10 +58,7 @@ struct Activity {
 impl Activity {
 	fn of(pane: &Pane) -> Option<Self> {
 		pane.with_agent_summary(|summary| Self {
-			doc:     summary.chat_doc.and_then(|(key, version)| {
-				let term = pane.term.as_ref().or(pane.ended.as_ref())?;
-				Some((term.screen_id(), key, version))
-			}),
+			doc:     summary.chat_doc,
 			busy:    summary
 				.status
 				.is_some_and(|(state, _)| state == State::Working),
@@ -221,8 +218,7 @@ impl Watched {
 		busy: bool,
 		news: Option<&mut Vec<AgentNews>>,
 	) {
-		let surface = stamp.and_then(|(screen, ..)| chat(pane).map(|s| (screen, s)));
-		let Some((screen, surface)) = surface else {
+		let Some(surface) = stamp.and_then(|_| chat(pane)) else {
 			self.doc = None;
 			self.overlay = None;
 			self.subagents.clear();
@@ -232,19 +228,17 @@ impl Watched {
 			return;
 		};
 		let doc = surface.doc();
-		let key = surface.key();
-		let since = match self.doc {
-			Some((source, seen, version)) if source == screen && seen == key => {
-				if version == doc.version() {
-					return;
-				}
-				Some(version)
-			},
-			_ => None,
-		};
-		self.doc = Some((screen, key, doc.version()));
+		let epoch = doc.epoch();
+		if self.doc.is_some_and(|(_, seen)| seen == epoch) {
+			return;
+		}
+		// What was read of this document instance; nothing of one read anew
+		// (a restored snapshot at the same sequence included).
+		let since = epoch.baseline(self.doc.map(|(_, seen)| seen));
+		self.doc = Some((surface.key(), epoch));
 		let dock = doc.get("dock");
-		let dock_changed = since.is_none_or(|since| dock.is_none_or(|dock| dock.subtree() > since));
+		let dock_changed =
+			since.is_none() || dock.is_none_or(|dock| doc.subtree_epoch(dock).newer_than(since));
 		if dock_changed {
 			self.model = dock
 				.and_then(|dock| find(doc, dock, &part::model))
@@ -259,7 +253,7 @@ impl Watched {
 				});
 		}
 		let layer = doc.get("layer");
-		if since.is_none_or(|since| layer.is_none_or(|layer| layer.subtree() > since)) {
+		if since.is_none() || layer.is_none_or(|layer| doc.subtree_epoch(layer).newer_than(since)) {
 			self.overlay = layer.and_then(|layer| asks(doc, layer));
 		}
 		if since.is_none() {
@@ -267,7 +261,7 @@ impl Watched {
 		}
 		let main = doc.get("main");
 		let rows_changed = if let Some(main) = main {
-			agent_rows(doc, main, since.unwrap_or(0), &mut self.agent_rows)
+			agent_rows(doc, main, since, &mut self.agent_rows)
 		} else {
 			let changed = !self.agent_rows.is_empty();
 			self.agent_rows.clear();
@@ -289,7 +283,7 @@ impl Watched {
 			return;
 		};
 		let mut edits = Vec::new();
-		tools(doc, main, since.unwrap_or(0), &mut self.tools, &mut edits);
+		tools(doc, main, since, &mut self.tools, &mut edits);
 		if let (Some(news), Some(_), true, false) = (news, since, busy, edits.is_empty()) {
 			news.push(AgentNews::Edited {
 				cwd: Some(pane.dir.path.to_string_lossy().into_owned()),
@@ -440,17 +434,17 @@ fn agent_matches(id: &str, name: &str) -> bool {
 /// Collect each agent's last transcript row changed after `since`, including
 /// settled rows so that they replace an earlier running row with the same
 /// name. Returns whether any kept row changed. Only the subtrees changed
-/// after `since` ([`Node::subtree`]) are visited.
+/// after `since` ([`Document::subtree_epoch`]) are visited.
 fn agent_rows(
 	doc: &Document,
 	node: &Node,
-	since: u64,
+	since: Option<EpochId>,
 	rows: &mut Vec<(String, bool, String)>,
 ) -> bool {
-	if node.subtree() <= since {
+	if !doc.subtree_epoch(node).newer_than(since) {
 		return false;
 	}
-	let mut changed = node.kind() == Kind::Agent && node.version() > since;
+	let mut changed = node.kind() == Kind::Agent && doc.node_epoch(node).newer_than(since);
 	if changed {
 		let props = node.props();
 		if let Some(name) = props
@@ -508,15 +502,15 @@ const fn blocked(blocker: Blocker) -> Ask {
 fn tools(
 	doc: &Document,
 	node: &Node,
-	since: u64,
+	since: Option<EpochId>,
 	seen: &mut HashSet<String>,
 	edits: &mut Vec<FileEdit>,
 ) {
-	if node.subtree() <= since {
+	if !doc.subtree_epoch(node).newer_than(since) {
 		return;
 	}
 	if part::omp_tool(node).is_some()
-		&& node.version() > since
+		&& doc.node_epoch(node).newer_than(since)
 		&& node.props().get("status").and_then(|s| s.as_str()) == Some("done")
 		&& let Some(key) = node.props().get("key").and_then(|k| k.as_str())
 		&& seen.insert(key.to_owned())
@@ -589,7 +583,7 @@ mod tests {
 	fn read_subagents(doc: &Document, composer_model: &str) -> Subagents {
 		let mut rows = Vec::new();
 		if let Some(main) = doc.get("main") {
-			agent_rows(doc, main, 0, &mut rows);
+			agent_rows(doc, main, None, &mut rows);
 		}
 		let dock = doc.get("dock");
 		let name = dock

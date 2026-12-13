@@ -61,7 +61,7 @@
 use std::{rc::Rc, sync::LazyLock};
 
 use stencil_ui::{
-	ComputedStyle, Event, NodeId, PaintCx, Painted, Ui,
+	ComputedStyle, Document, Event, NodeId, PaintCx, Painted,
 	color::Rgba,
 	css::{Invalidation, Property, PropertyDesc, Syntax, register_property},
 	gfx,
@@ -502,7 +502,7 @@ impl Rail {
 
 impl Painted for Rail {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let c = cx.content;
+		let c = cx.content.raw();
 		if c.h <= 0.0 || c.w <= 0.0 || self.total <= 0.0 {
 			return;
 		}
@@ -594,68 +594,68 @@ fn eased(since: f64, now: f64) -> f32 {
 }
 
 /// Installs a rail on `el`, its `title` the tooltip off the marks.
-pub fn install<A: 'static>(ui: &mut Ui<A>, el: NodeId, title: Option<&str>) {
+pub fn install(doc: &mut Document, el: NodeId, title: Option<&str>) {
 	let title: Option<Rc<str>> = title.map(Rc::from);
 	match &title {
-		Some(t) => ui.set_attr(el, "title", t.to_string()),
-		None => ui.remove_attr(el, "title"),
+		Some(t) => doc.set_attr(el, "title", t.to_string()),
+		None => doc.remove_attr(el, "title"),
 	}
-	ui.set_painted(el, Rail { title, ..Rail::default() });
+	doc.set_painted(el, Rail { title, ..Rail::default() });
 }
 
 /// Shows a viewport `view` long at `offset` into content `total` long
 /// (content units); repaints when it moved.
-pub fn set_view<A: 'static>(ui: &mut Ui<A>, el: NodeId, view: f64, total: f64, offset: f64) {
-	let changed = ui.painted_mut::<Rail>(el).is_some_and(|mut rail| {
+pub fn set_view(doc: &mut Document, el: NodeId, view: f64, total: f64, offset: f64) {
+	let changed = doc.painted_mut::<Rail>(el).is_some_and(|mut rail| {
 		let now = (view, total, offset);
 		let changed = (rail.view, rail.total, rail.offset) != now;
 		(rail.view, rail.total, rail.offset) = now;
 		changed
 	});
 	if changed {
-		ui.mark_paint(el);
+		doc.mark_paint(el);
 	}
 }
 
 /// Replaces the marks, in the order [`Hit::Mark`] reports them (written in
 /// place: unchanged marks neither allocate nor repaint).
-pub fn set_marks<A: 'static>(ui: &mut Ui<A>, el: NodeId, marks: impl IntoIterator<Item = Mark>) {
-	let now = ui.now;
-	let Some((changed, any)) = ui.painted_mut::<Rail>(el).map(|mut rail| {
+pub fn set_marks(doc: &mut Document, el: NodeId, marks: impl IntoIterator<Item = Mark>) {
+	let now = doc.now;
+	let Some((changed, any)) = doc.painted_mut::<Rail>(el).map(|mut rail| {
 		let changed = rail.replace(marks, now);
 		(changed, !rail.marks.is_empty())
 	}) else {
 		return;
 	};
 	if changed {
-		ui.toggle_class(el, "marked", any);
-		sync_title(ui, el);
-		ui.mark_paint(el);
+		doc.toggle_class(el, "marked", any);
+		sync_title(doc, el);
+		doc.mark_paint(el);
 	}
 }
 
 /// The track's border box and `ev`'s y in it.
-fn track<A: 'static>(ui: &mut Ui<A>, el: NodeId, y: f32) -> (f32, f32) {
-	let r = ui.rect(el);
+fn track(doc: &Document, el: NodeId, y: f32) -> (f32, f32) {
+	let r = doc.rect_now(el).raw();
 	(r.h, y - r.y)
 }
 
 /// What a tap at viewport y `y` lands on, without pressing the rail (a
 /// finger's tap, decided on its lift): the nearest mark within reach, even
 /// under the thumb, else the thumb or the track.
-pub fn tap<A: 'static>(ui: &mut Ui<A>, el: NodeId, y: f32) -> Option<Hit> {
-	let (h, y) = track(ui, el, y);
-	ui.painted::<Rail>(el)?.tap_at(h, y)
+pub fn tap(doc: &Document, el: NodeId, y: f32) -> Option<Hit> {
+	let (h, y) = track(doc, el, y);
+	doc.painted::<Rail>(el)?.tap_at(h, y)
 }
 
 /// A press on the rail: what it landed on. The thumb and the track stay
 /// held (`.drag`) until [`release`]; a mark doesn't.
-pub fn press<A: 'static>(ui: &mut Ui<A>, el: NodeId, ev: &Event) -> Option<Hit> {
-	let (h, y) = track(ui, el, ev.y);
-	let hit = ui.painted_mut::<Rail>(el)?.press_at(h, y, ev.y)?;
+pub fn press(doc: &mut Document, el: NodeId, ev: &Event) -> Option<Hit> {
+	let (h, y) = track(doc, el, ev.y);
+	let hit = doc.painted_mut::<Rail>(el)?.press_at(h, y, ev.y)?;
 	if !matches!(hit, Hit::Mark(_)) {
-		ui.set_pointer_capture(el);
-		ui.add_class(el, "drag");
+		doc.set_pointer_capture(el);
+		doc.add_class(el, "drag");
 	}
 	Some(hit)
 }
@@ -663,34 +663,34 @@ pub fn press<A: 'static>(ui: &mut Ui<A>, el: NodeId, ev: &Event) -> Option<Hit> 
 /// A move of the pointer while a press holds the rail: where it took the
 /// thumb or the press; `None` without a hold, and while a press on a mark
 /// under the thumb is still a click.
-pub fn drag<A: 'static>(ui: &mut Ui<A>, el: NodeId, ev: &Event) -> Option<Drag> {
-	let (h, y) = track(ui, el, ev.y);
-	ui.painted_mut::<Rail>(el)?.drag_to(h, y, ev.y)
+pub fn drag(doc: &mut Document, el: NodeId, ev: &Event) -> Option<Drag> {
+	let (h, y) = track(doc, el, ev.y);
+	doc.painted_mut::<Rail>(el)?.drag_to(h, y, ev.y)
 }
 
 /// Ends the rail's press: the mark under the thumb it clicked, if it did.
-pub fn release<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<usize> {
-	let mark = ui.painted_mut::<Rail>(el)?.let_go();
-	ui.remove_class(el, "drag");
+pub fn release(doc: &mut Document, el: NodeId) -> Option<usize> {
+	let mark = doc.painted_mut::<Rail>(el)?.let_go();
+	doc.remove_class(el, "drag");
 	mark
 }
 
 /// Whether a press holds the rail.
-pub fn held<A: 'static>(ui: &Ui<A>, el: NodeId) -> bool {
-	ui.painted::<Rail>(el)
+pub fn held(doc: &Document, el: NodeId) -> bool {
+	doc.painted::<Rail>(el)
 		.is_some_and(|rail| rail.held.is_some())
 }
 
 /// Follows the pointer over the rail at viewport y `y` (`None`: it left):
 /// the mark under it eases into its hovered look and names itself in the
 /// element's tooltip.
-pub fn hover<A: 'static>(ui: &mut Ui<A>, el: NodeId, y: Option<f32>) {
+pub fn hover(doc: &mut Document, el: NodeId, y: Option<f32>) {
 	let (h, y) = match y {
-		Some(y) => track(ui, el, y),
+		Some(y) => track(doc, el, y),
 		None => (0.0, 0.0),
 	};
-	let now = ui.now;
-	let changed = ui.painted_mut::<Rail>(el).is_some_and(|mut rail| {
+	let now = doc.now;
+	let changed = doc.painted_mut::<Rail>(el).is_some_and(|mut rail| {
 		let under = if h > 0.0 && rail.total > 0.0 {
 			rail.mark_at(h, y)
 		} else {
@@ -705,15 +705,15 @@ pub fn hover<A: 'static>(ui: &mut Ui<A>, el: NodeId, y: Option<f32>) {
 		true
 	});
 	if changed {
-		sync_title(ui, el);
-		ui.mark_paint(el);
+		sync_title(doc, el);
+		doc.mark_paint(el);
 	}
 }
 
 /// Gives `el` the hovered mark's label as its tooltip, else the rail's own,
 /// and `.at-mark` while a mark is under the pointer.
-fn sync_title<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
-	let Some((title, at_mark)) = ui.painted::<Rail>(el).map(|rail| {
+fn sync_title(doc: &mut Document, el: NodeId) {
+	let Some((title, at_mark)) = doc.painted::<Rail>(el).map(|rail| {
 		let mark = rail.hover.and_then(|i| rail.marks.get(i));
 		let title = mark
 			.and_then(|m| m.label.clone())
@@ -722,18 +722,18 @@ fn sync_title<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	}) else {
 		return;
 	};
-	ui.toggle_class(el, "at-mark", at_mark);
+	doc.toggle_class(el, "at-mark", at_mark);
 	match title {
-		Some(t) => ui.set_attr(el, "title", t.to_string()),
-		None => ui.remove_attr(el, "title"),
+		Some(t) => doc.set_attr(el, "title", t.to_string()),
+		None => doc.remove_attr(el, "title"),
 	}
 }
 
 /// The thumb and marks as the rail lays them out now, in viewport px
 /// (inspection: hosts' state reports).
-pub fn geometry<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<Geometry> {
-	let r = ui.rect(el);
-	let rail = ui.painted::<Rail>(el)?;
+pub fn geometry(doc: &Document, el: NodeId) -> Option<Geometry> {
+	let r = doc.rect_now(el).raw();
+	let rail = doc.painted::<Rail>(el)?;
 	if rail.total <= 0.0 || r.h <= 0.0 {
 		return Some(Geometry::default());
 	}

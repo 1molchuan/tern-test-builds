@@ -41,6 +41,7 @@ impl Harness {
 			self.doc.reduced_motion,
 			self.node,
 			old,
+			None,
 			&new,
 			|name| styles.keyframes(name),
 		);
@@ -799,6 +800,28 @@ fn a_frame_policy_sets_the_beat_endless_animations_start_on() {
 	doc.add_class(b, "on");
 	doc.update(230.0);
 	assert_eq!(computed_opacity(&doc, b), Some(1.0), "started at 230");
+}
+
+#[test]
+fn a_delayed_transition_started_by_a_timer_wakes_an_idle_window() {
+	let (mut doc, nodes) =
+		doc_with(".card{opacity:0;transition:opacity 200ms linear 100ms}.card.on{opacity:1}", &[
+			"card",
+		]);
+	let card = nodes[0];
+	doc.update(0.0);
+	doc.after_for(card, 50.0, move |doc| doc.add_class(card, "on"));
+
+	doc.begin_layout_batch();
+	assert!(!doc.update(50.0));
+	doc.run_callbacks();
+	doc.finish_layout(|_| {});
+	assert!(!doc.schedule_motion(), "no continuous refresh during the delay");
+	assert_eq!(doc.next_timer_due(), Some(150.0));
+
+	assert!(doc.update(150.0), "the wake starts continuous sampling");
+	doc.update(250.0);
+	assert_close(computed_opacity(&doc, card), 0.5);
 }
 
 #[test]

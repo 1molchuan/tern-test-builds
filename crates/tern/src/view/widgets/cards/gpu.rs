@@ -20,14 +20,14 @@
 //! names the host instead of an adapter, and the renderer, driver and
 //! rendering-settings gear (this window's) are hidden.
 
-use std::{collections::HashMap, fmt::Write as _};
+use std::{collections::HashMap, fmt::Write as _, rc::Rc};
 
 use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, gfx::GpuInfo, ui};
 
-use super::{super::draw::SPAN, Card, Cx, Tern};
+use super::{super::draw::SPAN, Card, Cx};
 use crate::{
 	session::procs::Column,
 	view::{prefs, procs::units},
@@ -53,28 +53,24 @@ pub fn card() -> Box<dyn Card> {
 	Box::new(Gpu::default())
 }
 
-/// The GPU card: what it shows, its sampler and its parts.
+/// Device readings come from the bar. Process totals have their own sampler.
 #[derive(Default)]
 struct Gpu {
-	/// What it shows.
-	model:   Model,
-	/// The process sampler, while it shows (not under the fixture).
+	model:   Option<Model>,
 	#[cfg(desktop)]
 	monitor: Option<super::super::feeds::ProcFeed>,
-	/// Its parts, once painted.
-	parts:   Option<Parts>,
-	/// What it last painted.
-	painted: Option<Model>,
+	#[cfg(desktop)]
+	seq:     Option<u64>,
 }
 
 /// What the card shows.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(PartialEq)]
 struct Model {
 	/// The remote host the meters show, `None` for this machine.
-	host:    Option<String>,
+	host:    Option<Rc<str>>,
 	/// The adapter the window renders with, once the driver said (never for
 	/// a remote host).
-	adapter: Option<Adapter>,
+	adapter: Option<Rc<GpuInfo>>,
 	/// The GPU's cores, where the system says.
 	cores:   Option<u32>,
 	/// How busy it is.
@@ -82,53 +78,35 @@ struct Model {
 	/// The memory it has in use, where the system says.
 	memory:  Option<u64>,
 	/// Which apps keep it busy.
-	apps:    Apps,
-}
-
-/// The adapter Tern renders with.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Adapter {
-	/// Its name ("Apple M4 Max").
-	name:     String,
-	/// The graphics API ("Metal").
-	backend:  &'static str,
-	/// The driver, when the backend says.
-	driver:   String,
-	/// It rasterizes on the CPU.
-	software: bool,
+	apps:    Rc<Apps>,
 }
 
 /// How busy the GPU is.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(PartialEq)]
 enum Load {
 	/// No sample yet.
-	#[default]
 	Waiting,
 	/// The system gives no device reading.
 	Unknown,
 	/// The latest reading and the recent ones.
-	Known(Busy),
+	Known(Rc<Busy>),
 }
 
 /// The GPU's recent load.
 #[derive(Clone, Debug, PartialEq)]
 struct Busy {
 	/// Percent now, whole.
-	now:   u32,
+	now:    u32,
 	/// The samples' average, whole percent.
-	avg:   u32,
+	avg:    u32,
 	/// Their peak, whole percent.
-	peak:  u32,
+	peak:   u32,
 	/// `data-level` (`warn`, `bad`), as the bar's meter has it.
-	level: Option<&'static str>,
-	/// The chart's line path.
-	line:  String,
-	/// Its area path.
-	area:  String,
-	/// The newest point (x, y in the chart's box).
-	last:  DVec2,
+	level:  Option<&'static str>,
+	/// Device history in percent, oldest first.
+	series: Vec<f32>,
 	/// How many seconds the samples span.
-	span:  u64,
+	span:   u64,
 }
 
 /// Which apps use the GPU.
@@ -155,95 +133,214 @@ struct App {
 	me:     bool,
 }
 
-/// The card's parts, mounted once.
-struct Parts {
-	/// `.wgc-sub`: the adapter's name (or the remote host's), cores and API.
-	sub:    NodeId,
-	/// The rendering settings' gear.
-	gear:   NodeId,
-	/// `.wgc-hero`.
-	hero:   NodeId,
-	/// `.wgc-num`.
-	num:    NodeId,
-	/// `.wgc-cap`'s average.
-	avg:    NodeId,
-	/// `.wgc-cap`'s peak.
-	peak:   NodeId,
-	/// The chart (`.wgc-gpu-chart`).
-	chart:  NodeId,
-	/// The chart's line.
-	line:   NodeId,
-	/// The chart's area.
-	area:   NodeId,
-	/// The newest sample's dot.
-	dot:    NodeId,
-	/// The axis's oldest label.
-	since:  NodeId,
-	/// What it says without a reading (`.wgc-empty`).
-	empty:  NodeId,
-	/// The memory's row and value.
-	memory: (NodeId, NodeId),
-	/// The renderer's row and value.
-	render: (NodeId, NodeId),
-	/// The driver's row and value.
-	driver: (NodeId, NodeId),
-	/// The apps' section.
-	apps:   NodeId,
-	/// Its list.
-	list:   NodeId,
-}
-
 impl Card for Gpu {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let feeds = &cx.app.widgets.feeds;
-		let vitals = &feeds.vitals;
-		let latest = vitals.back();
-		let host = super::super::feeds::remote(cx.app).map(str::to_owned);
+		let latest = feeds.latest();
+		let host = super::super::feeds::remote(cx.app).map(|name| {
+			self
+				.model
+				.as_ref()
+				.and_then(|m| m.host.as_ref())
+				.filter(|host| &***host == name)
+				.map_or_else(|| Rc::from(name), Rc::clone)
+		});
 		let (apps, adapter) = if feeds.fixed() {
+			#[cfg(desktop)]
+			{
+				self.monitor = None;
+				self.seq = None;
+			}
 			let (name, backend) = FIXTURE_ADAPTER;
-			let adapter =
-				Adapter { name: name.to_owned(), backend, driver: String::new(), software: false };
-			(fixture(), Some(adapter))
-		} else if host.is_some() {
-			(self.apps(cx), None)
+			let adapter = GpuInfo {
+				name: name.to_owned(),
+				backend,
+				driver: String::new(),
+				software: false,
+				cpu: false,
+				cpu_missing: false,
+			};
+			(Rc::new(fixture()), Some(Rc::new(adapter)))
 		} else {
-			let adapter = prefs::gpu(cx.app).map(|info| Adapter {
-				name:     info.name.clone(),
-				backend:  info.backend,
-				driver:   info.driver.clone(),
-				software: info.software,
-			});
+			let adapter = if host.is_some() {
+				None
+			} else {
+				prefs::gpu(cx.app).map(|info| {
+					self
+						.model
+						.as_ref()
+						.and_then(|m| m.adapter.as_ref())
+						.filter(|adapter| &***adapter == info)
+						.map_or_else(|| Rc::new(info.clone()), Rc::clone)
+				})
+			};
 			(self.apps(cx), adapter)
+		};
+		let load = match latest {
+			None => Load::Waiting,
+			Some(v) if v.gpu.is_none() => Load::Unknown,
+			Some(_) => {
+				let series = feeds
+					.vitals
+					.iter()
+					.map(|s| s.gpu.unwrap_or_default().clamp(0.0, 100.0));
+				if let Some(Load::Known(b)) = self.model.as_ref().map(|m| &m.load)
+					&& b.series.iter().copied().eq(series.clone())
+				{
+					Load::Known(Rc::clone(b))
+				} else {
+					Load::Known(Rc::new(busy(cx, series.collect())))
+				}
+			},
 		};
 		let model = Model {
 			host,
 			adapter,
 			cores: latest.and_then(|v| v.gpu_cores),
-			load: match latest {
-				None => Load::Waiting,
-				Some(now) => now
-					.gpu
-					.map_or(Load::Unknown, |gpu| Load::Known(busy(cx, vitals, gpu))),
-			},
+			load,
 			memory: latest.and_then(|v| v.gpu_memory),
 			apps,
 		};
-		let changed = self.painted.as_ref() != Some(&model);
-		self.model = model;
-		changed
+		if self.model.as_ref() == Some(&model) {
+			return false;
+		}
+		self.model = Some(model);
+		true
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let p = self.parts.get_or_insert_with(|| mount(ui, body));
-		let old = self.painted.take();
-		let m = &self.model;
-		paint_head(ui, p, m);
-		paint_load(ui, p, old.as_ref().map(|o| &o.load), &m.load);
-		paint_facts(ui, p, m);
-		if old.as_ref().is_none_or(|o| o.apps != m.apps) {
-			paint_apps(ui, p, &m.apps);
-		}
-		self.painted = Some(self.model.clone());
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let Some(m) = &self.model else { return };
+		let sub = subtitle(m);
+		let apps = &*m.apps;
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:monitor/></span>
+					<div class="wgc-name">
+						<span class="wgc-title">{tr!("widgets.cards_gpu.gpu")}</span>
+						if !sub.is_empty() {
+							<span class="wgc-sub">{sub}</span>
+						}
+					</div>
+					<div class="wgc-tools">
+						if m.host.is_none() {
+							<button class="wgc-act" aria-label={tr!("widgets.cards_gpu.rendering_settings")}
+								title={tr!("widgets.cards_gpu.rendering_settings")} on:click={|doc, ev| {
+									ev.stop();
+									crate::view::defer(doc, |app| {
+										super::close(app);
+										prefs::open(app, Some(prefs::Page::Advanced));
+									});
+								}}><i:gear/></button>
+						}
+					</div>
+				</div>
+				if let Load::Known(b) = &m.load {
+					<div class="wgc-hero" data-level={b.level} memo={(b.level, b.now, b.avg, b.peak)}>
+						<span class="wgc-num">{b.now}</span>
+						<span class="wgc-unit">"%"</span>
+						<span class="wgc-cap wgc-gpu-stats">
+							<span class="wgc-gpu-sk">{tr!("widgets.cards_gpu.avg")}</span>
+							<span class="wgc-gpu-sv">{format!("{}%", b.avg)}</span>
+							<span class="wgc-gpu-sk">{tr!("widgets.cards_gpu.peak")}</span>
+							<span class="wgc-gpu-sv">{format!("{}%", b.peak)}</span>
+						</span>
+					</div>
+					<div class="wgc-gpu-chart" data-level={b.level} memo={Rc::clone(b)}>
+						{|doc, parent| spark(doc, parent, &b.series)}
+						<div class="wgc-gpu-axis">
+							<span>{tr!(
+								"widgets.cards_gpu.s_ago",
+								value = stencil_i18n::Arg::display(&(b.span.max(EVERY.as_secs()))),
+							)}</span>
+							<span>{tr!("widgets.cards_gpu.now")}</span>
+						</div>
+					</div>
+				} else {
+					<div class="wgc-empty">{if m.load == Load::Waiting {
+						tr!("widgets.cards_gpu.waiting_for_the_first_reading")
+					} else {
+						tr!("widgets.cards_gpu.gpu_unavailable")
+					}}</div>
+				}
+				<div class="wgc-sec wgc-gpu-facts">
+					if let Some(bytes) = m.memory {
+						<div class="wgc-row" memo={bytes}>
+							<span class="wgc-k">{tr!("widgets.cards_gpu.memory_in_use")}</span>
+							<span class="wgc-v">{units::size(bytes)}</span>
+						</div>
+					}
+					if let Some(a) = &m.adapter {
+						<div class={if a.software { "wgc-row wgc-gpu-cpu" } else { "wgc-row" }}>
+							<span class="wgc-k">{tr!("widgets.cards_gpu.tern_renders_with")}</span>
+							<span class="wgc-v">
+								if a.software {
+									{tr!("widgets.cards_gpu.cpu", value = stencil_i18n::Arg::display(&a.name))}
+								} else {
+									{a.backend}
+								}
+							</span>
+						</div>
+						if !a.driver.is_empty() {
+							<div class="wgc-row">
+								<span class="wgc-k">{tr!("widgets.cards_gpu.driver")}</span>
+								<span class="wgc-v">{&a.driver}</span>
+							</div>
+						}
+					}
+				</div>
+				if !matches!(apps, Apps::Unknown) {
+					<div class="wgc-sec wgc-gpu-apps" memo={Rc::clone(&m.apps)}>
+						<div class="wgc-sh">
+							<span>{tr!("widgets.cards_gpu.using_the_gpu")}</span>
+							<span class="wgc-gpu-shr">{tr!("widgets.cards_gpu.share_of_time")}</span>
+						</div>
+						<div class="wgc-gpu-list">
+							if let Apps::Top(list) = apps && !list.is_empty() {
+								for app in list, key = app.name.clone() {
+									<div class={if app.me { "wgc-row wgc-gpu-app wgc-gpu-mine" } else { "wgc-row wgc-gpu-app" }}>
+										<span class="wgc-k">
+											{&app.name}
+											if app.me {
+												<span class="wgc-gpu-me">{tr!("widgets.cards_gpu.this_app")}</span>
+											}
+										</span>
+										<span class="wgc-gpu-bar">
+											<span class="wgc-fill" style={format!("--v: {}", f64::from(app.tenths) / 1000.0)}/>
+										</span>
+										<span class="wgc-v">{format!("{}.{}%", app.tenths / 10, app.tenths % 10)}</span>
+									</div>
+								}
+							} else {
+								<div class="wgc-gpu-quiet">{if matches!(apps, Apps::Measuring) {
+									tr!("widgets.cards_gpu.measuring")
+								} else {
+									tr!("widgets.cards_gpu.no_app_is_drawing_on_it_right_now")
+								}}</div>
+							}
+						</div>
+					</div>
+				}
+				<div class="wgc-foot">
+					<span class="wgc-hint">{tr!(
+						"widgets.cards_gpu.updated_every_s",
+						value = stencil_i18n::Arg::display(&(EVERY.as_secs())),
+					)}</span>
+					<button class="wgc-btn" title={tr!("widgets.cards_gpu.open_a_task_manager_sorted_by_gpu")}
+						on:click={|doc, ev| {
+							ev.stop();
+							crate::view::defer(doc, |app| {
+								super::close(app);
+								let id = app.session.new_procs();
+								app.session.sort_procs(id, Column::Gpu);
+								app.render();
+							});
+						}}>
+						<i:activity/><span>{tr!("widgets.cards_gpu.task_manager")}</span>
+					</button>
+				</div>
+			</div>
+		);
 	}
 }
 
@@ -251,31 +348,39 @@ impl Gpu {
 	/// Which apps use the GPU, from the card's sampler (started on the
 	/// first read).
 	#[cfg(desktop)]
-	fn apps(&mut self, cx: &Cx<'_>) -> Apps {
+	fn apps(&mut self, cx: &Cx<'_>) -> Rc<Apps> {
 		use super::super::feeds::ProcFeed;
 		if self.monitor.as_ref().is_none_or(|m| !m.follows(cx.app)) {
 			self.monitor = ProcFeed::start(cx.app, EVERY);
+			self.seq = None;
 		}
 		let Some(monitor) = &self.monitor else {
-			return Apps::Unknown;
+			return Rc::new(Apps::Unknown);
 		};
 		let Some(snapshot) = monitor.latest() else {
-			return Apps::Measuring;
+			self.seq = None;
+			return Rc::new(Apps::Measuring);
 		};
+		if self.seq == Some(snapshot.seq)
+			&& let Some(model) = &self.model
+		{
+			return Rc::clone(&model.apps);
+		}
+		self.seq = Some(snapshot.seq);
 		if snapshot.procs.iter().all(|p| p.gpu.is_none()) {
-			return Apps::Unknown;
+			return Rc::new(Apps::Unknown);
 		}
 		// GPU time is measured between two samples: the first has none.
 		if snapshot.seq < 2 {
-			return Apps::Measuring;
+			return Rc::new(Apps::Measuring);
 		}
 		let me = monitor.here().then(std::process::id);
-		top(
+		Rc::new(top(
 			snapshot
 				.procs
 				.iter()
 				.filter_map(|p| Some((p.name.as_str(), p.gpu?, Some(p.pid) == me))),
-		)
+		))
 	}
 
 	/// This platform samples no processes.
@@ -283,11 +388,10 @@ impl Gpu {
 	#[expect(
 		clippy::unused_self,
 		clippy::needless_pass_by_ref_mut,
-		clippy::missing_const_for_fn,
 		reason = "the desktop sampler's signature"
 	)]
-	fn apps(&mut self, _: &Cx<'_>) -> Apps {
-		Apps::Unknown
+	fn apps(&mut self, _: &Cx<'_>) -> Rc<Apps> {
+		Rc::new(Apps::Unknown)
 	}
 }
 
@@ -322,20 +426,28 @@ fn fixture() -> Apps {
 	)
 }
 
-/// The GPU's recent load from the meters' `history`, `now` percent the
-/// newest.
-fn busy(
-	cx: &Cx<'_>,
-	history: &std::collections::VecDeque<stencil_procs::Vitals>,
-	now: f32,
-) -> Busy {
-	let series: Vec<f32> = history
-		.iter()
-		.map(|s| s.gpu.unwrap_or(0.0).clamp(0.0, 100.0))
-		.collect();
+/// The device history in percent and its summary.
+fn busy(cx: &Cx<'_>, series: Vec<f32>) -> Busy {
 	#[expect(clippy::cast_precision_loss, reason = "at most SPAN samples")]
 	let avg = series.iter().sum::<f32>() / series.len().max(1) as f32;
 	let peak = series.iter().copied().fold(0.0, f32::max);
+	let level = match super::super::face::builtin(cx, Builtin::Gpu, Style::Graph) {
+		super::super::draw::Face::Meter(m, _) => m.level,
+		_ => None,
+	};
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0–100%")]
+	let whole = |v: f32| v.clamp(0.0, 100.0).round() as u32;
+	Busy {
+		now: whole(series.last().copied().unwrap_or_default()),
+		avg: whole(avg),
+		peak: whole(peak),
+		level,
+		span: (series.len().min(SPAN) as u64).saturating_sub(1) * EVERY.as_secs(),
+		series,
+	}
+}
+
+fn spark(doc: &mut Document, parent: NodeId, series: &[f32]) -> NodeId {
 	let DSize { w, h } = CHART;
 	let n = series.len().min(SPAN);
 	let points: Vec<_> = series[series.len() - n..]
@@ -354,140 +466,30 @@ fn busy(
 		.copied()
 		.flatten()
 		.map_or_else(|| DVec2::new(w, h), |p| DVec2::new(p.x * w, (1.0 - p.y) * h));
-	let level = match super::super::face::builtin(cx, Builtin::Gpu, Style::Graph) {
-		super::super::draw::Face::Meter(m, _) => m.level,
-		_ => None,
-	};
-	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0–100%")]
-	let whole = |v: f32| v.clamp(0.0, 100.0).round() as u32;
-	Busy {
-		now: whole(now),
-		avg: whole(avg),
-		peak: whole(peak),
-		level,
-		line,
-		area,
-		last,
-		span: (n as u64).saturating_sub(1) * EVERY.as_secs(),
-	}
-}
-
-/// Mounts the card's skeleton into `body`.
-fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
-	let viewbox = format!("0 0 {} {}", CHART.w, CHART.h);
-	let DSize { w, h } = CHART;
-	let grid = |f: f64| format!("{:.1}", (h - 1.5) - f * (h - 3.0));
-	let head = ui!(ui, body =>
-		<div class="wgc-head">
-			<span class="wgc-ico" aria-hidden="true"><i:monitor/></span>
-			<div class="wgc-name">
-				<span class="wgc-title">{tr!("widgets.cards_gpu.gpu")}</span>
-				<span ref=sub class="wgc-sub"/>
-			</div>
-			<div class="wgc-tools">
-				<button ref=gear class="wgc-act" aria-label={tr!("widgets.cards_gpu.rendering_settings")} title={tr!("widgets.cards_gpu.rendering_settings")}><i:gear/></button>
-			</div>
-		</div>
-	);
-	let hero = ui!(ui, body =>
-		<div class="wgc-hero">
-			<span ref=num class="wgc-num"/>
-			<span class="wgc-unit">"%"</span>
-			<span class="wgc-cap wgc-gpu-stats">
-				<span class="wgc-gpu-sk">{tr!("widgets.cards_gpu.avg")}</span>
-				<span ref=avg class="wgc-gpu-sv"/>
-				<span class="wgc-gpu-sk">{tr!("widgets.cards_gpu.peak")}</span>
-				<span ref=peak class="wgc-gpu-sv"/>
-			</span>
-		</div>
-	);
-	let chart = ui!(ui, body =>
-		<div class="wgc-gpu-chart">
-			<svg class="wgc-spark wgc-gpu-spark" viewBox={viewbox} aria-hidden="true">
-				<line class="wgc-gpu-grid" x1="0" x2={format!("{w}")} y1={grid(0.5)} y2={grid(0.5)} stroke="currentColor" stroke-width="1" stroke-dasharray="2 3"/>
-				<line class="wgc-gpu-base" x1="0" x2={format!("{w}")} y1={format!("{:.1}", h - 0.5)} y2={format!("{:.1}", h - 0.5)} stroke="currentColor" stroke-width="1"/>
-				<path ref=area class="wgc-gpu-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
-				<path ref=line class="wgc-gpu-line" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-				<circle ref=dot class="wgc-gpu-dot" r="2.5" fill="currentColor"/>
-			</svg>
-			<div class="wgc-gpu-axis">
-				<span ref=since/>
-				<span>{tr!("widgets.cards_gpu.now")}</span>
-			</div>
-		</div>
-	);
-	let empty = ui!(ui, body => <div class="wgc-empty wgc-gpu-none"/>).root;
-	let facts = ui!(ui, body =>
-		<div class="wgc-sec wgc-gpu-facts">
-			<div ref=mem_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_gpu.memory_in_use")}</span><span ref=mem class="wgc-v"/></div>
-			<div ref=render_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_gpu.tern_renders_with")}</span><span ref=render class="wgc-v"/></div>
-			<div ref=driver_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_gpu.driver")}</span><span ref=driver class="wgc-v"/></div>
-		</div>
-	);
-	let apps = ui!(ui, body =>
-		<div class="wgc-sec wgc-gpu-apps">
-			<div class="wgc-sh"><span>{tr!("widgets.cards_gpu.using_the_gpu")}</span><span class="wgc-gpu-shr">{tr!("widgets.cards_gpu.share_of_time")}</span></div>
-			<div ref=list class="wgc-gpu-list"/>
-		</div>
-	);
-	let foot = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span class="wgc-hint">{tr!(
-				"widgets.cards_gpu.updated_every_s",
-				value = stencil_i18n::Arg::display(&(EVERY.as_secs())),
-			)}</span>
-			<button ref=open class="wgc-btn" title={tr!("widgets.cards_gpu.open_a_task_manager_sorted_by_gpu")}><i:activity/><span>{tr!("widgets.cards_gpu.task_manager")}</span></button>
-		</div>
-	);
-	ui.on(head.gear, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		super::close(app);
-		prefs::open(app, Some(prefs::Page::Advanced));
-	});
-	ui.on(foot.open, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
-		super::close(app);
-		let id = app.session.new_procs();
-		app.session.sort_procs(id, Column::Gpu);
-		app.render();
-	});
-	Parts {
-		sub: head.sub,
-		gear: head.gear,
-		hero: hero.root,
-		num: hero.num,
-		avg: hero.avg,
-		peak: hero.peak,
-		chart: chart.root,
-		line: chart.line,
-		area: chart.area,
-		dot: chart.dot,
-		since: chart.since,
-		empty,
-		memory: (facts.mem_row, facts.mem),
-		render: (facts.render_row, facts.render),
-		driver: (facts.driver_row, facts.driver),
-		apps: apps.root,
-		list: apps.list,
-	}
+	let mid = format!("{:.1}", (h - 1.5) - 0.5 * (h - 3.0));
+	let base = format!("{:.1}", h - 0.5);
+	ui!(retain doc, parent =>
+		<svg class="wgc-spark wgc-gpu-spark" viewBox={format!("0 0 {w} {h}")} aria-hidden="true">
+			<line class="wgc-gpu-grid" x1="0" x2={format!("{w}")} y1={&mid} y2={mid} stroke="currentColor" stroke-width="1" stroke-dasharray="2 3"/>
+			<line class="wgc-gpu-base" x1="0" x2={format!("{w}")} y1={&base} y2={base} stroke="currentColor" stroke-width="1"/>
+			<path class="wgc-gpu-area" d={area} fill="currentColor" fill-opacity="0.14" stroke="none"/>
+			<path class="wgc-gpu-line" d={line} fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+			<circle class="wgc-gpu-dot" r="2.5" fill="currentColor" cx={format!("{:.1}", last.x.min(w - 3.0))} cy={format!("{:.1}", last.y)}/>
+		</svg>
+	)
 }
 
 /// The head's sub line: the GPU's name, its cores and API
 /// (`Apple M3 Pro · 18-core GPU · Metal`); a CPU renderer is no GPU, so it
 /// names none (the renderer's row warns). A remote host is named in the
 /// adapter's place, and the gear (this window's settings) hides.
-fn paint_head(ui: &mut Ui<Tern>, p: &Parts, m: &Model) {
+fn subtitle(m: &Model) -> String {
 	let gpu = m.adapter.as_ref().filter(|a| !a.software);
 	let mut sub = String::new();
 	if let Some(host) = &m.host {
 		sub.push_str(host);
 	} else if let Some(a) = gpu.filter(|a| !a.name.is_empty()) {
 		sub.push_str(&a.name);
-	}
-	if m.host.is_some() {
-		ui.set_attr(p.gear, "hidden", "");
-	} else {
-		ui.remove_attr(p.gear, "hidden");
 	}
 	if let Some(cores) = m.cores {
 		if !sub.is_empty() {
@@ -501,108 +503,7 @@ fn paint_head(ui: &mut Ui<Tern>, p: &Parts, m: &Model) {
 		}
 		sub.push_str(a.backend);
 	}
-	ui.toggle_class(p.sub, "wgc-gpu-off", sub.is_empty());
-	ui.set_text(p.sub, &sub);
-}
-
-/// The hero figure and the chart, or what stands in without a reading.
-fn paint_load(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Load>, load: &Load) {
-	if old == Some(load) {
-		return;
-	}
-	let busy = match load {
-		Load::Known(busy) => Some(busy),
-		Load::Waiting | Load::Unknown => None,
-	};
-	ui.toggle_class(p.hero, "wgc-gpu-off", busy.is_none());
-	ui.toggle_class(p.chart, "wgc-gpu-off", busy.is_none());
-	ui.toggle_class(p.empty, "wgc-gpu-off", busy.is_some());
-	let Some(b) = busy else {
-		ui.set_text(
-			p.empty,
-			&if *load == Load::Waiting {
-				tr!("widgets.cards_gpu.waiting_for_the_first_reading")
-			} else {
-				tr!("widgets.cards_gpu.gpu_unavailable")
-			},
-		);
-		return;
-	};
-	for node in [p.hero, p.chart] {
-		match b.level {
-			Some(level) => ui.set_attr(node, "data-level", level),
-			None => ui.remove_attr(node, "data-level"),
-		}
-	}
-	ui.set_text(p.num, &b.now.to_string());
-	ui.set_text(p.avg, &format!("{}%", b.avg));
-	ui.set_text(p.peak, &format!("{}%", b.peak));
-	ui.set_attr(p.line, "d", b.line.clone());
-	ui.set_attr(p.area, "d", b.area.clone());
-	ui.set_attr(p.dot, "cx", format!("{:.1}", b.last.x.min(CHART.w - 3.0)));
-	ui.set_attr(p.dot, "cy", format!("{:.1}", b.last.y));
-	ui.set_text(
-		p.since,
-		&tr!(
-			"widgets.cards_gpu.s_ago",
-			value = stencil_i18n::Arg::display(&(b.span.max(EVERY.as_secs()))),
-		),
-	);
-}
-
-/// The facts' rows: memory, the renderer and its driver.
-fn paint_facts(ui: &mut Ui<Tern>, p: &Parts, m: &Model) {
-	ui.toggle_class(p.memory.0, "wgc-gpu-off", m.memory.is_none());
-	if let Some(bytes) = m.memory {
-		ui.set_text(p.memory.1, &units::size(bytes));
-	}
-	let render = m.adapter.as_ref().map(|a| {
-		if a.software {
-			tr!("widgets.cards_gpu.cpu", value = stencil_i18n::Arg::display(&a.name))
-		} else {
-			a.backend.to_owned()
-		}
-	});
-	ui.toggle_class(p.render.0, "wgc-gpu-off", render.is_none());
-	ui.toggle_class(p.render.0, "wgc-gpu-cpu", m.adapter.as_ref().is_some_and(|a| a.software));
-	ui.set_text(p.render.1, render.as_deref().unwrap_or_default());
-	let driver = m.adapter.as_ref().map_or("", |a| a.driver.as_str());
-	ui.toggle_class(p.driver.0, "wgc-gpu-off", driver.is_empty());
-	ui.set_text(p.driver.1, driver);
-}
-
-/// The apps' section, rebuilt.
-fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
-	ui.toggle_class(p.apps, "wgc-gpu-off", *apps == Apps::Unknown);
-	ui.clear_children(p.list);
-	let top = match apps {
-		Apps::Unknown => return,
-		Apps::Measuring => {
-			ui!(ui, p.list => <div class="wgc-gpu-quiet">{tr!("widgets.cards_gpu.measuring")}</div>);
-			return;
-		},
-		Apps::Top(top) if top.is_empty() => {
-			ui!(ui, p.list => <div class="wgc-gpu-quiet">{tr!("widgets.cards_gpu.no_app_is_drawing_on_it_right_now")}</div>);
-			return;
-		},
-		Apps::Top(top) => top,
-	};
-	for app in top {
-		let r = ui!(ui, p.list =>
-			<div class="wgc-row wgc-gpu-app">
-				<span ref=name class="wgc-k">{app.name.clone()}</span>
-				<span class="wgc-gpu-bar"><span ref=fill class="wgc-fill"/></span>
-				<span class="wgc-v">{format!("{}.{}%", app.tenths / 10, app.tenths % 10)}</span>
-			</div>
-		);
-		#[expect(clippy::cast_precision_loss, reason = "tenths of a percent")]
-		let pct = app.tenths as f32 / 10.0;
-		ui.style(r.fill).var("--v", pct.clamp(0.0, 100.0) / 100.0);
-		if app.me {
-			ui.add_class(r.root, "wgc-gpu-mine");
-			ui!(ui, r.name => <span class="wgc-gpu-me">{tr!("widgets.cards_gpu.this_app")}</span>);
-		}
-	}
+	sub
 }
 
 #[cfg(test)]

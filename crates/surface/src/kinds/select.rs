@@ -9,7 +9,7 @@ use stencil_kit::{
 };
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{HasUi, NodeId, Ui};
+use stencil_ui::{Document, NodeId};
 
 use crate::{
 	icons,
@@ -18,13 +18,13 @@ use crate::{
 	view::{Cx, FitWhen, Mounted, Pass},
 };
 
-struct SelectMount<A: 'static> {
-	select: ControlledSelect<A>,
+struct SelectMount {
+	select: ControlledSelect,
 	icons:  Rc<RefCell<Vec<Option<Icon>>>>,
 }
 
 /// Builds or updates a surface select.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first {
 		let icons = Rc::new(RefCell::new(Vec::<Option<Icon>>::new()));
 		let glyphs = Rc::clone(&icons);
@@ -34,7 +34,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let select = ControlledSelect::mount(
 			cx.ui,
 			m.el,
-			move |ui: &mut Ui<A>, parent: NodeId, slot| {
+			move |ui: &mut Document, parent: NodeId, slot| {
 				let icon = match slot {
 					SelectViewIcon::Search => Some(Icon::Search),
 					SelectViewIcon::Check => Some(Icon::Check),
@@ -45,7 +45,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			},
 			stencil_kit::controlled_select_marked,
 			move || enabled.try_borrow().is_ok_and(|state| state.host.listens),
-			move |_: &mut A, intent| {
+			move |_: &mut Document, intent| {
 				let Ok(mut state) = events.try_borrow_mut() else {
 					return;
 				};
@@ -66,11 +66,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		m.state = Some(Box::new(SelectMount { select, icons }));
 		m.fit = Some(FitWhen::default());
 	}
-	if !pass.props {
-		return;
-	}
 	let p = Props(node.props());
-	let Some(mount) = m.get::<SelectMount<A>>() else {
+	let Some(mount) = m.get::<SelectMount>() else {
 		return;
 	};
 	let mut options = Vec::new();
@@ -131,8 +128,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Fits the kit menu in the surface layer.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
-	if let Some(mount) = m.get::<SelectMount<A>>() {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
+	if let Some(mount) = m.get::<SelectMount>() {
 		mount.select.fit(cx.ui, cx.st.regions[2], cx.st.zoom);
 	}
 }

@@ -24,7 +24,7 @@ use std::hash::{Hash, Hasher};
 use stencil_i18n::tr;
 use stencil_kit::{Empty, PlaceholderShape};
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, css::Length};
+use stencil_ui::{NodeId, css::Length};
 
 use crate::{
 	props::Props,
@@ -54,10 +54,7 @@ struct Drawn {
 }
 
 /// Builds or patches a `skeleton` node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
-	if !pass.props {
-		return;
-	}
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	let variant: &'static str = match p.str("variant") {
 		Some("pulse") => "pulse",
@@ -94,7 +91,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if d.inner.is_some() && d.shape == (shape, count) {
 		return;
 	}
-	ui.clear_children(el);
+	if let Some(inner) = d.inner.take() {
+		ui.remove(inner);
+	}
 	let mut hasher = stencil_hash::hasher();
 	node.id().hash(&mut hasher);
 	let placeholder = match shape {
@@ -104,7 +103,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		"block" => PlaceholderShape::Block,
 		_ => PlaceholderShape::Text(count),
 	};
-	let handle = Empty::<A>::placeholder(ui, el, placeholder, hasher.finish());
+	let handle = Empty::placeholder(ui, el, placeholder, hasher.finish());
 	d.inner = Some(handle.inner);
 	d.shape = (shape, count);
 	d.shapes = handle.shapes;
@@ -113,7 +112,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// Places the shimmer's band: the run and band width on `div.sk-in`, each
 /// shape's offset in it (see the module docs). Other variants keep the
 /// sheet's fallbacks.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let Some(d) = m.get::<Drawn>() else {
 		return;
 	};

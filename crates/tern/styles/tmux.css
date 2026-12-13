@@ -1,7 +1,10 @@
 /* tmux in a pane (view/tmux.rs): native overlays for the tmux panes whose programs speak TSP, and tmux's status line drawn like the pane headers */
 
+@layer defaults;
+
 /* an overlay grid over the host grid's cells of its tmux pane, exactly its cells (no padding), hiding what tmux draws there */
-.tn-tmux-ov {
+@scope (.tn-tmux-ov, .tn-tmux-st) {
+	:scope.tn-tmux-ov {
 	position: absolute;
 	z-index: 3;
 	display: flex;
@@ -18,7 +21,7 @@
 }
 
 /* the status strip over tmux's status rows, in the .tn-head look */
-.tn-tmux-st {
+	:scope.tn-tmux-st {
 	position: absolute;
 	z-index: 3;
 	display: flex;
@@ -144,5 +147,6 @@
 	color: var(--t4);
 	&.none {
 		display: none;
+	}
 	}
 }

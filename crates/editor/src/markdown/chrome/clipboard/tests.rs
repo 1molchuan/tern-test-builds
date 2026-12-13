@@ -17,23 +17,24 @@ use crate::markdown::{
 
 /// The viewport point of source offset `at` (the middle of its caret).
 fn point(app: &mut App, at: usize) -> Vec2 {
-	let (md, ui, _) = app.parts();
-	let pos = md.editor.pos_of(at);
-	let r = md.editor.coords_at_pos(ui, pos, 1).expect("laid out");
-	Vec2::new(r.x, r.y + r.h / 2.0)
+	app.with(|md, ui, _| {
+		let pos = md.editor.pos_of(at);
+		let r = md.editor.coords_at_pos(ui, pos, 1).expect("laid out");
+		Vec2::new(r.x, r.y + r.h / 2.0)
+	})
 }
 
 /// Selects source offsets `anchor..head`.
 fn select(app: &mut App, anchor: usize, head: usize) {
-	let (md, ui, _) = app.parts();
-	md.select(ui, anchor, head);
+	app.with(|md, ui, _| md.select(ui, anchor, head));
 }
 
 /// Runs editing command `cmd` through the adapter's input.
 fn command(app: &mut App, cmd: EditCommand) {
-	let (md, ui, doc) = app.parts();
-	let mut out = Vec::new();
-	md.input(ui, doc, &BeforeInput::Command(cmd), &mut out);
+	app.with(|md, ui, doc| {
+		let mut out = Vec::new();
+		md.input(ui, doc, &BeforeInput::Command(cmd), &mut out);
+	});
 	frame(app, 16.0);
 }
 
@@ -88,7 +89,9 @@ fn drop_at(app: &mut App, x: f32, y: f32, data: DragData) {
 /// The drop line's rect when it shows.
 fn drop_line(app: &mut App) -> Option<stencil_ui::gfx::Rect> {
 	let el = app.md().chrome.clipboard.line?;
-	app.ui.has_class(el, "on").then(|| app.ui.rect_now(el))
+	app.ui
+		.has_class(el, "on")
+		.then(|| app.ui.rect_now(el).raw())
 }
 
 #[test]
@@ -151,7 +154,7 @@ fn copy_takes_the_text_as_drawn_and_copy_as_markdown_its_source() {
 	let source = "un `cargo test` with **care**:\n\n- one\n- two";
 	assert_eq!(markdown.as_deref(), Some(source), "the Markdown flavor keeps the source");
 	assert!(html.is_some_and(|h| h.contains("<code>cargo test</code>")));
-	menu_copy_markdown(&mut app, 1);
+	menu_copy_markdown(&mut app.ui, app.md.root());
 	let Copied { text: plain, markdown, .. } = copied(&mut app);
 	assert_eq!(plain.as_deref(), Some(source), "Copy as Markdown copies the source as text");
 	assert_eq!(markdown, None);
@@ -179,11 +182,10 @@ fn a_selected_block_copies_with_its_syntax() {
 	let text = "# Title\n\nBody\n";
 	let mut app = app(text);
 	goto(&mut app, 3);
-	{
-		let (md, ui, doc) = app.parts();
+	app.with(|md, ui, doc| {
 		let mut out = Vec::new();
 		super::run(md, ui, doc, &mut out, stencil_markdown::edit::commands::blocks::select_block);
-	}
+	});
 	command(&mut app, EditCommand::Copy);
 	let copied = copied(&mut app);
 	assert_eq!(copied.text.as_deref(), Some("Title"));
@@ -206,11 +208,11 @@ fn the_menus_copy_without_a_selection_copies_the_block_under_it() {
 	let Vec2 { x, y } = point(&mut app, text.find("heading").expect("heading"));
 	right_click(&mut app, x, y);
 	assert!(app.md().editor.state().selection.empty());
-	menu_command(&mut app, 1, EditCommand::Copy);
+	menu_command(&mut app.ui, app.md.root(), EditCommand::Copy);
 	assert_eq!(copied(&mut app).markdown.as_deref(), Some("## Second heading"));
 	let Vec2 { x, y } = point(&mut app, text.find("task").expect("task"));
 	right_click(&mut app, x, y);
-	menu_command(&mut app, 1, EditCommand::Copy);
+	menu_command(&mut app.ui, app.md.root(), EditCommand::Copy);
 	let item = copied(&mut app);
 	assert_eq!(item.text.as_deref(), Some("☐ a task"), "an item, under its box");
 	assert_eq!(item.markdown.as_deref(), Some("- [ ] a task"), "an item, in its list");
@@ -222,23 +224,21 @@ fn copy_mermaid_source_copies_the_diagram_under_the_menu() {
 	let src = "graph TD\n  A --> B";
 	let text = format!("Intro\n\n```mermaid\n{src}\n```\n\nEnd\n");
 	let mut app = app(&text);
-	let (pos, rect) = {
-		let (md, ui, _) = app.parts();
+	let (pos, rect) = app.with(|md, ui, _| {
 		let pos = md.editor.pos_of(text.find("```").expect("fence"));
 		let pos = md.editor.state().doc.resolve(pos).before(1);
 		let dom = md.editor.view().node_dom(pos).expect("figure");
-		ui.flush();
-		(pos, ui.rect_now(dom))
-	};
+		(pos, ui.rect_now(dom).raw())
+	});
 	right_click(&mut app, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
 	assert_eq!(app.md().chrome.clipboard.menu.diagram.as_deref(), Some(src), "at {pos}");
-	menu_diagram(&mut app, 1, true);
+	menu_diagram(&mut app.ui, app.md.root(), true);
 	let Copied { text: plain, markdown, html } = copied(&mut app);
 	assert_eq!(plain.as_deref(), Some(src));
 	assert_eq!((markdown, html), (None, None), "source only, no Markdown or HTML");
 	// The menu's Copy without a selection takes the whole fence.
 	assert!(app.md().editor.state().selection.empty());
-	menu_command(&mut app, 1, EditCommand::Copy);
+	menu_command(&mut app.ui, app.md.root(), EditCommand::Copy);
 	let fence = copied(&mut app);
 	assert_eq!(fence.text.as_deref(), Some(src));
 	assert_eq!(fence.markdown, Some(format!("```mermaid\n{src}\n```")));
@@ -281,12 +281,9 @@ fn a_paste_without_text_asks_the_host_for_an_image_it_then_inserts() {
 	let mut app = app(text);
 	goto(&mut app, "Look: ".len());
 	paste(&mut app, "");
-	assert_eq!(app.pastes, 1, "the host was asked for the clipboard's image");
+	assert_eq!(app.pastes(), 1, "the host was asked for the clipboard's image");
 	assert_eq!(app.text(), text, "nothing lands until the host answers");
-	let txs = {
-		let (md, ui, doc) = app.parts();
-		md.insert_image(ui, doc, "doc-1.png")
-	};
+	let txs = app.with(|md, ui, doc| md.insert_image(ui, doc, "doc-1.png"));
 	assert!(!txs.is_empty(), "the host forwards the change");
 	assert_eq!(app.text(), "Look: ![](doc-1.png)\n");
 	assert_eq!(app.head(), "Look: ![](doc-1.png)".len(), "the caret after the image");
@@ -359,10 +356,7 @@ fn text_dropped_inside_code_goes_in_as_typed() {
 fn a_read_only_document_refuses_drops() {
 	let text = "Read only.\n";
 	let mut app = app(text);
-	{
-		let (md, ui, _) = app.parts();
-		md.set_editable(ui, false);
-	}
+	app.with(|md, ui, _| md.set_editable(ui, false));
 	let Vec2 { x, y } = point(&mut app, 4);
 	let data = DragData { urls: vec![String::from("https://example.com")], ..DragData::default() };
 	drag(&mut app, x, y, &data);

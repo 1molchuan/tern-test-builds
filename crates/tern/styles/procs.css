@@ -1,13 +1,25 @@
-/* Task-manager blocks (view/procs): the machine's meters and the table's controls
-   in one bar, the column headers, the virtualized table (kit .tree-row slots)
-   and the selection's details at the foot. Columns keep fixed widths shared by
-   the headers and the cells, so they line up from the right edge. The block
-   follows the font size (view/zoom.rs): its row pool scrolls in its own px,
-   and procs.rs compares widths and heights over the zoom. */
-.tn-pane.procs .tn-body {
-	background: var(--tv-bg);
+/* Task-manager blocks (view/procs/ui.luau), scoped to the renderer:
+   the machine's meters and the table's controls in one
+   bar, the column headers, the virtual table (kit .tree-row rows, only the
+   window in view mounted) and the selection's details at the foot. Columns
+   keep fixed widths shared by the headers and the cells, so they line up from
+   the right edge; narrow panes drop columns by container query. The phone
+   shell adds its chrome under `.tn-procs.ph` (the end of this sheet). The
+   block follows the font size (view/zoom.rs). */
+@layer defaults;
+
+:host {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
 }
-.tn-procs {
+
+@scope (.tn-procs) {
+:scope {
+	background: var(--tv-bg);
+	container-type: inline-size;
+	container-name: processes;
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -143,7 +155,7 @@
 /* no history to trace yet (.still, with the share in --p): the CPU and GPU cards show where they
    stand as memory's bar does, so the row is three of one thing; the trace takes the foot once two
    samples give it width (the phone's taller cards keep their own foot) */
-html:not(.tn-phone) .pr-m {
+.tn-procs:not(.ph) .pr-m {
 	&.cpu::before,
 	&.gpu::before,
 	&.cpu::after,
@@ -301,13 +313,17 @@ html:not(.tn-phone) .pr-m {
 		box-shadow: none;
 	}
 }
-/* the indent is the chevron's margin (set per row), not kit's `--d` padding; the hover plate and the
+/* the indent is the chevron's margin (`--depth` levels, per row), not kit's `--d` padding; the hover plate and the
    selection (the tint and bar on .on::before) are the kit row's */
 .pr-row {
 	gap: 7px;
 	padding: 0 10px;
 	cursor: default;
 	background-position: 17px 0;
+	background-size: calc(var(--depth, 0) * 14px) 100%;
+	.tw {
+		margin-left: calc(var(--depth, 0) * 14px);
+	}
 	.lbl {
 		display: flex;
 		align-items: baseline;
@@ -433,31 +449,16 @@ html:not(.tn-phone) .pr-m {
 }
 
 /* narrow panes drop columns, tiny ones (a picture in picture) the extras */
-.tn-procs {
-	&.narrow .pr-c.user,
-	&.narrow .pr-h.user,
-	&.narrow .pr-c.threads,
-	&.narrow .pr-h.threads,
-	&.narrow .pr-c.disk,
-	&.narrow .pr-h.disk,
-	&.narrow .pr-sum,
-	&.narrow .pr-speed {
+@container processes (max-width: 679.99px) {
+	.pr-c.user, .pr-h.user, .pr-c.threads, .pr-h.threads,
+	.pr-c.disk, .pr-h.disk, .pr-sum, .pr-speed {
 		display: none;
 	}
-	&.tiny {
-		.pr-c.pid,
-		.pr-h.pid,
-		.pr-c.gpu,
-		.pr-h.gpu,
-		.pr-m.memory,
-		.pr-m.gpu,
-		.pr-modes,
-		.pr-pause {
-			display: none;
-		}
-		.pr-a {
-			display: none;
-		}
+}
+@container processes (max-width: 479.99px) {
+	.pr-c.pid, .pr-h.pid, .pr-c.gpu, .pr-h.gpu, .pr-m.memory, .pr-m.gpu,
+	.pr-modes, .pr-pause, .pr-a {
+		display: none;
 	}
 }
 
@@ -612,12 +613,448 @@ html:not(.tn-phone) .pr-m {
 		background: rgb(from var(--bad) r g b/10%);
 	}
 }
-.tn-procs.tiny .pr-foot.on {
-	display: none;
+@container processes (max-width: 479.99px) {
+	.pr-foot.on { display: none; }
 }
 
-/* the phone's chips and helper lines (procs-phone.css) */
+/* the phone's chips and helper lines (`.tn-procs.ph` below) */
 .pr-chips,
 .pr-sub {
 	display: none;
+}
+
+/* the phone (`.tn-procs.ph`, the phone shell): meter cards that sort, Filter /
+   sort / Tree / List chips, 50px rows with 44px disclosures, swipe-left Quit
+   and Force, and the pushed process page. The action pill (block-pill.css)
+   carries Pause, the interval and "Updated live". */
+.tn-procs.ph {
+	& {
+		font-size: var(--tp-text, 15px);
+		> .bp {
+			z-index: 6;
+		}
+	}
+	/* meters: three cards */
+	.pr-bar-row {
+		height: auto;
+		padding: 10px 12px 4px;
+		box-shadow: none;
+	}
+	.pr-meters {
+		flex: 1;
+		display: grid;
+		grid-template-columns: 1fr 1fr 1fr;
+		gap: 8px;
+	}
+	.pr-m {
+		height: 76px;
+		min-width: 0;
+		padding: 10px 12px 0;
+		border-radius: 14px;
+		&.none {
+			display: flex;
+			opacity: 0.5;
+		}
+	}
+	/* the desktop's narrow pane drops Memory and GPU; the phone keeps all three */
+	.pr-m.memory,
+	.pr-m.gpu {
+		display: flex;
+	}
+	.pr-mh {
+		flex-wrap: wrap;
+		row-gap: 2px;
+	}
+	.pr-ml {
+		flex-basis: 100%;
+		font-size: var(--tp-meta, 13px);
+	}
+	.pr-mv {
+		font: 500 20px/24px var(--sans);
+		font-variant-numeric: tabular-nums;
+		min-width: 0;
+	}
+	/* `of 128 GB` would wrap onto the bar; the bar says how full it is */
+	.pr-mx {
+		display: none;
+	}
+	.pr-trace {
+		height: 30px;
+	}
+	.pr-bar {
+		left: 12px;
+		right: 12px;
+		bottom: 14px;
+	}
+	.pr-sum,
+	.pr-sp,
+	.pr-modes,
+	.pr-speed,
+	.pr-pause,
+	.pr-head,
+	.pr-foot,
+	.pr-foot.on {
+		display: none;
+	}
+
+	/* chips */
+	.pr-chips {
+		display: block;
+		flex: none;
+		padding: 6px 12px 8px;
+	}
+	.pr-chrow {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.pr-chsp {
+		flex: 1;
+	}
+	.pr-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 32px;
+		min-width: 44px;
+		max-width: 150px;
+		padding: 0 12px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
+		font: 400 14px / 20px var(--sans);
+		color: var(--t1);
+		.ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+			color: var(--t2);
+		}
+		&.on {
+			background-color: rgb(from var(--accent) r g b/14%);
+			color: var(--accent-ink);
+			.ico {
+				color: var(--accent-ink);
+			}
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+	.pr-chl {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.pr-chip-x {
+		width: 40px;
+		padding: 0;
+		justify-content: center;
+		margin-left: -4px;
+	}
+	/* an unselected mode chip shows its icon alone */
+	.pr-mode:not(.on) {
+		width: 44px;
+		padding: 0;
+		justify-content: center;
+		.pr-chl {
+			display: none;
+		}
+	}
+
+	/* the filter field shows over the chips while it takes the keyboard */
+	.pr-find {
+		top: 4px;
+		bottom: auto;
+		left: 12px;
+		right: 12px;
+		width: auto;
+		max-width: none;
+		height: 44px;
+		&.on:not(.typing) {
+			opacity: 0;
+			pointer-events: none;
+		}
+		input {
+			font-size: 16px;
+		}
+	}
+	.pr-table {
+		margin: 0 12px;
+		border-radius: 14px;
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+
+	/* rows: 50px, a 44px disclosure, an app icon, the name over its helpers */
+	.pr-list {
+		overflow-x: hidden;
+		padding-bottom: var(--bp-clear);
+		/* a row revealed (the selection, a swipe) stops above the pill */
+		scroll-padding-bottom: var(--bp-clear);
+		touch-action: pan-y;
+	}
+	.pr-row {
+		height: 50px;
+		gap: 10px;
+		padding: 0 12px 0 0;
+		background-image: none;
+		box-shadow: inset 0 -1px 0 var(--l1);
+		touch-action: pan-y;
+		overflow: visible;
+		transition: color 0.2s var(--ease);
+		.tw {
+			flex: none;
+			box-sizing: content-box;
+			width: 14px;
+			height: 14px;
+			padding: 0 8px 0 14px;
+			margin-left: calc(var(--depth, 0) * 20px);
+			color: var(--t3);
+		}
+		.lbl {
+			flex: 1;
+			flex-direction: column;
+			align-items: flex-start;
+			justify-content: center;
+			gap: 1px;
+		}
+		&.on {
+			background-color: var(--row-cur);
+			box-shadow: inset 0 -1px 0 var(--l1);
+		}
+		/* the native swipe (ui.swipe): the row follows the finger left,
+		   Quit and Force come out from under its trailing edge */
+		translate: var(--swipe-x, 0px) 0;
+	}
+	&.flat .pr-row {
+		padding-left: 14px;
+	}
+	.pr-ic {
+		width: 30px;
+		height: 30px;
+		.ico {
+			width: 30px;
+			height: 30px;
+		}
+	}
+	.pr-n {
+		font-size: 16px;
+		line-height: 20px;
+	}
+	.pr-a {
+		display: none;
+	}
+	.pr-sub {
+		display: block;
+		font: 400 var(--tp-meta, 13px) / 16px var(--sans);
+		color: var(--t3);
+	}
+	.pr-c {
+		display: none;
+		&.cpu,
+		&.memory {
+			display: block;
+			font-size: 14px;
+		}
+		&.cpu {
+			width: 44px;
+			color: var(--t3);
+		}
+		&.memory {
+			width: 72px;
+			color: var(--t1);
+		}
+		&::before {
+			display: none;
+		}
+	}
+
+	/* swipe: Quit and Force come out from under the row's trailing edge */
+	.pr-swl {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 100%;
+		width: 160px;
+		display: flex;
+		button {
+			flex: 1;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			gap: 2px;
+			min-width: 0;
+			font: 600 14px/18px var(--sans);
+			color: #fff;
+			.ico {
+				width: 16px;
+				height: 16px;
+			}
+		}
+	}
+	/* past the commit point Quit takes the whole swipe */
+	.pr-row.swipe-armed .pr-swf {
+		display: none;
+	}
+	.pr-row.swipe-armed .pr-swl {
+		width: max(160px, calc(-1 * var(--swipe-x, 0px)));
+	}
+	.pr-swq {
+		background-color: color-mix(in oklab, var(--warn), black 22%);
+	}
+	.pr-swf {
+		background-color: var(--bad-fill, var(--bad));
+	}
+
+	/* the process page */
+	.pr-pin {
+		--ps-face: rgb(from var(--t1) r g b/4%);
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		display: flex;
+		flex-direction: column;
+		background: var(--tv-bg);
+		&.pr-in {
+			animation: prPush 0.5s spring(500ms, 0) both;
+		}
+		.ps-val {
+			max-width: 72%;
+		}
+	}
+	.pr-ph {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 56px;
+		padding: 0 6px;
+		--pr-pmore: 44px;
+	}
+	/* as wide as ⋯ at the other end: the title stays centred */
+	.pr-phs {
+		flex: none;
+		width: var(--pr-pmore);
+	}
+	.pr-pt {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+	}
+	.pr-pn {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 550 17px/22px var(--sans);
+		letter-spacing: -0.014em;
+		color: var(--t1);
+	}
+	.pr-ps {
+		font: 400 12px/16px var(--sans);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+	}
+	.pr-pmore {
+		flex: none;
+		width: var(--pr-pmore);
+		height: var(--pr-pmore);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: var(--ctl-r-touch);
+		color: var(--t2);
+	}
+	.pr-pscroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding-bottom: var(--bp-clear);
+	}
+	.pr-pcard {
+		position: relative;
+		height: 112px;
+		margin: 4px 12px 0;
+		border-radius: 18px;
+		background-color: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		overflow: hidden;
+		.pr-trace {
+			position: absolute;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			height: 64px;
+			color: var(--accent);
+		}
+	}
+	.pr-pch {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		padding: 12px 16px 0;
+	}
+	.pr-pcl {
+		font: 400 var(--tp-meta, 13px) / 16px var(--sans);
+		color: var(--t3);
+	}
+	.pr-pcv {
+		font: 500 22px/26px var(--sans);
+		color: var(--t1);
+		font-variant-numeric: tabular-nums;
+	}
+	.pr-pcmdh {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin-right: 16px;
+		.ps-section {
+			margin-bottom: 0;
+		}
+	}
+	.pr-copy {
+		height: 44px;
+		margin-top: 8px;
+		padding: 0 12px;
+		font: 500 var(--tp-text, 15px) / 20px var(--sans);
+		color: var(--accent-ink);
+		-stencil-vibrancy: none;
+	}
+	.pr-pcmd {
+		margin: 4px 12px 0;
+		padding: 12px 16px;
+		border-radius: 14px;
+		background-color: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font: 400 13px/19px var(--sans);
+		color: var(--t2);
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
+	.pr-pin.gone .pr-pcard {
+		opacity: 0.5;
+	}
+
+}
+
+@keyframes prPush {
+	from {
+		transform: translateX(100%);
+	}
+	to {
+		transform: none;
+	}
+}
+
+@keyframes prFade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
 }

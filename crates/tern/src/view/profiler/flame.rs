@@ -491,7 +491,10 @@ impl Painted for Canvas {
 	}
 
 	/// Never culled: painting keeps the graph's size and animation current.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
@@ -535,7 +538,7 @@ fn label_text(profile: &Profile, label: Label) -> String {
 /// Paints `f` into the content box of `cx`.
 #[expect(clippy::too_many_lines, reason = "one pass over the visible tree")]
 fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
-	let content = cx.content;
+	let content = cx.content.raw();
 	f.size = content.size();
 	let (Some(profile), Some(tree)) = (f.profile.clone(), f.tree.clone()) else {
 		return;

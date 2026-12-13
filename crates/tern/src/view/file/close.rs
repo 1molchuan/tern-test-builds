@@ -193,8 +193,8 @@ pub fn show_table(app: &mut Tern, id: u64) {
 		return;
 	}
 	// Text shows until the answer.
-	if let Some(view) = app.stage.file(id) {
-		view.reset_mode_control(&mut app.ui);
+	if let Some(handle) = file_handle(app, id) {
+		handle.with_view(&mut app.ui, |ui, view| view.reset_mode_control(ui));
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,

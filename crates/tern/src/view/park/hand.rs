@@ -45,29 +45,31 @@
 //! ([`grow`]).
 //!
 //! While it is open the hand reads its panes again every [`REFRESH_MS`]: a
-//! chat is read once per version of its document ([`Chat`]).
+//! chat is read once per epoch of its document ([`Chat`]).
 
-use std::{fmt::Write as _, path::PathBuf};
+use std::{borrow::Cow, fmt::Write as _, path::PathBuf};
 
-use jiff::Timestamp;
+use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_kit::{Kbd, motion::OUT};
 use stencil_math::{Size, Vec2};
+use stencil_term::surface::EpochId;
 use stencil_ui::{
-	Event, Key, NodeId, PointerButton, Tag, TimerId, Ui,
+	Document, Event, Key, NodeId, PointerButton, TimerId,
 	css::{Length, Property as P, TransformFn},
 	gfx, ui,
 };
 
 use super::{
-	Look, Tern,
-	digest::{Chat, Digest, Reach, Receipt, Step, Tick, Went},
-	face, pile,
+	Suit, Tern,
+	digest::{Chat, Digest, Reach, Step, Tick, Went},
+	face, pile, slot,
 	table::{self, COLUMNS, Entry, Slot, Table},
 	turn,
 };
 use crate::{
 	plugins::ops::agents::chat,
+	session::{Pane, Session},
 	view::{
 		deck::{self, Deck},
 		guard, peek, stage,
@@ -200,112 +202,35 @@ impl Run {
 	}
 }
 
-/// What a card shows.
-#[derive(Clone, Debug, PartialEq)]
-struct Shown {
-	/// Its pane's name, icon and paper.
-	look:   Look,
-	/// The line under its name: its title when a code names it, else where
-	/// it works.
-	sub:    String,
-	/// What its pane is up to.
-	digest: Digest,
+/// Flight state belongs to the visible, keyed card. A change of column
+/// preserves an in-flight turn; a hidden card needs no motion state.
+#[derive(Clone, Copy)]
+struct Travel {
+	from: Flight,
+	run:  Run,
+	pos:  f32,
 }
 
-/// A card's parts.
-#[derive(Clone, Copy, Debug)]
-struct Parts {
-	/// `.pk-c`, the card itself, which turns over.
-	card:    NodeId,
-	/// The face's icon host.
-	icon:    NodeId,
-	/// Its name: a card-form title's code, else the title.
-	name:    NodeId,
-	/// How long it has been in its state.
-	at:      NodeId,
-	/// The line under the name.
-	sub:     NodeId,
-	/// The plan's boxes.
-	plan:    NodeId,
-	/// The plan's row of words.
-	step:    NodeId,
-	/// How many todos are done.
-	count:   NodeId,
-	/// The todo under way.
-	label:   NodeId,
-	/// The block's few words.
-	head:    NodeId,
-	/// Its progress.
-	percent: NodeId,
-	/// What the block is about.
-	line:    NodeId,
-	/// The trail's row.
-	trail:   NodeId,
-	/// Its ticks.
-	ticks:   NodeId,
-	/// How many calls it counts.
-	calls:   NodeId,
-	/// The context meter.
-	context: NodeId,
-	/// Its fill.
-	fill:    NodeId,
-	/// Its percent.
-	full:    NodeId,
-	/// The pane’s changes receipt.
-	receipt: NodeId,
-	/// The shut card's line.
-	sum:     NodeId,
-	/// The back's icon host.
-	bicon:   NodeId,
-	/// The back's name.
-	bname:   NodeId,
-}
-
-/// A card of the hand.
-struct Card {
-	/// The pane.
-	pane:  u64,
-	/// `.pk-hc`.
-	node:  NodeId,
-	/// Its parts.
-	parts: Parts,
-	/// What it shows; `None` before its first fill.
-	shown: Option<Shown>,
-	/// Its place on the table.
-	slot:  Slot,
-	/// How many lines its block gives what it is about ([`lines`]).
-	lines: u8,
-	/// Its way from the pile.
-	from:  Flight,
-	/// Its move along that way.
-	run:   Run,
-	/// 0 in the pile … 1 in its place.
-	pos:   f32,
+#[derive(Clone, Copy)]
+enum HandAction {
+	LookDue,
+	Refresh,
+	Resized,
+	ClearDeal,
+	Hover(u64, bool),
+	Press(u64),
+	Key(Key),
+	Close,
 }
 
 /// What the hand keeps of a pane's chat between reads.
 struct Read {
-	/// The pane.
-	pane:    u64,
-	/// The version of its document `chat` was read at.
-	version: Option<u64>,
+	/// The document epoch `chat` was read at.
+	epoch: Option<EpochId>,
 	/// Where its agent works.
-	cwd:     PathBuf,
+	cwd:   PathBuf,
 	/// What its chat says.
-	chat:    Chat,
-}
-
-/// A column's head.
-#[derive(Clone, Copy, Debug, Default)]
-struct Head {
-	/// `.pk-col`.
-	node:  NodeId,
-	/// How many cards it holds.
-	count: NodeId,
-	/// How many of them it leaves out.
-	more:  NodeId,
-	/// `.pk-slot`, where an empty column's cards would go.
-	slot:  NodeId,
+	chat:  Chat,
 }
 
 /// The hand's views and state.
@@ -313,21 +238,6 @@ struct Head {
 pub(super) struct Hand {
 	/// `.pk-hand`.
 	root:     NodeId,
-	/// `.pk-away`, the scrim over the stage.
-	away:     NodeId,
-	/// `.pk-table`, the stage's box.
-	table:    NodeId,
-	/// `.pk-tz`, the table's zoomed layer: what is on it is in its px.
-	layer:    NodeId,
-	/// `.pk-heads`, the columns' heads.
-	heads_at: NodeId,
-	/// The heads, in [`COLUMNS`]'s order.
-	heads:    [Head; 5],
-	/// `.pk-cards`, the cards' layer.
-	cards_at: NodeId,
-	/// `.pk-look`, the preview: its box, its caption's name and place, and
-	/// its picture.
-	look:     [NodeId; 4],
 	/// The card the pointer is on.
 	over:     Option<u64>,
 	/// The pane the preview shows.
@@ -353,14 +263,15 @@ pub(super) struct Hand {
 	/// The height →← keep to over several columns (the table's px): the
 	/// top of the card they set off from.
 	level:    Option<f32>,
-	/// The cards, in the tableau's order.
-	cards:    Vec<Card>,
+	/// The deck's digests in tableau order, including panes beyond the
+	/// visible slots: keyboard navigation and re-dealing need them too.
+	cards:    Vec<(u64, Digest)>,
 	/// What it is laid out for.
 	geometry: Geometry,
 	/// The cards' places.
 	laid:     Table,
 	/// The chats read.
-	reads:    Vec<Read>,
+	reads:    HashMap<u64, Read>,
 	/// The next read of the panes.
 	refresh:  Option<TimerId>,
 	/// The end of the deal's settling.
@@ -400,7 +311,7 @@ impl Hand {
 
 	/// The cards' panes, in the tableau's order.
 	pub(super) fn panes(&self) -> impl Iterator<Item = u64> + '_ {
-		self.cards.iter().map(|c| c.pane)
+		self.cards.iter().map(|&(pane, _)| pane)
 	}
 
 	/// The pane currently shown in the preview, or waiting for its first image.
@@ -410,8 +321,23 @@ impl Hand {
 
 	/// The column pane `pane`'s card stands in.
 	pub(super) fn group(&self, pane: u64) -> Option<Group> {
-		let card = self.cards.iter().find(|c| c.pane == pane)?;
-		Some(card.shown.as_ref()?.digest.group)
+		self.cards.iter().find(|c| c.0 == pane).map(|c| c.1.group)
+	}
+
+	fn layer(&self, doc: &Document) -> NodeId {
+		slot(doc, slot(doc, self.root, "pk-table"), "pk-tz")
+	}
+
+	fn cards_layer(&self, doc: &Document) -> NodeId {
+		slot(doc, self.layer(doc), "pk-cards")
+	}
+
+	fn positions(&self) -> impl Iterator<Item = (u64, Group, Slot)> + '_ {
+		self
+			.cards
+			.iter()
+			.zip(&self.laid.slots)
+			.map(|((pane, digest), &slot)| (*pane, digest.group, slot))
 	}
 }
 
@@ -419,14 +345,14 @@ impl Hand {
 pub(super) fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let ui = &mut app.ui;
-	let r = ui!(ui, panel =>
-		<div class="pk-hand" tabindex="-1" aria-label={tr!("blocks.park.parked_panes")} on:keydown={keydown}>
-			<div ref=away class="pk-away" title={tr!("blocks.park.back_to_the_terminal_esc")}
-				on:click={|app: &mut Tern, _| close(app)}/>
-			<div ref=table class="pk-table">
-				<div ref=layer class="pk-tz">
-					<div ref=heads class="pk-heads" aria-hidden="true"/>
-					<div ref=cards class="pk-cards" role="listbox" aria-label={tr!("blocks.park.parked_panes")}/>
+	let root = ui!(retain ui, panel =>
+		<div class="pk-hand" tabindex="-1" aria-label={tr!("blocks.park.parked_panes")}
+			on:keydown={|doc, ev| keydown(doc, ev)}>
+			<div class="pk-away" title={tr!("blocks.park.back_to_the_terminal_esc")} on:click={HandAction::Close}/>
+			<div class="pk-table">
+				<div class="pk-tz">
+					<div class="pk-heads" aria-hidden="true"/>
+					<div class="pk-cards" role="listbox" aria-label={tr!("blocks.park.parked_panes")}/>
 					<div class="pk-keys" aria-hidden="true">
 						<span><Kbd key="←"/><Kbd key="→"/>{tr!("blocks.park.column")}</span>
 						<span><Kbd key="↑"/><Kbd key="↓"/>{tr!("blocks.park.card")}</span>
@@ -434,40 +360,46 @@ pub(super) fn mount(app: &mut Tern) {
 						<span><Kbd key="⌫"/>{tr!("blocks.park.close_pane")}</span>
 						<span><Kbd key="esc"/>{tr!("blocks.park.put_away")}</span>
 					</div>
-					<div ref=look class="pk-look" aria-hidden="true">
-						<div class="pk-lc"><b ref=lookname/><span ref=lookplace/></div>
-						<div ref=lookpic class="pk-lp"/>
-					</div>
+					<div class="pk-look" aria-hidden="true"/>
 				</div>
 			</div>
 		</div>
 	);
-	stencil_kit::focus::contain(ui, r.root);
-	let mut heads = [Head::default(); 5];
-	for (head, group) in heads.iter_mut().zip(COLUMNS) {
-		let h = ui!(ui, r.heads =>
-			<div class="pk-col">
-				<i class="pk-cd"/>
-				<span class="pk-ch">{group.heading()}</span>
-				<span ref=more class="pk-cm"/>
-				<span ref=count class="pk-cn"/>
-			</div>
-		);
-		let slot = ui!(ui, r.heads => <div class="pk-slot"/>).root;
-		for node in [h.root, slot] {
-			ui.set_attr(node, "data-group", group.key());
-		}
-		*head = Head { node: h.root, count: h.count, more: h.more, slot };
-	}
-	let hand = &mut app.park.hand;
-	hand.root = r.root;
-	hand.away = r.away;
-	hand.table = r.table;
-	hand.layer = r.layer;
-	hand.heads_at = r.heads;
-	hand.heads = heads;
-	hand.cards_at = r.cards;
-	hand.look = [r.look, r.lookname, r.lookplace, r.lookpic];
+	ui.set_focus_boundary(root, true);
+	ui.on_action(root, move |doc, &action: &HandAction| {
+		crate::view::defer(doc, move |app| match action {
+			HandAction::LookDue => {
+				let hand = &mut app.park.hand;
+				hand.look_due = None;
+				if hand.open {
+					let target = hand.over.or(hand.selected);
+					look(app, target);
+				}
+			},
+			HandAction::Refresh => {
+				app.park.hand.refresh = None;
+				if app.park.hand.open {
+					render(app);
+					refresh_later(app);
+				}
+			},
+			HandAction::Resized => {
+				if app.park.hand.open {
+					render(app);
+				}
+			},
+			HandAction::ClearDeal => {
+				app.park.hand.settle = None;
+				app.ui.remove_class(root, "deal");
+			},
+			HandAction::Hover(pane, on) => hover(app, pane, on),
+			HandAction::Press(pane) => press(app, pane),
+			HandAction::Key(key) => keydown_deferred(app, key),
+			HandAction::Close => close(app),
+		});
+		true
+	});
+	app.park.hand.root = root;
 }
 
 // ------------------------------------------------------------ opening
@@ -484,7 +416,7 @@ pub(super) fn open(app: &mut Tern, deal: bool) {
 	hand.selected = None;
 	hand.picked = [None; 5];
 	hand.level = None;
-	sync(app);
+	render(app);
 	let root = app.park.hand.root;
 	app.ui.focus(root);
 	refresh_later(app);
@@ -503,34 +435,35 @@ fn start(app: &mut Tern, deal: bool) {
 		(true, true) => FLIGHT_MS,
 		(true, false) => LEAVE_MS,
 	};
+	let layer = hand.cards_layer(&app.ui);
+	let n = app.ui.children(layer).len();
 	#[expect(clippy::cast_precision_loss, reason = "a deck's cards")]
-	let stagger = STAGGER_MS.min(DEAL_MS / hand.cards.len().max(1) as f64);
+	let stagger = STAGGER_MS.min(DEAL_MS / n.max(1) as f64);
 	hand.scrim = Run { from: hand.pos, start: now, ms };
-	for (i, card) in hand.cards.iter_mut().enumerate() {
+	for i in 0..n {
+		let node = app.ui.children(layer)[i];
+		let Some(card) = app.ui.state_mut::<Travel>(node) else {
+			continue;
+		};
 		#[expect(clippy::cast_precision_loss, reason = "a deck's cards")]
 		let delay = if open { stagger * i as f64 } else { 0.0 };
 		card.run = Run { from: card.pos, start: now + delay, ms };
 	}
 	hand.moving = true;
-	if let Some(timer) = hand.settle.take() {
-		app.ui.cancel_timer(timer);
-	}
 	let root = hand.root;
+	if let Some(timer) = hand.settle.take() {
+		app.ui.cancel_timer_for(root, timer);
+	}
 	app.ui.toggle_class(root, "deal", deal && open);
 	app.ui.remove_class(root, "at-rest");
 	if deal && open {
 		// The preview rises in with the cards rather than popping in once
 		// the last has landed.
 		if let Some(timer) = app.park.hand.look_due.take() {
-			app.ui.cancel_timer(timer);
+			app.ui.cancel_timer_for(root, timer);
 		}
-		let timer = app.ui.after(LOOK_IN_MS, |app: &mut Tern| {
-			app.park.hand.look_due = None;
-			let hand = &app.park.hand;
-			if hand.open {
-				let target = hand.over.or(hand.selected);
-				look(app, target);
-			}
+		let timer = app.ui.after_for(root, LOOK_IN_MS, move |doc| {
+			doc.emit(root, HandAction::LookDue);
 		});
 		app.park.hand.look_due = Some(timer);
 	}
@@ -539,15 +472,12 @@ fn start(app: &mut Tern, deal: bool) {
 
 /// Reads the panes again in [`REFRESH_MS`], while the hand stays open.
 fn refresh_later(app: &mut Tern) {
+	let root = app.park.hand.root;
 	if let Some(timer) = app.park.hand.refresh.take() {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(root, timer);
 	}
-	let timer = app.ui.after(REFRESH_MS, |app: &mut Tern| {
-		app.park.hand.refresh = None;
-		if app.park.hand.open {
-			sync(app);
-			refresh_later(app);
-		}
+	let timer = app.ui.after_for(root, REFRESH_MS, move |doc| {
+		doc.emit(root, HandAction::Refresh);
 	});
 	app.park.hand.refresh = Some(timer);
 }
@@ -582,10 +512,9 @@ pub(super) fn resized(app: &mut Tern) {
 	if !app.park.hand.open {
 		return;
 	}
-	app.ui.after(0.0, |app: &mut Tern| {
-		if app.park.hand.open {
-			sync(app);
-		}
+	let root = app.park.hand.root;
+	app.ui.after_layout(root, move |doc| {
+		doc.emit(root, HandAction::Resized);
 	});
 }
 
@@ -599,18 +528,26 @@ pub(super) fn tick(app: &mut Tern, now: f64) -> bool {
 	let to = f32::from(u8::from(hand.open));
 	let (pos, mut there) = hand.scrim.at(to, now);
 	hand.pos = pos;
-	for card in &mut hand.cards {
+	let layer = hand.cards_layer(ui);
+	for i in 0..ui.children(layer).len() {
+		let node = ui.children(layer)[i];
+		let Some(card) = ui.state_mut::<Travel>(node) else {
+			continue;
+		};
 		let (pos, landed) = card.run.at(to, now);
 		there &= landed;
 		if pos != card.pos {
 			card.pos = pos;
-			fly(ui, card);
+			let travel = *card;
+			fly(ui, node, travel);
 		}
 	}
 	let shown = hand.is_open();
 	ui.toggle_class(hand.root, "open", shown);
-	ui.style(hand.away).set(P::Opacity, pos);
-	ui.style(hand.heads_at).set(P::Opacity, pos);
+	let away = slot(ui, hand.root, "pk-away");
+	let heads = slot(ui, hand.layer(ui), "pk-heads");
+	ui.style(away).set(P::Opacity, pos);
+	ui.style(heads).set(P::Opacity, pos);
 	pile::away(app, shown);
 	if !there {
 		return true;
@@ -627,19 +564,19 @@ pub(super) fn tick(app: &mut Tern, now: f64) -> bool {
 /// Shows `card` where its flight has it: on its way from the pile, back up
 /// in its paper's color, then turning over to its face ([`TURN`], `.up`
 /// once that shows) and landed (`.landed`).
-fn fly(ui: &mut Ui<Tern>, card: &Card) {
+fn fly(ui: &mut Document, node: NodeId, card: Travel) {
 	let p = card.pos;
 	let landed = p >= 1.0;
 	if landed {
-		ui.style(card.node).clear(P::Transform);
+		ui.style(node).clear(P::Transform);
 	} else {
-		ui.style(card.node).set(P::Transform, card.from.at(p));
+		ui.style(node).set(P::Transform, card.from.at(p));
 	}
 	let over = 1.0 - ((p - TURN.0) / (TURN.1 - TURN.0)).clamp(0.0, 1.0);
-	// Smoothstep: the turn eases in and out of the flight.
-	turn::draw(ui, card.parts.card, over * over * (3.0 - 2.0 * over));
-	ui.toggle_class(card.node, "up", over < 0.5);
-	ui.toggle_class(card.node, "landed", landed);
+	let paper = slot(ui, node, "pk-c");
+	turn::draw(ui, paper, over * over * (3.0 - 2.0 * over));
+	ui.toggle_class(node, "up", over < 0.5);
+	ui.toggle_class(node, "landed", landed);
 }
 
 /// Every card is in its place; its meters finish filling.
@@ -651,9 +588,8 @@ fn landed(app: &mut Tern) {
 	let target = hand.over.or(hand.selected);
 	look(app, target);
 	if app.ui.has_class(root, "deal") {
-		let timer = app.ui.after(SETTLE_MS, move |app: &mut Tern| {
-			app.park.hand.settle = None;
-			app.ui.remove_class(root, "deal");
+		let timer = app.ui.after_for(root, SETTLE_MS, move |doc| {
+			doc.emit(root, HandAction::ClearDeal);
 		});
 		app.park.hand.settle = Some(timer);
 	}
@@ -668,16 +604,20 @@ fn closed(app: &mut Tern) {
 	hand.dealt = false;
 	hand.selected = None;
 	hand.over = None;
-	ui.clear_painted(hand.look[3]);
-	for card in std::mem::take(&mut hand.cards) {
-		ui.remove(card.node);
+	let preview = slot(ui, hand.layer(ui), "pk-look");
+	if let Some(&picture) = ui.children(preview).last() {
+		ui.clear_painted(picture);
 	}
+	hand.cards.clear();
+	hand.laid = Table::default();
+	place_cards(ui, &app.session, hand, &park.pile);
 	hand.reads.clear();
+	let root = hand.root;
 	for timer in [hand.refresh.take(), hand.settle.take(), hand.look_due.take()]
 		.into_iter()
 		.flatten()
 	{
-		ui.cancel_timer(timer);
+		ui.cancel_timer_for(root, timer);
 	}
 	for class in ["open", "deal", "at-rest"] {
 		ui.remove_class(hand.root, class);
@@ -688,114 +628,52 @@ fn closed(app: &mut Tern) {
 
 // ------------------------------------------------------------ reading
 
-/// A parked pane as the hand read it.
-struct Seen {
-	/// The pane.
-	pane:  u64,
-	/// What its card shows.
-	shown: Shown,
-	/// When it came into its state.
-	since: Option<Timestamp>,
-	/// Its place in the deck.
-	deck:  usize,
-}
-
-/// Reads the current session's parked panes, in the tableau's order: by
-/// column, the longest at it first while under way, the most recent first
-/// once stopped, then as they were parked.
-fn read(app: &mut Tern) -> Vec<Seen> {
+/// Read every pane for layout and navigation, but parse a chat only once
+/// per document epoch and working directory. Stable sorting preserves deck
+/// order for equal timestamps.
+pub(super) fn render(app: &mut Tern) {
+	sync_geometry(app);
 	let now = stencil_time::clock::now();
 	let Tern { session: s, park, .. } = app;
 	let hand = &mut park.hand;
-	let parked: Vec<u64> = s.park().cards().collect();
-	hand.reads.retain(|r| parked.contains(&r.pane));
-	let mut seen = Vec::with_capacity(parked.len());
-	for (deck, &pane) in parked.iter().enumerate() {
-		let Some(p) = s.pane(pane) else {
-			continue;
-		};
-		let read = chat(p).map(|surface| {
+	let deck = s.park();
+	hand.reads.retain(|pane, _| deck.holds(*pane));
+	hand.cards.clear();
+	for pane in deck.cards() {
+		let Some(p) = s.pane(pane) else { continue };
+		let digest = if let Some(surface) = chat(p) {
 			let doc = surface.doc();
-			let at = hand
-				.reads
-				.iter()
-				.position(|r| r.pane == pane)
-				.unwrap_or_else(|| {
-					hand.reads.push(Read {
-						pane,
-						version: None,
-						cwd: PathBuf::new(),
-						chat: Chat::default(),
-					});
-					hand.reads.len() - 1
-				});
-			let read = &mut hand.reads[at];
-			if read.cwd != p.dir.path {
+			let read = hand.reads.entry(pane).or_insert_with(|| Read {
+				epoch: None,
+				cwd:   PathBuf::new(),
+				chat:  Chat::default(),
+			});
+			let epoch = doc.epoch();
+			if read.epoch != Some(epoch) || read.cwd != p.dir.path {
 				read.cwd.clone_from(&p.dir.path);
-				read.version = None;
-			}
-			if read.version != Some(doc.version()) {
 				read.chat = Chat::read(doc, &read.cwd);
-				read.version = Some(doc.version());
+				read.epoch = Some(epoch);
 			}
-			at
-		});
-		let digest = Digest::of(s, p, read.map(|at| &hand.reads[at].chat), now);
-		let look = Look::of(s, p);
-		let sub = if look.code.is_some() {
-			look.title.clone()
+			Digest::of(s, p, Some(&read.chat), now)
 		} else {
-			s.place(p).label
+			Digest::of(s, p, None, now)
 		};
-		let since = digest.since;
-		seen.push(Seen { pane, shown: Shown { look, sub, digest }, since, deck });
+		hand.cards.push((pane, digest));
 	}
-	seen.sort_by(|a, b| {
-		let (ga, gb) = (a.shown.digest.group, b.shown.digest.group);
-		let by_time = if ga.under_way() {
-			a.since.cmp(&b.since)
-		} else {
-			b.since.cmp(&a.since)
-		};
-		table::column(ga)
-			.cmp(&table::column(gb))
-			.then(by_time)
-			.then(a.deck.cmp(&b.deck))
+	hand.cards.sort_by(|(_, a), (_, b)| {
+		table::column(a.group)
+			.cmp(&table::column(b.group))
+			.then_with(|| {
+				if a.group.under_way() {
+					a.since.cmp(&b.since)
+				} else {
+					b.since.cmp(&a.since)
+				}
+			})
 	});
-	seen
-}
-
-// ------------------------------------------------------------ sync
-
-/// Syncs the hand with the deck: reads the panes, mounts new cards, drops
-/// gone ones, fills those whose panes changed and lays the table out.
-pub(super) fn sync(app: &mut Tern) {
-	sync_geometry(app);
-	let seen = read(app);
-	let old = std::mem::take(&mut app.park.hand.cards);
-	let (mut kept, gone): (Vec<Card>, Vec<Card>) = old
-		.into_iter()
-		.partition(|c| seen.iter().any(|s| s.pane == c.pane));
-	for card in gone {
-		app.ui.remove(card.node);
-	}
-	let mut cards = Vec::with_capacity(seen.len());
-	for seen in seen {
-		let mut card = match kept.iter().position(|c| c.pane == seen.pane) {
-			Some(at) => kept.swap_remove(at),
-			None => mount_card(app, seen.pane),
-		};
-		if card.shown.as_ref() != Some(&seen.shown) {
-			fill(&mut app.ui, &card, &seen.shown);
-			card.shown = Some(seen.shown);
-		}
-		cards.push(card);
-	}
-	let hand = &mut app.park.hand;
-	hand.cards = cards;
 	// Keep the selection on its card, or start in the leftmost occupied column.
 	if hand.selected.is_none_or(|pane| hand.group(pane).is_none()) {
-		hand.selected = hand.cards.first().map(|c| c.pane);
+		hand.selected = hand.cards.first().map(|c| c.0);
 	}
 	if let Some(pane) = hand.selected
 		&& let Some(group) = hand.group(pane)
@@ -803,17 +681,12 @@ pub(super) fn sync(app: &mut Tern) {
 		hand.picked[table::column(group)] = Some(pane);
 	}
 	lay(app);
-	if let Some(pane) = app.park.hand.looking
-		&& app.park.hand.group(pane).is_none()
-	{
-		look(app, None);
-	}
 }
 
 /// Measures the stage and the zoom, and sizes the table for them.
 fn sync_geometry(app: &mut Tern) {
-	let panel = app.ui.rect(app.regions.panel);
-	let s = app.ui.rect(app.stage.root());
+	let panel = app.ui.rect(app.regions.panel).raw();
+	let s = app.ui.rect(app.stage.root()).raw();
 	let ui_zoom = zoom::factor(app).max(0.01);
 	let geometry = Geometry {
 		origin: panel.origin(),
@@ -826,7 +699,8 @@ fn sync_geometry(app: &mut Tern) {
 	}
 	hand.geometry = geometry;
 	let size = geometry.table();
-	let (table, layer) = (hand.table, hand.layer);
+	let table = slot(&app.ui, hand.root, "pk-table");
+	let layer = hand.layer(&app.ui);
 	let stage = geometry.stage;
 	app.ui
 		.style(table)
@@ -879,321 +753,264 @@ fn height(digest: &Digest, lines: u8) -> f32 {
 	height
 }
 
-/// Places the cards and column headings.
+/// Re-deal from the same domain digests when the selection changes. Hidden
+/// entries still participate in navigation but don't keep a card subtree.
 fn lay(app: &mut Tern) {
-	let hand = &mut app.park.hand;
+	let Tern { ui, session, park, .. } = app;
+	let hand = &mut park.hand;
 	let stage = hand.geometry.table();
-	let counts = COLUMNS.map(|group| {
-		let shown = hand.cards.iter().filter_map(|card| card.shown.as_ref());
-		shown.filter(|shown| shown.digest.group == group).count()
-	});
-	let (_, wide) = table::columns(stage.w, counts);
-	for card in &mut hand.cards {
-		card.lines = card.shown.as_ref().map_or(1, |shown| {
-			lines(&shown.digest.line, [&shown.look.label, &shown.look.title], wide)
-		});
+	let mut counts = [0; 5];
+	for (_, digest) in &hand.cards {
+		counts[table::column(digest.group)] += 1;
 	}
-	let hand = &app.park.hand;
-	let entries: Vec<Entry> = hand
+	let (_, wide) = table::columns(stage.w, counts);
+	let entries: Vec<_> = hand
 		.cards
 		.iter()
-		.filter_map(|card| {
-			let digest = &card.shown.as_ref()?.digest;
-			Some(Entry { pane: card.pane, group: digest.group, height: height(digest, card.lines) })
+		.map(|(pane, digest)| {
+			let pane = *pane;
+			let p = session.pane(pane).expect("parked pane");
+			let n = if digest.line.is_empty() {
+				0
+			} else {
+				let label = p.label();
+				let title = p.mark().map_or(label.as_str(), |m| m.title);
+				lines(&digest.line, [&label, title], wide)
+			};
+			Entry { pane, group: digest.group, height: height(digest, n) }
 		})
 		.collect();
-	let laid = table::deal(stage, &entries, hand.picked);
-	place_cards(app, &laid);
-	place_heads(app, &laid);
-	mark(app);
-	app.park.hand.laid = laid;
-	draw_look(app);
-}
-
-/// Stands every card in its slot of `laid`, and sets its way from the
-/// pile.
-fn place_cards(app: &mut Tern, laid: &Table) {
-	let g = app.park.hand.geometry;
-	app.ui
-		.toggle_class(app.park.hand.table, "narrow", laid.width < NARROW);
-	for at in 0..app.park.hand.cards.len() {
-		let Some(&slot) = laid.slots.get(at) else {
-			continue;
-		};
-		let pane = app.park.hand.cards[at].pane;
-		// Its bottom center in its place (viewport px), which it turns and
-		// scales about.
-		let base = Vec2::new(
-			g.origin.x + g.stage.x + (slot.left + laid.width / 2.0) * g.zoom,
-			g.origin.y + g.stage.y + (slot.top + slot.height) * g.zoom,
-		);
-		let from = pile::spot(app, pane).map_or(Flight::RISING, |(spot, turn, width)| Flight {
-			by: (spot - base) / g.zoom,
-			turn,
-			scale: width / (laid.width * g.zoom).max(1.0),
-		});
-		let Tern { ui, park, .. } = app;
-		let card = &mut park.hand.cards[at];
-		card.slot = slot;
-		card.from = from;
-		ui.style(card.node)
-			.set(P::Left, slot.left)
-			.set(P::Top, slot.top)
-			.set(P::Width, laid.width)
-			.set(P::Height, slot.height)
-			.set(P::ZIndex, i32::try_from(at).unwrap_or(i32::MAX));
-		ui.toggle_class(card.node, "shut", !slot.open);
-		ui.toggle_class(card.node, "out", !slot.shown);
-		ui.toggle_class(card.node, "pk-l0", card.lines == 0);
-		ui.toggle_class(card.node, "pk-l2", card.lines == 2);
-		fly(ui, card);
+	hand.laid = table::deal(stage, &entries, hand.picked);
+	let table = slot(ui, hand.root, "pk-table");
+	ui.toggle_class(table, "narrow", hand.laid.width < NARROW);
+	place_cards(ui, session, hand, &park.pile);
+	place_heads(ui, hand);
+	// A crowded column can retire the hovered slot without a pointer-leave.
+	// Keep the preview on the surviving selection in that case.
+	if let Some(pane) = hand.over
+		&& !hand
+			.positions()
+			.any(|(id, _, place)| id == pane && place.shown)
+	{
+		hand.over = None;
+	}
+	if let Some(pane) = hand.looking
+		&& !hand
+			.positions()
+			.any(|(id, _, place)| id == pane && place.shown)
+	{
+		let target = hand.over.or(hand.selected);
+		look(app, target);
+	} else {
+		draw_look(app);
 	}
 }
 
-/// Puts the columns' heads over `laid`'s columns, with their counts.
-fn place_heads(app: &mut Tern, laid: &Table) {
-	let Tern { ui, park, .. } = app;
-	for (head, column) in park.hand.heads.iter().zip(&laid.columns) {
-		ui.toggle_class(head.node, "off", !column.shown);
-		ui.toggle_class(head.node, "none", column.cards == 0);
-		ui.toggle_class(head.slot, "off", !column.shown || column.cards > 0);
-		if !column.shown {
-			continue;
-		}
-		ui.style(head.node)
-			.set(P::Left, column.left)
-			.set(P::Width, laid.width);
-		ui.style(head.slot)
-			.set(P::Left, column.left)
-			.set(P::Width, laid.width);
-		ui.set_text(head.count, &column.cards.to_string());
-		let more = if column.hidden > 0 {
-			format!("{} more", column.hidden)
-		} else {
-			String::new()
-		};
-		ui.set_text(head.more, &more);
-	}
-}
-
-// ------------------------------------------------------------ cards
-
-/// Mounts pane `pane`'s card: its face (`.pk-fr`) and its back (`.pk-bk`).
-/// A card joining a hand already dealt stands in its place at once.
-fn mount_card(app: &mut Tern, pane: u64) -> Card {
-	let layer = app.park.hand.cards_at;
-	let dealt = app.park.hand.dealt;
-	let ui = &mut app.ui;
-	let r = ui!(ui, layer =>
-		<div class="pk-hc" role="option" aria-selected="false"
-			on:pointerenter={move |app: &mut Tern, _| hover(app, pane, true)}
-			on:pointerleave={move |app: &mut Tern, _| hover(app, pane, false)}
-			on:click={move |app: &mut Tern, ev: &mut Event| {
-				if ev.button == PointerButton::Primary {
-					ev.stop();
-					press(app, pane);
-				}
-			}}>
-			<div ref=card class="pk-c">
-				<div class="pk-fr pk-tf">
-					<div class="pk-th">
-						<span ref=icon class="pk-ti"/>
-						<span ref=name class="pk-n"/>
-						<span ref=at class="pk-at"/>
-					</div>
-					<div ref=sub class="pk-tt"/>
-					<div ref=sum class="pk-sum"/>
-					<div ref=plan class="pk-plan" aria-hidden="true"/>
-					<div ref=step class="pk-step"><b ref=count/><span ref=label/></div>
-					<div class="pk-now">
-						<div class="pk-nh"><span ref=head/><span ref=percent class="pk-np"/></div>
-						<div ref=line class="pk-nl"/>
-					</div>
-					<div ref=trail class="pk-trail">
-						<span ref=ticks class="pk-ticks" aria-hidden="true"/>
-						<span ref=calls class="pk-calls"/>
-					</div>
-					<div ref=context class="pk-ctx">
-						<span class="pk-cx">{tr!("blocks.park.ctx")}</span>
-						<span class="pk-cb"><i ref=fill/></span>
-						<span ref=full class="pk-cp"/>
-					</div>
-					<div ref=receipt class="pk-receipt"/>
+fn place_heads(doc: &mut Document, hand: &Hand) {
+	let layer = slot(doc, hand.layer(doc), "pk-heads");
+	let columns = &hand.laid.columns;
+	ui!(patch doc, layer =>
+		<div>
+			for (group, column) in COLUMNS.into_iter().zip(columns), key = group.key() {
+				<div class="pk-col" data-group={group.key()} class:off={!column.shown} class:none={column.cards == 0}>
+					<i class="pk-cd"/>
+					<span class="pk-ch">{group.heading()}</span>
+					<span class="pk-cm">{(column.hidden > 0).then(|| format!("{} more", column.hidden))}</span>
+					<span class="pk-cn">{column.cards}</span>
 				</div>
-				<div class="pk-bk pk-tb" aria-hidden="true">
-					<span ref=bicon class="pk-ic"/>
-					<span ref=bname class="pk-n"/>
-				</div>
-			</div>
+			}
+			for (group, column) in COLUMNS.into_iter().zip(columns), key = group.key() {
+				<div class="pk-slot" data-group={group.key()} class:off={!column.shown || column.cards > 0}/>
+			}
 		</div>
 	);
-	let parts = Parts {
-		card:    r.card,
-		icon:    r.icon,
-		name:    r.name,
-		at:      r.at,
-		sub:     r.sub,
-		plan:    r.plan,
-		step:    r.step,
-		count:   r.count,
-		label:   r.label,
-		head:    r.head,
-		percent: r.percent,
-		line:    r.line,
-		trail:   r.trail,
-		ticks:   r.ticks,
-		calls:   r.calls,
-		context: r.context,
-		fill:    r.fill,
-		full:    r.full,
-		receipt: r.receipt,
-		sum:     r.sum,
-		bicon:   r.bicon,
-		bname:   r.bname,
-	};
-	Card {
-		pane,
-		node: r.root,
-		parts,
-		shown: None,
-		slot: Slot::default(),
-		lines: 1,
-		from: Flight::RISING,
-		run: Run::default(),
-		pos: f32::from(u8::from(dealt)),
+	for (i, column) in columns.iter().enumerate() {
+		if column.shown {
+			for at in [i, i + columns.len()] {
+				let node = doc.children(layer)[at];
+				doc.style(node)
+					.set(P::Left, column.left)
+					.set(P::Width, hand.laid.width);
+			}
+		}
 	}
 }
 
-/// Shows `shown` on `card`, in place of what it showed.
-fn fill(ui: &mut Ui<Tern>, card: &Card, shown: &Shown) {
-	let (parts, before) = (card.parts, card.shown.as_ref());
-	let (look, digest) = (&shown.look, &shown.digest);
-	if before.is_none_or(|b| (&b.look.icon, &b.look.code) != (&look.icon, &look.code)) {
-		for host in [parts.icon, parts.bicon] {
-			ui.clear_children(host);
-		}
-		let tile = Deck { cards: vec![look.icon], ..Deck::default() };
-		deck::mount(ui, parts.icon, &tile, None);
-		deck::face(ui, parts.bicon, &look.icon);
-		ui.toggle_class(parts.card, "marked", look.code.is_some());
-	}
-	let name = look.code.as_deref().unwrap_or(&look.title);
-	ui.set_text(parts.name, name);
-	ui.set_text(parts.bname, name);
-	ui.set_text(parts.sub, &shown.sub);
-	ui.set_text(parts.at, &digest.at);
-	ui.set_attr(card.node, "data-group", digest.group.key());
-	for suit in super::Suit::ALL {
-		ui.toggle_class(parts.card, suit.class(), suit == look.suit);
-	}
-	// The plan: a box a todo, then how many are done and the one under way.
-	let plan = &digest.plan;
-	if before.is_none_or(|b| b.digest.plan.steps != plan.steps) {
-		ui.clear_children(parts.plan);
-		for step in &plan.steps {
-			let node = ui.create(Tag::I);
-			ui.add_class(node, match step {
-				Step::Done => "d",
-				Step::Now => "n",
-				Step::Todo => "t",
-			});
-			ui.append(parts.plan, node);
-		}
-		ui.toggle_class(parts.plan, "many", plan.steps.len() > BOXES);
-	}
-	for row in [parts.plan, parts.step] {
-		ui.toggle_class(row, "off", plan.steps.is_empty());
-	}
-	ui.set_text(parts.count, &format!("{}/{}", plan.done(), plan.steps.len()));
-	ui.set_text(parts.label, &plan.label);
-	// The block.
-	ui.set_text(parts.head, &digest.head);
-	ui.set_text(
-		parts.percent,
-		&digest
-			.percent
-			.map_or_default(|p| tr!("blocks.park.p", p = p)),
+fn place_cards(doc: &mut Document, session: &Session, hand: &Hand, pile: &pile::Pile) {
+	let layer = hand.cards_layer(doc);
+	let rows = hand
+		.cards
+		.iter()
+		.zip(&hand.laid.slots)
+		.enumerate()
+		.filter(|(_, (_, place))| place.shown)
+		.map(|(at, ((pane, digest), &place))| {
+			let p = session.pane(*pane).expect("visible parked pane");
+			(at, *pane, p, digest, place)
+		});
+	ui!(patch doc, layer =>
+		<div>
+			for (at, pane, source, digest, place) in rows, key = pane {
+				<div class="pk-hc" role="option" data-group={digest.group.key()}
+					class:shut={!place.open} class:sel={hand.selected == Some(pane)}
+					aria-selected={if hand.selected == Some(pane) { "true" } else { "false" }}
+					on:pointerenter={HandAction::Hover(pane, true)}
+					on:pointerleave={HandAction::Hover(pane, false)}
+					on:click={move |doc, ev: &mut Event| {
+						if ev.button == PointerButton::Primary {
+							ev.stop();
+							doc.emit(ev.current, HandAction::Press(pane));
+						}
+					}}>
+					{|doc, node| {
+						let width = hand.laid.width;
+						let paper = face_card(doc, node, session, source, digest, width);
+						let g = hand.geometry;
+						let base = Vec2::new(
+							g.origin.x + g.stage.x + (place.left + width / 2.0) * g.zoom,
+							g.origin.y + g.stage.y + (place.top + place.height) * g.zoom,
+						);
+						let from = pile::spot(doc, pile, pane).map_or(Flight::RISING, |(spot, turn, w)| Flight {
+							by: (spot - base) / g.zoom,
+							turn,
+							scale: w / (width * g.zoom).max(1.0),
+						});
+						let mut travel = doc.state::<Travel>(node).copied().unwrap_or(Travel {
+							from,
+							run: Run::default(),
+							pos: f32::from(u8::from(hand.dealt)),
+						});
+						travel.from = from;
+						doc.set_state(node, travel);
+						doc.style(node)
+							.set(P::Left, place.left).set(P::Top, place.top)
+							.set(P::Width, width).set(P::Height, place.height)
+							.set(P::ZIndex, i32::try_from(at).unwrap_or(i32::MAX));
+						fly(doc, node, travel);
+						paper
+					}}
+				</div>
+			}
+		</div>
 	);
-	ui.set_text(parts.line, &digest.line);
-	ui.set_attr(parts.line, "title", digest.line.clone());
-	// The trail.
-	if before.is_none_or(|b| b.digest.trail != digest.trail) {
-		ui.clear_children(parts.ticks);
-		let last = digest.trail.len().saturating_sub(1);
-		for (i, tick) in digest.trail.iter().enumerate() {
-			let node = ui.create(Tag::I);
-			ui.add_class(node, reach(*tick));
-			ui.toggle_class(node, "bad", tick.went == Went::Wrong);
-			ui.toggle_class(node, "now", i == last && tick.went == Went::Running);
-			ui.append(parts.ticks, node);
-		}
+}
+
+/// Caption shared by a visible card and the live preview, read from the pane.
+fn caption<'a>(s: &Session, p: &'a Pane, label: &'a str) -> (&'a str, Cow<'a, str>) {
+	match p.mark() {
+		Some(mark) => (mark.code, Cow::Borrowed(mark.title)),
+		None => (label, Cow::Owned(s.place(p).label)),
 	}
-	ui.toggle_class(parts.trail, "off", digest.trail.is_empty());
-	let calls = match digest.calls {
-		0 => String::new(),
-		n => tr!("blocks.park.call_count", count = n),
-	};
-	ui.set_text(parts.calls, &calls);
-	ui.toggle_class(parts.context, "off", digest.context.is_none());
-	if let Some(context) = digest.context {
-		let percent = (context * 100.0).round();
-		ui.style(parts.fill).set(P::Width, Length::Percent(percent));
-		ui.set_text(parts.full, &tr!("blocks.park.percent", percent = percent));
-		let level = match context {
-			c if c >= 0.9 => "bad",
-			c if c >= 0.75 => "warn",
-			_ => "",
-		};
-		ui.set_attr(parts.context, "data-level", level);
+}
+
+fn face_card(
+	doc: &mut Document,
+	node: NodeId,
+	s: &Session,
+	p: &Pane,
+	digest: &Digest,
+	width: f32,
+) -> NodeId {
+	let label = p.label();
+	let (name, sub) = caption(s, p, &label);
+	let mark = p.mark();
+	let title = mark.map_or(label.as_str(), |m| m.title);
+	let n = lines(&digest.line, [&label, title], width);
+	doc.toggle_class(node, "pk-l0", n == 0);
+	doc.toggle_class(node, "pk-l2", n == 2);
+	let mut spoken = format!("{label}, {}, {}", digest.group.heading(), digest.head);
+	if !digest.line.is_empty() {
+		let _ = write!(spoken, ": {}", digest.line);
 	}
-	if before.is_none_or(|b| b.digest.receipt != digest.receipt) {
-		fill_receipt(ui, parts.receipt, digest.receipt.as_deref());
-	}
-	// A shut card's line: where its plan stands, and what it is at.
+	doc.set_attr(node, "aria-label", spoken);
+
+	let suit = Suit::of(p);
+	let icon = deck::Card { mark: None, ..deck::Card::of(s, p) };
+	let tile = Deck { cards: vec![icon], ..Deck::default() };
+	let plan = &digest.plan;
+	let done = (!plan.steps.is_empty()).then(|| format!("{}/{}", plan.done(), plan.steps.len()));
 	let at = if digest.line.is_empty() {
 		&digest.head
 	} else {
 		&digest.line
 	};
-	let sum = if plan.steps.is_empty() {
-		at.clone()
-	} else {
-		format!("{}/{} · {at}", plan.done(), plan.steps.len())
-	};
-	ui.set_text(parts.sum, &sum);
-	let mut label = format!("{}, {}, {}", look.label, digest.group.heading(), digest.head);
-	if !digest.line.is_empty() {
-		let _ = write!(label, ": {}", digest.line);
-	}
-	ui.set_attr(card.node, "aria-label", label);
-}
-
-/// Shows a pane’s folder receipt, or hides its box when it has no edits.
-fn fill_receipt(ui: &mut Ui<Tern>, node: NodeId, receipt: Option<&Receipt>) {
-	ui.clear_children(node);
-	ui.toggle_class(node, "off", receipt.is_none());
-	let Some(receipt) = receipt else {
-		return;
-	};
-	for folder in &receipt.folders {
-		let added = (folder.added > 0).then(|| format!("+{}", folder.added));
-		let removed = (folder.removed > 0).then(|| format!("−{}", folder.removed));
-		ui!(ui, node =>
-			<div class="pk-receipt-row">
-				<span class="pk-receipt-dir" title={folder.label.clone()}>{folder.label.as_str()}</span>
-				<span class="pk-receipt-add">{added.unwrap_or_default()}</span>
-				<span class="pk-receipt-del">{removed.unwrap_or_default()}</span>
+	let mut fill = None;
+	let percent = digest.context.map(|c| (c * 100.0).round());
+	let card = ui!(retain doc, node =>
+		<div class="pk-c" class:marked={mark.is_some()}
+			class:idle={suit == Suit::Idle} class:working={suit == Suit::Working}
+			class:calling={suit == Suit::Calling} class:failed={suit == Suit::Failed}>
+			<div class="pk-fr pk-tf">
+				<div class="pk-th">
+					<span class="pk-ti">{deck::IconStack(&tile)}</span>
+					<span class="pk-n">{name}</span>
+					<span class="pk-at">{&digest.at}</span>
+				</div>
+				<div class="pk-tt">{sub}</div>
+				<div class="pk-sum">
+					if let Some(count) = &done { {count} " · " }
+					{at}
+				</div>
+				if let Some(count) = &done {
+					<div class="pk-plan" class:many={plan.steps.len() > BOXES} aria-hidden="true">
+						for (i, step) in plan.steps.iter().enumerate(), key = i {
+							<i class={match step { Step::Done => "d", Step::Now => "n", Step::Todo => "t" }}/>
+						}
+					</div>
+					<div class="pk-step"><b>{count}</b><span>{&plan.label}</span></div>
+				}
+				<div class="pk-now">
+					<div class="pk-nh">
+						<span>{&digest.head}</span>
+						<span class="pk-np">{digest.percent.map(|p| tr!("blocks.park.p", p = p))}</span>
+					</div>
+					<div class="pk-nl" title={&digest.line}>{&digest.line}</div>
+				</div>
+				if !digest.trail.is_empty() {
+					<div class="pk-trail">
+						<span class="pk-ticks" aria-hidden="true">
+							for (i, &tick) in digest.trail.iter().enumerate(), key = i {
+								<i class={reach(tick)} class:bad={tick.went == Went::Wrong}
+									class:now={i + 1 == digest.trail.len() && tick.went == Went::Running}/>
+							}
+						</span>
+						<span class="pk-calls">{(digest.calls > 0).then(|| tr!("blocks.park.call_count", count = digest.calls))}</span>
+					</div>
+				}
+				if let (Some(context), Some(percent)) = (digest.context, percent) {
+					<div class="pk-ctx" data-level={if context >= 0.9 { "bad" } else if context >= 0.75 { "warn" } else { "" }}>
+						<span class="pk-cx">{tr!("blocks.park.ctx")}</span>
+						<span class="pk-cb"><i ref={&mut fill}/></span>
+						<span class="pk-cp">{tr!("blocks.park.percent", percent = percent)}</span>
+					</div>
+				}
+				if let Some(receipt) = digest.receipt.as_deref() {
+					<div class="pk-receipt">
+						for (i, folder) in receipt.folders.iter().enumerate(), key = i {
+							<div class="pk-receipt-row">
+								<span class="pk-receipt-dir" title={&folder.label}>{&folder.label}</span>
+								<span class="pk-receipt-add">{(folder.added > 0).then(|| format!("+{}", folder.added))}</span>
+								<span class="pk-receipt-del">{(folder.removed > 0).then(|| format!("−{}", folder.removed))}</span>
+							</div>
+						}
+						if receipt.more > 0 {
+							<div class="pk-receipt-more">
+								{format!("+{} more {}", receipt.more, if receipt.more == 1 { "folder" } else { "folders" })}
+							</div>
+						}
+					</div>
+				}
 			</div>
-		);
+			<div class="pk-bk pk-tb" aria-hidden="true">
+				<span class="pk-ic">{deck::Face(&icon)}</span>
+				<span class="pk-n">{name}</span>
+			</div>
+		</div>
+	);
+	if let (Some(fill), Some(width)) = (fill, percent) {
+		doc.style(fill).set(P::Width, Length::Percent(width));
 	}
-	if receipt.more > 0 {
-		let suffix = if receipt.more == 1 {
-			"folder"
-		} else {
-			"folders"
-		};
-		ui!(ui, node => <div class="pk-receipt-more">{format!("+{} more {suffix}", receipt.more)}</div>);
-	}
+	card
 }
 
 /// The class of `tick`'s height on a trail.
@@ -1206,17 +1023,6 @@ const fn reach(tick: Tick) -> &'static str {
 }
 
 // ------------------------------------------------------------ selection
-
-/// Marks the selected card.
-fn mark(app: &mut Tern) {
-	let Tern { ui, park, .. } = app;
-	let hand = &park.hand;
-	for card in &hand.cards {
-		let selected = Some(card.pane) == hand.selected;
-		ui.toggle_class(card.node, "sel", selected);
-		ui.set_attr(card.node, "aria-selected", if selected { "true" } else { "false" });
-	}
-}
 
 /// Selects pane `pane`'s card, which opens if its column had shut it.
 pub(super) fn select(app: &mut Tern, pane: u64) {
@@ -1240,7 +1046,9 @@ fn press(app: &mut Tern, pane: u64) {
 	if !hand.open {
 		return;
 	}
-	let open = hand.cards.iter().any(|c| c.pane == pane && c.slot.open);
+	let open = hand
+		.positions()
+		.any(|(id, _, slot)| id == pane && slot.open);
 	if open {
 		super::deal(app, pane);
 	} else {
@@ -1253,15 +1061,11 @@ fn press(app: &mut Tern, pane: u64) {
 fn along(app: &mut Tern, by: isize) {
 	let hand = &app.park.hand;
 	let n = hand.cards.len();
-	let Some(at) = hand
-		.cards
-		.iter()
-		.position(|c| Some(c.pane) == hand.selected)
-	else {
+	let Some(at) = hand.cards.iter().position(|c| Some(c.0) == hand.selected) else {
 		return;
 	};
 	let to = at.checked_add_signed(by).map_or(n - 1, |to| to % n);
-	let pane = hand.cards[to].pane;
+	let pane = hand.cards[to].0;
 	select(app, pane);
 }
 
@@ -1271,33 +1075,32 @@ fn along(app: &mut Tern, by: isize) {
 /// table of one column moves along it instead.
 fn across(app: &mut Tern, by: isize) {
 	let hand = &app.park.hand;
-	let columns: Vec<Group> = COLUMNS
+	let columns: Vec<_> = COLUMNS
 		.into_iter()
-		.filter(|&group| hand.cards.iter().any(|c| hand.group(c.pane) == Some(group)))
+		.zip(&hand.laid.columns)
+		.filter_map(|(group, column)| (column.cards > 0).then_some(group))
 		.collect();
-	let from = hand.cards.iter().find(|c| Some(c.pane) == hand.selected);
-	let at = from.and_then(|card| {
-		let now = hand.group(card.pane)?;
-		Some((card.slot.top, columns.iter().position(|&group| group == now)?))
-	});
-	let Some((top, at)) = at else {
+	let Some((_, group, slot)) = hand
+		.positions()
+		.find(|(pane, ..)| Some(*pane) == hand.selected)
+	else {
 		return;
 	};
 	let n = columns.len();
 	if n < 2 {
 		return along(app, by);
 	}
-	let level = hand.level.unwrap_or(top);
+	let at = columns
+		.iter()
+		.position(|&g| g == group)
+		.expect("selected column");
+	let level = hand.level.unwrap_or(slot.top);
 	let to = columns[at.checked_add_signed(by).map_or(n - 1, |to| to % n)];
 	let nearest = hand
-		.cards
-		.iter()
-		.filter(|c| c.slot.shown && hand.group(c.pane) == Some(to))
-		.min_by(|a, b| {
-			let off = |card: &Card| (card.slot.top - level).abs();
-			off(a).total_cmp(&off(b))
-		});
-	if let Some(pane) = nearest.map(|card| card.pane) {
+		.positions()
+		.filter(|&(_, group, place)| place.shown && group == to)
+		.min_by(|a, b| (a.2.top - level).abs().total_cmp(&(b.2.top - level).abs()));
+	if let Some((pane, ..)) = nearest {
 		select(app, pane);
 		app.park.hand.level = Some(level);
 	}
@@ -1305,13 +1108,34 @@ fn across(app: &mut Tern, by: isize) {
 
 /// Keys while the hand has focus (see the module docs); chords go on to
 /// the app's shortcuts (⌃⇧↑ deals, ⌃⇧↓ puts the hand away).
-fn keydown(app: &mut Tern, ev: &mut Event) {
+fn keydown(doc: &mut Document, ev: &mut Event) {
 	let Some(key) = ev.key else {
 		return;
 	};
 	if ev.mods.primary || ev.mods.secondary {
 		return;
 	}
+	if matches!(
+		key,
+		Key::Left
+			| Key::Right
+			| Key::Up
+			| Key::Down
+			| Key::Home
+			| Key::End
+			| Key::Enter
+			| Key::Space
+			| Key::Backspace
+			| Key::Delete
+			| Key::Escape
+	) {
+		ev.prevent();
+		ev.stop();
+		doc.emit(ev.current, HandAction::Key(key));
+	}
+}
+
+fn keydown_deferred(app: &mut Tern, key: Key) {
 	match key {
 		Key::Left => across(app, -1),
 		Key::Right => across(app, 1),
@@ -1324,7 +1148,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			} else {
 				cards.last()
 			};
-			if let Some(pane) = card.map(|card| card.pane) {
+			if let Some(pane) = card.map(|card| card.0) {
 				select(app, pane);
 			}
 		},
@@ -1340,10 +1164,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			}
 		},
 		Key::Escape => close(app),
-		_ => return,
+		_ => {},
 	}
-	ev.prevent();
-	ev.stop();
 }
 
 // ------------------------------------------------------------ the preview
@@ -1352,6 +1174,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 /// shows once the pointer rested there ([`DWELL_MS`]; at once in place of
 /// another card's), and goes a moment after it left ([`LINGER_MS`]).
 fn hover(app: &mut Tern, pane: u64, on: bool) {
+	let root = app.park.hand.root;
 	let hand = &mut app.park.hand;
 	if on {
 		hand.over = Some(pane);
@@ -1362,7 +1185,7 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 	}
 	let (over, looking) = (hand.over.or(hand.selected), hand.looking);
 	if let Some(timer) = hand.look_due.take() {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(root, timer);
 	}
 	if over == looking {
 		return;
@@ -1371,11 +1194,8 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 		return look(app, over);
 	}
 	let wait = if on { DWELL_MS } else { LINGER_MS };
-	let timer = app.ui.after(wait, |app: &mut Tern| {
-		app.park.hand.look_due = None;
-		let hand = &app.park.hand;
-		let target = hand.over.or(hand.selected);
-		look(app, target);
+	let timer = app.ui.after_for(root, wait, move |doc| {
+		doc.emit(root, HandAction::LookDue);
 	});
 	app.park.hand.look_due = Some(timer);
 }
@@ -1490,27 +1310,33 @@ fn ghost(table: Size, zoom: f32, content: Size, clears: &[table::Clear], card: g
 /// without a picture yet shows none until one is taken ([`pictured`]).
 fn draw_look(app: &mut Tern) {
 	let hand = &app.park.hand;
-	let [node, name, place, picture] = hand.look;
-	let card = hand
-		.looking
-		.and_then(|pane| hand.cards.iter().find(|c| c.pane == pane));
-	let shown = card.and_then(|card| {
-		let face = app.park.face(card.pane)?;
-		let slot = gfx::Rect::new(card.slot.left, card.slot.top, hand.laid.width, card.slot.height);
+	let node = slot(&app.ui, hand.layer(&app.ui), "pk-look");
+	let preview = hand.looking.and_then(|pane| {
+		let (_, _, place) = hand
+			.positions()
+			.find(|&(id, _, place)| id == pane && place.shown)?;
+		let p = app.session.pane(pane)?;
+		let face = app.park.face(pane)?;
+		let card = gfx::Rect::new(place.left, place.top, hand.laid.width, place.height);
 		let clears = table::clears(&hand.laid);
-		let at = ghost(hand.geometry.table(), hand.geometry.zoom, face.content(), &clears, slot);
-		// The preview paints in the window's px, under the table's zoom.
+		let at = ghost(hand.geometry.table(), hand.geometry.zoom, face.content(), &clears, card);
 		let painted = at.scale * hand.geometry.zoom;
-		Some((at, face.glimpse(painted)?, card.shown.as_ref()?))
+		Some((at, face.glimpse(painted)?, p))
 	});
-	let Some((at, painter, shown)) = shown else {
+	let Some((at, painter, p)) = preview else {
 		app.ui.remove_class(node, "on");
 		return;
 	};
-	let (title, sub) = (shown.look.code.as_deref().unwrap_or(&shown.look.title), shown.sub.as_str());
+	let label = p.label();
+	let (title, sub) = caption(&app.session, p, &label);
 	let ui = &mut app.ui;
-	ui.set_text(name, title);
-	ui.set_text(place, sub);
+	let mut picture = NodeId::default();
+	ui!(patch ui, node =>
+		<div>
+			<div class="pk-lc"><b>{title}</b><span>{sub}</span></div>
+			<div ref={&mut picture} class="pk-lp"/>
+		</div>
+	);
 	painter.install(ui, picture);
 	ui.style(picture).set(P::Height, at.height);
 	ui.style(node)

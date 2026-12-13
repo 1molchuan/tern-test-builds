@@ -21,7 +21,7 @@ const INK: Rgba = Rgba::new(0.0, 1.0, 0.0, 1.0);
 fn stroke_keeps_full_ink_within_its_square_window_of_the_edge() {
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 256.0, 256.0));
 	layer.filters.push(monochrome::filter(INK, 1.0, 40.0));
 	scene.push_layer(layer);

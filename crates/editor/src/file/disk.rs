@@ -14,12 +14,11 @@ use std::ops::Range;
 
 use stencil_code::{Document, work::Handle};
 use stencil_i18n::tr;
-use stencil_icons::Icon;
 use stencil_textbuf::Rope;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Document as UiDocument, NodeId};
 
 use super::{Bar, FileView};
-use crate::{FileAction, compare::Hunk, host::EditorHost};
+use crate::compare::{CompareView, Hunk};
 
 /// The card's state (a field of [`FileView`]).
 #[derive(Default)]
@@ -83,11 +82,16 @@ pub fn describe(hunks: &[Hunk], caret: Option<usize>) -> String {
 	there + &mine
 }
 
+impl DiskCard {
+	pub(super) fn set_note(&mut self, note: Option<NodeId>) {
+		self.note = note;
+	}
+}
+
 impl FileView {
-	/// Mounts the touch card for `bar` into `.ed-bars` (`Conflict` and
-	/// `Deleted`; false for the others).
-	pub(super) fn disk_card<A: EditorHost>(&mut self, ui: &mut Ui<A>, bar: Bar) -> bool {
-		let id = self.id;
+	/// Updates the touch disk card state for `bar`; returns the active card
+	/// (`Conflict` with its current note, or `Deleted`) for `.ed-bars`.
+	pub(super) fn prepare_disk_card(&mut self, bar: Bar) -> Option<(Bar, String)> {
 		let card = &mut self.disk.card;
 		if card.shown != Some(bar) {
 			card.appeared = bar != Bar::None;
@@ -101,53 +105,22 @@ impl FileView {
 			Bar::None => {
 				card.shown = None;
 				card.note = None;
-				return false;
+				None
 			},
 			Bar::Conflict => {
-				let note = card
+				let note_text = card
 					.text
 					.clone()
 					.unwrap_or_else(|| tr!("file_disk.keep_text").into_owned());
-				let r = ui!(ui, self.frame.bars =>
-					<div class="ed-disk-card" role="alert">
-						<span class="ed-dc-ic"><i:warn/></span>
-						<div class="ed-dc-text">
-							<div class="ed-dc-t">{tr!("file_disk.conflict_title")}</div>
-							<div ref=note class="ed-dc-d">{note}</div>
-						</div>
-						<div class="ed-dc-acts">
-							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Compare)}>{tr!("file_actions.compare")}</button>
-							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::KeepMine)}>{tr!("file_actions.keep_mine")}</button>
-							<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::UseDisk)}>{tr!("file_actions.use_disk")}</button>
-						</div>
-					</div>
-				);
-				card.note = Some(r.note);
+				card.shown = Some(bar);
+				Some((bar, note_text))
 			},
-			Bar::Deleted { dirty } => {
-				let note = if dirty {
-					tr!("file_disk.deleted_dirty")
-				} else {
-					tr!("file_disk.deleted_clean")
-				};
-				ui!(ui, self.frame.bars =>
-					<div class="ed-disk-card deleted" role="alert">
-						<span class="ed-dc-ic"><i:warn/></span>
-						<div class="ed-dc-text">
-							<div class="ed-dc-t">{tr!("file_disk.deleted_title")}</div>
-							<div class="ed-dc-d">{note}</div>
-						</div>
-						<div class="ed-dc-acts">
-							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>{tr!("file_actions.close")}</button>
-							<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>{tr!("file_actions.save_to_recreate")}</button>
-						</div>
-					</div>
-				);
+			Bar::Deleted { .. } => {
 				card.note = None;
+				card.shown = Some(bar);
+				Some((bar, String::new()))
 			},
 		}
-		card.shown = Some(bar);
-		true
 	}
 
 	/// Whether the disk card shows (a phone's changed or deleted on disk;
@@ -179,15 +152,15 @@ impl FileView {
 
 	/// The disk version `disk` (decoded like the buffer) for the card's
 	/// description: compares it with `doc` on the work pool.
-	pub fn disk_version(&mut self, doc: &Document, disk: &Rope) {
-		let caret = self.caret_line(doc);
+	pub fn disk_version(&mut self, ui: &UiDocument, doc: &Document, disk: &Rope) {
+		let caret = self.caret_line(ui, doc);
 		let diff = crate::compare::diff(disk.snapshot(), doc.text.snapshot(), &self.waker);
 		self.disk.card.diff = Some((diff, caret));
 	}
 
 	/// The code view's caret line in `doc` (where you last edited).
-	pub(super) fn caret_line(&self, doc: &Document) -> Option<usize> {
-		self.views.code.as_ref().map(|code| {
+	pub(super) fn caret_line(&self, ui: &UiDocument, doc: &Document) -> Option<usize> {
+		self.views.code.and_then(|h| h.view(ui)).map(|code| {
 			let head = code.selections().primary().head;
 			doc.text.byte_to_line(head.min(doc.text.len()))
 		})
@@ -195,16 +168,16 @@ impl FileView {
 
 	/// While Compare shows: what the page's subtitle says about it
 	/// (`disk ≠ yours · 2 differences`).
-	pub fn compare_summary(&self) -> Option<String> {
+	pub fn compare_summary(&self, ui: &UiDocument) -> Option<String> {
 		self
 			.views
 			.compare
-			.as_ref()
-			.map(crate::compare::CompareView::summary)
+			.and_then(|h| ui.state::<CompareView>(h.root()))
+			.map(CompareView::summary)
 	}
 
 	/// Pulls the comparison into the card; whether frames are needed.
-	pub(super) fn tick_disk_card<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub(super) fn tick_disk_card(&mut self, ui: &mut UiDocument) -> bool {
 		let card = &mut self.disk.card;
 		let Some((diff, caret)) = &card.diff else {
 			return false;

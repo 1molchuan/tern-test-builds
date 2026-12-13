@@ -42,7 +42,7 @@ fn tex(app: &mut App, pos: usize) -> String {
 fn set_source(app: &mut App, text: &str) {
 	let input = app.md().chrome.source.as_ref().expect("open").input;
 	app.ui.set_input_value(input, text);
-	changed(app, 1);
+	changed(&mut app.ui, app.md.root());
 }
 
 /// Presses `key` with `mods`.
@@ -54,8 +54,7 @@ fn press(app: &mut App, key: Key, mods: Modifiers) {
 /// Opens the math block's popover.
 fn open_math(app: &mut App) -> usize {
 	let pos = math_pos(app);
-	let (md, ui, _) = app.parts();
-	assert!(open_at(md, ui, pos));
+	assert!(app.with(|md, ui, _| open_at(md, ui, pos)));
 	frame(app, 50.0);
 	pos
 }
@@ -77,10 +76,9 @@ fn math_source_updates_the_atom_live_and_commits_one_edit() {
 	assert!(app.md().chrome.source.is_none(), "⌘⏎ closes it");
 	assert_eq!(app.text(), "Euler:\n\n$$\ny^3\n$$\n\nAfter.\n");
 	// One undo step takes both keystrokes back.
-	{
-		let (md, ui, doc) = app.parts();
+	app.with(|md, ui, doc| {
 		let _ = md.history(ui, doc, false);
-	}
+	});
 	assert_eq!(app.text(), DOC);
 }
 
@@ -101,10 +99,11 @@ fn bad_math_shows_its_error_inline() {
 	let mut app = app(DOC);
 	open_math(&mut app);
 	set_source(&mut app, "\\frac{a");
-	let (md, ui, _) = app.parts();
-	let s = md.chrome.source.as_ref().expect("open");
-	assert!(ui.has_class(s.pop, "bad"));
-	assert!(!ui.text_content(s.error).is_empty());
+	app.with(|md, ui, _| {
+		let s = md.chrome.source.as_ref().expect("open");
+		assert!(ui.has_class(s.pop, "bad"));
+		assert!(!ui.text_content(s.error).is_empty());
+	});
 }
 
 #[test]
@@ -115,22 +114,21 @@ fn clicking_a_figure_opens_its_source_inside_the_pane() {
 		let doc = app.md().editor.state().doc.clone();
 		doc.child(0).node_size()
 	};
-	let r = {
-		let (md, ui, _) = app.parts();
+	let r = app.with(|md, ui, _| {
 		let dom = md.editor.view().node_dom(pos).expect("drawn");
-		ui.flush();
-		ui.rect_now(dom)
-	};
+		ui.rect_now(dom).raw()
+	});
 	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	// The popover opens once the press is done (a timer the host runs).
-	stencil_ui::run_callbacks(&mut app);
+	app.ui.run_callbacks();
 	frame(&mut app, 50.0);
-	let (md, ui, _) = app.parts();
-	let s = md.chrome.source.as_ref().expect("the click opened it");
-	assert_eq!(ui.input_value(s.input), "graph TD\n  A --> B");
-	let pop = ui.rect_now(s.pop);
-	let pane = crate::markdown::chrome::place::pane(ui, md.root);
-	assert!(pop.y >= pane.y && pop.bottom() <= pane.bottom() + 0.5, "{pop:?} in {pane:?}");
+	app.with(|md, ui, _| {
+		let s = md.chrome.source.as_ref().expect("the click opened it");
+		assert_eq!(ui.input_value(s.input), "graph TD\n  A --> B");
+		let pop = ui.rect_now(s.pop).raw();
+		let pane = crate::markdown::chrome::place::pane(ui, md.root);
+		assert!(pop.y >= pane.y && pop.bottom() <= pane.bottom() + 0.5, "{pop:?} in {pane:?}");
+	});
 	// Editing the diagram rewrites its fence's text only.
 	set_source(&mut app, "graph LR\n  A --> C");
 	assert_eq!(app.text(), "Top.\n\n```mermaid\ngraph LR\n  A --> C\n```\n");

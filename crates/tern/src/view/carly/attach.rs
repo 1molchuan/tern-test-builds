@@ -27,7 +27,7 @@ use stencil_filetype::{
 	clipboard::{PICTURE_HEAD, sniff_picture},
 };
 use stencil_kit::field::Atoms;
-use stencil_ui::{InputEvent, NodeId, Ui};
+use stencil_ui::{Document, InputEvent, NodeId};
 use stencil_window::ClipboardData;
 
 use super::Tern;
@@ -35,15 +35,12 @@ use super::Tern;
 /// The most words a paste may have and still go into the field as text.
 const WORDS: usize = 10;
 
-/// A pasted attachment (a [`super::Carly`] list), in the question while its
-/// token is in the field it was pasted into.
-pub struct Attached {
-	/// The field holding its token.
-	input: NodeId,
+/// Stored on the composer input for exactly the lifetime of the draft.
+struct Attached {
 	/// Its number (`#1`), counted in its field.
-	n:     u32,
+	n:    u32,
 	/// What the question carries.
-	body:  Attachment,
+	body: Attachment,
 }
 
 impl Attached {
@@ -66,7 +63,7 @@ enum Pasted {
 /// Carly block's.
 fn field(app: &Tern) -> Option<NodeId> {
 	let focused = app.ui.focused()?;
-	let pill = app.carly.open && focused == app.carly.nodes.input;
+	let pill = app.carly.open && focused == app.carly.input(&app.ui);
 	(pill || app.ui.has_class(focused, super::block::INPUT)).then_some(focused)
 }
 
@@ -83,7 +80,7 @@ pub fn paste(app: &mut Tern, data: ClipboardData) {
 	};
 	match pasted(data) {
 		Some(Pasted::Text(text)) => {
-			Ui::handle_input(app, InputEvent::Paste(text));
+			app.ui.handle_input(InputEvent::Paste(text));
 		},
 		Some(Pasted::Attach(list)) => {
 			let (list, files) = split(list, super::thinks_here(app));
@@ -239,7 +236,7 @@ fn kind(body: &Attachment) -> (&'static str, &'static str) {
 }
 
 /// Whether field `input` still holds `attached`'s token.
-fn held(ui: &Ui<Tern>, input: NodeId, attached: &Attached) -> bool {
+fn held(ui: &Document, input: NodeId, attached: &Attached) -> bool {
 	let (value, token) = (ui.input_value(input), attached.token());
 	Atoms::of(ui, input)
 		.iter()
@@ -253,34 +250,25 @@ const HIGHLIGHT: &str = "carly-attachment";
 /// Puts `body`'s token at field `input`'s caret as `#N`, one past the
 /// highest still there.
 fn add(app: &mut Tern, input: NodeId, body: Attachment) {
-	let ui = &app.ui;
-	app.carly
-		.attached
-		.retain(|a| a.input != input || held(ui, input, a));
-	let n = app
-		.carly
-		.attached
-		.iter()
-		.filter(|a| a.input == input)
-		.map(|a| a.n)
-		.max()
-		.unwrap_or(0)
-		+ 1;
-	let attached = Attached { input, n, body };
-	Atoms::insert(&mut app.ui, input, &attached.token(), HIGHLIGHT);
-	app.carly.attached.push(attached);
+	let ui = &mut app.ui;
+	let mut draft = ui.take_state::<Vec<Attached>>(input).unwrap_or_default();
+	draft.retain(|a| held(ui, input, a));
+	let n = draft.last().map_or(1, |a| a.n + 1);
+	let attached = Attached { n, body };
+	Atoms::insert(ui, input, &attached.token(), HIGHLIGHT);
+	draft.push(attached);
+	ui.set_state(input, draft);
 }
 
 /// Field `input`'s question with each token as its `#N`, and the
 /// attachments whose tokens it holds, by number; none of its own are left
 /// behind.
 pub(super) fn take(app: &mut Tern, input: NodeId) -> (String, Vec<(u32, Attachment)>) {
+	let mut attached = app
+		.ui
+		.take_state::<Vec<Attached>>(input)
+		.unwrap_or_default();
 	let value = app.ui.input_value(input);
-	let mut attached: Vec<_> = app
-		.carly
-		.attached
-		.extract_if(.., |a| a.input == input)
-		.collect();
 	let (mut text, mut kept, mut at) = (String::with_capacity(value.len()), Vec::new(), 0);
 	for atom in Atoms::of(&app.ui, input).iter().map(|a| &a.range) {
 		let token = &value[atom.clone()];
@@ -300,10 +288,11 @@ pub(super) fn take(app: &mut Tern, input: NodeId) -> (String, Vec<(u32, Attachme
 
 /// The attachments field `input` holds, for `state`.
 pub(super) fn state(app: &Tern, input: NodeId) -> Value {
-	app.carly
-		.attached
-		.iter()
-		.filter(|a| a.input == input && held(&app.ui, input, a))
+	app.ui
+		.state::<Vec<Attached>>(input)
+		.into_iter()
+		.flatten()
+		.filter(|a| held(&app.ui, input, a))
 		.map(|a| json!({ "n": a.n, "kind": kind(&a.body).0 }))
 		.collect()
 }
@@ -337,9 +326,9 @@ mod tests {
 	fn a_question_carries_the_attachments_whose_tokens_it_holds() {
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		super::super::open(&mut app);
-		let input = app.carly.nodes.input;
+		let input = app.carly.input(&app.ui);
 		let key = |app: &mut Tern, event| {
-			Ui::handle_input(app, event);
+			app.ui.handle_input(event);
 		};
 		let file = |path: &str| ClipboardData {
 			files: vec![PathBuf::from(path)],

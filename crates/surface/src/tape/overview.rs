@@ -71,7 +71,7 @@ impl Painted for Overview {
 		for (c, name) in self.colors.iter_mut().zip(TOKENS) {
 			c.sync(cx.style, name);
 		}
-		let r = cx.content;
+		let r = cx.content.raw();
 		if r.w < 2.0 || r.h < 8.0 || self.len <= 0.0 {
 			return;
 		}

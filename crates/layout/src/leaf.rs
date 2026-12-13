@@ -4,7 +4,7 @@
 use crate::{
 	geometry::{Rect, Size},
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
-	style::{AvailableSpace, BoxSizing, Calc, Position, Style},
+	style::{AvailableSpace, BoxKind, BoxSizing, Calc, Position, Style},
 	tree::{Baselines, CollapsibleMarginSet, LayoutInput, LayoutOutput, RunMode, SizingMode},
 };
 
@@ -59,6 +59,26 @@ pub fn layout(
 				.maybe_add(box_sizing_adjustment);
 			(known_dimensions.or(style_size), style_min_size, style_max_size)
 		},
+	};
+
+	// A replaced box whose width or max-width is a percentage is
+	// compressible: its min-content contribution is zero (css-sizing-3
+	// §5.2.2), so the table column or shrink-to-fit box holding it may squeeze
+	// it, as Chrome does (fixture `table-intrinsic.html`).
+	let (node_size, node_min_size, node_max_size) = if sizing_mode == SizingMode::InherentSize
+		&& style.kind == BoxKind::Replaced
+		&& known_dimensions.width.is_none()
+		&& available_space.width == AvailableSpace::MinContent
+		&& (style.size.width.uses_percentage() || style.max_size.width.uses_percentage())
+	{
+		let pb = Some(padding_border.horizontal_axis_sum());
+		(
+			Size { width: pb, height: node_size.height },
+			Size { width: None, height: node_min_size.height },
+			Size { width: None, height: node_max_size.height },
+		)
+	} else {
+		(node_size, node_min_size, node_max_size)
 	};
 
 	let logical_padding = style.flow.edges(padding);

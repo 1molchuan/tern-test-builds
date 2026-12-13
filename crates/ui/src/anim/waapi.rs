@@ -93,7 +93,7 @@ impl Document {
 	/// Swaps animation `id`'s keyframes for `keyframes`, read as
 	/// [`Self::animate`] reads them (WAAPI `KeyframeEffect.setKeyframes()`).
 	/// Its timing, current time, play state, a deferred start and its
-	/// [`crate::Ui::on_finish`] callbacks stay: a motion whose destination
+	/// [`crate::Document::on_finish`] callbacks stay: a motion whose destination
 	/// moved on the way goes on from where it is in its run, to the new one.
 	pub fn anim_set_keyframes(&mut self, id: AnimId, keyframes: Vec<KeyframeSpec>) {
 		let Some(node) = self.anim_node(id) else {

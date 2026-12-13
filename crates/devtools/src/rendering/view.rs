@@ -3,15 +3,15 @@
 //! each shows, and the emulated media features as dropdowns.
 
 use stencil_i18n::tr;
-use stencil_kit::{Checkbox, CheckboxHandle, Select, SelectHandle};
-use stencil_ui::{Component, NodeId, Tag, Ui, ui};
+use stencil_kit::{CheckAction, Checkbox, CheckboxHandle, Select, SelectAction};
+use stencil_ui::{Document, NodeId, Tag, ui};
 use stencil_window::Emulation;
 
 use super::{Flag, Request};
 use crate::{
 	link::{DrawerTab, Request as Top},
 	perf::view::{el, text},
-	view::{Front, Hosts},
+	view::{FrontState, Hosts, with_front},
 };
 
 /// An emulated media feature.
@@ -94,28 +94,29 @@ pub struct Panel {
 	pub root: NodeId,
 	/// One checkbox per [`Flag`].
 	flags:    Vec<CheckboxHandle>,
-	/// One dropdown per [`Feature`].
-	features: Vec<SelectHandle<Front, Option<bool>>>,
+	/// One dropdown root per [`Feature`].
+	features: Vec<NodeId>,
 	/// The model version last rendered.
 	seen:     u64,
 }
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Document, hosts: &Hosts) -> Self {
 		let host = hosts.drawer(DrawerTab::Rendering);
-		let r = ui!(ui, host =>
+		let (mut options, mut emulation) = Default::default();
+		let root = ui!(retain ui, host =>
 			<div class="dt-rendering">
-				<section ref=options class="rnd-sec" aria-label={tr!("rendering.overlays")}>
+				<section ref={&mut options} class="rnd-sec" aria-label={tr!("rendering.overlays")}>
 					<h3 class="rnd-h">{tr!("rendering.overlays")}</h3>
 				</section>
-				<section ref=emulation class="rnd-sec" aria-label={tr!("rendering.emulation")}>
+				<section ref={&mut emulation} class="rnd-sec" aria-label={tr!("rendering.emulation")}>
 					<div class="rnd-hrow">
 						<h3 class="rnd-h">{tr!("rendering.emulate_media_features")}</h3>
 						<button class="rnd-reset" title={tr!("rendering.follow_the_system_again")}
-							on:click={|dt: &mut Front, _| {
+							on:click={|doc, _| with_front(doc, |_, dt| {
 								dt.send(Top::Rendering(Request::Emulate(Emulation::default())));
-							}}>{tr!("rendering.reset")}</button>
+							})}>{tr!("rendering.reset")}</button>
 					</div>
 				</section>
 			</div>
@@ -123,49 +124,58 @@ impl Panel {
 		let flags = Flag::ALL
 			.iter()
 			.map(|&flag| {
-				let item = el(ui, r.options, Tag::Div, "rnd-opt");
-				let check = Component::mount(
-					Checkbox::<Front>::default().label(flag.label()).on_change(
-						move |dt: &mut Front, &on| {
-							dt.send(Top::Rendering(Request::Set(flag, on)));
-						},
-					),
-					ui,
+				let item = el(ui, options, Tag::Div, "rnd-opt");
+				let root = ui.mount_component::<Checkbox<()>>(
 					item,
+					Checkbox::<()>::default().label(flag.label()),
 				);
+				ui.on_action::<CheckAction>(root, move |doc, action| {
+					let CheckAction::Changed(on) = *action;
+					with_front(doc, |_, dt| dt.send(Top::Rendering(Request::Set(flag, on))));
+					true
+				});
 				text(ui, item, "rnd-desc", &flag.description());
-				check
+				CheckboxHandle { root }
 			})
 			.collect();
 		let features = Feature::ALL
 			.iter()
 			.map(|&feature| {
-				let row = el(ui, r.emulation, Tag::Div, "rnd-row");
+				let row = el(ui, emulation, Tag::Div, "rnd-row");
 				text(ui, row, "rnd-label", &feature.label());
 				let [on, off] = feature.choices();
-				Component::mount(
-					Select::<Front, Option<bool>>::default()
-						.option(None, tr!("rendering.no_emulation"))
-						.option(Some(true), on)
-						.option(Some(false), off)
-						.value(None)
-						.label(tr!("rendering.emulate", feature = feature.label()))
-						.sm(true)
-						.on_change(move |dt: &mut Front, value: &Option<bool>| {
-							let mut media = dt.model().rendering.media;
-							*feature.field(&mut media) = *value;
-							dt.send(Top::Rendering(Request::Emulate(media)));
-						}),
-					ui,
+				let root = ui.mount_component::<Select>(
 					row,
-				)
+					Select::default()
+						.option("none".to_owned(), tr!("rendering.no_emulation"))
+						.option("true".to_owned(), on)
+						.option("false".to_owned(), off)
+						.value("none".to_owned())
+						.label(tr!("rendering.emulate", feature = feature.label()))
+						.sm(true),
+				);
+				ui.on_action::<SelectAction>(root, move |doc, action| {
+					let SelectAction::Change(value) = action;
+					let picked = match value.as_str() {
+						"true" => Some(true),
+						"false" => Some(false),
+						_ => None,
+					};
+					with_front(doc, |_, dt| {
+						let mut media = dt.model().rendering.media;
+						*feature.field(&mut media) = picked;
+						dt.send(Top::Rendering(Request::Emulate(media)));
+					});
+					true
+				});
+				root
 			})
 			.collect();
-		Self { root: r.root, flags, features, seen: u64::MAX }
+		Self { root, flags, features, seen: u64::MAX }
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Front) {
+	pub(crate) fn render(ui: &mut Document, dt: &mut FrontState) {
 		if !dt.view().drawer_shows(DrawerTab::Rendering) {
 			return;
 		}
@@ -180,10 +190,15 @@ impl Panel {
 		}
 		p.seen = version;
 		for (check, flag) in p.flags.iter().zip(Flag::ALL) {
-			check.set_state(&mut dt.ui, flags.get(flag));
+			check.set_state(ui, flags.get(flag));
 		}
-		for (select, feature) in p.features.iter().zip(Feature::ALL) {
-			select.set_value(&mut dt.ui, Some(*feature.field(&mut media)));
+		for (&select, feature) in p.features.iter().zip(Feature::ALL) {
+			let value = match *feature.field(&mut media) {
+				Some(true) => "true",
+				Some(false) => "false",
+				None => "none",
+			};
+			Select::set_value(ui, select, Some(value.to_owned()));
 		}
 	}
 }

@@ -1,7 +1,10 @@
 //! The coloring every initials mark shares ([`initials`],
 //! [`avatar_background`]): people, repositories, provider marks.
 
-use stencil_ui::{Component, IntoChild, NodeId, Tag, Ui, css::Property as P};
+use stencil_ui::{Document, NodeId, RetainedComponent, Sheet, Tag, css::Property as P, sheet};
+
+/// The [`Avatar`] component sheet (`:host`/`::part`).
+pub const AVATAR_SHEET: Sheet = sheet!("kit-avatar.css", "../../styles/avatar.css");
 
 use super::{DotState, StatusDot};
 
@@ -131,112 +134,163 @@ impl Avatar {
 	}
 
 	/// Mounts a mark and lets the caller attach its picture source to the root.
-	pub fn mount_with_picture<A: 'static>(
+	pub fn mount_with_picture(
 		self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		parent: NodeId,
-		picture: impl FnOnce(&mut Ui<A>, NodeId),
+		picture: impl FnOnce(&mut Document, NodeId),
 	) -> NodeId {
-		let root = Component::mount(self, ui, parent);
-		picture(ui, root);
+		let root = doc.mount_component::<Self>(parent, self);
+		picture(doc, root);
 		root
 	}
 
 	/// Creates a decorative face slot in an existing avatar document.
-	pub fn face<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-		let face = ui.create(Tag::Span);
-		ui.add_class(face, class);
-		ui.set_attr(face, "aria-hidden", "true");
-		ui.append(parent, face);
+	pub fn face(doc: &mut Document, parent: NodeId, class: &str) -> NodeId {
+		let face = doc.create(Tag::Span);
+		doc.add_class(face, class);
+		doc.set_attr(face, "aria-hidden", "true");
+		doc.append(parent, face);
 		face
 	}
 }
 
-impl<A: 'static> Component<A> for Avatar {
-	type Handle = NodeId;
+/// Opaque retained state of a mounted [`Avatar`]: its initials text node
+/// and the status dot, once shown. Public so [`RetainedComponent::State`]
+/// is nameable; its fields stay private.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AvatarState {
+	/// The initials text node.
+	text: NodeId,
+	/// The status dot, when one is shown.
+	dot:  Option<NodeId>,
+}
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
-		let (tag, class) = match self.kind {
+/// The [`DotState`] an avatar of `kind`/`presence` shows, if any.
+fn avatar_dot(kind: AvatarKind, presence: Presence) -> Option<DotState> {
+	match (kind, presence) {
+		(_, Presence::None) | (AvatarKind::Presence, Presence::Live) => None,
+		(_, Presence::Idle) => Some(DotState::Idle),
+		(_, Presence::Live) => Some(DotState::Live),
+		(_, Presence::Done) => Some(DotState::Done),
+	}
+}
+
+impl Avatar {
+	/// Writes `props` into `root` (the one body mount and patch share),
+	/// keeping the initials text and the status dot's identity.
+	fn sync(doc: &mut Document, root: NodeId, state: &mut AvatarState, props: &Avatar) {
+		doc.toggle_class(
+			root,
+			"live",
+			props.kind == AvatarKind::Presence && props.presence == Presence::Live,
+		);
+		for (on, class) in [
+			(props.size == AvatarSize::Xs, "s-xs"),
+			(props.size == AvatarSize::Sm, "s-sm"),
+			(props.size == AvatarSize::Md, "s-md"),
+			(props.size == AvatarSize::Lg, "s-lg"),
+		] {
+			doc.toggle_class(root, class, on);
+		}
+		if let Some(class) = &props.class {
+			for name in class.split_whitespace() {
+				doc.add_class(root, name);
+			}
+		}
+		match props.kind {
+			AvatarKind::Account => {
+				doc.set_attr(
+					root,
+					"aria-label",
+					props
+						.label
+						.clone()
+						.unwrap_or_else(|| stencil_i18n::tr!("avatar.account").into_owned()),
+				);
+			},
+			AvatarKind::Workspace => {
+				doc.set_attr(root, "aria-hidden", "true");
+				doc.remove_attr(root, "role");
+				doc.remove_attr(root, "aria-label");
+			},
+			AvatarKind::Presence => {
+				doc.set_attr(root, "role", "img");
+				doc.set_attr(
+					root,
+					"aria-label",
+					props
+						.label
+						.clone()
+						.or_else(|| props.title.clone())
+						.unwrap_or_else(|| props.initials.clone()),
+				);
+			},
+			AvatarKind::Disc => match &props.label {
+				Some(label) => {
+					doc.set_attr(root, "role", "img");
+					doc.set_attr(root, "aria-label", label.clone());
+				},
+				None => {
+					doc.remove_attr(root, "role");
+					doc.remove_attr(root, "aria-label");
+				},
+			},
+		}
+		if let Some(bg) = &props.background {
+			doc.style(root).text(P::Background, bg);
+		}
+		match &props.title {
+			Some(title) => doc.set_attr(root, "title", title.clone()),
+			None => doc.remove_attr(root, "title"),
+		}
+		doc.set_text(state.text, &props.initials);
+		match (avatar_dot(props.kind, props.presence), state.dot) {
+			(Some(dot), Some(node)) if doc.contains(node) => {
+				doc.patch_component::<StatusDot>(node, StatusDot::new(dot));
+			},
+			(Some(dot), _) => {
+				if let Some(node) = state.dot.take() {
+					doc.remove(node);
+				}
+				state.dot = Some(doc.mount_component::<StatusDot>(root, StatusDot::new(dot)));
+			},
+			(None, Some(node)) => {
+				doc.remove(node);
+				state.dot = None;
+			},
+			(None, None) => {},
+		}
+	}
+}
+
+impl RetainedComponent for Avatar {
+	type Action = std::convert::Infallible;
+	type Props<'a> = Avatar;
+	type State = AvatarState;
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("avatar", &AVATAR_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Avatar) -> (NodeId, AvatarState) {
+		let (tag, class) = match props.kind {
 			AvatarKind::Presence => (Tag::Span, "pav"),
 			AvatarKind::Account => (Tag::Button, "me"),
 			AvatarKind::Workspace => (Tag::Span, "ws-av"),
 			AvatarKind::Disc => (Tag::Span, ""),
 		};
-		let root = ui.create(tag);
+		let root = doc.create(tag);
 		if !class.is_empty() {
-			ui.add_class(root, class);
+			doc.add_class(root, class);
 		}
-		if let Some(class) = self.class {
-			for name in class.split_whitespace() {
-				ui.add_class(root, name);
-			}
-		}
-		let size = match self.size {
-			AvatarSize::Inherit => None,
-			AvatarSize::Xs => Some("s-xs"),
-			AvatarSize::Sm => Some("s-sm"),
-			AvatarSize::Md => Some("s-md"),
-			AvatarSize::Lg => Some("s-lg"),
-		};
-		if let Some(size) = size {
-			ui.add_class(root, size);
-		}
-		if self.kind == AvatarKind::Presence && self.presence == Presence::Live {
-			ui.add_class(root, "live");
-		}
-		match self.kind {
-			AvatarKind::Account => {
-				ui.set_attr(
-					root,
-					"aria-label",
-					self
-						.label
-						.unwrap_or_else(|| stencil_i18n::tr!("avatar.account").into_owned()),
-				);
-			},
-			AvatarKind::Workspace => ui.set_attr(root, "aria-hidden", "true"),
-			AvatarKind::Presence => {
-				ui.set_attr(root, "role", "img");
-				ui.set_attr(
-					root,
-					"aria-label",
-					self
-						.label
-						.or_else(|| self.title.clone())
-						.unwrap_or_else(|| self.initials.clone()),
-				);
-			},
-			AvatarKind::Disc => {
-				if let Some(label) = self.label {
-					ui.set_attr(root, "role", "img");
-					ui.set_attr(root, "aria-label", label);
-				}
-			},
-		}
-		if let Some(bg) = self.background {
-			ui.style(root).text(P::Background, &bg);
-		}
-		if let Some(title) = self.title {
-			ui.set_attr(root, "title", title);
-		}
-		ui.append_text(root, &self.initials);
-		ui.append(parent, root);
-		let dot = match (self.kind, self.presence) {
-			(_, Presence::None) | (AvatarKind::Presence, Presence::Live) => None,
-			(_, Presence::Idle) => Some(DotState::Idle),
-			(_, Presence::Live) => Some(DotState::Live),
-			(_, Presence::Done) => Some(DotState::Done),
-		};
-		if let Some(dot) = dot {
-			Component::mount(StatusDot::new(dot), ui, root);
-		}
-		root
+		let text = doc.append_text(root, "");
+		doc.append(parent, root);
+		let mut state = AvatarState { text, dot: None };
+		Self::sync(doc, root, &mut state, &props);
+		(root, state)
 	}
-}
 
-impl<A: 'static> IntoChild<A> for Avatar {
-	fn mount_child(self, ui: &mut Ui<A>, parent: NodeId) {
-		Component::mount(self, ui, parent);
+	fn patch(doc: &mut Document, root: NodeId, state: &mut AvatarState, props: Avatar) {
+		Self::sync(doc, root, state, &props);
 	}
 }
 

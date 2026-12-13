@@ -15,13 +15,16 @@
    its top (stage.css), which its corners clip. A headed pane's header is the card's top: the
    card's fill and corners (the header is zoomed, so its corners are divided by the zoom), the
    body squared under it. */
-html.lay-tiles {
-	--tn-card-in: var(--tn-tile-gap);
-}
-html.dense-islands {
-	--tn-card-in: var(--tn-island-gap);
-}
-html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
+@layer defaults;
+
+@scope (html) {
+	:scope.lay-tiles {
+		--tn-card-in: var(--tn-tile-gap);
+	}
+	:scope.dense-islands {
+		--tn-card-in: var(--tn-island-gap);
+	}
+	:scope:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 	/* the card's hairline is stronger in the dark, where a faint line is what parts a card from the
 	   gutter at all (a shadow hardly shows on near-black) */
 	--tn-card-edge: 0 0 0 1px light-dark(var(--l1), var(--l3)), 0 1px 2px rgb(0 0 0/6%);
@@ -89,8 +92,8 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 /* ---------- cards (tiles, islands): the gap between two is their divider.
    No line at rest; the accent's along the cards' edges with the pointer or
    the drag (stage.css times it) */
-html.lay-tiles,
-html.dense-islands {
+	:scope.lay-tiles,
+	:scope.dense-islands {
 	.tn-div {
 		&::before {
 			display: block;
@@ -113,7 +116,7 @@ html.dense-islands {
 }
 
 /* ---------- islands */
-html.dense-islands {
+	:scope.dense-islands {
 	/* the cards' feet over the widget bar (layouts.css): the stage's gap
 	   below them and the pane's own (studio.css keeps both) */
 	--tn-wg-gutter: calc(2 * var(--tn-island-gap));
@@ -146,5 +149,6 @@ html.dense-islands {
 		overflow: hidden;
 		border-radius: var(--tn-card-r);
 		background: var(--panel);
+	}
 	}
 }

@@ -24,9 +24,9 @@
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
-use stencil_kit::{Axis, MultiSplit, Split as KitSplit, pane_fractions};
-use stencil_term::Node;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, css::Property};
+use stencil_kit::{Axis, MultiSplit, pane_fractions};
+use stencil_term::{Node, surface::Derived};
+use stencil_ui::{Document, Event, EventKind, NodeId, PointerButton, Tag, css::Property};
 
 use crate::{
 	props::{Extent, Props},
@@ -52,6 +52,8 @@ struct Split {
 	mins:    Vec<Option<Extent>>,
 	/// The local-state identity ([`local`]).
 	key:     String,
+	/// Props epoch last patched.
+	props:   Derived<()>,
 }
 
 /// One pane's elements.
@@ -71,7 +73,7 @@ struct Handle {
 }
 
 /// Builds or patches a split (see the module docs).
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let el = m.el;
 	if pass.first {
 		let frame = div(cx.ui, el, "sf-split-box");
@@ -88,13 +90,27 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		kids.extend(cx.place_children(body, std::slice::from_ref(id)));
 	}
 	m.kids = kids;
-	if pass.props || rebuilt {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let s = m.state::<Split>();
+		if force {
+			s.props.clear();
+		}
+		if rebuilt || s.props.get(epoch).is_none() {
+			s.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		patch(cx, node, m, frame);
 	}
 }
 
 /// Applies the props: look, direction, height, minimums and fractions.
-fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, frame: NodeId) {
+fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, frame: NodeId) {
 	let p = Props(node.props());
 	let el = m.el;
 	let n = node.children().len();
@@ -166,7 +182,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, frame: Node
 /// another number, with handlers for node `id`; returns whether it did. The
 /// children's elements are lifted out of the old panes first, so removing
 /// those never takes a child's element with it.
-fn frames<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, s: &mut Split, frame: NodeId, n: usize) -> bool {
+fn frames(cx: &mut Cx<'_>, id: &str, s: &mut Split, frame: NodeId, n: usize) -> bool {
 	if s.panes.len() == n {
 		return false;
 	}
@@ -180,7 +196,7 @@ fn frames<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, s: &mut Split, frame: NodeId, 
 	for h in std::mem::take(&mut s.handles) {
 		ui.remove(h.el);
 	}
-	let (panes, grips) = KitSplit::<A>::panes(cx.ui, frame, n);
+	let (panes, grips) = MultiSplit::panes(cx.ui, frame, n);
 	for &el in &panes {
 		cx.ui.add_class(el, "sf-split-pane");
 		let body = div(cx.ui, el, "sf-split-body");
@@ -196,7 +212,7 @@ fn frames<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, s: &mut Split, frame: NodeId, 
 }
 
 /// Populates a kit separator with the surface's grip and share tip slots.
-fn handle<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Handle {
+fn handle(ui: &mut Document, el: NodeId) -> Handle {
 	ui.add_class(el, "sf-split-handle");
 	ui.set_attr(el, "aria-label", tr!("split.resize_panes"));
 	ui.set_attr(el, "aria-valuemin", "0");
@@ -216,7 +232,7 @@ fn handle<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Handle {
 
 /// Hooks handle `at` (element `el`) of split node `id`: press, drag,
 /// release and double click.
-fn hook<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, at: usize, el: NodeId) {
+fn hook(cx: &mut Cx<'_>, id: &str, at: usize, el: NodeId) {
 	let key = id.to_owned();
 	cx.on(el, EventKind::PointerDown, move |st: &mut State, ui, ev| {
 		if ev.button == PointerButton::Primary {
@@ -238,7 +254,7 @@ fn hook<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, at: usize, el: NodeId) {
 
 /// A primary press on handle `at` of split `id`: measures the panes and
 /// holds the handle, when the surface listens.
-fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: usize, ev: &mut Event) {
+fn press(st: &mut State, ui: &mut Document, id: &str, at: usize, ev: &mut Event) {
 	if !st.host.listens {
 		return;
 	}
@@ -253,7 +269,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: usize, ev: &m
 		return;
 	};
 	let col = s.col;
-	let r = ui.rect(frame);
+	let r = ui.rect(frame).raw();
 	let total = if col { r.h } else { r.w };
 	let mins = s
 		.mins
@@ -279,7 +295,7 @@ fn min_px(e: Extent, cell: f32, line: f32, total: f32) -> f32 {
 }
 
 /// The pointer moving with split `id`'s handle held: moves the boundary.
-fn drag<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+fn drag(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -293,7 +309,7 @@ fn drag<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 
 /// The release of split `id`'s held handle: remembers what it shows and
 /// sends `change` when that moved.
-fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn release(st: &mut State, ui: &mut Document, id: &str) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -310,7 +326,7 @@ fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 
 /// A double click on one of split `id`'s handles: every pane back to
 /// `sizes`, telling the program when that moved something.
-fn reset<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn reset(st: &mut State, ui: &mut Document, id: &str) {
 	if !st.host.listens {
 		return;
 	}
@@ -331,7 +347,7 @@ fn reset<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 }
 
 /// Updates the surface-specific share tip slots when kit draws a boundary.
-fn tip<A: 'static>(handles: &[Handle]) -> impl FnMut(&mut Ui<A>, usize, u32, u32) + '_ {
+fn tip(handles: &[Handle]) -> impl FnMut(&mut stencil_ui::Document, usize, u32, u32) + '_ {
 	move |ui, i, a, b| {
 		ui.set_text(handles[i].a, &format!("{a}%"));
 		ui.set_text(handles[i].b, &format!("{b}%"));
@@ -385,7 +401,7 @@ fn local(node: &Node) -> String {
 }
 
 /// Appends a `div.<class>` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn div(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -393,7 +409,7 @@ fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// Appends a `span.<class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+fn span(ui: &mut Document, parent: NodeId, class: &str) -> NodeId {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, class);
 	ui.append(parent, el);

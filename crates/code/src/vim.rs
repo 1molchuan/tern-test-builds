@@ -8,14 +8,15 @@
 
 use stencil_kit::caret::CaretShape;
 use stencil_textbuf::{EditKind, Transaction};
-use stencil_ui::{Key, KeyPress, Keymap, NodeId, Ui, ui};
+use stencil_ui::{Key, KeyPress, Keymap, NodeId, Tag, ui};
 use stencil_vim::{
 	CaretKind, CommentTokens, ExCommand, HostAction, KeyStroke, ScrollCmd, VimContext, VimKey,
 	VimMode, VimMods, VimOption, VimState, VimStatus,
 };
 
 use crate::{
-	CodeHost, CodeMut, CodeView, Document, WrapMode, comments, eol_str, settings::LineNumberMode,
+	CodeAction, CodePolicy, CodeView, Document, WrapMode, comments, eol_str, host,
+	settings::LineNumberMode,
 };
 
 /// Floating bottom glass command bar (`:` / `/` / `?` and status messages).
@@ -44,7 +45,7 @@ impl Default for VimController {
 
 impl CodeView {
 	/// Enables or disables Vim modal editing on this view.
-	pub fn set_vim_mode<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_vim_mode(&mut self, ui: &mut stencil_ui::Document, on: bool) {
 		if self.vim.enabled == on {
 			return;
 		}
@@ -99,19 +100,22 @@ impl CodeView {
 
 	/// Mounts the slim bottom glass command bar inside the view if not mounted
 	/// yet.
-	fn ensure_vim_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	fn ensure_vim_bar(&mut self, ui: &mut stencil_ui::Document) {
 		if self.vim.bar.is_some() {
 			return;
 		}
-		let r = ui!(ui, self.nodes.root =>
+		let (mut prompt, mut text, mut msg) =
+			(NodeId::default(), NodeId::default(), NodeId::default());
+		let bar_root = ui.create(Tag::Div);
+		ui.append(self.nodes.root, bar_root);
+		ui!(patch ui, bar_root =>
 			<div class="ed-vimbar" role="status" aria-live="polite">
-				<span ref=prompt class="ed-vim-prompt"/>
-				<span ref=text class="ed-vim-text"/>
-				<span ref=msg class="ed-vim-msg"/>
+				<span ref={&mut prompt} class="ed-vim-prompt"/>
+				<span ref={&mut text} class="ed-vim-text"/>
+				<span ref={&mut msg} class="ed-vim-msg"/>
 			</div>
 		);
-		self.vim.bar =
-			Some(VimBar { root: r.root, prompt: r.prompt, text: r.text, msg: r.msg });
+		self.vim.bar = Some(VimBar { root: bar_root, prompt, text, msg });
 	}
 
 	/// The line-number mode the gutter shows: Vim's `relativenumber` overlays
@@ -127,7 +131,7 @@ impl CodeView {
 
 	/// Syncs caret shape, overwrite mode, relative line numbers, and the command
 	/// bar.
-	pub(crate) fn sync_vim_chrome<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub(crate) fn sync_vim_chrome(&mut self, ui: &mut stencil_ui::Document) {
 		let shape = self.effective_cursor_shape();
 		let mode = self.effective_line_numbers();
 		self.carets.overwrite = self.vim.enabled && self.vim.state.mode() == VimMode::Replace;
@@ -197,9 +201,9 @@ impl CodeView {
 
 	/// Applies a Vim viewport scroll directive (`zz`, `zt`, `zb`, `⌃D`, `⌃U`,
 	/// `⌃F`, `⌃B`).
-	pub(crate) fn apply_vim_scroll<A: 'static>(
+	pub(crate) fn apply_vim_scroll(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut stencil_ui::Document,
 		doc: &Document,
 		cmd: ScrollCmd,
 	) {
@@ -266,16 +270,18 @@ pub const fn key_press_to_vim(press: &KeyPress) -> Option<KeyStroke> {
 ///
 /// Returns `true` if Vim consumed the key event (preventing default
 /// chords/typing).
-pub(crate) fn handle_keydown<A: CodeHost>(
-	app: &mut A,
-	id: u64,
-	slot: u32,
+pub(crate) fn handle_keydown(
+	ui: &mut stencil_ui::Document,
+	root: NodeId,
 	press: &KeyPress,
 ) -> bool {
 	let Some(stroke) = key_press_to_vim(press) else {
 		return false;
 	};
-	let clipboard = app.clipboard_text();
+	let clipboard = ui
+		.context::<CodePolicy>(root)
+		.and_then(|p| p.clipboard_text.as_ref())
+		.and_then(|f| f(ui, root));
 
 	enum Post {
 		None,
@@ -289,16 +295,13 @@ pub(crate) fn handle_keydown<A: CodeHost>(
 	}
 
 	let mut ex_cmd: Option<ExCommand> = None;
-	let jump_from: Option<usize>;
+	let mut jump_from: Option<usize> = None;
 	let mut post = Post::None;
-	let handled: bool;
+	let mut handled = false;
 
-	{
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return false;
-		};
+	host::lend(ui, root, |ui, view, doc| {
 		if !view.vim.enabled {
-			return false;
+			return;
 		}
 		// While in Insert/Replace mode, let non-cancel keys flow to BeforeInput,
 		// recording special keys (Enter, Backspace, Tab) for dot-repeat & macros.
@@ -307,11 +310,11 @@ pub(crate) fn handle_keydown<A: CodeHost>(
 			if matches!(stroke.key, VimKey::Backspace | VimKey::Enter | VimKey::Tab) {
 				view.vim.state.record_insert_special(stroke.key);
 			}
-			return false;
+			return;
 		}
 
-		view.catch_up(&doc);
-		let ctx = view.vim_context(&doc, clipboard);
+		view.catch_up(doc);
+		let ctx = view.vim_context(doc, clipboard);
 		let before_sels = view.sels.clone();
 		let out = view
 			.vim
@@ -319,7 +322,7 @@ pub(crate) fn handle_keydown<A: CodeHost>(
 			.handle_key(stroke, &doc.text, &before_sels, &ctx);
 		handled = out.handled;
 		if !handled {
-			return false;
+			return;
 		}
 
 		if let Some(clip) = out.clipboard {
@@ -338,15 +341,15 @@ pub(crate) fn handle_keydown<A: CodeHost>(
 				kind: EditKind::Other,
 				at_ms: ui.now,
 			};
-			view.apply(ui, &mut doc, &tx);
+			view.apply(ui, doc, &tx);
 			post = Post::Edited(tx);
 		} else if let Some(sels) = out.sels {
-			view.set_selections(ui, &doc, sels);
+			view.set_selections(ui, doc, sels);
 			post = Post::Moved;
 		}
 
 		if let Some(scroll) = out.scroll {
-			view.apply_vim_scroll(ui, &doc, scroll);
+			view.apply_vim_scroll(ui, doc, scroll);
 		}
 
 		if let Some(ex) = out.ex {
@@ -354,7 +357,7 @@ pub(crate) fn handle_keydown<A: CodeHost>(
 				ExCommand::SetOption(VimOption::Wrap(on)) => {
 					view.set_wrap(
 						ui,
-						&doc,
+						doc,
 						if on {
 							WrapMode::Whitespace
 						} else {
@@ -385,41 +388,56 @@ pub(crate) fn handle_keydown<A: CodeHost>(
 		}
 
 		view.sync_vim_chrome(ui);
+	});
+
+	if !handled {
+		return false;
 	}
 
 	if let Some(from) = jump_from {
-		app.jump_record(id, from);
+		ui.emit(root, CodeAction::JumpRecord(from));
 	}
 	match post {
-		Post::None => {
-			// Mode badge or pending keys may have changed.
-			app.selection_changed(id);
+		Post::None | Post::Moved => {
+			// Mode badge, pending keys, or selection may have changed.
+			ui.emit(root, CodeAction::SelectionChanged);
 		},
-		Post::Moved => app.selection_changed(id),
 		Post::Edited(tx) => {
-			app.edited(id, &tx);
-			app.selection_changed(id);
+			ui.emit(root, CodeAction::Edited(tx));
+			ui.emit(root, CodeAction::SelectionChanged);
 		},
-		Post::Refused => app.refused(id),
+		Post::Refused => {
+			ui.emit(root, CodeAction::Refused);
+		},
 		Post::Undo(n) => {
 			for _ in 0..n {
-				crate::run_chord(app, id, slot, crate::keys::Chord::Undo);
+				crate::input::run_chord(ui, root, crate::keys::Chord::Undo);
 			}
 		},
 		Post::Redo(n) => {
 			for _ in 0..n {
-				crate::run_chord(app, id, slot, crate::keys::Chord::Redo);
+				crate::input::run_chord(ui, root, crate::keys::Chord::Redo);
 			}
 		},
 		Post::JumpBack => {
-			app.jump_nav(id, false);
+			if let Some(jump_nav) = ui
+				.context::<CodePolicy>(root)
+				.and_then(|p| p.jump_nav.clone())
+			{
+				jump_nav(ui, root, false);
+			}
 		},
 		Post::JumpForward => {
-			app.jump_nav(id, true);
+			if let Some(jump_nav) = ui
+				.context::<CodePolicy>(root)
+				.and_then(|p| p.jump_nav.clone())
+			{
+				jump_nav(ui, root, true);
+			}
 		},
 	}
 	if let Some(cmd) = ex_cmd {
-		app.vim_ex(id, cmd);
+		ui.emit(root, CodeAction::VimEx(cmd));
 	}
-	handled
+	true
 }

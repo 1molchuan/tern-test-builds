@@ -10,9 +10,35 @@
 //! selection.click(key, &order, SelectMode::of(ev.mods));
 //! ```
 
-use std::{borrow::Borrow, collections::HashSet, hash::Hash};
+use std::{borrow::Borrow, collections::HashSet, convert::Infallible, hash::Hash};
 
-use stencil_ui::Modifiers;
+use stencil_ui::{Document, Modifiers, NodeId, RetainedComponent, Sheet, Tag, sheet};
+
+/// The `data-component` identity of a [`SelectionHost`] list root.
+pub const SELECTION_HOST: &str = "selection";
+
+/// The [`SelectionHost`] component sheet (`:host`).
+pub const SELECTION_SHEET: Sheet = sheet!("kit-selection.css", "../../styles/selection.css");
+
+/// Retained host wrapper for selectable list containers styled via
+/// [`SELECTION_SHEET`].
+pub struct SelectionHost;
+
+impl RetainedComponent for SelectionHost {
+	type Action = Infallible;
+	type Props<'a> = ();
+	type State = ();
+
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some((SELECTION_HOST, &SELECTION_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, _: ()) -> (NodeId, ()) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		(root, ())
+	}
+
+	fn patch(_: &mut Document, _: NodeId, _: &mut (), _: ()) {}
+}
 
 /// Type-ahead reset after the last key, in ms.
 pub const TYPE_AHEAD_MS: f64 = 800.0;

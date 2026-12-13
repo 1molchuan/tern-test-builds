@@ -80,7 +80,10 @@ impl Script {
 				{
 					return Err(fail(format!("the file has no folder crumb {i}")));
 				}
-				let view = app.stage.file(block);
+				let view = app
+					.stage
+					.registered::<stencil_editor::FileHandle>(block)
+					.and_then(|handle| handle.view(&app.ui));
 				let node = view
 					.and_then(|v| v.crumb(at))
 					.or_else(|| view.and_then(|v| v.crumb(Crumb::File)))

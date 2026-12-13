@@ -15,9 +15,9 @@ use stencil_files::{
 	ops::{Op, validate_name},
 	sort,
 };
-use stencil_kit::{InlineEdit, InlineSelection, TREE_ROW, ToastLevel};
+use stencil_kit::{InlineEdit, InlineEditAction, InlineSelection, TREE_ROW, ToastLevel};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
-use stencil_ui::{Component as _, EventKind, NodeId, Tag, css::Property as P};
+use stencil_ui::{EventKind, NodeId, Tag, css::Property as P};
 use stencil_window::ClipboardData;
 
 use super::{Tern, file, input};
@@ -45,6 +45,13 @@ pub struct OpsState {
 	/// ⌘V waits for the pasteboard: the window's next sync reads it and
 	/// calls [`paste_clipboard`].
 	pub paste_pending: bool,
+}
+
+impl OpsState {
+	/// Whether the inline rename or new-entry field is currently open.
+	pub(super) const fn is_renaming(&self) -> bool {
+		self.field.is_some()
+	}
 }
 
 /// The inline name field.
@@ -104,7 +111,7 @@ pub fn toast(app: &mut Tern, text: &str, sub: &str, error: bool, undo: bool) {
 		};
 		touch::haptic(app, feel);
 		if undo && !error {
-			phone_sheet::undo_toast(app, text, |app: &mut Tern| self::undo(app, false));
+			phone_sheet::undo_toast(app, text, |app| self::undo(app, false));
 			return;
 		}
 	}
@@ -118,8 +125,10 @@ pub fn toast(app: &mut Tern, text: &str, sub: &str, error: bool, undo: bool) {
 			sub,
 			&stencil_i18n::tr!("files_carly.files_ops.undo"),
 			"⌘Z",
-			|app: &mut Tern| {
-				self::undo(app, false);
+			|doc| {
+				crate::view::defer(doc, |app| {
+					self::undo(app, false);
+				});
 			},
 		);
 	} else {
@@ -289,44 +298,53 @@ fn show_field(
 	dir: bool,
 	edit: Edit,
 ) {
-	let body = app.tree.body;
+	let body = super::body(app);
 	let Some(main) = app.ui.parent(body) else {
 		return;
 	};
 	let phantom = matches!(edit, Edit::New { .. });
-	let ui = &mut app.ui;
-	let input = InlineEdit::<Tern>::default()
-		.value(name)
-		.label(aria)
-		.class("ft-rename")
-		.selection(if dir {
-			InlineSelection::All
-		} else {
-			InlineSelection::Stem
-		})
-		.on_input(|app, _| {
-			check(app);
-		})
-		.on_commit(|app, _| commit(app))
-		.on_cancel(|app| {
-			close(app);
-			super::focus_rows(app);
-		})
-		.mount(ui, main)
-		.input;
-	ui.toggle_class(input, "phantom", phantom);
-	ui.toggle_class(input, "dir", dir);
-	ui.style(input).var("--d", u32::from(depth));
-	let msg = ui.create(Tag::Div);
-	ui.add_class(msg, "ft-rename-msg");
-	ui.set_attr(msg, "role", "alert");
-	ui.set_attr(msg, "hidden", true);
-	ui.style(msg).var("--d", u32::from(depth));
-	ui.append(main, msg);
+	let doc = &mut app.ui;
+	let input = doc.mount_component::<InlineEdit>(
+		main,
+		InlineEdit::default()
+			.value(name)
+			.label(aria)
+			.class("ft-rename")
+			.selection(if dir {
+				InlineSelection::All
+			} else {
+				InlineSelection::Stem
+			}),
+	);
+	doc.on_action::<InlineEditAction>(input, |doc, act| {
+		match act {
+			InlineEditAction::Input(_) => crate::view::defer(doc, |app| {
+				check(app);
+			}),
+			InlineEditAction::Commit(_) | InlineEditAction::Blur(_) => {
+				crate::view::defer(doc, commit);
+			},
+			InlineEditAction::Cancel => crate::view::defer(doc, |app| {
+				close(app);
+				super::focus_rows(app);
+			}),
+			InlineEditAction::Move(..) => {},
+		}
+		true
+	});
+	doc.toggle_class(input, "phantom", phantom);
+	doc.toggle_class(input, "dir", dir);
+	doc.style(input).var("--d", u32::from(depth));
+	let msg = doc.create(Tag::Div);
+	doc.append(main, msg);
+	stencil_ui::ui!(patch doc, msg =>
+		<div class="ft-rename-msg" role="alert" hidden="true"/>
+	);
+	doc.style(msg).var("--d", u32::from(depth));
 	if !app.tree.ops.attached {
 		app.tree.ops.attached = true;
 		app.ui
-			.on(body, EventKind::Scroll, |app: &mut Tern, _| place(app));
+			.on(body, EventKind::Scroll, |doc, _| crate::view::defer(doc, place));
 	}
 	app.tree.ops.field = Some(Field { input, msg, row, edit });
 	place(app);
@@ -339,7 +357,7 @@ fn place(app: &mut Tern) {
 		return;
 	};
 	let (input, msg) = (f.input, f.msg);
-	let scroll = app.ui.node(app.tree.body).scroll[1] / super::zoom::factor(app);
+	let scroll = app.ui.node(super::body(app)).scroll[1] / super::zoom::factor(app);
 	let top = f.row as f32 * TREE_ROW - scroll;
 	app.ui.style(input).set(P::Top, top);
 	app.ui.style(msg).set(P::Top, top + TREE_ROW);
@@ -391,15 +409,11 @@ fn check(app: &mut Tern) -> bool {
 		return false;
 	};
 	let problem = problem(app);
-	let ui = &mut app.ui;
-	ui.clear_children(msg);
-	match &problem {
-		Some(text) => {
-			ui.append_text(msg, text);
-			ui.remove_attr(msg, "hidden");
-		},
-		None => ui.set_attr(msg, "hidden", true),
-	}
+	stencil_ui::ui!(patch &mut app.ui, msg =>
+		<div class="ft-rename-msg" role="alert" hidden={problem.is_none()}>
+			{problem.as_deref()}
+		</div>
+	);
 	problem.is_none()
 }
 
@@ -578,7 +592,7 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 		.class("fb-confirm");
 		phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 			let ui = &mut app.ui;
-			stencil_ui::ui!(ui, parts.page =>
+			stencil_ui::ui!(retain ui, parts.page =>
 				<p class="fb-cf-body">{stencil_i18n::tr!("files_carly.files_ops.this_host_has_no_trash_so_this_can_t_be_undone")}</p>
 			);
 			let group =
@@ -589,11 +603,14 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 			))
 			.icon(stencil_tern_icons::Icon::Trash)
 			.destructive()
-			.on_click(move |app: &mut Tern| {
-				phone_sheet::close(app);
-				answer(app, Ask::Delete(items.clone()), &DialogResult::Message {
-					button:  0,
-					checked: false,
+			.on_click(move |doc| {
+				let items = items.clone();
+				crate::view::defer(doc, move |app| {
+					phone_sheet::close(app);
+					answer(app, Ask::Delete(items), &DialogResult::Message {
+						button:  0,
+						checked: false,
+					});
 				});
 			})
 			.mount(ui, group);

@@ -23,7 +23,7 @@ use stencil_db::sqlite::project::{LineStyle, PointShape};
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, InlineStyle, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Document, NodeId, PointerButton, RetainedComponent, Tag, ui};
 
 use super::{
 	PlotView, Toggle,
@@ -32,7 +32,7 @@ use super::{
 use crate::view::{
 	Tern,
 	block_pill::{self, Act, Pill},
-	sqlite::phone_query,
+	sqlite::phone_query::{self, HeadAction, PageHead},
 	touch::{self, Haptic},
 };
 
@@ -60,187 +60,313 @@ impl Kind {
 	];
 }
 
-/// The page's phone parts.
-pub struct Phone {
-	/// `.sqq-pl`.
-	root:     NodeId,
-	/// The header.
-	head:     phone_query::Head,
-	/// The chips.
-	chips:    NodeId,
-	/// The sideways chart.
-	side:     NodeId,
-	/// Where the desktop chart rides (a numeric X).
-	slot:     NodeId,
-	/// The readout.
-	readout:  NodeId,
-	/// The segment.
-	seg:      NodeId,
-	/// The action pill.
-	pill:     Pill,
+/// The shared phone controls stay mounted when the plot changes type.
+#[derive(Clone, Copy)]
+pub(super) struct Page {
+	pub(super) root: NodeId,
+	pill:            Pill,
+}
+
+/// Interaction state specific to the phone.
+#[derive(Default)]
+pub(super) struct Phone {
 	/// The chart type (a label X keeps it here; a numeric X maps it to the
 	/// line style).
 	pub kind: Kind,
 	/// The row held for its readout.
 	pub held: Option<usize>,
-	/// What the page last drew.
-	shown:    Option<String>,
-	/// The plotted series the chips last led with.
-	active:   Vec<String>,
 	/// The pinch presses against a zoom limit (its rigid tap played).
 	at_limit: bool,
 }
 
-/// Mounts the page into the Plot sheet's root `root`.
-pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> Phone {
-	let r = ui!(ui, root =>
-		<div class="sqq-pl">
-			<div ref=chips class="sqq-pl-chips" role="toolbar" aria-label={tr!("sqlite.plot_phone.axes_and_series")}/>
-			<div ref=side class="sqq-pl-side" role="img" aria-label={tr!("sqlite.plot_phone.plot")}
-				on:pointerdown={move |app: &mut Tern, ev| hold(app, id, ev)}
-				on:pointermove={move |app: &mut Tern, ev| slide(app, id, ev)}
-				on:pointerup={move |app: &mut Tern, _| release(app, id)}
-				on:pointercancel={move |app: &mut Tern, _| release(app, id)}/>
-			<div ref=slot class="sqq-pl-slot"/>
-			<div ref=readout class="sqq-pl-rd" role="status" hidden=""/>
-			<div ref=seg class="sqq-seg" role="radiogroup" aria-label={tr!("sqlite.plot_phone.chart_type")}/>
-		</div>
-	);
-	ui.on(r.slot, EventKind::Magnify, move |app: &mut Tern, ev| pinch(app, id, ev));
-	let head = phone_query::head(ui, r.root, "Plot", "");
-	let first = ui.children(r.root).first().copied();
-	ui.insert_before(r.root, head.root, first);
-	phone_query::head_button(
-		ui,
-		head,
-		Icon::More,
-		&tr!("sqlite.plot_phone.plot_options"),
-		move |app, ev| {
-			super::options_menu(app, id, ev);
-		},
-	);
-	let pill = block_pill::mount(ui, r.root);
-	phone_query::pushable(ui, root);
-	Phone {
-		root: r.root,
-		head,
-		chips: r.chips,
-		side: r.side,
-		slot: r.slot,
-		readout: r.readout,
-		seg: r.seg,
-		pill,
-		kind: Kind::Bars,
-		held: None,
-		shown: None,
-		active: Vec::new(),
-		at_limit: false,
+#[derive(Clone, Copy, Default)]
+struct SideHolding(bool);
+
+pub(super) fn mount(ui: &mut Document, parent: NodeId) -> Page {
+	let root = ui.create(Tag::Div);
+	ui.add_class(root, "sqq-pl");
+	ui.append(parent, root);
+	phone_query::pushable(ui, parent);
+	Page { root, pill: block_pill::mount(ui, root) }
+}
+
+pub(super) fn wire(ui: &mut Document, page: Page, id: u64) {
+	ui.on_action(page.root, move |doc, act: &PlotChipsAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			PlotChipsAct::XMenu(anchor) => x_menu(app, id, anchor),
+			PlotChipsAct::ToggleY(axis, name) => {
+				touch::haptic(app, Haptic::Selection);
+				super::toggle_y(app, id, axis, &name);
+			},
+			PlotChipsAct::YMenu { name, axis, x, y } => {
+				touch::haptic(app, Haptic::Medium);
+				let (n1, n2) = (name.clone(), name);
+				let to = if axis == YAxis::Y2 {
+					tr!("sqlite.plot_phone.move_to_y1")
+				} else {
+					tr!("sqlite.plot_phone.move_to_y2")
+				};
+				let other = if axis == YAxis::Y2 {
+					YAxis::Y1
+				} else {
+					YAxis::Y2
+				};
+				let items = vec![MenuItem::new(to).on_click(move |doc: &mut Document| {
+					let (n1, n2) = (n1.clone(), n2.clone());
+					crate::view::defer(doc, move |app| {
+						if on_axis(app, id, axis, &n1) {
+							super::toggle_y(app, id, axis, &n1);
+						}
+						super::toggle_y(app, id, other, &n2);
+					});
+				})];
+				crate::view::menus::open_at(app, x, y, items);
+			},
+			PlotChipsAct::ResetZoom => super::reset_view(app, id),
+		});
+		true
+	});
+	ui.on_action(page.root, move |doc, act: &PlotSegAct| {
+		let PlotSegAct::Pick(kind) = *act;
+		crate::view::defer(doc, move |app| set_kind(app, id, kind));
+		true
+	});
+}
+
+fn hold(doc: &mut Document, side: NodeId, id: u64, y: f32) {
+	let row = row_at(doc, side, y);
+	crate::view::defer(doc, move |app| set_held(app, id, row));
+}
+
+fn release(doc: &mut Document, side: NodeId, id: u64) {
+	if doc.take_state::<SideHolding>(side).is_some() {
+		doc.release_pointer_capture();
+		crate::view::defer(doc, move |app| release_held(app, id));
 	}
 }
 
-/// Brings the page up to date (the phone).
-pub fn sync(ui: &mut Ui<Tern>, plot: &mut PlotView) {
-	let id = plot.id;
-	// A numeric X draws in the desktop chart, moved into the page.
-	if ui.parent(plot.chart) != Some(plot.phone.slot) {
-		ui.append(plot.phone.slot, plot.chart);
-	}
+/// A numeric X places the same chart as desktop into this page. Its event
+/// handlers, focus, SVG geometry and export target travel with it.
+pub(super) fn sync(ui: &mut Document, plot: &PlotView, enabled: bool) {
+	let pane = plot.parts(ui);
+	let (page, chart) = (pane.page, pane.chart);
 	let bars = plot.data.as_ref().is_some_and(chart::Data::bars);
-	let key = format!(
-		"{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
+	let now = segment(plot, bars);
+	let locale = stencil_i18n::revision();
+	let key = (
+		enabled,
 		plot.built_seq,
-		plot.settings,
 		plot.loaded,
-		plot.phone.kind,
+		now,
 		plot.phone.held,
 		plot.zoom != Zoom::default(),
-		plot.columns
+		locale,
 	);
-	if plot.phone.shown.as_deref() == Some(key.as_str()) {
+	ui.memo::<Page, _>(page.root, key, |ui, root| {
+		if enabled {
+			render_page(ui, root, page, chart, plot, now, bars);
+		}
+	});
+	if !enabled {
 		return;
 	}
-	plot.phone.shown = Some(key);
+	let id = plot.id;
+	let (loaded, total) = plot.loaded;
+	let partial = total.is_some_and(|t| t > loaded);
+	let drawn = plot.data.is_some();
+	ui.memo::<Pill, _>(page.pill.root, (partial, drawn, locale), |ui, _| {
+		block_pill::set(ui, page.pill, vec![
+			Act::new(tr!("sqlite.plot_phone.load_all"))
+				.icon(Icon::Download)
+				.key("load-all")
+				.off(!partial)
+				.on_click(move |doc| crate::view::defer(doc, move |app| super::load_all(app, id))),
+			Act::new(tr!("sqlite.plot_phone.copy"))
+				.icon(Icon::Copy)
+				.bare()
+				.key("copy")
+				.off(!drawn)
+				.on_click(move |doc| crate::view::defer(doc, move |app| super::copy_image(app, id))),
+			Act::new(tr!("sqlite.plot_phone.save"))
+				.icon(Icon::Save)
+				.key("save")
+				.off(!drawn)
+				.on_click(move |doc| crate::view::defer(doc, move |app| super::ask_save(app, id))),
+		]);
+	});
+}
+
+fn render_page(
+	ui: &mut Document,
+	root: NodeId,
+	page: Page,
+	chart: NodeId,
+	plot: &PlotView,
+	now: Kind,
+	bars: bool,
+) {
+	let drawn = plot.data.is_some();
+	let id = plot.id;
+	let (side, readout) = sideways(plot, bars);
 	let (loaded, total) = plot.loaded;
 	let rows = match total {
 		Some(t) if t > loaded => tr!(
 			"sqlite.plot_phone.loaded_of_t_rows",
-			loaded = stencil_i18n::Arg::display(&(loaded)),
-			t = stencil_i18n::Arg::display(&(t))
+			loaded = stencil_i18n::Arg::display(&loaded),
+			t = stencil_i18n::Arg::display(&t)
 		),
 		_ => tr!(
 			"sqlite.plot_phone.loaded_row_value",
-			loaded = stencil_i18n::Arg::display(&(loaded)),
+			loaded = stencil_i18n::Arg::display(&loaded),
 			value = stencil_i18n::Arg::display(&(if loaded == 1 { "" } else { "s" }))
 		),
 	};
-	ui.set_text(plot.phone.head.sub, &rows);
-	ui.toggle_class(plot.phone.root, "sideways", bars);
-	ui.toggle_class(plot.phone.root, "numeric", !bars && plot.data.is_some());
-	chips(ui, plot, id);
-	// A series just plotted leads the chips: the row scrolls back to show it
-	// (it was tapped where the row had scrolled to).
-	let active: Vec<String> = plot
-		.columns
-		.iter()
-		.map(|c| c.name.clone())
-		.filter(|n| {
-			plot.settings.y1.get(n).is_some_and(|s| s.active)
-				|| plot.settings.y2.get(n).is_some_and(|s| s.active)
-		})
-		.collect();
-	if active != plot.phone.active {
-		ui.scroll_to(plot.phone.chips, 0.0, 0.0, stencil_ui::ScrollBehavior::Smooth);
-		plot.phone.active = active;
+	let menu = tr!("sqlite.plot_phone.plot_options");
+	ui!(patch ui, root =>
+		<div class="sqq-pl" class:sideways={bars} class:numeric={!bars && drawn}>
+			<PageHead title="Plot" sub={&rows} menu={&menu}
+				on:action={move |doc, _, act: &HeadAction| {
+					if let HeadAction::Menu(anchor) = *act {
+						doc.emit(root, super::PlotAct::OptionsMenu(anchor));
+					}
+					true
+				}}/>
+			<PlotChips props={chips(plot)} memo={(plot.built_seq, plot.zoom != Zoom::default(), stencil_i18n::revision())}/>
+			<PlotSide props={side}
+				on:pointerdown={move |doc, ev| {
+					if ev.button == PointerButton::Secondary {
+						ev.prevent();
+						ev.stop();
+						doc.set_pointer_capture(ev.current);
+						doc.set_state(ev.current, SideHolding(true));
+						hold(doc, ev.current, id, ev.y);
+					}
+				}}
+				on:pointermove={move |doc, ev| {
+					if doc.state::<SideHolding>(ev.current).is_some_and(|h| h.0) {
+						ev.prevent();
+						hold(doc, ev.current, id, ev.y);
+					}
+				}}
+				on:pointerup={move |doc, ev| release(doc, ev.current, id)}
+				on:pointercancel={move |doc, ev| release(doc, ev.current, id)}/>
+			<div class="sqq-pl-slot" on:magnify={move |doc, ev| {
+				let scale = ev.scale;
+				ev.prevent();
+				if scale > 0.0 && (scale - 1.0).abs() > f32::EPSILON {
+					crate::view::defer(doc, move |app| pinch_at(app, id, scale));
+				}
+			}}>
+				{chart}
+			</div>
+			<PlotReadout props={readout}/>
+			<PlotSeg props={now}/>
+			{page.pill.root}
+		</div>
+	);
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PlotChipCol {
+	index: Option<usize>,
+	name:  String,
+	on:    bool,
+	y2:    bool,
+	axis:  YAxis,
+	color: Option<String>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PlotChipsProps {
+	x_label:    String,
+	cols:       Vec<PlotChipCol>,
+	reset_zoom: bool,
+}
+
+#[derive(Clone)]
+enum PlotChipsAct {
+	XMenu(NodeId),
+	ToggleY(YAxis, String),
+	YMenu { name: String, axis: YAxis, x: f32, y: f32 },
+	ResetZoom,
+}
+
+struct PlotChips;
+
+impl RetainedComponent for PlotChips {
+	type Action = PlotChipsAct;
+	type Props<'a> = PlotChipsProps;
+	type State = PlotChipsProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sqq-pl-chips");
+		doc.set_attr(root, "role", "toolbar");
+		doc.set_attr(root, "aria-label", tr!("sqlite.plot_phone.axes_and_series"));
+		doc.append(parent, root);
+		(root, props)
 	}
-	segment(ui, plot, id, bars);
-	if bars {
-		sideways(ui, plot);
-	} else {
-		ui.clear_children(plot.phone.side);
-		ui.set_attr(plot.phone.readout, "hidden", "");
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		// A tapped series moves to the start of the row. Reveal it there.
+		let mut active = state.cols.iter().filter(|c| c.on).map(|c| c.index);
+		if !active
+			.by_ref()
+			.eq(props.cols.iter().filter(|c| c.on).map(|c| c.index))
+		{
+			doc.scroll_to(root, 0.0, 0.0, stencil_ui::ScrollBehavior::Smooth);
+		}
+		*state = props;
 	}
-	let partial = total.is_some_and(|t| t > loaded);
-	let drawn = plot.data.is_some();
-	block_pill::set(ui, plot.phone.pill, vec![
-		Act::new(tr!("sqlite.plot_phone.load_all"))
-			.icon(Icon::Download)
-			.key("load-all")
-			.off(!partial)
-			.on_click(move |app| super::load_all(app, id)),
-		Act::new(tr!("sqlite.plot_phone.copy"))
-			.icon(Icon::Copy)
-			.bare()
-			.key("copy")
-			.off(!drawn)
-			.on_click(move |app| super::copy_image(app, id)),
-		Act::new(tr!("sqlite.plot_phone.save"))
-			.icon(Icon::Save)
-			.key("save")
-			.off(!drawn)
-			.on_click(move |app| super::ask_save(app, id)),
-	]);
+
+	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
+		ui!(patch doc, root =>
+			<div class="sqq-pl-chips" role="toolbar" aria-label={tr!("sqlite.plot_phone.axes_and_series")}>
+				<button class="sqq-pchip x tp-press" type="button" data-key="x" aria-haspopup="menu"
+					aria-label={tr!("sqlite.plot_phone.x_axis_x_label", x_label = stencil_i18n::Arg::display(&p.x_label))}
+					on:click={move |doc, ev| doc.emit(root, PlotChipsAct::XMenu(ev.current))}>
+					<span class="sqq-pchip-k">"X"</span><span>{p.x_label.clone()}</span><i:chev/>
+				</button>
+				for (col, axis, name) in p.cols.iter().map(|c| (c, c.axis, c.name.clone())), key = col.index {
+					<button class="sqq-pchip tp-press" class:on={col.on} type="button" role="switch"
+						aria-checked={if col.on { "true" } else { "false" }}
+						data-key={format!("y-{}", col.name)}
+						style={col.color.as_ref().map_or_default(|c| format!("--c:{c}"))}
+						on:click={PlotChipsAct::ToggleY(col.axis, col.name.clone())}
+						on:pointerdown={move |doc, ev| {
+							if ev.button == PointerButton::Secondary {
+								ev.prevent();
+								ev.stop();
+								doc.emit(root, PlotChipsAct::YMenu { name: name.clone(), axis, x: ev.x, y: ev.y });
+							}
+						}}>
+						<i class="sqq-pchip-dot" aria-hidden="true"/><span>{col.name.clone()}</span>
+						if col.y2 {
+							<span class="sqq-pchip-y2">"Y2"</span>
+						}
+					</button>
+				}
+				if p.reset_zoom {
+					<button class="sqq-pchip tp-press" type="button" data-key="reset-zoom"
+						on:click={move |doc, _| doc.emit(root, PlotChipsAct::ResetZoom)}>
+						<i:fit/>{tr!("sqlite.plot_phone.reset_zoom")}
+					</button>
+				}
+			</div>
+		);
+	}
 }
 
 /// The X chip, a chip per numeric column (plotted ones first), and Reset
 /// zoom while zoomed.
-fn chips(ui: &mut Ui<Tern>, plot: &PlotView, id: u64) {
-	let c = plot.phone.chips;
-	ui.clear_children(c);
-	let x = plot.settings.x_axis.clone();
+fn chips(plot: &PlotView) -> PlotChipsProps {
+	let x = &plot.settings.x_axis;
 	let x_label = if x.is_empty() {
 		String::from("choose")
 	} else {
 		x.clone()
 	};
-	let xb = ui!(ui, c =>
-		<button class="sqq-pchip x tp-press" type="button" data-key="x" aria-haspopup="menu"
-			aria-label={tr!("sqlite.plot_phone.x_axis_x_label", x_label = stencil_i18n::Arg::display(&(x_label)))}>
-			<span class="sqq-pchip-k">"X"</span><span>{x_label}</span><i:chev/>
-		</button>
-	)
-	.root;
-	ui.on(xb, EventKind::Click, move |app: &mut Tern, ev| x_menu(app, id, ev));
-	// The plotted series lead, so they show without scrolling the chips.
 	let active = |name: &str| {
 		plot.settings.y1.get(name).is_some_and(|s| s.active)
 			|| plot.settings.y2.get(name).is_some_and(|s| s.active)
@@ -248,90 +374,57 @@ fn chips(ui: &mut Ui<Tern>, plot: &PlotView, id: u64) {
 	let mut cols: Vec<_> = plot
 		.columns
 		.iter()
-		.filter(|c| c.ty == ColumnType::Numeric && c.name != x)
+		.filter(|c| c.ty == ColumnType::Numeric && c.name != *x)
 		.collect();
 	cols.sort_by_key(|c| !active(&c.name));
-	for col in cols {
-		let y1 = plot.settings.y1.get(&col.name).filter(|s| s.active);
-		let y2 = plot.settings.y2.get(&col.name).filter(|s| s.active);
-		let on = y1.or(y2);
-		let axis = if y2.is_some() { YAxis::Y2 } else { YAxis::Y1 };
-		let name = col.name.clone();
-		let b = ui!(ui, c =>
-			<button class="sqq-pchip tp-press" class:on={on.is_some()} type="button" role="switch"
-				aria-checked={if on.is_some() { "true" } else { "false" }} data-key={format!("y-{name}")}>
-				<i class="sqq-pchip-dot" aria-hidden="true"/><span>{name.clone()}</span>
-			</button>
-		)
-		.root;
-		if let Some(s) = on {
-			let color = if s.color.is_empty() {
-				super::PALETTE[0].to_owned()
-			} else {
-				s.color.clone()
-			};
-			ui.style(b).var("--c", &color);
-		}
-		if y2.is_some() {
-			ui!(ui, b => <span class="sqq-pchip-y2">"Y2"</span>);
-		}
-		let n = name.clone();
-		ui.on(b, EventKind::Click, move |app: &mut Tern, _| {
-			touch::haptic(app, Haptic::Selection);
-			super::toggle_y(app, id, axis, &n);
-		});
-		ui.on(b, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			if ev.button != PointerButton::Secondary {
-				return;
-			}
-			ev.prevent();
-			ev.stop();
-			touch::haptic(app, Haptic::Medium);
-			let (x, y) = (ev.x, ev.y);
-			let n1 = name.clone();
-			let n2 = name.clone();
-			let to = if axis == YAxis::Y2 {
-				tr!("sqlite.plot_phone.move_to_y1")
-			} else {
-				tr!("sqlite.plot_phone.move_to_y2")
-			};
-			let other = if axis == YAxis::Y2 {
-				YAxis::Y1
-			} else {
-				YAxis::Y2
-			};
-			let items = vec![MenuItem::new(to).on_click(move |app: &mut Tern| {
-				if on_axis(app, id, axis, &n1) {
-					super::toggle_y(app, id, axis, &n1);
+	let col_props = cols
+		.into_iter()
+		.map(|col| {
+			let y1 = plot.settings.y1.get(&col.name).filter(|s| s.active);
+			let y2 = plot.settings.y2.get(&col.name).filter(|s| s.active);
+			let on = y1.or(y2);
+			let axis = if y2.is_some() { YAxis::Y2 } else { YAxis::Y1 };
+			let color = on.map(|s| {
+				if s.color.is_empty() {
+					super::PALETTE[0].to_owned()
+				} else {
+					s.color.clone()
 				}
-				super::toggle_y(app, id, other, &n2);
-			})];
-			crate::view::menus::open_at(app, x, y, items);
-		});
-	}
-	if plot.zoom != Zoom::default() {
-		ui!(ui, c =>
-			<button class="sqq-pchip tp-press" type="button" data-key="reset-zoom"
-				on:click={move |app: &mut Tern, _| super::reset_view(app, id)}><i:fit/>{tr!("sqlite.plot_phone.reset_zoom")}</button>
-		);
-	}
+			});
+			PlotChipCol {
+				index: col.index,
+				name: col.name.clone(),
+				on: on.is_some(),
+				y2: y2.is_some(),
+				axis,
+				color,
+			}
+		})
+		.collect();
+	PlotChipsProps { x_label, cols: col_props, reset_zoom: plot.zoom != Zoom::default() }
 }
 
 /// Whether column `name` plots on `axis` in block `id`.
 fn on_axis(app: &Tern, id: u64, axis: YAxis, name: &str) -> bool {
-	app.stage.sqlite(id).is_some_and(|v| {
-		let map = if axis == YAxis::Y2 {
-			&v.plot.settings.y2
-		} else {
-			&v.plot.settings.y1
-		};
-		map.get(name).is_some_and(|s| s.active)
-	})
+	app.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| {
+			let map = if axis == YAxis::Y2 {
+				&v.plot.settings.y2
+			} else {
+				&v.plot.settings.y1
+			};
+			map.get(name).is_some_and(|s| s.active)
+		})
 }
 
 /// The X chip's menu: every column.
-fn x_menu(app: &mut Tern, id: u64, ev: &Event) {
-	let Some(plot) = app.stage.sqlite(id).map(|v| &v.plot) else {
+fn x_menu(app: &mut Tern, id: u64, anchor: NodeId) {
+	let Some(plot) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &v.plot)
+	else {
 		return;
 	};
 	let items = plot
@@ -342,26 +435,67 @@ fn x_menu(app: &mut Tern, id: u64, ev: &Event) {
 			MenuItem::new(c.name.clone())
 				.checked(c.name == plot.settings.x_axis)
 				.sub(c.ty.display_label())
-				.on_click(move |app: &mut Tern| {
-					touch::haptic(app, Haptic::Selection);
-					if app
-						.stage
-						.sqlite(id)
-						.is_none_or(|v| v.plot.settings.x_axis != name)
-					{
-						super::set_x(app, id, &name);
-					}
+				.on_click(move |doc: &mut Document| {
+					let name = name.clone();
+					crate::view::defer(doc, move |app| {
+						touch::haptic(app, Haptic::Selection);
+						if app
+							.stage
+							.registered::<crate::view::sqlite::SqliteView>(id)
+							.is_none_or(|v| v.plot.settings.x_axis != name)
+						{
+							super::set_x(app, id, &name);
+						}
+					});
 				})
 		})
 		.collect();
-	crate::view::menus::toggle_below(app, ev.current, items);
+	crate::view::menus::toggle_below(app, anchor, items);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlotSegAct {
+	Pick(Kind),
+}
+
+struct PlotSeg;
+
+impl RetainedComponent for PlotSeg {
+	type Action = PlotSegAct;
+	type Props<'a> = Kind;
+	type State = Kind;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sqq-seg");
+		doc.set_attr(root, "role", "radiogroup");
+		doc.set_attr(root, "aria-label", tr!("sqlite.plot_phone.chart_type"));
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let now = *state;
+		ui!(patch doc, root =>
+			<div class="sqq-seg" role="radiogroup" aria-label={tr!("sqlite.plot_phone.chart_type")}>
+				for (kind, label) in Kind::ALL, key = label {
+					<button class="sqq-seg-b tp-press" class:on={kind == now} type="button" role="radio"
+						aria-checked={if kind == now { "true" } else { "false" }}
+						data-key={format!("kind-{}", label.to_lowercase())}
+						on:click={move |doc, _| doc.emit(root, PlotSegAct::Pick(kind))}>{label}</button>
+				}
+			</div>
+		);
+	}
 }
 
 /// The chart type segment.
-fn segment(ui: &mut Ui<Tern>, plot: &PlotView, id: u64, bars: bool) {
-	let seg = plot.phone.seg;
-	ui.clear_children(seg);
-	let now = if bars {
+fn segment(plot: &PlotView, bars: bool) -> Kind {
+	if bars {
 		if plot.settings.stacked_bars
 			&& plot.phone.kind != Kind::Line
 			&& plot.phone.kind != Kind::Points
@@ -376,21 +510,17 @@ fn segment(ui: &mut Ui<Tern>, plot: &PlotView, id: u64, bars: bool) {
 			LineStyle::Impulse => Kind::Bars,
 			_ => Kind::Line,
 		}
-	};
-	for (kind, label) in Kind::ALL {
-		let on = kind == now;
-		ui!(ui, seg =>
-			<button class="sqq-seg-b tp-press" class:on={on} type="button" role="radio"
-				aria-checked={if on { "true" } else { "false" }} data-key={format!("kind-{}", label.to_lowercase())}
-				on:click={move |app: &mut Tern, _| set_kind(app, id, kind)}>{label}</button>
-		);
 	}
 }
 
 /// A chart type chosen.
 fn set_kind(app: &mut Tern, id: u64, kind: Kind) {
 	touch::haptic(app, Haptic::Selection);
-	let Some(plot) = app.stage.sqlite_mut(id).map(|v| &mut v.plot) else {
+	let Some(plot) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.plot)
+	else {
 		return;
 	};
 	let bars = plot.data.as_ref().is_some_and(chart::Data::bars);
@@ -410,17 +540,126 @@ fn set_kind(app: &mut Tern, id: u64, kind: Kind) {
 	}
 }
 
+struct SideMark {
+	series: (YAxis, usize),
+	class:  &'static str,
+	style:  String,
+}
+
+struct SideRowItem {
+	idx:   usize,
+	label: String,
+	value: String,
+	held:  bool,
+	marks: Vec<SideMark>,
+}
+
+#[derive(Default)]
+struct PlotSideProps {
+	empty: bool,
+	rows:  Vec<SideRowItem>,
+}
+
+struct PlotSide;
+
+impl RetainedComponent for PlotSide {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PlotSideProps;
+	type State = PlotSideProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sqq-pl-side");
+		doc.set_attr(root, "role", "img");
+		doc.set_attr(root, "aria-label", tr!("sqlite.plot_phone.plot"));
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
+		ui!(patch doc, root =>
+			<div class="sqq-pl-side" role="img" aria-label={tr!("sqlite.plot_phone.plot")}>
+				if p.empty {
+					<p class="sqq-help">{tr!("sqlite.plot_phone.choose_a_series_to_plot")}</p>
+				} else {
+					for row in &p.rows, key = row.idx {
+						<div class="sqq-pl-row" class:held={row.held}>
+							<span class="sqq-pl-lb">{row.label.clone()}</span>
+							<span class="sqq-pl-tr">
+								for mark in &row.marks, key = mark.series {
+									<i class={mark.class} style={mark.style.as_str()}/>
+								}
+							</span>
+							<span class="sqq-pl-v">{row.value.clone()}</span>
+						</div>
+					}
+				}
+			</div>
+		);
+	}
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct PlotReadoutProps {
+	shown: bool,
+	row:   usize,
+	label: String,
+	model: usize,
+	line:  String,
+}
+
+struct PlotReadout;
+
+impl RetainedComponent for PlotReadout {
+	type Action = std::convert::Infallible;
+	type Props<'a> = PlotReadoutProps;
+	type State = PlotReadoutProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sqq-pl-rd");
+		doc.set_attr(root, "role", "status");
+		doc.set_attr(root, "hidden", "");
+		doc.append(parent, root);
+		(root, props)
+	}
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
+		let style = if p.shown {
+			format!("--row:{}", p.row)
+		} else {
+			String::new()
+		};
+		ui!(patch doc, root =>
+			<div class="sqq-pl-rd" role="status" hidden={!p.shown} style={style}>
+				if p.shown {
+					<div class="sqq-pl-rt">
+						<b>{p.label.clone()}</b>
+						<span>{tr!("sqlite.plot_phone.row_model", model = stencil_i18n::Arg::display(&p.model))}</span>
+					</div>
+					<div class="sqq-pl-rv">{p.line.clone()}</div>
+				}
+			</div>
+		);
+	}
+}
+
 /// A label X plotted sideways: a row per label with its bars (or points)
 /// and the first series' value.
-fn sideways(ui: &mut Ui<Tern>, plot: &PlotView) {
-	let side = plot.phone.side;
-	ui.clear_children(side);
-	let Some(data) = &plot.data else {
-		return;
+fn sideways(plot: &PlotView, bars: bool) -> (PlotSideProps, PlotReadoutProps) {
+	let Some(data) = plot.data.as_ref().filter(|_| bars) else {
+		return Default::default();
 	};
 	if data.series.is_empty() {
-		ui!(ui, side => <p class="sqq-help">{tr!("sqlite.plot_phone.choose_a_series_to_plot")}</p>);
-		return;
+		return (PlotSideProps { empty: true, rows: Vec::new() }, PlotReadoutProps::default());
 	}
 	let kind = if plot.settings.stacked_bars && plot.phone.kind == Kind::Bars {
 		Kind::Stacked
@@ -443,125 +682,99 @@ fn sideways(ui: &mut Ui<Tern>, plot: &PlotView) {
 	};
 	let m1 = max_of(&y1, kind == Kind::Stacked).max(f64::MIN_POSITIVE);
 	let m2 = max_of(&y2, false).max(f64::MIN_POSITIVE);
-	for (r, label) in data.labels.iter().enumerate() {
-		let held = plot.phone.held == Some(r);
-		let row = ui!(ui, side =>
-			<div class="sqq-pl-row" class:held={held}>
-				<span class="sqq-pl-lb">{label.clone()}</span>
-				<span ref=track class="sqq-pl-tr"/>
-				<span class="sqq-pl-v">{data.series.first().map_or_default(|s| chart::format_number(s.y[r], true, [0.0, m1]))}</span>
-			</div>
-		);
-		let mut start = 0.0;
-		for (k, s) in y1.iter().enumerate() {
-			let v = s.y[r];
-			if !v.is_finite() {
-				continue;
+	let rows = data
+		.labels
+		.iter()
+		.enumerate()
+		.map(|(r, label)| {
+			let mut marks = Vec::new();
+			let mut start = 0.0;
+			let n = y1.len().max(1);
+			for (k, s) in y1.iter().enumerate() {
+				let v = s.y[r];
+				if !v.is_finite() {
+					continue;
+				}
+				let w = (v.max(0.0) / m1 * 100.0) as f32;
+				let (class, style) = match kind {
+					Kind::Points | Kind::Line => (
+						if kind == Kind::Line {
+							"sqq-pl-pt line"
+						} else {
+							"sqq-pl-pt"
+						},
+						format!("--c:{};--x:{w:.2}%", s.color),
+					),
+					Kind::Stacked => {
+						let style = format!("--c:{};--x:{start:.2}%;--w:{w:.2}%", s.color);
+						start += w;
+						("sqq-pl-bar st", style)
+					},
+					Kind::Bars => ("sqq-pl-bar", format!("--c:{};--w:{w:.2}%;--k:{k};--n:{n}", s.color)),
+				};
+				marks.push(SideMark { series: (YAxis::Y1, k), class, style });
 			}
-			let w = (v.max(0.0) / m1 * 100.0) as f32;
-			let style = InlineStyle::new().with_var("--c", &s.color);
-			let el = match kind {
-				Kind::Points | Kind::Line => ui!(ui, row.track => <i class="sqq-pl-pt" class:line={kind == Kind::Line} style={style}/>).root,
-				Kind::Stacked => ui!(ui, row.track => <i class="sqq-pl-bar st" style={style}/>).root,
-				Kind::Bars => ui!(ui, row.track => <i class="sqq-pl-bar" style={style}/>).root,
-			};
-			match kind {
-				Kind::Stacked => {
-					ui.style(el)
-						.var("--x", &format!("{start:.2}%"))
-						.var("--w", &format!("{w:.2}%"));
-					start += w;
-				},
-				Kind::Bars => {
-					let n = y1.len().max(1) as f32;
-					ui.style(el)
-						.var("--w", &format!("{w:.2}%"))
-						.var("--k", &format!("{k}"))
-						.var("--n", &format!("{n}"));
-				},
-				_ => {
-					ui.style(el).var("--x", &format!("{w:.2}%"));
-				},
+			for (k, s) in y2.iter().enumerate() {
+				let v = s.y[r];
+				if v.is_finite() {
+					let x = (v.max(0.0) / m2 * 100.0) as f32;
+					marks.push(SideMark {
+						series: (YAxis::Y2, k),
+						class:  "sqq-pl-pt y2",
+						style:  format!("--c:{};--x:{x:.2}%", s.color),
+					});
+				}
 			}
-		}
-		for s in &y2 {
-			let v = s.y[r];
-			if v.is_finite() {
-				let x = (v.max(0.0) / m2 * 100.0) as f32;
-				ui!(ui, row.track => <i class="sqq-pl-pt y2" style={InlineStyle::new().with_var("--c", &s.color).with_var("--x", &format!("{x:.2}%"))}/>);
+			SideRowItem {
+				idx: plot.rows[r],
+				label: label.clone(),
+				value: data
+					.series
+					.first()
+					.map_or_default(|s| chart::format_number(s.y[r], true, [0.0, m1])),
+				held: plot.phone.held == Some(r),
+				marks,
 			}
-		}
-	}
-	// The readout of the held row.
-	let rd = plot.phone.readout;
-	ui.clear_children(rd);
-	match plot.phone.held.filter(|&r| r < data.labels.len()) {
+		})
+		.collect();
+	let readout = match plot.phone.held.filter(|&r| r < data.labels.len()) {
 		Some(r) => {
-			ui.remove_attr(rd, "hidden");
 			let model = plot.rows.get(r).copied().unwrap_or(r) + 1;
-			ui!(ui, rd => <div class="sqq-pl-rt"><b>{data.labels[r].clone()}</b><span>{tr!("sqlite.plot_phone.row_model", model = stencil_i18n::Arg::display(&(model)))}</span></div>);
 			let line = data
 				.series
 				.iter()
 				.map(|s| format!("{} {}", s.name, chart::format_number(s.y[r], true, [0.0, m1])))
 				.collect::<Vec<_>>()
 				.join(" · ");
-			ui!(ui, rd => <div class="sqq-pl-rv">{line}</div>);
-			ui.style(rd).var("--row", &format!("{r}"));
+			PlotReadoutProps { shown: true, row: r, label: data.labels[r].clone(), model, line }
 		},
-		None => ui.set_attr(rd, "hidden", ""),
-	}
+		None => PlotReadoutProps::default(),
+	};
+	(PlotSideProps { empty: false, rows }, readout)
 }
 
-/// The sideways row under window y `y`.
-fn row_at(app: &mut Tern, id: u64, y: f32) -> Option<usize> {
-	let plot = &app.stage.sqlite(id)?.plot;
-	let n = plot.data.as_ref()?.labels.len();
-	let rows: Vec<NodeId> = app.ui.children(plot.phone.side).to_vec();
-	let ui = &mut app.ui;
-	let rects: Vec<_> = rows.iter().take(n).map(|&row| ui.rect(row)).collect();
-	rects
-		.iter()
-		.position(|r| y >= r.y && y < r.y + r.h)
-		.or_else(|| {
-			let first = rects.first()?;
-			Some(if y < first.y { 0 } else { n.saturating_sub(1) })
-		})
-}
-
-/// A press and hold on the sideways chart (a long press arrives as the
-/// secondary press): the readout of the row under the finger.
-fn hold(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.button != PointerButton::Secondary {
-		return;
+/// Search the laid-out rows, snapping to the first or last at the edges.
+fn row_at(doc: &mut Document, side: NodeId, y: f32) -> Option<usize> {
+	let n = doc.component_state::<PlotSide>(side)?.rows.len();
+	let (mut lo, mut hi) = (0, n.checked_sub(1)?);
+	while lo < hi {
+		let mid = (lo + hi) / 2;
+		let row = doc.children(side)[mid];
+		let rect = doc.rect(row).raw();
+		if y < rect.y + rect.h {
+			hi = mid;
+		} else {
+			lo = mid + 1;
+		}
 	}
-	ev.prevent();
-	ev.stop();
-	app.ui.set_pointer_capture(ev.current);
-	let row = row_at(app, id, ev.y);
-	set_held(app, id, row);
-}
-
-/// The finger slides: the readout snaps to the row under it.
-fn slide(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app
-		.stage
-		.sqlite(id)
-		.is_none_or(|v| v.plot.phone.held.is_none())
-	{
-		return;
-	}
-	ev.prevent();
-	let row = row_at(app, id, ev.y);
-	set_held(app, id, row);
+	Some(lo)
 }
 
 /// The finger lifts: the readout goes.
-fn release(app: &mut Tern, id: u64) {
-	app.ui.release_pointer_capture();
+fn release_held(app: &mut Tern, id: u64) {
 	if app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.is_some_and(|v| v.plot.phone.held.is_some())
 	{
 		set_held(app, id, None);
@@ -570,7 +783,11 @@ fn release(app: &mut Tern, id: u64) {
 
 /// Holds `row` (a selection tick when it changes).
 fn set_held(app: &mut Tern, id: u64, row: Option<usize>) {
-	let Some(plot) = app.stage.sqlite_mut(id).map(|v| &mut v.plot) else {
+	let Some(plot) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.plot)
+	else {
 		return;
 	};
 	if plot.phone.held == row {
@@ -591,18 +808,19 @@ pub fn readout(app: &mut Tern, id: u64, row: Option<usize>) {
 /// A pinch on the numeric chart: it zooms about its center, within the
 /// limits of [`super::pinch_zoom`]; reaching one plays the rigid tap once,
 /// until the pinch moves off it.
-fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
-	if ev.scale > 0.0 && (ev.scale - 1.0).abs() > f32::EPSILON {
-		let limit = super::pinch_zoom(app, id, f64::from(1.0 / ev.scale));
-		let Some(phone) = app.stage.sqlite_mut(id).map(|v| &mut v.plot.phone) else {
-			return;
-		};
-		let hit = limit && !phone.at_limit;
-		phone.at_limit = limit;
-		if hit {
-			touch::haptic(app, Haptic::Rigid);
-		}
-		app.render();
+fn pinch_at(app: &mut Tern, id: u64, scale: f32) {
+	let limit = super::pinch_zoom(app, id, f64::from(1.0 / scale));
+	let Some(phone) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| &mut v.plot.phone)
+	else {
+		return;
+	};
+	let hit = limit && !phone.at_limit;
+	phone.at_limit = limit;
+	if hit {
+		touch::haptic(app, Haptic::Rigid);
 	}
-	ev.prevent();
+	app.render();
 }

@@ -7,7 +7,10 @@
    (view/file/info.rs, `.fo-info`) lists an image's facts as rows and a
    model's counts as stat tiles over its materials with their swatches. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	.ed.touch {
 		/* the desktop's zoom menu, ⓘ, reset and navigation icons */
 		.ed-img-tools > :not(.ed-ph),
@@ -187,5 +190,6 @@ html.tn-phone {
 				box-shadow: inset 0 0 0 1px var(--t4);
 			}
 		}
+	}
 	}
 }

@@ -32,18 +32,18 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
-	SearchField, SelectMode, TextField, form,
-	grid::{Pos, Sort},
+	CheckAction, Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldAction,
+	FieldHandle, MenuChild, MenuItem, SearchField, SelectMode, TextField, form,
+	grid::{Grid, Pos, Sort},
 };
 #[cfg(native)]
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, Key, Modifiers, NodeId, Signal, Tag, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{
-	super::{Inbox, SqliteView, dialogs},
+	super::{SqliteView, dialogs},
 	condformats, display, filters, formats,
 };
 use crate::{
@@ -56,38 +56,39 @@ use crate::{
 	},
 };
 
-/// A finished op's continuation.
-type Then = Box<dyn FnOnce(&mut Tern)>;
-
 /// An op in flight and what its reply goes to.
 type Job = (Ticket, Box<dyn FnOnce(&mut Tern, Reply)>);
 
+#[derive(Clone)]
+enum ColToolsAct {
+	Chord(Chord),
+	SaveMenu(NodeId),
+}
+
+#[derive(Clone)]
+enum FinderAct {
+	Step(bool),
+	Close,
+}
+
 /// The column tools' state in the Browse area.
 pub struct ColumnsView {
-	/// Clear Filters.
-	clear_filters: NodeId,
-	/// Clear Sorting.
-	clear_sort:    NodeId,
-	/// The format toolbar toggle.
-	format_toggle: NodeId,
-	/// The Find column toggle.
-	find_toggle:   NodeId,
+	/// The column tools' retained root.
+	root:        NodeId,
 	/// The filter fields and the global filter.
-	pub filters:   filters::Filters,
+	pub filters: filters::Filters,
 	/// The format toolbar.
-	pub toolbar:   formats::Toolbar,
+	pub toolbar: formats::Toolbar,
 	/// The Find column bar.
-	finder:        Finder,
+	finder:      Finder,
 	/// The conditional formats manager, while open.
-	pub condfmt:   Option<condformats::Editor>,
+	pub condfmt: Option<condformats::Editor>,
 	/// The display format dialog, while open.
-	pub display:   Option<display::Editor>,
+	pub display: Option<display::Editor>,
 	/// The small prompts (view name, encoding, pseudo primary key).
-	prompt:        Option<Prompt>,
+	prompt:      Option<Prompt>,
 	/// Worker jobs in flight.
-	jobs:          Vec<Job>,
-	/// Continuations of finished jobs, run on the next sync.
-	landed:        Vec<Then>,
+	jobs:        Vec<Job>,
 }
 
 /// An open prompt dialog.
@@ -109,52 +110,67 @@ struct Finder {
 	/// Case sensitive.
 	case:  CheckboxHandle,
 	/// The match counter.
-	count: NodeId,
+	count: Signal<String>,
 	/// Shown.
 	open:  bool,
 	/// The last match (grid column).
 	last:  Option<usize>,
 }
 
+/// Patches the tools around the global filter's persistent input slot.
+fn patch_tools(
+	ui: &mut Document,
+	root: NodeId,
+	filtered: bool,
+	sorted: bool,
+	format: bool,
+	find: bool,
+) -> NodeId {
+	let mut global = NodeId::default();
+	ui!(patch ui, root =>
+		<span class="sq-coltools sq-hbs">
+			<button class="icon-btn sq-hb" disabled={(!filtered).then_some("")}
+				aria-label={Chord::ClearFilters.label()} title={chord_title(Chord::ClearFilters)}
+				on:click={ColToolsAct::Chord(Chord::ClearFilters)}><i:funnel-x/></button>
+			<button class="icon-btn sq-hb" disabled={(!sorted).then_some("")}
+				aria-label={Chord::ClearSorting.label()} title={chord_title(Chord::ClearSorting)}
+				on:click={ColToolsAct::Chord(Chord::ClearSorting)}><i:sort-x/></button>
+			<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.save_table_as")} title={tr!("sqlite.browse_columns.save_table_as")}
+				aria-haspopup="menu"
+				on:click={move |doc, ev| doc.emit(ev.current, ColToolsAct::SaveMenu(ev.current))}><i:download/></button>
+			<span class="sq-div"/>
+			<button class="icon-btn sq-hb sq-tg" class:on={format} aria-pressed={if format { "true" } else { "false" }}
+				aria-label={Chord::FormatToolbar.label()} title={chord_title(Chord::FormatToolbar)}
+				on:click={ColToolsAct::Chord(Chord::FormatToolbar)}><i:palette/></button>
+			<button class="icon-btn sq-hb sq-tg" class:on={find} aria-pressed={if find { "true" } else { "false" }}
+				aria-label={Chord::FindColumn.label()} title={chord_title(Chord::FindColumn)}
+				on:click={ColToolsAct::Chord(Chord::FindColumn)}><i:columns/></button>
+			<span ref={&mut global} class="sq-gslot"/>
+		</span>
+	);
+	global
+}
+
 /// Mounts the column tools into `tools` (the Browse toolbar's trailing
 /// end) and the format toolbar and Find column bar into `bar` (under it),
 /// for block `id`.
-pub fn mount(ui: &mut Ui<Tern>, tools: NodeId, bar: NodeId, id: u64) -> ColumnsView {
-	let r = ui!(ui, tools =>
-		<span class="sq-coltools sq-hbs">
-			<button ref=clear_filters class="icon-btn sq-hb"
-				on:click={move |app: &mut Tern, _| run(app, id, Chord::ClearFilters)}><i:funnel-x/></button>
-			<button ref=clear_sort class="icon-btn sq-hb"
-				on:click={move |app: &mut Tern, _| run(app, id, Chord::ClearSorting)}><i:sort-x/></button>
-			<button ref=save class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.save_table_as")} title={tr!("sqlite.browse_columns.save_table_as")}
-				aria-haspopup="menu"
-				on:click={move |app: &mut Tern, ev| save_menu(app, id, ev)}><i:download/></button>
-			<span class="sq-div"/>
-			<button ref=format class="icon-btn sq-hb sq-tg" aria-pressed="false"
-				on:click={move |app: &mut Tern, _| run(app, id, Chord::FormatToolbar)}><i:palette/></button>
-			<button ref=find class="icon-btn sq-hb sq-tg" aria-pressed="false"
-				on:click={move |app: &mut Tern, _| run(app, id, Chord::FindColumn)}><i:columns/></button>
-			<span ref=global class="sq-gslot"/>
-		</span>
-	);
-	for (node, chord) in [
-		(r.clear_filters, Chord::ClearFilters),
-		(r.clear_sort, Chord::ClearSorting),
-		(r.format, Chord::FormatToolbar),
-		(r.find, Chord::FindColumn),
-	] {
-		ui.set_attr(node, "title", chord_title(chord));
-		ui.set_attr(node, "aria-label", chord.label());
-	}
-	let _ = r.save;
-	let filters = filters::Filters::mount(ui, r.global, id);
+pub fn mount(ui: &mut Document, tools: NodeId, bar: NodeId, id: u64) -> ColumnsView {
+	let root = ui.create(Tag::Span);
+	ui.append(tools, root);
+	let global = patch_tools(ui, root, false, false, false, false);
+	ui.on_action(root, move |doc, act: &ColToolsAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			ColToolsAct::Chord(chord) => run(app, id, chord),
+			ColToolsAct::SaveMenu(anchor) => save_menu(app, id, anchor),
+		});
+		true
+	});
+	let filters = filters::Filters::mount(ui, global, id);
 	let toolbar = formats::Toolbar::mount(ui, bar, id);
 	let finder = mount_finder(ui, bar, id);
 	ColumnsView {
-		clear_filters: r.clear_filters,
-		clear_sort: r.clear_sort,
-		format_toggle: r.format,
-		find_toggle: r.find,
+		root,
 		filters,
 		toolbar,
 		finder,
@@ -162,72 +178,100 @@ pub fn mount(ui: &mut Ui<Tern>, tools: NodeId, bar: NodeId, id: u64) -> ColumnsV
 		display: None,
 		prompt: None,
 		jobs: Vec::new(),
-		landed: Vec::new(),
 	}
 }
 
 /// Mounts the Find column bar (hidden).
-fn mount_finder(ui: &mut Ui<Tern>, bar: NodeId, id: u64) -> Finder {
-	let r = ui!(ui, bar =>
+fn mount_finder(ui: &mut Document, bar: NodeId, id: u64) -> Finder {
+	let mut field_host = NodeId::default();
+	let mut case_host = NodeId::default();
+	let count = Signal::new(String::new());
+	let root = ui!(retain ui, bar =>
 		<div class="sq-findcol" role="search" aria-label={tr!("sqlite.browse_columns.find_column")} hidden="">
-			<span ref=field class="sq-findcol-field"/>
-			<span ref=case class="sq-findcol-case"/>
-			<span ref=count class="sq-findcol-n"/>
+			<span ref={&mut field_host} class="sq-findcol-field"/>
+			<span ref={&mut case_host} class="sq-findcol-case"/>
+			<span class="sq-findcol-n" bind:text={count}/>
 			<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.previous_column")} title={tr!("sqlite.browse_columns.previous_column_2")}
-				on:click={move |app: &mut Tern, _| step(app, id, false)}><i:chev-up/></button>
+				on:click={FinderAct::Step(false)}><i:chev-up/></button>
 			<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.next_column")} title={tr!("sqlite.browse_columns.next_column_2")}
-				on:click={move |app: &mut Tern, _| step(app, id, true)}><i:arrow-down/></button>
+				on:click={FinderAct::Step(true)}><i:arrow-down/></button>
 			<span class="sq-sp"/>
 			<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.close")} title={tr!("sqlite.browse_columns.close_esc")}
-				on:click={move |app: &mut Tern, _| set_finder(app, id, false)}><i:x/></button>
+				on:click={FinderAct::Close}><i:x/></button>
 		</div>
 	);
-	let field = SearchField::<Tern>::default()
+	ui.on_action(root, move |doc, act: &FinderAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| match act {
+			FinderAct::Step(forward) => step(app, id, forward),
+			FinderAct::Close => set_finder(app, id, false),
+		});
+		true
+	});
+	let field = SearchField::<()>::default()
+		.claim_empty_escape(true)
 		.sm(true)
 		.placeholder(tr!("sqlite.browse_columns.enter_column_name"))
 		.label(tr!("sqlite.browse_columns.column_name"))
-		.on_input(move |app: &mut Tern, _: &str| search(app, id, true, true))
-		.on_escape(move |app: &mut Tern| set_finder(app, id, false))
-		.mount(ui, r.field);
+		.render(ui, field_host);
+	ui.on_action::<FieldAction>(field.root, move |doc, act| {
+		match act {
+			FieldAction::Input(_) => crate::view::defer(doc, move |app| search(app, id, true, true)),
+			FieldAction::Escape => crate::view::defer(doc, move |app| set_finder(app, id, false)),
+			FieldAction::Submit(_) => {},
+		}
+		true
+	});
 	ui.set_attr(field.input, "spellcheck", "false");
 	let input = field.input;
-	ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
+	ui.on(input, EventKind::KeyDown, move |doc, ev| {
 		if ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt {
 			ev.prevent();
-			step(app, id, !ev.mods.shift);
+			let shift = ev.mods.shift;
+			crate::view::defer(doc, move |app| step(app, id, !shift));
 		}
 	});
-	let case = Checkbox::<Tern>::default()
+	let case = Checkbox::<()>::default()
 		.label(tr!("sqlite.browse_columns.case_sensitive"))
-		.on_change(move |app: &mut Tern, _| search(app, id, true, true))
-		.mount(ui, r.case);
-	Finder { root: r.root, field, case, count: r.count, open: false, last: None }
+		.render(ui, case_host);
+	ui.on_action::<CheckAction>(case.root, move |doc, _| {
+		crate::view::defer(doc, move |app| search(app, id, true, true));
+		true
+	});
+	Finder { root, field, case, count, open: false, last: None }
 }
 
 impl ColumnsView {
 	/// Whether a job of its own is in flight.
 	pub fn busy(&self) -> bool {
-		!self.jobs.is_empty() || !self.landed.is_empty()
+		!self.jobs.is_empty()
 	}
+}
 
-	/// Takes finished ops from `inbox` (their continuations run on the
-	/// next sync); whether any landed.
-	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
-		let mut landed = false;
+/// Takes finished ops from block `id`'s inbox and delivers them; whether any
+/// landed.
+pub fn poll(app: &mut Tern, id: u64) -> bool {
+	let done: Vec<(Box<dyn FnOnce(&mut Tern, Reply)>, Reply)> = {
+		let Some(view) = app.stage.registered_mut::<SqliteView>(id) else {
+			return false;
+		};
+		let mut out = Vec::new();
 		let mut i = 0;
-		while i < self.jobs.len() {
-			let Some(reply) = inbox.take_ticket(self.jobs[i].0) else {
+		while i < view.browse.columns.jobs.len() {
+			let Some(reply) = view.inbox.take_ticket(view.browse.columns.jobs[i].0) else {
 				i += 1;
 				continue;
 			};
-			let (_, then) = self.jobs.remove(i);
-			self
-				.landed
-				.push(Box::new(move |app: &mut Tern| then(app, reply)));
-			landed = true;
+			let (_, then) = view.browse.columns.jobs.remove(i);
+			out.push((then, reply));
 		}
-		landed
+		out
+	};
+	let landed = !done.is_empty();
+	for (then, reply) in done {
+		then(app, reply);
 	}
+	landed
 }
 
 /// Sends `op` to block `view`'s engine; `then` gets its reply on the UI
@@ -239,7 +283,7 @@ pub fn submit(view: &mut SqliteView, op: Op, then: impl FnOnce(&mut Tern, Reply)
 }
 
 /// The keycaps of `chord` for a menu row (nothing: no key).
-pub fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
+pub fn caps(chord: Chord) -> MenuChild {
 	crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
 		keymap::SqliteChord::Browse(chord),
 	)))
@@ -268,11 +312,14 @@ pub fn rowid_allowed(query: &Query) -> bool {
 /// unless shown and allowed, hidden columns, frozen columns, stored widths, and
 /// the filter row. The grid calls it before `Grid::refresh`.
 pub fn configure(
-	_ui: &mut Ui<Tern>,
-	grid: &mut stencil_kit::Grid,
+	ui: &mut Document,
+	grid: stencil_kit::GridHandle,
 	settings: &BrowseSettings,
 	query: &Query,
 ) {
+	let Some(grid) = grid.get_mut(ui) else {
+		return;
+	};
 	let mut hidden = Vec::new();
 	if !(settings.show_rowid && rowid_allowed(query)) {
 		hidden.push(0);
@@ -324,7 +371,7 @@ fn sort_name(app: &Tern, id: u64, col: usize) -> Option<String> {
 /// The current table of block `id`.
 fn table(app: &Tern, id: u64) -> Option<ObjectId> {
 	app.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
 		.map(|t| t.table.clone())
 }
@@ -368,26 +415,25 @@ fn sort(app: &mut Tern, id: u64, col: usize, additive: Additive) {
 		return;
 	};
 	update(app, id, |s| query::click_sort(&mut s.sort, &name, additive));
-	if let Some(tab) = app.stage.sqlite_mut(id).and_then(super::tab_mut) {
-		tab.grid
-			.select(&mut app.ui, Pos::new(0, col), SelectMode::Replace);
-	}
+	super::with_current(app, id, |grid, ui, _| {
+		grid.select(ui, Pos::new(0, col), SelectMode::Replace);
+	});
 }
 
 /// The grid column the header menu acts on: the clicked one, else the
 /// current cell's (else the first data column).
 fn current_col(app: &Tern, id: u64) -> usize {
 	app.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
-		.and_then(|t| t.grid.current())
+		.and_then(|t| t.grid.get(&app.ui)?.current())
 		.map_or(1, |p| p.col)
 }
 
 /// The header menu of grid column `col` (`None`: the corner) at viewport
 /// (`x`, `y`) (DB4S `popupHeaderMenu`).
 pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(tab) = super::tab(view) else { return };
@@ -416,73 +462,91 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 			items.push(
 				MenuItem::new(label)
 					.lead(icon)
-					.on_click(move |app: &mut Tern| {
-						let direction = if desc {
-							query::Direction::Descending
-						} else {
-							query::Direction::Ascending
-						};
-						let order = query::OrderBy::column(sort.clone(), direction);
-						update(app, id, |s| s.sort = vec![order]);
+					.on_click(move |doc: &mut Document| {
+						let sort = sort.clone();
+						crate::view::defer(doc, move |app| {
+							let direction = if desc {
+								query::Direction::Descending
+							} else {
+								query::Direction::Ascending
+							};
+							let order = query::OrderBy::column(sort, direction);
+							update(app, id, |s| s.sort = vec![order]);
+						});
 					}),
 			);
 		}
 		items.push(
 			MenuItem::new(tr!("sqlite.browse_columns.filter_this_column"))
 				.lead(Icon::Funnel)
-				.on_click(move |app: &mut Tern| super::super::phone::open_filter(app, id, Some(col))),
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| {
+						super::super::phone::open_filter(app, id, Some(col))
+					});
+				}),
 		);
 		items.push(MenuItem::separator());
 	} else {
 		items.push(MenuItem::section(name));
 	}
 	if rowid_allowed(query) {
-		items.push(
-			item(Chord::ShowRowid)
-				.checked(s.show_rowid)
-				.on_click(move |app: &mut Tern| show_rowid(app, id, None)),
-		);
+		items.push(item(Chord::ShowRowid).checked(s.show_rowid).on_click(
+			move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| show_rowid(app, id, None));
+			},
+		));
 	}
 	let frozen = s.frozen_columns != 0;
 	items.push(
 		item(Chord::FreezeColumns)
 			.checked(frozen)
-			.on_click(move |app: &mut Tern| freeze(app, id, col)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| freeze(app, id, col));
+			}),
 	);
-	items.push(item(Chord::HideColumns).on_click(move |app: &mut Tern| hide(app, id, Some(col))));
+	items.push(item(Chord::HideColumns).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| hide(app, id, Some(col)));
+	}));
 	let any_hidden = s.hidden_columns.iter().any(|(&c, &h)| h && c > 0);
-	items.push(
-		item(Chord::ShowAllColumns)
-			.disabled(!any_hidden)
-			.on_click(move |app: &mut Tern| show_all(app, id)),
-	);
-	items
-		.push(item(Chord::SelectColumn).on_click(move |app: &mut Tern| select_column(app, id, col)));
+	items.push(item(Chord::ShowAllColumns).disabled(!any_hidden).on_click(
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| show_all(app, id));
+		},
+	));
+	items.push(item(Chord::SelectColumn).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| select_column(app, id, col));
+	}));
 	items.push(MenuItem::separator());
 	if query.is_view {
 		let unlocked = query.has_custom_rowid();
 		items.push(
 			item(Chord::UnlockView)
 				.checked(unlocked)
-				.on_click(move |app: &mut Tern| unlock(app, id)),
+				.on_click(move |doc: &mut Document| {
+					crate::view::defer(doc, move |app| unlock(app, id));
+				}),
 		);
 	}
-	items.push(
-		item(Chord::EditDisplayFormat)
-			.disabled(col == 0)
-			.on_click(move |app: &mut Tern| display::open(app, id, col)),
-	);
-	items.push(
-		item(Chord::EditCondFormats).on_click(move |app: &mut Tern| condformats::open(app, id, col)),
-	);
+	items.push(item(Chord::EditDisplayFormat).disabled(col == 0).on_click(
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| display::open(app, id, col));
+		},
+	));
+	items.push(item(Chord::EditCondFormats).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| condformats::open(app, id, col));
+	}));
 	items.push(MenuItem::separator());
-	items
-		.push(item(Chord::SetEncoding).on_click(move |app: &mut Tern| ask_encoding(app, id, false)));
-	items.push(
-		item(Chord::SetEncodingAll).on_click(move |app: &mut Tern| ask_encoding(app, id, true)),
-	);
+	items.push(item(Chord::SetEncoding).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| ask_encoding(app, id, false));
+	}));
+	items.push(item(Chord::SetEncodingAll).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| ask_encoding(app, id, true));
+	}));
 	items.push(MenuItem::separator());
-	items.push(item(Chord::CopyColumnName).on_click(move |app: &mut Tern| copy_name(app, id, col)));
+	items.push(item(Chord::CopyColumnName).on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| copy_name(app, id, col));
+	}));
+	drop(tab);
 	menus::open_at(app, x, y, items);
 }
 
@@ -490,7 +554,7 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 fn show_rowid(app: &mut Tern, id: u64, on: Option<bool>) {
 	let allowed = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
 		.is_some_and(|t| rowid_allowed(&t.query));
 	if !allowed {
@@ -512,12 +576,19 @@ fn freeze(app: &mut Tern, id: u64, col: usize) {
 /// `col` (or the current one); if every data column ends hidden, column
 /// 1 shows again.
 fn hide(app: &mut Tern, id: u64, col: Option<usize>) {
-	let Some(tab) = app.stage.sqlite(id).and_then(super::tab) else {
+	let Some((grid, count)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(super::tab)
+		.map(|t| (t.grid, t.query.columns.len()))
+	else {
 		return;
 	};
-	let (rows, cols) = tab.grid.shape();
-	let mut targets: Vec<usize> = tab
-		.grid
+	let Some(grid) = grid.get(&app.ui) else {
+		return;
+	};
+	let (rows, cols) = grid.shape();
+	let mut targets: Vec<usize> = grid
 		.selection()
 		.full_columns(rows)
 		.into_iter()
@@ -526,7 +597,6 @@ fn hide(app: &mut Tern, id: u64, col: Option<usize>) {
 	if targets.is_empty() || col.is_some_and(|c| !targets.contains(&c)) {
 		targets = vec![col.unwrap_or_else(|| current_col(app, id))];
 	}
-	let count = tab.query.columns.len();
 	update(app, id, |s| {
 		for c in targets
 			.iter()
@@ -558,10 +628,9 @@ fn show_all(app: &mut Tern, id: u64) {
 
 /// Selects grid column `col` (DB4S ⌃Space).
 fn select_column(app: &mut Tern, id: u64, col: usize) {
-	if let Some(tab) = app.stage.sqlite_mut(id).and_then(super::tab_mut) {
-		tab.grid
-			.select_columns(&mut app.ui, col, SelectMode::Replace);
-	}
+	super::with_current(app, id, |grid, ui, _| {
+		grid.select_columns(ui, col, SelectMode::Replace);
+	});
 }
 
 /// Copy column name.
@@ -607,28 +676,39 @@ fn clear_sort(app: &mut Tern, id: u64) {
 }
 
 /// The Save Table As menu (DB4S `actionSaveFilterAsPopup`).
-fn save_menu(app: &mut Tern, id: u64, ev: &Event) {
+fn save_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	let item = |chord: Chord| MenuItem::new(chord.label()).sub(caps(chord));
-	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
+	let writable = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(SqliteView::writable);
 	let items = vec![
-		item(Chord::ExportCsv)
-			.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Csv)),
-		item(Chord::ExportJson)
-			.on_click(move |app: &mut Tern| export(app, id, dialogs::DataKind::Json)),
+		item(Chord::ExportCsv).on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| export(app, id, dialogs::DataKind::Csv));
+		}),
+		item(Chord::ExportJson).on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| export(app, id, dialogs::DataKind::Json));
+		}),
 		MenuItem::separator(),
 		item(Chord::SaveAsView)
 			.disabled(!writable)
-			.on_click(move |app: &mut Tern| ask_view(app, id)),
+			.on_click(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| ask_view(app, id));
+			}),
 	];
-	menus::toggle_below(app, ev.current, items);
+	menus::toggle_below(app, anchor, items);
 }
 
 /// Export the filtered, sorted rows (DB4S `exportCsvFilteredTable`).
 fn export(app: &mut Tern, id: u64, kind: dialogs::DataKind) {
-	let Some(tab) = app.stage.sqlite(id).and_then(super::tab) else {
+	let Some((sql, name)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(super::tab)
+		.map(|tab| (tab.query.select_sql(false), tab.table.name.clone()))
+	else {
 		return;
 	};
-	let (sql, name) = (tab.query.select_sql(false), tab.table.name.clone());
 	dialogs::export_query(app, id, sql, name, kind);
 }
 
@@ -639,23 +719,35 @@ type Controls = (Option<FieldHandle>, Vec<(String, CheckboxHandle)>);
 fn prompt(
 	app: &mut Tern,
 	id: u64,
-	dialog: Dialog<Tern>,
-	build: impl FnOnce(&mut Ui<Tern>, NodeId) -> Controls,
+	dialog: Dialog,
+	build: impl FnOnce(&mut Document, NodeId) -> Controls,
 ) {
 	close_prompt(app, id);
-	let Some(root) = app.stage.sqlite(id).map(|v| v.root) else {
+	let Some(root) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.root)
+	else {
 		return;
 	};
 	let handle = dialog
-		.on_close(move |app: &mut Tern| {
-			if let Some(v) = app.stage.sqlite_mut(id) {
-				v.browse.columns.prompt = None;
-			}
+		.on_close(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				if let Some(v) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
+					v.browse.columns.prompt = None;
+				}
+			});
 		})
 		.open(&mut app.ui, root);
 	let (field, checks) = build(&mut app.ui, handle.body);
 	handle.focus_first(&mut app.ui);
-	if let Some(v) = app.stage.sqlite_mut(id) {
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		v.browse.columns.prompt = Some(Prompt { dialog: handle, field, checks });
 	}
 }
@@ -664,7 +756,7 @@ fn prompt(
 fn close_prompt(app: &mut Tern, id: u64) {
 	if let Some(p) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.prompt.take())
 	{
 		p.dialog.close(&mut app.ui);
@@ -676,35 +768,47 @@ type PromptParts = (DialogHandle, Option<FieldHandle>, Vec<(String, CheckboxHand
 
 /// The open prompt's parts.
 fn prompt_parts(app: &Tern, id: u64) -> Option<PromptParts> {
-	let p = app.stage.sqlite(id)?.browse.columns.prompt.as_ref()?;
+	let p = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)?
+		.browse
+		.columns
+		.prompt
+		.as_ref()?;
 	Some((p.dialog, p.field, p.checks.clone()))
 }
 
 /// Save current filter as view: asks the name (DB4S `saveAsView`).
 fn ask_view(app: &mut Tern, id: u64) {
-	let Some(tab) = app.stage.sqlite(id).and_then(super::tab) else {
+	let Some(sub) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(super::tab)
+		.map(|tab| tab.table.name.clone())
+	else {
 		return;
 	};
-	let sub = tab.table.name.clone();
-	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_columns.save_as_view"))
+	let dialog = Dialog::new(tr!("sqlite.browse_columns.save_as_view"))
 		.subtitle(tr!(
 			"sqlite.browse_columns.the_filtered_sorted_rows_of_sub_as",
 			sub = stencil_i18n::Arg::display(&(sub))
 		))
 		.icon(stencil_tern_icons::Icon::Layers)
 		.size(DialogSize::Sm)
-		.primary(tr!("sqlite.browse_columns.create_view"), move |app: &mut Tern| {
-			let name = prompt_parts(app, id)
-				.and_then(|(_, f, _)| f)
-				.map_or_default(|f| f.value(&app.ui));
-			create_view(app, id, name.trim());
+		.primary(tr!("sqlite.browse_columns.create_view"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				let name = prompt_parts(app, id)
+					.and_then(|(_, f, _)| f)
+					.map_or_default(|f| f.value(&app.ui));
+				create_view(app, id, name.trim());
+			});
 		});
 	prompt(app, id, dialog, |ui, body| {
 		let rows = form::section(ui, body, None);
 		let row = form::row(ui, rows, &tr!("sqlite.browse_columns.view_name"));
-		let field = TextField::<Tern>::default()
+		let field = TextField::<()>::default()
 			.label(tr!("sqlite.browse_columns.view_name"))
-			.mount(ui, row.control);
+			.render(ui, row.control);
 		ui.set_attr(field.input, "spellcheck", "false");
 		(Some(field), Vec::new())
 	});
@@ -712,7 +816,7 @@ fn ask_view(app: &mut Tern, id: u64) {
 
 /// Creates view `name` over the current query (DB4S `saveAsView`).
 pub fn create_view(app: &mut Tern, id: u64, name: &str) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(tab) = super::tab(view) else { return };
@@ -740,9 +844,13 @@ pub fn create_view(app: &mut Tern, id: u64, name: &str) {
 		return;
 	}
 	let sql = format!("CREATE VIEW {} AS {};", ident::quote(name), tab.query.select_sql(false));
+	drop(tab);
 	let detail = name.to_owned();
 	close_prompt(app, id);
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.submit(tr!("sqlite.browse_columns.created_view"), true, Op::Exec {
 			sql,
 			source: Source::App,
@@ -796,17 +904,19 @@ fn ask_encoding(app: &mut Tern, id: u64, all: bool) {
 	} else {
 		tr!("sqlite.browse_columns.choose_a_new_encoding_for_this_table")
 	};
-	let dialog = Dialog::<Tern>::new(if all {
+	let dialog = Dialog::new(if all {
 		tr!("sqlite.browse_columns.set_encoding_for_all_tables")
 	} else {
 		tr!("sqlite.browse_columns.set_encoding")
 	})
 	.size(DialogSize::Sm)
-	.primary(tr!("sqlite.browse_columns.set_encoding"), move |app: &mut Tern| {
-		let text = prompt_parts(app, id)
-			.and_then(|(_, f, _)| f)
-			.map_or_default(|f| f.value(&app.ui));
-		set_encoding(app, id, text.trim(), all);
+	.primary(tr!("sqlite.browse_columns.set_encoding"), move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| {
+			let text = prompt_parts(app, id)
+				.and_then(|(_, f, _)| f)
+				.map_or_default(|f| f.value(&app.ui));
+			set_encoding(app, id, text.trim(), all);
+		});
 	});
 	prompt(app, id, dialog, move |ui, body| {
 		form::help(
@@ -819,12 +929,12 @@ fn ask_encoding(app: &mut Tern, id: u64, all: bool) {
 		);
 		let rows = form::section(ui, body, None);
 		let row = form::row(ui, rows, &tr!("sqlite.browse_columns.encoding"));
-		let combo = Combo::<Tern>::default()
+		let combo = Combo::default()
 			.label(tr!("sqlite.browse_columns.encoding"))
 			.placeholder(tr!("sqlite.browse_columns.database_encoding"))
 			.value(current)
 			.suggestions(ENCODINGS.map(String::from).to_vec())
-			.mount(ui, row.control);
+			.mount_in(ui, row.control);
 		(Some(combo.field()), Vec::new())
 	});
 }
@@ -877,41 +987,47 @@ pub fn set_encoding(app: &mut Tern, id: u64, name: &str, all: bool) {
 /// Unlock view editing (DB4S `unlockViewEditing`): locks an unlocked
 /// view, else asks for the pseudo primary key.
 fn unlock(app: &mut Tern, id: u64) {
-	let Some(tab) = app.stage.sqlite(id).and_then(super::tab) else {
+	let Some((is_view, custom, columns)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(super::tab)
+		.map(|tab| (tab.query.is_view, tab.query.has_custom_rowid(), tab.query.columns.clone()))
+	else {
 		return;
 	};
-	if !tab.query.is_view {
+	if !is_view {
 		return;
 	}
-	if tab.query.has_custom_rowid() {
+	if custom {
 		set_pseudo_pk(app, id, &[]);
 		return;
 	}
-	let columns = tab.query.columns.clone();
-	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_columns.unlock_view_editing"))
+	let dialog = Dialog::new(tr!("sqlite.browse_columns.unlock_view_editing"))
 		.subtitle(tr!("sqlite.browse_columns.pick_a_pseudo_primary_key_columns_whose"))
 		.icon(stencil_tern_icons::Icon::Lock)
 		.size(DialogSize::Sm)
-		.primary(tr!("sqlite.browse_columns.unlock"), move |app: &mut Tern| {
-			let Some((_, _, checks)) = prompt_parts(app, id) else {
-				return;
-			};
-			let pk: Vec<String> = checks
-				.iter()
-				.filter(|(_, c)| c.checked(&app.ui))
-				.map(|(n, _)| n.clone())
-				.collect();
-			check_pseudo_pk(app, id, pk);
+		.primary(tr!("sqlite.browse_columns.unlock"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				let Some((_, _, checks)) = prompt_parts(app, id) else {
+					return;
+				};
+				let pk: Vec<String> = checks
+					.iter()
+					.filter(|(_, c)| c.checked(&app.ui))
+					.map(|(n, _)| n.clone())
+					.collect();
+				check_pseudo_pk(app, id, pk);
+			});
 		});
 	prompt(app, id, dialog, move |ui, body| {
 		let rows = form::section(ui, body, Some(&tr!("sqlite.browse_columns.key_columns")));
 		let mut checks = Vec::new();
 		for (i, name) in columns.iter().enumerate() {
 			let row = form::bare(ui, rows);
-			let c = Checkbox::<Tern>::default()
+			let c = Checkbox::<()>::default()
 				.label(name.clone())
 				.checked(i == 0)
-				.mount(ui, row.control);
+				.render(ui, row.control);
 			checks.push((name.clone(), c));
 		}
 		(None, checks)
@@ -927,7 +1043,10 @@ pub fn check_pseudo_pk(app: &mut Tern, id: u64, pk: Vec<String>) {
 		}
 		return;
 	}
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
@@ -1031,12 +1150,15 @@ pub fn find_column(
 
 /// Shows or hides the Find column bar.
 fn set_finder(app: &mut Tern, id: u64, open: bool) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let f = &mut view.browse.columns.finder;
 	f.open = open;
-	let (root, input, toggle) = (f.root, f.field.input, view.browse.columns.find_toggle);
+	let (root, input) = (f.root, f.field.input);
 	if open {
 		app.ui.remove_attr(root, "hidden");
 		app.ui.focus(input);
@@ -1045,20 +1167,23 @@ fn set_finder(app: &mut Tern, id: u64, open: bool) {
 		app.ui.set_attr(root, "hidden", "");
 		super::focus_grid(app, id);
 	}
-	press(&mut app.ui, toggle, open);
+	app.render();
 }
 
 /// Searches with the finder's text (typing: from the last match itself).
 fn search(app: &mut Tern, id: u64, forward: bool, check_current: bool) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
-	let Some(tab) = super::tab(view) else { return };
+	let Some((names, grid)) = super::tab(view).map(|tab| (names(&tab.query), tab.grid)) else {
+		return;
+	};
+	let Some(grid) = grid.get(&app.ui) else {
+		return;
+	};
 	let f = &view.browse.columns.finder;
 	let text = f.field.value(&app.ui);
 	let case = f.case.checked(&app.ui);
-	let names = names(&tab.query);
-	let grid = &tab.grid;
 	let found =
 		find_column(&names, &|c| grid.is_hidden(c), &text, case, f.last, forward, check_current);
 	let total = (0..names.len())
@@ -1071,9 +1196,8 @@ fn search(app: &mut Tern, id: u64, forward: bool, check_current: bool) {
 				}
 		})
 		.count();
-	let (count, field) = (f.count, f.field);
 	let missing = !text.is_empty() && found.is_none();
-	field.set_invalid(&mut app.ui, missing);
+	f.field.set_invalid(&mut app.ui, missing);
 	let label = match (text.is_empty(), found) {
 		(true, _) => String::new(),
 		(false, None) => tr!("sqlite.browse_columns.no_column").into_owned(),
@@ -1081,9 +1205,12 @@ fn search(app: &mut Tern, id: u64, forward: bool, check_current: bool) {
 			tr!("sqlite.browse_columns.total_found", total = stencil_i18n::Arg::display(&total))
 		},
 	};
-	app.ui.set_text(count, &label);
+	f.count.set(&mut app.ui, label);
 	let Some(col) = found else { return };
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.browse.columns.finder.last = Some(col);
 	}
 	reveal_column(app, id, col);
@@ -1094,13 +1221,12 @@ fn reveal_column(app: &mut Tern, id: u64, col: usize) {
 	select_column(app, id, col);
 	let row = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
-		.and_then(|t| t.grid.visible_rows().next())
+		.and_then(|t| t.grid.get(&app.ui)?.visible_rows().next())
 		.unwrap_or(0);
-	super::with_current(app, id, &mut |ctx| {
-		ctx.grid
-			.scroll_to(ctx.ui, ctx.model, Pos::new(row, col), false);
+	super::with_current(app, id, |grid, ui, model| {
+		grid.scroll_to(ui, model, Pos::new(row, col), false);
 	});
 }
 
@@ -1109,20 +1235,15 @@ fn step(app: &mut Tern, id: u64, forward: bool) {
 	search(app, id, forward, false);
 }
 
-/// Sets a toggle's pressed state.
-fn press(ui: &mut Ui<Tern>, node: NodeId, on: bool) {
-	ui.set_attr(node, "aria-pressed", if on { "true" } else { "false" });
-	ui.toggle_class(node, "on", on);
-}
-
 /// Shows or hides the format toolbar.
 fn set_toolbar(app: &mut Tern, id: u64, open: bool) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
-	let toggle = view.browse.columns.format_toggle;
 	view.browse.columns.toolbar.set_open(&mut app.ui, open);
-	press(&mut app.ui, toggle, open);
 	app.render();
 }
 
@@ -1130,47 +1251,33 @@ fn set_toolbar(app: &mut Tern, id: u64, open: bool) {
 /// (after the grid's own sync): filter fields, enabled tools, the format
 /// toolbar and finished jobs.
 pub fn sync(
-	ui: &mut Ui<Tern>,
+	ui: &mut Document,
 	view: &mut SqliteView,
 	block: &SqliteBlock,
 	settings: &SqliteSettings,
 	dark: bool,
 ) {
-	for then in view.browse.columns.landed.drain(..) {
-		ui.after(0.0, then);
-	}
 	let id = view.id;
-	let Some(tab) = super::tab(view) else { return };
-	let stored = block
-		.project
-		.settings(&tab.table)
-		.cloned()
-		.unwrap_or_default();
-	let sorted = !tab.query.order.is_empty();
+	let Some((stored, sorted)) = super::tab(view).map(|tab| {
+		let stored = block
+			.project
+			.settings(&tab.table)
+			.cloned()
+			.unwrap_or_default();
+		(stored, !tab.query.order.is_empty())
+	}) else {
+		return;
+	};
 	filters::sync(ui, view, id, &stored.filters, &stored.global_filters);
 	let c = &view.browse.columns;
 	let filtered = !stored.filters.is_empty() || !stored.global_filters.is_empty();
-	set_enabled(ui, c.clear_filters, filtered);
-	set_enabled(ui, c.clear_sort, sorted);
+	patch_tools(ui, c.root, filtered, sorted, c.toolbar.open, c.finder.open);
 	formats::sync(ui, view, settings, dark);
-}
-
-/// Enables or disables a tool button.
-fn set_enabled(ui: &mut Ui<Tern>, node: NodeId, on: bool) {
-	if on {
-		ui.remove_attr(node, "disabled");
-	} else {
-		ui.set_attr(node, "disabled", "");
-	}
 }
 
 /// Whether `chord` can run now.
 pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
-	let in_sheet = app
-		.ui
-		.focused()
-		.is_some_and(|f| f == view.sheet || app.ui.ancestors(f).any(|a| a == view.sheet));
-	if in_sheet {
+	if view.in_sheet(&app.ui) {
 		return false;
 	}
 	let Some(tab) = super::tab(view) else {
@@ -1179,13 +1286,14 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 	let s = super::super::block_of(&app.session, view.id)
 		.and_then(|b| b.project.settings(&tab.table).cloned())
 		.unwrap_or_default();
+	let grid = tab.grid.get(&app.ui);
 	match chord {
 		Chord::ClearFilters => !s.filters.is_empty() || !s.global_filters.is_empty(),
 		Chord::ClearSorting => !s.sort.is_empty(),
 		Chord::ShowRowid => rowid_allowed(&tab.query),
 		Chord::ShowAllColumns => s.hidden_columns.iter().any(|(&c, &h)| h && c > 0),
 		Chord::UnlockView => tab.query.is_view,
-		Chord::EditDisplayFormat => tab.grid.current().is_none_or(|p| p.col > 0),
+		Chord::EditDisplayFormat => grid.and_then(Grid::current).is_none_or(|p| p.col > 0),
 		Chord::SaveAsView => view.writable(),
 		Chord::ExportCsv | Chord::ExportJson => true,
 		Chord::Bold
@@ -1195,7 +1303,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		| Chord::AlignCenter
 		| Chord::AlignRight
 		| Chord::AlignJustify
-		| Chord::ClearFormat => !tab.grid.selection().is_empty(),
+		| Chord::ClearFormat => grid.is_some_and(|g| !g.selection().is_empty()),
 		_ => chord.is_columns(),
 	}
 }
@@ -1213,7 +1321,7 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 		Chord::FindColumn => {
 			let open = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.is_some_and(|v| v.browse.columns.finder.open);
 			set_finder(app, id, !open);
 		},
@@ -1231,7 +1339,7 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 		Chord::FormatToolbar => {
 			let open = app
 				.stage
-				.sqlite(id)
+				.registered::<crate::view::sqlite::SqliteView>(id)
 				.is_some_and(|v| v.browse.columns.toolbar.open);
 			set_toolbar(app, id, !open);
 		},
@@ -1253,7 +1361,10 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 /// Runs `chord` from a button when it applies.
 pub fn run(app: &mut Tern, id: u64, chord: Chord) {
 	app.session.focus(id);
-	let ready = app.stage.sqlite(id).is_some_and(|v| applies(app, v, chord));
+	let ready = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| applies(app, v, chord));
 	if ready {
 		self::chord(app, id, chord);
 	}
@@ -1261,10 +1372,15 @@ pub fn run(app: &mut Tern, id: u64, chord: Chord) {
 
 /// The column tools' part of `state.sqlite_blocks.blocks[].browse`: the shown
 /// table's settings as the user set them, plus what the tools show.
-pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
+pub fn state(
+	ui: &stencil_ui::Document,
+	view: &SqliteView,
+	block: &SqliteBlock,
+) -> serde_json::Value {
 	let Some(tab) = super::tab(view) else {
 		return serde_json::json!({});
 	};
+	let grid = tab.grid.get(ui);
 	let s = block
 		.project
 		.settings(&tab.table)
@@ -1288,8 +1404,8 @@ pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 		"global": s.global_filters,
 		"where": tab.query.where_sql(),
 		"sort": tab.query.order.iter().map(query::OrderBy::sql).collect::<Vec<_>>(),
-		"hidden": (0..=tab.query.columns.len()).filter(|&c| tab.grid.is_hidden(c)).collect::<Vec<_>>(),
-		"frozen": tab.grid.frozen(),
+		"hidden": (0..=tab.query.columns.len()).filter(|&c| grid.is_some_and(|g| g.is_hidden(c))).collect::<Vec<_>>(),
+		"frozen": grid.map_or(0, Grid::frozen),
 		"show_rowid": s.show_rowid,
 		"widths": s.column_widths,
 		"display_formats": s.display_formats,
@@ -1316,7 +1432,7 @@ impl Col {
 	fn resolve(&self, app: &Tern, id: u64) -> Result<usize, String> {
 		let tab = app
 			.stage
-			.sqlite(id)
+			.registered::<crate::view::sqlite::SqliteView>(id)
 			.and_then(super::tab)
 			.ok_or_else(|| tr!("sqlite.browse_columns.no_table_is_browsed").into_owned())?;
 		if self.0 == "rowid" {
@@ -1390,7 +1506,11 @@ impl ColumnChord {
 	#[cfg(native)]
 	pub fn run(self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let Self(c) = self;
-		if !app.stage.sqlite(id).is_some_and(|v| applies(app, v, c)) {
+		if !app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.is_some_and(|v| applies(app, v, c))
+		{
 			return Err(CommandError::Failed(tr!(
 				"sqlite.browse_columns.value_can_t_run_now",
 				value = stencil_i18n::Arg::display(&(c.label()))
@@ -1581,20 +1701,24 @@ impl Script {
 		let fail = |e: String| CommandError::Failed(e);
 		let at = |app: &Tern, c: &Col| c.resolve(app, id).map_err(fail);
 		let point = |app: &mut Tern, col: usize| -> Vec2 {
-			let tab = app.stage.sqlite(id).and_then(super::tab);
-			let root = tab.map(|t| t.grid.root());
-			let x = tab
-				.and_then(|t| {
-					t.grid
-						.columns()
+			let grid = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.and_then(super::tab)
+				.map(|t| t.grid);
+			let root = grid.map(stencil_kit::GridHandle::root);
+			let x = grid
+				.and_then(|g| g.get(&app.ui))
+				.and_then(|g| {
+					g.columns()
 						.pos(col)
-						.and_then(|p| t.grid.columns().x.get(p).copied())
+						.and_then(|p| g.columns().x.get(p).copied())
 				})
 				.unwrap_or(0.0);
 			// The grid's px are window px over the block's zoom.
 			let z = crate::view::zoom::factor(app);
 			root
-				.map(|root| app.ui.rect(root))
+				.map(|root| app.ui.rect(root).raw())
 				.map_or_default(|r| r.origin() + Vec2::new((x + 40.0) * z, 24.0 * z))
 		};
 		match self {
@@ -1668,7 +1792,11 @@ impl Script {
 			},
 			Self::FindCol(text) => {
 				set_finder(app, id, true);
-				if let Some(field) = app.stage.sqlite(id).map(|v| v.browse.columns.finder.field) {
+				if let Some(field) = app
+					.stage
+					.registered::<crate::view::sqlite::SqliteView>(id)
+					.map(|v| v.browse.columns.finder.field)
+				{
 					field.set_value(&mut app.ui, text);
 				}
 				search(app, id, true, true);

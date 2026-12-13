@@ -60,7 +60,7 @@ fn content(scene: &mut Scene) {
 }
 
 fn layer(mask: ImageId, sigma: f32, transform: Mat4) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	let bounds = Rect::new(0.0, 0.0, W, H);
 	let mut layer = Layer::new(bounds);
 	layer.transform = transform;
@@ -72,7 +72,7 @@ fn layer(mask: ImageId, sigma: f32, transform: Mat4) -> Scene {
 }
 
 fn backdrop(mask: ImageId, sigma: f32) -> Scene {
-	let mut scene = Scene::new();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 	content(&mut scene);
 	let bounds = Rect::new(80.0, 60.0, W - 160.0, H - 120.0);
 	let mut layer = Layer::new(bounds);

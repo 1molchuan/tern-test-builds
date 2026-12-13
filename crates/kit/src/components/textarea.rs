@@ -1,12 +1,20 @@
 //! Multiline native text fields with submit, history, decoration and slots.
 
-use std::rc::Rc;
+use std::{marker::PhantomData, rc::Rc};
 
 use stencil_ui::{
-	Component, Event, EventKind, FieldHighlight, Handle, HasUi, Key, NodeId, Tag, Ui, gfx::Rect,
+	Document, EventKind, FieldHighlight, Handle, NodeId, RetainedComponent, Sheet, Tag, gfx::Rect,
 };
 
-use super::field::Atoms;
+use super::field::{Atoms, DraftKey, FIELD_SHEET};
+
+/// What a retained [`TextArea`] bubbles ([`Document::emit`]) after a user
+/// edit: the field's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextAreaAction {
+	/// The text after an edit.
+	Input(String),
+}
 
 /// Which Enter chord submits a multiline field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,10 +46,7 @@ pub enum KeyHandled {
 	Handled,
 }
 
-/// Callback invoked before the field handles a key.
-type KeyCallback<A> = Rc<dyn Fn(&mut A, &Event) -> KeyHandled>;
-type TextCallback<A> = Rc<dyn Fn(&mut A, &str)>;
-type HistoryCallback<A> = Rc<dyn Fn(&mut A, HistoryDirection, &str) -> Option<String>>;
+/// Callback invoked for token highlights.
 type HighlightCallback = Rc<dyn Fn(&str) -> Vec<FieldHighlight>>;
 
 struct AreaState {
@@ -49,7 +54,7 @@ struct AreaState {
 }
 
 /// A multiline field with native editing and optional submit and history hooks.
-pub struct TextArea<A: 'static> {
+pub struct TextArea<A: 'static = ()> {
 	value:       String,
 	placeholder: String,
 	label:       String,
@@ -57,11 +62,10 @@ pub struct TextArea<A: 'static> {
 	max_rows:    usize,
 	spellcheck:  bool,
 	policy:      SubmitPolicy,
-	on_input:    Option<TextCallback<A>>,
-	on_submit:   Option<TextCallback<A>>,
-	history:     Option<HistoryCallback<A>>,
+	/// The controlled draft's model key (see [`TextArea::key`]).
+	key:         DraftKey,
 	highlight:   Option<HighlightCallback>,
-	on_key:      Option<KeyCallback<A>>,
+	_marker:     PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Default for TextArea<A> {
@@ -74,11 +78,9 @@ impl<A: 'static> Default for TextArea<A> {
 			max_rows:    8,
 			spellcheck:  true,
 			policy:      SubmitPolicy::Enter,
-			on_input:    None,
-			on_submit:   None,
-			history:     None,
+			key:         DraftKey::Stable,
 			highlight:   None,
-			on_key:      None,
+			_marker:     PhantomData,
 		}
 	}
 }
@@ -142,41 +144,18 @@ impl<A: 'static> TextArea<A> {
 		self
 	}
 
-	/// Receives the value after user edits and history recall.
-	#[must_use]
-	pub fn on_input(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_input = Some(Rc::new(f));
-		self
-	}
-
-	/// Receives the current value when the submit chord is pressed.
-	#[must_use]
-	pub fn on_submit(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
-		self.on_submit = Some(Rc::new(f));
-		self
-	}
-
-	/// Asks the host for an older or newer value at the corresponding line edge.
-	#[must_use]
-	pub fn history(
-		mut self,
-		f: impl Fn(&mut A, HistoryDirection, &str) -> Option<String> + 'static,
-	) -> Self {
-		self.history = Some(Rc::new(f));
-		self
-	}
-
-	/// Runs before submit and history; return `Handled` to consume the key.
-	#[must_use]
-	pub fn on_key(mut self, f: impl Fn(&mut A, &Event) -> KeyHandled + 'static) -> Self {
-		self.on_key = Some(Rc::new(f));
-		self
-	}
-
 	/// Supplies named highlight ranges without making them atomic.
 	#[must_use]
 	pub fn highlight(mut self, f: impl Fn(&str) -> Vec<FieldHighlight> + 'static) -> Self {
 		self.highlight = Some(Rc::new(f));
+		self
+	}
+
+	/// Names the controlled draft (`FieldIdentity`): a changed key starts a
+	/// fresh draft, an equal key only replaces the value (focus and undo kept).
+	#[must_use]
+	pub fn key(mut self, key: impl Into<DraftKey>) -> Self {
+		self.key = key.into();
 		self
 	}
 }
@@ -204,31 +183,31 @@ impl Handle for TextAreaHandle {
 }
 impl TextAreaHandle {
 	/// Returns the current value.
-	pub fn value<A: 'static>(self, ui: &Ui<A>) -> String {
-		ui.input_value(self.input).to_owned()
+	pub fn value(self, doc: &Document) -> String {
+		doc.input_value(self.input).to_owned()
 	}
 
 	/// Replaces the value without invoking callbacks.
-	pub fn set_value<A: 'static>(self, ui: &mut Ui<A>, value: &str) {
-		ui.set_input_value(self.input, value);
-		let Some(state) = ui.state::<AreaState>(self.root) else {
+	pub fn set_value(self, doc: &mut Document, value: &str) {
+		doc.set_input_value(self.input, value);
+		let Some(state) = doc.state::<AreaState>(self.root) else {
 			return;
 		};
 		if let Some(f) = state.highlight.clone() {
-			Atoms::decorate(ui, self.input, f(value));
+			Atoms::decorate(doc, self.input, f(value));
 		}
 	}
 
 	/// Gives the field keyboard focus.
-	pub fn focus<A: 'static>(self, ui: &mut Ui<A>) {
-		ui.focus(self.input);
+	pub fn focus(self, doc: &mut Document) {
+		doc.focus(self.input);
 	}
 
 	/// Returns the laid-out caret rectangle in viewport coordinates, if
 	/// available.
-	pub fn caret_rect<A: 'static>(self, ui: &Ui<A>) -> Option<Rect> {
-		let caret = ui.node(self.input).input().caret();
-		ui.field_lines(self.input).into_iter().find_map(|line| {
+	pub fn caret_rect(self, doc: &Document) -> Option<Rect> {
+		let caret = doc.node(self.input).input().caret();
+		doc.field_lines(self.input).into_iter().find_map(|line| {
 			line
 				.stops
 				.iter()
@@ -238,127 +217,176 @@ impl TextAreaHandle {
 	}
 }
 
-impl<A: HasUi> Component<A> for TextArea<A> {
-	type Handle = TextAreaHandle;
-
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> TextAreaHandle {
+impl<A: 'static> TextArea<A> {
+	/// The textarea's canonical Document mount: the frame, its native
+	/// textarea and adornment slots, valued, sized and decorated, emitting
+	/// [`TextAreaAction::Input`] on every edit. One renderer
+	/// serves the mount-only and retained paths.
+	pub fn render(self, ui: &mut Document, parent: NodeId) -> TextAreaHandle {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "fld");
 		ui.add_class(root, "fld-area");
 		let leading = ui.create(Tag::Div);
 		ui.add_class(leading, "fld-area-leading");
+		ui.set_attr(leading, "part", "leading");
 		ui.append(root, leading);
 		let row = ui.create(Tag::Div);
 		ui.add_class(row, "fld-area-row");
 		ui.append(root, row);
 		let prefix = ui.create(Tag::Div);
 		ui.add_class(prefix, "fld-area-prefix");
+		ui.set_attr(prefix, "part", "prefix");
 		ui.append(row, prefix);
 		let input = ui.create(Tag::Textarea);
 		ui.add_class(input, "fld-in");
 		ui.add_class(input, "fld-area-input");
-		ui.set_attr(input, "placeholder", self.placeholder);
-		if !self.label.is_empty() {
-			ui.set_attr(input, "aria-label", self.label);
-		}
-		ui.set_attr(input, "spellcheck", if self.spellcheck { "true" } else { "false" });
+		ui.set_attr(input, "part", "input");
+		self.sync_metadata(ui, input);
 		ui.set_attr(input, "autocomplete", "off");
 		ui.append(row, input);
 		let suffix = ui.create(Tag::Div);
 		ui.add_class(suffix, "fld-area-suffix");
+		ui.set_attr(suffix, "part", "suffix");
 		ui.append(row, suffix);
 		let bottom = ui.create(Tag::Div);
 		ui.add_class(bottom, "fld-area-bottom");
+		ui.set_attr(bottom, "part", "bottom");
 		ui.append(root, bottom);
 		ui.append(parent, root);
-		ui.set_input_value(input, &self.value);
+		ui.sync_input_value(input, self.key.identity(), &self.value);
 		let handle = TextAreaHandle { root, input, leading, prefix, suffix, bottom };
-		let min = self.min_rows;
-		let max = self.max_rows.max(min);
-		ui.set_state(root, AreaState { highlight: self.highlight.clone() });
-		// The field sizes to its text between the two (`field-sizing: content`,
-		// controls.css); equal ones fix it (`--fld-rows`, a caller's CSS knob).
-		if min == max {
-			ui.style(input).var("--fld-rows", min);
-		} else {
-			ui.style(input).var("--fld-min-rows", min);
-			ui.style(input).var("--fld-max-rows", max);
-		}
 		if let Some(f) = &self.highlight {
 			Atoms::decorate(ui, input, f(&self.value));
 		}
-		let on_input = self.on_input.clone();
-		let highlight = self.highlight.clone();
-		ui.on(input, EventKind::Input, move |app: &mut A, _| {
-			let ui = app.ui();
-			let value = ui.input_value(input).to_owned();
-			if let Some(f) = &highlight {
-				Atoms::decorate(ui, input, f(&value));
-			}
-			if let Some(f) = &on_input {
-				f(app, &value);
-			}
-		});
-		let policy = self.policy;
-		let on_input = self.on_input;
-		let history = self.history;
-		let submit = self.on_submit;
-		let on_key = self.on_key;
-		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
-			if on_key
-				.as_ref()
-				.is_some_and(|f| f(app, ev) == KeyHandled::Handled)
-			{
-				ev.prevent();
-				ev.stop();
-				return;
-			}
-			let submit_key = ev.key == Some(Key::Enter)
-				&& !ev.mods.alt
-				&& match policy {
-					SubmitPolicy::Enter => !ev.mods.shift && !ev.mods.primary && !ev.mods.secondary,
-					SubmitPolicy::PrimaryEnter => {
-						(ev.mods.primary || ev.mods.secondary) && !ev.mods.shift
-					},
-					SubmitPolicy::Never => false,
-				};
-			if submit_key && let Some(f) = &submit {
-				let value = app.ui().input_value(input).to_owned();
-				ev.prevent();
-				ev.stop();
-				f(app, &value);
-				return;
-			}
-			if ev.mods.primary || ev.mods.secondary || ev.mods.alt || ev.mods.shift {
-				return;
-			}
-			let Some(history) = &history else {
-				return;
-			};
-			let ui = app.ui();
-			let state = ui.node(input).input();
-			let caret = state.caret();
-			if caret != state.anchor() {
-				return;
-			}
-			let value = state.value().to_owned();
-			let direction = match ev.key {
-				Some(Key::Up) if !value[..caret].contains('\n') => HistoryDirection::Older,
-				Some(Key::Down) if !value[caret..].contains('\n') => HistoryDirection::Newer,
-				_ => return,
-			};
-			if let Some(value) = history(app, direction, &value) {
-				let ui = app.ui();
-				handle.set_value(ui, &value);
-				let end = value.chars().count();
-				ui.select_input_range(input, end, end);
-				ev.prevent();
-				ev.stop();
-				if let Some(f) = &on_input {
-					f(app, &value);
-				}
-			}
-		});
+		ui.set_state(root, AreaState { highlight: self.highlight });
 		handle
+	}
+
+	fn sync_metadata(&self, ui: &mut Document, input: NodeId) {
+		ui.patch_attr(input, "placeholder", &self.placeholder);
+		ui.patch_attr(input, "aria-label", (!self.label.is_empty()).then_some(&self.label));
+		ui.patch_attr(input, "spellcheck", if self.spellcheck { "true" } else { "false" });
+		let min = self.min_rows;
+		let max = self.max_rows.max(min);
+		// The field sizes to its text between the two (`field-sizing: content`,
+		// controls.css); equal ones fix it (`--fld-rows`, a caller's CSS knob).
+		if min == max {
+			ui.style(input)
+				.clear_var("--fld-min-rows")
+				.clear_var("--fld-max-rows")
+				.var("--fld-rows", min);
+		} else {
+			ui.style(input)
+				.clear_var("--fld-rows")
+				.var("--fld-min-rows", min)
+				.var("--fld-max-rows", max);
+		}
+	}
+}
+
+/// Persistent state of a retained [`TextArea`].
+pub struct TextAreaState {
+	handle:  TextAreaHandle,
+	value:   String,
+	key:     DraftKey,
+	applied: Option<(DraftKey, String)>,
+}
+impl TextAreaState {
+	/// The mounted field's handle: its nodes and in-frame slots.
+	pub fn area(&self) -> TextAreaHandle {
+		self.handle
+	}
+}
+
+impl<A: 'static> RetainedComponent for TextArea<A> {
+	type Action = TextAreaAction;
+	type Props<'a> = Self;
+	type State = TextAreaState;
+
+	// The field family's shared `:host`/`::part()` sheet (registered once).
+	const SHEET: Option<(&'static str, &'static Sheet)> = Some(("field", &FIELD_SHEET));
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, TextAreaState) {
+		let value = props.value.clone();
+		let key = props.key.clone();
+		let handle = props.render(doc, parent);
+		let (input, root) = (handle.input, handle.root);
+		doc.on_event(input, EventKind::Input, move |doc, _| {
+			let highlight = doc
+				.state::<AreaState>(root)
+				.and_then(|state| state.highlight.clone());
+			let value = doc.input_value(input).to_owned();
+			if let Some(f) = highlight {
+				Atoms::decorate(doc, input, f(&value));
+			}
+			doc.emit(root, TextAreaAction::Input(value));
+		});
+		let applied = Some((key.clone(), value.clone()));
+		(handle.root, TextAreaState { handle, value, key, applied })
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut TextAreaState, props: Self) {
+		let input = state.handle.input;
+		props.sync_metadata(doc, input);
+		let area = doc.state_mut::<AreaState>(root).expect("mounted textarea");
+		let previous = std::mem::replace(&mut area.highlight, props.highlight);
+		match (&previous, &area.highlight) {
+			(Some(_), None) => Atoms::decorate(doc, input, Vec::new()),
+			(Some(old), Some(new)) if Rc::ptr_eq(old, new) => {},
+			(_, Some(f)) if state.value == props.value && state.key == props.key => {
+				let f = Rc::clone(f);
+				let ranges = f(doc.input_value(input));
+				Atoms::decorate(doc, input, ranges);
+			},
+			_ => {},
+		}
+		state.value = props.value;
+		state.key = props.key;
+	}
+
+	fn render(doc: &mut Document, _root: NodeId, state: &mut TextAreaState) {
+		let model = (state.key.clone(), state.value.clone());
+		if state.applied.as_ref() == Some(&model) {
+			return;
+		}
+		let input = state.handle.input;
+		doc.sync_input_value(input, state.key.identity(), &state.value);
+		state.applied = Some(model);
+		let highlight = doc
+			.state::<AreaState>(state.handle.root)
+			.and_then(|state| state.highlight.clone());
+		if let Some(f) = highlight {
+			let value = doc.input_value(input).to_owned();
+			Atoms::decorate(doc, input, f(&value));
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::Document;
+
+	use super::TextArea;
+
+	#[test]
+	fn retained_textarea_syncs_a_controlled_draft() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let root = doc.mount_component::<TextArea>(body, TextArea::default().value("first"));
+		let input = doc
+			.update_component::<TextArea, _>(root, |_, state| state.handle.input)
+			.expect("a just-mounted textarea has state");
+		assert_eq!(doc.input_value(input), "first");
+
+		// A live edit the model has not seen survives a same-value re-render.
+		doc.set_input_value(input, "typed");
+		doc.patch_component::<TextArea>(root, TextArea::default().value("first"));
+		assert_eq!(doc.input_value(input), "typed", "an echoed model does not disturb the edit");
+
+		// An external model write replaces the value; a new key starts a draft.
+		doc.patch_component::<TextArea>(root, TextArea::default().value("second"));
+		assert_eq!(doc.input_value(input), "second");
+		doc.patch_component::<TextArea>(root, TextArea::default().value("third").key("draft"));
+		assert_eq!(doc.input_value(input), "third");
 	}
 }

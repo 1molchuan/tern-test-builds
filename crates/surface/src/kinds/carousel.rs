@@ -29,9 +29,9 @@
 
 use serde_json::json;
 use stencil_i18n::tr;
-use stencil_term::{Kind, Node};
+use stencil_term::{Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollPhase, SwipeDirection, Tag, Ui};
+use stencil_ui::{Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, Tag};
 
 use crate::{
 	kinds::{chips, media},
@@ -126,6 +126,8 @@ struct Carousel {
 	shown:  usize,
 	/// The strip's mounted thumbnail keys ([`media::thumb`]).
 	thumbs: Vec<String>,
+	/// Props epoch last drawn.
+	props:  Derived<()>,
 }
 
 /// Where a navigation goes.
@@ -141,7 +143,7 @@ enum To {
 
 /// Builds or patches a `carousel` (see the module docs). Runs on every
 /// change below it: it places the slides.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let id = node.id().to_owned();
 	let el = m.el;
 	if pass.first {
@@ -149,7 +151,21 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let p = Props(node.props());
 	let variant = Variant::of(p);
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let c = m.state::<Carousel>();
+		if force {
+			c.props.clear();
+		}
+		if c.props.get(epoch).is_none() {
+			c.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		cx.ui.set_attr(el, "data-variant", variant.name());
 		let c = m.state::<Carousel>();
 		if let Some(stage) = c.stage {
@@ -256,7 +272,7 @@ fn dot_label(i: usize, title: Option<&str>) -> String {
 }
 
 /// Builds the parts every variant draws from (the sheet shows the variant's).
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str, c: &mut Carousel) {
+fn build(cx: &mut Cx<'_>, el: NodeId, id: &str, c: &mut Carousel) {
 	let ui = &mut *cx.ui;
 	ui.set_attr(el, "role", "region");
 	ui.set_attr(el, "aria-roledescription", "carousel");
@@ -270,7 +286,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str, c: &mut Carousel) {
 	ui.add_class(track, "sf-carousel-track");
 	ui.set_attr(track, "aria-live", "polite");
 	ui.append(view, track);
-	let arrow = |ui: &mut Ui<A>, class: &str, label: std::borrow::Cow<'static, str>| {
+	let arrow = |ui: &mut Document, class: &str, label: std::borrow::Cow<'static, str>| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "sf-carousel-arrow");
 		ui.add_class(b, class);
@@ -295,7 +311,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str, c: &mut Carousel) {
 	let nav = ui.create(Tag::Span);
 	ui.add_class(nav, "sf-carousel-nav");
 	ui.append(foot, nav);
-	let step = |ui: &mut Ui<A>, class: &str, label: std::borrow::Cow<'static, str>| {
+	let step = |ui: &mut Document, class: &str, label: std::borrow::Cow<'static, str>| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "sf-carousel-step");
 		ui.add_class(b, class);
@@ -345,7 +361,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str, c: &mut Carousel) {
 }
 
 /// Creates slide `i`'s holder, dot and tile, wired to move there.
-fn slide<A: HasUi>(cx: &mut Cx<'_, A>, c: &Carousel, id: &str, i: usize) -> Slide {
+fn slide(cx: &mut Cx<'_>, c: &Carousel, id: &str, i: usize) -> Slide {
 	let ui = &mut *cx.ui;
 	let el = ui.create(Tag::Div);
 	ui.add_class(el, "sf-carousel-slide");
@@ -411,7 +427,7 @@ const fn target(to: To, at: usize, n: usize, looped: bool) -> Option<usize> {
 /// Moves carousel `id` as the user asked: at once, remembered until the
 /// program changes `index`, and `change` for the program. Nothing on an
 /// inert surface, past an end without `loop`, or to the slide shown.
-fn go<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, to: To) {
+fn go(st: &mut State, ui: &mut Document, id: &str, to: To) {
 	if !st.host.listens {
 		return;
 	}
@@ -440,7 +456,7 @@ const PULL: f32 = 0.4;
 /// claimed when offered, the track follows the fingers while it goes, and
 /// it moves a slide when the fingers lift (a discrete swipe arrives as a
 /// lone `Ended`) or springs back when canceled.
-fn swipe<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+fn swipe(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let (to, sign) = match ev.swipe {
 		Some(SwipeDirection::Left) => (To::Next, 1.0),
 		Some(SwipeDirection::Right) => (To::Prev, -1.0),
@@ -451,7 +467,7 @@ fn swipe<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 	};
 	let (view, track) = (c.view, c.track);
 	let movable = target(to, c.shown, c.slides.len(), c.looped).is_some();
-	let follow = |ui: &mut Ui<A>, pull: Option<f32>| {
+	let follow = |ui: &mut Document, pull: Option<f32>| {
 		if let (Some(view), Some(track)) = (view, track) {
 			match pull {
 				Some(pull) => {
@@ -491,7 +507,7 @@ fn swipe<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 
 /// Draws the current slide: the track's offset, the slides', dots' and
 /// tiles' states, the counter, the caption and the buttons at the ends.
-fn draw<A: 'static>(ui: &mut Ui<A>, c: &Carousel) {
+fn draw(ui: &mut Document, c: &Carousel) {
 	let n = c.slides.len();
 	let at = c.shown;
 	// On the last slide `peek` lines it up with the right edge and the
@@ -543,7 +559,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, c: &Carousel) {
 }
 
 /// Lets go of the strip's thumbnails.
-pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
+pub fn unmount(ui: &mut Document, st: &mut State, m: &Mounted) {
 	if let Some(c) = m.get::<Carousel>() {
 		for key in &c.thumbs {
 			media::thumb_release(ui, st, key);

@@ -123,9 +123,10 @@ impl CodeView {
 					},
 					_ => {
 						let ghost_n = self.ghost_phantoms_above(row.line);
-						let ai_n = self.inline_ai.as_ref().map_or(0, |ai| {
-							ai.room_above(row.line) + ai.phantoms_above(row.line)
-						});
+						let ai_n = self
+							.inline_ai
+							.as_ref()
+							.map_or(0, |ai| ai.room_above(row.line) + ai.phantoms_above(row.line));
 						let room = self.room_rows(row.line);
 						let skip = ghost_n + ai_n + room;
 						if k < skip {

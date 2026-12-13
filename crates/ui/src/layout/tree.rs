@@ -1368,7 +1368,7 @@ impl Tree<'_> {
 		nl.has_box = true;
 		nl.parent = parent;
 		nl.data.visible = true;
-		if !was_boxed && !self.doc.anim.linked.is_empty() {
+		if !was_boxed && self.doc.anim.has_scroll_linked() {
 			self.doc.anim.invalidate_scroll_resolution();
 		}
 		if changed {
@@ -1486,6 +1486,10 @@ impl Tree<'_> {
 			let c = self.doc.nodes[n].layout.data.out_of_flow[i];
 			if self.doc.nodes[c].layout.data.kind == Kind::Marker {
 				self.place_marker(n, c);
+			} else if self.doc.has_layer_anchor(c) {
+				// Final anchor placement waits until every reference box is
+				// current.
+				self.escapes = true;
 			} else {
 				let (cb, size, origin) = self.containing_block(c, root);
 				self.place_absolute(c, size, self.flow_axes(tid(cb)));
@@ -1678,7 +1682,7 @@ impl Tree<'_> {
 					let was_boxed = nl.has_box;
 					nl.has_box = false;
 					nl.parent = Some(owner);
-					if was_boxed && !self.doc.anim.linked.is_empty() {
+					if was_boxed && self.doc.anim.has_scroll_linked() {
 						self.doc.anim.invalidate_scroll_resolution();
 					}
 					self.doc.mark_moved(c);
@@ -1815,7 +1819,7 @@ impl Tree<'_> {
 					nl.has_box = false;
 					nl.parent = Some(owner);
 					nl.data.visible = true;
-					if was_boxed && !self.doc.anim.linked.is_empty() {
+					if was_boxed && self.doc.anim.has_scroll_linked() {
 						self.doc.anim.invalidate_scroll_resolution();
 					}
 					if changed {
@@ -1839,7 +1843,7 @@ impl Tree<'_> {
 		nl.has_box = false;
 		nl.inline = None;
 		nl.anonymous.clear();
-		if was_boxed && !self.doc.anim.linked.is_empty() {
+		if was_boxed && self.doc.anim.has_scroll_linked() {
 			self.doc.anim.invalidate_scroll_resolution();
 		}
 		self.doc.mark_moved(n);
@@ -2195,7 +2199,7 @@ fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 	if display == K::None {
 		return (Kind::Hidden, false, false, false);
 	}
-	let fixed = cs.is(P::Position, K::Fixed);
+	let fixed = cs.is(P::Position, K::Fixed) || doc.has_layer_anchor(n);
 	let absolute = fixed || cs.is(P::Position, K::Absolute);
 	if node.pseudo == Some(PseudoElement::Marker) && !cs.is(P::ListStylePosition, K::Inside) {
 		return (Kind::Marker, false, false, false);
@@ -2575,7 +2579,7 @@ fn shed(doc: &mut Document, n: NodeId) {
 	if !node.layout.data.held() && !was_boxed {
 		return;
 	}
-	if was_boxed && !doc.anim.linked.is_empty() {
+	if was_boxed && doc.anim.has_scroll_linked() {
 		doc.anim.invalidate_scroll_resolution();
 	}
 	doc.layout.freed(&doc.nodes[n].layout);
@@ -3195,6 +3199,280 @@ pub(super) fn run(doc: &mut Document) {
 		tree.layout_root();
 	}
 	tree.emit_box(root, None, gfx::Vec2::ZERO);
+}
+
+/// Position only the registered boxes, after their anchors (including other
+/// fixed descendants) have final geometry. No cascade write or recursive flush.
+pub(crate) fn place_layer_anchors(doc: &mut Document) {
+	use crate::{
+		placement::{Overflow, Side, place, place_fixed},
+		top_layer::{Anchor, AnchorGeometry, AnchorSizing, Observer},
+	};
+	let mut notices = smallvec::SmallVec::<
+		[(NodeId, AnchorGeometry, fn(&mut Document, NodeId, AnchorGeometry)); 4],
+	>::new();
+	if doc.layers.anchors.is_empty() {
+		return;
+	}
+	doc.prepare_layer_anchors();
+	let viewport = doc.viewport;
+	let root = doc.root();
+	let bounds = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, viewport);
+	let mut tree = Tree { doc, escapes: false };
+	for i in 0..tree.doc.layers.anchors.len() {
+		let (node, spec, sizing) = tree.doc.layers.anchors[i];
+		if !tree.doc.is_attached(node)
+			|| tree.doc.inclusive_ancestors(node).any(|p| {
+				let n = &tree.doc.nodes[p];
+				n.style.computed.is(P::Display, K::None) || (p != node && crate::visibility::skips(n))
+			}) {
+			continue;
+		}
+		let anchor: crate::PxRect<crate::WindowPx> = match spec.anchor {
+			Anchor::Node(n) if tree.doc.contains(n) && tree.doc.is_attached(n) => tree.doc.rect_now(n),
+			Anchor::Node(_) => continue,
+			Anchor::Point(p) => crate::PxRect::new(gfx::Rect::from_origin_size(p, gfx::Size::ZERO)),
+			Anchor::Rect(r) => r,
+			Anchor::Local { node: n, rect, offset }
+				if tree.doc.contains(n) && tree.doc.is_attached(n) =>
+			{
+				let shift = offset * tree.doc.nodes[node].style.computed.zoom();
+				tree.doc.map_box_rect(n, rect).translate(shift)
+			},
+			Anchor::Local { .. } => continue,
+			Anchor::Viewport(p) => {
+				crate::PxRect::new(gfx::Rect::new(p.x * viewport.w, p.y * viewport.h, 0.0, 0.0))
+			},
+		};
+		let owner = if let AnchorSizing::Within(owner) = sizing
+			&& tree
+				.doc
+				.inclusive_ancestors(node)
+				.find(|&p| tree.doc.layer_root(p))
+				.and_then(|p| tree.doc.layer_owner(p))
+				== Some(owner)
+		{
+			Some(owner)
+		} else {
+			None
+		};
+		let parent_box = owner.unwrap_or(root);
+		let cb = owner.map_or(viewport, |p| tree.doc.box_size(p));
+		// The placement boundary: fitting is plain rectangle math in the
+		// positioned box's containing space, the window or a scoping owner's
+		// local box.
+		let anchor = if let Some(owner) = owner {
+			let m = crate::paint::geometry::to_viewport(tree.doc, owner);
+			let inverse = m.inverse();
+			crate::paint::geometry::map_rect(&inverse, &anchor.raw())
+		} else {
+			anchor.raw()
+		};
+		let axes = tree.flow_axes(tid(parent_box));
+		tree.place_absolute(node, cb, axes);
+		let l = tree.doc.nodes[node].layout.data.unrounded;
+		let seam = match sizing {
+			AnchorSizing::Joined { edge, control, ceiling, stretch, min_room }
+				if tree.doc.contains(edge) && tree.doc.rendered(edge) =>
+			{
+				let at = tree.doc.rect_now(edge).raw();
+				let edge_box = gfx::Rect::from_center_size(at.center(), tree.doc.box_size(edge));
+				let ceiling = ceiling
+					.filter(|&n| tree.doc.contains(n))
+					.map_or(0.0, |n| tree.doc.rect_now(n).raw().bottom());
+				let room = (edge_box.y - ceiling - spec.margin).max(0.0);
+				let reference = control
+					.filter(|&n| tree.doc.contains(n))
+					.map_or(anchor, |n| tree.doc.rect_now(n).raw());
+				(!edge_box.is_empty() && room >= min_room && (stretch || l.size.height <= room))
+					.then_some((edge_box, reference, room, stretch))
+			},
+			_ => None,
+		};
+		let width = match (seam, sizing) {
+			(Some((edge, _, _, true)), _) => edge.w,
+			(_, AnchorSizing::Menu { .. }) => l.size.width.max(anchor.w),
+			_ => l.size.width,
+		};
+		let parent = Size { width: Some(cb.w), height: Some(cb.h) };
+		let natural = if width != l.size.width
+			&& computed(tree.doc, node)
+				.px_opt(P::Height, viewport.h)
+				.is_none()
+		{
+			tree
+				.size_of(node, Some(width), AvailableSpace::Definite(width), parent)
+				.size
+				.height
+		} else {
+			l.size.height
+		};
+		let size = gfx::Size { w: width, h: natural };
+		let aligned = if matches!(sizing, AnchorSizing::Centered(_) | AnchorSizing::CenterFit) {
+			gfx::Rect::new(anchor.center().x - width / 2.0, anchor.y, 0.0, anchor.h)
+		} else {
+			anchor
+		};
+		let area = if owner.is_some() {
+			gfx::Rect::from_origin_size(gfx::Vec2::ZERO, cb)
+		} else if let AnchorSizing::Within(n) = sizing
+			&& tree.doc.contains(n)
+		{
+			let pane = tree.doc.rect_now(n).raw();
+			let x = pane.x.max(bounds.x);
+			let y = pane.y.max(bounds.y);
+			gfx::Rect::new(
+				x,
+				y,
+				(pane.right().min(bounds.right()) - x).max(0.0),
+				(pane.bottom().min(bounds.bottom()) - y).max(0.0),
+			)
+		} else {
+			bounds
+		};
+		let fit = matches!(
+			sizing,
+			AnchorSizing::Fit
+				| AnchorSizing::CenterFit
+				| AnchorSizing::Within(_)
+				| AnchorSizing::Menu { .. }
+		)
+		.then(|| place(aligned, size, area, spec.gap, spec.margin, spec.prefer));
+		let fixed = match sizing {
+			AnchorSizing::Fit
+			| AnchorSizing::CenterFit
+			| AnchorSizing::Within(_)
+			| AnchorSizing::EndAt(_) => None,
+			AnchorSizing::Joined { .. } => Some(Overflow::Flip),
+			AnchorSizing::Fixed(overflow) | AnchorSizing::Centered(overflow) => Some(overflow),
+			AnchorSizing::Menu { min_room } if fit.is_some_and(|p| p.max_h < min_room) => {
+				Some(Overflow::Prefer)
+			},
+			AnchorSizing::Menu { .. } => None,
+		};
+		let (placed, height, constrained) = if let AnchorSizing::EndAt(edge) = sizing
+			&& tree.doc.contains(edge)
+		{
+			let height = (tree.doc.rect_now(edge).raw().y - l.location.y).max(0.0);
+			(
+				crate::placement::Placement {
+					x:     l.location.x,
+					y:     l.location.y,
+					max_h: height,
+					side:  Side::Above,
+				},
+				height,
+				height < natural,
+			)
+		} else if let Some((edge, control, room, stretch)) = seam {
+			let height = if stretch { natural.min(room) } else { natural };
+			let last = edge.right() - width;
+			let x = if stretch {
+				edge.x
+			} else if last < edge.x {
+				f32::midpoint(last, edge.x)
+			} else if control.x < edge.x + edge.h {
+				edge.x
+			} else if control.x > last - edge.h {
+				last
+			} else {
+				control.x
+			};
+			(
+				crate::placement::Placement { x, y: edge.y - height, max_h: room, side: Side::Above },
+				height,
+				height < natural,
+			)
+		} else if let Some(overflow) = fixed {
+			(
+				place_fixed(aligned, size, bounds, spec.gap, spec.margin, spec.prefer, overflow),
+				natural,
+				false,
+			)
+		} else {
+			let fit = fit.expect("a fit policy computed its space");
+			(fit, natural.min(fit.max_h), natural > fit.max_h)
+		};
+		if width != l.size.width || height != l.size.height {
+			let out = tree.layout_child(
+				tid(node),
+				request(
+					RunMode::PerformLayout,
+					Size { width: Some(width), height: Some(height) },
+					parent,
+					Size {
+						width:  AvailableSpace::Definite(cb.w),
+						height: AvailableSpace::Definite(cb.h),
+					},
+				),
+				Bfc::Own,
+			);
+			let actual = &mut tree.doc.nodes[node].layout.data.unrounded;
+			actual.size = Size { width, height };
+			actual.scrollable_overflow = out.scrollable_overflow;
+		}
+		tree.doc.nodes[node].layout.data.unrounded.location = Point { x: placed.x, y: placed.y };
+		tree.emit_box(node, Some(parent_box), gfx::Vec2::ZERO);
+		let zoom = tree.doc.nodes[node].style.computed.zoom();
+		if let Some(obs) = tree.doc.state_mut::<Observer>(node) {
+			let reference = seam.map_or(anchor, |(_, control, ..)| control);
+			let value = AnchorGeometry {
+				bounds: gfx::Rect::new(placed.x, placed.y, width, height),
+				reference,
+				side: placed.side,
+				joined: seam.is_some(),
+				constrained,
+				zoom,
+			};
+			if obs.last != Some(value) {
+				obs.last = Some(value);
+				notices.push((node, value, obs.callback));
+			}
+		}
+	}
+	for (node, value, notify) in notices {
+		if tree.doc.contains(node) {
+			notify(tree.doc, node, value);
+		}
+	}
+}
+
+/// Sizes and positions laid-out box `node` at `rect` in its layout parent
+/// `parent`'s border box, after the final layout: what
+/// [`crate::Document::glide_to`] does to an indicator covering its target.
+/// Its subtree is laid out again only when the size changes.
+pub(crate) fn place_over(doc: &mut Document, node: NodeId, parent: NodeId, rect: gfx::Rect) {
+	let mut tree = Tree { doc, escapes: false };
+	let l = tree.doc.nodes[node].layout.data.unrounded;
+	if l.size.width != rect.w || l.size.height != rect.h {
+		let cb = tree.doc.box_size(parent);
+		let out = tree.layout_child(
+			tid(node),
+			request(
+				RunMode::PerformLayout,
+				Size { width: Some(rect.w), height: Some(rect.h) },
+				Size { width: Some(cb.w), height: Some(cb.h) },
+				Size { width: AvailableSpace::Definite(cb.w), height: AvailableSpace::Definite(cb.h) },
+			),
+			Bfc::Own,
+		);
+		let placed = &mut tree.doc.nodes[node].layout.data.unrounded;
+		placed.size = Size { width: rect.w, height: rect.h };
+		placed.scrollable_overflow = out.scrollable_overflow;
+	}
+	tree.doc.nodes[node].layout.data.unrounded.location = Point { x: rect.x, y: rect.y };
+	tree.emit_box(node, Some(parent), gfx::Vec2::ZERO);
+}
+
+/// Undo [`place_over`] on the next layout. Even with unchanged CSS, the
+/// box's last request and location may be the indicator's, not its parent's.
+/// Drop the relayout boundary so [`prepare`] invalidates up to the parent
+/// that sizes and positions the box.
+pub(crate) fn release_placement(doc: &mut Document, node: NodeId) {
+	if let Some(data) = &mut doc.nodes[node].layout.data.0 {
+		data.last = None;
+	}
+	doc.mark_layout(node);
 }
 
 #[cfg(test)]

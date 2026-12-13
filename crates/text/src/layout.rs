@@ -2147,7 +2147,13 @@ impl Prepared {
 			}
 		}
 		min = min.max(segment).max(unit).max(lead);
-		(ceil_layout_unit(min), ceil_layout_unit(max))
+		let (min, max) = (ceil_layout_unit(min), ceil_layout_unit(max));
+		// Pieces are summed outside the lines that hold them (a tab's whole
+		// advance, an edge glued to a grapheme, a float beside it), so one
+		// may come out a little wider than the line measured with it:
+		// max-content stays at least min-content, which every consumer (a
+		// table column, `fit-content`, the unwrapped fast path) assumes.
+		(min, max.max(min))
 	}
 
 	/// `text-wrap: balance` like Blink: `ScoreLineBreaker::BalanceBreakPoints`

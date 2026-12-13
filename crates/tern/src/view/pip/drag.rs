@@ -64,7 +64,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 	let mut tracker = VelocityTracker::default();
 	tracker.seed(v);
 	tracker.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	let o = app.ui.rect(app.stage.root());
+	let o = app.ui.rect(app.stage.root()).raw();
 	app.pip.drag = Some(Drag {
 		pane: id,
 		root,
@@ -259,7 +259,7 @@ pub(super) fn dock_band(app: &mut Tern, local: Vec2, v: DVec2, shift: bool, now:
 	let Some(d) = app.pip.drag.as_ref() else {
 		return;
 	};
-	let pane = d.pane;
+	let (pane, root) = (d.pane, d.root);
 	let Some(tab) = app.session.tab() else {
 		return;
 	};
@@ -321,21 +321,23 @@ pub(super) fn dock_band(app: &mut Tern, local: Vec2, v: DVec2, shift: bool, now:
 	// Resting without moving still arms: look again once the dwell is up.
 	if hit.is_some() && armed_now.is_none() && band.is_none() {
 		let at = local;
-		app.ui.after(DWELL_MS + 8.0, move |app: &mut Tern| {
-			if app
-				.pip
-				.drag
-				.as_ref()
-				.is_some_and(|d| d.lifted && d.armed.is_none())
-			{
-				let now = app.ui.now;
-				let v = app
+		app.ui.debounce(root, DWELL_MS + 8.0, move |doc| {
+			super::super::defer(doc, move |app| {
+				if app
 					.pip
 					.drag
 					.as_ref()
-					.map_or_default(|d| d.tracker.velocity(now));
-				dock_band(app, at, v, false, now);
-			}
+					.is_some_and(|d| d.lifted && d.armed.is_none())
+				{
+					let now = app.ui.now;
+					let v = app
+						.pip
+						.drag
+						.as_ref()
+						.map_or_default(|d| d.tracker.velocity(now));
+					dock_band(app, at, v, false, now);
+				}
+			});
 		});
 	}
 	set_armed(app, armed_now);
@@ -569,7 +571,7 @@ pub(super) fn hover(app: &mut Tern, id: Option<u64>) {
 
 /// The pointer moves anywhere: a see-through card stays so until the
 /// pointer leaves its rectangle; the float layout's strips come back.
-pub(super) fn body_move(app: &mut Tern, ev: &mut Event) {
+pub(super) fn body_move(app: &mut Tern, x: f32, y: f32, alt: bool) {
 	if app.pip.typing {
 		set_typing(app, false);
 	}
@@ -577,10 +579,10 @@ pub(super) fn body_move(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let inside = app.stage.pane_root(see).is_some_and(|root| {
-		let r = app.ui.rect(root);
-		ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h
+		let r = app.ui.rect(root).raw();
+		x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 	});
-	if !inside || !ev.mods.alt {
+	if !inside || !alt {
 		set_see(app, None);
 	}
 }
@@ -636,7 +638,7 @@ pub fn typed(app: &mut Tern, id: u64) {
 		.map(|p| p.pane)
 		.find(|&pane| {
 			app.stage.pane_root(pane).is_some_and(|root| {
-				let r = app.ui.rect(root);
+				let r = app.ui.rect(root).raw();
 				r.x < c.x + c.w && c.x < r.x + r.w && r.y < c.y + c.h && c.y < r.y + r.h
 			})
 		});
@@ -644,11 +646,15 @@ pub fn typed(app: &mut Tern, id: u64) {
 	match over {
 		Some(pane) => {
 			app.pip.dodge = Some((pane, now + DODGE_MS));
-			app.ui.after(DODGE_MS + 16.0, |app: &mut Tern| {
-				if app.pip.dodge.is_some_and(|(_, until)| app.ui.now >= until) {
-					set_dodge(app, None);
-				}
-			});
+			if let Some(root) = app.stage.pane_root(pane) {
+				app.ui.debounce(root, DODGE_MS + 16.0, |doc| {
+					super::super::defer(doc, |app| {
+						if app.pip.dodge.is_some_and(|(_, until)| app.ui.now >= until) {
+							set_dodge(app, None);
+						}
+					});
+				});
+			}
 		},
 		None => app.pip.dodge = None,
 	}

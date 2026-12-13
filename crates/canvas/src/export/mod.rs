@@ -7,8 +7,8 @@
 //!   [`crate::theme`] colors the renderer draws, text as the outlines of its
 //!   glyphs in the faces the canvas laid it out in.
 //! - [`picture`] and [`png`]: that SVG as a picture the host draws on the GPU
-//!   as the screen draws it ([`stencil_ui::Ui::picture`]), and its pixels as
-//!   PNG ("Export PNG" and the image flavor of copied shapes).
+//!   as the screen draws it ([`stencil_ui::Document::picture_for`]), and its
+//!   pixels as PNG ("Export PNG" and the image flavor of copied shapes).
 //! - [`file`] and [`open`]: the portable single-file canvas.
 //!
 //! # The portable file
@@ -129,10 +129,10 @@ pub fn svg(
 
 /// [`svg`] as a picture at `scale` pixels per page unit.
 ///
-/// The host draws it ([`stencil_ui::Ui::picture`]) and hands the pixels to
-/// [`png`], or encodes them as it likes (a JPEG for a photo). [`SCALE`] is
-/// the usual scale; anything not positive and finite uses it. It shrinks so
-/// that neither side exceeds [`MAX_PNG_SIDE`]. Text draws as [`svg`]
+/// The host draws it ([`stencil_ui::Document::picture_for`]) and hands the
+/// pixels to [`png`], or encodes them as it likes (a JPEG for a photo).
+/// [`SCALE`] is the usual scale; anything not positive and finite uses it. It
+/// shrinks so that neither side exceeds [`MAX_PNG_SIDE`]. Text draws as [`svg`]
 /// outlines it, so the pixels match the canvas whatever fonts the system
 /// has.
 ///
@@ -153,8 +153,8 @@ pub fn picture(
 	png::picture(&written, scale)
 }
 
-/// The `pixels` [`stencil_ui::Ui::picture`] drew of a [`picture`] of `size`
-/// pixels ([`Picture::size`]), as PNG bytes.
+/// The `pixels` [`stencil_ui::Document::picture_for`] drew of a [`picture`] of
+/// `size` pixels ([`Picture::size`]), as PNG bytes.
 ///
 /// # Errors
 /// [`ExportError::Raster`] when nothing was drawn (`pixels` is `None`),

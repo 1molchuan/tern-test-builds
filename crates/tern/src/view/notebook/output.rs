@@ -34,7 +34,7 @@ mod web;
 use std::{
 	cell::RefCell,
 	path::{Path, PathBuf},
-	rc::{Rc, Weak},
+	rc::Rc,
 	sync::Arc,
 };
 
@@ -51,10 +51,10 @@ use stencil_notebook::{
 	outputs::Outputs,
 };
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
-use stencil_termview::TermHost as _;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component as _, EventKind, InlineStyle, NodeId, PaintCx, Painted, PointerButton, Tag, Ui, gfx,
+	Document, Event, EventKind, InlineStyle, Modifiers, NodeId, PaintCx, Painted, PointerButton,
+	Tag, gfx, ui,
 };
 
 pub use self::images::Images;
@@ -116,11 +116,19 @@ impl Painted for ShownPicture {
 		match &self.0 {
 			Picture::Ready { key, .. } => {
 				if let Some(image) = cx.image(*key) {
-					cx.scene
-						.image(cx.content, gfx::Radii::all(0.0), image, 1.0, gfx::Sampling::Linear);
+					cx.scene.image(
+						cx.content.raw(),
+						gfx::Radii::all(0.0),
+						image,
+						1.0,
+						gfx::Sampling::Linear,
+					);
 				}
 			},
-			Picture::Vector { svg } => svg.drawing().draw(cx.scene, cx.content, &Look::default()),
+			Picture::Vector { svg } => {
+				svg.drawing()
+					.draw(cx.scene, cx.content.raw(), &Look::default())
+			},
 			_ => {},
 		}
 	}
@@ -134,16 +142,29 @@ struct ImageSlot {
 	key:  Option<Key>,
 	/// The width and height asked for (attributes, metadata), in CSS px.
 	want: [Option<f32>; 2],
-	/// Keeps the cache entry while shown.
-	#[expect(dead_code, reason = "held for its reference count")]
-	hold: Option<Hold>,
+	/// The cache entry's claim while the element shows. The element owns it
+	/// ([`ImageSlot::own`]): removing the element drops it, so the entry's
+	/// decoded bytes and upload go with the element, not the view's Rust
+	/// state.
+	hold: Rc<RefCell<Option<Hold>>>,
 }
 
 impl ImageSlot {
+	/// Hands `el` the claim `hold`: its removal on unmount releases the cache
+	/// entry. Returns the shared cell the view updates on a refresh.
+	fn own(doc: &mut Document, el: NodeId, hold: Option<Hold>) -> Rc<RefCell<Option<Hold>>> {
+		let held = Rc::new(RefCell::new(hold));
+		let clean = Rc::clone(&held);
+		doc.on_unmount(el, move || {
+			*clean.borrow_mut() = None;
+		});
+		held
+	}
+
 	/// Shows `picture`: painted at the size asked for (one side given keeps
 	/// the ratio), a placeholder of that size while loading, a chip when
 	/// missing.
-	fn show(&self, ui: &mut Ui<Tern>, picture: Picture) {
+	fn show(&self, doc: &mut Document, picture: Picture) {
 		let natural = match &picture {
 			Picture::Ready { size, .. } => Some(*size).filter(|s| s.w > 0.0 && s.h > 0.0),
 			Picture::Vector { svg } => Some(svg.size()),
@@ -156,23 +177,25 @@ impl ImageSlot {
 			([None, Some(h)], Some(n)) => Some(gfx::Size::new(h * n.w / n.h, h)),
 			(_, natural) => natural,
 		};
-		ui.toggle_class(self.el, "loading", matches!(picture, Picture::Loading { .. }));
-		ui.toggle_class(self.el, "missing", picture == Picture::Missing);
-		ui.toggle_class(self.el, "sized", size.is_some());
-		ui.set_intrinsic(self.el, size);
+		doc.toggle_class(self.el, "loading", matches!(picture, Picture::Loading { .. }));
+		doc.toggle_class(self.el, "missing", picture == Picture::Missing);
+		doc.toggle_class(self.el, "sized", size.is_some());
+		doc.set_intrinsic(self.el, size);
 		match picture {
 			Picture::Ready { .. } | Picture::Vector { .. } => {
-				ui.set_painted(self.el, ShownPicture(picture));
+				doc.set_painted(self.el, ShownPicture(picture));
 			},
-			_ => ui.clear_painted(self.el),
+			_ => doc.clear_painted(self.el),
 		}
 	}
 
-	/// Asks the cache again after an image landed.
-	fn refresh(&self, ui: &mut Ui<Tern>, images: &Images) {
+	/// Asks the cache again after an image landed, moving the element's claim
+	/// to the entry's current one.
+	fn refresh(&self, doc: &mut Document, images: &Images) {
 		if let Some(key) = &self.key {
-			let (picture, _) = images.show(ui, key);
-			self.show(ui, picture);
+			let (picture, hold) = images.show(doc, key);
+			*self.hold.borrow_mut() = hold;
+			self.show(doc, picture);
 		}
 	}
 }
@@ -226,6 +249,47 @@ impl Payload {
 	}
 }
 
+/// Actions scoped to an output area, inline or on an inspector page.
+#[derive(Clone)]
+enum OutputAction {
+	OpenUrl {
+		block: u64,
+		href:  String,
+		mods:  Modifiers,
+	},
+	ContextMenu {
+		block:  u64,
+		copy:   Rc<Copyable>,
+		dir:    PathBuf,
+		x:      f32,
+		y:      f32,
+		target: NodeId,
+	},
+	SavePdf {
+		payload: Payload,
+		dir:     PathBuf,
+	},
+}
+
+/// Handles an [`OutputAction`] emitted inside an [`OutputArea`].
+fn handle_action(app: &mut Tern, action: &OutputAction) {
+	match action {
+		OutputAction::OpenUrl { block, href, mods } => {
+			crate::view::open_url(app, *block, href, *mods);
+		},
+		OutputAction::ContextMenu { block, copy, dir, x, y, target } => {
+			if super::phone::held_at(app, *block, *target) {
+				return;
+			}
+			let items = menu_items(copy, dir);
+			crate::view::menus::open_at(app, *x, *y, items);
+		},
+		OutputAction::SavePdf { payload, dir } => {
+			ask_save(app, payload, FileType::Pdf, dir);
+		},
+	}
+}
+
 /// What one shown output's body holds onto.
 enum Body {
 	/// Text (stream, error, plain): its chunks.
@@ -234,86 +298,70 @@ enum Body {
 	/// overlays with the rest).
 	Static,
 	/// A markdown view (Markdown, LaTeX).
-	Markdown(Box<MarkdownHandle<Tern>>),
+	Markdown(Box<MarkdownHandle>),
 	/// A web view on a `blob:` page, revoked with the output (a browser
 	/// tab).
 	#[cfg(wasm)]
 	Web(#[expect(dead_code, reason = "held to revoke its URL on drop")] web::Blob),
 }
 
-/// One shown output.
-struct Shown {
-	/// The item revision it shows.
-	rev:    u64,
-	/// The stream it shows, when it is one (it grows in place).
-	stream: Option<Stream>,
-	/// Its `div.nbo-row`.
-	row:    NodeId,
+/// Node state kept on each `.nbo-row` element.
+struct RowData {
 	/// Its body's state.
 	body:   Body,
 	/// Its images.
 	images: Vec<ImageSlot>,
-	/// What its menu acts on.
-	copy:   Rc<Copyable>,
-	/// The theme a web view page was written for.
-	dark:   Option<bool>,
+}
+
+/// Key for reconciling output rows in [`OutputArea::sync`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum RowKey {
+	/// A growing stream keeps its row and patches in place.
+	Stream(usize, Stream),
+	/// Other outputs rebuild only when their revision or theme changes.
+	Fixed(usize, u64, bool, bool),
 }
 
 /// One code cell's outputs (prompt column + items).
 pub struct OutputArea {
 	/// The `div.nbo`.
 	root:   NodeId,
-	/// The shown outputs, in order.
-	shown:  Vec<Shown>,
-	/// The scrolling applied.
-	scroll: Option<Scroll>,
-	/// The cache the last sync used.
+	/// Cache to resolve asynchronous image loads against.
 	images: Option<Images>,
-	/// The notebook's folder.
-	dir:    PathBuf,
-	/// Text bodies, for the area's own scrolling to reveal lazy chunks.
-	texts:  Rc<RefCell<Vec<Weak<RefCell<StreamView>>>>>,
 }
 
+struct OutputRowMenuSite;
+
 impl OutputArea {
-	/// Mounts an empty area under `parent` for cell `cell` of notebook block
-	/// `block`.
-	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, block: u64, cell: u32) -> Self {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "nbo");
-		ui.add_class(root, "empty");
-		ui.set_attr(root, "role", "group");
-		ui.set_attr(root, "aria-label", tr!("blocks.notebook.output"));
-		ui.set_attr(root, "data-cell", cell);
-		ui.append(parent, root);
-		ui.on(root, EventKind::Click, move |app: &mut Tern, ev| {
-			let Some(a) = app.ui.closest(ev.target, "a[href]") else {
-				return;
-			};
-			let Some(href) = app
-				.ui
-				.attr(a, "href")
-				.and_then(|v| v.text())
-				.map(|v| v.into_owned())
-			else {
-				return;
-			};
-			ev.prevent();
-			ev.stop();
-			app.open_url(block, &href, ev.mods);
+	/// Mounts the area with its own action receiver so it can also live in
+	/// an inspector page outside the notebook pane.
+	pub fn mount(doc: &mut Document, parent: NodeId, block: u64, cell: u32) -> Self {
+		let root = ui!(retain doc, parent =>
+			<div class="nbo empty" role="group" aria-label={tr!("blocks.notebook.output")}
+				data-cell={cell.to_string()}
+				on:click={move |doc, ev| {
+					let Some(a) = doc.closest(ev.target, "a[href]") else {
+						return;
+					};
+					let Some(href) = doc.attr(a, "href").and_then(|v| v.text()).map(|v| v.into_owned()) else {
+						return;
+					};
+					ev.prevent();
+					ev.stop();
+					doc.emit(ev.current, OutputAction::OpenUrl { block, href, mods: ev.mods });
+				}}
+				on:scroll={|doc, ev| {
+					if ev.target == ev.current {
+						Self::reveal(doc, ev.current);
+					}
+				}}/>
+		);
+		doc.on_action::<OutputAction>(root, |doc, action| {
+			let action = action.clone();
+			crate::view::defer(doc, move |app| handle_action(app, &action));
+			true
 		});
-		let texts: Rc<RefCell<Vec<Weak<RefCell<StreamView>>>>> = Rc::default();
-		let shared = Rc::clone(&texts);
-		ui.on(root, EventKind::Scroll, move |app: &mut Tern, ev| {
-			if ev.target != root {
-				return;
-			}
-			let view = visible(&mut app.ui, root, true);
-			for text in shared.borrow().iter().filter_map(Weak::upgrade) {
-				text.borrow_mut().reveal(&mut app.ui, view);
-			}
-		});
-		Self { root, shown: Vec::new(), scroll: None, images: None, dir: PathBuf::new(), texts }
+		Self { root, images: None }
 	}
 
 	/// The `div.nbo`.
@@ -322,165 +370,147 @@ impl OutputArea {
 	}
 
 	/// Shows `outputs`, rebuilding only the items whose revision changed.
-	pub fn sync(&mut self, ui: &mut Ui<Tern>, outputs: &Outputs, cx: &mut Context<'_>) {
+	pub fn sync(&mut self, doc: &mut Document, outputs: &Outputs, cx: &mut Context<'_>) {
 		let _span = tracing::trace_span!("notebook_outputs_sync").entered();
-		self.images = Some(cx.images.clone());
-		cx.dir.clone_into(&mut self.dir);
-		if self.scroll != Some(cx.scroll) {
-			self.scroll = Some(cx.scroll);
-			let lines = cx.scroll.lines();
-			ui.toggle_class(self.root, "scrolled", lines.is_some());
+		self.images.get_or_insert_with(|| cx.images.clone());
+		let lines = cx.scroll.lines();
+		doc.memo::<Scroll, _>(self.root, lines, |doc, root| {
+			doc.toggle_class(root, "scrolled", lines.is_some());
 			let style =
 				lines.map_or_else(InlineStyle::new, |n| InlineStyle::new().with_var("--nbo-max", n));
-			ui.set_style(self.root, style);
-		}
-		let dark = dark(ui);
+			doc.set_style(root, style);
+		});
+		let dark = dark(doc);
 		let items = outputs.items();
-		let mut texts_changed = false;
-		for (i, item) in items.iter().enumerate() {
-			if let Some(shown) = self.shown.get_mut(i) {
-				if shown.rev == item.rev && shown.dark.is_none_or(|d| d == dark) {
-					continue;
-				}
-				// A stream that grew: only its tail re-renders.
-				if let (Some(name), Output::Stream { name: now, text }) = (shown.stream, &item.output)
-					&& name == *now
-					&& let Body::Text(view) = &shown.body
+		let root = self.root;
+		doc.reconcile_children(
+			root,
+			items.iter().enumerate().map(|(i, item)| {
+				let key = match &item.output {
+					Output::Stream { name, .. } => RowKey::Stream(i, *name),
+					_ => RowKey::Fixed(i, item.rev, dark, cx.interactive_html),
+				};
+				(root, key, item)
+			}),
+			|doc, parent, _key, item| {
+				let (row, data) = Self::build(doc, parent, &item.output, cx, dark);
+				doc.set_state(row, data);
+				row
+			},
+			|doc, row, _key, item| {
+				if let Output::Stream { text, .. } = &item.output
+					&& let Some(data) = doc.state::<RowData>(row)
+					&& let Body::Text(view) = &data.body
 				{
-					view.borrow_mut().set(ui, text);
-					shown.rev = item.rev;
-					continue;
+					let view = Rc::clone(view);
+					view.borrow_mut().set(doc, text);
 				}
-			}
-			let fresh = Self::build(ui, item.rev, &item.output, cx, dark);
-			texts_changed |= matches!(fresh.body, Body::Text(_));
-			if let Some(old) = self.shown.get(i) {
-				ui.insert_before(self.root, fresh.row, Some(old.row));
-				ui.remove(old.row);
-				self.shown[i] = fresh;
-			} else {
-				ui.append(self.root, fresh.row);
-				self.shown.push(fresh);
-			}
-		}
-		if self.shown.len() > items.len() {
-			for gone in self.shown.drain(items.len()..) {
-				ui.remove(gone.row);
-			}
-			texts_changed = true;
-		}
-		if texts_changed {
-			*self.texts.borrow_mut() = self
-				.shown
-				.iter()
-				.filter_map(|s| match &s.body {
-					Body::Text(view) => Some(Rc::downgrade(view)),
-					_ => None,
-				})
-				.collect();
-		}
-		ui.toggle_class(self.root, "empty", self.shown.is_empty());
+			},
+		);
+		doc.toggle_class(root, "empty", items.is_empty());
 	}
 
 	/// Shows images that landed since they were drawn (after
 	/// [`Images::poll`] said some did).
-	pub fn refresh_images(&mut self, ui: &mut Ui<Tern>) {
-		let Some(images) = self.images.clone() else {
+	pub fn refresh_images(&mut self, doc: &mut Document) {
+		let Some(images) = &self.images else {
 			return;
 		};
-		for shown in &mut self.shown {
-			for slot in &shown.images {
-				slot.refresh(ui, &images);
-			}
-			if let Body::Markdown(md) = &mut shown.body {
-				md.refresh_images(ui);
+		for i in 0..doc.children(self.root).len() {
+			let row = doc.children(self.root)[i];
+			if let Some(mut data) = doc.take_state::<RowData>(row) {
+				for slot in &data.images {
+					slot.refresh(doc, images);
+				}
+				if let Body::Markdown(md) = &mut data.body {
+					md.refresh_images(doc);
+				}
+				doc.set_state(row, data);
 			}
 		}
 	}
 
 	/// The notebook scrolled: long text outputs mount the chunks that came
 	/// near the viewport.
-	pub fn page_scrolled(&mut self, ui: &mut Ui<Tern>) {
-		let scrolled = self.scroll.and_then(Scroll::lines).is_some();
-		let mut view = None;
-		for shown in &self.shown {
-			if let Body::Text(text) = &shown.body {
-				let view = *view.get_or_insert_with(|| visible(ui, self.root, scrolled));
-				text.borrow_mut().reveal(ui, view);
-			}
-		}
+	pub fn page_scrolled(&mut self, doc: &mut Document) {
+		Self::reveal(doc, self.root);
 	}
 
-	/// The plain text of every output (ANSI escapes stripped), one after the
-	/// other.
-	pub fn text(&self) -> String {
-		let mut out = String::new();
-		for shown in &self.shown {
-			let text = shown.copy.plain();
-			if text.is_empty() {
-				continue;
+	fn reveal(doc: &mut Document, root: NodeId) {
+		let scrolled = doc.has_class(root, "scrolled");
+		let view = visible(doc, root, scrolled);
+		for i in 0..doc.children(root).len() {
+			let row = doc.children(root)[i];
+			if let Some(RowData { body: Body::Text(text), .. }) = doc.state::<RowData>(row) {
+				let text = Rc::clone(text);
+				text.borrow_mut().reveal(doc, view);
 			}
-			if !out.is_empty() && !out.ends_with('\n') {
-				out.push('\n');
-			}
-			out.push_str(&text);
 		}
-		out
 	}
 
 	/// Builds the row for one output.
-	fn build(ui: &mut Ui<Tern>, rev: u64, output: &Output, cx: &Context<'_>, dark: bool) -> Shown {
-		let row = ui.create(Tag::Div);
-		ui.add_class(row, "nbo-row");
-		let prompt = ui.create(Tag::Div);
-		ui.add_class(prompt, "nbo-prompt");
-		ui.set_attr(prompt, "aria-hidden", "true");
-		ui.append(row, prompt);
-		let body = ui.create(Tag::Div);
-		ui.add_class(body, "nbo-body");
-		ui.append(row, body);
+	fn build(
+		doc: &mut Document,
+		parent: NodeId,
+		output: &Output,
+		cx: &Context<'_>,
+		dark: bool,
+	) -> (NodeId, RowData) {
+		let row = doc.create(Tag::Div);
+		doc.append(parent, row);
+		let count = match output {
+			Output::ExecuteResult { count, .. } => *count,
+			_ => None,
+		};
+		let mut body = None;
+		ui!(patch doc, row =>
+			<div class="nbo-row">
+				<div class="nbo-prompt" aria-hidden="true">
+					if let Some(n) = count {
+						{tr!("blocks.notebook.out_n", n = n)}
+					}
+				</div>
+				<div ref={&mut body} class="nbo-body"/>
+			</div>
+		);
+		let body = body.expect("output body");
 		let mut images = Vec::new();
-		let mut web_dark = None;
 		let (state, copy) = match output {
 			Output::Stream { name, text } => {
-				ui.add_class(row, "stream");
+				doc.add_class(row, "stream");
 				if *name == Stream::Stderr {
-					ui.add_class(row, "stderr");
+					doc.add_class(row, "stderr");
 				}
-				let (view, shared) = text_body(ui, body, text);
+				let (view, shared) = text_body(doc, body, text);
 				let copy =
 					Copyable { text: CopyText::Ansi(shared), html: None, file: None, url: None };
 				(Body::Text(view), copy)
 			},
 			Output::Error { ename, evalue, traceback } => {
-				ui.add_class(row, "error");
+				doc.add_class(row, "error");
 				let text = if traceback.is_empty() {
 					format!("\x1b[31m{ename}\x1b[0m: {evalue}")
 				} else {
 					traceback.join("\n")
 				};
-				let (view, shared) = text_body(ui, body, &text);
+				let (view, shared) = text_body(doc, body, &text);
 				let copy =
 					Copyable { text: CopyText::Ansi(shared), html: None, file: None, url: None };
 				(Body::Text(view), copy)
 			},
-			Output::ExecuteResult { count, data, metadata } => {
-				ui.add_class(row, "result");
-				if let Some(n) = count {
-					ui.append_text(prompt, &tr!("blocks.notebook.out_n", n = *n));
-				}
-				rich(ui, row, body, data, metadata, cx, dark, &mut images, &mut web_dark)
+			Output::ExecuteResult { data, metadata, .. } => {
+				doc.add_class(row, "result");
+				rich(doc, row, body, data, metadata, cx, dark, &mut images)
 			},
 			Output::DisplayData { data, metadata, .. } => {
-				ui.add_class(row, "display");
-				rich(ui, row, body, data, metadata, cx, dark, &mut images, &mut web_dark)
+				doc.add_class(row, "display");
+				rich(doc, row, body, data, metadata, cx, dark, &mut images)
 			},
 		};
-		let copy = Rc::new(copy);
-		let menu = Rc::clone(&copy);
+		let menu = Rc::new(copy);
 		let dir = cx.dir.to_owned();
 		let block = cx.block;
-		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		doc.bind_event::<OutputRowMenuSite, _>(row, EventKind::PointerDown, move |doc, ev| {
 			let secondary = ev.button == PointerButton::Secondary
 				|| (cfg!(target_os = "macos") && ev.mods.secondary);
 			if !secondary {
@@ -488,25 +518,23 @@ impl OutputArea {
 			}
 			ev.prevent();
 			ev.stop();
-			// On the phone a long press on a cell's output is the cell's.
-			if super::phone::held(app, block, ev) {
-				return;
-			}
-			let items = menu_items(&menu, &dir);
-			crate::view::menus::open_at(app, ev.x, ev.y, items);
+			doc.emit(ev.current, OutputAction::ContextMenu {
+				block,
+				copy: Rc::clone(&menu),
+				dir: dir.clone(),
+				x: ev.x,
+				y: ev.y,
+				target: ev.target,
+			});
 		});
-		let stream = match output {
-			Output::Stream { name, .. } => Some(*name),
-			_ => None,
-		};
-		Shown { rev, stream, row, body: state, images, copy, dark: web_dark }
+		(row, RowData { body: state, images })
 	}
 }
 
 /// Renders rich data into `body`.
 #[expect(clippy::too_many_arguments, reason = "one render's context")]
 fn rich(
-	ui: &mut Ui<Tern>,
+	doc: &mut Document,
 	row: NodeId,
 	body: NodeId,
 	data: &MimeBundle,
@@ -514,7 +542,6 @@ fn rich(
 	cx: &Context<'_>,
 	dark: bool,
 	images: &mut Vec<ImageSlot>,
-	web_dark: &mut Option<bool>,
 ) -> (Body, Copyable) {
 	let plain = data
 		.get(stencil_filetype::mime::TEXT_PLAIN)
@@ -539,19 +566,19 @@ fn rich(
 				.join(", ");
 			tr!("blocks.notebook.no_renderer_for_formats", formats = formats)
 		};
-		notice(ui, body, &note);
+		notice(doc, body, &note);
 		return (Body::Static, fixed(plain));
 	};
 	if choice.widget {
-		notice(ui, body, &tr!("blocks.notebook.widgets_need_ipython_s_widget_comms_showing_text"));
+		notice(doc, body, &tr!("blocks.notebook.widgets_need_ipython_s_widget_comms_showing_text"));
 	}
-	ui.add_class(row, kind_class(kind));
+	doc.add_class(row, kind_class(kind));
 	let value = data.0.get(mime);
 	let text = value.and_then(Value::as_str).unwrap_or_default();
 	let meta = metadata.get(mime).and_then(Value::as_object);
 	match kind {
 		Kind::Plain => {
-			let (view, shared) = text_body(ui, body, text);
+			let (view, shared) = text_body(doc, body, text);
 			(Body::Text(view), Copyable {
 				text: CopyText::Ansi(shared),
 				html: None,
@@ -562,63 +589,63 @@ fn rich(
 		Kind::Html => {
 			let nodes = stencil_notebook::html::parse(text);
 			if cx.interactive_html && stencil_notebook::html::has_script(&nodes) {
-				*web_dark = Some(dark);
-				return web_body(ui, body, Content::Html(text), cx.runtime, dark, plain, Some(text));
+				return web_body(doc, body, Content::Html(text), cx.runtime, dark, plain, Some(text));
 			}
-			let wrap = ui.create(Tag::Div);
-			ui.add_class(wrap, "nbo-html");
-			ui.append(body, wrap);
-			let built = html::mount(ui, wrap, &nodes, &html::Cx {
+			let wrap = doc.create(Tag::Div);
+			doc.add_class(wrap, "nbo-html");
+			doc.append(body, wrap);
+			let built = html::mount(doc, wrap, &nodes, &html::Cx {
 				images: cx.images,
 				block:  cx.block,
 				dir:    cx.dir,
 			});
 			if built.cut {
-				notice(ui, body, &tr!("blocks.notebook.output_cut_short_too_many_elements_to_show"));
+				notice(doc, body, &tr!("blocks.notebook.output_cut_short_too_many_elements_to_show"));
 			}
 			images.extend(built.images);
 			let copy = Copyable {
-				text: CopyText::Fixed(plain.unwrap_or_else(|| ui.text_content(wrap))),
+				text: CopyText::Fixed(plain.unwrap_or_else(|| doc.text_content(wrap))),
 				html: Some(text.to_owned()),
 				file: None,
 				url:  None,
 			};
 			(Body::Static, copy)
 		},
-		Kind::Javascript => {
-			*web_dark = Some(dark);
-			web_body(ui, body, Content::Script(text), cx.runtime, dark, plain, None)
-		},
+		Kind::Javascript => web_body(doc, body, Content::Script(text), cx.runtime, dark, plain, None),
 		Kind::Markdown | Kind::Latex => {
 			let source = if kind == Kind::Latex {
 				latex(text)
 			} else {
 				text.to_owned()
 			};
-			let view = MarkdownView::<Tern>::default().source(source);
-			let view = cx.images.wire(view, cx.block, cx.dir.to_owned(), None);
-			let handle = lightbox::hooked(view).mount(ui, body);
-			ui.add_class(handle.root, "nbo-md");
+			let view = cx.images.wire(
+				MarkdownView::default().source(source),
+				cx.block,
+				cx.dir.to_owned(),
+				None,
+			);
+			let handle = lightbox::hooked(view).mount(doc, body);
+			doc.add_class(handle.root, "nbo-md");
 			(Body::Markdown(Box::new(handle)), fixed(Some(text.to_owned())))
 		},
 		Kind::Image(file) => {
-			let el = ui.create(Tag::Img);
-			ui.add_class(el, "nbo-img");
+			let el = doc.create(Tag::Img);
+			doc.add_class(el, "nbo-img");
 			let unconfined = meta
 				.and_then(|m| m.get("unconfined"))
 				.and_then(Value::as_bool)
 				.unwrap_or(false);
-			ui.toggle_class(el, "unconfined", unconfined);
-			ui.toggle_class(body, "unconfined", unconfined);
+			doc.toggle_class(el, "unconfined", unconfined);
+			doc.toggle_class(body, "unconfined", unconfined);
 			match metadata.get("needs_background").and_then(Value::as_str) {
-				Some("light") => ui.add_class(el, "plate-light"),
-				Some("dark") => ui.add_class(el, "plate-dark"),
+				Some("light") => doc.add_class(el, "plate-light"),
+				Some("dark") => doc.add_class(el, "plate-dark"),
 				_ => {},
 			}
 			if let Some(alt) = plain.as_deref().filter(|t| !t.is_empty()) {
-				ui.set_attr(el, "alt", alt.to_owned());
+				doc.set_attr(el, "alt", alt.to_owned());
 			}
-			ui.append(body, el);
+			doc.append(body, el);
 			let want = ["width", "height"].map(|k| {
 				meta
 					.and_then(|m| m.get(k))
@@ -631,9 +658,10 @@ fn rich(
 			} else {
 				Src::Base64(text)
 			};
-			let (key, picture, hold) = cx.images.picture(ui, src, images::header_size(src));
+			let (key, picture, hold) = cx.images.picture(doc, src, images::header_size(src));
+			let hold = ImageSlot::own(doc, el, hold);
 			let slot = ImageSlot { el, key, want, hold };
-			slot.show(ui, picture);
+			slot.show(doc, picture);
 			images.push(slot);
 			let payload = if file == FileType::Svg {
 				Payload::Text(Rc::from(text))
@@ -651,11 +679,11 @@ fn rich(
 		Kind::Json => {
 			let value = value.cloned().unwrap_or(Value::Null);
 			let pretty = serde_json::to_string_pretty(&value).unwrap_or_default();
-			json::mount(ui, body, value);
+			json::mount(doc, body, value);
 			(Body::Static, fixed(Some(pretty)))
 		},
 		Kind::Pdf => {
-			pdf_chip(ui, body, text, cx.dir);
+			pdf_chip(doc, body, text, cx.dir);
 			let copy = Copyable {
 				text: CopyText::Fixed(plain.unwrap_or_default()),
 				html: None,
@@ -683,12 +711,12 @@ const fn kind_class(kind: Kind) -> &'static str {
 
 /// Mounts a text body showing `text`.
 fn text_body(
-	ui: &mut Ui<Tern>,
+	doc: &mut Document,
 	body: NodeId,
 	text: &str,
 ) -> (Rc<RefCell<StreamView>>, Rc<RefCell<String>>) {
-	let mut view = StreamView::mount(ui, body);
-	view.set(ui, text);
+	let mut view = StreamView::mount(doc, body);
+	view.set(doc, text);
 	let shared = view.text();
 	(Rc::new(RefCell::new(view)), shared)
 }
@@ -698,7 +726,7 @@ fn text_body(
 /// sandboxed frame. Without a page, a notice and the plain text.
 #[cfg(wasm)]
 fn web_body(
-	ui: &mut Ui<Tern>,
+	doc: &mut Document,
 	body: NodeId,
 	content: Content<'_>,
 	_runtime: &Path,
@@ -714,14 +742,14 @@ fn web_body(
 	};
 	match web::Blob::new(content, dark) {
 		Ok(blob) => {
-			web::mount(ui, body, blob.url(), true);
+			web::mount(doc, body, blob.url(), true);
 			(Body::Web(blob), copy)
 		},
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot make a notebook web page");
-			notice(ui, body, &tr!("blocks.notebook.interactive_output_couldn_t_load"));
+			notice(doc, body, &tr!("blocks.notebook.interactive_output_couldn_t_load"));
 			if let Some(text) = &plain {
-				let (view, _) = text_body(ui, body, text);
+				let (view, _) = text_body(doc, body, text);
 				return (Body::Text(view), copy);
 			}
 			(Body::Static, copy)
@@ -734,7 +762,7 @@ fn web_body(
 /// writable), a notice and the plain text.
 #[cfg(native)]
 fn web_body(
-	ui: &mut Ui<Tern>,
+	doc: &mut Document,
 	body: NodeId,
 	content: Content<'_>,
 	runtime: &Path,
@@ -752,18 +780,18 @@ fn web_body(
 		Ok(path) => {
 			let url = web::file_url(&path);
 			// A `file://` page is already apart from the app.
-			web::mount(ui, body, &url, false);
+			web::mount(doc, body, &url, false);
 			(Body::Static, copy(Some(url)))
 		},
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot write a notebook web page");
 			notice(
-				ui,
+				doc,
 				body,
 				&tr!("blocks.notebook.interactive_output_needs_a_writable_runtime_folder"),
 			);
 			if let Some(text) = &plain {
-				let (view, _) = text_body(ui, body, text);
+				let (view, _) = text_body(doc, body, text);
 				return (Body::Text(view), copy(None));
 			}
 			(Body::Static, copy(None))
@@ -772,46 +800,41 @@ fn web_body(
 }
 
 /// Appends a quiet notice line.
-fn notice(ui: &mut Ui<Tern>, body: NodeId, text: &str) {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, "nbo-note");
-	let icon = Icon::Info.mount(ui, el).root;
-	ui.add_class(icon, "ico");
-	ui.set_attr(icon, "aria-hidden", "true");
-	let label = ui.create(Tag::Span);
-	ui.append_text(label, text);
-	ui.append(el, label);
-	ui.append(body, el);
+fn notice(doc: &mut Document, body: NodeId, text: &str) {
+	let el = doc.create(Tag::Div);
+	ui!(patch doc, el =>
+		<div class="nbo-note">
+			<i:info class="ico" aria-hidden="true"/>
+			<span>{text}</span>
+		</div>
+	);
+	doc.append(body, el);
 }
 
 /// A PDF output's chip: icon, label, size and Save….
-fn pdf_chip(ui: &mut Ui<Tern>, body: NodeId, data: &str, dir: &Path) {
-	let chip = ui.create(Tag::Div);
-	ui.add_class(chip, "nbo-file");
-	let icon = Icon::FilePdf.mount(ui, chip).root;
-	ui.add_class(icon, "ico");
-	ui.set_attr(icon, "aria-hidden", "true");
-	let label = ui.create(Tag::Span);
-	ui.add_class(label, "lbl");
-	ui.append_text(label, &tr!("blocks.notebook.pdf_output"));
-	ui.append(chip, label);
+fn pdf_chip(doc: &mut Document, body: NodeId, data: &str, dir: &Path) {
 	let bytes = data.bytes().filter(|b| !b.is_ascii_whitespace()).count() / 4 * 3;
-	let size = ui.create(Tag::Span);
-	ui.add_class(size, "meta");
-	ui.append_text(size, &file_size(bytes));
-	ui.append(chip, size);
-	let save = ui.create(Tag::Button);
-	ui.add_class(save, "nbo-btn");
-	ui.set_attr(save, "title", tr!("blocks.notebook.save_the_pdf"));
-	ui.append_text(save, &tr!("blocks.notebook.save_2"));
-	ui.append(chip, save);
 	let payload = Payload::Base64(Rc::from(data));
 	let dir = dir.to_owned();
-	ui.on(save, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		ask_save(app, &payload, FileType::Pdf, &dir);
-	});
-	ui.append(body, chip);
+	let chip = doc.create(Tag::Div);
+	ui!(patch doc, chip =>
+		<div class="nbo-file">
+			<i:file-pdf class="ico" aria-hidden="true"/>
+			<span class="lbl">{tr!("blocks.notebook.pdf_output")}</span>
+			<span class="meta">{file_size(bytes)}</span>
+			<button class="nbo-btn" title={tr!("blocks.notebook.save_the_pdf")}
+				on:click={move |doc: &mut Document, ev: &mut Event| {
+					ev.stop();
+					doc.emit(ev.current, OutputAction::SavePdf {
+						payload: payload.clone(),
+						dir:     dir.clone(),
+					});
+				}}>
+				{tr!("blocks.notebook.save_2")}
+			</button>
+		</div>
+	);
+	doc.append(body, chip);
 }
 
 /// `bytes` in binary units (`12 KB`).
@@ -847,38 +870,41 @@ fn latex(tex: &str) -> String {
 }
 
 /// Whether the document shows the dark theme.
-fn dark(ui: &Ui<Tern>) -> bool {
-	ui.attr(ui.root(), "data-theme")
+fn dark(doc: &Document) -> bool {
+	doc.attr(doc.root(), "data-theme")
 		.and_then(|v| v.text())
 		.is_some_and(|t| t == "dark")
 }
 
 /// The part of the viewport where `root`'s content shows (its own box when
 /// it scrolls).
-fn visible(ui: &mut Ui<Tern>, root: NodeId, scrolled: bool) -> gfx::Rect {
-	let gfx::Size { w, h } = ui.viewport;
+fn visible(doc: &mut Document, root: NodeId, scrolled: bool) -> gfx::Rect {
+	let gfx::Size { w, h } = doc.viewport;
 	let page = gfx::Rect { x: 0.0, y: 0.0, w, h };
 	if !scrolled {
 		return page;
 	}
-	let r = ui.rect(root);
+	let r = doc.rect(root).raw();
 	let top = r.y.max(0.0);
 	let bottom = (r.y + r.h).min(h);
 	gfx::Rect { x: page.x, y: top, w, h: (bottom - top).max(0.0) }
 }
 
 /// The menu of an output.
-fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
+fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem> {
 	let mut items = Vec::new();
 	let c = Rc::clone(copy);
 	items.push(
 		MenuItem::new(tr!("blocks.notebook.copy_output"))
 			.lead(Icon::Copy)
-			.on_click(move |app: &mut Tern| {
-				app.system.set_clipboard(stencil_window::ClipboardData {
-					text: Some(c.plain()),
-					html: c.html.clone(),
-					..stencil_window::ClipboardData::default()
+			.on_click(move |doc: &mut Document| {
+				let c = Rc::clone(&c);
+				crate::view::defer(doc, move |app| {
+					app.system.set_clipboard(stencil_window::ClipboardData {
+						text: Some(c.plain()),
+						html: c.html.clone(),
+						..stencil_window::ClipboardData::default()
+					});
 				});
 			}),
 	);
@@ -890,7 +916,10 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 			items.push(
 				MenuItem::new(tr!("blocks.notebook.copy_image"))
 					.lead(Icon::Image)
-					.on_click(move |app: &mut Tern| copy_image(app, &p, file)),
+					.on_click(move |doc: &mut Document| {
+						let p = p.clone();
+						crate::view::defer(doc, move |app| copy_image(app, &p, file));
+					}),
 			);
 		}
 		let (p, dir) = (payload.clone(), dir.to_owned());
@@ -901,7 +930,10 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 				tr!("blocks.notebook.save_image_as")
 			})
 			.lead(Icon::Download)
-			.on_click(move |app: &mut Tern| ask_save(app, &p, file, &dir)),
+			.on_click(move |doc: &mut Document| {
+				let (p, dir) = (p.clone(), dir.clone());
+				crate::view::defer(doc, move |app| ask_save(app, &p, file, &dir));
+			}),
 		);
 	}
 	if let Some(url) = copy.url.clone() {
@@ -909,10 +941,13 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 		items.push(
 			MenuItem::new(tr!("blocks.notebook.open_in_browser_block"))
 				.lead(Icon::Globe)
-				.on_click(move |app: &mut Tern| {
-					app.session
-						.new_browser(&url, crate::session::file::Where::Beside);
-					app.render();
+				.on_click(move |doc: &mut Document| {
+					let url = url.clone();
+					crate::view::defer(doc, move |app| {
+						app.session
+							.new_browser(&url, crate::session::file::Where::Beside);
+						app.render();
+					});
 				}),
 		);
 	}
@@ -941,14 +976,23 @@ fn copy_image(app: &mut Tern, payload: &Payload, file: FileType) {
 			Ok(picture) => {
 				let size = picture.size;
 				let data = stencil_window::ClipboardData::default();
-				stencil_ui::picture::copy(app, picture, 1.0, data, move |app: &mut Tern, data| {
-					if let Some(data) = data {
-						copied(app, data, size);
-					} else {
-						let [w, h] = size;
-						copy_failed(app, &tr!("blocks.notebook.w_h_px", w = w, h = h));
-					}
-				});
+				stencil_ui::picture::copy(
+					&mut app.ui,
+					app.stage.root(),
+					picture,
+					1.0,
+					data,
+					move |doc, data| {
+						crate::view::defer(doc, move |app| {
+							if let Some(data) = data {
+								copied(app, data, size);
+							} else {
+								let [w, h] = size;
+								copy_failed(app, &tr!("blocks.notebook.w_h_px", w = w, h = h));
+							}
+						});
+					},
+				);
 			},
 			Err(e) => copy_failed(app, &e),
 		}

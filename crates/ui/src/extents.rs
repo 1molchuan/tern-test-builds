@@ -48,6 +48,7 @@
 use std::{borrow::Borrow, hash::Hash, ops::Range};
 
 use stencil_hash::HashMap;
+use stencil_math::FiniteF32;
 
 /// One item's laid-out extent.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +83,12 @@ struct Item<K> {
 	boxless:  bool,
 	/// Its last laid-out extent.
 	measure:  Option<Measure>,
+}
+
+/// An estimate as it stands in for an item: finite ([`FiniteF32`] rejects
+/// NaN and infinities, which leave the item as it was) and at least zero.
+fn admit(px: f32) -> Option<f32> {
+	FiniteF32::new(px).map(|px| px.non_negative().get())
 }
 
 impl<K> Item<K> {
@@ -234,6 +241,9 @@ pub struct Slice {
 impl<K: Clone + Eq + Hash> Extents<K> {
 	/// Sets the space between consecutive items; true when it changed.
 	pub fn set_gap(&mut self, gap: f32) -> bool {
+		if !gap.is_finite() {
+			return false;
+		}
 		let gap = gap.max(0.0);
 		if (self.gap - gap).abs() < f32::EPSILON {
 			return false;
@@ -313,6 +323,9 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	/// Takes `width` and `line` (px) as the layout constraint, invalidating
 	/// the measurements when either changed; true when it did.
 	pub fn constrain(&mut self, width: f32, line: f32) -> bool {
+		if !width.is_finite() || !line.is_finite() {
+			return false;
+		}
 		let bound = [width.to_bits(), line.to_bits()];
 		if self.bound == Some(bound) {
 			return false;
@@ -340,11 +353,32 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		items: impl IntoIterator<Item = (K, u64)>,
 		mut estimate: impl FnMut(usize, &K) -> f32,
 	) -> bool {
+		let mut items = items.into_iter();
+		let mut prefix = 0;
+		let first = loop {
+			match items.next() {
+				Some((key, stamp))
+					if self
+						.items
+						.get(prefix)
+						.is_some_and(|v| v.key == key && v.stamp == stamp) =>
+				{
+					prefix += 1;
+				},
+				mismatch => break mismatch,
+			}
+		};
+		if first.is_none() && prefix == self.items.len() {
+			return false;
+		}
 		let old = std::mem::take(&mut self.items);
 		let mut changed = false;
 		let mut taken = vec![false; old.len()];
+		taken[..prefix].fill(true);
 		let mut next = Vec::with_capacity(old.len());
-		for (index, (key, stamp)) in items.into_iter().enumerate() {
+		next.extend_from_slice(&old[..prefix]);
+		for (n, (key, stamp)) in first.into_iter().chain(items).enumerate() {
+			let index = prefix + n;
 			let found = old
 				.get(index)
 				.filter(|item| item.key == key)
@@ -357,8 +391,10 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 				changed |= at != index;
 				if item.stamp != stamp {
 					item.stamp = stamp;
-					if item.measure.is_none() {
-						item.estimate = estimate(index, &key);
+					if item.measure.is_none()
+						&& let Some(px) = admit(estimate(index, &key))
+					{
+						item.estimate = px;
 					}
 					changed = true;
 				}
@@ -367,7 +403,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 				changed = true;
 				self.serial += 1;
 				Item {
-					estimate: estimate(index, &key),
+					estimate: admit(estimate(index, &key)).unwrap_or(0.0),
 					boxless: false,
 					key,
 					serial: self.serial,
@@ -450,8 +486,10 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		}
 		self.items[i].stamp = stamp;
 		self.update(i, |item| {
-			if item.measure.is_none() {
-				item.estimate = estimate().max(0.0);
+			if item.measure.is_none()
+				&& let Some(px) = admit(estimate())
+			{
+				item.estimate = px;
 			}
 		});
 		self.revision += 1;
@@ -459,7 +497,8 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	}
 
 	/// Replaces item `key`'s estimate, which stands in for it until it is
-	/// measured; true when its extent changed.
+	/// measured; true when its extent changed. A non-finite estimate is
+	/// rejected (false, nothing changes); a negative one counts as zero.
 	pub fn set_estimate<Q>(&mut self, key: &Q, px: f32) -> bool
 	where
 		K: Borrow<Q>,
@@ -473,10 +512,12 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 
 	/// [`Self::set_estimate`] by index.
 	pub fn set_estimate_at(&mut self, index: usize, px: f32) -> bool {
+		let Some(px) = admit(px) else {
+			return false;
+		};
 		let Some(item) = self.items.get(index) else {
 			return false;
 		};
-		let px = px.max(0.0);
 		if (item.estimate - px).abs() <= f32::EPSILON {
 			return false;
 		}
@@ -538,6 +579,9 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 
 	/// [`Self::record`] by index.
 	pub fn record_at(&mut self, index: usize, px: f32, after: f32) -> bool {
+		if !px.is_finite() || !after.is_finite() {
+			return false;
+		}
 		let epoch = self.epoch;
 		let Some(item) = self.items.get(index) else {
 			return false;
@@ -749,6 +793,27 @@ mod tests {
 		assert_eq!(list.serial(1), serial, "a kept item keeps its identity");
 		assert_eq!(list.extent(0), 5.0, "a new item stands in by its estimate");
 		assert_eq!(list.total(), 55.0);
+	}
+
+	#[test]
+	fn non_finite_estimates_are_rejected_and_negative_ones_count_as_zero() {
+		let mut list = list(3);
+		assert!(!list.set_estimate(&0, f32::NAN));
+		assert!(!list.set_estimate(&0, f32::INFINITY));
+		assert!(!list.set_estimate(&0, f32::NEG_INFINITY));
+		assert_eq!(list.total(), 30.0, "rejected estimates leave the item as it was");
+		assert!(list.set_estimate(&0, -4.0));
+		assert_eq!(list.extent(0), 0.0);
+		// A restamped item keeps its estimate over a non-finite one; a new one
+		// stands at zero.
+		list.sync(
+			[(0, 1), (1, 0), (2, 0), (3, 0)],
+			|_, k| if *k == 0 { f32::NAN } else { f32::INFINITY },
+		);
+		assert_eq!(list.extent(0), 0.0);
+		assert_eq!(list.extent(1), 10.0);
+		assert_eq!(list.extent(3), 0.0);
+		assert_eq!(list.total(), 20.0);
 	}
 
 	#[test]

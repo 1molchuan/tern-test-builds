@@ -120,7 +120,13 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 /// (or showing a file).
 fn kept(cx: &Cx<'_>) -> Option<Kept> {
 	let id = cx.app.session.focus_id()?;
-	if cx.app.stage.file(id).is_some() {
+	if cx
+		.app
+		.stage
+		.registered::<stencil_editor::FileHandle>(id)
+		.and_then(|handle| handle.view(&cx.app.ui))
+		.is_some()
+	{
 		return None;
 	}
 	let screen = cx.app.session.focused()?.term.as_ref()?.screen();

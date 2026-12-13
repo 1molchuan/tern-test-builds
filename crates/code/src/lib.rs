@@ -153,8 +153,8 @@ use stencil_textbuf::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	Atom as ClassAtom, EditContext, Modifiers, NodeId, PointerButton, ScrollGlide, Sheet, TimerId,
-	Ui, WheelScroll, css::Value, gfx, sheet, ui,
+	Atom as ClassAtom, EditCommand, EditContext, Modifiers, NodeId, PointerButton, ScrollGlide,
+	Sheet, TimerId, WheelScroll, css::Value, gfx, sheet, ui,
 };
 pub use stencil_vim::{ExCommand as VimExCommand, VimMode, VimStatus};
 
@@ -164,19 +164,31 @@ pub use self::{
 	diag::{Diagnostic, Severity},
 	display::{DisplayMap, Slot},
 	document::{Document, FileMeta},
+	find::{FindAction, FindBar},
 	ghost::{Advance as GhostAdvance, GhostText},
-	host::{AtomHover, CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
+	host::{
+		AtomHover, CodeAction, CodeData, CodeHandle, CodePolicy, CodeSource, DocMut, Feel,
+		MenuContext, OpenTarget, Undoable,
+	},
 	inlay::{CodeHover, InlayHint, InlayKind, InlayTooltip},
 	inline_ai::{AiHunk, HunkState, InlineAiRequest, InlineAiSession, InlineAiStatus},
-	input::{command, run_chord},
 	kind::{Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
 	settings::{LineNumberMode, WhitespaceMode},
 	snippet::{DateVars, SnippetDef, SnippetEnv, SnippetSession},
 	wrap::WrapMode,
 };
+
+/// Runs text-system editing command `cmd` in code view `code`.
+pub fn command(doc: &mut stencil_ui::Document, code: CodeHandle, cmd: EditCommand) {
+	code.command(doc, cmd);
+}
+
+/// Runs editor chord `c` in code view `code`, as its keys would.
+pub fn run_chord(doc: &mut stencil_ui::Document, code: CodeHandle, c: crate::keys::Chord) {
+	code.run_chord(doc, c);
+}
 use self::{
-	find::FindBar,
 	paint::{Frame, Row},
 	work::{Budget, Handle, Task},
 	wrap::RowStart,
@@ -185,10 +197,9 @@ use self::{
 /// The code view's stylesheet (`editor.css`: the view, its scrollbar, the
 /// find bar, hunk and peek bars); hosts add it after kit's, a file editor
 /// within its own sheets.
-pub const SHEET: Sheet = sheet!("editor.css", "../styles/editor.css");
+pub const SHEET: Sheet =
+	sheet!("editor.css", "../styles/editor.css", tokens = "styles/sheets.tokens");
 
-/// Characters in the cell-width probe.
-const PROBE: usize = 64;
 /// Smallest and largest font sizes (px).
 pub const FONT_RANGE: (u16, u16) = (8, 32);
 /// How long a new box size must hold before lines re-wrap (ms).
@@ -265,7 +276,7 @@ pub struct Facts {
 	pub vim:        Option<VimStatus>,
 }
 
-/// How an inline view's caret leaves it ([`CodeHost::code_exit`]).
+/// How an inline view's caret leaves it ([`CodeAction::Exit`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
 	/// ↑ on its first row.
@@ -451,10 +462,6 @@ struct PairCache {
 
 /// One mounted code view (see the module docs).
 pub struct CodeView {
-	/// The host's block id.
-	id:         u64,
-	/// Which code view of the block (0: its own).
-	slot:       u32,
 	/// Where it lives.
 	layout:     Layout,
 	/// Its elements.
@@ -512,8 +519,6 @@ struct ViewNodes {
 	root:    NodeId,
 	/// The painted text element.
 	text:    NodeId,
-	/// The cell probe.
-	probe:   NodeId,
 	/// The scrollbar: kit's rail.
 	bar:     NodeId,
 	/// The painted code minimap.
@@ -821,32 +826,32 @@ struct MarksKey {
 }
 
 impl CodeView {
-	/// Mounts code view `slot` of block `id` into `parent`, which it fills
-	/// ([`Layout::Block`]) or flows in ([`Layout::Inline`]).
-	pub fn mount<A: CodeHost>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		id: u64,
-		slot: u32,
-		layout: Layout,
-	) -> Self {
-		let probe = "0".repeat(PROBE);
-		let r = ui!(ui, parent =>
-			<div class="ed-code" class:inline={layout == Layout::Inline} role="textbox" aria-multiline="true" spellcheck="false"
-				aria-label={if layout == Layout::Inline {
-					stencil_i18n::tr!("editor.code_block")
-				} else {
-					stencil_i18n::tr!("editor.editor")
-				}}>
-				<div ref=text class="ed-text" aria-hidden="true"/>
-				<span ref=probe class="ed-probe" aria-hidden="true">{probe}</span>
-				<div ref=minimap class="ed-minimap" aria-hidden="true"/>
-				<div ref=bar class="ed-sbar" aria-hidden="true"/>
-				<div ref=find class="ed-findhost"/>
+	/// Mounts a code view into `parent`, which it fills ([`Layout::Block`]) or
+	/// flows in ([`Layout::Inline`]). Prefer [`CodeHandle::mount`], which
+	/// stores the view and its [`CodeSource`] on the root node so input and
+	/// actions work.
+	pub fn mount(doc: &mut stencil_ui::Document, parent: NodeId, layout: Layout) -> Self {
+		let (mut text, mut minimap, mut bar, mut find_host) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain doc, parent =>
+			<div class="ed-code" class:inline={layout == Layout::Inline} role="textbox" aria-multiline="true" spellcheck="false">
+				<div ref={&mut text} class="ed-text" aria-hidden="true"/>
+				<div ref={&mut minimap} class="ed-minimap" aria-hidden="true"/>
+				<div ref={&mut bar} class="ed-sbar" aria-hidden="true"/>
+				<div ref={&mut find_host} class="ed-findhost"/>
 			</div>
 		);
-		ui.set_edit_context(r.root, Some(EditContext { multiline: true, read_only: false }));
-		input::wire(ui, r.root, r.text, r.bar, r.minimap, id, slot);
+		doc.set_attr(
+			root,
+			"aria-label",
+			if layout == Layout::Inline {
+				stencil_i18n::tr!("editor.code_block")
+			} else {
+				stencil_i18n::tr!("editor.editor")
+			},
+		);
+		doc.set_edit_context(root, Some(EditContext { multiline: true, read_only: false }));
+		input::wire(doc, root, text, bar, minimap);
 		let mut initial_frame = Frame::default();
 		if layout == Layout::Block {
 			initial_frame
@@ -854,33 +859,18 @@ impl CodeView {
 				.resize_with(sticky::MAX_STICKY_LINES, sticky::StickyRow::sized);
 		}
 		let frame = Rc::new(RefCell::new(initial_frame));
-		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
-		let minimap = Rc::new(RefCell::new(minimap::MinimapFrame::default()));
-		ui.set_painted(r.minimap, minimap::MinimapPainted(Rc::clone(&minimap)));
-		rail::install(ui, r.bar, None);
-		let find = FindBar::mount(
-			ui,
-			r.find,
-			find::CodeFindId { block: id, slot },
-			find::CodeTarget,
-			find::FindSkin::EDITOR,
-		);
-		if layout == Layout::Block {
-			// A block view follows its text's box as each frame lays it out,
-			// so its tick forces no layout to learn it ([`Self::fit`]).
-			ui.observe_size(r.text, move |app: &mut A, text, _| box_changed(app, id, slot, text));
-		}
+		doc.set_painted(text, paint::TextPainted(Rc::clone(&frame)));
+		let minimap_frame = Rc::new(RefCell::new(minimap::MinimapFrame::default()));
+		doc.set_painted(minimap, minimap::MinimapPainted(Rc::clone(&minimap_frame)));
+		rail::install(doc, bar, None);
+		let find = FindBar::mount(doc, find_host, find::FindSkin::EDITOR, true);
+		doc.receive_action::<FindAction>(root, find::on_action);
+		// Follow the committed text box, including an inline view's available
+		// width.
+		doc.observe_size(text, move |doc, text, _| box_changed(doc, root, text));
 		Self {
-			id,
-			slot,
 			layout,
-			nodes: ViewNodes {
-				root:    r.root,
-				text:    r.text,
-				probe:   r.probe,
-				bar:     r.bar,
-				minimap: r.minimap,
-			},
+			nodes: ViewNodes { root, text, bar, minimap },
 			sels: Selections::caret(0),
 			rows: Rows {
 				frame,
@@ -980,7 +970,7 @@ impl CodeView {
 				hover:    None,
 			},
 			blame: blame::BlameState::default(),
-			minimap,
+			minimap: minimap_frame,
 			minimap_on: false,
 			diags: diag::Diagnostics::default(),
 			inlays: inlay::InlayHints::default(),
@@ -1012,28 +1002,30 @@ impl CodeView {
 
 /// Whether `node` or an ancestor has class `class` (a class walk: no
 /// selector parsing, so frame ticks allocate nothing).
-pub fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
+pub fn within(doc: &stencil_ui::Document, node: NodeId, class: &str) -> bool {
 	// Interned once for the walk, not once per ancestor.
 	let class = ClassAtom::new(class);
-	ui.inclusive_ancestors(node)
-		.any(|n| ui.node(n).has_class(class))
+	doc.inclusive_ancestors(node)
+		.any(|n| doc.node(n).has_class(class))
 }
 
-/// The text box of the block code view whose text element is `text` (view
-/// `slot` of block `id`) changed in the layout just made (its size
-/// observer): the view follows it before the frame draws
-/// ([`CodeView::follow_box`]). A view its host does not hand out now
-/// follows at its next tick, which a frame is asked for.
-fn box_changed<A: CodeHost>(app: &mut A, id: u64, slot: u32, text: NodeId) {
-	if let Some(CodeMut { ui, view, doc }) = app.code(id, slot)
-		&& view.nodes.text == text
-	{
-		view.follow_box(ui, &doc);
-		return;
+/// The text box of the code view mounted at `root` whose text element
+/// is `text` changed in the layout just made (its size observer): the view
+/// follows it before the frame draws ([`CodeView::follow_box`]). A view whose
+/// source is disconnected follows at its next tick, which a frame is asked
+/// for.
+fn box_changed(doc: &mut stencil_ui::Document, root: NodeId, text: NodeId) {
+	let mut matched = false;
+	let ran = host::lend(doc, root, |doc, view, data| {
+		if view.nodes.text == text {
+			matched = true;
+			view.follow_box(doc, data);
+		}
+	});
+	if !ran || !matched {
+		let now = doc.now;
+		doc.wake_at(now);
 	}
-	let ui = app.ui();
-	let now = ui.now;
-	ui.wake_at(now);
 }
 
 /// The text Enter inserts for `eol` (the file's dominant ending, never
@@ -1073,28 +1065,23 @@ fn language_name(grammar: &Grammar) -> Option<String> {
 	}
 }
 
-/// Applies `changes` to the document of code view `slot` of block `id` as
-/// one undo group (e.g. hunk revert, formatting): the view's selections map
-/// through it, the view follows, and the host is told.
-pub fn apply_changes<A: CodeHost>(
-	app: &mut A,
-	id: u64,
-	slot: u32,
+/// Applies `changes` to the document of the code view at `root` as one undo
+/// group (e.g. hunk revert, formatting): the view's selections map through it,
+/// the view follows, and [`CodeAction::Edited`] /
+/// [`CodeAction::SelectionChanged`] emit from `root`.
+pub fn apply_changes(
+	doc: &mut stencil_ui::Document,
+	root: NodeId,
 	changes: ChangeSet,
 	kind: EditKind,
 ) {
-	let tx = {
-		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
-			return;
-		};
+	host::run(doc, root, |ui, view, data, out| {
 		let now = ui.now;
 		let before = view.sels.clone();
 		let after = before.mapped(&changes);
 		let tx = Transaction { changes, before, after, kind, at_ms: now };
-		view.apply(ui, &mut doc, &tx);
-		drop(doc);
-		tx
-	};
-	app.edited(id, &tx);
-	app.selection_changed(id);
+		view.apply(ui, data, &tx);
+		out.push(CodeAction::Edited(tx));
+		out.push(CodeAction::SelectionChanged);
+	});
 }

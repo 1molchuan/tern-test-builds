@@ -298,7 +298,7 @@ pub fn paths(doc: &Document, node: NodeId) -> (String, String) {
 
 /// Dumps one element. `doc` must be flushed.
 fn element(doc: &Document, node: NodeId, path: String, nth: String) -> Element {
-	let r = doc.rect_now(node);
+	let r = doc.rect_now(node).raw();
 	let n = doc.node(node);
 	let style = &n.style().computed;
 	let shown = !style.is(Property::Display, Keyword::None)
@@ -330,10 +330,12 @@ const MARKDOWN_ROOT: &str = "md";
 /// Markdown view ([`MARKDOWN_ROOT`]), in document order.
 ///
 /// The Markdown elements let prose metrics (heading sizes, code chips, link
-/// colors, measure) be asserted. Flushes style and layout first.
+/// colors, measure) be asserted. Resolve deferred styles in one batch.
 pub fn elements(doc: &mut Document) -> Vec<Element> {
+	doc.begin_layout_batch();
+	doc.render_components();
 	doc.resolve_styles(doc.body());
-	doc.flush();
+	doc.end_layout_batch();
 	let doc = &*doc;
 	let mut out = Vec::new();
 	// Each element with its class path, nth path and whether it sits in a
@@ -377,10 +379,11 @@ pub fn elements(doc: &mut Document) -> Vec<Element> {
 
 /// Dumps `nodes` (e.g. selector matches), classless ones included.
 pub fn elements_of(doc: &mut Document, nodes: &[NodeId]) -> Vec<Element> {
+	doc.begin_layout_batch();
 	for &node in nodes {
 		doc.resolve_styles(node);
 	}
-	doc.flush();
+	doc.end_layout_batch();
 	nodes
 		.iter()
 		.map(|&node| {
@@ -412,7 +415,7 @@ pub fn layout_json(header: &Header<'_>, elements: &[Element]) -> String {
 /// # Errors
 /// The selector does not parse (the message quotes it).
 pub fn query(doc: &mut Document, selector: &str) -> Result<Vec<NodeId>, String> {
-	doc.flush();
+	doc.render_components();
 	doc.query_all(selector).map_err(|e| {
 		stencil_i18n::tr!("control.bad_selector", selector = selector, error = e.message,)
 	})
@@ -420,7 +423,7 @@ pub fn query(doc: &mut Document, selector: &str) -> Result<Vec<NodeId>, String> 
 
 /// Whether `node`'s border box has area.
 fn visible(doc: &mut Document, node: NodeId) -> bool {
-	let r = doc.rect(node);
+	let r = doc.rect(node).raw();
 	r.w > 0.0 && r.h > 0.0
 }
 
@@ -440,14 +443,14 @@ pub fn center_of(doc: &mut Document, selector: &str) -> Result<Vec2, String> {
 		.find(|&n| visible(doc, n))
 		.or_else(|| nodes.first().copied())
 		.ok_or_else(|| stencil_i18n::tr!("control.element_missing", selector = selector))?;
-	let r = doc.rect(node);
+	let r = doc.rect(node).raw();
 	let c = r.center();
 	let hit = doc.hit_test(c.x, c.y);
 	if hit.is_some_and(|h| h == node || doc.ancestors(h).any(|a| a == node)) {
 		return Ok(c);
 	}
 	doc.scroll_into_view(node, ScrollBlock::Center);
-	let r = doc.rect(node);
+	let r = doc.rect(node).raw();
 	Ok(r.center())
 }
 
@@ -512,13 +515,12 @@ pub fn dump_json(
 }
 
 /// `pick x y`: the element hit at a viewport point, with its paths and rect.
-pub fn pick_json(doc: &mut Document, x: f32, y: f32) -> Json {
-	doc.flush();
+pub fn pick_json(doc: &Document, x: f32, y: f32) -> Json {
 	let Some(node) = doc.hit_test(x, y) else {
 		return Json::Null;
 	};
 	let (path, nth) = paths(doc, node);
-	let r = doc.rect_now(node);
+	let r = doc.rect_now(node).raw();
 	json!({ "path": path, "nth": nth, "rect": [r.x, r.y, r.w, r.h] })
 }
 
@@ -529,7 +531,7 @@ pub fn pick_json(doc: &mut Document, x: f32, y: f32) -> Json {
 /// # Errors
 /// The selector does not parse.
 pub fn tree_json(doc: &mut Document, selector: Option<&str>) -> Result<Json, String> {
-	// `query` flushes; every read below holds only `&Document`.
+	// Both forms read one committed layout from the driver.
 	let doc_ref: &Document;
 	if let Some(selector) = selector {
 		let nodes = query(doc, selector)?;
@@ -537,7 +539,7 @@ pub fn tree_json(doc: &mut Document, selector: Option<&str>) -> Result<Json, Str
 		let mut total = 0;
 		let mut list = Vec::new();
 		for n in nodes {
-			let r = doc_ref.rect_now(n);
+			let r = doc_ref.rect_now(n).raw();
 			if has_area(r) {
 				total += 1;
 				if list.len() < TREE_LIMIT {
@@ -548,7 +550,6 @@ pub fn tree_json(doc: &mut Document, selector: Option<&str>) -> Result<Json, Str
 		return Ok(json!({ "count": total, "nodes": list }));
 	}
 	let mut budget = TREE_LIMIT;
-	doc.flush();
 	doc_ref = doc;
 	let mut tree = Vec::new();
 	tree_into(doc_ref, doc_ref.body(), &mut budget, &mut tree);
@@ -576,7 +577,7 @@ fn tree_into(doc: &Document, node: NodeId, budget: &mut usize, out: &mut Vec<Jso
 		if !n.layout().has_box && n.style().computed.is(Property::Display, Keyword::None) {
 			continue;
 		}
-		let r = doc.rect_now(child);
+		let r = doc.rect_now(child).raw();
 		if has_area(r) {
 			*budget -= 1;
 			let mut value = tree_element(doc, child, false, r);
@@ -669,13 +670,13 @@ pub fn focused_json(doc: &Document) -> Json {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Tag, Ui};
+	use stencil_ui::{Document, Tag};
 
 	use super::*;
 
 	#[test]
 	fn a_markdown_views_classless_prose_is_dumped() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		ui.set_viewport(400.0, 300.0, 1.0);
 		let body = ui.body();
 		let md = ui.create(Tag::Div);
@@ -713,7 +714,7 @@ mod tests {
 		}
 	}
 
-	fn boxed(ui: &mut Ui<()>, parent: NodeId, id: &'static str, style: &'static str) -> NodeId {
+	fn boxed(ui: &mut Document, parent: NodeId, id: &'static str, style: &'static str) -> NodeId {
 		let n = ui.create(Tag::Div);
 		ui.set_attr(n, "id", id);
 		ui.set_style(n, style);
@@ -723,7 +724,7 @@ mod tests {
 
 	#[test]
 	fn tree_dump_prunes_display_none_and_lifts_through_hidden_wrappers() {
-		let mut ui = Ui::<()>::new();
+		let mut ui = Document::new();
 		ui.set_viewport(400.0, 300.0, 1.0);
 		let body = ui.body();
 		let gone = boxed(&mut ui, body, "gone", "display:none");
@@ -732,6 +733,7 @@ mod tests {
 		boxed(&mut ui, contents, "in-contents", "width:10px;height:10px");
 		let hidden = boxed(&mut ui, body, "hidden", "visibility:hidden;width:20px;height:20px");
 		boxed(&mut ui, hidden, "shown", "visibility:visible;width:10px;height:10px");
+		ui.update(ui.now);
 		let tree = tree_json(&mut ui, None).unwrap();
 		let mut out = Vec::new();
 		tags(tree["tree"].as_array().unwrap(), &mut out, "");

@@ -8,9 +8,9 @@ use super::*;
 impl View {
 	/// Mounts the three region elements into `hosts`, under a scope token of
 	/// their own for the program's stylesheets.
-	pub fn mount<A: HasUi>(ui: &mut Ui<A>, hosts: Hosts) -> Self {
+	pub fn mount(ui: &mut stencil_ui::Document, hosts: Hosts) -> Self {
 		let scope = format!("sf{}", SCOPES.fetch_add(1, Ordering::Relaxed) + 1);
-		let region = |ui: &mut Ui<A>, host: NodeId, class: &str| {
+		let region = |ui: &mut stencil_ui::Document, host: NodeId, class: &str| {
 			let el = ui.create(Tag::Div);
 			ui.add_class(el, "sf-region");
 			ui.add_class(el, class);
@@ -41,23 +41,24 @@ impl View {
 			composer: Composer::default(),
 			fit: Fits::default(),
 			transcript: Transcript {
-				blocks:       Blocks::new(),
-				prompts:      Vec::new(),
-				flow:         0.0,
-				spacing:      (0.0, 0.0),
-				paced:        false,
-				fill:         Filling::default(),
-				back:         false,
-				aside:        false,
-				folds:        HashMap::default(),
-				fold_scan:    fold::Scan::default(),
-				fold_touched: HashSet::default(),
-				fold_index:   fold::Index::default(),
-				fold_motion:  fold::Motion::default(),
-				rail_lens:    HashMap::default(),
-				rail_seats:   HashMap::default(),
-				rail_tail:    HashSet::default(),
-				thoughts:     HashMap::default(),
+				blocks:        Blocks::new(),
+				prompts:       Vec::new(),
+				flow:          0.0,
+				spacing:       (0.0, 0.0),
+				paced:         false,
+				fill:          Filling::default(),
+				back:          false,
+				aside:         false,
+				folds:         HashMap::default(),
+				fold_scan:     fold::Scan::default(),
+				fold_touched:  HashSet::default(),
+				fold_index:    fold::Index::default(),
+				fold_closed:   fold::Closed::default(),
+				fold_arriving: Vec::new(),
+				rail_lens:     HashMap::default(),
+				rail_seats:    HashMap::default(),
+				rail_tail:     HashSet::default(),
+				thoughts:      HashMap::default(),
 			},
 			scrolling: Scrolling::default(),
 			editing: Editing::default(),
@@ -71,9 +72,9 @@ impl View {
 		}));
 		crate::hold::listen(ui, &st, main);
 		let rc = Rc::clone(&st);
-		ui.on(dock, EventKind::PointerDown, move |app: &mut A, ev| {
+		ui.on_event(dock, EventKind::PointerDown, move |doc, ev| {
 			if let Ok(mut st) = rc.try_borrow_mut() {
-				composer_hold(&mut st, app.ui(), ev);
+				composer_hold(&mut st, doc, ev);
 			}
 		});
 		for el in [main, dock, layer] {
@@ -85,22 +86,22 @@ impl View {
 			// on a popup above them all, and runs only the `outside` of a
 			// modal overlay's nodes it is outside of.
 			let in_layer = el == layer;
-			ui.on_capture(el, EventKind::PointerDown, move |app: &mut A, ev| {
+			ui.on_capture_event(el, EventKind::PointerDown, move |doc, ev| {
 				if let Ok(mut st) = rc.try_borrow_mut() {
 					if in_layer && st.chrome.work_review.is_some() {
 						return;
 					}
-					kinds::web::pressed(&mut st, app.ui(), &rc, ev.target);
-					acts::pressed_outside(&mut st, app.ui(), ev.target, ev.mods, in_layer);
+					kinds::web::pressed(&mut st, doc, &rc, ev.target);
+					acts::pressed_outside(&mut st, doc, ev.target, ev.mods, in_layer);
 				}
 			});
 			let rc = Rc::clone(&st);
 			// A click on a link opens it ([`State::link_click`]).
-			ui.on(el, EventKind::Click, move |app: &mut A, ev| {
+			ui.on_event(el, EventKind::Click, move |doc, ev| {
 				let Ok(mut st) = rc.try_borrow_mut() else {
 					return;
 				};
-				if let Some(target) = st.link_click(app.ui(), ev) {
+				if let Some(target) = st.link_click(doc, ev) {
 					st.out.push(Output::Open { target, mods: ev.mods });
 					ev.stop();
 				}
@@ -113,7 +114,7 @@ impl View {
 	/// inline one a screen surface stands in for
 	/// ([`stencil_term::Surfaces::stand_in`]), which draws in its place while
 	/// this one keeps its DOM unseen until it comes back.
-	pub fn set_hidden<A: 'static>(&self, ui: &mut Ui<A>, hidden: bool) {
+	pub fn set_hidden(&self, ui: &mut stencil_ui::Document, hidden: bool) {
 		for &el in &self.st.borrow().regions {
 			ui.toggle_class(el, "sf-hidden", hidden);
 		}
@@ -143,7 +144,7 @@ impl View {
 	/// [`View::mount`] for a copy of a view shown elsewhere (a thumbnail):
 	/// it draws the same document but shows none of its `toast`s, which the
 	/// view it copies shows.
-	pub fn mount_copy<A: HasUi>(ui: &mut Ui<A>, hosts: Hosts) -> Self {
+	pub fn mount_copy(ui: &mut stencil_ui::Document, hosts: Hosts) -> Self {
 		let view = Self::mount(ui, hosts);
 		view.st.borrow_mut().host.copy = true;
 		view
@@ -156,7 +157,7 @@ impl View {
 	///
 	/// A panic drawing the document fails this view alone: it shows a
 	/// crashed page until Reload remounts it ([`View::fail`]).
-	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+	pub fn sync(&mut self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
 		self.follow_doc(ui, surface.doc());
 		self
 			.isolated(ui, |view, ui| view.sync_now(ui, surface, env))
@@ -179,7 +180,7 @@ impl View {
 	///
 	/// Idle when the document and the host's inputs are as the last sync
 	/// left them and nothing local waits.
-	fn sync_now<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+	fn sync_now(&self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
 		let _span = tracing::trace_span!("surface_apply", nodes = surface.doc().len()).entered();
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
@@ -187,6 +188,11 @@ impl View {
 		st.host.features = env.surfaces.features();
 		st.host.native_edit = env.native_editing && st.host.features.edit;
 		st.host.plain_links = env.plain_links;
+		// A device-mode change (desktop ↔ phone) redraws every phone-dependent
+		// kind: their render reads `cx.env.phone`, and only the full `force`
+		// pass reaches a region's otherwise-unchanged subtree. One frame, on
+		// the change.
+		st.look.force |= st.host.phone != env.phone;
 		st.host.phone = env.phone;
 		st.host.visible = env.visible;
 		st.host.listens = surface.listens();
@@ -383,9 +389,18 @@ impl View {
 			.drawn
 			.as_ref()
 			.map(|d| d.doc)
-			.filter(|&doc| doc != surface.doc().version());
+			.filter(|&doc| doc != surface.doc().epoch());
 		if drew.is_some() {
 			st.sync.since = drew;
+		}
+		if st.look.force
+			|| st
+				.fit
+				.pending
+				.as_ref()
+				.is_some_and(|batch| !batch.current(surface.doc()))
+		{
+			st.fit.restart();
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
@@ -403,7 +418,7 @@ impl View {
 		for (i, region) in ["main", "dock", "layer"].into_iter().enumerate() {
 			let el = cx.st.regions[i];
 			let stale = match (doc.get(region), cx.st.nodes.get(region)) {
-				(Some(node), Some(m)) => force || m.subtree != node.subtree(),
+				(Some(node), Some(m)) => force || m.subtree != Some(doc.subtree_epoch(node)),
 				(Some(_), None) | (None, Some(_)) => true,
 				(None, None) => false,
 			};
@@ -511,8 +526,9 @@ impl View {
 	/// Returns whether the DOM changed: the host lays out again before it
 	/// measures `main`.
 	///
-	/// Reads the layout as it is: nothing is flushed unless a fit wrote
-	/// what the next one reads. Idle (nothing is flushed, fitted or written)
+	/// Reads one host layout snapshot. When a fit changes the geometry
+	/// the next one needs, the host's layout batch resumes it on the next
+	/// snapshot. Idle (nothing is fitted or written)
 	/// while the last fit changed nothing and since then neither the
 	/// surface document nor what the view reads of the UI document changed
 	/// ([`State::fit_idle`]): a still frame costs no fit work, nor does one
@@ -523,7 +539,7 @@ impl View {
 	/// rendered again.
 	///
 	/// A panic fails this view alone, as in [`View::sync`].
-	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+	pub fn fit(&mut self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
 		self.follow_doc(ui, surface.doc());
 		self
 			.isolated(ui, |view, ui| view.fit_now(ui, surface, env))
@@ -533,14 +549,14 @@ impl View {
 	/// Whether a host can reuse the result of the last fit without missing
 	/// a queued fit, fault, reload or output. Hosts still prune evicted
 	/// surface blobs on a hit with [`Self::prune_fit_images`].
-	pub fn fit_settled<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+	pub fn fit_settled(&self, ui: &stencil_ui::Document, surface: &Surface) -> bool {
 		let st = self.st.borrow();
 		!self.reload.get()
 			&& matches!(st.fault, Fault::None)
 			&& !st.dirty
 			&& st.out.is_empty()
 			&& st.fit.settled.is_some_and(|settled| {
-				settled.doc == surface.doc().version()
+				settled.doc == surface.doc().epoch()
 					&& settled.placement == ui.placement_epoch()
 					&& st.quiet(ui)
 					&& st.still(ui, &settled)
@@ -548,12 +564,12 @@ impl View {
 	}
 
 	/// Performs the upload housekeeping an idle fit would have done.
-	pub fn prune_fit_images<A: 'static>(&self, ui: &mut Ui<A>, surfaces: &Surfaces) {
+	pub fn prune_fit_images(&self, ui: &mut stencil_ui::Document, surfaces: &Surfaces) {
 		self.st.borrow_mut().resources.images.prune(ui, surfaces);
 	}
 
 	/// [`View::fit`], panics unguarded.
-	fn fit_now<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+	fn fit_now(&self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
 		// A view can start pacing after its first draw (a newly warmed page)
 		// or stop for a capture. New Markdown roots pick this up on mount.
@@ -566,32 +582,30 @@ impl View {
 				}
 			}
 		}
-		let mut changed = false;
-		for round in 0..4 {
-			// Forced layouts may select windows during fitting, but item extents
-			// are published only after layout-dependent callbacks have settled.
-			ui.begin_layout_batch();
-			changed |= self.fit_once(ui, surface, env);
-			let committed = ui.end_layout_batch();
-			changed |= committed;
-			if !committed {
-				break;
-			}
-			// A standalone fit owns the commit: its final geometry must reach
-			// overlays, find matches and scroll requests before returning. A
-			// host's outer batch owns this convergence when this batch is nested.
-			self.st.borrow_mut().fit.settled = None;
-			if round == 3 {
-				let now = ui.now;
-				ui.wake_at(now);
-			}
-		}
+		let at = ui.generation();
+		let changed = self.fit_once(ui, surface, env);
 		let mut st = self.st.borrow_mut();
+		if !st.fit.waiting && ui.generation() != at && ui.needs_flush() {
+			// A grid can ask for another fit immediately after placing its
+			// blocks. Only the host's next layout can advance this view.
+			st.fit.waiting = true;
+			let view = Rc::downgrade(&self.st);
+			ui.after_layout(st.regions[0], move |_| {
+				if let Some(view) = view.upgrade() {
+					view.borrow_mut().fit.waiting = false;
+				}
+			});
+		}
 		st.transcript.back = false;
 		// What the tick steps a frame at a time (pending items, a paced
 		// fill, refits) may begin in this fit: it asks for that tick, on the
 		// document's repaint grid as the host paces it ([`Self::tick`]).
-		if ui.items_pending(st.regions[0]) || st.transcript.fill.hidden || !st.refit.is_empty() {
+		if ui.items_pending(st.regions[0])
+			|| st.transcript.fill.hidden
+			|| !st.refit.is_empty()
+			|| st.fit.pending.is_some()
+			|| (crate::bar::fitting(&st) && ui.node(st.regions[0]).layout().has_box)
+		{
 			let now = ui.now;
 			let policy = ui.frame_policy();
 			ui.wake_at(
@@ -603,35 +617,31 @@ impl View {
 		changed
 	}
 
-	/// Fits against one layout snapshot; [`Self::fit`] commits its measurements
-	/// and repeats when that commit moves the geometry these callbacks read.
-	fn fit_once<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
-		let dirty = self.st.borrow().dirty;
-		let synced = dirty && self.sync_now(ui, surface, env);
+	/// One callback of the host's `finish_layout` loop. A write that changes
+	/// another stage's inputs yields to the driver before that stage runs.
+	fn fit_once(&self, ui: &mut stencil_ui::Document, surface: &Surface, env: &Env<'_>) -> bool {
+		// A host may fit before it syncs a newly arrived frame, even a
+		// replacement document with the same sequence. Fit only against
+		// mounted kinds belonging to this revision.
+		let sync_due = {
+			let st = self.st.borrow();
+			st.dirty
+				|| st
+					.sync
+					.drawn
+					.as_ref()
+					.is_none_or(|d| d.doc != surface.doc().epoch())
+		};
+		let synced = sync_due && self.sync_now(ui, surface, env);
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
-		// Layout another writer left pending may move what this view reads:
-		// the fit is told idle only once that is flushed.
-		let pending = ui.needs_flush();
-		let mut idle = !synced && st.fit_idle(ui, surface);
-		if !idle {
-			// A standalone host may need layout; consecutive surfaces share
-			// the last snapshot until a writer changes it.
-			ui.flush_layout();
-			if !ui.node(st.regions[0]).layout().has_box {
-				// Nothing shows: what arrived meanwhile is simply there when it
-				// does.
-				st.dock_motion.arrivals.clear();
-				st.dock_motion.flip = None;
-				st.chrome.transitions.skip();
-				return synced;
-			}
-			idle = pending && !synced && st.fit_idle(ui, surface);
+		if st.fit.waiting {
+			return synced;
 		}
 		// The blob store evicts on its own clock: an idle fit still lets go
 		// of the uploads it dropped.
-		if idle {
+		if !synced && st.fit_idle(ui, surface) {
 			if let Some(settled) = &mut st.fit.settled {
 				settled.generation = ui.generation();
 				settled.placement = ui.placement_epoch();
@@ -639,43 +649,62 @@ impl View {
 			st.resources.images.prune(ui, env.surfaces);
 			return false;
 		}
+		st.fit.settled = None;
+		if synced && ui.needs_flush() {
+			return true;
+		}
+		if !ui.node(st.regions[0]).layout().has_box {
+			// Nothing shows: what arrived meanwhile is simply there when it does.
+			st.dock_motion.arrivals.clear();
+			st.dock_motion.flip = None;
+			st.chrome.transitions.skip();
+			st.fit.restart();
+			return synced;
+		}
 		let at = ui.generation();
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
-		measure_fold(&mut cx);
-		glide_in(&mut cx);
-		fold::settle(cx.ui, cx.st);
-		let eased = kinds::md::ease(cx.ui, cx.st);
-		crate::transition::play(&mut cx);
-		let reflow = respace(&mut cx);
-		let main = cx.st.regions[0];
-		// Fit the dock before materializing main's window. Its bar can use
-		// the current layout when everything fits; dirtying it with newly
-		// mounted transcript blocks would force natural-width trials instead.
-		// The facts still run in fit_pass, after the bar has given them room.
-		let mut changed = synced || eased;
-		changed |= fit_popup_rows(&mut cx);
-		changed |= crate::bar::fit(&mut cx);
-		changed |= crate::work_review::fit(&mut cx);
-		glide_bar(&mut cx);
-		// The window the last layout wants: what scrolled into reach mounts,
-		// what left it goes ([`mount_main`]).
-		if (reflow || cx.ui.items_pending(main))
-			&& (surface.doc().get("main").is_some() || cx.st.nodes.contains_key("main"))
-		{
-			changed |= sync_region(&mut cx, "main", main, reflow);
-			// Blocks mount here first (a new child list waits for this
-			// layout's window): list their keyed boxes too.
-			crate::transition::collect(&mut cx);
+		let mut changed = synced;
+		if cx.st.fit.pending.is_none() {
+			measure_fold(&mut cx);
+			glide_in(&mut cx);
+			fold::settle(cx.ui, cx.st);
+			changed |= kinds::md::ease(cx.ui, cx.st);
+			crate::transition::play(&mut cx);
+			changed |= fit_popup_rows(&mut cx);
+			// The dock and transcript can make progress together. Its facts
+			// and glide wait for the bar's last width trial, never a natural
+			// size the host measured only to decide what to cut.
+			changed |= crate::bar::fit(&mut cx);
+			changed |= crate::work_review::fit(&mut cx);
+			let reflow = respace(&mut cx);
+			let main = cx.st.regions[0];
+			if (reflow || cx.ui.items_pending(main))
+				&& (surface.doc().get("main").is_some() || cx.st.nodes.contains_key("main"))
+			{
+				changed |= sync_region(&mut cx, "main", main, reflow);
+				crate::transition::collect(&mut cx);
+			}
+			changed |= sync_slot(&mut cx);
+			changed |= crate::rewind::sync(&mut cx);
+			if crate::bar::fitting(cx.st) || (cx.ui.needs_flush() && cx.ui.generation() != at) {
+				return changed || cx.ui.generation() != at;
+			}
+			glide_bar(&mut cx);
+			fit_slot(&mut cx);
+			changed |= reveal(&mut cx);
+			if cx.ui.needs_flush() && cx.ui.generation() != at {
+				return true;
+			}
 		}
-		// The welcome card mounts with main's window: its slot with it.
-		changed |= sync_slot(&mut cx);
-		fit_slot(&mut cx);
-		// A fork's strip mounts as it scrolls into reach: its pills with it.
-		changed |= crate::rewind::sync(&mut cx);
-		changed |= reveal(&mut cx);
 		changed |= fit_pass(&mut cx);
+		if cx.st.fit.pending.is_some() {
+			return changed;
+		}
 		changed |= fit_expand(&mut cx);
 		sweep_orphans(&mut cx);
+		if cx.ui.needs_flush() && cx.ui.generation() != at {
+			return true;
+		}
 		clip_fades(&mut cx);
 		changed |= crate::files::sweep(&mut cx);
 		changed |= crate::hovercard::fit(&mut cx);
@@ -687,7 +716,7 @@ impl View {
 		changed |= find::fit(&mut cx);
 		end_fill(&mut cx);
 		let settled = (cx.ui.generation() == at && !cx.ui.needs_flush())
-			.then(|| Settled::of(&*cx.ui, cx.st.regions, surface.doc().version()));
+			.then(|| Settled::of(&*cx.ui, cx.st.regions, surface.doc().epoch()));
 		cx.st.fit.settled = settled;
 		changed
 	}
@@ -699,7 +728,7 @@ impl View {
 	/// frame (motion or an unmounted part of `main`), or `None` when idle.
 	///
 	/// A panic fails this view alone, as in [`View::sync`].
-	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+	pub fn tick(&mut self, ui: &mut stencil_ui::Document, now: f64) -> Option<f64> {
 		match self.isolated(ui, |view, ui| view.tick_now(ui, now)) {
 			Ok(next) => next,
 			Err(_) => self
@@ -716,7 +745,7 @@ impl View {
 
 	/// Whether keyboard focus is on the crashed page (its runner, its
 	/// Reload button); false while the view draws its surface.
-	pub fn crash_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn crash_focused(&self, ui: &stencil_ui::Document) -> bool {
 		self.crash.as_ref().is_some_and(|crash| {
 			ui.focused()
 				.is_some_and(|f| ui.inclusive_ancestors(f).any(|n| n == crash.page))
@@ -726,7 +755,7 @@ impl View {
 	/// Reloads a failed view as its crashed page's Reload button does: a
 	/// fresh mount at the next entry point ([`View::tick`], [`View::sync`]).
 	/// Nothing while the view draws its surface.
-	pub fn reload<A: HasUi>(&self, ui: &mut Ui<A>) {
+	pub fn reload(&self, ui: &mut stencil_ui::Document) {
 		if self.crash.is_some() {
 			self.reload.set(true);
 			let now = ui.now;
@@ -742,7 +771,7 @@ impl View {
 
 	/// Gives the crashed page's runner the keys unless focus is already on
 	/// the page; nothing while the view draws its surface.
-	pub fn focus_crash<A: HasUi>(&self, ui: &mut Ui<A>) {
+	pub fn focus_crash(&self, ui: &mut stencil_ui::Document) {
 		if let Some(crash) = &self.crash
 			&& !self.crash_focused(ui)
 		{
@@ -752,21 +781,24 @@ impl View {
 
 	/// Developer crash injection: panics inside the same isolation boundary
 	/// as a drawing failure, including the host's panic hook and reporting.
-	pub fn crash<A: HasUi>(&mut self, ui: &mut Ui<A>, why: &str) {
+	pub fn crash(&mut self, ui: &mut stencil_ui::Document, why: &str) {
 		let _ = self.isolated(ui, |_, _| panic!("{why}"));
 	}
 
 	/// [`View::tick`], panics unguarded.
-	fn tick_now<A: 'static>(&self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+	fn tick_now(&self, ui: &mut stencil_ui::Document, now: f64) -> Option<f64> {
 		let mut guard = self.st.borrow_mut();
 		let st = &mut *guard;
 		let mut next: Option<f64> = reap(ui, st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
-		// Before the refits: a closing that ends asks for one.
-		if let Some(t) = fold::tick(ui, st, now) {
-			due(t);
-		}
-		if ui.items_pending(st.regions[0]) || st.transcript.fill.hidden || !st.refit.is_empty() {
+		// Before the refits: a closing the engine finished asks for one.
+		fold::finish(ui, st);
+		if ui.items_pending(st.regions[0])
+			|| st.transcript.fill.hidden
+			|| !st.refit.is_empty()
+			|| st.fit.pending.is_some()
+			|| (crate::bar::fitting(st) && ui.node(st.regions[0]).layout().has_box)
+		{
 			due(now);
 		}
 		if let Some(t) = st.clocks.timers.tick(ui, now) {
@@ -815,7 +847,7 @@ impl View {
 	/// Shows what became of run `id` ([`Output::Run`]) under its code block,
 	/// now or once the block is drawn; nothing for a run it no longer
 	/// keeps (cleared, run again, its block gone).
-	pub fn ran<A: HasUi>(&mut self, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
+	pub fn ran(&mut self, ui: &mut stencil_ui::Document, id: RunId, ran: Ran<'_>) {
 		let _ = self.isolated(ui, |view, ui| kinds::run::ran(&mut view.st.borrow_mut(), ui, id, ran));
 	}
 
@@ -841,10 +873,10 @@ impl View {
 	/// handler's since the last entry point, fails the view
 	/// ([`View::fail`]). `Err(changed)` when the view is failed: `changed`
 	/// once it newly shows its crashed page, so the host re-measures it.
-	pub(super) fn isolated<A: HasUi, T>(
+	pub(super) fn isolated<T>(
 		&mut self,
-		ui: &mut Ui<A>,
-		f: impl FnOnce(&mut Self, &mut Ui<A>) -> T,
+		ui: &mut stencil_ui::Document,
+		f: impl FnOnce(&mut Self, &mut stencil_ui::Document) -> T,
 	) -> Result<T, bool> {
 		if self.reload.replace(false) {
 			self.remount(ui);
@@ -871,14 +903,10 @@ impl View {
 	/// Starts over on a document read anew (a snapshot restored it: the
 	/// window reattached or reconnected to the daemon): its stamps restart,
 	/// so the nodes' stamps the view drew by, and every kind's state kept
-	/// by them, say nothing about it. Such a document carries another
-	/// restore stamp, or a version older than the last one read.
-	fn follow_doc<A: HasUi>(&mut self, ui: &mut Ui<A>, doc: &Document) {
-		let now = (doc.restored(), doc.version());
-		let anew = self
-			.read
-			.is_some_and(|(restored, version)| restored != now.0 || version > now.1);
-		if anew && self.crash.is_none() {
+	/// by them, say nothing about it, even at the exact same sequence.
+	fn follow_doc(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
+		let now = doc.epoch().instance();
+		if self.read.is_some_and(|instance| instance != now) && self.crash.is_none() {
 			self.remount(ui);
 		}
 		self.read = Some(now);
@@ -886,7 +914,7 @@ impl View {
 
 	/// Remounts without keeping half-written drawing state. Only the host's
 	/// wire id, copy flag and outstanding media releases survive.
-	fn remount<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+	fn remount(&mut self, ui: &mut stencil_ui::Document) -> bool {
 		let (regions, sf, copy, paced) = {
 			let st = self.st.borrow();
 			(st.regions, st.sf.clone(), st.host.copy, st.transcript.paced)
@@ -913,7 +941,7 @@ impl View {
 
 	/// Replaces a failed view by a crashed page in the same hosts and tells
 	/// the host ([`Output::Crashed`]).
-	fn fail<A: HasUi>(&mut self, ui: &mut Ui<A>, why: &str) {
+	fn fail(&mut self, ui: &mut stencil_ui::Document, why: &str) {
 		tracing::error!(
 			sf = self.st.borrow().sf,
 			panic = why,
@@ -939,7 +967,7 @@ impl View {
 	/// every `media` slot still mounted. The other untaken outputs are
 	/// dropped with the view.
 	#[must_use]
-	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) -> Vec<Output> {
+	pub fn unmount(self, ui: &mut stencil_ui::Document) -> Vec<Output> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
 		let mut out: Vec<Output> = std::mem::take(&mut st.out)
@@ -953,6 +981,11 @@ impl View {
 			kinds::web::discard(ui, &mut st.resources.webs, m);
 		}
 		kinds::web::clear(ui, &mut st.resources.webs, st.regions);
+		// A virtualized fold retains detached heads/lines for its next
+		// mount. They are not descendants of the regions we discard below.
+		for head in std::mem::take(&mut st.transcript.folds).into_values() {
+			head.remove(ui, st);
+		}
 		st.resources.images.clear(ui);
 		for (name, _) in &st.sync.sheets {
 			ui.remove_sheet(&sheet_name(&st.scope, name));
@@ -967,8 +1000,13 @@ impl View {
 }
 
 /// A quiet, full-pane crash page; its game sleeps until explicitly started.
-fn notice<A: HasUi>(ui: &mut Ui<A>, main: NodeId, why: &str, reload: &Rc<Cell<bool>>) -> Crashed {
-	let node = |ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str| {
+fn notice(
+	ui: &mut stencil_ui::Document,
+	main: NodeId,
+	why: &str,
+	reload: &Rc<Cell<bool>>,
+) -> Crashed {
+	let node = |ui: &mut stencil_ui::Document, parent: NodeId, tag: Tag, class: &str| {
 		let el = ui.create(tag);
 		ui.add_class(el, class);
 		ui.append(parent, el);
@@ -1001,9 +1039,8 @@ fn notice<A: HasUi>(ui: &mut Ui<A>, main: NodeId, why: &str, reload: &Rc<Cell<bo
 	ui.set_attr(button, "title", tr!("view_lifecycle.reload_this_pane"));
 	ui.append_text(button, &tr!("view_lifecycle.reload"));
 	let reload = Rc::clone(reload);
-	ui.on(button, EventKind::Click, move |app: &mut A, ev| {
+	ui.on_event(button, EventKind::Click, move |ui, ev| {
 		reload.set(true);
-		let ui = app.ui();
 		let now = ui.now;
 		ui.wake_at(now);
 		ev.stop();
@@ -1022,7 +1059,7 @@ fn sheet_name(scope: &str, name: &str) -> String {
 /// parse errors reported), a new one added last, a vanished one removed.
 /// Sheets that changed their order are all installed again. False when
 /// [`Surface::sheets_version`] is as installed.
-fn sync_sheets<A: 'static>(ui: &mut Ui<A>, st: &mut State, surface: &Surface) -> bool {
+fn sync_sheets(ui: &mut stencil_ui::Document, st: &mut State, surface: &Surface) -> bool {
 	if st.sync.sheets_version == surface.sheets_version() {
 		return false;
 	}

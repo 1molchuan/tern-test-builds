@@ -25,14 +25,15 @@ use stencil_code::{
 	Document, Feel,
 	work::{self, Budget, Handle, Task},
 };
-use stencil_diff::layout::{self, Kind, Row, Vis};
 use stencil_icons::Icon;
 use stencil_kit::motion::{Frame, OUT, fling::SpringParams, flip_spring, frames, timing};
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_thread::Wake;
-use stencil_ui::{NodeId, Ui, anim::Fill, css::Property, gfx::Rect, ui};
+use stencil_ui::{
+	Document as UiDocument, EventKind, NodeId, Tag, anim::Fill, css::Property, gfx::Rect, ui,
+};
 
-use crate::{FileAction, host::EditorHost};
+use crate::{EditorAction, FileAction, FileHandle, host::with_state};
 
 /// Context lines shown around each difference.
 const CONTEXT: usize = 2;
@@ -48,7 +49,7 @@ const FOLD_NODES: usize = 40;
 /// A card folded into `node` under `parent`, `delta` px shorter: `node`
 /// fades in and the rows after it slide up into place on the smooth spring
 /// (.5, 0).
-pub(crate) fn fold_motion<A: 'static>(ui: &mut Ui<A>, parent: NodeId, node: NodeId, delta: f32) {
+pub(crate) fn fold_motion(ui: &mut UiDocument, parent: NodeId, node: NodeId, delta: f32) {
 	let fade =
 		frames([Frame::new().set(Property::Opacity, "0"), Frame::new().set(Property::Opacity, "1")]);
 	ui.animate(node, fade, timing(250.0, OUT, Fill::Backwards));
@@ -164,66 +165,102 @@ impl Task for Diff {
 	}
 }
 
+/// A mounted [`CompareView`] stored on its `.ed-compare` root node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CompareHandle {
+	root: NodeId,
+}
+
+impl CompareHandle {
+	/// Wraps an already-mounted `.ed-compare` root node.
+	#[must_use]
+	pub const fn from_root(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// `.ed-compare`.
+	#[must_use]
+	pub const fn root(self) -> NodeId {
+		self.root
+	}
+
+	/// Calls `f` with the UI document and compare view.
+	pub fn with<R>(
+		self,
+		doc: &mut UiDocument,
+		f: impl FnOnce(&mut UiDocument, &mut CompareView) -> R,
+	) -> Option<R> {
+		with_state(doc, self.root, f)
+	}
+}
+
 /// The compare panel of one file block (see the module docs).
 pub struct CompareView {
-	/// Block id.
-	id:      u64,
+	/// Owning `.ed` file block root.
+	file_root: NodeId,
 	/// `.ed-compare`.
-	root:    NodeId,
+	root:      NodeId,
 	/// The change count in the head.
-	count:   NodeId,
+	count:     NodeId,
 	/// `.ed-cmp-list`.
-	list:    NodeId,
+	list:      NodeId,
 	/// The disk version.
-	disk:    Rope,
+	disk:      Rope,
 	/// The buffer version the hunks were computed on.
-	version: Option<u64>,
+	version:   Option<u64>,
 	/// The buffer text they were computed on.
-	mine:    Rope,
+	mine:      Rope,
 	/// The diff running.
-	diff:    Option<Handle<Vec<Hunk>>>,
+	diff:      Option<Handle<Vec<Hunk>>>,
 	/// The hunks shown.
-	hunks:   Vec<Hunk>,
+	hunks:     Vec<Hunk>,
 	/// Hunks kept as they are (by their buffer text), hidden.
-	kept:    Vec<String>,
+	kept:      Vec<String>,
 	/// A finger drives it: hunks stack ([`Self::set_touch`]).
-	touch:   bool,
+	touch:     bool,
 	/// The touch foot (Keep all mine · Use disk version), while touch.
-	foot:    Option<NodeId>,
+	foot:      Option<NodeId>,
 	/// The caret's line in the buffer when it opened (`your edit`).
-	caret:   Option<usize>,
+	caret:     Option<usize>,
 	/// The differences decided in touch, by disk line.
-	decided: Vec<Decided>,
+	decided:   Vec<Decided>,
 	/// A card folding: its disk line and height, for the motion once the
 	/// list shows it decided.
-	fold:    Option<(usize, f32)>,
+	fold:      Option<(usize, f32)>,
 	/// The touch cards shown, by their disk line.
-	cards:   Vec<(usize, NodeId)>,
+	cards:     Vec<(usize, NodeId)>,
 }
 
 impl CompareView {
-	/// Mounts the panel of block `id` under `parent`, comparing `disk`.
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, disk: Rope) -> Self {
-		let r = ui!(ui, parent =>
+	/// Mounts the panel of `file_root` under `parent`, comparing `disk`.
+	pub fn mount(
+		ui: &mut UiDocument,
+		parent: NodeId,
+		file_root: NodeId,
+		disk: Rope,
+	) -> CompareHandle {
+		let (mut count, mut use_btn, mut done_btn, mut list) =
+			(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
+		let root = ui!(retain ui, parent =>
 			<div class="ed-compare" role="region" aria-label={stencil_i18n::tr!("data_compare.region")}>
 				<div class="ed-cmp-head">
 					<span class="ed-cmp-side-t disk">{stencil_i18n::tr!("data_compare.disk")}</span>
 					<span class="ed-cmp-side-t mine">{stencil_i18n::tr!("data_compare.yours")}</span>
-					<span ref=count class="ed-cmp-count"/>
+					<span ref={&mut count} class="ed-cmp-count"/>
 					<span class="ed-sp"/>
-					<button class="btn sm quiet" title={stencil_i18n::tr!("data_compare.use_disk_hint")}
-						on:click={move |app: &mut A, _| use_disk(app, id)}>{stencil_i18n::tr!("data_compare.use_disk")}</button>
-					<button class="btn sm" title={stencil_i18n::tr!("data_compare.done_hint")}
-						on:click={move |app: &mut A, _| done(app, id)}>{stencil_i18n::tr!("data_compare.done")}</button>
+					<button ref={&mut use_btn} class="btn sm quiet" title={stencil_i18n::tr!("data_compare.use_disk_hint")}>{stencil_i18n::tr!("data_compare.use_disk")}</button>
+					<button ref={&mut done_btn} class="btn sm" title={stencil_i18n::tr!("data_compare.done_hint")}>{stencil_i18n::tr!("data_compare.done")}</button>
 				</div>
-				<div ref=list class="ed-cmp-list"/>
+				<div ref={&mut list} class="ed-cmp-list"/>
 			</div>
 		);
-		Self {
-			id,
-			root: r.root,
-			count: r.count,
-			list: r.list,
+		ui.on_event(use_btn, EventKind::Click, move |ui, _| use_disk(ui, file_root));
+		ui.on_event(done_btn, EventKind::Click, move |ui, _| done(ui, file_root));
+		let view = Self {
+			file_root,
+			root,
+			count,
+			list,
 			disk,
 			version: None,
 			mine: Rope::new(),
@@ -236,13 +273,15 @@ impl CompareView {
 			decided: Vec::new(),
 			fold: None,
 			cards: Vec::new(),
-		}
+		};
+		ui.set_state(root, view);
+		CompareHandle { root }
 	}
 
 	/// Whether a finger drives it: the hunks stack full width with their
 	/// choices under them, decided ones fold to a line with Undo, and the
 	/// foot holds Keep all mine · Use disk version.
-	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_touch(&mut self, ui: &mut UiDocument, on: bool) {
 		if self.touch == on {
 			return;
 		}
@@ -252,16 +291,19 @@ impl CompareView {
 			ui.remove(foot);
 		}
 		if on {
-			let id = self.id;
-			let r = ui!(ui, self.root =>
+			let file_root = self.file_root;
+			let (mut keep, mut use_btn) = (NodeId::default(), NodeId::default());
+			let foot = ui.create(Tag::Div);
+			ui.append(self.root, foot);
+			ui!(patch ui, foot =>
 				<div class="ed-cmp-foot">
-					<button class="ed-cmp-all tp-press tp-btn"
-						on:click={move |app: &mut A, _| done(app, id)}>{stencil_i18n::tr!("data_compare.keep_all")}</button>
-					<button class="ed-cmp-use tp-press tp-btn"
-						on:click={move |app: &mut A, _| use_disk(app, id)}>{stencil_i18n::tr!("data_compare.use_disk")}</button>
+					<button ref={&mut keep} class="ed-cmp-all tp-press tp-btn">{stencil_i18n::tr!("data_compare.keep_all")}</button>
+					<button ref={&mut use_btn} class="ed-cmp-use tp-press tp-btn">{stencil_i18n::tr!("data_compare.use_disk")}</button>
 				</div>
 			);
-			self.foot = Some(r.root);
+			ui.on_event(keep, EventKind::Click, move |ui, _| done(ui, file_root));
+			ui.on_event(use_btn, EventKind::Click, move |ui, _| use_disk(ui, file_root));
+			self.foot = Some(foot);
 		}
 		self.render(ui);
 	}
@@ -307,7 +349,7 @@ impl CompareView {
 	}
 
 	/// Pulls a finished diff into the list; whether frames are needed.
-	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn tick(&mut self, ui: &mut UiDocument) -> bool {
 		let Some(diff) = &self.diff else {
 			return false;
 		};
@@ -331,176 +373,162 @@ impl CompareView {
 		})
 	}
 
-	/// Rebuilds the hunk list.
-	fn render<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		if self.touch {
-			self.render_touch(ui);
-			return;
+	/// Patches the list by disk range, keeping each presentation's slots
+	/// distinct.
+	fn render(&mut self, ui: &mut UiDocument) {
+		#[derive(Clone, Copy)]
+		enum Item {
+			Lead,
+			Open(usize),
+			Done(usize),
 		}
-		ui.clear_children(self.list);
-		let id = self.id;
-		let open: Vec<usize> = (0..self.hunks.len())
-			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
+		let mut items: Vec<_> = self
+			.hunks
+			.iter()
+			.enumerate()
+			.filter(|(i, _)| self.kept.is_empty() || !self.kept.contains(&self.mine_text(*i)))
+			.map(|(i, h)| (h.disk.clone(), Item::Open(i)))
 			.collect();
-		let label = stencil_i18n::tr!("data_compare.differences", count = open.len());
-		ui.set_text(self.count, &label);
-		for i in open {
-			let h = &self.hunks[i];
-			let first = h.mine.start + 1;
-			let title = if h.mine.is_empty() {
-				stencil_i18n::tr!("data_compare.removed", line = h.mine.start)
-			} else if h.mine.len() == 1 {
-				stencil_i18n::tr!("data_compare.line", line = first)
-			} else {
-				stencil_i18n::tr!("data_compare.lines", first = first, last = h.mine.end)
-			};
-			let mut rows = vec![Row { kind: Kind::Hunk, old: false, new: false }];
-			let mut lines = vec![(None, None)];
-			let mut add = |changed, disk: Range<usize>, mine: Range<usize>| {
-				for offset in 0..disk.len().max(mine.len()) {
-					let old = (offset < disk.len()).then(|| disk.start + offset);
-					let new = (offset < mine.len()).then(|| mine.start + offset);
-					let kind = if changed { Kind::Change } else { Kind::Context };
-					rows.push(Row { kind, old: old.is_some(), new: new.is_some() });
-					lines.push((old, new));
-				}
-			};
-			add(
-				false,
-				h.disk.start.saturating_sub(CONTEXT)..h.disk.start,
-				h.mine.start.saturating_sub(CONTEXT)..h.mine.start,
-			);
-			add(
-				true,
-				h.disk.start..h.disk.end.min(h.disk.start.saturating_add(SIDE_MAX)),
-				h.mine.start..h.mine.end.min(h.mine.start.saturating_add(SIDE_MAX)),
-			);
-			add(
-				false,
-				h.disk.end
-					..h.disk
-						.end
-						.saturating_add(CONTEXT)
-						.min(self.disk.len_lines()),
-				h.mine.end
-					..h.mine
-						.end
-						.saturating_add(CONTEXT)
-						.min(self.mine.len_lines()),
-			);
-			let mut sides = None;
-			for vis in layout::split(&rows).vis {
-				match vis {
-					Vis::Hunk { .. } => {
-						let r = ui!(ui, self.list =>
-							<div class="ed-cmp-hunk">
-								<div class="ed-cmp-hh">
-									<span class="ed-cmp-where">{title.clone()}</span>
-									<span class="ed-sp"/>
-									<button class="btn sm quiet" on:click={move |app: &mut A, _| take_disk(app, id, i)}>{stencil_i18n::tr!("data_compare.take_disk")}</button>
-									<button class="btn sm quiet" on:click={move |app: &mut A, _| keep_mine(app, id, i)}>{stencil_i18n::tr!("data_compare.keep_mine")}</button>
-								</div>
-								<div class="ed-cmp-cols">
-									<div ref=left class="ed-cmp-side disk" aria-label={stencil_i18n::tr!("data_compare.disk")}/>
-									<div ref=right class="ed-cmp-side mine" aria-label={stencil_i18n::tr!("data_compare.yours")}/>
-								</div>
-							</div>
-						);
-						sides = Some((r.left, r.right));
-					},
-					Vis::Pair { row } => {
-						let (left, right) = sides.expect("split rows follow their hunk");
-						let (old, new) = lines[row];
-						let changed = matches!(&rows[row].kind, Kind::Change);
-						if let Some(line) = old {
-							side_line(ui, left, &self.disk, line, changed.then_some("del"));
-						}
-						if let Some(line) = new {
-							side_line(ui, right, &self.mine, line, changed.then_some("add"));
-						}
-					},
-					_ => unreachable!("split layout contains only hunks and pairs"),
-				}
-			}
-			let (left, right) = sides.expect("split layout contains the hunk");
-			side_end(ui, left, &h.disk);
-			side_end(ui, right, &h.mine);
-		}
-	}
-
-	/// Rebuilds the list stacked, for a finger (see the module docs).
-	fn render_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		ui.clear_children(self.list);
-		let id = self.id;
-		ui!(ui, self.list =>
-			<div class="ed-cmp-lead">{stencil_i18n::tr!("data_compare.lead")}</div>
-		);
-		// Open hunks and decided ones, by their disk lines.
-		let mut items: Vec<(usize, Option<usize>, Option<usize>)> = (0..self.hunks.len())
-			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
-			.map(|i| (self.hunks[i].disk.start, Some(i), None))
-			.chain(
+		if self.touch {
+			items.extend(
 				self
 					.decided
 					.iter()
 					.enumerate()
-					.map(|(d, x)| (x.disk.start, None, Some(d))),
-			)
-			.collect();
-		items.sort_by_key(|&(at, ..)| at);
+					.map(|(d, x)| (x.disk.clone(), Item::Done(d))),
+			);
+			items.sort_by_key(|(disk, _)| disk.start);
+			ui.set_text(self.count, &stencil_i18n::tr!("data_compare.summary", count = items.len()));
+		} else {
+			ui.set_text(
+				self.count,
+				&stencil_i18n::tr!("data_compare.differences", count = items.len()),
+			);
+		}
 		let total = items.len();
-		ui.set_text(self.count, &self.summary());
-		let mut folded = None;
-		self.cards.clear();
-		for (n, (at, open, decided)) in items.into_iter().enumerate() {
-			if let Some(i) = open {
-				let card = self.card(ui, i, n + 1, total);
-				self.cards.push((at, card));
-			} else if let Some(d) = decided {
+		let list = self.list;
+		let rows = self
+			.touch
+			.then_some((list, (0, 0..0), (0, Item::Lead)))
+			.into_iter()
+			.chain(items.into_iter().enumerate().map(|(n, (disk, item))| {
+				let kind = match item {
+					Item::Lead => 0,
+					Item::Open(_) if self.touch => 1,
+					Item::Open(_) => 2,
+					Item::Done(_) => 3,
+				};
+				(list, (kind, disk), (n + 1, item))
+			}));
+		let out = std::cell::RefCell::new((std::mem::take(&mut self.cards), None));
+		out.borrow_mut().0.clear();
+		let patch = |ui: &mut UiDocument, node, &(n, item): &(usize, Item)| match item {
+			Item::Lead => {
+				ui!(patch ui, node =>
+					<div class="ed-cmp-lead">{stencil_i18n::tr!("data_compare.lead")}</div>
+				);
+			},
+			Item::Open(i) if self.touch => {
+				self.card(ui, node, i, n, total);
+				out.borrow_mut().0.push((self.hunks[i].disk.start, node));
+			},
+			Item::Open(i) => self.patch_hunk(ui, node, i),
+			Item::Done(d) => {
+				let file_root = self.file_root;
+				let root = self.root;
 				let x = &self.decided[d];
 				let title = if x.took {
 					stencil_i18n::tr!("data_compare.took", line = x.line + 1)
 				} else {
 					stencil_i18n::tr!("data_compare.kept", line = x.line + 1)
 				};
-				let r = ui!(ui, self.list =>
+				let text = if x.took { &x.theirs } else { &x.mine };
+				let lines = xutf::lines_str(text, xutf::LineEnds::Lf)
+					.take(DONE_LINES)
+					.enumerate();
+				ui!(patch ui, node =>
 					<div class="ed-cmp-done">
 						<div class="ed-cmp-dh">
 							<i:check/>
 							<span class="ed-cmp-where">{title}</span>
-							<button class="ed-cmp-undo tp-press"
-								on:click={move |app: &mut A, _| undo(app, id, d)}>{stencil_i18n::tr!("data_compare.undo")}</button>
+							<button class="ed-cmp-undo tp-press" on:click={move |ui, _| undo(ui, file_root, root, d)}>
+								{stencil_i18n::tr!("data_compare.undo")}
+							</button>
 						</div>
-						<div ref=rows class="ed-cmp-side"/>
+						<div class="ed-cmp-side">
+							for (k, line) in lines, key = k {
+								<div class="ed-cmp-row">
+									<span class="ed-cmp-ln">{(x.line + k + 1).to_string()}</span>
+									<span class="ed-cmp-tx">{line.text()}</span>
+								</div>
+							}
+						</div>
 					</div>
 				);
-				let text = if x.took { &x.theirs } else { &x.mine };
-				for (k, line) in xutf::lines_str(text, xutf::LineEnds::Lf)
-					.take(DONE_LINES)
-					.enumerate()
-				{
-					let line = line.text();
-					ui!(ui, r.rows =>
-						<div class="ed-cmp-row">
-							<span class="ed-cmp-ln">{(x.line + k + 1).to_string()}</span>
-							<span class="ed-cmp-tx">{line.to_owned()}</span>
-						</div>
-					);
-				}
 				if self.fold.is_some_and(|(at, _)| at == x.disk.start) {
-					folded = Some(r.root);
+					out.borrow_mut().1 = Some(node);
 				}
-			}
-		}
+			},
+		};
+		ui.reconcile_children(
+			list,
+			rows,
+			|ui, _, _, item| {
+				let node = ui.create(Tag::Div);
+				patch(ui, node, item);
+				node
+			},
+			|ui, node, _, item| patch(ui, node, item),
+		);
+		let (cards, folded) = out.into_inner();
+		self.cards = cards;
 		if let (Some(node), Some((_, was))) = (folded, self.fold.take()) {
-			let now = ui.rect(node).h;
-			fold_motion(ui, self.list, node, was - now);
+			ui.after_layout(node, move |ui| {
+				let now = ui.rect_now(node).raw().h;
+				fold_motion(ui, list, node, was - now);
+			});
 		}
 	}
 
+	fn patch_hunk(&self, ui: &mut UiDocument, node: NodeId, i: usize) {
+		let file_root = self.file_root;
+		let root = self.root;
+		let h = &self.hunks[i];
+		let first = h.mine.start + 1;
+		let title = if h.mine.is_empty() {
+			stencil_i18n::tr!("data_compare.removed", line = h.mine.start)
+		} else if h.mine.len() == 1 {
+			stencil_i18n::tr!("data_compare.line", line = first)
+		} else {
+			stencil_i18n::tr!("data_compare.lines", first = first, last = h.mine.end)
+		};
+		let (mut left, mut right) = (NodeId::default(), NodeId::default());
+		ui!(patch ui, node =>
+			<div class="ed-cmp-hunk">
+				<div class="ed-cmp-hh">
+					<span class="ed-cmp-where">{title}</span>
+					<span class="ed-sp"/>
+					<button class="btn sm quiet" on:click={move |ui, _| take_disk(ui, file_root, root, i)}>
+						{stencil_i18n::tr!("data_compare.take_disk")}
+					</button>
+					<button class="btn sm quiet" on:click={move |ui, _| keep_mine(ui, file_root, root, i)}>
+						{stencil_i18n::tr!("data_compare.keep_mine")}
+					</button>
+				</div>
+				<div class="ed-cmp-cols">
+					<div ref={&mut left} class="ed-cmp-side disk" aria-label={stencil_i18n::tr!("data_compare.disk")}/>
+					<div ref={&mut right} class="ed-cmp-side mine" aria-label={stencil_i18n::tr!("data_compare.yours")}/>
+				</div>
+			</div>
+		);
+		patch_side(ui, left, &self.disk, &h.disk, true, CONTEXT);
+		patch_side(ui, right, &self.mine, &h.mine, false, CONTEXT);
+	}
+
 	/// Open hunk `i`'s card, the `n`th of `total`.
-	fn card<A: EditorHost>(&self, ui: &mut Ui<A>, i: usize, n: usize, total: usize) -> NodeId {
-		let id = self.id;
+	fn card(&self, ui: &mut UiDocument, card: NodeId, i: usize, n: usize, total: usize) {
+		let file_root = self.file_root;
+		let root = self.root;
 		let h = &self.hunks[i];
 		let yours = self
 			.caret
@@ -521,33 +549,29 @@ impl CompareView {
 				last = h.mine.end,
 			),
 		};
-		let r = ui!(ui, self.list =>
+		let (mut disk, mut mine) = (NodeId::default(), NodeId::default());
+		ui!(patch ui, card =>
 			<div class="ed-cmp-card">
 				<div class="ed-cmp-ch">
 					<span class="ed-cmp-where">{title}</span>
 					<span class="ed-cmp-of">{stencil_i18n::tr!("data_compare.position", n = n, total = total)}</span>
 				</div>
 				<div class="ed-cmp-sl disk">{stencil_i18n::tr!("data_compare.on_disk")}</div>
-				<div ref=disk class="ed-cmp-side disk"/>
+				<div ref={&mut disk} class="ed-cmp-side disk"/>
 				<div class="ed-cmp-sl mine">{stencil_i18n::tr!("data_compare.yours")}</div>
-				<div ref=mine class="ed-cmp-side mine"/>
+				<div ref={&mut mine} class="ed-cmp-side mine"/>
 				<div class="ed-cmp-acts">
-					<button class="ed-cmp-take tp-press tp-btn"
-						on:click={move |app: &mut A, _| take_disk(app, id, i)}>{stencil_i18n::tr!("data_compare.take_disk")}</button>
-					<button class="ed-cmp-keep tp-press tp-btn"
-						on:click={move |app: &mut A, _| keep_mine(app, id, i)}>{stencil_i18n::tr!("data_compare.keep_mine")}</button>
+					<button class="ed-cmp-take tp-press tp-btn" on:click={move |ui, _| take_disk(ui, file_root, root, i)}>
+						{stencil_i18n::tr!("data_compare.take_disk")}
+					</button>
+					<button class="ed-cmp-keep tp-press tp-btn" on:click={move |ui, _| keep_mine(ui, file_root, root, i)}>
+						{stencil_i18n::tr!("data_compare.keep_mine")}
+					</button>
 				</div>
 			</div>
 		);
-		for line in h.disk.start..h.disk.end.min(h.disk.start.saturating_add(SIDE_MAX)) {
-			side_line(ui, r.disk, &self.disk, line, Some("del"));
-		}
-		for line in h.mine.start..h.mine.end.min(h.mine.start.saturating_add(SIDE_MAX)) {
-			side_line(ui, r.mine, &self.mine, line, Some("add"));
-		}
-		side_end(ui, r.disk, &h.disk);
-		side_end(ui, r.mine, &h.mine);
-		r.root
+		patch_side(ui, disk, &self.disk, &h.disk, true, 0);
+		patch_side(ui, mine, &self.mine, &h.mine, false, 0);
 	}
 
 	/// The open hunks left (touch: what the next decision leaves).
@@ -558,10 +582,10 @@ impl CompareView {
 	}
 
 	/// Card `i`'s height, by its disk line (the fold's start).
-	fn card_height<A: 'static>(&self, ui: &mut Ui<A>, i: usize) -> Option<f32> {
+	fn card_height(&self, ui: &UiDocument, i: usize) -> Option<f32> {
 		let key = self.hunks.get(i)?.disk.start;
 		let &(_, card) = self.cards.iter().find(|(at, _)| *at == key)?;
-		ui.contains(card).then(|| ui.rect(card).h)
+		ui.contains(card).then(|| ui.rect_now(card).raw().h)
 	}
 
 	/// Moves decided differences after buffer line `line` by `by` lines.
@@ -574,34 +598,34 @@ impl CompareView {
 	}
 }
 
-/// Renders a line on one side of a split row.
-fn side_line<A: 'static>(
-	ui: &mut Ui<A>,
+/// Patches one side, with unchanged context only in split mode.
+fn patch_side(
+	ui: &mut UiDocument,
 	parent: NodeId,
 	text: &Rope,
-	line: usize,
-	class: Option<&str>,
+	lines: &Range<usize>,
+	disk: bool,
+	context: usize,
 ) {
-	let row = ui!(ui, parent =>
-		<div class="ed-cmp-row">
-			<span class="ed-cmp-ln">{(line + 1).to_string()}</span>
-			<span class="ed-cmp-tx">{text.line(line).into_owned()}</span>
+	let before = lines.start.saturating_sub(context)..lines.start;
+	let after = lines.end..lines.end.saturating_add(context).min(text.len_lines());
+	let visible = before.chain(lines.clone().take(SIDE_MAX)).chain(after);
+	ui!(patch ui, parent =>
+		<div>
+			for line in visible, key = line {
+				<div class="ed-cmp-row" class:del={disk && lines.contains(&line)} class:add={!disk && lines.contains(&line)}>
+					<span class="ed-cmp-ln">{(line + 1).to_string()}</span>
+					<span class="ed-cmp-tx">{text.line(line)}</span>
+				</div>
+			}
+			if lines.len() > SIDE_MAX {
+				<div class="ed-cmp-more">{stencil_i18n::tr!("data_compare.more", count = lines.len() - SIDE_MAX)}</div>
+			}
+			if lines.is_empty() {
+				<div class="ed-cmp-none">{stencil_i18n::tr!("data_compare.empty")}</div>
+			}
 		</div>
-	)
-	.root;
-	if let Some(class) = class {
-		ui.add_class(row, class);
-	}
-}
-
-/// Appends the fold count or empty-side indicator after the side's lines.
-fn side_end<A: 'static>(ui: &mut Ui<A>, parent: NodeId, lines: &Range<usize>) {
-	if lines.len() > SIDE_MAX {
-		ui!(ui, parent => <div class="ed-cmp-more">{stencil_i18n::tr!("data_compare.more", count = lines.len() - SIDE_MAX)}</div>);
-	}
-	if lines.is_empty() {
-		ui!(ui, parent => <div class="ed-cmp-none">{stencil_i18n::tr!("data_compare.empty")}</div>);
-	}
+	);
 }
 
 /// The bytes of `lines` in `text`, their line breaks included.
@@ -617,144 +641,148 @@ fn byte_range(text: &Rope, lines: Range<usize>) -> Range<usize> {
 }
 
 /// Replaces hunk `i`'s buffer lines with the disk's (one undoable edit).
-fn take_disk<A: EditorHost>(app: &mut A, id: u64, i: usize) {
-	let Some(e) = app.editor(id) else {
+fn take_disk(ui: &mut UiDocument, file_root: NodeId, root: NodeId, i: usize) {
+	let Some(version) = FileHandle::from_root(file_root)
+		.with(ui, |_, _, doc| doc.map(|d| d.version))
+		.flatten()
+	else {
 		return;
 	};
-	let Some(doc) = e.doc.as_ref() else {
+	let edit = with_state::<CompareView, _>(ui, root, |ui, view| {
+		let h = view.hunks.get(i).cloned()?;
+		// The hunks were computed on this text: a newer buffer re-diffs first.
+		if Some(version) != view.version {
+			return None;
+		}
+		let theirs = view
+			.disk
+			.text(byte_range(&view.disk, h.disk.clone()))
+			.into_owned();
+		let mine = byte_range(&view.mine, h.mine.clone());
+		let last = view.open() == 1;
+		if view.touch {
+			let height = view.card_height(ui, i);
+			view.fold = height.map(|px| (h.disk.start, px));
+			view.shift(h.mine.start, h.disk.len().cast_signed() - h.mine.len().cast_signed());
+			view.decided.push(Decided {
+				disk:   h.disk.clone(),
+				line:   h.mine.start,
+				took:   true,
+				theirs: theirs.clone(),
+				mine:   view.mine.text(mine.clone()).into_owned(),
+			});
+		}
+		let touch = view.touch;
+		let changes = ChangeSet::replace(view.mine.len(), mine, theirs.as_str());
+		Some((changes, touch, last))
+	})
+	.flatten();
+	let Some((changes, touch, last)) = edit else {
 		return;
 	};
-	let version = doc.version;
-	let Some(view) = e.view.compare_mut() else {
-		return;
-	};
-	let Some(h) = view.hunks.get(i).cloned() else {
-		return;
-	};
-	// The hunks were computed on this text: a newer buffer re-diffs first.
-	if Some(version) != view.version {
-		return;
-	}
-	let theirs = view
-		.disk
-		.text(byte_range(&view.disk, h.disk.clone()))
-		.into_owned();
-	let mine = byte_range(&view.mine, h.mine.clone());
-	let last = view.open() == 1;
-	if view.touch {
-		let height = view.card_height(e.ui, i);
-		view.fold = height.map(|px| (h.disk.start, px));
-		view.shift(h.mine.start, h.disk.len().cast_signed() - h.mine.len().cast_signed());
-		view.decided.push(Decided {
-			disk:   h.disk.clone(),
-			line:   h.mine.start,
-			took:   true,
-			theirs: theirs.clone(),
-			mine:   view.mine.text(mine.clone()).into_owned(),
-		});
-	}
-	let touch = view.touch;
-	let changes = ChangeSet::replace(view.mine.len(), mine, theirs.as_str());
-	drop(e);
-	crate::apply_edit(app, id, changes, EditKind::Other);
+	crate::host::apply_edit(ui, file_root, changes, EditKind::Other);
 	if touch {
-		app.feel(if last { Feel::Success } else { Feel::Light });
+		ui.emit(file_root, EditorAction::Feel(if last { Feel::Success } else { Feel::Light }));
 	}
 }
 
 /// Undoes decided difference `d` (touch): a taken one gets your lines
 /// back (one undoable edit), a kept one shows again.
-fn undo<A: EditorHost>(app: &mut A, id: u64, d: usize) {
-	let Some(e) = app.editor(id) else {
+fn undo(ui: &mut UiDocument, file_root: NodeId, root: NodeId, d: usize) {
+	let Some(text) = FileHandle::from_root(file_root)
+		.with(ui, |_, _, doc| doc.map(|d| d.text.snapshot()))
+		.flatten()
+	else {
 		return;
 	};
-	let Some(doc) = e.doc.as_ref() else {
-		return;
-	};
-	let text = doc.text.snapshot();
-	let Some(view) = e.view.compare_mut() else {
-		return;
-	};
-	if d >= view.decided.len() {
-		return;
+	enum Outcome {
+		Kept,
+		Changed,
+		Edit(ChangeSet),
 	}
-	let x = view.decided.remove(d);
-	if !x.took {
-		if let Some(at) = view.kept.iter().position(|k| *k == x.mine) {
-			view.kept.remove(at);
+	let Some(outcome) = with_state::<CompareView, _>(ui, root, |ui, view| {
+		if d >= view.decided.len() {
+			return None;
 		}
-		view.render(e.ui);
-		drop(e);
-		app.feel(Feel::Light);
+		let x = view.decided.remove(d);
+		if !x.took {
+			if let Some(at) = view.kept.iter().position(|k| *k == x.mine) {
+				view.kept.remove(at);
+			}
+			view.render(ui);
+			return Some(Outcome::Kept);
+		}
+		let lines = xutf::lines_str(&x.theirs, xutf::LineEnds::Lf).count();
+		let range = byte_range(&text, x.line..x.line + lines);
+		// Changed since: nothing to give back, the line just goes.
+		if text.text(range.clone()) != x.theirs {
+			view.render(ui);
+			return Some(Outcome::Changed);
+		}
+		view.shift(
+			x.line,
+			xutf::lines_str(&x.mine, xutf::LineEnds::Lf)
+				.count()
+				.cast_signed()
+				- lines.cast_signed(),
+		);
+		let changes = ChangeSet::replace(text.len(), range, x.mine.as_str());
+		Some(Outcome::Edit(changes))
+	})
+	.flatten() else {
 		return;
+	};
+	match outcome {
+		Outcome::Kept => {
+			ui.emit(file_root, EditorAction::Feel(Feel::Light));
+		},
+		Outcome::Changed => {},
+		Outcome::Edit(changes) => {
+			crate::host::apply_edit(ui, file_root, changes, EditKind::Other);
+			ui.emit(file_root, EditorAction::Feel(Feel::Light));
+		},
 	}
-	let lines = xutf::lines_str(&x.theirs, xutf::LineEnds::Lf).count();
-	let range = byte_range(&text, x.line..x.line + lines);
-	// Changed since: nothing to give back, the line just goes.
-	if text.text(range.clone()) != x.theirs {
-		view.render(e.ui);
-		return;
-	}
-	view.shift(
-		x.line,
-		xutf::lines_str(&x.mine, xutf::LineEnds::Lf)
-			.count()
-			.cast_signed()
-			- lines.cast_signed(),
-	);
-	let changes = ChangeSet::replace(text.len(), range, x.mine.as_str());
-	drop(e);
-	crate::apply_edit(app, id, changes, EditKind::Other);
-	app.feel(Feel::Light);
 }
 
 /// Hides hunk `i`, keeping the buffer's lines.
-fn keep_mine<A: EditorHost>(app: &mut A, id: u64, i: usize) {
-	let Some(e) = app.editor(id) else {
-		return;
-	};
-	let Some(view) = e.view.compare_mut() else {
-		return;
-	};
-	let text = view.mine_text(i);
-	let last = view.open() == 1;
-	if view.touch
-		&& let Some(h) = view.hunks.get(i).cloned()
-	{
-		let height = view.card_height(e.ui, i);
-		view.fold = height.map(|px| (h.disk.start, px));
-		view.decided.push(Decided {
-			disk:   h.disk.clone(),
-			line:   h.mine.start,
-			took:   false,
-			theirs: view.disk.text(byte_range(&view.disk, h.disk)).into_owned(),
-			mine:   text.clone(),
-		});
-	}
-	let touch = view.touch;
-	view.kept.push(text);
-	view.render(e.ui);
-	drop(e);
-	if touch {
-		app.feel(if last { Feel::Success } else { Feel::Light });
+fn keep_mine(ui: &mut UiDocument, file_root: NodeId, root: NodeId, i: usize) {
+	let res = with_state::<CompareView, _>(ui, root, |ui, view| {
+		let text = view.mine_text(i);
+		let last = view.open() == 1;
+		if view.touch
+			&& let Some(h) = view.hunks.get(i).cloned()
+		{
+			let height = view.card_height(ui, i);
+			view.fold = height.map(|px| (h.disk.start, px));
+			view.decided.push(Decided {
+				disk:   h.disk.clone(),
+				line:   h.mine.start,
+				took:   false,
+				theirs: view.disk.text(byte_range(&view.disk, h.disk)).into_owned(),
+				mine:   text.clone(),
+			});
+		}
+		let touch = view.touch;
+		view.kept.push(text);
+		view.render(ui);
+		(touch, last)
+	});
+	if let Some((true, last)) = res {
+		ui.emit(file_root, EditorAction::Feel(if last { Feel::Success } else { Feel::Light }));
 	}
 }
 
 /// Replaces the whole buffer with the disk version and closes the panel.
-fn use_disk<A: EditorHost>(app: &mut A, id: u64) {
-	if let Some(e) = app.editor(id) {
-		e.view.close_compare(e.ui);
-	}
-	app.action(id, FileAction::UseDisk);
+fn use_disk(ui: &mut UiDocument, file_root: NodeId) {
+	FileHandle::from_root(file_root).with_view(ui, |ui, view| view.close_compare(ui));
+	ui.emit(file_root, EditorAction::File(FileAction::UseDisk));
 }
 
 /// Closes the panel: the disk version is seen, so the next save
 /// overwrites it without asking.
-fn done<A: EditorHost>(app: &mut A, id: u64) {
-	if let Some(e) = app.editor(id) {
-		e.view.close_compare(e.ui);
-	}
-	app.action(id, FileAction::KeepMine);
+fn done(ui: &mut UiDocument, file_root: NodeId) {
+	FileHandle::from_root(file_root).with_view(ui, |ui, view| view.close_compare(ui));
+	ui.emit(file_root, EditorAction::File(FileAction::KeepMine));
 }
 
 #[cfg(test)]

@@ -25,6 +25,11 @@ directory, but not their Lua state: they run in different VMs, usually in
 different processes, and talk to each other only through what Tern carries
 between them (panes, blocks, effects, the host half's widgets, files).
 
+A block can also ship `ui.luau`. The service publishes its model; each native
+replica runs the bundle in an instance-local VM restricted to drawing its
+own UI. A web client receives keyed UI changes from a VM on the host. This
+bundle does not run with the authority of either plugin half.
+
 ## Why the split exists
 
 Tern's panes, and the authoritative copy of each pane's screen, live in the
@@ -169,6 +174,7 @@ every replica shares:
 | Block types (id, title, icon, `files`, `palette`) | "New *title* block" palette rows, "Open with *title*" in file menus, pane titles and icons |
 | Lens rules (id, `match` globs) | Lens claims on every replica |
 | Manifest `styles`, concatenated | Remote hosts' plugin styles in your window; the serving host's in the web tab |
+| Restricted UI bundle and scoped styles | Render a block from its service model |
 | Problems | Folders that are not usable plugins, and why |
 | `jit` | Whether the host runs Luau with native code generation |
 
@@ -190,9 +196,9 @@ flowchart TB
     WinVM["window.luau<br/>UI thread, scoped cx"]
     WinVM -->|"layout, commands, CSS"| Mirror
   end
-  Other["iOS client, web tab<br/>mirrored screens, no host Lua"]
+  Other["Web tab<br/>mirrored screens and keyed UI changes"]
   Loop <-->|"down: catalog, output, views, effects<br/>up: keys, block events"| Mirror
-  Loop -.->|"catalog, output, views"| Other
+  Loop <-->|"catalog, output, views, UI changes and events"| Other
 ```
 
 ## Ownership

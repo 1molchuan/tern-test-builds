@@ -4,7 +4,7 @@
 use super::*;
 
 /// A degree custom property of `node`'s computed style (`8deg` or `8`).
-pub(super) fn var_deg(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
+pub(super) fn var_deg(ui: &Document, node: NodeId, name: &str) -> Option<f32> {
 	let text = ui.node(node).style().computed.var(name)?.trim().to_owned();
 	text
 		.strip_suffix("deg")
@@ -15,7 +15,7 @@ pub(super) fn var_deg(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
 }
 
 /// A px custom property of `node`'s computed style.
-pub(super) fn var_px(ui: &Ui<Tern>, node: NodeId, name: &str) -> Option<f32> {
+pub(super) fn var_px(ui: &Document, node: NodeId, name: &str) -> Option<f32> {
 	let text = ui.node(node).style().computed.var(name)?.trim().to_owned();
 	text.strip_suffix("px").unwrap_or(&text).trim().parse().ok()
 }
@@ -291,7 +291,11 @@ pub(super) fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
 			pad:   Size::new(2.0 * EDGE, (STRIP + bar).mul_add(z, EDGE)),
 		});
 	}
-	let size = app.stage.file(pane)?.intrinsic()?;
+	let size = app
+		.stage
+		.registered::<stencil_editor::FileHandle>(pane)?
+		.view(&app.ui)?
+		.intrinsic(&app.ui)?;
 	(size.h > 0.0).then(|| Aspect { ratio: size.w / size.h, pad: Size::new(0.0, STRIP * z) })
 }
 
@@ -300,7 +304,8 @@ pub(super) fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
 /// what scripts set); the page is scaled to the card. Expanded, the page
 /// fills its card instead ([`page_vars`]).
 pub(super) fn natural(app: &Tern, pane: u64) -> Option<Size> {
-	app.stage.web(pane)?;
+	app.stage
+		.registered::<stencil_kit::browser::Browser>(pane)?;
 	Some(
 		app.session
 			.pip(pane)

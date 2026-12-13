@@ -136,7 +136,7 @@ fn generated_text_updates_with_css_glyph_effects() {
 	let host = el(&mut doc, body, Tag::Div, "content");
 	doc.set_attr(host, "data-label", "prefix");
 	doc.append_text(host, "cab!");
-	doc.flush();
+	doc.update(doc.now);
 	let before = generated(&doc, host, PseudoElement::Before).unwrap();
 	let after = generated(&doc, host, PseudoElement::After).unwrap();
 	assert_eq!(first_text(&doc, before).as_deref(), Some("prefix"));
@@ -144,12 +144,12 @@ fn generated_text_updates_with_css_glyph_effects() {
 	// A changed pseudo style dirties the document while the host is still
 	// being visited; the existing text already has shaped layout.
 	doc.add_class(host, "changed");
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(first_text(&doc, before).as_deref(), Some("prefix"));
 	assert_eq!(red(&doc, before), 7);
 	for label in ["a longer prefix", "", "x"] {
 		doc.set_attr(host, "data-label", label);
-		doc.flush();
+		doc.update(doc.now);
 		assert_eq!(first_text(&doc, before).as_deref(), (!label.is_empty()).then_some(label));
 		assert_eq!(first_text(&doc, after).as_deref(), Some("suffix"));
 		assert_eq!(doc.text_content(host), "cab!");
@@ -168,7 +168,7 @@ fn ordered_list_markers_number_items_under_a_numeric_text_effect() {
 	let body = doc.body();
 	let ol = el(&mut doc, body, Tag::Ol, "");
 	let items: Vec<NodeId> = (0..3).map(|_| el(&mut doc, ol, Tag::Li, "")).collect();
-	doc.flush();
+	doc.update(doc.now);
 	for (i, &li) in items.iter().enumerate() {
 		let marker = generated(&doc, li, PseudoElement::Marker).expect("marker node");
 		assert_eq!(doc.children(li)[0], marker);
@@ -177,11 +177,11 @@ fn ordered_list_markers_number_items_under_a_numeric_text_effect() {
 	}
 	let first = doc.create(Tag::Li);
 	doc.insert_before(ol, first, Some(items[0]));
-	doc.flush();
+	doc.update(doc.now);
 	let marker = generated(&doc, items[2], PseudoElement::Marker).unwrap();
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("4. "));
 	doc.remove(first);
-	doc.flush();
+	doc.update(doc.now);
 	assert_eq!(first_text(&doc, marker).as_deref(), Some("3. "));
 }
 
@@ -207,7 +207,7 @@ fn css_reveal_scene_preserves_pixels_without_relayout() {
 	doc.append(doc.body(), node);
 	doc.set_text(node, "office e\u{301} שלום");
 	let frame = |doc: &mut Document, renderer: &mut gfx::Renderer| {
-		doc.flush();
+		doc.update(doc.now);
 		let scene = doc.scene(&gpu, renderer).clone();
 		renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 240, 64, 1.0, Rgba::WHITE)
 	};
@@ -261,7 +261,7 @@ fn retained_text_paint_follows_its_current_glyph_effect_owner() {
 	// An unrelated owner, so the first paint resolves the label's (none).
 	doc.set_glyph_effects(other, &[gfx::GlyphEffect::default()]);
 	let mut shows = |doc: &mut Document| {
-		doc.flush();
+		doc.update(doc.now);
 		let scene = doc.scene(&gpu, &mut renderer).clone();
 		let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 240, 96, 1.0, Rgba::WHITE);
 		image.pixels.iter().any(|pixel| *pixel != Rgba8([255; 4]))

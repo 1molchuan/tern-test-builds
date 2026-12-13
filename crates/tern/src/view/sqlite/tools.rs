@@ -24,12 +24,12 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem, TextField,
-	ToastLevel, form,
+	CheckAction, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldAction,
+	FieldHandle, MenuItem, TextField, ToastLevel, form,
 };
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, ui};
+use stencil_ui::{Document, Tag, ui};
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{Reload, SqliteView, execute, project, structure};
@@ -177,7 +177,10 @@ fn queue(
 /// Takes block `id`'s finished jobs: toasts, status, schema, follow-ups;
 /// whether any landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return false;
 	};
 	let mut landed = Vec::new();
@@ -200,7 +203,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		};
 		let result = match (reply, &task.then) {
 			(Reply::Landed(done), _) => {
-				view.status = done.status;
+				view.set_status(done.status);
 				if let Some(schema) = done.schema {
 					view.set_schema(schema);
 				}
@@ -256,7 +259,9 @@ fn follow(app: &mut Tern, id: u64, then: Then) {
 
 /// The block's view when its database is open.
 fn open_view(app: &mut Tern, id: u64) -> Option<&mut SqliteView> {
-	app.stage.sqlite_mut(id).filter(|v| v.is_open())
+	app.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.is_open())
 }
 
 // ── Compact Database ─────────────────────────────────────────────────
@@ -275,49 +280,66 @@ fn schemata(view: &SqliteView) -> Vec<String> {
 /// chosen; a warning that pending changes get written while there are
 /// any.
 pub fn compact(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	let (root, dirty, names) = (view.root, view.status.dirty, schemata(view));
 	close_dialogs(app, id);
-	let handle = Dialog::<Tern>::new(tr!("sqlite.tools.compact_database"))
+	let handle = Dialog::new(tr!("sqlite.tools.compact_database"))
 		.subtitle(tr!("sqlite.tools.vacuum_rebuilds_each_file_reclaiming_free_space"))
 		.icon(Icon::Database)
 		.size(DialogSize::Sm)
-		.primary(tr!("sqlite.tools.compact"), move |app: &mut Tern| compact_run(app, id))
-		.on_close(move |app: &mut Tern| {
-			if let Some(v) = app.stage.sqlite_mut(id) {
-				v.structure.tools.vacuum = None;
-			}
+		.primary(tr!("sqlite.tools.compact"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| compact_run(app, id));
+		})
+		.on_close(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				if let Some(v) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
+					v.structure.tools.vacuum = None;
+				}
+			});
 		})
 		.open(&mut app.ui, root);
 	let ui = &mut app.ui;
 	if dirty {
-		ui!(ui, handle.body =>
+		let note = ui.create(Tag::Div);
+		ui.append(handle.body, note);
+		ui!(patch ui, note =>
 			<div class="sq-note warn"><i:warn/><span>{tr!("sqlite.tools.compacting_writes_all_your_pending_changes_first")}</span></div>
 		);
 	}
 	let rows = form::section(ui, handle.body, Some(&tr!("sqlite.tools.databases_to_compact")));
-	let list =
-		ui!(ui, rows => <div class="sq-checks" role="group" aria-label={tr!("sqlite.tools.databases_to_compact")}/>).root;
+	let list = ui.create(Tag::Div);
+	ui.append(rows, list);
+	ui!(patch ui, list => <div class="sq-checks" role="group" aria-label={tr!("sqlite.tools.databases_to_compact")}/>);
 	let mut picks = Vec::new();
 	for name in names {
 		let label = match name.as_str() {
 			"temp" => String::from("temp (temporary objects)"),
 			other => other.to_owned(),
 		};
-		let check = Component::mount(
-			Checkbox::<Tern>::default()
-				.label(label)
-				.checked(name == "main")
-				.on_change(move |app: &mut Tern, _| compact_changed(app, id)),
-			ui,
-			list,
-		);
+		let check = Checkbox::<()>::default()
+			.label(label)
+			.checked(name == "main")
+			.render(ui, list);
+		ui.on_action(check.root, move |doc, _: &CheckAction| {
+			crate::view::defer(doc, move |app| compact_changed(app, id));
+			true
+		});
 		picks.push((name, check));
 	}
 	handle.focus_first(ui);
-	if let Some(v) = app.stage.sqlite_mut(id) {
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		v.structure.tools.vacuum = Some(Vacuum { handle, picks });
 	}
 	app.render();
@@ -327,7 +349,7 @@ pub fn compact(app: &mut Tern, id: u64) {
 fn compact_picks(app: &Tern, id: u64) -> Vec<String> {
 	let Some(v) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.structure.tools.vacuum.as_ref())
 	else {
 		return Vec::new();
@@ -344,7 +366,7 @@ fn compact_changed(app: &mut Tern, id: u64) {
 	let any = !compact_picks(app, id).is_empty();
 	if let Some(handle) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.structure.tools.vacuum.as_ref())
 		.map(|v| v.handle)
 	{
@@ -379,7 +401,10 @@ fn compact_run(app: &mut Tern, id: u64) {
 
 /// Closes the tools' open dialogs in block `id`.
 fn close_dialogs(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let t = &mut view.structure.tools;
@@ -431,7 +456,7 @@ pub fn optimize(app: &mut Tern, id: u64) {
 pub fn row_counts(app: &mut Tern, id: u64) {
 	let Some(sql) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.filter(|v| v.is_open())
 		.map(|v| structure::row_counts_sql(&v.schema))
 	else {
@@ -533,36 +558,50 @@ pub fn attach_path(app: &mut Tern, id: u64, path: &Path) {
 	let (root, dirty) = (view.root, view.status.dirty);
 	close_dialogs(app, id);
 	let alias = default_alias(path);
-	let handle = Dialog::<Tern>::new(tr!("sqlite.tools.attach_database"))
+	let handle = Dialog::new(tr!("sqlite.tools.attach_database"))
 		.subtitle(crate::session::display_path(path))
 		.icon(Icon::Database)
 		.size(DialogSize::Sm)
-		.primary(tr!("sqlite.tools.attach"), move |app: &mut Tern| attach_run(app, id))
-		.on_close(move |app: &mut Tern| {
-			if let Some(v) = app.stage.sqlite_mut(id) {
-				v.structure.tools.attach = None;
-			}
+		.primary(tr!("sqlite.tools.attach"), move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| attach_run(app, id));
+		})
+		.on_close(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| {
+				if let Some(v) = app
+					.stage
+					.registered_mut::<crate::view::sqlite::SqliteView>(id)
+				{
+					v.structure.tools.attach = None;
+				}
+			});
 		})
 		.open(&mut app.ui, root);
 	let ui = &mut app.ui;
 	let rows = form::section(ui, handle.body, None);
 	let row = form::row(ui, rows, &tr!("sqlite.tools.name"));
-	let field = Component::mount(
-		TextField::<Tern>::default()
-			.spellcheck(false)
-			.value(alias)
-			.on_input(move |app: &mut Tern, _| attach_changed(app, id)),
-		ui,
-		row.control,
-	);
+	let field = TextField::<()>::default()
+		.spellcheck(false)
+		.value(alias)
+		.render(ui, row.control);
+	ui.on_action(field.root, move |doc, act: &FieldAction| {
+		if matches!(act, FieldAction::Input(_)) {
+			crate::view::defer(doc, move |app| attach_changed(app, id));
+		}
+		true
+	});
 	form::help(ui, rows, &tr!("sqlite.tools.the_name_sql_reaches_its_tables_by"));
 	if dirty {
-		ui!(ui, handle.body =>
+		let note = ui.create(Tag::Div);
+		ui.append(handle.body, note);
+		ui!(patch ui, note =>
 			<div class="sq-note warn"><i:warn/><span>{tr!("sqlite.tools.your_pending_changes_are_written_first_sqlite")}</span></div>
 		);
 	}
 	field.focus(ui);
-	if let Some(v) = app.stage.sqlite_mut(id) {
+	if let Some(v) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		v.structure.tools.attach = Some(Attach { handle, field, path: path.to_path_buf() });
 	}
 	attach_changed(app, id);
@@ -586,7 +625,7 @@ fn alias_problem(view: &SqliteView, alias: &str) -> Option<std::borrow::Cow<'sta
 
 /// The Attach dialog's name changed: Attach needs a free name.
 fn attach_changed(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(a) = &view.structure.tools.attach else {
@@ -605,7 +644,7 @@ fn attach_changed(app: &mut Tern, id: u64) {
 fn attach_run(app: &mut Tern, id: u64) {
 	let Some(field) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.structure.tools.attach.as_ref())
 		.map(|a| a.field)
 	else {
@@ -690,12 +729,14 @@ fn detach_now(app: &mut Tern, id: u64, alias: &str) {
 
 /// The attached databases of block `id` (not `main`, not `temp`).
 fn attached(app: &Tern, id: u64) -> Vec<String> {
-	app.stage.sqlite(id).map_or_default(|v| {
-		schemata(v)
-			.into_iter()
-			.filter(|n| n != "main" && n != "temp")
-			.collect()
-	})
+	app.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map_or_default(|v| {
+			schemata(v)
+				.into_iter()
+				.filter(|n| n != "main" && n != "temp")
+				.collect()
+		})
 }
 
 // ── Drop options ─────────────────────────────────────────────────────
@@ -730,10 +771,12 @@ fn drop_chord(app: &mut Tern, chord: Chord) {
 
 /// DB4S's Clipboard/Drop options as menu rows: what a drop or copy
 /// writes (one of three), qualified and quoted names.
-pub fn drop_items(app: &Tern) -> Vec<MenuItem<Tern>> {
+pub fn drop_items(app: &Tern) -> Vec<MenuItem> {
 	let d = app.session.settings.sqlite.drop;
 	let row = |chord: Chord, label: &str| {
-		MenuItem::new(label).on_click(move |app: &mut Tern| drop_chord(app, chord))
+		MenuItem::new(label).on_click(move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| drop_chord(app, chord))
+		})
 	};
 	vec![
 		MenuItem::section(tr!("sqlite.tools.dropped_or_copied")),
@@ -750,13 +793,7 @@ pub fn drop_items(app: &Tern) -> Vec<MenuItem<Tern>> {
 // ── Menus, chords, state ─────────────────────────────────────────────
 
 /// A menu row running tools `chord` in block `id`.
-fn chord_row(
-	chord: Chord,
-	label: &str,
-	icon: Option<Icon>,
-	enabled: bool,
-	id: u64,
-) -> MenuItem<Tern> {
+fn chord_row(chord: Chord, label: &str, icon: Option<Icon>, enabled: bool, id: u64) -> MenuItem {
 	let caps = keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Tools(chord)));
 	let mut item = MenuItem::new(label)
 		.sub(crate::view::menus::chord(&caps))
@@ -764,12 +801,17 @@ fn chord_row(
 	if let Some(icon) = icon {
 		item = item.lead(icon);
 	}
-	item.on_click(move |app: &mut Tern| run_chord(app, id, chord))
+	item.on_click(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| run_chord(app, id, chord))
+	})
 }
 
 /// The ⋯ Database menu's Attach database… row.
-pub fn attach_item(app: &Tern, id: u64) -> MenuItem<Tern> {
-	let open = app.stage.sqlite(id).is_some_and(SqliteView::is_open);
+pub fn attach_item(app: &Tern, id: u64) -> MenuItem {
+	let open = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(SqliteView::is_open);
 	chord_row(
 		Chord::Attach,
 		&tr!("sqlite.tools.attach_database_2"),
@@ -780,15 +822,18 @@ pub fn attach_item(app: &Tern, id: u64) -> MenuItem<Tern> {
 }
 
 /// The ⋯ Database menu's Detach ▸ submenu: each attached database.
-pub fn detach_item(app: &Tern, id: u64) -> MenuItem<Tern> {
+pub fn detach_item(app: &Tern, id: u64) -> MenuItem {
 	let names = attached(app, id);
-	let items: Vec<MenuItem<Tern>> = names
+	let items: Vec<MenuItem> = names
 		.iter()
 		.map(|n| {
 			let alias = n.clone();
 			MenuItem::new(n.clone())
 				.lead(Icon::Database)
-				.on_click(move |app: &mut Tern| detach(app, id, &alias))
+				.on_click(move |doc: &mut Document| {
+					let alias = alias.clone();
+					crate::view::defer(doc, move |app| detach(app, id, &alias));
+				})
 		})
 		.collect();
 	if items.is_empty() {
@@ -801,8 +846,8 @@ pub fn detach_item(app: &Tern, id: u64) -> MenuItem<Tern> {
 }
 
 /// The ⋯ Database menu's Tools ▸ submenu (DB4S's Tools menu).
-pub fn tools_menu(app: &Tern, id: u64) -> MenuItem<Tern> {
-	let view = app.stage.sqlite(id);
+pub fn tools_menu(app: &Tern, id: u64) -> MenuItem {
+	let view = app.stage.registered::<crate::view::sqlite::SqliteView>(id);
 	let open = view.is_some_and(SqliteView::is_open);
 	let writable = view.is_some_and(SqliteView::writable);
 	MenuItem::submenu(tr!("sqlite.tools.tools"), vec![
@@ -911,17 +956,24 @@ fn detach_menu(app: &mut Tern, id: u64) {
 			detach(app, id, &only);
 		},
 		_ => {
-			let Some(root) = app.stage.sqlite(id).map(|v| v.root) else {
+			let Some(root) = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.map(|v| v.root)
+			else {
 				return;
 			};
-			let r = app.ui.rect(root);
+			let r = app.ui.rect(root).raw();
 			let items = names
 				.into_iter()
 				.map(|n| {
 					let alias = n.clone();
 					MenuItem::new(n)
 						.lead(Icon::Database)
-						.on_click(move |app: &mut Tern| detach(app, id, &alias))
+						.on_click(move |doc: &mut Document| {
+							let alias = alias.clone();
+							crate::view::defer(doc, move |app| detach(app, id, &alias));
+						})
 				})
 				.collect();
 			let z = crate::view::zoom::factor(app);
@@ -1082,7 +1134,10 @@ impl Script {
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |what: &str| CommandError::Failed(what.to_owned());
 		let run_ready = |app: &mut Tern, chord: Chord| {
-			let ready = app.stage.sqlite(id).is_some_and(|v| applies(app, v, chord));
+			let ready = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.is_some_and(|v| applies(app, v, chord));
 			if !ready {
 				return Err(failed(&tr!(
 					"sqlite.tools.value_can_t_run_now",
@@ -1098,7 +1153,7 @@ impl Script {
 			Self::Pick(schema, on) => {
 				let check = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.structure.tools.vacuum.as_ref())
 					.and_then(|v| v.picks.iter().find(|(n, _)| n == schema).map(|(_, c)| *c))
 					.ok_or_else(|| failed(&tr!("sqlite.tools.no_compact_dialog_lists_that_schema")))?;
@@ -1108,7 +1163,7 @@ impl Script {
 			Self::Alias(name) => {
 				let field = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.and_then(|v| v.structure.tools.attach.as_ref())
 					.map(|a| a.field)
 					.ok_or_else(|| failed(&tr!("sqlite.tools.the_attach_dialog_isn_t_open")))?;
@@ -1118,7 +1173,7 @@ impl Script {
 			Self::Ok => {
 				let t = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.map(|v| (v.structure.tools.vacuum.is_some(), v.structure.tools.attach.is_some()));
 				match t {
 					Some((true, _)) => compact_run(app, id),
@@ -1142,7 +1197,7 @@ impl Script {
 			Self::SaveDatabaseAs(path) => {
 				let ready = app
 					.stage
-					.sqlite(id)
+					.registered::<crate::view::sqlite::SqliteView>(id)
 					.is_some_and(|v| applies(app, v, Chord::SaveDatabaseAs));
 				if !ready {
 					return Err(failed(&tr!("sqlite.tools.save_database_as_can_t_run_now")));

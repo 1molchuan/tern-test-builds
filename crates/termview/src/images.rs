@@ -7,7 +7,7 @@ use std::sync::Arc;
 use stencil_hash::HashMap;
 use stencil_term::{CellSize, PlacementView};
 use stencil_ui::{
-	ImageKey, Ui,
+	Document, ImageKey, NodeId,
 	color::{PremulRgba8, Rgba8},
 	gfx::{self, ImageData, ImageFormat},
 };
@@ -47,9 +47,10 @@ impl Uploads {
 	/// The pictures for `layers` on cells of `m` (the screen counts in
 	/// `cell` pixels), row `r` drawn `tops[r]` px down. Uploads frames not
 	/// shown before and releases the ones no longer shown.
-	pub fn pictures<A: 'static>(
+	pub fn pictures(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
+		owner: NodeId,
 		layers: &[PlacementView],
 		cell: CellSize,
 		m: Metrics,
@@ -78,7 +79,7 @@ impl Uploads {
 				kept.insert(id, entry);
 				key
 			} else {
-				let key = upload(ui, view);
+				let key = upload(doc, owner, view);
 				kept.insert(id, Upload { _pixels: Arc::clone(&view.pixels), key });
 				key
 			};
@@ -88,7 +89,7 @@ impl Uploads {
 		if evicted != 0 {
 			tracing::debug!(count = evicted, "terminal image uploads evicted");
 			for (_, old) in self.0.drain() {
-				ui.remove_image(old.key);
+				doc.release_image_for(owner, old.key);
 			}
 		}
 		self.0 = kept;
@@ -97,7 +98,7 @@ impl Uploads {
 }
 
 /// Uploads the current frame of `view`'s image, premultiplied.
-fn upload<A: 'static>(ui: &mut Ui<A>, view: &PlacementView) -> ImageKey {
+fn upload(doc: &mut Document, owner: NodeId, view: &PlacementView) -> ImageKey {
 	let _span = tracing::debug_span!("grid_image_upload", bytes = view.pixels.len()).entered();
 	tracing::debug!(
 		id = view.image_internal_id,
@@ -113,7 +114,7 @@ fn upload<A: 'static>(ui: &mut Ui<A>, view: &PlacementView) -> ImageKey {
 		.iter()
 		.map(|&p| Rgba8(p).premultiply())
 		.collect();
-	ui.add_image(ImageData {
+	doc.add_image_for(owner, ImageData {
 		width:  view.image_width,
 		height: view.image_height,
 		format: ImageFormat::Rgba8Premul,

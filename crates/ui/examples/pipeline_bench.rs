@@ -368,7 +368,7 @@ struct PaintedRow {
 impl Painted for PaintedRow {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		self.painted.set(self.painted.get() + 1);
-		let c = cx.content;
+		let c = cx.content.raw();
 		let bar = gfx::Paint::Solid(Rgba::new(0.85, 0.87, 0.92, 1.0));
 		let mark = gfx::Paint::Solid(Rgba::new(0.23, 0.42, 1.0, 1.0));
 		cx.scene.fill(

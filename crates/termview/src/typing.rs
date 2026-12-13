@@ -2,7 +2,7 @@
 //! `keydown` ([`keydown`]) and `input` handlers.
 //!
 //! Input the host holds back from a program not ready for it
-//! ([`TermHost::grid_holds`]: Tern's agent still starting) stays in the grid
+//! ([`TermPolicy::holds`]: Tern's agent still starting) stays in the grid
 //! in typing order ([`Held`]), and everything typed after it too, so nothing
 //! overtakes it. The text draws at the cursor as an IME composition does.
 //! It goes to the program as it would have, keys encoded as the program
@@ -17,7 +17,7 @@ use super::*;
 
 impl Grid {
 	/// Whether the grid's input has keyboard focus.
-	pub fn focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn focused(&self, ui: &Document) -> bool {
 		ui.focused() == Some(self.typing.input)
 	}
 
@@ -31,7 +31,7 @@ impl Grid {
 
 	/// Gives the grid keyboard focus (none for a keyless grid,
 	/// [`Grid::set_keyless`]).
-	pub fn focus<A: 'static>(&mut self, ui: &mut Ui<A>) {
+	pub fn focus(&mut self, ui: &mut Document) {
 		if self.typing.keyless {
 			return;
 		}
@@ -74,9 +74,9 @@ impl Grid {
 	/// terminal's return to the live end for any input
 	/// ([`Terminal::write`]), and scrolls a field's caret scrolled out of
 	/// view back into it.
-	fn send_typed<A: 'static>(
+	fn send_typed(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Document,
 		term: &mut Terminal,
 		sending: bool,
 		send: impl FnOnce(&mut Terminal),
@@ -98,7 +98,7 @@ impl Grid {
 	/// Back to the live end for text the host sends the program for the
 	/// user (a paste, dropped or picked paths), as typing goes: the view
 	/// stays put while the docked composer has the keys.
-	pub fn show_input<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+	pub fn show_input(&mut self, ui: &mut Document, term: &mut Terminal) {
 		if !self.editor.composer {
 			self.scroll_to_end(ui, term);
 		}
@@ -108,7 +108,7 @@ impl Grid {
 	/// `text:` bindings: ⌘⌫ as `^U`), as a typed key goes: the view follows
 	/// the live end ([`Grid::send_typed`]), the echo predictor takes them as
 	/// a keystroke it can't guess, and the cursor stops blinking.
-	pub fn type_bytes<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, bytes: &[u8]) {
+	pub fn type_bytes(&mut self, ui: &mut Document, term: &mut Terminal, bytes: &[u8]) {
 		self
 			.typing
 			.predict
@@ -153,7 +153,7 @@ impl Grid {
 	}
 }
 
-/// Typing a grid holds for its program ([`TermHost::grid_holds`]).
+/// Typing a grid holds for its program ([`TermPolicy::holds`]).
 #[derive(Clone, Debug)]
 pub enum Held {
 	/// Text typed or committed by an input method.
@@ -170,7 +170,7 @@ pub enum Held {
 }
 
 impl Held {
-	/// What it is to the host as it goes ([`TermHost::grid_sending`]).
+	/// What it is to the host as it goes ([`TermPolicy::sending`]).
 	const fn sending(&self) -> Sending<'_> {
 		match self {
 			Self::Text(text) => Sending::Text(text.as_str()),
@@ -186,37 +186,42 @@ fn signals(key: TermKey, mods: Mods) -> bool {
 	mods == Mods::CTRL && matches!(key, TermKey::Char('c' | 'd' | 'z' | '\\'))
 }
 
-/// Takes `input` (a key's US key `base`) for grid `id`'s program before it
+/// Takes `input` (a key's US key `base`) for grid `root`'s program before it
 /// goes: holds it while the grid holds anything (so it never overtakes what
-/// waits) or the host holds it ([`TermHost::grid_holds`]); Ctrl+C over held
+/// waits) or the host holds it ([`TermPolicy::holds`]); Ctrl+C over held
 /// typing discards it. A paste and the other keys that signal go on, after
 /// what was held ([`release_held`]). True when it does not go on now.
-fn hold<A: TermHost>(app: &mut A, id: u64, input: Sending<'_>, base: Option<char>) -> bool {
-	let holding = app.grid(id).is_some_and(|g| g.grid.holds());
+fn hold(doc: &mut Document, root: NodeId, input: Sending<'_>, base: Option<char>) -> bool {
+	let holding = doc.state::<GridNode>(root).is_some_and(|n| n.grid.holds());
 	match input {
 		Sending::Key(TermKey::Char('c'), Mods::CTRL) if holding => {
-			if let Some(GridMut { grid, .. }) = app.grid(id) {
-				grid.typing.held.clear();
+			if let Some(node) = doc.state_mut::<GridNode>(root) {
+				node.grid.typing.held.clear();
 			}
 			return true;
 		},
 		Sending::Key(key, mods) if signals(key, mods) => {
-			release_held(app, id);
+			release_held(doc, root);
 			return false;
 		},
 		Sending::Paste(_) => {
-			release_held(app, id);
+			release_held(doc, root);
 			return false;
 		},
 		Sending::Text(_) | Sending::Key(..) => {},
 	}
-	if !holding && !app.grid_holds(id, input) {
+	if !holding
+		&& !policy(doc, root)
+			.holds
+			.as_ref()
+			.is_some_and(|f| f(doc, root, input))
+	{
 		return false;
 	}
-	let Some(GridMut { grid, .. }) = app.grid(id) else {
+	let Some(node) = doc.state_mut::<GridNode>(root) else {
 		return false;
 	};
-	let held = &mut grid.typing.held;
+	let held = &mut node.grid.typing.held;
 	match input {
 		Sending::Text(text) => match held.back_mut() {
 			Some(Held::Text(line)) => line.push_str(text),
@@ -228,89 +233,105 @@ fn hold<A: TermHost>(app: &mut A, id: u64, input: Sending<'_>, base: Option<char
 	true
 }
 
-/// Draws grid `id` after its held typing changed ([`hold`]): the text shows
+/// Draws grid `root` after its held typing changed ([`hold`]): the text shows
 /// at the cursor.
-fn show_held<A: TermHost>(app: &mut A, id: u64) {
-	if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
-		grid.cursor.epoch = ui.now;
-		grid.draw(ui, term);
-		grid.blink(ui, false);
-	}
-	app.grid_typed(id);
+fn show_held(doc: &mut Document, root: NodeId) {
+	lend(doc, root, |grid, ui, term| {
+		if let Some(term) = term {
+			grid.cursor.epoch = ui.now;
+			grid.draw(ui, term);
+			grid.blink(ui, false);
+		}
+	});
+	doc.emit(root, TermAction::Typed);
 }
 
-/// Sends `held` to grid `id`'s program as it would have gone when typed:
-/// through [`TermHost::grid_sending`], keys encoded as the program reads
+/// Sends `held` to grid `root`'s program as it would have gone when typed:
+/// through [`TermPolicy::sending`], keys encoded as the program reads
 /// them now; false when the program is gone.
-fn send_held<A: TermHost>(app: &mut A, id: u64, held: &Held) -> bool {
-	app.grid_sending(id, held.sending());
-	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
-		return false;
-	};
-	match held {
-		Held::Text(text) => grid.send_typed(ui, term, false, |term| term.write(text.as_bytes())),
-		&Held::Key { key, mods, base } => {
-			let sending = key == TermKey::Enter && mods == Mods::EMPTY;
-			grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
-		},
+fn send_held(doc: &mut Document, root: NodeId, held: &Held) -> bool {
+	if let Some(f) = policy(doc, root).sending.as_ref() {
+		f(doc, root, held.sending());
 	}
-	true
+	let mut ok = false;
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
+			return;
+		};
+		match held {
+			Held::Text(text) => {
+				grid.send_typed(ui, term, false, |term| term.write(text.as_bytes()));
+			},
+			&Held::Key { key, mods, base } => {
+				let sending = key == TermKey::Enter && mods == Mods::EMPTY;
+				grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
+			},
+		}
+		ok = true;
+	});
+	ok
 }
 
-/// Redraws grid `id` after held typing went to its program: what is left
+/// Redraws grid `root` after held typing went to its program: what is left
 /// shows at the cursor, and the echo predictor guesses nothing of it.
-fn sent_held<A: TermHost>(app: &mut A, id: u64) {
-	if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
-		grid
-			.typing
-			.predict
-			.key(predict::Stroke::Other, term.screen(), ui.now);
-		grid.draw(ui, term);
-	}
+fn sent_held(doc: &mut Document, root: NodeId) {
+	lend(doc, root, |grid, ui, term| {
+		if let Some(term) = term {
+			grid
+				.typing
+				.predict
+				.key(predict::Stroke::Other, term.screen(), ui.now);
+			grid.draw(ui, term);
+		}
+	});
 }
 
-/// Sends grid `id`'s program the held typing the host lets go.
+/// Sends grid `root`'s program the held typing the host lets go.
 ///
-/// [`TermHost::grid_holds`] is asked of each, oldest first, up to the first
+/// [`TermPolicy::holds`] is asked of each, oldest first, up to the first
 /// it still holds. Hosts call it when what they wait on may have come
 /// (Tern: after every frame).
-pub fn release_ready<A: TermHost>(app: &mut A, id: u64) {
+pub fn release_ready(doc: &mut Document, root: NodeId) {
 	let mut sent = false;
-	while let Some(first) = app
-		.grid(id)
-		.and_then(|g| g.grid.typing.held.front().cloned())
+	while let Some(first) = doc
+		.state::<GridNode>(root)
+		.and_then(|n| n.grid.typing.held.front().cloned())
 	{
-		if app.grid_holds(id, first.sending()) {
+		if policy(doc, root)
+			.holds
+			.as_ref()
+			.is_some_and(|f| f(doc, root, first.sending()))
+		{
 			break;
 		}
-		if let Some(GridMut { grid, .. }) = app.grid(id) {
-			grid.typing.held.pop_front();
+		if let Some(node) = doc.state_mut::<GridNode>(root) {
+			node.grid.typing.held.pop_front();
 		}
 		sent = true;
-		if !send_held(app, id, &first) {
+		if !send_held(doc, root, &first) {
 			return;
 		}
 	}
 	if sent {
-		sent_held(app, id);
+		sent_held(doc, root);
 	}
 }
 
-/// Sends grid `id`'s program all the typing it held, in typing order.
+/// Sends grid `root`'s program all the typing it held, in typing order.
 ///
 /// Whether or not the host still holds it: ahead of input that would
 /// overtake it, such as a paste or a keybind's bytes the host sends itself.
-pub fn release_held<A: TermHost>(app: &mut A, id: u64) {
-	let held = match app.grid(id) {
-		Some(GridMut { grid, .. }) if grid.holds() => mem::take(&mut grid.typing.held),
+pub fn release_held(doc: &mut Document, root: NodeId) {
+	let held = match doc.state_mut::<GridNode>(root) {
+		Some(node) if node.grid.holds() => mem::take(&mut node.grid.typing.held),
 		_ => return,
 	};
 	for h in &held {
-		if !send_held(app, id, h) {
+		if !send_held(doc, root, h) {
 			return;
 		}
 	}
-	sent_held(app, id);
+	sent_held(doc, root);
 }
 
 /// The input's keydown: sends terminal keys (consuming them so the app's
@@ -320,19 +341,21 @@ pub fn release_held<A: TermHost>(app: &mut A, id: u64) {
 /// Without a running program every key is left to the app.
 ///
 /// A host whose own control inside a surface holds the keyboard over grid
-/// `id` (Tern's chat tray) passes the keys it leaves through here: a key
+/// `root` (Tern's chat tray) passes the keys it leaves through here: a key
 /// that went to the program, or to the text input, comes back stopped, and
 /// the host gives the input the keyboard back for what follows.
-pub fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(pressed) = ev.key_press() else {
 		return;
 	};
-	if app.grid_keeps(&pressed) {
+	let p = policy(doc, root);
+	if p.keeps.as_ref().is_some_and(|f| f(doc, root, &pressed)) {
 		return;
 	}
-	let pages = app.grid_pages(id);
-	let press = {
-		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+	let pages = p.pages.as_ref().is_some_and(|f| f(doc, root));
+	let mut computed_press = None;
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
 			return;
 		};
 		let composing = ui.node(grid.typing.input).input().preedit().is_some();
@@ -350,87 +373,101 @@ pub fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			}
 		});
 		let kitty = term.screen().key_flags() != 0;
-		let press = press(grid.options.keyboard, &pressed, composing, option, kitty);
-		if pages || term.screen().at_prompt() {
-			page_scrollback(press)
+		let p = press(grid.options.keyboard, &pressed, composing, option, kitty);
+		computed_press = Some(if pages || term.screen().at_prompt() {
+			page_scrollback(p)
 		} else {
-			press
-		}
-	};
-	if let Press::Send(key, mods) = press {
-		if hold(app, id, Sending::Key(key, mods), pressed.us_char()) {
-			ev.prevent();
-			ev.stop();
-			show_held(app, id);
-			return;
-		}
-		app.grid_sending(id, Sending::Key(key, mods));
-	}
-	let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
+			p
+		});
+	});
+	let Some(press) = computed_press else {
 		return;
 	};
-	let typed = !matches!(press, Press::Copy);
-	match press {
-		Press::App => return,
-		Press::Text => {
+	if let Press::Send(key, mods) = press {
+		if hold(doc, root, Sending::Key(key, mods), pressed.us_char()) {
+			ev.prevent();
 			ev.stop();
+			show_held(doc, root);
 			return;
-		},
-		Press::Copy => {
-			if !grid.copy(ui, term.as_deref()) {
+		}
+		if let Some(f) = policy(doc, root).sending.as_ref() {
+			f(doc, root, Sending::Key(key, mods));
+		}
+	}
+	let typed = !matches!(press, Press::Copy);
+	let mut handled = false;
+	let mut stop_only = false;
+	lend(doc, root, |grid, ui, mut term| {
+		match press {
+			Press::App => return,
+			Press::Text => {
+				stop_only = true;
 				return;
-			}
-		},
-		Press::Send(key, mods) => {
-			if let Some(term) = term.as_deref_mut() {
-				grid
-					.typing
-					.predict
-					.key(stroke(key, mods), term.screen(), ui.now);
-				// A plain Return follows the live end even from the
-				// composer: sending brings the reply into view, like a chat.
-				let sending = key == TermKey::Enter && mods == Mods::EMPTY;
-				let base = pressed.us_char();
-				grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
-			}
-		},
-		Press::Page(dir) => {
-			if let Some(term) = term.as_deref_mut() {
-				let screen = term.screen();
-				if screen.alt_screen() {
-					let code = if dir > 0 {
-						TermKey::PageUp
-					} else {
-						TermKey::PageDown
-					};
-					send_key(term, code, Mods::SHIFT, None);
-				} else {
-					let page = i32::from(screen.rows().saturating_sub(1).max(1));
-					grid.scroll_by(ui, term, dir * page);
+			},
+			Press::Copy => {
+				if !grid.copy(ui, term.as_deref()) {
+					return;
 				}
-			}
-		},
+			},
+			Press::Send(key, mods) => {
+				if let Some(term) = term.as_deref_mut() {
+					grid
+						.typing
+						.predict
+						.key(stroke(key, mods), term.screen(), ui.now);
+					// A plain Return follows the live end even from the
+					// composer: sending brings the reply into view, like a chat.
+					let sending = key == TermKey::Enter && mods == Mods::EMPTY;
+					let base = pressed.us_char();
+					grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
+				}
+			},
+			Press::Page(dir) => {
+				if let Some(term) = term.as_deref_mut() {
+					let screen = term.screen();
+					if screen.alt_screen() {
+						let code = if dir > 0 {
+							TermKey::PageUp
+						} else {
+							TermKey::PageDown
+						};
+						send_key(term, code, Mods::SHIFT, None);
+					} else {
+						let page = i32::from(screen.rows().saturating_sub(1).max(1));
+						grid.scroll_by(ui, term, dir * page);
+					}
+				}
+			},
+		}
+		handled = true;
+		grid.cursor.epoch = ui.now;
+		if let Some(term) = term {
+			grid.draw(ui, term);
+		}
+		grid.blink(ui, false);
+	});
+	if stop_only {
+		ev.stop();
+		return;
+	}
+	if !handled {
+		return;
 	}
 	ev.prevent();
 	ev.stop();
-	grid.cursor.epoch = ui.now;
-	if let Some(term) = term {
-		grid.draw(ui, term);
-	}
-	grid.blink(ui, false);
 	if typed {
-		app.grid_typed(id);
+		doc.emit(root, TermAction::Typed);
 	}
 }
 
 /// Whether text the input committed goes to the program as a paste
-/// ([`TermHost::grid_paste`]) rather than as typed: several characters
-/// holding a line break or another control character, which a program
-/// could run as keys. Anything else is typing, an input method's committed
-/// word or dictated sentence too, written at once and so in order with the
-/// keys around it: a paste may reach the program later (one that reads
-/// pastes itself asks for the text first), and a space typed after a word
-/// would land before it.
+/// ([`TermPolicy::custom_paste`] / [`TermAction::Paste`]) rather than as
+/// typed: several characters holding a line break or another control
+/// character, which a program could run as keys. Anything else is typing,
+/// an input method's committed word or dictated sentence too, written at
+/// once and so in order with the keys around it: a paste may reach the
+/// program later (one that reads pastes itself asks for the text first),
+/// and a space typed after a word would land before it.
 pub fn commits_as_paste(text: &str) -> bool {
 	let mut chars = text.chars();
 	chars.next().is_some() && chars.next().is_some() && text.contains(char::is_control)
@@ -439,18 +476,15 @@ pub fn commits_as_paste(text: &str) -> bool {
 /// The input's `input`: writes what the text input committed (typed text
 /// as is, several characters with a line break or control character as a
 /// paste, [`commits_as_paste`]) and empties it.
-pub fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
-	let text = {
-		let Some(GridMut { ui, .. }) = app.grid(id) else {
-			return;
-		};
-		let text = ui.input_value(ev.target).to_owned();
-		if text.is_empty() {
-			return;
-		}
-		ui.set_input_value(ev.target, "");
-		text
-	};
+pub fn input(doc: &mut Document, root: NodeId, ev: &Event) {
+	if doc.state::<GridNode>(root).is_none() {
+		return;
+	}
+	let text = doc.input_value(ev.target).to_owned();
+	if text.is_empty() {
+		return;
+	}
+	doc.set_input_value(ev.target, "");
 	let sending = if commits_as_paste(&text) {
 		Sending::Paste(&text)
 	} else {
@@ -458,20 +492,21 @@ pub fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	};
 	// Before the host's own editing: text typed while something is held
 	// waits behind it.
-	if hold(app, id, sending, None) {
-		show_held(app, id);
+	if hold(doc, root, sending, None) {
+		show_held(doc, root);
 		return;
 	}
-	if app.grid_text(id, &text) {
+	let p = policy(doc, root);
+	if p.take_text.as_ref().is_some_and(|f| f(doc, root, &text)) {
 		return;
 	}
-	app.grid_sending(id, sending);
-	let pasted = {
-		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
-			return;
-		};
+	if let Some(f) = p.sending.as_ref() {
+		f(doc, root, sending);
+	}
+	let custom_paste = p.custom_paste;
+	let mut pasted = false;
+	let ran = lend(doc, root, |grid, ui, term| {
 		grid.cursor.epoch = ui.now;
-		let mut pasted = false;
 		if let Some(term) = term {
 			let mut chars = text.chars();
 			let typed = match (chars.next(), chars.next()) {
@@ -480,22 +515,27 @@ pub fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 			};
 			grid.typing.predict.key(typed, term.screen(), ui.now);
 			if commits_as_paste(&text) {
-				pasted = true;
+				if custom_paste {
+					pasted = true;
+				} else {
+					term.paste(&text, Vec::new());
+					grid.show_input(ui, term);
+					grid.draw(ui, term);
+				}
 			} else {
 				grid.send_typed(ui, term, false, |term| term.write(text.as_bytes()));
 				grid.draw(ui, term);
 			}
 		}
 		grid.blink(ui, false);
-		pasted
-	};
-	if pasted {
-		app.grid_paste(id, &text);
-		if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
-			grid.draw(ui, term);
-		}
+	});
+	if !ran {
+		return;
 	}
-	app.grid_typed(id);
+	if pasted {
+		doc.emit(root, TermAction::Paste(text));
+	}
+	doc.emit(root, TermAction::Typed);
 }
 
 /// What a key sent to the program means to the echo predictor.

@@ -13,7 +13,7 @@ use crate::{
 /// elements with a `tabindex` attribute.
 pub(super) fn focusable(doc: &Document, node: NodeId) -> bool {
 	let n = doc.node(node);
-	if n.pseudo.is_some() {
+	if n.pseudo.is_some() || !doc.layer_allows(node) {
 		return false;
 	}
 	match n.tag() {
@@ -151,19 +151,48 @@ pub(super) fn set_focus(doc: &mut Document, node: Option<NodeId>, kind: FocusTyp
 	}
 }
 
-/// Focusable elements in sequential navigation order: positive `tabindex`
-/// ascending, then tree order; skips `tabindex < 0`, disabled controls,
-/// `inert` subtrees and unrendered elements. With `from` (an element out of
-/// that order, such as a `tabindex="-1"` row), also where it sits: the
-/// index in the order of the first `tabindex="0"` element after it in tree
-/// order (its descendants first), the order's length when none follows.
-fn tab_order(doc: &Document, from: Option<NodeId>) -> (Vec<NodeId>, Option<usize>) {
+/// [`Document::set_focus_boundary`]'s flag in `Node::layer_flags`.
+const BOUNDARY: u8 = 16;
+
+/// Whether sequential navigation stays inside `node` while focus is in it:
+/// a declared focus boundary, or the root of an active layer that owns the
+/// window's keyboard navigation ([`crate::top_layer::KeyScope::Local`]).
+/// A window-modal layer confines it to its band besides
+/// ([`Document::layer_allows`]).
+fn boundary(doc: &Document, node: NodeId) -> bool {
+	doc.focus_boundary(node) || doc.layer_scopes_keys(node)
+}
+
+impl Document {
+	/// Whether `node` was declared a focus boundary
+	/// ([`Self::set_focus_boundary`]).
+	pub(crate) fn focus_boundary(&self, node: NodeId) -> bool {
+		self.node(node).layer_flags & BOUNDARY != 0
+	}
+}
+
+/// Where sequential navigation runs: the innermost boundary around focus,
+/// else the document.
+fn scope(doc: &Document) -> NodeId {
+	doc.focused()
+		.and_then(|f| doc.inclusive_ancestors(f).find(|&n| boundary(doc, n)))
+		.unwrap_or_else(|| doc.root())
+}
+
+/// Focusable elements under `root` in sequential navigation order: positive
+/// `tabindex` ascending, then tree order; skips `tabindex < 0`, disabled
+/// controls, `inert` subtrees, unrendered elements and what a window-modal
+/// layer blocks. With `from` (an element out of that order, such as a
+/// `tabindex="-1"` row), also where it sits: the index in the order of the
+/// first `tabindex="0"` element after it in tree order (its descendants
+/// first), the order's length when none follows.
+fn tab_order(doc: &Document, root: NodeId, from: Option<NodeId>) -> (Vec<NodeId>, Option<usize>) {
 	let tabindex = Atom::new("tabindex");
 	let disabled = Atom::new("disabled");
 	let inert = Atom::new("inert");
 	let mut order: Vec<(i32, NodeId)> = Vec::new();
 	let mut zeros_before = None;
-	let mut stack = vec![doc.root()];
+	let mut stack = vec![root];
 	while let Some(node) = stack.pop() {
 		if Some(node) == from {
 			zeros_before = Some(order.iter().filter(|&&(index, _)| index == 0).count());
@@ -188,7 +217,8 @@ fn tab_order(doc: &Document, from: Option<NodeId>) -> (Vec<NodeId>, Option<usize
 			None if control || n.input.edit.is_some() => 0,
 			None => continue,
 		};
-		if index < 0
+		if !doc.layer_allows(node)
+			|| index < 0
 			|| (control && n.attr(disabled).is_some())
 			|| style.is(Property::Visibility, Keyword::Hidden)
 		{
@@ -203,13 +233,14 @@ fn tab_order(doc: &Document, from: Option<NodeId>) -> (Vec<NodeId>, Option<usize
 }
 
 /// Tab / Shift-Tab: focuses the next / previous element in tab order
-/// (wrapping), selecting an `<input>`'s content like a browser (a
+/// (wrapping) within the innermost focus boundary around focus and the
+/// frontmost modal band, selecting an `<input>`'s content like a browser (a
 /// `<textarea>` keeps its selection), and scrolls it into view as little as
 /// needed (sequential focus navigation's "scroll into view if needed").
 /// Returns whether anything is focusable.
 pub(super) fn move_focus(doc: &mut Document, forward: bool) -> bool {
 	let focused = doc.focused();
-	let (order, start) = tab_order(doc, focused);
+	let (order, start) = tab_order(doc, scope(doc), focused);
 	let len = order.len();
 	if len == 0 {
 		return false;
@@ -241,8 +272,8 @@ impl Document {
 	/// other elements unless a pointer pressed or moved focus last with no
 	/// key pressed since (any primary press counts, not only one whose
 	/// default action moves focus). The Focus/Blur events are
-	/// delivered by the next [`crate::Ui::handle_input`] or
-	/// [`crate::Ui::dispatch_pending`].
+	/// delivered by the next [`Document::handle_input`] or
+	/// [`Document::dispatch_pending`].
 	pub fn focus(&mut self, node: NodeId) {
 		if self.contains(node) && focusable(self, node) {
 			crate::visibility::activate(self, node);
@@ -253,6 +284,40 @@ impl Document {
 	/// Removes focus from the focused element (DOM `el.blur()`).
 	pub fn blur(&mut self) {
 		set_focus(self, None, FocusType::Script);
+	}
+
+	/// Moves focus as Tab (`forward`) or Shift-Tab does, for a control that
+	/// takes the key itself (a grid's ⌥Tab out of its cells). Returns
+	/// whether anything took focus.
+	pub fn tab_focus(&mut self, forward: bool) -> bool {
+		move_focus(self, forward)
+	}
+
+	/// What Tab visits under `root`, in sequential navigation order (the
+	/// order [`Self::tab_focus`] walks; from the last style pass, without a
+	/// layout).
+	pub fn tab_stops(&self, root: NodeId) -> Vec<NodeId> {
+		if !self.contains(root) {
+			return Vec::new();
+		}
+		let mut order = tab_order(self, root, None).0;
+		order.retain(|&n| n != root);
+		order
+	}
+
+	/// Keeps Tab and Shift-Tab cycling inside `root` while focus is in it
+	/// (a sheet or bar that holds focus over a terminal that would keep
+	/// every Tab): their keydown stops bubbling at `root`, then moves focus
+	/// among its stops. A window-modal layer needs none: its band confines
+	/// navigation already, and so does a layer owning the keyboard.
+	pub fn set_focus_boundary(&mut self, root: NodeId, on: bool) {
+		if let Some(n) = self.nodes.get_mut(root) {
+			if on {
+				n.layer_flags |= BOUNDARY;
+			} else {
+				n.layer_flags &= !BOUNDARY;
+			}
+		}
 	}
 
 	/// The focused element (DOM `document.activeElement`, `None` for body).

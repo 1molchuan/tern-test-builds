@@ -107,6 +107,8 @@ pub struct WebLook {
 	pub transform:   Option<Mat4>,
 	/// Its uniform scale without a `transform`.
 	pub zoom:        f32,
+	/// Compositor texels per page-box pixel when showing an ordered paint item.
+	pub density:     Option<f32>,
 	/// A running animation or transition on the element or one of its
 	/// ancestors moves or scales it ([`NativeLayer::moving`]): the page is
 	/// in motion this frame.
@@ -140,6 +142,7 @@ impl WebLook {
 			&& self.size == layer.size
 			&& self.transform == layer.transform
 			&& self.zoom == layer.zoom
+			&& self.density == layer.density
 			&& self.moving == layer.moving
 			&& self.page_zoom == layer.page_zoom
 			&& self.radius == layer.radius
@@ -159,6 +162,7 @@ impl WebLook {
 		self.size = layer.size;
 		self.transform = layer.transform;
 		self.zoom = layer.zoom;
+		self.density = layer.density;
 		self.moving = layer.moving;
 		self.page_zoom = layer.page_zoom;
 		self.radius = layer.radius;
@@ -436,6 +440,7 @@ impl Views {
 						size: rect.size(),
 						transform: None,
 						zoom: 1.0,
+						density: None,
 						moving: false,
 						page_zoom: 1.0,
 						radius: Corners::ZERO,
@@ -735,6 +740,7 @@ fn host_look(look: &WebLook, out: &mut WebViewLook) {
 		.transform
 		.map(|m| stencil_math::DMat4::from_cols_array(&m.to_cols_array().map(f)));
 	out.zoom = f(look.zoom);
+	out.density = look.density.map(f);
 	out.moving = look.moving;
 	out.page_zoom = f(look.page_zoom);
 	out.clip = look.clip;
@@ -759,7 +765,7 @@ pub fn place(doc: &mut Document, node: NodeId) -> Option<Rect> {
 	if hidden || !doc.is_attached(node) {
 		return None;
 	}
-	let r = doc.rect(node);
+	let r = doc.rect(node).raw();
 	let style = &doc.node(node).style().computed;
 	let invisible = style.is(Property::Visibility, Keyword::Hidden)
 		|| style.is(Property::Visibility, Keyword::Collapse);
@@ -803,6 +809,7 @@ mod tests {
 			size:        Size::new(200.0, 200.0),
 			transform:   None,
 			zoom:        1.0,
+			density:     Some(1.0),
 			moving:      false,
 			page_zoom:   1.0,
 			radius:      Corners::ZERO,
@@ -854,7 +861,7 @@ mod tests {
 
 	/// The page's still arrives.
 	fn still(doc: &mut Document, page: NodeId) {
-		let key = doc.add_image(ImageData {
+		let key = doc.add_image_for(page, ImageData {
 			width:  2,
 			height: 2,
 			format: ImageFormat::Rgba8Premul,

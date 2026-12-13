@@ -1,5 +1,6 @@
 /* console panel (dc-): filter bar, append-only message list with value trees, Luau prompt with completions; the toolbar's issue counters */
-.dt {
+@scope (.dt) {
+:scope {
 	.dt-console {
 		position: relative;
 		display: flex;
@@ -405,30 +406,33 @@
 		}
 	}
 }
+}
 
-.dc-suggest.cmpl {
+@scope (.dc-suggest) {
+:scope.cmpl {
 	width: 360px;
 	min-width: 180px;
 	max-height: 220px;
 }
-.dc-suggest .cmpl-list {
+:scope .cmpl-list {
 	max-height: 220px;
 }
-.dc-suggest .cmpl-row {
+:scope .cmpl-row {
 	height: 20px;
 	border-radius: 4px;
 	font: 400 var(--dt-code) / 20px var(--mono);
 }
-.dc-suggest .cmpl-w {
+:scope .cmpl-w {
 	font: inherit;
 }
-.dc-suggest .cmpl-row[aria-selected='true'] {
+:scope .cmpl-row[aria-selected='true'] {
 	background: var(--accent-fill);
 	color: #fff;
 }
-.dc-suggest .cmpl-row[aria-selected='true']::before {
+:scope .cmpl-row[aria-selected='true']::before {
 	display: none;
 }
-.dc-suggest .cmpl-row[aria-selected='true'] .cmpl-w {
+:scope .cmpl-row[aria-selected='true'] .cmpl-w {
 	color: #fff;
+}
 }

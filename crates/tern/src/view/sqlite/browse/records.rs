@@ -45,7 +45,10 @@ pub struct Job {
 /// Takes landed record jobs of block `id`; whether any landed.
 pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let landed_edit = super::edit::poll(app, id);
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return landed_edit;
 	};
 	let mut landed = Vec::new();
@@ -75,7 +78,9 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			(Ok(rowid), then) => {
 				// The phone names the change in its capsule instead.
 				if phone {
-					if let Some(view) = app.stage.sqlite_mut(id)
+					if let Some(view) = app
+						.stage
+						.registered_mut::<crate::view::sqlite::SqliteView>(id)
 						&& let Some(table) = view.browse.tab().map(|t| t.table.clone())
 					{
 						super::super::phone::noted_change(view, &table, job.done.clone());
@@ -89,7 +94,10 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 					);
 				}
 				if then.select
-					&& let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut)
+					&& let Some(mut tab) = app
+						.stage
+						.registered_mut::<crate::view::sqlite::SqliteView>(id)
+						.and_then(tab_mut)
 				{
 					tab.focus = rowid;
 				}
@@ -123,7 +131,10 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 /// Sends record `op` (answered with [`Reply::Record`]) to block `id`'s
 /// engine.
 fn queue(app: &mut Tern, id: u64, done: String, then: Then, op: Op) {
-	let Some(view) = app.stage.sqlite_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	else {
 		return;
 	};
 	let Some(db) = &view.db else {
@@ -138,11 +149,15 @@ fn queue(app: &mut Tern, id: u64, done: String, then: Then, op: Op) {
 /// `addRecord`); views with a pseudo key, and tables whose constraints
 /// refuse it, open Insert Values instead.
 pub fn new_record(app: &mut Tern, id: u64) {
-	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+	let Some((table, is_view)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+		.map(|tab| (tab.table.clone(), tab.meta.is_view))
+	else {
 		return;
 	};
-	let table = tab.table.clone();
-	if tab.meta.is_view {
+	if is_view {
 		super::dialogs::add_record(app, id, &table);
 		return;
 	}
@@ -154,7 +169,12 @@ pub fn new_record(app: &mut Tern, id: u64) {
 
 /// Insert Values…: the Add Record dialog for the current table.
 pub fn insert_values(app: &mut Tern, id: u64) {
-	if let Some(table) = app.stage.sqlite(id).and_then(tab).map(|t| t.table.clone()) {
+	if let Some(table) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+		.map(|t| t.table.clone())
+	{
 		super::dialogs::add_record(app, id, &table);
 	}
 }
@@ -163,8 +183,12 @@ pub fn insert_values(app: &mut Tern, id: u64) {
 pub fn insert_after_last(app: &mut Tern, id: u64) {
 	let can = app
 		.stage
-		.sqlite(id)
-		.is_some_and(|v| v.browse.tab().is_some_and(|t| super::editable(v, t)));
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| {
+			v.browse
+				.tab()
+				.is_some_and(|t| super::editable(v.writable(), &t))
+		});
 	if can {
 		new_record(app, id);
 	}
@@ -173,16 +197,27 @@ pub fn insert_after_last(app: &mut Tern, id: u64) {
 /// Delete Record(s): the records touched by the selection (DB4S deletes
 /// the rows of the selected cells); undoable.
 pub fn delete(app: &mut Tern, id: u64) {
-	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
-		return;
+	let (rows, rowids, table, pseudo, encoding, col) = {
+		let Some(tab) = app
+			.stage
+			.registered::<crate::view::sqlite::SqliteView>(id)
+			.and_then(tab)
+		else {
+			return;
+		};
+		let grid = tab.grid.get(&app.ui);
+		let rows: Vec<usize> = grid
+			.map(|g| g.selection().touched_rows().into_iter().flatten().collect())
+			.unwrap_or_default();
+		let col = grid
+			.and_then(stencil_kit::Grid::current)
+			.map_or(1, |p| p.col);
+		let rowids: Vec<Value> = rows
+			.iter()
+			.filter_map(|&r| tab.model.lead(r, 0).cloned())
+			.collect();
+		(rows, rowids, tab.table.clone(), tab.meta.pseudo_pk.clone(), tab.query.encoding, col)
 	};
-	let rows: Vec<usize> = tab
-		.grid
-		.selection()
-		.touched_rows()
-		.into_iter()
-		.flatten()
-		.collect();
 	if rows.is_empty() {
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -192,10 +227,6 @@ pub fn delete(app: &mut Tern, id: u64) {
 		);
 		return;
 	}
-	let rowids: Vec<Value> = rows
-		.iter()
-		.filter_map(|&r| tab.model.lead(r, 0).cloned())
-		.collect();
 	if rowids.len() < rows.len() {
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -205,25 +236,28 @@ pub fn delete(app: &mut Tern, id: u64) {
 		);
 		return;
 	}
-	let table = tab.table.clone();
-	let pseudo = tab.meta.pseudo_pk.clone();
-	let encoding = tab.query.encoding;
 	let n = rowids.len();
 	let done =
 		tr!("sqlite.browse_records.deleted_value_records", count = n, shown = super::thousands(n));
-	if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
-		for &row in rows.iter().rev() {
-			tab.model.erase_row(row);
-		}
-		let mut sel = stencil_kit::grid::GridSelection::new();
-		if let Some(&first) = rows.first() {
-			let col = tab.grid.current().map_or(1, |p| p.col);
-			sel.select(stencil_kit::grid::Pos::new(
-				first.min(tab.model.rows().saturating_sub(1)),
-				col,
-			));
-		}
-		tab.grid.set_selection(&mut app.ui, sel);
+	let erased = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab_mut)
+		.map(|mut tab| {
+			for &row in rows.iter().rev() {
+				tab.model.erase_row(row);
+			}
+			let mut sel = stencil_kit::grid::GridSelection::new();
+			if let Some(&first) = rows.first() {
+				sel.select(stencil_kit::grid::Pos::new(
+					first.min(tab.model.rows().saturating_sub(1)),
+					col,
+				));
+			}
+			(tab.grid, sel)
+		});
+	if let Some((grid, sel)) = erased {
+		grid.with(&mut app.ui, |grid, ui, _| grid.set_selection(ui, sel));
 	}
 	queue(app, id, done, Then::default(), Op::DeleteRecords {
 		table,
@@ -236,23 +270,28 @@ pub fn delete(app: &mut Tern, id: u64) {
 /// Duplicate Record(s) (⇧⌘"): each selected record copied into a new one
 /// (its key columns new); the last copy is selected.
 pub fn duplicate(app: &mut Tern, id: u64) {
-	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
+	let Some((rowids, table, pseudo, encoding)) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.and_then(tab)
+		.and_then(|tab| {
+			let rowids: Vec<Value> = tab
+				.grid
+				.get(&app.ui)?
+				.selection()
+				.touched_rows()
+				.into_iter()
+				.flatten()
+				.filter_map(|r| tab.model.lead(r, 0).cloned())
+				.collect();
+			Some((rowids, tab.table.clone(), tab.meta.pseudo_pk.clone(), tab.query.encoding))
+		})
+	else {
 		return;
 	};
-	let rowids: Vec<Value> = tab
-		.grid
-		.selection()
-		.touched_rows()
-		.into_iter()
-		.flatten()
-		.filter_map(|r| tab.model.lead(r, 0).cloned())
-		.collect();
 	if rowids.is_empty() {
 		return;
 	}
-	let table = tab.table.clone();
-	let pseudo = tab.meta.pseudo_pk.clone();
-	let encoding = tab.query.encoding;
 	let n = rowids.len();
 	let done = if n == 1 {
 		tr!("sqlite.browse_records.duplicated_a_record").into_owned()
@@ -274,9 +313,13 @@ pub fn duplicate(app: &mut Tern, id: u64) {
 pub fn new_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	let can = app
 		.stage
-		.sqlite(id)
-		.is_some_and(|v| v.browse.tab().is_some_and(|t| super::editable(v, t)));
-	let items: Vec<MenuItem<Tern>> = vec![
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.is_some_and(|v| {
+			v.browse
+				.tab()
+				.is_some_and(|t| super::editable(v.writable(), &t))
+		});
+	let items: Vec<MenuItem> = vec![
 		chord_item(id, Chord::NewRecord, Some(Icon::FilePlus), !can),
 		chord_item(id, Chord::InsertValues, Some(Icon::List), !can),
 	];

@@ -6,11 +6,14 @@
    screen, the block covers the window. The canvas is drawn in window px
    (no zoom: its frame is device pixels); the chrome over it follows the
    font size. */
-.tn-pane.screen .tn-body {
-	background: var(--tv-bg);
+@layer defaults {
+	:host {
+		--sc-bar: 40px;
+	}
 }
-.tn-screen {
-	--sc-bar: 40px;
+
+:host {
+	background: var(--tv-bg);
 	position: relative;
 	flex: 1;
 	min-width: 0;
@@ -130,8 +133,8 @@
 }
 /* controlling: the switch keeps its accent tint, which answers the pointer
    a step at a time (the kit's quiet button would swap it for gray) */
-.tn-screen.grab .sc-grab,
-.tn-screen.ctl .sc-ctl {
+:host(.grab) .sc-grab,
+:host(.ctl) .sc-ctl {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
 	&:hover {
@@ -155,7 +158,7 @@
 	text-overflow: ellipsis;
 	font-variant-numeric: tabular-nums;
 }
-.tn-pane.pip :is(.sc-status, .sc-ctl .lbl, .sc-grab .lbl, .sc-q .lbl, .sc-zoom .icon) {
+:host(.compact) :is(.sc-status, .sc-ctl .lbl, .sc-grab .lbl, .sc-q .lbl, .sc-zoom .icon) {
 	display: none;
 }
 
@@ -173,34 +176,25 @@
 	outline: none;
 	cursor: default;
 	/* a zoomed display pans with a drag while view only */
-	.tn-screen.zoomed:not(.ctl) & {
+	:host(.zoomed:not(.ctl)) & {
 		cursor: grab;
 	}
 	/* the host's pointer draws under the local one, which hides; a
 	   grabbed pointer hides wherever it is */
-	.tn-screen.ctl &.over,
-	.tn-screen.grab & {
+	:host(.ctl) &.over,
+	:host(.grab) & {
 		cursor: none;
 	}
 }
 
 /* full screen: the block over the whole window, its toolbar on top */
-.tn-screen.full {
+:host(.full) {
 	position: fixed;
 	inset: 0;
 	z-index: 900;
-	background: var(--tv-bg);
 }
 
 /* the hidden input that takes the keys (and shows an input method's text) */
-.sc-input-host,
-.sc-input-host .fld-area,
-.sc-input-host .fld-area-row {
-	display: contents;
-}
-.sc-input-host :is(.fld-area-leading, .fld-area-prefix, .fld-area-suffix, .fld-area-bottom) {
-	display: none;
-}
 .sc-input {
 	position: absolute;
 	left: 12px;
@@ -249,7 +243,7 @@
 /* connecting, out of reach, failed: a card over the canvas */
 .sc-note {
 	display: none;
-	.tn-screen.noted & {
+	:host(.noted) & {
 		position: absolute;
 		left: 0;
 		right: 0;

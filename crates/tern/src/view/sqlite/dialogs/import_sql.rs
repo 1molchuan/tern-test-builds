@@ -76,7 +76,10 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 			// A browser tab's file, or one for a database on another host,
 			// goes into this database: a new database's path would be the
 			// window's.
-			let hosted = app.stage.sqlite(id).is_some_and(|v| v.hosted.is_some());
+			let hosted = app
+				.stage
+				.registered::<crate::view::sqlite::SqliteView>(id)
+				.is_some_and(|v| v.hosted.is_some());
 			if let Some(blob) = blobs.first() {
 				let script = ImportFile::Contents {
 					name:  blob.name.clone(),
@@ -152,7 +155,7 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 	let Some(db) = new else {
 		if app
 			.stage
-			.sqlite(id)
+			.registered::<crate::view::sqlite::SqliteView>(id)
 			.is_some_and(super::super::SqliteView::writable)
 		{
 			run_script(app, id, script, Batch::Revertible);
@@ -195,7 +198,11 @@ pub(super) fn pending(app: &mut Tern, id: u64) -> bool {
 	if !app.sqlite.pending.0.iter().any(|(b, _)| *b == id) {
 		return false;
 	}
-	let Some(phase) = app.stage.sqlite(id).map(|v| v.phase.clone()) else {
+	let Some(phase) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.phase.clone())
+	else {
 		return false;
 	};
 	match phase {

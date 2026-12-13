@@ -1,10 +1,10 @@
 //! Markdown documents as DOM (`.md`): headings, prose, lists, callouts,
 //! tables, highlighted code, mermaid figures, typeset math and images.
 //!
-//! [`Builder`] turns a parsed [`Document`] into DOM; [`MarkdownView`] (the
-//! read-only view: transcripts, docs) and the file editor render through it.
-//! For the constructs the agent-canvas prototype renders it mirrors
-//! `renderMarkdown(src, opt).html` (index.html L1065-1201) element for
+//! [`Builder`] turns a parsed [`stencil_markdown::Document`] into DOM;
+//! [`MarkdownView`] (the read-only view: transcripts, docs) and the file editor
+//! render through it. For the constructs the agent-canvas prototype renders it
+//! mirrors `renderMarkdown(src, opt).html` (index.html L1065-1201) element for
 //! element, inside the `<div class="md">` the page puts it in; the page's
 //! `hydrate` (L3306-3321) behavior comes along: the code blocks' Copy buttons
 //! and, when [`MarkdownView::on_open`] handles them, the mermaid figures' Open
@@ -142,18 +142,17 @@ use stencil_highlight::{self as highlight, Grammar};
 use stencil_icons::{Icon, IconSet};
 use stencil_kit::{Button, ButtonHandle, Tabs, decorative_icon, lazy_box};
 use stencil_markdown::{
-	Align, Block, CalloutKind, Cell, Definitions, Document, ImageSize, Inline, LengthUnit, ListItem,
-	Math, Options, RunKind, SourceMap,
-	DiffFile, DiffLine, DiffLineKind, LengthUnit, ListItem, Math, Options, Pane, RunKind, SourceMap,
-	StepsPart, Tile, TreeNode,
+	Align, Block, CalloutKind, Cell, Definitions, DiffFile, DiffLine, DiffLineKind,
+	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Math, Options, Pane,
+	RunKind, SourceMap, StepsPart, Tile, TreeNode,
 	markup::{self, Element},
 	plain,
 };
 use stencil_media::{Look, Svg};
 use stencil_tex::{Paint, Style};
 use stencil_ui::{
-	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, NodeKind, PaintCx,
-	Painted, Plugin, SelectionSerializer, Sheet, SvgElement, Tag, TextPos, Ui,
+	Document, EventKind, Handle, ImageKey, InlineStyle, Key, NodeId, NodeKind, PaintCx, Painted,
+	Plugin, RetainedComponent, SelectionSerializer, Sheet, SvgElement, Tag, TextPos,
 	css::{Length, Property as P, Value},
 	gfx, sheet,
 };
@@ -165,7 +164,8 @@ pub use self::{
 
 /// Markdown views beyond the theme's `.md` prose skin: math, h5/h6, breaks,
 /// loose items, swatches, images, raw HTML, figures.
-pub const SHEET: Sheet = sheet!("markdown.css", "../styles/markdown.css");
+pub const SHEET: Sheet =
+	sheet!("markdown.css", "../styles/markdown.css", tokens = "styles/sheets.tokens");
 
 /// The sheets of what Markdown views draw, in cascade order.
 ///
@@ -190,8 +190,8 @@ impl Plugin for Markdown {
 		stencil_diagram_view::install();
 	}
 
-	fn install<A: HasUi>(ui: &mut Ui<A>) {
-		ui.set_selection_serializer(Some(Rc::new(MarkdownCopy)));
+	fn install(doc: &mut Document) {
+		doc.set_selection_serializer(Some(Rc::new(MarkdownCopy)));
 	}
 }
 
@@ -205,7 +205,7 @@ impl Plugin for Markdown {
 pub struct MarkdownCopy;
 
 impl SelectionSerializer for MarkdownCopy {
-	fn spaced(&self, doc: &stencil_ui::Document, node: NodeId) -> bool {
+	fn spaced(&self, doc: &Document, node: NodeId) -> bool {
 		match doc.node(node).tag() {
 			Some(
 				Tag::P
@@ -224,7 +224,7 @@ impl SelectionSerializer for MarkdownCopy {
 		}
 	}
 
-	fn before_is_marker(&self, doc: &stencil_ui::Document, before: NodeId) -> bool {
+	fn before_is_marker(&self, doc: &Document, before: NodeId) -> bool {
 		doc.parent(before)
 			.is_some_and(|li| doc.node(li).tag() == Some(Tag::Li))
 	}
@@ -258,21 +258,21 @@ pub(crate) fn detail_columns(
 }
 
 /// Copy callback: receives the code block's text.
-pub type OnCopy<A> = Rc<dyn Fn(&mut A, &str)>;
+pub type OnCopy = Rc<dyn Fn(&mut Document, &str)>;
 
 /// Open callback: receives the figure's mermaid index, source and `<figure>`.
-pub type OnOpen<A> = Rc<dyn Fn(&mut A, usize, &str, NodeId)>;
+pub type OnOpen = Rc<dyn Fn(&mut Document, usize, &str, NodeId)>;
 
 /// Zoom callback: an SVG figure's drawing was clicked; receives its
 /// `<figure>`, which [`stencil_diagram_view::figure::source_at`] and
 /// [`stencil_diagram_view::figure::palette_at`] read.
-pub type OnZoom<A> = Rc<dyn Fn(&mut A, NodeId)>;
+pub type OnZoom = Rc<dyn Fn(&mut Document, NodeId)>;
 
 /// Prose callback: appends a run of prose text to its parent element.
-pub type OnProse<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
+pub type OnProse = Rc<dyn Fn(&mut Document, NodeId, &str)>;
 
 /// Code span callback: appends a code span's text to its `code` element.
-pub type OnCodeSpan<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
+pub type OnCodeSpan = Rc<dyn Fn(&mut Document, NodeId, &str)>;
 
 /// Image callback: what the host has for an image source.
 ///
@@ -280,11 +280,11 @@ pub type OnCodeSpan<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
 /// decodes off the UI thread,
 /// answering [`Picture::Loading`] until raster pixels are uploaded or an
 /// SVG's retained commands are ready.
-pub type OnImage<A> = Rc<dyn Fn(&mut Ui<A>, &str) -> Answer>;
+pub type OnImage = Rc<dyn Fn(&mut Document, &str) -> Answer>;
 
 /// Image zoom callback: a drawn image was clicked, for the host to show it
 /// large.
-pub type OnImageZoom<A> = Rc<dyn Fn(&mut A, ImageZoom<'_>)>;
+pub type OnImageZoom = Rc<dyn Fn(&mut Document, ImageZoom<'_>)>;
 
 /// The image a click asked to show large ([`OnImageZoom`]).
 #[derive(Clone, Copy, Debug)]
@@ -296,13 +296,45 @@ pub struct ImageZoom<'a> {
 }
 
 /// Task callback: a task box asked to change state.
-pub type OnTask<A> = Rc<dyn Fn(&mut A, TaskToggle)>;
+pub type OnTask = Rc<dyn Fn(&mut Document, TaskToggle)>;
 
 /// Details callback: a README `<details>`' or a `:::details` fold's summary
 /// toggled it (its `div.md-details`, open now).
-pub type OnDetails<A> = Rc<dyn Fn(&mut A, NodeId, bool)>;
+pub type OnDetails = Rc<dyn Fn(&mut Document, NodeId, bool)>;
 
+/// Typed actions emitted by [`MarkdownView`] controls and interactive nodes
+/// via [`Document::emit`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MarkdownAction {
+	/// Copy button clicked with the copied text.
+	Copy(String),
+	/// Mermaid figure's Open button or drawing clicked.
+	Open {
+		/// Mermaid figure index.
+		index:  usize,
+		/// Mermaid source.
+		source: String,
+		/// The `<figure>` element.
+		figure: NodeId,
+	},
+	/// Complete SVG figure's drawing clicked to zoom; holds its `<figure>`.
+	Zoom(NodeId),
+	/// Drawn image outside a link clicked to zoom.
+	ImageZoom {
+		/// Its source as written.
+		src:  String,
+		/// Its alt text, else file name.
+		name: String,
+	},
+	/// Task box toggled.
+	Task(TaskToggle),
 	/// README `<details>` or `:::details` disclosure toggled.
+	Details {
+		/// The `div.md-details` node.
+		node: NodeId,
+		/// Whether it is open now.
+		open: bool,
+	},
 	/// A tab of a tab group (`:::tabs`) chosen.
 	Tab {
 		/// The `div.md-tabs` node.
@@ -314,6 +346,8 @@ pub type OnDetails<A> = Rc<dyn Fn(&mut A, NodeId, bool)>;
 	/// path (against [`Hooks::cwd`]) and its line as `#L42` (`#L42C7`,
 	/// `#L42-L50`).
 	Goto(String),
+}
+
 /// What the reader chose in a view's tab groups and folds, by their
 /// position among the document's groups (folds), so a re-render of a
 /// streamed source keeps it.
@@ -355,7 +389,7 @@ struct Wrap {
 /// Code callback: may mount its own view of a code block into the parent
 /// (after the blocks before it) and return its element; `None` keeps the
 /// static code block.
-pub type OnCode<A> = Rc<dyn Fn(&mut Ui<A>, &CodeBlock<'_>, NodeId) -> Option<NodeId>>;
+pub type OnCode = Rc<dyn Fn(&mut Document, &CodeBlock<'_>, NodeId) -> Option<NodeId>>;
 
 /// How long a Copy button reads "Copied" (L3320).
 const COPIED_MS: f64 = 1400.0;
@@ -496,33 +530,34 @@ impl Fence {
 }
 
 /// The host's callbacks for a render.
-pub struct Hooks<A: 'static> {
+#[derive(Clone, Default)]
+pub struct Hooks {
 	/// Copy button clicked (receives the code).
-	pub on_copy:       Option<OnCopy<A>>,
+	pub on_copy:       Option<OnCopy>,
 	/// Mermaid figure's Open button or drawing clicked (no button without
 	/// it).
-	pub on_open:       Option<OnOpen<A>>,
+	pub on_open:       Option<OnOpen>,
 	/// A complete SVG figure's drawing clicked, to show it large (without it
 	/// the drawing takes no click).
-	pub on_zoom:       Option<OnZoom<A>>,
+	pub on_zoom:       Option<OnZoom>,
 	/// Draws prose text in place of a plain text node (ignored with a
 	/// [`Sink`], whose runs map to plain text nodes).
-	pub on_prose:      Option<OnProse<A>>,
+	pub on_prose:      Option<OnProse>,
 	/// Draws a code span's text in place of a plain text node (ignored
 	/// with a [`Sink`], as [`Hooks::on_prose`]).
-	pub on_code_span:  Option<OnCodeSpan<A>>,
+	pub on_code_span:  Option<OnCodeSpan>,
 	/// Resolves images (without it every image shows its chip).
-	pub on_image:      Option<OnImage<A>>,
+	pub on_image:      Option<OnImage>,
 	/// A drawn image outside a link clicked, to show it large (without it
 	/// images take no click).
-	pub on_image_zoom: Option<OnImageZoom<A>>,
+	pub on_image_zoom: Option<OnImageZoom>,
 	/// Task box toggled (with it the boxes are toggles).
-	pub on_task:       Option<OnTask<A>>,
+	pub on_task:       Option<OnTask>,
 	/// A README `<details>`' summary toggled it: its element
 	/// (`div.md-details`) and whether it is open now.
-	pub on_details:    Option<OnDetails<A>>,
+	pub on_details:    Option<OnDetails>,
 	/// Mounts a code block's view instead of the static one.
-	pub on_code:       Option<OnCode<A>>,
+	pub on_code:       Option<OnCode>,
 	/// Records the code blocks kit draws itself, for a host adding its own
 	/// controls to them ([`MarkdownHandle::take_fences`]).
 	pub fences:        bool,
@@ -545,44 +580,28 @@ pub struct Hooks<A: 'static> {
 /// File location callback: a chip clicked, with its target.
 pub type OnGoto = Rc<dyn Fn(&mut Document, &str)>;
 
-impl<A: 'static> Default for Hooks<A> {
-	fn default() -> Self {
-		Self {
-			on_copy:       None,
-			on_open:       None,
-			on_zoom:       None,
-			on_prose:      None,
-			on_code_span:  None,
-			on_image:      None,
-			on_image_zoom: None,
-			on_task:       None,
-			on_details:    None,
-			on_code:       None,
-			fences:        false,
-			sources:       false,
-			code_icons:    false,
-		}
+fn opt_rc_eq<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+	match (a, b) {
+		(None, None) => true,
+		(Some(a), Some(b)) => Rc::ptr_eq(a, b),
+		_ => false,
 	}
 }
 
-impl<A: 'static> Clone for Hooks<A> {
-	fn clone(&self) -> Self {
-		Self {
-			on_copy:       self.on_copy.clone(),
-			on_open:       self.on_open.clone(),
-			on_zoom:       self.on_zoom.clone(),
-			on_prose:      self.on_prose.clone(),
-			on_code_span:  self.on_code_span.clone(),
-			on_image:      self.on_image.clone(),
-			on_image_zoom: self.on_image_zoom.clone(),
-			on_task:       self.on_task.clone(),
-			on_details:    self.on_details.clone(),
-			on_code:       self.on_code.clone(),
-			fences:        self.fences,
-			sources:       self.sources,
-			code_icons:    self.code_icons,
-		}
-	}
+fn hooks_eq(a: &Hooks, b: &Hooks) -> bool {
+	opt_rc_eq(&a.on_copy, &b.on_copy)
+		&& opt_rc_eq(&a.on_open, &b.on_open)
+		&& opt_rc_eq(&a.on_zoom, &b.on_zoom)
+		&& opt_rc_eq(&a.on_prose, &b.on_prose)
+		&& opt_rc_eq(&a.on_code_span, &b.on_code_span)
+		&& opt_rc_eq(&a.on_image, &b.on_image)
+		&& opt_rc_eq(&a.on_image_zoom, &b.on_image_zoom)
+		&& opt_rc_eq(&a.on_task, &b.on_task)
+		&& opt_rc_eq(&a.on_details, &b.on_details)
+		&& opt_rc_eq(&a.on_code, &b.on_code)
+		&& a.fences == b.fences
+		&& a.sources == b.sources
+		&& a.code_icons == b.code_icons
 		&& a.cwd == b.cwd
 		&& opt_rc_eq(&a.on_goto, &b.on_goto)
 }
@@ -703,7 +722,7 @@ impl Origins {
 
 /// The length of the text `root`'s subtree draws (generated content aside)
 /// up to text position `pos` in it, or all of it when `pos` is not in it.
-fn text_until(doc: &stencil_ui::Document, root: NodeId, pos: Option<TextPos>) -> usize {
+fn text_until(doc: &Document, root: NodeId, pos: Option<TextPos>) -> usize {
 	let mut len = 0;
 	let mut stack = vec![root];
 	while let Some(node) = stack.pop() {
@@ -816,17 +835,17 @@ impl Images {
 	/// Asks the host again for every waiting image (after it reported a
 	/// decode landing) and updates those that changed in place; element ids
 	/// stay. Images whose element was removed are forgotten.
-	pub fn refresh<A: HasUi>(&mut self, ui: &mut Ui<A>, hooks: &Hooks<A>) {
+	pub fn refresh(&mut self, doc: &mut Document, hooks: &Hooks) {
 		let Some(on_image) = &hooks.on_image else {
 			return;
 		};
 		self.0.retain_mut(|slot| {
-			if !ui.contains(slot.el) {
+			if !doc.contains(slot.el) {
 				return false;
 			}
-			let answer = on_image(ui, &slot.src);
+			let answer = on_image(doc, &slot.src);
 			let loading = matches!(answer.picture, Picture::Loading { .. });
-			show(ui, slot, answer);
+			show(doc, slot, answer);
 			loading
 		});
 	}
@@ -842,13 +861,13 @@ impl Slot {
 
 /// Fills `slot` with what `hooks` has for its source; returns it while the
 /// host still loads it, for [`Images::refresh`].
-fn fill<A: 'static>(ui: &mut Ui<A>, hooks: &Hooks<A>, mut slot: Slot) -> Option<Slot> {
+fn fill(doc: &mut Document, hooks: &Hooks, mut slot: Slot) -> Option<Slot> {
 	let answer = match &hooks.on_image {
-		Some(f) => f(ui, &slot.src),
+		Some(f) => f(doc, &slot.src),
 		None => Picture::Missing.into(),
 	};
 	let loading = matches!(answer.picture, Picture::Loading { .. });
-	show(ui, &mut slot, answer);
+	show(doc, &mut slot, answer);
 	loading.then_some(slot)
 }
 
@@ -857,25 +876,27 @@ fn fill<A: 'static>(ui: &mut Ui<A>, hooks: &Hooks<A>, mut slot: Slot) -> Option<
 /// filled through `hooks`' [`Hooks::on_image`] (its chip without one). The
 /// [`Images`] returned keep it while it loads, for [`Images::refresh`].
 /// Surface hover cards preview a linked picture with it.
-pub fn image<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	name: &str,
-	src: &str,
-	hooks: &Hooks<A>,
-) -> Images {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, "md-img");
-	ui.set_attr(el, "role", "img");
-	ui.set_attr(el, "aria-label", name.to_owned());
-	ui.append(parent, el);
+pub fn image(doc: &mut Document, parent: NodeId, name: &str, src: &str, hooks: &Hooks) -> Images {
+	let el = doc.create(Tag::Span);
+	doc.add_class(el, "md-img");
+	doc.set_attr(el, "role", "img");
+	doc.set_attr(el, "aria-label", name.to_owned());
+	doc.append(parent, el);
 	let slot = Slot::new(el, Rc::from(src), name, ImageSize::default());
-	Images(fill(ui, hooks, slot).into_iter().collect())
+	Images(fill(doc, hooks, slot).into_iter().collect())
+}
+
+/// Reconciled children inside an image slot (`span.md-img`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ImageChild {
+	ChipIcon,
+	ChipLabel,
+	Frame,
 }
 
 /// Shows `answer`'s picture in an image slot, keeping its hold: in the slot
 /// while it loads, in the frame's paint once drawn.
-fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, answer: Answer) {
+fn show(doc: &mut Document, slot: &mut Slot, answer: Answer) {
 	let Answer { picture, hold } = answer;
 	let size = match &picture {
 		Picture::Ready { size, .. } | Picture::Loading { size: Some(size) } => Some(*size),
@@ -885,53 +906,82 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, answer: Answer) {
 	let loading = matches!(picture, Picture::Loading { .. });
 	let (waiting, drawn) = if loading { (hold, None) } else { (None, hold) };
 	slot.hold = waiting;
-	ui.toggle_class(slot.el, "loading", loading);
-	ui.toggle_class(slot.el, "missing", picture == Picture::Missing);
+	doc.toggle_class(slot.el, "loading", loading);
+	doc.toggle_class(slot.el, "missing", picture == Picture::Missing);
 	let Some(size) = size else {
-		if slot.frame.take().is_some() || ui.children(slot.el).is_empty() {
-			ui.clear_children(slot.el);
-			ui.toggle_class(slot.el, "framed", false);
-			ui.set_style(slot.el, InlineStyle::new());
-			let svg = decorative_icon(ui, Icon::Image, slot.el);
-			ui.add_class(svg, "ico");
-			let label = ui.create(Tag::Span);
-			ui.add_class(label, "md-img-alt");
-			ui.append_text(label, &slot.alt);
-			ui.append(slot.el, label);
+		if slot.frame.take().is_some() || doc.children(slot.el).is_empty() {
+			doc.toggle_class(slot.el, "framed", false);
+			doc.set_style(slot.el, InlineStyle::new());
+			let alt = &slot.alt;
+			doc.reconcile_children(
+				slot.el,
+				[(slot.el, ImageChild::ChipIcon, ()), (slot.el, ImageChild::ChipLabel, ())],
+				|doc, parent, key, ()| match key {
+					ImageChild::ChipIcon => {
+						let svg = decorative_icon(doc, Icon::Image, parent);
+						doc.add_class(svg, "ico");
+						svg
+					},
+					ImageChild::ChipLabel => {
+						let label = doc.create(Tag::Span);
+						doc.add_class(label, "md-img-alt");
+						doc.append_text(label, alt);
+						doc.append(parent, label);
+						label
+					},
+					ImageChild::Frame => unreachable!(),
+				},
+				|doc, node, key, ()| {
+					if matches!(key, ImageChild::ChipLabel) {
+						doc.set_text(node, alt);
+					}
+				},
+			);
 		}
 		return;
 	};
-	let frame = if let Some(frame) = slot.frame {
-		frame
-	} else {
-		ui.clear_children(slot.el);
-		ui.toggle_class(slot.el, "framed", true);
-		// An `img` is replaced content: its intrinsic size keeps the ratio as
-		// the column narrows it.
-		let frame = ui.create(Tag::Img);
-		ui.add_class(frame, "md-img-frame");
-		ui.set_attr(frame, "aria-hidden", "true");
-		ui.append(slot.el, frame);
-		if !slot.size.is_natural() {
-			let (el_style, frame_style) = size_styles(slot.size);
-			ui.set_style(slot.el, el_style);
-			ui.set_style(frame, frame_style);
-		}
-		slot.frame = Some(frame);
-		frame
+	if slot.frame.is_none() {
+		let frame = std::cell::Cell::new(None);
+		doc.toggle_class(slot.el, "framed", true);
+		let slot_size = slot.size;
+		let slot_el = slot.el;
+		doc.reconcile_children(
+			slot.el,
+			[(slot.el, ImageChild::Frame, ())],
+			|doc, parent, _, ()| {
+				// An `img` is replaced content: its intrinsic size keeps the ratio
+				// as the column narrows it.
+				let img = doc.create(Tag::Img);
+				doc.add_class(img, "md-img-frame");
+				doc.set_attr(img, "aria-hidden", "true");
+				doc.append(parent, img);
+				if !slot_size.is_natural() {
+					let (el_style, frame_style) = size_styles(slot_size);
+					doc.set_style(slot_el, el_style);
+					doc.set_style(img, frame_style);
+				}
+				frame.set(Some(img));
+				img
+			},
+			|_, node, _, ()| frame.set(Some(node)),
+		);
+		slot.frame = frame.into_inner();
+	}
+	let Some(frame) = slot.frame else {
+		return;
 	};
-	ui.set_intrinsic(frame, Some(size));
+	doc.set_intrinsic(frame, Some(size));
 	// A requested size may give the frame another ratio: the picture fits
 	// inside it.
 	let fit = (!slot.size.is_natural()).then_some(size);
 	match picture {
 		Picture::Ready { key, .. } => {
-			ui.set_painted(frame, FramePaint { art: Art::Raster(key), fit, hold: drawn });
+			doc.set_painted(frame, FramePaint { art: Art::Raster(key), fit, hold: drawn });
 		},
 		Picture::Vector { svg } => {
-			ui.set_painted(frame, FramePaint { art: Art::Vector(svg), fit, hold: drawn });
+			doc.set_painted(frame, FramePaint { art: Art::Vector(svg), fit, hold: drawn });
 		},
-		Picture::Loading { .. } | Picture::Missing => ui.clear_painted(frame),
+		Picture::Loading { .. } | Picture::Missing => doc.clear_painted(frame),
 	}
 }
 
@@ -995,7 +1045,8 @@ impl Painted for FramePaint {
 		let radii = gfx::Radii::all(IMAGE_RADIUS * cx.style.zoom());
 		let rect = self
 			.fit
-			.map_or(cx.content, |natural| cx.object_rect(natural));
+			.map_or(cx.content, |natural| cx.object_rect(natural))
+			.raw();
 		match &self.art {
 			Art::Raster(key) => {
 				if let Some(image) = cx.image(*key) {
@@ -1011,33 +1062,80 @@ impl Painted for FramePaint {
 	}
 }
 
+/// Appends a native typeset formula (or the readable source of a rejected
+/// formula). Returns the drawn SVG and its depth in em for inline baseline
+/// alignment.
+pub fn mount_formula(
+	doc: &mut Document,
+	host: NodeId,
+	tex: &str,
+	style: Style,
+) -> Option<(NodeId, f32)> {
+	doc.set_attr(host, "data-tex", tex.to_owned());
+	let math = match stencil_tex::render(tex, style) {
+		Ok(math) => math,
+		Err(err) => {
+			let code = doc.create(Tag::Code);
+			doc.add_class(code, "math-err");
+			doc.set_attr(code, "title", err.to_string());
+			doc.set_text(code, tex);
+			doc.append(host, code);
+			return None;
+		},
+	};
+	let total = math.height + math.depth;
+	let svg = doc.create(Tag::Svg);
+	doc.append(host, svg);
+	doc.set_attr(svg, "viewBox", format!("0 {} {} {total}", -math.height, math.width));
+	doc.set_style(
+		svg,
+		InlineStyle::new()
+			.with(P::Width, Length::Em(math.width))
+			.with(P::Height, Length::Em(total)),
+	);
+	doc.set_attr(svg, "role", "img");
+	doc.set_attr(svg, "aria-label", tex.to_owned());
+	let fence = if matches!(style, Style::Display) {
+		"$$"
+	} else {
+		"$"
+	};
+	doc.set_copy_text(svg, Some(format!("{fence}{tex}{fence}").into()));
+	for shape in math.shapes {
+		let path = doc.create(Tag::SvgElement(SvgElement::Path));
+		doc.set_attr(path, "d", shape.d);
+		let color = shape
+			.color
+			.map_or_else(|| "currentColor".to_owned(), |c| c.to_string());
+		match shape.paint {
+			Paint::Fill => doc.set_attr(path, "fill", color),
+			Paint::Stroke(width) => {
+				doc.set_attr(path, "fill", "none");
+				doc.set_attr(path, "stroke", color);
+				doc.set_attr(path, "stroke-width", width.to_string());
+			},
+		}
+		doc.append(svg, path);
+	}
+	Some((svg, math.depth))
+}
+
 /// A rendered markdown document: `<div class="md">…</div>`.
-pub struct MarkdownView<A: 'static> {
+#[derive(Clone, Default)]
+pub struct MarkdownView {
 	/// Markdown source.
 	source:    String,
 	/// Parse options.
 	opts:      Options,
 	/// Host callbacks.
-	hooks:     Hooks<A>,
+	hooks:     Hooks,
 	/// The source is still arriving.
 	streaming: bool,
 	/// The whole document's definitions (the source is a chunk of it).
 	defs:      Rc<Definitions>,
 }
 
-impl<A: 'static> Default for MarkdownView<A> {
-	fn default() -> Self {
-		Self {
-			source:    String::new(),
-			opts:      Options::default(),
-			hooks:     Hooks::default(),
-			streaming: false,
-			defs:      Rc::default(),
-		}
-	}
-}
-
-impl<A: 'static> MarkdownView<A> {
+impl MarkdownView {
 	/// Sets the markdown source.
 	#[must_use]
 	pub fn source(mut self, source: impl Into<String>) -> Self {
@@ -1070,7 +1168,7 @@ impl<A: 'static> MarkdownView<A> {
 
 	/// Sets the Copy callback (receives the code block's text).
 	#[must_use]
-	pub fn on_copy(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
+	pub fn on_copy(mut self, f: impl Fn(&mut Document, &str) + 'static) -> Self {
 		self.hooks.on_copy = Some(Rc::new(f));
 		self
 	}
@@ -1078,7 +1176,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// Sets the Open callback (receives the mermaid index, source and the
 	/// `<figure>`); the figures have an Open button only with one.
 	#[must_use]
-	pub fn on_open(mut self, f: impl Fn(&mut A, usize, &str, NodeId) + 'static) -> Self {
+	pub fn on_open(mut self, f: impl Fn(&mut Document, usize, &str, NodeId) + 'static) -> Self {
 		self.hooks.on_open = Some(Rc::new(f));
 		self
 	}
@@ -1086,7 +1184,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// Sets the callback a click on a complete SVG figure's drawing calls
 	/// with its `<figure>` ([`OnZoom`]), for the host to show it large.
 	#[must_use]
-	pub fn on_zoom(mut self, f: impl Fn(&mut A, NodeId) + 'static) -> Self {
+	pub fn on_zoom(mut self, f: impl Fn(&mut Document, NodeId) + 'static) -> Self {
 		self.hooks.on_zoom = Some(Rc::new(f));
 		self
 	}
@@ -1096,7 +1194,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// given element: stencil-surface styles omp's inline tokens and Nerd
 	/// icons this way.
 	#[must_use]
-	pub fn on_prose(mut self, f: impl Fn(&mut Ui<A>, NodeId, &str) + 'static) -> Self {
+	pub fn on_prose(mut self, f: impl Fn(&mut Document, NodeId, &str) + 'static) -> Self {
 		self.hooks.on_prose = Some(Rc::new(f));
 		self
 	}
@@ -1105,7 +1203,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// `code` element (after a color chip): stencil-surface turns file
 	/// paths into links this way.
 	#[must_use]
-	pub fn on_code_span(mut self, f: impl Fn(&mut Ui<A>, NodeId, &str) + 'static) -> Self {
+	pub fn on_code_span(mut self, f: impl Fn(&mut Document, NodeId, &str) + 'static) -> Self {
 		self.hooks.on_code_span = Some(Rc::new(f));
 		self
 	}
@@ -1113,7 +1211,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// Resolves images through `f` (see [`OnImage`]); the handle's
 	/// [`MarkdownHandle::refresh_images`] shows those that arrive later.
 	#[must_use]
-	pub fn on_image(mut self, f: impl Fn(&mut Ui<A>, &str) -> Answer + 'static) -> Self {
+	pub fn on_image(mut self, f: impl Fn(&mut Document, &str) -> Answer + 'static) -> Self {
 		self.hooks.on_image = Some(Rc::new(f));
 		self
 	}
@@ -1121,14 +1219,14 @@ impl<A: 'static> MarkdownView<A> {
 	/// Sets the callback a click on a drawn image outside a link calls
 	/// ([`OnImageZoom`]), for the host to show it large.
 	#[must_use]
-	pub fn on_image_zoom(mut self, f: impl Fn(&mut A, ImageZoom<'_>) + 'static) -> Self {
+	pub fn on_image_zoom(mut self, f: impl Fn(&mut Document, ImageZoom<'_>) + 'static) -> Self {
 		self.hooks.on_image_zoom = Some(Rc::new(f));
 		self
 	}
 
 	/// Makes task boxes toggles reporting to `f`.
 	#[must_use]
-	pub fn on_task(mut self, f: impl Fn(&mut A, TaskToggle) + 'static) -> Self {
+	pub fn on_task(mut self, f: impl Fn(&mut Document, TaskToggle) + 'static) -> Self {
 		self.hooks.on_task = Some(Rc::new(f));
 		self
 	}
@@ -1171,6 +1269,7 @@ impl<A: 'static> MarkdownView<A> {
 		self.hooks.code_icons = icons;
 		self
 	}
+
 	/// Resolves relative file location chips against `cwd` ([`Hooks::cwd`]).
 	#[must_use]
 	pub fn cwd(mut self, cwd: Option<&str>) -> Self {
@@ -1186,11 +1285,42 @@ impl<A: 'static> MarkdownView<A> {
 		self
 	}
 
+	/// Mounts the markdown view under `parent` and returns its handle.
+	pub fn mount(self, doc: &mut Document, parent: NodeId) -> MarkdownHandle {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "md");
+		doc.append(parent, root);
+		let mut handle = MarkdownHandle {
+			root,
+			headings: Vec::new(),
+			figures: Vec::new(),
+			highlights: Vec::new(),
+			images: Images::default(),
+			opts: self.opts,
+			hooks: self.hooks,
+			streaming: self.streaming,
+			held: false,
+			defs: self.defs,
+			source: self.source,
+			open_start: 0,
+			source_defs: Definitions::default(),
+			dirty: false,
+			states: Vec::new(),
+			source_rows: Vec::new(),
+			origins: Origins::default(),
+			sections: Vec::new(),
+			fences: Vec::new(),
+			block_keys: Vec::new(),
+			next_key: 0,
 			picks: SharedPicks::default(),
+		};
+		handle.render(doc);
+		handle
+	}
 }
 
 /// A mounted [`MarkdownView`].
-pub struct MarkdownHandle<A: 'static> {
+pub struct MarkdownHandle {
 	/// The `.md` container.
 	pub root:     NodeId,
 	/// Top-level headings as `(slug, element)`; the element's `id` is
@@ -1205,7 +1335,7 @@ pub struct MarkdownHandle<A: 'static> {
 	/// Parse options of the current source.
 	opts:         Options,
 	/// Host callbacks.
-	hooks:        Hooks<A>,
+	hooks:        Hooks,
 	/// The source is still arriving.
 	streaming:    bool,
 	/// The last render drew an open mermaid fence as code.
@@ -1230,35 +1360,39 @@ pub struct MarkdownHandle<A: 'static> {
 	fences:       Vec<Fence>,
 	/// Where the drawn nodes come from in the source ([`Built::origins`]).
 	origins:      Origins,
+	/// Reconciliation keys for mounted top-level block sections.
+	block_keys:   Vec<u64>,
+	/// Next unique reconciliation key for newly built blocks.
+	next_key:     u64,
 	/// The tabs and folds the reader chose, kept across renders.
 	picks:        SharedPicks,
 }
 
-impl<A: 'static> Handle for MarkdownHandle<A> {
+impl Handle for MarkdownHandle {
 	fn root(&self) -> NodeId {
 		self.root
 	}
 }
 
-impl<A: 'static> MarkdownHandle<A> {
+impl MarkdownHandle {
 	/// Refreshes localized controls without rebuilding the view.
-	pub fn refresh_locale(&self, ui: &mut Ui<A>) {
-		refresh_locale(ui, self.root);
+	pub fn refresh_locale(&self, doc: &mut Document) {
+		refresh_locale(doc, self.root);
 	}
 }
 
 /// Refreshes Markdown's localized labels and tooltips within `root` in place.
-pub fn refresh_locale<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
-	fn walk<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
-		update_local_text(ui, node);
-		for i in 0..ui.children(node).len() {
-			let child = ui.children(node)[i];
-			walk(ui, child);
+pub fn refresh_locale(doc: &mut Document, root: NodeId) {
+	fn walk(doc: &mut Document, node: NodeId) {
+		update_local_text(doc, node);
+		for i in 0..doc.children(node).len() {
+			let child = doc.children(node)[i];
+			walk(doc, child);
 		}
 	}
 
-	if ui.contains(root) {
-		walk(ui, root);
+	if doc.contains(root) {
+		walk(doc, root);
 	}
 }
 
@@ -1307,54 +1441,56 @@ enum Word {
 }
 
 /// Shows button `node`'s `text` where `word` says, `label` being its label.
-fn show_word<A: 'static>(ui: &mut Ui<A>, node: NodeId, label: NodeId, word: Word, text: &str) {
+fn show_word(doc: &mut Document, node: NodeId, label: NodeId, word: Word, text: &str) {
 	if word != Word::Tip {
-		ui.set_text(label, text);
+		doc.set_text(label, text);
 	}
 	if word != Word::Label {
-		ui.set_attr(node, "title", text.to_owned());
+		doc.set_attr(node, "title", text.to_owned());
 	}
 	if word == Word::Tip {
-		ui.set_attr(node, "aria-label", text.to_owned());
+		doc.set_attr(node, "aria-label", text.to_owned());
 	}
 }
 
-fn set_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: LocalText) {
-	ui.set_state(node, text);
-	update_local_text(ui, node);
+fn set_local_text(doc: &mut Document, node: NodeId, text: LocalText) {
+	doc.set_state(node, text);
+	update_local_text(doc, node);
 }
 
-fn update_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
-	match ui.state::<LocalText>(node) {
-		Some(LocalText::Fence) => ui.set_text(node, &stencil_i18n::tr!("fence.text")),
+fn update_local_text(doc: &mut Document, node: NodeId) {
+	match doc.state::<LocalText>(node) {
+		Some(LocalText::Fence) => doc.set_text(node, &stencil_i18n::tr!("fence.text")),
 		Some(&LocalText::Copy { label, word, copied }) => {
 			let text = if copied {
 				stencil_i18n::tr!("controls.copied")
 			} else {
 				stencil_i18n::tr!("controls.copy")
 			};
-			show_word(ui, node, label, word, &text);
+			show_word(doc, node, label, word, &text);
 		},
 		Some(LocalText::MermaidHeading(kind)) => {
 			let kind = mermaid_kind(kind.as_deref());
 			let heading = stencil_i18n::tr!("figure.mermaid_heading", kind = kind);
-			ui.set_text(node, &heading);
+			doc.set_text(node, &heading);
 		},
 		Some(LocalText::MermaidLabel(kind)) => {
 			let label = mermaid_label(kind.as_deref());
-			ui.set_attr(node, "aria-label", label);
+			doc.set_attr(node, "aria-label", label);
 		},
 		Some(&LocalText::Open { label, word }) => {
-			show_word(ui, node, label, word, &stencil_i18n::tr!("controls.open"));
+			show_word(doc, node, label, word, &stencil_i18n::tr!("controls.open"));
 		},
 		Some(&LocalText::Source { label, figure }) => {
-			let title = source_title(ui.has_class(figure, "source"));
-			ui.set_text(label, &stencil_i18n::tr!("controls.source"));
-			ui.set_attr(node, "title", title);
+			let title = source_title(doc.has_class(figure, "source"));
+			doc.set_text(label, &stencil_i18n::tr!("controls.source"));
+			doc.set_attr(node, "title", title);
 		},
-		Some(LocalText::SvgLabel) => ui.set_attr(node, "aria-label", stencil_i18n::tr!("figure.svg")),
+		Some(LocalText::SvgLabel) => {
+			doc.set_attr(node, "aria-label", stencil_i18n::tr!("figure.svg"))
+		},
 		Some(LocalText::TikzLabel) => {
-			ui.set_attr(node, "aria-label", stencil_i18n::tr!("figure.tikz"));
+			doc.set_attr(node, "aria-label", stencil_i18n::tr!("figure.tikz"));
 		},
 		Some(&LocalText::Callout(kind)) => doc.set_text(node, &kind.label()),
 		Some(LocalText::Details) => doc.set_text(node, &stencil_markdown::details_label()),
@@ -1379,7 +1515,7 @@ fn source_title(open: bool) -> Cow<'static, str> {
 	}
 }
 
-impl<A: HasUi> MarkdownHandle<A> {
+impl MarkdownHandle {
 	/// Sets whether the source is still arriving (see
 	/// [`MarkdownView::streaming`]) for the next [`Self::set_source`].
 	pub const fn set_streaming(&mut self, streaming: bool) {
@@ -1432,8 +1568,8 @@ impl<A: HasUi> MarkdownHandle<A> {
 
 	/// Shows the images whose pixels arrived since they were drawn (call it
 	/// when the host's decodes land).
-	pub fn refresh_images(&mut self, ui: &mut Ui<A>) {
-		self.images.refresh(ui, &self.hooks);
+	pub fn refresh_images(&mut self, doc: &mut Document) {
+		self.images.refresh(doc, &self.hooks);
 	}
 
 	/// How many images still wait for the host ([`Hooks::on_image`]): a
@@ -1452,11 +1588,11 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// `scroll_into_view`s it to reveal the byte (skipped boxes around it
 	/// lay out then); `None` when nothing is drawn from the source.
 	#[must_use]
-	pub fn source_element(&self, ui: &Ui<A>, offset: usize) -> Option<NodeId> {
+	pub fn source_element(&self, doc: &Document, offset: usize) -> Option<NodeId> {
 		if let Some((_, el)) = self.source_row(offset) {
-			return ui
+			return doc
 				.inclusive_ancestors(el)
-				.find(|&n| ui.node(n).layout().has_box)
+				.find(|&n| doc.node(n).layout().has_box)
 				.or(Some(el));
 		}
 		let at = self
@@ -1468,8 +1604,8 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// The source bytes of the top-level blocks the clip viewport shows of
 	/// the view, as laid out (read after a flush); empty when it shows none.
 	#[must_use]
-	pub fn visible_source(&self, ui: &Ui<A>) -> Range<usize> {
-		if !ui
+	pub fn visible_source(&self, doc: &Document) -> Range<usize> {
+		if !doc
 			.visible_part(self.root)
 			.is_some_and(|[top, bottom]| bottom > top)
 		{
@@ -1479,7 +1615,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 			.sections
 			.iter()
 			.filter(|&&(_, el)| {
-				ui.visible_part(el)
+				doc.visible_part(el)
 					.is_some_and(|[top, bottom]| bottom > top)
 			})
 			.map(|(range, _)| range.clone())
@@ -1509,12 +1645,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// top-level block, the first or past the last byte it draws. `None`
 	/// when `pos` is not in the view.
 	#[must_use]
-	pub fn source_offset(
-		&self,
-		doc: &stencil_ui::Document,
-		pos: TextPos,
-		end: bool,
-	) -> Option<usize> {
+	pub fn source_offset(&self, doc: &Document, pos: TextPos, end: bool) -> Option<usize> {
 		let mut chain: Vec<NodeId> = doc.inclusive_ancestors(pos.node).collect();
 		let inside = chain.iter().position(|&n| n == self.root)?;
 		chain.truncate(inside);
@@ -1553,13 +1684,13 @@ impl<A: HasUi> MarkdownHandle<A> {
 	}
 
 	/// Re-renders the document from `source`.
-	pub fn set_source(&mut self, ui: &mut Ui<A>, source: &str) {
+	pub fn set_source(&mut self, doc: &mut Document, source: &str) {
 		let _span = tracing::trace_span!("markdown_set_source", bytes = source.len()).entered();
 		if self.source != source {
 			self.source.clear();
 			self.source.push_str(source);
 		}
-		self.render(ui);
+		self.render(doc);
 	}
 
 	/// Appends streamed markdown and updates the view.
@@ -1569,13 +1700,13 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// rebuilt because links in earlier chunks can change. After changing
 	/// options or finishing a stream, call this with an empty delta (or
 	/// [`Self::set_source`]) to apply the new configuration.
-	pub fn append(&mut self, ui: &mut Ui<A>, delta: &str) {
+	pub fn append(&mut self, doc: &mut Document, delta: &str) {
 		if delta.is_empty() && !self.dirty {
 			return;
 		}
 		if self.dirty {
 			self.source.push_str(delta);
-			self.render(ui);
+			self.render(doc);
 			return;
 		}
 
@@ -1585,7 +1716,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 		// chunk parser cannot determine whether it was the first block.
 		if start > 0 && self.opts.skip_title {
 			self.source.push_str(delta);
-			self.render(ui);
+			self.render(doc);
 			return;
 		}
 		let mut defs = (*self.defs).clone();
@@ -1597,7 +1728,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 		let old_tail = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
 		let Some(keep) = self.sections.len().checked_sub(old_tail.blocks.len()) else {
 			self.source.push_str(delta);
-			self.render(ui);
+			self.render(doc);
 			return;
 		};
 		// A definitions-only tail has no block at which to snapshot the
@@ -1608,12 +1739,12 @@ impl<A: HasUi> MarkdownHandle<A> {
 			state
 		} else {
 			self.source.push_str(delta);
-			self.render(ui);
+			self.render(doc);
 			return;
 		};
 		self.source.push_str(delta);
 		if old_tail_defs != stencil_markdown::definitions(&self.source[start..]) {
-			self.render(ui);
+			self.render(doc);
 			return;
 		}
 		self.open_start = start
@@ -1626,16 +1757,27 @@ impl<A: HasUi> MarkdownHandle<A> {
 			.map(|(_, node)| *node)
 			.collect();
 		self.images.0.retain(|slot| {
-			!ui.inclusive_ancestors(slot.el)
+			!doc
+				.inclusive_ancestors(slot.el)
 				.any(|node| removed.contains(&node))
 		});
 		self.fences.retain(|fence| {
-			!ui.inclusive_ancestors(fence.card)
+			!doc
+				.inclusive_ancestors(fence.card)
 				.any(|node| removed.contains(&node))
 		});
-		for node in removed {
-			ui.remove(node);
-		}
+		self.block_keys.truncate(keep);
+		doc.reconcile_children(
+			self.root,
+			self
+				.block_keys
+				.iter()
+				.copied()
+				.zip(self.sections[..keep].iter().map(|&(_, el)| el))
+				.map(|(k, el)| (self.root, k, el)),
+			|_, _, _, &el| el,
+			|_, _, _, _| {},
+		);
 		self.sections.truncate(keep);
 		self.states.truncate(keep);
 		self.headings.truncate(state.headings);
@@ -1643,10 +1785,10 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.source_rows.truncate(state.rows);
 		self.origins.truncate(state.pieces);
 
-		let mut doc = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
-		offset_mermaids(&mut doc.blocks, state.mermaid);
+		let mut parsed = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
+		offset_mermaids(&mut parsed.blocks, state.mermaid);
 		let mut states = Vec::new();
-		let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
+		let mut builder = Builder::new(doc, &self.hooks, &mut self.highlights)
 			.streaming(self.streaming)
 			.lazy(true);
 		builder.states = Some(&mut states);
@@ -1661,7 +1803,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 		builder.fold = state.folds;
 		builder.dir = state.dirs;
 		builder.picks = Some(Rc::clone(&self.picks));
-		let built = builder.build(self.root, &doc);
+		let built = builder.build(self.root, &parsed);
 		for next in &mut states {
 			next.headings += state.headings;
 			next.figures += state.figures;
@@ -1678,25 +1820,32 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.sections.extend(built.sections);
 		self.fences.extend(built.fences);
 		self.states.extend(states);
+		self.register_blocks(doc, keep);
 	}
 
 	/// Builds the document's DOM anew.
-	fn render(&mut self, ui: &mut Ui<A>) {
+	fn render(&mut self, doc: &mut Document) {
 		self.dirty = false;
 		self.open_start = stencil_markdown::chunk_iter(&self.source)
 			.last()
 			.map_or(0, |range| range.start);
 		self.source_defs = stencil_markdown::definitions(&self.source);
-		ui.clear_children(self.root);
-		let doc = stencil_markdown::parse_with(&self.source, &self.opts, &self.defs);
+		self.block_keys.clear();
+		doc.reconcile_children::<u64, NodeId>(
+			self.root,
+			std::iter::empty(),
+			|_, _, _, _| unreachable!(),
+			|_, _, _, _| {},
+		);
+		let parsed = stencil_markdown::parse_with(&self.source, &self.opts, &self.defs);
 		let mut states = Vec::new();
-		let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
+		let mut builder = Builder::new(doc, &self.hooks, &mut self.highlights)
 			.streaming(self.streaming)
 			.lazy(true);
 		builder.states = Some(&mut states);
 		builder.backing = Some(&self.source);
 		builder.picks = Some(Rc::clone(&self.picks));
-		let built = builder.build(self.root, &doc);
+		let built = builder.build(self.root, &parsed);
 		self.headings = built.headings;
 		self.figures = built.figures;
 		self.images = built.images;
@@ -1706,86 +1855,113 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.sections = built.sections;
 		self.fences = built.fences;
 		self.states = states;
+		self.register_blocks(doc, 0);
+	}
+
+	/// Registers newly built top-level blocks from `keep` onward in
+	/// `self.root`'s reconciliation scope.
+	fn register_blocks(&mut self, doc: &mut Document, keep: usize) {
+		self.block_keys.truncate(keep);
+		for _ in keep..self.sections.len() {
+			let key = self.next_key;
+			self.next_key += 1;
+			self.block_keys.push(key);
+		}
+		doc.reconcile_children(
+			self.root,
+			self
+				.block_keys
+				.iter()
+				.copied()
+				.zip(self.sections.iter().map(|&(_, el)| el))
+				.map(|(k, el)| (self.root, k, el)),
+			|_, _, _, &el| el,
+			|_, _, _, _| {},
+		);
 	}
 }
 
-impl<A: HasUi> Component<A> for MarkdownView<A> {
-	type Handle = MarkdownHandle<A>;
+impl RetainedComponent for MarkdownView {
+	type Action = MarkdownAction;
+	type Props<'a> = Self;
+	type State = MarkdownHandle;
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> MarkdownHandle<A> {
-		let root = ui.create(Tag::Div);
-		ui.add_class(root, "md");
-		ui.append(parent, root);
-		let source = self.source;
-		let mut handle = MarkdownHandle {
-			root,
-			headings: Vec::new(),
-			figures: Vec::new(),
-			highlights: Vec::new(),
-			images: Images::default(),
-			opts: self.opts,
-			hooks: self.hooks,
-			streaming: self.streaming,
-			held: false,
-			defs: self.defs,
-			source,
-			open_start: 0,
-			source_defs: Definitions::default(),
-			dirty: false,
-			states: Vec::new(),
-			source_rows: Vec::new(),
-			origins: Origins::default(),
-			sections: Vec::new(),
-			fences: Vec::new(),
-		};
-		handle.render(ui);
-		handle
+	fn mount(doc: &mut Document, parent: NodeId, props: Self) -> (NodeId, MarkdownHandle) {
+		let handle = props.mount(doc, parent);
+		(handle.root, handle)
+	}
+
+	fn patch(doc: &mut Document, _root: NodeId, state: &mut MarkdownHandle, props: Self) {
+		let source_changed = state.source != props.source;
+		let config_changed = state.opts != props.opts
+			|| state.streaming != props.streaming
+			|| state.defs != props.defs
+			|| !hooks_eq(&state.hooks, &props.hooks);
+		if !source_changed && !config_changed {
+			return;
+		}
+		if source_changed
+			&& !config_changed
+			&& state.streaming
+			&& let Some(delta) = props.source.strip_prefix(&state.source)
+		{
+			state.append(doc, delta);
+			return;
+		}
+		state.opts = props.opts;
+		state.hooks = props.hooks;
+		state.streaming = props.streaming;
+		state.defs = props.defs;
+		state.set_source(doc, &props.source);
 	}
 }
 
 /// Builds a parsed document's DOM (the one renderer of kit markdown).
-pub struct Builder<'b, A: 'static> {
-	/// Target UI.
-	ui:         &'b mut Ui<A>,
+pub struct Builder<'b> {
+	/// Target document.
+	doc:         &'b mut Document,
 	/// Host callbacks.
-	hooks:      &'b Hooks<A>,
+	hooks:       &'b Hooks,
 	/// Cached highlights in code-block order.
-	highlights: &'b mut Vec<highlight::Fill>,
+	highlights:  &'b mut Vec<highlight::Fill>,
+	/// Inline-only documents must not enter host-registered fence renderers or
+	/// activate links.
+	inline_only: bool,
 	/// The source is still arriving.
-	streaming:  bool,
+	streaming:   bool,
 	/// Where a mapped render records its DOM.
-	sink:       Option<Sink<'b>>,
+	sink:        Option<Sink<'b>>,
 	/// What the build produced.
-	out:        Built,
+	out:         Built,
 	/// The next highlighted code block.
-	code_index: usize,
+	code_index:  usize,
 	/// The next block of the source map.
-	block:      u32,
+	block:       u32,
 	/// The next run of the current leaf.
-	run:        usize,
+	run:         usize,
 	/// The next task item.
-	task:       u32,
+	task:        u32,
 	/// The next source code block ([`Fence::index`]).
-	fence:      u32,
+	fence:       u32,
 	/// The next mermaid index.
-	mermaid:    usize,
+	mermaid:     usize,
 	/// Renderer state before each top-level block, when requested.
-	states:     Option<&'b mut Vec<RenderState>>,
+	states:      Option<&'b mut Vec<RenderState>>,
 	/// Top-level blocks are lazy boxes ([`Self::lazy`]).
-	lazy:       bool,
+	lazy:        bool,
 	/// The source bytes the current top-level block draws so far.
-	drawn:      Option<Range<usize>>,
+	drawn:       Option<Range<usize>>,
 	/// The end of the source bytes drawn so far.
-	scan:       usize,
+	scan:        usize,
 	/// Source used to locate rendered bytes.
-	backing:    Option<&'b str>,
+	backing:     Option<&'b str>,
 	/// The README HTML elements top-level HTML blocks left open, outermost
 	/// first ([`markup::Markup::open`]): the top-level blocks until their
 	/// closing tags take the innermost alignment and fold with the details.
-	wraps:      Vec<Wrap>,
+	wraps:       Vec<Wrap>,
 	/// The spanning details the current top-level block drew, in order
 	/// ([`Self::details`]), for its [`Wrap`]s.
-	folds:      Vec<(NodeId, Fold)>,
+	folds:       Vec<(NodeId, Fold)>,
 	/// Tab groups drawn so far (the next one's position in [`Picks`]).
 	groups:      usize,
 	/// Folds drawn so far (the next one's position in [`Picks`]).
@@ -1796,18 +1972,19 @@ pub struct Builder<'b, A: 'static> {
 	picks:       Option<SharedPicks>,
 }
 
-impl<'b, A: HasUi> Builder<'b, A> {
-	/// A builder into `ui` with the host's `hooks`, keeping code highlights
+impl<'b> Builder<'b> {
+	/// A builder into `doc` with the host's `hooks`, keeping code highlights
 	/// in `highlights` (reused by the next build of the same view).
 	pub fn new(
-		ui: &'b mut Ui<A>,
-		hooks: &'b Hooks<A>,
+		doc: &'b mut Document,
+		hooks: &'b Hooks,
 		highlights: &'b mut Vec<highlight::Fill>,
 	) -> Self {
 		Self {
-			ui,
+			doc,
 			hooks,
 			highlights,
+			inline_only: false,
 			streaming: false,
 			sink: None,
 			out: Built::default(),
@@ -1855,8 +2032,22 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self
 	}
 
+	/// Render inline data without host fence extensions, external links or raw
+	/// SVG resources.
+	#[must_use]
+	pub const fn inline_only(mut self) -> Self {
+		self.inline_only = true;
+		self
+	}
+
+	/// A highlighted, selectable code block. `text` is literal, never parsed as
+	/// Markdown.
+	pub fn literal_code(&mut self, parent: NodeId, lang: &str, text: &str) -> NodeId {
+		self.code(parent, lang, text, false)
+	}
+
 	/// Appends `doc`'s blocks to `parent`.
-	pub fn build(mut self, parent: NodeId, doc: &Document<'_>) -> Built {
+	pub fn build(mut self, parent: NodeId, doc: &MarkdownDocument<'_>) -> Built {
 		let _span = tracing::trace_span!("markdown_build", blocks = doc.blocks.len()).entered();
 		for block in &doc.blocks {
 			let state = RenderState {
@@ -1895,7 +2086,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			self.folds.clear();
 			let el = self.block(parent, block);
 			if let Some(align) = self.wraps.iter().rev().find_map(|w| w.align) {
-				self.ui.add_class(el, align_class(align));
+				self.doc.add_class(el, align_class(align));
 			}
 			// A block inside spanning details folds with them: hidden while
 			// any is closed.
@@ -1908,8 +2099,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				for (_, blocks) in self.wraps.iter().filter_map(|w| w.fold.as_ref()) {
 					blocks.borrow_mut().push((el, around.clone()));
 				}
-				if around.iter().any(|&d| !self.ui.has_class(d, "open")) {
-					self.ui.add_class(el, "md-shut");
+				if around.iter().any(|&d| !self.doc.has_class(d, "open")) {
+					self.doc.add_class(el, "md-shut");
 				}
 			}
 			if let Some((_, open)) = wrap {
@@ -1932,7 +2123,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				self.out.sections.push((range, el));
 			}
 			if self.lazy {
-				lazy_box(self.ui, el, estimate::block_height::<A>(block, self.streaming));
+				lazy_box(self.doc, el, estimate::block_height(block, self.streaming));
 			}
 		}
 		self.highlights.truncate(self.code_index);
@@ -1966,18 +2157,18 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		}
 	}
 
-	/// The UI it builds into.
-	pub const fn ui(&mut self) -> &mut Ui<A> {
-		&mut *self.ui
+	/// The document it builds into.
+	pub const fn doc(&mut self) -> &mut Document {
+		&mut *self.doc
 	}
 
 	/// Appends a `tag` element with `classes` to `parent`.
 	pub fn el(&mut self, parent: NodeId, tag: Tag, classes: &[&str]) -> NodeId {
-		let node = self.ui.create(tag);
+		let node = self.doc.create(tag);
 		for class in classes {
-			self.ui.add_class(node, class);
+			self.doc.add_class(node, class);
 		}
-		self.ui.append(parent, node);
+		self.doc.append(parent, node);
 		node
 	}
 
@@ -1985,7 +2176,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// `innerHTML` creates none).
 	pub fn text(&mut self, parent: NodeId, text: &str) {
 		if !text.is_empty() {
-			self.ui.append_text(parent, text);
+			self.doc.append_text(parent, text);
 		}
 	}
 
@@ -1995,10 +2186,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		stencil_markdown::html_tokens(raw, |token, text| match token.class() {
 			Some(class) => {
 				let span = self.el(parent, Tag::Span, &[class]);
-				self.ui.append_text(span, text);
+				self.doc.append_text(span, text);
 			},
 			None => {
-				self.ui.append_text(parent, text);
+				self.doc.append_text(parent, text);
 			},
 		});
 	}
@@ -2072,7 +2263,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				Element::Div { align, children } => {
 					let div = self.el(parent, Tag::Div, &["md-div"]);
 					if let Some(align) = align {
-						self.ui.add_class(div, align_class(*align));
+						self.doc.add_class(div, align_class(*align));
 					}
 					self.elements(div, children);
 				},
@@ -2118,33 +2309,33 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let head = self.el(el, Tag::Div, &["md-summary"]);
 		self.icon(head, Icon::ChevR, &["md-chev"]);
 		let body = self.el(el, Tag::Div, &["md-details-body"]);
-		self.ui.toggle_class(el, "open", open);
-		self.ui.set_attr(head, "role", "button");
-		self.ui.set_attr(head, "tabindex", "0");
+		self.doc.toggle_class(el, "open", open);
+		self.doc.set_attr(head, "role", "button");
+		self.doc.set_attr(head, "tabindex", "0");
 		self
-			.ui
+			.doc
 			.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
 		let blocks: Fold = Rc::default();
 		if spans {
-			self.ui.add_class(el, "md-fold");
+			self.doc.add_class(el, "md-fold");
 			self.folds.push((el, Rc::clone(&blocks)));
 		}
 		let on_details = self.hooks.on_details.clone();
-		self.on_press(head, move |app: &mut A| {
-			let ui = app.ui();
-			let open = !ui.has_class(el, "open");
-			ui.toggle_class(el, "open", open);
-			ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
+		self.on_press(head, move |doc| {
+			let open = !doc.has_class(el, "open");
+			doc.toggle_class(el, "open", open);
+			doc.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
 			for (block, folds) in blocks.borrow().iter() {
-				let shut = folds.iter().any(|&f| !ui.has_class(f, "open"));
-				ui.toggle_class(*block, "md-shut", shut);
+				let shut = folds.iter().any(|&f| !doc.has_class(f, "open"));
+				doc.toggle_class(*block, "md-shut", shut);
 			}
 			if let Some(picks) = &picks {
 				pick(&mut picks.borrow_mut().folds, at, open);
 			}
 			if let Some(f) = &on_details {
-				f(app, el, open);
+				f(doc, el, open);
 			}
+			doc.emit(el, MarkdownAction::Details { node: el, open });
 		});
 		(el, head, body)
 	}
@@ -2306,7 +2497,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// large in `div.md-stat-value`, after the before struck through in
 	/// `del.md-stat-from` and before the delta chip `span.md-stat-delta`; the
 	/// label under it in `div.md-stat-label`).
-	fn stats(&mut self, parent: NodeId, before: &[Block], tiles: &[Tile], after: &[Block]) -> NodeId {
+	fn stats(
+		&mut self,
+		parent: NodeId,
+		before: &[Block],
+		tiles: &[Tile],
+		after: &[Block],
+	) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["md-stats-block"]);
 		for b in before {
 			self.block(wrap, b);
@@ -2349,7 +2546,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// A tree: `div.md-tree-block`, the blocks around it as written, the
 	/// nodes a `ul.md-tree` ([`Self::tree_nodes`]).
-	fn tree(&mut self, parent: NodeId, before: &[Block], nodes: &[TreeNode], after: &[Block]) -> NodeId {
+	fn tree(
+		&mut self,
+		parent: NodeId,
+		before: &[Block],
+		nodes: &[TreeNode],
+		after: &[Block],
+	) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["md-tree-block"]);
 		for b in before {
 			self.block(wrap, b);
@@ -2417,7 +2620,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self.doc.toggle_class(li, "open", open);
 		self.doc.set_attr(row, "role", "button");
 		self.doc.set_attr(row, "tabindex", "0");
-		self.doc.set_attr(row, "aria-expanded", if open { "true" } else { "false" });
+		self
+			.doc
+			.set_attr(row, "aria-expanded", if open { "true" } else { "false" });
 		self.on_press(row, move |doc| {
 			let open = !doc.has_class(li, "open");
 			doc.toggle_class(li, "open", open);
@@ -2491,7 +2696,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// One side of a diff row: `div.md-dl.{class}` (`.nil` without a line)
 	/// with its number, marker and text, `spans` marked.
-	fn diff_cell(&mut self, parent: NodeId, line: Option<&DiffLine<'_>>, spans: &[Range<usize>], class: &str) {
+	fn diff_cell(
+		&mut self,
+		parent: NodeId,
+		line: Option<&DiffLine<'_>>,
+		spans: &[Range<usize>],
+		class: &str,
+	) {
 		let Some(line) = line else {
 			self.el(parent, Tag::Div, &["md-dl", "nil"]);
 			return;
@@ -2506,14 +2717,11 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			self.text(n, &number.to_string());
 		}
 		let marker = self.el(el, Tag::Span, &["md-dm"]);
-		self.text(
-			marker,
-			match class {
-				"add" => "+",
-				"del" => "-",
-				_ => " ",
-			},
-		);
+		self.text(marker, match class {
+			"add" => "+",
+			"del" => "-",
+			_ => " ",
+		});
 		let text = self.el(el, Tag::Span, &["md-dt"]);
 		let mut at = 0;
 		for span in spans {
@@ -2547,19 +2755,19 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 	/// Runs `f` when `el` is clicked, or focused and Space or Enter (no
 	/// modifier) is pressed: a disclosure's summary.
-	fn on_press(&mut self, el: NodeId, f: impl Fn(&mut A) + 'static) {
+	fn on_press(&mut self, el: NodeId, f: impl Fn(&mut Document) + 'static) {
 		let f = Rc::new(f);
 		let click = Rc::clone(&f);
 		self
-			.ui
-			.on(el, EventKind::Click, move |app: &mut A, _| click(app));
-		self.ui.on(el, EventKind::KeyDown, move |app: &mut A, ev| {
+			.doc
+			.on_event(el, EventKind::Click, move |doc, _| click(doc));
+		self.doc.on_event(el, EventKind::KeyDown, move |doc, ev| {
 			if matches!(ev.key, Some(Key::Space | Key::Enter))
 				&& !(ev.mods.primary || ev.mods.secondary || ev.mods.alt)
 			{
 				ev.prevent();
 				ev.stop();
-				f(app);
+				f(doc);
 			}
 		});
 	}
@@ -2626,7 +2834,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let src = self.source_of(text);
 		let exact = src.is_some();
 		let src = src.unwrap_or(self.scan..self.scan);
-		let roots = self.ui.children(parent).get(before..).unwrap_or_default();
+		let roots = self.doc.children(parent).get(before..).unwrap_or_default();
 		self.out.origins.push(roots, src, exact);
 	}
 
@@ -2647,7 +2855,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		if text.is_empty() {
 			return None;
 		}
-		let node = self.ui.append_text(parent, text);
+		let node = self.doc.append_text(parent, text);
 		let Some(sink) = &mut self.sink else {
 			return Some(node);
 		};
@@ -2693,9 +2901,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// Appends a decorative icon (`svg.ico[aria-hidden]`) with extra
 	/// `classes` to `parent`; returns the `svg`.
 	pub fn icon(&mut self, parent: NodeId, icon: impl IconSet, classes: &[&str]) -> NodeId {
-		let svg = decorative_icon(self.ui, icon, parent);
+		let svg = decorative_icon(self.doc, icon, parent);
 		for class in classes {
-			self.ui.add_class(svg, class);
+			self.doc.add_class(svg, class);
 		}
 		svg
 	}
@@ -2739,7 +2947,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			// `vertical-align` (unlike a negative margin) keeps the depth
 			// inside the line box, so deep formulas push the next line down
 			// instead of overlapping it.
-			self.ui.style(svg).set(P::VerticalAlign, Length::Em(-depth));
+			self
+				.doc
+				.style(svg)
+				.set(P::VerticalAlign, Length::Em(-depth));
 		}
 		span
 	}
@@ -2758,10 +2969,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					_ => (Tag::H4, &["h6"]),
 				};
 				let h = self.el(parent, tag, class);
-				self.ui.set_attr(h, "id", format!("h-{id}"));
+				self.doc.set_attr(h, "id", format!("h-{id}"));
 				// What a link's `#fragment` names it by, as GitHub does.
 				self
-					.ui
+					.doc
 					.set_attr(h, "data-anchor", stencil_markdown::anchor::heading_slug(content));
 				self.content(h, content);
 				h
@@ -2822,7 +3033,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				quote
 			},
 			Block::Table { align, head, rows } => self.table(parent, align, head, rows),
-			Block::Code { lang, text, closed } if embed::embed::<A>(lang).is_some() => {
+			Block::Code { lang, text, .. } if self.inline_only => self.code(parent, lang, text, false),
+			Block::Svg { source, .. } if self.inline_only => self.code(parent, "svg", source, false),
+			Block::Mermaid { source, .. } if self.inline_only => {
+				self.code(parent, "mermaid", source, false)
+			},
+			Block::Code { lang, text, closed } if embed::embed(lang).is_some() => {
 				self.embed(parent, index, lang, text, *closed)
 			},
 			Block::Code { lang, text, closed } if let Some(drawing) = Drawing::of(lang, text) => {
@@ -2883,7 +3099,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let list = self.el(parent, tag, if shape.tasks { &["tasks"] } else { &[] });
 		let first = start.filter(|&n| n != 1);
 		if let Some(n) = first {
-			self.ui.set_attr(list, "start", n.to_string());
+			self.doc.set_attr(list, "start", n.to_string());
 		}
 		// A long list's items are lazy one by one, like a long code block's
 		// line groups: its block alone would lay out every item once shown.
@@ -2909,15 +3125,15 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				None => (self.el(list, Tag::Li, &[]), None),
 			};
 			if lazy {
-				let height = estimate::item_height::<A>(item, shape.tight, self.streaming);
-				lazy_box(self.ui, li, height);
+				let height = estimate::item_height(item, shape.tight, self.streaming);
+				lazy_box(self.doc, li, height);
 			}
 			self.record(li, index);
 			if let Some(n) = first {
 				// stencil-ui numbers markers from 1 and ignores `start`: the
 				// marker text is the item's own `list-style-type` string.
 				self
-					.ui
+					.doc
 					.style(li)
 					.set(P::ListStyleType, Value::Str(format!("{}. ", n.saturating_add(k))));
 			}
@@ -2939,8 +3155,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				}
 				if let Some(cb) = cb {
 					// The box is named by its item's leading text.
-					let name = this.ui.text_content(t);
-					this.ui.set_attr(cb, "aria-label", name.trim().to_owned());
+					let name = this.doc.text_content(t);
+					this.doc.set_attr(cb, "aria-label", name.trim().to_owned());
 				}
 				for b in blocks {
 					this.block(t, b);
@@ -2954,30 +3170,32 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// with [`Hooks::on_task`] a focusable toggle (click or Space) for list
 	/// item `block`.
 	fn checkbox(&mut self, cb: NodeId, checked: bool, block: Option<u32>) {
-		self.ui.set_attr(cb, "role", "checkbox");
+		self.doc.set_attr(cb, "role", "checkbox");
 		self
-			.ui
+			.doc
 			.set_attr(cb, "aria-checked", if checked { "true" } else { "false" });
 		let index = self.task;
 		self.task += 1;
 		let Some(f) = self.hooks.on_task.clone() else {
-			self.ui.set_attr(cb, "aria-readonly", "true");
+			self.doc.set_attr(cb, "aria-readonly", "true");
 			return;
 		};
-		self.ui.set_attr(cb, "tabindex", "0");
-		self.ui.add_class(cb, "toggle");
+		self.doc.set_attr(cb, "tabindex", "0");
+		self.doc.add_class(cb, "toggle");
 		let toggle = TaskToggle { el: cb, index, block, checked: !checked };
 		let on_click = Rc::clone(&f);
-		self
-			.ui
-			.on(cb, EventKind::Click, move |app: &mut A, _| on_click(app, toggle));
-		self.ui.on(cb, EventKind::KeyDown, move |app: &mut A, ev| {
+		self.doc.on_event(cb, EventKind::Click, move |doc, _| {
+			on_click(doc, toggle);
+			doc.emit(cb, MarkdownAction::Task(toggle));
+		});
+		self.doc.on_event(cb, EventKind::KeyDown, move |doc, ev| {
 			if matches!(ev.key, Some(Key::Space))
 				&& !(ev.mods.primary || ev.mods.secondary || ev.mods.alt)
 			{
 				ev.prevent();
 				ev.stop();
-				f(app, toggle);
+				f(doc, toggle);
+				doc.emit(cb, MarkdownAction::Task(toggle));
 			}
 		});
 	}
@@ -3017,7 +3235,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			}
 		}
 		if let Some(details) = &details {
-			self.ui.add_class(table, "md-recs");
+			self.doc.add_class(table, "md-recs");
 			let labels: Vec<Cow<'_, str>> = head.iter().map(|h| plain(h)).collect();
 			for row in rows {
 				self.table_record(table, align, details, &labels, row);
@@ -3055,7 +3273,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let det = self.el(rec, Tag::Tr, &["md-det"]);
 		let td = self.el(det, Tag::Td, &[]);
 		let span = details.iter().filter(|&&d| !d).count();
-		self.ui.set_attr(td, "colspan", span.to_string());
+		self.doc.set_attr(td, "colspan", span.to_string());
 		let list = self.el(td, Tag::Dl, &[]);
 		let mut head = None;
 		self.source_row(rec, |this| {
@@ -3063,7 +3281,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				if details.get(k) == Some(&true) {
 					let dt = this.el(list, Tag::Dt, &[]);
 					this
-						.ui
+						.doc
 						.append_text(dt, labels.get(k).map_or("", |l| l.as_ref()));
 					let dd = this.el(list, Tag::Dd, &[]);
 					this.cell_content(dd, cell);
@@ -3083,13 +3301,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let Some(head) = head else {
 			return;
 		};
-		self.ui.set_attr(head, "tabindex", "0");
-		self.ui.set_attr(sum, "aria-expanded", "true");
-		self.on_press(head, move |app: &mut A| {
-			let ui = app.ui();
-			let open = !ui.has_class(rec, "open");
-			ui.toggle_class(rec, "open", open);
-			ui.set_attr(sum, "aria-expanded", if open { "true" } else { "false" });
+		self.doc.set_attr(head, "tabindex", "0");
+		self.doc.set_attr(sum, "aria-expanded", "true");
+		self.on_press(head, move |doc| {
+			let open = !doc.has_class(rec, "open");
+			doc.toggle_class(rec, "open", open);
+			doc.set_attr(sum, "aria-expanded", if open { "true" } else { "false" });
 		});
 	}
 
@@ -3102,7 +3319,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				let pill = self.el(el, Tag::Span, &["sev", level.class()]);
 				// The colored dot repeats the level the text names.
 				let dot = self.el(pill, Tag::I, &[]);
-				self.ui.set_attr(dot, "aria-hidden", "true");
+				self.doc.set_attr(dot, "aria-hidden", "true");
 				self.source_text(pill, text);
 			},
 		}
@@ -3125,8 +3342,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	fn cell(&mut self, tr: NodeId, tag: Tag, align: Option<Align>) -> NodeId {
 		let cell = self.el(tr, tag, &[]);
 		match align {
-			Some(Align::Center) => self.ui.set_style(cell, "text-align:center"),
-			Some(Align::Right) => self.ui.set_style(cell, "text-align:right"),
+			Some(Align::Center) => self.doc.set_style(cell, "text-align:center"),
+			Some(Align::Right) => self.doc.set_style(cell, "text-align:right"),
 			Some(Align::Left) | None => {},
 		}
 		cell
@@ -3139,7 +3356,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.hooks
 			.on_code
 			.clone()
-			.and_then(|f| f(self.ui, &CodeBlock { block: index, lang, text }, parent));
+			.and_then(|f| f(self.doc, &CodeBlock { block: index, lang, text }, parent));
 		let el = hooked.unwrap_or_else(|| self.code(parent, lang, text, true));
 		self.fence += 1;
 		el
@@ -3155,8 +3372,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let label = self.el(head, Tag::Span, &[]);
 		let lang = lang.to_ascii_lowercase();
 		if lang.is_empty() {
-			let text = self.ui.append_text(label, "");
-			set_local_text(self.ui, text, LocalText::Fence);
+			let text = self.doc.append_text(label, "");
+			set_local_text(self.doc, text, LocalText::Fence);
 		} else {
 			self.text(label, &lang);
 		}
@@ -3169,14 +3386,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			Word::Label
 		};
 		let copy = self.copy_button(head, word, Arc::clone(&full), copied.clone());
-		self.ui.add_class(copy.root, "code-copy");
+		self.doc.add_class(copy.root, "code-copy");
 		let pre = self.el(wrap, Tag::Pre, &[]);
 		let code = self.el(pre, Tag::Code, &[]);
 		let count = xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(text.as_bytes()) + 1;
 		let grouped = self.lazy && count > FENCE_GROUP;
 		if grouped {
 			// The line groups are blocks, stacked in a block `code`.
-			self.ui.set_style(code, "display:block");
+			self.doc.set_style(code, "display:block");
 		}
 		let backed = source_range.is_some();
 		let mut lines = Vec::new();
@@ -3190,7 +3407,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				let newline = if mapped {
 					self.draw_source(parent, "\n")
 				} else {
-					Some(self.ui.append_text(parent, "\n"))
+					Some(self.doc.append_text(parent, "\n"))
 				};
 				if let Some(newline) = newline.filter(|_| backed) {
 					let at = source_line.start - 1;
@@ -3200,7 +3417,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			if grouped && row.is_multiple_of(FENCE_GROUP) {
 				parent = self.el(code, Tag::Span, &["md-lines"]);
 				let rows = (count - row).min(FENCE_GROUP);
-				lazy_box(self.ui, parent, rows as f32 * estimate::CODE_LINE);
+				lazy_box(self.doc, parent, rows as f32 * estimate::CODE_LINE);
 			}
 			let span = self.el(parent, Tag::Span, &[]);
 			// A line the parse normalized (`\r\n` fences) is found in the
@@ -3242,7 +3459,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			if self.code_index == self.highlights.len() {
 				self.highlights.push(highlight::Fill::default());
 			}
-			self.highlights[self.code_index].set(self.ui, Grammar::Name(lang), lines);
+			self.highlights[self.code_index].set(self.doc, Grammar::Name(lang), lines);
 			self.code_index += 1;
 		}
 		wrap
@@ -3262,22 +3479,25 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	) -> ButtonHandle {
 		let icon = (word != Word::Label).then_some(Icon::Copy);
 		let button = Button::default().icon(icon).sm(true).quiet(true);
-		let copy = Component::<A>::mount(button, self.ui, head);
+		let root = self.doc.create(Tag::Button);
+		self.doc.append(head, root);
+		let copy = button.mount_into(self.doc, root);
 		if word == Word::Tip {
-			self.ui.add_class(copy.root, "code-icon");
+			self.doc.add_class(copy.root, "code-icon");
 		}
 		let state = LocalText::Copy { label: copy.label, word, copied: false };
-		set_local_text(self.ui, copy.root, state);
+		set_local_text(self.doc, copy.root, state);
 		let on_copy = self.hooks.on_copy.clone();
 		self
-			.ui
-			.on(copy.root, EventKind::Click, move |app: &mut A, _| {
-				let ui = app.ui();
-				copied_look(ui, copy.root, true);
-				ui.after(COPIED_MS, move |app: &mut A| copied_look(app.ui(), copy.root, false));
+			.doc
+			.on_event(copy.root, EventKind::Click, move |doc, _| {
+				copied_look(doc, copy.root, true);
+				doc.debounce(copy.root, COPIED_MS, move |doc| copied_look(doc, copy.root, false));
+				let slice = &text[range.clone()];
 				if let Some(f) = &on_copy {
-					f(app, &text[range.clone()]);
+					f(doc, slice);
 				}
+				doc.emit(copy.root, MarkdownAction::Copy(slice.to_owned()));
 			});
 		copy
 	}
@@ -3288,49 +3508,56 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// opening as Open does when handled).
 	pub fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
 		let fig = self.el(parent, Tag::Figure, &["mfig"]);
-		self.ui.set_attr(fig, "data-m", index.to_string());
+		self.doc.set_attr(fig, "data-m", index.to_string());
 		let head = self.el(fig, Tag::Div, &["mfig-head"]);
 		self.icon(head, Icon::Diagram, &[]);
 		let kind = source.split_whitespace().next().map(Rc::<str>::from);
 		let heading = self.el(head, Tag::Span, &[]);
-		let heading = self.ui.append_text(heading, "");
-		set_local_text(self.ui, heading, LocalText::MermaidHeading(kind.clone()));
+		let heading = self.doc.append_text(heading, "");
+		set_local_text(self.doc, heading, LocalText::MermaidHeading(kind.clone()));
 		self.el(head, Tag::Span, &["grow"]);
 		self.figure_tools(fig, head, "mermaid", source);
 		let source: Arc<str> = Arc::from(source);
 		let on_open = self.hooks.on_open.clone();
 		if let Some(f) = on_open.clone() {
-			let open = Component::<A>::mount(
-				Button::default()
-					.icon(Some(Icon::Open))
-					.sm(true)
-					.quiet(true),
-				self.ui,
-				head,
-			);
-			self.ui.add_class(open.root, "mfig-open");
+			let button = Button::default()
+				.icon(Some(Icon::Open))
+				.sm(true)
+				.quiet(true);
+			let open_root = self.doc.create(Tag::Button);
+			self.doc.append(head, open_root);
+			let open = button.mount_into(self.doc, open_root);
+			self.doc.add_class(open.root, "mfig-open");
 			let word = if self.hooks.sources {
 				Word::Both
 			} else {
 				Word::Label
 			};
-			set_local_text(self.ui, open.root, LocalText::Open { label: open.label, word });
+			set_local_text(self.doc, open.root, LocalText::Open { label: open.label, word });
 			let source = Arc::clone(&source);
 			self
-				.ui
-				.on(open.root, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
+				.doc
+				.on_event(open.root, EventKind::Click, move |doc, _| {
+					f(doc, index, &source, fig);
+					doc.emit(open.root, MarkdownAction::Open {
+						index,
+						source: source.to_string(),
+						figure: fig,
+					});
+				});
 		}
 		let body = self.el(fig, Tag::Div, &["mfig-body"]);
 		if let Some(f) = on_open {
-			self.ui.add_class(body, "mfig-zoom");
+			self.doc.add_class(body, "mfig-zoom");
 			let source = Arc::clone(&source);
-			self
-				.ui
-				.on(body, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
+			self.doc.on_event(body, EventKind::Click, move |doc, _| {
+				f(doc, index, &source, fig);
+				doc.emit(body, MarkdownAction::Open { index, source: source.to_string(), figure: fig });
+			});
 		}
 		let label = mermaid_label(kind.as_deref());
-		attach_fence(self.ui, body, Arc::clone(&source), label);
-		self.ui.set_state(body, LocalText::MermaidLabel(kind));
+		attach_fence(self.doc, body, Arc::clone(&source), label);
+		self.doc.set_state(body, LocalText::MermaidLabel(kind));
 		self.out.figures.push(Figure { el: fig, source });
 		fig
 	}
@@ -3347,53 +3574,54 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		if !self.hooks.sources {
 			return;
 		}
-		let toggle = Component::<A>::mount(
-			Button::default()
-				.icon(Some(Icon::Code))
-				.sm(true)
-				.quiet(true)
-				.on(false),
-			self.ui,
-			head,
-		);
-		self.ui.add_class(toggle.root, "mfig-source");
-		set_local_text(self.ui, toggle.root, LocalText::Source { label: toggle.label, figure: fig });
+		let button = Button::default()
+			.icon(Some(Icon::Code))
+			.sm(true)
+			.quiet(true)
+			.on(false);
+		let toggle_root = self.doc.create(Tag::Button);
+		self.doc.append(head, toggle_root);
+		let toggle = button.mount_into(self.doc, toggle_root);
+		self.doc.add_class(toggle.root, "mfig-source");
+		set_local_text(self.doc, toggle.root, LocalText::Source {
+			label:  toggle.label,
+			figure: fig,
+		});
 		let lang = lang.to_ascii_lowercase();
 		let source: Arc<str> = Arc::from(source.strip_suffix('\n').unwrap_or(source));
 		let copy = self.copy_button(head, Word::Both, Arc::clone(&source), 0..source.len());
-		self.ui.add_class(copy.root, "mfig-copy");
+		self.doc.add_class(copy.root, "mfig-copy");
 		self
-			.ui
-			.on(toggle.root, EventKind::Click, move |app: &mut A, _| {
-				let ui = app.ui();
-				let on = !ui.has_class(fig, "source");
+			.doc
+			.on_event(toggle.root, EventKind::Click, move |doc, _| {
+				let on = !doc.has_class(fig, "source");
 				if on
-					&& !ui
+					&& !doc
 						.children(fig)
 						.iter()
-						.any(|&child| ui.has_class(child, "mfig-src"))
+						.any(|&child| doc.has_class(child, "mfig-src"))
 				{
-					let pre = ui.create(Tag::Pre);
-					ui.add_class(pre, "mfig-src");
-					ui.append(fig, pre);
-					let code = ui.create(Tag::Code);
-					ui.append(pre, code);
+					let pre = doc.create(Tag::Pre);
+					doc.add_class(pre, "mfig-src");
+					doc.append(fig, pre);
+					let code = doc.create(Tag::Code);
+					doc.append(pre, code);
 					let mut lines = Vec::new();
 					for (row, line) in source.split('\n').enumerate() {
 						if row > 0 {
-							ui.append_text(code, "\n");
+							doc.append_text(code, "\n");
 						}
-						let span = ui.create(Tag::Span);
-						ui.append(code, span);
-						ui.append_text(span, line);
+						let span = doc.create(Tag::Span);
+						doc.append(code, span);
+						doc.append_text(span, line);
 						lines.push((span, line.to_owned()));
 					}
-					highlight::fill(ui, Grammar::Name(lang.clone()), lines);
+					highlight::fill(doc, Grammar::Name(lang.clone()), lines);
 				}
-				ui.toggle_class(fig, "source", on);
-				ui.toggle_class(toggle.root, "on", on);
-				ui.set_attr(toggle.root, "aria-pressed", if on { "true" } else { "false" });
-				ui.set_attr(toggle.root, "title", source_title(on));
+				doc.toggle_class(fig, "source", on);
+				doc.toggle_class(toggle.root, "on", on);
+				doc.set_attr(toggle.root, "aria-pressed", if on { "true" } else { "false" });
+				doc.set_attr(toggle.root, "title", source_title(on));
 			});
 	}
 
@@ -3412,31 +3640,35 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		// GitHub's theme variants: `logo-dark.png#gh-dark-mode-only` shows
 		// in the dark appearance only, its `-light-` twin in the light one.
 		if src.ends_with("#gh-dark-mode-only") {
-			self.ui.add_class(el, "md-gh-dark");
+			self.doc.add_class(el, "md-gh-dark");
 		} else if src.ends_with("#gh-light-mode-only") {
-			self.ui.add_class(el, "md-gh-light");
+			self.doc.add_class(el, "md-gh-light");
 		}
-		self.ui.set_attr(el, "role", "img");
+		self.doc.set_attr(el, "role", "img");
 		let name = if alt.is_empty() { file_name(src) } else { alt };
-		self.ui.set_attr(el, "aria-label", name.to_owned());
+		self.doc.set_attr(el, "aria-label", name.to_owned());
 		self
-			.ui
+			.doc
 			.set_attr(el, "title", title.unwrap_or(src).to_owned());
 		let source: Rc<str> = Rc::from(src);
 		if let Some(f) = self.hooks.on_image_zoom.clone()
-			&& self.ui.closest(parent, "a,.ilink").is_none()
+			&& self.doc.closest(parent, "a,.ilink").is_none()
 		{
-			self.ui.add_class(el, "md-img-zoom");
+			self.doc.add_class(el, "md-img-zoom");
 			let (src, name) = (Rc::clone(&source), Rc::<str>::from(name));
-			self.ui.on(el, EventKind::Click, move |app: &mut A, _| {
+			self.doc.on_event(el, EventKind::Click, move |doc, _| {
 				// A chip (loading, missing) has nothing to show large.
-				if app.ui().has_class(el, "framed") {
-					f(app, ImageZoom { src: &src, name: &name });
+				if doc.has_class(el, "framed") {
+					f(doc, ImageZoom { src: &src, name: &name });
+					doc.emit(el, MarkdownAction::ImageZoom {
+						src:  src.to_string(),
+						name: name.to_string(),
+					});
 				}
 			});
 		}
 		let slot = Slot::new(el, source, if alt.is_empty() { src } else { alt }, size);
-		self.out.images.0.extend(fill(self.ui, self.hooks, slot));
+		self.out.images.0.extend(fill(self.doc, self.hooks, slot));
 		el
 	}
 
@@ -3445,61 +3677,15 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// `host` keeps the TeX in `data-tex` (a context menu's Copy TeX); the
 	/// svg copies as it in a text selection, delimited (its copy text).
 	fn formula(&mut self, host: NodeId, tex: &str, style: Style) -> Option<(NodeId, f32)> {
-		self.ui.set_attr(host, "data-tex", tex.to_owned());
-		let math = match stencil_tex::render(tex, style) {
-			Ok(math) => math,
-			Err(err) => {
-				let code = self.el(host, Tag::Code, &["math-err"]);
-				self.ui.set_attr(code, "title", err.to_string());
-				self.text(code, tex);
-				return None;
-			},
-		};
-		let total = math.height + math.depth;
-		let svg = self.el(host, Tag::Svg, &[]);
-		self
-			.ui
-			.set_attr(svg, "viewBox", format!("0 {} {} {total}", -math.height, math.width));
-		self.ui.set_style(
-			svg,
-			InlineStyle::new()
-				.with(P::Width, Length::Em(math.width))
-				.with(P::Height, Length::Em(total)),
-		);
-		self.ui.set_attr(svg, "role", "img");
-		self.ui.set_attr(svg, "aria-label", tex.to_owned());
-		let fence = if matches!(style, Style::Display) {
-			"$$"
-		} else {
-			"$"
-		};
-		self
-			.ui
-			.set_copy_text(svg, Some(format!("{fence}{tex}{fence}").into()));
-		for shape in &math.shapes {
-			let path = self.el(svg, Tag::SvgElement(SvgElement::Path), &[]);
-			self.ui.set_attr(path, "d", shape.d.clone());
-			let color = shape
-				.color
-				.map_or_else(|| "currentColor".to_owned(), |c| c.to_string());
-			match shape.paint {
-				Paint::Fill => self.ui.set_attr(path, "fill", color),
-				Paint::Stroke(width) => {
-					self.ui.set_attr(path, "fill", "none");
-					self.ui.set_attr(path, "stroke", color);
-					self.ui.set_attr(path, "stroke-width", width.to_string());
-				},
-			}
-		}
-		Some((svg, math.depth))
+		mount_formula(self.doc, host, tex, style)
 	}
 
 	/// Appends a color chip (`span.chip` painted `color`).
 	fn chip(&mut self, parent: NodeId, color: Rgba8) {
 		let chip = self.el(parent, Tag::Span, &["chip"]);
-		self.ui.set_attr(chip, "aria-hidden", "true");
+		self.doc.set_attr(chip, "aria-hidden", "true");
 		self
-			.ui
+			.doc
 			.set_style(chip, InlineStyle::new().with_text(P::Background, &color.to_string()));
 	}
 
@@ -3537,8 +3723,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			match node {
 				Inline::Text(t) => match self.hooks.on_prose.clone() {
 					Some(f) if !t.is_empty() && self.sink.is_none() => {
-						let before = self.ui.children(parent).len();
-						f(self.ui, parent, t);
+						let before = self.doc.children(parent).len();
+						f(self.doc, parent, t);
 						self.origin_since(parent, before, t);
 					},
 					_ => self.source_text(parent, t),
@@ -3555,13 +3741,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				Inline::SoftBreak => self.source_text(parent, " "),
 				Inline::Break => {
 					let br = self.el(parent, Tag::Span, &["br"]);
-					self.ui.set_attr(br, "aria-hidden", "true");
+					self.doc.set_attr(br, "aria-hidden", "true");
 					self.unit(br);
 				},
 				Inline::Code { text, path, swatch } => {
-					let code = self.el(parent, Tag::Code, if *path { &["ref"] } else { &[] });
-					if *path {
-						self.ui.set_attr(code, "data-go", text.clone().into_owned());
+					let reference = *path && !self.inline_only;
+					let code = self.el(parent, Tag::Code, if reference { &["ref"] } else { &[] });
+					if reference {
 						match stencil_markdown::location(text) {
 							Some(loc) => self.loc_chip(code, &loc.href(text)),
 							None => self
@@ -3574,10 +3760,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					}
 					// Newlines draw as spaces: the text keeps the source's length.
 					let drawn = text.replace('\n', " ");
-					let before = self.ui.children(code).len();
+					let before = self.doc.children(code).len();
 					match self.hooks.on_code_span.clone() {
 						Some(f) if !drawn.is_empty() && self.sink.is_none() => {
-							f(self.ui, code, &drawn);
+							f(self.doc, code, &drawn);
 						},
 						_ => {
 							self.draw_source(code, &drawn);
@@ -3603,6 +3789,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					let src = self.source_of(text);
 					self.origin(&[span], src, false);
 				},
+				Inline::Link { content, href, title, .. } if self.inline_only => {
+					let span = self.el(parent, Tag::Span, &[]);
+					self
+						.doc
+						.set_attr(span, "title", link_title(title.as_deref(), href));
+					self.inlines(span, content);
+				},
 				// A bare file location: its chip.
 				Inline::Link { content, href, internal: true, .. }
 					if let [Inline::Text(t)] = content.as_slice()
@@ -3614,20 +3807,22 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				},
 				Inline::Link { content, href, title, internal: true } => {
 					let link = self.el(parent, Tag::Span, &["ilink"]);
-					self.ui.set_attr(link, "data-go", href.clone().into_owned());
-					self.ui.set_attr(link, "role", "link");
 					self
-						.ui
+						.doc
+						.set_attr(link, "data-go", href.clone().into_owned());
+					self.doc.set_attr(link, "role", "link");
+					self
+						.doc
 						.set_attr(link, "title", link_title(title.as_deref(), href));
 					self.inlines(link, content);
 				},
 				Inline::Link { content, href, title, internal: false } => {
 					let link = self.el(parent, Tag::A, &[]);
-					self.ui.set_attr(link, "href", href.clone().into_owned());
-					self.ui.set_attr(link, "target", "_blank");
-					self.ui.set_attr(link, "rel", "noreferrer");
+					self.doc.set_attr(link, "href", href.clone().into_owned());
+					self.doc.set_attr(link, "target", "_blank");
+					self.doc.set_attr(link, "rel", "noreferrer");
 					self
-						.ui
+						.doc
 						.set_attr(link, "title", link_title(title.as_deref(), href));
 					self.inlines(link, content);
 				},
@@ -3760,8 +3955,8 @@ fn choose_tab(doc: &mut Document, tabs: &[NodeId], panels: &[NodeId], chosen: us
 
 /// Shows Copy button `node` as having `copied` (Copied, its icon a check) or
 /// not (Copy).
-fn copied_look<A: 'static>(ui: &mut Ui<A>, node: NodeId, copied: bool) {
-	let Some(LocalText::Copy { word, copied: current, .. }) = ui.state_mut(node) else {
+fn copied_look(doc: &mut Document, node: NodeId, copied: bool) {
+	let Some(LocalText::Copy { word, copied: current, .. }) = doc.state_mut(node) else {
 		return;
 	};
 	if *current == copied {
@@ -3769,17 +3964,17 @@ fn copied_look<A: 'static>(ui: &mut Ui<A>, node: NodeId, copied: bool) {
 	}
 	*current = copied;
 	let iconic = *word != Word::Label;
-	update_local_text(ui, node);
+	update_local_text(doc, node);
 	if iconic {
-		let icon = ui
+		let icon = doc
 			.children(node)
 			.iter()
 			.copied()
-			.find(|&child| ui.has_class(child, "ico"));
+			.find(|&child| doc.has_class(child, "ico"));
 		if let Some(icon) = icon {
-			ui.remove(icon);
+			doc.remove(icon);
 		}
-		decorative_icon(ui, if copied { Icon::Check } else { Icon::Copy }, node);
+		decorative_icon(doc, if copied { Icon::Check } else { Icon::Copy }, node);
 	}
 }
 
@@ -3887,96 +4082,127 @@ mod tests {
 	use stencil_i18n::{Locale, with_locale};
 	use stencil_markdown::Inline;
 	use stencil_ui::{
-		Component, HasUi, InputEvent, Modifiers, NodeId, NodeKind, Plugin, Pointer, PointerButton,
-		TextPos, Ui,
+		Document, InputEvent, Modifiers, NodeId, NodeKind, Plugin, Pointer, PointerButton, TextPos,
 		css::parse_stylesheet,
 		headless::{self, Phase},
 		input::selection_text,
 	};
 
-	use super::{Markdown, MarkdownHandle, MarkdownView, SHEETS, hoist_breaks, refresh_locale};
+	use super::{
+		Markdown, MarkdownAction, MarkdownHandle, MarkdownView, SHEETS, hoist_breaks, refresh_locale,
+	};
 
-	struct App {
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for App {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	fn streaming(source: &str) -> (App, MarkdownHandle<App>) {
-		let mut app = App { ui: Ui::new() };
+	fn streaming(doc: &mut Document, source: &str) -> MarkdownHandle {
 		Markdown::register();
-		let body = app.ui.body();
-		let handle = MarkdownView::default()
+		let body = doc.body();
+		MarkdownView::default()
 			.source(source)
 			.streaming(true)
-			.mount(&mut app.ui, body);
-		(app, handle)
+			.mount(doc, body)
 	}
 
-	fn has_tag(ui: &Ui<App>, node: NodeId, name: &str) -> bool {
-		matches!(ui.node(node).kind, NodeKind::Element(tag) if tag.name() == name)
-			|| ui
+	fn has_tag(doc: &Document, node: NodeId, name: &str) -> bool {
+		matches!(doc.node(node).kind, NodeKind::Element(tag) if tag.name() == name)
+			|| doc
 				.children(node)
 				.iter()
-				.any(|&child| has_tag(ui, child, name))
+				.any(|&child| has_tag(doc, child, name))
 	}
 
 	#[test]
 	fn append_preserves_unchanged_paragraph_and_reparses_split_syntax() {
-		let (mut app, mut handle) = streaming("First paragraph.\n\nSecond line\n");
-		let first = app.ui.children(handle.root)[0];
-		handle.append(&mut app.ui, "**bold");
-		handle.append(&mut app.ui, "**");
-		assert_eq!(app.ui.children(handle.root)[0], first);
-		assert!(has_tag(&app.ui, handle.root, "strong"));
+		let mut doc = Document::new();
+		let mut handle = streaming(&mut doc, "First paragraph.\n\nSecond line\n");
+		let first = doc.children(handle.root)[0];
+		handle.append(&mut doc, "**bold");
+		handle.append(&mut doc, "**");
+		assert_eq!(doc.children(handle.root)[0], first);
+		assert!(has_tag(&doc, handle.root, "strong"));
 		assert_eq!(handle.source(), "First paragraph.\n\nSecond line\n**bold**");
 	}
 
 	#[test]
 	fn append_retains_a_chunk_that_closed_in_the_previous_delta() {
-		let (mut app, mut handle) = streaming("# Heading\n\nOpen");
-		handle.append(&mut app.ui, " text\n\nNext line\n");
-		let heading = app.ui.children(handle.root)[0];
-		let closed = app.ui.children(handle.root)[1];
-		handle.append(&mut app.ui, "continued");
-		assert_eq!(app.ui.children(handle.root)[0], heading);
-		assert_eq!(app.ui.children(handle.root)[1], closed);
-		assert_eq!(app.ui.text_content(handle.root), "HeadingOpen textNext line continued");
+		let mut doc = Document::new();
+		let mut handle = streaming(&mut doc, "# Heading\n\nOpen");
+		handle.append(&mut doc, " text\n\nNext line\n");
+		let heading = doc.children(handle.root)[0];
+		let closed = doc.children(handle.root)[1];
+		handle.append(&mut doc, "continued");
+		assert_eq!(doc.children(handle.root)[0], heading);
+		assert_eq!(doc.children(handle.root)[1], closed);
+		assert_eq!(doc.text_content(handle.root), "HeadingOpen textNext line continued");
 	}
 
 	#[test]
 	fn append_reference_definition_revisits_earlier_paragraph() {
-		let (mut app, mut handle) = streaming("[reference][id]\n\nOther text");
-		assert!(!has_tag(&app.ui, handle.root, "a"));
-		handle.append(&mut app.ui, "\n\n[id]: https://example.com\n");
-		assert!(has_tag(&app.ui, handle.root, "a"));
+		let mut doc = Document::new();
+		let mut handle = streaming(&mut doc, "[reference][id]\n\nOther text");
+		assert!(!has_tag(&doc, handle.root, "a"));
+		handle.append(&mut doc, "\n\n[id]: https://example.com\n");
+		assert!(has_tag(&doc, handle.root, "a"));
 	}
 
 	#[test]
 	fn empty_append_applies_stream_finalization() {
-		let (mut app, mut handle) = streaming("```mermaid\ngraph TD\nA-->B");
+		let mut doc = Document::new();
+		let mut handle = streaming(&mut doc, "```mermaid\ngraph TD\nA-->B");
 		assert!(handle.holds_diagram());
 		handle.set_streaming(false);
-		handle.append(&mut app.ui, "");
+		handle.append(&mut doc, "");
 		assert!(!handle.holds_diagram());
 		assert!(!handle.figures.is_empty());
 	}
 
 	#[test]
+	fn retained_markdown_patches_and_routes_actions_on_document() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let root = doc.mount_component::<MarkdownView>(
+			body,
+			MarkdownView::default()
+				.source("First\n\nSecond")
+				.streaming(true),
+		);
+		let first = doc.children(root)[0];
+		doc.patch_component::<MarkdownView>(
+			root,
+			MarkdownView::default()
+				.source("First\n\nSecond **bold**")
+				.streaming(true),
+		);
+		assert_eq!(doc.children(root)[0], first, "retained streaming append keeps closed block");
+		assert!(has_tag(&doc, root, "strong"));
+		doc.patch_component::<MarkdownView>(
+			root,
+			MarkdownView::default().source("```rust\nfn main() {}\n```"),
+		);
+		assert!(!doc.contains(first), "source replacement unmounts old blocks");
+		assert!(has_tag(&doc, root, "pre"));
+		doc.set_state(body, Vec::<MarkdownAction>::new());
+		doc.receive_action::<MarkdownAction>(body, |doc, node, action| {
+			doc.state_mut::<Vec<MarkdownAction>>(node)
+				.unwrap()
+				.push(action.clone());
+			true
+		});
+		let copy = doc.query_all(".code-copy").unwrap()[0];
+		doc.emit(copy, MarkdownAction::Copy(String::from("fn main() {}")));
+		let received = doc.state::<Vec<MarkdownAction>>(body).unwrap();
+		assert_eq!(received.as_slice(), &[MarkdownAction::Copy(String::from("fn main() {}"))]);
+	}
+
+	#[test]
 	fn locale_refresh_preserves_mounted_content_and_control_state() {
-		fn collect_nodes(ui: &Ui<App>, node: NodeId, nodes: &mut Vec<NodeId>) {
+		fn collect_nodes(doc: &Document, node: NodeId, nodes: &mut Vec<NodeId>) {
 			nodes.push(node);
-			for &child in ui.children(node) {
-				collect_nodes(ui, child, nodes);
+			for &child in doc.children(node) {
+				collect_nodes(doc, child, nodes);
 			}
 		}
 
-		fn attr(ui: &Ui<App>, node: NodeId, name: &str) -> String {
-			ui.attr(node, name)
+		fn attr(doc: &Document, node: NodeId, name: &str) -> String {
+			doc.attr(node, name)
 				.and_then(|v| v.text())
 				.unwrap()
 				.into_owned()
@@ -3986,9 +4212,9 @@ mod tests {
 		const NAMED_SVG: &str =
 			r#"<svg aria-label="A circle" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>"#;
 		const MERMAID: &str = "graph TD\nA-->B";
-		let mut app = App { ui: Ui::new() };
+		let mut doc = Document::new();
 		Markdown::register();
-		let body = app.ui.body();
+		let body = doc.body();
 		let (view, icons) = with_locale(Locale::EN, || {
 			let view = MarkdownView::default()
 				.source(
@@ -4003,57 +4229,48 @@ mod tests {
 				)
 				.sources(true)
 				.on_open(|_, _, _, _| {})
-				.mount(&mut app.ui, body);
+				.mount(&mut doc, body);
 			let icons = MarkdownView::default()
 				.source("```\nicon code\n```\n\n```text\nmore code\n```")
 				.code_icons(true)
-				.mount(&mut app.ui, body);
+				.mount(&mut doc, body);
 			(view, icons)
 		});
 
 		let [copy, icon_copy, idle_icon]: [NodeId; 3] =
-			app.ui.query_all(".code-copy").unwrap().try_into().unwrap();
-		let labels = app.ui.query_all(".code-head > span").unwrap();
-		let headings = app
-			.ui
+			doc.query_all(".code-copy").unwrap().try_into().unwrap();
+		let labels = doc.query_all(".code-head > span").unwrap();
+		let headings = doc
 			.query_all("[data-m] .mfig-head > span:not(.grow)")
 			.unwrap();
 		let [diagram, empty, svg, named_svg]: [NodeId; 4] =
-			app.ui.query_all(".mfig-body").unwrap().try_into().unwrap();
-		let source_buttons = app.ui.query_all(".mfig-source").unwrap();
-		let opened = app.ui.parent(diagram).unwrap();
-		assert!(Ui::click(&mut app, source_buttons[0]));
-		assert!(Ui::click(&mut app, copy));
-		assert!(Ui::click(&mut app, icon_copy));
+			doc.query_all(".mfig-body").unwrap().try_into().unwrap();
+		let source_buttons = doc.query_all(".mfig-source").unwrap();
+		let opened = doc.parent(diagram).unwrap();
+		assert!(doc.click(source_buttons[0]));
+		assert!(doc.click(copy));
+		assert!(doc.click(icon_copy));
 
 		headless::settle(Phase::Updates);
-		stencil_ui::run_callbacks(&mut app);
-		assert!(has_tag(&app.ui, diagram, "svg"));
-		assert!(has_tag(&app.ui, svg, "svg"));
-		let codes = app.ui.query_all(".code pre > code").unwrap();
-		let code_text = app.ui.children(app.ui.children(codes[0])[0])[0];
-		app.ui.set_viewport(640.0, 480.0, 1.0);
-		app.ui.update(0.0);
-		let word = app
-			.ui
-			.text_rects(TextPos::new(code_text, 0), TextPos::new(code_text, 5))[0];
+		doc.run_callbacks();
+		assert!(has_tag(&doc, diagram, "svg"));
+		assert!(has_tag(&doc, svg, "svg"));
+		let codes = doc.query_all(".code pre > code").unwrap();
+		let code_text = doc.children(doc.children(codes[0])[0])[0];
+		doc.set_viewport(640.0, 480.0, 1.0);
+		doc.update(0.0);
+		let word =
+			doc.text_rects(TextPos::new(&doc, code_text, 0), TextPos::new(&doc, code_text, 5))[0];
 		let (x, y) = (word.x + word.w * 0.5, word.y + word.h * 0.5);
 		let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Primary, Modifiers::default());
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
-			x,
-			y,
-			button,
-			clicks: 2,
-			pointer,
-			mods,
-		});
-		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
-		let selection = app.ui.input().selection();
+		doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods });
+		doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+		let selection = doc.input().selection();
 		assert!(selection.is_some());
-		assert_eq!(selection_text(&app.ui), "plain");
+		assert_eq!(selection_text(&doc), "plain");
 		let mut original = Vec::new();
-		collect_nodes(&app.ui, body, &mut original);
-		let source = app.ui.query_all(".mfig-src").unwrap()[0];
+		collect_nodes(&doc, body, &mut original);
+		let source = doc.query_all(".mfig-src").unwrap()[0];
 
 		for (tag, fence, copied, idle, open, source_label, drawing, show, fallback, svg_label) in [
 			(
@@ -4083,48 +4300,48 @@ mod tests {
 		] {
 			with_locale(Locale::parse(tag).unwrap(), || {
 				if tag == "ja" {
-					refresh_locale(&mut app.ui, body);
+					refresh_locale(&mut doc, body);
 				} else {
-					view.refresh_locale(&mut app.ui);
-					icons.refresh_locale(&mut app.ui);
+					view.refresh_locale(&mut doc);
+					icons.refresh_locale(&mut doc);
 				}
 			});
 
-			let ui = &app.ui;
-			assert_eq!(ui.text_content(labels[0]), fence);
-			assert_eq!(ui.text_content(labels[1]), fence);
-			assert_eq!(ui.text_content(labels[2]), "text");
-			assert_eq!(ui.text_content(copy), copied);
-			assert!(ui.text_content(icon_copy).is_empty());
+			let doc: &Document = &doc;
+			assert_eq!(doc.text_content(labels[0]), fence);
+			assert_eq!(doc.text_content(labels[1]), fence);
+			assert_eq!(doc.text_content(labels[2]), "text");
+			assert_eq!(doc.text_content(copy), copied);
+			assert!(doc.text_content(icon_copy).is_empty());
 			for name in ["title", "aria-label"] {
-				assert_eq!(attr(ui, icon_copy, name), copied);
-				assert_eq!(attr(ui, idle_icon, name), idle);
+				assert_eq!(attr(doc, icon_copy, name), copied);
+				assert_eq!(attr(doc, idle_icon, name), idle);
 			}
-			assert_eq!(ui.text_content(headings[0]), "mermaid · graph");
-			assert_eq!(ui.text_content(headings[1]), format!("mermaid · {fallback}"));
-			assert_eq!(attr(ui, diagram, "aria-label"), "Mermaid graph");
-			assert_eq!(attr(ui, empty, "aria-label"), format!("Mermaid {fallback}"));
-			assert_eq!(attr(ui, svg, "aria-label"), svg_label);
-			assert_eq!(attr(ui, named_svg, "aria-label"), "A circle");
-			for node in ui.query_all(".mfig-open").unwrap() {
-				assert_eq!(ui.text_content(node), open);
+			assert_eq!(doc.text_content(headings[0]), "mermaid · graph");
+			assert_eq!(doc.text_content(headings[1]), format!("mermaid · {fallback}"));
+			assert_eq!(attr(doc, diagram, "aria-label"), "Mermaid graph");
+			assert_eq!(attr(doc, empty, "aria-label"), format!("Mermaid {fallback}"));
+			assert_eq!(attr(doc, svg, "aria-label"), svg_label);
+			assert_eq!(attr(doc, named_svg, "aria-label"), "A circle");
+			for node in doc.query_all(".mfig-open").unwrap() {
+				assert_eq!(doc.text_content(node), open);
 			}
-			for node in ui.query_all(".mfig-copy").unwrap() {
-				assert_eq!(ui.text_content(node), idle);
+			for node in doc.query_all(".mfig-copy").unwrap() {
+				assert_eq!(doc.text_content(node), idle);
 			}
 			for (i, &node) in source_buttons.iter().enumerate() {
-				assert_eq!(ui.text_content(node), source_label);
-				assert_eq!(attr(ui, node, "title"), if i == 0 { drawing } else { show });
+				assert_eq!(doc.text_content(node), source_label);
+				assert_eq!(attr(doc, node, "title"), if i == 0 { drawing } else { show });
 			}
-			assert!(ui.has_class(opened, "source"));
-			assert_eq!(attr(ui, source_buttons[0], "aria-pressed"), "true");
-			assert_eq!(ui.text_content(source), MERMAID);
-			assert_eq!(ui.text_content(codes[0]), "plain code");
-			assert_eq!(ui.text_content(codes[1]), "icon code");
-			assert_eq!(stencil_diagram_view::figure::source_at(ui, svg).as_deref(), Some(SVG));
-			assert_eq!(ui.input().selection(), selection);
+			assert!(doc.has_class(opened, "source"));
+			assert_eq!(attr(doc, source_buttons[0], "aria-pressed"), "true");
+			assert_eq!(doc.text_content(source), MERMAID);
+			assert_eq!(doc.text_content(codes[0]), "plain code");
+			assert_eq!(doc.text_content(codes[1]), "icon code");
+			assert_eq!(stencil_diagram_view::figure::source_at(doc, svg).as_deref(), Some(SVG));
+			assert_eq!(doc.input().selection(), selection);
 			let mut current = Vec::new();
-			collect_nodes(ui, body, &mut current);
+			collect_nodes(doc, body, &mut current);
 			assert_eq!(current, original);
 		}
 	}

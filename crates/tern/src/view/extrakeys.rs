@@ -54,7 +54,7 @@ use stencil_i18n::tr;
 use stencil_platform::Key;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InputEvent, Modifiers, NodeId, Physical, Shortcut, TimerId, Ui, ui,
+	Document, Event, EventKind, InputEvent, Modifiers, NodeId, Physical, Shortcut, Tag, TimerId, ui,
 };
 
 use super::{
@@ -259,8 +259,6 @@ pub struct ExtraKeys {
 	painted: Option<Look>,
 	/// A finger holding a cap.
 	hold:    Hold,
-	/// A finger down on an arrow, until it swipes or lifts.
-	finger:  Option<Finger>,
 }
 
 /// Mounts the row into the phone shell's window card, hidden, and listens
@@ -278,21 +276,19 @@ pub fn mount(app: &mut Tern) {
 		.unwrap_or(body);
 	// A press on the row leaves focus in the pane's input: the keyboard
 	// stays up.
-	let row = ui!(ui, card =>
+	let row = ui!(retain ui, card =>
 		<div id="tn-ph-keys" role="toolbar" aria-label={tr!("phone.extrakeys.terminal_keys")} hidden
-			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.keep_focus()}/>
-	)
-	.root;
+			on:pointerdown={|_, ev: &mut Event| ev.keep_focus()}/>
+	);
 	let mut caps = [row; 8];
 	let mut names = [None; 8];
 	for (i, (cap, name)) in caps.iter_mut().zip(&mut names).enumerate() {
 		(*cap, *name) = mount_cap(ui, row, i);
 	}
-	let strip = ui!(ui, row =>
+	let strip = ui!(retain ui, row =>
 		<div class="ek-mine" role="group" aria-label={tr!("phone.extrakeys.your_keys")} hidden/>
-	)
-	.root;
-	ui.on_capture(body, EventKind::KeyDown, held_key);
+	);
+	ui.on_capture_event(body, EventKind::KeyDown, held_key);
 	app.phone_ui.softkeys.extra =
 		ExtraKeys { row, card, caps, names, strip, ..ExtraKeys::default() };
 	paint(app);
@@ -301,58 +297,93 @@ pub fn mount(app: &mut Tern) {
 /// Mounts cap `i` into `row`: its face, its chord, `↑`'s History glyph,
 /// and its press and hold. Returns the cap and its chord's name, which
 /// [`paint`] names for a terminal or a chat.
-fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> (NodeId, Option<NodeId>) {
+fn mount_cap(ui: &mut Document, row: NodeId, i: usize) -> (NodeId, Option<NodeId>) {
 	let face = ROW[i];
-	let cap = ui!(ui, row =>
+	let cap = ui.create(Tag::Button);
+	ui.append(row, cap);
+	ui!(patch ui, cap =>
 		<button class="ek-k tp-press" aria-label={crate::i18n::t(face.name)}
-			on:click={move |app: &mut Tern, ev: &mut Event| tap(app, i, ev.clicks)}/>
-	)
-	.root;
-	ui.on(cap, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| down(app, i, ev));
-	if SWIPES[i].is_some() {
-		ui.on(cap, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-			slide(app, i, ev.y);
+			on:click={move |doc, ev: &mut Event| {
+				let clicks = ev.clicks;
+				super::defer(doc, move |app| tap(app, i, clicks));
+			}}/>
+	);
+	ui.on_event(cap, EventKind::PointerDown, move |doc, ev: &mut Event| {
+		ev.prevent();
+		if SWIPES[i].is_some() {
+			doc.set_state(row, Finger { cap: i, y: ev.y });
+		} else {
+			doc.take_state::<Finger>(row);
+		}
+		super::defer(doc, move |app| down(app, i));
+	});
+	if let Some(swipe) = SWIPES[i] {
+		ui.on_event(cap, EventKind::PointerMove, move |doc, ev: &mut Event| {
+			if doc
+				.state::<Finger>(row)
+				.is_some_and(|p| p.cap == i && p.y - ev.y >= SWIPE_PX)
+			{
+				// Deny the click during dispatch, before a queued lift can
+				// produce the arrow as well as the page key.
+				doc.take_state::<Finger>(row);
+				doc.deny_click();
+				super::defer(doc, move |app| slide(app, swipe.key));
+			}
 		});
 	}
 	// Lifted before [`HOLD_MS`], the press is a tap (the click).
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
-		ui.on(cap, kind, |app: &mut Tern, _: &mut Event| cancel_hold(app));
+		ui.on_event(cap, kind, move |doc, _| {
+			doc.take_state::<Finger>(row);
+			super::defer(doc, cancel_hold);
+		});
 	}
 	if i == CTRL {
 		ui.add_class(cap, "ek-ctl");
 		ui.set_attr(cap, "aria-pressed", "false");
-		let r = ui!(ui, cap =>
+		let mut lock = NodeId::default();
+		let span = ui.create(Tag::Span);
+		ui.append(cap, span);
+		ui!(patch ui, span =>
 			<span class="ek-l">
 				<span class="ek-f">{face.label}</span>
-				<span ref=lock class="ek-lock"/>
+				<span ref={&mut lock} class="ek-lock"/>
 			</span>
 		);
-		Component::<Tern>::mount(Icon::Lock, ui, r.lock);
+		stencil_kit::decorative_icon(ui, Icon::Lock, lock);
 		return (cap, None);
 	}
 	if face.does == Does::Alt {
 		ui.add_class(cap, "ek-alt");
 		ui.set_attr(cap, "aria-pressed", "false");
 	}
-	let label = ui!(ui, cap =>
+	let label = ui.create(Tag::Span);
+	ui.append(cap, label);
+	ui!(patch ui, label =>
 		<span class="ek-l"><span class="ek-f">{face.label}</span></span>
-	)
-	.root;
+	);
 	if let Some(swipe) = SWIPES[i] {
-		ui!(ui, label => <span class="ek-s" aria-hidden="true">{swipe.label}</span>);
+		let hint = ui.create(Tag::Span);
+		ui.append(label, hint);
+		ui!(patch ui, hint => <span class="ek-s" aria-hidden="true">{swipe.label}</span>);
 	}
 	if i == UP {
-		let mark = ui!(ui, label => <span class="ek-g" aria-hidden="true"/>).root;
-		Component::<Tern>::mount(Icon::History, ui, mark);
+		let mark = ui.create(Tag::Span);
+		ui.append(label, mark);
+		ui!(patch ui, mark => <span class="ek-g" aria-hidden="true"/>);
+		stencil_kit::decorative_icon(ui, Icon::History, mark);
 	}
 	let name = CHORDS[i].map(|chord| {
-		ui!(ui, cap =>
+		let mut name = NodeId::default();
+		let wrap = ui.create(Tag::Span);
+		ui.append(cap, wrap);
+		ui!(patch ui, wrap =>
 			<span class="ek-c">
 				<span class="ek-cc">{chord_label(chord)}</span>
-				<span ref=name class="ek-cn">{crate::i18n::t(chord.name)}</span>
+				<span ref={&mut name} class="ek-cn">{crate::i18n::t(chord.name)}</span>
 			</span>
-		)
-		.name
+		);
+		name
 	});
 	(cap, name)
 }
@@ -383,6 +414,7 @@ pub fn sync(app: &mut Tern, typing: bool, chat: bool) {
 		let panel = app.regions.panel;
 		app.ui.toggle_class(panel, "ph-keys", shown);
 		if !shown {
+			app.ui.take_state::<Finger>(row);
 			cancel_hold(app);
 			let look = &mut app.phone_ui.softkeys.extra.look;
 			look.held = Held::default();
@@ -445,13 +477,14 @@ fn sync_mine(app: &mut Tern) {
 	let mut mine = Vec::with_capacity(keys.len());
 	for (i, (spelled, chords)) in keys.into_iter().enumerate() {
 		let label = keymap::label(&keymap::caps(&chords));
-		let cap = ui!(ui, strip =>
+		let cap = ui.create(Tag::Button);
+		ui.append(strip, cap);
+		ui!(patch ui, cap =>
 			<button class="ek-k ek-u tp-press" aria-label={spelled}
-				on:click={move |app: &mut Tern, _: &mut Event| press_mine(app, i)}>
+				on:click={move |doc, _: &mut Event| super::defer(doc, move |app| press_mine(app, i))}>
 				{label}
 			</button>
-		)
-		.root;
+		);
 		mine.push(Mine { cap, chords });
 	}
 	ui.set_attr(strip, "hidden", mine.is_empty());
@@ -487,14 +520,20 @@ fn full_screen(app: &Tern) -> bool {
 		.is_some_and(|t| t.screen().alt_screen())
 }
 
+/// Whether the shown row holds modifiers for the next character typed
+/// ([`text`]).
+pub(super) fn holds_mods(app: &Tern) -> bool {
+	app.phone_ui.softkeys.extra.shown && app.phone_ui.softkeys.extra.look.held != Held::default()
+}
+
 /// Text the software keyboard typed into the focused pane: one character
 /// while ctrl or alt is held goes as that chord instead (`true`), letting go
 /// of them (a locked ctrl stays).
 pub fn text(app: &mut Tern, text: &str) -> bool {
-	let held = app.phone_ui.softkeys.extra.look.held;
-	if !app.phone_ui.softkeys.extra.shown || held == Held::default() {
+	if !holds_mods(app) {
 		return false;
 	}
+	let held = app.phone_ui.softkeys.extra.look.held;
 	let mut chars = text.chars();
 	let (Some(c), None) = (chars.next(), chars.next()) else {
 		return false;
@@ -614,15 +653,16 @@ fn history(app: &mut Tern) {
 /// A finger (or the mouse) went down on cap `i`: the row claims the press
 /// (no context menu, no pan), an arrow waits for a swipe up, and `↑` at a
 /// prompt starts its hold.
-fn down(app: &mut Tern, i: usize, ev: &mut Event) {
-	ev.prevent();
+fn down(app: &mut Tern, i: usize) {
 	cancel_hold(app);
-	app.phone_ui.softkeys.extra.finger = SWIPES[i].map(|_| Finger { cap: i, y: ev.y });
 	let look = app.phone_ui.softkeys.extra.look;
 	if look.held.ctrl || !history_on(look, i) {
 		return;
 	}
-	let timer = app.ui.after(HOLD_MS, held_long);
+	let row = app.phone_ui.softkeys.extra.row;
+	let timer = app
+		.ui
+		.after_for(row, HOLD_MS, |doc| super::defer(doc, held_long));
 	app.phone_ui.softkeys.extra.hold = Hold::Pending(timer);
 }
 
@@ -634,45 +674,57 @@ fn held_long(app: &mut Tern) {
 	}
 	app.ui.deny_click();
 	app.phone_ui.softkeys.extra.hold = Hold::Spent;
-	app.phone_ui.softkeys.extra.finger = None;
+	app.ui.take_state::<Finger>(app.phone_ui.softkeys.extra.row);
 	touch::haptic(app, Haptic::Light);
 	history(app);
 }
 
-/// The finger on cap `i` moved to `y`: [`SWIPE_PX`] above where it landed
-/// on an arrow, the arrow's page key presses with what ctrl and alt hold,
-/// once, and the lift clicks nothing (no arrow too).
-fn slide(app: &mut Tern, i: usize, y: f32) {
-	let Some(finger) = app.phone_ui.softkeys.extra.finger else {
-		return;
-	};
-	let Some(swipe) = SWIPES[i] else {
-		return;
-	};
-	if finger.cap != i || finger.y - y < SWIPE_PX {
-		return;
-	}
+/// A consumed arrow swipe presses its page key with the latched modifiers.
+fn slide(app: &mut Tern, key: Key) {
 	cancel_hold(app);
-	app.ui.deny_click();
 	let held = app.phone_ui.softkeys.extra.look.held;
 	let_go(app);
-	press(app, swipe.key, held);
+	press(app, key, held);
 }
 
-/// Drops a hold or a swipe under way.
+/// Drops the pending History hold.
 fn cancel_hold(app: &mut Tern) {
-	app.phone_ui.softkeys.extra.finger = None;
 	if let Hold::Pending(timer) = std::mem::take(&mut app.phone_ui.softkeys.extra.hold) {
-		app.ui.cancel_timer(timer);
+		app.ui
+			.cancel_timer_for(app.phone_ui.softkeys.extra.row, timer);
 	}
+}
+
+/// Cached held modifiers synced onto `<body>` so [`held_key`] updates
+/// `KeyDown` events synchronously during capture.
+#[derive(Clone, Copy, Default)]
+struct HeldMods {
+	shown:        bool,
+	add:          Modifiers,
+	after_let_go: Modifiers,
 }
 
 /// Draws the row as [`ExtraKeys::look`] says: the layer, ctrl's chords (a
 /// chat's or a terminal's), what ctrl and alt hold, the lock, and the caps'
 /// accessible names.
 fn paint(app: &mut Tern) {
+	let shown = app.phone_ui.softkeys.extra.shown;
+	let look = app.phone_ui.softkeys.extra.look;
+	let add = if look.held == Held::default() {
+		Modifiers::default()
+	} else {
+		modifiers(app, look.held)
+	};
+	let next_held = Held { ctrl: look.held.ctrl && look.locked, alt: false };
+	let after_let_go = if next_held == Held::default() {
+		Modifiers::default()
+	} else {
+		modifiers(app, next_held)
+	};
+	let body = app.ui.body();
+	app.ui
+		.set_state(body, HeldMods { shown, add, after_let_go });
 	let extra = &app.phone_ui.softkeys.extra;
-	let look = extra.look;
 	if extra.painted == Some(look) {
 		return;
 	}
@@ -746,19 +798,22 @@ fn face_label(look: Look, i: usize) -> String {
 /// has it too) while ctrl or alt is held: a key the software keyboard sends
 /// (Return, delete) or a hardware key takes them too, and they let go (a
 /// locked ctrl stays).
-fn held_key(app: &mut Tern, ev: &mut Event) {
-	let held = app.phone_ui.softkeys.extra.look.held;
-	if !app.phone_ui.softkeys.extra.shown
-		|| held == Held::default()
-		|| !app.ui.has_class(ev.target, "tv-input")
-	{
+fn held_key(doc: &mut Document, ev: &mut Event) {
+	let Some(state) = doc.state::<HeldMods>(doc.body()).copied() else {
+		return;
+	};
+	if !state.shown || state.add == Modifiers::default() || !doc.has_class(ev.target, "tv-input") {
 		return;
 	}
-	let add = modifiers(app, held);
-	ev.mods.secondary |= add.secondary;
-	ev.mods.alt |= add.alt;
-	ev.mods.primary |= add.primary;
-	let_go(app);
+	ev.mods.secondary |= state.add.secondary;
+	ev.mods.alt |= state.add.alt;
+	ev.mods.primary |= state.add.primary;
+	doc.set_state(doc.body(), HeldMods {
+		shown:        state.shown,
+		add:          state.after_let_go,
+		after_let_go: state.after_let_go,
+	});
+	super::defer(doc, let_go);
 }
 
 /// Presses and releases `key` in the focused pane's input with `held`, as
@@ -778,11 +833,17 @@ fn stroke(app: &mut Tern, key: Key, mods: Modifiers) {
 	let typed = typed(key, mods);
 	let key = key.lowercase();
 	let down = InputEvent::KeyDown { key, mods, repeat: false, physical };
-	let taken = Ui::handle_input(app, down);
+	// As from the window: the keymap claims what is its own as things stand,
+	// and the grids have their programs to type into.
+	super::keys::publish(app);
+	app.stage.lend_terms(&mut app.session);
+	let taken = app.ui.handle_input(down);
 	if !taken && let Some(c) = typed {
-		Ui::handle_input(app, InputEvent::Text(c.to_string()));
+		app.ui.handle_input(InputEvent::Text(c.to_string()));
 	}
-	Ui::handle_input(app, InputEvent::KeyUp { key, mods, physical });
+	app.ui
+		.handle_input(InputEvent::KeyUp { key, mods, physical });
+	app.stage.reclaim_terms(&mut app.session);
 }
 
 /// The character `key` types with `mods` when no shortcut takes it: none
@@ -878,7 +939,7 @@ mod tests {
 			.expect("the phone client");
 		app.render();
 		let id = app.session.focus_id().expect("a pane");
-		let grid = app.stage.grid(id).expect("its grid");
+		let grid = app.stage.grid(&app.ui, id).expect("its grid");
 		let (dock, input) = (grid.dock(), grid.input());
 		app.ui.focus(input);
 		super::super::softkeys::resume(&mut app, true);
@@ -889,29 +950,26 @@ mod tests {
 		let log = Rc::clone(&seen);
 		let body = app.ui.body();
 		app.ui
-			.on_capture(body, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
+			.on_capture_event(body, EventKind::KeyDown, move |_, ev: &mut Event| {
 				log.borrow_mut()
 					.push((ev.key, ev.mods.secondary || ev.mods.primary));
 			});
 		let swipe = |app: &mut Tern, i: usize, up: f32| {
 			let cap = app.phone_ui.softkeys.extra.caps[i];
-			let at = app.ui.rect(cap).center();
+			let at = app.ui.rect(cap).raw().center();
 			let pointer = Pointer { kind: PointerType::Touch, id: 7, ..Pointer::MOUSE };
 			let (button, mods) = (PointerButton::Primary, Modifiers::default());
-			Ui::handle_input(app, InputEvent::PointerDown {
-				x: at.x,
-				y: at.y,
-				button,
-				clicks: 1,
-				pointer,
-				mods,
-			});
+			let mut send = |event| {
+				app.ui.handle_input(event);
+				app.drain_deferred();
+			};
+			send(InputEvent::PointerDown { x: at.x, y: at.y, button, clicks: 1, pointer, mods });
 			for step in [up / 2.0, up] {
 				let y = at.y - step;
-				Ui::handle_input(app, InputEvent::PointerMove { x: at.x, y, pointer, mods });
+				send(InputEvent::PointerMove { x: at.x, y, pointer, mods });
 			}
 			let y = at.y - up;
-			Ui::handle_input(app, InputEvent::PointerUp { x: at.x, y, button, pointer, mods });
+			send(InputEvent::PointerUp { x: at.x, y, button, pointer, mods });
 		};
 		swipe(&mut app, 4, 24.0);
 		swipe(&mut app, UP, 24.0);
@@ -923,7 +981,7 @@ mod tests {
 		);
 
 		let ui = &mut app.ui;
-		ui!(ui, dock =>
+		ui!(retain ui, dock =>
 			<div class="sf-region sf-dock">
 				<div data-composer-part="composer"/>
 			</div>
@@ -986,7 +1044,7 @@ mod tests {
 		app.render();
 		assert!(!phone::on(&app), "too wide for the phone shell");
 		let id = app.session.focus_id().expect("a pane");
-		let input = app.stage.grid(id).expect("its grid").input();
+		let input = app.stage.grid(&app.ui, id).expect("its grid").input();
 		app.ui.focus(input);
 		super::super::softkeys::resume(&mut app, true);
 
@@ -1002,7 +1060,7 @@ mod tests {
 		let log = Rc::clone(&seen);
 		let body = app.ui.body();
 		app.ui
-			.on_capture(body, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
+			.on_capture_event(body, EventKind::KeyDown, move |_, ev: &mut Event| {
 				log.borrow_mut()
 					.push((ev.key, ev.mods.secondary || ev.mods.primary));
 			});
@@ -1031,10 +1089,10 @@ mod tests {
 		app.render();
 		assert!(phone::on(&app), "the phone shell");
 		let id = app.session.focus_id().expect("a pane");
-		let grid = app.stage.grid(id).expect("its grid");
+		let grid = app.stage.grid(&app.ui, id).expect("its grid");
 		let (dock, input) = (grid.dock(), grid.input());
 		let ui = &mut app.ui;
-		ui!(ui, dock =>
+		ui!(retain ui, dock =>
 			<div class="sf-region sf-dock">
 				<div data-composer-part="composer"/>
 			</div>
@@ -1056,7 +1114,7 @@ mod tests {
 		let log = Rc::clone(&seen);
 		let body = app.ui.body();
 		app.ui
-			.on_capture(body, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
+			.on_capture_event(body, EventKind::KeyDown, move |_, ev: &mut Event| {
 				let ctrl = ev.mods.secondary || ev.mods.primary;
 				log.borrow_mut().push((ev.key, ctrl, ev.mods.alt));
 			});
@@ -1069,6 +1127,7 @@ mod tests {
 		assert!(text(&mut app, "e"), "the keyboard's letter goes as ^E");
 		tap(&mut app, 3, 1);
 		stroke(&mut app, Key::Enter, Modifiers::default());
+		app.drain_deferred();
 		tap(&mut app, 0, 1);
 		assert_eq!(*seen.borrow(), [
 			(Some(Key::Left), false, false),

@@ -334,7 +334,7 @@ impl Job {
 		let Tile { level, x, y } = self.request.tile;
 		let scene = {
 			let _span = tracing::trace_span!("zoom_raster_prepare", level, x, y).entered();
-			let mut scene = gfx::Scene::new();
+			let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			drawing.draw(&mut scene, self.rect, &Look { current: self.current, ..Look::default() });
 			scene
 		};

@@ -10,4 +10,4 @@
 mod paint;
 mod view;
 
-pub use view::{PdfFacts, PdfView, PdfZoom};
+pub use view::{PdfFacts, PdfHandle, PdfView, PdfZoom};

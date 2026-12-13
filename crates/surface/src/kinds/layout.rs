@@ -40,9 +40,9 @@
 //! ([`Cx::held_open`]).
 
 use stencil_i18n::tr;
-use stencil_term::{Kind, Node};
+use stencil_term::{Kind, Node, surface::Derived};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, Key, NodeId, PointerButton, Tag, Ui, css::Length};
+use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, Tag, css::Length};
 
 use crate::{
 	icons, irc,
@@ -107,6 +107,8 @@ struct Fold {
 	irc_age:     Option<NodeId>,
 	/// The auto-fold is armed ([`irc::schedule_fold`]).
 	irc_armed:   bool,
+	/// Props epoch last drawn.
+	props:       Derived<()>,
 }
 
 /// A local collapse flip ([`toggle`]).
@@ -118,15 +120,13 @@ pub struct Toggle {
 }
 
 /// Builds or patches a layout node.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let p = Props(node.props());
 	match node.kind() {
 		Kind::Col | Kind::Row => {
-			if pass.props {
-				flex(cx.ui, m.el, p);
-				if p.str("role") == Some("omp.btn") {
-					btn_glyph(cx.ui, m, p);
-				}
+			flex(cx.ui, m.el, p);
+			if p.str("role") == Some("omp.btn") {
+				btn_glyph(cx.ui, m, p);
 			}
 			// The composer bar's chips (model, effort…) act on a press without
 			// taking the prompt's focus: its caret stays, as on a toolbar.
@@ -144,7 +144,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		},
 		Kind::Card | Kind::Section => fold(cx, node, m, pass),
 		Kind::Rule => rule(cx, node, m, pass),
-		Kind::Spacer if pass.props => {
+		Kind::Spacer => {
 			swap_class(cx.ui, m.el, "sz-", p.str("size").unwrap_or("md"));
 			cx.ui.set_attr(m.el, "aria-hidden", "true");
 		},
@@ -162,10 +162,10 @@ struct BtnGlyph {
 }
 
 /// Draws an `omp.btn` row's glyph: its `icon`, else the one its click action
-/// names (omp's `copyPlan` → copy), first in the row as a `.sf-deco` (child
-/// placing leaves it be). Sheets show it where a button reads as its glyph
-/// (`span.sf-btn-ic`, hidden otherwise).
-fn btn_glyph<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
+/// names (omp's `copyPlan` → copy), leading the row ([`Mounted::lead`]: the
+/// walk projects it onto whichever child comes first). Sheets show it where
+/// a button reads as its glyph (`span.sf-btn-ic`, hidden otherwise).
+fn btn_glyph(ui: &mut Document, m: &mut Mounted, p: Props<'_>) {
 	let icon = p
 		.str("icon")
 		.or_else(|| p.obj("actions").and_then(|a| a.str("click")))
@@ -179,30 +179,36 @@ fn btn_glyph<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
 		ui.remove(old);
 	}
 	held.shown = icon;
-	if let Some(icon) = icon {
+	let holder = icon.map(|icon| {
 		let holder = ui.create(Tag::Span);
 		ui.add_class(holder, "sf-deco");
 		ui.add_class(holder, "sf-btn-ic");
 		ui.set_attr(holder, "aria-hidden", "true");
 		chips::append_icon(ui, holder, icon);
-		let first = ui.children(el).first().copied();
-		ui.insert_before(el, holder, first);
-		held.el = Some(holder);
-	}
+		crate::view::lead(ui, el, &[holder]);
+		holder
+	});
+	held.el = holder;
+	m.lead = holder.into_iter().collect();
 }
 
 /// A drawn rule: where its `end` child goes.
 #[derive(Default)]
 struct RuleEnd {
 	/// The `end` child's holder, when the rule has one.
-	holder: Option<NodeId>,
+	holder:    Option<NodeId>,
+	/// Props epoch last drawn.
+	props:     Derived<()>,
+	/// Monotonic generation for reconciling rule content without disturbing
+	/// `holder`.
+	build_seq: u64,
 }
 
 /// Builds or patches a `rule`: `line` (a hairline with an optional centered
 /// icon, label and time), `note` (a left-aligned note row, framed as a
 /// checkpoint when it has an `end` child) or `pin` (a pill on a transcript
 /// rail with the `end` child beside it).
-fn rule<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+fn rule(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let p = Props(node.props());
 	let end_child = match p.get("end") {
 		Some(serde_json::Value::String(id)) if node.children().iter().any(|c| **c == **id) => {
@@ -210,15 +216,24 @@ fn rule<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		},
 		_ => None,
 	};
-	if pass.props {
-		let ui = &mut *cx.ui;
-		// The end holder (and the end child's element in it) survives the
-		// rebuild: clearing would free the child's element.
-		let kept = m.state::<RuleEnd>().holder;
-		if let Some(h) = kept {
-			ui.detach(h);
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let r = m.state::<RuleEnd>();
+		if force {
+			r.props.clear();
 		}
-		ui.clear_children(m.el);
+		if r.props.get(epoch).is_none() {
+			r.props.set(epoch, ());
+			r.build_seq = r.build_seq.wrapping_add(1);
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
+		let seq = m.state::<RuleEnd>().build_seq;
+		let ui = &mut *cx.ui;
 		// A separator's content is presentational: with a control in it, a group.
 		ui.set_attr(
 			m.el,
@@ -241,39 +256,16 @@ fn rule<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		let time = p.str("time").filter(|t| !t.is_empty());
 		let bare = label.is_empty() && icon.is_none() && time.is_none() && end_child.is_none();
 		ui.toggle_class(m.el, "bare", bare);
-		// The pin's pill, else the rule itself, holds icon, label and time.
-		let host = if variant == "pin" {
-			let pill = ui.create(Tag::Span);
-			ui.add_class(pill, "sf-rule-pill");
-			ui.append(m.el, pill);
-			pill
-		} else {
-			m.el
-		};
-		if variant == "line" {
-			// One centered label: the icon, the text and " · time" in it.
-			if !label.is_empty() || icon.is_some() || time.is_some() {
-				let el = ui.create(Tag::Span);
-				ui.add_class(el, "sf-rule-label");
-				if let Some(icon) = icon {
-					let ic = chips::append_icon(ui, el, icon);
-					ui.add_class(ic, "sf-rule-ic");
-				}
-				text::append(ui, el, &label);
-				if let Some(time) = time {
-					let t = ui.create(Tag::Span);
-					ui.add_class(t, "sf-rule-time");
-					let shown = if label.is_empty() {
-						time.to_owned()
-					} else {
-						format!(" · {time}")
-					};
-					ui.append_text(t, &shown);
-					ui.append(el, t);
-				}
-				ui.append(m.el, el);
-			}
-		} else {
+		#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+		enum RulePart {
+			Pin(u64),
+			LineLabel(u64),
+			NoteIcon(u64),
+			NoteLabel(u64),
+			NoteTime(u64),
+			End,
+		}
+		let fill_note = |ui: &mut Document, host: NodeId| {
 			if let Some(icon) = icon {
 				let ic = chips::append_icon(ui, host, icon);
 				ui.add_class(ic, "sf-rule-ic");
@@ -288,15 +280,91 @@ fn rule<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 				ui.append_text(t, time);
 				ui.append(host, t);
 			}
+		};
+		let mut rows = Vec::new();
+		if variant == "pin" {
+			rows.push((m.el, RulePart::Pin(seq), ()));
+		} else if variant == "line" {
+			if !label.is_empty() || icon.is_some() || time.is_some() {
+				rows.push((m.el, RulePart::LineLabel(seq), ()));
+			}
+		} else {
+			if icon.is_some() {
+				rows.push((m.el, RulePart::NoteIcon(seq), ()));
+			}
+			rows.push((m.el, RulePart::NoteLabel(seq), ()));
+			if time.is_some() {
+				rows.push((m.el, RulePart::NoteTime(seq), ()));
+			}
 		}
-		let h = kept.unwrap_or_else(|| {
-			let h = ui.create(Tag::Span);
-			ui.add_class(h, "sf-rule-end");
-			h
-		});
-		ui.append(m.el, h);
-		ui.toggle_class(h, "sf-hidden", end_child.is_none());
-		m.state::<RuleEnd>().holder = Some(h);
+		rows.push((m.el, RulePart::End, ()));
+		let mut end_holder = m.state::<RuleEnd>().holder;
+		ui.reconcile_children(
+			m.el,
+			rows,
+			|ui, parent, part, _| match part {
+				RulePart::Pin(_) => {
+					let pill = ui.create(Tag::Span);
+					ui.add_class(pill, "sf-rule-pill");
+					ui.append(parent, pill);
+					fill_note(ui, pill);
+					pill
+				},
+				RulePart::LineLabel(_) => {
+					let el = ui.create(Tag::Span);
+					ui.add_class(el, "sf-rule-label");
+					if let Some(icon) = icon {
+						let ic = chips::append_icon(ui, el, icon);
+						ui.add_class(ic, "sf-rule-ic");
+					}
+					text::append(ui, el, &label);
+					if let Some(time) = time {
+						let t = ui.create(Tag::Span);
+						ui.add_class(t, "sf-rule-time");
+						let shown = if label.is_empty() {
+							time.to_owned()
+						} else {
+							format!(" · {time}")
+						};
+						ui.append_text(t, &shown);
+						ui.append(el, t);
+					}
+					ui.append(parent, el);
+					el
+				},
+				RulePart::NoteIcon(_) => {
+					let ic = chips::append_icon(ui, parent, icon.expect("checked icon"));
+					ui.add_class(ic, "sf-rule-ic");
+					ic
+				},
+				RulePart::NoteLabel(_) => {
+					let el = ui.create(Tag::Span);
+					ui.add_class(el, "sf-rule-label");
+					text::append(ui, el, &label);
+					ui.append(parent, el);
+					el
+				},
+				RulePart::NoteTime(_) => {
+					let t = ui.create(Tag::Span);
+					ui.add_class(t, "sf-rule-time");
+					ui.append_text(t, time.expect("checked time"));
+					ui.append(parent, t);
+					t
+				},
+				RulePart::End => {
+					let h = ui.create(Tag::Span);
+					ui.add_class(h, "sf-rule-end");
+					ui.append(parent, h);
+					end_holder = Some(h);
+					h
+				},
+			},
+			|_, _, _, _| {},
+		);
+		if let Some(h) = end_holder {
+			ui.toggle_class(h, "sf-hidden", end_child.is_none());
+			m.state::<RuleEnd>().holder = Some(h);
+		}
 	}
 	let holder = m.state::<RuleEnd>().holder;
 	m.kids = match (&end_child, holder) {
@@ -307,7 +375,7 @@ fn rule<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 }
 
 /// Applies `col`/`row` props.
-fn flex<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
+fn flex(ui: &mut Document, el: NodeId, p: Props<'_>) {
 	swap_class(ui, el, "gap-", p.str("gap").unwrap_or("none"));
 	match p.str("align") {
 		Some(a @ ("start" | "center" | "end" | "baseline" | "stretch")) => {
@@ -324,7 +392,7 @@ fn flex<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 
 /// Replaces `el`'s class starting with `prefix` by `prefix + value` (none
 /// when `value` is empty).
-fn swap_class<A: 'static>(ui: &mut Ui<A>, el: NodeId, prefix: &str, value: &str) {
+fn swap_class(ui: &mut Document, el: NodeId, prefix: &str, value: &str) {
 	let old: Vec<String> = ui
 		.node(el)
 		.classes
@@ -344,7 +412,7 @@ fn swap_class<A: 'static>(ui: &mut Ui<A>, el: NodeId, prefix: &str, value: &str)
 }
 
 /// Builds or patches a card or section (see the module docs).
-fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+fn fold(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let card = node.kind() == Kind::Card;
 	let irc_card = card && irc::is_card(node);
 	if pass.first {
@@ -362,7 +430,21 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	};
 	let head_child = child("head");
 	let end_child = child("end").filter(|id| card && head_child.as_ref() != Some(id));
-	if pass.props {
+	let epoch = cx.doc().node_epoch(node);
+	let force = cx.st.look.force;
+	let props_due = {
+		let s = m.state::<Fold>();
+		if force {
+			s.props.clear();
+		}
+		if s.props.get(epoch).is_none() {
+			s.props.set(epoch, ());
+			true
+		} else {
+			false
+		}
+	};
+	if props_due {
 		let spans = if head_child.is_some() {
 			Vec::new()
 		} else {
@@ -554,7 +636,7 @@ const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled"];
 
 /// Mounts the card/section skeleton (its head's toggle handlers come with
 /// [`listen`]).
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool, irc: bool) {
+fn build(cx: &mut Cx<'_>, id: &str, m: &mut Mounted, card: bool, irc: bool) {
 	let prefix = if card { "sf-card" } else { "sf-section" };
 	let ui = &mut *cx.ui;
 	let head = ui.create(Tag::Div);
@@ -590,11 +672,14 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool, ir
 		ui.add_class(end, "sf-hidden");
 		ui.append(head, end);
 		s.end = Some(end);
-		let chip = ui.create(Tag::Span);
-		ui.add_class(chip, "kit-chip");
-		ui.add_class(chip, "sf-chip");
-		ui.add_class(chip, "sf-hidden");
-		ui.append(head, chip);
+		let chip = ui.mount_component::<stencil_kit::Chip<()>>(
+			head,
+			stencil_kit::Chip::default().class("sf-chip sf-hidden"),
+		);
+		let dot = ui.create(Tag::Span);
+		ui.add_class(dot, "dot");
+		ui.add_class(dot, "sf-hidden");
+		ui.insert_before(chip, dot, ui.children(chip).first().copied());
 		s.chip = Some(chip);
 		if irc {
 			let preview = ui.create(Tag::Span);
@@ -617,6 +702,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool, ir
 	if card {
 		let more = ui.create(Tag::Button);
 		ui.add_class(more, "sf-more");
+		let lbl = ui.create(Tag::Span);
+		ui.append(more, lbl);
+		chips::append_icon(ui, more, Icon::Chev);
 		ui.append(m.el, more);
 		s.more = Some(more);
 		let id = id.to_owned();
@@ -631,7 +719,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool, ir
 /// Gives the head of `m` (node `id`) its toggle handlers while it collapses
 /// and takes them away while it doesn't: a head that only titles its node
 /// takes no clicks or taps.
-fn listen<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+fn listen(cx: &mut Cx<'_>, id: &str, m: &mut Mounted) {
 	let s = m.state::<Fold>();
 	let Some(head) = s.head else {
 		return;
@@ -674,7 +762,7 @@ fn listen<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 }
 
 /// Shows collapse state `collapsed` on `m`'s element.
-fn apply_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool) {
+fn apply_collapsed(ui: &mut Document, m: &mut Mounted, collapsed: bool) {
 	let el = m.el;
 	let s = m.state::<Fold>();
 	s.collapsed = collapsed;
@@ -694,8 +782,7 @@ fn apply_collapsed<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, collapsed: bool)
 }
 
 /// Draws the status chip for `status` (hidden when none).
-fn status_chip<A: 'static>(ui: &mut Ui<A>, chip: NodeId, status: Option<&str>) {
-	ui.clear_children(chip);
+fn status_chip(ui: &mut Document, chip: NodeId, status: Option<&str>) {
 	for st in STATUSES {
 		ui.remove_class(chip, &format!("st-{st}"));
 	}
@@ -712,20 +799,23 @@ fn status_chip<A: 'static>(ui: &mut Ui<A>, chip: NodeId, status: Option<&str>) {
 		"error" => (Some(Icon::X), tr!("layout.failed")),
 		_ => (Some(Icon::Stop), tr!("layout.canceled")),
 	};
+	if let Some(&dot) = ui
+		.children(chip)
+		.first()
+		.filter(|&&c| ui.has_class(c, "dot"))
+	{
+		ui.toggle_class(dot, "sf-hidden", icon.is_some());
+	}
 	let mut component = stencil_kit::Chip::default().label(label);
 	if let Some(icon) = icon {
 		component = component.icon(icon);
-	} else {
-		let dot = ui.create(Tag::Span);
-		ui.add_class(dot, "dot");
-		ui.append(chip, dot);
 	}
-	component.mount_into(ui, chip);
+	ui.patch_component::<stencil_kit::Chip<()>>(chip, component);
 }
 
 /// Flips `m`'s collapse state in the DOM (the `toggle` action); `None` when
 /// the node does not collapse.
-pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<Toggle> {
+pub fn toggle(ui: &mut Document, m: &mut Mounted) -> Option<Toggle> {
 	let s = m.get::<Fold>()?;
 	if !s.collapsible {
 		return None;
@@ -766,13 +856,13 @@ pub fn title(m: &Mounted) -> Option<NodeId> {
 
 /// Collapsed cards with a preview: clamps the body to the preview when it
 /// is taller, with the "N more lines" affordance.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	clamp(cx, m, None);
 }
 
 /// Applies the clamp the body's content height decides: as laid out, or
 /// `estimate` (px) before it is ([`fold`]'s first draw).
-fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) {
+fn clamp(cx: &mut Cx<'_>, m: &mut Mounted, estimate: Option<f32>) {
 	let el = m.el;
 	let line = cx.st.text_line();
 	let s = m.state::<Fold>();
@@ -808,9 +898,9 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) {
 			} else {
 				format!("{hidden} more lines")
 			};
-			cx.ui.clear_children(more);
-			cx.ui.append_text(more, &label);
-			chips::append_icon(cx.ui, more, Icon::Chev);
+			if let Some(&lbl) = cx.ui.children(more).first() {
+				cx.ui.set_text(lbl, &label);
+			}
 			cx.ui
 				.set_attr(more, "title", tr!("layout.show_all", label = label));
 		},
@@ -824,8 +914,8 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) {
 /// Their content's rows wrapped at `main`'s columns
 /// ([`view::content_rows`]), `line` px each; a hidden child takes none. A
 /// collapsed card or tool guesses its clamp from it as it is first drawn.
-pub fn estimated_height<'a, A: HasUi>(
-	cx: &Cx<'_, A>,
+pub fn estimated_height<'a>(
+	cx: &Cx<'_>,
 	kids: impl IntoIterator<Item = &'a str>,
 	line: f32,
 ) -> f32 {
@@ -849,7 +939,7 @@ pub fn estimated_height<'a, A: HasUi>(
 /// long as the clamped body's children do not shrink: the sheets give them
 /// `flex-shrink:0`, since a child that clips its own overflow (code, diff)
 /// would otherwise shrink to the clamp and read as fitting.
-pub fn content_height<A: 'static>(ui: &Ui<A>, body: NodeId) -> f32 {
+pub fn content_height(ui: &Document, body: NodeId) -> f32 {
 	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
 	for &kid in ui.children(body) {
 		let l = ui.node(kid).layout();

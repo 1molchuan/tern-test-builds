@@ -42,7 +42,6 @@
 
 pub mod avatar;
 pub mod changes;
-mod commit_row;
 pub mod dialog;
 pub mod diff;
 pub mod editor;
@@ -77,11 +76,40 @@ use stencil_git::{
 use stencil_i18n::tr;
 use stencil_kit::{Empty, Theme, ToastLevel};
 use stencil_math::Vec2;
-use stencil_ui::{Component, Event, NodeId, ScrollBehavior, Ui, css::Length, ui};
+use stencil_ui::{Document, NodeId, ScrollBehavior, Sheet, css::Length, sheet, ui};
 use web_time::Instant;
 
-use super::Tern;
+use super::{
+	Tern,
+	reactive::{self, Change, Phase, Reaction},
+	services::Capability,
+};
 use crate::session::{Pane, Toast};
+
+const PANE: Sheet = sheet!("git.css", "../../../styles/git.css", tokens = "styles/sheets.tokens");
+const GRAPH: Sheet =
+	sheet!("git-graph.css", "../../../styles/git-graph.css", tokens = "styles/sheets.tokens");
+const INSPECTOR: Sheet = sheet!(
+	"git-inspector.css",
+	"../../../styles/git-inspector.css",
+	tokens = "styles/sheets.tokens"
+);
+const DIFF: Sheet =
+	sheet!("git-diff.css", "../../../styles/git-diff.css", tokens = "styles/sheets.tokens");
+const REFS: Sheet =
+	sheet!("git-refs.css", "../../../styles/git-refs.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const DIALOG: Sheet =
+	sheet!("git-dialog.css", "../../../styles/git-dialog.css", tokens = "styles/sheets.tokens");
+pub(in crate::view) const PREFS: Sheet =
+	sheet!("git-prefs.css", "../../../styles/git-prefs.css", tokens = "styles/sheets.tokens");
+const PHONE: Sheet =
+	sheet!("git-phone.css", "../../../styles/git-phone.css", tokens = "styles/sheets.tokens");
+const REPO_PHONE: Sheet = sheet!(
+	"git-repo-phone.css",
+	"../../../styles/git-repo-phone.css",
+	tokens = "styles/sheets.tokens"
+);
+const PHONE_SKINS: &[Sheet] = &[PHONE, REPO_PHONE];
 
 /// Narrowest inspector (px).
 const INSPECTOR_MIN: f32 = 280.0;
@@ -158,19 +186,12 @@ struct RootLookup {
 pub struct Regions {
 	/// `.gb`: the block body's content.
 	pub root:      NodeId,
-	/// `.gb-center`: the graph column (graph, diff surface).
-	pub center:    NodeId,
 	/// `.gb-graph`: where the graph mounts.
 	pub graph:     NodeId,
 	/// `.gb-surface`: where the diff surface mounts (over the graph).
 	pub surface:   NodeId,
 	/// `.gb-inspector`: the right sheet.
 	pub inspector: NodeId,
-	/// `.gb-tools`: the toolbar row over the graph and inspector.
-	pub toolbar:   NodeId,
-	/// `.gb-state`: the card shown instead of the graph while the
-	/// repository loads or when it cannot open.
-	pub state:     NodeId,
 }
 
 /// The inspector grip being dragged: pointer x and width at the press.
@@ -190,8 +211,6 @@ pub struct GitView {
 	pub root:      Place,
 	/// Mount points.
 	pub regions:   Regions,
-	/// The pane header's toolbar.
-	pub toolbar:   toolbar::Toolbar,
 	/// The commit graph.
 	pub graph:     graph::Graph,
 	/// The inspector sheet.
@@ -206,8 +225,7 @@ pub struct GitView {
 	pub review:    review::Review,
 	/// The inspector grip being dragged.
 	pub grip:      Option<Grip>,
-	/// The parts above have mounted ([`sync`] mounts them once the block
-	/// is in the stage).
+	/// The repository's controls have mounted in the stage.
 	mounted:       bool,
 	/// The error the repository failed to open with, shown on the state
 	/// card.
@@ -247,7 +265,7 @@ impl Origin {
 /// A git block's parts borrowed at once, for code that renders.
 pub struct Parts<'a> {
 	/// The document.
-	pub ui:       &'a mut Ui<Tern>,
+	pub ui:       &'a mut Document,
 	/// The block's view.
 	pub view:     &'a mut GitView,
 	/// Its repository, once open.
@@ -262,40 +280,50 @@ pub struct Parts<'a> {
 	pub theme:    Theme,
 }
 
+/// The git block's stage registration. A review that ends with the block
+/// puts back the file its repository had open before it.
+pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factory {
+	accepts: |_, pane| pane.git().is_some(),
+	prepare: None,
+	mount:   |mut cx| {
+		cx.chrome(stencil_tern_icons::Icon::Branch, "git");
+		let id = cx.pane.id;
+		let block = cx.pane.git().expect("a git block");
+		let root = Place::new(crate::session::hosts::host_of(id), block.root.clone());
+		Box::new(mount_block(cx.ui, cx.slots.body, id, root))
+	},
+	sync:    None,
+	detach:  Some(|app, id| {
+		if let Some(ending) = app.stage.registered::<GitView>(id).and_then(review::ending) {
+			review::end(app, ending);
+		}
+	}),
+	focus:   Some(focus),
+	// Its file view fits as a file block's does.
+	fit:     Some(|app, id| {
+		let Tern { ui, stage, .. } = app;
+		if let Some(git) = stage.registered_mut::<GitView>(id) {
+			git.editor.fit(ui);
+		}
+	}),
+	head:    None,
+	phone:   None,
+};
+
 /// Mounts git block `id`'s skeleton into its pane `body`; the parts mount
-/// at the next [`sync`].
-pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: Place) -> GitView {
+/// when the repository opens.
+fn mount_block(ui: &mut Document, body: NodeId, id: u64, root: Place) -> GitView {
 	let _span = tracing::trace_span!("git_mount", id).entered();
-	let r = ui!(ui, body =>
-		<div class="gb">
-			<div ref=toolbar class="gb-tools" role="toolbar" aria-label="Git"/>
-			<div class="gb-main">
-				<section ref=center class="gb-center">
-					<div ref=graph class="gb-graph"/>
-					<div ref=surface class="gb-surface"/>
-				</section>
-				<div class="gb-grip" title={tr!("git.mod.drag_to_resize")}
-					on:pointerdown={move |app: &mut Tern, ev| grip_start(app, id, ev)}
-					on:pointermove={move |app: &mut Tern, ev| grip_drag(app, id, ev)}
-					on:pointerup={move |app: &mut Tern, ev| grip_end(app, id, ev)}/>
-				<aside ref=inspector class="gb-inspector"/>
-			</div>
-			<div ref=state class="gb-state"/>
-		</div>
-	);
+	let root_node = ui!(retain ui, body => <div/>);
+	let (regions, _) = block_frame(ui, root_node, id, Layout::default());
+	ui.attach_component_sheets(root_node, "tn-git", &[
+		PANE, GRAPH, INSPECTOR, DIFF, PHONE, REPO_PHONE,
+	]);
+	pages::install(ui, root_node, id);
 	GitView {
 		id,
 		root,
-		regions: Regions {
-			root:      r.root,
-			center:    r.center,
-			graph:     r.graph,
-			surface:   r.surface,
-			inspector: r.inspector,
-			toolbar:   r.toolbar,
-			state:     r.state,
-		},
-		toolbar: toolbar::Toolbar::default(),
+		regions,
 		graph: graph::Graph::default(),
 		inspector: inspector::Inspector::default(),
 		diff: diff::Diff::default(),
@@ -340,7 +368,7 @@ pub struct Kept {
 }
 
 /// The name [`refocus`] finds a control by again.
-fn control_name(ui: &Ui<Tern>, node: NodeId) -> String {
+fn control_name(ui: &Document, node: NodeId) -> String {
 	ui.attr(node, "aria-label")
 		.and_then(|v| v.text().map(|t| t.into_owned()))
 		.unwrap_or_else(|| ui.text_content(node))
@@ -348,11 +376,9 @@ fn control_name(ui: &Ui<Tern>, node: NodeId) -> String {
 
 /// Remembers the focused control under `region` (`None` when focus is
 /// elsewhere), before `region` is cleared and rebuilt.
-pub fn keep(ui: &mut Ui<Tern>, region: NodeId) -> Option<Kept> {
+pub fn keep(ui: &mut Document, region: NodeId) -> Option<Kept> {
 	let focused = ui.focused()?;
-	let index = stencil_kit::focus::focusables(ui, region)
-		.iter()
-		.position(|&n| n == focused)?;
+	let index = ui.tab_stops(region).iter().position(|&n| n == focused)?;
 	Some(Kept { index, name: control_name(ui, focused) })
 }
 
@@ -362,7 +388,7 @@ pub fn keep(ui: &mut Ui<Tern>, region: NodeId) -> Option<Kept> {
 /// that rebuilds its own row keeps the keyboard. The view stays put: the
 /// user moved nothing (a tall list taking focus back would scroll to its
 /// top).
-pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
+pub fn refocus(ui: &mut Document, region: NodeId, kept: Option<Kept>) {
 	let Some(kept) = kept else {
 		return;
 	};
@@ -372,7 +398,7 @@ pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
 	{
 		return;
 	}
-	let all = stencil_kit::focus::focusables(ui, region);
+	let all = ui.tab_stops(region);
 	let same = all
 		.iter()
 		.copied()
@@ -398,7 +424,7 @@ pub struct KeptScroll {
 impl KeptScroll {
 	/// Remembers where `node` is scrolled before its content is cleared;
 	/// `moved` (a new subject) starts it at the top instead.
-	pub fn new(ui: &Ui<Tern>, node: NodeId, moved: bool) -> Self {
+	pub fn new(ui: &Document, node: NodeId, moved: bool) -> Self {
 		let at = if moved {
 			Vec2::ZERO
 		} else {
@@ -409,22 +435,54 @@ impl KeptScroll {
 
 	/// Scrolls the rebuilt content back where it was (as far as it still
 	/// reaches).
-	pub fn restore(self, ui: &mut Ui<Tern>) {
+	pub fn restore(self, ui: &mut Document) {
 		let [left, top] = self.at.to_array();
 		ui.scroll_to(self.node, left, top, ScrollBehavior::Instant);
 	}
 }
 
-/// Mounts the window-level parts.
-///
-/// The Changes and Refs tabs' hosts are the
-/// Files pane's ([`changes::mount`], [`refs::mount`] run when it mounts),
-/// the dialog overlay here; the commit peek mounts as it opens
-/// ([`peek::open`]); git context menus are Tern's popover menus
-/// ([`crate::view::menus`]).
-pub fn mount(app: &mut Tern) {
-	dialog::mount(app);
+/// Repository clocks follow the window's stage, not one particular tab.
+#[derive(Clone, Copy)]
+enum GitTimer {
+	Poll,
+	AutoFetch,
+}
+
+/// Installs the window-wide repository owner. Files tabs mount with the
+/// Files pane; transient surfaces mount when opened.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.stage.root();
+	reactive::install::<Git>(&mut app.ui, owner, ());
+	app.subscribe(owner, &[Capability::Git, Capability::Files], poll);
+	// The kit controls are hosts in their own right. Their Git rules are
+	// scoped to the surrounding pane, inspector, peek or phone sheet.
+	let mut skins = |host, sheets: &[Sheet]| {
+		for sheet in sheets {
+			let errors = app.ui.add_component_sheet(host, sheet);
+			debug_assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
+		}
+	};
+	skins("empty", &[PANE, GRAPH, INSPECTOR, DIFF, PHONE]);
+	skins("segmented", &[PANE, INSPECTOR, DIFF, PHONE, REPO_PHONE]);
+	skins("avatar", &[GRAPH, REPO_PHONE]);
 	refdrag::install(app);
+	app.ui.on_action::<GitTimer>(owner, |doc, act| {
+		let act = *act;
+		crate::view::defer(doc, move |app| match act {
+			GitTimer::Poll => {
+				if app.session.window_focused {
+					refresh_shown(app);
+				}
+				schedule_poll(app);
+			},
+			GitTimer::AutoFetch => {
+				app.session.repos.auto_fetch();
+				app.render();
+				schedule_auto_fetch(app);
+			},
+		});
+		true
+	});
 	schedule_poll(app);
 	schedule_auto_fetch(app);
 }
@@ -434,72 +492,78 @@ pub fn mount(app: &mut Tern) {
 fn blocks(app: &Tern) -> Vec<u64> {
 	let visible = app.session.tab().map_or_default(|tab| tab.visible());
 	app.stage
-		.gits()
+		.registered_entries::<GitView>()
 		.filter_map(|(id, _)| visible.contains(&id).then_some(id))
 		.collect()
 }
 
 /// Every mounted git block, in mount order, those of hidden tabs too.
 pub(in crate::view::git) fn mounted(app: &Tern) -> Vec<u64> {
-	app.stage.gits().map(|(id, _)| id).collect()
+	app.stage.registered_ids::<crate::view::git::GitView>()
 }
 
-/// Opens every block's repository, mounts blocks new to the stage and
-/// syncs every part with its repository, then the window-level parts.
-pub fn sync(app: &mut Tern) {
-	let _span = tracing::trace_span!("git_sync").entered();
-	for id in blocks(app) {
-		retarget(app, id);
-		open_repo(app, id);
-		let Some(view) = view(app, id) else {
-			continue;
-		};
-		let reviews = review::is(app, id);
-		if !view.mounted && view.failed.is_none() {
-			if let Some(view) = view_mut(app, id) {
-				view.mounted = true;
-			}
-			// A review keeps the graph and toolbar out of sight (git.css):
-			// they hold the block's focus and history parts.
-			toolbar::mount(app, id);
-			graph::mount(app, id);
-			if reviews {
-				review::mount(app, id);
-			} else {
-				inspector::mount(app, id);
-			}
-			diff::mount(app, id);
-			travel::mount(app, id);
+impl Reaction for Git {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		let _span = tracing::trace_span!("git_sync").entered();
+		let visible = blocks(app);
+		for &id in &visible {
+			present_block(app, id);
 		}
-		sync_layout(app, id);
-		if view_mut(app, id).is_some_and(|v| v.mounted) {
-			toolbar::sync(app, id);
-			graph::sync(app, id);
-			// Before the diff: a review opens the file it shows next.
-			if reviews {
-				review::sync(app, id);
-			} else {
-				inspector::sync(app, id);
-			}
-			diff::sync(app, id);
-		}
+		changes::sync(app);
+		changes::sync_peek(app);
+		refs::sync(app);
+		dialog::sync(app);
+		avatar::sync(app);
+		let mut active = sheet_roots(app, &visible);
+		active.extend(visible.iter().filter_map(|&id| root(app, id)));
+		active.sort();
+		active.dedup();
+		app.session.repos.set_active(&active);
+		// Hidden inspectors keep linked worktrees and composer drafts.
+		let mut retained = sheet_roots(app, &mounted(app));
+		retained.extend(super::prefs::git::retained_root(app));
+		app.session.retain_repos(&retained);
 	}
-	changes::sync(app);
-	changes::sync_peek(app);
-	refs::sync(app);
-	dialog::sync(app);
-	avatar::sync(app);
-	let visible = blocks(app);
-	let mut active = sheet_roots(app, &visible);
-	active.extend(visible.iter().filter_map(|&id| root(app, id)));
-	active.sort();
-	active.dedup();
-	app.session.repos.set_active(&active);
-	// A hidden tab's inspector keeps its linked worktree (and the message
-	// in its composer) for when the tab shows again.
-	let mut retained = sheet_roots(app, &mounted(app));
-	retained.extend(super::prefs::git::retained_root(app));
-	app.session.retain_repos(&retained);
+}
+
+fn present_block(app: &mut Tern, id: u64) {
+	retarget(app, id);
+	open_repo(app, id);
+	let Some(block) = view(app, id) else {
+		return;
+	};
+	let reviews = review::is(app, id);
+	if !block.mounted && block.failed.is_none() {
+		if let Some(view) = view_mut(app, id) {
+			view.mounted = true;
+		}
+		if reviews {
+			review::mount(app, id);
+		} else {
+			inspector::mount(app, id);
+		}
+		diff::mount(app, id);
+		travel::mount(app, id);
+	}
+	let Some(tools) = sync_layout(app, id) else {
+		return;
+	};
+	pages::sync(app, id, tools);
+	toolbar::sync(app, id, tools);
+	// Reviews still need the graph's focus and history machinery.
+	graph::sync(app, id);
+	// Before the diff: a review opens the file it shows next.
+	if reviews {
+		review::sync(app, id);
+	} else {
+		inspector::sync(app, id);
+	}
+	diff::sync(app, id);
+	travel::sync(app, id);
 }
 
 /// The repositories the Files pane's Changes and Refs tabs and the
@@ -614,15 +678,22 @@ fn open_repo(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Shows or hides the inspector, the diff surface and the state card of
-/// block `id`, and sizes the inspector.
-fn sync_layout(app: &mut Tern, id: u64) {
+#[derive(Default)]
+struct Layout<'a> {
+	reviews:   bool,
+	only:      bool,
+	inspector: bool,
+	surface:   bool,
+	loading:   Option<String>,
+	error:     Option<&'a str>,
+}
+
+/// Projects the block's layout and returns the toolbar parent for this pass.
+fn sync_layout(app: &mut Tern, id: u64) -> Option<NodeId> {
 	let _span = tracing::trace_span!("git_layout", id).entered();
 	let width = app.session.settings.git.inspector_width;
 	let Tern { ui, session, stage, .. } = app;
-	let Some(view) = stage.git(id) else {
-		return;
-	};
+	let view = stage.registered::<GitView>(id)?;
 	let repo = session.repos.get(&view.root);
 	let reviews = session
 		.pane(id)
@@ -632,45 +703,79 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	// A glimpse showing a file shows the file alone.
 	let only = surface && !reviews && session.is_glimpse(id);
 	let inspector = reviews || (!only && repo.is_some_and(|r| r.sel != Selection::None));
-	let (root, state) = (view.regions.root, view.regions.state);
-	ui.toggle_class(root, "review", reviews);
-	ui.toggle_class(root, "surface-only", only);
-	ui.toggle_class(root, "insp-open", inspector);
-	ui.toggle_class(root, "surface-open", surface);
+	let root = view.regions.root;
 	ui.style(root).var("--insp", Length::Px(width));
-	// Reading: skeleton rows at the graph's rhythm under the toolbar (the
-	// path in the toolbar's place), not a bare message on a blank pane.
 	let loading = view.failed.is_none() && repo.is_none_or(|r| !r.ready);
-	let card = view
-		.failed
-		.as_ref()
-		.map(|error| (cannot_open(), error.clone()));
-	ui.toggle_class(root, "stated", card.is_some());
-	ui.toggle_class(root, "loading", loading);
-	ui.clear_children(state);
-	if loading {
-		let path = fmt::root(&view.root);
-		ui!(ui, state => <div class="gb-skel-path">{path}</div>);
-		// Irregular subject widths, as commit subjects are.
-		for w in [62.0, 48.0, 71.0, 35.0, 58.0, 44.0, 66.0, 27.0, 53.0, 69.0, 40.0, 57.0] {
-			let row = ui!(ui, state =>
-				<div class="gb-skel"><span class="sk-dot"/><span class="sk-bar"/><span class="sk-l"/></div>
-			)
-			.root;
-			ui.style(row).var("--w", Length::Percent(w));
-		}
-	} else if let Some((title, sub)) = card {
-		Empty::default()
-			.title(title)
-			.body(sub)
-			.skin(stencil_kit::EmptySkin {
-				root: "gb-card",
-				title: "gb-card-t",
-				body: "gb-card-s",
-				..Default::default()
-			})
-			.mount(ui, state);
-	}
+	let (_, tools) = block_frame(ui, root, id, Layout {
+		reviews,
+		only,
+		inspector,
+		surface,
+		loading: loading.then(|| fmt::root(&view.root)),
+		error: view.failed(),
+	});
+	view.mounted.then_some(tools)
+}
+
+/// Only the independently mounted graph, surface and inspector need slots
+/// outside the frame's projection. The loading and failure cards belong here.
+fn block_frame(ui: &mut Document, root: NodeId, id: u64, layout: Layout<'_>) -> (Regions, NodeId) {
+	// Irregular subject widths, as commit subjects are.
+	const SKEL_WIDTHS: [f32; 12] =
+		[62.0, 48.0, 71.0, 35.0, 58.0, 44.0, 66.0, 27.0, 53.0, 69.0, 40.0, 57.0];
+	let mut tools = NodeId::default();
+	let mut regions = Regions { root, ..Default::default() };
+	ui!(patch ui, root =>
+		<div class="gb" class:review={layout.reviews} class:surface-only={layout.only}
+			class:insp-open={layout.inspector} class:surface-open={layout.surface}
+			class:stated={layout.error.is_some()} class:loading={layout.loading.is_some()}>
+			<div ref={&mut tools} class="gb-tools" role="toolbar" aria-label="Git"/>
+			<div class="gb-main">
+				<section class="gb-center">
+					<div ref={&mut regions.graph} class="gb-graph"/>
+					<div ref={&mut regions.surface} class="gb-surface"/>
+				</section>
+				<div class="gb-grip" title={tr!("git.mod.drag_to_resize")}
+					on:pointerdown={move |doc: &mut Document, ev: &mut stencil_ui::Event| {
+						let x0 = ev.x;
+						ev.prevent();
+						ev.stop();
+						doc.set_pointer_capture(ev.current);
+						doc.add_class(ev.current, "dragging");
+						crate::view::defer(doc, move |app| grip_start(app, id, x0));
+					}}
+					on:pointermove={move |doc: &mut Document, ev: &mut stencil_ui::Event| {
+						let x = ev.x;
+						// Every hover moves here; the drag patches the frame itself.
+						crate::view::defer_tracked(doc, move |app| grip_drag(app, id, x));
+					}}
+					on:pointerup={move |doc: &mut Document, ev: &mut stencil_ui::Event| {
+						let target = ev.current;
+						crate::view::defer(doc, move |app| grip_end(app, id, target));
+					}}/>
+				<aside ref={&mut regions.inspector} class="gb-inspector"/>
+			</div>
+			<div class="gb-state">
+				if let Some(path) = layout.loading {
+					<div class="gb-skel-path">{path}</div>
+					for (i, w) in SKEL_WIDTHS.into_iter().enumerate(), key = i {
+						<div class="gb-skel" style={format!("--w:{w}%")}>
+							<span class="sk-dot"/><span class="sk-bar"/><span class="sk-l"/>
+						</div>
+					}
+				} else if let Some(error) = layout.error {
+					<Empty title={cannot_open()} body={error.to_owned()}
+						skin={stencil_kit::EmptySkin {
+							root: "gb-card",
+							title: "gb-card-t",
+							body: "gb-card-s",
+							..Default::default()
+						}}/>
+				}
+			</div>
+		</div>
+	);
+	(regions, tools)
 }
 
 /// Applies background results the views poll for (streamed diffs, media
@@ -711,7 +816,7 @@ pub fn host_sync(app: &mut Tern) {
 
 /// The theme changed: the graphs repaint their lanes.
 pub fn theme_changed(app: &mut Tern) {
-	let ids: Vec<_> = app.stage.gits().map(|(id, _)| id).collect();
+	let ids: Vec<_> = app.stage.registered_ids::<crate::view::git::GitView>();
 	for id in ids {
 		graph::theme_changed(app, id);
 	}
@@ -743,56 +848,49 @@ fn refresh_shown(app: &mut Tern) {
 /// Re-reads the repositories on screen every [`POLL_MS`] while the window
 /// has focus.
 fn schedule_poll(app: &mut Tern) {
-	app.ui.after(POLL_MS, |app: &mut Tern| {
-		if app.session.window_focused {
-			refresh_shown(app);
-		}
-		schedule_poll(app);
+	let owner = app.stage.root();
+	app.ui.after_for(owner, POLL_MS, move |doc| {
+		doc.emit(owner, GitTimer::Poll);
 	});
 }
 
 /// Checks the auto-fetch clocks every [`AUTO_FETCH_CHECK_MS`].
 fn schedule_auto_fetch(app: &mut Tern) {
-	app.ui.after(AUTO_FETCH_CHECK_MS, |app: &mut Tern| {
-		app.session.repos.auto_fetch();
-		app.render();
-		schedule_auto_fetch(app);
+	let owner = app.stage.root();
+	app.ui.after_for(owner, AUTO_FETCH_CHECK_MS, move |doc| {
+		doc.emit(owner, GitTimer::AutoFetch);
 	});
 }
 
 /// Starts dragging block `id`'s inspector grip.
-fn grip_start(app: &mut Tern, id: u64, ev: &mut Event) {
+fn grip_start(app: &mut Tern, id: u64, x0: f32) {
 	let w0 = app.session.settings.git.inspector_width;
 	let Some(view) = view_mut(app, id) else {
 		return;
 	};
-	view.grip = Some(Grip { x0: ev.x, w0 });
-	app.ui.set_pointer_capture(ev.current);
-	app.ui.add_class(ev.current, "dragging");
-	ev.prevent();
-	ev.stop();
+	view.grip = Some(Grip { x0, w0 });
 }
 
 /// Follows the pointer while block `id`'s grip is held.
-fn grip_drag(app: &mut Tern, id: u64, ev: &Event) {
+fn grip_drag(app: &mut Tern, id: u64, x: f32) {
 	let Some(view) = view(app, id) else {
 		return;
 	};
 	let (Some(Grip { x0, w0 }), root) = (view.grip, view.regions.root) else {
 		return;
 	};
-	let block = app.ui.rect(root);
+	let block = app.ui.rect_now(root).raw();
 	let max = (block.w * INSPECTOR_MAX).max(INSPECTOR_MIN);
-	app.session.settings.git.inspector_width = (w0 + x0 - ev.x).clamp(INSPECTOR_MIN, max).round();
+	app.session.settings.git.inspector_width = (w0 + x0 - x).clamp(INSPECTOR_MIN, max).round();
 	sync_layout(app, id);
 }
 
 /// Ends block `id`'s grip drag and keeps the width.
-fn grip_end(app: &mut Tern, id: u64, ev: &Event) {
+fn grip_end(app: &mut Tern, id: u64, target: NodeId) {
 	if view_mut(app, id).and_then(|v| v.grip.take()).is_none() {
 		return;
 	}
-	app.ui.remove_class(ev.current, "dragging");
+	app.ui.remove_class(target, "dragging");
 	app.session.save_settings();
 	app.render();
 }
@@ -908,12 +1006,12 @@ pub fn pane_dir(app: &Tern) -> Result<Place, String> {
 
 /// Git block `id`'s view.
 pub fn view(app: &Tern, id: u64) -> Option<&GitView> {
-	app.stage.git(id)
+	app.stage.registered::<crate::view::git::GitView>(id)
 }
 
 /// Git block `id`'s view, mutably.
 pub fn view_mut(app: &mut Tern, id: u64) -> Option<&mut GitView> {
-	app.stage.git_mut(id)
+	app.stage.registered_mut::<crate::view::git::GitView>(id)
 }
 
 /// The repository git block `id` shows: its root on the block's host.
@@ -1222,7 +1320,7 @@ pub fn reveal(app: &mut Tern, root: &Place) -> Option<u64> {
 /// Git block `id`'s parts borrowed at once.
 pub fn parts(app: &mut Tern, id: u64) -> Option<Parts<'_>> {
 	let Tern { ui, session, stage, git, theme, .. } = app;
-	let view = stage.git_mut(id)?;
+	let view = stage.registered_mut::<crate::view::git::GitView>(id)?;
 	let settings = &session.settings.git;
 	let (repo, notes) = session.repos.split(&view.root);
 	Some(Parts { ui, view, repo, notes, settings, git, theme: *theme })

@@ -132,154 +132,92 @@ fn socket_overflow_returns_immediately_and_closes_connection() {
 	assert!(socket.queued.is_closed(), "overflow transitions queue to closed");
 }
 
-/// Classified replies accumulate consumer bits; the batch signal adds none.
+/// A batch signals once, with ordered payloads. Draining readiness must
+/// allow another reply to schedule the same consumer immediately.
 #[test]
 fn daemon_batches_wake_only_their_consumers() {
 	let (client, _) = recording(wire::SQLITE_LEVEL, None);
+	let bus = CapabilityBus::default();
+	client.set_bus(bus.clone());
+	let session = bus.listen(&[Capability::Session]);
+	let open = bus.listen(&[Capability::Open]);
+	let sqlite = bus.listen(&[Capability::Sqlite]);
 	let signals = Arc::new(AtomicUsize::new(0));
 	let counted = Arc::clone(&signals);
-	let woken = Woken::new(
-		stencil_thread::Wake::new(move || {
-			counted.fetch_add(1, Ordering::Relaxed);
-		}),
-		None,
-	);
-	client.set_woken(woken.clone());
-	assert!(woken.take().has(Source::All));
-	let replies = [
-		(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1, credit: 0 }, Source::Session),
-		(Reply::Sqlite { id: 0, json: String::new() }, Source::Sqlite),
-		(Reply::Notebook { id: 0, json: String::new() }, Source::Notebooks),
-		(Reply::Omp { id: 0, json: String::new() }, Source::Carly),
-		(Reply::Procs { id: 0, json: String::new() }, Source::Procs),
-		(Reply::Profile { id: 0, json: String::new() }, Source::Profiles),
-		(
-			Reply::Dir {
-				id:      0,
-				root:    String::new(),
-				entries: Vec::new(),
-				done:    true,
-				error:   None,
-			},
-			Source::Browse,
-		),
-	];
-	for (index, (reply, expected)) in replies.into_iter().enumerate() {
-		client.shared.apply(reply);
-		assert_eq!(signals.load(Ordering::Relaxed), index + 1);
-		client.shared.wake();
-		assert_eq!(signals.load(Ordering::Relaxed), index + 2);
-		let sources = woken.take();
-		for source in [
-			Source::All,
-			Source::Session,
-			Source::Sqlite,
-			Source::Notebooks,
-			Source::Carly,
-			Source::Procs,
-			Source::Profiles,
-			Source::Browse,
-			Source::FileTree,
-			Source::Git,
-			Source::Screen,
-			Source::Files,
-			Source::Canvases,
-			Source::Open,
-		] {
-			assert_eq!(sources.has(source), source as u8 == expected as u8);
-		}
-	}
-	client
-		.shared
-		.apply(Reply::Output { pane: 1, bytes: Bytes::new(), seq: 1, credit: 0 });
-	client
-		.shared
-		.apply(Reply::Sqlite { id: 0, json: String::new() });
-	client.shared.wake();
-	let sources = woken.take();
-	assert!(sources.has(Source::Session));
-	assert!(sources.has(Source::Sqlite));
-	assert!(!sources.has(Source::All));
-	assert!(!sources.has(Source::Browse));
-}
-
-/// Wiring drains queued news, while lifecycle and unknown replies reconcile
-/// all queues.
-#[test]
-fn lifecycle_and_unclassified_replies_wake_all_consumers() {
-	let (client, _) = recording(wire::SQLITE_LEVEL, None);
-	let signals = Arc::new(AtomicUsize::new(0));
-	let counted = Arc::clone(&signals);
-	client.set_wake(stencil_thread::Wake::new(move || {
+	bus.set_wake(stencil_thread::Wake::new(move || {
 		counted.fetch_add(1, Ordering::Relaxed);
 	}));
-	client
-		.shared
-		.push(Update::Layout { json: String::new(), revision: 0 });
+	let before = signals.load(Ordering::Relaxed);
+	for call in [1, 2] {
+		client
+			.shared
+			.apply(Reply::OpenCall { call, request: String::new() });
+	}
+	assert_eq!(signals.load(Ordering::Relaxed), before);
 	client.shared.wake();
-	assert_eq!(signals.load(Ordering::Relaxed), 2);
+	assert_eq!(signals.load(Ordering::Relaxed), before + 1);
+	session.try_recv().unwrap();
+	open.try_recv().unwrap();
+	assert!(sqlite.is_empty());
+	assert!(matches!(client.updates().as_slice(), [
+		Update::OpenCall { call: 1, .. },
+		Update::OpenCall { call: 2, .. }
+	]));
 
-	let woken = Woken::new(stencil_thread::Wake::Noop, None);
-	woken.take();
-	woken.mark(Source::Sqlite);
-	client.set_woken(woken.clone());
-	assert!(woken.take().has(Source::All));
-	woken.mark(Source::Sqlite);
-	client
-		.shared
-		.apply(Reply::Error { id: 0, error: String::new() });
-	assert!(woken.take().has(Source::All));
-	woken.mark(Source::Sqlite);
-	client.shared.push(Update::Link(LinkState::Connected));
-	assert!(woken.take().has(Source::All));
-	woken.mark(Source::Sqlite);
-	client.shared.push(Update::Lost);
-	assert!(woken.take().has(Source::All));
-	woken.mark(Source::Sqlite);
-	client.shared.end_pending("lost");
-	assert!(woken.take().has(Source::All));
-	woken.mark(Source::Sqlite);
-	client.shared.end_feed();
-	assert!(woken.take().has(Source::All));
-	woken.mark(Source::Sqlite);
-	client.shared.reconnected();
-	assert!(woken.take().has(Source::All));
+	client.replay(Reply::Layout { json: String::new(), revision: 3 });
+	session.try_recv().unwrap();
+	assert!(matches!(client.updates().as_slice(), [Update::Layout { revision: 3, .. }]));
+	assert!(open.is_empty() && sqlite.is_empty());
+	assert_eq!(signals.load(Ordering::Relaxed), before + 2);
 }
 
-/// Open dispatch reaches both consumers, and synthetic engine answers stay
-/// narrow.
+/// A replacement window picks up news queued while it was disconnected.
 #[test]
-fn open_and_synthetic_engine_wakes_reach_their_consumers() {
-	use stencil_db::sqlite::ops::Engine as _;
+fn attaching_a_window_delivers_queued_news() {
+	let (client, _) = recording(wire::SQLITE_LEVEL, None);
+	let old = CapabilityBus::default();
+	client.set_bus(old.clone());
+	let detached = old.listen(&[Capability::Session]);
+	let (tx, rx) = flume::unbounded();
+	client.set_wake(stencil_thread::Wake::new(move || {
+		tx.send(()).unwrap();
+	}));
+	rx.try_recv().unwrap();
+	client.shared.end_pending("lost");
+	client.shared.push(Update::Lost);
+	client.shared.wake();
+	rx.try_recv().unwrap();
+	assert!(detached.is_empty());
+
+	let bus = CapabilityBus::default();
+	let session = bus.listen(&[Capability::Session]);
+	client.set_bus(bus);
+	session.try_recv().unwrap();
+	assert!(matches!(client.updates().as_slice(), [Update::Lost]));
+	assert!(rx.is_empty());
+}
+
+/// Synthetic answers reach just the engine whose queue changed.
+#[test]
+fn synthetic_engine_wakes_reach_their_consumers() {
+	use stencil_db::sqlite::ops::{Engine, Event};
 
 	let (client, _) = sqlite_client();
-	let woken = Woken::new(stencil_thread::Wake::Noop, None);
-	client.set_woken(woken.clone());
-	woken.take();
-	client
-		.shared
-		.apply(Reply::OpenCall { call: 1, request: String::new() });
-	let sources = woken.take();
-	assert!(sources.has(Source::Session));
-	assert!(sources.has(Source::Open));
-	assert!(!sources.has(Source::All));
-	assert!(!sources.has(Source::Sqlite));
-	client
-		.shared
-		.apply(Reply::Open { id: 0, reply: String::new() });
-	assert!(woken.take().has(Source::All));
-
+	let bus = CapabilityBus::default();
+	client.set_bus(bus.clone());
+	let notebooks = bus.listen(&[Capability::Notebooks]);
+	let sqlite = bus.listen(&[Capability::Sqlite]);
+	let session = bus.listen(&[Capability::Session]);
 	client.notebook_session(1).wake();
-	let sources = woken.take();
-	assert!(sources.has(Source::Notebooks));
-	assert!(!sources.has(Source::All));
-	assert!(!sources.has(Source::Session));
+	notebooks.try_recv().unwrap();
+	assert!(sqlite.is_empty() && session.is_empty());
+
 	client.shared.subsystems().sqlite_down = true;
-	client.sqlite_session(2).submit(sqlite_open());
-	let sources = woken.take();
-	assert!(sources.has(Source::Sqlite));
-	assert!(!sources.has(Source::All));
-	assert!(!sources.has(Source::Session));
+	let engine = client.sqlite_session(2);
+	let ticket = engine.submit(sqlite_open());
+	sqlite.try_recv().unwrap();
+	assert!(matches!(engine.drain().as_slice(), [(id, Event::Done(_))] if *id == ticket));
+	assert!(notebooks.is_empty() && session.is_empty());
 }
 
 /// Two launches that each found no daemon and started one open windows

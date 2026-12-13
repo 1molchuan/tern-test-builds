@@ -29,10 +29,11 @@ use stencil_git::{
 };
 use stencil_i18n::tr;
 use stencil_kit::{
-	Dialog as KitDialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextField,
+	Dialog as KitDialog, DialogHandle, DialogSize, FieldAction, SubmitPolicy, TextArea,
+	TextAreaAction, TextField,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, Tag, ui};
 
 use super::{
 	Origin,
@@ -167,25 +168,14 @@ pub struct Dialog {
 	form:               Option<Form>,
 	/// The repository the open form acts on.
 	origin:             Option<Origin>,
-	/// The backdrop (`#dlg`), while mounted.
-	root:               Option<NodeId>,
-	/// The card.
-	card:               NodeId,
 	/// Text fields by role.
 	fields:             Vec<(F, NodeId)>,
 	/// The mounted kit dialog.
 	handle:             Option<DialogHandle>,
-	/// The resolved-URL line (Add Remote, the phone's Clone).
-	preview:            Option<NodeId>,
-	/// The phone Clone's Clone into path.
-	into:               Option<NodeId>,
-	/// The subject length counter (Edit Message).
-	counter:            Option<NodeId>,
-	/// The primary button.
-	primary:            NodeId,
 	/// Add Remote's (and the phone Clone's) provider.
 	provider:           Provider,
-	/// Values carried across a rebuild (provider switch).
+	/// Values without a mounted editor: inactive providers and, on the
+	/// phone, the destination chosen in the folder sheet.
 	draft:              Vec<(F, String)>,
 	/// The user edited the clone destination (stop deriving it).
 	dest_touched:       bool,
@@ -193,8 +183,6 @@ pub struct Dialog {
 	tried:              bool,
 	/// The field last typed in: a validation message shows under it.
 	edited:             Option<F>,
-	/// The validation message under its field, while shown.
-	error:              Option<NodeId>,
 	/// Path pickers in the form.
 	pub(super) pickers: Vec<Picker>,
 	/// What held focus when the dialog opened (it returns there on close).
@@ -219,7 +207,6 @@ pub fn open(app: &mut Tern, origin: &Origin, form: Form) {
 	d.dest_touched = false;
 	d.tried = false;
 	d.edited = None;
-	d.error = None;
 	build(app);
 	app.render();
 }
@@ -237,13 +224,9 @@ pub fn close(app: &mut Tern) {
 	d.origin = None;
 	d.pickers.clear();
 	d.fields.clear();
-	d.preview = None;
-	d.into = None;
-	d.counter = None;
+	d.draft.clear();
 	d.edited = None;
-	d.error = None;
 	let prior = d.prior.take();
-	d.root = None;
 	if let Some(handle) = d.handle.take() {
 		handle.close(&mut app.ui);
 		crate::view::stage::return_focus(app, prior);
@@ -321,12 +304,9 @@ pub fn demo(app: &mut Tern, origin: &Origin, name: &str) -> bool {
 	true
 }
 
-/// Nothing to mount up front: the dialog mounts when opened.
-pub const fn mount(_app: &mut Tern) {}
-
 /// Removes a dialog whose form was dropped, mounts one that was set.
 pub fn sync(app: &mut Tern) {
-	match (&app.git.dialog.form, app.git.dialog.root) {
+	match (&app.git.dialog.form, app.git.dialog.handle) {
 		(None, Some(_)) => close(app),
 		(Some(_), None) => build(app),
 		_ => {},
@@ -597,14 +577,75 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 	}
 }
 
-/// A value carried in the draft, else `fallback`.
-fn drafted(app: &Tern, f: F, fallback: &str) -> String {
-	app.git
-		.dialog
-		.draft
-		.iter()
-		.find(|(g, _)| *g == f)
-		.map_or_else(|| fallback.to_owned(), |(_, v)| v.clone())
+/// Hand the value back to its editor as the provider becomes active.
+fn take_draft(app: &mut Tern, f: F) -> String {
+	let draft = &mut app.git.dialog.draft;
+	let Some(at) = draft.iter().position(|(g, _)| *g == f) else {
+		return String::new();
+	};
+	draft.swap_remove(at).1
+}
+
+/// Typed actions emitted by controls inside the open dialog card.
+#[derive(Clone)]
+enum DialogAction {
+	SwitchProvider(Provider),
+	ApplyPrefix(Option<String>),
+	ToggleNoCheckout(NodeId),
+	FieldChanged(F),
+	OpenFolders,
+}
+
+/// Handles a [`DialogAction`] emitted from inside the open dialog card.
+fn handle_action(app: &mut Tern, act: &DialogAction) {
+	match act {
+		DialogAction::SwitchProvider(p) => switch_provider(app, *p),
+		DialogAction::ApplyPrefix(prefix) => {
+			let Some(node) = field(app, F::Name) else {
+				return;
+			};
+			let text = app.ui.input_value(node).to_owned();
+			let leaf = text
+				.rsplit_once('/')
+				.map_or(text.as_str(), |(_, l)| l)
+				.to_owned();
+			let next = match prefix {
+				Some(p) => format!("{p}{leaf}"),
+				None => String::new(),
+			};
+			app.ui.set_input_value(node, &next);
+			stencil_kit::focus::focus(&mut app.ui, node);
+			crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
+			revalidate(app);
+		},
+		DialogAction::ToggleNoCheckout(node) => {
+			let off = !app.git.dialog.no_checkout;
+			app.git.dialog.no_checkout = off;
+			ui!(patch &mut app.ui, *node =>
+				<button aria-checked={if off { "false" } else { "true" }}/>
+			);
+			crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
+		},
+		DialogAction::FieldChanged(f) => changed(app, *f),
+		DialogAction::OpenFolders => {
+			let Some(handle) = app.git.dialog.handle else {
+				return;
+			};
+			let (dir, _) = pathpick::split(&value(app, F::Dest));
+			let pick = move |app: &mut Tern, dir: String| {
+				if app.git.dialog.handle != Some(handle) {
+					return;
+				}
+				let (_, leaf) = pathpick::split(&value(app, F::Dest));
+				set_destination(app, format!("{dir}{leaf}"));
+				if !app.git.dialog.dest_touched {
+					derive_dest(app);
+				}
+				revalidate(app);
+			};
+			super::folders::open(app, host_source(app), &dir, pick);
+		},
+	}
 }
 
 /// Mounts the card for the open form and focuses its first field.
@@ -615,12 +656,8 @@ fn build(app: &mut Tern) {
 	if let Some(handle) = app.git.dialog.handle.take() {
 		handle.close(&mut app.ui);
 	}
-	app.git.dialog.root = None;
 	app.git.dialog.fields.clear();
 	app.git.dialog.pickers.clear();
-	app.git.dialog.preview = None;
-	app.git.dialog.into = None;
-	app.git.dialog.counter = None;
 	let s = spec(app, &form);
 	let ui = &mut app.ui;
 	let body = ui.body();
@@ -634,37 +671,41 @@ fn build(app: &mut Tern) {
 		})
 		.danger(s.danger)
 		.dismiss_on_backdrop()
-		.primary(s.action.clone(), submit)
-		.on_close(|app: &mut Tern| {
-			close(app);
-			app.render();
+		.primary(s.action.clone(), |doc| crate::view::defer(doc, submit))
+		.on_close(|doc| {
+			crate::view::defer(doc, |app| {
+				close(app);
+				app.render();
+			});
 		})
 		.open(ui, body);
 	ui.set_attr(handle.layer, "id", "dlg");
+	ui.attach_component_sheets(handle.layer, stencil_kit::DIALOG_HOST, &[
+		super::DIALOG,
+		super::REPO_PHONE,
+	]);
 	ui.add_class(handle.card, "dlg-card");
 	ui.toggle_class(handle.card, "wide", s.wide);
 	ui.add_class(handle.body, "dlg-body");
 	ui.add_class(handle.foot, "dlg-foot");
-	if let Some(primary) = handle.primary {
-		ui.add_class(primary, "dlg-go");
-	}
 	ui.on(handle.card, EventKind::KeyDown, keydown);
+	ui.on_action::<DialogAction>(handle.card, |doc, act| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| handle_action(app, &act));
+		true
+	});
 	if crate::view::phone::on(app) && !matches!(form, Form::Confirm { .. } | Form::DiscardRows) {
 		header_actions(&mut app.ui, &handle);
 	}
 	let ui = &mut app.ui;
-	app.git.dialog.root = Some(handle.layer);
-	app.git.dialog.card = handle.card;
 	app.git.dialog.handle = Some(handle);
-	app.git.dialog.primary = handle.primary.unwrap_or_default();
 	let fields = handle.body;
 	if let Some(text) = &s.body {
-		ui!(ui, fields => <p class="dlg-text">{text.clone()}</p>);
+		ui!(retain ui, fields => <p class="dlg-text">{text.clone()}</p>);
 	}
 	fill(app, fields, &form);
 	if let Some((icon, text)) = s.note {
-		let ui = &mut app.ui;
-		ui!(ui, fields => <div class="dlg-note">{icon}<span>{text}</span></div>);
+		ui!(retain &mut app.ui, fields => <div class="dlg-note"><i:{icon}/><span>{text}</span></div>);
 	}
 	let first = app.git.dialog.fields.first().map(|(_, n)| *n);
 	match first {
@@ -677,8 +718,8 @@ fn build(app: &mut Tern) {
 /// The phone's form sheet (git-repo-10): Cancel leads its header and the
 /// primary action trails it, over the fields and above the keyboard; the
 /// foot and × go (`.gp-hacts`, git-repo-phone.css).
-fn header_actions(ui: &mut Ui<Tern>, handle: &DialogHandle) {
-	let find = |ui: &Ui<Tern>, parent: NodeId, class: &str| {
+fn header_actions(ui: &mut Document, handle: &DialogHandle) {
+	let find = |ui: &Document, parent: NodeId, class: &str| {
 		ui.children(parent)
 			.iter()
 			.copied()
@@ -732,7 +773,7 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 			true
 		},
 		Form::EditMessage { summary, body } => {
-			let node = input(
+			input(
 				app,
 				parent,
 				F::Summary,
@@ -740,11 +781,6 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 				&tr!("git.dialog.describe_the_change"),
 				summary,
 			);
-			let ui = &mut app.ui;
-			let field = ui.closest(node, ".dlg-field").unwrap_or(parent);
-			let lbl = ui.children(field).first().copied().unwrap_or(field);
-			let counter = ui!(ui, lbl => <span class="dlg-count"/>).root;
-			app.git.dialog.counter = Some(counter);
 			textarea(
 				app,
 				parent,
@@ -844,58 +880,40 @@ fn phone_branch_extras(app: &mut Tern, parent: NodeId, at: Option<&str>) {
 	};
 	let start = start.map_or_default(|id| commit_line(app, &id));
 	let on = !app.git.dialog.no_checkout;
-	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
+	let chips = prefixes.into_iter().map(Some).chain([None]).map(|prefix| {
+		let label = prefix
+			.clone()
+			.unwrap_or_else(|| tr!("git.dialog.clear").into_owned());
+		(prefix, label)
+	});
+	let fx = ui!(retain &mut app.ui, parent =>
 		<div class="gp-fx">
-			<div ref=chips class="gp-fchips"/>
+			<div class="gp-fchips">
+				for (prefix, label) in chips, key = prefix.clone() {
+					<button class="gp-fchip tp-press tp-btn"
+						on:click={DialogAction::ApplyPrefix(prefix)}>{label}</button>
+				}
+			</div>
 			<div class="dlg-lbl">{tr!("git.dialog.starts_at")}</div>
 			<div class="gp-fcard">
 				<div class="gp-frow"><i:commit/><span>{start}</span></div>
-				<button ref=sw class="gp-frow gp-fsw" role="switch"
-					aria-checked={if on { "true" } else { "false" }}>
-					<span>{tr!("git.dialog.check_out_after_creating")}</span><span class="ps-sw" aria-hidden="true"><i/></span>
+				<button class="gp-frow gp-fsw" role="switch"
+					aria-checked={if on { "true" } else { "false" }}
+					on:click={|doc: &mut stencil_ui::Document, ev: &mut Event| doc.emit(ev.current, DialogAction::ToggleNoCheckout(ev.current))}>
+					<span>{tr!("git.dialog.check_out_after_creating")}</span>
+					<span class="ps-sw" aria-hidden="true"><i/></span>
 				</button>
 			</div>
 		</div>
 	);
-	for prefix in prefixes.into_iter().map(Some).chain([None]) {
-		let label = prefix
-			.clone()
-			.unwrap_or_else(|| tr!("git.dialog.clear").into_owned());
-		let chip = ui!(ui, r.chips => <button class="gp-fchip tp-press tp-btn">{label}</button>).root;
-		ui.on(chip, EventKind::Click, move |app: &mut Tern, _| {
-			let Some(node) = field(app, F::Name) else {
-				return;
-			};
-			let text = app.ui.input_value(node).to_owned();
-			let leaf = text
-				.rsplit_once('/')
-				.map_or(text.as_str(), |(_, l)| l)
-				.to_owned();
-			let next = match &prefix {
-				Some(p) => format!("{p}{leaf}"),
-				None => String::new(),
-			};
-			app.ui.set_input_value(node, &next);
-			stencil_kit::focus::focus(&mut app.ui, node);
-			crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
-			revalidate(app);
-		});
-	}
-	ui.on(r.sw, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		let off = !app.git.dialog.no_checkout;
-		app.git.dialog.no_checkout = off;
-		app.ui
-			.set_attr(ev.current, "aria-checked", if off { "false" } else { "true" });
-		crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
-	});
+	let _ = fx;
 }
 
 /// Add Remote: the provider strip, its Name, then the provider's fields and
 /// the resolved URL.
 fn remote_fields(app: &mut Tern, parent: NodeId) {
 	provider_strip(app, parent);
-	let name = drafted(app, F::Name, "");
+	let name = take_draft(app, F::Name);
 	input(app, parent, F::Name, &tr!("git.dialog.name"), "origin", &name);
 	provider_fields(app, parent, false);
 }
@@ -906,58 +924,52 @@ fn remote_fields(app: &mut Tern, parent: NodeId) {
 fn phone_clone_fields(app: &mut Tern, parent: NodeId) {
 	provider_strip(app, parent);
 	provider_fields(app, parent, true);
-	let dest = drafted(app, F::Dest, &start_dir(app));
-	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
+	if !app.git.dialog.draft.iter().any(|(f, _)| *f == F::Dest) {
+		let start = start_dir(app);
+		app.git.dialog.draft.push((F::Dest, start));
+	}
+	phone_destination(app, parent);
+}
+
+fn phone_destination(app: &mut Tern, parent: NodeId) {
+	let Some((_, dest)) = app.git.dialog.draft.iter().find(|(f, _)| *f == F::Dest) else {
+		return;
+	};
+	ui!(retain &mut app.ui, parent =>
 		<div class="dlg-field">
 			<div class="dlg-lbl">{tr!("git.dialog.clone_into")}</div>
-			<button ref=row class="gp-fcard gp-into tp-press tp-btn">
+			<button class="gp-fcard gp-into tp-press tp-btn" on:click={DialogAction::OpenFolders}>
 				<span class="gp-into-ic"><i:folder/></span>
-				<span ref=path class="gp-into-p"/>
+				<span class="gp-into-p">{dest.as_str()}</span>
 				<span class="gp-into-c">{tr!("git.dialog.change")}<i:chev-r/></span>
 			</button>
-			<input ref=input class="gp-into-in" tabindex="-1" aria-hidden="true"/>
 		</div>
 	);
-	ui.set_input_value(r.input, &dest);
-	ui.on(r.row, EventKind::Click, |app: &mut Tern, _| {
-		let Some(input) = field(app, F::Dest) else {
-			return;
-		};
-		let (dir, _) = pathpick::split(app.ui.input_value(input));
-		let pick = |app: &mut Tern, dir: String| {
-			let Some(input) = field(app, F::Dest) else {
-				return;
-			};
-			let (_, leaf) = pathpick::split(app.ui.input_value(input));
-			app.ui.set_input_value(input, &format!("{dir}{leaf}"));
-			if !app.git.dialog.dest_touched {
-				derive_dest(app);
-			}
-			revalidate(app);
-		};
-		super::folders::open(app, host_source(app), &dir, pick);
-	});
-	app.git.dialog.fields.push((F::Dest, r.input));
-	app.git.dialog.into = Some(r.path);
 }
 
 /// Add Remote's and the phone Clone's provider strip: URL, GitHub, Gitea.
 fn provider_strip(app: &mut Tern, parent: NodeId) {
 	let current = app.git.dialog.provider;
 	let ui = &mut app.ui;
-	let strip = ui!(ui, parent => <div class="dlg-seg" role="tablist" aria-label={tr!("git.dialog.provider")}/>).root;
-	for provider in Provider::ALL {
+	let providers = Provider::ALL.into_iter().map(|provider| {
 		let icon = match provider {
 			Provider::Url => Icon::Link,
 			Provider::GitHub => Icon::Globe,
 			Provider::Gitea => Icon::Box,
 		};
-		ui!(ui, strip =>
-			<button class:on={provider == current} role="tab" aria-selected={if provider == current { "true" } else { "false" }}
-				on:click={move |app: &mut Tern, _| switch_provider(app, provider)}>{icon}{provider.label()}</button>
-		);
-	}
+		(provider, icon)
+	});
+	let strip = ui!(retain ui, parent =>
+		<div class="dlg-seg" role="tablist" aria-label={tr!("git.dialog.provider")}>
+			for (provider, icon) in providers, key = provider.label() {
+				<button class:on={provider == current} role="tab"
+					aria-selected={if provider == current { "true" } else { "false" }}
+					on:click={DialogAction::SwitchProvider(provider)}>
+					<i:{icon}/>{provider.label()}
+				</button>
+			}
+		</div>
+	);
 	stencil_kit::focus::roving(ui, strip, stencil_kit::focus::Axis::Row);
 }
 
@@ -967,12 +979,12 @@ fn provider_fields(app: &mut Tern, parent: NodeId, clone: bool) {
 	let current = app.git.dialog.provider;
 	match current {
 		Provider::Url if clone => {
-			let url = drafted(app, F::Url, "");
+			let url = take_draft(app, F::Url);
 			let placeholder = "https://github.com/owner/repo.git";
 			input(app, parent, F::Url, &tr!("git.dialog.repository_url"), placeholder, &url);
 		},
 		Provider::Url => {
-			let url = drafted(app, F::Url, "");
+			let url = take_draft(app, F::Url);
 			input(
 				app,
 				parent,
@@ -981,7 +993,7 @@ fn provider_fields(app: &mut Tern, parent: NodeId, clone: bool) {
 				"https://host/owner/repo.git",
 				&url,
 			);
-			let push = drafted(app, F::PushUrl, "");
+			let push = take_draft(app, F::PushUrl);
 			input(
 				app,
 				parent,
@@ -992,21 +1004,29 @@ fn provider_fields(app: &mut Tern, parent: NodeId, clone: bool) {
 			);
 		},
 		Provider::GitHub => {
-			let slug = drafted(app, F::Slug, "");
+			let slug = take_draft(app, F::Slug);
 			input(app, parent, F::Slug, &tr!("git.dialog.repository"), "owner/repo", &slug);
 		},
 		Provider::Gitea => {
-			let host = drafted(app, F::Host, "");
+			let host = take_draft(app, F::Host);
 			input(app, parent, F::Host, &tr!("git.dialog.host"), "https://gitea.example.com", &host);
-			let slug = drafted(app, F::Slug, "");
+			let slug = take_draft(app, F::Slug);
 			input(app, parent, F::Slug, &tr!("git.dialog.repository"), "owner/repo", &slug);
 		},
 	}
-	if current != Provider::Url {
-		let ui = &mut app.ui;
-		let preview = ui!(ui, parent => <div class="dlg-preview"><i:link/><span ref=text/></div>);
-		app.git.dialog.preview = Some(preview.text);
-	}
+	preview(app, parent);
+}
+
+fn preview(app: &mut Tern, parent: NodeId) {
+	let Some(resolved) = provider_url(app) else {
+		return;
+	};
+	let empty = resolved.is_err();
+	let url =
+		resolved.unwrap_or_else(|_| tr!("git.dialog.the_resolved_url_shows_here").into_owned());
+	ui!(retain &mut app.ui, parent =>
+		<div class="dlg-preview" class:empty={empty}><i:link/><span>{url}</span></div>
+	);
 }
 
 /// The URL GitHub's or Gitea's fields name (`None` for URL, which has its
@@ -1039,29 +1059,63 @@ fn switch_provider(app: &mut Tern, provider: Provider) {
 	if app.git.dialog.provider == provider {
 		return;
 	}
-	app.git.dialog.draft = app
-		.git
-		.dialog
-		.fields
-		.iter()
-		.map(|&(f, node)| (f, app.ui.input_value(node).to_owned()))
-		.collect();
-	app.git.dialog.provider = provider;
+	let dialog = &mut app.git.dialog;
+	dialog.draft.extend(
+		dialog
+			.fields
+			.drain(..)
+			.map(|(f, node)| (f, app.ui.input_value(node).to_owned())),
+	);
+	dialog.provider = provider;
 	let on_strip = app
 		.ui
 		.focused()
 		.is_some_and(|f| app.ui.closest(f, ".dlg-seg").is_some());
 	build(app);
 	// Arrowing along the strip rebuilt the card: focus stays on the strip.
-	if on_strip {
-		let card = app.git.dialog.card;
-		let chosen = stencil_kit::focus::focusables(&mut app.ui, card)
+	if on_strip && let Some(handle) = app.git.dialog.handle {
+		let chosen = app
+			.ui
+			.tab_stops(handle.card)
 			.into_iter()
 			.find(|&n| app.ui.closest(n, ".dlg-seg").is_some());
 		if let Some(tab) = chosen {
 			stencil_kit::focus::focus(&mut app.ui, tab);
 		}
 	}
+}
+
+/// Per-validation feedback bubbles from the native editor through its kit
+/// frame to the labeled field, which owns the inline alert.
+struct Feedback {
+	error: Option<String>,
+	count: Option<usize>,
+}
+
+fn frame_feedback(doc: &mut Document, frame: NodeId, feedback: &Feedback) -> bool {
+	ui!(patch doc, frame => <div class:bad={feedback.error.is_some()}/>);
+	false
+}
+
+fn field_feedback(doc: &mut Document, field: NodeId, feedback: &Feedback) -> bool {
+	if let Some(n) = feedback.count {
+		summary_label(doc, field, n);
+	}
+	ui!(retain doc, field =>
+		<div class="dlg-err" role="alert" hidden={feedback.error.is_none()}>
+			{feedback.error.as_deref().unwrap_or_default()}
+		</div>
+	);
+	true
+}
+
+fn summary_label(doc: &mut Document, field: NodeId, n: usize) -> NodeId {
+	ui!(retain doc, field =>
+		<div class="dlg-lbl">
+			{tr!("git.dialog.summary")}
+			<span class="dlg-count" class:over={n > 72}>{format!("{n}/72")}</span>
+		</div>
+	)
 }
 
 /// A labeled single-line field.
@@ -1074,21 +1128,37 @@ fn input(
 	value: &str,
 ) -> NodeId {
 	let optional = matches!(f, F::PushUrl | F::Message);
-	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
+	let doc = &mut app.ui;
+	let field_div = doc.create(Tag::Div);
+	doc.append(parent, field_div);
+	let mut field_node = NodeId::default();
+	ui!(patch doc, field_div =>
 		<div class="dlg-field">
-			<div class="dlg-lbl">{label.to_owned()}if optional { <em>{tr!("git.dialog.optional")}</em> }</div>
+			if f == F::Summary {
+				{|doc, field| summary_label(doc, field, value.trim().chars().count())}
+			} else {
+				<div class="dlg-lbl">{label}if optional { <em>{tr!("git.dialog.optional")}</em> }</div>
+			}
+			<TextField ref={&mut field_node} class="dlg-in"
+				on:action={move |doc, node, act| {
+					if matches!(act, FieldAction::Input(_)) {
+						doc.emit(node, DialogAction::FieldChanged(f));
+						return true;
+					}
+					false
+				}}
+				value={value} placeholder={placeholder} label={label}/>
 		</div>
 	);
-	let field = TextField::default()
-		.value(value)
-		.placeholder(placeholder)
-		.label(label)
-		.on_input(move |app: &mut Tern, _| changed(app, f))
-		.mount(ui, r.root);
-	ui.add_class(field.root, "dlg-in");
-	app.git.dialog.fields.push((f, field.input));
-	field.input
+	doc.receive_action(field_node, frame_feedback);
+	doc.receive_action(field_div, field_feedback);
+	let input_node = doc
+		.component_state::<TextField>(field_node)
+		.expect("mounted dialog TextField")
+		.field()
+		.input;
+	app.git.dialog.fields.push((f, input_node));
+	input_node
 }
 
 /// A labeled multi-line field.
@@ -1100,24 +1170,35 @@ fn textarea(
 	placeholder: &str,
 	value: &str,
 ) -> NodeId {
-	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
-		<div class="dlg-field"><div class="dlg-lbl">{label.to_owned()}</div></div>
+	let doc = &mut app.ui;
+	let field_div = doc.create(Tag::Div);
+	doc.append(parent, field_div);
+	let mut area_node = NodeId::default();
+	ui!(patch doc, field_div =>
+		<div class="dlg-field">
+			<div class="dlg-lbl">{label}</div>
+			<TextArea ref={&mut area_node} class="dlg-in"
+				on:action={move |doc, node, act| {
+					if matches!(act, TextAreaAction::Input(_)) {
+						doc.emit(node, DialogAction::FieldChanged(f));
+						return true;
+					}
+					false
+				}}
+				value={value} placeholder={placeholder} label={label}
+				spellcheck={false} min-rows={4} max-rows={10} submit-policy={SubmitPolicy::Never}/>
+		</div>
 	);
-	let area = TextArea::default()
-		.value(value)
-		.placeholder(placeholder)
-		.label(label)
-		.spellcheck(false)
-		.min_rows(4)
-		.max_rows(10)
-		.submit_policy(SubmitPolicy::Never)
-		.on_input(move |app: &mut Tern, _| changed(app, f))
-		.mount(ui, r.root);
-	ui.add_class(area.root, "dlg-in");
-	ui.add_class(area.input, "dlg-area");
-	app.git.dialog.fields.push((f, area.input));
-	area.input
+	doc.receive_action(area_node, frame_feedback);
+	doc.receive_action(field_div, field_feedback);
+	let input_node = doc
+		.component_state::<TextArea>(area_node)
+		.expect("mounted dialog TextArea")
+		.area()
+		.input;
+	doc.add_class(input_node, "dlg-area");
+	app.git.dialog.fields.push((f, input_node));
+	input_node
 }
 
 /// The host the form makes repositories on: its repository's (or pane's).
@@ -1155,10 +1236,11 @@ fn picker(
 	kind: Kind,
 	source: Source,
 ) {
-	let ui = &mut app.ui;
-	let field =
-		ui!(ui, parent => <div class="dlg-field"><div class="dlg-lbl">{label.to_owned()}</div></div>)
-			.root;
+	let doc = &mut app.ui;
+	let field = doc.create(Tag::Div);
+	doc.append(parent, field);
+	ui!(patch doc, field => <div class="dlg-field"><div class="dlg-lbl">{label}</div></div>);
+	doc.receive_action(field, field_feedback);
 	let placeholder = if kind == Kind::Dir {
 		"~/path/to/folder"
 	} else {
@@ -1210,17 +1292,24 @@ fn changed(app: &mut Tern, f: F) {
 /// URL, or the one GitHub's or Gitea's fields resolve to (until the user
 /// edits the destination).
 fn derive_dest(app: &mut Tern) {
-	let Some(dest) = field(app, F::Dest) else {
-		return;
-	};
 	let url = match provider_url(app) {
 		Some(url) => url.unwrap_or_default(),
 		None => value(app, F::Url),
 	};
-	let (parent, _) = pathpick::split(app.ui.input_value(dest));
-	let text = repo_name(&url).map_or_else(|| parent.clone(), |name| format!("{parent}{name}"));
-	app.ui.set_input_value(dest, &text);
-	pathpick::refresh(app, dest);
+	let (mut parent, _) = pathpick::split(&value(app, F::Dest));
+	if let Some(name) = repo_name(&url) {
+		parent.push_str(&name);
+	}
+	set_destination(app, parent);
+}
+
+fn set_destination(app: &mut Tern, text: String) {
+	if let Some(dest) = field(app, F::Dest) {
+		app.ui.set_input_value(dest, &text);
+		pathpick::refresh(app, dest);
+	} else if let Some((_, path)) = app.git.dialog.draft.iter_mut().find(|(f, _)| *f == F::Dest) {
+		*path = text;
+	}
 }
 
 /// The node of field `f`.
@@ -1235,7 +1324,15 @@ fn field(app: &Tern, f: F) -> Option<NodeId> {
 
 /// The trimmed text of field `f` (empty when absent).
 fn value(app: &Tern, f: F) -> String {
-	field(app, f).map_or_default(|n| app.ui.input_value(n).trim().to_owned())
+	if let Some(input) = field(app, f) {
+		return app.ui.input_value(input).trim().to_owned();
+	}
+	if f == F::Dest
+		&& let Some((_, path)) = app.git.dialog.draft.iter().find(|(g, _)| *g == f)
+	{
+		return path.trim().to_owned();
+	}
+	String::new()
 }
 
 // ------------------------------------------------------------- validation
@@ -1567,76 +1664,37 @@ pub fn patch_file(short: &str, subject: &str) -> String {
 /// Shows the current problem (missing values only after a submit attempt),
 /// dims the primary button, updates the counter and URL preview.
 fn revalidate(app: &mut Tern) {
-	if app.git.dialog.root.is_none() {
+	let Some(handle) = app.git.dialog.handle else {
 		return;
-	}
-	let result = check(app);
-	let shown = match &result {
-		Ok(_) => None,
-		Err(p) if p.blank && !app.git.dialog.tried => None,
-		Err(p) => Some(p.text.clone()),
 	};
-	if let Some(counter) = app.git.dialog.counter {
-		let n = value(app, F::Summary).chars().count();
-		app.ui.set_text(counter, &format!("{n}/72"));
-		app.ui.toggle_class(counter, "over", n > 72);
-	}
-	if let Some(preview) = app.git.dialog.preview {
-		let url = match app.git.dialog.provider {
-			Provider::Url => None,
-			Provider::GitHub => github_url(&value(app, F::Slug)),
-			Provider::Gitea => gitea_url(&value(app, F::Host), &value(app, F::Slug)),
+	let result = check(app);
+	let invalid = result.is_err();
+	let mut shown = result
+		.err()
+		.filter(|p| !p.blank || app.git.dialog.tried)
+		.map(|p| p.text);
+	preview(app, handle.body);
+	phone_destination(app, handle.body);
+	let d = &app.git.dialog;
+	let target = d
+		.edited
+		.and_then(|f| field(app, f))
+		.or_else(|| d.fields.first().map(|&(_, n)| n));
+	let doc = &mut app.ui;
+	for &(role, input) in &d.fields {
+		let error = if Some(input) == target {
+			shown.take()
+		} else {
+			None
 		};
-		let empty = url.is_none();
-		app.ui.set_text(
-			preview,
-			&url.unwrap_or_else(|| tr!("git.dialog.the_resolved_url_shows_here").into_owned()),
-		);
-		if let Some(line) = app.ui.closest(preview, ".dlg-preview") {
-			app.ui.toggle_class(line, "empty", empty);
-		}
+		let count = (role == F::Summary).then(|| doc.input_value(input).trim().chars().count());
+		doc.patch_attr(input, "aria-invalid", error.is_some().then_some("true"));
+		doc.emit(input, Feedback { error, count });
 	}
-	if let Some(into) = app.git.dialog.into {
-		let dest = value(app, F::Dest);
-		app.ui.set_text(into, &dest);
+	handle.set_error(doc, shown.as_deref());
+	if let Some(primary) = handle.primary {
+		ui!(patch doc, primary => <button class="dlg-go" class:dim={invalid}/>);
 	}
-	// The message shows under the field it is about (the one last typed
-	// in, else the first), its frame ringed --bad; a form without text
-	// fields keeps the kit's banner.
-	let d = &mut app.git.dialog;
-	let (handle, primary, old) = (d.handle, d.primary, d.error.take());
-	let target = d.edited.or_else(|| d.fields.first().map(|&(f, _)| f));
-	let input = target.and_then(|t| d.fields.iter().find(|&&(f, _)| f == t).map(|&(_, n)| n));
-	let frames: Vec<NodeId> = d.fields.iter().map(|&(_, n)| n).collect();
-	let ui = &mut app.ui;
-	if let Some(old) = old.filter(|&n| ui.contains(n)) {
-		ui.remove(old);
-	}
-	for n in frames {
-		if let Some(frame) = ui.closest(n, ".dlg-in") {
-			ui.remove_class(frame, "bad");
-		}
-	}
-	let slot = input.and_then(|i| ui.closest(i, ".dlg-field").map(|s| (i, s)));
-	let mut error = None;
-	match (shown, slot) {
-		(Some(text), Some((input, slot))) => {
-			if let Some(handle) = handle {
-				handle.set_error(ui, None);
-			}
-			error = Some(ui!(ui, slot => <div class="dlg-err" role="alert">{text}</div>).root);
-			if let Some(frame) = ui.closest(input, ".dlg-in") {
-				ui.add_class(frame, "bad");
-			}
-		},
-		(shown, _) => {
-			if let Some(handle) = handle {
-				handle.set_error(ui, shown.as_deref());
-			}
-		},
-	}
-	ui.toggle_class(primary, "dim", result.is_err());
-	app.git.dialog.error = error;
 }
 
 // ---------------------------------------------------------------- actions
@@ -1675,30 +1733,25 @@ fn submit(app: &mut Tern) {
 
 /// Nudges the card sideways (a submit that cannot go through).
 fn shake(app: &mut Tern) {
-	let card = app.git.dialog.card;
-	app.ui.remove_class(card, "shake");
-	app.ui.add_class(card, "shake");
-	app.ui.after(420.0, move |app: &mut Tern| {
-		if app.ui.contains(card) {
-			app.ui.remove_class(card, "shake");
-		}
-	});
+	if let Some(handle) = app.git.dialog.handle {
+		stencil_kit::motion::shake(&mut app.ui, handle.card);
+	}
 }
 
 /// Enter submits (⌘Enter in a multi-line field), Esc cancels.
-fn keydown(app: &mut Tern, ev: &mut Event) {
+fn keydown(doc: &mut Document, ev: &mut Event) {
 	let cmd = ev.mods.primary || ev.mods.secondary;
 	match ev.key {
 		Some(Key::Enter) if !cmd => {
-			if app.ui.closest(ev.target, "textarea").is_some() {
+			if doc.closest(ev.target, "textarea").is_some() {
 				return;
 			}
-			submit(app);
+			ev.prevent();
+			ev.stop();
+			crate::view::defer(doc, submit);
 		},
-		_ => return,
+		_ => {},
 	}
-	ev.prevent();
-	ev.stop();
 }
 
 #[cfg(test)]

@@ -5,77 +5,61 @@ use stencil_i18n::tr;
 
 use super::*;
 
-/// Positions the stash tabs (pooled buttons).
+/// A stash tab stays attached to its pane when neighboring cards move.
 pub(super) fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
-	while app.pip.tab_pool.len() < tabs.len() {
-		let host = app.pip.tabs;
-		let ui = &mut app.ui;
-		let node = ui!(ui, host => <button class="tn-pip-tab"/>).root;
-		// Over a page, or the page would hide it.
-		ui.set_native_hole(node, true);
-		let index = app.pip.tab_pool.len();
-		app.ui
-			.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-				ev.stop();
-				if let Some(Some(pane)) = app.pip.tab_pool.get(index).map(|t| t.1) {
-					unstash(app, pane);
-				}
-			});
-		app.ui
-			.on(node, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
-		app.pip.tab_pool.push((node, None));
-	}
+	let host = app.pip.tabs;
 	let size = app.pip.stage;
-	for (i, (node, shown)) in app.pip.tab_pool.clone().into_iter().enumerate() {
-		let Some(t) = tabs.get(i) else {
-			app.ui.toggle_class(node, "on", false);
-			app.pip.tab_pool[i].1 = None;
-			continue;
-		};
-		let corner = Corner::of(t.side == Side::Right, false);
-		app.ui
-			.set_style(node, box_style(t.bx, &t.frame, corner, size));
-		app.ui.toggle_class(node, "on", true);
-		app.ui.toggle_class(node, "r", t.side == Side::Right);
-		let fresh = !app.pip.tabs_laid.iter().any(|x| x.pane == t.pane)
-			&& prev.iter().any(|p| p.pane == t.pane);
-		app.ui.toggle_class(node, "arrive", fresh);
-		if shown != Some(t.pane) {
-			app.pip.tab_pool[i].1 = Some(t.pane);
-			let pane = app.session.pane(t.pane);
-			let name = pane.map_or_default(|p| p.label());
-			let glyph = pane.map_or(Icon::Terminal, crate::session::Pane::icon);
-			let alert = pane.is_some_and(|p| p.signals.alert.is_some());
-			let ui = &mut app.ui;
-			ui.clear_children(node);
-			let chev = if t.side == Side::Right {
-				Icon::Back
-			} else {
-				Icon::ChevR
-			};
-			Component::<Tern>::mount(chev, ui, node);
-			Component::<Tern>::mount(glyph, ui, node);
-			if alert {
-				ui!(ui, node => <span class="tn-pip-dot"/>);
-			}
-			let title = tr!(
-				"blocks.pip.show_name_shortcut",
-				name = &name,
-				shortcut = Command::PipStashAll.shortcut()
-			);
-			ui.set_attr(node, "title", title);
-			ui.set_attr(
-				node,
-				"aria-label",
-				tr!("blocks.pip.show_name", name = stencil_i18n::Arg::display(&name)),
-			);
-		}
-	}
+	let ui = &mut app.ui;
+	let session = &app.session;
+	let last = &app.pip.tabs_laid;
+	let rows = tabs.iter().map(|t| (host, t.pane, t));
+	let draw = |doc: &mut Document, node: NodeId, t: &Stashed| {
+		let id = t.pane;
+		let right = t.side == Side::Right;
+		let fresh = !last.iter().any(|x| x.pane == id) && prev.iter().any(|p| p.pane == id);
+		let pane = session.pane(id);
+		let name = pane.map_or_default(|p| p.label());
+		let glyph = pane.map_or(Icon::Terminal, crate::session::Pane::icon);
+		let alert = pane.is_some_and(|p| p.signals.alert.is_some());
+		let chev = if right { Icon::Back } else { Icon::ChevR };
+		ui!(patch doc, node =>
+			<button class="tn-pip-tab on" class:r={right} class:arrive={fresh}
+				title={tr!("blocks.pip.show_name_shortcut", name = &name, shortcut = Command::PipStashAll.shortcut())}
+				aria-label={tr!("blocks.pip.show_name", name = stencil_i18n::Arg::display(&name))}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={move |doc, ev| {
+					ev.stop();
+					super::super::defer(doc, move |app| unstash(app, id));
+				}}>
+				<i:{chev}/><i:{glyph}/>
+				if alert { <span class="tn-pip-dot"/> }
+			</button>
+		);
+		doc.set_style(node, box_style(t.bx, &t.frame, Corner::of(right, false), size));
+	};
+	ui.reconcile_children(
+		host,
+		rows,
+		|doc, parent, _, t| {
+			let node = doc.create(stencil_ui::Tag::Button);
+			doc.append(parent, node);
+			// Over a page, or the page would hide it.
+			doc.set_native_hole(node, true);
+			draw(doc, node, t);
+			node
+		},
+		|doc, node, _, t| draw(doc, node, t),
+	);
 }
 
-/// Puts a `+N` chip on each deck's front card (pooled).
+/// Puts a `+N` chip on each deck's front card.
 pub(super) fn sync_chips(app: &mut Tern, placed: &[Placed]) {
-	let fronts: Vec<(&Placed, usize)> = placed
+	#[derive(PartialEq, Eq, Hash)]
+	struct Chip(u64);
+
+	let stage = app.stage.root();
+	let size = app.pip.stage;
+	let fronts = placed
 		.iter()
 		.filter(|p| p.deck == Deck::Whole)
 		.filter_map(|p| {
@@ -83,45 +67,10 @@ pub(super) fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 				.iter()
 				.filter(|q| q.owner == p.owner && q.corner == p.corner && q.deck != Deck::Whole)
 				.count();
-			(behind > 0).then_some((p, behind))
-		})
-		.collect();
-	while app.pip.chip_pool.len() < fronts.len() {
-		let stage = app.stage.root();
-		let ui = &mut app.ui;
-		let node =
-			ui!(ui, stage => <button class="tn-pip-chip" title={tr!("blocks.pip.show_all")} aria-label={tr!("blocks.pip.show_all")}/>)
-				.root;
-		let index = app.pip.chip_pool.len();
-		app.ui
-			.on(node, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
-		app.ui
-			.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-				ev.stop();
-				let front =
-					app.pip
-						.laid
-						.iter()
-						.filter(|p| p.deck == Deck::Whole)
-						.filter(|p| {
-							app.pip.laid.iter().any(|q| {
-								q.owner == p.owner && q.corner == p.corner && q.deck != Deck::Whole
-							})
-						})
-						.nth(index)
-						.map(|p| (p.owner, p.corner));
-				if let Some((owner, corner)) = front {
-					fan(app, owner, corner);
-				}
-			});
-		app.pip.chip_pool.push(node);
-	}
-	let size = app.pip.stage;
-	for (i, &node) in app.pip.chip_pool.clone().iter().enumerate() {
-		let Some(&(p, behind)) = fronts.get(i) else {
-			app.ui.toggle_class(node, "on", false);
-			continue;
-		};
+			(behind > 0).then_some((stage, Chip(p.pane), (p, behind)))
+		});
+	let draw = |doc: &mut Document, node: NodeId, (p, behind): &(&Placed, usize)| {
+		let (owner, corner, behind) = (p.owner, p.corner, *behind);
 		// On the front card's inner top (or bottom) corner.
 		let (cw, ch) = (30.0, 20.0);
 		let x = if p.corner.right() {
@@ -136,21 +85,35 @@ pub(super) fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 		};
 		let s = box_style(gfx::Rect::new(x, y, cw, ch), &p.frame, p.corner, size)
 			.with(Property::ZIndex, p.z + 1);
-		app.ui.set_style(node, s);
-		app.ui.toggle_class(node, "on", true);
-		app.ui
-			.set_text(node, &tr!("blocks.pip.behind", behind = behind));
+		doc.set_style(node, s);
 		let label = tr!(
 			"blocks.pip.count_plural_one_picture_in_picture_other_pictures_in",
 			count = behind + 1,
 			corner = p.corner.label()
 		);
-		app.ui.set_attr(
-			node,
-			"aria-label",
-			tr!("blocks.pip.show_all_label", label = stencil_i18n::Arg::display(&label)),
+		ui!(patch doc, node =>
+			<button class="tn-pip-chip on" title={tr!("blocks.pip.show_all")}
+				aria-label={tr!("blocks.pip.show_all_label", label = stencil_i18n::Arg::display(&label))}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={move |doc, ev| {
+					ev.stop();
+					super::super::defer(doc, move |app| fan(app, owner, corner));
+				}}>
+				{tr!("blocks.pip.behind", behind = behind)}
+			</button>
 		);
-	}
+	};
+	app.ui.reconcile_children(
+		stage,
+		fronts,
+		|doc, parent, _, item| {
+			let node = doc.create(stencil_ui::Tag::Button);
+			doc.append(parent, node);
+			draw(doc, node, item);
+			node
+		},
+		|doc, node, _, item| draw(doc, node, item),
+	);
 }
 
 /// Fans the deck in `owner`'s `corner` into an overlapping column.

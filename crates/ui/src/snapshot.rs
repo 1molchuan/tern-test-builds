@@ -21,7 +21,7 @@ use std::{
 	sync::Arc,
 };
 
-use crate::{Document, NodeId, Ui, callbacks::HasUi, gfx, paint};
+use crate::{Document, NodeId, gfx, paint};
 
 /// Why a subtree could not be captured or played.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,8 +194,9 @@ impl Drop for SnapshotState {
 
 impl Document {
 	/// Captures a painted subtree on the next scene build. Keep the source
-	/// until status is Ready; `Ui::capture_subtree_then` sequences its removal.
-	/// Every request is independent, including requests for the same node.
+	/// until status is Ready; `Document::capture_subtree_then` sequences its
+	/// removal. Every request is independent, including requests for the same
+	/// node.
 	pub fn capture_subtree(&mut self, node: NodeId) -> Snapshot {
 		let status = if self.contains(node) {
 			SnapshotStatus::Pending
@@ -237,7 +238,7 @@ impl Document {
 		self.snapshots.pending()
 	}
 
-	/// Whether fragment recordings ([`Ui::record_fragment_then`]) wait for
+	/// Whether fragment recordings ([`Document::record_fragment_then`]) wait for
 	/// the next paint. Unlike captures they need no paint of their own: the
 	/// window's next one records them as it goes ([`Self::needs_paint`] and
 	/// [`Self::update`] ask for it). Drivers that paint only for captures
@@ -276,40 +277,35 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 	}
 }
 
-type CaptureCallback<A> = Box<dyn FnOnce(&mut A, Snapshot)>;
+type CaptureCallback = Box<dyn FnOnce(&mut Document, Snapshot)>;
 
-/// A callback taking a fragment recording ([`Ui::record_fragment_then`]).
-type FragmentCallback<A> = Box<dyn FnOnce(&mut A, Result<Arc<gfx::Fragment>, SnapshotError>)>;
+/// A callback taking a fragment recording ([`Document::record_fragment_then`]).
+type FragmentCallback = Box<dyn FnOnce(&mut Document, Result<Arc<gfx::Fragment>, SnapshotError>)>;
 
-/// App callbacks kept separately from renderer-time capture work.
-pub(crate) struct SnapshotCallbacks<A> {
-	pending:   Vec<(Snapshot, CaptureCallback<A>)>,
+/// Document callbacks kept separately from renderer-time capture work.
+#[derive(Default)]
+pub(crate) struct SnapshotCallbacks {
+	pending:   Vec<(Snapshot, CaptureCallback)>,
 	/// Fragment recording callbacks by request ticket.
-	fragments: Vec<(u64, FragmentCallback<A>)>,
+	fragments: Vec<(u64, FragmentCallback)>,
 }
 
-impl<A> Default for SnapshotCallbacks<A> {
-	fn default() -> Self {
-		Self { pending: Vec::new(), fragments: Vec::new() }
-	}
-}
-
-impl<A> SnapshotCallbacks<A> {
+impl SnapshotCallbacks {
 	pub(crate) fn pending(&self) -> bool {
 		!self.pending.is_empty() || !self.fragments.is_empty()
 	}
 }
 
-impl<A: 'static> Ui<A> {
+impl Document {
 	/// Runs once after the next paint completes this capture (including
 	/// failure). Releasing the returned handle cancels its callback. A callback
 	/// may enqueue another capture; it never runs reentrantly in this batch.
 	pub fn capture_subtree_then(
 		&mut self,
 		node: NodeId,
-		then: impl FnOnce(&mut A, Snapshot) + 'static,
+		then: impl FnOnce(&mut Document, Snapshot) + 'static,
 	) -> Snapshot {
-		let snapshot = self.doc.capture_subtree(node);
+		let snapshot = self.capture_subtree(node);
 		self.then_captured(snapshot.clone(), then);
 		snapshot
 	}
@@ -321,7 +317,7 @@ impl<A: 'static> Ui<A> {
 	pub fn then_captured(
 		&mut self,
 		snapshot: Snapshot,
-		then: impl FnOnce(&mut A, Snapshot) + 'static,
+		then: impl FnOnce(&mut Document, Snapshot) + 'static,
 	) {
 		self
 			.snapshot_callbacks
@@ -332,16 +328,16 @@ impl<A: 'static> Ui<A> {
 	/// Records `node`'s subtree into its fragment at the next paint, even
 	/// when the window scene does not show it (hidden panes for previews),
 	/// and runs `then` once with the recording (in the following
-	/// [`crate::run_callbacks`]); reuses the last recording when nothing
+	/// [`Document::run_callbacks`]); reuses the last recording when nothing
 	/// inside changed. Makes `node` a fragment root
 	/// ([`crate::retention::Recording::Fragment`]). Err when the node is gone
 	/// or paints nothing.
 	pub fn record_fragment_then(
 		&mut self,
 		node: NodeId,
-		then: impl FnOnce(&mut A, Result<Arc<gfx::Fragment>, SnapshotError>) + 'static,
+		then: impl FnOnce(&mut Document, Result<Arc<gfx::Fragment>, SnapshotError>) + 'static,
 	) {
-		let ticket = self.doc.request_fragment(node);
+		let ticket = self.request_fragment(node);
 		self
 			.snapshot_callbacks
 			.fragments
@@ -349,20 +345,20 @@ impl<A: 'static> Ui<A> {
 	}
 }
 
-pub(crate) fn run_callbacks<A: HasUi>(app: &mut A) {
-	let batch = std::mem::take(&mut app.ui().snapshot_callbacks.pending);
+pub(crate) fn run_callbacks(doc: &mut Document) {
+	let batch = std::mem::take(&mut doc.snapshot_callbacks.pending);
 	for (snapshot, then) in batch {
 		match snapshot.status() {
-			SnapshotStatus::Pending => app.ui().snapshot_callbacks.pending.push((snapshot, then)),
+			SnapshotStatus::Pending => doc.snapshot_callbacks.pending.push((snapshot, then)),
 			SnapshotStatus::Released => {},
-			SnapshotStatus::Ready | SnapshotStatus::Failed(_) => then(app, snapshot),
+			SnapshotStatus::Ready | SnapshotStatus::Failed(_) => then(doc, snapshot),
 		}
 	}
-	let batch = std::mem::take(&mut app.ui().snapshot_callbacks.fragments);
+	let batch = std::mem::take(&mut doc.snapshot_callbacks.fragments);
 	for (ticket, then) in batch {
-		match app.ui().doc.take_fragment_result(ticket) {
-			Some(result) => then(app, result),
-			None => app.ui().snapshot_callbacks.fragments.push((ticket, then)),
+		match doc.take_fragment_result(ticket) {
+			Some(result) => then(doc, result),
+			None => doc.snapshot_callbacks.fragments.push((ticket, then)),
 		}
 	}
 }
@@ -432,7 +428,7 @@ mod tests {
 		doc.set_viewport(300.0, 180.0, 2.0);
 		doc.update(20.0);
 		doc.scene(&gpu, &mut renderer);
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		assert!(snapshot.draw(&mut scene, gfx::Rect::new(0.0, 0.0, 80.0, 40.0), 1.0));
 		snapshot.release();
 		// The handle is released before submission: Scene's lease must keep
@@ -510,7 +506,7 @@ mod tests {
 		doc.scene(&gpu, &mut renderer);
 		assert_eq!(inline_snapshot.status(), SnapshotStatus::Ready);
 		let info = inline_snapshot.info().unwrap();
-		let mut scene = gfx::Scene::new();
+		let mut scene = gfx::Scene::new(stencil_color::Rgba8::TRANSPARENT);
 		inline_snapshot.draw(
 			&mut scene,
 			gfx::Rect::from_origin_size(gfx::Vec2::ZERO, info.viewport_bounds.size()),

@@ -25,8 +25,12 @@
 //! command forces them ([`force`]).
 
 use stencil_chrome::controls::{Controls, HasWindowControls, WindowControls};
+use stencil_ui::NodeId;
 
-use super::Tern;
+use super::{
+	Tern,
+	reactive::{self, Change, Input, Phase, Reaction},
+};
 
 impl HasWindowControls for Tern {
 	fn window_controls(&mut self) -> &mut WindowControls {
@@ -34,11 +38,63 @@ impl HasWindowControls for Tern {
 	}
 }
 
+/// The installer the shell calls once, after the mounts and before the
+/// first frame: the window's own controls.
+pub(in crate::view) fn install(app: &mut Tern) {
+	let owner = app.ui.root();
+	reactive::install::<WindowChrome>(&mut app.ui, owner, ());
+}
+
+/// The window root's render-phase view ([`sync`]): the controls are the
+/// window's, so they hang off the window root.
+struct WindowChrome;
+
+impl Reaction for WindowChrome {
+	type Props = ();
+
+	const INPUTS: &'static [Input] = &[Input::Session, Input::Local];
+	const PHASE: Phase = Phase::Details;
+
+	fn react(app: &mut Tern, _owner: NodeId, _props: &(), _change: Change) {
+		sync(app);
+	}
+}
+
+/// Gives the mounted controls their styles, once: they are
+/// `stencil_chrome`'s, so the tab bar's sheet holds them and is attached to
+/// each control root ([`super::tabbar::TABS`]).
+///
+/// The controls mount with the root class their CSS hangs on (`show`), so
+/// until that class sits on the window there is nothing to style and no
+/// query runs.
+fn style_controls(app: &mut Tern) {
+	struct Styled;
+	let html = app.ui.root();
+	if app.ui.state::<Styled>(html).is_some() {
+		return;
+	}
+	if !app.ui.has_class(html, "csd") && !app.ui.has_class(html, "csd-tl") {
+		return;
+	}
+	let Ok(roots) = app.ui.query_all(".csd-ctl") else {
+		return;
+	};
+	if roots.is_empty() {
+		return;
+	}
+	for root in roots {
+		app.ui
+			.attach_component_sheets(root, "tn-csd", &[super::tabbar::TABS]);
+	}
+	app.ui.set_state(html, Styled);
+}
+
 /// `decorations system|lights|buttons`: shows these controls regardless
 /// of the host.
 pub fn force(app: &mut Tern, controls: Controls) {
 	sync(app);
 	app.csd.force(&mut app.ui, controls);
+	style_controls(app);
 }
 
 /// Keeps the traffic lights in step with the window: gray while it is in
@@ -83,7 +139,10 @@ pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 	app.ui
 		.toggle_class(html, "tl-sys", host.traffic_lights_inset() > 0.0);
 	let system = system(app);
-	if !app.csd.apply(&mut app.ui, host, system) || super::guard::window_requested(app) {
+	let closed = app.csd.apply(&mut app.ui, host, system);
+	// The controls may have just mounted their stylesheet's host.
+	style_controls(app);
+	if !closed || super::guard::window_requested(app) {
 		return false;
 	}
 	host.close();

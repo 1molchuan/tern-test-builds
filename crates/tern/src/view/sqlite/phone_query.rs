@@ -21,7 +21,7 @@
 //! - **The database sheet** ([`open_db_sheet`]): every database-wide action as
 //!   a row; a `…` row swaps in its own sheet ([`dialog_sheet`]).
 //!
-//! The pages draw their own header ([`head`]): the shell's top bar shows
+//! The pages draw their own header ([`PageHead`]): the shell's top bar shows
 //! Back named for the level above ([`crumbs`], [`pop`]). Each pushed page
 //! slides in from the right on a smooth spring ([`push_in`]).
 
@@ -29,7 +29,7 @@ use stencil_db::sqlite::ident::ObjectId;
 use stencil_i18n::tr;
 use stencil_kit::DialogHandle;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, NodeId, Ui, ui};
+use stencil_ui::{Document, EventKind, NodeId, Props, RetainedComponent, Tag, ui};
 
 use super::super::{
 	Tern,
@@ -44,7 +44,7 @@ use crate::session::{
 
 /// Whether the phone shell shows (`html.tn-phone`), for the syncs that get
 /// the UI alone.
-pub fn on(ui: &Ui<Tern>) -> bool {
+pub fn on(ui: &Document) -> bool {
 	ui.has_class(ui.root(), "tn-phone")
 }
 
@@ -58,70 +58,78 @@ pub fn db_label(app: &Tern, id: u64) -> String {
 		.map_or_else(|| String::from(MEMORY_TITLE), |n| n.to_string_lossy().into_owned())
 }
 
-/// A page's header (`.sqq-head`): its title, a line under it, and at
-/// most two icon buttons at its end.
-#[derive(Clone, Copy, Debug)]
-pub struct Head {
-	/// `.sqq-head`.
-	pub root:  NodeId,
-	/// The title.
-	pub title: NodeId,
-	/// The line under it.
-	pub sub:   NodeId,
-	/// Where the icon buttons go.
-	pub tail:  NodeId,
+/// A page title, its subtitle and optional trailing tools.
+pub(super) struct PageHead;
+
+#[derive(Props)]
+pub(super) struct HeadProps<'a> {
+	title: &'a str,
+	sub:   &'a str,
+	log:   bool,
+	menu:  Option<&'a str>,
 }
 
-/// Appends a page header titled `title` over `sub` to `parent`.
-pub fn head(ui: &mut Ui<Tern>, parent: NodeId, title: &str, sub: &str) -> Head {
-	let r = ui!(ui, parent =>
-		<div class="sqq-head">
-			<span class="sqq-hb-w lead"/>
-			<div class="sqq-ht-w">
-				<div ref=title class="sqq-ht" role="heading" aria-level="2">{title.to_owned()}</div>
-				<div ref=sub class="sqq-hs">{sub.to_owned()}</div>
+#[derive(Clone, Copy)]
+pub(super) enum HeadAction {
+	Log,
+	Menu(NodeId),
+}
+
+impl RetainedComponent for PageHead {
+	type Action = HeadAction;
+	type Props<'a> = HeadProps<'a>;
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, props: HeadProps<'_>) -> (NodeId, ()) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		Self::patch(doc, root, &mut (), props);
+		(root, ())
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, _: &mut (), props: HeadProps<'_>) {
+		ui!(patch doc, root =>
+			<div class="sqq-head">
+				<span class="sqq-hb-w lead"/>
+				<div class="sqq-ht-w">
+					<div class="sqq-ht" role="heading" aria-level="2">{props.title}</div>
+					<div class="sqq-hs">{props.sub}</div>
+				</div>
+				<span class="sqq-hb-w">
+					if props.log {
+						<button class="sqq-hb tp-press tp-btn" type="button" aria-label="SQL log"
+							on:click={HeadAction::Log}><i:history aria-hidden="true"/></button>
+					}
+					if let Some(label) = props.menu {
+						<button class="sqq-hb tp-press tp-btn" type="button" aria-label={label}
+							on:click={move |doc, ev| doc.emit(root, HeadAction::Menu(ev.current))}>
+							<i:more aria-hidden="true"/>
+						</button>
+					}
+				</span>
 			</div>
-			<span ref=tail class="sqq-hb-w"/>
-		</div>
-	);
-	Head { root: r.root, title: r.title, sub: r.sub, tail: r.tail }
-}
-
-/// An icon button labeled `label` at the end of `head`, running `f`.
-pub fn head_button(
-	ui: &mut Ui<Tern>,
-	head: Head,
-	icon: Icon,
-	label: &str,
-	f: impl Fn(&mut Tern, &stencil_ui::Event) + 'static,
-) -> NodeId {
-	let b = ui!(ui, head.tail =>
-		<button class="sqq-hb tp-press tp-btn" type="button" aria-label={label.to_owned()}/>
-	)
-	.root;
-	stencil_kit::decorative_icon(ui, icon, b);
-	ui.on(b, EventKind::Click, move |app: &mut Tern, ev| f(app, ev));
-	b
+		);
+	}
 }
 
 /// Lets `page` slide in when pushed ([`push_in`]): the class goes once the
 /// slide ends.
-pub fn pushable(ui: &mut Ui<Tern>, page: NodeId) {
-	ui.on(page, EventKind::AnimationEnd, |app: &mut Tern, ev| {
+pub fn pushable(ui: &mut Document, page: NodeId) {
+	ui.on(page, EventKind::AnimationEnd, |doc, ev| {
 		if ev.target == ev.current
 			&& ev
 				.animation
 				.as_deref()
 				.is_some_and(|a| a.starts_with("sqqPush"))
 		{
-			app.ui.remove_class(ev.current, "sqq-push");
+			doc.remove_class(ev.current, "sqq-push");
 		}
 	});
 }
 
 /// `page` arrives as a pushed page: from the right on a smooth spring
 /// (`.sqq-push`).
-pub fn push_in(ui: &mut Ui<Tern>, page: NodeId) {
+pub fn push_in(ui: &mut Document, page: NodeId) {
 	ui.add_class(page, "sqq-push");
 }
 
@@ -216,7 +224,11 @@ fn pop_one(app: &mut Tern, id: u64) -> bool {
 pub fn open_sql(app: &mut Tern, id: u64) {
 	app.session.set_sqlite_log(id, false);
 	super::show_area(app, id, Area::Execute);
-	if let Some(root) = app.stage.sqlite(id).map(|v| v.execute.root) {
+	if let Some(root) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.execute.root)
+	{
 		push_in(&mut app.ui, root);
 	}
 }
@@ -225,7 +237,11 @@ pub fn open_sql(app: &mut Tern, id: u64) {
 pub fn open_log(app: &mut Tern, id: u64) {
 	app.session.set_sqlite_log(id, true);
 	app.render();
-	if let Some(root) = app.stage.sqlite(id).map(|v| v.drawer) {
+	if let Some(root) = app
+		.stage
+		.registered::<super::SqliteView>(id)
+		.map(|v| v.pane(&app.ui).drawer)
+	{
 		push_in(&mut app.ui, root);
 	}
 }
@@ -233,7 +249,11 @@ pub fn open_log(app: &mut Tern, id: u64) {
 /// Plot on the table page: the plot page of the browsed rows.
 pub fn open_plot(app: &mut Tern, id: u64) {
 	super::set_sheet(app, id, Some(Sheet::Plot));
-	if let Some(root) = app.stage.sqlite(id).map(|v| v.sheet) {
+	if let Some(root) = app
+		.stage
+		.registered::<super::SqliteView>(id)
+		.map(|v| v.pane(&app.ui).sheet)
+	{
 		push_in(&mut app.ui, root);
 	}
 }
@@ -247,7 +267,11 @@ pub fn open_schema(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 pub fn open_pragmas(app: &mut Tern, id: u64) {
 	app.session.set_sqlite_log(id, false);
 	super::show_area(app, id, Area::Pragmas);
-	if let Some(root) = app.stage.sqlite(id).map(|v| v.pragmas.root) {
+	if let Some(root) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map(|v| v.pragmas.root)
+	{
 		push_in(&mut app.ui, root);
 	}
 }
@@ -256,7 +280,7 @@ pub fn open_pragmas(app: &mut Tern, id: u64) {
 /// (Pragmas, the SQL log); `…` rows swap in their own sheet (Import CSV,
 /// Export data, Export SQL, Attach database, Compact).
 pub fn open_db_sheet(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let writable = view.writable();
@@ -273,6 +297,7 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 	phone_sheet::open(
 		app,
 		Spec::new(title)
+			.skins(super::PHONE_SKINS)
 			.sub(sub)
 			.at(Detent::Medium)
 			.class("sqq-dbs"),
@@ -289,9 +314,11 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 				.chevron()
 				.key("pragmas")
 				.disabled(!open)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					open_pragmas(app, id);
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						open_pragmas(app, id);
+					});
 				})
 				.mount(ui, g);
 			Row::new(tr!("sqlite.phone_query.sql_log"))
@@ -304,9 +331,11 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 				.chevron()
 				.key("log")
 				.disabled(!open)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					open_log(app, id);
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						open_log(app, id);
+					});
 				})
 				.mount(ui, g);
 			let g = phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.import_and_export"));
@@ -314,31 +343,39 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 				.icon(Icon::Download)
 				.key("import-csv")
 				.disabled(!writable)
-				.on_click(move |app| super::dialogs::phone_import_csv(app, id))
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| super::dialogs::phone_import_csv(app, id));
+				})
 				.mount(ui, g);
 			Row::new(tr!("sqlite.phone_query.export_data"))
 				.icon(Icon::Share)
 				.key("export-data")
 				.disabled(!open)
 				.title(tr!("sqlite.phone_query.csv_or_json_tables_and_views"))
-				.on_click(move |app| {
-					super::dialogs::phone_export_data(app, id, super::dialogs::DataKind::Csv);
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						super::dialogs::phone_export_data(app, id, super::dialogs::DataKind::Csv);
+					});
 				})
 				.mount(ui, g);
 			Row::new(tr!("sqlite.phone_query.export_sql"))
 				.icon(Icon::Code)
 				.key("export-sql")
 				.disabled(!open)
-				.on_click(move |app| super::dialogs::phone_export_sql(app, id))
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| super::dialogs::phone_export_sql(app, id));
+				})
 				.mount(ui, g);
 			let g = phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.file"));
 			Row::new(tr!("sqlite.phone_query.attach_database"))
 				.icon(Icon::Link)
 				.key("attach")
 				.disabled(!open)
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					super::tools::ask_attach(app, id);
+				.on_click(move |doc| {
+					crate::view::defer(doc, move |app| {
+						phone_sheet::close(app);
+						super::tools::ask_attach(app, id);
+					});
 				})
 				.mount(ui, g);
 			Row::new(tr!("sqlite.phone_query.compact"))
@@ -351,7 +388,7 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 				.key("compact")
 				.disabled(!writable)
 				.title(tr!("sqlite.phone_query.vacuum_rebuilds_main_and_scratch"))
-				.on_click(move |app| compact_sheet(app, id))
+				.on_click(move |doc| crate::view::defer(doc, move |app| compact_sheet(app, id)))
 				.mount(ui, g);
 		},
 	);
@@ -368,11 +405,14 @@ fn db_sub(app: &Tern, id: u64) -> String {
 		.and_then(|p| p.parent())
 		.and_then(|p| p.file_name())
 		.map(|n| n.to_string_lossy().into_owned());
-	let schemata = app.stage.sqlite(id).map_or_default(|v| {
-		let mut names: Vec<String> = v.schema.schemata.keys().cloned().collect();
-		names.sort_by_key(|n| (n != "main", n.clone()));
-		names.join(" · ")
-	});
+	let schemata = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.map_or_default(|v| {
+			let mut names: Vec<_> = v.schema.schemata.keys().map(String::as_str).collect();
+			names.sort_by(|a, b| (*a != "main", a).cmp(&(*b != "main", b)));
+			names.join(" · ")
+		});
 	match dir {
 		Some(dir) => format!("{dir} · {schemata}"),
 		None => schemata,
@@ -382,7 +422,11 @@ fn db_sub(app: &Tern, id: u64) -> String {
 /// Compact…: the schemas to `VACUUM` as switches, its real scope spelled
 /// out (pending changes are written first), Cancel and Compact.
 fn compact_sheet(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id).filter(|v| v.writable()) else {
+	let Some(view) = app
+		.stage
+		.registered::<crate::view::sqlite::SqliteView>(id)
+		.filter(|v| v.writable())
+	else {
 		return;
 	};
 	let mut names: Vec<String> = view
@@ -392,12 +436,12 @@ fn compact_sheet(app: &mut Tern, id: u64) {
 		.filter(|n| n.as_str() != "temp")
 		.cloned()
 		.collect();
-	names.sort_by_key(|n| (n != "main", n.clone()));
+	names.sort_by(|a, b| (a != "main", a).cmp(&(b != "main", b)));
 	let pending = view.status.dirty;
-	let picks = std::rc::Rc::new(std::cell::RefCell::new(vec![String::from("main")]));
 	phone_sheet::open(
 		app,
 		Spec::new(tr!("sqlite.phone_query.compact_database"))
+			.skins(super::PHONE_SKINS)
 			.sub(tr!("sqlite.phone_query.vacuum_rebuilds_each_file_reclaiming_free_space"))
 			.dismiss(Dismiss::Cancel)
 			.at(Detent::Medium)
@@ -407,8 +451,8 @@ fn compact_sheet(app: &mut Tern, id: u64) {
 			phone_sheet::section(ui, parts.page, &tr!("sqlite.phone_query.databases_to_compact"));
 			let g =
 				phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.databases_to_compact"));
-			let note = ui!(ui, parts.page => <p class="sqq-note" role="status"/>).root;
-			let say = move |ui: &mut Ui<Tern>, picks: &[String]| {
+			let page = parts.page;
+			let say = move |ui: &mut Document, picks: &[String]| {
 				let what = match picks {
 					[] => tr!("sqlite.phone_query.choose_a_database_to_compact").into_owned(),
 					[one] => {
@@ -427,43 +471,55 @@ fn compact_sheet(app: &mut Tern, id: u64) {
 				} else {
 					what
 				};
-				ui.set_text(note, &text);
+				ui!(retain ui, page => <p class="sqq-note" role="status">{text}</p>);
 			};
-			say(ui, &picks.borrow());
+			struct Selected(Vec<String>);
+			let picks = vec![String::from("main")];
+			say(ui, &picks);
+			ui.set_state(page, Selected(picks));
 			for name in names {
 				let on = name == "main";
-				let p = std::rc::Rc::clone(&picks);
-				let n = name.clone();
-				Row::new(name)
-					.switch(on, move |app, on| {
-						let mut picks = p.borrow_mut();
-						picks.retain(|x| *x != n);
+				Row::new(name.clone())
+					.switch(on, move |doc, on| {
+						let Some(Selected(mut picks)) = doc.take_state::<Selected>(page) else {
+							return;
+						};
+						picks.retain(|x| *x != name);
 						if on {
-							picks.push(n.clone());
+							picks.push(name.clone());
 						}
-						say(&mut app.ui, &picks);
+						say(doc, &picks);
+						doc.set_state(page, Selected(picks));
 					})
 					.mount(ui, g);
 			}
-			let p = std::rc::Rc::clone(&picks);
-			phone_sheet::primary(ui, parts.foot, "Compact", move |app| {
-				let schemas = p.borrow().clone();
-				if schemas.is_empty() {
-					touch::haptic(app, Haptic::Warning);
+			phone_sheet::primary(ui, parts.foot, "Compact", move |doc| {
+				let Some(Selected(picks)) = doc.state::<Selected>(page) else {
 					return;
-				}
-				phone_sheet::close(app);
-				if let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.writable()) {
-					super::tools::run(
-						view,
-						tr!("sqlite.phone_query.compacted_the_database").into_owned(),
-						tr!("sqlite.phone_query.couldn_t_compact_the_database").into_owned(),
-						super::Reload::Schema,
-						stencil_db::sqlite::ops::Op::Vacuum { schemas },
-						super::tools::Then::Nothing,
-					);
-				}
-				app.render();
+				};
+				let schemas = picks.clone();
+				crate::view::defer(doc, move |app| {
+					if schemas.is_empty() {
+						touch::haptic(app, Haptic::Warning);
+						return;
+					}
+					phone_sheet::close(app);
+					if let Some(view) = app
+						.stage
+						.registered_mut::<crate::view::sqlite::SqliteView>(id)
+						.filter(|v| v.writable())
+					{
+						super::tools::run(
+							view,
+							tr!("sqlite.phone_query.compacted_the_database").into_owned(),
+							tr!("sqlite.phone_query.couldn_t_compact_the_database").into_owned(),
+							super::Reload::Schema,
+							stencil_db::sqlite::ops::Op::Vacuum { schemas },
+							super::tools::Then::Nothing,
+						);
+					}
+					app.render();
+				});
 			});
 		},
 	);
@@ -482,6 +538,7 @@ pub fn dialog_sheet(app: &mut Tern, handle: DialogHandle, title: &str, sub: &str
 	phone_sheet::open(
 		app,
 		Spec::new(title)
+			.skins(super::PHONE_SKINS)
 			.sub(sub)
 			.dismiss(Dismiss::Cancel)
 			.large_only()
@@ -489,19 +546,14 @@ pub fn dialog_sheet(app: &mut Tern, handle: DialogHandle, title: &str, sub: &str
 			.on_close(move |app| {
 				// Closed from the sheet (Cancel, a swipe, the scrim): the dialog
 				// cancels as its own Cancel would.
-				if handle.is_open(&app.ui)
-					&& let Some(cancel) = find(&app.ui, handle.card, "mdl-cancel")
-						.or_else(|| find(&app.ui, handle.card, "mdl-x"))
-				{
-					Ui::<Tern>::click(app, cancel);
-				}
+				handle.dismiss(&mut app.ui);
 			}),
 		move |app, parts| {
 			let ui = &mut app.ui;
 			ui.append(parts.page, handle.card);
 			if let Some(primary) = handle.primary {
-				let pill = phone_sheet::primary(ui, parts.foot, &go, move |app| {
-					Ui::<Tern>::click(app, primary);
+				let pill = phone_sheet::primary(ui, parts.foot, &go, move |doc| {
+					doc.click(primary);
 				});
 				ui.set_attr(pill, "data-key", "go");
 			}
@@ -515,16 +567,4 @@ pub fn dialog_closed(app: &mut Tern, handle: DialogHandle) {
 	if phone_sheet::is_open(app) && app.ui.contains(handle.card) && !handle.is_open(&app.ui) {
 		phone_sheet::close(app);
 	}
-}
-
-/// The first node under `root` with `class`.
-fn find(ui: &Ui<Tern>, root: NodeId, class: &str) -> Option<NodeId> {
-	let mut stack = vec![root];
-	while let Some(n) = stack.pop() {
-		if ui.has_class(n, class) {
-			return Some(n);
-		}
-		stack.extend(ui.children(n).iter().rev().copied());
-	}
-	None
 }

@@ -74,10 +74,11 @@ directory and loads nothing. Fixes are in the
 | `missing schema`, `unsupported schema <n>`, `schema must be an integer` | `schema` is absent, not `1`, or not an integer |
 | `invalid id "<id>" (lowercase letters, digits and -, 1-32 long)` | |
 | `name must be 1-64 characters` | |
-| `needs a host or window entry, or syntaxes` | Neither `host` nor `window`, and no `syntaxes` |
-| `<host\|window\|style\|syntax> "<path>" must be a relative path inside the plugin` | An absolute path, `..`, or an empty path |
-| `<host\|window> "<path>" must be a .luau or .lua file` | |
-| `blocks need a host entry`, `lenses need a host entry` | `[[blocks]]` or `[[lenses]]` without `host` |
+| `needs one of: host, window, ui, syntaxes` | No entry or `syntaxes` |
+| `<host\|window\|ui\|style\|syntax> "<path>" must be a relative path inside the plugin` | An absolute path, `..`, or an empty path |
+| `<host\|window\|ui> "<path>" must be a .luau or .lua file` | |
+| `blocks need a host or ui entry` | `[[blocks]]` without `host` or `ui` |
+| `lenses need a host entry` | `[[lenses]]` without `host` |
 | `invalid block id "<id>"`, `duplicate block id "<id>"` | |
 | `invalid lens id "<id>"`, `duplicate lens id "<id>"`, `lens "<id>" needs at least one match pattern` | |
 | ``unknown field `<key>`, expected one of …``, ``missing field `<key>` ``, `invalid type: …` | TOML keys and types (the parser's text) |

@@ -70,12 +70,11 @@
 //! output moved their window off everything it held while out of sight
 //! ([`stencil_surface::View::returned`]).
 
-use stencil_editor::FileView;
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
-	browser::BrowserView,
+	browser::Browser,
 	font::quoted_families,
 	motion::{
 		Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, px, timing,
@@ -83,11 +82,12 @@ use stencil_kit::{
 	},
 };
 use stencil_math::{Size, Vec2};
+use stencil_plugins::replica::slots::{Slot, register, resolve};
 use stencil_term::{ProgressState, Terminal};
-use stencil_termview::{Cell, Grid, GridMenu, Options};
+use stencil_termview::{Cell, Grid, GridHandle, GridMenu, Options};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, NodeId, Retention, TimerId,
+	Document, Event, EventKind, InlineStyle, NodeId, RetainedComponent, Retention, Tag, TimerId,
 	anim::{AnimId, Fill},
 	css::{InsetRect, Length, Property, TimingFunction},
 	gfx,
@@ -96,7 +96,12 @@ use stencil_ui::{
 };
 use stencil_webview::WebEvent;
 
-use super::{Tern, commands::Command, find, menus, palette};
+use super::{
+	Tern,
+	commands::Command,
+	find, menus, palette,
+	reactive::{self, Change, Phase, Reaction},
+};
 use crate::{
 	gitinfo::Summary,
 	layout::{Axis, Divider, Floor, Node, Rect},
@@ -104,6 +109,32 @@ use crate::{
 	session::{Pane, Session, Tab, place::Place},
 	settings::{Ripples, Settings},
 };
+
+pub(in crate::view) const STAGE_HOST: &str = "tn-stage";
+pub(super) const STAGE: stencil_ui::Sheet =
+	stencil_ui::sheet!("stage.css", "../../styles/stage.css", tokens = "styles/sheets.tokens");
+
+impl Reaction for Stage {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Stage;
+	const SCREENS: bool = true;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some((STAGE_HOST, &STAGE));
+	const SKINS: &'static [stencil_ui::Sheet] = &[
+		super::place::PLACE,
+		super::sessions::SESSIONS,
+		super::hosts::HOSTS,
+		super::attention::ATTENTION,
+	];
+
+	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
+		sync(app);
+	}
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Stage>(&mut app.ui, app.stage.root(), ());
+}
 
 /// How long a bell marks a pane (ms): its terminal's ripple (stage.css
 /// `tnRipBell`), the shorter edge flash inside it.
@@ -413,16 +444,16 @@ impl Path {
 	}
 }
 
-/// What a pane's header shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Head {
+/// Inputs to the pane header template.
+#[derive(Default)]
+struct Head<'a> {
 	/// Program title or label.
 	title:  String,
 	/// Working directory as its place names it ([`Place::label`]), a
 	/// browser block's site.
-	cwd:    String,
+	cwd:    &'a str,
 	/// The directory's whole path ([`Place::path`]): the tooltip.
-	path:   String,
+	path:   &'a str,
 	/// Grid size.
 	size:   (u16, u16),
 	/// It is [busy](crate::session::Pane::busy).
@@ -452,21 +483,8 @@ struct FileHead {
 	preview: bool,
 	/// A save is running (the dot turns into a ring).
 	saving:  bool,
-	/// Where the caret is, or the image's size (`Ln 12, Col 4`, `1920 × 1080`).
-	facts:   String,
 	/// The file's type icon (the header glyph; follows the shown file).
 	icon:    stencil_tern_icons::Icon,
-}
-
-/// What a pane's card shows over the grid.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Card {
-	/// The program runs: no card.
-	None,
-	/// The program exited with a status.
-	Exited(i32, String),
-	/// The program could not start (why; whether it is a plugin block).
-	Error(String, bool),
 }
 
 /// What a remote program pane waits on from its host, shown over its body
@@ -481,36 +499,24 @@ struct Wait {
 	link:   bool,
 }
 
+/// The header status slot's content ([`sync_head`]): the running dot, a
+/// failed exit, or nothing, next to the agent kind chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HStatus {
+	/// Nothing beside it.
+	None,
+	/// The running dot.
+	Busy,
+	/// The last command's exit code.
+	Failed(i32),
+}
+
 /// One mounted pane.
 struct PaneView {
 	/// Pane id.
 	id:       u64,
 	/// `.tn-pane`.
 	root:     NodeId,
-	/// `.tn-head`.
-	bar:      NodeId,
-	/// Header glyph (`.tn-glyph`).
-	glyph:    NodeId,
-	/// Header picture-in-picture button (pop out, or return to split).
-	pipb:     NodeId,
-	/// Header title.
-	title:    NodeId,
-	/// Header working directory.
-	cwd:      NodeId,
-	/// Header git part.
-	git:      super::place::GitPart,
-	/// Header status (running dot, failed exit).
-	status:   NodeId,
-	/// Header grid size.
-	size:     NodeId,
-	/// Header zoom button.
-	zoom:     NodeId,
-	/// `.tn-prog`, the progress bar.
-	progress: NodeId,
-	/// `.tn-card` host.
-	card:     NodeId,
-	/// `.tn-wait`, what it waits on from its host.
-	wait:     NodeId,
 	/// The floating control while its output is recorded ([`super::record`]).
 	rec:      super::record::Pill,
 	/// `.tn-body`, which a ripple distorts.
@@ -523,20 +529,8 @@ struct PaneView {
 	crash:    Option<Crash>,
 	/// Bells already flashed.
 	bells:    u32,
-	/// Ends the ripple (and bell flash) under way.
-	ripple:   Option<TimerId>,
 	/// Agent turns already marked ([`finish`]).
 	turns:    u32,
-	/// Ends the finished turn's ring under way.
-	finish:   Option<TimerId>,
-	/// The header last shown.
-	head:     Option<Head>,
-	/// The card last shown.
-	shown:    Option<Card>,
-	/// What it last showed it waits on.
-	waited:   Option<Wait>,
-	/// Progress last shown (the bar mounts hidden: none).
-	prog:     Option<(ProgressState, u8)>,
 	/// The theme of its omp profile laid over its body ([`sync_profiles`]);
 	/// `None`: the window's.
 	profile:  Option<crate::themes::Variant>,
@@ -553,316 +547,69 @@ struct Crash {
 	view: stencil_surface::View,
 }
 
+/// Shared terminal slot lent to [`GridHandle`] while the document drives input
+/// or callbacks.
+pub(super) type TermSlot = std::rc::Rc<std::cell::RefCell<Option<Terminal>>>;
+
 /// The view of a pane's body, by its [`Body`](crate::session::Body).
 enum BodyView {
-	/// A program's terminal grid.
-	Grid(Box<Grid>),
-	/// A browser block's page.
-	Web(Box<BrowserView>),
-	/// A file block's file.
-	File(Box<FileView>),
-	/// A task-manager block's table.
-	Procs(Box<super::procs::ProcsView>),
-	/// A screen block's toolbar and display.
-	Screen(Box<super::screen::ScreenView>),
-	/// A git block's graph, inspector and diff surface.
-	Git(Box<super::git::GitView>),
-	/// A SQLite block's database.
-	Sqlite(Box<super::sqlite::SqliteView>),
-	/// A notebook block's cells and kernel.
-	Notebook(Box<super::notebook::NotebookView>),
-	/// A board block's lanes and cards.
-	Board(Box<super::board::BoardView>),
-	/// A canvas block's canvas.
-	Canvas(Box<super::canvas::CanvasBlockView>),
-	/// A profile block's flame graph.
-	Profile(Box<super::profiler::ProfilerView>),
-	/// A disassembler block's workspace.
-	Disasm(Box<super::disasm::DisasmView>),
-	/// A Carly block's conversation.
-	Carly(Box<super::carly::block::CarlyView>),
-	/// A chooser block's filter and block types.
-	Chooser(Box<super::chooser::ChooserView>),
-	/// A persistent Project Search & Replace block.
-	Search(Box<super::search::SearchView>),
-	/// A Files (Explorer/Finder) block.
-	Explorer(Box<super::explorer::ExplorerView>),
-	/// A Workplane's plane ([`super::workplane`]).
-	Workplane(Box<super::workplane::WorkplaneView>),
+	/// A program's terminal grid and its lent terminal slot.
+	Grid(GridHandle, TermSlot),
+	/// Native and plugin blocks with a registered mount
+	/// ([`super::block::Factory`]).
+	Registered(super::block::Mounted),
 }
 
 impl BodyView {
-	/// The terminal grid.
-	fn grid(&self) -> Option<&Grid> {
+	/// The terminal grid's component handle.
+	const fn grid_handle(&self) -> Option<GridHandle> {
 		match self {
-			Self::Grid(grid) => Some(grid),
-			_ => None,
+			Self::Grid(grid, _) => Some(*grid),
+			Self::Registered(_) => None,
 		}
+	}
+
+	/// The terminal grid, read-only.
+	fn grid<'a>(&self, doc: &'a Document) -> Option<&'a Grid> {
+		self.grid_handle()?.get(doc)
 	}
 
 	/// The terminal grid, mutably.
-	fn grid_mut(&mut self) -> Option<&mut Grid> {
+	fn grid_mut<'a>(&self, doc: &'a mut Document) -> Option<&'a mut Grid> {
+		self.grid_handle()?.get_mut(doc)
+	}
+
+	/// The shared terminal slot for this grid.
+	const fn term_slot(&self) -> Option<&TermSlot> {
 		match self {
-			Self::Grid(grid) => Some(grid),
+			Self::Grid(_, slot) => Some(slot),
+			Self::Registered(_) => None,
+		}
+	}
+
+	/// What a registered view tells the pane header
+	/// ([`super::block::Factory::head`]): whether it saves, and its facts.
+	fn head(&self, doc: &Document) -> Option<(bool, String)> {
+		match self {
+			Self::Registered(view) => Some((view.factory.head?.read)(&*view.state, doc)),
 			_ => None,
 		}
 	}
 
-	/// The browser view.
-	fn web(&self) -> Option<&BrowserView> {
-		match self {
-			Self::Web(web) => Some(web),
-			_ => None,
+	/// Shows `facts` in a registered view's own toolbar.
+	fn show_facts(&mut self, doc: &mut Document, facts: &str) {
+		if let Self::Registered(view) = self
+			&& let Some(head) = view.factory.head
+		{
+			(head.show)(&mut *view.state, doc, facts);
 		}
 	}
+}
 
-	/// The browser view, mutably.
-	fn web_mut(&mut self) -> Option<&mut BrowserView> {
-		match self {
-			Self::Web(web) => Some(web),
-			_ => None,
-		}
-	}
-
-	/// The file view.
-	fn file(&self) -> Option<&FileView> {
-		match self {
-			Self::File(file) => Some(file),
-			_ => None,
-		}
-	}
-
-	/// The file view, mutably.
-	fn file_mut(&mut self) -> Option<&mut FileView> {
-		match self {
-			Self::File(file) => Some(file),
-			_ => None,
-		}
-	}
-
-	/// The process view.
-	fn procs(&self) -> Option<&super::procs::ProcsView> {
-		match self {
-			Self::Procs(procs) => Some(procs),
-			_ => None,
-		}
-	}
-
-	/// The process view, mutably.
-	fn procs_mut(&mut self) -> Option<&mut super::procs::ProcsView> {
-		match self {
-			Self::Procs(procs) => Some(procs),
-			_ => None,
-		}
-	}
-
-	/// The screen view.
-	fn screen(&self) -> Option<&super::screen::ScreenView> {
-		match self {
-			Self::Screen(screen) => Some(screen),
-			_ => None,
-		}
-	}
-
-	/// The screen view, mutably.
-	fn screen_mut(&mut self) -> Option<&mut super::screen::ScreenView> {
-		match self {
-			Self::Screen(screen) => Some(screen),
-			_ => None,
-		}
-	}
-
-	/// The git view.
-	fn git(&self) -> Option<&super::git::GitView> {
-		match self {
-			Self::Git(git) => Some(git),
-			_ => None,
-		}
-	}
-
-	/// The git view, mutably.
-	fn git_mut(&mut self) -> Option<&mut super::git::GitView> {
-		match self {
-			Self::Git(git) => Some(git),
-			_ => None,
-		}
-	}
-
-	/// The SQLite view.
-	fn sqlite(&self) -> Option<&super::sqlite::SqliteView> {
-		match self {
-			Self::Sqlite(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The SQLite view, mutably.
-	fn sqlite_mut(&mut self) -> Option<&mut super::sqlite::SqliteView> {
-		match self {
-			Self::Sqlite(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The notebook view.
-	fn notebook(&self) -> Option<&super::notebook::NotebookView> {
-		match self {
-			Self::Notebook(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The notebook view, mutably.
-	fn notebook_mut(&mut self) -> Option<&mut super::notebook::NotebookView> {
-		match self {
-			Self::Notebook(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The chooser view.
-	fn chooser(&self) -> Option<&super::chooser::ChooserView> {
-		match self {
-			Self::Chooser(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The chooser view, mutably.
-	fn chooser_mut(&mut self) -> Option<&mut super::chooser::ChooserView> {
-		match self {
-			Self::Chooser(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The search view.
-	fn search(&self) -> Option<&super::search::SearchView> {
-		match self {
-			Self::Search(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The search view, mutably.
-	fn search_mut(&mut self) -> Option<&mut super::search::SearchView> {
-		match self {
-			Self::Search(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The Files (Explorer) view.
-	fn explorer(&self) -> Option<&super::explorer::ExplorerView> {
-		match self {
-			Self::Explorer(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The Files (Explorer) view, mutably.
-	fn explorer_mut(&mut self) -> Option<&mut super::explorer::ExplorerView> {
-		match self {
-			Self::Explorer(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The Carly view.
-	fn carly(&self) -> Option<&super::carly::block::CarlyView> {
-		match self {
-			Self::Carly(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The Carly view, mutably.
-	fn carly_mut(&mut self) -> Option<&mut super::carly::block::CarlyView> {
-		match self {
-			Self::Carly(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The board view.
-	fn board(&self) -> Option<&super::board::BoardView> {
-		match self {
-			Self::Board(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The board view, mutably.
-	fn board_mut(&mut self) -> Option<&mut super::board::BoardView> {
-		match self {
-			Self::Board(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The canvas view.
-	fn canvas(&self) -> Option<&super::canvas::CanvasBlockView> {
-		match self {
-			Self::Canvas(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The canvas view, mutably.
-	fn canvas_mut(&mut self) -> Option<&mut super::canvas::CanvasBlockView> {
-		match self {
-			Self::Canvas(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The Workplane view.
-	fn workplane(&self) -> Option<&super::workplane::WorkplaneView> {
-		match self {
-			Self::Workplane(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The Workplane view, mutably.
-	fn workplane_mut(&mut self) -> Option<&mut super::workplane::WorkplaneView> {
-		match self {
-			Self::Workplane(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The profile view.
-	fn profiler(&self) -> Option<&super::profiler::ProfilerView> {
-		match self {
-			Self::Profile(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The profile view, mutably.
-	fn profiler_mut(&mut self) -> Option<&mut super::profiler::ProfilerView> {
-		match self {
-			Self::Profile(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The disassembler view.
-	fn disasm(&self) -> Option<&super::disasm::DisasmView> {
-		match self {
-			Self::Disasm(view) => Some(view),
-			_ => None,
-		}
-	}
-
-	/// The disassembler view, mutably.
-	fn disasm_mut(&mut self) -> Option<&mut super::disasm::DisasmView> {
-		match self {
-			Self::Disasm(view) => Some(view),
-			_ => None,
-		}
-	}
+#[derive(Clone, Copy)]
+enum HeaderAction {
+	Run(Command),
+	Close,
 }
 
 /// A divider being dragged.
@@ -883,40 +630,43 @@ pub struct Drag {
 #[derive(Default)]
 pub struct Stage {
 	/// `.tn-stage`.
-	root:       NodeId,
+	root:               NodeId,
 	/// Every pane of every tab.
-	panes:      Vec<PaneView>,
+	panes:              Vec<PaneView>,
+	/// Window-local block callbacks, detached before a departing pane becomes a
+	/// ghost.
+	pub(super) mounted: super::block::MountedSet,
 	/// Counts window ticks independently of the document clock (which can
 	/// be frozen). Only stages drawn inside this tick can satisfy its sync.
-	ticks:      u64,
-	in_tick:    bool,
+	ticks:              u64,
+	in_tick:            bool,
 	/// Index of [`Self::panes`] by pane id.
-	pane_index: HashMap<u64, usize>,
-	/// Divider grips by split id.
-	dividers:   Vec<(u64, NodeId)>,
+	pane_index:         HashMap<u64, usize>,
 	/// A divider drag in progress.
-	drag:       Option<Drag>,
+	drag:               Option<Drag>,
 	/// The arrangement last laid out.
-	laid:       Option<Laid>,
+	laid:               Option<Laid>,
 	/// A rearrangement under way.
-	motion:     Option<Motion>,
+	motion:             Option<Motion>,
 	/// A tab switch the stage still lags behind.
-	lag:        Option<Lag>,
+	lag:                Option<Lag>,
 	/// The next tab switch's slide, as its cause set it up.
-	heading:    Heading,
+	heading:            Heading,
 	/// The pane warming up out of sight.
-	warming:    Option<Warming>,
+	warming:            Option<Warming>,
 	/// When the next warm-up may start (document ms).
-	warm_at:    f64,
+	warm_at:            f64,
 	/// The font settings the faces were last set from ([`sync_face`]).
-	face:       Option<Faces>,
+	face:               Option<Faces>,
 	/// The tab and pane focused at the last sync ([`hand_off_focus`]).
-	focus:      Option<(u64, u64)>,
+	focus:              Option<(u64, u64)>,
 	/// Counts focus handoffs, so a finished one leaves a newer one's classes.
-	handoffs:   u64,
+	handoffs:           u64,
 	/// The pane a press just focused: its program's composer stays folded
 	/// until the press ends ([`typed_in`]).
-	pressed:    Option<u64>,
+	pressed:            Option<u64>,
+	/// `.tn-stage` size last passed to [`resized`].
+	last_size:          gfx::Size,
 }
 
 impl Stage {
@@ -946,6 +696,55 @@ impl Stage {
 		self.pane_mut(id).map(|view| &mut view.rec)
 	}
 
+	/// Pane `id`'s registered view (`block::Factory`) when it is a `T`.
+	pub(super) fn registered<T: 'static>(&self, id: u64) -> Option<&T> {
+		let BodyView::Registered(block) = &self.pane(id)?.body else {
+			return None;
+		};
+		block.state.downcast_ref()
+	}
+
+	/// Every mounted registered view that is a `T`.
+	pub(super) fn registered_views<T: 'static>(&self) -> impl Iterator<Item = &T> {
+		self.panes.iter().filter_map(|v| match &v.body {
+			BodyView::Registered(block) => block.state.downcast_ref(),
+			_ => None,
+		})
+	}
+
+	/// Every mounted registered view that is a `T`, with its pane's id.
+	pub(super) fn registered_entries<T: 'static>(&self) -> impl Iterator<Item = (u64, &T)> {
+		self.panes.iter().filter_map(|v| match &v.body {
+			BodyView::Registered(block) => Some((v.id, block.state.downcast_ref()?)),
+			_ => None,
+		})
+	}
+
+	/// The panes whose registered view is a `T`, in mount order.
+	pub(super) fn registered_ids<T: 'static>(&self) -> Vec<u64> {
+		self
+			.panes
+			.iter()
+			.filter(|v| matches!(&v.body, BodyView::Registered(b) if b.state.is::<T>()))
+			.map(|v| v.id)
+			.collect()
+	}
+
+	/// Every mounted registered view that is a `T`, mutably.
+	pub(super) fn registered_views_mut<T: 'static>(&mut self) -> impl Iterator<Item = &mut T> {
+		self.panes.iter_mut().filter_map(|v| match &mut v.body {
+			BodyView::Registered(block) => block.state.downcast_mut(),
+			_ => None,
+		})
+	}
+
+	pub(super) fn registered_mut<T: 'static>(&mut self, id: u64) -> Option<&mut T> {
+		let BodyView::Registered(block) = &mut self.pane_mut(id)?.body else {
+			return None;
+		};
+		block.state.downcast_mut()
+	}
+
 	/// Mounted pane view `id` in O(1).
 	fn pane(&self, id: u64) -> Option<&PaneView> {
 		self.pane_index.get(&id).and_then(|&i| self.panes.get(i))
@@ -962,6 +761,9 @@ impl Stage {
 
 	/// Appends `view` and records its index in [`Self::pane_index`].
 	fn push_pane(&mut self, view: PaneView) {
+		if let BodyView::Registered(block) = &view.body {
+			self.mounted.insert(view.id, block.factory);
+		}
 		let idx = self.panes.len();
 		self.pane_index.insert(view.id, idx);
 		self.panes.push(view);
@@ -977,33 +779,68 @@ impl Stage {
 			for (i, v) in self.panes.iter().enumerate() {
 				self.pane_index.insert(v.id, i);
 			}
+			self.mounted.retain(|id| self.pane_index.contains_key(&id));
 		}
 	}
 
-	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid
-	/// ([`super::tmux`]).
-	pub fn grid_mut(&mut self, id: u64) -> Option<&mut Grid> {
-		match self.pane_index.get(&id).copied() {
-			Some(at) => self.panes[at].body.grid_mut(),
-			None => self.panes.iter_mut().find_map(|v| v.tmux.grid_mut(id)),
+	/// Pane `id`'s terminal grid handle, or tmux pane mirror `id`'s overlay
+	/// grid handle ([`super::tmux`]).
+	pub fn grid_handle(&self, id: u64) -> Option<GridHandle> {
+		match self.pane(id) {
+			Some(v) => v.body.grid_handle(),
+			None => self.panes.iter().find_map(|v| v.tmux.grid_handle(id)),
+		}
+	}
+
+	/// Moves each grid pane's live `Terminal`, and its tmux pane mirrors',
+	/// into their shared [`TermSlot`]s so document-level `Grid` input/callback
+	/// handlers can borrow them.
+	pub(super) fn lend_terms(&self, session: &mut Session) {
+		for view in &self.panes {
+			let Some(pane) = session.pane_mut(view.id) else {
+				continue;
+			};
+			if let Some(slot) = view.body.term_slot()
+				&& slot.borrow().is_none()
+				&& let Some(term) = pane.term.take()
+			{
+				*slot.borrow_mut() = Some(term);
+			}
+			view.tmux.lend_terms(pane);
+		}
+	}
+
+	/// Returns any `Terminal` lent into a [`TermSlot`] (a pane's or a tmux
+	/// pane mirror's) back to `session`.
+	pub(super) fn reclaim_terms(&self, session: &mut Session) {
+		for view in &self.panes {
+			let Some(pane) = session.pane_mut(view.id) else {
+				continue;
+			};
+			if let Some(slot) = view.body.term_slot()
+				&& let Some(term) = slot.borrow_mut().take()
+			{
+				pane.term = Some(term);
+			}
+			view.tmux.reclaim_terms(pane);
 		}
 	}
 
 	/// The panes whose grid holds typing for its program
 	/// ([`Grid::holds`]).
-	pub fn holding(&self) -> impl Iterator<Item = u64> + '_ {
+	pub fn holding<'a>(&'a self, doc: &'a Document) -> impl Iterator<Item = u64> + 'a {
 		self
 			.panes
 			.iter()
-			.filter(|v| v.body.grid().is_some_and(Grid::holds))
+			.filter(|v| v.body.grid(doc).is_some_and(Grid::holds))
 			.map(|v| v.id)
 	}
 
 	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid.
-	pub fn grid(&self, id: u64) -> Option<&Grid> {
+	pub fn grid<'a>(&'a self, doc: &'a Document, id: u64) -> Option<&'a Grid> {
 		match self.pane(id) {
-			Some(v) => v.body.grid(),
-			None => self.panes.iter().find_map(|v| v.tmux.grid(id)),
+			Some(v) => v.body.grid(doc),
+			None => self.panes.iter().find_map(|v| v.tmux.grid(doc, id)),
 		}
 	}
 
@@ -1011,21 +848,21 @@ impl Stage {
 	/// ([`Grid::set_shown`]: the quick terminal's Summon card, shorter than
 	/// the pane its chat runs in). A move fits the pane again this frame.
 	/// True when it moved.
-	pub fn show_top(&mut self, id: u64, h: Option<f32>) -> bool {
+	pub fn show_top(&mut self, doc: &mut Document, id: u64, h: Option<f32>) -> bool {
 		let Some(&at) = self.pane_index.get(&id) else {
 			return false;
 		};
 		let view = &mut self.panes[at];
-		let moved = view.body.grid_mut().is_some_and(|g| g.set_shown(h));
+		let moved = view.body.grid_mut(doc).is_some_and(|g| g.set_shown(h));
 		if moved {
-			view.surfaces.clear_fit();
+			view.surfaces.request_fit();
 		}
 		moved
 	}
 
 	/// Room that pane `id`'s open program controls need.
-	pub fn float_height(&self, ui: &stencil_ui::Ui<Tern>, id: u64) -> Option<f32> {
-		self.pane(id).and_then(|v| v.surfaces.float_height(ui))
+	pub fn float_height(&self, doc: &Document, id: u64) -> Option<f32> {
+		self.pane(id).and_then(|v| v.surfaces.float_height(doc))
 	}
 
 	/// Pane `id`'s caret (viewport px): its program's focused surface
@@ -1033,333 +870,24 @@ impl Stage {
 	/// terminal cursor), else the terminal cursor's cell; `None` while
 	/// neither shows. Glance `PiPs` and the parked pile fade out of its way
 	/// ([`super::pip::typed`], [`super::park::dodge`]).
-	pub fn caret(
-		&self,
-		ui: &mut stencil_ui::Ui<Tern>,
-		id: u64,
-		term: &Terminal,
-	) -> Option<gfx::Rect> {
+	pub fn caret(&self, doc: &mut Document, id: u64, term: &Terminal) -> Option<gfx::Rect> {
 		let editor = self
 			.surfaces(id)
 			.and_then(|v| v.live(term))
-			.and_then(|v| v.caret(ui));
+			.and_then(|v| v.caret(doc));
 		if let Some(el) = editor {
-			return Some(ui.rect(el));
+			return Some(doc.rect(el).raw());
 		}
 		let (row, col) = term.screen().cursor()?;
-		self.grid(id)?.cell_rect(ui, row, col, 1)
+		self.grid(doc, id)?.cell_rect(doc, row, col, 1)
 	}
 
-	/// Browser block `id`'s view.
-	pub fn web(&self, id: u64) -> Option<&BrowserView> {
-		self.pane(id).and_then(|v| v.body.web())
-	}
-
-	/// Browser block `id`'s view.
-	pub fn web_mut(&mut self, id: u64) -> Option<&mut BrowserView> {
-		self.pane_mut(id).and_then(|v| v.body.web_mut())
-	}
-
-	/// Every browser block's view with its block's id.
-	pub fn webs(&self) -> impl Iterator<Item = (u64, &BrowserView)> {
+	/// Every terminal grid handle with its pane's id and root (`.tn-pane`).
+	pub fn grid_handles(&self) -> impl Iterator<Item = (u64, NodeId, GridHandle)> + '_ {
 		self
 			.panes
 			.iter()
-			.filter_map(|v| Some((v.id, v.body.web()?)))
-	}
-
-	/// Every browser block's view.
-	pub fn webs_mut(&mut self) -> impl Iterator<Item = &mut BrowserView> {
-		self.panes.iter_mut().filter_map(|v| v.body.web_mut())
-	}
-
-	/// File block `id`'s view.
-	pub fn file(&self, id: u64) -> Option<&FileView> {
-		self.pane(id).and_then(|v| v.body.file())
-	}
-
-	/// File block `id`'s view.
-	pub fn file_mut(&mut self, id: u64) -> Option<&mut FileView> {
-		self.pane_mut(id).and_then(|v| v.body.file_mut())
-	}
-
-	/// Every terminal grid with its pane's id and root (`.tn-pane`).
-	pub fn grids_mut(&mut self) -> impl Iterator<Item = (u64, NodeId, &mut Grid)> {
-		self
-			.panes
-			.iter_mut()
-			.filter_map(|v| Some((v.id, v.root, v.body.grid_mut()?)))
-	}
-
-	/// Every file block's view with its block's id.
-	pub fn files(&self) -> impl Iterator<Item = (u64, &FileView)> {
-		self
-			.panes
-			.iter()
-			.filter_map(|v| Some((v.id, v.body.file()?)))
-	}
-
-	/// Task-manager block `id`'s view.
-	pub fn procs(&self, id: u64) -> Option<&super::procs::ProcsView> {
-		self.pane(id).and_then(|v| v.body.procs())
-	}
-
-	/// Task-manager block `id`'s view.
-	pub fn procs_mut(&mut self, id: u64) -> Option<&mut super::procs::ProcsView> {
-		self.pane_mut(id).and_then(|v| v.body.procs_mut())
-	}
-
-	/// Every task-manager block's view.
-	pub fn procs_views(&mut self) -> impl Iterator<Item = &mut super::procs::ProcsView> {
-		self.panes.iter_mut().filter_map(|v| v.body.procs_mut())
-	}
-
-	/// Every task-manager block's view.
-	pub fn procs_views_ref(&self) -> impl Iterator<Item = &super::procs::ProcsView> {
-		self.panes.iter().filter_map(|v| v.body.procs())
-	}
-
-	/// Screen block `id`'s view.
-	pub fn screen(&self, id: u64) -> Option<&super::screen::ScreenView> {
-		self.pane(id).and_then(|v| v.body.screen())
-	}
-
-	/// Screen block `id`'s view, mutably.
-	pub fn screen_mut(&mut self, id: u64) -> Option<&mut super::screen::ScreenView> {
-		self.pane_mut(id).and_then(|v| v.body.screen_mut())
-	}
-
-	/// Every screen block's view.
-	pub fn screen_views(&mut self) -> impl Iterator<Item = &mut super::screen::ScreenView> {
-		self.panes.iter_mut().filter_map(|v| v.body.screen_mut())
-	}
-
-	/// Every screen block's view.
-	pub fn screen_views_ref(&self) -> impl Iterator<Item = &super::screen::ScreenView> {
-		self.panes.iter().filter_map(|v| v.body.screen())
-	}
-
-	/// Git block `id`'s view.
-	pub fn git(&self, id: u64) -> Option<&super::git::GitView> {
-		self.pane(id).and_then(|v| v.body.git())
-	}
-
-	/// Git block `id`'s view, mutably.
-	pub fn git_mut(&mut self, id: u64) -> Option<&mut super::git::GitView> {
-		self.pane_mut(id).and_then(|v| v.body.git_mut())
-	}
-
-	/// Every git block's view, mutably.
-	pub fn gits_mut(&mut self) -> impl Iterator<Item = &mut super::git::GitView> {
-		self.panes.iter_mut().filter_map(|v| v.body.git_mut())
-	}
-
-	/// Every git block's view with its block's id, in mount order.
-	pub fn gits(&self) -> impl Iterator<Item = (u64, &super::git::GitView)> {
-		self
-			.panes
-			.iter()
-			.filter_map(|v| Some((v.id, v.body.git()?)))
-	}
-
-	/// SQLite block `id`'s view.
-	pub fn sqlite(&self, id: u64) -> Option<&super::sqlite::SqliteView> {
-		self.pane(id).and_then(|v| v.body.sqlite())
-	}
-
-	/// SQLite block `id`'s view, mutably.
-	pub fn sqlite_mut(&mut self, id: u64) -> Option<&mut super::sqlite::SqliteView> {
-		self.pane_mut(id).and_then(|v| v.body.sqlite_mut())
-	}
-
-	/// Every SQLite block's view.
-	pub fn sqlite_views(&mut self) -> impl Iterator<Item = &mut super::sqlite::SqliteView> {
-		self.panes.iter_mut().filter_map(|v| v.body.sqlite_mut())
-	}
-
-	/// Every SQLite block's view.
-	pub fn sqlite_views_ref(&self) -> impl Iterator<Item = &super::sqlite::SqliteView> {
-		self.panes.iter().filter_map(|v| v.body.sqlite())
-	}
-
-	/// Notebook block `id`'s view.
-	pub fn notebook(&self, id: u64) -> Option<&super::notebook::NotebookView> {
-		self.pane(id).and_then(|v| v.body.notebook())
-	}
-
-	/// Notebook block `id`'s view, mutably.
-	pub fn notebook_mut(&mut self, id: u64) -> Option<&mut super::notebook::NotebookView> {
-		self.pane_mut(id).and_then(|v| v.body.notebook_mut())
-	}
-
-	/// Every notebook block's view.
-	pub fn notebook_views(&mut self) -> impl Iterator<Item = &mut super::notebook::NotebookView> {
-		self.panes.iter_mut().filter_map(|v| v.body.notebook_mut())
-	}
-
-	/// Every notebook block's view.
-	pub fn notebook_views_ref(&self) -> impl Iterator<Item = &super::notebook::NotebookView> {
-		self.panes.iter().filter_map(|v| v.body.notebook())
-	}
-
-	/// Board block `id`'s view.
-	pub fn board(&self, id: u64) -> Option<&super::board::BoardView> {
-		self.pane(id).and_then(|v| v.body.board())
-	}
-
-	/// Board block `id`'s view, mutably.
-	pub fn board_mut(&mut self, id: u64) -> Option<&mut super::board::BoardView> {
-		self.pane_mut(id).and_then(|v| v.body.board_mut())
-	}
-
-	/// Every board block's view.
-	pub fn board_views(&mut self) -> impl Iterator<Item = &mut super::board::BoardView> {
-		self.panes.iter_mut().filter_map(|v| v.body.board_mut())
-	}
-
-	/// Every board block's view.
-	pub fn board_views_ref(&self) -> impl Iterator<Item = &super::board::BoardView> {
-		self.panes.iter().filter_map(|v| v.body.board())
-	}
-
-	/// Chooser block `id`'s view.
-	pub fn chooser(&self, id: u64) -> Option<&super::chooser::ChooserView> {
-		self.pane(id).and_then(|v| v.body.chooser())
-	}
-
-	/// Chooser block `id`'s view, mutably.
-	pub fn chooser_mut(&mut self, id: u64) -> Option<&mut super::chooser::ChooserView> {
-		self.pane_mut(id).and_then(|v| v.body.chooser_mut())
-	}
-
-	/// Project Search block `id`'s view.
-	pub fn search(&self, id: u64) -> Option<&super::search::SearchView> {
-		self.pane(id).and_then(|v| v.body.search())
-	}
-
-	/// Project Search block `id`'s view, mutably.
-	pub fn search_mut(&mut self, id: u64) -> Option<&mut super::search::SearchView> {
-		self.pane_mut(id).and_then(|v| v.body.search_mut())
-	}
-
-	/// All mounted Project Search views.
-	pub fn search_views_ref(&self) -> impl Iterator<Item = &super::search::SearchView> {
-		self.panes.iter().filter_map(|v| v.body.search())
-	}
-
-	/// Files (Explorer) block `id`'s view.
-	pub fn explorer(&self, id: u64) -> Option<&super::explorer::ExplorerView> {
-		self.pane(id).and_then(|v| v.body.explorer())
-	}
-
-	/// Files (Explorer) block `id`'s view, mutably.
-	pub fn explorer_mut(&mut self, id: u64) -> Option<&mut super::explorer::ExplorerView> {
-		self.pane_mut(id).and_then(|v| v.body.explorer_mut())
-	}
-
-	/// All mounted Files (Explorer) views, mutably.
-	pub fn explorer_views(&mut self) -> impl Iterator<Item = &mut super::explorer::ExplorerView> {
-		self.panes.iter_mut().filter_map(|v| v.body.explorer_mut())
-	}
-
-	/// Carly block `id`'s view.
-	pub fn carly(&self, id: u64) -> Option<&super::carly::block::CarlyView> {
-		self.pane(id).and_then(|v| v.body.carly())
-	}
-
-	/// Carly block `id`'s view, mutably.
-	pub fn carly_mut(&mut self, id: u64) -> Option<&mut super::carly::block::CarlyView> {
-		self.pane_mut(id).and_then(|v| v.body.carly_mut())
-	}
-
-	/// Every Carly block's view.
-	pub fn carly_views(&mut self) -> impl Iterator<Item = &mut super::carly::block::CarlyView> {
-		self.panes.iter_mut().filter_map(|v| v.body.carly_mut())
-	}
-
-	/// Every Carly block's view.
-	pub fn carly_views_ref(&self) -> impl Iterator<Item = &super::carly::block::CarlyView> {
-		self.panes.iter().filter_map(|v| v.body.carly())
-	}
-
-	/// Canvas block `id`'s view.
-	pub fn canvas(&self, id: u64) -> Option<&super::canvas::CanvasBlockView> {
-		self.pane(id).and_then(|v| v.body.canvas())
-	}
-
-	/// Canvas block `id`'s view, mutably.
-	pub fn canvas_mut(&mut self, id: u64) -> Option<&mut super::canvas::CanvasBlockView> {
-		self.pane_mut(id).and_then(|v| v.body.canvas_mut())
-	}
-
-	/// Every canvas block's view.
-	pub fn canvas_views(&mut self) -> impl Iterator<Item = &mut super::canvas::CanvasBlockView> {
-		self.panes.iter_mut().filter_map(|v| v.body.canvas_mut())
-	}
-
-	/// Every canvas block's view.
-	pub fn canvas_views_ref(&self) -> impl Iterator<Item = &super::canvas::CanvasBlockView> {
-		self.panes.iter().filter_map(|v| v.body.canvas())
-	}
-
-	/// Workplane `id`'s view.
-	pub fn workplane(&self, id: u64) -> Option<&super::workplane::WorkplaneView> {
-		self.pane(id).and_then(|v| v.body.workplane())
-	}
-
-	/// Workplane `id`'s view, mutably.
-	pub fn workplane_mut(&mut self, id: u64) -> Option<&mut super::workplane::WorkplaneView> {
-		self.pane_mut(id).and_then(|v| v.body.workplane_mut())
-	}
-
-	/// The panes showing a Workplane.
-	pub fn workplanes(&self) -> Vec<u64> {
-		self
-			.panes
-			.iter()
-			.filter(|v| v.body.workplane().is_some())
-			.map(|v| v.id)
-			.collect()
-	}
-
-	/// Profile block `id`'s view.
-	pub fn profiler(&self, id: u64) -> Option<&super::profiler::ProfilerView> {
-		self.pane(id).and_then(|v| v.body.profiler())
-	}
-
-	/// Profile block `id`'s view, mutably.
-	pub fn profiler_mut(&mut self, id: u64) -> Option<&mut super::profiler::ProfilerView> {
-		self.pane_mut(id).and_then(|v| v.body.profiler_mut())
-	}
-
-	/// Every profile block's view.
-	pub fn profiler_views(&mut self) -> impl Iterator<Item = &mut super::profiler::ProfilerView> {
-		self.panes.iter_mut().filter_map(|v| v.body.profiler_mut())
-	}
-
-	/// Every profile block's view.
-	pub fn profiler_views_ref(&self) -> impl Iterator<Item = &super::profiler::ProfilerView> {
-		self.panes.iter().filter_map(|v| v.body.profiler())
-	}
-
-	/// Disassembler block `id`'s view.
-	pub fn disasm(&self, id: u64) -> Option<&super::disasm::DisasmView> {
-		self.pane(id).and_then(|v| v.body.disasm())
-	}
-
-	/// Disassembler block `id`'s view, mutably.
-	pub fn disasm_mut(&mut self, id: u64) -> Option<&mut super::disasm::DisasmView> {
-		self.pane_mut(id).and_then(|v| v.body.disasm_mut())
-	}
-
-	/// Every disassembler block's view.
-	pub fn disasm_views(&mut self) -> impl Iterator<Item = &mut super::disasm::DisasmView> {
-		self.panes.iter_mut().filter_map(|v| v.body.disasm_mut())
-	}
-
-	/// Every disassembler block's view.
-	pub fn disasm_views_ref(&self) -> impl Iterator<Item = &super::disasm::DisasmView> {
-		self.panes.iter().filter_map(|v| v.body.disasm())
+			.filter_map(|v| Some((v.id, v.root, v.body.grid_handle()?)))
 	}
 
 	/// Pane `id`'s surface views, or tmux pane mirror `id`'s overlay's.
@@ -1370,15 +898,15 @@ impl Stage {
 		}
 	}
 
-	/// Pane `id`'s grid with its surface views, or tmux pane mirror `id`'s
-	/// overlay's.
-	pub fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut super::surface::Views)> {
+	/// Pane `id`'s surface views, mutably, without borrowing [`Document`] (or
+	/// tmux pane mirror `id`'s overlay's).
+	pub fn surfaces_only_mut(&mut self, id: u64) -> Option<&mut super::surface::Views> {
 		match self.pane_index.get(&id).copied() {
-			Some(at) => {
-				let v = &mut self.panes[at];
-				Some((v.body.grid_mut()?, &mut v.surfaces))
-			},
-			None => self.panes.iter_mut().find_map(|v| v.tmux.surfaces_mut(id)),
+			Some(at) => Some(&mut self.panes[at].surfaces),
+			None => self
+				.panes
+				.iter_mut()
+				.find_map(|v| v.tmux.surfaces_only_mut(id)),
 		}
 	}
 
@@ -1410,7 +938,7 @@ impl Stage {
 	pub fn native_body(&self, id: u64) -> Option<(NodeId, NodeId)> {
 		self
 			.pane(id)
-			.filter(|v| v.body.grid().is_none())
+			.filter(|v| v.body.grid_handle().is_none())
 			.map(|v| (v.root, v.inner))
 	}
 }
@@ -1436,9 +964,10 @@ pub fn retime_still(ui: &mut stencil_ui::Document, root: NodeId) {
 /// Mounts the stage and its empty state into the panel.
 pub fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
-	let ui = &mut app.ui;
-	let r = ui!(ui, panel => <div class="tn-stage"></div>);
-	let empty = Empty::<Tern>::default()
+	let doc: &mut Document = &mut app.ui;
+	let root = ui!(retain doc, panel => <div class="tn-stage"/>);
+	super::block::install(doc, root);
+	let empty_props = Empty::default()
 		.icon(Icon::Tern)
 		.title(tr!("stage.stage.no_terminals_open"))
 		.body(tr!("stage.stage.every_tab_closed_open_one_to_start"))
@@ -1448,67 +977,107 @@ pub fn mount(app: &mut Tern) {
 			title: "tn-empty-t",
 			body: "tn-empty-s",
 			..Default::default()
-		})
-		.mount(ui, r.root);
-	ui!(ui, empty.actions =>
-		<button class="btn accent" on:click={|app: &mut Tern, _| { app.session.new_tab(); app.render(); }}>
-			<i:plus/>{tr!("stage.stage.new_tab")}<Kbds keys={&Command::NewTab.keys()}/>
-		</button>
-	);
-	app.stage.root = r.root;
-	ui.observe_size(r.root, resized);
-	super::workplane::attach(ui, r.root);
-	let body = ui.body();
-	ui.on_capture(body, EventKind::PointerDown, edge_bar);
+		});
+	let empty = doc.mount_component::<Empty>(root, empty_props);
+	if let Some(actions) = doc.component_state::<Empty>(empty).map(|s| s.actions) {
+		let keys = Command::NewTab.keys();
+		ui!(patch doc, actions =>
+			<div>
+				<button class="btn accent" on:click={|doc, _| super::defer(doc, |app| {
+					app.session.new_tab();
+					app.render();
+				})}>
+					<i:plus/>{tr!("stage.stage.new_tab")}<Kbds keys={&keys}/>
+				</button>
+			</div>
+		);
+	}
+	app.stage.root = root;
+	super::workplane::attach(&mut app.ui, root);
+	let body = app.ui.body();
+	app.ui
+		.on_capture_event(body, EventKind::PointerDown, edge_bar);
 }
 
 /// Widest strip between a pane's scrollbar and the window's right edge that
 /// still counts as the bar (px): the layout's inset around the panes.
 const EDGE_BAR_REACH: f32 = 16.0;
 
+/// What [`edge_bar`] reads during the press, on the body: the window's, the
+/// panel's and the stage's own nodes, and each mounted pane's root with its
+/// grid. [`publish_edge_bars`] keeps it in step with the stage's panes.
+#[derive(Default)]
+struct EdgeBars {
+	bare:  [NodeId; 3],
+	panes: Vec<(NodeId, Option<GridHandle>)>,
+}
+
+/// Publishes the stage's panes for [`edge_bar`] once [`sync`] mounted and
+/// retired them.
+fn publish_edge_bars(app: &mut Tern) {
+	let body = app.ui.body();
+	let mut bars = app.ui.take_state::<EdgeBars>(body).unwrap_or_default();
+	bars.bare = [body, app.regions.panel, app.stage.root];
+	bars.panes.clear();
+	bars.panes.extend(
+		app.stage
+			.panes
+			.iter()
+			.map(|v| (v.root, v.body.grid_handle())),
+	);
+	app.ui.set_state(body, bars);
+}
+
 /// A mouse press between a pane's scrollbar and the window's right edge
 /// (the pointer flung to the screen's edge, past the panel) presses the bar
 /// at its height, as in a browser filling the screen: the drag holds the
 /// thumb, a press beside it pages. Right of the bar there is only the pane's
-/// edge and the window's.
-fn edge_bar(app: &mut Tern, ev: &mut Event) {
+/// edge and the window's. Decided during the press, so the bar claims it
+/// before the pane under it sees it.
+fn edge_bar(doc: &mut Document, ev: &mut Event) {
 	if ev.button != stencil_ui::PointerButton::Primary
 		|| ev.pointer.kind != stencil_ui::PointerType::Mouse
 	{
 		return;
 	}
-	let Tern { ui, stage, regions, .. } = app;
-	let edge = ui.viewport.w;
-	// On the window's or the stage's own edge, or a pane's: not on what
-	// floats over them (a toast, a sheet).
-	let bare = [ui.body(), regions.panel, stage.root].contains(&ev.target)
-		|| ui
-			.inclusive_ancestors(ev.target)
-			.any(|a| stage.panes.iter().any(|v| v.root == a));
-	if ev.x < edge - EDGE_BAR_REACH || !bare {
+	let edge = doc.viewport.w;
+	if ev.x < edge - EDGE_BAR_REACH {
 		return;
 	}
-	let pane = stage.panes.iter().find_map(|v| {
-		let bar = v.body.grid()?.bar();
-		let r = ui.rect_now(bar);
-		(ui.has_class(bar, "has")
+	let Some(bars) = doc.state::<EdgeBars>(doc.body()) else {
+		return;
+	};
+	// On the window's or the stage's own edge, or a pane's: not on what
+	// floats over them (a toast, a sheet).
+	let bare = bars.bare.contains(&ev.target)
+		|| doc
+			.inclusive_ancestors(ev.target)
+			.any(|a| bars.panes.iter().any(|&(root, _)| root == a));
+	if !bare {
+		return;
+	}
+	let grid_root = bars.panes.iter().find_map(|&(_, handle)| {
+		let handle = handle?;
+		let bar = handle.get(doc)?.bar();
+		let r = doc.rect_now(bar).raw();
+		(doc.has_class(bar, "has")
 			&& (edge - EDGE_BAR_REACH..=ev.x).contains(&r.right())
 			&& (r.y..r.bottom()).contains(&ev.y))
-		.then_some(v.id)
+		.then_some(handle.root())
 	});
-	if let Some(id) = pane {
-		stencil_termview::bar_down(app, id, ev);
+	if let Some(root) = grid_root {
+		stencil_termview::bar_down(doc, root, ev);
 	}
 }
 
-/// The stage resized (its size observer, [`stencil_ui::Ui::observe_size`]):
+/// The stage resized (checked once layout settles in [`fit`]):
 /// the session keeps its size (while it has one), an open overview lays out
 /// for it ([`super::peek::stage_resized`]), the pile of parked panes
 /// follows ([`super::park::stage_resized`]), the settings window takes
 /// or gives up its column of pages ([`super::prefs::stage_resized`]) and
 /// the Files pane pushes the stage or floats over it as the window's width
 /// asks ([`super::files::stage_resized`]).
-fn resized(app: &mut Tern, _: NodeId, size: stencil_ui::gfx::Size) {
+fn resized(app: &mut Tern, size: stencil_ui::gfx::Size) {
 	if size.w > 0.0 && size.h > 0.0 {
 		app.session.stage_size = size;
 	}
@@ -1662,178 +1231,76 @@ fn mount_isolated(app: &mut Tern, id: u64) {
 fn mount_pane(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("pane_mount", id).entered();
 	tracing::debug!(id, "pane view opened");
+	let factory = app
+		.session
+		.pane(id)
+		.and_then(|pane| super::block::factory(&app.session, pane));
+	let prepared = factory
+		.and_then(|f| f.prepare)
+		.map(|prepare| prepare(app, id));
 	let root = app.stage.root;
-	let tabs = app.session.pane(id).and_then(|p| p.tabs().cloned());
-	let procs = app.session.pane(id).and_then(|p| p.procs().copied());
-	let screen = app.session.pane(id).and_then(|p| p.screen().cloned());
-	let git = app.session.pane(id).and_then(|p| p.git().cloned());
-	let sqlite = app.session.pane(id).and_then(|p| p.sqlite().cloned());
-	let notebook = app.session.pane(id).and_then(|p| p.notebook().cloned());
-	let board = app.session.pane(id).and_then(|p| p.board().cloned());
-	let canvas = app.session.pane(id).and_then(|p| p.canvas().cloned());
-	let profiled = app.session.pane(id).and_then(|p| p.profile().cloned());
-	let disasm = app.session.pane(id).and_then(|p| p.disasm().cloned());
-	let carly = app.session.pane(id).is_some_and(Pane::is_carly);
-	let workplane = app.session.pane(id).and_then(|p| p.workplane().copied());
-	let chooser = app
-		.session
-		.pane(id)
-		.is_some_and(Pane::is_chooser)
-		.then(|| super::chooser::entries(app));
-	let search = app.session.pane(id).and_then(|p| {
-		let block = p.search()?.clone();
-		Some((crate::session::hosts::host_of(p.id), p.dir.path.clone(), block))
-	});
-	let explorer = app.session.pane(id).and_then(|p| p.explorer().cloned());
-	let canvas_seed = super::canvas::seed(app, id);
-	let file = app
-		.session
-		.pane(id)
-		.and_then(|p| p.file())
-		.map(|b| (b.kind, b.mode, b.glyph().icon()));
-	let rendered = app.session.settings.files.markdown_rendered;
-	let waker = stencil_editor::EditorHost::waker(app);
-	let ui = &mut app.ui;
-	let r = ui!(ui, root =>
+	let doc: &mut Document = &mut app.ui;
+	let mut bar = NodeId::default();
+	let mut inner = NodeId::default();
+	// The body is a renderer-owned slot. Patching the header must never
+	// disturb its grid, editor, surface views, focus or scroll position.
+	let pane_root = doc.create(Tag::Section);
+	doc.append(root, pane_root);
+	ui!(patch doc, pane_root =>
 		<section class="tn-pane off" aria-label={tr!("stage.stage.shell_block")}>
-			<header ref=bar class="tn-head"
-				on:dblclick={move |app: &mut Tern, _| head_double_click(app, id)}
-				on:pointerdown={move |app: &mut Tern, ev| head_press(app, id, ev)}>
-				<span ref=glyph class="tn-glyph" aria-hidden="true"><i:terminal/></span>
-				<span ref=status class="tn-st"/>
-				<span ref=title class="tn-title"/>
-				<span ref=cwd class="tn-cwd"/>
-				<span ref=git class="tn-git" style="display:none"/>
-				<span class="tn-sp"/>
-				<span ref=size class="tn-size"/>
-				<button class="icon-btn tn-hb tn-split" title={Command::SplitRight.title()} aria-label={tr!("stage.stage.split_right")}
-					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::SplitRight.run(app); }}><i:split/></button>
-				<button class="icon-btn tn-hb tn-split" title={Command::SplitDown.title()} aria-label={tr!("stage.stage.split_down")}
-					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::SplitDown.run(app); }}><i:split-down/></button>
-				<button ref=pipb class="icon-btn tn-hb tn-pipb" title={Command::Pip.title()} aria-label={tr!("stage.stage.picture_in_picture")}
-					data-tip-side="above"
-					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::Pip.run(app); }}><i:pip/></button>
-				<button ref=zoom class="icon-btn tn-hb tn-zoomb" title={Command::Zoom.title()} aria-label={tr!("stage.stage.zoom_block")}
-					data-tip-side="above"
-					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::Zoom.run(app); }}><i:expand/></button>
-				<button class="icon-btn tn-hb tn-close" title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}
-					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}><i:x/></button>
-			</header>
-			<div ref=body class="tn-body"/>
+			<header ref={&mut bar} class="tn-head"/>
+			<div ref={&mut inner} class="tn-body"/>
 		</section>
 	);
+	register(doc, pane_root, Slot::Body, inner);
+	register(doc, pane_root, Slot::Header, bar);
+	doc.on_action(bar, move |doc, &action: &HeaderAction| {
+		super::defer(doc, move |app| match action {
+			HeaderAction::Run(command) => {
+				app.session.focus(id);
+				command.run(app);
+			},
+			HeaderAction::Close => {
+				super::guard::close(app, super::guard::Target::Pane(id));
+			},
+		});
+		true
+	});
+	let glyph = patch_header(doc, bar, id, &Head::default());
+	patch_glyph(doc, glyph, Icon::Terminal);
+	let ui = &mut app.ui;
 	// Its own retained fragment: output in one pane re-records that pane
 	// alone, and previews draw its recordings. Retained tabs need no
 	// descendant style work until they are shown.
-	ui.set_retention(r.root, Retention {
+	ui.set_retention(pane_root, Retention {
 		recording: Recording::Fragment,
 		styling:   Styling::Deferred,
 	});
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
-	let body = if let Some(tabs) = tabs {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Globe, ui, r.glyph);
-		ui.add_class(r.root, "web");
-		let view = super::browser::mount(ui, r.body, id, tabs);
-		let close = ui!(ui, view.toolbar() =>
-			<button class="icon-btn kit-web-btn" title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}><i:x/></button>
-		);
-		closes(ui, close.root, id);
-		BodyView::Web(Box::new(view))
-	} else if let Some((kind, mode, icon)) = file {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(icon, ui, r.glyph);
-		ui.add_class(r.root, "file");
-		let mut view = FileView::mount(ui, r.body, id, kind, mode, rendered, waker);
-		let close = view.add_close(ui, &Command::ClosePane.title());
-		closes(ui, close, id);
-		BodyView::File(Box::new(view))
-	} else if let Some(block) = procs {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Activity, ui, r.glyph);
-		ui.add_class(r.root, "procs");
-		BodyView::Procs(Box::new(super::procs::mount(ui, r.body, id, block)))
-	} else if let Some(block) = screen {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Monitor, ui, r.glyph);
-		ui.add_class(r.root, "screen");
-		BodyView::Screen(Box::new(super::screen::mount(ui, r.body, id, &block)))
-	} else if let Some(block) = git {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Branch, ui, r.glyph);
-		ui.add_class(r.root, "git");
-		mount_git(ui, r.body, id, block)
-	} else if let Some(block) = sqlite {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Database, ui, r.glyph);
-		ui.add_class(r.root, "sqlite");
-		// A block like any other: its toolbar (location, area switch,
-		// actions) is the top row of its body, as a git or file block's;
-		// the pane header follows Preferences › Panes.
-		BodyView::Sqlite(Box::new(super::sqlite::mount(ui, r.body, id, &block)))
-	} else if let Some(block) = notebook {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::AppPython, ui, r.glyph);
-		ui.add_class(r.root, "notebook");
-		BodyView::Notebook(Box::new(super::notebook::mount(ui, r.body, id, &block)))
-	} else if let Some(block) = board {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Kanban, ui, r.glyph);
-		ui.add_class(r.root, "board");
-		BodyView::Board(Box::new(super::board::mount(ui, r.body, id, &block)))
-	} else if let Some(block) = canvas {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Sketch, ui, r.glyph);
-		ui.add_class(r.root, "canvas");
-		BodyView::Canvas(Box::new(super::canvas::mount(ui, r.body, id, &block, canvas_seed)))
-	} else if let Some(block) = profiled {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Flame, ui, r.glyph);
-		ui.add_class(r.root, "profile");
-		BodyView::Profile(Box::new(super::profiler::mount(ui, r.body, id, &block)))
-	} else if let Some(block) = disasm {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Cpu, ui, r.glyph);
-		ui.add_class(r.root, "disasm");
-		BodyView::Disasm(Box::new(super::disasm::mount(ui, r.body, id, &block)))
-	} else if carly {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Message, ui, r.glyph);
-		ui.add_class(r.root, "carly");
-		BodyView::Carly(Box::new(super::carly::block::mount(ui, r.body, id)))
-	} else if let Some(block) = workplane {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Diagram, ui, r.glyph);
-		ui.add_class(r.root, "workplane");
-		BodyView::Workplane(Box::new(super::workplane::mount(ui, root, r.body, id, &block)))
-	} else if let Some(entries) = chooser {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Plus, ui, r.glyph);
-		ui.add_class(r.root, "chooser");
-		BodyView::Chooser(Box::new(super::chooser::mount(ui, r.body, id, entries)))
-	} else if let Some((host, dir, block)) = search {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Search, ui, r.glyph);
-		ui.add_class(r.root, "search");
-		BodyView::Search(Box::new(super::search::mount(ui, r.body, id, host, dir, &block)))
-	} else if let Some(block) = explorer {
-		ui.clear_children(r.glyph);
-		Component::<Tern>::mount(stencil_tern_icons::Icon::Folder, ui, r.glyph);
-		ui.add_class(r.root, "explorer");
-		BodyView::Explorer(Box::new(super::explorer::mount(ui, r.body, id, &block)))
+	let registered = factory.zip(app.session.pane(id));
+	let body = if let Some((factory, pane)) = registered {
+		let slots = super::block::Slots { body: inner, glyph, root: pane_root };
+		let mounted = factory.mount(super::block::MountCx {
+			ui: &mut *ui,
+			slots,
+			stage: root,
+			session: &app.session,
+			pane,
+			prepared,
+			caps: &app.capabilities,
+			feel: &app.replica_feel,
+		});
+		BodyView::Registered(mounted)
 	} else {
-		let mut grid = Grid::mount(ui, r.body, id);
-		grid.set_options(ui, profile::GRID);
-		super::termlinks::attach(ui, r.body, id);
+		let slot = TermSlot::default();
+		let grid = GridHandle::mount(ui, inner, slot.clone());
+		grid.with_grid(ui, |g, doc| g.set_options(doc, profile::GRID));
+		super::wire_grid_actions(ui, grid, id);
+		super::termlinks::attach(ui, inner, id);
 		// The edge glow while an agent works on Carly's prompt
 		// ([`Pane::carly_working`]).
-		ui!(ui, r.body =>
+		ui!(retain ui, inner =>
 			<div class="tn-glow" aria-hidden="true">
 				<div class="tn-glow-bloom"><div class="tn-glow-band"/></div>
 				<div class="tn-glow-ring"/>
@@ -1842,96 +1309,86 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		// The lock chip while Secure Keyboard Entry is on
 		// (`.tn-pane.secure`, [`super::secure`]); a click opens its settings.
 		// Not focusable, so the keys stay with the password prompt.
-		ui!(ui, r.body =>
+		ui!(retain ui, inner =>
 			<span class="tn-secure" role="button" title={super::secure::badge()}
-				aria-label={super::secure::badge()} on:click={super::secure::open_settings}>
+				aria-label={super::secure::badge()}
+				on:click={|doc, _| super::defer(doc, |app| super::prefs::open(app, Some(super::prefs::Page::Keyboard)))}>
 				<span class="tn-secure-bloom" aria-hidden="true"><span class="tn-secure-band"/></span>
 				<span class="tn-secure-ring" aria-hidden="true"/>
 				<i:lock/>
 			</span>
 		);
-		BodyView::Grid(Box::new(grid))
+		BodyView::Grid(grid, slot)
 	};
-	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
-	let wait = ui!(ui, r.body => <div class="tn-wait"/>).root;
-	let rec = super::record::Pill::mount(ui, r.body);
+	card_host(ui, inner);
+	sync_wait(ui, inner, None);
+	let rec = super::record::Pill::mount(ui, inner);
 	// The unfocused wash and the zoom ring of a pane filling the stage
 	// (`.tn-pane.zoomed`, stage.css) are decoration a web page drawn above
 	// the window hides: they neither cover the page nor take its pointer.
-	let veil = ui!(ui, r.body => <div class="tn-veil"/>).root;
-	ui.set_native_decor(veil, true);
-	let ring = ui!(ui, r.body => <div class="tn-zoomring" aria-hidden="true"/>).root;
-	ui.set_native_decor(ring, true);
+	let doc: &mut Document = ui;
+	let veil = ui!(retain doc, inner => <div class="tn-veil"/>);
+	doc.set_native_decor(veil, true);
+	let ring = ui!(retain doc, inner => <div class="tn-zoomring" aria-hidden="true"/>);
+	doc.set_native_decor(ring, true);
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
-	let progress = ui!(ui, r.body => <div class="tn-prog"/>).root;
+	sync_progress(doc, inner, None);
 	// Whatever happens in the body makes this the focused pane, whichever
 	// block it shows: a press (in the capture phase, so no handler in the
 	// block can keep it), keyboard focus moving in, or a web view in it
 	// taking focus (a click into a page, which the native view keeps from
 	// the document).
-	ui.on_capture(r.body, EventKind::PointerDown, move |app: &mut Tern, _| {
-		app.stage.pressed = (app.session.focus_id() != Some(id)).then_some(id);
-		claim(app, id);
+	doc.on_capture_event(inner, EventKind::PointerDown, move |doc, _| {
+		super::defer(doc, move |app| {
+			app.stage.pressed = (app.session.focus_id() != Some(id)).then_some(id);
+			claim(app, id);
+		});
 	});
 	// The press that focused the pane ended: its composer unfolds. The
 	// release's click target is already hit-tested.
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
-		ui.on_capture(r.body, kind, move |app: &mut Tern, _| {
-			if app.stage.pressed.take() == Some(id) {
-				app.render();
-			}
+		doc.on_capture_event(inner, kind, move |doc, _| {
+			super::defer(doc, move |app| {
+				if app.stage.pressed.take() == Some(id) {
+					app.render();
+				}
+			});
 		});
 	}
 	// Only focus still there claims: a FocusIn queued before a later focus
 	// change (stage::sync following the session) would claim back a pane
 	// focus already left, and the two would trade focus forever.
-	ui.on_capture(r.body, EventKind::FocusIn, move |app: &mut Tern, ev| {
-		if app.ui.focused() == Some(ev.target) {
-			claim(app, id);
+	doc.on_capture_event(inner, EventKind::FocusIn, move |doc, ev| {
+		let target = ev.target;
+		if doc.focused() == Some(target) {
+			super::defer(doc, move |app| {
+				// A click queued ahead of this claim may already have moved
+				// focus to a newly opened tab.
+				if app.ui.focused() == Some(target) {
+					claim(app, id);
+				}
+			});
 		}
 	});
-	ui.on_capture(r.body, EventKind::Native, move |app: &mut Tern, ev| {
+	doc.on_capture_event(inner, EventKind::Native, move |doc, ev| {
 		if matches!(WebEvent::of(ev), Some(WebEvent::Focus(true))) {
-			claim(app, id);
+			super::defer(doc, move |app| claim(app, id));
 		}
 	});
-	if matches!(body, BodyView::Procs(_) | BodyView::Screen(_)) {
-		ui.on(r.body, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			procs_press(app, id, ev);
-		});
-	}
-	super::files::drag::attach_pane_body(ui, r.body, id);
-	super::panedrag::attach_pane(ui, r.root, id);
-	super::pip::attach(ui, r.root, id);
+	super::files::drag::attach_pane_body(ui, inner, id);
+	super::panedrag::attach_pane(ui, pane_root, id);
+	super::pip::attach(ui, pane_root, id);
 	app.stage.push_pane(PaneView {
 		id,
-		root: r.root,
-		bar: r.bar,
-		glyph: r.glyph,
-		pipb: r.pipb,
-		title: r.title,
-		cwd: r.cwd,
-		git: super::place::GitPart::mount(ui, r.git),
-		status: r.status,
-		size: r.size,
-		zoom: r.zoom,
-		progress,
-		card,
-		wait,
+		root: pane_root,
 		rec,
-		inner: r.body,
+		inner,
 		body,
 		surfaces: super::surface::Views::default(),
 		crash: None,
 		bells: 0,
-		ripple: None,
 		turns: app.session.pane(id).map_or_default(|p| p.signals.turns),
-		finish: None,
-		head: None,
-		shown: None,
-		waited: None,
-		prog: None,
 		profile: None,
 		tmux: super::tmux::Layer::default(),
 		warm: false,
@@ -1993,10 +1450,9 @@ pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 		view.crash(ui, why);
 	} else {
 		let cover = mounted.crash.get_or_insert_with(|| {
-			let root = ui!(ui, mounted.inner =>
-				<div class="tn-crash-cover"/>
-			)
-			.root;
+			let root = ui.create(Tag::Div);
+			ui.add_class(root, "tn-crash-cover");
+			ui.append(mounted.inner, root);
 			let view = stencil_surface::View::mount(ui, stencil_surface::Hosts {
 				main:  root,
 				dock:  root,
@@ -2008,17 +1464,6 @@ pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 	}
 	focus_grid(app);
 	Ok(())
-}
-
-/// Mounts git block `id`'s view into its pane `body`.
-fn mount_git(
-	ui: &mut stencil_ui::Ui<Tern>,
-	body: NodeId,
-	id: u64,
-	block: crate::session::GitBlock,
-) -> BodyView {
-	let root = stencil_git::repos::Place::new(crate::session::hosts::host_of(id), block.root);
-	BodyView::Git(Box::new(super::git::mount_block(ui, body, id, root)))
 }
 
 /// A double click on a pane header: goes to a summoned pane where it lives,
@@ -2067,19 +1512,28 @@ fn claim(app: &mut Tern, id: u64) {
 	}
 }
 
-/// A press on a task-manager or screen block's body: the secondary button
-/// opens the pane menu there, as on a terminal grid. A process row's press
-/// opens the row menu and stops before reaching it, as does a press a screen
-/// sends to its host; the filter field keeps the press.
-fn procs_press(app: &mut Tern, id: u64, ev: &mut Event) {
+/// The live press's fate that [`head_press`] decides after dispatch: a
+/// floating card's head ([`super::pip::press`]) and a middle press, which
+/// closes the pane ([`super::panedrag::middle_close`]), are the header's
+/// alone; a secondary press opens the pane menu, which the document's
+/// press handler would close as a press outside it.
+fn head_claim(doc: &Document, ev: &mut Event) {
 	let secondary = ev.button == stencil_ui::PointerButton::Secondary
 		|| (cfg!(target_os = "macos") && ev.mods.secondary);
-	if !secondary || app.ui.closest(ev.target, "input").is_some() {
-		return;
+	let card = doc
+		.closest(ev.current, ".pip")
+		.filter(|&card| !doc.has_class(card, "summoned"));
+	if let Some(card) = card {
+		ev.stop();
+		if secondary && !doc.has_class(card, "pip-guest") {
+			ev.prevent();
+		}
+	} else if ev.button == stencil_ui::PointerButton::Auxiliary {
+		ev.prevent();
+		ev.stop();
+	} else if secondary {
+		ev.stop();
 	}
-	ev.prevent();
-	ev.stop();
-	menus::pane_menu(app, id, GridMenu { x: ev.x, y: ev.y, ..GridMenu::default() });
 }
 
 /// A press on a pane header: focus, or its menu on the secondary button.
@@ -2190,11 +1644,13 @@ fn slide_way(app: &Tern, old: &Laid, new: &Laid, heading: Heading) -> Option<f32
 			&& laid
 				.panes
 				.iter()
-				.all(|&(id, _)| app.stage.web(id).is_none())
+				.all(|&(id, _)| app.stage.registered::<Browser>(id).is_none())
 			&& app.session.tab_by_id(laid.tab).is_some_and(|t| {
 				t.pips.is_empty()
 					&& t.glimpse.is_none()
-					&& t.plane_panes().all(|id| app.stage.web(id).is_none())
+					&& t
+						.plane_panes()
+						.all(|id| app.stage.registered::<Browser>(id).is_none())
 			})
 	};
 	if !plain(old) || !plain(new) {
@@ -2286,7 +1742,7 @@ fn cold(app: &Tern) -> Option<u64> {
 	order.into_iter().find(|&id| {
 		let view = app.stage.pane(id);
 		let tab = app.session.tab_of(id).map(|at| &app.session.tabs[at]);
-		view.is_some_and(|v| !v.warm && v.body.grid().is_some())
+		view.is_some_and(|v| !v.warm && v.body.grid_handle().is_some())
 			&& app
 				.session
 				.pane(id)
@@ -2309,7 +1765,7 @@ fn warm(app: &mut Tern) -> bool {
 			.stage
 			.panes
 			.iter()
-			.all(|v| v.warm || v.body.grid().is_none())
+			.all(|v| v.warm || v.body.grid_handle().is_none())
 	{
 		return false;
 	}
@@ -2329,11 +1785,11 @@ fn warm(app: &mut Tern) -> bool {
 		return false;
 	}
 	tracing::debug!(pane, "pane warming up");
-	if let Some(grid) = app.stage.grid_mut(pane) {
-		grid.adopt_cell(&mut app.ui, cell);
+	if let Some(handle) = app.stage.grid_handle(pane) {
+		handle.with_grid(&mut app.ui, |grid, doc| grid.adopt_cell(doc, cell));
 	}
 	app.stage.warming = Some(Warming { pane, tries: 0 });
-	sync(app);
+	app.render_screens();
 	true
 }
 
@@ -2385,8 +1841,12 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 	let tags = app.session.chat_tags(w.pane);
 	let checkout = app.session.shows_checkout(w.pane);
 	let Tern { ui, session, stage, .. } = app;
-	let settled = match (stage.surfaces_mut(w.pane), session.pane_mut(w.pane)) {
-		(Some((grid, views)), Some(pane)) => {
+	let settled = match (
+		stage.grid_handle(w.pane),
+		stage.surfaces_only_mut(w.pane),
+		session.pane_mut(w.pane),
+	) {
+		(Some(handle), Some(views), Some(pane)) => {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: w.pane,
@@ -2401,11 +1861,13 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 				git: tags.git.as_ref(),
 				checkout,
 			};
-			pane
-				.term
-				.as_mut()
-				.or(pane.ended.as_mut())
-				.is_none_or(|term| super::surface::refresh_hidden(ui, grid, views, term, &me, cx))
+			handle
+				.with_term(ui, pane.term.as_mut().or(pane.ended.as_mut()), |grid, doc, term| {
+					term.is_none_or(|term| {
+						super::surface::refresh_hidden(doc, grid, views, term, &me, cx)
+					})
+				})
+				.unwrap_or(true)
 		},
 		_ => true,
 	};
@@ -2459,7 +1921,7 @@ fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
 
 /// Syncs panes, layout, dividers, headers, cards and grids with the
 /// session, and gives the focused pane keyboard focus.
-pub fn sync(app: &mut Tern) {
+fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_sync").entered();
 	let ripples = app.session.settings.ripples;
 	let heading = std::mem::take(&mut app.stage.heading);
@@ -2510,9 +1972,10 @@ pub fn sync(app: &mut Tern) {
 		let same_tab = app.stage.drag.is_none()
 			&& matches!((&app.stage.laid, &laid), (Some(old), Some(new)) if old.tab == new.tab);
 		let retained = if same_tab && app.stage.motion.as_ref().is_some_and(|m| m.slide.is_none()) {
+			let stage_root = app.stage.root();
 			let mut motion = app.stage.motion.take();
 			if let Some(timer) = motion.as_mut().and_then(|m| m.timer.take()) {
-				app.ui.cancel_timer(timer);
+				app.ui.cancel_timer_for(stage_root, timer);
 			}
 			motion
 		} else {
@@ -2615,45 +2078,34 @@ pub fn sync(app: &mut Tern) {
 			app.stage.motion = Some(motion);
 		}
 	}
-	let mut alive_set: HashSet<u64> = alive.iter().copied().collect();
-	// Retire a provisional file view once its host binds a more specific block.
-	// Its id stays in `alive` so the new body mounts in the same pane below.
-	for view in &app.stage.panes {
-		if view.body.file().is_some()
-			&& app
-				.session
-				.pane(view.id)
-				.is_some_and(|p| p.file().is_none())
-		{
-			alive_set.remove(&view.id);
-		}
-	}
-	// Reviews that end put back their repository's open file.
-	let ended: Vec<super::git::review::Ending> = app
+	let alive_set: HashSet<u64> = alive.iter().copied().collect();
+	// A pane whose body another registration takes now retires its old view
+	// before the new one mounts in the same pane below, never both: a
+	// provisional file view once its host binds a more specific block, a
+	// plugin pane gaining or losing its direct bundle.
+	let replaced: Vec<u64> = app
 		.stage
 		.panes
 		.iter()
-		.filter(|v| !alive_set.contains(&v.id))
-		.filter_map(|v| v.body.git())
-		.filter_map(super::git::review::ending)
+		.filter_map(|view| {
+			let pane = app.session.pane(view.id)?;
+			let wanted = super::block::factory(&app.session, pane);
+			let changed = match &view.body {
+				BodyView::Registered(b) => wanted.is_none_or(|w| !std::ptr::eq(w, b.factory)),
+				BodyView::Grid(..) => wanted.is_some_and(|w| std::ptr::eq(w, &super::replica::FACTORY)),
+			};
+			changed.then_some(view.id)
+		})
 		.collect();
+	let keep_pane = |id| alive_set.contains(&id) && !replaced.contains(&id);
+	app.stage.mounted.clone().detach_missing(app, keep_pane);
 	let ui = &mut app.ui;
 	let mut ghosts = Vec::new();
 	app.stage.retain_panes(|v| {
-		let keep = alive_set.contains(&v.id);
+		let keep = keep_pane(v.id);
 		if !keep {
 			// A closed pane's last frame stays to slide out.
 			tracing::debug!(id = v.id, "pane view closed");
-			if let Some(screen) = v.body.screen() {
-				screen.release(ui);
-			}
-			if let Some(plane) = v.body.workplane() {
-				plane.release(ui);
-			}
-			// A page sliding out is still there to keep a still of.
-			if let Some(web) = v.body.web() {
-				web.keep_still(ui);
-			}
 			if exits.iter().any(|(id, _)| *id == v.id) {
 				ghosts.push((v.id, v.root));
 			} else {
@@ -2662,9 +2114,6 @@ pub fn sync(app: &mut Tern) {
 		}
 		keep
 	});
-	for review in ended {
-		super::git::review::end(app, review);
-	}
 	// A closed pane's surface views went without unmounting their slots.
 	super::surface_media::keep_panes(app, &alive);
 	for id in alive {
@@ -2672,6 +2121,7 @@ pub fn sync(app: &mut Tern) {
 			mount_isolated(app, id);
 		}
 	}
+	publish_edge_bars(app);
 	sync_profiles(app);
 	let empty = tab.is_none();
 	app.ui.toggle_class(app.stage.root, "empty", empty);
@@ -2811,30 +2261,6 @@ pub fn sync(app: &mut Tern) {
 			view.warm |= rect.is_some();
 		}
 		retime_still(ui, view.root);
-		// The page follows the session out of sight too: a page pointed
-		// elsewhere in a tab not shown, or a PiP not placed, still loads.
-		if let (Some(web_view), Some(tabs)) =
-			(view.body.web_mut(), session.pane(me).and_then(Pane::tabs))
-		{
-			web_view.show(ui, tabs);
-			// The phone's address capsule names the shown page's site.
-			super::browser::label(ui, web_view, tabs.shown());
-			// Its store's name follows switches and session renames.
-			let store = super::webdata::chip_label(session, me);
-			web_view.show_profile(ui, store.as_deref());
-			// Its pages load from its host, named in its toolbar.
-			let route = super::browser::route(session, me);
-			web_view.show_route(ui, route.as_ref().map(|(via, proxy)| (via.as_str(), proxy)));
-			// Its host's files and `localhost` load from there.
-			#[cfg(native)]
-			{
-				use stencil_webview::WebDocument as _;
-				let route = super::file::served::addresses(session, me);
-				for (_, page) in web_view.pages() {
-					ui.set_web_addresses(page, route.as_ref());
-				}
-			}
-		}
 		let Some(r) = rect else {
 			if let Some(pane) = session.pane_mut(view.id) {
 				// A turn that ends out of sight marks the tab, not the
@@ -2910,53 +2336,60 @@ pub fn sync(app: &mut Tern) {
 		// An exited program's transcript draws once more, its surfaces
 		// closed. The grid fits its element once the frame is laid out
 		// ([`fit`]).
-		if let Some(grid) = view.body.grid_mut() {
-			grid.set_options(ui, grid_options);
-			// The phone's touch controls over the cells (term_blocks.rs).
-			grid.set_touch(ui, one);
-			grid.set_font(ui, font);
-			let caption = pane.label();
-			let me = super::surface::PaneCx {
-				id: view.id,
-				dir: pane.dir.path.clone(),
-				focused: worn.typed == Some(view.id),
-				caption: &caption,
-				place: composer_place(worn.places, || &place),
-				run_code,
-				attach: super::surface::attaches(pane),
-				profile: &tags.profile,
-				pull: tags.pull.as_ref(),
-				git: tags.git.as_ref(),
-				checkout,
-			};
-			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
-				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
-			}
-			super::tmux::sync(
-				ui,
-				&mut view.tmux,
-				view.inner,
-				pane,
-				grid_options,
-				font,
-				worn.typed == Some(view.id),
-				tmux_status,
-				&shown,
-			);
+		if let Some(handle) = view.body.grid_handle() {
+			handle.with_grid(ui, |grid, doc| {
+				grid.set_options(doc, grid_options);
+				// The phone's touch controls over the cells (term_blocks.rs).
+				grid.set_touch(doc, one);
+				grid.set_font(doc, font);
+				let caption = pane.label();
+				let me = super::surface::PaneCx {
+					id: view.id,
+					dir: pane.dir.path.clone(),
+					focused: worn.typed == Some(view.id),
+					caption: &caption,
+					place: composer_place(worn.places, || &place),
+					run_code,
+					attach: super::surface::attaches(pane),
+					profile: &tags.profile,
+					pull: tags.pull.as_ref(),
+					git: tags.git.as_ref(),
+					checkout,
+				};
+				if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
+					super::surface::sync(doc, grid, &mut view.surfaces, term, &me, &shown);
+				}
+				stencil_surface::View::bind_kept(
+					doc,
+					grid.root(),
+					pane.term.as_ref().and_then(|term| view.surfaces.live(term)),
+				);
+				super::tmux::sync(
+					doc,
+					&mut view.tmux,
+					view.inner,
+					pane,
+					grid_options,
+					font,
+					worn.typed == Some(view.id),
+					tmux_status,
+					&shown,
+				);
+			});
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
 		let zoomed = worn.zoomed && on && !session_pip;
 		let lone = worn.lone && lying.is_none();
 		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
 		sync_card(ui, view, pane, &place, one);
-		sync_wait(ui, view, wait);
+		sync_wait(ui, view.inner, wait);
 		// A program drawing a live surface shows its own progress (omp's
 		// composer takes the live tint): the bar steps aside.
 		let own = pane
 			.term
 			.as_ref()
 			.is_some_and(|t| view.surfaces.live(t).is_some());
-		sync_progress(ui, view, pane.progress().filter(|_| !own));
+		sync_progress(ui, view.inner, pane.progress().filter(|_| !own));
 		// An agent's turn that ended where the user wasn't looking (not the
 		// focused pane of the focused window) closes its edge ring; in sight,
 		// the glow just fades. A new turn under the glow ends the ring. Out
@@ -2964,10 +2397,10 @@ pub fn sync(app: &mut Tern) {
 		if pane.signals.turns != view.turns {
 			view.turns = pane.signals.turns;
 			if !(on && window_focused) && warming.is_none() {
-				finish(ui, view);
+				finish(ui, view.root);
 			}
 		} else if pane.carly_working() {
-			end_finish(ui, view);
+			end_finish(ui, view.root);
 		}
 		ui.toggle_class(view.root, "working", pane.carly_working());
 		ui.toggle_class(view.root, "zoomed", zoomed);
@@ -2980,26 +2413,18 @@ pub fn sync(app: &mut Tern) {
 				.term
 				.as_ref()
 				.and_then(|t| t.screen().cursor())
-				.and_then(|(row, col)| view.body.grid()?.cell_rect(ui, row, col, 1))
+				.and_then(|(row, col)| view.body.grid(ui)?.cell_rect(ui, row, col, 1))
 				.map(|c| c.center());
 			ripple(ui, view, Ripple::Bell, cursor, ripples);
 		}
 		// A recording's red edge (over the agent's glow) and its control.
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
 	}
-	super::file::sync(app);
+	reactive::through(app, Phase::Documents);
 	super::quicklook::sync(app);
-	super::procs::sync(app);
-	super::screen::sync(app);
-	super::sqlite::sync(app);
-	super::notebook::sync(app);
-	super::board::sync(app);
-	super::canvas::sync(app);
-	super::workplane::sync(app);
-	super::profiler::sync(app);
-	super::disasm::sync(app);
-	super::explorer::sync_all(app);
-	super::carly::block::sync(app);
+	reactive::blocks(app);
+	#[cfg(native)]
+	crate::plugins::cx::cap::publish(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
@@ -3070,14 +2495,17 @@ fn hand_off_focus(app: &mut Tern, now: Option<(u64, u64)>, rects: &[(u64, Rect)]
 	app.ui.add_class(new, go);
 	app.stage.handoffs += 1;
 	let handoff = app.stage.handoffs;
-	app.ui.after(HANDOFF_MS, move |app: &mut Tern| {
-		if app.stage.handoffs == handoff {
-			for root in [old, new] {
-				for class in HANDOFF {
-					app.ui.remove_class(root, class);
+	let stage_root = app.stage.root;
+	app.ui.after_for(stage_root, HANDOFF_MS, move |doc| {
+		super::defer(doc, move |app| {
+			if app.stage.handoffs == handoff {
+				for root in [old, new] {
+					for class in HANDOFF {
+						app.ui.remove_class(root, class);
+					}
 				}
 			}
-		}
+		});
 	});
 }
 
@@ -3215,8 +2643,8 @@ fn start_motion(
 	}
 	let px =
 		|r: Rect| Rect::from_origin_size(r.origin() * Vec2::new(w, h), r.size() * Size::new(w, h));
-	let go = |ui: &mut stencil_ui::Ui<Tern>, root: NodeId, p: &Path| {
-		glide(ui, root, px(p.layout), px(p.from), px(p.to), spring.pin(p.pin.0, p.pin.1))
+	let go = |doc: &mut Document, root: NodeId, p: &Path| {
+		glide(doc, root, px(p.layout), px(p.from), px(p.to), spring.pin(p.pin.0, p.pin.1))
 	};
 	let mut anims = Vec::new();
 	let mut span = 0.0_f64;
@@ -3281,9 +2709,23 @@ fn start_motion(
 	// A divider sits on the leading edge of the pane after it: it starts
 	// where that pane's rectangle shows. One still traveling from a motion
 	// under way glides on from where it shows.
-	let laid = app.stage.laid.clone().unwrap_or_default();
-	for &(split, axis, at) in &laid.dividers {
-		let Some(&(_, node)) = app.stage.dividers.iter().find(|(s, _)| *s == split) else {
+	let laid = app
+		.stage
+		.laid
+		.as_ref()
+		.map_or(&[][..], |laid| laid.dividers.as_slice());
+	for &(split, axis, at) in laid {
+		let Some(node) = app
+			.ui
+			.children(app.stage.root)
+			.iter()
+			.copied()
+			.find(|&node| {
+				app.ui
+					.component_state::<Grip>(node)
+					.is_some_and(|d| d.split == split)
+			})
+		else {
 			continue;
 		};
 		let after = paths.iter().find(|(_, p)| match axis {
@@ -3310,9 +2752,12 @@ fn start_motion(
 		anims.push(anim);
 		span = span.max(ms);
 	}
-	let timer = app.ui.after(span, |app: &mut Tern| {
-		end_motion(app);
-		app.render();
+	let stage_root = app.stage.root;
+	let timer = app.ui.after_for(stage_root, span, |doc| {
+		super::defer(doc, |app| {
+			end_motion(app);
+			app.render();
+		});
 	});
 	// A retargeted motion's lifted pane that no longer moves comes down.
 	for &root in was.iter().filter(|r| !lifted.contains(r)) {
@@ -3384,7 +2829,7 @@ fn present(app: &Tern, motion: Option<&Motion>, paths: &mut Paths, size: Size) {
 /// follows its size ([`fit`]). Returns the travel and how long it plays
 /// (ms).
 fn travel(
-	ui: &mut stencil_ui::Ui<Tern>,
+	doc: &mut Document,
 	root: NodeId,
 	path: &Path,
 	spring: SpringParams,
@@ -3420,8 +2865,8 @@ fn travel(
 	keys.push(frame(target));
 	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 	let ms = n as f64 / SAMPLE_HZ * 1000.0;
-	let anim = ui.animate(root, frames(keys), timing(ms, TimingFunction::Linear, Fill::Forwards));
-	(Travel { anim, to, x0, v0: path.v, start: ui.now, spring }, ms)
+	let anim = doc.animate(root, frames(keys), timing(ms, TimingFunction::Linear, Fill::Forwards));
+	(Travel { anim, to, x0, v0: path.v, start: doc.now, spring }, ms)
 }
 
 /// Starts the tab switch's [`Slide`] that [`sync`] set up: the tab leaving
@@ -3477,17 +2922,17 @@ fn start_slide(app: &mut Tern) {
 	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 	let ms = samples as f64 / SAMPLE_HZ * 1000.0;
 	let t = timing(ms, TimingFunction::Linear, Fill::Both);
-	let go = |ui: &mut stencil_ui::Ui<Tern>, node: NodeId, base: f32| {
+	let go = |doc: &mut Document, node: NodeId, base: f32| {
 		let at = |x: &f64| Frame::new().set(Property::Transform, translate(f64::from(base) + x, 0.0));
-		ui.animate(node, frames(curve.iter().map(at)), t)
+		doc.animate(node, frames(curve.iter().map(at)), t)
 	};
 	// A card wears its plane's zoom as its transform: it slides by its
 	// `translate`, which carries that along.
-	let go_card = |ui: &mut stencil_ui::Ui<Tern>, node: NodeId, base: f32| {
+	let go_card = |doc: &mut Document, node: NodeId, base: f32| {
 		let at = |x: &f64| {
 			Frame::new().set(Property::Translate, format!("{} 0px", px(f64::from(base) + x)))
 		};
-		ui.animate(node, frames(curve.iter().map(at)), t)
+		doc.animate(node, frames(curve.iter().map(at)), t)
 	};
 	let mut anims =
 		Vec::with_capacity(leaving.len() + coming.len() + leaving_cards.len() + coming_cards.len());
@@ -3511,10 +2956,13 @@ fn start_slide(app: &mut Tern) {
 		radii:  InsetRect::SQUARE,
 	};
 	app.ui.style(app.stage.root).set(Property::ClipPath, clip);
-	let timer = app.ui.after(ms, |app: &mut Tern| {
-		end_motion(app);
-		super::files::land(app);
-		app.render();
+	let stage_root = app.stage.root;
+	let timer = app.ui.after_for(stage_root, ms, |doc| {
+		super::defer(doc, |app| {
+			end_motion(app);
+			super::files::land(app);
+			app.render();
+		});
 	});
 	if let Some(motion) = &mut app.stage.motion {
 		motion.anims = anims;
@@ -3533,7 +2981,7 @@ fn start_slide(app: &mut Tern) {
 /// way lands first, the panes setting off from where it showed them (a
 /// slide turning around); [`end_motion`] lands this one.
 pub fn resize_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
-	let now = app.ui.rect(app.stage.root);
+	let now = app.ui.rect(app.stage.root).raw();
 	if was == now {
 		return;
 	}
@@ -3599,6 +3047,29 @@ impl Ripple {
 	}
 }
 
+/// Per-pane effect timers stored on `.tn-pane`.
+#[derive(Default)]
+struct PaneEffects {
+	ripple: Option<TimerId>,
+	finish: Option<TimerId>,
+}
+
+fn set_ripple_timer(doc: &mut stencil_ui::Document, root: NodeId, timer: Option<TimerId>) {
+	if let Some(effects) = doc.state_mut::<PaneEffects>(root) {
+		effects.ripple = timer;
+	} else if let Some(t) = timer {
+		doc.set_state(root, PaneEffects { ripple: Some(t), finish: None });
+	}
+}
+
+fn set_finish_timer(doc: &mut stencil_ui::Document, root: NodeId, timer: Option<TimerId>) {
+	if let Some(effects) = doc.state_mut::<PaneEffects>(root) {
+		effects.finish = timer;
+	} else if let Some(t) = timer {
+		doc.set_state(root, PaneEffects { ripple: None, finish: Some(t) });
+	}
+}
+
 /// Ripples `view`'s terminal from viewport point `at` (`None`: the body's
 /// middle) for `kind` as hard as `ripples` lets it, restarting one under
 /// way; a bell also flashes the pane's edge, the whole of it in a pane with
@@ -3606,93 +3077,115 @@ impl Ripple {
 /// [`Ripples::Subtle`] adds `.rip-soft`; one timer takes classes and center
 /// away. A bell below [`Ripples::Full`] is the flash alone.
 fn ripple(
-	ui: &mut stencil_ui::Ui<Tern>,
-	view: &mut PaneView,
+	doc: &mut stencil_ui::Document,
+	view: &PaneView,
 	kind: Ripple,
 	at: Option<Vec2>,
 	ripples: Ripples,
 ) {
-	if let Some(timer) = view.ripple.take() {
-		ui.cancel_timer(timer);
-		end_ripple(ui, view);
-		// The classes come back on a fresh style, so their runs restart.
-		ui.flush();
-	}
-	if kind == Ripple::Bell {
-		ui.add_class(view.root, "bell");
-	}
-	let distort = match ripples {
-		Ripples::Off => false,
-		Ripples::Subtle => kind == Ripple::Drop,
-		Ripples::Full => true,
-	};
-	if distort && view.body.grid().is_some() {
-		let b = ui.rect(view.inner);
-		let at = at.unwrap_or_else(|| b.center());
-		ui.style(view.inner)
-			.var("--tn-rx", Length::Px(at.x - b.x))
-			.var("--tn-ry", Length::Px(at.y - b.y));
-		ui.add_class(view.inner, kind.class());
-		ui.toggle_class(view.inner, "rip-soft", ripples == Ripples::Subtle);
-	}
-	let id = view.id;
+	let root = view.root;
+	let inner = view.inner;
+	let has_grid = view.body.grid_handle().is_some();
+	let restarting = doc
+		.state::<PaneEffects>(root)
+		.and_then(|e| e.ripple)
+		.is_some();
+	end_ripple(doc, root, inner);
+	let distort = has_grid
+		&& match ripples {
+			Ripples::Off => false,
+			Ripples::Subtle => kind == Ripple::Drop,
+			Ripples::Full => true,
+		};
 	let ms = if distort { kind.ms() } else { FLASH_MS };
-	view.ripple = Some(ui.after(ms, move |app: &mut Tern| {
-		let Tern { ui, stage, .. } = app;
-		if let Some(view) = stage.pane_mut(id) {
-			view.ripple = None;
-			end_ripple(ui, view);
+	let apply = move |doc: &mut stencil_ui::Document| {
+		if kind == Ripple::Bell {
+			doc.add_class(root, "bell");
 		}
-	}));
+		if distort {
+			let b = doc.rect(inner).raw();
+			let at = at.unwrap_or_else(|| b.center());
+			doc.style(inner)
+				.var("--tn-rx", Length::Px(at.x - b.x))
+				.var("--tn-ry", Length::Px(at.y - b.y));
+			doc.add_class(inner, kind.class());
+			doc.toggle_class(inner, "rip-soft", ripples == Ripples::Subtle);
+		}
+		let timer = doc.after_for(root, ms, move |doc| {
+			end_ripple(doc, root, inner);
+		});
+		set_ripple_timer(doc, root, Some(timer));
+	};
+	if restarting {
+		// Defer one turn so the removed classes settle before re-adding them.
+		let timer = doc.after_for(root, 0.0, apply);
+		set_ripple_timer(doc, root, Some(timer));
+	} else {
+		apply(doc);
+	}
 }
 
 /// Makes `button`, the close button ending a browser or file block's own
 /// toolbar (`.tn-bar-x`), close block `id` at once, as the header's does;
 /// where the pane wears its header the toolbar's button hides (stage.css).
-fn closes(ui: &mut stencil_ui::Ui<Tern>, button: NodeId, id: u64) {
-	ui.add_class(button, "tn-bar-x");
-	ui.on(button, EventKind::PointerDown, |_app: &mut Tern, ev| ev.stop());
-	ui.on(button, EventKind::Click, move |app: &mut Tern, _| {
-		super::guard::close(app, super::guard::Target::Pane(id));
+pub(super) fn closes(doc: &mut Document, button: NodeId, id: u64) {
+	doc.add_class(button, "tn-bar-x");
+	doc.on_event(button, EventKind::PointerDown, |_, ev| ev.stop());
+	doc.on_event(button, EventKind::Click, move |doc, _| {
+		super::defer(doc, move |app| {
+			super::guard::close(app, super::guard::Target::Pane(id));
+		});
 	});
 }
 
-/// Closes `view`'s edge ring: its agent finished a turn (stage.css
+/// Closes `root`'s edge ring: its agent finished a turn (stage.css
 /// `.tn-pane.finished`), restarting one under way; a timer takes it away.
-fn finish(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView) {
-	if view.finish.is_some() {
-		end_finish(ui, view);
-		// The class comes back on a fresh style, so its run restarts.
-		ui.flush();
-	}
-	ui.add_class(view.root, "finished");
-	let id = view.id;
-	view.finish = Some(ui.after(FINISH_MS, move |app: &mut Tern| {
-		let Tern { ui, stage, .. } = app;
-		if let Some(view) = stage.pane_mut(id) {
-			view.finish = None;
-			ui.remove_class(view.root, "finished");
-		}
-	}));
-}
-
-/// Takes `view`'s finished turn's ring away early.
-fn end_finish(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView) {
-	if let Some(timer) = view.finish.take() {
-		ui.cancel_timer(timer);
-		ui.remove_class(view.root, "finished");
+fn finish(doc: &mut stencil_ui::Document, root: NodeId) {
+	let restarting = doc
+		.state::<PaneEffects>(root)
+		.and_then(|e| e.finish)
+		.is_some();
+	end_finish(doc, root);
+	let apply = move |doc: &mut stencil_ui::Document| {
+		doc.add_class(root, "finished");
+		let timer = doc.after_for(root, FINISH_MS, move |doc| {
+			end_finish(doc, root);
+		});
+		set_finish_timer(doc, root, Some(timer));
+	};
+	if restarting {
+		// Defer one turn so the removed class settles before re-adding it.
+		let timer = doc.after_for(root, 0.0, apply);
+		set_finish_timer(doc, root, Some(timer));
+	} else {
+		apply(doc);
 	}
 }
 
-/// Takes `view`'s ripple and bell flash away.
-fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
-	ui.remove_class(view.root, "bell");
+/// Takes `root`'s finished turn's ring away early.
+fn end_finish(doc: &mut stencil_ui::Document, root: NodeId) {
+	if let Some(timer) = doc
+		.state_mut::<PaneEffects>(root)
+		.and_then(|e| e.finish.take())
+	{
+		doc.cancel_timer_for(root, timer);
+	}
+	doc.remove_class(root, "finished");
+}
+
+/// Takes `root`'s ripple and bell flash away.
+fn end_ripple(doc: &mut stencil_ui::Document, root: NodeId, inner: NodeId) {
+	if let Some(timer) = doc
+		.state_mut::<PaneEffects>(root)
+		.and_then(|e| e.ripple.take())
+	{
+		doc.cancel_timer_for(root, timer);
+	}
+	doc.remove_class(root, "bell");
 	for class in [Ripple::Bell.class(), Ripple::Drop.class(), "rip-soft"] {
-		ui.remove_class(view.inner, class);
+		doc.remove_class(inner, class);
 	}
-	ui.style(view.inner)
-		.clear_var("--tn-rx")
-		.clear_var("--tn-ry");
+	doc.style(inner).clear_var("--tn-rx").clear_var("--tn-ry");
 }
 
 /// Ripples pane `id`'s terminal from viewport point (`x`, `y`), where
@@ -3715,8 +3208,9 @@ pub fn end_motion(app: &mut Tern) {
 	let Some(motion) = app.stage.motion.take() else {
 		return;
 	};
+	let stage_root = app.stage.root();
 	if let Some(timer) = motion.timer {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(stage_root, timer);
 	}
 	for anim in motion.anims {
 		app.ui.anim_cancel(anim);
@@ -3739,51 +3233,78 @@ pub fn end_motion(app: &mut Tern) {
 /// `.edge-t`, `.edge-r` and `.foot`. A card's corners round there only,
 /// square between two panes (`style.css`), and the dock layout runs a pane's
 /// wash on down under the dock from the foot (`dock.css`).
-fn edges(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, at: Option<Rect>) {
+fn edges(doc: &mut Document, root: NodeId, at: Option<Rect>) {
 	let reach = |f: fn(Rect) -> bool| at.is_some_and(f);
-	ui.toggle_class(root, "edge-l", reach(|r| r.x < 1e-3));
-	ui.toggle_class(root, "edge-t", reach(|r| r.y < 1e-3));
-	ui.toggle_class(root, "edge-r", reach(|r| r.x + r.w > 1.0 - 1e-3));
-	ui.toggle_class(root, "foot", reach(|r| r.y + r.h > 1.0 - 1e-3));
+	doc.toggle_class(root, "edge-l", reach(|r| r.x < 1e-3));
+	doc.toggle_class(root, "edge-t", reach(|r| r.y < 1e-3));
+	doc.toggle_class(root, "edge-r", reach(|r| r.x + r.w > 1.0 - 1e-3));
+	doc.toggle_class(root, "foot", reach(|r| r.y + r.h > 1.0 - 1e-3));
 }
 
-/// Places the divider grips, rebuilding them when the set of splits
-/// changes (never mid-drag: the dragged grip keeps its pointer capture).
-fn sync_dividers(
-	app: &mut Tern,
-	dividers: &[crate::layout::Divider],
-	root: Option<&crate::layout::Node>,
-) {
-	let ids: Vec<u64> = dividers.iter().map(|d| d.split).collect();
-	let shown: Vec<u64> = app.stage.dividers.iter().map(|(id, _)| *id).collect();
-	let ui = &mut app.ui;
-	if ids != shown {
-		for (_, node) in app.stage.dividers.drain(..) {
-			ui.remove(node);
-		}
-		for d in dividers {
-			let split = d.split;
-			let r = ui!(ui, app.stage.root =>
-				<div class="tn-div" title={tr!("stage.stage.drag_to_resize_double_click_to_even")}
-					on:pointerdown={move |app: &mut Tern, ev| drag_start(app, split, ev)}
-					on:pointermove={drag_move}
-					on:pointerup={drag_end}
-					on:pointercancel={drag_end}
-					on:dblclick={move |app: &mut Tern, _| { app.session.set_ratio(split, 0.5, floor(app)); sync(app); }}/>
-			);
-			ui.add_class(r.root, if d.axis == Axis::Row { "row" } else { "col" });
-			// Its line and grab area straddle the panes' shared edge: a web
-			// page drawn above the window leaves them showing and in reach
-			// rather than going under a blurred still for that sliver.
-			ui.set_native_hole(r.root, true);
-			app.stage.dividers.push((split, r.root));
-		}
+/// Every split owns its grip, including pointer capture and motion. The
+/// adjacent pane mounts and departing ghosts aren't part of this key scope.
+fn sync_dividers(app: &mut Tern, dividers: &[Divider], root: Option<&Node>) {
+	let stage = app.stage.root;
+	if let Some(drag) = &app.stage.drag
+		&& !dividers.iter().any(|d| d.split == drag.split)
+	{
+		app.stage.drag = None;
+		app.ui.remove_class(stage, "sizing");
 	}
-	for d in dividers {
-		let Some(&(_, node)) = app.stage.dividers.iter().find(|(id, _)| *id == d.split) else {
-			continue;
-		};
-		let at = d.at(root.and_then(|r| r.ratio(d.split)).unwrap_or(0.5)) * 100.0;
+	let grips = dividers
+		.iter()
+		.map(|d| (*d, root.and_then(|r| r.ratio(d.split)).unwrap_or(0.5)));
+	ui!(patch &mut app.ui, stage =>
+		<div>
+			for (d, ratio) in grips, key = d.split {
+				<Grip props={(d, ratio)} memo={(d, ratio, stencil_i18n::revision())}/>
+			}
+		</div>
+	);
+}
+
+struct Grip;
+
+impl RetainedComponent for Grip {
+	type Action = std::convert::Infallible;
+	type Props<'a> = (Divider, f32);
+	type State = Divider;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: (Divider, f32)) -> (NodeId, Divider) {
+		let node = doc.create(Tag::Div);
+		doc.append(parent, node);
+		// Web pages leave the grip's sliver live instead of blurring it.
+		doc.set_native_hole(node, true);
+		let mut divider = props.0;
+		Self::patch(doc, node, &mut divider, props);
+		(node, divider)
+	}
+
+	fn patch(doc: &mut Document, node: NodeId, divider: &mut Divider, (d, ratio): (Divider, f32)) {
+		*divider = d;
+		let split = d.split;
+		ui!(patch doc, node =>
+			<div class="tn-div" class:row={d.axis == Axis::Row} class:col={d.axis == Axis::Column}
+				title={tr!("stage.stage.drag_to_resize_double_click_to_even")}
+				on:pointerdown={|doc, ev| {
+					ev.prevent();
+					ev.stop();
+					let current = ev.current;
+					doc.set_pointer_capture(current);
+					super::defer(doc, move |app| drag_start(app, current));
+				}}
+				on:pointermove={|doc, ev| {
+					let (x, y) = (ev.x, ev.y);
+					super::defer(doc, move |app| drag_move(app, x, y));
+				}}
+				on:pointerup={|doc, ev| release_grip(doc, ev)}
+				on:pointercancel={|doc, ev| release_grip(doc, ev)}
+				on:dblclick={move |doc, _| super::defer(doc, move |app| {
+					app.session.set_ratio(split, 0.5, floor(app));
+					app.render_screens();
+				})}/>
+		);
+		let at = d.at(ratio) * 100.0;
 		let a = d.area;
 		let style = match d.axis {
 			Axis::Row => InlineStyle::new()
@@ -3795,8 +3316,13 @@ fn sync_dividers(
 				.with(Property::Left, Length::Percent(a.x * 100.0))
 				.with(Property::Width, Length::Percent(a.w * 100.0)),
 		};
-		ui.set_style(node, style);
+		doc.set_style(node, style);
 	}
+}
+
+fn release_grip(doc: &mut Document, event: &mut Event) {
+	let current = event.current;
+	super::defer(doc, move |app| drag_end(app, current));
 }
 
 /// The smallest pane as a [`Floor`] of the stage at its last layout.
@@ -3814,7 +3340,8 @@ pub fn floor(app: &Tern) -> Floor {
 		.panes
 		.iter()
 		.filter(|v| tab.is_some_and(|t| t.root.contains(v.id)))
-		.map(|v| app.ui.box_size(v.bar).h)
+		.filter_map(|v| resolve(&app.ui, v.root, Slot::Header))
+		.map(|bar| app.ui.box_size(bar).h)
 		.fold(0.0, f32::max);
 	let gfx::Size { w, h } = app.ui.box_size(app.stage.root);
 	Floor::new(
@@ -3826,8 +3353,7 @@ pub fn floor(app: &Tern) -> Floor {
 /// Makes room for panes at their floor before their grids follow layout.
 pub fn fit_floor(app: &mut Tern) {
 	if app.session.fit(floor(app)) {
-		sync(app);
-		app.ui.flush();
+		app.render_screens();
 	}
 }
 
@@ -3841,9 +3367,14 @@ pub fn fit_floor(app: &mut Tern) {
 pub fn measured(app: &Tern) -> Option<Cell> {
 	app.session
 		.focus_id()
-		.and_then(|id| app.stage.grid(id))
+		.and_then(|id| app.stage.grid(&app.ui, id))
 		.and_then(Grid::cell)
-		.or_else(|| app.stage.panes.iter().find_map(|v| v.body.grid()?.cell()))
+		.or_else(|| {
+			app.stage
+				.panes
+				.iter()
+				.find_map(|v| v.body.grid(&app.ui)?.cell())
+		})
 }
 
 /// The terminal cell (width, height px) a grid measured ([`measured`]).
@@ -3851,38 +3382,40 @@ pub fn cell(app: &Tern) -> Option<Size> {
 	measured(app).map(Cell::size)
 }
 
-/// Starts dragging split `split`'s divider.
-fn drag_start(app: &mut Tern, split: u64, ev: &mut Event) {
-	let divider = app.session.tab().and_then(|t| {
-		let (_, dividers) = t.root.layout(crate::layout::FULL);
-		dividers.into_iter().find(|d| d.split == split)
-	});
-	let Some(d) = divider else {
+/// Start from the split geometry displayed when the pointer took the grip.
+fn drag_start(app: &mut Tern, current: NodeId) {
+	let Some(d) = app.ui.component_state::<Grip>(current).copied() else {
 		return;
 	};
-	ev.prevent();
-	ev.stop();
-	app.ui.set_pointer_capture(ev.current);
-	app.ui.add_class(ev.current, "dragging");
+	// During a lagged tab switch the old tab can still be on screen.
+	if app
+		.session
+		.tab()
+		.and_then(|tab| tab.root.ratio(d.split))
+		.is_none()
+	{
+		return;
+	}
+	app.ui.add_class(current, "dragging");
 	// `.sizing`: the panes' grid sizes show while it drags (stage.css).
 	app.ui.add_class(app.stage.root, "sizing");
-	app.stage.drag = Some(Drag { split, axis: d.axis, area: d.area, to: None });
+	app.stage.drag = Some(Drag { split: d.split, axis: d.axis, area: d.area, to: None });
 }
 
 /// Follows the pointer with the dragged divider: notes the ratio for the
 /// next frame ([`drag_apply`]). Reads the stage's box as last laid out, so
 /// the moves queued between frames lay nothing out.
-fn drag_move(app: &mut Tern, ev: &mut Event) {
+fn drag_move(app: &mut Tern, x: f32, y: f32) {
 	let Some(d) = app.stage.drag.as_mut() else {
 		return;
 	};
-	let r = app.ui.rect_now(app.stage.root);
+	let r = app.ui.rect_now(app.stage.root).raw();
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return;
 	}
 	d.to = Some(match d.axis {
-		Axis::Row => ((ev.x - r.x) / r.w - d.area.x) / d.area.w,
-		Axis::Column => ((ev.y - r.y) / r.h - d.area.y) / d.area.h,
+		Axis::Row => ((x - r.x) / r.w - d.area.x) / d.area.w,
+		Axis::Column => ((y - r.y) / r.h - d.area.y) / d.area.h,
 	});
 }
 
@@ -3897,16 +3430,16 @@ fn drag_apply(app: &mut Tern) {
 		return;
 	};
 	app.session.set_ratio(split, ratio, floor(app));
-	sync(app);
+	app.render_screens();
 }
 
 /// Ends a divider drag (released or canceled) where the pointer last took
 /// it.
-fn drag_end(app: &mut Tern, ev: &mut Event) {
+fn drag_end(app: &mut Tern, current: NodeId) {
 	// Still dragging: the last move lands without the arrangement's motion.
 	drag_apply(app);
 	if app.stage.drag.take().is_some() {
-		app.ui.remove_class(ev.current, "dragging");
+		app.ui.remove_class(current, "dragging");
 		app.ui.remove_class(app.stage.root, "sizing");
 		app.render();
 	}
@@ -3919,18 +3452,10 @@ pub fn sync_heads(app: &mut Tern) {
 	let _span = tracing::trace_span!("pane_heads").entered();
 	let Tern { ui, stage, .. } = app;
 	for view in &mut stage.panes {
-		let Some(facts) = view.body.file().map(FileView::summary) else {
+		let Some((_, facts)) = view.body.head(ui) else {
 			continue;
 		};
-		let Some(file) = view.head.as_mut().and_then(|h| h.file.as_mut()) else {
-			continue;
-		};
-		if file.facts != facts {
-			if let Some(bar) = view.body.file_mut() {
-				bar.set_facts(ui, &facts);
-			}
-			file.facts = facts;
-		}
+		view.body.show_facts(ui, &facts);
 	}
 }
 
@@ -3958,7 +3483,7 @@ fn composer_place<P>(shown: bool, place: impl FnOnce() -> P) -> Option<P> {
 /// `place` names it unless the title already says it (a `lone` pane's
 /// hidden title says nothing), and the directory's `git` part.
 fn sync_head(
-	ui: &mut stencil_ui::Ui<Tern>,
+	ui: &mut Document,
 	view: &mut PaneView,
 	pane: &Pane,
 	place: &Place,
@@ -3975,16 +3500,20 @@ fn sync_head(
 	// A browser block's header names its site where a shell's names its
 	// directory.
 	let web = pane.page();
+	let (saving, facts) = view.body.head(ui).unwrap_or_default();
+	if pane.file().is_some() {
+		view.body.show_facts(ui, &facts);
+	}
 	let file = pane.file().map(|b| FileHead {
-		dirty:   b.dirty,
+		dirty: b.dirty,
 		preview: b.preview,
-		saving:  view.body.file().is_some_and(FileView::saving),
-		facts:   view.body.file().map_or_default(FileView::summary),
-		icon:    b.glyph().icon(),
+		saving,
+		icon: b.glyph().icon(),
 	});
 	// The process table and Carly have no directory to name; a file block's
 	// toolbar names its location, a git block's its branch, a SQLite block's
 	// its database.
+	let site = web.map(|page| page.site());
 	let (cwd, path) = if pane.file().is_some()
 		|| pane.procs().is_some()
 		|| pane.screen().is_some()
@@ -3995,12 +3524,11 @@ fn sync_head(
 		|| pane.profile().is_some()
 		|| pane.disasm().is_some()
 	{
-		(String::new(), String::new())
-	} else if let Some(web) = web {
-		let site = web.site();
-		(site.clone(), site)
+		("", "")
+	} else if let Some(site) = site.as_deref() {
+		(site, site)
 	} else {
-		(place.label.clone(), place.path.clone())
+		(place.label.as_str(), place.path.as_str())
 	};
 	let head = Head {
 		title: if studio {
@@ -4025,20 +3553,6 @@ fn sync_head(
 		git: git.filter(|_| pane.body.is_program()),
 		file,
 	};
-	if view.head.as_ref() == Some(&head) {
-		return;
-	}
-	if let Some(icon) = head.file.as_ref().map(|f| f.icon)
-		&& view
-			.head
-			.as_ref()
-			.and_then(|h| h.file.as_ref())
-			.map(|f| f.icon)
-			!= Some(icon)
-	{
-		ui.clear_children(view.glyph);
-		Component::<Tern>::mount(icon, ui, view.glyph);
-	}
 	ui.toggle_class(view.root, "agent", head.agent);
 	let label = match &head.file {
 		Some(f) if f.dirty => tr!("stage.stage.file_block_edited", head_title = head.title.as_str()),
@@ -4065,201 +3579,234 @@ fn sync_head(
 		None => tr!("stage.stage.shell_block").into_owned(),
 	};
 	ui.set_attr(view.root, "aria-label", label);
-	ui.toggle_class(view.title, "preview", head.file.as_ref().is_some_and(|f| f.preview));
-	ui.set_text(view.title, &head.title);
-	if let Some(f) = head.file.as_ref().filter(|f| f.dirty || f.saving) {
-		let dot = ui!(ui, view.title => <span class="tn-dirty" role="img"/>).root;
-		ui.toggle_class(dot, "saving", f.saving);
-		ui.set_attr(
-			dot,
-			"aria-label",
-			if f.saving {
-				tr!("stage.stage.saving")
-			} else {
-				tr!("stage.stage.edited")
-			},
-		);
-		ui.set_attr(
-			dot,
-			"title",
-			if f.saving {
-				tr!("stage.stage.saving_progress")
-			} else {
-				tr!("stage.stage.unsaved_changes")
-			},
-		);
+	let bar = resolve(ui, view.root, Slot::Header).expect("pane header");
+	let glyph = patch_header(ui, bar, view.id, &head);
+	if let Some(file) = &head.file {
+		patch_glyph(ui, glyph, file.icon);
 	}
-	// The title hides in a lone pane's header; its name stays for hover and AT.
-	ui.set_attr(view.bar, "title", head.title.clone());
-	ui.set_attr(view.bar, "aria-label", head.title.clone());
+}
+
+/// An applied keymap is immutable. Keep its identity alive in the command
+/// memo so an allocator reusing an address can't retain stale shortcuts.
+#[derive(Clone)]
+struct Bindings(std::rc::Rc<super::keymap::Keymap>);
+
+impl PartialEq for Bindings {
+	fn eq(&self, other: &Self) -> bool {
+		std::rc::Rc::ptr_eq(&self.0, &other.0)
+	}
+}
+
+fn zoom_title(head: &Head<'_>) -> String {
+	match head.float {
+		Some(true) => {
+			tr!("stage.stage.restore_picture_in_picture", keys = Command::Zoom.shortcut().as_str())
+		},
+		Some(false) => {
+			tr!("stage.stage.expand_picture_in_picture", keys = Command::Zoom.shortcut().as_str())
+		},
+		None if head.zoomed => {
+			tr!("stage.stage.restore_pane", keys = Command::Zoom.shortcut().as_str())
+		},
+		None => Command::Zoom.title(),
+	}
+}
+
+fn patch_header(ui: &mut Document, bar: NodeId, id: u64, head: &Head<'_>) -> NodeId {
 	// A caption (`~/dir - zsh`, `~/dir: make - make`) already names it.
 	let said = !head.lone
 		&& (head.title == head.cwd
 			|| head
 				.title
-				.strip_prefix(head.cwd.as_str())
+				.strip_prefix(head.cwd)
 				.is_some_and(|rest| rest.starts_with(" - ") || rest.starts_with(": ")));
-	super::place::path(ui, view.cwd, if said { "" } else { head.cwd.as_str() });
-	ui.set_attr(view.cwd, "title", head.path.clone());
-	view.git.sync(ui, head.git.as_ref());
-	ui.toggle_class(view.git.root, "sep", !said);
-	// A file block's facts sit in its toolbar, before the mode control.
-	let size = if let Some(file) = &head.file {
-		if let Some(bar) = view.body.file_mut() {
-			bar.set_facts(ui, &file.facts);
-		}
-		String::new()
-	} else if head.size.0 > 0 {
+	let size = if head.file.is_none() && head.size.0 > 0 {
 		format!("{}×{}", head.size.0, head.size.1)
 	} else {
 		String::new()
 	};
-	ui.set_text(view.size, &size);
-	ui.clear_children(view.status);
-	if head.agent {
-		ui!(ui, view.status => <span class="tn-kind" title={tr!("stage.stage.agent_block_a")}><i:sparkle/>{tr!("stage.stage.agent")}</span>);
-	}
-	if head.busy {
-		StatusDot::new(DotState::Live)
-			.title(&tr!("stage.stage.running"))
-			.mount(ui, view.status);
+	let live = if head.busy {
+		HStatus::Busy
 	} else if let Some(status) = head.failed {
-		ui!(ui, view.status => <span class="tn-exit">{tr!(
-			"stage.stage.exit",
-			status = status,
-		)}</span>);
-	}
-	ui.clear_children(view.zoom);
-	let keys = Command::Zoom.shortcut();
-	let (icon, label, name) = match head.float {
-		Some(true) => (
-			stencil_tern_icons::Icon::Shrink,
-			tr!("stage.stage.restore_picture_in_picture", keys = AsRef::<str>::as_ref(&keys)),
-			tr!("stage.stage.restore_picture_in_picture_2"),
-		),
-		Some(false) => (
-			stencil_tern_icons::Icon::Expand,
-			tr!("stage.stage.expand_picture_in_picture", keys = AsRef::<str>::as_ref(&keys)),
-			tr!("stage.stage.expand_picture_in_picture_2"),
-		),
-		None if head.zoomed => (
-			stencil_tern_icons::Icon::Shrink,
-			tr!("stage.stage.restore_pane", keys = AsRef::<str>::as_ref(&keys),),
-			tr!("stage.stage.restore_pane_2"),
-		),
-		None => {
-			(stencil_tern_icons::Icon::Expand, Command::Zoom.title(), tr!("stage.stage.zoom_block"))
-		},
-	};
-	Component::<Tern>::mount(icon, ui, view.zoom);
-	ui.set_attr(view.zoom, "title", label);
-	ui.set_attr(view.zoom, "aria-label", name);
-	ui.toggle_class(view.zoom, "on", head.zoomed || head.float == Some(true));
-	ui.clear_children(view.pipb);
-	let pip = Command::Pip.shortcut();
-	let (icon, label, name) = if head.float.is_some() {
-		(
-			stencil_tern_icons::Icon::PipExit,
-			tr!("stage.stage.return_to_split", pip = AsRef::<str>::as_ref(&pip),),
-			tr!("stage.stage.return_to_split_2"),
-		)
+		HStatus::Failed(status)
 	} else {
-		(stencil_tern_icons::Icon::Pip, Command::Pip.title(), tr!("stage.stage.picture_in_picture"))
+		HStatus::None
 	};
-	Component::<Tern>::mount(icon, ui, view.pipb);
-	ui.set_attr(view.pipb, "title", label);
-	ui.set_attr(view.pipb, "aria-label", name);
-	view.head = Some(head);
+	let bindings = Bindings(super::keymap::current());
+	let locale = stencil_i18n::revision();
+	let restore = head.float.unwrap_or(head.zoomed);
+	let floating = head.float.is_some();
+	let preview = head.file.as_ref().is_some_and(|f| f.preview);
+	let dot = head.file.as_ref().filter(|f| f.dirty || f.saving);
+	let mut glyph = NodeId::default();
+	let mut cwd = NodeId::default();
+	let mut git = NodeId::default();
+	ui!(patch ui, bar =>
+		<header class="tn-head" title={head.title.as_str()} aria-label={head.title.as_str()}
+			on:dblclick={move |doc, _| super::defer(doc, move |app| head_double_click(app, id))}
+			on:pointerdown={move |doc, ev| {
+				head_claim(doc, ev);
+				let mut cloned = ev.clone();
+				super::defer(doc, move |app| head_press(app, id, &mut cloned));
+			}}>
+			<span ref={&mut glyph} class="tn-glyph" aria-hidden="true"/>
+			<span class="tn-st" memo={(head.agent, live, locale)}>
+				if head.agent {
+					<span class="tn-kind" title={tr!("stage.stage.agent_block_a")}>
+						<i:sparkle/>{tr!("stage.stage.agent")}
+					</span>
+				}
+				match live {
+					HStatus::Busy => {
+						<StatusDot state={DotState::Live} title={tr!("stage.stage.running").as_ref()}/>
+					},
+					HStatus::Failed(code) => {
+						<span class="tn-exit">{tr!("stage.stage.exit", status = code)}</span>
+					},
+					HStatus::None => {},
+				}
+			</span>
+			<span class="tn-title" class:preview={preview}>
+				{head.title.as_str()}
+				if let Some(f) = dot {
+					<span class="tn-dirty" class:saving={f.saving} role="img"
+						aria-label={if f.saving { tr!("stage.stage.saving") } else { tr!("stage.stage.edited") }}
+						title={if f.saving { tr!("stage.stage.saving_progress") } else { tr!("stage.stage.unsaved_changes") }}/>
+				}
+			</span>
+			<span ref={&mut cwd} class="tn-cwd" title={head.path}/>
+			<span ref={&mut git} class="tn-git" class:sep={!said}/>
+			<span class="tn-sp"/>
+			<span class="tn-size">{size}</span>
+			<button class="icon-btn tn-hb tn-split" memo={(locale, bindings.clone())}
+				title={Command::SplitRight.title()} aria-label={tr!("stage.stage.split_right")}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={HeaderAction::Run(Command::SplitRight)}><i:split/></button>
+			<button class="icon-btn tn-hb tn-split" memo={(locale, bindings.clone())}
+				title={Command::SplitDown.title()} aria-label={tr!("stage.stage.split_down")}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={HeaderAction::Run(Command::SplitDown)}><i:split-down/></button>
+			<button class="icon-btn tn-hb tn-pipb" memo={(locale, bindings.clone(), floating)}
+				title={if floating {
+					tr!("stage.stage.return_to_split", pip = Command::Pip.shortcut().as_str())
+				} else { Command::Pip.title() }}
+				aria-label={if floating {
+					tr!("stage.stage.return_to_split_2")
+				} else { tr!("stage.stage.picture_in_picture") }}
+				data-tip-side="above" on:pointerdown={|_, ev| ev.stop()}
+				on:click={HeaderAction::Run(Command::Pip)}>
+				<i:{if floating { Icon::PipExit } else { Icon::Pip }}/>
+			</button>
+			<button class="icon-btn tn-hb tn-zoomb" class:on={restore}
+				memo={(locale, bindings.clone(), floating, restore)}
+				title={zoom_title(head)} aria-label={match head.float {
+					Some(true) => tr!("stage.stage.restore_picture_in_picture_2"),
+					Some(false) => tr!("stage.stage.expand_picture_in_picture_2"),
+					None if head.zoomed => tr!("stage.stage.restore_pane_2"),
+					None => tr!("stage.stage.zoom_block"),
+				}}
+				data-tip-side="above" on:pointerdown={|_, ev| ev.stop()}
+				on:click={HeaderAction::Run(Command::Zoom)}>
+				<i:{if restore { Icon::Shrink } else { Icon::Expand }}/>
+			</button>
+			<button class="icon-btn tn-hb tn-close" memo={(locale, bindings)}
+				title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}
+				on:pointerdown={|_, ev| ev.stop()}
+				on:click={HeaderAction::Close}><i:x/></button>
+		</header>
+	);
+	super::place::path(ui, cwd, if said { "" } else { head.cwd });
+	super::place::GitPart::mount(ui, git).sync(ui, head.git.as_ref());
+	glyph
+}
+
+/// One template owns the glyph, including updates from mounted factories.
+pub(super) fn patch_glyph(doc: &mut Document, glyph: NodeId, icon: Icon) {
+	ui!(patch doc, glyph =>
+		<span class="tn-glyph" aria-hidden="true"><i:{icon}/></span>
+	);
+}
+
+fn card_host(doc: &mut Document, inner: NodeId) -> NodeId {
+	ui!(retain doc, inner => <div class="tn-card-host"/>)
 }
 
 /// Syncs a pane's exit or error card (an exit's detail: where, as `place`
 /// names it). On the phone shell (`phone`) the scrollback stays at full
 /// contrast and the card is the exit line and recover bar instead
-/// ([`exit_bar`]).
-fn sync_card(
-	ui: &mut stencil_ui::Ui<Tern>,
-	view: &mut PaneView,
-	pane: &Pane,
-	place: &Place,
-	phone: bool,
-) {
-	let card = match (&pane.error, pane.exited) {
-		(Some(error), _) => Card::Error(error.clone(), pane.plugin.is_some()),
-		(None, Some(status)) => Card::Exited(status, place.label.clone()),
-		(None, None) => Card::None,
-	};
-	let ended = card != Card::None;
-	if phone && ended {
-		place_exit_line(ui, view, pane);
-	}
-	if view.shown.as_ref() == Some(&card) && ui.has_class(view.root, "ta-exited") == (phone && ended)
-	{
-		return;
-	}
-	ui.clear_children(view.card);
+/// ([`super::term_run::exit_card`]).
+fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, phone: bool) {
+	let ended = pane.error.is_some() || pane.exited.is_some();
 	ui.toggle_class(view.root, "ended", ended);
 	ui.toggle_class(view.root, "ta-exited", phone && ended);
-	if phone && ended {
-		exit_bar(ui, view, pane, &card);
-		place_exit_line(ui, view, pane);
-		view.shown = Some(card);
-		return;
-	}
 	let id = view.id;
-	let (title, detail, retry) = match &card {
-		Card::None => {
-			view.shown = Some(card);
-			return;
-		},
-		Card::Exited(status, cwd) => (
-			tr!("stage.stage.shell_exited_with_code", status = *status,),
-			cwd.clone(),
-			tr!("stage.stage.restart"),
-		),
-		Card::Error(error, block) => (
-			if *block {
-				tr!("stage.stage.could_not_start_block").into_owned()
+	let host = card_host(ui, view.inner);
+	let desktop = if phone {
+		None
+	} else if let Some(error) = &pane.error {
+		Some((
+			if pane.plugin.is_some() {
+				tr!("stage.stage.could_not_start_block")
 			} else {
-				tr!("stage.stage.could_not_start_shell").into_owned()
+				tr!("stage.stage.could_not_start_shell")
 			},
-			error.clone(),
+			error.as_str(),
 			tr!("stage.stage.retry"),
-		),
+		))
+	} else {
+		pane.exited.map(|status| {
+			(
+				std::borrow::Cow::Owned(tr!("stage.stage.shell_exited_with_code", status = status)),
+				place.label.as_str(),
+				tr!("stage.stage.restart"),
+			)
+		})
 	};
-	ui!(ui, view.card =>
-		<div class="tn-card" role="alert">
-			<span class="tn-card-ic"><i:warn/></span>
-			<div class="tn-card-t">{title}</div>
-			<div class="tn-card-s">{detail}</div>
-			<div class="tn-card-row">
-				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.retry(id); app.render(); }}>
-					<i:refresh/>{retry}<Kbds keys={&["↵"]}/>
-				</button>
-				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}>
-					{tr!("stage.stage.close")}<Kbds keys={&Command::ClosePane.keys()}/>
-				</button>
-			</div>
+	// A phone exit owns its timestamp and entrance animation. Keep the
+	// renderer alive until a different exit replaces it or the pane restarts.
+	let exit = (phone && ended).then(|| (pane.exited, pane.error.clone()));
+	let mut phone_slot = None;
+	ui!(patch ui, host =>
+		<div class="tn-card-host">
+			for key in exit.into_iter(), key = key {
+				<div ref={&mut phone_slot} style="display:contents"/>
+			}
+			if let Some((title, detail, retry)) = desktop {
+				<div class="tn-card" role="alert">
+					<span class="tn-card-ic"><i:warn/></span>
+					<div class="tn-card-t">{title}</div>
+					<div class="tn-card-s">{detail}</div>
+					<div class="tn-card-row">
+						<button class="btn sm" on:click={move |doc, _| super::defer(doc, move |app| {
+							app.session.retry(id);
+							app.render();
+						})}>
+							<i:refresh/>{retry}<Kbds keys={&["↵"]}/>
+						</button>
+						<button class="btn sm quiet" on:click={move |doc, _| super::defer(doc, move |app| {
+							super::guard::close(app, super::guard::Target::Pane(id));
+						})}>
+							{tr!("stage.stage.close")}<Kbds keys={&Command::ClosePane.keys()}/>
+						</button>
+					</div>
+				</div>
+			}
 		</div>
 	);
-	view.shown = Some(card);
-}
-
-/// The phone's exit line and recover bar for `card` in pane `view`'s card
-/// host ([`super::term_run::exit_card`]).
-fn exit_bar(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView, pane: &Pane, card: &Card) {
-	let error = match card {
-		Card::Error(error, _) => Some(error.as_str()),
-		Card::Exited(..) | Card::None => None,
-	};
-	super::term_run::exit_card(ui, view.card, view.id, pane, error);
+	if let Some(slot) = phone_slot {
+		if ui.children(slot).is_empty() {
+			super::term_run::exit_card(ui, slot, id, pane, pane.error.as_deref());
+		}
+		place_exit_line(ui, view, pane, slot);
+	}
 }
 
 /// Puts the phone's exit line on the row where the ended screen's cursor
 /// stopped, just under the shell's last words; with no cursor in sight it
 /// sits low, over the recover bar (`.low`).
-fn place_exit_line(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
+fn place_exit_line(ui: &mut Document, view: &PaneView, pane: &Pane, slot: NodeId) {
 	let Some(line) = ui
-		.children(view.card)
+		.children(slot)
 		.first()
 		.copied()
 		.filter(|&n| ui.has_class(n, "ta-exit-line"))
@@ -4273,9 +3820,9 @@ fn place_exit_line(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pa
 		// Under the row the cursor stopped on, which the shell's last prompt
 		// may hold.
 		.map(|(row, _)| row.saturating_add(1));
-	let origin = ui.rect(view.root).y;
+	let origin = ui.rect(view.root).raw().y;
 	let top = row
-		.zip(view.body.grid_mut())
+		.zip(view.body.grid(ui))
 		.and_then(|(row, grid)| grid.cell_rect(ui, row, 0, 1))
 		.map(|cell| cell.y - origin);
 	ui.toggle_class(line, "low", top.is_none());
@@ -4303,60 +3850,46 @@ fn wait_of(session: &Session, id: u64) -> Option<Wait> {
 /// Syncs what a pane waits on from its host (`.tn-wait`): placeholder lines
 /// where its screen has not come, and a chip naming the work. Both show
 /// after a beat (`stage.css`), so a quick answer never flashes them.
-fn sync_wait(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, wait: Option<Wait>) {
-	if view.waited == wait {
-		return;
-	}
-	ui.clear_children(view.wait);
-	if let Some(w) = &wait {
-		if w.screen {
-			ui!(ui, view.wait =>
-				<div class="tn-wait-sk" aria-hidden="true">
-					<span class="sk"/><span class="sk"/><span class="sk"/>
-					<span class="sk"/><span class="sk"/><span class="sk"/>
-				</div>
-			);
-		}
+fn sync_wait(doc: &mut Document, inner: NodeId, wait: Option<Wait>) {
+	let wait = wait.map(|w| {
 		let say = if w.link {
 			tr!("stage.stage.reconnecting_to", w_host = w.host.as_str())
 		} else {
 			tr!("stage.stage.loading_from", w_host = w.host.as_str())
 		};
-		let chip = ui!(ui, view.wait =>
-			<div class="tn-wait-chip" role="status" title={say.clone()}>
-				<span class="tn-hdot busy" aria-hidden="true"/>
-				<span class="tn-wait-say">{say}</span>
-			</div>
-		)
-		.root;
-		// The phone says a lost link in its own words (`super::link`).
-		ui.toggle_class(chip, "link", w.link);
-	}
-	view.waited = wait;
+		(w, say)
+	});
+	ui!(retain doc, inner =>
+		<div class="tn-wait">
+			if let Some((w, say)) = wait {
+				if w.screen {
+					<div class="tn-wait-sk" aria-hidden="true">
+						<span class="sk"/><span class="sk"/><span class="sk"/>
+						<span class="sk"/><span class="sk"/><span class="sk"/>
+					</div>
+				}
+				<div class="tn-wait-chip" class:link={w.link} role="status" title={say.as_str()}>
+					<span class="tn-hdot busy" aria-hidden="true"/>
+					<span class="tn-wait-say">{say}</span>
+				</div>
+			}
+		</div>
+	);
 }
 
 /// Syncs a pane's program status or legacy progress bar.
-fn sync_progress(
-	ui: &mut stencil_ui::Ui<Tern>,
-	view: &mut PaneView,
-	progress: Option<(ProgressState, u8)>,
-) {
-	if view.prog == progress {
-		return;
-	}
-	view.prog = progress;
-	let bar = view.progress;
-	ui.toggle_class(bar, "on", progress.is_some());
+fn sync_progress(doc: &mut Document, inner: NodeId, progress: Option<(ProgressState, u8)>) {
 	let state = progress.map(|(s, _)| s);
-	ui.toggle_class(bar, "err", state == Some(ProgressState::Error));
-	ui.toggle_class(bar, "paused", state == Some(ProgressState::Paused));
-	ui.toggle_class(bar, "ind", state == Some(ProgressState::Indeterminate));
+	let bar = ui!(retain doc, inner =>
+		<div class="tn-prog" class:on={progress.is_some()} class:err={state == Some(ProgressState::Error)}
+			class:paused={state == Some(ProgressState::Paused)} class:ind={state == Some(ProgressState::Indeterminate)}/>
+	);
 	let width = match progress {
 		Some((ProgressState::Indeterminate, _)) => 30,
 		Some((_, percent)) => percent.min(100),
 		None => 0,
 	};
-	ui.style(bar)
+	doc.style(bar)
 		.set(Property::Width, Length::Percent(f32::from(width)));
 }
 
@@ -4374,7 +3907,7 @@ pub fn return_focus(app: &mut Tern, prev: Option<NodeId>) {
 			&& app.ui.is_attached(n)
 			&& !app.ui.has_class(n, "tv-input")
 			&& app.ui.closest(n, "[hidden]").is_none()
-			&& app.ui.rect(n).w > 0.0
+			&& app.ui.rect(n).raw().w > 0.0
 	});
 	match back {
 		Some(n) => stencil_kit::focus::focus(&mut app.ui, n),
@@ -4446,7 +3979,7 @@ pub fn focus_grid(app: &mut Tern) {
 				.closest(f, ".mdl-layer,[role='dialog'][aria-modal='true']")
 				.is_some())
 			&& (pane.is_none() || pane == mine)
-			&& app.ui.rect(f).w > 0.0
+			&& app.ui.rect(f).raw().w > 0.0
 	});
 	if held_elsewhere {
 		return;
@@ -4493,215 +4026,90 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
-	// A git block: its commit list takes the keys unless something in the
-	// block holds them.
-	if app.stage.git(id).is_some() {
-		super::git::focus(app, id);
+	// A registered block hands them to its view
+	// ([`super::block::Factory::focus`]).
+	if let Some(focus) = app.stage.mounted.factory(id).and_then(|f| f.focus) {
+		focus(app, id);
 		return;
 	}
 	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.file_mut(id) {
-		// A file block: its shown view takes the keys unless focus is
-		// already inside the block (its location field, find bar, a
-		// popover).
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.procs(id) {
-		// A task-manager block: its table takes the keys unless its filter
-		// (or anything else in it) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.screen(id) {
-		// A screen block: its display takes the keys (for its host, or
-		// Tern's own chords) unless its toolbar holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.sqlite(id) {
-		// A SQLite block: its area takes the keys unless something in the
-		// block (a field, the grid, its bar) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.notebook(id) {
-		// A notebook block: its cell list takes the keys (command mode)
-		// unless something in the block (an editor, the stdin field, its
-		// bar) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.board(id) {
-		// A board block: its cards take the keys unless something in the
-		// block (the inline editor, the filter, the details) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.canvas(id) {
-		// A canvas block: its canvas takes the keys unless something in the
-		// block (its text editor, its chrome) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.workplane(id) {
-		// A Workplane: its plane takes the keys unless its dispatcher holds
-		// them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.profiler(id) {
-		// A profile block: its graph takes the keys unless something in
-		// the block (the search, the functions sheet) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.disasm(id) {
-		// A disassembler block: its workspace takes the keys unless an
-		// inner input (modal, filter, REPL) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.chooser(id) {
-		// A chooser block: its filter takes the keys unless something in
-		// the block (the Settings link) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.search(id) {
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.explorer(id) {
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	if let Some(view) = stage.carly(id) {
-		// A Carly block: its field takes the keys unless something in the
-		// block (a disclosure, a bubble's selection) holds them.
-		if !view.holds_focus(ui) {
-			view.focus(ui);
-		}
-		return;
-	}
-	match stage.grid_mut(id) {
-		Some(grid) if !grid.focused(ui) => grid.focus(ui),
-		Some(_) => {},
-		// A browser block: its page takes the keys (natively), so no other
-		// pane's grid keeps them.
-		None => {
-			if ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")) {
-				ui.blur();
+	if let Some(handle) = stage.grid_handle(id) {
+		handle.with_grid(ui, |grid, doc| {
+			if !grid.focused(doc) {
+				grid.focus(doc);
 			}
-		},
+		});
+	} else if ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")) {
+		ui.blur();
 	}
 }
 
 /// Fits a frame once it is laid out ([`stencil_window::Doc::fit`]).
 ///
 /// Fits every visible pane's views and grid ([`super::surface::fit`]) and file
-/// block ([`super::file::fit`]); the tab bar shows a grid size that changed
-/// in the same frame.
+/// block ([`super::block::Factory::fit`]); the tab bar shows a grid size that
+/// changed in the same frame.
 ///
 /// Every grid finds its size first ([`super::surface::plan`]) and the
 /// terminals take theirs together ([`resize`]) before any pane draws: each
 /// rewraps its whole scrollback, so a frame resizing several panes (a
 /// window drag) waits for the slowest of them, not for all in turn.
 pub fn fit(app: &mut Tern) {
-	use std::hash::{Hash, Hasher};
-
 	let _span = tracing::trace_span!("stage_fit").entered();
+	let size = app.ui.box_size(app.stage.root);
+	if size != app.stage.last_size {
+		app.stage.last_size = size;
+		resized(app, size);
+	}
 	super::banners::place(app);
 	let visible = drawn(app);
 	let typed = typed_in(app, keyed(app));
 	let places = places_shown(app, shown(app));
 	let shown = super::surface::Cx::of(app, true);
-	let window_context = shown.fit_context();
-	let context = |pane: &Pane, run_code: bool| {
-		let mut hash = stencil_hash::hasher();
-		// Raw inputs to PaneCx: session.version covers git, pulls and profiles;
-		// the terminal key covers the surface title and paste mode.
-		(
-			window_context,
-			places,
-			typed == Some(pane.id),
-			run_code,
-			pane.term.is_some(),
-			&pane.dir.path,
-			&pane.dir.host,
-			&pane.title,
-			&pane.agent.command,
-			pane.commands.running.as_ref().map(|run| run.line.as_str()),
-		)
-			.hash(&mut hash);
-		hash.finish()
-	};
 	let mut asks = Vec::new();
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
-	let version = session.version;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let mut plans = Vec::new();
 	for view in &mut stage.panes {
-		let Some(grid) = view
+		let Some(handle) = view
 			.body
-			.grid_mut()
+			.grid_handle()
 			.filter(|_| visible_set.contains(&view.id))
 		else {
-			view.surfaces.clear_fit();
+			view.surfaces.request_fit();
 			continue;
 		};
 		let Some(pane) = session.pane(view.id) else {
-			view.surfaces.clear_fit();
+			view.surfaces.request_fit();
 			continue;
 		};
 		let Some(term) = pane.term.as_ref().or(pane.ended.as_ref()) else {
-			view.surfaces.clear_fit();
+			view.surfaces.request_fit();
 			continue;
 		};
-		let live = pane.term.is_some();
-		if view
-			.surfaces
-			.reuse_fit(ui, term, version, live, || context(pane, super::runs::here(session, view.id)))
-		{
-			continue;
+		let run_code = super::runs::here(session, view.id);
+		if let Some(planned) = view.surfaces.plan_visible(
+			ui,
+			handle,
+			term,
+			&shown,
+			view.id,
+			pane.term.is_some(),
+			typed == Some(view.id),
+			places,
+			run_code,
+		) {
+			plans.push((view.id, planned));
 		}
-		let planned = super::surface::plan(ui, grid, &view.surfaces, term, &shown, live);
-		plans.push((view.id, planned));
 	}
 	if !plans.is_empty() {
 		resize(session, &plans);
 	}
 	for view in &mut stage.panes {
-		let Some(grid) = view
+		let Some(handle) = view
 			.body
-			.grid_mut()
+			.grid_handle()
 			.filter(|_| visible_set.contains(&view.id))
 		else {
 			continue;
@@ -4724,53 +4132,46 @@ pub fn fit(app: &mut Tern) {
 			continue;
 		};
 		let focused = typed == Some(view.id);
-		if let Some((planned, place, run_code, tags, checkout)) = prep {
-			let caption = pane.label();
-			let me = super::surface::PaneCx {
-				id: view.id,
-				dir: pane.dir.path.clone(),
-				focused,
-				caption: &caption,
-				place: place.as_ref(),
-				run_code,
-				attach: super::surface::attaches(pane),
-				profile: &tags.profile,
-				pull: tags.pull.as_ref(),
-				git: tags.git.as_ref(),
-				checkout,
-			};
-			let context = context(pane, run_code);
-			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
-				let done = super::surface::finish(
-					ui,
-					grid,
-					&mut view.surfaces,
-					term,
-					&me,
-					&shown,
-					planned,
-					&mut asks,
-				);
-				resized |= done.resized;
-				if done.settled {
-					view.surfaces.record_fit(ui, term, version, context);
+		handle.with_grid(ui, |grid, doc| {
+			if let Some((planned, place, run_code, tags, checkout)) = prep {
+				let caption = pane.label();
+				let me = super::surface::PaneCx {
+					id: view.id,
+					dir: pane.dir.path.clone(),
+					focused,
+					caption: &caption,
+					place: place.as_ref(),
+					run_code,
+					attach: super::surface::attaches(pane),
+					profile: &tags.profile,
+					pull: tags.pull.as_ref(),
+					git: tags.git.as_ref(),
+					checkout,
+				};
+				if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
+					resized |= super::surface::finish(
+						doc,
+						grid,
+						&mut view.surfaces,
+						term,
+						&me,
+						&shown,
+						planned,
+						&mut asks,
+					);
 				}
 			}
-		}
-		super::tmux::fit(ui, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
+			super::tmux::fit(doc, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
+		});
 	}
 	super::surface::answer(app, asks);
 	fit_warm(app, &shown);
 	if resized {
 		super::tabbar::sync(app);
 	}
-	super::file::fit(app, &visible);
-	// The git blocks' file views fit as the file blocks' do.
-	for git in app.stage.gits_mut() {
-		git.editor.fit(&mut app.ui);
-	}
-	super::explorer::fit_all(app);
-	super::carly::block::fit(app);
+	super::quicklook::fit(app);
+	super::draft::fit(app);
+	app.stage.mounted.clone().fit(app, &visible);
 	// The composer as the frame laid it out, for the host's text system.
 	super::composer::publish(app);
 	// Then the typing held while an agent started goes into it.
@@ -4796,13 +4197,25 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 	stencil_thread::fan_out(Qos::Interactive, jobs, |(term, resize)| resize.apply(term));
 }
 
-/// Whether a visible pane has surface work to run on the next frame drawn.
+/// Whether a visible pane has surface work to run on the next frame drawn,
+/// or a pane's output waits to be pumped: a background parse worker starts
+/// a backlog between frames, and the tick pumps every frame while it holds
+/// ([`stencil_term::Terminal::backlogged`]), also before the worker's wake
+/// arrives. Terminals lent to their grids count as well.
 pub(super) fn frame_pending(app: &Tern) -> bool {
-	app.stage.panes.iter().any(|view| {
-		!view.surfaces.is_empty()
-			&& !app.ui.has_class(view.root, "off")
-			&& view.surfaces.frame_pending(&app.ui)
-	})
+	app.session.backlogged()
+		|| app.stage.panes.iter().any(|view| {
+			let lent = |slot: &TermSlot| {
+				slot
+					.try_borrow()
+					.is_ok_and(|term| term.as_ref().is_some_and(Terminal::backlogged))
+			};
+			view.body.term_slot().is_some_and(lent)
+				|| view.tmux.lent_any(lent)
+				|| (!view.surfaces.is_empty()
+					&& !app.ui.has_class(view.root, "off")
+					&& view.surfaces.frame_pending(&app.ui))
+		})
 }
 
 /// Advances the stage one tick; returns whether frames are needed.
@@ -4850,7 +4263,7 @@ pub fn tick(app: &mut Tern) -> bool {
 				ui.remove(cover.root);
 			}
 		}
-		let Some(grid) = view.body.grid_mut() else {
+		let Some(handle) = view.body.grid_handle() else {
 			continue;
 		};
 		// Remote panes echo predictively while their link is slow, never a
@@ -4863,52 +4276,57 @@ pub fn tick(app: &mut Tern) -> bool {
 			.pane_rtt(view.id)
 			.filter(|_| !password)
 			.map(|rtt| stencil_termview::predict::Echo { srtt: rtt.as_secs_f64() * 1000.0 });
-		grid.set_echo(echo);
-		// This window's own PTYs (headless runs) say nothing when a prompt
-		// starts; the daemon's panes wake the window ([`super::secure`]).
-		grid.set_password_input(ui, password);
-		let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
-		frames |= grid.tick(ui, term, window);
-		if let Some(pane) = session.pane_mut(view.id) {
-			let focused = typed == Some(view.id);
-			frames |= super::tmux::tick(ui, &mut view.tmux, pane, focused, window, &shown);
-		}
-		// A pane without a live terminal, one that never had a surface, or
-		// whose last one is dropped, has nothing to sync: its place, caption
-		// and directory are not worked out.
-		let Some(pane) = session.pane(view.id) else {
-			continue;
-		};
-		if pane
-			.term
-			.as_ref()
-			.is_none_or(|t| view.surfaces.is_empty() && t.screen().surfaces().is_empty())
-		{
-			continue;
-		}
-		let place = composer_place(places, || session.place(pane));
-		let run_code = super::runs::here(session, view.id);
-		let tags = session.chat_tags(view.id);
-		let checkout = session.shows_checkout(view.id);
-		if let Some(pane) = session.pane_mut(view.id) {
-			let caption = pane.label();
-			let me = super::surface::PaneCx {
-				id: view.id,
-				dir: pane.dir.path.clone(),
-				focused: typed == Some(view.id),
-				caption: &caption,
-				place: place.as_ref(),
-				run_code,
-				attach: super::surface::attaches(pane),
-				profile: &tags.profile,
-				pull: tags.pull.as_ref(),
-				git: tags.git.as_ref(),
-				checkout,
-			};
-			if let Some(term) = pane.term.as_mut() {
-				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);
+		handle.with_grid(ui, |grid, doc| {
+			grid.set_echo(echo);
+			// This window's own PTYs (headless runs) say nothing when a prompt
+			// starts; the daemon's panes wake the window ([`super::secure`]).
+			grid.set_password_input(doc, password);
+			let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
+			frames |= grid.tick(doc, term, window);
+			if let Some(pane) = session.pane_mut(view.id) {
+				let focused = typed == Some(view.id);
+				frames |= super::tmux::tick(doc, &mut view.tmux, pane, focused, window, &shown);
 			}
-		}
+			// A pane without a live terminal, one that never had a surface, or
+			// whose last one is dropped, has nothing to sync: its place, caption
+			// and directory are not worked out.
+			let surface_active = session.pane(view.id).is_some_and(|pane| {
+				pane
+					.term
+					.as_ref()
+					.is_some_and(|t| !view.surfaces.is_empty() || !t.screen().surfaces().is_empty())
+			});
+			if !surface_active {
+				return;
+			}
+			let Some(pane) = session.pane(view.id) else {
+				return;
+			};
+			let place = composer_place(places, || session.place(pane));
+			let run_code = super::runs::here(session, view.id);
+			let tags = session.chat_tags(view.id);
+			let checkout = session.shows_checkout(view.id);
+			if let Some(pane) = session.pane_mut(view.id) {
+				let caption = pane.label();
+				let me = super::surface::PaneCx {
+					id: view.id,
+					dir: pane.dir.path.clone(),
+					focused: typed == Some(view.id),
+					caption: &caption,
+					place: place.as_ref(),
+					run_code,
+					attach: super::surface::attaches(pane),
+					profile: &tags.profile,
+					pull: tags.pull.as_ref(),
+					git: tags.git.as_ref(),
+					checkout,
+				};
+				if let Some(term) = pane.term.as_mut() {
+					frames |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
+					stencil_surface::View::bind_kept(doc, grid.root(), view.surfaces.live(term));
+				}
+			}
+		});
 	}
 	app.stage.in_tick = false;
 	frames |= super::surface_media::tick(app);

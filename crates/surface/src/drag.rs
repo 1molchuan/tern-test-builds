@@ -35,7 +35,7 @@ use stencil_kit::motion::{Frame, OUT, frames, timing, translate};
 use stencil_math::Vec2;
 use stencil_term::Node;
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, PointerType, Tag, Ui,
+	Document, Event, EventKind, NodeId, NodeKind, PointerButton, PointerType, Tag,
 	anim::Fill,
 	css::{Property, TransformFn},
 	gfx::Rect,
@@ -143,7 +143,7 @@ struct Landed {
 
 /// Records node `node`'s `drag` and `drop` props (from the common props) and
 /// hooks a container's pointer handlers once.
-pub fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+pub fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let id = node.id();
 	let drag = p.str("drag").filter(|a| !a.is_empty());
@@ -200,7 +200,7 @@ pub fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// Marks the children of `drag` container `node` (drawn as `m`), which grab
 /// rather than select (`.sf-drag-item`).
-pub fn kids<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+pub fn kids(cx: &mut Cx<'_>, node: &Node, m: &Mounted) {
 	if cx.st.chrome.drag.lists.is_empty() || !cx.st.chrome.drag.lists.contains_key(node.id()) {
 		return;
 	}
@@ -215,7 +215,7 @@ pub fn kids<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 /// mouse's or pen's primary press), or lifts it at once (a finger's long
 /// press, which the engine delivers as a secondary press), taking that
 /// press from every menu.
-fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
+fn press(st: &mut State, ui: &mut Document, list: &str, ev: &mut Event) {
 	if !st.host.listens {
 		return;
 	}
@@ -303,7 +303,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event)
 /// The pointer moved over container `list`: past the threshold the pressed
 /// child lifts; a lifted one follows it and its slot moves to where it would
 /// land.
-fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
+fn follow(st: &mut State, ui: &mut Document, list: &str, ev: &mut Event) {
 	let Some(h) = st.chrome.drag.held.as_mut().filter(|h| h.list == list) else {
 		return;
 	};
@@ -322,7 +322,7 @@ fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event
 
 /// The release over container `list`: a lifted child lands (a press that
 /// never lifted was a click).
-fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event) {
+fn release(st: &mut State, ui: &mut Document, list: &str, ev: &mut Event) {
 	let Some(h) = st.chrome.drag.held.as_ref().filter(|h| h.list == list) else {
 		return;
 	};
@@ -341,7 +341,7 @@ fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Even
 
 /// Takes the held child out of the flow, a slot of its size left in its
 /// place.
-fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn lift(st: &mut State, ui: &mut Document) {
 	let Some(list_el) = st
 		.chrome
 		.drag
@@ -363,13 +363,13 @@ fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 	};
 	let _span = tracing::debug_span!("surface_drag", list = %h.list, item = %h.item).entered();
 	h.across = runs_across(boxes.iter().map(|s| s.1));
-	let r = ui.rect(h.el);
+	let r = ui.rect(h.el).raw();
 	let z = ui.zoom_of(h.el);
 	h.grab = h.press - r.origin();
 	h.lifted = true;
 	ui.deny_click();
 	let slot = ui.create(Tag::Div);
-	// `.sf-deco`: the view's placement of the children leaves it be.
+	// It draws no node: the view's placement of the children leaves it be.
 	ui.add_class(slot, "sf-deco");
 	ui.add_class(slot, "sf-drag-slot");
 	ui.set_attr(slot, "aria-hidden", "true");
@@ -389,11 +389,11 @@ fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 }
 
 /// Puts the lifted child under the pointer where it was grabbed.
-fn follow_pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn follow_pointer(st: &mut State, ui: &mut Document) {
 	let Some(h) = st.chrome.drag.held.as_mut().filter(|h| h.lifted) else {
 		return;
 	};
-	let r = ui.rect(h.el);
+	let r = ui.rect(h.el).raw();
 	let z = ui.zoom_of(h.el);
 	// Where it lies untranslated, then the shift putting the grabbed point
 	// under the pointer.
@@ -404,7 +404,7 @@ fn follow_pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 }
 
 /// Moves the slot (or the drop mark) to where the lifted child would land.
-fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
+fn retarget(st: &mut State, ui: &mut Document) {
 	let Some(h) = st.chrome.drag.held.as_ref().filter(|h| h.lifted) else {
 		return;
 	};
@@ -412,7 +412,7 @@ fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 		return;
 	};
 	let (x, y) = (h.pointer.x, h.pointer.y);
-	let inside = holds(ui.rect(list_el), x, y);
+	let inside = holds(ui.rect(list_el).raw(), x, y);
 	let drop = if inside {
 		None
 	} else {
@@ -462,7 +462,7 @@ fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 
 /// Ends the drag under way: when `commit`, the lifted child lands where its
 /// slot or drop mark shows and the program hears of it; else it goes home.
-fn finish<A: 'static>(st: &mut State, ui: &mut Ui<A>, commit: bool) {
+fn finish(st: &mut State, ui: &mut Document, commit: bool) {
 	let Some(h) = st.chrome.drag.held.take() else {
 		return;
 	};
@@ -477,7 +477,7 @@ fn finish<A: 'static>(st: &mut State, ui: &mut Ui<A>, commit: bool) {
 		unmark(ui, *el);
 	}
 	let alive = ui.contains(h.el);
-	let floated = alive.then(|| ui.rect(h.el));
+	let floated = alive.then(|| ui.rect(h.el).raw());
 	if alive {
 		ui.remove_class(h.el, "sf-lifted");
 		ui.style(h.el)
@@ -538,11 +538,11 @@ fn finish<A: 'static>(st: &mut State, ui: &mut Ui<A>, commit: bool) {
 /// Before the regions draw a new document: a drag whose container the frame
 /// redraws (or whose child went) goes home, and a landed child whose
 /// container it redraws goes back where the program's order puts it.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub fn sync(cx: &mut Cx<'_>) {
 	let doc = cx.doc();
 	// A forced redraw (a new font, zoom or setting) draws every node again.
 	let redrawn = |st: &State, list: &str| match (doc.get(list), st.nodes.get(list)) {
-		(Some(node), Some(m)) => st.look.force || node.subtree() != m.subtree,
+		(Some(node), Some(m)) => st.look.force || Some(doc.subtree_epoch(node)) != m.subtree,
 		_ => true,
 	};
 	if cx
@@ -569,7 +569,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Puts a landed child the program left unanswered back home once its time
 /// is up; returns when that is (document ms) while it waits.
-pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+pub fn tick(ui: &mut Document, st: &mut State, now: f64) -> Option<f64> {
 	let until = st.chrome.drag.landed.as_ref()?.until;
 	if now < until {
 		return Some(until);
@@ -579,14 +579,14 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 }
 
 /// Puts the landed child back home and shown, gliding there when `glides`.
-fn settle<A: 'static>(st: &mut State, ui: &mut Ui<A>, glides: bool) {
+fn settle(st: &mut State, ui: &mut Document, glides: bool) {
 	let Some(l) = st.chrome.drag.landed.take() else {
 		return;
 	};
 	if !ui.contains(l.el) {
 		return;
 	}
-	let was = ui.rect(l.el);
+	let was = ui.rect(l.el).raw();
 	let hidden = ui.has_class(l.el, "sf-drag-gone");
 	ui.remove_class(l.el, "sf-drag-gone");
 	if ui.contains(l.parent)
@@ -602,11 +602,11 @@ fn settle<A: 'static>(st: &mut State, ui: &mut Ui<A>, glides: bool) {
 }
 
 /// Glides `el` from box `from` into where it is laid out now.
-fn glide<A: 'static>(st: &State, ui: &mut Ui<A>, el: NodeId, from: Rect) {
+fn glide(st: &State, ui: &mut Document, el: NodeId, from: Rect) {
 	if st.out_of_sight() {
 		return;
 	}
-	let to = ui.rect(el);
+	let to = ui.rect(el).raw();
 	let d = from.origin() - to.origin();
 	if d.x.abs() < 0.5 && d.y.abs() < 0.5 {
 		return;
@@ -624,7 +624,7 @@ fn glide<A: 'static>(st: &State, ui: &mut Ui<A>, el: NodeId, from: Rect) {
 }
 
 /// Takes the drop mark off `el`.
-fn unmark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+fn unmark(ui: &mut Document, el: NodeId) {
 	if ui.contains(el) {
 		ui.remove_class(el, "sf-drop-at");
 		ui.remove_class(el, "sf-drop-after");
@@ -646,7 +646,7 @@ fn others(st: &State, h: &Held) -> Vec<NodeId> {
 /// The boxes of the container's children that take room, with their index
 /// among the held child's siblings (`with`: the held child too, at its
 /// index among all of them).
-fn shown<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, with: bool) -> Vec<(usize, Rect)> {
+fn shown(st: &State, ui: &mut Document, h: &Held, with: bool) -> Vec<(usize, Rect)> {
 	let Some(m) = st.nodes.get(&h.list) else {
 		return Vec::new();
 	};
@@ -656,7 +656,7 @@ fn shown<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, with: bool) -> Vec<(u
 		.enumerate()
 		.filter_map(|(i, k)| Some((i, st.nodes.get(k)?.el)))
 		.filter_map(|(i, el)| {
-			let r = ui.rect(el);
+			let r = ui.rect(el).raw();
 			(r.w > 0.0 || r.h > 0.0).then_some((i, r))
 		})
 		.collect()
@@ -716,7 +716,7 @@ fn index_at(shown: &[(usize, Rect)], len: usize, across: bool, x: f32, y: f32) -
 
 /// The `drop` node under `(x, y)` that the held child may land on (the
 /// smallest; not the child or inside it), and on which side of it.
-fn drop_at<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, x: f32, y: f32) -> Option<Target> {
+fn drop_at(st: &State, ui: &mut Document, h: &Held, x: f32, y: f32) -> Option<Target> {
 	let mut best: Option<(f32, Target)> = None;
 	for (id, act) in &st.chrome.drag.drops {
 		let Some(el) = st.nodes.get(id).map(|m| m.el) else {
@@ -725,7 +725,7 @@ fn drop_at<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, x: f32, y: f32) -> 
 		if !ui.contains(el) || ui.inclusive_ancestors(el).any(|n| n == h.el) {
 			continue;
 		}
-		let r = ui.rect(el);
+		let r = ui.rect(el).raw();
 		if !holds(r, x, y) {
 			continue;
 		}
@@ -744,7 +744,7 @@ fn drop_at<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, x: f32, y: f32) -> 
 				.copied()
 				.filter(|&c| !matches!(ui.node(c).kind, NodeKind::Text(_)))
 				.collect();
-			let rects: Vec<Rect> = kids.into_iter().map(|c| ui.rect(c)).collect();
+			let rects: Vec<Rect> = kids.into_iter().map(|c| ui.rect(c).raw()).collect();
 			runs_across(rects.into_iter().filter(|r| r.w > 0.0 || r.h > 0.0))
 		});
 		let after = if across {

@@ -14,24 +14,27 @@ use stencil_plugins::{
 	clock::Clock,
 	host::{BlockLaunch, HostEvent, Out, PaneInfo, Runtime},
 	manifest::{Paths, Switches},
+	replica::{Scene, UiOp},
 };
-use stencil_term::{Config, Screen};
 
-fn shows(screen: &Screen, text: &str) -> bool {
-	screen
-		.surfaces()
+fn shows(scene: &Scene, text: &str) -> bool {
+	scene
+		.checkpoint()
 		.iter()
-		.any(|surface| surface.doc().to_wire().to_string().contains(text))
+		.any(|op| matches!(op, UiOp::Text(_, v) if v.contains(text)))
 }
 
-fn receive(rt: &Runtime, screens: &mut [(u64, Screen)], done: impl Fn(&[(u64, Screen)]) -> bool) {
+fn receive(rt: &Runtime, screens: &mut [(u64, Scene)], done: impl Fn(&[(u64, Scene)]) -> bool) {
 	let deadline = Instant::now() + Duration::from_secs(5);
 	loop {
 		for output in rt.drain() {
-			if let Out::PaneBytes { pane, bytes } = output
-				&& let Some((_, screen)) = screens.iter_mut().find(|(id, _)| *id == pane)
+			if let Out::UiReplica { pane, frame, .. } = output
+				&& let Some((_, scene)) = screens.iter_mut().find(|(id, _)| *id == pane)
 			{
-				screen.feed(&bytes);
+				if frame.base == 0 {
+					*scene = Scene::default();
+				}
+				scene.patch(&frame.ops).unwrap();
 			}
 		}
 		if done(screens) {
@@ -51,7 +54,7 @@ fn longrun(temp: &Path, kv: &serde_json::Value) -> (Runtime, std::path::PathBuf)
 	fs::create_dir_all(&installed).unwrap();
 	fs::create_dir_all(store.parent().unwrap()).unwrap();
 	let example = Path::new("../../sdk/plugins/examples/longrun");
-	for name in ["plugin.toml", "host.luau", "window.luau", "common.luau"] {
+	for name in ["plugin.toml", "host.luau", "window.luau", "common.luau", "ui.luau", "pane.css"] {
 		fs::copy(example.join(name), installed.join(name)).unwrap();
 	}
 	fs::write(&store, kv.to_string()).unwrap();
@@ -78,9 +81,10 @@ fn shared_history_and_threshold_refresh_every_idle_block() {
 	let launch = BlockLaunch { kind: "longrun.slow".into(), ..BlockLaunch::default() };
 	let mut first = runtime.start_block(1, &launch, 100, 30).unwrap();
 	let _second = runtime.start_block(2, &launch, 100, 30).unwrap();
-	let mut screens = [1, 2].map(|pane| {
-		(pane, Screen::with_config(100, 30, Config { surfaces: true, ..Config::default() }))
-	});
+	for pane in [1, 2] {
+		runtime.ui_subscribe(pane, 10);
+	}
+	let mut screens = [1, 2].map(|pane| (pane, Scene::default()));
 	receive(&runtime, &mut screens, |screens| {
 		screens.iter().all(|(_, screen)| shows(screen, "sleep 20"))
 	});

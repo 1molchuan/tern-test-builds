@@ -48,13 +48,11 @@ use std::sync::Arc;
 
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
-	InlineStyle, NodeId, PaintCx, Painted, css::Property as P, gfx, snapshot::SnapshotError,
+	Document, InlineStyle, NodeId, PaintCx, Painted, css::Property as P, gfx,
+	snapshot::SnapshotError,
 };
 
-use super::{
-	Tern, hand,
-	pile::{self, paint},
-};
+use super::{Tern, hand, pile};
 use crate::view::{stage, surface, thumbs};
 
 /// A pane's last captured recording.
@@ -118,7 +116,7 @@ pub(super) struct Cover {
 
 impl Cover {
 	/// Displays this recording, replacing the live preview's painter in place.
-	pub(super) fn install(self, ui: &mut stencil_ui::Ui<Tern>, node: NodeId) {
+	pub(super) fn install(self, ui: &mut Document, node: NodeId) {
 		if let Some(mut current) = ui.painted_mut::<Self>(node) {
 			if Arc::ptr_eq(&current.fragment, &self.fragment) && current.scale == self.scale {
 				return;
@@ -134,7 +132,7 @@ impl Cover {
 
 impl Painted for Cover {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		cover(self, cx.scene, cx.content);
+		cover(self, cx.scene, cx.content.raw());
 	}
 }
 
@@ -220,7 +218,7 @@ fn latest_end(app: &mut Tern, pane: u64, root: NodeId) -> Option<f32> {
 		stage
 			.surfaces(pane)
 			.and_then(|views| surface::bottom(ui, views))
-			.map(|y| y - ui.rect(root).y)
+			.map(|y| y - ui.rect(root).raw().y)
 	};
 	views_end.or_else(|| caret_end(app, pane, root))
 }
@@ -230,8 +228,8 @@ fn latest_end(app: &mut Tern, pane: u64, root: NodeId) -> Option<f32> {
 fn caret_end(app: &mut Tern, pane: u64, root: NodeId) -> Option<f32> {
 	let Tern { ui, session, stage, .. } = app;
 	let (row, _) = session.pane(pane)?.term.as_ref()?.screen().cursor()?;
-	let cell = stage.grid(pane)?.cell_rect(ui, row, 0, 1)?;
-	Some(cell.y + cell.h - ui.rect(root).y)
+	let cell = stage.grid(ui, pane)?.cell_rect(ui, row, 0, 1)?;
+	Some(cell.y + cell.h - ui.rect(root).raw().y)
 }
 
 /// How far into pane view `root` its content starts (px), less the room a
@@ -244,7 +242,7 @@ fn content_left(app: &mut Tern, pane: u64, root: NodeId) -> f32 {
 		return 0.0;
 	};
 	let room = session.settings.padding().w;
-	let r = ui.rect(root);
+	let r = ui.rect(root).raw();
 	surface::left(ui, views, [r.y, r.y + r.h]).map_or_default(|x| (x - r.x - room).max(0.0))
 }
 
@@ -324,11 +322,14 @@ fn first_size(app: &mut Tern, pane: u64) -> Option<Size> {
 		.pane(pane)
 		.and_then(|p| p.term.as_ref().or(p.ended.as_ref()))
 		.map(|t| (t.screen().cols(), t.screen().rows()));
-	if let (Some(grid), Some((cols, rows))) = (stage.grid_mut(pane), screen) {
-		if let Some(cell) = measured {
-			grid.adopt_cell(ui, cell);
-		}
-		let cell = grid.cell()?.size();
+	if let (Some(handle), Some((cols, rows))) = (stage.grid_handle(pane), screen)
+		&& let Some(cell) = handle.with_grid(ui, |grid, doc| {
+			if let Some(cell) = measured {
+				grid.adopt_cell(doc, cell);
+			}
+			grid.cell().map(|c| c.size())
+		}) {
+		let cell = cell?;
 		let pad = session.settings.padding();
 		return Some(Size::new(f32::from(cols), f32::from(rows)) * cell + pad * 2.0);
 	}
@@ -393,7 +394,11 @@ fn shoot(app: &mut Tern, request: Request) -> Shot {
 	if app.park.taking.iter().any(|t| t.request.pane == pane) {
 		return Shot::Taking;
 	}
-	if app.stage.web(pane).is_some() {
+	if app
+		.stage
+		.registered::<stencil_kit::browser::Browser>(pane)
+		.is_some()
+	{
 		app.park.due.retain(|r| r.pane != pane);
 		return Shot::Skipped;
 	}
@@ -420,35 +425,62 @@ fn shoot(app: &mut Tern, request: Request) -> Shot {
 	// parked panes' paused surfaces and still timing across captures.
 	app.ui.add_class(root, "pk-capture");
 	stage::retime_still(&mut app.ui, root);
-	let settled = hidden.is_none() || draw_hidden(app, pane);
+	app.park.token = app.park.token.wrapping_add(1);
+	let token = app.park.token;
+	app.park.taking.push(Taking {
+		request,
+		token,
+		root,
+		size: Size::ZERO,
+		left: 0.0,
+		latest: None,
+		version: None,
+		hidden,
+		settled: false,
+	});
+	app.ui.after_layout(root, move |doc| {
+		crate::view::defer(doc, move |app| finish_shoot(app, token));
+	});
+	Shot::Taking
+}
+
+fn finish_shoot(app: &mut Tern, token: u64) {
+	let Some(at) = app.park.taking.iter().position(|t| t.token == token) else {
+		return;
+	};
+	let (request, root, is_hidden) = {
+		let t = &app.park.taking[at];
+		(t.request, t.root, t.hidden.is_some())
+	};
+	let pane = request.pane;
+	if !app.session.parked(pane) || app.stage.pane_root(pane) != Some(root) {
+		let t = app.park.taking.swap_remove(at);
+		restore(app, root, t.hidden);
+		wake_queued(app);
+		return;
+	}
+	let settled = !is_hidden || draw_hidden(app, pane);
 	let size = app.ui.box_size(root);
 	let version = version(app, pane);
 	let left = content_left(app, pane, root);
 	let latest = latest_end(app, pane, root);
 	if size.w <= 0.0 || size.h <= 0.0 {
-		restore(app, root, hidden);
+		let t = app.park.taking.swap_remove(at);
+		restore(app, root, t.hidden);
 		let next_at = app.ui.now + RECAPTURE_MS;
 		missed(app, Face { pane, size, left, latest, fragment: None, version, next_at });
-		return Shot::Skipped;
+		return;
 	}
-	app.park.token = app.park.token.wrapping_add(1);
-	let token = app.park.token;
-	app.ui
-		.record_fragment_then(root, move |app: &mut Tern, recorded| {
-			develop(app, token, recorded);
-		});
-	app.park.taking.push(Taking {
-		request,
-		token,
-		root,
-		size,
-		left,
-		latest,
-		version,
-		hidden,
-		settled,
+	if let Some(t) = app.park.taking.get_mut(at) {
+		t.size = size;
+		t.left = left;
+		t.latest = latest;
+		t.version = version;
+		t.settled = settled;
+	}
+	app.ui.record_fragment_then(root, move |doc, recorded| {
+		crate::view::defer(doc, move |app| develop(app, token, recorded));
 	});
-	Shot::Taking
 }
 
 /// Marks the capture `tried` stands for, which came to nothing, as tried at
@@ -467,7 +499,7 @@ fn missed(app: &mut Tern, tried: Face) {
 /// Whether pane `pane`'s face shows: its card is in the pile's front, or
 /// the hand previews it.
 fn shown(app: &Tern, pane: u64) -> bool {
-	pile::parts(app, pane).is_some() || app.park.hand.previewed() == Some(pane)
+	pile::visible(app, pane) || app.park.hand.previewed() == Some(pane)
 }
 
 /// Whether pane `pane`'s face shows an older screen than the pane's, or it
@@ -483,8 +515,9 @@ pub(super) fn stale(app: &Tern, pane: u64) -> bool {
 fn draw_hidden(app: &mut Tern, pane: u64) -> bool {
 	let cx = surface::Cx::of(app, false);
 	let Tern { ui, stage, session, .. } = app;
-	let (Some((grid, views)), Some(p)) = (stage.surfaces_mut(pane), session.pane_mut(pane)) else {
-		ui.flush();
+	let (Some(handle), Some(views), Some(p)) =
+		(stage.grid_handle(pane), stage.surfaces_only_mut(pane), session.pane_mut(pane))
+	else {
 		return true;
 	};
 	let caption = p.label();
@@ -502,9 +535,10 @@ fn draw_hidden(app: &mut Tern, pane: u64) -> bool {
 		checkout: false,
 	};
 	if let Some(term) = p.term.as_mut().or(p.ended.as_mut()) {
-		surface::refresh_hidden(ui, grid, views, term, &me, &cx)
+		handle
+			.with_grid(ui, |grid, doc| surface::refresh_hidden(doc, grid, views, term, &me, &cx))
+			.unwrap_or(true)
 	} else {
-		ui.flush();
 		true
 	}
 }
@@ -534,9 +568,12 @@ fn restore(app: &mut Tern, root: NodeId, hidden: Option<Hidden>) {
 fn whole(app: &mut Tern, pane: u64) -> bool {
 	let Tern { ui, stage, .. } = app;
 	stage
-		.grid(pane)
+		.grid_handle(pane)
 		.zip(stage.surfaces(pane))
-		.is_none_or(|(grid, views)| surface::settled_hidden(ui, grid, views))
+		.and_then(|(handle, views)| {
+			handle.with_grid(ui, |grid, doc| surface::settled_hidden(doc, grid, views))
+		})
+		.unwrap_or(true)
 }
 
 /// Keeps capture `token`'s recording as its pane's face when it succeeded
@@ -611,9 +648,7 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 /// Installs pane `pane`'s face on its card, and in the hand's preview of
 /// it.
 fn repaint(app: &mut Tern, pane: u64) {
-	if let Some(parts) = pile::parts(app, pane) {
-		paint(app, parts, pane);
-	}
+	pile::paint(app, pane);
 	hand::pictured(app, pane);
 }
 
@@ -625,7 +660,10 @@ pub(super) fn want(app: &mut Tern, pane: u64) {
 
 fn queue(app: &mut Tern, pane: u64, explicit: bool) {
 	if !shown(app, pane)
-		|| app.stage.web(pane).is_some()
+		|| app
+			.stage
+			.registered::<stencil_kit::browser::Browser>(pane)
+			.is_some()
 		|| app.park.taking.iter().any(|t| t.request.pane == pane)
 	{
 		return;

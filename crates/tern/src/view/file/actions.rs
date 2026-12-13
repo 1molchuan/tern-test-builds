@@ -51,7 +51,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				.doc_of_block(id)
 				.and_then(|d| d.text.as_ref())
 				.map_or_default(|t| t.borrow().version);
-			EditorHost::save(app, id, SaveRequest { version, as_path: None, ask: true });
+			super::editor_host::save(app, id, SaveRequest { version, as_path: None, ask: true });
 		},
 		FileAction::Revert | FileAction::UseDisk | FileAction::Discard => {
 			if let Some(doc) = doc {
@@ -114,14 +114,14 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 				app.files.client.reopen(doc, label);
 			}
 		},
-		FileAction::ViewAsHex => EditorHost::mode(app, id, Mode::Hex),
+		FileAction::ViewAsHex => super::editor_host::mode(app, id, Mode::Hex),
 		FileAction::OpenInDisassembler => {
 			if app.session.glimpse().is_some_and(|g| g.pane == id) {
 				app.session.close_pane(id);
 			}
 			crate::view::disasm::open_file(app, file, Where::Default);
 		},
-		FileAction::Show(mode) => EditorHost::mode(app, id, mode),
+		FileAction::Show(mode) => super::editor_host::mode(app, id, mode),
 		FileAction::ViewAsText => {
 			bind::choose_mode(app, id, true);
 			app.session.set_file_kind(id, Kind::Code);
@@ -134,7 +134,11 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			let rel = file.path.strip_prefix(&base).unwrap_or(&file.path);
 			copy_text(app, &rel.to_string_lossy());
 		},
-		FileAction::LineEndings(eol) => stencil_editor::file::convert_eol(app, id, eol),
+		FileAction::LineEndings(eol) => {
+			if let Some(handle) = file_handle(app, id) {
+				stencil_editor::file::convert_eol(&mut app.ui, handle.root(), eol);
+			}
+		},
 		FileAction::Info => info::info(app, id),
 		FileAction::Share => phone::share(app, id),
 		FileAction::CreateFolders => {
@@ -193,7 +197,10 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 		Command::SaveAs => action(app, id, FileAction::SaveAs),
 		Command::Revert => action(app, id, FileAction::Revert),
 		Command::BrowseFolder => {
-			if let Some(name) = app.stage.file(id).and_then(|v| v.crumb(Crumb::File)) {
+			if let Some(name) = file_handle(app, id)
+				.and_then(|h| h.view(&app.ui))
+				.and_then(|v| v.crumb(Crumb::File))
+			{
 				crate::view::crumbs::open(app, id, Crumb::File, name);
 			}
 		},
@@ -261,7 +268,13 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 			stencil_kit::toast(&mut app.ui, "Render Whitespace", next.label());
 		},
 		Command::NextChange | Command::PrevChange => {
-			stencil_editor::file::step_change(app, id, command == Command::PrevChange);
+			if let Some(handle) = file_handle(app, id) {
+				stencil_editor::file::step_change(
+					&mut app.ui,
+					handle.root(),
+					command == Command::PrevChange,
+				);
+			}
 		},
 		Command::FoldAll | Command::UnfoldAll => {
 			let chord = if command == Command::FoldAll {
@@ -269,7 +282,9 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 			} else {
 				stencil_code::keys::Chord::UnfoldAll
 			};
-			stencil_code::run_chord(app, id, 0, chord);
+			if let Some(code) = code_handle(app, id) {
+				stencil_code::run_chord(&mut app.ui, code, chord);
+			}
 		},
 		Command::ToggleSource => {
 			let next = match app
@@ -294,22 +309,25 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 				Some((_, Mode::Source)) => Mode::Rendered,
 				_ => return,
 			};
-			EditorHost::mode(app, id, next);
+			super::editor_host::mode(app, id, next);
 		},
 		Command::GoToLine => {
-			if let Some(view) = app.stage.file(id) {
-				view.focus_goto(&mut app.ui);
+			if let Some(handle) = file_handle(app, id) {
+				handle.with_view(&mut app.ui, |ui, view| view.focus_goto(ui));
 			}
 		},
 		Command::FocusAddress => {
-			if let Some(view) = app.stage.file(id) {
-				view.focus_location(&mut app.ui);
+			if let Some(handle) = file_handle(app, id) {
+				handle.with_view(&mut app.ui, |ui, view| view.focus_location(ui));
 			}
 		},
 		Command::ReopenWithEncoding | Command::LineEndings => {
 			// Under the toolbar's right end, where the ⋯ button opens.
-			if let Some(bar) = app.stage.file(id).map(stencil_editor::FileView::toolbar) {
-				let r = app.ui.rect(bar);
+			if let Some(bar) = file_handle(app, id)
+				.and_then(|h| h.view(&app.ui))
+				.map(stencil_editor::FileView::toolbar)
+			{
+				let r = app.ui.rect(bar).raw();
 				let at = if command == Command::LineEndings {
 					MenuContext::LineEndings
 				} else {
@@ -337,8 +355,8 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 
 /// Whether block `id` shows git changes (the change navigation applies).
 pub fn has_changes(app: &Tern, id: u64) -> bool {
-	app.stage
-		.file(id)
+	file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
 		.is_some_and(|v| v.git_changes().is_some())
 }
 
@@ -444,17 +462,12 @@ pub fn load_snippets(language: Option<&str>) -> Vec<stencil_code::SnippetDef> {
 
 /// Opens the snippet picker for file block `id`.
 pub fn open_snippet_picker(app: &mut Tern, id: u64) {
-	let language = app
-		.files
-		.doc_of_block(id)
-		.and_then(|d| d.text.as_ref())
-		.and_then(|t| {
-			let doc = t.borrow();
-			app.stage
-				.file_mut(id)
-				.and_then(FileView::code_mut)
-				.and_then(|c| c.facts(&doc).language)
-		});
+	let language = code_handle(app, id).and_then(|code| {
+		let doc = app.files.doc_of_block(id)?.text.as_ref()?.borrow();
+		code
+			.with_view(&mut app.ui, |_, view| view.facts(&doc).language)
+			.flatten()
+	});
 	let defs = load_snippets(language.as_deref());
 	crate::view::picker::open_snippets(app, id, defs);
 }
@@ -467,24 +480,53 @@ pub fn insert_snippet(app: &mut Tern, id: u64, body: &str) {
 		.pane(id)
 		.and_then(Pane::file)
 		.map(|b| b.file.path.clone());
-	let tx = {
-		let Some(stencil_code::CodeMut { ui, view, mut doc }) = app.code(id, 0) else {
-			return;
-		};
-		let primary = view.selections().primary();
-		let line = doc.text.byte_to_line(primary.start().min(doc.text.len()));
-		let selected = if primary.is_empty() {
-			String::new()
-		} else {
-			doc.text.text(primary.range()).into_owned()
-		};
-		let env = stencil_code::SnippetEnv::from_path(path.as_deref(), line, selected, String::new());
-		view.focus(ui);
-		view.insert_snippet(ui, &mut doc, body, &env)
+	let Some(code) = code_handle(app, id) else {
+		return;
 	};
+	let tx = code
+		.with(&mut app.ui, |ui, view, doc| {
+			let primary = view.selections().primary();
+			let line = doc.text.byte_to_line(primary.start().min(doc.text.len()));
+			let selected = if primary.is_empty() {
+				String::new()
+			} else {
+				doc.text.text(primary.range()).into_owned()
+			};
+			let env =
+				stencil_code::SnippetEnv::from_path(path.as_deref(), line, selected, String::new());
+			view.focus(ui);
+			view.insert_snippet(ui, doc, body, &env)
+		})
+		.flatten();
 	if let Some(tx) = tx {
-		app.edited(id, &tx);
-		app.selection_changed(id);
+		super::code_host::edited(app, id, &tx);
+		super::code_host::selection_changed(app, id);
 	}
 	app.render();
+}
+
+/// Runs code chord `chord` on file block `id` (routing find chords to rendered
+/// Markdown first when applicable).
+pub fn run_code_chord(app: &mut Tern, id: u64, chord: stencil_code::keys::Chord) {
+	let Some(handle) = file_handle(app, id) else {
+		return;
+	};
+	if let Some(md) = handle.view(&app.ui).and_then(FileView::markdown)
+		&& stencil_editor::markdown::find_chord(&mut app.ui, md.root(), chord)
+	{
+		return;
+	}
+	if let Some(code) = handle.view(&app.ui).and_then(FileView::code) {
+		stencil_code::run_chord(&mut app.ui, code, chord);
+	}
+}
+
+/// Runs Markdown chord `chord` on file block `id`.
+pub fn run_markdown_chord(app: &mut Tern, id: u64, chord: stencil_editor::markdown::keys::Chord) {
+	if let Some(md) = file_handle(app, id)
+		.and_then(|h| h.view(&app.ui))
+		.and_then(FileView::markdown)
+	{
+		stencil_editor::markdown::run_chord(&mut app.ui, md.root(), chord);
+	}
 }

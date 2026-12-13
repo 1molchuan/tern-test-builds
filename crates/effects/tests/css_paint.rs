@@ -30,7 +30,7 @@ fn frame(
 	width: u32,
 	height: u32,
 ) -> gfx::Image {
-	doc.flush();
+	doc.update(doc.now);
 	let scene = doc.scene(gpu, renderer).clone();
 	renderer.render_to_image(gpu, &scene, &mut doc.fonts, width, height, 1.0, Rgba::WHITE)
 }
@@ -442,7 +442,7 @@ fn variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal()
 		"opaque black has alpha one but luminance zero"
 	);
 	doc.remove(node);
-	doc.flush();
+	doc.update(doc.now);
 	doc.scene(&gpu, &mut renderer);
 	let replay = renderer.render_to_image(&gpu, &retained, &mut doc.fonts, 80, 48, 1.0, Rgba::WHITE);
 	assert_eq!(gradient.pixels, replay.pixels, "scene lease outlives removed CSS mask/node");
@@ -481,7 +481,7 @@ fn island_moves_the_panel_its_contents_and_its_neck_between_tools() {
 	let detail = element(&mut doc, b, "detail");
 	doc.update(0.0);
 	doc.update(500.0);
-	let first = doc.rect_now(a);
+	let first = doc.rect_now(a).raw();
 	assert_eq!(first, gfx::Rect::new(30.0, 60.0, 130.0, 110.0));
 	let black = Rgba8([0, 0, 0, 255]);
 	let white = Rgba8([255; 4]);
@@ -491,15 +491,19 @@ fn island_moves_the_panel_its_contents_and_its_neck_between_tools() {
 	doc.add_class(a, "close");
 	doc.remove_class(b, "off");
 	doc.update(500.0);
-	assert_eq!(doc.rect_now(b), first, "the replacement starts exactly where its predecessor stood");
-	assert!(doc.rect_now(a).is_empty(), "only the incoming surface is visible");
+	assert_eq!(
+		doc.rect_now(b).raw(),
+		first,
+		"the replacement starts exactly where its predecessor stood"
+	);
+	assert!(doc.rect_now(a).raw().is_empty(), "only the incoming surface is visible");
 	doc.update(650.0);
-	let midway = doc.rect_now(b);
+	let midway = doc.rect_now(b).raw();
 	assert!(
 		midway.x > first.x + 10.0 && midway.x < 180.0 && midway.h < first.h && midway.h > 65.0,
 		"{midway:?}"
 	);
-	let live = doc.rect_now(detail);
+	let live = doc.rect_now(detail).raw();
 	assert!(
 		(live.w - 12.0).abs() < 0.01 && (live.h - 8.0).abs() < 0.01,
 		"contents move without stretching"
@@ -518,19 +522,19 @@ fn island_moves_the_panel_its_contents_and_its_neck_between_tools() {
 	doc.add_class(b, "close");
 	doc.update(1000.0);
 	doc.update(1100.0);
-	let closing = doc.rect_now(b);
+	let closing = doc.rect_now(b).raw();
 	assert!(closing.h > 0.0 && closing.h < 65.0);
 	doc.remove_class(b, "close");
 	doc.update(1100.0);
 	assert!(
-		(doc.rect_now(b).w - closing.w).abs() < 0.01,
+		(doc.rect_now(b).raw().w - closing.w).abs() < 0.01,
 		"reopening does not restart from the dock"
 	);
 	doc.update(1600.0);
 	doc.add_class(b, "close");
 	doc.update(1600.0);
 	doc.update(1900.0);
-	assert!(doc.rect_now(b).is_empty());
+	assert!(doc.rect_now(b).raw().is_empty());
 	assert_eq!(
 		frame(&mut doc, &gpu, &mut renderer, 360, 225).pixel(290, 175),
 		white,

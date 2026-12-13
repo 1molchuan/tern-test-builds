@@ -4,7 +4,10 @@
    shown, and the peek: a long press fades the sheet away to show the window itself in the
    peeked theme, scaled to a card (--ph-ap-y, --ph-ap-s from Rust), its menu under it. */
 
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	/* ---------- the specimen, pinned while the page scrolls under it */
 	.ph-ap-pv {
 		position: sticky;
@@ -298,6 +301,7 @@ html.tn-phone {
 			font-size: var(--tp-text);
 			line-height: var(--tp-text-lh);
 		}
+	}
 	}
 }
 

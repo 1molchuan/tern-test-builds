@@ -4,26 +4,29 @@
    the rows of its tallest card while the window shows only down to their
    cursors. */
 
-/* ---------- the unroll (macOS; quick.rs pushes the body's clip to the
-   window's vibrancy): from a strip at the window's top edge down to the
-   whole card, and back up, faster, as it hides */
-html.tn-quick-unroll body {
-	clip-path: inset(0 round 12px);
-	transition: clip-path 340ms spring(340ms, 0.12);
-}
-html.tn-quick-unroll.tn-quick-away body {
-	clip-path: inset(0 0 100% 0 round 12px);
-	transition: clip-path 200ms spring(200ms, 0);
-}
-/* where an unroll starts: no transition into the strip */
-html.tn-quick-unroll.tn-quick-rest body {
-	transition: none;
-}
+@layer defaults;
 
-/* ---------- one card: the window is the card, so a lone pane wears no card of its own in it
-   (islands' hairline and gutter, style.css), whose edge would run just inside the window's; split
-   panes keep theirs, the window's edge their gutter */
-html.tn-quick {
+@scope (html) {
+	/* ---------- the unroll (macOS; quick.rs pushes the body's clip to the
+	   window's vibrancy): from a strip at the window's top edge down to the
+	   whole card, and back up, faster, as it hides */
+	:scope.tn-quick-unroll body {
+		clip-path: inset(0 round 12px);
+		transition: clip-path 340ms spring(340ms, 0.12);
+	}
+	:scope.tn-quick-unroll.tn-quick-away body {
+		clip-path: inset(0 0 100% 0 round 12px);
+		transition: clip-path 200ms spring(200ms, 0);
+	}
+	/* where an unroll starts: no transition into the strip */
+	:scope.tn-quick-unroll.tn-quick-rest body {
+		transition: none;
+	}
+
+	/* ---------- one card: the window is the card, so a lone pane wears no card of its own in it
+	   (islands' hairline and gutter, style.css), whose edge would run just inside the window's; split
+	   panes keep theirs, the window's edge their gutter */
+	:scope.tn-quick {
 	&.dense-islands .tn-stage {
 		top: 0;
 		left: 0;
@@ -41,7 +44,7 @@ html.tn-quick {
 /* ---------- Summon: the panel keeps the tallest card's height
    (--tn-quick-panel, window px) whatever the window's, so the terminals'
    rows never change as the card grows */
-html.tn-quick-summon {
+	:scope.tn-quick-summon {
 	#tabbar {
 		display: none;
 	}
@@ -59,7 +62,7 @@ html.tn-quick-summon {
 #tn-quick-foot {
 	display: none;
 }
-html.tn-quick-summon.tn-quick-foot #tn-quick-foot {
+	:scope.tn-quick-summon.tn-quick-foot #tn-quick-foot {
 	position: fixed;
 	z-index: 20;
 	left: 0;
@@ -91,7 +94,7 @@ html.tn-quick-summon.tn-quick-foot #tn-quick-foot {
 	}
 }
 /* a chat's keys: no foot, two glass buttons at the card's top corner under the pointer */
-html.tn-quick-summon.tn-quick-chat {
+	:scope.tn-quick-summon.tn-quick-chat {
 	#tn-quick-foot {
 		position: fixed;
 		z-index: 20;
@@ -146,7 +149,7 @@ html.tn-quick-summon.tn-quick-chat {
 #tn-quick-earlier {
 	display: none;
 }
-html.tn-quick-summon.tn-quick-earlier {
+	:scope.tn-quick-summon.tn-quick-earlier {
 	#tn-quick-earlier {
 		position: fixed;
 		z-index: 20;
@@ -196,14 +199,15 @@ html.tn-quick-summon.tn-quick-earlier {
 	}
 }
 
-/* ---------- staged (scenarios, quick.rs `stage`): no window follows Summon's card, so the
-   document clips itself to the window it would be (--tn-quick-window), its foot at the card's */
-html.tn-quick-staged.tn-quick-summon {
-	body {
-		clip-path: inset(0 0 calc(100% - var(--tn-quick-window, 100%)) 0 round 12px);
-	}
-	&.tn-quick-foot #tn-quick-foot {
-		top: calc(var(--tn-quick-window, 100%) - 32px);
-		bottom: auto;
+	/* ---------- staged (scenarios, quick.rs `stage`): no window follows Summon's card, so the
+	   document clips itself to the window it would be (--tn-quick-window), its foot at the card's */
+	:scope.tn-quick-staged.tn-quick-summon {
+		body {
+			clip-path: inset(0 0 calc(100% - var(--tn-quick-window, 100%)) 0 round 12px);
+		}
+		&.tn-quick-foot #tn-quick-foot {
+			top: calc(var(--tn-quick-window, 100%) - 32px);
+			bottom: auto;
+		}
 	}
 }

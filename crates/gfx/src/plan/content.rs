@@ -388,7 +388,7 @@ impl Canvas {
 						sr0: [0.0; 4],
 						sr1: [0.0; 4],
 						mask: [0.0; 4],
-						params: [1.0, 0.0, surf.clip_f(), sampling],
+						params: [1.0, 0.0, surf.packed_clip(), sampling],
 						extra: [1.0, 1.0, 0.0, 0.0],
 					};
 					self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), Tex::Image(image.0));
@@ -471,7 +471,7 @@ impl Canvas {
 						sr0: [0.0; 4],
 						sr1: [0.0; 4],
 						mask: [0.0; 4],
-						params: [1.0, 0.0, surf.clip_f(), 0.0],
+						params: [1.0, 0.0, surf.packed_clip(), 0.0],
 						extra: [1.0, 1.0, 0.0, 0.0],
 					};
 					self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), Tex::Image(image.0));

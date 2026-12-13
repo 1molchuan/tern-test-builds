@@ -32,19 +32,19 @@ pub trait Driver {
 	fn now(&self) -> f64;
 
 	/// Handlers on `node`: each one's event kind and whether it runs in the
-	/// capture phase ([`stencil_ui::Ui::listeners`]).
+	/// capture phase ([`stencil_ui::Document::listeners`]).
 	fn listeners(&mut self, node: NodeId) -> Vec<(EventKind, bool)>;
 
 	/// Removes `node`'s handlers of `kind`, capture-phase ones too
-	/// ([`stencil_ui::Ui::off`]).
+	/// ([`stencil_ui::Document::off`]).
 	fn remove_listeners(&mut self, node: NodeId, kind: EventKind);
 
 	/// Feeds `event` to the document as the user's input (handlers run).
 	/// Returns whether a handler took it.
 	fn input(&mut self, event: InputEvent) -> bool;
 
-	/// Fires a primary click at `node` ([`stencil_ui::Ui::click`]). Returns
-	/// whether a handler ran.
+	/// Fires a primary click at `node` ([`stencil_ui::Document::click`]).
+	/// Returns whether a handler ran.
 	fn click(&mut self, node: NodeId) -> bool;
 
 	/// The app's state as its `state` control command reports it (`null`

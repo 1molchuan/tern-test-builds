@@ -8,23 +8,26 @@
    the picture zooms, as in a file block (stage.css). The hex editor's rows
    (hex.rs ROW_H) are its zoomed px. */
 
-.sq-cell > .sq-empty,
-.sq-ce-head,
-.sq-ce-bar,
-.sq-ce-code,
-.sq-ce-rtl,
-.sq-hex,
-.sq-ce-note,
-.sq-ce-null,
-.sq-ce-ext,
-.sq-ce-foot,
-.sq-ce-image :is(.ed-anim, .ed-info, .ed-img-err) {
-	zoom: var(--tn-zoom, 1);
-}
+@layer defaults;
 
-.sq-cell .sq-empty.off {
-	display: none;
-}
+@scope (.sq-cell) {
+	:scope > .sq-empty,
+	.sq-ce-head,
+	.sq-ce-bar,
+	.sq-ce-code,
+	.sq-ce-rtl,
+	.sq-hex,
+	.sq-ce-note,
+	.sq-ce-null,
+	.sq-ce-ext,
+	.sq-ce-foot,
+	.sq-ce-image :is(.ed-anim, .ed-info, .ed-img-err) {
+		zoom: var(--tn-zoom, 1);
+	}
+
+	:scope .sq-empty.off {
+		display: none;
+	}
 .sq-ce {
 	display: none;
 	flex: 1;
@@ -464,10 +467,11 @@
 			box-shadow: inset 0 0 0 1px var(--l4);
 		}
 	}
-	&.ro .b.cur,
-	&.ro.ovr:focus .b.cur {
-		color: inherit;
-		background: rgb(from var(--accent) r g b/14%);
-		box-shadow: none;
+		&.ro .b.cur,
+		&.ro.ovr:focus .b.cur {
+			color: inherit;
+			background: rgb(from var(--accent) r g b/14%);
+			box-shadow: none;
+		}
 	}
 }

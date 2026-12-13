@@ -28,13 +28,8 @@ use parking_lot::Mutex;
 use stencil_color::Rgba8;
 use stencil_hash::HashMap;
 use stencil_kit::browser::{PageStills, use_page_stills};
-use stencil_ui::{
-	Ui,
-	gfx::{ImageData, ImageFormat},
-};
+use stencil_ui::gfx::{ImageData, ImageFormat};
 use stencil_webview::{WebCapture, WebProfile};
-
-use super::Tern;
 
 /// The cache directory's subdirectory holding the stills.
 const DIR: &str = "page-stills-v1";
@@ -55,7 +50,7 @@ const READ_LIMITS: stencil_image::Limits =
 
 /// Has the browser views of `ui`'s document keep and draw stills of their
 /// pages in the shared store, opened now the first time.
-pub fn install(ui: &mut Ui<Tern>) {
+pub fn install(ui: &mut stencil_ui::Document) {
 	use_page_stills(ui, Stills);
 }
 

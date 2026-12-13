@@ -14,6 +14,8 @@
 //! the next piece would start with a parameter-shaped segment
 //! ([`tsp_chunks`]).
 
+use std::{borrow::Cow, io};
+
 use serde_json::Value;
 
 use crate::graphics::MAX_DATA_SZ;
@@ -32,6 +34,123 @@ pub(crate) const MAX_MESSAGE: usize = 24 << 20;
 /// stops a runaway sequence, at what one kitty graphics command may already
 /// accumulate ([`MAX_DATA_SZ`]).
 pub(crate) const MAX_FRAME: usize = MAX_DATA_SZ;
+
+/// A native producer's frame, in the same operation representation the
+/// terminal document consumes after decoding external TSP.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Frame {
+	/// The program's surface id (not the screen-local handle).
+	pub sf:  Cow<'static, str>,
+	/// Sequence number for acknowledgements and errors.
+	pub s:   u64,
+	/// Ordered operations. A malformed op is rejected individually, exactly
+	/// as in an external frame.
+	pub ops: Vec<Value>,
+}
+
+impl Frame {
+	/// Writes the canonical external form for a recording or remote mirror.
+	/// Local delivery consumes the frame itself, never these bytes.
+	pub fn write_tsp(&self, out: &mut Vec<u8>) {
+		let start = out.len();
+		out.extend_from_slice(b"\x1b_tsp;f;");
+		let body_at = out.len();
+		serde_json::to_writer(&mut *out, self).expect("frame contains only JSON values");
+		if out.len() - body_at <= APC_LIMIT {
+			out.extend_from_slice(b"\x1b\\");
+		} else {
+			let body = out.split_off(body_at);
+			out.truncate(start);
+			chunked(out, "f", &format!("c=f{}", self.s), &body, APC_LIMIT);
+		}
+	}
+
+	/// Keep the same size and JSON nesting limits as an external producer.
+	/// The upper bound avoids measuring escaped text unless the frame could
+	/// actually exceed the wire limit.
+	pub(crate) fn check_body(&self, limit: usize) -> Result<(), String> {
+		fn string_bound(s: &str) -> usize {
+			s.len().saturating_mul(6).saturating_add(2)
+		}
+		fn visit(value: &Value, depth: u8, upper: &mut usize) -> bool {
+			match value {
+				Value::Object(map) => {
+					if depth >= 127 {
+						return false;
+					}
+					for (k, v) in map {
+						*upper = upper.saturating_add(string_bound(k)).saturating_add(2);
+						if !visit(v, depth + 1, upper) {
+							return false;
+						}
+					}
+				},
+				Value::Array(arr) => {
+					if depth >= 127 {
+						return false;
+					}
+					for v in arr {
+						if !visit(v, depth + 1, upper) {
+							return false;
+						}
+					}
+				},
+				Value::String(s) => *upper = upper.saturating_add(string_bound(s)),
+				_ => *upper = upper.saturating_add(32),
+			}
+			// Container delimiters and the comma in the parent, if any.
+			*upper = upper.saturating_add(3);
+			true
+		}
+		let mut upper = 48usize.saturating_add(string_bound(&self.sf));
+		if !self.ops.iter().all(|op| visit(op, 2, &mut upper)) {
+			return Err("malformed f body: recursion limit exceeded".into());
+		}
+		if upper > limit {
+			struct Remaining(usize);
+			impl io::Write for Remaining {
+				fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+					self.0 = self
+						.0
+						.checked_sub(buf.len())
+						.ok_or(io::ErrorKind::FileTooLarge)?;
+					Ok(buf.len())
+				}
+
+				fn flush(&mut self) -> io::Result<()> {
+					Ok(())
+				}
+			}
+			if serde_json::to_writer(Remaining(limit), self).is_err() {
+				return Err(format!("chunked f message c=f{} dropped: over {limit} bytes", self.s));
+			}
+		}
+		Ok(())
+	}
+}
+
+/// One complete TSP message, chunked at `limit` on safe boundaries. `chunk`
+/// is the `c=...` parameter used only if multiple pieces are needed.
+pub(crate) fn chunked(out: &mut Vec<u8>, verb: &str, chunk: &str, body: &[u8], limit: usize) {
+	let mut pieces = tsp_chunks(body, limit).peekable();
+	let mut split = false;
+	while let Some(piece) = pieces.next() {
+		out.extend_from_slice(b"\x1b_tsp;");
+		out.extend_from_slice(verb.as_bytes());
+		let more = pieces.peek().is_some();
+		if split || more {
+			split = true;
+			out.push(b';');
+			out.extend_from_slice(chunk.as_bytes());
+			if more {
+				out.extend_from_slice(b";m=1");
+			}
+		}
+		out.push(b';');
+		out.extend_from_slice(piece);
+		out.extend_from_slice(b"\x1b\\");
+	}
+}
 
 /// One TSP message: verb, parameters and body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,20 +304,24 @@ pub(crate) struct Reassembler {
 }
 
 impl Reassembler {
+	/// An independent message interrupts any outstanding chunk sequence.
+	pub(crate) fn interrupt(&mut self) -> Option<String> {
+		let pending = self.pending.take()?;
+		pending.body.map(|_| {
+			format!("chunked {} message c={} dropped: interrupted", pending.verb, pending.chunk)
+		})
+	}
+
 	/// Feeds one message. Returns what to handle, plus
 	/// the error message of a sequence it dropped on the way.
 	pub(crate) fn feed(&mut self, message: Message) -> (Option<Joined>, Option<String>) {
 		let mut dropped = None;
 		let chunk = message.param("c").map(str::to_owned);
 		let more = message.param("m") == Some("1");
-		if let Some(pending) = self.pending.take_if(|pending| {
+		if self.pending.as_ref().is_some_and(|pending| {
 			chunk.as_deref() != Some(pending.chunk.as_str()) || message.verb != pending.verb
-		}) && pending.body.is_some()
-		{
-			dropped = Some(format!(
-				"chunked {} message c={} dropped: interrupted",
-				pending.verb, pending.chunk
-			));
+		}) {
+			dropped = self.interrupt();
 		}
 		let Some(chunk) = chunk else {
 			return (Some(Joined::Whole(message)), dropped);
@@ -285,6 +408,33 @@ mod tests {
 
 	fn msg(s: &str) -> Message {
 		split(s.as_bytes()).expect("a message")
+	}
+
+	#[test]
+	fn native_frame_limits_match_encoded_external_frames() {
+		let mut frame = Frame {
+			sf:  "p".into(),
+			s:   u64::MAX,
+			ops: vec![serde_json::json!(["text", "n", "replace", "\0\"\\界"])],
+		};
+		let len = serde_json::to_vec(&frame).unwrap().len();
+		assert!(frame.check_body(len).is_ok());
+		assert!(frame.check_body(len - 1).is_err());
+
+		let mut value = Value::Null;
+		for _ in 0..124 {
+			value = Value::Array(vec![value]);
+		}
+		frame.ops = vec![value];
+		for _ in 0..4 {
+			let body = serde_json::to_vec(&frame).unwrap();
+			assert_eq!(
+				frame.check_body(MAX_FRAME).is_ok(),
+				serde_json::from_slice::<Value>(&body).is_ok()
+			);
+			let value = std::mem::take(&mut frame.ops[0]);
+			frame.ops[0] = Value::Array(vec![value]);
+		}
 	}
 
 	#[test]

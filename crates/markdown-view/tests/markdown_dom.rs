@@ -25,23 +25,11 @@ use std::{
 };
 
 use serde_json::Value;
-use stencil_markdown_view::MarkdownView;
+use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_ui::{
-	Component, HasUi, InlineStyle, InputEvent, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
-	ScrollBlock, Ui, css, input::selection_text,
+	Document, InlineStyle, InputEvent, Modifiers, NodeId, NodeKind, Pointer, PointerButton,
+	ScrollBlock, css, input::selection_text,
 };
-
-/// Minimal app hosting the view.
-struct App {
-	/// The UI under test.
-	ui: Ui<Self>,
-}
-
-impl HasUi for App {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
 
 /// A normalized DOM node.
 #[derive(Debug, PartialEq)]
@@ -244,18 +232,18 @@ fn parse_html(html: &str) -> Vec<N> {
 }
 
 /// Normalizes the mounted subtree under `id`.
-fn from_dom(ui: &Ui<App>, id: NodeId, in_pre: bool) -> N {
-	let node = ui.node(id);
+fn from_dom(doc: &Document, id: NodeId, in_pre: bool) -> N {
+	let node = doc.node(id);
 	match &node.kind {
 		NodeKind::Text(t) => N::Text(t.clone()),
 		NodeKind::Element(tag) => {
 			let name = tag.name().to_owned();
 			let pre = in_pre || name == "pre";
-			let children = ui
+			let children = doc
 				.children(id)
 				.iter()
-				.filter(|&&c| ui.node(c).pseudo.is_none())
-				.map(|&c| from_dom(ui, c, pre))
+				.filter(|&&c| doc.node(c).pseudo.is_none())
+				.map(|&c| from_dom(doc, c, pre))
 				.collect();
 			let classes = node.classes.iter().map(|c| c.text().to_string()).collect();
 			// A link's tooltip names its target, which the page leaves to the
@@ -315,11 +303,11 @@ fn markdown_dom_matches_page_html() {
 	paths.sort();
 	assert!(paths.len() > 50, "fixtures found: {}", paths.len());
 
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
+	let mut doc = Document::new();
+	stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(&mut doc, stencil_markdown_view::SHEETS);
 	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	let body = app.ui.body();
+	let body = doc.body();
 	let mut failures = String::new();
 	for path in &paths {
 		let name = path
@@ -336,9 +324,9 @@ fn markdown_dom_matches_page_html() {
 		let view = MarkdownView::default()
 			.source(src)
 			.skip_title(skip)
-			.on_open(|_: &mut App, _, _, _| {});
-		let handle = Component::mount(view, &mut app.ui, body);
-		let got = match from_dom(&app.ui, handle.root, false) {
+			.on_open(|_, _, _, _| {});
+		let handle = view.mount(&mut doc, body);
+		let got = match from_dom(&doc, handle.root, false) {
 			N::El { tag, classes, children, .. } => {
 				assert_eq!((tag.as_str(), classes.as_slice()), ("div", ["md".to_owned()].as_slice()));
 				children
@@ -368,29 +356,29 @@ fn markdown_dom_matches_page_html() {
 				ctx(&w)
 			);
 		}
-		app.ui.remove(handle.root);
+		doc.remove(handle.root);
 	}
 	assert!(failures.is_empty(), "{failures}");
 }
 
 /// Elements under `id` (depth first) with `class`.
-fn with_class(ui: &Ui<App>, id: NodeId, class: &str) -> Vec<NodeId> {
+fn with_class(doc: &Document, id: NodeId, class: &str) -> Vec<NodeId> {
 	let mut out = Vec::new();
-	if ui.has_class(id, class) {
+	if doc.has_class(id, class) {
 		out.push(id);
 	}
-	for &c in ui.children(id) {
-		out.extend(with_class(ui, c, class));
+	for &c in doc.children(id) {
+		out.extend(with_class(doc, c, class));
 	}
 	out
 }
 
 /// The element children of `id` as `(tag, id)` (pseudo-elements skipped).
-fn elements(ui: &Ui<App>, id: NodeId) -> Vec<(&'static str, NodeId)> {
-	ui.children(id)
+fn elements(doc: &Document, id: NodeId) -> Vec<(&'static str, NodeId)> {
+	doc.children(id)
 		.iter()
-		.filter(|&&c| ui.node(c).pseudo.is_none())
-		.filter_map(|&c| match ui.node(c).kind {
+		.filter(|&&c| doc.node(c).pseudo.is_none())
+		.filter_map(|&c| match doc.node(c).kind {
 			NodeKind::Element(tag) => Some((tag.name(), c)),
 			NodeKind::Text(_) => None,
 		})
@@ -398,41 +386,55 @@ fn elements(ui: &Ui<App>, id: NodeId) -> Vec<(&'static str, NodeId)> {
 }
 
 /// An attribute's text.
-fn attr(ui: &Ui<App>, id: NodeId, name: &str) -> Option<String> {
-	ui.attr(id, name)
+fn attr(doc: &Document, id: NodeId, name: &str) -> Option<String> {
+	doc.attr(id, name)
 		.and_then(|v| v.text())
 		.map(|v| v.into_owned())
 }
 
-/// Mounts `src` in a laid-out 800px viewport; returns the app and the `.md`.
-fn mount(src: &str) -> (App, NodeId) {
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
+/// Installs kit and markdown sheets on `doc`.
+fn setup(doc: &mut Document) {
+	stencil_kit::install(doc, &[&stencil_theme_geist::GEIST]);
+	stencil_kit::add_sheets(doc, stencil_markdown_view::SHEETS);
 	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::install(&mut app.ui);
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
-	let handle = Component::mount(MarkdownView::default().source(src), &mut app.ui, body);
-	app.ui.update(0.0);
-	(app, handle.root)
+	doc.set_viewport(800.0, 600.0, 1.0);
+}
+
+/// Mounts `src` in a laid-out 800px viewport; returns the document and `.md`.
+fn mount(src: &str) -> (Document, NodeId) {
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
+	let handle = MarkdownView::default().source(src).mount(&mut doc, body);
+	doc.update(0.0);
+	(doc, handle.root)
+}
+
+/// Mounts `src` in a `Document` with `Markdown` installed.
+fn mount_driver(src: &str) -> (Document, NodeId) {
+	let mut doc = Document::new();
+	setup(&mut doc);
+	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::install(&mut doc);
+	let body = doc.body();
+	let handle = MarkdownView::default().source(src).mount(&mut doc, body);
+	doc.update(0.0);
+	(doc, handle.root)
 }
 
 #[test]
 fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 	let tex = r"\frac{a}{b}+e^{i\pi}";
-	let (mut app, md) = mount(&format!("Inline ${tex}$ and broken $\\frac{{1}}$.\n\n$${tex}$$"));
-	let ui = &mut app.ui;
+	let (mut doc, md) = mount(&format!("Inline ${tex}$ and broken $\\frac{{1}}$.\n\n$${tex}$$"));
 
-	let spans = with_class(ui, md, "math");
+	let spans = with_class(&doc, md, "math");
 	let [inline, broken] = spans[..] else {
 		panic!("two math spans: {spans:?}")
 	};
-	let [("svg", svg)] = elements(ui, inline)[..] else {
+	let [("svg", svg)] = elements(&doc, inline)[..] else {
 		panic!("an svg in span.math")
 	};
 	let math = stencil_tex::render(tex, stencil_tex::Style::Inline).expect("typesets");
-	let view_box: Vec<f32> = attr(ui, svg, "viewBox")
+	let view_box: Vec<f32> = attr(&doc, svg, "viewBox")
 		.expect("viewBox")
 		.split(' ')
 		.map(|n| n.parse().expect("number"))
@@ -443,47 +445,47 @@ fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 		"{view_box:?} vs {want:?}"
 	);
 	// The box keeps the formula's proportions (its size is in em).
-	let r = ui.rect(svg);
+	let r = doc.rect(svg).raw();
 	let ratio = math.width / (math.height + math.depth);
 	assert!((r.w / r.h - ratio).abs() < 0.02, "{}x{} vs ratio {ratio}", r.w, r.h);
-	assert_eq!(attr(ui, svg, "aria-label").as_deref(), Some(tex));
+	assert_eq!(attr(&doc, svg, "aria-label").as_deref(), Some(tex));
 
-	let [("code", err)] = elements(ui, broken)[..] else {
+	let [("code", err)] = elements(&doc, broken)[..] else {
 		panic!("a code fallback")
 	};
-	assert!(ui.has_class(err, "math-err"));
-	assert_eq!(ui.text_content(err), r"\frac{1}");
-	assert!(attr(ui, err, "title").is_some_and(|t| !t.is_empty()));
+	assert!(doc.has_class(err, "math-err"));
+	assert_eq!(doc.text_content(err), r"\frac{1}");
+	assert!(attr(&doc, err, "title").is_some_and(|t| !t.is_empty()));
 
-	let display = with_class(ui, md, "math-display");
+	let display = with_class(&doc, md, "math-display");
 	let [block] = display[..] else {
 		panic!("one display block: {display:?}")
 	};
-	assert!(matches!(elements(ui, block)[..], [("svg", _)]));
+	assert!(matches!(elements(&doc, block)[..], [("svg", _)]));
 }
 
 /// A drag across rendered Markdown copies a table as tab-separated rows and
 /// each formula as its delimited TeX, in its line.
 #[test]
 fn selected_tables_and_formulas_copy_as_text() {
-	let (mut app, md) = mount(
+	let (mut doc, md) = mount_driver(
 		"Area $\\pi r^2$ here.\n\n| a | b |\n|---|---|\n| 1 | $x$ |\n|  | z \
 		 |\n\n$$e^{i\\pi}$$\n\nafter",
 	);
-	let errors = app.ui.add_sheet("select.css", ".md{user-select:text}");
+	let errors = doc.add_sheet("select.css", ".md{user-select:text}");
 	assert!(errors.is_empty(), "{errors:?}");
-	app.ui.update(0.0);
-	let blocks = elements(&app.ui, md);
-	let (first, last) = (app.ui.rect(blocks[0].1), app.ui.rect(blocks[blocks.len() - 1].1));
+	doc.update(0.0);
+	let blocks = elements(&doc, md);
+	let (first, last) = (doc.rect(blocks[0].1).raw(), doc.rect(blocks[blocks.len() - 1].1).raw());
 	let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 	let (x, y) = (first.x + 1.0, first.y + first.h / 2.0);
 	let button = PointerButton::Primary;
-	Ui::handle_input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 	let (x, y) = (last.x + last.w - 1.0, last.y + last.h / 2.0);
-	Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
-	Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+	doc.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+	doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
 	assert_eq!(
-		selection_text(app.ui.document()),
+		selection_text(&doc),
 		"Area $\\pi r^2$ here.\n\na\tb\n1\t$x$\n\tz\n\n$$e^{i\\pi}$$\n\nafter"
 	);
 }
@@ -491,22 +493,21 @@ fn selected_tables_and_formulas_copy_as_text() {
 #[test]
 fn deep_inline_math_pushes_the_next_line_down() {
 	let tex = r"\frac{1}{\frac{1}{\frac{1}{\sqrt{x^2+2}}}}";
-	let (mut app, md) = mount(&format!("Rewrite ${tex}$ first.  \n**Then** switch."));
-	let ui = &mut app.ui;
-	let [span] = with_class(ui, md, "math")[..] else {
+	let (mut doc, md) = mount(&format!("Rewrite ${tex}$ first.  \n**Then** switch."));
+	let [span] = with_class(&doc, md, "math")[..] else {
 		panic!("one math span")
 	};
-	let [("svg", svg)] = elements(ui, span)[..] else {
+	let [("svg", svg)] = elements(&doc, span)[..] else {
 		panic!("an svg in span.math")
 	};
-	let [("strong", next)] = elements(ui, elements(ui, md)[0].1)
+	let [("strong", next)] = elements(&doc, elements(&doc, md)[0].1)
 		.into_iter()
 		.filter(|&(tag, _)| tag == "strong")
 		.collect::<Vec<_>>()[..]
 	else {
 		panic!("one strong")
 	};
-	let (f, n) = (ui.rect(svg), ui.rect(next));
+	let (f, n) = (doc.rect(svg).raw(), doc.rect(next).raw());
 	assert!(n.y >= f.y + f.h - 0.5, "formula bottom {} overlaps next line at {}", f.y + f.h, n.y);
 }
 
@@ -514,19 +515,18 @@ fn deep_inline_math_pushes_the_next_line_down() {
 fn an_empty_item_keeps_a_line_under_before_bullets() {
 	// A skin drawing bullets as an absolute `::before` (omp's Console and
 	// Spine) has no marker to make room for: the item's own line must.
-	let (mut app, md) = mount("- first\n-\n- third");
-	let errors = app.ui.add_sheet(
+	let (mut doc, md) = mount("- first\n-\n- third");
+	let errors = doc.add_sheet(
 		"bullets.css",
 		".md ul{list-style:none}.md li{position:relative}.md \
 		 li::before{content:'-';position:absolute;left:0;top:0}",
 	);
 	assert!(errors.is_empty(), "{errors:?}");
-	app.ui.update(0.0);
-	let ui = &mut app.ui;
-	let [first, empty, third] = with_class(ui, md, "li-t")[..] else {
+	doc.update(0.0);
+	let [first, empty, third] = with_class(&doc, md, "li-t")[..] else {
 		panic!("three items")
 	};
-	let (f, e, t) = (ui.rect(first), ui.rect(empty), ui.rect(third));
+	let (f, e, t) = (doc.rect(first).raw(), doc.rect(empty).raw(), doc.rect(third).raw());
 	assert_eq!(e.h, f.h, "the empty item is a line tall");
 	assert!(t.y >= e.y + e.h, "third at {} under the empty item's line ending {}", t.y, e.y + e.h);
 }
@@ -539,34 +539,36 @@ fn readme_html_draws_as_github_draws_it() {
 	let src = "<p align=\"center\">\n  <a href=\"https://x.test\"><img src=\"logo.png\" \
 	           alt=\"Logo\" width=\"64\"></a>\n</p>\n\n<div align=\"center\">\n\n# \
 	           Title\n\n</div>\n\nAfter <b>bold</b> <kbd>K</kbd>";
-	let (app, md) = mount(src);
-	let ui = &app.ui;
-	let blocks = elements(ui, md);
+	let (doc, md) = mount(src);
+	let blocks = elements(&doc, md);
 	let tags: Vec<&str> = blocks.iter().map(|&(t, _)| t).collect();
 	assert_eq!(tags, ["div", "div", "h1", "div", "p"]);
 
 	let logo = blocks[0].1;
-	assert!(ui.has_class(logo, "md-markup"));
-	let [("div", centered)] = elements(ui, logo)[..] else {
+	assert!(doc.has_class(logo, "md-markup"));
+	let [("div", centered)] = elements(&doc, logo)[..] else {
 		panic!("one aligned box");
 	};
-	assert!(ui.has_class(centered, "md-center"));
-	let [("p", p)] = elements(ui, centered)[..] else {
+	assert!(doc.has_class(centered, "md-center"));
+	let [("p", p)] = elements(&doc, centered)[..] else {
 		panic!("one paragraph");
 	};
-	let [("a", link)] = elements(ui, p)[..] else {
+	let [("a", link)] = elements(&doc, p)[..] else {
 		panic!("one link");
 	};
-	assert_eq!(attr(ui, link, "href").as_deref(), Some("https://x.test"));
-	assert_eq!(with_class(ui, link, "md-img").len(), 1);
+	assert_eq!(attr(&doc, link, "href").as_deref(), Some("https://x.test"));
+	assert_eq!(with_class(&doc, link, "md-img").len(), 1);
 
 	// The lone tags draw nothing; the heading between them is centered.
-	assert!(elements(ui, blocks[1].1).is_empty());
-	assert!(ui.has_class(blocks[2].1, "md-center"));
-	assert_eq!(attr(ui, blocks[2].1, "data-anchor").as_deref(), Some("title"));
-	assert!(!ui.has_class(blocks[4].1, "md-center"));
+	assert!(elements(&doc, blocks[1].1).is_empty());
+	assert!(doc.has_class(blocks[2].1, "md-center"));
+	assert_eq!(attr(&doc, blocks[2].1, "data-anchor").as_deref(), Some("title"));
+	assert!(!doc.has_class(blocks[4].1, "md-center"));
 
-	let inline: Vec<&str> = elements(ui, blocks[4].1).iter().map(|&(t, _)| t).collect();
+	let inline: Vec<&str> = elements(&doc, blocks[4].1)
+		.iter()
+		.map(|&(t, _)| t)
+		.collect();
 	assert_eq!(inline, ["strong", "code"]);
 }
 
@@ -576,61 +578,62 @@ fn extensions_render_their_documented_markup() {
 3. three\n4. four\n\n- loose one\n\n- loose two\n\nColor #1e90ff and `#ff000080`.\n\n![a \
 	           logo](https://example.com/logo.png \"The logo\")\n\n**bold  \nbreak**\n\n##### \
 	           Fifth\n\n<div><x-raw>raw</x-raw></div>\n\n```Rust\nfn main() {}\n```";
-	let (app, md) = mount(src);
-	let ui = &app.ui;
-	let blocks = elements(ui, md);
+	let (doc, md) = mount(src);
+	let blocks = elements(&doc, md);
 	let tags: Vec<&str> = blocks.iter().map(|&(t, _)| t).collect();
 	assert_eq!(tags, ["ol", "ul", "p", "p", "p", "h4", "div", "div"]);
 
 	let ol = blocks[0].1;
-	assert_eq!(attr(ui, ol, "start").as_deref(), Some("3"));
+	assert_eq!(attr(&doc, ol, "start").as_deref(), Some("3"));
 	// Loose items hold paragraphs; tight items inline text.
-	let tight = elements(ui, elements(ui, ol)[0].1)[0].1;
-	assert!(elements(ui, tight).is_empty());
-	let loose = elements(ui, elements(ui, blocks[1].1)[0].1)[0].1;
-	assert!(matches!(elements(ui, loose)[..], [("p", _)]));
+	let tight = elements(&doc, elements(&doc, ol)[0].1)[0].1;
+	assert!(elements(&doc, tight).is_empty());
+	let loose = elements(&doc, elements(&doc, blocks[1].1)[0].1)[0].1;
+	assert!(matches!(elements(&doc, loose)[..], [("p", _)]));
 
-	let swatch = with_class(ui, blocks[2].1, "swatch");
-	assert_eq!(ui.text_content(swatch[0]), "#1e90ff");
-	assert_eq!(with_class(ui, swatch[0], "chip").len(), 1);
-	let code = elements(ui, blocks[2].1)
+	let swatch = with_class(&doc, blocks[2].1, "swatch");
+	assert_eq!(doc.text_content(swatch[0]), "#1e90ff");
+	assert_eq!(with_class(&doc, swatch[0], "chip").len(), 1);
+	let code = elements(&doc, blocks[2].1)
 		.iter()
 		.find(|&&(t, _)| t == "code")
 		.expect("code")
 		.1;
-	assert!(matches!(elements(ui, code)[..], [("span", chip)] if ui.has_class(chip, "chip")));
+	assert!(matches!(elements(&doc, code)[..], [("span", chip)] if doc.has_class(chip, "chip")));
 
-	let img = with_class(ui, blocks[3].1, "md-img")[0];
-	assert_eq!(ui.text_content(img), "a logo");
-	assert_eq!(attr(ui, img, "title").as_deref(), Some("The logo"));
+	let img = with_class(&doc, blocks[3].1, "md-img")[0];
+	assert_eq!(doc.text_content(img), "a logo");
+	assert_eq!(attr(&doc, img, "title").as_deref(), Some("The logo"));
 
 	// A break inside `**…**` splits the strong around a block break.
-	let lines: Vec<&str> = elements(ui, blocks[4].1).iter().map(|&(t, _)| t).collect();
+	let lines: Vec<&str> = elements(&doc, blocks[4].1)
+		.iter()
+		.map(|&(t, _)| t)
+		.collect();
 	assert_eq!(lines, ["strong", "span", "strong"]);
 
-	assert!(ui.has_class(blocks[5].1, "h5"));
-	assert!(ui.has_class(blocks[6].1, "md-html"));
-	assert_eq!(ui.text_content(blocks[6].1), "<div><x-raw>raw</x-raw></div>");
+	assert!(doc.has_class(blocks[5].1, "h5"));
+	assert!(doc.has_class(blocks[6].1, "md-html"));
+	assert_eq!(doc.text_content(blocks[6].1), "<div><x-raw>raw</x-raw></div>");
 
 	let code = blocks[7].1;
 	assert_eq!(
-		ui.text_content(with_class(ui, code, "code-head")[0])
+		doc.text_content(with_class(&doc, code, "code-head")[0])
 			.trim_end_matches("Copy"),
 		"rust"
 	);
-	let [("pre", pre)] = elements(ui, code)[1..] else {
+	let [("pre", pre)] = elements(&doc, code)[1..] else {
 		panic!("pre")
 	};
-	assert_eq!(ui.text_content(pre), "fn main() {}");
+	assert_eq!(doc.text_content(pre), "fn main() {}");
 }
 
 #[test]
 fn links_are_titled_with_their_target_under_their_own_title() {
-	let (app, root) = mount("[a](https://x.dev/a) [b](https://x.dev/b \"Bee\") [c](docs/c.md)");
-	let ui = &app.ui;
-	let titles: Vec<_> = elements(ui, elements(ui, root)[0].1)
+	let (doc, root) = mount("[a](https://x.dev/a) [b](https://x.dev/b \"Bee\") [c](docs/c.md)");
+	let titles: Vec<_> = elements(&doc, elements(&doc, root)[0].1)
 		.into_iter()
-		.map(|(_, n)| attr(ui, n, "title"))
+		.map(|(_, n)| attr(&doc, n, "title"))
 		.collect();
 	assert_eq!(titles, [
 		Some("https://x.dev/a".to_owned()),
@@ -642,32 +645,29 @@ fn links_are_titled_with_their_target_under_their_own_title() {
 #[test]
 fn figures_open_only_when_handled_and_wait_for_their_closing_fence() {
 	let src = "```mermaid\ngraph LR\nA-->B\n```\n\n```mermaid\ngraph LR\nC-->";
-	let (app, md) = mount(src);
-	assert_eq!(with_class(&app.ui, md, "mfig").len(), 2);
-	assert!(with_class(&app.ui, md, "mfig-open").is_empty(), "no handler, no Open button");
+	let (doc, md) = mount(src);
+	assert_eq!(with_class(&doc, md, "mfig").len(), 2);
+	assert!(with_class(&doc, md, "mfig-open").is_empty(), "no handler, no Open button");
 
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	let body = app.ui.body();
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
 	let view = MarkdownView::default().source(src).streaming(true);
-	let mut handle = Component::mount(view, &mut app.ui, body);
-	let ui = &app.ui;
-	assert_eq!(with_class(ui, handle.root, "mfig").len(), 1, "the closed fence is a figure");
-	let [code] = with_class(ui, handle.root, "code")[..] else {
+	let mut handle = view.mount(&mut doc, body);
+	assert_eq!(with_class(&doc, handle.root, "mfig").len(), 1, "the closed fence is a figure");
+	let [code] = with_class(&doc, handle.root, "code")[..] else {
 		panic!("the open fence is one code block")
 	};
 	assert_eq!(
-		ui.text_content(with_class(ui, code, "code-head")[0])
+		doc.text_content(with_class(&doc, code, "code-head")[0])
 			.trim_end_matches("Copy"),
 		"mermaid"
 	);
 	assert!(handle.holds_diagram());
 
 	handle.set_streaming(false);
-	handle.set_source(&mut app.ui, src);
-	assert_eq!(with_class(&app.ui, handle.root, "mfig").len(), 2, "streaming over: a figure");
+	handle.set_source(&mut doc, src);
+	assert_eq!(with_class(&doc, handle.root, "mfig").len(), 2, "streaming over: a figure");
 	assert!(!handle.holds_diagram());
 }
 
@@ -694,91 +694,84 @@ d(x,y) = d(y,x)
 ```tikz
 \begin{axis}\addplot {x};\end{axis}
 ```";
-	let (app, md) = mount(src);
-	let ui = &app.ui;
+	let (doc, md) = mount(src);
 	assert_eq!(
-		with_class(ui, md, "math-display").len(),
+		with_class(&doc, md, "math-display").len(),
 		2,
 		"the math fence and the LaTeX one of math"
 	);
-	let heads: Vec<String> = with_class(ui, md, "code")
+	let heads: Vec<String> = with_class(&doc, md, "code")
 		.into_iter()
 		.map(|code| {
-			ui.text_content(with_class(ui, code, "code-head")[0])
+			doc.text_content(with_class(&doc, code, "code-head")[0])
 				.trim_end_matches("Copy")
 				.to_owned()
 		})
 		.collect();
 	assert_eq!(heads, ["latex", "tikz"], "document LaTeX and an axis picture stay code");
-	let [fig] = with_class(ui, md, "sfig")[..] else {
+	let [fig] = with_class(&doc, md, "sfig")[..] else {
 		panic!("one TikZ figure")
 	};
-	assert_eq!(ui.text_content(with_class(ui, fig, "mfig-head")[0]), "tikz");
-	let body = with_class(ui, fig, "sfig-body")[0];
-	assert!(elements(ui, body).iter().any(|&(tag, _)| tag == "svg"), "the picture is drawn");
+	assert_eq!(doc.text_content(with_class(&doc, fig, "mfig-head")[0]), "tikz");
+	let body = with_class(&doc, fig, "sfig-body")[0];
+	assert!(elements(&doc, body).iter().any(|&(tag, _)| tag == "svg"), "the picture is drawn");
 
 	// A fence still arriving is its code until it closes.
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	let body = app.ui.body();
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
 	let open = "```tikz\n\\draw (0,0) -- (1,1);";
 	let view = MarkdownView::default().source(open).streaming(true);
-	let mut handle = Component::mount(view, &mut app.ui, body);
-	assert!(with_class(&app.ui, handle.root, "sfig").is_empty());
-	assert_eq!(with_class(&app.ui, handle.root, "code").len(), 1);
+	let mut handle = view.mount(&mut doc, body);
+	assert!(with_class(&doc, handle.root, "sfig").is_empty());
+	assert_eq!(with_class(&doc, handle.root, "code").len(), 1);
 	assert!(handle.holds_diagram());
 	handle.set_streaming(false);
-	handle.set_source(&mut app.ui, &format!("{open}\n```"));
-	assert_eq!(with_class(&app.ui, handle.root, "sfig").len(), 1, "closed: a figure");
+	handle.set_source(&mut doc, &format!("{open}\n```"));
+	assert_eq!(with_class(&doc, handle.root, "sfig").len(), 1, "closed: a figure");
 }
 
 #[test]
 fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
-	let drawing = |ui: &Ui<App>, root: NodeId| {
-		let [fig] = with_class(ui, root, "sfig")[..] else {
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
+	let drawing = |doc: &Document, root: NodeId| {
+		let [fig] = with_class(doc, root, "sfig")[..] else {
 			panic!("one figure")
 		};
-		let [body] = with_class(ui, fig, "sfig-body")[..] else {
+		let [body] = with_class(doc, fig, "sfig-body")[..] else {
 			panic!("one figure body")
 		};
-		elements(ui, body)
+		elements(doc, body)
 			.into_iter()
 			.find_map(|(tag, el)| (tag == "svg").then_some(el))
 	};
 	let open = "Look:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 100\"";
 	let view = MarkdownView::default().source(open).streaming(true);
-	let mut handle = Component::mount(view, &mut app.ui, body);
-	assert_eq!(drawing(&app.ui, handle.root), None, "nothing to draw before the root tag ends");
+	let mut handle = view.mount(&mut doc, body);
+	assert_eq!(drawing(&doc, handle.root), None, "nothing to draw before the root tag ends");
 
 	let partial =
 		format!("{open}>\n<rect width=\"30\" height=\"40\" fill=\"var(--accent)\"/>\n<g><ci");
-	handle.set_source(&mut app.ui, &partial);
-	app.ui.update(0.0);
-	let svg = drawing(&app.ui, handle.root).expect("the partial figure draws");
+	handle.set_source(&mut doc, &partial);
+	doc.update(0.0);
+	let svg = drawing(&doc, handle.root).expect("the partial figure draws");
 	assert_eq!(
-		app.ui.box_size(svg),
+		doc.box_size(svg),
 		stencil_ui::gfx::Size::new(300.0, 100.0),
 		"sized by the root tag, as written"
 	);
 
 	// A finished source that does not parse shows as its code.
 	handle.set_streaming(false);
-	handle.set_source(&mut app.ui, &format!("{partial}\n```"));
-	assert!(with_class(&app.ui, handle.root, "sfig").is_empty());
-	let [code] = with_class(&app.ui, handle.root, "code")[..] else {
+	handle.set_source(&mut doc, &format!("{partial}\n```"));
+	assert!(with_class(&doc, handle.root, "sfig").is_empty());
+	let [code] = with_class(&doc, handle.root, "code")[..] else {
 		panic!("the broken figure is one code block")
 	};
 	assert_eq!(
-		app.ui
-			.text_content(with_class(&app.ui, code, "code-head")[0])
+		doc.text_content(with_class(&doc, code, "code-head")[0])
 			.trim_end_matches("Copy"),
 		"svg"
 	);
@@ -786,21 +779,21 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 	// A wide figure shrinks to the column, keeping its aspect.
 	let wide =
 		"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"3000\" height=\"300\"/>\n```";
-	handle.set_source(&mut app.ui, wide);
-	app.ui.update(0.0);
-	let svg = drawing(&app.ui, handle.root).expect("the finished figure draws");
-	let stencil_ui::gfx::Size { w, h } = app.ui.box_size(svg);
+	handle.set_source(&mut doc, wide);
+	doc.update(0.0);
+	let svg = drawing(&doc, handle.root).expect("the finished figure draws");
+	let stencil_ui::gfx::Size { w, h } = doc.box_size(svg);
 	assert!(w < 800.0 && (w / h - 10.0).abs() < 0.01, "{w}×{h}");
 }
 
 /// Clicks the middle of laid-out element `el`.
-fn click(app: &mut App, el: NodeId) {
-	let rect = app.ui.rect(el);
+fn click(doc: &mut Document, el: NodeId) {
+	let rect = doc.rect(el).raw();
 	let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
-	Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-	Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
-	app.ui.update(0.0);
+	doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	doc.update(0.0);
 }
 
 /// GitHub's `<details><summary>…</summary>`, Markdown, `</details>` starts
@@ -810,22 +803,22 @@ fn click(app: &mut App, el: NodeId) {
 fn details_spanning_blocks_fold_them_until_the_summary_opens_it() {
 	let src = "<details>\n<summary>Click to expand</summary>\n\nHidden **content** \
 	           here.\n\n</details>\n\nAfter.";
-	let (mut app, md) = mount(src);
-	let blocks = elements(&app.ui, md);
+	let (mut doc, md) = mount_driver(src);
+	let blocks = elements(&doc, md);
 	let tags: Vec<&str> = blocks.iter().map(|&(t, _)| t).collect();
 	assert_eq!(tags, ["div", "p", "div", "p"]);
 	let (hidden, after) = (blocks[1].1, blocks[3].1);
-	let [summary] = with_class(&app.ui, blocks[0].1, "md-summary")[..] else {
+	let [summary] = with_class(&doc, blocks[0].1, "md-summary")[..] else {
 		panic!("one summary line");
 	};
-	assert_eq!(app.ui.text_content(summary), "Click to expand");
-	assert!(app.ui.has_class(hidden, "md-shut"), "closed, as GitHub starts it");
-	assert!(!app.ui.has_class(after, "md-shut"), "past its </details>");
-	click(&mut app, summary);
-	assert!(!app.ui.has_class(hidden, "md-shut"), "the summary opens it");
-	assert_eq!(attr(&app.ui, summary, "aria-expanded").as_deref(), Some("true"));
-	click(&mut app, summary);
-	assert!(app.ui.has_class(hidden, "md-shut"), "and closes it");
+	assert_eq!(doc.text_content(summary), "Click to expand");
+	assert!(doc.has_class(hidden, "md-shut"), "closed, as GitHub starts it");
+	assert!(!doc.has_class(after, "md-shut"), "past its </details>");
+	click(&mut doc, summary);
+	assert!(!doc.has_class(hidden, "md-shut"), "the summary opens it");
+	assert_eq!(attr(&doc, summary, "aria-expanded").as_deref(), Some("true"));
+	click(&mut doc, summary);
+	assert!(doc.has_class(hidden, "md-shut"), "and closes it");
 }
 
 /// A table with two prose columns draws each row as a record: the short
@@ -843,6 +836,10 @@ fn tabs_switch_on_a_click_and_keep_the_choice_while_streaming() {
 	setup(&mut doc);
 	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::install(&mut doc);
 	let body = doc.body();
+	let mut handle = MarkdownView::default()
+		.source(src)
+		.streaming(true)
+		.mount(&mut doc, body);
 	doc.update(0.0);
 	let shown = |doc: &Document| -> Vec<String> {
 		with_class(doc, handle_root(doc), "md-tab-panel")
@@ -885,45 +882,44 @@ fn prose_columns_fold_under_their_row() {
 		"| Class | Files | Cause | Fix |\n|---|---:|---|---|\n| Real | 2 | {long}| {long}|\n| \
 		 Artifact | 1 | short | short |\n\n| Name | Notes |\n|---|---|\n| a | {long}|"
 	);
-	let (mut app, md) = mount(&src);
-	let ui = &app.ui;
-	let tables = with_class(ui, md, "tbl");
+	let (mut doc, md) = mount_driver(&src);
+	let tables = with_class(&doc, md, "tbl");
 	let [records, grid] = tables[..] else {
 		panic!("two tables");
 	};
-	let texts = |els: &[(&str, NodeId)]| {
+	let texts = |doc: &Document, els: &[(&str, NodeId)]| {
 		els.iter()
-			.map(|&(_, el)| ui.text_content(el).trim().to_owned())
+			.map(|&(_, el)| doc.text_content(el).trim().to_owned())
 			.collect::<Vec<_>>()
 	};
-	let table = elements(ui, records)[0].1;
-	let groups = elements(ui, table);
-	let head = elements(ui, groups[0].1)[0].1;
-	assert_eq!(texts(&elements(ui, head)), ["Class", "Files"]);
-	assert_eq!(with_class(ui, table, "md-rec").len(), 2, "a record per row");
-	let rows = elements(ui, groups[1].1);
+	let table = elements(&doc, records)[0].1;
+	let groups = elements(&doc, table);
+	let head = elements(&doc, groups[0].1)[0].1;
+	assert_eq!(texts(&doc, &elements(&doc, head)), ["Class", "Files"]);
+	assert_eq!(with_class(&doc, table, "md-rec").len(), 2, "a record per row");
+	let rows = elements(&doc, groups[1].1);
 	let [(_, sum), (_, det)] = rows[..] else {
 		panic!("a summary row over a details row");
 	};
-	assert_eq!(texts(&elements(ui, sum)), ["Real", "2"]);
-	let list = elements(ui, elements(ui, det)[0].1)[0].1;
-	let items = elements(ui, list);
+	assert_eq!(texts(&doc, &elements(&doc, sum)), ["Real", "2"]);
+	let list = elements(&doc, elements(&doc, det)[0].1)[0].1;
+	let items = elements(&doc, list);
 	let labels: Vec<_> = items
 		.iter()
 		.filter(|&&(tag, _)| tag == "dt")
 		.copied()
 		.collect();
-	assert_eq!(texts(&labels), ["Cause", "Fix"]);
-	assert!(ui.node(det).layout().has_box, "open at first");
-	let first = elements(ui, sum)[0].1;
-	let grid_rows = with_class(ui, grid, "md-rec");
+	assert_eq!(texts(&doc, &labels), ["Cause", "Fix"]);
+	assert!(doc.node(det).layout().has_box, "open at first");
+	let first = elements(&doc, sum)[0].1;
+	let grid_rows = with_class(&doc, grid, "md-rec");
 	assert!(grid_rows.is_empty(), "one prose column keeps the grid");
 
-	click(&mut app, first);
-	assert!(!app.ui.node(det).layout().has_box, "the first cell folds the details");
-	assert_eq!(attr(&app.ui, sum, "aria-expanded").as_deref(), Some("false"));
-	click(&mut app, first);
-	assert!(app.ui.node(det).layout().has_box, "and opens them again");
+	click(&mut doc, first);
+	assert!(!doc.node(det).layout().has_box, "the first cell folds the details");
+	assert_eq!(attr(&doc, sum, "aria-expanded").as_deref(), Some("false"));
+	click(&mut doc, first);
+	assert!(doc.node(det).layout().has_box, "and opens them again");
 }
 
 /// With sources on, a complete figure's Source toggle swaps its drawing for
@@ -931,12 +927,9 @@ fn prose_columns_fold_under_their_row() {
 /// drawing reports the figure; a figure still streaming offers none of them.
 #[test]
 fn complete_figures_toggle_copy_and_zoom() {
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let body = app.ui.body();
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
 	let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 300 100\">\n<rect \
 	           width=\"30\" height=\"40\"/>\n</svg>";
 	let open = format!("```svg\n{svg}");
@@ -948,92 +941,93 @@ fn complete_figures_toggle_copy_and_zoom() {
 		.sources(true)
 		.on_copy({
 			let copied = Rc::clone(&copied);
-			move |_: &mut App, text: &str| *copied.borrow_mut() = Some(text.to_owned())
+			move |_, text: &str| *copied.borrow_mut() = Some(text.to_owned())
 		})
 		.on_zoom({
 			let zoomed = Rc::clone(&zoomed);
-			move |_: &mut App, fig| zoomed.set(Some(fig))
+			move |_, fig| zoomed.set(Some(fig))
 		});
-	let mut handle = Component::mount(view, &mut app.ui, body);
+	let mut handle = view.mount(&mut doc, body);
 	for class in ["mfig-source", "mfig-copy", "mfig-zoom"] {
-		assert!(with_class(&app.ui, handle.root, class).is_empty(), "no {class} while streaming");
+		assert!(with_class(&doc, handle.root, class).is_empty(), "no {class} while streaming");
 	}
 
 	handle.set_streaming(false);
-	handle.set_source(&mut app.ui, &format!("{open}\n```"));
-	app.ui.update(0.0);
-	let [fig] = with_class(&app.ui, handle.root, "sfig")[..] else {
+	handle.set_source(&mut doc, &format!("{open}\n```"));
+	doc.update(0.0);
+	let [fig] = with_class(&doc, handle.root, "sfig")[..] else {
 		panic!("one figure")
 	};
-	let [drawing] = with_class(&app.ui, fig, "sfig-body")[..] else {
+	let [drawing] = with_class(&doc, fig, "sfig-body")[..] else {
 		panic!("one drawing")
 	};
-	let [toggle] = with_class(&app.ui, fig, "mfig-source")[..] else {
+	let [toggle] = with_class(&doc, fig, "mfig-source")[..] else {
 		panic!("one Source toggle")
 	};
-	let [copy] = with_class(&app.ui, fig, "mfig-copy")[..] else {
+	let [copy] = with_class(&doc, fig, "mfig-copy")[..] else {
 		panic!("one Copy")
 	};
-	click(&mut app, copy);
+	click(&mut doc, copy);
 	assert_eq!(copied.borrow().as_deref(), Some(svg), "the fence's code, no closing newline");
-	click(&mut app, drawing);
+	click(&mut doc, drawing);
 	assert_eq!(zoomed.get(), Some(fig));
 
-	click(&mut app, toggle);
-	assert_eq!(attr(&app.ui, toggle, "aria-pressed").as_deref(), Some("true"));
-	let [code] = with_class(&app.ui, fig, "mfig-src")[..] else {
+	click(&mut doc, toggle);
+	assert_eq!(attr(&doc, toggle, "aria-pressed").as_deref(), Some("true"));
+	let [code] = with_class(&doc, fig, "mfig-src")[..] else {
 		panic!("the source view")
 	};
-	assert_eq!(app.ui.text_content(code), svg);
-	assert!(app.ui.rect(code).h > 0.0 && app.ui.rect(drawing).h == 0.0, "the code stands in");
+	assert_eq!(doc.text_content(code), svg);
+	assert!(doc.rect(code).raw().h > 0.0 && doc.rect(drawing).raw().h == 0.0, "the code stands in");
 
-	click(&mut app, toggle);
-	assert_eq!(attr(&app.ui, toggle, "aria-pressed").as_deref(), Some("false"));
-	assert!(app.ui.rect(code).h == 0.0 && app.ui.rect(drawing).h > 0.0, "the drawing is back");
+	click(&mut doc, toggle);
+	assert_eq!(attr(&doc, toggle, "aria-pressed").as_deref(), Some("false"));
+	assert!(doc.rect(code).raw().h == 0.0 && doc.rect(drawing).raw().h > 0.0, "the drawing is back");
 }
 
-/// An app with a 600px-tall scroller in an 800×600 viewport, to mount a
-/// view in.
-fn scrolled_app() -> (App, NodeId) {
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	let errors = app
-		.ui
-		.add_sheet("scroller.css", ".scroller{height:600px;overflow:auto}");
+/// Configures `doc` with a 600px-tall scroller in an 800×600 viewport.
+fn init_scroller(doc: &mut Document) -> NodeId {
+	setup(doc);
+	let errors = doc.add_sheet("scroller.css", ".scroller{height:600px;overflow:auto}");
 	assert!(errors.is_empty(), "{errors:?}");
-	app.ui.set_viewport(800.0, 600.0, 1.0);
-	let scroller = app.ui.create(stencil_ui::Tag::Div);
-	app.ui.add_class(scroller, "scroller");
-	let body = app.ui.body();
-	app.ui.append(body, scroller);
-	(app, scroller)
+	let scroller = doc.create(stencil_ui::Tag::Div);
+	doc.add_class(scroller, "scroller");
+	let body = doc.body();
+	doc.append(body, scroller);
+	scroller
+}
+
+/// A document with a 600px-tall scroller in an 800×600 viewport, to mount a
+/// view in.
+fn scrolled_doc() -> (Document, NodeId) {
+	let mut doc = Document::new();
+	let scroller = init_scroller(&mut doc);
+	(doc, scroller)
 }
 
 /// Whether code line `line` (an inline span in a `span.md-lines` group) is
 /// laid out: its group is not skipped, so it holds inline layout.
-fn laid_out(ui: &Ui<App>, line: NodeId) -> bool {
-	ui.parent(line)
-		.is_some_and(|group| group_laid_out(ui, group))
+fn laid_out(doc: &Document, line: NodeId) -> bool {
+	doc.parent(line)
+		.is_some_and(|group| group_laid_out(doc, group))
 }
 
 /// Whether line group `group` lays its lines out (a skipped
 /// `content-visibility: auto` box is a leaf without inline layout).
-fn group_laid_out(ui: &Ui<App>, group: NodeId) -> bool {
-	ui.node(group).layout().inline.is_some()
+fn group_laid_out(doc: &Document, group: NodeId) -> bool {
+	doc.node(group).layout().inline.is_some()
 }
 
 /// The code lines laid out under every line group.
-fn laid_out_lines(ui: &Ui<App>) -> usize {
-	ui.query_all(".md-lines")
+fn laid_out_lines(doc: &Document) -> usize {
+	doc.query_all(".md-lines")
 		.expect("group selector")
 		.into_iter()
-		.filter(|&group| group_laid_out(ui, group))
+		.filter(|&group| group_laid_out(doc, group))
 		.map(|group| {
-			ui.children(group)
+			doc.children(group)
 				.iter()
-				.filter(|&&c| matches!(ui.node(c).kind, NodeKind::Element(_)))
+				.filter(|&&c| matches!(doc.node(c).kind, NodeKind::Element(_)))
 				.count()
 		})
 		.sum()
@@ -1041,89 +1035,84 @@ fn laid_out_lines(ui: &Ui<App>) -> usize {
 
 #[test]
 fn streaming_code_keeps_its_colors_between_highlight_batches() {
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	let body = app.ui.body();
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
 	let mut source = String::from("```ts\nconst first = 1;\nconst second = 2");
-	let mut handle =
-		Component::mount(MarkdownView::default().source(&source).streaming(true), &mut app.ui, body);
+	let mut handle = MarkdownView::default()
+		.source(&source)
+		.streaming(true)
+		.mount(&mut doc, body);
 	stencil_highlight::settle();
-	app.ui.update(0.0);
-	stencil_ui::run_callbacks(&mut app);
+	doc.update(0.0);
+	doc.run_callbacks();
 	let root = handle.root;
-	let keywords = |ui: &Ui<App>| {
-		with_class(ui, root, "tk-keyword")
+	let keywords = |doc: &Document| {
+		with_class(doc, root, "tk-keyword")
 			.into_iter()
-			.map(|el| ui.text_content(el))
+			.map(|el| doc.text_content(el))
 			.filter(|text| text == "const")
 			.collect::<Vec<_>>()
 	};
-	let before = keywords(&app.ui);
+	let before = keywords(&doc);
 	assert_eq!(before, ["const", "const"]);
 	for delta in ["0", ";\n", "const third = 3;", "\n```"] {
 		source.push_str(delta);
-		handle.set_source(&mut app.ui, &source);
+		handle.set_source(&mut doc, &source);
 		assert_eq!(
-			keywords(&app.ui).get(..before.len()),
+			keywords(&doc).get(..before.len()),
 			Some(before.as_slice()),
 			"visible keywords must not flash back to plain text on {delta:?}"
 		);
 	}
 	stencil_highlight::settle();
-	app.ui.update(0.0);
-	stencil_ui::run_callbacks(&mut app);
-	assert_eq!(keywords(&app.ui), ["const", "const", "const"]);
-	let code = with_class(&app.ui, handle.root, "code")[0];
-	let pre = elements(&app.ui, code)[1].1;
-	assert_eq!(app.ui.text_content(pre), "const first = 1;\nconst second = 20;\nconst third = 3;");
+	doc.update(0.0);
+	doc.run_callbacks();
+	assert_eq!(keywords(&doc), ["const", "const", "const"]);
+	let code = with_class(&doc, handle.root, "code")[0];
+	let pre = elements(&doc, code)[1].1;
+	assert_eq!(doc.text_content(pre), "const first = 1;\nconst second = 20;\nconst third = 3;");
 }
 
 #[test]
 fn streaming_code_updates_context_and_discards_obsolete_highlights() {
-	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
-	stencil_kit::add_sheets(&mut app.ui, stencil_markdown_view::SHEETS);
-	<stencil_markdown_view::Markdown as stencil_ui::Plugin>::register();
-	let body = app.ui.body();
-	let mut handle = Component::mount(
-		MarkdownView::default()
-			.source("```ts\n/*\nconst value = \"é\";")
-			.streaming(true),
-		&mut app.ui,
-		body,
-	);
-	let settle = |app: &mut App| {
+	let mut doc = Document::new();
+	setup(&mut doc);
+	let body = doc.body();
+	let mut handle = MarkdownView::default()
+		.source("```ts\n/*\nconst value = \"é\";")
+		.streaming(true)
+		.mount(&mut doc, body);
+	let settle = |doc: &mut Document| {
 		stencil_highlight::settle();
-		app.ui.update(0.0);
-		stencil_ui::run_callbacks(app);
+		doc.update(0.0);
+		doc.run_callbacks();
 	};
-	settle(&mut app);
+	settle(&mut doc);
 	assert!(
-		with_class(&app.ui, handle.root, "tk-comment")
+		with_class(&doc, handle.root, "tk-comment")
 			.iter()
-			.any(|&el| app.ui.text_content(el).contains("const value"))
+			.any(|&el| doc.text_content(el).contains("const value"))
 	);
 
-	handle.set_source(&mut app.ui, "```ts\n// closed\nconst value = \"é\";");
-	handle.set_source(&mut app.ui, "```ts\n// closed\nconst value = \"ê\";");
-	settle(&mut app);
+	handle.set_source(&mut doc, "```ts\n// closed\nconst value = \"é\";");
+	handle.set_source(&mut doc, "```ts\n// closed\nconst value = \"ê\";");
+	settle(&mut doc);
 	assert!(
-		with_class(&app.ui, handle.root, "tk-keyword")
+		with_class(&doc, handle.root, "tk-keyword")
 			.iter()
-			.any(|&el| app.ui.text_content(el) == "const"),
+			.any(|&el| doc.text_content(el) == "const"),
 		"changing an earlier line must re-highlight the unchanged following code"
 	);
-	handle.set_source(&mut app.ui, "```ts\n// closed\nconst value = \"ë\";");
-	handle.set_source(&mut app.ui, "```text\n// closed\nconst value = \"latest\";");
-	settle(&mut app);
-	let code = with_class(&app.ui, handle.root, "code")[0];
-	let pre = elements(&app.ui, code)[1].1;
-	assert_eq!(app.ui.text_content(pre), "// closed\nconst value = \"latest\";");
-	assert!(with_class(&app.ui, handle.root, "tk-keyword").is_empty());
-	assert!(with_class(&app.ui, handle.root, "tk-comment").is_empty());
-	assert!(with_class(&app.ui, handle.root, "tk-string").is_empty());
+	handle.set_source(&mut doc, "```ts\n// closed\nconst value = \"ë\";");
+	handle.set_source(&mut doc, "```text\n// closed\nconst value = \"latest\";");
+	settle(&mut doc);
+	let code = with_class(&doc, handle.root, "code")[0];
+	let pre = elements(&doc, code)[1].1;
+	assert_eq!(doc.text_content(pre), "// closed\nconst value = \"latest\";");
+	assert!(with_class(&doc, handle.root, "tk-keyword").is_empty());
+	assert!(with_class(&doc, handle.root, "tk-comment").is_empty());
+	assert!(with_class(&doc, handle.root, "tk-string").is_empty());
 }
 
 /// Lines of a long code block.
@@ -1137,12 +1126,12 @@ fn numbered(prefix: &str, n: usize, sep: &str) -> String {
 /// Reveals source byte `at` of `handle` as a find would: scrolls its source
 /// element into view and lays out, again while that lays out a closer box
 /// (a list item in a list that was skipped); returns the last element.
-fn reveal(app: &mut App, handle: &stencil_markdown_view::MarkdownHandle<App>, at: usize) -> NodeId {
-	let mut el = handle.source_element(&app.ui, at).expect("drawn source");
+fn reveal(doc: &mut Document, handle: &MarkdownHandle, at: usize) -> NodeId {
+	let mut el = handle.source_element(doc, at).expect("drawn source");
 	for _ in 0..3 {
-		app.ui.scroll_into_view(el, ScrollBlock::Start);
-		app.ui.update(0.0);
-		let next = handle.source_element(&app.ui, at).expect("drawn source");
+		doc.scroll_into_view(el, ScrollBlock::Start);
+		doc.update(0.0);
+		let next = handle.source_element(doc, at).expect("drawn source");
 		if next == el {
 			break;
 		}
@@ -1153,38 +1142,40 @@ fn reveal(app: &mut App, handle: &stencil_markdown_view::MarkdownHandle<App>, at
 
 /// Whether the clip viewport shows part of `el` (an inline code line: of
 /// its line group).
-fn shown(ui: &Ui<App>, el: NodeId) -> bool {
-	ui.inclusive_ancestors(el)
-		.find(|&n| ui.node(n).layout().has_box)
-		.and_then(|n| ui.visible_part(n))
+fn shown(doc: &Document, el: NodeId) -> bool {
+	doc.inclusive_ancestors(el)
+		.find(|&n| doc.node(n).layout().has_box)
+		.and_then(|n| doc.visible_part(n))
 		.is_some_and(|[top, bottom]| bottom > top)
 }
 
 #[test]
 fn a_long_code_block_lays_out_only_the_line_groups_near_view() {
 	let source = format!("```text\n{}\n```", numbered("line", 10_500, "\n"));
-	let (mut app, scroller) = scrolled_app();
-	let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
-	app.ui.update(0.0);
-	let cold = laid_out_lines(&app.ui);
+	let (mut doc, scroller) = scrolled_doc();
+	let handle = MarkdownView::default()
+		.source(&source)
+		.mount(&mut doc, scroller);
+	doc.update(0.0);
+	let cold = laid_out_lines(&doc);
 	assert!(cold > 0 && cold < 300, "bounded cold lines: {cold}");
-	let groups = app.ui.query_all(".md-lines").expect("groups");
+	let groups = doc.query_all(".md-lines").expect("groups");
 	assert_eq!(groups.len(), 10_500_usize.div_ceil(stencil_markdown_view::FENCE_GROUP));
 	// A group never laid out stands in by its lines at kit's estimated
 	// code line (21.25px).
 	let far = groups[100];
-	assert_eq!(app.ui.box_size(far).h, 64.0 * 21.25);
-	assert!(!group_laid_out(&app.ui, far), "a far group lays out no lines");
+	assert_eq!(doc.box_size(far).h, 64.0 * 21.25);
+	assert!(!group_laid_out(&doc, far), "a far group lays out no lines");
 
 	let at = source.find("line-09000").expect("match");
 	let (bytes, line) = handle.source_row(at).expect("the line's row");
 	assert!(bytes.contains(&at));
-	assert_eq!(app.ui.text_content(line), "line-09000");
-	assert!(!laid_out(&app.ui, line), "a far line is not laid out");
-	assert_eq!(Some(reveal(&mut app, &handle, at)), app.ui.parent(line), "its line group");
-	assert!(laid_out(&app.ui, line) && shown(&app.ui, line), "revealed");
-	assert!(laid_out_lines(&app.ui) < 300, "scrolling keeps the laid-out lines bounded");
-	assert!(handle.visible_source(&app.ui).contains(&at));
+	assert_eq!(doc.text_content(line), "line-09000");
+	assert!(!laid_out(&doc, line), "a far line is not laid out");
+	assert_eq!(Some(reveal(&mut doc, &handle, at)), doc.parent(line), "its line group");
+	assert!(laid_out(&doc, line) && shown(&doc, line), "revealed");
+	assert!(laid_out_lines(&doc) < 300, "scrolling keeps the laid-out lines bounded");
+	assert!(handle.visible_source(&doc).contains(&at));
 	assert_eq!(handle.source(), source, "find/copy keep the complete source");
 }
 
@@ -1213,40 +1204,44 @@ fn list_items_and_table_rows_reveal_their_source() {
 		[(list, "li", "item-09000"), (table, "tr", "row-09000"), (nested, "li", "nested-09000")]
 	{
 		let source = format!("{lead}{source}");
-		let (mut app, scroller) = scrolled_app();
-		let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
-		app.ui.update(0.0);
+		let (mut doc, scroller) = scrolled_doc();
+		let handle = MarkdownView::default()
+			.source(&source)
+			.mount(&mut doc, scroller);
+		doc.update(0.0);
 		let at = source.find(needle).expect("match");
 		let (bytes, row) = handle.source_row(at).expect("the row drawing the match");
 		assert!(bytes.contains(&at));
-		assert_eq!(app.ui.node(row).tag().map(|t| t.name()), Some(tag));
-		assert!(app.ui.text_content(row).contains(needle));
-		assert!(!app.ui.text_content(row).contains("outer"), "the innermost row");
-		assert!(!shown(&app.ui, row));
-		assert!(!handle.visible_source(&app.ui).contains(&at));
-		assert_eq!(reveal(&mut app, &handle, at), row);
-		assert!(shown(&app.ui, row), "{needle} revealed");
-		assert!(handle.visible_source(&app.ui).contains(&at));
+		assert_eq!(doc.node(row).tag().map(|t| t.name()), Some(tag));
+		assert!(doc.text_content(row).contains(needle));
+		assert!(!doc.text_content(row).contains("outer"), "the innermost row");
+		assert!(!shown(&doc, row));
+		assert!(!handle.visible_source(&doc).contains(&at));
+		assert_eq!(reveal(&mut doc, &handle, at), row);
+		assert!(shown(&doc, row), "{needle} revealed");
+		assert!(handle.visible_source(&doc).contains(&at));
 	}
 }
 
 #[test]
 fn fence_source_rows_stay_exact_after_crlf_normalization() {
 	let source = format!("```text\r\n{}\r\n```", numbered("crlf", 10_500, "\r\n"));
-	let (mut app, scroller) = scrolled_app();
-	let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
-	app.ui.update(0.0);
+	let (mut doc, scroller) = scrolled_doc();
+	let handle = MarkdownView::default()
+		.source(&source)
+		.mount(&mut doc, scroller);
+	doc.update(0.0);
 	let at = source.find("crlf-09000").expect("match");
-	let group = reveal(&mut app, &handle, at);
+	let group = reveal(&mut doc, &handle, at);
 	let (bytes, line) = handle
 		.source_row(at)
 		.expect("normalized row source mapping");
-	assert_eq!(app.ui.parent(line), Some(group));
+	assert_eq!(doc.parent(line), Some(group));
 	assert!(bytes.contains(&at));
-	assert!(app.ui.text_content(line).contains("crlf-09000"));
-	assert!(laid_out(&app.ui, line));
-	assert!(handle.visible_source(&app.ui).contains(&at));
-	assert!(laid_out_lines(&app.ui) < 300);
+	assert!(doc.text_content(line).contains("crlf-09000"));
+	assert!(laid_out(&doc, line));
+	assert!(handle.visible_source(&doc).contains(&at));
+	assert!(laid_out_lines(&doc) < 300);
 }
 
 #[test]
@@ -1259,20 +1254,21 @@ fn long_lists_keep_reference_links_and_task_positions() {
 		}),
 		"\n[target]: https://example.com/full \"Resolved\"\n"
 	);
-	let (mut app, scroller) = scrolled_app();
-	let handle = Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
-	app.ui.update(0.0);
-	let links = app.ui.query_all("li a").expect("links");
+	let (mut doc, scroller) = scrolled_doc();
+	let handle = MarkdownView::default()
+		.source(&source)
+		.mount(&mut doc, scroller);
+	doc.update(0.0);
+	let links = doc.query_all("li a").expect("links");
 	assert_eq!(links.len(), 10_500);
 	assert!(links.iter().all(|&node| {
-		app.ui
-			.attr(node, "href")
+		doc.attr(node, "href")
 			.and_then(|v| v.text())
 			.is_some_and(|v| v == "https://example.com/full")
 	}));
-	let row = reveal(&mut app, &handle, source.find("task-09000").expect("match"));
-	assert!(shown(&app.ui, row));
-	assert!(app.ui.text_content(row).contains("task-09000"));
+	let row = reveal(&mut doc, &handle, source.find("task-09000").expect("match"));
+	assert!(shown(&doc, row));
+	assert!(doc.text_content(row).contains("task-09000"));
 }
 
 #[test]
@@ -1281,23 +1277,20 @@ fn code_copy_hands_over_the_complete_source() {
 	let code = numbered("line", 10_500, "\n");
 	let copied = Rc::new(RefCell::new(String::new()));
 	let capture = Rc::clone(&copied);
-	let (mut app, scroller) = scrolled_app();
-	let handle = Component::mount(
-		MarkdownView::default()
-			.source(format!("```text\n{code}\n```"))
-			.on_copy(move |_: &mut App, text| *capture.borrow_mut() = text.to_owned()),
-		&mut app.ui,
-		scroller,
-	);
-	app.ui.update(0.0);
-	let button = with_class(&app.ui, handle.root, "code-copy")[0];
-	let rect = app.ui.rect(button);
+	let (mut doc, scroller) = scrolled_doc();
+	let handle = MarkdownView::default()
+		.source(format!("```text\n{code}\n```"))
+		.on_copy(move |_, text| *capture.borrow_mut() = text.to_owned())
+		.mount(&mut doc, scroller);
+	doc.update(0.0);
+	let button = with_class(&doc, handle.root, "code-copy")[0];
+	let rect = doc.rect(button).raw();
 	let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
 	let pointer = Pointer::MOUSE;
 	let mods = Modifiers::default();
 	let button = PointerButton::Primary;
-	Ui::handle_input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-	Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+	doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
 	assert_eq!(*copied.borrow(), code);
 }
 
@@ -1307,29 +1300,27 @@ fn grouped_code_lines_stack_one_per_row_across_groups() {
 		.map(|i| format!("let x{i} = {i};"))
 		.collect::<Vec<_>>()
 		.join("\n");
-	let (mut app, scroller) = scrolled_app();
-	let handle = Component::mount(
-		MarkdownView::default().source(format!("```rust\n{code}\n```")),
-		&mut app.ui,
-		scroller,
-	);
-	app.ui.update(0.0);
-	let groups = app.ui.query_all(".md-lines").expect("groups");
+	let (mut doc, scroller) = scrolled_doc();
+	let handle = MarkdownView::default()
+		.source(format!("```rust\n{code}\n```"))
+		.mount(&mut doc, scroller);
+	doc.update(0.0);
+	let groups = doc.query_all(".md-lines").expect("groups");
 	assert_eq!(groups.len(), 2);
-	let pre = app.ui.query_all("pre").expect("pre")[0];
-	assert_eq!(app.ui.text_content(pre), code, "copy reads one line per row");
+	let pre = doc.query_all("pre").expect("pre")[0];
+	assert_eq!(doc.text_content(pre), code, "copy reads one line per row");
 	// Where the groups meet, both are near the viewport.
-	app.ui.set_scroll(scroller, 0.0, 1000.0);
-	app.ui.update(0.0);
+	doc.set_scroll(scroller, 0.0, 1000.0);
+	doc.update(0.0);
 	assert!(
-		groups.iter().all(|&group| group_laid_out(&app.ui, group)),
+		groups.iter().all(|&group| group_laid_out(&doc, group)),
 		"both groups are near the viewport"
 	);
 	// 64 lines then 36: the newline ending a group adds no row.
-	let [a, b] = [groups[0], groups[1]].map(|group| app.ui.box_size(group).h);
+	let [a, b] = [groups[0], groups[1]].map(|group| doc.box_size(group).h);
 	assert!(a > 0.0 && (a / 64.0 - b / 36.0).abs() < 0.5, "one row per line: {a} {b}");
 	assert!(
-		(app.ui.rect(groups[1]).y - (app.ui.rect(groups[0]).y + a)).abs() < 0.5,
+		(doc.rect(groups[1]).raw().y - (doc.rect(groups[0]).raw().y + a)).abs() < 0.5,
 		"the groups stack"
 	);
 	let _ = handle;
@@ -1344,21 +1335,20 @@ fn a_streamed_fence_keeps_its_far_tail_lazy() {
 			s
 		})
 	);
-	let (mut app, scroller) = scrolled_app();
-	let mut handle = Component::mount(
-		MarkdownView::default().source(&source).streaming(true),
-		&mut app.ui,
-		scroller,
-	);
+	let (mut doc, scroller) = scrolled_doc();
+	let mut handle = MarkdownView::default()
+		.source(&source)
+		.streaming(true)
+		.mount(&mut doc, scroller);
 	let appended = format!("{source}new-tail\n```");
-	handle.set_source(&mut app.ui, &appended);
-	app.ui.update(0.0);
+	handle.set_source(&mut doc, &appended);
+	doc.update(0.0);
 	let at = appended.find("new-tail").expect("tail");
 	let (_, tail) = handle.source_row(at).expect("the tail line");
-	assert!(!laid_out(&app.ui, tail));
-	assert_eq!(Some(reveal(&mut app, &handle, at)), app.ui.parent(tail));
-	assert!(laid_out(&app.ui, tail) && shown(&app.ui, tail));
-	assert!(laid_out_lines(&app.ui) < 300);
+	assert!(!laid_out(&doc, tail));
+	assert_eq!(Some(reveal(&mut doc, &handle, at)), doc.parent(tail));
+	assert!(laid_out(&doc, tail) && shown(&doc, tail));
+	assert!(laid_out_lines(&doc) < 300);
 }
 
 #[test]
@@ -1367,74 +1357,76 @@ fn far_code_highlighting_keeps_multiline_context() {
 		"```ts\n/*\n{}tail-comment\n*/\nconst after = 1;\n```",
 		"comment line\n".repeat(10_500)
 	);
-	let (mut app, scroller) = scrolled_app();
-	let mut handle =
-		Component::mount(MarkdownView::default().source(&source), &mut app.ui, scroller);
-	let settle = |app: &mut App| {
+	let (mut doc, scroller) = scrolled_doc();
+	let mut handle = MarkdownView::default()
+		.source(&source)
+		.mount(&mut doc, scroller);
+	let settle = |doc: &mut Document| {
 		while stencil_highlight::settle() {
-			app.ui.update(0.0);
-			stencil_ui::run_callbacks(app);
+			doc.update(0.0);
+			doc.run_callbacks();
 		}
-		app.ui.update(0.0);
-		stencil_ui::run_callbacks(app);
+		doc.update(0.0);
+		doc.run_callbacks();
 	};
-	settle(&mut app);
-	reveal(&mut app, &handle, source.find("tail-comment").expect("match"));
-	settle(&mut app);
+	settle(&mut doc);
+	reveal(&mut doc, &handle, source.find("tail-comment").expect("match"));
+	settle(&mut doc);
 	let root = handle.root;
-	let tail_comment = |ui: &Ui<App>| {
-		with_class(ui, root, "tk-comment")
+	let tail_comment = |doc: &Document| {
+		with_class(doc, root, "tk-comment")
 			.iter()
-			.any(|&node| ui.text_content(node).contains("tail-comment"))
+			.any(|&node| doc.text_content(node).contains("tail-comment"))
 	};
-	assert!(tail_comment(&app.ui), "the tail keeps the comment opened lines before");
-	handle.set_source(&mut app.ui, &source.replace("const after = 1;", "const after = 10;"));
-	assert!(tail_comment(&app.ui), "a source update keeps the colors before the new batch");
+	assert!(tail_comment(&doc), "the tail keeps the comment opened lines before");
+	handle.set_source(&mut doc, &source.replace("const after = 1;", "const after = 10;"));
+	assert!(tail_comment(&doc), "a source update keeps the colors before the new batch");
 	assert!(
-		with_class(&app.ui, handle.root, "tk-keyword")
+		with_class(&doc, handle.root, "tk-keyword")
 			.iter()
-			.any(|&node| app.ui.text_content(node) == "const")
+			.any(|&node| doc.text_content(node) == "const")
 	);
 }
 
 #[test]
 fn code_blocks_highlight_in_the_background() {
-	let (mut app, md) = mount("```ts\n/* one\ntwo */\nconst x = 1;\n```\n\n```nolang\nplain\n```");
-	let pres = |ui: &Ui<App>| {
-		with_class(ui, md, "code")
+	let (mut doc, md) =
+		mount_driver("```ts\n/* one\ntwo */\nconst x = 1;\n```\n\n```nolang\nplain\n```");
+	let pres = |doc: &Document| {
+		with_class(doc, md, "code")
 			.into_iter()
-			.map(|c| elements(ui, c)[1].1)
+			.map(|c| elements(doc, c)[1].1)
 			.collect::<Vec<_>>()
 	};
-	let [ts, plain] = pres(&app.ui)[..] else {
+	let [ts, plain] = pres(&doc)[..] else {
 		panic!("two code blocks")
 	};
-	let lines = |ui: &Ui<App>, pre: NodeId| elements(ui, elements(ui, pre)[0].1);
+	let lines = |doc: &Document, pre: NodeId| elements(doc, elements(doc, pre)[0].1);
 	// Plain at mount: every line is a text-only span.
 	assert!(
-		lines(&app.ui, ts)
+		lines(&doc, ts)
 			.iter()
-			.all(|&(_, l)| elements(&app.ui, l).is_empty())
+			.all(|&(_, l)| elements(&doc, l).is_empty())
 	);
 	assert!(stencil_highlight::settle(), "fills wait to apply");
-	let now = app.ui.now;
-	app.ui.update(now);
-	stencil_ui::run_callbacks(&mut app);
+	let now = doc.now;
+	doc.update(now);
+	doc.run_callbacks();
 	assert!(!stencil_highlight::settle(), "one callback run applies every fill");
-	let ui = &app.ui;
-	assert_eq!(ui.text_content(ts), "/* one\ntwo */\nconst x = 1;");
-	let [one, two, three] = lines(ui, ts)[..] else {
+	let doc: &Document = &doc;
+	assert_eq!(doc.text_content(ts), "/* one\ntwo */\nconst x = 1;");
+	let [one, two, three] = lines(doc, ts)[..] else {
 		panic!("three lines")
 	};
 	// The comment continues across lines: they parse as one text.
 	for (_, line) in [one, two] {
-		assert_eq!(with_class(ui, line, "tk-comment").len(), 1, "comment line");
+		assert_eq!(with_class(doc, line, "tk-comment").len(), 1, "comment line");
 	}
-	assert!(!with_class(ui, three.1, "tk-keyword").is_empty(), "keyword line");
+	assert!(!with_class(doc, three.1, "tk-keyword").is_empty(), "keyword line");
 	assert!(
-		lines(ui, plain)
+		lines(doc, plain)
 			.iter()
-			.all(|&(_, l)| elements(ui, l).is_empty()),
+			.all(|&(_, l)| elements(doc, l).is_empty()),
 		"an unknown language stays plain"
 	);
 }

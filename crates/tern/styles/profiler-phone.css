@@ -2,7 +2,10 @@
    process monitor, a page header (title, Fit 100%, ⋯), the thread chip and the search under it,
    and the tapped frame's readout pinned at the foot (full symbol, share and samples, Zoom
    Subtree, Copy Symbol), cross-fading from blur as the frame changes. */
-html.tn-phone {
+@layer defaults;
+
+@scope (html.tn-phone) {
+	:scope {
 	.tn-prof {
 		--fl-sel: light-dark(#111113, #fff);
 		font-size: var(--tp-text, 15px);
@@ -94,7 +97,7 @@ html.tn-phone {
 			height: 40px;
 			padding: 0 14px;
 			border-radius: var(--ctl-r-touch);
-			input {
+			&::part(input) {
 				height: 38px;
 				font-size: 16px;
 			}
@@ -121,15 +124,7 @@ html.tn-phone {
 			border-radius: 18px;
 			background-color: rgb(from var(--t1) r g b/4%);
 			box-shadow: inset 0 0 0 1px var(--l1);
-			&[hidden] {
-				display: none;
-			}
-			&.swap-a {
-				animation: flReadA 0.16s var(--out) both;
-			}
-			&.swap-b {
-				animation: flReadB 0.16s var(--out) both;
-			}
+			animation: flRead 0.16s var(--out) both;
 		}
 		.fl-ph-sym {
 			font: 500 15px/20px var(--sans);
@@ -176,20 +171,11 @@ html.tn-phone {
 			}
 		}
 	}
+	}
 }
 
-/* two keyframes, so a change of frame always replays the cross-fade */
-@keyframes flReadA {
-	from {
-		opacity: 0;
-		filter: blur(2px);
-	}
-	to {
-		opacity: 1;
-		filter: none;
-	}
-}
-@keyframes flReadB {
+/* The readout is keyed by the selected frame. */
+@keyframes flRead {
 	from {
 		opacity: 0;
 		filter: blur(2px);

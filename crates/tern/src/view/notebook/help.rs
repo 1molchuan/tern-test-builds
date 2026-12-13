@@ -15,9 +15,10 @@
 //! ```
 
 use stencil_i18n::tr;
+use stencil_kit::{Empty, EmptySkin};
 use stencil_notebook::{MimeBundle, kernel::RequestId};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Document, NodeId, RetainedComponent, Tag, ui};
 
 use super::{complete::caret, kernel, output::text};
 use crate::{
@@ -31,8 +32,8 @@ const DEBOUNCE_MS: f64 = 250.0;
 /// A block's Help sheet.
 #[derive(Default)]
 pub struct Help {
-	/// The pane, once shown.
-	pane:   Option<Pane>,
+	/// The mounted [`HelpPane`] root, once shown.
+	pane:   Option<NodeId>,
 	/// The spot last asked about: the cell, its text and caret (bytes).
 	spot:   Option<(u32, String, usize)>,
 	/// The request out.
@@ -49,8 +50,6 @@ pub struct Help {
 	wanted: Option<(u32, String, usize)>,
 	/// The help shown and where it came from.
 	found:  Option<Found>,
-	/// What the pane shows, to skip unchanged syncs.
-	shown:  Option<Shown>,
 }
 
 /// Help the kernel found.
@@ -63,31 +62,125 @@ struct Found {
 	serial: u64,
 }
 
-/// The mounted pane.
-struct Pane {
-	/// `.nb-pane.nb-help`.
-	root:    NodeId,
-	/// The head's subject.
-	name:    NodeId,
-	/// `.nb-help-text`.
-	text:    NodeId,
-	/// Its title.
-	empty_t: NodeId,
-	/// Its line.
-	empty_s: NodeId,
-	/// Start kernel.
-	start:   NodeId,
+/// What the Help pane renders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+	Help,
+	Hint,
+	NoKernel,
 }
 
-/// What the pane shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shown {
-	/// Help (by its serial).
-	Help(u64),
-	/// The empty state: how to use it.
-	Hint,
-	/// The empty state: no kernel runs.
-	NoKernel,
+/// Properties passed to [`HelpPane`].
+#[derive(Clone, PartialEq)]
+struct HelpProps {
+	on:     bool,
+	mode:   Mode,
+	name:   Option<String>,
+	text:   String,
+	serial: u64,
+}
+
+/// Retained state of a mounted [`HelpPane`].
+#[derive(Default)]
+struct HelpPaneState {
+	text:   Option<NodeId>,
+	mode:   Option<Mode>,
+	serial: u64,
+	props:  Option<HelpProps>,
+}
+
+/// Action emitted by [`HelpPane`].
+#[derive(Clone, Copy, Debug)]
+enum HelpAction {
+	StartKernel,
+}
+
+/// Contextual help pane.
+struct HelpPane;
+
+impl RetainedComponent for HelpPane {
+	type Action = HelpAction;
+	type Props<'a> = HelpProps;
+	type State = HelpPaneState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: HelpProps) -> (NodeId, HelpPaneState) {
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		let mut state = HelpPaneState::default();
+		Self::patch(doc, root, &mut state, props);
+		(root, state)
+	}
+
+	fn patch(doc: &mut Document, root: NodeId, state: &mut HelpPaneState, props: HelpProps) {
+		if !props.on && state.props.is_some() {
+			doc.toggle_class(root, "on", false);
+			if let Some(prev) = &mut state.props {
+				prev.on = false;
+			}
+			return;
+		}
+		if state.props.as_ref() == Some(&props) {
+			return;
+		}
+		let shown_mode = if props.on {
+			Some(props.mode)
+		} else {
+			state.mode
+		};
+		let mode = props.mode;
+		let text_ref = &mut state.text;
+		let mut empty_node = None;
+		let (title, body_text) = match mode {
+			Mode::Hint => (
+				tr!("blocks.notebook.help_follows_the_cursor"),
+				tr!("blocks.notebook.put_the_cursor_on_a_function_or_object_in"),
+			),
+			_ => (
+				tr!("blocks.notebook.no_kernel_running"),
+				tr!("blocks.notebook.help_comes_from_the_kernel_start_it_then_put"),
+			),
+		};
+		ui!(patch doc, root =>
+			<div class="nb-pane nb-help" class:on={props.on} class:none={mode != Mode::Help}
+				role="region" aria-label={tr!("blocks.notebook.contextual_help")}>
+				<div class="nb-pane-head">
+					<span class="nb-pane-t">{tr!("blocks.notebook.help")}</span>
+					<span class="nb-pane-n nb-help-name">{props.name.as_deref().unwrap_or("")}</span>
+				</div>
+				<div ref={text_ref} class="nb-help-text nbo-text"/>
+				<Empty ref={&mut empty_node} icon={Icon::Help}
+					title={title} body={body_text}
+					skin={EmptySkin {
+						root: "nb-pane-empty",
+						icon: "nb-pane-ring",
+						title: "nb-pane-empty-t",
+						body: "nb-pane-empty-s",
+						..Default::default()
+					}}/>
+			</div>
+		);
+		if let Some(empty) = empty_node
+			&& let Some(actions) = doc.component_state::<Empty>(empty).map(|s| s.actions)
+		{
+			ui!(patch doc, actions =>
+				<div>
+					<button class="btn sm nb-help-start" class:off={mode != Mode::NoKernel}
+						on:click={HelpAction::StartKernel}>
+						<i:play/>{tr!("blocks.notebook.start_kernel")}
+					</button>
+				</div>
+			);
+		}
+		if props.on && mode == Mode::Help && state.serial != props.serial {
+			state.serial = props.serial;
+			if let Some(text_el) = state.text {
+				text::set_spans(doc, text_el, &stencil_notebook::ansi::parse(props.text.trim_end()));
+				doc.set_scroll(text_el, 0.0, 0.0);
+			}
+		}
+		state.mode = shown_mode;
+		state.props = Some(props);
+	}
 }
 
 impl Help {
@@ -119,15 +212,20 @@ impl Help {
 	}
 
 	/// What `state` reports.
-	pub fn state(&self) -> serde_json::Value {
+	pub fn state(&self, doc: &Document) -> serde_json::Value {
+		let shown = match self
+			.pane
+			.and_then(|root| doc.component_state::<HelpPane>(root))
+			.and_then(|s| s.mode)
+		{
+			Some(Mode::Help) => "help",
+			Some(Mode::Hint) => "hint",
+			Some(Mode::NoKernel) => "no_kernel",
+			None => "none",
+		};
 		serde_json::json!({
 			"asking": self.due || self.asking(),
-			"shown": match self.shown {
-				Some(Shown::Help(_)) => "help",
-				Some(Shown::Hint) => "hint",
-				Some(Shown::NoKernel) => "no_kernel",
-				None => "none",
-			},
+			"shown": shown,
 			"named": self.found.as_ref().and_then(|f| f.named.clone()),
 			"text": self.found.as_ref().map(|f| f.text.chars().take(200).collect::<String>()),
 		})
@@ -142,47 +240,6 @@ fn showing(app: &Tern, id: u64) -> bool {
 		.is_some_and(|b| b.sheet == Some(Sheet::Help))
 }
 
-/// Mounts the pane into `parent`.
-fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
-	let r = ui!(ui, parent =>
-		<div class="nb-pane nb-help" role="region" aria-label={tr!("blocks.notebook.contextual_help")}>
-			<div class="nb-pane-head">
-				<span class="nb-pane-t">{tr!("blocks.notebook.help")}</span>
-				<span ref=name class="nb-pane-n nb-help-name"/>
-			</div>
-			<div ref=text class="nb-help-text nbo-text"/>
-			<div ref=empty class="nb-pane-empty"/>
-		</div>
-	);
-	let slots = stencil_kit::Empty::<Tern>::default()
-		.skin(stencil_kit::EmptySkin {
-			root: "nb-pane-empty",
-			icon: "nb-pane-ring",
-			title: "nb-pane-empty-t",
-			body: "nb-pane-empty-s",
-			..Default::default()
-		})
-		.slots()
-		.mount_into(ui, r.empty);
-	let icon = slots.icon.unwrap();
-	ui!(ui, icon => <i:help/>);
-	let start = ui!(ui, slots.actions =>
-		<button class="btn sm nb-help-start"
-			on:click={move |app: &mut Tern, _| { kernel::start(app, id); app.render(); }}>
-			<i:play/>{tr!("blocks.notebook.start_kernel")}
-		</button>
-	)
-	.root;
-	Pane {
-		root: r.root,
-		name: r.name,
-		text: r.text,
-		empty_t: slots.title.unwrap(),
-		empty_s: slots.body.unwrap(),
-		start,
-	}
-}
-
 /// Brings block `id`'s pane up to date (`shown`: the Help sheet shows);
 /// every sync.
 pub fn sync(app: &mut Tern, id: u64, shown: bool) {
@@ -191,57 +248,59 @@ pub fn sync(app: &mut Tern, id: u64, shown: bool) {
 	}
 	let editing = caret(app, id).is_some();
 	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.notebook_mut(id) else {
+	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
 	};
 	if !shown {
-		if let Some(pane) = &view.help.pane {
-			ui.remove_class(pane.root, "on");
+		if let Some(root) = view.help.pane {
+			ui.patch_component::<HelpPane>(root, HelpProps {
+				on:     false,
+				mode:   Mode::Hint,
+				name:   None,
+				text:   String::new(),
+				serial: 0,
+			});
 		}
 		return;
 	}
 	let running = view.kernel.started();
-	let body = view.sheet_body;
+	let body = view.sheet_body(ui);
 	let help = &mut view.help;
-	let pane = help.pane.get_or_insert_with(|| mount(ui, body, id));
-	ui.add_class(pane.root, "on");
-	let now = match &help.found {
-		Some(found) if editing || found.named.is_some() => Shown::Help(found.serial),
-		_ if !running => Shown::NoKernel,
-		_ => Shown::Hint,
+	let props = match &help.found {
+		Some(found) if editing || found.named.is_some() => HelpProps {
+			on:     true,
+			mode:   Mode::Help,
+			name:   found.named.clone(),
+			text:   found.text.clone(),
+			serial: found.serial,
+		},
+		_ if !running => HelpProps {
+			on:     true,
+			mode:   Mode::NoKernel,
+			name:   None,
+			text:   String::new(),
+			serial: 0,
+		},
+		_ => HelpProps {
+			on:     true,
+			mode:   Mode::Hint,
+			name:   None,
+			text:   String::new(),
+			serial: 0,
+		},
 	};
-	if help.shown == Some(now) {
-		return;
-	}
-	help.shown = Some(now);
-	let help_on = matches!(now, Shown::Help(_));
-	ui.toggle_class(pane.root, "none", !help_on);
-	match now {
-		Shown::Help(_) => {
-			let Some(found) = &help.found else { return };
-			ui.clear_children(pane.text);
-			text::append_spans(ui, pane.text, &stencil_notebook::ansi::parse(found.text.trim_end()));
-			ui.set_text(pane.name, found.named.as_deref().unwrap_or(""));
-			ui.set_scroll(pane.text, 0.0, 0.0);
-		},
-		Shown::Hint => {
-			ui.set_text(pane.name, "");
-			ui.set_text(pane.empty_t, &tr!("blocks.notebook.help_follows_the_cursor"));
-			ui.set_text(
-				pane.empty_s,
-				&tr!("blocks.notebook.put_the_cursor_on_a_function_or_object_in"),
-			);
-			ui.add_class(pane.start, "off");
-		},
-		Shown::NoKernel => {
-			ui.set_text(pane.name, "");
-			ui.set_text(pane.empty_t, &tr!("blocks.notebook.no_kernel_running"));
-			ui.set_text(
-				pane.empty_s,
-				&tr!("blocks.notebook.help_comes_from_the_kernel_start_it_then_put"),
-			);
-			ui.remove_class(pane.start, "off");
-		},
+	if let Some(root) = help.pane {
+		ui.patch_component::<HelpPane>(root, props);
+	} else {
+		let root = ui.mount_component::<HelpPane>(body, props);
+		ui.on_action::<HelpAction>(root, move |doc, _| {
+			crate::view::defer(doc, move |app| {
+				kernel::start(app, id);
+				app.render();
+			});
+			true
+		});
+		help.pane = Some(root);
 	}
 }
 
@@ -254,7 +313,10 @@ pub fn follow(app: &mut Tern, id: u64) {
 	let Some(spot) = caret(app, id) else {
 		return;
 	};
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	if view.help.spot.as_ref() == Some(&spot)
@@ -266,15 +328,20 @@ pub fn follow(app: &mut Tern, id: u64) {
 	view.help.moves += 1;
 	view.help.due = true;
 	let moves = view.help.moves;
-	app.ui
-		.after(DEBOUNCE_MS, move |app: &mut Tern| due(app, id, moves));
+	let owner = view.root;
+	app.ui.debounce(owner, DEBOUNCE_MS, move |doc| {
+		doc.emit(owner, super::NotebookAction::HelpFollow(moves));
+	});
 }
 
 /// A pause came due: asks about the spot under the caret if the caret
 /// rested there.
-fn due(app: &mut Tern, id: u64, moves: u64) {
+pub(super) fn due(app: &mut Tern, id: u64, moves: u64) {
 	let spot = caret(app, id);
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	if view.help.moves != moves {
@@ -299,12 +366,15 @@ pub fn inspect(app: &mut Tern, id: u64, name: &str) {
 	super::set_sheet(app, id, Some(Sheet::Help));
 	if app
 		.stage
-		.notebook_mut(id)
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
 		.is_some_and(|v| v.kernel.kernel_mut().is_none())
 	{
 		kernel::start(app, id);
 	}
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return;
 	};
 	let help = &mut view.help;
@@ -318,7 +388,10 @@ pub fn inspect(app: &mut Tern, id: u64, name: &str) {
 /// An inspection reply ([`super::inspect::poll`]); whether it was this
 /// sheet's. Found help replaces what shows; nothing found keeps it.
 pub fn answer(app: &mut Tern, id: u64, request: RequestId, found: bool, data: MimeBundle) -> bool {
-	let Some(view) = app.stage.notebook_mut(id) else {
+	let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::notebook::NotebookView>(id)
+	else {
 		return false;
 	};
 	if view.help.asked != Some(request) {

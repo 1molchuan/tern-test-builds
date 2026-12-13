@@ -7,11 +7,11 @@
 use stencil_math::{DRect, DSize};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, NodeId, Tag, Ui,
+	Document, NodeId, Tag,
 	css::{Property as P, TransformFn},
 };
 
-use super::{Pet, paint::ease_out_back};
+use super::paint::ease_out_back;
 use crate::{
 	agents::AgentProvider,
 	motion::layout::CatHitTester,
@@ -83,21 +83,21 @@ pub struct Chrome {
 
 impl Chrome {
 	/// Mounts the chrome under `body`.
-	pub fn mount(ui: &mut Ui<Pet>) -> Self {
-		let body = ui.body();
-		let root = div(ui, body, "pet");
-		ui.set_attr(root, "id", "pet");
-		let cat_canvas = div(ui, root, "canvas cat");
-		let pops_layer = div(ui, root, "pops");
-		let bubble = div(ui, root, "bubble stowed");
-		let thinking = div(ui, root, "thinking stowed");
-		let dots = [0, 1, 2].map(|_| div(ui, thinking, "tdot"));
+	pub fn mount(doc: &mut Document) -> Self {
+		let body = doc.body();
+		let root = div(doc, body, "pet");
+		doc.set_attr(root, "id", "pet");
+		let cat_canvas = div(doc, root, "canvas cat");
+		let pops_layer = div(doc, root, "pops");
+		let bubble = div(doc, root, "bubble stowed");
+		let thinking = div(doc, root, "thinking stowed");
+		let dots = [0, 1, 2].map(|_| div(doc, thinking, "tdot"));
 		let providers = AgentProvider::ALL
 			.into_iter()
-			.map(|provider| segment(ui, thinking, provider.icon()))
+			.map(|provider| segment(doc, thinking, provider.icon()))
 			.collect();
-		let badge_canvas = div(ui, root, "canvas overlay");
-		let hits = [0, 1, 2].map(|_| div(ui, root, "hit stowed"));
+		let badge_canvas = div(doc, root, "canvas overlay");
+		let hits = [0, 1, 2].map(|_| div(doc, root, "hit stowed"));
 		Self {
 			root,
 			cat_canvas,
@@ -125,7 +125,7 @@ impl Chrome {
 
 	/// Places and fills every element for `s` with the resting cat square
 	/// `cat` in a `view`-sized window.
-	pub fn update(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect, view: DSize) {
+	pub fn update(&mut self, doc: &mut Document, s: &RenderState, cat: DRect, view: DSize) {
 		// Breathing, blinking, cursor tracking and most other rig samples
 		// don't move a single DOM node.
 		let quiet = (s.speech.is_none() && !s.thinking && s.edit_pops.is_empty())
@@ -134,21 +134,21 @@ impl Chrome {
 			return;
 		}
 		self.quiet = quiet;
-		self.place_hits(ui, s, cat);
+		self.place_hits(doc, s, cat);
 		let mid_x = cat.center().x;
 
 		let speech = s.speech.as_deref().filter(|text| !text.is_empty());
-		ui.toggle_class(self.bubble, "stowed", speech.is_none());
+		doc.toggle_class(self.bubble, "stowed", speech.is_none());
 		if let Some(text) = speech {
-			set_text(ui, self.bubble, &mut self.shown, text);
-			ui.toggle_class(self.bubble, "alert", s.speech_kind == SpeechKind::Alert);
-			place(ui, self.bubble, mid_x, cat.y + 14.0 - s.bubble_jump_y * cat.h);
+			set_text(doc, self.bubble, &mut self.shown, text);
+			doc.toggle_class(self.bubble, "alert", s.speech_kind == SpeechKind::Alert);
+			place(doc, self.bubble, mid_x, cat.y + 14.0 - s.bubble_jump_y * cat.h);
 		}
 
 		let thinking = speech.is_none() && s.thinking && thinking_shows(s);
-		ui.toggle_class(self.thinking, "stowed", !thinking);
+		doc.toggle_class(self.thinking, "stowed", !thinking);
 		if thinking {
-			place(ui, self.thinking, mid_x - cat.w * 0.39 - 19.0, cat.y);
+			place(doc, self.thinking, mid_x - cat.w * 0.39 - 19.0, cat.y);
 			for (dot, phase) in self.dots.iter().zip(DOT_PHASES) {
 				let p = (s.time - phase).rem_euclid(DOT_PERIOD) / DOT_PERIOD;
 				// Opacity 0.25 → 1 → 0.45, up 2 points at the peak.
@@ -157,29 +157,29 @@ impl Chrome {
 				} else {
 					(1.0 - 0.55 * ((p - 0.5) / 0.5), -2.0 * ((1.0 - p) / 0.5))
 				};
-				ui.style(*dot)
+				doc.style(*dot)
 					.set(P::Opacity, opacity as f32)
 					.set(P::Transform, TransformFn::translate_y(bob as f32));
 			}
 			for (segment, provider) in self.providers.iter_mut().zip(AgentProvider::ALL) {
-				update_segment(ui, segment, s.provider_counts.get(provider));
+				update_segment(doc, segment, s.provider_counts.get(provider));
 			}
 		}
 
-		self.update_pops(ui, s, cat, view);
+		self.update_pops(doc, s, cat, view);
 	}
 
 	/// Fits the hit elements to the cat's hit shapes in `cat`.
-	fn place_hits(&self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect) {
+	fn place_hits(&self, doc: &mut Document, s: &RenderState, cat: DRect) {
 		let mut shapes = CatHitTester::hit_shapes(cat, s.pose == PetPose::StretchEnd);
 		for &el in &self.hits {
 			let shape = shapes.next();
-			ui.toggle_class(el, "stowed", shape.is_none());
+			doc.toggle_class(el, "stowed", shape.is_none());
 			let Some((r, ellipse)) = shape else {
 				continue;
 			};
-			ui.toggle_class(el, "round", ellipse);
-			ui.style(el)
+			doc.toggle_class(el, "round", ellipse);
+			doc.style(el)
 				.set(P::Left, r.x as f32)
 				.set(P::Top, r.y as f32)
 				.set(P::Width, r.w as f32)
@@ -190,7 +190,7 @@ impl Chrome {
 	/// The edit-pop pills on their ballistic arcs: launched off the chin at
 	/// their angle, peaking `rise` cat squares above it at mid-flight and
 	/// landing back at launch height, then fading in place.
-	fn update_pops(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect, view: DSize) {
+	fn update_pops(&mut self, doc: &mut Document, s: &RenderState, cat: DRect, view: DSize) {
 		let same = !std::mem::take(&mut self.pops_stale)
 			&& self.pops.len() == s.edit_pops.len()
 			&& self
@@ -199,14 +199,16 @@ impl Chrome {
 				.zip(&s.edit_pops)
 				.all(|(node, pop)| node.shows(pop));
 		if !same {
-			ui.clear_children(self.pops_layer);
+			for pop in self.pops.drain(..) {
+				doc.remove(pop.el);
+			}
 			self.pops = s
 				.edit_pops
 				.iter()
 				.map(|pop| PopNode {
 					spawned: pop.spawned_at.to_bits(),
 					label:   pop.label.clone(),
-					el:      mount_pop(ui, self.pops_layer, pop),
+					el:      mount_pop(doc, self.pops_layer, pop),
 				})
 				.collect();
 		}
@@ -223,14 +225,14 @@ impl Chrome {
 			} else {
 				0.0
 			};
-			ui.toggle_class(node.el, "stowed", alpha <= 0.01);
+			doc.toggle_class(node.el, "stowed", alpha <= 0.01);
 			if alpha <= 0.01 {
 				continue;
 			}
 			// Airborne progress freezes at 1 on landing.
 			let f = (q / pop.flight_time).min(1.0);
 			let pop_in = 0.7 + 0.3 * f64::from(ease_out_back((q / 0.1).min(1.0) as f32));
-			let size = ui.box_size(node.el).as_dsize();
+			let size = doc.box_size(node.el).as_dsize();
 			let apex = pop.rise * cat.h;
 			let full = 4.0 * apex * pop.angle.cos() / pop.angle.sin();
 			let range = if full >= 0.0 {
@@ -248,7 +250,7 @@ impl Chrome {
 				}
 			}
 			placed.push((x, y, size));
-			ui.style(node.el)
+			doc.style(node.el)
 				.set(P::Left, x as f32)
 				.set(P::Top, y as f32)
 				.set(P::Opacity, alpha as f32)
@@ -275,33 +277,33 @@ const fn thinking_shows(s: &RenderState) -> bool {
 }
 
 /// A `div` with the space-separated `classes` appended to `parent`.
-fn div(ui: &mut Ui<Pet>, parent: NodeId, classes: &str) -> NodeId {
-	let el = ui.create(Tag::Div);
+fn div(doc: &mut Document, parent: NodeId, classes: &str) -> NodeId {
+	let el = doc.create(Tag::Div);
 	for class in classes.split_whitespace() {
-		ui.add_class(el, class);
+		doc.add_class(el, class);
 	}
-	ui.append(parent, el);
+	doc.append(parent, el);
 	el
 }
 
 /// A provider badge with the `icon` logo, sized by `.mark`.
-fn segment(ui: &mut Ui<Pet>, parent: NodeId, icon: Icon) -> Segment {
-	let count = div(ui, parent, "count stowed");
-	let logo = icon.mount(ui, parent).root;
-	ui.style(logo).clear(P::Width).clear(P::Height);
-	ui.add_class(logo, "mark");
-	ui.add_class(logo, "stowed");
+fn segment(doc: &mut Document, parent: NodeId, icon: Icon) -> Segment {
+	let count = div(doc, parent, "count stowed");
+	let logo = doc.mount_component::<Icon>(parent, icon);
+	doc.style(logo).clear(P::Width).clear(P::Height);
+	doc.add_class(logo, "mark");
+	doc.add_class(logo, "stowed");
 	Segment { count, logo, shown: Some(0) }
 }
 
 /// Shows `count` (99+ past 99) with the logo; hidden at 0.
-fn update_segment(ui: &mut Ui<Pet>, segment: &mut Segment, count: u32) {
+fn update_segment(doc: &mut Document, segment: &mut Segment, count: u32) {
 	if segment.shown == Some(count) {
 		return;
 	}
 	segment.shown = Some(count);
-	ui.toggle_class(segment.count, "stowed", count == 0);
-	ui.toggle_class(segment.logo, "stowed", count == 0);
+	doc.toggle_class(segment.count, "stowed", count == 0);
+	doc.toggle_class(segment.logo, "stowed", count == 0);
 	if count == 0 {
 		return;
 	}
@@ -310,47 +312,47 @@ fn update_segment(ui: &mut Ui<Pet>, segment: &mut Segment, count: u32) {
 	} else {
 		stencil_i18n::format_uint(&stencil_i18n::active_locale(), u64::from(count))
 	};
-	ui.set_text(segment.count, &text);
+	doc.set_text(segment.count, &text);
 }
 
 /// Sets `el`'s text when it differs from `shown`.
-fn set_text(ui: &mut Ui<Pet>, el: NodeId, shown: &mut String, text: &str) {
+fn set_text(doc: &mut Document, el: NodeId, shown: &mut String, text: &str) {
 	if shown != text {
 		text.clone_into(shown);
-		ui.set_text(el, text);
+		doc.set_text(el, text);
 	}
 }
 
 /// Positions `el`'s anchor (its CSS `translate` picks which point) at
 /// `x`, `y`.
-fn place(ui: &mut Ui<Pet>, el: NodeId, x: f64, y: f64) {
-	ui.style(el).set(P::Left, x as f32).set(P::Top, y as f32);
+fn place(doc: &mut Document, el: NodeId, x: f64, y: f64) {
+	doc.style(el).set(P::Left, x as f32).set(P::Top, y as f32);
 }
 
 /// A `project>file +a -r` pill.
-fn mount_pop(ui: &mut Ui<Pet>, parent: NodeId, pop: &EditPop) -> NodeId {
-	let el = div(ui, parent, "kit-chip pill stowed");
+fn mount_pop(doc: &mut Document, parent: NodeId, pop: &EditPop) -> NodeId {
+	let el = div(doc, parent, "kit-chip pill stowed");
 	// `project>file`: the project dims behind a thin chevron.
 	if let Some((project, file)) = pop.label.split_once('>') {
 		for (text, class) in [(project, "proj"), ("\u{203a}", "sep"), (file, "file")] {
-			let span = ui.create(Tag::Span);
-			ui.add_class(span, class);
-			ui.append(el, span);
-			ui.set_text(span, text);
+			let span = doc.create(Tag::Span);
+			doc.add_class(span, class);
+			doc.append(el, span);
+			doc.set_text(span, text);
 		}
 	} else {
-		let label = ui.create(Tag::Span);
-		ui.append(el, label);
-		ui.set_text(label, &pop.label);
+		let label = doc.create(Tag::Span);
+		doc.append(el, label);
+		doc.set_text(label, &pop.label);
 	}
 	for (count, class, key) in
 		[(pop.added, "add", "chrome.lines_added"), (pop.removed, "rem", "chrome.lines_removed")]
 	{
 		if count > 0 {
-			let run = ui.create(Tag::Span);
-			ui.add_class(run, class);
-			ui.append(el, run);
-			ui.set_text(run, &stencil_i18n::tr!(key, count = count));
+			let run = doc.create(Tag::Span);
+			doc.add_class(run, class);
+			doc.append(el, run);
+			doc.set_text(run, &stencil_i18n::tr!(key, count = count));
 		}
 	}
 	el

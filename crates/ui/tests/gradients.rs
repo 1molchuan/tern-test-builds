@@ -28,7 +28,7 @@ fn frame(
 	width: u32,
 	height: u32,
 ) -> gfx::Image {
-	doc.flush();
+	doc.update(doc.now);
 	let scene = doc.scene(gpu, renderer).clone();
 	renderer.render_to_image(gpu, &scene, &mut doc.fonts, width, height, 1.0, Rgba::WHITE)
 }

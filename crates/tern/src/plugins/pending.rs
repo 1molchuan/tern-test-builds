@@ -78,6 +78,7 @@ pub fn settle(lua: &Lua, app: &mut Tern, pane: u64, ms: u64) -> mlua::Result<Any
 
 /// Fails every operation held by `lua` (its conversation is being reset).
 pub fn cancel(app: &mut Tern, lua: &Lua) {
+	super::cx::cap::cancel(app, lua);
 	super::window::carly::cancel(app, lua, None);
 	crate::view::automation::cancel(app, lua);
 	let pending = std::mem::take(&mut app.carly.pending);
@@ -134,11 +135,16 @@ pub fn poll(app: &mut Tern) {
 		.is_none_or(|timer| timer <= now || timer > due)
 	{
 		app.carly.pending_timer = Some(due);
-		app.ui.after(
+		let owner = app.ui.root();
+		app.ui.after_for(
+			owner,
 			due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0,
-			|app: &mut Tern| {
-				app.carly.pending_timer = None;
-				app.poll();
+			// A frame-rate poll: what it delivers renders itself.
+			|doc| {
+				crate::view::defer_tracked(doc, |app| {
+					app.carly.pending_timer = None;
+					app.poll();
+				});
 			},
 		);
 	}

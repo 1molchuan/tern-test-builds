@@ -9,7 +9,7 @@ use stencil_ui::{Document, NodeId, gfx::Rect};
 /// the strips its overlay scrollbars take (the reach where the pointer
 /// grabs them), so no popover covers a scrollbar.
 pub(in crate::markdown) fn pane(doc: &Document, scroller: NodeId) -> Rect {
-	let mut r = doc.rect_now(scroller);
+	let mut r = doc.rect_now(scroller).raw();
 	let stencil_ui::gfx::Size { w: cw, h: ch } = doc.client_size(scroller);
 	let stencil_ui::gfx::Size { w: sw, h: sh } = doc.scroll_size(scroller);
 	let reach = doc.scrollbar_reach();

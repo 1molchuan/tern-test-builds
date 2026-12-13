@@ -21,16 +21,9 @@ use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_math::Size;
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Event, EventKind, NodeId, Ui,
-	css::{Length, Property},
-	ui,
-};
+use stencil_ui::{Document, Event, NodeId, css::Property, ui};
 
-use super::{
-	super::{Tern, draw::Glyph, face::Cx},
-	Card, glyph_into,
-};
+use super::{Card, Cx};
 use crate::{layout::Rect, settings::DEFAULT_FONT, view::commands::Command, widgets::Builtin};
 
 /// The map's widest box (px): the card's width less its padding.
@@ -112,6 +105,8 @@ struct Grid {
 /// A pane on the map.
 #[derive(Clone, Debug, PartialEq)]
 struct Tile {
+	/// The pane keeps its tile when the split changes.
+	pane:  u64,
 	/// Its box on the map (px): left, top, width, height.
 	rect:  Rect,
 	/// Its columns × rows (none while it has no terminal).
@@ -120,83 +115,9 @@ struct Tile {
 	focus: bool,
 }
 
-/// The card: what it read, and what it drew.
 #[derive(Default)]
 struct SizeCard {
-	/// What it read last.
 	model: Model,
-	/// What it drew.
-	parts: Parts,
-}
-
-/// What the card drew, by kind of model.
-#[derive(Default)]
-enum Parts {
-	/// Nothing yet.
-	#[default]
-	None,
-	/// The empty state.
-	Empty,
-	/// A block's readout.
-	Block(BlockParts),
-	/// A grid's parts.
-	Grid(Box<GridParts>),
-}
-
-/// A block readout's nodes.
-struct BlockParts {
-	/// `.wgc-num`.
-	num:  NodeId,
-	/// `.wgc-unit`.
-	unit: NodeId,
-	/// The row under the hero (hidden without one).
-	row:  NodeId,
-	/// Its label.
-	k:    NodeId,
-	/// Its value.
-	v:    NodeId,
-}
-
-/// A grid card's nodes.
-struct GridParts {
-	/// `.wgc-meta`: the pane's place in the split.
-	meta:   NodeId,
-	/// The headline's columns.
-	cols:   NodeId,
-	/// The headline's rows.
-	rows:   NodeId,
-	/// `.wgc-cap`: the cell count.
-	cells:  NodeId,
-	/// `.wgc-size-map`.
-	map:    NodeId,
-	/// The classic size's row: the row (`.short` when the grid is smaller).
-	fit:    NodeId,
-	/// Its value.
-	fit_v:  NodeId,
-	/// The font's name.
-	family: NodeId,
-	/// `default` after a built-in font.
-	stock:  NodeId,
-	/// The text size between the steppers.
-	font:   NodeId,
-	/// The − stepper.
-	down:   NodeId,
-	/// The + stepper.
-	up:     NodeId,
-	/// The reset button.
-	reset:  NodeId,
-	/// The cell's value.
-	cell:   NodeId,
-	/// The pane's value.
-	pane:   NodeId,
-	/// `.wgc-foot` (hidden outside a split).
-	foot:   NodeId,
-	/// The foot's hint: how many panes the tab has, or that they hide.
-	hint:   NodeId,
-	/// The zoom button's label.
-	zoom:   NodeId,
-	/// The zoom button's icon.
-	zoom_i: NodeId,
 }
 
 impl Card for SizeCard {
@@ -207,31 +128,126 @@ impl Card for SizeCard {
 		changed
 	}
 
-	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let fits = matches!(
-			(&self.model, &self.parts),
-			(Model::None, Parts::Empty)
-				| (Model::Block(_), Parts::Block(_))
-				| (Model::Grid(_), Parts::Grid(_))
+	fn paint(&mut self, doc: &mut Document, body: NodeId) {
+		let mut family = None::<NodeId>;
+		let (min, max) = stencil_termview::FONT_RANGE;
+		ui!(patch doc, body =>
+			<div>
+				<div class="wgc-head">
+					<span class="wgc-ico" aria-hidden="true"><i:{Builtin::Size.icon()}/></span>
+					<span class="wgc-title">{Builtin::Size.name()}</span>
+					<span class="wgc-meta">
+						if let Model::Grid(g) = &self.model {
+							if g.zoomed {
+								"Zoomed"
+							} else if g.count > 1 {
+								{tr!(
+									"widgets.cards_size.pane_of",
+									value1 = stencil_i18n::Arg::display(&g.index),
+									value2 = stencil_i18n::Arg::display(&g.count),
+								)}
+							}
+						}
+					</span>
+				</div>
+				if let Model::Grid(g) = &self.model {
+					<div class="wgc-hero wgc-size-hero">
+						<span class="wgc-num"><span>{g.cols}</span><span class="wgc-size-x">"×"</span><span>{g.rows}</span></span>
+						<span class="wgc-unit">{tr!("widgets.cards_size.columns_rows")}</span>
+						<span class="wgc-cap">{tr!(
+							"widgets.cards_size.cells",
+							value = stencil_i18n::Arg::display(&(grouped(u32::from(g.cols) * u32::from(g.rows)))),
+						)}</span>
+					</div>
+					<div class="wgc-size-stage">
+						<div class="wgc-size-map" aria-hidden="true" style={format!("width:{}px;height:{}px", g.map.w, g.map.h)}>
+							for (tile, rules) in g.tiles.iter().map(|tile| (tile, tile.rules(g))), key = tile.pane {
+								<div class="wgc-size-tile" class:focus={tile.focus}
+									class:ruled={rules.is_some()} style={tile.style(rules)}>
+									if tile.focus && g.cols > 0 && g.rows > 0 {
+										<div class="wgc-size-ref" class:short={g.short()} style={g.reference()}/>
+									}
+									if let Some((cols, rows)) = tile.label() {
+										<span class="wgc-size-tl">{format!("{cols}×{rows}")}</span>
+									}
+								</div>
+							}
+						</div>
+						<div class="wgc-row wgc-size-fit" class:short={g.short()}>
+							<span class="wgc-k"><span class="wgc-size-swatch"/>{tr!("widgets.cards_size.classic_80_24")}</span>
+							<span class="wgc-v">{against_classic(g.cols, g.rows).0}</span>
+						</div>
+					</div>
+					<div class="wgc-sec">
+						<div class="wgc-row">
+							<span class="wgc-k">{tr!("widgets.cards_size.font")}</span>
+							<span class="wgc-size-font">
+								<span class="wgc-size-stock" hidden={!g.family.1}>{tr!("widgets.cards_size.default")}</span>
+								<span ref={&mut family} class="wgc-size-family" title={&g.face}>{&g.family.0}</span>
+							</span>
+						</div>
+						<div class="wgc-row wgc-size-steprow">
+							<span class="wgc-k">{tr!("widgets.cards_size.text_size")}</span>
+							<span class="wgc-size-step">
+								<button class="wgc-act wgc-size-reset" hidden={g.font == DEFAULT_FONT} title={Command::FontReset.title()}
+									aria-label={tr!("widgets.cards_size.reset_font_size")}
+									on:pointerdown={|doc, ev| keep_focus(doc, ev)}
+									on:click={|doc, ev| run(doc, ev, Command::FontReset)}><i:undo/></button>
+								<button class="wgc-act" class:off={g.font <= min} title={Command::FontDown.title()}
+									aria-label={tr!("widgets.cards_size.decrease_font_size")}
+									on:pointerdown={|doc, ev| keep_focus(doc, ev)}
+									on:click={|doc, ev| run(doc, ev, Command::FontDown)}><i:minus/></button>
+								<span class="wgc-size-pt">{tr!("widgets.cards_size.px_3", value = stencil_i18n::Arg::display(&g.font))}</span>
+								<button class="wgc-act" class:off={g.font >= max} title={Command::FontUp.title()}
+									aria-label={tr!("widgets.cards_size.increase_font_size")}
+									on:pointerdown={|doc, ev| keep_focus(doc, ev)}
+									on:click={|doc, ev| run(doc, ev, Command::FontUp)}><i:plus/></button>
+							</span>
+						</div>
+						<div class="wgc-row">
+							<span class="wgc-k">{tr!("widgets.cards_size.cell")}</span>
+							<span class="wgc-v">{g.cell_size()}</span>
+						</div>
+						<div class="wgc-row">
+							<span class="wgc-k">{tr!("widgets.cards_size.pane")}</span>
+							<span class="wgc-v">{g.pane_size()}</span>
+						</div>
+					</div>
+					if g.count > 1 {
+						<div class="wgc-foot">
+							<span class="wgc-hint">
+								if g.zoomed {
+									{tr!("widgets.cards_size.other_panes_hidden")}
+								} else {
+									{tr!("widgets.cards_size.panes_in_this_tab", value = stencil_i18n::Arg::display(&g.count))}
+								}
+							</span>
+							<button class="wgc-btn" title={Command::Zoom.title()}
+								on:pointerdown={|doc, ev| keep_focus(doc, ev)}
+								on:click={|doc, ev| run(doc, ev, Command::Zoom)}>
+								<span class="wgc-size-zi" aria-hidden="true"><i:{if g.zoomed { Icon::Shrink } else { Icon::Expand }}/></span>
+								<span>{if g.zoomed { tr!("widgets.cards_size.show_all_panes") } else { tr!("widgets.cards_size.zoom_pane") }}</span>
+								<Kbds keys={&Command::Zoom.keys()}/>
+							</button>
+						</div>
+					}
+				} else if let Model::Block(b) = &self.model {
+					<div class="wgc-hero">
+						<span class="wgc-num">{&b.value}</span>
+						<span class="wgc-unit">{b.what.to_lowercase()}</span>
+					</div>
+					if let Some((label, value)) = &b.more {
+						<div class="wgc-sec">
+							<div class="wgc-row"><span class="wgc-k">{label}</span><span class="wgc-v">{value}</span></div>
+						</div>
+					}
+				} else {
+					<div class="wgc-empty">{tr!("widgets.cards_size.no_terminal_in_focus_focus_a_shell_to_see_its_grid")}</div>
+				}
+			</div>
 		);
-		if !fits {
-			ui.clear_children(body);
-			let meta = head(ui, body);
-			self.parts = match &self.model {
-				Model::None => {
-					ui!(ui, body =>
-						<div class="wgc-empty">{tr!("widgets.cards_size.no_terminal_in_focus_focus_a_shell_to_see_its_grid")}</div>
-					);
-					Parts::Empty
-				},
-				Model::Block(_) => Parts::Block(mount_block(ui, body)),
-				Model::Grid(_) => Parts::Grid(Box::new(mount_grid(ui, body, meta))),
-			};
-		}
-		match (&self.model, &self.parts) {
-			(Model::Block(b), Parts::Block(p)) => paint_block(ui, p, b),
-			(Model::Grid(g), Parts::Grid(p)) => paint_grid(ui, p, g),
-			_ => {},
+		if let (Some(node), Model::Grid(g)) = (family, &self.model) {
+			doc.style(node).text(Property::FontFamily, &g.face);
 		}
 	}
 }
@@ -256,7 +272,7 @@ fn read(cx: &Cx<'_>) -> Model {
 	};
 	let screen = term.screen();
 	let (cols, rows) = (screen.cols(), screen.rows());
-	let grid = app.stage.grid(pane.id);
+	let grid = app.stage.grid(&app.ui, pane.id);
 	let px = grid
 		.map(|g| app.ui.box_size(g.root()))
 		.filter(|b| b.w > 0.0 && b.h > 0.0)
@@ -292,6 +308,7 @@ fn read(cx: &Cx<'_>) -> Model {
 	let tiles = shown
 		.iter()
 		.map(|(id, r)| Tile {
+			pane:  *id,
 			rect:  tile_box(*r, map),
 			size:  s
 				.pane(*id)
@@ -406,235 +423,55 @@ fn against_classic(cols: u16, rows: u16) -> (String, bool) {
 	(short, true)
 }
 
-/// The card's head: the widget's icon and name; its `.wgc-meta`.
-fn head(ui: &mut Ui<Tern>, body: NodeId) -> NodeId {
-	let h = ui!(ui, body =>
-		<div class="wgc-head">
-			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">{Builtin::Size.name()}</span>
-			<span ref=meta class="wgc-meta"/>
-		</div>
-	);
-	glyph_into(ui, h.ico, &Glyph::Icon(Builtin::Size.icon()));
-	h.meta
-}
-
-/// Mounts a block readout's parts.
-fn mount_block(ui: &mut Ui<Tern>, body: NodeId) -> BlockParts {
-	let hero = ui!(ui, body =>
-		<div class="wgc-hero">
-			<span ref=num class="wgc-num"/>
-			<span ref=unit class="wgc-unit"/>
-		</div>
-	);
-	let sec = ui!(ui, body =>
-		<div class="wgc-sec">
-			<div class="wgc-row">
-				<span ref=k class="wgc-k"/>
-				<span ref=v class="wgc-v"/>
-			</div>
-		</div>
-	);
-	BlockParts { num: hero.num, unit: hero.unit, row: sec.root, k: sec.k, v: sec.v }
-}
-
-/// Brings a block readout's parts up to `b`.
-fn paint_block(ui: &mut Ui<Tern>, p: &BlockParts, b: &Block) {
-	ui.set_text(p.num, &b.value);
-	ui.set_text(p.unit, &b.what.to_lowercase());
-	show(ui, p.row, b.more.is_some());
-	if let Some((k, v)) = &b.more {
-		ui.set_text(p.k, k);
-		ui.set_text(p.v, v);
-	}
-}
-
-/// A press on a card button with a mouse keeps the keyboard where it is
-/// (the terminal), so ⌘+ and typing go on there.
-fn keep_focus(app: &mut Tern, ev: &mut Event) {
-	if !app.ui.direct(ev.pointer) {
+/// A mouse press should leave keyboard focus on the terminal.
+fn keep_focus(doc: &Document, ev: &mut Event) {
+	if !doc.direct(ev.pointer) {
 		ev.prevent();
 	}
 }
 
-/// Makes `button` run `command`.
-fn runs(ui: &mut Ui<Tern>, button: NodeId, command: Command) {
-	ui.set_attr(button, "title", command.title());
-	ui.on(button, EventKind::PointerDown, keep_focus);
-	ui.on(button, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		ev.stop();
+fn run(doc: &mut Document, ev: &mut Event, command: Command) {
+	ev.stop();
+	crate::view::defer(doc, move |app| {
 		command.run(app);
 	});
 }
 
-/// Mounts a grid card's parts.
-fn mount_grid(ui: &mut Ui<Tern>, body: NodeId, meta: NodeId) -> GridParts {
-	let zoom_keys = Command::Zoom.keys();
-	let hero = ui!(ui, body =>
-		<div class="wgc-hero wgc-size-hero">
-			<span class="wgc-num"><span ref=cols/><span class="wgc-size-x">"×"</span><span ref=rows/></span>
-			<span class="wgc-unit">{tr!("widgets.cards_size.columns_rows")}</span>
-			<span ref=cells class="wgc-cap"/>
-		</div>
-	);
-	let stage = ui!(ui, body =>
-		<div class="wgc-size-stage">
-			<div ref=map class="wgc-size-map" aria-hidden="true"/>
-			<div ref=fit class="wgc-row wgc-size-fit">
-				<span class="wgc-k"><span class="wgc-size-swatch"/>{tr!("widgets.cards_size.classic_80_24")}</span>
-				<span ref=fit_v class="wgc-v"/>
-			</div>
-		</div>
-	);
-	let sec = ui!(ui, body =>
-		<div class="wgc-sec">
-			<div class="wgc-row">
-				<span class="wgc-k">{tr!("widgets.cards_size.font")}</span>
-				<span class="wgc-size-font"><span ref=stock class="wgc-size-stock">{tr!("widgets.cards_size.default")}</span><span ref=family class="wgc-size-family"/></span>
-			</div>
-			<div class="wgc-row wgc-size-steprow">
-				<span class="wgc-k">{tr!("widgets.cards_size.text_size")}</span>
-				<span class="wgc-size-step">
-					<button ref=reset class="wgc-act wgc-size-reset" aria-label={tr!("widgets.cards_size.reset_font_size")}><i:undo/></button>
-					<button ref=down class="wgc-act" aria-label={tr!("widgets.cards_size.decrease_font_size")}><i:minus/></button>
-					<span ref=font class="wgc-size-pt"/>
-					<button ref=up class="wgc-act" aria-label={tr!("widgets.cards_size.increase_font_size")}><i:plus/></button>
-				</span>
-			</div>
-			<div class="wgc-row">
-				<span class="wgc-k">{tr!("widgets.cards_size.cell")}</span>
-				<span ref=cell class="wgc-v"/>
-			</div>
-			<div class="wgc-row">
-				<span class="wgc-k">{tr!("widgets.cards_size.pane")}</span>
-				<span ref=pane class="wgc-v"/>
-			</div>
-		</div>
-	);
-	let foot = ui!(ui, body =>
-		<div class="wgc-foot">
-			<span ref=hint class="wgc-hint"/>
-			<button ref=zoom class="wgc-btn">
-				<span ref=zoom_i class="wgc-size-zi" aria-hidden="true"/>
-				<span ref=label/>
-				<Kbds keys={&zoom_keys}/>
-			</button>
-		</div>
-	);
-	runs(ui, sec.down, Command::FontDown);
-	runs(ui, sec.up, Command::FontUp);
-	runs(ui, sec.reset, Command::FontReset);
-	runs(ui, foot.zoom, Command::Zoom);
-	GridParts {
-		meta,
-		cols: hero.cols,
-		rows: hero.rows,
-		cells: hero.cells,
-		map: stage.map,
-		fit: stage.fit,
-		fit_v: stage.fit_v,
-		family: sec.family,
-		stock: sec.stock,
-		font: sec.font,
-		down: sec.down,
-		up: sec.up,
-		reset: sec.reset,
-		cell: sec.cell,
-		pane: sec.pane,
-		foot: foot.root,
-		hint: foot.hint,
-		zoom: foot.label,
-		zoom_i: foot.zoom_i,
+impl Grid {
+	fn short(&self) -> bool {
+		self.cols < CLASSIC.0 || self.rows < CLASSIC.1
 	}
-}
 
-/// Brings a grid card's parts up to `g`.
-fn paint_grid(ui: &mut Ui<Tern>, p: &GridParts, g: &Grid) {
-	let meta = if g.zoomed {
-		String::from("Zoomed")
-	} else if g.count > 1 {
-		tr!(
-			"widgets.cards_size.pane_of",
-			value1 = stencil_i18n::Arg::display(&g.index),
-			value2 = stencil_i18n::Arg::display(&g.count),
+	fn reference(&self) -> String {
+		let w = (f32::from(CLASSIC.0) / f32::from(self.cols)).min(1.0);
+		let h = (f32::from(CLASSIC.1) / f32::from(self.rows)).min(1.0);
+		format!("width:{}%;height:{}%", w * 100.0, h * 100.0)
+	}
+
+	fn cell_size(&self) -> String {
+		self.cell.map_or_else(
+			|| String::from("—"),
+			|s| {
+				tr!(
+					"widgets.cards_size.px_2",
+					value1 = stencil_i18n::Arg::display(&(trim(s.w))),
+					value2 = stencil_i18n::Arg::display(&(trim(s.h))),
+				)
+			},
 		)
-	} else {
-		String::new()
-	};
-	ui.set_text(p.meta, &meta);
-	ui.set_text(p.cols, &g.cols.to_string());
-	ui.set_text(p.rows, &g.rows.to_string());
-	ui.set_text(
-		p.cells,
-		&tr!(
-			"widgets.cards_size.cells",
-			value = stencil_i18n::Arg::display(&(grouped(u32::from(g.cols) * u32::from(g.rows)))),
-		),
-	);
-	paint_map(ui, p.map, g);
-	let (fit, short) = against_classic(g.cols, g.rows);
-	ui.set_text(p.fit_v, &fit);
-	ui.toggle_class(p.fit, "short", short);
-	ui.set_text(p.family, &g.family.0);
-	ui.style(p.family).text(Property::FontFamily, &g.face);
-	ui.set_attr(p.family, "title", g.face.clone());
-	show(ui, p.stock, g.family.1);
-	ui.set_text(
-		p.font,
-		&tr!("widgets.cards_size.px_3", value = stencil_i18n::Arg::display(&g.font)),
-	);
-	let (min, max) = stencil_termview::FONT_RANGE;
-	ui.toggle_class(p.down, "off", g.font <= min);
-	ui.toggle_class(p.up, "off", g.font >= max);
-	show(ui, p.reset, g.font != DEFAULT_FONT);
-	let cell = g.cell.map_or_else(
-		|| String::from("—"),
-		|s| {
-			tr!(
-				"widgets.cards_size.px_2",
-				value1 = stencil_i18n::Arg::display(&(trim(s.w))),
-				value2 = stencil_i18n::Arg::display(&(trim(s.h))),
-			)
-		},
-	);
-	ui.set_text(p.cell, &cell);
-	let pane = g.px.map_or_else(
-		|| String::from("—"),
-		|(w, h)| {
-			tr!(
-				"widgets.cards_size.px",
-				w = stencil_i18n::Arg::display(&w),
-				h = stencil_i18n::Arg::display(&h),
-			)
-		},
-	);
-	ui.set_text(p.pane, &pane);
-	show(ui, p.foot, g.count > 1);
-	let hint = if g.zoomed {
-		tr!("widgets.cards_size.other_panes_hidden").into_owned()
-	} else {
-		tr!("widgets.cards_size.panes_in_this_tab", value = stencil_i18n::Arg::display(&g.count))
-	};
-	ui.set_text(p.hint, &hint);
-	ui.set_text(
-		p.zoom,
-		&if g.zoomed {
-			tr!("widgets.cards_size.show_all_panes")
-		} else {
-			tr!("widgets.cards_size.zoom_pane")
-		},
-	);
-	ui.clear_children(p.zoom_i);
-	let icon = if g.zoomed { Icon::Shrink } else { Icon::Expand };
-	glyph_into(ui, p.zoom_i, &Glyph::Icon(icon));
-}
+	}
 
-/// Shows `node`, or hides it (`hidden`).
-fn show(ui: &mut Ui<Tern>, node: NodeId, on: bool) {
-	if on {
-		ui.remove_attr(node, "hidden");
-	} else {
-		ui.set_attr(node, "hidden", "");
+	fn pane_size(&self) -> String {
+		self.px.map_or_else(
+			|| String::from("—"),
+			|(w, h)| {
+				tr!(
+					"widgets.cards_size.px",
+					w = stencil_i18n::Arg::display(&w),
+					h = stencil_i18n::Arg::display(&h),
+				)
+			},
+		)
 	}
 }
 
@@ -647,43 +484,31 @@ fn trim(v: f32) -> String {
 	}
 }
 
-/// Redraws the map: the panes as boxes, the focused one ruled every
-/// [`RULE`] cells with the classic size outlined in its corner.
-fn paint_map(ui: &mut Ui<Tern>, map: NodeId, g: &Grid) {
-	ui.style(map)
-		.set(Property::Width, Length::Px(g.map.w))
-		.set(Property::Height, Length::Px(g.map.h));
-	ui.clear_children(map);
-	for tile in &g.tiles {
-		let Rect { x, y, w, h } = tile.rect;
-		let t = ui!(ui, map => <div class="wgc-size-tile"/>).root;
-		ui.style(t)
-			.set(Property::Left, Length::Px(x))
-			.set(Property::Top, Length::Px(y))
-			.set(Property::Width, Length::Px(w))
-			.set(Property::Height, Length::Px(h));
-		ui.toggle_class(t, "focus", tile.focus);
-		if tile.focus && g.cols > 0 && g.rows > 0 {
-			let (gx, gy) = (w * RULE / f32::from(g.cols), h * RULE / f32::from(g.rows));
-			if gx >= RULE_MIN && gy >= RULE_MIN {
-				ui.style(t)
-					.text(Property::BackgroundSize, &format!("{gx:.2}px {gy:.2}px"));
-				ui.add_class(t, "ruled");
-			}
-			let rw = (f32::from(CLASSIC.0) / f32::from(g.cols)).min(1.0);
-			let rh = (f32::from(CLASSIC.1) / f32::from(g.rows)).min(1.0);
-			let r = ui!(ui, t => <div class="wgc-size-ref"/>).root;
-			ui.toggle_class(r, "short", g.cols < CLASSIC.0 || g.rows < CLASSIC.1);
-			ui.style(r)
-				.set(Property::Width, Length::Percent(rw * 100.0))
-				.set(Property::Height, Length::Percent(rh * 100.0));
+impl Tile {
+	fn label(&self) -> Option<(u16, u16)> {
+		self
+			.size
+			.filter(|_| self.rect.w >= LABEL_MIN.w && self.rect.h >= LABEL_MIN.h)
+	}
+
+	/// Rule the focused pane every ten cells when the lines fit.
+	fn rules(&self, g: &Grid) -> Option<(f32, f32)> {
+		if !self.focus || g.cols == 0 || g.rows == 0 {
+			return None;
 		}
-		if let Some((cols, rows)) = tile.size
-			&& w >= LABEL_MIN.w
-			&& h >= LABEL_MIN.h
-		{
-			ui!(ui, t => <span class="wgc-size-tl">{format!("{cols}×{rows}")}</span>);
+		let gx = self.rect.w * RULE / f32::from(g.cols);
+		let gy = self.rect.h * RULE / f32::from(g.rows);
+		(gx >= RULE_MIN && gy >= RULE_MIN).then_some((gx, gy))
+	}
+
+	fn style(&self, rules: Option<(f32, f32)>) -> String {
+		use std::fmt::Write as _;
+		let Rect { x, y, w, h } = self.rect;
+		let mut style = format!("left:{x}px;top:{y}px;width:{w}px;height:{h}px");
+		if let Some((gx, gy)) = rules {
+			let _ = write!(style, ";background-size:{gx:.2}px {gy:.2}px");
 		}
+		style
 	}
 }
 

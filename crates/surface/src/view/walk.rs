@@ -3,25 +3,87 @@
 
 use super::*;
 
-/// Slot children owned by placement, in their current DOM order.
-fn placed_children<A: 'static>(ui: &Ui<A>, slot: NodeId) -> impl Iterator<Item = NodeId> + Clone {
+/// Slot children owned by placement, in their current DOM order: the
+/// elements that draw a node (the walk's `data-id`), and the elements a
+/// kind places itself (a rail's steps, a view's chunks, a strip's rows).
+/// A decoration (`.sf-deco`, or one projected before a child or leading the
+/// slot), a generated pseudo-element, a text node, a [`Ghost`] or a
+/// transition's held box draws none, so placement neither moves nor
+/// detaches it; a drawn block the work fold closes still draws its node and
+/// stays placed.
+fn placed_children(
+	ui: &stencil_ui::Document,
+	slot: NodeId,
+) -> impl Iterator<Item = NodeId> + Clone {
 	ui.children(slot).iter().copied().filter(move |&c| {
 		let node = ui.node(c);
 		node.pseudo.is_none()
 			&& !matches!(node.kind, NodeKind::Text(_))
-			&& !ui.has_class(c, "sf-deco")
-			&& !ui.has_class(c, "sf-ghost")
+			&& (ui.attr(c, "data-id").is_some()
+				|| !(ui.has_class(c, "sf-deco")
+					|| ui.has_class(c, "sf-ghost")
+					|| ui.is_exiting(c)
+					|| ui.projected_owner(c).is_some()))
 	})
 }
 
+/// Seats decorations `decos` leading `host`'s children: the projected
+/// prefix ([`stencil_ui::Document::set_projected_item_prefix`]) of the
+/// first child that is neither one of them nor another child's decoration,
+/// so whatever is inserted before that child (placement's sibling insertion
+/// addresses the whole group) lands before them, and the next seat moves
+/// them on to it. While `host` holds nothing else they lead alone,
+/// unprojected. Unchanged, it touches nothing; true when it moved them.
+pub(crate) fn lead(ui: &mut stencil_ui::Document, host: NodeId, decos: &[NodeId]) -> bool {
+	if decos.is_empty() {
+		return false;
+	}
+	let owner = ui.children(host).iter().copied().find(|&c| {
+		ui.node(c).pseudo.is_none()
+			&& !decos.contains(&c)
+			&& ui.projected_owner(c).is_none()
+			&& !ui.is_exiting(c)
+	});
+	if let Some(owner) = owner {
+		// What another seat projected before the same child stays, after
+		// these.
+		let mut prefix: Vec<NodeId> = decos.to_vec();
+		prefix.extend(
+			ui.projected_prefix(owner)
+				.iter()
+				.copied()
+				.filter(|d| !decos.contains(d)),
+		);
+		let kids = ui.children(host);
+		let seated = ui.projected_prefix(owner) == prefix.as_slice()
+			&& kids
+				.iter()
+				.position(|&k| k == owner)
+				.is_some_and(|at| at >= prefix.len() && kids[at - prefix.len()..at] == *prefix);
+		if !seated {
+			ui.set_projected_item_prefix(host, owner, &prefix);
+		}
+		return !seated;
+	}
+	let kids = ui.children(host);
+	if kids.len() >= decos.len() && kids[..decos.len()] == *decos {
+		return false;
+	}
+	for &deco in decos.iter().rev() {
+		let first = ui.children(host).first().copied().filter(|&f| f != deco);
+		ui.insert_before(host, deco, first);
+	}
+	true
+}
+
 /// Puts `els` under `slot` in order, moving only what is out of place;
-/// anything else in `slot` is detached, except generated pseudo-elements,
-/// text nodes (an `el`'s text, before its children), the view's own
-/// `.sf-deco` elements (the work fold's heads, placed after) and
-/// [`Ghost`]s, which stay where they are until their exit is over.
+/// any other placed child of `slot` ([`placed_children`]) is detached, what
+/// placement does not own stays where it is, and an insertion before a child
+/// lands before its projected
+/// decorations ([`lead`]).
 /// Elements move as by [`stencil_ui::Document::lift`]: one placed again by
 /// the next update, here or under another slot, keeps its motion.
-pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
+pub fn place(ui: &mut stencil_ui::Document, slot: NodeId, els: &[NodeId]) {
 	let kids = ui.children(slot);
 	if kids == els {
 		return;
@@ -68,7 +130,12 @@ pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 }
 
 /// Repairs a slot only when its drawn children are not already in DOM order.
-pub(super) fn place_mounted<A: 'static>(ui: &mut Ui<A>, st: &State, slot: NodeId, kids: &[String]) {
+pub(super) fn place_mounted(
+	ui: &mut stencil_ui::Document,
+	st: &State,
+	slot: NodeId,
+	kids: &[String],
+) {
 	let ported = &st.walk.ported;
 	let els = kids
 		.iter()
@@ -91,7 +158,7 @@ fn same_children(kids: &[String], ids: &[Arc<str>]) -> bool {
 }
 
 /// Reconciles `node`'s children into `slot`.
-pub(super) fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) {
+pub(super) fn reconcile(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slot: NodeId) {
 	let ids = node.children();
 	if same_children(&m.kids, ids) {
 		m.kids.retain(|id| sync_node(cx, id).is_some());
@@ -127,8 +194,8 @@ impl Mounted {
 			children: kinds::children(node),
 			el,
 			slot: None,
-			version: u64::MAX,
-			subtree: u64::MAX,
+			version: None,
+			subtree: None,
 			kids: Vec::new(),
 			fit: None,
 			caret: None,
@@ -142,13 +209,14 @@ impl Mounted {
 			swipes: false,
 			drawn: 0,
 			folded_stub: false,
+			lead: Vec::new(),
 			state: None,
 		}
 	}
 }
 
 /// Draws node `id` (see the module docs) and returns its element.
-pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
+pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 	let Some(node) = cx.doc().get(id) else {
 		tracing::debug!(id = id, "unknown surface node");
 		drop_node(cx.ui, cx.st, cx.surface.doc(), id);
@@ -161,12 +229,13 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 		cx.st.nodes.insert(id.to_owned(), m);
 	}
 	let kind = node.kind();
+	let subtree = cx.doc().subtree_epoch(node);
 	let drawn = cx.st.walk.pass;
 	if !cx.st.look.force
 		&& let Some(m) = cx.st.nodes.get_mut(id)
 		&& m.kind == kind
 		&& !m.folded_stub
-		&& m.subtree == node.subtree()
+		&& m.subtree == Some(subtree)
 	{
 		m.drawn = drawn;
 		return Some(m.el);
@@ -215,11 +284,12 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 			(Mounted::new(node, el), true)
 		},
 	};
-	let props = first || m.version != node.version() || cx.st.look.force;
+	let epoch = cx.doc().node_epoch(node);
+	let props = first || m.version != Some(epoch) || cx.st.look.force;
 	if props {
 		common(cx, node, &mut m);
 	}
-	let pass = Pass { first, props };
+	let pass = Pass { first };
 	match children {
 		Children::Slot => {
 			if props {
@@ -227,6 +297,9 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 			}
 			let slot = m.slot.unwrap_or(m.el);
 			reconcile(cx, node, &mut m, slot);
+			// The kind's leading decorations go before whichever child came
+			// first.
+			lead(cx.ui, slot, &m.lead);
 			if matches!(kind, Kind::Col | Kind::Row) {
 				let void = shows_nothing(cx.ui, cx.st, node, m.el, &m.kids);
 				cx.ui.toggle_class(m.el, "sf-void", void);
@@ -268,8 +341,8 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 		// The kind no longer fits (a list that stopped virtualizing).
 		cx.st.fit.fitters.remove(id);
 	}
-	m.version = node.version();
-	m.subtree = node.subtree();
+	m.version = Some(epoch);
+	m.subtree = Some(subtree);
 	m.drawn = drawn;
 	let el = m.el;
 	cx.st.nodes.insert(id.to_owned(), m);
@@ -280,8 +353,8 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 /// nothing, so takes no room, gaps of its parent included (`.sf-void`):
 /// every child void, hidden or shown outside `el` ([`port`]). An empty one
 /// that grows is a spacer and shows.
-fn shows_nothing<A: 'static>(
-	ui: &Ui<A>,
+fn shows_nothing(
+	ui: &stencil_ui::Document,
 	st: &State,
 	node: &Node,
 	el: NodeId,
@@ -307,7 +380,7 @@ fn shows_nothing<A: 'static>(
 /// its parent's slot: the parent leaves it there ([`reconcile`]) and takes
 /// no room when it holds nothing else ([`shows_nothing`]), while the node
 /// draws on where it is. [`unport`] puts it back.
-pub(super) fn port<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, host: NodeId) {
+pub(super) fn port(cx: &mut Cx<'_>, id: &str, host: NodeId) {
 	let Some(el) = cx.st.nodes.get(id).map(|m| m.el) else {
 		return;
 	};
@@ -322,7 +395,7 @@ pub(super) fn port<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, host: NodeId) {
 
 /// Puts node `id`, shown elsewhere ([`port`]), back in its parent's slot.
 /// One gone meanwhile took its element with it ([`drop_node`]).
-pub(super) fn unport<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
+pub(super) fn unport(cx: &mut Cx<'_>, id: &str) {
 	if cx.st.walk.ported.remove(id).is_none() {
 		return;
 	}
@@ -346,7 +419,7 @@ pub(super) fn unport<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
 
 /// Marks node `id`'s parent `.sf-void` again ([`shows_nothing`]) once `id`
 /// left its slot or came back: a col or row, never a region.
-fn revoid_parent<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
+fn revoid_parent(cx: &mut Cx<'_>, id: &str) {
 	let doc = cx.doc();
 	let Some(parent) = doc.get(id).and_then(Node::parent).and_then(|p| doc.get(p)) else {
 		return;
@@ -369,7 +442,13 @@ fn revoid_parent<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
 /// when that parent already drew it in this sync, else lifted out and kept
 /// in [`Walk::orphans`] for that parent ([`sweep_orphans`] drops it if
 /// none draws it).
-pub fn release<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str, from: &str) {
+pub fn release(
+	ui: &mut stencil_ui::Document,
+	st: &mut State,
+	doc: &Document,
+	id: &str,
+	from: &str,
+) {
 	let moved = doc.get(id).is_some_and(|node| node.parent() != Some(from));
 	if !moved {
 		drop_node(ui, st, doc, id);
@@ -378,7 +457,9 @@ pub fn release<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &
 	if st.nodes.get(id).is_none_or(|m| m.drawn == st.walk.pass) {
 		return;
 	}
-	let m = st.nodes.remove(id).expect("looked up");
+	let Some(m) = st.nodes.remove(id) else {
+		return;
+	};
 	if ui.contains(m.el) {
 		ui.lift(m.el);
 	}
@@ -386,7 +467,7 @@ pub fn release<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &
 }
 
 /// Drops the orphans no parent drew in this sync ([`release`]).
-pub(super) fn sweep_orphans<A: HasUi>(cx: &mut Cx<'_, A>) {
+pub(super) fn sweep_orphans(cx: &mut Cx<'_>) {
 	// Dropping an orphan can orphan the descendants moved out of it.
 	while !cx.st.walk.orphans.is_empty() {
 		for (id, m) in std::mem::take(&mut cx.st.walk.orphans) {
@@ -401,22 +482,18 @@ pub(super) fn sweep_orphans<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// element that declares an exit (`--sf-exit`, see [`Ghost`]) stays as a
 /// ghost until it is over, its descendants' elements with it. Descendants'
 /// elements inside a removed element go with its one removal.
-pub(super) fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str) {
+pub(super) fn drop_node(ui: &mut stencil_ui::Document, st: &mut State, doc: &Document, id: &str) {
 	let Some(mut m) = st.nodes.remove(id) else {
 		return;
 	};
 	let outer = st.walk.ghosting;
 	let inside = outer.is_some_and(|g| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == g));
-	let exit = if outer.is_none() {
-		exit_ms(ui, st, m.el)
-	} else {
-		None
-	};
-	if exit.is_some() {
+	let exit = outer.is_none() && exits(ui, st, m.el);
+	if exit {
 		st.walk.ghosting = Some(m.el);
 	}
 	let removing = st.walk.removing;
-	let removed = !inside && exit.is_none() && !st.regions.contains(&m.el) && ui.contains(m.el);
+	let removed = !inside && !exit && !st.regions.contains(&m.el) && ui.contains(m.el);
 	let taken = removed && removing.is_some_and(|r| ui.ancestors(m.el).any(|a| a == r));
 	if removed && !taken {
 		st.walk.removing = Some(m.el);
@@ -443,24 +520,26 @@ pub(super) fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Docume
 	}
 	// A keyed box of a layout transition: held until the sync tells where
 	// its key went ([`crate::transition`]).
-	if exit.is_none() && crate::transition::leave(ui, st, m.el) {
+	if !exit && crate::transition::leave(ui, st, m.el) {
 		return;
 	}
 	if taken {
 		return;
 	}
-	match exit {
-		Some(ms) => ghost(ui, st, id, m.el, ms),
-		None if m.kids.is_empty() => ui.remove(m.el),
+	if exit {
+		ghost(ui, st, id, m.el);
+	} else if m.kids.is_empty() {
+		ui.remove(m.el);
+	} else {
 		// A drawn subtree (a block leaving `main`'s window): gone at once,
 		// its storage freed off the frame that mounts what replaces it.
-		None => ui.discard(m.el),
+		ui.discard(m.el);
 	}
 }
 
 /// Sets or removes attribute `name`.
-pub(super) fn set_attr_opt<A: 'static>(
-	ui: &mut Ui<A>,
+pub(super) fn set_attr_opt(
+	ui: &mut stencil_ui::Document,
 	el: NodeId,
 	name: &str,
 	value: Option<&str>,
@@ -472,7 +551,7 @@ pub(super) fn set_attr_opt<A: 'static>(
 }
 
 /// Applies the common props to `m.el`.
-fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn common(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let el = m.el;
 	let ui = &mut *cx.ui;
@@ -569,6 +648,12 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let style = crate::flow::skippable(cx, node, style);
 	// omp draws an attachment chip in its own palette ([`crate::attach`]).
 	let style = crate::attach::tint(cx.doc(), node, style);
+	// A block the work fold is closing keeps the room its closing reads.
+	let style = if cx.ui.is_exiting(el) {
+		fold::keep_room(cx.ui, el, style)
+	} else {
+		style
+	};
 	// Inline style is common-prop territory; kinds style children instead.
 	cx.ui.set_style(el, style);
 	common_actions(cx, node, m);

@@ -7,19 +7,12 @@ use super::*;
 /// on the cells' rubber band ([`scroll::Band`]); `past` when the scrollback
 /// had nothing left that way. Stretches the band and schedules the spring
 /// back, or springs it back when the fingers lift.
-fn overscroll<A: TermHost>(
-	ui: &mut Ui<A>,
-	grid: &mut Grid,
-	id: u64,
-	ev: &Event,
-	delta: f32,
-	past: bool,
-) {
+fn overscroll(ui: &mut Document, grid: &mut Grid, ev: &Event, delta: f32, past: bool) {
 	let restart = match grid.scrolling.band.pull(delta, past, ev.phase, ev.momentum) {
 		Pull::Keep => return,
 		Pull::Release => {
 			if let Some(timer) = grid.scrolling.settle.take() {
-				ui.cancel_timer(timer);
+				ui.cancel_timer_for(grid.root, timer);
 			}
 			spring_back(ui, grid);
 			return;
@@ -34,20 +27,20 @@ fn overscroll<A: TermHost>(
 		return;
 	}
 	if let Some(timer) = grid.scrolling.settle.take() {
-		ui.cancel_timer(timer);
+		ui.cancel_timer_for(grid.root, timer);
 	}
-	grid.scrolling.settle = Some(ui.after(SETTLE_MS, move |app: &mut A| {
-		let Some(GridMut { ui, grid, .. }) = app.grid(id) else {
-			return;
-		};
-		grid.scrolling.settle = None;
-		grid.scrolling.band.release();
-		spring_back(ui, grid);
+	let root = grid.root;
+	grid.scrolling.settle = Some(ui.after_for(root, SETTLE_MS, move |doc| {
+		run_bare(doc, root, |grid, doc| {
+			grid.scrolling.settle = None;
+			grid.scrolling.band.release();
+			spring_back(doc, grid);
+		});
 	}));
 }
 
 /// Eases the cells back to rest (the band was just released).
-fn spring_back<A: 'static>(ui: &mut Ui<A>, grid: &Grid) {
+fn spring_back(ui: &mut Document, grid: &Grid) {
 	ui.add_class(grid.body, "settle");
 	ui.style(grid.body)
 		.set(P::Transform, TransformFn::translate_y(0.0));
@@ -56,7 +49,7 @@ fn spring_back<A: 'static>(ui: &mut Ui<A>, grid: &Grid) {
 /// A frame's step of a flick's [`Coast`]: the travel its decaying speed
 /// covers since the last one, scrolled as the finger would; it goes on while
 /// faster than the document's fling stop speed and short of an end.
-pub fn coast<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal) {
+pub fn coast(ui: &mut Document, grid: &mut Grid, term: &mut Terminal) {
 	let Some(mut c) = grid.fingers.coast.take() else {
 		return;
 	};
@@ -75,8 +68,7 @@ pub fn coast<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal) 
 	let decay = rate.powf(dt);
 	let travel = c.speed * (1.0 - decay) / -rate.ln();
 	c.speed *= decay;
-	let id = grid.id;
-	scroll_by(ui, grid, term, id, &c.lift, travel, true);
+	scroll_by(ui, grid, term, &c.lift, travel, true);
 	// At an end, the band takes the rest of the flick and springs back.
 	if c.speed.abs() >= stop && grid.scrolling.band.over == 0.0 {
 		grid.fingers.coast = Some(c);
@@ -86,30 +78,32 @@ pub fn coast<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal) 
 /// Wheel: reported to a program tracking the mouse, else scrolls the
 /// scrollback by pixels or whole lines, or sends arrow keys to a full-screen
 /// program (alternate screen).
-pub fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
+pub fn wheel(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	// The grid scrolls only vertically: mostly sideways travel stays with the
 	// DOM, where a surface block's wide code fence or table scrolls itself.
 	if ev.delta[0].abs() > ev.delta[1].abs() {
 		return;
 	}
-	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
-		return;
-	};
-	// A covering surface (a settings page) and surface overlays (pickers)
-	// scroll their own content, as does a scrollable box in the dock (the todo
-	// popover): leave the wheel to the DOM.
-	if ui.closest(ev.target, ".tv-cover,.tv-layer").is_some() || in_dock_scroller(ui, ev.target) {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	grid.fingers.coast = None;
-	scroll_by(ui, grid, term, id, ev, ev.delta[1], ev.precise);
+	lend(doc, root, |grid, ui, term| {
+		let Some(term) = term else {
+			return;
+		};
+		// A covering surface (a settings page) and surface overlays (pickers)
+		// scroll their own content, as does a scrollable box in the dock (the
+		// todo popover): leave the wheel to the DOM.
+		if ui.closest(ev.target, ".tv-cover,.tv-layer").is_some() || in_dock_scroller(ui, ev.target) {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		grid.fingers.coast = None;
+		scroll_by(ui, grid, term, ev, ev.delta[1], ev.precise);
+	});
 }
 
 /// Whether `target` sits in a vertically scrollable box inside the dock; the
 /// rest of the dock (the composer, status chips) scrolls the scrollback.
-pub fn in_dock_scroller<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
+pub fn in_dock_scroller(ui: &Document, target: NodeId) -> bool {
 	ui.closest(target, ".tv-dock").is_some_and(|dock| {
 		ui.inclusive_ancestors(target)
 			.take_while(|&n| n != dock)
@@ -120,16 +114,15 @@ pub fn in_dock_scroller<A: 'static>(ui: &Ui<A>, target: NodeId) -> bool {
 /// Scrolls by `dy` px of wheel travel (positive: toward the live screen) at
 /// `ev`'s pointer, as [`wheel`] does; `precise` travel (a trackpad, a
 /// finger) rubber-bands past the ends.
-pub fn scroll_by<A: TermHost>(
-	ui: &mut Ui<A>,
+pub fn scroll_by(
+	ui: &mut Document,
 	grid: &mut Grid,
 	term: &mut Terminal,
-	id: u64,
 	ev: &Event,
 	dy: f32,
 	precise: bool,
 ) {
-	if wheel_scrollback(ui, grid, term, id, ev, dy, precise) {
+	if wheel_scrollback(ui, grid, term, ev, dy, precise) {
 		return;
 	}
 	let Some(m) = grid.sizing.metrics else {
@@ -183,11 +176,10 @@ pub fn scroll_by<A: TermHost>(
 /// past either end under a trackpad or finger rubber-bands the cells.
 /// Returns false for programs that take the wheel themselves (mouse
 /// tracking, the alternate screen).
-fn wheel_scrollback<A: TermHost>(
-	ui: &mut Ui<A>,
+fn wheel_scrollback(
+	ui: &mut Document,
 	grid: &mut Grid,
 	term: &mut Terminal,
-	id: u64,
 	ev: &Event,
 	dy: f32,
 	precise: bool,
@@ -224,7 +216,7 @@ fn wheel_scrollback<A: TermHost>(
 		(dy < 0.0 && offset >= history) || (dy > 0.0 && offset == 0)
 	};
 	if precise && scroll::bounces(ui) {
-		overscroll(ui, grid, id, ev, dy, past);
+		overscroll(ui, grid, ev, dy, past);
 	}
 	if past {
 		// Nothing to scroll that way: travel goes to the rubber band.

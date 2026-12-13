@@ -6,7 +6,10 @@
 /* ---------- the dim over the plane, in its layer above every card (z 21,
    workplane.css), under the block (z 22, xp.rs): its opacity follows the
    droplet (xp.rs writes it each frame) */
-.tn-wp-over > .wp-xp-dim {
+@layer defaults;
+
+@scope (.tn-wp-over) {
+	:scope > .wp-xp-dim {
 	position: absolute;
 	inset: 0;
 	background: var(--dim);
@@ -151,7 +154,10 @@
    with the composer, shows again: the card hides it only off a surface,
    .tn-pane.sheet:not(.xp) in workplane.css) */
 /* outranks the cards' own look (style.css, workplane.css) */
-:root .tn-stage .tn-pane.xp:not(.pip, .glimpse) {
+}
+
+@scope (.tn-stage) {
+	:root :scope .tn-pane.xp:not(.pip, .glimpse) {
 	padding: 0;
 	border-radius: 0 0 22px 22px;
 	background: transparent;
@@ -170,7 +176,8 @@
 	.tn-head,
 	.tn-pip-grip,
 	.wp-head,
-	.wp-tile-head {
-		display: none;
+		.wp-tile-head {
+			display: none;
+		}
 	}
 }

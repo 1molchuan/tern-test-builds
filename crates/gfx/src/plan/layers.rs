@@ -262,7 +262,7 @@ impl Canvas {
 			if let Some(seed) = &seed {
 				let comp = Comp {
 					m: Mat4::from_translation((-base).extend(0.0)),
-					params: [1.0, 0.0, surf.clip_f(), seed.comp.params[3]],
+					params: [1.0, 0.0, surf.packed_clip(), seed.comp.params[3]],
 					..seed.comp
 				};
 				self.push_comp(&mut surf, comp, Pipe::Comp(BlendMode::Normal), seed.tex);
@@ -413,14 +413,14 @@ impl Canvas {
 		let mut shape = if clears_transparent { near } else { Rect::ZERO };
 		let mut sr0 = [0.0; 4];
 		if let Some(clip) = &layer.output_clip {
-			let clip = self.composite_output_clip(clip, base, quad.outset(1.5 / scale), scale, -1.0);
+			let clip = self.composite_output_clip(clip, base, quad.outset(1.5 / scale), scale, NONE);
 			let analytic = if clears_transparent {
-				self.push_rrect_shape(near, Radii::ZERO) as f32
+				self.push_rrect_shape(near, Radii::ZERO)
 			} else {
-				-1.0
+				NONE
 			};
 			shape.w = -1.0;
-			sr0 = [analytic, clip, 0.0, 0.0];
+			sr0 = [row_bits(analytic), row_bits(clip), 0.0, 0.0];
 		}
 		let comp = Comp {
 			m: m * Mat4::from_translation(base.extend(0.0)),
@@ -440,7 +440,7 @@ impl Canvas {
 				} else {
 					0.0
 				},
-				parent.clip_f(),
+				parent.packed_clip(),
 				mask_kind,
 			],
 			extra: [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, mask_base, mask_n],
@@ -706,7 +706,7 @@ impl Canvas {
 			sr0: [0.0; 4],
 			sr1: [0.0; 4],
 			mask: [0.0; 4],
-			params: [1.0, 0.0, surf.clip_f(), 0.0],
+			params: [1.0, 0.0, surf.packed_clip(), 0.0],
 			extra: [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, 0.0, 0.0],
 		};
 		self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), out);
@@ -877,7 +877,7 @@ impl Canvas {
 		if top.h > 0.0 {
 			// The canvas's frame target is a bucket holding `px`.
 			let ratio = Vec2::new(px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32);
-			let c = comp(top, src, ratio, parent.clip_f());
+			let c = comp(top, src, ratio, parent.packed_clip());
 			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), canvas);
 		}
 		let banded = band.map(|band| {
@@ -886,7 +886,7 @@ impl Canvas {
 			let ext = [b.read.w * rs, b.read.h * rs];
 			let quad = Rect::new(band.x - pad, band.y, band.w + 2.0 * pad, band.h + pad);
 			let extra = Vec2::new(ext[0] / dims[0] as f32, ext[1] / dims[1] as f32);
-			let c = comp(quad, b.read, extra, parent.clip_f());
+			let c = comp(quad, b.read, extra, parent.packed_clip());
 			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), b.tex);
 			if b.tex == Tex::Cache(b.key)
 				&& let Some(nested) = self.surfaces.nested.get_mut(parent.depth)
@@ -1033,7 +1033,7 @@ impl Canvas {
 				sr0:    [0.0; 4],
 				sr1:    [0.0; 4],
 				mask:   [0.0; 4],
-				params: [1.0, 0.0, surf.clip_f(), 0.0],
+				params: [1.0, 0.0, surf.packed_clip(), 0.0],
 				extra:  [px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32, 0.0, 0.0],
 			};
 			self.push_comp(&mut surf, copy, Pipe::Comp(BlendMode::Normal), canvas);

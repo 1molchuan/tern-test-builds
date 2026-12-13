@@ -43,7 +43,7 @@ use serde_json::json;
 use stencil_color::Rgba;
 use stencil_math::{DRect, DSize, DVec2, Vec2};
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
-use stencil_ui::{HasUi, Sheet, Ui, gfx::RenderOptions, sheet, text::FontSystem};
+use stencil_ui::{Document, Sheet, gfx::RenderOptions, sheet, text::FontSystem};
 use stencil_window::{
 	Chrome as WindowChrome, Doc, GpuPolicy, Level, Menus, Mode, Shared, WindowOptions,
 };
@@ -52,7 +52,7 @@ use stencil_window::{Display, Host};
 
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
 use self::{
-	input::Drag,
+	input::{Drag, HitSnapshot, PointerQueue},
 	paint::{BadgeDraw, BadgePaint, CHROME_FPS, CatDraw, CatPaint, Effects},
 	windows::Windows,
 };
@@ -64,7 +64,8 @@ use crate::{
 };
 
 /// The pet's style sheet.
-const SHEET: Sheet = sheet!("clawdi.css", "../../styles/clawdi.css");
+const SHEET: Sheet =
+	sheet!("clawdi.css", "../../styles/clawdi.css", tokens = "styles/sheets.tokens");
 /// Edit-pop randomness of headless sessions (deterministic goldens).
 const HEADLESS_SEED: u64 = 0x00c1_a7d1;
 /// The window frame is read back from the system at least this often, ms.
@@ -112,7 +113,7 @@ struct Applied {
 /// The pet document.
 pub struct Pet {
 	/// The document.
-	pub ui:             Ui<Self>,
+	pub ui:             Document,
 	/// Settings, pattern and presets shared with the other windows.
 	pub shared:         Shared<Data>,
 	/// The host's Rendering settings, shared with the pattern editor.
@@ -161,6 +162,10 @@ pub struct Pet {
 	pub stroke_until:   f64,
 	/// A press on the cat.
 	drag:               Option<Drag>,
+	/// Pointer events queued by `body` listeners for the next turn.
+	pointer_queue:      PointerQueue,
+	/// Cat hit rect snapshot read by the `PointerDown` listener.
+	hit_snapshot:       Rc<Cell<HitSnapshot>>,
 	/// When the last drag ended.
 	last_drag_ended_at: f64,
 	/// The agent news Tern sends.
@@ -197,13 +202,15 @@ pub struct Pet {
 impl Pet {
 	/// The pet over `shared`'s settings and coat, for `mode`.
 	pub fn new(shared: Shared<Data>, mode: Mode) -> Self {
-		let mut ui = Ui::<Self>::new();
+		let mut ui = Document::new();
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST]);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let chrome = Chrome::mount(&mut ui);
 		ui.set_painted(chrome.cat_canvas, CatPaint::default());
 		ui.set_painted(chrome.badge_canvas, BadgePaint::default());
-		Self::install_input(&mut ui);
+		let pointer_queue = PointerQueue::default();
+		let hit_snapshot = Rc::new(Cell::new(HitSnapshot::default()));
+		Self::install_input(&mut ui, &pointer_queue, &hit_snapshot);
 		ui.set_input_region(Some(chrome.hits.to_vec()));
 
 		// The coat names its preset when it matches one (Swift's launch).
@@ -258,6 +265,8 @@ impl Pet {
 			mouse: DVec2::from(size) / 2.0,
 			stroke_until: 0.0,
 			drag: None,
+			pointer_queue,
+			hit_snapshot,
 			last_drag_ended_at: f64::NEG_INFINITY,
 			agents: Agents::default(),
 			chrome,
@@ -283,6 +292,7 @@ impl Pet {
 		};
 		pet.apply_resting_layout();
 		pet.schedule_stretch();
+		pet.sync_hit_snapshot();
 		pet
 	}
 
@@ -643,12 +653,6 @@ impl Drop for Pet {
 	}
 }
 
-impl HasUi for Pet {
-	fn ui(&mut self) -> &mut Ui<Self> {
-		&mut self.ui
-	}
-}
-
 impl GpuPolicy for Pet {
 	fn render_options(&mut self) -> RenderOptions {
 		self.options.get()
@@ -657,6 +661,10 @@ impl GpuPolicy for Pet {
 
 impl Doc for Pet {
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
+
+	fn ui(&mut self) -> &mut Document {
+		&mut self.ui
+	}
 
 	fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
 		Some(self)
@@ -686,6 +694,7 @@ impl Doc for Pet {
 
 	fn app_frame_pending(&self) -> bool {
 		!self.agents.news.is_empty()
+			|| !self.pointer_queue.borrow().is_empty()
 			|| self.shared.revision() != self.applied.revision
 			|| self.motion.last_mouse != Some(self.mouse)
 	}
@@ -696,6 +705,7 @@ impl Doc for Pet {
 			let view = self.view_size();
 			self.frame = DRect::from_origin_size(DVec2::ZERO, view);
 		}
+		self.drain_pointer();
 		self.sync_shared();
 		self.tick_stretch();
 		self.poll_agents();
@@ -707,10 +717,12 @@ impl Doc for Pet {
 			if let Some(due) = self.stretch_due {
 				self.ui.wake_at(due * 1000.0);
 			}
+			self.sync_hit_snapshot();
 			return false;
 		}
 		self.frame_tick();
 		self.render();
+		self.sync_hit_snapshot();
 		self.schedule_next_frame()
 	}
 
@@ -740,6 +752,7 @@ impl Doc for Pet {
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn sync(&mut self, host: &mut Host) {
+		self.drain_pointer();
 		self.windows.apply_options(self.options.get());
 		if std::mem::take(&mut self.hide_requested) {
 			if let Some(hide) = &self.on_hide {
@@ -810,9 +823,11 @@ impl Doc for Pet {
 		}
 		self.open_pattern_editor(host);
 		self.sync_input_region();
+		self.sync_hit_snapshot();
 	}
 
 	fn menus(&mut self) -> Option<&mut Menus> {
+		self.drain_pointer();
 		Some(&mut self.menus)
 	}
 

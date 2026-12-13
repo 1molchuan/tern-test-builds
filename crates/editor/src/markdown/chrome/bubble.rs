@@ -28,7 +28,7 @@
 //! its menu, Esc and Tab go back to the editor. ⌘/⌃ chords (⌘B, ⇧⌘K, …)
 //! still reach the editor.
 
-use stencil_icons::Icon;
+use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{IconButton, Menu, MenuHandle, MenuItem};
 use stencil_markdown::{
 	CalloutKind,
@@ -40,22 +40,20 @@ use stencil_markdown::{
 use stencil_math::Size;
 use stencil_platform::{AccelMods, Accelerator, Keymap};
 use stencil_ui::{
-	Component, Event, EventKind, Key, KeyPress, NodeId, Tag, Ui,
+	Document, Event, EventKind, Key, KeyPress, NodeId, Tag,
 	css::Property as P,
 	gfx::Rect,
 	placement::{Placement, Side, place},
+	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
 };
 
 use super::{
 	handle, link_card,
 	source::{inside, run},
 };
-use crate::{
-	EditorHost,
-	markdown::{
-		MarkdownEditor,
-		input::{report, with},
-	},
+use crate::markdown::{
+	MarkdownEditor, MarkdownHandle,
+	input::{report, with},
 };
 
 /// The bar's distance from the selection (px).
@@ -325,9 +323,9 @@ pub(in crate::markdown) struct Bubble {
 
 /// An editor event: the selection moved or the document changed under it
 /// (the bar follows). Never consumes it.
-pub(super) fn event<A: EditorHost>(
+pub(super) fn event(
 	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
+	ui: &mut Document,
 	ev: &stencil_markdown::edit::EditorEvent,
 ) -> bool {
 	if matches!(ev, stencil_markdown::edit::EditorEvent::SelectionChanged) {
@@ -339,7 +337,7 @@ pub(super) fn event<A: EditorHost>(
 /// The scroller scrolled: the bar follows the selection inside the pane,
 /// hides once it is out of view and comes back with it; an open menu
 /// closes.
-pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn scrolled(ed: &mut MarkdownEditor, ui: &mut Document) {
 	close_menu(ed, ui);
 	update(ed, ui, true);
 }
@@ -348,17 +346,13 @@ pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 /// again (focus, the selection, the document, a drag, the link card, a
 /// resize) and shows once a changed selection has been still for
 /// [`SHOW_DELAY_MS`].
-pub(super) fn sync<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+pub(super) fn sync(ed: &mut MarkdownEditor, ui: &mut Document) {
 	update(ed, ui, false);
 }
 
 /// ⌥Tab in the editor while the bar shows moves focus to its first button;
 /// Esc hides it until the selection changes. Whether it took the key.
-pub(super) fn key<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	press: &KeyPress,
-) -> bool {
+pub(super) fn key(ed: &mut MarkdownEditor, ui: &mut Document, press: &KeyPress) -> bool {
 	let m = press.mods;
 	if !ed.chrome.bubble.shown || m.primary || m.secondary || m.shift {
 		return false;
@@ -375,7 +369,7 @@ pub(super) fn key<A: EditorHost>(
 			};
 			let first = bar.turn;
 			rove(ui, bar, first);
-			stencil_kit::focus::focus(ui, first);
+			stencil_kit::focus::focus_doc(ui, first);
 			true
 		},
 		_ => false,
@@ -385,7 +379,7 @@ pub(super) fn key<A: EditorHost>(
 /// Whether the editor's state allows the bar, whatever the selection:
 /// editable, focused (or focus in the bar or its menu), no drag selecting
 /// text or moving blocks, no link card field. Cheap enough for every frame.
-fn allowed<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>) -> bool {
+fn allowed(ed: &MarkdownEditor, ui: &Document) -> bool {
 	let e = &ed.editor;
 	if !e.editable() || e.dragging() || ed.chrome.handle.dragging() || ed.chrome.card.is_editing() {
 		return false;
@@ -428,7 +422,7 @@ fn shows_for(doc: &Node, sel: Selection) -> bool {
 /// selection it fits shows it after [`SHOW_DELAY_MS`] of stillness; a shown
 /// bar follows the selection and its active states (`moved`: the view
 /// scrolled). During an IME composition it stays as it is.
-fn update<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, moved: bool) {
+fn update(ed: &mut MarkdownEditor, ui: &mut Document, moved: bool) {
 	// A press in the document while the menu is open focuses the editor
 	// (the menu's opener): the menu closes.
 	if ed.chrome.bubble.menu.is_some_and(|m| m.is_open(ui)) && ui.focused() == Some(ed.editor.root())
@@ -476,8 +470,8 @@ fn update<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, moved: bool) {
 		return;
 	}
 	if b.shown {
-		if (changed || moved) && !place_bar(ed, ui) {
-			hide(ed, ui);
+		if changed || moved {
+			place_bar(ed, ui);
 		}
 		return;
 	}
@@ -493,13 +487,13 @@ fn update<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, moved: bool) {
 		None => false,
 	};
 	// Still for long enough, or back in view after a scroll.
-	if (ready || moved) && !place_bar(ed, ui) {
-		hide(ed, ui);
+	if ready || moved {
+		place_bar(ed, ui);
 	}
 }
 
 /// Hides the bar (and its menu); focus inside it goes back to the editor.
-fn hide<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn hide(ed: &mut MarkdownEditor, ui: &mut Document) {
 	close_menu(ed, ui);
 	let Some(bar) = &ed.chrome.bubble.bar else {
 		return;
@@ -518,7 +512,7 @@ fn hide<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 }
 
 /// Mounts the bar into the column (hidden).
-fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> Bar {
+fn mount(ui: &mut Document, col: NodeId, ed_root: NodeId) -> Bar {
 	let root = ui.create(Tag::Div);
 	for c in ["pop", "mde-bubble"] {
 		ui.add_class(root, c);
@@ -535,7 +529,7 @@ fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> Bar {
 	let turn_label = ui.create(Tag::Span);
 	ui.add_class(turn_label, "mde-bubble-kind");
 	ui.append(turn, turn_label);
-	let chev = Component::<A>::mount(Icon::Chev, ui, turn).root;
+	let chev = IconHandle::mount(Icon::Chev, ui, turn).root;
 	ui.set_attr(chev, "aria-hidden", "true");
 	ui.append(root, turn);
 	separator(ui, root);
@@ -544,14 +538,14 @@ fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> Bar {
 			.icon(m.icon())
 			.label(m.label())
 			.title(m.title())
-			.mount(ui, root)
+			.mount_in(ui, root)
 	});
 	separator(ui, root);
 	let link = IconButton::default()
 		.icon(Icon::Link)
 		.label(stencil_i18n::tr!("markdown_link.link"))
 		.title(stencil_i18n::tr!("markdown_link.shortcut", shortcut = mod_key('K', true)))
-		.mount(ui, root);
+		.mount_in(ui, root);
 	ui.append(col, root);
 	let bar = Bar { root, turn, turn_label, marks, link };
 	for b in bar.buttons() {
@@ -560,26 +554,26 @@ fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> Bar {
 	ui.set_attr(turn, "tabindex", "0");
 	// Pressing the bar keeps the editor's focus and selection, and never
 	// reaches the editor's own press handling.
-	ui.on(root, EventKind::PointerDown, |_: &mut A, ev| {
+	ui.on_event(root, EventKind::PointerDown, |_, ev| {
 		ev.prevent();
 		ev.stop();
 	});
-	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| bar_key(app, id, ev));
+	ui.on_event(root, EventKind::KeyDown, move |ui, ev| bar_key(ui, ed_root, ev));
 	// Focus leaving the bar for anything but the editor or its menu hides
 	// it (checked after the handler, `chrome::after`).
-	ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
-		let _ = with(app, id, |_, _, _| ());
+	ui.on_event(root, EventKind::FocusOut, move |ui, _| {
+		let _ = with(ui, ed_root, |_, _, _| ());
 	});
-	ui.on(turn, EventKind::Click, move |app: &mut A, _| act(app, id, Action::Turn));
+	ui.on_event(turn, EventKind::Click, move |ui, _| act(ui, ed_root, Action::Turn));
 	for (m, b) in MARKS.into_iter().zip(marks) {
-		ui.on(b, EventKind::Click, move |app: &mut A, _| act(app, id, Action::Mark(m)));
+		ui.on_event(b, EventKind::Click, move |ui, _| act(ui, ed_root, Action::Mark(m)));
 	}
-	ui.on(link, EventKind::Click, move |app: &mut A, _| act(app, id, Action::Link));
+	ui.on_event(link, EventKind::Click, move |ui, _| act(ui, ed_root, Action::Link));
 	bar
 }
 
 /// A vertical rule between the bar's groups.
-fn separator<A: 'static>(ui: &mut Ui<A>, parent: NodeId) {
+fn separator(ui: &mut Document, parent: NodeId) {
 	let sep = ui.create(Tag::Span);
 	ui.add_class(sep, "mde-bubble-sep");
 	ui.set_attr(sep, "role", "separator");
@@ -589,7 +583,7 @@ fn separator<A: 'static>(ui: &mut Ui<A>, parent: NodeId) {
 
 /// Updates the buttons to the selection: the kind's name, pressed and
 /// dimmed states.
-fn show_states<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, bar: &Bar) {
+fn show_states(ed: &MarkdownEditor, ui: &mut Document, bar: &Bar) {
 	let e = &ed.editor;
 	let kind = current(e).map_or_else(|| stencil_i18n::tr!("markdown_format.multiple"), Turn::label);
 	ui.set_text(bar.turn_label, &kind);
@@ -610,7 +604,7 @@ fn show_states<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, bar: &Bar) {
 }
 
 /// Dims button `b` (still focusable, as toolbar buttons stay) or not.
-fn disable<A: 'static>(ui: &mut Ui<A>, b: NodeId, off: bool) {
+fn disable(ui: &mut Document, b: NodeId, off: bool) {
 	if off {
 		ui.set_attr(b, "aria-disabled", "true");
 	} else {
@@ -619,15 +613,37 @@ fn disable<A: 'static>(ui: &mut Ui<A>, b: NodeId, off: bool) {
 }
 
 /// The visible pane ([`super::place::pane`]) inside the window's viewport.
-fn pane<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>) -> Rect {
+fn pane(ed: &MarkdownEditor, ui: &Document) -> Rect {
 	let stencil_ui::gfx::Size { w, h } = ui.viewport;
 	super::place::pane(ui, ed.root).intersect(&Rect::new(0.0, 0.0, w, h))
 }
 
-/// Shows the bar updated and placed over the selection; false when no part
-/// of the selection is in view.
-fn place_bar<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> bool {
-	ui.flush();
+/// Update the controls now, then measure the resulting bar and the
+/// selection together once the text has reflowed.
+fn place_bar(ed: &mut MarkdownEditor, ui: &mut Document) {
+	if ed.chrome.bubble.bar.is_none() {
+		ed.chrome.bubble.bar = Some(mount(ui, ed.col, ed.root));
+	}
+	let Some(bar) = &ed.chrome.bubble.bar else {
+		return;
+	};
+	show_states(ed, ui, bar);
+	let root = bar.root;
+	ui.remove_attr(root, "hidden");
+	let was = ed.chrome.bubble.shown;
+	ed.chrome.bubble.shown = true;
+	let handle = MarkdownHandle::from_root(ed.root);
+	ui.after_layout(root, move |ui| {
+		let _ = handle.with_view(ui, |ui, ed| {
+			if ed.chrome.bubble.shown {
+				position(ed, ui, root, was);
+			}
+		});
+	});
+}
+
+/// Hide the bar when no part of the selection is in view.
+fn position(ed: &mut MarkdownEditor, ui: &mut Document, root: NodeId, was: bool) {
 	let pane = pane(ed, ui);
 	let mut rects = Vec::new();
 	ed.editor.selection_rects(ui, &mut rects);
@@ -640,33 +656,18 @@ fn place_bar<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> bool {
 		})
 		.reduce(|a, b| a.union(&b))
 	else {
-		return false;
+		return hide(ed, ui);
 	};
-	if ed.chrome.bubble.bar.is_none() {
-		let bar = mount(ui, ed.col, ed.id);
-		ed.chrome.bubble.bar = Some(bar);
-	}
-	let Some(bar) = &ed.chrome.bubble.bar else {
-		return false;
-	};
-	show_states(ed, ui, bar);
-	let root = bar.root;
-	let was = ed.chrome.bubble.shown;
-	ui.remove_attr(root, "hidden");
-	ui.flush();
 	let size = ui.box_size(root);
 	let p = place_over(sel, size, pane);
-	let col = ui.rect_now(ed.col);
-	let z = ui.current_zoom(root);
+	let col = ui.rect_now(ed.col).raw();
+	let z = ui.node(root).style().computed.zoom();
 	let stencil_ui::gfx::Vec2 { x, y } = p.local(col, z);
 	ui.style(root).set(P::Left, x).set(P::Top, y);
 	ui.toggle_class(root, "below", p.side == Side::Below);
-	ui.flush();
-	ed.chrome.bubble.shown = true;
 	if !was {
 		tracing::trace!(x = p.x, y = p.y, side = ?p.side, "md_bubble_show");
 	}
-	true
 }
 
 /// Where a bar of `size` goes for the visible selection `sel` inside
@@ -683,7 +684,7 @@ fn place_over(sel: Rect, size: Size, pane: Rect) -> Placement {
 }
 
 /// Makes `to` the bar's one Tab stop.
-fn rove<A: 'static>(ui: &mut Ui<A>, bar: &Bar, to: NodeId) {
+fn rove(ui: &mut Document, bar: &Bar, to: NodeId) {
 	for b in bar.buttons() {
 		ui.set_attr(b, "tabindex", if b == to { "0" } else { "-1" });
 	}
@@ -693,7 +694,7 @@ fn rove<A: 'static>(ui: &mut Ui<A>, bar: &Bar, to: NodeId) {
 /// on Turn into opens its menu, Esc and Tab go back to the editor; ⏎ and
 /// Space press the focused button. ⌘/⌃ chords go on to the editor; other
 /// keys stop here (they would edit the selection).
-fn bar_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn bar_key(ui: &mut Document, root: NodeId, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -702,7 +703,7 @@ fn bar_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 	ev.stop();
 	let target = ev.target;
-	let took = with(app, id, |ed, ui, _| {
+	let took = with(ui, root, |ed, ui, _| {
 		let Some(bar) = &ed.chrome.bubble.bar else {
 			return false;
 		};
@@ -727,7 +728,7 @@ fn bar_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if let Some(to) = to {
 			let node = buttons[to];
 			rove(ui, bar, node);
-			stencil_kit::focus::focus(ui, node);
+			stencil_kit::focus::focus_doc(ui, node);
 		}
 		true
 	});
@@ -737,9 +738,9 @@ fn bar_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// A bar button was pressed.
-fn act<A: EditorHost>(app: &mut A, id: u64, action: Action) {
+fn act(ui: &mut Document, root: NodeId, action: Action) {
 	let mut out = Vec::new();
-	let _ = with(app, id, |ed, ui, doc| {
+	let _ = with(ui, root, |ed, ui, doc| {
 		let keyboard = ed
 			.chrome
 			.bubble
@@ -772,17 +773,17 @@ fn act<A: EditorHost>(app: &mut A, id: u64, action: Action) {
 		}
 		update(ed, ui, false);
 	});
-	report(app, id, out);
+	report(ui, root, out);
 }
 
 /// Opens the Turn into menu under its button (inside the pane), the
 /// selection's kind checked and highlighted (the first kind from the
 /// keyboard when none is).
-fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, keyboard: bool) {
+fn open_menu(ed: &mut MarkdownEditor, ui: &mut Document, keyboard: bool) {
 	let Some(bar) = &ed.chrome.bubble.bar else {
 		return;
 	};
-	let (button, id) = (bar.turn, ed.id);
+	let (button, root) = (bar.turn, ed.root);
 	let now = current(&ed.editor);
 	let items = TURNS.map(|t| {
 		let on = now == Some(t);
@@ -790,39 +791,39 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, keyboard: b
 			.lead(t.icon())
 			.radio(on)
 			.disabled(!on && !ed.editor.can(t.command()))
-			.on_click(move |app: &mut A| turn(app, id, t))
+			.on_click(move |ui| turn(ui, root, t))
 	});
-	let mut menu = Menu::default()
+	let mut menu = Menu::<()>::default()
 		.label(stencil_i18n::tr!("markdown_format.turn_into"))
 		.class("mde-turn")
 		.invoker(button)
 		.items(items)
-		.on_close(move |app: &mut A| {
-			let _ = with(app, id, |ed, ui, _| close_menu(ed, ui));
+		.on_close(move |ui| {
+			let _ = with(ui, root, |ed, ui, _| close_menu(ed, ui));
 		});
 	match now.and_then(|t| TURNS.iter().position(|&k| k == t)) {
 		Some(i) => menu = menu.select(i),
 		None if keyboard => menu = menu.select(0),
 		None => {},
 	}
-	let handle = menu.open(ui, 0.0, 0.0);
-	let anchor = ui.rect(button);
-	let pane = pane(ed, ui);
-	let size = ui.box_size(handle.root);
-	let p = place(anchor, [size.w, size.h].into(), pane, MENU_GAP, MARGIN, Side::Below);
-	let z = ui.current_zoom(handle.root);
-	let z = if z > 0.0 { z } else { 1.0 };
-	ui.style(handle.root)
-		.set(P::Left, p.x / z)
-		.set(P::Top, p.y / z)
-		.set(P::MaxHeight, (p.max_h / z).floor());
+	let handle = menu.open_below(ui, button);
+	ui.set_layer_anchor_sizing(
+		handle.root,
+		Some(AnchorPlacement {
+			anchor: Anchor::Node(button),
+			prefer: Side::Below,
+			gap:    MENU_GAP,
+			margin: MARGIN,
+		}),
+		AnchorSizing::Within(root),
+	);
 	ui.set_attr(button, "aria-expanded", "true");
 	ed.chrome.bubble.menu = Some(handle);
 	tracing::debug!(keyboard, "md_bubble_turn_menu");
 }
 
 /// Closes the Turn into menu (focus inside it goes back where it was).
-fn close_menu<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+fn close_menu(ed: &mut MarkdownEditor, ui: &mut Document) {
 	if let Some(menu) = ed.chrome.bubble.menu.take() {
 		menu.close(ui);
 	}
@@ -833,9 +834,9 @@ fn close_menu<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 
 /// Turn into `kind` was chosen: the selected blocks become that kind (the
 /// selection's own kind changes nothing).
-fn turn<A: EditorHost>(app: &mut A, id: u64, kind: Turn) {
+fn turn(ui: &mut Document, root: NodeId, kind: Turn) {
 	let mut out = Vec::new();
-	let _ = with(app, id, |ed, ui, doc| {
+	let _ = with(ui, root, |ed, ui, doc| {
 		if kind.active(&ed.editor) {
 			return;
 		}
@@ -843,7 +844,7 @@ fn turn<A: EditorHost>(app: &mut A, id: u64, kind: Turn) {
 		run(ed, ui, doc, &mut out, kind.command());
 		update(ed, ui, false);
 	});
-	report(app, id, out);
+	report(ui, root, out);
 }
 
 #[cfg(test)]

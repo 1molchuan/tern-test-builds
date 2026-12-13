@@ -128,6 +128,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 }
 
 mod attention;
+mod bundled;
 mod carly;
 mod cast;
 mod client;
@@ -216,6 +217,24 @@ enum Note {
 	Joined(u64, Outbox, Option<u32>),
 	/// A window sent a request.
 	Request(u64, Request),
+	/// A window's directory capability answered ([`Daemon::cap_call`]).
+	Cap {
+		/// The window.
+		conn:   u64,
+		/// Its call.
+		ticket: u64,
+		/// The JSON result, or why it failed.
+		result: Result<String, String>,
+	},
+	/// A bundled view's frame for the window that opened it.
+	Bundled {
+		/// The window.
+		conn:   u64,
+		/// Its view.
+		view:   u64,
+		/// Encoded `ViewFrame`.
+		packet: bytes::Bytes,
+	},
 	/// A JSON script ([`json`]) said hello.
 	JsonHello(u64),
 	/// The push sender says what became of a message
@@ -552,9 +571,21 @@ struct Hubs {
 	/// The last locale accepted from a window, also used if plugins load later.
 	#[cfg(hosts)]
 	plugin_locale: Option<stencil_i18n::Locale>,
+	/// Each window connection's board blocks, from its window structure:
+	/// what a browser plugin UI's `board` lease may bind
+	/// ([`Daemon::refresh_board_targets`]).
+	#[cfg(hosts)]
+	boards:        crate::caps::daemon::BoardTargets,
+	/// Each window connection's own settings a plugin UI reads
+	/// ([`Request::ViewerSettings`]).
+	#[cfg(hosts)]
+	viewers:       crate::caps::daemon::ViewerSettings,
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
 	puts:          Option<Sender<PutJob>>,
+	/// The thread running windows' private bundled views (`None` until the
+	/// first).
+	views:         Option<bundled::Views>,
 	/// The account worker answering scripts' stencil ops (`None` until the
 	/// first).
 	#[cfg(desktop)]
@@ -1059,7 +1090,12 @@ impl Daemon {
 				plugins: None,
 				#[cfg(hosts)]
 				plugin_locale: None,
+				#[cfg(hosts)]
+				boards: Default::default(),
+				#[cfg(hosts)]
+				viewers: Default::default(),
 				puts: None,
+				views: None,
 				#[cfg(desktop)]
 				account: None,
 			},
@@ -1208,6 +1244,7 @@ impl Daemon {
 				| Reply::KeepOpen { .. }
 				| Reply::PromptValues { .. }
 				| Reply::PromptConfig { .. }
+				| Reply::UiFrame { .. }
 				| Reply::LensView { .. }
 				| Reply::Exited { .. }
 		);
@@ -2115,10 +2152,21 @@ impl Daemon {
 				if let Some(hub) = &self.hubs.files {
 					hub.leave(id);
 				}
+				if let Some(views) = &self.hubs.views {
+					views.leave(id);
+				}
 				if let Some(hub) = &self.hubs.canvases {
 					hub.leave(id);
 				}
 				if let Some(mut client) = self.clients.remove(&id) {
+					#[cfg(hosts)]
+					if let Some(rt) = &self.hubs.plugins {
+						rt.ui_disconnect(id);
+					}
+					#[cfg(hosts)]
+					self.refresh_board_targets();
+					#[cfg(hosts)]
+					self.hubs.viewers.write().remove(&id);
 					tracing::info!(id, kind = ?client.conn.kind, "daemon client detached");
 					// The last window of its key, one of this machine's,
 					// leaving without closing for good leaves its sessions
@@ -2218,6 +2266,16 @@ impl Daemon {
 				let _ = reply.send(decision);
 			},
 			Note::Pane(id) => self.pane_wrote(id),
+			Note::Bundled { conn, view, packet } => {
+				self.send(conn, &Reply::BundledFrame { view, packet });
+			},
+			Note::Cap { conn, ticket, result } => {
+				let (ok, value) = match result {
+					Ok(value) => (true, value),
+					Err(error) => (false, error),
+				};
+				self.send(conn, &Reply::CapAnswer { ticket, ok, value });
+			},
 			Note::Plugins => self.plugins_ready(),
 			Note::Tmux { pane, client, answer } => self.tmux_answered(pane, &client, answer),
 			Note::TmuxControl { helper, events } => self.tmux_control(helper, events),
@@ -2291,6 +2349,8 @@ impl Daemon {
 				};
 				let asked = KeyState { window, every, ..KeyState::default() };
 				self.hello(from, version, identity, kind, asked, fresh);
+				#[cfg(hosts)]
+				self.refresh_board_targets();
 				// A window too old for the agents tray or the job lines takes them
 				// away.
 				self.apply_screen_env();
@@ -2448,6 +2508,13 @@ impl Daemon {
 			},
 			Request::PluginReload { id, plugin } => self.reload_plugins(from, id, &plugin),
 			Request::PluginLocale(locale) => self.set_plugin_locale(from, locale),
+			Request::PluginUiInput { pane, input } => self.ui_input(from, pane, input),
+			Request::PluginUiSync { pane, headless } => self.ui_sync(from, pane, headless),
+			Request::BundledView { view, packet } => self.bundled_view(from, view, &packet),
+			Request::CapCall { ticket, plugin, entry, pane, query } => {
+				self.cap_call(from, ticket, &plugin, &entry, pane, &query);
+			},
+			Request::ViewerSettings(settings) => self.viewer_settings(from, &settings),
 			Request::BlockEvent { pane, block, event } => {
 				self.block_event(from, pane, block, event);
 			},
@@ -2925,7 +2992,11 @@ impl Daemon {
 			key.known = self.revision_of(&key.window);
 			self.welcome_layout(&key.window, first, kind)
 		};
-		let catalog = self.catalog_json();
+		// A window older than named UI entries hears those plugins failed,
+		// with the reason, rather than without their UI.
+		let catalog = self
+			.catalog_json()
+			.map(|c| self::plugins::catalog_for(c, version));
 		// What the plugins' host halves show in the widget bar, for a window.
 		let widgets =
 			(kind.is_window() && !self.host_widgets().is_empty()).then(|| self.widgets_reply());
@@ -3329,6 +3400,21 @@ impl Daemon {
 			frames.extend(view.as_ref().and_then(framed).map(SharedFrame::from));
 			(scrollback_end(screen), numbering)
 		};
+		#[cfg(hosts)]
+		if client.conn.version >= wire::PLUGIN_UI_LEVEL
+			&& let Some(frame) = self
+				.hubs
+				.plugins
+				.as_ref()
+				.and_then(|rt| rt.ui_checkpoint(pane))
+		{
+			match frame.encode() {
+				Ok(packet) => frames.extend(
+					framed(&Reply::UiFrame { pane, packet: packet.into() }).map(SharedFrame::from),
+				),
+				Err(error) => tracing::warn!(pane,%error,"plugin UI checkpoint cannot be sent"),
+			}
+		}
 		let synced = Reply::Synced { pane, seq: p.seq, lines, replayed, gone: false, generation };
 		let Some(done) = framed(&synced) else {
 			return;
@@ -3658,6 +3744,11 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Upgrade { .. } => "upgrade",
 		Request::PluginReload { .. } => "plugin_reload",
 		Request::PluginLocale(_) => "plugin_locale",
+		Request::PluginUiInput { .. } => "plugin_ui_input",
+		Request::PluginUiSync { .. } => "plugin_ui_sync",
+		Request::BundledView { .. } => "bundled_view",
+		Request::CapCall { .. } => "cap_call",
+		Request::ViewerSettings(_) => "viewer_settings",
 		Request::BlockEvent { .. } => "block_event",
 		Request::Open { .. } => "open",
 		Request::OpenAnswer { .. } => "open_answer",

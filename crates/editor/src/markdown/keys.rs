@@ -7,10 +7,10 @@
 //! visual line's edges, ⌘↑/↓ to the document's ends, ⇧ extends; ⌫ ⌦ ⌥⌫
 //! ⌘⌫; ⏎; ⌘A; ⌘C ⌘X ⌘V; ⌘Z ⇧⌘Z; Tab; Esc. The chords below have no
 //! text-system command; the view takes them from the key press
-//! (`EditorHost::markdown_chord`, by default [`chord`] over [`DEFAULTS`];
+//! (`EditorPolicy::markdown_chord`, by default [`chord`] over [`DEFAULTS`];
 //! a host that rebinds keys names chords by [`Chord::id`]).
 //! ⌘E (Rendered ↔ Source) and ⌘K (the palette) are the host's. Find takes
-//! the code view's keys (`CodeHost::chord`: [`stencil_code::keys`]' ⌘F, ⌘G /
+//! the code view's keys (`CodePolicy::chord`: [`stencil_code::keys`]' ⌘F, ⌘G /
 //! ⇧⌘G, Use Selection for Find) and its bar, over the text the view draws
 //! (`super::find`).
 //!

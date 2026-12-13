@@ -2,7 +2,7 @@
 
 use stencil_math::{DVec2, DVec4};
 use stencil_ui::{
-	HasUi, NodeId, Ui,
+	Document, NodeId,
 	anim::Fill,
 	css::{Property, TimingFunction},
 	gfx::Rect,
@@ -141,19 +141,19 @@ impl FlipGeometry {
 /// `SpringRun::sample` supplies
 /// the current progress/velocity; use `FlipRect::geometry` with a retained
 /// track to preserve that state rather than restarting from rest.
-pub fn flip_morph_spring<A: HasUi>(
-	ui: &mut Ui<A>,
+pub fn flip_morph_spring(
+	doc: &mut Document,
 	node: NodeId,
 	content: &[NodeId],
 	from: FlipRect,
 	to: FlipRect,
 	track: SpringAnimation,
-	callbacks: SpringCallbacks<A>,
+	callbacks: SpringCallbacks,
 ) -> SpringRun {
 	let seconds = track.settling_duration();
 	let timing = timing(seconds * 1000.0, TimingFunction::Linear, Fill::Both);
 	let mut animations = Vec::with_capacity(content.len() + 1);
-	animations.push(ui.animate(
+	animations.push(doc.animate(
 		node,
 		track.frames(seconds, |x, _, _| from.geometry(to, x).frame()),
 		timing,
@@ -161,11 +161,11 @@ pub fn flip_morph_spring<A: HasUi>(
 	if let Some((&last, others)) = content.split_last() {
 		let keys = track.frames(seconds, |x, _, _| from.geometry(to, x).content_frame());
 		for &child in others {
-			animations.push(ui.animate(child, keys.clone(), timing));
+			animations.push(doc.animate(child, keys.clone(), timing));
 		}
-		animations.push(ui.animate(last, keys, timing));
+		animations.push(doc.animate(last, keys, timing));
 	}
-	attach(ui, node, animations, track, seconds, callbacks)
+	attach(doc, node, animations, track, seconds, callbacks)
 }
 
 impl SpringRun {
@@ -173,20 +173,20 @@ impl SpringRun {
 	/// velocity. Keep the same endpoint coordinate system (`from`/`to`);
 	/// set `next.target` to 0 to reverse toward the source, or 1 to continue
 	/// toward the destination. All children and old callbacks are replaced.
-	pub fn retarget_morph<A: HasUi>(
+	pub fn retarget_morph(
 		&mut self,
-		ui: &mut Ui<A>,
+		doc: &mut Document,
 		node: NodeId,
 		content: &[NodeId],
 		from: FlipRect,
 		to: FlipRect,
 		next: SpringAnimation,
-		callbacks: SpringCallbacks<A>,
+		callbacks: SpringCallbacks,
 	) {
-		let state = self.sample(ui);
-		self.cancel(ui);
+		let state = self.sample(doc);
+		self.cancel(doc);
 		*self = flip_morph_spring(
-			ui,
+			doc,
 			node,
 			content,
 			from,

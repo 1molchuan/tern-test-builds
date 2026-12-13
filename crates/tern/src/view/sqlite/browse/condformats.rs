@@ -11,12 +11,13 @@
 use stencil_db::sqlite::format::{self, Align, CondFormat};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Checkbox, ColorWell, Dialog, DialogHandle, DialogSize, FontField, NumberField, NumberRange,
-	Select, SelectOption, Side, form,
+	CheckAction, Checkbox, ColorWell, ColorWellAction, Dialog, DialogHandle, DialogSize,
+	FieldAction, FontAction, FontField, NumberAction, NumberField, NumberRange, Select,
+	SelectAction, SelectOption, Side, TextField, form,
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, InlineStyle, NodeId, Ui,
+	Document, InlineStyle, NodeId, RetainedComponent, Tag,
 	css::{FontFamily, Keyword as K, Property as P, Value},
 	ui,
 };
@@ -32,10 +33,8 @@ pub struct Editor {
 	formats: Vec<CondFormat>,
 	/// The dialog.
 	dialog:  DialogHandle,
-	/// The list.
+	/// The `CondFormatList` root node.
 	list:    NodeId,
-	/// Each row's sample, in list order.
-	samples: Vec<NodeId>,
 	/// The reset confirmation, while open.
 	confirm: Option<DialogHandle>,
 }
@@ -60,11 +59,12 @@ fn defaults(app: &Tern) -> Defaults {
 /// Opens the manager on grid column `col` of block `id`'s current table
 /// (DB4S `editCondFormats`).
 pub fn open(app: &mut Tern, id: u64, col: usize) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
-	let Some(tab) = super::tab(view) else { return };
-	let table = tab.table.clone();
+	let Some(table) = super::tab(view).map(|tab| tab.table.clone()) else {
+		return;
+	};
 	let root = view.root;
 	let name = super::filters::column_name(app, id, col).unwrap_or_else(|| String::from("rowid"));
 	let formats = super::super::block_of(&app.session, id)
@@ -72,7 +72,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.and_then(|s| s.cond_formats.get(&col).cloned())
 		.unwrap_or_default();
 	close(app, id);
-	let dialog = Dialog::<Tern>::new(tr!(
+	let dialog = Dialog::new(tr!(
 		"sqlite.browse_condformats.conditional_formats_for_name",
 		name = stencil_i18n::Arg::display(&(name))
 	))
@@ -82,40 +82,58 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 	))
 	.icon(stencil_tern_icons::Icon::Palette)
 	.size(DialogSize::Lg)
-	.primary(tr!("sqlite.browse_condformats.save"), move |app: &mut Tern| save(app, id))
-	.button(tr!("sqlite.browse_condformats.add_format"), Side::Lead, move |app: &mut Tern| {
-		add(app, id);
+	.primary(tr!("sqlite.browse_condformats.save"), move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| save(app, id));
+	})
+	.button(tr!("sqlite.browse_condformats.add_format"), Side::Lead, move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| add(app, id));
 	})
 	.button_titled(
 		tr!("sqlite.browse_condformats.reset"),
 		tr!("sqlite.browse_condformats.remove_every_format_of_this_column"),
 		Side::Lead,
-		move |app: &mut Tern| {
-			ask_reset(app, id);
+		move |doc: &mut Document| {
+			crate::view::defer(doc, move |app| ask_reset(app, id));
 		},
 	)
 	.cancel(tr!("sqlite.browse_condformats.cancel"))
-	.on_close(move |app: &mut Tern| {
-		if let Some(view) = app.stage.sqlite_mut(id) {
-			view.browse.columns.condfmt = None;
-		}
+	.on_close(move |doc: &mut Document| {
+		crate::view::defer(doc, move |app| {
+			if let Some(view) = app
+				.stage
+				.registered_mut::<crate::view::sqlite::SqliteView>(id)
+			{
+				view.browse.columns.condfmt = None;
+			}
+		});
 	})
 	.open(&mut app.ui, root);
 	let ui = &mut app.ui;
-	let list = ui!(ui, dialog.body => <div class="sq-cf-list" role="list" aria-label={tr!("sqlite.browse_condformats.conditional_formats")}/>).root;
+	super::super::skin_dialog(ui, dialog);
+	let grid_pt = f32::from(app.session.settings.sqlite.browse_font_size);
+	let list = ui.mount_component::<CondFormatList>(dialog.body, CondListProps {
+		formats: formats.clone(),
+		grid_pt,
+	});
+	ui.on_action(list, move |doc, act: &CondAct| {
+		let act = act.clone();
+		crate::view::defer(doc, move |app| handle_action(app, id, &act));
+		true
+	});
 	form::help(
 		ui,
 		dialog.body,
 		&tr!("sqlite.browse_condformats.conditions_use_the_filter_grammar_5_null"),
 	);
-	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.browse.columns.condfmt =
-			Some(Editor { col, formats, dialog, list, samples: Vec::new(), confirm: None });
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
+		view.browse.columns.condfmt = Some(Editor { col, formats, dialog, list, confirm: None });
 	}
-	render(app, id);
 	if let Some(d) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.condfmt.as_ref())
 		.map(|e| e.dialog)
 	{
@@ -123,11 +141,69 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 	}
 }
 
+#[derive(Clone)]
+enum CondAct {
+	Filter(usize, String),
+	Fg(usize, String),
+	Bg(usize, String),
+	Font(usize, String),
+	Size(usize, f32),
+	Bold(usize, bool),
+	Italic(usize, bool),
+	Underline(usize, bool),
+	Align(usize, Align),
+	Shift(usize, bool),
+	Remove(usize),
+}
+
+fn handle_action(app: &mut Tern, id: u64, act: &CondAct) {
+	match act {
+		CondAct::Filter(i, v) => {
+			let v = v.clone();
+			set(app, id, *i, |f| f.filter = v);
+		},
+		CondAct::Fg(i, c) => {
+			let c = c.clone();
+			set(app, id, *i, |f| f.fg = c);
+		},
+		CondAct::Bg(i, c) => {
+			let c = c.clone();
+			set(app, id, *i, |f| f.bg = c);
+		},
+		CondAct::Font(i, v) => {
+			let v = v.clone();
+			set(app, id, *i, |f| f.font = v);
+		},
+		CondAct::Size(i, s) => {
+			let s = *s;
+			set(app, id, *i, |f| f.size = s);
+		},
+		CondAct::Bold(i, on) => {
+			let on = *on;
+			set(app, id, *i, |f| f.bold = on);
+		},
+		CondAct::Italic(i, on) => {
+			let on = *on;
+			set(app, id, *i, |f| f.italic = on);
+		},
+		CondAct::Underline(i, on) => {
+			let on = *on;
+			set(app, id, *i, |f| f.underline = on);
+		},
+		CondAct::Align(i, a) => {
+			let a = *a;
+			set(app, id, *i, |f| f.align = a);
+		},
+		CondAct::Shift(i, up) => shift(app, id, *i, *up),
+		CondAct::Remove(i) => remove(app, id, *i),
+	}
+}
+
 /// Closes the manager without saving.
 pub fn close(app: &mut Tern, id: u64) {
 	let Some(editor) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.condfmt.take())
 	else {
 		return;
@@ -142,189 +218,275 @@ pub fn close(app: &mut Tern, id: u64) {
 fn edit(app: &mut Tern, id: u64, f: impl FnOnce(&mut Editor)) {
 	if let Some(e) = app
 		.stage
-		.sqlite_mut(id)
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.condfmt.as_mut())
 	{
 		f(e);
 	}
 }
 
-/// Changes format `i` with `f` and repaints its sample.
+/// Changes format `i` with `f` and refreshes the list.
 fn set(app: &mut Tern, id: u64, i: usize, f: impl FnOnce(&mut CondFormat)) {
-	let mut sample = None;
+	let mut changed = false;
 	edit(app, id, |e| {
 		if let Some(format) = e.formats.get_mut(i) {
 			f(format);
-			sample = Some(format.clone());
+			changed = true;
 		}
 	});
-	let Some(format) = sample else { return };
-	let node = app
-		.stage
-		.sqlite(id)
-		.and_then(|v| v.browse.columns.condfmt.as_ref())
-		.and_then(|e| e.samples.get(i).copied());
-	if let Some(node) = node {
-		paint_sample(&mut app.ui, node, &format);
+	if changed {
+		render(app, id);
 	}
 }
 
-/// Rebuilds the list from the formats.
+/// Patches the list from the current formats.
 fn render(app: &mut Tern, id: u64) {
-	let Some(editor) = app
+	let Some((list, formats)) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| v.browse.columns.condfmt.as_ref())
+		.map(|e| (e.list, e.formats.clone()))
 	else {
 		return;
 	};
-	let (list, formats) = (editor.list, editor.formats.clone());
 	let grid_pt = f32::from(app.session.settings.sqlite.browse_font_size);
-	let ui = &mut app.ui;
-	for child in ui.children(list).to_vec() {
-		ui.remove(child);
+	app.ui
+		.patch_component::<CondFormatList>(list, CondListProps { formats, grid_pt });
+}
+
+#[derive(Clone, Default)]
+struct CondListProps {
+	formats: Vec<CondFormat>,
+	grid_pt: f32,
+}
+
+struct CondFormatList;
+
+impl RetainedComponent for CondFormatList {
+	type Action = std::convert::Infallible;
+	type Props<'a> = CondListProps;
+	type State = CondListProps;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-cf-list");
+		doc.set_attr(root, "role", "list");
+		doc.append(parent, root);
+		(root, props)
 	}
-	let mut samples = Vec::with_capacity(formats.len());
-	if formats.is_empty() {
-		ui!(ui, list =>
-			<div class="sq-cf-empty">
-				<span class="sq-ring"><i:palette/></span>
-				<div class="sq-empty-t">{tr!("sqlite.browse_condformats.no_conditional_formats")}</div>
-				<div class="sq-empty-s">{tr!("sqlite.browse_condformats.add_one_to_color_the_cells_whose")}</div>
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		*state = props;
+	}
+
+	fn render(doc: &mut Document, root: NodeId, p: &mut Self::State) {
+		let n = p.formats.len();
+		let grid_pt = p.grid_pt;
+		ui!(patch doc, root =>
+			<div class="sq-cf-list" role="list" aria-label={tr!("sqlite.browse_condformats.conditional_formats").into_owned()}>
+				if p.formats.is_empty() {
+					<div class="sq-cf-empty">
+						<span class="sq-ring"><i:palette/></span>
+						<div class="sq-empty-t">{tr!("sqlite.browse_condformats.no_conditional_formats")}</div>
+						<div class="sq-empty-s">{tr!("sqlite.browse_condformats.add_one_to_color_the_cells_whose")}</div>
+					</div>
+				} else {
+					for (i, f) in p.formats.iter().enumerate(), key = i {
+						<CondFormatRow props={CondRowProps { index: i, count: n, format: f.clone(), grid_pt }}/>
+					}
+				}
 			</div>
 		);
 	}
-	let n = formats.len();
-	for (i, f) in formats.iter().enumerate() {
-		samples.push(row(ui, list, id, i, n, f, grid_pt));
-	}
-	edit(app, id, |e| e.samples = samples);
 }
 
-/// One format's row; returns its sample.
-fn row(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	id: u64,
-	i: usize,
-	n: usize,
-	f: &CondFormat,
+#[derive(Clone, Default)]
+struct CondRowProps {
+	index:   usize,
+	count:   usize,
+	format:  CondFormat,
 	grid_pt: f32,
-) -> NodeId {
-	let r = ui!(ui, list =>
-		<div class="sq-cf-row" role="listitem">
-			<span class="sq-cf-n">{format!("{}", i + 1)}</span>
-			<span ref=cond class="sq-cf-cond"/>
-			<span ref=sample class="sq-cf-sample">{tr!("sqlite.browse_condformats.sample_123")}</span>
-			<span ref=colors class="sq-cf-colors"/>
-			<span ref=font class="sq-cf-font"/>
-			<span ref=size class="sq-cf-size"/>
-			<span ref=styles class="sq-cf-styles"/>
-			<span ref=align class="sq-cf-align"/>
-			<span class="sq-cf-acts">
-				<button ref=up class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_condformats.move_up")} title={tr!("sqlite.browse_condformats.move_up")}
-					on:click={move |app: &mut Tern, _| shift(app, id, i, true)}><i:chev-up/></button>
-				<button ref=down class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_condformats.move_down")} title={tr!("sqlite.browse_condformats.move_down")}
-					on:click={move |app: &mut Tern, _| shift(app, id, i, false)}><i:arrow-down/></button>
-				<button class="icon-btn sq-hb danger" aria-label={tr!("sqlite.browse_condformats.remove_format")} title={tr!("sqlite.browse_condformats.remove_format")}
-					on:click={move |app: &mut Tern, _| remove(app, id, i)}><i:trash/></button>
-			</span>
-		</div>
-	);
-	if i == 0 {
-		ui.set_attr(r.up, "disabled", "");
+}
+
+struct CondRowState {
+	props:  CondRowProps,
+	sample: NodeId,
+}
+
+struct CondFormatRow;
+
+impl RetainedComponent for CondFormatRow {
+	type Action = std::convert::Infallible;
+	type Props<'a> = CondRowProps;
+	type State = CondRowState;
+
+	fn mount(doc: &mut Document, parent: NodeId, props: Self::Props<'_>) -> (NodeId, Self::State) {
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "sq-cf-row");
+		doc.set_attr(root, "role", "listitem");
+		doc.append(parent, root);
+		(root, CondRowState { props, sample: NodeId::default() })
 	}
-	if i + 1 == n {
-		ui.set_attr(r.down, "disabled", "");
+
+	fn patch(_doc: &mut Document, _root: NodeId, state: &mut Self::State, props: Self::Props<'_>) {
+		state.props = props;
 	}
-	paint_sample(ui, r.sample, f);
-	let cond = stencil_kit::TextField::<Tern>::default()
-		.sm(true)
-		.value(f.filter.clone())
-		.placeholder(tr!("sqlite.browse_condformats.any_value"))
-		.label(tr!("sqlite.browse_condformats.condition"))
-		.on_input(move |app: &mut Tern, v: &str| {
-			let v = v.to_owned();
-			set(app, id, i, |f| f.filter = v);
-		})
-		.mount(ui, r.cond);
-	ui.set_attr(cond.input, "spellcheck", "false");
-	ColorWell::<Tern>::default()
-		.label(tr!("sqlite.browse_condformats.text_color"))
-		.value(Some(f.fg.clone()))
-		.on_change(move |app: &mut Tern, c: &Option<String>| {
-			if let Some(c) = c.clone() {
-				set(app, id, i, |f| f.fg = c);
-			}
-		})
-		.mount(ui, r.colors);
-	ColorWell::<Tern>::default()
-		.label(tr!("sqlite.browse_condformats.background"))
-		.value(Some(f.bg.clone()))
-		.on_change(move |app: &mut Tern, c: &Option<String>| {
-			if let Some(c) = c.clone() {
-				set(app, id, i, |f| f.bg = c);
-			}
-		})
-		.mount(ui, r.colors);
-	FontField::<Tern>::default()
-		.sm(true)
-		.label(tr!("sqlite.browse_condformats.font"))
-		.placeholder(tr!("sqlite.browse_condformats.grid_font"))
-		.value(f.font.clone())
-		.on_change(move |app: &mut Tern, v: &str| {
-			let v = v.trim().to_owned();
-			set(app, id, i, |f| f.font = v);
-		})
-		.mount(ui, r.font);
-	#[expect(clippy::cast_possible_truncation, reason = "point sizes are tiny")]
-	let size = if f.size > 0.0 { f.size } else { grid_pt }.round() as i64;
-	NumberField::<Tern>::default()
-		.sm(true)
-		.label(tr!("sqlite.browse_condformats.size"))
-		.number(size.max(1))
-		.range(NumberRange { min: 1, max: 96, step: 1 })
-		.unit("pt")
-		.on_change(move |app: &mut Tern, &v: &i64| {
-			#[expect(clippy::cast_precision_loss, reason = "point sizes are tiny")]
-			set(app, id, i, |f| f.size = v as f32);
-		})
-		.mount(ui, r.size);
-	for (label, on, which) in
-		[("Bold", f.bold, 0_u8), ("Italic", f.italic, 1), ("Underline", f.underline, 2)]
-	{
-		Checkbox::<Tern>::default()
-			.label(label)
-			.checked(on)
-			.on_change(move |app: &mut Tern, &on: &bool| {
-				set(app, id, i, |f| match which {
-					0 => f.bold = on,
-					1 => f.italic = on,
-					_ => f.underline = on,
-				});
-			})
-			.mount(ui, r.styles);
+
+	fn render(doc: &mut Document, root: NodeId, state: &mut Self::State) {
+		let i = state.props.index;
+		let n = state.props.count;
+		let f = &state.props.format;
+		let cond_field = TextField::<()>::default()
+			.sm(true)
+			.spellcheck(false)
+			.value(f.filter.clone())
+			.placeholder(tr!("sqlite.browse_condformats.any_value"))
+			.label(tr!("sqlite.browse_condformats.condition"));
+		let fg_well = ColorWell::<()>::default()
+			.label(tr!("sqlite.browse_condformats.text_color"))
+			.value(Some(f.fg.clone()));
+		let bg_well = ColorWell::<()>::default()
+			.label(tr!("sqlite.browse_condformats.background"))
+			.value(Some(f.bg.clone()));
+		let font_field = FontField::default()
+			.sm(true)
+			.label(tr!("sqlite.browse_condformats.font"))
+			.placeholder(tr!("sqlite.browse_condformats.grid_font"))
+			.value(f.font.clone());
+		#[expect(clippy::cast_possible_truncation, reason = "point sizes are tiny")]
+		let size_pt = if f.size > 0.0 {
+			f.size
+		} else {
+			state.props.grid_pt
+		}
+		.round() as i64;
+		let size_field = NumberField::<()>::default()
+			.sm(true)
+			.label(tr!("sqlite.browse_condformats.size"))
+			.number(size_pt.max(1))
+			.range(NumberRange { min: 1, max: 96, step: 1 })
+			.unit("pt");
+		let bold_cb = Checkbox::<()>::default().label("Bold").checked(f.bold);
+		let italic_cb = Checkbox::<()>::default().label("Italic").checked(f.italic);
+		let under_cb = Checkbox::<()>::default()
+			.label("Underline")
+			.checked(f.underline);
+		let align_opts: Vec<SelectOption<String>> = Align::ALL
+			.iter()
+			.enumerate()
+			.map(|(idx, a)| SelectOption::new(idx.to_string(), a.label()))
+			.collect();
+		let align_idx = Align::ALL.iter().position(|&a| a == f.align).unwrap_or(0);
+		let align_sel = Select::default()
+			.sm(true)
+			.label(tr!("sqlite.browse_condformats.alignment"))
+			.options(align_opts)
+			.value(align_idx.to_string());
+
+		ui!(patch doc, root =>
+			<div class="sq-cf-row" role="listitem">
+				<span class="sq-cf-n">{format!("{}", i + 1)}</span>
+				<span class="sq-cf-cond">
+					<TextField props={cond_field}
+						on:action={move |doc, node, act: &FieldAction| {
+							if let FieldAction::Input(v) = act {
+								doc.emit(node, CondAct::Filter(i, v.clone()));
+							}
+							true
+						}}/>
+				</span>
+				<span ref={&mut state.sample} class="sq-cf-sample">{tr!("sqlite.browse_condformats.sample_123")}</span>
+				<span class="sq-cf-colors">
+					<ColorWell props={fg_well}
+						on:action={move |doc, node, act: &ColorWellAction| {
+							if let ColorWellAction::Change(Some(c)) = act {
+								doc.emit(node, CondAct::Fg(i, c.clone()));
+							}
+							true
+						}}/>
+					<ColorWell props={bg_well}
+						on:action={move |doc, node, act: &ColorWellAction| {
+							if let ColorWellAction::Change(Some(c)) = act {
+								doc.emit(node, CondAct::Bg(i, c.clone()));
+							}
+							true
+						}}/>
+				</span>
+				<span class="sq-cf-font">
+					<FontField props={font_field}
+						on:action={move |doc, node, act: &FontAction| {
+							let FontAction::Change(v) = act;
+							doc.emit(node, CondAct::Font(i, v.trim().to_owned()));
+							true
+						}}/>
+				</span>
+				<span class="sq-cf-size">
+					<NumberField props={size_field}
+						on:action={move |doc, node, act: &NumberAction| {
+							if let NumberAction::Int(v) = act {
+								#[expect(clippy::cast_precision_loss, reason = "point sizes are tiny")]
+								doc.emit(node, CondAct::Size(i, *v as f32));
+							}
+							true
+						}}/>
+				</span>
+				<span class="sq-cf-styles">
+					<Checkbox props={bold_cb}
+						on:action={move |doc, node, act: &CheckAction| {
+							let CheckAction::Changed(on) = act;
+							doc.emit(node, CondAct::Bold(i, *on));
+							true
+						}}/>
+					<Checkbox props={italic_cb}
+						on:action={move |doc, node, act: &CheckAction| {
+							let CheckAction::Changed(on) = act;
+							doc.emit(node, CondAct::Italic(i, *on));
+							true
+						}}/>
+					<Checkbox props={under_cb}
+						on:action={move |doc, node, act: &CheckAction| {
+							let CheckAction::Changed(on) = act;
+							doc.emit(node, CondAct::Underline(i, *on));
+							true
+						}}/>
+				</span>
+				<span class="sq-cf-align">
+					<Select props={align_sel}
+						on:action={move |doc, node, act: &SelectAction| {
+							let SelectAction::Change(v) = act;
+							if let Ok(idx) = v.parse::<usize>()
+								&& let Some(&a) = Align::ALL.get(idx)
+							{
+								doc.emit(node, CondAct::Align(i, a));
+							}
+							true
+						}}/>
+				</span>
+				<span class="sq-cf-acts">
+					<button class="icon-btn sq-hb"
+						disabled={(i == 0).then_some("")}
+						aria-label={tr!("sqlite.browse_condformats.move_up").into_owned()}
+						title={tr!("sqlite.browse_condformats.move_up").into_owned()}
+						on:click={CondAct::Shift(i, true)}><i:chev-up/></button>
+					<button class="icon-btn sq-hb"
+						disabled={(i + 1 == n).then_some("")}
+						aria-label={tr!("sqlite.browse_condformats.move_down").into_owned()}
+						title={tr!("sqlite.browse_condformats.move_down").into_owned()}
+						on:click={CondAct::Shift(i, false)}><i:arrow-down/></button>
+					<button class="icon-btn sq-hb danger"
+						aria-label={tr!("sqlite.browse_condformats.remove_format").into_owned()}
+						title={tr!("sqlite.browse_condformats.remove_format").into_owned()}
+						on:click={CondAct::Remove(i)}><i:trash/></button>
+				</span>
+			</div>
+		);
+
+		paint_sample(doc, state.sample, &state.props.format);
 	}
-	Select::<Tern, Align>::default()
-		.sm(true)
-		.label(tr!("sqlite.browse_condformats.alignment"))
-		.options(
-			Align::ALL
-				.iter()
-				.map(|a| SelectOption::new(*a, a.label()))
-				.collect(),
-		)
-		.value(f.align)
-		.on_change(move |app: &mut Tern, a: &Align| {
-			let a = *a;
-			set(app, id, i, |f| f.align = a);
-		})
-		.mount(ui, r.align);
-	r.sample
 }
 
 /// Shows format `f`'s look on its sample.
-fn paint_sample(ui: &mut Ui<Tern>, node: NodeId, f: &CondFormat) {
+fn paint_sample(ui: &mut Document, node: NodeId, f: &CondFormat) {
 	let mut style = InlineStyle::new();
 	if !f.fg.is_empty() {
 		style = style.with_text(P::Color, &f.fg);
@@ -368,9 +530,9 @@ fn add(app: &mut Tern, id: u64) {
 	let d = defaults(app);
 	let align = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(|v| Some((super::tab(v)?, v.browse.columns.condfmt.as_ref()?.col)))
-		.map_or(Align::Left, |(tab, col)| fmt::natural_align(tab, col));
+		.map_or(Align::Left, |(tab, col)| fmt::natural_align(&tab, col));
 	edit(app, id, |e| {
 		let serial = e.formats.len();
 		e.formats.push(fmt::from_filter("", &d, serial, align));
@@ -405,7 +567,7 @@ fn remove(app: &mut Tern, id: u64, i: usize) {
 
 /// Reset: asks, then empties the list (DB4S's Reset button).
 fn ask_reset(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let root = view.root;
@@ -418,33 +580,40 @@ fn ask_reset(app: &mut Tern, id: u64) {
 	{
 		return;
 	}
-	let confirm = Dialog::<Tern>::new(tr!(
-		"sqlite.browse_condformats.clear_all_conditional_formats_of_this_column"
-	))
-	.size(DialogSize::Sm)
-	.danger(true)
-	.primary(tr!("sqlite.browse_condformats.clear_all"), move |app: &mut Tern| {
-		let mut handle = None;
-		edit(app, id, |e| {
-			e.formats.clear();
-			handle = e.confirm.take();
-		});
-		if let Some(h) = handle {
-			h.close(&mut app.ui);
-		}
-		render(app, id);
-	})
-	.on_close(move |app: &mut Tern| edit(app, id, |e| e.confirm = None))
-	.body(|ui, body| {
-		form::help(ui, body, &tr!("sqlite.browse_condformats.every_format_in_the_list_goes_nothing"));
-	})
-	.open(&mut app.ui, root);
+	let confirm =
+		Dialog::new(tr!("sqlite.browse_condformats.clear_all_conditional_formats_of_this_column"))
+			.size(DialogSize::Sm)
+			.danger(true)
+			.primary(tr!("sqlite.browse_condformats.clear_all"), move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| {
+					let mut handle = None;
+					edit(app, id, |e| {
+						e.formats.clear();
+						handle = e.confirm.take();
+					});
+					if let Some(h) = handle {
+						h.close(&mut app.ui);
+					}
+					render(app, id);
+				});
+			})
+			.on_close(move |doc: &mut Document| {
+				crate::view::defer(doc, move |app| edit(app, id, |e| e.confirm = None));
+			})
+			.body(|ui, body| {
+				form::help(
+					ui,
+					body,
+					&tr!("sqlite.browse_condformats.every_format_in_the_list_goes_nothing"),
+				);
+			})
+			.open(&mut app.ui, root);
 	edit(app, id, |e| e.confirm = Some(confirm));
 }
 
 /// Save: the list becomes the column's formats.
 fn save(app: &mut Tern, id: u64) {
-	let Some(view) = app.stage.sqlite(id) else {
+	let Some(view) = app.stage.registered::<crate::view::sqlite::SqliteView>(id) else {
 		return;
 	};
 	let Some(table) = super::tab(view).map(|t| t.table.clone()) else {
@@ -464,7 +633,10 @@ fn save(app: &mut Tern, id: u64) {
 		}
 	});
 	dialog.close(&mut app.ui);
-	if let Some(view) = app.stage.sqlite_mut(id) {
+	if let Some(view) = app
+		.stage
+		.registered_mut::<crate::view::sqlite::SqliteView>(id)
+	{
 		view.browse.columns.condfmt = None;
 	}
 	super::requery(app, id);
@@ -487,9 +659,9 @@ pub fn add_from_filter(app: &mut Tern, id: u64, col: usize, filter: &str) {
 	let escape = super::escape(&app.session.settings.sqlite);
 	let Some((table, align)) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
-		.map(|t| (t.table.clone(), fmt::natural_align(t, col)))
+		.map(|t| (t.table.clone(), fmt::natural_align(&t, col)))
 	else {
 		return;
 	};
@@ -516,7 +688,7 @@ pub fn add_from_filter(app: &mut Tern, id: u64, col: usize, filter: &str) {
 pub fn clear_column(app: &mut Tern, id: u64, col: usize) {
 	let Some(table) = app
 		.stage
-		.sqlite(id)
+		.registered::<crate::view::sqlite::SqliteView>(id)
 		.and_then(super::tab)
 		.map(|t| t.table.clone())
 	else {

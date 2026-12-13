@@ -3,9 +3,9 @@
 //! over it as a text field would (`stencil_surface::kinds::editing`).
 //!
 //! Keys reach here before the program: a focused grid leaves the ones
-//! [`takes`] claims to the app (`TermHost::grid_keeps`), whose keydown runs
+//! [`Keys::takes`] claims to the app (`TermPolicy::keeps`), whose keydown runs
 //! them ([`key`]); text typed or pasted over a selection comes through
-//! `TermHost::grid_text` ([`insert`]); `edit.*` keybinds run [`run`]. A
+//! `TermPolicy::take_text` ([`insert`]); `edit.*` keybinds run [`run`]. A
 //! change to the text or caret goes to the program as one `edit` event,
 //! written to the pty at once so it stays in order with the keys around it.
 //! Only a program that applies that event (its `hello` lists `edit`) gets a
@@ -224,11 +224,80 @@ fn apple_paste(keyboard: Keyboard, press: &KeyPress) -> bool {
 		&& !(m.primary || m.alt || m.shift)
 }
 
-/// Whether the focused composer takes `press` from the program now.
-pub fn takes(app: &Tern, press: &KeyPress) -> bool {
-	let keyboard = app.session.settings.keyboard();
-	press_command(keyboard, press).is_some_and(|c| applies(app, c))
-		|| (apple_paste(keyboard, press) && reads_pastes(app))
+/// Every command [`command`] maps a key to, with and without ⇧ extending
+/// the selection.
+const fn commands(extend: bool) -> [EditCommand; 12] {
+	use EditCommand as E;
+	[
+		E::MoveLeft { extend },
+		E::MoveRight { extend },
+		E::MoveUp { extend },
+		E::MoveDown { extend },
+		E::MoveWordLeft { extend },
+		E::MoveWordRight { extend },
+		E::MoveLineStart { extend },
+		E::MoveLineEnd { extend },
+		E::MoveDocStart { extend },
+		E::MoveDocEnd { extend },
+		E::MoveParagraphBackward { extend },
+		E::MoveParagraphForward { extend },
+	]
+}
+
+/// What the focused composer takes from the keys and the text typed, as it
+/// stands for the next input: read during dispatch, before the grid sends
+/// either to the program (`keys::publish`).
+pub(super) struct Keys {
+	keyboard: Keyboard,
+	/// The commands it applies now ([`applies`]).
+	takes:    Vec<EditCommand>,
+	/// Its program reads pastes itself ([`reads_pastes`]).
+	pastes:   bool,
+	/// Typed text goes over its selection ([`insert`]).
+	inserts:  bool,
+}
+
+impl Keys {
+	/// The focused composer's keys now.
+	pub(super) fn of(app: &Tern) -> Self {
+		use EditCommand as E;
+		let keyboard = app.session.settings.keyboard();
+		if focused_grid(app).is_none() {
+			return Self { keyboard, takes: Vec::new(), pastes: false, inserts: false };
+		}
+		let edits = [
+			E::DeleteBackward,
+			E::DeleteForward,
+			E::DeleteWordBackward,
+			E::DeleteWordForward,
+			E::DeleteToLineStart,
+			E::SelectAll,
+			E::Copy,
+			E::Cut,
+			E::Paste,
+			E::Undo,
+		];
+		let takes = commands(false)
+			.into_iter()
+			.chain(commands(true))
+			.chain(edits)
+			.filter(|&c| applies(app, c))
+			.collect();
+		Self { keyboard, takes, pastes: reads_pastes(app), inserts: accepts(app, EditOp::Insert("")) }
+	}
+
+	/// Whether the focused composer takes `press` from the program, as it
+	/// stood: its editing commands that apply, and ⌃V for a program that
+	/// reads pastes itself.
+	pub(super) fn takes(&self, press: &KeyPress) -> bool {
+		press_command(self.keyboard, press).is_some_and(|c| self.takes.contains(&c))
+			|| (apple_paste(self.keyboard, press) && self.pastes)
+	}
+
+	/// Whether typed text goes over its selection ([`insert`]).
+	pub(super) const fn inserts(&self) -> bool {
+		self.inserts
+	}
 }
 
 /// Whether text-editing command `command` applies to the focused composer
@@ -317,15 +386,17 @@ pub fn publish(app: &mut Tern) {
 /// it back; whether the field now reports it.
 fn show(app: &mut Tern, id: u64, shown: bool) -> bool {
 	let Tern { ui, session, stage, .. } = app;
-	let Some((grid, views)) = stage.surfaces_mut(id) else {
+	let Some(handle) = stage.grid_handle(id) else {
 		return false;
 	};
-	let input = grid.input();
-	let shown = shown && grid.at_composer() && ui.focused() == Some(input);
-	let text = session
-		.pane(id)
-		.and_then(|p| p.term.as_ref())
-		.and_then(|term| views.host_text(ui, term, shown));
+	let Some((input, at_composer)) = handle.get(ui).map(|g| (g.input(), g.at_composer())) else {
+		return false;
+	};
+	let shown = shown && at_composer && ui.focused() == Some(input);
+	let text = stage
+		.surfaces_only_mut(id)
+		.zip(session.pane(id).and_then(|p| p.term.as_ref()))
+		.and_then(|(views, term)| views.host_text(ui, term, shown));
 	let published = text.is_some();
 	ui.set_host_text(input, text);
 	published
@@ -337,12 +408,12 @@ pub fn published(app: &Tern, id: u64) -> bool {
 	app.input.host_text == Some(id)
 		&& app
 			.stage
-			.grid(id)
+			.grid(&app.ui, id)
 			.is_some_and(|g| app.ui.host_text(g.input()).is_some())
 }
 
 /// Input is about to go to pane `id`'s program
-/// (`TermHost::grid_sending`): while its composer is published, what it
+/// (`TermPolicy::sending`): while its composer is published, what it
 /// does to the text is expected until the program shows it ([`sent`]):
 /// typing and a plain ⌫ are foreseen, other keys and pastes are not.
 /// A manual prompt takes over from Carly without waiting for a status change.
@@ -401,7 +472,7 @@ pub fn sent(app: &mut Tern, id: u64, sent: EditSent<'_>) {
 	let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
 		return;
 	};
-	if let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) {
+	if let Some(view) = stage.surfaces_only_mut(id).and_then(|v| v.live_mut(term)) {
 		view.sent(ui, sent);
 	}
 	publish(app);
@@ -409,14 +480,14 @@ pub fn sent(app: &mut Tern, id: u64, sent: EditSent<'_>) {
 
 /// The host's text system moved the selection in pane `id`'s published
 /// composer to bytes `anchor..focus` of the text it last read
-/// (`TermHost::grid_select`): a caret goes to the program as an `edit`
+/// (`TermPolicy::select_text`): a caret goes to the program as an `edit`
 /// event, a range becomes the native selection. Whether it took it.
 pub fn select(app: &mut Tern, id: u64, anchor: usize, focus: usize) -> bool {
 	if !published(app, id) {
 		return false;
 	}
 	let Tern { ui, session, stage, .. } = app;
-	let Some(input) = stage.grid(id).map(|g| g.input()) else {
+	let Some(input) = stage.grid(ui, id).map(|g| g.input()) else {
 		return false;
 	};
 	let Some((anchor, focus)) = ui
@@ -428,7 +499,7 @@ pub fn select(app: &mut Tern, id: u64, anchor: usize, focus: usize) -> bool {
 	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
 		return false;
 	};
-	let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
+	let Some(view) = stage.surfaces_only_mut(id).and_then(|v| v.live_mut(term)) else {
 		return false;
 	};
 	let Some(edited) = view.host_select(ui, anchor, focus) else {
@@ -442,40 +513,77 @@ pub fn select(app: &mut Tern, id: u64, anchor: usize, focus: usize) -> bool {
 	true
 }
 
-/// Writes to pane `id`'s program the typing its focused field kept while
-/// the program could not read input (`typeahead`), as typed: input about to
-/// go to the program (a key the field does not keep, a paste) reaches it
-/// after the text typed before it.
-pub fn send_kept(app: &mut Tern, id: u64) {
-	let Tern { session, stage, .. } = app;
-	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
+/// Send typeahead kept by a native editor before any newer input reaches
+/// the same terminal. This also includes queued `Output::Typed` events.
+pub(super) fn send_kept(app: &mut Tern, id: u64) {
+	let Some(term) = app.session.term_or_mirror_mut(id) else {
 		return;
 	};
-	let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
-		return;
-	};
-	if let Some(text) = view.send_kept() {
+	if let Some(view) = app
+		.stage
+		.surfaces_only_mut(id)
+		.and_then(|v| v.live_mut(term))
+		&& let Some(text) = view.send_kept()
+	{
 		term.write(text.as_bytes());
 	}
 }
 
 /// Whether pane `id`'s chat agent, starting, is not ready for `input`
-/// (`TermHost::grid_holds`): for nothing until it shows its surface or draws
+/// (`TermPolicy::holds`): for nothing until it shows its surface or draws
 /// in the cells instead ([`Pane::starting_chat`]), then for no Return until
 /// its prompt composer takes submissions ([`unsendable`]), as omp's drops one
 /// while it loads.
 /// Its grid holds what is typed after it too, so a Return goes after the
-/// text before it.
-pub fn holds(app: &mut Tern, id: u64, input: Sending<'_>) -> bool {
+/// text before it. Read during dispatch as the pane stood (`keys::publish`);
+/// typing held while it starts makes it hold Returns until it takes them
+/// ([`held`]).
+pub(super) fn hold(app: &mut Tern, id: u64) -> Hold {
 	let Some(pane) = app.session.pane_mut(id) else {
-		return false;
+		return Hold::Nothing;
 	};
 	if pane.starting_chat() {
-		pane.agent.launching = true;
-		return true;
+		return Hold::All;
 	}
 	pane.agent.launching &= unsendable(pane);
-	pane.agent.launching && matches!(input, Sending::Key(TermKey::Enter, _))
+	if pane.agent.launching {
+		Hold::Return
+	} else {
+		Hold::Nothing
+	}
+}
+
+/// What a pane's starting chat agent is not ready for ([`hold`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Hold {
+	/// Anything: it is ready.
+	#[default]
+	Nothing,
+	/// Every input: it shows nothing yet.
+	All,
+	/// Return: its prompt composer takes no submission yet.
+	Return,
+}
+
+impl Hold {
+	/// Whether it holds `input`.
+	pub(super) fn holds(self, input: Sending<'_>) -> bool {
+		match self {
+			Self::Nothing => false,
+			Self::All => true,
+			Self::Return => matches!(input, Sending::Key(TermKey::Enter, _)),
+		}
+	}
+}
+
+/// Pane `id`'s grid held typing while its agent started ([`Hold::All`]):
+/// Returns wait for its composer from now on.
+pub(super) fn held(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& pane.starting_chat()
+	{
+		pane.agent.launching = true;
+	}
 }
 
 /// Whether `pane`'s keys are in a prompt composer that takes no submission
@@ -497,13 +605,22 @@ fn unsendable(pane: &Pane) -> bool {
 }
 
 /// Sends the starting agents what their grids held that they are ready for
-/// now ([`holds`]), after every frame: the composer [`publish`] just
+/// now ([`hold`]), after every frame: the composer [`publish`] just
 /// published draws the typing at once ([`sent`]).
 pub fn release(app: &mut Tern) {
-	let holding: Vec<u64> = app.stage.holding().collect();
-	for id in holding {
-		stencil_termview::release_ready(app, id);
+	let holding: Vec<u64> = app.stage.holding(&app.ui).collect();
+	if holding.is_empty() {
+		return;
 	}
+	// The grids ask what their agents are ready for now.
+	super::keys::publish(app);
+	app.stage.lend_terms(&mut app.session);
+	for id in holding {
+		if let Some(handle) = app.stage.grid_handle(id) {
+			stencil_termview::release_ready(&mut app.ui, handle.root());
+		}
+	}
+	app.stage.reclaim_terms(&mut app.session);
 }
 
 /// Pane `id`'s selected transcript text ([`super::read::selection`]) quoted
@@ -512,7 +629,7 @@ pub fn release(app: &mut Tern) {
 /// and the selection lies outside the dock; `None` otherwise.
 pub fn reply_quote(app: &Tern, id: u64) -> Option<String> {
 	let term = app.session.pane(id)?.term.as_ref()?;
-	let dock = app.stage.grid(id)?.dock();
+	let dock = app.stage.grid(&app.ui, id)?.dock();
 	let caret = app.stage.surfaces(id)?.live(term)?.caret(&app.ui)?;
 	if !app.ui.ancestors(caret).any(|a| a == dock) {
 		return None;
@@ -537,9 +654,8 @@ pub fn reply(app: &mut Tern, id: u64, quoted: &str) {
 		app.session.focus(id);
 	}
 	app.paste_into(id, quoted, Vec::new());
-	let Tern { ui, stage, .. } = app;
-	if let Some(grid) = stage.grid_mut(id) {
-		grid.focus(ui);
+	if let Some(handle) = app.stage.grid_handle(id) {
+		handle.focus(&mut app.ui);
 	}
 	app.render();
 }
@@ -583,7 +699,7 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
 		return false;
 	};
-	let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
+	let Some(view) = stage.surfaces_only_mut(id).and_then(|v| v.live_mut(term)) else {
 		return false;
 	};
 	let Some(edited) = view.edit(ui, op) else {

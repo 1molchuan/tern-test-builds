@@ -160,13 +160,29 @@ use super::*;
 /// 76: windows draw a screen surface opened with `inline:true` in place of
 /// the inline one (the surface feature `inline`), which daemons leave out
 /// while a window below [`INLINE_SCREEN_LEVEL`] is attached.
+/// 78: plugin catalogs carry named UI entries (`ui_entries`), sent to an
+/// older window with those plugins failed and the reason instead; windows
+/// ask the daemon that owns a pane for its plugin UI's directory
+/// capabilities ([`Request::CapCall`], [`Reply::CapAnswer`],
+/// [`NAMED_UI_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 76;
+pub const VERSION: u32 = 78;
+
+/// First level whose catalogs carry named UI entries and whose daemons
+/// answer [`Request::CapCall`]: an older window gets those plugins failed
+/// ([`stencil_plugins::catalog::Catalog::before_named_ui`]), an older
+/// daemon's single bundle fails its plugin here.
+pub const NAMED_UI_LEVEL: u32 = 78;
+
+/// First client supporting pure plugin UI bundles, model checkpoints, typed
+/// keyed events ([`Request::PluginUiInput`]) and private views of built-in
+/// bundles ([`Request::BundledView`], [`Reply::BundledFrame`]).
+pub const PLUGIN_UI_LEVEL: u32 = 77;
 
 /// The first level whose windows draw a screen surface opened with
 /// `inline:true` in place of the live inline surface (the surface feature

@@ -19,83 +19,99 @@ use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, NodeId, Ui,
+	Document, NodeId, RetainedComponent, Tag,
 	css::{Keyword as K, Property as P},
 	ui,
 };
 
-use super::Tern;
 use crate::gitinfo::Summary;
+
+pub(super) const PLACE: stencil_ui::Sheet =
+	stencil_ui::sheet!("place.css", "../../styles/place.css", tokens = "styles/sheets.tokens");
 
 /// Fills `host` with `path` (`~`-abbreviated) as dim parents and a strong
 /// leaf: `~/work/` `stencil`.
-pub fn path(ui: &mut Ui<Tern>, host: NodeId, path: &str) {
-	ui.clear_children(host);
-	if path.is_empty() {
-		return;
-	}
-	let (dir, leaf) = match path.rfind('/') {
-		Some(i) if i + 1 < path.len() => path.split_at(i + 1),
-		_ => ("", path),
+pub fn path(ui: &mut Document, host: NodeId, path: &str) {
+	let (dir, leaf) = if path.is_empty() {
+		("", "")
+	} else {
+		match path.rfind('/') {
+			Some(i) if i + 1 < path.len() => path.split_at(i + 1),
+			_ => ("", path),
+		}
 	};
-	if !dir.is_empty() {
-		ui!(ui, host => <span class="dim">{dir.to_owned()}</span>);
-	}
-	ui!(ui, host => <span class="leaf">{leaf.to_owned()}</span>);
+	ui!(patch ui, host =>
+		<span>
+			if !dir.is_empty() {
+				<span class="dim">{dir}</span>
+			}
+			if !leaf.is_empty() {
+				<span class="leaf">{leaf}</span>
+			}
+		</span>
+	);
 }
 
-/// A mounted git part: its `span.tn-git` host and the parts [`Self::sync`]
-/// updates in place, kept by each place that shows one.
+/// A place's retained branch and counts. Callers own layout classes such
+/// as `sep`; the template owns the glyph, branch and numeric leaves.
 #[derive(Clone, Copy, Default)]
 pub struct GitPart {
-	/// The `span.tn-git` host, for its owner's own classes (`sep`).
+	/// The host span, shared with the surrounding place label.
 	pub root: NodeId,
-	/// The branch (`span.br`).
-	br:       NodeId,
-	/// The counts: conflicted, modified, staged, untracked, ahead, behind.
-	counts:   [NodeId; 6],
 }
 
 impl GitPart {
-	/// Mounts the parts into `host` (a `span.tn-git`, hidden until
-	/// [`Self::sync`] gets a summary).
-	pub fn mount(ui: &mut Ui<Tern>, host: NodeId) -> Self {
-		Component::<Tern>::mount(Icon::Branch, ui, host);
-		let br = ui!(ui, host => <span class="br"/>).root;
-		let counts =
-			[("n", "bad"), ("n", "mod"), ("n", "stg"), ("n", "new"), ("ab", "up"), ("ab", "dn")].map(
-				|(part, kind)| {
-					let node = ui!(ui, host => <span/>).root;
-					ui.add_class(node, part);
-					ui.add_class(node, kind);
-					ui.set_attr(node, "hidden", true);
-					node
-				},
-			);
-		Self { root: host, br, counts }
+	/// Prepares a hidden branch slot until the first checkout summary arrives.
+	pub fn mount(ui: &mut Document, root: NodeId) -> Self {
+		ui!(patch ui, root => <span class="tn-git" style="display:none"/>);
+		Self { root }
 	}
 
-	/// Shows `summary`'s git part, or hides it outside a git checkout.
-	pub fn sync(&self, ui: &mut Ui<Tern>, summary: Option<&Summary>) {
+	/// Hiding outside a checkout retains the same count nodes for the next one.
+	pub fn sync(&self, ui: &mut Document, summary: Option<&Summary>) {
 		let Some(s) = summary else {
 			ui.style(self.root).set(P::Display, K::None);
 			ui.remove_attr(self.root, "title");
 			return;
 		};
 		ui.style(self.root).clear(P::Display);
-		ui.set_text(self.br, &name(s));
-		ui.toggle_class(self.br, "det", s.branch.is_none());
-		let values = [s.conflicted, s.modified, s.staged, s.untracked, s.ahead, s.behind];
-		for (node, n) in self.counts.into_iter().zip(values) {
-			count(ui, node, n);
-		}
-		ui.set_attr(self.root, "title", describe(s));
+		ui!(patch ui, self.root =>
+			<span class="tn-git" title={describe(s)}>
+				<i:branch/>
+				<span class="br" class:det={s.branch.is_none()}>{name(s)}</span>
+				<Count class="n bad" props={s.conflicted} memo={s.conflicted}/>
+				<Count class="n mod" props={s.modified} memo={s.modified}/>
+				<Count class="n stg" props={s.staged} memo={s.staged}/>
+				<Count class="n new" props={s.untracked} memo={s.untracked}/>
+				<Count class="ab up" props={s.ahead} memo={s.ahead}/>
+				<Count class="ab dn" props={s.behind} memo={s.behind}/>
+			</span>
+		);
+	}
+}
+
+struct Count;
+
+impl RetainedComponent for Count {
+	type Action = std::convert::Infallible;
+	type Props<'a> = u32;
+	type State = ();
+
+	fn mount(doc: &mut Document, parent: NodeId, n: u32) -> (NodeId, ()) {
+		let node = doc.create(Tag::Span);
+		doc.append(parent, node);
+		count(doc, node, n);
+		(node, ())
+	}
+
+	fn patch(doc: &mut Document, node: NodeId, _: &mut (), n: u32) {
+		count(doc, node, n);
 	}
 }
 
 /// Shows `n` in a count `node`, or hides it at 0. A count that appears
 /// shows its number at once; one already shown rolls to it.
-fn count(ui: &mut Ui<Tern>, node: NodeId, n: u32) {
+fn count(ui: &mut Document, node: NodeId, n: u32) {
 	let appears = ui.attr(node, "hidden").is_some();
 	ui.set_attr(node, "hidden", n == 0);
 	if n == 0 {
@@ -154,10 +170,10 @@ fn describe(s: &Summary) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{session::Session, settings::Settings};
+	use crate::{session::Session, settings::Settings, view::Tern};
 
 	/// The visible counts of `host`'s git part, as their kind and text.
-	fn shown(ui: &Ui<Tern>, host: NodeId) -> Vec<(&'static str, String)> {
+	fn shown(ui: &Document, host: NodeId) -> Vec<(&'static str, String)> {
 		ui.children(host)
 			.iter()
 			.filter(|&&n| ui.attr(n, "hidden").is_none())
@@ -175,7 +191,10 @@ mod tests {
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		let ui = &mut app.ui;
 		let root = ui.root();
-		let host = ui!(ui, root => <span class="tn-git sep"/>).root;
+		let host = ui.create(Tag::Span);
+		ui.append(root, host);
+		ui.add_classes(host, "tn-git sep");
+		ui.attach_component_sheets(host, "tn-git", &[PLACE]);
 		let part = GitPart::mount(ui, host);
 		let mut s = Summary {
 			branch: Some(String::from("main")),
@@ -187,7 +206,7 @@ mod tests {
 		};
 		part.sync(ui, Some(&s));
 		// Styled, `.sep` generates a `::before` child ahead of the parts.
-		ui.flush();
+		ui.update(0.0);
 		let before = ui.children(host).to_vec();
 		assert_eq!(shown(ui, host), [
 			("stg", String::from("2")),

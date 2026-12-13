@@ -30,14 +30,16 @@
 //! Its look is `styles/term-run.css`.
 
 use stencil_i18n::tr;
+use stencil_icons::IconHandle;
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, PointerButton, TimerId, ui};
+use stencil_ui::{Document, Key, NodeId, PointerButton, Tag, TimerId, ui};
 
 use super::{
 	Tern,
 	guard::{self, Target},
 	phone,
+	reactive::{self, Change, Phase, Reaction},
 	touch::{self, Haptic},
 };
 use crate::session::Pane;
@@ -106,12 +108,13 @@ type Confirmed = Box<dyn FnOnce(&mut Tern)>;
 /// A crashed pane's bar.
 struct CrashBar {
 	/// The pane.
-	pane:   u64,
+	pane: u64,
 	/// `.ta-crash`.
-	root:   NodeId,
-	/// Its Report button.
-	report: NodeId,
+	root: NodeId,
 }
+
+/// The pending reset of the crash bar's copy feedback.
+struct Copied(TimerId);
 
 /// The process in front of a pane's terminal: what Kill signals.
 #[derive(Clone, Debug)]
@@ -186,38 +189,54 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 	let prev = app.ui.focused();
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let s = ui!(ui, body =>
+	let mut msg = NodeId::default();
+	let mut cancel = NodeId::default();
+	let root = ui.create(Tag::Div);
+	ui.append(body, root);
+	// Confirm floats outside the stage, on its own host.
+	ui.attach_component_sheets(root, "tn-term-confirm", &[TERM_RUN]);
+	ui!(patch ui, root =>
 		<div class="ta-cf" role="alertdialog" aria-modal="true" aria-label={title.clone()}
-			on:keydown={key}>
+			on:keydown={|doc, ev| {
+				if !doc.has_class(ev.current, "out") && ev.key == Some(Key::Escape) {
+					ev.prevent();
+					ev.stop();
+					crate::view::defer(doc, |app| answer(app, false));
+				}
+			}}>
 			<div class="ta-cf-scrim" aria-hidden="true"
-				on:click={|app: &mut Tern, _| answer(app, false)}/>
+				on:click={|doc, _| crate::view::defer(doc, |app| answer(app, false))}/>
 			<div class="ta-cf-sheet">
 				<div class="ta-cf-card">
 					<div class="ta-cf-head">
 						<div class="ta-cf-t">{title.as_str()}</div>
-						<div ref=msg class="ta-cf-m"/>
+						<div ref={&mut msg} class="ta-cf-m"/>
 					</div>
 					<button class="ta-cf-act tp-press"
-						on:click={|app: &mut Tern, _| answer(app, true)}>{action.as_str()}</button>
+						on:click={|doc, _| crate::view::defer(doc, |app| answer(app, true))}>{action.as_str()}</button>
 				</div>
-				<button ref=cancel class="ta-cf-cancel tp-press"
-					on:click={|app: &mut Tern, _| answer(app, false)}>{tr!("stage.term_run.cancel")}</button>
+				<button ref={&mut cancel} class="ta-cf-cancel tp-press"
+					on:click={|doc, _| crate::view::defer(doc, |app| answer(app, false))}>{tr!("stage.term_run.cancel")}</button>
 			</div>
 		</div>
 	);
+	// Tab stays inside the sheet.
+	ui.set_focus_boundary(root, true);
 	for words in message {
 		match words {
 			Words::Prose(text) => {
-				ui.append_text(s.msg, &text);
+				ui.append_text(msg, &text);
 			},
 			Words::Machine(text) => {
-				ui!(ui, s.msg => <span class="ta-cf-mono">{text.as_str()}</span>);
+				let span = ui.create(Tag::Span);
+				ui.append(msg, span);
+				ui!(patch ui, span => <span class="ta-cf-mono">{text.as_str()}</span>);
 			},
 		}
 	}
 	// The safe answer has the keys.
-	ui.focus(s.cancel);
-	app.phone_ui.term_run.sheet = Some(Sheet { root: s.root, prev, then: Some(on_confirm) });
+	ui.focus(cancel);
+	app.phone_ui.term_run.sheet = Some(Sheet { root, prev, then: Some(on_confirm) });
 }
 
 /// Whether the confirm sheet or the signal menu shows: each keeps the keys
@@ -233,19 +252,87 @@ pub fn holds_keys(app: &Tern) -> bool {
 			.is_some_and(|stop| stop.menu.is_some())
 }
 
-/// Keys in the sheet: Esc cancels, Tab stays inside.
-fn key(app: &mut Tern, ev: &mut Event) {
-	let Some(sheet) = &app.phone_ui.term_run.sheet else {
-		return;
-	};
-	let root = sheet.root;
-	if ev.key == Some(Key::Escape) {
-		ev.prevent();
-		ev.stop();
-		answer(app, false);
+#[derive(Clone, Copy)]
+enum TermRunAction {
+	CheckFaded(NodeId),
+	HoldMenu,
+	ExpireUndo(u64),
+	CheckReload(u64),
+}
+
+fn ensure_stop_actions(ui: &mut Document, root: NodeId) {
+	struct StopWired;
+	if ui.state::<StopWired>(root).is_some() {
 		return;
 	}
-	stencil_kit::focus::trap(&mut app.ui, root, ev);
+	ui.set_state(root, StopWired);
+	ui.on_action(root, |doc, act: &TermRunAction| {
+		match *act {
+			TermRunAction::CheckFaded(node) => {
+				crate::view::defer(doc, move |app| {
+					let faded = app
+						.phone_ui
+						.term_run
+						.stop
+						.as_ref()
+						.is_some_and(|s| s.root == node && !app.ui.has_class(node, "on"));
+					if faded {
+						unmount_stop(app);
+					}
+				});
+			},
+			TermRunAction::HoldMenu => {
+				crate::view::defer(doc, |app| {
+					let Some(stop) = &mut app.phone_ui.term_run.stop else {
+						return;
+					};
+					stop.timer = None;
+					stop.held = true;
+					open_menu(app);
+				});
+			},
+			_ => return false,
+		}
+		true
+	});
+}
+
+fn ensure_body_actions(ui: &mut Document) -> NodeId {
+	struct TermRunBodyWired;
+	let body = ui.body();
+	if ui.state::<TermRunBodyWired>(body).is_none() {
+		ui.set_state(body, TermRunBodyWired);
+		ui.on_action(body, |doc, act: &TermRunAction| {
+			match *act {
+				TermRunAction::ExpireUndo(id) => {
+					crate::view::defer(doc, move |app| {
+						if take_closing(app, id) && app.session.parked(id) {
+							tracing::debug!(id, "closed block's undo ran out");
+							app.session.close_pane(id);
+							app.render();
+						}
+					});
+				},
+				TermRunAction::CheckReload(id) => {
+					crate::view::defer(doc, move |app| {
+						let again = app.stage.crash_page(id).is_some();
+						touch::haptic(
+							app,
+							if again {
+								Haptic::Error
+							} else {
+								Haptic::Success
+							},
+						);
+						app.render();
+					});
+				},
+				_ => return false,
+			}
+			true
+		});
+	}
+	body
 }
 
 /// The sheet's answer: `yes` runs its action.
@@ -255,10 +342,8 @@ fn answer(app: &mut Tern, yes: bool) {
 	};
 	let root = sheet.root;
 	app.ui.add_class(root, "out");
-	app.ui.after(LEAVE_MS, move |app: &mut Tern| {
-		if app.ui.contains(root) {
-			app.ui.remove(root);
-		}
+	app.ui.after_for(root, LEAVE_MS, move |doc| {
+		doc.remove(root);
 	});
 	if let Some(prev) = sheet.prev.filter(|&p| app.ui.contains(p)) {
 		app.ui.focus(prev);
@@ -358,6 +443,31 @@ fn shell_name(pane: &Pane) -> String {
 	program.rsplit('/').next().unwrap_or(program).to_owned()
 }
 
+/// The phone's term-run stylesheet (its own file, `term-run.css`).
+pub(in crate::view) const TERM_RUN: stencil_ui::Sheet =
+	stencil_ui::sheet!("term-run.css", "../../styles/term-run.css", tokens = "styles/sheets.tokens");
+
+/// The installer the shell calls once, after the mounts and before the
+/// first frame: the phone's running, exited and crashed parts.
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<TermRunView>(&mut app.ui, app.stage.root(), ());
+}
+
+/// The Stop pill, signal menu, crash and exit bars reside in the stage.
+struct TermRunView;
+
+impl Reaction for TermRunView {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Details;
+	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> =
+		Some((super::stage::STAGE_HOST, &TERM_RUN));
+
+	fn react(app: &mut Tern, _owner: NodeId, _props: &(), _change: Change) {
+		sync(app);
+	}
+}
+
 // ------------------------------------------------------------------- sync
 /// Each frame, after its draws (`fit`): a page crashes while it draws and no
 /// render follows, so the crash bar catches up here; whether it came or went
@@ -451,25 +561,28 @@ fn mount_stop(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	let ui = &mut app.ui;
-	let s = ui!(ui, pane =>
+	let mut pill = NodeId::default();
+	let root = ui.create(Tag::Div);
+	ui.append(pane, root);
+	ui!(patch ui, root =>
 		<div class="ta-stop">
-			<button ref=pill class="ta-stop-pill tp-press tp-btn" aria-haspopup="menu"
+			<button ref={&mut pill} class="ta-stop-pill tp-press tp-btn" aria-haspopup="menu"
 				aria-label={tr!("stage.term_run.stop_sends_control_c_hold_for_signals")}
-				on:pointerdown={press} on:pointerup={lift} on:pointercancel={lift}
-				on:click={tap}>
+				on:pointerdown={|doc, ev| {
+					if ev.button == PointerButton::Primary {
+						ev.prevent();
+						crate::view::defer(doc, press);
+					}
+				}}
+				on:pointerup={|doc, _| crate::view::defer(doc, lift)}
+				on:pointercancel={|doc, _| crate::view::defer(doc, lift)}
+				on:click={|doc, _| crate::view::defer(doc, tap)}>
 				<span class="ta-stop-sq" aria-hidden="true"/>{tr!("stage.term_run.stop")}
 			</button>
 		</div>
 	);
-	app.phone_ui.term_run.stop = Some(Stop {
-		pane:  id,
-		root:  s.root,
-		pill:  s.pill,
-		menu:  None,
-		timer: None,
-		held:  false,
-		gone:  None,
-	});
+	app.phone_ui.term_run.stop =
+		Some(Stop { pane: id, root, pill, menu: None, timer: None, held: false, gone: None });
 	true
 }
 
@@ -489,16 +602,9 @@ fn hide_stop(app: &mut Tern) {
 		app.ui.remove_class(pane, "ta-running");
 	}
 	// Gone for good once faded, unless it came back meanwhile.
-	app.ui.after(FADE_MS, move |app: &mut Tern| {
-		let faded = app
-			.phone_ui
-			.term_run
-			.stop
-			.as_ref()
-			.is_some_and(|s| s.root == root && !app.ui.has_class(root, "on"));
-		if faded {
-			unmount_stop(app);
-		}
+	ensure_stop_actions(&mut app.ui, root);
+	app.ui.after_for(root, FADE_MS, move |doc| {
+		doc.emit(root, TermRunAction::CheckFaded(root));
 	});
 }
 
@@ -509,7 +615,7 @@ fn unmount_stop(app: &mut Tern) {
 		return;
 	};
 	if let Some(timer) = stop.timer {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(stop.root, timer);
 	}
 	if app.ui.contains(stop.root) {
 		app.ui.remove(stop.root);
@@ -521,25 +627,19 @@ fn unmount_stop(app: &mut Tern) {
 
 /// A press on Stop: held [`HOLD_MS`], it grows the signal menu (a medium
 /// impact). The press is the pill's: no context menu, no pan.
-fn press(app: &mut Tern, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
-		return;
-	}
-	ev.prevent();
-	let Some(stop) = &mut app.phone_ui.term_run.stop else {
+fn press(app: &mut Tern) {
+	let Some((root, prev_timer)) = app.phone_ui.term_run.stop.as_mut().map(|stop| {
+		stop.held = false;
+		(stop.root, stop.timer.take())
+	}) else {
 		return;
 	};
-	stop.held = false;
-	if let Some(timer) = stop.timer.take() {
-		app.ui.cancel_timer(timer);
+	if let Some(timer) = prev_timer {
+		app.ui.cancel_timer_for(root, timer);
 	}
-	let timer = app.ui.after(HOLD_MS, |app: &mut Tern| {
-		let Some(stop) = &mut app.phone_ui.term_run.stop else {
-			return;
-		};
-		stop.timer = None;
-		stop.held = true;
-		open_menu(app);
+	ensure_stop_actions(&mut app.ui, root);
+	let timer = app.ui.after_for(root, HOLD_MS, move |doc| {
+		doc.emit(root, TermRunAction::HoldMenu);
 	});
 	if let Some(stop) = &mut app.phone_ui.term_run.stop {
 		stop.timer = Some(timer);
@@ -547,21 +647,21 @@ fn press(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The finger left Stop before the hold: no menu.
-fn lift(app: &mut Tern, _: &mut Event) {
-	if let Some(timer) = app
+fn lift(app: &mut Tern) {
+	if let Some((root, timer)) = app
 		.phone_ui
 		.term_run
 		.stop
 		.as_mut()
-		.and_then(|s| s.timer.take())
+		.and_then(|s| s.timer.take().map(|t| (s.root, t)))
 	{
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(root, timer);
 	}
 }
 
 /// A tap on Stop sends ^C (a light impact); the lift of a hold sends
 /// nothing.
-fn tap(app: &mut Tern, _: &mut Event) {
+fn tap(app: &mut Tern) {
 	let Some(stop) = &mut app.phone_ui.term_run.stop else {
 		return;
 	};
@@ -625,18 +725,31 @@ fn open_menu(app: &mut Tern) {
 	};
 	let front = front(app, id);
 	let ui = &mut app.ui;
-	let scrim = ui!(ui, pane =>
+	let scrim = ui.create(Tag::Div);
+	ui.append(pane, scrim);
+	ui!(patch ui, scrim =>
 		<div class="ta-sig-scrim" aria-hidden="true"
-			on:pointerdown={|app: &mut Tern, ev: &mut Event| { ev.prevent(); ev.stop(); close_menu(app); }}/>
-	)
-	.root;
+			on:pointerdown={|doc, ev| {
+				ev.prevent();
+				ev.stop();
+				crate::view::defer(doc, close_menu);
+			}}/>
+	);
 	// Under the pill and its menu at the same z-index: before them, or it
 	// takes their presses.
 	ui.insert_before(pane, scrim, Some(root));
-	let menu = ui!(ui, root =>
-		<div class="ta-sig" role="menu" aria-label={tr!("stage.term_run.signals")} on:keydown={menu_key}/>
-	)
-	.root;
+	let menu = ui.create(Tag::Div);
+	ui.append(root, menu);
+	ui!(patch ui, menu =>
+		<div class="ta-sig" role="menu" aria-label={tr!("stage.term_run.signals")}
+			on:keydown={|doc, ev| {
+				if ev.key == Some(Key::Escape) {
+					ev.prevent();
+					ev.stop();
+					crate::view::defer(doc, menu_escape);
+				}
+			}}/>
+	);
 	let pill = ui.children(root).first().copied();
 	ui.insert_before(root, menu, pill);
 	for (label, keys, signal) in [
@@ -644,34 +757,41 @@ fn open_menu(app: &mut Tern) {
 		(tr!("stage.term_run.suspend"), "^Z", Signal::Suspend),
 		(tr!("stage.term_run.quit"), "^\\", Signal::Quit),
 	] {
-		let row = ui!(ui, menu =>
+		let row = ui.create(Tag::Button);
+		ui.append(menu, row);
+		ui!(patch ui, row =>
 			<button class="ta-sig-row tp-press" role="menuitem"
-				on:click={move |app: &mut Tern, _| { close_menu(app); send(app, id, signal); }}>
+				on:click={move |doc, _| crate::view::defer(doc, move |app| { close_menu(app); send(app, id, signal); })}>
 				<span class="ta-sig-l">{label}</span>
 				<span class="ta-sig-k">{keys}</span>
 			</button>
-		)
-		.root;
+		);
 		let icon = match signal {
 			Signal::Interrupt => Icon::Stop,
 			Signal::Suspend => Icon::Pause,
 			Signal::Quit => Icon::LogOut,
 		};
-		Component::<Tern>::mount(icon, ui, row);
+		IconHandle::mount(icon, ui, row);
 	}
 	if let Some(front) = front {
 		let label = tr!("stage.term_run.kill", front_name = front.name.as_str());
 		let pid = tr!("stage.term_run.pid", front_pid = front.pid);
-		ui!(ui, menu => <div class="ta-sig-sep" role="separator"/>);
-		let row = ui!(ui, menu =>
+		let sep = ui.create(Tag::Div);
+		ui.append(menu, sep);
+		ui!(patch ui, sep => <div class="ta-sig-sep" role="separator"/>);
+		let row = ui.create(Tag::Button);
+		ui.append(menu, row);
+		ui!(patch ui, row =>
 			<button class="ta-sig-row bad tp-press" role="menuitem"
-				on:click={move |app: &mut Tern, _| { close_menu(app); ask_kill(app, id, front.clone()); }}>
+				on:click={move |doc, _| {
+					let front = front.clone();
+					crate::view::defer(doc, move |app| { close_menu(app); ask_kill(app, id, front); });
+				}}>
 				<span class="ta-sig-l">{label.as_str()}</span>
 				<span class="ta-sig-k">{pid.as_str()}</span>
 			</button>
-		)
-		.root;
-		Component::<Tern>::mount(Icon::Bolt, ui, row);
+		);
+		IconHandle::mount(Icon::Bolt, ui, row);
 	}
 	if let Some(first) = ui.children(menu).first().copied() {
 		ui.focus(first);
@@ -683,16 +803,12 @@ fn open_menu(app: &mut Tern) {
 	touch::haptic(app, Haptic::Medium);
 }
 
-/// Keys in the signal menu: Esc folds it back into the pill.
-fn menu_key(app: &mut Tern, ev: &mut Event) {
-	if ev.key == Some(Key::Escape) {
-		ev.prevent();
-		ev.stop();
-		let pill = app.phone_ui.term_run.stop.as_ref().map(|s| s.pill);
-		close_menu(app);
-		if let Some(pill) = pill {
-			app.ui.focus(pill);
-		}
+/// Esc in the signal menu folds it back into the pill.
+fn menu_escape(app: &mut Tern) {
+	let pill = app.phone_ui.term_run.stop.as_ref().map(|s| s.pill);
+	close_menu(app);
+	if let Some(pill) = pill {
+		app.ui.focus(pill);
 	}
 }
 
@@ -844,12 +960,9 @@ pub fn close_undoable(app: &mut Tern, id: u64) {
 			reopen(app, id);
 		},
 	);
-	app.ui.after(UNDO_MS, move |app: &mut Tern| {
-		if take_closing(app, id) && app.session.parked(id) {
-			tracing::debug!(id, "closed block's undo ran out");
-			app.session.close_pane(id);
-			app.render();
-		}
+	let body = ensure_body_actions(&mut app.ui);
+	app.ui.after_for(body, UNDO_MS, move |doc| {
+		doc.emit(body, TermRunAction::ExpireUndo(id));
 	});
 }
 
@@ -876,7 +989,7 @@ fn take_closing(app: &mut Tern, id: u64) -> bool {
 /// could not start (`error`) Retry, or Reconnect on a remote host; Close
 /// block closes undoably ([`close_undoable`]).
 pub(super) fn exit_card(
-	ui: &mut stencil_ui::Ui<Tern>,
+	ui: &mut Document,
 	host: NodeId,
 	id: u64,
 	pane: &Pane,
@@ -902,7 +1015,9 @@ pub(super) fn exit_card(
 		),
 	};
 	if let Some(status) = status {
-		let line = ui!(ui, host =>
+		let line = ui.create(Tag::Div);
+		ui.append(host, line);
+		ui!(patch ui, line =>
 			<div class="ta-exit-line" aria-hidden="true">
 				<span class="ta-exit-w">
 					{tr!(
@@ -911,36 +1026,41 @@ pub(super) fn exit_card(
 					)}<span class="ta-exit-s">{status.to_string()}</span>{format!(" · {time}")}
 				</span>
 			</div>
-		)
-		.root;
+		);
 		ui.toggle_class(line, "bad", bad);
 	}
-	let bar = ui!(ui, host =>
+	let mut head = NodeId::default();
+	let bar = ui.create(Tag::Div);
+	ui.append(host, bar);
+	ui!(patch ui, bar =>
 		<div class="ta-exit ta-bar" role="group" aria-label={title.clone()}>
-			<div ref=head class="ta-exit-h">
+			<div ref={&mut head} class="ta-exit-h">
 				<span class="ta-exit-ic"><i:terminal/></span>
 				<span class="ta-exit-t">{title.as_str()}</span>
 			</div>
 			<div class="ta-exit-row">
 				<button class="ta-q tp-press tp-btn"
-					on:click={move |app: &mut Tern, _| close_undoable(app, id)}>
+					on:click={move |doc, _| crate::view::defer(doc, move |app| close_undoable(app, id))}>
 					<i:x/>{tr!("stage.term_run.close_block")}
 				</button>
 				<button class="ta-primary tp-press"
-					on:click={move |app: &mut Tern, _| restart(app, id)}>
+					on:click={move |doc, _| crate::view::defer(doc, move |app| restart(app, id))}>
 					<i:refresh/>{primary}
 				</button>
 			</div>
 		</div>
 	);
 	if let Some(status) = status {
-		let chip = ui!(ui, bar.head =>
+		let chip = ui.create(Tag::Span);
+		ui.append(head, chip);
+		ui!(patch ui, chip =>
 			<span class="ta-chip"><i:x-circle/>{format!("exit {status}")}</span>
-		)
-		.root;
+		);
 		ui.toggle_class(chip, "bad", bad);
 	}
-	ui!(ui, bar.head => <span class="ta-exit-time">{time.as_str()}</span>);
+	let exit_time = ui.create(Tag::Span);
+	ui.append(head, exit_time);
+	ui!(patch ui, exit_time => <span class="ta-exit-time">{time.as_str()}</span>);
 }
 
 // ------------------------------------------------------------------ crash
@@ -971,29 +1091,34 @@ fn sync_crash(app: &mut Tern, crashed: Option<u64>) {
 	let Some(pane) = app.stage.pane_root(id) else {
 		return;
 	};
-	let ui = &mut app.ui;
-	let s = ui!(ui, pane =>
+	let root = app.ui.create(Tag::Div);
+	app.ui.append(pane, root);
+	crash_bar(&mut app.ui, root, id, false);
+	app.phone_ui.term_run.crash = Some(CrashBar { pane: id, root });
+}
+
+fn crash_bar(ui: &mut Document, root: NodeId, id: u64, copied: bool) {
+	ui!(patch ui, root =>
 		<div class="ta-crash ta-bar" role="toolbar" aria-label={tr!("stage.term_run.crashed_pane")}>
-			<button ref=report class="ta-q tp-press tp-btn"
-				on:click={move |app: &mut Tern, _| report(app, id)}>
-				<i:copy/><span>{tr!("stage.term_run.report")}</span>
+			<button class="ta-q tp-press tp-btn" class:done={copied}
+				on:click={move |doc, _| crate::view::defer(doc, move |app| report(app, id, root))}>
+				<i:copy/><span>{if copied { tr!("stage.term_run.copied") } else { tr!("stage.term_run.report") }}</span>
 			</button>
 			<button class="ta-q tp-press tp-btn"
-				on:click={move |app: &mut Tern, _| { guard::close(app, Target::Pane(id)); }}>
+				on:click={move |doc, _| crate::view::defer(doc, move |app| { guard::close(app, Target::Pane(id)); })}>
 				<i:x/>{tr!("stage.term_run.close")}
 			</button>
 			<button class="ta-primary tp-press"
-				on:click={move |app: &mut Tern, _| reload(app, id)}>
+				on:click={move |doc, _| crate::view::defer(doc, move |app| reload(app, id))}>
 				<i:refresh/>{tr!("stage.term_run.reload")}
 			</button>
 		</div>
 	);
-	app.phone_ui.term_run.crash = Some(CrashBar { pane: id, root: s.root, report: s.report });
 }
 
 /// Report: copies what crashed and why (a success haptic; the button says
 /// Copied for a moment).
-fn report(app: &mut Tern, id: u64) {
+fn report(app: &mut Tern, id: u64, root: NodeId) {
 	let Some(why) = app
 		.stage
 		.crash_page(id)
@@ -1009,24 +1134,19 @@ fn report(app: &mut Tern, id: u64) {
 	);
 	app.ui.copy(text);
 	touch::haptic(app, Haptic::Success);
-	let Some(button) = app.phone_ui.term_run.crash.as_ref().map(|c| c.report) else {
+	let ui = &mut app.ui;
+	if !ui.contains(root) {
 		return;
-	};
-	set_said(app, button, &tr!("stage.term_run.copied"));
-	app.ui.add_class(button, "done");
-	app.ui.after(COPIED_MS, move |app: &mut Tern| {
-		if app.ui.contains(button) {
-			set_said(app, button, &tr!("stage.term_run.report"));
-			app.ui.remove_class(button, "done");
-		}
-	});
-}
-
-/// Sets Report's word.
-fn set_said(app: &mut Tern, button: NodeId, said: &str) {
-	if let Some(span) = app.ui.children(button).last().copied() {
-		app.ui.set_text(span, said);
 	}
+	if let Some(Copied(timer)) = ui.take_state::<Copied>(root) {
+		ui.cancel_timer_for(root, timer);
+	}
+	crash_bar(ui, root, id, true);
+	let timer = ui.after_for(root, COPIED_MS, move |doc| {
+		let _ = doc.take_state::<Copied>(root);
+		crash_bar(doc, root, id, false);
+	});
+	ui.set_state(root, Copied(timer));
 }
 
 /// Reload: the crashed page remounts its view; a success haptic once it
@@ -1037,17 +1157,9 @@ fn reload(app: &mut Tern, id: u64) {
 		return;
 	};
 	view.reload(ui);
-	app.ui.after(RELOAD_CHECK_MS, move |app: &mut Tern| {
-		let again = app.stage.crash_page(id).is_some();
-		touch::haptic(
-			app,
-			if again {
-				Haptic::Error
-			} else {
-				Haptic::Success
-			},
-		);
-		app.render();
+	let body = ensure_body_actions(&mut app.ui);
+	app.ui.after_for(body, RELOAD_CHECK_MS, move |doc| {
+		doc.emit(body, TermRunAction::CheckReload(id));
 	});
 }
 

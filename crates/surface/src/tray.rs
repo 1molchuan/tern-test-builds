@@ -226,7 +226,8 @@ use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, NodeId, PointerType, ScrollBehavior, ScrollBlock, Tag, Ui,
+	Document as UiDocument, Event, EventKind, Key, NodeId, PointerType, ScrollBehavior, ScrollBlock,
+	Tag,
 	css::{Keyword, Length, Property},
 };
 
@@ -575,7 +576,7 @@ impl Tray {
 	}
 
 	/// Whether keyboard focus is in the row.
-	fn focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	fn focused(&self, ui: &UiDocument) -> bool {
 		self.dom.as_ref().is_some_and(|d| {
 			ui.focused()
 				.is_some_and(|f| ui.inclusive_ancestors(f).any(|a| a == d.root))
@@ -583,7 +584,7 @@ impl Tray {
 	}
 
 	/// Whether the user is interacting with the tray (see the module docs).
-	fn interacting<A: 'static>(&self, ui: &Ui<A>, now: f64) -> bool {
+	fn interacting(&self, ui: &UiDocument, now: f64) -> bool {
 		self.hover.iter().any(|&h| h)
 			|| now < self.resume_at
 			|| self.touches > 0
@@ -595,7 +596,7 @@ impl Tray {
 
 	/// Whether the user is in the tray, or holds it open from elsewhere:
 	/// keyboard focus or the pointer, or viewing a subagent.
-	fn user_in<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	fn user_in(&self, ui: &UiDocument) -> bool {
 		self.hover.iter().any(|&h| h) || self.focused(ui) || self.viewing.is_some()
 	}
 
@@ -676,7 +677,7 @@ fn tray_mut<'s>(st: &'s mut State, id: &str) -> Option<&'s mut Tray> {
 /// Builds or patches the tray (see the module docs): places its cards in
 /// the document's order and its closer look in the panel, keeps the selection
 /// and moves focus into the row on a new `focus`.
-pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let id = node.id().to_owned();
 	if pass.first {
 		let dom = build(cx, m.el, &id);
@@ -876,7 +877,7 @@ fn collect_done(doc: &Document, node: &Node, f: &mut impl FnMut(&str, &str, &str
 }
 
 /// Marks the done list's row the keyboard is on (`.cur`).
-fn mark_done<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
+fn mark_done(ui: &mut UiDocument, t: &Tray) {
 	for (i, (el, _)) in t.done_rows.iter().enumerate() {
 		ui.toggle_class(*el, "cur", Some(i) == t.done_at);
 	}
@@ -935,7 +936,7 @@ fn viewing(doc: &Document, composer: Option<&Node>) -> Header {
 }
 
 /// Whether element `el` draws a node of role `role`.
-fn role_is<A: 'static>(ui: &Ui<A>, el: NodeId, role: &str) -> bool {
+fn role_is(ui: &UiDocument, el: NodeId, role: &str) -> bool {
 	ui.attr(el, "data-role")
 		.and_then(|v| v.text())
 		.is_some_and(|r| r == role)
@@ -946,7 +947,7 @@ fn role_is<A: 'static>(ui: &Ui<A>, el: NodeId, role: &str) -> bool {
 /// before its name ([`draw`] gives it and its segment `.viewed`), and the
 /// dock's `.sf-tray-viewed` that hides the composer's viewing header while
 /// the card shows in its place.
-fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn mark(ui: &mut UiDocument, t: &mut Tray) {
 	let at = t.viewed_card();
 	let id = at.map(|i| t.cards[i].id.clone());
 	if id != t.viewed {
@@ -989,7 +990,7 @@ fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 /// Gives card element `el` its closer look's cue, once: a chevron-up at its
 /// top right, which CSS shows while the card is hovered or selected, and
 /// never on a card without a look (`data-look=false`).
-fn cue<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+fn cue(ui: &mut UiDocument, el: NodeId) {
 	if ui
 		.children(el)
 		.iter()
@@ -1007,7 +1008,7 @@ fn cue<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 
 /// Puts the eye before the name of card element `card` (the viewed
 /// agent's), or takes it away without one.
-fn seat_eye<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, card: Option<NodeId>) {
+fn seat_eye(ui: &mut UiDocument, t: &mut Tray, card: Option<NodeId>) {
 	let spot = card.and_then(|card| {
 		let head = ui
 			.children(card)
@@ -1070,11 +1071,11 @@ fn card_dom_id(id: &str) -> String {
 
 /// The `.sf-deco` child of `parent` with class `class`, made by `make` (and
 /// put where `seat` says) when it has none.
-fn deco<A: 'static>(
-	ui: &mut Ui<A>,
+fn deco(
+	ui: &mut UiDocument,
 	parent: NodeId,
 	class: &str,
-	seat: impl FnOnce(&mut Ui<A>, NodeId),
+	seat: impl FnOnce(&mut UiDocument, NodeId),
 ) -> NodeId {
 	if let Some(el) = ui
 		.children(parent)
@@ -1094,7 +1095,7 @@ fn deco<A: 'static>(
 /// Gives card `c` its state's shape and word ([`crate::fleet`]): the
 /// glyph first in its head, in place of omp's dot, the word after the
 /// name.
-fn decorate<A: 'static>(ui: &mut Ui<A>, c: &Card) {
+fn decorate(ui: &mut UiDocument, c: &Card) {
 	let Some(head) = ui
 		.children(c.el)
 		.iter()
@@ -1143,7 +1144,7 @@ fn tally(t: &Tray) -> [usize; Status::ALL.len()] {
 /// Draws the counts per state (`◆1 ▲2 ●4 ✓1`) into the lane and the one
 /// line: a `span[data-status]` with the glyph and the count for each state
 /// that has cards.
-fn counts<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn counts(ui: &mut UiDocument, t: &mut Tray) {
 	let Some(el) = t.dom.as_ref().map(|d| d.counts) else {
 		return;
 	};
@@ -1152,23 +1153,42 @@ fn counts<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		return;
 	}
 	t.counted = n;
-	ui.clear_children(el);
 	let mut said = Vec::new();
-	for (&status, &count) in Status::ALL.iter().zip(&n).filter(|(_, c)| **c > 0) {
-		let s = ui.create(Tag::Span);
-		ui.set_attr(s, "data-status", status.name());
-		fleet::glyph(ui, s, status);
-		ui.append_text(s, &count.to_string());
-		ui.append(el, s);
-		said.push(format!("{count} {}", status.word()));
-	}
+	let rows: Vec<(NodeId, Status, usize)> = Status::ALL
+		.iter()
+		.zip(&n)
+		.filter(|(_, c)| **c > 0)
+		.map(|(&status, &count)| {
+			said.push(format!("{count} {}", status.word()));
+			(el, status, count)
+		})
+		.collect();
+	ui.reconcile_children(
+		el,
+		rows,
+		|ui, parent, status, count| {
+			let s = ui.create(Tag::Span);
+			ui.set_attr(s, "data-status", status.name());
+			fleet::glyph(ui, s, *status);
+			let num = ui.create(Tag::Span);
+			ui.append_text(num, &count.to_string());
+			ui.append(s, num);
+			ui.append(parent, s);
+			s
+		},
+		|ui, row, _, count| {
+			if let Some(&num) = ui.children(row).last() {
+				ui.set_text(num, &count.to_string());
+			}
+		},
+	);
 	ui.set_attr(el, "title", said.join(" · "));
 }
 
 /// Kill on card `r`: its first press waits [`KILL_MS`] for a second, the
 /// card saying so ("Kill? Press again", which sends it too); the second
 /// sends `tray.kill`. Whether this press was the second.
-fn arm_kill<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, r: &str) -> bool {
+fn arm_kill(ui: &mut UiDocument, t: &mut Tray, r: &str) -> bool {
 	let now = ui.now;
 	if t
 		.kill
@@ -1195,7 +1215,7 @@ fn arm_kill<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, r: &str) -> bool {
 }
 
 /// Ends Kill's wait for a second press.
-fn disarm<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn disarm(ui: &mut UiDocument, t: &mut Tray) {
 	let Some(k) = t.kill.take() else { return };
 	if let Some(card) = ui.parent(k.el) {
 		ui.remove_class(card, "kill");
@@ -1208,7 +1228,7 @@ fn disarm<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 /// Whether it took `act`.
 ///
 /// [`View::menu_chosen`]: crate::View::menu_chosen
-pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
+pub(crate) fn local(cx: &mut Cx<'_>, id: &str, act: &str) -> bool {
 	let Some(tray) = cx.st.chrome.tray.clone() else {
 		return false;
 	};
@@ -1231,19 +1251,20 @@ pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
 /// Whether the panel `panel` fits the pane: the transcript keeps [`ROOM`]
 /// px with it open. The pane is what the layer region covers; one not laid
 /// out yet has room.
-fn fits<A: 'static>(ui: &mut Ui<A>, regions: [NodeId; 3], panel: NodeId) -> bool {
+fn fits(ui: &UiDocument, regions: [NodeId; 3], panel: NodeId) -> bool {
 	let pane = ui.box_size(regions[2]).h;
 	if pane <= 0.0 {
 		return true;
 	}
 	let shut = ui.box_size(regions[1]).h - ui.box_size(panel).h;
-	ui.zoom_of(panel).at_least(0.01).local(pane - shut) - PEEK_H >= ROOM
+	let zoom = stencil_ui::Zoom::new(ui.node(panel).style().computed.zoom());
+	zoom.at_least(0.01).local(pane - shut) - PEEK_H >= ROOM
 }
 
 /// Creates the parts and wires them (see the module docs).
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
+fn build(cx: &mut Cx<'_>, el: NodeId, id: &str) -> Dom {
 	let ui = &mut *cx.ui;
-	let div = |ui: &mut Ui<A>, parent: NodeId, class: &str, tag: Tag| {
+	let div = |ui: &mut UiDocument, parent: NodeId, class: &str, tag: Tag| {
 		let d = ui.create(tag);
 		ui.add_class(d, class);
 		ui.append(parent, d);
@@ -1266,7 +1287,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.set_attr(strip, "tabindex", "0");
 	ui.set_attr(strip, "aria-label", tr!("tray.agents_and_jobs"));
 	ui.set_attr(strip, "aria-orientation", "horizontal");
-	let chev = |ui: &mut Ui<A>, class: &str, label: &str| {
+	let chev = |ui: &mut UiDocument, class: &str, label: &str| {
 		let b = div(ui, cards, "sf-tray-chev", Tag::Button);
 		ui.add_class(b, class);
 		ui.set_attr(b, "tabindex", "-1");
@@ -1549,7 +1570,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 /// their `+N` pill, and wires them: resting on a dot floats its card over
 /// the status row, a click brings the cards in (or opens it without room
 /// for them).
-fn mount_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> (NodeId, NodeId) {
+fn mount_dots(cx: &mut Cx<'_>, id: &str) -> (NodeId, NodeId) {
 	let ui = &mut *cx.ui;
 	let dots = ui.create(Tag::Span);
 	ui.add_class(dots, "sf-deco");
@@ -1602,7 +1623,7 @@ fn mount_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> (NodeId, NodeId) {
 
 /// The pointer left the dots or the floating card: the card goes
 /// [`FLOAT_GRACE_MS`] later, unless it comes back.
-fn float_left<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn float_left(st: &mut State, ui: &mut UiDocument, id: &str) {
 	let now = ui.now;
 	if let Some(t) = tray_mut(st, id)
 		&& t.float_open
@@ -1617,7 +1638,7 @@ fn float_left<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 /// activity line are different kinds) is freed with them inside unless an
 /// exit keeps it around for [`sync`] to lift them out first, which a pane
 /// out of sight or a row without a box never has.
-fn live_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
+fn live_dots(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 	let dots = tray_mut(cx.st, id)?.dom.as_ref()?.dots;
 	if cx.ui.contains(dots) {
 		return Some(dots);
@@ -1639,7 +1660,7 @@ fn live_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 /// The pointer entered (`on`) or left the tray (`which` 0) or the status row
 /// (1): a mouse over either is an interaction, which lasts [`REST_MS`]
 /// after it left both.
-fn hover<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, which: usize, ev: &Event, on: bool) {
+fn hover(st: &mut State, ui: &mut UiDocument, id: &str, which: usize, ev: &Event, on: bool) {
 	if ev.pointer.kind != PointerType::Mouse {
 		return;
 	}
@@ -1713,12 +1734,7 @@ fn card_menu(t: &Tray, card: NodeId, now: f64) -> Option<Vec<MenuItem>> {
 
 /// A click on Kill's second press over a card (`target` under it), the
 /// tray's own button; `None` for a click elsewhere on the card.
-fn kill_ask<A: 'static>(
-	st: &mut State,
-	ui: &mut Ui<A>,
-	id: &str,
-	target: NodeId,
-) -> Option<Vec<Ask>> {
+fn kill_ask(st: &mut State, ui: &mut UiDocument, id: &str, target: NodeId) -> Option<Vec<Ask>> {
 	let t = tray_mut(st, id)?;
 	let button = ui.closest(target, "button")?;
 	let r = t.kill.as_ref().filter(|k| k.el == button)?.r#ref.clone();
@@ -1727,7 +1743,7 @@ fn kill_ask<A: 'static>(
 }
 
 /// The card element `target` is in.
-fn card_at<A: 'static>(ui: &Ui<A>, target: NodeId) -> Option<NodeId> {
+fn card_at(ui: &UiDocument, target: NodeId) -> Option<NodeId> {
 	ui.inclusive_ancestors(target)
 		.find(|&n| ui.has_class(n, "sf-tray-card"))
 }
@@ -1735,7 +1751,7 @@ fn card_at<A: 'static>(ui: &Ui<A>, target: NodeId) -> Option<NodeId> {
 /// A click on card element `card`: selects it and asks for its closer
 /// look, or closes the look it shows; without room for the panel, or for a
 /// card without a look (closing another's), opens it.
-fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> Vec<Ask> {
+fn click(st: &mut State, ui: &mut UiDocument, id: &str, card: NodeId) -> Vec<Ask> {
 	let regions = st.regions;
 	let Some(t) = tray_mut(st, id) else {
 		return Vec::new();
@@ -1786,7 +1802,7 @@ enum Then {
 /// The row's keys (see the module docs): the navigation keys are the
 /// tray's, never the program's; the rest (text, Backspace, chords) go on
 /// unhandled, as from the composer.
-fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) -> Vec<Ask> {
+fn keydown(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event) -> Vec<Ask> {
 	let Some(press) = ev.key_press() else {
 		return Vec::new();
 	};
@@ -1935,7 +1951,7 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 /// opened): back where it was before the row took it, else the host
 /// focuses the composer. Cards the user opened then fold as the holds say
 /// ([`tick`]), or at once ([`fold`]).
-fn hand_back<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn hand_back(st: &mut State, ui: &mut UiDocument, id: &str) {
 	let Some(t) = tray_mut(st, id) else { return };
 	t.on_main = false;
 	give_back(ui, t);
@@ -1946,7 +1962,7 @@ fn hand_back<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 }
 
 /// Cards the user opened fold at once (Esc), unless under the pointer.
-fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+fn fold(st: &mut State, ui: &mut UiDocument, id: &str) {
 	let Some(t) = tray_mut(st, id) else { return };
 	if t.opened && !t.hover.iter().any(|&h| h) {
 		t.opened = false;
@@ -1961,7 +1977,7 @@ fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 /// agent's view switches with the keyboard in the row, on its card, to
 /// switch on from there; a job's sheet, which omp focuses itself, gets the
 /// keyboard back from the row.
-fn opening<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, asks: &[Ask]) {
+fn opening(st: &mut State, ui: &mut UiDocument, id: &str, asks: &[Ask]) {
 	let Some(r) = asks.iter().find_map(|a| match a {
 		Ask::Open(r) => Some(r.as_str()),
 		_ => None,
@@ -2010,7 +2026,7 @@ enum Reveal {
 }
 
 /// Selects card `i` and brings it into view.
-fn select<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, i: usize, reveal: Reveal) {
+fn select(ui: &mut UiDocument, t: &mut Tray, i: usize, reveal: Reveal) {
 	let Some(c) = t.cards.get(i) else { return };
 	t.sel = Some(c.id.clone());
 	draw(ui, t);
@@ -2051,12 +2067,12 @@ fn centred(t: &Tray, i: usize) -> usize {
 }
 
 /// Glides the row to `left` (window px).
-fn scroll<A: 'static>(ui: &mut Ui<A>, strip: NodeId, left: f32) {
+fn scroll(ui: &mut UiDocument, strip: NodeId, left: f32) {
 	ui.scroll_to(strip, left, 0.0, ScrollBehavior::Smooth);
 }
 
 /// Pages the row by `k` cards in `dir`.
-fn page<A: 'static>(ui: &mut Ui<A>, t: &Tray, dir: i32) {
+fn page(ui: &mut UiDocument, t: &Tray, dir: i32) {
 	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else {
 		return;
 	};
@@ -2076,7 +2092,7 @@ fn page<A: 'static>(ui: &mut Ui<A>, t: &Tray, dir: i32) {
 }
 
 /// The card at the row's left edge.
-fn first_shown<A: 'static>(ui: &Ui<A>, t: &Tray) -> usize {
+fn first_shown(ui: &UiDocument, t: &Tray) -> usize {
 	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else {
 		return 0;
 	};
@@ -2090,7 +2106,7 @@ fn first_shown<A: 'static>(ui: &Ui<A>, t: &Tray) -> usize {
 
 /// A wheel over the cards: a vertical one moves the row sideways, a card a
 /// [`WHEEL_STEP`]; a sideways one scrolls it natively.
-fn wheel<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event) {
+fn wheel(ui: &mut UiDocument, t: &mut Tray, ev: &mut Event) {
 	let d = ev.delta;
 	if t.tier == Tier::Row {
 		roll(ui, t, ev, if d.x.abs() > d.y.abs() { d.x } else { d.y });
@@ -2131,7 +2147,7 @@ fn wheel<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event) {
 
 /// A wheel over the row tier's line: it rolls through the cards, one per
 /// [`WHEEL_STEP`] px.
-fn roll<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event, d: f32) {
+fn roll(ui: &mut UiDocument, t: &mut Tray, ev: &mut Event, d: f32) {
 	if t.cards.is_empty() {
 		return;
 	}
@@ -2161,15 +2177,15 @@ fn roll<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event, d: f32) {
 }
 
 /// The card of the dot `target` is in.
-fn dot_at<A: 'static>(ui: &Ui<A>, t: &Tray, target: NodeId) -> Option<usize> {
+fn dot_at(ui: &UiDocument, t: &Tray, target: NodeId) -> Option<usize> {
 	ui.inclusive_ancestors(target)
 		.find_map(|n| t.dotted.iter().position(|&el| el == n))
 }
 
 /// Where window x `x` falls on the scrubber, in cards (`0..n`).
-fn scrub_at<A: 'static>(ui: &Ui<A>, t: &Tray, x: f32) -> Option<f32> {
+fn scrub_at(ui: &UiDocument, t: &Tray, x: f32) -> Option<f32> {
 	let segs = t.dom.as_ref()?.segs;
-	let r = ui.rect_now(segs);
+	let r = ui.rect_now(segs).raw();
 	if r.w <= 0.0 || t.cards.is_empty() {
 		return None;
 	}
@@ -2178,13 +2194,13 @@ fn scrub_at<A: 'static>(ui: &Ui<A>, t: &Tray, x: f32) -> Option<f32> {
 }
 
 /// The card under scrubber x `x`.
-fn scrub_index<A: 'static>(ui: &Ui<A>, t: &Tray, x: f32) -> Option<usize> {
+fn scrub_index(ui: &UiDocument, t: &Tray, x: f32) -> Option<usize> {
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a card index")]
 	scrub_at(ui, t, x).map(|p| p as usize)
 }
 
 /// Scrolls the row live to the scrubber's x `x`, centring what is there.
-fn drag_to<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
+fn drag_to(ui: &mut UiDocument, t: &Tray, x: f32) {
 	let (Some(p), Some(strip)) = (scrub_at(ui, t, x), t.dom.as_ref().map(|d| d.strip)) else {
 		return;
 	};
@@ -2194,7 +2210,7 @@ fn drag_to<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 }
 
 /// Names the card under scrubber x `x` in the label over it.
-fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
+fn show_tip(ui: &mut UiDocument, t: &Tray, x: f32) {
 	let Some(i) = scrub_index(ui, t, x) else {
 		return;
 	};
@@ -2216,7 +2232,7 @@ fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 	// Its flush lays the label out with the text set above: the last layout's
 	// width is the previous card's, and a longer name would run off the tray.
 	let zoom = ui.zoom_of(d.tip);
-	let (box_, s) = (ui.rect_now(d.cards), ui.rect_now(seg));
+	let (box_, s) = (ui.rect_now(d.cards).raw(), ui.rect_now(seg).raw());
 	let w = ui.box_size(d.tip).w;
 	let left = (s.center().x - box_.x - w / 2.0).clamp(6.0, (box_.w - w - 6.0).max(6.0));
 	ui.style(d.tip)
@@ -2224,7 +2240,7 @@ fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 }
 
 /// Hides the scrubber's label.
-fn hide_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
+fn hide_tip(ui: &mut UiDocument, t: &Tray) {
 	let Some(d) = t.dom.as_ref() else { return };
 	ui.remove_class(d.tip, "on");
 	for &seg in &t.segs {
@@ -2233,7 +2249,7 @@ fn hide_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 }
 
 /// One scrubber segment per card, in display order, in its state.
-fn sync_segs<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn sync_segs(ui: &mut UiDocument, t: &mut Tray) {
 	let Some(segs) = t.dom.as_ref().map(|d| d.segs) else {
 		return;
 	};
@@ -2259,7 +2275,7 @@ fn sync_segs<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 
 /// Gives `el` (the card, its segment, dot or closer look) card `c`'s state:
 /// `data-status`, and `data-waiting` while it only waits.
-fn mark_status<A: 'static>(ui: &mut Ui<A>, el: NodeId, c: &Card) {
+fn mark_status(ui: &mut UiDocument, el: NodeId, c: &Card) {
 	ui.set_attr(el, "data-status", c.status.name());
 	if c.waiting {
 		ui.set_attr(el, "data-waiting", "");
@@ -2270,7 +2286,7 @@ fn mark_status<A: 'static>(ui: &mut Ui<A>, el: NodeId, c: &Card) {
 
 /// Draws the selection, the panel and the row's state (see the module
 /// docs).
-fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
+fn draw(ui: &mut UiDocument, t: &Tray) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let on_main = t.on_main;
 	let sel = t.sel_index().filter(|_| !on_main);
@@ -2309,7 +2325,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 /// The MAIN bar `main` (see the module docs): the way back while the user
 /// views a subagent (`.live`, titled; `.sel` while the keyboard is on it,
 /// `on_main`), else where they are (`aria-current`, disabled).
-fn main_bar<A: 'static>(ui: &mut Ui<A>, t: &Tray, main: NodeId, on_main: bool) {
+fn main_bar(ui: &mut UiDocument, t: &Tray, main: NodeId, on_main: bool) {
 	let back = t.backable();
 	ui.toggle_class(main, "live", back);
 	ui.toggle_class(main, "sel", on_main);
@@ -2328,7 +2344,7 @@ fn main_bar<A: 'static>(ui: &mut Ui<A>, t: &Tray, main: NodeId, on_main: bool) {
 /// viewing header's exit does: its own click action, run on it (`ev` the
 /// press). Nothing on the main session. The keyboard stays in the row (a
 /// click brings it there), on the MAIN bar, to switch on from there.
-fn back_to_main<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &Event) -> bool {
+fn back_to_main(st: &mut State, ui: &mut UiDocument, id: &str, ev: &Event) -> bool {
 	let Some(t) = tray_mut(st, id) else {
 		return false;
 	};
@@ -2345,7 +2361,7 @@ fn back_to_main<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &Event
 /// The dots tier's floating card: while the pointer rests on a dot, or the
 /// row holds the keyboard, the selected card sits in it over its dot (the
 /// dot ringed); else every card is back in the strip.
-fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
+fn seat(ui: &mut UiDocument, t: &Tray, sel: Option<usize>) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let open = t.tier == Tier::Dots && (t.float_open || t.focused(ui));
 	let dot = sel.and_then(|i| t.dotted.get(i).copied());
@@ -2375,7 +2391,7 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 			}
 			// Over its dot, inside the pane: the card's bottom 8px over the
 			// dot's top, centred on it as far as the tray's width lets it.
-			let (root, at) = (ui.rect(d.root), ui.rect(dot));
+			let (root, at) = (ui.rect(d.root).raw(), ui.rect(dot).raw());
 			let w = ui.box_size(d.float).w;
 			let left = (at.center().x - root.x - w / 2.0).clamp(0.0, (root.w - w).max(0.0));
 			let bottom = root.bottom() - at.y + 8.0;
@@ -2396,7 +2412,7 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 /// as the cards and the scrubber show them), so dot `i` is card `i`'s. At
 /// most [`MAX_DOTS`], then `+N` naming how many more. Nothing at all without
 /// cards, or in another tier.
-fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn sync_dots(ui: &mut UiDocument, t: &mut Tray) {
 	let Some((root, dots, more)) = t.dom.as_ref().map(|d| (d.root, d.dots, d.more)) else {
 		return;
 	};
@@ -2483,7 +2499,7 @@ fn dot_slots(states: impl IntoIterator<Item = Status>) -> Vec<usize> {
 
 /// Writes how many dot `el` stands for (its cards, the done card's agents)
 /// after its glyph (`.stack > span.sf-tray-pip-n`) when it is more than one.
-fn stack<A: 'static>(ui: &mut Ui<A>, el: NodeId, n: usize) {
+fn stack(ui: &mut UiDocument, el: NodeId, n: usize) {
 	ui.toggle_class(el, "stack", n > 1);
 	let count = ui.children(el).get(1).copied();
 	if n <= 1 {
@@ -2507,7 +2523,7 @@ fn stack<A: 'static>(ui: &mut Ui<A>, el: NodeId, n: usize) {
 
 /// Follows the row's scroll: the fades and chevrons on the sides that have
 /// more, the scrubber's window.
-fn window<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
+fn window(ui: &mut UiDocument, t: &Tray) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let s = ui.node(d.strip).scroll[0];
 	let max = ui.max_scroll(d.strip)[0];
@@ -2536,7 +2552,7 @@ fn window<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 /// `+N`): on the viewed agent's card, else the first, in every tier (the
 /// dots tier's first dot when that card has none). A row that has the
 /// keyboard already keeps its place.
-fn enter<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn enter(ui: &mut UiDocument, t: &mut Tray) {
 	if !t.focused(ui) {
 		t.on_main = false;
 		t.sel = t.rest_card();
@@ -2547,7 +2563,7 @@ fn enter<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 
 /// Moves keyboard focus into the row on the selection, remembering where
 /// it was.
-fn take_focus<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn take_focus(ui: &mut UiDocument, t: &mut Tray) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (root, strip) = (d.root, d.strip);
 	let was = ui.focused();
@@ -2571,7 +2587,7 @@ fn take_focus<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 
 /// Gives focus back where it was before the row took it, if it is still
 /// there.
-fn give_back<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
+fn give_back(ui: &mut UiDocument, t: &mut Tray) {
 	if let Some(back) = t.restore.take()
 		&& ui.contains(back)
 		&& ui.is_attached(back)
@@ -2583,14 +2599,14 @@ fn give_back<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 /// Fits the row to its width (see the module docs): cards a page, the
 /// cards' width and the overflow, the tier the pane has room for, and how
 /// much the cards' first lines give up for their names ([`clocks`]).
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	size(cx, m);
 	clocks(cx, m);
 }
 
 /// [`fit`]'s measures: cards a page, their width, the overflow, the tier and
 /// the [`Squeeze`] their width asks for.
-fn size<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+fn size(cx: &mut Cx<'_>, m: &mut Mounted) {
 	let regions = cx.st.regions;
 	let editor = crate::view::composer(cx);
 	let ui = &mut *cx.ui;
@@ -2658,7 +2674,7 @@ fn size<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 /// The cards' clocks in the form the row's [`Squeeze`] allows: one unit
 /// ([`Format::Brief`]) on every card's `omp.tray.time` while squeezed, as
 /// omp sent them otherwise.
-fn clocks<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
+fn clocks(cx: &mut Cx<'_>, m: &mut Mounted) {
 	let doc = cx.doc();
 	let Some(t) = m.state.as_mut().and_then(|s| s.downcast_mut::<Tray>()) else {
 		return;
@@ -2700,9 +2716,9 @@ fn clocks<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 /// and `--sf-tray-ctx-r` (the insets).
 /// Read on every fit, so the line follows the tray's height as it animates
 /// (a tier change, the closer look).
-fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeId>) {
+fn ride(ui: &mut UiDocument, t: &Tray, dock: NodeId, editor: Option<NodeId>) {
 	let Some(d) = t.dom.as_ref() else { return };
-	let folding = t.tier == Tier::Dots && ui.rect_now(d.root).h > 0.5;
+	let folding = t.tier == Tier::Dots && ui.rect_now(d.root).raw().h > 0.5;
 	let shows = !t.phone
 		&& (t.tier != Tier::Dots || folding)
 		&& !t.cards.is_empty()
@@ -2734,7 +2750,7 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 				.is(Property::Position, Keyword::Static)
 		})
 		.unwrap_or(editor);
-	let (e, h) = (ui.rect_now(block), ui.rect_now(top));
+	let (e, h) = (ui.rect_now(block).raw(), ui.rect_now(top).raw());
 	let zoom = ui.zoom_of(editor).at_least(0.01);
 	let lift = zoom.local(e.y - h.y);
 	let left = zoom.local(h.x - e.x) + CTX_INSET;
@@ -2749,7 +2765,7 @@ fn ride<A: 'static>(ui: &mut Ui<A>, t: &Tray, dock: NodeId, editor: Option<NodeI
 /// Takes what a tray that is gone left in the dock: the dock order its
 /// tray and composer took, its dots in the status row. Whether any was
 /// there.
-fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
+fn unhook(ui: &mut UiDocument, dock: NodeId) -> bool {
 	let mut changed = if ui.has_class(dock, "sf-tray-viewed") {
 		ui.remove_class(dock, "sf-tray-viewed");
 		true
@@ -2777,7 +2793,7 @@ fn unhook<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 
 /// Puts the context line back on the composer's edge ([`ride`]); whether it
 /// was riding the tray.
-fn unride<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
+fn unride(ui: &mut UiDocument, dock: NodeId) -> bool {
 	if !ui.has_class(dock, "sf-tray-ctx") {
 		return false;
 	}
@@ -2794,12 +2810,7 @@ fn unride<A: 'static>(ui: &mut Ui<A>, dock: NodeId) -> bool {
 /// take it from the composer's top to the pane's bottom, and what omp docks
 /// between the tray and the composer (its queue), which shows above the
 /// tray's header ([`sync`]), takes its own height and the dock's gap too.
-fn tier<A: 'static>(
-	ui: &mut Ui<A>,
-	regions: [NodeId; 3],
-	root: NodeId,
-	floor: Option<NodeId>,
-) -> Tier {
+fn tier(ui: &mut UiDocument, regions: [NodeId; 3], root: NodeId, floor: Option<NodeId>) -> Tier {
 	let pane = ui.box_size(regions[2]).h;
 	let (Some(parent), Some(after), true) = (ui.parent(root), floor, pane > 0.0) else {
 		return Tier::Full;
@@ -2810,7 +2821,7 @@ fn tier<A: 'static>(
 		.skip_while(|&&k| k != root)
 		.skip(1)
 		.take_while(|&&k| k != after)
-		.map(|&k| ui.rect_now(k).h)
+		.map(|&k| ui.rect_now(k).raw().h)
 		.filter(|&h| h > 0.0)
 		.map(|h| h + DOCK_GAP)
 		.sum();
@@ -2821,8 +2832,8 @@ fn tier<A: 'static>(
 	// covers the pane, padding included); a dock in the flow has none. A
 	// dock seated higher (the composer's slot in an empty chat) is not at
 	// the padding.
-	let l = ui.rect_now(regions[2]);
-	let d = ui.rect_now(regions[1]);
+	let l = ui.rect_now(regions[2]).raw();
+	let d = ui.rect_now(regions[1]).raw();
 	let pinned = ui.parent(regions[1]).is_some_and(|host| {
 		ui.node(host)
 			.style()
@@ -2835,7 +2846,7 @@ fn tier<A: 'static>(
 	} else {
 		0.0
 	};
-	let rest = d.y + d.h - ui.rect_now(after).y + 2.0 * inset + between;
+	let rest = d.y + d.h - ui.rect_now(after).raw().y + 2.0 * inset + between;
 	let zoom = ui.zoom_of(root).at_least(0.01);
 	Tier::of(zoom.local(pane - rest) - TRANSCRIPT)
 }
@@ -2843,7 +2854,7 @@ fn tier<A: 'static>(
 /// The cards come in for the user (←←, the dots' `+N` or a dot) and take
 /// the keyboard, item `sel` selected (else where the selection rests);
 /// without room for cards the keyboard goes to the dots.
-fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) -> bool {
+fn open_cards(ui: &mut UiDocument, t: &mut Tray, sel: Option<usize>) -> bool {
 	if !t.phone && !t.wants && !t.opened {
 		t.opened = true;
 		t.close_at = None;
@@ -2863,7 +2874,7 @@ fn open_cards<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, sel: Option<usize>) -> b
 
 /// Shows the tier the room and the main agent ask for ([`Tray::shown_tier`])
 /// and marks the viewed agent's card ([`mark`]). True when the tier changed.
-fn apply<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) -> bool {
+fn apply(ui: &mut UiDocument, t: &mut Tray) -> bool {
 	let tier = t.shown_tier();
 	let changed = tier != t.tier;
 	if changed {
@@ -2876,7 +2887,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) -> bool {
 /// The status row before the tray carries the dots tier's dots
 /// (`.sf-tray-dotted`); it is never part of the tray. [`sync`] sets it on
 /// every pass; this keeps it with a tier the clock changes.
-fn style_head<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
+fn style_head(ui: &mut UiDocument, t: &Tray) {
 	let (Some(d), Some(head)) = (t.dom.as_ref(), t.head.filter(|&h| ui.contains(h))) else {
 		return;
 	};
@@ -2894,7 +2905,7 @@ fn style_head<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
 
 /// Moves the tray to tier `tier`: the header joins it but in the dots tier,
 /// which draws its dots in the header instead; the floating card ends.
-fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
+fn set_tier(ui: &mut UiDocument, t: &mut Tray, tier: Tier) {
 	let now = ui.now;
 	t.tier = tier;
 	t.float_open = false;
@@ -2916,7 +2927,7 @@ fn set_tier<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, tier: Tier) {
 ///
 /// Hooks the header's hover too, and marks a tray that something other
 /// than the composer follows. True when the DOM changed.
-pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub fn sync(cx: &mut Cx<'_>) -> bool {
 	let doc = cx.doc();
 	let tray = doc
 		.get("dock")
@@ -3111,7 +3122,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Places the cards in the strip in display order, numbers them for
 /// assistive technology and gives the scrubber's segments their states, in
 /// the same order.
-fn arrange<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, strip: NodeId) {
+fn arrange(ui: &mut UiDocument, t: &mut Tray, strip: NodeId) {
 	let els: Vec<NodeId> = t.cards.iter().map(|c| c.el).collect();
 	place(ui, strip, &els);
 	let n = t.cards.len().to_string();
@@ -3126,7 +3137,7 @@ fn arrange<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, strip: NodeId) {
 
 /// The row at rest: it glides home ([`Tray::home`]) once the user left it.
 /// Returns when it next needs a call.
-fn rest<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
+fn rest(ui: &mut UiDocument, t: &mut Tray, now: f64) -> Option<f64> {
 	let strip = t.dom.as_ref()?.strip;
 	let home = t.home().min(ui.max_scroll(strip)[0]);
 	if (ui.node(strip).scroll[0] - home).abs() > 0.5 {
@@ -3145,7 +3156,7 @@ fn rest<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, now: f64) -> Option<f64> {
 /// The cards come and fold with the main agent, the holds end, and when the
 /// interaction ends the selection goes back to where it rests
 /// ([`Tray::rest_card`]) and the row home. Returns when it next needs a call.
-pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+pub fn tick(ui: &mut UiDocument, st: &mut State, now: f64) -> Option<f64> {
 	let id = st.chrome.tray.clone()?;
 	let t = tray_mut(st, &id)?;
 	let mut next: Option<f64> = None;
@@ -3243,7 +3254,7 @@ fn tray_of(st: &State) -> Option<&Tray> {
 /// Whether ←← (or omp's `focus` bump) can bring the keyboard into the
 /// view's tray: it has cards, shown as cards, as dots or quiet out of
 /// sight, and the host is no phone.
-pub fn enterable<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+pub fn enterable(st: &State, ui: &UiDocument) -> bool {
 	tray_of(st).is_some_and(|t| {
 		!t.phone
 			&& !t.cards.is_empty()
@@ -3257,7 +3268,7 @@ pub fn enterable<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 /// ←← from the host: the cards come in as omp's `focus` bump brings them,
 /// with the keyboard on the viewed agent's card, else the first; whether
 /// the tray took it ([`enterable`]).
-pub fn enter_keys<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+pub fn enter_keys(st: &mut State, ui: &mut UiDocument) -> bool {
 	if !enterable(st, ui) {
 		return false;
 	}
@@ -3308,8 +3319,16 @@ pub fn echoes_escape(st: &State, time: f64) -> bool {
 		.is_some_and(|at| (0.0..ESC_ECHO_MS).contains(&(time - at)))
 }
 
+/// When the echo window of the last Escape the tray took ends (its time
+/// plus [`ESC_ECHO_MS`]); `None` when the tray took none.
+pub fn escape_echo_until(st: &State) -> Option<f64> {
+	tray_of(st)
+		.and_then(|t| t.esc_at)
+		.map(|at| at + ESC_ECHO_MS)
+}
+
 /// Whether keyboard focus is in tray `id`'s row.
-pub fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+pub fn focused(st: &State, ui: &UiDocument) -> bool {
 	st.chrome
 		.tray
 		.as_deref()

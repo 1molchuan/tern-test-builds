@@ -3,7 +3,7 @@
 //! chip counts the children below the fold.
 
 use serde_json::{Value, json};
-use stencil_ui::{NodeId, ScrollBehavior, Ui};
+use stencil_ui::{NodeId, ScrollBehavior};
 
 use crate::support::Pane;
 
@@ -62,7 +62,7 @@ fn scroll_to(pane: &mut Pane, to: f32) {
 		.app
 		.ui
 		.scroll_to(view, 0.0, to, ScrollBehavior::Instant);
-	Ui::dispatch_pending(&mut pane.app);
+	pane.app.ui.dispatch_pending();
 	pane.sync();
 }
 
@@ -71,7 +71,7 @@ fn glide(pane: &mut Pane) {
 	pane.app.ui.update(pane.now);
 	pane.now += 2000.0;
 	pane.app.ui.update(pane.now);
-	Ui::dispatch_pending(&mut pane.app);
+	pane.app.ui.dispatch_pending();
 	pane.sync();
 }
 
@@ -155,7 +155,7 @@ fn scrolling_back_to_the_end_or_the_programs_end_scroll_pins_again() {
 	scroll_to(&mut pane, 0.0);
 	pane.frame(json!([["scroll", "log", "end"]]));
 	pane.sync();
-	Ui::dispatch_pending(&mut pane.app);
+	pane.app.ui.dispatch_pending();
 	pane.sync();
 	assert!(at_end(&pane), "the scroll op reaches the scroll node's view");
 	add(&mut pane, 11, 12);
@@ -171,7 +171,7 @@ fn the_pill_jumps_to_the_end_and_pins_again() {
 	let pill = pill(&pane);
 	assert!(shown(&pane, pill));
 	pane.click(pill);
-	Ui::dispatch_pending(&mut pane.app);
+	pane.app.ui.dispatch_pending();
 	pane.sync();
 	glide(&mut pane);
 	assert!(at_end(&pane), "the pill jumps to the end");
@@ -212,7 +212,7 @@ fn the_fade_chip_counts_children_below_and_scrolls_a_page() {
 	assert!(!pane.app.ui.has_class(view(&pane), "up"));
 
 	pane.click(chip);
-	Ui::dispatch_pending(&mut pane.app);
+	pane.app.ui.dispatch_pending();
 	pane.sync();
 	glide(&mut pane);
 	assert!(top(&pane) > 0.0, "a click scrolls down");

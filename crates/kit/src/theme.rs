@@ -5,7 +5,7 @@
 
 use stencil_icons::{AnyIcon, Icon};
 use stencil_ui::{
-	Atom, Document, Preferences, Sheet, Ui,
+	Atom, Document, Preferences, Sheet,
 	text::{Error, Family, FontSystem},
 };
 
@@ -40,9 +40,9 @@ impl Theme {
 	}
 
 	/// Sets `data-theme` on the root element.
-	pub fn apply<A: 'static>(self, ui: &mut Ui<A>) {
-		let root = ui.root();
-		ui.set_attr(root, "data-theme", self.name());
+	pub fn apply(self, doc: &mut Document) {
+		let root = doc.root();
+		doc.set_attr(root, "data-theme", self.name());
 	}
 
 	/// Applies the theme of the appearance `system` asks for and returns
@@ -50,8 +50,8 @@ impl Theme {
 	/// system appearance instead of pinning a theme of its own. The driver
 	/// calls it at start and on every change of the system's preferences,
 	/// never per frame.
-	pub fn follow<A: 'static>(ui: &mut Ui<A>, system: Preferences) -> Preferences {
-		if system.dark { Self::Dark } else { Self::Light }.apply(ui);
+	pub fn follow(doc: &mut Document, system: Preferences) -> Preferences {
+		if system.dark { Self::Dark } else { Self::Light }.apply(doc);
 		system
 	}
 
@@ -94,7 +94,7 @@ pub struct FallbackFace {
 /// [`crate::install`] adds the `tokens` of every pack it gets, then kit's
 /// base skins ([`crate::sheets::BASE`]), then every pack's `skins`, then
 /// kit's widget sheets ([`crate::SHEETS`]): the tokens (the custom
-/// properties kit reads, [`crate::TOKENS`]) come first, a pack's skins carry
+/// properties kit reads, [`crate::tokens`]) come first, a pack's skins carry
 /// its deltas over kit's base skins and style markup beyond kit's widgets
 /// (shell, command palette, media-query token overrides), and the widgets'
 /// own rules come last. An overlay pack (an app family's product tokens and
@@ -238,14 +238,14 @@ impl Default for Installed {
 }
 
 impl Installed {
-	/// Records in `ui` the sheets named `sheets` and `packs`' glyphs and
+	/// Records in `doc` the sheets named `sheets` and `packs`' glyphs and
 	/// swatches (the first pack's, the defaults for none).
-	pub(crate) fn record<A: 'static>(
-		ui: &mut Ui<A>,
+	pub(crate) fn record(
+		doc: &mut Document,
 		packs: &[&ThemePack],
 		sheets: impl IntoIterator<Item = &'static str>,
 	) {
-		let installed = ui.ext::<Self>();
+		let installed = doc.ext::<Self>();
 		installed.sheets.extend(sheets);
 		if let Some(first) = packs.first() {
 			installed.glyphs = first.glyphs;

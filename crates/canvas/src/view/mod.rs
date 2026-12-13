@@ -11,12 +11,13 @@
 //! # Hosting a canvas
 //!
 //! 1. Register the stylesheet once, after kit's sheets:
-//!    `ui.add_compiled(&stencil_canvas::view::SHEET)`. The fonts the looks use
+//!    `doc.add_compiled(&stencil_canvas::view::SHEET)`. The fonts the looks use
 //!    (Geist, Ioskeley Mono, Excalifont) come with `stencil_kit::install` of
 //!    `stencil_theme_geist::GEIST`.
-//! 2. Implement [`CanvasHost`] on the app (once; route by key): give the
-//!    handlers the [`CanvasView`] mounted under `key`, and take its
-//!    [`CanvasEvent`]s:
+//! 2. Mount it with [`CanvasView::mount`] (which stores the handle on `root`
+//!    for [`CanvasView::from_node`]; [`CanvasView::remove`] unmounts it) and
+//!    listen for [`CanvasEvent`] actions emitted from `root`
+//!    (`Document::receive_action` / `Document::on_action`):
 //!    - [`CanvasEvent::Changed`]: local edits, oldest first: persist and relay
 //!      them. Edits from elsewhere go in with [`CanvasView::receive`] (never
 //!      recorded in undo), a resync with [`CanvasView::reset`].
@@ -43,9 +44,7 @@
 //!    - [`CanvasEvent::Styling`], [`CanvasEvent::Feel`] and
 //!      [`CanvasEvent::More`]: the phone ([`CanvasView::set_phone`]) puts its
 //!      style panel and "…" choices in the host's sheets and asks for haptics.
-//! 3. Mount it with [`CanvasView::mount`] and keep it where
-//!    [`CanvasHost::canvas`] finds it; [`CanvasView::remove`] unmounts it.
-//! 4. Keys. With [`Options::keys`] the canvas maps its own shortcuts
+//! 3. Keys. With [`Options::keys`] the canvas maps its own shortcuts
 //!    ([`Command::from_key`]) and copies and cuts on ⌘C/⌘X itself (raising
 //!    [`CanvasEvent::Copied`]) and copies as PNG on ⇧⌘C (raising
 //!    [`CanvasEvent::CopyAs`]); ⌘V is left to the host's paste path
@@ -60,15 +59,15 @@
 //!    arrows, Enter, Tab) reach the editor either way. Plain-letter bindings
 //!    must skip text fields: the in-place editor is a `<textarea>` inside
 //!    [`CanvasView::root`].
-//! 5. Focus: [`CanvasView::focus`] gives the canvas the keys (a press on it
+//! 4. Focus: [`CanvasView::focus`] gives the canvas the keys (a press on it
 //!    does too). Losing focus cancels whatever the pointers were doing.
-//! 6. Theme: the canvas follows the `color-scheme` of its node (kit's
+//! 5. Theme: the canvas follows the `color-scheme` of its node (kit's
 //!    `data-theme`); call [`CanvasView::refresh`] after flipping it so the
 //!    painter redraws at once. The chrome colors the renderer reads are CSS
 //!    custom properties on `.cv` (`--canvas-accent`, …, see
 //!    [`crate::theme::Overrides`]).
-//! 7. Size: nothing to call. The view observes its root's size
-//!    ([`stencil_ui::Ui::observe_size`]), so the chrome takes its narrow
+//! 6. Size: nothing to call. The view observes its root's size
+//!    ([`stencil_ui::Document::observe_size`]), so the chrome takes its narrow
 //!    layouts as the view narrows in the host's post-layout pass
 //!    ([`stencil_ui::finish_layout`]; the view's own input refits it too).
 //!
@@ -90,13 +89,21 @@ use std::{
 };
 
 use stencil_i18n::tr;
-use stencil_kit::Menu;
+use stencil_kit::{
+	MenuData, MenuDataKind,
+	popup::{MenuItemSpec, MenuRow, MenuSpec, PopupAction, PopupPlace},
+};
 use stencil_math::{DVec2, Vec2};
 use stencil_media::SvgFonts;
 use stencil_text::FontSystem;
 use stencil_ui::{
-	Clipboard, Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painted,
-	Sheet, Ui, css::Scheme, gfx, sheet, ui,
+	Clipboard, Cursor, Document, DropOp, Event, EventKind, Key, Modifiers, NodeId, PaintCx, Painted,
+	Sheet, Tag,
+	css::Scheme,
+	placement::{Overflow, Side},
+	sheet,
+	top_layer::{Anchor, AnchorPlacement, AnchorSizing, InputTrap, LayerTier},
+	ui,
 };
 
 pub use self::{
@@ -117,7 +124,8 @@ use crate::{
 };
 
 /// The canvas stylesheet: register it after kit's sheets.
-pub const SHEET: Sheet = sheet!("canvas.css", "../../styles/canvas.css");
+pub const SHEET: Sheet =
+	sheet!("canvas.css", "../../styles/canvas.css", tokens = "styles/sheets.tokens");
 
 /// How often the view polls a busy editor (a press held, the camera
 /// gliding) for timed requests and changes, ms.
@@ -169,7 +177,7 @@ impl From<ImageFormat> for Export {
 	}
 }
 
-/// What a canvas tells its host ([`CanvasHost::canvas_event`]).
+/// What a canvas tells its host (`Document::emit` on [`CanvasView::root`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanvasEvent {
 	/// Local edits, oldest first: persist and relay them.
@@ -249,16 +257,8 @@ pub enum Feel {
 	Limit,
 }
 
-/// The app side of every mounted [`CanvasView`] (implemented once, routing
-/// by key).
-pub trait CanvasHost: HasUi + Sized + 'static {
-	/// Canvas `key`; `None` once it is gone.
-	fn canvas(&mut self, key: u64) -> Option<&mut CanvasView>;
-	/// Canvas `key` reports something only the host can do.
-	fn canvas_event(&mut self, key: u64, event: CanvasEvent);
-}
-
 /// One mounted canvas (see the module docs).
+#[derive(Clone)]
 pub struct CanvasView {
 	/// What the painter and the handlers share.
 	inner: Rc<Inner>,
@@ -266,8 +266,6 @@ pub struct CanvasView {
 
 /// The view's nodes and state, shared by the painter and the handlers.
 struct Inner {
-	/// The host's key.
-	key:     u64,
 	/// How it behaves.
 	options: Options,
 	/// `.cv`.
@@ -350,9 +348,9 @@ impl State {
 impl Inner {
 	/// Brings the editor's view size up to date with the surface as painted
 	/// (untransformed); the surface's origin on screen.
-	fn sync_size<A: 'static>(&self, ui: &mut Ui<A>) -> Vec2 {
-		let r = ui.rect(self.surface);
-		let size = DVec2::from(ui.box_size(self.surface).as_dsize());
+	fn sync_size(&self, doc: &mut Document) -> Vec2 {
+		let r = doc.rect(self.surface).raw();
+		let size = DVec2::from(doc.box_size(self.surface).as_dsize());
 		let mut st = self.state.borrow_mut();
 		if size != st.size && size.x > 0.0 && size.y > 0.0 {
 			st.size = size;
@@ -378,7 +376,7 @@ impl Painted for Surface {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let mut guard = self.0.state.borrow_mut();
 		let st = &mut *guard;
-		let size = DVec2::from(cx.content.size().as_dsize());
+		let size = DVec2::from(cx.content.raw().size().as_dsize());
 		if size != st.size && size.x > 0.0 && size.y > 0.0 {
 			st.size = size;
 			st.editor.set_view(size);
@@ -401,18 +399,86 @@ impl Painted for Surface {
 	}
 
 	/// Never culled: painting ticks the editor.
-	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		_border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		None
 	}
 }
 
-/// Canvas `key`'s shared parts.
-fn inner_of<A: CanvasHost>(app: &mut A, key: u64) -> Option<Rc<Inner>> {
-	app.canvas(key).map(|v| Rc::clone(&v.inner))
+/// Shared parts of the [`CanvasView`] rooted at `root`.
+fn inner_of(doc: &Document, root: NodeId) -> Option<Rc<Inner>> {
+	doc.state::<CanvasView>(root).map(|v| Rc::clone(&v.inner))
+}
+
+/// Node state linking an object menu back to its `.cv` root.
+#[derive(Clone, Copy)]
+struct MenuOwner(NodeId);
+
+/// Routes `PopupAction::Menu` from [`CanvasView::open_menu`] back to
+/// [`CanvasView::menu_command`].
+fn on_object_menu_action(doc: &mut Document, root: NodeId, action: &PopupAction) -> bool {
+	if let PopupAction::Menu(key) = action
+		&& let Some(MenuOwner(cv_root)) = doc.state::<MenuOwner>(root).copied()
+		&& let Some(view) = CanvasView::from_node(doc, cv_root)
+		&& let Some(command) = MenuCommand::from_id(key)
+	{
+		view.menu_command(doc, command);
+	}
+	true
+}
+
+/// Converts [`MenuData`] trees into [`MenuItemSpec`]s for
+/// [`stencil_kit::popup::open_menu`].
+fn menu_specs(data: Vec<MenuData<MenuCommand>>) -> Vec<MenuItemSpec> {
+	let mut out = Vec::with_capacity(data.len());
+	for d in data {
+		if d.separator {
+			out.push(MenuItemSpec::Separator);
+		}
+		match d.kind {
+			MenuDataKind::Separator => out.push(MenuItemSpec::Separator),
+			MenuDataKind::Section => out.push(MenuItemSpec::Section { label: d.label }),
+			MenuDataKind::Item => {
+				let key = d.command.map_or_else(
+					|| {
+						if d.label.is_empty() {
+							"submenu".to_owned()
+						} else {
+							d.label.clone()
+						}
+					},
+					|c| c.id().to_owned(),
+				);
+				let row = MenuRow {
+					key,
+					label: d.label,
+					detail: d.detail,
+					keys: d.keys,
+					title: d.disabled_reason,
+					disabled: !d.enabled,
+					danger: d.danger,
+					keep_open: false,
+					checked: d.checked,
+					radio: d.radio,
+					radio_group: d.radio_group,
+					lead: d.lead,
+					sub: None,
+				};
+				if d.submenu.is_empty() {
+					out.push(MenuItemSpec::Row(row));
+				} else {
+					out.push(MenuItemSpec::Submenu { row, items: menu_specs(d.submenu) });
+				}
+			},
+		}
+	}
+	out
 }
 
 impl CanvasView {
-	/// Mounts canvas `key` editing `editor` under `parent` (which it fills).
+	/// Mounts a canvas editing `editor` under `parent` (which it fills).
 	///
 	/// DOM: `<div class="cv"><div class="cv-surface" tabindex=0
 	/// role=application aria-label={tr!("chrome.canvas")}>` (the painter)
@@ -420,26 +486,23 @@ impl CanvasView {
 	/// (empty state), then with chrome `.cv-tools` (bottom center), `.cv-nav`
 	/// (bottom left), `.cv-mini` (the minimap, over the pill), `.cv-style`
 	/// (top right) `</div>`.
-	pub fn mount<A: CanvasHost>(
-		ui: &mut Ui<A>,
-		parent: NodeId,
-		key: u64,
-		editor: Editor,
-		options: Options,
-	) -> Self {
+	pub fn mount(doc: &mut Document, parent: NodeId, editor: Editor, options: Options) -> Self {
 		crate::i18n::init();
 		// Keep the keycap as its own node, wherever it falls in the translated
 		// sentence.
 		let hint = tr!("chrome.rectangle_hint", key = "\0");
 		let (before, after) = hint.split_once('\0').unwrap_or((&hint, ""));
-		let r = ui!(ui, parent =>
+		let (mut surface, mut text, mut hint_node, mut hint_key) = Default::default();
+		let root = doc.create(Tag::Div);
+		doc.append(parent, root);
+		ui!(patch doc, root =>
 			<div class="cv">
-				<div ref=surface class="cv-surface" tabindex="0" role="application"
+				<div ref={&mut surface} class="cv-surface" tabindex="0" role="application"
 					aria-label={tr!("chrome.canvas")} aria-roledescription={tr!("chrome.canvas_role")}/>
-				<textarea ref=text class="cv-text" hidden aria-label={tr!("chrome.text")} autocomplete="off"/>
-				<div ref=hint class="cv-hint" aria-hidden="true">
+				<textarea ref={&mut text} class="cv-text" hidden aria-label={tr!("chrome.text")} autocomplete="off"/>
+				<div ref={&mut hint_node} class="cv-hint" aria-hidden="true">
 					<span class="cv-hint-keys">
-						<span>{before}</span><span ref=hint_key class="kbd"/>
+						<span>{before}</span><span ref={&mut hint_key} class="kbd"/>
 						<span>{after}</span>
 					</span>
 					<span class="cv-hint-touch">{tr!("chrome.draw_with_your_finger_or_apple_pencil")}</span>
@@ -449,15 +512,14 @@ impl CanvasView {
 		let rect_key = Command::Tool(Tool::Geo(Form::Rect))
 			.hint()
 			.unwrap_or_else(|| "R".to_owned());
-		ui.set_text(r.hint_key, &rect_key);
-		let chrome = options.chrome.then(|| chrome::mount::<A>(ui, r.root, key));
+		doc.set_text(hint_key, &rect_key);
+		let chrome = options.chrome.then(|| chrome::mount(doc, root));
 		let inner = Rc::new(Inner {
-			key,
 			options,
-			root: r.root,
-			surface: r.surface,
-			text: r.text,
-			hint: r.hint,
+			root,
+			surface,
+			text,
+			hint: hint_node,
 			chrome,
 			sheet: RefCell::new(None),
 			state: RefCell::new(State {
@@ -481,9 +543,11 @@ impl CanvasView {
 				limited: false,
 			}),
 		});
-		ui.set_painted(r.surface, Surface(Rc::clone(&inner)));
-		minimap::wire::<A>(ui, &inner);
-		let s = r.surface;
+		let view = Self { inner: Rc::clone(&inner) };
+		doc.set_state(root, view.clone());
+		doc.set_painted(surface, Surface(Rc::clone(&inner)));
+		minimap::wire(doc, &inner);
+		let s = surface;
 		for kind in [
 			EventKind::PointerDown,
 			EventKind::PointerMove,
@@ -495,28 +559,63 @@ impl CanvasView {
 			EventKind::Magnify,
 			EventKind::SmartMagnify,
 		] {
-			ui.on(s, kind, move |app: &mut A, ev| surface_event(app, key, ev));
+			doc.on_event(s, kind, move |doc, ev| {
+				if let Some(inner) = inner_of(doc, root) {
+					surface_event(doc, &inner, ev);
+				}
+			});
 		}
 		for kind in [EventKind::DragEnter, EventKind::DragOver, EventKind::DragLeave, EventKind::Drop]
 		{
-			ui.on(s, kind, move |app: &mut A, ev| drag_event(app, key, ev));
+			doc.on_event(s, kind, move |doc, ev| {
+				if let Some(inner) = inner_of(doc, root) {
+					drag_event(doc, &inner, ev);
+				}
+			});
 		}
-		let root = r.root;
-		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| key_event(app, key, ev, true));
-		ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| key_event(app, key, ev, false));
-		ui.on(root, EventKind::Pencil, move |app: &mut A, ev| pencil_event(app, key, ev));
-		ui.on(root, EventKind::FocusIn, move |app: &mut A, _| focus_event(app, key));
-		ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
+		doc.on_event(root, EventKind::KeyDown, move |doc, ev| {
+			if let Some(inner) = inner_of(doc, root) {
+				key_event(doc, &inner, ev, true);
+			}
+		});
+		doc.on_event(root, EventKind::KeyUp, move |doc, ev| {
+			if let Some(inner) = inner_of(doc, root) {
+				key_event(doc, &inner, ev, false);
+			}
+		});
+		doc.on_event(root, EventKind::Pencil, move |doc, ev| {
+			if let Some(inner) = inner_of(doc, root) {
+				pencil_event(doc, &inner, ev);
+			}
+		});
+		doc.on_event(root, EventKind::FocusIn, move |doc, _| {
+			if let Some(inner) = inner_of(doc, root) {
+				focus_event(doc, &inner);
+			}
+		});
+		doc.on_event(root, EventKind::FocusOut, move |doc, _| {
 			// Focus may be moving to another element of the canvas: look once
 			// it has landed.
-			app.ui()
-				.after(0.0, move |app: &mut A| focus_event(app, key));
+			doc.after_for(root, 0.0, move |doc| {
+				if let Some(inner) = inner_of(doc, root) {
+					focus_event(doc, &inner);
+				}
+			});
 		});
-		textedit::wire::<A>(ui, r.text, key);
-		ui.observe_size(root, move |app: &mut A, _, size| resized(app, key, size));
-		let view = Self { inner };
-		refresh_view(ui, &view.inner, true);
+		textedit::wire(doc, text, root);
+		doc.observe_size(root, move |doc, _, size| {
+			if let Some(inner) = inner_of(doc, root) {
+				chrome::fit(doc, &inner, size.w);
+			}
+		});
+		refresh_view(doc, &view.inner, true);
 		view
+	}
+
+	/// The [`CanvasView`] mounted at `root`, if still attached.
+	#[must_use]
+	pub fn from_node(doc: &Document, root: NodeId) -> Option<Self> {
+		doc.state::<Self>(root).cloned()
 	}
 
 	/// `.cv`, the view's root.
@@ -540,7 +639,7 @@ impl CanvasView {
 
 	/// The selection (else every shape) as a standalone SVG ([`export::svg`])
 	/// in the light or `dark` theme, its text laid out with `fonts` (the
-	/// document's `ui.fonts`): what Copy as SVG and Export as SVG hand over.
+	/// document's `doc.fonts`): what Copy as SVG and Export as SVG hand over.
 	///
 	/// # Errors
 	/// [`ExportError::Empty`] when nothing paints.
@@ -550,8 +649,8 @@ impl CanvasView {
 
 	/// The selection (else every shape) as a picture at [`export::SCALE`]
 	/// ([`export::picture`]) in the light or `dark` theme, its text laid out
-	/// with `fonts` (the document's `ui.fonts`): what Copy as PNG and Export
-	/// as PNG draw ([`Ui::picture`]) and encode ([`export::png`]).
+	/// with `fonts` (the document's `doc.fonts`): what Copy as PNG and Export
+	/// as PNG draw ([`Document::picture_for`]) and encode ([`export::png`]).
 	///
 	/// # Errors
 	/// [`ExportError::Empty`] when nothing paints.
@@ -577,125 +676,109 @@ impl CanvasView {
 	}
 
 	/// Gives the canvas the keyboard.
-	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		ui.focus(self.inner.surface);
+	pub fn focus(&self, doc: &mut Document) {
+		doc.focus(self.inner.surface);
 	}
 
 	/// Whether focus is in the canvas (its surface, its text editor or its
 	/// chrome).
 	#[must_use]
-	pub fn holds_focus<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn holds_focus(&self, doc: &Document) -> bool {
 		let root = self.inner.root;
-		ui.focused()
-			.is_some_and(|f| f == root || ui.ancestors(f).any(|a| a == root))
+		doc.focused()
+			.is_some_and(|f| f == root || doc.ancestors(f).any(|a| a == root))
 	}
 
 	/// Unmounts the view.
-	pub fn remove<A: 'static>(self, ui: &mut Ui<A>) {
-		palette::remove(ui, &self.inner);
+	pub fn remove(self, doc: &mut Document) {
+		palette::remove(doc, &self.inner);
 		if let Some(chrome) = &self.inner.chrome {
 			// Lifted out of the view ([`Self::lift_tools`]), it goes too.
-			ui.remove(chrome.bar);
+			doc.remove(chrome.bar);
 		}
-		ui.clear_painted(self.inner.surface);
-		ui.remove(self.inner.root);
+		doc.clear_painted(self.inner.surface);
+		doc.remove(self.inner.root);
 	}
 
 	/// The phone: lifts the tool dock out of the view into `layer` (the
 	/// host's overlay layer, over its sheet: `.cv-tools.cv-lifted`) so the
 	/// tools stay in reach while the sheet is up, or puts it back (`None`).
-	pub fn lift_tools<A: 'static>(&self, ui: &mut Ui<A>, layer: Option<NodeId>) {
+	pub fn lift_tools(&self, doc: &mut Document, layer: Option<NodeId>) {
 		let Some(chrome) = &self.inner.chrome else {
 			return;
 		};
 		if let Some(layer) = layer {
-			ui.append(layer, chrome.bar);
+			doc.append(layer, chrome.bar);
 		} else {
-			let first = ui.children(chrome.root).first().copied();
-			ui.insert_before(chrome.root, chrome.bar, first);
+			let first = doc.children(chrome.root).first().copied();
+			doc.insert_before(chrome.root, chrome.bar, first);
 		}
-		ui.toggle_class(chrome.bar, "cv-lifted", layer.is_some());
+		doc.toggle_class(chrome.bar, "cv-lifted", layer.is_some());
 	}
 
-	/// Runs `f` on canvas `key`'s editor (with a [`Measure`] over the
-	/// document's fonts), then brings the view up to date and raises the
-	/// events it caused. `None` when the canvas is gone.
-	pub fn edit<A: CanvasHost, R>(
-		app: &mut A,
-		key: u64,
+	/// Runs `f` on the editor (with a [`Measure`] over `doc.fonts`), then
+	/// brings the view up to date and emits the events it caused.
+	pub fn edit<R>(
+		&self,
+		doc: &mut Document,
 		f: impl FnOnce(&mut Editor, &mut dyn Measure) -> R,
-	) -> Option<R> {
-		let inner = inner_of(app, key)?;
-		let out = {
-			let ui = app.ui();
-			inner.sync_size(ui);
-			let mut st = inner.state.borrow_mut();
-			f(&mut st.editor, &mut Measurer(&mut ui.fonts))
-		};
-		settle(app, &inner, true);
-		Some(out)
+	) -> R {
+		edit_inner(doc, &self.inner, f)
 	}
 
-	/// Brings canvas `key`'s view size up to date with its surface, as the
-	/// next paint would, so [`Editor::visible`] answers for what shows now;
-	/// `false` when the canvas is gone.
-	pub fn sync_view<A: CanvasHost>(app: &mut A, key: u64) -> bool {
-		let Some(inner) = inner_of(app, key) else {
-			return false;
-		};
-		inner.sync_size(app.ui());
-		true
+	/// Brings the view size up to date with its surface, as the next paint
+	/// would, so [`Editor::visible`] answers for what shows now.
+	pub fn sync_view(&self, doc: &mut Document) {
+		self.inner.sync_size(doc);
 	}
 
-	/// Runs `command` on canvas `key`; whether it applied (hosts fall
-	/// through otherwise).
-	pub fn run<A: CanvasHost>(app: &mut A, key: u64, command: Command) -> bool {
-		Self::edit(app, key, |e, m| e.run_measured(command, m)).unwrap_or(false)
+	/// Runs `command` on the canvas; whether it applied (hosts fall through
+	/// otherwise).
+	pub fn run(&self, doc: &mut Document, command: Command) -> bool {
+		self.edit(doc, |e, m| e.run_measured(command, m))
 	}
 
-	/// Changes canvas `key`'s style (the selection's, and new shapes').
-	pub fn set_style<A: CanvasHost>(app: &mut A, key: u64, edit: StyleEdit) {
-		Self::edit(app, key, |e, m| e.set_style(edit, m));
-		app.canvas_event(key, CanvasEvent::Feel(Feel::Selection));
+	/// Changes the canvas's style (the selection's, and new shapes').
+	pub fn set_style(&self, doc: &mut Document, edit: StyleEdit) {
+		self.edit(doc, |e, m| e.set_style(edit, m));
+		doc.emit(self.inner.root, CanvasEvent::Feel(Feel::Selection));
 	}
 
-	/// Canvas `key`'s selection as a clip for the pasteboard.
-	pub fn copy<A: CanvasHost>(app: &mut A, key: u64) -> Option<Clip> {
-		app.canvas(key)?.editor().copy()
+	/// The selection as a clip for the pasteboard.
+	#[must_use]
+	pub fn copy(&self) -> Option<Clip> {
+		self.editor().copy()
 	}
 
-	/// Cuts canvas `key`'s selection: the clip for the pasteboard.
-	pub fn cut<A: CanvasHost>(app: &mut A, key: u64) -> Option<Clip> {
-		Self::edit(app, key, |e, _| e.cut()).flatten()
+	/// Cuts the selection: the clip for the pasteboard.
+	pub fn cut(&self, doc: &mut Document) -> Option<Clip> {
+		self.edit(doc, |e, _| e.cut())
 	}
 
-	/// Pastes into canvas `key` at view point `at` (`None`: where
+	/// Pastes into the canvas at view point `at` (`None`: where
 	/// [`Editor::paste`] puts it); whether anything landed.
-	pub fn paste<A: CanvasHost>(app: &mut A, key: u64, paste: Paste, at: Option<DVec2>) -> bool {
-		Self::edit(app, key, |e, m| e.paste(paste, at, m)).unwrap_or(false)
+	pub fn paste(&self, doc: &mut Document, paste: Paste, at: Option<DVec2>) -> bool {
+		self.edit(doc, |e, m| e.paste(paste, at, m))
 	}
 
-	/// Pastes what clipboard `board` holds ([`read`]) into canvas `key` at
-	/// view point `at` (`None`: where [`Editor::paste`] puts it), or exactly
-	/// where it was copied when `in_place` or the paste came from ⇧⌘V on a
-	/// canvas mapping its own keys; whether anything landed.
-	pub fn paste_board<A: CanvasHost>(
-		app: &mut A,
-		key: u64,
+	/// Pastes what clipboard `board` holds ([`read`]) into the canvas at view
+	/// point `at` (`None`: where [`Editor::paste`] puts it), or exactly where
+	/// it was copied when `in_place` or the paste came from ⇧⌘V on a canvas
+	/// mapping its own keys; whether anything landed.
+	pub fn paste_board(
+		&self,
+		doc: &mut Document,
 		board: &dyn Clipboard,
 		at: Option<DVec2>,
 		in_place: bool,
 	) -> bool {
-		let Some(inner) = inner_of(app, key) else {
-			return false;
-		};
 		// ⇧⌘V on a canvas mapping its own keys pastes in place.
-		let in_place = in_place || std::mem::take(&mut inner.state.borrow_mut().in_place);
-		let fonts = SvgFonts::of(&mut app.ui().fonts);
+		let in_place = in_place || std::mem::take(&mut self.inner.state.borrow_mut().in_place);
+		let fonts = SvgFonts::of(&mut doc.fonts);
 		let Some(incoming) = read(board, &fonts) else {
 			return false;
 		};
-		land(app, key, incoming, move |e, paste, m| {
+		land(doc, &self.inner, incoming, move |e, paste, m| {
 			if in_place {
 				e.paste_in_place(paste, m)
 			} else {
@@ -708,13 +791,8 @@ impl CanvasView {
 	/// together around page point `at` (the view center when `None`) as one
 	/// undo step, once any SVG among them is drawn; `false` when none is an
 	/// image the canvas reads.
-	pub fn paste_images<A: CanvasHost>(
-		app: &mut A,
-		key: u64,
-		files: Vec<Vec<u8>>,
-		at: Option<DVec2>,
-	) -> bool {
-		let fonts = SvgFonts::of(&mut app.ui().fonts);
+	pub fn paste_images(&self, doc: &mut Document, files: Vec<Vec<u8>>, at: Option<DVec2>) -> bool {
+		let fonts = SvgFonts::of(&mut doc.fonts);
 		let pictures: Vec<Decoded> = files
 			.into_iter()
 			.filter_map(|bytes| Decoded::read(bytes, &fonts))
@@ -722,41 +800,39 @@ impl CanvasView {
 		if pictures.is_empty() {
 			return false;
 		}
-		land(app, key, Incoming::Pictures(pictures), move |e, paste, m| {
+		land(doc, &self.inner, Incoming::Pictures(pictures), move |e, paste, m| {
 			let at = at.map(|p| e.camera().to_view(p));
 			e.paste(paste, at, m)
 		})
 	}
 
-	/// Applies an edit made elsewhere to canvas `key`.
-	pub fn receive<A: CanvasHost>(app: &mut A, key: u64, change: &Change) {
-		Self::edit(app, key, |e, _| e.receive(change));
+	/// Applies an edit made elsewhere to the canvas.
+	pub fn receive(&self, doc: &mut Document, change: &Change) {
+		self.edit(doc, |e, _| e.receive(change));
 	}
 
-	/// Replaces canvas `key`'s document (a resync).
-	pub fn reset<A: CanvasHost>(app: &mut A, key: u64, snapshot: Snapshot) {
-		Self::edit(app, key, |e, _| e.reset(snapshot));
+	/// Replaces the canvas's document (a resync).
+	pub fn reset(&self, doc: &mut Document, snapshot: Snapshot) {
+		self.edit(doc, |e, _| e.reset(snapshot));
 	}
 
-	/// Redraws canvas `key` and its chrome (after a theme change).
-	pub fn refresh<A: CanvasHost>(app: &mut A, key: u64) {
-		if let Some(inner) = inner_of(app, key) {
-			inner.state.borrow_mut().chrome.shown = None;
-			settle(app, &inner, true);
-		}
+	/// Redraws the canvas and its chrome (after a theme change).
+	pub fn refresh(&self, doc: &mut Document) {
+		self.inner.state.borrow_mut().chrome.shown = None;
+		settle(doc, &self.inner, true);
 	}
 
 	/// Shows or hides the minimap (with [`Options::chrome`]) without raising
 	/// [`CanvasEvent::Minimap`]: hosts restoring the user's choice.
-	pub fn set_minimap<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
-		minimap::show(ui, &self.inner, on);
+	pub fn set_minimap(&self, doc: &mut Document, on: bool) {
+		minimap::show(doc, &self.inner, on);
 	}
 
 	/// Phone mode: round 44 px-reach handles, the zoom pill and its "…"
 	/// apart at the top (`.cv-phone`), no style popover, the style coming
 	/// up in the host's sheet instead ([`CanvasEvent::Styling`]) and
 	/// [`CanvasEvent::Feel`] for its haptics.
-	pub fn set_phone<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+	pub fn set_phone(&self, doc: &mut Document, on: bool) {
 		{
 			let mut st = self.inner.state.borrow_mut();
 			if st.phone == on {
@@ -766,48 +842,41 @@ impl CanvasView {
 			st.editor.set_dots(on);
 			st.chrome.shown = None;
 		}
-		ui.toggle_class(self.inner.root, "cv-phone", on);
-		chrome::phone(ui, &self.inner, on);
-		refresh_view(ui, &self.inner, true);
+		doc.toggle_class(self.inner.root, "cv-phone", on);
+		chrome::phone(doc, &self.inner, on);
+		refresh_view(doc, &self.inner, true);
 	}
 
-	/// Builds canvas `key`'s style panel into `parent` (the phone's sheet)
+	/// Builds the canvas's style panel into `parent` (the phone's sheet)
 	/// for what is selected, kept up to date until [`Self::unmount_style`].
-	pub fn mount_style<A: CanvasHost>(app: &mut A, key: u64, parent: NodeId) {
-		let Some(inner) = inner_of(app, key) else {
-			return;
-		};
-		let ui = app.ui();
-		let panel = chrome::sheet_panel(ui, parent, key);
-		*inner.sheet.borrow_mut() = Some(panel);
-		inner.state.borrow_mut().chrome.shown = None;
-		chrome::sync(ui, &inner);
+	pub fn mount_style(&self, doc: &mut Document, parent: NodeId) {
+		let panel = chrome::sheet_panel(doc, parent, self.inner.root);
+		*self.inner.sheet.borrow_mut() = Some(panel);
+		self.inner.state.borrow_mut().chrome.shown = None;
+		chrome::sync(doc, &self.inner);
 	}
 
-	/// Forgets canvas `key`'s sheet panel (its sheet closed).
-	pub fn unmount_style<A: CanvasHost>(app: &mut A, key: u64) {
-		if let Some(inner) = inner_of(app, key) {
-			inner.sheet.borrow_mut().take();
-		}
+	/// Forgets the canvas's sheet panel (its sheet closed).
+	pub fn unmount_style(&self) {
+		self.inner.sheet.borrow_mut().take();
 	}
 
-	/// What canvas `key` has selected, for a heading: "1 rectangle",
+	/// What the canvas has selected, for a heading: "1 rectangle",
 	/// "3 shapes".
-	pub fn selection_name<A: CanvasHost>(app: &mut A, key: u64) -> String {
-		app.canvas(key).map_or_else(String::new, |v| {
-			let editor = v.editor();
-			let ids = editor.selection();
-			if let [only] = ids {
-				editor
-					.doc()
-					.shape(*only)
-					.map_or_else(|| tr!("selection.1_shape"), |s| chrome::single_selection(&s.kind))
-					.into_owned()
-			} else {
-				let count = ids.len();
-				tr!("selection.shapes", count = count, digits = count)
-			}
-		})
+	#[must_use]
+	pub fn selection_name(&self) -> String {
+		let editor = self.editor();
+		let ids = editor.selection();
+		if let [only] = ids {
+			editor
+				.doc()
+				.shape(*only)
+				.map_or_else(|| tr!("selection.1_shape"), |s| chrome::single_selection(&s.kind))
+				.into_owned()
+		} else {
+			let count = ids.len();
+			tr!("selection.shapes", count = count, digits = count)
+		}
 	}
 
 	/// Whether the minimap shows (the tiny layout hides it regardless).
@@ -817,77 +886,115 @@ impl CanvasView {
 	}
 
 	/// Does what an object menu item chose; whether it did something.
-	pub fn menu_command<A: CanvasHost>(app: &mut A, key: u64, command: MenuCommand) -> bool {
+	pub fn menu_command(&self, doc: &mut Document, command: MenuCommand) -> bool {
 		match command {
-			MenuCommand::Run(c) => Self::run(app, key, c),
+			MenuCommand::Run(c) => self.run(doc, c),
 			MenuCommand::Copy => {
-				let clip = Self::copy(app, key);
+				let clip = self.copy();
 				let done = clip.is_some();
 				if let Some(clip) = clip {
-					app.canvas_event(key, CanvasEvent::Copied(clip));
+					doc.emit(self.inner.root, CanvasEvent::Copied(clip));
 				}
 				done
 			},
 			MenuCommand::Cut => {
-				let clip = Self::cut(app, key);
+				let clip = self.cut(doc);
 				let done = clip.is_some();
 				if let Some(clip) = clip {
-					app.canvas_event(key, CanvasEvent::Copied(clip));
+					doc.emit(self.inner.root, CanvasEvent::Copied(clip));
 				}
 				done
 			},
 			MenuCommand::Paste => {
-				let Some(inner) = inner_of(app, key) else {
-					return false;
-				};
-				let at = inner.state.borrow_mut().menu_at.take();
-				app.canvas_event(key, CanvasEvent::Paste { at });
+				let at = self.inner.state.borrow_mut().menu_at.take();
+				doc.emit(self.inner.root, CanvasEvent::Paste { at });
 				true
 			},
 			MenuCommand::CopyAs(format) => {
-				let any = holds_shapes(app, key);
+				let any = holds_shapes(self);
 				if any {
-					app.canvas_event(key, CanvasEvent::CopyAs(format));
+					doc.emit(self.inner.root, CanvasEvent::CopyAs(format));
 				}
 				any
 			},
 			MenuCommand::ExportAs(format) => {
-				let any = holds_shapes(app, key);
+				let any = holds_shapes(self);
 				if any {
-					app.canvas_event(key, CanvasEvent::Export(format.into()));
+					doc.emit(self.inner.root, CanvasEvent::Export(format.into()));
 				}
 				any
 			},
 		}
 	}
 
-	/// Opens canvas `key`'s object menu for `facts` at viewport (`x`, `y`)
+	/// Opens the canvas's object menu for `facts` at viewport (`x`, `y`)
 	/// as the house popover (for hosts without native context menus).
-	pub fn open_menu<A: CanvasHost>(app: &mut A, key: u64, x: f32, y: f32, facts: &MenuFacts) {
-		let items = stencil_kit::menu_items(menu_items(facts), move |app: &mut A, command| {
-			Self::menu_command(app, key, command);
-		});
-		Menu::default()
-			.label(tr!("chrome.canvas"))
-			.items(items)
-			.open_at(app.ui(), x, y);
+	pub fn open_menu(&self, doc: &mut Document, x: f32, y: f32, facts: &MenuFacts) {
+		let home = doc.body();
+		let spec = MenuSpec {
+			items:           menu_specs(menu_items(facts)),
+			select:          None,
+			class:           None,
+			label:           Some(tr!("chrome.canvas").into_owned()),
+			unfocused:       false,
+			highlight_first: false,
+		};
+		let handle = stencil_kit::popup::open_menu(
+			doc,
+			PopupPlace {
+				owner: home,
+				home,
+				tier: LayerTier::Menu,
+				trap: InputTrap::None,
+				place: None,
+				invoker: None,
+				confine: None,
+			},
+			&spec,
+		);
+		doc.set_layer_anchor_sizing(
+			handle.root,
+			Some(AnchorPlacement {
+				anchor: Anchor::Point([x, y].into()),
+				prefer: Side::Below,
+				gap:    0.0,
+				margin: 8.0,
+			}),
+			AnchorSizing::Fixed(Overflow::Flip),
+		);
+		doc.set_state(handle.root, MenuOwner(self.inner.root));
+		doc.receive_action::<PopupAction>(handle.root, on_object_menu_action);
 	}
 }
 
-/// Whether canvas `key` holds a shape to copy or export.
-fn holds_shapes<A: CanvasHost>(app: &mut A, key: u64) -> bool {
-	app.canvas(key)
-		.is_some_and(|v| !v.editor().doc().children(None).is_empty())
+/// Runs `f` on `inner`'s editor and settles the view.
+fn edit_inner<R>(
+	doc: &mut Document,
+	inner: &Rc<Inner>,
+	f: impl FnOnce(&mut Editor, &mut dyn Measure) -> R,
+) -> R {
+	let out = {
+		inner.sync_size(doc);
+		let mut st = inner.state.borrow_mut();
+		f(&mut st.editor, &mut Measurer(&mut doc.fonts))
+	};
+	settle(doc, inner, true);
+	out
+}
+
+/// Whether `view` holds a shape to copy or export.
+fn holds_shapes(view: &CanvasView) -> bool {
+	!view.editor().doc().children(None).is_empty()
 }
 
 /// After the editor ran: drains its changes and requests into events,
 /// repaints, updates the cursor, the text editor, the empty state and
 /// (when `full`) the chrome, keeps the pump going while it is busy, and
-/// raises the events.
-fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
+/// emits the events on `inner.root`.
+fn settle(doc: &mut Document, inner: &Rc<Inner>, full: bool) {
 	let mut events = Vec::new();
 	let requests = {
-		let fonts = &mut app.ui().fonts;
+		let fonts = &mut doc.fonts;
 		let mut st = inner.state.borrow_mut();
 		// Text boxes a resize rescaled or rewrapped take their text's size.
 		st.editor.refit(&mut Measurer(fonts));
@@ -897,8 +1004,7 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 		}
 		st.editor.take_requests()
 	};
-	let ui = app.ui();
-	refresh_view(ui, inner, full);
+	refresh_view(doc, inner, full);
 	phone_events(inner, &mut events);
 	let busy = {
 		let mut st = inner.state.borrow_mut();
@@ -907,13 +1013,17 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 		arm
 	};
 	if busy {
-		let key = inner.key;
-		ui.after(PUMP_MS, move |app: &mut A| pump(app, key));
+		let root = inner.root;
+		doc.after_for(root, PUMP_MS, move |doc| {
+			if let Some(inner) = inner_of(doc, root) {
+				pump(doc, &inner);
+			}
+		});
 	}
 	for request in requests {
 		match request {
 			Request::Menu { at } => {
-				let r = ui.rect(inner.surface);
+				let r = doc.rect(inner.surface).raw();
 				let facts = {
 					let mut st = inner.state.borrow_mut();
 					st.menu_at = Some(at);
@@ -922,12 +1032,12 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 				let p = r.origin() + at.as_vec2();
 				events.push(CanvasEvent::Menu { x: p.x, y: p.y, facts });
 			},
-			Request::Palette { at } => palette::open::<A>(ui, inner, at),
+			Request::Palette { at } => palette::open(doc, inner, at),
 			Request::PickImage { at } => events.push(CanvasEvent::PickImage { at }),
 		}
 	}
 	for event in events {
-		app.canvas_event(inner.key, event);
+		doc.emit(inner.root, event);
 	}
 }
 
@@ -969,9 +1079,9 @@ fn phone_events(inner: &Inner, events: &mut Vec<CanvasEvent>) {
 
 /// Repaints and brings the cursor, the text editor, the empty state and
 /// (when `full`) the chrome up to date.
-fn refresh_view<A: 'static>(ui: &mut Ui<A>, inner: &Inner, full: bool) {
-	ui.mark_paint(inner.surface);
-	minimap::refresh(ui, inner);
+fn refresh_view(doc: &mut Document, inner: &Inner, full: bool) {
+	doc.mark_paint(inner.surface);
+	minimap::refresh(doc, inner);
 	let (cursor, empty) = {
 		let st = inner.state.borrow();
 		// The hint invites drawing: tools that only point at or pick what is
@@ -987,61 +1097,45 @@ fn refresh_view<A: 'static>(ui: &mut Ui<A>, inner: &Inner, full: bool) {
 		if st.cursor != Some(cursor) {
 			st.cursor = Some(cursor);
 			// Set, not styled: CSS has no keyword for a turned rotate cursor.
-			ui.set_cursor(inner.surface, Some(cursor));
+			doc.set_cursor(inner.surface, Some(cursor));
 		}
 		if st.empty != Some(empty) {
 			st.empty = Some(empty);
-			ui.set_attr(inner.hint, "hidden", !empty);
+			doc.set_attr(inner.hint, "hidden", !empty);
 		}
 	}
-	textedit::sync(ui, inner);
+	textedit::sync(doc, inner);
 	if full {
-		chrome::sync(ui, inner);
-		palette::sync(ui, inner);
-	}
-}
-
-/// Canvas `key`'s view resized (its size observer,
-/// [`stencil_ui::Ui::observe_size`]): the chrome takes the layout for the
-/// new width (`.cv-narrow`, `.cv-tiny`).
-fn resized<A: CanvasHost>(app: &mut A, key: u64, size: gfx::Size) {
-	if let Some(inner) = inner_of(app, key) {
-		chrome::fit(app.ui(), &inner, size.w);
+		chrome::sync(doc, inner);
+		palette::sync(doc, inner);
 	}
 }
 
 /// The pump: ticks a busy editor between input events (a long press, a
 /// glide) and raises what it produced.
-fn pump<A: CanvasHost>(app: &mut A, key: u64) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let now = app.ui().now;
+fn pump(doc: &mut Document, inner: &Rc<Inner>) {
+	let now = doc.now;
 	{
 		let mut st = inner.state.borrow_mut();
 		st.pump = false;
 		st.editor.tick(now);
 	}
-	settle(app, &inner, true);
+	settle(doc, inner, true);
 }
 
 /// A pointer, wheel or pinch event on the surface.
-fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let ui = app.ui();
-	let origin = inner.sync_size(ui);
+fn surface_event(doc: &mut Document, inner: &Rc<Inner>, ev: &mut Event) {
+	let origin = inner.sync_size(doc);
 	let at = (Vec2::new(ev.x, ev.y) - origin).as_dvec2();
 	// Scrolling as the user likes it elsewhere in the window.
 	let scrolling = Scrolling {
-		smooth:  ui.host_config().prefs.smooth_scroll,
-		elastic: ui.host_config().prefs.rubber_band,
+		smooth:  doc.host_config().prefs.smooth_scroll,
+		elastic: doc.host_config().prefs.rubber_band,
 	};
 	{
 		let mut st = inner.state.borrow_mut();
 		st.editor.set_scrolling(scrolling);
-		st.editor.set_tuning(ui.host_config().tuning);
+		st.editor.set_tuning(doc.host_config().tuning);
 	}
 	let mut full = true;
 	match ev.kind {
@@ -1054,10 +1148,10 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			ev.prevent();
 			ev.stop();
 			// The editor ends the edit on the press, with what was typed.
-			textedit::retype(ui, &inner);
-			chrome::pointer(ui, &inner, ev.pointer.kind);
-			ui.focus(inner.surface);
-			ui.set_pointer_capture(inner.surface);
+			textedit::retype(doc, inner);
+			chrome::pointer(doc, inner, ev.pointer.kind);
+			doc.focus(inner.surface);
+			doc.set_pointer_capture(inner.surface);
 			let p = input::pointer(ev, origin, button);
 			let mut st = inner.state.borrow_mut();
 			st.release(p.id);
@@ -1082,7 +1176,7 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			};
 			st.editor.pointer_up(&input::pointer(ev, origin, button));
 			if st.pressed.is_empty() {
-				ui.release_pointer_capture();
+				doc.release_pointer_capture();
 			}
 		},
 		EventKind::PointerCancel => {
@@ -1126,23 +1220,19 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		},
 		_ => return,
 	}
-	settle(app, &inner, full);
+	settle(doc, inner, full);
 }
 
 /// A key on the canvas (not in its text editor).
-fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let ui = app.ui();
-	if ui.closest(ev.target, "textarea,input").is_some() {
+fn key_event(doc: &mut Document, inner: &Rc<Inner>, ev: &mut Event, down: bool) {
+	if doc.closest(ev.target, "textarea,input").is_some() {
 		return;
 	}
 	let Some(k) = ev.key else {
 		return;
 	};
 	let mods = ev.mods;
-	if down && k == Key::Escape && (palette::escape(ui, &inner) || chrome::close_style(ui, &inner)) {
+	if down && k == Key::Escape && (palette::escape(doc, inner) || chrome::close_style(doc, inner)) {
 		ev.prevent();
 		ev.stop();
 		return;
@@ -1162,7 +1252,7 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 			let mut used = false;
 			if inner.options.keys {
 				if let Some(command) = Command::from_key(&k, mods) {
-					used = e.run_measured(command, &mut Measurer(&mut ui.fonts));
+					used = e.run_measured(command, &mut Measurer(&mut doc.fonts));
 				}
 				if !used
 					&& mods.shift
@@ -1192,12 +1282,12 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 		ev.stop();
 	}
 	if let Some(clip) = copied {
-		app.canvas_event(key, CanvasEvent::Copied(clip));
+		doc.emit(inner.root, CanvasEvent::Copied(clip));
 	}
 	if let Some(format) = copy_as {
-		app.canvas_event(key, CanvasEvent::CopyAs(format));
+		doc.emit(inner.root, CanvasEvent::CopyAs(format));
 	}
-	settle(app, &inner, true);
+	settle(doc, inner, true);
 }
 
 /// Whether `mods` hold this platform's command key alone: ⌘, or a PC's
@@ -1207,16 +1297,13 @@ const fn accel(mods: Modifiers) -> bool {
 }
 
 /// An Apple Pencil gesture while the canvas holds focus.
-fn pencil_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
+fn pencil_event(doc: &mut Document, inner: &Rc<Inner>, ev: &mut Event) {
 	let Some(gesture) = input::pencil(ev) else {
 		return;
 	};
 	ev.stop();
 	// The palette opens where the Pencil hovers, when the host knows.
-	let origin = inner.sync_size(app.ui());
+	let origin = inner.sync_size(doc);
 	let hover = ev
 		.pencil
 		.and_then(|p| p.hover)
@@ -1227,20 +1314,16 @@ fn pencil_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		st.palette.hover = hover;
 		st.editor.pencil(gesture);
 	}
-	settle(app, &inner, true);
+	settle(doc, inner, true);
 }
 
 /// Focus moved into or out of the canvas: leaving it cancels the presses
 /// and the held keys.
-fn focus_event<A: CanvasHost>(app: &mut A, key: u64) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let ui = app.ui();
+fn focus_event(doc: &mut Document, inner: &Rc<Inner>) {
 	let root = inner.root;
-	let inside = ui
+	let inside = doc
 		.focused()
-		.is_some_and(|f| f == root || ui.ancestors(f).any(|a| a == root));
+		.is_some_and(|f| f == root || doc.ancestors(f).any(|a| a == root));
 	let changed = {
 		let mut st = inner.state.borrow_mut();
 		let changed = st.focused != inside;
@@ -1251,64 +1334,60 @@ fn focus_event<A: CanvasHost>(app: &mut A, key: u64) {
 		return;
 	}
 	if !inside {
-		palette::close(ui, &inner);
+		palette::close(doc, inner);
 		inner.cancel_presses();
 		inner
 			.state
 			.borrow_mut()
 			.editor
 			.key_up(&Key::Space, Modifiers::default());
-		ui.release_pointer_capture();
+		doc.release_pointer_capture();
 	}
-	app.canvas_event(key, CanvasEvent::Focus(inside));
-	settle(app, &inner, true);
+	doc.emit(inner.root, CanvasEvent::Focus(inside));
+	settle(doc, inner, true);
 }
 
 /// A system drag over the surface: image files and blobs drop in laid out
 /// together around the drop point as one undo step, else its text or links
 /// ([`pasteboard::dropped`]).
-fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let ui = app.ui();
+fn drag_event(doc: &mut Document, inner: &Rc<Inner>, ev: &mut Event) {
 	match ev.kind {
 		EventKind::DragEnter | EventKind::DragOver => {
 			if ev.kinds.files > 0 || ev.kinds.text || ev.kinds.urls {
 				ev.set_drop_operation(Some(DropOp::Copy));
-				ui.add_class(inner.root, "drop");
+				doc.add_class(inner.root, "drop");
 			}
 		},
-		EventKind::DragLeave => ui.remove_class(inner.root, "drop"),
+		EventKind::DragLeave => doc.remove_class(inner.root, "drop"),
 		EventKind::Drop => {
-			ui.remove_class(inner.root, "drop");
+			doc.remove_class(inner.root, "drop");
 			let Some(data) = ev.data.take() else {
 				return;
 			};
-			let origin = inner.sync_size(ui);
+			let origin = inner.sync_size(doc);
 			let at = (Vec2::new(ev.x, ev.y) - origin).as_dvec2();
-			let fonts = SvgFonts::of(&mut ui.fonts);
+			let fonts = SvgFonts::of(&mut doc.fonts);
 			let incoming = pasteboard::dropped(data, &fonts);
-			ui.focus(inner.surface);
+			doc.focus(inner.surface);
 			match incoming {
 				Some(incoming) => {
-					land(app, key, incoming, move |e, paste, m| e.paste(paste, Some(at), m));
+					land(doc, inner, incoming, move |e, paste, m| e.paste(paste, Some(at), m));
 				},
-				None => settle(app, &inner, true),
+				None => settle(doc, inner, true),
 			}
 		},
 		_ => {},
 	}
 }
 
-/// Lands `incoming` on canvas `key` through `place` (the editor's paste,
-/// with where it goes): at once, or, with SVG documents among its pictures,
-/// once every one of them is drawn ([`Ui::picture`]), all of them together
-/// and in order, an SVG that does not draw left out. Whether anything
-/// lands (or is on its way).
-fn land<A: CanvasHost>(
-	app: &mut A,
-	key: u64,
+/// Lands `incoming` on the canvas through `place` (the editor's paste, with
+/// where it goes): at once, or, with SVG documents among its pictures, once
+/// every one of them is drawn ([`Document::picture_for`]), all of them together
+/// and in order, an SVG that does not draw left out. Whether anything lands
+/// (or is on its way).
+fn land(
+	doc: &mut Document,
+	inner: &Rc<Inner>,
 	incoming: Incoming,
 	place: impl FnOnce(&mut Editor, Paste, &mut dyn Measure) -> bool + 'static,
 ) -> bool {
@@ -1324,7 +1403,7 @@ fn land<A: CanvasHost>(
 
 	let decoded = match incoming {
 		Incoming::Paste(paste) => {
-			return CanvasView::edit(app, key, |e, m| place(e, paste, m)).unwrap_or(false);
+			return edit_inner(doc, inner, |e, m| place(e, paste, m));
 		},
 		Incoming::Pictures(decoded) => decoded,
 	};
@@ -1341,15 +1420,15 @@ fn land<A: CanvasHost>(
 	}
 	if svgs.is_empty() {
 		let pictures = slots.into_iter().flatten().collect();
-		return CanvasView::edit(app, key, |e, m| place(e, Paste::Pictures(pictures), m))
-			.unwrap_or(false);
+		return edit_inner(doc, inner, |e, m| place(e, Paste::Pictures(pictures), m));
 	}
 	let left = svgs.len();
 	let gathering = Rc::new(RefCell::new(Gathering { slots, left, place: Some(place) }));
+	let cv_root = inner.root;
 	for (slot, SvgPicture { svg, pixels, size }) in svgs {
 		let gathering = Rc::clone(&gathering);
 		let request = stencil_ui::picture::Picture::new(svg, pixels);
-		app.ui().picture(request, move |app: &mut A, drawn| {
+		doc.picture_for(cv_root, request, move |doc, drawn| {
 			let (pictures, place) = {
 				let mut g = gathering.borrow_mut();
 				g.slots[slot] = drawn.and_then(|drawn| Picture::drawn(drawn, size));
@@ -1363,8 +1442,9 @@ fn land<A: CanvasHost>(
 			};
 			if let Some(place) = place
 				&& !pictures.is_empty()
+				&& let Some(inner) = inner_of(doc, cv_root)
 			{
-				CanvasView::edit(app, key, |e, m| place(e, Paste::Pictures(pictures), m));
+				edit_inner(doc, &inner, |e, m| place(e, Paste::Pictures(pictures), m));
 			}
 		});
 	}

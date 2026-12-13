@@ -61,7 +61,7 @@ use stencil_markdown_view::{Hooks, Images, OnImage};
 use stencil_math::Size;
 use stencil_term::Kind;
 use stencil_ui::{
-	AttrValue, HasUi, InlineStyle, NodeId, Tag, Ui,
+	AttrValue, Document, InlineStyle, NodeId, Tag,
 	css::Property as P,
 	gfx,
 	input::{HoverTiming, HoverWatch},
@@ -217,27 +217,30 @@ impl Hover {
 	}
 
 	/// The host whose card the pointer is over: the nearest host (or link to
-	/// a picture or a file) at or above the hovered element, or the drawn
-	/// card's when it is over that. A host in another view's `regions` (a
-	/// chat in another pane of the document) is that view's to show.
-	fn over<A: 'static>(&self, ui: &Ui<A>, regions: &[NodeId; 3]) -> Option<NodeId> {
-		let hovered = ui
-			.input()
-			.hovered()
-			.filter(|&n| ui.contains(n) && ui.is_attached(n))?;
-		let host = ui
-			.inclusive_ancestors(hovered)
-			.find_map(|a| match &self.card {
-				Some(card) if card.el == a => Some(card.host_el),
-				_ => (self.hosts.contains_key(&a)
+	/// a picture or a file) at or above the hovered element, up to its
+	/// region, or the drawn card's when it is over that. Only a hover within
+	/// this view's `regions` counts: one over another view's (a chat in
+	/// another pane of the document) is that view's to show, and never
+	/// reaches this one's hosts.
+	fn over(&self, ui: &Document, regions: &[NodeId; 3]) -> Option<NodeId> {
+		let (region, hovered) = regions
+			.iter()
+			.find_map(|&r| Some((r, ui.hovered_within(r)?)))
+			.filter(|&(r, _)| ui.is_attached(r))?;
+		for a in ui.inclusive_ancestors(hovered) {
+			match &self.card {
+				Some(card) if card.el == a => return Some(card.host_el),
+				_ if self.hosts.contains_key(&a)
 					|| (self.pictures && picture_link(ui, a).is_some())
-					|| ui.has_class(a, "sf-file"))
-				.then_some(a),
-			})?;
-		ui.inclusive_ancestors(host)
-			.find(|&a| ui.has_class(a, "sf-region"))
-			.is_some_and(|r| regions.contains(&r))
-			.then_some(host)
+					|| ui.has_class(a, "sf-file") =>
+				{
+					return Some(a);
+				},
+				_ if a == region => return None,
+				_ => {},
+			}
+		}
+		None
 	}
 }
 
@@ -252,12 +255,12 @@ fn names_picture(href: &str) -> bool {
 
 /// The target of `el` when it is an inline link (`a[href]`, an `href` span)
 /// to a picture file ([`names_picture`]).
-fn picture_link<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Cow<'_, str>> {
+fn picture_link(ui: &Document, el: NodeId) -> Option<Cow<'_, str>> {
 	crate::files::href(ui, el).filter(|href| names_picture(href))
 }
 
 /// Creates a `tag` element with `class` under `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let el = ui.create(tag);
 	ui.add_class(el, class);
 	ui.append(parent, el);
@@ -267,7 +270,7 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 /// Draws file card `card`'s head (the file's icon, then `path` with its
 /// `line`) over the area its lines fill once read ([`fill_code`]); returns
 /// that area.
-fn file_card<A: 'static>(ui: &mut Ui<A>, card: NodeId, path: &str, line: Option<u32>) -> NodeId {
+fn file_card(ui: &mut Document, card: NodeId, path: &str, line: Option<u32>) -> NodeId {
 	ui.add_class(card, "sf-peek");
 	let head = el(ui, card, Tag::Div, "sf-peek-head");
 	let ic = el(ui, head, Tag::I, "sf-file-ic");
@@ -294,7 +297,7 @@ fn file_card<A: 'static>(ui: &mut Ui<A>, card: NodeId, path: &str, line: Option<
 /// ([`crate::files::excerpt`]), numbered, the linked one marked `.on` and
 /// highlighted for `path`'s language; without any (unreadable, binary,
 /// past its end) the card keeps its head alone.
-fn fill_code<A: HasUi>(ui: &mut Ui<A>, code: NodeId, path: &str, line: Option<u32>, text: &str) {
+fn fill_code(ui: &mut Document, code: NodeId, path: &str, line: Option<u32>, text: &str) {
 	let Some((first, lines)) = crate::files::excerpt(text, line) else {
 		ui.remove(code);
 		return;
@@ -314,18 +317,18 @@ fn fill_code<A: HasUi>(ui: &mut Ui<A>, code: NodeId, path: &str, line: Option<u3
 }
 
 /// Markdown hooks resolving images through the host's `images` alone.
-fn hooks<A: 'static>(images: Option<&OnImage<A>>) -> Hooks<A> {
+fn hooks(images: Option<&OnImage>) -> Hooks {
 	Hooks { on_image: images.cloned(), ..Hooks::default() }
 }
 
 /// Draws into card `el` the picture link `link` leads to at `src`, named by
 /// the link's text: `div.md > span.md-img`, as an `md` image draws.
-fn picture<A: 'static>(
-	ui: &mut Ui<A>,
+fn picture(
+	ui: &mut Document,
 	el: NodeId,
 	link: NodeId,
 	src: &str,
-	images: Option<&OnImage<A>>,
+	images: Option<&OnImage>,
 ) -> Images {
 	ui.add_class(el, "sf-picture");
 	let md = ui.create(Tag::Div);
@@ -338,7 +341,7 @@ fn picture<A: 'static>(
 
 /// Draws the picture card's image once the host's decode landed
 /// ([`crate::Env::images_version`] moved); true when it was waiting.
-pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn arrived(cx: &mut Cx<'_>) -> bool {
 	let Some(card) = cx
 		.st
 		.chrome
@@ -356,7 +359,7 @@ pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Follows the pointer at document time `now` (see the module docs).
 /// Returns when it next needs a call: `now` when what shows changed and the
 /// next sync draws it ([`State::dirty`]).
-pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+pub(crate) fn tick(ui: &Document, st: &mut State, now: f64) -> Option<f64> {
 	let h = &mut st.chrome.hover;
 	let dismissals = ui.input().dismissals();
 	let dismissed = h
@@ -387,7 +390,7 @@ pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f
 
 /// Draws the card [`tick`] decided on, closing any other; true when the
 /// DOM changed.
-pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
 	let doc = cx.doc();
 	cx.st.chrome.hover.pictures = cx.env.images.is_some();
 	let want = cx.st.chrome.hover.watch.shown().copied().and_then(|el| {
@@ -496,7 +499,9 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		}
 	}
 	let Some(root) = root else {
-		let card = cx.st.chrome.hover.card.as_mut().expect("drawn above");
+		let Some(card) = cx.st.chrome.hover.card.as_mut() else {
+			return changed;
+		};
 		if card.host.source == Source::Work
 			&& let Some(head) = cx.st.transcript.folds.get(&card.host.id)
 		{
@@ -509,7 +514,9 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		}
 		return changed;
 	};
-	let card = cx.st.chrome.hover.card.as_mut().expect("drawn above");
+	let Some(card) = cx.st.chrome.hover.card.as_mut() else {
+		return changed;
+	};
 	let el = card.el;
 	if let Some(old) = card.root.take_if(|r| *r != root) {
 		cx.drop_node(&old);
@@ -519,7 +526,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.st
 			.nodes
 			.get(&root)
-			.is_none_or(|m| m.subtree != node.subtree())
+			.is_none_or(|m| m.subtree != Some(doc.subtree_epoch(node)))
 	});
 	let drawn = cx.child(&root);
 	place(cx.ui, el, drawn.as_slice());
@@ -532,7 +539,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// Takes the drawn card down and gives its host its `title` back.
-fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
+fn close(cx: &mut Cx<'_>) {
 	let Some(card) = cx.st.chrome.hover.card.take() else {
 		return;
 	};
@@ -569,7 +576,7 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Places the drawn card beside its host (see the module docs); true when
 /// it moved.
-pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+pub(crate) fn fit(cx: &mut Cx<'_>) -> bool {
 	let Some(card) = cx.st.chrome.hover.card.as_ref() else {
 		return false;
 	};
@@ -578,13 +585,12 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	if !ui.contains(host) || !ui.is_attached(host) {
 		return false;
 	}
-	ui.flush();
 	let layer = cx.st.regions[2];
 	// Placed in the layer's CSS px (window px over its zoom), where the
 	// card's `left`/`top` are.
 	let zoom = cx.st.zoom;
 	let css = |v: f32| v / zoom;
-	let (lr, hr) = (ui.rect_now(layer), ui.rect_now(host));
+	let (lr, hr) = (ui.rect_now(layer).raw(), ui.rect_now(host).raw());
 	let anchor = gfx::Rect::from_origin_size((hr.origin() - lr.origin()) / zoom, hr.size() / zoom);
 	// Its natural height, even while capped.
 	let gfx::Size { w, h } = ui.box_size(el);
@@ -605,7 +611,9 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	ui.toggle_class(el, "above", at.side == Side::Above);
 	let first = ui.has_class(el, "unplaced");
 	ui.remove_class(el, "unplaced");
-	let card = cx.st.chrome.hover.card.as_mut().expect("looked up");
+	let Some(card) = cx.st.chrome.hover.card.as_mut() else {
+		return first;
+	};
 	if style == card.style {
 		return first;
 	}

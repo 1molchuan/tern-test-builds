@@ -94,7 +94,7 @@ struct Gutter(u64);
 impl Painted for Gutter {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		self.0 += 1;
-		let c = cx.content;
+		let c = cx.content.raw();
 		let paint = gfx::Paint::Solid(Rgba::new(0.5, 0.5, 0.5, 1.0));
 		for i in 0..ROWS {
 			let rect = gfx::Rect::new(c.x + 8.0, c.y + i as f32 * ROW_H + 4.0, 24.0, 10.0);
@@ -102,9 +102,13 @@ impl Painted for Gutter {
 		}
 	}
 
-	fn ink(&self, border_box: gfx::Rect) -> Option<gfx::Rect> {
+	fn ink(
+		&self,
+		border_box: stencil_ui::PxRect<stencil_ui::LocalPx>,
+	) -> Option<stencil_ui::PxRect<stencil_ui::LocalPx>> {
 		let h = ROWS as f32 * ROW_H;
-		Some(gfx::Rect { h: h.max(border_box.h), ..border_box })
+		let border_box = border_box.raw();
+		Some(stencil_ui::PxRect::new(gfx::Rect { h: h.max(border_box.h), ..border_box }))
 	}
 }
 

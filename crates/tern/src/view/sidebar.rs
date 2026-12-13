@@ -23,9 +23,18 @@
 //! Hide/Show Sidebar): hiding turns auto-hide on and showing turns it off,
 //! so a hidden column still slides out from its strip, as Arc's does.
 
-use stencil_ui::{Event, EventKind, NodeId, PointerButton, TimerId, css::Length, ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, TimerId, css::Length, ui};
 
-use super::{Tern, edge_panel::Hover, hosts, inbox, menus, vtabs};
+#[derive(Clone, Copy)]
+struct RevealAction(bool);
+
+use super::{
+	Tern,
+	edge_panel::Hover,
+	hosts, inbox, menus,
+	reactive::{self, Change, Phase, Reaction},
+	vtabs,
+};
 use crate::settings::{DEFAULT_TABS_WIDTH, Layout, MAX_TABS_WIDTH, MIN_TABS_WIDTH};
 
 /// Width of the strip an auto-hidden column leaves at the window's edge
@@ -63,64 +72,116 @@ struct Grip {
 #[derive(Debug, Default)]
 pub struct Sidebar {
 	/// The pointer's edge-reveal state.
-	reveal:  Hover,
+	reveal: Hover,
 	/// The pending change of the reveal state and the value it sets.
-	timer:   Option<(TimerId, bool)>,
-	/// What the View menu's Hide/Show Sidebar item shows ([`hidden`]); the
-	/// menu bar rebuilds when it changes.
-	menu:    Option<bool>,
+	timer:  Option<(TimerId, bool)>,
 	/// Active drag of the side tab column's resize grip.
-	grip:    Option<Grip>,
-	/// Last `--vt-w` / `--rail-w` applied inline to `<html>` (`None`: cleared).
-	applied: Option<u16>,
+	grip:   Option<Grip>,
 }
 
 /// Mounts the tab list, the filter and studio's inbox bell into `#sidebar`,
 /// and follows the pointer and focus for auto-hide.
 pub fn mount(app: &mut Tern) {
-	let side = app.regions.sidebar;
+	let side = stencil_plugins::replica::slots::resolve(
+		&app.ui,
+		app.ui.body(),
+		stencil_plugins::replica::slots::Slot::Sidebar,
+	)
+	.expect("shell sidebar mount");
 	vtabs::mount_list(app, side);
 	vtabs::mount_filter(app, side);
 	inbox::foot_badge(app, side);
 	mount_grip(&mut app.ui, side, "tn-vt-grip", true);
 	let body = app.ui.body();
-	app.ui
-		.on(body, EventKind::PointerMove, |app: &mut Tern, ev: &mut Event| {
-			pointer(app, Some(ev.x));
-		});
-	app.ui
-		.on(body, EventKind::PointerLeave, |app: &mut Tern, _: &mut Event| {
-			pointer(app, None);
-		});
+	// Tracked: the pointer only schedules a reveal (whose action presents)
+	// and `sync` patches what it changes, so neither presents the window.
+	app.ui.on_event(body, EventKind::PointerMove, |doc, ev| {
+		let x = ev.x;
+		super::defer_tracked(doc, move |app| pointer(app, Some(x)));
+	});
+	app.ui.on_event(body, EventKind::PointerLeave, |doc, _| {
+		super::defer_tracked(doc, |app| pointer(app, None));
+	});
 	for kind in [EventKind::FocusIn, EventKind::FocusOut] {
 		app.ui
-			.on(body, kind, |app: &mut Tern, _: &mut Event| sync(app));
+			.on_event(body, kind, |doc, _| super::defer_tracked(doc, sync));
 	}
-	app.ui
-		.observe_size(body, |app: &mut Tern, _, _| sync_width(app));
+	app.ui.on_action::<RevealAction>(side, |doc, act| {
+		let want = act.0;
+		super::defer(doc, move |app| {
+			app.sidebar.timer = None;
+			app.sidebar.reveal.peek = want;
+			sync(app);
+		});
+		true
+	});
+}
+
+pub(in crate::view) fn install(app: &mut Tern) {
+	reactive::install::<Sidebar>(&mut app.ui, app.regions.sidebar, ());
+}
+
+impl Reaction for Sidebar {
+	type Props = ();
+
+	const PHASE: Phase = Phase::Layout;
+
+	fn react(app: &mut Tern, side: NodeId, (): &(), _: Change) {
+		sync_width(app);
+		let resizable = app.session.settings.tabs_resizable;
+		let html = app.ui.root();
+		if !resizable && app.sidebar.grip.take().is_some() {
+			app.ui.remove_class(html, "tn-vt-collapsing");
+		}
+		app.ui.toggle_class(html, "tabs-resize", resizable);
+		visibility(app, side);
+	}
 }
 
 /// Mounts the resize grip for Rail's horizontal left column (`#tabbar`).
-pub fn mount_rail_grip(ui: &mut stencil_ui::Ui<Tern>, bar: NodeId) {
-	mount_grip(ui, bar, "tn-rail-grip", false);
+pub fn mount_rail_grip(doc: &mut Document, bar: NodeId) {
+	mount_grip(doc, bar, "tn-rail-grip", false);
 }
 
 /// Mounts one resize grip into `parent`.
-fn mount_grip(ui: &mut stencil_ui::Ui<Tern>, parent: NodeId, class: &'static str, vertical: bool) {
+fn mount_grip(doc: &mut Document, parent: NodeId, class: &'static str, vertical: bool) {
 	let description =
 		stencil_i18n::tr!("files_carly.files_mod.drag_to_resize_double_click_for_the_default_width");
-	let grip = ui!(ui, parent =>
+	let grip = ui!(retain doc, parent =>
 		<div class={class} role="separator" aria-orientation="vertical" aria-description={description}/>
-	)
-	.root;
-	ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		grip_down(app, ev, vertical);
+	);
+	if vertical {
+		doc.attach_component_sheets(grip, "tn-vt-grip", &[super::tabbar::TABS]);
+	}
+	doc.on_event(grip, EventKind::PointerDown, move |doc, ev| {
+		let (button, x, current) = (ev.button, ev.x, ev.current);
+		if button != PointerButton::Primary {
+			return;
+		}
+		ev.stop();
+		ev.prevent();
+		super::defer(doc, move |app| grip_down(app, x, current, vertical));
 	});
-	ui.on(grip, EventKind::PointerMove, grip_move);
-	ui.on(grip, EventKind::PointerUp, grip_up);
-	ui.on(grip, EventKind::LostPointerCapture, grip_up);
-	ui.on(grip, EventKind::PointerCancel, grip_cancel);
-	ui.on(grip, EventKind::DblClick, grip_dblclick);
+	doc.on_event(grip, EventKind::PointerMove, |doc, ev| {
+		let x = ev.x;
+		super::defer(doc, move |app| grip_move(app, x));
+	});
+	doc.on_event(grip, EventKind::PointerUp, |doc, ev| {
+		let current = ev.current;
+		super::defer(doc, move |app| grip_up(app, current));
+	});
+	doc.on_event(grip, EventKind::LostPointerCapture, |doc, ev| {
+		let current = ev.current;
+		super::defer(doc, move |app| grip_up(app, current));
+	});
+	doc.on_event(grip, EventKind::PointerCancel, |doc, ev| {
+		let current = ev.current;
+		super::defer(doc, move |app| grip_cancel(app, current));
+	});
+	doc.on_event(grip, EventKind::DblClick, |doc, ev| {
+		ev.stop();
+		super::defer(doc, grip_dblclick);
+	});
 }
 
 /// `width` (CSS px at the frame's zoom) within [`MIN_TABS_WIDTH`]…min(
@@ -147,23 +208,21 @@ pub fn sync_width(app: &mut Tern) {
 	} else {
 		None
 	};
-	if app.sidebar.applied == want {
-		return;
-	}
-	app.sidebar.applied = want;
 	let html = app.ui.root();
-	let mut style = app.ui.style(html);
-	match want {
-		Some(px) => {
-			let px = f32::from(px);
-			style
-				.var("--vt-w", Length::Px(px))
-				.var("--rail-w", Length::Px(px));
-		},
-		None => {
-			style.clear_var("--vt-w").clear_var("--rail-w");
-		},
-	}
+	app.ui.memo::<Sidebar, _>(html, want, |doc, root| {
+		let mut style = doc.style(root);
+		match want {
+			Some(px) => {
+				let px = f32::from(px);
+				style
+					.var("--vt-w", Length::Px(px))
+					.var("--rail-w", Length::Px(px));
+			},
+			None => {
+				style.clear_var("--vt-w").clear_var("--rail-w");
+			},
+		}
+	});
 }
 
 /// Keeps a new side tab column width (`None` resets to the layout default).
@@ -178,12 +237,10 @@ pub fn set_width(app: &mut Tern, width: Option<u16>) {
 }
 
 /// Starts dragging the side tab column's edge.
-fn grip_down(app: &mut Tern, ev: &mut Event, vertical: bool) {
-	if !app.session.settings.tabs_resizable || ev.button != PointerButton::Primary {
+fn grip_down(app: &mut Tern, x: f32, current: NodeId, vertical: bool) {
+	if !app.session.settings.tabs_resizable {
 		return;
 	}
-	ev.stop();
-	ev.prevent();
 	let zoom = super::zoom::factor(app).max(f32::EPSILON);
 	let fallback = if vertical { COLUMN } else { RAIL_COLUMN };
 	let host = if vertical {
@@ -191,29 +248,29 @@ fn grip_down(app: &mut Tern, ev: &mut Event, vertical: bool) {
 	} else {
 		super::tabbar::bar(app)
 	};
-	let rect_w = app.ui.rect_now(host).w;
+	let rect_w = app.ui.rect_now(host).raw().w;
 	let w0 = if rect_w > 0.0 {
 		rect_w / zoom
 	} else {
 		app.session.settings.tabs_width.map_or(fallback, f32::from)
 	};
 	app.sidebar.grip = Some(Grip {
-		x0: ev.x,
+		x0: x,
 		w0,
 		prev: app.session.settings.tabs_width,
 		collapse: vertical && !autohide(app),
 	});
-	app.ui.set_pointer_capture(ev.current);
-	app.ui.add_class(ev.current, "dragging");
+	app.ui.set_pointer_capture(current);
+	app.ui.add_class(current, "dragging");
 }
 
 /// Follows the pointer with the side tab column's edge.
-fn grip_move(app: &mut Tern, ev: &mut Event) {
+fn grip_move(app: &mut Tern, x: f32) {
 	let Some(grip) = app.sidebar.grip else {
 		return;
 	};
 	let zoom = super::zoom::factor(app).max(f32::EPSILON);
-	let raw = grip.w0 + (ev.x - grip.x0) / zoom;
+	let raw = grip.w0 + (x - grip.x0) / zoom;
 	// Past half the minimum the edge lets go (Finder, VS Code): the column
 	// dims at its minimum and hides on release; dragging back keeps it.
 	let collapsing = grip.collapse && raw < f32::from(MIN_TABS_WIDTH) / 2.0;
@@ -225,11 +282,11 @@ fn grip_move(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Ends the drag and persists the width (or hides the column when collapsed).
-fn grip_up(app: &mut Tern, ev: &mut Event) {
+fn grip_up(app: &mut Tern, current: NodeId) {
 	let Some(grip) = app.sidebar.grip.take() else {
 		return;
 	};
-	app.ui.remove_class(ev.current, "dragging");
+	app.ui.remove_class(current, "dragging");
 	let html = app.ui.root();
 	let collapsing = app.ui.has_class(html, "tn-vt-collapsing");
 	app.ui.remove_class(html, "tn-vt-collapsing");
@@ -249,11 +306,11 @@ fn grip_up(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Cancels an interrupted drag and restores the width it started from.
-fn grip_cancel(app: &mut Tern, ev: &mut Event) {
+fn grip_cancel(app: &mut Tern, current: NodeId) {
 	let Some(grip) = app.sidebar.grip.take() else {
 		return;
 	};
-	app.ui.remove_class(ev.current, "dragging");
+	app.ui.remove_class(current, "dragging");
 	let html = app.ui.root();
 	app.ui.remove_class(html, "tn-vt-collapsing");
 	app.session.settings.tabs_width = grip.prev;
@@ -262,11 +319,10 @@ fn grip_cancel(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Resets the side tab column to its default width.
-fn grip_dblclick(app: &mut Tern, ev: &mut Event) {
+fn grip_dblclick(app: &mut Tern) {
 	if !app.session.settings.tabs_resizable {
 		return;
 	}
-	ev.stop();
 	set_width(app, None);
 }
 
@@ -345,7 +401,7 @@ fn pointer(app: &mut Tern, x: Option<f32>) {
 /// (`None` before its first layout).
 fn column_right(app: &Tern) -> Option<f32> {
 	let side = app.regions.sidebar;
-	let w = app.ui.rect_now(side).w;
+	let w = app.ui.rect_now(side).raw().w;
 	if w <= 0.0 {
 		return None;
 	}
@@ -357,9 +413,10 @@ fn column_right(app: &Tern) -> Option<f32> {
 fn settle(app: &mut Tern) {
 	let s = &app.sidebar;
 	let want = s.reveal.wanted(held(app));
+	let side = app.regions.sidebar;
 	if want == s.reveal.peek {
 		if let Some((timer, _)) = app.sidebar.timer.take() {
-			app.ui.cancel_timer(timer);
+			app.ui.cancel_timer_for(side, timer);
 		}
 		return;
 	}
@@ -367,51 +424,42 @@ fn settle(app: &mut Tern) {
 		return;
 	}
 	if let Some((timer, _)) = app.sidebar.timer.take() {
-		app.ui.cancel_timer(timer);
+		app.ui.cancel_timer_for(side, timer);
 	}
 	let ms = if want { REVEAL_MS } else { HIDE_MS };
-	let timer = app.ui.after(ms, move |app: &mut Tern| {
-		app.sidebar.timer = None;
-		app.sidebar.reveal.peek = want;
-		sync(app);
+	let timer = app.ui.after_for(side, ms, move |doc| {
+		doc.emit(side, RevealAction(want));
 	});
 	app.sidebar.timer = Some((timer, want));
 }
 
-/// Applies auto-hide: `html.tabs-auto` while the column auto-hides, and
-/// `html.tn-vt-out` while it is out (the pointer brought it, or it is
-/// needed); rebuilds the menu bar when its Sidebar item changes.
+/// Focus, menu and pointer changes can reveal the column between presentations.
 pub fn sync(app: &mut Tern) {
-	sync_width(app);
+	let side = app.regions.sidebar;
+	visibility(app, side);
+}
+
+fn visibility(app: &mut Tern, side: NodeId) {
 	let menu = hidden(app);
-	if app.sidebar.menu != menu {
-		app.sidebar.menu = menu;
-		app.bar.set_bar(super::window::menu_bar(app));
-	}
-	let auto = autohide(app);
+	let auto = menu == Some(true);
+	let html = app.ui.root();
+	// The column cuts through native pages for the full slide, in either
+	// direction. Only the visible part of its transparent head cuts through.
+	app.ui.memo::<Sidebar, _>(side, menu, |doc, side| {
+		doc.toggle_class(html, "tabs-auto", auto);
+		doc.set_native_hole(side, auto);
+		super::defer(doc, |app| app.bar.set_bar(super::window::menu_bar(app)));
+	});
 	if !auto {
 		app.sidebar.reveal.reset();
 		if let Some((timer, _)) = app.sidebar.timer.take() {
-			app.ui.cancel_timer(timer);
+			app.ui.cancel_timer_for(side, timer);
 		}
 	} else if app.sidebar.reveal.peek {
 		settle(app);
 	}
-	let resizable = app.session.settings.tabs_resizable;
-	let out = out(app);
-	let html = app.ui.root();
-	if !resizable && app.sidebar.grip.take().is_some() {
-		app.ui.remove_class(html, "tn-vt-collapsing");
-	}
-	app.ui.toggle_class(html, "tabs-resize", resizable);
-	app.ui.toggle_class(html, "tabs-auto", auto);
-	app.ui.toggle_class(html, "tn-vt-out", out);
-	// Out, the column floats over the stage, where a web page (drawn above
-	// the document) would hide it: it cuts through pages while it auto-hides
-	// (sliding either way), and so does the head out with it in rail and
-	// studio (transparent while in, so cutting nothing then).
-	let side = app.regions.sidebar;
-	app.ui.set_native_hole(side, auto);
+	let out = auto && (app.sidebar.reveal.peek || needed(app));
+	ui!(patch &mut app.ui, html => <html class:tn-vt-out={out}/>);
 	let head = matches!(super::shell::layout(app), Some(Layout::Rail | Layout::Studio));
 	let bar = super::tabbar::bar(app);
 	app.ui.set_native_hole(bar, auto && head && out);
@@ -427,7 +475,7 @@ pub fn out(app: &Tern) -> bool {
 mod tests {
 	use std::path::PathBuf;
 
-	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, Ui};
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
 	use super::*;
 	use crate::{
@@ -457,19 +505,31 @@ mod tests {
 		let button = PointerButton::Primary;
 		let pointer = Pointer::MOUSE;
 		let mods = Modifiers::default();
-		Ui::handle_input(app, InputEvent::PointerDown { x: x0, y, button, clicks: 1, pointer, mods });
-		Ui::handle_input(app, InputEvent::PointerMove { x: x1, y, pointer, mods });
-		Ui::handle_input(app, InputEvent::PointerUp { x: x1, y, button, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerDown { x: x0, y, button, clicks: 1, pointer, mods });
+		app.drain_deferred();
+		app.ui
+			.handle_input(InputEvent::PointerMove { x: x1, y, pointer, mods });
+		app.drain_deferred();
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: x1, y, button, pointer, mods });
+		app.drain_deferred();
 		app.ui.update(200.0);
+		app.drain_deferred();
 	}
 
 	fn dblclick(app: &mut Tern, x: f32, y: f32) {
 		let button = PointerButton::Primary;
 		let pointer = Pointer::MOUSE;
 		let mods = Modifiers::default();
-		Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods });
-		Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods });
+		app.drain_deferred();
+		app.ui
+			.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.drain_deferred();
 		app.ui.update(300.0);
+		app.drain_deferred();
 	}
 
 	#[test]
@@ -483,51 +543,51 @@ mod tests {
 		app.ui.update(100.0);
 
 		let grip = grip(&app, ".tn-vt-grip");
-		assert_eq!(app.ui.rect(grip).w, 0.0, "grip hidden while setting is off");
+		assert_eq!(app.ui.rect(grip).raw().w, 0.0, "grip hidden while setting is off");
 		drag(&mut app, COLUMN, 300.0, COLUMN + 100.0);
 		assert_eq!(app.session.settings.tabs_width, None);
-		assert!((app.ui.rect(app.regions.sidebar).w - COLUMN).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - COLUMN).abs() < 1.0);
 
 		// Turning it on shows the grip and allows resizing.
 		app.session.settings.tabs_resizable = true;
 		app.render();
 		app.ui.update(200.0);
-		let r = app.ui.rect(grip);
+		let r = app.ui.rect(grip).raw();
 		assert!(r.w > 0.0, "grip shown once enabled");
 		drag(&mut app, r.center().x, r.center().y, r.center().x + 84.0);
 		assert_eq!(app.session.settings.tabs_width, Some(320));
-		assert!((app.ui.rect(app.regions.sidebar).w - 320.0).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - 320.0).abs() < 1.0);
 
 		// Turning it back off hides the grip and returns to the default width,
 		// keeping the saved width for if the user turns it on again.
 		app.session.settings.tabs_resizable = false;
 		app.render();
 		app.ui.update(300.0);
-		assert_eq!(app.ui.rect(grip).w, 0.0);
+		assert_eq!(app.ui.rect(grip).raw().w, 0.0);
 		assert_eq!(app.session.settings.tabs_width, Some(320));
-		assert!((app.ui.rect(app.regions.sidebar).w - COLUMN).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - COLUMN).abs() < 1.0);
 
 		app.session.settings.tabs_resizable = true;
 		app.render();
 		app.ui.update(400.0);
-		assert!((app.ui.rect(app.regions.sidebar).w - 320.0).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - 320.0).abs() < 1.0);
 	}
 
 	#[test]
 	fn dragging_the_vertical_grip_resizes_and_double_click_resets() {
 		let mut app = app(Layout::Studio, TabOrientation::Vertical);
 		let grip = grip(&app, ".tn-vt-grip");
-		let r = app.ui.rect(grip);
-		assert!((app.ui.rect(app.regions.sidebar).w - COLUMN).abs() < 1.0);
+		let r = app.ui.rect(grip).raw();
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - COLUMN).abs() < 1.0);
 
 		drag(&mut app, r.center().x, r.center().y, r.center().x + 84.0);
 		assert_eq!(app.session.settings.tabs_width, Some(320));
-		assert!((app.ui.rect(app.regions.sidebar).w - 320.0).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - 320.0).abs() < 1.0);
 
-		let r = app.ui.rect(grip);
+		let r = app.ui.rect(grip).raw();
 		dblclick(&mut app, r.center().x, r.center().y);
 		assert_eq!(app.session.settings.tabs_width, None);
-		assert!((app.ui.rect(app.regions.sidebar).w - COLUMN).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - COLUMN).abs() < 1.0);
 	}
 
 	#[test]
@@ -538,7 +598,7 @@ mod tests {
 		set_width(&mut app, Some(900));
 		app.ui.update(200.0);
 		assert_eq!(app.session.settings.tabs_width, Some(MAX_TABS_WIDTH));
-		assert!((app.ui.rect(app.regions.sidebar).w - f32::from(MAX_TABS_WIDTH)).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - f32::from(MAX_TABS_WIDTH)).abs() < 1.0);
 
 		// Narrowing the window clamps the drawn column without overwriting the
 		// saved setting.
@@ -546,13 +606,13 @@ mod tests {
 		app.tick(300.0);
 		app.ui.update(300.0);
 		assert_eq!(app.session.settings.tabs_width, Some(MAX_TABS_WIDTH));
-		assert!((app.ui.rect(app.regions.sidebar).w - 315.0).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - 315.0).abs() < 1.0);
 
 		// Widening restores the saved width.
 		app.ui.set_viewport(1400.0, 800.0, 1.0);
 		app.tick(400.0);
 		app.ui.update(400.0);
-		assert!((app.ui.rect(app.regions.sidebar).w - f32::from(MAX_TABS_WIDTH)).abs() < 1.0);
+		assert!((app.ui.rect(app.regions.sidebar).raw().w - f32::from(MAX_TABS_WIDTH)).abs() < 1.0);
 	}
 
 	#[test]
@@ -563,11 +623,11 @@ mod tests {
 		app.ui.update(150.0);
 		let zoom = crate::view::zoom::factor(&app);
 		let grip = grip(&app, ".tn-vt-grip");
-		let start_w = app.ui.rect(app.regions.sidebar).w;
-		let r = app.ui.rect(grip);
+		let start_w = app.ui.rect(app.regions.sidebar).raw().w;
+		let r = app.ui.rect(grip).raw();
 
 		drag(&mut app, r.center().x, r.center().y, r.center().x + 90.0);
-		let end_w = app.ui.rect(app.regions.sidebar).w;
+		let end_w = app.ui.rect(app.regions.sidebar).raw().w;
 		assert!(
 			(end_w - (start_w + 90.0)).abs() < 2.0,
 			"rendered edge followed pointer 1:1 under zoom {zoom}: {start_w} -> {end_w}"
@@ -580,7 +640,7 @@ mod tests {
 		set_width(&mut app, Some(300));
 		app.ui.update(200.0);
 		let grip = grip(&app, ".tn-vt-grip");
-		let r = app.ui.rect(grip);
+		let r = app.ui.rect(grip).raw();
 
 		drag(&mut app, r.center().x, r.center().y, 40.0);
 		assert!(app.session.settings.tabs_autohide, "collapsed to auto-hide");
@@ -592,17 +652,17 @@ mod tests {
 		let mut app = app(Layout::Rail, TabOrientation::Horizontal);
 		let grip = grip(&app, ".tn-rail-grip");
 		let bar = crate::view::tabbar::bar(&app);
-		assert!((app.ui.rect(bar).w - RAIL_COLUMN).abs() < 1.0);
+		assert!((app.ui.rect(bar).raw().w - RAIL_COLUMN).abs() < 1.0);
 
-		let r = app.ui.rect(grip);
+		let r = app.ui.rect(grip).raw();
 		drag(&mut app, r.center().x, r.center().y, r.center().x + 68.0);
 		assert_eq!(app.session.settings.tabs_width, Some(280));
-		assert!((app.ui.rect(bar).w - 280.0).abs() < 1.0);
+		assert!((app.ui.rect(bar).raw().w - 280.0).abs() < 1.0);
 
-		let r = app.ui.rect(grip);
+		let r = app.ui.rect(grip).raw();
 		dblclick(&mut app, r.center().x, r.center().y);
 		assert_eq!(app.session.settings.tabs_width, None);
-		assert!((app.ui.rect(bar).w - RAIL_COLUMN).abs() < 1.0);
+		assert!((app.ui.rect(bar).raw().w - RAIL_COLUMN).abs() < 1.0);
 	}
 
 	#[test]
@@ -615,11 +675,11 @@ mod tests {
 		assert!(out(&app));
 
 		let grip = grip(&app, ".tn-vt-grip");
-		let r = app.ui.rect(grip);
+		let r = app.ui.rect(grip).raw();
 		let button = PointerButton::Primary;
 		let pointer = Pointer::MOUSE;
 		let mods = Modifiers::default();
-		Ui::handle_input(&mut app, InputEvent::PointerDown {
+		app.ui.handle_input(InputEvent::PointerDown {
 			x: r.center().x,
 			y: r.center().y,
 			button,
@@ -627,22 +687,27 @@ mod tests {
 			pointer,
 			mods,
 		});
-		Ui::handle_input(&mut app, InputEvent::PointerMove {
+		app.drain_deferred();
+		app.ui.handle_input(InputEvent::PointerMove {
 			x: r.center().x + 120.0,
 			y: r.center().y,
 			pointer,
 			mods,
 		});
+		app.drain_deferred();
 		app.ui.update(800.0);
+		app.drain_deferred();
 		assert!(out(&app), "drawer stayed out during drag");
-		Ui::handle_input(&mut app, InputEvent::PointerUp {
+		app.ui.handle_input(InputEvent::PointerUp {
 			x: r.center().x + 120.0,
 			y: r.center().y,
 			button,
 			pointer,
 			mods,
 		});
+		app.drain_deferred();
 		app.ui.update(900.0);
+		app.drain_deferred();
 		assert_eq!(app.session.settings.tabs_width, Some(356));
 	}
 }
